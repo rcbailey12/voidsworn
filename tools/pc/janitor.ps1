@@ -339,16 +339,14 @@ function Remove-HelperFolder($dir, $lease) {
   [IO.Directory]::Delete($dir.FullName, $false)
 }
 function Get-ShipCloneReason($jobDir, $checkout) {
-  # Issue 1396 (review of PR 1592): a ship job's clone <job>\repo stays until its publish: publish_ship.bat installs with
-  # that clone's tools and removes it itself (droprepo) after a published PASS. ship_job.bat's receipt out\result.txt
-  # starts with "start <ship> <code> <branch>". The janitor never removes such a clone; an abandoned one goes to the Board.
+  # The general helper rules cannot remove a ship clone. Only the separate ship proof below may do so.
   if (-not $checkout.FullName.Equals((Join-Path $jobDir.FullName 'repo'), [StringComparison]::OrdinalIgnoreCase)) { return '' }
   $receipt = Join-Path (Join-Path $jobDir.FullName 'out') 'result.txt'
   $item = Get-Item -LiteralPath $receipt -Force -ErrorAction SilentlyContinue
   if (-not ($item -is [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return '' }
   $first = ''
   try { $first = [string](Get-Content -LiteralPath $receipt -TotalCount 1) } catch { return 'ship receipt unreadable, so the clone may still be needed for its publish' }
-  if ($first -match '\Astart \S+ \S+ \S+') { return 'a ship clone waits for its publish (publish_ship.bat removes it; the janitor never does)' }
+  if ($first -match '\Astart \S+ \S+ \S+') { return 'a ship clone waits for its publish or the abandoned ship checkout proof' }
   return ''
 }
 function Assert-HelperCheckout($dir, $checkout, $mirror) {
@@ -750,6 +748,7 @@ function Get-FinishedOutputRows {
     $issue = [regex]::Match($jobHome.Name, $finishedJobName, 'IgnoreCase').Groups['issue'].Value
     try {
       Assert-PlainDirectory $jobHome
+      if ((Test-Path -LiteralPath (Join-Path $jobHome.FullName 'ship_job_running.bat'))) { continue }
       $attempts = @($jobHome.EnumerateDirectories() | Where-Object { $_.Name -match '\Aout_\d{8}_\d{6}_\d+\z' })
       foreach ($scope in (@($jobHome) + $attempts)) {
         Assert-PlainDirectory $scope
@@ -1201,11 +1200,11 @@ function Test-PlainResumeFile($path) {
   return ($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
 }
 function Read-JanitorResume($path) {
-  $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = ''; deep = '' }
+  $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = ''; deep = ''; backup = '' }
   if (-not (Test-PlainResumeFile $path)) { Log "resume file ignored: $path is not a plain file"; return $resume }
   try {
     foreach ($line in [IO.File]::ReadAllLines($path)) {
-      if ($line -match '\A(lane|temp|neon|bench|shots|root|deep) (.+)\z') { $resume[$Matches[1]] = $Matches[2] }
+      if ($line -match '\A(lane|temp|neon|bench|shots|root|deep|backup) (.+)\z') { $resume[$Matches[1]] = $Matches[2] }
     }
   } catch {}
   return $resume
@@ -1579,7 +1578,7 @@ function Get-RelayInputPublishedTips($step) {
   }
   return ,$tips
 }
-function Read-BoardRelayCloneState($dir) {
+function Read-PlainCloneHistory($dir) {
   Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
   $path = $dir.FullName
   $store = Join-Path $path '.git'
@@ -1587,12 +1586,27 @@ function Read-BoardRelayCloneState($dir) {
   if ($gitDir -isnot [IO.DirectoryInfo]) { throw 'linked worktree or external Git directory' }
   Assert-PlainDirectory $gitDir
   Assert-NoGitLocalState $path
-  if (Test-Path -LiteralPath (Join-Path $store 'info/grafts')) { throw 'Git ancestry uses local grafts' }
+  if ((Test-Path -LiteralPath (Join-Path $store 'info/grafts'))) { throw 'Git ancestry uses local grafts' }
   $argsGit = @('--no-replace-objects','--git-dir',$store,'--work-tree',$path,'-c','core.longpaths=true')
   $head = @(Read-CleanupGit ($argsGit + @('rev-parse','--verify','HEAD^{commit}')))
   if ($gitExit -ne 0 -or $head.Count -ne 1 -or $head[0] -cnotmatch '\A[0-9a-f]{40}\z') {
     throw 'HEAD is not a 40-hex commit'
   }
+  $null = Read-CleanupGit ($argsGit + @('show-ref','--verify','--quiet','refs/stash'))
+  if ($gitExit -ne 1) { throw 'checkout has a stash or stash could not be checked' }
+  $worktrees = @(Read-CleanupGit ($argsGit + @('worktree','list','--porcelain')))
+  if ($gitExit -ne 0 -or @($worktrees -like 'worktree *').Count -ne 1) { throw 'checkout has worktree links or worktrees could not be checked' }
+  # A clean HEAD can still hide a local-only branch or earlier work in a reflog.
+  $branches = @(Read-CleanupGit ($argsGit + @('for-each-ref','--format=%(objectname)','refs/heads')))
+  if ($gitExit -ne 0) { throw 'local branches could not be checked' }
+  $reflogs = @(Read-CleanupGit ($argsGit + @('reflog','show','--all','--format=%H')))
+  if ($gitExit -ne 0) { throw 'reflogs could not be checked' }
+  [pscustomobject]@{ Git = $argsGit; Pins = @($head + $branches + $reflogs | Select-Object -Unique) }
+}
+function Read-BoardRelayCloneState($dir) {
+  $history = Read-PlainCloneHistory $dir
+  $path = $dir.FullName
+  $argsGit = $history.Git
   $status = @(Read-CleanupGit ($argsGit + @('-c','core.quotePath=false','status','--porcelain','--ignored=no','--untracked-files=all','--ignore-submodules=none')))
   if ($gitExit -ne 0) { throw 'Git status could not be checked' }
   $untracked = [Collections.Generic.List[string]]::new()
@@ -1620,20 +1634,218 @@ function Read-BoardRelayCloneState($dir) {
       throw "ignored file is not a known rebuildable cache: $rel"
     }
   }
-  $null = Read-CleanupGit ($argsGit + @('show-ref','--verify','--quiet','refs/stash'))
-  if ($gitExit -ne 1) { throw 'checkout has a stash or stash could not be checked' }
-  $worktrees = @(Read-CleanupGit ($argsGit + @('worktree','list','--porcelain')))
-  if ($gitExit -ne 0 -or @($worktrees -like 'worktree *').Count -ne 1) { throw 'checkout has worktree links or worktrees could not be checked' }
-  # A clean HEAD can still hide a local-only branch or earlier work in a reflog.
-  $branches = @(Read-CleanupGit ($argsGit + @('for-each-ref','--format=%(objectname)','refs/heads')))
-  if ($gitExit -ne 0) { throw 'local branches could not be checked' }
-  $reflogs = @(Read-CleanupGit ($argsGit + @('reflog','show','--all','--format=%H')))
-  if ($gitExit -ne 0) { throw 'reflogs could not be checked' }
   $joined = if ($untracked.Count) { @(Resolve-BoardRelayJoinedFiles $path $argsGit @($untracked)) } else { @() }
   [pscustomobject]@{
-    Pins = @($head + $branches + $reflogs | Select-Object -Unique)
+    Pins = $history.Pins
     Joined = @($joined)
   }
+}
+# Issue 3773. Recognize ship jobs by their running copy and receipt, independent of the pilot's name.
+function Assert-ShipJobIdle($job) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $job.FullName -Force)
+  $marker = Get-Item -LiteralPath (Join-Path $job.FullName 'ship_job_running.bat') -Force
+  if ($marker -isnot [IO.FileInfo] -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'missing or linked ship job marker' }
+  $outDir = Get-Item -LiteralPath (Join-Path $job.FullName 'out') -Force
+  Assert-PlainDirectory $outDir
+  $receipt = Get-Item -LiteralPath (Join-Path $outDir.FullName 'result.txt') -Force
+  $result = Read-DeepFile $receipt.FullName
+  # ship_job.bat appends "all done" and sometimes slot or scratch cleanup lines after the verdict.
+  if ($result -cnotmatch '\Astart \S+ \S+ \S+' -or
+      ($result -split '\r?\n' -cmatch '^start\s').Count -ne 1 -or
+      $result -cnotmatch '(?m)^(?:done (?:PASS|FAIL(?:ED)?)(?=[:\s]|$)|(?:PASS|FAIL)\s*$)') {
+    throw 'no final ship verdict'
+  }
+  if ($receipt.LastWriteTimeUtc -ge $now.AddHours(-72)) { throw 'ship verdict is not older than 72 hours' }
+  $owner = Join-Path $job.FullName '.ship-job-lock.json'
+  if ((Test-Path -LiteralPath $owner) -and (Read-DeepFile $owner)) { throw 'ship job lock is active' }
+  $script:boardKeep = Read-JanitorKeepList
+  if (Get-BoardKeepReason $job.FullName) { throw 'on the Board keep list' }
+  $processes = Get-CommandLines
+  Assert-NoProcessUses $job $processes
+  $namePattern = '(?<![a-z0-9_.-])' + [regex]::Escape($job.Name) + '(?![a-z0-9_.-])'
+  if (($processes.Line -join "`n") -match $namePattern) { throw 'a running process names the ship job' }
+  Assert-NoCleanupScriptReference $root @($job) @($job.FullName) $processes
+  if (Cleanup-Paused) { throw 'PC pause is active' }
+}
+function Read-ShipCheckout($dir) {
+  Assert-PlainDirectory (Get-Item -LiteralPath $dir.FullName -Force)
+  # Git can hide an embedded repository or a link inside an ignored folder. Inspect the tree before using Git.
+  $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+  $pending.Push($dir)
+  $stage = [Collections.Generic.List[IO.DirectoryInfo]]::new()
+  while ($pending.Count) {
+    $parent = $pending.Pop()
+    foreach ($item in $parent.EnumerateFileSystemInfos()) {
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked path: $($item.FullName)" }
+      if ($item.Name -eq '.git' -and $parent.FullName -ne $dir.FullName) { throw 'nested Git checkout' }
+      if ($item.Name -eq 'receipts.jsonl') { Assert-NotPaidTakes $parent }
+      if ($item -is [IO.DirectoryInfo]) {
+        if ($item.Name -cmatch '^\.stage7-replaced-.+' -and $parent.FullName -eq (Join-Path $dir.FullName 'godot')) { $stage.Add($item) }
+        $pending.Push($item)
+      }
+    }
+  }
+  $history = Read-PlainCloneHistory $dir
+  $gitArgs = @('-C',$dir.FullName) + $history.Git + @('-c','core.quotePath=false')
+  $branch = @(Read-CleanupGit ($gitArgs + @('symbolic-ref','HEAD')))
+  if ($gitExit -ne 0 -or $branch.Count -ne 1 -or $branch[0] -cne 'refs/heads/shipjob') { throw 'not on branch shipjob' }
+  $refs = @(Read-CleanupGit ($gitArgs + @('for-each-ref','--format=%(refname)')))
+  if ($gitExit -ne 0 -or @($refs -cnotmatch '^refs/(heads|remotes/origin)/').Count) { throw 'unverified local Git refs' }
+  $flags = @(Read-CleanupGit ($gitArgs + @('ls-files','-v','--stage')))
+  if ($gitExit -ne 0 -or @($flags -cnotmatch '^H ').Count) { throw 'hidden, sparse or unmerged tracked files' }
+  if (@($flags -cmatch '\t"?godot/\.stage7-replaced-[^/]+/').Count) { throw 'tracked stage 7 folder' }
+  $status = @(Read-CleanupGit ($gitArgs + @('status','--porcelain=v1','--no-renames','--ignored=traditional','--untracked-files=all','--ignore-submodules=none')))
+  if ($gitExit -ne 0) { throw 'ship checkout status could not be checked' }
+  $changes = @()
+  $versions = @()
+  foreach ($line in $status) {
+    if ($line -cmatch '^(?:\?\?|!!) (.+)$') {
+      $rel = $Matches[1].Trim('"')
+      if ($rel -cmatch '^godot/\.stage7-replaced-[^/]+/.+') { continue }
+      if ($rel -cmatch '^(?:godot/)?\.godot/(.+)$' -and (Test-GeneratedImportFile $Matches[1])) { continue }
+      throw "unknown untracked file: $rel"
+    }
+    if ($line -cnotmatch '^[ MAD][ MD] (?:[^"\\]*/)?(?:manifest\.json|[^/"\\]+\.import)$') { throw "other tracked change: $line" }
+    $changes += $line
+    # A second edit to a modified file does not change its porcelain status. Compare its bytes as well.
+    $file = Join-Path $dir.FullName $line.Substring(3)
+    if ((Test-Path -LiteralPath $file -PathType Leaf)) {
+      $versions += (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+    } else { $versions += 'deleted' }
+  }
+  [pscustomobject]@{
+    Pins = $history.Pins; Git = $gitArgs; Status = $status; Changes = $changes; Stage = $stage
+    Index = $flags -join "`n"; Versions = $versions -join ','
+  }
+}
+function Save-ShipCheckout($job, $state, $dryRun) {
+  $base = $root
+  foreach ($part in @('board', ('saved_' + $now.ToString('yyyyMMdd')), $job.Name)) {
+    $base = Join-Path $base $part
+    if (-not (Test-Path -LiteralPath $base)) {
+      if ($dryRun) { return }
+      $null = [IO.Directory]::CreateDirectory($base)
+    }
+    Assert-PlainDirectory (Get-Item -LiteralPath $base -Force)
+  }
+  if (@([IO.Directory]::EnumerateFileSystemEntries($base)).Count) { throw "existing ship save at $base" }
+  if ($dryRun) { return }
+  [IO.File]::WriteAllText((Join-Path $base 'HEAD.txt'), $state.Pins[0] + "`n")
+  [IO.File]::WriteAllLines((Join-Path $base 'status.txt'), [string[]]$state.Status)
+  # Keep the staged version too, even if a subsequent edit restored the working file to HEAD.
+  foreach ($kind in @('generated','staged')) {
+    $patch = Join-Path $base "$kind.patch"
+    $options = @()
+    if ($kind -eq 'staged') { $options += '--cached' }
+    $null = Read-CleanupGit ($state.Git + @('diff','--no-ext-diff','--no-textconv','--binary','--no-renames',"--output=$patch") + $options + @('HEAD','--'))
+    if ($gitExit -ne 0) { throw "could not save $patch" }
+    if ((Get-Item -LiteralPath $patch -Force).Length) {
+      $null = Read-CleanupGit ($state.Git + @('apply','--reverse','--check') + $options + @($patch))
+      if ($gitExit -ne 0) { throw "could not verify $patch ($gitStderr)" }
+    } elseif ($kind -eq 'staged' -and @($state.Changes -cmatch '^[AMD]').Count) { throw 'missing staged patch' }
+    elseif ($kind -eq 'generated' -and $state.Changes.Count -and -not @($state.Changes -cmatch '^[AMD]').Count) { throw 'missing generated patch' }
+  }
+  Log "saved ship checkout HEAD, status and patches: $base"
+  return $base
+}
+function Clear-AbandonedShipCheckouts($dryRun, $mirror, $limit) {
+  $script:cleanupKind = 'finished ship checkout'
+  $tips = $null
+  foreach ($job in (Get-Item -LiteralPath $root -Force).EnumerateDirectories()) {
+    if (Test-DeepTarget) { return }
+    if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+    if ($job.Name -match '^(?:board(?:_[b-l])?|build.*|work217|recipe|tools_live|runner_backups|trellis2|models|.*\.git)$') { continue }
+    $path = Join-Path $job.FullName 'repo'
+    $lease = $null; $mirrorLock = $null
+    try {
+      if (-not (Test-Path -LiteralPath (Join-Path $job.FullName 'ship_job_running.bat')) -or -not (Test-Path -LiteralPath $path)) { continue }
+      if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: ship checkouts remain to be checked'; return }
+      Step-JanitorGpu
+      $lease = Open-CleanupLock (Join-Path $job.FullName '.voidsworn-run-active') $true
+      Assert-ShipJobIdle $job
+      $dir = Get-Item -LiteralPath $path -Force
+      $state = Read-ShipCheckout $dir
+      if ($null -eq $tips) { $tips = Get-CleanupPublishedTips 'ship checkout commits' }
+      foreach ($pin in $state.Pins) {
+        if (Test-CleanupPublishedCommit $pin $tips @((Join-Path $path '.git'))) { continue }
+        if (-not $dryRun -and -not $mirrorLock) { $mirrorLock = Open-CleanupLock "$mirror.lock" }
+        if ((Test-Path -LiteralPath $mirror -PathType Container) -and -not (Test-Path -LiteralPath (Join-Path $mirror 'info/grafts')) -and
+            (Test-CleanupPublishedCommit $pin $tips @($mirror))) { continue }
+        throw "HEAD or local commit $pin is not confirmed on GitHub"
+      }
+      $detail = "ship checkout HEAD $($state.Pins[0]), $($state.Changes.Count) generated changes, $($state.Stage.Count) stage 7 folders"
+      Assert-ShipJobIdle $job
+      $save = Save-ShipCheckout $job $state $dryRun
+      if ($dryRun) { Log "would remove $path ($detail)"; continue }
+      $check = Read-ShipCheckout $dir
+      if ($check.Index -cne $state.Index -or $check.Versions -cne $state.Versions -or
+          ($check.Pins -join ',') -cne ($state.Pins -join ',') -or ($check.Status -join "`n") -cne ($state.Status -join "`n")) {
+        throw 'ship checkout changed during proof'
+      }
+      Assert-ShipJobIdle $job
+      foreach ($folder in $check.Stage) {
+        $dest = [IO.Directory]::CreateDirectory((Join-Path $save 'stage7_replaced'))
+        Assert-PlainDirectory $dest
+        [IO.Directory]::Move($folder.FullName, (Join-Path $dest.FullName $folder.Name))
+        Log "moved $($folder.FullName) to $($dest.FullName)"
+      }
+      $before = Read-PcFreeBytes $drive
+      Remove-CleanupDirectory $dir
+      $after = Read-PcFreeBytes $drive
+      Add-WouldFree @{ FreeBytes = [Math]::Max(0L, ($after - $before)) }
+      Log "removed $path ($detail, disk free before $before bytes, after $after bytes)"
+    } catch { Log "kept $path (ship checkout: $($_.Exception.Message))" }
+    finally {
+      if ($mirrorLock) { $mirrorLock.Dispose() }
+      if ($lease) { $lease.Dispose() }
+    }
+  }
+}
+function Clear-LaneBackups($dryRun, $mirror, $limit, $start) {
+  $script:cleanupKind = 'finished lane backups'
+  $backups = Join-Path $root 'runner_backups'
+  if (-not (Test-Path -LiteralPath $backups -PathType Container)) { return }
+  try {
+    Assert-PlainDirectory (Get-Item -LiteralPath $backups -Force)
+    $backupName = '\A(build(?:_[b-m])?|work217)_\d{8}_\d{6}\z'
+    $lanes = @(Get-ChildItem -LiteralPath $backups -Directory -Force | ForEach-Object {
+      if ($_.Name -match $backupName) { $Matches[1] }
+    } | Sort-Object -Unique)
+    $startLane = if ($start -match $backupName) { $Matches[1] }
+    $passes = @(
+      foreach ($laneName in (Get-Rotated $lanes $lanes $startLane)) {
+        @{ Lane = $laneName; From = $(if ($laneName -eq $startLane) { $start }) }
+      }
+      # Visit all other lanes before wrapping to the earlier candidates in the starting lane.
+      if ($lanes -contains $startLane) { @{ Lane = $startLane; Before = $start } }
+    )
+    # All lanes use the same main history, even though each imports its own refresh settings.
+    $backupHistory = @{}
+    foreach ($pass in $passes) {
+      if ((Test-DeepTarget) -or (Cleanup-Paused)) { return }
+      $laneName = $pass.Lane
+      $refreshLock = $null
+      try {
+        # Never start a refresh. Import only the proof used by a rotating install, under its own lock.
+        . (Join-Path $PSScriptRoot 'lane_tools_refresh.ps1') -Build $laneName -BackupLibrary
+        $refreshLock = Open-CleanupLock (Join-Path $root 'lane_tools_refresh.lock') $dryRun
+        Remove-OldBackups -mirror $mirror -preview $dryRun -history $backupHistory -from $pass.From -before $pass.Before -stop {
+          param($candidate)
+          return (Test-JanitorCap 'backup' $candidate.Name $limit) -or (Cleanup-Paused)
+        } -guard {
+          param($candidate)
+          if ((Test-DeepTarget) -or (Cleanup-Paused)) { return $false }
+          Step-JanitorGpu
+          $script:boardKeep = Read-JanitorKeepList
+          if (Get-BoardKeepReason $candidate.FullName) { throw 'on the Board keep list' }
+          Assert-NoProcessUses $candidate $script:commandLines
+          return $true
+        }
+      } catch { Log "kept lane backups $laneName ($($_.Exception.Message))" }
+      finally { if ($refreshLock) { $refreshLock.Dispose() } }
+      if ($script:resume.backup) { return }
+    }
+  } catch { Log "kept lane backups ($($_.Exception.Message))" }
 }
 function Clear-BoardRelayClones($dryRun, $mirror, $limit) {
   $tips = $null; $tipFailure = ''
@@ -2207,7 +2419,11 @@ function Get-JanitorCheckoutStores($root) {
         @(Get-DeepChildren $benchRoot '\A(?!runs\z|sheets\z|repo\z|tool\z)[a-z0-9_-]+\z'))) {
       Find-JobCheckouts $bench
     }
-    foreach ($job in (Get-DeepChildren $root "(?:$helperJobName|$playtestJobName)")) { Find-JobCheckouts $job }
+    foreach ($job in (Get-DeepChildren $root "(?:$helperJobName|$playtestJobName)")) {
+      if ($job.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+      if ((Test-Path -LiteralPath (Join-Path $job.FullName 'ship_job_running.bat'))) { continue }
+      Find-JobCheckouts $job
+    }
   )
   foreach ($repo in $repos) {
     if ($repo.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
@@ -2726,6 +2942,7 @@ try {
       # A linked job folder is never entered: no lease or file inside it is opened (review of PR 1592).
       if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { Log "$(if ($dryRun) { 'would keep' } else { 'kept' }) $($dir.FullName) (a linked job folder is never entered)"; continue }
       # The older whole-helper and checkout paths must not remove an output the focused proof just kept.
+      if ((Test-Path -LiteralPath (Join-Path $dir.FullName 'ship_job_running.bat'))) { continue }
       if ($script:finishedOutputHolds.Contains($dir.FullName)) { Log "kept older helper cleanup in $($dir.FullName) (a finished-output proof kept part of this job)"; continue }
       if (Test-JanitorCap 'root' $dir.Name $capSeconds) { break }
       $since = $script:clock.Elapsed.TotalSeconds
@@ -2755,9 +2972,16 @@ try {
     }
   }
   Log "time: job folders done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+  # These scans use the time left after every older cleanup step has had its turn.
+  if (-not (Test-DeepTarget)) {
+    Clear-AbandonedShipCheckouts $dryRun $mirror $capSeconds
+    Log "time: abandoned ship checkouts done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+    Clear-LaneBackups $dryRun $mirror $capSeconds $resumeAt.backup
+    Log "time: lane backups done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+  } else { $script:resume.backup = $resumeAt.backup }
   if (-not $dryRun) {
     if (-not $deepRun) { $script:resume.deep = $resumeAt.deep }
-    $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root','deep')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
+    $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root','deep','backup')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
     Write-JanitorResume $resumePath ([string[]]$lines)
     # Save every scan cursor before doing mirror maintenance outside the scan budget.
     if ($trigger -eq '--nightly') { Invoke-StorageUpkeep $root $now $false }

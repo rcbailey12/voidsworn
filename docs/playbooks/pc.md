@@ -197,9 +197,8 @@ anywhere else, except a smoke before merge that sets `OPUS_JOB_HEAD_PREMERGE=1`,
   `out` relayed per `out\\relay_receipt.txt`, which the Board writes when it relays out, or passes as `droprepo <job>
   <commit> <code> <branch> <tree folder>`, every local commit in the shared mirror or a merge of mirror commits, every tag or other non-branch ref in the mirror under the same name and object, no stash or staged change;
   installed files matching the collected export count as
-  rebuildable, anything else is saved into `out\checkout_leftovers_repo` first). A ship build that is never published
-  keeps its slimmer clone: the janitor never removes a ship clone (issue 1396); an abandoned one goes to the Board as a
-  one-off. A second publish from the same job folder needs a new ship run; it also writes `manifest_patch_<CODE>.json`
+  rebuildable, anything else is saved into `out\checkout_leftovers_repo` first). For abandoned clones see the
+  janitor's 72-hour rule below (issue 3773). A second publish from the same job folder needs a new ship run. It also writes `manifest_patch_<CODE>.json`
   in its publish folder, which the Board applies with `publish_ship.py apply-patch` and commits with the publish so
   `godot/assets/ships/manifest.json` follows every publish (issue 1357).
 - `tools/pc/manifest_drift.bat` (issue 3056) keeps that from depending on memory: at the end of every `publish_ship.bat`,
@@ -511,6 +510,50 @@ The main watcher checks once a minute even with an empty queue and starts the in
 Helper jobs enable their after-job trigger with Ryan's approval via `OPUS_JOB_JANITOR=1`. GPU claims never defer a
 janitor run or pass (issue 3192). While a solo claim is live the janitor logs `GPU solo claim active`, drops to idle CPU
 priority and defers only the nightly repack/GC, the manifest drift check and the relay mirror trim to the next night.
+
+**Abandoned ship jobs and lane backups (issue 3773).** The automatic janitor, including `--low-space`, checks both.
+Use `--dry-run` to preview decisions. Read the before and after free bytes on C: in the report. Shared Git objects
+can make the listed folder sizes much larger than the space recovered.
+Both scans run after the existing cleanup steps and use the time left in the run. The lane backup scan finishes
+the backup in progress, then logs the first backup it could not start. A live run saves that name in
+`janitor_resume.txt` so the next run starts there and wraps around after the other lanes.
+
+- A job with `ship_job_running.bat` and an `out\result.txt` ship receipt can lose only its plain `repo` clone on branch
+  `shipjob`. The receipt must have a final PASS or FAIL and be untouched for more than 72 hours. Running processes,
+  pending or running queue scripts, live waiters, locks, pause, links and the Board keep list protect the job.
+  HEAD, local branches and reflogs must be advertised on GitHub or reachable from an advertised tip. Stashes,
+  linked worktrees, hidden edits and unverified history keep the clone.
+- The janitor saves HEAD, status and binary patches for working and staged `manifest.json` and `*.import` changes
+  under `board\saved_YYYYMMDD\<job>\`. It moves untracked `godot\.stage7-replaced-*` folders intact into
+  `stage7_replaced\` there. Other edits and untracked files, including ignored files outside known Godot import
+  caches, keep the checkout. The job root, `out\`, `out_before_*\`, receipts and stills stay in place.
+- In `runner_backups\`, the newest three `<build>_YYYYMMDD_HHMMSS` folders per lane always stay. The janitor and
+  rotating refresh share the refresh lock and the same checks. Standard file proofs are identical bytes in live tools,
+  a retained newer backup or a saved main snapshot, or a verified restore from `repo-mirror.git`. Files outside
+  `tools/` need a retained copy. One unproved file keeps the entire backup. The log counts unmatched files.
+  `-NoRotate` installs leave all backups alone.
+- The Codex `tools_version.json` stamp at the root of a backup's `tools/` folder proves its own bytes when it has
+  a tools_live version and runner hashes and lists exactly the other files with matching SHA-256 hashes.
+  An invalid stamp or a missing, unexpected or changed tools file keeps the backup and the log gives the reason.
+  Every other file still needs its own proof.
+- A mirror restore needs that blob at that path in a commit reachable from `refs/heads/main`. Lane `tools/<rel>`
+  maps to repo `tools/<rel>`, except for `work217`, which installs `tools/pc/<rel>`. Rotation hashes the candidates
+  in a batch and indexes main history once per run outside the mirror lock. Main only advances (R75).
+  The lock covers just the batched restore check for one backup. It is free again before the second hash,
+  receipt and removal. Only `.bat` and `.cmd` with no lone CR or LF use LF for lookup and restore
+  LF as CRLF. All other bytes stay unchanged. Every restored SHA-256 must match.
+- Rotation waits up to 30 seconds for the mirror lock. Git has 600 seconds to read main history and 120 seconds
+  per hash or restore batch. A timeout keeps the backup and logs the reason. The Windows watchdog stops the
+  whole timed-out Git process tree. The log gives seconds for the history index and each backup's hashing
+  and read-back. Live runs also time each removal.
+- Before removal, rotation appends and reads back one line in `runner_backups\rotated_backups.jsonl`. A write or
+  readback failure keeps the backup. Each line gives the backup name, UTC time and each file's relative path,
+  SHA-256 and proof (`copy`, `snapshot`, `mirror` or `lane stamp`). A lane stamp proof also records the version
+  and the number of files it lists. Before writing the receipt, rotation saves and verifies the original lane stamp in
+  `runner_backups\rotated_stamps`, records its path in the receipt and keeps the saved stamp for recovery.
+  For a mirror proof, read the recorded blob with
+  `git cat-file blob` in the mirror, preserve binary output, apply the recorded transform (`none` or `lf_to_crlf`)
+  and check the hash. The receipt also gives the commit and repo path. Dry runs write no receipt.
 
 Issue 3363 adds an oldest-first pass for four finished outputs. It removes only the named output, not its job folder.
 
