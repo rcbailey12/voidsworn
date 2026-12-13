@@ -27,14 +27,14 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
 - **Three faces, one job each**: Big Shoulders Display for names in capitals (never under 28 px at 1080, never a sentence),
   Barlow for every sentence and joining word, Azeret Mono for figures and keys.
 - **No panels.** Words sit on a smooth darkening of the scene (about 94% black, full strength under the words, fading to
-  nothing), never on a filled rectangle with an edge. Square corners. No pills, key badges, glows or shadows.
+  nothing), never on a filled rectangle with an edge. Square corners. No pills, key badges, glows or shadows (superseded by R585: every screen now takes the Tier 3 kit's keycap pills and baked bevel art, see "Tier 3 UI checks" below).
 - **One box per screen**: the action, a 2 px square ember outline 56 px tall with its key on the right, filled ember under the
   pointer. Dialogs (the menu, the end card) and hover tips are near-black squares with a hairline edge.
 - **Width follows the decision (R218).** Sheet and panel widths are set by the decision the screen holds, not by how much
   data exists, and the scene keeps most of the screen. When Ryan rules a width on one screen, it is written here as the rule
   for every sheet. Ryan, Nov 11 2026: "the side left panel takes up a ton of the screen. It's like 30-40% of the screen and
   blocking a lot that's going on."
-- **Keys after words**, in the figure face and the second strength: "Brace B", "End ship Space". No key caps.
+- **Keys after words**, in the figure face and the second strength: "Brace B", "End ship Space". No key caps (superseded by R585: keys are keycap pills from the Tier 3 kit, see "Tier 3 UI checks" below).
 - **Say less (R177).** Only what the screen's decision needs is on it; the rest is one hover or one key away, and the pull
   request lists every moved item and how it is reached. Nothing is deleted from the game.
 - **Readability, checked by a test**: nothing under 17 px at 1080, three strengths, 4.5 to 1 over the brightest and darkest
