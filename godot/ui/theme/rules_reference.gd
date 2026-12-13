@@ -150,6 +150,26 @@ static func shared_traits(r: RefCounted, guns: Array) -> Dictionary:
 	return out
 
 
+# R560 near-range cost as a To hit row (issue 1454 run 2, Astra finding 3): RANGE_STEP aim a hex from the 2nd hex up to
+# the gun's best range, with a worked example on the Sunward lance computed by the rules' own nearRangeCost.
+const NEAR_EXAMPLE := ["voidsworn", "lance"]
+
+
+static func near_range_example(r: RefCounted) -> Dictionary:
+	var w := weapon(r, NEAR_EXAMPLE[0], NEAR_EXAMPLE[1])
+	var d := int(w["opt"])
+	var cost: float = r.nearRangeCost({"fx": {}}, w, d)
+	return {"name": str(w["n"]), "acc": float(w["acc"]), "best": d, "cost": cost, "aim": float(w["acc"]) - cost}
+
+
+static func near_range_row(r: RefCounted) -> Array:
+	var step := float(r.TB.RANGE_STEP)
+	var ex := near_range_example(r)
+	var detail := "Up to each gun's best range; past it the gun's own falloff takes over. Example: %s, aim %s, best %s: %s - %s x %s = %s at %s hexes, before other changes." % [
+		ex["name"], _n(ex["acc"]), _n(ex["best"]), _n(ex["acc"]), _n(int(ex["best"]) - 1), _n(step), _n(ex["aim"]), _n(ex["best"])]
+	return ["Each hex past the first", "-%s aim a hex" % _n(step), detail]
+
+
 # The page as data, so a check can read it without building any Control:
 # [{"title", "lead", "rows": [[label, value, detail]], "groups": [{"title", "rows", "lead" (optional)}]}]
 static func sections(r: RefCounted = null) -> Array:
@@ -163,6 +183,7 @@ static func sections(r: RefCounted = null) -> Array:
 		["Target's evasion", "minus its evasion", "Each ship's evasion is listed under Ships."],
 		["Ship did not move", "%s aim against it" % _signed(mb["still"]), ""],
 		["Ship moved %s+ hexes" % _n(mb["evadeAt"]), "%s to hit it" % _signed(-float(mb["evade"])), ""],
+		near_range_row(r),
 		["Called shot (pick a section)", "%s aim, %s crit" % [_signed(-float(cs["aim"])), _signed(cs["crit"])], ""],
 		["Flank guns after moving 2+ hexes", "+%s damage" % _pct(mb["rake"]), "Port and starboard mounts only. Some factions change this: see Faction rules."],
 	], "groups": []})
@@ -182,7 +203,9 @@ static func sections(r: RefCounted = null) -> Array:
 	out.append({"title": "Movement", "lead": "Moving one hex forward costs 1. Turning 60 degrees costs 1 and uses a turn.", "rows": [
 		["Sideslip one hex", "%s movement" % _n(mb["slip"]), ""],
 		["Back off one hex", "%s movement" % _n(mb["rev"]), ""],
-		["Pass over or under a ship, rock or wreck", "+%s movement" % _n(mb["over"]), ""],
+		# rules.gd reach: the extra point is charged for an enemy ship, an asteroid or a wreck; a friendly ship is free
+		# (issue 1454 run 2, Astra finding 3)
+		["Move through an enemy ship, rock or wreck", "+%s movement" % _n(mb["over"]), ""],
 	], "groups": []})
 	var fac_groups: Array = []
 	var weapon_groups: Array = []

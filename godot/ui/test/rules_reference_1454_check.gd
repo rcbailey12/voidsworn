@@ -3,6 +3,9 @@
 # 1. Built from the live tables: every gun in every live faction's weapon pool and every ship on its roster has a row, and
 #    each row's numbers are the ones the rules port computes (Rules.derive, Rules.nameWeapons) for Mark I with no modules.
 # 2. Never typed: change one table number in a rules instance and the page says the new number.
+# 2c. Issue 1454 run 2 (Astra finding 3): the move-through row names an enemy ship (rules.gd reach charges MOVE_BASE.over only
+#    for an enemy ship, rock or wreck) and the To hit section carries R560's near-range cost from RANGE_STEP, with a worked
+#    example recomputed here and by the rules' nearRangeCost; both follow a changed table.
 # 3. The page builds as Controls (each faction group folded behind a disclosure) with every text inside the Help caps.
 extends SceneTree
 
@@ -29,6 +32,22 @@ static func _rows(sec: Dictionary, group: String) -> Array:
 	for g in sec.get("groups", []):
 		if str(g["title"]) == group: return g["rows"]
 	return []
+
+
+# The To hit near-range row: value from RANGE_STEP, and the example's numbers recomputed by hand (aim - (best - 1) x step)
+# and by the rules' own nearRangeCost at the gun's best range.
+static func _near_ok(r: RefCounted, secs: Array) -> bool:
+	var step := float(r.TB.RANGE_STEP)
+	var w: Dictionary = RR.weapon(r, RR.NEAR_EXAMPLE[0], RR.NEAR_EXAMPLE[1])
+	var best := int(w["opt"])
+	var by_hand := float(w["acc"]) - float(best - 1) * step
+	var by_rules := float(w["acc"]) - float(r.nearRangeCost({"fx": {}}, w, best))
+	if not is_equal_approx(by_hand, by_rules) or best < 2: return false
+	for row in _section(secs, "To hit")["rows"]:
+		if str(row[1]) == "-%s aim a hex" % RR._n(step) and str(row[2]).contains("%s, aim %d, best %d" % [w["n"], int(w["acc"]), best]) \
+				and str(row[2]).contains("= %s at %d hexes" % [RR._n(by_hand), best]):
+			return true
+	return false
 
 
 func _init() -> void:
@@ -75,12 +94,23 @@ func _init() -> void:
 	for row in _section(secs, "To hit")["rows"]:
 		if str(row[1]) == "-%d aim, +%d crit" % [int(r.TB.CALLED_SHOT["aim"]), int(r.TB.CALLED_SHOT["crit"])]: called = true
 	_check(called, "the called shot row reads CALLED_SHOT")
+	# 2c. pass-over wording and the R560 near-range line
+	var over_row: Array = []
+	for row in _section(secs, "Movement")["rows"]:
+		if str(row[0]).begins_with("Move through"): over_row = row
+	_check(not over_row.is_empty() and str(over_row[0]).contains("an enemy ship") and str(over_row[1]) == "+%d movement" % int(r.MOVE_BASE["over"]),
+		"the move-through row says an enemy ship and reads MOVE_BASE.over (%s)" % [over_row])
+	_check(_near_ok(r, secs), "the near-range row reads RANGE_STEP and its worked example matches nearRangeCost")
+	var ex: Dictionary = RR.near_range_example(r)
+	print("      worked example: %s aim %d, best %d, %d at %d hexes" % [ex["name"], int(ex["acc"]), int(ex["best"]), int(ex["aim"]), int(ex["best"])])
 	# 2. a changed table changes the page
 	var r2: RefCounted = Rules.new()
 	r2.load_tables(Rules.TABLES_PATH)
 	r2.WPN["lance"]["dmg"] = 77.0
 	r2.HULLS["penitent"]["hp"] = 999.0
 	r2.TB.CALLED_SHOT["crit"] = 33.0
+	r2.TB.RANGE_STEP = 3.0
+	r2.MOVE_BASE["over"] = 4.0
 	var s2: Array = RR.sections(r2)
 	var lance_row: Array = []
 	for x in _rows(_section(s2, "Weapons"), str(r2.FACTIONS["voidsworn"]["n"])):
@@ -93,6 +123,11 @@ func _init() -> void:
 		if str(row[1]).ends_with("+33 crit"): crit_row = true
 	_check(not lance_row.is_empty() and str(lance_row[1]).ends_with("x 77") and not vigil_row.is_empty()
 		and str(vigil_row[2]).begins_with("Hull 999,") and crit_row, "a changed table number shows on the page (gun, ship, called shot)")
+	var over2 := false
+	for row in _section(s2, "Movement")["rows"]:
+		if str(row[0]).begins_with("Move through") and str(row[1]) == "+4 movement": over2 = true
+	_check(over2 and _near_ok(r2, s2) and RR.near_range_example(r2)["cost"] == 3.0 * (RR.near_range_example(r2)["best"] - 1),
+		"a changed RANGE_STEP and MOVE_BASE.over show on the page")
 	# 2b. no sentence repeats row after row (issue 1454 run 1b, Neon): within a section or a faction group each detail is
 	# said once; a trait several guns share sits once in the group's lead
 	var repeats: Array = []
