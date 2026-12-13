@@ -19,6 +19,9 @@ extends RefCounted
 ##   tick_divider(k)          an engraved groove with hex-spaced ticks.
 ##   arc_wedge(k, ...)        an engraved annular wedge on 60-degree steps (arcs, sectors, facings).
 ##   calibration_ring(k, ...) restrained Hollow Sun calibration ticks round a dark core.
+##   button(b, k) / primary(b, k) / go(b, k) / keycap(text, k)   the ST-3 command button (issue 3370 run 5): a raised
+##                            steel face with a thin lit rim, the ember-barred primary, the filled ember go button and the
+##                            separate keycap pill; cmd_box() and keycap_box() serve the same art to custom-drawn controls.
 ##
 ## Utility versus identity (check 5): UTILITY for Settings, key hints, save and load, accessibility and raw hit % tables;
 ## IDENTITY for the active ship deck, the pinned target card, the shipyard arc bench and the sector jump map.
@@ -74,6 +77,21 @@ const ART_SPECS := {
 	"t3_key_hover": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
 	"t3_key_pressed": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 7.0, 12.0, 5.0]},
 	"t3_key_disabled": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
+	# Issue 3370 run 5: the ST-3 command button, its ember-barred primary, the filled ember go button and the keycap.
+	# A raised command button keeps a 2 px drop shadow inside its bottom margin.
+	"t3_cmd_normal": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_hover": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_pressed": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 7.0, 12.0, 7.0]},
+	"t3_cmd_disabled": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_active": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_primary_normal": {"size": Vector2(96, 40), "margins": [16.0, 8.0, 8.0, 8.0], "pad": [18.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_primary_hover": {"size": Vector2(96, 40), "margins": [16.0, 8.0, 8.0, 8.0], "pad": [18.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_primary_pressed": {"size": Vector2(96, 40), "margins": [16.0, 8.0, 8.0, 8.0], "pad": [18.0, 7.0, 12.0, 7.0]},
+	"t3_cmd_ember_normal": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_ember_hover": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 8.0]},
+	"t3_cmd_ember_pressed": {"size": Vector2(96, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 7.0, 12.0, 7.0]},
+	"t3_keycap": {"size": Vector2(32, 26), "margins": [6.0, 6.0, 6.0, 7.0], "pad": [7.0, 3.0, 7.0, 5.0]},
+	"t3_keycap_dim": {"size": Vector2(32, 26), "margins": [6.0, 6.0, 6.0, 7.0], "pad": [7.0, 3.0, 7.0, 5.0]},
 }
 
 # ---------------------------------------------------------------- one set of colour meanings (check 3)
@@ -134,10 +152,12 @@ static func _kill(node: Node, key: String) -> void:
 # bevels and grooves scale exactly with the UI, sampled down from the master (never up past 1.4x at k 2.2).
 static var _images := {}
 static var _scaled := {}
+static var _shared := {}
 
 static func clear_static() -> void:
 	_images.clear()
 	_scaled.clear()
+	_shared.clear()
 	force_reduce_motion = null
 
 
@@ -218,6 +238,98 @@ static func well_boxes(style: StringName, k: float) -> Dictionary:
 	}
 	boxes["focus"] = UiF2.focus_box(k)
 	return boxes
+
+
+# ---------------------------------------------------------------- command buttons and keycaps (issue 3370 run 5)
+# The ST-3 button language Ryan picked (Dec 13): one command button for every order, the ember-barred primary for the
+# one main action (End ship), the filled ember button only for the go action (Confirm plan), and keys as small
+# separate keycap pills. kind: "cmd", "primary" or "ember"; state: normal, hover, pressed, disabled or active.
+# For Button controls (Settings, Admiral Desk and any Tier 3 screen): button() puts the ST-3 command button on b with
+# all five states, primary() the ember-barred main action (one per screen), go() the filled ember go action, and
+# keycap() makes a separate key pill for a hint such as "Esc  Back". Text sizes never go under the 17 px floor.
+static func button(b: Button, k := 1.0, kind := "cmd", size_px := 18.0) -> Button:
+	var boxes := {
+		"normal": art_box(_cmd_name(kind, "normal"), k),
+		"hover": art_box(_cmd_name(kind, "hover"), k),
+		"pressed": art_box(_cmd_name(kind, "pressed"), k),
+		"hover_pressed": art_box(_cmd_name(kind, "pressed"), k),
+		"disabled": art_box(_cmd_name(kind, "disabled"), k),
+		"focus": UiF2.focus_box(k),
+	}
+	for st in boxes:
+		b.add_theme_stylebox_override(st, boxes[st])
+	b.set_meta("t3_boxes", boxes)
+	b.set_meta("t3_style", &"command")
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_override("font", GS.sheet_medium())
+	b.add_theme_font_size_override("font_size", px(maxf(size_px, UiScale.MIN_TEXT), k))
+	var ink := UiF2.TEXT_BRIGHT if kind != "ember" else Color("#100c08")
+	b.add_theme_color_override("font_color", colour(&"text") if kind != "ember" else ink)
+	for c in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, ink)
+	b.add_theme_color_override("font_disabled_color", colour(&"disabled"))
+	GS.button_pointer(b)
+	if not b.has_meta("t3_press_wired"):
+		b.set_meta("t3_press_wired", true)
+		b.pressed.connect(func() -> void: press_hold(b))
+	return b
+
+
+static func primary(b: Button, k := 1.0, size_px := 18.0) -> Button:
+	return button(b, k, "primary", size_px)
+
+
+static func go(b: Button, k := 1.0, size_px := 18.0) -> Button:
+	return button(b, k, "ember", size_px)
+
+
+static func keycap(text: String, k := 1.0, dim := false) -> PanelContainer:
+	var cap := PanelContainer.new()
+	cap.name = "T3Keycap"
+	cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cap.add_theme_stylebox_override("panel", art_box("t3_keycap_dim" if dim else "t3_keycap", k))
+	var l := Label.new()
+	l.text = KEYCAP_TEXT.get(text, text)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_override("font", GS.num())
+	l.add_theme_font_size_override("font_size", px(UiScale.MIN_TEXT, k))
+	l.add_theme_color_override("font_color", colour(&"text_quiet") if not dim else colour(&"disabled"))
+	cap.add_child(l)
+	return cap
+
+
+# The short form a keycap prints (a long key name would crowd its label).
+const KEYCAP_TEXT := {"Backspace": "Bksp", "Escape": "Esc", "Return": "Enter"}
+
+
+static func _cmd_name(kind: String, state: String) -> String:
+	match kind:
+		"primary":
+			if state == "disabled":
+				return "t3_cmd_disabled"
+			return "t3_cmd_primary_" + (state if state in ["hover", "pressed"] else "normal")
+		"ember":
+			if state == "disabled":
+				return "t3_cmd_disabled"
+			return "t3_cmd_ember_" + (state if state in ["hover", "pressed"] else "normal")
+	return "t3_cmd_" + (state if state in ["hover", "pressed", "disabled", "active"] else "normal")
+
+
+# Shared read-only boxes for custom-drawn controls (the battle deck draws every frame): never edit a returned box.
+static func cmd_box(kind: String, state: String, k: float) -> StyleBoxTexture:
+	return shared_box(_cmd_name(kind, state), k)
+
+
+static func keycap_box(k: float, dim := false) -> StyleBoxTexture:
+	return shared_box("t3_keycap_dim" if dim else "t3_keycap", k)
+
+
+static func shared_box(name: String, k: float) -> StyleBoxTexture:
+	var key := "%s@%.2f" % [name, snappedf(maxf(k, 0.1), 0.01)]
+	if not _shared.has(key):
+		_shared[key] = art_box(name, k)
+	return _shared[key]
 
 
 # An order well (identity) or a plain key (utility) with the recessed press. Sound and hover cues stay the orders kit's.
