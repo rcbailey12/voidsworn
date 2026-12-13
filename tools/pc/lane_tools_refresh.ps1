@@ -291,6 +291,43 @@ function Test-KeptElsewhere([string]$Relative, [string]$Hash, $Copies, $Snapshot
   }
 }
 
+function Get-LaneStampProof($directory, $relative, $keys) {
+  # Match the shape and path comparison in Assert-CodexToolsVersion. A backup has no live runner_hashes.txt to check.
+  $stamp = [IO.File]::OpenRead((Join-Path $directory $relative))
+  try {
+    if ((Get-FileHash -InputStream $stamp -Algorithm SHA256).Hash -ne $keys[$relative]) { throw 'lane stamp changed during proof' }
+    $stamp.Position = 0
+    $reader = [IO.StreamReader]::new($stamp)
+    try { $record = $reader.ReadToEnd() | ConvertFrom-Json }
+    catch { throw "invalid lane stamp: $($_.Exception.Message)" }
+    finally { $reader.Dispose() }
+  } finally { $stamp.Dispose() }
+  if ($record.version -isnot [string] -or $record.version -cnotmatch '\A[0-9a-f]{12}\z' -or
+      $record.files -isnot [pscustomobject] -or -not $record.runnerHashes) {
+    throw 'invalid lane stamp (expected a tools_live version and file hashes)'
+  }
+  $expected = @{}
+  foreach ($entry in $record.files.PSObject.Properties) {
+    if ($entry.Value -isnot [string] -or $entry.Value -notmatch '\A[0-9a-f]{64}\z') {
+      throw "invalid lane stamp hash for $($entry.Name)"
+    }
+    $expected.Add($entry.Name, $entry.Value)
+  }
+  $fileCount = $expected.Count
+  if (-not $fileCount) { throw 'invalid lane stamp (no file hashes)' }
+
+  $bad = @(foreach ($path in $keys.Keys) {
+    if ($path -ceq $relative -or $path -notlike 'tools/*') { continue }
+    $name = $path.Substring('tools/'.Length).Replace('/','\')
+    if (-not $expected.ContainsKey($name)) { "$name (unexpected)"; continue }
+    if ($keys[$path] -ne $expected[$name]) { "$name (changed)" }
+    $expected.Remove($name)
+  })
+  $bad += @(foreach ($name in $expected.Keys) { "$name (missing)" })
+  if ($bad.Count) { throw "lane stamp does not match its files ($(($bad | Select-Object -First 5) -join ', '))" }
+  return @{ rel = $relative; sha256 = $keys[$relative]; proof = 'lane stamp'; version = $record.version; fileCount = $fileCount }
+}
+
 # Windows PowerShell has no Process.Kill(entireProcessTree). Use the watchdog's Job Object, which contains
 # even the Git for Windows launcher from creation. Files drain binary output without blocking on a full pipe.
 function Invoke-WindowsBackupGit($exe, $Directory, $Arguments, $request, $TimeoutSeconds) {
@@ -509,13 +546,19 @@ function Open-BackupMirrorLock($path, $preview) {
   throw "mirror lock busy after 30 s ($path)"
 }
 
-function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $preview = $false, $guard = $null, $history = @{}) {
+function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $preview = $false, $guard = $null, $history = @{},
+    $stop = $null, [string]$from = '', [string]$before = '') {
   # Both callers hold lane_tools_refresh.lock. Protect the newest three in each lane, then prove every file,
   # including any loose files beside tools. Only a backup that stays can serve as a newer copy.
   Assert-PlainPath (Get-Item -LiteralPath $backupRoot -Force)
   $all = @(Get-ChildItem -LiteralPath $backupRoot -Directory -Force | Where-Object Name -Match "^$($Build)_\d{8}_\d{6}$" |
     Sort-Object Name -Descending)
   if ($all.Count -le $keepBackups) { return }
+  # Janitor may resume partway through this lane or wrap back to the backups before that point.
+  $candidates = @($all[$keepBackups..($all.Count - 1)] | Where-Object {
+    (!$from -or $_.Name -ile $from) -and (!$before -or $_.Name -igt $before)
+  })
+  if (!$candidates.Count -or ($stop -and (& $stop $candidates[0]))) { return }
   $copies = New-Object System.Collections.ArrayList
   $lane = Join-Path $root $Build
   if ((Test-Path -LiteralPath $lane)) { Assert-PlainPath (Get-Item -LiteralPath $lane -Force) }
@@ -532,8 +575,9 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
     $snapshots = @(Get-ChildItem -LiteralPath $sourceRoot -Directory -Force | Where-Object Name -Match '^[0-9a-f]{40}$')
     foreach ($snap in $snapshots) { Assert-PlainPath $snap }
   }
-  for ($i = $keepBackups; $i -lt $all.Count; $i++) {
-    $old = $all[$i]
+  for ($i = 0; $i -lt $candidates.Count; $i++) {
+    $old = $candidates[$i]
+    if ($i -gt 0 -and $stop -and (& $stop $old)) { return }
     $hashTime = [Diagnostics.Stopwatch]::new()
     $readTime = [Diagnostics.Stopwatch]::new()
     $deleteTime = $null
@@ -545,7 +589,11 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
       $files = [Collections.Generic.List[object]]::new()
       $pending = [Collections.Generic.List[object]]::new()
       $unique = 0
+      $stamps = @($oldKeys.Keys -eq 'tools/tools_version.json')
+      if ($stamps.Count -gt 1) { throw 'lane stamp does not match its files (duplicate tools_version.json)' }
+      if ($stamps.Count) { $files.Add((Get-LaneStampProof $old.FullName $stamps[0] $oldKeys)) }
       foreach ($relative in $oldKeys.Keys) {
+        if ($relative -eq 'tools/tools_version.json') { continue }
         $hash = $oldKeys[$relative]
         $file = @{ rel = $relative; sha256 = $hash; proof = (Test-KeptElsewhere $relative $hash $copies $snapshots) }
         $files.Add($file)

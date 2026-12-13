@@ -30,6 +30,7 @@ function run(exe, args, extra = {}) {
 const git = (...args) => run('git', ['-c', 'core.longpaths=true', ...args]).trim();
 const clean = (mode, extra) => run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', janitor, mode], extra);
 const read = f => fs.readFileSync(f, 'utf8');
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex').toUpperCase();
 function put(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, data);
@@ -152,6 +153,32 @@ try {
     put(path.join(backup(lane, 2), 'tools/unique'), 'only here');
     put(path.join(backup(lane, 2), 'extra'), 'also unique');
   }
+  const stamped = n => backup('build_g', n);
+  const version = '1234abcdef56';
+  const stamp = (files, overrides = {}) => JSON.stringify({ version, files, runnerHashes: 'fixture hashes', ...overrides });
+  const batHash = sha256(tree['tools/pc/old.bat']);
+  const validStamp = stamp({ 'pc\\OLD.bat': batHash.toLowerCase(), current: sha256('live') });
+  const stampCases = new Map([
+    [1, [validStamp]],
+    [2, [stamp({ 'pc\\old.bat': batHash, current: sha256('live'), missing: sha256('missing') }), /missing \(missing\)/]],
+    [3, [stamp({ 'pc\\old.bat': batHash }), /current \(unexpected\)/]],
+    [4, [stamp({ 'pc\\old.bat': sha256('changed'), current: sha256('live') }), /pc\\old\.bat \(changed\)/i]],
+    [5, ['{ malformed', /invalid lane stamp/]],
+    [6, [stamp({ current: 'oops' }), /invalid lane stamp hash/]],
+    [7, [stamp({ 'pc\\old.bat': batHash, current: sha256('live') }, { runnerHashes: '' }), /invalid lane stamp/]]
+  ]);
+  put(path.join(root, 'build_g/tools/current'), 'live');
+  for (const [n, [record]] of stampCases) {
+    put(path.join(stamped(n), 'tools/pc/old.bat'), tree['tools/pc/old.bat']);
+    put(path.join(stamped(n), 'tools/current'), 'live');
+    put(path.join(stamped(n), 'tools/tools_version.json'), record);
+  }
+  // A list of matching hashes may prove the stamp, while a separately unproved file keeps the backup.
+  put(path.join(stamped(8), 'tools/unique'), 'never published');
+  put(path.join(stamped(8), 'tools/tools_version.json'), stamp({ unique: sha256('never published') }));
+  for (const n of [9, 10, 11]) {
+    put(path.join(root, 'runner_backups', `build_g_202612${String(n).padStart(2, '0')}_123456`, 'tools/retained'), 'keep');
+  }
   put(path.join(root, 'janitor_keep.txt'), [kept, backup('build_d', 3)].join('\n'));
   const saved = path.join(root, 'board/saved_20261213/pilot_alpha');
   const unreadable = clean('--dry-run', { PC_TEST_PROCESS_LIST_UNREADABLE: '1' });
@@ -161,6 +188,7 @@ try {
   assert.match(dry, /kept .*collision.*existing ship save/, dry);
   assert.match(dry, /would rotate backup build_d_20261201/, dry);
   assert.match(dry, /would rotate backup build_e_20261201/, dry);
+  assert.match(dry, /would rotate backup build_g_20261201/, dry);
   assert.equal((dry.match(/backup history index [\d.,]+ s/g) || []).length, 1, dry);
   assert.match(dry, /backup timing build_e_20261201_123456: hashing [\d.,]+ s, read-back [\d.,]+ s\r?$/m);
   assert.doesNotMatch(dry, /backup timing .*delete/);
@@ -171,8 +199,8 @@ try {
   const commands = read(trace).trim().split('\n').map(line => JSON.parse(line)).filter(e => e.event === 'start');
   const count = arg => commands.filter(e => e.argv.includes(arg)).length;
   assert.equal(count('--full-history'), 1, 'one main path index across all lanes');
-  assert.equal(count('--stdin-paths'), 10, 'one hash batch per backup needing the mirror');
-  assert.equal(count('--batch'), 4, 'one restore batch per mirror-backed rotation');
+  assert.equal(count('--stdin-paths'), 12, 'one hash batch per backup needing the mirror');
+  assert.equal(count('--batch'), 5, 'one restore batch per mirror-backed rotation');
   for (const { home, repo, hold, receipt, result } of jobs.values()) {
     const decision = log.split(/\r?\n/).find(line => line.includes(repo + ' (ship checkout'));
     assert(decision, log);
@@ -206,15 +234,30 @@ try {
   assert.deepEqual(fs.readFileSync(path.join(candidate(6), 'tools/old.bin')), historic);
   assert.match(log, /kept backup build_e_20261206.*1 files found nowhere else/);
   const rows = read(receipts).trim().split('\n').map(line => JSON.parse(line));
-  assert.equal(rows.length, 7, log);
+  assert.equal(rows.length, 8, log);
   const receiptFor = dir => rows.find(r => r.backup === path.basename(dir));
   assert.equal(receiptFor(backup('build', 4)).files[0].proof, 'copy');
   assert.equal(receiptFor(backup('build_d', 4)).files.find(f => f.rel === 'tools/historic').proof, 'snapshot');
   assert.equal(receiptFor(backup('work217', 1)).files[0].repoPath, 'tools/pc/work_issue.bat');
+  assert(!fs.existsSync(stamped(1)), log);
+  const stampFiles = receiptFor(stamped(1)).files;
+  assert.deepEqual(stampFiles.find(f => f.proof === 'lane stamp'), {
+    rel: 'tools/tools_version.json', sha256: sha256(validStamp), proof: 'lane stamp', version, fileCount: 2
+  });
+  assert.equal(stampFiles.find(f => f.rel === 'tools/current').proof, 'copy');
+  assert.equal(stampFiles.find(f => f.rel === 'tools/pc/old.bat').proof, 'mirror');
+  for (const [n, [record, reason]] of stampCases) {
+    if (!reason) continue;
+    const decision = log.split(/\r?\n/).find(line => line.startsWith(`kept backup ${path.basename(stamped(n))}:`));
+    assert.match(decision || '', reason, log);
+    if (n <= 4) assert.match(decision, /lane stamp does not match its files/);
+    assert.equal(read(path.join(stamped(n), 'tools/tools_version.json')), record);
+  }
+  assert.match(log, /kept backup build_g_20261208_123456: it holds 1 files found nowhere else/);
+  assert(fs.existsSync(stamped(8)));
   const receipt = receiptFor(candidate(1));
   assert(Number.isFinite(Date.parse(receipt.time)));
   assert.deepEqual(receipt.files.map(f => f.rel).sort(), Object.keys(tree).sort());
-  const sha256 = bytes => createHash('sha256').update(bytes).digest('hex').toUpperCase();
   for (const file of receipt.files) {
     assert.equal(file.proof, 'mirror');
     assert.equal(file.commit, first);
@@ -247,6 +290,73 @@ throw 'accepted the wrong restore bytes'
     REFRESH: path.join(path.dirname(janitor), 'lane_tools_refresh.ps1'),
     RECORDED_FILE: JSON.stringify(receipt.files.find(f => f.rel.endsWith('.bat')))
   });
+  // Drive the real janitor and resume file through a capped pass. Only the clock and the slow hash are simulated.
+  const timedProfile = path.join(fixture, 'timed-profile');
+  const timedRoot = path.join(timedProfile, 'Downloads', 'voidsworn_test');
+  const timedTools = path.join(fixture, 'timed-tools');
+  const timedJanitor = path.join(timedTools, 'janitor.ps1');
+  const timedRefresh = path.join(timedTools, 'lane_tools_refresh.ps1');
+  const resumeFile = path.join(timedRoot, 'janitor_resume.txt');
+  const timedName = (lane, n) => `${lane}_2026120${n}_123456`;
+  for (const lane of ['build_h', 'build_i']) {
+    for (let n = 1; n <= 6; n++) {
+      const name = timedName(lane, n);
+      put(path.join(timedRoot, 'runner_backups', name, 'local'), name);
+    }
+  }
+  fs.cpSync(path.dirname(janitor), timedTools, { recursive: true });
+  function instrument(file, find, newText) {
+    const source = read(file);
+    assert.equal(source.split(find).length, 2, `expected one hook in ${file}`);
+    put(file, source.replace(find, newText));
+  }
+  instrument(timedJanitor, '$script:clock = [Diagnostics.Stopwatch]::StartNew()',
+    '$script:clock = [pscustomobject]@{ Elapsed = [TimeSpan]::FromSeconds(2) }');
+  for (const [call, stage] of [
+    ['Invoke-FinishedOutputCleanup $dryRun $capSeconds', 'finished outputs'],
+    ['Invoke-RelayStageCleanup $dryRun $capSeconds', 'relay stage'],
+    ['if ($deepRun) { Invoke-DeepCleanup $dryRun $mirror ([int]($capSeconds * 0.72)) }', 'deep folders']
+  ]) {
+    instrument(timedJanitor, call, `${call}\n  Log "time: ${stage} done at $([int]$script:clock.Elapsed.TotalSeconds) s"`);
+  }
+  instrument(timedRefresh, 'function Get-BackupFileKeys([string]$Directory) {', `function Get-BackupFileKeys([string]$Directory) {
+  if ((Split-Path -Leaf $Directory) -eq $env:FIX_SLOW_BACKUP) {
+    Write-Step 'fixture: slow backup hash'
+    $script:clock.Elapsed = [TimeSpan]::FromSeconds(301)
+  }`);
+  const timed = (mode, hour, slow, cap = '300') => run(shell,
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', timedJanitor, mode], {
+      USERPROFILE: timedProfile, PC_TEST_NOW: `2026-12-13T${hour}:00:00Z`, PC_JANITOR_CAP_SECONDS: cap, FIX_SLOW_BACKUP: slow
+    });
+  const h1 = timedName('build_h', 1), h2 = timedName('build_h', 2), h3 = timedName('build_h', 3);
+  const i1 = timedName('build_i', 1), i2 = timedName('build_i', 2), i3 = timedName('build_i', 3);
+  const backupDecisions = output => [...output.matchAll(/^kept backup (build_[hi]_\d{8}_\d{6}):/gm)].map(match => match[1]);
+  const firstPass = timed('--low-space', '12', h3);
+  const slowAt = firstPass.indexOf('fixture: slow backup hash');
+  assert(slowAt >= 0, firstPass);
+  for (const [stage, cap] of [
+    ['finished outputs', 300], ['relay stage', 300], ['Neon worktrees', 135], ['deep folders', 216],
+    ['lanes and runner records', 75], ['TEMP folders', 180], ['job folders', 300], ['abandoned ship checkouts', 300]
+  ]) {
+    const done = new RegExp(`time: ${stage} done at (\\d+) s`).exec(firstPass);
+    assert(done && done.index < slowAt && Number(done[1]) < cap, firstPass);
+  }
+  assert.deepEqual(backupDecisions(firstPass), [h3]);
+  const stopped = name => `time cap: stopped the backup folders at ${name} after 301 s (cap 300 s); the next run starts there`;
+  assert(firstPass.includes(stopped(h2)), firstPass);
+  assert.equal(read(resumeFile).trim(), `backup ${h2}`);
+  const preview = timed('--dry-run', '13', h2);
+  assert.deepEqual(backupDecisions(preview), [h2]);
+  assert(preview.includes(stopped(h1)), preview);
+  assert.equal(read(resumeFile).trim(), `backup ${h2}`, 'dry run does not advance the cursor');
+  const nextPass = timed('--low-space', '13', h2);
+  assert.deepEqual(backupDecisions(nextPass), [h2]);
+  assert(nextPass.includes(stopped(h1)), nextPass);
+  assert.equal(read(resumeFile).trim(), `backup ${h1}`);
+  const wrap = timed('--low-space', '14', '');
+  assert.deepEqual(backupDecisions(wrap), [h1, i3, i2, i1, h3, h2]);
+  assert(!fs.existsSync(resumeFile), wrap);
+
   // Probe the lock inside each step of the real rotation. Only the timed-out cat-file uses a fake Git.
   const probe = backup('build_f', 1);
   put(path.join(probe, 'tools/old.bin'), historic);
@@ -332,5 +442,5 @@ Remove-OldBackups -mirror $mirror
   for (const stage of ['receipt', 'delete']) assert.equal(checks.split('unlocked ' + stage).length, 2, checks);
   assert.deepEqual(fs.readFileSync(path.join(probe, 'tools/old.bin')), historic);
   assert.deepEqual(fs.readdirSync(temp).filter(name => name !== 'pids').sort(), scratch, checks);
-  console.log('PASS #3773 ship checkout, patch restoration, stage 7 recovery, activity and history holds, batched rotation, receipt replay, mismatch hold, disk report, Git tree timeout, lock scope, busy lock and timings');
+  console.log('PASS #3773 ship checkout, patch restoration, stage 7 recovery, activity and history holds, batched rotation, receipt replay, lane stamp proof and holds, cleanup order and backup resume, disk report, Git tree timeout and lock scope');
 } finally { removeTestDir(fixture); }

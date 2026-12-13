@@ -514,6 +514,9 @@ priority and defers only the nightly repack/GC, the manifest drift check and the
 **Abandoned ship jobs and lane backups (issue 3773).** The automatic janitor, including `--low-space`, checks both.
 Use `--dry-run` to preview decisions. Read the before and after free bytes on C: in the report. Shared Git objects
 can make the listed folder sizes much larger than the space recovered.
+Both scans run after the existing cleanup steps and use the time left in the run. The lane backup scan finishes
+the backup in progress, then logs the first backup it could not start. A live run saves that name in
+`janitor_resume.txt` so the next run starts there and wraps around after the other lanes.
 
 - A job with `ship_job_running.bat` and an `out\result.txt` ship receipt can lose only its plain `repo` clone on branch
   `shipjob`. The receipt must have a final PASS or FAIL and be untouched for more than 72 hours. Running processes,
@@ -525,10 +528,14 @@ can make the listed folder sizes much larger than the space recovered.
   `stage7_replaced\` there. Other edits and untracked files, including ignored files outside known Godot import
   caches, keep the checkout. The job root, `out\`, `out_before_*\`, receipts and stills stay in place.
 - In `runner_backups\`, the newest three `<build>_YYYYMMDD_HHMMSS` folders per lane always stay. The janitor and
-  rotating refresh share the refresh lock and the same checks. Each older file needs identical bytes in live tools,
+  rotating refresh share the refresh lock and the same checks. Standard file proofs are identical bytes in live tools,
   a retained newer backup or a saved main snapshot, or a verified restore from `repo-mirror.git`. Files outside
   `tools/` need a retained copy. One unproved file keeps the entire backup. The log counts unmatched files.
   `-NoRotate` installs leave all backups alone.
+- The Codex `tools_version.json` stamp at the root of a backup's `tools/` folder proves its own bytes when it has
+  a tools_live version and runner hashes and lists exactly the other files with matching SHA-256 hashes.
+  An invalid stamp or a missing, unexpected or changed tools file keeps the backup and the log gives the reason.
+  Every other file still needs its own proof.
 - A mirror restore needs that blob at that path in a commit reachable from `refs/heads/main`. Lane `tools/<rel>`
   maps to repo `tools/<rel>`, except for `work217`, which installs `tools/pc/<rel>`. Rotation hashes the candidates
   in a batch and indexes main history once per run outside the mirror lock. Main only advances (R75).
@@ -541,7 +548,8 @@ can make the listed folder sizes much larger than the space recovered.
   and read-back. Live runs also time each removal.
 - Before removal, rotation appends and reads back one line in `runner_backups\rotated_backups.jsonl`. A write or
   readback failure keeps the backup. Each line gives the backup name, UTC time and each file's relative path,
-  SHA-256 and proof (`copy`, `snapshot` or `mirror`). For a mirror proof, read the recorded blob with
+  SHA-256 and proof (`copy`, `snapshot`, `mirror` or `lane stamp`). A lane stamp proof also records the version
+  and the number of files it lists. For a mirror proof, read the recorded blob with
   `git cat-file blob` in the mirror, preserve binary output, apply the recorded transform (`none` or `lf_to_crlf`)
   and check the hash. The receipt also gives the commit and repo path. Dry runs write no receipt.
 

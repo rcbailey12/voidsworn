@@ -1200,11 +1200,11 @@ function Test-PlainResumeFile($path) {
   return ($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
 }
 function Read-JanitorResume($path) {
-  $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = ''; deep = '' }
+  $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = ''; deep = ''; backup = '' }
   if (-not (Test-PlainResumeFile $path)) { Log "resume file ignored: $path is not a plain file"; return $resume }
   try {
     foreach ($line in [IO.File]::ReadAllLines($path)) {
-      if ($line -match '\A(lane|temp|neon|bench|shots|root|deep) (.+)\z') { $resume[$Matches[1]] = $Matches[2] }
+      if ($line -match '\A(lane|temp|neon|bench|shots|root|deep|backup) (.+)\z') { $resume[$Matches[1]] = $Matches[2] }
     }
   } catch {}
   return $resume
@@ -1801,29 +1801,40 @@ function Clear-AbandonedShipCheckouts($dryRun, $mirror, $limit) {
     }
   }
 }
-function Clear-LaneBackups($dryRun, $mirror, $limit) {
+function Clear-LaneBackups($dryRun, $mirror, $limit, $start) {
   $script:cleanupKind = 'finished lane backups'
   $backups = Join-Path $root 'runner_backups'
   if (-not (Test-Path -LiteralPath $backups -PathType Container)) { return }
   try {
     Assert-PlainDirectory (Get-Item -LiteralPath $backups -Force)
+    $backupName = '\A(build(?:_[b-m])?|work217)_\d{8}_\d{6}\z'
     $lanes = @(Get-ChildItem -LiteralPath $backups -Directory -Force | ForEach-Object {
-      if ($_.Name -match '\A(build(?:_[b-m])?|work217)_\d{8}_\d{6}\z') { $Matches[1] }
+      if ($_.Name -match $backupName) { $Matches[1] }
     } | Sort-Object -Unique)
+    $startLane = if ($start -match $backupName) { $Matches[1] }
+    $passes = @(
+      foreach ($laneName in (Get-Rotated $lanes $lanes $startLane)) {
+        @{ Lane = $laneName; From = $(if ($laneName -eq $startLane) { $start }) }
+      }
+      # Visit all other lanes before wrapping to the earlier candidates in the starting lane.
+      if ($lanes -contains $startLane) { @{ Lane = $startLane; Before = $start } }
+    )
     # All lanes use the same main history, even though each imports its own refresh settings.
     $backupHistory = @{}
-    foreach ($laneName in $lanes) {
+    foreach ($pass in $passes) {
       if ((Test-DeepTarget) -or (Cleanup-Paused)) { return }
-      if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: lane backups remain to be checked'; return }
+      $laneName = $pass.Lane
       $refreshLock = $null
       try {
         # Never start a refresh. Import only the proof used by a rotating install, under its own lock.
         . (Join-Path $PSScriptRoot 'lane_tools_refresh.ps1') -Build $laneName -BackupLibrary
         $refreshLock = Open-CleanupLock (Join-Path $root 'lane_tools_refresh.lock') $dryRun
-        Remove-OldBackups -mirror $mirror -preview $dryRun -history $backupHistory -guard {
+        Remove-OldBackups -mirror $mirror -preview $dryRun -history $backupHistory -from $pass.From -before $pass.Before -stop {
+          param($candidate)
+          return (Test-JanitorCap 'backup' $candidate.Name $limit) -or (Cleanup-Paused)
+        } -guard {
           param($candidate)
           if ((Test-DeepTarget) -or (Cleanup-Paused)) { return $false }
-          if ($script:clock.Elapsed.TotalSeconds -ge $limit) { Log 'time cap: lane backups remain to be checked'; return $false }
           Step-JanitorGpu
           $script:boardKeep = Read-JanitorKeepList
           if (Get-BoardKeepReason $candidate.FullName) { throw 'on the Board keep list' }
@@ -1832,6 +1843,7 @@ function Clear-LaneBackups($dryRun, $mirror, $limit) {
         }
       } catch { Log "kept lane backups $laneName ($($_.Exception.Message))" }
       finally { if ($refreshLock) { $refreshLock.Dispose() } }
+      if ($script:resume.backup) { return }
     }
   } catch { Log "kept lane backups ($($_.Exception.Message))" }
 }
@@ -2845,8 +2857,6 @@ try {
   $script:finishedOutputHolds = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   $script:dryRemovedOutputPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   if (-not (Test-DeepTarget)) {
-    Clear-AbandonedShipCheckouts $dryRun $mirror $capSeconds
-    Clear-LaneBackups $dryRun $mirror $capSeconds
     Clear-BoardRelayClones $dryRun $mirror $capSeconds
     Invoke-FinishedOutputCleanup $dryRun $capSeconds
     Invoke-RelayStageCleanup $dryRun $capSeconds
@@ -2962,9 +2972,16 @@ try {
     }
   }
   Log "time: job folders done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+  # These scans use the time left after every older cleanup step has had its turn.
+  if (-not (Test-DeepTarget)) {
+    Clear-AbandonedShipCheckouts $dryRun $mirror $capSeconds
+    Log "time: abandoned ship checkouts done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+    Clear-LaneBackups $dryRun $mirror $capSeconds $resumeAt.backup
+    Log "time: lane backups done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+  } else { $script:resume.backup = $resumeAt.backup }
   if (-not $dryRun) {
     if (-not $deepRun) { $script:resume.deep = $resumeAt.deep }
-    $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root','deep')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
+    $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root','deep','backup')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
     Write-JanitorResume $resumePath ([string[]]$lines)
     # Save every scan cursor before doing mirror maintenance outside the scan budget.
     if ($trigger -eq '--nightly') { Invoke-StorageUpkeep $root $now $false }
