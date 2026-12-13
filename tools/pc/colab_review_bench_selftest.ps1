@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import uuid
 
 from PIL import Image, ImageChops
 import review
@@ -126,6 +127,31 @@ assert review.label(plan, plan["ships"][0]) == "fleet_review_fixture @ f185d7ff8
 assert not (fleet / f"assets/ships/{code}/{code}_damage.glb").exists()
 assert (fleet / "assets/ships/Other/Other.glb").read_bytes() == original_shared[str(Path("assets/ships/Other/Other.glb"))]
 assert tree(shared) == original_shared and tree(run) == original_run
+
+# The hull probe seeds gen with tab-indented JSON before the fresh bench copy.
+# The pinned checkout already has its own assets/ships manifest.
+owner = uuid.uuid4().hex
+scratch = root / ("voidsworn-run-" + owner)
+checkout = scratch / "repo"
+project = checkout / "godot"
+cache = project / "gen/manifest.json"
+cache.parent.mkdir(parents=True)
+cache.write_text(json.dumps(review.read(fleet / "gen/manifest.json"), indent="\t"), encoding="utf-8")
+put(project / "assets/ships/manifest.json", {"ships": {}})
+(scratch / ".voidsworn-run-owner").write_text(owner, encoding="ascii")
+private = tree(fleet)
+for folder in ("gen", "assets/ships"):
+    result = subprocess.run(["robocopy", fleet / folder, project / folder, "/E", "/XC", "/XN", "/XO",
+                             "/R:1", "/W:1"], stdout=subprocess.DEVNULL)
+    assert result.returncode < 8, result.returncode
+assert cache.read_bytes() != (fleet / "gen/manifest.json").read_bytes()
+env = dict(os.environ, TEMP=str(scratch), LB_SHIPS=str(fleet), LB_FRESH="1", CRB_BENCH_HOOK="1")
+subprocess.run([tools / "pc/jobs/colab_review_bench.bat", checkout], env=env, check=True)
+for folder in ("gen", "assets/ships"):
+    assert tree(project / folder) == tree(fleet / folder)
+assert tree(fleet) == private and tree(shared) == original_shared
+print("PASS fresh bench replaces both pre-existing manifests and preserves the private and installed fleets")
+
 selected = review.verified_plan(runner, run, f"{other}, {missing}", recipes, pin)
 assert [ship["id"] for ship in selected["ships"]] == [other]
 
