@@ -305,7 +305,7 @@ def build(K):
                 return True
         return False
     # Issue 3864 r5: the Destroyer's machined panel finish (hegemony_H8.py): each plate's milled service slot and bolt seats are
-    # real wells with the dark liner as their floor, and the finer 0.75 tooling unit keeps the plates flush (R540)
+    # real wells with their own floor, and the finer 0.75 tooling unit keeps the plates flush (R540)
     for nm_, rs_, spec in plate_jobs:
         floors = {}
         acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True), floor_faces=floors,
@@ -313,7 +313,9 @@ def build(K):
         for m_, (V_, F_) in acc.items():
             if V_:
                 obj = K._obj('O3_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull')
-                HP.finish_wells(obj, floors.get(m_, []), _k.mat('dark'))
+                # r7 (Neon r2: pitch-black patches in the slots): the slot floors take the recessed grey, the Navy's recessed field
+                # tone (hgrey2), not the near-black liner; on a half plate the slot is most of the plate and read as a black hole
+                HP.finish_wells(obj, floors.get(m_, []), _k.mat('hgrey2'))
         K.built.append(dict(id='O3_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
                             subs=['panel', 'seam', 'module']))
 
