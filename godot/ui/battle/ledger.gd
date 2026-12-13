@@ -1274,10 +1274,10 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			elif key == "reload":
 				label = "Reload"
 			elif id == "rotl":
-				label = "Turn"
+				label = "Turn L"
 				key = "turn_left"
 			elif id == "rotr":
-				label = "Turn"
+				label = "Turn R"
 				key = "turn_right"
 			var tip_head := original
 			if id == "brace" and not ("(" in tip_head):
