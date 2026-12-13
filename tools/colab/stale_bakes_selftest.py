@@ -229,11 +229,30 @@ class StaleBakes(unittest.TestCase):
         (ex / "V1_export.json").write_text("{}")  # a partial leftover: metadata only
         self.assertFalse(stale_bakes.cached_export(out, ex, "x_S1", "a" * 40, 512, 4, "V1"))
         glb(ex / "V1.glb", b"\0" * 8)
+        (ex / "export_status.txt").write_text("FAILED: hard point check\n")  # export7 wrote the GLB, then failed
+        (out / "proxy_receipt.json").write_text(json.dumps(stale_bakes.export_receipt(ex, "x_S1", "a" * 40, 512, 4)))
+        self.assertFalse(stale_bakes.cached_export(out, ex, "x_S1", "a" * 40, 512, 4, "V1"))
+        (ex / "export_status.txt").write_text("WRITTEN V1\n")
         (out / "proxy_receipt.json").write_text(json.dumps(stale_bakes.export_receipt(ex, "x_S1", "a" * 40, 512, 4)))
         self.assertTrue(stale_bakes.cached_export(out, ex, "x_S1", "a" * 40, 512, 4, "V1"))
         self.assertFalse(stale_bakes.cached_export(out, ex, "x_S1", "a" * 40, 4096, 64, "V1"))  # other settings
         glb(ex / "V1.glb", b"\1" * 8)  # changed after the receipt
         self.assertFalse(stale_bakes.cached_export(out, ex, "x_S1", "a" * 40, 512, 4, "V1"))
+
+
+    def test_worktree_must_be_clean_at_the_exact_pin(self):
+        import stale_bakes
+        moved = self.change({"tools/recipe/gamedata.py": "T = 9\n"})
+        scratch = Path(self.tmp.name) / "wt_scratch"
+        wt = stale_bakes.worktree(scratch, self.base)
+        self.assertTrue(stale_bakes.clean_at(wt, self.base))
+        (wt / "tools/recipe/gamedata.py").write_text("T = 5\n")  # edited by hand
+        self.assertFalse(stale_bakes.clean_at(wt, self.base))
+        fresh = stale_bakes.worktree(scratch, self.base)
+        self.assertNotEqual(fresh, wt)
+        self.assertTrue(stale_bakes.clean_at(fresh, self.base))
+        subprocess.run(["git", "-C", str(fresh), "checkout", "-q", "--detach", moved], check=True)  # moved commit
+        self.assertNotIn(stale_bakes.worktree(scratch, self.base), (wt, fresh))
 
 
 if __name__ == "__main__":

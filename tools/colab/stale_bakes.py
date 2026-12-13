@@ -443,11 +443,25 @@ def export_diff(a, b):
     return differ
 
 
+def clean_at(wt, sha):
+    """True when the worktree's HEAD is exactly sha and nothing in it is changed or added."""
+    def run(*args):
+        return subprocess.run(["git", "-C", str(wt), *args], capture_output=True, text=True)
+    head = run("rev-parse", "HEAD")
+    return head.returncode == 0 and head.stdout.strip() == sha and run("status", "--porcelain").stdout == ""
+
+
 def worktree(scratch, sha):
-    wt = scratch / ("wt_" + sha[:12])
+    """A clean worktree at exactly sha; one that moved or was edited is skipped for a fresh one, never trusted."""
+    base = scratch / ("wt_" + sha[:12])
+    wt, n = base, 1
+    while (wt / ".git").exists() and not clean_at(wt, sha):
+        n += 1
+        wt = base.with_name(f"{base.name}_{n}")
     if not (wt / ".git").exists():
         git("worktree", "prune")  # a scratch folder removed by hand leaves a stale registration
         git("worktree", "add", "--detach", str(wt), sha)
+    runner.require(clean_at(wt, sha), f"Worktree {wt} is not a clean checkout of {sha}")
     return wt
 
 
@@ -465,7 +479,17 @@ def cached_export(out, ex, name, sha, res, samples, code):
         record = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return ((code + ".glb") in record.get("files", {}) and record == export_receipt(ex, name, sha, res, samples))
+    return ((code + ".glb") in record.get("files", {}) and export_written(ex, code)
+            and record == export_receipt(ex, name, sha, res, samples))
+
+
+def export_written(ex, code):
+    """export7's own verdict: it writes WRITTEN <code> last, after its final checks (its exit code is not reliable)."""
+    try:
+        line = (ex / "export_status.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    return line.split("  ")[0] == f"WRITTEN {code}"
 
 
 def proxy_export(name, sha, scratch, blender, res, samples):
@@ -482,14 +506,24 @@ def proxy_export(name, sha, scratch, blender, res, samples):
     out.mkdir(parents=True)
     env = {**os.environ, "R209_SHIP": str(wt / "tools/recipe/ships" / (name + ".json")), "R209_HULL": "sheet_hull",
            "PYTHONHASHSEED": "0", "RECIPE_SKIP_LOD_BENCH": "1"}
-    for log, argv in (("bake.log", [blender, "-b", "-P", str(wt / "tools/blender/r209/bake_sheet.py"), "--",
-                                    str(out), "none", "none", s["cell"], str(res), str(samples)]),
-                      ("export7.log", [blender, "-b", str(out / (s["cell"] + ".blend")), "-P",
-                                       str(wt / "tools/recipe/export7.py"), "--", env["R209_SHIP"], str(ex)])):
+    env["BLENDER"] = blender
+    mod = runner_at(sha)  # that pin's own Blender command line (factory startup, python exit code)
+    original = os.environ.get("BLENDER")
+    os.environ["BLENDER"] = blender
+    try:
+        bake = mod.blender(wt / "tools/blender/r209/bake_sheet.py", out, "none", "none", s["cell"], res, samples)
+        export = mod.blender(wt / "tools/recipe/export7.py", env["R209_SHIP"], ex, scene=out / (s["cell"] + ".blend"))
+    finally:
+        if original is None:
+            os.environ.pop("BLENDER", None)
+        else:
+            os.environ["BLENDER"] = original
+    for log, argv in (("bake.log", bake), ("export7.log", export)):
         with (out / log).open("w", encoding="utf-8") as f:
             done = subprocess.run(argv, cwd=wt, env=env, stdout=f, stderr=subprocess.STDOUT)
         runner.require(done.returncode == 0, f"{name} at {sha[:8]}: {log} failed (see {out / log})")
-    runner.require((ex / (s["game_code"] + ".glb")).is_file(), f"{name} at {sha[:8]}: export7 wrote no GLB in {ex}")
+    runner.require((ex / (s["game_code"] + ".glb")).is_file() and export_written(ex, s["game_code"]),
+                   f"{name} at {sha[:8]}: export7 did not report WRITTEN {s['game_code']} (see {out / 'export7.log'})")
     (out / "proxy_receipt.json").write_text(json.dumps(export_receipt(ex, name, sha, res, samples), indent=1) + "\n",
                                             encoding="utf-8")
     return ex
