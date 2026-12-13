@@ -128,6 +128,7 @@ headless|rules/test/rules_1560_test.gd|-|-|issue 1560 and R396: battle rules aud
 headless|rules/test/boss_1885_test.gd|-|-|issue 1885: half-hull escorts flee below the rout threshold and only the boss's death wins the fight
 headless|rules/test/boss_mutual_kill_3796_test.gd|-|-|issue 3796 (R579): the boss dying in the same blow as the last player capital (ram either way, turn tick, braced counter-fire) wins, and a lone fleet loss stays fleet_lost
 headless|rules/test/board_lost_3837_test.gd|-|-|issue 3837: a board hook that kills the target or the boarder after the boarders commit leaves the attempt spent and emits one "lost" board event plus a log line
+headless|scenes/battle/test/board_lost_click_3837_check.gd|-|-|issue 3837 (Artoo on PR 3843): a boarding click that commits and then loses its target or boarder to a board hook is accepted (lost event, Board mode ends, no Out of reach toast); an out-of-reach click still gets the toast
 headless|rules/test/rules_1650_test.gd|-|-|issue 1650: the three Mastery III signatures the bot battles rarely reach (stern torpedo, double kill chain, pack bite on the prey)
 headless|rules/test/rules_2205_test.gd|-|-|issue 2205: live battle and campaign audit regressions
 headless|rules/test/rules_2204_test.gd|-|-|issue 2204: first rear hits, one-round acid aim, a lasting private wing, the escort wall, and limited reserve carrier launches

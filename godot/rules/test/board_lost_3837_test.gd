@@ -18,6 +18,8 @@ func _init() -> void:
 		["hook kills the target: attempt spent, one lost event, log line", func(): return run("target")],
 		["hook kills the boarder: attempt spent, one lost event, log line", func(): return run("boarder")],
 		["control: hook kills nobody, the boarding resolves as before", func(): return run("")],
+		["BattleAPI.board: a lost attempt is an accepted command (true, version moves on)", func(): return run("target", true)],
+		["BattleAPI.board: a hook that kills the boarder is accepted too", func(): return run("boarder", true)],
 	]
 	var fails := 0
 	for c in cases:
@@ -27,7 +29,7 @@ func _init() -> void:
 	print("board_lost_3837: %d of %d passed" % [cases.size() - fails, cases.size()])
 	quit(0 if fails == 0 else 1)
 
-func run(kill: String) -> Array:
+func run(kill: String, via_api := false) -> Array:
 	# Two ships a side so a death in the hook never ends the battle.
 	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "corsair", "fleet": ["c_reaver", "c_reaver"], "fac": "hegemony",
 		"enemies": ["h_picket", "h_picket"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
@@ -50,11 +52,23 @@ func run(kill: String) -> Array:
 		var victim = t if kill == "target" else (u if kill == "boarder" else null)
 		if victim != null:
 			victim["hp"] = 0; R.killUnit(victim, null)
-	R.events_on = true; R.events = []
-	var ok: bool = R.boardUnit(u, t)
+	var ok: bool
+	var evs: Array
+	if via_api:
+		# issue 3837 Artoo review: the click path reads this return; a spent attempt must never read as "Out of reach"
+		api.take_events(); var v0: int = api.version
+		ok = api.board(u["id"], t["id"])
+		evs = api.take_events()
+		R.hook_cb = null
+		if not ok: return [false, "BattleAPI.board returned false for an accepted attempt"]
+		if api.version == v0: return [false, "API version did not move on after a spent attempt"]
+	else:
+		R.events_on = true; R.events = []
+		ok = R.boardUnit(u, t)
+		evs = R.events
 	R.hook_cb = null
 	var boards := []
-	for e in R.events:
+	for e in evs:
 		if e.get("t") == "board": boards.append(e)
 	var spent: bool = u["mp"] == 0 and R.jt(u.get("boarded")) and R.jt(u.get("repel"))
 	for w in u["weapons"]:
@@ -66,7 +80,7 @@ func run(kill: String) -> Array:
 	if kill == "":
 		if not ok or be["result"] == "lost": return [false, "control did not board (ok %s, result %s)" % [ok, be["result"]]]
 		return [true, ""]
-	if ok: return [false, "boardUnit returned true after the hook killed the " + kill]
+	if ok and not via_api: return [false, "boardUnit returned true after the hook killed the " + kill]
 	if be["result"] != "lost" or be.get("why") != kill or be["unit"] != u["id"] or be["target"] != t["id"]:
 		return [false, "wrong event %s" % JSON.stringify(be)]
 	var want: String = (String(t["name"]) + " is destroyed before " + String(u["name"]) + "'s boarders can cross.") if kill == "target" \
