@@ -1,0 +1,20 @@
+{
+ "camera": {
+  "az": 17.930911768952498,
+  "el": 21.887292416933892,
+  "roll": 31.964577314359737,
+  "dist": 6.246376029220189,
+  "focal": 5377.526357691106,
+  "cx": 462.1848230735869,
+  "cy": 459.0453675978572,
+  "target": [
+   0.0,
+   0.0,
+   0.0
+  ]
+ },
+ "image": 1024,
+ "source": "tools/blender/build_sheets/ships/deathless_E14_camera.json",
+ "r209_scale": 0.10486379220692982,
+ "note": "Converted from the sheet camera of record by contrib/opus/tools/issue3830/sheet_camera_to_recipe.py (issue 3830): the automatic stage 3 fit matched the concept sky, not the ship."
+}
