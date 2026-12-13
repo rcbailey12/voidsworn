@@ -2,7 +2,7 @@
  "code": "hegemony_H9E",
  "sheet_version": 2,
  "kit": "tools/blender/kits/hegemony/parts.py",
- "routes_note": "Kit parts use the shared Directorate builders. The saddle, jacket, collar, octagonal bore liner, hoops, module rings, viewport sashes and flank channels are authored for H9E. The crew panes and mullions use the Directorate slit builder.",
+ "routes_note": "Kit parts use the shared Directorate builders. The saddle, jacket, bow block (issue 3807), hoops, module rings, viewport sashes and flank channels are authored for H9E. The crew panes and mullions use the Directorate slit builder.",
  "turret_marking": "T1 and T2 pivot at their kit rings with parented turning meshes. I1 is a fixed accelerator.",
  "parts": [
   {
@@ -192,7 +192,7 @@
    "route": "hand-built"
   },
   {
-   "name": "Bow collar",
+   "name": "Bow block",
    "route": "hand-built"
   }
  ],
