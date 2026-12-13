@@ -19,7 +19,7 @@ set "LABEL=3370"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot"
 rem ---- FILL 4 and 5: exact 40-character commits; OLD may be left empty for a one-commit job
-set "PIN_NEW=__PIN__"
+set "PIN_NEW=d8f16487dcd0f6299b6f7869f77e8f2838defa59"
 set "PIN_OLD="
 rem Warm checkout and shared world bakes by default. For a fresh or cold-cache proof, set the corresponding switch to 0
 rem and state why in OJ_COLD_SLOT_REASON or OJ_COLD_WORLD_REASON. Use OJ_SLOT_KIND=cpu for headless-only checks.
