@@ -1402,7 +1402,9 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	_token_ships.clear()
 	var fs = C.flagshipOf()
 	var h = null
-	if fs != null: h = _hull(C.RUN["fac"], str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
+	# Issue 3755: each ship draws its own faction's model (a captured Meridian hull in a Sunward fleet is a Meridian
+	# hull); the run faction only drives the marker's glow and light below.
+	if fs != null: h = _hull(C.factionOfTpl(fs["tpl"]), str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
 	if h != null:
 		t.add_child(h)
 		_add_engine_mounts(h)
@@ -1416,7 +1418,7 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	var esc = C.RUN["fleet"].filter(func(x): return fs == null or x["uid"] != fs["uid"])
 	esc = C.ssort(esc, func(a, b): return float(C.or_(C.HULLS[b["tpl"]].get("cp"), 1)) - float(C.or_(C.HULLS[a["tpl"]].get("cp"), 1)))
 	for i in range(min(2, esc.size())):
-		var e = _hull(C.RUN["fac"], str(C.HULLS[esc[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
+		var e = _hull(C.factionOfTpl(esc[i]["tpl"]), str(C.HULLS[esc[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
 		if e != null:
 			e.position = Vector3(-3.8, -0.4, 3.0 if i == 0 else -3.0); t.add_child(e)
 			_add_engine_mounts(e)

@@ -13,6 +13,7 @@ class CampaignProbe extends RefCounted:
 	var RUN := {"fac": "hegemony", "fleet": [{"uid": "lead", "tpl": "lead"}, {"uid": "escort", "tpl": "escort"}]}
 	var HULLS := {"lead": {"cls": "Cruiser", "cp": 4}, "escort": {"cls": "Frigate", "cp": 2}}
 	func flagshipOf() -> Dictionary: return RUN["fleet"][0]
+	func factionOfTpl(_tpl) -> String: return RUN["fac"]   # issue 3755: the map asks each hull for its own faction
 	func ssort(items: Array, less: Callable) -> Array:
 		items.sort_custom(less)
 		return items
