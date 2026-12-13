@@ -9,19 +9,18 @@ const { pathToFileURL } = require('node:url');
 const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
 const { buildChecks, standingShards, selectionSkips } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
-const { BROWSER_ROWS } = require('../../../tools/ci/select_checks');
+const { BROWSER_ROWS, ROW_GROUPS } = require('../../../tools/ci/select_checks');
 
 const root = path.resolve(__dirname, '../../..');
 const planFile = path.join(root, 'tools/ci/plan.js');
-const planFiles = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_checks.js'].map(name => 'tools/ci/' + name);
+const planFiles = ['plan.js', 'select_checks.js', 'docs_only.js', 'pr_checks.js', 'pr_dedup.js'].map(name => 'tools/ci/' + name);
 const policyFiles = [...planFiles, 'tools/pc/facts.json',
   ...['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint', 'board_logs']
     .map(name => 'contrib/opus/tools/' + name + '.js')];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-plan-2787-'));
 const allShards = '[1,2,3,4,5]';
-const pcRows = 'opus_job_head_tests,runner_cleanup_tests,opus_job_slots_tests,janitor_free_space_1739_tests,janitor_r455_tests,' +
-  'runner_job_tests,janitor_r505_tests,helper_clone_tests,relay_push_tests,mirror_lock_tests,lane_tools_refresh_selftest';
-const bookRows = 'seat_facts_tests,retired_names_lint';
+// fast_selection_test pins the exact ordered inventory independently of both CLIs.
+const skippedExcept = (...running) => ROW_GROUPS.filter(g => !running.includes(g.what)).flatMap(g => g.rows).join(',');
 const browserRows = BROWSER_ROWS.join(',');
 const python = process.platform === 'win32' ? 'python' : 'python3';
 const bash = process.platform === 'win32' ? path.join(process.env.ProgramFiles, 'Git/bin/bash.exe') : 'bash';
@@ -48,15 +47,20 @@ function runPlan(args, options = {}) {
 
 function samples() {
   const cases = [
-    ['docs', 'docs/notes.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game,seat_facts_tests'],
-    ['docs plan', 'docs/plans/pc/guard.md', 'none', '[]', 0, false, pcRows + ',r1_tests,naming_lint_game'],
-    ['effects', 'godot/fx/fx_weapons.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],  // any fx script feeds the seam test (Artoo, PR 2820)
-    ['tools', 'tools/pc/runner.ps1', 'full', allShards, 1, false, 'r1_tests,naming_lint_game,' + bookRows],
-    ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true, pcRows + ',' + bookRows, true],
-    ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, pcRows + ',r1_tests,' + bookRows],
-    ['kit', 'tools/blender/build_sheets/kit.py', 'full', allShards, 1, false, pcRows + ',r1_tests,naming_lint_game,' + bookRows, true],
-    ['death seam', 'godot/fx/test/death_seam_check.gd', 'full', allShards, 1, false, pcRows + ',r1_tests,' + bookRows, true],
-    ['no verified PR', 'godot/fx/test/death_seam_check.gd', 'none', '[]', 0, false, pcRows + ',r1_tests,' + bookRows],
+    ['docs', 'docs/notes.md', 'none', '[]', 0, false, skippedExcept('retired_names_lint')],
+    ['docs plan', 'docs/plans/pc/guard.md', 'none', '[]', 0, false, skippedExcept('seat_facts_tests', 'retired_names_lint')],
+    ['effects', 'godot/fx/fx_weapons.gd', 'full', allShards, 1, false, skippedExcept('GPU slots', 'ship export tests', 'naming lint'), true],
+    ['tools', 'tools/pc/runner.ps1', 'none', '[]', 0, false,
+      skippedExcept('PC tool tests', 'ephemeral cleanup', 'GPU slots', 'CI fixtures', 'ship job tests', 'VFX bake tests')],
+    ['core', 'godot/rules/data/tables.json', 'full', allShards, 1, true,
+      skippedExcept('CI fixtures', 'ship export tests', 'ship job tests', 'naming lint'), true],
+    ['audio', 'godot/audio/cues.json', 'area', '[4]', 4, false, skippedExcept('naming lint')],
+    ['kit', 'tools/blender/build_sheets/kit.py', 'full', allShards, 1, false,
+      skippedExcept('CI fixtures', 'ship manifests', 'ship export tests', 'ship job tests'), true],
+    ['death seam', 'godot/fx/test/death_seam_check.gd', 'full', allShards, 1, false,
+      skippedExcept('GPU slots', 'ship export tests', 'naming lint'), true],
+    ['no verified PR', 'godot/fx/test/death_seam_check.gd', 'none', '[]', 0, false,
+      skippedExcept('GPU slots', 'ship export tests', 'naming lint')],
   ];
   for (const [label, file, mode, shards, core, rules, skip, a16 = false] of cases) {
     const orphan = label === 'no verified PR';
@@ -84,6 +88,60 @@ function samples() {
   assert.equal(docs.run_godot_prepare, 'false', 'docs-only branch does not need a Godot import');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12']).values.open_pr, 'true');
   assert.equal(runPlan(['--auto-pr', 'codex/issue-12-partial']).values.open_pr, 'false');
+  assert.equal(runPlan(['--auto-pr', 'neon/issue-12-look-r2']).values.open_pr, 'false');
+  assert.equal(runPlan(['--auto-pr', 'neon/issue-12-clips']).values.open_pr, 'true');
+}
+
+function toolPlans() {
+  const plan = (paths, options) => makePlan({ paths, prHead: 'b'.repeat(40), prepare: true, ...options }).outputs;
+  const checks = buildChecks();
+  const seconds = require('../../../tools/ci/standing_seconds.json');
+  for (const { name, file } of checks) {
+    assert.ok(!plan([file]).skip_rows.split(',').includes(name), file + ' must run its own test');
+  }
+  for (const [file, row] of [
+    ['docs/RULEBOOK.md', 'janitor_ephemeral_tests'],
+    ['contrib/neon/pc/example.bat', 'gpu_slots_tests'],
+    ['docs/ship_pipeline/build_sheets/corsair_A16/feature_table.md', 'build_manifest_tests'],
+    ['tools/picture_provenance.py', 'detail_check_tests'],
+    ['contrib/opus/tools/ship_job_pin_fixture.js', 'ship_job_tests'],
+    ['contrib/opus/compute/lore_bible_r9.md', 'naming_lint_game'],
+  ]) assert.ok(!plan([file]).skip_rows.split(',').includes(row), file + ' needs ' + row);
+  const cases = [
+    ['tools/pc/janitor.ps1', 'waiter_loop_tests', 'janitor_ephemeral_tests', 'repack_relay_mirror_tests'],
+    ['tools/colab/voidsworn_a100_bulk_bake.ipynb', 'publish_ship_tests'],
+    ['tools/blender/kits/ithar/stack.py', 'look_warnings_tests', 'build_manifest_tests'],
+    ['contrib/opus/tools/gpu_test_fixture.js', 'gpu_slots_tests', 'setup_disk_tests'],
+    ['contrib/opus/tools/ci_false_red_3050_tests.js', 'ci_false_red_3050_tests'],
+  ];
+  for (const [file, ...required] of cases) {
+    const p = plan([file, 'HANDOFF.md']);
+    assert.equal(p.run_standing && p.run_prepare, true, file);
+    assert.equal(p.run_game || p.run_godot_prepare || p.run_campaign_reads, false, file);
+    assert.equal(p.game_shards, '[]', file);
+    for (const row of required) assert.ok(!p.skip_rows.split(',').includes(row), file + ' needs ' + row);
+    assert.equal(plan([file], { forceFull: true }).run_game, true, file);
+    assert.equal(plan([file], { main: true }).run_game, true, file);
+    assert.equal(plan([file, 'godot/audio/cues.json']).run_game, true, file);
+    assert.equal(plan([file, 'godot/rules/rules.gd']).run_parity, true, file);
+  }
+  // The sparse planner cannot inspect the Godot inventory. Require any new
+  // fixture producer used by run_checks.sh to stay on the game side.
+  const list = fs.readFileSync(path.join(root, 'godot/tools/ci/godot_checks.txt'), 'utf8');
+  const fixtures = [...list.matchAll(/^headless\|[^|]+\|fixture:([^|]+)\|/gm)].map(m => 'contrib/opus/tools/' + m[1]);
+  for (const file of ['tools/pc/godot_check_profile.js', 'tools/blender/vfx/weapon_layers/recipe.py',
+    'contrib/opus/tools/run_all_checks.js', 'tools/pc_extra/foo.js', 'tools/ci/plan.js', 'unknown.js', ...fixtures]) {
+    assert.equal(plan(['tools/pc/runner.ps1', file]).run_game, true, file);
+  }
+  for (const file of ['HANDOFF.md', 'contrib/neon/reviews/look.md']) {
+    const skipped = selectionSkips(checks, plan([file]).skip_rows);
+    const cost = checks.reduce((sum, c) => sum + (skipped.has(c.name) ? 0 : seconds[c.name] || 1), 0);
+    assert.ok(cost < 200, file + ' recorded standing seconds: ' + cost);
+    for (const row of checks.filter(c => c.gate)) assert.ok(!skipped.has(row.name), row.name);
+  }
+  const scars = plan(['godot/portraits/nemesis/scars/scars.json']).skip_rows.split(',');
+  assert.ok(scars.includes('r1_tests') && !scars.includes('nemesis_122_tests') && !scars.includes('naming_lint_game'));
+  console.log('PASS tool plans, Godot exceptions, scar coverage and docs standing budget');
 }
 
 function a16Inputs() {
@@ -93,6 +151,7 @@ function a16Inputs() {
   const runA16 = (file, options) => a16Plan(file, options).run_a16;
   for (const file of [...files, dir + 'nested/new.glb.gz', 'godot/fx/fx_death.gd', 'godot/rules/data/tables.json']) {
     assert.equal(runA16(file), true, file);
+    assert.equal(a16Plan(file).run_game, true, file);
   }
   assert.equal(runA16('godot/fx_death.gd'), false, 'match exact paths and folders, not name prefixes');
   assert.equal(runA16('godot/fx_extra/ship.glb.gz'), false, 'a folder entry matches that folder only');
@@ -222,7 +281,15 @@ function standingCoverage() {
     };
     verifyCoverage(results, true);
     const cost = rows => rows.reduce((sum, c) => sum + (skips.has(c.name) ? 0 : seconds[c.name] || 1), 0);
-    assert.ok(Math.abs(cost(a) - cost(b)) <= 1, 'standing loads differ by over one second for ' + file);
+    // R1's recorded time still includes a second naming scan. On browser changes
+    // this one row can outweigh all other selected rows combined. Require the
+    // optimal split in that case, and the original one-second tolerance otherwise.
+    const longest = Math.max(...checks.map(c => cost([c])));
+    if (longest > (cost(a) + cost(b)) / 2) {
+      assert.equal(Math.max(cost(a), cost(b)), longest, 'the longest row must have its own runner');
+    } else {
+      assert.ok(Math.abs(cost(a) - cost(b)) <= 1, 'standing loads differ by over one second for ' + file);
+    }
     if (file !== '.github/ISSUE_TEMPLATE/job.md') continue;
     const heavy = new Set(['opus_job_slots_tests', 'janitor_r505_tests', 'janitor_r455_tests',
       'relay_push_tests', 'opus_job_head_tests', 'waiter_loop_tests']);
@@ -632,6 +699,7 @@ function godotWiring() {
 (async () => {
   try {
     samples();
+    toolPlans();
     standingCoverage();
     a16Inputs();
     replayA16();

@@ -36,7 +36,7 @@ const data = {
     // Issue 3512: branches whose issue already has an open non-look build PR are covered, not orphans.
     { name: 'neon/issue-3204', sha: 'd1', date: t(2) },           // covered by open codex/issue-3204 PR #3505
     { name: 'neon/issue-3204-r2', sha: 'd2', date: t(2) },        // covered by open codex/issue-3204 PR #3505
-    { name: 'neon/issue-3204-look', sha: 'd3', date: t(2) },      // look arm opens its own PR: still orphan in noPr
+    { name: 'neon/issue-3204-look', sha: 'd3', date: t(2) },      // retired look arm: never dispatch auto_pr
     { name: 'neon/issue-3204-clips-1', sha: 'd4', date: t(2) },   // clips arm opens its own PR: still orphan in noPr
     { name: 'neon/issue-3139', sha: 'd5', date: t(2) },           // covered by open claude/* PR #3204 (Issue 3139 run 1:)
     { name: 'neon/issue-3503', sha: 'd6', date: t(2) },           // distinct child issue: not covered by #3139 PR
@@ -74,14 +74,13 @@ const data = {
 const { out } = analyze(data, patterns, now);
 assert.deepEqual(out.noPr.map(x => x.branch), [
   'codex/issue-2148',
-  'neon/issue-3204-look',
   'neon/issue-3204-clips-1',
   'neon/issue-3503',
   'neon/issue-3600',
   'neon/issue-3601',
   'opus/issue-777',
 ]);
-assert.deepEqual(out.unseen.map(x => x.branch), ['neon/holistic-and-looks-1123']);
+assert.deepEqual(out.unseen.map(x => x.branch), ['neon/holistic-and-looks-1123', 'neon/issue-3204-look']);
 assert.deepEqual(out.partial.map(x => x.branch), ['codex/issue-500-partial', 'codex/issue-501-partial', 'codex/issue-503-partial']);
 assert.deepEqual(out.green.map(x => x.pr), [801]);
 assert.deepEqual(out.red.map(x => x.pr), [802]);
