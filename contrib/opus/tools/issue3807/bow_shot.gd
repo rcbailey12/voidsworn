@@ -3,7 +3,8 @@
 # background so the hull can be measured on its own (alpha is the hull mask). Same rig for every ship, so ships compare fairly.
 # usage (Forward+ on lavapipe):
 #   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1920x1080x24" godot --rendering-driver vulkan \
-#     --path godot --resolution 1600x900 --script <abs path>/hull_shot.gd -- GLB OUT.png LENGTH DIST [YAW_DEG] [SHIFT]
+#     --path godot --resolution 1600x900 --script <abs path>/hull_shot.gd -- GLB OUT.png LENGTH DIST [YAW_DEG] [SHIFT] [top]
+# top: a true top view (camera straight down, bow to the right); a number: that camera elevation in degrees.
 extends SceneTree
 
 const LOOK := preload("res://render/look.gd")
@@ -62,7 +63,13 @@ func _run() -> void:
 	cam.far = dist * 4.0
 	root3.add_child(cam)
 	# the battle camera pitch (memory note cloud-godot-shots): (0, 0.557, 0.83) * DIST, looking at the ship
-	cam.look_at_from_position(Vector3(0, 0.557, 0.83) * dist, Vector3.ZERO, Vector3.UP)
+	if a.size() > 6 and a[6] == "top":
+		cam.look_at_from_position(Vector3(0, dist, 0), Vector3.ZERO, Vector3(0, 0, -1))
+	elif a.size() > 6:
+		var el := deg_to_rad(float(a[6]))
+		cam.look_at_from_position(Vector3(0, sin(el), cos(el)) * dist, Vector3.ZERO, Vector3.UP)
+	else:
+		cam.look_at_from_position(Vector3(0, 0.557, 0.83) * dist, Vector3.ZERO, Vector3.UP)
 	cam.current = true
 	for i in 10:
 		await process_frame
