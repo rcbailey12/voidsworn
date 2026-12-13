@@ -1,8 +1,8 @@
 # Tier 3 kit demo (issue 3808, run 1)
 
-Stage: kit demo, not wired into any screen. Rendered at commit 20fa20d33654 with
+Stage: kit demo, not wired into any screen. Rendered at commit dc3fdf74a9ae with
 `godot --path godot --script res://ui/theme/t3/t3_kit_demo.gd -- <out.png> <commit> <k>` under xvfb, GL Compatibility
-renderer (the game runs Forward+; 2D UI draws the same, colours may differ slightly).
+renderer, stage "cloud direction check" (the game runs Forward+; colours may differ slightly). The two `*_render.provenance.json` files are the shared writer's sidecars for the full renders the crops come from.
 
 - `t3kit_r1_demo_1080_not_wired.png`: the 1920x1080 still (k 1). `t3kit_r1_demo_720_not_wired.jpg`: the same at 720.
 - `t3kit_r1_4k_crop_*.png`: full-size crops of the 3840x2160 render (k 2): target card, arc bench, utility panel,
