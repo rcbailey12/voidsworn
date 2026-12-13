@@ -10,6 +10,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import struct
 from pathlib import Path
 import sys
@@ -471,26 +472,39 @@ def uv_and_masks(objs, uniform_scale, out):
           method='actual exported per-triangle UV area / world surface area', surfaces=density))
 
 
+CRUISER = 'C15s_23'
+# The cruiser's outside: every textured material except its interior. export7 names the
+# interior materials <CODE>_inside_skin and <CODE>_inside_<n>; once a fleet bake gives them the
+# shared interior trim maps (2048, issue 1743) over small room triangles, they would set the bar
+# for a reason unrelated to the station's look (issue 3790). The outside (<CODE>_hull,
+# <CODE>_parts and the engine <CODE>_glow) stays the bar, so the limit is not loosened.
+INSIDE = CRUISER + '_inside_'
+
+
 def cruiser_density(project):
-    """Measure the installed comparison cruiser, using its real world fit."""
-    path = project / 'assets/ships/C15s_23/C15s_23.glb'
+    """Measure the installed comparison cruiser's outside (not its interior materials), using its real world fit."""
+    path = project / 'assets/ships' / CRUISER / (CRUISER + '.glb')
     old = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=str(path))
     imported = [o for o in bpy.data.objects if o not in old]
     meshes = [o for o in imported if o.type == 'MESH']
     bb = review.bounds(meshes)
     source = (project / 'render/hull_table.gd').read_text()
-    import re
     length = float(re.search(r'"C15s_23":\s*([\d.]+)', source).group(1))
     ship_k = float(re.search(r'const SHIP_K :=\s*([\d.]+)', source).group(1))
     fit = length * ship_k / max(bb['size'])
     area, texels, max_density = 0, 0, 0
+    per = {}
     for ob in meshes:
         me = ob.data
         if not me.uv_layers: continue
         me.calc_loop_triangles()
         for t in me.loop_triangles:
             mat = me.materials[t.material_index]
+            name = re.sub(r'\.\d{3}$', '', mat.name) if mat else ''
+            if name.startswith(INSIDE):
+                per.setdefault(name, dict(measured=False, reason='interior'))
+                continue
             images = [n.image for n in mat.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image]
             resolution = max((max(i.size) for i in images), default=0)
             if not resolution: continue
@@ -499,12 +513,25 @@ def cruiser_density(project):
             q = [me.uv_layers.active.data[i].uv for i in t.loops]
             ua = abs((q[1]-q[0]).cross(q[2]-q[0])) / 2
             if ar > 1e-9:
+                d = math.sqrt(ua * resolution**2 / ar)
+                row = per.setdefault(name, dict(measured=True, resolution=resolution, area=0, texels=0,
+                                                max_triangle_texels_per_unit=0))
+                row['area'] += ar
+                row['texels'] += ua * resolution**2
+                row['max_triangle_texels_per_unit'] = max(row['max_triangle_texels_per_unit'], d)
                 area += ar
                 texels += ua * resolution**2
-                max_density = max(max_density, math.sqrt(ua * resolution**2 / ar))
+                max_density = max(max_density, d)
     for ob in imported: bpy.data.objects.remove(ob, do_unlink=True)
-    return dict(code='C15s_23', length_world=length*ship_k,
+    for row in per.values():
+        if row['measured']:
+            row['texels_per_unit'] = math.sqrt(row.pop('texels') / max(row['area'], 1e-12))
+    # Fail loudly rather than compare against nothing: the hull atlas must be found and textured.
+    if not per.get(CRUISER + '_hull', {}).get('measured'):
+        raise RuntimeError(f'{path}: no textured {CRUISER}_hull material; materials seen: {sorted(per)}')
+    return dict(code=CRUISER, length_world=length*ship_k,
                 texels_per_unit=math.sqrt(texels/area), max_triangle_texels_per_unit=max_density,
+                measured='outside only: every textured material except ' + INSIDE + '*', materials=per,
                 source_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 
