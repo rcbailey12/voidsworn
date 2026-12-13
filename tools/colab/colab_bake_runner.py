@@ -572,9 +572,9 @@ def pinned_inputs(run):
     return pins
 
 
-def write_run(out, pin, targets, done, pins, blocked=None, bake_res=None):
+def write_run(out, pin, targets, done, pins, blocked=None, bake_res=None, purpose="review"):
     status = "complete" if not blocked and targets.keys() == done.keys() else "incomplete"
-    run = dict(schema=1, git_sha=pin, blender=VERSION, targets=targets,
+    run = dict(schema=1, git_sha=pin, purpose=purpose, blender=VERSION, targets=targets,
                status=status, blocked=blocked or {}, inputs=pins,
                gpu=sorted({r["gpu"] for r in done.values()}), completed=done)
     if bake_res is not None:
@@ -586,12 +586,15 @@ def resolution_notice(size):
     print(f"resolution test (bake_res_override {size}): pictures only, never publish")
 
 
-def verify(out, pin=None, targets=None, inputs=None, partial=False, bake_res=None):
+def verify(out, pin=None, targets=None, inputs=None, partial=False, bake_res=None, purpose=None):
     """Check a run folder. partial=True checks only the saved ships of a stopped batch and names the rest."""
     run = read(safe_file(out, "run_manifest.json"))
     require(run["schema"] == 1 and run["blender"] == VERSION and re.fullmatch("[0-9a-f]{40}", run["git_sha"]),
             "Invalid run manifest")
     require(pin is None or pin == run["git_sha"], "Wrong git pin")
+    saved_purpose = run.get("purpose", "review")
+    require(saved_purpose in ("review", "final"), "Invalid run purpose")
+    require(purpose is None or purpose == saved_purpose, "Wrong run purpose")
     require(targets is None or targets == run["targets"], "Wrong target list")
     if "bake_res_override" in run:
         resolution_notice(run["bake_res_override"])
@@ -674,7 +677,7 @@ def fingerprint(name, inputs, expected=None):
     return status, current
 
 
-def plan(out, pin, targets, inputs, bake_res=None):
+def plan(out, pin, targets, inputs, bake_res=None, purpose="review"):
     manifest = safe_file(out, "run_manifest.json")
     completed, pins = {}, {}
     if manifest.exists():
@@ -682,6 +685,7 @@ def plan(out, pin, targets, inputs, bake_res=None):
         require(old["git_sha"] == pin and old["targets"] == targets and old["schema"] == 1
                 and old["blender"] == VERSION,
                 "Use a new run folder for a different pin or selection")
+        require(old.get("purpose", "review") == purpose, "Run purpose changed, use a new run name")
         require(("bake_res_override" in old) == (bake_res is not None) and old.get("bake_res_override") == bake_res,
                 "Bake resolution override changed, use a new run name")
         completed = old["completed"]
@@ -694,7 +698,7 @@ def plan(out, pin, targets, inputs, bake_res=None):
     elif out.exists():
         require(not any(out.iterdir()), "Choose an empty run folder or restore the missing run manifest")
     done, blocked = {}, {}
-    print("Pin", pin, "Output", out)
+    print("Pin", pin, "Purpose", purpose, "Output", out)
     for name, code in targets.items():
         folder = safe_file(out, name)
         row, detail = None, ""
@@ -757,6 +761,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--faction", choices=("all", *FACTIONS, "station"), help="Defaults to all ships")
     parser.add_argument("--ships", help="Comma-separated recipe IDs or game codes")
+    parser.add_argument("--purpose", choices=("review", "final"),
+                        help="Defaults to review for bakes. With --verify, check the saved purpose if supplied.")
     parser.add_argument("--bake-res", type=int, choices=(1024, 2048, 4096, 8192, 16384),
                         help="One-off map size for named ships. Pictures only, never publish.")
     parser.add_argument("--pin", type=str.lower)
@@ -791,7 +797,7 @@ def main():
         check_targets = args.pin or args.ships or args.faction
         verify(args.out_dir.resolve(), args.pin,
                select(faction, args.ships) if check_targets else None,
-               inputs if args.inputs or DRIVE.exists() else None, args.partial, args.bake_res)
+               inputs if args.inputs or DRIVE.exists() else None, args.partial, args.bake_res, args.purpose)
         return
     head = git("rev-parse", "HEAD")
     pin = args.pin or (head if args.dry_run else "")
@@ -805,7 +811,8 @@ def main():
         print("Fresh station_T2 at 2048px, then station_outpost --t2-glb, production_check.py --outpost")
     if args.dry_run and args.bake_res is not None:
         resolution_notice(args.bake_res)
-    done, blocked, pins = plan(out, pin, targets, inputs, args.bake_res)
+    purpose = args.purpose or "review"
+    done, blocked, pins = plan(out, pin, targets, inputs, args.bake_res, purpose)
     if args.strict and blocked:
         raise ValueError(f"Blocked targets: {', '.join(blocked)}. Restore inputs before baking.")
     if args.dry_run:
@@ -813,7 +820,7 @@ def main():
     require(out.parent == (DRIVE / "voidsworn_bakes").resolve(),
             "Use a run folder under MyDrive/voidsworn_bakes")
     require(not git("status", "--porcelain"), "Use a clean pinned checkout")
-    write_run(out, pin, targets, done, pins, blocked, args.bake_res)
+    write_run(out, pin, targets, done, pins, blocked, args.bake_res, purpose)
     gpu = hardware() if targets.keys() - done.keys() - blocked.keys() else None
     for name, code in targets.items():
         if name in done or name in blocked:
@@ -823,10 +830,10 @@ def main():
             files, refs = build(name, code, inputs, Path(scratch), pins[name], args.bake_res)
             check_match(name, pins[name], refs)
             done[name] = save_result(out, name, code, pin, gpu, files, refs)
-            write_run(out, pin, targets, done, pins, blocked, args.bake_res)
+            write_run(out, pin, targets, done, pins, blocked, args.bake_res, purpose)
         print("Saved and verified", name, flush=True)
     require(not blocked, f"Incomplete bake: {len(done)}/{len(targets)} complete, blocked: {', '.join(blocked)}")
-    verify(out, pin, targets, inputs, bake_res=args.bake_res)
+    verify(out, pin, targets, inputs, bake_res=args.bake_res, purpose=purpose)
 
 
 if __name__ == "__main__":

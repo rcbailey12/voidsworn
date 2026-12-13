@@ -3,7 +3,7 @@
 // tools/ci/plan.js uses this for the workflow plan. The direct CLI is also useful for replays and fixtures.
 // Usage: node tools/ci/select_checks.js <file with one changed path per line>
 //   prints rules=true|false, skip_rows=<comma list of run_all_checks.js rows> and one "why:" line per decision.
-//   Also prints game_mode=full|area, game_shards=<JSON array>, and game_core_shard=<first selected shard>.
+//   Also prints run_game, game_mode=none|full|area, game_shards=<JSON array>, and game_core_shard=<first selected shard>.
 //   Run the seeded bot battle and the fallback campaign reads on game_core_shard, even if shard 1 was skipped.
 //   Only GODOT_CHANGED_AREA_CHECKS=1 enables the area plan. Full mode keeps the existing timing-based shards.
 //   --group-checks <shard number> prints the named arguments for run_checks.sh with SHARD=1/1 in area mode.
@@ -15,7 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { classify } = require('./docs_only');
+const { isDoc } = require('./docs_only');
 
 // Any of these runs every check, whatever else changed.
 const RUN_EVERYTHING = ['.github/', 'tools/ci/', 'contrib/opus/tools/run_all_checks.js'];
@@ -55,6 +55,14 @@ const A16_INPUTS = [
 ];
 const a16InputChanged = paths => paths.some(file => covers(A16_INPUTS, file));
 const a16HashedInputChanged = paths => paths.some(file => A16_HASHED_INPUTS.includes(file));
+
+// Only waive the game for a proved tool-only PR. Unknown paths and mixed game diffs
+// keep their existing plan. Godot reads the layer recipes and uses the PC profile
+// helper in campaign tests. ci_plan_tests also checks the runner's fixture tools.
+const TOOL_DIRS = ['tools/pc/', 'tools/colab/', 'tools/blender/', 'contrib/opus/tools/'];
+const GAME_TOOLS = ['tools/blender/vfx/weapon_layers/', 'tools/pc/godot_check_profile.js'];
+const docsOrToolsOnly = list => list.every(p => isDoc(p) ||
+  (covers(TOOL_DIRS, p) && !covers(GAME_TOOLS, p) && !covers(A16_INPUTS, p)));
 
 // Sources shared by the whole game, including campaign, round and career save owners.
 const GAME_CORE = [
@@ -103,7 +111,7 @@ function gamePlan(list, enabled) {
   if (core) return full(`${core} is a core or CI input, so all five Godot shards run`);
   const hits = new Map();
   for (const file of list) {
-    if (classify([file]).docsOnly) continue;
+    if (isDoc(file)) continue;
     const groups = GAME_GROUPS.filter(g => covers(g.inputs, file));
     if (!groups.length) return full(`${file} is not mapped to a game area, so all five Godot shards run`);
     for (const group of groups) if (!hits.has(group.shard)) hits.set(group.shard, file);
@@ -166,7 +174,7 @@ function groupChecks(list, shard, readSource = readGodotSource) {
 const checksForShard = (shard, dir = GODOT_DIR) =>
   groupChecks(fs.readFileSync(checkList(dir), 'utf8'), shard, script => readGodotSource(script, dir));
 
-function replay(ref) {
+function replay(ref, makePlan) {
   const git = (...args) => execFileSync('git', args, {
     cwd: path.join(__dirname, '../..'), encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
   });
@@ -188,7 +196,11 @@ function replay(ref) {
       const pr = (subject.match(/^Merge (?:pull request|PR) #(\d+)\b/) || subject.match(/\(#(\d+)\)$/))?.[1];
       if (!pr || seen.has(pr) || !paths.some(file => file.startsWith('godot/'))) continue;
       seen.add(pr);
-      const plan = gamePlan(paths.filter(Boolean), true);
+      const files = paths.filter(Boolean);
+      const plan = gamePlan(files, true);
+      const { outputs } = makePlan({ paths: files, prHead: sha, prepare: true, area: true });
+      if (!outputs.run_game || !outputs.run_godot_prepare || outputs.game_shards !== JSON.stringify(plan.gameShards) ||
+          outputs.game_core_shard !== plan.gameCoreShard) throw new Error(`lost Godot coverage for PR #${pr}`);
       const skip = GAME_GROUPS.filter(g => !plan.gameShards.includes(g.shard)).map(g => g.name);
       const reason = plan.gameMode === 'full' ? plan.why[0] : 'no changed path matches the skipped groups';
       rows.push(`| #${pr} | ${sha.slice(0, 9)} | ${skip.join(', ') || 'None'} | ${reason.replace(/\|/g, '\\|')} |`);
@@ -218,14 +230,18 @@ const RULES_INPUTS = [
   'godot/build_info.json',
 ];
 
-// Rows of contrib/opus/tools/run_all_checks.js that run only when one of their inputs changes. Measured Nov 27 to 29 on
-// GitHub: about 1,000 of the standing checks' 1,549 s, plus 139 s of naming lint.
+// Rows of contrib/opus/tools/run_all_checks.js that run only when one of their inputs changes.
+const opusFiles = rows => rows.map(row => `contrib/opus/tools/${row}.js`);
 const PC_TOOL_OPUS_ROWS = [
   'opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_tests', 'janitor_free_space_1739_tests',
   'janitor_r455_tests', 'runner_job_tests', 'janitor_r505_tests', 'helper_clone_tests', 'relay_push_tests', 'mirror_lock_tests',
+  'waiter_loop_tests', 'janitor_relay_stage_tests', 'janitor_1213_tests',
+  'repack_relay_mirror_tests', 'prune_relay_branches_tests', 'mirror_cache_1396_tests', 'storage_upkeep_2181_tests',
+  'board_events_review_tests', 'pc_jobs_1194_tests', 'gpu_queue_tests', 'setup_disk_tests',
+  'overnight_export_tests', 'job_bat_lint_tests', 'report_paths_tests', 'scratch_done_tests', 'salvage_stdin_tests',
 ];
 const PC_TOOL_INPUTS = [
-  'tools/pc/', ...PC_TOOL_OPUS_ROWS.map(row => `contrib/opus/tools/${row}.js`), 'contrib/opus/tools/test_teardown.js',
+  'tools/pc/', ...opusFiles(PC_TOOL_OPUS_ROWS), ...opusFiles(['test_teardown', 'gpu_test_fixture', 'job_bat_lint']),
   // opus_job_slots_tests reads the two launchers and runs the file-list helper.
   'contrib/opus/pc/sky/capture_sky_2662.bat', 'contrib/opus/pc/sky/timing_sky_2662.bat',
   'contrib/opus/pc/sky/sky_2662_files.py',
@@ -246,7 +262,7 @@ const BROWSER_ROWS = [
 ];
 const BROWSER_INPUTS = [...OLD_GAME_FILES, 'fx3d.js', 'gfx3d.js', 'meshopt3d.js', 'perf3d.js', 'scene3d.js',
   'sfx.js', 'sfx_data.js', 'ships3d.js', 'sim3d.js', 'tbot3.js', 'vfx3d.js', 'wfx3d.js',
-  ...BROWSER_ROWS.map(row => `contrib/opus/tools/${row}.js`),
+  ...opusFiles(BROWSER_ROWS),
   'contrib/opus/tools/sparse_check_inputs.js', 'godot/campaign/test/node/env.js',
   'contrib/muse/design/story_beat3_2026_11/', 'contrib/muse/design/nemesis_writing_2026_11/crusade_voice.md',
   'godot/rules/test/ion_pulse_ai_cases.json',
@@ -257,8 +273,9 @@ const BROWSER_INPUTS = [...OLD_GAME_FILES, 'fx3d.js', 'gfx3d.js', 'meshopt3d.js'
   'contrib/muse/tools/montecarlo/'];
 // naming_lint_game.js scans the old game files and godot/, with the rename map and lore bible as its word lists; its
 // allow list and baseline live in contrib/opus/tools/.
-const WORD_LISTS = ['contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r8.md'];
-const NAMING_INPUTS = ['godot/', ...OLD_GAME_FILES, ...WORD_LISTS, 'contrib/opus/tools/'];
+const WORD_LISTS = ['contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r9.md'];
+const NAMING_INPUTS = ['godot/', ...OLD_GAME_FILES, ...WORD_LISTS, 'contrib/opus/tools/naming_lint_game.js',
+  'contrib/opus/tools/naming_lint_allow.json', 'contrib/opus/tools/checks_baseline.json'];
 function loadOpusTool(name) {
   const rel = 'contrib/opus/tools/' + name + '.js';
   const root = path.resolve(__dirname, '../..');
@@ -276,21 +293,48 @@ function loadOpusTool(name) {
 }
 const BOOKKEEPING = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint']
   .map(row => [row, loadOpusTool(row).inputGlobs]);
+const opusGroup = (what, rows, inputs) => ({ what, rows, inputs: [...inputs, ...opusFiles(rows)] });
 const ROW_GROUPS = [
-  { what: 'PC tool tests', inputs: PC_TOOL_INPUTS, rows: [...PC_TOOL_OPUS_ROWS, 'lane_tools_refresh_selftest'] },
-  // r1_tests runs the old browser game files, reads the Nemesis scar list, and wants zero naming lint hard hits in the old
-  // game files, godot/rules, godot/campaign and godot/ui/campaign (the lint judges each file on its own).
-  { what: 'R1 rules fix tests',
-    inputs: ['contrib/opus/tools/r1_tests.js', 'contrib/opus/tools/naming_lint_game.js', 'contrib/opus/tools/naming_lint_allow.json',
-      ...OLD_GAME_FILES, ...WORD_LISTS, 'godot/rules/', 'godot/campaign/', 'godot/ui/campaign/',
-      'godot/portraits/nemesis/scars/scars.json'],
-    rows: ['r1_tests'] },
+  { what: 'PC tool tests', inputs: PC_TOOL_INPUTS,
+    rows: [...PC_TOOL_OPUS_ROWS, 'lane_tools_refresh_selftest', 'exe3055_ships_snapshot_selftest'] },
+  // The cleanup fixture also asserts the wording of RULEBOOK 3.3. A change to the
+  // book needs this row without pulling in the rest of the PC runner fixtures.
+  opusGroup('ephemeral cleanup', ['janitor_ephemeral_tests'],
+    ['tools/pc/', 'docs/RULEBOOK.md', ...opusFiles(['test_teardown', 'pc_ephemeral_lint'])]),
+  // solo_steps_lint follows scene and script arguments in every seat's PC jobs.
+  opusGroup('GPU slots', ['gpu_slots_tests'], ['tools/pc/', 'tools/recipe/2_shape_ref.bat',
+    ...opusFiles(['test_teardown', 'gpu_test_fixture']), /^contrib\/[^/]+\/pc\/.*\.(bat|tmpl)$/i,
+    /^godot\/.*\.(gd|tscn)$/, 'godot/project.godot']),
+  // CI fixtures read the standing inventory, workflow copies, runner and hashed A16 inputs.
+  opusGroup('CI fixtures', ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests', 'auto_pr_body_tests',
+    'run_all_checks_live_tests'], ['contrib/opus/tools/', 'tools/pc/', 'godot/tools/ci/', ...A16_HASHED_INPUTS,
+    'tools/recipe/sheet_fixture_hash.py', 'godot/fx/test/fixtures/', 'godot/rules/data/tables.json',
+    'docs/ci/', 'contrib/opus/workflows/', 'contrib/codex/workflows/', 'contrib/codex/issue-2179/', '.claude/hooks/',
+    '.gitattributes']),
+  opusGroup('ship manifests', ['build_manifest_tests'], ['docs/ship_pipeline/build_sheets/',
+    'docs/ship_pipeline/part_libraries/', 'tools/blender/', 'contrib/opus/tools/fixtures/build_manifest_mismatch/',
+    'contrib/opus/tools/sparse_check_inputs.js']),
+  // check_export reads live game data, hull sizes, effects and fixture assets.
+  opusGroup('ship export tests', ['look_warnings_tests', 'open_bore_tests', 'detail_check_tests', 'destruct_v2_tests'],
+    ['tools/recipe/', 'tools/blender/', 'tools/picture_provenance.py', 'tools/picture_font.json',
+      'godot/fx/', 'godot/render/', 'godot/rules/']),
+  opusGroup('ship job tests', ['ship_job_tests', 'publish_ship_tests'], ['tools/recipe/', 'tools/blender/', 'tools/pc/',
+    'tools/colab/', 'godot/rules/', 'docs/ship_pipeline/ship_job/wrappers/',
+    ...opusFiles(['find_python', 'ship_job_folder_lock_fixture', 'ship_job_pin_fixture', 'ship_recipe_lock_fixture'])]),
+  opusGroup('VFX bake tests', ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'],
+    ['tools/blender/vfx/', 'tools/pc/', ...opusFiles(['find_python', 'job_bat_lint', 'pc_ephemeral_lint'])]),
+  { what: 'Claude hook tests', rows: ['guard.test.cjs'], inputs: ['.claude/hooks/', '.claude/settings.json',
+    'godot/tools/ci/load_all.gd', ...opusFiles(['board_logs', 'memory_lint_tests', 'doc_check_tests', 'seat_facts_tests'])] },
+  // R1 is browser-only. Keep its existing full-suite slot on main and CI edits:
+  // removing it starts four heavy PowerShell fixtures together on the second runner.
+  opusGroup('R1 browser tests', ['r1_tests'], OLD_GAME_FILES),
   { what: 'naming lint', inputs: NAMING_INPUTS, rows: ['naming_lint_game'] },
   ...BOOKKEEPING.filter(([, inputs]) => !inputs.includes('**'))
     .map(([row, inputs]) => ({ what: row, inputs, rows: [row] })),
 ];
 
-const covers = (list, file) => list.some(entry => (entry.endsWith('/') ? file.startsWith(entry) : file === entry));
+const covers = (list, file) => list.some(entry => entry instanceof RegExp ? entry.test(file) :
+  entry.endsWith('/') ? file.startsWith(entry) : file === entry);
 const named = list => list.slice(0, 3).join(', ') + (list.length > 3 ? ' and ' + (list.length - 3) + ' more' : '');
 
 function select(paths, areaEnabled = false) {
@@ -298,7 +342,8 @@ function select(paths, areaEnabled = false) {
   const { why: gameWhy, ...game } = gamePlan(list, areaEnabled);
   const browserSkips = list.length && !list.some(p => covers(BROWSER_INPUTS, p)) ? BROWSER_ROWS : [];
   const browserWhy = browserSkips.length ? ['Frozen browser rows skipped: none of their inputs changed.'] : [];
-  const everything = why => ({ rules: true, skipRows: browserSkips, browserSkips, ...game, why: [why, ...browserWhy, ...gameWhy] });
+  const everything = why => ({ rules: true, runGame: true, skipRows: browserSkips, browserSkips, ...game,
+    why: [why, ...browserWhy, ...gameWhy] });
   if (!list.length) return everything('no changed files found, so every check runs');
   const trigger = list.find(p => covers(RUN_EVERYTHING, p));
   if (trigger) return everything(`${trigger} changes the workflow or the check selection, so every check runs`);
@@ -315,8 +360,9 @@ function select(paths, areaEnabled = false) {
       why.push(`${group.what} skipped (${group.rows.join(', ')}): nothing changed under ${named(group.inputs)}`);
     }
   }
-  return { rules: Boolean(rulesHit), skipRows: [...skipRows, ...browserSkips], browserSkips, ...game,
-    why: [...why, ...browserWhy, ...gameWhy] };
+  const runGame = !docsOrToolsOnly(list);
+  return { rules: Boolean(rulesHit), runGame, skipRows: [...skipRows, ...browserSkips], browserSkips, ...game,
+    why: [...why, ...browserWhy, ...(runGame ? gameWhy : ['Godot game skipped: only docs or non-game tools changed.'])] };
 }
 
 // The reason a row is skipped, for run_all_checks.js; undefined for a row the selection never skips.
@@ -327,59 +373,57 @@ function skipReason(row) {
 }
 
 function selfTest() {
-  const tools = ROW_GROUPS[0].rows;
-  const bookkeeping = ['seat_facts_tests', 'retired_names_lint'];
-  const retired = ['retired_names_lint'];
-  const seat = ['seat_facts_tests'];
-  const skipDocs = [...tools, 'r1_tests', 'naming_lint_game'];
-  const skipRules = [...tools, 'r1_tests', ...bookkeeping];
-  const skipTools = [...tools, ...bookkeeping];
+  // Specify the groups that must run. Also verify the full ordered list of rows waived.
+  const pc = 'PC tool tests', ci = 'CI fixtures', ship = 'ship export tests', jobs = 'ship job tests';
+  const naming = 'naming lint', seat = 'seat_facts_tests', retired = 'retired_names_lint';
+  const pcGroups = [pc, 'ephemeral cleanup', 'GPU slots', ci, jobs, 'VFX bake tests'];
   const cases = [
-    ['an fx-only PR', ['godot/fx/fx_weapons.gd', 'godot/fx/test/fx_weapons_test.gd'], false, skipRules],
-    ['a sound and docs PR', ['godot/audio/cues.json', 'docs/a.md'], false, [...tools, 'r1_tests', ...seat]],
-    ['a docs-only PR', ['contrib/muse/reviews/x/PACK.md'], false, [...skipDocs, ...bookkeeping]],
-    ['a tables PR', ['godot/rules/data/tables.json'], true, skipTools],
-    ['a campaign tables PR', ['godot/campaign/data/campaign_tables.json'], true, skipTools],
-    ['a portraits PR', ['godot/portraits/index.json'], true, skipRules],
-    ['a scar list PR', ['godot/portraits/nemesis/scars/scars.json'], true, skipTools],
-    ['a campaign UI PR', ['godot/ui/campaign/map_intel.gd'], false, skipTools],
-    ['a project settings PR', ['godot/project.godot'], true, skipRules],
-    ['a tools/pc PR', ['tools/pc/runner_common.ps1'], false, ['r1_tests', 'naming_lint_game', ...bookkeeping]],
-    ['a recipe PR', ['tools/recipe/kit.py'], false, [...skipDocs, ...bookkeeping]],
-    ['an unrelated Opus tool PR', ['contrib/opus/tools/memory_lint.js'], false, skipRules],
-    ['a PC test PR', ['contrib/opus/tools/helper_clone_tests.js'], false, ['r1_tests', ...bookkeeping]],
-    ['a PC test helper PR', ['contrib/opus/tools/test_teardown.js'], false, ['r1_tests', ...bookkeeping]],
-    ['a job slots fixture PR', ['contrib/opus/pc/sky/sky_2662_files.py'], false, ['r1_tests', 'naming_lint_game', ...bookkeeping]],
-    ['an R1 test PR', ['contrib/opus/tools/r1_tests.js'], false, skipTools],
-    ['a naming allow list PR', ['contrib/opus/tools/naming_lint_allow.json'], false, skipTools],
-    ['an old game file PR', ['ui3d.js'], false, skipTools],
-    ['a rename map PR', ['contrib/opus/compute/rename_map_final.md'], false, skipTools],
-    ['a workflow PR', ['docs/a.md', '.github/workflows/checks.yml'], true, []],
-    ['a local action PR', ['.github/actions/setup-godot/action.yml'], true, []],
-    ['a selection PR', ['tools/ci/select_checks.js'], true, []],
-    ['a runner PR', ['contrib/opus/tools/run_all_checks.js'], true, []],
-    ['an empty list', [], true, []],
-    ['a handbook example', ['docs/examples/AGENTS.md'], false, [...skipDocs, ...seat]],
-    ['a plan edit', ['docs/plans/pc/guard.md'], false, skipDocs],
-    ['a playbook edit', ['docs/playbooks/pc.md'], false, skipDocs],
-    ['an agent skill edit', ['.agents/skills/ship-kit/SKILL.md'], false, skipDocs],
-    ['a facts edit', ['tools/pc/facts.json'], false, ['r1_tests', 'naming_lint_game', ...retired]],
-    ['a Codex runner model edit', ['tools/pc/codex_issue.bat'], false, ['r1_tests', 'naming_lint_game', ...retired]],
-    ['a Board log reader edit', ['contrib/opus/tools/board_logs.js'], false, [...tools, 'r1_tests', ...retired]],
-    ['a bookkeeping doc plus rules', ['HANDOFF.md', 'godot/rules/data/tables.json'], true, tools],
+    [['godot/fx/fx_weapons.gd', 'godot/fx/test/fx_weapons_test.gd'], false, ['GPU slots', ship, naming]],
+    [['godot/audio/cues.json', 'docs/a.md'], false, [naming, retired]],
+    [['contrib/muse/reviews/x/PACK.md'], false, []],
+    [['godot/rules/data/tables.json'], true, [ci, ship, jobs, naming]],
+    [['godot/campaign/data/campaign_tables.json'], true, [naming]],
+    [['godot/portraits/index.json'], true, [naming]],
+    [['godot/portraits/nemesis/scars/scars.json'], true, [naming]],
+    [['godot/ui/campaign/map_intel.gd'], false, ['GPU slots', naming]],
+    [['godot/project.godot'], true, ['GPU slots', naming]],
+    [['tools/pc/runner_common.ps1'], false, pcGroups],
+    [['tools/recipe/kit.py'], false, [ship, jobs]],
+    [['contrib/opus/tools/memory_lint.js'], false, [ci]],
+    [['contrib/opus/tools/helper_clone_tests.js'], false, [pc, ci]],
+    [['contrib/opus/tools/test_teardown.js'], false, [pc, 'ephemeral cleanup', 'GPU slots', ci]],
+    [['contrib/opus/pc/sky/sky_2662_files.py'], false, [pc]],
+    [['contrib/opus/tools/r1_tests.js'], false, [ci, 'R1 browser tests']],
+    [['contrib/opus/tools/naming_lint_allow.json'], false, [ci, naming]],
+    [['ui3d.js'], false, ['R1 browser tests', naming]],
+    [['contrib/opus/compute/rename_map_final.md'], false, [naming]],
+    [['contrib/opus/compute/lore_bible_r9.md'], false, [naming]],
+    [['docs/a.md', '.github/workflows/checks.yml'], true],
+    [['.github/actions/setup-godot/action.yml'], true],
+    [['tools/ci/select_checks.js'], true],
+    [['contrib/opus/tools/run_all_checks.js'], true],
+    [[], true],
+    [['docs/examples/AGENTS.md'], false, [retired]],
+    [['docs/RULEBOOK.md'], false, ['ephemeral cleanup', seat, retired]],
+    [['tools/pc/facts.json'], false, [...pcGroups, seat]],
+    [['tools/pc/codex_issue.bat'], false, [...pcGroups, seat]],
+    [['contrib/opus/tools/board_logs.js'], false, [ci, 'Claude hook tests', seat]],
+    [['HANDOFF.md', 'godot/rules/data/tables.json'], true, [ci, ship, jobs, naming, seat, retired]],
   ];
   for (const p of ['contrib/opus/LOOP.md', 'HANDOFF.md', 'AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md',
-    'docs/RULEBOOK.md', '.claude/rules/pc-harness.md']) cases.push([p, [p], false, skipDocs]);
+    '.claude/rules/pc-harness.md', 'docs/plans/pc/guard.md', 'docs/playbooks/pc.md',
+    '.agents/skills/ship-kit/SKILL.md']) cases.push([[p], false, [seat, retired]]);
   for (const p of ['contrib/opus/FINDINGS.md', 'contrib/opus/findings/R540.md', 'contrib/opus/loop/2026-12-03T0000Z.md']) {
-    cases.push([p, [p], false, [...skipDocs, ...retired]]);
+    cases.push([[p], false, [seat]]);
   }
   let bad = 0;
-  for (const [what, paths, rules, skip] of cases) {
+  for (const [paths, rules, run] of cases) {
     const got = select(paths);
-    const want = paths.length && !paths.some(p => covers(BROWSER_INPUTS, p)) ? [...skip, ...BROWSER_ROWS] : skip;
+    const want = ROW_GROUPS.filter(g => run && !run.includes(g.what)).flatMap(g => g.rows);
+    if (paths.length && !paths.some(p => covers(BROWSER_INPUTS, p))) want.push(...BROWSER_ROWS);
     if (got.rules !== rules || got.skipRows.join() !== want.join()) {
       bad++;
-      console.log(`FAIL: ${what} gave rules=${got.rules} skip_rows=${got.skipRows.join()}, want rules=${rules} skip_rows=${skip.join()}`);
+      console.log(`FAIL: ${paths} gave rules=${got.rules} skip_rows=${got.skipRows.join()}, want rules=${rules} skip_rows=${want.join()}`);
     }
   }
   for (const row of ROW_GROUPS.flatMap(g => g.rows)) if (!skipReason(row)) { bad++; console.log(`FAIL: no reason for ${row}`); }
@@ -452,19 +496,26 @@ function selfTest() {
   return bad ? 1 : 0;
 }
 
+// Export before the replay CLI loads the planner, which uses this module.
+module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
+  RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS };
+
 if (require.main === module) {
   const [mode, arg] = process.argv.slice(2);
   if (mode === '--self-test') process.exit(selfTest());
   try {
-    if (mode === '--replay') console.log(replay(arg ?? 'origin/main'));
+    if (mode === '--replay') console.log(replay(arg ?? 'origin/main', require('./plan').makePlan));
     else if (mode === '--group-checks') console.log(checksForShard(Number(arg)).join(' '));
     else {
-      const r = select(fs.readFileSync(mode, 'utf8').split('\n'), process.env.GODOT_CHANGED_AREA_CHECKS === '1');
+      const paths = fs.readFileSync(mode, 'utf8').split('\n');
+      const r = select(paths, process.env.GODOT_CHANGED_AREA_CHECKS === '1');
+      const game = r.runGame;
       console.log(`rules=${r.rules}`);
       console.log(`skip_rows=${r.skipRows.join(',')}`);
-      console.log(`game_mode=${r.gameMode}`);
-      console.log(`game_shards=${JSON.stringify(r.gameShards)}`);
-      console.log(`game_core_shard=${r.gameCoreShard}`);
+      console.log(`run_game=${game}`);
+      console.log(`game_mode=${game ? r.gameMode : 'none'}`);
+      console.log(`game_shards=${JSON.stringify(game ? r.gameShards : [])}`);
+      console.log(`game_core_shard=${game ? r.gameCoreShard : 0}`);
       for (const line of r.why) console.log('why: ' + line);
     }
   } catch (err) {
@@ -472,6 +523,3 @@ if (require.main === module) {
     process.exitCode = 1;
   }
 }
-
-module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
-  RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS };

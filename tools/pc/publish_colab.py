@@ -1,6 +1,8 @@
 """Publish one approved Colab selection. Called by jobs/publish_ship.bat."""
+import argparse
 from contextlib import contextmanager
 import importlib.util
+import json
 import os
 from pathlib import Path
 import re
@@ -24,7 +26,7 @@ def load_module(name, path):
 
 def pin_tools(mirror, commit, work):
     if not re.fullmatch("[0-9a-f]{40}", commit):
-        raise ValueError("Supply the full lowercase bake commit")
+        raise ValueError("Supply the full lowercase publish commit")
     git = ["git", "--git-dir", str(mirror)]
     base = subprocess.check_output([*git, "merge-base", commit, "refs/heads/main"], text=True)
     if base.strip() != commit:
@@ -40,14 +42,70 @@ def pin_tools(mirror, commit, work):
     return root / "tools/recipe"
 
 
-def plan_publish(review, source, selection, recipes, commit):
+def require_approval(ref, pin, wanted):
+    match = re.fullmatch(r"https://github\.com/rcbailey12/voidsworn/issues/3245#issuecomment-([1-9][0-9]*)",
+                         ref or "")
+    if not match:
+        raise ValueError("Review publish needs --approval-ref linking Ryan's OK in a #3245 comment")
+    comment = json.loads(subprocess.check_output(
+        ["gh", "api", f"repos/rcbailey12/voidsworn/issues/comments/{match[1]}"], timeout=30))
+    if comment["html_url"] != ref or comment["user"]["login"] != "rcbailey12":
+        raise ValueError("Expected the Board's #3245 approval comment")
+    # A general progress comment or an OK for another bake cannot clear this selection.
+    approved = set()
+    for line in comment["body"].splitlines():
+        record = re.fullmatch(rf"Ryan R547 OK {pin} ([A-Za-z0-9_]+(?:, *[A-Za-z0-9_]+)*)", line.strip())
+        if record:
+            approved.update(item.strip() for item in record[1].split(","))
+    for name in wanted:
+        if name not in approved and name.split("_", 1)[0] not in approved:
+            raise ValueError(f"No Ryan R547 OK for {name} at {pin} in {ref}")
+
+
+def check_current(wanted, pin, commit, mirror):
+    # The verifier reads an extracted archive. stale_bakes needs the Git history
+    # and loads each pin's runner, so check ancestry before running either one.
+    original = os.environ.get("VOIDSWORN_REPO")
+    os.environ["VOIDSWORN_REPO"] = str(Path(mirror).resolve())
+    try:
+        stale = load_module("stale_bakes", TOOLS / "colab/stale_bakes.py")
+        if pin != commit and stale.git("merge-base", pin, commit).strip() != pin:
+            raise ValueError("Review bake pin is not an ancestor of the publish pin")
+        for name in wanted:
+            status, _ = stale.judge(name, pin, commit)
+            if status not in ("CURRENT", "CHECKS", "PICTURES"):
+                raise ValueError(f"{name} at {commit}: stale_bakes returned {status}")
+    finally:
+        if original is None:
+            del os.environ["VOIDSWORN_REPO"]
+        else:
+            os.environ["VOIDSWORN_REPO"] = original
+
+
+def plan_publish(review, source, selection, recipes, commit, approval_ref=None, mirror=TOOLS.parent):
     run = review.read(source / "run_manifest.json")
     if "bake_res_override" in run:
         raise ValueError(f"resolution test (bake_res_override {run['bake_res_override']}): pictures only, never publish")
     if "station" in selection.split(","):
         raise ValueError("Station and Outpost need the station production install")
     wanted = review.selection(run, selection)
-    plan = review.verified_plan(TOOLS / "colab/colab_bake_runner.py", source, selection, recipes, commit)
+    purpose = run.get("purpose", "review")
+    pin = run["git_sha"]
+    if purpose == "review":
+        if not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (pin, commit)):
+            raise ValueError("Expected full bake and publish pins")
+        require_approval(approval_ref, pin, wanted)
+        check_current(wanted, pin, commit, mirror)
+    elif purpose != "final":
+        raise ValueError(f"Invalid run purpose: {purpose}")
+    elif pin != commit:
+        raise ValueError("Final bake pin must match the publish pin")
+    plan = review.verified_plan(TOOLS / "colab/colab_bake_runner.py", source, selection, recipes, pin)
+    if review.read(source / "run_manifest.json") != run:
+        raise ValueError("Run manifest changed during publish planning")
+    plan.update(purpose=purpose, publish_pin=commit)
+    if purpose == "review":
+        plan["approval_ref"] = approval_ref
     # The review bench can show a subset. Publishing must cover the entire request.
     if [ship["id"] for ship in plan["ships"]] != wanted:
         raise ValueError("Every requested recipe must be saved and verified")
@@ -183,7 +241,7 @@ def publish_batch(review, merge, source, game, work, stamp, plan, check):
             raise
 
 
-def main(source, selection, commit, game, work, stamp, mirror, godot, watchdog):
+def main(source, selection, commit, game, work, stamp, mirror, godot, watchdog, approval_ref=None):
     source, game, work = (Path(p).resolve(strict=True) for p in (source, game, work))
     if os.environ.get("PROOF_COPY"):
         if not game.is_relative_to(Path(os.environ["TEMP"]).resolve()) or game.name != "godot":
@@ -192,7 +250,7 @@ def main(source, selection, commit, game, work, stamp, mirror, godot, watchdog):
         raise ValueError("Expected a Godot project and a publish timestamp")
     recipe = pin_tools(mirror, commit, work)
     review = load_module("review", work / "review.py")
-    plan = plan_publish(review, source, selection, recipe / "ships", commit)
+    plan = plan_publish(review, source, selection, recipe / "ships", commit, approval_ref, mirror)
     publish.write_json(work / "plan.json", plan)
     sys.path[:0] = [str(recipe), str(TOOLS / "pc/pysite")]
     import sitecustomize  # Inherit the job scratch ACL for stage 7 backups.
@@ -213,4 +271,8 @@ def main(source, selection, commit, game, work, stamp, mirror, godot, watchdog):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    for arg in ("source", "selection", "commit", "game", "work", "stamp", "mirror", "godot", "watchdog"):
+        parser.add_argument(arg)
+    parser.add_argument("--approval-ref", help="Link to Ryan's #3245 OK for a review bake")
+    main(**vars(parser.parse_args()))
