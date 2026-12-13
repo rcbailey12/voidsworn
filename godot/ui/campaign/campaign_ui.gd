@@ -7,6 +7,7 @@ extends CanvasLayer
 # Colours and fonts match the battle HUD (godot/ui/battle/hud.gd). Sizes scale with the window height (designed at 1080).
 
 const Rules = preload("res://rules/rules.gd")
+const RulesRef = preload("res://ui/theme/rules_reference.gd")   # issue 1454 REF-1: the rules reference topic in How to play
 const CampaignTips = preload("res://ui/campaign/campaign_tips.gd")
 const RowHover = preload("res://ui/campaign/row_hover.gd")
 var teaching: Node
@@ -2320,6 +2321,7 @@ func _help() -> Control:
 			topic = entry[0]
 			topics[topic] = []
 		topics[topic].append(entry[1])
+	topics[RulesRef.TOPIC] = []   # issue 1454 REF-1: built from the live rules tables, after Keys
 	for name in topics:
 		var b := Kit.tab_button(name, k, name == _help_topic, GS.MAP_EMBER, _select_help.bind(str(name)))
 		b.name = "Help_" + str(name).replace(" ", "_").validate_node_name()
@@ -2328,6 +2330,7 @@ func _help() -> Control:
 		idx.add_child(b)
 	v.add_child(_plain(_help_topic.to_upper(), "Help", "heading", BONE, Kit.head_font()))
 	if _help_topic == "Keys": _help_keys(v)
+	elif _help_topic == RulesRef.TOPIC: RulesRef.build(v, k)
 	else:
 		for paragraph in topics[_help_topic]: Kit.append_text(v, paragraph, "Help", "body", k)
 	return page

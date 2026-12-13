@@ -163,12 +163,14 @@ uniform vec4 well = vec4(0.0);
 """ + HULL_MASK + LS.GLSL + """
 varying vec4 vcol;
 varying float style;
+varying float shape;
 varying vec3 wp;
 varying vec2 vuv;
 varying vec2 vpos;
 void vertex() {
 	vcol = COLOR;
 	style = INSTANCE_CUSTOM.r;
+	shape = INSTANCE_CUSTOM.g;
 	vuv = UV;
 	if (UV.y > 0.5) {
 		vec3 wv = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -222,7 +224,29 @@ void fragment() {
 		float hw = 0.5 * w;
 		cov = 1.0 - smoothstep(max(hw - 0.5 * aa, 0.0), hw + 0.5 * aa, d);
 	} else {
-		cov = smoothstep(0.0, aa, d) * (1.0 - smoothstep(w, w + aa, d));
+		// issue 1454 CB-1: in colorblind mode each overlay role also has its own line shape (ring_state's "shape"), so a
+		// target never depends on red against ember. 1 corner brackets (target), 2 dashes (in reach from the plan),
+		// 3 double line (the hovered hex), 4 heavy dots (danger: your ship in a blast or the ram's victim)
+		float lw = w;
+		if (shape > 0.5 && shape < 1.5) { lw = w * 2.2; }
+		else if (shape > 3.5) { lw = w * 1.8; }
+		cov = smoothstep(0.0, aa, d) * (1.0 - smoothstep(lw, lw + aa, d));
+		if (shape > 0.5) {
+			float t = vuv.x;
+			float fa = max(fwidth(t), 0.0001);
+			if (shape < 1.5) {
+				cov *= 1.0 - smoothstep(0.26 - fa, 0.26 + fa, min(t, 1.0 - t));
+			} else if (shape < 2.5) {
+				float f = fract(t * 4.0 + 0.125);
+				cov *= 1.0 - smoothstep(0.55 - 4.0 * fa, 0.55 + 4.0 * fa, f);
+			} else if (shape < 3.5) {
+				float c2 = smoothstep(w * 2.3, w * 2.3 + aa, d) * (1.0 - smoothstep(w * 3.2, w * 3.2 + aa, d));
+				cov = max(cov, c2);
+			} else {
+				float f = fract(t * 6.0);
+				cov *= 1.0 - smoothstep(0.4 - 6.0 * fa, 0.4 + 6.0 * fa, f);
+			}
+		}
 	}
 	if (cov <= 0.001) { discard; }
 	ALBEDO = vcol.rgb * vcol.a * k * thin * cov * cut_overlay_alpha;
@@ -651,7 +675,50 @@ func ring_state(k: String, base_ring := Color(-1, 0, 0, 0)) -> Dictionary:
 	var keep_target := has_over and rc.is_equal_approx(TARGET_RING)
 	if k == hover_key and not keep_target:
 		rc = HOVER_RING   # the hovered hex: the ember, the next action (issue 271; lime retired, R191)
-	return {"color": rc, "style": 1.0 if (has_over or k == hover_key) else 0.0}
+	var shape := 0
+	if colorblind and (has_over or k == hover_key):
+		shape = cb_shape(rc)
+		rc = cb_color(rc)
+	return {"color": rc, "style": 1.0 if (has_over or k == hover_key) else 0.0, "shape": shape}
+
+
+# ---------------------------------------------------------------- issue 1454 CB-1: colorblind mode
+# Player setting "colorblind" (Settings, end of the Battle column). Off: the board is exactly as before. On: the ring roles that differ only by
+# red against orange (target, in reach from the plan, the hovered hex, danger) each get a line shape (RING_SHADER shape 1 to 4)
+# and a colour pair picked to stay apart under protanopia, deuteranopia and tritanopia (render/test/colorblind_1454_check.gd
+# measures CIE76 distance on simulated colour vision, the same measure as glass_shell's FRIEND note).
+static var colorblind := false
+const CB_SHAPE := {"target": 1, "target_plan": 2, "hover": 3, "danger": 4}
+const CB_COLOR := {
+	"target": Color(0.9, 0.0, 0.3, 0.95),         # crimson, corner brackets: still the target, never close to the hover amber
+	"target_plan": Color(1.0, 1.0, 0.9, 0.9),     # near white, dashed: "these guns reach it from the plan"
+	"hover": Color(1.0, 0.6, 0.0, 0.9),           # amber, double line: the next action (the ember family)
+	"danger": Color(0.9, 0.0, 0.3, 1.0),          # the target crimson, dotted: your own ship would be hit
+}
+
+
+static func cb_role(c: Color) -> String:
+	for role in CB_SHAPE:
+		if c.is_equal_approx(LS.ROLE[role]):
+			return role
+	return ""
+
+
+static func cb_shape(c: Color) -> int:
+	return int(CB_SHAPE.get(cb_role(c), 0))
+
+
+static func cb_color(c: Color) -> Color:
+	var role := cb_role(c)
+	return CB_COLOR[role] if role != "" else c
+
+
+func set_colorblind(on: bool) -> void:
+	if colorblind == on:
+		return
+	colorblind = on
+	if rings != null:
+		refresh()
 
 
 func refresh() -> void:
@@ -673,7 +740,7 @@ func refresh() -> void:
 		fm.set_instance_custom_data(i, Color(stl, float(danger_over.get(k, 0)), 0, 0))
 		var rs := ring_state(k, base_ring)
 		rm.set_instance_color(i, rs["color"])
-		rm.set_instance_custom_data(i, Color(rs["style"], 0, 0, 0))
+		rm.set_instance_custom_data(i, Color(rs["style"], rs["shape"], 0, 0))
 
 
 # fills and rings per hex ("q,r" -> Color); styles "q,r" -> 1 (a move hex) or 2 (the hovered or planned move hex)

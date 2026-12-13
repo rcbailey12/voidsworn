@@ -243,6 +243,21 @@ func _run() -> void:
 			await _shot("F5_lineage", "%s, UI scale Normal, Lineage of %s" % [res, tree_id])
 		host.C.act("help"); await _wait(0.8)
 		await _shot("F5_help", "%s, UI scale Normal, How to play" % res)
+		# issue 1454 REF-1: the rules reference topic, then the Sunward groups opened and scrolled to the guns
+		host.ui._select_help("Rules reference"); await _wait(0.8)
+		await _shot("REF1_rules_top", "%s, UI scale Normal, How to play: Rules reference (live tables)" % res)
+		var sun := str(host.C.FACTIONS["voidsworn"]["n"])
+		var first: Button = null
+		for b in host.ui.page_box.find_children("*", "Button", true, false):
+			if str(b.get_meta("disclosure", "")) == sun:
+				(b as Button).emit_signal("pressed")
+				if first == null: first = b
+		await _wait(0.5)
+		if first != null and is_instance_valid(host.ui._page_scroll):
+			var sc: ScrollContainer = host.ui._page_scroll
+			sc.scroll_vertical = int(first.get_global_rect().position.y - sc.get_global_rect().position.y) - 40
+		await _wait(0.5)
+		await _shot("REF1_rules_sunward", "%s, UI scale Normal, Rules reference: Sunward rules and guns opened" % res)
 		main.settings["ui_scale"] = 1.3
 		UiScale.set_player(1.3)
 		root.get_viewport().size_changed.emit()
