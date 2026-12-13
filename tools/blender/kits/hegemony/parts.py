@@ -54,7 +54,8 @@ def load_identity():
 # R226: the part kinds that are machines (a machine never crosses a seam; it rides whole with one piece). The sensor fin is a
 # machine (pack.md section 6: "turrets, launchers and the sensor fin are machines and ride whole with their module").
 MACHINES = ('gun', 'engine', 'thruster', 'antenna', 'spinal', 'bow_launcher',
-            'capbank', 'exchanger')   # issue 768: the Iron Mandate's canyon machinery rides whole with its module too
+            'capbank', 'exchanger',   # issue 768: the Iron Mandate's canyon machinery rides whole with its module too
+            'launcher')               # issue 3910: the bomb cassette (rocket_rack) is a launcher, and R226 names launchers machines
 
 # The Hegemony colour zones (factions.md: pale grey, steel-blue trim, implant-blue light strips; paint direction hegemony.md
 # section 2, the H10 samples: body #48505e over #141c2a, recessed #212b3b, trim #626d7d, implant blue #57b6e5 to #bdf1fd),

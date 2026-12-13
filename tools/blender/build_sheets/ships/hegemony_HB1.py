@@ -356,9 +356,13 @@ def build(K):
     K.armour('rails', SHELL, 'machined plate over both rails')
     K.armour('cross brace', U(0.006), 'over the pilot\'s cell and the cassette\'s breech')
     reach = 0.40
-    K.break_line('B-1', U(-0.05), 'the craft parts at its mid module bands (Hegemony: in modules; only for the recipe\'s records: the game never breaks a craft)',
-                 path=[(U(-0.05), U(reach)), (U(-0.05), U(0.2)), (U(-0.044), U(0.12)), (U(-0.056), U(0.02)), (U(-0.046), U(-0.08)), (U(-0.054), U(-0.16)),
-                       (U(-0.05), U(-reach))])
+    # R226: the cassette is a machine and rides whole with the aft piece, so across the channel the seam kinks forward of its
+    # muzzle crowns (MUZ plus the crown, 0.229) and tears each rail's inner wall on a slant back to the mid bands
+    K.break_line('B-1', U(-0.05), 'the craft parts at its mid module bands, kinked forward of the bomb cassette across the channel (Hegemony: in modules; '
+                 'only for the recipe\'s records: the game never breaks a craft)',
+                 path=[(U(-0.05), U(reach)), (U(-0.05), U(0.2)), (U(-0.044), U(0.15)), (U(-0.056), U(0.118)), (U(0.262), U(0.082)), (U(0.255), U(0.04)),
+                       (U(0.265), U(0.0)), (U(0.256), U(-0.04)), (U(0.262), U(-0.082)), (U(-0.054), U(-0.118)), (U(-0.046), U(-0.16)),
+                       (U(-0.05), U(-0.2)), (U(-0.05), U(-reach))])
     K.inside.append(dict(kind='note', name='insides', note='A craft: the game shows its death as a spark and hides it (godot/fx/fx_death.gd _wing_death); nothing breaks open. These few rooms are here because the build contract needs an inside (tools/blender/build_sheets/contract.py); they cost few triangles.'))
     K.point('core', 'hp_core', (U(-0.25), 0.0, U(bz0 + bh * 0.5)))
 
@@ -384,7 +388,8 @@ def build(K):
              'from the reactors forward and gives the deck a second level')
     K.change('Each drive is one rectangular slit split by a guide vane into two cells, in an armoured pod on the rail\'s stern face',
              'factions.md: a flat row of rectangular blue-white nozzles; the owner\'s rule for craft: nozzle clusters inside armoured blocks')
-    K.change('Three module bands cross each rail (forward, midships, stern); the craft gives way at the midships bands (B-1)',
+    K.change('Three module bands cross each rail (forward, midships, stern); the craft gives way at the midships bands (B-1), the seam kinked '
+             'forward of the cassette across the channel so the cassette rides whole with the aft piece (R226)',
              'factions.md: the Hegemony breaks in modules, at the bands; the paint stack keys its module band on every *_bandseam_* joint')
     K.change('No hatches, lamps, thrusters, drone bays or antennas', 'below what the battle camera shows on a craft; the drives turn the craft; bold and simple')
     K.change('A small inside: feed cells, reactors and drive rooms in the rails, the pilot\'s cell in the brace; one seam (B-1)',
