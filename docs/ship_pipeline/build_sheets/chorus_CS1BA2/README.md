@@ -1,7 +1,7 @@
-# chorus_CS1BA2 build sheet: the Sealed Gills, the Chorus spore swarm craft (first sheet)
+# chorus_CS1BA2 build sheet: the Sealed Vents, the Chorus spore swarm craft (first sheet)
 
 Issue 793. Chorus spore swarm, data.js `spore` (cls Squadron, `sporeb` T: Acid sacs, 2 shots; hp 26, sp 5; a bomber-role wing,
-sq 'bomber'; the Chorus launch spore swarms, data.js FACTIONS chorus sq 'spore'). Concept of record: CS1B-A2, the Sealed Gills,
+sq 'bomber'; the Chorus launch spore swarms, data.js FACTIONS chorus sq 'spore'). Concept of record: CS1B-A2, the Sealed Vents,
 sleek (contrib/muse/design/squadron_concepts_2026_11/chorus/round_4/CS1BA2.jpg; R259, Ryan, Nov 15: "the closed-hull Chorus
 direction is much better", a bit sleeker; nothing open, no exposed fluid). Where the render drifts from the written sheet
 (design_notes_785_round4.md), the written sheet governs. Designer of record: the Opus builder; the Board is the final designer and
@@ -35,8 +35,8 @@ LENGTH 1.6, the hull table's CLS_LEN['Squadron']; the board draws a craft at 1.6
 2. **The bone line**: one long low bone ridge along the back with chitin growth knuckles, parting at the bow into a short, low,
    blunt fork that runs down to the tip (never forward prongs).
 3. **The sense pores** in two rows along the bow ridge: the concept's spots, made pores (the Chorus has no eyes).
-4. **Two sealed gill bladders** (sporeb T), one either side of the bone line on the upper flank: each a long swell of the flank,
-   six raised gill bands across it, a muted matte amber blush in the valleys (colour only, never a glow, never an open groove), a
+4. **Two sealed vent bladders** (sporeb T), one either side of the bone line on the upper flank: each a long swell of the flank,
+   six raised vent ridges across it, a muted matte amber blush in the valleys (colour only, never a glow, never an open groove), a
    closed puckered sphincter at its front that squeezes the burst out. Fixed: the swarm turns onto its prey. Both burst every
    volley.
 5. **The orifice cluster**: four muscle-ringed orifices on the blunt stern, facing aft (the drive: no nozzle), bile glow deep inside.
@@ -48,7 +48,7 @@ LENGTH 1.6, the hull table's CLS_LEN['Squadron']; the board draws a craft at 1.6
 
 | Weapon | Mounts | data.js and lore | Built as |
 |---|---|---|---|
-| ![](weapon_sporeb.jpg) Acid sacs (sporeb) | S1, S2 | 2 shots, 10 damage, range 1 (k sq), pierce 0.6; Chorus trait acid; battle look `acid` | a sealed gill bladder on each upper flank: the swell, its root roll, six gill bands, the amber valleys, a closed puckered sphincter at its front |
+| ![](weapon_sporeb.jpg) Acid sacs (sporeb) | S1, S2 | 2 shots, 10 damage, range 1 (k sq), pierce 0.6; Chorus trait acid; battle look `acid` | a sealed vent bladder on each upper flank: the swell, its root roll, six vent ridges, the amber valleys, a closed puckered sphincter at its front |
 
 Weapon match (`weapon_match.json`): **PASS**, 0 problems. Slot 0 sporeb T, 2 shots: S1 and S2, one muzzle each (the sphincter's
 centre), the same type, mount and size; both burst every volley. New row in the weapon-match table (`weapon_match.py` FITS

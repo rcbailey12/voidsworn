@@ -3,7 +3,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Issue 1232: the first capital kill of a session froze the game and could lose its pieces. Checks on A16 (C19_51):
 #   1. the side by side cut gives the one-thread pieces, and a due split finishes a partial upload on the same frame;
 #   2. a cold kill: A16 arrives after the battle has started and dies 6 frames later, before its cut is ready, with the
-#      frames paced at 60 a second as the game runs. It must still break into pieces (the hull holds its tell until the
+#      cut released at 2.70 s of effect time. It must still break into pieces (the hull holds its tell until the
 #      cut is done; it used to pop with no pieces at 2.67 s), before 3.5 s;
 #   3. a stuck cut holds the death (and so the kill camera and the turn) no longer than DEATH.cold_cut_wall of real time.
 # The ship: the GLB path after "--", else the installed res://assets/ships/C19_51/C19_51.glb, else the unpainted fixture
@@ -15,6 +15,19 @@ const DEATH := preload("res://fx/fx_death.gd")
 const FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
 const INSTALLED := "res://assets/ships/C19_51/C19_51.glb"
 var failures := 0
+
+
+class ColdFX extends FX:
+	var gate := Semaphore.new()
+	var submitted := false
+
+	func submit_death_cut(work: Callable) -> int:
+		if submitted:
+			return super.submit_death_cut(work)
+		submitted = true
+		return super.submit_death_cut(func() -> void:
+			gate.wait()
+			work.call())
 
 
 func _init() -> void:
@@ -43,8 +56,7 @@ func _load_ship(world: Node3D) -> Node3D:
 	return holder
 
 
-func _fx(world: Node3D) -> Node:
-	var fx = FX.new()
+func _fx(world: Node3D, fx = FX.new()) -> Node:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "camera": null, "shake": 0.0})
@@ -134,7 +146,11 @@ func _run() -> void:
 	await process_frame
 	# 2. the cold kill: arrives after the battle started (defer_initial_cuts off), dies 6 frames later
 	ship = _load_ship(world)
-	fx = _fx(world)
+	# A paired run measures natural readiness against main. CI always exercises a late cut.
+	var args := OS.get_cmdline_user_args()
+	var controlled := args.size() <= 1
+	DEATH.session_cut_off = controlled
+	fx = _fx(world, ColdFX.new() if controlled else FX.new())
 	fx.defer_initial_cuts = false
 	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
 	s = fx.ship("a16")
@@ -148,8 +164,26 @@ func _run() -> void:
 	var worst := 0.0
 	var frames := 0
 	while not s.has_meta("death_hidden") and frames < 60 * 15:
+		if controlled:
+			# Use the same simulated clock for the fallback cap until the worker is released.
+			# Section 3 exercises the wall cap independently.
+			s.set_meta("death_wall_usec", Time.get_ticks_usec() - int((fx.now - t_fx) * 1e6))
 		worst = maxf(worst, await _frame(fx))
 		frames += 1
+		if controlled and fx.now - t_fx >= 2.70:
+			break
+	if controlled:
+		fx.gate.post()
+		check(fx.submitted and not ready_at_kill and not s.has_meta("death_hidden") and s.has_meta("death_cut_wait"),
+			"the cold hull holds past 2.67 s while the cut is pending")
+		# Freeze effect time while the real worker runs. Let the normal FX step collect
+		# and upload its result, so any extra delay after readiness still counts.
+		while s.has_meta("cut_task") and not WorkerThreadPool.is_task_completed(s.get_meta("cut_task")):
+			await process_frame
+		while not s.has_meta("death_hidden") and frames < 60 * 15:
+			worst = maxf(worst, await _frame(fx))
+			frames += 1
+	DEATH.session_cut_off = false
 	var hidden_after: float = fx.now - t_fx
 	var held_past_split: bool = s.has_meta("death_cut_wait")
 	for i in 30:
@@ -168,7 +202,6 @@ func _run() -> void:
 		wait_note = ", split_wait=%s final_stage=%s" % [s.get_meta("death_cut_wait_stage", "none"), last]
 	check(outcome == "fractured", "the cold kill broke into pieces (%s%s)" % [outcome, wait_note])
 	check(hidden_after < 3.5, "the cold kill finished before 3.5 s (hidden_after=%.2fs%s)" % [hidden_after, wait_note])
-	var args := OS.get_cmdline_user_args()
 	if args.size() > 1:
 		check(args[1] in ["true", "false"], "the main held_past_split result is true or false")
 		check(args[1] == "true" or not held_past_split,
@@ -189,11 +222,17 @@ func _run() -> void:
 	var gate := Semaphore.new()
 	var tid: int = fx.submit_death_cut(func() -> void: gate.wait())
 	s.set_meta("cut_task", tid)
-	var t_stuck := Time.get_ticks_usec()
 	fx.death("a16", "big")
-	while s.death_core_pending and Time.get_ticks_usec() - t_stuck < int((DEATH.cold_cut_wall + 3.0) * 1e6):
-		await _frame(fx)
-	var held := float(Time.get_ticks_usec() - t_stuck) / 1e6
+	# Supply elapsed wall time through the death's start timestamp. Run effect time
+	# slower so a timeout based on fx.now would fail even on a fast machine.
+	var held := 0.0
+	for tick in range(1, int((DEATH.cold_cut_wall + 3.0) * 60.0) + 1):
+		held = tick / 60.0
+		s.set_meta("death_wall_usec", Time.get_ticks_usec() - int(held * 1e6))
+		fx.step(1.0 / 90.0)
+		if not s.death_core_pending:
+			break
+		await process_frame
 	gate.post()
 	print("COLD_KILL stuck_cut held=%.2fs cap=%.1fs core_pending=%s hidden=%s" % [held, DEATH.cold_cut_wall, str(s.death_core_pending), str(s.has_meta("death_hidden"))])
 	check(not s.death_core_pending and s.has_meta("death_hidden"), "a stuck cut still ends the death")

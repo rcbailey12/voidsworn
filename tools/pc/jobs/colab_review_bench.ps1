@@ -226,8 +226,6 @@ function Get-SharedHashes([string]$Shared, [string]$When) {
 }
 
 function Copy-BenchManifest([string]$Checkout) {
-  # The bench's copy keeps tracked files. Overwrite the tracked sample manifest
-  # in its off-slot checkout and confirm that the generated cache got there.
   $expected = Join-Path $env:TEMP 'repo'
   if ($env:LB_FRESH -cne '1' -or [IO.Path]::GetFullPath($Checkout) -ine $expected -or
       -not (Test-Path -LiteralPath (Join-Path $env:TEMP '.voidsworn-run-owner') -PathType Leaf)) {
@@ -238,13 +236,17 @@ function Copy-BenchManifest([string]$Checkout) {
     throw 'The manifest hook needs the look bench scratch owner marker'
   }
   $project = Join-Path $Checkout 'godot'
-  $cache = 'gen\manifest.json'
-  $actual = (Get-FileHash -LiteralPath (Join-Path $project $cache)).Hash
-  if ($actual -ne (Get-FileHash -LiteralPath (Join-Path $env:LB_SHIPS $cache)).Hash) {
-    throw 'The private fleet cache did not reach the look bench'
+  # capture_hulls._repair writes gen/manifest.json with tabs during preflight.
+  # The fresh copy skips existing files, including that file and the tracked ship manifest.
+  foreach ($name in @('gen\manifest.json', 'assets\ships\manifest.json')) {
+    $source = Join-Path $env:LB_SHIPS $name
+    $target = Join-Path $project $name
+    $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+    Copy-Item -LiteralPath $source -Destination $target -Force
+    if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $hash) {
+      throw "The private fleet cache did not reach the look bench ($name)"
+    }
   }
-  $manifest = 'assets\ships\manifest.json'
-  Copy-Item -LiteralPath (Join-Path $env:LB_SHIPS $manifest) -Destination (Join-Path $project $manifest) -Force
 }
 
 function Invoke-ColabReview {

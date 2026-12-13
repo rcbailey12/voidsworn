@@ -191,14 +191,16 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
   // on quiet runs, then a 300 s timeout on PR 3412; opus_job_slots_tests 587 s on PR 3085 and a 600 s timeout on PR 3381,
   // janitor_r505_tests 565 s on PR 3085, after the #3423 and #3431 fixtures; Dec 11 2026: relay_push_tests hit two
   // consecutive 300 s timeouts on PR 3645 under hosted full-suite pwsh load, and waiter_loop_tests hit 300 s
-  // alongside three other heavy fixtures on PR 3695). Give only these headroom on busy runners.
+  // alongside three other heavy fixtures on PR 3695; Dec 13 2026: relay_push_tests ran 509 to 544 s on main's full
+  // suite, then timed out at 600 s on c9248d20 and a5de1247 although it takes about 130 s on a quiet Linux box).
+  // Give only these headroom on busy runners.
   const hostedRunnerTimeouts = {
     'janitor_r455_tests.js': 600,
     'janitor_r505_tests.js': 900,
     'opus_job_head_tests.js': 600,
     'opus_job_slots_tests.js': 900,
     'r1_tests.js': 600,
-    'relay_push_tests.js': 600,
+    'relay_push_tests.js': 900,
     'runner_cleanup_tests.js': 600,
     'waiter_loop_tests.js': 600,
   };
@@ -275,7 +277,9 @@ function selectionSkips(checks, list, planRows) {
   return skips;
 }
 
-// GitHub job 150448754301 (PR #3689), final table in seconds. Use one second for
+// GitHub jobs 151045550619 and 151045550631 (main ca8c524a, Dec 13 2026, last green full suite), final tables in
+// seconds; refresh from a green main full run when a shard's rows drift (the PR #3689 table had relay_push_tests at
+// 193 s against 509 s measured, which put five heavy pwsh rows on one shard). Use one second for
 // new or previously skipped rows until they have a measured time.
 // Assign the longest remaining row to the lighter runner. Equal times keep table
 // order, equal loads favor shard 1, and waived rows stay in the log at zero cost.
