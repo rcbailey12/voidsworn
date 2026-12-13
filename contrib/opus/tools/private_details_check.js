@@ -14,7 +14,7 @@ const ROOTS = ['contrib', 'docs'];
 const LICENCE_FILE = /(?:^|\/)(?:LICEN[CS]E|COPYING|OFL)[^/]*$/i;
 
 const RULES = [
-  { rule: 'personal-email', re: /[A-Za-z0-9._%+-]+@(?:gmail|googlemail|hotmail|outlook|yahoo|icloud|me|live|aol|proton|protonmail)\.(?:com|me|ch|co\.uk)\b/i },
+  { rule: 'personal-email', re: /[A-Za-z0-9._%+-]+@(?:gmail|googlemail|hotmail|outlook|yahoo|icloud|me|live|aol|proton|protonmail)\.[a-z]{2,}(?:\.[a-z]{2,})?\b/i },
   { rule: 'account-line', re: /\b(?:signed|logged) in as\b/i },
   { rule: 'account-line', re: /\bsign-in completed as\b/i },
   { rule: 'account-line', re: /\bcontinue with google\b/i },

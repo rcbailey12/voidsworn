@@ -20,6 +20,8 @@ assert.deepEqual(rules(`Logged ${'in as'} someone`), ['1:account-line']);
 assert.deepEqual(rules(`Sign-in ${'completed as'} someone`), ['1:account-line']);
 assert.deepEqual(rules(`Grok signed in via ${google}.`), ['1:account-line']);
 assert.deepEqual(rules(`ok\ncontact ${email}`), ['2:personal-email']);
+assert.deepEqual(rules('mail ' + 'a.b' + at + 'outlook' + '.com.br'), ['1:personal-email']);
+assert.deepEqual(rules('mail ' + 'a.b' + at + 'yahoo' + '.net'), ['1:personal-email']);
 for (const url of ['https://chat.deepseek.com/a/chat/s/' + 'abc123', 'https://gemini.google.com/app/' + '9f00aa',
   'https://grok.com/c/' + 'b1c2', 'https://chatgpt.com/c/' + '6a7b', 'https://claude.ai/chat/' + 'd4e5',
   'chat.qwen.ai/c/' + 'a1623971', 'https://claude.ai/code/session_' + '01ABC']) {
