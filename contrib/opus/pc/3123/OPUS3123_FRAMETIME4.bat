@@ -41,9 +41,11 @@ set "LABEL=3123"
 rem ---- FILL 3: tools the preflight must find: any of godot blender ffmpeg node pil
 set "TOOLS=godot pil"
 rem Set PIN_NEW to the reviewed PR head before queueing. Default is the tested implementation commit.
-rem PIN_OLD is origin/main at the W2 merge.
+rem For the combined build set both pins to the same full main SHA. Defaults replay FT5.
 if not defined PIN_NEW set "PIN_NEW=9a7acedf9a1f86351173d658d007bcd58f04ea1c"
-set "PIN_OLD=71a039d90c3e045f133121cd5befdb2b832768d1"
+if not defined PIN_OLD set "PIN_OLD=71a039d90c3e045f133121cd5befdb2b832768d1"
+powershell -NoProfile -Command "if ($env:PIN_OLD -notmatch '^[0-9a-f]{40}$' -or $env:PIN_OLD -eq ('0' * 40)) { exit 2 }"
+if errorlevel 1 (echo FAILED: PIN_OLD must be a full 40-character commit & exit /b 2)
 powershell -NoProfile -Command "if ($env:PIN_NEW -notmatch '^[0-9a-f]{40}$' -or $env:PIN_NEW -eq ('0' * 40)) { exit 2 }"
 if errorlevel 1 (echo FAILED: PIN_NEW is not a full 40-character commit: %PIN_NEW% & exit /b 2)
 set "OJ_SLOTS=1"
@@ -53,6 +55,7 @@ rem the layer lists each arm's receipts must show (fx_layers.gd LAYERS order); a
 set "EXPECT_off=none"
 set "EXPECT_main=none"
 set "EXPECT_default=muzzle,body,trail,impact,shield"
+if /i "%PIN_OLD%"=="%PIN_NEW%" set "EXPECT_main=%EXPECT_default%"
 set "EXPECT_all=flash,core,debris,smoke,sparks,muzzle,body,trail,impact,shield"
 if not defined FT_SUMMARY_DIR goto ft_job
 set "O=%FT_SUMMARY_DIR%"
