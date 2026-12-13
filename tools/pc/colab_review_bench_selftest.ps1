@@ -62,7 +62,7 @@ def tree(folder):
 pin = "f185d7ff8d59367e70228766f6d87f72e0750a83"
 first, other, missing = "deathless_E13", "voidsworn_S10", "deathless_E15"
 targets = {first: "D9_23", other: "V16_37", missing: "E15"}
-run = root / "fleet_review_fixture"
+run = root / "fleet_review_1213_fixture"
 recipes = root / "tools/recipe/ships"
 inputs = {name: {name + "_b0.npz": "a" * 64} for name in targets}
 saved = {}
@@ -140,7 +140,7 @@ bad.write_bytes(original_run[str(bad.relative_to(run))])
 
 plan = stage()
 assert [ship["id"] for ship in plan["ships"]] == [first]
-assert review.label(plan, plan["ships"][0]) == "fleet_review_fixture @ f185d7ff8d59, Eclipse Mote (D9_23), review stage"
+assert review.label(plan, plan["ships"][0]) == "fleet_review_1213_fixture @ f185d7ff8d59, Eclipse Mote (D9_23), review stage"
 assert not (fleet / f"assets/ships/{code}/{code}_damage.glb").exists()
 assert (fleet / "assets/ships/Other/Other.glb").read_bytes() == original_shared[str(Path("assets/ships/Other/Other.glb"))]
 assert tree(shared) == original_shared and tree(run) == original_run
@@ -214,6 +214,13 @@ rows.extend([still(second, "c.png", 26, (400, 240)), still(second, "d.png", 170,
 put(capture / "bench.json", dict(commit=pin[:8], stills=rows))
 (capture / "DONE.txt").write_text(pin[:8] + " \n")
 put(root / "plan.json", plan)
+# Plant another selection for the same download and faction with its own two captures.
+capture = root / "bench-b"
+ship_b = dict(id=missing, name="Eclipse B", code="E15", faction="deathless", sha256={"E15.glb": "b" * 64})
+put(root / "plan-b.json", dict(plan, ships=[ship_b]))
+rows_b = [still(ship_b, f"{cam}.png", cam, (480, 320)) for cam in (26, 170)]
+put(capture / "bench.json", dict(commit=pin[:8], stills=rows_b))
+(capture / "DONE.txt").write_text(pin[:8] + " \n")
 print("PASS verified download gate, partial selection, private install, manifest and byte identity, labels and crops")
 '@)
   Invoke-Checked python.exe @('-B', (Join-Path $scratch 'check_review.py'), $scratch, $repo)
@@ -239,9 +246,10 @@ print("PASS verified download gate, partial selection, private install, manifest
   [IO.File]::WriteAllText((Join-Path $fakePc 'relay_push.ps1'), @'
 param($Job, $Folder, $Mode)
 $ErrorActionPreference = 'Stop'
-$faction = Split-Path -Leaf $Folder
-$code = @{deathless = 'D9_23'; voidsworn = 'V16_37'}[$faction]
-if (-not $code -or $Mode -cne 'staged' -or $Job -cne "r547-$faction-$env:TEST_RELAY_DATE") { throw 'wrong relay' }
+$leaf = Split-Path -Leaf $Folder
+$faction = $leaf.Split('-')[0]
+$code = (Get-Content -LiteralPath (Join-Path $Folder 'review.json') -Raw | ConvertFrom-Json).ships[0].code
+if ($args.Count -or $Mode -cne 'staged' -or $Job -cne "r547-$faction-$env:TEST_RELAY_DATE") { throw 'wrong relay' }
 foreach ($file in @('build-sha256.txt', "$($code)_cam26.png", "$($code)_cam170.png", 'contact.jpg', 'review.json')) {
   if (-not (Test-Path -LiteralPath (Join-Path $Folder $file) -PathType Leaf)) { throw "missing $file" }
 }
@@ -249,40 +257,45 @@ $log = Join-Path $env:USERPROFILE 'attempts.txt'
 [IO.File]::AppendAllText($log, "$Folder`n")
 if ($env:TEST_RELAY -eq 'fail') { exit 23 }
 if ($env:TEST_RELAY -eq 'unverified' -and $faction -eq 'voidsworn') { exit 0 }
-Write-Output "RELAY2 OK pc-out-$Job $('a' * 40) 8"
+# Model staged mode replacing the whole leaf at the branch tip on each successful resend.
+$branch = Join-Path $env:USERPROFILE "pc-out-$Job"
+$null = [IO.Directory]::CreateDirectory($branch)
+$tip = Join-Path $branch $leaf
+$commit = [IO.File]::ReadAllLines($log).Count.ToString('x40')
+if ((Test-Path -LiteralPath $tip)) { Move-Item -LiteralPath $tip -Destination (Join-Path $env:USERPROFILE $commit) }
+Copy-Item -LiteralPath $Folder -Destination $tip -Recurse
+Write-Output "receipt place: relay2/pc-out-$Job $leaf"
+Write-Output "RELAY2 OK pc-out-$Job $commit 8"
 '@)
   . (Join-Path $fakePc 'ephemeral.ps1')
-  $bench = New-EphemeralDir -Kind colab_review -RunId "bench-$id" -CeilingSeconds 3600 -Issue '3797'
-  $runName = "colab-review-$id"
-  $capture = Join-Path $bench.Path "runs\$runName"
-  $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $capture))
-  Copy-Item -LiteralPath (Join-Path $scratch 'bench') -Destination $capture -Recurse
-  [IO.File]::WriteAllText((Join-Path $bench.Path '.voidsworn-run-active'), '')
-  $hash = 'A' * 64
-  [IO.File]::WriteAllLines((Join-Path $bench.Path 'build-sha256.txt'), @(
-    "gen/manifest.json BEFORE $hash AFTER $hash", "assets/ships/manifest.json BEFORE $hash AFTER $hash"))
-  $selector = 'deathless_E13,voidsworn_S10'
-  Save-ReviewReceipt $bench.Path (Join-Path $scratch 'plan.json') (Join-Path $pc 'fleet_review_fixture') $selector $version $runName
+  function New-TestBench($BenchId, $Suffix, $Selector) {
+    $homeDir = New-EphemeralDir -Kind colab_review -RunId "bench-$BenchId" -CeilingSeconds 3600 -Issue '3797'
+    $runName = "colab-review-$BenchId"
+    $capture = Join-Path $homeDir.Path "runs\$runName"
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $capture))
+    Copy-Item -LiteralPath (Join-Path $scratch "bench$Suffix") -Destination $capture -Recurse
+    [IO.File]::WriteAllText((Join-Path $homeDir.Path '.voidsworn-run-active'), '')
+    $hash = 'A' * 64
+    [IO.File]::WriteAllLines((Join-Path $homeDir.Path 'build-sha256.txt'), @(
+      "gen/manifest.json BEFORE $hash AFTER $hash", "assets/ships/manifest.json BEFORE $hash AFTER $hash"))
+    Save-ReviewReceipt $homeDir.Path (Join-Path $scratch "plan$Suffix.json") (Join-Path $pc 'fleet_review_1213_fixture') $Selector $version $runName
+    return $homeDir
+  }
+  function Assert-TestCaptures($Tip, $Packed, $Code) {
+    foreach ($cam in @(26, 170)) {
+      $file = "$($Code)_cam$cam.png"
+      if ((Get-FileHash -LiteralPath (Join-Path $Tip $file)).Hash -cne
+          (Get-FileHash -LiteralPath (Join-Path $Packed $file)).Hash) { throw "Wrong capture for $file" }
+    }
+  }
+
+  $bench = New-TestBench $id '' 'deathless_E13,voidsworn_S10'
   $receipt = Read-JsonFile (Join-Path $bench.Path 'review_receipt.json')
   $env:TEST_RELAY_DATE = $receipt.relay_date
-  $env:TEST_RELAY = 'fail'
   $logPath = Join-Path $scratch 'attempts.txt'
-  try {
-    Publish-Review $bench.Path $pc $tools $python
-    throw 'The planted relay failure passed'
-  } catch {
-    if ($_.Exception.Data['ExitCode'] -ne 23) { throw }
-  }
-  $first = Split-Path -Parent ([IO.File]::ReadAllText($logPath).Trim())
-  if ((Read-JsonFile $bench.ManifestPath).status -ne 'failed' -or
-      (Read-JsonFile (Join-Path $first '.ephemeral.json')).status -ne 'failed' -or
-      -not (Test-Path -LiteralPath (Join-Path $bench.Path '.voidsworn-run-failed')) -or
-      -not (Test-Path -LiteralPath (Join-Path $capture 'a.png'))) { throw 'Lost failed bench or pictures' }
-  Write-Host 'PASS staged relay exit 23 kept the captures and marked the bench and output failed'
-
   $env:TEST_RELAY = 'unverified'
   try {
-    Publish-Review $bench.Path $pc $tools $python -Retry
+    Publish-Review $bench.Path $pc $tools $python
     throw 'An unverified second faction completed the bench'
   } catch {
     if ($_.Exception.Message -notlike 'No verified staged relay for r547-voidsworn-*') { throw }
@@ -291,17 +304,68 @@ Write-Output "RELAY2 OK pc-out-$Job $('a' * 40) 8"
   Write-Host 'PASS exit 0 without confirmation for the second faction kept the bench failed'
 
   $env:TEST_RELAY = 'pass'
-  $bat = Join-Path $PSScriptRoot 'jobs\colab_review_bench.bat'
-  Invoke-Checked $bat @('--resume', $bench.Path)
+  $idB = [guid]::NewGuid().ToString('N')
+  $benchB = New-TestBench $idB '-b' 'deathless_E15'
+  Publish-Review $benchB.Path $pc $tools $python
+  $branch = Join-Path $scratch 'pc-out-r547-deathless-1213'
+  $leafA = "deathless-$($id.Substring(0, 12))"
+  $leafB = "deathless-$($idB.Substring(0, 12))"
+  $tipA = Join-Path $branch $leafA
+  $tipB = Join-Path $branch $leafB
+  foreach ($tip in @($tipA, $tipB)) {
+    if (-not (Test-Path -LiteralPath $tip -PathType Container)) { throw "Missing selection at $tip" }
+    [IO.File]::WriteAllText((Join-Path $tip 'marker.txt'), 'present before resume')
+  }
   $attempts = [IO.File]::ReadAllLines($logPath)
-  $published = Split-Path -Parent $attempts[3]
+  Assert-TestCaptures $tipA $attempts[0] 'D9_23'
+  Assert-TestCaptures $tipB $attempts[2] 'E15'
+  $first = Split-Path -Parent $attempts[0]
+  $firstLine = "R547 RELAY deathless $((1).ToString('x40')) $leafA"
+  if ([IO.File]::ReadAllText((Join-Path $first 'relays.txt')).Trim() -cne $firstLine) {
+    throw 'Partial publish must record only the verified faction'
+  }
+
+  $env:TEST_RELAY = 'fail'
+  try {
+    Publish-Review $bench.Path $pc $tools $python -Retry
+    throw 'The planted relay failure passed'
+  } catch {
+    if ($_.Exception.Data['ExitCode'] -ne 23) { throw }
+  }
+  $failed = Split-Path -Parent ([IO.File]::ReadAllLines($logPath)[3])
+  $capture = Join-Path $bench.Path "runs\$($receipt.LB_RUN_NAME)"
+  if ((Read-JsonFile $bench.ManifestPath).status -ne 'failed' -or
+      (Read-JsonFile (Join-Path $failed '.ephemeral.json')).status -ne 'failed' -or
+      (Test-Path -LiteralPath (Join-Path $failed 'relays.txt')) -or
+      -not (Test-Path -LiteralPath (Join-Path $bench.Path '.voidsworn-run-failed')) -or
+      -not (Test-Path -LiteralPath (Join-Path $capture 'a.png'))) { throw 'Lost failed bench or pictures' }
+  Write-Host 'PASS staged relay exit 23 kept the captures and marked the bench and output failed'
+
+  $env:TEST_RELAY = 'pass'
+  $bat = Join-Path $PSScriptRoot 'jobs\colab_review_bench.bat'
+  Invoke-Checked $bat @('--resume', $bench.Path) | Tee-Object -Variable resumeLog
+  $attempts = [IO.File]::ReadAllLines($logPath)
+  $published = Split-Path -Parent $attempts[4]
+  $sunward = "voidsworn-$($id.Substring(0, 12))"
   $meta = Read-JsonFile $bench.ManifestPath
-  if ($attempts.Count -ne 5 -or $published -eq $first -or $published -eq (Split-Path -Parent $attempts[1]) -or
-      $attempts[3] -ne (Join-Path $published 'deathless') -or $attempts[4] -ne (Join-Path $published 'voidsworn') -or
+  if ($attempts.Count -ne 6 -or $published -eq $first -or $published -eq $failed -or
+      $attempts[4] -ne (Join-Path $published $leafA) -or $attempts[5] -ne (Join-Path $published $sunward) -or
       $meta.status -ne 'passed' -or $meta.exitCode -ne 0 -or
       (Read-JsonFile (Join-Path $published '.ephemeral.json')).status -ne 'passed' -or
-      (Read-JsonFile (Join-Path $attempts[3] 'review.json')).pin -cne $receipt.pin) { throw 'Resume failed' }
+      (Read-JsonFile (Join-Path $attempts[4] 'review.json')).pin -cne $receipt.pin) { throw 'Resume failed' }
   Write-Host 'PASS --resume repacked the same pin into a new output, verified both staged relays and completed the bench'
+  $expected = @("R547 RELAY deathless $((5).ToString('x40')) $leafA", "R547 RELAY voidsworn $((6).ToString('x40')) $sunward")
+  $recorded = [IO.File]::ReadAllLines((Join-Path $published 'relays.txt'))
+  if (($recorded -join '|') -cne ($expected -join '|') -or
+      (($resumeLog -cmatch '^R547 RELAY ') -join '|') -cne ($expected -join '|')) { throw 'Wrong relay receipts' }
+  if ((Test-Path -LiteralPath (Join-Path $tipA 'marker.txt')) -or
+      -not (Test-Path -LiteralPath (Join-Path $tipB 'marker.txt')) -or
+      @(Get-ChildItem -LiteralPath $branch -Directory).Count -ne 2) { throw 'Resume did not replace only A' }
+  # Repacking stamps A with a new time. B must still match its original upload byte for byte.
+  Assert-TestCaptures $tipA $attempts[4] 'D9_23'
+  Assert-TestCaptures $tipB $attempts[2] 'E15'
+  Write-Host 'PASS same-day selections A and B kept both cameras, --resume replaced only A and left B untouched'
+  Write-Host 'PASS R547 RELAY lines match relays.txt for verified commits only'
   try {
     Publish-Review $bench.Path $pc $tools $python -Retry
     throw 'Resume accepted an already completed bench'
