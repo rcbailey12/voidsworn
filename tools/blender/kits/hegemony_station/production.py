@@ -473,14 +473,16 @@ def uv_and_masks(objs, uniform_scale, out):
 
 
 CRUISER = 'C15s_23'
-# The cruiser's outside: export7 names its two baked atlases <CODE>_hull and <CODE>_parts. Its
-# <CODE>_inside_* materials carry shared interior trim maps (2048, issue 1743) over small room
-# triangles; they are never seen from outside, so they are not the station's bar (issue 3790).
-OUTSIDE_ATLASES = (CRUISER + '_hull', CRUISER + '_parts')
+# The cruiser's outside: every textured material except its interior. export7 names the
+# interior materials <CODE>_inside_skin and <CODE>_inside_<n>; once a fleet bake gives them the
+# shared interior trim maps (2048, issue 1743) over small room triangles, they would set the bar
+# for a reason unrelated to the station's look (issue 3790). The outside (<CODE>_hull,
+# <CODE>_parts and the engine <CODE>_glow) stays the bar, so the limit is not loosened.
+INSIDE = CRUISER + '_inside_'
 
 
 def cruiser_density(project):
-    """Measure the installed comparison cruiser's outside (hull and parts atlases), using its real world fit."""
+    """Measure the installed comparison cruiser's outside (not its interior materials), using its real world fit."""
     path = project / 'assets/ships' / CRUISER / (CRUISER + '.glb')
     old = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=str(path))
@@ -500,8 +502,8 @@ def cruiser_density(project):
         for t in me.loop_triangles:
             mat = me.materials[t.material_index]
             name = re.sub(r'\.\d{3}$', '', mat.name) if mat else ''
-            if name not in OUTSIDE_ATLASES:
-                per.setdefault(name, dict(measured=False))
+            if name.startswith(INSIDE):
+                per.setdefault(name, dict(measured=False, reason='interior'))
                 continue
             images = [n.image for n in mat.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image]
             resolution = max((max(i.size) for i in images), default=0)
@@ -529,7 +531,7 @@ def cruiser_density(project):
         raise RuntimeError(f'{path}: no textured {CRUISER}_hull material; materials seen: {sorted(per)}')
     return dict(code=CRUISER, length_world=length*ship_k,
                 texels_per_unit=math.sqrt(texels/area), max_triangle_texels_per_unit=max_density,
-                measured='outside atlases only: ' + ', '.join(OUTSIDE_ATLASES), materials=per,
+                measured='outside only: every textured material except ' + INSIDE + '*', materials=per,
                 source_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
 

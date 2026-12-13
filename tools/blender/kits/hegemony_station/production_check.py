@@ -333,9 +333,9 @@ def main():
     report['geometry_repairs']['attached_wreckage'] = pieces
     assert report['animations'], 'lost hanging-radiator motion'
     # Compare like measurements: surface-area weighted density on every station
-    # material against even the finest triangle of the cruiser's outside (its hull
-    # and parts atlases; interior trim atlases over small room faces are not the
-    # bar, issue 3790). Original bevels contain near zero-width slivers; their
+    # material against even the finest triangle of the cruiser's outside (hull,
+    # parts and engine glow; interior trim atlases over small room faces are not
+    # the bar, issue 3790). Original bevels contain near zero-width slivers; their
     # per-triangle minima remain reported above.
     minimum = min(r['texels_per_unit'] for r in report['density'])
     assert minimum >= cruiser['max_triangle_texels_per_unit'], \
