@@ -34,7 +34,11 @@ from ithar import stack, weapons
 
 WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=37, ithar_CD5=27, ithar_GP1=43)
 FLEET = tuple(WINDOWS)
-BASE = 'bee3db9bca821419e272e4385a94841d9e476d3c'
+# Pinned main for the isolated baseline. Repinned from bee3db9b (issue 3788): PR 3682 added the GA1 bow_inner_glass
+# hull lining, which reshuffles export7's joined hull BVH. hp_rcs_2's ray lands exactly on the z = 0 edge between two
+# unchanged mosaic_core faces (30400 and 30559), and the BVH now returns the other face: same point and clearance, normal
+# 3.0 degrees apart. Repin after any change that adds or removes a hull-role object on GA1.
+BASE = '90b549be12038f8723edac9de0582a31cf210e54'
 
 
 def projected(sc, spec):
@@ -125,15 +129,20 @@ def baseline():
         repo = Path(tmp)
         archive = repo / 'source.zip'
         subprocess.run(['git', 'archive', '--format=zip', '-o', str(archive), sha,
-                        'tools/blender', 'tools/recipe', 'godot/rules', 'godot/render'], cwd=ROOT, check=True)
+                        'tools/blender', 'tools/recipe', 'godot/rules', 'godot/render',
+                        'godot/fx'], cwd=ROOT, check=True)   # interior_trim reads godot/fx/faction_looks.json (PR 3682)
         with zipfile.ZipFile(archive) as z:
             z.extractall(repo)
         worker = repo / Path(__file__).resolve().relative_to(ROOT)
         worker.write_bytes(Path(__file__).read_bytes())
         env = os.environ.copy()
         env.pop('PYTHONPATH', None)
-        subprocess.run([bpy.app.binary_path, '-b', '--threads', '4', '--python-exit-code', '1',
-                        '-P', str(worker), '--', '--snapshot'], cwd=repo, env=env, check=True)
+        if bpy.app.binary_path:
+            cmd = [bpy.app.binary_path, '-b', '--threads', '4', '--python-exit-code', '1', '-P', str(worker)]
+        else:   # the pip bpy module (cloud) has no Blender binary: run the worker in this Python
+            cmd = [sys.executable, '-c', 'import bpy, runpy, sys; sys.argv = sys.argv[1:]; '
+                   'runpy.run_path(sys.argv[0], run_name="__main__")', str(worker)]
+        subprocess.run(cmd + ['--', '--snapshot'], cwd=repo, env=env, check=True)
         return json.loads((repo / 'snapshot.json').read_text(encoding='utf-8'))
 
 
