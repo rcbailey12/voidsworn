@@ -19,8 +19,14 @@ assert.doesNotMatch(script, /\/(?:mir|purge|mov|move)\b/i, 'robocopy must keep d
 assert.doesNotMatch(script, /\bStop-Process\b/i, 'refresh leaves processes alone');
 assert.deepEqual(script.match(/^.*\[IO\.File\]::Delete.*$/gmi), [
   '        try { [IO.File]::Delete($tempFile); break }',
-  '    foreach ($tempFile in $temps) { [IO.File]::Delete($tempFile) }'
+  '    foreach ($tempFile in $temps) { [IO.File]::Delete($tempFile) }',
+  '    if ($temp) { [IO.File]::Delete($temp) }'
 ]);
+const saveStamp = script.slice(script.indexOf('function Save-LaneStamp'), script.indexOf('function Write-BackupReceipt'));
+assert.deepEqual(saveStamp.match(/^ +\$temp = .*$/gm).map(line => line.trim()), [
+  '$temp = $null',
+  '$temp = Join-Path $backupRoot "rotating_stamp_$([guid]::NewGuid().ToString(\'N\')).tmp"'
+], 'stamp cleanup only touches the new staging file');
 assert.match(script, /\$stdin = \[IO\.Path\]::GetTempFileName\(\)/);
 assert.match(script, /foreach \(\$tempFile in @\(\$stdin, \$stdout, \$stderr\)\) \{\n +while \(\$true\) \{\n +try \{ \[IO\.File\]::Delete\(\$tempFile\)/);
 assert.match(script, /\$jobName = 'backup-git-' \+ \[guid\]::NewGuid\(\)/);

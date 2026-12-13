@@ -36,6 +36,11 @@ function put(file, data) {
   fs.writeFileSync(file, data);
   return file;
 }
+function restoreMirror(file) {
+  const blob = spawnSync('git', ['--git-dir=' + mirror, 'cat-file', 'blob', file.blob], { env, cwd: fixture, windowsHide: true });
+  assert.equal(blob.status, 0);
+  return file.transform === 'none' ? blob.stdout : Buffer.from(blob.stdout.toString('latin1').replace(/\n/g, '\r\n'), 'latin1');
+}
 const jobs = new Map();
 function job(name, hold, verdict = 'done PASS Tue 12/09/2026 09:45\nall done\nscratch closed\n', day = 9) {
   const home = path.join(root, name);
@@ -73,6 +78,7 @@ try {
     put(path.join(seed, rel), /\.(bat|cmd)$/i.test(rel) ? bytes.toString().replace(/\r\n/g, '\n') : bytes);
   }
   put(path.join(seed, 'tools/old.bin'), historic);
+  put(path.join(seed, 'tools/old.bat'), bat);
   put(path.join(seed, 'tools/pc/work_issue.bat'), 'echo work\n');
   git('-C', seed, 'add', '.');
   git('-C', seed, 'commit', '-qm', 'first');
@@ -130,6 +136,8 @@ try {
   const kept = job('listed', /keep list/);
   const backup = (lane, n) => path.join(root, 'runner_backups', lane + '_2026120' + n + '_123456');
   const receipts = path.join(root, 'runner_backups/rotated_backups.jsonl');
+  const rotatedStamps = path.join(root, 'runner_backups/rotated_stamps');
+  const savedStamp = dir => path.join(rotatedStamps, path.basename(dir) + '.tools_version.json');
   const candidate = n => backup('build_e', n);
   for (const [rel, bytes] of Object.entries(tree)) put(path.join(candidate(1), rel), bytes);
   put(path.join(candidate(2), 'old.bin'), historic); // Outside tools, even though the bytes are on main.
@@ -157,19 +165,19 @@ try {
   const version = '1234abcdef56';
   const stamp = (files, overrides = {}) => JSON.stringify({ version, files, runnerHashes: 'fixture hashes', ...overrides });
   const batHash = sha256(tree['tools/pc/old.bat']);
-  const validStamp = stamp({ 'pc\\OLD.bat': batHash.toLowerCase(), current: sha256('live') });
+  const validStamp = '\uFEFF' + stamp({ 'OLD.bat': batHash.toLowerCase(), current: sha256('live') }) + '\r\n';
   const stampCases = new Map([
     [1, [validStamp]],
-    [2, [stamp({ 'pc\\old.bat': batHash, current: sha256('live'), missing: sha256('missing') }), /missing \(missing\)/]],
-    [3, [stamp({ 'pc\\old.bat': batHash }), /current \(unexpected\)/]],
-    [4, [stamp({ 'pc\\old.bat': sha256('changed'), current: sha256('live') }), /pc\\old\.bat \(changed\)/i]],
+    [2, [stamp({ 'old.bat': batHash, current: sha256('live'), missing: sha256('missing') }), /missing \(missing\)/]],
+    [3, [stamp({ 'old.bat': batHash }), /current \(unexpected\)/]],
+    [4, [stamp({ 'old.bat': sha256('changed'), current: sha256('live') }), /old\.bat \(changed\)/i]],
     [5, ['{ malformed', /invalid lane stamp/]],
     [6, [stamp({ current: 'oops' }), /invalid lane stamp hash/]],
-    [7, [stamp({ 'pc\\old.bat': batHash, current: sha256('live') }, { runnerHashes: '' }), /invalid lane stamp/]]
+    [7, [stamp({ 'old.bat': batHash, current: sha256('live') }, { runnerHashes: '' }), /invalid lane stamp/]]
   ]);
   put(path.join(root, 'build_g/tools/current'), 'live');
   for (const [n, [record]] of stampCases) {
-    put(path.join(stamped(n), 'tools/pc/old.bat'), tree['tools/pc/old.bat']);
+    put(path.join(stamped(n), 'tools/old.bat'), tree['tools/pc/old.bat']);
     put(path.join(stamped(n), 'tools/current'), 'live');
     put(path.join(stamped(n), 'tools/tools_version.json'), record);
   }
@@ -179,6 +187,10 @@ try {
   for (const n of [9, 10, 11]) {
     put(path.join(root, 'runner_backups', `build_g_202612${String(n).padStart(2, '0')}_123456`, 'tools/retained'), 'keep');
   }
+  const blockedStamp = n => backup('build_h', n);
+  const copyOnlyStamp = stamp({ current: sha256('live') });
+  for (let n = 1; n <= 5; n++) put(path.join(blockedStamp(n), 'tools/current'), 'live');
+  for (const n of [1, 2]) put(path.join(blockedStamp(n), 'tools/tools_version.json'), copyOnlyStamp);
   put(path.join(root, 'janitor_keep.txt'), [kept, backup('build_d', 3)].join('\n'));
   const saved = path.join(root, 'board/saved_20261213/pilot_alpha');
   const unreadable = clean('--dry-run', { PC_TEST_PROCESS_LIST_UNREADABLE: '1' });
@@ -189,11 +201,17 @@ try {
   assert.match(dry, /would rotate backup build_d_20261201/, dry);
   assert.match(dry, /would rotate backup build_e_20261201/, dry);
   assert.match(dry, /would rotate backup build_g_20261201/, dry);
+  assert(dry.includes(`would save lane stamp ${savedStamp(stamped(1))}`), dry);
+  assert.equal((dry.match(/^would save lane stamp /gm) || []).length, 3, dry);
+  assert(!fs.existsSync(rotatedStamps), 'dry run leaves the stamp store absent');
   assert.equal((dry.match(/backup history index [\d.,]+ s/g) || []).length, 1, dry);
   assert.match(dry, /backup timing build_e_20261201_123456: hashing [\d.,]+ s, read-back [\d.,]+ s\r?$/m);
   assert.doesNotMatch(dry, /backup timing .*delete/);
   assert(!fs.existsSync(receipts) && fs.existsSync(candidate(1)));
   assert(!fs.existsSync(saved) && fs.existsSync(path.join(good, 'godot', replaced)) && fs.existsSync(backup('build', 1)));
+  const mismatchedBytes = 'earlier stamp bytes';
+  put(savedStamp(blockedStamp(1)), mismatchedBytes);
+  fs.mkdirSync(savedStamp(blockedStamp(2)));
   const trace = path.join(temp, 'git-trace.jsonl');
   const log = clean('--low-space', { GIT_TRACE2_EVENT: trace });
   const commands = read(trace).trim().split('\n').map(line => JSON.parse(line)).filter(e => e.event === 'start');
@@ -242,10 +260,41 @@ try {
   assert(!fs.existsSync(stamped(1)), log);
   const stampFiles = receiptFor(stamped(1)).files;
   assert.deepEqual(stampFiles.find(f => f.proof === 'lane stamp'), {
-    rel: 'tools/tools_version.json', sha256: sha256(validStamp), proof: 'lane stamp', version, fileCount: 2
+    rel: 'tools/tools_version.json', sha256: sha256(validStamp), proof: 'lane stamp', version, fileCount: 2,
+    savedPath: savedStamp(stamped(1))
   });
   assert.equal(stampFiles.find(f => f.rel === 'tools/current').proof, 'copy');
-  assert.equal(stampFiles.find(f => f.rel === 'tools/pc/old.bat').proof, 'mirror');
+  assert.equal(stampFiles.find(f => f.rel === 'tools/old.bat').proof, 'mirror');
+  const restoredLane = path.join(fixture, 'restored-lane');
+  for (const file of stampFiles) {
+    const bytes = file.proof === 'mirror' ? restoreMirror(file) :
+      fs.readFileSync(file.proof === 'lane stamp' ? file.savedPath : path.join(root, 'build_g', file.rel));
+    assert.equal(sha256(bytes), file.sha256);
+    put(path.join(restoredLane, file.rel), bytes);
+  }
+  const restoredStamp = read(path.join(restoredLane, 'tools/tools_version.json'));
+  assert.equal(restoredStamp, validStamp);
+  put(path.join(restoredLane, 'runner_hashes.txt'), JSON.parse(restoredStamp.trim()).runnerHashes + '\r\n');
+  const verifyStamp = put(path.join(fixture, 'verify-stamp.ps1'), `
+$ErrorActionPreference = 'Stop'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:CODEX_RUNNER_FILE, [ref]$null, [ref]$null)
+foreach ($name in @('Get-CodexToolFiles', 'Assert-CodexToolsVersion')) {
+  $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }, $false)
+  . ([scriptblock]::Create($definition.Extent.Text))
+}
+Assert-CodexToolsVersion $env:RESTORED_TOOLS
+`);
+  assert.equal(run(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', verifyStamp], {
+    CODEX_RUNNER_FILE: path.join(path.dirname(janitor), 'codex_issue.ps1'), RESTORED_TOOLS: path.join(restoredLane, 'tools')
+  }).trim(), version);
+  for (const [n, reason] of [[1, 'SHA-256 mismatch'], [2, 'saved path is not a file']]) {
+    const dir = blockedStamp(n);
+    assert(log.includes(`kept backup ${path.basename(dir)}: could not save its lane stamp (${reason})`), log);
+    assert.equal(read(path.join(dir, 'tools/tools_version.json')), copyOnlyStamp);
+    assert.equal(read(path.join(dir, 'tools/current')), 'live');
+    assert.equal(receiptFor(dir), undefined);
+  }
+  assert.equal(read(savedStamp(blockedStamp(1))), mismatchedBytes);
   for (const [n, [record, reason]] of stampCases) {
     if (!reason) continue;
     const decision = log.split(/\r?\n/).find(line => line.startsWith(`kept backup ${path.basename(stamped(n))}:`));
@@ -263,10 +312,8 @@ try {
     assert.equal(file.commit, first);
     assert.equal(file.repoPath, file.rel);
     assert.equal(git('--git-dir=' + mirror, 'rev-parse', file.commit + ':' + file.repoPath), file.blob);
-    const blob = spawnSync('git', ['--git-dir=' + mirror, 'cat-file', 'blob', file.blob], { env, cwd: fixture, windowsHide: true });
-    assert.equal(blob.status, 0);
     assert.equal(file.transform, /\.(bat|cmd)$/i.test(file.rel) ? 'lf_to_crlf' : 'none');
-    const bytes = file.transform === 'none' ? blob.stdout : Buffer.from(blob.stdout.toString('latin1').replace(/\n/g, '\r\n'), 'latin1');
+    const bytes = restoreMirror(file);
     const restored = put(path.join(fixture, 'restored', file.rel), bytes);
     assert.equal(sha256(fs.readFileSync(restored)), file.sha256);
     assert.equal(file.sha256, sha256(tree[file.rel]));
@@ -442,5 +489,5 @@ Remove-OldBackups -mirror $mirror
   for (const stage of ['receipt', 'delete']) assert.equal(checks.split('unlocked ' + stage).length, 2, checks);
   assert.deepEqual(fs.readFileSync(path.join(probe, 'tools/old.bin')), historic);
   assert.deepEqual(fs.readdirSync(temp).filter(name => name !== 'pids').sort(), scratch, checks);
-  console.log('PASS #3773 ship checkout, patch restoration, stage 7 recovery, activity and history holds, batched rotation, receipt replay, lane stamp proof and holds, cleanup order and backup resume, disk report, Git tree timeout and lock scope');
+  console.log('PASS #3773 ship checkout, patch restoration, stage 7 recovery, activity and history holds, batched rotation, receipt replay, Codex lane restore, stamp copy holds and dry run, cleanup order and backup resume, disk report, Git tree timeout and lock scope');
 } finally { removeTestDir(fixture); }

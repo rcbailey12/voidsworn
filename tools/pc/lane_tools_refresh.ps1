@@ -508,6 +508,33 @@ function Assert-BackupRestore($mirror, $files) {
   } finally { $sha.Dispose() }
 }
 
+function Save-LaneStamp($source, $path, $hash) {
+  $directory = Split-Path -Parent $path
+  if (-not (Test-Path -LiteralPath $directory)) { $null = [IO.Directory]::CreateDirectory($directory) }
+  $store = Get-Item -LiteralPath $directory -Force
+  Assert-PlainPath $store
+  if (-not $store.PSIsContainer) { throw 'stamp store is not a directory' }
+
+  $temp = $null
+  try {
+    $copy = $path
+    if ((Test-Path -LiteralPath $path)) {
+      $item = Get-Item -LiteralPath $path -Force
+      Assert-PlainPath $item
+      if ($item -isnot [IO.FileInfo]) { throw 'saved path is not a file' }
+    } else {
+      # Stage beside the store so an interrupted copy cannot occupy the recovery path.
+      $temp = Join-Path $backupRoot "rotating_stamp_$([guid]::NewGuid().ToString('N')).tmp"
+      [IO.File]::Copy($source, $temp)
+      $copy = $temp
+    }
+    if ((Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -ne $hash) { throw 'SHA-256 mismatch' }
+    if ($temp) { [IO.File]::Move($temp, $path) }
+  } finally {
+    if ($temp) { [IO.File]::Delete($temp) }
+  }
+}
+
 function Write-BackupReceipt($name, $files) {
   $path = Join-Path $backupRoot 'rotated_backups.jsonl'
   if ((Test-Path -LiteralPath $path)) { Assert-PlainPath (Get-Item -LiteralPath $path -Force) }
@@ -591,7 +618,12 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
       $unique = 0
       $stamps = @($oldKeys.Keys -eq 'tools/tools_version.json')
       if ($stamps.Count -gt 1) { throw 'lane stamp does not match its files (duplicate tools_version.json)' }
-      if ($stamps.Count) { $files.Add((Get-LaneStampProof $old.FullName $stamps[0] $oldKeys)) }
+      $laneStamp = $null
+      if ($stamps.Count) {
+        $laneStamp = Get-LaneStampProof $old.FullName $stamps[0] $oldKeys
+        $laneStamp.savedPath = Join-Path $backupRoot "rotated_stamps/$($old.Name).tools_version.json"
+        $files.Add($laneStamp)
+      }
       foreach ($relative in $oldKeys.Keys) {
         if ($relative -eq 'tools/tools_version.json') { continue }
         $hash = $oldKeys[$relative]
@@ -637,13 +669,21 @@ function Remove-OldBackups($mirror = (Join-Path $root 'repo-mirror.git'), $previ
         continue
       }
       $proof = "$($oldKeys.Count) files proved, $($pending.Count) by mirror blob"
-      if ($preview) { Write-Step "would rotate backup $($old.Name) ($proof)"; continue }
+      if ($preview) {
+        if ($laneStamp) { Write-Step "would save lane stamp $($laneStamp.savedPath)" }
+        Write-Step "would rotate backup $($old.Name) ($proof)"
+        continue
+      }
       $hashTime.Start()
       $again = Get-BackupFileKeys $old.FullName
       $hashTime.Stop()
       if ($again.Count -ne $oldKeys.Count) { throw 'backup changed during proof' }
       foreach ($key in $again.Keys) { if ($again[$key] -ne $oldKeys[$key]) { throw 'backup changed during proof' } }
       if ($guard -and -not (& $guard $old)) { return }
+      if ($laneStamp) {
+        try { Save-LaneStamp (Join-Path $old.FullName $laneStamp.rel) $laneStamp.savedPath $laneStamp.sha256 }
+        catch { throw "could not save its lane stamp ($($_.Exception.Message))" }
+      }
       Write-BackupReceipt $old.Name $files
       if ($BackupLibrary) { $before = Read-PcFreeBytes $drive }
       $deleteTime = [Diagnostics.Stopwatch]::StartNew()

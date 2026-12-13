@@ -549,7 +549,9 @@ the backup in progress, then logs the first backup it could not start. A live ru
 - Before removal, rotation appends and reads back one line in `runner_backups\rotated_backups.jsonl`. A write or
   readback failure keeps the backup. Each line gives the backup name, UTC time and each file's relative path,
   SHA-256 and proof (`copy`, `snapshot`, `mirror` or `lane stamp`). A lane stamp proof also records the version
-  and the number of files it lists. For a mirror proof, read the recorded blob with
+  and the number of files it lists. Before writing the receipt, rotation saves and verifies the original lane stamp in
+  `runner_backups\rotated_stamps`, records its path in the receipt and keeps the saved stamp for recovery.
+  For a mirror proof, read the recorded blob with
   `git cat-file blob` in the mirror, preserve binary output, apply the recorded transform (`none` or `lf_to_crlf`)
   and check the hash. The receipt also gives the commit and repo path. Dry runs write no receipt.
 
