@@ -1,5 +1,7 @@
-import sys, re, bpy, numpy as np
-sys.path.insert(0, '/home/user/voidsworn/tools/recipe')
+# Issue 3794: the detail check numbers per part group (plates, bare hull, each part) over a painted stage 5 blend.
+# usage: blender -b JOB/CELL.blend -P detail_by_part.py -- CELL
+import os, sys, re, bpy, numpy as np
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'tools', 'recipe')))
 import detail_check as D
 cell = sys.argv[-1]
 orig = D._atlas
