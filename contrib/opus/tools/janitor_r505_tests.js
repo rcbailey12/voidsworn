@@ -916,17 +916,56 @@ function checkClosedJobs() {
   put(path.join(source, 'note.md'), 'clone evidence');
   git('-C', source, 'add', '.');
   git('-C', source, 'commit', '-qm', 'closed job base');
+  const merged = git('-C', source, 'rev-parse', 'HEAD');
+  git('-C', source, 'checkout', '-qb', 'unmerged');
+  git('-C', source, 'commit', '-q', '--allow-empty', '-m', 'unmerged');
+  const unmerged = git('-C', source, 'rev-parse', 'HEAD');
+  git('-C', source, 'checkout', '-qb', 'board/pc-out-2964');
+  put(path.join(source, 'result/big.blend'), 'rebuildable');
+  git('-C', source, 'add', '.');
+  git('-C', source, 'commit', '-qm', 'Board relay');
+  git('-C', source, 'checkout', '-q', 'main');
   git('clone', '-q', '--mirror', source, opts.PC_TEST_MIRROR);
   const states = {};
+  const receipt = (name, commit, bytes = 'rebuildable') => put(path.join(pc, name, 'rebuild_receipt.json'),
+    JSON.stringify({ commit, outputs: [{ path: 'big.blend', rebuildable: true,
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex') }] }));
   const job = (name, issue, state = 'closed') => {
     states[issue] = state;
+    if (issue === 2964) put(path.join(pc, name, 'relay_found.txt'), 'board/pc-out-2964 result\n');
+    else if (issue !== 3551) receipt(name, merged);
     return put(path.join(pc, name, 'big.blend'), 'rebuildable');
   };
   const removed = [job('job3551_chorus', 3551), job('opus2910', 2910), job('board/issue-2964', 2964)];
   const evidence = ['proof.png', 'nested/proof.jpg', 'two/note.txt', 'one/note.txt', 'm.json', 'README.md', 'job.log'];
   for (const file of evidence) put(path.join(pc, 'job3551_chorus', file), file);
-  for (const suffix of ['.blend.gz', '.GLB', '.exr'])
-    removed.push(put(path.join(pc, 'job3551_chorus/sub/model' + suffix), 'bytes'));
+  const relay = path.join(fixture, 'closed-relay');
+  opts.PC_TEST_RELAY2_SOURCE = relay;
+  git('init', '-q', '-b', 'pc-out-3551', relay);
+  put(path.join(pc, 'job3551_chorus/relay_receipt.txt'), 'relay2/pc-out-3551 result\n');
+  put(path.join(relay, 'result/big.blend'), 'rebuildable');
+  for (const suffix of ['.blend.gz', '.GLB', '.exr']) {
+    const bytes = Buffer.from([0, 255, 13, 10, suffix.length]);
+    removed.push(put(path.join(pc, 'job3551_chorus/sub/model' + suffix), bytes));
+    put(path.join(relay, 'result/sub/model' + suffix), bytes);
+  }
+  put(path.join(relay, 'result/sub/edited.glb'), 'old');
+  git('-C', relay, 'add', '.');
+  git('-C', relay, 'commit', '-qm', 'published bytes');
+  git('-C', relay, 'branch', 'pc-out-stale');
+  git('clone', '-q', '--mirror', relay, path.join(pc, 'relay2-mirror.git'));
+  git('-C', relay, 'branch', '-d', 'pc-out-stale');
+  states[3568] = 'closed';
+  put(path.join(pc, 'job3568_stale/relay_receipt.txt'), 'relay2/pc-out-stale result\n');
+  const unproved = [
+    put(path.join(pc, 'job3568_stale/big.blend'), 'rebuildable'),
+    put(path.join(pc, 'job3551_chorus/sub/loose.blend'), 'unique'),
+    put(path.join(pc, 'job3551_chorus/sub/edited.glb'), 'new'),
+    job('job3566_unmerged', 3566), job('job3567_changed', 3567),
+    put(path.join(pc, 'opus2910/other.glb'), 'rebuildable')
+  ];
+  receipt('job3566_unmerged', unmerged);
+  receipt('job3567_changed', merged, 'earlier version');
   const kept = [
     job('job3552_open', 3552, 'open'), job('job3553_unknown', 3553, null), job('job3554_list', 3554),
     job('job3555_wip', 3555), job('job3556_recent', 3556), job('job3557_busy', 3557),
@@ -954,10 +993,14 @@ function checkClosedJobs() {
   const twelveHours = new Date('2026-12-01T01:00:00Z');
   fs.utimesSync(recentJob, twelveHours, twelveHours);
   const preview = ps(janitor, ['--dry-run'], opts);
-  assert.match(preview, /would save 7 evidence files/);
+  assert.match(preview, /would save 8 evidence files/);
   assert(removed.every(exists) && !exists(path.join(saved, 'job3551_chorus')));
   const log = ps(janitor, ['--low-space'], opts);
-  assert.match(log, /saved and verified 7 of 7 evidence files/);
+  assert.match(log, /saved and verified 8 of 8 evidence files/);
+  for (const file of unproved) {
+    assert(exists(file), file + '\n' + log);
+    assert(log.includes(`kept: no recovery proof ${file} (${fs.statSync(file).size} bytes)`), log);
+  }
   assert(!exists(clean) && exists(recentClone), log);
   assert.equal(fs.readFileSync(path.join(saved, 'job3564_clean/src/note.md'), 'utf8'), 'clone evidence');
   for (const file of removed) {

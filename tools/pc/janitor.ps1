@@ -1523,17 +1523,98 @@ function Save-ClosedJobEvidence($jobHome, $inventory, $dryRun) {
   if ($copies.Count -ne $count) { throw "evidence count mismatch at $dest" }
   Log "saved and verified $count of $count evidence files to $dest"
 }
-function Remove-ClosedJobOutput($file, $issue, $dryRun) {
+function Get-ClosedJobBlobHash($store, $blob) {
+  # PowerShell 5.1 decodes native command output as text. Hash the Git bytes directly.
+  if ($blob -cnotmatch '\A[0-9a-f]{40}\z') { throw 'no regular blob at the recorded path' }
+  $proc = New-Object Diagnostics.Process
+  try {
+    $proc.StartInfo.FileName = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+    $proc.StartInfo.Arguments = "--no-replace-objects --git-dir $(Quote $store) cat-file blob $blob"
+    $proc.StartInfo.UseShellExecute = $false
+    $proc.StartInfo.CreateNoWindow = $true
+    $proc.StartInfo.RedirectStandardOutput = $true
+    $null = $proc.Start()
+    $hash = Get-FileHash -Algorithm SHA256 -InputStream $proc.StandardOutput.BaseStream -ErrorAction Stop
+    $proc.WaitForExit()
+    if ($proc.ExitCode -ne 0) { throw 'cannot read confirmed blob' }
+    return $hash.Hash
+  } finally { $proc.Dispose() }
+}
+function Get-ClosedJobProof($jobHome, $file, $mirror, $dryRun, [ref]$proofLock) {
+  $rel = $file.FullName.Substring($jobHome.FullName.Length + 1).Replace('\','/')
+  # A branch inferred from a job name or a skipped-file list is never a copy.
+  try { $places = @(Get-AttemptRelayPlaces $jobHome $jobHome.Name $mirror) }
+  catch { $places = @() } # A bad relay locator cannot prove a copy. Check the independent rebuild receipt.
+  foreach ($place in $places) {
+    if (-not $place.Locator -or (-not $place.Legacy -and -not (Test-SecondRelayMirror $place.Mirror))) { continue }
+    try {
+      $store = $place.Mirror
+      if (-not $dryRun) {
+        if ($place.Legacy) { $proofLock.Value = Open-MirrorWriterLock $store }
+        else { $proofLock.Value = Open-CleanupLock "$store.lock" }
+      }
+      $tree = Get-DirectRelayTree $place.Branch $place.Leaf $store $dryRun -Legacy:([bool]$place.Legacy)
+      $blob = $tree["$($place.Leaf)/$rel"]
+      $hash = Get-ClosedJobBlobHash $store $blob
+      if ($hash -ne (Get-FileHash -LiteralPath $file.FullName -ErrorAction Stop).Hash) { throw 'relay bytes differ' }
+      return @{ Hash = $hash; Source = "pc-out-$($place.Branch) blob $blob" }
+    } catch {
+      if ($proofLock.Value) { $proofLock.Value.Dispose(); $proofLock.Value = $null }
+    }
+  }
+  $path = Join-Path $jobHome.FullName 'rebuild_receipt.json'
+  if (-not [IO.File]::Exists($path)) { return }
+  $receipt = (Read-DeepFile $path) | ConvertFrom-Json -ErrorAction Stop
+  $pin = $receipt.commit
+  if ($pin -isnot [string] -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { return }
+  $rows = @($receipt.outputs | Where-Object { $_.path -is [string] -and $_.path -ceq $rel })
+  if ($rows.Count -ne 1 -or $rows[0].rebuildable -isnot [bool] -or -not $rows[0].rebuildable -or
+      $rows[0].sha256 -isnot [string] -or $rows[0].sha256 -notmatch '\A[0-9a-f]{64}\z') { return }
+  # Only main's live ancestry counts. A local pin or an unmerged PR branch cannot prove a rebuild.
+  if (-not $dryRun) { $proofLock.Value = Open-MirrorWriterLock $mirror }
+  Assert-PlainDirectory (Get-Item -LiteralPath $mirror -Force)
+  $origin = Get-OriginRelayUrl -Legacy
+  $main = Invoke-BoundedMirrorGit @('ls-remote','--heads',$origin,'refs/heads/main') 30 'merged rebuild pin' -NativeGit
+  if ($main.Code -ne 0 -or ($main.Lines -join "`n").Trim() -cnotmatch '\A([0-9a-f]{40})\trefs/heads/main\z') { return }
+  $null = Read-CleanupGit @('--no-replace-objects','--git-dir',$mirror,'merge-base','--is-ancestor',$pin,$Matches[1])
+  if ($gitExit -ne 0) { return }
+  return @{ Hash = $rows[0].sha256; Source = "rebuild from main commit $pin" }
+}
+function Remove-ClosedJobOutput($jobHome, $file, $issue, $mirror, $dryRun) {
+  $proofLock = $null
+  try {
+    try { $proof = Get-ClosedJobProof $jobHome $file $mirror $dryRun ([ref]$proofLock) }
+    catch { $proof = $null }
+    if (-not $proof) {
+      Log "kept: no recovery proof $($file.FullName) ($($file.Length) bytes)"
+      return
+    }
+    if (-not $dryRun) { Assert-ClosedJobIdle $jobHome $issue }
+    Remove-ProvenClosedJobOutput $file $issue $dryRun $proof
+  } finally { if ($proofLock) { $proofLock.Dispose() } }
+}
+function Remove-ProvenClosedJobOutput($file, $issue, $dryRun, $proof) {
   $item = Get-Item -LiteralPath $file.FullName -Force
   Assert-PlainDirectory $item.Directory
   if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
       $item.Length -ne $file.Length -or $item.LastWriteTimeUtc -ne $file.LastWriteTimeUtc) { throw "output changed: $file" }
-  $tally = New-FreeTally
-  Add-FreeTally $tally $item
-  $stats = @{ FreeTally = $tally; FreeBytes = (Complete-FreeTally $tally).Free }
-  if (-not $dryRun) { [IO.File]::Delete($item.FullName) }
+  # Deny writers through the final hash and removal. Allow deletion by this process.
+  $stream = [IO.File]::Open($item.FullName, 'Open', 'Read', 'Read, Delete')
+  try {
+    if ($proof.Hash -ne (Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop).Hash) {
+      Log "kept: no recovery proof $($file.FullName) ($($file.Length) bytes)"
+      return
+    }
+    $tally = New-FreeTally
+    Add-FreeTally $tally $item
+    $stats = @{ FreeTally = $tally; FreeBytes = (Complete-FreeTally $tally).Free }
+    if (-not $dryRun) {
+      if (Cleanup-Paused) { throw 'PC pause is active' }
+      [IO.File]::Delete($item.FullName)
+    }
+  } finally { $stream.Dispose() }
   Add-WouldFree $stats
-  Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) $($item.FullName) ($($file.Length) bytes, closed issue #$issue)"
+  Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) $($item.FullName) ($($file.Length) bytes, closed issue #$issue, $($proof.Source))"
 }
 function Get-BoardRelayIssueState($issue) {
   try { $record = Require-Gh 'GET' "issues/$issue" }
@@ -2055,18 +2136,19 @@ function Clear-ClosedJobOutputs($dryRun, $mirror, $limit) {
     $issueLock = $null; $lease = $null
     try {
       Assert-PlainDirectory $issueDir
-      if ($issueDir.Name -match '[_-]wip(?:_|-|$)' -or $issueDir.LastWriteTimeUtc -ge $now.AddHours(-24)) {
-        # A recent opus<N> checkout must not fall through to the old six-hour rule.
-        $null = $script:finishedOutputHolds.Add($issueDir.FullName)
-        continue
-      }
+      if ($issueDir.Name -match '[_-]wip(?:_|-|$)') { continue }
+      $recent = $issueDir.LastWriteTimeUtc -ge $now.AddHours(-24)
+      if ($recent -and $issueDir.Name -notmatch '^opus') { continue }
       if (Test-Path -LiteralPath (Join-Path $issueDir.FullName 'ship_job_running.bat')) { continue }
       if (Get-BoardKeepReason $issueDir.FullName) { throw 'on the Board keep list' }
       $inventory = Read-ClosedJobInventory $issueDir
       if (-not ($inventory.Files.Count + $inventory.Clones.Count)) { continue }
-      # The older whole-helper rule must not bypass this save or a failed proof.
+      # Only a confirmed job with actual candidates belongs to this pass.
+      # An unavailable issue lookup must leave the helper's own relay proof alone.
+      $state = Get-BoardRelayIssueState $issue
       $null = $script:finishedOutputHolds.Add($issueDir.FullName)
-      if ((Get-BoardRelayIssueState $issue) -cne 'closed') { throw "open issue #$issue" }
+      if ($recent) { continue }
+      if ($state -cne 'closed') { throw "open issue #$issue" }
       Assert-ClosedJobIdle $issueDir $issue
       $issueLock = Open-CleanupLock (Issue-LockPath $issue $temp) $dryRun
       $lease = Open-CleanupLock (Join-Path $issueDir.FullName '.voidsworn-run-active') $dryRun
@@ -2082,8 +2164,9 @@ function Clear-ClosedJobOutputs($dryRun, $mirror, $limit) {
       }
       $script:cleanupKind = 'finished job files'
       foreach ($file in $inventory.Files) {
+        if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
         if (Cleanup-Paused) { throw 'PC pause is active' }
-        Remove-ClosedJobOutput $file $issue $dryRun
+        Remove-ClosedJobOutput $issueDir $file $issue $mirror $dryRun
       }
       $script:cleanupKind = 'finished relay clone'
       foreach ($row in $inventory.Clones) {
@@ -2152,8 +2235,9 @@ function Clear-ClosedJobOutputs($dryRun, $mirror, $limit) {
         finally { if ($mirrorLock) { $mirrorLock.Dispose() } }
       }
     } catch {
-      $null = $script:finishedOutputHolds.Add($issueDir.FullName)
-      Log "kept $($issueDir.FullName) (closed job: $($_.Exception.Message))"
+      if ($issueDir.Name -match '^opus') {
+        Log "closed job scan skipped $($issueDir.FullName): $($_.Exception.Message)"
+      } else { Log "kept $($issueDir.FullName) (closed job: $($_.Exception.Message))" }
     } finally {
       if ($lease) { $lease.Dispose() }
       if ($issueLock) { $issueLock.Dispose() }

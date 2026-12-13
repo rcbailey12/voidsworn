@@ -861,11 +861,12 @@ function isTimingJob(spec) {
 }
 
 function headShape(stem, body) {
-  // The older UI and Opus single-head stills copies share a naming convention.
-  if (/^(?:ui|opus)\d+_shots$/.test(stem)) return 'ui-shots';
   if (!/opus_job_head\.bat/i.test(body)) return '';
+  const job = /^\s*@?set\s+"?(?:OJ_)?JOB=([\w.-]+)"?\s*$/im.exec(body)?.[1] ||
+    /^(?:q_gpu|ui|opus)(\d+)(?:_|$)/.exec(stem)?.[1];
+  if (!job) return '';
   const steps = [...body.matchAll(/call\s+"%HEAD%"\s+(checkout|ships|export)\b|--script\s+"?res:\/\/([\w./-]+\.gd)/gi)];
-  return steps.some(m => m[2]) ? steps.map(m => m[1] || m[2]).join(',').toLowerCase() : '';
+  return steps.some(m => m[2]) ? (job + ':' + steps.map(m => m[1] || m[2]).join(',')).toLowerCase() : '';
 }
 
 // Board queue entries often just call a pinned copy. Read only a single literal,
@@ -909,30 +910,32 @@ function* peakEvents(log) {
   } finally { fs.closeSync(fd); }
 }
 
-function familyPeak(q, log, name, work) {
-  let peak = 0;
-  const key = batStem(name);
+function familyPeak(q, log, work) {
+  let peak = 0, runs = 0;
   for (const line of peakEvents(log)) {
     const m = /^(.+?\.bat) (?:peak_ws_mb=[\d.]+ )?peak_private_mb=(\d+(?:\.\d+)?)(?: |$)/i.exec(line);
-    if (!m || !batchName.test(m[1]) || !(Number(m[2]) > peak)) continue;
-    const samples = /\bsamples=(\d+)\b/.exec(line);
-    if ((samples && Number(samples[1]) < MIN_PEAK_SAMPLES) || /\bresult=(?!ok\b)/.test(line)) continue;
-    const prior = batStem(m[1]);
-    let stem = prior, shape = headShape(prior, '');
+    if (!m || !batchName.test(m[1]) || !(Number(m[2]) > 0)) continue;
+    const samples = Number(/ samples=(\d+)(?: |$)/.exec(line)?.[1]);
+    const skipped = Number(/ skipped=(\d+)(?: |$)/.exec(line)?.[1]);
+    if (!Number.isSafeInteger(samples) || samples < MIN_PEAK_SAMPLES ||
+        !Number.isSafeInteger(skipped) || skipped * 10 >= samples || / result=(?!ok(?: |$))/.test(line)) continue;
+    let stem = batStem(m[1]), shape = '';
     const family = /\bfamily=(\S+)/.exec(line);
     if (family) [stem, shape] = decodeURIComponent(family[1]).split('|');
-    else if (stem !== key && stem !== work.stem && !(shape && shape === work.shape)) {
+    else if (stem !== work.stem || work.shape) {
       // Old records predate the family field. Recover the called stem from
       // queue/done even if the pinned copy itself has since been cleaned up.
       const done = path.join(q, 'done', m[1]);
       const info = fs.lstatSync(done, { throwIfNoEntry: false });
-      if (!info?.isFile() || info.size > MiB) continue;
-      ({ stem, shape } = queueWorkload(path.dirname(q), m[1], fs.readFileSync(done, 'utf8')));
+      if (info?.isFile() && info.size <= MiB)
+        ({ stem, shape } = queueWorkload(path.dirname(q), m[1], fs.readFileSync(done, 'utf8')));
     }
-    if (prior === key || (work.stem && stem === work.stem) || (shape && shape === work.shape))
-      peak = Number(m[2]);
+    if ((work.stem && stem === work.stem) || (shape && shape === work.shape)) {
+      runs++;
+      peak = Math.max(peak, Number(m[2]));
+    }
   }
-  return peak;
+  return runs >= 3 ? peak : 0;
 }
 
 function append(file, line) {
@@ -1044,7 +1047,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
   const work = queueWorkload(root, name, batchSource);
   let peakMb = 0;
   if (!isTimingJob(spec) && spec.needs.ram > 2) {
-    try { peakMb = familyPeak(q, admissionLog, name, work); }
+    try { peakMb = familyPeak(q, admissionLog, work); }
     catch { /* Missing or unreadable evidence leaves the declaration in force. */ }
   }
   holder.needs = { ...spec.needs, ram: measuredRamAsk(peakMb, spec.needs.ram) };
@@ -1074,7 +1077,7 @@ async function runNext(root, name, { slots = new Slots(root), launch, operate = 
     if (!slots.cleared()) { report('gpu_go.txt changed before launch'); return 3; }
     const reserve = () => reserveSetupDisk(root, {
       token: holder.token, job: name, ownerPid: process.pid, phase: 'setup',
-      plan: setupPlan(name, batchSource, process.env, work.body === batchSource ? null : { root, body: work.body }),
+      plan: setupPlan(name, batchSource, process.env, { root, body: work.body, token: holder.token, resume: holder.resume }),
       attempt: priorRecord?.status === 'queued' ? Number(priorRecord.attempt || 0) + 1 : 1
     }, { identify: slots.identify, floor: diskFloor,
       // Injected single-volume resource probes in the queue fixtures report GiB.

@@ -377,8 +377,7 @@ cold-export `DISK_HOLD`. Generated overnight export batches must declare `rem PC
 enforced by `contrib/opus/tools/overnight_export_tests.js`), and `tools/pc/jobs/g2_export.bat` unconditionally sets
 `G2_REBUILD=1` whenever `assets\ships\manifest.json` exists, checks pre-promotion gates before swapping `build\export`,
 and runs `janitor.ps1 --after-export` to clear stale candidate folders (PR #3734, issue 3727). The floor defaults
-to 30 GiB (`min_free_gb` in `work217/runner_settings.txt` overrides it). Unmeasured jobs use the 12 GiB warm-slot
-allowance. The waiter's `waiting_deps` default of 42 GB and the shift reserve in HANDOFF section 0 are separate
+to 30 GiB (`min_free_gb` in `work217/runner_settings.txt` overrides it). The waiter's `waiting_deps` default of 42 GB and the shift reserve in HANDOFF section 0 are separate
 checks (RULEBOOK 3.4).
 The RAM floor is 8 GiB after the admitted need, set by `ramFloorGb` for all PC launchers (R539).
 A job preparing to use the GPU reserves its admitted
@@ -389,9 +388,9 @@ The old `gpu_slots.json` count is no longer read. Slots 3 and up are seeded only
 same threshold. The janitor follows the same list and hold rules for all of them. GPU clearance still wins, timing still runs solo, and the decision and numbers go to
 `queue/logs/gpu_admission.log` and, for the watchdog's check, the job log.
 
-**Measured RAM (issue 3854).** Before starting a non-timing batch, the watcher looks up the highest measured private RAM in `gpu_admission.log` for the same batch stem or matching job head steps and scripts. It uses the smaller of the declaration and that peak plus 15% with a 2 GiB minimum. Both logs say `admitted on measured peak` when this lowers the ask. The 8 GiB floor, VRAM and running jobs stay unchanged.
+**Measured RAM (issue 3854).** Before starting a non-timing batch, the watcher needs three measured runs in `gpu_admission.log`, each with skipped reads below 10% of its sample count. Runs must share the batch stem or match both the `opus_job_head` steps and scripts and the screen or job ID. HUD runs cannot qualify Shipyard. The watcher takes the highest qualifying private RAM peak plus 15%, with a 2 GiB minimum, only if that lowers the declaration. Both logs say `admitted on measured peak`. The 8 GiB floor, VRAM and running jobs stay unchanged.
 
-**Lean slots (issue 3854).** The Shipyard wrapper hid the slot settings, so setup charged 24 GiB for checkout and fleet, 12 for import and 16 for export above the 42 GiB minimum. The watcher now reads a single local batch called by the wrapper and checks it again before launch. With `OJ_SLOTS=1`, `OJ_LEAN_SLOT=1` and an existing GPU checkout, setup reserves the 12 GiB warm allowance. Cold jobs and paired exports keep their full budgets.
+**Lean slots (issue 3854).** The Shipyard wrapper hid the slot settings, so setup charged 52 GiB (55.8 GB) above the 42 GiB minimum (45.1 GB). That covered 24 GiB for checkout and fleet, 12 for import and 16 for export. The watcher reads the single local batch called by the wrapper for `OJ_SLOTS=1` and `OJ_LEAN_SLOT=1`. To reserve 12 GiB it checks the first available GPU slot in job head order, then checks again before launch. Its `write_ledger.json` must match `last_use.txt` and the clean Git checkout's HEAD. Uncertain selection, missing proof or a dirty tree keeps the cold estimate. Paired exports keep their full budget.
 
 New capture bats from `tools/pc/jobs/opus_job_template.bat` use a warm checkout and a shared world bake cache.
 Each slot has its own bake writer folder and usage index. The head links only completed maps to the shared cache,
@@ -570,7 +569,7 @@ nothing to the space freed.
   `git cat-file blob` in the mirror, preserve binary output, apply the recorded transform (`none` or `lf_to_crlf`)
   and check the hash. The receipt also gives the commit and repo path. Dry runs write no receipt.
 
-**Closed jobs (issue 3854).** After 24 hours idle, the janitor checks GitHub for a closed issue matching `job<N>_*`, `board/issue-<N>` or `opus<N>`. It copies PNG, JPG, JSON, TXT, MD and LOG evidence to `board/kept_saves_YYYYMMDD/<folder>` and verifies counts and hashes. It logs each removal and size for loose `.blend`, `.blend.gz`, `.glb` and `.exr` files and clean clones with history confirmed on GitHub or relay-2. Open issues, active lanes, WIP, the keep list and failed checks hold cleanup. Runs and scratch keep their own proof rules.
+**Closed jobs (issue 3854).** After 24 hours idle, the janitor checks GitHub for a closed issue matching `job<N>_*`, `board/issue-<N>` or `opus<N>`. An unknown state skips this pass and leaves existing cleanup rules in force. Open issues, active lanes, WIP and the keep list protect jobs. The janitor copies PNG, JPG, JSON, TXT, MD and LOG evidence to `board/kept_saves_YYYYMMDD/<folder>` and verifies counts and hashes. Clean clones need confirmed GitHub or relay-2 history. Each loose `.blend`, `.blend.gz`, `.glb` or `.exr` needs a SHA-256 match at its path on the live relay-2 or GitHub branch named in `relay_receipt.txt` or `relay_found.txt`, or a job-root `rebuild_receipt.json` with a full `commit` on GitHub main and one matching `outputs` entry with relative `path`, `sha256` and `rebuildable` set to true. The log gives each size and removal or `kept: no recovery proof`. Runs and scratch keep their own rules.
 
 Issue 3363 adds an oldest-first pass for four finished outputs. It removes only the named output, not its job folder.
 

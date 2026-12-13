@@ -28,4 +28,20 @@ function fixtureEnv(root) {
   return { PC_GPU_FIXTURE: '1', PC_TEST_GPU_ROOT: root,
     NODE_OPTIONS: `--require "${__filename.replaceAll('\\', '/')}"` };
 }
-module.exports = { readings, fixtureEnv };
+function seedWarmSlot(root, name = 'slot_gpu_1') {
+  const dir = path.join(root, 'slots', name);
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(path.join(repo, 'godot'), { recursive: true });
+  const git = (...args) => cp.execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true }).trim();
+  git('init', '-q');
+  fs.writeFileSync(path.join(repo, 'godot/project.godot'), 'fixture');
+  git('add', 'godot/project.godot');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'slot');
+  const head = git('rev-parse', 'HEAD');
+  const last = 'attempt fixture\r\nname new\r\npin ' + head + '\r\n';
+  fs.writeFileSync(path.join(dir, 'last_use.txt'), last);
+  const clean = require('node:crypto').createHash('sha256').update(last).digest('hex');
+  fs.writeFileSync(path.join(dir, 'write_ledger.json'), JSON.stringify({ token: 'a'.repeat(32), head, clean, pending: null }));
+  return dir;
+}
+module.exports = { readings, fixtureEnv, seedWarmSlot };
