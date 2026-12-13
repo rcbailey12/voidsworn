@@ -2239,8 +2239,8 @@ def rocket_rack(rows, cols, cell, depth, variant=0):
         pts = [S(a, th) for th in ths]
         nrm = [((q - Vector((q.x, 0, 0))).normalized() if (q - Vector((q.x, 0, 0))).length > 1e-9 else o_) for q in pts]
         # issue 3828 (Neon, Dec 13): the amber blush read as flat ochre paint stripes (clay-sausage tubes, R523); the valleys are
-        # deep wet crimson-umber sinew between the gill bands now
-        p.add('blush%d' % b, 'mount', 'sinew', welt(pts, nrm, L * 0.05, bulge * 0.05, n=4))
+        # the bladder's own darker hide between the gill bands now (flesh2), no colour band
+        p.add('blush%d' % b, 'mount', 'flesh2', welt(pts, nrm, L * 0.05, bulge * 0.05, n=4))
     # the sphincter: the bladder's front closes in a puckered muscle knot (nothing open, no exposed fluid). Issue 3828 (Neon, Dec
     # 13 review bake): the old ring standing upright at the bladder's tip with six straight folds across it read as a small spoked
     # wagon wheel. Now a soft lumpy knot of the bladder's own tissue grown over its nose, shallow pucker creases lying on the

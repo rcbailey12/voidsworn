@@ -1404,10 +1404,6 @@ def check_ship(ship_name):
                   and ob.data.attributes.get('scute_damp') is not None
                   and ob.data.attributes.get('scute_ridge') is not None,
                   f'chorus_CS1BA2: {nm} joined into carapace with authored scute_damp/scute_ridge')
-        for nm in ('S1_mount_sinew', 'S2_mount_sinew'):
-            ob = bpy.data.objects.get(nm)
-            check(ob is not None and 'sinew' in _mat_names(ob) and ob in P,
-                  f'chorus_CS1BA2: {nm} gill valleys are wet sinew in the parts atlas, never flat amber stripes (issue 3828)')
         check(bpy.data.objects.get('S1_mount_amber') is None and bpy.data.objects.get('S2_mount_amber') is None,
               'chorus_CS1BA2: no amber paint stripes on the gill bladders (issue 3828, R523)')
         check(abs(float(bpy.context.scene.get('r209_length_world', 0.0)) - 1.6) < 1e-4,

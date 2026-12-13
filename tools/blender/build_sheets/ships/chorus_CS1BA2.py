@@ -127,15 +127,15 @@ def build(K):
         return pts, nrm
     if grown:
         # issue 3828 (Neon, Dec 13 review bake): the even, straight bone welt stood proud of the scutes like a glued-on dowel. The
-        # bone line is now a low knuckled keel grown out of the shell: sunk into the skin, swelling and pinching at each vertebra
-        # (eleven knuckles), wandering a little side to side, so it reads as the spine's own bone, never a stick laid on top.
-        nk = 64
-        pts, nrm = ridge_pts(-0.4, 0.4, lambda n: math.pi / 2 + 0.035 * math.sin(n * 17.0 + 0.6), out=-U(0.0035), k=nk)
+        # bone line is now a broad low keel grown out of the shell: sunk into the skin, wider than it is tall, swelling and
+        # pinching at each vertebra (eleven knuckles), so it reads as the spine's own bone, never a stick laid on top.
+        nk = 66
+        pts, nrm = ridge_pts(-0.4, 0.4, lambda n: math.pi / 2, out=-U(0.003), k=nk)
         env = [math.sin(math.pi * (i / nk) ** 0.8) for i in range(nk + 1)]
         knuckle = [0.5 + 0.5 * math.cos(2 * math.pi * 11 * i / nk) for i in range(nk + 1)]
-        wd = [U(0.008 + 0.010 * e) * (0.78 + 0.42 * kn) for e, kn in zip(env, knuckle)]
-        ht = [w_ * (0.30 + 0.22 * kn) for w_, kn in zip(wd, knuckle)]
-        K.hull_detail('CS_spine', HP.welt(pts, nrm, wd, ht, n=7), 'bone', inv='spine', kind='welt', subs=['welt'])
+        wd = [U(0.014 + 0.020 * e) * (0.80 + 0.30 * kn) for e, kn in zip(env, knuckle)]
+        ht = [w_ * (0.20 + 0.12 * kn) for w_, kn in zip(wd, knuckle)]
+        K.hull_detail('CS_spine', HP.welt(pts, nrm, wd, ht, n=8), 'bone', inv='spine', kind='welt', subs=['welt'])
     else:
         pts, nrm = ridge_pts(-0.4, 0.4, lambda n: math.pi / 2)
         wd = [U(0.012 + 0.012 * math.sin(math.pi * (i / 20) ** 0.8)) for i in range(21)]
@@ -150,7 +150,9 @@ def build(K):
     for n in (-0.3, -0.18, -0.06, 0.06, 0.18, 0.3):
         q, nn = K.hpt(U(n), math.pi / 2, U(0.004))
         ax = Vector((1, 0, 0))
-        vv, ff = HP.welt([q - Vector((0, U(0.016), 0)), q, q + Vector((0, U(0.016), 0))], [nn] * 3, U(0.006), U(0.004), n=4)
+        # issue 3828: under C1+A3b the growth knuckles sit on the keel's crown (short swellings, never crossbars sticking out)
+        hw_ = U(0.007) if grown else U(0.016)
+        vv, ff = HP.welt([q - Vector((0, hw_, 0)), q, q + Vector((0, hw_, 0))], [nn] * 3, U(0.006), U(0.004), n=4)
         o = len(KV); KV += vv; KF += [tuple(x + o for x in f) for f in ff]
     K.hull_detail('CS_spine_growth', (KV, KF), 'chitin', inv='spine', kind='welt', subs=['welt'])
 
