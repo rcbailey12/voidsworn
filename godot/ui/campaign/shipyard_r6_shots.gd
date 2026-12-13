@@ -169,6 +169,19 @@ func _run() -> void:
 		return
 	await _frames(6)
 	await RenderingServer.frame_post_draw
+	# Artoo Dec 9: re-read the named RowHoverCard on the captured frame, never the first rect seen while it settled,
+	# and fail when the settled card is not wholly inside the 1920x1080 viewport.
+	var card: Control = yard._hover_card
+	if not is_instance_valid(card) or not card.is_visible_in_tree():
+		printerr("shipyard_r6_shots: FAIL RowHoverCard is not open on the captured frame")
+		_finish(1)
+		return
+	tooltip_rect = card.get_global_rect()
+	var view_rect := Rect2(Vector2.ZERO, Vector2(root.size))
+	if not view_rect.encloses(tooltip_rect):
+		printerr("shipyard_r6_shots: FAIL RowHoverCard %s is outside the viewport %s" % [str(tooltip_rect), str(view_rect)])
+		_finish(1)
+		return
 	var img_hover := root.get_texture().get_image()
 	var hover_note := "armament_hover_full_screen row=0 weapon=%s tooltip_rect=%s" % [str(hover_info.get("name", "row0")), str(Rect2i(tooltip_rect))]
 	var hover_full_name := "R6_armament_hover_%s.png" % TARGET_CODE

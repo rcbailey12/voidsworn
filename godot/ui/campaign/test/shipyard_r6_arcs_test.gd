@@ -186,6 +186,13 @@ func _run() -> void:
 		check(center_a >= 0.99, "RowHoverCard frame texture is fully opaque (alpha=%.2f)" % center_a)
 	var card_rect := card.get_global_rect()
 	check(screen.encloses(card_rect), "RowHoverCard stays inside 1920x1080 viewport (%s)" % str(card_rect))
+	# Artoo Dec 9: the settled card must still fit, not only its first frame (UI3352R2 logged a 346x4433 rect).
+	await _frames()
+	await _frames()
+	await _frames()
+	card_rect = card.get_global_rect()
+	check(card.is_visible_in_tree() and screen.encloses(card_rect) and card_rect.size.y <= float(ui.px(420)),
+		"RowHoverCard still fits the viewport after settling 15 more frames (%s)" % str(card_rect))
 	check(not card_rect.intersects(insp_rect), "RowHoverCard sits clear of InspectorConsole rows and action buttons (%s vs %s)" % [str(card_rect), str(insp_rect)])
 	check(not card_rect.intersects(yard.diagram.get_global_rect()), "RowHoverCard never covers firing-arc diagram")
 	check(not card_rect.intersects(yard._fleet_scroll.get_global_rect()), "RowHoverCard never covers fleet card strip")

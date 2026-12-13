@@ -233,6 +233,12 @@ func _build_head(page: VBoxContainer) -> void:
 	var bar := _row(14)
 	bar.size_flags_horizontal = SIZE_EXPAND_FILL
 	page.add_child(bar)
+	# Narrow windows and Larger text (issue 3005 sweep): the tabs take their own row under the title and purse.
+	var tab_host: BoxContainer = bar
+	if _compact:
+		tab_host = _row(0)
+		tab_host.alignment = BoxContainer.ALIGNMENT_CENTER
+		page.add_child(tab_host)
 
 	# Top-left: SHIPYARD machined title plate + Shipyard details disclosure trigger
 	var title_plate := _panel(sy_theme.header_box(k, 16.0, 6.0))
@@ -276,12 +282,13 @@ func _build_head(page: VBoxContainer) -> void:
 		tb.pressed.connect(_set_tab.bind(tid))
 		tab_strip.add_child(tb)
 		_tab_buttons[tid] = tb
-	bar.add_child(tab_strip)
+	tab_host.add_child(tab_strip)
 
-	var right_sp := Control.new()
-	right_sp.size_flags_horizontal = SIZE_EXPAND_FILL
-	right_sp.mouse_filter = MOUSE_FILTER_IGNORE
-	bar.add_child(right_sp)
+	if not _compact:
+		var right_sp := Control.new()
+		right_sp.size_flags_horizontal = SIZE_EXPAND_FILL
+		right_sp.mouse_filter = MOUSE_FILTER_IGNORE
+		bar.add_child(right_sp)
 
 	# Top-right: CREDITS / COMMAND POINTS plate + REPAIR FLEET / REFIT HOLD quick actions
 	var right_col := _column(6)
@@ -290,7 +297,10 @@ func _build_head(page: VBoxContainer) -> void:
 	bar.add_child(right_col)
 
 	var res_plate := _panel(sy_theme.header_box(k, 14.0, 6.0))
-	var res_row := _row(18)
+	var res_row := HFlowContainer.new()
+	res_row.alignment = FlowContainer.ALIGNMENT_END
+	res_row.add_theme_constant_override("h_separation", px(18))
+	res_row.add_theme_constant_override("v_separation", px(2))
 	res_plate.add_child(res_row)
 	if C.hullKey() == "bio":
 		res_row.add_child(_inline_stat("BIOMASS", C.numstr(C.z0(C.RUN.get("bio")))))
@@ -336,6 +346,19 @@ func _set_tab(tab_id: String) -> void:
 	_active_tab = tab_id
 	state["tab"] = tab_id
 	_apply_tab(tab_id)
+	if tab_id == "broker":
+		_open_first_offer()
+
+
+# Opening the Hull Broker unfolds the first offer's details (main's old New hull link), without buying anything.
+func _open_first_offer() -> void:
+	if not is_instance_valid(_first_offer):
+		return
+	var toggle := _broker_box.get_child(_first_offer.get_index() - 1) as Button
+	_first_offer.show()
+	if toggle != null:
+		toggle.set_pressed_no_signal(true)
+	_go_to(_first_offer)
 
 
 func _apply_tab(tab_id: String) -> void:
@@ -480,7 +503,7 @@ func _roster_row(ship: Dictionary) -> Control:
 	tag_slot.custom_minimum_size = Vector2(px(252), px(22))
 	tag_slot.mouse_filter = MOUSE_FILTER_IGNORE
 	if active:
-		var badge := Kit.label("ACTIVE", 17, k, SYTheme.EMBER, Kit.head_font(), false)
+		var badge := Kit.label("ACTIVE", 17, k, SYTheme.EMBER, Kit.head_font(), true)
 		badge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		badge.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 		badge.mouse_filter = MOUSE_FILTER_IGNORE
@@ -513,13 +536,12 @@ func _roster_row(ship: Dictionary) -> Control:
 	inset.add_child(col)
 
 	var name_line := Kit.role_label(str(ship["name"]).to_upper(), "Shipyard list", "name", k, SYTheme.TEXT, Kit.head_font())
-	name_line.add_theme_font_size_override("font_size", px(22))
-	name_line.autowrap_mode = TextServer.AUTOWRAP_OFF
-	name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_line.add_theme_font_size_override("font_size", px(22 if str(ship["name"]).length() <= 18 else 18))
+	name_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_line.size_flags_horizontal = SIZE_EXPAND_FILL
 	col.add_child(name_line)
 
-	col.add_child(_line("%s · Mark %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], SYTheme.TEXT2, null, true))
+	col.add_child(_word("%s · Mark %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], SYTheme.TEXT2))
 
 	# Warm drydock-lit 3/4 ship portrait (R3A/R6) filling its recessed well edge-to-edge (no letterbox seams)
 	var art_well := _panel(sy_theme.well_box(k, 2.0, 2.0))
@@ -546,13 +568,19 @@ func _roster_row(ship: Dictionary) -> Control:
 	col.add_child(_card_bar("Shield", float(d["shMax"]), maxf(1.0, float(d["shMax"])), SYTheme.GLACIER))
 
 	_ignore_input(inset)
+	# A long name wraps to two lines (issue 3005: wrap, never truncate); the card grows to keep every line inside it.
+	var fit_card := func():
+		if is_instance_valid(b) and is_instance_valid(inset):
+			b.custom_minimum_size.y = maxf(float(px(172)), inset.get_combined_minimum_size().y)
+	inset.minimum_size_changed.connect(fit_card)
+	inset.resized.connect(fit_card)
 	return wrap
 
 
 func _card_bar(label_text: String, val: float, full: float, tint: Color) -> HBoxContainer:
 	var row := _row(8)
-	var lbl := Kit.label(label_text, 17, k, SYTheme.TEXT2, Kit.body_font(), false)
-	lbl.custom_minimum_size.x = px(54)
+	var lbl := Kit.label(label_text, 17, k, SYTheme.TEXT2, Kit.body_font(), true)
+	lbl.custom_minimum_size.x = px(78 if label_text == "Carapace" else 54)
 	row.add_child(lbl)
 	var bar := _meter(val, full, tint, 7)
 	bar.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -1291,6 +1319,14 @@ func _campaign_button(text: String, action: String, arg = "", expected_item := "
 	sy_theme.style_iron_button(b, k, role, 17.0, 12.0, 7.0)
 	if action == "sellShip":
 		Kit.wire_sound(b, ui.cue_role(action, "quiet"))
+		# The kit's destructive tint (UI-F2, issue 2029) on R6's authored iron frame: the one order that cannot be undone.
+		b.set_meta("destructive", true)
+		for st in ["normal", "hover", "pressed"]:
+			var box := b.get_theme_stylebox(st)
+			if box is StyleBoxTexture:
+				var tinted := box.duplicate() as StyleBoxTexture
+				tinted.modulate_color = Color(1.0, 0.76, 0.70)
+				b.add_theme_stylebox_override(st, tinted)
 	Kit.set_text_role(b, "Shipyard list", "action", k, "hint")
 	var found: Array = ui._find(C.page["acts"], action, arg)
 	b.disabled = found.is_empty() or found[2] == 0
