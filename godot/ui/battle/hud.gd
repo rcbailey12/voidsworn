@@ -1191,6 +1191,22 @@ func hud_blockers() -> Array:
 	return out
 
 
+# Issue 3540: hud_blockers() plus label-only pads, so ship plates and pip markers stay out of the dark top-corner
+# veils (above Menu / Round 1, under Objective) and the seam beside the comms banner. Labels only: camera framing
+# (battle_frame) and the sky clearance check keep the real panel rects from hud_blockers().
+func label_blockers() -> Array:
+	var out := hud_blockers()
+	if ledger != null and ledger.is_visible_in_tree() and ledger.modulate.a > 0.5:
+		var corner_pad := float(s(14))
+		for r: Rect2 in ledger.blockers:
+			if r != ledger.sheet_r and r != ledger.log_r and r.position.y < float(s(90)):
+				out.append(Rect2(maxf(0.0, r.position.x - corner_pad), 0.0, r.size.x + corner_pad * 2.0, r.end.y + corner_pad))
+	if is_instance_valid(comms) and comms.is_visible_in_tree() and comms.modulate.a > 0.5:
+		var cr := comms.get_global_rect()
+		out.append(Rect2(0.0, 0.0, cr.end.x + float(s(8)), cr.end.y + float(s(6))))
+	return out
+
+
 # A camera can use the space beside a Log or corner panel as well as the space above it. The shelf
 # spans the window, so its top is a hard bottom edge. Reserve it when framing for the player's next turn.
 func battle_frame(reserve_shelf := false, padded := true) -> Dictionary:

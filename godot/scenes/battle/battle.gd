@@ -3445,7 +3445,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"system":
 			_log("%s: %s." % [_name(e["unit"]), str(e["text"])], "e" if _side(e["unit"]) == "player" else "p")
 		"burning":
-			_float(e["unit"], "Fire on deck", Color("#f08a4b"), -24)
+			_float(e["unit"], "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
 		"tick":
 			var d: Dictionary = disp.get(e["unit"], {})
 			if d.has("hp"):
@@ -4867,7 +4867,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	_comms_section_losses(grp)
 	for g in grp:
 		if g["t"] == "burning":
-			_float(g["unit"], "Fire on deck", Color("#f08a4b"), -24)
+			_float(g["unit"], "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
 		elif g["t"] == "log":
 			hud.add_log(str(g.get("text", "")), str(g.get("kind", "")) if g.get("kind") != null else "")
 		elif g["t"] == "float":
@@ -10219,7 +10219,7 @@ func _step_battle_framing() -> void:
 
 
 func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
-	var blockers: Array = hud.hud_blockers()
+	var blockers: Array = hud.label_blockers()
 	var cutting := not cine_saved.is_empty()
 	var kill_cut := cutting and not _cut_plate_target.is_empty()
 	var screen := Rect2(Vector2.ZERO, vs)
@@ -10328,6 +10328,13 @@ func _board_marks(show_up: bool) -> void:
 	var ordered: Array[Dictionary] = []
 	var shown: Array[Dictionary] = []
 	var zoom_alpha := smoothstep(55.0, 75.0, cam._cr)
+	# Issue 3540: fade firing-arc ribbons out on close zoom alongside ship rings so they never slice across ships at cam 26.
+	if _fan_edge_mat != null:
+		_fan_edge_mat.albedo_color.a = zoom_alpha
+	if is_instance_valid(fan_root):
+		fan_root.visible = zoom_alpha > 0.001
+	if is_instance_valid(efan_root):
+		efan_root.visible = zoom_alpha > 0.001
 	for id in views:
 		var sv: ShipView = views[id]
 		sv.step_board_mark_alpha(game_t, zoom_alpha)
@@ -10402,6 +10409,24 @@ func _float_step(dt: float) -> void:
 		if f.t > f_end:
 			lbl.queue_free()
 			floats.remove_at(i)
+	# Issue 3540: keep simultaneous combat floats on the same ship (hull, shield, Fire on deck) vertically separated.
+	var placed: Array[Rect2] = []
+	for f: Dictionary in floats:
+		var lbl: Label = f.lbl
+		if not is_instance_valid(lbl) or not lbl.visible:
+			continue
+		var r := Rect2(lbl.position, lbl.size)
+		var pad: float = 2.0 * float(hud.k)
+		for _pass in 4:
+			var moved := false
+			for other: Rect2 in placed:
+				if r.intersects(other):
+					r.position.y = other.position.y - r.size.y - pad
+					moved = true
+			if not moved:
+				break
+		lbl.position = r.position
+		placed.append(r)
 	if bot and not busy and not thinking and not warming and not _threat_busy and not ended and api.phase == "player" and Engine.get_process_frames() % 2 == 0:
 		bot_t += dt
 		if bot_t > 0.05:
