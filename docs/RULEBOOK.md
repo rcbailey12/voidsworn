@@ -155,7 +155,7 @@ A tools-only pull request that other jobs wait on may merge on the Board's diff 
 outside seat is free, with the check still asked for. Set: Ryan (R119, R132, R133, R167); the exception
 Board (R162). The Board may merge its own pull requests once checks are green (Ryan, Nov 24 2026 6:48 PM CT, R452); visual and gameplay changes still go to Ryan's pictures or an outside review first.
 
-**The reviewer's approval starts auto-merge (R533, narrowed by R537).** An eligible MERGE or APPROVE verdict (2.10) reads "All checks" at the reviewed commit, posts a real GitHub APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post approval, and pictures and sounds that need Ryan's sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting changes.
+**The reviewer's approval starts auto-merge (R533, narrowed by R537).** An eligible MERGE or APPROVE verdict (2.10), or a Neon PASS (R586, issue 3896), reads "All checks" at the reviewed commit, posts a real GitHub APPROVE review pinned to that commit while it is still the PR head, and turns on squash auto-merge. The ruleset "main: All checks green" waits for green and dismisses stale approvals on a new push. Its admin exemption is for the Board's FINDINGS and LOOP pushes. Other verdicts do not post approval (a Neon FIX FIRST is one head-pinned comment on the work PR), and pictures and sounds that need Ryan's sign-off keep waiting for him (R536). The Board can hold any PR by turning auto-merge off or requesting changes.
 
 The cloud call is `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/ccr/auto_merge -f merge_method=squash`. On the PC, `tools/pc/review_verdict.js` uses the exception because `/ccr/` is unavailable.
 `gh pr merge N --auto --squash --match-head-commit SHA` is the one allowed GraphQL merge command (an exception to 2.5, R536). Ids: agents-13, claude-04, R132c, R162b, R452, R533, R537.
@@ -181,7 +181,7 @@ optional Base, Effort or Models, Tier, Done when). Ship builds add Route per par
 `codex/`, `muse/`, `work/`, `opus/issue-N`, `neon/` or `claude/` branches (Claude cloud threads push
 `claude/project-thread-*`; auto_pr.yml does not open their pull request, so the thread opens it, and checks.yml runs on them
 only once that pull request is open, started by claude_pr_checks.yml on open and on every push, issue 3050; when a pushed
-`*/issue-N` or `*/issue-N-<arm>` branch is not an explicit `-look` or `-clips` review-record arm and an open same-repo non-look
+`*/issue-N` or `*/issue-N-<arm>` branch is not an explicit `-clips` review-record arm (a `-look` arm never opens a PR: Neon posts its verdict on the work PR, R586, issue 3896) and an open same-repo non-look
 pull request already tracks issue N by `*/issue-N` branch name or accepted title prefix (`Issue N:`, `Issue N run K:`,
 `Issue N follow-up:`, `Issue N part K:`, or `Issue N (...):`, with optional `#` before N and a required colon), auto_pr.yml
 skips opening a duplicate PR, posts one notice comment per branch and head SHA on the existing canonical PR, and logs the
