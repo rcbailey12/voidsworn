@@ -43,6 +43,7 @@ func _run() -> void:
 	var err: String = fx.c.load_tables()
 	if not err.is_empty():
 		printerr(err)
+		fx.free()
 		quit(2)
 		return
 	fx.c.persist_on = false
@@ -73,4 +74,5 @@ func _run() -> void:
 			sc.scroll_vertical = int(max_v)
 			await _shot(tag + "_end")
 	UiScale.set_player(1.0)
+	fx.free()
 	quit(0)
