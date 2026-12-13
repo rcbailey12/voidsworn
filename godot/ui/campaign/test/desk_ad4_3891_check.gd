@@ -1,0 +1,125 @@
+# Issue 3891, the Admiral Desk built to Ryan's AD-4 pick on the Tier 3 kit (headless):
+#   godot --headless --path godot --script res://ui/campaign/test/desk_ad4_3891_check.gd
+# For every faction and every one of its admirals, at 1920x1080 Normal and at 130% UI scale:
+#   - six faction tabs and four admiral tiles are kit order wells; only the picked tab and the picked tile wear the
+#     selected (ember rim) well;
+#   - the dossier is the kit's identity frame with the picked admiral's painted portrait at 1:1 and uncropped, its
+#     doctrine, passive, Command in a recess (when the admiral has one), Mastery with one cell per level and the bench
+#     line, and the starting fleet in a recess over the hex floor with one real silhouette per ship;
+#   - the desk fits the window with no scroll, the dossier and the fleet strip stay inside the content width;
+#   - Back and Run options are kit order wells; Launch is the one ember action.
+# Then the dossier's enter: instant under Reduce Motion, a lock-in once per new pick otherwise, never replayed by a redraw.
+extends SceneTree
+@warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
+const Campaign = preload("res://campaign/campaign.gd")
+const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")
+var C
+var ui
+var fails := 0
+
+class DeskUI extends CampaignUI:
+	func _map() -> Control: return Control.new()
+
+class Prefs extends Node:
+	var settings := {"reduce_motion": true}
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func check(ok: bool, message: String) -> void:
+	print(("PASS  " if ok else "FAIL  ") + message)
+	if not ok: fails += 1
+
+func frames(n := 5) -> void:
+	for i in n: await process_frame
+
+func _picked_well(b: Button) -> bool:
+	return b.has_meta("t3_picked") and bool(b.get_meta("t3_picked"))
+
+func _desk_state(tag: String) -> void:
+	var page: Control = ui.page_box
+	var tabs: Array = page.find_child("FactionTabs", true, false).get_children()
+	var lit_tabs := tabs.filter(func(t): return _picked_well(t))
+	check(tabs.size() == C.RUN_FACTIONS.size() and tabs.all(func(t): return t.has_meta("t3_boxes")) and lit_tabs.size() == 1
+		and lit_tabs[0].get_meta("press_arg", "") == str(C.picked_faction), tag + " six kit tabs, only the picked faction lit")
+	var tiles: Array = page.find_children("AdmiralPortrait", "Button", true, false)
+	var lit := tiles.filter(func(t): return _picked_well(t))
+	check(tiles.size() == 4 and ui._desk_cards.size() == 4 and lit.size() == 1 and lit[0].get_meta("press_arg", "") == str(C.picked_admiral),
+		tag + " four admiral tiles, only the picked one lit (%d tiles, %d lit)" % [tiles.size(), lit.size()])
+	var dossier: PanelContainer = page.find_child("AdmiralDossier", true, false)
+	check(dossier != null and dossier.get_meta("t3_style", &"") == T3.IDENTITY, tag + " the dossier is the kit's identity frame")
+	if dossier == null: return
+	var a: Dictionary = C.ADMIRALS[C.picked_admiral]
+	var hero: TextureRect = dossier.find_child("SelectedAdmiral", true, false)
+	var face: Texture2D = ui._face(C.picked_admiral)
+	check(hero != null and hero.texture == face and hero.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		and is_equal_approx(hero.size.x, hero.size.y) and (face == null or absf(face.get_width() - face.get_height()) <= 1),
+		tag + " the hero portrait is the painted file, 1:1 and uncropped")
+	var texts := PackedStringArray()
+	for l in dossier.find_children("*", "Label", true, false): texts.append(l.text)
+	var all := "\n".join(texts)
+	check(all.contains(str(a.doc).to_upper()) and all.contains(str(a.d)), tag + " doctrine and passive are on the dossier")
+	var cmd_well: PanelContainer = dossier.find_child("CommandWell", true, false)
+	if C.jt(a.get("cmd")):
+		check(cmd_well != null and cmd_well.get_meta("t3_style", &"") == &"recess" and all.contains(("Command: " + str(a.cmd.n)).to_upper()),
+			tag + " Command sits in its own recess under its heading")
+	var mastery: Control = dossier.find_child("Mastery", true, false)
+	var m: Dictionary = ui._mastery_state(C.picked_admiral)
+	check(mastery != null and all.contains(str(m.label).to_upper()) and all.contains(str(m.right)) and all.contains(ui._bench_line(C.picked_admiral)),
+		tag + " Mastery shows its level, the next unlock and the bench line")
+	var fleet: PanelContainer = dossier.find_child("StartingFleet", true, false)
+	var ships: Array = fleet.find_children("Ship*", "TextureRect", true, false) if fleet != null else []
+	var floor_: TextureRect = fleet.find_child("T3HexFloor", true, false) if fleet != null else null
+	check(fleet != null and fleet.get_meta("t3_style", &"") == &"recess" and floor_ != null and floor_.texture != null
+		and ships.size() == a["start"].size(), tag + " the starting fleet: one recess, a hex floor, %d silhouettes (%d)" % [a["start"].size(), ships.size()])
+	var fr := fleet.get_global_rect() if fleet != null else Rect2()
+	var inside := ships.all(func(s): return fr.grow(1).encloses(s.get_global_rect()))
+	var vs: Vector2 = root.get_visible_rect().size
+	check(inside and Rect2(Vector2.ZERO, vs).grow(1).encloses(dossier.get_global_rect()), tag + " silhouettes inside the well, the dossier on screen")
+	var sc: ScrollContainer = page.find_children("*", "ScrollContainer", true, false)[0]
+	var over: float = sc.get_v_scroll_bar().max_value - sc.size.y
+	check(over <= 1.0, tag + " the desk fits with no scroll (over by %d px)" % int(over))
+	var ro: Button = page.find_child("RunOptionsButton", true, false)
+	var back = page.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "title")
+	var go = page.find_children("*", "Button", true, false).filter(func(b): return b.has_meta("finish"))
+	check(ro != null and ro.has_meta("t3_boxes") and back.size() == 1 and back[0].has_meta("t3_boxes") and go.size() == 1,
+		tag + " Back and Run options are kit wells; Launch is the one finishing action")
+
+func run() -> void:
+	root.size = Vector2i(1920, 1080)
+	root.content_scale_size = Vector2i.ZERO
+	var prefs := Prefs.new(); prefs.name = "Main"; root.add_child(prefs)
+	C = Campaign.new(); C.load_tables(); C.fixed_clock = true; C.teaching_tips = false; C.persist_on = false
+	C.playtest_default = true   # the playtest build owns every admiral (HANDOFF holds), the AD-4 mock's state
+	var host := Node.new(); host.name = "Host"; root.add_child(host)
+	var story = load("res://story/story.gd").new(); story.name = "Story"; host.add_child(story)
+	story.attach(C, false)
+	ui = DeskUI.new(); ui.use_3d_map = false; host.add_child(ui); ui.bind(C)
+	await frames()
+	C.act("newRunScreen"); await frames()
+	check(str(C.page["kind"]) == "admiral", "the setup desk opens")
+	for scale in [1.0, 1.3]:
+		CampaignUI.UiScale.set_player(scale); ui._rescale(); ui._dirty = true; await frames()
+		for f in C.RUN_FACTIONS:
+			C.act("pickFaction", str(f)); await frames(4)
+			for id in C.page["data"]["mine"]:
+				if C.page["acts"].filter(func(x): return x[0] == "pickAdmiral" and str(x[1]) == str(id) and x[2] == 1).is_empty(): continue
+				C.act("pickAdmiral", str(id)); await frames(4)
+				await _desk_state("%s/%s at %.1f" % [f, id, scale])
+	CampaignUI.UiScale.set_player(1.0); ui._rescale(); ui._dirty = true; await frames()
+	# the enter: instant under Reduce Motion; once per new pick otherwise; a redraw never replays it
+	prefs.settings.reduce_motion = true
+	C.act("pickFaction", "voidsworn"); await frames(4)
+	var d: Control = ui.page_box.find_child("AdmiralDossier", true, false)
+	check(d != null and d.get_meta("t3_state", &"") == &"entered" and not d.has_meta("t3_motion"), "Reduce Motion: the dossier is simply there")
+	prefs.settings.reduce_motion = false
+	C.act("pickFaction", "hegemony"); await frames(2)
+	d = ui.page_box.find_child("AdmiralDossier", true, false)
+	check(d != null and d.get_meta("t3_state", &"") in [&"entering", &"entered"] and d.has_meta("t3_state"), "a new pick locks the dossier in (%s)" % str(d.get_meta("t3_state", &"") if d != null else "none"))
+	await frames(30)
+	ui._dirty = true; await frames(2)
+	d = ui.page_box.find_child("AdmiralDossier", true, false)
+	check(d != null and not d.has_meta("t3_state"), "a redraw with the same pick does not replay the lock-in")
+	print("desk_ad4_3891_check: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
+	quit(0 if fails == 0 else 1)

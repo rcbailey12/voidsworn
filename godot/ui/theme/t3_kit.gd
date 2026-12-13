@@ -19,6 +19,10 @@ extends RefCounted
 ##   tick_divider(k)          an engraved groove with hex-spaced ticks.
 ##   arc_wedge(k, ...)        an engraved annular wedge on 60-degree steps (arcs, sectors, facings).
 ##   calibration_ring(k, ...) restrained Hollow Sun calibration ticks round a dark core.
+##   wire_pick(b, picked, k)  an order well that stays lit with a 2 px ember rim while it is the picked one (a tab, a tile).
+##   recess(panel, k)         a non-button recessed trough that holds read-outs (a Command line, a fleet strip).
+##   hex_floor(k)             a dark floor of engraved board hexes, repeating, to lay inside a recess.
+##   calibration_edge(k, h)   a short vertical ladder of calibration ticks for the inner edge of a recess.
 ##
 ## Utility versus identity (check 5): UTILITY for Settings, key hints, save and load, accessibility and raw hit % tables;
 ## IDENTITY for the active ship deck, the pinned target card, the shipyard arc bench and the sector jump map.
@@ -33,6 +37,7 @@ const ScarBar := preload("res://ui/theme/t3/t3_scar_bar.gd")
 const Divider := preload("res://ui/theme/t3/t3_divider.gd")
 const ArcWedge := preload("res://ui/theme/t3/t3_arc_wedge.gd")
 const CalibRing := preload("res://ui/theme/t3/t3_calibration_ring.gd")
+const CalibEdge := preload("res://ui/theme/t3/t3_calibration_edge.gd")
 
 const ART_DIR := "res://ui/theme/t3/"
 const ART_SCALE := 3.0   # the baked PNGs are 3x the design size
@@ -74,6 +79,10 @@ const ART_SPECS := {
 	"t3_key_hover": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
 	"t3_key_pressed": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 7.0, 12.0, 5.0]},
 	"t3_key_disabled": {"size": Vector2(64, 40), "margins": [8.0, 8.0, 8.0, 8.0], "pad": [12.0, 6.0, 12.0, 6.0]},
+	# issue 3891 (Admiral Desk): a picked well, a non-button recess, and a repeating hex floor (a tile, not a 9-patch)
+	"t3_well_selected": {"size": Vector2(96, 48), "margins": [14.0, 10.0, 14.0, 10.0], "pad": [18.0, 9.0, 18.0, 9.0]},
+	"t3_recess": {"size": Vector2(120, 80), "margins": [18.0, 14.0, 18.0, 14.0], "pad": [16.0, 12.0, 16.0, 12.0]},
+	"t3_hex_floor": {"size": Vector2(24, 42), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0], "tile": true},
 }
 
 # ---------------------------------------------------------------- one set of colour meanings (check 3)
@@ -478,3 +487,46 @@ static func calibrate(ring: Control, to := 1.0, rm = null) -> Tween:
 		ring.set_progress(to)
 		ring.remove_meta("t3_calib"))
 	return tw
+
+
+# ---------------------------------------------------------------- picks, recesses and floors (issue 3891, the Admiral Desk)
+# An order well that is also a pick (a faction tab, an admiral tile): wire_press, and while picked its resting and hover
+# art is the selected well, a 2 px ember rim at normal depth. A press still sinks into the pressed well for the detent.
+static func wire_pick(b: Button, picked: bool, k := 1.0, size_px := 18.0) -> Button:
+	wire_press(b, IDENTITY, k, size_px)
+	b.set_meta("t3_picked", picked)
+	if picked:
+		var boxes: Dictionary = b.get_meta("t3_boxes")
+		var sel := art_box("t3_well_selected", k)
+		boxes["normal"] = sel
+		boxes["hover"] = sel
+		b.add_theme_stylebox_override("normal", sel)
+		b.add_theme_stylebox_override("hover", sel)
+	return b
+
+
+# A recessed trough for read-outs that are not buttons: chamfered at the kit's angle, its walls lit from the upper left.
+static func recess(panel: PanelContainer, k := 1.0) -> PanelContainer:
+	panel.add_theme_stylebox_override("panel", art_box("t3_recess", k))
+	panel.set_meta("t3_style", &"recess")
+	return panel
+
+
+# A dark floor of engraved board hexes (pointy-top, the board's own), repeating at the design size times k.
+static func hex_floor(k := 1.0) -> TextureRect:
+	var tr := TextureRect.new()
+	tr.name = "T3HexFloor"
+	tr.texture = art_texture("t3_hex_floor", k)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_TILE
+	tr.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return tr
+
+
+# A short vertical ladder of calibration ticks for a recess's inner edge (UI geometry, like the divider's ticks).
+# side: 1 when the ticks point right (a left edge), -1 when they point left (a right edge).
+static func calibration_edge(k: float, height := 60.0, side := 1) -> Control:
+	var e := CalibEdge.new()
+	e.setup(k, height, side)
+	return e

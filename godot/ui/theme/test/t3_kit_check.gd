@@ -47,10 +47,33 @@ func _run() -> void:
 	await _check_press()
 	await _check_calibrate()
 	await _check_setting()
+	_check_desk_pieces()
 	await _check_frames(1.0, Vector2(1920, 1080))
 	await _check_frames(2.0, Vector2(3840, 2160))
 	print("t3_kit_check: %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
+
+
+# issue 3891: the Admiral Desk's pieces. A picked well rests and hovers on the selected art and still sinks into the
+# pressed well; a recess and a hex floor are the kit's art at the design size times k; a calibration edge has its size.
+func _check_desk_pieces() -> void:
+	for k in [1.0, 2.0]:
+		var on := Kit.wire_pick(Button.new(), true, k)
+		var off := Kit.wire_pick(Button.new(), false, k)
+		var sel: Texture2D = Kit.art_texture("t3_well_selected", k)
+		check((on.get_theme_stylebox("normal") as StyleBoxTexture).texture == sel and (on.get_theme_stylebox("hover") as StyleBoxTexture).texture == sel
+			and (on.get_theme_stylebox("pressed") as StyleBoxTexture).texture == Kit.art_texture("t3_well_pressed", k)
+			and (off.get_theme_stylebox("normal") as StyleBoxTexture).texture == Kit.art_texture("t3_well_normal", k),
+			"a picked well rests on the selected art, a plain one on the normal well, both press into the pressed well (k %.0f)" % k)
+		var p := Kit.recess(PanelContainer.new(), k)
+		check((p.get_theme_stylebox("panel") as StyleBoxTexture).texture == Kit.art_texture("t3_recess", k) and p.get_meta("t3_style") == &"recess",
+			"a recess wears the recess art (k %.0f)" % k)
+		var fl := Kit.hex_floor(k)
+		check(fl.texture != null and fl.stretch_mode == TextureRect.STRETCH_TILE and fl.texture_repeat == CanvasItem.TEXTURE_REPEAT_ENABLED,
+			"the hex floor repeats (k %.0f)" % k)
+		var e := Kit.calibration_edge(k, 60.0, -1)
+		check(e.custom_minimum_size.y == roundi(60.0 * k) and e.side == -1, "a calibration edge takes its height and side (k %.0f)" % k)
+		for n in [on, off, p, fl, e]: n.free()
 
 
 func _check_art() -> void:
@@ -61,6 +84,19 @@ func _check_art() -> void:
 		if img == null:
 			continue
 		check(img.get_size() == Vector2i(sz * Kit.ART_SCALE), "%s is baked at 3x (%s)" % [name, str(img.get_size())])
+		if Kit.ART_SPECS[name].get("tile", false):   # a repeating floor: clear cell middles, engraved lines, no seam
+			var w := img.get_width()
+			var h := img.get_height()
+			var seam := 0.0
+			var line := 0.0
+			for y in h:
+				seam = maxf(seam, absf(img.get_pixel(0, y).a - img.get_pixel(w - 1, y).a))
+				line = maxf(line, img.get_pixel(0, y).a)
+			check(img.get_pixel(w / 2, h / 2).a < 0.05 and line > 0.1 and seam < 0.02,
+				"%s repeats with no seam (cell %.2f, line %.2f, seam %.3f)" % [name, img.get_pixel(w / 2, h / 2).a, line, seam])
+			var tex: Texture2D = Kit.art_texture(name, 2.0)
+			check(tex != null and tex.get_size() == (sz * 2.0).round(), "%s repeats at the design size times k" % name)
+			continue
 		check(img.get_pixel(0, 0).a < 0.05 and img.get_pixel(img.get_width() / 2, img.get_height() / 2).a > 0.99,
 			"%s has a cut corner and a solid face" % name)
 		var ip := "res://ui/theme/t3/%s.png.import" % name
