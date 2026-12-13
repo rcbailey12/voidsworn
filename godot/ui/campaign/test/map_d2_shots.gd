@@ -3,7 +3,8 @@ extends SceneTree
 #   godot --path godot --rendering-driver vulkan --script res://ui/campaign/test/map_d2_shots.gd -- <out dir> <W>x<H>
 # Saves map_d2_r1_<W>x<H>_{normal,fleet_hidden,nemesis}.png, each tagged "map D2 r1, in game" with the provenance strip as
 # a footer (a cloud software render is stamped "cloud direction check").
-# Same seeded run as campaign_map_d2_3809_check.gd. The map prefs file is put back as it was.
+# Same seeded run as campaign_map_d2_3809_check.gd. Uses its own scratch prefs file, never the player's map prefs.
+# PC real-hull capture: tools/pc/jobs/map3809_d2_shots.bat (both sizes, own clone, deletes nothing).
 const Campaign = preload("res://campaign/campaign.gd")
 const UI = preload("res://ui/campaign/campaign_ui.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
