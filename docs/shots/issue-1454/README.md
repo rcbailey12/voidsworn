@@ -17,11 +17,12 @@ The cce6dd9f fix (refresh every live board) changes no pixel in these captures.
   disclosure markers (right closed, ember down open) with an indented ember rail, faint row dividers, shared terrain and
   gun-trait copy said once, only "Rules reference" picked. CB-1 pictures above are unchanged from run 1.
 
-## Run 2 (Astra's UI review finding 3 plus Board item 4, captured at dc43d0e8; stage: built in game, cloud direction check)
+## Run 2 (Astra's UI review finding 3 plus Board item 4 and Artoo's split, captured at 22d87417; stage: built in game, cloud direction check)
 
 - `REF1_rules_top.png`, `REF1_rules_sunward.png`, `REF1_rules_ships.png` replace the run 1b shots at the same names. New
-  in `REF1_rules_top.png`: the To hit row "Each hex past the first, -2 aim a hex" (R560, from RANGE_STEP) with its
-  worked example (Oath lance, aim 82, best 6: 72 at six hexes, from the rules' nearRangeCost), and the Terrain rows split:
+  in `REF1_rules_top.png`: the To hit row "From 2 hexes to best range, -2 aim a hex" (R560, from RANGE_STEP) with its
+  worked example (Oath lance, aim 82, best 6: 72 at six hexes, from the rules' nearRangeCost), the row "Past best range,
+  plus falloff" (Oath lance at 7 hexes: 72 - 6 = 66), and the Terrain rows split:
   "Asteroids, Wreck: Ships can cross for 1 extra movement point. Blocks line of fire." and "Station, Planet: Blocks
   movement and line of fire." The Movement row now says "Move through an enemy ship, rock or wreck" (below the fold; the
   check reads it).
