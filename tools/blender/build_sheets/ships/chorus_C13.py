@@ -125,6 +125,19 @@ def build(K):
         # R341 (Ryan, Nov 19: close the gaps round the open skin): a ring of scutes round the gland knoll's lower slopes, under
         # its spines; the vent and the spines stay open
 
+    # issue 3828 (Neon r2/r3, W1): the nose skin ran across the prow gland's crater just under its rim, so the bowl showed a
+    # strip of hull. Hull vertices inside a crater cup are sunk down the vent axis below the bowl's floor; they all sit inside
+    # the knoll, which hides the hull there.
+    hv = hull.data.vertices
+    Mi = hull.matrix_world.inverted()
+    for fid, slot, mouth, aim, r, rk, ns in GLANDS:
+        a = (Mi.to_3x3() @ Vector(aim)).normalized(); m = Mi @ Vector(mouth)
+        for v in hv:
+            q = v.co - m; t = q.dot(a); rr_ = (q - a * t).length
+            if -0.70 * r < t < 0.05 * r and rr_ < r * 1.0:
+                v.co = v.co - a * (t + 0.80 * r)
+    hull.data.update()
+
     # Seed pod (#1988). The root grows up into the chin. Its cavity stays
     # below the nose skin, clear of the spine sac, W1 teeth and both siphons.
     chin = (4.64, 0, -1.02)

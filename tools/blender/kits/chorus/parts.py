@@ -438,7 +438,16 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
             c = [KV[i] for i in f]
             cx = sum(v[0] for v in c) / len(c); cr = sum(math.hypot(v[1], v[2]) for v in c) / len(c)
             return not (cx > kc and cr < r * 0.98)
-        p.add('knoll', 'mount', 'flesh', (KV, [f for f in KF if _open(f)]))
+        # issue 3828 (Neon r3, C13 W3): the knoll's big crown faces that stay round the hole reached in past the crater wall as
+        # flat tan wedges; their inner corners are pulled out to the lip, under the lip ring
+        KF = [f for f in KF if _open(f)]
+        used = {i for f in KF for i in f}
+        for i in used:
+            x, y, z = KV[i]
+            rr_ = math.hypot(y, z)
+            if x > kc and 1e-9 < rr_ < r * 1.04:
+                KV[i] = (x, y * r * 1.04 / rr_, z * r * 1.04 / rr_)
+        p.add('knoll', 'mount', 'flesh', (KV, KF))
         # the puckered lip: a thick lumpy ring sunk a little into the crown, pucker folds gathered into the hole
         m = 60; pts = []; rad = []
         for k in range(m):
@@ -479,6 +488,49 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
             else:
                 BV_out.append((x, y, z))
         p.add('crater', 'mount', 'pit', (BV_out, BF))
+        # issue 3828 (Neon, Dec 13 review bake, C13 W2 seen from above): the crater's floor read as a stark black void, and the
+        # first fix (a small mound with a bright cap and seven spokes) left a bare clay pit wall and a black crescent round it
+        # (Neon r1, look_3828_chorus_r1.md). The cup is now lined with folded wet tissue from just under the rim down to the
+        # floor, its outer face buried in the crater wall so no gap shows, and the folds gather unevenly into a dark sunken
+        # funnel pore set off the axis: looking down the vent shows living tissue drawing into a throat, never a hole into
+        # nothing and never a symmetric badge.
+        def cup_in(x):
+            ins = bp_cup[:5]
+            for (x0, r0), (x1, r1) in zip(ins, ins[1:]):
+                if x0 <= x <= x1:
+                    return r0 + (r1 - r0) * (x - x0) / (x1 - x0)
+            return ins[0][1] if x < ins[0][0] else ins[-1][1]
+        sk = (seed * 0.731) % (2 * math.pi)
+        off = (r * 0.11 * math.cos(sk), r * 0.11 * math.sin(sk))     # the funnel sits off the vent axis
+        def shaped(V, top, bot, fold=1.0, n_in=None):
+            # folds only pull the visible face inward (never through the crater wall); the buried outer face stays round, and
+            # only the throat (near the axis) moves off-centre
+            out = []
+            for k, (x, y, z) in enumerate(V):
+                f = min(1.0, max(0.0, (top - x) / (top - bot)))          # 0 at the lining's lip, 1 at the throat
+                rr_ = math.hypot(y, z); a_ = math.atan2(z, y)
+                w_ = 0.5 + 0.5 * (0.6 * math.sin(5 * a_ + seed) + 0.4 * math.sin(8 * a_ - 2 * seed))
+                inner = n_in is None or k < n_in
+                m_ = 1.0 - fold * f * 0.22 * w_ if inner else 1.0
+                g = max(0.0, 1.0 - rr_ / (r * 0.30)) if not inner else f ** 1.5 * max(0.0, 1.0 - rr_ / (r * 0.60))
+                out.append((x, y * m_ + off[0] * g, z * m_ + off[1] * g))
+            return out
+        # Neon r2: a deep lining still sat in shadow (a black crescent under the review light) and, on W1, under the nose skin
+        # that crosses the cup low down. The lining is now a shallow folded bowl that fills the cup from just under the rim:
+        # its floor sits high enough to catch the light and to cover anything that crosses the cup below it, and it draws
+        # into one small dark throat.
+        xt, xf_, xp = L - r * 0.15, L - r * 0.36, L - r * 0.41
+        lin_in = [(xt, cup_in(xt) * 0.99), (L - r * 0.24, cup_in(L - r * 0.24) * 0.95), (L - r * 0.31, r * 0.55),
+                  (xf_, r * 0.32), (L - r * 0.39, r * 0.16), (xp, r * 0.09), (L - r * 0.54, r * 0.06)]
+        lin_out = [(L - r * 0.58, r * 0.05), (L - r * 1.22, r * 0.17), (L - r * 1.0, cup_in(L - r * 1.0) * 1.03),
+                   (L - r * 0.64, cup_in(L - r * 0.64) * 1.03), (xt - r * 0.02, cup_in(xt - r * 0.02) * 1.03)]
+        LV, LF = revolve(lin_in + lin_out, 48, closed=True)
+        p.add('craterf', 'mount', 'tissue', (shaped(LV, xt, xp, n_in=len(lin_in) * 48), LF))
+        # the throat: a small dark wet pore just inside the lining's throat
+        fu_in = [(L - r * 0.405, r * 0.080), (L - r * 0.46, r * 0.052), (L - r * 0.53, r * 0.035), (L - r * 0.58, r * 0.012)]
+        fu_out = [(L - r * 0.57, r * 0.03), (L - r * 0.46, r * 0.062), (L - r * 0.41, r * 0.088)]
+        UV_, UF_ = revolve(fu_in + fu_out, 36, closed=True)
+        p.add('craterp', 'mount', 'maw', (shaped(UV_, xt, xp, fold=0.6, n_in=len(fu_in) * 36), UF_))
         for k in range(22):
             a = 2 * math.pi * (k + rp.uniform(-0.25, 0.25)) / 22
             ca, sa = math.cos(a), math.sin(a)
@@ -488,7 +540,8 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
         p.add('lipt', 'mount', 'tissue', tube([Vector((L * 0.985 - r * 0.08, r * 0.84 * math.cos(2 * math.pi * k / 40), r * 0.84 * math.sin(2 * math.pi * k / 40)))
                                                 for k in range(41)], [r * 0.08] * 41, n=6, cap0=False, cap1=False))
         # the spines: short bone quills growing out of the knoll round the vent (the shot it spits), none across the mouth
-        _spine_field(p, Vector((kc, 0, 0)), RK, nsp, r, rp, (26, 72), seed, seat=seat_on(KV, [f for f in KF if _open(f)]))
+        _spine_field(p, Vector((kc, 0, 0)), RK, nsp, r, rp, (26, 72), seed, seat=seat_on(KV, KF),
+                     clear=math.asin(min(1.0, r * 1.45 / RK)))
     elif style == 'knoll':
         # a puckered knoll of raw flesh standing out of the prow, a dark vent in its centre and a crown of short thick bone
         # spines round the vent, angled forward (C12, the drone-spawn's spine volley; issue 1153): the spines are the shot
@@ -549,6 +602,24 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
             pts = [b, b + d * ln * 0.45, b + d * ln * 0.8 + Vector((ln * 0.2, 0, 0)) - out * ln * 0.1, b + d * ln * 0.9 + Vector((ln * 0.45, 0, 0)) - out * ln * 0.3]
             p.add('crown%d' % k, 'body', 'bone', tube(pts, [r * 0.11, r * 0.085, r * 0.045, 0.003], n=7))
             p.add('crownc%d' % k, 'mount', 'tissue', tube([b - d * r * 0.06, b + d * r * 0.07], [r * 0.14, r * 0.12], n=8))
+        # issue 3828 (Ryan, Dec 13 15:07 UTC, C12: "close c12s front maw a bit? It looks a bit comical like a weird perfect
+        # circle mouth"): soft uneven lobes of the lip's own flesh swell in from the rim, drawing the open mouth in to an
+        # irregular lobed opening about two thirds of the bore's old width, never a turned ring. They sit just inside the lip's
+        # front (behind lane_from at 1.02 L), so the shot's lane and the hard point are unchanged.
+        nl = kw.get('maw_lobes', 7)
+        rp = random.Random(seed + 3828)   # its own stream, so nothing drawn before it moves
+        a0 = rp.uniform(0, 2 * math.pi)
+        for k in range(nl):
+            a = a0 + 2 * math.pi * (k + rp.uniform(-0.18, 0.18)) / nl
+            ca, sa = math.cos(a), math.sin(a)
+            ry = r * rp.uniform(0.22, 0.36) * (1.15 if abs(sa) > 0.7 else 1.0)   # the upper and lower lobes fuller: a wide, low mouth
+            rz = r * rp.uniform(0.34, 0.46)
+            rx = r * rp.uniform(0.13, 0.17)
+            rc = r * rp.uniform(0.86, 0.92)
+            cx = L - r * rp.uniform(0.19, 0.24)
+            LV, LF = blob(rx, ry, rz, nu=16, nv=10, seed=seed + 300 + k, amp=0.14)
+            LV = [(x + cx, (rc + y) * ca - z * sa, (rc + y) * sa + z * ca) for (x, y, z) in LV]
+            p.add('mawlobe%d' % k, 'mount', 'tissue' if k % 2 else 'flesh2', (LV, LF))
     else:
         # flared rim: a thick lip rolled outward, with radial creases on its face
         # a rolled lip: the throat wall curls out and back over itself in a fat round roll
@@ -616,7 +687,9 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
     p.add('bore', 'mount', 'maw', revolve([(xg + r * 0.05, r * 0.7), (xg - r * 0.3, r * 0.6), (0.0, r * 0.5)], seg, cap1=True))
     xl = L * 0.9; bands = (('gland', 0.0, 0.3), ('bilewet', 0.3, 0.62), ('tissue', 0.62, 1.0))
     if style == 'knoll':
-        bands = (('gland', 0.0, 0.1), ('bilewet', 0.1, 0.25), ('maw', 0.25, 1.0))
+        # issue 3828 (Neon, Dec 13 review bake): a lit band down a knoll's bore read bow-on as a bright yellow ring round the
+        # gland; the bore stays dark wet maw and the small gland alone carries the light
+        bands = (('gland', 0.0, 0.1), ('maw', 0.1, 0.25), ('maw', 0.25, 1.0))
     for mat_, f0, f1 in bands:
         a0 = xg + (xl - xg) * f0; a1 = xg + (xl - xg) * f1
         rad0 = r * (0.7 + 0.25 * f0); rad1 = r * (0.7 + 0.25 * f1)
@@ -625,7 +698,9 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
     for k in range(16):
         a = 2 * math.pi * (k + 0.5) / 16
         pts = [Vector((xg + (xl - xg) * j / 7, r * (0.69 + 0.25 * j / 7) * math.cos(a + 0.03 * j), r * (0.69 + 0.25 * j / 7) * math.sin(a + 0.03 * j))) for j in range(8)]
-        p.add('borew%d' % k, 'mount', 'bilewet' if k % 3 == 0 else 'tissue', tube(pts, [r * 0.045] * 8, n=5, flat=0.6))
+        # issue 3828: every third wrinkle used to glow (bilewet); seen down the bore those straight lit tubes read as a yellow
+        # crosshair of spokes (C12's maw). The wrinkles are wet tissue only; the light stays in the gland at the back.
+        p.add('borew%d' % k, 'mount', 'tissue', tube(pts, [r * 0.045] * 8, n=5, flat=0.6))
     p.add('gland', 'mount', 'bile', blob(r * 0.22, r * gr, r * gr, centre=(xg, 0, 0), nu=20, nv=12, seed=seed + 3, amp=0.1))
     # issue 2460 round 3 (the fit check's DRESS test): the gland hung free in the bore. Six tethers of tissue behind it hold it
     # to the bore wall (hidden behind the gland from the bow)
@@ -644,7 +719,7 @@ def spinal(length, r=0.55, style='folded', lip_r=None, rolls=3, teeth=9, seed=0,
     return p
 
 
-def _spine_field(p, c, RK, nsp, r, rp, th_deg, seed, axis=None, seat=None):
+def _spine_field(p, c, RK, nsp, r, rp, th_deg, seed, axis=None, seat=None, clear=0.0):
     """short bone spines out of a knoll of radius RK centred at c (issue 1154): each a tapering shaft with a knuckle knob at
     its tip and a collar of raw tissue at its root, uneven lengths and leans, between th_deg degrees off the knoll's axis
     (local +X unless axis), plus sense pores between them. Every piece is grown into the knoll (mount). seat: seat_on() of the
@@ -666,6 +741,8 @@ def _spine_field(p, c, RK, nsp, r, rp, th_deg, seed, axis=None, seat=None):
             n2 = ax * math.cos(th2) + (u0 * math.cos(a2) + v0 * math.sin(a2)) * math.sin(th2)
             q = c + n2 * RK
             vv, ff = pore(seat(q, n2, RK * 0.3) if seat else q, n2, r * rp.uniform(0.04, 0.08), n=6)
+            if th2 < clear:
+                continue   # issue 3828 (Neon r2/r3): a pore this near the crown sat on the lip or in the vent (drawn, not kept)
             o = len(PV); PV += vv; PF += [tuple(x + o for x in f) for f in ff]
     p.add('knollp', 'mount', 'pore', (PV, PF))
 
@@ -1085,7 +1162,11 @@ def gun(barrels=2, cal=0.12, blen=2.0, size=1.0, mount='turret', pitch=0.0, vari
 
 # ------------------------------------------------------------------------------------------------ the pulse vent (engine)
 VEIL_ROOT = 0.22   # share of a veil's length from the vent that glows (R341 round 3, Neon: the Chorus read at camera 170)
-VEIL_RIB = 0.45    # share of each rib's length that glows
+VEIL_RIB = 0.45    # share of each rib's length from the vent (the root part of the rib)
+# issue 3828 (Neon, Dec 13 review bake, C12 stern): the glowing (veilroot) rib roots read as straight bright yellow spokes
+# fanning out of the vents (Ryan, Dec 3: avoid the bright green-yellow ichor; Nov 20: "a yellow random strip near the tail").
+# The rib roots are dark wet sinew veins in the veil now; the light stays deep in the vent (the 'bile' glow blob).
+VEIL_RIB_ZONE = 'sinew'
 
 
 def _used(V, F):
@@ -1227,7 +1308,7 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
                 rad = [r_exit * (0.044 if q_ == 1 else 0.028) * (1.0 - 0.55 * j / m) for j in range(jv + 1)]
                 up_v = [sn[j][kk] for j in range(jv + 1)]
                 pts = [top_pts[j][kk] + sn[j][kk] * (rad[j] + clear_v) for j in range(jv + 1)]
-                p.add('membranev%d_%d' % (i, q_), 'body', 'veilroot', tube(pts, rad, n=4, flat=0.65, up=up_v))
+                p.add('membranev%d_%d' % (i, q_), 'body', VEIL_RIB_ZONE, tube(pts, rad, n=4, flat=0.65, up=up_v))
             continue
         if trail == 'veil':
             # a veil (C12, issue 1153): a thin, wide, flowing sheet from the rim that fans out, cups across its width and curls
@@ -1282,7 +1363,7 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
                 pts = [Vector(V[j * q + kk]) for j in range(m + 1)]
                 rad = [r_exit * (0.06 if q_ == 1 else 0.035) * (1 - 0.6 * j / m) for j in range(m + 1)]
                 jv = max(2, int(round(m * VEIL_RIB)))
-                p.add('membranev%d_%d' % (i, q_), 'body', 'veilroot', tube(pts[:jv + 1], rad[:jv + 1], n=4))
+                p.add('membranev%d_%d' % (i, q_), 'body', VEIL_RIB_ZONE, tube(pts[:jv + 1], rad[:jv + 1], n=4))
                 p.add('membranew%d_%d' % (i, q_), 'body', 'membrane', tube(pts[jv:], rad[jv:], n=4))
             continue
         if trail == 'membrane':
@@ -1307,7 +1388,7 @@ def engine_bell(r_exit, body_len, bell_len=None, body_r=None, throat=0.6, rings=
                 pts = [Vector(V[j * 4]).lerp(Vector(V[j * 4 + 1]), f_) + rv * 0.02 for j in range(m + 1)]
                 rad = [r_exit * (0.05 if q_ == 1 else 0.03) * (1 - 0.6 * j / m) for j in range(m + 1)]
                 jv = max(2, int(round(m * VEIL_RIB)))   # R341 round 3: the ribs glow from the root, dark toward the tip
-                p.add('membranev%d_%d' % (i, q_), 'body', 'veilroot', tube(pts[:jv + 1], rad[:jv + 1], n=4))
+                p.add('membranev%d_%d' % (i, q_), 'body', VEIL_RIB_ZONE, tube(pts[:jv + 1], rad[:jv + 1], n=4))
                 p.add('membranew%d_%d' % (i, q_), 'body', 'membrane', tube(pts[jv:], rad[jv:], n=4))
         else:
             for f in range(3):
@@ -2203,16 +2284,60 @@ def rocket_rack(rows, cols, cell, depth, variant=0):
         ths = [-math.pi * 0.35 + math.pi * 0.7 * i / 8 for i in range(9)]
         pts = [S(a, th) for th in ths]
         nrm = [((q - Vector((q.x, 0, 0))).normalized() if (q - Vector((q.x, 0, 0))).length > 1e-9 else o_) for q in pts]
-        p.add('blush%d' % b, 'mount', 'amber', welt(pts, nrm, L * 0.05, bulge * 0.05, n=4))
-    # the sphincter: a closed muscle ring at the bladder's front, its centre puckered shut (nothing open, no exposed fluid)
+        # issue 3828 (Neon, Dec 13): the amber blush read as flat ochre paint stripes (clay-sausage tubes, R523); the valleys are
+        # the bladder's own darker hide between the gill bands now (flesh2), no colour band
+        p.add('blush%d' % b, 'mount', 'flesh2', welt(pts, nrm, L * 0.05, bulge * 0.05, n=4))
+    # issue 3828 (Board, Dec 13): the sealed gills themselves. In each valley between the gill bands, fine closed gill lamellae run
+    # across the bladder: thin raised folds of hide with a dark wet slit sunk between each pair (sealed, nothing open), so the
+    # bladder carries the hull's grain instead of a smooth tube (the bladders were the craft's flattest skin, albedo 0.031)
+    for b in range(nb - 1):
+        a0_ = 0.12 + 0.74 * b / (nb - 1); a1_ = 0.12 + 0.74 * (b + 1) / (nb - 1)
+        nl_ = 7
+        for j in range(nl_):
+            a = a0_ + (a1_ - a0_) * (j + 0.5 + 0.5) / (nl_ + 1)
+            ths = [-math.pi * 0.42 + math.pi * 0.84 * i / 10 for i in range(11)]
+            pts = [S(a - 0.012 * th / math.pi + 0.004 * math.sin(3 * th + j + b), th) for th in ths]
+            nrm = [((q - Vector((q.x, 0, 0))).normalized() if (q - Vector((q.x, 0, 0))).length > 1e-9 else o_) for q in pts]
+            hh = [bulge * (0.07 + 0.03 * math.sin(2.3 * i + j)) for i in range(11)]
+            p.add('lamella%d_%d' % (b, j), 'mount', 'flesh', welt(pts, nrm, L * 0.010, hh, n=4))
+            if j < nl_ - 1:
+                a2 = a + (a1_ - a0_) * 0.5 / (nl_ + 1)
+                pts2 = [S(a2 - 0.012 * th / math.pi, th) for th in ths[1:-1]]
+                nrm2 = [((q - Vector((q.x, 0, 0))).normalized() if (q - Vector((q.x, 0, 0))).length > 1e-9 else o_) for q in pts2]
+                p.add('gillslit%d_%d' % (b, j), 'mount', 'maw', welt(pts2, nrm2, L * 0.005, bulge * 0.06, n=3))
+    # issue 3828 (Board, Dec 13: CS1BA2 albedo contrast 0.043 sat on the 0.040 floor; the bladders were the flattest skin at 0.031):
+    # breathing pores across the bladder's outer skin between the gill bands, small dark pits with soft lips (real geometry,
+    # never paint), in the craft's own scale
+    import random
+    rpp = random.Random(57 + (side > 0))
+    PVb, PFb = [], []
+    for k in range(240):
+        a = rpp.uniform(0.08, 0.92); th = rpp.uniform(-math.pi * 0.62, math.pi * 0.62)
+        q = S(a, th); nq = (q - Vector((q.x, 0, 0)))
+        if nq.length < 1e-9:
+            continue
+        vv, ff = pore(q, nq.normalized(), w_ * rpp.uniform(0.045, 0.075), n=11)   # Neon r2: round soft rims, never hex nuts
+        o = len(PVb); PVb += vv; PFb += [tuple(x + o for x in f) for f in ff]
+    p.add('pores', 'mount', 'pore', (PVb, PFb))
+    # the sphincter: the bladder's front closes in a puckered muscle knot (nothing open, no exposed fluid). Issue 3828 (Neon, Dec
+    # 13 review bake): the old ring standing upright at the bladder's tip with six straight folds across it read as a small spoked
+    # wagon wheel. Now a soft lumpy knot of the bladder's own tissue grown over its nose, shallow pucker creases lying on the
+    # knot's face and drawing in to a small dark closed pore: grown, never a wheel.
     rs = min(w_, bulge) * 0.55
-    ring = [Vector((rs * 0.15, rs * math.cos(2 * math.pi * k / 20), rs * math.sin(2 * math.pi * k / 20))) for k in range(21)]
-    p.add('sphincter', 'mount', 'tissue', tube(ring, [rs * 0.3] * 21, n=6, cap0=False, cap1=False))
-    for k in range(6):
-        a = 2 * math.pi * k / 6 + 0.25
-        q0 = Vector((rs * 0.3, rs * 0.15 * math.cos(a), rs * 0.15 * math.sin(a))); q1 = Vector((rs * 0.22, rs * 0.85 * math.cos(a), rs * 0.85 * math.sin(a)))
-        p.add('pucker%d' % k, 'mount', 'flesh2', tube([q0, (q0 + q1) / 2 + Vector((rs * 0.08, 0, 0)), q1], [rs * 0.12, rs * 0.16, rs * 0.12], n=5))
-    p.add('puckerc', 'mount', 'maw', blob(rs * 0.12, rs * 0.22, rs * 0.22, centre=(rs * 0.22, 0, 0), nu=10, nv=6, seed=3, amp=0.05))
+    kc = Vector((-rs * 0.30, 0, 0))
+    krx, kry, krz = rs * 0.52, rs * 0.78, rs * 0.72
+    p.add('sphincter', 'mount', 'tissue', blob(krx, kry, krz, centre=tuple(kc), nu=18, nv=12, seed=11 + (side > 0), amp=0.12))
+    rp_ = random.Random(31 + (side > 0))
+    for k in range(9):
+        a = 2 * math.pi * (k + rp_.uniform(-0.2, 0.2)) / 9
+        pts = []
+        for jj in range(5):
+            t = math.radians(14 + 13 * jj) * rp_.uniform(0.92, 1.05)
+            u = Vector((math.cos(t), math.sin(t) * math.cos(a + 0.05 * jj), math.sin(t) * math.sin(a + 0.05 * jj)))
+            pts.append(kc + Vector((krx * u.x, kry * u.y, krz * u.z)) * 1.0)
+        p.add('pucker%d' % k, 'mount', 'flesh2', tube(pts, [rs * 0.035, rs * 0.06, rs * 0.065, rs * 0.05, rs * 0.03], n=5, flat=0.55))
+    PVk, PFk = pore(kc + Vector((krx * 0.99, 0, 0)), Vector((1, 0, 0)), rs * 0.13, n=8)
+    p.add('puckerc', 'mount', 'maw', (PVk, PFk))
     p.fit = dict(exits=[dict(pos=P((rs * 0.35, 0.0, 0.0)), axis=D((1, 0, 0)), radius=rs * 0.4)])   # the burst leaves through the pucker's centre
     return p
 
