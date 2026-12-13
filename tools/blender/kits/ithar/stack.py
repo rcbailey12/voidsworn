@@ -226,14 +226,16 @@ NACRE = dict(streaks=46.0, along=2.2, deep=lin((188, 172, 174), PEARL_LIFT), bri
 # across each ribbon (gw_across), so on a narrow-ribboned ship like the GL1 lancet they fall under one texel of the 1024
 # measure and average out, and kit parts (torpedo cradle, shard mount) carry no gw_across at all, so their pearl baked one
 # flat tone (0.001). Round 2 (Neon FIX FIRST on 4189a310, contrib/neon/reviews/look_3836_pearl_r1.md): no isotropic
-# blotches and no darkened frost. The satin shell's nacre gets fine cane-flow streaks drawn along the ship (x, length one),
-# sized per ship length so every class (craft and fleet) gets the same streak width in its own atlas, gentle (STREAK tone,
-# a share of the NACRE deep-to-bright range), and held off smooth combed canes (keep = 1 - gw_smooth, R572). The frost
+# blotches and no darkened frost. Round 3 (Neon r2 on 05d2a9d9: ship-x streaks cut obliquely across curved canes on GV2,
+# GW4 and GA1): the satin shell's nacre gets streaks drawn along each ribbon's own length (RIBBON_STREAK, gw_along and
+# gw_across, two across a ribbon so they stay over a texel on narrow ones), plus faint fine streaks along the ship (STREAK,
+# tone 0.3) that also reach kit parts without the ribbon attributes; both held off combed canes (keep, R572). The frost
 # bands go milky (toward NACRE bright, never darker), lose their prism pits on G3s (R572) and frost as one even band with
 # no facet dots (the dotted facet mask baked rows of dark flecks into the roughness), and their pitch follows the
 # ship's world length (ETCH pitch was set on the 26-unit Ark), clamped to FROST_PITCH. The silver wire (gw_silver) was one
 # flat bright tone; its existing twist noise now shades it a little along each wire. Cloud 2048 x4 on GL1: 0.019 to 0.028.
-STREAK = dict(across=170.0, along=4.0, tone=1.0, detail=2.0)
+RIBBON_STREAK = dict(across=2.0, along=30.0, tone=1.0, detail=2.0)
+STREAK = dict(across=170.0, along=4.0, tone=0.3, detail=2.0)
 SILVER_TWIST_TONE = 0.5         # the silver wire's twist tone, down to 0.70 of its base at the darkest turn
 FROST_SATIN_ROUGH = 0.5          # share of the frost's added roughness on the satin shell's even band
 FROST_PITCH = dict(ref_length=26.0, lo=0.040, hi=0.12)
@@ -251,6 +253,22 @@ def frost_pitch():
         return ETCH['pitch']
     F = FROST_PITCH
     return min(F['hi'], max(F['lo'], ETCH['pitch'] * F['ref_length'] / length))
+
+
+def ribbon_streaks(c, across, along, keep):
+    """streaks drawn along each ribbon's own length (gw_along 0..1, gw_across -1..1), so the grain follows curved canes
+    (-0.5..0.5, times keep); zero on a surface without the ribbon attributes (kit parts read gw_along and gw_across 0)"""
+    from paint3 import node
+    nt = c.nt
+    R = RIBBON_STREAK
+    v = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(_m(nt, 'MULTIPLY', along, R['along']), v.inputs[0])
+    nt.links.new(_m(nt, 'MULTIPLY', across, R['across']), v.inputs[1])
+    nt.links.new(_m(nt, 'MULTIPLY', c.x, 3.0), v.inputs[2])            # neighbouring ribbons at one station differ a little
+    n = node(nt, 'ShaderNodeTexNoise'); n.inputs['Scale'].default_value = 1.0; n.inputs['Detail'].default_value = R['detail']
+    n.inputs['Roughness'].default_value = 0.5; nt.links.new(v.outputs[0], n.inputs['Vector'])
+    has = _m(nt, 'GREATER_THAN', _m(nt, 'ADD', _m(nt, 'ABSOLUTE', across), _m(nt, 'ABSOLUTE', along)), 1e-4)
+    return _m(nt, 'MULTIPLY', _m(nt, 'MULTIPLY', _spread(nt, n.outputs['Fac']), keep), has)
 
 
 def cane_streaks(c, keep):
@@ -763,7 +781,8 @@ def surface_layers(c, zone, tiles):
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
         rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), .075 if satin_shell else RELIEF['pearl_rough']))
         if satin_shell:             # issue 3836: fine cane-flow streaks along the ship, never on combed canes (STREAK)
-            v = _m(nt, 'MULTIPLY', cane_streaks(c, keep), STREAK['tone'])
+            v = _m(nt, 'ADD', _m(nt, 'MULTIPLY', ribbon_streaks(c, across, along, keep), RIBBON_STREAK['tone']),
+                   _m(nt, 'MULTIPLY', cane_streaks(c, keep), STREAK['tone']))
             col = _mix(nt, col, NACRE['deep'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, -2.0), 0.0))
             col = _mix(nt, col, NACRE['bright'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, 2.0), 0.0))
         if contrast:
