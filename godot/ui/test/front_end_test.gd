@@ -341,7 +341,7 @@ func title_checks(snd: FakeSound) -> void:
 	check(screen.encloses(pr), "Settings fits the 1920x1080 window at Larger (bottom %d)" % int(pr.end.y))
 	check(t.settings_dim.color.a <= 0.5, "the dim behind a drawer is light (%.2f), so the battle stays in view" % t.settings_dim.color.a)
 	var sc: ScrollContainer = t.settings_panel.find_children("*", "ScrollContainer", true, false)[0]
-	check(sc.get_v_scroll_bar().max_value <= sc.size.y + 1.0, "Settings needs no scrolling at Larger")
+	check(sc.get_v_scroll_bar().max_value <= sc.size.y + 1.0, "Settings needs no scrolling at Larger (%d over %d)" % [int(sc.get_v_scroll_bar().max_value), int(sc.size.y)])
 	var unwrapped := 0; var rows := 0
 	for r in t.settings_panel.find_children("*", "HBoxContainer", true, false):
 		if r.has_meta("row_label"):
