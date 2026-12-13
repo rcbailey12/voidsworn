@@ -197,7 +197,9 @@ def build(K):
                      (g + BARB_HALF, fl_of(g + BARB_HALF), False, 0.)]
         prof.sort(key=lambda r: r[0])
         seam_at = [math.pi / BARB_SEAMS + 2 * math.pi * k / BARB_SEAMS for k in range(BARB_SEAMS)]
-        angs = sorted([(2 * math.pi * j / n, 0) for j in range(n)] +
+        # a seam centre that lands on a ring sample replaces it (Artoo: a second vertex there made zero-area quads)
+        angs = sorted([(2 * math.pi * j / n, 0) for j in range(n)
+                       if all(abs(math.remainder(2 * math.pi * j / n - a, 2 * math.pi)) > 1e-6 for a in seam_at)] +
                       [(a + e * .016, 1 if e == 0 else 0) for a in seam_at for e in (-1, 0, 1)])
         rings = []
         for s_h, fl, buried, cut in prof:
