@@ -281,6 +281,7 @@ func _double_click(first: String, second: String) -> void:
 	_click(at)
 	await _frames()
 	_check(ui.picked == second and not chart._flying, "A3 the first click picks the collapsed row without flying")
-	_check(not _route(2).get_global_rect().has_point(at), "A3 the expanded route moves away from the initial pointer")
+	# Issue 3809 (D2): route rows keep one height when picked, so the picked row stays under the pointer.
+	_check(_route(2).get_global_rect().has_point(at), "A3 the picked route keeps its place under the pointer (D2 rows do not expand)")
 	_click(at, true)
 	_check(chart._flying and chart._flight_id == second, "A3 a second click at the original row position jumps to that route")

@@ -1502,8 +1502,10 @@ func _briefing_column() -> Control:
 		trial_status.name = "MapTrialStatus"
 		upper.add_child(trial_status)
 	var cond_t := _condition_line(S)
-	if cond_t != "":
-		upper.add_child(gap(2)); var cond = _plain("This sector: " + cond_t, "Campaign map", "condition", GS.TEXT2); cond.tooltip_text = _wrap_words(S["cond_d"]); cond.mouse_filter = Control.MOUSE_FILTER_PASS; upper.add_child(cond)
+	if cond_t != "":   # D2: "This sector: <effect>"; the condition's name and full rule are in the tooltip
+		var eff := cond_t.substr(cond_t.find(": ") + 2) if cond_t.find(": ") >= 0 else cond_t
+		var cond_words := "This sector: " + eff if ("This sector: " + eff).length() <= 52 else cond_t
+		upper.add_child(gap(2)); var cond = _plain(cond_words, "Campaign map", "condition", GS.TEXT2); cond.tooltip_text = _wrap_words(str(S["cond_n"]) + ": " + str(S["cond_d"])); cond.mouse_filter = Control.MOUSE_FILTER_PASS; upper.add_child(cond)
 	v.add_child(head); v.add_child(gap(14))
 	# YOUR FLEET: a recessed well; hidden it keeps only its header (and the count)
 	var hidden := _fleet_hidden_pref()
@@ -1555,24 +1557,28 @@ func _briefing_column() -> Control:
 	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(gap(2)); rv.add_child(_jump_button())
 	v.add_child(rb)
 	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
+	var host := Control.new()
 	var fit = func():
-		if not is_instance_valid(v) or v.size.y <= 0: return
+		# The room comes from the screen (the host), never from the column's own size, so a column that outgrows the
+		# screen cannot feed its growth back into the next fit (a deferred loop that never settles).
+		if not is_instance_valid(v) or not is_instance_valid(host) or host.size.y <= 0: return
+		var avail_h = host.size.y - px(64)
 		var want_routes = routes_v.get_combined_minimum_size().y
 		var fixed = 0.0
 		for child in v.get_children():
 			if child != rb and child != fw and child != open: fixed += child.get_combined_minimum_size().y
 		var rb_rest = rb.get_combined_minimum_size().y - sc.custom_minimum_size.y
 		var fw_rest = fw.get_combined_minimum_size().y - (fleet_scroll.custom_minimum_size.y if fleet_scroll.visible else 0.0)
-		var room = v.size.y - fixed - rb_rest - fw_rest - px(12)
+		var room = avail_h - fixed - rb_rest - fw_rest - px(12)
 		var lines = 0
 		if not hidden and fleet.size() > 0:
 			lines = clampi(int(floor((room - want_routes) / px(FLEET_RH))), mini(3, fleet.size()), mini(7, fleet.size()))
-			fleet_scroll.custom_minimum_size.y = px(FLEET_RH * lines)
-		sc.custom_minimum_size.y = minf(want_routes, maxf(px(96), room - px(FLEET_RH * lines)))
+			if absf(fleet_scroll.custom_minimum_size.y - px(FLEET_RH * lines)) > 0.5: fleet_scroll.custom_minimum_size.y = px(FLEET_RH * lines)
+		var want_sc = minf(want_routes, maxf(px(96), room - px(FLEET_RH * lines)))
+		if absf(sc.custom_minimum_size.y - want_sc) > 0.5: sc.custom_minimum_size.y = want_sc
 	routes_v.minimum_size_changed.connect(func(): fit.call_deferred())
-	v.resized.connect(func(): fit.call_deferred())
+	host.resized.connect(func(): fit.call_deferred())
 	fit.call_deferred()
-	var host := Control.new()
 	host.set_anchors_preset(Control.PRESET_FULL_RECT)
 	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	host.add_child(col)

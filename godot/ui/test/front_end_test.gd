@@ -733,7 +733,7 @@ func map_input_checks(C, ui, snd: FakeSound) -> void:
 		check(chart.flown == chosen, "map key %s jumps only to the picked stop" % OS.get_keycode_string(code))
 	var rail_button: Button = ui._rows[0]["btn"]
 	rail_button.grab_focus()
-	check(ui.picked == chosen and rail_button.get_theme_stylebox("normal") is StyleBoxEmpty
+	check(ui.picked == chosen and rail_button.get_theme_stylebox("normal") is StyleBoxFlat   # issue 3809 D2: raised rows, never flat
 		and rail_button.get_theme_stylebox("hover") is StyleBoxFlat
 		and rail_button.get_theme_stylebox("focus") is StyleBoxTexture, "route keyboard focus preserves the pick and shows a ring")
 	chart.flown = ""
