@@ -80,11 +80,13 @@ VENTS = ((0.0, 0.18, 0.16), (0.36, -0.16, 0.14), (-0.36, -0.16, 0.14))  # (y, z,
 # a broad flared carapace collar grows out of the body round the foot of each dorsal knoll and each flank sac, swept aft,
 # folded in lobes, so the dome rises out of the shell instead of standing bare where the bands stop.
 # (outer reach as a share of the dome's radius, extra reach aft as a share of that, fold lobes)
-COLLAR_DORSAL = (1.6, 0.6, 7)
-COLLAR_SAC = (1.35, 0.5, 6)
+# issue 3938 r2: a little less reach, so the armadillo bands still show between the knolls once the skin under each skirt is
+# seated (skin_ride)
+COLLAR_DORSAL = (1.3, 0.45, 7)
+COLLAR_SAC = (1.25, 0.5, 6)
 
 
-def dome_collar(K, HP, Vector, centre, axis, x0, th0, A, Hd, frac, out_k, sweep, lobes, seed, tuck=0.12):
+def dome_collar(K, HP, Vector, centre, axis, x0, th0, A, Hd, frac, out_k, sweep, lobes, seed, tuck=0.12, stop=None):
     """issue 3938: grown_collar round a dome (lateral radius A, height Hd over centre along axis): the inner edge sits frac * A
     above the hull at the dome's foot, just inside the dome's skin there"""
     import math
@@ -101,7 +103,33 @@ def dome_collar(K, HP, Vector, centre, axis, x0, th0, A, Hd, frac, out_k, sweep,
         zs.append((Vector(q) - c0).dot(ax))
     z_in = min(0.55 * Hd, sum(zs) / len(zs) + frac * A)
     r_in = 0.97 * A * max(0.05, 1 - (z_in / Hd) ** 2) ** 0.5
-    return grown_collar(K, HP, Vector, c0, ax, x0, th0, r_in, z_in, A * out_k, sweep=sweep, lobes=lobes, seed=seed, tuck=tuck)
+    return grown_collar(K, HP, Vector, c0, ax, x0, th0, r_in, z_in, A * out_k, sweep=sweep, lobes=lobes, seed=seed, tuck=tuck, stop=stop)
+
+
+def organ_stops(K, near=0.07):
+    """issue 3938 r2: stop(own) gives a test, true when a point on the skin lies within `near` of an organ other than `own` (its
+    group) or of the grown knolls: where a collar's skirt must end, short of the next organ's foot"""
+    from mathutils.bvhtree import BVHTree
+    V, F, G = [], [], []
+    for ob in K.coll.objects:
+        if ob.type != 'MESH' or ob.get('inside'):
+            continue
+        g = ob.get('grp')
+        if g == 'hull':
+            if not ob.name.startswith('knolls'):
+                continue
+            g = 'knolls'
+        M = ob.matrix_world; o = len(V)
+        V += [M @ v.co for v in ob.data.vertices]
+        for p in ob.data.polygons:
+            F.append(tuple(o + i for i in p.vertices)); G.append(g)
+    tree = BVHTree.FromPolygons(V, F)
+
+    def stop(own):
+        def test(p):
+            return any(G[i] != own for _l, _n, i, _d in tree.find_nearest_range(p, near))
+        return test
+    return stop
 
 
 def _sec(K, x):
@@ -109,13 +137,13 @@ def _sec(K, x):
     return _k.sec_at(K.hull_sections, x)
 
 
-def grown_collar(K, HP, Vector, centre, axis, x0, th0, r_in, z_in, r_out, sweep=0.6, lobes=6, sink=0.05, seed=0,
-                 tuck=0.1, NA=128, NU=20):
+def grown_collar(K, HP, Vector, centre, axis, x0, th0, r_in, z_in, r_out, sweep=0.6, lobes=6, sink=0.09, seed=0,
+                 tuck=0.1, NA=128, NU=20, bury=0.08, stop=None):
     """issue 3938: a flared carapace collar grown out of the hull round an organ's foot. The organ's frame: centre, axis (its
     +Z out of the hull). The inner edge rides on the organ at r_in from its axis and z_in up it, tucked `tuck` (a share of
     r_in) into the organ's mount; the skin flares out and down over the hull (K.hpt, its wobble included) and sinks `sink`
     under it at r_out, reaching (1 + sweep) times as far aft. Lobes rise between fold grooves that run down the slope.
-    Returns (V, F)."""
+    A last row turns `bury` straight down into the body. Returns (V, F, W, E): W and E for mark_ride (issue 3938 r2)."""
     import math
     c0 = Vector(centre); ax = Vector(axis).normalized()
     u = Vector((1, 0, 0)) - ax * ax.x
@@ -135,8 +163,24 @@ def grown_collar(K, HP, Vector, centre, axis, x0, th0, r_in, z_in, r_out, sweep=
     def groove(a):
         d = min(abs(math.atan2(math.sin(a - g), math.cos(a - g))) for g in groove_a)
         return math.exp(-(d / (0.2 * 2 * math.pi / lobes)) ** 2)
-    rows = [-tuck] + [k / NU for k in range(NU + 1)]
-    V, F, grid = [], [], {}
+    # issue 3938 r2: one more row past the outer edge turns straight down into the body (bury), so the skirt ends buried, never
+    # as a free edge; W (ride weight) and E (buried edge) feed skin_ride, which moves the skirt with the grown skin
+    # issue 3938 r2 (Neon r1: the sac collars ran up onto the next sac and the belly pods, a ledge and spikes where two met):
+    # a bearing's reach stops short of the foot of any other organ (stop(point) is true near one), the stops eased round
+    Rj = [reach(2 * math.pi * j / NA) for j in range(NA)]
+    if stop is not None:
+        cap = []
+        for j in range(NA):
+            a = 2 * math.pi * j / NA; lo = r_in * 1.2; R0 = Rj[j]; rho = lo
+            while rho < R0:
+                if stop(hull_at(a, rho)[0]):
+                    R0 = max(lo, rho - 0.1); break
+                rho += 0.04
+            cap.append(R0)
+        sm = [sum(cap[(j + k) % NA] for k in range(-5, 6)) / 11 for j in range(NA)]
+        Rj = [min(s_, c_ + 0.04) for s_, c_ in zip(sm, cap)]
+    rows = [-tuck] + [k / NU for k in range(NU + 1)] + [None]
+    V, F, grid, W, E = [], [], {}, [], []
     for j in range(NA):
         a = 2 * math.pi * j / NA
         dr = u * math.cos(a) + v * math.sin(a)
@@ -144,9 +188,12 @@ def grown_collar(K, HP, Vector, centre, axis, x0, th0, r_in, z_in, r_out, sweep=
         h0, _n0 = hull_at(a, r_in)
         hz = (p_in - h0).dot(ax)
         fix = p_in - (h0 + ax * hz)
-        R = reach(a); gv = groove(a)
+        R = Rj[j]; gv = groove(a)
         for i, s in enumerate(rows):
-            if s < 0:
+            if s is None:
+                hp, hn = hull_at(a, R)
+                q = hp - hn * (sink + bury)
+            elif s < 0:
                 q = p_in - dr * (r_in * tuck) - ax * (0.25 * r_in * tuck)
             else:
                 rho = r_in + (R - r_in) * s
@@ -157,18 +204,119 @@ def grown_collar(K, HP, Vector, centre, axis, x0, th0, r_in, z_in, r_out, sweep=
                 d = (ax * (1 - s) + hn * s).normalized()
                 q = hp + d * h + fix * (1 - s) ** 2
             grid[(j, i)] = len(V); V.append(tuple(q))
+            W.append(0.0 if s is not None and s <= 0 else 1.0 if s is None else min(1.0, s / 0.35) ** 2 * (3 - 2 * min(1.0, s / 0.35)))
+            E.append(1.0 if s is None or s >= 1.0 else 0.0)
     for j in range(NA):
         for i in range(len(rows) - 1):
             F.append((grid[(j, i)], grid[(j, i + 1)], grid[((j + 1) % NA, i + 1)], grid[((j + 1) % NA, i)]))
-    return V, F
+    return V, F, W, E
 
 
 def collar_mesh(parts):
-    """issue 3938: the collars merged into one sheet (one hull detail)"""
-    V, F = [], []
-    for (v_, f_) in parts:
-        o = len(V); V += v_; F += [tuple(x + o for x in f) for f in f_]
-    return V, F
+    """issue 3938: the collars merged into one sheet (one hull detail); with their ride weights and buried-edge flags"""
+    V, F, W, E = [], [], [], []
+    for (v_, f_, w_, e_) in parts:
+        o = len(V); V += v_; F += [tuple(x + o for x in f) for f in f_]; W += w_; E += e_
+    return V, F, W, E
+
+
+def skin_snapshot(K, store):
+    """issue 3938 r2 (Neon r1 at 9dc79978: collar and rim skirts floated over the recessed C1+A3b skin, black undercut gaps,
+    spikes and jagged cut edges). The kit's grow() moves the hull skin after the sheet is built (scute troughs and lips, sac
+    shoulders), so a skirt laid on K.hpt is left where the skin used to be. Call before plates.armadillo: the armour finish
+    then runs this one first, and the skin is copied just before grow() moves it (skin_ride puts it back under the skirts)."""
+    finish = K.finish
+
+    def finish_then_snapshot():
+        finish()
+        body = K.coll.objects[K.code + '_hull']
+        store['before'] = [body.matrix_world @ v.co for v in body.data.vertices]
+        store['faces'] = [tuple(p.vertices) for p in body.data.polygons]
+    K.finish = finish_then_snapshot
+
+
+def skin_ride(K, store, names, d0=0.08, fade=0.3, foot=0.16):
+    """issue 3938 r2: call after plates.armadillo. Once grow() has moved the skin, the skin round each named sheet's buried
+    edge goes back to where it was when the sheet was laid (the snapshot), fading out over `fade` past the edge, as the kit's
+    own keep-out fades its recess round a fitting; under the rest of the skirt (within `foot` of it) the skin keeps every
+    inward move (the scute troughs, hidden by the skirt) but gives up any outward one. So each skirt meets the skin it was
+    drawn on: the outer edge stays buried, no scute trough opens a black gap under it, no scute lip or sac shoulder pokes
+    through it in steps, the scutes ease into the collar's root, and the bands keep their relief everywhere else. The
+    sheet's own vertices with a 'ride' weight above zero are the skirt, those flagged 'rim' its buried edge.
+    Sheet only (R584): the kit's grow() is untouched. Prints RIDE lines: skin vertices put back, the buried edge's depth
+    under the final skin (positive is buried), and skirt vertices that stood over the skin and went under it."""
+    finish = K.finish
+
+    def finish_then_ride():
+        finish()
+        from mathutils import Vector, kdtree
+        from mathutils.bvhtree import BVHTree
+        body = K.coll.objects[K.code + '_hull']
+        before, faces = store['before'], store['faces']
+        me_b = body.data; bw = body.matrix_world; binv = bw.inverted()
+        after = [bw @ v.co for v in me_b.vertices]
+        if len(after) != len(before):
+            raise ValueError('%s: the hull changed its vertices in grow(); the collars cannot seat on it' % K.code)
+        sheets, skirt, rim = [], [], []
+        for ob in list(K.coll.objects):
+            if ob.type != 'MESH' or not any(ob.name.startswith(n) for n in names) or 'ride' not in ob.data.attributes:
+                continue
+            me = ob.data
+            W = [d.value for d in me.attributes['ride'].data]; E = [d.value for d in me.attributes['rim'].data]
+            P = [ob.matrix_world @ v.co for v in me.vertices]
+            me.attributes.remove(me.attributes['ride']); me.attributes.remove(me.attributes['rim'])
+            sheets.append((ob.name, P, W, E))
+            skirt += [p for p, w in zip(P, W) if w > 0]
+            rim += [p for p, e in zip(P, E) if e > 0.5]
+        if not skirt:
+            return
+
+        def tree_of(pts):
+            kd = kdtree.KDTree(len(pts))
+            for i, p in enumerate(pts):
+                kd.insert(p, i)
+            kd.balance()
+            return kd
+        kd_s, kd_r = tree_of(skirt), tree_of(rim)
+        t0 = BVHTree.FromPolygons(before, faces)
+        back = 0
+        for v, b, a in zip(me_b.vertices, before, after):
+            if (a - b).length < 1e-6:
+                continue
+            _co, _i, dr = kd_r.find(b)
+            t = min(1.0, max(0.0, (dr - d0) / fade))
+            w = 1.0 - t * t * (3 - 2 * t)
+            _co, _i, ds = kd_s.find(b)
+            if ds < foot:
+                _l, n0, _f, _d = t0.find_nearest(b)
+                if n0 is not None and (a - b).dot(n0) > 0:
+                    w = 1.0
+            if w > 0:
+                v.co = binv @ (a + (b - a) * w); back += 1
+        me_b.update()
+        t1 = BVHTree.FromPolygons([bw @ v.co for v in me_b.vertices], faces)
+
+        def height(tree, p):
+            loc, nrm, _i, _d = tree.find_nearest(p)
+            return (p - loc).dot(nrm) if loc is not None else 0.0
+        for name, P, W, E in sheets:
+            H0 = [height(t0, p) for p in P]; H1 = [height(t1, p) for p in P]
+            edge = [(-h, p) for h, e, p in zip(H1, E, P) if e > 0.5]
+            under = sum(1 for h0, h1, w in zip(H0, H1, W) if w > 0 and h0 > 0.004 and h1 < -0.004)
+            shallow = [q for q in edge if q[0] < 0.01]
+            worst = min(edge, key=lambda q: q[0])
+            print('RIDE %s: %d vertices, skin put back %d, buried edge depth %.3f to %.3f (%d of %d under 0.01, shallowest at %s), went under %d'
+                  % (name, len(P), back, worst[0], max(q[0] for q in edge), len(shallow), len(edge),
+                     tuple(round(c, 2) for c in worst[1]), under), flush=True)
+    K.finish = finish_then_ride
+
+
+def mark_ride(ob, W, E):
+    """issue 3938 r2: the per-vertex skirt weight (0 on the organ) and buried-edge flag skin_ride reads (and removes)"""
+    if ob is None:
+        return
+    for nm, vals in (('ride', W), ('rim', E)):
+        a = ob.data.attributes.new(nm, 'FLOAT', 'POINT'); a.data.foreach_set('value', [float(x) for x in vals])
 
 
 def build(K):
@@ -338,6 +486,7 @@ def build(K):
         # issue 3938: the grown collars round the dorsal knolls (W2, W3 and the spine bed SB1) and the flank sacs, laid before
         # the bands so the shell breaks round each collar's foot and the collar carries the carapace up onto its dome
         cparts = []
+        stops = organ_stops(K)
         for fid, slot, mouth, aim, r, rk, ns in GLANDS:
             if slot != 'T':
                 continue   # W1 sits in the nose bulb (its issue 3828 r4 pass stays as it is)
@@ -345,23 +494,30 @@ def build(K):
             c_ = Vector(mouth) - a * L_ + a * (L_ * 0.98 - rk * 0.92)   # the knoll's centre (parts.spinal, style 'gland')
             th_ = math.atan2(c_.z - sum(_k.sec_at(HULL, c_.x)[3:5]) / 2, abs(c_.y))
             cparts.append(dome_collar(K, HP, Vector, c_, a, c_.x, th_ if c_.y >= 0 else math.pi - th_, rk * 1.1, rk * 0.92, 0.30,
-                                      COLLAR_DORSAL[0], COLLAR_DORSAL[1], COLLAR_DORSAL[2], seed=int(fid[1:])))
+                                      COLLAR_DORSAL[0], COLLAR_DORSAL[1], COLLAR_DORSAL[2], seed=int(fid[1:]), stop=stops(fid)))
         sb_pos, sb_nrm = K.hpt(-1.55, math.pi / 2 + 0.18, out=-0.12)
         cparts.append(dome_collar(K, HP, Vector, sb_pos, sb_nrm, -1.55, math.pi / 2 + 0.18, 0.58 * 1.02, 0.58 * 0.9, 0.28,
-                                  COLLAR_DORSAL[0] * 0.95, COLLAR_DORSAL[1], COLLAR_DORSAL[2], seed=7))
+                                  COLLAR_DORSAL[0] * 0.95, COLLAR_DORSAL[1], COLLAR_DORSAL[2], seed=7, stop=stops('SB1')))
         for side in (1, -1):
             for i, (x, th, rr) in enumerate(SACS[side]):
                 pos, nrm = K.hpt(x, side_th(th, side), out=0.0)
                 cparts.append(dome_collar(K, HP, Vector, pos, nrm, x, side_th(th, side), rr * 1.12, rr * 1.12 * 0.98, 0.30,
-                                          COLLAR_SAC[0], COLLAR_SAC[1], COLLAR_SAC[2], seed=20 + 2 * i + (side > 0), tuck=0.16))
-        cv = collar_mesh(cparts)   # the folds are sculpted into the collar; a dark seam line laid in them read as a crack
-        K.hull_detail('grown_collar_carapace', cv, 'carapace', inv='skin_folds', kind='welt', subs=['welt'])
+                                          COLLAR_SAC[0], COLLAR_SAC[1], COLLAR_SAC[2], seed=20 + 2 * i + (side > 0), tuck=0.16,
+                                          stop=stops('S%d%s' % (i + 1, 'p' if side > 0 else 's'))))
+        cv, cf, cw, ce = collar_mesh(cparts)   # the folds are sculpted into the collar; a dark seam line laid in them read as a crack
+        mark_ride(K.hull_detail('grown_collar_carapace', (cv, cf), 'carapace', inv='skin_folds', kind='welt', subs=['welt']), cw, ce)
+        ride = {}
+        skin_snapshot(K, ride)
         K.change('Grown carapace collars round the dorsal knolls (W2, W3, the spine bed) and the eight flank sacs: broad flared shoulders swept aft, '
                  'folded in lobes, growing out of the body up onto each dome; the bands break round their feet',
                  'issue 3938 (Ryan, R547 game light at a9b6d05c): C13 read as separate items stuck on top of each other, not grown together like C10 to C12; '
                  'the domes stood bare where the armadillo bands stopped. Built in this sheet only (R584): the shared Chorus kit is untouched, so the approved C11, C12 and CS1BA2 stay current')
     plates.armadillo(K, _k, 3.75, -2.35, seed=1343, band=0.46, lap=1.45, thick=0.075, keep=('grown_collar',) if grown else (),
                      note='armadillo bands of grown chitin wrapping the body down to the keel, lips aft; broken round the glands, spine bed, sacs and siphons; hide rolled at the edges')
+    if grown:
+        skin_ride(K, ride, ('grown_collar',))
+        K.change('The collar skirts end in a buried root turned down into the body, and the skin round each buried edge is seated back on the skin the collar was drawn on (skin_ride), the scutes easing into the collar root; each collar stops short of the next organ\'s foot',
+                 'issue 3938 r2 (Neon r1 at 9dc79978): the kit\'s grow() recessed the skin after the collars were laid, so their outer edges floated over scute troughs (black undercut gaps, paper-thin edges) and ran up onto the next sac and the belly pods (spikes, jagged cut edges). Sheet only (R584)')
     plates.dome_caps(K, _k, caps, seed=1345, flat=True,
                      note='flat grown chitin caps over the flank sacs, two rings of thin plates lying close, the bile slits open at each crown (round G)')
 
