@@ -134,21 +134,66 @@ def kit_dirs(rev):
     return {p.split("/")[3] for p in tree(rev) if p.startswith(KITS + "/") and p.count("/") >= 4}
 
 
+def faction_guard(test, kits):
+    """Kit folders an `if` test picks out, as in `code.startswith('ithar_')` or `fac == 'ithar'` (issue 3935).
+    Empty when the test is not a plain faction pick: a negation (not, !=, not in) or a string that names no kit
+    folder makes the branch count for every ship, as before."""
+    found = set()
+    for n in ast.walk(test):
+        if isinstance(n, ast.Not) or isinstance(n, (ast.NotEq, ast.NotIn, ast.IsNot)):
+            return frozenset()
+        if isinstance(n, ast.Constant) and isinstance(n.value, str):
+            word = n.value[:-1] if n.value.endswith("_") else n.value
+            if word not in kits:
+                return frozenset()
+            found.add(word)
+    return frozenset(found)
+
+
 @lru_cache(maxsize=None)
 def scan(rev, path):
-    """Imports (module names), spelled-out file names and words passed to calls in one Python file at rev."""
+    """Imports (module names), spelled-out file names, words passed to calls in one Python file at rev, and
+    ((word, kits), ...) for call words that appear only inside faction-guarded branches (issue 3935)."""
     text = show(rev, path)
     if text is None:
-        return (), (), ()
+        return (), (), (), ()
     try:
-        nodes = list(ast.walk(ast.parse(text)))
+        top = ast.parse(text)
     except SyntaxError:  # still counts as a feed; its own references are just unknown
-        return (), (), ()
+        return (), (), (), ()
+    kits = kit_dirs(rev)
+    # each call's enclosing faction guards: the body of `if code.startswith('ithar_'):` runs only for that kit
+    guards_of = {}
+
+    def walk(node, guards):
+        if isinstance(node, ast.Call):
+            guards_of[id(node)] = guards
+        if isinstance(node, ast.If):
+            walk(node.test, guards)
+            pick = faction_guard(node.test, kits)
+            for child in node.body:
+                walk(child, guards | pick if pick else guards)
+            for child in node.orelse:
+                walk(child, guards)
+            return
+        for child in ast.iter_child_nodes(node):
+            walk(child, guards)
+
+    walk(top, frozenset())
+    nodes = list(ast.walk(top))
     mods, words, called = set(), set(), set()
+    picked = {}  # word -> kits of every guard it sits under, or None once one unguarded call passes it
     for n in nodes:
         if isinstance(n, ast.Call):
-            called |= {c.value for a in [*n.args, *(k.value for k in n.keywords)] for c in ast.walk(a)
-                       if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+            here = {c.value for a in [*n.args, *(k.value for k in n.keywords)] for c in ast.walk(a)
+                    if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+            called |= here
+            guards = guards_of.get(id(n), frozenset())
+            for w in here:
+                if not guards:
+                    picked[w] = None
+                elif picked.get(w, frozenset()) is not None:
+                    picked[w] = picked.get(w, frozenset()) | guards
         if isinstance(n, ast.Import):
             mods |= {a.name for a in n.names}
         elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
@@ -158,12 +203,14 @@ def scan(rev, path):
             words.add(n.value)
     files = tuple(sorted(w for w in words if FILE_WORD.match(w)))
     # words handed to a call (a kit name to _load_kit or os.path.join), not ones only compared against
-    return tuple(sorted(mods)), files, tuple(sorted(called))
+    guarded = tuple(sorted((w, g) for w, g in picked.items() if g is not None))
+    return tuple(sorted(mods)), files, tuple(sorted(called)), guarded
 
 
 def references(rev, path, own_kits):
     """Repo files one Python file reaches at rev: resolved imports, then spelled-out files."""
-    mods, files, words = scan(rev, path)
+    mods, files, words, guarded = scan(rev, path)
+    only_for = dict(guarded)
     here = str(PurePosixPath(path).parent)
     dirs = [here, *SEARCH, *(f"{KITS}/{k}" for k in sorted(own_kits))]
     have = tree(rev)
@@ -181,7 +228,11 @@ def references(rev, path, own_kits):
             if c in have:
                 out.add(c)
     # os.path.join(KITS, 'ithar', 'hull.py'): a kit folder spelled out with a file name in the same script
+    # A kit named only under `if code.startswith('ithar_'):` loads only for that kit's ships (issue 3935); an
+    # unguarded load (kit.py's HP = _load_kit('hullbreakers') at import) still feeds every ship.
     for kit in kit_dirs(rev) & set(words):
+        if kit in only_for and not only_for[kit] & set(own_kits):
+            continue
         for word in files:
             c = f"{KITS}/{kit}/{word}"
             if c in have:
@@ -355,7 +406,7 @@ def constants_touched(name, pin, target, path, rev_feeds):
     wanted = set()
     for rev in (pin, target):
         for ref in (p for p in rev_feeds[rev] if p.endswith(".py")):
-            _, files, called = scan(rev, ref)
+            _, files, called, _ = scan(rev, ref)
             if any(PurePosixPath(f).name == base for f in files):
                 caps = {w for w in called if re.fullmatch(r"[A-Z][A-Z0-9_]{2,}", w)}
                 if not caps:
