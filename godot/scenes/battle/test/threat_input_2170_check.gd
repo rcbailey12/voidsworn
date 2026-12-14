@@ -154,6 +154,7 @@ func _run() -> void:
 			_:
 				_check(b.commands == 1, action + " sends exactly one command after the worker")
 		_free_battle(b)
+	await _check_off_board_cancel()
 	await _check_playback()
 	await _check_handoff()
 	_check_rules_halt()
@@ -162,6 +163,22 @@ func _run() -> void:
 	if failures == 0:
 		print("PASS: threat inputs wait for playback and modals, stop at handoff, and respect rules halt")
 	quit(1 if failures else 0)
+
+
+func _check_off_board_cancel() -> void:
+	var b := _battle()
+	if b == null:
+		return
+	var enemy: String = b.api.R.alive("enemy")[0]["id"]
+	b.target = enemy
+	b._pinned_uid = enemy
+	var gate := _hold_threat_worker(b)
+	b.hover = Vector2i(99999, 99999)
+	b._on_click()
+	_check(b.target == enemy and b._pinned_uid == enemy and b.commands == 0, "off-board cancel waits for the worker")
+	await _release_threat_worker(b, gate)
+	_check(b.target == "" and b._pinned_uid == "" and b.commands == 0, "off-board click cancels and unpins without firing")
+	_free_battle(b)
 
 
 func _check_playback() -> void:

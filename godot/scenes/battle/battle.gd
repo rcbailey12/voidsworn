@@ -8131,8 +8131,8 @@ func _on_click() -> void:
 	if hud.ask_panel != null and is_instance_valid(hud.ask_panel):
 		return   # issue 529: a tree prompt is open; answer it first
 	if _threat_busy and not busy and not warming and not ended and not retiring and api != null and api.phase == "player" \
-			and hover.x != 99999 and _worker_owns_rules():
-		# issue 1433: the threat map is still computing; keep this click (once) and play it when the result lands
+			and _worker_owns_rules():
+		# Keep one click, including an off-board cancel, until the threat map lands (issues 1433, 3934).
 		if _click_q.is_empty():
 			_click_q = {"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode, "plan_k": plan_k, "target": target}
 			_threat_inputs.append(_click_replay)
