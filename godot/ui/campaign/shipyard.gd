@@ -695,7 +695,7 @@ func _build_inspector() -> void:
 	arm_sp.size_flags_horizontal = SIZE_EXPAND_FILL
 	arm_sp.mouse_filter = MOUSE_FILTER_IGNORE
 	arm_head.add_child(arm_sp)
-	var arm_legend := Kit.label("VOLLEY · RANGE · HIT AT NOMINAL", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
+	var arm_legend := Kit.label("VOLLEY · RANGE · HIT AT RANGE", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
 	arm_legend.size_flags_horizontal = SIZE_SHRINK_END
 	arm_legend.size_flags_vertical = SIZE_SHRINK_CENTER
 	arm_head.add_child(arm_legend)
