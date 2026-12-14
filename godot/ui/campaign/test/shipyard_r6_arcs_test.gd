@@ -147,7 +147,7 @@ func _run() -> void:
 
 	# 5. Verify Run 2 look fixes on Bastion (cathedral):
 	#    (a) hover card opens on authored opaque StyleBoxTexture, clear of all armament rows, action buttons, diagram, and fleet cards, and clears on mouse-out
-	#    (b) diagram ship size matches R6 concept (~54-70 px wide) with authored shield_ring.png and authored bar_track/bar_fill meters
+	#    (b) diagram ship size matches R6 concept (~54-70 px wide) with authored shield_ring.png and kit-track/authored bar_fill meters
 	#    (c) both Port and Starboard flank battery rows are visible inside inspector_scroll with their numbers
 	#    (d) Hull to Mk II button carries its credits unit and active fleet card has no white focus ring
 	_pick_ship(yard, C.RUN["fleet"][0]["uid"])
@@ -204,8 +204,8 @@ func _run() -> void:
 	check(not card.is_visible_in_tree(), "RowHoverCard clears immediately on mouse-out")
 
 	# Verify authored meters and Hull to Mk II unit label
-	check(yard._meters.has("hull") and yard._meters["hull"].get_meta("authored_meter", false), "Hull meter uses authored bar_track/bar_fill art")
-	check(yard._meters.has("shield_pool") and yard._meters["shield_pool"].get_meta("authored_meter", false), "Shield meter uses authored bar_track/bar_fill art")
+	check(yard._meters.has("hull") and yard._meters["hull"].get_meta("authored_meter", false), "Hull meter uses the kit track and authored bar_fill art")
+	check(yard._meters.has("shield_pool") and yard._meters["shield_pool"].get_meta("authored_meter", false), "Shield meter uses the kit track and authored bar_fill art")
 	var mk_btn: Button = null
 	for b: Button in yard.find_children("*", "Button", true, false):
 		if b.get_meta("press_act", "") == "upgradeMk":

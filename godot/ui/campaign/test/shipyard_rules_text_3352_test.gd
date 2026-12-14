@@ -13,7 +13,9 @@ extends SceneTree
 ##   5. Hull warning: 99% hull is never the danger colour; the yard, its fleet cards and the fleet manifest turn at the
 ##      same line as the battle ship plate (ship_plate.gd _hull_bar_color).
 ##   6. Remove every card: the four stat readouts have no frame. Kit roles: the arc bench is the one IDENTITY frame,
-##      the other frames are UTILITY, and order buttons are the kit's iron order wells.
+##      the other frames are UTILITY, all on the one shared gunmetal kit art (Ryan's unified UI, Dec 14 03:19 UTC).
+##   7. Tabs and fleet cards are T3.wire_pick, orders are T3.button, Leave is T3.go, and no warm R6 or iron art is left;
+##      every order's words hold 4.5:1 on the gunmetal face, Decommission's pale rust included (RULEBOOK 9.4).
 
 const Campaign := preload("res://campaign/campaign.gd")
 const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
@@ -24,6 +26,7 @@ const BattleAPI := preload("res://rules/battle_api.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const ShipPlate := preload("res://ui/battle/ship_plate.gd")
 
 const TEST_HULLS := ["cathedral", "c_marauder", "h_dominion", "i_song", "d_harvester", "b_razor"]
@@ -229,13 +232,16 @@ func _check_screen() -> void:
 	for t in tiles:
 		check(not (t is PanelContainer) and not t.has_theme_stylebox_override("panel"), "%s readout has no card frame" % t.get_meta("yard_stat_tile"))
 		check(not str(t.tooltip_text).to_lower().contains("free 60"), "%s hover never says turns are free" % t.get_meta("yard_stat_tile"))
-	# kit role labels: one IDENTITY frame (the arc bench), the rest UTILITY, all iron
+	# kit role labels: one IDENTITY frame (the arc bench), the rest UTILITY, all the one shared gunmetal kit art
+	var kk: float = yard.k
 	var identity := 0
 	var utility := 0
 	for p in yard.find_children("*", "PanelContainer", true, false):
-		if not p.has_meta("t3_style"):
+		if not p.has_meta("t3_style") or p.get_meta("t3_style") not in [T3.IDENTITY, T3.UTILITY]:
 			continue
-		check(p.get_meta("t3_material", &"") == T3.IRON, "kit frame %s is the yard's iron" % p.name)
+		var want := "t3_frame_identity" if p.get_meta("t3_style") == T3.IDENTITY else "t3_frame_utility"
+		var box = p.get_theme_stylebox("panel")
+		check(box is StyleBoxTexture and box.texture == T3.art_texture(want, kk), "kit frame %s wears the shared gunmetal %s" % [p.name, want])
 		if p.get_meta("t3_style") == T3.IDENTITY:
 			identity += 1
 			check(p.is_ancestor_of(yard.diagram), "the IDENTITY frame holds the arc bench")
@@ -243,14 +249,83 @@ func _check_screen() -> void:
 			utility += 1
 	check(identity == 1, "exactly one IDENTITY frame on the yard (got %d)" % identity)
 	check(utility >= 3, "consoles and headers wear UTILITY kit frames (got %d)" % utility)
-	var wells := 0
+	# Unified UI (Ryan, Dec 14 03:19 UTC): no warm R6 panel, card, tab or button art and no material fork anywhere
+	for c in yard.find_children("*", "Control", true, false):
+		for st in ["panel", "normal", "hover", "pressed", "disabled"]:
+			if not c.has_theme_stylebox_override(st):
+				continue
+			var sb = c.get_theme_stylebox(st)
+			if sb is StyleBoxTexture and sb.texture != null:
+				var path: String = sb.texture.resource_path
+				check(not path.contains("shipyard_art/") and not path.contains("_iron"), "%s %s box is the shared kit, not %s" % [c.name, st, path])
+	check(not (T3 as Script).get_script_constant_map().has("IRON"), "the Tier 3 kit carries no IRON material fork")
+	# tabs: the kit's pick, the picked tab on the ember-rimmed active command art
+	var tabs := yard.find_children("*", "Button", true, false).filter(func(n): return n.has_meta("yard_tab"))
+	check(tabs.size() == 3, "three yard tabs (got %d)" % tabs.size())
+	var picked_tabs := 0
+	for b in tabs:
+		check(b.get_meta("t3_style", &"") == &"command" and b.has_meta("t3_picked"), "tab %s is T3.wire_pick" % b.text)
+		var on: bool = b.get_meta("t3_picked", false)
+		picked_tabs += 1 if on else 0
+		var want_tab := "t3_cmd_active" if on else "t3_cmd_normal"
+		check((b.get_theme_stylebox("normal") as StyleBoxTexture).texture == T3.art_texture(want_tab, kk), "tab %s rests on %s" % [b.text, want_tab])
+	check(picked_tabs == 1, "exactly one picked tab (got %d)" % picked_tabs)
+	# fleet cards: the kit's pick, as the Admiral Desk's admiral tiles
+	var cards := yard.find_children("*", "Button", true, false).filter(func(n): return n.has_meta("yard_ship"))
+	check(cards.size() >= 1, "fleet cards are built")
+	var picked_cards := 0
+	for b in cards:
+		check(b.get_meta("t3_style", &"") == &"command" and b.has_meta("t3_picked"), "fleet card %s is T3.wire_pick" % b.get_meta("yard_ship"))
+		picked_cards += 1 if b.get_meta("t3_picked", false) else 0
+	check(picked_cards == 1, "exactly one active fleet card (got %d)" % picked_cards)
+	# orders: the kit's raised command button; Leave: the kit's ember go button
+	var face_norm := _face_extremes("t3_cmd_normal")
+	var face_hover := _face_extremes("t3_cmd_hover")
+	var orders := 0
+	var leave := 0
+	var destructive := 0
 	for b in yard.find_children("*", "Button", true, false):
-		if b.has_meta("t3_boxes") and b.get_meta("t3_material", &"") == T3.IRON:
-			wells += 1
-	check(wells >= 4, "tabs and order buttons are the kit's iron order wells (got %d)" % wells)
+		if b.has_meta("yard_tab") or b.has_meta("yard_ship") or b.get_meta("t3_style", &"") != &"command":
+			continue
+		var tex: Texture2D = (b.get_theme_stylebox("normal") as StyleBoxTexture).texture
+		if b.has_meta("finish"):
+			leave += 1
+			check(tex == T3.art_texture("t3_cmd_ember_normal", kk), "%s is the kit's ember go button (T3.go)" % b.text)
+			continue
+		orders += 1
+		check(tex == T3.art_texture("t3_cmd_normal", kk), "order %s rests on the kit's command button" % b.text)
+		var ink: Color = b.get_theme_color("font_color")
+		for face in face_norm:
+			check(UiF2.contrast_ratio(ink, face) >= 4.5, "order %s words hold 4.5:1 on the gunmetal face (%.2f)" % [b.text, UiF2.contrast_ratio(ink, face)])
+		if b.has_meta("destructive"):
+			destructive += 1
+			check(ink == SYTheme.DESTRUCTIVE_TEXT, "Decommission keeps its rust warning words")
+			var hover_ink: Color = b.get_theme_color("font_hover_color")
+			for face in face_hover:
+				check(UiF2.contrast_ratio(hover_ink, face) >= 4.5, "Decommission hover words hold 4.5:1 (%.2f)" % UiF2.contrast_ratio(hover_ink, face))
+	check(orders >= 4, "the yard's orders are the kit's command buttons (got %d)" % orders)
+	check(leave == 1, "one Leave go button (got %d)" % leave)
+	check(destructive >= 1, "Decommission is built with its warning (got %d)" % destructive)
 
 
 # ---------------------------------------------------------------- helpers
+# The brightest and darkest opaque pixels of a kit button's face (the middle of the baked art, clear of the bevels).
+func _face_extremes(art: String) -> Array[Color]:
+	var img: Image = T3._image(art)
+	var lo := Color.WHITE
+	var hi := Color.BLACK
+	for y in range(img.get_height() / 3, img.get_height() * 2 / 3):
+		for x in range(img.get_width() / 4, img.get_width() * 3 / 4):
+			var c := img.get_pixel(x, y)
+			if c.a < 0.8:
+				continue
+			if UiF2.relative_luminance(c) > UiF2.relative_luminance(hi):
+				hi = c
+			if UiF2.relative_luminance(c) < UiF2.relative_luminance(lo):
+				lo = c
+	return [Color(hi, 1.0), Color(lo, 1.0)]
+
+
 func _battle_hit(d: Dictionary, w: Dictionary, dist: int) -> int:
 	var u := {"q": 0, "r": 0, "facing": 0, "side": "player", "aim": d["aim"], "fx": d["fx"], "isSq": false, "id": "yard_a", "sureUsed": 1}
 	var t := {"q": dist, "r": 0, "facing": 3, "side": "enemy", "ev": 0, "isSq": false, "id": "yard_b"}

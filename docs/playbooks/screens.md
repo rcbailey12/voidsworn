@@ -295,10 +295,11 @@ steel-rimmed cell per level (baked `t3_gauge_slot`) with the VERD fill (`t3_gaug
 a flat `GS.seg_bar` on a Tier 3 face.
 Timings live in the kit's motion table, never in a screen. Check:
 `godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
-`ui/theme/t3/t3_kit_demo.gd`. Materials (issue 3352 run 4): frames and wells bake in GUNMETAL (default) and IRON from one profile
-(`bake_t3_art.gd -- --material iron`); pass the material last, e.g. `Kit.frame(panel, Kit.UTILITY, k, Kit.IRON)`. The
-shipyard wears IRON to keep Ryan's warm R6 look on the shared grammar: its arc bench is the one IDENTITY frame, consoles,
-headers and the hover card are UTILITY, order buttons and tabs are kit wells. Hull readouts on every campaign screen turn
+`ui/theme/t3/t3_kit_demo.gd`. One material only: every screen wears the kit's cool gunmetal, with no per-screen fork
+(Ryan, Dec 14 03:19 UTC, unified UI; the shipyard's warm iron fork of issue 3352 run 4 is gone). The shipyard follows the
+Admiral Desk: its arc bench is the one IDENTITY frame; consoles, headers, picture bezels and the hover card are UTILITY;
+the three tabs and the fleet cards are `Kit.wire_pick`; orders are `Kit.button` (Decommission keeps the grammar with pale
+rust words, 4.5:1 on the face); Leave is `Kit.go`. Hull readouts on every campaign screen turn
 the warning colour only below `GS.HULL_WARN_FRACTION` (35%, the battle ship plate's line) through `GS.hull_tint`.
 
 ### Late market and faction purses (issue 1178, R335)
