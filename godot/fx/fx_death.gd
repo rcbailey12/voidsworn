@@ -9673,8 +9673,7 @@ static func _peel_band(fx, s, b: int, bands: int) -> void:
 		_spawn_ship_debris(fx, s, pw + nw * h.L * 0.01, inherited + nw * h.L * 0.06, 1, h.L * 0.03, STORY_DEBRIS_DAMP)
 
 
-# Beat 3: secondaries on each piece, each lighting its own piece. They go off in groups, one per piece, 0.05 s apart,
-# so a group counts as one flash (FLASH_WINDOW) and the budget keeps them bright; any the budget turns down draw soft.
+# Beat 3: stagger soft secondaries on the remaining hot pieces, 0.05 s apart.
 static func _schedule_secondaries(fx, s, wreck: Dictionary, pieces: Array, seeds: PackedVector3Array, T: float, tl: DeathTimeline) -> void:
 	var nodes: Array = wreck["nodes"]
 	if nodes.is_empty() or tl.secondaries <= 0: return
@@ -10059,7 +10058,6 @@ static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3, seam_index:
 	var px := (SUNWARD_SECONDARY_MAX_PX if sunward else 132.0) * sqrt(h)
 	var n := frame.basis.y.normalized()
 	var tier: String = s.death_tier
-	var bright: bool = not fx.reduce_flashing and fx.flash_at(p, fx.now, px * STAGING_UNITS_PER_PIXEL, px, 0.16)
 	var tint := boom_col(s, "spark", FLOOK_W.core(s.faction))
 	if sunward:
 		var pic := DEATH_VFX.emit_sunward_seam_blast(fx, s, p, n, fx.now, tier, 0.38, true, frame,
@@ -10075,7 +10073,8 @@ static func _secondary_on(fx, s, node_ref: WeakRef, ship_p: Vector3, seam_index:
 		core.death_body(fx, s, p, n, fx.now, tier, true, frame, px / core.death_pixels(tier), 0.27, s.faction, false, node, h)
 		if not MERIDIAN.active(s) and dsmoke(s) > 0.0 and h > 0.35:
 			gas_puff(fx, s, p, n, fx.now, px * STAGING_UNITS_PER_PIXEL * 0.5, 0.55, n * h, frame, h)
-	fx.light(p, fx.now, 0.24, 3.2 * h, tint, 3, CORE_LIGHT_REACH[tier] * 0.42 * sqrt(h), bright)
+	# Both the card and this light are soft. Do not reserve a bright flash that never plays.
+	fx.light(p, fx.now, 0.24, 3.2 * h, tint, 3, CORE_LIGHT_REACH[tier] * 0.42 * sqrt(h))
 
 
 static func _hide_ship(fx, s) -> void:
@@ -10361,8 +10360,6 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if _pilot_surface_death(s):
 			var skin: Dictionary = h.contact_surface(cen + tear_site, face_view, true)
 			if not skin.is_empty(): tear_site = skin.p - cen
-		else:
-			tear_site += face_view * h.L * 0.02
 		node.set_meta("tear_site", tear_site)
 		# Separate on the board plane while allowing each piece to tumble freely.
 		var out: Vector3 = cen - h.c
@@ -11403,12 +11400,12 @@ static func _section_cooldown(fx, wreck: Dictionary, ref: WeakRef, vel: Vector3,
 	if wreck.get("gas_vents", 0) > 0 or wreck.get("cooldown_puff", false) or _sunward_tear(src): return
 	var node := ref.get_ref() as Node3D
 	if not is_instance_valid(node) or node.is_queued_for_deletion(): return
-	var p := BEATS._face(node)
-	if not p.is_finite(): return
+	# This one fallback puff belongs to the initial release only. Late openings
+	# have their own cooled vent, and a piece without a cut has no vent site.
+	if fx.now - float(wreck.t0) > 0.45 or not BEATS._face(node).is_finite(): return
 	wreck["cooldown_puff"] = true
-	var h := BEATS.heat(fx.now - float(wreck.t0))
 	var frame := node.global_transform * Transform3D(Basis.IDENTITY, -(node.get_meta("piece_cen", Vector3.ZERO) as Vector3))
-	gas_puff(fx, src, p, vel.normalized(), fx.now, L * 0.35 * sqrt(h), 1.1, vel * 0.65, frame, 0.85 * h)
+	gas_puff(fx, src, node.to_global(node.get_meta("tear_site")), vel.normalized(), fx.now, L * 0.35, 1.1, vel * 0.65, frame)
 
 
 # Issue 1237 (Neon F7.1): WRECK_PHYS_S after its release a wreck section leaves Jolt (it never slept: no damping) and

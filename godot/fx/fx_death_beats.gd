@@ -22,8 +22,9 @@ const LOOK := preload("res://fx/faction_look.gd")
 const DEBRIS := preload("res://fx/layers/debris.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
-const LOOM := preload("res://assets/fx/parting_loom.svg")
-const SPLINTER := preload("res://assets/fx/core_splinter.svg")
+# The editable SVG masters sit beside their double-resolution game textures.
+const LOOM := preload("res://assets/fx/parting_loom.png")
+const SPLINTER := preload("res://assets/fx/core_splinter.png")
 const ARCH_TORCH := 0      # about 25%: the drive over-flares for 0.6 s and drives the hull into an arcing spiral
 const ARCH_SNAP := 1       # about 30%: a sharp mid-hull flash and 2 or 3 spinning pieces thrown clean apart
 const ARCH_ROLL := 2       # about 25%: a hard roll, a bright flank vent jet, a dead tumble, no big fireball
@@ -69,9 +70,16 @@ void fragment() {
 """
 
 
+static func detail_material(fx) -> ShaderMaterial:
+	var mat: ShaderMaterial = fx.mat(DETAIL, 2)
+	mat.set_shader_parameter("artwork", SPLINTER)
+	mat.set_shader_parameter("lifetime", 0.01)
+	return mat
+
+
 static func detail(fx, p: Vector3, at: float, life: float, col: Color, power: float, sizes: Vector2,
 		velocity := Vector3.ZERO, span := Vector3.ZERO) -> MeshInstance3D:
-	var pic: MeshInstance3D = fx.picture("death_detail", fx.mat.bind(DETAIL, 2), "DeathDetail")
+	var pic: MeshInstance3D = fx.picture("death_detail", detail_material.bind(fx), "DeathDetail")
 	fx.later(at + life, fx.free_picture.bind(weakref(pic), int(pic.get_meta("pic_gen"))))
 	pic.global_position = p
 	pic.extra_cull_margin = sizes.x + sizes.y + span.length() + velocity.length() * life

@@ -382,9 +382,7 @@ static func warm_mats(fx) -> Array:
 	var m := _material(fx, "sunward_hit")
 	m.set_shader_parameter("born", fx.now)
 	m.set_shader_parameter("intensity", 0.01)
-	var detail: ShaderMaterial = fx.mat(DEATH.BEATS.DETAIL, 2)
-	detail.set_shader_parameter("artwork", DEATH.BEATS.SPLINTER)
-	detail.set_shader_parameter("lifetime", 0.01)
+	var detail := DEATH.BEATS.detail_material(fx)
 	return [m, detail] + DEATH_VFX.warm_mats(fx) + MERIDIAN.warm_mats(fx) + RUPTURE.warm_mats(fx, ["tissue_tear"])
 
 
