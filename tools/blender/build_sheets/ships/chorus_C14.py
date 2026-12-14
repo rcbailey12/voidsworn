@@ -95,14 +95,15 @@ MOUTH_COLLAR = (1.45, 0.10, 2.4, 0.45, 0.25)
 
 
 def grown_collar(K, Vector, centre, axis, x0, th0, r_in, z_in, r_out, sweep=0.6, fore=0.0, lobes=6, sink=0.05, seed=0,
-                 tuck=0.1, NA=144, NU=22, xmin=None):
+                 tuck=0.1, NA=144, NU=22, xmin=None, xmax=None):
     """issue 3938 (as chorus_C13.grown_collar, kept in this sheet so the shared kit stays untouched, R584): a flared carapace
     collar grown out of the hull round an organ's foot. The organ's frame: centre, axis (its +Z out of the hull). The inner
     edge rides on the organ at r_in from its axis and z_in up it, tucked `tuck` (a share of r_in) into the organ's mount; the
     skin flares out and down over the hull (K.hpt, its wobble included) and sinks `sink` under it at r_out, reaching
     (1 + sweep) times as far aft and (1 - fore) times as far forward. Lobes rise between fold grooves running down the
-    slope; xmin stops it short of a station (the stern vents and their exhaust): no bearing reaches past it, and a bearing
-    whose inner edge already lies aft of it sinks into the organ's root. Returns (V, F)."""
+    slope; xmin and xmax stop it short of a station aft and forward (the stern vents and their exhaust; the front skin, whose
+    cheeks already roll into the forward necks): no bearing reaches past them, and a bearing whose inner edge already lies
+    past one sinks into the organ's root. Returns (V, F)."""
     import math
     c0 = Vector(centre); ax = Vector(axis).normalized()
     u = Vector((1, 0, 0)) - ax * ax.x
@@ -121,13 +122,18 @@ def grown_collar(K, Vector, centre, axis, x0, th0, r_in, z_in, r_out, sweep=0.6,
              * (1.0 + 0.07 * math.sin(lobes * a + 1.3 * ph)))
         if xmin is not None and math.cos(a) < -1e-3:
             R = min(R, max(r_in * 1.05, (x0 - xmin) / -math.cos(a)))
+        if xmax is not None and math.cos(a) > 1e-3:
+            R = min(R, max(r_in * 1.05, (xmax - x0) / math.cos(a)))
         return R
 
     def aft_fade(a):
-        # a bearing whose inner edge lies aft of xmin (L1, close to the vents) sinks into the neck's root instead
-        if xmin is None:
-            return 1.0
-        t = min(1.0, max(0.0, (x0 + r_in * math.cos(a) - (xmin - 0.6)) / 0.6))
+        # a bearing whose inner edge lies past xmin or xmax (L1 close to the vents, L4 and L5 under the front skin) sinks into
+        # the neck's root instead
+        xi = x0 + r_in * math.cos(a); t = 1.0
+        if xmin is not None:
+            t = min(t, max(0.0, (xi - (xmin - 0.6)) / 0.6))
+        if xmax is not None:
+            t = min(t, max(0.0, ((xmax + 0.6) - xi) / 0.6))
         return t * t * (3 - 2 * t)
 
     def groove(a):
@@ -430,7 +436,7 @@ def build(K):
         for k_, (fid, x, th, lean) in enumerate(MOUTHS):
             pos, nrm = K.hpt(x, th, out=-0.05)
             ax = (Vector(nrm) + Vector((lean, 0, 0))).normalized()
-            v_, f_ = grown_collar(K, Vector, pos, ax, x, th, ri, zi, ro, sweep=sw, fore=fo, lobes=6, seed=3 + 5 * k_, xmin=-4.4)
+            v_, f_ = grown_collar(K, Vector, pos, ax, x, th, ri, zi, ro, sweep=sw, fore=fo, lobes=6, seed=3 + 5 * k_, xmin=-4.4, xmax=4.0)
             o = len(CV); CV += v_; CF += [tuple(i + o for i in f) for f in f_]
         K.hull_detail('grown_collar_mouths', (CV, CF), 'carapace', inv='body_folds', kind='welt', subs=['welt'])
         K.change('Grown carapace shoulders round the five launch necks: each neck rises out of a broad flared shoulder grown out of the body, '
