@@ -5,6 +5,8 @@ const UI = preload("res://ui/campaign/campaign_ui.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
 const JSM = preload("res://rules/jsm.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")   # issue 3894: the debrief is on the Tier 3 kit
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 var failures := 0
 var C
 var ui
@@ -100,7 +102,7 @@ func readability(tag: String) -> void:
 		if not n.is_visible_in_tree(): continue
 		var actual_size = n.get_theme_font_size("font_size") / L.k
 		var actual_color = n.get_theme_color("font_disabled_color" if n is Button and n.disabled else "font_color")
-		strengths[actual_color] = true
+		if not (n is Button and n.disabled): strengths[actual_color] = true   # disabled is a state, not a fourth strength
 		check(actual_size >= 16.99, tag + ": 17 px floor: " + item["text"])
 		if n is Label and n.get_theme_font("font") == GS.sheet_name(): check(n.get_theme_font_size("font_size") >= GS.px(28, L.k), tag + ": name face floor")
 		for bg in [Color.BLACK, Color.WHITE]:
@@ -116,11 +118,12 @@ func readability(tag: String) -> void:
 			boxes.append({"r": Rect2(pos, size), "text": n.text})
 	check(strengths.size() == 3, tag + ": no extra interface text colours")
 	var boxes_in_ember = 0
+	var ember_tex = T3.art_texture("t3_cmd_ember_normal", L.k)
 	for b in L.find_children("*", "Button", true, false):
 		var style = b.get_theme_stylebox("normal")
-		if b.theme_type_variation == &"UiF2BtnCta" and style is StyleBoxTexture: boxes_in_ember += 1
+		if style is StyleBoxTexture and style.texture == ember_tex: boxes_in_ember += 1
 	check(boxes_in_ember == 1, tag + ": one ember action box")
-	check(strengths.has(GS.TEXT) and strengths.has(GS.TEXT2) and strengths.has(GS.TEXT3), tag + ": three text strengths")
+	check(strengths.has(UiF2.TEXT_PRIMARY) and strengths.has(UiF2.TEXT_SECONDARY) and strengths.has(UiF2.TEXT_MUTED), tag + ": three text strengths (the kit's text, text_quiet, text_dim)")
 	check(worst >= 4.5, tag + ": contrast over black and white: " + str(worst))
 	var screen = Rect2(Vector2.ZERO, root.get_visible_rect().size)
 	var scrolls_v: bool = L.sheet_scroll != null and L.sheet_content != null and L.sheet_content.size.y > screen.size.y + 1.0
@@ -534,7 +537,7 @@ func run() -> void:
 		ui._campaign_action(action, "corsair"); check(C.page["kind"] == "end", "unconfirmed exit blocked: " + action)
 	check(ui.debrief.exits.all(func(b): return b.disabled), "both exit words inert")
 	var dim_exits: bool = ui.debrief.exits.all(func(b):
-		return b.get_theme_color("font_disabled_color") == GS.TEXT3 and b.mouse_default_cursor_shape == Control.CURSOR_ARROW)
+		return b.get_theme_color("font_disabled_color") == T3.colour(&"disabled") and b.mouse_default_cursor_shape == Control.CURSOR_ARROW)
 	check(dim_exits, "disabled exits show dim ink and an arrow")
 	var original = C.META["heirs"]["voidsworn"]
 	var ids = C.shadowAdmirals("voidsworn", "vex"); var chosen = str(ids[-1])
@@ -544,8 +547,10 @@ func run() -> void:
 		var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT; click.position = xp_point; click.pressed = down
 		root.push_input(click)
 	check(ui._end_heir_pick == chosen and C.META["heirs"]["voidsworn"] == original, "clicking the Heir XP strip selects without confirming")
-	check(last_card.get_theme_stylebox("hover").bg_color != last_card.get_theme_stylebox("normal").bg_color
-		and last_card.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND, "heir card highlights on hover")
+	var other_card: Button = ui.debrief.cards[0]   # the picked card rests on the kit's active art; an unpicked one lights on hover
+	check(other_card.get_theme_stylebox("hover").texture != other_card.get_theme_stylebox("normal").texture
+		and last_card.get_theme_stylebox("normal").texture == T3.art_texture("t3_cmd_active", ui.k)
+		and last_card.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND, "heir card highlights on hover and the pick rests on the active art")
 	ui.debrief.choose_heir(chosen)
 	ui.debrief.open_detail("record"); await frames()
 	var ignored := InputEventKey.new(); ignored.keycode = KEY_X; ignored.pressed = true
@@ -554,9 +559,9 @@ func run() -> void:
 	var enter := InputEventAction.new(); enter.action = "ui_accept"; enter.pressed = true
 	ui.debrief.primary.grab_focus()
 	root.push_input(enter); await frames()
-	var action_words: Label = ui.debrief.primary.find_children("*", "Label", true, false)[0]
-	check(action_words.get_theme_color("font_color") == ui.debrief.primary.get_theme_color("font_pressed_color"), "debrief action keeps bright text on obsidian while pressed by keyboard (mode %s, colour %s)" % [
-		ui.debrief.primary.get_draw_mode(), action_words.get_theme_color("font_color")])
+	var P: Button = ui.debrief.primary
+	check(P.get_theme_color("font_color") == P.get_theme_color("font_pressed_color") and P.get_theme_color("font_focus_color") == P.get_theme_color("font_pressed_color"),
+		"debrief go action keeps one dark ink on its ember face while pressed by keyboard (mode %s)" % P.get_draw_mode())
 	enter.pressed = false
 	root.push_input(enter); await frames()
 	check(ui._end_confirmed and C.META["heirs"]["voidsworn"] == chosen, "Enter confirms selected heir")

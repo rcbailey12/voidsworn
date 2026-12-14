@@ -165,7 +165,10 @@ time has four. The timeline reads this run's battle_end events, partitioned by s
 and a loss mark for a battle with losses. Its hover gives the counts. Older logs without a sequence say so; never invent
 the order from aggregate totals.
 
-The only ember box is Confirm heir. The current heir is selected when eligible, with a visible CURRENT HEIR label; selecting
+The only ember box is Confirm heir (since issue 3894, R585: the Tier 3 kit's filled go button; the heir crests are kit
+command buttons with the named heir on the active art; keyed routes are kit key hints, a keycap pill plus words; the exits
+are kit command buttons; meters use the kit slider's recessed track and ember fill; the detail view is a kit utility frame
+with an Esc Close key hint). The current heir is selected when eligible, with a visible CURRENT HEIR label; selecting
 a different crest is local until confirmation. Confirm once, then the box becomes Play as the suggested faction (or Pick
 the next faction). Pick a faction and Title screen stay inert until confirmation. Opening doctrine, hull rewards or the
 lineage tree carries a Back to ledger route, including after a purchase, so those screens cannot bypass the heir decision.
@@ -319,8 +322,11 @@ same crests as the debrief's heirs. Other unserved admirals remain text, with th
 
 The hero grid has three columns and grows by rows. A fourth served admiral starts the next row. The original 12-admiral
 reference profile fits on one page; the current six-faction, 24-admiral roster and longer careers scroll below the fixed
-heading, word tabs and lifetime band. No admiral or faction is dropped. Tabs use 1 to 5 and a neutral active underline;
-Close is the one ember box, with Esc on the right. The other four tabs retain their existing content and actions in the
+heading, word tabs and lifetime band. No admiral or faction is dropped. Tabs use 1 to 5; since issue 3894 (R585) they are
+Tier 3 kit command buttons, the open tab on the kit's active (ember-rimmed) art, and Close is the kit's one ember-barred
+primary with an Esc keycap on its right. The service record sits in the kit's identity frame, earned medals, titles,
+history rows and told stories in its utility frame (unearned ones unframed), rules are tick dividers, and the three text
+strengths are the kit's text, text_quiet and text_dim. The other four tabs retain their existing content and actions in the
 same neutral orders-sheet frame. The scale is 17 detail and keys, 18 links and unserved names, 28 section heads and honours,
 34 admiral and flagship names and service figures, 40 lifetime figures, 52 page title, all at 1080.
 
