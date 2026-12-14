@@ -53,7 +53,7 @@ samples), detail_check and stage 7 (export7, check_export, check_export_selftest
 Floors: relief 1.26, albedo 0.160, roughness 0.070.
 
 - **identity_selftest** (all five ships): PASS for every ship. Each reports clash 0, weapon_match PASS, audit PASS,
-  break_crosses 0 and hardpoint_parity EXACT. The run then stops on `sheet_fixture_hash.check()`: see "Open" below.
+  break_crosses 0 and hardpoint_parity EXACT. After the fixture refresh the whole run passes end to end.
 - **Fit check A17** (`fit_check.py`): WEAPON_MATCH PASS 0, and every FIT_COUNTS entry is 0.
 - **stale_bakes `--pin HEAD`**:
   - `fixed_1213_eclipse`, `fixed_1214_station`, `fixed_1214_meridian7`, `fixed_1214_ithar7c`: REBAKE (0). Eclipse and
@@ -62,14 +62,16 @@ Floors: relief 1.26, albedo 0.160, roughness 0.070.
   - craft4 `hegemony_HB1` shows REBAKE from Meridian files changed on main since that run.
 - **Isolation**: `git diff origin/main HEAD -- tools/blender/kits/shared/ tools/recipe/ tools/colab/ godot/` is empty.
 
-## Open: the A16 seam fixture record
+## The A16 seam fixture record (refreshed, Board clearance Dec 14 2026)
 
-`tools/recipe/sheet_fixture_hash.py` hashes `kits/hullbreakers/identity.py`. The cage changes the A16 model, so the
-committed pair `godot/fx/test/fixtures/C19_51_unbaked.{sheet.txt,glb.gz}` is now stale. CI (`require_fresh_a16`) fails
-the PR until the pair is refreshed with `python tools/recipe/sheet_fixture_hash.py --bake <blender>` and both files are
-committed. This job's brief forbids edits under `godot/`, so the refresh is left to the Board.
-A local `--bake --out` at 126db08b gives MODEL CHANGED, as expected (committed glb sha256 44ff6e7a..., 14,311,512 bytes;
-fresh 1da4bc09..., 14,370,872 bytes; the difference is the cage geometry). `--compare` exits 4.
+`tools/recipe/sheet_fixture_hash.py` hashes `kits/hullbreakers/identity.py`, and the cage changes the A16 model.
+A `--bake --out` at 126db08b gave MODEL CHANGED:
+
+- committed glb sha256 44ff6e7a..., 14,311,512 bytes;
+- fresh glb sha256 1da4bc09..., 14,370,872 bytes; the difference is the cage geometry.
+
+The Board cleared this one `godot/` edit, and only it. The fresh pair `godot/fx/test/fixtures/C19_51_unbaked.{sheet.txt,glb.gz}`
+is committed, and `sheet_fixture_hash.py --check` passes. No other file under `godot/` changes.
 
 ## Look notes for the review
 
