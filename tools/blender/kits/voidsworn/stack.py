@@ -326,8 +326,9 @@ def panel_nodes(c, col, amount, families=None, cells=None):
 OLD_STRAKES = frozenset(('voidsworn_SF3',))
 # Issue 3794: the old finish carries the forged finish's hammered tone in the iron (colour_grain, issue 3155 run 2), at a
 # finer scale than the capitals' 75 because a strike craft's plates fill far more of its unit length; SF3 0.213 to 0.226 in
-# the cloud 2048 bake. Its painted rivets stay.
-OLD_STRAKES_TONE = dict(colour_grain=.30, colour_grain_scale=150.)
+# the cloud 2048 bake. Its painted rivets stay. Issue 3829: deeper (0.30 to 0.45) once the half-sun plaque left SF3's deck,
+# because cloud 4096 read 0.235, too thin a margin over the 0.230 floor for a GPU bake (2048: 0.232 to 0.246).
+OLD_STRAKES_TONE = dict(colour_grain=.45, colour_grain_scale=150.)
 
 
 def for_ship(code):
@@ -355,8 +356,9 @@ def for_ship(code):
     panels = vigil_panel_nodes
     if code == 'voidsworn_SB4':
         # issue 3794: the bomber's lames are cut at craft size (forged_scale min_scale), so its plates are a large share of
-        # its length; the same hammered tone at a finer scale and a little deeper (0.229 to 0.24 in the cloud 2048 bake)
-        layers = dict(layers, **dict(OLD_STRAKES_TONE, colour_grain=.32))
+        # its length; the same hammered tone at a finer scale and a little deeper (0.229 to 0.24 in the cloud 2048 bake);
+        # issue 3829: deeper again (0.32 to 0.46), cloud 4096 read 0.243, thin over the 0.230 floor (2048: 0.261)
+        layers = dict(layers, **dict(OLD_STRAKES_TONE, colour_grain=.46))
     if code == 'V16_37':
         # the approved Vigil (2851 r22/r23, R547) keeps its recipe exactly: it passes the floor without the lift (0.246),
         # and the lift showed as a faint mottle in the no-drift crops (Artoo on b99ed299; board/1207/3155r2)
