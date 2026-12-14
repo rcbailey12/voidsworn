@@ -497,6 +497,7 @@ func render() -> void:
 		"admiral": page_key.append(desk_opts_open)
 	var modal_kind := str(C.modal_d["kind"]) if C.modal_d != null else ""
 	var focus := get_viewport().gui_get_focus_owner()
+	_focus_hidden = focus == null or not focus.has_focus(true)   # a mouse pick keeps its ring hidden through the redraw
 	var page_scroll := 0
 	if page_key != _page_key:
 		_page_focus_key = ""
@@ -621,6 +622,20 @@ func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.I
 			_focus_opener = false
 			var ro = _live_child("RunOptionsButton")
 			if ro != null: ro.grab_focus(); return
+		# with nothing else keeping focus, or focus left on a tab that is no longer the pick, the picked faction's tab takes
+		# it, so the focus ring never makes a second tab look picked (issue 3891). Focus that came from the mouse (or from
+		# nothing) stays hidden through the redraw, so a pick never wears the keyboard ring over its ember edge; the first
+		# key press shows it.
+		var strip = _live_child("FactionTabs")
+		if strip != null:
+			var kept = ModalFocus.find_focus_key(page_box, keep_key)
+			if kept == null or (kept.get_parent() == strip and not kept.get_meta("t3_picked", false)):
+				for t in strip.get_children():
+					if t is Button and t.get_meta("t3_picked", false) and not t.disabled:
+						t.grab_focus(_focus_hidden)
+						return
+			kept.grab_focus(_focus_hidden)
+			return
 	# How to play: after a topic switch, and when nothing else keeps focus, the active topic's tab takes it, so only one tab
 	# looks picked (issue 1454 run 1b)
 	if C.page.get("kind") == "help":
@@ -657,6 +672,7 @@ func _live_child(nm: String) -> Control:
 		if f != null: return f
 	return null
 var _focus_opener := false  # set when the drawer closes: focus goes back to Run options
+var _focus_hidden := true    # the focus before a redraw had its ring hidden (it came from the mouse, or there was none)
 # every focusable control under root but outside keep stops taking focus, so Tab, the arrows and a controller stay in keep
 # (the page is rebuilt when keep closes, which brings the focus modes back)
 func _trap_focus(root_n: Node, keep: Node) -> void:
@@ -805,19 +821,26 @@ func _title() -> Control:
 	cc.add_child(v); return cc
 
 # ---------------- admiral and run options ----------------
-# ---------------- the command desk (issue 1217 phase 3): faction and admiral on one screen ----------------
-# Built from the orders kit (godot/ui/theme/orders_kit.gd). Top: the six faction crests in one strip (the picked one carries
-# its faction accent, from fx/faction_looks.json, as an underline) and its music plays. Then the faction in two columns:
-# who they are (blurb) and the battle rule. The four portrait buttons share a dossier
-# for the chosen admiral's bonus, mastery, Command and starting fleet.
-# The bottom bar is fixed: Back, Run options (a drawer from the right), and the one ember action, Launch.
-# Hover a portrait to compare its bonus and Command without changing the selection.
+# ---------------- the Admiral Desk (AD-4, issue 3891; Ryan's pick Dec 13 2026): faction and admiral on one screen ----------------
+# Built on the Tier 3 kit (godot/ui/theme/t3_kit.gd; R578, R585: one UI style on every screen). AD-4 joins three mocks:
+# the AD-1 top (FACTION, six chamfered order-well tabs straight over the backdrop with no tray, the picked one lit with
+# the kit's ember rim, and its music plays; the faction's name and blurb unboxed on the left, its battle rule on the
+# right; an engraved hex-tick divider), the AD-2 admirals (a 2x2 grid of portrait tiles, Lineage under each, the picked
+# tile lit; beside it the dossier, an identity frame with the big 1:1 portrait, doctrine, passive, Mastery and Shadow)
+# and the AD-3 wells (COMMAND in its own recess under an ember heading; STARTING FLEET in one recess of real ship
+# silhouettes over a hex floor between calibration ticks). The quote line, then the fixed bar: Back, Run options (a
+# drawer from the right) and the one ember action, Launch. Hover a tile to read its bonus and Command without changing
+# the pick. The dossier locks in with the kit's enter (instant under Reduce Motion) once per new pick.
+const T3 = preload("res://ui/theme/t3_kit.gd")
 const DESK_PAD := 56.0
 const DESK_GAP := 16.0
+const DESK_W := 1730.0              # the AD-4 mock's content width at 1080 (95 px margins)
+const DESK_TILES := 0.456           # the admiral tiles' share of the content width; the dossier takes the rest
 var desk_opts_open := false         # the Run options drawer stays open across re-renders until closed
 var _desk_cards: Array = []         # the admiral cards of the last render (front_end_test checks their bottoms)
 var _preview_fac := ""
 var _desk_compact := false
+var _desk_entered := ""             # the faction:admiral the dossier last locked in for
 func kbtn(text: String, act: String, arg = "", role: String = "quiet", size: float = 18) -> Button:   # a kit button for an allowed action
 	var found = _find(_acts, act, arg)
 	if found.is_empty(): return null
@@ -831,9 +854,36 @@ func kbtn(text: String, act: String, arg = "", role: String = "quiet", size: flo
 func _music():
 	var m = get_node_or_null("/root/Main")
 	return m.music if m != null and "music" in m and m.music != null else null
+# A command button for the desk's bar (Back, Run options): the kit's ST-3 button with its held press (R585).
+func _desk_button(text: String, cb: Callable, cue: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	T3.button(b, k)
+	b.custom_minimum_size = Vector2(px(168), px(52))
+	b.pressed.connect(cb)
+	Kit.wire_sound(b, cue)
+	return b
+# The desk's one go action: the kit's filled ember button (the AD-4 mock's LAUNCH). It is the page's finishing action,
+# so Enter presses it like any other screen's.
+func _desk_launch() -> Button:
+	var found = _find(_acts, "startRun", "")
+	if found.is_empty(): return null
+	var b := Button.new()
+	b.name = "LaunchButton"
+	b.text = ("Launch the " + C.runWord(C.picked_faction)).to_upper()
+	T3.go(b, k, 20)
+	b.disabled = found[2] == 0
+	b.set_meta("finish", true)
+	var tw := b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x
+	b.custom_minimum_size = Vector2(maxf(px(278), ceilf(tw) + px(64)), px(52))
+	var aa = found[1]
+	press_tag(b, "startRun", aa)
+	b.pressed.connect(func(): _campaign_action("startRun", aa))
+	Kit.wire_sound(b, cue_role("startRun", "primary"))
+	return b
 func _desk() -> Control:
 	var vs = get_viewport().get_visible_rect().size
-	var fac = str(C.picked_faction); var accent = Kit.faction_accent(fac)
+	var fac = str(C.picked_faction)
 	if _preview_fac != fac:
 		_preview_fac = fac
 		var mu = _music()
@@ -842,85 +892,121 @@ func _desk() -> Control:
 	host.theme = Kit.theme(k)
 	var veil = TextureRect.new(); veil.texture = GS.ledger_veil(); veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; veil.stretch_mode = TextureRect.STRETCH_SCALE; veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; host.add_child(veil)
-	_desk_compact = vs.y / k < 960.0
-	var cw = minf(vs.x - px(DESK_PAD) * 2, float(px(1640)))
+	_desk_compact = vs.y / k < 1000.0
+	var cmp := _desk_compact
+	var cw = minf(vs.x - px(DESK_PAD) * 2, float(px(DESK_W)))
 	var left = (vs.x - cw) * 0.5
-	# the scrolling part (only scrolls when a window's shape leaves no room); the action bar below it never moves
+	# the scrolling part (only scrolls when a window's shape leaves no room); the action bar below it never moves. Compact
+	# (130% at 1080) keeps a 30 design px top margin so FACTION clears the window edge (Neon, PR 3909) and tightens gaps
+	# inside the dossier instead, so the longest admiral (Reyes: 4-line rule and Command) still fits with no scroll.
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc.anchor_right = 1.0; sc.anchor_bottom = 1.0; sc.offset_top = px(28); sc.offset_bottom = -px(96)
+	sc.anchor_right = 1.0; sc.anchor_bottom = 1.0; sc.offset_top = px(30 if cmp else 50); sc.offset_bottom = -px(98)
 	host.add_child(sc)
 	var row = HBoxContainer.new(); row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(row)
 	var lm = Control.new(); lm.custom_minimum_size.x = left; row.add_child(lm)
-	var v = VBoxContainer.new(); v.custom_minimum_size.x = cw; v.add_theme_constant_override("separation", px(12 if _desk_compact else 18)); row.add_child(v)
-	# the crest strip
-	v.add_child(Kit.section("Faction", k))
-	var strip = HBoxContainer.new(); strip.add_theme_constant_override("separation", px(6)); v.add_child(strip)
-	var tab_w = (cw - px(6) * 5) / 6.0
+	var v = VBoxContainer.new(); v.custom_minimum_size.x = cw; v.add_theme_constant_override("separation", px(5 if cmp else 22)); row.add_child(v)
+	# FACTION: six chamfered order-well tabs straight over the backdrop (AD-1: no tray behind them)
+	v.add_child(Kit.label("FACTION", 17, k, GS.TEXT3, Kit.medium_font(), false))
+	var tab_gap := 10 if cmp else 16
+	var strip = HBoxContainer.new(); strip.name = "FactionTabs"; strip.add_theme_constant_override("separation", px(tab_gap)); v.add_child(strip)
+	var tab_w = (cw - px(tab_gap) * 5) / 6.0
+	var crests: bool = C.RUN_FACTIONS.all(func(f): return _tab_crest_fits(str(f), tab_w))   # all six keep a crest, or none do
 	for f in C.RUN_FACTIONS:
-		var b = _crest_tab(str(f), tab_w)
+		var b = _crest_tab(str(f), tab_w, crests)
 		if b != null: strip.add_child(b)
-	# the faction: who they are, and the rule they fight by
-	var fr = HBoxContainer.new(); fr.add_theme_constant_override("separation", px(40)); v.add_child(fr)
-	var who = VBoxContainer.new(); who.add_theme_constant_override("separation", px(6)); who.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.size_flags_stretch_ratio = 1.3; fr.add_child(who)
-	who.add_child(Kit.heading(str(C.FACTIONS[fac]["n"]), 40, k))
-	var rule_bar = ColorRect.new(); rule_bar.color = accent; rule_bar.custom_minimum_size = Vector2(px(72), maxi(2, px(3))); rule_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; rule_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; who.add_child(rule_bar)
+	v.add_child(T3.tick_divider(k, T3.UTILITY))
+	# the faction, unboxed: who they are on the left, the rule they fight by on the right
+	var fr = HBoxContainer.new(); fr.add_theme_constant_override("separation", px(48)); v.add_child(fr)
+	var who = VBoxContainer.new(); who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.size_flags_stretch_ratio = 1.3; fr.add_child(who)
+	var fname := Kit.heading(str(C.FACTIONS[fac]["n"]), 32 if cmp else 46, k); fname.name = "FactionName"; who.add_child(fname)
 	var bl = Kit.label(str(C.FACTIONS[fac].get("blurb", "")), 18, k, GS.TEXT2); bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.add_child(bl)
-	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(6)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rules)
+	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 8)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rules)
 	var FR = C.TB.FAC_RULES.get(fac, {})
-	rules.add_child(Kit.section("Battle rule: " + str(FR.get("n", "")), k))
+	if not cmp: rules.add_child(gap(8))
+	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, GS.TEXT3, Kit.medium_font(), false))
 	var rl = Kit.label(str(FR.get("d", "")), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
-	# the four admirals
-	v.add_child(Kit.section("Admiral", k))
-	var selection := hbox(DESK_GAP)
+	v.add_child(T3.tick_divider(k, T3.IDENTITY))
+	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them
+	var col_gap := 22 if cmp else 34
+	var selection := hbox(col_gap)
 	v.add_child(selection)
+	var tiles_w := floorf(cw * DESK_TILES)
+	var col := vbox(8 if cmp else 18); col.custom_minimum_size.x = tiles_w; col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; selection.add_child(col)
+	col.add_child(Kit.section("Admiral", k))
 	var grid := GridContainer.new()
+	grid.name = "AdmiralTiles"
 	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", px(10))
-	grid.add_theme_constant_override("v_separation", px(10))
-	selection.add_child(grid)
-	var card_w := floorf(cw * 0.225)
+	grid.add_theme_constant_override("h_separation", px(20))
+	grid.add_theme_constant_override("v_separation", px(10 if cmp else 24))
+	col.add_child(grid)
+	var card_w := floorf((tiles_w - px(20)) / 2.0)
 	_desk_cards = []
 	for id in C.page["data"]["mine"]:
 		var cd := _admiral_card(id, card_w)
 		grid.add_child(cd)
 		_desk_cards.append(cd)
 	if C.ADMIRALS.has(C.picked_admiral):
-		selection.add_child(_admiral_dossier(C.picked_admiral, cw - card_w * 2 - px(10 + DESK_GAP), accent))
+		var dossier := _admiral_dossier(C.picked_admiral, cw - tiles_w - px(col_gap))
+		selection.add_child(dossier)
+		_desk_enter(dossier)
 	_story_line(v)
-	# the fixed bar: Back, Run options, Launch
-	var back = kbtn("Back", "title", "", "back")
-	var ro = Kit.button("Run options" + _run_opts_summary(), k, "quiet", func(): desk_opts_open = true; _dirty = true)
+	# the fixed bar under an engraved groove: Back, Run options, Launch
+	var groove = T3.tick_divider(k, T3.UTILITY)
+	groove.anchor_top = 1.0; groove.anchor_bottom = 1.0; groove.anchor_right = 1.0
+	groove.offset_left = left; groove.offset_right = -left; groove.offset_top = -px(94); groove.offset_bottom = -px(91)
+	host.add_child(groove)
+	var back: Button = null
+	var found_back = _find(_acts, "title", "")
+	if not found_back.is_empty():
+		var aa = found_back[1]
+		back = _desk_button("Back", func(): _campaign_action("title", aa), cue_role("title", "back"))
+		back.disabled = found_back[2] == 0
+		press_tag(back, "title", aa)
+	var ro = _desk_button("Run options" + _run_opts_summary(), func(): desk_opts_open = true; _dirty = true, "quiet")
 	ro.name = "RunOptionsButton"
-	var go = fin("Launch the " + C.runWord(C.picked_faction), "startRun")
+	ro.custom_minimum_size.x = maxf(ro.custom_minimum_size.x, ro.get_minimum_size().x)
+	var go = _desk_launch()
 	var bar = Kit.action_bar(k, [back, ro], go)
 	bar.anchor_top = 1.0; bar.anchor_bottom = 1.0; bar.anchor_right = 1.0
-	bar.offset_left = left; bar.offset_right = -left; bar.offset_top = -px(80); bar.offset_bottom = -px(24)
+	bar.offset_left = left; bar.offset_right = -left; bar.offset_top = -px(78); bar.offset_bottom = -px(24)
 	host.add_child(bar)
 	if desk_opts_open: _desk_drawer(host)
 	return host
-func _crest_tab(f: String, w: float) -> Button:
+# The dossier locks in (the kit's detent drop and ember scan; instant under Reduce Motion) once per new faction or admiral,
+# after its container has placed it. A redraw for anything else (the drawer, a hover) never replays it.
+func _desk_enter(node: Control) -> void:
+	var key := str(C.picked_faction) + ":" + str(C.picked_admiral)
+	if key == _desk_entered: return
+	_desk_entered = key
+	if not is_inside_tree(): return
+	get_tree().process_frame.connect(func():
+		if is_instance_valid(node) and node.is_inside_tree(): T3.enter(node, k), CONNECT_ONE_SHOT)
+# A tab keeps its crest only where the name still fits beside it on one line, words whole.
+func _tab_crest_fits(f: String, w: float) -> bool:
+	if w / k < 170.0: return false
+	var nm_w := Kit.medium_font().get_string_size(str(C.FACTIONS[f]["n"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px(19)).x
+	return nm_w + px(32 + 10 + 24) <= w
+func _crest_tab(f: String, w: float, crest_on := true) -> Button:
 	var found = _find(_acts, "pickFaction", f)
 	if found.is_empty(): return null
 	var picked = C.picked_faction == f
-	var b = Button.new(); b.custom_minimum_size = Vector2(w, px(58)); b.focus_mode = Control.FOCUS_ALL; b.disabled = found[2] == 0
-	GS.button_pointer(b)
+	var b = Button.new(); b.disabled = found[2] == 0
+	T3.wire_pick(b, picked, k)
+	b.custom_minimum_size = Vector2(w, px(44 if _desk_compact else 58))
 	b.tooltip_text = str(C.FACTIONS[f]["n"])
-	var bx = UiF2.button_boxes("tab_active" if picked else "tab_inactive", k)
-	b.theme_type_variation = UiF2.VAR_TAB_ACTIVE if picked else UiF2.VAR_TAB_INACTIVE
-	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, bx[st])
 	var h = HBoxContainer.new(); h.set_anchors_preset(Control.PRESET_FULL_RECT); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	h.add_theme_constant_override("separation", px(10)); h.alignment = BoxContainer.ALIGNMENT_CENTER
-	var crest_on = w / k >= 170.0   # a narrow strip drops the crest so the name keeps its words whole
+	# narrow tabs drop their crests (all six together) so every name keeps its words whole on one line
 	var cr: TextureRect = null
 	if crest_on:
 		cr = TextureRect.new()
 		cr.texture = load("res://portraits/portraits.gd").faction_crest(f) if ResourceLoader.exists("res://portraits/portraits.gd") else null
 		cr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; cr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		cr.custom_minimum_size = Vector2(px(34), px(34)); cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cr.custom_minimum_size = Vector2(px(32), px(32)); cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cr.modulate = Color(1, 1, 1, 1.0 if picked else 0.6)
 		h.add_child(cr)
-	var name_w = w - (px(34) + px(10) if crest_on else 0) - px(20)
-	var nl = Kit.label(str(C.FACTIONS[f]["n"]), 18, k, GS.TEXT if picked else GS.TEXT2, Kit.medium_font(), true, name_w / k)
+	var name_w = w - (px(32) + px(10) if crest_on else 0) - px(24)
+	var nl = Kit.label(str(C.FACTIONS[f]["n"]), 19, k, GS.TEXT if picked else GS.TEXT2, Kit.medium_font(), true, name_w / k)
 	Kit.fit_words(nl, name_w, k)
 	nl.size_flags_horizontal = Control.SIZE_SHRINK_CENTER; nl.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(nl)
 	b.add_child(h)
@@ -942,41 +1028,58 @@ func _admiral_portrait(id, side: float) -> TextureRect:
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return tr
 
+# A portrait in a quiet steel bezel on the kit's corner (the painted 1:1 file, uncropped, inset pad px).
+func _portrait_bezel(id, side: float, pad: float) -> PanelContainer:
+	var p := PanelContainer.new()
+	var box := T3.frame_box(T3.UTILITY, k).duplicate() as StyleBoxTexture
+	for s in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]: box.set_content_margin(s, px(pad))
+	p.add_theme_stylebox_override("panel", box)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	p.add_child(_admiral_portrait(id, side))
+	return p
+
 func _admiral_card(id, w: float) -> Control:
 	var a: Dictionary = C.ADMIRALS[id]
 	var owned: bool = C.admiralOwned(id)
 	var picked: bool = C.picked_admiral == id
-	var card := vbox(3)
+	var card := vbox(4 if _desk_compact else 6)
 	card.custom_minimum_size.x = w
-	var select := kbtn("", "pickAdmiral", id, "tab_active" if picked else "tab")
-	if select == null:
-		select = Kit.button("", k, "quiet")
-		select.disabled = true
+	var found = _find(_acts, "pickAdmiral", id)
+	var select := Button.new()
+	select.disabled = found.is_empty() or found[2] == 0
+	T3.wire_pick(select, picked, k)
 	select.name = "AdmiralPortrait"
+	select.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	select.tooltip_text = str(a["d"])
 	if C.jt(a.get("cmd")): select.tooltip_text += "\n" + str(a.cmd.n) + ". " + _cmd_text(a.cmd, C.picked_faction)
+	if not found.is_empty():
+		var aa = found[1]
+		press_tag(select, "pickAdmiral", aa)
+		select.pressed.connect(func(): _campaign_action("pickAdmiral", aa))
+		Kit.wire_sound(select, cue_role("pickAdmiral", "tab"))
 	card.add_child(select)
-	var row := hbox(10)
+	var row := hbox(14)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	select.add_child(row)
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	row.offset_left = px(12)
 	row.offset_right = -px(12)
 	var side := 72 if _desk_compact else 92
-	row.add_child(_admiral_portrait(id, side))
-	var info := vbox(3)
+	row.add_child(_portrait_bezel(id, side, 3))
+	var info := vbox(2)
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(info)
-	var name_line := Kit.label(_admiral_title(id), 19, k, GS.TEXT, GS.medium(), false)
-	var doctrine := Kit.label(str(a.doc), 17, k, GS.TEXT2, GS.medium(), false)
+	var name_line := Kit.label(_admiral_title(id), 20, k, GS.TEXT if picked else GS.TEXT, GS.medium(), false)
+	var doctrine := Kit.label(str(a.doc), 18, k, GS.TEXT2, GS.medium(), false)
 	for line: Label in [name_line, doctrine]:
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info.add_child(line)
 	var fit := func():
-		select.custom_minimum_size.y = maxf(px(side + 20), info.get_combined_minimum_size().y + px(16))
+		select.custom_minimum_size.y = maxf(px(side + 6 + (22 if _desk_compact else 34)), info.get_combined_minimum_size().y + px(24))
 	info.minimum_size_changed.connect(fit)
 	fit.call()
 	var links := hbox(6)
@@ -986,52 +1089,136 @@ func _admiral_card(id, w: float) -> Control:
 		var unlock: String = "Unlock: " + C.numstr(a.cost) + " renown"
 		var buy := kbtn(unlock, "buyAdmiral", id, "link", 17)
 		links.add_child(buy if buy != null else lbl(unlock, 17, BONE3, null, false))
+	if links.get_child_count() == 0: links.custom_minimum_size.y = px(26)   # every tile keeps the same foot so rows line up
 	return card
 
-func _admiral_dossier(id, w: float, accent: Color) -> Control:
+func _admiral_dossier(id, w: float) -> Control:
 	var a: Dictionary = C.ADMIRALS[id]
+	var cmp := _desk_compact
 	var panel := PanelContainer.new()
 	panel.name = "AdmiralDossier"
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UiF2.recess(panel, k, 18, 14, accent)
-	var row := hbox(18)
-	panel.add_child(row)
-	var side := 168 if _desk_compact else 216
-	var portrait := _admiral_portrait(id, side)
-	portrait.name = "SelectedAdmiral"
-	row.add_child(portrait)
-	var body := vbox(6)
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(body)
-	var inner := w - px(side + 60)
-	body.add_child(Kit.label(_admiral_title(id).to_upper(), 30, k, GS.TEXT, Kit.head_font()))
-	body.add_child(Kit.label(str(a.doc), 18, k, accent, GS.medium()))
-	body.add_child(Kit.label(str(a.d), 18, k))
-	if C.jt(a.get("cmd")):
+	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	T3.frame(panel, T3.IDENTITY, k)
+	var body := vbox(4 if cmp else 22)
+	panel.add_child(body)
+	var top := hbox(18 if cmp else 26)
+	body.add_child(top)
+	var side := 160 if cmp else 220
+	var bezel := _portrait_bezel(id, side, 4)
+	bezel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	bezel.get_child(0).name = "SelectedAdmiral"
+	top.add_child(bezel)
+	var info := vbox(3 if cmp else 8)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(info)
+	info.add_child(Kit.label(_admiral_title(id).to_upper(), 26 if cmp else 32, k, GS.TEXT, Kit.head_font()))
+	info.add_child(Kit.label(str(a.doc).to_upper(), 18 if cmp else 20, k, T3.colour(&"act"), Kit.medium_font()))
+	info.add_child(Kit.label(str(a.d), 18, k, GS.TEXT))
+	if C.jt(a.get("cmd")):   # AD-3: Command in its own recess under an ember heading
 		var ct := _cmd_text(a.cmd, C.picked_faction)
-		var cmd_l := rich(c("Command:", BONE3) + " [b]" + esc(a.cmd.n) + "[/b]" + ("" if _desk_compact else ". " + c(esc(ct), GS.TEXT2)), 17)
-		cmd_l.tooltip_text = (ct + "\n" if _desk_compact else "") + "Gets stronger each round you hold it."
-		body.add_child(cmd_l)
-	var mastery := _mastery_bar(id, _desk_compact)
-	mastery.tooltip_text = str(mastery.get_meta("next_line", ""))
-	body.add_child(mastery)
-	var names = []; var sil = HBoxContainer.new(); sil.add_theme_constant_override("separation", px(10))
-	var n_ships = maxi(1, a["start"].size())
-	var sil_w = minf(float(px(90)), (inner - px(10) * (n_ships - 1)) / float(n_ships))   # the strip never widens its card
+		var well := PanelContainer.new()
+		well.name = "CommandWell"
+		T3.recess(well, k)
+		well.mouse_filter = Control.MOUSE_FILTER_PASS
+		well.tooltip_text = "Gets stronger each round you hold it."
+		var wv := vbox(0 if cmp else 2)
+		well.add_child(wv)
+		wv.add_child(Kit.label(("Command: " + str(a.cmd.n)).to_upper(), 18, k, T3.colour(&"act"), Kit.medium_font(), false))
+		if ct != "": wv.add_child(Kit.label(ct, 18, k, GS.TEXT))
+		info.add_child(well)
+	info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
+	info.add_child(_desk_mastery(id))
+	body.add_child(_fleet_well(a, w - px(44)))
+	return panel
+
+# Mastery as AD-4 draws it: MASTERY l/n with the next unlock on the right, one recessed steel-rimmed cell per level on
+# the kit's level gauge (the next one filling, in VERD), and the bench line under it.
+func _desk_mastery(id) -> Control:
+	var m := _mastery_state(id)
+	var v := vbox(3 if _desk_compact else 6)
+	v.name = "Mastery"
+	var head := hbox(16)
+	head.add_child(Kit.label(str(m.label).to_upper(), 18, k, GS.TEXT, Kit.medium_font(), false))
+	var r := Kit.label(str(m.right), 18, k, GS.TEXT2, Kit.medium_font())
+	r.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(r)
+	v.add_child(head)
+	var cells: int = maxi(1, int(m.cells))
+	var done: int = int(m.done)
+	var fill := clampf((float(done) + (float(m.f) if done < cells else 0.0)) / float(cells), 0.0, 1.0)
+	var b := T3.level_gauge(k, cells, fill, 12.0 if _desk_compact else 14.0)   # progress, not an action: VERD
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(b)
+	v.add_child(Kit.label(_bench_line(id), 18, k, GS.TEXT3))
+	return v
+
+# AD-3: the starting fleet in one recess, the real silhouettes (the KEEL strip's art) over a hex floor between
+# calibration ticks. The names are on the hover.
+func _fleet_well(a: Dictionary, w: float) -> Control:
+	var cmp := _desk_compact
+	var well := PanelContainer.new()
+	well.name = "StartingFleet"
+	T3.recess(well, k)
+	var names := []
+	var tex := []
 	for t in a["start"]:
 		var hid = C.equivHull(t, C.picked_faction); var H = C.HULLS[hid]; names.append(str(H["n"]))
-		var tex = Kit.silhouette(load("res://render/hull_table.gd").code_for(str(H.get("fac", C.picked_faction)), str(H.get("cls", ""))))
-		if tex != null:
-			var st = TextureRect.new(); st.texture = tex; st.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; st.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			var sh = float(px(26)); var asp = float(tex.get_width()) / maxf(1.0, float(tex.get_height()))
-			st.custom_minimum_size = Vector2(minf(clampf(sh * asp, sh, px(90)), sil_w), sh); st.modulate = GS.TEXT2; st.mouse_filter = Control.MOUSE_FILTER_IGNORE; sil.add_child(st)
-	var _sf_ch: bool = str(C.picked_faction) == "chorus"
-	var fl = VBoxContainer.new(); fl.add_theme_constant_override("separation", px(4)); fl.tooltip_text = ("Starting bio-fleet: " if _sf_ch else "Starting fleet: ") + ", ".join(PackedStringArray(names)); fl.mouse_filter = Control.MOUSE_FILTER_PASS
-	fl.add_child(Kit.label(("STARTING BIO-FLEET  " + str(names.size()) + " BIO-SHIPS") if _sf_ch else ("STARTING FLEET  " + str(names.size()) + " SHIPS"), 17, k, GS.TEXT3, Kit.medium_font(), false))
-	if sil.get_child_count() > 0: fl.add_child(sil)
-	else: fl.add_child(Kit.label(", ".join(PackedStringArray(names)), 17, k, GS.TEXT2, null, true, inner / k))
-	body.add_child(fl)
-	return panel
+		tex.append(Kit.silhouette(load("res://render/hull_table.gd").code_for(str(H.get("fac", C.picked_faction)), str(H.get("cls", "")))))
+	var chorus: bool = str(C.picked_faction) == "chorus"
+	well.tooltip_text = ("Starting bio-fleet: " if chorus else "Starting fleet: ") + ", ".join(PackedStringArray(names))
+	well.mouse_filter = Control.MOUSE_FILTER_PASS
+	var v := vbox(2 if cmp else 8)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	well.add_child(v)
+	var head := hbox(14)
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(Kit.label("STARTING BIO-FLEET" if chorus else "STARTING FLEET", 18, k, GS.TEXT, Kit.medium_font(), false))
+	head.add_child(Kit.label(str(names.size()) + (" BIO-SHIPS" if chorus else " SHIPS"), 18, k, GS.TEXT2, Kit.medium_font(), false))
+	v.add_child(head)
+	var bay := PanelContainer.new()   # the floor: the hex tile behind, the ticks and ships over it
+	bay.name = "FleetBay"
+	bay.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	bay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(bay)
+	bay.add_child(T3.hex_floor(k))
+	var sh := float(px(34 if cmp else 60))
+	var lane := hbox(0)
+	lane.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bay.add_child(lane)
+	lane.add_child(T3.calibration_edge(k, 34.0 if cmp else 64.0, 1))
+	var n_ships := maxi(1, names.size())
+	var inner := w - px(32) - px(18)
+	var slot := inner / float(n_ships)
+	var shown := 0
+	for i in names.size():
+		var t: Texture2D = tex[i]
+		if t == null: continue
+		lane.add_child(spacer())
+		var st := TextureRect.new()
+		st.name = "Ship%d" % i
+		st.texture = t
+		st.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		st.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		var asp := float(t.get_width()) / maxf(1.0, float(t.get_height()))
+		st.custom_minimum_size = Vector2(minf(sh * asp, slot * 0.8), sh)
+		st.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		st.modulate = T3.colour(&"text_quiet")
+		st.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		st.tooltip_text = names[i]
+		lane.add_child(st)
+		shown += 1
+	if shown == 0:
+		var nl := Kit.label(", ".join(PackedStringArray(names)), 18, k, GS.TEXT2)
+		nl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		lane.add_child(nl)
+	else:
+		lane.add_child(spacer())
+	lane.add_child(T3.calibration_edge(k, 34.0 if cmp else 64.0, -1))
+	bay.custom_minimum_size.y = sh + px(10 if cmp else 26)
+	return well
 
 func _run_opts_summary() -> String:
 	var bits = []
@@ -1105,25 +1292,33 @@ func _face(id) -> Texture2D:
 func _cmd_text(cmd, fac) -> String:
 	var t = C.CMD_TEXT.get(cmd["id"])
 	return str(t.get(fac, "")) if t != null else ""
-func _mastery_bar(id, short := false) -> Control:
+# The words and fill of an admiral's mastery (or capstone mastery), for any bar: label, the next unlock (right), f (the
+# fill toward the next level), cells (levels in all) and done (levels reached).
+func _mastery_state(id) -> Dictionary:
 	var l = C.masteryLevel(id); var x = C.masteryXP(id); var thresholds = C.masteryThresholds(id); var nx = thresholds[l + 1] if l + 1 < thresholds.size() else null
 	var tree = C.LINEAGE_TREES.has(id); var build = C.lineageBuild(id) if tree else null; var has_cap = build != null and build["capstone"] != null
-	var label = ""; var right = ""; var f = 1.0
+	var label = ""; var right = ""; var f = 1.0; var cells = thresholds.size() - 1; var done = l
 	if has_cap:
 		var cm = C.capstoneMasteryLevel(id); var cm_next = C.capstoneMasteryNext(id)
 		var base = float(C.CAPSTONE_MASTERY_XP[cm - 1]) if cm > 0 else float(thresholds[thresholds.size() - 1])
 		label = "Capstone mastery " + str(cm) + "/" + str(C.CAPSTONE_MASTERY_XP.size())
 		right = (C.numstr(x) + "/" + C.numstr(cm_next) + ": next " + str(C.capstoneMasteryPerk(cm + 1)["n"]).to_lower()) if cm_next != null else "fully mastered"
 		f = min(1.0, (x - base) / (float(cm_next) - base)) if cm_next != null else 1.0
+		cells = C.CAPSTONE_MASTERY_XP.size(); done = cm
 	else:
 		label = "Mastery " + str(l) + "/" + str(thresholds.size() - 1)
 		right = (C.numstr(x) + "/" + C.numstr(nx) + ": next " + str(C.masteryPerk(l + 1)["n"]).to_lower()) if nx != null else ("Level 8 reached: choose a Command evolution" if tree else "mastered")
 		f = min(1.0, (x - float(thresholds[l])) / (float(nx) - float(thresholds[l]))) if nx != null else 1.0
+	return {"label": label, "right": right, "f": f, "cells": cells, "done": done}
+func _bench_line(id) -> String:   # the XP an admiral earns while another flies
+	return ("Priority: 50%" if C.META["heirs"].get(C.or_(C.ADMIRALS[id].get("fac"), "voidsworn")) == id else "Shadow: 25%") + " XP while benched"
+func _mastery_bar(id, short := false) -> Control:
+	var m := _mastery_state(id)
 	var v = vbox(3)
-	v.add_child(rich(c(label, BONE) + ("" if short else " " + c(right, BONE3)), 17))
-	if short: v.set_meta("next_line", right)   # the desk's narrow card shows the next unlock on hover
-	var b = GS.seg_bar(k, f, VERD, GS.BAR_TRACK, 6, 10); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL; v.add_child(b)   # progress, not an action: VERD
-	v.add_child(lbl(("Priority: 50%" if C.META["heirs"].get(C.or_(C.ADMIRALS[id].get("fac"), "voidsworn")) == id else "Shadow: 25%") + " XP while benched", 17, BONE3))
+	v.add_child(rich(c(m.label, BONE) + ("" if short else " " + c(m.right, BONE3)), 17))
+	if short: v.set_meta("next_line", m.right)   # a narrow card shows the next unlock on hover
+	var b = GS.seg_bar(k, m.f, VERD, GS.BAR_TRACK, 6, 10); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL; v.add_child(b)   # progress, not an action: VERD
+	v.add_child(lbl(_bench_line(id), 17, BONE3))
 	return v
 func _run_options() -> Control:
 	var v = vbox(10)

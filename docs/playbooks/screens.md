@@ -290,6 +290,9 @@ utility frame, no rail and no tray, the four groups in their order, rows at the 
 (never under 35) so the drawer fits at Larger, `Esc Back` beside the ember Done, and Key bindings (View keys) at the foot of
 Battle. Until #1454 KEY-1 builds the rebinding screen, View keys opens How to play straight on its Keys topic
 (`title.gd` `open_key_bindings()` and the label, which KEY-1 replaces). It locks in with `Kit.enter`, instant under Reduce motion.
+Progress toward an unlock (admiral mastery, issue 3891 run 2) is `Kit.level_gauge(k, cells, fill)`: one recessed,
+steel-rimmed cell per level (baked `t3_gauge_slot`) with the VERD fill (`t3_gauge_fill`, `Kit.colour(&"progress")`), never
+a flat `GS.seg_bar` on a Tier 3 face.
 Timings live in the kit's motion table, never in a screen. Check:
 `godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
 `ui/theme/t3/t3_kit_demo.gd`.

@@ -28,6 +28,10 @@ extends RefCounted
 ##                            On or Off beside it, the recessed slider with ticks along its ember fill and a steel thumb, a
 ##                            settings row with its hairline (dimmed words when the control is disabled) and a section
 ##                            head over a fine engraved tick rule.
+##   wire_pick(b, picked, k)  a command button resting on the ember-rimmed active art while picked (a tab, a tile).
+##   recess(panel, k)         a non-button recessed trough that holds read-outs (a Command line, a fleet strip).
+##   hex_floor(k)             a dark floor of engraved board hexes, repeating, to lay inside a recess.
+##   calibration_edge(k, h)   a short vertical ladder of calibration ticks for the inner edge of a recess.
 ##
 ## Utility versus identity (check 5): UTILITY for Settings, key hints, save and load, accessibility and raw hit % tables;
 ## IDENTITY for the active ship deck, the pinned target card, the shipyard arc bench and the sector jump map.
@@ -42,6 +46,7 @@ const ScarBar := preload("res://ui/theme/t3/t3_scar_bar.gd")
 const Divider := preload("res://ui/theme/t3/t3_divider.gd")
 const ArcWedge := preload("res://ui/theme/t3/t3_arc_wedge.gd")
 const CalibRing := preload("res://ui/theme/t3/t3_calibration_ring.gd")
+const CalibEdge := preload("res://ui/theme/t3/t3_calibration_edge.gd")
 
 const ART_DIR := "res://ui/theme/t3/"
 const ART_SCALE := 3.0   # the baked PNGs are 3x the design size
@@ -108,6 +113,12 @@ const ART_SPECS := {
 	"t3_slider_thumb": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
 	"t3_slider_thumb_hover": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
 	"t3_slider_thumb_disabled": {"size": Vector2(12, 24), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	# issue 3891 (Admiral Desk): a non-button recess and a repeating hex floor (a tile, not a 9-patch)
+	"t3_recess": {"size": Vector2(120, 80), "margins": [18.0, 14.0, 18.0, 14.0], "pad": [16.0, 12.0, 16.0, 12.0]},
+	"t3_hex_floor": {"size": Vector2(24, 42), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0], "tile": true},
+	# issue 3891 run 2: the level gauge's steel-rimmed cell and its VERD progress fill
+	"t3_gauge_slot": {"size": Vector2(32, 14), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_gauge_fill": {"size": Vector2(32, 14), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 0.0, 0.0, 0.0]},
 }
 # Thin marks with no solid face (issue 3892), served only as icons through art_texture(): the slider's engraved tick and
 # the value box's step chevron (baked white; tint by meaning).
@@ -134,6 +145,7 @@ const MEANING := {
 	&"groove": UiF2.TROUGH_BG,      # the dark of a groove or a recess
 	&"face": UiF2.OBSIDIAN_BG,
 	&"track": UiF2.BAR_TRACK,
+	&"progress": GS.VERD,           # progress toward an unlock (mastery levels): not an action, so never ember
 }
 
 static func colour(meaning: StringName) -> Color:
@@ -574,6 +586,49 @@ static func scar_bar(k: float, meaning: StringName = &"hull", value := 1.0, cell
 	return bar
 
 
+# A level gauge (issue 3891 run 2, the desk's Mastery): one recessed, steel-rimmed cell per level (authored
+# t3_gauge_slot art) with a gap between cells, the earned levels and the next one's progress filled with the authored
+# VERD fill (t3_gauge_fill). fill is 0..1 across all the cells; a partly filled cell is cut cleanly at its fraction.
+static func level_gauge(k: float, cells: int, fill: float, h := 14.0, gap := 6.0) -> HBoxContainer:
+	cells = maxi(1, cells)
+	fill = clampf(fill, 0.0, 1.0)
+	var row := HBoxContainer.new()
+	row.name = "T3LevelGauge"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", px(gap, k))
+	row.set_meta("t3_style", &"gauge")
+	row.set_meta("t3_fill", fill)
+	var slot := art_box("t3_gauge_slot", k)
+	var lit := art_box("t3_gauge_fill", k)
+	for i in cells:
+		var cell := Panel.new()
+		cell.name = "GaugeCell%d" % i
+		cell.custom_minimum_size = Vector2(px(12.0, k), px(h, k))
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.add_theme_stylebox_override("panel", slot)
+		row.add_child(cell)
+		var f := clampf(fill * cells - i, 0.0, 1.0)
+		cell.set_meta("t3_fill", f)
+		if f <= 0.0:
+			continue
+		# the fill is always drawn at the cell's full size and clipped at its fraction, so the 9-patch never squashes
+		var clip := Control.new()
+		clip.name = "Fill"
+		clip.clip_contents = true
+		clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		clip.anchor_bottom = 1.0
+		clip.anchor_right = f
+		cell.add_child(clip)
+		var face := Panel.new()
+		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		face.add_theme_stylebox_override("panel", lit)
+		face.anchor_bottom = 1.0
+		face.anchor_right = 1.0 / f
+		clip.add_child(face)
+	return row
+
+
 # ---------------------------------------------------------------- motifs (check 2)
 # fine: the ST-4 rule under headings, a groove with dense engraved ticks (six to a hex step, the sixth lit).
 static func tick_divider(k: float, style: StringName = IDENTITY, fine := false) -> Control:
@@ -838,3 +893,46 @@ static func section_head(text: String, k: float) -> VBoxContainer:
 	v.add_child(l)
 	v.add_child(tick_divider(k, UTILITY, true))
 	return v
+
+
+# ---------------------------------------------------------------- picks, recesses and floors (issue 3891, the Admiral Desk)
+# A command button that is also a pick (a faction tab, an admiral tile): button(), and while picked its resting and hover
+# art is the kit's active command button (the ember rim). A press still sinks into the pressed art for the detent.
+static func wire_pick(b: Button, picked: bool, k := 1.0, size_px := 18.0) -> Button:
+	button(b, k, "cmd", size_px)
+	b.set_meta("t3_picked", picked)
+	if picked:
+		var boxes: Dictionary = b.get_meta("t3_boxes")
+		var lit := art_box(_cmd_name("cmd", "active"), k)
+		boxes["normal"] = lit
+		boxes["hover"] = lit
+		b.add_theme_stylebox_override("normal", lit)
+		b.add_theme_stylebox_override("hover", lit)
+	return b
+
+
+# A recessed trough for read-outs that are not buttons: chamfered at the kit's angle, its walls lit from the upper left.
+static func recess(panel: PanelContainer, k := 1.0) -> PanelContainer:
+	panel.add_theme_stylebox_override("panel", art_box("t3_recess", k))
+	panel.set_meta("t3_style", &"recess")
+	return panel
+
+
+# A dark floor of engraved board hexes (pointy-top, the board's own), repeating at the design size times k.
+static func hex_floor(k := 1.0) -> TextureRect:
+	var tr := TextureRect.new()
+	tr.name = "T3HexFloor"
+	tr.texture = art_texture("t3_hex_floor", k)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_TILE
+	tr.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return tr
+
+
+# A short vertical ladder of calibration ticks for a recess's inner edge (UI geometry, like the divider's ticks).
+# side: 1 when the ticks point right (a left edge), -1 when they point left (a right edge).
+static func calibration_edge(k: float, height := 60.0, side := 1) -> Control:
+	var e := CalibEdge.new()
+	e.setup(k, height, side)
+	return e
