@@ -63,11 +63,16 @@ for v in VIEWS:
         nm = v; d, sz, aspect = PRESET[v]; d = d.normalized(); c = ctr
     cam = bpy.data.cameras.new(nm); o = bpy.data.objects.new(nm, cam); sc.collection.objects.link(o)
     o.location = c + d * 60
-    up = Vector((0, 0, 1)) if abs(d.z) < 0.95 else Vector((-1, 0, 0)) if d.z > 0 else Vector((-1, 0, 0))
     o.rotation_euler = (-d).to_track_quat('-Z', 'Y').to_euler()
     if abs(d.z) > 0.95:
-        # top and below: bow LEFT, as the sheets show
-        o.rotation_euler = (0, 0, math.radians(180)) if d.z > 0 else (math.radians(180), 0, math.radians(180))
+        # steep views (top, below, a close crop from nearly straight above or below): look along -d at c, bow LEFT as the sheets
+        # show (screen right is -X). Neon r1: the old fixed straight-up turn ignored a crop's lean, so 3938_C10_aftbelow
+        # (d leaning aft and to starboard) looked past the ship at blank grey. For top and below this gives the same turn.
+        f = -d
+        r = Vector((-1, 0, 0)); r = (r - f * r.dot(f)).normalized()
+        u = r.cross(f)
+        from mathutils import Matrix
+        o.rotation_euler = Matrix((r, u, -f)).transposed().to_euler()
     cam.type = 'ORTHO'; cam.ortho_scale = sz
     cam.clip_start = 0.1; cam.clip_end = 200; sc.camera = o
     sc.render.resolution_x = int(RES * aspect); sc.render.resolution_y = RES
