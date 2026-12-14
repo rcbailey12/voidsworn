@@ -342,7 +342,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	var hit_cap: float = float(RS.HIT_CAP)
 	var raw_hit: float = float(w.get("acc", 0)) + float(derived.get("aim", 0))
 	var base_hit: int = int(clampf(RS.JSM.jsround(raw_hit), hit_floor, hit_cap))   # at 1 hex, before the target's evasion
-	var best_cost: float = float(R.nearRangeCost({"fx": fx}, w, opt_range))   # R560: distance costs inside best range too
+	var best_cost: float = float(R.nearRangeCost({"fx": fx}, w, opt_range))   # R560: distance costs inside nominal range too, so 1 hex always beats nominal
 	var best_hit: int = int(clampf(RS.JSM.jsround(raw_hit - best_cost), hit_floor, hit_cap))
 	var falloff: float = float(w.get("fall", 0.0))
 	var crit_pct: int = int(round(float(w.get("crit", 0)) + float(derived.get("crit", 0))))
@@ -377,7 +377,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	elif ion_mult > 1.0:
 		parts.append("%sx vs shields" % C.numstr(snappedf(ion_mult, 0.1)))
 	if opt_range < max_range and pierce_pct == 0 and armor_pierce_pct == 0 and ion_mult <= 1.0:
-		parts.append("Range %d (best %d)" % [max_range, opt_range])
+		parts.append("Range %d (nominal %d)" % [max_range, opt_range])
 	else:
 		parts.append("Range %d" % max_range)
 	if reload_cd > 0:
@@ -401,7 +401,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		arc_line += "\n%s: %d%% damage outside the normal %s" % [_module_name_with(C, "chaser", "Swivel Arc Mounts"), -pen, arc_words(span)]
 	var hit_line := "Hit before evasion and cover: %d%% at 1 hex" % base_hit
 	if opt_range > 1:
-		hit_line += ", %d%% at best range %d" % [best_hit, opt_range]
+		hit_line += ", %d%% at nominal range %d" % [best_hit, opt_range]
 	if opt_range < max_range and falloff > 0.0:
 		hit_line += ", then -%s%% a hex out to %d" % [C.numstr(falloff), max_range]
 	hit_line += " (always %d%% to %d%%)" % [int(hit_floor), int(hit_cap)]
@@ -409,7 +409,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		"%s · %s" % [str(w.get("n", "Weapon")), arc_label],
 		arc_line,
 		"Volley: %d x %s = %s" % [shots, per_shot_str, dmg_str],
-		"Range: up to %d hexes (best at %d)" % [max_range, opt_range],
+		"Range: up to %d hexes (nominal %d: closer is always a little easier, steeper falloff starts past it)" % [max_range, opt_range],
 		hit_line,
 	])
 	if crit_pct > 0:

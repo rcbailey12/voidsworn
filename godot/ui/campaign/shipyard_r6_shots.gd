@@ -442,7 +442,8 @@ func _check_hull_state(yard: Yard, ship: Dictionary, want_low: bool) -> bool:
 	if lbl == null or lbl.text != text:
 		printerr("shipyard_r6_shots: FAIL hull readout %s not found for %s" % [text, str(ship["name"])])
 		return false
-	var low: bool = lbl.get_theme_color("font_color") == GS.HULL_LOW
+	var ink: Color = lbl.get_theme_color("font_color")
+	var low: bool = ink == GS.HULL_LOW or ink == SYTheme.HULL_LOW_BENCH   # r8: the gunmetal bench draws warning in HULL_LOW_BENCH (5.4:1)
 	if low != want_low:
 		printerr("shipyard_r6_shots: FAIL %s hull %s (%d%%) reads warning=%s, expected %s" % [str(ship["name"]), text, int(round(float(ship["hp"]) / full * 100.0)), str(low), str(want_low)])
 		return false

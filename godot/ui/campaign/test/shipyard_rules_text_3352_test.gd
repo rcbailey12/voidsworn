@@ -85,6 +85,7 @@ func _run() -> void:
 
 # ---------------------------------------------------------------- 1, 2, 4: every weapon of every test hull
 func _check_weapon_words() -> void:
+	var nominal_below_1hex := 0
 	for ship in C.RUN["fleet"]:
 		var d: Dictionary = C.derive(ship)
 		for w in d["weapons"]:
@@ -101,6 +102,14 @@ func _check_weapon_words() -> void:
 			check(int(info["best_hit"]) == at_best, "%s best-range hit %d%% equals rules.hitChance %d%%" % [tag, int(info["best_hit"]), at_best])
 			check(str(info["summary_line"]).contains("%d%% hit at %d" % [at_best, int(info["opt_range"])]), "%s row prints the battle hit at best range: %s" % [tag, info["summary_line"]])
 			check(tip.contains("%d%% at 1 hex" % at1), "%s hover prints the battle hit at 1 hex" % tag)
+			# Artoo, PR 3873: the nominal range is where steeper falloff starts, not the best chance to hit (R560: 1 hex is easier)
+			check(not tip.contains("best") and not str(info["summary_line"]).contains("best"), "%s never calls the nominal range the best: %s" % [tag, _one_line(tip)])
+			if int(info["opt_range"]) > 1:
+				check(tip.contains("%d%% at nominal range %d" % [at_best, int(info["opt_range"])]), "%s hover names the nominal-range hit: %s" % [tag, _one_line(tip)])
+				check(tip.contains("steeper falloff starts past it"), "%s hover explains nominal as where steeper falloff starts" % tag)
+				check(at_best <= at1, "%s nominal-range hit %d%% is never above the 1-hex hit %d%% (R560)" % [tag, at_best, at1])
+				if at_best < at1:
+					nominal_below_1hex += 1
 			check(tip.contains("(always %d%% to %d%%)" % [int(rules.HIT_FLOOR), int(rules.HIT_CAP)]), "%s hover names the battle's hit limits" % tag)
 			check(not tip.contains("99%"), "%s hover never names 99%%" % tag)
 			if str(w["k"]) == "flak":
@@ -114,6 +123,8 @@ func _check_weapon_words() -> void:
 				check(tip.contains(pd_rocket), "%s rocket intercept words: protected-ship range, PD_INTERCEPT_CHANCE, misses free: %s" % [tag, _one_line(tip)])
 				check(tip.contains(pd_wing), "%s wing intercept words: attacking-wing range, spends one intercept: %s" % [tag, _one_line(tip)])
 				pd_checked += 1
+	# the protected case: a farther nominal example with lower odds than 1 hex, so "best" would be wrong
+	check(nominal_below_1hex > 0, "at least one weapon hits less at its nominal range than at 1 hex (got %d)" % nominal_below_1hex)
 
 
 func _check_swivel_words() -> void:
@@ -225,7 +236,8 @@ func _check_screen() -> void:
 	check(hull_meter != null, "the hull meter is built")
 	for l in yard.find_children("*", "Label", true, false):
 		if l.text == "%s/%s" % [C.hull_text(yard.selected["hp"]), C.hull_text(C.derive(yard.selected)["maxHp"])]:
-			check(l.get_theme_color("font_color") != GS.HULL_LOW, "a 99% hull readout is not drawn in the danger colour")
+			var ink: Color = l.get_theme_color("font_color")
+			check(ink != GS.HULL_LOW and ink != SYTheme.HULL_LOW_BENCH, "a 99% hull readout is not drawn in the danger colour (battle or bench ink)")
 	# four stat readouts with no frame, hover words from rules
 	var tiles := yard.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_stat_tile"))
 	check(tiles.size() == 4, "four stat readouts (got %d)" % tiles.size())
