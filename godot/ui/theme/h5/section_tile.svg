@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <!-- H8-5 section status tile. Top: light raised state plate, tinted by section state in code (intact cream,
+       damaged amber). Bottom: a dark recessed label band, so the section name reads in light text on dark. -->
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e2ded6"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="48" height="48" rx="2" fill="#0b0a09"/>
+  <rect x="1" y="1" width="46" height="20" rx="1.5" fill="url(#face)"/>
+  <rect x="1" y="1" width="46" height="2" fill="#ffffff"/>
+  <rect x="1" y="1" width="2" height="20" fill="#ffffff" fill-opacity="0.7"/>
+  <rect x="1" y="19" width="46" height="2" fill="#8f8a80"/>
+  <rect x="45" y="1" width="2" height="20" fill="#a39e94"/>
+  <rect x="1" y="22" width="46" height="25" fill="#14110f"/>
+  <rect x="1" y="22" width="46" height="1" fill="#050404"/>
+  <rect x="1" y="46" width="46" height="1" fill="#3a342e" fill-opacity="0.8"/>
+</svg>

@@ -379,8 +379,9 @@ sheet ship. Issue 1036 sets the Sunward parameters for [the shared satin finish]
   `glow_vertex`, `engine_glow_nodes`); the slits, louvres and frost points are flat lights (`p3_window`, `p3_vent`,
   `p3_frost`, never named `p3_glow`, which export7 keeps for the map's surface), all marked `ps_glow`. The frost points are the
   sheet's own lamps on the blade's edge: `RUNNING_LIGHTS` is None and no `lights.json` is written;
-- decals (sunward.md 4): frost-white markings only (`#e7f4ff`), never a plate family: the half-sun crest on the forward deck,
-  a spine line, deck row numbers on each broadside, heat-shed marks beside the spire roots; worn, and edge wear runs over them;
+- decals (sunward.md 4): frost-white markings only (`#e7f4ff`), never a plate family: a spine line,
+  deck row numbers on each broadside, heat-shed marks beside the spire roots; worn, and edge wear runs over them (the half-sun
+  insignia is no decal: issue 3829 models it as raised bronze on its own deck plate, `kits/voidsworn/warm_shell.py` `_sun_plaque`);
   about `FROST_CAP` 0.06 of any visible face (R555: a warning line over it, never a fail);
 - the liner is sunward.md's dark warm liner; the reactor core keeps its ember light.
 

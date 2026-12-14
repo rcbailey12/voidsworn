@@ -46,7 +46,7 @@ func key(code: Key) -> void:
 
 func find_button(host: Node, title: String) -> Button:
 	for n in host.find_children("*", "Button", true, false):
-		if n.is_visible_in_tree() and (n.text == title or n.get_meta("disclosure", "") == title):
+		if n.is_visible_in_tree() and (n.text == title or n.get_meta("disclosure", "") == title or n.get_meta("link_text", "") == title):   # link_text: a kit key hint (issue 3894)
 			return n
 	return null
 

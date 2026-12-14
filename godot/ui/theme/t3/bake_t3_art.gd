@@ -4,12 +4,13 @@ extends SceneTree
 ## This is the authoring step, not runtime code: it lights each frame once (raised bevel lit from the upper left,
 ## groove, recessed inset, brushed gunmetal face with grain) at 3x the design size with 4x4 supersampling, and the game
 ## only loads the PNGs. Re-run it after changing a profile below, then re-import:
-##   godot --headless --path godot --script res://ui/theme/t3/bake_t3_art.gd
+##   godot --headless --path godot --script res://ui/theme/t3/bake_t3_art.gd [-- t3_recess,t3_hex_floor]
 ##
 ## Corners are 60-degree hex chamfers: the cut runs at 30 degrees off horizontal, the slant of a pointy-top hex side on
 ## the board, so every cut meets the vertical edge at the hex's own 120-degree corner.
 
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")   # VERD: the kit's progress meaning (T3Kit.MEANING &"progress")
 const OUT_DIR := "res://ui/theme/t3/"
 const SCALE := 3          # master art is 3x the design size (k up to 2.2 samples down, never up past 1.4x)
 const SS := 4             # 4x4 supersamples per pixel
@@ -57,6 +58,14 @@ const PIECES := {
 	"t3_slider_thumb": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "normal"},
 	"t3_slider_thumb_hover": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "hover"},
 	"t3_slider_thumb_disabled": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "disabled"},
+	# issue 3891 (Admiral Desk AD-4): a non-button recess and the fleet well's hex floor
+	"t3_recess": {"size": Vector2(120, 80), "chamfer": 12.0, "kind": "well", "state": "recess"},
+	"t3_hex_floor": {"size": Vector2(24, 42), "kind": "hex_floor"},
+	# issue 3891 run 2 (Neon FIX FIRST 7684262803): the level gauge (the desk's Mastery). One recessed cell per level with
+	# a crisp steel rim on all four sides (brighter on the lower lip that catches the light), a dark cut and a deep floor;
+	# the progress fill is VERD (progress is not an action), inset 2 px so the rim shows round it.
+	"t3_gauge_slot": {"size": Vector2(32, 14), "chamfer": 2.0, "kind": "slot", "state": "gauge"},
+	"t3_gauge_fill": {"size": Vector2(32, 14), "chamfer": 1.5, "kind": "fill", "state": "progress", "inset": 2.0},
 }
 
 # Thin marks with no solid face (issue 3892), baked from their strokes at the same 3x with the same supersampling.
@@ -95,7 +104,13 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _initialize() -> void:
+	# `-- name1,name2` bakes only those pieces (the rest keep their PNGs untouched)
+	var only := PackedStringArray()
+	for a in OS.get_cmdline_user_args():
+		only.append_array(a.split(",", false))
 	for name in PIECES:
+		if not only.is_empty() and not only.has(name):
+			continue
 		var p: Dictionary = PIECES[name]
 		var img := _bake(p)
 		var path := ProjectSettings.globalize_path(OUT_DIR + name + ".png")
@@ -209,6 +224,11 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 				"disabled":
 					lip = _shade(UiF2.STEEL_MUTED, 0.9)
 					shadow = 0.25
+				"recess":     # a trough that holds read-outs, not a button: a deeper wall and a darker floor
+					wall += 2.0
+					shadow = 0.75
+					face_top = UiF2.TROUGH_BG.lightened(0.025)
+					face_bot = UiF2.TROUGH_BG.darkened(0.10)
 			if p["kind"] == "key" and state != "pressed":
 				ember_lip *= 0.6
 			# an order well (issue 3918) stands a raised steel lip ring round its drop; a key keeps its thin lip
@@ -380,6 +400,8 @@ func _control_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float)
 	var f := clampf(q.y / sz.y, 0.0, 1.0)
 	match p["kind"]:
 		"slot":
+			if state == "gauge":
+				return _gauge_slot(q, sz, t, lit)
 			# a recess cut into the panel: the lower lip catches the upper-left light, the upper lip falls into shadow,
 			# then a dark cut and the inner walls (the wall under the top edge in shadow, the one over the bottom lit)
 			if t < 1.0:
@@ -407,10 +429,18 @@ func _control_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float)
 				face = face.darkened(0.25)
 			return face
 		"fill":
-			# the ember fill: a hot core along its top, deep ember at the foot, a lit top edge
+			# the ember fill: a hot core along its top, deep ember at the foot, a lit top edge. The progress fill (the
+			# level gauge) runs the same profile in VERD.
+			var core := UiF2.EMBER_CORE
+			var mid := UiF2.EMBER
+			var deep := UiF2.EMBER_DEEP
+			if state == "progress":
+				core = GS.VERD.lightened(0.38)
+				mid = GS.VERD
+				deep = GS.VERD.darkened(0.42)
 			if t < 0.6:
-				return UiF2.EMBER_DEEP.darkened(0.35)
-			var face := UiF2.EMBER_CORE.lerp(UiF2.EMBER, f / 0.4) if f < 0.4 else UiF2.EMBER.lerp(UiF2.EMBER_DEEP, (f - 0.4) / 0.6)
+				return deep.darkened(0.35)
+			var face := core.lerp(mid, f / 0.4) if f < 0.4 else mid.lerp(deep, (f - 0.4) / 0.6)
 			if t < 1.4 and n.y < -0.5:
 				face = face.lightened(0.22)
 			return face
@@ -484,6 +514,22 @@ func _seg_dist(q: Vector2, a: Vector2, b: Vector2) -> float:
 
 # A raised command button keeps SHADOW design px at its bottom for the drop shadow; pressed and disabled sit flush
 # (pressed drops 1 px into the space instead), and keycaps carry their depth in the front lip.
+# The level gauge's cell (issue 3891 run 2): a steel rim all round, lit most on the lower and right lips (they face the
+# upper-left light across the cut) and never darker than the kit's steel border on the shadowed ones, so every cell edge
+# reads crisp against the dossier face; then a dark cut, a short shadowed inner wall and a deep floor.
+func _gauge_slot(q: Vector2, sz: Vector2, t: float, lit: float) -> Color:
+	if t < 1.2:
+		return UiF2.STEEL_BORDER.lerp(UiF2.STEEL_LIGHT, clampf(0.36 - 0.42 * lit, 0.16, 0.72))
+	if t < 1.8:
+		return Color("#030406")
+	var face := _face(q, sz, Color("#07090c"), Color("#0d1014"), 0.005)
+	var wall := 2.2
+	if t < 1.8 + wall:
+		var w := 1.0 - (t - 1.8) / wall
+		face = _shade(face, 1.0 - 0.6 * w * lit) if lit > 0.0 else face.lightened(0.08 * w * -lit)
+	return face
+
+
 func _shape_size(p: Dictionary) -> Vector2:
 	var sz: Vector2 = p["size"]
 	if p["kind"] == "cmd":
@@ -502,6 +548,8 @@ func _casts_shadow(p: Dictionary) -> bool:
 
 
 func _bake(p: Dictionary) -> Image:
+	if p["kind"] == "hex_floor":
+		return _bake_hex_floor(p)
 	var sz: Vector2 = p["size"]
 	var c: float = p["chamfer"]
 	_rng.seed = hash(str(p))
@@ -544,4 +592,43 @@ func _bake(p: Dictionary) -> Image:
 				img.set_pixel(x, y, Color(sc.r, sc.g, sc.b, a / n))
 			else:
 				img.set_pixel(x, y, Color(0, 0, 0, 0))
+	return img
+
+
+# The fleet well's floor (issue 3891): engraved pointy-top board hexes on a transparent ground, one repeating tile of
+# size W x H (H = 3 r, W = sqrt(3) r rounded to whole design px, so the tile repeats with no seam). Each cell is the
+# Voronoi cell of its centre, so a line is where the two nearest centres are equally near.
+func _bake_hex_floor(p: Dictionary) -> Image:
+	var sz: Vector2 = p["size"]
+	var centres: Array[Vector2] = []
+	for ty in range(-1, 2):
+		for tx in range(-1, 2):
+			var o := Vector2(tx * sz.x, ty * sz.y)
+			centres.append(o + Vector2(0, 0))
+			centres.append(o + Vector2(sz.x * 0.5, sz.y * 0.5))
+	var w := int(sz.x * SCALE)
+	var h := int(sz.y * SCALE)
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var line := UiF2.STEEL_BORDER
+	for y in h:
+		for x in w:
+			var acc := 0.0
+			for sy in SS:
+				for sx in SS:
+					var q := Vector2((x + (sx + 0.5) / SS) / SCALE, (y + (sy + 0.5) / SS) / SCALE)
+					var best := INF
+					var c1 := Vector2.ZERO
+					for c in centres:
+						var d := q.distance_squared_to(c)
+						if d < best:
+							best = d
+							c1 = c
+					var edge := INF
+					for c in centres:
+						if c == c1:
+							continue
+						edge = minf(edge, (q.distance_squared_to(c) - best) / (2.0 * c.distance_to(c1)))
+					if edge < 0.5:   # the engraved cut, 1 design px wide
+						acc += 1.0
+			img.set_pixel(x, y, Color(line.r, line.g, line.b, 0.22 * acc / float(SS * SS)))
 	return img

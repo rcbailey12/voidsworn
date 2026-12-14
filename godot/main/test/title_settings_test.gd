@@ -306,12 +306,12 @@ func _title_and_settings(errors: Array) -> void:
 	for c in title.settings_panel.find_children("*", "Control", true, false):
 		if c.has_meta("setting_key"): controls[c.get_meta("setting_key")] = c
 	var toggle: Button = controls.sound
-	var thumb := toggle.get_node("Switch").get_child(0) as ColorRect
+	var thumb := toggle.get_node("Switch/Knob") as Control   # ST-4 (issue 3892): the kit's slide-switch knob
 	var start := thumb.position.x
 	toggle.pressed.emit()
 	_check(errors, thumb.position.x < start and toggle.text == "Off", "switch moves with its value")
 	var choice: Button = controls.battle_aa
-	var arrow := choice.get_node("NextChoice") as Label
+	var arrow := choice.get_node("NextChoice") as Control   # ST-4: the value box's thin chevron
 	var width := choice.get_theme_font("font").get_string_size(choice.text, HORIZONTAL_ALIGNMENT_LEFT, -1, choice.get_theme_font_size("font_size")).x
 	_check(errors, arrow.position.x >= (choice.size.x + width) / 2 and choice.get_global_rect().encloses(arrow.get_global_rect()),
 		"step marker clears the longest AA choice")

@@ -121,6 +121,8 @@ func start(m: Node, o: Dictionary) -> void:
 		ui.hide_on_battle = true
 	if "ai_level" in ui:
 		ui.ai_level = ai_level()   # issue 1336: the map's danger bands follow the setting
+	if o.has("help_topic") and "_help_topic" in ui:
+		ui._help_topic = str(o["help_topic"])   # issue 3892: Settings' Key bindings opens How to play on its Keys topic
 	add_child(ui)
 	ui.bind(C)
 	C.changed.connect(_on_changed)

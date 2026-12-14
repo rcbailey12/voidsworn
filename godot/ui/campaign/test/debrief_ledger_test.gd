@@ -5,6 +5,8 @@ const UI = preload("res://ui/campaign/campaign_ui.gd")
 const GS = preload("res://ui/theme/glass_shell.gd")
 const JSM = preload("res://rules/jsm.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")   # issue 3894: the debrief is on the Tier 3 kit
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 var failures := 0
 var C
 var ui
@@ -78,6 +80,42 @@ func lum(c: Color) -> float:
 func contrast(a: Color, b: Color) -> float:
 	return (maxf(lum(a), lum(b)) + 0.05) / (minf(lum(a), lum(b)) + 0.05)
 
+# Neon on PR 3931 (issue 3894): heir card words sit on the kit's raised command face, not the page veil, so each label is
+# measured against the brightest pixel of the face under its own rows (the 9-patch mapped back to the art), in every
+# state the card shows.
+func _art_row(y: float, card_h: float, sb: StyleBoxTexture, img_h: int) -> int:
+	var tex_h: float = sb.texture.get_size().y
+	var sc: float = float(img_h) / tex_h   # art pixels per drawn pixel in the rims
+	var mt := sb.texture_margin_top; var mb := sb.texture_margin_bottom
+	if y < mt: return int(y * sc)
+	if y > card_h - mb: return img_h - 1 - int((card_h - y) * sc)
+	var t := (y - mt) / maxf(1.0, card_h - mt - mb)
+	return int(mt * sc + t * (img_h - (mt + mb) * sc))
+
+func face_under(sb: StyleBox, card: Control, l: Label) -> Color:
+	if not (sb is StyleBoxTexture) or (sb as StyleBoxTexture).texture == null: return Color("#12151a")
+	var img: Image = (sb as StyleBoxTexture).texture.get_image()
+	if img.is_compressed(): img.decompress()
+	var r := l.get_global_rect(); var top := r.position.y - card.global_position.y
+	var best := Color.BLACK
+	var y0 := clampi(_art_row(top, card.size.y, sb, img.get_height()), 0, img.get_height() - 1)
+	var y1 := clampi(_art_row(top + r.size.y, card.size.y, sb, img.get_height()), y0, img.get_height() - 1)
+	for y in range(y0, y1 + 1):
+		for x in range(int(img.get_width() * 0.25), int(img.get_width() * 0.75), 2):
+			var c := img.get_pixel(x, y)
+			if c.a > 0.9 and lum(c) > lum(best): best = c
+	return best
+
+func heir_card_contrast(tag: String) -> void:
+	var worst := 99.0; var worst_t := ""
+	for card in ui.debrief.cards:
+		for l in card.get_parent().find_children("*", "Label", true, false):
+			if not l.is_visible_in_tree(): continue
+			for st in ["normal", "hover", "disabled"]:
+				var c := contrast(l.get_theme_color("font_color"), face_under(card.get_theme_stylebox(st), card, l))
+				if c < worst: worst = c; worst_t = l.text + " on " + st
+	check(not ui.debrief.cards.is_empty() and worst >= 4.5, tag + ": heir card words hold 4.5:1 on the kit's button face (worst %.2f, %s)" % [worst, worst_t])
+
 func glyph_rects(l: Label) -> Array:
 	# Measure the rendered glyph rows, including wrapped longest names, rather than label boxes.
 	var out = []; var font = l.get_theme_font("font"); var fs = l.get_theme_font_size("font_size")
@@ -100,7 +138,7 @@ func readability(tag: String) -> void:
 		if not n.is_visible_in_tree(): continue
 		var actual_size = n.get_theme_font_size("font_size") / L.k
 		var actual_color = n.get_theme_color("font_disabled_color" if n is Button and n.disabled else "font_color")
-		strengths[actual_color] = true
+		if not (n is Button and n.disabled): strengths[actual_color] = true   # disabled is a state, not a fourth strength
 		check(actual_size >= 16.99, tag + ": 17 px floor: " + item["text"])
 		if n is Label and n.get_theme_font("font") == GS.sheet_name(): check(n.get_theme_font_size("font_size") >= GS.px(28, L.k), tag + ": name face floor")
 		for bg in [Color.BLACK, Color.WHITE]:
@@ -116,11 +154,12 @@ func readability(tag: String) -> void:
 			boxes.append({"r": Rect2(pos, size), "text": n.text})
 	check(strengths.size() == 3, tag + ": no extra interface text colours")
 	var boxes_in_ember = 0
+	var ember_tex = T3.art_texture("t3_cmd_ember_normal", L.k)
 	for b in L.find_children("*", "Button", true, false):
 		var style = b.get_theme_stylebox("normal")
-		if b.theme_type_variation == &"UiF2BtnCta" and style is StyleBoxTexture: boxes_in_ember += 1
+		if style is StyleBoxTexture and style.texture == ember_tex: boxes_in_ember += 1
 	check(boxes_in_ember == 1, tag + ": one ember action box")
-	check(strengths.has(GS.TEXT) and strengths.has(GS.TEXT2) and strengths.has(GS.TEXT3), tag + ": three text strengths")
+	check(strengths.has(UiF2.TEXT_PRIMARY) and strengths.has(UiF2.TEXT_SECONDARY) and strengths.has(UiF2.TEXT_MUTED), tag + ": three text strengths (the kit's text, text_quiet, text_dim)")
 	check(worst >= 4.5, tag + ": contrast over black and white: " + str(worst))
 	var screen = Rect2(Vector2.ZERO, root.get_visible_rect().size)
 	var scrolls_v: bool = L.sheet_scroll != null and L.sheet_content != null and L.sheet_content.size.y > screen.size.y + 1.0
@@ -415,6 +454,11 @@ func run() -> void:
 		check(C.save_text() == before, state + ": drawing does not write run, profile or log")
 		check(ui.debrief.timeline.size() == (0 if state == "zero" else 6), state + ": actual battle history, never invented")
 		readability(state)
+		# Neon on PR 3931 (issue 3894): the whole DB1 page, flagship slot and exits included, fits one 1080 screen
+		var page_h: float = ui.debrief.sheet_content.size.y if ui.debrief.sheet_content != null else 0.0
+		print("DB1 page height %s: %.0f" % [state, page_h])
+		check(page_h > 0.0 and page_h <= 1080.0 + 1.0, state + ": the whole page fits 1920x1080 without scrolling (%.0f px)" % page_h)
+		if not ui.debrief.cards.is_empty(): heir_card_contrast(state)
 		await capture(state)
 		if shots != "" and state == "win":
 			Input.warp_mouse(Vector2(110, 780))
@@ -534,7 +578,7 @@ func run() -> void:
 		ui._campaign_action(action, "corsair"); check(C.page["kind"] == "end", "unconfirmed exit blocked: " + action)
 	check(ui.debrief.exits.all(func(b): return b.disabled), "both exit words inert")
 	var dim_exits: bool = ui.debrief.exits.all(func(b):
-		return b.get_theme_color("font_disabled_color") == GS.TEXT3 and b.mouse_default_cursor_shape == Control.CURSOR_ARROW)
+		return b.get_theme_color("font_disabled_color") == T3.colour(&"disabled") and b.mouse_default_cursor_shape == Control.CURSOR_ARROW)
 	check(dim_exits, "disabled exits show dim ink and an arrow")
 	var original = C.META["heirs"]["voidsworn"]
 	var ids = C.shadowAdmirals("voidsworn", "vex"); var chosen = str(ids[-1])
@@ -544,8 +588,10 @@ func run() -> void:
 		var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT; click.position = xp_point; click.pressed = down
 		root.push_input(click)
 	check(ui._end_heir_pick == chosen and C.META["heirs"]["voidsworn"] == original, "clicking the Heir XP strip selects without confirming")
-	check(last_card.get_theme_stylebox("hover").bg_color != last_card.get_theme_stylebox("normal").bg_color
-		and last_card.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND, "heir card highlights on hover")
+	var other_card: Button = ui.debrief.cards[0]   # the picked card rests on the kit's active art; an unpicked one lights on hover
+	check(other_card.get_theme_stylebox("hover").texture != other_card.get_theme_stylebox("normal").texture
+		and last_card.get_theme_stylebox("normal").texture == T3.art_texture("t3_cmd_active", ui.k)
+		and last_card.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND, "heir card highlights on hover and the pick rests on the active art")
 	ui.debrief.choose_heir(chosen)
 	ui.debrief.open_detail("record"); await frames()
 	var ignored := InputEventKey.new(); ignored.keycode = KEY_X; ignored.pressed = true
@@ -554,13 +600,16 @@ func run() -> void:
 	var enter := InputEventAction.new(); enter.action = "ui_accept"; enter.pressed = true
 	ui.debrief.primary.grab_focus()
 	root.push_input(enter); await frames()
-	var action_words: Label = ui.debrief.primary.find_children("*", "Label", true, false)[0]
-	check(action_words.get_theme_color("font_color") == ui.debrief.primary.get_theme_color("font_pressed_color"), "debrief action keeps bright text on obsidian while pressed by keyboard (mode %s, colour %s)" % [
-		ui.debrief.primary.get_draw_mode(), action_words.get_theme_color("font_color")])
+	var P: Button = ui.debrief.primary
+	check(P.get_theme_color("font_color") == P.get_theme_color("font_pressed_color") and P.get_theme_color("font_focus_color") == P.get_theme_color("font_pressed_color"),
+		"debrief go action keeps one dark ink on its ember face while pressed by keyboard (mode %s)" % P.get_draw_mode())
 	enter.pressed = false
 	root.push_input(enter); await frames()
 	check(ui._end_confirmed and C.META["heirs"]["voidsworn"] == chosen, "Enter confirms selected heir")
 	check(ui.debrief.exits.all(func(b): return not b.disabled), "exits enabled after confirmation")
+	var confirmed_h: float = ui.debrief.sheet_content.size.y
+	print("DB1 page height confirmed: %.0f" % confirmed_h)
+	check(confirmed_h <= 1080.0 + 1.0, "confirmed: the whole page fits 1920x1080 without scrolling (%.0f px)" % confirmed_h)
 	await capture("confirmed")
 	var confirmed = C.save_text(); ui.render(); await frames(); check(C.save_text() == confirmed, "redraw does not reconfirm or repay")
 	ui._campaign_action("title"); check(C.page["kind"] == "title", "confirmed title exit works")

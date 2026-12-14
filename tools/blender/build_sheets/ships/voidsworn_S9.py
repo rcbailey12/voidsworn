@@ -502,7 +502,7 @@ def build(K):
     K.fix('Engine drums E1 and E2 against the stern thrusters Q2 and the aft running lights L5', 'the stern thrusters moved forward to 2.2 aft, the aft lights to 2.25 aft, the reactor louvres to 1.35 and 1.8 aft')
     K.fix('Command slit W2 covered by the dorsal trunk', 'the slits raised in the spine block\'s face and the trunk ended 0.25 short of the face')
     K.open_item('The belly is designed here; the concept shows no underside')
-    K.open_item('Frost-white markings and the half-sun crest are paint (the Sunward stack, stage 5), not modelled')
+    K.open_item('Frost-white markings are paint (the Sunward stack, stage 5), not modelled; the half-sun insignia is modelled bronze on its own deck plate (kit warm_shell, issue 3829)')
 
 
 INV_NOTES = {}

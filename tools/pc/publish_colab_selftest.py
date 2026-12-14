@@ -10,6 +10,7 @@ from unittest.mock import call, patch
 PC = Path(__file__).resolve().parent
 sys.path[:0] = [str(PC), str(PC.parent / "colab")]
 import publish_colab as colab
+import stale_bakes
 from publish_colab import publish
 from colab_bake_selftest import bake, fixture_glb
 import manifest_merge as merge
@@ -201,6 +202,66 @@ class PublishTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ancestor"):
                 self.plan(commit=later, approval_ref=APPROVAL)
         self.assertFalse((self.game / "_replaced").exists())
+        self.assertEqual(self.state(), self.before)
+
+    def test_current_summary_cannot_clear_rebake(self):
+        path = self.run / "run_manifest.json"
+        bake.atomic_json(path, dict(bake.read(path), purpose="review"))
+        proof = self.work / "production proof.json"
+        later = "b" * 40
+        name = "deathless_E12"
+        prod = (8192, 64)
+        status, why = stale_bakes.prove_verdict([], prod, prod)
+        proxy_status, proxy_why = stale_bakes.prove_verdict([], (512, 4), prod)
+        row = dict(ship=name, pin=PIN, status=status, why=why)
+        report = dict(pin=later, rows=[row])
+
+        # Both pins and the production success sentence match, but the report has no export hashes.
+        self.assertEqual(status, "CURRENT")
+        bake.atomic_json(proof, report)
+        result = subprocess.run(
+            [sys.executable, "-B", colab.__file__, self.run, name, later, self.game, self.work,
+             "20261213_120000", "mirror", "godot", "watchdog", "--approval-ref", APPROVAL, "--proof", proof],
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("unrecognized arguments: --proof", result.stderr)
+
+        def refuse_summary(summary, selection=name):
+            bake.atomic_json(proof, summary)
+            with self.assertRaisesRegex(TypeError, "unexpected keyword argument 'proof'"):
+                colab.plan_publish(self.review, self.run, selection, self.recipes, later, APPROVAL, proof=proof)
+
+        with (
+            patch.object(subprocess, "check_output", return_value=comment()) as github,
+            patch.object(colab, "load_module", return_value=stale_bakes),
+            patch.object(stale_bakes, "git", return_value=PIN),
+            patch.object(stale_bakes, "judge", return_value=("REBAKE", {})) as judge,
+            patch.object(stale_bakes, "production", return_value=prod) as production,
+        ):
+            for wrong in (dict(ship="deathless_E12_turreted"), dict(pin=later), dict(status="REBAKE"),
+                          dict(why=""), dict(status=proxy_status, why=proxy_why), dict(why=proxy_why),
+                          dict(why=why.replace("8192 px x64", "512 px x4")),
+                          dict(why=why.replace("8192", "4096")), dict(why=why.replace("x64", "x4"))):
+                with self.subTest(wrong=wrong):
+                    refuse_summary(dict(report, rows=[dict(row, **wrong)]))
+            for bad_report in (dict(report, pin=PIN), dict(report, rows=[None]), dict(report, rows=[row, row])):
+                with self.subTest(report=bad_report):
+                    refuse_summary(bad_report)
+            refuse_summary(report, "deathless")
+            production.side_effect = lambda ship, rev: prod if rev == PIN else (4096, 64)
+            refuse_summary(report)
+            production.side_effect = None
+            github.return_value = comment("Still waiting for Ryan's OK")
+            with self.assertRaisesRegex(ValueError, "No Ryan R547 OK"):
+                self.run_batch(self.plan(name, later, APPROVAL))
+            judge.assert_not_called()
+            github.return_value = comment(f"Ryan R547 OK {PIN} {name}")
+            refuse_summary(report)
+            with self.assertRaisesRegex(ValueError, "deathless_E12.*REBAKE"):
+                self.run_batch(self.plan(name, later, APPROVAL))
+            judge.assert_called_once_with(name, PIN, later)
+        self.assertFalse((self.game / "_replaced").exists())
+        self.assertEqual(self.calls, [])
         self.assertEqual(self.state(), self.before)
 
     def test_resolution_test_refused_before_backup_or_install(self):
