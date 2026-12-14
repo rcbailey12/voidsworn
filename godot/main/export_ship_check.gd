@@ -20,6 +20,7 @@ const GEN_MANIFEST := "res://gen/manifest.json"
 const GRAPH := preload("res://main/ship_export_graph.gd")
 const SHIP_SOURCES := GRAPH.SHIP_SOURCES
 const WING := preload("res://render/squadron_wing.gd")
+const PROPS := preload("res://assets/ships/a4_props.gd")
 
 
 static func _read(path: String) -> Variant:
@@ -81,6 +82,37 @@ static func _load_one(path: String, kind: String, want_paint := false) -> String
 	return ""
 
 
+# The builder records station GLBs as ships, but the board loads these optional scenes by path. Station installers
+# can also write them straight into the cache without a generated row. Only accept the board's exact filenames.
+static func _check_ship_cache(cache: String, ships: Dictionary, installed: Dictionary, fails: Array) -> void:
+	var paths := [PROPS.T2_PATH, PROPS.T2_DEBRIS_PATH, PROPS.OUTPOST_PATH]
+	for kind in PROPS.STATION_KINDS.values():
+		paths.append(kind.scene)
+	var stations := {}
+	for path: String in paths:
+		stations[path.get_file().get_basename()] = cache.path_join(path.get_file())
+	for code in ships:
+		if stations.has(code):
+			if ships[code] is Dictionary and ships[code].get("res") != stations[code]:
+				fails.append("ships/%s expected station scene: %s" % [code, stations[code]])
+		elif not installed.has(code):
+			fails.append("unexpected generated ship: " + code)
+
+	var files: Array = []
+	GRAPH.files_under(cache, files)
+	for path: String in files:
+		var code := path.get_file().get_basename()
+		var row = ships.get(code)
+		if row is Dictionary and row.get("res") == path and path == cache.path_join(code + ".scn"):
+			continue # The manifest loop already loaded and checked its paint.
+		if stations.get(code) != path:
+			fails.append("unexpected generated ship file: " + path)
+			continue
+		var why := _load_one(path, "scene", true)
+		if why != "":
+			fails.append("station %s: %s" % [path, why])
+
+
 # gen_manifest and sources move the cache and the ship folders for the fixture test (main/test/export_ship_check_test.gd); the
 # wing part reads WING.ship_manifest_path and WING.ship_cache_dir, the same statics the selector reads.
 static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir := "") -> Dictionary:
@@ -136,7 +168,8 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 	if str(m.get("field", "")) != "" and not FileAccess.file_exists(str(m["field"])):
 		fails.append("field %s: not in the package" % m["field"])
 	# Validate every generated resource, including damage and wrecks not listed in the manifest.
-	var gen_roots := GRAPH.resource_roots(gen_dir if gen_dir != "" else gen_manifest.get_base_dir())
+	var root := gen_dir if gen_dir != "" else gen_manifest.get_base_dir()
+	var gen_roots := GRAPH.resource_roots(root)
 	var graph := {}
 	GRAPH.collect_dependencies(gen_roots + checked.keys(), graph)
 	for p in gen_roots:
@@ -182,9 +215,7 @@ static func check(gen_manifest := GEN_MANIFEST, sources := SHIP_SOURCES, gen_dir
 	if not (sm is Dictionary) or not (sm.get("ships") is Dictionary) or sm["ships"].is_empty():
 		fails.append("missing or unreadable: " + ship_manifest + " (the wing selector reads it)")
 	else:
-		for code in ships:
-			if not sm["ships"].has(code):
-				fails.append("unexpected generated ship: " + code)
+		_check_ship_cache(root.path_join("ships"), ships, sm["ships"], fails)
 		var wings := 0
 		var seen := {}
 		for code in sm["ships"]:
