@@ -21,6 +21,10 @@ carries through across all UI, not just those screens." (R585, Dec 13 2026); bui
 History: the November orders sheet (words on a smooth darkening of the scene, no panels, square corners; R137, R149, R176)
 was lifted for the battle HUD by R570 and for every screen by R585. Set: Ryan (R137, R141, R176, R191, R570, R585). Ids: R137b,
 R141, R149, R176a, rail-01, rail-04. Detail: docs/playbooks/screens.md "Tier 3 UI checks".
+**Campaign map (Ryan's D2 pick, Dec 7 2026 22:30 UTC, issue 3224; built in issue 3809):** the map's left column is a raised
+YOUR FLEET block with Hide fleet, raised route rows with an ivory left bar on the pick, and the Hunter strip only when he
+matters. The sector header stays unboxed words on a scrim (R578 "remove every card"). Detail: docs/playbooks/screens.md,
+"The campaign map: D2 left column".
 
 9.2 **Avoid the AI-made look**: neon accent on dark slate, glass or frosted panels, pill buttons, identical cards, indigo to
 purple gradients, glowing blurs. Why: "I really like the concept but it's getting pretty busy and it also reads as AI generated

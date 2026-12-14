@@ -199,15 +199,18 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(sec.length > 4000, 'campaign_ui.gd has the Briefing layout section (the map screen)');
   const fn = name => { const at = sec.indexOf('func ' + name + '('); return at < 0 ? '' : sec.slice(at).split(/\n(?=func )/)[0]; };
   const orders = sec.slice(sec.indexOf('func _sheet_words'), sec.indexOf('func _open_overlay'));
-  check(/const COL_W := 540\.0/.test(sec) && /const COL_PAD := 40\.0/.test(sec) && /MarginContainer.new/.test(fn('_briefing_column')) && !/PanelContainer|GS\.column/.test(fn('_briefing_column')), 'orders sheet is an unboxed rail with 40 px margins');
+  // Issue 3809 (Ryan's D2 pick, Dec 7): the header stays unboxed on a scrim; the fleet and route blocks take the Tier 3 kit frame.
+  check(/const COL_W := 540\.0/.test(sec) && /const COL_PAD := 40\.0/.test(sec) && /MarginContainer.new/.test(fn('_briefing_column')) && /Frames\.SCRIM/.test(fn('_briefing_column')) &&
+    /"FleetBlock"[\s\S]*Frames\.panel\(k/.test(fn('_briefing_column')) && /"RouteBlock"[\s\S]*Frames\.panel\(k/.test(fn('_briefing_column')) && !/GS\.column/.test(fn('_briefing_column')), 'D2 column: 40 px margins, unboxed sector header on a scrim, kit frames on the fleet and route blocks');
   check(/sheet_veil\.anchor_right = 0\.43/.test(m3) && /GS\.sheet_veil/.test(m3) && /0\.96/.test(gsh2), 'a smooth dark veil reaches 43 percent of the map, below its words');
   check(/#ff8a3a/.test(gsh2) && /#f0eade/.test(gsh2) && /#c4beb0/.test(gsh2) && /#969084/.test(gsh2) && /#ff6050/.test(gsh2), 'orders sheet palette matches the approved ember, text and Nemesis colors');
   check(!/\bGILT\b|\bGILT2\b|GS\.jump_boxes|GS\.keycap_flat|GS\.thin_bar/.test(orders + m3), 'no lime, key badges or hull bars on the orders sheet or map');
-  check(/sheet_jump_boxes/.test(fn('_jump_button')) && /px\(56\)/.test(fn('_jump_button')) && /focus/.test(fn('_jump_button')), 'the jump action is a 56 px square ember outline with a filled hover and focus state');
+  // Issue 3809 (Neon r1, Board approved Dec 14): the map's go action is the Tier 3 kit's filled ember button (R585).
+  check(/Frames\.T3\.go\(b, k/.test(fn('_jump_button')) && /px\(56\)/.test(fn('_jump_button')) && /focus/.test(fn('_jump_button')) && !/sheet_jump_boxes/.test(fn('_jump_button')), 'the jump action is the kit go button (filled ember, 56 px, its own focus ring)');
   const jumpStyle = gsh2.slice(gsh2.indexOf('static func sheet_jump_boxes'), gsh2.indexOf('# ---------------------------------------------------------------- type', gsh2.indexOf('static func sheet_jump_boxes')));
   const jumpStyleOk = (/set_border_width_all\(maxi\(2/.test(jumpStyle) && !/corner_radius|shadow/.test(jumpStyle)) ||
     /_uif2\(\)\.button_boxes\("cta", k\)/.test(jumpStyle);
-  check(jumpStyleOk, 'the action uses the shared non-rounded CTA chrome (sheet_jump_boxes)');
+  check(jumpStyleOk, 'the shared CTA chrome (sheet_jump_boxes: fleet Done, HUD) stays non-rounded');
   for (const [file, family] of [['BigShouldersDisplay-VF.ttf','Big Shoulders'], ['Barlow-Regular.ttf','Barlow'], ['Barlow-Medium.ttf','Barlow'], ['AzeretMono-VF.ttf','Azeret Mono']]) {
     check(fs.existsSync(path.join(ROOT,'godot/ui/theme/fonts',file)) && fs.statSync(path.join(ROOT,'godot/ui/theme/fonts',file)).size > 50000, family + ' font exists: ' + file);
   }
@@ -217,16 +220,17 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   const roleSize = (fnName, value) => diff.godotRoleSizes(mapFile, fn(fnName), roleSizes)
     .find(row => row.sizeRole !== undefined && row.text && value.test(row.text))?.v;
   const regionSize = roleSize('_briefing_column', /^H\["region"\]/);
-  const routeSize = roleSize('_route_row', /^r\["name"\]$/);
+  const routeSize = roleSize('_route_row', /^str\(r\["name"\]\)\.to_upper\(\)$/);
   const jumpSize = roleSize('_jump_button', /^text$/);
   // Plain A R2 keeps both route names at one size. The region leads, then the fixed jump action, then the rows.
-  check(regionSize > jumpSize && jumpSize > routeSize && /var title = _plain\(r\["name"\]/.test(fn('_route_row').split(/\n\tif on:/)[0]) &&
-    (fn('_route_row').match(/_plain\(r\["name"\]/g) || []).length === 1, 'the region, jump, selected route and other routes use the approved size hierarchy');
-  check(/font_num, 19/.test(fn('_fleet_line')) && /_sheet_name\(s\["name"\], 28/.test(fn('_fleet_line')) && !/thin_bar|flagship.*tl\(/.test(fn('_fleet_line')), 'fleet names and hull figures have separate space, Azeret figures and a diamond flagship mark');
+  check(regionSize > jumpSize && jumpSize > routeSize && /var title = _plain\(str\(r\["name"\]\)\.to_upper\(\)/.test(fn('_route_row')) &&
+    (fn('_route_row').match(/_plain\(str\(r\["name"\]\)/g) || []).length === 1, 'the region, jump, selected route and other routes use the approved size hierarchy');
+  check(/font_num, 17/.test(fn('_fleet_line')) && /Kit\.silhouette\(str\(s\.get\("hull_code"/.test(fn('_fleet_line')) && /Frames\.hull_bar/.test(fn('_fleet_line')) && /OVERRUN_TRIM_ELLIPSIS/.test(fn('_fleet_line')) && !/thin_bar/.test(fn('_fleet_line')), 'D2 fleet rows: silhouette, name, thin hull bar and Azeret hull figures in separate space (full name on hover)');
   check(/mini\(7, fleet.size\(\)\)/.test(orders) && /FleetScroll/.test(orders) && /OrdersScroll/.test(orders), 'large fleets and extreme route cases scroll without shrinking text');
-  check(/for r in _routes:\n\t\tupper\.add_child\(_route_row\(r\)\)[^\n]*\n\tv\.add_child\(gap\(8\)\); v\.add_child\(_jump_button\(\)\)/.test(fn('_briefing_column')) &&
-    /if on:[\s\S]*tbtn\("Route details", [^\n]*_open_overlay\.bind\("route"\)/.test(fn('_route_row')) &&
-    !/_jump_button|\["then"\]/.test(fn('_route_row')), 'routes stay in number order, the selected row opens Route details, and Jump stays below the list');
+  check(/for r in _routes: routes_v\.add_child\(_route_row\(r\)\)/.test(fn('_briefing_column')) &&
+    /tbtn\("Route details", [^\n]*_open_overlay\.bind\("route"\)/.test(fn('_briefing_column')) &&
+    /rv\.add_child\(sc\)[^\n]*rv\.add_child\(_jump_button\(\)\)/.test(fn('_briefing_column')) &&
+    !/_jump_button|\["then"\]/.test(fn('_route_row')), 'routes stay in number order, Route details heads the route block, and Jump stays below the list');
   check(/FleetManifest\.new/.test(cui) && /View\.faction_action\(C\)/.test(fleet) && /C\.act\("factionVerb"/.test(fleet) && !/_action_line|faction_action/.test(fn('_briefing_column')), 'the unchanged faction purchase action lives in FL5 Fleet and refits');
   check(/GS\.sheet_pips/.test(fn('_route_row')) && /GS\.sheet_pips/.test(fn('_nemesis_block')) && !/persona_d/.test(fn('_nemesis_block')), 'danger and hunt use square pips; the trait sentence stays in the Dossier');
   check(/View\.routes\(C\)/.test(sec) && /View\.nemesis\(C\)/.test(sec) && /View\.nem_dossier\(C\)/.test(sec) && /View\.sector_notes\(C\)/.test(sec) && /View\.fleet_rows\(C\)/.test(sec) && /View\.purse\(C\)/.test(sec), 'the map screen reads routes, the Nemesis, the sector, the fleet and the purse through the view');
@@ -244,9 +248,7 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(/Battles take place among/.test(fn('_map_key')) && /C\.REGIONS\[region\]\["route"\]/.test(fn('_map_key')), 'the region battle-setting line comes from the live region routes');
   check(/Flown routes are hidden/.test(fn('_map_key')) && !/Flown routes are fainter/.test(fn('_map_key')), 'the Map key states that flown routes are hidden');
   check(/System\.fight_group\(/.test(m3) && /_map_ship_rim\(ship\)/.test(m3), 'fight models use the seeded group plan and every member gets a faint rim; live sizes and counts are checked by map_readonly and map_travel');
-  const routeHeights = /row_height\s*=\s*(\d+) if on else (\d+)/.exec(fn('_route_row'));
-  check(/minimum_lines = mini\(3/.test(orders) && /gap\(8 if _routes\.size\(\) >= 4 else 16\)/.test(orders) &&
-    routeHeights && +routeHeights[1] > +routeHeights[2], 'four-route forks tighten row gaps, keep unchosen rows compact, and reserve three fleet lines');
+  check(/mini\(3, fleet\.size\(\)\)/.test(orders) && /px\(ROUTE_RH\)/.test(fn('_route_row')) && !/row_height/.test(fn('_route_row')), 'D2: every route row keeps one height, four-route forks scroll the routes, and the fleet keeps three lines');
   check(!/_add_orbits|sys\.orbit\(|sys\.orbit_arc\(/.test(m3) && !/STAR_ARCS/.test(system + msh), 'R174: no orbit guides or background star arcs are built around the sun');
   check(/const STOP_ICON_PX := 24\.0/.test(gsh2) && /GS\.stop_icon\(/.test(m3) && /GS\.stop_key\(/.test(sec), 'R174: map and Map key share the 24 px icon and its scaled halo');
   check(/func _enemy_fleet\(/.test(m3) && /if fight:\s+top = _enemy_fleet/.test(m3) && !/_place_scene/.test(m3), 'R174: every fight uses an enemy fleet, without battlefield scenery');
@@ -256,7 +258,7 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(!/sys\.halo\(|sys\.threat\(|"RING"|_strip_text|func _chip\(|GS\.strip\(|GS\.tag\(/.test(m3), 'no rings, halos, threat holograms, strips or tags on the map');
   check(/"LANE_FLAT"/.test(m3) && !/sys\.mat\("LANE",/.test(m3) && /const LANE_FLAT := /.test(msh) && !/hazard|flow|halo/.test((msh.match(/const LANE_FLAT := """[\s\S]*?"""/) || [''])[0]), 'routes are flat lines: no flow, hazard chevrons or halo');
   check(/for_screen\(Color\(GS\.MAP_EMBER, 1\.0\)\); w = 1\.25/.test(m3) && /pale\(GS\.PALE\)/.test(m3) && /pale\(GS\.PALE_CUT\)/.test(m3) && !/0\.53, 0\.74, 1\.0/.test(m3), 'routes to the next jumps are ember and wider; every other route is one thin pale line, cut-off ones fainter; no blue routes');
-  check(/GS\.halo_text\(overlay/.test(m3) && /GS\.marker\(overlay/.test(m3) && /GS\.diamond\(overlay/.test(m3), 'map words are plain text with a dark halo, next jumps carry the square number marker, Nemesis stops the red diamond');
+  check(/GS\.halo_text\(overlay/.test(m3) && /(GS|Frames)\.marker\(overlay/.test(m3) && /GS\.diamond\(overlay/.test(m3), 'map words are plain text with a dark halo, next jumps carry the square number marker, Nemesis stops the red diamond');
   const mapSizes = [...m3.matchAll(/int\((\d+(?:\.\d+)?) \* s\)/g)].map(m => +m[1]);
   check(mapSizes.length >= 5 && mapSizes.every(v => v >= MIN_TEXT), `map words are at or above the text floor (found ${mapSizes.join(', ')})`);
   check(/GS\.tip\(ui\.k\)/.test(m3) && /func _fill_card\(/.test(m3), 'the hover tip is the one box on the map (glass_shell.gd tip)');

@@ -81,6 +81,7 @@ static func fleet_rows(C) -> Array:
 			"flagship": fs != null and fs["uid"] == s["uid"],
 			"hp": hp, "max_hp": float(d["maxHp"]), "frac": hp / mx,
 			"cls": str(C.clsName(T["cls"])),
+			"hull_code": _hull_code(T, str(R.get("fac", ""))),   # issue 3809: the map's fleet row silhouette
 			"mk": C.roman(s["mk"]),
 			"captain": str(C.rankName(s["cap"])) + " " + str(s["cap"]["full_name"]),
 			"promotion": _jt(s["cap"].get("pending")),
@@ -88,6 +89,10 @@ static func fleet_rows(C) -> Array:
 			"hold": hold,
 		})
 	return out
+
+
+static func _hull_code(T: Dictionary, run_fac: String) -> String:
+	return str(load("res://render/hull_table.gd").code_for(str(T.get("fac", run_fac)), str(T.get("cls", ""))))
 
 
 # refits waiting in the hold

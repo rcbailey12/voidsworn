@@ -22,6 +22,7 @@ const ModalFocus = preload("res://ui/theme/modal_focus.gd")   # issue 1559
 const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (wrap-safe labels, sound)
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
+const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: the map column's frames and motion, one place
 const View = preload("res://campaign/campaign_view.gd")   # read-only views of the run for the screens (audit pass 1, finding 12)
 # The colours come from glass_shell.gd. Keep the existing campaign text roles and use the orders-sheet strengths.
 const INK := GS.INK
@@ -109,19 +110,28 @@ func _ready() -> void:
 	Kit.watch_sound(self)   # issue 1448: every button and choice on every campaign screen and dialog plays the ui cues
 
 const MAP_PREFS := "user://campaign_map.json"
-func _load_map_quality() -> String:   # the map's own toggle wins; otherwise the game's Graphics setting (Low -> low)
-	if FileAccess.file_exists(MAP_PREFS):
+static var prefs_path := MAP_PREFS   # checks point this at a scratch file before they build a UI
+# One read and one merge-write for the map's remembered choices (detail, fleet folded), so saving one never drops another.
+static func read_map_prefs() -> Dictionary:
+	if FileAccess.file_exists(prefs_path):
 		var j := JSON.new()
-		if j.parse(FileAccess.get_file_as_string(MAP_PREFS)) == OK and j.data is Dictionary and j.data.get("quality") in ["high", "low"]:
-			return j.data["quality"]
+		if j.parse(FileAccess.get_file_as_string(prefs_path)) == OK and j.data is Dictionary: return j.data
+	return {}
+static func write_map_prefs(patch: Dictionary) -> void:
+	var data := read_map_prefs()
+	data.merge(patch, true)
+	var f = FileAccess.open(prefs_path, FileAccess.WRITE)
+	if f != null: f.store_string(JSON.stringify(data))
+func _load_map_quality() -> String:   # the map's own toggle wins; otherwise the game's Graphics setting (Low -> low)
+	var pq = read_map_prefs().get("quality")
+	if pq in ["high", "low"]: return pq
 	var saved := preload("res://main/player_settings.gd").read_saved()
 	return "low" if saved.get("quality") == "low" else "high"
 
 
 func set_map_quality(qv: String) -> void:
 	map_quality = qv
-	var f = FileAccess.open(MAP_PREFS, FileAccess.WRITE)
-	if f != null: f.store_string(JSON.stringify({"quality": qv}))
+	write_map_prefs({"quality": qv})
 	if map3d != null: map3d.set_quality(qv)
 	_dirty = true
 func _font(p: String) -> Font:
@@ -588,6 +598,7 @@ func _teaching_screen() -> void:
 			"shipyard": ids = ["c_shipyard"]
 			"end": ids = [] # First-loss teaching is on The record R, beside the receipt.
 	# The map tip waits while a drawer is open. The shipyard tip docks at the top of the gantry column.
+	if teaching == null: return   # a picture script can take the tip card away
 	teaching.set_context(_overlay != "", _yard_tip_dock if modal == "" else null)
 	teaching.open_screen(kind + "|" + sector + "|" + pos + "|" + modal, ids)
 
@@ -1642,12 +1653,12 @@ func _approach_strip(H: Dictionary) -> Control:
 	var h = row0(16)
 	for i in 3:
 		var v = vbox(4); var on = i + 1 == H["sector"]
-		var bar = ColorRect.new(); bar.color = GS.MAP_EMBER if on else GS.TEXT3; bar.custom_minimum_size = Vector2(px(58), px(4 if on else 1)); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		v.add_child(bar); v.add_child(tl(["I", "II", "III"][i], 17, 22, GS.MAP_EMBER if on else GS.TEXT2, font_num))
+		var bar = ColorRect.new(); bar.color = GS.TEXT if on else GS.TEXT3; bar.custom_minimum_size = Vector2(px(52), px(4 if on else 1)); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(bar); v.add_child(tl(["I", "II", "III"][i], 17, 22, GS.TEXT if on else GS.TEXT2, font_num))
 		h.add_child(v)
-	var star = Control.new(); star.custom_minimum_size = Vector2(px(18), px(24)); star.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	star.draw.connect(func(): star.draw_arc(Vector2(px(9), px(8)), px(7), 0, TAU, 32, GS.MAP_EMBER, px(1.5), false))
-	h.add_child(star); h.add_child(_sheet_words("Jump %d of %d" % [H["jump"], H["jumps"]], 19, GS.TEXT2, true))
+	h.add_child(spacer())
+	var jl = _plain(("Jump %d of %d" % [H["jump"], H["jumps"]]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
+	jl.autowrap_mode = TextServer.AUTOWRAP_OFF; jl.name = "JumpOf"; h.add_child(jl)
 	return h
 
 func _condition_line(S: Dictionary) -> String:
@@ -1657,18 +1668,47 @@ func _condition_line(S: Dictionary) -> String:
 		short["Wreck belt"] = "wreckage yields 15% more biomass."
 	return str(S["cond_n"]) + ": " + str(short.get(S["cond_n"], S["cond_d"])) if S["cond_n"] != "" else ""
 
+# Issue 3809: the campaign map's left column, built to Ryan's D2 pick (docs/shots/issue-3275-codex/campaign_map_D2*.png):
+# the sector header on a soft scrim (no card: R578 "remove every card"), a compact recessed YOUR FLEET well that can be
+# hidden (remembered in MAP_PREFS), clear map between them, then the route list anchored lower left (name, fight and
+# risk, reward only) with the Jump button. The Hunter strip shows only when it matters (a next jump meets him, or his
+# strike is coming); otherwise the Dossier is one click away in the Map key. Frames and motion: map_frames.gd.
+var fleet_hidden := false
+var _fleet_pref_read := false
+var _col_entered_key := ""
+func _fleet_hidden_pref() -> bool:
+	if not _fleet_pref_read:
+		_fleet_pref_read = true
+		fleet_hidden = bool(read_map_prefs().get("fleet_hidden", false))
+	return fleet_hidden
+func _store_fleet_hidden(on: bool) -> void:   # the choice itself: saved at once, whatever the column does next
+	fleet_hidden = on; _fleet_pref_read = true
+	write_map_prefs({"fleet_hidden": on, "quality": map_quality})
+func set_fleet_hidden(on: bool) -> void:
+	_store_fleet_hidden(on)
+	_show_pick_now()
+func _show_pick_now() -> void:   # rebuild the column at once (Hide fleet is a shutter, not a fade)
+	if is_instance_valid(_rail_host): _rebuild_rail()
+
+func _nem_matters(N: Dictionary) -> bool:
+	if N.is_empty() or N["dead"]: return false
+	return N["strike"] or _routes.any(func(r): return r.get("nemesis", false))
+
 func _briefing_column() -> Control:
 	var H = View.header(C); var S = View.sector_notes(C); var N = View.nemesis(C); var fleet = View.fleet_rows(C)
 	var cw = COL_W - COL_PAD * 2.0
-	var col = MarginContainer.new(); col.name = "OrdersSheet"; col.mouse_filter = Control.MOUSE_FILTER_STOP
+	var col = MarginContainer.new(); col.name = "OrdersSheet"; col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.mouse_force_pass_scroll_events = false
 	col.anchor_bottom = 1.0; col.offset_right = px(COL_W)
 	for side in ["left", "right"]: col.add_theme_constant_override("margin_" + side, px(COL_PAD))
-	col.add_theme_constant_override("margin_top", px(40)); col.add_theme_constant_override("margin_bottom", px(28))
-	var v = vbox(0); col.add_child(v)
-	var sc = ScrollContainer.new(); sc.name = "OrdersScroll"; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	var upper = vbox(0); upper.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(upper); v.add_child(sc)
-	upper.add_child(_approach_strip(H)); upper.add_child(gap(8))
+	col.add_theme_constant_override("margin_top", px(32)); col.add_theme_constant_override("margin_bottom", px(32))
+	var v = vbox(0); v.mouse_filter = Control.MOUSE_FILTER_IGNORE; col.add_child(v)
+	# the sector header: words on a soft scrim, no frame
+	var head = PanelContainer.new(); head.name = "SectorHeader"; head.mouse_filter = Control.MOUSE_FILTER_STOP
+	var hs = StyleBoxFlat.new(); hs.bg_color = Frames.SCRIM; hs.content_margin_left = px(16); hs.content_margin_right = px(16); hs.content_margin_top = px(12); hs.content_margin_bottom = px(14)
+	head.add_theme_stylebox_override("panel", hs)
+	var upper = vbox(0); upper.mouse_filter = Control.MOUSE_FILTER_IGNORE; head.add_child(upper)
+	upper.add_child(_approach_strip(H)); upper.add_child(gap(6))
 	var region_line = row0(12)
 	var region_name = _plain(H["region"] if H["region"] != "" else "Sector " + H["sector_roman"], "Campaign map", "display", GS.TEXT, GS.sheet_name(), "title")
 	region_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL; region_line.add_child(region_name)
@@ -1679,20 +1719,22 @@ func _briefing_column() -> Control:
 		var trial_status := _sheet_words("Test map package on", 17, GS.TEXT2)
 		trial_status.name = "MapTrialStatus"
 		upper.add_child(trial_status)
-	upper.add_child(gap(4)); var cond = _plain(_condition_line(S), "Campaign map", "condition", GS.TEXT2); cond.tooltip_text = _wrap_words(S["cond_d"]); upper.add_child(cond)
-	upper.add_child(gap(28)); _rows.clear()
-	for r in _routes:
-		upper.add_child(_route_row(r)); upper.add_child(gap(8 if _routes.size() >= 4 else 16))
-	v.add_child(gap(8)); v.add_child(_jump_button())
-	if not N.is_empty():
-		v.add_child(gap(12)); v.add_child(_sheet_rule()); v.add_child(gap(16)); v.add_child(_nemesis_block(N, cw)[0]); v.add_child(gap(16))
-	v.add_child(_sheet_rule()); v.add_child(gap(12))
-	var list = vbox(0); list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for ship in fleet: list.add_child(_fleet_line(ship, 36))
-	var fleet_scroll = ScrollContainer.new(); fleet_scroll.name = "FleetScroll"; fleet_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	# Seven standard 36 px lines fit at the foot. Larger fleets scroll without shrinking the text.
-	fleet_scroll.custom_minimum_size.y = px(36 * mini(7, fleet.size())); fleet_scroll.add_child(list); v.add_child(fleet_scroll)
-	v.add_child(gap(6))
+	var cond_t := _condition_line(S)
+	if cond_t != "":   # D2: "This sector: <effect>"; the condition's name and full rule are in the tooltip
+		var eff := cond_t.substr(cond_t.find(": ") + 2) if cond_t.find(": ") >= 0 else cond_t
+		var cond_words := "This sector: " + eff if ("This sector: " + eff).length() <= 52 else cond_t
+		upper.add_child(gap(2)); var cond = _plain(cond_words, "Campaign map", "condition", GS.TEXT2); cond.tooltip_text = _wrap_words(str(S["cond_n"]) + ": " + str(S["cond_d"])); cond.mouse_filter = Control.MOUSE_FILTER_PASS; upper.add_child(cond)
+	v.add_child(head); v.add_child(gap(14))
+	# YOUR FLEET: a recessed well; hidden it keeps only its header (and the count)
+	var hidden := _fleet_hidden_pref()
+	var fw = PanelContainer.new(); fw.name = "FleetBlock"; fw.mouse_filter = Control.MOUSE_FILTER_STOP
+	# folded it is one short bar: the quiet UTILITY well, whose corners fit that height (the IDENTITY frame needs 72 px)
+	if hidden: fw.add_theme_stylebox_override("panel", Frames.well(k, 14, 8)); Frames.framed(fw, Frames.T3.UTILITY)
+	else: fw.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(fw)
+	var fv = vbox(6); fv.mouse_filter = Control.MOUSE_FILTER_IGNORE; fw.add_child(fv)
+	var fh = row0(10)
+	var ft = _plain("YOUR FLEET" + (" (%d)" % fleet.size() if hidden else ""), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
+	ft.size_flags_horizontal = Control.SIZE_EXPAND_FILL; ft.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; fh.add_child(ft)
 	var pend = View.promotion_waiting(C)
 	var fleet_tip = "Captains, perks, refits, spare hold, and faction map action."
 	if map3d != null and map3d.intel != null:
@@ -1700,21 +1742,78 @@ func _briefing_column() -> Control:
 		if fc["hurt"]:
 			var repairs = map3d.intel.all_paths().any(func(path): return map3d.intel.path_stats(path)["repair_before_boss"])
 			fleet_tip += "\nFleet hull at %d%%. " % int(round(fc["avg"] * 100)) + ("Plan a repair stop before the flagship." if repairs else "No repair stop remains before the flagship.")
-	v.add_child(tbtn("Promote captains and refit" if pend else "Fleet and refits", 17, 26, func(): C.act("fleetScreen", ""), _wrap_words(fleet_tip)))
-	# Give the routes their full height first. The fleet scrolls in whole standard rows in the space left.
-	var fit_fleet = func():
-		if not is_instance_valid(v) or v.size.y <= 0: return
-		var fixed = 0.0
-		for child in v.get_children():
-			if child != sc and child != fleet_scroll: fixed += child.get_combined_minimum_size().y
-		var minimum_lines = mini(3, maxi(1, fleet.size()))
-		var lines = clampi(int(floor((v.size.y - fixed - upper.get_combined_minimum_size().y) / px(36))), minimum_lines, mini(7, maxi(1, fleet.size())))
-		fleet_scroll.custom_minimum_size.y = px(36 * lines)
-	upper.minimum_size_changed.connect(func(): fit_fleet.call_deferred())
-	v.resized.connect(func(): fit_fleet.call_deferred())
-	fit_fleet.call_deferred()
-	# A sibling of the sheet can draw beside it, outside the routes' scroll clipping.
+	var refit = tbtn("Promote" if pend else "Refits", 17, 30, func(): C.act("fleetScreen", ""), _wrap_words(("Promote captains and refit. " if pend else "Fleet and refits. ") + fleet_tip))
+	refit.name = "FleetRefits"; refit.size_flags_vertical = Control.SIZE_SHRINK_CENTER; fh.add_child(refit)
+	var fleet_scroll_ref := [null]
+	var hide_b = Button.new(); hide_b.name = "HideFleet"; hide_b.text = "Show fleet" if hidden else "Hide fleet"
+	Frames.small_button(hide_b, k, GS.sheet_body(), 17); hide_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hide_b.tooltip_text = "Show your ships here." if hidden else "Fold the fleet away for more map. The game remembers your choice."
+	var on_hide := func():   # the choice saves on the click; the kit's shutter on the rows is presentation only
+		var fold := not fleet_hidden
+		_store_fleet_hidden(fold)
+		if fold and is_instance_valid(fleet_scroll_ref[0]):
+			var tw = Frames.leave(fleet_scroll_ref[0], k)
+			if tw != null:
+				tw.finished.connect(_show_pick_now); return   # a rebuild meanwhile already draws it folded
+		_show_pick_now()
+	hide_b.pressed.connect(on_hide); Kit.wire_sound(hide_b, "quiet")
+	fh.add_child(hide_b); fv.add_child(fh)
+	var list = vbox(0); list.size_flags_horizontal = Control.SIZE_EXPAND_FILL; list.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for ship in fleet: list.add_child(_fleet_line(ship, FLEET_RH))
+	var fleet_scroll = ScrollContainer.new(); fleet_scroll.name = "FleetScroll"; fleet_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	fleet_scroll.custom_minimum_size.y = px(FLEET_RH * mini(7, fleet.size())); fleet_scroll.add_child(list)
+	fleet_scroll.visible = not hidden
+	fleet_scroll_ref[0] = fleet_scroll
+	fv.add_child(fleet_scroll)
+	v.add_child(fw)
+	# open map between the fleet and the routes
+	var open = Control.new(); open.name = "OpenMap"; open.size_flags_vertical = Control.SIZE_EXPAND_FILL; open.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	open.custom_minimum_size.y = px(12); v.add_child(open)
+	if _nem_matters(N):
+		v.add_child(_nemesis_block(N, cw)[0]); v.add_child(gap(10))
+	# the route list, anchored lower left
+	var rh = row0(8); rh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var next_l = _plain("NEXT JUMP", "Campaign map", "label", Frames.ASH, GS.sheet_medium(), "label")
+	next_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; next_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; rh.add_child(next_l)
+	var det = tbtn("Route details", 17, 28, _open_overlay.bind("route")); rh.add_child(det)
+	var sc = ScrollContainer.new(); sc.name = "OrdersScroll"; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.mouse_filter = Control.MOUSE_FILTER_PASS
+	var routes_v = vbox(8); routes_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; routes_v.mouse_filter = Control.MOUSE_FILTER_IGNORE; sc.add_child(routes_v)
+	_rows.clear()
+	for r in _routes: routes_v.add_child(_route_row(r))
+	var rb = PanelContainer.new(); rb.name = "RouteBlock"; rb.mouse_filter = Control.MOUSE_FILTER_STOP
+	rb.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(rb)
+	var rv = vbox(8); rv.mouse_filter = Control.MOUSE_FILTER_IGNORE; rb.add_child(rv)
+	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(gap(2)); rv.add_child(_jump_button())
+	v.add_child(rb)
+	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
 	var host := Control.new()
+	# The fit reads its nodes through one Dictionary: a deferred fit that lands after the column was rebuilt finds them
+	# freed and returns, instead of calling a lambda whose captured nodes are gone.
+	var n := {"v": v, "host": host, "routes_v": routes_v, "rb": rb, "fw": fw, "open": open, "sc": sc, "fleet_scroll": fleet_scroll}
+	var fit = func():
+		for key in n:
+			if not is_instance_valid(n[key]): return
+		# The room comes from the screen (the host), never from the column's own size, so a column that outgrows the
+		# screen cannot feed its growth back into the next fit (a deferred loop that never settles).
+		if n.host.size.y <= 0: return
+		var avail_h = n.host.size.y - px(64)
+		var want_routes = n.routes_v.get_combined_minimum_size().y
+		var fixed = 0.0
+		for child in n.v.get_children():
+			if child != n.rb and child != n.fw and child != n.open: fixed += child.get_combined_minimum_size().y
+		var rb_rest = n.rb.get_combined_minimum_size().y - n.sc.custom_minimum_size.y
+		var fw_rest = n.fw.get_combined_minimum_size().y - (n.fleet_scroll.custom_minimum_size.y if n.fleet_scroll.visible else 0.0)
+		var room = avail_h - fixed - rb_rest - fw_rest - px(12)
+		var lines = 0
+		if not hidden and fleet.size() > 0:
+			lines = clampi(int(floor((room - want_routes) / px(FLEET_RH))), mini(3, fleet.size()), mini(7, fleet.size()))
+			if absf(n.fleet_scroll.custom_minimum_size.y - px(FLEET_RH * lines)) > 0.5: n.fleet_scroll.custom_minimum_size.y = px(FLEET_RH * lines)
+		var want_sc = minf(want_routes, maxf(px(96), room - px(FLEET_RH * lines)))
+		if absf(n.sc.custom_minimum_size.y - want_sc) > 0.5: n.sc.custom_minimum_size.y = want_sc
+	routes_v.minimum_size_changed.connect(func(): fit.call_deferred())
+	host.resized.connect(func(): fit.call_deferred())
+	fit.call_deferred()
 	host.set_anchors_preset(Control.PRESET_FULL_RECT)
 	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	host.add_child(col)
@@ -1724,7 +1823,21 @@ func _briefing_column() -> Control:
 	for row in _rows:
 		hover.watch(row["btn"])
 	host.add_child(hover)
+	# Enter motion once per map page arrival (a new pick rebuilds the column without it); none under Reduce Motion.
+	var ek := str(H["sector"]) + "|" + str(H["jump"]) + "|" + View.here_name(C)
+	if ek != _col_entered_key and not _reduce_motion():
+		_col_entered_key = ek
+		var blocks := [fw, rb]   # the header is unframed (no card) and simply appears
+		var play_enter := func():
+			await get_tree().process_frame
+			for blk_n in blocks:
+				if is_instance_valid(blk_n): Frames.enter(blk_n, k)
+		v.ready.connect(play_enter, CONNECT_ONE_SHOT)
+	else: _col_entered_key = ek
 	return host
+
+const FLEET_RH := 40.0
+const ROUTE_RH := 88.0
 
 func _objective_line(r: Dictionary) -> String:
 	var short = {"Engagement": "Break their fleet to make it flee.", "Ambush": "Break the fleets closing in from both sides.", "Hold the station": "Keep enemies off the station through round 6.", "Hunt": "Destroy their flagship before round 6 ends.", "Intercept": "Destroy the transports before they escape.", "Breakthrough": "Get your ships onto the far jump hexes.", "Relay": "Hold the relay, unopposed, for 3 rounds.", "Decapitation": "Destroy their flagship to scatter the fleet.", "Sector flagship": "Beat the command ship to end the sector."}
@@ -1733,43 +1846,60 @@ func _objective_line(r: Dictionary) -> String:
 		return be + ": destroy the command ship to win."
 	return str(short.get(r["name"], str(r["objective"]).split(". ")[0].trim_suffix(".") + ".")) if r["objective"] != "" else ""
 
+# A route row's two short lines (D2): what it is and how risky, then what it pays. All words come from View.stop and the
+# map's own danger estimate (map_intel.gd).
+func route_fight_line(r: Dictionary) -> String:
+	var dg: Dictionary = r.get("danger", {})
+	if r.get("nemesis", false):
+		var t = "Hunter fight, then the stop" if r["kind"] in ["shipyard", "drydock", "field", "event"] else "Hunter meeting"
+		return t + ((" · " + str(dg["band"])) if not dg.is_empty() else "")
+	if not r["fight"]: return str(r["kind_word"]) + " · No fight"
+	return str(r["kind_word"]) + ((" · " + str(dg["band"])) if not dg.is_empty() else "")
+func route_reward_line(r: Dictionary) -> String:
+	var reward := str(r["reward"])
+	if reward != "": return "Reward: " + reward
+	if r["kind"] == "event": return "Reward unknown"
+	var note := str(r.get("note", ""))
+	return note.substr(0, 1).to_upper() + note.substr(1) if note != "" else ""
+
 func _route_row(r: Dictionary) -> Control:
 	var on = r["id"] == picked
-	var v = vbox(0); var b = Button.new(); b.name = "Route" + str(r["num"]); b.focus_mode = Control.FOCUS_ALL; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	var boxes := GS.row_boxes(k, on, 0, 0, false)
-	boxes["normal"] = StyleBoxEmpty.new()
-	for st in boxes: b.add_theme_stylebox_override(st, boxes[st])
+	var b = Button.new(); b.name = "Route" + str(r["num"]); b.focus_mode = Control.FOCUS_ALL; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	Frames.wire_row(b, k)
 	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
-	var h = row0(20); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var numw = _plain(str(r["num"]), "Campaign map", "number", GS.MAP_EMBER if on else GS.TEXT, font_num, "label")
-	numw.custom_minimum_size.x = px(24); numw.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; h.add_child(numw)
-	var tv = vbox(0); tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tv.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(tv)
-	var title = _plain(r["name"], "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
+	Frames.bevel(b, k)
+	if on: Frames.picked_bar(b, k)
+	var h = row0(14); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	h.offset_left = px(18); h.offset_right = -px(12); h.offset_top = px(8); h.offset_bottom = -px(8)
+	var numw = _plain(str(r["num"]), "Campaign map", "number", GS.TEXT if on else Frames.ASH, font_num_b, "display")
+	numw.custom_minimum_size.x = px(30); numw.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; numw.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	h.add_child(numw); h.add_child(Frames.divider(k, ROUTE_RH - 30))
+	var tv = vbox(0); tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tv.alignment = BoxContainer.ALIGNMENT_CENTER; h.add_child(tv)
+	var name_row = row0(8)
+	var title = _plain(str(r["name"]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF; title.clip_text = true; title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL; name_row.add_child(title)
+	if r.get("nemesis", false):   # the Hunter's small red diamond, the same mark the map puts over his stop
+		var dm = Control.new(); dm.name = "HunterMark"; dm.custom_minimum_size = Vector2(px(14), px(14)); dm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		dm.draw.connect(func(): GS.diamond(dm, dm.size * 0.5, px(6), GS.NEM)); name_row.add_child(dm)
+	tv.add_child(name_row)
+	var fl_row = row0(10)
+	var fl = _plain(route_fight_line(r), "Campaign map", "warning" if r.get("nemesis", false) else "fight", GS.NEM if r.get("nemesis", false) else GS.TEXT2)
+	fl.autowrap_mode = TextServer.AUTOWRAP_OFF; fl.clip_text = true; fl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	fl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fl_row.add_child(fl)
 	var dg: Dictionary = r.get("danger", {})
-	tv.add_child(title)
-	if on:
-		var what = str(r["what"]).replace("Fight against ", "Fight ").replace("Elite fight against ", "Elite fight ")
-		tv.add_child(_plain(what, "Campaign map", "fight", GS.TEXT2))
-		var danger = row0(10)
-		if r["fight"] and not dg.is_empty():
-			danger.add_child(GS.sheet_pips(k, float(dg["level"]), GS.TEXT, 10))
-			var band := _plain(str(dg["band"]), "Campaign map", "danger", GS.TEXT2)
-			band.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			danger.add_child(band)
-		elif not r["fight"]:
-			var no_fight := _plain("No fight", "Campaign map", "danger", GS.TEXT2)
-			no_fight.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			danger.add_child(no_fight)
-		tv.add_child(danger)
-	else:
-		var note = ("Hunter meeting. " if r.get("nemesis", false) else "") + (str(dg.get("band", "")) + " fight." if r["fight"] else "No fight")   # issue 1175
-		if r.get("nemesis", false) and r["kind"] in ["shipyard", "drydock", "field", "event"]:
-			note = "Hunter fight, then use the stop."
-		tv.add_child(_plain(note, "Campaign map", "warning" if r.get("nemesis", false) else "danger", GS.TEXT2))
-	var row_height = 82 if on else 51
-	b.custom_minimum_size.y = maxf(px(row_height), tv.get_combined_minimum_size().y)
-	# Children get their final widths before the minimum height is used, including a wrapped long name.
-	tv.minimum_size_changed.connect(func(): if is_instance_valid(b): b.custom_minimum_size.y = maxf(px(row_height), tv.get_combined_minimum_size().y))
+	if r["fight"] and not dg.is_empty():
+		var pips = GS.sheet_pips(k, float(dg["level"]), GS.TEXT, 8); pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER; fl_row.add_child(pips)
+	tv.add_child(fl_row)
+	var rw_t := route_reward_line(r)
+	if rw_t != "":
+		var rw = _plain(rw_t, "Campaign map", "danger", GS.TEXT2)
+		rw.autowrap_mode = TextServer.AUTOWRAP_OFF; rw.clip_text = true; rw.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		tv.add_child(rw)
+	b.custom_minimum_size.y = maxf(px(ROUTE_RH), tv.get_combined_minimum_size().y + px(16))
+	tv.minimum_size_changed.connect(func(): if is_instance_valid(b): b.custom_minimum_size.y = maxf(px(ROUTE_RH), tv.get_combined_minimum_size().y + px(16)))
 	var id = str(r["id"])
 	b.pressed.connect(func():
 		map3d.clear_keyboard_preview()
@@ -1782,13 +1912,9 @@ func _route_row(r: Dictionary) -> Control:
 		elif e is InputEventKey and e.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]:
 			b.accept_event()
 			if e.pressed and not e.echo: _confirm_map_jump(id))   # issue 3000 (UX03): Enter jumps to the focused route
-	b.tooltip_text = _wrap_words(_detail_text(r)); v.add_child(b)
-	if on:
-		if r.get("nemesis", false):
-			v.add_child(_plain("Hunter fight, then use the stop." if r["kind"] in ["shipyard", "drydock", "field", "event"] else "Hunter meeting", "Campaign map", "warning", ALERT))
-		v.add_child(gap(8)); v.add_child(tbtn("Route details", 17, 28, _open_overlay.bind("route")))
+	b.tooltip_text = _wrap_words(str(r["what"]) + ". " + _detail_text(r))
 	_rows.append({"id": id, "btn": b, "num": numw})
-	return v
+	return b
 # the detail under the list for the picked route: the objective, the enemy's archetype, a modifier, the board, the estimate
 func _route_fields(r: Dictionary) -> PackedStringArray:
 	var parts: Array = []
@@ -1848,25 +1974,26 @@ func _jump_button() -> Button:
 	for r in _routes:
 		if r["id"] == picked: cur = r
 	var b = Button.new(); b.name = "JumpAction"; b.custom_minimum_size.y = px(56); b.focus_mode = Control.FOCUS_ALL; b.set_meta("finish", true)
-	var jb = GS.sheet_jump_boxes(k)
-	b.theme_type_variation = UiF2.VAR_BTN_CTA
-	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, jb[st])
-	Kit.wire_feedback(b, jb["hover"])
-	b.focus_entered.connect(func(): b.add_theme_stylebox_override("normal", jb["hover"]))
-	b.focus_exited.connect(func(): b.add_theme_stylebox_override("normal", jb["normal"]))
+	# The go action: the Tier 3 kit's filled ember button (R585 one button language, D2), with its own focus ring.
+	Frames.T3.go(b, k, 22)
+	var ink: Color = GS.ON_EMBER; var ink_off: Color = GS.TEXT3
 	b.disabled = not _can_jump()
 	GS.button_pointer(b)
 	var h = row0(12); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); h.offset_left = px(32); h.offset_right = -px(32)
 	var text = "JUMPING WHEN READY" if map3d != null and map3d._queued_jump else "JUMP TO " + str(cur.get("name", "")).to_upper()
-	_jump_lbl = _plain(text, "Campaign map", "title", UiF2.TEXT_BRIGHT, GS.sheet_name(), "display")
+	_jump_lbl = _plain(text, "Campaign map", "title", ink, GS.sheet_name(), "display")
 	_jump_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_jump_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	h.add_child(_jump_lbl)
-	var arrow = tl("", 19, 56, UiF2.EMBER, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
-	GS.bind_sheet_label(b, _jump_lbl, UiF2.TEXT_BRIGHT, true)
+	var arrow = tl("", 19, 56, ink, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
+	var lbl: Label = _jump_lbl
+	var paint := func():
+		var want: Color = ink_off if b.disabled else ink
+		if lbl.get_theme_color("font_color") != want: lbl.add_theme_color_override("font_color", want)
+	paint.call(); b.draw.connect(paint)
 	b.draw.connect(arrow.queue_redraw)
 	arrow.draw.connect(func():
-		var col := GS.sheet_action_colour(b, UiF2.EMBER, true)
+		var col: Color = ink_off if b.disabled else ink
 		var ctr = arrow.size * 0.5; arrow.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-px(5), -px(6)), ctr + Vector2(px(6), 0), ctr + Vector2(-px(5), px(6))]), col))
 	b.pressed.connect(_jump); _jump_btn = b
 	Kit.wire_sound(b, "primary")
@@ -1905,11 +2032,14 @@ func _rebuild_rail() -> void:
 		for r in _rows:
 			if r["id"] == restore: r["btn"].grab_focus()
 	# The scrollbars know their new limits after the containers have laid out.
+	# The rail is held weakly: a second rebuild before the next frame frees it, and a lambda capturing it directly errors.
+	var rail_ref := weakref(rail)
 	get_tree().process_frame.connect(func():
-		if not is_instance_valid(rail) or rail.is_queued_for_deletion() or rail.get_parent() != _rail_host: return
+		var live = rail_ref.get_ref()
+		if live == null or live.is_queued_for_deletion() or live.get_parent() != _rail_host: return
 		for scroll_name in scrolls:
-			var sc := rail.find_child(scroll_name, true, false) as ScrollContainer
-			sc.scroll_vertical = scrolls[scroll_name], CONNECT_ONE_SHOT)
+			var sc := (live as Node).find_child(scroll_name, true, false) as ScrollContainer
+			if sc != null: sc.scroll_vertical = scrolls[scroll_name], CONNECT_ONE_SHOT)
 
 func _can_jump() -> bool:
 	var route := _find(_acts, "enterNode", picked)
@@ -1938,32 +2068,46 @@ func _jump() -> void:
 	if map3d != null and map3d.visible and not map3d.backdrop: map3d.fly_to(picked)   # the fleet flies the route, then the campaign enters the stop
 	else: C.act("enterNode", picked)
 # The Nemesis block: [control, its height at 1080]
+# Issue 3809: the Hunter in the column only when he matters (_nem_matters): one compact recessed strip with his red bar,
+# his name, the hunt clock and the Dossier.
 func _nemesis_block(N: Dictionary, cw: float) -> Array:
-	var v = vbox(8); var h = row0(16); var tex = nem_portrait()
-	if tex != null:
-		var frame = PanelContainer.new(); var sb = _sb(Color(0, 0, 0, 0), GS.NEM, 2, 0, 2); frame.add_theme_stylebox_override("panel", sb)
-		var tr = TextureRect.new(); tr.texture = tex; tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		frame.custom_minimum_size = Vector2(px(64), px(64)); frame.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; frame.add_child(tr); h.add_child(frame)
-	var tv = vbox(0); tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(tv)
-	var hd = row0(0); hd.add_child(_sheet_words("Hunter", 17, GS.NEM, true)); hd.add_child(spacer()); hd.add_child(tbtn("Dossier", 17, 22, func(): _open_overlay("dossier")))
-	tv.add_child(hd); tv.add_child(_sheet_name(N["full"], 32, cw - 80)); v.add_child(h)
-	var clock = row0(16); clock.add_child(GS.sheet_pips(k, float(N["clock"]), GS.NEM, 12))
-	clock.add_child(_baseline_row([["Hunt clock ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock"]), font_num, 17, GS.TEXT], [" of ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock_max"]), font_num, 17, GS.TEXT]], 24)); v.add_child(clock)
-	if N["dead"] or N["strike"]: v.add_child(_sheet_words("Hunter defeated" if N["dead"] else "Strike incoming", 17, GS.NEM))
-	return [v, v.get_combined_minimum_size().y / k]
+	var p = PanelContainer.new(); p.name = "HunterStrip"; p.mouse_filter = Control.MOUSE_FILTER_STOP
+	p.add_theme_stylebox_override("panel", Frames.well(k, 14, 8)); Frames.bevel(p, k, true)
+	var h = row0(12); p.add_child(h)
+	var bar = ColorRect.new(); bar.color = GS.NEM; bar.custom_minimum_size = Vector2(px(3), 0); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(bar)
+	var tv = vbox(0); tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tv.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(tv)
+	var hd = row0(8); hd.add_child(_sheet_words("Hunter", 17, GS.NEM, true))
+	var nm = _sheet_words(str(N["full"]), 17, GS.TEXT, true); nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true
+	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hd.add_child(nm)
+	hd.add_child(tbtn("Dossier", 17, 24, func(): _open_overlay("dossier"))); tv.add_child(hd)
+	var clock = row0(12); clock.add_child(GS.sheet_pips(k, float(N["clock"]), GS.NEM, 10))
+	clock.add_child(_baseline_row([["Hunt clock ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock"]), font_num, 17, GS.TEXT], [" of ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock_max"]), font_num, 17, GS.TEXT]], 24))
+	if N["strike"]: clock.add_child(_sheet_words("Strike incoming", 17, GS.NEM))
+	tv.add_child(clock)
+	return [p, p.get_combined_minimum_size().y / k]
 
+# One fleet row (D2): the ship's silhouette, its name, a thin hull bar and the hull figures.
 func _fleet_line(s: Dictionary, rh: float) -> Control:
-	var h = hbox(16); h.mouse_filter = Control.MOUSE_FILTER_STOP; h.custom_minimum_size.y = px(rh)
-	if s["flagship"]:
-		var diamond = Control.new(); diamond.custom_minimum_size = Vector2(px(10), px(rh)); diamond.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		diamond.draw.connect(func(): GS.diamond(diamond, Vector2(px(5), px(rh) * 0.5), px(5), GS.MAP_EMBER)); h.add_child(diamond)
+	var h = hbox(12); h.mouse_filter = Control.MOUSE_FILTER_STOP; h.custom_minimum_size.y = px(rh)
+	var sil_w := 44.0
+	var tex: Texture2D = Kit.silhouette(str(s.get("hull_code", "")))
+	var sil = TextureRect.new(); sil.custom_minimum_size = Vector2(px(sil_w), px(rh - 12)); sil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; sil.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; sil.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sil.texture = tex; sil.modulate = Color(GS.TEXT, 0.85)
+	if s["flagship"] and tex == null:
+		sil.draw.connect(func(): GS.diamond(sil, sil.size * 0.5, px(5), GS.MAP_EMBER))
+	h.add_child(sil)
 	var hp = C.hull_text(s["hp"]) + " / " + C.hull_text(s["max_hp"])
-	var hw = ceil(font_num.get_string_size(hp, HORIZONTAL_ALIGNMENT_LEFT, -1, px(19)).x)
-	var available = COL_W - COL_PAD * 2 - 16 - hw / k - (26 if s["flagship"] else 0)
-	h.add_child(_sheet_name(s["name"], 28, available, 3))
-	var figures = _baseline_row([[C.hull_text(s["hp"]), font_num, 19, (HULL_LOW if float(s["frac"]) < 0.35 else HULL) if float(s["frac"]) < 0.999 else GS.TEXT], [" / " + C.hull_text(s["max_hp"]), font_num, 19, GS.TEXT]], rh)
+	var hw = ceil(font_num.get_string_size(hp, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x)
+	var nm = _plain(str(s["name"]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
+	nm.add_theme_font_size_override("font_size", px(24))
+	nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true; nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; h.add_child(nm)
+	h.add_child(Frames.hull_bar(k, float(s["frac"]), 64, 6))
+	var figures = _baseline_row([[C.hull_text(s["hp"]), font_num, 17, (HULL_LOW if float(s["frac"]) < 0.35 else HULL) if float(s["frac"]) < 0.999 else GS.TEXT], [" / " + C.hull_text(s["max_hp"]), font_num, 17, GS.TEXT2]], rh)
+	figures.custom_minimum_size.x = maxf(figures.custom_minimum_size.x, hw)
 	figures.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(figures)
-	h.tooltip_text = _wrap_words(s["name"] + ", " + s["cls"] + " Mk " + s["mk"] + "\n" + s["captain"] + ("\nPromotion ready" if s["promotion"] else ""))
+	h.tooltip_text = _wrap_words(s["name"] + ", " + s["cls"] + " Mk " + s["mk"] + ("  (flagship)" if s["flagship"] else "") + "\n" + s["captain"] + ("\nPromotion ready" if s["promotion"] else ""))
 	return h
 
 # The purchase now lives at the top of Fleet and refits. It still calls the campaign's unchanged factionVerb action.
@@ -2094,10 +2238,14 @@ func _map_key() -> Control:
 			if not places.has(names[route]): places.append(names[route])
 		body.add_child(_over_text("Battles take place among " + ", ".join(PackedStringArray(places)) + ".", 17))
 	body.add_child(tl("On the map", 17, 24, GS.TEXT2, GS.sheet_medium()))
-	body.add_child(_key_mark("marker", "Your next jumps, numbered as in the route list. The filled one is picked."))
+	body.add_child(_key_mark("marker", "Your next jumps, numbered as in the route list. The filled ivory one is picked."))
 	body.add_child(_key_mark("ember", "A route you can fly now."))
 	body.add_child(_key_mark("pale", "Every other route. Fainter: cut off. Flown routes are hidden."))
-	body.add_child(_key_mark("nem", "The Hunter meets you at this stop."))
+	body.add_child(_key_mark("nem", "The Hunter meets you at this stop. Point at it for his callout."))
+	var NK = View.nemesis(C)
+	if not NK.is_empty():   # issue 3809: the column shows the Hunter only when he matters; his Dossier is always here
+		var nrow = row0(12); nrow.add_child(tl("Hunter: " + str(NK["full"]), 17, 28, GS.NEM, GS.sheet_medium(), true))
+		nrow.add_child(tbtn("Dossier", 17, 28, func(): _open_overlay("dossier"))); body.add_child(nrow)
 	body.add_child(_over_text("Stops further on are smaller and darker. Point at any stop for its card: what it is, its danger, its reward and the route on from it.", 17))
 	head.call("Stops")
 	var _ch_map: bool = C._is_chorus()
@@ -2169,7 +2317,7 @@ func _key_mark(kind: String, text: String) -> Control:   # one row of the key: t
 	var m = Control.new(); m.custom_minimum_size = Vector2(px(40), px(34)); m.mouse_filter = Control.MOUSE_FILTER_IGNORE; m.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	m.draw.connect(func():
 		var ctr = m.size * 0.5
-		if kind == "marker": GS.marker(m, ctr, k, "1", font_num_b, true)
+		if kind == "marker": Frames.marker(m, ctr, k, "1", font_num_b, true)
 		elif kind == "ember": m.draw_line(Vector2(0, ctr.y), Vector2(m.size.x, ctr.y), GS.MAP_EMBER, max(2.0, px(2.5)), false)
 		elif kind == "pale": m.draw_line(Vector2(0, ctr.y), Vector2(m.size.x, ctr.y), Color(GS.TEXT, GS.PALE), max(1.0, px(1)), false)
 		else: GS.diamond(m, ctr, px(5), GS.NEM))
