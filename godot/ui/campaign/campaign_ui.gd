@@ -2421,8 +2421,10 @@ func _yard_repair_label(rows: Array, currency_suffix: String) -> String:
 	var missing: float = max_hull["old"] - hull["old"]
 	if missing <= 0.0: return "Fully regrown" if C._is_chorus() else "Fully repaired"
 	var points: float = hull["delta"]
-	var partial: String = C.numstr(points) + " of " if points > 0.0 and points < missing else ""
-	return verb + " " + partial + C.numstr(missing) + " for " + C.numstr(hull["cost"]) + currency_suffix
+	# issue 3352 run 4: whole hull points as the hull readout shows them (a 217.8 hull read "Repair 2.19999999999 for 2")
+	var shown_missing: int = maxi(1, int(C.hull_text(max_hull["old"])) - int(C.hull_text(hull["old"])))
+	var partial: String = C.hull_text(points) + " of " if points > 0.0 and points < missing else ""
+	return verb + " " + partial + str(shown_missing) + " for " + C.numstr(hull["cost"]) + currency_suffix
 
 const Shipyard := preload("res://ui/campaign/shipyard.gd")
 var _yard_run = null

@@ -1,6 +1,6 @@
 extends MarginContainer
-## Shipyard R6 (issue #3352): warm iron-charcoal drydock console with top tabs,
-## live 3D gantry bay (issue #3296 untouched), bottom-left warm-lit fleet cards,
+## Shipyard R6 (issue #3352): the shared gunmetal Tier 3 drydock console with top tabs,
+## live 3D gantry bay (issue #3296 untouched), bottom-left fleet cards,
 ## rules-exact firing-arc & hex-range diagram, and fully labelled armament rows.
 ## Campaign owns every transaction; opening or inspecting never mutates the run or save.
 
@@ -104,7 +104,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	var pad := px(12 if _compact else 16)
 	for side in ["top", "left", "right", "bottom"]:
 		add_theme_constant_override("margin_" + side, pad)
-	draw.connect(func(): draw_rect(Rect2(Vector2.ZERO, size), Color("#0c0b09")))
+	draw.connect(func(): draw_rect(Rect2(Vector2.ZERO, size), SYTheme.SCREEN_BG))
 
 	var page := _column(10)
 	add_child(page)
@@ -122,7 +122,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 		page.add_child(layout)
 
 	# Left/Center Workspace: Tab Console (Hull Broker / Refit Market) beside full-height 3D Gantry Bay
-	# with warm-lit bottom-left Fleet Cards overlaid cleanly along the lower bay (Shipyard R6).
+	# with the bottom-left Fleet Cards overlaid cleanly along the lower bay (Shipyard R6).
 	var mid_area: BoxContainer = _column(12) if _compact else _row(12)
 	mid_area.size_flags_horizontal = SIZE_EXPAND_FILL
 	mid_area.size_flags_vertical = SIZE_EXPAND_FILL
@@ -162,7 +162,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	bay_col.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bay_host.add_child(bay_col)
 
-	# Bottom-Left Fleet Cards Bar (warm R3A/R6 drydock cards over lower edge of bay)
+	# Bottom-Left Fleet Cards Bar (the kit's gunmetal pick cards over the lower edge of the bay)
 	_fleet_scroll = ScrollContainer.new()
 	_fleet_scroll.name = "FleetCardScroll"
 	_fleet_scroll.follow_focus = true
@@ -190,7 +190,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	_roster = roster_row
 	_fleet_scroll.add_child(_roster)
 
-	# Right Inspector Console (warm iron-charcoal beveled R6 console, ~648 px at 1920x1080 matching R6)
+	# Right Inspector Console (the kit's gunmetal UTILITY console, ~648 px at 1920x1080 matching R6)
 	_inspector_panel = _panel(sy_theme.console_box(k, 14.0, 12.0))
 	_inspector_panel.name = "InspectorConsole"
 	if not _compact:
@@ -250,6 +250,8 @@ func _build_head(page: VBoxContainer) -> void:
 	title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	title_col.add_child(title_lbl)
 	_details_box = Kit.disclosure(title_col, "Growth Cradle details" if is_ch else "Shipyard details", "Shipyard list", k)
+	var details_btn: Button = title_col.get_child(title_col.get_child_count() - 2)
+	details_btn.add_theme_color_override("font_color", SYTheme.TEXT2)   # cool quiet ink on the gunmetal plate (Neon r7)
 	var biomass: bool = C.hullKey() == "bio"
 	if biomass:
 		Kit.append_text(_details_box, "The Chorus pay everything in biomass: regrowth, new bio-ships, Marks, grafts, upgrade tracks, protocol rerolls, and the late market.", "Shipyard list", "detail", k)
@@ -420,7 +422,7 @@ func _build_bay() -> Control:
 	_stage.size_flags_vertical = SIZE_EXPAND_FILL
 	_stage.custom_minimum_size = Vector2(px(280), px(360) if _compact else px(240))
 	var backing := ColorRect.new()
-	backing.color = Color("#0c0d10")
+	backing.color = SYTheme.WELL_BG
 	backing.mouse_filter = MOUSE_FILTER_IGNORE
 	backing.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_stage.add_child(backing)
@@ -491,7 +493,6 @@ func _roster_row(ship: Dictionary) -> Control:
 	var active: bool = id == selected["uid"]
 	var d: Dictionary = C.derive(ship)
 	var full: float = float(d["maxHp"])
-	var hurt := float(ship["hp"]) < full
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
 
 	# Place ACTIVE tag cleanly above the selected card (matching Shipyard R6) so long ship names never truncate.
@@ -526,10 +527,10 @@ func _roster_row(ship: Dictionary) -> Control:
 
 	var inset := MarginContainer.new()
 	inset.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	for side in ["left", "right"]:
-		inset.add_theme_constant_override("margin_" + side, px(10))
-	for side in ["top", "bottom"]:
-		inset.add_theme_constant_override("margin_" + side, px(7))
+	for side in ["left", "right"]:   # clear of the kit command art's 12 px sides; its bottom keeps a 2 px drop shadow
+		inset.add_theme_constant_override("margin_" + side, px(12))
+	inset.add_theme_constant_override("margin_top", px(8))
+	inset.add_theme_constant_override("margin_bottom", px(10))
 	b.add_child(inset)
 
 	var col := _column(2)
@@ -543,7 +544,7 @@ func _roster_row(ship: Dictionary) -> Control:
 
 	col.add_child(_word("%s · Mark %s" % [C.clsName(hull["cls"]), C.roman(ship["mk"])], SYTheme.TEXT2))
 
-	# Warm drydock-lit 3/4 ship portrait (R3A/R6) filling its recessed well edge-to-edge (no letterbox seams)
+	# The 3/4 ship portrait (R3A/R6) filling its steel bezel edge-to-edge (no letterbox seams)
 	var art_well := _panel(sy_theme.well_box(k, 2.0, 2.0))
 	art_well.custom_minimum_size.y = px(60)
 	art_well.size_flags_vertical = SIZE_EXPAND_FILL
@@ -560,11 +561,11 @@ func _roster_row(ship: Dictionary) -> Control:
 		var code := HT.code_for(C.factionOfTpl(ship["tpl"]), str(hull["cls"]))
 		tr.texture = Kit.silhouette(code)
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		tr.modulate = Color("#c9a273")
+		tr.modulate = SYTheme.SILHOUETTE_TINT
 	art_well.add_child(tr)
 
 	# Compact Hull (bone / damaged) and Shield (Glacier) authored bars
-	col.add_child(_card_bar("Carapace" if C._is_chorus() else "Hull", float(ship["hp"]), full, SYTheme.HULL_LOW if hurt else SYTheme.HULL_BONE))
+	col.add_child(_card_bar("Carapace" if C._is_chorus() else "Hull", float(ship["hp"]), full, GS.hull_tint(float(ship["hp"]), full, SYTheme.HULL_BONE)))
 	col.add_child(_card_bar("Shield", float(d["shMax"]), maxf(1.0, float(d["shMax"])), SYTheme.GLACIER))
 
 	_ignore_input(inset)
@@ -694,7 +695,7 @@ func _build_inspector() -> void:
 	arm_sp.size_flags_horizontal = SIZE_EXPAND_FILL
 	arm_sp.mouse_filter = MOUSE_FILTER_IGNORE
 	arm_head.add_child(arm_sp)
-	var arm_legend := Kit.label("VOLLEY · RANGE · BASE HIT", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
+	var arm_legend := Kit.label("VOLLEY · RANGE · HIT AT RANGE", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
 	arm_legend.size_flags_horizontal = SIZE_SHRINK_END
 	arm_legend.size_flags_vertical = SIZE_SHRINK_CENTER
 	arm_head.add_child(arm_legend)
@@ -758,7 +759,7 @@ func _style_leave_button(b: Button) -> void:
 	b.size_flags_horizontal = SIZE_EXPAND_FILL
 	b.custom_minimum_size = Vector2(0, px(48))
 	b.set_meta("finish", true)
-	sy_theme.style_ember_button(b, k, ui.cue_role("leaveYard", "primary"), 24.0)
+	sy_theme.style_go_button(b, k, ui.cue_role("leaveYard", "primary"), 20.0)   # the kit's ember go action (T3.go)
 
 
 func _build_captain_and_tiles(parent: VBoxContainer, cap: Dictionary, t: Dictionary, d: Dictionary) -> void:
@@ -807,18 +808,24 @@ func _build_captain_and_tiles(parent: VBoxContainer, cap: Dictionary, t: Diction
 	if C.jt(cap["pending"]):
 		right.add_child(_campaign_button("Choose promotion perk", "promote", selected["uid"]))
 
-	# 4 Machined Stat Tiles: ARMOR, SPEED, TURNS, COMMAND (100% from C.derive and tables.json)
-	var tiles := _row(6)
+	# The four ship stats: ARMOR, SPEED, TURNS, COMMAND (values from C.derive and tables.json, hover words from rules.gd).
+	# Issue 3352 run 4 (Audit #4 check 4, "remove every card"): passive numbers get no frame; type and spacing carry them.
+	var tiles := _row(18)
 	tiles.size_flags_horizontal = SIZE_EXPAND_FILL
 	right.add_child(tiles)
-	tiles.add_child(_stat_tile("ARMOR", C.pct(d["armor"]), "Armor reduces incoming hull damage."))
-	tiles.add_child(_stat_tile("SPEED", C.numstr(d["speed"]), "Movement points per battle turn."))
-	tiles.add_child(_stat_tile("TURNS", C.numstr(d["turns"]), "Free 60-degree turns per activation."))
-	tiles.add_child(_stat_tile("COMMAND", C.numstr(t["cp"]), "Command points used in your fleet."))
+	var tips := SYTheme.stat_tips(C, sy_theme.rules(), selected, d)
+	tiles.add_child(_stat_tile("ARMOR", C.pct(d["armor"]), tips["ARMOR"]))
+	tiles.add_child(_stat_tile("SPEED", C.numstr(d["speed"]), tips["SPEED"]))
+	tiles.add_child(_stat_tile("TURNS", C.numstr(d["turns"]), tips["TURNS"]))
+	tiles.add_child(_stat_tile("COMMAND", C.numstr(t["cp"]), tips["COMMAND"]))
 
 
-func _stat_tile(caption: String, value: String, tip: String) -> PanelContainer:
-	var p := _panel(sy_theme.tile_box(k, 6.0, 5.0))
+func _stat_tile(caption: String, value: String, tip: String) -> Control:
+	var p := MarginContainer.new()
+	for side in ["margin_left", "margin_right"]:
+		p.add_theme_constant_override(side, 0)
+	p.add_theme_constant_override("margin_top", px(4))
+	p.add_theme_constant_override("margin_bottom", px(4))
 	p.size_flags_horizontal = SIZE_EXPAND_FILL
 	p.mouse_filter = MOUSE_FILTER_PASS
 	p.tooltip_text = "%s: %s\n%s" % [caption, value, tip]
@@ -836,7 +843,7 @@ func _stat_tile(caption: String, value: String, tip: String) -> PanelContainer:
 
 
 func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) -> void:
-	var well := _panel(sy_theme.well_box(k, 8.0, 8.0))
+	var well := _panel(sy_theme.bench_box(k, 8.0, 8.0))   # the arc bench: the yard's one IDENTITY frame (R578 check 5)
 	well.size_flags_horizontal = SIZE_EXPAND_FILL
 	well.custom_minimum_size.y = px(280)
 	parent.add_child(well)
@@ -869,9 +876,10 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	side.size_flags_vertical = SIZE_SHRINK_BEGIN
 	hbox.add_child(side)
 
-	var hurt := float(selected["hp"]) < float(d["maxHp"])
-	var hull_tint := SYTheme.HULL_LOW if hurt else SYTheme.HULL_BONE
-	var hl := Kit.label("CARAPACE" if C._is_chorus() else "HULL", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
+	var hull_tint := GS.hull_tint(float(selected["hp"]), float(d["maxHp"]), SYTheme.HULL_BONE)   # issue 3352 run 4: the battle HUD's 35% line
+	if hull_tint == GS.HULL_LOW:
+		hull_tint = SYTheme.HULL_LOW_BENCH   # 5.4:1 on the gunmetal bench (Neon r7)
+	var hl := Kit.label("CARAPACE" if C._is_chorus() else "HULL", 17, k, SYTheme.TEXT2, Kit.body_font(), false)
 	hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	side.add_child(hl)
 	var hv := Kit.label("%s/%s" % [C.hull_text(selected["hp"]), C.hull_text(d["maxHp"])], 22, k, hull_tint, Kit.head_font(), false)
@@ -888,7 +896,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	sp.mouse_filter = MOUSE_FILTER_IGNORE
 	side.add_child(sp)
 
-	var sl := Kit.label("SHIELD", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
+	var sl := Kit.label("SHIELD", 17, k, SYTheme.TEXT2, Kit.body_font(), false)
 	sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	side.add_child(sl)
 	var sv := Kit.label(C.numstr(d["shMax"]), 22, k, SYTheme.GLACIER, Kit.head_font(), false)
@@ -908,7 +916,7 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		return
 	for i in weapons.size():
 		var w: Dictionary = weapons[i]
-		var info := SYTheme.weapon_summary(C, d, w)
+		var info := SYTheme.weapon_summary(C, d, w, sy_theme.rules())
 		var row_wrap := _column(4)
 		row_wrap.mouse_filter = MOUSE_FILTER_PASS
 		row_wrap.set_meta("yard_weapon_row", i)
@@ -1005,7 +1013,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 		if C.preview_op("refit", uid, i)[0]["disabled_reason"].is_empty():
 			fit.append(i)
 	var refit_reason := "The hold is empty." if C.RUN["inventory"].is_empty() else (("No compatible graft." if is_ch else "No compatible refit.") if fit.is_empty() else "")
-	b = _iron_button("FIT GRAFT" if is_ch else "FIT REFIT", func():
+	b = _order_button("FIT GRAFT" if is_ch else "FIT REFIT", func():
 		_set_tab("market")
 		_go_to(_refits))
 	b.disabled = not refit_reason.is_empty()
@@ -1013,7 +1021,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	if fit.size() == 1:
 		_wire_preview(b, "refit", uid, fit[0], ("Graft " if is_ch else "Fit ") + C.modName(C.RUN["inventory"][fit[0]]), item)
 
-	var specs_btn := _iron_button("FULL SPECS", func():
+	var specs_btn := _order_button("FULL SPECS", func():
 		if is_instance_valid(_full_specs_box):
 			_full_specs_box.visible = not _full_specs_box.visible
 			if _full_specs_box.visible and is_instance_valid(inspector_scroll):
@@ -1317,10 +1325,10 @@ func _price(row: Dictionary, with_credits := true) -> String:
 	return C.numstr(row["cost"]) + (" biomass" if purse == "bio" else (" credits" if purse == "credits" and with_credits else ""))
 
 
-func _iron_button(text: String, cb: Callable, role := "quiet") -> Button:
+func _order_button(text: String, cb: Callable, role := "quiet") -> Button:
 	var b := Button.new()
 	b.text = text
-	sy_theme.style_iron_button(b, k, role, 17.0, 12.0, 7.0)
+	sy_theme.style_command_button(b, k, role, 17.0)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if cb.is_valid():
@@ -1334,17 +1342,11 @@ func _campaign_button(text: String, action: String, arg = "", expected_item := "
 	b.text = text
 	# Validate first so the kit plays the result of this press, even on a stale offer (issue 3703).
 	b.pressed.connect(_activate.bind(b, _generation, action, arg, expected_item))
-	sy_theme.style_iron_button(b, k, role, 17.0, 12.0, 7.0)
+	# Decommission, the one order that cannot be undone, keeps the kit's command button and carries its warning in pale
+	# rust words (SYTheme.DESTRUCTIVE_TEXT, 4.5:1 or better on the gunmetal face).
+	sy_theme.style_command_button(b, k, role, 17.0)
 	if action == "sellShip":
 		Kit.wire_sound(b, ui.cue_role(action, "quiet"))
-		# The kit's destructive tint (UI-F2, issue 2029) on R6's authored iron frame: the one order that cannot be undone.
-		b.set_meta("destructive", true)
-		for st in ["normal", "hover", "pressed"]:
-			var box := b.get_theme_stylebox(st)
-			if box is StyleBoxTexture:
-				var tinted := box.duplicate() as StyleBoxTexture
-				tinted.modulate_color = Color(1.0, 0.76, 0.70)
-				b.add_theme_stylebox_override(st, tinted)
 	Kit.set_text_role(b, "Shipyard list", "action", k, "hint")
 	var found: Array = ui._find(C.page["acts"], action, arg)
 	b.disabled = found.is_empty() or found[2] == 0
@@ -1592,13 +1594,13 @@ func _face(cap: Dictionary, side: float) -> Control:
 func _panel(sb: StyleBox) -> PanelContainer:
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", sb)
+	if sb.has_meta("t3_style"):   # the kit's role label (Utility or Identity) travels with its frame (R578 check 5)
+		p.set_meta("t3_style", sb.get_meta("t3_style"))
 	return p
 
 
-func _divider() -> ColorRect:
-	var r := ColorRect.new()
-	r.color = SYTheme.DIVIDER
-	r.custom_minimum_size.y = maxi(1, px(1))
+func _divider() -> Control:
+	var r := SYTheme.T3.tick_divider(k, SYTheme.T3.UTILITY)   # the kit's engraved groove, as on every Tier 3 screen
 	r.mouse_filter = MOUSE_FILTER_IGNORE
 	return r
 

@@ -21,6 +21,12 @@ const TERRAIN_WORDS = preload("res://rules/terrain_words.gd")   # issue 2464 (RC
 const JSM = preload("res://rules/jsm.gd")
 
 var TB: Dictionary = {}
+# Issue 3352 run 4: rule numbers the shipyard and other screens print, named once here so the words can never drift.
+const HIT_FLOOR := 5.0              # no shot is ever below this hit chance...
+const HIT_CAP := 95.0               # ...or above this one (a sure shot is the cap too)
+const PD_INTERCEPTS := 2            # a ship with flak gets this many point-defence intercepts each round
+const PD_INTERCEPT_CHANCE := 0.55   # each intercept downs one rocket or torpedo shot this often
+const TURN_MP_COST := 1             # one 60-degree turn in place spends this much movement (unless a free turn covers it)
 const ARC_USAGE_KEY := {"F": "Prow", "P": "Port flank", "S": "Starboard flank", "T": "Turret (all arcs)", "R": "Rear"}   # usage.fire keys, fixed per arc; ARC_NAME is display only (issue 1551)
 var WPN; var ARC_NAME; var FAC_WNAMES; var FAC_WTRAIT; var HULLS; var MOVE_RULES; var FACTIONS; var ABILITIES; var ORDERS; var MODULES; var PERKS
 var RANK_XP; var RELICS; var ADMIRALS; var SHIP_NAMES; var CAPTAINS; var MORE_SHIP_NAMES; var SECTOR_CONDS; var RARITY; var ASPECTS
@@ -1923,7 +1929,7 @@ func _finishBattleSetup(enemy_count: int) -> void:
 		for u in B["units"]: _map_trial_scale_unit(u)
 		B["mapTrialReady"] = true
 	startSideTurn("player")
-	for u in alive("enemy"): u["intercepts"] = max(0, 2 - z0(u.get("treeFlakDown"))) if _has_flak(u) else 0
+	for u in alive("enemy"): u["intercepts"] = max(0, PD_INTERCEPTS - z0(u.get("treeFlakDown"))) if _has_flak(u) else 0
 	var F = FACTIONS[cfg["fac"]]
 	logm("Contact: " + String(F["n"]) + ". " + ns(enemy_count) + " ship" + ("s" if enemy_count > 1 else "") + " on the scanners.", "s")
 	if jt(B.get("well")): log_well("The ", " warps this field. Ships that start a turn near it get +1 movement from the slingshot, but it drags close ships inward and tears at any hull on its rim.", "ember")
@@ -2182,7 +2188,7 @@ func startSideTurn(side) -> int:
 		u["hexMoved"] = 0
 		if jt(u.get("fx")) and jt(u["fx"].get("stormRegen")) and u["shMax"] > 0 and not (z0(u["st"].get("shieldOff")) > 0):
 			u["shp"] = min(u["shMax"], float(z0(u.get("shp"))) + JSM.jsround(u["shMax"] * u["fx"]["stormRegen"])); syncShields(u)
-		u["intercepts"] = max(0, 2 - z0(u.get("treeFlakDown"))) if _has_flak(u) else 0
+		u["intercepts"] = max(0, PD_INTERCEPTS - z0(u.get("treeFlakDown"))) if _has_flak(u) else 0
 		u["boarded"] = false; u.erase("treeWarlord"); u.erase("warlordBoard"); u["rammed"] = false; u["emerg"] = false; u["repel"] = false
 		if not jt(u.get("isSq")) and u["shMax"] > 0 and _foot_has_terrain(u, "storm"):
 			var shS = float(z0(u.get("shp"))); u["shp"] = max(0, shS - 10); syncShields(u)
@@ -2581,8 +2587,8 @@ func spendTurn(u) -> bool:
 	if freeTurn: u["treeFreeTurn"] = 0
 	elif freePivot(u): u["pivotUsed"] = true
 	else:
-		u["mp"] = u["mp"] - 1
-		if jt(u.get("postFire")): u["postMp"] = max(0, z0(u.get("postMp")) - 1)
+		u["mp"] = u["mp"] - TURN_MP_COST
+		if jt(u.get("postFire")): u["postMp"] = max(0, z0(u.get("postMp")) - TURN_MP_COST)
 	if not freeTurn: u["turnsLeft"] = u["turnsLeft"] - 1
 	return freeTurn
 # R497: room for a turn in place. One facing step swings a two-hex ship's bow into the neighbouring hex around its pivot;
@@ -3291,7 +3297,7 @@ func rocketDefense(w, t, shots: Array, res, mult = null) -> void:
 		if fw == null or hdist(d, t) > fw["r"]: continue
 		var i = 0
 		while i < shots.size() and d["intercepts"] > 0:
-			if shots[i] and rnd() < 0.55 * im:
+			if shots[i] and rnd() < PD_INTERCEPT_CHANCE * im:
 				shots[i] = false; d["intercepts"] = d["intercepts"] - 1; shot += 1
 				if events_on: res.get_or_add("pd_by_shot", {})[i] = d["id"]   # presentation only: the actual escort that fired
 			i += 1
@@ -3343,7 +3349,7 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	var res = {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}
 	var called = S.get("called")
 	if called != null and not calledOk(t, called): called = null   # another gun may already have broken the section
-	var hc = clamp_(hitChance(gh, w, t) + (10 if jt(S.get("first")) else 0) + (15 if (jt(t.get("nem")) and nemWeak("torp")) else 0) - (calledAim() if called != null else 0.0), 5, 95); var shots = []   # issue 2033: a called shot's aim cost
+	var hc = clamp_(hitChance(gh, w, t) + (10 if jt(S.get("first")) else 0) + (15 if (jt(t.get("nem")) and nemWeak("torp")) else 0) - (calledAim() if called != null else 0.0), HIT_FLOOR, HIT_CAP); var shots = []   # issue 2033: a called shot's aim cost
 	for i in range(int(w["shots"])): shots.append(rnd() * 100.0 < hc)
 	var im = 0.5 if jt(S.get("dark")) else 1.0   # Sable T1b: torpedoes fired in the dark are intercepted at half the usual chance
 	if S["side"] == "player" and riderOn("malek"): riderFxOnce(t, "Point defense blind")   # issue 1651 Malek rider: no point defense or screening wings this round
@@ -3573,10 +3579,10 @@ func _hitChance_raw(u, w, t) -> float:
 	var ekP = treeSkill("everyKnife")
 	if ekP != null and u["side"] == "enemy" and u.get("treeKnifeRound") == B["round"]: c -= float(ekP["n"])   # Sable T3b
 	var surge = cmdActive(t["side"], "surge") or (t["side"] == "player" and t.get("burnCarry") != null)
-	if w.get("k") == "lance" and jt(g(u.get("fx"), "lanceSure")): return 75.0 if surge else 95.0
-	if u["side"] == "player" and not jt(u.get("isSq")) and not (z0(u.get("sureUsed")) > 0) and jt(runFx().get("firstSure")): return 75.0 if surge else 95.0
-	var h: float = clamp_(JSM.jsround(c), 5, 95)
-	return max(5, h - 20) if surge else h
+	if w.get("k") == "lance" and jt(g(u.get("fx"), "lanceSure")): return HIT_CAP - 20.0 if surge else HIT_CAP
+	if u["side"] == "player" and not jt(u.get("isSq")) and not (z0(u.get("sureUsed")) > 0) and jt(runFx().get("firstSure")): return HIT_CAP - 20.0 if surge else HIT_CAP
+	var h: float = clamp_(JSM.jsround(c), HIT_FLOOR, HIT_CAP)
+	return max(HIT_FLOOR, h - 20) if surge else h
 # Issue 3111 (Ryan, Dec 6 playtest: "sometimes the longest and furthest ship is easiest and it's not always clear why"):
 # the hit chance broken into the parts the player can see, in plain words, for the target hover. It reads the same
 # terms as _hitChance_raw above; whatever it does not name (lineage skills, commands, riders, a called shot) is one

@@ -1,10 +1,11 @@
 extends RefCounted
-## Warm drydock-lit 3/4 fleet card portraits and orthographic top-down diagram renders
+## Cool drydock-lit 3/4 fleet card portraits and orthographic top-down diagram renders
 ## from installed ship GLBs (ShipView), with crisp silhouette fallback when no GLB is installed.
 ## Viewports live as children of the shipyard node and are freed automatically when it closes.
 
 const Ship := preload("res://render/ship_view.gd")
 const HT := preload("res://render/hull_table.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 
 
 static func _resolve_installed(C, ship: Dictionary) -> Dictionary:
@@ -24,7 +25,7 @@ static func _resolve_installed(C, ship: Dictionary) -> Dictionary:
 	return {"code": code, "fac": fac, "cls": cls, "installed": installed}
 
 
-## R3A / R6 warm overhead amber-bronze drydock lighting for bottom-left fleet cards.
+## Cool-neutral drydock studio lighting for bottom-left fleet cards, on the obsidian groove (Neon r7).
 static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector2i) -> Dictionary:
 	var info := _resolve_installed(C, ship)
 	if not info["installed"] or DisplayServer.get_name() == "headless":
@@ -42,25 +43,25 @@ static func make_card_portrait(parent: Node, C, ship: Dictionary, pixels: Vector
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color("#14100b")
+	e.background_color = UiF2.TROUGH_BG   # cool obsidian #0a0c10, the same groove as the Tier 3 wells (Neon r7)
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.34, 0.26, 0.18)
-	e.ambient_light_energy = 0.72
+	e.ambient_light_color = Color(0.30, 0.33, 0.37)   # soft steel ambient, no bronze cast
+	e.ambient_light_energy = 0.70
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.environment = e
 	world.add_child(env)
 
-	# Warm overhead gantry key + soft bronze fill (restores R3A drydock card look)
+	# Cool-neutral drydock studio light: clean white-slate key from overhead, subtle neutral rim for the silhouette.
 	var key := DirectionalLight3D.new()
 	key.rotation_degrees = Vector3(-52, 34, 0)
-	key.light_color = Color(1.0, 0.78, 0.50)
-	key.light_energy = 3.1
+	key.light_color = Color(0.94, 0.96, 1.0)
+	key.light_energy = 3.0
 	world.add_child(key)
 
 	var rim := DirectionalLight3D.new()
 	rim.rotation_degrees = Vector3(-24, -142, 0)
-	rim.light_color = Color(0.95, 0.64, 0.34)
-	rim.light_energy = 1.15
+	rim.light_color = Color(0.82, 0.86, 0.92)
+	rim.light_energy = 1.05
 	world.add_child(rim)
 
 	var view := Ship.new()

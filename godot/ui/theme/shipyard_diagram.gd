@@ -34,22 +34,7 @@ func _ensure_rules():
 ## Query rules.gd directly across [-180..179] degrees to obtain the exact firing arc span.
 ## Returns {"all_round": bool, "start_deg": float, "end_deg": float, "arc": String}.
 static func arc_span_from_rules(rules, arc: String, chaser := false) -> Dictionary:
-	if arc == "T":
-		return {"all_round": true, "start_deg": -180.0, "end_deg": 180.0, "arc": arc}
-	var inside: Array[int] = []
-	for deg in range(-180, 180):
-		var ok: bool = rules._in_arc_angle(float(deg), arc)
-		if not ok and chaser:
-			ok = rules._wide_fixed_arc(float(deg), arc)
-		if ok:
-			inside.append(deg)
-	if inside.size() >= 360:
-		return {"all_round": true, "start_deg": -180.0, "end_deg": 180.0, "arc": arc}
-	if inside.is_empty():
-		return {"all_round": false, "start_deg": 0.0, "end_deg": 0.0, "arc": arc}
-	var start_d := float(inside[0])
-	var end_d := float(inside[inside.size() - 1])
-	return {"all_round": false, "start_deg": start_d, "end_deg": end_d, "arc": arc}
+	return SYTheme.arc_span(rules, arc, chaser)   # one probe of rules.gd for the drawn cone and the hover words
 
 
 func configure(C, ship: Dictionary, derived: Dictionary, scale_k: float, topdown_tex: Texture2D = null, flip_fallback := false, shield_tex: Texture2D = null) -> void:

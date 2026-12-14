@@ -189,8 +189,9 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 	words(C.numstr(hull["cp"]), Rect2(cp_x, 9, 40, 28), 17, GS.TEXT2, GS.num(), b)
 	if damaged:
 		var y = name_height + (24 if wrap_class else 0)
-		meter(b, Rect2(start, y + 9, available * 0.36, 5), ship["hp"], derived["maxHp"], GS.HULL_LOW)
-		words(C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"]), Rect2(start + available * 0.4, y - 2, available * 0.6, 28), 17, GS.HULL_LOW, GS.num(), b)
+		var hull_col := GS.hull_tint(float(ship["hp"]), float(derived["maxHp"]), GS.TEXT2)   # issue 3352 run 4: the battle HUD's warning line
+		meter(b, Rect2(start, y + 9, available * 0.36, 5), ship["hp"], derived["maxHp"], hull_col)
+		words(C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"]), Rect2(start + available * 0.4, y - 2, available * 0.6, 28), 17, hull_col, GS.num(), b)
 	b.draw.connect(func():
 		if state["uid"] == ship["uid"]: b.draw_rect(Rect2(Vector2(0, 18) * k, Vector2(10, 10) * k), GS.TEXT))
 	rows.append({"ship": ship, "button": b, "damaged": damaged})
@@ -293,7 +294,7 @@ func specification(ship: Dictionary) -> void:
 	if st != null and C.flagshipOf() != null and C.flagshipOf()["uid"] == ship["uid"]:
 		var rename = Button.new(); rename.text = "Rename flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
 	if C.jt(ship.get("ripped")): v.add_child(body("Captured prize, links ripped out.", 17))
-	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.HULL_LOW if float(ship["hp"]) < float(d["maxHp"]) else GS.TEXT, GS.num_bold()))
+	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT), GS.num_bold()))
 	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp); meter(hp, Rect2(0, 0, sheet_w - 14, 8), ship["hp"], d["maxHp"])
 	append_specs(v, C, ship, k)
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
