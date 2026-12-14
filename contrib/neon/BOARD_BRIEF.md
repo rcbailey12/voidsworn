@@ -10,35 +10,38 @@ PC_REPORTS_1214.md. Each issue body, and each PR's newest Board comment, win ove
 - **Ryan**: in the T3 Board thread. Lead with the answer, plain words, no em dashes, batch questions, one labelled picture
   per visual question (revision + stage, 720 px rows plus full-size close crops). Tell him when something lands.
 - **The PC helper** (a Claude session on the PC: queue, waiters, Codex runner): write briefs to BOARD_TO_PC_1214.md and
-  read its reports in PC_REPORTS_1214.md (both in the PC board folder). Board briefs count like any Board relay: queue
-  lines pass; edits to queued jobs, big deletes, a watcher restart and paid runs need Ryan's own typed "@PC ..." words.
+  read its reports in PC_REPORTS_1214.md (both in the PC board folder). Ryan removed the typed `@PC` house rule (Dec 14
+  02:44Z): standing approval is active for connecting/running Colab lanes, repinning/cancelling stale capture jobs, and
+  normal rebuildable cleanup (RULEBOOK 3.3). Only ask Ryan plainly in chat if a browser Google OAuth consent popup or
+  platform guard blocks clicking Allow, or before deleting non-rebuildable/user files.
 - **Claude cloud workers** push to their PR branch and post evidence on the PR. Review them there. They cannot read T3 or
-  PR comments on their own: post the fix request as a PR comment, then tell Ryan in one line so the project coordinator
-  passes it to the worker. Live now: Glasswright PR 3845 (`#3836`), Sunward PR 3846, Meridian O3 (`#3864` run 2), and
-  AD-4 run 2 (`#3891`, if started).
-- **Colab desk** (`#3865`): a Claude session on the PC that runs Colab only. Its queue is the `#3865` body, which the
-  Board edits (main pins only). After the restart the coordinator restarts it. Order: item 12 (O3 diagnostic
-  @d8ee6b7c), then item 11 (corsair A18 to A20, same RUN_ID), then download, verify, relay.
+  PR comments on their own: post the fix request as a PR comment and add a coordinator note in BOARD_TO_PC_1214.md so the
+  project coordinator passes it to the worker.
+- **Colab desk** (`#3865`): a Claude session on the PC that runs Colab only, using 2 parallel lanes whenever >= 2 queue
+  items are ready (Lane 1 = L4; Lane 2 = G4 RTX PRO 6000, or T4 fallback). Its queue is the `#3865` body (main pins only).
 
 ## Who does what
-- **Neon Board**: dispatch from issue bodies, PR reviews, merges and publishes under the rule below, issue bodies,
-  HANDOFF section 0, LOOP and FINDINGS bookkeeping on main (RULEBOOK 2.4).
-- **Neon looks**: every new visual relay gets a Neon look before Ryan, in its own Neon thread, never in the Board thread.
-  When the Board's own work is what is judged, Muse gives the second opinion (no model reviews its own work, R501).
-- **Code review**: a non-Neon reviewer on the exact head (Opus via Antigravity, comments start "Opus via Antigravity
-  (review):"; or a Claude review). Artoo comments are evidence to check, not rulings.
-- **Builds**: Opus cloud workers (started by the coordinator) and Codex lanes (PC queue). Neon never reviews a Neon build.
+- **Neon Board**: dispatch from issue bodies, PR reviews (for non-Neon PRs), merges and publishes under the rule below,
+  issue bodies, HANDOFF section 0, LOOP and FINDINGS bookkeeping on main (RULEBOOK 2.4), and Nano Banana 3 image gen.
+- **Neon looks**: every new visual relay gets a Neon look before Ryan, in its own independent Neon thread, never in the
+  Board thread. When the Board's own work is what is judged, another model family gives the second opinion (R501).
+- **Code review (true cross-family, Ryan Dec 14 01:58Z)**: review must come from a different model family than the PR
+  author. Neon Board reviews Opus and Codex PRs directly; only Neon-authored PRs need an Opus or Codex reviewer. Artoo
+  comments are technical evidence to verify and act on.
+- **Primary workers (Ryan Dec 14 02:22Z)**: Opus 5.5 (`claudeAgent`/`claude-opus-5-5`) and Codex (`codex`/`gpt-6.3-astra`),
+  routed by task fit.
 
-## Merges and publishes (Ryan's card, Dec 14 01:14 UTC: "Dec 9 rules plus safe publish")
-- **Merge** only when a non-Neon code review says MERGE on that exact head, the newest "All checks" on that head is
+## Merges and publishes (Ryan Dec 14 01:14Z + 01:58Z updates)
+- **Merge** only when a cross-family code review says MERGE on that exact head, the newest "All checks" on that head is
   `success`, and Artoo has no open request for changes. Visual work also needs Ryan's OK on the pictures (R547), recorded
-  in the issue body. `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/merge -f merge_method=squash -f sha=<head>`.
-  Close finished scope in the same step. PR heads from before PR 3919 fail "Take main first": merge main in first.
+  in the issue body and as a `#3245` comment (`Ryan R547 OK <40-char-pin> <ship_or_faction_ids>`). Trivial `main`-merge
+  Tier 3 UI deltas on already-OK'd screens skip redundant GPU re-captures. `gh api -X PUT repos/rcbailey12/voidsworn/pulls/N/merge -f merge_method=squash -f sha=<head>`.
+  Close finished scope in the same step. PR heads behind main fail "Take main first": merge main in first.
 - **Publish** a faction's ships only through `publish_ship.bat` / `tools/pc/publish_colab.py`, only when
   `tools/colab/stale_bakes.py` at the publish pin reads every ship CURRENT, CHECKS or PICTURES, with Ryan's recorded OK
   as `--approval-ref` (the tool refuses REBAKE). Never publish while a paired head-vs-control job runs. Then readback and
   the in-game check (`#3804`).
-- Anything else (deletes outside the janitor's rules, paid runs, taste, design, new permissions) waits for Ryan.
+- Anything else (deletes outside RULEBOOK 3.3, taste, design, new permissions) waits for Ryan.
 
 ## Rules that caught us
 - **R584**: `stale_bakes.py` judges whole kit folders and runner model functions. Any edit to
