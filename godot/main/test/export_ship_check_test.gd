@@ -57,6 +57,54 @@ func _has(arr: Array, part: String) -> bool:
 	return false
 
 
+# Issue 3949: build_assets records T2 alongside the fleet, while the station installers can write scenes directly.
+func _check_stations(dir: String, good: Dictionary, tex: String) -> void:
+	var gen := dir + "/gen_station"
+	var cache := gen + "/ships/"
+	var manifest := gen + "/manifest.json"
+	DirAccess.make_dir_recursive_absolute(cache)
+	var package := good.duplicate(true)
+	_scene(cache + "ZZA.scn", tex)
+	package.ships.ZZA.res = cache + "ZZA.scn"
+	for code in ["station_T2", "station_outpost"]:
+		var path: String = cache + code + ".scn"
+		_scene(path, tex)
+		package.ships[code] = {"res": path}
+		_write(manifest, JSON.stringify(package))
+		var result := CHECK.check(manifest, dir + "/ships")
+		check(result.fails.is_empty(), "painted %s passes without a fleet entry: %s" % [code, result.fails])
+
+	package.ships.erase("station_outpost")
+	_scene(cache + "station_T2_debris.scn", tex)
+	_scene(cache + "station_rig.scn", tex)
+	_write(manifest, JSON.stringify(package))
+	var r := CHECK.check(manifest, dir + "/ships")
+	check(r.fails.is_empty(), "directly installed outpost, debris and rig pass: " + str(r.fails))
+	package.ships.station_T2.res = cache + "ZZA.scn"
+	_write(manifest, JSON.stringify(package))
+	r = CHECK.check(manifest, dir + "/ships")
+	check(_has(r.fails, "expected station scene"), "a station row pointing at a fleet ship fails: " + str(r.fails))
+	package.ships.station_T2.res = cache + "station_T2.scn"
+	_write(manifest, JSON.stringify(package))
+	_scene(cache + "station_outpost.scn", "")
+	r = CHECK.check(manifest, dir + "/ships")
+	check(_has(r.fails, "station_outpost.scn") and _has(r.fails, "no painted surface"),
+		"an unpainted directly installed outpost fails: " + str(r.fails))
+	_scene(cache + "station_outpost.scn", tex)
+
+	_scene(cache + "station_unknown.scn", tex)
+	r = CHECK.check(manifest, dir + "/ships")
+	check(r.fails == ["unexpected generated ship file: " + cache + "station_unknown.scn"],
+		"an unlisted file in gen/ships fails: " + str(r.fails))
+	package.ships.station_unknown = {"res": cache + "station_unknown.scn"}
+	_scene(cache + "ROGUE.scn", tex)
+	package.ships.ROGUE = {"res": cache + "ROGUE.scn"}
+	_write(manifest, JSON.stringify(package))
+	r = CHECK.check(manifest, dir + "/ships")
+	check(r.fails.has("unexpected generated ship: station_unknown") and r.fails.has("unexpected generated ship: ROGUE"),
+		"unknown station and ship rows fail: " + str(r.fails))
+
+
 func _run() -> void:
 	check(GRAPH.dep_path("uid://abc::Texture2D::res://assets/ships/A16_23/A16_23_base.jpg") ==
 		"res://assets/ships/A16_23/A16_23_base.jpg", "dep_path reads the path out of a uid dependency")
@@ -103,6 +151,7 @@ func _run() -> void:
 	check(_has(r["notes"], "ships 1 (each painted), damage 0, wreck 1") and _has(r["notes"], "hulls 1"),
 		"the counts note names what loaded: " + str(r["notes"]))
 	check(_has(r["notes"], "other gen resources with every dependency packed: 1"), "the station scene in gen is checked: " + str(r["notes"]))
+	_check_stations(dir, good, tex)
 
 	for key in ["ships", "complete", "next_ship", "empty"]:
 		var partial := good.duplicate(true)
