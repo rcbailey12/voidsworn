@@ -858,22 +858,15 @@ function Test-RebuildableOutputFile($kind, $path) {
     $path -match '(?:^|/)(?:bakes?|bake_maps|textures?|temp|tmp)(?:/[^/]+)*/[^/]+\.(?:png|exr|tga|tiff?|jpe?g|webp)\z' -or
     $path -match '(?:^|/)[^/]*(?:albedo|basecolor|normal|roughness|metallic|emission|ambient_occlusion|_ao|_orm)[^/]*\.(?:png|exr|tga|tiff?|jpe?g|webp)\z')
 }
-function Read-OutputInventory($dir, [switch]$ClaudeScratch) {
+function Read-OutputInventory($dir) {
   $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
   $pending.Push($dir)
   while ($pending.Count) {
     $next = $pending.Pop()
     Assert-PlainDirectory $next
-    if ($ClaudeScratch) { Assert-NotPaidTakes $next }
     foreach ($entry in $next.EnumerateFileSystemInfos()) {
-      if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        if ($ClaudeScratch) { throw 'reparse point' }
-        throw "linked output: $($entry.FullName)"
-      }
-      if ($entry.Name -eq '.git') {
-        if ($ClaudeScratch) { throw 'nested git' }
-        throw "nested Git metadata in output: $($entry.FullName)"
-      }
+      if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked output: $($entry.FullName)" }
+      if ($entry.Name -eq '.git') { throw "nested Git metadata in output: $($entry.FullName)" }
       if ($entry -is [IO.DirectoryInfo]) { $pending.Push($entry) }
       else {
         # Capture both fields now, before the proof, rather than lazily after it.
@@ -1343,11 +1336,59 @@ function Get-FolderActivity($dir, $processes) {
   }
   return 'no'
 }
+function Test-ClaudeScratchEnabled($pcRoot) {
+  $path = Join-Path $pcRoot 'claude_scratch_cleanup_on.txt'
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  return ($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+}
+function Assert-ClaudeWorktreeRetired($dir, $t3WorktreeRoot) {
+  # Match the entire encoded root for this profile, not just a plausible worktree suffix.
+  $prefix = [IO.Path]::GetFullPath($t3WorktreeRoot).TrimEnd('\','/') -replace '[^a-zA-Z0-9]', '-'
+  if ($dir.Name -notmatch ('\A' + [regex]::Escape($prefix) + '-(t3-[0-9a-f]+-[0-9a-f]+)\z')) {
+    throw 'unproved provenance'
+  }
+  $leaf = $Matches[1]
+  # Missing or unreadable parent is not evidence of retirement. Count even a dangling link as present.
+  try {
+    $parent = Get-Item -LiteralPath $t3WorktreeRoot -Force -ErrorAction Stop
+    Assert-PlainDirectory $parent
+    $present = $parent.GetFileSystemInfos($leaf).Length
+  } catch { throw 'unproved provenance (cannot verify worktree root)' }
+  if ($present) { throw 'worktree still exists' }
+}
+function Read-ClaudeTaskInventory($dir, $cutoff, $hashFiles) {
+  # Size and validate the layout before reading potentially very large outputs.
+  try { $inventory = Read-EphemeralInventory $dir $false }
+  catch {
+    if ($_.Exception.Message -like 'linked path in ephemeral folder:*') { throw 'reparse point' }
+    if ($_.Exception.Message -like 'nested Git metadata in ephemeral folder:*') { throw 'nested git' }
+    throw
+  }
+  if ($inventory.Stats.FileLatest -ge $cutoff) { throw 'too new' }
+  $session = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+  foreach ($file in $inventory.AllFiles) {
+    if ($file.RelPath -cnotmatch ('\A' + $session + '/tasks/[^/\\]+\.(output|meta|exit|log)\z')) {
+      throw "unproved provenance: $($file.RelPath)"
+    }
+  }
+  foreach ($folder in $inventory.AllDirs) {
+    if ($folder.RelPath -cnotmatch ('\A' + $session + '(/tasks)?\z')) { throw "unproved provenance: $($folder.RelPath)" }
+  }
+  if (-not $inventory.AllFiles.Count) { throw 'unproved provenance' }
+  foreach ($file in $inventory.AllFiles) {
+    try {
+      if ($hashFiles) { $file.Sha256 = (Read-EphemeralFileDigest $file.FullName $false).Sha256 }
+      else { [IO.File]::Open($file.FullName, 'Open', 'Read', [IO.FileShare]::Read).Dispose() }
+    } catch { throw 'open file' }
+  }
+  return $inventory
+}
 function Clear-ClaudeScratch($temp, $cutoff, $dryRun, $start, $limit, $t3WorktreeRoot) {
   $parent = Get-Item -LiteralPath (Join-Path $temp 'claude') -Force -ErrorAction SilentlyContinue
   if (-not $parent) { return }
   if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { Log "kept claude scratch $parent (reparse point)"; return }
   Assert-PlainDirectory $parent
+  $enabled = -not $dryRun -and (Test-ClaudeScratchEnabled $root)
   $processes = Get-CommandLines
   foreach ($dir in (Get-RotatedFolders $parent.FullName $start)) {
     if (Test-JanitorCap 'claude' $dir.Name $limit) { break }
@@ -1364,30 +1405,27 @@ function Clear-ClaudeScratch($temp, $cutoff, $dryRun, $start, $limit, $t3Worktre
       $activity = Get-FolderActivity $dir $processes
       if ($activity -eq 'unknown') { throw 'process list unavailable' }
       if ($activity -eq 'yes') { throw 'active process' }
-      $files = @(Read-OutputInventory $dir -ClaudeScratch)
-      $tally = New-FreeTally
-      foreach ($file in $files) {
-        if ($file.LastWriteTimeUtc -ge $cutoff) { throw 'too new' }
-        try { [IO.File]::Open($file.FullName, 'Open', 'Read', [IO.FileShare]::Read).Dispose() }
-        catch { throw 'open file' }
-        Add-FreeTally $tally $file
+      Assert-ClaudeWorktreeRetired $dir $t3WorktreeRoot
+      $inventory = Read-ClaudeTaskInventory $dir $cutoff $enabled
+      $size = "$($inventory.Stats.FreeBytes) bytes"
+      if (-not $enabled) {
+        Log "would remove claude scratch (preview-only) $($dir.FullName) ($size)"
+        if ($dryRun) { Add-WouldFree $inventory.Stats }
+        continue
       }
-      $stats = [pscustomobject]@{ FreeBytes = (Complete-FreeTally $tally).Free; FreeTally = $tally }
-      $verb = 'would remove'
-      if (-not $dryRun) {
-        if (Cleanup-Paused) { throw 'PC pause' }
-        $processes = Get-CommandLines
-        if ($null -eq $processes) { throw 'process list unavailable' }
-        if ((Get-FolderActivity $dir $processes) -eq 'yes') { throw 'active process' }
-        $dir.Refresh()
-        Assert-PlainDirectory $dir
-        if ($dir.LastWriteTimeUtc -ge $cutoff) { throw 'too new' }
-        # Re-inventory, compare size and write times, then remove only proven files and empty directories.
-        Remove-ProvenOutputFiles $dir $files
-        $verb = 'removed'
-      }
-      Add-WouldFree $stats
-      Log "$verb claude scratch $($dir.FullName) ($($stats.FreeBytes) bytes)"
+      Assert-EphemeralInventoryUnchanged $dir $inventory
+      $processes = Get-CommandLines
+      if ($null -eq $processes) { throw 'process list unavailable' }
+      if ((Get-FolderActivity $dir $processes) -eq 'yes') { throw 'active process' }
+      $dir.Refresh()
+      Assert-PlainDirectory $dir
+      if ($dir.LastWriteTimeUtc -ge $cutoff) { throw 'too new' }
+      Assert-ClaudeWorktreeRetired $dir $t3WorktreeRoot
+      if (-not (Test-ClaudeScratchEnabled $root)) { throw 'cleanup switch removed' }
+      if (Cleanup-Paused) { throw 'PC pause' }
+      Remove-ProvenOutputFiles $dir $inventory.AllFiles
+      Add-WouldFree $inventory.Stats
+      Log "removed claude scratch $($dir.FullName) ($size)"
     } catch { Log "kept claude scratch $($dir.FullName) ($($_.Exception.Message))" }
     Write-FolderTime $dir $since
   }
