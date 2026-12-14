@@ -677,11 +677,6 @@ func play(name: String, o := {}) -> void:
 		return
 	var cue: Dictionary = cues[name]
 	var variant := str(o.get("variant", ""))
-	var lay: Array = []
-	if legacy or not cue.has("take_gain_db"):
-		lay = _layers(name, cue, variant)
-		if lay.is_empty():
-			return
 	# a faction variant may set its own voice length (its clips differ from the base cue's)
 	if variant != "" and not o.has("duration") and cue.get("variants", {}).get(variant, {}).has("duration"):
 		o = o.duplicate()
@@ -712,14 +707,14 @@ func play(name: String, o := {}) -> void:
 	var generation := _pending_generation
 	var start := t - now
 	if start <= 0.01:
-		_start(name, o, lay, slot)
+		_start(name, o, [], slot)
 	else:
-		get_tree().create_timer(start, false, false, true).timeout.connect(_start_pending.bind(generation, name, o, lay, slot))
+		get_tree().create_timer(start, false, false, true).timeout.connect(_start_pending.bind(generation, name, o, slot))
 
 
-func _start_pending(generation: int, name: String, o: Dictionary, lay: Array, slot := {}) -> void:
+func _start_pending(generation: int, name: String, o: Dictionary, slot: Dictionary) -> void:
 	if generation == _pending_generation:
-		_start(name, o, lay, slot)
+		_start(name, o, [], slot)
 
 
 # Issue 2034: a start never starts another one in the same call (the salvo tail is always delayed), so a start that finds
@@ -785,14 +780,15 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 	var focus = _focus_pos()
 	var in_place := _place_of(pos, focus)
 	var list: Array = by_cue.get(name, [])
-	while list.size() >= int(cue["max"]):
+	var engine := name == "engine"
+	var victim: Dictionary = {}
+	if list.size() >= int(cue["max"]):
 		var vi := _weakest(list, now, focus)
 		if pos is Vector3 and in_place < _place_of(list[vi].pos, focus):
 			return false
-		_steal(list[vi])
-	# Engine loops use only the engine cue's own budget, never the one-shot pool.
-	var engine := name == "engine"
-	if not engine and active.size() >= max_voices:
+		victim = list[vi]
+	# Replacing the same cue already frees a slot. Engines have their own budget.
+	elif not engine and active.size() >= max_voices:
 		var pri := int(cue["pri"])
 		var vi := -1
 		var vw := 0.0
@@ -807,12 +803,14 @@ func _start_voice(name: String, o: Dictionary, lay: Array) -> bool:
 			return false
 		if pos is Vector3 and int(active[vi].pri) == pri and in_place < _place_of(active[vi].pos, focus):
 			return false
-		_steal(active[vi])
-	# A scheduled or refused weapon sound cannot consume a take. Roll when the voice actually starts.
+		victim = active[vi]
+	# Only accepted voices advance the take rotation. A late clip must not evict a live voice.
 	if lay.is_empty():
 		lay = _mixed_layers(name, cue, str(o.get("variant", "")), float(o.get("weight", 0.0)), str(o.get("body_fac", "")))
 		if lay.is_empty():
 			return false
+	if not victim.is_empty():
+		_steal(victim)
 	# Only shots that pass the voice caps count toward the salvo or schedule its tail.
 	var gain := float(cue["g"]) * float(o.get("gain", 1.0))
 	if cue["salvo"] != null:

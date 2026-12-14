@@ -14,6 +14,7 @@ const WAVE_H_LIVE := "../contrib/opus/sound/wiring_waveh_live.json"
 const WAVE_H_1201 := "../contrib/opus/sound/waveh_picks_ryan_1201.json"
 const WAVE_H_1202 := "../contrib/opus/sound/waveh_picks_ryan_1202.json"
 const WAVE_I_WIRING := "../contrib/opus/sound/wiring_wavei.json"
+const KEEPERS_J1 := "../contrib/opus/sound/keepers_j1.json"
 const KEEPERS_3125 := "../contrib/opus/sound/keepers_3125_r3.json"
 
 const FACTIONS := ["voidsworn", "hegemony", "corsair", "ithar", "chorus", "deathless"]
@@ -78,6 +79,7 @@ func _run() -> void:
 	_check_late_beds(s, index)
 	_check_wave_h_baseline(s, index)
 	_check_wave_i_and_3125(s, index)
+	_check_order_and_ui_takes(s)
 	_check_take_gain_coverage(s)
 	await _check_engines_and_bodies(s, index)
 	_check_music_2485_and_bus(m, pre_music_db)
@@ -230,41 +232,30 @@ func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
 	if not (wave_i.get("wires") is Array):
 		return
 
-	# Expected J1 clip set per wiring_wavei.json id.
-	var j1_sets := {
-		"boom_s_chorus_wavei": "boom_s_chorus_j1",
-		"death_tail_chorus_wavei": "death_tail_chorus_j1",
-		"death_vent_chorus_wavei": "death_vent_chorus_j1",
-		"death_run_chorus_wavei": "death_run_chorus_j1",
-		"chunk_cool_chorus_wavei": "chunk_cool_chorus_j1",
-		"hulk_vent_chorus_wavei": "hulk_vent_chorus_j1",
-		"death_crack_chorus_wavei": "death_crack_chorus_j1",
-		"death_powerdown_chorus_wavei": "death_powerdown_chorus_j1",
-		"boom_s_ithar_wavei": "boom_s_ithar_j1",
-		"boom_l_ithar_wavei": "boom_l_ithar_j1",
-		"death_tail_ithar_wavei": "death_tail_ithar_j1",
-		"death_vent_ithar_wavei": "death_vent_ithar_j1",
-		"death_run_ithar_wavei": "death_run_ithar_j1",
-		"chunk_cool_ithar_wavei": "chunk_cool_ithar_j1",
-		"hulk_vent_ithar_wavei": "hulk_vent_ithar_j1",
-		"death_powerdown_ithar_wavei": "death_powerdown_ithar_j1",
-		"board_grapple_chorus_wavei": "board_grapple_chorus_j1",
-		"hit_heavy_debris_wavei": "hit_heavy_debris_j1",
-		"lance_charge_deathless_nlance_wavei": "lance_charge_deathless_nlance_j1",
-		"wreck_deathless_wavei": "wreck_deathless_j1",
-		"hit_heavy_deathless_j1": "hit_heavy_deathless_j1",
-		"acid_sizzle_j1": "acid_sizzle_j1",
-		"shield_sputter_j1": "shield_sputter_j1",
-	}
+	# The staging plan asked for four per route. Ryan's final list selects the actual files.
+	var approved := {}
+	var count := 0
+	for keeper in _read_json(_repo_path(KEEPERS_J1)).get("keepers", []):
+		var key := str(keeper.set)
+		if key == "hit_heavy_debris_j1_r3_fallback":
+			continue # Superseded by r4 t2.
+		if not approved.has(key):
+			approved[key] = []
+		approved[key].append(str(keeper.out) + ".ogg")
+		count += 1
+	_check(count == 27 and approved.size() == 23, "all 27 final J1 picks across 23 sets")
 
 	for row in wave_i["wires"]:
 		var wid := str(row.get("id", ""))
 		var cue_name := str(row.get("cue", ""))
 		var mode := str(row.get("mode", ""))
-		var set_key := str(j1_sets.get(wid, ""))
-		_check(set_key != "", "mapped J1 set exists for " + wid)
+		var set_key := wid.replace("_wavei", "_j1")
+		_check(approved.has(set_key), "unique approved J1 set for " + wid)
 		var files: Array = index.get(set_key, [])
-		_check(not files.is_empty(), set_key + " is indexed in clips/index.json")
+		var expected: Array = approved.get(set_key, [])
+		_check(files.size() == expected.size() and expected.all(func(f): return files.count(f) == 1),
+			set_key + " indexes exactly the approved files " + str(expected))
+		approved.erase(set_key)
 		var loaded: Array = s.clips.get(set_key, [])
 		_check(loaded.size() == files.size(), set_key + " loads every indexed file")
 		for fname in files:
@@ -284,6 +275,11 @@ func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
 			var branch: Dictionary = cue if vstr == "" else cue.get("variants", {}).get(vstr, {})
 			_check(not branch.is_empty(), "branch exists for %s:%s" % [cue_name, vstr])
 			_check(_has_layer(branch, set_key), "%s:%s wires %s" % [cue_name, vstr, set_key])
+			for i in files.size():
+				var stream := Sfx._load("res://audio/clips/" + str(files[i]))
+				var layers := s._layers(cue_name, cue, vstr, i)
+				_check(layers.any(func(l): return l.st == stream and l.g > 0.0),
+					"%s:%s resolves %s at positive gain" % [cue_name, vstr, files[i]])
 			_check((branch.get("synth", []) as Array).is_empty(), "%s:%s has empty synth array" % [cue_name, vstr])
 			for old_set in row.get("replaces", {}).get("layers", []):
 				_check(not _has_layer(branch, str(old_set)),
@@ -325,9 +321,7 @@ func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
 						"board_grapple:chorus keeps recorded base ord_board_grapple under bio overlay")
 			s.stop_all()
 
-	# Eclipse wreck carries all 4 approved takes; Chorus death_run carries both approved takes.
-	_check((index.get("wreck_deathless_j1", []) as Array).size() == 4, "wreck_deathless_j1 has all 4 approved takes")
-	_check((index.get("death_run_chorus_j1", []) as Array).size() == 2, "death_run_chorus_j1 has both approved takes")
+	_check(approved.is_empty(), "no orphan J1 picks: " + str(approved.keys()))
 
 	# Issue 3125 routes: Sunward/Meridian/Hullbreaker shield breaks, Hullbreaker death_vent, and asteroid scrape.
 	var k3125 := _read_json(_repo_path(KEEPERS_3125))
@@ -359,6 +353,37 @@ func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
 			_check(streams.any(func(st): return st in loaded),
 				"3125 route %s:%s plays its approved stream" % [cname, vname])
 		s.stop_all()
+
+
+func _check_order_and_ui_takes(s: Sfx) -> void:
+	var short := []
+	for name in s.cues:
+		var cue: Dictionary = s.cues[name]
+		if not str(name).begins_with("ui_") and not cue.layers.any(func(l): return str(l.get("s", "")).begins_with("ord_")):
+			continue
+		var takes: Array = s.clips.get(cue.layers[0].s, [])
+		if takes.size() < 4:
+			short.append("%s=%d" % [name, takes.size()])
+		if takes.size() < 2:
+			continue
+		# A suppressed press must not advance the rotation between two audible presses.
+		for reason in ["cooldown", "cancelled"]:
+			s.stop_all()
+			s.play(name)
+			var first: AudioStream = s.by_cue[name][0].players[0].stream
+			if reason == "cancelled":
+				s.stop_tag("cancelled")
+				s.last.clear()
+			else:
+				s.last[name] = s._now() + 1.0
+			s.play(name, {"tag": reason})
+			_check(s.by_cue[name].size() == 1, "%s suppresses press during %s" % [name, reason])
+			s.last.clear()
+			s.play(name)
+			var voices: Array = s.by_cue[name]
+			_check(voices.back().players[0].stream != first, "%s rotates after %s" % [name, reason])
+		s.stop_all()
+	print("UI/order base recordings below four: ", ", ".join(short))
 
 
 func _check_take_gain_coverage(s: Sfx) -> void:
@@ -702,6 +727,15 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	_check(pri0_after == 0, "guns and explosions evict all pri-0 voices under full saturation (%d -> %d)" % [pri0_before, pri0_after])
 	_check(hi_pri_alive >= 6, "high-priority shield breaks and explosions stay alive under saturation (%d)" % hi_pri_alive)
 
+	# Before prefetch completes an alert can win admission but have no playable recording.
+	var ready := s.clips
+	s.clips = ready.duplicate()
+	s.clips.erase("ui_alert_bell")
+	s.play("ui_alert")
+	_check(s.active.size() == s.max_voices and not s.last.has("ui_alert"),
+		"an unavailable alert cannot steal a combat voice or block its own retry")
+	s.clips = ready
+
 	var alerts := ["evt_hull_alarm", "ui_alert", "ui_command_issue", "ui_your", "ui_enemy", "ui_round",
 		"ui_ship_lost", "shield_break", "death_run", "death_vent", "death_crack", "wreck"]
 	for key in alerts:
@@ -745,7 +779,7 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 	m._process(Music.FADE_IN)
 	_check(map.is_queued_for_deletion() and m._old.is_empty(), "the old map loop retires")
 	var meters := {}
-	for bus in ["engines", "weapons", "death", "music", "Master"]:
+	for bus in ["engines", "weapons", "death", "ui", "music", "Master"]:
 		var meter := AudioEffectCapture.new()
 		meter.buffer_length = 1.0
 		AudioServer.add_bus_effect(AudioServer.get_bus_index(bus), meter)
@@ -754,6 +788,7 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 		s.move_engine(fac, func(): return Vector3.ZERO, fac, 0.75, false)
 	for cue in ["gun_shell", "gun_rail", "gun_las", "shield_break"]:
 		s.play(cue, {"pos": Vector3.ZERO})
+	s.play("ui_alert")
 	var heavy: Dictionary = s.cues["boom_l"]
 	_check(heavy.max == 4 and is_equal_approx(heavy.gap, 0.08) and float(heavy.defer) >= 0.4,
 		"heavy breaks allow four simultaneous voices with an 80 ms gap and defer headroom")

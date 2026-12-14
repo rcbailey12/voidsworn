@@ -258,14 +258,17 @@ func _stealing() -> void:
 	# no places at all (ui cues): the oldest still goes, as before
 	_fresh()
 	var ucap := int(s.cues["ui_click"].max)
-	var firsts: Array = []
-	for i in ucap + 1:
+	# Fill synchronously so a slow frame cannot expire a short click before the steal.
+	for i in ucap:
 		s.last.clear()
-		s.play("ui_click")
-		await create_timer(0.02).timeout
-		if i == 0:
-			firsts.append(s.by_cue["ui_click"][0])
-	_ok(s.by_cue["ui_click"].size() == ucap and not s.by_cue["ui_click"].has(firsts[0]), "2: with no places the oldest voice is the one stolen, as before")
+		s.play("ui_click", {"duration": 2.0})
+	var held_clicks: Array = s.by_cue.get("ui_click", []).duplicate()
+	_ok(held_clicks.size() == ucap, "2: clicks fill their cue budget before replacement")
+	s.last.clear()
+	s.play("ui_click", {"duration": 2.0})
+	var clicks: Array = s.by_cue.get("ui_click", [])
+	_ok(clicks.size() == ucap and clicks.slice(0, ucap - 1) == held_clicks.slice(1)
+		and not held_clicks.has(clicks.back()), "2: an unplaced click replaces only the oldest voice")
 	# the global cap: a lower priority voice goes first, and among equals the least audible one
 	_fresh()
 	s.max_voices = 6
