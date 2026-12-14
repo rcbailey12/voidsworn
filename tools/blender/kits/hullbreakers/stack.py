@@ -363,6 +363,9 @@ def configure_size(length=None):
     BARE = _SHIP_BARE
     craft = 0 < length <= CRAFT_SIZE['max_length'] + 1e-6
     CRAFT_ACTIVE = craft
+    ENGINE_GLOW.clear(); ENGINE_GLOW.update(deepcopy(_ENGINE_GLOW_BASE))
+    if not craft:      # issue 3954: a ship's running lamp lenses bake graded into the engine map (LENS); a craft keeps flat lights
+        ENGINE_GLOW.update(SHIP_GLOW)
     if craft:
         for key in ('patch_big', 'patch_small', 'patch_over'):
             LAYERS[key] = tuple(v * CRAFT_SIZE['patches'] for v in LAYERS[key])
@@ -497,6 +500,7 @@ ENGINE_GLOW = dict(ramp=[(0.0, (.08, .006, .002)), (.25, (.45, .04, .010)), (.50
                    core_reach=(.55, 1.8), lining_gain=.32, lining_falloff=3.0, hotspot_scale=700.0, hotspot=(.56, .70),
                    hotspot_gain=.35, streaks=14.0, soot=(.44, .66), soot_gain=.80, bright=(.55, 1.15), hue_shift=.30, strength=1.15,
                    plug=('dark',))      # the engine part's own zone(s) that are the plug cone: glow with the throat
+_ENGINE_GLOW_BASE = deepcopy(ENGINE_GLOW)   # issue 3954: configure_size resets to this and adds SHIP_GLOW on a ship bake
 GLOW_STRENGTH = dict(glow=.9, ember=.035)    # the running lights' strength is LIGHT_STRENGTH (below)
 GLOW_TINT = dict(glow=(1.0, .45, .30), ember=(.60, .18, .12))   # times the faction's engine colour: redder, never peach
 
@@ -580,20 +584,114 @@ def inside_material(room, trim=False):
 
 # ------------------------------------------------------------------------------------------------------------ running lights
 # R228 item 4 as the Board corrected it (Nov 12 2026, review of pass 2): the concept's lights are small deep-red lamps, points of
-# light, "visible as small red points at battle size; brightness, not size, carries the read". So each light is a small round
-# lamp, 0.0115 of the ship's length across (0.30 units on the 26 unit A16: about 1 px at camera 170, 3 px at camera 60;
-# pass 5: a fixed world size read as stickers on the 14.6 unit A17), deep red (sRGB #c41e14), emissive and
-# bright, but kept under the game's 0.8 glow threshold so it never blooms into a halo (godot/render/look.gd). Placed by rule on
-# each ship's own hull, as the decals, never on a machine (turret, gun, launcher, engine: clear_machines): a row along each flank at the height of the sheet's own lamps (mid-flank when it has
-# none) and points on the deck edges, on hull faces only, clear of every part, of the decals and of the breach, braking and
-# boarding points; a lamp's iron bezel bridges the plate steps under it (never floating). They are point lights, so the light
-# size floor of the standing check (for painted window and trim lights) does not hold them; their size is reported.
-RUNNING_LIGHTS = dict(length_frac=.0115, round=True, proud=.0012, frame=.30, max_step=.012, clear_machines=.012,
-                      flank=dict(x=(.06, .82), step=.125, z_band=(.40, .62)),
-                      deck=dict(x=(.22, .46, .70), inset=.010),
-                      clear_points=.045, clear_decals=.035)
+# light, "visible as small red points at battle size; brightness, not size, carries the read".
+# Issue 3954 (Ryan on the R547 bake, Dec 14 2026: "We should fix those running lights ... it is so much less detailed it makes
+# the rest of the thing look unfinished"; Neon at 86c761ac): the stack's own pass (shared paint_stack.add_running_lights) laid a
+# flat round lens on a thin iron disc, 0.0115 of the length across (0.30 units on A16), on deck and flank faces beside the
+# sheets' own lamps; in game light those read as flat traffic-cone orange stickers on all five ships (346 to 3,184 px a ship).
+# The pass is retired, as the other faction stacks have none: the running lights are the sheets' own recessed lamps
+# (identity.running_lamp, issue 2916: a bevelled iron collar sunk into the plate, a dark recess cup, four hex bolts, an armoured
+# brow hood and a faceted domed lens), and on a ship each lens bakes a graded glow (LENS below) instead of one flat colour.
+# No lights.json is written; the standing light check passes with none declared (tools/recipe/standing.py check_lights).
+RUNNING_LIGHTS = None
+# the flat 'light' surface (glow_material): a running-light lens off the engine map, a craft's gun bores (corsair_KB1CC)
 LIGHT_RGB = (196, 30, 20)   # #c41e14, the lens colour (sRGB), deep red, never salmon
 LIGHT_STRENGTH = 1.4        # linear red channel 0.55 x 1.4 = 0.77: lit, under the game's 0.8 glow threshold (no halo)
+# Issue 3954: a ship's running lamp lenses bake into the engine glow map (SHIP_GLOW: ENGINE_GLOW kind and extra_zones, set per
+# bake in configure_size), drawn by engine_glow_nodes: a small hot amber-red core on the lens axis grading out through deep
+# red to a near-black rim under the bezel (ramp position: 0 the axis, 1 the lens edge), each lamp a little brighter or dimmer
+# than the next (spread). Deep red, never salmon or orange (R228 item 4): the first proof's amber body (run 1, .46/.155/.04
+# core) read orange in the export render. Map values are linear, times ENGINE_GLOW strength 1.15; the hottest core times the
+# game's corsair emit gain (godot/render/look.gd V2 emit 1.3) is 0.44 x 1.15 x 1.10 x 1.3 = 0.72, under the 0.8 glow
+# threshold (no halo).
+# Craft keep the flat p3_light surface: a launched craft's nozzle glow goes dark until ignition and its bore lights must not
+# (godot/fx/fx_weapons.gd _dark_nozzle darkens only the engine map).
+LENS = dict(ramp=[(0.0, (.44, .110, .025)), (.25, (.40, .068, .015)), (.55, (.22, .024, .006)), (.85, (.07, .006, .002)),
+                  (1.0, (.035, .003, .001))],
+            spread=(.85, 1.10))
+SHIP_GLOW = dict(kind='engine', extra_zones=('glow', 'ember', 'light'))
+
+
+def _flat_light():
+    """the flat 'light' surface's emission (glow_material), as an engine map value"""
+    return [min(1.0, c * LIGHT_GAIN * LIGHT_STRENGTH / ENGINE_GLOW['strength']) for c in _lin(LIGHT_RGB)]
+
+
+def _throat_inputs(o):
+    """the per-vertex inputs the shared bake (paint_stack.bake_engine_glow) gives a glow or ember part of its own group, for one
+    that is not an engine (a parked craft's nozzles): with SHIP_GLOW the shared bake hands it to glow_vertex instead, and this
+    keeps its drawing exactly as before. Returns (ps_glow, ps_glow_pos) rows for o's vertices."""
+    import paint_stack as PS
+    key = o.get('grp') or o.name.split('_')[0]
+    members = [m for m in bpy.context.scene.objects if m.type == 'MESH' and m.get('part_kind') != 'engine'
+               and (m.get('grp') or m.name.split('_')[0]) == key and PS.glow_zone(m) in ('glow', 'ember')]
+    if o not in members: members.append(o)
+    disc = [m for m in members if PS.glow_zone(m) in ENGINE_GLOW.get('disc', ('glow',))]
+    Dv = [m.matrix_world @ v.co for m in (disc or members) for v in m.data.vertices]
+    W = [m.matrix_world @ v.co for m in members for v in m.data.vertices]
+    cy = (min(v.y for v in Dv) + max(v.y for v in Dv)) / 2
+    cz = (min(v.z for v in Dv) + max(v.z for v in Dv)) / 2
+    rmax = max(math.hypot(v.y - cy, v.z - cz) for v in Dv) or 1.0
+    x0 = min(v.x for v in W); x1 = max(v.x for v in W)
+    rnd = float(np.random.default_rng(601).random())
+    is_disc = o in disc; col = []; pos = []
+    for v in o.data.vertices:
+        w = o.matrix_world @ v.co
+        r = min(1.0, math.hypot(w.y - cy, w.z - cz) / rmax) if is_disc else 1.0
+        d = 1.0 if is_disc else (w.x - x0) / max(x1 - x0, 1e-6)
+        dy, dz = w.y - cy, w.z - cz
+        ang = 0.0 if math.hypot(dy, dz) < rmax * 1e-7 else (math.atan2(dz, dy) / (2 * math.pi)) % 1.0
+        col.append((r, rnd, d, ang)); pos.append((dy / rmax * .025, dz / rmax * .025, d * .025, 1.0))
+    return np.array(col, np.float32), np.array(pos, np.float32)
+
+
+def glow_vertex(o):
+    """shared bake_engine_glow calls this for every light on the map that is not an engine part (ship bakes, SHIP_GLOW). Writes
+    the colour attribute ps_glow and the float ps_kind: 1 a running lamp's lens (R its distance from the lens axis, 0 to 1 at
+    its edge; G the lamp's own random), 2 any other 'light' surface (the flat light colour), 0 a glow or ember part that is not
+    an engine (the shared throat drawing, with the inputs the shared bake gave it: _throat_inputs)"""
+    import paint_stack as PS
+    me = o.data; n = len(me.vertices); zone = PS.glow_zone(o)
+    # every attribute is made first and only then looked up again by name (adding one moves the mesh's attribute storage; a
+    # handle taken before it crashed Blender 4.5 on Ryan's PC, issue 642)
+    for name in ('ps_glow', 'ps_glow_pos'):
+        if me.color_attributes.get(name) is None: me.color_attributes.new(name, 'FLOAT_COLOR', 'POINT')
+    if me.attributes.get('ps_kind') is None: me.attributes.new('ps_kind', 'FLOAT', 'POINT')
+    pos = np.zeros((n, 4), np.float32); pos[:, 3] = 1.0
+    if zone in ('glow', 'ember'):
+        kind = 0.0; col, pos = _throat_inputs(o)
+    else:
+        lamp = o.get('part_kind') == 'lamp'
+        kind = 1.0 if lamp else 2.0
+        col = np.zeros((n, 4), np.float32); col[:, 1] = (sum(ord(c) for c in o.name) * 0.61803) % 1.0
+        if lamp and n >= 3:
+            # the lens axis: its vertices' direction of least spread (a domed lens is wide across and shallow along it)
+            W = np.array([tuple(o.matrix_world @ v.co) for v in me.vertices], np.float64)
+            q = W - W.mean(0); ax = np.linalg.eigh(q.T @ q)[1][:, 0]
+            rad = np.linalg.norm(q - np.outer(q @ ax, ax), axis=1)
+            col[:, 0] = rad / max(float(rad.max()), 1e-9)
+    me.color_attributes['ps_glow'].data.foreach_set('color', np.ascontiguousarray(col, np.float32).ravel())
+    me.color_attributes['ps_glow_pos'].data.foreach_set('color', np.ascontiguousarray(pos, np.float32).ravel())
+    me.attributes['ps_kind'].data.foreach_set('value', np.full(n, kind, np.float32))
+
+
+def engine_glow_nodes(nt, r, e, d, a, tc, H):
+    """the emission colour of every light on the engine map: kind 0 the shared throat drawing (unchanged: a craft bake is that
+    alone), 1 a running lamp's graded lens (LENS), 2 the flat light colour"""
+    import paint_stack as PS
+    throat = PS._throat_glow(nt, ENGINE_GLOW, r, e, d, a, tc, H['noise'])
+    if not ENGINE_GLOW.get('kind'):
+        return throat
+    math_, mixc = H['math_'], H['mixc']
+    cr = H['node'](nt, 'ShaderNodeValToRGB')
+    for i_, (p, c) in enumerate(LENS['ramp']):
+        el = cr.color_ramp.elements[i_] if i_ < 2 else cr.color_ramp.elements.new(p)
+        el.position = p; el.color = (*c, 1)
+    nt.links.new(r, cr.inputs[0])
+    gain = math_(nt, 'ADD', LENS['spread'][0], math_(nt, 'MULTIPLY', e, LENS['spread'][1] - LENS['spread'][0]))
+    lens = H['mulc'](nt, cr.outputs[0], gain)
+    out = mixc(nt, throat, lens, math_(nt, 'GREATER_THAN', H['kind'], .5))
+    return mixc(nt, out, tuple(_flat_light()), math_(nt, 'GREATER_THAN', H['kind'], 1.5))
 # R240: the few deck lights inside a hangar mouth are warm, not the running-light red: a dim amber, small, at uneven depths
 LAMP_RGB = (232, 150, 74)   # #e8964a (sRGB): warm amber
 LAMP_STRENGTH = .9          # linear red channel 0.80 x 0.9 = 0.72: lit, under the game's 0.8 glow threshold (no halo)

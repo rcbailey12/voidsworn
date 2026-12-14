@@ -177,6 +177,9 @@ def _main_baseline():
         return json.loads(output.read_bytes())
 
 
+CAGE_MAX = 0.40  # issue 3954: share of a running lamp's lens rays its own guard cage may stop
+
+
 def _verify_all_emissive_light_rays(K, stack):
     """Explicit outward light-visibility ray check for EVERY emissive light mesh/face."""
     glow_mats = set(stack.GLOW) - {'glow', 'ember'}  # all exterior lights, lamps, slits, windows, floods
@@ -207,6 +210,7 @@ def _verify_all_emissive_light_rays(K, stack):
         return best_name, best_d
 
     blocked = []
+    caged = {}  # issue 3954: rays stopped only by the lamp's own dark-iron guard cage (<fid>_body_iron)
     tested_faces = 0
     tested_rays = 0
     per_obj_counts = {}
@@ -234,9 +238,14 @@ def _verify_all_emissive_light_rays(K, stack):
                     obj_rays += 1
                     tested_rays += 1
                     bname, bd = first_hit(c + rdir * 0.002, rdir)
-                    if bname is not None:
+                    if bname == fid + '_body_iron':
+                        caged[o.name] = caged.get(o.name, 0) + 1
+                    elif bname is not None:
                         blocked.append((o.name, poly.index, tuple(round(x, 3) for x in c), bname, round(bd, 4)))
             assert obj_faces >= 12, f'{o.name}: expected >= 12 outward dome faces, got {obj_faces}'
+            # The cage is a thin guard, never a cover: at most CAGE_MAX of a lamp's rays may meet it.
+            assert caged.get(o.name, 0) <= CAGE_MAX * obj_rays, (
+                f'{o.name}: guard cage stops {caged.get(o.name, 0)}/{obj_rays} lens rays (cap {CAGE_MAX:.0%})')
         else:
             # Recessed planar lenses (hull_fs_slit_b brow lamps, hull_slits_slit_* salvaged slits, etc.)
             # Split into connected islands so each lens's true front emitting face is tested cleanly
@@ -287,6 +296,9 @@ def _verify_all_emissive_light_rays(K, stack):
         per_obj_counts[o.name] = (obj_faces, obj_rays)
 
     assert not blocked, f'OUTWARD LIGHT-VISIBILITY CHECK FAILED ({len(blocked)} blocked rays): {blocked[:10]}'
+    if caged:
+        print(f'[SELFTEST] lamp guard cages: {sum(caged.values())} lens rays meet their own cage, '
+              f'max {max(caged.values())} per lamp (cap {CAGE_MAX:.0%}); every other ray clear', flush=True)
     return len(emissive_objs), tested_faces, tested_rays, per_obj_counts
 
 
@@ -362,7 +374,7 @@ def _check_ship(number, baseline):
     assert {o.name.split('_')[0] for o in lamp_objs} == lamps
     for fid in lamps:
         parts = {o.name.split('_', 1)[1] for o in lamp_objs if o.name.startswith(fid + '_')}
-        assert {'body_light', 'body_steel', 'mount_iron', 'mount_dark', 'mount_steel'} <= parts, (fid, parts)
+        assert {'body_light', 'body_steel', 'body_iron', 'mount_iron', 'mount_dark', 'mount_steel'} <= parts, (fid, parts)
 
     fs_mats = set()
     fs_tris = 0
