@@ -1,7 +1,7 @@
 'use strict';
 // Tests for waiting_work.js. Each case is one of the Dec 7 misses in Neon's audit 3214 (planted), plus its quiet twin.
 const assert = require('node:assert/strict');
-const { analyzeWaiting, reportWaiting, holdDeps, currentSection, verdictOf, headReviewed } = require('./waiting_work.js');
+const { analyzeWaiting, reportWaiting, holdDeps, currentSection, verdictOf, headReviewed, deliversRun, runStart } = require('./waiting_work.js');
 
 const now = Date.parse('2026-12-07T16:00:00Z');
 const t = h => new Date(now - h * 3600e3).toISOString();
@@ -225,12 +225,58 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   assert.deepEqual(b.idle, [], 'a held job never shows as idle');
   const md = reportWaiting(b);
   assert.match(md, /## Held jobs, inspected \(suggested action for the Board; nothing is released automatically\) \(11\)/);
-  assert.match(md, /- #901 job 901 \[blocked\]: RELEASE \(every named prerequisite landed; check the hold text, then lift it by hand, 5 h ago\); prerequisites: merged #3863 \*\*OVER 2 H\*\*/);
+  assert.match(md, /- #901 job 901 \[blocked\]: RELEASE \(every named prerequisite merged and no later Board note; check the hold and Done when, then lift it by hand, 5 h ago\); prerequisites: merged #3863 \*\*OVER 2 H\*\*/);
   assert.match(md, /- #902 job 902 \[blocked\]: REPLACE \(#3093 closed without merging; .*\); prerequisites: closed unmerged #3093/);
   assert.match(md, /- #903 job 903 \[blocked\]: RETAIN \(waits on #3245\); prerequisites: open #3245$/m);
   assert.match(md, /- #905 .*prerequisites: merged #3700; closed unmerged #3701/);
   assert.match(md, /Waiting with nobody moving it: 4 items, 4 over 2 hours/, 'release and replace count; retain does not');
   assert.match(md, /Held and still waiting \(not counted\): none\./, 'a counted hold is not also listed as not counted');
+}
+
+// Artoo on PR 3929, finding 2: a merged prerequisite is not finished proof. The #3759 shape: its hold named PR 3863
+// (merged), and a later Board note keeps the issue for a live admission proof. List the merge; do not say release.
+{
+  const h = (n, body) => job(n, ['opus', 'blocked'], body, 3);
+  const merged3863 = { number: 3863, state: 'closed', merged_at: t(5), head: 'codex/issue-3854', title: 'Issue 3854: janitor', body: '' };
+  const note = (issue, hoursAgo, body, user = 'rcbailey12') => ({ issue: String(issue), user, created_at: t(hoursAgo), body });
+  const r = analyzeWaiting({
+    openIssues: [
+      h(921, '**Hold (Board):** start after PR 3863 merges, on its head.\n## THIS IS THE JOB NOW (Board, Dec 7 2026: run 1)\n'),
+      h(922, '**Hold:** start after PR 3863 merges and the PC proof run shows DISK_OK.\n## THIS IS THE JOB NOW (run 1)\n'),
+      h(923, '**Hold:** start after PR 3863 merges.\n## THIS IS THE JOB NOW (run 1)\n'),
+      h(924, '**Hold:** start after PR 3863 merges.\n## THIS IS THE JOB NOW (run 1)\n'),
+    ],
+    pulls: [merged3863],
+    issueComments: [
+      note(921, 0.5, 'Board (Dec 7, on Ryan\'s plan): this issue stays the home for the live proof.'),
+      note(923, 6, 'Board: queued behind PR 3863.'),                       // before the merge: still release
+      note(924, 0.5, 'Board: keep it', 'outsider'),                        // an outside account is not the Board
+    ],
+  }, now);
+  const by = n => r.holds.find(x => x.issue === n);
+  assert.deepEqual([by(921).action, by(921).merged], ['retain', [3863]], 'a later Board note keeps the hold (Artoo, #3759)');
+  assert.match(by(921).why, /a Board note at .* came after, so follow that note/);
+  assert.deepEqual([by(922).action, by(922).merged], ['retain', [3863]], 'a hold that also asks for proof is not released by the merge');
+  assert.match(by(922).why, /also asks for "proof"/);
+  assert.equal(by(923).action, 'release');
+  assert.equal(by(924).action, 'release');
+  assert.match(reportWaiting(r), /Waiting with nobody moving it: 2 items/);
+}
+
+// Artoo on PR 3929, finding 1: a seat's real build branch delivers, Neon included (neon/issue-3857, PR 3862 delivered
+// #3857's mockups). A look arm or a known review record does not.
+{
+  const start = runStart({ created_at: '2026-12-13T18:00:00Z' }, '## THIS IS THE JOB NOW (Board Dec 13 2026 19:30 UTC: run 1)\n');
+  const build = { number: 3862, state: 'closed', merged_at: '2026-12-13T20:37:46Z', head: 'neon/issue-3857',
+    title: 'Issue 3857: Tier 3 UI: three Nano Banana 3 options each for the Admiral Desk and Settings screens', body: '' };
+  assert.equal(deliversRun(build, start), true, 'a Neon build branch delivers its job');
+  assert.equal(deliversRun({ ...build, head: 'codex/issue-3857' }, start), true);
+  assert.equal(deliversRun({ ...build, head: 'neon/issue-3857-look' }, start), false, 'a look arm does not');
+  assert.equal(deliversRun({ ...build, head: 'neon/issue-3857-look-r2' }, start), false);
+  assert.equal(deliversRun({ ...build, head: 'neon/issue-3857-review' }, start), false);
+  assert.equal(deliversRun(build, start, new Set([3862])), false, 'a PR known to add a Neon review record does not');
+  const w2 = analyzeWaiting({ openIssues: [job(3857, ['neon'], '## THIS IS THE JOB NOW (Board Dec 13 2026 19:30 UTC: run 1)\n', 1)], pulls: [build] }, now + 7 * 24 * 3600e3);
+  assert.deepEqual(w2.idle, [], 'delivered by the Neon build');
 }
 
 // Issue 3927 fix 2: delivery counts against the current run only. The #3864 shape: run 2's heading has a date and no

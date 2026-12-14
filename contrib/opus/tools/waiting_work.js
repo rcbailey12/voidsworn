@@ -83,12 +83,15 @@ function runStart(i, section) {
 function prRuns(p) {
   return new Set([...`${p.title || ''}\n${p.body || ''}`.matchAll(/\brun (\d{1,3})\b/gi)].map(m => Number(m[1])));
 }
-// A review record or look arm is not the job's work landing (Artoo on PR 3226).
-const REVIEW_ONLY = p => /^neon\//.test(p.head || '') || /-(?:look|clips)$/.test(p.head || '');
+// A review record or look arm is not the job's work landing (Artoo on PR 3226). A seat's own build branch is, Neon
+// included (Artoo on PR 3929: neon/issue-3857, PR 3862, delivered #3857's mockups). reviewPrs: PRs known to add a
+// contrib/neon/reviews/ record.
+const REVIEW_ARM = /^neon\/issue-\d{2,5}-.*\b(?:look|review|audit|clips)\b/;
+const REVIEW_ONLY = (p, reviewPrs) => /-(?:look|clips)$/.test(p.head || '') || REVIEW_ARM.test(p.head || '') || !!reviewPrs?.has(p.number);
 // Does a merged PR deliver the current run? It must be merged after the run started; with a date-only heading, after
 // that whole day, unless it names the current run. A PR that names other runs only never delivers this one.
-function deliversRun(p, start) {
-  if (!p.merged_at || REVIEW_ONLY(p)) return false;
+function deliversRun(p, start, reviewPrs) {
+  if (!p.merged_at || REVIEW_ONLY(p, reviewPrs)) return false;
   const merged = Date.parse(p.merged_at);
   const runs = prRuns(p);
   const named = start.run && runs.size ? runs.has(start.run) : null;
@@ -100,7 +103,7 @@ function deliversRun(p, start) {
 // When a dependency finished. A PR: its merge. An issue: closed as done, or a merged PR from that issue's own job branch
 // (<seat>/issue-N, issues stay open after merges here). A Neon review branch or a PR that only says "Refs #N" does not
 // count: a review or audit of N is not N's work landing (Artoo on PR 3226).
-const BUILD_BRANCH = /^(codex|opus|work|muse|deepseek|sonnet)\/issue-(\d{2,5})$/;
+const BUILD_BRANCH = /^(codex|opus|work|muse|neon|deepseek|sonnet)\/issue-(\d{2,5})$/;
 function doneAt(n, ctx) {
   const pr = ctx.pullByNumber.get(n);
   if (pr) return pr.merged_at || null;
@@ -132,7 +135,7 @@ function depState(n, ctx) {
   const section = currentSection(iss.body);
   if (/^## THIS IS THE JOB NOW/.test(section)) {
     const start = runStart(iss, section);
-    const hit = ctx.pulls.filter(p => prIssues(p).has(n) && deliversRun(p, start)).map(p => p.merged_at).sort().at(-1);
+    const hit = ctx.pulls.filter(p => prIssues(p).has(n) && deliversRun(p, start, ctx.reviewPrs)).map(p => p.merged_at).sort().at(-1);
     return hit ? { n, state: 'merged', at: hit } : { n, state: 'open' };
   }
   const done = doneAt(n, ctx);
@@ -161,7 +164,10 @@ function holdRefs(body, section) {
 }
 
 // The Board's next step for one hold. Text only; the Board decides and edits the issue by hand.
-function holdAdvice(deps, later) {
+// A merged prerequisite is not finished proof (Artoo on PR 3929, #3759): RELEASE only when the hold lines ask for nothing
+// but merges and no Board note on the issue came after the last merge. Otherwise list the merges and retain.
+const PROOF_WORDS = /\b(?:proof|prove[sn]?|OK|approv\w*|pick|Ryan|pictures?|verif\w*|measur\w*|receipts?|live run|look)\b/;
+function holdAdvice(deps, later, { lines = [], boardNote = null } = {}) {
   const by = s => deps.filter(d => d.state === s);
   const [merged, gone, open, unknown] = ['merged', 'closed_unmerged', 'open', 'unknown'].map(by);
   // A post-playtest or deferred hold waits on the playtest, not on its prerequisites: retain, but say what changed.
@@ -176,8 +182,13 @@ function holdAdvice(deps, later) {
   }
   if (open.length || unknown.length) return { action: 'retain', why: `waits on ${[...open, ...unknown].map(d => '#' + d.n).join(', ')}` };
   if (merged.length) {
-    return { action: 'release', why: 'every named prerequisite landed; check the hold text, then lift it by hand',
-      at: merged.map(d => d.at).filter(Boolean).sort().at(-1) || null };
+    const at = merged.map(d => d.at).filter(Boolean).sort().at(-1) || null;
+    const proof = lines.map(l => PROOF_WORDS.exec(l)?.[0]).find(Boolean);
+    if (proof) return { action: 'retain', why: `named prerequisites merged, but the hold also asks for "${proof}"; lift only once that is shown` };
+    if (boardNote && at && Date.parse(boardNote) > Date.parse(at)) {
+      return { action: 'retain', why: `named prerequisites merged; a Board note at ${boardNote.slice(0, 16).replace('T', ' ')} UTC came after, so follow that note` };
+    }
+    return { action: 'release', why: 'every named prerequisite merged and no later Board note; check the hold and Done when, then lift it by hand', at };
   }
   return { action: 'retain', why: 'no prerequisite named; a person lifts it' };
 }
@@ -202,6 +213,7 @@ function analyzeWaiting(data, now) {
   const ctx = {
     pulls,
     pullByNumber: new Map(pulls.map(p => [p.number, p])),
+    reviewPrs: new Set((data.reviews || []).map(r => r.pr)),
     issueByNumber: new Map([...(data.issues || []), ...(data.openIssues || []).map(i => ({ ...i, state: 'open' }))].map(i => [i.number, i])),
   };
   const openPrsFor = n => pulls.filter(p => p.state === 'open' && prIssues(p).has(n));
@@ -209,7 +221,10 @@ function analyzeWaiting(data, now) {
   // Issue 3927: a held job is inspected, never skipped. Report only.
   const inspect = (i, section, deps, blocked) => {
     const states = deps.map(n => depState(n, ctx));
-    const advice = holdAdvice(states, holdRefs(i.body, section).later || LATER.test(i.title || ''));
+    const refs = holdRefs(i.body, section);
+    const boardNote = (data.issueComments || []).filter(c => Number(c.issue) === i.number && BOARD_USERS.includes(c.user) &&
+      /^\s*(?:\*\*)?Board\b/.test(c.body || '')).map(c => c.created_at).sort().at(-1) || null;
+    const advice = holdAdvice(states, refs.later || LATER.test(i.title || ''), { lines: refs.lines, boardNote });
     const pick = s => states.filter(d => d.state === s).map(d => d.n);
     out.holds.push({ issue: i.number, title: i.title, blocked, merged: pick('merged'), closedUnmerged: pick('closed_unmerged'),
       open: pick('open'), unknown: pick('unknown'), ...advice, ...(advice.at ? { age: age(now, advice.at) } : {}) });
@@ -240,7 +255,7 @@ function analyzeWaiting(data, now) {
     if (labels.some(l => QUIET_LABELS.includes(l)) || /^Branch:\s*none\b/im.test((i.body || '').split(/^## /m)[0])) continue;
     if (open.some(p => parked.has(p.number))) continue;
     const start = runStart(i, section);
-    if (pulls.some(p => prIssues(p).has(i.number) && deliversRun(p, start))) {
+    if (pulls.some(p => prIssues(p).has(i.number) && deliversRun(p, start, ctx.reviewPrs))) {
       delivered.add(i.number);
       continue;
     }
@@ -390,8 +405,9 @@ function headReviewed(sha, reviews, comments) {
 }
 
 // Legacy Board holds (e.g. PR 3381) predate the Hold: field. Never accept a hold from an outside account.
+const BOARD_USERS = ['rcbailey12', 'rcbailey12fortnite-stack'];
 function boardHold(comments) {
-  const last = comments.filter(c => ['rcbailey12', 'rcbailey12fortnite-stack'].includes(c.user) &&
+  const last = comments.filter(c => BOARD_USERS.includes(c.user) &&
     /^\s*(?:\*\*)?Board (?:HOLD|UNHOLD)\b/i.test(c.body)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1);
   return last && !/\b(?:unhold|hold lifted|hold released)\b/i.test(last.body.split('\n')[0]);
 }
@@ -462,7 +478,10 @@ function fetchWaiting(repo, now, base, request) {
       if (x && x.number === n && !x.pull_request) issues.push(x);
     } catch { /* missing or unreadable: the hold lists it as not found */ }
   }
-  return { openIssues, issues, pulls: base.pulls, reviews, comments };
+  // Board notes on held issues (the seven-day comment feed), so a hold the Board already reread is not flagged again.
+  const heldIssues = new Set(openIssues.filter(i => (i.labels || []).includes('blocked') || holdDeps(currentSection(i.body))).map(i => i.number));
+  const issueComments = (base.comments || []).filter(c => heldIssues.has(Number(c.issue)));
+  return { openIssues, issues, pulls: base.pulls, reviews, comments, issueComments };
 }
 
 module.exports = { headReviewed, analyzeWaiting, reportWaiting, fetchWaiting, holdDeps, holdRefs, runStart, deliversRun,
