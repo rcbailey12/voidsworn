@@ -750,10 +750,13 @@ ENGINE_GLOW = dict(kind='engine', zones=('glow', 'ember'), disc=('glow',), plug=
 # .45), the fins cool less toward their edges (.50, was .80), less fin-to-fin flicker (.15, was .30) and less striping (.06,
 # was .12). The mean lit level of a spire rises about 1.5 times (.49 to .73 of the peak). Every Sunward spire takes it.
 SPIRE = dict(curve=.9, edge=.50, bright=(.94, 1.0), flicker_scale=90.0, flicker=.15, root=.70, bar_pitch=.0045, bar_gap=(.55, .80),
-             gap_dark=.06, ends=(.40, 1.0, .62))
+             gap_dark=.06, ends=(.40, 1.0, .62), mottle=(.55, .50, .70), mottle_band=(.24, .64), mottle_scale=(3.3, 2.4))
 # issue 3953 (Ryan, Dec 14: "single note patches of orange"): ends, the core's fore-and-aft cooling: from ends[0] of the half
 # length out to the end the core loses up to ends[2] of its heat, hottest mid-length, charred toward the iron posts (the slatted
-# spires hide most of their core's ends behind the posts, so their front view keeps R347's level)
+# spires hide most of their core's ends behind the posts, so their front view keeps R347's level); mottle, how far the slow
+# heat mottle cools (at its coolest patch) the height-driven colour, the level, and the colour toward dark cherry (the root
+# half of a core sits at the deep ember, so the cherry shift is what moves it there), mottle_band the noise range mapped onto
+# it, mottle_scale its size fore and aft and up the stack (a few patches per spire)
 
 
 def node_sep(nt, vec, H):
@@ -943,8 +946,19 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     # cooling out to its edge (d, out along the fin), so the fins read as radiator bars, never flat painted planks (R237)
     S_ = SPIRE; h = math_(nt, 'POWER', r, S_['curve'])
     h = math_(nt, 'MULTIPLY', h, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, d, .15, 1.0), S_['edge'])))
+    # issue 3953: a slow heat mottle along the core (fore and aft, up the stack, each spire its own), so a core seen between
+    # the slats or side on is smouldering patches cooler and hotter, never one flat orange band; it cools the colour toward
+    # the deep ember and the level with it, without R347's old hard bar striping
+    mv = H['node'](nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', a, S_['mottle_scale'][0]), math_(nt, 'MULTIPLY', e, 17.1)), mv.inputs[0])
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', r, S_['mottle_scale'][1]), math_(nt, 'MULTIPLY', e, 9.7)), mv.inputs[1])
+    nt.links.new(math_(nt, 'MULTIPLY', e, 5.3), mv.inputs[2])
+    cool = ramp(nt, H['noise'](mv.outputs[0], 1.6, 2, .55), S_['mottle_band'][0], S_['mottle_band'][1])
+    h = math_(nt, 'MULTIPLY', h, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', cool, S_['mottle'][0])))
     deep = _peak(lin_raw(SPIRE_DEEP), SPIRE_PEAK); hot = _peak(lin_raw(SPIRE_HOT), SPIRE_PEAK)
     scol = mixc(nt, deep, hot, h)
+    cherry = tuple(c * k for c, k in zip(deep, (.78, .42, .30)))      # a cooling patch: the deep ember toward dark cherry
+    scol = mixc(nt, scol, cherry, math_(nt, 'MULTIPLY', cool, S_['mottle'][2]))
     lvl = math_(nt, 'ADD', S_['root'], math_(nt, 'MULTIPLY', h, 1 - S_['root']))
     lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'ADD', S_['bright'][0], math_(nt, 'MULTIPLY', e, S_['bright'][1] - S_['bright'][0])))
     # the fins are cast as upright ember bars with dark iron gaps between them, fore and aft (S8's radiator bars): the bar
@@ -954,6 +968,7 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, q, S_['bar_gap'][0], S_['bar_gap'][1]), S_['gap_dark'])))
     ea = math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', math_(nt, 'MULTIPLY', a, 2.0), 1.0))
     lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, ea, S_['ends'][0], S_['ends'][1]), S_['ends'][2])))
+    lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', cool, S_['mottle'][1])))
     fl = H['noise'](tc.outputs['Object'], S_['flicker_scale'], 0, .5)      # fin by fin
     lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, fl, .35, .70), S_['flicker'])), clamp=True)
     spire = mulc(nt, scol, lvl)
