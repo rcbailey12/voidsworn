@@ -70,11 +70,11 @@ class StaleBakes(unittest.TestCase):
         for rel, text in FILES.items():
             p = cls.repo / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
+            p.write_text(text, encoding="utf-8", newline="\n")
         # each pin is judged with its own runner, so the fixture carries the real one
         runner = cls.repo / "tools/colab/colab_bake_runner.py"
         runner.parent.mkdir(parents=True)
-        runner.write_text((HERE / "colab_bake_runner.py").read_text(encoding="utf-8"), encoding="utf-8")
+        runner.write_bytes((HERE / "colab_bake_runner.py").read_bytes())
         cls.base = cls.commit("base")
 
     @classmethod
@@ -98,7 +98,7 @@ class StaleBakes(unittest.TestCase):
         for rel, text in edits.items():
             p = self.repo / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
+            p.write_text(text, encoding="utf-8", newline="\n")
         sha = self.commit("change")
         self.git("checkout", "-q", "--detach", self.base)
         return sha
@@ -137,9 +137,53 @@ class StaleBakes(unittest.TestCase):
         self.assertEqual(status, "CHECKS")
         self.assertIn("tools/recipe/check_only.py", row)
 
+    def test_reviewed_resolution_override_keeps_default_bake_current(self):
+        path = "tools/colab/colab_bake_runner.py"
+        after = (self.repo / path).read_text(encoding="utf-8")
+        # Undo just PR 3883's build and ship_steps edits in the fixture's saved pin.
+        before = after.replace("expected, bake_res=None):", "expected):")
+        before = before.replace("ref, bake_res=None):", "ref):")
+        before = before.replace("ship_steps(name, job, ref, bake_res)", "ship_steps(name, job, ref)")
+        before = before.replace('    resolution = s.get("bake_res", 4096) if bake_res is None else bake_res\n', "")
+        before = before.replace("cell, resolution, 64)", 'cell, s.get("bake_res", 4096), 64)')
+        saved = self.change({path: before})
+        run = f"saved@{saved}=voidsworn_S1"
+        self.assertIn("| CURRENT |", self.run_tool("--pin", self.base, run))
+        changed = self.change({path: after.replace("ref, bake_res), job", "ref, 2048), job")})
+        self.assertIn("| REBAKE | tools/colab/colab_bake_runner.py (build)", self.run_tool("--pin", changed, run))
+
+    def test_reviewed_reference_edit_leaves_out_hb1_and_hf1d(self):
+        # PR 3911: reference dumps the sheet for a "reference": "sheet" recipe (HB1) and drops the HF1D fallback.
+        path = "tools/colab/colab_bake_runner.py"
+        after = (self.repo / path).read_text(encoding="utf-8")
+        new = (
+            '    paths = (inputs / (name + "_trellis.glb"), inputs / (name + "_b0.npz"))\n'
+            "    if sheet_reference_only(name):\n        sheet_sources(name)\n        return None\n"
+            "    for path in paths:\n        if path.is_file() and path.stat().st_size:\n            return path\n")
+        old = (
+            "    def cached(ship):\n"
+            '        return (inputs / (ship + "_trellis.glb"), inputs / (ship + "_b0.npz"))\n\n'
+            "    paths = cached(name)\n"
+            "    for path in paths:\n        if path.is_file() and path.stat().st_size:\n            return path\n"
+            "    # Share only cached data. The fighter must always dump its own sheet.\n"
+            '    if name == "hegemony_HF1D" and "hegemony_HB1_b0.npz" in cached_reference_names(name):\n'
+            '        for path in cached("hegemony_HB1"):\n'
+            "            if path.is_file() and path.stat().st_size:\n                return path\n")
+        self.assertIn(new, after)
+        saved = self.change({path: after.replace(new, old)})
+        self.assertIn("| CURRENT |", self.run_tool("--pin", self.base, f"saved@{saved}=voidsworn_S1"))
+        import stale_bakes
+        self.assertEqual(stale_bakes.ROOT, self.repo)
+        for ship in ("hegemony_HB1", "hegemony_HF1D", None):
+            self.assertEqual(stale_bakes.runner_change(saved, self.base, ship), ("model", ["reference"]), ship)
+        self.assertEqual(stale_bakes.runner_change(saved, self.base, "voidsworn_S1"), (None, []))
+        edited = self.change({path: after.replace("        sheet_sources(name)\n        return None\n    for",
+                                                  "        return None\n    for")})
+        self.assertEqual(stale_bakes.runner_change(saved, edited, "voidsworn_S1"), ("model", ["reference"]))
+
     def test_runner_bake_argument_change_needs_rebake(self):
         text = (self.repo / "tools/colab/colab_bake_runner.py").read_text(encoding="utf-8")
-        old = 'cell, s.get("bake_res", 4096), 64)'
+        old = "cell, resolution, 64)"
         self.assertIn(old, text)
         status, row = self.status({"tools/colab/colab_bake_runner.py": text.replace(old, old.replace("64", "32"))})
         self.assertEqual(status, "REBAKE")
