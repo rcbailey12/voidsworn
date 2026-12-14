@@ -34,7 +34,7 @@ from ithar import stack, weapons
 
 # GA1's open launch galleries are not mosaic windows. Count connected
 # panes after routing the long ribbons through the dorsal sockets.
-WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=19, ithar_CD5=37, ithar_GP1=43)
+WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=28, ithar_CD5=38, ithar_GP1=43)
 # Only the five original builds have unchanged authored weapon transforms.
 FLEET = tuple(WINDOWS)
 WINDOWS['ithar_GV2'] = 33  # the buried sleeve covers the five small fragments at the nose
@@ -52,26 +52,29 @@ def optical_seats(reference):
     # markers take their up vector from the normal. Keep other axes pinned.
     seats = {
         ('ithar_GA1', 'hp_breach_0'): (
-            [0.2746645510196686, 0.0802733302116394, 0.032073721289634705],
-            [0.3139511048793793, 0.7461699843406677, 0.587081789970398], 0.1268),
+            [0.27133122086524963, 0.08165359497070312, 0.032073721289634705],
+            [0.3141919672489166, 0.7548183798789978, 0.5757888555526733], 0.126),
         ('ithar_GA1', 'hp_breach_1'): (
-            [0.2123461663722992, -0.11059412360191345, 0.038619980216026306],
-            [0.38612279295921326, -0.819277822971344, 0.4239022731781006], 0.0652),
+            [0.2123461663722992, -0.11024489998817444, 0.038619980216026306],
+            [0.3595602512359619, -0.8459838628768921, 0.3937355875968933], 0.0653),
         ('ithar_GA1', 'hp_breach_2'): (
-            [0.07437607645988464, 0.07258301973342896, 0.07823669910430908],
-            [-0.09088105708360672, 0.587782621383667, 0.8038982152938843], 0.0463),
+            [0.09437607228755951, 0.08416032791137695, 0.07323669642210007],
+            [-0.43113943934440613, 0.7964959144592285, 0.4239259958267212], 0.0424),
         ('ithar_GA1', 'hp_breach_3'): (
-            [-0.14310044050216675, -0.09757047891616821, 0.08259513229131699],
-            [0.09291192889213562, -0.9678135514259338, 0.23388950526714325], 0.0301),
+            [-0.09643377363681793, -0.0658266544342041, 0.09759513288736343],
+            [0.01274094544351101, -0.885396420955658, 0.4646621346473694], 0.057),
         ('ithar_GA1', 'hp_breach_4'): (
-            [-0.35391026735305786, 0.13101419806480408, 0.034353382885456085],
-            [0.3512537181377411, 0.6207467317581177, 0.7009239196777344], 0.0743),
+            [-0.3572436273097992, 0.13098645210266113, 0.034353382885456085],
+            [0.3159005641937256, 0.5576204657554626, 0.7676368355751038], 0.0728),
         ('ithar_GA1', 'hp_rcs_0'): (
             [-0.2949252426624298, 0.10069933533668518, 0.0],
             [0.027156949043273926, 0.760744035243988, -0.6484836935997009], 0.0648),
+        ('ithar_GA1', 'hp_board_0'): (
+            [-0.24773719906806946, 0.1112951934337616, 0.0],
+            [-0.3741413354873657, 0.9212742447853088, -0.10617060959339142], 0.0165),
         ('ithar_GA1', 'hp_board_1'): (
             [0.2831282317638397, -0.09731560945510864, 6.938893903907228e-18],
-            [0.21827952563762665, -0.7683276534080505, 0.601686418056488], 0.1254),
+            [0.21827952563762665, -0.7683276534080505, 0.601686418056488], 0.1278),
         ('ithar_GS1', 'hp_board_1'): (
             [0.19163894653320312, -0.06714457273483276, 6.938893903907228e-18],
             [0.2040225714445114, -0.8970598578453064, 0.39199310541152954], 0.1987),
@@ -84,10 +87,10 @@ def optical_seats(reference):
     # The lower collars increase measured clearance. All six locked
     # side frames and the bow breach keep their positions and normals.
     ark = reference['ithar_CD5']['projected']
-    for i, gap in enumerate((.1194, .1362, .1058, .1272, .1486, .0572), 1):
+    for i, gap in enumerate((.1205, .1375, .1071, .1282, .1497, .0572), 1):
         ark[f'hp_breach_{i}']['clear'] = gap
-    ark['hp_rcs_2']['clear'] = .09
-    ark['hp_rcs_3']['clear'] = ark['hp_board_1']['clear'] = .0834
+    ark['hp_rcs_2']['clear'] = .0909
+    ark['hp_rcs_3']['clear'] = ark['hp_board_1']['clear'] = .0843
 
 
 def projected(sc, spec):
@@ -460,17 +463,32 @@ def _check_seams(name, verts, lines, paths):
         assert not (delta.min() < -1e-7 and delta.max() > 1e-7), (name, line, delta.min(), delta.max())
 
 
-def _check_stern_gather(objs):
-    """Every aft cut, including both silver margins, must be inside E1."""
-    dome = next(o for o in objs if o.name == 'E1_grown_stern')
-    inv = dome.matrix_world.inverted()
-    skin = BVHTree.FromPolygons([v.co for v in dome.data.vertices],
-                                [tuple(f.vertices) for f in dome.data.polygons])
+def _check_carrier_joins(objs):
+    """Test all twelve cuts inside the E1 roll and their bow and bay contacts."""
+    roll = next(o for o in objs if o.name == 'E1_outer_roll')
+    inv = roll.matrix_world.inverted()
+    skin = BVHTree.FromPolygons([v.co for v in roll.data.vertices],
+                                [tuple(f.vertices) for f in roll.data.polygons])
+    bow = _bvh_of_objs([o for o in objs if o.name.startswith('L1_rolled_flute_barrel')])
+    rims = _bvh_of_objs([o for o in objs if o.name in ('H1_lip', 'H2_lip')])
+    # A rail can touch the oval at one end and still float at the other.
+    guides = [o for o in objs if '_guide_' in o.name and o.name.endswith('_gw_pearl')]
+    assert len(guides) == 8, [o.name for o in guides]
+    for ob in guides:
+        mesh = ob.data
+        xs = [v.co.x for v in mesh.vertices]
+        hits = [xs[j] for i, _ in _bvh_of_objs([ob]).overlap(rims) for j in mesh.polygons[i].vertices]
+        margin = .05*(max(xs)-min(xs))
+        assert hits and min(hits) < min(xs)+margin and max(hits) > max(xs)-margin, ob.name
     canes = [o for o in objs if o.name.startswith('ga1_ribbon_')]
     by_name = {ob.name: ob for ob in canes}
     for j in range(12):
         name = f'ga1_ribbon_{j}'
         me = by_name[name].data
+        cane = _bvh_of_objs([by_name[name]])
+        assert cane.overlap(bow), (name, 'open bow end')
+        if j % 6 in (0, 5):
+            assert cane.overlap(rims), (name, 'detached launch rim')
         for side, edge in (('s', 0), ('p', 11)):
             if f'{name}_silver_{side}' not in by_name:
                 # Inlaid margins share the pearl's end vertices.
@@ -489,6 +507,18 @@ def _check_stern_gather(objs):
             v = inv @ (ob.matrix_world @ me.vertices[i].co)
             hit, normal, _, _ = skin.find_nearest(v)
             assert (v-hit).dot(normal) < 0., (ob.name, i, 'open stern end')
+
+
+def _check_ark_stern(objs):
+    core = next(o for o in objs if o.name.endswith('_mosaic_core'))
+    # Only count contacts with the combed pearl return, never the glass
+    # farther forward where the ribbon is already attached.
+    faces = [tuple(f.vertices) for f in core.data.polygons
+             if core.data.materials[f.material_index].name == 'gw_pearl']
+    band = BVHTree.FromPolygons([core.matrix_world @ v.co for v in core.data.vertices], faces)
+    for j in range(12):
+        cane = next(o for o in objs if o.name == f'long_ribbon_{j}')
+        assert _bvh_of_objs([cane]).overlap(band), (cane.name, 'detached from stern')
 
 
 def _check_crests(objs, count):
@@ -549,7 +579,9 @@ def check_scene(identity):
     trim_objs = sorted([o for o in objs if o.get('gw_trim')], key=lambda o: o.name)
     if not prism:
         if code == 'ithar_GA1':
-            _check_stern_gather(objs)
+            _check_carrier_joins(objs)
+        if code == 'ithar_CD5':
+            _check_ark_stern(objs)
         if code in ('ithar_CD5', 'ithar_GA1'):
             _check_crests(objs, 3 if code == 'ithar_CD5' else 1)
         if code == 'ithar_GV2':

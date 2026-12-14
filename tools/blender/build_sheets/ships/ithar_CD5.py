@@ -307,13 +307,23 @@ def build(K):
     # modifier's back with a dark inside material; under the ribbons that lining tore apart from its own piece at every
     # break and breach (about 3,000 of the 3,500 triangles outside their piece). The core's inner face is mosaic too.
     gw_hull = gw_kit('hull')
+    # Scallop the glass boundary to follow the twelve approaching canes.
+    # Shape the original sheet first so its inside follows the same curve.
+    pitch = BODY_NV//RIB_A
+    across = hull.data.attributes.new('gw_across', 'FLOAT', 'POINT')
+    for i in range(12*BODY_NV):
+        across.data[i].value = 1.-2*abs(i%(2*pitch)-pitch)/pitch
+        row, col = divmod(i, BODY_NV)
+        if row:
+            v = hull.data.vertices[i]
+            u = .5-.5*math.cos(2*math.pi*col/pitch)
+            x = v.co.x + .29*(u-.5)*math.sin(math.pi*row/12)**2
+            v.co = skin(x, col*2*math.pi/BODY_NV)
+    hull.data.update()
     gw_hull.thick_shell(hull, 0.065, centre=False, back=gw_hull.mat_of('gw_smoke'))
-    # A continuous pearl return joins the three drive shoulders. The
-    # tapered aft ends emerge from it, with one silver lip on the glass.
-    for zone in ('gw_pearl', 'gw_silver'):
-        hull.data.materials.append(gw_hull.mat_of(zone))
-    for face in hull.data.polygons[:7*BODY_NV]:
-        face.material_index = len(hull.data.materials) - (1 if face.index//BODY_NV == 6 else 2)
+    hull.data.materials.append(gw_hull.mat_of('gw_pearl'))
+    for face in hull.data.polygons[:6*BODY_NV]:
+        face.material_index = len(hull.data.materials)-1
     gw_kit('rooms').register_skin(K, hull, skin)
     K.mass('Mosaic core', hull, 'opaque glowing stained-glass mosaic',
            note='Run 2 oval core, unchanged optic roots; leaf panels of amber, violet and green cells; never see-through.')

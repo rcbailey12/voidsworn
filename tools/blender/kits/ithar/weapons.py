@@ -162,7 +162,7 @@ def _split_crest(K, hull, fid, pivot, centre, r):
                 verts.append(centre + r*v)
                 weights.append(float(turn))
                 across.append(math.cos(a))
-                along.append(i/(rows-1))
+                along.append(.5 + .055*v.x)
         # Each shell has its own caps. No triangle straddles the two bones.
         for k, face in enumerate(grid(rows, cols, True)):
             faces.append(tuple(offset+n for n in face))
@@ -176,7 +176,7 @@ def _split_crest(K, hull, fid, pivot, centre, r):
     land = []
     for j in range(64):
         a = TAU*j/64
-        p = centre + r*Vector((-1.36*math.sin(a), .82*math.cos(a), 0))
+        p = centre + r*Vector((-1.24*math.sin(a), .70*math.cos(a), 0))
         q, _ = hull.sample(p, UP, 4*r)
         if q is None:
             raise ValueError(f'{fid} has no ribbon under its socket')
@@ -195,8 +195,8 @@ def _split_crest(K, hull, fid, pivot, centre, r):
         return v
 
     loft(13, 64, socket, False, lambda i,j: int(i == 10))
-    collar = [(.58,-.41), (.64,-.34), (.69,-.29), (.71,-.25), (.68,-.19), (.58,-.11), (.39,-.06)]
-    loft(len(collar), 64, lambda i,a,j: (-collar[i][0]*math.sin(a), collar[i][0]*math.cos(a),
+    collar = [(.51,-.41), (.55,-.34), (.58,-.29), (.59,-.25), (.57,-.19), (.52,-.11), (.39,-.06)]
+    loft(len(collar), 64, lambda i,a,j: (-collar[i][0]*math.sin(a)/.87, collar[i][0]*math.cos(a),
                                          collar[i][1]), True, lambda i,j: int(i in (1, 2)))
 
     # Draw both arms from one low teardrop. Each arm rolls away from
@@ -217,9 +217,27 @@ def _split_crest(K, hull, fid, pivot, centre, r):
             return x, sign*y+w*math.cos(a)*flute, z+h*math.sin(a)*flute
         loft(len(path), 32, arm, True, lambda i,j: int(j in (1, 14) or i == len(path)-5))
 
-    lens = [(.01,.09), (.22,.285), (.42,.32), (.57,.25), (.74,.115), (.81,.018)]
+    # The hood shares the arm roots and their combed pearl finish. Roll
+    # its front edge down at the sides, leaving the forward facet visible
+    # under the brow. The closed return travels rigidly with the arms.
+    hood = [(-.98,.05,-.105,.024), (-.76,.25,.004,.105),
+            (-.43,.46,.107,.15), (-.10,.53,.185,.134),
+            (.27,.52,.225,.112), (.58,.45,.221,.095),
+            (.78,.37,.203,.065), (.91,.32,.173,.025)]
+    spine = list(spline([Vector(row[:3]) for row in hood], 4))
+    depth = list(spline([Vector((0, 0, row[3])) for row in hood], 4))
+
+    def canopy(i, a, j):
+        x, width, z = spine[i]
+        v = math.cos(a)
+        u = i/(len(spine)-1)
+        z += depth[i].z*math.sin(a) - .139*v*v*math.sin(math.pi*u*.66)
+        return x + .22*u**4*v*v, width*v, z
+
+    loft(len(spine), 48, canopy, True, lambda i,j: int(j in (0, 23)))
+    lens = [(.14,.05), (.37,.18), (.55,.205), (.70,.17), (.79,.115), (.83,.06)]
     loft(len(lens), 10, lambda i,a,j: (lens[i][0], lens[i][1]*math.cos(a+i*.24),
-                                        .064 + .89*lens[i][1]*math.sin(a+i*.24)),
+                                        -.01 + .68*lens[i][1]*math.sin(a+i*.24)),
          True, prism_finish)
     ob = mesh(K, fid, 'split_crest', verts, faces, pivot=pivot, weights=weights)
     ribbon_fields(ob, across, along)
@@ -227,7 +245,7 @@ def _split_crest(K, hull, fid, pivot, centre, r):
     for f, zone in zip(ob.data.polygons, finish):
         f.material_index = zone
         f.use_smooth = zone < 2
-    pivot['gw_skin_contact'] = list(centre + r*Vector((.81*.87, 0, -.41 + .474*.69)))
+    pivot['gw_skin_contact'] = list(centre + r*Vector((.83*.87, 0, -.41 + .40*.69)))
 
 
 def prism_finish(i, j):
@@ -481,6 +499,53 @@ def sink_into_root(K, shank, cols, p):
             ob.data.update()
 
 
+def _draw_carrier_canes(K, bow, r, verts, cols):
+    """Run the actual twelve hull surfaces to the first silver ferrule.
+
+    Work after fitting so the longer cane cannot advance the socket probe.
+    Each row keeps its original strand coordinate across the entire taper.
+    """
+    join = 21
+    start = bow.x - 1.85*r
+    sheet_end = bow.x + (.40/.26)*r
+    end = sum(v.x for v in verts[join*cols:(join+1)*cols])/cols
+    # Recess the support beneath the continuous sleeve until its first ring.
+    for j, v in enumerate(verts[:join*cols]):
+        f = .68 + .32*ease((j//cols-18)/3)
+        v.y = bow.y + f*(v.y-bow.y)
+        v.z = bow.z + f*(v.z-bow.z)
+    for ob in K.coll.objects:
+        if not ob.name.startswith('ga1_ribbon_'):
+            continue
+        lane = int(ob.name.rsplit('_', 1)[1])
+        mw = ob.matrix_world
+        inv = mw.inverted()
+        me = ob.data
+        field = me.attributes['gw_across'].data
+        for i, v in enumerate(me.vertices):
+            w = mw @ v.co
+            if w.x <= start:
+                continue
+            # The sheet's last station is 0.40 beyond the bow. Keep the
+            # inner return beneath the visible face throughout the taper.
+            t = min(1., (w.x-start)/(sheet_end-start))
+            u = ease(t/.52)
+            a = math.atan2(w.z-bow.z, w.y-bow.y)
+            across = field[i].value
+            target = (lane+.5 + .5*across)*TAU/12
+            a += u*math.remainder(target-a, TAU)
+            x = w.x + (end+.03*r-sheet_end)*t*t
+            d = (x-start)/(end-start)
+            radius = r*(.42 + 1.64*max(0., 1.-d)**1.46)
+            radius += r*(.07*(1.-across*across) - .16*ease((t-.88)/.12))
+            if i >= len(me.vertices)//2:
+                radius -= .09*r
+            rho = math.hypot(w.y-bow.y, w.z-bow.z)
+            rho += u*(radius-rho)
+            v.co = inv @ Vector((x, bow.y+rho*math.cos(a), bow.z+rho*math.sin(a)))
+        me.update()
+
+
 def lance(K, hull, fid, fit, scale):
     x, y, z, radius = fit
     r = scale * radius
@@ -577,10 +642,21 @@ def lance(K, hull, fid, fit, scale):
                    (.97, -.065, 0.), (.91, -.45, 0.))
     verts.extend(pos(rad + weight * soft_flutes(a, 9), a, d) for rad, d, weight in lip_profile for a in angles)
     rows += len(lip_profile)
-    sink_into_root(K, verts[:29 * cols], cols, p)
+    if K.code == 'ithar_GA1':
+        _draw_carrier_canes(K, bow, r, verts, cols)
+    else:
+        sink_into_root(K, verts[:29 * cols], cols, p)
     flare = mesh(K, fid, 'rolled_flute_barrel', verts, grid(rows, cols, True))
-    ribbon_fields(flare, [math.cos(a) for _ in range(rows) for a in angles],
-                  [i / (rows - 1) for i in range(rows) for _ in angles])
+    if K.code == 'ithar_GA1':
+        # Return the same twelve combed sections around the lance as on
+        # the drive collar. A cosine across the entire shank produced one
+        # broad, smooth stripe instead of the flutes on each entering cane.
+        pitch = cols//12
+        ribbon_fields(flare, [1.-2*abs(i%(2*pitch)-pitch)/pitch for i in range(rows*cols)],
+                      [.94+.12*i/(rows-1) for i in range(rows) for a in angles])
+    else:
+        ribbon_fields(flare, [math.cos(a) for _ in range(rows) for a in angles],
+                      [i / (rows - 1) for i in range(rows) for _ in angles])
     if drawn:
         set_prism_materials(flare)
         for face in flare.data.polygons:

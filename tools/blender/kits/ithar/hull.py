@@ -451,23 +451,13 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
     L = x1 - x0
     rib = []
     for k in range(field.n):
-        # The carrier gathers all long canes into its E1 cap. Keep the
-        # other leaves and the pitch of the original field unchanged.
-        start = x0 - .25 if K.code == 'ithar_GA1' else x0 + .012 * L * (1 + math.sin(2.3 * k))
+        start = x0 + .012 * L * (1 + math.sin(2.3 * k))
         rib.append(gw.Ribbon(
             start, x1 - 0.012 * L * (k % 3),
             field.centre(k),
             lambda t, k=k: width * (0.135 + 0.025 * math.sin(1.7 * k)) * gw.leaf(0.55, 0.40, 0.40 + 0.05 * math.sin(k), tip=0.0)(t),
             lambda t, v: scale * (0.05 + 0.14 * (1 - v * v) ** 0.5 * (0.5 + 0.5 * math.sin(math.pi * t) ** 0.5)),
             name='%s_ribbon_%d' % (tag, k), clamp=clamp))
-        if K.code == 'ithar_GA1':
-            cane = rib[-1]
-            # A gather narrows at the meniscus. Start below the cap at
-            # a finite width so neither the shell nor the edge tubes fold.
-            def half(t, r=cane, k=k):
-                x = r.x0 + (r.x1-r.x0)*t
-                return field.half(k, x)*(.46 + .54*_smoothstep(t/.08))*(1.-.93*_smoothstep((t-.90)/.1))
-            cane.half = half
     # Ryan Nov 23 4:32 PM CT: "integrate the top ribbons into the existing lines and ribbons underneath so it's cohesive?
     # Fine to make them chunkier". Each leaf is now a swell of one long ribbon: it rides that ribbon's own centre line, grows
     # out of its width at both ends to a chunkier middle, and rises just above it, so it reads as the ribbon thickening and
@@ -572,11 +562,6 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
         return lay_ribbons(K, fitted, skin, .035 * scale, .019 * scale, nu=nu, nv=12,
                            grp=grp, raise_=-.004 * scale, host=host,
                            trim_seat=lambda r, x: ribbon_seat(ribbon_index[r.name], x), land_silver=.028 * scale)
-    if K.code == 'ithar_GA1':
-        # Inlay both margins so even the narrowest shoulders carry silver.
-        inlay = {r.name: (-1, 1) for r in rib}
-        return lay_ribbons(K, rib, skin, .035*scale, .028*scale, nu=nu, nv=12, grp=grp,
-                           raise_=raise_, inlaid_edges=inlay)
     return lay_ribbons(K, rib, skin, 0.035 * scale, 0.028 * scale, nu=nu, nv=12, grp=grp, raise_=raise_)
 
 
@@ -636,8 +621,11 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
                 # Close the silver inside the tapered pearl end, not on
                 # the same cap plane.
                 pts, radii = pts[:-1], radii[:-1]
+            # tube_mesh winds its closed sections outward. The curled
+            # Ark return can fool Blender's extreme-face orientation test
+            # into reversing a whole length of silver at the first bend.
             trim = K._obj(r.name + ('_silver_p' if side > 0 else '_silver_s'), *tube_mesh(pts, radii, 6),
-                          'gw_silver', smooth=True, grp=grp)
+                          'gw_silver', smooth=True, grp=grp, recalc_normals=K.code != 'ithar_CD5')
             if host:
                 trim['contact_hosts'] = r.name
                 trim['contact_stations'] = 16
@@ -706,7 +694,9 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
         stop = max(1e-5, gap - .053) * w / max(1e-5, w + wanted(k, x))
         limit = max(1e-5, min(w, stop) - .15 * max(0., .012 - abs(w - stop)) ** 2 / .012)
         blend = max(dorsal(r, x), dorsal(rails[k], x))
-        return (r.half(t) * (1. - blend) + limit * blend) * (.46 + .54*_smoothstep(t/.055))
+        # Spread each cane to its full sector over the combed return.
+        land = _smoothstep((x+12.28)/1.73)
+        return (math.pi/12+.002)*(1.-land) + (r.half(t)*(1.-blend) + limit*blend)*land
 
     def lift(j, t, v):
         r = rails[j]
@@ -727,7 +717,9 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
             if point[2] > 0.:
                 seat = _smoothstep(1. - abs(point[1]) / .40)
                 h += max(0., .075 - h) * seat
-            return h - .18*(1. - _smoothstep((x - r.x0)/.52))
+            # Roll over the end of the glass, then curl inside the
+            # drive opening. The last exposed station is still full width.
+            return h - .24*(1. - _smoothstep((x - r.x0)/.125))
         return clamp
 
     fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half, lambda t, v, j=j: lift(j, t, v), r.name, crown_clearance(r),
@@ -752,9 +744,21 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
     # Make the dorsal trim part of the visible pearl skin. An inset tube
     # still crosses both the ribbon and its pane at the grazing shoulder.
     inlaid = {f'long_ribbon_{j}': (-1, 1) for j in (2, 3, 4, 5)}
-    obs = lay_ribbons(K, fitted, skin, .035, .024, nu=180, nv=8, host=host, land_silver=.004,
-                      trim_seat=dorsal, root_seat=lambda r, t: dorsal(r, r.x0 + (r.x1 - r.x0) * t),
-                      trim_tip=True, trim_inset=.17, inlaid_edges=inlaid)
+    # Keep the authored samples at the side hardpoints. Draw only the
+    # staggered first stations back under the common pearl drive return.
+    obs = []
+    for rail in fitted:
+        def return_skin(x, a, start=rail.x0):
+            d = x - start
+            offset = (start + 12.75)*(1.-_smoothstep(d/1.4))
+            # Compress the first two rows into the rounded end face.
+            q = x-offset - .122*_smoothstep(d/.19)*(1.-_smoothstep(d/1.25))
+            _, y, z = skin(max(-12.75, q), a)
+            return q+.012*(1.-_smoothstep(d/.25)), y, z
+        obs += lay_ribbons(K, [rail], return_skin, .035, .024, nu=180, nv=8, host=host, land_silver=.004,
+                           trim_seat=lambda r, x: max(dorsal(r, x), _smoothstep((-11.5-x)/.60)),
+                           root_seat=lambda r, t: dorsal(r, r.x0 + (r.x1 - r.x0)*t),
+                           trim_tip=True, trim_inset=.17, inlaid_edges=inlaid)
     obs += lay_ribbons(K, [shoulder_leaf(r) for r in down], skin, .035, .024, nu=180, nv=8,
                        trim_seat=dorsal, land_silver=.004)
     # The forward starboard breach is fitted to the low tail of leaf 1,
@@ -1188,7 +1192,8 @@ def drive_aperture(K, fid, face_x, y, z, R):
 
     def turn(name, zone, profile):
         verts, faces = [], []
-        sides = 64
+        comb = K.code == 'ithar_GA1' and name == 'outer_roll'
+        sides = 144 if comb else 64
         for j, (r, depth) in enumerate(profile):
             # Preserve cut_lens's float32 arithmetic at the aft extreme.
             # The recipe normalizes every hardpoint by this model length.
@@ -1199,7 +1204,13 @@ def drive_aperture(K, fid, face_x, y, z, R):
                 a0 = j * sides + i
                 b0 = j * sides + (i + 1) % sides
                 faces.append((a0, b0, (b0 + sides) % (len(profile) * sides), (a0 + sides) % (len(profile) * sides)))
-        K._obj(fid + '_' + name, verts, faces, zone, smooth=True, grp=fid, role='mount')
+        ob = K._obj(fid + '_' + name, verts, faces, zone, smooth=True, grp=fid, role='mount')
+        if comb:
+            # Continue twelve cane sections across the last pearl reveal,
+            # reversing every other run to close the phase at the seam.
+            across = ob.data.attributes.new('gw_across', 'FLOAT', 'POINT')
+            across.data.foreach_set('value', [1.-abs(i%24-12)/6 for i in range(len(verts))])
+
 
     # A continuously shrinking shoulder grows from the existing oval.
     # Only the thin rolled edge reaches the original exit plane.

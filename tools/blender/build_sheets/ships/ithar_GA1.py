@@ -86,37 +86,93 @@ def skin(x, a, inset=0.0):
     hangar lens: smooth walls, a flat floor"""
     p, flow = base_skin(x, a, inset)
     q, side = bay_q(x, a)
-    dent = 0.0
-    if q < 1.0 and abs(math.cos(a)) > 0.3:
-        k = min(1.0, (1.0 - q) / 0.12)
-        dent = BAY['depth'] * k * k * (3 - 2 * k)
-        flow = 1.0 + (flow - 1.0) * (1 - k)
-    r = math.hypot(p[1] / max(1e-6, width(x) - inset), p[2] / max(1e-6, height(x) - inset))
+    # The rim and floor share the same ellipse. Fade the mosaic's
+    # longitudinal ridges in outside the lip, never across the opening.
+    depth = min(1., max(0., (1.-q)/.12))
+    dent = BAY['depth']*depth*depth*(3.-2.*depth)
+    k = min(1., max(0., (q-1.05)/.68))
+    flow = 1. + (flow-1.)*k*k*(3.-2.*k)
     y = p[1] * flow - side * dent * abs(math.cos(a))
     return (x, y, p[2] * flow)
 
 
-def ribbon_skin(x, a):
-    """Roll the edges and crown out of the same E1 shoulder. Use the outer
-    of the dome and the glass so the flank never dives back under the core.
-    """
-    _, y, z = skin(x, a)
-    if x > XB - 1.1:
-        # Roll into the lance collar before the core closes to a point.
-        t = min(1., (x - XB + 1.1)/.74)
-        shrink = 1. - .52*t*t*(3. - 2.*t)
-        return x, y*shrink, z*shrink
-    if x >= XS + 1.65:
-        return x, y, z
-    u = (x - XS - .70) / (.85 * 1.38)
-    radius = 1.38 * math.sqrt(max(0., 1-u*u))
-    # Compare in the dome's elliptical section rather than a circular one.
-    length = math.hypot(y/.93, z/.98)
-    delta = radius - length
-    lift = max(0., delta) + .06 * max(0., 1 - abs(delta)/.24)**2
-    # Ease out from beneath the cap over the first half unit of each cane.
-    sink = .19 * max(0., 1 - (x - XS)/.31)**2
-    return x, y*(1 + (lift-sink)/length), z*(1 + (lift-sink)/length)
+def side_land(x, a):
+    # Keep authored points on the original poured section. Stage 7 projects
+    # those positions onto the finished, framed flank.
+    (_, y, z), flow = base_skin(x, a)
+    return x, y*flow, z*flow
+
+
+def carrier_shell(K, hl, gw, f, clamp):
+    """Twelve continuous runs from the aperture roll to the lance throat."""
+    crown = hl.rolled_crown(skin)
+    ease = hl._smoothstep
+
+    class Cane(gw.Ribbon):
+        def point(self, core, t, v):
+            x = self.x0 + (self.x1 - self.x0)*t
+            a = self.angle(x, t, v)
+            face = math.sqrt(max(0., 1.-v*v))
+            # Ease from the ordered lanes to twelve equal flutes around
+            # the two collars. Stay outside both the core and the socket.
+            aft = ease((XS+1.42-x)/1.44)
+            fore = ease((x-XB+1.62)/1.56)
+            ring = math.pi/2 + (self.lane-2.5)*math.pi/6
+            a += aft*(ring+.254*v-a) + fore*(ring+(.245-.065*ease((x-XB+.18)/.55))*v-a)
+            if self.edge_sign:
+                b = (x-BAY['x'])/(.5*BAY['len'])
+                if abs(b) < 1.19:
+                    # A rounded continuation avoids a vertical tangent
+                    # where the ellipse rolls away into the waist.
+                    q = 1.045-b*b
+                    z = .5*BAY['hgt']*math.sqrt(.5*(q+.09+math.hypot(q-.09,.17)))
+                    arc = math.acos(z/height(x))
+                    edge = math.pi/2 + (self.lane//6)*math.pi + self.edge_sign*arc
+                    w = ease((1.19-abs(b))/.40)*(.5+.5*v*self.edge_sign)
+                    a += w*(edge-self.angle(x, t, self.edge_sign))
+
+            blend = 1. if self.edge_sign else ease(max(XS+1.65-x, x-XB+1.62)/.74)
+            if not blend:
+                return super().point(core, t, v)
+            _, y, z = core(x, a)
+            c, sn = math.cos(a), math.sin(a)
+            h = self.lift(t, v)
+            if aft:
+                u = (x-XS-.70)/1.38
+                dome = math.sqrt(max(0., 1.-(u/.85)**2))
+                roll = min(.81, .51 + .70*(u+.93))
+                # Smooth maximum of the shoulder and its casing.
+                def envelope(body, shell):
+                    return .5*(body + shell + math.hypot(body-shell, .085))
+                y = math.copysign(envelope(abs(y),abs(c)*1.38*max(.93*dome,roll)),c)
+                z = math.copysign(envelope(abs(z),abs(sn)*1.38*max(.98*dome,roll)),sn)
+                h += aft*((.007+.041*face)*ease(t/.014)-.072*(1.-ease(t/.005))-h)
+            if fore:
+                u = ease((x-XB+.47)/.67)
+                r = .495 + .045*face - .325*ease((x-XB+.15)/.55)
+                y += u*(c*r-y)
+                z += u*(sn*r-z)
+                h *= 1.-u
+            point = (x, y+c*h, z+sn*h)
+            if blend < 1.:
+                return super().point(core, t, v).lerp(point, blend)
+            return point
+
+    start, end = XS-.61, XB+.40
+    runs = []
+    for k in range(f.n):
+        def half(t, k=k):
+            x = start + t*(end-start)
+            return f.half(k, x)*(.80+.20*ease(t/.095))*(1.-.28*ease((t-.92)/.08))
+
+        r = Cane(start, end, f.centre(k), half,
+                 lambda t, v: S*(.05+.14*math.sqrt(1.-v*v)*(.5+.5*math.sqrt(math.sin(math.pi*t)))),
+                 name=f'ga1_ribbon_{k}', clamp=clamp)
+        r.lane = k
+        r.edge_sign = {0:-1, 5:1}.get(k % 6, 0)
+        runs.append(r)
+    hl.lay_ribbons(K, runs, crown, .035*S, .028*S, nu=208, nv=12,
+                   inlaid_edges={r.name: (-1,1) for r in runs})
 
 
 def field():
@@ -147,7 +203,7 @@ def field():
         i = k % 6
         steps = [abs(lane(k, x)-lane(k+j, x)) for j in (-1,1) if 0 <= i+j < 6]
         shoulder = math.exp(-((x-TURRET_X)/1.22)**2) if i == 2 else 0.
-        return span(x)*min(.139 + .115*shoulder, (.438 + .20*shoulder)*min(steps))
+        return span(x)*min(.139 + .144*shoulder, (.438 + .27*shoulder)*min(steps))
 
     f.centre, f.half = centre, half
     return f
@@ -211,8 +267,7 @@ def build(K):
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
     # Close the narrow axial gap ahead of the upper deck.
     hk('rooms').end_lining(K, skin, XB - 0.55, 0.025, 160, 'bow_inner_glass')
-    # R431 round 3: the I8_37 shell from the kit; the leaves follow the field's gather, so they also slide off the hangar lens
-    hl.i8_shell(K, hl.rolled_crown(ribbon_skin), f, XS + 0.25, XB - 0.15, 'ga1', scale=S, leaves=0, seed=2, clamp=clamp, width=1.3)
+    carrier_shell(K, hl, gw, f, clamp)
     hl.lance(K, 'L1', (LANCE_X, 0.0, 0.0), 2.05, 0.48,
              note='The bow lance: a drawn-glass waveguide grown from the bow optic on the centreline; fixed forward, F arc.',
              what='drawn-glass bow lance on the centreline / pulsar', collar=0.62)
@@ -232,33 +287,21 @@ def build(K):
         floor = lambda u, w, side=side: (lambda x, zt: (x, side * (width(x) - BAY['depth']) * math.cos(math.asin(max(-0.9, min(0.9, zt / height(x))))), zt))(
             BAY['x'] + 0.45 * BAY['len'] * u, 0.45 * BAY['hgt'] * w)
         hl.lens_bay(K, 'H%d' % (i + 1), rim, floor, side, craft=0, s=1.5, hangar_index=i)
-        # The guides spring from the three stepped rings. Approach each
-        # silver bead along its axis, with a 2 mm joint clear of the separate
-        # tunnel assembly. Turn the other ends into the aft pearl lip.
-        tx = BAY['x'] + 0.5 * BAY['len'] - 0.85
-        ty = width(tx) - BAY['depth'] + .05
-        for j, w in enumerate((-.66, -.33, .33, .66)):
-            outer = abs(w) > .5
-            dx, rr, tr = (.18, .80, .13) if outer else (.34, .62, .10)
-            start = tx - .62 * (dx + .9 * tr + .03) - .002
-            z0 = math.copysign(.455 if outer else .247, w)
-            y0 = ty + math.sqrt((.62 * rr) ** 2 - z0 ** 2)
+        # Each guide is an uninterrupted arc on the recessed floor. Both
+        # ends climb the return into the oval, leaving the launch lane clear.
+        for j, w in enumerate((-.66, -.30, .30, .66)):
             for zone, r, rise in (('gw_pearl', .045, .005), ('gw_silver', .019, .044)):
                 path = []
-                for n in range(97):
-                    x = start + (BAY['x'] - .5 * BAY['len'] - start) * n / 96
-                    u = (x - BAY['x']) / (.5 * BAY['len'])
-                    z = .5 * BAY['hgt'] * w * math.sqrt(max(0., 1 - u * u))
-                    a = math.asin(z / height(x))
-                    _, y, z = skin(x, a if side > 0 else math.pi - a)
-                    t = min(1., max(0., (start - x - .09) / .85))
-                    f = t * t * (3 - 2 * t)
-                    path.append((x, side * y0 * (1 - f) + (y + side * rise) * f, z0 * (1 - f) + z * f))
-                K._obj(f'H{i+1}_guide_{j}_{zone}', *hl.tube_mesh(path, [r] * len(path), 10),
+                for n in range(161):
+                    a = math.pi*n/160
+                    x = BAY['x'] + .5*BAY['len']*math.cos(a)
+                    z = .5*BAY['hgt']*w*math.sin(a)
+                    angle = math.asin(z/height(x))
+                    _, y, z = skin(x, angle if side > 0 else math.pi-angle)
+                    path.append((x, y+side*rise, z))
+                K._obj(f'H{i+1}_guide_{j}_{zone}', *hl.tube_mesh(path, [r]*len(path), 10),
                        zone, smooth=True, grp=f'H{i+1}', role='mount')
 
-        # the pick's round launch tunnel at the forward end of each opening, its mouth facing aft into the bay
-        hl.launch_tunnel(K, 'T%d' % (i + 1), (tx, side * (width(tx) - BAY['depth'] + 0.05), 0.0), 0.62, facing=-1, s=1.4)
     hl.stern_drive(K, 'E1', (XS + 0.70, 0.0, 0.0), 1.38)
     breaks = (-5.45, -4.15, 3.05)
     breach_x = (4.6, 3.6, 1.6, -2.2, -6.0)
@@ -275,14 +318,14 @@ def build(K):
                                         (breach_x[3], -1, 'mid'), (breach_x[4], 1, 'eng'))):
         # Seat the aft starboard breach above the continuous launch lip.
         angle = 0.91 if i == 3 else 0.55
-        K.point('breach', 'hp_breach_%d' % i, skin(x, angle if side > 0 else math.pi - angle),
+        K.point('breach', 'hp_breach_%d' % i, side_land(x, angle if side > 0 else math.pi - angle),
                 side='port' if side > 0 else 'stbd', section=sec)
     for i, (x, side) in enumerate(((-5.0, 1), (-5.0, -1), (4.0, 1), (4.0, -1))):
         a = 0.0 if side > 0 else math.pi
         hl.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, 'port' if side > 0 else 'stbd', radius=0.10)
     for i, (x, side) in enumerate(((-5.0, 1), (4.0, -1))):
         a = 0.0 if side > 0 else math.pi
-        K.point('board', 'hp_board_%d' % i, skin(x + 0.8, a), side='port' if side > 0 else 'stbd')
+        K.point('board', 'hp_board_%d' % i, side_land(x + 0.8, a), side='port' if side > 0 else 'stbd')
     hk('identity').apply_ribbons(K, core, keep_out=LEAD_KEEP_OUT)
     K.colour('opaque pearl ribbons, silver edges', XB, XS, 'twelve ordered ribbons sweep stern to bow')
     K.colour('amber, violet, green mosaic panels', XB, XS, 'the core between the ribbons; glows from within')
