@@ -131,7 +131,12 @@ def build(K):
     hl.stern_drive(K, 'E1', (XS + 0.22, 0.0, 0.0), 0.27)
     breaks = (-0.95,)
     breach_x = (0.35,)
-    hl.insides(K, half_w, half_h, XS + 0.45, XB - 0.55, breaks, breach_x, decks=(-0.35, 0.3), frames=6)
+    # issue 3950: the decks' edge margin (s, deck width only; frames, light cores and rooms keep the envelope). At the
+    # kit's 1.0 every deck span ran out through the twisted lobes' inner glass toward bow and stern, so the interior
+    # kit's skin fit baked away each deck's solidify and the sheet contract found 0 skin modifiers. At 2.0 three of the
+    # four spans sit inside the glass whole and keep their real thickness; the lower forward span still meets the
+    # cleft's notch and is fitted there as before.
+    hl.insides(K, half_w, half_h, XS + 0.45, XB - 0.55, breaks, breach_x, decks=(-0.35, 0.3), frames=6, s=2.0)
     hk('rooms').rooms(K, half_w, half_h, XS + 0.45, XB - 0.55, breaks, breach_x, decks=(-0.35, 0.3), frames=6)   # rooms (Ryan, Nov 23)
     K.armour('annealed outer glass', 0.02, 'actual shell thickness; layered blown glass, no armour plates')
     hl.ragged_break(K, 'B1', breaks[0], 1.6, 'ragged shatter path aft of the cleft; the shard needles and the stern optic stay whole')
