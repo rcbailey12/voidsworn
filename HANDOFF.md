@@ -32,7 +32,7 @@ Claude Board "Run the board Dec 13 evening" ran from 18:49 Dec 13 to about 01:15
 **Tier 3 UI (R580, R585)**
 - Merge order 3379 (HUD r5) -> 3916 (ST-4) -> 3909 (AD-4) -> 3873 (Shipyard, iron keys mapped). All four are green with main merged.
 - 3916 is done waiting: Neon PASS at e2267b5e and Ryan's OK (00:35 UTC, recorded in `#3892`). It merges right after 3379. If the HUD changes the drawer, re-check the combined head.
-- 3379, 3909 and 3873 each still wait for PC stills, then Neon, then Ryan.
+- 3379, 3909 and 3873 each still wait for PC stills, then Neon, then Ryan. Shipyard r5 shots and their Neon look were taken at 165aa74f, one head behind 39ff09f9 (main merge with the iron kit depth layers). A fresh shots run at 39ff09f9 and a Neon delta look (iron identity frame and wells only) resume after the restart.
 - 3816 (D2 map) is green; its PC capture is queued.
 - Workers running: `#3894` run 1 (career, debrief and help), `#3097` (wound clamp). The waiting-list fix `#3927` merged (PR 3929). The 3222 list now inspects held jobs, and its PC RAM and disk wait counts appear after the PC refreshes tools_live.
 - Plumes PR 3913 (a2de9fa1): merge on Neon PASS.
