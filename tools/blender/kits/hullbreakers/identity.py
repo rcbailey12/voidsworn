@@ -1415,7 +1415,7 @@ def recessed_running_lamp(HP, r=0.08):
         visor_rings.append(ring)
     p.add('hood', 'body', 'steel', _orient_outward(*_loft(visor_rings)))
 
-    # 5. Recessed faceted glowing red glass lens seated cleanly inside the protective bezel (100% unobstructed!)
+    # 5. Recessed faceted glowing red glass lens seated cleanly inside the protective bezel (clear of all but its guard cage)
     lens_rings = [
         [(r * 0.95 * math.cos(math.tau * i / seg), r * 0.95 * math.sin(math.tau * i / seg), r * 0.54) for i in range(seg)],
         [(r * 0.95 * math.cos(math.tau * i / seg), r * 0.95 * math.sin(math.tau * i / seg), r * 0.66) for i in range(seg)],
@@ -1423,4 +1423,20 @@ def recessed_running_lamp(HP, r=0.08):
         [(r * 0.28 * math.cos(math.tau * i / seg), r * 0.28 * math.sin(math.tau * i / seg), r * 0.87) for i in range(seg)],
     ]
     p.add('lens', 'body', 'light', _orient_outward(*_loft(lens_rings)))
+
+    # 6. Issue 3954 (Ryan, Dec 14 2026): a thin dark-iron guard cage over the lens, two upright bars and one cross
+    #    rib, so a close-up reads as a caged salvage beacon and not a smooth button in a bezel. The bars sit in
+    #    front of the lens dome (top 0.87r) at 0.91r to 1.00r and their ends bury into the collar's front lip
+    #    (0.96r, inner radius 1.18r to 1.26r), clear of the brow hood (inner radius 1.24r). They cover about a
+    #    fifth of the lens, so the lamp still glows cleanly through at battle scale.
+    cv, cf = [], []
+    zn, ux, uy = Vector((0.0, 0.0, 1.0)), Vector((1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0))
+    for c, u, v, w, h, d0, d1 in ((Vector((0.0, r * 0.34, 0.0)), ux, uy, r * 2.32, r * 0.11, r * 0.91, r * 1.00),
+                                  (Vector((0.0, -r * 0.34, 0.0)), ux, uy, r * 2.32, r * 0.11, r * 0.91, r * 1.00),
+                                  (Vector((0.0, 0.0, 0.0)), uy, ux, r * 2.44, r * 0.10, r * 0.90, r * 0.98)):
+        v_, f_ = _orient_outward(*_bevel_box(c, zn, u, v, w, h, d0, d1, bev_v=r * 0.022))
+        off = len(cv)
+        cv.extend(v_)
+        cf.extend(tuple(idx + off for idx in q) for q in f_)
+    p.add('cage', 'body', 'iron', (cv, cf))
     return p

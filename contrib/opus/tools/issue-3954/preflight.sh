@@ -2,14 +2,14 @@
 # Issue 3954: the Colab runner's stage 4, 5 and 7 checks on one Hullbreaker sheet ship, on a Windows PC with a real Blender 4.5
 # (Git Bash). Copied from contrib/opus/tools/issue-3950/preflight.sh: sheet_hull build, sheet_contract_selftest, audit,
 # audit_selftest; then bake_sheet (RES, 4 samples), detail_check, export7, check_export src=job, check_export_selftest.
-# CPU only (CUDA_VISIBLE_DEVICES=-1 hides the card from Cycles, so the PC's GPU queue keeps it).
+# GPU (Board, Dec 14 2026): bake_sheet picks OptiX on the RTX 5080 through tools/blender/r209/cycles_devices.py.
+# Run one preflight at a time: never two 4096 bakes on the 16 GB card at once.
 # usage: preflight.sh SHIP RES OUT REPO     (OUT must not exist: every run builds and bakes its own blend)
 # $BLENDER: blender.exe; $PY: a python with numpy and Pillow. Stops with a nonzero exit at the first failed step.
 set -eu
 SHIP=$1; RES=$2; OUT=$3; REPO=$4
 B=${BLENDER:?set BLENDER to blender.exe}; PY=${PY:-python}
 [ -e "$OUT" ] && { echo "refusing to reuse $OUT: give a fresh output folder"; exit 2; }
-export CUDA_VISIBLE_DEVICES=-1
 cd "$REPO"
 SHA=$(git rev-parse HEAD); DIRTY=$(git status --porcelain -- tools | wc -l)
 CELL=$($PY -c "import json;print(json.load(open('tools/recipe/ships/$SHIP.json'))['cell'])")

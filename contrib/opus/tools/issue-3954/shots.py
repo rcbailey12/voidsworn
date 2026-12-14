@@ -1,10 +1,13 @@
-# Issue 3954 proof renders (Cycles CPU) of a Hullbreaker blend, in the sheet's world units (+X bow, +Y port, +Z up).
+# Issue 3954 proof renders (Cycles on the GPU) of a Hullbreaker blend, in the sheet's world units (+X bow, +Y port, +Z up).
 # Works on a baked stage 5 blend (its own baked materials) and, with PREVIEW=1, on an unbaked sheet build (flat zone tones,
 # iteration only). Coordinates are given in sheet world units; a blend normalised to length 1 is scaled by LENGTH.
 # usage: blender -b X.blend -P shots.py -- OUT PREFIX LENGTH VIEWS [RES] [SAMPLES]
 # VIEWS ';'-separated name=cx,cy,cz:dx,dy,dz:size[:persp_deg] (d points from the centre toward the camera; size = ortho
 # width in world units, or with persp_deg a perspective camera at distance size)
 import bpy, sys, os, math
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.environ.get('REPO_ROOT', _os.getcwd()), 'tools', 'blender', 'r209'))
+from cycles_devices import configure_cycles_device
 from mathutils import Vector, Matrix
 a = sys.argv[sys.argv.index('--') + 1:]
 OUT, PFX, LENGTH, VIEWS = a[0], a[1], float(a[2]), [v for v in a[3].split(';') if v]
@@ -12,7 +15,7 @@ RES = int(a[4]) if len(a) > 4 else 720
 SAMP = int(a[5]) if len(a) > 5 else 32
 os.makedirs(OUT, exist_ok=True)
 sc = bpy.context.scene
-sc.render.engine = 'CYCLES'; sc.cycles.samples = SAMP; sc.cycles.use_denoising = True; sc.cycles.device = 'CPU'
+sc.render.engine = 'CYCLES'; sc.cycles.samples = SAMP; sc.cycles.use_denoising = True; configure_cycles_device(sc)  # OptiX on the RTX 5080 (Board, Dec 14 2026)
 sc.view_settings.view_transform = 'AgX'; sc.view_settings.exposure = 0.0
 w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True
 w.node_tree.nodes['Background'].inputs['Color'].default_value = (.02, .021, .026, 1)
