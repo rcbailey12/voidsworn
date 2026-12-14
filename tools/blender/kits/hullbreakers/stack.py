@@ -598,13 +598,16 @@ RUNNING_LIGHTS = None
 LIGHT_RGB = (196, 30, 20)   # #c41e14, the lens colour (sRGB), deep red, never salmon
 LIGHT_STRENGTH = 1.4        # linear red channel 0.55 x 1.4 = 0.77: lit, under the game's 0.8 glow threshold (no halo)
 # Issue 3954: a ship's running lamp lenses bake into the engine glow map (SHIP_GLOW: ENGINE_GLOW kind and extra_zones, set per
-# bake in configure_size), drawn by engine_glow_nodes: a small hot amber core on the lens axis grading out through deep amber
-# to a dim deep red rim (ramp position: 0 the axis, 1 the lens edge), each lamp a little brighter or dimmer than the next
-# (spread). Map values are linear, times ENGINE_GLOW strength 1.15; the hottest core times the game's corsair emit gain
-# (godot/render/look.gd V2 emit 1.3) is 0.46 x 1.15 x 1.10 x 1.3 = 0.76, under the 0.8 glow threshold (no halo).
+# bake in configure_size), drawn by engine_glow_nodes: a small hot amber-red core on the lens axis grading out through deep
+# red to a near-black rim under the bezel (ramp position: 0 the axis, 1 the lens edge), each lamp a little brighter or dimmer
+# than the next (spread). Deep red, never salmon or orange (R228 item 4): the first proof's amber body (run 1, .46/.155/.04
+# core) read orange in the export render. Map values are linear, times ENGINE_GLOW strength 1.15; the hottest core times the
+# game's corsair emit gain (godot/render/look.gd V2 emit 1.3) is 0.44 x 1.15 x 1.10 x 1.3 = 0.72, under the 0.8 glow
+# threshold (no halo).
 # Craft keep the flat p3_light surface: a launched craft's nozzle glow goes dark until ignition and its bore lights must not
 # (godot/fx/fx_weapons.gd _dark_nozzle darkens only the engine map).
-LENS = dict(ramp=[(0.0, (.46, .155, .040)), (.30, (.42, .110, .028)), (.62, (.26, .042, .011)), (1.0, (.07, .008, .003))],
+LENS = dict(ramp=[(0.0, (.44, .110, .025)), (.25, (.40, .068, .015)), (.55, (.22, .024, .006)), (.85, (.07, .006, .002)),
+                  (1.0, (.035, .003, .001))],
             spread=(.85, 1.10))
 SHIP_GLOW = dict(kind='engine', extra_zones=('glow', 'ember', 'light'))
 
