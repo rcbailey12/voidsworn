@@ -87,6 +87,41 @@ def offset_loop(pts, d):
     return out
 
 
+def rail_ring(x, side, z):
+    """a rail's section at x as (x, y, z), the chamfers K.box gives it (0.04 on top, 0.02 below), in oct_yz's clockwise order from
+    the top port corner, so faces 1, 3, 5, 7 are its port side, belly, starboard side and top (the module register's faces)"""
+    hw, ct, cb, yc = RW / 2, 0.04, 0.02, side * RY
+    zt, zb = z + RT / 2, z - RT / 2
+    sec = [(hw - ct, zt), (hw, zt - ct), (hw, zb + cb), (hw - cb, zb), (-hw + cb, zb), (-hw, zb + cb), (-hw, zt - ct), (-hw + ct, zt)]
+    return [(x, yc + y, zz) for (y, zz) in sec]
+
+
+RAIL_PV = 0.2                  # the rail register's pitch: cells of at most RAIL_PV * 1.45 (HP.module_panels), near square on the 0.22 faces
+
+
+def rail_spans(blocked, end=RX - 0.22, min_run=0.3):
+    """the rail's plate runs (fore x, aft x), fore to aft: the beam between the end caps less every blocked span (the cradle, a
+    mooring collar, the light bays)"""
+    free, x = [], end
+    for a, b in sorted(blocked, key=lambda s: -s[1]):
+        if b < x:
+            free.append((x, max(b, -end)))
+        x = min(x, a)
+    if x > -end:
+        free.append((x, -end))
+    return [(x0, x1) for x0, x1 in free if x0 - x1 >= min_run]
+
+
+def rail_stations(spans, end=RX - 0.12):
+    """the beam's loft stations: its ends, and every plate cell's edges as the register cuts each run (equal cells of at most
+    RAIL_PV * 1.45), so each beam face lies wholly under one plate or wholly in a bay"""
+    xs = {end, -end}
+    for x0, x1 in spans:
+        n = max(1, math.ceil((x0 - x1) / (RAIL_PV * 1.45)))
+        xs.update(x0 - (x0 - x1) * i / n for i in range(n + 1))
+    return sorted(xs, reverse=True)
+
+
 def tube(K, name, x0, x1, outer, inner, m, grp='hull'):
     n = len(outer)
     V = [(x0, y, z) for (y, z) in outer] + [(x1, y, z) for (y, z) in outer] + [(x0, y, z) for (y, z) in inner] + [(x1, y, z) for (y, z) in inner]
@@ -122,7 +157,9 @@ def build(K):
     # Issue 3864 r2 (Neon): the panel stations stop at each band's edges, so no panel runs under a band; the cell between a
     # band's two stations is the band's own and keep() below leaves it bare
     grid = [XF - 0.05, BANDS[0] + BAND_CLEAR, BANDS[0] - BAND_CLEAR, BANDS[1] + BAND_CLEAR, BANDS[1] - BAND_CLEAR, XA + 0.1]
-    plate_jobs.append(('module', [ring(x) for x in grid], dict(faces=[1, 3, 5, 7], inv='module_panels')))
+    # Issue 3864 run 3: the register covers the four chamfers too (they were bare 0.35 wide strips the length of the module), at
+    # the 0.3 pitch below (six lanes on a flat face), clear of the station-keeping pads by the keep test
+    plate_jobs.append(('module', [ring(x) for x in grid], dict(faces=list(range(8)), inv='module_panels')))
 
     # ---------------- the lens: ONE oversized recessed blue lens in the forward face ----------------
     K.organ('L1', HP.relay_lens(H, 0.86, LD, ch=CH), (XF, 0.0, 0.0), (1, 0, 0), fwd=(0, 0, 1), inv='lens',
@@ -142,27 +179,35 @@ def build(K):
         sn = 'p' if side > 0 else 's'
         for lev, z in (('u', RZ), ('l', -RZ)):
             y0, y1 = side * RY - RW / 2, side * RY + RW / 2
+            collar_x = 3.0 if lev == 'u' else -3.0
+            blocked = [(-0.4, 0.3), (collar_x - 0.16, collar_x + 0.16)] + [(x - 0.17, x + 0.17) for x in (2.9, 1.6, -1.6, -2.9)]
+            spans = rail_spans(blocked)
             K.mass('Rail, %s %s' % ('port' if side > 0 else 'starboard', 'upper' if lev == 'u' else 'lower'),
-                   K.box('O3_rail_%s%s' % (sn, lev), -RX + 0.12, RX - 0.12, y0, y1, z - RT / 2, z + RT / 2, 'hpanel', ch=0.04, grp='hull'), 'pale grey module plate',
+                   # Issue 3864 run 3: the beam is K.box's section lofted through a station at every plate cell's edge, not one
+                   # 7.3-long quad per face. The detail check keeps or drops a whole triangle by its centre, so a full-length face
+                   # counted all the beam under the plates (baked black) whenever its centre fell in a seam; now each face is wholly
+                   # under one plate (left out) or wholly in a bay (counted)
+                   K.loft('O3_rail_%s%s' % (sn, lev), [(x_, RW / 2, RW / 2, z - RT / 2, z + RT / 2, 0.04, 0.02, side * RY) for x_ in rail_stations(spans)],
+                          'hpanel', grp='hull'), 'pale grey module plate',
                    note='a cradle rail: a chamfered beam with flush panels, end caps and blue light strips')
             for e in (1, -1):   # machined end caps
                 K.box('O3_railcap_%s%s%d' % (sn, lev, e > 0), (RX - 0.14) if e > 0 else -RX, RX if e > 0 else -(RX - 0.14),
                       y0 - 0.025, y1 + 0.025, z - RT / 2 - 0.025, z + RT / 2 + 0.025, 'hgrey2', ch=0.03, grp='hull')
                 K.box('O3_railcapband_%s%s%d' % (sn, lev, e > 0), (RX - 0.2) if e > 0 else -(RX - 0.14), (RX - 0.14) if e > 0 else -(RX - 0.2),
                       y0 - 0.012, y1 + 0.012, z - RT / 2 - 0.012, z + RT / 2 + 0.012, 'htrim', grp='hull')
-            # flush panels on all four faces of the rail (two module sizes), the joints dark. Issue 3864: the rails are 29 percent of
-            # the relay's skin; with panels only on the outer face and top, and none either side of the cradle, their inner faces,
-            # bellies and middles were bare beam (albedo contrast 0.090, the panelled faces 0.12 to 0.14)
+            # Issue 3864 run 3: the rail plates are the module's own machined register (HP.module_panels, laid with the module's
+            # plates below), not closed boxes lying on the beam. A box's underside sat exactly on the rail face: the detail check
+            # counted it as skin (its cover ray starts inside the 0.04 L beam and never leaves it), the CPU bake read it black
+            # (the coincident rail face is a hit at distance 0) and the OptiX bake read it open (OptiX skips the coincident face,
+            # and the next hit is past the 0.004 L contact AO), so the same sheet read albedo 0.140 on the CPU and 0.116 on the
+            # Colab GPU. The register's plates stand on a toe with real wells (service slot, bolt seats), the same on both.
             yo = side * (RY + RW / 2)
-            yi = side * (RY - RW / 2)
-            for k, (xa, xb) in enumerate(((3.45, 2.2), (2.1, 1.25), (1.15, 0.3), (-0.4, -1.15), (-1.25, -2.1), (-2.2, -3.45))):
-                K.box('O3_railpanel_%s%s%d' % (sn, lev, k), xb, xa, min(yo, yo + side * 0.012), max(yo, yo + side * 0.012), z - RT * 0.32, z + RT * 0.32, 'hpanel', grp='hull')
-                K.box('O3_railtop_%s%s%d' % (sn, lev, k), xb, xa, side * RY - RW * 0.32, side * RY + RW * 0.32, z + RT / 2, z + RT / 2 + 0.01, 'hpanel', grp='hull')
-                K.box('O3_railin_%s%s%d' % (sn, lev, k), xb, xa, min(yi, yi - side * 0.012), max(yi, yi - side * 0.012), z - RT * 0.32, z + RT * 0.32, 'hpanel', grp='hull')
-                K.box('O3_railbelly_%s%s%d' % (sn, lev, k), xb, xa, side * RY - RW * 0.32, side * RY + RW * 0.32, z - RT / 2 - 0.01, z - RT / 2, 'hpanel', grp='hull')
-            # the blue line: short implant-blue strips on the outer face, broken at the panels
+            plate_jobs.append(('rail_%s%s' % (sn, lev), [[rail_ring(x0, side, z), rail_ring(x1, side, z)] for x0, x1 in spans],
+                               dict(faces=[1, 3, 5, 7], inv='rails', rail=True)))
+            # the blue line: short implant-blue strips on the outer face, each in its own bare light bay between the plates; the
+            # strip's foot sits 2 mm into the beam (no face coincident with the rail face) and stands 14 mm proud as before
             for k, x in enumerate((2.9, 1.6, -1.6, -2.9)):
-                K.strip('O3_blue_%s%s%d' % (sn, lev, k), [(x + 0.14, yo + side * 0.012, z), (x - 0.14, yo + side * 0.012, z)], w=0.04, t=0.014,
+                K.strip('O3_blue_%s%s%d' % (sn, lev, k), [(x + 0.14, yo - side * 0.002, z), (x - 0.14, yo - side * 0.002, z)], w=0.04, t=0.016,
                         normals=[(0, side, 0)] * 2, m='hblue', grp='hull')
     K.mark('rails', 'rail', ['facet', 'step', 'strip'])
     K.mark('blue_line', 'band', ['band', 'seam', 'strip'], fid='blue_line')
@@ -308,8 +353,22 @@ def build(K):
     # real wells with their own floor, and the finer 0.75 tooling unit keeps the plates flush (R540)
     for nm_, rs_, spec in plate_jobs:
         floors = {}
-        acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.4, keep=keep, closed=spec.get('closed', True), floor_faces=floors,
-                                    service_half_width=.062, unit=0.75)
+        if spec.get('rail'):
+            # a rail's runs, each its own register (the blocked spans are already out, so no keep test)
+            acc, laid = {}, 0
+            for run in rs_:
+                fl_ = {}
+                a_, n_ = HP.module_panels(run, spec['faces'], pv=RAIL_PV, keep=None, closed=True, floor_faces=fl_,
+                                          service_half_width=.062, unit=0.75, line_returns=True)
+                laid += n_
+                for m_, (V_, F_) in a_.items():
+                    V0, F0 = acc.setdefault(m_, ([], []))
+                    o_ = len(V0)
+                    floors.setdefault(m_, []).extend(len(F0) + i for i in fl_.get(m_, []))
+                    V0.extend(V_); F0.extend(tuple(i + o_ for i in f) for f in F_)
+        else:
+            acc, laid = HP.module_panels(rs_, spec['faces'], pv=0.3, keep=keep, closed=spec.get('closed', True), floor_faces=floors,
+                                        service_half_width=.062, unit=0.75, line_returns=True)
         for m_, (V_, F_) in acc.items():
             if V_:
                 obj = K._obj('O3_%s_panels_%s' % (nm_, m_), V_, F_, m_, grp='hull', recalc_normals=False)
@@ -319,6 +378,28 @@ def build(K):
                 # tone (hgrey2), not the near-black liner; on a half plate the slot is most of the plate and read as a black hole
                 HP.finish_wells(obj, floors.get(m_, []), _k.mat('hgrey2'))
         K.built.append(dict(id='O3_%s_panels' % nm_, kind='plate', type='plate', inv=[spec['inv']], shaped=True, detailed=laid > 0,
+                            subs=['panel', 'seam', 'module']))
+    # Issue 3864 run 3: the module's aft end face (2.06 square, the cooling plant's bulkhead) was the largest bare plate left on
+    # the relay. It takes the same machined cell as the module's register (HP's _machined_cell: service slot and bolt seats as
+    # wells, their returns and floors in the recessed grey), six by six plates of 0.34, laid in the face's own frame (u along z,
+    # v along y, rise along -x, so the plates face aft). No fitting stands on this face.
+    from itertools import pairwise
+    from surface_layout import intersect, planar_facets, rect
+    outline = [(z_, y_) for (y_, z_) in oct_yz(0.07)]
+    facets = planar_facets(outline, 0.0)
+    lo_, hi_ = min(p[0] for p in outline), max(p[0] for p in outline)
+    cuts = [lo_ + (hi_ - lo_) * i / 6 for i in range(7)]
+    mesh_, aft_floors = ([], []), []
+    for a_, b_ in pairwise(cuts):
+        for c_, d_ in pairwise(cuts):
+            cell = intersect(rect(a_, b_, c_, d_), outline)
+            if len(cell) >= 3:
+                HP._machined_cell(facets, cell, mesh_, 0.75, 0.0075, floors=aft_floors, service_half_width=.062, line_returns=True)
+    if mesh_[0]:
+        obj = K._obj('O3_aft_panels_hgrey', [(XA - w_, v_, u_) for (u_, v_, w_) in mesh_[0]], mesh_[1], 'hgrey', grp='hull',
+                     recalc_normals=False)
+        HP.finish_wells(obj, aft_floors, _k.mat('hgrey2'))
+        K.built.append(dict(id='O3_aft_panels', kind='plate', type='plate', inv=['module_panels'], shaped=True, detailed=True,
                             subs=['panel', 'seam', 'module']))
 
     # ---------- changed from the picture (designer's decisions, R207, R233, R236) ----------
@@ -331,6 +412,8 @@ def build(K):
     K.change('Module bands at the relay-ring joints (x +0.45 and -0.5) carry the break lines; the cradle joints are not a separate seam',
              'designs.md: it breaks into modules, not a spine; the rails part with the module pieces')
     K.change('A deck hatch, a belly hatch and four heat louvres added; the side view\'s longer module not followed', 'a maintained relay needs access and cooling (R221); the top view governs the module\'s length')
+    K.change('The rails, the module chamfers and the aft end face carry the module\'s machined plate register (service slot and bolt seats as real wells), the blue strips in their own light bays',
+             'issue 3864 run 3: the closed panel boxes on the rails baked differently on CPU and GPU (a face lying on the beam); the Navy\'s flush machined plates (R540, hegemony_H8.py) go on every broad face')
     K.open_item('The lens ring\'s pulse in time with the fleet is a game effect, not modelled')
     K.open_item('Stencil marks and the steel-blue trim tone are paint (the Hegemony stack), not modelled')
 
