@@ -5,6 +5,7 @@ extends SceneTree
 
 const Story := preload("res://story/story.gd")
 const Career := preload("res://story/career.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 var fails := 0
 var shots := ""
 
@@ -162,7 +163,9 @@ func _run() -> void:
 			geometry(scr, tag + " " + scenario)
 			var boxes := 0
 			for button: Button in descendants(scr, "Button"):
-				if button.theme_type_variation == &"UiF2BtnCta" and button.get_theme_stylebox("normal") is StyleBoxTexture:
+				# issue 3894: the one action box is the Tier 3 kit's ember-barred primary
+				var nb := button.get_theme_stylebox("normal")
+				if nb is StyleBoxTexture and (nb as StyleBoxTexture).texture == T3.art_texture("t3_cmd_primary_normal", scr.k):
 					boxes += 1
 			check(boxes == 1, tag + ": Close is the one action box")
 			if scenario == "empty" and sz.y == 1080:
