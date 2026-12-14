@@ -31,6 +31,7 @@ const HUD_SCOPES = new Map([
   ['fleet_manifest.gd', ['meter', 'row', 'refresh']],
   ['killmail.gd', ['_add_portrait']],
   ['map3d.gd', ['_draw_overlay']],
+  ['map_frames.gd', ['picked_bar', 'hull_bar', 'marker', 'draw_callout']],   // issue 3809: map column marks (HUD geometry)
   ['shipyard.gd', ['setup', '_meter']],
 ]);
 

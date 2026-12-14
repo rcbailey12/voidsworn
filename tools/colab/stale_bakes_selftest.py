@@ -24,7 +24,7 @@ FILES = {
     "tools/blender/build_sheets/ships/voidsworn_S1.py": "KIT = 'voidsworn'\nLENGTH = 10\n",
     "tools/blender/build_sheets/ships/voidsworn_S1_inv.py": "ROOMS = []\n",
     "tools/blender/build_sheets/kit.py": (
-        "import importlib.util, os\n"
+        "import importlib.util, os, interior_kit\n"
         "def _load_kit(name):\n    return os.path.join('kits', name, 'parts.py')\n"
         "HP = _load_kit('voidsworn')\n"
         "def plates(kit_name):\n    if kit_name == 'chorus':\n        return 1\n"),
@@ -43,6 +43,26 @@ FILES = {
     # issue 3935: the Glasswright kit loads only under sheet_hull's ithar_ guard; hull.py spells its stack out
     "tools/blender/kits/ithar/hull.py": "import os\nS = os.path.join(os.path.dirname(__file__), 'stack.py')\n",
     "tools/blender/kits/ithar/stack.py": "GLASS = 1\n",
+    "tools/blender/build_sheets/interior_kit.py": (
+        "import os\n"
+        "class Dresser:\n"
+        "    def __init__(self, faction):\n"
+        "        self.glass = faction == 'ithar'\n"
+        "        if self.glass:\n"
+        "            _gw_zones()\n"
+        "            self.gallery = _glass_module('rooms').optical_gallery\n"
+        "def _glass_module(name):\n"
+        "    return os.path.join('..', 'kits', 'ithar', name + '.py')\n"
+        "def _gw_zones():\n"
+        "    return _glass_module('hull')\n"
+        "def dress(fac):\n"
+        "    return os.path.join('..', 'kits', fac, 'rooms.py')\n"),
+    "tools/blender/kits/ithar/rooms.py": "GALLERY = 1\n",
+    "tools/recipe/ships/deathless_E11.json": json.dumps(dict(
+        ship="deathless_E11", faction="deathless", game_code="E11_23", sheet="deathless_E11", cell="E11",
+        hull="sheet_hull", bake="stack")),
+    "tools/blender/build_sheets/ships/deathless_E11.py": "KIT = 'deathless'\nimport kit\n",
+    "tools/blender/build_sheets/ships/deathless_E11_inv.py": "ROOMS = []\n",
     "tools/recipe/ships/ithar_G1.json": json.dumps(dict(
         ship="ithar_G1", faction="ithar", game_code="I1_23", sheet="ithar_G1", cell="G1",
         hull="sheet_hull", bake="stack")),
@@ -155,6 +175,25 @@ class StaleBakes(unittest.TestCase):
             self.assertIn(rel, rows["ithar_G1"][4])
         out = self.run_tool("--pin", self.base, "x", "--why", "voidsworn_S1", "tools/blender/kits/ithar/hull.py")
         self.assertIn("does not feed voidsworn_S1", out)
+
+    def test_interior_glass_guard(self):
+        rooms = "tools/blender/kits/ithar/rooms.py"
+        target = self.change({rooms: "GALLERY = 2\n"})
+        out = self.run_tool("--pin", target, f"run@{self.base}=deathless_E11,voidsworn_S1,ithar_G1")
+        rows = {ln.split(" | ")[1]: ln.split(" | ") for ln in out.splitlines() if ln.startswith("| run | ")}
+        for ship in ("deathless_E11", "voidsworn_S1"):
+            self.assertEqual(rows[ship][3], "CURRENT", out)
+        self.assertEqual(rows["ithar_G1"][3], "REBAKE", out)
+        self.assertIn(rooms, rows["ithar_G1"][4])
+
+    def test_interior_guard_requires_all_calls_guarded(self):
+        path = "tools/blender/build_sheets/interior_kit.py"
+        rooms = "tools/blender/kits/ithar/rooms.py"
+        for extra in ("_glass_module('rooms')", "_gw_zones()", "loader = _glass_module",
+                      "os.path.join('kits', 'ithar', 'rooms.py')"):
+            pin = self.change({path: FILES[path] + extra + "\n"})
+            out = self.run_tool("--pin", pin, "x", "--why", "deathless_E11", rooms)
+            self.assertIn(f"{rooms} <- {path}", out, extra)
 
     def test_faction_guard_reads_only_plain_picks(self):
         import ast

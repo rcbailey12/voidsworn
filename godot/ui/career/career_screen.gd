@@ -3,20 +3,25 @@ extends Control
 # Chronicle of faction arcs. It reads story.career.P (godot/story/career.gd) and never changes campaign state.
 # Open it with story.open_career() (from a campaign screen) or Story.open_standalone(parent) (from the title screen).
 # Esc or Close emits `closed` and frees it.
+# Tier 3 kit (issue 3894 run 1, R585): frames, dividers, tabs and Close come from godot/ui/theme/t3_kit.gd, and the text
+# colours are the kit's three meanings (text, text_quiet, text_dim), so Career reads as one grammar with Settings and the
+# Admiral Desk.
 
 signal closed
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 const Portraits := preload("res://portraits/portraits.gd")
-const INK := GS.CAREER_INK
+# The kit's colour meanings (t3_kit.gd MEANING): groove for the page, text, text_quiet and text_dim for the three strengths.
+const INK := UiF2.TROUGH_BG
 const IRON := INK
-const IRON3 := GS.SHEET_HAIR
-const BONE := GS.TEXT
-const BONE2 := GS.TEXT2
-const BONE3 := GS.TEXT3
+const IRON3 := UiF2.STEEL_BORDER
+const BONE := UiF2.TEXT_PRIMARY
+const BONE2 := UiF2.TEXT_SECONDARY
+const BONE3 := UiF2.TEXT_MUTED
 const GILT := BONE
-const GILT2 := GS.SHEET_HAIR
+const GILT2 := IRON3
 const BLOOD := BONE
 const TABS := [["records", "Records"], ["medals", "Medals"], ["titles", "Titles"], ["history", "History"], ["chronicle", "Chronicle"]]
 const ROMAN := ["0", "I", "II", "III", "IV", "V"]
@@ -53,19 +58,34 @@ func lbl(t: String, size := 17.0, col := BONE, f: Font = null, wrap := true) -> 
 	return l
 
 
+# A tab is a kit command button; the open tab rests on the kit's active art (the ember rim), the same call PR 3909 names
+# T3.wire_pick. Close is the kit's one ember-barred primary.
 func _btn(txt: String, cb: Callable, sel := false, action := false) -> Button:
 	var b := Button.new()
 	b.text = txt
-	var ui_role := "cta" if action else ("tab_active" if sel else "tab_inactive")
-	var sound_role := "back" if action else "tab"
-	UiF2.style_button(b, ui_role, k, 18.0, sound_role)
+	if action:
+		T3.primary(b, k, 18)
+	else:
+		T3.button(b, k, "cmd", 18)
+		if sel:
+			var boxes: Dictionary = b.get_meta("t3_boxes")
+			for st in ["normal", "hover"]:
+				boxes[st] = T3.cmd_box("cmd", "active", k)
+				b.add_theme_stylebox_override(st, boxes[st])
+		b.set_meta("t3_picked", sel)
+	Kit.wire_sound(b, "back" if action else "tab")
 	b.pressed.connect(cb)
 	return b
 
 
-func _panel(bg := IRON, border := IRON3, pad := 12.0) -> PanelContainer:
+# An entry the player has earned sits in the kit's quiet utility frame; one not earned yet has no frame at all (Tier 3
+# check 4: a frame only where it says something), with the same padding so the grid lines up.
+func _panel(lit: bool, pad := 10.0) -> PanelContainer:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", GS.flat(Color.TRANSPARENT, pad, 0, k))
+	if lit:
+		T3.frame(p, T3.UTILITY, k)
+	else:
+		p.add_theme_stylebox_override("panel", GS.flat(Color.TRANSPARENT, pad + 4.0, 0, k))
 	return p
 
 
@@ -154,10 +174,12 @@ func _build() -> Button:
 	head.add_child(sp)
 	var close := _btn("Close", _close, false, true)
 	close.name = "Close"
-	Kit.wire_sound(close, "back")
 	Kit.set_text_role(close, "Career", "action", k)
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	head.add_child(close)
+	var esc := T3.keycap("Esc", k)
+	esc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(esc)
 	v.add_child(head)
 	tab_row = HFlowContainer.new() if _layout_size.x / k < 860 else HBoxContainer.new()
 	tab_row.add_theme_constant_override("h_separation" if tab_row is HFlowContainer else "separation", px(18))
@@ -200,7 +222,6 @@ func render() -> void:
 		var t: Array = TABS[i]
 		var b := _btn(t[1], set_tab.bind(t[0]), tab == t[0])
 		b.custom_minimum_size.x = px(64)
-		Kit.wire_sound(b, "tab")
 		Kit.set_text_role(b, "Career", "heading", k, "action")
 		b.name = str(t[0])
 		tab_row.add_child(b)
@@ -244,7 +265,7 @@ func _n(x) -> String:
 func _service_record() -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.name = "ServiceRecord"
-	UiF2.style_panel(panel, UiF2.VAR_PANEL, k, 24, 12)
+	T3.frame(panel, T3.IDENTITY, k)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", px(28))
 	panel.add_child(row)
@@ -300,9 +321,7 @@ func _lifetime() -> Control:
 
 
 func _rule() -> Control:
-	var r := ColorRect.new()
-	r.color = GS.SHEET_HAIR
-	r.custom_minimum_size.y = maxi(1, px(1))
+	var r := T3.tick_divider(k, T3.UTILITY)
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return r
 
@@ -403,7 +422,7 @@ func _admiral_card(id: String, a: Dictionary) -> Control:
 	var picture := PanelContainer.new()
 	picture.name = "PictureBand"
 	picture.custom_minimum_size.y = px(132)
-	picture.add_theme_stylebox_override("panel", GS.flat(GS.CAREER_PICTURE, 0, 0, k))
+	T3.frame(picture, T3.UTILITY, k)
 	if id == "vex" and Portraits.has_painting(id):
 		var portrait := TextureRect.new()
 		var face := Portraits.face(id)
@@ -499,7 +518,7 @@ func _medals() -> void:
 	for m in story.career.all_medals():
 		var got := _medal_entry(have, str(m["id"]))
 		var count := _safe_int(got.get("count"))
-		var p := _panel(IRON if not got.is_empty() else INK, GILT2 if not got.is_empty() else IRON3, 10)
+		var p := _panel(not got.is_empty())
 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", px(12))
@@ -537,7 +556,7 @@ func _titles() -> void:
 		if not (t is Dictionary) or t.is_empty():
 			continue
 		var cnt := int(earned.get(str(t["id"]), 0))
-		var p := _panel(IRON if cnt > 0 else INK, GILT2 if cnt > 0 else IRON3, 10)
+		var p := _panel(cnt > 0)
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", px(2))
 		var aliases: Dictionary = t.get("n", {})
@@ -560,7 +579,7 @@ func _history() -> void:
 		return
 	for i in range(h.size() - 1, -1, -1):
 		var r: Dictionary = h[i]
-		var p := _panel(IRON, GILT2 if bool(r.get("victory", false)) else IRON3, 10)
+		var p := _panel(true)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", px(12))
 		var cr = Crest.new()
@@ -595,7 +614,7 @@ func _chronicle() -> void:
 	g.add_theme_constant_override("v_separation", px(10))
 	for fac in story.FACS:
 		var done: Array = ch.filter(func(e): return e is Dictionary and str(e.get("fac", "")) == fac)
-		var p := _panel(IRON if not done.is_empty() else INK, GILT2 if not done.is_empty() else IRON3, 12)
+		var p := _panel(not done.is_empty(), 12.0)
 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", px(10))

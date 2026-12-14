@@ -1,11 +1,18 @@
 extends Control
 # DB1, The Ledger Page. Presentation only: the paid receipt remains the source.
+# Tier 3 kit (issue 3894 run 1, R585): the go action, heir picks, key hints, exits, meters, the detail frame and the
+# dividers come from godot/ui/theme/t3_kit.gd, and text takes the kit's three meanings (text, text_quiet, text_dim).
 const GS = preload("res://ui/theme/glass_shell.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Portraits = preload("res://portraits/portraits.gd")
 const ShipPortrait = preload("res://ui/campaign/ledger_ship.gd")
 const Killmail = preload("res://ui/campaign/killmail.gd")
+const TXT := UiF2.TEXT_PRIMARY     # T3 meaning "text"
+const TXT2 := UiF2.TEXT_SECONDARY  # T3 meaning "text_quiet"
+const TXT3 := UiF2.TEXT_MUTED      # T3 meaning "text_dim"
+const LINK_KEYS := ["S", "L", "R", "P", "B", "V", "A", "F", "Esc"]
 const KEYS := {KEY_S: "cores", KEY_L: "nemesis", KEY_R: "record", KEY_P: "spend", KEY_B: "renown", KEY_V: "hulls", KEY_A: "lineage", KEY_F: "fleet"}
 var ui
 var C
@@ -54,7 +61,7 @@ func px(v: float) -> int: return int(round(v * k))
 
 func _font_px(v: float) -> int: return int(ceil(v * k))
 
-func _words_in(parent: Control, t: String, size_px := 18, col := GS.TEXT2, face: Font = null, wrap := true, record_ink := true) -> Label:
+func _words_in(parent: Control, t: String, size_px := 18, col := TXT2, face: Font = null, wrap := true, record_ink := true) -> Label:
 	var l := Label.new()
 	l.text = t
 	l.mouse_filter = MOUSE_FILTER_IGNORE
@@ -71,59 +78,105 @@ func _words_in(parent: Control, t: String, size_px := 18, col := GS.TEXT2, face:
 	return l
 
 func _heading_in(parent: Control, t: String, size_px := 30, wrap := true, record_ink := true) -> Label:
-	return _words_in(parent, t.to_upper(), size_px, GS.TEXT, GS.sheet_name(), wrap, record_ink)
+	return _words_in(parent, t.to_upper(), size_px, TXT, GS.sheet_name(), wrap, record_ink)
 
+# A link that has a key is the kit's key hint: the keycap pill teaches the key, the words say what it opens ("S  Core
+# sync"). A link with no key stays plain words. The words are what the readability check measures.
 func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink := true) -> Button:
+	var parts := t.strip_edges().rsplit(" ", true, 1)
+	if parts.size() == 2 and parts[1] in LINK_KEYS:
+		var words := parts[0].strip_edges()
+		var hint := T3.key_hint(parts[1], words, k, cb, "link")
+		hint.tooltip_text = tip
+		hint.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		hint.set_meta("link_text", words)
+		var w := hint.get_node("Hint/Words") as Label
+		w.add_theme_font_size_override("font_size", _font_px(18))   # before the tree, so _fit_hint measures this size
+		w.add_theme_color_override("font_color", TXT2)
+		hint.custom_minimum_size.y = px(28)   # the 26 px keycap plus a hairline each side: a link row, not a control row
+		_fit_hint(hint)
+		parent.add_child(hint)
+		if record_ink:
+			ink.append({"node": w, "size": 18, "color": TXT2, "text": words})
+		return hint
 	var b := Button.new()
 	b.text = t
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	GS.plain_button(b, k, 18, GS.sheet_body())
 	b.add_theme_font_size_override("font_size", _font_px(18))
-	b.add_theme_color_override("font_color", GS.TEXT2)
-	b.add_theme_color_override("font_disabled_color", GS.TEXT3)
+	b.add_theme_color_override("font_color", TXT2)
+	b.add_theme_color_override("font_disabled_color", T3.colour(&"disabled"))
 	for state in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
-		b.add_theme_color_override(state, GS.TEXT)
-	b.add_theme_stylebox_override("focus", GS.ledger_focus(k))
+		b.add_theme_color_override(state, TXT)
+	b.add_theme_stylebox_override("focus", UiF2.focus_box(k))
 	b.tooltip_text = tip
 	b.size_flags_horizontal = SIZE_SHRINK_BEGIN
 	b.custom_minimum_size.y = px(30)
 	b.pressed.connect(cb)
 	parent.add_child(b)
-	var parts := t.rsplit(" ", true, 1)
-	if parts.size() == 2 and parts[1] in ["S", "L", "R", "P", "V", "A", "F", "Esc"]:
-		b.text = parts[0].strip_edges()
 	if record_ink:
-		ink.append({"node": b, "size": 18, "color": GS.TEXT2, "text": b.text})
+		ink.append({"node": b, "size": 18, "color": TXT2, "text": b.text})
+	return b
+
+# T3.key_hint sizes itself before it is in the tree, where its words measure narrower than they draw (the keycap then
+# runs into the next hint). Size it again from its row once the theme applies. A kit fix is reported to the Board.
+func _fit_hint(hint: Button) -> void:
+	hint.ready.connect(func() -> void:
+		var row := hint.get_node("Hint") as Control
+		hint.custom_minimum_size.x = maxf(hint.custom_minimum_size.x, row.get_combined_minimum_size().x), CONNECT_ONE_SHOT)
+
+# An exit is a kit command button (dim words and an arrow cursor while the heir is unconfirmed).
+func _exit_in(parent: Control, t: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = t
+	T3.button(b, k, "cmd", 18)
+	Kit.wire_sound(b, "quiet")
+	b.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	ink.append({"node": b, "size": 18, "color": TXT, "text": t})
 	return b
 
 func hover(node: Control, text: String) -> void:
 	node.mouse_filter = MOUSE_FILTER_PASS; node.tooltip_text = text
 
-func _meter_in(parent: Control, value: float, total: float, h := 9.0, ticks: Array = []) -> Control:
-	var track := ColorRect.new()
-	track.color = GS.SHEET_HAIR
+# A meter is the kit's recessed slider track with its ember fill (the ST-4 slider's own art, read-only here) and engraved
+# ticks for thresholds. The track keeps value, total and ticks as meta for the checks.
+const METER_H := 10.0   # the kit slider track's 9-patch rims (5 px top and bottom) with no squeeze
+
+func _meter_box(name_: String) -> StyleBoxTexture:
+	var sb := T3.art_box(name_, k)
+	sb.content_margin_top = 0; sb.content_margin_bottom = 0; sb.content_margin_left = 0; sb.content_margin_right = 0
+	return sb
+
+func _meter_in(parent: Control, value: float, total: float, h := METER_H, ticks: Array = []) -> Control:
+	var track := Panel.new()
+	track.add_theme_stylebox_override("panel", _meter_box("t3_slider_track"))
 	track.mouse_filter = MOUSE_FILTER_IGNORE
-	track.custom_minimum_size = Vector2(px(40), px(h))
+	track.custom_minimum_size = Vector2(px(40), px(maxf(h, METER_H)))
 	track.size_flags_horizontal = SIZE_EXPAND_FILL
 	track.size_flags_vertical = SIZE_SHRINK_CENTER
 	track.set_meta("value", value)
 	track.set_meta("total", total)
 	track.set_meta("ticks", ticks)
 	var denom := maxf(1.0, total)
-	var fill := ColorRect.new()
-	fill.color = GS.TEXT2
+	var ratio_v := clampf(value / denom, 0.0, 1.0)
+	var fill := Panel.new()
+	fill.name = "Fill"
+	fill.add_theme_stylebox_override("panel", _meter_box("t3_slider_fill"))
 	fill.mouse_filter = MOUSE_FILTER_IGNORE
 	fill.anchor_left = 0.0
 	fill.anchor_top = 0.0
-	fill.anchor_right = clampf(value / denom, 0.0, 1.0)
+	fill.anchor_right = ratio_v
 	fill.anchor_bottom = 1.0
+	fill.visible = ratio_v > 0.0
 	track.add_child(fill)
 	var tick_w := maxf(1.0, k)
 	var tick_pad := float(px(5))
 	for tick in ticks:
 		var ratio := clampf(float(tick) / denom, 0.0, 1.0)
 		var mark := ColorRect.new()
-		mark.color = GS.TEXT
+		mark.color = T3.colour(&"edge_lit")
 		mark.mouse_filter = MOUSE_FILTER_IGNORE
 		mark.anchor_left = ratio
 		mark.anchor_right = ratio
@@ -203,13 +256,14 @@ func _build() -> void:
 	var side_pad := 72.0 if width >= 1560.0 else (48.0 if width >= 1220.0 else 32.0)
 	outer_margin.add_theme_constant_override("margin_left", px(side_pad))
 	outer_margin.add_theme_constant_override("margin_right", px(side_pad))
-	outer_margin.add_theme_constant_override("margin_top", px(14))
-	outer_margin.add_theme_constant_override("margin_bottom", px(16))
+	# Neon on PR 3931: the whole page, flagship slot and exits included, fits one 1080 screen (debrief_ledger_test checks it)
+	outer_margin.add_theme_constant_override("margin_top", px(10))
+	outer_margin.add_theme_constant_override("margin_bottom", px(10))
 	sheet_scroll.add_child(outer_margin)
 	sheet_content = outer_margin
 
 	var two_col := width >= 1340.0
-	var page := _vbox(12.0 if two_col else 16.0)
+	var page := _vbox(6.0 if two_col else 16.0)
 	outer_margin.add_child(page)
 
 	# 1. Header: first-loss notice, headline, outcome, and run ending.
@@ -217,7 +271,7 @@ func _build() -> void:
 	page.add_child(header)
 	var first := _first_loss()
 	if first != "":
-		_words_in(header, first, 17, GS.TEXT2)
+		_words_in(header, first, 17, TXT2)
 	var title := _headline()
 	var h := _heading_in(header, title, 56)
 	var context: String = ui._story_text() + "\nVictories so far: " + str(C.META["stats"].get("wins", 0)) + ".\nWon with: "
@@ -225,18 +279,23 @@ func _build() -> void:
 	for fac in C.META["stats"].get("wonFacs", []): facs.append(str(C.FACTIONS[fac]["n"]))
 	context += ", ".join(PackedStringArray(facs)) + "."
 	hover(h, context)
-	var outcome := _words_in(header, _outcome(), 22, GS.TEXT)
+	var outcome := _words_in(header, _outcome(), 22, TXT)
 	Kit.set_text_role(outcome, "Run debrief", "outcome", k, "heading")
 	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
 	if ending != "":
-		var end_lbl := _words_in(header, ending, 18, GS.TEXT2)
+		var end_lbl := _words_in(header, ending, 18, TXT2)
 		Kit.set_text_role(end_lbl, "Run debrief", "ending", k, "body")
+
+	page.add_child(T3.tick_divider(k, T3.IDENTITY))
 
 	# 2. Middle band: What it bought + Admiral on the left, Priority training + Heirs on the right.
 	var middle: BoxContainer = _hbox(48.0 if width >= 1560.0 else 32.0) if two_col else _vbox(18.0)
 	page.add_child(middle)
-	var left_col := _vbox(12.0)
+	var left_col := _vbox(8.0)
+	left_col.name = "LeftCol"
 	var right_col := _vbox(8.0)
+	right_col.name = "RightCol"
+	if two_col: left_col.size_flags_stretch_ratio = 1.2   # the longer column (receipt, admiral, new this run) gets the width
 	middle.add_child(left_col)
 	middle.add_child(right_col)
 	_build_renown(left_col)
@@ -245,7 +304,7 @@ func _build() -> void:
 	_build_heirs(right_col)
 
 	# 3. Recap figures + Run timeline.
-	var recap := _vbox(8.0)
+	var recap := _vbox(4.0)
 	page.add_child(recap)
 	var figures := _figures()
 	var fig_grid := GridContainer.new()
@@ -256,8 +315,8 @@ func _build() -> void:
 	recap.add_child(fig_grid)
 	for i in figures.size():
 		var cell := _vbox(0.0)
-		_words_in(cell, figures[i][0], 52, GS.TEXT, GS.num(), false)
-		var caption := _words_in(cell, figures[i][1], 17, GS.TEXT3)
+		_words_in(cell, figures[i][0], 52, TXT, GS.num(), false)
+		var caption := _words_in(cell, figures[i][1], 17, TXT3)
 		if i == 3: hover(caption, _fallen_text())
 		fig_grid.add_child(cell)
 	_build_timeline(recap)
@@ -272,8 +331,10 @@ func _enable_scroll_follow_focus() -> void:
 	if is_instance_valid(sheet_scroll):
 		sheet_scroll.scroll_vertical = 0
 		sheet_scroll.follow_focus = true
+		if is_instance_valid(sheet_content) and sheet_content.get_child_count() > 0:
+			T3.enter(sheet_content.get_child(0), k)   # the kit's detent lock-in and ember scan; instant under Reduce Motion
 
-func _compact_words(parent: Control, value: String, role: String, tint := GS.TEXT2, face: Font = null, style := "") -> Label:
+func _compact_words(parent: Control, value: String, role: String, tint := TXT2, face: Font = null, style := "") -> Label:
 	var l := Kit.role_label(value, "Run debrief", role, k, tint, face, style)
 	parent.add_child(l)
 	return l
@@ -295,24 +356,26 @@ func _build_compact() -> void:
 	body.size_flags_horizontal = SIZE_EXPAND_FILL
 	scroll.add_child(body)
 	if _first_loss() != "": _compact_words(body, _first_loss(), "hint")
-	_compact_words(body, _headline().to_upper(), "title", GS.TEXT, GS.sheet_name())
+	_compact_words(body, _headline().to_upper(), "title", TXT, GS.sheet_name())
 	_compact_words(body, _outcome(), "outcome")
 	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
 	if ending != "": Kit.append_text(body, ending, "Run debrief", "ending", k)
-	_compact_words(body, "WHAT IT BOUGHT", "heading", GS.TEXT, GS.sheet_name(), "heading")
-	_compact_words(body, "Renown +" + C.numstr(R["carry"]["ren"]), "receipt", GS.TEXT)
+	_compact_words(body, "WHAT IT BOUGHT", "heading", TXT, GS.sheet_name(), "heading")
+	_compact_words(body, "Renown +" + C.numstr(R["carry"]["ren"]), "receipt", TXT)
 	_unlock_progress(body, ui._end_afford(R))
 	_mastery_progress(body, receipt.flown)
 	_build_distinctions(body)
 	var reward = ui.flow(10)
-	for entry in [["Full receipt", "renown"], ["The record", "record"], ["View hull rewards", "hulls"], ["View admiral line", "lineage"]]:
-		reward.add_child(Kit.link(entry[0], k, open_detail.bind(entry[1])))
+	for entry in [["Full receipt B", "renown"], ["The record R", "record"], ["View hull rewards V", "hulls"], ["View admiral line A", "lineage"]]:
+		_link_in(reward, entry[0], open_detail.bind(entry[1]))
 	body.add_child(reward)
-	_compact_words(body, "PRIORITY TRAINING", "heading", GS.TEXT, GS.sheet_name(), "heading")
+	_compact_words(body, "PRIORITY TRAINING", "heading", TXT, GS.sheet_name(), "heading")
 	_compact_words(body, "Whoever is named earns double for this line.", "note")
 	var heirs = ui.flow(8)
 	for id in C.shadowAdmirals(R["fac"], R["admiral"]):
-		var card := Kit.button(ui._end_heir_label(id), k, "quiet", choose_heir.bind(str(id)))
+		var card := Button.new()
+		card.text = ui._end_heir_label(id)
+		card.pressed.connect(choose_heir.bind(str(id)))
 		card.name = "Heir_" + str(id)
 		card.set_meta("id", id)
 		card.disabled = ui._end_confirmed
@@ -320,30 +383,33 @@ func _build_compact() -> void:
 		cards.append(card)
 		heirs.add_child(card)
 	body.add_child(heirs)
-	_compact_words(body, "RUN RECAP", "heading", GS.TEXT, GS.sheet_name(), "heading")
+	_compact_words(body, "RUN RECAP", "heading", TXT, GS.sheet_name(), "heading")
 	for row in _figures():
-		_compact_words(body, row[0] + "  " + row[1], "receipt", GS.TEXT2)
+		_compact_words(body, row[0] + "  " + row[1], "receipt", TXT2)
 	timeline = _run_events()
 	loss_records = _saved_losses()
 	var recap = ui.flow(10)
-	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet", "fleet"], ["Core sync", "cores"], ["Hunter lesson", "nemesis"]]:
-		recap.add_child(Kit.link(entry[0], k, open_detail.bind(entry[1])))
+	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet F", "fleet"], ["Core sync S", "cores"], ["Hunter lesson L", "nemesis"]]:
+		_link_in(recap, entry[0], open_detail.bind(entry[1]))
 	body.add_child(recap)
 	if not ui._end_confirmed: _compact_words(body, "Confirm priority training first.", "note")
-	_compact_words(body, "NEXT RUN", "heading", GS.TEXT, GS.sheet_name(), "heading")
+	_compact_words(body, "NEXT RUN", "heading", TXT, GS.sheet_name(), "heading")
 	var footer = ui.flow(12)
 	page.add_child(footer)
 	var next := "Confirm priority" if not ui._end_confirmed else ("Play as " + str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else "Pick the next faction")
-	primary = Kit.button(next, k, "cta", advance)
+	primary = Button.new()
+	primary.text = next
+	T3.go(primary, k, 20)
+	Kit.wire_sound(primary, "primary")
+	primary.pressed.connect(advance)
 	primary.name = "ConfirmHeir"
 	primary.set_meta("end_primary", true)
 	footer.add_child(primary)
 	for entry in [["Pick a faction", "newRunScreen"], ["Title screen", "title"]]:
-		var b := Kit.link(entry[0], k, ui._campaign_action.bind(entry[1]))
+		var b := _exit_in(footer, entry[0], ui._campaign_action.bind(entry[1]))
 		b.disabled = not ui._end_confirmed
 		b.tooltip_text = "Confirm priority training first." if b.disabled else ""
 		exits.append(b)
-		footer.add_child(b)
 
 func _run_events(kind := "battle_end") -> Array:
 	# Stop at this run's end and start, never include events from a previous run.
@@ -419,7 +485,11 @@ func _loss_link(chart: Control, x: float, records: Array) -> void:
 func _build_timeline(parent: VBoxContainer) -> void:
 	var block := _vbox(3.0)
 	parent.add_child(block)
-	_words_in(block, "RUN TIMELINE", 17, GS.TEXT3)
+	# The caption and the legend share the chart's head row (Neon on PR 3931: the page fits 1080 with a row to spare).
+	var footer_row := _hbox(16.0)
+	block.add_child(footer_row)
+	var cap := _words_in(footer_row, "RUN TIMELINE", 17, TXT3, null, false)
+	cap.size_flags_vertical = SIZE_SHRINK_CENTER
 	timeline = _run_events()
 	loss_records = _saved_losses()
 	var groups := _loss_groups()
@@ -427,13 +497,13 @@ func _build_timeline(parent: VBoxContainer) -> void:
 	block.add_child(sectors_row)
 	for sector in range(1, 4):
 		var label: String = "SECTOR " + C.roman(sector) if sector <= int(R["sector"]) else "UNREACHED"
-		var caption := _words_in(sectors_row, label, 17, GS.TEXT3, GS.num(), true)
+		var caption := _words_in(sectors_row, label, 17, TXT3, GS.num(), true)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var chart := Control.new()
 	chart.mouse_filter = MOUSE_FILTER_PASS
 	chart.name = "RunTimeline"
 	# #3005: the boss ring (radius 15) must stay inside the chart, not over the sector labels.
-	chart.custom_minimum_size = Vector2(px(120), px(56))
+	chart.custom_minimum_size = Vector2(px(120), px(50))   # ring top 2 px, loss link bottom 49 px
 	chart.size_flags_horizontal = SIZE_EXPAND_FILL
 	var tips := []
 	for event in timeline: tips.append("Sector " + C.roman(event.get("sector", 1)) + ": " + str(event.get("kind", "battle")) + ", " + str(event.get("result", "")) + ", " + C.numstr(event.get("lost", 0)) + (" bio-ships lost." if R.get("fac") == "chorus" else " ships lost."))
@@ -453,23 +523,21 @@ func _build_timeline(parent: VBoxContainer) -> void:
 	var cy := 17.0
 	chart.set_meta("mark_span", Vector2((cy - 16.0) * k, (cy + 26.0) * k))
 	chart.draw.connect(func():
-		chart.draw_line(Vector2(0, cy * k), Vector2(chart.size.x, cy * k), GS.SHEET_HAIR, maxf(1, k))
+		chart.draw_line(Vector2(0, cy * k), Vector2(chart.size.x, cy * k), T3.colour(&"edge"), maxf(1, k))
 		for sector in mini(3, int(R["sector"])):
-			chart.draw_circle(Vector2(chart.size.x * sector / 3.0, cy * k), 7 * k, GS.TEXT2, false, maxf(1, k), true)
+			chart.draw_circle(Vector2(chart.size.x * sector / 3.0, cy * k), 7 * k, TXT2, false, maxf(1, k), true)
 		for node in nodes:
 			var x: float = chart.size.x * float(node["x"]); var e: Dictionary = node["event"]
-			chart.draw_line(Vector2(x, (cy - 7) * k), Vector2(x, (cy + 7) * k), GS.TEXT2, maxf(1, k))
-			if e.get("kind") == "boss" and e.get("result") == "win": chart.draw_circle(Vector2(x, cy * k), 15 * k, GS.TEXT, false, maxf(1, k), true)
+			chart.draw_line(Vector2(x, (cy - 7) * k), Vector2(x, (cy + 7) * k), TXT2, maxf(1, k))
+			if e.get("kind") == "boss" and e.get("result") == "win": chart.draw_circle(Vector2(x, cy * k), 15 * k, TXT, false, maxf(1, k), true)
 			if int(e.get("lost", 0)) > 0:
-				chart.draw_line(Vector2(x - 5 * k, (cy + 16) * k), Vector2(x + 5 * k, (cy + 26) * k), GS.HULL_LOW, maxf(1, k))
-				chart.draw_line(Vector2(x - 5 * k, (cy + 26) * k), Vector2(x + 5 * k, (cy + 16) * k), GS.HULL_LOW, maxf(1, k)))
+				chart.draw_line(Vector2(x - 5 * k, (cy + 16) * k), Vector2(x + 5 * k, (cy + 26) * k), T3.colour(&"danger"), maxf(1, k))
+				chart.draw_line(Vector2(x - 5 * k, (cy + 26) * k), Vector2(x + 5 * k, (cy + 16) * k), T3.colour(&"danger"), maxf(1, k)))
 	chart.resized.connect(func(): chart.queue_redraw())
 	block.add_child(chart)
-	var footer_row := _hbox(16.0)
-	block.add_child(footer_row)
 	var legend := "Battle |   Flagship kill O   Loss x   " + ("HOME" if d["victory"] else ("STOOD DOWN" if d["abandoned"] else "FLEET LOST"))
 	if timeline.is_empty(): legend = "Battle sequence unavailable for this older run. Saved totals above."
-	var leg_lbl := _words_in(footer_row, legend, 17, GS.TEXT2)
+	var leg_lbl := _words_in(footer_row, legend, 17, TXT2)
 	leg_lbl.size_flags_vertical = SIZE_SHRINK_CENTER
 	if not loss_records.is_empty():
 		var open_losses := func():
@@ -504,10 +572,10 @@ func _build_distinctions(parent: VBoxContainer) -> void:
 	for row in receipt.shadow:
 		if float(row.xp) > 0: _perks(lines, row, float(row.xp))
 	if lines.is_empty(): return
-	var awards := _vbox(4)
+	var awards := _vbox(2)
 	parent.add_child(awards)
 	_heading_in(awards, "New this run", 28)
-	for text in lines: _words_in(awards, text, 18, GS.TEXT2)
+	for text in lines: _words_in(awards, text, 17, TXT2)   # DB1's 17 detail size
 
 func _perks(lines: Array, line: Dictionary, gain: float) -> void:
 	var id: String = line.id
@@ -539,13 +607,13 @@ func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
 	var next: Dictionary = aff[3]
 	var target: Dictionary = aff[0]
 	if R.carry.has("victoryReward"):
-		_words_in(block, "Victory reward: " + str(C.VICTORY_REWARDS[R.carry.victoryReward].n), 20, GS.TEXT)
+		_words_in(block, "Victory reward: " + str(C.VICTORY_REWARDS[R.carry.victoryReward].n), 20, TXT)
 	if not target.is_empty() and balance >= float(target.cost):
 		_words_in(block, "Affordable now: %s (%s Renown)" % [target.n, C.numstr(target.cost)], 17)
 	var bar := _meter_in(block, balance, float(next.get("cost", maxf(1, balance))))
 	bar.name = "NextUnlock"
 	if not next.is_empty():
-		_words_in(block, "Next unlock: %s. %s Renown to go." % [next.n, C.numstr(float(next.cost) - balance)], 18, GS.TEXT)
+		_words_in(block, "Next unlock: %s. %s Renown to go." % [next.n, C.numstr(float(next.cost) - balance)], 18, TXT)
 	else:
 		_words_in(block, "All rewards owned" if target.is_empty() else "All rewards within reach", 17)
 	return bar
@@ -553,7 +621,7 @@ func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
 func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	var xp_row := _hbox(12.0)
 	parent.add_child(xp_row)
-	var lv := _words_in(xp_row, "LEVEL " + str(line.level), 17, GS.TEXT3, GS.num(), false)
+	var lv := _words_in(xp_row, "LEVEL " + str(line.level), 17, TXT3, GS.num(), false)
 	lv.size_flags_vertical = SIZE_SHRINK_CENTER
 	var total := float(line.next) if line.next != null else maxf(1, float(line.xp))
 	_meter_in(xp_row, float(line.xp), total).name = "NextMastery"
@@ -563,10 +631,10 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 		text += " (%s/%s). Next perk: %s in %s XP." % [C.numstr(line.xp), C.numstr(line.next), perk.n, C.numstr(line.remaining)]
 	else:
 		text += ". Full mastery." if line.hasCap else ". Current level cap reached."
-	_words_in(parent, text, 18, GS.TEXT)
+	_words_in(parent, text, 18, TXT)
 
 func _build_renown(parent: VBoxContainer) -> void:
-	var block := _vbox(6.0)
+	var block := _vbox(3.0)
 	parent.add_child(block)
 	_heading_in(block, "What it bought", 30)
 	var cy: Dictionary = R["carry"]; var balance := float(C.META.get("renown", receipt["balance"]))
@@ -575,8 +643,8 @@ func _build_renown(parent: VBoxContainer) -> void:
 	var left_pair := HBoxContainer.new()
 	left_pair.add_theme_constant_override("separation", px(12))
 	nums_row.add_child(left_pair)
-	var earned := _words_in(left_pair, C.numstr(cy["ren"]), 48, GS.TEXT, GS.num(), false)
-	var earned_cap := _words_in(left_pair, "earned this run", 20, GS.TEXT2, null, false)
+	var earned := _words_in(left_pair, C.numstr(cy["ren"]), 48, TXT, GS.num(), false)
+	var earned_cap := _words_in(left_pair, "earned this run", 20, TXT2, null, false)
 	earned_cap.size_flags_vertical = SIZE_SHRINK_CENTER
 	var nums_gap := Control.new()
 	nums_gap.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -585,9 +653,9 @@ func _build_renown(parent: VBoxContainer) -> void:
 	var right_pair := HBoxContainer.new()
 	right_pair.add_theme_constant_override("separation", px(12))
 	nums_row.add_child(right_pair)
-	var vault_cap := _words_in(right_pair, "in the vault", 20, GS.TEXT2, null, false)
+	var vault_cap := _words_in(right_pair, "in the vault", 20, TXT2, null, false)
 	vault_cap.size_flags_vertical = SIZE_SHRINK_CENTER
-	_words_in(right_pair, C.numstr(balance), 48, GS.TEXT, GS.num(), false)
+	_words_in(right_pair, C.numstr(balance), 48, TXT, GS.num(), false)
 	var breakdown: String = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\n"
 	# issue 3786: endRun pays round(base x Threat) first, then lifts a settled combat loss to 8. Show both steps in that
 	# order so the hover sums to the headline; the figures are worked the same way endRun works them.
@@ -610,9 +678,9 @@ func _build_renown(parent: VBoxContainer) -> void:
 	earned.tooltip_text += "\n" + bar.tooltip_text
 	var links := _flow(22.0, 4.0)
 	block.add_child(links)
-	_link_in(links, "Full receipt", open_detail.bind("renown"))
-	_link_in(links, "The record", open_detail.bind("record"))
-	_link_in(links, "View hull rewards", open_detail.bind("hulls"))
+	_link_in(links, "Full receipt B", open_detail.bind("renown"))
+	_link_in(links, "The record R", open_detail.bind("record"))
+	_link_in(links, "View hull rewards V", open_detail.bind("hulls"))
 
 func _build_admiral(parent: VBoxContainer) -> void:
 	var id := str(R["admiral"]); var line: Dictionary = receipt["flown"]
@@ -629,11 +697,11 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	hover(portrait, "View admiral line A.\n+" + C.numstr(R["carry"]["mxGain"]) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
-	var info := _vbox(4.0)
+	var info := _vbox(2.0)
 	row.add_child(info)
 	_heading_in(info, str(C.ADMIRALS[id]["n"]), 30)
 	_mastery_progress(info, line)
-	_link_in(info, "View admiral line   A", func(): open_detail("lineage"))
+	_link_in(info, "View admiral line A", func(): open_detail("lineage"))
 
 func _build_heirs(parent: VBoxContainer) -> void:
 	_heading_in(parent, "Priority training", 30)
@@ -655,7 +723,6 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			card.name = "Heir_" + id
 			card.set_meta("id", id)
 			_heir_style(card, ui._end_heir_pick == id)
-			card.add_theme_stylebox_override("focus", GS.focus_ring(k))
 			card.size_flags_horizontal = SIZE_EXPAND_FILL
 			card.size_flags_vertical = SIZE_EXPAND_FILL
 			card.custom_minimum_size.y = px(252)
@@ -669,15 +736,15 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			pad.size_flags_vertical = SIZE_EXPAND_FILL
 			for side in ["left", "right"]:
 				pad.add_theme_constant_override("margin_" + side, px(10))
-			for side in ["top", "bottom"]:
-				pad.add_theme_constant_override("margin_" + side, px(8))
+			pad.add_theme_constant_override("margin_top", px(13))   # clear of the kit button's 11 px lit top rim
+			pad.add_theme_constant_override("margin_bottom", px(8))
 			slot.add_child(pad)
 
 			var cv := _vbox(3.0)
 			cv.mouse_filter = MOUSE_FILTER_IGNORE
 			pad.add_child(cv)
 			if id == current:
-				var current_label := _words_in(cv, "ACTIVE FOCUS", 17, GS.TEXT3)
+				var current_label := _words_in(cv, "ACTIVE FOCUS", 17, TXT2)   # text_quiet: 4.5:1 on the raised face (Neon)
 				current_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			else:
 				var top_sp := Control.new()
@@ -695,7 +762,7 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			var ranked: String = ui._end_heir_label(id); var comma := ranked.rfind(", ")
 			var name_lbl := _heading_in(cv, ranked.substr(0, comma), 28)
 			name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			var rank := _words_in(cv, ranked.substr(comma + 2), 17, GS.TEXT3)
+			var rank := _words_in(cv, ranked.substr(comma + 2), 17, TXT2)
 			rank.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			var stretch := Control.new()
 			stretch.size_flags_vertical = SIZE_EXPAND_FILL
@@ -703,9 +770,9 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			cv.add_child(stretch)
 			var line: Dictionary = C.inheritanceLine(id)
 			var total := float(line["next"]) if line["next"] != null else maxf(1.0, float(line["xp"]))
-			_meter_in(cv, float(line["xp"]), total, 8.0)
+			_meter_in(cv, float(line["xp"]), total)
 			var shadow: String = C.numstr(snapped(float(line["xp"]), 0.01)) + " shadow XP"
-			var shadow_lbl := _words_in(cv, shadow, 17, GS.TEXT2, GS.num())
+			var shadow_lbl := _words_in(cv, shadow, 17, TXT2, GS.num())
 			shadow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			var tip: String = ranked + ". Total " + C.numstr(line["xp"]) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(line["remaining"]) + " XP to next level.") + "\nDouble earnings for this line when named."
 			for row in receipt["shadow"]:
@@ -713,45 +780,21 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			if id == current: tip += "\nActive focus. Confirming keeps this admiral on double shadow XP."
 			card.tooltip_text = tip
 	else:
-		_words_in(parent, "No benched admirals to name. Confirm to continue.", 20, GS.TEXT2)
+		_words_in(parent, "No benched admirals to name. Confirm to continue.", 20, TXT2)
 	var note := "Named: " + str(C.ADMIRALS[ui._end_heir_pick]["n"]) if ui._end_confirmed and ui._end_heir_pick != "" else "Whoever is named earns double for this line."
 	if current == "" and not ui._end_confirmed: note = "No priority admiral set. Confirm selection to continue."
-	_words_in(parent, note, 17, GS.TEXT2)
+	_words_in(parent, note, 17, TXT2)
+	# The one ember box (DB1): the kit's filled go button. Long faction names wrap inside it rather than squeeze.
 	primary = Button.new()
 	primary.name = "ConfirmHeir"
 	primary.set_meta("end_primary", true)
-	primary.theme_type_variation = UiF2.VAR_BTN_CTA
-	var boxes := UiF2.button_boxes("cta", k)
-	for state in UiF2.BUTTON_STATES: primary.add_theme_stylebox_override(state, boxes[state])
-	GS.button_pointer(primary)
-	Kit.wire_feedback(primary, boxes["hover"])
+	primary.text = "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
+	T3.go(primary, k, UiF2.CTA_SIZE)
+	Kit.wire_sound(primary, "primary")
+	primary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	primary.size_flags_horizontal = SIZE_EXPAND_FILL
 	primary.custom_minimum_size.y = px(56)
 	parent.add_child(primary)
-	var btn_pad := MarginContainer.new()
-	btn_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	btn_pad.mouse_filter = MOUSE_FILTER_IGNORE
-	btn_pad.add_theme_constant_override("margin_left", px(34))
-	btn_pad.add_theme_constant_override("margin_right", px(34))
-	btn_pad.add_theme_constant_override("margin_top", px(8))
-	btn_pad.add_theme_constant_override("margin_bottom", px(8))
-	primary.add_child(btn_pad)
-	var label := "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
-	var action_words := _words_in(btn_pad, label, UiF2.CTA_SIZE, GS.TEXT, GS.sheet_medium())
-	action_words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	action_words.size_flags_vertical = SIZE_EXPAND_FILL
-	GS.bind_sheet_label(primary, action_words, GS.TEXT)
-	var fit_cta := func():
-		var avail_w := primary.size.x - float(px(68))
-		if avail_w <= float(px(40)): return
-		var para := TextParagraph.new()
-		para.width = avail_w
-		para.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-		para.add_string(label, GS.sheet_medium(), _font_px(UiF2.CTA_SIZE))
-		var target_h := maxf(float(px(56)), ceilf(para.get_size().y) + float(px(18)))
-		if absf(primary.custom_minimum_size.y - target_h) > 1.0:
-			primary.custom_minimum_size.y = target_h
-	primary.resized.connect(fit_cta)
 	primary.pressed.connect(advance)
 
 func choose_heir(id: String) -> void:
@@ -760,9 +803,15 @@ func choose_heir(id: String) -> void:
 	for card in cards:
 		_heir_style(card, card.get_meta("id") == id)
 
+# An heir crest card is a kit command button; the named heir rests on the kit's active art (the ember rim) in every
+# state, so the pick still reads once the cards lock after Confirm. The same call PR 3909 names T3.wire_pick.
 func _heir_style(card: Button, selected: bool) -> void:
-	var boxes := GS.ledger_card_boxes(k, selected)
-	for state in boxes: card.add_theme_stylebox_override(state, boxes[state])
+	if not card.has_meta("t3_boxes"): T3.button(card, k, "cmd", 18)
+	var boxes: Dictionary = card.get_meta("t3_boxes")
+	for st in ["normal", "hover", "disabled"]:
+		boxes[st] = T3.cmd_box("cmd", "active" if selected else st, k)
+		card.add_theme_stylebox_override(st, boxes[st])
+	card.set_meta("t3_picked", selected)
 
 func advance() -> void:
 	if C.save_failure_open(): return
@@ -787,9 +836,9 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	for ship in R["fleet"]:
 		if ship.get("uid") == R.get("flagUid"): flagship = ship; break
 	if flagship.is_empty() and not ui._end_last_flagship.is_empty() and is_same(ui._end_live_run, R): flagship = ui._end_last_flagship
-	var block := _vbox(6.0)
+	var block := _vbox(4.0)
 	parent.add_child(block)
-	_words_in(block, "THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), 17, GS.TEXT3)
+	_words_in(block, "THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), 17, TXT3)
 	var bottom: BoxContainer = _hbox(24.0) if two_col else _vbox(14.0)
 	block.add_child(bottom)
 
@@ -811,7 +860,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 		ship_portrait.gui_input.connect(func(e):
 			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("fleet"))
 		if not ship_portrait.installed:
-			var unavail := _words_in(port_wrap, "Hull render unavailable", 17, GS.TEXT2)
+			var unavail := _words_in(port_wrap, "Hull render unavailable", 17, TXT2)
 			unavail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			unavail.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			unavail.size_flags_vertical = SIZE_EXPAND_FILL
@@ -821,10 +870,10 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 		var car: Dictionary = flagship.get("car", {})
 		var caption: String = C.numstr(car.get("kills", 0)) + " KILLS - " + C.numstr(car.get("dealt", 0)) + " DMG"
 		hover(name_label, "Flagship: " + str(flagship["name"]) + ", " + caption + " across " + C.numstr(car.get("battles", 0)) + " battles.\nFull fleet F.")
-		_words_in(flag_info, str(C.HULLS[flagship["tpl"]]["n"]) + " - " + str(C.rankName(flagship["cap"])) + " " + str(flagship["cap"]["full_name"]), 17, GS.TEXT2)
-		_words_in(flag_info, caption, 17, GS.TEXT2, GS.num())
+		_words_in(flag_info, str(C.HULLS[flagship["tpl"]]["n"]) + " - " + str(C.rankName(flagship["cap"])) + " " + str(flagship["cap"]["full_name"]), 17, TXT2)
+		_words_in(flag_info, caption, 17, TXT2, GS.num())
 	else:
-		_words_in(flag_box, _empty_fleet() + "\nThe fleet and its losses are recorded.", 20, GS.TEXT2)
+		_words_in(flag_box, _empty_fleet() + "\nThe fleet and its losses are recorded.", 20, TXT2)
 
 	# Middle: Fallen captains + deep detail links.
 	var mid_box := _vbox(6.0)
@@ -833,26 +882,26 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	var lost_text := _fallen_text()
 	if R["fallen"].size() > 2 or lost_text.length() > 44:
 		lost_text = "Captains lost: " + str(R["fallen"].size())
-	var lost := _words_in(mid_box, lost_text, 18, GS.TEXT2)
+	var lost := _words_in(mid_box, lost_text, 18, TXT2)
 	hover(lost, _fallen_text())
 	var detail_links := _flow(18.0, 4.0)
 	mid_box.add_child(detail_links)
 	_link_in(detail_links, "Core sync S", func(): open_detail("cores"))
 	_link_in(detail_links, "Hunter lesson L", func(): open_detail("nemesis"))
-	_link_in(detail_links, "Full fleet", open_detail.bind("fleet"))
+	_link_in(detail_links, "Full fleet F", open_detail.bind("fleet"))
 
 	# Right: Next run + gated exits.
 	var next_box := _vbox(4.0)
 	next_box.size_flags_stretch_ratio = 0.85
 	bottom.add_child(next_box)
-	_words_in(next_box, "NEXT RUN", 17, GS.TEXT3)
+	_words_in(next_box, "NEXT RUN", 17, TXT3)
 	var next_name := str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else str(C.FACTIONS[R["fac"]]["n"])
 	var next_label := _heading_in(next_box, next_name, 30)
 	hover(next_label, str(C.FACTIONS[d["next"] if d["next"] != null else R["fac"]].get("blurb", "")))
 	var exit_links := _flow(20.0, 4.0)
 	next_box.add_child(exit_links)
-	var pick := _link_in(exit_links, "Pick a faction", func(): ui._campaign_action("newRunScreen"))
-	var title := _link_in(exit_links, "Title screen", func(): ui._campaign_action("title"))
+	var pick := _exit_in(exit_links, "Pick a faction", func(): ui._campaign_action("newRunScreen"))
+	var title := _exit_in(exit_links, "Title screen", func(): ui._campaign_action("title"))
 	for exit in [pick, title]:
 		exit.disabled = not ui._end_confirmed; exit.tooltip_text = "Confirm priority training first." if exit.disabled else ""; exits.append(exit)
 
@@ -873,7 +922,7 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.add_child(center)
 	var panel := PanelContainer.new()
-	UiF2.style_panel(panel, UiF2.VAR_MODAL, k, 22.0, 18.0)
+	T3.frame(panel, T3.UTILITY, k)
 	var vs := get_viewport_rect().size
 	var panel_w := minf(vs.x - float(px(48)), float(px(1080)))
 	var panel_h := minf(vs.y - float(px(48)), float(px(860)))
@@ -883,10 +932,12 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 	col.size_flags_horizontal = SIZE_EXPAND_FILL
 	col.size_flags_vertical = SIZE_EXPAND_FILL
 	panel.add_child(col)
-	var close := _link_in(col, "Close", close_detail, "", false)
-	close.custom_minimum_size = Vector2(px(120), px(40))
+	var close := T3.key_hint("Esc", "Close", k, close_detail)
+	_fit_hint(close)
+	close.size_flags_horizontal = SIZE_SHRINK_BEGIN
+	col.add_child(close)
 	var titles := {"cores": "Core sync", "nemesis": "Hunter lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}
-	var title = ui.lbl(str(titles.get(which, which)).to_upper(), 32, GS.TEXT, GS.sheet_name()); col.add_child(title)
+	var title = ui.lbl(str(titles.get(which, which)).to_upper(), 32, TXT, GS.sheet_name()); col.add_child(title)
 	var sc := ScrollContainer.new(); sc.size_flags_vertical = SIZE_EXPAND_FILL; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; col.add_child(sc)
 	sc.follow_focus = true
 	var body = ui.vbox(8) if which == "losses" else ui._end_detail_body(d, which)
@@ -896,10 +947,14 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 			Kit.append_text(body, ("Sector %s · %s · %s · %s bio-ships lost" if R.get("fac") == "chorus" else "Sector %s · %s · %s · %s ships lost") % [C.roman(event.get("sector", 1)), event.get("kind", "battle"), event.get("result", ""), C.numstr(event.get("lost", 0))], "Run debrief", "event", k)
 		for record in loss_records if battle_losses.is_empty() else battle_losses:
 			var label := "Battle %d  |  %s  |  %s" % [int(record["battle"]), record["ship_name"], record.captain.full_name]
-			var entry := Kit.button(label, k, "quiet", _open_killmail.bind(record), 17)
+			var entry := Button.new()
+			entry.text = label
+			T3.button(entry, k, "cmd", 17)
+			entry.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			entry.pressed.connect(_open_killmail.bind(record))
 			entry.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			body.add_child(entry)
-	if which == "fleet" and R["fleet"].is_empty(): body.add_child(ui.lbl(_empty_fleet(), 18, GS.TEXT2))
+	if which == "fleet" and R["fleet"].is_empty(): body.add_child(ui.lbl(_empty_fleet(), 18, TXT2))
 	# issue 1559 item 16: modal for the keyboard (Tab cannot reach the heir cards or Confirm behind the shade)
 	load("res://ui/theme/modal_focus.gd").attach(overlay, close)
 

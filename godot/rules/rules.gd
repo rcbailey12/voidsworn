@@ -3860,7 +3860,7 @@ func _expectedVs_raw(u, w, t) -> Dictionary:
 	var ion = ionVs(u, w, t)
 	var absorbed := _expected_absorbed(raw, _expected_pierce(u, w), t["sh"][quad], ion)
 	var hull := _expected_hull(raw, absorbed, hitArmor(u, w, t), rear, braceMul(t), cmdTaken(t) * guardMul(t))   # issue 1560: the same armour as the real hit (shred, gauss, acid seams)
-	return {"hit": hit, "raw": raw, "hull": hull, "shield": absorbed * ion, "quad": quad, "rear": rear}
+	return {"hit": hit, "dmgMult": per, "raw": raw, "hull": hull, "shield": absorbed * ion, "quad": quad, "rear": rear}
 # the armour a hit meets: spines strip it (shredded), gauss ignores half of it, Voice T3a acid finds the seams below half hull
 func hitArmor(att, w, t) -> float:
 	var seams: bool = treeSkill("acidSeams") != null and B != null and jt(B.get("volleyMul")) and B["volleyMul"]["side"] == "player" and att != null and att["side"] == "player" and t["side"] == "enemy" and t["hp"] < t["maxHp"] / 2.0   # Voice T3a
@@ -3939,6 +3939,7 @@ func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null, pri
 # stays at most the pool plus one, however many guns and shots the volley has (HUD runs this on hover).
 func _estimate_gun(u, w, t, shot: Dictionary, brace: float, guard: float, damage_scale: float, states: Dictionary) -> Dictionary:
 	var per := dmgMult(u, w, t, shot.rear) * damage_scale
+	shot["dmgMult"] = per
 	var odds := float(shot.hit) / 100.0
 	var quad := int(shot.quad)
 	var pierce := _expected_pierce(u, w); var ion := ionVs(u, w, t)

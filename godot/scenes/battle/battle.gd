@@ -8951,23 +8951,22 @@ func _legend() -> void:
 			rows.append(zi)
 	if _relay_hex() != null:
 		rows.append(["Relay (gold hex)", RELAY_COL, RELAY_RULE])   # Council item 23 (issue 1403)
-	var blockers: Array = []
-	var block_col := ""
-	var block_fx := ""
+	var blockers := {}
 	for k in TI.keys():
 		if not present.has(k):
 			continue
 		var info: Dictionary = TI[k]
 		if BL.has(k):
-			blockers.append(str(info.get("n", k)))
-			if block_col == "":
-				block_col = str(info.get("col", "#bda088"))
-				block_fx = str(info.get("fx", ""))   # issue 2464 (RC10): the blockers' shared words come from the table
+			# All block fire, but only some block movement. Share a row for identical rules.
+			var fx := str(info.get("fx", ""))
+			if not blockers.has(fx):
+				blockers[fx] = {"names": [], "col": str(info.get("col", "#bda088"))}
+			blockers[fx].names.append(str(info.get("n", k)))
 			continue
 		var swatch := Color(Board.EDGE_C[k], 1.0).to_html(false) if Board.ZONE_TINT.has(k) else str(info.get("col", "#888888"))
 		rows.append([str(info.get("n", k)), swatch, str(info.get("fx", ""))])
-	if not blockers.is_empty():
-		rows.insert(rows.size(), [", ".join(blockers), block_col, block_fx])
+	for fx in blockers:
+		rows.append([", ".join(blockers[fx].names), blockers[fx].col, fx])
 	var o = V.get("obj")
 	var E = TBL.get("ENCOUNTERS", {}).get(str(o.get("type")) if o is Dictionary else "rout", null)
 	var title := str(E.get("n", "")) if E is Dictionary else ""
@@ -9033,18 +9032,16 @@ func _attack_tip(t_id: String) -> String:
 	for i in idx:
 		var vw: Dictionary = su["weapons"][i]
 		var w = ru["weapons"][i]
-		var tg := _wtarget(sel, i, t_id)
+		var tg: Dictionary = volley[i] if i in firing else _wtarget(sel, i, t_id)
 		if shot == null:
 			quad = int(tg.get("quad", quad))
 			rear = bool(tg.get("rear", rear))
 		var right := ""
 		if i in firing:
-			tg = tg.duplicate()
-			tg.merge(volley[i], true)
 			hull += float(tg.get("hull", 0))
 			sh += float(tg.get("shield", 0))
 			n += 1
-			right = "[b][color=#ffb23e]%d%%[/color][/b] [color=#7c8674]%d\u00d7%d[/color]" % [int(tg.get("hit", 0)), int(w["shots"]), int(round(float(tg.get("dmgMult", 0))))]
+			right = "[b][color=#ffb23e]%d%%[/color][/b] [color=#7c8674]%d\u00d7%d[/color]" % [int(tg["hit"]), int(w["shots"]), roundi(tg["dmgMult"])]
 		elif float(_z0(vw.get("off"))) > 0:
 			right = "[color=#ff8a72]offline[/color]"
 		elif float(_z0(vw.get("cd"))) > 0:
@@ -11119,7 +11116,7 @@ func _target_info(tid_override := "") -> Dictionary:
 				"hit": w_hit,
 				"dmg": int(round(w_sh + w_hl)),
 				"shots": int(rw["shots"]),
-				"dmg_mult": int(round(float(p.get("dmgMult", 0)))),
+				"dmg_mult": roundi(p["dmgMult"]),
 				"why": why_txt,
 				"reason": "",
 				"armed": int(i) == armed,

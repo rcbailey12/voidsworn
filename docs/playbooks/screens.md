@@ -165,7 +165,10 @@ time has four. The timeline reads this run's battle_end events, partitioned by s
 and a loss mark for a battle with losses. Its hover gives the counts. Older logs without a sequence say so; never invent
 the order from aggregate totals.
 
-The only ember box is Confirm heir. The current heir is selected when eligible, with a visible CURRENT HEIR label; selecting
+The only ember box is Confirm heir (since issue 3894, R585: the Tier 3 kit's filled go button; the heir crests are kit
+command buttons with the named heir on the active art; keyed routes are kit key hints, a keycap pill plus words; the exits
+are kit command buttons; meters use the kit slider's recessed track and ember fill; the detail view is a kit utility frame
+with an Esc Close key hint). The current heir is selected when eligible, with a visible CURRENT HEIR label; selecting
 a different crest is local until confirmation. Confirm once, then the box becomes Play as the suggested faction (or Pick
 the next faction). Pick a faction and Title screen stay inert until confirmation. Opening doctrine, hull rewards or the
 lineage tree carries a Back to ledger route, including after a purchase, so those screens cannot bypass the heir decision.
@@ -327,8 +330,11 @@ same crests as the debrief's heirs. Other unserved admirals remain text, with th
 
 The hero grid has three columns and grows by rows. A fourth served admiral starts the next row. The original 12-admiral
 reference profile fits on one page; the current six-faction, 24-admiral roster and longer careers scroll below the fixed
-heading, word tabs and lifetime band. No admiral or faction is dropped. Tabs use 1 to 5 and a neutral active underline;
-Close is the one ember box, with Esc on the right. The other four tabs retain their existing content and actions in the
+heading, word tabs and lifetime band. No admiral or faction is dropped. Tabs use 1 to 5; since issue 3894 (R585) they are
+Tier 3 kit command buttons, the open tab on the kit's active (ember-rimmed) art, and Close is the kit's one ember-barred
+primary with an Esc keycap on its right. The service record sits in the kit's identity frame, earned medals, titles,
+history rows and told stories in its utility frame (unearned ones unframed), rules are tick dividers, and the three text
+strengths are the kit's text, text_quiet and text_dim. The other four tabs retain their existing content and actions in the
 same neutral orders-sheet frame. The scale is 17 detail and keys, 18 links and unserved names, 28 section heads and honours,
 34 admiral and flagship names and service figures, 40 lifetime figures, 52 page title, all at 1080.
 
@@ -344,6 +350,28 @@ and save data are unchanged.
 Double-clicking a map stop flies the fleet there (Ryan, Nov 23 2026: "Yes double click a map stop should fly you there").
 This is PR 1810's behaviour; a single click still selects the stop and shows its briefing. Any change to map input, and any
 merge of main into a map branch, keeps the double-click fly.
+
+### The campaign map: D2 left column (Ryan, Dec 7 2026, issues 3224, 3275, 3809)
+
+Ryan picked D2 on Dec 7 22:30 UTC ("agree on d2"), after his C1, C2 and C3 notes: C1's left layout with the sector header
+and a bottom-left route list, C2's fleet block with a hide control, C3's clean open right side, the Hunter only when he
+matters. Concepts: `docs/shots/issue-3275-codex/campaign_map_D2*.png`. The build (issue 3809):
+- Left column 540 design px. The sector header (sector strip with "JUMP N OF M", region, holder, "This sector: ..."
+  condition) sits on a soft scrim with no card (R578 check 4). YOUR FLEET is one raised block (silhouette, name, thin hull
+  bar, hull figures) with Refits and a framed Hide fleet control; hidden it keeps only "YOUR FLEET (N)" and Show fleet. The
+  choice is remembered in `user://campaign_map.json` (`fleet_hidden`).
+- Open map between the fleet and the route block. The route block sits lower left: a NEXT JUMP line with Route details,
+  then one raised row per jump with only its number, name, a fight and risk line (kind and the map's danger band, with
+  pips) and a reward line, then the Jump button. The picked row has an ivory left bar and ivory number, never an orange
+  outline; the map's numbered markers are ivory too. Ember stays on the Jump button.
+- The Hunter: a red diamond over his stop on the map and on his route row; pointing at his stop (or the diamond) shows a
+  small callout (HUNTER, his name, what the stop is) that never changes the picked jump. The column's Hunter strip (name,
+  hunt clock, Dossier) shows only when a next jump meets him or his strike is coming; the Dossier is always in the Map key.
+- Frames and motion come from the Tier 3 kit (`t3_kit.gd`, IDENTITY for the jump map) through one adapter,
+  `godot/ui/campaign/map_frames.gd`: kit frames on the fleet and route blocks, kit order wells with the held press on the
+  route rows, a kit key for Hide fleet, `enter` once per arrival and the kit's shutter (`leave`) when the fleet folds.
+  Reduce Motion makes both instant. Only the ivory pick bar, ivory markers, Hunter callout and header scrim are the map's.
+- Check: `godot --headless --path godot --script res://ui/campaign/test/campaign_map_d2_3809_check.gd`.
 
 ### Council picks: title, fonts, flagship pick, rival lines (R436, issues 1401 to 1407)
 

@@ -166,10 +166,11 @@ func _run() -> void:
 	rn.open(FakeStory.new())
 	await _frames()
 	var rename: Button = rn.find_children("*", "Button", true, false).filter(func(b): return b.text == "Rename")[0]
-	var rename_ink := rename.get_theme_color("font_color")
+	# issue 3894: Rename is the Tier 3 kit primary, whose focus, press and hover-press share one bright ink
+	var rename_ink := rename.get_theme_color("font_pressed_color")
 	var rename_states := ["font_focus_color", "font_pressed_color", "font_hover_pressed_color"]
 	_check(rename_states.all(func(state): return rename.get_theme_color(state) == rename_ink),
-		"rename: focus, press and hover-press keep bright text on UI-F2 obsidian")
+		"rename: focus, press and hover-press keep one bright text on the kit's pressed face")
 	var rename_pressed := rename.get_theme_stylebox("pressed")
 	var bg_col := Color("#12151a")
 	if rename_pressed is StyleBoxTexture and (rename_pressed as StyleBoxTexture).texture != null:
@@ -181,7 +182,7 @@ func _run() -> void:
 	var pressed_lum := bg_col.srgb_to_linear().get_luminance()
 	var ink_lum := rename_ink.srgb_to_linear().get_luminance()
 	var cr := (maxf(pressed_lum, ink_lum) + 0.05) / (minf(pressed_lum, ink_lum) + 0.05)
-	_check(rename_pressed is StyleBoxTexture and cr >= 4.5, "rename: pressed UI-F2 primary keeps at least 4.5:1 contrast (%.2f:1)" % cr)
+	_check(rename_pressed is StyleBoxTexture and cr >= 4.5, "rename: pressed kit primary keeps at least 4.5:1 contrast (%.2f:1)" % cr)
 	rn.edit.text = "Half typed"
 	rn.edit.caret_column = 4
 	var rk0: float = rn.k
