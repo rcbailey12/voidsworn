@@ -535,6 +535,7 @@ the most blocked folders and the ten largest folders by readable bytes. It gives
 available and flags incomplete sizes. This read-only walk skips links, leaves permissions alone and adds
 nothing to the space freed.
 
+- After the core scans, the janitor removes plain `%TEMP%\claude\<run>` folders only when the folder and every file are over 24 hours old. Links, Git metadata, active processes and failed shared reads keep the folder. For T3 worktrees over 24 hours old, this pass only reports size, branch or HEAD and process activity. The separate Neon cleanup is unchanged (issue 3964).
 - A job with `ship_job_running.bat` and an `out\result.txt` ship receipt can lose only its plain `repo` clone on branch
   `shipjob`. The receipt must have a final PASS or FAIL and be untouched for more than 72 hours. Running processes,
   pending or running queue scripts, live waiters, locks, pause, links and the Board keep list protect the job.
