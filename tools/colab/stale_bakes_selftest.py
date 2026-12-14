@@ -152,8 +152,9 @@ class StaleBakes(unittest.TestCase):
         changed = self.change({path: after.replace("ref, bake_res), job", "ref, 2048), job")})
         self.assertIn("| REBAKE | tools/colab/colab_bake_runner.py (build)", self.run_tool("--pin", changed, run))
 
-    def test_reviewed_reference_edit_leaves_out_hb1_and_hf1d(self):
+    def test_reviewed_reference_edit_is_pictures_for_hb1_and_hf1d_only(self):
         # PR 3911: reference dumps the sheet for a "reference": "sheet" recipe (HB1) and drops the HF1D fallback.
+        # The reference feeds checks and the concept-camera fit, never the bake, so those two get new pictures.
         path = "tools/colab/colab_bake_runner.py"
         after = (self.repo / path).read_text(encoding="utf-8")
         new = (
@@ -175,7 +176,7 @@ class StaleBakes(unittest.TestCase):
         import stale_bakes
         self.assertEqual(stale_bakes.ROOT, self.repo)
         for ship in ("hegemony_HB1", "hegemony_HF1D", None):
-            self.assertEqual(stale_bakes.runner_change(saved, self.base, ship), ("model", ["reference"]), ship)
+            self.assertEqual(stale_bakes.runner_change(saved, self.base, ship), ("pictures", ["reference"]), ship)
         self.assertEqual(stale_bakes.runner_change(saved, self.base, "voidsworn_S1"), (None, []))
         edited = self.change({path: after.replace("        sheet_sources(name)\n        return None\n    for",
                                                   "        return None\n    for")})
