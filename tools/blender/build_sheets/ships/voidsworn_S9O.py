@@ -547,7 +547,7 @@ def _changes(K):
     K.change('Attitude thrusters, deck hatches, a hoist head, boarding doors, ember gallery slits, aft louvres and frost running points added',
              'a ship in space needs thrusters, access and boarding points; every part has a job (R221)')
     K.open_item('The belly is designed here; the concept shows no underside')
-    K.open_item('Frost-white markings and the half-sun crest are paint (the Sunward stack), not modelled')
+    K.open_item('Frost-white markings are paint (the Sunward stack), not modelled; the half-sun insignia is modelled bronze on its own deck plate (kit warm_shell, issue 3829)')
 
 
 INV_NOTES = {}

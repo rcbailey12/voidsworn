@@ -285,6 +285,14 @@ centred, a thin right chevron, hidden when disabled), `Kit.toggle_switch(on, k)`
 with engraved ticks, machined steel thumb; all theme art), `Kit.key_hint("Esc", "Back", k, cb)` for a key and its words as
 one button, `Kit.setting_row(text, control, k, w, readout)` for a row with its hairline (words dim when the control is
 disabled) and `Kit.section_head(text, k)` for a heading over a fine engraved tick rule (`Kit.tick_divider(k, style, true)`).
+Settings (ST-4, issue 3892) is built from them in `godot/main/title.gd`: today's right-edge two-column drawer in the
+utility frame, no rail and no tray, the four groups in their order, rows at the mock's 47 design px that close up evenly
+(never under 35) so the drawer fits at Larger, `Esc Back` beside the ember Done, and Key bindings (View keys) at the foot of
+Battle. Until #1454 KEY-1 builds the rebinding screen, View keys opens How to play straight on its Keys topic
+(`title.gd` `open_key_bindings()` and the label, which KEY-1 replaces). It locks in with `Kit.enter`, instant under Reduce motion.
+Progress toward an unlock (admiral mastery, issue 3891 run 2) is `Kit.level_gauge(k, cells, fill)`: one recessed,
+steel-rimmed cell per level (baked `t3_gauge_slot`) with the VERD fill (`t3_gauge_fill`, `Kit.colour(&"progress")`), never
+a flat `GS.seg_bar` on a Tier 3 face.
 Timings live in the kit's motion table, never in a screen. Check:
 `godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
 `ui/theme/t3/t3_kit_demo.gd`. Materials (issue 3352 run 4): frames and wells bake in GUNMETAL (default) and IRON from one profile

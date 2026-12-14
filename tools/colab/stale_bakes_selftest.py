@@ -36,7 +36,18 @@ FILES = {
     "tools/blender/kits/chorus/parts.py": "A = 1\n",
     "tools/blender/kits/shared/paint_stack.py": "import json\nX = 1\n",
     "tools/blender/kits/shared/helper_for_tests.py": "import check_export\n",
-    "tools/blender/r209/sheet_hull.py": "import kit, board_size\n",
+    "tools/blender/r209/sheet_hull.py": (
+        "import kit, board_size, os\n"
+        "def build(code):\n    if code.startswith('ithar_'):\n"
+        "        return os.path.join('..', 'kits', 'ithar', 'hull.py')\n"),
+    # issue 3935: the Glasswright kit loads only under sheet_hull's ithar_ guard; hull.py spells its stack out
+    "tools/blender/kits/ithar/hull.py": "import os\nS = os.path.join(os.path.dirname(__file__), 'stack.py')\n",
+    "tools/blender/kits/ithar/stack.py": "GLASS = 1\n",
+    "tools/recipe/ships/ithar_G1.json": json.dumps(dict(
+        ship="ithar_G1", faction="ithar", game_code="I1_23", sheet="ithar_G1", cell="G1",
+        hull="sheet_hull", bake="stack")),
+    "tools/blender/build_sheets/ships/ithar_G1.py": "KIT = 'ithar'\nLENGTH = 10\n",
+    "tools/blender/build_sheets/ships/ithar_G1_inv.py": "ROOMS = []\n",
     "tools/blender/build_sheets/board_size.py": (
         "def two_hex(c):\n    return _const('godot/rules/rules.gd', 'TWO_HEX_CLS')\n"
         "def _const(path, name):\n    return path, name\n"),
@@ -70,11 +81,11 @@ class StaleBakes(unittest.TestCase):
         for rel, text in FILES.items():
             p = cls.repo / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
+            p.write_text(text, encoding="utf-8", newline="\n")
         # each pin is judged with its own runner, so the fixture carries the real one
         runner = cls.repo / "tools/colab/colab_bake_runner.py"
         runner.parent.mkdir(parents=True)
-        runner.write_text((HERE / "colab_bake_runner.py").read_text(encoding="utf-8"), encoding="utf-8")
+        runner.write_bytes((HERE / "colab_bake_runner.py").read_bytes())
         cls.base = cls.commit("base")
 
     @classmethod
@@ -98,7 +109,7 @@ class StaleBakes(unittest.TestCase):
         for rel, text in edits.items():
             p = self.repo / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text)
+            p.write_text(text, encoding="utf-8", newline="\n")
         sha = self.commit("change")
         self.git("checkout", "-q", "--detach", self.base)
         return sha
@@ -132,14 +143,95 @@ class StaleBakes(unittest.TestCase):
                                  "tools/blender/kits/chorus/parts.py": "A = 2\n"})
         self.assertEqual(status, "CURRENT")
 
+    def test_faction_guarded_kit_load_feeds_only_that_faction(self):
+        # Issue 3935: PR 3845 touched only kits/ithar/stack.py, and Eclipse, Chorus and Hullbreakers bakes read
+        # REBAKE through sheet_hull's `if code.startswith('ithar_'):` load of kits/ithar/hull.py.
+        for rel in ("tools/blender/kits/ithar/stack.py", "tools/blender/kits/ithar/hull.py"):
+            target = self.change({rel: "GLASS = 2\n"})
+            out = self.run_tool("--pin", target, f"run@{self.base}=voidsworn_S1,ithar_G1")
+            rows = {ln.split(" | ")[1]: ln.split(" | ") for ln in out.splitlines() if ln.startswith("| run | ")}
+            self.assertEqual(rows["voidsworn_S1"][3], "CURRENT", rel)
+            self.assertEqual(rows["ithar_G1"][3], "REBAKE", rel)
+            self.assertIn(rel, rows["ithar_G1"][4])
+        out = self.run_tool("--pin", self.base, "x", "--why", "voidsworn_S1", "tools/blender/kits/ithar/hull.py")
+        self.assertIn("does not feed voidsworn_S1", out)
+
+    def test_faction_guard_reads_only_plain_picks(self):
+        import ast
+        import stale_bakes
+        kits = {"ithar", "chorus", "voidsworn"}
+
+        def guard(src):
+            return stale_bakes.faction_guard(ast.parse(src).body[0].value, kits)
+        self.assertEqual(guard("code.startswith('ithar_')"), {"ithar"})
+        self.assertEqual(guard("fac in ('chorus', 'ithar')"), {"chorus", "ithar"})
+        for src in ("not code.startswith('ithar_')", "fac != 'ithar'", "code.startswith('deathless_')", "flag"):
+            self.assertEqual(guard(src), frozenset(), src)
+
+    def test_unguarded_cross_kit_load_still_feeds_every_ship(self):
+        # kit.py runs HP = _load_kit(<kit>) at import for every sheet, so that kit's parts.py feeds every ship.
+        text = FILES["tools/blender/build_sheets/kit.py"].replace("_load_kit('voidsworn')", "_load_kit('chorus')")
+        target = self.change({"tools/blender/build_sheets/kit.py": text,
+                              "tools/blender/kits/chorus/parts.py": "A = 2\n"})
+        saved = self.change({"tools/blender/build_sheets/kit.py": text})
+        out = self.run_tool("--pin", target, f"run@{saved}=voidsworn_S1")
+        row = next(ln for ln in out.splitlines() if ln.startswith("| run | voidsworn_S1 |")).split(" | ")
+        self.assertEqual(row[3], "REBAKE")
+        self.assertIn("tools/blender/kits/chorus/parts.py", row[4])
+
     def test_check_only_module_reads_checks(self):
         status, row = self.status({"tools/recipe/check_only.py": "LIMIT = 2\n"})
         self.assertEqual(status, "CHECKS")
         self.assertIn("tools/recipe/check_only.py", row)
 
+    def test_reviewed_resolution_override_keeps_default_bake_current(self):
+        path = "tools/colab/colab_bake_runner.py"
+        after = (self.repo / path).read_text(encoding="utf-8")
+        # Undo just PR 3883's build and ship_steps edits in the fixture's saved pin.
+        before = after.replace("expected, bake_res=None):", "expected):")
+        before = before.replace("ref, bake_res=None):", "ref):")
+        before = before.replace("ship_steps(name, job, ref, bake_res)", "ship_steps(name, job, ref)")
+        before = before.replace('    resolution = s.get("bake_res", 4096) if bake_res is None else bake_res\n', "")
+        before = before.replace("cell, resolution, 64)", 'cell, s.get("bake_res", 4096), 64)')
+        saved = self.change({path: before})
+        run = f"saved@{saved}=voidsworn_S1"
+        self.assertIn("| CURRENT |", self.run_tool("--pin", self.base, run))
+        changed = self.change({path: after.replace("ref, bake_res), job", "ref, 2048), job")})
+        self.assertIn("| REBAKE | tools/colab/colab_bake_runner.py (build)", self.run_tool("--pin", changed, run))
+
+    def test_reviewed_reference_edit_is_pictures_for_hb1_and_hf1d_only(self):
+        # PR 3911: reference dumps the sheet for a "reference": "sheet" recipe (HB1) and drops the HF1D fallback.
+        # The reference feeds checks and the concept-camera fit, never the bake, so those two get new pictures.
+        path = "tools/colab/colab_bake_runner.py"
+        after = (self.repo / path).read_text(encoding="utf-8")
+        new = (
+            '    paths = (inputs / (name + "_trellis.glb"), inputs / (name + "_b0.npz"))\n'
+            "    if sheet_reference_only(name):\n        sheet_sources(name)\n        return None\n"
+            "    for path in paths:\n        if path.is_file() and path.stat().st_size:\n            return path\n")
+        old = (
+            "    def cached(ship):\n"
+            '        return (inputs / (ship + "_trellis.glb"), inputs / (ship + "_b0.npz"))\n\n'
+            "    paths = cached(name)\n"
+            "    for path in paths:\n        if path.is_file() and path.stat().st_size:\n            return path\n"
+            "    # Share only cached data. The fighter must always dump its own sheet.\n"
+            '    if name == "hegemony_HF1D" and "hegemony_HB1_b0.npz" in cached_reference_names(name):\n'
+            '        for path in cached("hegemony_HB1"):\n'
+            "            if path.is_file() and path.stat().st_size:\n                return path\n")
+        self.assertIn(new, after)
+        saved = self.change({path: after.replace(new, old)})
+        self.assertIn("| CURRENT |", self.run_tool("--pin", self.base, f"saved@{saved}=voidsworn_S1"))
+        import stale_bakes
+        self.assertEqual(stale_bakes.ROOT, self.repo)
+        for ship in ("hegemony_HB1", "hegemony_HF1D", None):
+            self.assertEqual(stale_bakes.runner_change(saved, self.base, ship), ("pictures", ["reference"]), ship)
+        self.assertEqual(stale_bakes.runner_change(saved, self.base, "voidsworn_S1"), (None, []))
+        edited = self.change({path: after.replace("        sheet_sources(name)\n        return None\n    for",
+                                                  "        return None\n    for")})
+        self.assertEqual(stale_bakes.runner_change(saved, edited, "voidsworn_S1"), ("model", ["reference"]))
+
     def test_runner_bake_argument_change_needs_rebake(self):
         text = (self.repo / "tools/colab/colab_bake_runner.py").read_text(encoding="utf-8")
-        old = 'cell, s.get("bake_res", 4096), 64)'
+        old = "cell, resolution, 64)"
         self.assertIn(old, text)
         status, row = self.status({"tools/colab/colab_bake_runner.py": text.replace(old, old.replace("64", "32"))})
         self.assertEqual(status, "REBAKE")

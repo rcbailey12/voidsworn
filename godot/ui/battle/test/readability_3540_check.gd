@@ -38,7 +38,7 @@ func _run() -> void:
 			"orders": [{"text": "Brace (B)", "act": "brace", "on": true}, {"text": "Focus fire", "act": "ability", "ability": "focus", "on": true},
 				{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]})
 		h.set_target({"name": "Cordon destroyer", "bearing": 1, "hit": 68, "exp_shields": 5, "exp_hull": 7, "gun": "Oath lance", "kind": "lance", "gun_index": 0})
-		h.set_card({"name": "Dawn of Cinders", "tag": "UP", "keys": "Enter plays · Backspace undoes · Esc clears", "say": "1 gun aimed.",
+		h.set_card({"name": "Dawn of Cinders", "tag": "UP", "keys": "Enter plays · Backspace undoes · Esc clears", "say": "1 gun aimed.", "teach": true,
 			"buttons": [{"text": "Confirm plan (Enter)", "act": "confirm", "on": true, "primary": true},
 				{"text": "Step back (Backspace)", "act": "undo", "on": true}, {"text": "Clear plan (Esc)", "act": "cancel", "on": true},
 				{"text": "End ship (Space)", "act": "end", "on": true}, {"text": "Next ship (Tab)", "act": "next", "on": true}]})

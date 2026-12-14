@@ -4,16 +4,13 @@ extends SceneTree
 ## This is the authoring step, not runtime code: it lights each frame once (raised bevel lit from the upper left,
 ## groove, recessed inset, brushed gunmetal face with grain) at 3x the design size with 4x4 supersampling, and the game
 ## only loads the PNGs. Re-run it after changing a profile below, then re-import:
-##   godot --headless --path godot --script res://ui/theme/t3/bake_t3_art.gd
+##   godot --headless --path godot --script res://ui/theme/t3/bake_t3_art.gd [-- t3_recess,t3_hex_floor]
 ##
 ## Corners are 60-degree hex chamfers: the cut runs at 30 degrees off horizontal, the slant of a pointy-top hex side on
 ## the board, so every cut meets the vertical edge at the hex's own 120-degree corner.
-##
-## Materials (issue 3352 run 4): every piece bakes once per material on the same profile, so a screen with its own
-## approved material (the shipyard's warm iron) keeps one corner, border and bevel grammar with every other screen.
-## Gunmetal writes <name>.png; any other material writes <name>_<material>.png. Only the material colours differ.
 
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")   # VERD: the kit's progress meaning (T3Kit.MEANING &"progress")
 const OUT_DIR := "res://ui/theme/t3/"
 const SCALE := 3          # master art is 3x the design size (k up to 2.2 samples down, never up past 1.4x)
 const SS := 4             # 4x4 supersamples per pixel
@@ -61,30 +58,15 @@ const PIECES := {
 	"t3_slider_thumb": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "normal"},
 	"t3_slider_thumb_hover": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "hover"},
 	"t3_slider_thumb_disabled": {"size": Vector2(12, 24), "chamfer": 2.0, "kind": "thumb", "state": "disabled"},
+	# issue 3891 (Admiral Desk AD-4): a non-button recess and the fleet well's hex floor
+	"t3_recess": {"size": Vector2(120, 80), "chamfer": 12.0, "kind": "well", "state": "recess"},
+	"t3_hex_floor": {"size": Vector2(24, 42), "kind": "hex_floor"},
+	# issue 3891 run 2 (Neon FIX FIRST 7684262803): the level gauge (the desk's Mastery). One recessed cell per level with
+	# a crisp steel rim on all four sides (brighter on the lower lip that catches the light), a dark cut and a deep floor;
+	# the progress fill is VERD (progress is not an action), inset 2 px so the rim shows round it.
+	"t3_gauge_slot": {"size": Vector2(32, 14), "chamfer": 2.0, "kind": "slot", "state": "gauge"},
+	"t3_gauge_fill": {"size": Vector2(32, 14), "chamfer": 1.5, "kind": "fill", "state": "progress", "inset": 2.0},
 }
-
-# The colours one material lights a piece with. Gunmetal is the UI-F2 palette; iron is sampled from the shipyard R6
-# art Ryan approved (godot/ui/theme/shipyard_art/panel_console.png, btn_iron_normal.png). Ember stays the action colour.
-const MATERIALS := {
-	"gunmetal": {
-		"edge": Color("#06080b"), "edge_utility": Color("#07090c"), "groove": Color("#090b0f"), "slot": Color("#050608"),
-		"bevel_muted": UiF2.STEEL_MUTED, "bevel_light": UiF2.STEEL_LIGHT, "border": UiF2.STEEL_BORDER,
-		"face_top": UiF2.OBSIDIAN_TOP, "face": UiF2.OBSIDIAN_BG, "rail": UiF2.OBSIDIAN_RAIL, "trough": UiF2.TROUGH_BG,
-		"ember": UiF2.EMBER, "blue_grain": 1.1,
-		"frame_groove": Color("#0b1119"), "frame_face_top": Color("#2f3943"), "frame_face": Color("#1e252c"),
-	},
-	"iron": {
-		"edge": Color("#070605"), "edge_utility": Color("#070605"), "groove": Color("#0b0908"), "slot": Color("#060504"),
-		"bevel_muted": Color("#3a3229"), "bevel_light": Color("#8c7c66"), "border": Color("#4e4539"),
-		"face_top": Color("#241f19"), "face": Color("#1a1613"), "rail": Color("#211c17"), "trough": Color("#0d0b09"),
-		"ember": UiF2.EMBER, "blue_grain": 0.9,
-		"frame_groove": Color("#0b0908"), "frame_face_top": Color("#332c24"), "frame_face": Color("#221d18"),
-	},
-}
-
-var _m: Dictionary = MATERIALS["gunmetal"]
-# The piece kinds a material other than gunmetal reskins (issue 3352): frames, order wells and keys.
-const MATERIAL_KINDS := ["identity", "utility", "well", "key"]
 
 # Thin marks with no solid face (issue 3892), baked from their strokes at the same 3x with the same supersampling.
 # The tick is an engraved notch (a dark cut beside a lit edge) that reads on the ember fill and on the dark track alike;
@@ -122,33 +104,23 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _initialize() -> void:
-	# --material <name> bakes one material only (the default bakes all of them). Materials other than gunmetal bake only
-	# the frames, wells and keys (the pieces a material screen reskins); the command, keycap and settings pieces carry
-	# their own ST-3 steel and ember, so they bake once.
-	var only := ""
-	var args := OS.get_cmdline_user_args()
-	var mi := args.find("--material")
-	if mi >= 0 and mi + 1 < args.size():
-		only = args[mi + 1]
-	for mat in MATERIALS:
-		if not only.is_empty() and mat != only:
+	# `-- name1,name2` bakes only those pieces (the rest keep their PNGs untouched)
+	var only := PackedStringArray()
+	for a in OS.get_cmdline_user_args():
+		only.append_array(a.split(",", false))
+	for name in PIECES:
+		if not only.is_empty() and not only.has(name):
 			continue
-		_m = MATERIALS[mat]
-		for name in PIECES:
-			var p: Dictionary = PIECES[name]
-			if mat != "gunmetal" and not (String(p.get("kind", "")) in MATERIAL_KINDS):
-				continue
-			var img := _bake(p, "" if mat == "gunmetal" else mat)
-			var path := ProjectSettings.globalize_path(OUT_DIR + name + ("" if mat == "gunmetal" else "_" + mat) + ".png")
-			var err := img.save_png(path)
-			print("%s %s %dx%d" % ["wrote" if err == OK else "FAILED", path, img.get_width(), img.get_height()])
-	if only.is_empty() or only == "gunmetal":
-		_m = MATERIALS["gunmetal"]
-		for name in ICONS:
-			var img := _bake_icon(ICONS[name])
-			var path := ProjectSettings.globalize_path(OUT_DIR + name + ".png")
-			var err := img.save_png(path)
-			print("%s %s %dx%d" % ["wrote" if err == OK else "FAILED", path, img.get_width(), img.get_height()])
+		var p: Dictionary = PIECES[name]
+		var img := _bake(p)
+		var path := ProjectSettings.globalize_path(OUT_DIR + name + ".png")
+		var err := img.save_png(path)
+		print("%s %s %dx%d" % ["wrote" if err == OK else "FAILED", path, img.get_width(), img.get_height()])
+	for name in ICONS:
+		var img := _bake_icon(ICONS[name])
+		var path := ProjectSettings.globalize_path(OUT_DIR + name + ".png")
+		var err := img.save_png(path)
+		print("%s %s %dx%d" % ["wrote" if err == OK else "FAILED", path, img.get_width(), img.get_height()])
 	quit(0)
 
 
@@ -182,8 +154,7 @@ func _face(p: Vector2, sz: Vector2, top: Color, bottom: Color, grain: float) -> 
 	var row := int(p.y * SCALE) % _noise_rows.size()
 	var brushed := _noise_rows[row] * grain
 	var fine := (_rng.randf() - 0.5) * grain * 0.5
-	var bg: float = _m["blue_grain"]
-	return Color(c.r + brushed + fine, c.g + brushed + fine, c.b + brushed * bg + fine, c.a)
+	return Color(c.r + brushed + fine, c.g + brushed + fine, c.b + brushed * 1.1 + fine, c.a)
 
 
 func _shade(c: Color, f: float) -> Color:
@@ -202,23 +173,23 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 			# slate face. The identity mark is an ember wedge on the ring at the top-left chamfer, running a short way
 			# along the top and left edges inside the corner patch.
 			if t < 1.0:
-				return _m["edge"]
+				return Color("#06080b")
 			if t < FRAME_RING:
 				var u := (t - 1.0) / (FRAME_RING - 1.0)
-				var c := (_m["bevel_muted"] as Color).lerp(_m["bevel_light"], clampf(0.36 + 0.46 * lit, 0.0, 1.0))
+				var c := UiF2.STEEL_MUTED.lerp(UiF2.STEEL_LIGHT, clampf(0.36 + 0.46 * lit, 0.0, 1.0))
 				c = _shade(c, 1.0 - 0.34 * smoothstep(0.6, 1.0, u))
 				var cr := clampf(1.0 - absf(u - 0.2) / 0.2, 0.0, 1.0)
-				c = c.lerp((_m["bevel_light"] as Color).lightened(0.25), cr * clampf(0.25 + 0.5 * lit, 0.0, 0.75))
+				c = c.lerp(UiF2.STEEL_LIGHT.lightened(0.25), cr * clampf(0.25 + 0.5 * lit, 0.0, 0.75))
 				var wedge := _wedge(q, n)
 				if wedge > 0.0 and u < 0.78:
 					var hot := clampf(1.0 - absf(u - 0.3) / 0.45, 0.0, 1.0)
 					c = c.lerp(UiF2.EMBER_DEEP.lerp(UiF2.EMBER_CORE, hot), wedge * 0.92)
 				return c
 			if t < FRAME_RING + 1.2:
-				return _m["frame_groove"]
+				return Color("#0b1119")
 			if t < FRAME_RING + 2.8:   # the lit inner bezel line
-				return _shade(_m["border"], 0.78 + 0.55 * lit)
-			var face := _face(q, sz, _m["frame_face_top"], _m["frame_face"], 0.014)
+				return _shade(UiF2.STEEL_BORDER, 0.78 + 0.55 * lit)
+			var face := _face(q, sz, FRAME_FACE_TOP, FRAME_FACE_BOT, 0.014)
 			var fi := t - (FRAME_RING + 2.8)
 			if fi < 4.0:   # the face rises out of the bezel: a soft light on its lit edges, a soft shade on the others
 				var w := 1.0 - fi / 4.0
@@ -226,18 +197,18 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 			return face
 		"utility":
 			if t < 1.0:
-				return _m["edge_utility"]
+				return Color("#07090c")
 			if t < 2.0:
-				return _shade(_m["border"], 0.9 + 0.2 * lit)
-			var face := _face(q, sz, _m["rail"], _m["face"], 0.008)
+				return _shade(UiF2.STEEL_BORDER, 0.9 + 0.2 * lit)
+			var face := _face(q, sz, UiF2.OBSIDIAN_RAIL, UiF2.OBSIDIAN_BG, 0.008)
 			if t < 3.0 and n.y < -0.5:
 				face = face.lightened(0.07)
 			return face
 		"well", "key":
 			var wall := 5.0 if p["kind"] == "well" else 3.0
-			var face_top: Color = (_m["trough"] as Color).lightened(0.05)
-			var face_bot: Color = _m["trough"]
-			var lip := _shade(_m["border"], 0.95 + 0.35 * lit)
+			var face_top := UiF2.TROUGH_BG.lightened(0.05)
+			var face_bot := UiF2.TROUGH_BG
+			var lip := _shade(UiF2.STEEL_BORDER, 0.95 + 0.35 * lit)
 			var shadow := 0.55
 			var ember_lip := 0.0
 			match state:
@@ -248,31 +219,36 @@ func _layer(p: Dictionary, q: Vector2, t: float, n: Vector2) -> Color:
 					wall += 2.0
 					shadow = 0.85
 					ember_lip = 1.0
-					face_top = (_m["trough"] as Color).darkened(0.05)
-					face_bot = (_m["trough"] as Color).darkened(0.15)
+					face_top = UiF2.TROUGH_BG.darkened(0.05)
+					face_bot = UiF2.TROUGH_BG.darkened(0.15)
 				"disabled":
-					lip = _shade(_m["bevel_muted"], 0.9)
+					lip = _shade(UiF2.STEEL_MUTED, 0.9)
 					shadow = 0.25
+				"recess":     # a trough that holds read-outs, not a button: a deeper wall and a darker floor
+					wall += 2.0
+					shadow = 0.75
+					face_top = UiF2.TROUGH_BG.lightened(0.025)
+					face_bot = UiF2.TROUGH_BG.darkened(0.10)
 			if p["kind"] == "key" and state != "pressed":
 				ember_lip *= 0.6
 			# an order well (issue 3918) stands a raised steel lip ring round its drop; a key keeps its thin lip
 			var edge := 0.0
 			if p["kind"] == "well":
 				if t < 0.8:
-					return _m["edge_utility"]
+					return Color("#07090c")
 				if t < 2.6:
 					var u := (t - 0.8) / 1.8
-					var ring := (_m["border"] as Color).lerp(_m["bevel_light"], clampf(0.22 + 0.42 * lit, 0.0, 1.0))
+					var ring := UiF2.STEEL_BORDER.lerp(UiF2.STEEL_LIGHT, clampf(0.22 + 0.42 * lit, 0.0, 1.0))
 					if state == "disabled":
-						ring = _shade(_m["bevel_muted"], 0.95 + 0.2 * lit)
+						ring = _shade(UiF2.STEEL_MUTED, 0.95 + 0.2 * lit)
 					ring = ring.lerp(ring.lightened(0.3), clampf(1.0 - absf(u - 0.3) / 0.3, 0.0, 1.0) * clampf(0.3 + 0.5 * lit, 0.0, 0.8))
-					return ring.lerp(_m["ember"], ember_lip * 0.9)
+					return ring.lerp(UiF2.EMBER, ember_lip * 0.9)
 				edge = 1.6
 				shadow += 0.1
 			elif t < 1.0:
-				return lip.lerp(_m["ember"], ember_lip)
+				return lip.lerp(UiF2.EMBER, ember_lip)
 			if t < 1.8 + edge:
-				return _m["slot"]
+				return Color("#050608")
 			var face := _face(q, sz, face_top, face_bot, 0.010 if state != "disabled" else 0.004)
 			if t < 1.8 + edge + wall:
 				var w := 1.0 - (t - 1.8 - edge) / wall
@@ -424,6 +400,8 @@ func _control_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float)
 	var f := clampf(q.y / sz.y, 0.0, 1.0)
 	match p["kind"]:
 		"slot":
+			if state == "gauge":
+				return _gauge_slot(q, sz, t, lit)
 			# a recess cut into the panel: the lower lip catches the upper-left light, the upper lip falls into shadow,
 			# then a dark cut and the inner walls (the wall under the top edge in shadow, the one over the bottom lit)
 			if t < 1.0:
@@ -451,10 +429,18 @@ func _control_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float)
 				face = face.darkened(0.25)
 			return face
 		"fill":
-			# the ember fill: a hot core along its top, deep ember at the foot, a lit top edge
+			# the ember fill: a hot core along its top, deep ember at the foot, a lit top edge. The progress fill (the
+			# level gauge) runs the same profile in VERD.
+			var core := UiF2.EMBER_CORE
+			var mid := UiF2.EMBER
+			var deep := UiF2.EMBER_DEEP
+			if state == "progress":
+				core = GS.VERD.lightened(0.38)
+				mid = GS.VERD
+				deep = GS.VERD.darkened(0.42)
 			if t < 0.6:
-				return UiF2.EMBER_DEEP.darkened(0.35)
-			var face := UiF2.EMBER_CORE.lerp(UiF2.EMBER, f / 0.4) if f < 0.4 else UiF2.EMBER.lerp(UiF2.EMBER_DEEP, (f - 0.4) / 0.6)
+				return deep.darkened(0.35)
+			var face := core.lerp(mid, f / 0.4) if f < 0.4 else mid.lerp(deep, (f - 0.4) / 0.6)
 			if t < 1.4 and n.y < -0.5:
 				face = face.lightened(0.22)
 			return face
@@ -528,6 +514,22 @@ func _seg_dist(q: Vector2, a: Vector2, b: Vector2) -> float:
 
 # A raised command button keeps SHADOW design px at its bottom for the drop shadow; pressed and disabled sit flush
 # (pressed drops 1 px into the space instead), and keycaps carry their depth in the front lip.
+# The level gauge's cell (issue 3891 run 2): a steel rim all round, lit most on the lower and right lips (they face the
+# upper-left light across the cut) and never darker than the kit's steel border on the shadowed ones, so every cell edge
+# reads crisp against the dossier face; then a dark cut, a short shadowed inner wall and a deep floor.
+func _gauge_slot(q: Vector2, sz: Vector2, t: float, lit: float) -> Color:
+	if t < 1.2:
+		return UiF2.STEEL_BORDER.lerp(UiF2.STEEL_LIGHT, clampf(0.36 - 0.42 * lit, 0.16, 0.72))
+	if t < 1.8:
+		return Color("#030406")
+	var face := _face(q, sz, Color("#07090c"), Color("#0d1014"), 0.005)
+	var wall := 2.2
+	if t < 1.8 + wall:
+		var w := 1.0 - (t - 1.8) / wall
+		face = _shade(face, 1.0 - 0.6 * w * lit) if lit > 0.0 else face.lightened(0.08 * w * -lit)
+	return face
+
+
 func _shape_size(p: Dictionary) -> Vector2:
 	var sz: Vector2 = p["size"]
 	if p["kind"] == "cmd":
@@ -545,10 +547,12 @@ func _casts_shadow(p: Dictionary) -> bool:
 	return p["kind"] == "cmd" and p.get("state", "normal") in ["normal", "hover", "active"]
 
 
-func _bake(p: Dictionary, salt := "") -> Image:
+func _bake(p: Dictionary) -> Image:
+	if p["kind"] == "hex_floor":
+		return _bake_hex_floor(p)
 	var sz: Vector2 = p["size"]
 	var c: float = p["chamfer"]
-	_rng.seed = hash(str(p) + salt)   # gunmetal keeps its original seed, so its PNGs bake unchanged
+	_rng.seed = hash(str(p))
 	_noise_rows.resize(int(sz.y * SCALE) + 1)
 	var acc := 0.0
 	for i in _noise_rows.size():
@@ -588,4 +592,43 @@ func _bake(p: Dictionary, salt := "") -> Image:
 				img.set_pixel(x, y, Color(sc.r, sc.g, sc.b, a / n))
 			else:
 				img.set_pixel(x, y, Color(0, 0, 0, 0))
+	return img
+
+
+# The fleet well's floor (issue 3891): engraved pointy-top board hexes on a transparent ground, one repeating tile of
+# size W x H (H = 3 r, W = sqrt(3) r rounded to whole design px, so the tile repeats with no seam). Each cell is the
+# Voronoi cell of its centre, so a line is where the two nearest centres are equally near.
+func _bake_hex_floor(p: Dictionary) -> Image:
+	var sz: Vector2 = p["size"]
+	var centres: Array[Vector2] = []
+	for ty in range(-1, 2):
+		for tx in range(-1, 2):
+			var o := Vector2(tx * sz.x, ty * sz.y)
+			centres.append(o + Vector2(0, 0))
+			centres.append(o + Vector2(sz.x * 0.5, sz.y * 0.5))
+	var w := int(sz.x * SCALE)
+	var h := int(sz.y * SCALE)
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	var line := UiF2.STEEL_BORDER
+	for y in h:
+		for x in w:
+			var acc := 0.0
+			for sy in SS:
+				for sx in SS:
+					var q := Vector2((x + (sx + 0.5) / SS) / SCALE, (y + (sy + 0.5) / SS) / SCALE)
+					var best := INF
+					var c1 := Vector2.ZERO
+					for c in centres:
+						var d := q.distance_squared_to(c)
+						if d < best:
+							best = d
+							c1 = c
+					var edge := INF
+					for c in centres:
+						if c == c1:
+							continue
+						edge = minf(edge, (q.distance_squared_to(c) - best) / (2.0 * c.distance_to(c1)))
+					if edge < 0.5:   # the engraved cut, 1 design px wide
+						acc += 1.0
+			img.set_pixel(x, y, Color(line.r, line.g, line.b, 0.22 * acc / float(SS * SS)))
 	return img

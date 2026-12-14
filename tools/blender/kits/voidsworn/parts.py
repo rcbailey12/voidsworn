@@ -810,8 +810,10 @@ def _torpedo_casemate(R, depth, gap, s, tail=0.0):
     for sg, tag in sides:
         M = Matrix.Translation((0, sg * g, 0))
         # the thin bright forged rim: a chamfered lip just proud of the face, its inside just outside the dark sleeve
-        p.add('collar_' + tag, 'mount', 'sworn', moved(revolve([(xf - R * 0.04, R * 1.12), (reach - R * 0.03, R * 1.12), (reach, R * 1.08), (reach, R * 1.05),
-                                                               (reach - R * 0.02, R * 1.025), (xf - R * 0.04, R * 1.025)], n, closed=True, phase=math.pi / n), M))
+        # issue 3829: forged bronze rims (Neon's Dec 13 look); the hood's cladding cut the deck plate under each mouth, so the lip turns in over the
+        # sleeve's edge (0.98 R) and the bore's centre stays within the export's 0.012 L of the mesh (check_export)
+        p.add('collar_' + tag, 'mount', 'sbronze', moved(revolve([(xf - R * 0.04, R * 1.12), (reach - R * 0.03, R * 1.12), (reach, R * 1.08), (reach, R * 0.98),
+                                                               (reach - R * 0.025, R * 0.98), (reach - R * 0.035, R * 1.025), (xf - R * 0.04, R * 1.025)], n, closed=True, phase=math.pi / n), M))
         for i, f in enumerate((0.0, 0.7)):
             x = xf - dt - R * (0.07 + f)
             p.add('loadring%d_%s' % (i, tag), 'mount', 'siron2', moved(revolve([(x - R * 0.07, rh * 0.99), (x - R * 0.07, R * 0.78), (x + R * 0.07, R * 0.78),
@@ -824,7 +826,40 @@ def _torpedo_casemate(R, depth, gap, s, tail=0.0):
     # the rake: everything above the bores' centre line leans back, so the face is a raked glacis and never a vertical slab
     for c in p.comps:
         c['verts'] = [Vector((v[0] - rake * max(v[2], 0.0), v[1], v[2])) for v in c['verts']]
-    p.fit = dict(exits=[dict(pos=P((reach, sg * g, 0)), axis=D((1, 0, 0)), radius=rh) for sg, _ in sides], reach=reach, radius=W0)
+
+    def raked(x, z):
+        return x - rake * max(z, 0.0)
+    # issue 3829 (Neon's Dec 13 look: "a smooth soft-edged grey block on a riveted deck"; the concept's recessed twin bow tubes):
+    # each bore sits under a forged hood, an armoured brow arcing over its upper half that stands forward of the raked face to
+    # the rims' lips, so the mouths read as recessed in the armour; a riveted bronze band runs round the brow's crown.
+    for sg, tag in sides:
+        hv, hf = [], []
+        arc = [math.radians(a) for a in range(12, 169, 12)]
+        prof = [(R * 1.16, -R * 0.06), (R * 1.16, R * 0.62), (R * 1.30, R * 0.70), (R * 1.52, R * 0.30), (R * 1.52, -R * 0.06)]
+        for a in arc:
+            cy, cz = math.cos(a), math.sin(a)
+            for rr, dx in prof:
+                z = rr * cz
+                hv.append((raked(xf, z) + dx, sg * g + rr * cy, z))
+        P_ = len(prof)
+        for i in range(len(arc) - 1):
+            a0, b0 = i * P_, (i + 1) * P_
+            for q in range(P_ - 1):
+                hf.append((a0 + q, a0 + q + 1, b0 + q + 1, b0 + q))
+            hf.append((a0 + P_ - 1, a0, b0, b0 + P_ - 1))
+        hf.append(tuple(range(P_))[::-1]); hf.append(tuple(range((len(arc) - 1) * P_, len(arc) * P_)))
+        p.add('hood_' + tag, 'mount', 'siron2', (hv, hf))
+        bands, bstuds = [], []
+        for i, a in enumerate(arc[1:-1]):
+            cy, cz = math.cos(a), math.sin(a)
+            z = R * 1.53 * cz
+            bstuds.append(_stud((raked(xf, z) + R * 0.12, sg * g + R * 1.53 * cy, z), (0, cy, cz), R * 0.035))
+        p.add('hoodstud_' + tag, 'mount', 'sbronze', _join(bstuds))
+    # the casemate's run as plating rings (local, raked), so the sheet clads its crown and chamfers in the deck's own forged
+    # scale (issue 3829: never a smooth block on a riveted deck)
+    clad = [[Vector((raked(x, z), y, z)) for (y, z) in sec(zt, k)] for (x, zt, k) in [(xf - R * 0.02, zt0, 1.0)] + st]
+    p.fit = dict(exits=[dict(pos=P((reach, sg * g, 0)), axis=D((1, 0, 0)), radius=rh) for sg, _ in sides], reach=reach, radius=W0,
+                 clad=clad, clad_faces=[1, 2, 3, 4, 5, 6, 7])
     return p
 
 
@@ -1174,7 +1209,7 @@ def _circle(rr, n=16):
     return [(rr * math.cos(2 * math.pi * i / n), rr * math.sin(2 * math.pi * i / n)) for i in range(n)]
 
 
-def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
+def spinal(length, r=0.2, seg=8, depth=None, point=None, maw=False, **kw):
     """the Oath lance (data.js lance, slot F; issue 1157, the Vigil cruiser): ONE emitter set into the spearhead's point, never a
     big glowing disc (the Board's brief, R331 job). Origin at the root inside the bow, +X forward, the muzzle face at x = length
     (the ship's point). Stepped octagonal breech collars at the root (the mount: they sink into the bow); a banded capacitor
@@ -1198,6 +1233,8 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
     # bands broke out through the collar's facets as stray ribs, and their rivets floated in the air; the bands then ride the
     # collar as forged straps (below)
     xh = min(xc, max(point[0], xs[3] + 0.02)) if point else xc
+    if maw:   # issue 3829: the maw's short throat: the housing stops behind the bore's back, so it never caps the ember
+        xh = max(xs[3] + 0.02, min(xh, length - dp * 1.7 - 0.01))
     p.add('housing', hr, 'siron', revolve([(xs[3], r * 1.16), (xh, r * 1.16)], seg, cap0=True, cap1=True, phase=ph))
     if not point:
         for i in range(3):
@@ -1206,7 +1243,28 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
             # seated rivets: on the band's flat faces (the octagon's face middles), sunk a little into the iron
             p.add('bandstud%d' % i, hr, 'sworn', _x_studs(x, (r * 1.16 + r * 0.09) * math.cos(ph) - r * 0.01, seg, r * 0.07))
     # the muzzle collar: the point of the blade; outer octagon, rolled lip at the face, the bore wall inside
-    if point:
+    if point and maw:
+        # issue 3829 (Neon's Dec 13 look, Ryan's add): the Vigil's hooded bow maw. The sheet's two forged blades run past the
+        # muzzle above and below it, so the lance no longer stands out of the point as a pale banded pipe: the spearhead's
+        # diamond closes onto a short round throat in dark foundry bronze, its face set back between the blades, and the
+        # bore opens wide on a deep ember glow (the concept's glowing maw). No bright worked iron outside the bore.
+        x0, w0, hz = point
+        xq = x0 + 0.08                  # the diamond closes onto the round throat here (just ahead of the hull's face)
+        ro = r * 1.0                    # the throat's outer radius
+        p.add('collar', 'mount', 'siron2', _xsec([(x0 - 0.05, _diamond(w0, 16, hz)), (xq, _diamond(ro * 1.12, 16, hz)),
+                                                 (xq, _circle(r * 0.74)), (length - dp + 0.02, _circle(r * 0.74))]))
+        # the throat ring: a forged bronze rim with a chamfered crown and a counterbored face, a strap and a ring of face bolts
+        p.add('lip', 'body', 'sbronze', revolve([(xq, r * 0.74), (xq, ro), (length - 0.22 * r, ro), (length - 0.12 * r, ro * 1.06),
+                                                 (length - 0.03 * r, ro * 1.08), (length, ro * 1.02), (length, r * 0.86),
+                                                 (length - 0.08 * r, r * 0.78), (length - 0.08 * r, r * 0.74)], 32, closed=True))
+        for i, f in enumerate((0.3, 0.62)):
+            xb_ = xq + (length - 0.22 * r - xq) * f
+            p.add('band%d' % i, 'body', 'sun_bronze', _cband(xb_, ro, 0.10 * r, 0.05 * r, 32))
+            p.add('bandstud%d' % i, 'body', 'sbronze', _x_studs(xb_, (ro + 0.05 * r) * math.cos(math.pi / 32) - 0.004 * r, 10, 0.035 * r,
+                                                               phase=math.pi / 10 * i))
+        p.add('lipbolt', 'body', 'sbronze', _join([_stud((length - 0.002 * r, r * 0.95 * math.cos(a), r * 0.95 * math.sin(a)), (1, 0, 0), 0.035 * r)
+                                                  for a in [2 * math.pi * (i + 0.5) / 12 for i in range(12)]]))
+    elif point:
         # point = (x0, half-width, height share): the spearhead's own diamond section from x0 converging on the muzzle face, so
         # the blade's facets run into the emitter: one point, the bore opening in its face (designs.md: emitter in its face)
         x0, w0, hz = point
@@ -1261,10 +1319,13 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, **kw):
     p.add('bore', 'mount', 'dark', revolve([(length + 0.01 * r, r * 0.6 * q), (xbv, r * 0.6 * q), (xbv, 0.001)], 16, phase=ph))
     for i, f in enumerate((0.22, 0.48, 0.74)):
         x = length - dp * 1.7 * f
-        ri = r * q * (0.5 - 0.04 * i)
-        p.add('focus%d' % i, 'mount', 'sworn', revolve([(x - 0.05 * r, r * 0.6 * q), (x - 0.05 * r, ri), (x + 0.05 * r, ri), (x + 0.05 * r, r * 0.6 * q)], 16, closed=True))
+        ri = r * q * ((0.54 if maw else 0.5) - 0.04 * i)
+        p.add('focus%d' % i, 'mount', 'sbronze' if maw else 'sworn',
+              revolve([(x - 0.05 * r, r * 0.6 * q), (x - 0.05 * r, ri), (x + 0.05 * r, ri), (x + 0.05 * r, r * 0.6 * q)], 16, closed=True))
     p.add('focusglow', 'mount', 'embar', ring_band(xbv + 0.14 * r, r * 0.6 * q, 0.06 * r, -0.08 * r, 16))
-    p.add('lens', 'mount', 'embar', revolve([(xbv + 0.005, r * 0.34 * q), (xbv + 0.05 * r, r * 0.27 * q), (xbv + 0.09 * r, 0.001)], 16, cap0=True))
+    # issue 3829: the maw's ember fills the back of the bore (the concept's glowing maw), still deep-set behind the focus rings
+    lr = 0.5 if maw else 0.34
+    p.add('lens', 'mount', 'embar', revolve([(xbv + 0.005, r * lr * q), (xbv + 0.05 * r, r * (lr - 0.07) * q), (xbv + 0.09 * r, 0.001)], 16, cap0=True))
     tip = xb + 0.06 * r   # the fit's muzzle point stays where it was (the lane, the fire point and the checks read it)
     p.fit = dict(muzzles=[P((tip, 0, 0))], lane_from=P((length + 0.05, 0, 0)), pivot=P((length - 0.05, 0, 0)), trunnion=P((length - 0.05, 0, 0)),
                  reach=0.1, aim=D((1, 0, 0)), up=D((0, 0, 1)), mount='spinal', radius=r * 1.2, bore=r * 0.6 * q)
