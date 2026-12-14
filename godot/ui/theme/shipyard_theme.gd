@@ -28,6 +28,9 @@ const HAIR := UiF2.STEEL_BORDER                   # &"edge"
 const TRACK := UiF2.BAR_TRACK                     # &"track"
 const HULL_BONE := UiF2.HULL_FILL                 # &"hull"
 const HULL_LOW := GS.HULL_LOW
+# The damaged-hull warning on the gunmetal IDENTITY bench: battle's #ff5530 is 3.8:1 there, this lifted coral is 5.4:1 on
+# its brightest stop #2d3740 (RULEBOOK 9.4, Neon r7 on PR 3873).
+const HULL_LOW_BENCH := Color("#ff8e72")
 const GLACIER := GS.GLACIER
 const EMBER := UiF2.EMBER                         # &"act"
 const ON_EMBER := GS.ON_EMBER

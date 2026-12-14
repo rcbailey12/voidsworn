@@ -250,6 +250,8 @@ func _build_head(page: VBoxContainer) -> void:
 	title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	title_col.add_child(title_lbl)
 	_details_box = Kit.disclosure(title_col, "Growth Cradle details" if is_ch else "Shipyard details", "Shipyard list", k)
+	var details_btn: Button = title_col.get_child(title_col.get_child_count() - 2)
+	details_btn.add_theme_color_override("font_color", SYTheme.TEXT2)   # cool quiet ink on the gunmetal plate (Neon r7)
 	var biomass: bool = C.hullKey() == "bio"
 	if biomass:
 		Kit.append_text(_details_box, "The Chorus pay everything in biomass: regrowth, new bio-ships, Marks, grafts, upgrade tracks, protocol rerolls, and the late market.", "Shipyard list", "detail", k)
@@ -875,7 +877,9 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	hbox.add_child(side)
 
 	var hull_tint := GS.hull_tint(float(selected["hp"]), float(d["maxHp"]), SYTheme.HULL_BONE)   # issue 3352 run 4: the battle HUD's 35% line
-	var hl := Kit.label("CARAPACE" if C._is_chorus() else "HULL", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
+	if hull_tint == GS.HULL_LOW:
+		hull_tint = SYTheme.HULL_LOW_BENCH   # 5.4:1 on the gunmetal bench (Neon r7)
+	var hl := Kit.label("CARAPACE" if C._is_chorus() else "HULL", 17, k, SYTheme.TEXT2, Kit.body_font(), false)
 	hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	side.add_child(hl)
 	var hv := Kit.label("%s/%s" % [C.hull_text(selected["hp"]), C.hull_text(d["maxHp"])], 22, k, hull_tint, Kit.head_font(), false)
@@ -892,7 +896,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	sp.mouse_filter = MOUSE_FILTER_IGNORE
 	side.add_child(sp)
 
-	var sl := Kit.label("SHIELD", 17, k, SYTheme.TEXT3, Kit.body_font(), false)
+	var sl := Kit.label("SHIELD", 17, k, SYTheme.TEXT2, Kit.body_font(), false)
 	sl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	side.add_child(sl)
 	var sv := Kit.label(C.numstr(d["shMax"]), 22, k, SYTheme.GLACIER, Kit.head_font(), false)
