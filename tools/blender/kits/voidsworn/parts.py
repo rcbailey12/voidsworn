@@ -1029,11 +1029,17 @@ def _sear_turret(p, barrels, cal, blen, s, pitch, variant):
     p.add('sight', 'body', 'dark', block(R * 0.05, R * 0.28, R * 0.18, 0.018 * s, 0, zo=z0 + 0.33 * s))
     # the bustle: a radiator block behind the dome, vertical fins with ember slats between (a las weapon sheds its heat)
     p.add('bustle', 'body', 'siron2', block(-R * 1.35, -R * 0.7, R * 0.42, 0.11 * s, 0.03 * s, zo=z0 + 0.12 * s))
+    # issue 3953 (Ryan, Dec 14: the bustles read as flat safety-orange stripes): the cooling blades are dark forged iron (siron,
+    # thicker, so the iron owns the top view), the heat is ember sunk deep in each slot (its top 0.07 under the blade tops, an
+    # ember furnace bed on the emission map: charred against the blade walls, hot down the middle, each slot its own heat),
+    # and two iron cheek plates close the slot ends, so the glow is only ever seen down between the blades
     for j in range(5):
         x = -R * 1.3 + j * R * 0.13
-        p.add('fin%d' % j, 'body', 'sworn', block(x - 0.012 * s, x + 0.012 * s, R * 0.42, 0.09 * s, 0, zo=z0 + 0.3 * s))
+        p.add('fin%d' % j, 'body', 'siron', block(x - 0.015 * s, x + 0.015 * s, R * 0.42, 0.09 * s, 0, zo=z0 + 0.3 * s))
         if j < 4:
-            p.add('finglow%d' % j, 'body', 'embar', block(x + 0.016 * s, x + R * 0.13 - 0.016 * s, R * 0.36, 0.075 * s, 0, zo=z0 + 0.295 * s))
+            p.add('finglow%d' % j, 'body', 'ember', block(x + 0.016 * s, x + R * 0.13 - 0.016 * s, R * 0.36, 0.05 * s, 0, zo=z0 + 0.27 * s))
+    xc0, xc1 = -R * 1.3 - 0.015 * s, -R * 1.3 + 4 * R * 0.13 + 0.015 * s
+    p.add('fincheek', 'body', 'siron2', _join([block(xc0, xc1, R * 0.025, 0.085 * s, 0, yo=sg * R * 0.385, zo=z0 + 0.295 * s) for sg in (1, -1)]))
     trunnion = Vector((R * 0.78, 0, z0 + 0.17 * s))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     mw = R * 0.9 + 0.1 * s * (barrels - 1)
@@ -1338,6 +1344,11 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, maw=False, **kw):
 # topped side outline, an ember wedge and an iron stub above the cap). The one outline change of the detail pass; the
 # combined pass decides.
 _SPIRE_TOP_UNDER_CAP = True
+# issue 3953: the crown's furnace bed sits this far under the cap's top line (flagship world units, before the part's scale),
+# under dark forged cooling bars this wide, about this far apart
+_CROWN_SINK = 0.022
+_CROWN_BAR = 0.016
+_CROWN_BAR_PITCH = 0.055
 def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0, lean=None, bars=None, glow='fins', scale=1.0,
              open_fins=False):
     """a radiator spire, standing on the spine block: origin at the root's foot on the spine top, +X forward, +Z up. It sheds
@@ -1493,23 +1504,35 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
                  (a1, -hy1, zz(a1, dz1)), (b1, -hy1, zz(b1, dz1)), (b1, hy1, zz(b1, dz1)), (a1, hy1, zz(a1, dz1))]
             return V, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
         p.add('cap%d' % ci, 'body', 'sun_bronze', course(-0.14, -0.085))
-        p.add('capband%d' % ci, 'body', 'sun_gold', course(-0.04, -0.025))
+        # issue 3953 (Ryan, Dec 14: the lit caps read as "single note patches of orange and yellow"): the band under the crown is
+        # oil-dark bronze, not the pale gold trim, so the cap reads forged and scorched round its heat
+        p.add('capband%d' % ci, 'body', 'sun_bronze', course(-0.04, -0.025))
         # the crown's heat vent: above a thin iron crown band, the whole top of the cap between two forged end blocks is an
         # ember grille whose sloped sides follow the old cap's own slope (the end blocks carry the old cap's top corners, so the
         # outline is unchanged). The lit crown is the "burning spires" read at the battle camera (R360 brighter ember), as
         # large as the old cap-top glow, which came from the core standing up through the cap by accident. The flat caps
         # (stepped, twin) keep a cross bar over the middle; the swept caps (blade, raked) leave their sloped top lit end to end.
         ey = env(0.04)[1] + 0.006
-        p.add('capcrown%d' % ci, 'body', 'sun_tip', course(-0.025, 0.034, env(-0.025)[1] - 0.004, env(0.034)[1], x0=xa + 0.035, x1=xb - 0.035))
+        # issue 3953: the crown is a furnace grille, no longer a lit slab. The heat bed (sun_tip, drawn as a recessed furnace bed
+        # on the emission map: charred at its edges, hot deep in the middle) sits CROWN_SINK below the cap's top line, between
+        # the two forged end blocks and under a row of dark forged cooling bars across it, so from the battle camera the cap
+        # reads as scorched iron with the heat glowing up between the bars. The end blocks and bars are dark forged iron
+        # (siron2), not the pale gold trim; their tops are the old cap's top, so the outline from above and the side is unchanged.
+        p.add('capcrown%d' % ci, 'body', 'sun_tip', course(-0.025, 0.034 - _CROWN_SINK, env(-0.025)[1] - 0.004, env(0.034)[1],
+                                                           x0=xa + 0.035, x1=xb - 0.035))
         xm = (xa + xb) / 2
         cb = [course(-0.04, 0.04, ey, ey, x0=xa - 0.01, x1=xa + 0.035), course(-0.04, 0.04, ey, ey, x0=xb - 0.035, x1=xb + 0.01)]
-        if profile in (1, 2):
-            cb.append(course(-0.005, 0.04, ey, ey, x0=xm - 0.018, x1=xm + 0.018))
-        p.add('capbar%d' % ci, 'body', 'sun_gold', _join(cb))
+        gx0, gx1 = xa + 0.035, xb - 0.035
+        nb = max(2, int(round((gx1 - gx0) / _CROWN_BAR_PITCH)))
+        for k in range(1, nb):
+            xg = gx0 + (gx1 - gx0) * k / nb
+            cb.append(course(-0.005, 0.04, ey, ey, x0=xg - _CROWN_BAR / 2, x1=xg + _CROWN_BAR / 2))
+        p.add('capbar%d' % ci, 'body', 'siron2', _join(cb))
         wy = th * 0.82
         p.add('capwaist%d' % ci, 'body', 'siron', course(-0.09, -0.035, wy, wy, 0.0))
         vx0, vx1 = xa + 0.05, xb - 0.05
-        p.add('capvent%d' % ci, 'body', 'embar', course(-0.082, -0.043, wy + 0.006, wy + 0.006, x0=vx0, x1=vx1))
+        # the waist heat vent is the same furnace bed (sun_tip joins the crown's light), graded under its two iron louvre bars
+        p.add('capvent%d' % ci, 'body', 'sun_tip', course(-0.082, -0.043, wy + 0.006, wy + 0.006, x0=vx0, x1=vx1))
         lv = []
         # issue 2460's CROSS test: on the swept caps the low end of the cap comes down over the top fins, so a louvre bar there
         # would pass through a fin; such a bar is left out (the fin itself carries the face there)
@@ -1707,11 +1730,16 @@ def vent(w, h, slats=5, depth=0.1, fr=0.05):
     for (yo, zo, hw, hh) in ((0, h / 2 - fr / 2, w / 2, fr / 2), (0, -h / 2 + fr / 2, w / 2, fr / 2), (w / 2 - fr / 2, 0, fr / 2, h / 2), (-w / 2 + fr / 2, 0, fr / 2, h / 2)):
         p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, 0, yo=yo, zo=zo))
     yw = w / 2 - fr + min(0.008, fr * 0.4)
+    pitch = (h - 2 * fr) / slats
     for i in range(slats):
-        z = -h / 2 + fr + (h - 2 * fr) * (i + 0.5) / slats
-        dz = (h - 2 * fr) / slats * 0.3
-        st_ = min(0.016, fr * 0.32)   # the slat's half thickness (fr: the frame width; 0.016 on the capital ships)
-        p.add('slat%d' % i, 'body', 'siron', prism([(depth * 0.2, [(yw, z - st_), (-yw, z - st_), (-yw, z + st_), (yw, z + st_)]),
+        z = -h / 2 + fr + pitch * (i + 0.5)
+        # issue 3953 (Ryan, Dec 14: the louvre beds read as "candy-bar" stripes of flat beige light, the slats thin lines over
+        # it): each slat is a dark forged blade (siron2) about 0.36 of its pitch thick, pitched 0.26 of a pitch across the recess, so face on
+        # the iron covers about 0.6 of the bed and the graded ember (dark at the frame, hottest deep in the middle) shows only
+        # between the blades; the top blade still stops short of the head of the frame
+        dz = pitch * 0.26
+        st_ = max(min(0.016, fr * 0.32), pitch * 0.18)   # the slat's half thickness
+        p.add('slat%d' % i, 'body', 'siron2', prism([(depth * 0.2, [(yw, z - st_), (-yw, z - st_), (-yw, z + st_), (yw, z + st_)]),
                                                     (depth * 0.8, [(yw, z + dz - st_), (-yw, z + dz - st_), (-yw, z + dz + st_),
                                                                    (yw, z + dz + st_)])]))
     for c in p.comps:
