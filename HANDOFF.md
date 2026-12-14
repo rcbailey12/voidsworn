@@ -1,27 +1,44 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (main 399af5cd76, Dec 13 2026 18:30 UTC)
+## 0. Start here (main b9d2ee6cf7, Dec 14 2026 00:40 UTC)
 
 **Board (R577, R583)**
-Claude Board "Run the board Dec 13 afternoon" ran 13:08 to about 18:45 UTC and hands over to a fresh Board on **Opus 5.5 1M** (R583: Ryan prefers a higher cache cost to dropped details; about 6-hour shifts). Start your own PC Remote Control session (folder `C:\Users\rcbai\Downloads\voidsworn_test`; the PC reads `board\PC_HANDOFF_1213b.md`) and PR subscriptions. Notes: project memory `board-cards-1213g`.
-**Every hour clear issue 3222** (waiting-work list). GitHub's hourly schedule skips runs: if it is over an hour old, dispatch `stale_work.yml` or run `node contrib/opus/tools/stale_work.js --github --repo rcbailey12/voidsworn`. Facts live in issue bodies, not chat. Send the PC a "Ryan today:" line with each new pick.
-**Colab desk (R582, issue 3865)**: its own PC session (thread "Run the Colab desk") runs Colab only. Its queue is the 3865 body (the Board edits it); it reaches the Board through the coordinator. Ryan's standing OK for Colab bakes is typed in its thread (18:19 UTC). The notebook takes **main pins only**.
+Claude Board "Run the board Dec 13 evening" ran from 18:49 Dec 13 to about 01:15 Dec 14 UTC on Opus 5.5 1M at xhigh. It hands over to a fresh Board on **Opus 5.5 1M at xhigh**. The PC restarts at handover (see "PC right now"). Once it is back, start your own PC Remote Control session (folder `C:\Users\rcbai\Downloads\voidsworn_test`; the PC reads `board\PC_HANDOFF_1213.md` and `board\RESTART_1214.md`) and your PR subscriptions. Notes: project memory `board-cards-1213l`.
+**Every hour clear issue 3222** (the waiting-work list). If it is over an hour old, dispatch `stale_work.yml`. Facts live in issue bodies, not chat.
+**Colab desk (R582, issue 3865)**: a separate PC session (thread "Run the Colab desk") that runs Colab only. Its queue is the 3865 body, which the Board edits. It reaches the Board through the coordinator. Main pins only.
 
-**Landed Dec 13 afternoon** (full list: LOOP `2026-12-13T1830Z`): Spineguard H9E (PR 3817), Shipyard R6 (3357), rules page + colorblind (3824), all on Ryan's yes; Tier 3 kit (3815); publish_ship Colab mode (3813, `#3804` open); stale_bakes (3842).
+**Ryan's plan of Dec 13 23:32 UTC (project chat), the current work order**: get the PC moving, get the right ships in, fix the waiting list, clear stale holds, then the playtest path. Keep the 8 GiB RAM and 42 GiB disk floors and his visual approvals. Reuse 4096 x64 bakes only where `tools/colab/stale_bakes.py` says the inputs are unchanged. The plan's "don't delete anything" line was not his (23:53: "I have never said no deletes"). Normal cleanup per RULEBOOK 3.3 stands.
 
-**Colab review bakes (`#3245`), saved and verified**: Chorus 6 @48a0f3db; B 12 @f185d7ff (8 Eclipse, S8, S9O, S10, S11); a17 A16 to A20; Sunward SB4, SF3, V17 @aedcd41b; Glasswright CD5, GA1 @51aa0265; Meridian H10, H7, H8, IM5, O2 @abf85c18; H9E and Station @e36d2db9. Benches PASS: Eclipse (relay-2 7defe907), Chorus (818f6f64).
-**Failed or changed, each with a fix PR** (Neon r1 FIX FIRST unless noted; worker pushes, Neon delta look, merge, then ONE fixed-ships folder in 3865, after `tools/colab/stale_bakes.py`):
-- PR 3845 `#3836` Glasswright satin pearl: all 7 Glasswright rebake (GL1 albedo fail). Neon: isotropic blotches, frost pits, ripple ignores gw_smooth.
-- PR 3841 `#3828` Chorus: C13 crater floors, CS1BA2 keel (+ albedo >= 0.050).
-- PR 3846 `#3829` Sunward: S10 bow blades, half-sun plaque on all 9 (+ V18 relief >= 1.55).
-- PR 3838 `#3830` Eclipse: E15 root tips, E11 barbettes.
-- PR 3850 `#3825` Hullbreaker/Navy craft (KB1CC, KF1, HB1, HF1D): Board OK at a6bb4627; Neon look running; owes rockets munition check + KF1/HB1/HF1D crops. On merge: put its sha in 3865 queue item 2 (craft4).
-- `#3864` Meridian O3 albedo 0.093 (worker started, Base = PR 3850 branch).
+**PC right now**
+- **Restart**: on Ryan's card (00:00 UTC), after the Hullbreaker Colab bake, about 01:10 UTC. The leak it clears is a 5.4 GB kernel paged pool. RAM was the gate for every GPU job (11.4 of 12 GiB). After login, Ryan reopens the PC session and says "@PC restarted". The PC then relaunches the Codex runner and helpers and re-arms its 10 waiters one by one (`board\RESTART_1214.md`; four waiters already queued their bench, so never relaunch blindly).
+- **Disk**: C: has 227 GB free after Ryan's @PC delete (3 failed bench copies, 4 rebuildable slots).
+- **#3921 disk fix**: proven live at 00:23 UTC. A bench lease dropped from 52 to 12 GiB after import. Once a render is admitted, close `#3921` and `#3759`.
+- **Other queued GPU jobs**: W2 frame time (`#3832`) at 68fb7ac9 is a baseline only. Trim pilot r6b installs nothing. 3055 is parked on Ryan's word.
+- **PR 3925** (Board; the review bench forwards exit 126): merge only after the queue proof. A controlled hold must end as gpu_wait_timeout, then parked; a real render failure must end as job_error.
 
-**Tier 3 UI (R580)**: Shipyard R6 merged (Ryan's yes); run 4 brief in `#3352` (Astra's rules-text errors now on main + adopt kit; worker not yet asked). HUD PR 3379 Neon r3 FIX FIRST, run 4 (`#3370`, + Astra items) worker running. Map D2 PR 3816: PC shots on RAM hold. `#3857` Neon Desk/Settings options running. Astra UI review PR 3866 (Audit #4 = `#3737` to `#3739` + `#3370` Tier 3 section): findings 1, 2, 5 routed to `#3370`/`#3352`; route 3 (rules page wording, to KEY-1 `#1454` run 2) and 4 (move forecast keeps old dmgMult) still. Codex PR 3863 (`#3854` janitor + measured RAM) needs review.
+**Ships (R547, R584, `#3245`)**
+- **stale_bakes at b9d2ee6c** (after PRs 3922 and 3930; `--proof` gone):
+  - CURRENT: Eclipse fixed @9727a02f (8), Chorus fixed @a9b6d05c (6).
+  - PICTURES: craft4 KB1CC, KF1, HF1D @0490f5c8.
+  - REBAKE: everything else. That covers Meridian heg6 and H9E (hegemony stack + shared paint_stack), a17, Sunward, Glasswright gw2 and HB1.
+- **Queued on the PC** (RAM-held): R547 benches for Chorus6, Eclipse and HB1 (Colab review PASS at 252e5c97). Also look benches for heg6tail2, resh10, a17 and H9E; their bakes are REBAKE, so they are look references and disk proof only.
+- **Colab**: corsair5 (A16 to A20 @86c761ac, 3865 item 11) is baking. Then Neon R547, then Ryan's per-faction cam 26/170 OK into `#3245`.
+- **Meridian**: `#3864` run 2 worker is on O3. Colab reads albedo 0.118 vs cloud 0.140; the cause has narrowed to the OptiX vs CPU mask bake. The O3 diagnostic rerun @d8ee6b7c waits for Ryan's @PC in the Colab desk thread; save the mask, albedo and ORM PNGs plus logs for the worker. After the fix merges: ONE Meridian rebake (H10, H7, H8, IM5, O2, H9E, O3).
+- **`#3122`**: the Vanguard tracker. H9E exports as H9_23 and the lookup stays (`#3219` closed). After the rebake and Ryan's OK: publish (`#3804`), check the H9_23 hash, check it in game.
+- **Glasswright PR 3845**: Neon r3 FIX FIRST (RIBBON_STREAK axes inverted); the worker is on it. Specks: `#3926`.
+- **Sunward PR 3846** at 1878ddb5: waiting on the worker's report, then a Neon re-look.
+- **PR 3092** (trim pilot): HOLD until `#3804`. It adds a shared-kit file, which turns every saved bake REBAKE. `#3065` is blocked.
 
-**PC queue**: map D2 (RAM hold) -> W2 frame time `#3832` -> trim pilot `#3065` r6. q_gpu3055 DISK_HOLD (wants 120 GB, C: about 101). PR 3859 (G4/H100 notebook check with R581, R582 and R583): merge on green.
+**Tier 3 UI (R580, R585)**
+- Merge order 3379 (HUD r5) -> 3916 (ST-4) -> 3909 (AD-4) -> 3873 (Shipyard, iron keys mapped). All four are green with main merged. Each waits for PC stills, then Neon, then Ryan.
+- 3816 (D2 map) is green; its PC capture is queued.
+- Workers running: `#3894` run 1 (career, debrief and help), `#3097` (wound clamp), `#3927` (waiting-list fix, report only).
+- Plumes PR 3913 (a2de9fa1): merge on Neon PASS.
 
-**Pre-playtest path (R547, R565, R584, `#3245`)**: fixes merged -> ONE fixed-ships **review** bake -> Ryan's exact cam 26/170 OK per faction (recorded in `#3245`) -> each OK'd ship keeps its verified review bake unless `tools/colab/stale_bakes.py` calls it REBAKE at the publish pin; only those changed ships are rebaked and shown to him again (R584) -> publish + readback (`#3804`) -> `#3540` run 2 -> Windows export -> playtest `#3549`. Never publish a ship he has not OK'd or one that stale_bakes calls REBAKE; never run a rebake before his OK.
+**Playtest path**: per-faction OKs -> publish + readback (`#3804`) -> `#3540` run 2 (readability: HUD selected, six factions, near and far vs the sky) -> Windows build (exact commit, EXE and PCK hashes, launch) -> `#3549` audio listen and `#3878` comprehension review on that same build. Tier 3 never holds the playtest. CI timing measured Dec 13: runner wait 1 to 2 min, shards 7 to 10 min, so the split stays as it is.
 
-**Holds**: never install ships into `build\godot` before `#3245` + Ryan's per-faction OK; keep `C.playtest_default = true`. Holds live in issue bodies (blocked label); follow the body. Post-playtest: `#1941`, `#3077`, `#1508`, `#1940`, PR 3381, `#3517`, PR 2934, `#3525`, `#3765`, Eclipse D22_23 polish, `#3820`. PC: 42 GB C: floor, 8 GB RAM after each start; deletes per RULEBOOK 3.3 (R569, R400: his files, unproven work and paid runs wait for his verified yes; the PC session acts only on words he types to it, so ask for "@PC ..." when its check blocks).
+**Holds**
+- Never install ships into `build\godot` before `#3245` and Ryan's per-faction OK. Keep `C.playtest_default = true`.
+- Holds live in issue bodies (blocked label); follow the body. `#3221` (general-wound LOD) is deferred with a reason.
+- Post-playtest: the difficulty dial, faction economy, `#1941`, `#3077`, `#1508`, `#1940`, PR 3381, `#3517`, PR 2934, `#3525`, `#3765`, Eclipse D22_23 polish, `#3820`.
+- PC: 42 GB C: floor, 8 GB RAM after each start. Deletes per RULEBOOK 3.3 (R569). The PC's own safety check acts on Ryan's typed "@PC ..." for big deletes a relay asks for.
