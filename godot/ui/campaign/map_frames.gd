@@ -50,11 +50,10 @@ static func wire_row(b: Button, k: float) -> void:
 		if sb != null: sb.content_margin_top = 0; sb.content_margin_bottom = 0; sb.content_margin_left = 0; sb.content_margin_right = 0
 
 
-# A small framed control (Hide fleet): the kit's plain key with the recessed press, ivory words.
-static func small_button(b: Button, k: float, f: Font, size := 17.0) -> void:
-	T3.wire_press(b, T3.UTILITY, k, size)
-	b.add_theme_font_override("font", f)
-	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+# A small control (Hide fleet): the kit's standard raised command button, the one button language every screen shares
+# (Board and Artoo on PR 3816, Dec 14). The kit sets its own font, states, focus ring and press.
+static func small_button(b: Button, k: float, _f: Font = null, size := 17.0) -> void:
+	T3.button(b, k, "cmd", size)
 
 
 # The picked route's mark: an ivory bar down the row's left edge (never an orange outline).
