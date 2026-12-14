@@ -49,6 +49,8 @@ func _run() -> void:
 	_write(c.save_path, profile)
 	_write(c.save_path + ".bak", profile)
 	await _check_title(main, "New run", "profile-only save")
+	await _check_key_list(main)
+	await _check_title(main, "New run", "back from the key list")
 	main.new_run({"continue": true})
 	_check(main.campaign == null and main.title != null, "a stale Continue returns to the title safely")
 	for i in 3: await process_frame  # Let the title's deferred layout report finish before replacing it.
@@ -192,6 +194,30 @@ func _check_round_continue_undo(main: TestMain, c: Campaign) -> void:
 	_check(b.round_on_disk == b.round_saved and b.round_on_disk > 0 and main.campaign.C.durable_round() == b.round_on_disk,
 		"the menu verifies the durable round before promising Save and quit")
 
+
+# Issue 3892 (Artoo on PR 3916): Settings' Key bindings box goes through the real host and lands on How to play's Keys
+# topic, so the player sees the key list, not The run.
+func _check_key_list(main: TestMain) -> void:
+	main.title._settings()
+	for i in 4: await process_frame
+	var keys: Button = null
+	if main.title.settings_panel != null:
+		for c in main.title.settings_panel.find_children("*", "Button", true, false):
+			if c.get_meta("setting_key", "") == "key_bindings": keys = c
+	_check(keys != null and keys.text == "View keys", "Settings has the View keys box")
+	if keys == null: return
+	keys.pressed.emit()
+	for i in 5: await process_frame
+	var ui = main.campaign.ui if main.campaign != null else null
+	var shown := false
+	if ui != null and ui.page_box != null:
+		for l in ui.page_box.find_children("*", "Label", true, false):
+			if (l as Label).text == "Turn the ghost": shown = true
+	_check(ui != null and main.campaign.C.page.get("kind") == "help" and ui._help_topic == "Keys" and shown,
+		"View keys opens How to play on its Keys topic with the key list showing")
+	if main.campaign != null:
+		main.campaign.free()
+		main.campaign = null
 
 func _check_undo(a: API) -> void:
 	for u: Dictionary in a.view()["units"]:

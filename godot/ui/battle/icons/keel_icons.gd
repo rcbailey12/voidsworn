@@ -43,8 +43,15 @@ static func clear_static() -> void:
 
 static func glyph(id: String) -> Texture2D:
 	if not _glyphs.has(id):
+		var authored := DIR + "h5/" + id + ".svg"
+		if FileAccess.file_exists(authored):
+			var img := Image.new()
+			if img.load_svg_from_string(FileAccess.get_file_as_string(authored), 2.0) == OK:
+				img.generate_mipmaps()
+				_glyphs[id] = ImageTexture.create_from_image(img)
+				return _glyphs[id]
 		var mirror := id in ["turn_left", "back"]
-		var source := {"turn_left": "turn", "back": "next", "expand": "collapse"}.get(id, id) as String
+		var source := {"turn_left": "turn", "turn_right": "turn", "back": "next", "expand": "collapse"}.get(id, id) as String
 		var xf := 'translate(32 0) scale(-1 1)' if mirror else ('translate(0 32) scale(1 -1)' if id == "expand" else '')
 		var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 32 32"><g transform="%s" fill="none" stroke="white" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square">%s</g></svg>' % [xf, PATHS[source]]
 		var image := Image.new()
@@ -52,6 +59,15 @@ static func glyph(id: String) -> Texture2D:
 		image.generate_mipmaps()
 		_glyphs[id] = ImageTexture.create_from_image(image)
 	return _glyphs[id]
+
+
+static func arc(code: String) -> String:
+	match code.to_upper():
+		"P": return "arc_port"
+		"S": return "arc_stbd"
+		"F": return "arc_fore"
+		"A", "R": return "arc_aft"
+		_: return "arc_turret"
 
 
 static func silhouette(id: String) -> Texture2D:
@@ -77,7 +93,7 @@ static func order(id: String) -> String:
 		"stance", "launch": return "wings"
 		"evasive", "overburn": return "move"
 		"reload": return "torpedo"
-		"surge": return "shield"
+		"surge": return "surge"
 		"nova", "ionpulse": return "lance"
 		"frenzy": return "focus"
 		"regrow", "reclaim": return "repair"

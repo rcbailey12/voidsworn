@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <g fill="none" stroke="#080706" stroke-width="5.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M3 14 V3 H14"/>
+    <path d="M34 3 H45 V14"/>
+    <path d="M45 34 V45 H34"/>
+    <path d="M14 45 H3 V34"/>
+  </g>
+  <g fill="none" stroke="#ff8a3a" stroke-width="2.4" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M3 14 V3 H14"/>
+    <path d="M34 3 H45 V14"/>
+    <path d="M45 34 V45 H34"/>
+    <path d="M14 45 H3 V34"/>
+  </g>
+  <g fill="#f0eade">
+    <rect x="2" y="2" width="2.5" height="2.5"/>
+    <rect x="43.5" y="2" width="2.5" height="2.5"/>
+    <rect x="43.5" y="43.5" width="2.5" height="2.5"/>
+    <rect x="2" y="43.5" width="2.5" height="2.5"/>
+  </g>
+</svg>
