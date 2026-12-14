@@ -376,7 +376,7 @@ function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
       Assert-NotPaidTakes $d
       foreach ($item in $d.EnumerateFileSystemInfos()) {
         if ($item -is [IO.DirectoryInfo]) {
-          if (Test-Path -LiteralPath (Join-Path $item.FullName '.git') -PathType Container) { $script:outCheckouts += $item }
+          if ((Test-Path -LiteralPath (Join-Path $item.FullName '.git') -PathType Container)) { $script:outCheckouts += $item }
           else { $walk.Push($item) }
         } elseif ($d.FullName -eq $dir.FullName -and $item.Name -eq '.voidsworn-run-active') {
           # The lease a live run holds on a whole out folder is the janitor's own, not a result (CI on 5ff6f4ab).
@@ -401,7 +401,7 @@ function Test-RelayedResults($dir, $mirror, $finishedHelper, $dryRun) {
     while ($pending.Count) {
       $sub = $pending.Pop()
       Assert-NotPaidTakes $sub
-      if (Test-Path -LiteralPath (Join-Path $sub.FullName '.git') -PathType Container) { $checkouts += $sub; continue }
+      if ((Test-Path -LiteralPath (Join-Path $sub.FullName '.git') -PathType Container)) { $checkouts += $sub; continue }
       foreach ($item in $sub.EnumerateFileSystemInfos()) {
         if ($item -is [IO.DirectoryInfo]) { $pending.Push($item) } else { $other += $item }
       }
@@ -1252,11 +1252,11 @@ function Test-PlainResumeFile($path) {
   return ($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
 }
 function Read-JanitorResume($path) {
-  $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = ''; deep = ''; backup = '' }
+  $resume = @{ lane = ''; temp = ''; neon = ''; bench = ''; shots = ''; root = ''; deep = ''; backup = ''; claude = ''; t3 = '' }
   if (-not (Test-PlainResumeFile $path)) { Log "resume file ignored: $path is not a plain file"; return $resume }
   try {
     foreach ($line in [IO.File]::ReadAllLines($path)) {
-      if ($line -match '\A(lane|temp|neon|bench|shots|root|deep|backup) (.+)\z') { $resume[$Matches[1]] = $Matches[2] }
+      if ($line -match '\A(lane|temp|neon|bench|shots|root|deep|backup|claude|t3) (.+)\z') { $resume[$Matches[1]] = $Matches[2] }
     }
   } catch {}
   return $resume
@@ -1264,15 +1264,15 @@ function Read-JanitorResume($path) {
 function Write-JanitorResume($path, [string[]]$lines) {
   # A fresh sibling file, then one replace, so a link or a half-written file never takes the place of the resume file.
   if (-not (Test-PlainResumeFile $path)) { Log "resume file not written: $path is not a plain file"; return }
-  if (-not $lines.Count) { if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::Delete($path) }; return }
+  if (-not $lines.Count) { if ((Test-Path -LiteralPath $path -PathType Leaf)) { [IO.File]::Delete($path) }; return }
   $fresh = "$path.new"
-  if (Test-Path -LiteralPath $fresh) {
+  if ((Test-Path -LiteralPath $fresh)) {
     if (-not (Test-PlainResumeFile $fresh)) { Log "resume file not written: $fresh is not a plain file"; return }
     [IO.File]::Delete($fresh)
   }
   [IO.File]::WriteAllLines($fresh, $lines)
   # Windows PowerShell 5.1 turns $null into an empty backup path. This overload needs an actual null string.
-  if (Test-Path -LiteralPath $path -PathType Leaf) {
+  if ((Test-Path -LiteralPath $path -PathType Leaf)) {
     [IO.File]::Replace($fresh, $path, [NullString]::Value)
   } else { [IO.File]::Move($fresh, $path) }
 }
@@ -1326,6 +1326,146 @@ function Get-JanitorTemp {
     if ($parts[$i] -match '\Avoidsworn-run-') { return ($parts[0..($i - 1)] -join [IO.Path]::DirectorySeparatorChar) }
   }
   return $temp
+}
+# Issue 3964. Also catch a relative path or bare run id in any process, including wrapper scripts.
+function Get-FolderActivity($dir, $processes) {
+  if ($null -eq $processes) { return 'unknown' }
+  $leaf = '(?<![\w.-])' + [regex]::Escape($dir.Name) + '(?![\w.-])'
+  foreach ($process in $processes) {
+    if ($process.Line -match $leaf -or $process.Image -match $leaf) { return 'yes' }
+  }
+  return 'no'
+}
+function Test-ClaudeScratchEnabled($pcRoot) {
+  $path = Join-Path $pcRoot 'claude_scratch_cleanup_on.txt'
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  return ($item -is [IO.FileInfo]) -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+}
+function Assert-ClaudeWorktreeRetired($dir, $t3WorktreeRoot) {
+  # Match the entire encoded root for this profile, not just a plausible worktree suffix.
+  $prefix = [IO.Path]::GetFullPath($t3WorktreeRoot).TrimEnd('\','/') -replace '[^a-zA-Z0-9]', '-'
+  if ($dir.Name -notmatch ('\A' + [regex]::Escape($prefix) + '-(t3-[0-9a-f]+-[0-9a-f]+)\z')) {
+    throw 'unproved provenance'
+  }
+  $leaf = $Matches[1]
+  # Missing or unreadable parent is not evidence of retirement. Count even a dangling link as present.
+  try {
+    $parent = Get-Item -LiteralPath $t3WorktreeRoot -Force -ErrorAction Stop
+    Assert-PlainDirectory $parent
+    $present = $parent.GetFileSystemInfos($leaf).Length
+  } catch { throw 'unproved provenance (cannot verify worktree root)' }
+  if ($present) { throw 'worktree still exists' }
+}
+function Read-ClaudeTaskInventory($dir, $cutoff, $hashFiles) {
+  # Size and validate the layout before reading potentially very large outputs.
+  try { $inventory = Read-EphemeralInventory $dir $false }
+  catch {
+    if ($_.Exception.Message -like 'linked path in ephemeral folder:*') { throw 'reparse point' }
+    if ($_.Exception.Message -like 'nested Git metadata in ephemeral folder:*') { throw 'nested git' }
+    throw
+  }
+  if ($inventory.Stats.FileLatest -ge $cutoff) { throw 'too new' }
+  $session = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+  foreach ($file in $inventory.AllFiles) {
+    if ($file.RelPath -cnotmatch ('\A' + $session + '/tasks/[^/\\]+\.(output|meta|exit|log)\z')) {
+      throw "unproved provenance: $($file.RelPath)"
+    }
+  }
+  foreach ($folder in $inventory.AllDirs) {
+    if ($folder.RelPath -cnotmatch ('\A' + $session + '(/tasks)?\z')) { throw "unproved provenance: $($folder.RelPath)" }
+  }
+  if (-not $inventory.AllFiles.Count) { throw 'unproved provenance' }
+  foreach ($file in $inventory.AllFiles) {
+    try {
+      if ($hashFiles) { $file.Sha256 = (Read-EphemeralFileDigest $file.FullName $false).Sha256 }
+      else { [IO.File]::Open($file.FullName, 'Open', 'Read', [IO.FileShare]::Read).Dispose() }
+    } catch { throw 'open file' }
+  }
+  return $inventory
+}
+function Clear-ClaudeScratch($temp, $cutoff, $dryRun, $start, $limit, $t3WorktreeRoot) {
+  $parent = Get-Item -LiteralPath (Join-Path $temp 'claude') -Force -ErrorAction SilentlyContinue
+  if (-not $parent) { return }
+  if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { Log "kept claude scratch $parent (reparse point)"; return }
+  Assert-PlainDirectory $parent
+  $enabled = -not $dryRun -and (Test-ClaudeScratchEnabled $root)
+  $processes = Get-CommandLines
+  foreach ($dir in (Get-RotatedFolders $parent.FullName $start)) {
+    if (Test-JanitorCap 'claude' $dir.Name $limit) { break }
+    $since = $script:clock.Elapsed.TotalSeconds
+    try {
+      if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'reparse point' }
+      if ($dir.Name -eq '.git') { throw 'nested git' }
+      if ((Test-PathInsideRepo $dir.FullName $t3WorktreeRoot) -or (Test-PathInsideRepo $t3WorktreeRoot $dir.FullName)) {
+        throw 'T3 worktree root'
+      }
+      $keep = Get-BoardKeepReason $dir.FullName
+      if ($keep) { throw $keep }
+      if ($dir.LastWriteTimeUtc -ge $cutoff) { throw 'too new' }
+      $activity = Get-FolderActivity $dir $processes
+      if ($activity -eq 'unknown') { throw 'process list unavailable' }
+      if ($activity -eq 'yes') { throw 'active process' }
+      Assert-ClaudeWorktreeRetired $dir $t3WorktreeRoot
+      $inventory = Read-ClaudeTaskInventory $dir $cutoff $enabled
+      $size = "$($inventory.Stats.FreeBytes) bytes"
+      if (-not $enabled) {
+        Log "would remove claude scratch (preview-only) $($dir.FullName) ($size)"
+        if ($dryRun) { Add-WouldFree $inventory.Stats }
+        continue
+      }
+      Assert-EphemeralInventoryUnchanged $dir $inventory
+      $processes = Get-CommandLines
+      if ($null -eq $processes) { throw 'process list unavailable' }
+      if ((Get-FolderActivity $dir $processes) -eq 'yes') { throw 'active process' }
+      $dir.Refresh()
+      Assert-PlainDirectory $dir
+      if ($dir.LastWriteTimeUtc -ge $cutoff) { throw 'too new' }
+      Assert-ClaudeWorktreeRetired $dir $t3WorktreeRoot
+      if (-not (Test-ClaudeScratchEnabled $root)) { throw 'cleanup switch removed' }
+      if (Cleanup-Paused) { throw 'PC pause' }
+      Remove-ProvenOutputFiles $dir $inventory.AllFiles
+      Add-WouldFree $inventory.Stats
+      Log "removed claude scratch $($dir.FullName) ($size)"
+    } catch { Log "kept claude scratch $($dir.FullName) ($($_.Exception.Message))" }
+    Write-FolderTime $dir $since
+  }
+}
+function Read-T3Head($dir) {
+  # Read HEAD directly. A linked checkout has a .git pointer. No Git status, index refresh or parent repo discovery.
+  try {
+    $gitDir = Get-Item -LiteralPath (Join-Path $dir.FullName '.git') -Force -ErrorAction Stop
+    if ($gitDir -is [IO.FileInfo]) {
+      if ($gitDir.Length -gt 4096 -or (Read-DeepFile $gitDir.FullName) -notmatch '\Agitdir: (.+)\z') { return 'unknown' }
+      $pointer = [IO.Path]::GetFullPath([IO.Path]::Combine($dir.FullName, $Matches[1]))
+      if ($pointer -match '\A[\\/]{2}') { return 'unknown' }
+      $gitDir = Get-Item -LiteralPath $pointer -Force -ErrorAction Stop
+    }
+    Assert-PlainDirectory $gitDir
+    $head = Read-DeepFile (Join-Path $gitDir.FullName 'HEAD')
+    if ($head -match '\Aref: refs/heads/(\S+)\z') { return $Matches[1] }
+    if ($head -match '\A[0-9a-f]{40,64}\z') { return $head }
+  } catch {}
+  return 'unknown'
+}
+function Write-StaleT3Worktrees($t3WorktreeRoot, $cutoff, $start, $limit) {
+  $parent = Get-Item -LiteralPath $t3WorktreeRoot -Force -ErrorAction SilentlyContinue
+  if (-not $parent) { return }
+  Assert-PlainDirectory $parent
+  $processes = Get-CommandLines
+  foreach ($dir in (Get-RotatedFolders $parent.FullName $start)) {
+    if ($dir.LastWriteTimeUtc -ge $cutoff) { continue }
+    if (Test-JanitorCap 't3' $dir.Name $limit) { break }
+    try {
+      Assert-PlainDirectory $dir
+      $head = Read-T3Head $dir
+      $activity = Get-FolderActivity $dir $processes
+      # Reuse the capped read-only walk. Links and worktree bytes never enter the free-space tally.
+      $row = Get-BlockedFolderReport $dir.FullName $limit
+      $size = '{0} bytes, {1:N2} GiB' -f $row.Bytes, ($row.Bytes / 1GB)
+      if ($row.Partial) { $size += ' (partial)' }
+      Log "stale T3 worktree $($dir.FullName) ($size, branch/HEAD $head, active process $activity, report only)"
+    } catch { Log "T3 inventory skipped $($dir.FullName) ($($_.Exception.Message))" }
+  }
 }
 function Test-VanishedFolder($record, $dir) {
   $e = $record.Exception
@@ -2144,7 +2284,7 @@ function Clear-ClosedJobOutputs($dryRun, $mirror, $limit) {
       if ($issueDir.Name -match '[_-]wip(?:_|-|$)') { continue }
       $recent = $issueDir.LastWriteTimeUtc -ge $now.AddHours(-24)
       if ($recent -and $issueDir.Name -notmatch '^opus') { continue }
-      if (Test-Path -LiteralPath (Join-Path $issueDir.FullName 'ship_job_running.bat')) { continue }
+      if ((Test-Path -LiteralPath (Join-Path $issueDir.FullName 'ship_job_running.bat'))) { continue }
       if (Get-BoardKeepReason $issueDir.FullName) { throw 'on the Board keep list' }
       $inventory = Read-ClosedJobInventory $issueDir
       if (-not ($inventory.Files.Count + $inventory.Clones.Count)) { continue }
@@ -2261,7 +2401,7 @@ function Get-DeepLiveLanes {
   try {
     $file = Join-Path $root 'board/live_lanes.txt'
     Assert-PlainDirectory (Get-Item -LiteralPath (Split-Path -Parent $file) -Force)
-    if (Test-Path -LiteralPath $file) {
+    if ((Test-Path -LiteralPath $file)) {
       $live = @((Read-DeepFile $file) -split '[\s,]+' | Where-Object { $_ })
       if (-not $live.Count -or @($live | Where-Object { $_ -notin $all }).Count) { throw 'live_lanes.txt is not a list of board lane folders' }
       return $live
@@ -2344,7 +2484,7 @@ function Get-DeepArchive($kind, $dir) {
   $board = Get-Item -LiteralPath (Join-Path $root 'board') -Force
   Assert-PlainDirectory $board
   $dateRoot = Join-Path $board.FullName "${kind}_$($now.ToString('yyyyMMdd'))"
-  if (Test-Path -LiteralPath $dateRoot) { Assert-PlainDirectory (Get-Item -LiteralPath $dateRoot -Force) }
+  if ((Test-Path -LiteralPath $dateRoot)) { Assert-PlainDirectory (Get-Item -LiteralPath $dateRoot -Force) }
   $tag = $dir.FullName.Substring($root.Length + 1) -replace '[\\/]+', '_'
   # A verified save may exist from an earlier attempt whose remove failed. Never overwrite it.
   return Join-Path $dateRoot ($tag + '_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -2510,7 +2650,7 @@ function Assert-RebuildableMirror($dir, $primary) {
   Assert-PlainDirectory (Get-Item -LiteralPath $primary -Force)
   $kind = @(Salvage-Git @('--git-dir',$dir.FullName,'rev-parse','--is-bare-repository'))
   if ($kind[0] -ne 'true') { throw 'not a bare mirror' }
-  if (Test-Path -LiteralPath (Join-Path $dir.FullName 'worktrees')) { throw 'mirror may have linked worktrees' }
+  if ((Test-Path -LiteralPath (Join-Path $dir.FullName 'worktrees'))) { throw 'mirror may have linked worktrees' }
   # Do not drop the last copy of any ref (including reflogs), or remove a mirror serving objects to another checkout.
   $refs = @(Salvage-Git @('--git-dir',$dir.FullName,'rev-list','--all','--reflog'))
   if (-not $refs.Count -or $refs[0] -notmatch '\A[0-9a-f]{40}\z') { throw 'retired mirror history is not verified' }
@@ -2536,7 +2676,7 @@ function Clear-DeepCandidate($row, $dryRun, $primary) {
     Assert-DeepInactive $row $script:commandLines
     if ($row.Lane) {
       $board = Join-Path $root $row.Lane
-      if (Test-Path -LiteralPath $board) {
+      if ((Test-Path -LiteralPath $board)) {
         Assert-PlainDirectory (Get-Item -LiteralPath $board -Force)
         $laneLock = Open-CleanupLock (Join-Path $board 'repo.checkout.lock') $dryRun
         if ($laneLock) { $locks.Add($laneLock) }
@@ -2604,7 +2744,7 @@ function Clear-DeepCandidate($row, $dryRun, $primary) {
       if ($row.Kind -in @('retired mirror','retired checkout') -and $row.Lane -in @(Get-DeepLiveLanes)) { throw 'lane is live' }
       if ($capture) {
         if ($capture.RunsDir) { Assert-CleanupSnapshot $capture.RunsDir $capture.Snapshot }
-        elseif (Test-Path -LiteralPath (Join-Path $dir.FullName 'runs')) { throw 'capture gained a runs folder during proof' }
+        elseif ((Test-Path -LiteralPath (Join-Path $dir.FullName 'runs'))) { throw 'capture gained a runs folder during proof' }
       }
     }
     if ($capture -and $capture.KeepParent) {
@@ -2954,7 +3094,7 @@ function Invoke-StorageUpkeep($root, $now, $dryRun) {
       if (Test-ProtectedMirror $mirror) { throw 'on the Board keep list' }
       if ($lane) {
         $board = Join-Path $root $lane
-        if (Test-Path -LiteralPath $board) {
+        if ((Test-Path -LiteralPath $board)) {
           # Take the lane guard first, in the same order the runner uses. Keep both locks through repack cleanup.
           Assert-PlainDirectory (Get-Item -LiteralPath $board -Force)
           $laneLock = Open-CleanupLock (Join-Path $board 'repo.checkout.lock')
@@ -3149,7 +3289,7 @@ try {
   # Issue 1186: each Workhorse arm's slot folder keeps its set-aside copies beside its one checkout, like a board lane.
   $slots = @()
   $workRoot = Join-Path $root 'work217'
-  if (Test-Path -LiteralPath $workRoot -PathType Container) {
+  if ((Test-Path -LiteralPath $workRoot -PathType Container)) {
     $slots = @((Get-Item -LiteralPath $workRoot -Force).EnumerateDirectories('slot_*') |
       Where-Object { $_.Name -cmatch '\Aslot_(deepseek|deepseekpro|kimi|kimicode|sonnet|opus|openai)\z' -and
         -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { "work217\$($_.Name)" })
@@ -3282,9 +3422,16 @@ try {
   Log "time: abandoned ship checkouts done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   Clear-LaneBackups $dryRun $mirror $capSeconds $resumeAt.backup
   Log "time: lane backups done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+  $script:cleanupKind = 'other existing cleanup'
+  $t3WorktreeRoot = Join-Path $env:USERPROFILE '.t3/worktrees/t3_neon'
+  if ($test -and $env:PC_TEST_T3_WORKTREE_ROOT) { $t3WorktreeRoot = $env:PC_TEST_T3_WORKTREE_ROOT }
+  try { Clear-ClaudeScratch $temp $now.AddHours(-24) $dryRun $resumeAt.claude $capSeconds $t3WorktreeRoot }
+  catch { Log "claude scratch scan skipped ($($_.Exception.Message))" }
+  try { Write-StaleT3Worktrees $t3WorktreeRoot $now.AddHours(-24) $resumeAt.t3 $capSeconds }
+  catch { Log "T3 inventory skipped ($($_.Exception.Message))" }
   if (-not $dryRun) {
     if (-not $deepRun) { $script:resume.deep = $resumeAt.deep }
-    $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root','deep','backup')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
+    $lines = @(foreach ($k in @('lane','temp','neon','bench','shots','root','deep','backup','claude','t3')) { if ($script:resume[$k]) { "$k $($script:resume[$k])" } })
     Write-JanitorResume $resumePath ([string[]]$lines)
     # Save every scan cursor before doing mirror maintenance outside the scan budget.
     if ($trigger -eq '--nightly') { Invoke-StorageUpkeep $root $now $false }
