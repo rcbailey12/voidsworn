@@ -79,7 +79,7 @@ for case in ('into_ship', 'no_break_lines', 'empty_break_lines', 'bad_longitudin
     if not made:
         ok = False; print(f'BAD  {case}: this break could not be made on this build, so the case proves nothing', flush=True); continue
     sys.argv = ['blender', '--', os.path.join(out, f'audit_{case}.json')]
-    try: runpy.run_path(AUDIT, run_name='__main__'); code = 0
+    try: runpy.run_path(AUDIT, run_name='__main__', init_globals={"AUDIT_SELFTEST": True}); code = 0
     except SystemExit as e: code = e.code or 0
     au = json.load(open(os.path.join(out, f'audit_{case}.json'))); said = json.dumps(au.get('failures', []) + au.get('problems', []))
     if case in ('machine_across', 'structure_across'):
