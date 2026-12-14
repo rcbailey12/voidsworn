@@ -36,7 +36,18 @@ FILES = {
     "tools/blender/kits/chorus/parts.py": "A = 1\n",
     "tools/blender/kits/shared/paint_stack.py": "import json\nX = 1\n",
     "tools/blender/kits/shared/helper_for_tests.py": "import check_export\n",
-    "tools/blender/r209/sheet_hull.py": "import kit, board_size\n",
+    "tools/blender/r209/sheet_hull.py": (
+        "import kit, board_size, os\n"
+        "def build(code):\n    if code.startswith('ithar_'):\n"
+        "        return os.path.join('..', 'kits', 'ithar', 'hull.py')\n"),
+    # issue 3935: the Glasswright kit loads only under sheet_hull's ithar_ guard; hull.py spells its stack out
+    "tools/blender/kits/ithar/hull.py": "import os\nS = os.path.join(os.path.dirname(__file__), 'stack.py')\n",
+    "tools/blender/kits/ithar/stack.py": "GLASS = 1\n",
+    "tools/recipe/ships/ithar_G1.json": json.dumps(dict(
+        ship="ithar_G1", faction="ithar", game_code="I1_23", sheet="ithar_G1", cell="G1",
+        hull="sheet_hull", bake="stack")),
+    "tools/blender/build_sheets/ships/ithar_G1.py": "KIT = 'ithar'\nLENGTH = 10\n",
+    "tools/blender/build_sheets/ships/ithar_G1_inv.py": "ROOMS = []\n",
     "tools/blender/build_sheets/board_size.py": (
         "def two_hex(c):\n    return _const('godot/rules/rules.gd', 'TWO_HEX_CLS')\n"
         "def _const(path, name):\n    return path, name\n"),
@@ -131,6 +142,42 @@ class StaleBakes(unittest.TestCase):
                                  "tools/recipe/README.md": "more\n",
                                  "tools/blender/kits/chorus/parts.py": "A = 2\n"})
         self.assertEqual(status, "CURRENT")
+
+    def test_faction_guarded_kit_load_feeds_only_that_faction(self):
+        # Issue 3935: PR 3845 touched only kits/ithar/stack.py, and Eclipse, Chorus and Hullbreakers bakes read
+        # REBAKE through sheet_hull's `if code.startswith('ithar_'):` load of kits/ithar/hull.py.
+        for rel in ("tools/blender/kits/ithar/stack.py", "tools/blender/kits/ithar/hull.py"):
+            target = self.change({rel: "GLASS = 2\n"})
+            out = self.run_tool("--pin", target, f"run@{self.base}=voidsworn_S1,ithar_G1")
+            rows = {ln.split(" | ")[1]: ln.split(" | ") for ln in out.splitlines() if ln.startswith("| run | ")}
+            self.assertEqual(rows["voidsworn_S1"][3], "CURRENT", rel)
+            self.assertEqual(rows["ithar_G1"][3], "REBAKE", rel)
+            self.assertIn(rel, rows["ithar_G1"][4])
+        out = self.run_tool("--pin", self.base, "x", "--why", "voidsworn_S1", "tools/blender/kits/ithar/hull.py")
+        self.assertIn("does not feed voidsworn_S1", out)
+
+    def test_faction_guard_reads_only_plain_picks(self):
+        import ast
+        import stale_bakes
+        kits = {"ithar", "chorus", "voidsworn"}
+
+        def guard(src):
+            return stale_bakes.faction_guard(ast.parse(src).body[0].value, kits)
+        self.assertEqual(guard("code.startswith('ithar_')"), {"ithar"})
+        self.assertEqual(guard("fac in ('chorus', 'ithar')"), {"chorus", "ithar"})
+        for src in ("not code.startswith('ithar_')", "fac != 'ithar'", "code.startswith('deathless_')", "flag"):
+            self.assertEqual(guard(src), frozenset(), src)
+
+    def test_unguarded_cross_kit_load_still_feeds_every_ship(self):
+        # kit.py runs HP = _load_kit(<kit>) at import for every sheet, so that kit's parts.py feeds every ship.
+        text = FILES["tools/blender/build_sheets/kit.py"].replace("_load_kit('voidsworn')", "_load_kit('chorus')")
+        target = self.change({"tools/blender/build_sheets/kit.py": text,
+                              "tools/blender/kits/chorus/parts.py": "A = 2\n"})
+        saved = self.change({"tools/blender/build_sheets/kit.py": text})
+        out = self.run_tool("--pin", target, f"run@{saved}=voidsworn_S1")
+        row = next(ln for ln in out.splitlines() if ln.startswith("| run | voidsworn_S1 |")).split(" | ")
+        self.assertEqual(row[3], "REBAKE")
+        self.assertIn("tools/blender/kits/chorus/parts.py", row[4])
 
     def test_check_only_module_reads_checks(self):
         status, row = self.status({"tools/recipe/check_only.py": "LIMIT = 2\n"})
