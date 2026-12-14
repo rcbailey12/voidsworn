@@ -187,6 +187,9 @@ def lower_pt(x, side, f):
 
 
 def build(K):
+    # issue 3829 (Neon's r3 look): the deck has no clean panel for the half-sun plaque (the search found a narrow strip over a
+    # seam, and the plate Neon's r2 look passed covers three window slits), so the sculpted crest carries the insignia alone
+    K.sun_plaque = False
     import bpy
     import kit as _k
     from mathutils import Vector
@@ -275,6 +278,10 @@ def build(K):
 
     # ---------------- deck: the Sear turret barbettes (superfiring pair on the centreline), the flak tubs ----------------
     def drum(name, x, y, r, z0, z1, n=16):
+        """issue 3829 (Neon's Dec 13 look: the Sear turrets sat on tall smooth grey pedestals): a forged barbette in the deck's
+        finish. A dark iron core (the old drum) clad in one proud forged armour plate per facet, each bevelled at its crown
+        with a rivet at its head and foot, a riveted bronze collar where the barbette meets the deck and a bronze bezel ring
+        seating the turret, so the mount reads as part of the riveted deck, never a smooth block"""
         rs = []
         for k, (zz, rr) in enumerate(((z0 - 0.15, r), (z1 - 0.06, r), (z1, r - 0.06))):
             rs.append([(x + rr * math.cos(2 * math.pi * i / n + math.pi / n), y + rr * math.sin(2 * math.pi * i / n + math.pi / n), zz) for i in range(n)])
@@ -288,26 +295,48 @@ def build(K):
         F.append(tuple(range(n))[::-1]); o = (len(rs) - 1) * n; F.append(tuple(range(o, o + n)))
         ob = K._obj(name, V, F, 'siron2', grp='hull')
         K.keepouts.append((Vector((x, y, z1)), r + 0.1))
+        # the armour plates: one per facet, a narrow seam between them, standing 0.035 proud, the crown bevelled back
+        PV, PF, SV, SF = [], [], [], []
+        t, gap, zb_, zt_ = 0.035, 0.035, z0 - 0.15, z1 - 0.09
+        rf = r * math.cos(math.pi / n)                      # the facet's inscribed radius
+        for i in range(n):
+            a0 = 2 * math.pi * i / n + math.pi / n; a1 = a0 + 2 * math.pi / n
+            am = (a0 + a1) / 2; nx, ny = math.cos(am), math.sin(am)
+            ux, uy = -ny, nx
+            half = r * math.sin(math.pi / n) - gap / 2
+            o_ = len(PV)
+            for (dz, dt, sh) in ((zb_, 0.0, 0.0), (zb_, t, 0.0), (zt_ - 0.02, t, 0.0), (zt_, t * 0.4, 0.012), (zt_, 0.0, 0.012)):
+                for su in (-1, 1):
+                    rr_ = rf - 0.005 + dt
+                    PV.append((x + nx * rr_ + ux * su * (half - sh), y + ny * rr_ + uy * su * (half - sh), dz))
+            # five rows of two: the loft up the plate's face, closed at both ends
+            for j in range(4):
+                PF.append((o_ + 2 * j, o_ + 2 * j + 1, o_ + 2 * j + 3, o_ + 2 * j + 2))
+            PF.append(tuple(o_ + 2 * j for j in range(5)))
+            PF.append(tuple(o_ + 2 * j + 1 for j in reversed(range(5))))
+            PF.append((o_ + 8, o_ + 9, o_ + 1, o_))
+            for zz in (zt_ - 0.06, zt_ - 0.30):   # a rivet at each plate's head and one lower, above the deck line
+                sv, sf = HP._stud((x + nx * (rf - 0.005 + t), y + ny * (rf - 0.005 + t), zz), (nx, ny, 0), 0.016)
+                o2 = len(SV); SV += sv; SF += [tuple(q + o2 for q in f) for f in sf]
+        K._obj(name + '_plates_siron', PV, PF, 'siron', grp='hull')
+        K._obj(name + '_rivets', SV, SF, 'sworn', grp='hull')
+        # the bronze bezel under the turret ring and a riveted bronze collar band low on the barbette, at deck level
+        bv, bf = HP.bronze_ring((x, y, z1 - 0.012), (0, 0, 1), r - 0.10, r + 0.01, 0.03, n=32, sink=.02)
+        K._obj(name + '_seatring', bv, bf, 'sun_bronze', grp='hull')   # not 'bezel': that names the Vigil's port bezels
         return ob
     # S8's four low deck turrets in a grid of two pairs (no tall barbettes: R185 (5), no battleship turrets): the Sear pair forward on
-    # low forged tubs at the deck edges, the spark flak pair aft on lower tubs; each pair side by side is one data.js slot
+    # low forged barbettes at the deck edges, the spark flak pair aft on lower ones; each pair side by side is one data.js slot.
+    # Issue 3829: the Sear turrets sit 0.10 lower (0.14 over the deck, was 0.24), seated on their barbettes, not perched.
     TY = 1.42
     zS, zF = {}, {}
     for side in (1, -1):
         sn = 'port' if side > 0 else 'starboard'
-        z0 = deck_z(3.4, side * TY); zS[side] = z0 + 0.24
-        K.mass('Sear turret tub, %s' % sn, drum('S8_stub_%s' % sn[0], 3.4, side * TY, 0.66, z0 - 0.62, zS[side]), 'darker iron',
-               note='a low forged tub at the deck edge, its skirt running down onto the upper facet')
+        z0 = deck_z(3.4, side * TY); zS[side] = z0 + 0.14
+        K.mass('Sear turret barbette, %s' % sn, drum('S8_stub_%s' % sn[0], 3.4, side * TY, 0.66, z0 - 0.62, zS[side]), 'darker iron',
+               note='a low forged barbette at the deck edge clad in riveted armour plates, its skirt running down onto the upper facet')
         z0 = deck_z(0.6, side * TY); zF[side] = z0 + 0.1
-        K.mass('Flak tub, %s' % sn, drum('S8_ftub_%s' % sn[0], 0.6, side * TY, 0.5, z0 - 0.62, zF[side], n=8), 'darker iron',
-               note='an octagonal forged tub at the deck edge, lower than the Sear tubs')
-    for x, y, r, z1 in [(3.4, s_ * TY, 0.66, zS[s_]) for s_ in (1, -1)]:
-        for k in range(10):
-            a = 2 * math.pi * (k + 0.5) / 10
-            if (y > 0 and math.sin(a) < -0.5) or (y < 0 and math.sin(a) > 0.5):
-                continue
-            K.rib('S8_tubrib_%s_%d' % ('p' if y > 0 else 's', k), [(x + (r + 0.005) * math.cos(a), y + (r + 0.005) * math.sin(a), z1 - 0.5),
-                                                                   (x + (r + 0.005) * math.cos(a), y + (r + 0.005) * math.sin(a), z1 - 0.08)], w=0.07, t=0.05, m='sworn')
+        K.mass('Flak barbette, %s' % sn, drum('S8_ftub_%s' % sn[0], 0.6, side * TY, 0.5, z0 - 0.62, zF[side], n=8), 'darker iron',
+               note='an octagonal forged barbette at the deck edge, lower than the Sear barbettes, clad like them')
     K.mark('barbettes', 'tier', ['face', 'roof', 'opening'])
     for side in (1, -1):
         K.gun('T%d' % (1 if side > 0 else 2), (3.4, side * TY, zS[side]), 0, 5, barrels=1, cal=0.125, blen=0.66, size=1.12, slot='T', weapon='turret', inv='sear_turrets',
@@ -548,6 +577,8 @@ def build(K):
     # ---------- changed from the picture (designer's decisions, R207, R233, R236) ----------
     K.change('The forked prow is replaced by a forged spearhead: one point at mid height, diamond in section, a raised centre ridge and two layers of cheek plates along its upper facets', 'Ryan, Nov 12 (R232, pack.md question 1): "It shouldn\'t be the same shape for everything"; the Daybreak carries no lance, so no lance recess; the point at mid height with matching upper and lower facets is a blade, never a ship\'s stem (factions.md Never)')
     K.change('Five broadside ports a side, not seven', 'data.js hbattery fires 5 shots a volley; seven single guns would leave two silent on every volley (R241, the SPLIT rule); five heavy single guns all fire every volley')
+    K.change('The Sear turrets sit 0.10 lower on forged barbettes clad in one riveted armour plate per facet, a bronze bezel under each turret ring; the flak barbettes are clad the same way',
+             'issue 3829: Neon\'s Dec 13 look found the turrets perched on tall smooth grey pedestals beside the riveted deck (R558); the barbettes now wear the deck\'s finish')
     K.change('S8\'s four low deck turrets kept in its grid of two pairs, each pair one data.js slot: the two Sear turrets forward with one heavy emitter each, the two spark flak twins aft, all on low tubs at the deck edges', 'data.js ascendant carries one turret slot (2 shots) and one flak slot (3 shots); four twin turrets would be extra weapons or silent barrels (R241). Two single-emitter Sear turrets fire one shot each every volley; two flak twins share 3 shots over 4 barrels and both fire every volley (weapon_match SPLIT). The emitters are short enough that a pair trained at each other never meets (the fit check\'s SWEEP)')
     K.change('S8\'s radiator bank (upright ember bars in two wide wedges either side of the spine, rising to the stern end) becomes one row of seven radiator spires on the centreline spine block, tallest at the middle of the row, each its own profile (blade, raked, stepped, twin), each a stack of flat radiator fins glowing ember between iron posts', 'factions.md: "a row of tall radiator spires along the spine, tallest amidships"; Ryan, Nov 12 (R232): "not exactly the same shape for every ship". Upright panels read as organ pipes from the beam and shards from above in the first render; flat fins read as radiators from the battle camera and from above. The ember glow and the line\'s place in the stern half are S8\'s')
     K.change('The spires stand aft of every turret and rise toward the middle of the row', 'so both turret pairs fire aft past and over the whole line (the fit check\'s ARC test); the spires are broad finned radiators, never masts, so nothing reads as a gun aimed through a mast (R240)')
@@ -574,7 +605,7 @@ def build(K):
     K.change('The ember is in the fin slats, not a whole lit tower (R331, issue 1158)', 'The shared Sunward spire option radiator(..., glow=\'slats\'): first three to five glowing fins over a dark core (Nov 19), then from R347 (PR 1164, Nov 20) the core lit the full height between dark iron ribs 0.15 apart, as on the Warden. Warden, Vigil and the later Sunward builds use the same option (R333)')
     K.change('Modelled plates: sleek triangles on the spearhead\'s facets and cheek plates, ordered rows of forged plates elsewhere', 'paint direction sunward.md (R243, "more triangle sleek panels") asks for triangles on the flat fields; modelled on the deck in the first render they read as rows of letters at a distance, so the deck keeps forged rows and the Sunward paint stack lays its triangles there')
     K.open_item('The belly is designed here; S8 shows no underside')
-    K.open_item('Frost-white markings and the half-sun crest are paint (the Sunward stack, a later job), not modelled')
+    K.open_item('Frost-white markings are paint (the Sunward stack, a later job), not modelled; the half-sun is the sculpted crest alone here: no clean deck panel for the modelled plaque (kit warm_shell, issue 3829)')
 
 
 INV_NOTES = {}

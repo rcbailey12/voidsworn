@@ -71,7 +71,7 @@ STRUCTURE = {'bow/top': 3, 'bow/side': 2, 'mid/top': 4, 'mid/side': 4, 'stern/to
 STRUCTURE_NOTE = ('Vigil sheet: bow, the spearhead, the centre ridge and the lance; midships, the body, the two gun rows and the centre ridge; stern, '
                   'the body, the spine block, the spires, the two drums and bells')
 LEFT_PLAIN = [
-    'Frost-white markings, the half-sun crest, soot and wear: surface texture, painted by the Sunward paint stack, not modelled.',
+    'Frost-white markings, soot and wear: surface texture, painted by the Sunward paint stack, not modelled.',
     'The flame plumes the sheet draws at the bells: in game the bells glow ember and the game draws the plume.',
 ]
 INV_NOTES = {}

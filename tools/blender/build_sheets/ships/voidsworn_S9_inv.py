@@ -66,7 +66,7 @@ STRUCTURE = {'bow/top': 3, 'bow/side': 3, 'mid/top': 4, 'mid/side': 4, 'stern/to
 STRUCTURE_NOTE = ('Warden sheet: bow, the spearhead, its centre ridge and the casemate; midships, the body, the centre rail and the two flak tub '
                   'pairs (one pair tabled); stern, the body, the spine block, the spires, the two drums and bells')
 LEFT_PLAIN = [
-    'Frost-white markings, the half-sun crest, soot and wear: surface texture, painted by the Sunward paint stack (stage 5), not modelled.',
+    'Frost-white markings, soot and wear: surface texture, painted by the Sunward paint stack (stage 5), not modelled.',
     'The concept\'s small panels and window dots along the hull are the paint stack\'s plate pattern and the band louvres; no portholes (factions.md).',
 ]
 INV_NOTES = {'bow_plates': 'the cheek plates are themselves the forged layer on the spearhead (built, shaped, with bevels); their faces are too narrow '
