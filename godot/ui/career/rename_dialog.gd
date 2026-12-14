@@ -7,6 +7,7 @@ signal closed
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: the shared ui cues
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")   # issue 3894: the Tier 3 frame, buttons and keycap (R585)
 const INK := UiF2.TROUGH_BG
 const IRON := UiF2.OBSIDIAN_BG
 const IRON3 := UiF2.STEEL_BORDER
@@ -104,7 +105,7 @@ func _build(name_text: String) -> void:
 	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(cc)
 	var box := PanelContainer.new()
-	UiF2.style_panel(box, UiF2.VAR_MODAL, k, 24.0, 20.0)
+	T3.frame(box, T3.IDENTITY, k)
 	cc.add_child(box)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", px(12))
@@ -144,6 +145,9 @@ func _build(name_text: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", px(10))
 	row.alignment = BoxContainer.ALIGNMENT_END
+	var esc := T3.keycap("Esc", k)
+	esc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(esc)
 	var keep := _btn("Keep the name", _close, semi, false)
 	Kit.wire_sound(keep, "back")
 	row.add_child(keep)
@@ -153,10 +157,14 @@ func _build(name_text: String) -> void:
 	v.add_child(row)
 
 
+# Keep the name is a kit command button (Esc's keycap beside it); Rename is the dialog's one ember-barred primary.
 func _btn(txt: String, cb: Callable, _f: Font, primary: bool) -> Button:
 	var b := Button.new()
 	b.text = txt
-	UiF2.style_button(b, "primary" if primary else "secondary", k, 18.0, "primary" if primary else "back")
+	if primary:
+		T3.primary(b, k, 18)
+	else:
+		T3.button(b, k, "cmd", 18)
 	Kit.set_text_role(b, "Modals", "action", k)
 	b.pressed.connect(cb)
 	return b

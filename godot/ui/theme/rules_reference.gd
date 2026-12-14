@@ -2,11 +2,14 @@ extends RefCounted
 # Issue 1454 part REF-1: the in-game rules reference. Every number on the page is read from the live rules tables
 # (res://rules/data/tables.json) through the rules port itself (Rules.derive, Rules.nameWeapons, the same calls a battle
 # makes), never typed here. The page sits in How to play under "Rules reference". It uses the shared orders kit roles
-# (screen "Help"); the Tier 3 Settings and utility pass (issue 3808 kit) restyles it with the rest of the utility screens.
+# (screen "Help") for its words. Issue 3894 run 1 (R585): its section heads and row hairlines are the Tier 3 kit's
+# (T3.section_head over a fine engraved tick rule, the setting row's hairline), the utility style. The How to play frame
+# and topic tabs around it live in campaign_ui.gd and move to the kit when the open desk, shipyard and map PRs land.
 
 const Rules := preload("res://rules/rules.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 
 const TOPIC := "Rules reference"
 
@@ -272,7 +275,7 @@ static func _row(parent: Control, row: Array, k: float) -> void:
 # A faint hairline between two rows, so a name tracks across to its value (issue 1454 run 1b, Neon).
 static func _divider(parent: Control, k: float) -> void:
 	var d := ColorRect.new()
-	d.color = Color(GS.SHEET_HAIR, 0.6)
+	d.color = Color(T3.colour(&"edge"), 0.55)   # the kit's setting row hairline
 	d.custom_minimum_size = Vector2(0, maxi(1, Kit.px(1, k)))
 	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	d.set_meta("rules_divider", true)
@@ -294,7 +297,13 @@ static func build(parent: VBoxContainer, k: float, open_all := false) -> void:
 		return
 	Kit.append_text(parent, "Every number here comes from the game's own rules tables.", "Help", "body", k)
 	for sec in secs:
-		parent.add_child(Kit.section(str(sec["title"]), k))
+		var gap := Control.new()   # air above each kit section head, so a section reads as its own block
+		gap.custom_minimum_size.y = Kit.px(10, k)
+		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		parent.add_child(gap)
+		var head := T3.section_head(str(sec["title"]), k)
+		head.set_meta("rules_section", str(sec["title"]))
+		parent.add_child(head)
 		if str(sec["lead"]) != "":
 			Kit.append_text(parent, str(sec["lead"]), "Help", "detail", k)
 		_rows(parent, sec["rows"], k)
