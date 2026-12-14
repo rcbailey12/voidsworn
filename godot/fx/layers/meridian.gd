@@ -38,7 +38,7 @@ const TICK_POWER := [1.35, 1.02, 0.72, 0.48]         # monotonically decaying el
 const TICK_LIFE := [0.88, 0.76, 0.64, 0.52]          # monotonically decaying bolt duration scale per beat (run 9)
 const TICK_GAP_CAP := [0.82, 0.70, 0.0, 0.0]         # max cross-gap distance per beat (share of beam W); 0 = torn-face only
 const TICK_CROSS_SLOTS := [2, 1, 0, 0]               # max close-gap bolts per beat before remaining slots hug torn faces
-const TICK_FACE_SPAN := [0.58, 0.48, 0.38, 0.30]     # preferred max localized same-face arc span (share of beam W)
+const TICK_FACE_SPAN := [0.58, 0.48, 0.40, 0.35]     # hard limit for same-face arcs (share of beam W)
 const TICK_GAP_MAX_SHARE := 0.82                     # hard ceiling on any late-tick cross-gap bridge (share of beam W)
 const FACE_POPS := [0.45, 0.72, 1.05, 1.40, 1.80, 2.20]   # torn-face capacitor pops after the arcs start (seconds)
 # Issue 3139 run 8: 4 staggered split bolts fanning across and slightly proud of the parting cut so the discharge reads
@@ -116,7 +116,7 @@ static func card(fx, src, layer: String, p: Vector3, axis: Vector3, at: float, w
 		velocity, frame, true)
 	if pic == null: return null
 	var m := pic.material_override as ShaderMaterial
-	m.set_shader_parameter("pic_shape", Vector2(clampf(stretch, 0.3, 1.0), -1.0 if flip_y else 1.0))
+	m.set_shader_parameter("pic_shape", Vector2(clampf(stretch, 0.0 if layer == "arc" else 0.3, 1.0), -1.0 if flip_y else 1.0))
 	m.set_shader_parameter("pic_spin", spin)
 	pic.set_meta("meridian_layer", layer)
 	return pic
@@ -231,7 +231,8 @@ static func split(fx, s, p: Vector3, away: Vector3, soft: bool, frame, reach: fl
 
 ## A capacitor pop: Stage 2 scaled death_meridian_arc_blast for chain blasts, wreck pops and cook-offs of a
 ## Meridian hull. `beat` scales it like the core card's beat. No legacy glow ball or hairline stub overlay.
-static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = null, beat := 1.0) -> void:
+static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = null, beat := 1.0,
+		anchor: Node3D = null, heat := 1.0) -> void:
 	var L: float = src.hull.L
 	var W: float = src.hull.W
 	var b := clampf(beat, 0.25, 1.0)
@@ -247,8 +248,12 @@ static func pop(fx, src, p: Vector3, n: Vector3, at: float, soft: bool, frame = 
 	var booked: bool = not soft and not low_q and not bool(fx.reduce_flashing) \
 		and fx.flash_ok(at, p, fp.x, fp.y, POP_BLAST_LIFE, false, fp.z)
 	var effective_soft := not booked
-	DEATH_VFX.emit_meridian_blast(fx, src, p, along, at, extent, floor_px, 4.2 if not effective_soft else 2.2,
-		effective_soft, frame, b, null, "meridian_pop", POP_BLAST_LIFE)
+	var pic := DEATH_VFX.emit_meridian_blast(fx, src, p, along, at, extent, floor_px, 4.2 if not effective_soft else 2.2,
+		effective_soft, frame, b, anchor, "meridian_pop", POP_BLAST_LIFE)
+	if pic != null and heat < 1.0:
+		var mat := pic.material_override as ShaderMaterial
+		mat.set_shader_parameter("afterglow", heat)
+		mat.set_shader_parameter("intensity", float(mat.get_shader_parameter("intensity")) * heat)
 
 
 ## Authored pre-split tell beat on the hull's exact cut seam: scaled Stage 2 death_meridian_arc_blast pop
@@ -298,6 +303,47 @@ static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
 	var fv := parent_v + 1 + int(_r(a + b, 15, 0.0, 2.999))
 	arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.020, fd.length() / ARC_REACH, 0.72, false, null, 0.52,
 		_seen(fx, fd), 0.0, fv, _r(b, 16, 0.0, 1.0) > 0.5)
+
+
+# Keep both sockets live for the entire exposure, including the frame a
+# moving piece takes the link out of range. Generation guards pooled reuse.
+static func pin(fx, pic: MeshInstance3D, a: Node3D, p: Vector3, b: Node3D, q: Vector3,
+		cap: float, cable := false) -> void:
+	var links: Array = fx.dstate.get_or_add("death_links", [])
+	links.append({"pic": weakref(pic), "gen": int(pic.get_meta("pic_gen")), "a": weakref(a), "b": weakref(b),
+		"p": a.to_local(p), "q": b.to_local(q), "cap": cap, "cable": cable})
+
+
+static func update_links(fx) -> void:
+	var links: Array = fx.dstate["death_links"]
+	for i in range(links.size() - 1, -1, -1):
+		var link: Dictionary = links[i]
+		var pic := link.pic.get_ref() as MeshInstance3D
+		if not is_instance_valid(pic) or pic.get_meta("pic_gen") != link.gen or not pic.get_meta("pic_live"):
+			links.remove_at(i)
+			continue
+		var a := link.a.get_ref() as Node3D
+		var b := link.b.get_ref() as Node3D
+		if not is_instance_valid(a) or not is_instance_valid(b) or not a.is_inside_tree() or not b.is_inside_tree():
+			fx.free_picture(link.pic, link.gen)
+			links.remove_at(i)
+			continue
+		var p := a.to_global(link.p)
+		var d := b.to_global(link.q) - p
+		if d.length() > float(link.cap) or d.length() < 0.0001:
+			fx.free_picture(link.pic, link.gen)
+			links.remove_at(i)
+			continue
+		pic.global_position = p + d * 0.5
+		var mat := pic.material_override as ShaderMaterial
+		if link.cable:
+			mat.set_shader_parameter("span", d)
+		else:
+			mat.set_shader_parameter("extent", d.length() / ARC_REACH)
+			mat.set_shader_parameter("tear_normal", d.normalized())
+			var shape: Vector2 = mat.get_shader_parameter("pic_shape")
+			mat.set_shader_parameter("pic_shape", Vector2(_seen(fx, d), shape.y))
+	if links.is_empty(): fx.dstate.erase("death_links")
 
 
 ## Late decaying arcs across close torn faces (within TICK_GAP_CAP) or localized on each sheared face, plus face pops.
@@ -372,23 +418,16 @@ static func _same_face_pair(sites: PackedVector3Array, max_span: float, min_span
 	var n := sites.size()
 	if n < 2: return []
 	var compact: Array = []
-	var fallback: Array = []
 	for i in n:
 		for j in range(i + 1, n):
 			var dist := sites[i].distance_to(sites[j])
-			if dist < min_span: continue
+			if dist < min_span or dist > max_span: continue
 			var rec := {"a": sites[i], "b": sites[j], "dist": dist}
-			fallback.append(rec)
-			if dist <= max_span:
-				compact.append(rec)
+			compact.append(rec)
 	if not compact.is_empty():
 		var base := int(_r(hint, seed_k, 0.0, 0.999) * compact.size())
 		var stride := maxi(1, int(floor(float(compact.size()) / 2.0)))
 		var pick: Dictionary = compact[posmod(base + face_slot * stride, compact.size())]
-		return [pick["a"], pick["b"]]
-	if not fallback.is_empty():
-		fallback.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return float(x["dist"]) < float(y["dist"]))
-		var pick: Dictionary = fallback[posmod(face_slot, mini(fallback.size(), 2))]
 		return [pick["a"], pick["b"]]
 	return []
 
@@ -454,6 +493,12 @@ static func _tick_bolt(fx, s, ra: WeakRef, rb: WeakRef, ti: int, slot: int, coun
 	var pic := arc_card(fx, null, (a + b) * 0.5, d, fx.now, dist / ARC_REACH, power, soft, null, life_scale,
 		_seen(fx, d), spin, ti + slot, flip)
 	if pic != null:
+		pin(fx, pic, node_a, a, node_b, b, gap_cap if is_cross else float(TICK_FACE_SPAN[idx]) * W)
+		# Thin the discharge without pulling its ends off the two contacts.
+		var mat := pic.material_override as ShaderMaterial
+		var shape: Vector2 = mat.get_shader_parameter("pic_shape")
+		shape.y *= sqrt(float(TICK_POWER[idx]) / float(TICK_POWER[0]))
+		mat.set_shader_parameter("pic_shape", shape)
 		pic.set_meta("meridian_tick_idx", ti)
 		pic.set_meta("meridian_tick_mode", "cross_gap" if is_cross else "same_face")
 		pic.set_meta("meridian_tick_a", a)
@@ -478,5 +523,6 @@ static func _face_pop(fx, s, ref: WeakRef, i: int) -> void:
 	var frame: Transform3D = (node as Node3D).global_transform * Transform3D(Basis.IDENTITY, -((node as Node3D).get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var tear: Vector3 = (node as Node3D).get_meta("tear_n", Vector3.ZERO)
 	var n := ((node as Node3D).global_basis * tear).normalized() if tear.length_squared() > 1e-6 else frame.basis.y.normalized()
-	pop(fx, s, p, n, fx.now, false, frame, 0.55)
+	var heat := exp(-float(FACE_POPS[i]) * 0.55)
+	pop(fx, s, p, n, fx.now, true, frame, 0.66 * sqrt(heat), node, heat)
 	(s.get_meta("death_face_pops", []) as Array).append(fx.now)

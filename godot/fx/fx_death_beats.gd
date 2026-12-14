@@ -1,8 +1,7 @@
 extends RefCounted
 # Issue 1586 (Neon's Nov 21-22 death and hull FX audit): more death variety without per-ship bakes. A death is now
 # faction tell x kill cause x hull tier archetype x what stays after. fx_death.gd keeps the break itself; this file adds the
-# one-shot beats on top, all from the shared pools (fx.spr, fx.spark, fx.rib, fx.shd, fx.light), so no
-# death adds a node, a material or a per-frame mesh. View only: the rules never see any of it.
+# one-shot beats using shared baked layers and pooled artwork. View only.
 #
 #   kill cause (on the death frame, fx_death._death_inner and _hulk):
 #     flay   gauss or doom: gas jets punch out along the shot line, spall at the entry and the exit, extra shreds at the break
@@ -21,7 +20,10 @@ extends RefCounted
 
 const LOOK := preload("res://fx/faction_look.gd")
 const DEBRIS := preload("res://fx/layers/debris.gd")
-const SH := preload("res://fx/fx_shaders.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
+const MERIDIAN := preload("res://fx/layers/meridian.gd")
+const LOOM := preload("res://assets/fx/parting_loom.svg")
+const SPLINTER := preload("res://assets/fx/core_splinter.svg")
 const ARCH_TORCH := 0      # about 25%: the drive over-flares for 0.6 s and drives the hull into an arcing spiral
 const ARCH_SNAP := 1       # about 30%: a sharp mid-hull flash and 2 or 3 spinning pieces thrown clean apart
 const ARCH_ROLL := 2       # about 25%: a hard roll, a bright flank vent jet, a dead tumble, no big fireball
@@ -29,6 +31,87 @@ const ARCH_POP := 3        # about 20%: a compact faction pop
 const ARCH_NAMES := ["torch", "snap", "roll", "pop"]
 const AFTER_FROM := 3.0    # the afterlife's quiet pops: from this many seconds after the break...
 const AFTER_TO := 10.0     # ...to this
+
+
+# One pooled material for both painted masks. The loom's X axis is the actual 3D socket
+# separation, including depth. Only its transverse axis faces the camera.
+const DETAIL := """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, blend_add;
+global uniform float scene_t;
+global uniform float fx_gain;
+uniform sampler2D artwork : source_color, filter_linear, repeat_disable;
+uniform vec4 tint : source_color;
+uniform vec3 span;
+uniform vec3 velocity;
+uniform vec2 sizes;
+uniform float born;
+uniform float lifetime;
+uniform float spin;
+varying float fade;
+void vertex() {
+	float age = clamp((scene_t - born) / lifetime, 0.0, 1.0);
+	vec3 p = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz + velocity * age * lifetime, 1.0)).xyz;
+	vec3 axis = (VIEW_MATRIX * vec4(span, 0.0)).xyz;
+	bool cable = length(axis) > 0.0001;
+	float width = mix(sizes.x, sizes.y, age);
+	vec2 right = cable && length(axis.xy) > 0.0001 ? normalize(axis.xy) : vec2(cos(spin), sin(spin));
+	p += VERTEX.x * (cable ? axis : vec3(right * width, 0.0));
+	p.xy += VERTEX.y * vec2(-right.y, right.x) * width;
+	POSITION = PROJECTION_MATRIX * vec4(p, 1.0);
+	fade = step(born, scene_t) * (1.0 - smoothstep(cable ? 0.91 : 0.48, 1.0, age));
+}
+void fragment() {
+	vec4 art = texture(artwork, UV);
+	ALBEDO = art.rgb * tint.rgb * fx_gain;
+	ALPHA = art.a * tint.a * fade;
+}
+"""
+
+
+static func detail(fx, p: Vector3, at: float, life: float, col: Color, power: float, sizes: Vector2,
+		velocity := Vector3.ZERO, span := Vector3.ZERO) -> MeshInstance3D:
+	var pic: MeshInstance3D = fx.picture("death_detail", fx.mat.bind(DETAIL, 2), "DeathDetail")
+	fx.later(at + life, fx.free_picture.bind(weakref(pic), int(pic.get_meta("pic_gen"))))
+	pic.global_position = p
+	pic.extra_cull_margin = sizes.x + sizes.y + span.length() + velocity.length() * life
+	var mat := pic.material_override as ShaderMaterial
+	mat.set_shader_parameter("artwork", SPLINTER if span.is_zero_approx() else LOOM)
+	mat.set_shader_parameter("span", span)
+	mat.set_shader_parameter("velocity", velocity)
+	mat.set_shader_parameter("sizes", sizes)
+	mat.set_shader_parameter("spin", fposmod(p.x * 2.3 + p.z, TAU))
+	mat.set_shader_parameter("born", at)
+	mat.set_shader_parameter("lifetime", life)
+	mat.set_shader_parameter("tint", Color(col, minf(power, 0.65) if fx.reduce_flashing else power))
+	return pic
+
+
+# Cycles droplets have their origin at the socket. One card carries the whole spray.
+static func spray(fx, s, p: Vector3, axis: Vector3, at: float, width: float, power: float,
+		parent: Node3D = null, velocity := Vector3.ZERO) -> void:
+	if s != null and s.faction in ["ithar", "chorus"]: return
+	var faction: String = s.faction if s != null else "voidsworn"
+	var pic := PILOT.draw(fx, PILOT.HIT, "sparks", p, axis, at, width, 0.34, power, 0.0,
+		fx.reduce_flashing, null, parent, velocity, null, true, true)
+	if pic != null:
+		var mat := pic.material_override as ShaderMaterial
+		mat.set_shader_parameter("metal_mote_tint", fx.spark_colour(faction, fx.SparkRole.DEATH))
+		mat.render_priority = 2
+
+
+# Power drops fastest. The last glints remain large enough to read but farther apart.
+static func heat(age: float) -> float:
+	return exp(-maxf(age, 0.0) * 0.41)
+
+
+static func release_count(maximum: int, age: float) -> int:
+	return ceili(maximum * heat(age))
+
+
+static func _face(node: Node3D, slot := 0) -> Vector3:
+	var sites: PackedVector3Array = node.get_meta("arc_sites", PackedVector3Array())
+	return node.to_global(sites[posmod(slot, sites.size())]) if not sites.is_empty() else Vector3.INF
 
 
 static func note(s, beat: String) -> void:
@@ -155,9 +238,7 @@ static func _jet(fx, s, lp: Vector3, dw: Vector3, _glow: Color, entry: bool) -> 
 	for j in 5:
 		_wisp(fx, s, p, fx.now + j * 0.03, 0.55, L * 0.045, fx.rcone(dw, 0.12) * L * (0.9 - j * 0.1), 0.5, frame)
 	var away: Vector3 = -dw if entry else dw
-	for j in 8:
-		fx.spark(p, fx.now + fx.rng.randf() * 0.04, 0.3 + fx.rng.randf() * 0.2, s.faction, 4.0, 0.05, maxf(L * 0.003, 0.03),
-			fx.rcone(away, 0.5) * L * fx.rng.randf_range(0.5, 1.0), 1.2, 0.0, 0.0, fx.SparkRole.DEATH)
+	spray(fx, s, p, away, fx.now, L * 0.38, 2.2)
 
 
 static func _wisp(fx, s, p: Vector3, t: float, life: float, reach: float, vel: Vector3, density: float, frame = null) -> void:
@@ -196,15 +277,11 @@ static func _ram(fx, s, T: float) -> void:
 		fx.record_surface_origin(s, "death debris", p, s.xf())
 	var wet: bool = int(s.fac.get("wound_kind", 0)) == 1
 	var col: Color = s.fac.damage_glow if wet else fx.spark_colour(s.faction, fx.SparkRole.DEATH)
-	for j in 26:
-		var d: Vector3 = fx.rdir()
-		d = (d - dw * d.dot(dw) * 0.8).normalized()
-		if wet:   # the Chorus tears, it does not spark: wet flecks along the hide
-			if j % 2 == 0:
-				debris(fx, s, p, T + fx.rng.randf() * 0.12, 0.5, d * L * fx.rng.randf_range(0.2, 0.5), L * 0.018, 0.0)
-			continue
-		fx.spark(p, T + fx.rng.randf() * 0.12, 0.25 + fx.rng.randf() * 0.3, s.faction, 5.0, 0.06, maxf(L * 0.003, 0.03),
-			d * L * fx.rng.randf_range(0.4, 1.0), 1.5, 0.0, 0.0, fx.SparkRole.DEATH)
+	if wet:
+		for j in 13:
+			debris(fx, s, p, T + fx.rng.randf() * 0.12, 0.5, fx.rdir() * L * fx.rng.randf_range(0.2, 0.5), L * 0.018, 0.0)
+	else:
+		spray(fx, s, p, -dw, T, L * 0.46, 3.0)
 	for j in 3:
 		debris(fx, s, p, T + j * 0.04, 1.8, fx.rcone(-dw, 0.7) * L * 0.12, L * 0.006, 0.6)
 	fx.light(p, T, 0.25, 2.5, col, 1)
@@ -229,10 +306,8 @@ static func _tidal(fx, s, T: float, cut_at: float) -> void:
 	var gold := LOOK.core(s.faction).lerp(Color.WHITE, 0.55)
 	var L: float = h.L
 	fx.light(p, T + 0.1, maxf(cut_at, 0.6), 3.0, gold, 1)
-	fx.spr(p, T + 0.1, maxf(cut_at, 0.6), gold, 1.2, L * 0.05, L * 0.12, 18)
-	for j in 14:
-		fx.spark(p, T + 0.1 + j * maxf(cut_at, 0.6) / 14.0, 0.6, s.faction, 3.0, 0.08, maxf(L * 0.003, 0.03),
-			fx.rcone(to_sun, 0.35) * L * 0.6, 0.2, 0.0, 0.0, fx.SparkRole.DEATH)
+	detail(fx, p, T + 0.1, maxf(cut_at, 0.6), gold, 1.2, Vector2(L * 0.05, L * 0.12))
+	spray(fx, s, p, to_sun, T + 0.1, L * 0.45, 2.2)
 
 
 # A small hull rolling over vents hard from one flank.
@@ -286,7 +361,7 @@ static func _corridors(fx, s, ref: WeakRef) -> void:
 		var last := 0.6 + 1.4 * float(i) / 5.0
 		if fx.reduce_flashing:
 			# Reduced Flashing (Neon on PR 1666): no 5 to 11 Hz stutter; each light holds, then fades once over 1.5 s
-			fx.spr(node.global_transform * lp, fx.now, last + 1.5, col, 0.7, h.L * 0.006, h.L * 0.006, 18)
+			detail(fx, node.to_global(lp), fx.now, last + 1.5, col, 0.7, Vector2.ONE * h.L * 0.012)
 			continue
 		var t := 0.0
 		while t < last:
@@ -294,7 +369,7 @@ static func _corridors(fx, s, ref: WeakRef) -> void:
 			fx.later(fx.now + t, func l_corridor() -> void:
 				var nd := ref.get_ref() as Node3D
 				if is_instance_valid(nd):
-					fx.spr(nd.global_transform * lp, fx.now, on, col, 0.9, h.L * 0.006, h.L * 0.006, 18))
+					detail(fx, nd.to_global(lp), fx.now, on, col, 0.9, Vector2.ONE * h.L * 0.012))
 			t += on + 0.04 + fx.rng.randf() * 0.18
 	note(s, "corridors")
 
@@ -305,12 +380,10 @@ static func _beacon(fx, s, ref: WeakRef) -> void:
 		return
 	var h = s.hull
 	var top: Dictionary = h.ray(h.c + Vector3.UP * (h.H + h.L * 0.2), Vector3.DOWN)
-	var p: Vector3 = node.global_transform * (top.get("p", h.c) as Vector3)
-	var col: Color = s.fac.damage_glow
-	if fx.reduce_flashing:
-		fx.spr(p, fx.now, 0.9, col, 0.6, h.L * 0.008, h.L * 0.010, 18)   # a slow soft pulse
-	else:
-		fx.spr(p, fx.now, 0.22, col, 1.4, h.L * 0.008, h.L * 0.012, 18)
+	if top.is_empty(): return
+	var calm: bool = fx.reduce_flashing
+	detail(fx, node.to_global(top.p), fx.now, 0.9 if calm else 0.22, s.fac.damage_glow,
+		0.6 if calm else 1.4, Vector2(0.016, 0.024) * h.L)
 	note(s, "beacon")
 
 
@@ -331,7 +404,7 @@ static func corkscrew(fx, s, p: Vector3, frame: Transform3D) -> void:
 		_wisp(fx, s, p, fx.now + u * 0.35, life, L * 0.14, vel, 0.4, frame)
 	for j in 2:
 		debris(fx, s, p, fx.now, 1.2, (fwd + fx.rdir() * 0.6).normalized() * L * 0.8, L * 0.04, 0.4, 6.0, 0.3, 0.6)
-		fx.spark(p, fx.now, 0.35, s.faction, 2.0, 0.04, L * 0.02, fx.rdir() * L * 0.7, 1.0, 0.0, 0.0, fx.SparkRole.DEATH)
+	spray(fx, s, p, fwd, fx.now, L * 0.65, 1.3)
 
 
 # ---------------------------------------------------------------- the break
@@ -378,14 +451,12 @@ static func on_break(fx, s, wreck: Dictionary, cause: String, center: Vector3, x
 static func roll_end(fx, s, p: Vector3, inherited: Vector3) -> void:
 	var L: float = s.hull.L
 	var col: Color = _col(s, "spark", LOOK.core(s.faction))
-	for k in 10:
-		fx.spark(p, fx.now, 0.4, s.faction, 3.0, 0.04, maxf(L * 0.004, 0.03), inherited * 0.5 + fx.rdir() * L * 0.6, 1.2, 0.0, 0.0, fx.SparkRole.DEATH)
+	spray(fx, s, p, Vector3.UP, fx.now, L * 0.42, 2.0, null, inherited * 0.5)
 	# a short counted flash (the staging rule's core beat, small), refused in calm mode like every other
 	if fx.flash_at(p, fx.now, L * 0.45, 40.0, 0.10):
 		fx.light(p, fx.now, 0.10, 2.5, col, 1)
-		var kind: int = fx.HOT_FLECK_SPRITE if s.faction in ["voidsworn", "corsair"] else SH.TICK_EMBER
-		if s.faction != "ithar": fx.spr(p, fx.now, 0.12, col.lerp(Color.WHITE, 0.5), 2.0, L * 0.05, L * 0.12, kind)
-		else: fx.rng.randf()
+		if s.faction != "ithar":
+			detail(fx, p, fx.now, 0.12, col.lerp(Color.WHITE, 0.5), 2.0, Vector2(0.05, 0.12) * L)
 	note(s, "roll_end")
 
 
@@ -402,17 +473,18 @@ static func spawn_shreds(fx, s, p: Vector3, vel: Vector3, n: int) -> void:
 # Sunward: the hot iron seams tick and spit embers for 4 to 6 s after the split.
 static func _embers(fx, s, nodes: Array, T: float) -> void:
 	note(s, "embers")
-	var n := 6
-	for j in n:
-		if nodes.is_empty():
-			break
+	for j in 6:
+		if nodes.is_empty(): break
 		var ref := weakref(nodes[j % nodes.size()])
-		fx.later(T + 0.6 + fx.rng.randf_range(0.0, 5.0), func l_ember() -> void:
+		var age: float = 0.6 + j * 0.70 + 0.04 * j * j + fx.rng.randf_range(0.0, 0.25)
+		fx.later(T + age, func l_ember() -> void:
 			var nd := ref.get_ref() as Node3D
 			if not is_instance_valid(nd): return
-			var p: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
-			for k in 3:
-				fx.spark(p, fx.now + k * 0.03, 0.4, s.faction, 3.0, 0.03, maxf(s.hull.L * 0.002, 0.02), fx.rdir() * s.hull.L * 0.12, 1.5, 0.0, 0.0, fx.SparkRole.DEATH))
+			var h := heat(fx.now - T)
+			for k in release_count(3, fx.now - T):
+				var p := _face(nd, j + k)
+				if p.is_finite():
+					spray(fx, s, p, nd.global_basis.y, fx.now, s.hull.W * 0.40 * sqrt(h), 2.6 * h, nd))
 
 
 # Navy: every window and light stays on through the tell, then all die on one frame as the hull breaks, like a tripped breaker
@@ -422,56 +494,81 @@ static func _blackout(s, at: float) -> void:
 	s.set_meta("death_blackout_at", at)
 
 
-# Hullbreakers: the two biggest pieces tug on two glowing cables for 0.45 s, the cables snap with a jolt of sparks, scrap
-# canisters scatter, and two uneven cook-offs go off later.
+# Ashfall: hold the actual open joint. Remember both sockets once the loom goes
+# taut, so the braid cannot jump between different bolts as the pieces roll.
 static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 	note(s, "tether")
-	if nodes.size() >= 2:
-		var ra := weakref(nodes[0])
-		var rb := weakref(nodes[1])
-		var col: Color = _col(s, "rim", LOOK.core(s.faction))
-		for j in 9:
-			fx.later(T + j * 0.05, _cables.bind(fx, s, wreck, ra, rb, col, j == 8))
+	var joint: Array = s.get_meta("death_gap", [0, 1])
+	var ends := {}
+	for nd: Node3D in nodes:
+		ends[int(nd.get_meta("piece_i", -1))] = nd
+	if joint.size() == 2 and ends.has(joint[0]) and ends.has(joint[1]):
+		var a: Node3D = ends[joint[0]]
+		var b: Node3D = ends[joint[1]]
+		var tether := {"sockets": [], "snapped": false}
+		for j in range(1, 9):
+			fx.later(T + j * 0.05, _cables.bind(fx, s, wreck, weakref(a), weakref(b), tether, T + 0.4))
 	spawn_shreds(fx, s, s.to_world(s.hull.c), Vector3.ZERO, 3)
 	for t in [2.4 + fx.rng.randf() * 0.6, 4.0 + fx.rng.randf() * 1.2]:
 		fx.later(T + t, func l_cookoff() -> void:
 			if nodes.is_empty(): return
 			var nd = nodes[posmod(int(t * 10.0), nodes.size())]
 			if not is_instance_valid(nd): return
+			var anchor := _face(nd)
+			if not anchor.is_finite(): return
+			var h := heat(fx.now - T)
+			var frame: Transform3D = nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen")))
 			var core = load("res://fx/layers/core.gd")
-			var anchor: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
-			# The smoke guard measures this detached burst against the moving piece, not the old ship.
-			var frame: Transform3D = nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
-			var soft: bool = fx.reduce_flashing or not fx.flash_at(anchor, fx.now, s.hull.L * 0.08, 28.0, 0.16)
-			core.death_body(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, 0.16, 0.28)
-			_wisp(fx, s, anchor, fx.now + 0.12, 1.4, s.hull.L * 0.12, Vector3.UP * s.hull.L * 0.05, 0.8, frame)
+			core.death_body(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, true, frame,
+				0.24 * sqrt(h), 0.28, s.faction, false, nd, h)
+			_wisp(fx, s, anchor, fx.now, 1.4, s.hull.L * 0.16 * sqrt(h), Vector3.UP * s.hull.L * 0.05, h, frame)
 			note(s, "cookoff"))
 
 
-static func _cables(fx, s, wreck: Dictionary, ra: WeakRef, rb: WeakRef, col: Color, snap: bool) -> void:
+static func _cables(fx, s, wreck: Dictionary, ra: WeakRef, rb: WeakRef, tether: Dictionary, end: float) -> void:
 	var a := ra.get_ref() as Node3D
 	var b := rb.get_ref() as Node3D
-	if not is_instance_valid(a) or not is_instance_valid(b):
-		return
-	# Neon on PR 1666: the cables hold the two pieces back (their parting speed damped to 35%), and the snap lets them go
-	_hold(wreck, a, not snap)
-	_hold(wreck, b, not snap)
-	var L: float = s.hull.L
-	for side in [-1.0, 1.0]:
-		var off := Vector3(0, L * 0.02, side * s.hull.W * 0.3)
-		var pa: Vector3 = a.to_global(a.get_meta("tear_site", Vector3.ZERO) + off)
-		var pb: Vector3 = b.to_global(b.get_meta("tear_site", Vector3.ZERO) + off)
-		var d: Vector3 = pb - pa
-		if d.length() < 0.01:
-			continue
-		if snap:
-			var mid: Vector3 = pa + d * 0.5
-			for k in 8:
-				fx.spark(mid, fx.now, 0.3, s.faction, 4.0, 0.05, maxf(L * 0.003, 0.03), fx.rdir() * L * 0.5, 1.5, 0.0, 0.0, fx.SparkRole.DEATH)
-		else:
-			fx.rib(pa, d.normalized(), d.length(), fx.now, 0.07, col, 1.2, L * 0.002 / maxf(fx.unit, 1e-4), L * 0.002 / maxf(fx.unit, 1e-4), 0)
+	if tether.snapped: return
+	var sockets: Array = tether.sockets
+	var snap: bool = fx.now >= end or not is_instance_valid(a) or not is_instance_valid(b)
 	if snap:
+		tether.snapped = true
+		for i in 2:
+			var nd := a if i == 0 else b
+			if not is_instance_valid(nd): continue
+			_hold(wreck, nd, false)
+			# If the joint opened too fast for a braid, only a short spit leaks from each lip.
+			if sockets.is_empty():
+				var p := _face(nd)
+				if p.is_finite(): spray(fx, s, p, nd.global_basis.y, fx.now, s.hull.W * 0.29, 1.1, nd)
+			for pair in sockets:
+				spray(fx, s, nd.to_global(pair[i]), nd.global_basis.y, fx.now, s.hull.W * 0.46, 2.2, nd)
 		note(s, "tether_snap")
+		return
+	var cap: float = s.hull.W * 0.55
+	if not sockets.is_empty():
+		for pair in sockets:
+			if a.to_global(pair[0]).distance_to(b.to_global(pair[1])) <= cap:
+				_hold(wreck, a, true)
+				_hold(wreck, b, true)
+				return
+		_hold(wreck, a, false)
+		_hold(wreck, b, false)
+		return
+	var pairs: Array = MERIDIAN._closest_opposing_pairs(MERIDIAN._world_sites(a), MERIDIAN._world_sites(b), cap).pairs
+	for pair in pairs:
+		var p: Vector3 = pair.a
+		var q: Vector3 = pair.b
+		if not sockets.is_empty() and p.distance_to(a.to_global(sockets[0][0])) < cap * 0.25: continue
+		var width: float = s.hull.W * 0.067
+		var pic := detail(fx, (p + q) * 0.5, fx.now, end - fx.now, _col(s, "rim", LOOK.core(s.faction)),
+			1.6, Vector2(width, width * 0.72), Vector3.ZERO, q - p)
+		MERIDIAN.pin(fx, pic, a, p, b, q, cap, true)
+		sockets.append([a.to_local(p), b.to_local(q)])
+		if sockets.size() == 2: break
+	if not sockets.is_empty():
+		_hold(wreck, a, true)
+		_hold(wreck, b, true)
 
 
 # A tethered piece's parting speed: held at 35% of what it had (kept in meta "tether_v"), then given back on the snap.
@@ -480,9 +577,10 @@ static func _hold(wreck: Dictionary, nd: Node3D, held: bool) -> void:
 	var rb := nd as RigidBody3D
 	var entry: Dictionary = {}
 	for f in wreck.get("fires", []):
-		if f.get("node") == nd and f.has("vel"):
+		if f.get("node") == nd and f.has("vel") and not f.has("until"):
 			entry = f
 			break
+	if held and (rb.freeze if rb != null else entry.is_empty()): return
 	var v: Vector3 = rb.linear_velocity if rb != null else (entry.get("vel", Vector3.ZERO) as Vector3)
 	if not nd.has_meta("tether_v"):
 		if not held: return
@@ -505,7 +603,8 @@ static func _implode(fx, s, center: Vector3, T: float) -> void:
 		d.y *= 0.4
 		d = d.normalized()
 		var p0: Vector3 = center + d * L * 0.25
-		fx.spr(p0, at, 0.28, vi, 1.1, L * 0.02, L * 0.004, 18, -d * L * 0.9, 0.0)
+		detail(fx, p0, at, 0.28, vi, 1.65, Vector2(0.042, 0.008) * L, (center - p0) / 0.28)
+		fx.rng.randf()   # Preserve the old mote seed between directions.
 	var frame: Transform3D = s.xf()
 	var contact: Dictionary = s.hull.contact_surface(frame.affine_inverse() * center, Vector3.UP, true)
 	if not contact.is_empty():
@@ -525,26 +624,37 @@ static func _twitch(fx, s, nodes: Array, T: float) -> void:
 		fx.later(T + 1.2 + j * 1.3 + fx.rng.randf() * 0.4, func l_twitch() -> void:
 			var nd := ref.get_ref() as Node3D
 			if not is_instance_valid(nd): return
+			var h := heat(fx.now - T)
 			# eased over about 0.25 s (Neon on PR 1666): a slow organic spasm, never a one-frame snap
 			for k in 8:
 				var w := smoothstep(0.0, 1.0, float(k + 1) / 8.0) - smoothstep(0.0, 1.0, float(k) / 8.0)
 				fx.later(fx.now + k * 0.032, func l_twitch_step() -> void:
 					var nd2 := ref.get_ref() as Node3D
 					if is_instance_valid(nd2):
-						nd2.rotate(axis, 0.07 * w)
+						nd2.rotate(axis, 0.09 * sqrt(h) * w)
 						note(s, "twitch_step"))
-			if s.has_meta("death_rupture"):
-				var face: Array = nd.get_meta("rupture_face", [])
-				var debris = _death().LAYERS.mod("debris")
-				if debris != null and face.size() == 2:
-					debris.organic_jet(fx, s.get_meta("death_rupture"), nd.to_global(face[0]),
-						(nd.global_basis * (face[1] as Vector3)).normalized(), fx.now, s.hull.L * 0.065, 0.24, "twitch", nd)
-			else:
-				fx.spr(nd.global_position, fx.now, 1.6, LOOK.ichor(s.faction), 0.3, s.hull.L * 0.02, s.hull.L * 0.1, 20, Vector3.UP * s.hull.L * 0.04, 0.6))
+			_twitch_jet(fx, s, nd, h))
+
+
+static func _twitch_jet(fx, s, nd: Node3D, h: float) -> void:
+	var reach: float = s.hull.L * 0.08 * sqrt(h)
+	if s.has_meta("death_rupture"):
+		var face: Array = nd.get_meta("rupture_face", [])
+		if face.size() == 2:
+			var look: Dictionary = s.get_meta("death_rupture")
+			var jet := DEBRIS.organic_jet(fx, look, nd.to_global(face[0]), (nd.global_basis * (face[1] as Vector3)).normalized(),
+				fx.now, reach, 0.24, "twitch", nd)
+			if jet != null: jet.transparency = 1.0 - h
+	else:
+		var p := _face(nd)
+		if not p.is_finite(): return
+		var jet: MeshInstance3D = _death().DEATH_VFX.emit_chorus_ichor(fx, s, p, nd.global_basis.y, fx.now,
+			reach, 0.36, Vector3.ZERO, nd)
+		if jet != null: (jet.material_override as ShaderMaterial).set_shader_parameter("afterglow", h)
 
 
 # The cooling battlefield (issue 1587 section 4): 2 or 3 quiet pops on the wreck between AFTER_FROM and AFTER_TO seconds
-# after the break: a tiny ember burst or a faint short vent wisp. Pool sprites only.
+# after the break: a tiny ember burst or a faint short vent wisp. Read the piece transform when the beat fires.
 static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 	var n := 2 + posmod(hash(str(s.id)) >> 3, 2)
 	var ember: bool = s.faction not in ["ithar", "chorus"]
@@ -556,14 +666,15 @@ static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 		fx.later(at, func l_after() -> void:
 			var nd := ref.get_ref() as Node3D
 			if not is_instance_valid(nd): return
-			var p: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
+			var p := _face(nd, j)
+			if not p.is_finite(): return
 			var L: float = s.hull.L
+			var h := heat(fx.now - T)
 			if ember and j % 2 == 0:
-				for k in 3:
-					fx.spark(p, fx.now + k * 0.04, 0.35, s.faction, 2.0, 0.02, maxf(L * 0.002, 0.02), fx.rdir() * L * 0.06, 1.5, 0.0, 0.0, fx.SparkRole.DEATH)
+				spray(fx, s, p, nd.global_basis.y, fx.now, s.hull.W * 0.32 * sqrt(h), 1.8 * h, nd)
 			else:
-				var frame := nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
-				_wisp(fx, s, p, fx.now, 0.9, L * 0.025, Vector3.UP * L * 0.04, 0.22, frame)
+				var frame := nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen")))
+				_wisp(fx, s, p, fx.now, 0.9, L * 0.045 * sqrt(h), Vector3.UP * L * 0.04, 0.40 * h, frame)
 			note(s, "after"))
 	note(s, "after_%d" % n)
 
@@ -574,16 +685,11 @@ static func _mini_pop(fx, s, p: Vector3, T: float) -> void:
 	note(s, "mini_" + str(s.faction))
 	match s.faction:
 		"hegemony":
-			for j in 2:
-				fx.rib(p, fx.rdir(), L * 0.4, T + j * 0.06, 0.18, LOOK.core(s.faction), 1.4, L * 0.004 / maxf(fx.unit, 1e-4), L * 0.0015 / maxf(fx.unit, 1e-4), 6)
-		"ithar":
-			for j in 10:
-				fx.spark(p, T, 0.5, s.faction, 4.0, 0.04, maxf(L * 0.004, 0.03), fx.rdir() * L * 0.8, 1.0, 0.0, 0.0, fx.SparkRole.DEATH)
+			MERIDIAN.pop(fx, s, p, Vector3.UP, T, true, null, 0.33)
 		"chorus":
-			fx.spr(p, T, 0.9, LOOK.ichor(s.faction), 0.6, L * 0.08, L * 0.3, 20, Vector3.ZERO, 0.5)
+			_death().DEATH_VFX.emit_chorus_ichor(fx, s, p, Vector3.UP, T, L * 0.24)
 		"voidsworn":
-			fx.spark(p, T, 0.4, s.faction, 1.3, 0.055, L * 0.006, Vector3.UP * L * 0.15,
-				1.0, 0.0, 0.0, fx.SparkRole.DEATH)
+			spray(fx, s, p, Vector3.UP, T, L * 0.22, 1.3)
 		"corsair":
 			spawn_shreds(fx, s, p, Vector3.ZERO, 1)
 		"deathless":

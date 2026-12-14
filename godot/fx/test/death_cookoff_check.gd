@@ -169,7 +169,11 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool, c
 		# Timed blasts run before the death step, so the on-screen mesh is still in this frame.
 		var drawn: Transform3D = s.xf()
 		fx.step(STEP)
-		for pic in fx.get_children():
+		var pictures: Array = fx.get_children()
+		for wreck in fx.dstate["wrecks"]:
+			for piece in wreck["nodes"]:
+				if is_instance_valid(piece): pictures.append_array(piece.get_children())
+		for pic in pictures:
 			if not pic is MeshInstance3D or not pic.visible or not pic.has_meta("death_core_tier"): continue
 			var beat := float(pic.get_meta("death_core_beat"))
 			var mat: ShaderMaterial = pic.material_override

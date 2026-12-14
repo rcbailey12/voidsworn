@@ -242,17 +242,20 @@ func _debris_check() -> void:
 			check(_scute_count(fx) == scutes + 1, "%s: a live-painted scute in place of a plate" % fac)
 		var sparks = fx.pools["stk"]
 		var spark_before: int = sparks.emitted
+		var existing: Array = fx.get_children()
 		BEATS._ram(fx, s, fx.now)
-		if fac == "chorus":
-			check(sparks.emitted == spark_before, "Chorus ram throws wet flecks, no sparks")
-		elif fac == "ithar":
-			check(sparks.emitted == spark_before, "Glasswright ram death does not throw free glints")
+		check(sparks.emitted == spark_before, "%s ram has no line streaks" % fac)
+		var drops := []
+		for child in fx.get_children():
+			if child not in existing and child.get_meta("fx_picture_kind", "") == "sparks":
+				drops.append(child.material_override)
+		if fac in ["chorus", "ithar"]:
+			check(drops.is_empty(), "%s ram throws no free metal glints" % fac)
 		else:
-			var last: PackedFloat32Array = sparks.pending.slice(sparks.pending.size() - 20)
 			var expected: Color = fx.spark_colour(fac, fx.SparkRole.DEATH)
-			check(sparks.emitted > spark_before and last.size() == 20 and int(last[19]) == fx.SPARK_KIND
-				and Vector3(last[12], last[13], last[14]).is_equal_approx(Vector3(expected.r, expected.g, expected.b)),
-				"%s ram throws shared sparks in the death tint" % fac)
+			check(drops.size() == 1 and drops[0].get_shader_parameter("atlas") is Texture2D
+				and drops[0].get_shader_parameter("metal_mote_tint") == expected,
+				"%s ram throws baked droplets in the death tint" % fac)
 	world.queue_free()
 	await process_frame
 

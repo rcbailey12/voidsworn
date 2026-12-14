@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <defs>
+    <radialGradient id="glow">
+      <stop stop-color="#fff"/><stop offset=".42" stop-color="#fff" stop-opacity=".37"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse fill="url(#glow)" cx="48" cy="48" rx="47" ry="42"/>
+  <path fill="#aaa" d="M12 56 L32 39 68 29 80 45 57 59 39 68Z"/>
+  <path fill="#fff" d="M12 56 L39 43 68 29 55 51 39 61Z"/>
+  <path fill="#dedede" d="M55 51 L68 29 71 43 57 59 39 68Z"/>
+  <path fill="#fff" d="M26 33 L38 25 42 31Z M62 65 L80 53 75 62Z"/>
+</svg>

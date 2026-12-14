@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="96" viewBox="0 0 512 96">
+  <defs>
+    <linearGradient id="heat">
+      <stop stop-color="#fff"/><stop offset=".14" stop-color="#988673"/>
+      <stop offset=".41" stop-color="#675144"/><stop offset=".62" stop-color="#f5ebdc"/>
+      <stop offset=".81" stop-color="#897465"/><stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="url(#heat)">
+    <path stroke-width="23" opacity=".17" d="M0 48 C129 28 152 85 261 60 S403 28 512 48"/>
+    <path stroke-width="8" d="M0 47 C129 27 152 84 261 59 S403 27 512 47"/>
+    <path stroke-width="4" d="M0 51 C113 52 163 91 255 64 S411 19 512 50"/>
+    <path stroke-width="3" d="M0 45 Q80 23 177 56 T323 42 Q377 9 512 45"/>
+  </g>
+  <path fill="none" stroke="#fff" stroke-width="2.5" d="M0 45 Q55 38 101 49 M195 62 Q229 66 261 57 T335 40 M442 36 L512 46"/>
+  <path fill="none" stroke="#eed6b5" stroke-width="6" d="M22 35 L26 57 M33 35 L37 57 M136 49 L130 69 M224 53 L225 77 M318 35 L326 53 M427 23 L425 46 M483 35 L480 55 M492 36 L489 56"/>
+</svg>
