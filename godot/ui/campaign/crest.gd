@@ -1,13 +1,14 @@
 extends Control
-# A faction crest for the campaign screens (lore round 8, approved R59). Uses the portraits helper's crest when one exists
-# (Portraits.faction_crest(id) if the method is there, else res://portraits/crests/faction_<id>.svg); otherwise draws the
-# bible's crest as clean vector art in the faction's colours (map3d_system.gd LOOKS):
-#   voidsworn  a half sun, its lower half black, over a broken link
-#   hegemony   a wedge in a ring of five linked nodes
-#   corsair    a ring of welded scrap teeth around three claw slashes
-#   chorus     a ring of nine open mouths
-#   ithar      a cracked lens with one beam of light passing through
-#   deathless  an eclipsed sun: a black disc with a thin white-gold ring
+# A faction crest for the campaign screens. Draws the shared faction logo first: Portraits.faction_crest(id), else
+# res://portraits/crests/faction_<id>.svg. Those six SVGs are Ryan's locked set (Dec 14 2026, issue 3939), the same art the
+# Admiral Desk tabs, battle HUD, load screen, shipyard and career screen show:
+#   voidsworn  Sunward Crusade: a nine-ray half sun over a three-link chain snapped through the middle link (Vex patch)
+#   hegemony   Meridian Directorate: a downward wedge inside a ring of five nodes (Kassar collar pin)
+#   ithar      the Glasswrights: a cracked almond lens, one beam in from the left fanning into five rays (Aelith pin)
+#   corsair    Ashfall Hullbreakers: a broken salvage plate ring with bracket tabs and shards, three claw slashes
+#   chorus     the Chorus: three bio-tendrils spiralling round a spore core inside double resonant wave arcs
+#   deathless  Eclipse: a black hollow sun ringed in silver, a lensing halo and a gold star-siphon spike
+# The vector shapes below are only a fallback for a missing file (older lore round 8 art, R59), drawn in faction colours.
 # Ids never change (the faction ids above are the game's ids).
 
 const System := preload("res://ui/campaign/map3d_system.gd")

@@ -1014,7 +1014,8 @@ func _crest_tab(f: String, w: float, crest_on := true) -> Button:
 		cr.texture = load("res://portraits/portraits.gd").faction_crest(f) if ResourceLoader.exists("res://portraits/portraits.gd") else null
 		cr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; cr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		cr.custom_minimum_size = Vector2(px(32), px(32)); cr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cr.modulate = Color(1, 1, 1, 1.0 if picked else 0.6)
+		cr.modulate = Color(1, 1, 1, 1.0 if picked else 0.85)
+		cr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # 512 px logo at 32 px: mipmaps keep the fine lines clean (issue 3939)
 		h.add_child(cr)
 	var name_w = w - (px(32) + px(10) if crest_on else 0) - px(24)
 	var nl = Kit.label(str(C.FACTIONS[f]["n"]), 19, k, GS.TEXT if picked else GS.TEXT2, Kit.medium_font(), true, name_w / k)
@@ -1024,7 +1025,7 @@ func _crest_tab(f: String, w: float, crest_on := true) -> Button:
 	b.draw.connect(func():
 		var active := GS.button_highlighted(b) or b.has_focus()
 		nl.add_theme_color_override("font_color", GS.TEXT3 if b.disabled else (GS.TEXT if active or picked else GS.TEXT2))
-		if cr != null: cr.modulate.a = 0.4 if b.disabled else (1.0 if active or picked else 0.6))
+		if cr != null: cr.modulate.a = 0.4 if b.disabled else (1.0 if active or picked else 0.85))
 	press_tag(b, "pickFaction", f)
 	b.pressed.connect(func(): _campaign_action("pickFaction", f))
 	Kit.wire_sound(b, "tab")
