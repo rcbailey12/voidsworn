@@ -80,6 +80,42 @@ func lum(c: Color) -> float:
 func contrast(a: Color, b: Color) -> float:
 	return (maxf(lum(a), lum(b)) + 0.05) / (minf(lum(a), lum(b)) + 0.05)
 
+# Neon on PR 3931 (issue 3894): heir card words sit on the kit's raised command face, not the page veil, so each label is
+# measured against the brightest pixel of the face under its own rows (the 9-patch mapped back to the art), in every
+# state the card shows.
+func _art_row(y: float, card_h: float, sb: StyleBoxTexture, img_h: int) -> int:
+	var tex_h: float = sb.texture.get_size().y
+	var sc: float = float(img_h) / tex_h   # art pixels per drawn pixel in the rims
+	var mt := sb.texture_margin_top; var mb := sb.texture_margin_bottom
+	if y < mt: return int(y * sc)
+	if y > card_h - mb: return img_h - 1 - int((card_h - y) * sc)
+	var t := (y - mt) / maxf(1.0, card_h - mt - mb)
+	return int(mt * sc + t * (img_h - (mt + mb) * sc))
+
+func face_under(sb: StyleBox, card: Control, l: Label) -> Color:
+	if not (sb is StyleBoxTexture) or (sb as StyleBoxTexture).texture == null: return Color("#12151a")
+	var img: Image = (sb as StyleBoxTexture).texture.get_image()
+	if img.is_compressed(): img.decompress()
+	var r := l.get_global_rect(); var top := r.position.y - card.global_position.y
+	var best := Color.BLACK
+	var y0 := clampi(_art_row(top, card.size.y, sb, img.get_height()), 0, img.get_height() - 1)
+	var y1 := clampi(_art_row(top + r.size.y, card.size.y, sb, img.get_height()), y0, img.get_height() - 1)
+	for y in range(y0, y1 + 1):
+		for x in range(int(img.get_width() * 0.25), int(img.get_width() * 0.75), 2):
+			var c := img.get_pixel(x, y)
+			if c.a > 0.9 and lum(c) > lum(best): best = c
+	return best
+
+func heir_card_contrast(tag: String) -> void:
+	var worst := 99.0; var worst_t := ""
+	for card in ui.debrief.cards:
+		for l in card.get_parent().find_children("*", "Label", true, false):
+			if not l.is_visible_in_tree(): continue
+			for st in ["normal", "hover", "disabled"]:
+				var c := contrast(l.get_theme_color("font_color"), face_under(card.get_theme_stylebox(st), card, l))
+				if c < worst: worst = c; worst_t = l.text + " on " + st
+	check(not ui.debrief.cards.is_empty() and worst >= 4.5, tag + ": heir card words hold 4.5:1 on the kit's button face (worst %.2f, %s)" % [worst, worst_t])
+
 func glyph_rects(l: Label) -> Array:
 	# Measure the rendered glyph rows, including wrapped longest names, rather than label boxes.
 	var out = []; var font = l.get_theme_font("font"); var fs = l.get_theme_font_size("font_size")
@@ -418,6 +454,11 @@ func run() -> void:
 		check(C.save_text() == before, state + ": drawing does not write run, profile or log")
 		check(ui.debrief.timeline.size() == (0 if state == "zero" else 6), state + ": actual battle history, never invented")
 		readability(state)
+		# Neon on PR 3931 (issue 3894): the whole DB1 page, flagship slot and exits included, fits one 1080 screen
+		var page_h: float = ui.debrief.sheet_content.size.y if ui.debrief.sheet_content != null else 0.0
+		print("DB1 page height %s: %.0f" % [state, page_h])
+		check(page_h > 0.0 and page_h <= 1080.0 + 1.0, state + ": the whole page fits 1920x1080 without scrolling (%.0f px)" % page_h)
+		if not ui.debrief.cards.is_empty(): heir_card_contrast(state)
 		await capture(state)
 		if shots != "" and state == "win":
 			Input.warp_mouse(Vector2(110, 780))
@@ -566,6 +607,9 @@ func run() -> void:
 	root.push_input(enter); await frames()
 	check(ui._end_confirmed and C.META["heirs"]["voidsworn"] == chosen, "Enter confirms selected heir")
 	check(ui.debrief.exits.all(func(b): return not b.disabled), "exits enabled after confirmation")
+	var confirmed_h: float = ui.debrief.sheet_content.size.y
+	print("DB1 page height confirmed: %.0f" % confirmed_h)
+	check(confirmed_h <= 1080.0 + 1.0, "confirmed: the whole page fits 1920x1080 without scrolling (%.0f px)" % confirmed_h)
 	await capture("confirmed")
 	var confirmed = C.save_text(); ui.render(); await frames(); check(C.save_text() == confirmed, "redraw does not reconfirm or repay")
 	ui._campaign_action("title"); check(C.page["kind"] == "title", "confirmed title exit works")

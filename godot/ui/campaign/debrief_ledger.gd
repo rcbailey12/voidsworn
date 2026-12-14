@@ -90,11 +90,12 @@ func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink :=
 		hint.tooltip_text = tip
 		hint.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		hint.set_meta("link_text", words)
+		var w := hint.get_node("Hint/Words") as Label
+		w.add_theme_font_size_override("font_size", _font_px(18))   # before the tree, so _fit_hint measures this size
+		w.add_theme_color_override("font_color", TXT2)
+		hint.custom_minimum_size.y = px(28)   # the 26 px keycap plus a hairline each side: a link row, not a control row
 		_fit_hint(hint)
 		parent.add_child(hint)
-		var w := hint.get_node("Hint/Words") as Label
-		w.add_theme_font_size_override("font_size", _font_px(18))
-		w.add_theme_color_override("font_color", TXT2)
 		if record_ink:
 			ink.append({"node": w, "size": 18, "color": TXT2, "text": words})
 		return hint
@@ -141,7 +142,7 @@ func hover(node: Control, text: String) -> void:
 
 # A meter is the kit's recessed slider track with its ember fill (the ST-4 slider's own art, read-only here) and engraved
 # ticks for thresholds. The track keeps value, total and ticks as meta for the checks.
-const METER_H := 12.0   # the kit slider track's own height
+const METER_H := 10.0   # the kit slider track's 9-patch rims (5 px top and bottom) with no squeeze
 
 func _meter_box(name_: String) -> StyleBoxTexture:
 	var sb := T3.art_box(name_, k)
@@ -255,13 +256,14 @@ func _build() -> void:
 	var side_pad := 72.0 if width >= 1560.0 else (48.0 if width >= 1220.0 else 32.0)
 	outer_margin.add_theme_constant_override("margin_left", px(side_pad))
 	outer_margin.add_theme_constant_override("margin_right", px(side_pad))
-	outer_margin.add_theme_constant_override("margin_top", px(14))
-	outer_margin.add_theme_constant_override("margin_bottom", px(16))
+	# Neon on PR 3931: the whole page, flagship slot and exits included, fits one 1080 screen (debrief_ledger_test checks it)
+	outer_margin.add_theme_constant_override("margin_top", px(10))
+	outer_margin.add_theme_constant_override("margin_bottom", px(10))
 	sheet_scroll.add_child(outer_margin)
 	sheet_content = outer_margin
 
 	var two_col := width >= 1340.0
-	var page := _vbox(12.0 if two_col else 16.0)
+	var page := _vbox(6.0 if two_col else 16.0)
 	outer_margin.add_child(page)
 
 	# 1. Header: first-loss notice, headline, outcome, and run ending.
@@ -289,8 +291,11 @@ func _build() -> void:
 	# 2. Middle band: What it bought + Admiral on the left, Priority training + Heirs on the right.
 	var middle: BoxContainer = _hbox(48.0 if width >= 1560.0 else 32.0) if two_col else _vbox(18.0)
 	page.add_child(middle)
-	var left_col := _vbox(12.0)
+	var left_col := _vbox(8.0)
+	left_col.name = "LeftCol"
 	var right_col := _vbox(8.0)
+	right_col.name = "RightCol"
+	if two_col: left_col.size_flags_stretch_ratio = 1.2   # the longer column (receipt, admiral, new this run) gets the width
 	middle.add_child(left_col)
 	middle.add_child(right_col)
 	_build_renown(left_col)
@@ -299,8 +304,7 @@ func _build() -> void:
 	_build_heirs(right_col)
 
 	# 3. Recap figures + Run timeline.
-	page.add_child(T3.tick_divider(k, T3.UTILITY))
-	var recap := _vbox(8.0)
+	var recap := _vbox(4.0)
 	page.add_child(recap)
 	var figures := _figures()
 	var fig_grid := GridContainer.new()
@@ -481,7 +485,11 @@ func _loss_link(chart: Control, x: float, records: Array) -> void:
 func _build_timeline(parent: VBoxContainer) -> void:
 	var block := _vbox(3.0)
 	parent.add_child(block)
-	_words_in(block, "RUN TIMELINE", 17, TXT3)
+	# The caption and the legend share the chart's head row (Neon on PR 3931: the page fits 1080 with a row to spare).
+	var footer_row := _hbox(16.0)
+	block.add_child(footer_row)
+	var cap := _words_in(footer_row, "RUN TIMELINE", 17, TXT3, null, false)
+	cap.size_flags_vertical = SIZE_SHRINK_CENTER
 	timeline = _run_events()
 	loss_records = _saved_losses()
 	var groups := _loss_groups()
@@ -495,7 +503,7 @@ func _build_timeline(parent: VBoxContainer) -> void:
 	chart.mouse_filter = MOUSE_FILTER_PASS
 	chart.name = "RunTimeline"
 	# #3005: the boss ring (radius 15) must stay inside the chart, not over the sector labels.
-	chart.custom_minimum_size = Vector2(px(120), px(56))
+	chart.custom_minimum_size = Vector2(px(120), px(50))   # ring top 2 px, loss link bottom 49 px
 	chart.size_flags_horizontal = SIZE_EXPAND_FILL
 	var tips := []
 	for event in timeline: tips.append("Sector " + C.roman(event.get("sector", 1)) + ": " + str(event.get("kind", "battle")) + ", " + str(event.get("result", "")) + ", " + C.numstr(event.get("lost", 0)) + (" bio-ships lost." if R.get("fac") == "chorus" else " ships lost."))
@@ -527,8 +535,6 @@ func _build_timeline(parent: VBoxContainer) -> void:
 				chart.draw_line(Vector2(x - 5 * k, (cy + 26) * k), Vector2(x + 5 * k, (cy + 16) * k), T3.colour(&"danger"), maxf(1, k)))
 	chart.resized.connect(func(): chart.queue_redraw())
 	block.add_child(chart)
-	var footer_row := _hbox(16.0)
-	block.add_child(footer_row)
 	var legend := "Battle |   Flagship kill O   Loss x   " + ("HOME" if d["victory"] else ("STOOD DOWN" if d["abandoned"] else "FLEET LOST"))
 	if timeline.is_empty(): legend = "Battle sequence unavailable for this older run. Saved totals above."
 	var leg_lbl := _words_in(footer_row, legend, 17, TXT2)
@@ -566,10 +572,10 @@ func _build_distinctions(parent: VBoxContainer) -> void:
 	for row in receipt.shadow:
 		if float(row.xp) > 0: _perks(lines, row, float(row.xp))
 	if lines.is_empty(): return
-	var awards := _vbox(4)
+	var awards := _vbox(2)
 	parent.add_child(awards)
 	_heading_in(awards, "New this run", 28)
-	for text in lines: _words_in(awards, text, 18, TXT2)
+	for text in lines: _words_in(awards, text, 17, TXT2)   # DB1's 17 detail size
 
 func _perks(lines: Array, line: Dictionary, gain: float) -> void:
 	var id: String = line.id
@@ -628,7 +634,7 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	_words_in(parent, text, 18, TXT)
 
 func _build_renown(parent: VBoxContainer) -> void:
-	var block := _vbox(6.0)
+	var block := _vbox(3.0)
 	parent.add_child(block)
 	_heading_in(block, "What it bought", 30)
 	var cy: Dictionary = R["carry"]; var balance := float(C.META.get("renown", receipt["balance"]))
@@ -691,7 +697,7 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	hover(portrait, "View admiral line A.\n+" + C.numstr(R["carry"]["mxGain"]) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
-	var info := _vbox(4.0)
+	var info := _vbox(2.0)
 	row.add_child(info)
 	_heading_in(info, str(C.ADMIRALS[id]["n"]), 30)
 	_mastery_progress(info, line)
@@ -730,15 +736,15 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			pad.size_flags_vertical = SIZE_EXPAND_FILL
 			for side in ["left", "right"]:
 				pad.add_theme_constant_override("margin_" + side, px(10))
-			for side in ["top", "bottom"]:
-				pad.add_theme_constant_override("margin_" + side, px(8))
+			pad.add_theme_constant_override("margin_top", px(13))   # clear of the kit button's 11 px lit top rim
+			pad.add_theme_constant_override("margin_bottom", px(8))
 			slot.add_child(pad)
 
 			var cv := _vbox(3.0)
 			cv.mouse_filter = MOUSE_FILTER_IGNORE
 			pad.add_child(cv)
 			if id == current:
-				var current_label := _words_in(cv, "ACTIVE FOCUS", 17, TXT3)
+				var current_label := _words_in(cv, "ACTIVE FOCUS", 17, TXT2)   # text_quiet: 4.5:1 on the raised face (Neon)
 				current_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			else:
 				var top_sp := Control.new()
@@ -756,7 +762,7 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			var ranked: String = ui._end_heir_label(id); var comma := ranked.rfind(", ")
 			var name_lbl := _heading_in(cv, ranked.substr(0, comma), 28)
 			name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			var rank := _words_in(cv, ranked.substr(comma + 2), 17, TXT3)
+			var rank := _words_in(cv, ranked.substr(comma + 2), 17, TXT2)
 			rank.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			var stretch := Control.new()
 			stretch.size_flags_vertical = SIZE_EXPAND_FILL
@@ -830,7 +836,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	for ship in R["fleet"]:
 		if ship.get("uid") == R.get("flagUid"): flagship = ship; break
 	if flagship.is_empty() and not ui._end_last_flagship.is_empty() and is_same(ui._end_live_run, R): flagship = ui._end_last_flagship
-	var block := _vbox(6.0)
+	var block := _vbox(4.0)
 	parent.add_child(block)
 	_words_in(block, "THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), 17, TXT3)
 	var bottom: BoxContainer = _hbox(24.0) if two_col else _vbox(14.0)
