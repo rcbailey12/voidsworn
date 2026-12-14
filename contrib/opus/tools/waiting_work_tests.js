@@ -263,6 +263,38 @@ assert.deepEqual(jobs.unreviewed.map(x => x.pr), [54, 55]);
   assert.match(reportWaiting(r), /Waiting with nobody moving it: 2 items/);
 }
 
+// Artoo on PR 3929 at 65d2365f: the #3077 shape. PR 3093 closed unmerged, but its #3080 completed through PR 3670, so
+// it is superseded, not failed; and #3065 is still open, so the hold is retained and not counted as overdue.
+{
+  const r = analyzeWaiting({
+    openIssues: [
+      job(3077, ['opus', 'blocked'], '**Hold:** after the trim pilot #3065 stage B and #3064; PR 3093 (#3080, Bet D) is the stand-in.\n## THIS IS THE JOB NOW (run 1)\n', 3),
+      job(3065, ['opus', 'running'], '## THIS IS THE JOB NOW (run 6)\n', 1),
+      job(931, ['opus', 'blocked'], '**Hold:** start after PR 3093 merges.\n## THIS IS THE JOB NOW (run 1)\n', 3),
+      job(932, ['opus', 'blocked'], '**Hold:** start after PR 3094 merges and #3065 lands.\n## THIS IS THE JOB NOW (run 1)\n', 3),
+    ],
+    issues: [
+      { number: 3064, state: 'closed', state_reason: 'completed', closed_at: t(60) },
+      { number: 3080, state: 'closed', state_reason: 'completed', closed_at: t(50) },
+    ],
+    pulls: [
+      { number: 3093, state: 'closed', merged_at: null, updated_at: t(52), head: 'claude/project-thread-k0iuxb', title: 'Bet D', body: 'Refs #3080' },
+      { number: 3670, state: 'closed', merged_at: t(50), head: 'neon/issue-3080', title: 'Issue 3080: destruct stand-in (Bet D)', body: 'Refs #3080' },
+      { number: 3094, state: 'closed', merged_at: null, updated_at: t(52), head: 'claude/project-thread-zz', title: 'Dead end', body: 'Refs #3999' },
+    ],
+  }, now);
+  const by = n => r.holds.find(x => x.issue === n);
+  assert.equal(by(3077).action, 'retain', 'the #3077 shape is retained');
+  assert.deepEqual(by(3077).closedUnmerged, [], 'a superseded PR is not a failed prerequisite');
+  assert.ok(by(3077).merged.includes('3093 (superseded)') && by(3077).open.includes(3065));
+  assert.equal(by(931).action, 'release', 'a hold on a superseded PR lifts like a merged one');
+  assert.deepEqual([by(932).action, by(932).closedUnmerged, by(932).open], ['retain', [3094], [3065]], 'open work keeps the hold');
+  assert.match(by(932).why, /waits on #3065; #3094 also closed without merging/);
+  const md = reportWaiting(r);
+  assert.match(md, /- #3077 .*RETAIN \(waits on #3065\); prerequisites: merged #3064, #3093 \(superseded\), #3080; open #3065$/m);
+  assert.match(md, /Waiting with nobody moving it: 1 items/, 'only the releasable hold counts');
+}
+
 // Artoo on PR 3929, finding 1: a seat's real build branch delivers, Neon included (neon/issue-3857, PR 3862 delivered
 // #3857's mockups). A look arm or a known review record does not.
 {

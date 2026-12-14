@@ -121,7 +121,16 @@ function depState(n, ctx) {
   const pr = ctx.pullByNumber.get(n);
   if (pr) {
     if (pr.merged_at) return { n, state: 'merged', at: pr.merged_at, pr: true };
-    return pr.state === 'closed' ? { n, state: 'closed_unmerged', at: pr.closed_at || pr.updated_at || null, pr: true } : { n, state: 'open', pr: true };
+    if (pr.state !== 'closed') return { n, state: 'open', pr: true };
+    // Superseded, not failed (Artoo on PR 3929: PR 3093 closed, its #3080 completed through PR 3670): every issue the
+    // closed PR names is closed as done, or another PR from the same branch merged.
+    const named = [...prIssues(pr)].map(k => ctx.issueByNumber.get(k));
+    const doneIssues = named.length && named.every(iss => iss && iss.state === 'closed' && iss.state_reason !== 'not_planned');
+    const sameBranch = ctx.pulls.find(q => q.merged_at && q.head && q.head === pr.head);
+    if (doneIssues || sameBranch) {
+      return { n, state: 'merged', at: sameBranch?.merged_at || named.map(iss => iss.closed_at).filter(Boolean).sort().at(-1) || null, pr: true, superseded: true };
+    }
+    return { n, state: 'closed_unmerged', at: pr.closed_at || pr.updated_at || null, pr: true };
   }
   const iss = ctx.issueByNumber.get(n);
   if (!iss) return { n, state: 'unknown' };
@@ -176,6 +185,11 @@ function holdAdvice(deps, later, { lines = [], boardNote = null } = {}) {
       (gone.length ? `; ${gone.map(d => '#' + d.n).join(', ')} closed without merging, so name a replacement when it reopens`
         : deps.length && !open.length && !unknown.length ? '; its named prerequisites already landed' : deps.length ? '' : '; no prerequisite named') };
   }
+  // Something still open keeps the hold whatever else closed; say so, but do not count it as overdue (Artoo on PR 3929).
+  if ((open.length || unknown.length) && gone.length) {
+    return { action: 'retain', why: `waits on ${[...open, ...unknown].map(d => '#' + d.n).join(', ')}; ` +
+      `${gone.map(d => '#' + d.n).join(', ')} also closed without merging, so name its replacement before lifting` };
+  }
   if (gone.length) {
     return { action: 'replace', why: `${gone.map(d => '#' + d.n).join(', ')} closed without merging; name its replacement or defer with a reason`,
       at: gone.map(d => d.at).filter(Boolean).sort().at(-1) || null };
@@ -225,7 +239,7 @@ function analyzeWaiting(data, now) {
     const boardNote = (data.issueComments || []).filter(c => Number(c.issue) === i.number && BOARD_USERS.includes(c.user) &&
       /^\s*(?:\*\*)?Board\b/.test(c.body || '')).map(c => c.created_at).sort().at(-1) || null;
     const advice = holdAdvice(states, refs.later || LATER.test(i.title || ''), { lines: refs.lines, boardNote });
-    const pick = s => states.filter(d => d.state === s).map(d => d.n);
+    const pick = s => states.filter(d => d.state === s).map(d => d.superseded ? `${d.n} (superseded)` : d.n);
     out.holds.push({ issue: i.number, title: i.title, blocked, merged: pick('merged'), closedUnmerged: pick('closed_unmerged'),
       open: pick('open'), unknown: pick('unknown'), ...advice, ...(advice.at ? { age: age(now, advice.at) } : {}) });
   };
@@ -468,7 +482,12 @@ function fetchWaiting(repo, now, base, request) {
   for (const i of openIssues) {
     const section = currentSection(i.body);
     const refs = (i.labels || []).includes('blocked') ? holdRefs(i.body, section).refs : holdDeps(section) || [];
-    for (const n of refs) if (!known.has(n)) wanted.add(n);
+    for (const n of refs) {
+      if (!known.has(n)) wanted.add(n);
+      // A closed-unmerged PR prerequisite: read the issues it names, to tell superseded from failed.
+      const pr = base.pulls.find(p => p.number === n);
+      if (pr && pr.state === 'closed' && !pr.merged_at) for (const k of prIssues(pr)) if (!known.has(k)) wanted.add(k);
+    }
   }
   const issues = [...base.issues];
   for (const n of [...wanted].slice(0, 60)) {
