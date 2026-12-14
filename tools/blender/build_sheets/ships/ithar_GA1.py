@@ -247,27 +247,31 @@ def build(K):
         floor = lambda u, w, side=side: (lambda x, zt: (x, side * (width(x) - BAY['depth']) * math.cos(math.asin(max(-0.9, min(0.9, zt / height(x))))), zt))(
             BAY['x'] + 0.45 * BAY['len'] * u, 0.45 * BAY['hgt'] * w)
         hl.lens_bay(K, 'H%d' % (i + 1), rim, floor, side, craft=0, s=1.5, hangar_index=i)
-        # Both tiers of guide ribs follow the actual dent up to the rim.
-        # The raised silver bead sits on a broader pearl foot.
+        # The guides spring from the three stepped rings. Approach each
+        # silver bead along its axis, with a 2 mm joint clear of the separate
+        # tunnel assembly. Turn the other ends into the aft pearl lip.
         tx = BAY['x'] + 0.5 * BAY['len'] - 0.85
-        # Roll the rails back into the floor ahead of the mouth. The
-        # tunnel and its launch path must remain clear of the guides.
-        stop = tx - .23
+        ty = width(tx) - BAY['depth'] + .05
         for j, w in enumerate((-.66, -.33, .33, .66)):
-            track = []
-            for n in range(97):
-                u = math.cos(math.pi * n / 96)
-                x = BAY['x'] + .5 * BAY['len'] * u
-                if x > stop:
-                    continue
-                z = .5 * BAY['hgt'] * w * (1 - u * u) ** .5
-                a = math.asin(z / height(x))
-                track.append(skin(x, a if side > 0 else math.pi - a))
+            outer = abs(w) > .5
+            dx, rr, tr = (.18, .80, .13) if outer else (.34, .62, .10)
+            start = tx - .62 * (dx + .9 * tr + .03) - .002
+            z0 = math.copysign(.455 if outer else .247, w)
+            y0 = ty + math.sqrt((.62 * rr) ** 2 - z0 ** 2)
             for zone, r, rise in (('gw_pearl', .045, .005), ('gw_silver', .019, .044)):
-                path = [(x, y + side * (rise - .09 * max(0., 1 - (stop - x) / .45) ** 2), z)
-                        for x, y, z in track]
+                path = []
+                for n in range(97):
+                    x = start + (BAY['x'] - .5 * BAY['len'] - start) * n / 96
+                    u = (x - BAY['x']) / (.5 * BAY['len'])
+                    z = .5 * BAY['hgt'] * w * math.sqrt(max(0., 1 - u * u))
+                    a = math.asin(z / height(x))
+                    _, y, z = skin(x, a if side > 0 else math.pi - a)
+                    t = min(1., max(0., (start - x - .09) / .85))
+                    f = t * t * (3 - 2 * t)
+                    path.append((x, side * y0 * (1 - f) + (y + side * rise) * f, z0 * (1 - f) + z * f))
                 K._obj(f'H{i+1}_guide_{j}_{zone}', *hl.tube_mesh(path, [r] * len(path), 10),
                        zone, smooth=True, grp=f'H{i+1}', role='mount')
+
         # the pick's round launch tunnel at the forward end of each opening, its mouth facing aft into the bay
         hl.launch_tunnel(K, 'T%d' % (i + 1), (tx, side * (width(tx) - BAY['depth'] + 0.05), 0.0), 0.62, facing=-1, s=1.4)
     hl.stern_drive(K, 'E1', (XS + 0.70, 0.0, 0.0), 1.38)

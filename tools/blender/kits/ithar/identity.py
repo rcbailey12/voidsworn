@@ -1746,281 +1746,234 @@ def apply(K, *, yp=1.72, bridges=(-2.7, 2.2)):
 
 
 # Ribbon hulls have one continuous glass skin. Only the glass visible between
-# overlapping leaves is a window. Scan the actual mesh, including silver lips.
-def ribbon_windows(core, cover, length, stations, keep_out=None, needle_roots=False, carrier=False):
-    """Track open angular intervals around each longitudinal station, including wrap at 2*pi."""
-    step = tau / 384
-    rays = [Vector((0, cos(i * step), sin(i * step))) for i in range(384)]
-    x0, x1 = min(v.co.x for v in core.data.vertices), max(v.co.x for v in core.data.vertices)
-    glass = _HullSurface([core])
-    mask = _HullSurface(cover)
-    mosaic = {i for i, m in enumerate(core.data.materials) if m.name == 'gw_mosaic'}
-    active, windows = [], []
-    scan = np.linspace(x0, x1, stations)[1:-1]
-    if needle_roots:
-        # Refine only the pinch at the root. Keep the same cadence along
-        # the broad amber bay where the centreline goes around the vent.
-        finer = np.linspace(x0, x1, 769)[1:-1]
-        scan = np.concatenate((scan[scan < 2.9], finer[finer >= 2.9]))
-    if carrier:
-        # Resolve the short slits between folds of the stern gather.
-        finer = np.linspace(x0, x1, 1153)[1:-1]
-        scan = np.concatenate((finer[finer < -5.45], scan[scan >= -5.45]))
-    for x in scan:
-        centre = Vector((x, 0, 0))
-        visible = []
-        for d in rays:
-            origin = centre + d * length
-            p, _, face, dist = glass.bvh.ray_cast(origin, -d, length)
-            visible.append(p is not None and core.data.polygons[face].material_index in mosaic
-                           and not (keep_out and keep_out(p))
-                           and mask.bvh.ray_cast(origin, -d, dist)[0] is None)
-        if all(visible):
-            active = []
+# overlapping leaves is a window. Measure the actual mesh, including silver lips.
+def _diamond_rows(glass, core, pitch, reach, shoulder):
+    """Stagger nodes by half a cell along meridians of the actual glass.
+
+    Measure from both beams towards the keel and crown. New rows enter at
+    those seams as the section grows, without stretching the flank cells.
+    """
+    xs = [v.co.x for v in core.data.vertices]
+    lo, hi = min(xs), max(xs)
+    angles = np.linspace(0., tau, 129)
+    stations = np.arange(lo + .12 * pitch, hi, .5 * pitch)
+    if shoulder is not None:
+        # The drive shoulder slopes almost along the view ray. Measure the
+        # longitudinal pitch on its meridians too, keeping the same phase
+        # on the long cylindrical section ahead of the first break.
+        start = np.searchsorted(stations, shoulder)
+        xs = np.linspace(stations[start], lo + .02 * pitch, 64)
+        rings = [[glass.pod_hit(x, 0., a, reach=reach)[0] for a in angles[::8]] for x in xs]
+        ds = np.linalg.norm(np.diff(np.array(rings), axis=0), axis=2)
+        arc = np.r_[0., np.cumsum(np.percentile(ds, 80, axis=1))]
+        count = int(arc[-1] / (.5 * pitch))
+        count += (start - count) % 2
+        aft = np.interp(np.linspace(0., arc[-1], count+1), arc, xs)
+        stations = np.r_[aft[:0:-1], stations[start:]]
+    for i, x in enumerate(stations):
+        ring = [glass.pod_hit(x, 0, a, reach=reach)[0] for a in angles]
+        if any(p is None for p in ring):
+            yield []
             continue
-        # Start at a hidden sample so one opening never becomes two at angle zero.
-        start = visible.index(False)
-        spans = []
-        a = None
-        for i in range(start + 1, start + len(rays) + 1):
-            if visible[i % len(rays)]:
-                if a is None:
-                    a = i
-            elif a is not None:
-                if i - a >= 3:
-                    spans.append(((i + a - 1) * step / 2, (i - a) * step / 2))
-                a = None
-        current = []
-        for mid, half in spans:
-            # Continue the closest overlapping interval, splitting at branch points.
-            candidates = []
-            for j, win in enumerate(active):
-                _, prev, width = win[-1]
-                delta = math.remainder(mid - prev, tau)
-                if abs(delta) < min(.24, width + half):
-                    candidates.append((abs(delta), j, prev + delta))
-            if candidates:
-                _, j, mid = min(candidates)
-                win = active.pop(j)
-            else:
-                win = []
-                windows.append(win)
-            win.append((float(x), mid, half))
-            current.append(win)
-        active = current
-    return glass, windows
+        # A launch well is recessed into the skin. Bridge the steep wall
+        # when measuring distance so it cannot drag the outer grid sideways.
+        steps = np.linalg.norm(np.diff(np.array(ring), axis=0), axis=1)
+        arc = np.r_[0., np.cumsum(np.minimum(steps, 1.45 * np.median(steps)))]
+        row = []
+        for q in range(4):
+            # Keep the beam and crown on the same phase. Add a pair of
+            # cells in the intervening fold when its arc grows by a pitch.
+            a, b = arc[q * 32], arc[(q + 1) * 32]
+            cells = max(1, round((b-a) / pitch))
+            for j in range(i % 2, 2 * cells, 2):
+                s = a + (b-a) * j / (2 * cells)
+                row.append(float(np.interp(s, arc, angles)))
+        yield [(x, a) for a in row]
 
 
 def apply_ribbons(K, core, keep_out=None):
-    """Fit closed leaf frames and paired lancets into the exposed leaf windows."""
+    """A single diamond net on the glass. Return clipped diamonds to the grid."""
+    from collections import defaultdict
     bpy.context.view_layer.update()
     cover = [o for o in K.coll.objects if o.type == 'MESH' and o != core]
+    glass = _HullSurface([core])
     ribbons = _HullSurface([o for o in cover if o.get('role') == 'hull'])
     fixtures = _HullSurface([o for o in cover if o.get('role') != 'hull'])
-    # Keep the cell texture subordinate to the real silverwork. The carrier
-    # floor already has full blown glass and retains it.
     blown = core.data.attributes.get('gw_blown') or core.data.attributes.new('gw_blown', 'FLOAT', 'POINT')
-    for slot in blown.data:
-        slot.value = max(slot.value, .72)
-    # The carrier wells leave narrow crescents above and below their lips.
-    # Keep the station spacing wide enough to avoid micro-segments at the ends.
-    carrier = K.code == 'ithar_GA1'
-    # Resolve the narrow slivers between the Blade's three needle roots.
-    glass, windows = ribbon_windows(core, cover, K.length, 385 if carrier else 577, keep_out,
-                                    needle_roots=K.code == 'ithar_GL1', carrier=carrier)
-    minimum = 4 if carrier else 3
-    scale = K.length / 14.5
-    cuts = sorted(r['x'] for r in K.inside if r['kind'] == 'break')
+    blown.data.foreach_set('value', np.ones(len(blown.data), dtype=np.float32))
+    fighter = K.code == 'ithar_GV2'
+    scale = K.length / (7.6 if fighter else 14.5)
+    pitch = .40 * scale
+    radius = .012 * scale
     rays = _side_rays(K)
     vents = [(Vector(p['pos']), p['radius']) for p in K.points if p['kind'] == 'rcs']
-    # Account for the broader ribbon lands fitted to the pivots by weapons.fit.
     lands = [(Vector(f['pivot']), f['reach']) for f in K.fitdata
-             if f['kind'] == 'gun' and f['id'].startswith('O')]
-    meshes = {}
+             if f['kind'] == 'gun' and f['id'].startswith(('G', 'O'))]
+    if fighter:
+        # On a dart the fitted knot uses the scaled minimum land radius.
+        lands = [(pivot, max(reach, .25 * K.length / 6.5)) for pivot, reach in lands]
+    along, across = (2.55, 1.56) if fighter else (1.35, 1.03)
+    cuts = sorted(r['x'] for r in K.inside if r['kind'] == 'break')
+    meshes = defaultdict(list)
+    rolls = []
+    if K.code in ('ithar_CD5', 'ithar_GA1'):
+        from ithar import weapons
+        skin = weapons.Skin([o for o in cover + [core] if o.get('role') == 'hull' and '_silver_' not in o.name])
+        rolls = [weapons.lance(K, skin, fid, fit, 1., footprint=True)
+                 for fid, fit in weapons.FITS[K.code][1].items()]
+    nodes = {}
+    edges = {}
+    links = defaultdict(set)
 
-    def clears_vents(tree):
-        return all(tree.find_nearest(p)[3] >= r + .012 for p, r in vents)
-
-    def seat(x, angle, check_vents=True):
-        p, n = glass.pod_hit(x, 0., angle, reach=K.length)
-        if p is None or (keep_out and keep_out(p)) or _blocks_ray(p, rays) or fixtures.nearest(p)[2] < .023 * scale:
+    def sample(x, a):
+        p, n = glass.pod_hit(x, 0., a, reach=K.length)
+        if p is None or (keep_out and keep_out(p)) or _blocks_ray(p, rays):
             return None
-        # The final rolled roots extend farther into the glass than the
-        # sheet fixtures. Reserve the measured footprints from weapons.fit.
-        if K.code == 'ithar_GA1' and x > 6.52:
+        if any((p - v).length < r + .012 + 1.6 * radius for v, r in vents):
             return None
-        if (K.code == 'ithar_CD5' and x > 9.05 and abs(abs(p.y) - .78) < .56
-                and abs(p.z - .33) < .50):
+        if any(roll.find_nearest(p)[3] < 2.8 * radius for roll in rolls):
             return None
-        if check_vents and any((p - v).length < r + .012 + (.045 if carrier else .023) * scale for v, r in vents):
+        if fixtures.nearest(p)[2] < 1.4 * radius:
             return None
+        # The final knot lands on the hull after the sheet optic is removed.
         for pivot, reach in lands:
-            if p.z > 0 and ((p.x - pivot.x) / (2.15 * reach)) ** 2 + (p.y / (1.45 * reach)) ** 2 < 1.:
+            if p.z > 0 and ((x - pivot.x) / (along * reach)) ** 2 + (p.y / (across * reach)) ** 2 < 1:
                 return None
-        return p, n
+        d = Vector((0, cos(a), sin(a)))
+        covered = ribbons.bvh.ray_cast(p + d * K.length, -d, K.length + radius)[0] is not None
+        return p, n, covered
 
-    def store(tag, mesh):
+    def clear(mesh):
         if not mesh[1]:
             return False
         tree = BVHTree.FromPolygons(*mesh)
-        if tag in ('rosettes', 'filigree') and tree.overlap(ribbons.bvh):
-            return False
-        if not clears_vents(tree) or tree.overlap(fixtures.bvh) or not tree.overlap(glass.bvh):
-            return False
-        sec = sum(mesh[0][0][0] > x for x in cuts)
-        meshes.setdefault((sec, tag), []).append(mesh)
-        return True
+        return (not tree.overlap(fixtures.bvh) and not any(tree.overlap(roll) for roll in rolls)
+                and tree.overlap(glass.bvh)
+                and all(tree.find_nearest(p)[3] > r + .011 for p, r in vents))
 
-    def wire(tag, samples, width):
-        if not all(samples):
-            return False
-        pts, ns = zip(*samples)
-        mesh = _silver_cord(pts, ns, [width * scale] * len(pts), sides=8,
-                            proud_bias=.43, taper_ends=False)
-        return store(tag, mesh)
-
-    def smooth(values):
-        # Filter the angular scan in sheet units, with reflected ends so a
-        # pinched tip never inherits samples from the next opening.
-        sigma = min(5., len(values) / 5)
-        r = math.ceil(3 * sigma)
-        kernel = np.exp(-.5 * (np.arange(-r, r + 1) / sigma) ** 2)
-        return np.convolve(np.pad(values, r, mode='reflect'), kernel / kernel.sum(), 'valid')
-
-    def pane(rows):
-        # The narrow panes behind the carrier crown have only a few
-        # stations between the drive and the last folded ribbon.
-        aft = carrier and rows and rows[0][0] < -5.45
-        if len(rows) < (3 if aft else minimum):
+    def connect(u, v, tag):
+        a, b = nodes[u], nodes[v]
+        if not a or not b or (b[0] - a[0]).length > .99 * pitch:
             return
-        xs, mids, widths = map(np.array, zip(*rows))
-        length = xs[-1] - xs[0]
-        if length < (.065 if aft or K.code == 'ithar_GL1' else .10) * scale:
-            return
-        centres = smooth(mids)
-        # Carry a continuous centre rib around each vent. A broad cosine
-        # shoulder avoids a sharp bend at the bore's tangent.
-        for pos, bore in vents:
-            if xs[0] > pos.x or xs[-1] < pos.x:
-                continue
-            i = np.argmin(abs(xs - pos.x))
-            angle = math.atan2(pos.z, pos.y)
-            radius = math.hypot(pos.y, pos.z)
-            delta = math.remainder(centres[i] - angle, tau)
-            clearance = (bore + .012 + .065 * scale) / radius
-            if abs(delta) < clearance:
-                t = np.minimum(1., abs(xs - pos.x) / (3.5 * clearance * radius))
-                centres += math.copysign(clearance - abs(delta), delta) * (.5 + .5 * np.cos(math.pi * t))
-        previous = None
-        # Each bay has a central mullion. Paired pointed arches start at
-        # the actual ribbon edges, not at a second outline inset in the pane.
-        pitch = .34 if aft else .46
-        count = max(1, round(length / (pitch * scale)))
-        ends = np.linspace(0, len(rows) - 1, count + 1).round().astype(int)
-
-        def anchor(i, side):
-            angle = mids[i] + side * widths[i]
-            hit = seat(xs[i], angle)
-            if not hit and (carrier or (K.code == 'ithar_GL1' and xs[i] > 2.9)):
-                # The open gallery terminates against a mounted lip.
-                # Bisect to its clearance boundary without moving the crown.
-                safe = centres[i]
-                for _ in range(9):
-                    sample = (angle + safe) / 2
-                    if seat(xs[i], sample):
-                        safe = sample
-                    else:
-                        angle = sample
-                angle = safe
-                hit = seat(xs[i], angle)
+        dx, da = v[0] - u[0], math.remainder(v[1] - u[1], tau)
+        # A shallow ogee between fixed vertices keeps the scale independent
+        # of the visible width. Neither endpoint is shifted to a mask edge.
+        path = [a]
+        for j in range(1, 8):
+            t = j / 8
+            k = t - .026 * sin(tau * t)
+            hit = sample(u[0] + dx * t, u[1] + da * k)
             if not hit:
-                return None
-            p = hit[0]
-            # Extend under the rolled lip by one wire radius. Only the
-            # spring points use measured edges, never the intervening curve.
-            radius = max(.01, math.hypot(p.y, p.z))
-            if ribbons.nearest(p)[2] < .12 * scale:
-                angle += side * .024 * scale / radius
-            return angle
+                return
+            path.append(hit)
+        path.append(b)
+        if all(h[2] for h in path):
+            return
+        if K.code == 'ithar_GL1':
+            # The Blade's pearl rolls stand above the core. Lift the buried
+            # ends onto their undersides, retaining the on-glass crossing.
+            for start, step in ((0, 1), (8, -1)):
+                tip, _, hidden = path[start]
+                if not hidden:
+                    continue
+                lip, _, gap = ribbons.nearest(tip)
+                if gap < .5 * pitch:
+                    for j in range(3):
+                        i = start + j * step
+                        p, n, under = path[i]
+                        path[i] = p + (lip-tip) * (1 - j/3) ** 2, n, under
+        pts, ns, _ = zip(*path)
+        mesh = _silver_cord(pts, ns, [radius] * len(pts), sides=6, proud_bias=.55, taper_ends=False)
+        if clear(mesh):
+            links[u].add(v)
+            links[v].add(u)
+            edges[u, v] = tag, mesh
 
-        for a, b in zip(ends, ends[1:]):
-            mid = (a + b) / 2
-            x0, x1 = xs[a], xs[b]
-            centre = np.interp(mid, np.arange(len(rows)), centres)
-            node = seat((x0 + x1) / 2, centre)
-            if not node:
-                continue
-            # Fit the four half-arches separately. An obstruction near
-            # one foot need not erase the other three feet of a junction.
-            feet = []
-            for side in (-1, 1):
-                for i in (a, b):
-                    for step in range(0, max(1, int(abs(i - mid))), 2):
-                        index = i + (step if i == a else -step)
-                        end = anchor(index, side)
-                        if end is None:
-                            continue
-                        path = [node]
-                        for j in range(1, 17):
-                            t = j * math.pi / 32
-                            u = math.sin(t)
-                            angle = centre + (centres[index] - centre) * u + (end - centres[index]) * (1 - math.cos(t))
-                            path.append(seat((x0 + x1) / 2 + (xs[index] - (x0 + x1) / 2) * u, angle))
-                        if all(path):
-                            # A rolled lip can sit proud of its radial shadow.
-                            # Ease the last quarter of the foot up to that
-                            # surface so the junction is real in profile too.
-                            tip, _ = path[-1]
-                            lip, _, gap = ribbons.nearest(tip)
-                            if gap > .25 * scale:
-                                if not carrier or fixtures.nearest(tip)[2] > .10 * scale:
-                                    continue
-                                lip = tip
-                            offset = lip - tip
-                            for sample in range(12, 17):
-                                p, n = path[sample]
-                                t = (sample - 12) / 4
-                                path[sample] = p + offset * (t * t), n
-                            feet.append(path)
-                            break
-            if len(feet) < 2:
-                continue
-            # The narrow strips at the Blade's needle roots take a
-            # heavier binding so the two sides meet across the pinch.
-            binding = .028 if K.code == 'ithar_GL1' and x1 > 3. else .018
-            if not wire('frames', feet[0], binding):
-                continue
-            for number, foot in enumerate(feet[1:], 1):
-                wire('frames' if number == 3 else 'mullions', foot, binding if number == 3 and binding > .018 else .016)
-            # A centre rib only spans actual junctions. It never projects
-            # past the final crossing into an open pool of glass.
-            if previous and (K.code != 'ithar_CD5' or mid - previous[0] <= 1.5 * (b - a)):
-                last, start = previous
-                line = [start]
-                for u in np.linspace(last, mid, 17)[1:-1]:
-                    i = int(u)
-                    line.append(seat(xs[i] + (u-i)*(xs[i+1]-xs[i]),
-                                     centres[i] + (u-i)*(centres[i+1]-centres[i])))
-                wire('filigree', line + [node], .013)
-            previous = mid, node
-            # Omit the raised settings where the bow leaves converge.
-            if len(feet) >= 3 and length > .45 * scale and not (carrier and node[0].x > 6.):
-                p, n = node
-                store('rosettes', _rosette_boss(p, n, (1, 0, 0), .039 * scale,
-                                                 .029 * scale, back_depth=.013 * scale))
+    blocked = defaultdict(list)
+    last = []
+    shoulder = cuts[0] if K.code == 'ithar_GA1' else None
+    for row in _diamond_rows(glass, core, pitch, K.length, shoulder):
+        for u in row:
+            nodes[u] = sample(*u)
+        if last and row:
+            for u in last:
+                for sign, tag in ((-1, 'frames'), (1, 'mullions')):
+                    v = min(row, key=lambda v: (sign * (v[1] - u[1])) % tau)
+                    if nodes[u] and nodes[v]:
+                        connect(u, v, tag)
+                    elif nodes[u]:
+                        blocked[v].append((u, tag))
+                    elif nodes[v]:
+                        blocked[u].append((v, tag))
+        last = row
 
-    for window in windows:
-        rows = []
-        for x, mid, half in window:
-            if not seat(x, mid, check_vents=False):
-                pane(rows)
-                rows = []
-            else:
-                rows.append((x, mid, half))
-        pane(rows)
+    # A diamond clipped by a fixture returns to a single shared cusp on
+    # the glass. Slide the cusp back along the bisector until both legs
+    # fit. Never keep one of the two legs on its own.
+    for (x, a), starts in blocked.items():
+        if len(starts) < 2:
+            continue
+        dx = sum(u[0]-x for u, _ in starts) / len(starts)
+        da = sum(math.remainder(u[1]-a, tau) for u, _ in starts) / len(starts)
+        for t in np.linspace(.025, .95, 16):
+            end = x + t * dx, a + t * da
+            hit = sample(*end)
+            if not hit:
+                continue
+            nodes[end] = hit
+            for u, tag in starts:
+                connect(u, end, tag)
+            if len(links[end]) >= 2:
+                break
+            for u in links.pop(end):
+                links[u].remove(end)
+                del edges[u, end]
+
+    if K.code == 'ithar_GL1':
+        # The collar divides the last starboard pane. Return a single
+        # small ogee across the exposed crescent between the stepped rings.
+        root = max(v.co.x for v in core.data.vertices) - .35
+        left, tip, right = (root + .061, math.pi), (root + .09, math.pi + .16), (root + .113, math.pi)
+        for u in (left, tip, right):
+            nodes[u] = sample(*u)
+        connect(left, tip, 'frames')
+        connect(tip, right, 'mullions')
+
+    # Bind the boundary around fixtures back to adjoining junctions.
+    for u in list(links):
+        if len(links[u]) != 1 or nodes[u][2]:
+            continue
+        candidates = [v for v in links if v != u and v not in links[u]
+                      and (nodes[v][0] - nodes[u][0]).length <= .99 * pitch]
+        for v in sorted(candidates, key=lambda v: (nodes[v][0] - nodes[u][0]).length):
+            connect(u, v, 'filigree')
+            if len(links[u]) > 1:
+                break
+
+    # Strip exposed leaves recursively. A surviving end is either under a
+    # pearl ribbon or shared with another edge at precisely the same point.
+    pending = list(links)
+    while pending:
+        u = pending.pop()
+        if len(links[u]) == 1 and not nodes[u][2]:
+            v = links[u].pop()
+            links[v].remove(u)
+            pending.append(v)
+
+    def store(tag, p, mesh):
+        meshes[sum(p.x > x for x in cuts), tag].append(mesh)
+
+    for (u, v), (tag, mesh) in edges.items():
+        if v in links[u]:
+            store(tag, nodes[u][0], mesh)
+    for u, neighbours in links.items():
+        p, n, hidden = nodes[u]
+        if len(neighbours) == 4 and not hidden and ribbons.nearest(p)[2] > 3.6 * radius:
+            boss = _rosette_boss(p, n, (1, 0, 0), 2.55 * radius, 1.85 * radius, back_depth=radius)
+            if clear(boss):
+                store('rosettes', p, boss)
 
     for (sec, tag), parts in meshes.items():
         _make_trim_obj(K, f'gw_{tag}_{sec}_silver', *_join(parts), 'gw_silver',
                        smooth=True, tag=tag, support=glass.bvh)
-    K.change('Paired silver lancets springing from the pearl lips',
-             'Each joint shares a rib and a sculpted silver crown.')
+    K.change('Silver ogives on a common glass grid', 'The ribbons cover the grid and four-way joints carry silver flowers.')

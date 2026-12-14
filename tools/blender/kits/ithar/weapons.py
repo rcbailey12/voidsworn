@@ -405,12 +405,12 @@ def sink_into_root(K, shank, cols, p):
             ob.data.update()
 
 
-def lance(K, hull, fid, fit, scale):
+def lance(K, hull, fid, fit, scale, *, footprint=False):
     x, y, z, radius = fit
     r = scale * radius
     p = Vector((0 if x is None else x * scale, y * scale, z * scale))
     if x is None:
-        p, _ = hull.sample(p, FORE, 1.)
+        p, _ = hull.sample(p, FORE, K.length if footprint else 1.)
         if p is None:
             raise ValueError(f'{K.code} {fid}: no bow skin along the original lance side')
         p = p.copy()
@@ -489,6 +489,10 @@ def lance(K, hull, fid, fit, scale):
                    (.97, -.065, 0.), (.91, -.45, 0.))
     verts.extend(pos(rad + weight * soft_flutes(a, 9), a, d) for rad, d, weight in lip_profile for a in angles)
     rows += len(lip_profile)
+    if footprint:
+        # The net is laid before fit. Reserve precisely the future rolled
+        # surface in sheet coordinates, without creating a second mesh.
+        return BVHTree.FromPolygons(verts, grid(rows, cols, True))
     sink_into_root(K, verts[:29 * cols], cols, p)
     flare = mesh(K, fid, 'rolled_flute_barrel', verts, grid(rows, cols, True))
     ribbon_fields(flare, [math.cos(a) for _ in range(rows) for a in angles],
@@ -725,5 +729,8 @@ def fit(K, scene):
     seat = Skin([K.coll.objects[f'{K.code}_bridge_fwd']]) if K.code == 'ithar_GP1' else hull
     for fid, size in tracking_fits.items():
         tracking(K, seat, fid, size, K.coll.objects[f'{fid}_turret'], muzzles[fid], scale)
+    if iris_fits and K.code in ('ithar_CD5', 'ithar_GA1'):
+        # Seat the rolls on the underlying ribbon, independent of the wire.
+        hull = Skin([o for o in surfaces if not o.get('gw_trim')])
     for fid, design in iris_fits.items():
         lance(K, hull, fid, design, scale)
