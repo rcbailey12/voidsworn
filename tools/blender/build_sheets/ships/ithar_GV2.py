@@ -123,11 +123,6 @@ def build(K):
             wob = 0.25 * math.sin(math.pi * s * 1.5 + k)
             pts.append((x, rad * math.cos(ang + wob), rad * math.sin(ang + wob)))
         K._obj('%s_streamer_%d' % (CODE, k), *F.tube_mesh(pts, [U(0.004) * (1 - 0.7 * i / 12) for i in range(13)], 6), 'gw_pearl', smooth=True, grp='hull')
-    # The shared craft describes its records-only break from port to
-    # starboard. Interpolation for the closed silver caps needs increasing Y.
-    for seam in K.inside:
-        if seam['kind'] == 'break':
-            seam['path'] = sorted(seam['path'], key=lambda xy: xy[1])
     F.gw_kit('identity').apply_ribbons(K, K.coll.objects[CODE + '_mosaic_core'])
     K.colour('a warm amber pearl of light at the waist; pearl nose needle and stern streamers', U(0.5), U(-0.5), 'V2d')
     K.change('Built to Ryan\'s V2d pick: four ribbons (two pairs) wound tightly round a double-lobed dart, a warm pearl of light at the waist, a lens at the nose, a glass streamer at the stern',

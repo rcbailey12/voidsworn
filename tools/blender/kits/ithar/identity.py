@@ -366,7 +366,12 @@ def _make_trim_obj(K, name, verts, faces, mat_name, *, smooth=False, tag='', sup
     me = ob.data
     bm = bmesh.new()
     bm.from_mesh(me)
-    _split_seams(bm, K.inside)
+    breaks = K.inside
+    if K.code == 'ithar_GV2':
+        # The dart records its seam from port to starboard. Interpolate
+        # in increasing Y without reversing the exported break path.
+        breaks = [dict(b, path=b['path'][::-1]) for b in breaks if b['kind'] == 'break']
+    _split_seams(bm, breaks)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     _ensure_positive_volume_islands(bm, support)
     bm.to_mesh(me)

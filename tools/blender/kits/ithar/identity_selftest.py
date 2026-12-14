@@ -41,7 +41,7 @@ BASE = '253e4d7b499d5c7538e0754e23871ed719497061'
 
 
 def optical_seats(reference):
-    """Exact export7 measurements at the eight reworked surfaces (Blender 4.5.14)."""
+    """Exact export7 measurements at the nine reworked surfaces (Blender 4.5.14)."""
     # The carrier's starboard breach sits above the rolled launch lip.
     carrier = reference['ithar_GA1']
     breach = next(p for p in carrier['points'] if p['name'] == 'hp_breach_3')
@@ -70,6 +70,9 @@ def optical_seats(reference):
         ('ithar_GS1', 'hp_board_1'): (
             [0.19163894653320312, -0.06882792711257935, 6.938893903907228e-18],
             [0.5698228478431702, -0.8010162711143494, 0.1835075467824936], 0.1992),
+        ('ithar_GL1', 'hp_rcs_2'): (
+            [0.2368902862071991, 0.07599586248397827, 0.0],
+            [0.22747953236103058, 0.9337404370307922, 0.2763729691505432], 0.1228),
     }
     for (code, name), (point, normal, clearance) in seats.items():
         row = reference[code]['projected'][name]
@@ -429,7 +432,7 @@ def _check_seams(name, verts, lines, paths):
         assert not (lo < line - 1e-7 and hi > line + 1e-7), (name, line, lo, hi)
         if not path:
             continue
-        xs, ys = zip(*path)
+        xs, ys = zip(*sorted(path, key=lambda xy: xy[1]))
         if hi < min(xs) or lo > max(xs):
             continue
         delta = np.array([v.x for v in verts]) - np.interp([v.y for v in verts], ys, xs)
