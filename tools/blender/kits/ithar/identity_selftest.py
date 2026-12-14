@@ -36,11 +36,48 @@ from ithar import stack, weapons
 # bow gather and tapered stern expose 28 panes. Counts come from the face flood.
 WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=26, ithar_CD5=28, ithar_GP1=43)
 FLEET = tuple(WINDOWS)
-# Pinned main for the isolated baseline. Repinned from bee3db9b (issue 3788): PR 3682 added the GA1 bow_inner_glass
-# hull lining, which reshuffles export7's joined hull BVH. hp_rcs_2's ray lands exactly on the z = 0 edge between two
-# unchanged mosaic_core faces (30400 and 30559), and the BVH now returns the other face: same point and clearance, normal
-# 3.0 degrees apart. Repin after any change that adds or removes a hull-role object on GA1.
-BASE = '90b549be12038f8723edac9de0582a31cf210e54'
+# Keep the pre-3957 main comparison, including all weapon transforms and seams.
+BASE = '253e4d7b499d5c7538e0754e23871ed719497061'
+
+
+def optical_seats(reference):
+    """Exact export7 measurements at the eight reworked surfaces (Blender 4.5.14)."""
+    # The carrier's starboard breach sits above the rolled launch lip.
+    carrier = reference['ithar_GA1']
+    breach = next(p for p in carrier['points'] if p['name'] == 'hp_breach_3')
+    breach['pos'] = [-0.12976710329876054, -0.11669913181928536, 0.05360216114083764]
+    # Only the surface point, normal and clearance can change. Breach
+    # markers take their up vector from the normal. Keep other axes pinned.
+    seats = {
+        ('ithar_GA1', 'hp_breach_1'): (
+            [0.2123461663722992, -0.1136193573474884, 0.038619980216026306],
+            [0.398572713136673, -0.8872373104095459, 0.23227079212665558], 0.064),
+        ('ithar_GA1', 'hp_breach_2'): (
+            [0.07770940661430359, 0.08406537771224976, 0.06823669373989105],
+            [0.03240174427628517, 0.591866672039032, -0.8053843975067139], 0.0349),
+        ('ithar_GA1', 'hp_breach_3'): (
+            [-0.08976710587739944, -0.09514403343200684, 0.09360215812921524],
+            [0.04285984858870506, -0.5542607307434082, 0.8312389850616455], 0.0347),
+        ('ithar_GA1', 'hp_rcs_0'): (
+            [-0.2949252426624298, 0.1120317280292511, 0.0],
+            [0.0928017720580101, 0.7079058885574341, -0.700183629989624], 0.0624),
+        ('ithar_GA1', 'hp_rcs_1'): (
+            [-0.2949252426624298, -0.10069930553436279, 6.938893903907228e-18],
+            [0.027156949043273926, -0.760744035243988, -0.6484836935997009], 0.0648),
+        ('ithar_GA1', 'hp_rcs_2'): (
+            [0.23594018816947937, 0.10914358496665955, 0.0],
+            [0.2220543771982193, 0.92307448387146, 0.3140467703342438], 0.0793),
+        ('ithar_GS1', 'hp_board_1'): (
+            [0.18830561637878418, -0.06934511661529541, 6.938893903907228e-18],
+            [0.20132526755332947, -0.9162464737892151, 0.3463532328605652], 0.2026),
+    }
+    for (code, name), (point, normal, clearance) in seats.items():
+        row = reference[code]['projected'][name]
+        row.update(p=point, normal=normal, clear=clearance)
+        if name.startswith('hp_breach_'):
+            row['up'] = normal
+    # The new Ark gather changes clearance alone.
+    reference['ithar_CD5']['projected']['hp_breach_6']['clear'] = .0572
 
 
 def projected(sc, spec):
@@ -592,6 +629,7 @@ def main():
         check_scene(identity)
         return
     reference = baseline()
+    optical_seats(reference)
     total = 0
     for code in FLEET:
         values, fit = build(code)

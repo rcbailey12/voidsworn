@@ -249,20 +249,26 @@ def build(K):
         hl.lens_bay(K, 'H%d' % (i + 1), rim, floor, side, craft=0, s=1.5, hangar_index=i)
         # Both tiers of guide ribs follow the actual dent up to the rim.
         # The raised silver bead sits on a broader pearl foot.
+        tx = BAY['x'] + 0.5 * BAY['len'] - 0.85
+        # Roll the rails back into the floor ahead of the mouth. The
+        # tunnel and its launch path must remain clear of the guides.
+        stop = tx - .23
         for j, w in enumerate((-.66, -.33, .33, .66)):
             track = []
             for n in range(97):
                 u = math.cos(math.pi * n / 96)
                 x = BAY['x'] + .5 * BAY['len'] * u
+                if x > stop:
+                    continue
                 z = .5 * BAY['hgt'] * w * (1 - u * u) ** .5
                 a = math.asin(z / height(x))
                 track.append(skin(x, a if side > 0 else math.pi - a))
             for zone, r, rise in (('gw_pearl', .045, .005), ('gw_silver', .019, .044)):
-                path = [(x, y + side * rise, z) for x, y, z in track]
+                path = [(x, y + side * (rise - .09 * max(0., 1 - (stop - x) / .45) ** 2), z)
+                        for x, y, z in track]
                 K._obj(f'H{i+1}_guide_{j}_{zone}', *hl.tube_mesh(path, [r] * len(path), 10),
                        zone, smooth=True, grp=f'H{i+1}', role='mount')
         # the pick's round launch tunnel at the forward end of each opening, its mouth facing aft into the bay
-        tx = BAY['x'] + 0.5 * BAY['len'] - 0.85
         hl.launch_tunnel(K, 'T%d' % (i + 1), (tx, side * (width(tx) - BAY['depth'] + 0.05), 0.0), 0.62, facing=-1, s=1.4)
     hl.stern_drive(K, 'E1', (XS + 0.70, 0.0, 0.0), 1.38)
     breaks = (-5.45, -4.15, 3.05)
