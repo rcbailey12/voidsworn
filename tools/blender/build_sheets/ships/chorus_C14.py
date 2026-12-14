@@ -221,7 +221,7 @@ def skin_ride(K, store, names, d0=0.08, fade=0.3, foot=0.16):
             W = [d.value for d in me.attributes['ride'].data]; E = [d.value for d in me.attributes['rim'].data]
             P = [ob.matrix_world @ v.co for v in me.vertices]
             me.attributes.remove(me.attributes['ride']); me.attributes.remove(me.attributes['rim'])
-            sheets.append((ob.name, P, W, E))
+            sheets.append((ob.name, P, W, E, ob))
             skirt += [p for p, w in zip(P, W) if w > 0]
             rim += [p for p, e in zip(P, E) if e > 0.5]
         if not skirt:
@@ -255,15 +255,24 @@ def skin_ride(K, store, names, d0=0.08, fade=0.3, foot=0.16):
         def height(tree, p):
             loc, nrm, _i, _d = tree.find_nearest(p)
             return (p - loc).dot(nrm) if loc is not None else 0.0
-        for name, P, W, E in sheets:
-            H0 = [height(t0, p) for p in P]; H1 = [height(t1, p) for p in P]
-            edge = [(-h, p) for h, e, p in zip(H1, E, P) if e > 0.5]
+        for name, P, W, E, ob in sheets:
+            # a buried edge left within 0.02 of the final skin (beside another organ's foot) goes down to 0.03 under it
+            me = ob.data; inv = ob.matrix_world.inverted(); pushed = 0
+            for v, p, e in zip(me.vertices, P, E):
+                if e > 0.5:
+                    loc, nrm, _i, _d = t1.find_nearest(p)
+                    if loc is not None and (p - loc).dot(nrm) > -0.02:
+                        v.co = inv @ (p - nrm * ((p - loc).dot(nrm) + 0.03)); pushed += 1
+            me.update()
+            P1 = [ob.matrix_world @ v.co for v in me.vertices]
+            H0 = [height(t0, p) for p in P]; H1 = [height(t1, p) for p in P1]
+            edge = [(-h, p) for h, e, p in zip(H1, E, P1) if e > 0.5]
             under = sum(1 for h0, h1, w in zip(H0, H1, W) if w > 0 and h0 > 0.004 and h1 < -0.004)
             shallow = [q for q in edge if q[0] < 0.01]
             worst = min(edge, key=lambda q: q[0])
-            print('RIDE %s: %d vertices, skin put back %d, buried edge depth %.3f to %.3f (%d of %d under 0.01, shallowest at %s), went under %d'
+            print('RIDE %s: %d vertices, skin put back %d, buried edge depth %.3f to %.3f (%d of %d under 0.01, shallowest at %s), went under %d, edge pushed down %d'
                   % (name, len(P), back, worst[0], max(q[0] for q in edge), len(shallow), len(edge),
-                     tuple(round(c, 2) for c in worst[1]), under), flush=True)
+                     tuple(round(c, 2) for c in worst[1]), under, pushed), flush=True)
     K.finish = finish_then_ride
 
 
