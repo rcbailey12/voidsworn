@@ -154,7 +154,8 @@ func _run() -> void:
 			_:
 				_check(b.commands == 1, action + " sends exactly one command after the worker")
 		_free_battle(b)
-	await _check_off_board_cancel()
+	for scenario: String in ["cancel", "unpin", "new pin", "new inspection", "new aim"]:
+		await _check_off_board_cancel(scenario)
 	await _check_playback()
 	await _check_handoff()
 	_check_rules_halt()
@@ -165,19 +166,31 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 
-func _check_off_board_cancel() -> void:
+func _check_off_board_cancel(scenario: String) -> void:
 	var b := _battle()
 	if b == null:
 		return
 	var enemy: String = b.api.R.alive("enemy")[0]["id"]
-	b.target = enemy
+	var other: String = b.api.R.alive("enemy")[1]["id"]
+	var initial_target := enemy if scenario == "cancel" else ""
+	b.target = initial_target
 	b._pinned_uid = enemy
 	var gate := _hold_threat_worker(b)
 	b.hover = Vector2i(99999, 99999)
 	b._on_click()
-	_check(b.target == enemy and b._pinned_uid == enemy and b.commands == 0, "off-board cancel waits for the worker")
+	_check(b.target == initial_target and b._pinned_uid == enemy and b.commands == 0 and not b._click_q.is_empty(),
+		scenario + ": off-board click waits for the worker")
+	match scenario:
+		"new pin": b._pinned_uid = other
+		"new inspection": b.inspect = other
+		"new aim": b.aims.append({"tid": other, "guns": []})
 	await _release_threat_worker(b, gate)
-	_check(b.target == "" and b._pinned_uid == "" and b.commands == 0, "off-board click cancels and unpins without firing")
+	_check(b._click_q.is_empty() and b.commands == 0 and b.target == "", scenario + ": click consumed without firing")
+	match scenario:
+		"new pin": _check(b._pinned_uid == other, "stale click preserves the newer pin")
+		"new inspection": _check(b.inspect == other, "stale click preserves the newer inspection")
+		"new aim": _check(b.aims.size() == 1, "stale click preserves the newer aim")
+		_: _check(b._pinned_uid == "", scenario + ": off-board click unpins after the worker")
 	_free_battle(b)
 
 

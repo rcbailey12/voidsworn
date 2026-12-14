@@ -7343,7 +7343,11 @@ func _click_replay() -> void:
 	_click_q = {}
 	if q.is_empty() or quitting or _stale(int(q["gen"])) or api == null or int(q["v"]) != int(api.version):
 		return
-	if str(q["sel"]) != sel or str(q["mode"]) != mode or str(q["plan_k"]) != plan_k or str(q["target"]) != target or not _can_act():
+	if str(q["sel"]) != sel or str(q["mode"]) != mode or str(q["plan_k"]) != plan_k or str(q["target"]) != target:
+		return
+	if str(q.get("pinned", "")) != _pinned_uid or str(q.get("inspect", "")) != inspect:
+		return
+	if int(q["aim_count"]) != aims.size() or not _can_act():
 		return
 	var at: Vector2i = q["hex"]
 	if at != hover:
@@ -8134,7 +8138,11 @@ func _on_click() -> void:
 			and _worker_owns_rules():
 		# Keep one click, including an off-board cancel, until the threat map lands (issues 1433, 3934).
 		if _click_q.is_empty():
-			_click_q = {"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode, "plan_k": plan_k, "target": target}
+			_click_q = {
+				"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode,
+				"plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect,
+				"aim_count": aims.size(),
+			}
 			_threat_inputs.append(_click_replay)
 		return
 	if not _can_act() or not _api_join():
