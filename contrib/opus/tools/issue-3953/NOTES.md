@@ -35,7 +35,17 @@ because `B` (out along the fin) is 1 across a whole side face.
   waist vent joins the crown's `sun_tip` bed. The cap's outline from above and the side is unchanged: bar tops are the old
   end-block tops.
 - **Spire cores** (`ps_kind 1`): A carries the fore-and-aft place, and the core cools by up to 0.62 toward its posts
-  (`SPIRE['ends']`). R347's root-to-tip level is otherwise unchanged.
+  (`SPIRE['ends']`). A slow mottle (`SPIRE['mottle']`) cools patches of each core by up to 0.50 and shifts them toward dark
+  cherry, so a stack seen side on (V18, V17 open fins) smoulders in patches instead of one flat band. R347's root-to-tip
+  level is otherwise unchanged.
+- **Fins clear the swept caps** (Ryan's catch on the S9O aft spire, also on main): the blade and raked caps come down at their
+  fore end below the top fins, so a full fin ran through the cap's low end. A fin now stops 0.015 under the cap's underside,
+  cut short fore of the slope, and is left out when less than 40 percent of it would remain (`_FIN_CAP_GAP`,
+  `_FIN_CAP_KEEP`). The tie rods stop in the last whole fin.
+- **Louvre slats over wide fin gaps** (Astra's catch on V18): the stepped profile leaves out the fin at its shoulder, so the
+  core showed one 0.49 tall flat ember bar there, which is exactly what the V18 carrier slot's housing shows. Any fin gap
+  over 0.26 on a lit core, and the gap under a swept cap's high end, now carries recessed dark forged louvre slats
+  (`siron2`, 0.06 apart, outer edge pitched down) across both core faces between the posts, cut short under a cap's slope.
 - **Sear bustle** (`_sear_turret`): blades dark forged `siron`, 0.03 thick (was light `sworn`, 0.024). The slot glow is
   `ember` (furnace bed) with its top 0.07 under the blade tops (was 0.02). Iron cheek plates close the slot ends.
 - **Louvres** (`vent`): slats are dark forged `siron2` blades, 0.36 of their pitch thick and pitched 0.26 across, so face on
@@ -46,4 +56,75 @@ because `B` (out along the fin) is 1 across a whole side face.
 
 ## Proof
 
-FILLED BELOW AFTER THE RUNS.
+Commits: d5afc8a5b (furnace bed, caps, bustle, louvres), 2a40246b1 (spire cores cool toward their posts; proof tools),
+51fd07e8f (spire core mottle), 73d7081a7 (fins clear swept caps, louvre slats over wide gaps, proof tools on OptiX),
+c37a64f61 (slats fill the wedge under a swept cap). Base origin/main 253e4d7b4. Blender 4.5.14. The first rounds ran on CPU;
+once the Board cleared the RTX 5080 for this issue (Dec 14, `gpu_go.txt` "GPU cleared", queue empty) every proof bake and
+render, BEFORE and AFTER, ran again on OptiX, one ship at a time (1.5 to 3.5 min a 4096 bake, against 9 to 25 min on CPU).
+`CPU=1` brings the old CPU path back.
+
+### Before and after sheets (this folder, `3953_<ship>_<view>_before_after.jpg`)
+
+BEFORE is origin/main 253e4d7b4, AFTER is c37a64f61 (S8, S11, V18, SB4 and SF3 from their preflight blends, S9O, S10 and
+V17 from `bake_only.sh`), all baked at 4096 and 4 samples and rendered by `shots.py` under one sun rig (Cycles OptiX, AgX,
+32 samples, denoised).
+
+| Ryan's crop | Sheet |
+|---|---|
+| S9O spire caps | `3953_S9O_spires`, `3953_S9O_spirecap`, each cap: `cap1`, `cap2`, `cap3` (side on), `cap1q`, `cap3q`, `capside` |
+| S8 Sear bustle fins | `3953_S8_bustle` |
+| V18 deck vents (command slits) | `3953_V18_deck`, `3953_V18_slit` |
+| S11 flank louvre bed | `3953_S11_flank`, `3953_S11_mag` |
+
+Wide shots (`battle` = the 34 degree battle camera, `q34` = three-quarter): S8, S11, V18, S9O, V17, S10, SB4, SF3. More
+close crops: S8 spires and vent, S11 bustle and spire, V18 stack, S9O coolers, V17 spires and spirecap, S10 spires, vent and
+cheek, SB4 vent, SF3 spire and vent; the two Board catches: S9O `cap1` to `cap3q` (fins through the swept caps, on main too)
+and V18 `stackbattle` and `stackside` (the flat ember bar in the carrier slot). 45 sheets in all.
+
+### Light surfaces after (`glow_report.py` on every AFTER blend)
+
+| Ship | furnace beds (ps_kind 4) | flat `p3_vent` / `p3_sun_tip` | `p3_window` |
+|---|---|---|---|
+| S8 | 22 | 0 | 0 |
+| S9O | 30 | 0 | 0 |
+| S10 | 24 | 0 | 0 |
+| S11 | 25 | 0 | 0 |
+| V17 | 7 | 0 | 0 |
+| V18 | 9 | 0 | 0 |
+| SB4 | 3 | 0 | 0 |
+| SF3 | 4 | 0 | 0 |
+
+Before, S8 alone carried 13 flat vent or tip lights (`p3_sun_tip` 7, `p3_vent` 6) and 7 `p3_window` slits.
+
+### Stage 4 to 7 preflight (`preflight.sh`, 4096, 4 samples)
+
+Detail check numbers (normal relief deg / albedo contrast / roughness spread), floors 1.44 / 0.230 / 0.120. Main's column
+is the saved Colab run `fixed_1214_voidsworn8` @ 0ee8cba4 (64 samples).
+
+| Ship | result at c37a64f61 (OptiX) | branch | main |
+|---|---|---|---|
+| S8 | PREFLIGHT PASS, bake 191 s | 1.81 / .377 / .173 | 1.79 / .374 / .173 |
+| S11 | PREFLIGHT PASS, bake 137 s | 1.97 / .327 / .172 | 1.96 / .326 / .172 |
+| V18 | PREFLIGHT PASS, bake 98 s | 1.56 / .266 / .186 | 1.53 / .268 / .187 |
+| SB4 | PREFLIGHT PASS, bake 78 s | 1.53 / .255 / .180 | 1.51 / .256 / .181 |
+| SF3 | PREFLIGHT PASS, bake 74 s | 1.68 / .246 / .176 | 1.64 / .249 / .176 |
+
+Earlier heads passed too: SB4 and SF3 at 2a40246b1 on CPU (1.53 / .261 / .183, 1.68 / .248 / .177), V18 and S8 at 51fd07e8f
+on CPU (1.56 / .265 / .187, 1.81 / .376 / .173), all five at 73d7081a7 on OptiX.
+
+Every run passed build, contract, audit, audit selftest, stack cover, bake, surface, detail, paint guard, export7, the game
+export check and its selftest.
+
+### Other checks
+
+- `warm_shell_selftest.py` at c37a64f61: PASS on all 9 hulls (29 sun_tip fin lights; V18 1, V17 5, S8 7), zero clashes.
+- `stale_bakes.py --pin HEAD` at c37a64f61 (and each earlier head): see `stale_bakes_3953.md`. Zero REBAKE and zero PICTURES on every non-Sunward
+  run; every Sunward ship in `fixed_1214_voidsworn8` is REBAKE on the two kit files, as it should be.
+- `git diff origin/main HEAD -- tools/blender/kits/shared/ tools/recipe/ tools/colab/ godot/` is empty.
+
+### For the Board
+
+- Slit glass and gun sights on Sunward (`glow` zone on a non-engine part) now bake as graded furnace beds too, so the bench
+  anchor overlay's `p3_window` fixture list no longer marks Sunward slits.
+- `tools/blender/kits/voidsworn/README.md` still describes `sun_tip` as a flat light; left alone under the R584 file fence.
+- The V18 cradle gold trim is unchanged (paint, not light).
