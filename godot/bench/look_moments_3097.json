@@ -1,0 +1,1326 @@
+{
+ "about": "Issue 3097 (R555): wound and interior brightness clamps removed. The six Wounds V2 reference ships (one per faction) from look_moments_wounds_v2.json: w2b (50% hull), w2w (camera 26 faces the biggest open cutout) and w2d (death, wreck interior settles over 4 s). Camera 26 only. Run on main (control) and the PR head, V2 on both sides; judge brighter walls and glow by eye.",
+ "cameras": [
+  26
+ ],
+ "cell": [
+  384,
+  216
+ ],
+ "crop": {
+  "26": [
+   768,
+   432
+  ]
+ },
+ "rows": [
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2b_V16_37",
+   "expect_code": "V16_37",
+   "label": "V16_37 Sunward Vigil: three hits, hull at 50%",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "focus": "wound",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2w_V16_37",
+   "expect_code": "V16_37",
+   "label": "V16_37 Sunward Vigil: three hits, hull at 50% (wound detail: camera 26 aimed at the biggest open cutout; not a before/after pair, the pose differs between runs)",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2d_V16_37",
+   "expect_code": "V16_37",
+   "label": "V16_37 Sunward Vigil: dies from 20%, the wreck's inside",
+   "do": "death",
+   "cause": "blast",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 20.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 12,
+      "max": 100
+     },
+     "mid": {
+      "hp": 10,
+      "max": 100
+     },
+     "prow": {
+      "hp": 15,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     1.2,
+     1
+    ],
+    [
+     "event",
+     4.0,
+     1
+    ],
+    [
+     "event",
+     6.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Battleship"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2b_H10_23",
+   "expect_code": "H10_23",
+   "label": "H10_23 Directorate Dominion: three hits, hull at 50%",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Battleship"
+   ],
+   "focus": "wound",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2w_H10_23",
+   "expect_code": "H10_23",
+   "label": "H10_23 Directorate Dominion: three hits, hull at 50% (wound detail: camera 26 aimed at the biggest open cutout; not a before/after pair, the pose differs between runs)",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "hegemony",
+    "Battleship"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2d_H10_23",
+   "expect_code": "H10_23",
+   "label": "H10_23 Directorate Dominion: dies from 20%, the wreck's inside",
+   "do": "death",
+   "cause": "blast",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 20.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 12,
+      "max": 100
+     },
+     "mid": {
+      "hp": 10,
+      "max": 100
+     },
+     "prow": {
+      "hp": 15,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     1.2,
+     1
+    ],
+    [
+     "event",
+     4.0,
+     1
+    ],
+    [
+     "event",
+     6.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2b_C15s_23",
+   "expect_code": "C15s_23",
+   "label": "C15s_23 Hullbreaker Wrecker: three hits, hull at 50%",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "focus": "wound",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2w_C15s_23",
+   "expect_code": "C15s_23",
+   "label": "C15s_23 Hullbreaker Wrecker: three hits, hull at 50% (wound detail: camera 26 aimed at the biggest open cutout; not a before/after pair, the pose differs between runs)",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "corsair",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2d_C15s_23",
+   "expect_code": "C15s_23",
+   "label": "C15s_23 Hullbreaker Wrecker: dies from 20%, the wreck's inside",
+   "do": "death",
+   "cause": "blast",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 20.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 12,
+      "max": 100
+     },
+     "mid": {
+      "hp": 10,
+      "max": 100
+     },
+     "prow": {
+      "hp": 15,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     1.2,
+     1
+    ],
+    [
+     "event",
+     4.0,
+     1
+    ],
+    [
+     "event",
+     6.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "chorus",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2b_B21_11",
+   "expect_code": "B21_11",
+   "label": "B21_11 Chorus Bladeback: three hits, hull at 50%",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "chorus",
+    "Cruiser"
+   ],
+   "focus": "wound",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2w_B21_11",
+   "expect_code": "B21_11",
+   "label": "B21_11 Chorus Bladeback: three hits, hull at 50% (wound detail: camera 26 aimed at the biggest open cutout; not a before/after pair, the pose differs between runs)",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "chorus",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2d_B21_11",
+   "expect_code": "B21_11",
+   "label": "B21_11 Chorus Bladeback: dies from 20%, the wreck's inside",
+   "do": "death",
+   "cause": "blast",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 20.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 12,
+      "max": 100
+     },
+     "mid": {
+      "hp": 10,
+      "max": 100
+     },
+     "prow": {
+      "hp": 15,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     1.2,
+     1
+    ],
+    [
+     "event",
+     4.0,
+     1
+    ],
+    [
+     "event",
+     6.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2b_I15_11",
+   "expect_code": "I15_11",
+   "label": "I15_11 Glasswright Prism: three hits, hull at 50%",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "focus": "wound",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2w_I15_11",
+   "expect_code": "I15_11",
+   "label": "I15_11 Glasswright Prism: three hits, hull at 50% (wound detail: camera 26 aimed at the biggest open cutout; not a before/after pair, the pose differs between runs)",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2d_I15_11",
+   "expect_code": "I15_11",
+   "label": "I15_11 Glasswright Prism: dies from 20%, the wreck's inside",
+   "do": "death",
+   "cause": "blast",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 20.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 12,
+      "max": 100
+     },
+     "mid": {
+      "hp": 10,
+      "max": 100
+     },
+     "prow": {
+      "hp": 15,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     1.2,
+     1
+    ],
+    [
+     "event",
+     4.0,
+     1
+    ],
+    [
+     "event",
+     6.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2b_D21_23",
+   "expect_code": "D21_23",
+   "label": "D21_23 Eclipse Zenith: three hits, hull at 50%",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "focus": "wound",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2w_D21_23",
+   "expect_code": "D21_23",
+   "label": "D21_23 Eclipse Zenith: three hits, hull at 50% (wound detail: camera 26 aimed at the biggest open cutout; not a before/after pair, the pose differs between runs)",
+   "do": "hold",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 50.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 45,
+      "max": 100
+     },
+     "mid": {
+      "hp": 35,
+      "max": 100
+     },
+     "prow": {
+      "hp": 55,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     4.0,
+     1
+    ]
+   ]
+  },
+  {
+   "group": "Wounds V2 (R416, issue 1741)",
+   "att": [
+    "hegemony",
+    "Cruiser"
+   ],
+   "tgt": [
+    "deathless",
+    "Cruiser"
+   ],
+   "focus": "target",
+   "tgt_at": [
+    34,
+    -30
+   ],
+   "id": "w2d_D21_23",
+   "expect_code": "D21_23",
+   "label": "D21_23 Eclipse Zenith: dies from 20%, the wreck's inside",
+   "do": "death",
+   "cause": "blast",
+   "pre": [
+    [
+     "torp",
+     "torp",
+     "mid"
+    ],
+    [
+     "battery",
+     "battery",
+     "prow"
+    ],
+    [
+     "torp",
+     "torp",
+     "eng"
+    ]
+   ],
+   "sync_t": {
+    "hp": 20.0,
+    "maxHp": 100.0,
+    "burning": false,
+    "sh": [
+     0,
+     0,
+     0,
+     0
+    ],
+    "sec": {
+     "eng": {
+      "hp": 12,
+      "max": 100
+     },
+     "mid": {
+      "hp": 10,
+      "max": 100
+     },
+     "prow": {
+      "hp": 15,
+      "max": 100
+     }
+    }
+   },
+   "windows": [
+    [
+     "event",
+     1.2,
+     1
+    ],
+    [
+     "event",
+     4.0,
+     1
+    ],
+    [
+     "event",
+     6.0,
+     1
+    ]
+   ]
+  }
+ ]
+}

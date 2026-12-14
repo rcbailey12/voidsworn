@@ -254,7 +254,7 @@ func _open_bay_material() -> void:
 	_check(SH.INTERIOR.contains("if (directorate_wreck) { em = vec3(0.0); }")
 		and SH.INTERIOR.contains("else if (fixture_floor > 0.0 && role == 0 && trusted) {")
 		and SH.INTERIOR.contains("bem = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb * fixture_floor;"),
-		"Meridian bulkheads stay cold and only the mapped lens contributes before the non-HDR clamp")
+		"Meridian bulkheads stay cold and only the mapped lens contributes to the soft light")
 	# Ordinary open-bay wall strips (Meridian bridge/corridor, Ashfall wall) never receive HDR lamp_hdr or wreck fixture_floor.
 	var ashfall := BREACH.wound_of("corsair")
 	for pair in [["bridge", meridian], ["corridor", meridian], ["wall", ashfall]]:
@@ -269,9 +269,6 @@ func _open_bay_material() -> void:
 		_check(is_equal_approx(float(live_wall.get_shader_parameter("lamp_hdr")), 1.0)
 			and is_equal_approx(float(live_wall.get_shader_parameter("fixture_floor")), 0.0),
 			"ordinary open-bay wall strip stays strictly non-HDR: " + str(pair[0]))
-	var idx_mix := SH.INTERIOR.find("else { ALBEDO = mix(trusted ? baked : lit * 0.15, lit, open_f); }")
-	var idx_ceil := SH.INTERIOR.find("ALBEDO *= lm > v2_wall_max ? v2_wall_max / lm : 1.0;")
-	_check(idx_mix > 0 and idx_ceil > idx_mix, "R420 wall albedo ceiling applies after the final ALBEDO blend")
 	power_down.free()
 	lamp_inst.free()
 	source.emission_enabled = false
@@ -2519,21 +2516,18 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 	_check(bool(mach_v2.get_shader_parameter("stock_trim")) and mf_srole == 4 and mf_floor >= 0.25 and mf_floor <= 0.45
 		and is_equal_approx(mf_hdr, 1.0) and mf_peak <= 0.25,
 		"Vigil machinery conduit strips stay strictly non-HDR and <= 0.25 (srole=%d floor=%.2f hdr=%.2f peak=%.3f)" % [mf_srole, mf_floor, mf_hdr, mf_peak])
-	# Verify R420 ordering in SH.INTERIOR: wreck fill folds into soft BEFORE the 0.25 clamp, zero post-clamp EMISSION +=,
-	# and HDR lamp lens branch stays separately gated by lamp_hdr > 1.5 and added after the clamp.
+	# SH.INTERIOR ordering: wreck fill folds into soft, no EMISSION += after the output line, and the HDR lamp lens
+	# branch stays separately gated by lamp_hdr > 1.5 (R555: the 0.25 soft guide is no longer a clamp).
 	var idx_hdr_gate: int = SH.INTERIOR.find("if (role == 0 && fixture_floor > 0.0 && lamp_hdr > 1.5)")
 	var idx_fill_bounce: int = SH.INTERIOR.find("soft += min(shadow_fill + warm_bounce, vec3(0.065)) * w_clamp;")
 	var idx_fill_cavity: int = SH.INTERIOR.find("soft += min(warm_cavity, vec3(0.048)) * w_clamp * open_f;")
 	var idx_reflection := SH.INTERIOR.find("soft += (fill + v2_interior_accent * bounce) * open_f;")
-	var idx_r420_scale: int = SH.INTERIOR.find("soft *= pk > 0.25 ? 0.25 / pk : 1.0;")
-	var idx_r420_min: int = SH.INTERIOR.find("soft = min(soft, vec3(0.25));")
 	var idx_emit_out: int = SH.INTERIOR.find("EMISSION = (bone || (organic && (role == 4 || fx_wreck > 0.0))) ? vec3(0.0) : soft + (hdr_core ? bem : vec3(0.0));")
 	var post_emit_tail: String = SH.INTERIOR.substr(idx_emit_out) if idx_emit_out >= 0 else ""
 	_check(idx_hdr_gate > 0 and idx_fill_bounce > idx_hdr_gate and idx_fill_cavity > idx_fill_bounce
-		and idx_reflection > idx_fill_cavity and idx_r420_scale > idx_reflection
-		and idx_r420_min > idx_r420_scale and idx_emit_out > idx_r420_min
+		and idx_reflection > idx_fill_cavity and idx_emit_out > idx_reflection
 		and not post_emit_tail.contains("EMISSION +="),
-		"SH.INTERIOR adds Sunward wreck fill before R420 0.25 non-HDR clamp and keeps HDR lamp/core strictly separate after clamp")
+		"SH.INTERIOR adds Sunward wreck fill to soft light and keeps the HDR lamp/core strictly separate")
 	print("DEATH_INTERIORS vigil_lighting_2966_r2 lamp_floor=%.2f lamp_hdr=%.2f mach_floor=%.2f mach_hdr=%.2f mach_peak=%.3f" % [
 		lf_floor, lf_hdr, mf_floor, mf_hdr, mf_peak])
 
