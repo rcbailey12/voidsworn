@@ -8136,8 +8136,10 @@ func _on_click() -> void:
 		return   # issue 529: a tree prompt is open; answer it first
 	if _threat_busy and not busy and not warming and not ended and not retiring and api != null and api.phase == "player" \
 			and _worker_owns_rules():
-		# Keep one click, including an off-board cancel, until the threat map lands (issues 1433, 3934).
-		if _click_q.is_empty():
+		# Keep one click, including an off-board cancel when something is open, until the threat map lands (issues 1433, 3934).
+		var has_cancel := plan != null or target != "" or not aims.is_empty() \
+			or _pinned_uid != "" or _hud_is_target_pinned() or inspect != ""
+		if _click_q.is_empty() and (hover.x != 99999 or has_cancel):
 			_click_q = {
 				"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode,
 				"plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect,
