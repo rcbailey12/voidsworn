@@ -199,6 +199,8 @@ func _nemesis() -> void:
 	var r: Rect2 = chart.nem_callout_rect
 	_check(r.has_area(), "D4 the Hunter callout shows over his stop")
 	_check(str(ui.picked) == picked_before, "D4 hovering his stop leaves the picked jump alone")
+	chart._update_card()
+	_check(not chart.card.visible, "D4 one popup: the stop's tip card stays away while the Hunter callout is up")
 	var col_edge := float(ui.px(UI.COL_W))
 	_check(r.position.x >= col_edge and r.end.x <= 1920.0 and r.position.y >= 0.0 and r.end.y <= 1080.0, "D4 the callout sits on the map, clear of the column %s" % str(r))
 	chart._set_hot("")

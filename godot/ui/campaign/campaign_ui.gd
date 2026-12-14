@@ -1533,7 +1533,9 @@ func _briefing_column() -> Control:
 	# YOUR FLEET: a recessed well; hidden it keeps only its header (and the count)
 	var hidden := _fleet_hidden_pref()
 	var fw = PanelContainer.new(); fw.name = "FleetBlock"; fw.mouse_filter = Control.MOUSE_FILTER_STOP
-	fw.add_theme_stylebox_override("panel", Frames.panel(k, 14, 10)); Frames.bevel(fw, k); Frames.framed(fw)
+	# folded it is one short bar: the quiet UTILITY well, whose corners fit that height (the IDENTITY frame needs 72 px)
+	if hidden: fw.add_theme_stylebox_override("panel", Frames.well(k, 14, 8)); Frames.framed(fw, Frames.T3.UTILITY)
+	else: fw.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(fw)
 	var fv = vbox(6); fv.mouse_filter = Control.MOUSE_FILTER_IGNORE; fw.add_child(fv)
 	var fh = row0(10)
 	var ft = _plain("YOUR FLEET" + (" (%d)" % fleet.size() if hidden else ""), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
@@ -1585,7 +1587,7 @@ func _briefing_column() -> Control:
 	_rows.clear()
 	for r in _routes: routes_v.add_child(_route_row(r))
 	var rb = PanelContainer.new(); rb.name = "RouteBlock"; rb.mouse_filter = Control.MOUSE_FILTER_STOP
-	rb.add_theme_stylebox_override("panel", Frames.panel(k, 10, 10)); Frames.bevel(rb, k); Frames.framed(rb)
+	rb.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(rb)
 	var rv = vbox(8); rv.mouse_filter = Control.MOUSE_FILTER_IGNORE; rb.add_child(rv)
 	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(gap(2)); rv.add_child(_jump_button())
 	v.add_child(rb)
@@ -1777,25 +1779,26 @@ func _jump_button() -> Button:
 	for r in _routes:
 		if r["id"] == picked: cur = r
 	var b = Button.new(); b.name = "JumpAction"; b.custom_minimum_size.y = px(56); b.focus_mode = Control.FOCUS_ALL; b.set_meta("finish", true)
-	var jb = GS.sheet_jump_boxes(k)
-	b.theme_type_variation = UiF2.VAR_BTN_CTA
-	for st in UiF2.BUTTON_STATES: b.add_theme_stylebox_override(st, jb[st])
-	Kit.wire_feedback(b, jb["hover"])
-	b.focus_entered.connect(func(): b.add_theme_stylebox_override("normal", jb["hover"]))
-	b.focus_exited.connect(func(): b.add_theme_stylebox_override("normal", jb["normal"]))
+	# The go action: the Tier 3 kit's filled ember button (R585 one button language, D2), with its own focus ring.
+	Frames.T3.go(b, k, 22)
+	var ink: Color = GS.ON_EMBER; var ink_off: Color = GS.TEXT3
 	b.disabled = not _can_jump()
 	GS.button_pointer(b)
 	var h = row0(12); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); h.offset_left = px(32); h.offset_right = -px(32)
 	var text = "JUMPING WHEN READY" if map3d != null and map3d._queued_jump else "JUMP TO " + str(cur.get("name", "")).to_upper()
-	_jump_lbl = _plain(text, "Campaign map", "title", UiF2.TEXT_BRIGHT, GS.sheet_name(), "display")
+	_jump_lbl = _plain(text, "Campaign map", "title", ink, GS.sheet_name(), "display")
 	_jump_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_jump_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	h.add_child(_jump_lbl)
-	var arrow = tl("", 19, 56, UiF2.EMBER, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
-	GS.bind_sheet_label(b, _jump_lbl, UiF2.TEXT_BRIGHT, true)
+	var arrow = tl("", 19, 56, ink, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
+	var lbl: Label = _jump_lbl
+	var paint := func():
+		var want: Color = ink_off if b.disabled else ink
+		if lbl.get_theme_color("font_color") != want: lbl.add_theme_color_override("font_color", want)
+	paint.call(); b.draw.connect(paint)
 	b.draw.connect(arrow.queue_redraw)
 	arrow.draw.connect(func():
-		var col := GS.sheet_action_colour(b, UiF2.EMBER, true)
+		var col: Color = ink_off if b.disabled else ink
 		var ctr = arrow.size * 0.5; arrow.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-px(5), -px(6)), ctr + Vector2(px(6), 0), ctr + Vector2(-px(5), px(6))]), col))
 	b.pressed.connect(_jump); _jump_btn = b
 	Kit.wire_sound(b, "primary")
@@ -1834,11 +1837,14 @@ func _rebuild_rail() -> void:
 		for r in _rows:
 			if r["id"] == restore: r["btn"].grab_focus()
 	# The scrollbars know their new limits after the containers have laid out.
+	# The rail is held weakly: a second rebuild before the next frame frees it, and a lambda capturing it directly errors.
+	var rail_ref := weakref(rail)
 	get_tree().process_frame.connect(func():
-		if not is_instance_valid(rail) or rail.is_queued_for_deletion() or rail.get_parent() != _rail_host: return
+		var live = rail_ref.get_ref()
+		if live == null or live.is_queued_for_deletion() or live.get_parent() != _rail_host: return
 		for scroll_name in scrolls:
-			var sc := rail.find_child(scroll_name, true, false) as ScrollContainer
-			sc.scroll_vertical = scrolls[scroll_name], CONNECT_ONE_SHOT)
+			var sc := (live as Node).find_child(scroll_name, true, false) as ScrollContainer
+			if sc != null: sc.scroll_vertical = scrolls[scroll_name], CONNECT_ONE_SHOT)
 
 func _can_jump() -> bool:
 	var route := _find(_acts, "enterNode", picked)

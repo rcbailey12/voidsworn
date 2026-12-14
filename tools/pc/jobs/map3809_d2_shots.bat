@@ -1,9 +1,9 @@
 @echo off
-rem Issue 3809, the campaign map D2 left column: the real-hull pictures for Neon and Ryan, labelled "map D2 r1, in game",
+rem Issue 3809, the campaign map D2 left column: the real-hull pictures for Neon and Ryan, labelled "map D2 r2, in game",
 rem at 1920x1080 and 2560x1377 (normal, fleet hidden, Hunter callout), from res://ui/campaign/test/map_d2_shots.gd.
 rem Started (not called) by a tiny queue job, in its own window, so the queue stays free.
 rem Everything it writes is under Downloads\voidsworn_test\ui_rollout\map3809\ : its own clone (repo) and its output
-rem (the folder named by the first argument, r1 when none). The branch is the second argument
+rem (the folder named by the first argument, r2 when none). The branch is the second argument
 rem (claude/project-thread-2eef99 when none; pass main after the PR merges). It reads the shared PC build (build\godot,
 rem else audit2\repo\godot; UI_SHIPS overrides) for gen, ships and the import cache, and only copies from it.
 rem It deletes nothing. Steps run through job_wrap.bat from tools_live (GPU claim per capture, R293); it always ends by
@@ -12,7 +12,7 @@ setlocal enabledelayedexpansion
 set "VT=%USERPROFILE%\Downloads\voidsworn_test"
 set "U=%VT%\ui_rollout\map3809"
 set "R=%U%\repo"
-set "O=%U%\r1"
+set "O=%U%\r2"
 if not "%~1"=="" set "O=%U%\%~1"
 set "BR=claude/project-thread-2eef99"
 if not "%~2"=="" set "BR=%~2"
@@ -47,7 +47,7 @@ for %%S in (1920x1080 2560x1377) do (
   set "JW_STEP=capture %%S" & set "JW_CONTINUE=1" & set "JW_EXPECT=%O%\shots" & call "%JW%" run 1500 "%GD%" --path "%R%\godot" --rendering-method forward_plus --windowed --resolution %%S --script res://ui/campaign/test/map_d2_shots.gd -- "%O%\shots" %%S > "%O%\log_%%S.txt" 2>&1
   echo %%S done !date! !time! >> "%O%\status.txt"
   rem all three fresh pictures for this size, or the job fails (the script also exits 1 on a missing or wrong-size one)
-  for %%P in (normal fleet_hidden nemesis) do if not exist "%O%\shots\map_d2_r1_%%S_%%P.png" (echo MISSING map_d2_r1_%%S_%%P.png >> "%O%\status.txt" & call "%JW%" fail "missing %%S %%P")
+  for %%P in (normal fleet_hidden nemesis) do if not exist "%O%\shots\map_d2_r2_%%S_%%P.png" (echo MISSING map_d2_r2_%%S_%%P.png >> "%O%\status.txt" & call "%JW%" fail "missing %%S %%P")
 )
 :finish
 call "%JW%" end

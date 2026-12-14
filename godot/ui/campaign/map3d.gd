@@ -1923,10 +1923,13 @@ func _draw_overlay() -> void:
 # it was drawn last frame (empty when hidden), for the tip card and the headless check.
 var _nem_marks := {}
 var nem_callout_rect := Rect2()
+func _nem_callout_on() -> bool:   # the one Hunter popover is up: the stop's tip card stays away (Neon r1, one popup)
+	if _flying or _hot == "" or not _nem_marks.has(_hot) or _controls_covered(): return false
+	var N = View.nemesis(_C())
+	return not N.is_empty() and not N["dead"]
 func _draw_nem_callout(s: float, left: float, sun_rect: Rect2) -> void:
-	if _flying or _hot == "" or not _nem_marks.has(_hot) or _controls_covered(): return
+	if not _nem_callout_on(): return
 	var C = _C(); var N = View.nemesis(C)
-	if N.is_empty() or N["dead"]: return
 	var S = View.stop(C, _nodes[_hot]["n"])
 	var what = "Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "field", "event"] else "Elite fight here"
 	var lines = [["HUNTER", GS.sheet_medium(), 19, GS.NEM], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
@@ -2008,6 +2011,8 @@ func _update_card() -> void:
 	if _hot == "" or _flying or not _nodes.has(_hot) or _controls_covered() or C.RUN.get("pos") == _hot:
 		card.visible = false; return
 	if _avail().has(_hot) and (_hot_by_key or _hot == str(ui.picked)):
+		card.visible = false; return
+	if _nem_callout_on():
 		card.visible = false; return
 	var ck = _hot + "|" + str(_routes.size()) + "|" + str(_danger.get(_hot, {}).get("ratio", 0)) + "|" + str(ui.k)
 	if ck != _card_key:   # the words only change with the stop, its routes or its danger

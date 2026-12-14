@@ -12,7 +12,7 @@ const T3 = preload("res://ui/theme/t3_kit.gd")
 
 const PANEL_EDGE := Color("#3d372f")
 const IVORY := GS.TEXT
-const ASH := Color("#a49a8a")                           # quiet words and dividers
+const ASH := GS.TEXT2                                    # quiet words (4.5:1 on the frame header steel, Neon r1)
 const DIVIDER := Color(0.94, 0.90, 0.82, 0.18)
 const SCRIM := Color(0.020, 0.018, 0.016, 0.62)         # behind the unframed sector header, for contrast over a bright sky
 
@@ -22,7 +22,7 @@ static func _px(v: float, k: float) -> int:
 
 
 # A raised panel: the kit's IDENTITY hex-chamfer frame with its own bevel, groove and ember hairline, padded for the column.
-static func panel(k: float, pad_x := 14.0, pad_y := 12.0) -> StyleBox:
+static func panel(k: float, pad_x := 22.0, pad_y := 18.0) -> StyleBox:   # the frame art's own pad clears its bevel groove
 	var sb := T3.frame_box(T3.IDENTITY, k)
 	sb.content_margin_left = _px(pad_x, k); sb.content_margin_right = _px(pad_x, k)
 	sb.content_margin_top = _px(pad_y, k); sb.content_margin_bottom = _px(pad_y, k)
@@ -60,7 +60,9 @@ static func small_button(b: Button, k: float, f: Font, size := 17.0) -> void:
 # The picked route's mark: an ivory bar down the row's left edge (never an orange outline).
 static func picked_bar(c: Control, k: float) -> void:
 	c.draw.connect(func() -> void:
-		c.draw_rect(Rect2(0, 0, _px(4, k), c.size.y), IVORY))
+		# inside the well's bevel and clear of its 60-degree corner chamfers (Neon r1)
+		var inset := _px(8, k)
+		if c.size.y > inset * 2.0: c.draw_rect(Rect2(_px(3, k), inset, _px(4, k), c.size.y - inset * 2.0), IVORY))
 
 
 # A thin vertical divider between a route's number and its words.

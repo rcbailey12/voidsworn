@@ -1,7 +1,7 @@
 extends SceneTree
 # Issue 3809: in-game pictures of the campaign map D2 build for Ryan, beside the D2 concepts.
 #   godot --path godot --rendering-driver vulkan --script res://ui/campaign/test/map_d2_shots.gd -- <out dir> <W>x<H>
-# Saves map_d2_r1_<W>x<H>_{normal,fleet_hidden,nemesis}.png, each tagged "map D2 r1, in game" with the provenance strip as
+# Saves map_d2_r2_<W>x<H>_{normal,fleet_hidden,nemesis}.png, each tagged "map D2 r2, in game" with the provenance strip as
 # a footer (a cloud software render is stamped "cloud direction check").
 # Same seeded run as campaign_map_d2_3809_check.gd. Uses its own scratch prefs file, never the player's map prefs.
 # PC real-hull capture: tools/pc/jobs/map3809_d2_shots.bat (both sizes, own clone, deletes nothing).
@@ -84,12 +84,12 @@ func _shot(state: String) -> void:
 		_tag.add_theme_font_size_override("font_size", int(18 * res.y / 1080.0))
 		_tag.add_theme_color_override("font_color", Color("#f0eade"))
 		_tag.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9)); _tag.add_theme_constant_override("outline_size", 6)
-	_tag.text = "map D2 r1, in game (%s, %dx%d)" % [state.replace("_", " "), res.x, res.y]
+	_tag.text = "map D2 r2, in game (%s, %dx%d)" % [state.replace("_", " "), res.x, res.y]
 	_tag.position = Vector2(res.x * 0.42, res.y - 40.0 * res.y / 1080.0)
 	await _frames(3)
 	await RenderingServer.frame_post_draw
 	var img := root.get_texture().get_image()
-	var name := "map_d2_r1_%dx%d_%s.png" % [res.x, res.y, state]
+	var name := "map_d2_r2_%dx%d_%s.png" % [res.x, res.y, state]
 	var path := dir.path_join(name)
 	if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))   # only fresh pictures count
 	if img.get_size() != res:
