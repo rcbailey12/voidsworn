@@ -338,9 +338,18 @@ def build(K):
                     c_['mat'] = 'vein'
                 elif c_['mat'] in ('flesh', 'flesh2'):
                     c_['mat'] = 'carapace'
+                elif c_['mat'] in ('bile', 'bilewet'):
+                    # issue 3938 (Neon R547 game light, fixed_1213_chorus6): G3's spout rosette (the 'bile' pore6 in its
+                    # centre, the 'bilewet' ring round it) bloomed into a lime orb below the aft belly behind B3s at cams
+                    # 26 and 170. The rosette is a dark wet throat now on all three glands: no glow hangs under the belly.
+                    c_['mat'] = 'maw'
         K.gun('G%d' % (i + 1), (x, 0.0, zb - 0.04), 0, 0, barrels=1, cal=0.06, blen=0.6, size=1.15, normal=(0, 0, -1), slot='T', weapon='spores',
               inv='spore_glands', part=gpart, kw=None if grown else dict(seed=20 + i), note='spore gland on its armored ventral collar, the spout curled forward to a rosette of pores')
         K.mass('Spore gland %d' % (i + 1), _bpy.data.objects['G%d_turn_%s' % (i + 1, 'carapace' if grown else 'flesh')], 'armored spore pod', note='compact armored spore pod under the belly')
+    if grown:
+        K.change('The spore glands\' pore rosettes and the brood pods\' birth slits are dark wet throat (the kit\'s maw tone), not lit bile',
+                 'issue 3938 (Neon R547 game light at a9b6d05c): a bright lime orb (303 px, peak 199, 207, 148) hung below the aft belly behind B3s at cams 26 and 170, '
+                 'G3\'s lit rosette and the slits\' bile beads; Ryan, Dec 3: no bright green-yellow ichor. In this sheet only (R584), so the approved C11, C12 and CS1BA2 stay current')
 
     # ---------------- brood sacs: the hangar (hangar 3) ----------------
     # Issue 3551 r2: under C1+A3b, reshape the three pairs of dangling spherical flank sacs into
@@ -357,6 +366,11 @@ def build(K):
                 pod_ax = (Vector(nrm) * 0.95 + Vector((-0.10, 0, -0.14))).normalized()
                 part = HP.armoured_pod(r, length=r * 2.95, height=r * 0.78, width=r * 0.74,
                                        seed=40 + i * 2 + (side > 0), kind='brood', dorsal_sign=-side, slit=0.55, glow=2)
+                for c_ in part.comps:
+                    if c_['name'] == 'slitg':
+                        # issue 3938 (Neon R547): the lit 'bile' bead down each birth slit added to the lime orb under the
+                        # aft belly; the slit reads as a dark wet recess under its cowl instead (the kit's 'maw' tone)
+                        c_['mat'] = 'maw'
                 K.organ(fid, part, pos, pod_ax, fwd=(1, 0, 0), inv='brood_sacs',
                         what='armored brood pod, %.1f long, hooded birth slit' % (2.95 * r),
                         note='streamlined swept-aft armored chitin brood pod tucked into the lower flank; spore swarms launch through the hooded birth slit',
