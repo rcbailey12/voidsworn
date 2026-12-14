@@ -1350,6 +1350,7 @@ _FIN_CAP_GAP = 0.015     # issue 3953: clear air between a fin's top and a swept
 _FIN_CAP_KEEP = 0.4      # a fin cut shorter than this share of its length under a swept cap is left out
 _SLAT_GAP = 0.26         # issue 3953: a gap between spire fins wider than this gets louvre slats over the lit core
 _SLAT_PITCH = 0.06
+_SLAT_KEEP = 0.15       # a slat cut shorter than this share of the core under a swept cap is left out
 _SLAT_GAP_CAP = 0.16     # the gap left under a swept cap's high end that gets slats (a flat cap's own gap is 0.08)
 _CROWN_SINK = 0.022
 _CROWN_BAR = 0.016
@@ -1638,20 +1639,24 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
         zsh = zr + (h - zr) * shoulder
         sl = []
         gaps = [(z0, z1) for z0, z1 in zip(lz, lz[1:]) if z1 - z0 > _SLAT_GAP]
-        # under a swept cap the fins that would run into it are cut or left out, so the core between the last fin and the
-        # cap's high end gets the same slats, each cut short under the slope like the fins
+        # under a swept cap the fins that would run into it are cut or left out, so the core between the last whole fin and
+        # the cap's high end (the wedge under the slope) gets the same slats, each cut short under the slope like the fins
+        # and none where a cut fin already stands
+        whole_z = [r[0] for r in rows if not r[5]]
         swept = [czc[0] - 0.14 for (_a, _b, czc) in caps if czc[0] > czc[1]]
-        if lz and swept and min(swept) - lz[-1] > _SLAT_GAP_CAP:
-            gaps.append((lz[-1], min(swept)))
+        if whole_z and swept and min(swept) - whole_z[-1] > _SLAT_GAP_CAP:
+            gaps.append((whole_z[-1], min(swept)))
         for z0, z1 in gaps:
             k = max(1, int((z1 - z0 - 0.06) / _SLAT_PITCH))
             for i in range(k):
                 z = z0 + 0.03 + (i + 0.5) * (z1 - z0 - 0.06) / k
                 if profile == 1 and abs(z - zsh) < 0.05:
                     continue
+                if any(abs(z - fz) < 0.035 for fz in lz):
+                    continue
                 xa, xb, th = span(z)
                 x0, x1 = xa + 0.1, min(xb - 0.1, under_caps(z + 0.011))
-                if x1 - x0 < _FIN_CAP_KEEP * (xb - xa - 0.2):
+                if x1 - x0 < _SLAT_KEEP * (xb - xa - 0.2):
                     continue
                 for sg in (1, -1):
                     yi, yo = sg * (th - 0.004), sg * (th + 0.032)
