@@ -660,12 +660,14 @@ def build(K):
                       (1.20, 1.06, 1.03, .36), (.10, .96, 1.01, .36),
                       (-2.11, .92, 1.02, .41), (-3.09, .88, .94, .41),
                       (-4.01, .86, .91, .41), (-4.93, .76, .87, .39)),
-            crowns=((9.03, .87, 1.24, .89), (6.52, 1.04, 1.18, .85),
-                    (5.38, 1.03, 1.16, .86), (4.23, 1.02, 1.16, .86),
-                    (3.08, 1.04, 1.16, .86), (1.93, 1.02, 1.15, .86),
-                    (.78, 1.04, 1.16, .86), (-.36, .63, 1.13, .86),
-                    (-2.19, .86, 1.06, .85), (-3.16, .79, 1.04, .85)))
+            # issue 3956 (Ryan, R547 at fixed_1214_chorus3: small clamps and nubbins scattered haphazardly over the forward
+            # dorsal ribs): no dorsal crowns. Each crown's crest shield, horn keel and pair of sinews sat perched on the top of a
+            # swept pleat as a loose knot; without them the pleats run as one unbroken grown shell from the head to the tail
+            crowns=())
 
+    K.change('No dorsal crowns over the pleats: the crest shields, horn keels and sinews perched on each swept pleat\'s top are gone, so the forward dorsal ribs read as one grown shell; the pleats, the spine row and the ventral belly (dark maw rosettes and slits) are unchanged',
+             'issue 3956 (Ryan, Dec 14, R547 at fixed_1214_chorus3): scattered small brown clamps and nubbins sat haphazardly across the forward dorsal armour ribs. '
+             'In this sheet only (R584): the shared identity kit is untouched, so the approved C11, C12 and CS1BA2 stay current')
     K.change('Issue 3551 (Ryan Dec 10, Option B): removed the upright 13-tendril dorsal plant-tuft and dorsal crown socket collar, relocated T1 (boarding tendrils) to a compact armored ventral grappling socket at x=2.55, and added continuous shell-welded carapace-plate-aligned dorsal blades clear of B-1, B-2, and B-3',
              'Ryan, Dec 10 2026: the upright dorsal plant-tuft read as odd in space; Option B moves T1 into a compact armored ventral socket and grows a clean, predatory carapace-rhythm dorsal spine row directly out of the shell (R550).')
     K.change('Armour almost everywhere: the armadillo bands run from behind the head (x 9.6) to the tail (x -8.6) and down both flanks to the keel (the kit default plates.WRAP); the fused belly clusters removed (the belly is banded); the head folds shortened to the head, the head pores, the scar and the tail folds moved clear of the bands',
