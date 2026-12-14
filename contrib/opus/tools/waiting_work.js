@@ -14,6 +14,11 @@
 //     A PASS clears when the Board sends it to Ryan and puts the ryan label on the issue; a FIX FIRST clears when the fix
 //     is pushed or a run starts.
 //   D open pull requests with unresolved findings, green drafts or unreviewed heads, missing checks or conflicts.
+//   E held jobs (issue 3927): every job labelled blocked, and every job whose current run waits on a PR or issue, is
+//     inspected, not skipped. Its named prerequisites are split into merged, closed unmerged and still open, with a
+//     suggested action (release, replace or retain) for the Board. Report only: nothing is released, relabelled or edited.
+// Delivery counts against the current run only (issue 3927): a merged PR hides a job only if it lands the run that is
+// current now. A date-only heading ("run 2 (Board Dec 13 2026)") does not let a PR merged earlier that day count.
 const HOUR = 3600e3;
 const FLAG_HOURS = 2;
 const JOB_LABELS = ['codex', 'opus', 'muse', 'neon', 'deepseek', 'sonnet'];
@@ -59,22 +64,46 @@ function holdDeps(section) {
 
 // Issue updated_at moves on labels and comments too. Prefer the Board's UTC run heading.
 // For an undated rerun, keep it visible if the issue changed after the last delivery.
+// Returns { at, dayEnd, run }: dayEnd is set when the heading gives a date with no time, because the run then started
+// at some unknown time that day, not at midnight (issue 3927: #3864 run 2 was hidden by run 1's PR merged that evening).
 function runStart(i, section) {
   const heading = section.split('\n')[0];
-  const stamp = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},?(?: 20\d\d)?|20\d\d-\d\d-\d\d)(?:[ T](\d\d?:\d\d(?::\d\d)?))?/i.exec(heading);
+  const run = Number((/\brun (\d{1,3})\b/i.exec(heading) || [])[1]) || null;
+  const stamp = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2},?(?: 20\d\d)?|20\d\d-\d\d-\d\d)(?:,? (?:at )?|T)?(\d\d?:\d\d(?::\d\d)?)?/i.exec(heading);
   if (stamp) {
     let date = stamp[1].replace(',', '');
     if (!/20\d\d/.test(date)) date += ' ' + (i.updated_at || i.created_at || '').slice(0, 4);
     const time = Date.parse(date + ' ' + (stamp[2] || '00:00') + ' UTC');
-    if (Number.isFinite(time)) return time;
+    if (Number.isFinite(time)) return { at: time, dayEnd: stamp[2] ? null : time + 24 * HOUR, run };
   }
-  return Date.parse(/\brun 1\b/i.test(heading) && i.created_at || i.updated_at || i.created_at);
+  return { at: Date.parse(/\brun 1\b/i.test(heading) && i.created_at || i.updated_at || i.created_at), dayEnd: null, run };
+}
+
+// Which runs a pull request says it delivers ("#3864 run 2", "Issue 3122 run 4", "run 2:"). Empty when it names none.
+function prRuns(p) {
+  return new Set([...`${p.title || ''}\n${p.body || ''}`.matchAll(/\brun (\d{1,3})\b/gi)].map(m => Number(m[1])));
+}
+// A review record or look arm is not the job's work landing (Artoo on PR 3226). A seat's own build branch is, Neon
+// included (Artoo on PR 3929: neon/issue-3857, PR 3862, delivered #3857's mockups). reviewPrs: PRs known to add a
+// contrib/neon/reviews/ record.
+const REVIEW_ARM = /^neon\/issue-\d{2,5}-.*\b(?:look|review|audit|clips)\b/;
+const REVIEW_ONLY = (p, reviewPrs) => /-(?:look|clips)$/.test(p.head || '') || REVIEW_ARM.test(p.head || '') || !!reviewPrs?.has(p.number);
+// Does a merged PR deliver the current run? It must be merged after the run started; with a date-only heading, after
+// that whole day, unless it names the current run. A PR that names other runs only never delivers this one.
+function deliversRun(p, start, reviewPrs) {
+  if (!p.merged_at || REVIEW_ONLY(p, reviewPrs)) return false;
+  const merged = Date.parse(p.merged_at);
+  const runs = prRuns(p);
+  const named = start.run && runs.size ? runs.has(start.run) : null;
+  if (named === false) return false;
+  if (start.dayEnd) return merged > start.dayEnd || (named === true && merged >= start.at);
+  return merged > start.at;
 }
 
 // When a dependency finished. A PR: its merge. An issue: closed as done, or a merged PR from that issue's own job branch
 // (<seat>/issue-N, issues stay open after merges here). A Neon review branch or a PR that only says "Refs #N" does not
 // count: a review or audit of N is not N's work landing (Artoo on PR 3226).
-const BUILD_BRANCH = /^(codex|opus|work|muse|deepseek|sonnet)\/issue-(\d{2,5})$/;
+const BUILD_BRANCH = /^(codex|opus|work|muse|neon|deepseek|sonnet)\/issue-(\d{2,5})$/;
 function doneAt(n, ctx) {
   const pr = ctx.pullByNumber.get(n);
   if (pr) return pr.merged_at || null;
@@ -83,6 +112,99 @@ function doneAt(n, ctx) {
   const merged = ctx.pulls.filter(p => p.merged_at && Number((BUILD_BRANCH.exec(p.head || '') || [])[2]) === n)
     .map(p => p.merged_at).sort();
   return merged.length ? merged[merged.length - 1] : null;
+}
+
+// Where a named prerequisite stands (issue 3927). merged: PR merged, issue closed as done, or the issue's own job branch
+// merged. closed_unmerged: PR closed without merging, issue closed as not planned. open: still to land. unknown: not in
+// the data (an issue closed long ago that the lookup could not read).
+function depState(n, ctx) {
+  const pr = ctx.pullByNumber.get(n);
+  if (pr) {
+    if (pr.merged_at) return { n, state: 'merged', at: pr.merged_at, pr: true };
+    if (pr.state !== 'closed') return { n, state: 'open', pr: true };
+    // Superseded, not failed (Artoo on PR 3929: PR 3093 closed, its #3080 completed through PR 3670): every issue the
+    // closed PR names is closed as done, or another PR from the same branch merged.
+    const named = [...prIssues(pr)].map(k => ctx.issueByNumber.get(k));
+    const doneIssues = named.length && named.every(iss => iss && iss.state === 'closed' && iss.state_reason !== 'not_planned');
+    const sameBranch = ctx.pulls.find(q => q.merged_at && q.head && q.head === pr.head);
+    if (doneIssues || sameBranch) {
+      return { n, state: 'merged', at: sameBranch?.merged_at || named.map(iss => iss.closed_at).filter(Boolean).sort().at(-1) || null, pr: true, superseded: true };
+    }
+    return { n, state: 'closed_unmerged', at: pr.closed_at || pr.updated_at || null, pr: true };
+  }
+  const iss = ctx.issueByNumber.get(n);
+  if (!iss) return { n, state: 'unknown' };
+  if (iss.state === 'closed') {
+    return iss.state_reason === 'not_planned' ? { n, state: 'closed_unmerged', at: iss.closed_at } : { n, state: 'merged', at: iss.closed_at };
+  }
+  // An open issue with a current run lands only when that run is delivered (#3540 waits on #3804 run 2, not on the
+  // run 1 PR that already merged). An open issue with no current run falls back to its job branch merge.
+  // An open issue that is itself held has not landed, whatever merged under it before (#3540 waits on #3804's publish).
+  if ((iss.labels || []).includes('blocked')) return { n, state: 'open' };
+  const section = currentSection(iss.body);
+  if (/^## THIS IS THE JOB NOW/.test(section)) {
+    const start = runStart(iss, section);
+    const hit = ctx.pulls.filter(p => prIssues(p).has(n) && deliversRun(p, start, ctx.reviewPrs)).map(p => p.merged_at).sort().at(-1);
+    return hit ? { n, state: 'merged', at: hit } : { n, state: 'open' };
+  }
+  const done = doneAt(n, ctx);
+  return done ? { n, state: 'merged', at: done } : { n, state: 'open' };
+}
+
+// What a held job names as its prerequisites: the hold lines of the preamble (above the first "## ") and of the current
+// section, plus its heading when it says it waits. Older sections are history and are not read.
+const HOLD_LINE = /^\s*(?:[-*>]\s*)?(?:\*\*)?(?:Hold|Waiting|Blocked|Shelved|Deferred|Parked|Start (?:only )?after|Queue (?:only )?after)\b/i;
+const LATER = /\b(?:post-playtest|after the playtest|shelved|shelf|parked|deferred|later)\b/i;
+function holdRefs(body, section) {
+  const text = (body || '').replace(/\r\n/g, '\n');
+  const pre = text.split(/^## /m)[0];
+  const head = section.split('\n')[0];
+  const lines = [...pre.split('\n'), ...section.split('\n').slice(1)].filter(l => HOLD_LINE.test(l));
+  if (HOLD_WORDS.test(head) || LATER.test(head) || /\bHOLD\b/.test(head)) lines.unshift(head);
+  const refs = new Set();
+  for (const l of lines) {
+    for (const m of l.matchAll(/(?:\bPRs?\s*#?|\bissues?\s*#?|#)(\d{3,5})\b/gi)) refs.add(Number(m[1]));
+    // "queue after 2851 MERGES": a bare number right before a landing word, as holdDeps reads it.
+    for (const m of l.matchAll(/([^\n.;]{0,60}?)\b(merges?|merged|lands|landed|is done|closes)\b/gi)) {
+      for (const n of m[1].matchAll(/#?\b(\d{3,5})\b/g)) refs.add(Number(n[1]));
+    }
+  }
+  return { refs: [...refs], lines, later: lines.some(l => LATER.test(l)) };
+}
+
+// The Board's next step for one hold. Text only; the Board decides and edits the issue by hand.
+// A merged prerequisite is not finished proof (Artoo on PR 3929, #3759): RELEASE only when the hold lines ask for nothing
+// but merges and no Board note on the issue came after the last merge. Otherwise list the merges and retain.
+const PROOF_WORDS = /\b(?:proof|prove[sn]?|OK|approv\w*|pick|Ryan|pictures?|verif\w*|measur\w*|receipts?|live run|look)\b/;
+function holdAdvice(deps, later, { lines = [], boardNote = null } = {}) {
+  const by = s => deps.filter(d => d.state === s);
+  const [merged, gone, open, unknown] = ['merged', 'closed_unmerged', 'open', 'unknown'].map(by);
+  // A post-playtest or deferred hold waits on the playtest, not on its prerequisites: retain, but say what changed.
+  if (later) {
+    return { action: 'retain', why: 'post-playtest, shelved or deferred' +
+      (gone.length ? `; ${gone.map(d => '#' + d.n).join(', ')} closed without merging, so name a replacement when it reopens`
+        : deps.length && !open.length && !unknown.length ? '; its named prerequisites already landed' : deps.length ? '' : '; no prerequisite named') };
+  }
+  // Something still open keeps the hold whatever else closed; say so, but do not count it as overdue (Artoo on PR 3929).
+  if ((open.length || unknown.length) && gone.length) {
+    return { action: 'retain', why: `waits on ${[...open, ...unknown].map(d => '#' + d.n).join(', ')}; ` +
+      `${gone.map(d => '#' + d.n).join(', ')} also closed without merging, so name its replacement before lifting` };
+  }
+  if (gone.length) {
+    return { action: 'replace', why: `${gone.map(d => '#' + d.n).join(', ')} closed without merging; name its replacement or defer with a reason`,
+      at: gone.map(d => d.at).filter(Boolean).sort().at(-1) || null };
+  }
+  if (open.length || unknown.length) return { action: 'retain', why: `waits on ${[...open, ...unknown].map(d => '#' + d.n).join(', ')}` };
+  if (merged.length) {
+    const at = merged.map(d => d.at).filter(Boolean).sort().at(-1) || null;
+    const proof = lines.map(l => PROOF_WORDS.exec(l)?.[0]).find(Boolean);
+    if (proof) return { action: 'retain', why: `named prerequisites merged, but the hold also asks for "${proof}"; lift only once that is shown` };
+    if (boardNote && at && Date.parse(boardNote) > Date.parse(at)) {
+      return { action: 'retain', why: `named prerequisites merged; a Board note at ${boardNote.slice(0, 16).replace('T', ' ')} UTC came after, so follow that note` };
+    }
+    return { action: 'release', why: 'every named prerequisite merged and no later Board note; check the hold and Done when, then lift it by hand', at };
+  }
+  return { action: 'retain', why: 'no prerequisite named; a person lifts it' };
 }
 
 // Only the explicit verdict counts. Ryan's bar can have many individual PASS rows in a failed look.
@@ -105,10 +227,22 @@ function analyzeWaiting(data, now) {
   const ctx = {
     pulls,
     pullByNumber: new Map(pulls.map(p => [p.number, p])),
+    reviewPrs: new Set((data.reviews || []).map(r => r.pr)),
     issueByNumber: new Map([...(data.issues || []), ...(data.openIssues || []).map(i => ({ ...i, state: 'open' }))].map(i => [i.number, i])),
   };
   const openPrsFor = n => pulls.filter(p => p.state === 'open' && prIssues(p).has(n));
-  const out = { idle: [], lifted: [], held: [], heldPrs: [], neon: [], needsFix: [], unreviewed: [], noChecks: [], conflict: [] };
+  const out = { idle: [], lifted: [], held: [], holds: [], heldPrs: [], neon: [], needsFix: [], unreviewed: [], noChecks: [], conflict: [] };
+  // Issue 3927: a held job is inspected, never skipped. Report only.
+  const inspect = (i, section, deps, blocked) => {
+    const states = deps.map(n => depState(n, ctx));
+    const refs = holdRefs(i.body, section);
+    const boardNote = (data.issueComments || []).filter(c => Number(c.issue) === i.number && BOARD_USERS.includes(c.user) &&
+      /^\s*(?:\*\*)?Board\b/.test(c.body || '')).map(c => c.created_at).sort().at(-1) || null;
+    const advice = holdAdvice(states, refs.later || LATER.test(i.title || ''), { lines: refs.lines, boardNote });
+    const pick = s => states.filter(d => d.state === s).map(d => d.superseded ? `${d.n} (superseded)` : d.n);
+    out.holds.push({ issue: i.number, title: i.title, blocked, merged: pick('merged'), closedUnmerged: pick('closed_unmerged'),
+      open: pick('open'), unknown: pick('unknown'), ...advice, ...(advice.at ? { age: age(now, advice.at) } : {}) });
+  };
   const held = new Set(), delivered = new Set();
   const commentsFor = p => (data.comments || []).filter(c => Number(c.issue) === p.number);
   const parked = new Set(pulls.filter(p => p.state === 'open' && boardHold(commentsFor(p))).map(p => p.number));
@@ -116,21 +250,26 @@ function analyzeWaiting(data, now) {
   for (const i of data.openIssues || []) {
     const labels = i.labels || [];
     const isJob = labels.some(l => JOB_LABELS.includes(l)) || /^Owner:\s*\S/m.test(i.body || '');
-    if (labels.includes('blocked')) held.add(i.number);
-    if (!isJob || labels.includes('blocked')) continue;
-    const open = openPrsFor(i.number);
     const section = currentSection(i.body);
+    if (labels.includes('blocked')) {
+      held.add(i.number);
+      inspect(i, section, holdRefs(i.body, section).refs, true);
+      continue;
+    }
+    if (!isJob) continue;
+    const open = openPrsFor(i.number);
     const deps = holdDeps(section);
     const done = (deps || []).map(n => doneAt(n, ctx));
     if (deps && (!deps.length || done.some(d => !d))) {
       held.add(i.number);
       out.held.push({ issue: i.number, title: i.title, deps });
+      inspect(i, section, deps, false);
       continue;
     }
     if (labels.some(l => QUIET_LABELS.includes(l)) || /^Branch:\s*none\b/im.test((i.body || '').split(/^## /m)[0])) continue;
     if (open.some(p => parked.has(p.number))) continue;
     const start = runStart(i, section);
-    if (pulls.some(p => Date.parse(p.merged_at) > start && prIssues(p).has(i.number))) {
+    if (pulls.some(p => prIssues(p).has(i.number) && deliversRun(p, start, ctx.reviewPrs))) {
       delivered.add(i.number);
       continue;
     }
@@ -198,12 +337,16 @@ function analyzeWaiting(data, now) {
   for (const rows of [out.idle, out.lifted, out.neon, out.needsFix, out.unreviewed, out.noChecks, out.conflict]) {
     rows.sort((a, b) => b.age - a.age);
   }
+  const ACTION_ORDER = { release: 0, replace: 1, retain: 2 };
+  out.holds.sort((a, b) => ACTION_ORDER[a.action] - ACTION_ORDER[b.action] || (b.age ?? -1) - (a.age ?? -1) || a.issue - b.issue);
   return out;
 }
 
 function reportWaiting(w) {
   const L = [];
-  const all = [...w.idle, ...w.lifted, ...w.neon, ...w.needsFix, ...w.unreviewed, ...w.noChecks, ...w.conflict];
+  // A hold the Board can act on (release or replace) counts; a hold still waiting does not.
+  const actionable = (w.holds || []).filter(x => x.action !== 'retain').map(x => ({ ...x, age: x.age ?? 0 }));
+  const all = [...w.idle, ...w.lifted, ...w.neon, ...w.needsFix, ...w.unreviewed, ...w.noChecks, ...w.conflict, ...actionable];
   const over = all.filter(x => x.age > FLAG_HOURS).length;
   L.push(`**Waiting with nobody moving it: ${all.length} items, ${over} over ${FLAG_HOURS} hours.** The Board clears this list every hour and takes anything over ${FLAG_HOURS} hours to Ryan.`, '');
   const flag = h => (h > FLAG_HOURS ? ' **OVER 2 H**' : '');
@@ -219,7 +362,17 @@ function reportWaiting(w) {
   sec('Green drafts and pull requests with no review of the current head', w.unreviewed, x => `#${x.pr} ${x.title} (${x.draft ? 'draft, ' : ''}green for ${hrs(x.age)})${flag(x.age)}`);
   sec('Pull requests with no checks run', w.noChecks, x => `#${x.pr} ${x.title} (${hrs(x.age)} since push)${flag(x.age)}`);
   sec('Pull requests that conflict with main', w.conflict, x => `#${x.pr} ${x.title} (last push ${hrs(x.age)} ago)${flag(x.age)}`);
-  L.push(`Held and still waiting (not counted): ${w.held.length ? w.held.map(x => '#' + x.issue + (x.deps.length ? ' on ' + x.deps.map(n => '#' + n).join('+') : '')).join(', ') : 'none'}.`, '');
+  const nums = a => a.map(n => '#' + n).join(', ');
+  sec('Held jobs, inspected (suggested action for the Board; nothing is released automatically)', w.holds || [], x => {
+    const parts = [x.merged.length && `merged ${nums(x.merged)}`, x.closedUnmerged.length && `closed unmerged ${nums(x.closedUnmerged)}`,
+      x.open.length && `open ${nums(x.open)}`, x.unknown.length && `not found ${nums(x.unknown)}`].filter(Boolean);
+    const since = x.action !== 'retain' && x.age != null ? `, ${hrs(x.age)} ago` : '';
+    return `#${x.issue} ${x.title}${x.blocked ? ' [blocked]' : ''}: ${x.action.toUpperCase()} (${x.why}${since})` +
+      `; prerequisites: ${parts.length ? parts.join('; ') : 'none named'}${x.action !== 'retain' ? flag(x.age ?? 0) : ''}`;
+  });
+  // A text hold the Board can act on is counted in the held-jobs section above, not here.
+  const stillHeld = w.held.filter(x => !(w.holds || []).some(h => h.issue === x.issue && h.action !== 'retain'));
+  L.push(`Held and still waiting (not counted): ${stillHeld.length ? stillHeld.map(x => '#' + x.issue + (x.deps.length ? ' on ' + x.deps.map(n => '#' + n).join('+') : '')).join(', ') : 'none'}.`, '');
   return L.join('\n');
 }
 
@@ -266,8 +419,9 @@ function headReviewed(sha, reviews, comments) {
 }
 
 // Legacy Board holds (e.g. PR 3381) predate the Hold: field. Never accept a hold from an outside account.
+const BOARD_USERS = ['rcbailey12', 'rcbailey12fortnite-stack'];
 function boardHold(comments) {
-  const last = comments.filter(c => ['rcbailey12', 'rcbailey12fortnite-stack'].includes(c.user) &&
+  const last = comments.filter(c => BOARD_USERS.includes(c.user) &&
     /^\s*(?:\*\*)?Board (?:HOLD|UNHOLD)\b/i.test(c.body)).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).at(-1);
   return last && !/\b(?:unhold|hold lifted|hold released)\b/i.test(last.body.split('\n')[0]);
 }
@@ -321,7 +475,33 @@ function fetchWaiting(repo, now, base, request) {
       reviews.push({ pr: p.number, file: f.filename.split('/').pop(), at: p.created_at, verdict: verdictOf(text), target, pin });
     }
   }
-  return { openIssues, issues: base.issues, pulls: base.pulls, reviews, comments };
+  // Issue 3927: a hold can name an issue closed weeks ago, outside the seven-day closed list. Read those one by one
+  // (REST, bounded) so the hold shows merged or closed unmerged, not "not found".
+  const known = new Set([...base.pulls, ...base.issues, ...openIssues].map(x => x.number));
+  const wanted = new Set();
+  for (const i of openIssues) {
+    const section = currentSection(i.body);
+    const refs = (i.labels || []).includes('blocked') ? holdRefs(i.body, section).refs : holdDeps(section) || [];
+    for (const n of refs) {
+      if (!known.has(n)) wanted.add(n);
+      // A closed-unmerged PR prerequisite: read the issues it names, to tell superseded from failed.
+      const pr = base.pulls.find(p => p.number === n);
+      if (pr && pr.state === 'closed' && !pr.merged_at) for (const k of prIssues(pr)) if (!known.has(k)) wanted.add(k);
+    }
+  }
+  const issues = [...base.issues];
+  for (const n of [...wanted].slice(0, 60)) {
+    try {
+      const x = JSON.parse(request(['api', `repos/${repo}/issues/${n}`, '--jq',
+        '{number, state, state_reason, closed_at, pull_request: (.pull_request != null)}']));
+      if (x && x.number === n && !x.pull_request) issues.push(x);
+    } catch { /* missing or unreadable: the hold lists it as not found */ }
+  }
+  // Board notes on held issues (the seven-day comment feed), so a hold the Board already reread is not flagged again.
+  const heldIssues = new Set(openIssues.filter(i => (i.labels || []).includes('blocked') || holdDeps(currentSection(i.body))).map(i => i.number));
+  const issueComments = (base.comments || []).filter(c => heldIssues.has(Number(c.issue)));
+  return { openIssues, issues, pulls: base.pulls, reviews, comments, issueComments };
 }
 
-module.exports = { headReviewed, analyzeWaiting, reportWaiting, fetchWaiting, holdDeps, currentSection, verdictOf, prIssues, FLAG_HOURS };
+module.exports = { headReviewed, analyzeWaiting, reportWaiting, fetchWaiting, holdDeps, holdRefs, runStart, deliversRun,
+  currentSection, verdictOf, prIssues, FLAG_HOURS };

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="56" viewBox="0 0 96 56">
+  <defs>
+    <linearGradient id="ember" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f27a2c"/>
+      <stop offset="45%" stop-color="#de6318"/>
+      <stop offset="100%" stop-color="#b84a0c"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="96" height="56" fill="#090705"/>
+  <rect x="1" y="1" width="94" height="53" fill="#0d0805"/>
+  <rect x="1" y="1" width="94" height="52" fill="#82340a"/>
+  <rect x="2" y="2" width="92" height="50" fill="url(#ember)"/>
+  <rect x="2" y="2" width="92" height="2" fill="#ffb87d"/>
+  <rect x="2" y="2" width="2" height="50" fill="#ff9d52"/>
+  <rect x="2" y="50" width="92" height="2" fill="#6f2a07"/>
+  <rect x="92" y="2" width="2" height="50" fill="#7c3108"/>
+</svg>
