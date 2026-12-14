@@ -28,8 +28,12 @@ func _run() -> void:
 		"SH.RIBBON exposes plume_core and plume_wash faction uniforms")
 	_check(SH.RIBBON.contains("uniform float plume_style") and SH.RIBBON.contains("uniform float throttle_k"),
 		"SH.RIBBON exposes plume_style and throttle_k uniforms")
-	_check(SH.RIBBON.contains("inner_core") and SH.RIBBON.contains("outer_wash") and SH.RIBBON.contains("bell_in"),
-		"SH.RIBBON layers bright inner_core, outer_wash and smooth bell_in root blend")
+	# Issue 3904 (RULEBOOK 6.9a): the layers are authored now (lw_drive_plume: core, flame body, outer wash), not drawn
+	# in code, and every faction reads the same looping burn.
+	_check(SH.RIBBON.contains("uniform sampler2D plume_fields") and SH.RIBBON.contains("float core_f")
+		and SH.RIBBON.contains("float body_f") and SH.RIBBON.contains("float wash_f")
+		and not SH.RIBBON.contains("float inner_core") and not SH.RIBBON.contains("float outer_wash"),
+		"SH.RIBBON layers the authored core, flame body and outer wash for every faction (no code-drawn plume layers)")
 	var fragment := SH.RIBBON.get_slice("void fragment()", 1)
 	_check(fragment.contains("if (engine_plume && (k == 0 || k == 3))")
 		and fragment.contains("else if (k == 0 || k == 3)")

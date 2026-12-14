@@ -95,7 +95,7 @@
     "wound": {"kind": 4, "rim_style": "facet", "scorch_col": [0.8, 0.86, 0.95], "rim_metal": [0.82, 0.88, 0.96], "soot_weight": 0.0, "wreck_soot": 0.0},
     "weapon": [0.92, 0.96, 1.0],
     "shield": [0.82, 0.9, 1.0],
-    "engine": [0.5, 0.32, 0.9],
+    "engine": [0.84, 0.88, 0.94],
     "shield_style": 3,
     "trail": 0,
     "shielded": true,

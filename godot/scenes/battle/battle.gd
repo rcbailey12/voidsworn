@@ -7343,7 +7343,11 @@ func _click_replay() -> void:
 	_click_q = {}
 	if q.is_empty() or quitting or _stale(int(q["gen"])) or api == null or int(q["v"]) != int(api.version):
 		return
-	if str(q["sel"]) != sel or str(q["mode"]) != mode or str(q["plan_k"]) != plan_k or str(q["target"]) != target or not _can_act():
+	if str(q["sel"]) != sel or str(q["mode"]) != mode or str(q["plan_k"]) != plan_k or str(q["target"]) != target:
+		return
+	if str(q.get("pinned", "")) != _pinned_uid or str(q.get("inspect", "")) != inspect:
+		return
+	if int(q["aim_count"]) != aims.size() or not _can_act():
 		return
 	var at: Vector2i = q["hex"]
 	if at != hover:
@@ -8131,10 +8135,16 @@ func _on_click() -> void:
 	if hud.ask_panel != null and is_instance_valid(hud.ask_panel):
 		return   # issue 529: a tree prompt is open; answer it first
 	if _threat_busy and not busy and not warming and not ended and not retiring and api != null and api.phase == "player" \
-			and hover.x != 99999 and _worker_owns_rules():
-		# issue 1433: the threat map is still computing; keep this click (once) and play it when the result lands
-		if _click_q.is_empty():
-			_click_q = {"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode, "plan_k": plan_k, "target": target}
+			and _worker_owns_rules():
+		# Keep one click, including an off-board cancel when something is open, until the threat map lands (issues 1433, 3934).
+		var has_cancel := plan != null or target != "" or not aims.is_empty() \
+			or _pinned_uid != "" or _hud_is_target_pinned() or inspect != ""
+		if _click_q.is_empty() and (hover.x != 99999 or has_cancel):
+			_click_q = {
+				"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode,
+				"plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect,
+				"aim_count": aims.size(),
+			}
 			_threat_inputs.append(_click_replay)
 		return
 	if not _can_act() or not _api_join():

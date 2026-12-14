@@ -595,7 +595,7 @@ func scale_k() -> float:
 
 # Issue 2042 item 3: per-faction main plume palette (bright core + soft outer wash + style) derived from faction_looks.json.
 # style: 0 Sunward ember/frost, 1 Meridian ion spear, 2 Hullbreaker rough overburn, 3 Chorus organic pulse,
-#        4 Glasswright crystal violet (no white cold gas), 5 Eclipse violet/white-gold (no green, no orange).
+#        4 Glasswright pearl silver with a rainbow edge (issue 3904; was violet), 5 Eclipse violet/white-gold (no green, no orange).
 static func plume_palette(fac_id: String, fac_info: Dictionary) -> Dictionary:
 	var fid := fac_id.to_lower()
 	var eng: Color = fac_info.get("engine", Color(1.0, 0.55, 0.18))
@@ -655,6 +655,29 @@ static func _apply_plume_palette(mat: ShaderMaterial, fac_id: String, fac_info: 
 	mat.set_shader_parameter("plume_style", float(int(pal["style"])))
 
 
+# Issue 3904: the throat card sits this far down the bell (fraction of its recess), just above the bell floor.
+const THROAT_DEPTH := 0.82
+# Issue 3904: the authored drive burn's flame body spans this fraction of its ribbon's width at the root
+# (tools/blender/vfx/drive_plume_3904: body root radius 0.78 of a 1.3 half-width strip).
+const PLUME_FLAME_FRAC := 0.60
+
+
+# Issue 3904: the throat card's diameter, sized to the bore near the bell floor (a little over the throat opening so
+# the bell walls, not the card's edge, draw the throat's rim from the stern).
+static func throat_card_d(shape: String, r: float, inner_r: float, nz_w: float, nz_h: float) -> float:
+	match shape:
+		"rect":
+			return clampf(maxf(nz_w, nz_h) * 0.80, r * 0.90, r * 1.60)
+		"ring":
+			return clampf(inner_r * 2.30, r * 0.90, r * 1.45)
+		"optic":
+			return clampf(maxf(nz_w, nz_h) * 0.74, r * 0.85, r * 1.40)
+		"vent":
+			return clampf(inner_r * 2.30, r * 0.85, r * 1.35)
+		_:
+			return clampf(inner_r * 2.40, r * 0.90, r * 1.40)
+
+
 func _build_engines(fx) -> void:
 	if is_instance_valid(_eng_node):
 		_eng_node.queue_free()
@@ -709,33 +732,29 @@ func _build_engines(fx) -> void:
 		var rot := Basis(Quaternion(Vector3(-1, 0, 0), nd)) if nd.dot(Vector3(-1, 0, 0)) > -0.999 else Basis(Vector3.UP, PI)
 		# Issue 3140: 6-faction recessed engine interior seated inside the physical nozzle bell/aperture (zero detached
 		# r * 5.0 corona billboard) and bounded main plume sized to each faction's physical exit geometry.
-		var throat_inset := recess * (0.40 if sunward else (0.35 if (shape == "optic" or shape == "vent") else 0.38))
+		# Issue 3904: the throat is a card lying across the bore near the bell floor, facing aft along the nozzle axis
+		# (SH.SPRITE throat card), not a camera-facing disc: side-on it is edge-on and hidden by the bell (no lip-peek
+		# past the rim), and from the stern it sits deep in the bell in perspective, so the bell walls frame it as a lit
+		# throat instead of the flat glowing disc of Ryan's Dec 6 shot9.
+		var throat_inset := recess * THROAT_DEPTH
 		var throat_p: Vector3 = np - nd * throat_inset
-		var throat_d := clampf(inner_r * 2.85, r * 1.10, r * 1.54)
-		if not sunward:
-			match shape:
-				"rect":
-					throat_d = clampf(maxf(nz_w, nz_h) * 0.94, r * 1.15, r * 1.85)
-				"ring":
-					throat_d = clampf(r * 1.58, inner_r * 2.10, r * 1.72)
-				"optic":
-					throat_d = clampf(maxf(nz_w, nz_h) * 0.90, r * 1.15, r * 1.65)
-				"vent":
-					throat_d = clampf(inner_r * 2.65, r * 1.05, r * 1.50)
-				_:
-					throat_d = clampf(inner_r * 2.80, r * 1.12, r * 1.56)
-		b.add(q, POOLS.pack(Vector4(throat_p.x, throat_p.y, throat_p.z, -20.0), Vector4(0, 0, 0, 1.0),
+		var throat_d := throat_card_d(shape, r, inner_r, nz_w, nz_h)
+		b.add(q, POOLS.pack(Vector4(throat_p.x, throat_p.y, throat_p.z, -20.0), Vector4(nd.x, nd.y, nd.z, 1.0),
 			Vector4(eng.r, eng.g, eng.b, 1.35), Vector4(throat_d, throat_d, 11 if corsair else 4, fx.rng.randf()), Vector4(1.0, 0, 0, 0)))
 		var plume_inset := recess * (0.45 if sunward else (0.28 if (shape == "optic" or shape == "vent") else 0.38))
 		var rp: Vector3 = np - nd * plume_inset
 		var plume_len := clampf(maxf(1.22 * hull.W, r * 7.5), 2.2, 26.0) if sunward else clampf(maxf(1.35 * hull.W, r * 7.2), 2.2, 30.0)
-		var w0 := minf(nz_w * 0.88, r * 1.66) if sunward else (minf(nz_w * 0.92, r * 1.88) if shape == "rect" else minf(nz_w * 0.86, r * 1.68))
-		var w1 := clampf(inner_r * 0.82, r * 0.34, r * 0.54) if sunward else clampf(inner_r * 0.88, r * 0.36, r * 0.72)
+		# flame_w: the visible flame root, sized to sit inside each faction's bell. Issue 3904: the authored burn's body
+		# fills PLUME_FLAME_FRAC of its ribbon and tapers on its own, so the ribbon is a near-constant strip around it
+		# (the old 4:1 geometric taper on top of an authored taper pinched the plume into a hard-edged wedge).
+		var flame_w := minf(nz_w * 0.88, r * 1.66) if sunward else (minf(nz_w * 0.92, r * 1.88) if shape == "rect" else minf(nz_w * 0.86, r * 1.68))
+		var w0 := flame_w / PLUME_FLAME_FRAC
+		var w1 := w0 * 0.92
 		rb.add(rs, POOLS.pack(Vector4(rp.x, rp.y, rp.z, 3 if corsair else 0), Vector4(nd.x, nd.y, nd.z, plume_len),
 			Vector4(eng.r, eng.g, eng.b, 0.95 if sunward else 0.92), Vector4(w0, w1, fx.rng.randf(), 0), Vector4(-20.0, 1.0, 1.0, 0)))
 		var layout_row := {"p": np, "d": nd, "r": r, "shape": shape, "width": nz_w, "height": nz_h, "aspect": aspect,
 			"recess": recess, "inner_r": inner_r, "throat_p": throat_p, "throat_d": throat_d,
-			"plume_p": rp, "w0": w0, "w1": w1, "has_corona": false}
+			"plume_p": rp, "w0": w0, "w1": w1, "flame_w": flame_w, "has_corona": false}
 		_nozzle_layout.append(layout_row)
 		if sunward:
 			_sunward_nozzle_layout.append(layout_row)

@@ -11,6 +11,7 @@ class TestBattle extends Battle:
 	var play_commands := false
 	var run_rules := false
 	var enemy_acted := false
+	var selects := 0
 
 	func _ready() -> void:
 		set_process(false)
@@ -50,6 +51,7 @@ class TestBattle extends Battle:
 
 	func select(id: String, _how := "pick") -> void:
 		sel = id
+		selects += 1
 
 
 var failures := 0
@@ -154,6 +156,9 @@ func _run() -> void:
 			_:
 				_check(b.commands == 1, action + " sends exactly one command after the worker")
 		_free_battle(b)
+	for scenario: String in ["cancel", "unpin", "new pin", "new inspection", "new aim"]:
+		await _check_off_board_cancel(scenario)
+	await _check_empty_off_board_then_hex()
 	await _check_playback()
 	await _check_handoff()
 	_check_rules_halt()
@@ -162,6 +167,55 @@ func _run() -> void:
 	if failures == 0:
 		print("PASS: threat inputs wait for playback and modals, stop at handoff, and respect rules halt")
 	quit(1 if failures else 0)
+
+
+func _check_off_board_cancel(scenario: String) -> void:
+	var b := _battle()
+	if b == null:
+		return
+	var enemy: String = b.api.R.alive("enemy")[0]["id"]
+	var other: String = b.api.R.alive("enemy")[1]["id"]
+	var initial_target := enemy if scenario == "cancel" else ""
+	b.target = initial_target
+	b._pinned_uid = enemy
+	var gate := _hold_threat_worker(b)
+	b.hover = Vector2i(99999, 99999)
+	b._on_click()
+	_check(b.target == initial_target and b._pinned_uid == enemy and b.commands == 0 and not b._click_q.is_empty(),
+		scenario + ": off-board click waits for the worker")
+	match scenario:
+		"new pin": b._pinned_uid = other
+		"new inspection": b.inspect = other
+		"new aim": b.aims.append({"tid": other, "guns": []})
+	await _release_threat_worker(b, gate)
+	_check(b._click_q.is_empty() and b.commands == 0 and b.target == "", scenario + ": click consumed without firing")
+	match scenario:
+		"new pin": _check(b._pinned_uid == other, "stale click preserves the newer pin")
+		"new inspection": _check(b.inspect == other, "stale click preserves the newer inspection")
+		"new aim": _check(b.aims.size() == 1, "stale click preserves the newer aim")
+		_: _check(b._pinned_uid == "", scenario + ": off-board click unpins after the worker")
+	_free_battle(b)
+
+
+func _check_empty_off_board_then_hex() -> void:
+	var b := _battle()
+	if b == null:
+		return
+	var other_p: Dictionary = b.api.R.alive("player")[0]
+	var other_hex := Vector2i(int(other_p["q"]), int(other_p["r"]))
+	var gate := _hold_threat_worker(b)
+	b.hover = Vector2i(99999, 99999)
+	b._on_click()
+	_check(b._click_q.is_empty() and b._threat_inputs.is_empty(),
+		"empty off-board click does not occupy the buffered click slot")
+	b.hover = other_hex
+	b._on_click()
+	_check(not b._click_q.is_empty() and b._click_q["hex"] == other_hex and b._threat_inputs.size() == 1,
+		"valid hex click after empty off-board click is buffered")
+	await _release_threat_worker(b, gate)
+	_check(b._click_q.is_empty() and b.commands == 0 and b.sel == str(other_p["id"]) and b.selects == 1,
+		"valid hex click replays once after the worker")
+	_free_battle(b)
 
 
 func _check_playback() -> void:
