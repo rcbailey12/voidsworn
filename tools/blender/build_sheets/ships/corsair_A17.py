@@ -193,9 +193,21 @@ def build(K):
     K.gun('T2', (-1.0, 0.0, -1.64), 0, 8, barrels=2, cal=0.08, blen=1.1, size=0.75, normal=(0, 0, -1), slot='T', weapon='flak', inv='belly_turret',
           note='belly twin, covers below')
     for side, sl in ((1, 'P'), (-1, 'S')):
-        K.box('A17_barbette_%s1' % sl, 2.9, 3.6, min(side * 0.95, side * 1.65), max(side * 0.95, side * 1.65), 0.7, 1.92, 'iron', ch=0.1)     # R240: 0.14 taller, over the ears
-        K.gun('%s1' % sl, (3.25, side * 1.3, 1.92), side * 40, 2, barrels=2, cal=0.08, blen=1.1, size=0.75, slot=sl, weapon='scatter', inv='deck_guns',
-              note='neck block twin turret on a low barbette')
+        # Issue 3954 (Ryan on R547, Neon at 86c761ac): the 0.70 wide box barbettes stood 0.8 bare above the neck roof as thin
+        # stilts. Each neck turret now sits in a broad plated shoulder housing out of the neck deck, its roof level with the
+        # fore block's 1.56 spine, and on a squat stepped iron barbette (a base plate and a chamfered collar). The ring stays at 1.92 (R240: the lowest line of fire clears
+        # the ears); the turret moves 0.15 aft so its barrel tips leave a visible gap to the dish rims.
+        yi, yo = sorted((side * 0.74, side * 1.8))
+        hw, yc = (yo - yi) / 2, (yo + yi) / 2
+        K.mass('Neck gun shoulder %s' % ('port' if side > 0 else 'starboard'),
+               K.loft('A17_gun_shoulder_%s1' % sl, [(3.98, hw - 0.16, hw - 0.16, 1.0, 1.3, 0.1, 0.0, yc), (3.72, hw, hw, 1.0, 1.56, 0.16, 0.0, yc),
+                                                    (2.62, hw, hw, 1.0, 1.56, 0.16, 0.0, yc), (2.5, hw - 0.1, hw - 0.1, 1.0, 1.46, 0.12, 0.0, yc)],
+                      'soot', plates=dict(PL, seed=310 + (side > 0), faces=[0, 1, 2, 3, 7], size=(0.25, 0.55))),
+               'soot armour plate', note='broad plated shoulder out of the neck deck under the neck turret, level with the fore block spine')
+        K.box('A17_barbette_base_%s1' % sl, 2.56, 3.64, side * 1.3 - 0.54, side * 1.3 + 0.54, 1.5, 1.66, 'iron', ch=0.06)
+        K.box('A17_barbette_%s1' % sl, 2.7, 3.5, side * 1.3 - 0.45, side * 1.3 + 0.45, 1.6, 1.92, 'iron', ch=0.13)
+        K.gun('%s1' % sl, (3.1, side * 1.3, 1.92), side * 40, 2, barrels=2, cal=0.08, blen=1.1, size=0.75, slot=sl, weapon='scatter', inv='deck_guns',
+              note='neck block twin turret on a squat stepped barbette in a plated shoulder housing')
         K.gun('%s2' % sl, (-1.4, side * 1.8 + 0.1, 1.3), side * 35, 3, barrels=2, cal=0.08, blen=1.15, size=0.75, slot=sl, weapon='scatter', inv='deck_guns',
               variant=1, note='mid block twin turret, superfiring')
         # R241 (issue 676): the flank casemates P3 and S3 are cut: a fixed casemate on the same slot as two turning turrets
@@ -298,6 +310,10 @@ def build(K):
              'R289 (issue 876): restore the concept\'s continuous raised spine under the pod. Outer blocks, red roof plates and two ramp slits follow the raised support; the fitted insides, rack plinth, launcher and every weapon stay in place')
     K.change('Rocket support roof raised from 1.2 to 1.56, with broad plated terraces at 1.12 and 1.32 toward the foredeck and a 1.4 rear step into the ramp',
              'R292 (issue 876 run 2): run 1\'s support still read too slight; the concept\'s broad stepped spine must read from the beauty camera and side. Only the outer support and its roof plates change; the weapons and fitted interiors remain fixed')
+    K.change('Neck turrets P1 and S1 sit in broad plated shoulder housings on squat stepped barbettes, 0.15 further aft',
+             'Issue 3954 (Ryan on the R547 bake: "fix the turret it\'s got going on there, so it\'s unified"; Neon at 86c761ac): the 0.70 wide '
+             'box barbettes stood 0.8 bare above the neck roof as thin stilts and the barrel tips met the dish rims; the ring height '
+             '(1.92, R240) and every arc and sensor clearance stay')
     K.open_item('Belly detail between the grabber arm housings and the engines is designed here; the picture does not show the underside')
 
     # ---------- the fit report's fix column (round 2 clashes) ----------
