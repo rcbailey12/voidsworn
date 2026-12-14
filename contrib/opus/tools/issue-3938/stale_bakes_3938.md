@@ -1,4 +1,4 @@
-Judged against cd39238e (HEAD)
+Judged against d117bdf3 (HEAD)
 | run | ship | baked at | status | why |
 |---|---|---|---|---|
 | fixed_1213_chorus6 | chorus_C10 | a9b6d05c | REBAKE | tools/blender/build_sheets/ships/chorus_C10.py |
