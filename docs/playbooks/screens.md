@@ -285,6 +285,9 @@ centred, a thin right chevron, hidden when disabled), `Kit.toggle_switch(on, k)`
 with engraved ticks, machined steel thumb; all theme art), `Kit.key_hint("Esc", "Back", k, cb)` for a key and its words as
 one button, `Kit.setting_row(text, control, k, w, readout)` for a row with its hairline (words dim when the control is
 disabled) and `Kit.section_head(text, k)` for a heading over a fine engraved tick rule (`Kit.tick_divider(k, style, true)`).
+Progress toward an unlock (admiral mastery, issue 3891 run 2) is `Kit.level_gauge(k, cells, fill)`: one recessed,
+steel-rimmed cell per level (baked `t3_gauge_slot`) with the VERD fill (`t3_gauge_fill`, `Kit.colour(&"progress")`), never
+a flat `GS.seg_bar` on a Tier 3 face.
 Timings live in the kit's motion table, never in a screen. Check:
 `godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd`. Demo still (not wired):
 `ui/theme/t3/t3_kit_demo.gd`.

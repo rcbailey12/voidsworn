@@ -896,13 +896,15 @@ func _desk() -> Control:
 	var cmp := _desk_compact
 	var cw = minf(vs.x - px(DESK_PAD) * 2, float(px(DESK_W)))
 	var left = (vs.x - cw) * 0.5
-	# the scrolling part (only scrolls when a window's shape leaves no room); the action bar below it never moves
+	# the scrolling part (only scrolls when a window's shape leaves no room); the action bar below it never moves. Compact
+	# (130% at 1080) keeps a 30 design px top margin so FACTION clears the window edge (Neon, PR 3909) and tightens gaps
+	# inside the dossier instead, so the longest admiral (Reyes: 4-line rule and Command) still fits with no scroll.
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sc.anchor_right = 1.0; sc.anchor_bottom = 1.0; sc.offset_top = px(14 if cmp else 50); sc.offset_bottom = -px(98)
+	sc.anchor_right = 1.0; sc.anchor_bottom = 1.0; sc.offset_top = px(30 if cmp else 50); sc.offset_bottom = -px(98)
 	host.add_child(sc)
 	var row = HBoxContainer.new(); row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(row)
 	var lm = Control.new(); lm.custom_minimum_size.x = left; row.add_child(lm)
-	var v = VBoxContainer.new(); v.custom_minimum_size.x = cw; v.add_theme_constant_override("separation", px(6 if cmp else 22)); row.add_child(v)
+	var v = VBoxContainer.new(); v.custom_minimum_size.x = cw; v.add_theme_constant_override("separation", px(5 if cmp else 22)); row.add_child(v)
 	# FACTION: six chamfered order-well tabs straight over the backdrop (AD-1: no tray behind them)
 	v.add_child(Kit.label("FACTION", 17, k, GS.TEXT3, Kit.medium_font(), false))
 	var tab_gap := 10 if cmp else 16
@@ -1098,7 +1100,7 @@ func _admiral_dossier(id, w: float) -> Control:
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	T3.frame(panel, T3.IDENTITY, k)
-	var body := vbox(8 if cmp else 22)
+	var body := vbox(4 if cmp else 22)
 	panel.add_child(body)
 	var top := hbox(18 if cmp else 26)
 	body.add_child(top)
@@ -1130,11 +1132,11 @@ func _admiral_dossier(id, w: float) -> Control:
 	body.add_child(_fleet_well(a, w - px(44)))
 	return panel
 
-# Mastery as AD-4 draws it: MASTERY l/n with the next unlock on the right, one cell per level (the next one filling), and
-# the bench line under it.
+# Mastery as AD-4 draws it: MASTERY l/n with the next unlock on the right, one recessed steel-rimmed cell per level on
+# the kit's level gauge (the next one filling, in VERD), and the bench line under it.
 func _desk_mastery(id) -> Control:
 	var m := _mastery_state(id)
-	var v := vbox(6)
+	var v := vbox(3 if _desk_compact else 6)
 	v.name = "Mastery"
 	var head := hbox(16)
 	head.add_child(Kit.label(str(m.label).to_upper(), 18, k, GS.TEXT, Kit.medium_font(), false))
@@ -1146,7 +1148,7 @@ func _desk_mastery(id) -> Control:
 	var cells: int = maxi(1, int(m.cells))
 	var done: int = int(m.done)
 	var fill := clampf((float(done) + (float(m.f) if done < cells else 0.0)) / float(cells), 0.0, 1.0)
-	var b = GS.seg_bar(k, fill, VERD, GS.BAR_TRACK, 10, cells)   # progress, not an action: VERD
+	var b := T3.level_gauge(k, cells, fill, 12.0 if _desk_compact else 14.0)   # progress, not an action: VERD
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_child(b)
 	v.add_child(Kit.label(_bench_line(id), 18, k, GS.TEXT3))
@@ -1167,7 +1169,7 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	var chorus: bool = str(C.picked_faction) == "chorus"
 	well.tooltip_text = ("Starting bio-fleet: " if chorus else "Starting fleet: ") + ", ".join(PackedStringArray(names))
 	well.mouse_filter = Control.MOUSE_FILTER_PASS
-	var v := vbox(4 if cmp else 8)
+	var v := vbox(2 if cmp else 8)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	well.add_child(v)
 	var head := hbox(14)

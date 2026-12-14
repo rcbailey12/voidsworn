@@ -10,6 +10,7 @@ extends SceneTree
 ## the board, so every cut meets the vertical edge at the hex's own 120-degree corner.
 
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")   # VERD: the kit's progress meaning (T3Kit.MEANING &"progress")
 const OUT_DIR := "res://ui/theme/t3/"
 const SCALE := 3          # master art is 3x the design size (k up to 2.2 samples down, never up past 1.4x)
 const SS := 4             # 4x4 supersamples per pixel
@@ -60,6 +61,11 @@ const PIECES := {
 	# issue 3891 (Admiral Desk AD-4): a non-button recess and the fleet well's hex floor
 	"t3_recess": {"size": Vector2(120, 80), "chamfer": 12.0, "kind": "well", "state": "recess"},
 	"t3_hex_floor": {"size": Vector2(24, 42), "kind": "hex_floor"},
+	# issue 3891 run 2 (Neon FIX FIRST 7684262803): the level gauge (the desk's Mastery). One recessed cell per level with
+	# a crisp steel rim on all four sides (brighter on the lower lip that catches the light), a dark cut and a deep floor;
+	# the progress fill is VERD (progress is not an action), inset 2 px so the rim shows round it.
+	"t3_gauge_slot": {"size": Vector2(32, 14), "chamfer": 2.0, "kind": "slot", "state": "gauge"},
+	"t3_gauge_fill": {"size": Vector2(32, 14), "chamfer": 1.5, "kind": "fill", "state": "progress", "inset": 2.0},
 }
 
 # Thin marks with no solid face (issue 3892), baked from their strokes at the same 3x with the same supersampling.
@@ -394,6 +400,8 @@ func _control_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float)
 	var f := clampf(q.y / sz.y, 0.0, 1.0)
 	match p["kind"]:
 		"slot":
+			if state == "gauge":
+				return _gauge_slot(q, sz, t, lit)
 			# a recess cut into the panel: the lower lip catches the upper-left light, the upper lip falls into shadow,
 			# then a dark cut and the inner walls (the wall under the top edge in shadow, the one over the bottom lit)
 			if t < 1.0:
@@ -421,10 +429,18 @@ func _control_layer(p: Dictionary, q: Vector2, t: float, n: Vector2, lit: float)
 				face = face.darkened(0.25)
 			return face
 		"fill":
-			# the ember fill: a hot core along its top, deep ember at the foot, a lit top edge
+			# the ember fill: a hot core along its top, deep ember at the foot, a lit top edge. The progress fill (the
+			# level gauge) runs the same profile in VERD.
+			var core := UiF2.EMBER_CORE
+			var mid := UiF2.EMBER
+			var deep := UiF2.EMBER_DEEP
+			if state == "progress":
+				core = GS.VERD.lightened(0.38)
+				mid = GS.VERD
+				deep = GS.VERD.darkened(0.42)
 			if t < 0.6:
-				return UiF2.EMBER_DEEP.darkened(0.35)
-			var face := UiF2.EMBER_CORE.lerp(UiF2.EMBER, f / 0.4) if f < 0.4 else UiF2.EMBER.lerp(UiF2.EMBER_DEEP, (f - 0.4) / 0.6)
+				return deep.darkened(0.35)
+			var face := core.lerp(mid, f / 0.4) if f < 0.4 else mid.lerp(deep, (f - 0.4) / 0.6)
 			if t < 1.4 and n.y < -0.5:
 				face = face.lightened(0.22)
 			return face
@@ -498,6 +514,22 @@ func _seg_dist(q: Vector2, a: Vector2, b: Vector2) -> float:
 
 # A raised command button keeps SHADOW design px at its bottom for the drop shadow; pressed and disabled sit flush
 # (pressed drops 1 px into the space instead), and keycaps carry their depth in the front lip.
+# The level gauge's cell (issue 3891 run 2): a steel rim all round, lit most on the lower and right lips (they face the
+# upper-left light across the cut) and never darker than the kit's steel border on the shadowed ones, so every cell edge
+# reads crisp against the dossier face; then a dark cut, a short shadowed inner wall and a deep floor.
+func _gauge_slot(q: Vector2, sz: Vector2, t: float, lit: float) -> Color:
+	if t < 1.2:
+		return UiF2.STEEL_BORDER.lerp(UiF2.STEEL_LIGHT, clampf(0.36 - 0.42 * lit, 0.16, 0.72))
+	if t < 1.8:
+		return Color("#030406")
+	var face := _face(q, sz, Color("#07090c"), Color("#0d1014"), 0.005)
+	var wall := 2.2
+	if t < 1.8 + wall:
+		var w := 1.0 - (t - 1.8) / wall
+		face = _shade(face, 1.0 - 0.6 * w * lit) if lit > 0.0 else face.lightened(0.08 * w * -lit)
+	return face
+
+
 func _shape_size(p: Dictionary) -> Vector2:
 	var sz: Vector2 = p["size"]
 	if p["kind"] == "cmd":

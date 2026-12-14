@@ -10,6 +10,7 @@ extends SceneTree
 #      inside its face and clear of the longest value, and hides it when disabled; the slide switch's knob sits in its
 #      slot at the right (on) or left (off); the slider takes its track, fill, thumb and tick art from the kit; a settings
 #      row has its hairline and dims its words when the control is disabled; the key hint's keycap fits and a click runs it.
+#   6. The level gauge (issue 3891 run 2): steel-rimmed recessed cells that stand off the identity face, VERD fill.
 # Run: godot --headless --path godot --script res://ui/theme/test/t3_kit_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -52,12 +53,66 @@ func _run() -> void:
 	await _check_calibrate()
 	await _check_setting()
 	_check_desk_pieces()
+	await _check_gauge()
 	await _check_frames(1.0, Vector2(1920, 1080))
 	await _check_frames(2.0, Vector2(3840, 2160))
 	await _check_controls(1.0)
 	await _check_controls(2.0)
 	print("t3_kit_check: %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
+
+
+func _lum(c: Color) -> float:
+	var f := func(v: float) -> float: return v / 12.92 if v <= 0.04045 else pow((v + 0.055) / 1.055, 2.4)
+	return 0.2126 * f.call(c.r) + 0.7152 * f.call(c.g) + 0.0722 * f.call(c.b)
+
+
+func _contrast(a: Color, b: Color) -> float:
+	var la := _lum(a)
+	var lb := _lum(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+# issue 3891 run 2 (Neon FIX FIRST on PR 3909: the flat Mastery bar was 1.03:1 on the dossier face): the level gauge is
+# one recessed cell per level on the slot art, each cell's steel rim stands off the identity frame's face on every side
+# and its floor sits darker than the face; earned levels fill whole cells, the next one is cut at its fraction, and the
+# fill is the kit's progress colour, at k 1 and 2.
+func _check_gauge() -> void:
+	var slot: Image = Kit._image("t3_gauge_slot")
+	var fill: Image = Kit._image("t3_gauge_fill")
+	var frame: Image = Kit._image("t3_frame_identity")
+	if slot == null or fill == null or frame == null:
+		check(false, "the gauge art and the identity frame load")
+		return
+	var face := frame.get_pixel(frame.get_width() / 2, frame.get_height() / 2)
+	var w := slot.get_width()
+	var h := slot.get_height()
+	var rims := {"top": slot.get_pixel(w / 2, 1), "bottom": slot.get_pixel(w / 2, h - 2), "left": slot.get_pixel(1, h / 2), "right": slot.get_pixel(w - 2, h / 2)}
+	var worst := INF
+	for side in rims:
+		worst = minf(worst, _contrast(rims[side], face))
+	var floor_ := slot.get_pixel(w / 2, h / 2)
+	check(worst >= 1.8 and _lum(rims.bottom) > _lum(rims.top) and _lum(floor_) < _lum(face),
+		"a gauge cell's steel rim stands off the dossier face on every side (worst %.2f:1), lit lower lip, floor below the face (%.2f:1)" % [worst, _contrast(floor_, face)])
+	var fc := fill.get_pixel(fill.get_width() / 2, fill.get_height() / 2)
+	check(absf(fc.h - Kit.colour(&"progress").h) < 0.05 and _contrast(fc, floor_) >= 4.5, "the gauge fill is the progress colour and reads on the floor (%.1f:1)" % _contrast(fc, floor_))
+	for k in [1.0, 2.0]:
+		var g := Kit.level_gauge(k, 8, 3.55 / 8.0)
+		g.position = Vector2(40, 40)
+		g.size = Vector2(UiScale.px(640.0, k), 0)
+		stage.add_child(g)
+		await process_frame
+		await process_frame
+		var cells := g.get_children()
+		var on_art := cells.all(func(c): return (c.get_theme_stylebox("panel") as StyleBoxTexture).texture == Kit.art_texture("t3_gauge_slot", k))
+		var full := cells.filter(func(c): return float(c.get_meta("t3_fill")) >= 0.999).size()
+		var part: Control = cells[3]
+		var clip: Control = part.get_node_or_null("Fill")
+		var face_ok: bool = clip != null and clip.clip_contents and absf(clip.size.x - part.size.x * 0.55) <= 1.0 and absf((clip.get_child(0) as Control).size.x - part.size.x) <= 1.0
+		check(cells.size() == 8 and on_art and full == 3 and face_ok and cells[4].get_node_or_null("Fill") == null
+			and cells.all(func(c): return c.size.y >= UiScale.px(14.0, k) and c.size.x > UiScale.px(12.0, k)),
+			"a level gauge: 8 slot cells, 3 full, the fourth cut at 55%%, the rest empty (k %.0f)" % k)
+		g.free()
 
 
 # issue 3891: the Admiral Desk's pieces. A pick is the command button; while picked it rests and hovers on the active

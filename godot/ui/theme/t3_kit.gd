@@ -116,6 +116,9 @@ const ART_SPECS := {
 	# issue 3891 (Admiral Desk): a non-button recess and a repeating hex floor (a tile, not a 9-patch)
 	"t3_recess": {"size": Vector2(120, 80), "margins": [18.0, 14.0, 18.0, 14.0], "pad": [16.0, 12.0, 16.0, 12.0]},
 	"t3_hex_floor": {"size": Vector2(24, 42), "margins": [0.0, 0.0, 0.0, 0.0], "pad": [0.0, 0.0, 0.0, 0.0], "tile": true},
+	# issue 3891 run 2: the level gauge's steel-rimmed cell and its VERD progress fill
+	"t3_gauge_slot": {"size": Vector2(32, 14), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 0.0, 0.0, 0.0]},
+	"t3_gauge_fill": {"size": Vector2(32, 14), "margins": [5.0, 5.0, 5.0, 5.0], "pad": [0.0, 0.0, 0.0, 0.0]},
 }
 # Thin marks with no solid face (issue 3892), served only as icons through art_texture(): the slider's engraved tick and
 # the value box's step chevron (baked white; tint by meaning).
@@ -142,6 +145,7 @@ const MEANING := {
 	&"groove": UiF2.TROUGH_BG,      # the dark of a groove or a recess
 	&"face": UiF2.OBSIDIAN_BG,
 	&"track": UiF2.BAR_TRACK,
+	&"progress": GS.VERD,           # progress toward an unlock (mastery levels): not an action, so never ember
 }
 
 static func colour(meaning: StringName) -> Color:
@@ -580,6 +584,49 @@ static func scar_bar(k: float, meaning: StringName = &"hull", value := 1.0, cell
 	var bar := ScarBar.new()
 	bar.setup(k, meaning, value, cells, h)
 	return bar
+
+
+# A level gauge (issue 3891 run 2, the desk's Mastery): one recessed, steel-rimmed cell per level (authored
+# t3_gauge_slot art) with a gap between cells, the earned levels and the next one's progress filled with the authored
+# VERD fill (t3_gauge_fill). fill is 0..1 across all the cells; a partly filled cell is cut cleanly at its fraction.
+static func level_gauge(k: float, cells: int, fill: float, h := 14.0, gap := 6.0) -> HBoxContainer:
+	cells = maxi(1, cells)
+	fill = clampf(fill, 0.0, 1.0)
+	var row := HBoxContainer.new()
+	row.name = "T3LevelGauge"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", px(gap, k))
+	row.set_meta("t3_style", &"gauge")
+	row.set_meta("t3_fill", fill)
+	var slot := art_box("t3_gauge_slot", k)
+	var lit := art_box("t3_gauge_fill", k)
+	for i in cells:
+		var cell := Panel.new()
+		cell.name = "GaugeCell%d" % i
+		cell.custom_minimum_size = Vector2(px(12.0, k), px(h, k))
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.add_theme_stylebox_override("panel", slot)
+		row.add_child(cell)
+		var f := clampf(fill * cells - i, 0.0, 1.0)
+		cell.set_meta("t3_fill", f)
+		if f <= 0.0:
+			continue
+		# the fill is always drawn at the cell's full size and clipped at its fraction, so the 9-patch never squashes
+		var clip := Control.new()
+		clip.name = "Fill"
+		clip.clip_contents = true
+		clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		clip.anchor_bottom = 1.0
+		clip.anchor_right = f
+		cell.add_child(clip)
+		var face := Panel.new()
+		face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		face.add_theme_stylebox_override("panel", lit)
+		face.anchor_bottom = 1.0
+		face.anchor_right = 1.0 / f
+		clip.add_child(face)
+	return row
 
 
 # ---------------------------------------------------------------- motifs (check 2)

@@ -4,11 +4,12 @@
 #   - six faction tabs and four admiral tiles are kit command buttons; only the picked tab and the picked tile rest on
 #     the active (ember rim) art;
 #   - the dossier is the kit's identity frame with the picked admiral's painted portrait at 1:1 and uncropped, its
-#     doctrine, passive, Command in a recess (when the admiral has one), Mastery with one cell per level and the bench
-#     line, and the starting fleet in a recess over the hex floor with one real silhouette per ship;
+#     doctrine, passive, Command in a recess (when the admiral has one), Mastery on the kit's level gauge (one recessed
+#     steel-rimmed cell per level, earned levels filled) and the bench line, and the starting fleet in a recess over the hex floor with one real silhouette per ship;
 #   - keyboard focus rests on the picked tab (a ring on another tab would read as a second pick), its ring hidden until a
 #     key is pressed;
-#   - the desk fits the window with no scroll, the dossier and the fleet strip stay inside the content width;
+#   - the desk fits the window with no scroll, the dossier and the fleet strip stay inside the content width, and the
+#     FACTION label clears the top margin at both scales (run 2);
 #   - Back and Run options are kit command buttons; Launch is the one filled go button.
 # Then the dossier's enter: instant under Reduce Motion, a lock-in once per new pick otherwise, never replayed by a redraw.
 extends SceneTree
@@ -75,6 +76,23 @@ func _desk_state(tag: String) -> void:
 	var m: Dictionary = ui._mastery_state(C.picked_admiral)
 	check(mastery != null and all.contains(str(m.label).to_upper()) and all.contains(str(m.right)) and all.contains(ui._bench_line(C.picked_admiral)),
 		tag + " Mastery shows its level, the next unlock and the bench line")
+	# run 2 (Neon FIX FIRST): Mastery is the kit's level gauge, one recessed steel-rimmed cell per level, not a flat bar
+	var gauge: Control = mastery.find_child("T3LevelGauge", true, false) if mastery != null else null
+	var gcells: Array = gauge.get_children() if gauge != null else []
+	var slot_art := true
+	for cl in gcells:
+		var bx = cl.get_theme_stylebox("panel")
+		slot_art = slot_art and bx is StyleBoxTexture and bx.texture == T3.art_texture("t3_gauge_slot", ui.k)
+	check(gauge != null and gcells.size() == maxi(1, int(m.cells)) and slot_art and gcells.all(func(cl): return cl.size.x > 4.0 and cl.size.y >= ui.px(11)),
+		tag + " Mastery is a level gauge: %d recessed cells on the kit's slot art (%d)" % [maxi(1, int(m.cells)), gcells.size()])
+	var want := int(m.done) if int(m.done) < int(m.cells) else int(m.cells)
+	var full := gcells.filter(func(cl): return float(cl.get_meta("t3_fill", 0.0)) >= 0.999).size()
+	check(full == want, tag + " the earned levels fill whole cells (%d of %d)" % [full, want])
+	# run 2: at 130% the top label clears the window edge (it sat at 18 px, under the capture caption)
+	var top_label: Label = null
+	for l in page.find_children("*", "Label", true, false):
+		if l.text == "FACTION": top_label = l; break
+	check(top_label != null and top_label.get_global_rect().position.y >= ui.px(30) - 1, tag + " FACTION sits below the top margin (y %d)" % (int(top_label.get_global_rect().position.y) if top_label != null else -1))
 	var fleet: PanelContainer = dossier.find_child("StartingFleet", true, false)
 	var ships: Array = fleet.find_children("Ship*", "TextureRect", true, false) if fleet != null else []
 	var floor_: TextureRect = fleet.find_child("T3HexFloor", true, false) if fleet != null else null
