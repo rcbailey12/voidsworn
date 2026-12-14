@@ -266,6 +266,56 @@ assert.strictEqual(pcs.pinChecks(() => { throw Error('offline'); })(pin), null);
   fs.rmSync(disk, { recursive: true, force: true });
 }
 
+// ---- Issue 3927: RAM and disk waits by count and oldest age, flagged past 2 hours even while another job runs.
+{
+  // The slot line names every resource, then the short ones; read only that tail.
+  const slot = tail => `jobs 1 running; RAM 9.8 GiB free, need >= 12; VRAM 10.2 GiB free, need >= 4; C: 81 GiB free, need > 42${tail}`;
+  assert.strictEqual(pcs.gateFor(slot('; RAM')), 'ram', 'a RAM-only slot hold is a RAM wait, not a mixed slot hold');
+  assert.strictEqual(pcs.gateFor(slot('; VRAM')), 'vram');
+  assert.strictEqual(pcs.gateFor(slot('; RAM, disk')), 'gpu_slot');
+  assert.deepStrictEqual(pcs.resourcesFor(slot('; RAM, disk')), ['ram', 'disk']);
+  assert.strictEqual(pcs.gateFor('setup; RAM'), 'ram', 'the queue setup hold');
+  assert.strictEqual(pcs.gateFor('parked by stop_run; waiting for explicit resume'), 'hold', 'a parked job is not a resource wait');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc_status_waits_'));
+  const at = (rel, text) => { const p = path.join(dir, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+  const rowsFor = (name, why, hours) => {
+    let text = '';
+    for (let m = hours * 60; m >= 0; m -= 10) text += `[${new Date(NOW - m * 60e3).toISOString()}] GPU hold ${name}: ${why}\n`;
+    return text;
+  };
+  at('gpu_go.txt', 'GPU cleared\r\n');
+  for (const n of ['RAMOLD3927', 'RAMNEW3927', 'BOTH3927', 'PARK3927']) at(`queue/${n}.bat`, 'rem PC_GPU_QUEUE=shared\r\n');
+  at('queue/held_1213/HELD3927.bat', 'rem PC_GPU_QUEUE=shared\r\n');
+  at('queue/running/RUN3927.bat', 'x');
+  at('queue/logs/RUN3927.bat.status.json', '{"status":"running"}');
+  at('queue/logs/gpu_admission.log', rowsFor('RAMOLD3927.bat', 'setup; RAM', 3) + rowsFor('RAMNEW3927.bat', slot('; RAM'), 0.5) +
+    rowsFor('BOTH3927.bat', slot('; RAM, disk'), 1) + rowsFor('HELD3927.bat', 'setup; RAM', 4) +
+    rowsFor('PARK3927.bat', 'setup; RAM', 4).trimEnd() + '\n' + `[${new Date(NOW).toISOString()}] GPU hold PARK3927.bat: parked by stop_run; waiting for explicit resume\n`);
+  const st = pcs.collect(dir, NOW, { load: LOAD });
+  const w = name => st.gpu.waiting.find(j => j.name === name + '.bat');
+  assert.strictEqual(w('RAMOLD3927').gate, 'ram');
+  assert.strictEqual(w('RAMOLD3927').wait_since, ago(3), 'the RAM wait is aged from its first hold');
+  assert.strictEqual(w('RAMNEW3927').gate, 'ram');
+  assert.deepStrictEqual([w('BOTH3927').gate, w('BOTH3927').resources], ['gpu_slot', ['ram', 'disk']]);
+  assert.strictEqual(w('HELD3927').gate, 'hold');
+  assert.strictEqual(w('PARK3927').gate, 'hold');
+  st.ram_free_gb = 9.8;
+  const r = analyzePc(st, NOW);
+  const report = reportPc(r);
+  // RAMOLD, RAMNEW and BOTH count under RAM (held and parked jobs left out); BOTH counts under disk too.
+  assert.match(report, /Active RAM and disk waits \(parked and held jobs left out\): RAM 3 \(oldest a job \(name withheld\), at least 3 h, 9\.8 GB free now\); disk 1 \(oldest a job \(name withheld\), at least 60 min\)\./);
+  assert.ok(r.items.some(i => /^GPU RAM wait: 3 jobs held on the RAM floor while 1 GPU job runs; oldest a job \(name withheld\) for at least 3 h/.test(i.text) && i.flag),
+    'a RAM wait over 2 hours is flagged even while another job runs');
+  assert.ok(!r.items.some(i => /GPU disk wait/.test(i.text)), 'a disk wait under 2 hours is counted, not flagged');
+  assert.match(report, /- GPU RAM wait: .* \*\*OVER 2 H\*\*/);
+  // Quiet twin: nothing waiting on RAM or disk prints zeros and no item.
+  const quietWaits = analyzePc({ ...st, gpu: { ...st.gpu, waiting: [] } }, NOW);
+  assert.ok(quietWaits.details.includes('Active RAM and disk waits (parked and held jobs left out): RAM 0; disk 0.'));
+  assert.ok(!quietWaits.items.some(i => /RAM wait|disk wait/.test(i.text)));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 // ---- PC side: the push is one parentless commit on pc-status, replaced each time.
 const bare = path.join(root, 'remote.git'); const mirror = path.join(root, 'mirror.git');
 execFileSync('git', ['init', '-q', '--bare', bare]); execFileSync('git', ['init', '-q', '--bare', mirror]);

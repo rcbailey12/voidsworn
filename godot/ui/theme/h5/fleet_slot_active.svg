@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48" viewBox="0 0 64 48">
+  <defs>
+    <linearGradient id="slot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2b251f"/>
+      <stop offset="100%" stop-color="#1b1714"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="48" fill="#080706"/>
+  <rect x="1" y="1" width="62" height="46" fill="#d8cfc0"/>
+  <rect x="2" y="2" width="60" height="44" fill="url(#slot)"/>
+  <rect x="2" y="2" width="3" height="44" fill="#ff8a3a"/>
+  <rect x="5" y="2" width="57" height="1" fill="#70665b"/>
+</svg>
