@@ -1030,16 +1030,20 @@ def _sear_turret(p, barrels, cal, blen, s, pitch, variant):
     # the bustle: a radiator block behind the dome, vertical fins with ember slats between (a las weapon sheds its heat)
     p.add('bustle', 'body', 'siron2', block(-R * 1.35, -R * 0.7, R * 0.42, 0.11 * s, 0.03 * s, zo=z0 + 0.12 * s))
     # issue 3953 (Ryan, Dec 14: the bustles read as flat safety-orange stripes): the cooling blades are dark forged iron (siron,
-    # thicker, so the iron owns the top view), the heat is ember sunk deep in each slot (its top 0.07 under the blade tops, an
+    # thicker, so the iron owns the top view), the heat is ember sunk in each slot (its top 0.034 under the blade tops, an
     # ember furnace bed on the emission map: charred against the blade walls, hot down the middle, each slot its own heat),
-    # and two iron cheek plates close the slot ends, so the glow is only ever seen down between the blades
+    # and two iron cheek plates close the slot ends, so the glow is only ever seen down between the blades. Astra, R2: sunk
+    # 0.07 in a slot under 0.03 wide, the bed went black from S8's bustle angle; at 0.034 it still sits well under the blade
+    # tops and the cheek tops (0.01 under the blades), so it is recessed heat, never a flat stripe on top
+    zg0, zg1 = z0 + 0.22 * s, z0 + 0.356 * s   # the slot bed: from inside the bustle block up to 0.034 under the blade tops
     for j in range(5):
         x = -R * 1.3 + j * R * 0.13
         p.add('fin%d' % j, 'body', 'siron', block(x - 0.015 * s, x + 0.015 * s, R * 0.42, 0.09 * s, 0, zo=z0 + 0.3 * s))
         if j < 4:
-            p.add('finglow%d' % j, 'body', 'ember', block(x + 0.016 * s, x + R * 0.13 - 0.016 * s, R * 0.36, 0.05 * s, 0, zo=z0 + 0.27 * s))
+            p.add('finglow%d' % j, 'body', 'ember', _wbox(x + 0.016 * s, x + R * 0.13 - 0.016 * s, -R * 0.36, R * 0.36, zg0, zg1))
     xc0, xc1 = -R * 1.3 - 0.015 * s, -R * 1.3 + 4 * R * 0.13 + 0.015 * s
-    p.add('fincheek', 'body', 'siron2', _join([block(xc0, xc1, R * 0.025, 0.085 * s, 0, yo=sg * R * 0.385, zo=z0 + 0.295 * s) for sg in (1, -1)]))
+    p.add('fincheek', 'body', 'siron2', _join([_wbox(xc0, xc1, sg * R * 0.385 - R * 0.025, sg * R * 0.385 + R * 0.025, z0 + 0.21 * s, z0 + 0.38 * s)
+                                               for sg in (1, -1)]))
     trunnion = Vector((R * 0.78, 0, z0 + 0.17 * s))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     mw = R * 0.9 + 0.1 * s * (barrels - 1)
@@ -1807,9 +1811,12 @@ def vent(w, h, slats=5, depth=0.1, fr=0.05):
         # issue 3953 (Ryan, Dec 14: the louvre beds read as "candy-bar" stripes of flat beige light, the slats thin lines over
         # it): each slat is a dark forged blade (siron2) about 0.36 of its pitch thick, pitched 0.26 of a pitch across the recess, so face on
         # the iron covers about 0.6 of the bed and the graded ember (dark at the frame, hottest deep in the middle) shows only
-        # between the blades; the top blade still stops short of the head of the frame
+        # between the blades; the top blade still stops short of the head of the frame. The thickness follows the pitch only
+        # (Astra, R2: a floor from the frame width made the blades of a small louvre, S10's cheeks and reactor louvres, S9O's
+        # shoulders, SF3, thicker than their pitch, so they ran into each other and sealed the vent shut): face on every louvre
+        # is 0.38 of its pitch open between blades, more seen along their pitch
         dz = pitch * 0.26
-        st_ = max(min(0.016, fr * 0.32), pitch * 0.18)   # the slat's half thickness
+        st_ = min(0.016, pitch * 0.18)   # the slat's half thickness
         p.add('slat%d' % i, 'body', 'siron2', prism([(depth * 0.2, [(yw, z - st_), (-yw, z - st_), (-yw, z + st_), (yw, z + st_)]),
                                                     (depth * 0.8, [(yw, z + dz - st_), (-yw, z + dz - st_), (-yw, z + dz + st_),
                                                                    (yw, z + dz + st_)])]))
