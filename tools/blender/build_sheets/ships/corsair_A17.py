@@ -267,7 +267,7 @@ def build(K):
     K.armour('belly', 0.25, 'flat armoured belly, the band stepping in')
     K.armour('engine end', 0.15, 'thinnest')
     K.break_line('B-1', 2.45, 'the neck seam behind the neck turrets: the head and grabbers tear off, opening the kennels and the hold',
-                 path=[(2.4, 2.7), (2.6, 0.78), (2.2, 0.2), (2.7, -0.4), (2.25, -1.0), (2.65, -1.6), (2.35, -2.7)])
+                 path=[(2.4, 2.7), (2.5, 0.78), (2.2, 0.2), (2.7, -0.4), (2.25, -1.0), (2.5, -1.6), (2.35, -2.7)])   # issue 3954: kinks behind P1 and S1
     # R226 (RULEBOOK 5.17): the seam runs along the weld between the saddle and aft blocks, kinked round the antennas AN1 and
     # AN2 ahead of it and the aft twin T1 and the stern thrusters Q3 and Q4 behind it, so every machine rides whole
     K.break_line('B-2', -3.35, 'the weld between the saddle and aft blocks: the aft block, its flak twin and the engine cluster tear away, '
@@ -313,7 +313,7 @@ def build(K):
     K.change('Neck turrets P1 and S1 sit in broad plated shoulder housings on squat stepped barbettes, 0.15 further aft',
              'Issue 3954 (Ryan on the R547 bake: "fix the turret it\'s got going on there, so it\'s unified"; Neon at 86c761ac): the 0.70 wide '
              'box barbettes stood 0.8 bare above the neck roof as thin stilts and the barrel tips met the dish rims; the ring height '
-             '(1.92, R240) and every arc and sensor clearance stay')
+             '(1.92, R240) and every arc and sensor clearance stay; the neck seam B-1 kinks 0.1 to 0.15 further aft behind them (R226)')
     K.open_item('Belly detail between the grabber arm housings and the engines is designed here; the picture does not show the underside')
 
     # ---------- the fit report's fix column (round 2 clashes) ----------
