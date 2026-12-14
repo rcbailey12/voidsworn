@@ -1,9 +1,9 @@
 #!/bin/sh
-# Issue 3953: stage 5 bake only (bake_sheet RES, 4 samples, CPU), for the before/after proof renders.
+# Issue 3953: stage 5 bake only (bake_sheet RES, 4 samples; OptiX GPU, or CPU with CPU=1), for the before/after proof renders.
 # usage: bake_only.sh REPO OUTROOT RES SHIP [SHIP ...]   ($BLENDER: blender.exe). One folder per ship under OUTROOT.
 set -u
 REPO=$1; OUTROOT=$2; RES=$3; shift 3
-B=${BLENDER:?set BLENDER}; export CUDA_VISIBLE_DEVICES=-1
+B=${BLENDER:?set BLENDER}; [ "${CPU:-0}" = 1 ] && export CUDA_VISIBLE_DEVICES=-1
 cd "$REPO"
 for SHIP in "$@"; do
   OUT="$OUTROOT/$SHIP"; mkdir -p "$OUT"; W=$(cygpath -w "$OUT")

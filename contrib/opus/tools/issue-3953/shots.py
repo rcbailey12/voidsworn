@@ -1,5 +1,6 @@
 # Issue 3953 proof renders of a BAKED Sunward blend (stage 5 bake_sheet output: the hull, parts and p3_glow emission maps as
-# the export ships them; no material is overridden, so what renders is what export7 writes). Cycles CPU, AgX, a fixed sun rig.
+# the export ships them; no material is overridden, so what renders is what export7 writes). Cycles on the GPU (OptiX via
+# tools/blender/r209/cycles_devices.py, CPU when no card), AgX, a fixed sun rig.
 # usage: blender -b X.blend -P shots.py -- OUT PREFIX VIEWS [RES] [SAMPLES]
 # VIEWS ';'-separated:
 #   side_p, top, q34, battle             whole-ship orthographic views (battle: the game camera's 34 degrees on the port beam)
@@ -14,7 +15,10 @@ RES = int(a[3]) if len(a) > 3 else 720
 SAMP = int(a[4]) if len(a) > 4 else 32
 os.makedirs(OUT, exist_ok=True)
 sc = bpy.context.scene
-sc.render.engine = 'CYCLES'; sc.cycles.samples = SAMP; sc.cycles.use_denoising = True; sc.cycles.device = 'CPU'
+sc.render.engine = 'CYCLES'; sc.cycles.samples = SAMP; sc.cycles.use_denoising = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'tools', 'blender', 'r209'))
+from cycles_devices import configure_cycles_device
+configure_cycles_device(sc)
 sc.view_settings.view_transform = 'AgX'; sc.view_settings.exposure = 0.6
 w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True
 w.node_tree.nodes['Background'].inputs['Color'].default_value = (.012, .012, .018, 1)

@@ -1,6 +1,7 @@
 #!/bin/sh
-# Issue 3953 preflight on a Windows PC with the real Blender 4.5.14 (Git Bash), CPU only (CUDA_VISIBLE_DEVICES=-1 hides the
-# card from Cycles, so the PC's GPU queue keeps it; RULEBOOK 3.4). The Colab runner's stage 4 to 7 steps for one sheet ship, with
+# Issue 3953 preflight on a Windows PC with the real Blender 4.5.14 (Git Bash). The bake uses the RTX 5080 through OptiX
+# (bake_sheet's configure_cycles_device), so run it only while gpu_go.txt reads "GPU cleared" and the GPU queue is empty
+# (RULEBOOK 3.4; the Board cleared this issue's GPU runs on Dec 14 2026). CPU=1 in the environment hides the card instead. The Colab runner's stage 4 to 7 steps for one sheet ship, with
 # the runner's own arguments (tools/colab/colab_bake_runner.py ship_steps): build, contract, audit, audit_selftest, stack_cover,
 # bake (RES, 4 samples), surface, detail, paint_guard, export7, check_export, check_export_selftest.
 # usage: preflight.sh SHIP RES OUT REPO     (OUT must not exist). $BLENDER: blender.exe; $PY: python with numpy and Pillow.
@@ -9,7 +10,7 @@ set -eu
 SHIP=$1; RES=$2; OUT=$3; REPO=$4
 B=${BLENDER:?set BLENDER to blender.exe}; PY=${PY:-python}
 [ -e "$OUT" ] && { echo "refusing to reuse $OUT: give a fresh output folder"; exit 2; }
-export CUDA_VISIBLE_DEVICES=-1
+[ "${CPU:-0}" = 1 ] && export CUDA_VISIBLE_DEVICES=-1
 cd "$REPO"
 SHA=$(git rev-parse HEAD); DIRTY=$(git status --porcelain -- tools | wc -l)
 CELL=$($PY -c "import json;print(json.load(open('tools/recipe/ships/$SHIP.json'))['cell'])")
