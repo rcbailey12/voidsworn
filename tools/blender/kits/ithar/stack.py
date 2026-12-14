@@ -228,13 +228,13 @@ NACRE = dict(streaks=46.0, along=2.2, deep=lin((188, 172, 174), PEARL_LIFT), bri
 # flat tone (0.001). Round 2 (Neon FIX FIRST on 4189a310, contrib/neon/reviews/look_3836_pearl_r1.md): no isotropic
 # blotches and no darkened frost. Round 3 (Neon r2 on 05d2a9d9: ship-x streaks cut obliquely across curved canes on GV2,
 # GW4 and GA1): the satin shell's nacre gets streaks drawn along each ribbon's own length (RIBBON_STREAK, gw_along and
-# gw_across, two across a ribbon so they stay over a texel on narrow ones), plus faint fine streaks along the ship (STREAK,
+# gw_across; round 4, Neon r3: few cells along and more across, so they run parallel to the ribbon and stay over a texel), plus faint fine streaks along the ship (STREAK,
 # tone 0.3) that also reach kit parts without the ribbon attributes; both held off combed canes (keep, R572). The frost
 # bands go milky (toward NACRE bright, never darker), lose their prism pits on G3s (R572) and frost as one even band with
 # no facet dots (the dotted facet mask baked rows of dark flecks into the roughness), and their pitch follows the
 # ship's world length (ETCH pitch was set on the 26-unit Ark), clamped to FROST_PITCH. The silver wire (gw_silver) was one
 # flat bright tone; its existing twist noise now shades it a little along each wire. Cloud 2048 x4 on GL1: 0.019 to 0.028.
-RIBBON_STREAK = dict(across=2.0, along=30.0, tone=1.0, detail=2.0)
+RIBBON_STREAK = dict(across=3.0, along=2.0, tone=1.0, detail=2.0)     # noise cells across the -1..1 width, and along 0..1
 STREAK = dict(across=170.0, along=4.0, tone=0.3, detail=2.0)
 SILVER_TWIST_TONE = 0.5         # the silver wire's twist tone, down to 0.70 of its base at the darkest turn
 FROST_SATIN_ROUGH = 0.5          # share of the frost's added roughness on the satin shell's even band
