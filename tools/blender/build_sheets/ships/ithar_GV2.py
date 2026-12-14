@@ -91,16 +91,38 @@ def point_optic(K):
     part.add('sleeve', 'mount', 'gw_pearl', (verts, faces))
     for i, (x, r) in enumerate(((-.025, .006), (-.012, .005))):
         rim = [(U(x), U(r)*math.cos(a*math.tau/32), U(r)*math.sin(a*math.tau/32)) for a in range(32)]
-        part.add('collar%d' % i, 'mount', 'gw_silver', tube(rim, [U(.0016)]*32, 8, closed=True))
-    part.add('prism', 'turn', 'gw_gem_amber', tube(
-        [(U(x), 0., 0.) for x in (-.011, -.006, .002, .012)],
-        [U(r) for r in (.0045, .0058, .0042, .0005)], 8))
-    part.add('star', 'turn', 'gw_tip', F.ellipsoid((U(.009), 0., 0.), (U(.003), U(.0015), U(.0015)), 12, 6))
+        part.add('collar%d' % i, 'mount', 'gw_silver', tube(rim, [U(.0014)]*32, 10, closed=True, reference=(1, 0, 0)))
+    # The entire cut point turns together. A slow twist offsets successive
+    # rings of facets and keeps the four tapering claws on the same skin.
+    cut = [(-.011, .0045), (-.008, .0054), (-.005, .0058), (.001, .0052),
+           (.006, .0037), (.010, .0019), (.012, .0005)]
+    verts, faces = tube([(U(x), 0., 0.) for x, _ in cut], [U(r) for _, r in cut], 16)
+    for j, (x, y, z) in enumerate(verts):
+        course, side = divmod(j, 16)
+        a = course*.16 + (.14 if course % 2 else 0.)
+        flare = 1.19 if side % 4 == 0 and course < 5 else 1.
+        verts[j] = (x, flare*(y*math.cos(a) - z*math.sin(a)), flare*(y*math.sin(a) + z*math.cos(a)))
+    cuts = []
+    for a, b, c, d in faces[:-2]:
+        cuts.extend([(a, b, d), (b, c, d)])
+    part.add('prism', 'turn', 'gw_pearl', (verts, cuts + faces[-2:]))
     part.fit = dict(pivot=('p', (0, 0, 0)), reach=U(.012), radius=U(.012),
                     muzzles=[('p', (U(.012), 0, 0))], aim=('d', (1, 0, 0)))
     K.gun('G1', (U(.488), 0., 0.), 0., cal=U(.004), blen=U(.012), barrels=3, slot='T',
           weapon='guns', part=part, inv=['gun_optic'], band=(0, 10, 20, 30, 45),
-          note='Three pulses from the turning amber prism in the point of the dart.')
+          note='Three pulses from the turning faceted prism in the point of the dart.')
+    focus = K.coll.objects['G1_turn_gw_pearl']
+    optics = F.gw_kit('weapons')
+    optics.set_prism_materials(focus)
+    for face in focus.data.polygons:
+        row, col = divmod(face.index // 2, 16)
+        if row == 0 or row >= len(cut)-1:
+            face.material_index = 1
+        elif col % 4 in (0, 3) and row < 4:
+            face.material_index = int(col % 4 == 3 or row == 3)
+        else:
+            face.material_index = optics.prism_finish(row, col + 2*(face.index % 2))
+        face.use_smooth = False
     K.features[-1]['what'] = 'nose prism, interceptor guns'
     K.built[-1].update(detailed=True, subs=['pearl sleeve', 'silver collars', 'turning crystal'])
 

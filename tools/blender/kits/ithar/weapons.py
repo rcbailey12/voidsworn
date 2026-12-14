@@ -145,61 +145,105 @@ def align_edge(verts, rim, band):
                key=lambda ring: sum((verts[j] - p).length_squared for j, p in zip(ring, band)))
 
 
-KNOT_INSET = .30
-KNOT_FLARE = 1.8
+def _split_crest(K, hull, fid, pivot, centre, r):
+    '''Fixed socket and rigid rotating glass. Nest the two circular
+    lips instead of skinning a strip across the turn (it folds at 180 degrees).'''
+    verts, faces, weights, finish, across, along = [], [], [], [], [], []
+
+    def loft(rows, cols, point, turn, material):
+        offset = len(verts)
+        for i in range(rows):
+            for j in range(cols):
+                a = TAU*j/cols
+                v = Vector(point(i, a, j))
+                if turn:
+                    v.x *= .87
+                    v.z = -.41 + (v.z + .41)*.69
+                verts.append(centre + r*v)
+                weights.append(float(turn))
+                across.append(math.cos(a))
+                along.append(i/(rows-1))
+        # Each shell has its own caps. No triangle straddles the two bones.
+        for k, face in enumerate(grid(rows, cols, True)):
+            faces.append(tuple(offset+n for n in face))
+            finish.append(material(*divmod(k, cols)))
+        for i, order in ((0, reversed(range(cols))), (rows-1, range(cols))):
+            faces.append(tuple(offset+i*cols+j for j in order))
+            finish.append(material(max(0, i-1), 0))
+
+    # Fade the socket tangent to the actual cane, then roll up to a
+    # circular lip. Only the hidden part follows the ribbon's slope.
+    land = []
+    for j in range(64):
+        a = TAU*j/64
+        p = centre + r*Vector((-1.36*math.sin(a), .82*math.cos(a), 0))
+        q, _ = hull.sample(p, UP, 4*r)
+        if q is None:
+            raise ValueError(f'{fid} has no ribbon under its socket')
+        land.append((q - centre)/r)
+    # Smooth the buried skirt over the narrow ridge under the centreline.
+    for _ in range(5):
+        land = [Vector((v.x, v.y, (land[j-1].z + 2*v.z + land[(j+1)%64].z)/4))
+                for j, v in enumerate(land)]
+
+    def socket(i, a, j):
+        t = i/12
+        q = land[j]
+        lip = Vector((-.57*math.sin(a), .57*math.cos(a), -.30))
+        v = q.lerp(lip, 1 - (1-t)**2)
+        v.z = q.z - .095 + (lip.z - q.z + .095)*t*t
+        return v
+
+    loft(13, 64, socket, False, lambda i,j: int(i == 10))
+    collar = [(.58,-.41), (.64,-.34), (.69,-.29), (.71,-.25), (.68,-.19), (.58,-.11), (.39,-.06)]
+    loft(len(collar), 64, lambda i,a,j: (-collar[i][0]*math.sin(a), collar[i][0]*math.cos(a),
+                                         collar[i][1]), True, lambda i,j: int(i in (1, 2)))
+
+    # Draw both arms from one low teardrop. Each arm rolls away from
+    # the stone and tapers back towards the optical axis at its point.
+    # x, half-separation, height, width, thickness
+    arc = [(-1.06,.0,-.16,.018,.014), (-.82,.04,-.12,.19,.105),
+           (-.52,.135,-.045,.31,.19), (-.25,.29,.012,.31,.215),
+           (.02,.43,.06,.24,.195), (.32,.48,.085,.18,.15),
+           (.65,.44,.092,.13,.114), (.99,.35,.088,.086,.078),
+           (1.28,.265,.076,.047,.046), (1.46,.215,.065,.014,.015)]
+    path = list(spline([Vector(row[:3]) for row in arc], 4))
+    sizes = list(spline([Vector((*row[3:], 0)) for row in arc], 4))
+    for sign in (-1, 1):
+        def arm(i, a, j):
+            x, y, z = path[i]
+            w, h, _ = sizes[i]
+            flute = 1 + .046*math.cos(8*a)
+            return x, sign*y+w*math.cos(a)*flute, z+h*math.sin(a)*flute
+        loft(len(path), 32, arm, True, lambda i,j: int(j in (1, 14) or i == len(path)-5))
+
+    lens = [(.01,.09), (.22,.285), (.42,.32), (.57,.25), (.74,.115), (.81,.018)]
+    loft(len(lens), 10, lambda i,a,j: (lens[i][0], lens[i][1]*math.cos(a+i*.24),
+                                        .064 + .89*lens[i][1]*math.sin(a+i*.24)),
+         True, prism_finish)
+    ob = mesh(K, fid, 'split_crest', verts, faces, pivot=pivot, weights=weights)
+    ribbon_fields(ob, across, along)
+    set_prism_materials(ob)
+    for f, zone in zip(ob.data.polygons, finish):
+        f.material_index = zone
+        f.use_smooth = zone < 2
+    pivot['gw_skin_contact'] = list(centre + r*Vector((.81*.87, 0, -.41 + .474*.69)))
 
 
-def _petal_eye(K, fid, pivot, centre, exit_, r, land, rim_z):
-    """One continuous flexible cup. Only the rose-cut centre turns rigidly."""
-    cols = len(land)
-    # radius, rise, petal scallop, turn weight, material on the way in
-    rings = [(.98, -.18, .03, .34, 0), (.90, -.07, .07, .48, 0),
-             (.82, .02, .09, .63, 0), (.76, .10, .095, .78, 0),
-             (.70, .13, .085, .91, 0), (.65, .12, .07, .98, 1),
-             (.61, .07, .05, 1., 1), (.58, .06, .0, 1., 0),
-             (.54, .19, .0, 1., 2), (.34, .35, .0, 1., 2), (.15, .41, .0, 1., 2)]
-    verts, weights = [], []
-    for i in range(9):
-        t = i / 9
-        for j, root in enumerate(land):
-            a = TAU * j / cols
-            edge = Vector((root.x, root.y, rim_z[j]))
-            end = centre + r * Vector((-1.1 * math.sin(a), math.cos(a), 0.))
-            v = edge.lerp(end, t)
-            v.z = rim_z[j] + (exit_.z - .19*r - rim_z[j]) * t**1.55
-            verts.append(v)
-            weights.append(.34 * t*t)
-    for i, (rad, z, amp, w, _) in enumerate(rings):
-        for j in range(cols):
-            a = TAU*j/cols
-            petal = math.cos(6*a)
-            size = rad + .4*amp*petal
-            if i >= 8:
-                # Sixteen planar facets share the rolled bezel boundary.
-                step = TAU/16
-                size *= math.cos(step/2) / math.cos(a % step - step/2)
-            v = centre + r * Vector((-1.12*size*math.sin(a), size*math.cos(a), 0.))
-            v.z = exit_.z + r*(z + amp*petal)
-            verts.append(v)
-            weights.append(w)
-    rows = 9 + len(rings)
-    faces = grid(rows, cols, True) + [tuple(reversed(range(cols))), tuple(range((rows-1)*cols, rows*cols))]
-    eye = mesh(K, fid, 'petal_eye', verts, faces, pivot=pivot, weights=weights)
-    strands(eye, rows, cols)
-    gem = 'violet' if K.code == 'ithar_GA1' else {'O1':'amber', 'O2':'violet', 'O3':'green'}[fid]
-    for zone in ('gw_silver', 'gw_gem_' + gem):
-        eye.data.materials.append(bpy.data.materials[zone])
-    for f in eye.data.polygons:
-        row = f.index // cols - 8
-        if 0 <= row < len(rings):
-            f.material_index = rings[row][-1]
-            f.use_smooth = f.material_index != 2
-    eye.data.polygons[-1].material_index = 2
-    pivot['gw_skin_contact'] = list(verts[-1])
+def prism_finish(i, j):
+    # Smoke behind alternating cool and warm cuts, with a silver girdle.
+    if i == 0:
+        return 1
+    return (2, 3, 2, 4, 2, 1, 2, 5, 2, 3)[(j+3*i) % 10]
+
+
+def set_prism_materials(ob):
+    for zone in ('gw_silver', 'gw_smoke', 'gw_reflector', 'gw_prism_lens', 'gw_light'):
+        ob.data.materials.append(bpy.data.materials[zone])
 
 
 def tracking(K, hull, fid, size, pivot, muzzle, scale):
-    """Grow the tied band and its inset emitter out of a fixed pearl land."""
+    """Grow the tracking optic out of a fixed pearl land."""
     centre = pivot.matrix_world.translation
     exit_ = Vector(muzzle['tip'])
     reach = (exit_.x - centre.x)
@@ -207,11 +251,12 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
         raise ValueError(f'{fid}: expected a forward rest muzzle')
     r = max(.75 * reach, .25 * scale) * size
     pivot['gw_flex_mount'] = 'ribbon_knot'
+    if K.code in ('ithar_CD5', 'ithar_GA1'):
+        return _split_crest(K, hull, fid, pivot, centre, r)
     cols = 64
-    # The Prism's crown is a transverse ribbon. The other crowns run
-    # fore and aft. The root tapers into the ribbon in its own direction.
+    # The Prism crown follows its transverse bridge.
     # Run 10: the Prism land fits the slim seat of the run 10 bridge ribbon.
-    along, across = (1.05, 1.70) if K.code == 'ithar_GP1' else (2.46, 1.48)
+    along, across = 1.05, 1.70
     azimuth = [TAU * j / cols for j in range(cols)]
     land = []
     for a in azimuth:
@@ -237,12 +282,8 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
     # Run 9: the Prism bridge is now a thin banked ribbon. Seat the rim a
     # little deeper than the other crowns, but inside that ribbon's depth.
     # Run 10: deeper on the Prism, so no dark collar shows under the knot head.
-    # Run 11 (Neon r10 look: the I8_37 knot sat on a flat oval puck): the other crowns seat their rim deeper too, and their
-    # shoulder rises on the Prism's concave curve, so the land flares out of the ribbons instead of standing on them.
-    inset = .36 if K.code == 'ithar_GP1' else KNOT_INSET
+    inset = .36
     rim_z = [min(q.z, z) - r * inset for q, z in zip(land, smooth_z)]
-    if K.code in ('ithar_CD5', 'ithar_GA1'):
-        return _petal_eye(K, fid, pivot, centre, exit_, r, land, rim_z)
     verts, weights = [], []
     # The turn is blended near the axis, where the rim moves least. Carry
     # the whole broad land at rest and keep the rolled crown at full weight.
@@ -256,7 +297,7 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
             root.z = rim_z[j]
             neck = Vector((centre.x - .69 * r * sn, centre.y + .80 * r * c, throat_z))
             v = root.lerp(neck, t)
-            rise = t ** 1.55 if K.code == 'ithar_GP1' else t ** KNOT_FLARE
+            rise = t ** 1.55
             v.z = rim_z[j] * (1 - rise) + throat_z * rise
             verts.append(v)
             weights.append(ease((t - .46) / .54))
@@ -541,15 +582,19 @@ def lance(K, hull, fid, fit, scale):
     ribbon_fields(flare, [math.cos(a) for _ in range(rows) for a in angles],
                   [i / (rows - 1) for i in range(rows) for _ in angles])
     if drawn:
-        # Two fine spun collars and a luminous throat on the same surface.
-        for zone in ('gw_silver', 'gw_tip'):
-            flare.data.materials.append(bpy.data.materials[zone])
+        set_prism_materials(flare)
         for face in flare.data.polygons:
             row, col = divmod(face.index, cols)
             if row in (21, 25, 28) or (10 < row < 26 and col % 12 == 0):
                 face.material_index = 1
             elif row >= 26:
-                face.material_index = 2
+                # Four pearl claws taper down the faceted throat.
+                edge = col % (cols // 4)
+                if edge == 0:
+                    face.material_index = 1
+                elif edge > 28-row:
+                    face.material_index = prism_finish(row-25, col*10//cols)
+                    face.use_smooth = False
     # Keep the same barrel and shot line. Only the solid leaf assembly moves.
     verts, opened, faces, rows, cols = iris_leaves(pos)
     blades = mesh(K, fid, 'iris_blades', verts, faces)

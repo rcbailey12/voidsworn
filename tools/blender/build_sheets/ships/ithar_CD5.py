@@ -152,11 +152,11 @@ def gap_of(x, a):
 
 
 def optic_clamp(x, p, lift):
-    """ribbons lie flat under each grown optic so its turning lens stays clear"""
+    """Raise the crown along the cane. Leave clearance for the rotating lip."""
     for ox, _, _, _ in OPTICS:
         d = ((x - ox) / 1.30) ** 2 + (p[1] / 1.20) ** 2
         if d < 1 and p[2] > 0:
-            lift = min(lift, 0.02 + 1.0 * d * d)  # smooth: reaches the tallest crest curl at the edge of the clamp
+            lift = min(lift, .02 + d*d) + (.215 if ox == 6. else .125) * (1-d)**2 * math.exp(-(p[1]/.44)**2)
     return lift
 
 
@@ -308,6 +308,12 @@ def build(K):
     # break and breach (about 3,000 of the 3,500 triangles outside their piece). The core's inner face is mosaic too.
     gw_hull = gw_kit('hull')
     gw_hull.thick_shell(hull, 0.065, centre=False, back=gw_hull.mat_of('gw_smoke'))
+    # A continuous pearl return joins the three drive shoulders. The
+    # tapered aft ends emerge from it, with one silver lip on the glass.
+    for zone in ('gw_pearl', 'gw_silver'):
+        hull.data.materials.append(gw_hull.mat_of(zone))
+    for face in hull.data.polygons[:7*BODY_NV]:
+        face.material_index = len(hull.data.materials) - (1 if face.index//BODY_NV == 6 else 2)
     gw_kit('rooms').register_skin(K, hull, skin)
     K.mass('Mosaic core', hull, 'opaque glowing stained-glass mosaic',
            note='Run 2 oval core, unchanged optic roots; leaf panels of amber, violet and green cells; never see-through.')
@@ -321,11 +327,25 @@ def build(K):
         x1 = 12.2 - 0.30 * (k % 3)
         sway = lambda x, base=base, k=k: base + TWIST_A(x) + SWAY * math.sin(LEAF_F * x + k * math.pi)
         side = 1 if math.cos(sway(x1)) >= 0 else -1     # issue 3957: the lance its bow tip lies toward, for the whole length
+        def course(x, sway=sway, side=side, k=k):
+            # One rail advances per optic interval. Keep a smaller, shared
+            # wave to open the leaves without bunching the crests together.
+            a = bow_gather(x, sway(x), side)
+            phase = math.pi*x/6
+            target = k*step + phase/6 + .10*math.sin(phase*2 + k*math.pi)
+            high = gw_hull._smoothstep((math.sin(a) - .44)/.42)
+            blend = high * gw_hull._smoothstep((x + 12.45)/3.) * gw_hull._smoothstep((11.8 - x)/4.)
+            # Start each cane on the same stern shoulder, leaving the
+            # fitted side frames undisturbed beyond the stern.
+            start = (k-1.55)*step
+            aft = 1. - gw_hull._smoothstep((x+12.5)/2.7)
+            return a + blend*math.remainder(target - a, 2*math.pi) + aft*math.remainder(start-a, 2*math.pi)
+
         ribbons.append(gw.Ribbon(
             # the long ribbons run on past the body's nose and close into one long point between the lances
             -12.45 + 0.18 * math.sin(2.3 * k), x1,
             # Neighbours sway in opposite senses, so they meet and part: the gaps between them become leaf-shaped windows.
-            lambda x, sway=sway, side=side: bow_gather(x, sway(x), side),
+            course,
             lambda t, k=k: (0.135 + 0.025 * math.sin(1.7 * k)) * gw.leaf(0.55, 0.40, 0.40 + 0.05 * math.sin(k), tip=0.0)(t),
             lambda t, v: 0.05 + 0.14 * (1 - v * v) ** 0.5 * (0.5 + 0.5 * math.sin(math.pi * t) ** 0.5),  # a rounded, pillowed fold, not a flat strap
             name='long_ribbon_%d' % k, clamp=optic_clamp))
@@ -337,7 +357,7 @@ def build(K):
             # Upper leaves curl their trailing edge up off the hull, like the concept's crests along the spine.
             lambda t, v, top=top: 0.22 + 0.14 * (1 - v * v) ** 0.5 + 0.75 * top * ((v + 1) / 2) ** 2 * math.sin(math.pi * t) ** 1.5,
             name='leaf_ribbon_%d' % k, clamp=optic_clamp))
-    gw_hull.ark_ribbon_shell(K, skin, ribbons[:RIB_A], ribbons[RIB_A:], hull.name)
+    gw_hull.ark_ribbon_shell(K, gw_hull.rolled_crown(skin), ribbons[:RIB_A], ribbons[RIB_A:], hull.name)
     lance(K, 1, 'L1')
     lance(K, -1, 'L2')
     for x, fid, wk, col in OPTICS:

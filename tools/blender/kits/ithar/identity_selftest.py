@@ -17,7 +17,7 @@ sys.dont_write_bytecode = True
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -32,9 +32,9 @@ import variants
 import weapon_match
 from ithar import stack, weapons
 
-# GA1's open launch galleries are not mosaic windows. CD5's continuous
-# drawn pair of throats exposes 27 connected panes. Counts come from the face flood.
-WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=26, ithar_CD5=27, ithar_GP1=43)
+# GA1's open launch galleries are not mosaic windows. Count connected
+# panes after routing the long ribbons through the dorsal sockets.
+WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=19, ithar_CD5=37, ithar_GP1=43)
 # Only the five original builds have unchanged authored weapon transforms.
 FLEET = tuple(WINDOWS)
 WINDOWS['ithar_GV2'] = 33  # the buried sleeve covers the five small fragments at the nose
@@ -43,32 +43,35 @@ BASE = '253e4d7b499d5c7538e0754e23871ed719497061'
 
 
 def optical_seats(reference):
-    """Exact export7 measurements at the eight reworked surfaces (Blender 4.5.14)."""
+    """Exact export7 measurements at the reworked surfaces (Blender 4.5.14)."""
     # The carrier's starboard breach sits above the rolled launch lip.
     carrier = reference['ithar_GA1']
     breach = next(p for p in carrier['points'] if p['name'] == 'hp_breach_3')
-    breach['pos'] = [-0.12976710329876054, -0.11669913181928536, 0.05360216114083764]
+    breach['pos'] = [-0.12976710329876054, -0.09983537962155244, 0.07759512984010651]
     # Only the surface point, normal and clearance can change. Breach
     # markers take their up vector from the normal. Keep other axes pinned.
     seats = {
+        ('ithar_GA1', 'hp_breach_0'): (
+            [0.2746645510196686, 0.0802733302116394, 0.032073721289634705],
+            [0.3139511048793793, 0.7461699843406677, 0.587081789970398], 0.1268),
         ('ithar_GA1', 'hp_breach_1'): (
-            [0.2123461663722992, -0.1136193573474884, 0.038619980216026306],
-            [0.398572713136673, -0.8872373104095459, 0.23227079212665558], 0.064),
+            [0.2123461663722992, -0.11059412360191345, 0.038619980216026306],
+            [0.38612279295921326, -0.819277822971344, 0.4239022731781006], 0.0652),
         ('ithar_GA1', 'hp_breach_2'): (
-            [0.07770940661430359, 0.08406537771224976, 0.06823669373989105],
-            [0.03240174427628517, 0.591866672039032, -0.8053843975067139], 0.0351),
+            [0.07437607645988464, 0.07258301973342896, 0.07823669910430908],
+            [-0.09088105708360672, 0.587782621383667, 0.8038982152938843], 0.0463),
         ('ithar_GA1', 'hp_breach_3'): (
-            [-0.08976710587739944, -0.09514403343200684, 0.09360215812921524],
-            [0.04285984858870506, -0.5542607307434082, 0.8312389850616455], 0.0347),
+            [-0.14310044050216675, -0.09757047891616821, 0.08259513229131699],
+            [0.09291192889213562, -0.9678135514259338, 0.23388950526714325], 0.0301),
+        ('ithar_GA1', 'hp_breach_4'): (
+            [-0.35391026735305786, 0.13101419806480408, 0.034353382885456085],
+            [0.3512537181377411, 0.6207467317581177, 0.7009239196777344], 0.0743),
         ('ithar_GA1', 'hp_rcs_0'): (
-            [-0.2949252426624298, 0.1120317280292511, 0.0],
-            [0.0928017720580101, 0.7079058885574341, -0.700183629989624], 0.0624),
-        ('ithar_GA1', 'hp_rcs_1'): (
-            [-0.2949252426624298, -0.10069930553436279, 6.938893903907228e-18],
-            [0.027156949043273926, -0.760744035243988, -0.6484836935997009], 0.0648),
-        ('ithar_GA1', 'hp_rcs_2'): (
-            [0.23594018816947937, 0.10914358496665955, 0.0],
-            [0.2220543771982193, 0.92307448387146, 0.3140467703342438], 0.0793),
+            [-0.2949252426624298, 0.10069933533668518, 0.0],
+            [0.027156949043273926, 0.760744035243988, -0.6484836935997009], 0.0648),
+        ('ithar_GA1', 'hp_board_1'): (
+            [0.2831282317638397, -0.09731560945510864, 6.938893903907228e-18],
+            [0.21827952563762665, -0.7683276534080505, 0.601686418056488], 0.1254),
         ('ithar_GS1', 'hp_board_1'): (
             [0.19163894653320312, -0.06714457273483276, 6.938893903907228e-18],
             [0.2040225714445114, -0.8970598578453064, 0.39199310541152954], 0.1987),
@@ -78,8 +81,13 @@ def optical_seats(reference):
         row.update(p=point, normal=normal, clear=clearance)
         if name.startswith('hp_breach_'):
             row['up'] = normal
-    # The new Ark gather changes clearance alone.
-    reference['ithar_CD5']['projected']['hp_breach_6']['clear'] = .0572
+    # The lower collars increase measured clearance. All six locked
+    # side frames and the bow breach keep their positions and normals.
+    ark = reference['ithar_CD5']['projected']
+    for i, gap in enumerate((.1194, .1362, .1058, .1272, .1486, .0572), 1):
+        ark[f'hp_breach_{i}']['clear'] = gap
+    ark['hp_rcs_2']['clear'] = .09
+    ark['hp_rcs_3']['clear'] = ark['hp_board_1']['clear'] = .0834
 
 
 def projected(sc, spec):
@@ -452,6 +460,81 @@ def _check_seams(name, verts, lines, paths):
         assert not (delta.min() < -1e-7 and delta.max() > 1e-7), (name, line, delta.min(), delta.max())
 
 
+def _check_stern_gather(objs):
+    """Every aft cut, including both silver margins, must be inside E1."""
+    dome = next(o for o in objs if o.name == 'E1_grown_stern')
+    inv = dome.matrix_world.inverted()
+    skin = BVHTree.FromPolygons([v.co for v in dome.data.vertices],
+                                [tuple(f.vertices) for f in dome.data.polygons])
+    canes = [o for o in objs if o.name.startswith('ga1_ribbon_')]
+    by_name = {ob.name: ob for ob in canes}
+    for j in range(12):
+        name = f'ga1_ribbon_{j}'
+        me = by_name[name].data
+        for side, edge in (('s', 0), ('p', 11)):
+            if f'{name}_silver_{side}' not in by_name:
+                # Inlaid margins share the pearl's end vertices.
+                zone = me.polygons[edge].material_index
+                assert me.materials[zone].name == 'gw_silver', (name, side)
+    for ob in canes:
+        # Six vertices close each edge tube. The pearl has two rows of
+        # thirteen across the shell at the same station.
+        me = ob.data
+        if '_silver_' in ob.name:
+            start = range(6)
+        else:
+            start = [i for i, t in enumerate(me.attributes['gw_along'].data) if t.value == 0.]
+        assert start, ob.name
+        for i in start:
+            v = inv @ (ob.matrix_world @ me.vertices[i].co)
+            hit, normal, _, _ = skin.find_nearest(v)
+            assert (v-hit).dot(normal) < 0., (ob.name, i, 'open stern end')
+
+
+def _check_crests(objs, count):
+    """clash.run sees stock sockets. Check the actual fitted, skinned crowns too."""
+    crests = [o for o in objs if o.name.endswith('_split_crest')]
+    assert len(crests) == count, [o.name for o in crests]
+    surround = _bvh_of_objs([o for o in objs if o not in crests])
+    pearl = _bvh_of_objs([o for o in objs if o.get('role') == 'hull'
+                          and 'ribbon_' in o.name and '_silver_' not in o.name])
+    for ob in crests:
+        pivot = ob.parent
+        assert pivot.get('gw_flex_mount') == 'ribbon_knot', ob.name
+        weights = [w.value for w in ob.data.attributes['gw_flex'].data]
+        assert set(weights) == {0., 1.}, ob.name
+        moving, fixed = [], []
+        for face in ob.data.polygons:
+            group = {weights[i] for i in face.vertices}
+            assert len(group) == 1, (ob.name, 'face bridges the rotating joint')
+            (moving if group == {1.} else fixed).append(tuple(face.vertices))
+        local = pivot.matrix_world.inverted() @ ob.matrix_world
+        points = [local @ v.co for v in ob.data.vertices]
+        # The stationary cane must physically enter pearl at each end.
+        # Counting contact with the glass core would allow a floating pad.
+        base = BVHTree.FromPolygons([ob.matrix_world @ v.co for v in ob.data.vertices], fixed)
+        joins = [points[j].x for i, _ in base.overlap(pearl) for j in fixed[i]]
+        half = max(abs(v.x) for v, w in zip(points, weights) if not w) / 3
+        assert joins and min(joins) < -half and max(joins) > half, (
+            ob.name, 'unseated cane', min(joins, default=0), max(joins, default=0))
+        # A solid bounding cylinder encloses the moving head through every
+        # intermediate angle. Its sides circumscribe the farthest vertex.
+        head = [v for v, w in zip(points, weights) if w]
+        radius = max(v.xy.length for v in head) / np.cos(np.pi/64)
+        bounds = [min(v.z for v in head), max(v.z for v in head)]
+        ring = [pivot.matrix_world @ Vector((radius*np.cos(a), radius*np.sin(a), z))
+                for z in bounds for a in np.arange(64)*np.pi/32]
+        shell = weapons.grid(2, 64, True) + [tuple(range(64)), tuple(range(64, 128))]
+        envelope = BVHTree.FromPolygons(ring, shell)
+        assert not envelope.overlap(surround), (ob.name, 'turn envelope touches hull or fixture')
+        for yaw in range(0, 360, 15):
+            rotate = pivot.matrix_world @ Matrix.Rotation(np.radians(yaw), 4, 'Z')
+            tree = BVHTree.FromPolygons([rotate @ v for v in points], moving)
+            assert not tree.overlap(surround), (ob.name, yaw)
+            assert tree.overlap(base), (ob.name, 'bearing separated', yaw)
+        print(ob.name, 'full turn envelope and 24 headings clear', flush=True)
+
+
 def check_scene(identity):
     code = bpy.context.scene['r209_sheet']
     prism = code == 'ithar_GP1'
@@ -465,6 +548,10 @@ def check_scene(identity):
     objs = [o for o in sc.objects if o.type == 'MESH' and o.get('role') != 'interior']
     trim_objs = sorted([o for o in objs if o.get('gw_trim')], key=lambda o: o.name)
     if not prism:
+        if code == 'ithar_GA1':
+            _check_stern_gather(objs)
+        if code in ('ithar_CD5', 'ithar_GA1'):
+            _check_crests(objs, 3 if code == 'ithar_CD5' else 1)
         if code == 'ithar_GV2':
             pivot = sc.objects['G1_turret'].matrix_world.translation / scale
             assert .48 <= pivot.x / sc['r209_length_world'] <= .50 and abs(pivot.z) < 1e-6, pivot

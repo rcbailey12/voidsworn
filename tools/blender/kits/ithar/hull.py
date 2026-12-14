@@ -451,12 +451,23 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
     L = x1 - x0
     rib = []
     for k in range(field.n):
+        # The carrier gathers all long canes into its E1 cap. Keep the
+        # other leaves and the pitch of the original field unchanged.
+        start = x0 - .25 if K.code == 'ithar_GA1' else x0 + .012 * L * (1 + math.sin(2.3 * k))
         rib.append(gw.Ribbon(
-            x0 + 0.012 * L * (1 + math.sin(2.3 * k)), x1 - 0.012 * L * (k % 3),
+            start, x1 - 0.012 * L * (k % 3),
             field.centre(k),
             lambda t, k=k: width * (0.135 + 0.025 * math.sin(1.7 * k)) * gw.leaf(0.55, 0.40, 0.40 + 0.05 * math.sin(k), tip=0.0)(t),
             lambda t, v: scale * (0.05 + 0.14 * (1 - v * v) ** 0.5 * (0.5 + 0.5 * math.sin(math.pi * t) ** 0.5)),
             name='%s_ribbon_%d' % (tag, k), clamp=clamp))
+        if K.code == 'ithar_GA1':
+            cane = rib[-1]
+            # A gather narrows at the meniscus. Start below the cap at
+            # a finite width so neither the shell nor the edge tubes fold.
+            def half(t, r=cane, k=k):
+                x = r.x0 + (r.x1-r.x0)*t
+                return field.half(k, x)*(.46 + .54*_smoothstep(t/.08))*(1.-.93*_smoothstep((t-.90)/.1))
+            cane.half = half
     # Ryan Nov 23 4:32 PM CT: "integrate the top ribbons into the existing lines and ribbons underneath so it's cohesive?
     # Fine to make them chunkier". Each leaf is now a swell of one long ribbon: it rides that ribbon's own centre line, grows
     # out of its width at both ends to a chunkier middle, and rises just above it, so it reads as the ribbon thickening and
@@ -561,6 +572,11 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
         return lay_ribbons(K, fitted, skin, .035 * scale, .019 * scale, nu=nu, nv=12,
                            grp=grp, raise_=-.004 * scale, host=host,
                            trim_seat=lambda r, x: ribbon_seat(ribbon_index[r.name], x), land_silver=.028 * scale)
+    if K.code == 'ithar_GA1':
+        # Inlay both margins so even the narrowest shoulders carry silver.
+        inlay = {r.name: (-1, 1) for r in rib}
+        return lay_ribbons(K, rib, skin, .035*scale, .028*scale, nu=nu, nv=12, grp=grp,
+                           raise_=raise_, inlaid_edges=inlay)
     return lay_ribbons(K, rib, skin, 0.035 * scale, 0.028 * scale, nu=nu, nv=12, grp=grp, raise_=raise_)
 
 
@@ -628,6 +644,26 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
     return obs
 
 
+def rolled_crown(skin):
+    """Bridge the mirrored core's sharp dorsal fold with a smooth arc.
+    The opposed normals of the two halves would fold a raised cane back
+    on itself. Keep the original section at both ends of the arc.
+    """
+    def surface(x, a):
+        point = skin(x, a)
+        u = math.remainder(a - math.pi/2, TAU)
+        if abs(u) >= .22:
+            return point
+        d = math.sqrt(u*u + .088**2 * (1. - (u/.22)**2)**3)
+        y, z = skin(x, math.pi/2 + d)[1:]
+        # A convex ridge already has material under the arch. Carry
+        # the cane above its apex instead of cutting into the mosaic.
+        apex = skin(x, math.pi/2)[2]
+        rise = max(0., apex - skin(x, math.pi/2 + .088)[2])
+        return x, y*u/d, z + rise*(1. - (u/.22)**2)**3
+    return surface
+
+
 def ark_ribbon_shell(K, skin, rails, leaves, host):
     """Grow the Ark's leaf crests into its rails instead of overlaying a second shell."""
     gw = gw_kit('parts')
@@ -655,7 +691,9 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
 
     def wanted(j, x):
         r = rails[j]
-        return (1. + (.55 + .96 * crest(j, x)) * dorsal(r, x)) * r.half(at(r, x))
+        # Give the optics a broad, low cowl on the same long rail.
+        shoulder = math.exp(-((x - (3-j)*6)/1.65)**2) if j in (2, 3, 4) else 0.
+        return (1. + (.15 + .28*crest(j, x) + .65*shoulder)*dorsal(r, x))*r.half(at(r, x))
 
     def edge(j, t, side):
         r = rails[j]
@@ -665,10 +703,10 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
         gap = abs(math.remainder(rails[k].centre(x) - r.centre(x), TAU))
         # Each rail owns its share of the gap. The seam stays a slot rather
         # than two pearl skins crossing when the long lines converge.
-        stop = max(1e-5, gap - .018) * w / max(1e-5, w + wanted(k, x))
+        stop = max(1e-5, gap - .053) * w / max(1e-5, w + wanted(k, x))
         limit = max(1e-5, min(w, stop) - .15 * max(0., .012 - abs(w - stop)) ** 2 / .012)
         blend = max(dorsal(r, x), dorsal(rails[k], x))
-        return r.half(t) * (1. - blend) + limit * blend
+        return (r.half(t) * (1. - blend) + limit * blend) * (.46 + .54*_smoothstep(t/.055))
 
     def lift(j, t, v):
         r = rails[j]
@@ -689,7 +727,7 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
             if point[2] > 0.:
                 seat = _smoothstep(1. - abs(point[1]) / .40)
                 h += max(0., .075 - h) * seat
-            return h
+            return h - .18*(1. - _smoothstep((x - r.x0)/.52))
         return clamp
 
     fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half, lambda t, v, j=j: lift(j, t, v), r.name, crown_clearance(r),
@@ -706,7 +744,10 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
             a = r.angle(x, t, v)
             amount = _smoothstep((max(math.sin(a), math.sin(r.centre(x))) - .29) / .27)
             return r.lift(t, v) * (1 - amount) - .040 * amount
-        return gw.Ribbon(r.x0, r.x1, r.centre, r.half, cap, r.name, r.clamp)
+        def taper(t):
+            return _smoothstep(t/.12) * _smoothstep((1. - t)/.12)
+        return gw.Ribbon(r.x0, r.x1, r.centre, lambda t: r.half(t)*(.03 + .97*taper(t)),
+                         lambda t,v: (cap(t,v) + .06)*taper(t) - .06, r.name, r.clamp)
 
     # Make the dorsal trim part of the visible pearl skin. An inset tube
     # still crosses both the ribbon and its pane at the grazing shoulder.
@@ -1194,7 +1235,8 @@ def stern_drive(K, fid, c, R, attach=None):
                'gw_drive_cut', grp=fid, role='mount')
     else:
         drive_aperture(K, fid, face_x, y, z, R)
-    for j in range(11):
+    # The carrier sweeps its own silver-edged ribbons over this shoulder.
+    for j in range(0 if K.code == 'ithar_GA1' else 11):
         a = j * TAU / 11
         pts = [(x + 0.855 * R * math.cos(u), y + 0.935 * R * math.sin(u) * math.cos(a), z + 0.985 * R * math.sin(u) * math.sin(a))
                for u in [0.07 + i * 3.0 / 32 for i in range(33)]]

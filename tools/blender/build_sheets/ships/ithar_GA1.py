@@ -96,80 +96,60 @@ def skin(x, a, inset=0.0):
     return (x, y, p[2] * flow)
 
 
-
-
-BAY_RIB = 0.36       # issue 3957: a ribbon's centre stays this far (radians) past the well's own height: its half width
-BAY_FADE = 1.2       # and the hold fades in over this much hull beyond each end of the bay
-BAY_SQUEEZE = 0.30   # ribbons pushed off the well keep their order across this much more angle, never two on one line
-BAY_TIP = 0.6        # the clearance runs on this far past each tip of the well, so the ribbons ease round its ends
-
-
-def _wrap(a):
-    return math.atan2(math.sin(a), math.cos(a))
-
-
-def _ease(t):
-    t = min(1.0, max(0.0, t))
-    return t * t * (3 - 2 * t)
-
-
-def bay_hold(x):
-    """0..1: how firmly the ribbons are held off the wells at station x (1 across the whole bay)"""
-    d = abs(x - BAY['x']) - BAY['len'] / 2 - BAY_TIP
-    return 1.0 if d <= 0 else 1.0 - _ease(d / BAY_FADE)
-
-
-def bay_lim(x):
-    """how far from a flank (radians) a ribbon's centre must sit at x to clear the well and keep its half width out of it"""
-    # a parabola over the well lengthened by BAY_TIP: it holds the ellipse's height where the well is open, without the
-    # ellipse's vertical tangent at each tip (that swung the ribbons round the ends in a kink)
-    u = (x - BAY['x']) / (BAY['len'] / 2 + BAY_TIP)
-    zt = 0.5 * BAY['hgt'] * max(0.0, 1.0 - u * u)
-    return math.asin(min(0.95, zt / height(x))) + BAY_RIB
-
-
-def bay_ribbon(centre):
-    """Issue 3957 (Neon R547, Ryan Dec 14 2026): the old bay_clear pushed each ribbon to +-0.62 by the sign of its angle at
-    each station, so a ribbon that twisted across a flank inside the bay jumped from one side to the other and stretched
-    into a slab straight across the open well, and every pushed ribbon still reached a half width into the well, so its
-    edges fell in and out of the dent as sawtooth spikes along the lower lip. Here each ribbon keeps, at each flank, the
-    side it is on at the middle of the bay; the hold fades in beyond the bay's ends, so a ribbon that must change side
-    does it there, past the opening; and the push clears the well's own height at that station plus BAY_RIB, through a
-    smooth squeeze that keeps the ribbons' order."""
-    mid = centre(BAY['x'])
-    sides = {flank: (1 if _wrap(mid - flank) >= 0 else -1) for flank in (0.0, math.pi)}
-
-    def squeeze(d, lim):
-        m = lim + BAY_SQUEEZE
-        t = (d - lim) / m
-        if t >= 1:
-            return d
-        return lim + m * (0.25 * (t + 1) ** 2 if t > -1 else 0.0)
-
-    def c(x):
-        a = centre(x)
-        s = bay_hold(x)
-        if s <= 0:
-            return a
-        lim = bay_lim(x)
-        for flank, sgn in sides.items():
-            d = _wrap(a - flank)
-            w = 1.0 - _ease((abs(d) - 2.0) / 0.5)       # this flank only; never near the far one, where the angle wraps
-            if w <= 0:
-                continue
-            want = squeeze(d, lim) if sgn > 0 else -squeeze(-d, lim)
-            a += (want - d) * s * w
-        return a
-    return c
+def ribbon_skin(x, a):
+    """Roll the edges and crown out of the same E1 shoulder. Use the outer
+    of the dome and the glass so the flank never dives back under the core.
+    """
+    _, y, z = skin(x, a)
+    if x > XB - 1.1:
+        # Roll into the lance collar before the core closes to a point.
+        t = min(1., (x - XB + 1.1)/.74)
+        shrink = 1. - .52*t*t*(3. - 2.*t)
+        return x, y*shrink, z*shrink
+    if x >= XS + 1.65:
+        return x, y, z
+    u = (x - XS - .70) / (.85 * 1.38)
+    radius = 1.38 * math.sqrt(max(0., 1-u*u))
+    # Compare in the dome's elliptical section rather than a circular one.
+    length = math.hypot(y/.93, z/.98)
+    delta = radius - length
+    lift = max(0., delta) + .06 * max(0., 1 - abs(delta)/.24)**2
+    # Ease out from beneath the cap over the first half unit of each cane.
+    sink = .19 * max(0., 1 - (x - XS)/.31)**2
+    return x, y*(1 + (lift-sink)/length), z*(1 + (lift-sink)/length)
 
 
 def field():
-    hl = hk('hull')
-    g = hl.bow_gather(1.5, 7.0, (0.55, math.pi - 0.55, -math.pi / 2), 0.85)
-    # R431 round 3 (Ryan Nov 23, the white "more detailed and wrapping" like I8_37): the Ark's spiralling field from the kit
-    f = hl.i8_field(XB - XS, start=0.2, gather=g)
-    raw = f.centre
-    f.centre = lambda k: bay_ribbon(raw(k))
+    # Six ordered lanes on each face. Both the width and the wave shrink
+    # with the space left above the launch well. The two faces meet again
+    # in the stern glass and the drawn lance throat.
+    f = hk('hull').i8_field(XB - XS, start=.2)
+
+    def span(x):
+        # A smooth envelope around the lip avoids a corner at each end.
+        return 1.34 - .866*math.exp(-((x+.96)/3.92)**2)
+
+    def lane(k, x):
+        i = k % 6
+        u = (i - 2.5)/2.5
+        sway = .13*math.cos(.75*(x-TURRET_X)) + .07*math.cos(1.17*(x-TURRET_X) + i*math.pi)
+        return u + sway*(1.-u*u)/.96
+
+    def centre(k):
+        def angle(x):
+            a = math.pi/2 + span(x)*lane(k, x)
+            if k % 6 == 3:
+                a += .095 * math.exp(-((x-TURRET_X)/1.35)**2)
+            return a if k < 6 else a + math.pi
+        return angle
+
+    def half(k, x):
+        i = k % 6
+        steps = [abs(lane(k, x)-lane(k+j, x)) for j in (-1,1) if 0 <= i+j < 6]
+        shoulder = math.exp(-((x-TURRET_X)/1.22)**2) if i == 2 else 0.
+        return span(x)*min(.139 + .115*shoulder, (.438 + .20*shoulder)*min(steps))
+
+    f.centre, f.half = centre, half
     return f
 
 
@@ -213,7 +193,12 @@ def build(K):
     hl.material_setup(CODE, LENGTH)
     f = field()
     turret_z = max(skin(TURRET_X + 0.3 * i / 6, math.pi / 2 + 0.2 * j / 6)[2] for i in range(-6, 7) for j in range(-6, 7))
-    clamp = hl.optic_clamp([(TURRET_X, 0.0, 1.5)])
+    flat = hl.optic_clamp([(TURRET_X, 0.0, 1.5)])
+
+    def clamp(x, p, lift):
+        rise = max(0., 1. - ((x - TURRET_X)/1.5)**2)**2 if p[2] > 0 else 0.
+        return flat(x, p, lift) + .113*rise*math.exp(-(p[1]/.46)**2)
+
     core = hl.mosaic_core(K, CODE + '_mosaic_core', skin, XS, XB, f.gap_of, nu=240, nv=160, thick=0.05, seed=2, light=light)
     # The well is blown glass. Suppress cell leading on its floor and walls in
     # both the sheet and production shaders without affecting the exterior panes.
@@ -227,7 +212,7 @@ def build(K):
     # Close the narrow axial gap ahead of the upper deck.
     hk('rooms').end_lining(K, skin, XB - 0.55, 0.025, 160, 'bow_inner_glass')
     # R431 round 3: the I8_37 shell from the kit; the leaves follow the field's gather, so they also slide off the hangar lens
-    hl.i8_shell(K, skin, f, XS + 0.25, XB - 0.15, 'ga1', scale=S, leaves=10, seed=2, clamp=clamp, width=1.3)
+    hl.i8_shell(K, hl.rolled_crown(ribbon_skin), f, XS + 0.25, XB - 0.15, 'ga1', scale=S, leaves=0, seed=2, clamp=clamp, width=1.3)
     hl.lance(K, 'L1', (LANCE_X, 0.0, 0.0), 2.05, 0.48,
              note='The bow lance: a drawn-glass waveguide grown from the bow optic on the centreline; fixed forward, F arc.',
              what='drawn-glass bow lance on the centreline / pulsar', collar=0.62)
@@ -289,7 +274,7 @@ def build(K):
     for i, (x, side, sec) in enumerate(((breach_x[0], 1, 'prow'), (breach_x[1], -1, 'prow'), (breach_x[2], 1, 'mid'),
                                         (breach_x[3], -1, 'mid'), (breach_x[4], 1, 'eng'))):
         # Seat the aft starboard breach above the continuous launch lip.
-        angle = 0.65 if i == 3 else 0.55
+        angle = 0.91 if i == 3 else 0.55
         K.point('breach', 'hp_breach_%d' % i, skin(x, angle if side > 0 else math.pi - angle),
                 side='port' if side > 0 else 'stbd', section=sec)
     for i, (x, side) in enumerate(((-5.0, 1), (-5.0, -1), (4.0, 1), (4.0, -1))):
@@ -299,7 +284,7 @@ def build(K):
         a = 0.0 if side > 0 else math.pi
         K.point('board', 'hp_board_%d' % i, skin(x + 0.8, a), side='port' if side > 0 else 'stbd')
     hk('identity').apply_ribbons(K, core, keep_out=LEAD_KEEP_OUT)
-    K.colour('opaque pearl ribbons, silver edges', XB, XS, 'thirteen long ribbons and three crest leaves sweep stern to bow')
+    K.colour('opaque pearl ribbons, silver edges', XB, XS, 'twelve ordered ribbons sweep stern to bow')
     K.colour('amber, violet, green mosaic panels', XB, XS, 'the core between the ribbons; glows from within')
     K.colour('seafoam stored light', BAY['x'] + BAY['len'] / 2, BAY['x'] - BAY['len'] / 2, 'the floor of each hangar lens')
     K.colour('soft white bloom', XS + 0.6, XS - 0.6, 'the big stern drive optic, no flame')
