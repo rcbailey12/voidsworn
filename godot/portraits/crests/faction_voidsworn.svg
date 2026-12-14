@@ -13,12 +13,14 @@
 <path d="M176 253 A86 86 0 0 1 348 253 Z" fill="#e4e9ef"/>
 <path d="M94 344 H154 A40 40 0 0 1 154 424 H94 A40 40 0 0 1 94 344 Z M94 364 H154 A20 20 0 0 1 154 404 H94 A20 20 0 0 1 94 364 Z" fill="#e4e9ef" fill-rule="evenodd"/>
 <path d="M358 344 H418 A40 40 0 0 1 418 424 H358 A40 40 0 0 1 358 344 Z M358 364 H418 A20 20 0 0 1 418 404 H358 A20 20 0 0 1 358 364 Z" fill="#e4e9ef" fill-rule="evenodd"/>
-<g transform="rotate(-16 172 384)">
-<path d="M172 368 L248 368 L230 380 L250 388 L232 400 L172 400 A16 16 0 0 1 172 368 Z" fill="#e4e9ef"/>
-<path d="M248 368 L230 380 L250 388 L232 400" fill="none" stroke="#d89038" stroke-width="7" stroke-linejoin="miter"/>
+<g transform="rotate(-22 172 384)">
+<path d="M172 368 L226 368 L212 379 L228 387 L214 400 L172 400 A16 16 0 0 1 172 368 Z" fill="#e4e9ef"/>
+<path d="M226 368 L212 379 L228 387 L214 400" fill="none" stroke="#d89038" stroke-width="7" stroke-linejoin="miter"/>
+<path d="M234 362 L246 350 L240 370 Z" fill="#d89038"/>
 </g>
-<g transform="rotate(16 340 384)">
-<path d="M340 368 L282 368 L264 380 L284 388 L266 400 L340 400 A16 16 0 0 0 340 368 Z" fill="#e4e9ef"/>
-<path d="M282 368 L264 380 L284 388 L266 400" fill="none" stroke="#d89038" stroke-width="7" stroke-linejoin="miter"/>
+<g transform="rotate(22 340 384)">
+<path d="M340 368 L286 368 L300 379 L284 387 L298 400 L340 400 A16 16 0 0 0 340 368 Z" fill="#e4e9ef"/>
+<path d="M286 368 L300 379 L284 387 L298 400" fill="none" stroke="#d89038" stroke-width="7" stroke-linejoin="miter"/>
+<path d="M278 362 L266 350 L272 370 Z" fill="#d89038"/>
 </g>
 </svg>

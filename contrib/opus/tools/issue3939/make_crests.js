@@ -84,17 +84,21 @@ function voidsworn() {
   };
   b.push(link(124));
   b.push(link(388));
+  // the two severed arms kick up and out around an open dark gap; each broken end carries its own amber fracture
+  // tip and one loose shard, and nothing crosses the centre, so the snap still reads at 32 px
   const y0 = ly - 16, y1 = ly + 16;
-  const leftJag = [[248, y0], [230, ly - 4], [250, ly + 4], [232, y1]];
-  const rightJag = [[282, y0], [264, ly - 4], [284, ly + 4], [266, y1]];
+  const leftJag = [[226, y0], [212, ly - 5], [228, ly + 3], [214, y1]];
+  const rightJag = [[286, y0], [300, ly - 5], [284, ly + 3], [298, y1]];
   const jag = (pts) => pts.map((p) => f(p[0]) + ' ' + f(p[1])).join(' L');
-  b.push(`<g transform="rotate(-16 172 ${ly})">`);
+  b.push(`<g transform="rotate(-22 172 ${ly})">`);
   b.push(`<path d="M172 ${y0} L${jag(leftJag)} L172 ${y1} A16 16 0 0 1 172 ${y0} Z" fill="${SILVER}"/>`);
   b.push(`<path d="M${jag(leftJag)}" fill="none" stroke="${AMBER}" stroke-width="7" stroke-linejoin="miter"/>`);
+  b.push(`<path d="${poly([[234, ly - 22], [246, ly - 34], [240, ly - 14]])}" fill="${AMBER}"/>`);
   b.push(`</g>`);
-  b.push(`<g transform="rotate(16 340 ${ly})">`);
+  b.push(`<g transform="rotate(22 340 ${ly})">`);
   b.push(`<path d="M340 ${y0} L${jag(rightJag)} L340 ${y1} A16 16 0 0 0 340 ${y0} Z" fill="${SILVER}"/>`);
   b.push(`<path d="M${jag(rightJag)}" fill="none" stroke="${AMBER}" stroke-width="7" stroke-linejoin="miter"/>`);
+  b.push(`<path d="${poly([[278, ly - 22], [266, ly - 34], [272, ly - 14]])}" fill="${AMBER}"/>`);
   b.push(`</g>`);
   return svg('Sunward Crusade', b);
 }
@@ -208,11 +212,11 @@ function chorus() {
   const GOLD = '#c8d66b';
   const cx = 256, cy = 256;
   const b = [];
-  // six double resonant wave arcs
+  // six double resonant wave arcs, kept lean so dark breathing room separates them from the tendrils at 32 px
   for (let k = 0; k < 6; k++) {
     const a = -90 + k * 60;
-    b.push(`<path d="${crescent(cx, cy, 204, a - 25, a + 25, 25)}" fill="${SILVER}"/>`);
-    b.push(`<path d="${crescent(cx, cy, 162, a - 20, a + 20, 21)}" fill="${SILVER}"/>`);
+    b.push(`<path d="${crescent(cx, cy, 206, a - 24, a + 24, 21)}" fill="${SILVER}"/>`);
+    b.push(`<path d="${crescent(cx, cy, 164, a - 19, a + 19, 17)}" fill="${SILVER}"/>`);
   }
   // three bio-tendrils sweeping out from the core, thick in the body and pointed at both ends
   for (let k = 0; k < 3; k++) {
@@ -224,7 +228,7 @@ function chorus() {
       const u = i / n;
       const a = a0 + u * 175;
       const r = 60 + 78 * Math.pow(u, 1.2);
-      const t = 32 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.75)), 0.85);
+      const t = 27 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.75)), 0.85);
       outer.push(pt(cx, cy, r + t * 0.5, a));
       inner.push(pt(cx, cy, r - t * 0.5, a));
     }
