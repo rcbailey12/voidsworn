@@ -74,8 +74,35 @@ F.ROOMS = [('pilot', 'crew', 0.12, 0.26, 0.03, 0.03, 0.04, 'the pilot in the for
            ('drive_well', 'engroom', -0.26, -0.16, 0.025, 0.02, 0.02, 'the light well behind the stern stone')]
 F.BREAK_X = -0.05
 F.CORE_PT = 0.10
-F.CREST = 0.022   # clear of the ribbons' lift on the crown
-F.GX = U(0.20)   # the shard lens on the crown of the fore lobe, where it sees all round (the arc check); V2d's nose point is the needle
+
+
+def point_optic(K):
+    """The dart turns a small crystal in the tip of its drawn pearl nose."""
+    part = F.own_part('gun')
+    tube = F.gw_kit('hull').tube_mesh
+    # Bury the root inside the fore lobe. Six rounded flutes pick up the
+    # converging pearl ribbons and run down to the pair of silver collars.
+    profile = [(-.124, .007), (-.111, .009), (-.098, .0096), (-.084, .009),
+               (-.061, .0076), (-.032, .0064), (-.018, .006), (-.009, .005)]
+    verts, faces = tube([(U(x), 0., 0.) for x, _ in profile], [U(r) for _, r in profile], 48)
+    for j, (x, y, z) in enumerate(verts):
+        flute = 1 + .095 * math.cos(j * math.tau / 8) * (1 - (j // 48) / (len(profile)-1))
+        verts[j] = (x, y * flute, z * flute)
+    part.add('sleeve', 'mount', 'gw_pearl', (verts, faces))
+    for i, (x, r) in enumerate(((-.025, .006), (-.012, .005))):
+        rim = [(U(x), U(r)*math.cos(a*math.tau/32), U(r)*math.sin(a*math.tau/32)) for a in range(32)]
+        part.add('collar%d' % i, 'mount', 'gw_silver', tube(rim, [U(.0016)]*32, 8, closed=True))
+    part.add('prism', 'turn', 'gw_gem_amber', tube(
+        [(U(x), 0., 0.) for x in (-.011, -.006, .002, .012)],
+        [U(r) for r in (.0045, .0058, .0042, .0005)], 8))
+    part.add('star', 'turn', 'gw_tip', F.ellipsoid((U(.009), 0., 0.), (U(.003), U(.0015), U(.0015)), 12, 6))
+    part.fit = dict(pivot=('p', (0, 0, 0)), reach=U(.012), radius=U(.012),
+                    muzzles=[('p', (U(.012), 0, 0))], aim=('d', (1, 0, 0)))
+    K.gun('G1', (U(.488), 0., 0.), 0., cal=U(.004), blen=U(.012), barrels=3, slot='T',
+          weapon='guns', part=part, inv=['gun_optic'], band=(0, 10, 20, 30, 45),
+          note='Three pulses from the turning amber prism in the point of the dart.')
+    K.features[-1]['what'] = 'nose prism, interceptor guns'
+    K.built[-1].update(detailed=True, subs=['pearl sleeve', 'silver collars', 'turning crystal'])
 
 
 def build(K):
@@ -102,11 +129,7 @@ def build(K):
     # A shallow pearl lining behind the small stern stone seals the waist.
     F.gw_kit('rooms').end_lining(K, core, F.X0 + U(0.09), U(0.002), 64,
                                  'stern_inner_pearl', depth=U(0.012), zone='gw_pearl')
-    F.gun_optic(K)
-    # ---------------- the needle nose: a fine pearl spike from the fore lobe's point ----------------
-    n0, n1 = F.X1 - U(0.03), U(0.5)
-    pts = [(n0 + (n1 - n0) * i / 8, 0.0, 0.0) for i in range(9)]
-    K._obj(CODE + '_nose_needle', *F.tube_mesh(pts, [U(0.006) * (1 - 0.85 * i / 8) for i in range(9)], 8), 'gw_pearl', smooth=True, grp='hull')
+    point_optic(K)
     # ---------------- the warm pearl of light at the waist, where the ribbons cross ----------------
     xw = F.X0 + (F.X1 - F.X0) * WAIST_T
     zw = core(xw, math.pi / 2)[2]

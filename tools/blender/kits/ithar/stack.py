@@ -446,6 +446,46 @@ def tile_swap(nt, tint, cell_colour, glow):
     return out.outputs['Result']
 
 
+def _silver_grid(nt):
+    """Shared Cycles and atlas field. Unmarked glass contributes zero."""
+    def attr(name):
+        a = nt.nodes.new('ShaderNodeAttribute')
+        a.attribute_name = name
+        return a.outputs['Fac']
+
+    def op(kind, a, b=0.):
+        return _m(nt, kind, a, b)
+
+    def falloff(d, inner, outer):
+        n = nt.nodes.new('ShaderNodeMapRange')
+        n.interpolation_type = 'SMOOTHSTEP'
+        n.inputs[1].default_value, n.inputs[2].default_value = inner, outer
+        n.inputs[3].default_value, n.inputs[4].default_value = 1., 0.
+        nt.links.new(d, n.inputs[0])
+        return n.outputs[0]
+
+    u, v = attr('gw_along_cell'), attr('gw_around_cell')
+    # A shallow curl has zero displacement at every half-period crossing.
+    u = op('ADD', u, op('MULTIPLY', .021, op('SINE', op('MULTIPLY', u, 12.566370614))))
+    def distance(t):
+        return op('ABSOLUTE', op('SUBTRACT', t, op('ROUND', t)))
+    a, b = distance(op('ADD', u, v)), distance(op('SUBTRACT', u, v))
+    edge = op('MINIMUM', a, b)
+    rose = op('ADD', a, b)
+    mask = falloff(op('SUBTRACT', 1., attr('gw_lattice')), .36, .64)
+    lead = op('MAXIMUM', falloff(edge, .034, .061), falloff(rose, .115, .145))
+    crown = op('ADD', falloff(edge, .0, .069), op('MULTIPLY', .65, falloff(rose, .01, .16)))
+    return op('MULTIPLY', mask, lead), op('MULTIPLY', mask, crown)
+
+
+def _lead_finish(nt, col, rough, metal, emission):
+    lead, height = _silver_grid(nt)
+    glass = _m(nt, 'SUBTRACT', 1., lead)
+    rough = _m(nt, 'ADD', _m(nt, 'MULTIPLY', glass, rough), _m(nt, 'MULTIPLY', .18, lead))
+    return (_mix(nt, col, LOOK['silver']['base'], lead), height, rough,
+            _m(nt, 'MAXIMUM', metal, lead), _mix(nt, emission, (0., 0., 0.), lead))
+
+
 def mosaic(name='gw_mosaic'):
     """glowing stained-glass cells: tint and glow from the core's gw_tint / gw_glow attributes; dark leading between cells;
     each cell its own brightness and facet tilt; rare sparkles. Opaque."""
@@ -506,7 +546,15 @@ def mosaic(name='gw_mosaic'):
     st = N.new('ShaderNodeMath'); st.operation = 'MULTIPLY'; st.inputs[1].default_value = L['emission']
     Ln.new(tot.outputs[0], st.inputs[0]); Ln.new(st.outputs[0], b.inputs['Emission Strength'])
     # facets: each cell tilts a little, so the cells catch the light separately
-    Ln.new(_facets(nt, cells.outputs['Color'], L['facet_tilt']), b.inputs['Normal'])
+    base, relief, rough, metal, glow_col = _lead_finish(
+        nt, dark.outputs['Result'], L['roughness'], inv.outputs[0], tint.outputs['Color'])
+    for value, slot in zip((base, rough, metal, glow_col), ('Base Color', 'Roughness', 'Metallic', 'Emission Color')):
+        Ln.new(value, b.inputs[slot])
+    bump = N.new('ShaderNodeBump')
+    bump.inputs['Distance'].default_value = .00045
+    Ln.new(relief, bump.inputs['Height'])
+    Ln.new(_facets(nt, cells.outputs['Color'], L['facet_tilt']), bump.inputs['Normal'])
+    Ln.new(bump.outputs['Normal'], b.inputs['Normal'])
     m.diffuse_color = (0.9, 0.45, 0.1, 1)
     return m
 
@@ -944,6 +992,8 @@ def surface_layers(c, zone, tiles):
                                                    math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), glass_spread)))
         if variant == 'G4':
             metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', open_glass, .52))
+        col, ridge, rough, metal, emission = _lead_finish(nt, col, rough, metal, emission)
+        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', ridge, RELIEF['came']))
         return col, h, rough, metal, emission
     # inside zones (break-up only) and anything unlisted: a dim pearl-grey glass (issue 2409: glass is not metal, was 0.2)
     return mixc(nt, (0.35, 0.36, 0.40), (0.35, 0.36, 0.40), 0.0), zero, math_(nt, 'ADD', 0.3, 0.0), 0.0

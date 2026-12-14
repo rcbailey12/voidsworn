@@ -33,15 +33,17 @@ import weapon_match
 from ithar import stack, weapons
 
 # GA1's open launch galleries are not mosaic windows. CD5's continuous
-# bow gather and tapered stern expose 28 panes. Counts come from the face flood.
-WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=26, ithar_CD5=28, ithar_GP1=43)
+# drawn pair of throats exposes 27 connected panes. Counts come from the face flood.
+WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=26, ithar_CD5=27, ithar_GP1=43)
+# Only the five original builds have unchanged authored weapon transforms.
 FLEET = tuple(WINDOWS)
+WINDOWS['ithar_GV2'] = 33  # the buried sleeve covers the five small fragments at the nose
 # Keep the pre-3957 main comparison, including all weapon transforms and seams.
 BASE = '253e4d7b499d5c7538e0754e23871ed719497061'
 
 
 def optical_seats(reference):
-    """Exact export7 measurements at the nine reworked surfaces (Blender 4.5.14)."""
+    """Exact export7 measurements at the eight reworked surfaces (Blender 4.5.14)."""
     # The carrier's starboard breach sits above the rolled launch lip.
     carrier = reference['ithar_GA1']
     breach = next(p for p in carrier['points'] if p['name'] == 'hp_breach_3')
@@ -68,11 +70,8 @@ def optical_seats(reference):
             [0.23594018816947937, 0.10914358496665955, 0.0],
             [0.2220543771982193, 0.92307448387146, 0.3140467703342438], 0.0793),
         ('ithar_GS1', 'hp_board_1'): (
-            [0.19163894653320312, -0.06882792711257935, 6.938893903907228e-18],
-            [0.5698228478431702, -0.8010162711143494, 0.1835075467824936], 0.1992),
-        ('ithar_GL1', 'hp_rcs_2'): (
-            [0.2368902862071991, 0.07599586248397827, 0.0],
-            [0.22747953236103058, 0.9337404370307922, 0.2763729691505432], 0.1228),
+            [0.19163894653320312, -0.06714457273483276, 6.938893903907228e-18],
+            [0.2040225714445114, -0.8970598578453064, 0.39199310541152954], 0.1987),
     }
     for (code, name), (point, normal, clearance) in seats.items():
         row = reference[code]['projected'][name]
@@ -355,7 +354,7 @@ def _check_mosaic_coverage(sc, trim_objs, scale):
     return win_total
 
 
-def _ribbon_coverage(sc, objs, trim, scale):
+def _ribbon_coverage(sc, objs, scale):
     """Independent of the builder's angular scan: flood exposed, edge-connected glass faces."""
     core = sc.objects[sc['r209_sheet'] + '_mosaic_core']
     me = core.data
@@ -364,14 +363,30 @@ def _ribbon_coverage(sc, objs, trim, scale):
     assert me.attributes.get('gw_tint') and me.attributes.get('gw_glow')
     idx = next(i for i, m in enumerate(me.materials) if m.name == 'gw_mosaic')
     mask = _bvh_of_objs([o for o in objs if o != core and not o.get('gw_trim')])
-    frames, bars = [_bvh_of_objs([o for o in trim if o['gw_trim_part'] == tag])
-                    for tag in ('frames', 'mullions')]
+    keep_out = getattr(import_module('ships.' + sc['r209_sheet']), 'LEAD_KEEP_OUT', None)
+    lattice = me.attributes['gw_lattice']
+    along, around = me.attributes['gw_along_cell'], me.attributes['gw_around_cell']
+    assert (lattice.domain, along.domain, around.domain) == ('POINT', 'POINT', 'CORNER')
+    # A disabled vertex anywhere outside the launch wells is a hole, even
+    # when that part of the grid is hidden by a mount in this camera.
+    for v in me.vertices:
+        p = (core.matrix_world @ v.co) / scale
+        assert lattice.data[v.index].value == float(not keep_out or not keep_out(p)), (v.index, p)
+    assert all(o == core or not o.data.attributes.get('gw_lattice') for o in objs)
+    phases = {}
+    for loop in me.loops:
+        phase = around.data[loop.index].value
+        offset = phase - phases.setdefault(loop.vertex_index, phase)
+        assert abs(offset - round(offset)) < 1e-4, 'fractional step at the wrap'
+    assert np.ptp(list(phases.values())) > 4
+    assert np.ptp([v.value for v in along.data]) > 10
+    attrs = {n.attribute_name for n in me.materials[idx].node_tree.nodes if n.type == 'ATTRIBUTE'}
+    assert {'gw_lattice', 'gw_along_cell', 'gw_around_cell'} <= attrs
     unit = scale * sc['r209_length_world'] / 14.5
     bm = bmesh.new()
     bm.from_mesh(me)
     bm.transform(core.matrix_world)
     exposed = set()
-    keep_out = getattr(import_module('ships.' + sc['r209_sheet']), 'LEAD_KEEP_OUT', None)
     for f in bm.faces:
         if f.material_index != idx:
             continue
@@ -394,13 +409,11 @@ def _ribbon_coverage(sc, objs, trim, scale):
         if sum(f.calc_area() for f in group) < .04 * unit ** 2:
             continue
         windows += 1
-        pts = [f.calc_center_median() for f in group]
-        dist = [min(tree.find_nearest(p)[3] for p in pts) / unit for tree in (frames, bars)]
-        if max(dist) >= .22:
-            missing.append((tuple(round(v / scale, 2) for v in pts[0]), dist))
+        if not any(lattice.data[v.index].value for f in group for v in f.verts):
+            missing.append(tuple(group[0].calc_center_median()))
     bm.free()
     print(f'{windows - len(missing)}/{windows} visible mosaic windows, missing={missing[:8]}', flush=True)
-    expected = 38 if sc['r209_sheet'] == 'ithar_GV2' else WINDOWS[sc['r209_sheet']]
+    expected = WINDOWS[sc['r209_sheet']]
     assert windows == expected and not missing, (sc['r209_sheet'], windows, missing)
     return windows
 
@@ -451,14 +464,18 @@ def check_scene(identity):
 
     objs = [o for o in sc.objects if o.type == 'MESH' and o.get('role') != 'interior']
     trim_objs = sorted([o for o in objs if o.get('gw_trim')], key=lambda o: o.name)
+    if not prism:
+        if code == 'ithar_GV2':
+            pivot = sc.objects['G1_turret'].matrix_world.translation / scale
+            assert .48 <= pivot.x / sc['r209_length_world'] <= .50 and abs(pivot.z) < 1e-6, pivot
+        assert not trim_objs, 'the surface grid must not add physical fixture geometry'
+        windows = _ribbon_coverage(sc, objs, scale)
+        print(f'PASS {code}: windows={windows}/{windows} hull_islands={_check_hull(objs)} trim_tris=0', flush=True)
+        return
     assert trim_objs, 'no gw_trim objects found in scene'
 
     tags = {o.get('gw_trim_part', '') for o in trim_objs}
     expected_tags = {'frames', 'mullions', 'rosettes', 'filigree', 'lenses', 'arch', 'cuffs'}
-    if not prism:
-        expected_tags -= {'arch', 'cuffs', 'lenses'}
-        if 'filigree' not in tags:  # boundary returns only where the grid meets a fixture
-            expected_tags.remove('filigree')
     assert tags == expected_tags, f'trim category mismatch: got {tags}, expected {expected_tags}'
 
     for ob in trim_objs:
@@ -466,17 +483,15 @@ def check_scene(identity):
         for tok in BANNED_NAME_TOKENS:
             assert tok not in low, f'banned off-theme part token {tok!r} in {ob.name}'
     cuff_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'cuffs']
-    assert not prism or cuff_objs, 'missing bow/stern tulip-calyx crowns'
+    assert cuff_objs, 'missing bow/stern tulip-calyx crowns'
     for ob in cuff_objs:
         assert '_mid_' not in ob.name, f'cuff must never chop across midships ribbons: {ob.name}'
 
     bases = [o for o in objs if o.get('role') == 'hull' and not o.get('gw_trim')]
-    hosts = bases if prism else [sc.objects[code + '_mosaic_core']]
-    base_bvh = _bvh_of_objs(hosts)
+    base_bvh = _bvh_of_objs(bases)
     # Silver arches spring from the rolled hull ribbons. Their feet must
     # meet a ribbon, while the central ribs and bosses stay on the glass.
-    adjacent = [o for o in bases if ('_bridge_' in o.name if prism else o not in hosts)]
-    joined = set()
+    adjacent = [o for o in bases if '_bridge_' in o.name]
     assert adjacent
     adjacent_bvh = _bvh_of_objs(adjacent)
     hull_count = _check_hull(objs)
@@ -488,8 +503,8 @@ def check_scene(identity):
     # Focal crystal lenses (silver tracery must never pierce any lens stone!).
     lens_prism_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'lenses'
                        and o.data.materials[0].name == 'gw_prism_lens']
-    assert bool(lens_prism_objs) == prism, 'only the Prism carries rose-cut amethyst lenses'
-    lens_prism_bvh = _bvh_of_objs(lens_prism_objs) if prism else None
+    assert lens_prism_objs, 'only the Prism carries rose-cut amethyst lenses'
+    lens_prism_bvh = _bvh_of_objs(lens_prism_objs)
 
     area_eps = 1e-12
     pad_eps = 0.005 * scale
@@ -531,13 +546,9 @@ def check_scene(identity):
             if mbvh is not None and ob_bvh.overlap(mbvh):
                 mount_overlaps.append((ob.name, mn))
         tag = ob['gw_trim_part']
-        if not prism or tag not in ('arch', 'lenses'):
+        if tag not in ('arch', 'lenses'):
             if ob_bvh.overlap(adjacent_bvh):
-                if not prism and tag in ('frames', 'mullions', 'filigree'):
-                    joined.add(tag)
-                else:
-                    plate_overlaps.append(ob.name)
-        if prism and tag not in ('arch', 'lenses'):
+                plate_overlaps.append(ob.name)
             if ob_bvh.overlap(lens_prism_bvh):
                 lens_overlaps.append(ob.name)
 
@@ -563,7 +574,6 @@ def check_scene(identity):
 
     assert neg_vol_islands == 0, f'negative/zero-volume trim islands found: {neg_vol_islands}'
     assert not mount_overlaps, f'trim overlaps weapons/engines/turret: {mount_overlaps[:10]}'
-    assert prism or {'frames', 'mullions'} <= joined, (code, joined)
     assert not plate_overlaps, f'trim overlaps adjacent plating: {plate_overlaps[:10]}'
     assert not lens_overlaps, f'silver tracery pierces focal crystal lenses: {lens_overlaps[:10]}'
 
@@ -620,8 +630,6 @@ def check_scene(identity):
             ys = [(lo_ob.matrix_world @ v.co).y for v in lo_ob.data.vertices]
             assert abs(min(ys) + max(ys)) < 0.06 * scale, f'asymmetric focal lenses in {lo_ob.name}: y=[{min(ys):.4f},{max(ys):.4f}]'
         windows = _check_mosaic_coverage(sc, trim_objs, scale)
-    else:
-        windows = _ribbon_coverage(sc, objs, trim_objs, scale)
 
     print(f'PASS {code}: windows={windows}/{windows} hull_islands={hull_count} trim_islands={len(islands)} '
           f'trim_tris={total_tris} negative=0 overlaps=0 seam_crosses=0 floating=0', flush=True)
@@ -654,7 +662,14 @@ def main():
               'pre-fit counts', fit['counts'], flush=True)
         check_scene(identity)
     assert total == 80, total
-    print(f'PASS Glasswrights V3 5/5 projected={total}/80 windows={sum(WINDOWS.values())}/182', flush=True)
+    # The Starling deliberately moves G1. Check the new nose location and
+    # full turn separately from the unchanged capital hardpoint records.
+    dart, fit = build('ithar_GV2')
+    assert not any(dart[key] for key in ('CLASH', 'ARC', 'SWEEP')), fit['counts']
+    x, y, z = dart['projected']['hp_w0_guns_T_0']['p']
+    assert .48 <= x <= .501 and abs(y) + abs(z) < 1e-6, (x, y, z)
+    check_scene(identity)
+    print(f'PASS Glasswrights 6/6 projected={total}/80 plus nose G1, windows={sum(WINDOWS.values())}', flush=True)
 
 
 if __name__ == '__main__':
