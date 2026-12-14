@@ -80,7 +80,25 @@ F.GX = U(0.20)   # the shard lens on the crown of the fore lobe, where it sees a
 
 def build(K):
     from mathutils import Vector
+    import kit
     F.body(K)
+    # Keep the dart's small seat and exit. Sink its two facets into a
+    # rolled silver lip, leaving the sibling craft's stone untouched.
+    ex, radius = U(F.STONE_X), U(F.STONE_R)
+    for ob in K.coll.objects:
+        if ob.name in ('Ec_stone', 'Ec_core'):
+            ob.data.materials[0] = kit.mat('gw_crystal' if ob.name == 'Ec_stone' else 'gw_white_core')
+            for vertex in ob.data.vertices:
+                vertex.co.x = ex + (vertex.co.x - ex) * .75
+    ring = [(ex - .24 * radius, .78 * radius * math.cos(j * math.tau / 40),
+             .78 * radius * math.sin(j * math.tau / 40)) for j in range(41)]
+    lip = K._obj('Ec_lip', *F.tube_mesh(ring, [.20 * radius] * len(ring), 10),
+                 'gw_silver', smooth=True, grp='Ec')
+    lip['part_kind'] = 'engine'
+    lip['machine'] = 1
+    for feature in K.features:
+        if feature['id'] == 'Ec':
+            feature['what'] = 'silver-set white drive stone'
     # A shallow pearl lining behind the small stern stone seals the waist.
     F.gw_kit('rooms').end_lining(K, core, F.X0 + U(0.09), U(0.002), 64,
                                  'stern_inner_pearl', depth=U(0.012), zone='gw_pearl')

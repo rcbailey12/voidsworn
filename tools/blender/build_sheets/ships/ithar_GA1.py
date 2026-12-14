@@ -1,6 +1,6 @@
 """GA1, the Glasswright aperture (data.js i_carrier, Carrier). Issue 1415, Ryan's Nov 16 pick V1
 (contrib/muse/design/glasswright_family_2026_11/carrier.md): the CD5 leaf scaled up to carrier size, one dominant axis, the
-hangar carried as two lens bays grown into the flanks with Starlings visible inside, a bow lance on the centreline (the
+hangar carried as two lens bays grown into the flanks with clear launch decks, a bow lance on the centreline (the
 pulsar), a lens blister on top amidships (the turret), a soft white bloom at the stern optic.
 
 Built in the R337 finish on the shared Glasswright kit (tools/blender/kits/ithar: parts.py, stack.py, hull.py): opaque
@@ -29,7 +29,7 @@ SHEET = dict(version=1, round='R337 / issue 1415', date='2026-11-20', stage='blo
 CAMERA = dict(az=64.0, el=36.0, roll=-10.0, scale=32.0)
 CLOSE = dict(daz=-8, del_=4, scale=0.42, target=(-0.06, 0.12, 0.0))
 COMPARE_NOTE = ['The CD5 leaf at carrier size: pearl ribbons over glowing panels, a hangar lens in each flank.',
-                'Opaque (R337): each hangar lens is a shallow well floored with stored light, Starlings parked on it.']
+                'Opaque (R337): each hangar lens is a shallow well floored with stored light, silver launch guides.']
 SIDE_NOTE = 'One broad leaf, about 3.2 to 1; the hangar lens sits mid-flank, the turret blister on the crown.'
 INSIDE_NOTE = 'Two shaped glass decks, open annealed frames and three braided light cores, cut at all three break lines.'
 
@@ -98,27 +98,89 @@ def skin(x, a, inset=0.0):
 
 
 
-def bay_clear(x, a):
-    """push a ribbon's angle off the hangar lens: inside the lens window, ribbons near the flank slide above or below it"""
-    q, side = bay_q(x, a)
-    span = 1.0 - ((x - BAY['x']) / (BAY['len'] / 2 + 0.9)) ** 2
-    if span <= 0:
+BAY_RIB = 0.36       # issue 3957: a ribbon's centre stays this far (radians) past the well's own height: its half width
+BAY_FADE = 1.2       # and the hold fades in over this much hull beyond each end of the bay
+BAY_SQUEEZE = 0.30   # ribbons pushed off the well keep their order across this much more angle, never two on one line
+BAY_TIP = 0.6        # the clearance runs on this far past each tip of the well, so the ribbons ease round its ends
+
+
+def _wrap(a):
+    return math.atan2(math.sin(a), math.cos(a))
+
+
+def _ease(t):
+    t = min(1.0, max(0.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def bay_hold(x):
+    """0..1: how firmly the ribbons are held off the wells at station x (1 across the whole bay)"""
+    d = abs(x - BAY['x']) - BAY['len'] / 2 - BAY_TIP
+    return 1.0 if d <= 0 else 1.0 - _ease(d / BAY_FADE)
+
+
+def bay_lim(x):
+    """how far from a flank (radians) a ribbon's centre must sit at x to clear the well and keep its half width out of it"""
+    # a parabola over the well lengthened by BAY_TIP: it holds the ellipse's height where the well is open, without the
+    # ellipse's vertical tangent at each tip (that swung the ribbons round the ends in a kink)
+    u = (x - BAY['x']) / (BAY['len'] / 2 + BAY_TIP)
+    zt = 0.5 * BAY['hgt'] * max(0.0, 1.0 - u * u)
+    return math.asin(min(0.95, zt / height(x))) + BAY_RIB
+
+
+def bay_ribbon(centre):
+    """Issue 3957 (Neon R547, Ryan Dec 14 2026): the old bay_clear pushed each ribbon to +-0.62 by the sign of its angle at
+    each station, so a ribbon that twisted across a flank inside the bay jumped from one side to the other and stretched
+    into a slab straight across the open well, and every pushed ribbon still reached a half width into the well, so its
+    edges fell in and out of the dent as sawtooth spikes along the lower lip. Here each ribbon keeps, at each flank, the
+    side it is on at the middle of the bay; the hold fades in beyond the bay's ends, so a ribbon that must change side
+    does it there, past the opening; and the push clears the well's own height at that station plus BAY_RIB, through a
+    smooth squeeze that keeps the ribbons' order."""
+    mid = centre(BAY['x'])
+    sides = {flank: (1 if _wrap(mid - flank) >= 0 else -1) for flank in (0.0, math.pi)}
+
+    def squeeze(d, lim):
+        m = lim + BAY_SQUEEZE
+        t = (d - lim) / m
+        if t >= 1:
+            return d
+        return lim + m * (0.25 * (t + 1) ** 2 if t > -1 else 0.0)
+
+    def c(x):
+        a = centre(x)
+        s = bay_hold(x)
+        if s <= 0:
+            return a
+        lim = bay_lim(x)
+        for flank, sgn in sides.items():
+            d = _wrap(a - flank)
+            w = 1.0 - _ease((abs(d) - 2.0) / 0.5)       # this flank only; never near the far one, where the angle wraps
+            if w <= 0:
+                continue
+            want = squeeze(d, lim) if sgn > 0 else -squeeze(-d, lim)
+            a += (want - d) * s * w
         return a
-    flank = 0.0 if side > 0 else math.pi
-    d = math.atan2(math.sin(a - flank), math.cos(a - flank))
-    lim = 0.62
-    if abs(d) >= lim:
-        return a
-    s = span ** 0.5
-    target = lim if d >= 0 else -lim
-    return a + (target - d) * s
+    return c
 
 
 def field():
     hl = hk('hull')
     g = hl.bow_gather(1.5, 7.0, (0.55, math.pi - 0.55, -math.pi / 2), 0.85)
     # R431 round 3 (Ryan Nov 23, the white "more detailed and wrapping" like I8_37): the Ark's spiralling field from the kit
-    return hl.i8_field(XB - XS, start=0.2, gather=lambda x, a: bay_clear(x, g(x, a)))
+    f = hl.i8_field(XB - XS, start=0.2, gather=g)
+    raw = f.centre
+    f.centre = lambda k: bay_ribbon(raw(k))
+    return f
+
+
+def in_bay(p):
+    """issue 3957: a sheet point on a hangar well's floor or wall (no window lead is fitted there: it is stored light)"""
+    q = ((p[0] - BAY['x']) / (BAY['len'] / 2)) ** 2 + (p[2] / (BAY['hgt'] / 2)) ** 2
+    return q < 1.12 and abs(p[1]) > 0.25 * width(p[0])
+
+
+# issue 3957: identity.apply_ribbons lays no lead here, and identity_selftest counts no window here
+LEAD_KEEP_OUT = in_bay
 
 
 def light(x, a):
@@ -126,6 +188,23 @@ def light(x, a):
     if abs(math.cos(a)) < 0.3:
         return 0.0
     return max(0.0, min(1.0, (1.0 - q) / 0.35))
+
+
+BAY_CLEAR = 0.16     # issue 3957: the insides stay this far inside each hangar well's floor (the shell is 0.05 of it)
+
+
+def inside_w(x):
+    """the insides' half width. Issue 3957 (Neon R547, Ryan Dec 14: a raw grey bulkhead and deck slab cut across the open
+    port hangar): 0.66 * width (about 1.72 at the bay) stood out past the well floor at width - depth (about 1.56), so decks,
+    frames and rooms showed in the bay. Across the bay, and 0.5 either side of it, they narrow to the floor less BAY_CLEAR."""
+    w = 0.66 * width(x)
+    half = BAY['len'] / 2 + 0.5
+    d = abs(x - BAY['x'])
+    if d >= half + 0.6:
+        return w
+    k = 1.0 if d <= half else 1.0 - (d - half) / 0.6
+    k = k * k * (3 - 2 * k)
+    return w + (min(w, width(x) - BAY['depth'] - BAY_CLEAR) - w) * k
 
 
 def build(K):
@@ -136,6 +215,12 @@ def build(K):
     turret_z = max(skin(TURRET_X + 0.3 * i / 6, math.pi / 2 + 0.2 * j / 6)[2] for i in range(-6, 7) for j in range(-6, 7))
     clamp = hl.optic_clamp([(TURRET_X, 0.0, 1.5)])
     core = hl.mosaic_core(K, CODE + '_mosaic_core', skin, XS, XB, f.gap_of, nu=240, nv=160, thick=0.05, seed=2, light=light)
+    # The well is blown glass. Suppress cell leading on its floor and walls in
+    # both the sheet and production shaders without affecting the exterior panes.
+    blown = core.data.attributes.new('gw_blown', 'FLOAT', 'POINT')
+    for vertex in core.data.vertices:
+        if in_bay(vertex.co):
+            blown.data[vertex.index].value = 1.0
     K.mass('Mosaic leaf core', core, 'opaque glowing stained-glass mosaic',
            note='The CD5 leaf at carrier size; two shallow hangar wells floored with stored light; never see-through.')
     K.mark('flowing_hull', 'hull', ['bevel', 'step', 'overhang'])
@@ -148,7 +233,7 @@ def build(K):
              what='drawn-glass bow lance on the centreline / pulsar', collar=0.62)
     hl.turret_optic(K, 'O1', (TURRET_X, 0.0, turret_z + 0.30), 'turret', 'violet', s=1.35,
                     note='The Needle beam: a violet lens blister grown on the crown, 360 degrees.')
-    # the hangar lenses: a pearl lip round each well, Starlings parked on its stored-light floor
+    # the hangar lenses: a pearl lip round each well, silver launch guides on the stored-light floor
     for i, side in enumerate((1, -1)):
         a_mid = 0.0 if side > 0 else math.pi
         rim = []
@@ -161,16 +246,30 @@ def build(K):
             rim.append(base_skin(x, a)[0])
         floor = lambda u, w, side=side: (lambda x, zt: (x, side * (width(x) - BAY['depth']) * math.cos(math.asin(max(-0.9, min(0.9, zt / height(x))))), zt))(
             BAY['x'] + 0.45 * BAY['len'] * u, 0.45 * BAY['hgt'] * w)
-        hl.lens_bay(K, 'H%d' % (i + 1), rim, floor, side, craft=3, s=1.5, hangar_index=i)
+        hl.lens_bay(K, 'H%d' % (i + 1), rim, floor, side, craft=0, s=1.5, hangar_index=i)
+        # Both tiers of guide ribs follow the actual dent up to the rim.
+        # The raised silver bead sits on a broader pearl foot.
+        for j, w in enumerate((-.66, -.33, .33, .66)):
+            track = []
+            for n in range(97):
+                u = math.cos(math.pi * n / 96)
+                x = BAY['x'] + .5 * BAY['len'] * u
+                z = .5 * BAY['hgt'] * w * (1 - u * u) ** .5
+                a = math.asin(z / height(x))
+                track.append(skin(x, a if side > 0 else math.pi - a))
+            for zone, r, rise in (('gw_pearl', .045, .005), ('gw_silver', .019, .044)):
+                path = [(x, y + side * rise, z) for x, y, z in track]
+                K._obj(f'H{i+1}_guide_{j}_{zone}', *hl.tube_mesh(path, [r] * len(path), 10),
+                       zone, smooth=True, grp=f'H{i+1}', role='mount')
         # the pick's round launch tunnel at the forward end of each opening, its mouth facing aft into the bay
         tx = BAY['x'] + 0.5 * BAY['len'] - 0.85
         hl.launch_tunnel(K, 'T%d' % (i + 1), (tx, side * (width(tx) - BAY['depth'] + 0.05), 0.0), 0.62, facing=-1, s=1.4)
     hl.stern_drive(K, 'E1', (XS + 0.70, 0.0, 0.0), 1.38)
     breaks = (-5.45, -4.15, 3.05)
     breach_x = (4.6, 3.6, 1.6, -2.2, -6.0)
-    hl.insides(K, lambda x: 0.66 * width(x), lambda x: 0.66 * height(x), XS + 1.0, XB - 0.9, breaks, breach_x,
+    hl.insides(K, inside_w, lambda x: 0.66 * height(x), XS + 1.0, XB - 0.9, breaks, breach_x,
                decks=(-0.35, 0.25), frames=10)
-    hk('rooms').rooms(K, lambda x: 0.66 * width(x), lambda x: 0.66 * height(x), XS + 1.0, XB - 0.9, breaks, breach_x,
+    hk('rooms').rooms(K, inside_w, lambda x: 0.66 * height(x), XS + 1.0, XB - 0.9, breaks, breach_x,
                       decks=(-0.35, 0.25), frames=10)      # the rooms (Ryan, Nov 23): kits/ithar/rooms.py
     K.armour('annealed outer glass', 0.05, 'actual shell thickness; layered blown glass, no armour plates')
     hl.ragged_break(K, 'B1', breaks[0], 2 * W + 2, 'ragged shatter path forward of the stern optic; the drive stays whole')
@@ -179,22 +278,25 @@ def build(K):
     K.point('core', 'hp_core', (0.6, 0, 0.0))
     for i, (x, side, sec) in enumerate(((breach_x[0], 1, 'prow'), (breach_x[1], -1, 'prow'), (breach_x[2], 1, 'mid'),
                                         (breach_x[3], -1, 'mid'), (breach_x[4], 1, 'eng'))):
-        K.point('breach', 'hp_breach_%d' % i, skin(x, 0.55 if side > 0 else math.pi - 0.55), side='port' if side > 0 else 'stbd', section=sec)
+        # Seat the aft starboard breach above the continuous launch lip.
+        angle = 0.65 if i == 3 else 0.55
+        K.point('breach', 'hp_breach_%d' % i, skin(x, angle if side > 0 else math.pi - angle),
+                side='port' if side > 0 else 'stbd', section=sec)
     for i, (x, side) in enumerate(((-5.0, 1), (-5.0, -1), (4.0, 1), (4.0, -1))):
         a = 0.0 if side > 0 else math.pi
         hl.rcs_vent(K, 'hp_rcs_%d' % i, skin, x, a, 'port' if side > 0 else 'stbd', radius=0.10)
     for i, (x, side) in enumerate(((-5.0, 1), (4.0, -1))):
         a = 0.0 if side > 0 else math.pi
         K.point('board', 'hp_board_%d' % i, skin(x + 0.8, a), side='port' if side > 0 else 'stbd')
-    hk('identity').apply_ribbons(K, core)
+    hk('identity').apply_ribbons(K, core, keep_out=LEAD_KEEP_OUT)
     K.colour('opaque pearl ribbons, silver edges', XB, XS, 'thirteen long ribbons and three crest leaves sweep stern to bow')
     K.colour('amber, violet, green mosaic panels', XB, XS, 'the core between the ribbons; glows from within')
     K.colour('seafoam stored light', BAY['x'] + BAY['len'] / 2, BAY['x'] - BAY['len'] / 2, 'the floor of each hangar lens')
     K.colour('soft white bloom', XS + 0.6, XS - 0.6, 'the big stern drive optic, no flame')
     K.change('Opaque pearl ribbons over a glowing mosaic core instead of the sketch\'s clear glass',
              'R337 (Ryan, Nov 19): the Glasswright finish is opaque reflective pearl with glowing stained-glass panels; nothing see-through.')
-    K.change('Each hangar lens is a shallow well in the mosaic skin with a pearl lip and a stored-light floor, three Starlings parked on it',
-             'carrier.md: lenses grown into the skin, not cut openings or pods; Starlings visible; opaque, so the floor is light, not a window.')
+    K.change('Each hangar lens is a shallow well in the mosaic skin with a pearl lip and a stored-light floor, silver launch guides',
+             'carrier.md: lenses grown into the skin, not cut openings or pods; opaque, so the floor is light, not a window.')
     K.change('The sketch\'s extra stern and flank lens rings are left out; one large stern optic carries the bloom',
              'Weapon match (R241): only data.js weapons show as lenses (one pulsar F, one turret T); the rings read as more guns.')
     K.change('Ribbons slide above and below each hangar lens', 'So the lens stays clear and reads as grown into the skin.')

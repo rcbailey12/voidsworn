@@ -123,10 +123,15 @@ SWAY, LEAF_F = 0.22, 0.80
 BOW_ANGLE = 0.62
 
 
-def bow_gather(x, a):
+def bow_gather(x, a, side=None):
+    """side (+1 port lance, -1 starboard) fixes a ribbon's lance for its whole length. Issue 3957 (Neon R547: "an abrupt
+    razor-straight vertical cliff where the dorsal pearl ribbon stops short right behind O3"): picked per station, a ribbon
+    swaying across the crown (long_ribbon_1, x 5.37, 7.87, 10.91) or the keel (long_ribbon_7) switched lance in one step and
+    sheared sideways into a wall."""
     s = min(1.0, max(0.0, (x - 0.5) / 9.0)) ** 1.6
     s = s * s * (3 - 2 * s)
-    target = BOW_ANGLE if math.cos(a) >= 0 else math.pi - BOW_ANGLE
+    port = math.cos(a) >= 0 if side is None else side > 0
+    target = BOW_ANGLE if port else math.pi - BOW_ANGLE
     d = math.atan2(math.sin(target - a), math.cos(target - a))
     return a + d * s * 0.85
 
@@ -313,11 +318,14 @@ def build(K):
     step = 2 * math.pi / RIB_A
     for k in range(RIB_A):
         base = 0.2 + k * step
+        x1 = 12.2 - 0.30 * (k % 3)
+        sway = lambda x, base=base, k=k: base + TWIST_A(x) + SWAY * math.sin(LEAF_F * x + k * math.pi)
+        side = 1 if math.cos(sway(x1)) >= 0 else -1     # issue 3957: the lance its bow tip lies toward, for the whole length
         ribbons.append(gw.Ribbon(
             # the long ribbons run on past the body's nose and close into one long point between the lances
-            -12.45 + 0.18 * math.sin(2.3 * k), 12.2 - 0.30 * (k % 3),
+            -12.45 + 0.18 * math.sin(2.3 * k), x1,
             # Neighbours sway in opposite senses, so they meet and part: the gaps between them become leaf-shaped windows.
-            lambda x, base=base, k=k: bow_gather(x, base + TWIST_A(x) + SWAY * math.sin(LEAF_F * x + k * math.pi)),
+            lambda x, sway=sway, side=side: bow_gather(x, sway(x), side),
             lambda t, k=k: (0.135 + 0.025 * math.sin(1.7 * k)) * gw.leaf(0.55, 0.40, 0.40 + 0.05 * math.sin(k), tip=0.0)(t),
             lambda t, v: 0.05 + 0.14 * (1 - v * v) ** 0.5 * (0.5 + 0.5 * math.sin(math.pi * t) ** 0.5),  # a rounded, pillowed fold, not a flat strap
             name='long_ribbon_%d' % k, clamp=optic_clamp))
@@ -343,13 +351,7 @@ def build(K):
         ob = K._obj(fid + '_grown_stern', *ellipsoid((-12.05, y, -0.02), (0.85 * SR, 0.93 * SR, 0.98 * SR), 64, 32),
                     'gw_pearl', smooth=True, grp=fid, role='mount')
         ob['part_kind'] = 'engine'; ob['machine'] = 1
-        K._obj(fid + '_deep_lens', *ellipsoid((-12.67, y, -0.02), (0.13, 0.86 * SR, 0.88 * SR), 64, 32),
-               'gw_drive', smooth=True, grp=fid, role='mount')
-        K._obj(fid + '_white_bloom', *ellipsoid((-12.68, y, -0.02), (0.18, 0.44 * SR, 0.46 * SR), 64, 32),
-               'gw_drive_core', smooth=True, grp=fid, role='mount')
-        # R337: the concept's stern lenses are cut stones. A rose-cut face, flat facets, sits over the deep lens.
-        K._obj(fid + '_cut_face', *gw.cut_lens((-12.60, y, -0.02), (-1, 0, 0), 0.80 * SR, 0.38 * SR, 10, 0.80 * SR, 0.82 * SR),
-               'gw_drive_cut', grp=fid, role='mount')
+        gw_hull.drive_aperture(K, fid, -12.60, y, -0.02, SR)
         for j in range(11):
             a = j * 2 * math.pi / 11
             pts = [(-12.05 + 0.855 * SR * math.cos(u), y + 0.935 * SR * math.sin(u) * math.cos(a),

@@ -293,7 +293,7 @@ def material_setup(code, length=26.0):
         bs.inputs['Roughness'].default_value = rough
         bs.inputs['Metallic'].default_value = metal
         bs.inputs['Transmission Weight'].default_value = 0.0   # R337: nothing see-through, inside or out
-    made = stack.setup(kit)
+    made = stack.setup(kit, pearl_needles=code in ('ithar_GL1', 'ithar_GS1'))
     k = 26.0 / length
     if 0 < length <= 1.6 + 1e-6:   # strike craft: the bake's bigger craft cells (stack.cells_per_length)
         k *= stack.CRAFT_CELLS_PER_LENGTH / stack.CELLS_PER_LENGTH
@@ -704,7 +704,7 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
         def cap(t, v):
             x = r.x0 + (r.x1 - r.x0) * t
             a = r.angle(x, t, v)
-            amount = _smoothstep((math.sin(a) - .29) / .27)
+            amount = _smoothstep((max(math.sin(a), math.sin(r.centre(x))) - .29) / .27)
             return r.lift(t, v) * (1 - amount) - .040 * amount
         return gw.Ribbon(r.x0, r.x1, r.centre, r.half, cap, r.name, r.clamp)
 
@@ -1139,22 +1139,61 @@ def star_torpedo(K, fid, pos, length, r0, cradle_up, note='', dorsal=False):
 
 
 # ------------------------------------------------------------------------------------------------------------ drive and bays
-def stern_drive(K, fid, c, R, attach=None):
-    """a grown stern optic at centre c (x is the grown body's middle), radius R: deep lens, white bloom and a rose-cut face
-    over it, silver flow lines; propulsion only, no flame. Records the engine (exit at the cut face's apex)."""
+def drive_aperture(K, fid, face_x, y, z, R):
+    """Turn the rim, reflector and nested lens seats around the unchanged engine axis.
+    Profiles are (radius, aft depth) from the old lens datum. The lip stays within the exit plane.
+    """
+    from mathutils import Vector
+
+    def turn(name, zone, profile):
+        verts, faces = [], []
+        sides = 64
+        for j, (r, depth) in enumerate(profile):
+            # Preserve cut_lens's float32 arithmetic at the aft extreme.
+            # The recipe normalizes every hardpoint by this model length.
+            x = (Vector((face_x, y, z)) + Vector((-1, 0, 0)) * (depth * R)).x
+            for i in range(sides):
+                a = TAU * i / sides
+                verts.append((x, y + r * R * math.cos(a), z + r * R * math.sin(a)))
+                a0 = j * sides + i
+                b0 = j * sides + (i + 1) % sides
+                faces.append((a0, b0, (b0 + sides) % (len(profile) * sides), (a0 + sides) % (len(profile) * sides)))
+        K._obj(fid + '_' + name, verts, faces, zone, smooth=True, grp=fid, role='mount')
+
+    # A continuously shrinking shoulder grows from the existing oval.
+    # Only the thin rolled edge reaches the original exit plane.
+    turn('outer_roll', 'gw_pearl', [(.39, .06), (.84, -.32), (.78, -.14), (.70, .02),
+                                    (.60, .17), (.51, .29), (.44, .35), (.40, .33)])
+    turn('silver_lip', 'gw_silver', [(.36, .23), (.48, .31), (.43, .365), (.40, .38), (.37, .36), (.36, .32)])
+    turn('reflector', 'gw_reflector', [(.18, .16), (.38, .18), (.38, .34), (.33, .30), (.26, .255), (.19, .24)])
+    turn('fine_edge', 'gw_silver', [(.30, .26), (.34, .28), (.33, .306), (.32, .303)])
+    turn('iris', 'gw_silver', [(.18, .21), (.24, .23), (.25, .27), (.22, .31), (.20, .30)])
     gw = gw_kit('parts')
+    K._obj(fid + '_cut_face', *gw.cut_lens((face_x - .225 * R, y, z), (-1, 0, 0),
+                                             .22 * R, .10 * R, 20, .22 * R, .22 * R),
+           'gw_crystal', grp=fid, role='mount')
+    K._obj(fid + '_white_bloom', *ellipsoid((face_x - .28 * R, y, z), (.069 * R, .14 * R, .14 * R), 48, 20),
+           'gw_white_core', smooth=True, grp=fid, role='mount')
+
+
+def stern_drive(K, fid, c, R, attach=None):
+    """Grown stern optic with a recessed reflector, concentric silver rims and a luminous core."""
     x, y, z = c
     face_x = x - 0.64 * R / 0.74 * 0.74
     ex = face_x - 0.38 * R
     ob = K._obj(fid + '_grown_stern', *ellipsoid((x, y, z), (0.85 * R, 0.93 * R, 0.98 * R), 64, 32), 'gw_pearl', smooth=True,
                 grp=fid, role='mount')
     ob['part_kind'] = 'engine'; ob['machine'] = 1
-    K._obj(fid + '_deep_lens', *ellipsoid((face_x - 0.07 * R, y, z), (0.13 * R / 0.74, 0.86 * R, 0.88 * R), 64, 32), 'gw_drive',
-           smooth=True, grp=fid, role='mount')
-    K._obj(fid + '_white_bloom', *ellipsoid((face_x - 0.08 * R, y, z), (0.18 * R / 0.74, 0.44 * R, 0.46 * R), 64, 32),
-           'gw_drive_core', smooth=True, grp=fid, role='mount')
-    K._obj(fid + '_cut_face', *gw.cut_lens((face_x, y, z), (-1, 0, 0), 0.80 * R, 0.38 * R, 10, 0.80 * R, 0.82 * R),
-           'gw_drive_cut', grp=fid, role='mount')
+    if K.code in ('ithar_GP1', 'ithar_GW4'):
+        gw = gw_kit('parts')
+        K._obj(fid + '_deep_lens', *ellipsoid((face_x - 0.07 * R, y, z), (0.13 * R / 0.74, 0.86 * R, 0.88 * R), 64, 32), 'gw_drive',
+               smooth=True, grp=fid, role='mount')
+        K._obj(fid + '_white_bloom', *ellipsoid((face_x - 0.08 * R, y, z), (0.18 * R / 0.74, 0.44 * R, 0.46 * R), 64, 32),
+               'gw_drive_core', smooth=True, grp=fid, role='mount')
+        K._obj(fid + '_cut_face', *gw.cut_lens((face_x, y, z), (-1, 0, 0), 0.80 * R, 0.38 * R, 10, 0.80 * R, 0.82 * R),
+               'gw_drive_cut', grp=fid, role='mount')
+    else:
+        drive_aperture(K, fid, face_x, y, z, R)
     for j in range(11):
         a = j * TAU / 11
         pts = [(x + 0.855 * R * math.cos(u), y + 0.935 * R * math.sin(u) * math.cos(a), z + 0.985 * R * math.sin(u) * math.sin(a))
@@ -1216,11 +1255,11 @@ def lens_bay(K, fid, rim, floor, side, craft=3, s=1.0, hangar_index=0, launch=No
         gv, gf = gw_kit('parts').cut_lens((c[0] + 0.08 * cl, c[1] + side * 0.12 * s, c[2]), (0, side, 0), 0.07 * cl, 0.035 * cl, 6)
         K._obj('%s_starling_%d_eye' % (fid, k), gv, gf, 'gw_gem_amber', grp=fid, role='mount')
     mid = floor(0, 0)
-    K.features.append(dict(id=fid, kind='bay', what='hangar lens grown into the %s flank, Starlings parked on stored light' %
+    K.features.append(dict(id=fid, kind='bay', what='hangar lens grown into the %s flank, recessed launch deck' %
                            ('port' if side > 0 else 'starboard'), count=1, pos=tuple(mid), src='picture',
                            note='data.js hangar: squadrons launch out of the flank lens', inv=['hangar_lenses']))
     K.built.append(dict(id=fid, kind='bay', inv=['hangar_lenses'], shaped=True, detailed=True,
-                        subs=['pearl lip', 'silver line', 'stored light floor', '%d parked Starlings' % craft]))
+                        subs=['pearl lip', 'silver line', 'stored light floor', '%d parked Starlings' % craft if craft else 'silver deck guides']))
     K.point('bay', 'hp_bay_%d' % hangar_index, tuple(launch or (mid[0], mid[1] + side * 0.06 * s, mid[2])),
             side='port' if side > 0 else 'stbd', note='flank hangar lens: Starlings launch outward', dir=(0.5, side * 0.87, 0))
 

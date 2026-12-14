@@ -154,6 +154,7 @@ def align_edge(verts, rim, band):
 
 
 KNOT_INSET = .30
+KNOT_FLOOR_LENGTH = 6.5     # issue 3957: the shortest Glasswright warship (GS1); shorter hulls shrink the knot floor
 KNOT_FLARE = 1.8
 
 
@@ -164,7 +165,10 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
     reach = (exit_.x - centre.x)
     if reach <= 0:
         raise ValueError(f'{fid}: expected a forward rest muzzle')
-    r = max(.75 * reach, .25 * scale) * size
+    # The floor is 0.25 sheet units (scale is one over the sheet length). Issue 3957 (Neon R547): on the 1.6 u Starling
+    # that floor made a capital knot taller than the whole fighter, so a strike craft scales it by its length against
+    # KNOT_FLOOR_LENGTH. Capitals (GA1 16.5, CD5 26) keep the old floor exactly.
+    r = max(.75 * reach, .25 * scale * min(1., K.length / KNOT_FLOOR_LENGTH)) * size
     pivot['gw_flex_mount'] = 'ribbon_knot'
     cols = 64
     # The Prism's crown is a transverse ribbon. The other crowns run
@@ -271,6 +275,10 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
     for face in ribbon.data.polygons:
         if face.index in silver:
             face.material_index = 1
+    # Issue 3957 (Neon R547: the CD5 knot read chalk white against the pearl): the paint stack settles a tagged knot toward
+    # the hull's warm pearl (stack.KNOT_MIX). GP1, the hero reference, keeps its knot as it is.
+    if K.code == 'ithar_CD5':
+        ribbon.data.attributes.new('gw_knot', 'FLOAT', 'POINT').data.foreach_set('value', [1.] * len(ribbon.data.vertices))
 
 
 def iris_leaves(pos):

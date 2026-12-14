@@ -32,7 +32,9 @@ import variants
 import weapon_match
 from ithar import stack, weapons
 
-WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=37, ithar_CD5=27, ithar_GP1=43)
+# GA1's open launch galleries are not mosaic windows. CD5's continuous
+# bow gather and tapered stern expose 28 panes. Counts come from the face flood.
+WINDOWS = dict(ithar_GS1=42, ithar_GL1=43, ithar_GA1=26, ithar_CD5=28, ithar_GP1=43)
 FLEET = tuple(WINDOWS)
 # Pinned main for the isolated baseline. Repinned from bee3db9b (issue 3788): PR 3682 added the GA1 bow_inner_glass
 # hull lining, which reshuffles export7's joined hull BVH. hp_rcs_2's ray lands exactly on the z = 0 edge between two
@@ -327,10 +329,13 @@ def _ribbon_coverage(sc, objs, trim, scale):
     bm.from_mesh(me)
     bm.transform(core.matrix_world)
     exposed = set()
+    keep_out = getattr(import_module('ships.' + sc['r209_sheet']), 'LEAD_KEEP_OUT', None)
     for f in bm.faces:
         if f.material_index != idx:
             continue
         p = f.calc_center_median()
+        if keep_out and keep_out(p / scale):
+            continue
         radial = Vector((0., p.y, p.z)).normalized()
         if f.normal.dot(radial) > 0 and mask.ray_cast(p, radial)[0] is None:
             exposed.add(f)
@@ -408,7 +413,7 @@ def check_scene(identity):
     tags = {o.get('gw_trim_part', '') for o in trim_objs}
     expected_tags = {'frames', 'mullions', 'rosettes', 'filigree', 'lenses', 'arch', 'cuffs'}
     if not prism:
-        expected_tags -= {'arch', 'cuffs'}
+        expected_tags -= {'arch', 'cuffs', 'lenses'}
     assert tags == expected_tags, f'trim category mismatch: got {tags}, expected {expected_tags}'
 
     for ob in trim_objs:
@@ -423,7 +428,10 @@ def check_scene(identity):
     bases = [o for o in objs if o.get('role') == 'hull' and not o.get('gw_trim')]
     hosts = bases if prism else [sc.objects[code + '_mosaic_core']]
     base_bvh = _bvh_of_objs(hosts)
+    # Silver arches spring from the rolled hull ribbons. Their feet must
+    # meet a ribbon, while the central ribs and bosses stay on the glass.
     adjacent = [o for o in bases if ('_bridge_' in o.name if prism else o not in hosts)]
+    joined = set()
     assert adjacent
     adjacent_bvh = _bvh_of_objs(adjacent)
     hull_count = _check_hull(objs)
@@ -435,8 +443,8 @@ def check_scene(identity):
     # Focal crystal lenses (silver tracery must never pierce any lens stone!).
     lens_prism_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'lenses'
                        and o.data.materials[0].name == 'gw_prism_lens']
-    assert lens_prism_objs, 'missing rose-cut amethyst lenses'
-    lens_prism_bvh = _bvh_of_objs(lens_prism_objs)
+    assert bool(lens_prism_objs) == prism, 'only the Prism carries rose-cut amethyst lenses'
+    lens_prism_bvh = _bvh_of_objs(lens_prism_objs) if prism else None
 
     area_eps = 1e-12
     pad_eps = 0.005 * scale
@@ -480,8 +488,11 @@ def check_scene(identity):
         tag = ob['gw_trim_part']
         if not prism or tag not in ('arch', 'lenses'):
             if ob_bvh.overlap(adjacent_bvh):
-                plate_overlaps.append(ob.name)
-        if tag not in ('arch', 'lenses') and (prism or mname == 'gw_silver'):
+                if not prism and tag in ('frames', 'mullions'):
+                    joined.add(tag)
+                else:
+                    plate_overlaps.append(ob.name)
+        if prism and tag not in ('arch', 'lenses'):
             if ob_bvh.overlap(lens_prism_bvh):
                 lens_overlaps.append(ob.name)
 
@@ -507,6 +518,7 @@ def check_scene(identity):
 
     assert neg_vol_islands == 0, f'negative/zero-volume trim islands found: {neg_vol_islands}'
     assert not mount_overlaps, f'trim overlaps weapons/engines/turret: {mount_overlaps[:10]}'
+    assert prism or joined == {'frames', 'mullions'}, (code, joined)
     assert not plate_overlaps, f'trim overlaps adjacent plating: {plate_overlaps[:10]}'
     assert not lens_overlaps, f'silver tracery pierces focal crystal lenses: {lens_overlaps[:10]}'
 
@@ -596,7 +608,7 @@ def main():
               'pre-fit counts', fit['counts'], flush=True)
         check_scene(identity)
     assert total == 80, total
-    print(f'PASS Glasswrights V3 5/5 projected={total}/80 windows={sum(WINDOWS.values())}/192', flush=True)
+    print(f'PASS Glasswrights V3 5/5 projected={total}/80 windows={sum(WINDOWS.values())}/182', flush=True)
 
 
 if __name__ == '__main__':
