@@ -52,6 +52,18 @@ PANEL = dict(amber=(0.90, 0.32, 0.02), violet=(0.42, 0.02, 0.95), green=(0.03, 0
 # Stored light, the seafoam of the faction's data glow #9fffd2 (issue 1415: the fleet hulls' cleft, star torpedo, hangar floor).
 LIGHT = (0.35, 1.0, 0.64)
 BEAM = (1.0, 0.97, 0.92)          # the lance's white beam core
+# Issue 3957 (Neon R547 on #3245, Ryan Dec 14 2026; Ryan Dec 13 on #3904: "glasswrights should be white or silver"): the stern
+# drive optics were lilac (0.62/0.78/0.80, 0.42/0.62/0.62, 1.0) and baked into a flat pale-lavender pancake in the game light.
+# The drive is white and silver glass now: a cool silver deep lens, a near-white rose-cut face and a warm white bloom.
+DRIVE = dict(deep=(0.12, 0.18, 0.26), cut=(0.58, 0.72, 0.88), core=(1.0, 0.97, 0.92))
+# Issue 3957: the lances and the shard needles keep the hull's pearl to the tip, with a faint amethyst glass cast toward it
+# (at most LANCE_TINT of LANCE_GLASS). The old bake took them to 100% PANEL violet past x 0.48, which baked GL1's and GS1's
+# bow shard needles into flat solid purple plastic.
+LANCE_GLASS = (0.60, 0.50, 0.88)
+LANCE_TINT = 0.14
+# Issue 3957 (Neon R547: the CD5 knot's chalk-white value fought the pearl): a mesh tagged gw_knot (weapons.tracking) mixes
+# KNOT_MIX toward the warm deep pearl strand tone and keeps half its bright silver line; an untagged mesh reads 0, unchanged.
+KNOT_MIX = 0.45
 # Warming round (issue 1282, Ryan Nov 20: "put it in, then warm it up"): deep tones lifted so the panel edges glow too.
 TONES = dict(amber=((0.46, 0.12, 0.0), (1.0, 0.58, 0.10)),      # Nov 21: golden, less red
              violet=((0.18, 0.01, 0.45), (0.66, 0.14, 1.0)),
@@ -375,6 +387,8 @@ def pearl(name='gw_pearl', tint=None):
     irisw = _m(nt, 'MULTIPLY', _m(nt, 'POWER', lw.outputs['Facing'], 0.8), L['iris_weight'])
     col = _mix(nt, col, ramp.outputs['Color'], irisw)
     col = _mix(nt, col, (0.97, 0.96, 0.95), line)
+    knot = N.new('ShaderNodeAttribute'); knot.attribute_name = 'gw_knot'    # issue 3957: see KNOT_MIX
+    col = _mix(nt, col, L['tones'][3], _m(nt, 'MULTIPLY', knot.outputs['Fac'], KNOT_MIX))
     Ln.new(col, b.inputs['Base Color'])
     Ln.new(_m(nt, 'ADD', L['metallic'], _m(nt, 'MULTIPLY', line, 1 - L['metallic'])), b.inputs['Metallic'])
     Ln.new(_m(nt, 'SUBTRACT', L['roughness'], _m(nt, 'MULTIPLY', line, 0.04)), b.inputs['Roughness'])
@@ -430,6 +444,46 @@ def tile_swap(nt, tint, cell_colour, glow):
     out = N.new('ShaderNodeMix'); out.data_type = 'RGBA'
     Ln.new(pick.outputs[0], out.inputs['Factor']); Ln.new(tint, out.inputs['A']); Ln.new(other.outputs['Result'], out.inputs['B'])
     return out.outputs['Result']
+
+
+def _silver_grid(nt):
+    """Shared Cycles and atlas field. Unmarked glass contributes zero."""
+    def attr(name):
+        a = nt.nodes.new('ShaderNodeAttribute')
+        a.attribute_name = name
+        return a.outputs['Fac']
+
+    def op(kind, a, b=0.):
+        return _m(nt, kind, a, b)
+
+    def falloff(d, inner, outer):
+        n = nt.nodes.new('ShaderNodeMapRange')
+        n.interpolation_type = 'SMOOTHSTEP'
+        n.inputs[1].default_value, n.inputs[2].default_value = inner, outer
+        n.inputs[3].default_value, n.inputs[4].default_value = 1., 0.
+        nt.links.new(d, n.inputs[0])
+        return n.outputs[0]
+
+    u, v = attr('gw_along_cell'), attr('gw_around_cell')
+    # A shallow curl has zero displacement at every half-period crossing.
+    u = op('ADD', u, op('MULTIPLY', .021, op('SINE', op('MULTIPLY', u, 12.566370614))))
+    def distance(t):
+        return op('ABSOLUTE', op('SUBTRACT', t, op('ROUND', t)))
+    a, b = distance(op('ADD', u, v)), distance(op('SUBTRACT', u, v))
+    edge = op('MINIMUM', a, b)
+    rose = op('ADD', a, b)
+    mask = falloff(op('SUBTRACT', 1., attr('gw_lattice')), .36, .64)
+    lead = op('MAXIMUM', falloff(edge, .034, .061), falloff(rose, .115, .145))
+    crown = op('ADD', falloff(edge, .0, .069), op('MULTIPLY', .65, falloff(rose, .01, .16)))
+    return op('MULTIPLY', mask, lead), op('MULTIPLY', mask, crown)
+
+
+def _lead_finish(nt, col, rough, metal, emission):
+    lead, height = _silver_grid(nt)
+    glass = _m(nt, 'SUBTRACT', 1., lead)
+    rough = _m(nt, 'ADD', _m(nt, 'MULTIPLY', glass, rough), _m(nt, 'MULTIPLY', .18, lead))
+    return (_mix(nt, col, LOOK['silver']['base'], lead), height, rough,
+            _m(nt, 'MAXIMUM', metal, lead), _mix(nt, emission, (0., 0., 0.), lead))
 
 
 def mosaic(name='gw_mosaic'):
@@ -492,7 +546,15 @@ def mosaic(name='gw_mosaic'):
     st = N.new('ShaderNodeMath'); st.operation = 'MULTIPLY'; st.inputs[1].default_value = L['emission']
     Ln.new(tot.outputs[0], st.inputs[0]); Ln.new(st.outputs[0], b.inputs['Emission Strength'])
     # facets: each cell tilts a little, so the cells catch the light separately
-    Ln.new(_facets(nt, cells.outputs['Color'], L['facet_tilt']), b.inputs['Normal'])
+    base, relief, rough, metal, glow_col = _lead_finish(
+        nt, dark.outputs['Result'], L['roughness'], inv.outputs[0], tint.outputs['Color'])
+    for value, slot in zip((base, rough, metal, glow_col), ('Base Color', 'Roughness', 'Metallic', 'Emission Color')):
+        Ln.new(value, b.inputs[slot])
+    bump = N.new('ShaderNodeBump')
+    bump.inputs['Distance'].default_value = .00045
+    Ln.new(relief, bump.inputs['Height'])
+    Ln.new(_facets(nt, cells.outputs['Color'], L['facet_tilt']), bump.inputs['Normal'])
+    Ln.new(bump.outputs['Normal'], b.inputs['Normal'])
     m.diffuse_color = (0.9, 0.45, 0.1, 1)
     return m
 
@@ -536,8 +598,9 @@ def tip(name='gw_tip'):
     return m
 
 
-def lance_pearl(name='gw_lance'):
+def lance_pearl(name='gw_lance', pearl_needles=False):
     """the lances: pearl at the root shading to violet toward the tip (object x 0..10 in the lance's own frame)"""
+    tint = LANCE_GLASS if pearl_needles else PANEL['violet']
     m = pearl(name)
     nt = m.node_tree; N, Ln = nt.nodes, nt.links
     b = nt.nodes.get('Principled BSDF')
@@ -547,12 +610,14 @@ def lance_pearl(name='gw_lance'):
     mr = N.new('ShaderNodeMapRange'); mr.inputs['From Min'].default_value = 2.0; mr.inputs['From Max'].default_value = 9.5
     Ln.new(sep.outputs['X'], mr.inputs['Value'])
     mix = N.new('ShaderNodeMix'); mix.data_type = 'RGBA'
-    mix.inputs['B'].default_value = tuple(PANEL['violet']) + (1,)
-    Ln.new(mr.outputs['Result'], mix.inputs['Factor']); Ln.new(ramp_in, mix.inputs['A'])
+    mix.inputs['B'].default_value = tuple(tint) + (1,)
+    cap = N.new('ShaderNodeMath'); cap.operation = 'MULTIPLY'; cap.inputs[1].default_value = LANCE_TINT if pearl_needles else 1.0
+    Ln.new(mr.outputs['Result'], cap.inputs[0])
+    Ln.new(cap.outputs[0], mix.inputs['Factor']); Ln.new(ramp_in, mix.inputs['A'])
     Ln.new(mix.outputs['Result'], b.inputs['Base Color'])
-    em = N.new('ShaderNodeMath'); em.operation = 'MULTIPLY'; em.inputs[1].default_value = 1.2
+    em = N.new('ShaderNodeMath'); em.operation = 'MULTIPLY'; em.inputs[1].default_value = 0.25 if pearl_needles else 1.2
     Ln.new(mr.outputs['Result'], em.inputs[0]); Ln.new(em.outputs[0], b.inputs['Emission Strength'])
-    b.inputs['Emission Color'].default_value = tuple(PANEL['violet']) + (1,)
+    b.inputs['Emission Color'].default_value = tuple(tint) + (1,)
     return m
 
 
@@ -568,19 +633,23 @@ def smoke(name='gw_smoke'):
     return m
 
 
-def setup(kit):
+def setup(kit, pearl_needles=False):
     """register every Glasswright material with the sheet kit (kit.MATS / kit.mat) and build their node trees"""
     made = {
-        'gw_pearl': pearl(), 'gw_silver': silver(), 'gw_mosaic': mosaic(), 'gw_tip': tip(), 'gw_lance': lance_pearl(),
+        'gw_pearl': pearl(), 'gw_silver': silver(), 'gw_mosaic': mosaic(), 'gw_tip': tip(), 'gw_lance': lance_pearl(pearl_needles=pearl_needles),
         'gw_gem_amber': gem('gw_gem_amber', PANEL['amber']), 'gw_gem_violet': gem('gw_gem_violet', PANEL['violet']),
         'gw_gem_green': gem('gw_gem_green', PANEL['green']),
         'gw_prism_lens': gem('gw_prism_lens', PANEL['violet'], .22),
         # the grown optic's root: the same stone, dimmer, so the lens reads as the bright point on it
         'gw_root_amber': gem('gw_root_amber', PANEL['amber'], 0.7), 'gw_root_violet': gem('gw_root_violet', PANEL['violet'], 0.7),
         'gw_root_green': gem('gw_root_green', PANEL['green'], 0.7),
+        # issue 3957: white and silver drive glass (DRIVE), no longer lilac
         'gw_drive': gem('gw_drive', (0.62, 0.42, 1.0), 0.45),
         'gw_drive_cut': gem('gw_drive_cut', (0.78, 0.62, 1.0), 0.25, metallic=0.0, cut=True),   # issue 2409: glass, not metal (was 0.4)
         'gw_drive_core': gem('gw_drive_core', (0.80, 0.62, 1.0), 0.9),   # warming round: dimmer, violet, not white
+        'gw_reflector': gem('gw_reflector', DRIVE['deep'], 0.45),
+        'gw_crystal': gem('gw_crystal', DRIVE['cut'], 0.25, metallic=0.0, cut=True),   # issue 2409: glass, not metal (was 0.4)
+        'gw_white_core': gem('gw_white_core', DRIVE['core'], 2.1),
         # stored light (the data glow #9fffd2): a star torpedo's body, a hangar lens floor (issue 1415)
         'gw_light': gem('gw_light', LIGHT, 1.4),
         # the lance's beam core (faction sheet: the prism lance is stored light let out, a white core with a rainbow fringe)
@@ -654,6 +723,7 @@ GLOW = {
     'gw_gem_green': (PANEL['green'], LOOK['gem']['emission']),
     'gw_prism_lens': (PANEL['violet'], .22),
     'gw_drive': ((0.62, 0.42, 1.0), 0.45), 'gw_drive_cut': ((0.78, 0.62, 1.0), 0.7), 'gw_drive_core': ((0.80, 0.62, 1.0), 0.9),
+    'gw_reflector': (DRIVE['deep'], 0.45), 'gw_crystal': (DRIVE['cut'], 0.7), 'gw_white_core': (DRIVE['core'], 2.1),
     'gw_tip': (LOOK['tip']['base'], 4.0),
     'gw_light': (LIGHT, 1.4),
     'gw_beam': (BEAM, 2.6),
@@ -753,13 +823,20 @@ def surface_layers(c, zone, tiles):
         # lines broke into dark dashes); a mesh without the attribute reads 0 and keeps all three
         keep = _m(nt, 'SUBTRACT', 1.0, _attr(nt, 'gw_smooth').outputs['Fac'])
         line = _m(nt, 'MULTIPLY', line, keep)
+        knot = _attr(nt, 'gw_knot').outputs['Fac']
+        line = _m(nt, 'MULTIPLY', line, _m(nt, 'SUBTRACT', 1.0, _m(nt, 'MULTIPLY', knot, 0.5)))
         col = _mix(nt, col, (0.97, 0.96, 0.95), line)
+        col = _mix(nt, col, L['tones'][3], _m(nt, 'MULTIPLY', knot, KNOT_MIX))
         if satin:                   # issue 2964 run 11: nacre streaks on the satin shell and the lance roots alike
             col = nacre(nt, col, across, along, line)
-        if zone == 'gw_lance':      # pearl at the root shading to violet toward the tip (x, length one: 0.19 to 0.48)
+        if zone == 'gw_lance':      # pearl at the root, a faint amethyst glass cast toward the tip (x, length one: 0.19 to 0.48)
             t = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(c.x, t.inputs[0])
             t.inputs[1].default_value = 0.19; t.inputs[2].default_value = 0.48
-            col = mixc(nt, col, PANEL['violet'], t.outputs[0])
+            # issue 3957: at most LANCE_TINT, never the flat 100% PANEL violet that baked the bow needles into purple plastic
+            if _os.path.basename(_os.environ.get('R209_SHIP', '')) in ('ithar_GL1.json', 'ithar_GS1.json'):
+                col = mixc(nt, col, LANCE_GLASS, math_(nt, 'MULTIPLY', t.outputs[0], LANCE_TINT))
+            else:
+                col = mixc(nt, col, PANEL['violet'], t.outputs[0])
         metal = _m(nt, 'ADD', L['metallic'], _m(nt, 'MULTIPLY', line, 1 - L['metallic']))
         # Warming round (issue 1282): the game map is rougher than the review. Godot has no clear coat, so at 0.08 the key
         # light made tiny glints hot enough to bloom into a white halo at camera 170 (PC run W1C, shot q).
@@ -915,6 +992,8 @@ def surface_layers(c, zone, tiles):
                                                    math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), glass_spread)))
         if variant == 'G4':
             metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', open_glass, .52))
+        col, ridge, rough, metal, emission = _lead_finish(nt, col, rough, metal, emission)
+        h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', ridge, RELIEF['came']))
         return col, h, rough, metal, emission
     # inside zones (break-up only) and anything unlisted: a dim pearl-grey glass (issue 2409: glass is not metal, was 0.2)
     return mixc(nt, (0.35, 0.36, 0.40), (0.35, 0.36, 0.40), 0.0), zero, math_(nt, 'ADD', 0.3, 0.0), 0.0
