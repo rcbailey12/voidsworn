@@ -3,7 +3,7 @@
 ## 0. Start here (main b9d2ee6cf7, Dec 14 2026 00:40 UTC)
 
 **Board (R577, R583)**
-Claude Board "Run the board Dec 13 evening" ran from 18:49 Dec 13 to about 01:15 Dec 14 UTC on Opus 5.5 1M at xhigh. It hands over to a fresh Board on **Opus 5.5 1M at xhigh**. The PC restarts at handover (see "PC right now"). Once it is back, start your own PC Remote Control session (folder `C:\Users\rcbai\Downloads\voidsworn_test`; the PC reads `board\PC_HANDOFF_1213.md` and `board\RESTART_1214.md`) and your PR subscriptions. Notes: project memory `board-cards-1213l`.
+Claude Board "Run the board Dec 13 evening" ran from 18:49 Dec 13 to about 01:15 Dec 14 UTC on Opus 5.5 1M at xhigh. It hands over to a fresh Board on **Opus 5.5 1M at xhigh**. The PC restarts at handover (see "PC right now"). Once it is back, start your own PC Remote Control session (folder `C:\Users\rcbai\Downloads\voidsworn_test`; the PC reads `board\PC_HANDOFF_1214.md` and `board\RESTART_1214.md`; its next report is #120) and your PR subscriptions. Notes: project memory `board-cards-1213l`.
 **Every hour clear issue 3222** (the waiting-work list). If it is over an hour old, dispatch `stale_work.yml`. Facts live in issue bodies, not chat.
 **Colab desk (R582, issue 3865)**: a separate PC session (thread "Run the Colab desk") that runs Colab only. Its queue is the 3865 body, which the Board edits. It reaches the Board through the coordinator. Main pins only.
 
