@@ -1811,11 +1811,13 @@ def vent(w, h, slats=5, depth=0.1, fr=0.05):
         # issue 3953 (Ryan, Dec 14: the louvre beds read as "candy-bar" stripes of flat beige light, the slats thin lines over
         # it): each slat is a dark forged blade (siron2) about 0.36 of its pitch thick, pitched 0.26 of a pitch across the recess, so face on
         # the iron covers about 0.6 of the bed and the graded ember (dark at the frame, hottest deep in the middle) shows only
-        # between the blades; the top blade still stops short of the head of the frame. The thickness follows the pitch only
-        # (Astra, R2: a floor from the frame width made the blades of a small louvre, S10's cheeks and reactor louvres, S9O's
-        # shoulders, SF3, thicker than their pitch, so they ran into each other and sealed the vent shut): face on every louvre
-        # is 0.38 of its pitch open between blades, more seen along their pitch
-        dz = pitch * 0.26
+        # between the blades. The thickness follows the pitch only (Astra, R2: a floor from the frame width made the blades of a
+        # small louvre, S10's cheeks and reactor louvres, S9O's shoulders, SF3, thicker than their pitch, so they ran into each
+        # other and sealed the vent shut): face on every louvre is 0.38 of its pitch open between blades. The blades are pitched
+        # so the open line of sight runs in from the mounted part's up side, where the battle camera is: pitched the other way a
+        # side louvre (SF3, S10's cheeks) hid its whole bed from above and showed it only from below. A deck louvre stacks fore
+        # and aft, so the beam-on battle camera sees it the same either way. The bottom blade still stops short of the frame
+        dz = -pitch * 0.26
         st_ = min(0.016, pitch * 0.18)   # the slat's half thickness
         p.add('slat%d' % i, 'body', 'siron2', prism([(depth * 0.2, [(yw, z - st_), (-yw, z - st_), (-yw, z + st_), (yw, z + st_)]),
                                                     (depth * 0.8, [(yw, z + dz - st_), (-yw, z + dz - st_), (-yw, z + dz + st_),
