@@ -28,25 +28,30 @@ CANYON_FLOOR = 0.40
 CANYON_LEDGE = 0.78  # the step halfway up each wall
 CANYON_CF = 0.60  # half width of the canyon floor
 CANYON_CM = 0.74  # half width at the ledge's outer edge (the upper wall); the lip chamfer opens it to 0.81
-CANYON_FWD = 6.20  # the hull loft's forward end, inside the bow block
 CANYON_AFT = -3.95  # the stern deck's fore face closes the canyon
 SHELL = 0.15
 BH_CANYON_TOP = CANYON_FLOOR - SHELL - 0.04  # interior bulkheads stop under the canyon floor's inner face
-BORE_ROOT = 6.30  # the trench's back wall (issue 3807)
+BORE_ROOT = 6.30  # the accelerator's rear (issue 3807): the I1 emitter's back seats on the feed manifold here
 BORE_Z = 0.72
 TRENCH = dict(w=1.30, h=0.70)  # the emitter trench mouth in the bow face, Cordon's 1.1 by 0.6 at cruiser scale
 BOW_FACE = BOW - 0.065  # the bow face; the mouth's trim frame stands proud to the bow
-BLOCK_AFT = 6.05  # the bow block (the canyon's mouth module): its aft face closes the canyon's fore end
-BLOCK_SHOULDER = 6.86  # the block's full section runs to here, then its corners chamfer to the face
-BLOCK_HALF = 1.10
-BLOCK_TOP = RIDGE + 0.05  # a hair over the ridges, so no deck faces lie in one plane
-BLOCK_UP = BLOCK_TOP - BORE_Z
-BLOCK_BELLY = -0.55  # its flat belly continues the saddle's at the nose
+# Issue 3955 (Ryan Dec 14: "it just looks like there's a little blue cap at the top of the ship"): no separate bow block. The
+# hull and its two ridges run on at the one RIDGE datum to the blunt bow face (IM5's bowframe, hegemony_IM5.py 310 to 363), and
+# the canyon runs straight into the ion trench: between FUNNEL_AFT and BORE_ROOT its stepped walls close in to the trench's
+# straight lined walls, so the open canyon and the open-roofed accelerator are one channel through the prow.
+FUNNEL_AFT = 5.95
+TRENCH_NOTCH = ((0.0, CANYON_FLOOR), (TRENCH['w'] / 2, CANYON_FLOOR), (TRENCH['w'] / 2, 0.62), (TRENCH['w'] / 2, 0.86),
+                (TRENCH['w'] / 2, RIDGE - 0.07), (TRENCH['w'] / 2 + 0.07, RIDGE))  # the canyon notch's points, in the trench
+INTERIOR_FWD = 6.08  # the bow's interior decks stop here, under the canyon floor and aft of the accelerator
+MANIFOLD = (6.00, BORE_ROOT - 0.01)  # the accelerator's feed manifold on the canyon floor (its fore face under the emitter's back)
+CB1_X = 5.42  # the forward capacitor bank's centre: its bus bars run on into the manifold
 
 # Station, half beam, deck, belly: the lower hull envelope (interior decks and frames read it; the hull's top is RIDGE).
+# Issue 3955: the prow stations carry the ridges on to the bow face, wide enough for a ridge deck beside the trench's lip.
 KEYS = (
-    (6.63, 0.99, 0.29, -0.54),
-    (6.29, 1.21, 0.35, -0.71),
+    (BOW_FACE, 1.22, 0.29, -0.50),
+    (6.63, 1.32, 0.29, -0.57),
+    (6.29, 1.42, 0.35, -0.69),
     (4.78, 1.86, 0.50, -0.86),
     (2.72, 2.52, 0.65, -1.04),
     (1.80, 2.52, 0.65, -1.04),
@@ -75,20 +80,29 @@ def section(x):
 
 
 def in_canyon(x):
-    return CANYON_AFT <= x <= CANYON_FWD
+    return x >= CANYON_AFT
+
+
+def notch(x):
+    """the canyon's port half-profile at x: the floor, the lower wall, the ledge, the upper wall, the lip. Forward of FUNNEL_AFT
+    the ledge turns into the wall and the walls close in to the trench's (TRENCH_NOTCH), reached at BORE_ROOT (issue 3955)"""
+    lip = CANYON_CM + 0.07
+    canyon = ((0, CANYON_FLOOR), (CANYON_CF, CANYON_FLOOR), (CANYON_CF, CANYON_LEDGE), (CANYON_CM, CANYON_LEDGE),
+              (CANYON_CM, RIDGE - 0.07), (lip, RIDGE))
+    t = max(0.0, min(1.0, (x - FUNNEL_AFT) / (BORE_ROOT - FUNNEL_AFT)))
+    return [(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) for a, b in zip(canyon, TRENCH_NOTCH)]
 
 
 def ring(x):
     """The hull section. In the canyon (port half from the floor's centre outward): the floor, the lower wall, the ledge, the
-    upper wall, the lip chamfer, the ridge deck, the deck-edge chamfer, the flank, the chine chamfer, the belly. Aft of it the
-    closed stern section with the deck at the ridge datum. Ring edges: canyon 5/14 ridge decks, 6/8/11/13 chamfers, 9/10 belly,
-    0 to 3 and 16 to 19 the canyon; closed 0/9 deck, 1/3/6/8 chamfers, 4/5 belly."""
+    upper wall, the lip chamfer, the ridge deck, the deck-edge chamfer, the flank, the chine chamfer, the belly; in the prow the
+    canyon's notch becomes the trench's (notch). Aft of it the closed stern section with the deck at the ridge datum. Ring
+    edges: canyon 5/14 ridge decks, 6/8/11/13 chamfers, 9/10 belly, 0 to 3 and 16 to 19 the canyon; closed 0/9 deck, 1/3/6/8
+    chamfers, 4/5 belly."""
     w, d, b = section(x)
     outer = [(w - 0.32, d), (w, d - 0.28), (w, b + 0.32), (w - 0.35, b)]
     if in_canyon(x):
-        lip = CANYON_CM + 0.07
-        half = [(0, CANYON_FLOOR), (CANYON_CF, CANYON_FLOOR), (CANYON_CF, CANYON_LEDGE), (CANYON_CM, CANYON_LEDGE),
-                (CANYON_CM, d - 0.07), (lip, d), *outer, (0, b)]
+        half = [*notch(x), *outer, (0, b)]
     else:
         half = [(0, d), *outer, (0, b)]
     return [(x, y, z) for y, z in half + [(-y, z) for y, z in reversed(half[1:-1])]]
@@ -127,114 +141,46 @@ def stations(hi, lo):
     return sorted({hi, lo, *(row[0] for row in KEYS if lo < row[0] < hi)}, reverse=True)
 
 
-def octagon(HP, x, w, h, chamfer, z, lower_scale=1):
-    return [(x, y, z + (p * lower_scale if p < 0 else p)) for y, p in HP.octa(w, h, chamfer)]
-
-
-def annulus(HP, profiles, z=0, lower_scale=1):
-    """A closed swept octagon. Profiles go along the exterior, then back through the bore."""
-    verts = [v for profile in profiles for v in octagon(HP, *profile, z, lower_scale)]
-    faces = []
-    for i in range(len(profiles)):
-        a, b = 8 * i, 8 * ((i + 1) % len(profiles))
-        faces.extend((a + j, a + (j + 1) % 8, b + (j + 1) % 8, b + j) for j in range(8))
-    return verts, faces
-
-
-def block_ring(HP, x):
-    """The bow block's octagonal section at x (R183 (1)): the canyon's mouth module, a blunt armoured block whose corners
-    chamfer in plan and profile to the bow face."""
-    full = (BLOCK_HALF, BLOCK_UP, 0.30, BORE_Z, (BORE_Z - BLOCK_BELLY) / BLOCK_UP)
-    stations = ((BLOCK_AFT, full), (BLOCK_SHOULDER, full),
-                (BOW_FACE, (BLOCK_HALF - 0.10, BLOCK_UP - 0.03, 0.24, BORE_Z, (BORE_Z - BLOCK_BELLY) / (BLOCK_UP - 0.03))))
-    for (xa, a), (xb, b) in zip(stations, stations[1:]):
-        if xa <= x <= xb:
-            t = (x - xa) / (xb - xa)
-            return octagon(HP, x, *(p + (q - p) * t for p, q in zip(a, b)))
-    return octagon(HP, x, *(stations[0][1] if x < stations[0][0] else stations[-1][1]))
-
-
-def in_block(p, pad=0.02):
-    """True where a point sits under the bow block, so hull plates there are not laid (hidden waste)."""
-    return p.x > BLOCK_AFT - pad and abs(p.y) < BLOCK_HALF + pad and p.z > BLOCK_BELLY - pad
-
-
 def bow(K, HP):
-    """Issue 3807: the blunt armoured bow face round a recessed emitter trench, the Cordon (H8),
-    Dominion (H10) and Iron Mandate (H4) family bow (R183 (1), factions.md). The spinal jacket
-    canyon (run 2) runs into the block's aft face; the trench is the canyon's mouth."""
-    import bpy
-    import bmesh
-    import kit
+    """Issue 3955: the blunt armoured bow face round a recessed emitter trench, the Cordon (H8), Dominion (H10) and Iron
+    Mandate (IM5) family bow (R183 (1), factions.md), now part of the hull: the two ridges and the flanks run on to the bow
+    face at the one RIDGE datum (IM5's bowframe), and the open canyon runs straight into the open-roofed trench, whose
+    accelerator seats on a feed manifold that the forward capacitor bank and the power trunks plug into. Never a protruding
+    barrel, never a separate block on the nose."""
     from ships.hegemony_H10 import ion_trench
 
-    xs = (BLOCK_AFT, BLOCK_SHOULDER, BOW_FACE)
-    rings = [block_ring(HP, x) for x in xs]
-    ob = K.loft_rings('H9E_bow_block', rings, 'hgrey', grp='hull')
     tw, th, tz = TRENCH['w'] / 2, TRENCH['h'] / 2, BORE_Z
-    cutters = [K.box('ion_trench_cutter', BORE_ROOT, BOW + 0.2, -tw, tw, tz - th, tz + th, 'hgrey', grp='hull'),
-               # The roof window (R287 run 2, as Cordon and Dominion): the lens reads from above.
-               K.box('ion_roof_cutter', BORE_ROOT + 0.20, BOW_FACE - 0.08, -tw + 0.06, tw - 0.06,
-                     tz + th - 0.02, 2.2, 'hgrey', grp='hull')]
-    for cutter in cutters:
-        cut = ob.modifiers.new(cutter.name, 'BOOLEAN')
-        cut.operation, cut.solver, cut.object = 'DIFFERENCE', 'EXACT', cutter
-        bpy.context.view_layer.objects.active = ob
-        bpy.ops.object.modifier_apply(modifier=cut.name)
-        bpy.data.objects.remove(cutter, do_unlink=True)
-    bm = bmesh.new()
-    bm.from_mesh(ob.data)
-    ngons = [f for f in bm.faces if len(f.verts) > 4]
-    if ngons:
-        bmesh.ops.triangulate(bm, faces=ngons)
-    bm.to_mesh(ob.data)
-    ob.data.update()
-    bm.free()
-    K.mass('Bow face round the ion trench', ob, 'pale plate',
-           note='the canyon\'s mouth module: a blunt armoured block, the trench recessed in its face (never a protruding barrel)')
+    face = BOW_FACE
+    bottom = KEYS[0][3]
+    # The muzzle's lintel: a short bridge across the trench's mouth, its top flush with the ridge decks (never above them),
+    # so the bow face frames the mouth as on Cordon and Dominion while the roof stays open behind it.
+    lintel = K.box('H9E_bow_lintel', face - 0.12, face, -tw - 0.06, tw + 0.06, tz + th, RIDGE, 'hgrey', ch=0.01, grp='hull')
+    K.mass('Bow face round the ion trench', lintel, 'pale plate',
+           note='the hull\'s own blunt bow face (the ridges and flanks run to it); this lintel bridges the trench mouth flush with the ridge decks, the roof open behind it')
     K.mark('bow_face', 'hull', ['facet', 'step', 'chamfer'])
-
-    # R540/R551: flush machined plates with engraved seams on the block's facets, clear of the
-    # roof window and of the hull the block seats into. Neon's run 1 look: the plate stations keep BLOCK_SHOULDER.
-    def keep(p, radius):
-        window = abs(p.y) < tw + 0.05 and p.z > tz + th - 0.05 and p.x > BORE_ROOT
-        buried = p.x < CANYON_FWD and abs(p.y) < section(p.x)[0] - 0.05 and p.z < RIDGE + 0.03
-        return window or buried
-
-    floors = {}
-    plate_rings = [block_ring(HP, x) for x in (BLOCK_AFT, (BLOCK_AFT + BLOCK_SHOULDER) / 2, BLOCK_SHOULDER, BOW_FACE - 0.03)]
-    acc, _ = HP.module_panels(plate_rings, range(8), pv=0.36, gap=0.022, keep=keep, floor_faces=floors,
-                              line_returns=True, unit=0.75, service_half_width=.062)
-    for material, (v, f) in acc.items():
-        if v:
-            pob = K._obj(f'H9E_bow_panels_{material}', v, f, material, grp='hull', recalc_normals=False)
-            HP.finish_wells(pob, floors[material], kit.mat('dark'))
-
-    # The mouth module's band, clear ahead of the hull's end: a trim ring with a dark seam.
-    xb = CANYON_FWD + 0.20
-    loop = [(y, z) for _, y, z in block_ring(HP, xb)]
-    tube(K, 'H9E_bow_band', xb - 0.05, xb + 0.05, offset_loop(loop, 0.045), offset_loop(loop, -0.04), 'htrim')
-    tube(K, 'H9E_bow_bandseam', xb - 0.015, xb + 0.015, offset_loop(loop, 0.058), offset_loop(loop, -0.04), 'hgrey2')
 
     # The bow face's armour: machined plates round the trench mouth and a trim frame on the mouth
     # (the Cordon pattern at cruiser scale). The frame's face is the ship's bow. Below the mouth
     # (Neon's run 1 look: no blank proud slabs) two recessed intake grilles in flush seamed panels.
-    face = BOW_FACE
     for k, (y0, y1, z0, z1) in enumerate((
             (-tw - 0.08, tw + 0.08, tz - th - 0.30, tz - th - 0.045),
             (tw + 0.045, tw + 0.25, tz - th + 0.02, tz + th - 0.02),
             (-tw - 0.25, -tw - 0.045, tz - th + 0.02, tz + th - 0.02))):
         K.box(f'H9E_bowplate_{k}', face - 0.02, face + 0.05, y0, y1, z0, z1, 'hpanel', ch=0.015, grp='hull')
     ID = HP.load_identity()
-    zc = (BLOCK_BELLY + 0.10 + tz - th - 0.34) / 2
+    zc = (bottom + 0.10 + tz - th - 0.34) / 2
     seams = {'hgrey': ([], []), 'hpanel': ([], [])}
     for side in (1, -1):
         ID.recessed_louver_bank(K, 'H9E_bow_grille_%s' % ('p' if side > 0 else 's'), (face, side * 0.34, zc),
                                 (0.0, 1.0, 0.0), (1.0, 0.0, 0.0), 0.48, 0.20, slats=6, depth=0.040, sink=0.024,
                                 slat_deg=32.0, spine=False, scale=1.0)
-        for k, (y0, y1, z0, z1) in enumerate(((0.05, 0.63, zc + 0.15, tz - th - 0.34), (0.05, 0.63, BLOCK_BELLY + 0.10, zc - 0.15))):
+        # issue 3955: the prow is the hull's full width now, so the face's cheeks outside the mouth's side plates carry
+        # flush seamed plates too (Neon's run 1 look: no blank face)
+        w_face = KEYS[0][1]
+        cheeks = ((tw + 0.29, w_face - 0.07, 0.36, 0.80), (tw + 0.29, w_face - 0.07, -0.12, 0.32), (0.68, w_face - 0.10, -0.40, -0.16))
+        for k, (y0, y1, z0, z1) in enumerate(((0.05, 0.63, zc + 0.15, tz - th - 0.34), (0.05, 0.63, bottom + 0.10, zc - 0.15), *cheeks)):
             ya, yb = sorted((side * y0, side * y1))
-            mat = 'hpanel' if k else 'hgrey'
+            mat = 'hpanel' if k % 2 else 'hgrey'
             v, f = HP.panel_slab([(face, ya, z0), (face, yb, z0), (face, yb, z1), (face, ya, z1)], (1, 0, 0), 0.016, sink=0.012)
             o = len(seams[mat][0])
             seams[mat][0].extend(v)
@@ -246,6 +192,22 @@ def bow(K, HP):
     for side in (1, -1):
         y0, y1 = (tw, tw + 0.04) if side > 0 else (-tw - 0.04, -tw)
         K.box('H9E_bowtrim_' + ('p' if side > 0 else 's'), face, BOW, y0, y1, tz - th, tz + th, 'htrim', grp='hull')
+
+    # The accelerator's feed manifold: the trench's back is open to the canyon, so the emitter seats on a machined manifold
+    # on the canyon floor; the capacitor bank's bus bars and the two power trunks run into its aft face (IM5 item 4: the
+    # canyon's plant feeds the cannon). A trim collar and a blue charge strip read it as the cannon's breech from above.
+    m0, m1 = MANIFOLD
+    K.box('H9E_ion_manifold', m0, m1, -0.55, 0.55, CANYON_FLOOR - 0.02, tz + 0.26, 'hgrey2', ch=0.05, grp='hull')
+    K.box('H9E_ion_manifold_collar', m0 + 0.07, m0 + 0.12, -0.57, 0.57, CANYON_FLOOR - 0.02, tz + 0.28, 'htrim', ch=0.02, grp='hull')
+    K.strip('H9E_ion_manifold_charge', [(m0 - 0.004, 0.30, tz + 0.15), (m0 - 0.004, -0.30, tz + 0.15)],
+            w=0.035, t=0.012, normals=[(-1, 0, 0)] * 2, m='hblue', grp='hull')
+    for k, y in enumerate((0.094, -0.094)):
+        # the bank's own bus bars (capbank: rod at 0.18 of its width, at its cap height) carried on from its fore terminal
+        # block's face (CB1_X + 0.485) into the manifold
+        K.cyl(f'H9E_ion_busbar_{k}', (CB1_X + 0.487, y, CANYON_FLOOR + 0.295), (m0 + 0.06, y, CANYON_FLOOR + 0.295), 0.035,
+              'hmetal', n=6, grp='hull')
+    K.fitting('IM1', 'ion accelerator feed manifold', ((m0 + m1) / 2, 0, CANYON_FLOOR),
+              note='the emitter\'s seat at the canyon\'s fore end: the capacitor bus bars and power trunks enter its aft face')
 
     # The family accelerator (R287, R289): lined walls, nested capacitor rings, the broad blue
     # emitter lens at the back, an inner glow and a muzzle lip, with I1 on the one F slot.
@@ -301,8 +263,8 @@ def canyon(K, HP):
     # midships, armoured power trunks along the floor, coolant lines on the ledges.
     def organ(fid, part, x, what, kind, note, inv):
         K.organ(fid, part, (x, 0.0, CANYON_FLOOR), (0, 0, 1), fwd=(1, 0, 0), inv=inv, what=what, kind=kind, note=note)
-    organ('CB1', HP.capbank(3, 1.05, 0.52, 0.30), 5.30, 'capacitor bank (3 cells)', 'capbank',
-          'the ion cannon\'s charge bank against the trench\'s back wall: three identical cells, a bus bar to the emitter', 'capbanks')
+    organ('CB1', HP.capbank(3, 1.05, 0.52, 0.30), CB1_X, 'capacitor bank (3 cells)', 'capbank',
+          'the ion cannon\'s charge bank behind the accelerator: three identical cells, its bus bars run on into the feed manifold', 'capbanks')
     organ('CB2', HP.capbank(3, 0.95, 0.52, 0.30), 2.75, 'capacitor bank (3 cells)', 'capbank',
           'the ion cannon\'s second charge bank, between the forward bridges, on the power trunks', 'capbanks')
     organ('HX1', HP.exchanger(0.85, 0.52, 0.48, 7), -0.70, 'heat exchanger', 'exchanger',
@@ -318,7 +280,9 @@ def canyon(K, HP):
                 (xb + s_ * k, y, zb), (xb, y, zb - k), (xb, y, fb - 0.02)]
 
     bands = [j for j in JOINTS if in_canyon(j)]
-    ends = [BLOCK_AFT - 0.12] + sorted(bands, reverse=True) + [CANYON_AFT + 0.15]
+    # Issue 3955: the trunks run forward to the accelerator's feed manifold and dive into the floor at its aft face, so the
+    # power visibly reaches the cannon; the floor lights stop short of the manifold, the ledge lines where the ledge turns.
+    ends = [MANIFOLD[0] - 0.07] + sorted(bands, reverse=True) + [CANYON_AFT + 0.15]
     k = 0
     for a, b in zip(ends, ends[1:]):
         xa, xb = (a - 0.24 if a in bands else a), (b + 0.24 if b in bands else b)
@@ -337,8 +301,8 @@ def canyon(K, HP):
         if a > x_ + 0.5:
             runs.append((x_, a))
         x_ = max(x_, b)
-    if BLOCK_AFT - 0.12 > x_ + 0.5:
-        runs.append((x_, BLOCK_AFT - 0.12))
+    if FUNNEL_AFT - 0.12 > x_ + 0.5:
+        runs.append((x_, FUNNEL_AFT - 0.12))
     zl = CANYON_LEDGE + 0.11
     LEDGE_ENDS[:] = [x for run in runs for x in run]
     for k, (a, b) in enumerate(runs):
@@ -350,8 +314,8 @@ def canyon(K, HP):
             K.features[-1]['what'] = 'coolant line, %.1f long' % (b - a)
     # implant-blue floor lights along the foot of each wall (the canyon's glow from above, IM5's blue-lit spine),
     # broken at the module bands like the flank lines
-    for k, (a, b) in enumerate(zip(ends, ends[1:])):
-        xa, xb = (a - 0.20 if a in bands else a - 0.05), (b + 0.20 if b in bands else b + 0.05)
+    for k, (a, b) in enumerate(zip([MANIFOLD[0] - 0.04] + ends[1:], ends[1:])):
+        xa, xb = (a - 0.20 if a in bands else a), (b + 0.20 if b in bands else b + 0.05)
         for side in (1, -1):
             K.strip('H9E_canyonblue_%d%s' % (k, 'p' if side > 0 else 's'),
                     [(xa, side * (CANYON_CF - 0.035), CANYON_FLOOR - 0.004), (xb, side * (CANYON_CF - 0.035), CANYON_FLOOR - 0.004)],
@@ -467,7 +431,7 @@ def finish_shell(K, HP):
             tube(K, f'H9E_band_{i}_{j}', lo, hi, wind_offset(loop, 0.066), wind_offset(loop, -0.09), 'htrim')
         tube(K, f'H9E_bandseam_{i}', x - 0.038, x + 0.038,
              wind_offset(loop, 0.026), wind_offset(loop, -0.044), 'hgrey2')
-    edges = (CANYON_FWD + 0.13, *JOINTS, TRANSOM)
+    edges = (7.20, *JOINTS, TRANSOM)  # issue 3955: the forward light runs on along the prow's flank to near the bow face
     for i, (hi, lo) in enumerate(zip(edges, edges[1:]), 1):
         for side in (1, -1):
             if i == 3:
@@ -479,19 +443,22 @@ def finish_shell(K, HP):
     span = CANYON_CM + 0.09
 
     def keep(p, radius):
-        # Reserve the bow block, the bridges and every kit mount before laying plate courses.
+        # Reserve the trench and the funnel into it (its liners and the feed manifold sit there), the bridges and every
+        # kit mount before laying plate courses.
         bridge = p.z > CANYON_LEDGE - 0.12 and abs(p.y) < span and any(
             abs(p.x - xc) < BRIDGE_LEN / 2 + 0.04 for xc in BRIDGES)
         collar = (abs(abs(p.y) - 0.63) < 0.09 and abs(p.z - CANYON_LEDGE) < 0.06
                   and any(abs(p.x - x) < 0.10 + radius * 0.6 for x in LEDGE_ENDS))
-        gutter = CANYON_AFT < p.x < BLOCK_AFT and CANYON_CF - 0.09 < abs(p.y) < CANYON_CF + 0.01 and p.z < CANYON_FLOOR + 0.04
-        return (in_block(p) or bridge or collar or gutter
+        gutter = CANYON_AFT < p.x < FUNNEL_AFT and CANYON_CF - 0.09 < abs(p.y) < CANYON_CF + 0.01 and p.z < CANYON_FLOOR + 0.04
+        trench = p.x > FUNNEL_AFT - 0.06 and abs(p.y) < CANYON_CM + 0.10 and p.z < RIDGE - 0.03
+        lintel = p.x > BOW_FACE - 0.16 and abs(p.y) < TRENCH['w'] / 2 + 0.10
+        return (trench or lintel or bridge or collar or gutter
                 or any((p - c).length < r + radius * 0.6 for c, r in K.keepouts))
 
     canyon_groups = (('deck', (5, 14)), ('flank', (6, 8, 11, 13)), ('belly', (9, 10)),
                      ('canyon', (0, 1, 2, 3, 16, 17, 18, 19)))
     closed_groups = (('deck', (0, 9)), ('flank', (1, 3, 6, 8)), ('belly', (4, 5)))
-    segments = (('1', CANYON_FWD, JOINTS[0], 0.0, 0.15, canyon_groups),
+    segments = (('1', BOW_FACE, JOINTS[0], 0.03, 0.15, canyon_groups),
                 ('2', JOINTS[0], JOINTS[1], 0.15, 0.15, canyon_groups),
                 ('3a', JOINTS[1], CANYON_AFT, 0.15, 0.02, canyon_groups),
                 ('3b', CANYON_AFT - 0.001, TRANSOM, 0.02, 0.15, closed_groups))
@@ -500,6 +467,7 @@ def finish_shell(K, HP):
         steps = max(1, int((a - b) / 0.45))
         grid = set(stations(a, b))
         grid.update(a - j * (a - b) / steps for j in range(1, steps))
+        grid.update(x for x in (FUNNEL_AFT, BORE_ROOT) if b < x < a)   # the funnel's ends: the plates follow the loft's corners
         rings = [ring(x) for x in sorted(grid, reverse=True)]
         for tag, faces in groups:
             # R540/R551: the H7 and H8 register, with milled service slots whose dark
@@ -562,7 +530,7 @@ def meridian_trim(K, HP):
         sn = 'p' if side > 0 else 's'
         # Saddle deck-edge chine rails (broken at JOINTS and clear of T1/T2 turrets & H3 hatches).
         ID.chamfer_rail(
-            K, 'H9E_fs_rail_deck_%s' % sn, TRANSOM + 0.36, BLOCK_AFT - 0.02, list(JOINTS),
+            K, 'H9E_fs_rail_deck_%s' % sn, TRANSOM + 0.36, BOW_FACE - 0.14, list(JOINTS),
             [(2.43, 0.96), (5.30, 0.32)],
             lambda x, s=side: surf_deck(x, s * (section(x)[0] - 0.32 - 0.075)),
             step=0.22, w=0.115, h=0.042, sink=0.026, inlay=True, saddles=True,
@@ -571,7 +539,7 @@ def meridian_trim(K, HP):
         )
         # Upper flank bevel rails (clear of T1/T2 overhang, Q thrusters, and Dp/Ds drone bay doors).
         ID.chamfer_rail(
-            K, 'H9E_fs_rail_flank_%s' % sn, TRANSOM + 0.36, 6.18, list(JOINTS),
+            K, 'H9E_fs_rail_flank_%s' % sn, TRANSOM + 0.36, BOW_FACE - 0.16, list(JOINTS),
             [(2.43, 0.90), (5.93, 0.38), (-5.37, 0.68)],
             lambda x, s=side: surf_bevel(x, s, upper=True, frac=0.58)[:2],
             step=0.22, w=0.095, h=0.036, sink=0.024, inlay=True, saddles=True,
@@ -580,7 +548,7 @@ def meridian_trim(K, HP):
         )
         # Lower flank chine rails.
         ID.chamfer_rail(
-            K, 'H9E_fs_rail_chine_%s' % sn, TRANSOM + 0.36, 6.08, list(JOINTS), [],
+            K, 'H9E_fs_rail_chine_%s' % sn, TRANSOM + 0.36, BOW_FACE - 0.16, list(JOINTS), [],
             lambda x, s=side: surf_bevel(x, s, upper=False, frac=0.50)[:2],
             step=0.24, w=0.092, h=0.034, sink=0.024, inlay=False, saddles=True,
             saddle_pitch=1.22, band_clear=0.20, min_run=0.36,
@@ -658,6 +626,7 @@ def meridian_trim(K, HP):
                 frame_u=0.052, frame_v=0.062, ru=0.034, rv=0.038,
             )
         for tag, gx, gz, glen, gpanes in (
+            ('bow',  6.62, -0.26, 0.56, 3),   # issue 3955: the prow's flank, now the hull's own
             ('fwd',  3.45, -0.26, 0.84, 4),
             ('mid', -2.30, -0.26, 0.82, 4),
             ('aft', -4.12,  0.25, 0.52, 3),
@@ -688,13 +657,13 @@ def meridian_trim(K, HP):
 def interior(K):
     for name, lo, hi in zip(('stern', 'midships', 'bow'),
                             (TRANSOM + 0.18, JOINTS[1] + 0.09, JOINTS[0] + 0.09),
-                            (JOINTS[1] - 0.09, JOINTS[0] - 0.09, BLOCK_AFT + 0.03)):
+                            (JOINTS[1] - 0.09, JOINTS[0] - 0.09, INTERIOR_FWD)):
         K.deck(name + '_main', -0.23, lo, hi, inset=0.50)
         K.deck(name + '_service', -0.43, lo, hi, inset=0.59)
         for i, t in enumerate((0.08, 0.50, 0.92)):
             x = lo + (hi - lo) * t
             # under the canyon the frame stops below the floor's inner face, never up through the plant (Neon r2)
-            top = BH_CANYON_TOP if CANYON_AFT - 0.10 <= x <= CANYON_FWD + 0.10 else None
+            top = BH_CANYON_TOP if x >= CANYON_AFT - 0.10 else None
             K.bulkhead(f'{name}_{i}', x, inset=0.35, t=0.10, zmax=top)
         K.room(name + '_corridor', 'hcorr', lo + 0.13, hi - 0.13, -0.25, 0.25, -0.17, 0.14,
                note='pale crew corridor along the main deck')
@@ -724,20 +693,20 @@ def build(K):
         kit.MATS.setdefault(name, material)
     K.hull_sections = SECTIONS
     K.hull_rounded = False
-    # Issue 3807 run 2: one hull in two lofts that meet at the canyon's aft end: the canyon section from inside the bow block
-    # to the stern deck's fore face, then the closed stern section. Stations every 0.5 or less keep the faces near square
+    # Issue 3807 run 2: one hull in two lofts that meet at the canyon's aft end: the canyon section from the bow face (issue
+    # 3955: the prow is the hull's own, its notch the trench) to the stern deck's fore face, then the closed stern section. Stations every 0.5 or less keep the faces near square
     # for the game's death cut (memory: long sliver faces stop it splitting).
     def stations_every(hi, lo, step=0.5):
-        xs = {hi, lo, *(row[0] for row in KEYS if lo < row[0] < hi)}
+        xs = {hi, lo, *(row[0] for row in KEYS if lo < row[0] < hi), *(x for x in (FUNNEL_AFT, BORE_ROOT) if lo < x < hi)}
         n = max(1, round((hi - lo) / step))
         xs.update(hi - (hi - lo) * j / n for j in range(1, n))
         return sorted(xs, reverse=True)
-    for name, hi, lo, offset in (('H9E_saddle', CANYON_FWD, CANYON_AFT, 0.0), ('H9E_stern', CANYON_AFT, TRANSOM, -0.0005)):
+    for name, hi, lo, offset in (('H9E_saddle', BOW_FACE, CANYON_AFT, 0.0), ('H9E_stern', CANYON_AFT, TRANSOM, -0.0005)):
         shell = loft_closed(K, name, [ring(x + (offset if x == hi else 0.0)) for x in stations_every(hi, lo)], 'hgrey')
         md = shell.modifiers.new('shell', 'SOLIDIFY')
         md.thickness, md.offset, md.use_rim = SHELL, -1, True
     K.mass('Armoured saddle', K.coll.objects['H9E_saddle'], 'pale module plate',
-           note='two raised armoured ridges with the canyon cut between them (IM5), wide shoulders, pinched waist, an armoured flat belly')
+           note='two raised armoured ridges with the canyon cut between them (IM5), run on at one datum to the blunt bow face with the ion trench between them; wide shoulders, pinched waist, an armoured flat belly')
     K.mass('Stern module', K.coll.objects['H9E_stern'], 'pale module plate',
            note='the closed stern section: its deck on the ridge datum, its fore face the canyon\'s aft wall, a solid transom')
     canyon(K, HP)
@@ -755,6 +724,8 @@ def build(K):
              'R183 (1) and Neon\'s #3751 audit: Cordon, Dominion and Iron Mandate all carry the trench in a blunt bow face; the block is the canyon\'s mouth')
     K.change('3807 run 2: the raised spinal jacket and its four hoops on the deck become an armoured canyon between two raised ridges, with three low bridge decks flush with the ridge tops and the ion cannon\'s plant on its floor',
              'Ryan Dec 13: the spine did not fit how the Iron Mandate works (IM5 items 2 to 4, 10); a fourth bridge crowded the plant, so three')
+    K.change('3955: the separate bow block (narrower than the hull, a hair above the ridges, its aft wall closing the canyon) is gone; the hull and both ridges run on at the one ridge datum to the blunt bow face, the canyon closes in to the open-roofed ion trench, and the forward capacitor bank and power trunks feed the accelerator through a manifold at its back',
+             'Ryan Dec 14: "it just looks like there\'s a little blue cap at the top of the ship", and "ensure that the change to spineguard still matches how the other ships in meridian function with the ion cannon": the same ion_trench, I1 slot and blunt bow face as H8, H10 and IM5, with IM5\'s bowframe')
     K.change('Flatten the deep keel and segment the light line.', 'Picket and Cordon set the faceted belly and panel language.')
     K.change('Add launch origins to the two flush flank doors.', 'Both serve the one hangar already in the Vanguard rules.')
     K.fix('2094 run 6: the saddle and jacket plates were bare raised tiles with no milled detail, unlike Picket H7 and Cordon H8',

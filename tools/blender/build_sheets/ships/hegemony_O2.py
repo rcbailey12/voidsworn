@@ -88,6 +88,29 @@ def ring(x, inset=0.0):
     return [(x, y, z) for (y, z) in full]
 
 
+def surf(x, j, t=0.5, side=1, d=0.02):
+    """Issue 3955: a point on edge j of the port half-ring at station x (t along the edge) and the hull's outward normal there,
+    the taper along x included, so a fitting on a tapering face sits flat on it (IM5's surf, hegemony_IM5.py); side -1
+    mirrors to starboard"""
+    from mathutils import Vector
+
+    def pt(x_):
+        h = half_ring(x_)
+        a, b = h[j], h[j + 1]
+        return Vector((x_, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+    p = pt(x)
+    tx = pt(x + d) - pt(x - d)
+    h = half_ring(x)
+    te = Vector((0, h[j + 1][0] - h[j][0], h[j + 1][1] - h[j][1]))
+    nrm = te.cross(tx).normalized()
+    out = Vector((0, -te.z, te.y))   # the half-ring runs clockwise in (y, z): outward is the edge turned a quarter to its left
+    if nrm.dot(out) < 0:
+        nrm = -nrm
+    if side < 0:
+        p = Vector((p.x, -p.y, p.z)); nrm = Vector((nrm.x, -nrm.y, nrm.z))
+    return p, nrm
+
+
 def hw_at(x, z, inset=0.0):
     """the section's half-width at height z (port side), inset by `inset`: 0 when z is outside (the outer skin only)"""
     h = half_ring(x, inset)
@@ -248,8 +271,11 @@ def build(K):
         K.thruster('Q2' + sn, tuple(p), tuple(nrm), inv='thrusters', r=0.14, note='stern attitude thruster on the upper facet')
         K.features[-1]['what'] = 'attitude thruster, two rectangular nozzles'
         for i, x in enumerate((4.3, 3.95, 3.6)):
+            # Issue 3955: seated on the tapering bow band's own normal, 0.06 under its top (IM5's surf), never +Y off a
+            # tapering face (each box stair-stepped out of the hull, its fore corner proud)
             h = half_ring(x)
-            K.slit('W%d%s' % (i + 1, sn), (x, side * (h[5][0] + 0.05), h[5][1] - 0.06), (0, side, 0), 0.22, 0.06, inv='windows', note='blue-white window of the crew deck')
+            p, nrm = surf(x, 5, 0.06 / (h[5][1] - h[6][1]), side)
+            K.slit('W%d%s' % (i + 1, sn), tuple(p + nrm * 0.01), tuple(nrm), 0.22, 0.06, inv='windows', note='blue-white window of the crew deck')
         for i, x in enumerate((1.8, 1.0, -1.2, -3.2)):
             K.hatch('H1%d%s' % (i, sn), (x, side * (st_at(x)[1] + 0.004), -0.2), (0, side, 0), 0.3, 0.13, inv='hatches', up=(0, 0, 1),
                     note='flank hatch on the band: stores and crew access to the holds')

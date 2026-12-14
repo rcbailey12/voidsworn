@@ -286,6 +286,35 @@ def ion_trench(K, root, depth, w, h, coils=6, r=0.35, open_roof=False):
                            muzzle=[tuple(m[1]) for m in fd['muzzles']], normal=(1, 0, 0), fixed=True, inv=['ion_trench']))
 
 
+def surf(x, j, t=0.5, side=1, d=0.02):
+    """Issue 3955: a point on edge j of the port half-ring at station x (t along the edge) and the hull's outward normal there,
+    the taper along x included, so a fitting on a tapering face sits flat on it (IM5's surf, hegemony_IM5.py); side -1
+    mirrors to starboard"""
+    from mathutils import Vector
+
+    def pt(x_):
+        h = half_ring(x_)
+        a, b = h[j], h[j + 1]
+        return Vector((x_, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+    p = pt(x)
+    tx = pt(x + d) - pt(x - d)
+    h = half_ring(x)
+    te = Vector((0, h[j + 1][0] - h[j][0], h[j + 1][1] - h[j][1]))
+    nrm = te.cross(tx).normalized()
+    out = Vector((0, -te.z, te.y))   # the half-ring runs clockwise in (y, z): outward is the edge turned a quarter to its left
+    if nrm.dot(out) < 0:
+        nrm = -nrm
+    if side < 0:
+        p = Vector((p.x, -p.y, p.z)); nrm = Vector((nrm.x, -nrm.y, nrm.z))
+    return p, nrm
+
+
+def bow_window(x, side):
+    """where the W1 to W3 crew windows sit: on the flank band (edge 5), 0.13 under its top, with the band's tapered normal"""
+    h = half_ring(x)
+    return surf(x, 5, 0.13 / (h[5][1] - h[6][1]), side)
+
+
 def build(K):
     import bpy
     import kit as _k
@@ -484,8 +513,10 @@ def build(K):
         K.thruster('Q3' + sn, (-7.75, side * (RY + RHW), 0.42), (0, side, 0), inv='thrusters', r=0.26, note='stern attitude thruster on the rail\'s outer flank')
         K.features[-1]['what'] = 'attitude thruster, two rectangular nozzles'
         for i, x in enumerate((8.9, 8.2, 7.5)):
-            h = half_ring(x)
-            K.slit('W%d%s' % (i + 1, sn), (x, side * (h[5][0] + 0.035), h[5][1] - 0.13), (0, side, 0), 0.4, 0.09, inv='windows',
+            # Issue 3955: seated on the tapering flank band's own normal, 0.13 under its top (IM5's surf), never +Y off a
+            # tapering face (each box stair-stepped out of the hull, its fore corner proud)
+            p, nrm = bow_window(x, side)
+            K.slit('W%d%s' % (i + 1, sn), tuple(p + nrm * 0.01), tuple(nrm), 0.4, 0.09, inv='windows',
                    note='blue-white window of the forward crew decks')
         for i, x in enumerate((-1.6, -4.3)):
             K.slit('W%d%s' % (i + 4, sn), (x, side * (RY + RHW + 0.004), -0.55), (0, side, 0), 0.5, 0.09, inv='windows', note='blue-white window of the rails\' crew decks')
@@ -757,9 +788,9 @@ def build(K):
 
         # Dress existing crew windows W1..W5 with matching architectural brows, sills, and compact bay-lintel framing.
         for i, wx in enumerate((8.9, 8.2, 7.5)):
-            hw_ = half_ring(wx)
+            p, nrm = bow_window(wx, side)   # issue 3955: the surround follows its window onto the tapering band
             FS.dress_window_cluster(K, 'H10_fs_trim_win_W%d%s' % (i + 1, sn),
-                                    (wx, side * (hw_[5][0] + 0.035), hw_[5][1] - 0.13), (0, side, 0), (0, 0, 1),
+                                    tuple(p + nrm * 0.01), tuple(nrm), (0, 0, 1),
                                     0.40, 0.09, frame_proud=0.060, sink=0.055, lintel_ext=0.032, mullions=False,
                                     frame_u=0.036, frame_v=0.036, ru=0.038, rv=0.036)
         for i, wx in enumerate((-1.6, -4.3)):
