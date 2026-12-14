@@ -680,7 +680,7 @@ def _furnace_vertex(o):
 def glow_vertex(o):
     """the per-vertex inputs of a light on the map that is not an engine bell (shared bake_engine_glow calls this): colour
     attribute ps_glow R the height up a spire (0 its root, 1 its tip), G the light's own random, B the place out along a fin (0
-    at the spire's column, 1 at the fin's edge); for sun_window: R pane v_local (0 sill, 1 visor), G per-pane lighting seed,
+    at the spire's column, 1 at the fin's edge), A fore and aft along the spire (issue 3953); for sun_window: R pane v_local (0 sill, 1 visor), G per-pane lighting seed,
     B pane u_local (0..1 across each pane), A lamp mode (1 Hearth approach lamp, 0 flank viewport); for a furnace bed (issue
     3953): R across the face's short side, G the bed's random, B along its long side; float attribute ps_kind
     1 a radiator spire's fins, 2 a gun bore, turret lens or turret radiator fin, 3 a Sunward armored window or lamp pane,
@@ -716,6 +716,9 @@ def glow_vertex(o):
         col[:, 0] = (W[:, 2] - W[:, 2].min()) / max(float(W[:, 2].max() - W[:, 2].min()), 1e-6)
         cy = (W[:, 1].max() + W[:, 1].min()) / 2; ry = max(float(np.abs(W[:, 1] - cy).max()), 1e-6)
         col[:, 2] = np.abs(W[:, 1] - cy) / ry          # B: out along the fin from the spire's column (0) to the fin's edge (1)
+        # A (issue 3953): fore and aft along the spire (0 aft end, 1 fore end), so the core cools toward its iron posts and a
+        # core seen side on (B 1 the whole face, the open-fin carrier stacks) is never one flat orange band
+        col[:, 3] = (W[:, 0] - W[:, 0].min()) / max(float(W[:, 0].max() - W[:, 0].min()), 1e-6)
         if o.get('ps_close') is None: o['ps_close'] = 'spire'
     else:
         col[:, 0] = .5
@@ -747,7 +750,10 @@ ENGINE_GLOW = dict(kind='engine', zones=('glow', 'ember'), disc=('glow',), plug=
 # .45), the fins cool less toward their edges (.50, was .80), less fin-to-fin flicker (.15, was .30) and less striping (.06,
 # was .12). The mean lit level of a spire rises about 1.5 times (.49 to .73 of the peak). Every Sunward spire takes it.
 SPIRE = dict(curve=.9, edge=.50, bright=(.94, 1.0), flicker_scale=90.0, flicker=.15, root=.70, bar_pitch=.0045, bar_gap=(.55, .80),
-             gap_dark=.06)
+             gap_dark=.06, ends=(.40, 1.0, .62))
+# issue 3953 (Ryan, Dec 14: "single note patches of orange"): ends, the core's fore-and-aft cooling: from ends[0] of the half
+# length out to the end the core loses up to ends[2] of its heat, hottest mid-length, charred toward the iron posts (the slatted
+# spires hide most of their core's ends behind the posts, so their front view keeps R347's level)
 
 
 def node_sep(nt, vec, H):
@@ -946,6 +952,8 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     sx = node_sep(nt, tc.outputs['Object'], H)
     q = math_(nt, 'MULTIPLY', math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', math_(nt, 'FRACT', math_(nt, 'DIVIDE', sx, S_['bar_pitch'])), .5)), 2.0)
     lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, q, S_['bar_gap'][0], S_['bar_gap'][1]), S_['gap_dark'])))
+    ea = math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', math_(nt, 'MULTIPLY', a, 2.0), 1.0))
+    lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, ea, S_['ends'][0], S_['ends'][1]), S_['ends'][2])))
     fl = H['noise'](tc.outputs['Object'], S_['flicker_scale'], 0, .5)      # fin by fin
     lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, fl, .35, .70), S_['flicker'])), clamp=True)
     spire = mulc(nt, scol, lvl)
