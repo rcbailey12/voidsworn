@@ -319,6 +319,7 @@ headless|scenes/battle/test/skill_target_picker_test.gd|-|-|issues 1870 and 2206
 headless|scenes/battle/test/click_after_camera_move_test.gd|-|-|issue 1124: releases pick the current camera ray; HUD clicks and drags do not pick
 headless|scenes/battle/test/armed_preview_test.gd|-|-|issue 1747: arming flak keeps the planned Burn and fire preview and Enter fires the planned gun
 headless|scenes/battle/test/volley_preview_test.gd|-|-|issue 1144: target preview against actual seeded volleys, including the planned hex, shared shield routing and low-odds landed-hit routing
+headless|tools/ci/test/planned_flank_forecast_check.gd|-|-|issue 3872: Sunward two-hex flank damage in the forecast and pinned card, plus distinct movement rules on a mixed terrain board
 headless|scenes/battle/test/danger_revision_test.gd|-|-|issue 1124: knocking a gun out in place refreshes danger hatching, badges and the threat map
 headless|scenes/battle/test/hover_wait_check.gd|-|-|issue 1433: mouse handlers never wait on the threat worker after a move (under 50 ms); a click while it computes is queued once and played when the result lands; a retired battle publishes nothing
 headless|main/test/title_settings_test.gd|-|-|issue 1124: title settings buttons update their labels, persist and apply each press in the isolated user folder; a volume drag saves once when it ends (issue 1559 item 23)
@@ -348,6 +349,7 @@ headless|main/test/quick_battle_settings_check.gd|-|--seed 1001 --fac hegemony -
 headless|scenes/battle/test/movement_flight_check.gd|-|-|issue 505 flown movement: ends on the rules hex and facing, no roll, no heading jump, slides hold heading, burn, coast and retro jets, turning jets start and stop turns, weight past battleship
 headless|ui/campaign/test/map_key_halo_test.gd|-|-|issue 678: the campaign map's Map key and Save and quit carry the dark halo, 4.5 to 1 over any backdrop at 1080 and 1440; the same buttons off the chart are unchanged
 headless|ui/campaign/test/map_input_check.gd|-|-|issue 1801: map hit areas, route picks, scroll and double-clicks, keyboard inspection, drag cancellation, and focus and input behind campaign drawers and dialogs
+headless|ui/campaign/test/campaign_map_d2_3809_check.gd|userdir|-|issue 3809: the D2 map column never covers a stop, rows show only name, fight and risk, reward; Hide fleet folds and is remembered; the Hunter callout shows only over his stop and leaves the pick alone
 headless|ui/campaign/test/rock_finish_2029_test.gd|-|-|issue 2029: the map's region rock fields use all three rock finishes by a stable rule (finish_of), with positions and counts unchanged
 headless|ui/campaign/test/desk_polish_2029_test.gd|-|-|issue 2029 items 2 to 5: the Run options drawer is solid with a dimmed page, the test switch is labelled Experimental mode and still works, Decommission sits apart and asks first (names the ship and the credits), admiral quotes take the faction accent
 headless|ui/campaign/test/desk_ad4_3891_check.gd|-|-|issue 3891: the Admiral Desk to Ryan's AD-4 pick on the Tier 3 kit: for every faction and admiral at 1080 Normal and 130%, kit tabs and tiles with only the picks lit, the identity dossier with the 1:1 painted portrait, Command in a recess, Mastery on the kit's level gauge (one recessed cell per level, earned levels filled) and bench line, the fleet recess with one silhouette per ship over the hex floor, no scroll, FACTION clear of the top edge (run 2); the dossier lock-in is instant under Reduce Motion and never replays on a redraw
@@ -376,6 +378,7 @@ gpu|render/test/door_check.gd|-|-|issue 1543: the installed C14 (B22_11) launch 
 gpu|fx/test/death_debris_hull_probe.gd|-|-|issue 3064 done-when: death_debris_hull_check on the built V16_37 and I15_11 (every debris body wears its own hull, generic=0); needs the built ship files
 gpu|campaign/test/debrief_mock_shots.gd|-|{out}|debrief mock screenshots for issue 92 (still open): needs a window
 gpu|campaign/test/heat_ui_shots.gd|-|{out}|run setup Heat card screenshots: needs a window
+gpu|ui/campaign/test/map_d2_shots.gd|-|{out} 1920x1080|issue 3809: campaign map D2 pictures (normal, fleet hidden, Hunter callout); needs a window (run again with 2560x1377)
 gpu|campaign/test/nem_col4_shots.gd|-|{out}|issue 1175: the orders rail with a column 4 shipyard holding the Nemesis meeting and the flagship stop with its objective and board; needs a window, draws no ship
 gpu|campaign/test/retreat_map_1480_shots.gd|-|{out}|issue 1480 RET-1: the map after a real retreat, the fleet back on the stop it jumped from and the fight still on the map; needs a window and the built hulls
 gpu|campaign/test/nem_panel_shots.gd|-|{out} --no-tips|Nemesis panel screenshots (issue 122): needs a window

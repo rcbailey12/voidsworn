@@ -356,6 +356,28 @@ Double-clicking a map stop flies the fleet there (Ryan, Nov 23 2026: "Yes double
 This is PR 1810's behaviour; a single click still selects the stop and shows its briefing. Any change to map input, and any
 merge of main into a map branch, keeps the double-click fly.
 
+### The campaign map: D2 left column (Ryan, Dec 7 2026, issues 3224, 3275, 3809)
+
+Ryan picked D2 on Dec 7 22:30 UTC ("agree on d2"), after his C1, C2 and C3 notes: C1's left layout with the sector header
+and a bottom-left route list, C2's fleet block with a hide control, C3's clean open right side, the Hunter only when he
+matters. Concepts: `docs/shots/issue-3275-codex/campaign_map_D2*.png`. The build (issue 3809):
+- Left column 540 design px. The sector header (sector strip with "JUMP N OF M", region, holder, "This sector: ..."
+  condition) sits on a soft scrim with no card (R578 check 4). YOUR FLEET is one raised block (silhouette, name, thin hull
+  bar, hull figures) with Refits and a framed Hide fleet control; hidden it keeps only "YOUR FLEET (N)" and Show fleet. The
+  choice is remembered in `user://campaign_map.json` (`fleet_hidden`).
+- Open map between the fleet and the route block. The route block sits lower left: a NEXT JUMP line with Route details,
+  then one raised row per jump with only its number, name, a fight and risk line (kind and the map's danger band, with
+  pips) and a reward line, then the Jump button. The picked row has an ivory left bar and ivory number, never an orange
+  outline; the map's numbered markers are ivory too. Ember stays on the Jump button.
+- The Hunter: a red diamond over his stop on the map and on his route row; pointing at his stop (or the diamond) shows a
+  small callout (HUNTER, his name, what the stop is) that never changes the picked jump. The column's Hunter strip (name,
+  hunt clock, Dossier) shows only when a next jump meets him or his strike is coming; the Dossier is always in the Map key.
+- Frames and motion come from the Tier 3 kit (`t3_kit.gd`, IDENTITY for the jump map) through one adapter,
+  `godot/ui/campaign/map_frames.gd`: kit frames on the fleet and route blocks, kit order wells with the held press on the
+  route rows, a kit key for Hide fleet, `enter` once per arrival and the kit's shutter (`leave`) when the fleet folds.
+  Reduce Motion makes both instant. Only the ivory pick bar, ivory markers, Hunter callout and header scrim are the map's.
+- Check: `godot --headless --path godot --script res://ui/campaign/test/campaign_map_d2_3809_check.gd`.
+
 ### Council picks: title, fonts, flagship pick, rival lines (R436, issues 1401 to 1407)
 
 Ryan picked these from the Council triage sheet on Nov 23 2026 (board/review_1123/council/PICKS.md).

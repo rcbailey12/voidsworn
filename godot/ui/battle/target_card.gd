@@ -780,7 +780,10 @@ func _layout_pinned_card() -> void:
 				var is_best := bool(wo.get("best", false)) or bool(wo.get("armed", false))
 				_add_item(pad, cy, _trim(wlabel, f_med, 17.0, name_room), f_med, 17.0, TEXT, "weapon")
 				_add_right(pad + inner_w, cy, pct_str, f_num, 17.0, EMBER if is_best else TEXT, "weapon_pct")
-				var tip_w := "%s: %d%% to hit (about %d damage)." % [str(wo.get("name", "")), hit_v, int(wo.get("dmg", 0))]
+				var tip_w := "%s: %d%% to hit" % [str(wo.get("name", "")), hit_v]
+				if wo.has("shots") and wo.has("dmg_mult"):
+					tip_w += ", %d\u00d7%d" % [wo.shots, wo.dmg_mult]
+				tip_w += " (about %d damage)." % int(wo.get("dmg", 0))
 				var why_txt := str(wo.get("why", ""))
 				if why_txt != "":
 					tip_w += "\n" + why_txt
