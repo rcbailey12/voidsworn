@@ -544,7 +544,9 @@ if ($MyInvocation.InvocationName -ne '.') {
     exit 0
   } catch {
     [Console]::Error.WriteLine("Colab review bench failed: $($_.Exception.Message)")
-    if ($_.Exception.Data['ExitCode'] -in @(128, 129)) { exit $_.Exception.Data['ExitCode'] }
+    # 126 is a GPU or disk admission hold from look_bench (issue 3921): the queue records it as gpu_wait_timeout
+    # and retries it, where a plain exit 1 would read as job_error.
+    if ($_.Exception.Data['ExitCode'] -in @(126, 128, 129)) { exit $_.Exception.Data['ExitCode'] }
     exit 1
   }
 }
