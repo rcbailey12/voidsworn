@@ -76,6 +76,99 @@ SACS = {1: ((2.5, -0.55, 0.4), (1.2, -0.32, 0.7), (-0.45, -0.52, 0.68), (-1.85, 
         -1: ((2.3, -0.4, 0.44), (0.75, -0.58, 0.7), (-0.85, -0.32, 0.62), (-2.1, -0.6, 0.38))}
 HANGING = ((1.85, 0.25, 0.38), (0.1, -0.22, 0.46), (-1.45, 0.25, 0.4))   # (x, y, radius): sacs hanging under the belly
 VENTS = ((0.0, 0.18, 0.16), (0.36, -0.16, 0.14), (-0.36, -0.16, 0.14))  # (y, z, radius) at the stern
+# issue 3938 (Ryan, R547 game light at a9b6d05c: C13 read as "separate items on top of each other", not grown like C10 to C12):
+# a broad flared carapace collar grows out of the body round the foot of each dorsal knoll and each flank sac, swept aft,
+# folded in lobes, so the dome rises out of the shell instead of standing bare where the bands stop.
+# (outer reach as a share of the dome's radius, extra reach aft as a share of that, fold lobes)
+COLLAR_DORSAL = (1.6, 0.6, 7)
+COLLAR_SAC = (1.35, 0.5, 6)
+
+
+def dome_collar(K, HP, Vector, centre, axis, x0, th0, A, Hd, frac, out_k, sweep, lobes, seed, tuck=0.12):
+    """issue 3938: grown_collar round a dome (lateral radius A, height Hd over centre along axis): the inner edge sits frac * A
+    above the hull at the dome's foot, just inside the dome's skin there"""
+    import math
+    c0 = Vector(centre); ax = Vector(axis).normalized()
+    u = Vector((1, 0, 0)) - ax * ax.x
+    u = u.normalized() if u.length > 1e-4 else ax.orthogonal().normalized()
+    v = ax.cross(u)
+    zs = []
+    for k in range(8):
+        a = 2 * math.pi * k / 8
+        p_ = c0 + (u * math.cos(a) + v * math.sin(a)) * A * 0.95
+        th = math.atan2(p_.z - (_sec(K, p_.x)[3] + _sec(K, p_.x)[4]) / 2, abs(p_.y))
+        q, _n = K.hpt(p_.x, th if p_.y >= 0 else math.pi - th)
+        zs.append((Vector(q) - c0).dot(ax))
+    z_in = min(0.55 * Hd, sum(zs) / len(zs) + frac * A)
+    r_in = 0.97 * A * max(0.05, 1 - (z_in / Hd) ** 2) ** 0.5
+    return grown_collar(K, HP, Vector, c0, ax, x0, th0, r_in, z_in, A * out_k, sweep=sweep, lobes=lobes, seed=seed, tuck=tuck)
+
+
+def _sec(K, x):
+    import kit as _k
+    return _k.sec_at(K.hull_sections, x)
+
+
+def grown_collar(K, HP, Vector, centre, axis, x0, th0, r_in, z_in, r_out, sweep=0.6, lobes=6, sink=0.05, seed=0,
+                 tuck=0.1, NA=128, NU=20):
+    """issue 3938: a flared carapace collar grown out of the hull round an organ's foot. The organ's frame: centre, axis (its
+    +Z out of the hull). The inner edge rides on the organ at r_in from its axis and z_in up it, tucked `tuck` (a share of
+    r_in) into the organ's mount; the skin flares out and down over the hull (K.hpt, its wobble included) and sinks `sink`
+    under it at r_out, reaching (1 + sweep) times as far aft. Lobes rise between fold grooves that run down the slope.
+    Returns (V, F)."""
+    import math
+    c0 = Vector(centre); ax = Vector(axis).normalized()
+    u = Vector((1, 0, 0)) - ax * ax.x
+    u = u.normalized() if u.length > 1e-4 else ax.orthogonal().normalized()
+    v = ax.cross(u)
+    p_a, _ = K.hpt(x0, th0 + 0.01); p_b, _ = K.hpt(x0, th0 - 0.01)
+    t_th = Vector(p_a) - Vector(p_b); rad = max(0.2, t_th.length / 0.02); sg = 1.0 if v.dot(t_th) >= 0 else -1.0
+    ph = 0.37 * seed; groove_a = [2 * math.pi * (k + 0.5) / lobes + ph + 0.18 * math.sin(3.1 * k + seed) for k in range(lobes)]
+
+    def hull_at(a, rho):
+        q, n_ = K.hpt(x0 + rho * math.cos(a), th0 + sg * rho * math.sin(a) / rad)
+        return Vector(q), Vector(n_)
+
+    def reach(a):
+        return r_out * (1.0 + sweep * max(0.0, -math.cos(a)) ** 1.5) * (1.0 + 0.07 * math.sin(lobes * a + 1.3 * ph))
+
+    def groove(a):
+        d = min(abs(math.atan2(math.sin(a - g), math.cos(a - g))) for g in groove_a)
+        return math.exp(-(d / (0.2 * 2 * math.pi / lobes)) ** 2)
+    rows = [-tuck] + [k / NU for k in range(NU + 1)]
+    V, F, grid = [], [], {}
+    for j in range(NA):
+        a = 2 * math.pi * j / NA
+        dr = u * math.cos(a) + v * math.sin(a)
+        p_in = c0 + ax * z_in + dr * r_in
+        h0, _n0 = hull_at(a, r_in)
+        hz = (p_in - h0).dot(ax)
+        fix = p_in - (h0 + ax * hz)
+        R = reach(a); gv = groove(a)
+        for i, s in enumerate(rows):
+            if s < 0:
+                q = p_in - dr * (r_in * tuck) - ax * (0.25 * r_in * tuck)
+            else:
+                rho = r_in + (R - r_in) * s
+                hp, hn = hull_at(a, rho)
+                f = (1 - s) ** 2 * (1 + 1.2 * s)                       # a rounded shoulder at the organ, a long root flare
+                lobe = 1.0 + 0.10 * math.sin(lobes * a + ph) - 0.42 * gv * math.sin(math.pi * min(1.0, s * 1.15))
+                h = hz * f * lobe - sink * s * s
+                d = (ax * (1 - s) + hn * s).normalized()
+                q = hp + d * h + fix * (1 - s) ** 2
+            grid[(j, i)] = len(V); V.append(tuple(q))
+    for j in range(NA):
+        for i in range(len(rows) - 1):
+            F.append((grid[(j, i)], grid[(j, i + 1)], grid[((j + 1) % NA, i + 1)], grid[((j + 1) % NA, i)]))
+    return V, F
+
+
+def collar_mesh(parts):
+    """issue 3938: the collars merged into one sheet (one hull detail)"""
+    V, F = [], []
+    for (v_, f_) in parts:
+        o = len(V); V += v_; F += [tuple(x + o for x in f) for f in f_]
+    return V, F
 
 
 def build(K):
@@ -241,7 +334,33 @@ def build(K):
     # clusters move from the lower flanks to the strip of belly the bands leave open
     # Ryan, Nov 20 4:18 PM CT ("cover the chorus ships in armor almost everywhere"): the bands now wrap to the keel (the kit
     # default plates.WRAP), the belly clusters are gone, and C13 takes the kit's close_gaps like every other hull
-    plates.armadillo(K, _k, 3.75, -2.35, seed=1343, band=0.46, lap=1.45, thick=0.075,
+    if grown:
+        # issue 3938: the grown collars round the dorsal knolls (W2, W3 and the spine bed SB1) and the flank sacs, laid before
+        # the bands so the shell breaks round each collar's foot and the collar carries the carapace up onto its dome
+        cparts = []
+        for fid, slot, mouth, aim, r, rk, ns in GLANDS:
+            if slot != 'T':
+                continue   # W1 sits in the nose bulb (its issue 3828 r4 pass stays as it is)
+            a = Vector(aim).normalized(); L_ = 0.95
+            c_ = Vector(mouth) - a * L_ + a * (L_ * 0.98 - rk * 0.92)   # the knoll's centre (parts.spinal, style 'gland')
+            th_ = math.atan2(c_.z - sum(_k.sec_at(HULL, c_.x)[3:5]) / 2, abs(c_.y))
+            cparts.append(dome_collar(K, HP, Vector, c_, a, c_.x, th_ if c_.y >= 0 else math.pi - th_, rk * 1.1, rk * 0.92, 0.30,
+                                      COLLAR_DORSAL[0], COLLAR_DORSAL[1], COLLAR_DORSAL[2], seed=int(fid[1:])))
+        sb_pos, sb_nrm = K.hpt(-1.55, math.pi / 2 + 0.18, out=-0.12)
+        cparts.append(dome_collar(K, HP, Vector, sb_pos, sb_nrm, -1.55, math.pi / 2 + 0.18, 0.58 * 1.02, 0.58 * 0.9, 0.28,
+                                  COLLAR_DORSAL[0] * 0.95, COLLAR_DORSAL[1], COLLAR_DORSAL[2], seed=7))
+        for side in (1, -1):
+            for i, (x, th, rr) in enumerate(SACS[side]):
+                pos, nrm = K.hpt(x, side_th(th, side), out=0.0)
+                cparts.append(dome_collar(K, HP, Vector, pos, nrm, x, side_th(th, side), rr * 1.12, rr * 1.12 * 0.98, 0.30,
+                                          COLLAR_SAC[0], COLLAR_SAC[1], COLLAR_SAC[2], seed=20 + 2 * i + (side > 0), tuck=0.16))
+        cv = collar_mesh(cparts)   # the folds are sculpted into the collar; a dark seam line laid in them read as a crack
+        K.hull_detail('grown_collar_carapace', cv, 'carapace', inv='skin_folds', kind='welt', subs=['welt'])
+        K.change('Grown carapace collars round the dorsal knolls (W2, W3, the spine bed) and the eight flank sacs: broad flared shoulders swept aft, '
+                 'folded in lobes, growing out of the body up onto each dome; the bands break round their feet',
+                 'issue 3938 (Ryan, R547 game light at a9b6d05c): C13 read as separate items stuck on top of each other, not grown together like C10 to C12; '
+                 'the domes stood bare where the armadillo bands stopped. Built in this sheet only (R584): the shared Chorus kit is untouched, so the approved C11, C12 and CS1BA2 stay current')
+    plates.armadillo(K, _k, 3.75, -2.35, seed=1343, band=0.46, lap=1.45, thick=0.075, keep=('grown_collar',) if grown else (),
                      note='armadillo bands of grown chitin wrapping the body down to the keel, lips aft; broken round the glands, spine bed, sacs and siphons; hide rolled at the edges')
     plates.dome_caps(K, _k, caps, seed=1345, flat=True,
                      note='flat grown chitin caps over the flank sacs, two rings of thin plates lying close, the bile slits open at each crown (round G)')
