@@ -195,8 +195,9 @@ func _run() -> void:
 			if str(x[0]) == "−7 hull":
 				num = float(x[1])
 		_check(absf(num - float(L["now"])) < 0.001, "A: the hull number rises on the hit (at %.3f, hit %.3f)" % [num, float(L["now"])])
-		_check(bool(L["ring"]) and (L["col"] as Color).is_equal_approx(Battle.AIM_RING),
-			"A: the enemy's target is ringed in the danger colour while the volley plays")
+		# Issue 3370 run 4 (R570): the victim is marked by hex highlight and brackets, never a danger ring.
+		_check(not (bool(L["ring"]) and (L["col"] as Color).is_equal_approx(Battle.AIM_RING)),
+			"A: the enemy's target gets no danger ring while the volley plays (hex highlight and brackets instead)")
 		_check(str((L["aim"] as Dictionary).get("t", "")) == t and str((L["aim"] as Dictionary).get("a", "")) == a,
 			"A: the volley names its attacker and target (aim %s)" % str(L["aim"]))
 	_check(int(r["lands_at_end"]) == 0 and not (r["aim_after"] as Dictionary).is_empty(),

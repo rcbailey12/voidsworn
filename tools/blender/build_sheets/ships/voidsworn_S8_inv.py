@@ -68,7 +68,7 @@ STRUCTURE = {'bow/top': 4, 'bow/side': 2, 'mid/top': 8, 'mid/side': 5, 'stern/to
 STRUCTURE_NOTE = ('S8 sheet: bow, the two fork blades, the slot between them and the centre strip; midships, the body, the two gun rows, the four '
                   'turret domes and the centre strip; stern, the body, the radiator bank (two halves), the lit block, the two drums and bells')
 LEFT_PLAIN = [
-    'Frost-white markings, the half-sun crest, chalked names, soot and wear: surface texture, painted by the Sunward paint stack (a later job, '
+    'Frost-white markings, chalked names, soot and wear: surface texture, painted by the Sunward paint stack (a later job, '
     'paint_direction_2026_11/sunward.md), not modelled.',
     'The escort beside the flagship in the beauty is its own ship (a later fleet brief), not part of this hull.',
 ]

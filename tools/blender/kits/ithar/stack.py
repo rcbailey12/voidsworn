@@ -222,6 +222,66 @@ NACRE = dict(streaks=46.0, along=2.2, deep=lin((188, 172, 174), PEARL_LIFT), bri
              streak_gain=1.0, strand_gain=0.40, silver=(0.80, 0.82, 0.86), silver_gain=0.55)
 
 
+# Issue 3836 (GL1 at 0.016 against the 0.020 albedo floor on Colab's 4096 bake): the strands and NACRE streaks are sized
+# across each ribbon (gw_across), so on a narrow-ribboned ship like the GL1 lancet they fall under one texel of the 1024
+# measure and average out, and kit parts (torpedo cradle, shard mount) carry no gw_across at all, so their pearl baked one
+# flat tone (0.001). Round 2 (Neon FIX FIRST on 4189a310, contrib/neon/reviews/look_3836_pearl_r1.md): no isotropic
+# blotches and no darkened frost. Round 3 (Neon r2 on 05d2a9d9: ship-x streaks cut obliquely across curved canes on GV2,
+# GW4 and GA1): the satin shell's nacre gets streaks drawn along each ribbon's own length (RIBBON_STREAK, gw_along and
+# gw_across; round 4, Neon r3: few cells along and more across, so they run parallel to the ribbon and stay over a texel), plus faint fine streaks along the ship (STREAK,
+# tone 0.3) that also reach kit parts without the ribbon attributes; both held off combed canes (keep, R572). The frost
+# bands go milky (toward NACRE bright, never darker), lose their prism pits on G3s (R572) and frost as one even band with
+# no facet dots (the dotted facet mask baked rows of dark flecks into the roughness), and their pitch follows the
+# ship's world length (ETCH pitch was set on the 26-unit Ark), clamped to FROST_PITCH. The silver wire (gw_silver) was one
+# flat bright tone; its existing twist noise now shades it a little along each wire. Cloud 2048 x4 on GL1: 0.019 to 0.028.
+RIBBON_STREAK = dict(across=3.0, along=2.0, tone=1.0, detail=2.0)     # noise cells across the -1..1 width, and along 0..1
+STREAK = dict(across=170.0, along=4.0, tone=0.3, detail=2.0)
+SILVER_TWIST_TONE = 0.5         # the silver wire's twist tone, down to 0.70 of its base at the darkest turn
+FROST_SATIN_ROUGH = 0.5          # share of the frost's added roughness on the satin shell's even band
+FROST_PITCH = dict(ref_length=26.0, lo=0.040, hi=0.12)
+
+
+def frost_pitch():
+    """the etched frost band pitch in ship lengths: ETCH pitch on the 26-unit Ark, the same world spacing on smaller
+    hulls, clamped to FROST_PITCH lo..hi"""
+    try:
+        import bpy
+        length = float(bpy.context.scene.get('r209_length_world', 0))
+    except Exception:
+        length = 0.0
+    if length <= 0:
+        return ETCH['pitch']
+    F = FROST_PITCH
+    return min(F['hi'], max(F['lo'], ETCH['pitch'] * F['ref_length'] / length))
+
+
+def ribbon_streaks(c, across, along, keep):
+    """streaks drawn along each ribbon's own length (gw_along 0..1, gw_across -1..1), so the grain follows curved canes
+    (-0.5..0.5, times keep); zero on a surface without the ribbon attributes (kit parts read gw_along and gw_across 0)"""
+    from paint3 import node
+    nt = c.nt
+    R = RIBBON_STREAK
+    v = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(_m(nt, 'MULTIPLY', along, R['along']), v.inputs[0])
+    nt.links.new(_m(nt, 'MULTIPLY', across, R['across']), v.inputs[1])
+    nt.links.new(_m(nt, 'MULTIPLY', c.x, 3.0), v.inputs[2])            # neighbouring ribbons at one station differ a little
+    n = node(nt, 'ShaderNodeTexNoise'); n.inputs['Scale'].default_value = 1.0; n.inputs['Detail'].default_value = R['detail']
+    n.inputs['Roughness'].default_value = 0.5; nt.links.new(v.outputs[0], n.inputs['Vector'])
+    has = _m(nt, 'GREATER_THAN', _m(nt, 'ADD', _m(nt, 'ABSOLUTE', across), _m(nt, 'ABSOLUTE', along)), 1e-4)
+    return _m(nt, 'MULTIPLY', _m(nt, 'MULTIPLY', _spread(nt, n.outputs['Fac']), keep), has)
+
+
+def cane_streaks(c, keep):
+    """fine streaks running along the ship (-0.5..0.5, times keep): long in x, narrow round the hull"""
+    from paint3 import node
+    nt = c.nt
+    mp = node(nt, 'ShaderNodeMapping'); nt.links.new(c.pos, mp.inputs['Vector'])
+    mp.inputs['Scale'].default_value = (STREAK['along'], STREAK['across'], STREAK['across'])
+    n = node(nt, 'ShaderNodeTexNoise'); n.inputs['Scale'].default_value = 1.0; n.inputs['Detail'].default_value = STREAK['detail']
+    n.inputs['Roughness'].default_value = 0.5; nt.links.new(mp.outputs[0], n.inputs['Vector'])
+    return _m(nt, 'MULTIPLY', _spread(nt, n.outputs['Fac']), keep)
+
+
 def nacre(nt, col, across, along, line):
     """satin pearl colour with nacre streaks along each strand and a cool silver edge line (NACRE)"""
     from paint3 import node
@@ -720,21 +780,28 @@ def surface_layers(c, zone, tiles):
                _m(nt, 'MULTIPLY', _m(nt, 'MULTIPLY', rip.outputs['Fac'], keep), .065 if satin_shell else RELIEF['pearl_ripple']))
         h = _m(nt, 'ADD', h, _m(nt, 'MULTIPLY', line, RELIEF['silver_line']))
         rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _spread(nt, rip.outputs['Fac']), .075 if satin_shell else RELIEF['pearl_rough']))
+        if satin_shell:             # issue 3836: fine cane-flow streaks along the ship, never on combed canes (STREAK)
+            v = _m(nt, 'ADD', _m(nt, 'MULTIPLY', ribbon_streaks(c, across, along, keep), RIBBON_STREAK['tone']),
+                   _m(nt, 'MULTIPLY', cane_streaks(c, keep), STREAK['tone']))
+            col = _mix(nt, col, NACRE['deep'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, -2.0), 0.0))
+            col = _mix(nt, col, NACRE['bright'], _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', v, 2.0), 0.0))
         if contrast:
             # Clean optical depth where ribbons overlap (cool pearl crevice shadow, no wear or grime) plus strand sheen contrast.
             overlap = math_(nt, 'SUBTRACT', 1.0, ramp(nt, c.ao, 0.40, 0.96))
             col = mixc(nt, col, (0.50, 0.48, 0.56), math_(nt, 'MULTIPLY', overlap, 0.34))
             rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', _m(nt, 'SUBTRACT', 0.5, height), 0.06))
         if zone == 'gw_pearl':     # the scale cue (issue 2409): prism etching on the shell; the lance stays smooth
-            eh, emask = etching(nt, c.x, across, etched=variant == 'G3')
+            eh, emask = etching(nt, c.x, across, etched=variant == 'G3', pitch=frost_pitch() if satin_shell else None,
+                               smooth=satin_shell)
             eh, emask = _m(nt, 'MULTIPLY', eh, keep), _m(nt, 'MULTIPLY', emask, keep)
-            if satin_shell and variant == 'G3':
-                eh = _m(nt, 'MULTIPLY', eh, .45)  # Keep cut prisms without the sharp specular grain.
+            if satin_shell:
+                eh = _m(nt, 'MULTIPLY', eh, 0.0)  # issue 3836 round 2: no prism pits on the satin shell (R572)
             h = _m(nt, 'ADD', h, eh)
             etch_tint = 0.08 if contrast or variant == 'G3' else ETCH['tint']
             etch_rough = 0.14 if contrast or variant == 'G3' else ETCH['rough']
-            col = _mix(nt, col, L['iris'][3], _m(nt, 'MULTIPLY', emask, etch_tint))
-            rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', emask, etch_rough))
+            # issue 3836 round 2: on the satin shell the frost scatters milky (NACRE bright), never darker
+            col = _mix(nt, col, NACRE['bright'] if satin_shell else L['iris'][3], _m(nt, 'MULTIPLY', emask, etch_tint))
+            rough = _m(nt, 'ADD', rough, _m(nt, 'MULTIPLY', emask, etch_rough * (FROST_SATIN_ROUGH if satin_shell else 1.0)))
             if variant == 'G3':
                 h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', line, .055 if satin_shell else .16))
             if variant == 'G5':
@@ -757,7 +824,10 @@ def surface_layers(c, zone, tiles):
         tw.inputs['Detail'].default_value = 2.0; nt.links.new(c.pos, tw.inputs['Vector'])
         s_rough = 0.12 if contrast else SILVER_SATIN
         spread = RELIEF['silver_rough'] if contrast else SILVER_ROUGH_SPREAD    # run 12: no mirror-black blots
-        return (mixc(nt, L['base'], L['base'], 0.0), math_(nt, 'MULTIPLY', tw.outputs['Fac'], RELIEF['silver_twist']),
+        # issue 3836 round 2: the drawn wire's twist catches a little darker and brighter along it (SILVER_TWIST_TONE)
+        tone = math_(nt, 'MULTIPLY', _spread(nt, tw.outputs['Fac']), SILVER_TWIST_TONE)
+        scol = mixc(nt, L['base'], tuple(v * 0.70 for v in L['base']), math_(nt, 'MAXIMUM', math_(nt, 'MULTIPLY', tone, -2.0), 0.0))
+        return (scol, math_(nt, 'MULTIPLY', tw.outputs['Fac'], RELIEF['silver_twist']),
                 math_(nt, 'ADD', s_rough, math_(nt, 'MULTIPLY', _spread(nt, tw.outputs['Fac']), spread)),
                 L['metallic'])
     if zone == 'gw_smoke':      # R421 smoked inner lining: dark glass with a faint poured ripple, no glow, no metal
@@ -850,12 +920,14 @@ def surface_layers(c, zone, tiles):
     return mixc(nt, (0.35, 0.36, 0.40), (0.35, 0.36, 0.40), 0.0), zero, math_(nt, 'ADD', 0.3, 0.0), 0.0
 
 
-def etching(nt, x, across, etched=False):
+def etching(nt, x, across, etched=False, pitch=None, smooth=False):
     """the prism etching (issue 2409): (height, facet mask 0..1). x is the ship station (length one), across the ribbon's own
     across coordinate (-1..1), so every band runs round the ribbon it is cut in and its facets follow that ribbon's width.
     Each band is ETCH['rows'] rows of small triangular prisms, alternate rows staggered by half a facet; a bevelled groove (the
     band's frame) runs along both edges of the band."""
-    E = dict(ETCH, depth=.15, groove=.06) if etched else ETCH
+    E = dict(ETCH, depth=.15, groove=.06) if etched else dict(ETCH)
+    if pitch:
+        E['pitch'] = pitch
     ph = _m(nt, 'FRACT', _m(nt, 'DIVIDE', x, E['pitch']))                  # 0..1 through one pitch
     inb = _m(nt, 'LESS_THAN', ph, E['band'])                               # inside the etched band
     bt = _m(nt, 'DIVIDE', ph, E['band'])                                   # 0..1 across the band (inside it)
@@ -876,6 +948,8 @@ def etching(nt, x, across, etched=False):
     dmin = _m(nt, 'MINIMUM', _m(nt, 'MINIMUM', d0, d1), d2)
     groove = _m(nt, 'MAXIMUM', _m(nt, 'SUBTRACT', 1.0, _m(nt, 'DIVIDE', dmin, fw * 0.5)), 0.0)
     h = _m(nt, 'SUBTRACT', _m(nt, 'MULTIPLY', _m(nt, 'MULTIPLY', facet, inb), E['depth']), _m(nt, 'MULTIPLY', groove, E['groove']))
+    if smooth:      # issue 3836 round 2: the band's frost as one even band, no facet dots (the satin shell)
+        return h, inb
     return h, _m(nt, 'MULTIPLY', inb, _m(nt, 'SUBTRACT', 1.0, facet))
 
 

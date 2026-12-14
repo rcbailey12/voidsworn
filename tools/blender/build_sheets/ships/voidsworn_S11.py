@@ -177,6 +177,7 @@ def torpedo_tubes(K, inv='tubes'):
                            pos=tuple(p), aim=(0.0, 0.0), slot='F', weapon='torp', src='picture',
                            note='the destroyer\'s salvo (torp F, 1 shot: it leaves either tube in turn); the ship turns to aim it',
                            muzzle=[e['pos'] for e in ex], normal=(1, 0, 0), fixed=True, inv=[inv]))
+    return part, p
 
 
 def build(K):
@@ -218,8 +219,14 @@ def build(K):
     K.mark('spearhead', 'hull', ['facet', 'step', 'chamfer'])
 
     # ---------------- the twin torpedo tubes in their deck casemate ----------------
-    torpedo_tubes(K)
+    tubes, tp = torpedo_tubes(K)
     K.mark('tube_cowls', 'tier', ['face', 'roof', 'opening'])
+    # issue 3829 (Neon's Dec 13 look: the casemate read as a smooth soft grey block on the riveted deck): its crown and chamfers
+    # wear the deck's own forged scale (the kit part hands over its run as plating rings); its own footprint is not a keep-out
+    # for them, so the cladding covers the casemate itself
+    plate_jobs.append(('tubes', [[tuple(tp + v) for v in r_] for r_ in tubes.fit['clad']],
+                       dict(PL, faces=tubes.fit['clad_faces'], mats={'siron': 3, 'siron2': 2}, seed=51, inv='deck_plates',
+                            size=(0.12, 0.24), own=True)))
 
     # ---------------- the magazine section: ember heat-vent slits on the upper facets (the reload read) ----------------
     for side in (1, -1):
@@ -487,7 +494,9 @@ def build(K):
         # issue 3155: the Sunward kit default is forged scale (2851 r22, Ryan's R547 OK Dec 6): lames on the level facets,
         # lapped clinker courses on the sides, clean bands on a long run, cut round every fitting (keepouts)
         acc, (RV, RF), laid = HP.forged_scale(rs_, spec['faces'], spec['size'], spec['thick'], spec['mats'], seed=spec['seed'],
-                                              closed=spec.get('closed', True), unit=UNIT, clear=K.plate_clear(), seats=K.plate_seats())
+                                              closed=spec.get('closed', True), unit=UNIT,
+                                              clear=() if spec.get('own') else K.plate_clear(),
+                                              seats=() if spec.get('own') else K.plate_seats())
         for m_, (V_, F_) in acc.items():
             if V_:
                 K._obj('S11_%s_plates_%s' % (nm_, m_), V_, F_, m_, grp='hull')

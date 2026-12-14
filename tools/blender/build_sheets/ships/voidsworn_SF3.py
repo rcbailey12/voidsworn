@@ -146,6 +146,9 @@ def radiator_fin(HP, station):
 
 
 def build(K):
+    # issue 3829 (Neon's r3 look): the frigate's deck is small bevelled tiles and channels, with no single panel for the
+    # half-sun plaque, so the sculpted crest carries the insignia alone
+    K.sun_plaque = False
     import bpy
     import kit as _k
     from mathutils import Vector

@@ -22,6 +22,8 @@ const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const DIRECTOR := preload("res://fx/fx_director.gd")   # issue 3063
 const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")   # issue 3063
+# Issue 3904: the authored looping main-drive burn (R core, G flame body, B outer wash; tools/blender/vfx/drive_plume_3904)
+const DRIVE_PLUME_FIELDS := "res://fx/atlases/engines/lw_drive_plume/lw_drive_plume_fields.png"
 const SHIP_VIEW := preload("res://render/ship_view.gd")
 
 # Shared effect kind registry (issue 2176). Numbers are unique within each family, not across families.
@@ -904,10 +906,10 @@ func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial
 		m.set_shader_parameter("throat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
 	if code.contains("uniform sampler2D throat_thick"):
 		m.set_shader_parameter("throat_thick", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_thickness.png"))
-	if code.contains("uniform sampler2D plume_atlas"):
-		m.set_shader_parameter("plume_atlas", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_color.png"))
-	if code.contains("uniform sampler2D plume_thick"):
-		m.set_shader_parameter("plume_thick", load("res://fx/atlases/weapons/lw_trail_exhaust_torp/lw_trail_exhaust_torp_thickness.png"))
+	# Issue 3904: the main drive burns one authored, seamlessly looping Cycles volume plume (all six factions); the
+	# one-shot torpedo puff it used to loop (lw_trail_exhaust_torp) stays on torpedo trails only.
+	if code.contains("uniform sampler2D plume_fields"):
+		m.set_shader_parameter("plume_fields", load(DRIVE_PLUME_FIELDS))
 	# Issue 3157 (RULEBOOK 6.9a): authored RTX 5080 Cycles OPTIX atlases for faction running lights (SH.IDLE_MOTION).
 	if code.contains("uniform sampler2D lamp_atlas"):
 		m.set_shader_parameter("lamp_atlas", load("res://fx/atlases/combat/wpn_impact_energy_core/wpn_impact_energy_core_color.png"))

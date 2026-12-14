@@ -320,16 +320,27 @@ function diskHold(why) {
   return { ask_gib: gib(r.need), required_gib: gib(r.required), free_gib: gib(r.free) };
 }
 
+// Which host resources a hold line names as short. The slot line from gpu_slots.js prints every resource with its
+// numbers and then the ones that failed ("...; C: 81 GiB free, need > 42; RAM"), so read only that tail there
+// (issue 3927: every RAM hold read as a mixed GPU slot hold, and the sweep could not count RAM waits).
+function resourcesFor(why) {
+  if (/^\s*DISK_HOLD\b/.test(why)) return ['disk'];
+  const slot = /\bC: [^;]*\bneed > [^;]*;\s*([^;]*)$/.exec(why);
+  const named = slot ? slot[1] : why;
+  return [/\bVRAM\b/.test(named) && 'vram', /(?:^|[^V])\bRAM\b/.test(named) && 'ram', /\bdisk\b|\bC: /i.test(named) && 'disk'].filter(Boolean);
+}
+
 function gateFor(why) {
   if (/^\s*DISK_HOLD\b/.test(why)) return 'disk';
   if (/\bgpu_go\.txt\b|board pause|not cleared/i.test(why)) return 'pause';
-  if (/\b(?:open pick|pending pick|waiting (?:on|for) (?:Ryan|a pick))\b|\bheld_/i.test(why)) return 'hold';
+  // A job stop_run parked waits for an explicit resume, like a held bat; it is not a resource wait.
+  if (/\b(?:open pick|pending pick|waiting (?:on|for) (?:Ryan|a pick))\b|\bheld_|\bparked by stop_run\b/i.test(why)) return 'hold';
   if (/\b(?:checks?|pin)\b[^;]*\b(?:stale|not green|not run|pending|failed|red|mismatch)\b|waiting (?:on|for) [^;]*checks|\bstale (?:code|head|pin)\b/i.test(why)) return 'checks';
   if (/\b(?:dead|orphan(?:ed)?|stale)\b.*\b(?:lease|slot)\b|\blease\b.*\b(?:dead|orphan(?:ed)?|stale)\b/i.test(why)) return 'dead_slot_lease';
   if (/\b(?:lock|claim snapshot changed)\b/i.test(why)) return 'lock';
   if (/\bsolo\b|timing window/i.test(why)) return 'solo';
   if (/\bwarm (?:slot|checkout)|waiting to run serially/i.test(why)) return 'warm_slots';
-  const res = [/\bVRAM\b/.test(why) && 'vram', /(?:^|[^V])\bRAM\b/.test(why) && 'ram', /\bdisk\b|\bC: /i.test(why) && 'disk'].filter(Boolean);
+  const res = resourcesFor(why);
   if (res.length === 1) return res[0];
   if (/\b(?:RAM|VRAM|disk|reservation|GPU step)\b/i.test(why)) return 'gpu_slot';
   return null;
@@ -419,6 +430,8 @@ function waitingJobs(root, q, go, queued, running, events, previous, now, lookup
     if (checked === 'checks' && !gate) gate = 'checks';
     const pin_checks = checked === 'green' ? 'green' : checked === 'checks' ? 'not_green' : 'unknown';
     const disk = gate === 'disk' && current ? diskHold(current.why) : null;
+    // A hold short on more than one resource keeps gate gpu_slot; the list lets the sweep count it under each.
+    const resources = current && ['ram', 'vram', 'disk', 'gpu_slot'].includes(gate) ? resourcesFor(current.why) : [];
     const waits_on = gate === 'solo' || gate === 'checks' || gate === 'hold' ? gate : gate ? 'gpu' : null;
     // A queued bat's mtime survives copies, moves and requeues. The first watcher event after
     // the last admission (or our first observation) is only a lower bound on enqueue age.
@@ -443,6 +456,7 @@ function waitingJobs(root, q, go, queued, running, events, previous, now, lookup
       && (checked === 'green' || (checked == null && !!checksGreen && now - checksGreen.at <= POLL_GAP &&
         /\b(?:green|success)\b/i.test(checksGreen.why) && gateFor(checksGreen.why) !== 'checks'));
     waits.push({ name, since, attempt, fingerprint, gate, waits_on, pin_checks, ...(disk ? { disk } : {}),
+      ...(resources.length ? { resources } : {}),
       wait_since: gate ? changes.at(-1).at : null, running: !!live,
       gate_changes: changes, idle_eligible: !!(current && gpuReady && ['solo', 'warm_slots', 'lock', 'dead_slot_lease', 'gpu_slot'].includes(gate)) });
   }
@@ -656,4 +670,4 @@ function main(argv) {
 if (require.main === module) {
   try { main(process.argv.slice(2)); } catch (e) { console.error('pc_status: ' + e.message); process.exit(1); }
 }
-module.exports = { collect, push, refreshWaiting, readQueue, readJanitor, readCodex, readGpuGo, sampleLoad, pinChecks, gateFor, claimEvidence, BRANCH, SCHEMA };
+module.exports = { collect, push, refreshWaiting, readQueue, readJanitor, readCodex, readGpuGo, sampleLoad, pinChecks, gateFor, resourcesFor, claimEvidence, BRANCH, SCHEMA };

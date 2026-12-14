@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36" viewBox="0 0 64 36">
+  <defs>
+    <linearGradient id="chip" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#191614"/>
+      <stop offset="100%" stop-color="#110f0d"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="36" fill="#070605"/>
+  <rect x="1" y="1" width="62" height="34" fill="#3b352f"/>
+  <rect x="2" y="2" width="60" height="32" fill="url(#chip)"/>
+  <rect x="2" y="2" width="60" height="1" fill="#544c44"/>
+  <rect x="2" y="33" width="60" height="1" fill="#0a0807"/>
+</svg>

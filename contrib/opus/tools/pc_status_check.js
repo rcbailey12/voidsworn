@@ -112,6 +112,26 @@ function analyzePc(status, now, error = '') {
     details.push(`GPU wait: ${job(w.name)} ${on ? 'waiting on ' + on + (gate && gate !== on ? ` (${gate})` : '') + elapsed : 'gate unknown'}` +
       (w.since && w.running !== true ? `; in queue for ${lowerAge(age(now, w.since))}.` : '.'));
   }
+  // Issue 3927: active RAM and disk waits by count and oldest age, flagged past 2 hours even while another job runs.
+  // Held bats and stop_run parks carry gate hold and are left out; board\parked_* folders are outside the queue.
+  const resourceWaits = key => rows(gpu.waiting).filter(w => w.gate !== 'hold' && w.waits_on !== 'hold' &&
+    (w.gate === key || (Array.isArray(w.resources) && w.resources.includes(key))));
+  const waitLines = [];
+  for (const [key, name] of [['ram', 'RAM'], ['disk', 'disk']]) {
+    const ws = resourceWaits(key).map(w => ({ w, a: age(now, w.wait_since) })).filter(x => x.a != null && x.a >= 0)
+      .sort((x, y) => y.a - x.a);
+    if (!ws.length) { waitLines.push(`${name} 0`); continue; }
+    const { w, a } = ws[0];
+    const d = key === 'disk' && w.disk && typeof w.disk === 'object' ? w.disk : null;
+    const need = d && measure(d.required_gib) != null && measure(d.free_gib) != null ? `, needs ${d.required_gib} GiB, ${d.free_gib} free` : '';
+    const now_ = key === 'ram' && measure(status.ram_free_gb) != null ? `, ${status.ram_free_gb} GB free now` : '';
+    waitLines.push(`${name} ${ws.length} (oldest ${job(w.name)}, ${lowerAge(a)}${need || now_})`);
+    if (a > FLAG_HOURS) {
+      const running = count(gpu.running) ? ` while ${count(gpu.running)} GPU job${count(gpu.running) === 1 ? ' runs' : 's run'}` : '';
+      add(`GPU ${name} wait: ${ws.length} job${ws.length === 1 ? '' : 's'} held on the ${name} floor${running}; oldest ${job(w.name)} for ${lowerAge(a)}${need || now_}`, a, true);
+    }
+  }
+  details.push(`Active RAM and disk waits (parked and held jobs left out): ${waitLines.join('; ')}.`);
   const queueItems = (label, q, open) => {
     if (!q || !q.exists) return;
     const queued = q.queued || []; const running = q.running || [];

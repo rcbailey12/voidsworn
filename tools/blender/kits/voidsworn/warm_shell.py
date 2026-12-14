@@ -536,6 +536,162 @@ def _crest(kit, solids, skin, height):
 
     kit.change('Detailed forged bronze sunburst medallion: stepped bolted collar, fluted central-ridge rays, shadowed dentil moat, and faceted engraved inner solar boss.',
                'Sunward identity from SW-B + R547 polish (R548, issue 2910).')
+    return centre, r
+
+
+def _prism(poly, frame, z0, z1, chamfer=0.0):
+    """a closed prism over a convex polygon [(u, v)] in a deck frame (origin, u, v, n), from z0 to z1 along n; with a
+    chamfer the top ring is pulled in toward the polygon's centre, so its edge catches a highlight"""
+    o, eu, ev, en = frame
+    cu = sum(p[0] for p in poly) / len(poly); cv = sum(p[1] for p in poly) / len(poly)
+
+    def pt(u, v, z):
+        return tuple(o + eu * u + ev * v + en * z)
+    zc = z1 - chamfer
+    rings = [[pt(u, v, z0) for u, v in poly], [pt(u, v, zc) for u, v in poly]]
+    if chamfer > 0:
+        rings.append([pt(u + (cu - u) * min(.45, chamfer / max(1e-6, ((u - cu) ** 2 + (v - cv) ** 2) ** .5)),
+                         v + (cv - v) * min(.45, chamfer / max(1e-6, ((u - cu) ** 2 + (v - cv) ** 2) ** .5)), z1)
+                      for u, v in poly])
+    return _loft(rings)
+
+
+def _sun_plaque(kit, solids, skin, height, crest_centre, crest_r, every):
+    """Issue 3829 (Neon's Dec 13 look, the Board's pick): the half-sun insignia, once a flat frost-white decal painted across
+    deck seams beside the crest, is now part of the model: a raised forged-bronze half sun (a half disc rising to the bow,
+    seven rays, a horizon bar) on its own dark-iron plate, seated on one clear deck panel aft of the crest like the crest's
+    own collar. Placed by the crest's rule (clear of break seams, keep-outs and the crest, on a flat patch of the deck);
+    a hull with no clear patch keeps its crest alone and the sheet records it."""
+    length = kit.length
+    seams = [r_['x'] for r_ in kit.inside if r_['kind'] == 'break' and r_.get('orient', 'trans') == 'trans']
+    down = Vector((0, 0, -1))
+    hu0, hv0 = .0115 * length, .0165 * length       # the plate's half length (along the ship) and half width
+
+    def hit(surface, x, y):
+        return surface.ray_cast(Vector((x, y, height)), down)[0]
+
+    why = {}
+    if kit.__dict__.get('sun_plaque', True) is False:   # a sheet that has no clean panel for it says so (issue 3829: SF3)
+        print('[warm_shell] half-sun plaque', kit.code, 'left off by the sheet: the crest alone', flush=True)
+        kit.open_item('The half-sun insignia is the sculpted crest alone on this hull: no single clean deck panel takes the plaque')
+        return None
+    # every turning weapon's sweep: its parts' plan-view box, the circle round it (Neon's r3 look: V17's flak jacket and cheek
+    # over the frame), so the plaque never sits where a barrel turns
+    guns = {}
+    for o in kit.coll.objects:
+        if o.type == 'MESH' and o.get('part_kind') in ('gun', 'turret', 'flak', 'sear', 'spark') and o.get('grp'):
+            for v in o.bound_box:
+                w = o.matrix_world @ Vector(v)
+                b = guns.setdefault(o['grp'], [w.x, w.x, w.y, w.y])
+                b[:] = [min(b[0], w.x), max(b[1], w.x), min(b[2], w.y), max(b[3], w.y)]
+    sweeps = [(((b[0] + b[1]) / 2, (b[2] + b[3]) / 2), .5 * ((b[1] - b[0]) ** 2 + (b[3] - b[2]) ** 2) ** .5) for b in guns.values()]
+
+    def seat():
+        for k in (1., .86, .74, .64, .56):
+            hu, hv = hu0 * k, hv0 * k
+            reach = (hu * hu + hv * hv) ** .5
+            # nearest the crest first: aft of it, then forward, out to a third of the ship either way
+            steps = [crest_r + reach * (1.4 + .35 * i) for i in range(60) if crest_r + reach * (1.4 + .35 * i) < .34 * length]
+            xs = [x_ for d_ in steps for x_ in (crest_centre.x - d_, crest_centre.x + d_)
+                  if -.46 * length < x_ < .44 * length]
+            for x in xs:
+                if any(abs(s_ - x) < hu * 1.6 for s_ in seams):
+                    continue
+                for y in [f_ * length for f_ in (0., .02, -.02, .035, -.035, .05, -.05, .065, -.065)]:
+                    centre, normal, _, _ = solids.ray_cast(Vector((x, y, height)), down)
+                    if centre is None or normal.z < .8:
+                        why['tilt'] = why.get('tilt', 0) + 1
+                        continue
+                    if (centre - crest_centre).length < crest_r * 1.1 + reach * 1.2:
+                        continue
+                    # the keep-outs are padded for plates and decals (a rib's are 0.45); the plaque's own test below finds
+                    # anything actually standing in its footprint, so half of each keep-out is enough here
+                    if any(((centre.x - c_[0]) ** 2 + (centre.y - c_[1]) ** 2) ** .5 < r_ + reach * .6 for c_, r_ in sweeps):
+                        why['sweep'] = why.get('sweep', 0) + 1
+                        continue
+                    if any((centre - p_).length < d_ * .5 + reach for p_, d_ in kit.keepouts):
+                        why['keepout'] = why.get('keepout', 0) + 1
+                        continue
+
+                    def plane(u, v):
+                        return centre.z - ((u - x) * normal.x + (v - y) * normal.y) / normal.z
+                    corners = [(x + a * hu, y + b * hv) for a in (-1, -.33, .33, 1) for b in (-1, 0, 1)]
+                    seats = [hit(solids, u, v) for u, v in corners]
+                    if any(p_ is None or abs(p_.z - plane(p_.x, p_.y)) > min(.35 * hu, .06) for p_ in seats):
+                        why['flat'] = why.get('flat', 0) + 1
+                        continue
+                    # one clean panel (Neon's r1 and r2 looks: rails, ribs, tile channels and strakes under or through
+                    # it on S8, S11, V17, S10, SF3): every surface but rivets, sampled densely over the footprint and a
+                    # margin, lies within one lame's rise and lip (0.042, the kit's LAME/SCALE_LAP heights; less on a small hull)
+                    grid = [i / 6 for i in range(-6, 7)]
+                    tops = [hit(every, x + a * hu * 1.15, y + b * hv * 1.15) for a in grid for b in grid]
+                    if any(p_ is None for p_ in tops):
+                        continue
+                    rel = [p_.z - plane(p_.x, p_.y) for p_ in tops]
+                    lift_ = max(rel)
+                    if lift_ - min(rel) > min(.042, .15 * hu):
+                        why['panel'] = why.get('panel', 0) + 1
+                        continue
+                    # open round it: nothing within twice its reach stands more than 0.8 of its half length above it, so no
+                    # fin, housing or superstructure crowds or hides it from the camera (S10's louvres, S9's flange)
+                    ring = [hit(every, x + reach * f * cos(t_), y + reach * f * sin(t_))
+                            for f in (1.4, 2.0) for t_ in [tau * i / 16 for i in range(16)]]
+                    if any(q_ is not None and q_.z - plane(q_.x, q_.y) > lift_ + .8 * hu for q_ in ring):
+                        why['crowded'] = why.get('crowded', 0) + 1
+                        continue
+                    tops = [hit(skin, x + a * hu, y + b * hv) for a in (-1, 0, 1) for b in (-1, 0, 1)]
+                    if any(p_ is None for p_ in tops):
+                        continue
+                    lift = max(lift_, max(p_.z - plane(p_.x, p_.y) for p_ in tops))
+                    low = min(p_.z - plane(p_.x, p_.y) for p_ in seats)
+                    return centre, normal.normalized(), hu, hv, lift, low
+        return None
+
+    found = seat()
+    print('[warm_shell] half-sun plaque', kit.code, 'seated' if found else 'no clear panel', 'rejected:', why, 'at', tuple(round(v, 3) for v in found[0]) if found else None, flush=True)
+    if found is None:
+        kit.open_item('The half-sun insignia found no clear deck panel on this hull; the sculpted crest carries the identity alone')
+        return None
+    centre, n, hu, hv, lift, low = found
+    eu = (Vector((1, 0, 0)) - n * n.x).normalized()
+    ev = n.cross(eu).normalized()
+    frame = (Vector((centre.x, centre.y, centre.z)), eu, ev, n)
+    # the plate: dark iron, sunk into the deck plating and standing a little proud of its highest lame
+    z_top = lift + .0018 * length
+    plate = [(-hu, -hv), (hu, -hv), (hu, hv), (-hu, hv)]
+    plate_c = [(u * .98, v * .98) for u, v in plate]
+    parts_iron = [_prism(plate_c, frame, low - .004 * length, z_top, chamfer=.0012 * length)]
+    # its frame: four bronze edge bars with seated bolts at the corners; the end bars butt between the side bars, so no two
+    # bars overlap at a corner (Neon's r1 look: coplanar overlaps rendered as black corner caps)
+    t, rim = .0016 * length, .0016 * length
+    parts_bronze = []
+    for (u0, v0, u1, v1) in ((-hu, -hv, hu, -hv + rim), (-hu, hv - rim, hu, hv), (-hu, -hv + rim, -hu + rim, hv - rim),
+                             (hu - rim, -hv + rim, hu, hv - rim)):
+        parts_bronze.append(_prism([(u0, v0), (u1, v0), (u1, v1), (u0, v1)], frame, z_top - .001 * length, z_top + t * .8,
+                                   chamfer=t * .3))
+    bolts = [_hex_bolt(tuple(frame[0] + eu * (a * (hu - rim / 2)) + ev * (b * (hv - rim / 2)) + n * (z_top + t * .8)), n,
+                       rim * .42, t * .7, t * .3) for a in (-1, 1) for b in (-1, 1)]
+    # the emblem: a half disc whose dome points to the bow, seven rays, and the horizon bar aft of it
+    R = .43 * hv                         # the sun fills the plate's width; the horizon runs across the beam
+    uh = -.55 * hu                       # the horizon line, aft of the plate's middle
+    z0e, z1e = z_top - .0006 * length, z_top + .0022 * length
+    disc = [(uh, -R)] + [(uh + R * sin(tau / 2 * i / 12), -R * cos(tau / 2 * i / 12)) for i in range(1, 12)] + [(uh, R)]
+    parts_bronze.append(_prism(disc, frame, z0e, z1e, chamfer=.0008 * length))
+    for i in range(7):
+        a = tau / 2 * (i + .5) / 7
+        da, r0, r1 = .12, R * 1.2, R * (1.95 if i % 2 == 0 else 1.7)
+        ray = [(uh + r0 * sin(a - da), -r0 * cos(a - da)), (uh + r1 * sin(a), -r1 * cos(a)), (uh + r0 * sin(a + da), -r0 * cos(a + da))]
+        parts_bronze.append(_prism(ray, frame, z0e, z1e * .985 + z0e * .015, chamfer=0.0))
+    bar_w = .11 * R
+    parts_bronze.append(_prism([(uh - bar_w * 2.2, -hv * .78), (uh - bar_w * .4, -hv * .78), (uh - bar_w * .4, hv * .78), (uh - bar_w * 2.2, hv * .78)],
+                               frame, z0e, z1e, chamfer=.0006 * length))
+    kit._obj('sun_crest_plaque_plate', *_join_meshes(parts_iron), 'siron2', grp='hull')
+    kit._obj('sun_crest_plaque_emblem', *_join_meshes(parts_bronze), 'sun_bronze', grp='hull')
+    kit._obj('sun_crest_plaque_bolts', *_join_meshes(bolts), 'sun_gold', grp='hull')
+    kit.keepouts.append((Vector(frame[0]), (hu * hu + hv * hv) ** .5))
+    kit.change('The half-sun insignia is raised forged bronze on its own riveted dark-iron deck plate aft of the crest, part of the hull',
+               'issue 3829: Neon\'s Dec 13 look found a flat white decal painted across deck seams beside the sculpted crest (R523, R558); the Board kept the insignia as modelled brass')
+    return centre
 
 
 def _anchor_points(kit):
@@ -2226,7 +2382,9 @@ def dress(kit):
     fittings = _fitting_bvhs(kit)
     trans_bands = _transverse_band_stations(kit)
 
-    _crest(kit, solids, iron_skin, length)
+    crest_centre, crest_r = _crest(kit, solids, iron_skin, length)
+    every = _surface([o for o in kit.coll.objects if o.type == 'MESH' and o.get('role') != 'interior' and 'rivet' not in o.name])
+    _sun_plaque(kit, solids, iron_skin, length, crest_centre, crest_r, every)
 
     # Spaced symmetric armored warm-amber viewport galleries along both hull flanks.
     # Snap symmetrically onto nearby transverse structural bands so bands lock into the viewport as a keystone,
