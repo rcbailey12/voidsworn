@@ -134,7 +134,7 @@ func _run() -> void:
 	_check(str(ithar_pal["style"]) == "glint" and int(ithar_pal["kind"]) == 1,
 		"Glasswrights keep non-mechanical prismatic flare (no white cold gas)")
 	_check((ithar_pal["wash"] as Color).is_equal_approx(FLOOK.engine("ithar")),
-		"Glasswright wash reads stored violet engine colour from faction_looks.json")
+		"Glasswright wash reads the stored engine colour (pearl silver, issue 3904) from faction_looks.json")
 	var chorus_pal: Dictionary = TP.palette("chorus")
 	_check(str(chorus_pal["style"]) == "pulse" and int(chorus_pal["kind"]) == 2 and int(TP.of("chorus")["sparks"]) == 0,
 		"Chorus keeps organic pulse with no metal sparks")
