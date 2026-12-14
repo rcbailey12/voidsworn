@@ -4,8 +4,10 @@
 # usage: preflight.sh SHIP RES OUT REPO [SAMPLES]     (OUT must not exist: every run bakes its own blend; SAMPLES default 4)
 # Colab bakes at 4096 x64 on an OptiX GPU (tools/colab/colab_bake_runner.py step 5); this runs on CPU. Pass 64 to match the
 # production samples. Issue 3864 (Meridian O3, Dec 2026): cloud x4 and x16 read the same (0.140), but Colab's OptiX bake
-# read 0.118: albedo that rests on short-range AO contact shading reads lower on the GPU.
-# Treat a cloud albedo margin under about 0.025 as unproven until a Colab bake confirms it.
+# read 0.118. Cause (run 3, proven on the PC's RTX 5080, same build): a face lying exactly on another (a closed panel box's
+# underside on its beam) bakes black on the CPU (the coincident face is a hit at distance 0) and open on OptiX, and the detail
+# check counts it as skin when the surface under it is thicker than its 0.03 L cover reach. A sheet with such faces reads
+# higher here than on Colab; treat a cloud albedo margin under about 0.025 as unproven until a GPU bake confirms it.
 # Needs a `blender` shim at $BLENDER (default /tmp/w/blender) that runs the pip bpy module on
 # `-b [blend] -P script -- args` (blender_shim_run.py here), and $PY, a python with numpy and Pillow.
 # Stops with a nonzero exit at the first failed step.
