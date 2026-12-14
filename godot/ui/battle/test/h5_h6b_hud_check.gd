@@ -702,6 +702,23 @@ func _click_battle_hex(b, q: int, r: int) -> void:
 	b._on_click()
 
 
+func _confirm_during_threat_update(b) -> void:
+	# Issue 3945: finish any real update before holding the worker slot through Confirm.
+	if b._threat_tid >= 0:
+		b._threat_reap()
+	var gate := Semaphore.new()
+	b._threat_tid = WorkerThreadPool.add_task(gate.wait)
+	b._threat_busy = true
+	b._threat_gen = b._gen
+	b._threat_pending_version = int(b.api.version)
+	b._threat_out = [{}]
+	b._threat_wait(b._threat_tid)
+	b.hud.action.emit("confirm", null)
+	gate.post()
+	check(b._threat_inputs.size() == 1 and not b.busy and b.batches.is_empty() and b._fire_aim.is_empty(),
+		"Explicit Fire queues behind the threat update without starting playback")
+
+
 func _verify_live_battle_close_and_fire() -> void:
 	var b = BattleScene.instantiate()
 	b.tips_off = true
@@ -821,9 +838,13 @@ func _verify_live_battle_close_and_fire() -> void:
 	var any_ring_visible_on_fire := false
 	var saw_hex_highlight_on_fire := false
 	var saw_brackets_on_fire := false
-	b.hud.action.emit("confirm", null)
+	_confirm_during_threat_update(b)
 	var deadline := Time.get_ticks_msec() + 30000
-	while (b.busy or not b.batches.is_empty() or not b._fire_aim.is_empty()) and Time.get_ticks_msec() < deadline:
+	while Time.get_ticks_msec() < deadline:
+		# The worker can finish a frame before its deferred Confirm starts playback.
+		var waiting_for_fire: bool = not saw_firing and (b._threat_busy or not b._threat_inputs.is_empty())
+		if not waiting_for_fire and not b.busy and b.batches.is_empty() and b._fire_aim.is_empty():
+			break
 		if not b._fire_aim.is_empty():
 			saw_firing = true
 			b._board_marks(false)
@@ -847,7 +868,7 @@ func _verify_live_battle_close_and_fire() -> void:
 		"Enemy target is marked with its hex highlight while firing")
 	check(saw_brackets_on_fire,
 		"Enemy target is marked with authored angular corner brackets while firing")
-	check(b._fire_aim.is_empty(),
+	check(not b.busy and b.batches.is_empty() and b._fire_aim.is_empty(),
 		"Firing marker clears cleanly once the volley finishes")
 
 	# Menu check at 2560x1377 (UI scale 1.275): Firing arcs row present inside ScrollContainer > VBoxContainer,
