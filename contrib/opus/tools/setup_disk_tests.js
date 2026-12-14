@@ -9,7 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { fixtureEnv, seedWarmSlot } = require('./gpu_test_fixture');
 const { runNext } = require('../../../tools/pc/gpu_queue');
-const { Slots, reserveSetupDisk, releaseSetupDisk, setupPlan, stageDemand } = require('../../../tools/pc/gpu_slots');
+const { Slots, reserveSetupDisk, releaseSetupDisk, setupPlan, stageDemand, runDiskGuard } = require('../../../tools/pc/gpu_slots');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'setup disk '));
 const q = path.join(root, 'queue');
@@ -211,6 +211,11 @@ async function jobHead() {
   assert.equal(hold.status, 3, hold.stdout + hold.stderr);
   assert.match(hold.stdout, /DISK_HOLD.*before_control/);
   assert.equal(read()[0].phase, 'before_snapshot');
+  env.PC_GPU_WAIT_SECONDS = '1';
+  const timedOut = run('disk_guard', 'before_checkout');
+  assert.equal(timedOut.status, 3, timedOut.stdout + timedOut.stderr);
+  assert.match(timedOut.stdout, /DISK_WAIT before_checkout[\s\S]*before_checkout timed out/);
+  assert.equal(read()[0].phase, 'before_snapshot');
   disk(500);
   assert.equal(run('disk_guard', 'before_export', '32').status, 0);
   assert.equal(run('disk_release').status, 0);
@@ -368,11 +373,34 @@ async function progressReports() {
   // 42 + 52 (ship, before checkout) + 12 (Chorus, lowered) = 106 > 94.86.
   assert.equal(await slots.step(step(ship, 24)), null, 'the ship_job before its checkout keeps its full 52 GiB');
   assert.equal(left(ship.job), 52);
-  // A later checkout in a lowered attempt takes the checkout envelope back with the usual check (head bat).
-  disk = 500;
-  const back = await at(chorus, 'before_checkout');
-  assert(back.ok, JSON.stringify(back));
+  // The next pin needs 52 GiB back. Keep the 12 GiB lease until the other job releases its share.
+  const lines = [];
+  let now = 0;
+  const clock = { now: () => now, sleep: async ms => {
+    assert.equal(left(chorus.job), 12);
+    now += ms;
+  } };
+  const guard = (req, phase = 'before_checkout') => runDiskGuard(phase, () => at(req, phase),
+    { clock, waitSeconds: 7, log: line => lines.push(line) });
+  assert.equal(await guard(chorus, 'before_import'), 3);
+  assert.equal(await guard({ ...chorus, token: token(9) }), 3);
+  assert.equal(now, 0, 'other phases and invalid owners must not wait');
+  assert.equal(await guard(chorus), 3);
+  assert.equal(now, 7000);
+  assert.match(lines.at(-1), /DISK_HOLD .*before_checkout timed out/);
+  assert.equal(left(chorus.job), 12);
+  lines.length = 0;
+  clock.sleep = async ms => {
+    assert(ms > 0);
+    now += ms;
+    await releaseSetupDisk(home, ship.token);
+  };
+  assert.equal(await guard(chorus), 0);
+  assert.match(lines[0], /DISK_HOLD .*ship_b20_11/);
+  assert.match(lines[1], /DISK_WAIT before_checkout/);
+  assert.match(lines.at(-1), /DISK_OK .*before_checkout/);
   assert.equal(left(chorus.job), 52);
+  console.log('PASS second checkout waits for another lease, resumes on release and exits 3 on timeout');
   fs.rmSync(home, { recursive: true, force: true });
   console.log('PASS issue 3759: finished checkout/import/export lower the lease; Dec 13 shape admits both steps; ship_job keeps its envelope');
 }

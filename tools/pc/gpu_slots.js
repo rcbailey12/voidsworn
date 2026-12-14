@@ -1207,6 +1207,35 @@ function diskGuard(root, phase, ownerPid, size) {
   });
 }
 
+// A second pin must regain the checkout allowance lowered after the first. Sleep outside the
+// transaction and revalidate the worker, ledger and live volumes on every attempt.
+async function runDiskGuard(phase, reserve, { clock = realClock, log = console.log,
+  waitSeconds = process.env.PC_GPU_WAIT_SECONDS ?? JOB_WAIT_SECONDS } = {}) {
+  const budget = phase === 'before_checkout' ? positiveInteger(waitSeconds, 'PC_GPU_WAIT_SECONDS') * 1000 : 0;
+  const start = clock.now();
+  let lastReport = -Infinity;
+  for (;;) {
+    const result = await reserve();
+    const elapsed = clock.now() - start;
+    // Unknown free space or invalid ownership is not a capacity shortfall.
+    if (result.ok || !budget || result.error || !Number.isSafeInteger(result.free) ||
+        !Number.isSafeInteger(result.required) || result.free > result.required) {
+      log(diskEvidence(result));
+      return result.ok ? 0 : 3;
+    }
+    if (elapsed - lastReport >= 60000) {
+      log(diskEvidence(result));
+      log(`DISK_WAIT ${phase} waiting for headroom (${Math.floor(elapsed / 1000)}/${waitSeconds}s)`);
+      lastReport = elapsed;
+    }
+    await clock.sleep(Math.min(POLL_MS, Math.max(0, budget - elapsed)));
+    if (clock.now() - start >= budget) {
+      log(diskEvidence({ ...result, error: `${phase} timed out waiting for disk headroom after ${waitSeconds}s` }));
+      return 3;
+    }
+  }
+}
+
 async function main() {
   const [action, root, issue, pid, mode, weight = '1'] = process.argv.slice(2);
   if (action === 'disk-release') {
@@ -1219,9 +1248,7 @@ async function main() {
     return;
   }
   if (action === 'disk-guard') {
-    const result = await diskGuard(root, issue, Number(pid), mode);
-    console.log(diskEvidence(result));
-    if (!result.ok) process.exitCode = 3;
+    process.exitCode = await runDiskGuard(issue, () => diskGuard(root, issue, Number(pid), mode));
     return;
   }
   if (action === 'job-wait') { console.log(JOB_WAIT_SECONDS); return; }
@@ -1376,7 +1403,7 @@ if (require.main === module) main().catch(e => {
   }
 });
 module.exports = { Slots, modeFor, weightFor, claimLabel, transaction, codeOnlyLane, laneForBuild, admit, needsFor, diskFloor,
-  setupPlan, stageDemand, reserveSetupDisk, releaseSetupDisk, diskEvidence,
+  setupPlan, stageDemand, reserveSetupDisk, releaseSetupDisk, diskEvidence, runDiskGuard,
   processIdentities, validPid, validIdentity, matches, JOB_WAIT_SECONDS, OLD_TOOLS_WAIT_MS, REQUEUE_EXIT,
   PEAK_HISTORY_FILE, PEAK_HISTORY_LIMIT, MIN_PEAK_SAMPLES, normalizeBatKey, parsePeakHistory, readPeakHistory, recordPeakHistory,
   lastPeakForBat, checkStagedRamAsk, timingClaimPresent, batStem, measuredRamAsk };

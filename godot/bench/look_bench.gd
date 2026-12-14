@@ -179,6 +179,19 @@ func _run() -> void:
 		get_tree().quit(2)
 		return
 	cfg = parsed
+	var only := str(args.get("only", "")).split(",", false)
+	if not only.is_empty():
+		var known := {}
+		for row in cfg.get("rows", []):
+			known[str(row["id"])] = true
+		var unknown := PackedStringArray()
+		for id in only:
+			if not known.has(id) and not unknown.has(id):
+				unknown.append(id)
+		if not unknown.is_empty():
+			_log("LOOK_BENCH_FAILED unknown --only row IDs in %s: %s" % [moments_path, ", ".join(unknown)])
+			get_tree().quit(4)
+			return
 	# Issue 3018 run 8: a rows file that judges the layered effects (the Chorus rupture death, issue 3019) says so with
 	# "layer_split": "all" (or a comma list). A run without those layers on draws the retired legacy effects instead and
 	# would be judged as if it were the real look (FINAL3018R7 did), so it stops here before anything is drawn.
@@ -225,7 +238,6 @@ func _run() -> void:
 	# every hull the bench will draw must be a real built hull, checked before anything is drawn
 	var bad: Array = []
 	var part := str(args.get("part", "all"))
-	var only := str(args.get("only", "")).split(",", false)
 	var build_inputs: Array[Dictionary] = []
 	var fleet_inputs: Array[Dictionary] = []
 	if part == "fleet" and args.has("build-ships"):
@@ -262,7 +274,7 @@ func _run() -> void:
 	if part == "all" or part == "fleet":
 		await _fleet_part(fleet_inputs)
 	if not MM_TRIAL.has_missing and (part == "all" or part == "moments"):
-		await _moments_part()
+		await _moments_part(only)
 	if part == "props":   # issue 1767 only (not in "all", so the standing sets do not change)
 		await _props_part()
 	if part == "build":
@@ -838,10 +850,7 @@ func _fleet_part(inputs: Array[Dictionary]) -> void:
 
 # ---------------------------------------------------------------- moments: every row at the three cameras
 
-func _moments_part() -> void:
-	var only: Array = []
-	if args.has("only"):
-		only = Array(str(args["only"]).split(",", false))
+func _moments_part(only: PackedStringArray) -> void:
 	await _moment_world(false)
 	report["parts"]["moments"] = {"region": str(wld.setting.get("region", "")), "start_frame": Engine.get_process_frames()}
 	# warm the effect shaders once (fx.warmup), off the measured moments

@@ -150,6 +150,40 @@ def faction_guard(test, kits):
     return frozenset(found)
 
 
+def interior_glass_calls(top):
+    """Calls reached only through the interior dresser's Glasswright switch (issue 3941).
+
+    The loader spells out 'ithar', while dress() separately spells out 'rooms.py' for the ship's
+    own kit. Only narrow this module's indirect loads when the pin still proves the guard.
+    """
+    nodes = list(ast.walk(top))
+    writes = [n for n in nodes if isinstance(n, ast.Attribute) and n.attr == "glass"
+              and isinstance(n.ctx, (ast.Store, ast.Del))]
+    if len(writes) != 1:
+        return set()
+    guarded = set()
+    for fn in nodes:
+        if not isinstance(fn, ast.FunctionDef) or fn.name != "__init__":
+            continue
+        for i, stmt in enumerate(fn.body):
+            if not (isinstance(stmt, ast.Assign) and stmt.targets == writes
+                    and ast.unparse(stmt.targets[0]) == "self.glass"
+                    and ast.unparse(stmt.value) == "faction == 'ithar'"):
+                continue
+            for branch in fn.body[i + 1:]:
+                if isinstance(branch, ast.If) and ast.unparse(branch.test) == "self.glass":
+                    guarded.update(n for child in branch.body for n in ast.walk(child) if isinstance(n, ast.Call))
+
+    # _gw_zones itself calls _glass_module. Follow in caller order, and require every use of
+    # each private helper to be a guarded direct call. An alias or a new unguarded call vetoes it.
+    for name in ("_gw_zones", "_glass_module"):
+        defs = [n for n in top.body if isinstance(n, ast.FunctionDef) and n.name == name]
+        uses = {n for n in nodes if isinstance(n, ast.Name) and n.id == name}
+        if len(defs) == 1 and not defs[0].decorator_list and uses and uses <= {call.func for call in guarded}:
+            guarded.update(n for stmt in defs[0].body for n in ast.walk(stmt) if isinstance(n, ast.Call))
+    return guarded
+
+
 @lru_cache(maxsize=None)
 def scan(rev, path):
     """Imports (module names), spelled-out file names, words passed to calls in one Python file at rev, and
@@ -180,6 +214,9 @@ def scan(rev, path):
             walk(child, guards)
 
     walk(top, frozenset())
+    if path == "tools/blender/build_sheets/interior_kit.py":
+        for call in interior_glass_calls(top):
+            guards_of[id(call)] |= {"ithar"}
     nodes = list(ast.walk(top))
     mods, words, called = set(), set(), set()
     picked = {}  # word -> kits of every guard it sits under, or None once one unguarded call passes it
