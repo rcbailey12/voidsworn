@@ -21,7 +21,7 @@ Claude Board "Run the board Dec 13 evening" ran from 18:49 Dec 13 to about 01:15
   - CURRENT: Eclipse fixed @9727a02f (8), Chorus fixed @a9b6d05c (6).
   - PICTURES: craft4 KB1CC, KF1, HF1D @0490f5c8.
   - REBAKE: everything else. That covers Meridian heg6 and H9E (hegemony stack + shared paint_stack), a17, Sunward, Glasswright gw2 and HB1.
-- **Queued on the PC** (RAM-held): R547 benches for Chorus6, Eclipse and HB1 (Colab review PASS at 252e5c97). Also look benches for heg6tail2, resh10, a17 and H9E; their bakes are REBAKE, so they are look references and disk proof only.
+- **PC R547 benches**: Eclipse is done (8/8 at 9727a02f, relay-2 `pc-out-r547-deathless-1213` @8a099b66). Its Neon look is running; check whether the variants (E12, E13, E14) read different from their bases at cam 26. Chorus6 and HB1 (Colab review PASS at 252e5c97) resume after the restart. Also look benches for heg6tail2, resh10, a17 and H9E; their bakes are REBAKE, so they are look references and disk proof only.
 - **Colab**: corsair5 (A16 to A20 @86c761ac, 3865 item 11) is baking. Then Neon R547, then Ryan's per-faction cam 26/170 OK into `#3245`.
 - **Meridian**: `#3864` run 2 worker is on O3. Colab reads albedo 0.118 vs cloud 0.140; the cause has narrowed to the OptiX vs CPU mask bake. The O3 diagnostic rerun @d8ee6b7c waits for Ryan's @PC in the Colab desk thread; save the mask, albedo and ORM PNGs plus logs for the worker. After the fix merges: ONE Meridian rebake (H10, H7, H8, IM5, O2, H9E, O3).
 - **`#3122`**: the Vanguard tracker. H9E exports as H9_23 and the lookup stays (`#3219` closed). After the rebake and Ryan's OK: publish (`#3804`), check the H9_23 hash, check it in game.
@@ -34,7 +34,7 @@ Claude Board "Run the board Dec 13 evening" ran from 18:49 Dec 13 to about 01:15
 - 3916 is done waiting: Neon PASS at e2267b5e and Ryan's OK (00:35 UTC, recorded in `#3892`). It merges right after 3379. If the HUD changes the drawer, re-check the combined head.
 - 3379, 3909 and 3873 each still wait for PC stills, then Neon, then Ryan.
 - 3816 (D2 map) is green; its PC capture is queued.
-- Workers running: `#3894` run 1 (career, debrief and help), `#3097` (wound clamp), `#3927` (waiting-list fix, report only).
+- Workers running: `#3894` run 1 (career, debrief and help), `#3097` (wound clamp). The waiting-list fix `#3927` merged (PR 3929). The 3222 list now inspects held jobs, and its PC RAM and disk wait counts appear after the PC refreshes tools_live.
 - Plumes PR 3913 (a2de9fa1): merge on Neon PASS.
 
 **Playtest path**: per-faction OKs -> publish + readback (`#3804`) -> `#3540` run 2 (readability: HUD selected, six factions, near and far vs the sky) -> Windows build (exact commit, EXE and PCK hashes, launch) -> `#3549` audio listen and `#3878` comprehension review on that same build. Tier 3 never holds the playtest. CI timing measured Dec 13: runner wait 1 to 2 min, shards 7 to 10 min, so the split stays as it is.
