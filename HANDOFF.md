@@ -10,9 +10,9 @@ Claude Board "Run the board Dec 13 evening" ran from 18:49 Dec 13 to about 01:15
 **Ryan's plan of Dec 13 23:32 UTC (project chat), the current work order**: get the PC moving, get the right ships in, fix the waiting list, clear stale holds, then the playtest path. Keep the 8 GiB RAM and 42 GiB disk floors and his visual approvals. Reuse 4096 x64 bakes only where `tools/colab/stale_bakes.py` says the inputs are unchanged. The plan's "don't delete anything" line was not his (23:53: "I have never said no deletes"). Normal cleanup per RULEBOOK 3.3 stands.
 
 **PC right now**
-- **Restart**: on Ryan's card (00:00 UTC), after the Hullbreaker Colab bake, about 01:10 UTC. The leak it clears is a 5.4 GB kernel paged pool. RAM was the gate for every GPU job (11.4 of 12 GiB). After login, Ryan reopens the PC session and says "@PC restarted". The PC then relaunches the Codex runner and helpers and re-arms its 10 waiters one by one (`board\RESTART_1214.md`; four waiters already queued their bench, so never relaunch blindly).
+- **Restart**: on Ryan's cards (00:00 and 00:34 UTC), at a checkpoint. The Colab desk pauses corsair5 once corsair_A17 is saved (A16 is already saved), and the PC finishes the Eclipse and H9E benches and saves their pictures. Restart when both are done, about 01:05 UTC. After the restart, Colab runs the O3 diagnostic first (`#3865` item 12), then resumes item 11, keeping the saved ships. The leak it clears is a 5.4 GB kernel paged pool. RAM was the gate for every GPU job (11.4 of 12 GiB). After login, Ryan reopens the PC session and says "@PC restarted". The PC then relaunches the Codex runner and helpers and re-arms its 10 waiters one by one (`board\RESTART_1214.md`; four waiters already queued their bench, so never relaunch blindly).
 - **Disk**: C: has 227 GB free after Ryan's @PC delete (3 failed bench copies, 4 rebuildable slots).
-- **#3921 disk fix**: proven live at 00:23 UTC. A bench lease dropped from 52 to 12 GiB after import. Once a render is admitted, close `#3921` and `#3759`.
+- **#3921 disk fix**: done. `#3921` and `#3759` are closed with live proof: a bench lease went from 52 to 12 GiB after import, and its render was admitted and passed.
 - **Other queued GPU jobs**: W2 frame time (`#3832`) at 68fb7ac9 is a baseline only. Trim pilot r6b installs nothing. 3055 is parked on Ryan's word.
 - **PR 3925** (Board; the review bench forwards exit 126): merge only after the queue proof. A controlled hold must end as gpu_wait_timeout, then parked; a real render failure must end as job_error.
 
@@ -30,7 +30,9 @@ Claude Board "Run the board Dec 13 evening" ran from 18:49 Dec 13 to about 01:15
 - **PR 3092** (trim pilot): HOLD until `#3804`. It adds a shared-kit file, which turns every saved bake REBAKE. `#3065` is blocked.
 
 **Tier 3 UI (R580, R585)**
-- Merge order 3379 (HUD r5) -> 3916 (ST-4) -> 3909 (AD-4) -> 3873 (Shipyard, iron keys mapped). All four are green with main merged. Each waits for PC stills, then Neon, then Ryan.
+- Merge order 3379 (HUD r5) -> 3916 (ST-4) -> 3909 (AD-4) -> 3873 (Shipyard, iron keys mapped). All four are green with main merged.
+- 3916 is done waiting: Neon PASS at e2267b5e and Ryan's OK (00:35 UTC, recorded in `#3892`). It merges right after 3379. If the HUD changes the drawer, re-check the combined head.
+- 3379, 3909 and 3873 each still wait for PC stills, then Neon, then Ryan.
 - 3816 (D2 map) is green; its PC capture is queued.
 - Workers running: `#3894` run 1 (career, debrief and help), `#3097` (wound clamp), `#3927` (waiting-list fix, report only).
 - Plumes PR 3913 (a2de9fa1): merge on Neon PASS.
