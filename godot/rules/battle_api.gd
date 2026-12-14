@@ -364,7 +364,7 @@ func preview_fire(id: String, wi: int, target_id: String) -> Dictionary:
 func _i_preview_fire(id: String, wi: int, target_id: String) -> Dictionary:   # hit %, expected shield and hull damage, facing quadrant
 	var u = unit(id); var t = unit(target_id); var w = u["weapons"][wi]
 	var e = R.expectedVs(u, w, t)
-	return {"hit": R.hitChance(u, w, t), "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "can": R.canFire(u, w, t)}
+	return {"hit": R.hitChance(u, w, t), "dmgMult": e.dmgMult, "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "can": R.canFire(u, w, t)}
 
 # ---------------- player commands (the same path the UI uses: ui3d.js guard + act) ----------------
 func _can_use(u) -> bool: # ui3d.js canUse
@@ -725,7 +725,7 @@ func _ui_info_raw(id: String) -> Dictionary:
 		for t in foes:
 			var d = R.hdist(u, t); var e = R.expectedVs(u, w, t)
 			ts.append({"id": t["id"], "can": R.canFire(u, w, t), "range": d, "inRange": d >= 1 and d <= w["r"], "inArc": R.inArc(u, t, w["arc"]), "los": R.los(u, t),
-				"hit": R.hitChance(u, w, t), "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "dmgMult": R.dmgMult(u, w, t, e.rear)})
+				"hit": R.hitChance(u, w, t), "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "dmgMult": e.dmgMult})
 		ws.append({"i": i, "ready": R.weaponReady(w), "targets": ts})
 	o["weapons"] = ws
 	return o
@@ -764,7 +764,7 @@ func _i_preview_fire_at(id: String, wi: int, target_id: String, state: Dictionar
 	if u == null or t == null or wi < 0 or wi >= u["weapons"].size(): return {}
 	var v = R.stateView(u, state); var w = u["weapons"][wi]
 	var e = R.expectedVs(v, w, t)
-	return {"hit": R.hitChance(v, w, t), "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "bears": R.inReach(v, w, t) and R.weaponReady(w)}
+	return {"hit": R.hitChance(v, w, t), "dmgMult": e.dmgMult, "shield": e.shield, "hull": e.hull, "quad": e.quad, "rear": e.rear, "bears": R.inReach(v, w, t) and R.weaponReady(w)}
 func _threat_map_raw(only_id = null, both := false) -> Variant:
 	var out := {}
 	var cnt := {}
