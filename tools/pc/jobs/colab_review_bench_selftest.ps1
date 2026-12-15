@@ -54,7 +54,8 @@ def watchdog():
     work = Path(os.environ["TEMP"])
     assert work == Path(os.environ["TMP"]) and work.parent == root
     fleet = work / "pin/godot"
-    assert (fleet / "project.godot").read_text() == "runtime"
+    expected = os.environ.get("EXPECTED_TREE", "runtime")
+    assert (fleet / "project.godot").read_text() == expected
     scripts = fleet.parent / kit
     out = work / "debris_out"
     glb = out / "station_T2_debris.glb"
@@ -75,7 +76,7 @@ def watchdog():
     if args[4:] == ["--import"]:
         return
     script = Path(args[5])
-    assert args[4] == "--script" and args[6] == "--" and script.parent == scripts and script.read_text() == "runtime"
+    assert args[4] == "--script" and args[6] == "--" and script.parent == scripts and script.read_text() == expected
     if script.name in ("install.gd", "outpost_install.gd"):
         code, marker = ("station_T2", "T2") if script.name == "install.gd" else ("station_outpost", "OUTPOST")
         put(fleet / f"gen/ships/{code}.scn", code)
@@ -94,6 +95,7 @@ def watchdog():
 def capture():
     runtime = os.environ["RUNTIME"]
     assert args == [runtime, "none"] and os.environ["CRB_STATION_DEBRIS"] == "1"
+    assert os.environ.get("LB_TOOL_REF") == runtime, "unmerged runtime needs its own bench tool"
     assert (root / "checked").is_file()
     fleet = Path(os.environ["LB_SHIPS"])
     for name in archived:
@@ -181,6 +183,9 @@ assert (base / "tools/recipe/ships/test.json").read_text() == "bake"
 assert (base / "tools/blender/build_sheets/ships/test.py").read_text() == "bake"
 assert not (base / "godot").exists()
 """ + (repo / verifier).read_text(encoding="utf-8"))
+    # The bake can also run a default capture without the PR's debris scripts.
+    for name in ("godot/project.godot", kit / "install.gd", kit / "outpost_install.gd"):
+        put(source / name, "bake")
     git("add", ".")
     git("commit", "-qm", "bake")
     pin = git("rev-parse", "HEAD")
@@ -203,12 +208,13 @@ assert not (base / "godot").exists()
     row = bake.save_result(run, "station", "station", pin, "fixture", fixture.src.iterdir(), refs)
     bake.write_run(run, pin, {"station": "station"}, {"station": row}, {"station": refs})
 
-    def bench(words, error="", **changes):
+    def bench(words, error="", launcher=bat, **changes):
         env = dict(os.environ, USERPROFILE=str(root), TEMP=str(root), TMP=str(root), PC_RUNNER_TEST="1",
                    PC_TEST_SOURCE=str(source), PC_TEST_PROCESS_TREE="[]", PC_TEST_GIT="", PC_TEST_EPHEMERAL_FACTS="",
-                   CRB_BENCH_HOOK="", RUNTIME=runtime, FAIL_RELAY="", BAD_HASH="")
+                   CRB_BENCH_HOOK="", RUNTIME=runtime, FAIL_RELAY="", BAD_HASH="", EXPECTED_TREE="runtime")
+        env.pop("LB_TOOL_REF", None)
         env.update(changes)
-        result = subprocess.run([bat, *words], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        result = subprocess.run([launcher, *words], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         assert (result.returncode != 0) == bool(error) and error in result.stdout, result.stdout
         assert tree(shared) == original
 
@@ -273,6 +279,33 @@ assert not (base / "godot").exists()
     old_receipt["plan_sha256"] = bake.digest(home / "plan.json")
     assert review.saved_plan(home, old_receipt)["runtime_pin"] == pin
     print("PASS unmerged runtime, bake verification, private debris rebuild, fresh hook, provenance, retry and shared hashes")
+
+    # Inspect restoration in the very PowerShell process that invoked the batch file.
+    put(tools / "pc/jobs/look_bench.bat", "@echo %1 %2 %LB_TOOL_REF%\n@exit /b %PROBE_EXIT%\n")
+    probe = r"""
+$helper = Join-Path $env:CRB_TEST_REPO 'tools/pc/jobs/colab_review_bench.ps1'
+. $helper -RunFolder (Join-Path $env:USERPROFILE 'station_run') -Selection station -RuntimePin $env:PROBE_RUNTIME
+$pc = Join-Path $env:USERPROFILE 'Downloads/voidsworn_test'
+$tools = Join-Path $pc 'tools_live/123456789abc'
+. (Join-Path $tools 'pc/ephemeral.ps1')
+$env:LB_TOOL_REF = $env:PROBE_OVERRIDE
+$prior = $env:LB_TOOL_REF
+try {
+  $output = Invoke-ReviewCapture $pc $tools '123456789abc' 'python.exe'
+  if ($env:PROBE_EXIT -ne '0' -or $output -cnotcontains $env:PROBE_EXPECTED) { throw "Unexpected bench output: $output" }
+} catch {
+  if ($env:PROBE_EXIT -ne '126' -or $_.Exception.Message -ne 'look_bench.bat exited 126') { throw }
+} finally {
+  if ($env:LB_TOOL_REF -cne $prior) { throw 'Capture leaked LB_TOOL_REF' }
+}
+exit 0
+"""
+    for requested, override, code in (("", "", "0"), (runtime, pin, "0"), (runtime, "", "126")):
+        capture_pin = requested or pin
+        bench(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", probe], launcher="powershell.exe",
+              PROBE_RUNTIME=requested, PROBE_EXIT=code, EXPECTED_TREE="runtime" if requested else "bake",
+              PROBE_OVERRIDE=override, PROBE_EXPECTED=f"{capture_pin} none {override or capture_pin}")
+    print("PASS LB_TOOL_REF follows bake and PR pins, respects overrides and restores on success and failure")
 
 
 if mode == "1800":
