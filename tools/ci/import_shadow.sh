@@ -6,8 +6,12 @@
 set -eu
 case "${1:-}" in
   keys)
+    # With an arm (winner or loser), also prints key= and prefix= for that arm's cache restore.
     engine=$(sha256sum < "$GODOT")
-    node tools/ci/import_shadow.js keys --engine "${engine%% *}" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
+    if [ -n "${2:-}" ]; then set -- --arm "$2"; else set --; fi
+    # No pipe: a failed hash must fail this step, not hide behind tee's exit status.
+    values=$(node tools/ci/import_shadow.js keys --engine "${engine%% *}" "$@")
+    printf '%s\n' "$values" | tee -a "${GITHUB_OUTPUT:-/dev/null}"
     ;;
   arm)
     arm=${2:-} tar=${3:-} flag=${4:-} matched=${5:-}
@@ -92,5 +96,5 @@ case "${1:-}" in
     test "$import" = pass
     test "$load" = pass
     ;;
-  *) echo 'Usage: import_shadow.sh keys|arm winner|loser TAR CACHE_HIT MATCHED_KEY' >&2; exit 2 ;;
+  *) echo 'Usage: import_shadow.sh keys [winner|loser] | arm winner|loser TAR CACHE_HIT MATCHED_KEY' >&2; exit 2 ;;
 esac

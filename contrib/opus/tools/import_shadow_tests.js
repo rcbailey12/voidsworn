@@ -46,8 +46,8 @@ function keysPure() {
   const before = keys(base);
   assert.match(before.winner_key, /^godot-import-inputs-v1-e{16}-[a-f0-9]{16}-[a-f0-9]{64}$/);
   assert.ok(before.winner_key.startsWith(before.winner_prefix));
-  assert.equal(before.loser_prefix, 'godot-import-headtree-v1-');
-  assert.ok(before.loser_key.startsWith('godot-import-headtree-v1-' + blob('9') + '-'));
+  assert.equal(before.loser_prefix, 'godot-import-headtree-v1-' + 'e'.repeat(16) + '-', 'the engine leads the Loser key');
+  assert.match(before.loser_key, new RegExp('^godot-import-headtree-v1-e{16}-' + blob('9') + '-[a-f0-9]{16}$'));
   const selected = shadow.selectImportInputs(base).map(r => r.file);
   assert.deepEqual(selected, ['godot/addons/ship_picture_export/plugin.cfg', 'godot/audio/boom.wav', 'godot/audio/hit.ogg',
     'godot/fx/atlases/pilot/.gdignore', 'godot/project.godot', 'godot/ships/hull.glb', 'godot/ui/crest.svg', 'godot/ui/icon.png',
@@ -71,15 +71,18 @@ function keysPure() {
     base.map(r => (r.file === 'godot/ui/crest.svg' ? { ...r, mode: '100755' } : r))]) {
     assert.notEqual(keys(rows).winner_key, before.winner_key);
   }
-  // The prep script and the engine are in the key and in the prefix: an older recipe or engine is never restored.
+  // The prep script and the engine are in the Winner key and prefix: an older recipe or engine is never restored.
   const recipe = keys(base, { recipeBlobs: { ...RECIPE, 'tools/ci/prepare_godot.sh': blob('a') } });
   const engine = keys(base, { engine: 'f'.repeat(64) });
   for (const changed of [recipe, engine]) {
     assert.notEqual(changed.winner_key, before.winner_key);
     assert.notEqual(changed.winner_prefix, before.winner_prefix);
     assert.notEqual(changed.loser_key, before.loser_key);
-    assert.equal(changed.loser_prefix, before.loser_prefix, 'the Loser keeps its single prefix line');
   }
+  // The Loser's one prefix line falls back across recipes (as Prepare Godot's key would) but never across engines.
+  assert.equal(recipe.loser_prefix, before.loser_prefix, 'a recipe change keeps the Loser prefix');
+  assert.notEqual(engine.loser_prefix, before.loser_prefix, 'another engine never matches the Loser prefix');
+  assert.ok(!before.loser_key.startsWith(engine.loser_prefix));
   // A .gd-only edit gives a new HEAD:godot tree: the Loser key changes, the Winner key does not.
   assert.notEqual(keys(base, { projectTree: blob('8') }).loser_key, before.loser_key);
   assert.equal(keys(base, { projectTree: blob('8') }).winner_key, before.winner_key);
@@ -197,6 +200,26 @@ function repoKeys() {
   return shadow.keysFromRepo(ENGINE, repo);
 }
 
+function armKeys() {
+  for (const name of ['winner', 'loser']) {
+    const output = path.join(temp, 'out-' + name);
+    const r = spawnSync(bash, ['tools/ci/import_shadow.sh', 'keys', name], { cwd: repo, encoding: 'utf8', timeout: 20000,
+      env: { ...process.env, GODOT, GITHUB_OUTPUT: slash(output) } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const values = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(l => l.split(/=(.*)/s).slice(0, 2)));
+    const engine = require('node:crypto').createHash('sha256').update(fs.readFileSync(GODOT)).digest('hex');
+    const want = shadow.keysFromRepo(engine, repo);
+    assert.equal(values.arm, name);
+    assert.equal(values.key, want[name + '_key']);
+    assert.equal(values.prefix, want[name + '_prefix']);
+    assert.ok(values.key.startsWith(values.prefix));
+  }
+  const bad = spawnSync(bash, ['tools/ci/import_shadow.sh', 'keys', 'other'], { cwd: repo, encoding: 'utf8',
+    env: { ...process.env, GODOT, GITHUB_OUTPUT: '' } });
+  assert.notEqual(bad.status, 0, 'an unknown arm is refused');
+  console.log('PASS arm keys: the matrix leg gets its own exact and prefix values, both engine-scoped');
+}
+
 function missAndExact() {
   const cold = coldBaseline();
   assert.equal(cold.json.hit, 'miss');
@@ -303,21 +326,25 @@ function workflow() {
   const verdict = checks.split('\n  all-checks:\n')[1];
   // Not required: continue-on-error, never a dependency of All checks, and its arms cannot fail the job.
   assert.match(job, /^    continue-on-error: true$/m);
-  assert.match(job, /^    timeout-minutes: 35$/m);
+  assert.match(job, /^    timeout-minutes: 18$/m);
+  // Winner and Loser run in parallel beside the game checks, so the shadow does not hold the run open.
+  assert.match(job, /strategy:\n +fail-fast: false\n +matrix:\n +arm: \[winner, loser\]\n/);
+  assert.match(job, /SHADOW_ARM: \$\{\{ matrix\.arm \}\}/);
   assert.match(job, /needs: \[changes, prepare, godot-prepare\]\n +if: needs\.changes\.outputs\.run_godot_prepare == 'true' && needs\.prepare\.result == 'success' && needs\.godot-prepare\.result == 'success'/);
   assert.match(verdict, /needs: \[changes, prepare, godot-prepare, standing-checks, godot-parity, rules-safety, godot-game, a16-fixture\]\n/);
   assert.doesNotMatch(verdict, /godot-import-shadow|import_shadow/);
-  for (const id of ['winner', 'loser']) {
-    assert.match(job, new RegExp(`id: ${id}\\n +continue-on-error: true`));
-    // Only main seeds, only from a validated arm, only on a key miss.
-    assert.ok(job.includes(`if: github.ref == 'refs/heads/main' && steps.${id}.outcome == 'success' && steps.${id}-cache.outputs.cache-hit != 'true'`));
-  }
-  assert.equal((job.match(/uses: actions\/cache\/save@v4/g) || []).length, 2);
-  assert.equal((job.match(/uses: actions\/cache\/restore@v4/g) || []).length, 2);
-  assert.match(job, /key: \$\{\{ steps\.keys\.outputs\.winner_key \}\}\n +restore-keys: \$\{\{ steps\.keys\.outputs\.winner_prefix \}\}\n/);
-  // The Cheap-Test Loser: HEAD:godot primary key plus exactly one restore-keys line.
-  assert.match(job, /key: \$\{\{ steps\.keys\.outputs\.loser_key \}\}\n +restore-keys: godot-import-headtree-v1-\n/);
-  assert.equal((job.match(/restore-keys:/g) || []).length, 2);
+  assert.match(job, /id: arm\n +continue-on-error: true/);
+  // Only main seeds, only from a validated arm, only on a miss of its exact key.
+  assert.ok(job.includes("if: github.ref == 'refs/heads/main' && steps.arm.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'"));
+  assert.equal((job.match(/uses: actions\/cache\/save@v4/g) || []).length, 1);
+  assert.equal((job.match(/uses: actions\/cache\/restore@v4/g) || []).length, 1);
+  // Each leg restores its own arm: exact key plus exactly one engine-scoped restore-keys line (the Loser's is loser_prefix).
+  assert.match(job, /run: sh tools\/ci\/import_shadow\.sh keys "\$SHADOW_ARM"/);
+  assert.match(job, /path: \$\{\{ runner\.temp \}\}\/shadow-\$\{\{ matrix\.arm \}\}\.tar\n +key: \$\{\{ steps\.keys\.outputs\.key \}\}\n +restore-keys: \$\{\{ steps\.keys\.outputs\.prefix \}\}\n +- name:/);
+  assert.equal((job.match(/restore-keys:/g) || []).length, 1);
+  // The baseline row says whether Prepare Godot itself imported cold.
+  assert.match(engine, /outputs:\n +tree: \$\{\{ steps\.pack\.outputs\.tree \}\}\n(?: +#.*\n)* +cache_hit: \$\{\{ steps\.assets\.outputs\.cache-hit \}\}\n/);
+  assert.match(job, /BASELINE_CACHE_HIT: \$\{\{ needs\.godot-prepare\.outputs\.cache_hit \}\}\n +run: node tools\/ci\/import_shadow\.js summary "\$SHADOW_ARM"/);
   // It reads Prepare Godot's artifact and never writes it, and checks it was made for the same merged tree.
   assert.doesNotMatch(job, /upload-artifact|> "\$RUNNER_TEMP\/ci-godot-tree"|prepare_godot\.sh|setup-godot/);
   assert.match(job, /name: ci-prepared-godot\n +path: \$\{\{ runner\.temp \}\}\/shadow-baseline/);
@@ -330,7 +357,7 @@ function workflow() {
   assert.match(verdict, /assert\.equal\(jobs\['godot-prepare'\]\.outputs\.tree, plan\.merged_tree, 'Wrong prepared import'\)/);
   assert.equal((checks.match(/test "\$\(cat "\$RUNNER_TEMP\/ci-godot-tree"\)" = "\$MERGED_TREE"/g) || []).length, 5,
     'Prepare Godot pack and its four consumers still check ci-godot-tree against MERGED_TREE');
-  assert.equal((checks.match(/import_shadow/g) || []).length, 4, 'only the shadow job runs the shadow scripts');
+  assert.equal((checks.match(/import_shadow/g) || []).length, 3, 'only the shadow job runs the shadow scripts');
   // The skip list in the key matches the folders prepare_godot.sh hides.
   const prep = fs.readFileSync(path.join(root, 'tools/ci/prepare_godot.sh'), 'utf8');
   const hidden = /for dir in ([^;]+); do/.exec(prep)[1].trim().split(/\s+/).map(d => d + '/');
@@ -351,6 +378,18 @@ function summary() {
   assert.match(table, /\| Winner \(import-inputs key \+ prefix\) \| prefix \| 31 \| 70 \| pass \| yes \| 4 \/ 0 \/ 0 \/ 0 \(identical\) \|/);
   assert.match(table, /\| Cheap-Test Loser \(HEAD:godot \+ prefix\) \| miss \| 330 \| 400 \| fail \| no \| 3 \/ 1 \/ 0 \/ 0 \|/);
   assert.match(table, /Excluded: uid_cache\.bin, filesystem_cache\*, \.uid sidecars/);
+  assert.match(table, /\| Prepare Godot \(baseline, exact HEAD:godot key\) \| miss \(cold baseline\) \|/, 'no output means a miss');
+  for (const [hit, label] of [['true', 'exact hit (not cold; exclude from cold-control count)'], ['false', 'miss (cold baseline)'],
+    ['', 'miss (cold baseline)']]) {
+    assert.equal(shadow.baselineHit(hit), label);
+    assert.ok(shadow.summaryTable([], hit).includes('| ' + label + ' |'));
+  }
+  // A matrix leg writes the baseline row and its own arm only.
+  const leg = shadow.main(['summary', 'loser'], { RUNNER_TEMP: path.join(tmp, 'empty'), BASELINE_CACHE_HIT: 'true' });
+  assert.match(leg, /exact hit \(not cold; exclude from cold-control count\)/);
+  assert.match(leg, /Cheap-Test Loser/);
+  assert.doesNotMatch(leg, /\| Winner/);
+  assert.throws(() => shadow.main(['summary', 'other'], {}), /winner or loser/);
   const out = shadow.main(['summary'], { RUNNER_TEMP: path.join(tmp, 'empty') });
   assert.equal((out.match(/did not run/g) || []).length, 4, 'a missing arm result shows as did not run');
   for (const file of ['godot/.godot/uid_cache.bin', 'godot/.godot/editor/filesystem_cache10', 'godot/ui/a.gd.uid']) {
@@ -377,6 +416,7 @@ try {
   workflow();
   summary();
   selectChecksWording();
+  armKeys();
   missAndExact();
   spoofing();
   fallback();

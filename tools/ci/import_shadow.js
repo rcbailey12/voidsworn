@@ -7,13 +7,16 @@
 //           It ignores .gd scripts, scenes, data files and untracked .uid sidecars: those never change an import.
 //   Loser:  HEAD:godot as the primary key (as Prepare Godot does) plus one restore-keys prefix line. It keeps its own
 //           key namespace, because Prepare Godot saves its exact key in the same run before the shadow starts, which
-//           would fake an exact hit for every PR.
+//           would fake an exact hit for every PR. The engine leads its key, so that one prefix line never restores a
+//           cache made by another Godot build (Board on PR 3980).
 // Godot keeps a source md5 for every import under .godot/imported and reimports what differs, so a key never decides
 // correctness, only how much is reimported. The byte comparison against Prepare Godot's own import is the proof.
 // Usage (repo root):
-//   node tools/ci/import_shadow.js keys --engine <sha256 of the Godot binary>   prints key=value lines for GITHUB_OUTPUT
+//   node tools/ci/import_shadow.js keys --engine <sha256> [--arm winner|loser]  key=value lines for GITHUB_OUTPUT; with
+//                                                                                --arm also key= and prefix= for that arm
 //   node tools/ci/import_shadow.js compare <baseline root> <arm root>            prints the parity JSON
-//   node tools/ci/import_shadow.js summary                                        appends the table to GITHUB_STEP_SUMMARY
+//   node tools/ci/import_shadow.js summary [winner|loser]                        appends the table to GITHUB_STEP_SUMMARY;
+//     BASELINE_CACHE_HIT (Prepare Godot's cache-hit output) labels the baseline row as a cold miss or an exact hit.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -30,6 +33,7 @@ const IMPORT_EXTS = new Set([
 const SKIP_DIRS = ['godot/fx/test/', 'godot/portraits/nemesis/', 'godot/portraits/alts/', 'godot/portraits/sheets/'];
 // The scripts that decide how the import runs and how its cache is laid out.
 const RECIPE_FILES = ['tools/ci/prepare_godot.sh', 'tools/ci/import_shadow.sh', 'tools/ci/import_shadow.js'];
+const ARMS = ['winner', 'loser'];
 const WINNER = 'godot-import-inputs-v1-';
 const LOSER = 'godot-import-headtree-v1-';
 // Never compared: Godot rewrites these with fresh ids or timestamps on every import, and only 9 of 756 scripts track a .uid.
@@ -82,11 +86,12 @@ function cacheKeys({ rows, projectTree, engine, recipeBlobs }) {
   if (!/^[a-f0-9]{40}$/.test(projectTree || '')) throw new Error('projectTree must be the HEAD:godot tree id');
   const recipe = recipeHash(recipeBlobs);
   const winnerPrefix = `${WINNER}${engine.slice(0, 16)}-${recipe.slice(0, 16)}-`;
+  const loserPrefix = `${LOSER}${engine.slice(0, 16)}-`;
   return {
     winner_key: winnerPrefix + inputsHash(rows),
     winner_prefix: winnerPrefix,
-    loser_key: `${LOSER}${projectTree}-${recipe.slice(0, 16)}-${engine.slice(0, 16)}`,
-    loser_prefix: LOSER,
+    loser_key: `${loserPrefix}${projectTree}-${recipe.slice(0, 16)}`,
+    loser_prefix: loserPrefix,
     import_inputs: selectImportInputs(rows).length,
   };
 }
@@ -137,14 +142,19 @@ function compareManifests(baseline, arm) {
 
 const cell = value => String(value ?? 'n/a').replace(/\|/g, '/');
 
-// The step summary: one row per arm, plus Prepare Godot as the cold baseline.
-function summaryTable(arms) {
+// Prepare Godot's own cache state. Only a miss is a cold import; an exact hit is not a cold control.
+function baselineHit(cacheHit) {
+  return cacheHit === 'true' ? 'exact hit (not cold; exclude from cold-control count)' : 'miss (cold baseline)';
+}
+
+// The step summary: one row per arm, plus Prepare Godot as the baseline.
+function summaryTable(arms, baselineCacheHit = '') {
   const lines = [
     '### Godot import cache shadow (issue 3975, not required)',
     '',
     '| Arm | Cache hit | Import s | Total prep s | load_all | Matches baseline | Imported bytes (match / mismatch / missing / extra) |',
     '| --- | --- | --- | --- | --- | --- | --- |',
-    '| Prepare Godot (cold baseline, exact HEAD:godot key) | see Prepare Godot | see Prepare Godot | see Prepare Godot | pass | baseline | baseline |',
+    `| Prepare Godot (baseline, exact HEAD:godot key) | ${baselineHit(baselineCacheHit)} | see Prepare Godot | see Prepare Godot | pass | baseline | baseline |`,
   ];
   for (const arm of arms) {
     const p = arm.parity || {};
@@ -165,6 +175,12 @@ function main(argv, env = process.env) {
   if (mode === 'keys') {
     const at = rest.indexOf('--engine');
     const keys = keysFromRepo(at >= 0 ? rest[at + 1] : '');
+    const armAt = rest.indexOf('--arm');
+    if (armAt >= 0) {
+      const arm = rest[armAt + 1];
+      if (!ARMS.includes(arm)) throw new Error('--arm must be winner or loser');
+      Object.assign(keys, { arm, key: keys[arm + '_key'], prefix: keys[arm + '_prefix'] });
+    }
     return Object.entries(keys).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
   }
   if (mode === 'compare') {
@@ -174,13 +190,15 @@ function main(argv, env = process.env) {
   }
   if (mode === 'summary') {
     const temp = env.RUNNER_TEMP || '.';
-    const arms = ['winner', 'loser'].map(name => {
+    if (rest[0] && !ARMS.includes(rest[0])) throw new Error('summary takes winner or loser');
+    // A matrix leg reports only its own arm; with no arm named, both rows are shown.
+    const arms = (rest[0] ? [rest[0]] : ARMS).map(name => {
       try { return JSON.parse(fs.readFileSync(path.join(temp, `shadow-${name}.json`), 'utf8')); } catch {
         return { label: name === 'winner' ? 'Winner (import-inputs key + prefix)' : 'Cheap-Test Loser (HEAD:godot + prefix)',
           hit: 'did not run', load: 'did not run' };
       }
     });
-    const table = summaryTable(arms);
+    const table = summaryTable(arms, env.BASELINE_CACHE_HIT || '');
     if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, table);
     return table;
   }
@@ -191,5 +209,5 @@ if (require.main === module) {
   try { process.stdout.write(main(process.argv.slice(2))); } catch (error) { console.error(error.message); process.exit(2); }
 }
 
-module.exports = { IMPORT_EXTS, SKIP_DIRS, RECIPE_FILES, EXCLUDED, parseLsTree, selectImportInputs, inputsHash, recipeHash,
+module.exports = { ARMS, baselineHit, IMPORT_EXTS, SKIP_DIRS, RECIPE_FILES, EXCLUDED, parseLsTree, selectImportInputs, inputsHash, recipeHash,
   cacheKeys, keysFromRepo, manifest, compareManifests, summaryTable, excluded, main };
