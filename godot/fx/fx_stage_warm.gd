@@ -9,11 +9,15 @@ extends RefCounted
 ##   weapons:  the faction's munition kits (fx_weapons.gd munition_kits, "<faction>_<look>"): their bodies and projectile
 ##             stock are the only weapon draws that follow the roster; every weapon effect kind is in the stage-wide set.
 ##   factions: a faction is new when any of its kits, or the faction itself, is.
+##   cards:    the pilot death cards the roster calls for (layers/pilot.gd _card_stock): "card:<event>" for each baked
+##             event, "ramp:<faction>" for each fire ramp. They follow the roster too: a Meridian ship adds the cold arc
+##             death, whose non-smoke layers use the additive pilot shader, its own pipeline (Artoo on PR 3998).
 ## Plain data only (strings and counts): the fx node owns it and keeps it across reset_encounter.
 
 var hulls := {}      # hull signature -> true
 var weapons := {}    # munition kit "<faction>_<look>" -> true
 var factions := {}   # faction id -> true
+var cards := {}      # pilot card signature ("card:<event>", "ramp:<faction>") -> true
 var warmups := 0     # warm-ups noted on this fx (the full one and every delta)
 var last := {}       # the last warm-up's delta, for the load clock and checks
 
@@ -24,8 +28,9 @@ static func hull_sig(s) -> String:
 
 
 # What this roster needs warmed: {"ships": ids whose hull is new, "hulls": the new signatures, "weapons": new kits,
-# "factions": factions with anything new}. kits: fx_weapons.gd munition_kits().
-func plan(ships: Dictionary, kits: Dictionary) -> Dictionary:
+# "factions": factions with anything new, "cards": new pilot card signatures}. kits: fx_weapons.gd munition_kits();
+# card_sigs: the roster's pilot card signatures (fx.gd _pilot_card_sigs).
+func plan(ships: Dictionary, kits: Dictionary, card_sigs: Array = []) -> Dictionary:
 	var ids: Array = []
 	var sigs: Array = []
 	var new_kits: Array = []
@@ -47,12 +52,16 @@ func plan(ships: Dictionary, kits: Dictionary) -> Dictionary:
 					new_kits.append(kit)
 		if fresh and not facs.has(faction):
 			facs.append(faction)
-	return {"ships": ids, "hulls": sigs, "weapons": new_kits, "factions": facs}
+	var new_cards: Array = []
+	for sig in card_sigs:
+		if not cards.has(sig) and not new_cards.has(sig):
+			new_cards.append(sig)
+	return {"ships": ids, "hulls": sigs, "weapons": new_kits, "factions": facs, "cards": new_cards}
 
 
 static func nothing_new(p: Dictionary) -> bool:
 	return (p.get("hulls", []) as Array).is_empty() and (p.get("weapons", []) as Array).is_empty() \
-		and (p.get("factions", []) as Array).is_empty()
+		and (p.get("factions", []) as Array).is_empty() and (p.get("cards", []) as Array).is_empty()
 
 
 func note(p: Dictionary) -> void:
@@ -62,4 +71,6 @@ func note(p: Dictionary) -> void:
 		weapons[kit] = true
 	for faction in p.get("factions", []):
 		factions[faction] = true
+	for sig in p.get("cards", []):
+		cards[sig] = true
 	warmups += 1

@@ -9,13 +9,15 @@ extends SceneTree
 #   3. off (and the session store's own switch) reads and writes nothing; the folder cap evicts the oldest entries and
 #      never the new one or a stray file; an entry over the per-file cap is never written
 #   4. the key's code list covers every script fx_death.gd preloads; an input holding an Object is never keyed
-#   5. three battles on one fx: the first warms the roster in full, an identical second plans nothing (short quiet), a
-#      third with a new hull of a new faction warms only that hull and faction (full quiet), fx.rng untouched throughout
+#   5. three battles on one fx: the first (no Meridian ship) warms the roster in full, an identical second plans nothing
+#      (short quiet), a third adding a Meridian hull warms only that hull, its faction's kit and the new pilot cards,
+#      including the additive arc layers the first never drew (full quiet), fx.rng untouched throughout
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const CACHE := preload("res://fx/fx_death_cut_cache.gd")
 const STAGE_WARM := preload("res://fx/fx_stage_warm.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LOAD := preload("res://main/load_screen.gd")
 const ROOT := preload("res://tools/ci/world_root.gd")
@@ -371,6 +373,37 @@ func _distinct_meshes(fx, id: String) -> int:
 	return seen.size()
 
 
+# The additive pilot card (layers/pilot.gd card_material additive: the card shader, ROUTE_BAKED, with blend_add). The seam
+# tell is additive too, but it is no card and every warm-up draws it.
+func _additive(m) -> bool:
+	if not m is ShaderMaterial or (m as ShaderMaterial).shader == null:
+		return false
+	var code: String = (m as ShaderMaterial).shader.code
+	return code.contains("blend_add") and code.contains("#define ROUTE_BAKED")
+
+
+# Pilot resources the stage keeps (warmup and warmup_delta), and how many draw with the additive pilot shader.
+func _kept_additive(fx) -> int:
+	var n := 0
+	for r in fx.dstate.get("pilot_warm_resources", []):
+		if _additive(r):
+			n += 1
+	return n
+
+
+# The pilot cards a warm-up root holds (queued for removal, not freed yet, with zero closing frames), and the additive ones.
+func _drawn_cards(stage: Node) -> Vector2i:
+	var all := 0
+	var add := 0
+	if stage == null:
+		return Vector2i(-1, -1)
+	for c in stage.find_children("PilotWarmCard*", "MeshInstance3D", true, false):
+		all += 1
+		if _additive((c as MeshInstance3D).material_override):
+			add += 1
+	return Vector2i(all, add)
+
+
 func _stage_parts() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -396,36 +429,52 @@ func _stage_parts() -> void:
 	var holders: Array = []
 	var kits: Dictionary = WEAP.munition_kits()
 
+	# The stage opens with no Meridian ship (corsair and Sunward), and a Meridian frigate joins in battle 3: its cold arc
+	# death adds pilot cards whose non-smoke layers use the additive shader, a pipeline the first warm-up never drew.
+	var stage := [HULLS[0], NEW_HULL]
+	var joins: Array = HULLS[1]
+	_check(str(PILOT.event(PILOT.MERIDIAN).get("faction")) == joins[2] and stage.all(func(h): return h[2] != joins[2]),
+		"the stage opens with no %s ship and battle 3 brings the Meridian death" % joins[2])
+
 	# battle 1: everything is new, the full warm-up draws it all and notes it
-	for i in HULLS.size():
-		holders.append(_hold_scene(world, scenes[HULLS[i][0]], fx, "s%d" % (i + 1), HULLS[i]))
+	for i in stage.size():
+		holders.append(_hold_scene(world, scenes[stage[i][0]], fx, "s%d" % (i + 1), stage[i]))
 	var plan1: Dictionary = fx.stage_warm_plan()
 	_check((plan1["ships"] as Array).size() == 2 and (plan1["hulls"] as Array).size() == 2
-		and (plan1["factions"] as Array).size() == 2, "battle 1 plans both hulls and both factions (%s)" % str(plan1))
+		and (plan1["factions"] as Array).size() == 2 and not (plan1["cards"] as Array).has("card:" + PILOT.MERIDIAN),
+		"battle 1 plans both hulls and both factions, no Meridian card (%s)" % str(plan1))
 	var state: int = fx.rng.state
 	await fx.warmup(cam, 0)
-	_check(fx.warmed and fx.stage_warm.warmups == 1 and fx.stage_warm.hulls.size() == 2, "the full warm-up notes both hulls")
+	_check(fx.warmed and fx.stage_warm.warmups == 1 and fx.stage_warm.hulls.size() == 2
+		and fx.stage_warm.cards.size() == (plan1["cards"] as Array).size(), "the full warm-up notes both hulls and their pilot cards")
 	_check(fx.rng.state == state, "the full warm-up with hulls leaves fx.rng untouched")
+	var first_drawn := _drawn_cards(fx.get_node_or_null("fx_warmup"))
+	var kept1: Array = (fx.dstate.get("pilot_warm_resources", []) as Array).duplicate()
+	_check(first_drawn.x > 0 and first_drawn.y == 0 and _kept_additive(fx) == 0,
+		"the first warm-up draws %d pilot cards, none additive" % first_drawn.x)
 
 	# battle 2: the same roster on the kept stage plans nothing; the cover takes the short quiet
 	_next_battle(fx, holders)
 	_check(fx.warmed and fx.stage_warm.hulls.size() == 2, "the ledger survives the stage's park and reset")
-	for i in HULLS.size():
-		holders.append(_hold_scene(world, scenes[HULLS[i][0]], fx, "s%d" % (i + 1), HULLS[i]))
+	for i in stage.size():
+		holders.append(_hold_scene(world, scenes[stage[i][0]], fx, "s%d" % (i + 1), stage[i]))
 	var plan2: Dictionary = fx.stage_warm_plan()
-	_check(STAGE_WARM.nothing_new(plan2) and (plan2["ships"] as Array).is_empty(), "battle 2 with the same roster has nothing new to warm")
+	_check(STAGE_WARM.nothing_new(plan2) and (plan2["ships"] as Array).is_empty() and (plan2["cards"] as Array).is_empty(),
+		"battle 2 with the same roster has nothing new to warm")
 	_check(LOAD.quiet_for(false) == Vector2i(LOAD.STAGE_QUIET_FRAMES, LOAD.STAGE_QUIET_MS) and LOAD.quiet_for(false).x < LOAD.quiet_for(true).x,
 		"nothing new: the cover takes the short quiet")
 
-	# battle 3: a new hull of a new faction joins; only it warms
+	# battle 3: a Meridian frigate of a new faction joins; only it, its kit and the new pilot cards warm
 	_next_battle(fx, holders)
-	for i in HULLS.size():
-		holders.append(_hold_scene(world, scenes[HULLS[i][0]], fx, "s%d" % (i + 1), HULLS[i]))
-	holders.append(_hold_scene(world, scenes[NEW_HULL[0]], fx, "s3", NEW_HULL))
+	for i in stage.size():
+		holders.append(_hold_scene(world, scenes[stage[i][0]], fx, "s%d" % (i + 1), stage[i]))
+	holders.append(_hold_scene(world, scenes[joins[0]], fx, "s3", joins))
 	var plan3: Dictionary = fx.stage_warm_plan()
-	var new_kits: Array = kits.get(NEW_HULL[2], [])
-	_check(plan3["ships"] == ["s3"] and (plan3["hulls"] as Array).size() == 1 and plan3["factions"] == [NEW_HULL[2]]
+	var new_kits: Array = kits.get(joins[2], [])
+	_check(plan3["ships"] == ["s3"] and (plan3["hulls"] as Array).size() == 1 and plan3["factions"] == [joins[2]]
 		and (plan3["weapons"] as Array).size() == new_kits.size(), "battle 3 plans only the new hull and its faction (%s)" % str(plan3))
+	_check((plan3["cards"] as Array).has("card:" + PILOT.MERIDIAN) and (plan3["cards"] as Array).has("ramp:" + joins[2])
+		and not (plan3["cards"] as Array).has("card:" + PILOT.HIT), "battle 3 plans only the new pilot cards (%s)" % str(plan3["cards"]))
 	state = fx.rng.state
 	var drawn: int = await fx.warmup_delta(cam, plan3, 0)
 	var last: Dictionary = fx.stage_warm.last
@@ -434,6 +483,12 @@ func _stage_parts() -> void:
 		"the delta draws the new hull's %d meshes and no old one (%d)" % [want_meshes, int(last["meshes"])])
 	_check(int(last["kits"]) == new_kits.size() and int(last["kits"]) > 0,
 		"the delta warms only the new faction's munition kits (%d of %d)" % [int(last["kits"]), new_kits.size()])
+	var delta_drawn := _drawn_cards(fx.get_node_or_null("fx_warmup_delta"))
+	_check(delta_drawn.y > 0 and int(last["cards"]) > 0,
+		"the delta draws the Meridian additive pilot cards under the cover (%d additive of %d)" % [delta_drawn.y, delta_drawn.x])
+	var kept3: Array = fx.dstate.get("pilot_warm_resources", [])
+	_check(_kept_additive(fx) > 0 and kept1.all(func(r): return kept3.has(r)),
+		"the stage keeps the new additive cards beside the first warm-up's (%d kept)" % kept3.size())
 	_check(drawn > 0 and LOAD.quiet_for(drawn > 0) == Vector2i(12, 500), "something new was drawn: the cover waits the full quiet")
 	_check(fx.rng.state == state, "the delta warm-up leaves fx.rng untouched")
 	_check(STAGE_WARM.nothing_new(fx.stage_warm_plan()) and fx.stage_warm.warmups == 2, "after the delta the roster is known")

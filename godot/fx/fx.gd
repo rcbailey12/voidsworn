@@ -3507,7 +3507,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var full: Dictionary = stage_warm_plan()   # issue 3990: everything this battle drew, so a kept stage warms only what is new
 	stage_warm.note(full)
 	stage_warm.last = {"full": true, "ships": (full["ships"] as Array).size(), "hulls": (full["hulls"] as Array).size(),
-		"factions": full["factions"], "meshes": seen.size(), "kits": (full["weapons"] as Array).size()}
+		"factions": full["factions"], "meshes": seen.size(), "kits": (full["weapons"] as Array).size(),
+		"cards": (dstate.get("pilot_warm_resources", []) as Array).size()}
 	tmp.queue_free()
 	if prep_running:
 		_late_watch_after_prep = true   # issue 3038: the hull prep's held cuts still install; it starts the watch at its end
@@ -3517,13 +3518,27 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 
 # Issue 3990: what this battle's roster needs warmed that this fx has not drawn (fx_stage_warm.gd plan).
 func stage_warm_plan() -> Dictionary:
-	return stage_warm.plan(ships, WEAP.munition_kits())
+	return stage_warm.plan(ships, WEAP.munition_kits(), _pilot_card_sigs())
+
+
+# The pilot death cards this roster calls for (layers/pilot.gd _card_stock, the set prepare_cards builds and warm_draws
+# draws): one signature per baked event and per faction fire ramp. A Meridian ship adds the cold arc death, whose
+# non-smoke layers draw with the additive pilot shader (Artoo on PR 3998), so a kept stage must draw them when they are new.
+func _pilot_card_sigs() -> Array:
+	var stock: Array = PILOT._card_stock(self)
+	var sigs: Array = []
+	for key in stock[0]:
+		sigs.append("card:%s" % str(key))
+	for faction in stock[1]:
+		sigs.append("ramp:%s" % str(faction))
+	return sigs
 
 
 # Issue 3990 (closing issue 3055's roster gap): a battle on a kept stage whose effects warmed before (warmed is true)
 # draws only the plan's new hulls, with the death overlays and cuttable surfaces (_warm_hull_meshes), and the new
-# factions' munition bodies and projectile stock. The stage-wide effect materials are the stage's own: its first full
-# warm-up built their pipelines. Returns how many new items it drew (hull meshes and munition kits); 0 means nothing new
+# factions' munition bodies and projectile stock, and the pilot death cards when the roster brings new ones. The
+# stage-wide effect materials are the stage's own: its first full warm-up built their pipelines. Returns how many new
+# items it drew (hull meshes, munition kits and pilot draws); 0 means nothing new
 # reached a pipeline, so the cover may take the short quiet (battle.gd). fx.rng is as it found it (issue 3977), and the
 # sliced reveal follows warmup()'s: the root fills out of the tree, its meshes enter warmup_batch at a time.
 func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
@@ -3550,6 +3565,17 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	for sid in plan.get("ships", []):
 		if ships.has(sid):
 			hk = _warm_hull_meshes(tmp, ships[sid], seen, hk)
+	var cards := 0
+	if not (plan.get("cards", []) as Array).is_empty():
+		# The roster's pilot cards are new to the stage (a Meridian ship's additive arc layers, a new faction's fire ramp):
+		# draw this battle's card set as warmup() does, and keep the new ones beside the stage's first warm resources.
+		var keep: Array = (dstate.get("pilot_warm_resources", []) as Array).duplicate()
+		var drawn_cards: Array[Resource] = PILOT.warm_draws(self, tmp)
+		for r in drawn_cards:
+			if not keep.has(r):
+				keep.append(r)
+		dstate["pilot_warm_resources"] = keep
+		cards = drawn_cards.size()
 	rng.state = rng_keep   # issue 3977: nothing above may move the battle's random stream
 	var kits := 0
 	if warmup_batch > 0:
@@ -3603,8 +3629,8 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		HULL.start_late_watch()
 	stage_warm.note(plan)
 	stage_warm.last = {"full": false, "ships": (plan.get("ships", []) as Array).size(), "hulls": (plan.get("hulls", []) as Array).size(),
-		"factions": plan.get("factions", []), "meshes": seen.size(), "kits": kits}
-	return seen.size() + kits
+		"factions": plan.get("factions", []), "meshes": seen.size(), "kits": kits, "cards": cards}
+	return seen.size() + kits + cards
 
 
 func _settle_warm_debris(rb_ref: WeakRef, below: float) -> void:

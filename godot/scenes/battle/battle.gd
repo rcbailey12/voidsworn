@@ -1516,7 +1516,7 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 			else:
 				preload("res://fx/fx_hull.gd").start_late_watch()
 		else:
-			# issue 3990: a warmed stage draws only the roster's new hulls and factions (fx.gd warmup_delta); anything else
+			# issue 3990: a warmed stage draws only the roster's new hulls, factions and pilot cards (fx.gd warmup_delta); anything else
 			# warms in full as before
 			var delta := stage_warm_delta
 			load_phase = "fx_warmup_delta" if not delta.is_empty() else "fx_warmup"
