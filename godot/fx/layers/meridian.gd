@@ -41,6 +41,10 @@ const TICK_CROSS_SLOTS := [2, 1, 0, 0]               # max close-gap bolts per b
 const TICK_FACE_SPAN := [0.58, 0.48, 0.38, 0.30]     # preferred max localized same-face arc span (share of beam W)
 const TICK_GAP_MAX_SHARE := 0.82                     # hard ceiling on any late-tick cross-gap bridge (share of beam W)
 const FACE_POPS := [0.45, 0.72, 1.05, 1.40, 1.80, 2.20]   # torn-face capacitor pops after the arcs start (seconds)
+# Issue 3887 (Ryan's Dec 9 rule 2): the face pops step down in size and power as the capacitors drain; from the fourth on
+# they go off calm (no counted flash), so nothing late fires at split brightness.
+const FACE_POP_BEAT := [0.55, 0.50, 0.44, 0.38, 0.32, 0.27]
+const FACE_POP_CALM_FROM := 3
 # Issue 3139 run 8: 4 staggered split bolts fanning across and slightly proud of the parting cut so the discharge reads
 # as a multi-bolt cluster at cam 170 without piling up into a white blob at cam 26.
 # [delay, cross_off, along_off, lift_extra, along_w, cross_w, up_w, span_mult, power_mult, life_scale, spin_pi, flip_y]
@@ -269,20 +273,26 @@ static func chain_sparks(fx, s, p: Vector3, n: Vector3, inherited: Vector3) -> v
 
 
 ## A busbar arc across the gap (fx_death _arc_strike_inner), end to end on the two torn faces, and a fork off it.
-static func arc(fx, s, a: Vector3, b: Vector3) -> void:
+static func arc(fx, s, a: Vector3, b: Vector3) -> MeshInstance3D:
 	var d := b - a
-	if d.length() < 1e-3: return
+	if d.length() < 1e-3: return null
 	var v := int(_r(a + b, 13, 0.0, 3.999))
 	var flip := _r(a, 14, 0.0, 1.0) > 0.5
-	arc_card(fx, null, (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 1.65, false, null, 1.0,
+	var pic := arc_card(fx, null, (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 1.65, false, null, 1.0,
 		_seen(fx, d), PI if _r(a, 9, 0.0, 1.0) > 0.5 else 0.0, v, flip)
-	fork(fx, s, a, b, v)
+	var branch := fork(fx, s, a, b, v)
+	# Issue 3887 (R2): the fork rides its busbar. pin() takes it along, so a pinned busbar moves its fork with the pieces
+	# and retires it on the same frame, never leaving it floating where the gap was.
+	if is_instance_valid(pic) and is_instance_valid(branch):
+		pic.set_meta("meridian_fork", branch)
+	return pic
 
 
 ## A fork off one busbar arc: a short, dim tapered branch anchored tight along the parent path (never jutting into void).
-static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
+## Returns its card (null when none is drawn); its place on the parent path is kept on it for pin().
+static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> MeshInstance3D:
 	var d := a.distance_to(b)
-	if d < 1e-3 or fx.quality == "low": return
+	if d < 1e-3 or fx.quality == "low": return null
 	var dir := (b - a) / d
 	var side := dir.cross(Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT).normalized()
 	side = side.rotated(dir, _r(a, 1, 0.0, TAU))
@@ -292,12 +302,119 @@ static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
 	if s != null and s.hull != null:
 		max_len = minf(max_len, maxf(float(s.hull.W) * 0.26, 0.15))
 	var flen := minf(d * _r(a + b, 3, 0.16, 0.26), max_len)
-	if flen < 1e-3: return
+	if flen < 1e-3: return null
 	var e: Vector3 = o + (dir * 0.92 + side * 0.32).normalized() * flen
 	var fd := e - o
 	var fv := parent_v + 1 + int(_r(a + b, 15, 0.0, 2.999))
-	arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.020, fd.length() / ARC_REACH, 0.72, false, null, 0.52,
+	var pic := arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.020, fd.length() / ARC_REACH, 0.72, false, null, 0.52,
 		_seen(fx, fd), 0.0, fv, _r(b, 16, 0.0, 1.0) > 0.5)
+	if is_instance_valid(pic):
+		pic.set_meta("fork_frac", o_frac)
+		pic.set_meta("fork_dir", dir)
+		pic.set_meta("fork_span", fd)
+	return pic
+
+
+# ---------------------------------------------------------------- live sockets (issue 3887)
+# A death card that spans two drifting wreck pieces (a Hullbreaker cable, a late arc) is pinned to one real socket on
+# each piece and re-seated every frame (fx_death.update calls update_links), so both ends ride their pieces as they
+# drift and roll. A card that rides one piece (a late spark spray, an ember vent) follows that piece's socket the same
+# way. The pooled picture's pic_gen guards reuse: a link whose picture went back to the pool is dropped, never moved.
+# A pinned card whose sockets part wider than `cap` is retired that frame, and its on_break callback (once) lets the
+# owner react on that exact frame (the Hullbreaker tether snaps there, sparks from both real sockets).
+
+static func pin(fx, pic: MeshInstance3D, a: Node3D, p: Vector3, b: Node3D, q: Vector3, cap: float, cable := false,
+		on_break := Callable()) -> void:
+	if not is_instance_valid(pic) or not is_instance_valid(a) or not is_instance_valid(b): return
+	var links: Array = fx.dstate.get_or_add("death_links", [])
+	var kids: Array = []
+	var branch: Variant = pic.get_meta("meridian_fork") if pic.has_meta("meridian_fork") else null
+	if branch is MeshInstance3D and is_instance_valid(branch):
+		kids.append({"pic": weakref(branch), "gen": int(branch.get_meta("pic_gen", -1)),
+			"frac": float(branch.get_meta("fork_frac", 0.35)), "dir": branch.get_meta("fork_dir", Vector3.RIGHT),
+			"span": branch.get_meta("fork_span", Vector3.ZERO)})
+	links.append({"pic": weakref(pic), "gen": int(pic.get_meta("pic_gen", -1)), "a": weakref(a), "b": weakref(b),
+		"p": a.to_local(p), "q": b.to_local(q), "cap": cap, "cable": cable, "on_break": on_break, "kids": kids})
+
+
+# Retire a pinned card's riders (a busbar's fork) with it. Each is gen-guarded, so a rider already back in the pool stays.
+static func _free_kids(fx, link: Dictionary) -> void:
+	for kid: Dictionary in link.get("kids", []):
+		fx.free_picture(kid["pic"], int(kid["gen"]))
+
+
+# Re-seat a pinned card's riders on its new path: each keeps its share along the path and its offset, turned as the
+# path turns, so a fork stays on its busbar as the pieces drift and roll.
+static func _seat_kids(fx, link: Dictionary, p: Vector3, d: Vector3) -> void:
+	var dn := d.normalized()
+	for kid: Dictionary in link.get("kids", []):
+		var pic := (kid["pic"] as WeakRef).get_ref() as MeshInstance3D
+		if not is_instance_valid(pic) or int(pic.get_meta("pic_gen", -1)) != int(kid["gen"]) \
+				or not bool(pic.get_meta("pic_live", true)):
+			continue
+		var d0 := (kid["dir"] as Vector3).normalized()
+		var turn := Quaternion(d0, dn) if d0.dot(dn) > -0.999 else Quaternion(Vector3.UP, PI)
+		var span: Vector3 = turn * (kid["span"] as Vector3)
+		var o := p + d * float(kid["frac"])
+		pic.global_position = o + span * 0.5
+		var mat := pic.material_override as ShaderMaterial
+		mat.set_shader_parameter("tear_normal", span.normalized())
+		# R3: the fork's seen stretch follows its turned span, as its busbar's does, so its painted root stays on the path
+		var shape: Vector2 = mat.get_shader_parameter("pic_shape")
+		mat.set_shader_parameter("pic_shape", Vector2(clampf(_seen(fx, span), 0.3, 1.0), shape.y))
+
+
+# One card riding one piece: its world centre `p` and +Y `axis` are kept in the piece's frame.
+static func follow(fx, pic: MeshInstance3D, nd: Node3D, p: Vector3, axis: Vector3) -> void:
+	if not is_instance_valid(pic) or not is_instance_valid(nd): return
+	var links: Array = fx.dstate.get_or_add("death_links", [])
+	links.append({"pic": weakref(pic), "gen": int(pic.get_meta("pic_gen", -1)), "a": weakref(nd), "p": nd.to_local(p),
+		"axis": nd.global_basis.inverse() * axis})
+
+
+static func update_links(fx) -> void:
+	var links: Array = fx.dstate.get("death_links", [])
+	for i in range(links.size() - 1, -1, -1):
+		var link: Dictionary = links[i]
+		var pic := (link["pic"] as WeakRef).get_ref() as MeshInstance3D
+		if not is_instance_valid(pic) or int(pic.get_meta("pic_gen", -1)) != int(link["gen"]) \
+				or not bool(pic.get_meta("pic_live", true)):
+			_free_kids(fx, link)
+			links.remove_at(i)
+			continue
+		var a := (link["a"] as WeakRef).get_ref() as Node3D
+		var mat := pic.material_override as ShaderMaterial
+		if not link.has("b"):
+			if not is_instance_valid(a) or not a.is_inside_tree():
+				fx.free_picture(link["pic"], int(link["gen"]))
+				links.remove_at(i)
+				continue
+			pic.global_position = a.to_global(link["p"])
+			mat.set_shader_parameter("tear_normal", (a.global_basis * (link["axis"] as Vector3)).normalized())
+			continue
+		var b := (link["b"] as WeakRef).get_ref() as Node3D
+		var whole := is_instance_valid(a) and is_instance_valid(b) and a.is_inside_tree() and b.is_inside_tree()
+		var p := a.to_global(link["p"]) if whole else Vector3.ZERO
+		var d := (b.to_global(link["q"]) - p) if whole else Vector3.ZERO
+		# issue 3887: a tether cable seated on a shared lip vertex starts at zero length and grows as the cut opens; only an
+		# arc card with no span is dropped
+		if not whole or d.length() > float(link["cap"]) or (d.length() < 1e-4 and not link["cable"]):
+			fx.free_picture(link["pic"], int(link["gen"]))
+			_free_kids(fx, link)
+			links.remove_at(i)
+			var cb: Callable = link.get("on_break", Callable())
+			if cb.is_valid(): cb.call()
+			continue
+		pic.global_position = p + d * 0.5
+		_seat_kids(fx, link, p, d)
+		if link["cable"]:
+			mat.set_shader_parameter("span", d)
+		else:
+			mat.set_shader_parameter("extent", d.length() / ARC_REACH)
+			mat.set_shader_parameter("tear_normal", d.normalized())
+			var shape: Vector2 = mat.get_shader_parameter("pic_shape")
+			mat.set_shader_parameter("pic_shape", Vector2(clampf(_seen(fx, d), 0.3, 1.0), shape.y))
+	if links.is_empty(): fx.dstate.erase("death_links")
 
 
 ## Late decaying arcs across close torn faces (within TICK_GAP_CAP) or localized on each sheared face, plus face pops.
@@ -366,9 +483,11 @@ static func _closest_opposing_pairs(sa: PackedVector3Array, sb: PackedVector3Arr
 	return {"min_gap": min_gap, "pairs": pairs}
 
 
-# Two distinct real conduit sites on one sheared bulkhead face, preferring compact pairs <= max_span.
+# Two distinct real conduit sites on one sheared bulkhead face, preferring compact pairs <= max_span. A sparse face with
+# no compact pair falls back to its closest pairs (issue 3139 keeps every slot firing), but never to one longer than
+# hard_max (issue 3887: a sparse face omits an overlong bolt instead of stretching one across the whole bulkhead).
 static func _same_face_pair(sites: PackedVector3Array, max_span: float, min_span: float, hint: Vector3,
-		seed_k: int, face_slot: int) -> Array:
+		seed_k: int, face_slot: int, hard_max := INF) -> Array:
 	var n := sites.size()
 	if n < 2: return []
 	var compact: Array = []
@@ -376,7 +495,7 @@ static func _same_face_pair(sites: PackedVector3Array, max_span: float, min_span
 	for i in n:
 		for j in range(i + 1, n):
 			var dist := sites[i].distance_to(sites[j])
-			if dist < min_span: continue
+			if dist < min_span or dist > hard_max: continue
 			var rec := {"a": sites[i], "b": sites[j], "dist": dist}
 			fallback.append(rec)
 			if dist <= max_span:
@@ -429,11 +548,11 @@ static func _tick_bolt(fx, s, ra: WeakRef, rb: WeakRef, ti: int, slot: int, coun
 		var primary_sites := sa if primary == na else sb
 		var secondary_sites := sb if primary == na else sa
 		var chosen := _same_face_pair(primary_sites, face_max, face_min, hint,
-			21 + ti * 7 + (0 if primary == na else 101), face_slot)
+			21 + ti * 7 + (0 if primary == na else 101), face_slot, TICK_GAP_MAX_SHARE * W)
 		var face: Node3D = primary
 		if chosen.is_empty():
 			chosen = _same_face_pair(secondary_sites, face_max, face_min, hint,
-				37 + ti * 7 + (0 if secondary == na else 101), face_slot)
+				37 + ti * 7 + (0 if secondary == na else 101), face_slot, TICK_GAP_MAX_SHARE * W)
 			face = secondary
 		if chosen.is_empty(): return
 		a = chosen[0]
@@ -454,6 +573,14 @@ static func _tick_bolt(fx, s, ra: WeakRef, rb: WeakRef, ti: int, slot: int, coun
 	var pic := arc_card(fx, null, (a + b) * 0.5, d, fx.now, dist / ARC_REACH, power, soft, null, life_scale,
 		_seen(fx, d), spin, ti + slot, flip)
 	if pic != null:
+		# Issue 3887: both ends ride their real sockets as the pieces drift (update_links); a cross-gap bolt whose faces part
+		# past this beat's gap cap is retired that frame. A same-face bolt sits on one rigid piece, so its span never grows.
+		pin(fx, pic, node_a, a, node_b, b, gap_cap if is_cross else maxf(float(TICK_FACE_SPAN[idx]) * W, dist) * 1.05)
+		# Each later beat's filament is thinner as well as dimmer, without pulling its ends off the two contacts.
+		var mat := pic.material_override as ShaderMaterial
+		var shape: Vector2 = mat.get_shader_parameter("pic_shape")
+		shape.y *= sqrt(float(TICK_POWER[idx]) / float(TICK_POWER[0]))
+		mat.set_shader_parameter("pic_shape", shape)
 		pic.set_meta("meridian_tick_idx", ti)
 		pic.set_meta("meridian_tick_mode", "cross_gap" if is_cross else "same_face")
 		pic.set_meta("meridian_tick_a", a)
@@ -478,5 +605,8 @@ static func _face_pop(fx, s, ref: WeakRef, i: int) -> void:
 	var frame: Transform3D = (node as Node3D).global_transform * Transform3D(Basis.IDENTITY, -((node as Node3D).get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var tear: Vector3 = (node as Node3D).get_meta("tear_n", Vector3.ZERO)
 	var n := ((node as Node3D).global_basis * tear).normalized() if tear.length_squared() > 1e-6 else frame.basis.y.normalized()
-	pop(fx, s, p, n, fx.now, false, frame, 0.55)
+	var k := clampi(i, 0, FACE_POP_BEAT.size() - 1)
+	pop(fx, s, p, n, fx.now, i >= FACE_POP_CALM_FROM, frame, float(FACE_POP_BEAT[k]))
 	(s.get_meta("death_face_pops", []) as Array).append(fx.now)
+	if not s.has_meta("death_face_pop_beats"): s.set_meta("death_face_pop_beats", [])
+	(s.get_meta("death_face_pop_beats") as Array).append([fx.now, float(FACE_POP_BEAT[k]), i >= FACE_POP_CALM_FROM])

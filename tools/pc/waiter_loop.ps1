@@ -7,7 +7,7 @@
 # - Fail-closed checks on Push-Location, ConvertFrom-Json, and Move-Item -ErrorAction Stop.
 # - Never pulls, deletes, or overwrites an already-queued or running .bat in queue\ or queue_b\.
 # - Verifies a 40-hex relay SHA via git ls-remote (never trusts an empty or unverified SHA).
-# - Auto-retires pre-dispatch on 24 h TTL (default), PR merged/closed (REST API only), or branch tip move;
+# - Auto-retires pre-dispatch on 24 h TTL (default), PR merged/closed, or tip move unless opted into verified fast-forwards;
 #   keeps already-dispatched jobs in result-collection until finished so exact-pin relays complete while skipping optional looks.
 # - Writes ISO UTC event lines (YYYY-MM-DDTHH:MM:SSZ ...).
 # - Windows PowerShell 5.1 compatible (no PS 7+ syntax, no ConvertFrom-Json | ForEach-Object pipes).
@@ -73,8 +73,8 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } 
 
 $script:Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $script:AsciiEnc = [System.Text.Encoding]::ASCII
-$script:TerminalStates = @('done', 'expired', 'failed', 'cancelled')
-$script:ValidStates = @('waiting_checks', 'waiting_deps', 'queued', 'collecting', 'relaying', 'looking', 'done', 'expired', 'failed', 'cancelled')
+$script:TerminalStates = @('done', 'expired', 'failed', 'cancelled', 'escalate_max_rounds')
+$script:ValidStates = @('waiting_checks', 'waiting_deps', 'queued', 'collecting', 'relaying', 'looking') + $script:TerminalStates
 
 function Resolve-DefaultPcRoot {
   if (-not [string]::IsNullOrWhiteSpace($PcRoot)) {
@@ -787,6 +787,14 @@ function Normalize-WaiterSpec {
     throw "control_pin must be a 40-hex SHA or 'origin/main', got '$ctrlVal'"
   }
   $prNum = if ($Raw.Contains('pr_number') -and $null -ne $Raw['pr_number'] -and [int]$Raw['pr_number'] -gt 0) { [int]$Raw['pr_number'] } else { $null }
+  foreach ($flag in @('repin_fast_forward', 'enforce_max_rounds')) {
+    if ($Raw.Contains($flag) -and $Raw[$flag] -isnot [bool]) { throw "$flag must be a JSON boolean" }
+  }
+  if ($Raw['enforce_max_rounds'] -and -not $prNum) { throw 'enforce_max_rounds requires pr_number' }
+  $redMinutes = if ($null -ne $Raw['red_escalate_minutes']) { [double]$Raw['red_escalate_minutes'] } else { 15.0 }
+  if ($redMinutes -le 0 -or [double]::IsNaN($redMinutes) -or [double]::IsInfinity($redMinutes)) {
+    throw 'red_escalate_minutes must be positive and finite'
+  }
   $createdVal = if ($Raw.Contains('created_utc') -and -not [string]::IsNullOrWhiteSpace([string]$Raw['created_utc'])) {
     $null = Parse-IsoUtc ([string]$Raw['created_utc']) 'created_utc'
     [string]$Raw['created_utc']
@@ -1018,6 +1026,11 @@ function Normalize-WaiterSpec {
     pin                           = $pinVal
     control_pin                   = $ctrlVal
     pr_number                     = $prNum
+    repin_fast_forward            = [bool]$Raw['repin_fast_forward']
+    enforce_max_rounds            = [bool]$Raw['enforce_max_rounds']
+    warned_short_pins             = @($Raw['warned_short_pins'] | Where-Object { $_ -match '^[0-9a-f]{8}$' })
+    red_escalate_minutes          = $redMinutes
+    red_check                     = $Raw['red_check']
     skip_checks                   = $skipChecksVal
     fail_on_red_checks            = ($Raw.Contains('fail_on_red_checks') -and [bool]$Raw['fail_on_red_checks'])
     deps                          = $depsOut
@@ -1252,7 +1265,7 @@ function Test-AllChecksStatus {
     [string]$BranchName
   )
   # As in review_verdict.js, only checks.yml's newest run and its current attempt count.
-  $status = [ordered]@{ Ok = $true; Green = $false; RedConclusion = ''; Error = '' }
+  $status = [ordered]@{ Ok = $true; Green = $false; RedConclusion = ''; RunKey = ''; Error = '' }
   $actions = "repos/$RepoName/actions"
   $url = "$actions/workflows/checks.yml/runs?head_sha=$CommitSha&per_page=1"
   if ($BranchName) { $url += '&branch=' + [Uri]::EscapeDataString($BranchName) }
@@ -1267,13 +1280,14 @@ function Test-AllChecksStatus {
       throw 'Latest checks.yml run does not match the requested head'
     }
     if ($latest['status'] -cne 'completed') { return $status }
-    if ($latest['conclusion'] -cne 'success') {
-      $status.RedConclusion = [string]$latest['conclusion']
-      return $status
-    }
     $runId = $latest['id']
     $attempt = $latest['run_attempt']
     if ($runId -notmatch '^[1-9][0-9]*$' -or $attempt -notmatch '^[1-9][0-9]*$') { throw 'Missing run ID or attempt' }
+    if ($latest['conclusion'] -cne 'success') {
+      $status.RedConclusion = [string]$latest['conclusion']
+      $status.RunKey = "$CommitSha/$runId/$attempt"
+      return $status
+    }
     $jobs = "$actions/runs/$runId/attempts/$attempt/jobs?per_page=100"
     $res = Invoke-ExternalCmd -Exe (Get-GhExe) -CmdArgs @('api', $jobs, '--paginate', '--slurp')
     if ($res['ExitCode'] -ne 0) { throw $res['Combined'].Trim() }
@@ -1437,6 +1451,75 @@ function Get-QueueBatPresence {
   }
 }
 
+# Share the launcher's name and token expansion between dispatch and live adoption.
+function Get-QueueInvocation($Waiter, $Cfg) {
+  $q = $Waiter['queue']
+  $pin = [string]$Waiter['pin']
+  $ctrl = [string]$Waiter['control_pin']
+  $tokens = [ordered]@{
+    pin         = $pin
+    pin8        = $pin.Substring(0, [Math]::Min(8, $pin.Length))
+    control_pin = $ctrl
+    control8    = $ctrl.Substring(0, [Math]::Min(8, $ctrl.Length))
+    id          = [string]$Waiter['id']
+    label       = [string]$Waiter['label']
+  }
+  $jobDir = if ([string]::IsNullOrWhiteSpace([string]$q['job_dir'])) {
+    $Cfg['BoardDir']
+  } else {
+    Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['job_dir']) -Label 'queue.job_dir'
+  }
+  if ($q['bat_source'] -cin @('repo', 'file')) {
+    $destName = if (-not [string]::IsNullOrWhiteSpace([string]$q['bat_dest_name'])) {
+      Expand-WaiterTokens -Template ([string]$q['bat_dest_name']) -Tokens $tokens
+    } else {
+      $src = if ($q['bat_source'] -ceq 'repo') { $q['bat_repo_path'] } else { $q['bat_local_path'] }
+      $stem = [IO.Path]::GetFileNameWithoutExtension($src)
+      $ext = [IO.Path]::GetExtension($src)
+      if ([string]::IsNullOrWhiteSpace($ext)) { $ext = '.bat' }
+      $suffix = $tokens.id -replace '[^A-Za-z0-9._-]', '_'
+      if ($tokens.pin8) { $suffix += '_' + $tokens.pin8 }
+      $stem + '_' + $suffix + $ext
+    }
+    $target = Join-Path $jobDir $destName
+  } else {
+    $target = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['bat_local_path']) -Label 'queue.bat_local_path'
+  }
+  return @{
+    Tokens    = $tokens
+    JobDir    = $jobDir
+    Target    = $target
+    Arguments = Expand-WaiterTokens -Template ([string]$q['bat_args']) -Tokens $tokens
+  }
+}
+
+function Test-LiveWrapperPin([System.Collections.IDictionary]$Waiter, [string]$Text, $Cfg) {
+  if (-not $Waiter['repin_fast_forward']) { return $true }
+  $pin = [string]$Waiter['pin']
+  if ($pin -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
+  try { $expected = Get-QueueInvocation $Waiter $Cfg } catch { return $false }
+
+  # Accept only a single job call amid the wrapper's comments, setup and exit.
+  # A pin in metadata, another command or the wrong argument cannot prove this job.
+  $seenCall = $false
+  foreach ($raw in ($Text -split '\r?\n')) {
+    $line = $raw.Trim() -replace '^@\s*', ''
+    if (!$line -or $line -match '^(?:rem(?:\s|$)|::)') { continue }
+    if ($seenCall) {
+      if ($line -match '^exit /b %ERRORLEVEL%$') { continue }
+      return $false
+    }
+    if ($line -match '^(?:echo off|set "[^"]+")$') { continue }
+    if ($line -notmatch '^call\s+(?:"([^"]+)"|([^"\s]+))\s+(.+)$') { return $false }
+    $target = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+    if ($target -ne $expected.Target -and $target -ne [IO.Path]::GetFileName($expected.Target)) { return $false }
+    $payload = $Matches[3]
+    if ($payload -cne $expected.Arguments.Trim() -or $payload -notmatch "(?<![0-9a-f])$pin(?![0-9a-f])") { return $false }
+    $seenCall = $true
+  }
+  return $seenCall
+}
+
 function Find-ExposedDispatchedBat {
   param(
     [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
@@ -1499,6 +1582,8 @@ function Find-ExposedDispatchedBat {
     # bat with another waiter's ID (or no ID) cannot be claimed as this waiter's exposed dispatch.
     $matchesThisId = (-not [string]::IsNullOrWhiteSpace($batText) -and ($batText -cmatch $idPattern))
     if ($matchesThisId) {
+      # A matching ID alone cannot prove which pin a live wrapper will execute.
+      if (-not $c['IsFinished'] -and -not (Test-LiveWrapperPin $Waiter $batText $Cfg)) { continue }
       $deferredByFile = ($batText -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$')
       return [ordered]@{
         Found          = $true
@@ -1598,6 +1683,79 @@ function Update-DispatchedWaiterStaleness {
   }
 }
 
+function Test-StrictFastForward([string]$RepoName, [string]$OldPin, [string]$NewHead) {
+  try {
+    $res = Invoke-ExternalCmd -Exe (Get-GhExe) -CmdArgs @('api', "repos/$RepoName/compare/$OldPin...$NewHead")
+    if ($res['ExitCode'] -ne 0) { return $false }
+    $cmp = ConvertFrom-JsonStrict -Text $res['Stdout'] -Context 'compare branch tip'
+    return ($cmp -is [System.Collections.IDictionary] -and $cmp['status'] -is [string] -and $cmp['status'] -ceq 'ahead' -and
+      ($cmp['behind_by'] -is [int] -or $cmp['behind_by'] -is [long]) -and $cmp['behind_by'] -eq 0)
+  } catch {
+    return $false
+  }
+}
+
+function Test-ReviewRoundCap([System.Collections.IDictionary]$Waiter) {
+  $limit = 2
+  $path = Join-Path $PSScriptRoot 'facts.json'
+  if (Test-Path -LiteralPath $path -PathType Leaf) {
+    $facts = ConvertFrom-JsonStrict -Text ([IO.File]::ReadAllText($path)) -Context $path
+    if ($facts['review'] -and $null -ne $facts['review']['maxRounds']) {
+      $limit = $facts['review']['maxRounds']
+      if ($limit -notmatch '^[1-9][0-9]*$') { throw 'Invalid review.maxRounds' }
+      $limit = [int]$limit
+    }
+  }
+
+  $repoName = $Waiter['repo']
+  $owner = $repoName.Split('/')[0]
+  $url = "repos/$repoName/issues/$($Waiter['pr_number'])/comments?per_page=100"
+  $res = Invoke-ExternalCmd -Exe (Get-GhExe) -CmdArgs @('api', $url, '--paginate', '--slurp')
+  if ($res['ExitCode'] -ne 0) { throw $res['Combined'].Trim() }
+  # Preserve empty and single-page arrays through Windows PowerShell's pipeline unrolling.
+  $data = ConvertFrom-JsonStrict -Text ('{"pages":' + $res['Stdout'] + '}') -Context $url
+  if ($data['pages'] -isnot [array] -or !$data['pages'].Count) { throw 'Missing comment pages' }
+  $heads = @{}
+  $short = @{}
+  foreach ($page in $data['pages']) {
+    if ($page -isnot [array]) { throw 'Invalid comment page' }
+    foreach ($comment in $page) {
+      if (-not $comment['user'] -or $comment['user']['login'] -ne $owner) { continue }
+      # Like waiting_work.js, read the opener and explicit header fields, not SHAs quoted in notes.
+      $lines = (([string]$comment['body']).Trim() -replace '[*`]', '') -split '\r?\n'
+      if ($lines[0] -notmatch '^(?:Neon|Board|Opus|Codex|Artoo|Muse|Duet|Astra|Review|Verdict|FIX FIRST)\b') { continue }
+      $fields = @($lines | Select-Object -Skip 1 | Where-Object { $_ -match '^(Verdict|Head|Commit|SHA)\s*:' })
+      $header = (@($lines[0]) + $fields) -join ' '
+      if ($lines[0] -notmatch '^(?:[^:]*:\s*)?FIX FIRST\b' -and -not ($fields -match '^Verdict\s*:\s*FIX FIRST\b')) { continue }
+      if ($header -match '\b([a-f0-9]{40})\b') {
+        $heads[$Matches[1].ToLowerInvariant()] = $true
+      } elseif ($header -match '\b([a-f0-9]{8})\b') {
+        $short[$Matches[1].ToLowerInvariant()] = $true
+      }
+    }
+  }
+  return @{ Count = $heads.Count; Limit = $limit; ShortPins = $short.Keys }
+}
+
+function Update-RedCheckTimer($Waiter, $Check, $Cfg, [switch]$IsDryRun) {
+  $red = $Waiter['red_check']
+  $now = Get-WaiterNowUtc $Cfg
+  if (-not $Check['RedConclusion']) {
+    if (-not $red) { return $false }
+    $Waiter['red_check'] = $null
+  } elseif (-not $red -or $red['key'] -cne $Check['RunKey']) {
+    $Waiter['red_check'] = @{ key = $Check['RunKey']; since_utc = Format-IsoUtc $now; escalated = $false }
+  } else {
+    $start = Parse-IsoUtc $red['since_utc'] 'red_check.since_utc'
+    if ($red['escalated'] -or ($now - $start).TotalMinutes -lt $Waiter['red_escalate_minutes']) { return $false }
+    $null = Write-WaiterEvent -Cfg $Cfg -IsDryRun:$IsDryRun `
+      -Message "escalate_red_stale ($($Waiter['id'])): All checks $($Check['RedConclusion']) since $($red['since_utc']) on $($red['key'])"
+    $red['escalated'] = $true
+  }
+  $Waiter['updated_utc'] = Format-IsoUtc $now
+  return $true
+}
+
 function Test-WaiterAutoRetire {
   param(
     [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
@@ -1660,6 +1818,17 @@ function Test-WaiterAutoRetire {
         -Cfg $Cfg -IsDryRun:$IsDryRun
       return [ordered]@{ Retired = $true; Hold = $false; Reason = $reason }
     } elseif ($tipCheck['Sha'] -cne [string]$Waiter['pin']) {
+      if ($Waiter['repin_fast_forward'] -and (Test-StrictFastForward $Waiter['repo'] $Waiter['pin'] $tipCheck['Sha'])) {
+        $old = $Waiter['pin']
+        $Waiter['pin'] = $tipCheck['Sha']
+        $Waiter['state'] = 'waiting_checks'
+        $Waiter['skip_checks'] = $false
+        $Waiter['red_check'] = $null
+        $Waiter['updated_utc'] = Format-IsoUtc $now
+        $null = Write-WaiterEvent -Cfg $Cfg -IsDryRun:$IsDryRun `
+          -Message "repin_fast_forward ($idVal): $old -> $($Waiter['pin']), waiting for All checks"
+        return @{ Retired = $false; Hold = $true; Repinned = $true }
+      }
       $got8 = $tipCheck['Sha'].Substring(0, 8)
       $pin8 = ([string]$Waiter['pin']).Substring(0, 8)
       $reason = "branch $($Waiter['branch']) moved to $got8, not pin $pin8"
@@ -1742,13 +1911,13 @@ function Get-LiveQueueBatOwnership {
       $owner = [string]$Matches[1]
       if ($owner -ceq $WaiterId) {
         $defByFile = ($txt -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$')
-        return [ordered]@{ Exists = $true; OwnedBySelf = $true; OwnedByOther = $false; Unreadable = $false; OwnerId = $owner; Location = $loc; Path = $p; DeferredByFile = $defByFile; Error = '' }
+        return [ordered]@{ Exists = $true; OwnedBySelf = $true; OwnedByOther = $false; Unreadable = $false; OwnerId = $owner; Location = $loc; Path = $p; Text = $txt; DeferredByFile = $defByFile; Error = '' }
       }
       if ($null -eq $firstOther) { $firstOther = [ordered]@{ Loc = $loc; Path = $p; OwnerId = $owner } }
       continue
     }
     if ($null -eq $firstUnowned) {
-      $firstUnowned = [ordered]@{ Loc = $loc; Path = $p; DeferredByFile = ($txt -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$') }
+      $firstUnowned = [ordered]@{ Loc = $loc; Path = $p; Text = $txt; DeferredByFile = ($txt -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$') }
     }
   }
   if ($null -ne $firstOther) {
@@ -1758,7 +1927,7 @@ function Get-LiveQueueBatOwnership {
     return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $true; OwnerId = ''; Location = [string]$firstUnreadable['Loc']; Path = [string]$firstUnreadable['Path']; DeferredByFile = $false; Error = [string]$firstUnreadable['Error'] }
   }
   if ($null -ne $firstUnowned) {
-    return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $false; OwnerId = ''; Location = [string]$firstUnowned['Loc']; Path = [string]$firstUnowned['Path']; DeferredByFile = [bool]$firstUnowned['DeferredByFile']; Error = '' }
+    return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $false; OwnerId = ''; Location = [string]$firstUnowned['Loc']; Path = [string]$firstUnowned['Path']; Text = $firstUnowned['Text']; DeferredByFile = [bool]$firstUnowned['DeferredByFile']; Error = '' }
   }
   # Pending vanished mid-read and no running bat succeeded -> fail closed as unreadable for this tick.
   return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $true; OwnerId = ''; Location = [string]$pendingVanished['Loc']; Path = [string]$pendingVanished['Path']; DeferredByFile = $false; Error = [string]$pendingVanished['Error'] }
@@ -2099,6 +2268,11 @@ function Complete-LiveQueueBatClaimLocked {
     Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch under lock for $BatName ($($LiveBat['Location'])): live queue bat is unreadable ($($LiveBat['Error'])); leaving untouched"
     return $false
   }
+  # Check the same under-lock snapshot that established ownership, including late arrivals.
+  if (-not (Test-LiveWrapperPin $Waiter $LiveBat['Text'] $Cfg)) {
+    Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch for $BatName ($($LiveBat['Location'])): cannot verify job call for pin $($Waiter['pin']), leaving untouched"
+    return $false
+  }
   $liveQ = if ($LiveEntry.Contains('queue') -and ($LiveEntry['queue'] -is [System.Collections.IDictionary])) { $LiveEntry['queue'] } else { $null }
   $hadPriorDispatch = ($q.Contains('dispatch_intended_utc') -and -not [string]::IsNullOrWhiteSpace([string]$q['dispatch_intended_utc'])) -or
                       ($null -ne $liveQ -and $liveQ.Contains('dispatch_intended_utc') -and -not [string]::IsNullOrWhiteSpace([string]$liveQ['dispatch_intended_utc']))
@@ -2297,25 +2471,11 @@ function Invoke-QueueStep {
     $ctrlPin = $resolvedCtrl
     $Waiter['control_pin'] = $ctrlPin
   }
-  $ctrl8 = if ($ctrlPin.Length -ge 8) { $ctrlPin.Substring(0, 8) } else { $ctrlPin }
-
-  $tokens = [ordered]@{
-    pin         = $pin
-    pin8        = $pin8
-    control_pin = $ctrlPin
-    control8    = $ctrl8
-    id          = $idVal
-    label       = $labelVal
-  }
-
-  $jobDirFull = if (-not [string]::IsNullOrWhiteSpace([string]$q['job_dir'])) {
-    Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['job_dir']) -Label 'queue.job_dir'
-  } else {
-    $Cfg['BoardDir']
-  }
-
+  $invocation = Get-QueueInvocation $Waiter $Cfg
+  $tokens = $invocation.Tokens
+  $jobDirFull = $invocation.JobDir
+  $targetBat = $invocation.Target
   $batSource = [string]$q['bat_source']
-  $targetBat = ''
   $preparedBatText = $null
 
   if ($batSource -ceq 'repo') {
@@ -2342,18 +2502,6 @@ function Invoke-QueueStep {
       return $true
     }
     $preparedBatText = ConvertTo-Crlf $show['Stdout']
-    $safeId = ($idVal -replace '[^A-Za-z0-9._-]', '_')
-    $destName = if (-not [string]::IsNullOrWhiteSpace([string]$q['bat_dest_name'])) {
-      Expand-WaiterTokens -Template ([string]$q['bat_dest_name']) -Tokens $tokens
-    } else {
-      $srcLeaf = [IO.Path]::GetFileName($repoRel)
-      $stem = [IO.Path]::GetFileNameWithoutExtension($srcLeaf)
-      $ext = [IO.Path]::GetExtension($srcLeaf)
-      if ([string]::IsNullOrWhiteSpace($ext)) { $ext = '.bat' }
-      $suf = if (-not [string]::IsNullOrWhiteSpace($pin8)) { "${safeId}_${pin8}" } else { $safeId }
-      "${stem}_${suf}${ext}"
-    }
-    $targetBat = Join-Path $jobDirFull $destName
   } elseif ($batSource -ceq 'file') {
     $srcPath = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['bat_local_path']) -Label 'queue.bat_local_path'
     if (-not (Test-Path -LiteralPath $srcPath -PathType Leaf)) {
@@ -2362,20 +2510,7 @@ function Invoke-QueueStep {
       return $true
     }
     $preparedBatText = ConvertTo-Crlf ([IO.File]::ReadAllText($srcPath))
-    $safeId = ($idVal -replace '[^A-Za-z0-9._-]', '_')
-    $destName = if (-not [string]::IsNullOrWhiteSpace([string]$q['bat_dest_name'])) {
-      Expand-WaiterTokens -Template ([string]$q['bat_dest_name']) -Tokens $tokens
-    } else {
-      $srcLeaf = [IO.Path]::GetFileName($srcPath)
-      $stem = [IO.Path]::GetFileNameWithoutExtension($srcLeaf)
-      $ext = [IO.Path]::GetExtension($srcLeaf)
-      if ([string]::IsNullOrWhiteSpace($ext)) { $ext = '.bat' }
-      $suf = if (-not [string]::IsNullOrWhiteSpace($pin8)) { "${safeId}_${pin8}" } else { $safeId }
-      "${stem}_${suf}${ext}"
-    }
-    $targetBat = Join-Path $jobDirFull $destName
   } else {
-    $targetBat = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['bat_local_path']) -Label 'queue.bat_local_path'
     if (-not (Test-Path -LiteralPath $targetBat -PathType Leaf)) {
       Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "direct bat missing: $targetBat" `
         -EventMessage "$labelVal not run ($idVal): missing target bat $targetBat" -Cfg $Cfg -IsDryRun:$IsDryRun
@@ -2405,7 +2540,7 @@ function Invoke-QueueStep {
   $ctrlReceiptPath = if (-not [string]::IsNullOrWhiteSpace($ctrlPin)) {
     Join-Path $jobDirFull ".waiter_control_${safeIdForReceipt}.txt"
   } else { '' }
-  $expandedArgs = Expand-WaiterTokens -Template ([string]$q['bat_args']) -Tokens $tokens
+  $expandedArgs = $invocation.Arguments
   $callLine = if ([string]::IsNullOrWhiteSpace($expandedArgs)) {
     "call `"$targetBat`""
   } else {
@@ -3404,11 +3539,35 @@ function Step-SingleWaiter {
   # Evaluate pre-dispatch TTL, PR closed/merged, and branch-move guards first (fail closed: Hold stops dispatch).
   # Already-dispatched jobs (queued, collecting, relaying) are protected from early retirement and collect results first.
   $guard = Test-WaiterAutoRetire -Waiter $Waiter -Cfg $Cfg -IsDryRun:$IsDryRun
-  if ($guard['Retired']) {
+  if ($guard['Retired'] -or $guard['Repinned']) {
     return $true
   }
   if ($guard['Hold']) {
     return $changed
+  }
+
+  if ($Waiter['enforce_max_rounds'] -and $Waiter['state'] -in @('waiting_checks', 'waiting_deps')) {
+    try {
+      $rounds = Test-ReviewRoundCap $Waiter
+    } catch {
+      Write-WaiterLog -Cfg $Cfg -Message "$idVal review round check unavailable (holding pending): $($_.Exception.Message)"
+      return $changed
+    }
+    $pr = $Waiter['pr_number']
+    foreach ($short in $rounds.ShortPins) {
+      if ($short -in $Waiter['warned_short_pins']) { continue }
+      $null = Write-WaiterEvent -Cfg $Cfg -IsDryRun:$IsDryRun `
+        -Message "unpinned_verdict_warning ($idVal): Board, PR #$pr FIX FIRST at $short needs a full 40-hex head"
+      $Waiter['warned_short_pins'] += $short
+      $Waiter['updated_utc'] = Format-IsoUtc (Get-WaiterNowUtc $Cfg)
+      $changed = $true
+    }
+    if ($rounds.Count -gt $rounds.Limit) {
+      $reason = "PR #$pr has $($rounds.Count) distinct FIX FIRST heads (limit $($rounds.Limit)), awaiting Board decision"
+      Set-WaiterTerminal -Waiter $Waiter -NewState 'escalate_max_rounds' -Reason $reason `
+        -EventMessage "escalate_max_rounds ($idVal): $reason" -Cfg $Cfg -IsDryRun:$IsDryRun
+      return $true
+    }
   }
 
   $checkedDispatchedStalenessThisTick = $false
@@ -3505,6 +3664,9 @@ function Step-SingleWaiter {
       if (-not $chk['Ok']) {
         Write-WaiterLog -Cfg $Cfg -Message "$idVal checks.yml poll failed (will retry): $($chk['Error'])"
         break
+      }
+      if (-not $Waiter['fail_on_red_checks'] -and (Update-RedCheckTimer $Waiter $chk $Cfg -IsDryRun:$IsDryRun)) {
+        $changed = $true
       }
       if (-not $chk['Green']) {
         if ([bool]$Waiter['fail_on_red_checks'] -and $chk['RedConclusion']) {

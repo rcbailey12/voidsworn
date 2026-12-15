@@ -104,6 +104,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "foreach ($f in 'battle_o
 if defined FAILED goto finish
 mkdir "%P%\profile\Roaming" "%P%\profile\Local" || set "FAILED=could not make the throwaway profile; nothing was started"
 if defined FAILED goto finish
+if not defined GH_CONFIG_DIR if defined APPDATA set "GH_CONFIG_DIR=%APPDATA%\GitHub CLI"
 set "APPDATA=%P%\profile\Roaming"
 set "LOCALAPPDATA=%P%\profile\Local"
 echo profile guard APPDATA=%APPDATA% >> "%RES%"
