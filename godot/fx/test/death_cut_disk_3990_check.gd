@@ -8,7 +8,13 @@ extends SceneTree
 #   2. a flipped byte, a truncated file, a bad checksum, an entry of another version or key, a wrong-shaped payload, a
 #      NaN point, a triangle index past the vertex list, a UV or tangent list of the wrong length and a bumped VERSION all
 #      miss with no error, and the next battle rebuilds the entry; with the proxy cut switched the keys change, so the
-#      entries cut the other way are never served
+#      entries cut the other way are never served. Astra R1: every piece must carry the cut's complete layout, so a
+#      validly signed entry whose piece lacks any field the cut always writes ("n" among them, which the breakup reads
+#      unguarded), holds a field the cut never writes, a source_slot without its source_pose (or the reverse), a NaN or
+#      infinity in a normal, tangent, colour, UV, hull point, cap or pose, or tangents with no normals misses; the same
+#      edits kept valid (a paired slot and pose, finite colours and UV2, a seam tell with its edges) still read; and a
+#      real load given such an entry cuts that hull live, installs the cold cut's pieces and rewrites the entry
+#      Each run works in its own scratch folder (process id and clock), never follows a link and removes only what it made
 #   3. off (and the session store's own switch) reads and writes nothing; a cut that is not pristine (damage rebuilt or a
 #      speculative refresh) never reads or writes; the folder cap evicts the oldest entries and never the new one or a
 #      stray file; an entry over the per-file cap is never written
@@ -18,7 +24,10 @@ extends SceneTree
 #      including the additive arc layers the first never drew (full quiet), a fourth refitting one gun on a known hull
 #      resolves only that gun (full quiet), fx.rng untouched throughout; on the kept stage the roster added before the
 #      cover's warm-up is never handed to warm_arrival, and a reinforcement after the cover is; a hull's signature
-#      follows its quality, cut class and vertex formats
+#      follows its quality, cut class and vertex formats. Astra R1: the delta draws only the pilot cards whose
+#      signatures are new (none the first warm-up drew, no seam ribbon again), under the same point light as the full
+#      warm-up; and a hull mesh whose later surface brings a new vertex format draws the melt glow (and on an authored
+#      hull the interiors) though its surface 0 format is known
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
@@ -28,7 +37,8 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const LOAD := preload("res://main/load_screen.gd")
 const ROOT := preload("res://tools/ci/world_root.gd")
-const DIR := "user://death_cuts_check_3990"
+# Each run's own scratch folder is this prefix with its process id and the clock (_own_dir, Astra R1 on issue 3990)
+const SCRATCH_PREFIX := "user://death_cuts_check_3990"
 const SEED := 3990
 const HULLS := [
 	["t560", "res://render/test/fixtures/T560_fx/T560_fx.glb", "corsair", "Cruiser", 1.0],
@@ -42,6 +52,8 @@ const GUNS := [{"kind": "battery", "id": "battery"}]
 const REFIT := [{"kind": "battery", "id": "battery"}, {"kind": "battery", "id": "turbo"}]
 const REFIT_ROUND := "plasma_orb.glb"
 var failures := 0
+var scratch := ""   # this run's own folder (_own_dir), the cache's directory for parts 1 to 3
+var scratch_dirs: Array[String] = []   # every folder this run made, outermost first (_release_scratch)
 
 
 func _init() -> void:
@@ -189,15 +201,37 @@ func _listing() -> Dictionary:
 	return out
 
 
-func _wipe(path: String) -> void:
-	var dir := DirAccess.open(path)
-	if dir == null:
-		return
-	for sub in dir.get_directories():
-		_wipe(path.path_join(sub))
-	for name in dir.get_files():
-		DirAccess.remove_absolute(path.path_join(name))
-	DirAccess.remove_absolute(path)
+# Astra R1 on issue 3990: the scratch folders are this run's own. _own_dir makes one fresh (never one already there, a
+# file or a link) and notes it; it returns "" when it cannot, and the caller skips that part. _release_scratch then
+# removes only the plain files in the folders this run made (it never follows or removes a link), and those folders,
+# innermost first: a folder is removed only when empty, so one something else wrote into stays.
+func _own_dir(path: String) -> String:
+	if path.is_empty() or DirAccess.dir_exists_absolute(path) or FileAccess.file_exists(path) or _is_link(path):
+		return ""
+	if DirAccess.make_dir_absolute(path) != OK or not DirAccess.dir_exists_absolute(path):
+		return ""
+	scratch_dirs.append(path)
+	return path
+
+
+func _is_link(path: String) -> bool:
+	var parent := DirAccess.open(path.get_base_dir())
+	return parent != null and parent.is_link(path.get_file())
+
+
+func _release_scratch() -> void:
+	for i in range(scratch_dirs.size() - 1, -1, -1):
+		var path: String = scratch_dirs[i]
+		if _is_link(path):
+			continue
+		var dir := DirAccess.open(path)
+		if dir == null:
+			continue
+		for name in dir.get_files():
+			if not dir.is_link(name):
+				DirAccess.remove_absolute(path.path_join(name))
+		DirAccess.remove_absolute(path)
+	scratch_dirs.clear()
 
 
 func _rewrite(path: String, bytes: PackedByteArray) -> void:
@@ -211,9 +245,29 @@ func _signed(key: String, data: Variant) -> PackedByteArray:
 	return CACHE.checksum(key, bytes) + bytes
 
 
+# A deep copy of a stored entry's payload changed by edit (it gets the copy), signed with a good checksum, so only the
+# deep checks can reject it.
+func _spoiled(key: String, data: Array, edit: Callable) -> PackedByteArray:
+	var p: Dictionary = (data[2] as Dictionary).duplicate(true)
+	edit.call(p)
+	return _signed(key, [data[0], data[1], p])
+
+
+# The first piece in a payload holding the given field, or -1.
+func _piece_with(payload: Dictionary, field: String) -> int:
+	for pi in (payload["pieces"] as Array).size():
+		if (payload["pieces"][pi] as Dictionary).has(field):
+			return pi
+	return -1
+
+
 func _disk_parts() -> void:
-	_wipe(DIR)
-	CACHE.directory = DIR
+	scratch = _own_dir("%s_%d_%d" % [SCRATCH_PREFIX, OS.get_process_id(), Time.get_ticks_usec()])
+	_check(not scratch.is_empty(), "this run claims a scratch folder of its own (%s)" % scratch)
+	if scratch.is_empty():
+		return
+	_check(_own_dir(scratch).is_empty(), "a folder that is already there is never claimed again")
+	CACHE.directory = scratch
 	CACHE.reset_counts()
 	DEATH.clear_static()
 	_check(not CACHE.code_print().is_empty(), "the cut code fingerprint reads the cut scripts")
@@ -258,17 +312,28 @@ func _disk_parts() -> void:
 
 	# 1b. the capital: a C19_51 battle-barge's cut, cold then from disk, never rejected (its own folder, so the counts
 	# below stay the two hulls')
-	CACHE.directory = DIR.path_join("capital")
-	DEATH.clear_static()
-	var cap_writes := CACHE.count("writes")
-	await _prep(["c1"], [CAPITAL])
-	DEATH.clear_static()
-	var cap_hits := CACHE.count("hits")
-	var cap_run: Array = await _prep(["c1"], [CAPITAL])
-	_check(CACHE.count("writes") == cap_writes + 1 and CACHE.count("hits") == cap_hits + 1 and CACHE.count("rejects") == 0
-		and cap_run[2]["c1"] == true, "the C19_51 capital's cut is written once and read back whole (no reject)")
-	DEATH.clear_static()
-	CACHE.directory = DIR
+	var capital_dir := _own_dir(scratch.path_join("capital"))
+	_check(not capital_dir.is_empty(), "the capital's folder is this run's own")
+	if not capital_dir.is_empty():
+		CACHE.directory = capital_dir
+		DEATH.clear_static()
+		var cap_writes := CACHE.count("writes")
+		await _prep(["c1"], [CAPITAL])
+		DEATH.clear_static()
+		var cap_hits := CACHE.count("hits")
+		var t_cap := Time.get_ticks_usec()
+		var cap_run: Array = await _prep(["c1"], [CAPITAL])
+		print("  evidence: the C19_51 capital's load cover from disk %.0f ms (entry %.1f MB)" % [(Time.get_ticks_usec() - t_cap) / 1000.0,
+			(FileAccess.get_size(CACHE.entries()[0]) / 1048576.0) if CACHE.entries().size() == 1 else -1.0])
+		_check(CACHE.count("writes") == cap_writes + 1 and CACHE.count("hits") == cap_hits + 1 and CACHE.count("rejects") == 0
+			and cap_run[2]["c1"] == true, "the C19_51 capital's cut is written once and read back whole (no reject)")
+		for path in CACHE.entries():
+			var t_read := Time.get_ticks_usec()
+			var key := path.get_file().get_basename()
+			_check(not CACHE.read(key).is_empty(), "the capital's real entry passes the full piece checks (read and checked in %.1f ms)"
+				% ((Time.get_ticks_usec() - t_read) / 1000.0))
+		DEATH.clear_static()
+	CACHE.directory = scratch
 
 	# 2. bad entries miss; the next battle rebuilds them
 	var hpath := CACHE.path_for(keys["hegemony"])
@@ -330,6 +395,123 @@ func _disk_parts() -> void:
 	var bad_cen: Dictionary = (data[2] as Dictionary).duplicate(true)
 	bad_cen["pieces"][0]["cen"] = Vector3(INF, 0.0, 0.0)
 	cases["a piece centre at infinity"] = _signed(keys["hegemony"], [data[0], data[1], bad_cen])
+	# Astra R1: the complete piece layout. Every field the cut always writes is required (the breakup reads "n" unguarded);
+	# each is dropped in turn from a validly signed entry.
+	var hk: String = keys["hegemony"]
+	for field: String in CACHE.PIECE_REQUIRED:
+		cases["a piece with no \"%s\"" % field] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0].erase(field))
+	for field: String in CACHE.SURF_REQUIRED:
+		cases["a surface with no \"%s\"" % field] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0]["surfs"][0].erase(field))
+	cases["a piece whose \"n\" is text"] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0]["n"] = "12")
+	cases["a negative piece vertex count"] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0]["n"] = -1)
+	cases["a piece field the cut never writes (a label split's)"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["segments"] = PackedInt32Array([0]))
+	cases["a payload field _disk_pack never writes"] = _spoiled(hk, data, func(p: Dictionary) -> void: p["extra"] = 1)
+	cases["a surface field the cut never writes (a label joint face)"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		var sd: Dictionary = p["pieces"][0]["surfs"][0]
+		sd["joint_face"] = "joint"
+		sd["joint"] = 0
+		sd["other_piece"] = 1)
+	cases["a turret index below -1"] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0]["surfs"][0]["tur"] = -2)
+	cases["a source slot with no source pose"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["surfs"][0]["source_slot"] = Vector2i(0, 0))
+	cases["a source pose with no source slot"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["surfs"][0]["source_pose"] = Transform3D.IDENTITY)
+	cases["a negative source slot"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["surfs"][0]["source_slot"] = Vector2i(-1, 0)
+		p["pieces"][0]["surfs"][0]["source_pose"] = Transform3D.IDENTITY)
+	cases["a NaN source pose"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["surfs"][0]["source_slot"] = Vector2i(0, 0)
+		p["pieces"][0]["surfs"][0]["source_pose"] = Transform3D(Basis.IDENTITY, Vector3(NAN, 0.0, 0.0)))
+	# non-finite attributes: normals, tangents, colours, both UV sets, and tangents with no normals to go with them
+	cases["a NaN normal"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		var arr: Array = p["pieces"][0]["surfs"][0]["arrays"]
+		var nrm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		nrm[nrm.size() / 2] = Vector3(0.0, NAN, 0.0)
+		arr[Mesh.ARRAY_NORMAL] = nrm)
+	cases["a NaN tangent"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		var arr: Array = p["pieces"][0]["surfs"][0]["arrays"]
+		var tan: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
+		tan[2] = NAN
+		arr[Mesh.ARRAY_TANGENT] = tan)
+	cases["an infinite tangent"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		var arr: Array = p["pieces"][0]["surfs"][0]["arrays"]
+		var tan: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
+		tan[tan.size() - 1] = -INF
+		arr[Mesh.ARRAY_TANGENT] = tan)
+	cases["tangents with no normals"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		(p["pieces"][0]["surfs"][0]["arrays"] as Array)[Mesh.ARRAY_NORMAL] = null)
+	var colours := func(bad: bool) -> Callable:
+		return func(p: Dictionary) -> void:
+			var arr: Array = p["pieces"][0]["surfs"][0]["arrays"]
+			var col := PackedColorArray()
+			col.resize((arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+			col.fill(Color.WHITE)
+			if bad:
+				col[0] = Color(1.0, NAN, 1.0, 1.0)
+			arr[Mesh.ARRAY_COLOR] = col
+	cases["a NaN colour"] = _spoiled(hk, data, colours.call(true))
+	var uv2 := func(bad: bool) -> Callable:
+		return func(p: Dictionary) -> void:
+			var arr: Array = p["pieces"][0]["surfs"][0]["arrays"]
+			var uv_b := PackedVector2Array()
+			uv_b.resize((arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+			if bad:
+				uv_b[uv_b.size() - 1] = Vector2(INF, 0.0)
+			arr[Mesh.ARRAY_TEX_UV2] = uv_b
+	cases["an infinite UV2"] = _spoiled(hk, data, uv2.call(true))
+	var uv_at := _surface_with(data[2], Mesh.ARRAY_TEX_UV)
+	_check(not uv_at.is_empty(), "the stored cut has a UV'd surface to spoil")
+	if not uv_at.is_empty():
+		cases["a NaN UV"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+			var arr: Array = p["pieces"][uv_at[0]]["surfs"][uv_at[1]]["arrays"]
+			var uv_a: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+			uv_a[0] = Vector2(NAN, 0.0)
+			arr[Mesh.ARRAY_TEX_UV] = uv_a)
+	# non-finite piece points and numbers: the collision hull, the sample points, the torn edge and lip, the scorch marks,
+	# the hull length and reach, and the seal (cap)
+	for field: String in ["hull", "pts", "edge", "lip", "sec_sites"]:
+		cases["a NaN %s point" % field] = _spoiled(hk, data, func(p: Dictionary) -> void:
+			p["pieces"][0][field] = PackedVector3Array([Vector3.ZERO, Vector3(NAN, 0.0, 0.0)]))
+	cases["an infinite scorch mark"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["scorch"] = [Vector4(INF, 0.0, 0.0, 1.0)])
+	cases["a scorch mark that is no Vector4"] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0]["scorch"] = ["mark"])
+	cases["a zero hull length"] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0]["L"] = 0.0)
+	cases["a NaN reach"] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0]["reach"] = NAN)
+	var cap_i := _piece_with(data[2], "cap")
+	_check(cap_i >= 0, "the stored cut has a sealed piece to spoil")
+	if cap_i >= 0:
+		cases["a NaN cap point"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+			var cap: Array = p["pieces"][cap_i]["cap"]
+			var cv: PackedVector3Array = cap[Mesh.ARRAY_VERTEX]
+			cv[0] = Vector3(NAN, 0.0, 0.0)
+			cap[Mesh.ARRAY_VERTEX] = cv)
+		cases["a NaN cap normal"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+			var cap: Array = p["pieces"][cap_i]["cap"]
+			var cn: PackedVector3Array = cap[Mesh.ARRAY_NORMAL]
+			cn[0] = Vector3(NAN, 0.0, 0.0)
+			cap[Mesh.ARRAY_NORMAL] = cn)
+	# the seam tell: its arrays come only with its edges, in pairs
+	var tell_edges := PackedVector3Array([Vector3.ZERO, Vector3.RIGHT])
+	cases["a seam tell with no edges"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["tell_arrays"] = PILOT.seam_arrays(tell_edges))
+	cases["seam tell edges out of pairs"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["tell_edges"] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+		p["pieces"][0]["tell_arrays"] = [])
+	# the same edits kept valid read back, so each case above misses for its fault and not for the edit
+	var controls := {}
+	controls["a paired source slot and pose"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["surfs"][0]["source_slot"] = Vector2i(0, 0)
+		p["pieces"][0]["surfs"][0]["source_pose"] = Transform3D.IDENTITY)
+	controls["finite colours on every vertex"] = _spoiled(hk, data, colours.call(false))
+	controls["finite UV2 on every vertex"] = _spoiled(hk, data, uv2.call(false))
+	controls["a seam tell with its edges"] = _spoiled(hk, data, func(p: Dictionary) -> void:
+		p["pieces"][0]["tell_edges"] = tell_edges
+		p["pieces"][0]["tell_arrays"] = PILOT.seam_arrays(tell_edges))
+	for name: String in controls:
+		_rewrite(hpath, controls[name])
+		var rejects := CACHE.count("rejects")
+		_check(not CACHE.read(keys["hegemony"]).is_empty() and CACHE.count("rejects") == rejects, "%s reads (the control)" % name)
 	for name: String in cases:
 		_rewrite(hpath, cases[name])
 		var rejects := CACHE.count("rejects")
@@ -350,6 +532,21 @@ func _disk_parts() -> void:
 	_check(not reread.is_empty() and _canon(reread["pieces"], []) == _canon(data[2]["pieces"], []),
 		"the rebuilt entry reads back with the same pieces as the first")
 	_check(rebuilt[1]["s2"] == cold[1]["s2"] and rebuilt[0] == cold[0], "the rebuilt cut installs the same pieces, fx.rng the same")
+	# Astra R1: a validly signed entry whose piece has no "n" (the breakup's main-piece pick reads it unguarded) in a real
+	# load: rejected on the worker, that hull cuts live with no error, the other reads, the entry is rewritten whole
+	_rewrite(hpath, cases["a piece with no \"n\""])
+	DEATH.clear_static()
+	var cold_n := CACHE.count("cold")
+	var hits_n := CACHE.count("hits")
+	var rejects_n := CACHE.count("rejects")
+	var relive: Array = await _prep(["s1", "s2"])
+	_check(CACHE.count("rejects") == rejects_n + 1 and CACHE.count("cold") == cold_n + 1 and CACHE.count("hits") == hits_n + 1,
+		"a piece with no \"n\" in a real load: rejected, that hull cuts live, the other reads")
+	_check(relive[1]["s2"] == cold[1]["s2"] and relive[2]["s2"] == false and relive[0] == cold[0],
+		"the live cut installs the cold cut's pieces, says it was cut, fx.rng the same")
+	var rewritten := CACHE.read(keys["hegemony"])
+	_check(not rewritten.is_empty() and (rewritten["pieces"] as Array).all(func(pc: Dictionary) -> bool: return pc.has("n")),
+		"the entry is rewritten whole, every piece with its \"n\"")
 	# a bumped VERSION: every key changes, so both miss and the new entries sit beside the old ones until the cap
 	CACHE.version = "3990-bumped"
 	var bumped := CACHE.key_for({"probe": 1})
@@ -443,15 +640,19 @@ func _disk_parts() -> void:
 		"the same hull's pristine cover cut does use the disk (%s)" % str(pristine))
 	DEATH.clear_static()
 
-	# 3c. the folder cap
-	CACHE.directory = DIR.path_join("cap")
+	# 3c. the folder cap (the last of parts 1 to 3: with no folder of its own it is skipped)
+	var cap_dir := _own_dir(scratch.path_join("cap"))
+	_check(not cap_dir.is_empty(), "the folder cap's folder is this run's own")
+	if cap_dir.is_empty():
+		CACHE.directory = CACHE.DIRECTORY
+		return
+	CACHE.directory = cap_dir
 	var names := PackedStringArray()
 	for i in 3:
 		names.append(CACHE.key_for({"cap": i}))
 	var blob := PackedByteArray()
 	blob.resize(1000)
 	CACHE.cache_limit = 2500
-	DirAccess.make_dir_recursive_absolute(CACHE.directory)
 	_rewrite(CACHE.directory.path_join("notes.txt"), blob)
 	_rewrite(CACHE.directory.path_join(names[0] + ".bin.123.tmp"), blob)
 	for i in 3:
@@ -574,6 +775,101 @@ func _drawn_cards(stage: Node) -> Vector2i:
 	return Vector2i(all, add)
 
 
+# The signature (layers/pilot.gd card_sig) of every pilot card a warm-up root holds, one per card.
+func _card_sigs_in(stage: Node) -> Array:
+	var out: Array = []
+	if stage == null:
+		return out
+	for c in stage.find_children("PilotWarmCard*", "MeshInstance3D", true, false):
+		out.append(PILOT.card_sig((c as MeshInstance3D).material_override))
+	return out
+
+
+# The one point light a warm-up root holds, as [shadow on, shadow mode, energy, range], or [] when it holds none or more.
+func _light_of(stage: Node) -> Array:
+	if stage == null:
+		return []
+	var lights := stage.find_children("*", "OmniLight3D", true, false)
+	if lights.size() != 1:
+		return []
+	var l := lights[0] as OmniLight3D
+	return [l.shadow_enabled, l.omni_shadow_mode, l.light_energy, l.omni_range]
+
+
+# Astra R1 on issue 3990: the melt glow and the interiors are drawn once per vertex format over a whole hull mesh, so a mesh
+# is new to them when any of its surfaces has a new format. A mesh whose surface 0 has a format the stage already warmed
+# and whose surface 1 brings a new one (points, colours and an index list) draws the melt glow once (and, on an authored
+# hull with Wounds V2, the two interior shaders), marking the new format; the same two surfaces again draw nothing. Keyed
+# on surface 0 alone, the new format was skipped. The probe lends a stage ship the meshes, then gives its own back.
+func _multi_surface_formats(fx) -> void:
+	var s = null
+	for id in ["s1", "s2"]:
+		var cand = fx.ship(id)
+		if cand != null and (s == null or (cand.hull.authored and not s.hull.authored)):
+			s = cand
+	var src: MeshInstance3D = null
+	for m in (s.meshes if s != null else []):
+		var mi := m as MeshInstance3D
+		if mi != null and mi.mesh is ArrayMesh and mi.mesh.get_surface_count() > 0:
+			src = mi
+			break
+	if src == null:
+		_check(false, "a stage hull has a mesh to lend the multi-surface probe")
+		return
+	var first := _probe_mesh(src.mesh, false)
+	var both := _probe_mesh(src.mesh, true)
+	var f0 := both.surface_get_format(0)
+	var f1 := both.surface_get_format(1)
+	var interiors: bool = DEATH.BREACH.v2_on() and s.hull.authored
+	var holder := Node3D.new()
+	var lent := MeshInstance3D.new()
+	holder.add_child(lent)
+	var keep: Array = s.meshes
+	s.meshes = [lent]
+	lent.mesh = first
+	fx._warm_hull_meshes(holder, s, {}, 0)   # surface 0's format is warm from here, if battle 1 had not warmed it already
+	var melt0 := int(fx.stats.get("melt_warm_draws", 0))
+	var inner0 := int(fx.stats.get("interior_warm_draws", 0))
+	_check(f0 != f1 and fx._warm_seen.has("melt_warm_%d" % f0) and not fx._warm_seen.has("melt_warm_%d" % f1),
+		"the probe's surface 0 format (%d) is warm and its surface 1 format (%d) is new" % [f0, f1])
+	lent.mesh = both
+	fx._warm_hull_meshes(holder, s, {}, 0)
+	var melt1 := int(fx.stats.get("melt_warm_draws", 0))
+	var inner1 := int(fx.stats.get("interior_warm_draws", 0))
+	_check(melt1 == melt0 + 1 and fx._warm_seen.has("melt_warm_%d" % f1),
+		"a known surface 0 and a new surface 1 format: the melt glow draws once for the new format (%d draws)" % (melt1 - melt0))
+	if interiors:
+		_check(inner1 == inner0 + 2, "on the authored hull the two interior shaders draw once for the new format (%d draws)" % (inner1 - inner0))
+	else:
+		print("  note: no authored hull with Wounds V2 on this stage, the interior half of the probe is skipped")
+	var again := MeshInstance3D.new()
+	holder.add_child(again)
+	again.mesh = _probe_mesh(src.mesh, true)
+	s.meshes = [again]
+	fx._warm_hull_meshes(holder, s, {}, 0)
+	_check(int(fx.stats.get("melt_warm_draws", 0)) == melt1 and int(fx.stats.get("interior_warm_draws", 0)) == inner1,
+		"the same two formats again draw no melt glow or interior")
+	s.meshes = keep
+	holder.free()
+
+
+# The probe's mesh: the stage hull's own surface 0 (a format the stage drew), and with second a surface 1 in another
+# vertex format (points, colours and an index list), both with that surface's material.
+func _probe_mesh(source: Mesh, second: bool) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, source.surface_get_arrays(0))
+	out.surface_set_material(0, source.surface_get_material(0))
+	if second:
+		var odd: Array = []
+		odd.resize(Mesh.ARRAY_MAX)
+		odd[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.RIGHT])
+		odd[Mesh.ARRAY_COLOR] = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
+		odd[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, odd)
+		out.surface_set_material(1, source.surface_get_material(0))
+	return out
+
+
 func _stage_parts() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -648,6 +944,12 @@ func _stage_parts() -> void:
 	var kept1: Array = (fx.dstate.get("pilot_warm_resources", []) as Array).duplicate()
 	_check(first_drawn.x > 0 and first_drawn.y == 0 and _kept_additive(fx) == 0,
 		"the first warm-up draws %d pilot cards, none additive" % first_drawn.x)
+	var first_sigs := _card_sigs_in(fx.get_node_or_null("fx_warmup"))
+	_check(first_sigs.size() == first_drawn.x and first_sigs.all(func(sg: String) -> bool: return (plan1["cards"] as Array).has(sg)),
+		"every card the full warm-up draws names its signature, one of battle 1's (%s)" % str(first_sigs))
+	var full_light := _light_of(fx.get_node_or_null("fx_warmup"))
+	_check(not full_light.is_empty(), "the full warm-up lights its root with one point light (%s)" % str(full_light))
+	_multi_surface_formats(fx)
 
 	# battle 2: the same roster on the kept stage plans nothing; the cover takes the short quiet. Its roster is added with
 	# defer_initial_cuts off (a load that is not sliced), so add_ship reaches its arrival hand-off: warmed is still true
@@ -679,9 +981,22 @@ func _stage_parts() -> void:
 		and (plan3["weapons"] as Array).size() == new_kits.size(), "battle 3 plans only the new hull and its faction (%s)" % str(plan3))
 	_check((plan3["cards"] as Array).has("card:" + PILOT.MERIDIAN) and (plan3["cards"] as Array).has("ramp:" + joins[2])
 		and not (plan3["cards"] as Array).has("card:" + PILOT.HIT), "battle 3 plans only the new pilot cards (%s)" % str(plan3["cards"]))
+	var known_cards: Array = (fx.stage_warm.cards as Dictionary).keys()   # what the stage's first warm-up drew
 	state = fx.rng.state
 	var drawn: int = await fx.warmup_delta(cam, plan3, 0)
 	var last: Dictionary = fx.stage_warm.last
+	# Astra R1: only the new signatures' cards, none the stage already drew, and no seam ribbon again
+	var delta_root: Node = fx.get_node_or_null("fx_warmup_delta")
+	var delta_sigs := _card_sigs_in(delta_root)
+	var want_cards: int = (fx.dstate.get("pilot_cards", []) as Array).filter(func(c) -> bool:
+		return (plan3["cards"] as Array).has(PILOT.card_sig(c))).size()
+	_check(want_cards > 0 and delta_sigs.size() == want_cards and int(last["cards"]) == want_cards
+		and delta_sigs.all(func(sg: String) -> bool: return (plan3["cards"] as Array).has(sg) and not known_cards.has(sg)),
+		"the delta draws only the %d cards of the new signatures, none the stage drew before (%s)" % [want_cards, str(delta_sigs)])
+	_check(delta_root != null and delta_root.find_children("PilotWarmTell*", "", true, false).is_empty(),
+		"the delta never redraws the seam ribbon the full warm-up drew")
+	_check(_light_of(delta_root) == full_light and not full_light.is_empty(),
+		"the delta lights its new hull and cards with the full warm-up's point light (%s)" % str(_light_of(delta_root)))
 	var want_meshes := _distinct_meshes(fx, "s3")
 	_check(drawn > 0 and int(last["meshes"]) == want_meshes and want_meshes > 0,
 		"the delta draws the new hull's %d meshes and no old one (%d)" % [want_meshes, int(last["meshes"])])
@@ -717,7 +1032,11 @@ func _stage_parts() -> void:
 	var last4: Dictionary = fx.stage_warm.last
 	_check(drawn4 == 1 and int(last4["guns"]) == 1 and int(last4["meshes"]) == 0 and int(last4["kits"]) == 0 and int(last4["cards"]) == 0,
 		"the refit's delta resolves the one new gun and draws nothing (%s)" % str(last4))
-	_check((fx.dstate.get("w2_glbs", {}) as Dictionary).has(REFIT_ROUND), "the new gun's W2 round (%s) is resolved under the cover" % REFIT_ROUND)
+	# Astra R1: the cache keeps a null for a round file that failed to load, so the entry must be a scene that instantiates
+	var round_scene: Variant = (fx.dstate.get("w2_glbs", {}) as Dictionary).get(REFIT_ROUND)
+	_check(round_scene is PackedScene and (round_scene as PackedScene).can_instantiate(),
+		"the new gun's W2 round (%s) is loaded under the cover as a scene that instantiates" % REFIT_ROUND)
+	_check(_light_of(fx.get_node_or_null("fx_warmup_delta")).is_empty(), "the refit's delta, drawing nothing, lights nothing")
 	_check(fx.rng.state == state, "the refit's delta leaves fx.rng untouched")
 	_check(drawn4 > 0 and LOAD.quiet_for(drawn4 > 0) == Vector2i(12, 500), "a refit is something new: the cover waits the full quiet")
 	_check(STAGE_WARM.nothing_new(fx.stage_warm_plan()) and fx.stage_warm.loadout.size() == 4, "after the refit's delta the loadout is known")
@@ -752,7 +1071,9 @@ func _run() -> void:
 	await _disk_parts()
 	_code_list()
 	await _stage_parts()
-	_wipe(DIR)
+	_release_scratch()
+	if not scratch.is_empty():
+		_check(not DirAccess.dir_exists_absolute(scratch), "the run removes its own scratch folder and nothing else")
 	CACHE.directory = CACHE.DIRECTORY
 	CACHE.off = false
 	CACHE.version = CACHE.VERSION

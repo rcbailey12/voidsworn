@@ -3438,14 +3438,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	# point light (on the Compatibility renderer each lit material compiles its omni-light pass the first time a light
 	# touches it: the first big death light did that mid-fight); and the physics a death first uses, a wreck piece's
 	# convex body and pooled debris bodies (Jolt's first bodies and shapes), far below the board and out of view
-	var wl := OmniLight3D.new()
-	# Issue 3063 (R555): where a blast may cast a shadow, the warm-up light casts one too, so the shadow cube pass of
-	# every material here compiles now and not at the first big death
-	wl.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
-	wl.shadow_enabled = not compat and quality != "low" and director.enabled and director.blast_shadows
-	wl.light_energy = 2.0
-	wl.omni_range = 20.0 * unit
-	tmp.add_child(wl)
+	_warm_light(tmp)
 	var deep: Vector3 = at + Vector3(0, -2000.0 * unit, 0)
 	if bool(dstate.get("physics_on", false)) and phys_root != null:
 		var rb := RigidBody3D.new()
@@ -3538,17 +3531,11 @@ func stage_warm_plan() -> Dictionary:
 	return stage_warm.plan(ships, WEAP.munition_kits(), _pilot_card_sigs(), str(quality))
 
 
-# The pilot death cards this roster calls for (layers/pilot.gd _card_stock, the set prepare_cards builds and warm_draws
+# The pilot death cards this roster calls for (layers/pilot.gd card_sigs, the set prepare_cards builds and warm_draws
 # draws): one signature per baked event and per faction fire ramp. A Meridian ship adds the cold arc death, whose
 # non-smoke layers draw with the additive pilot shader (Artoo on PR 3998), so a kept stage must draw them when they are new.
 func _pilot_card_sigs() -> Array:
-	var stock: Array = PILOT._card_stock(self)
-	var sigs: Array = []
-	for key in stock[0]:
-		sigs.append("card:%s" % str(key))
-	for faction in stock[1]:
-		sigs.append("ramp:%s" % str(faction))
-	return sigs
+	return PILOT.card_sigs(self)
 
 
 # Issue 3990 (Artoo on PR 3993): this battle's load cover is over, its roster drawn or known; a ship added from here (a
@@ -3594,16 +3581,22 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		if ships.has(sid):
 			hk = _warm_hull_meshes(tmp, ships[sid], seen, hk)
 	var cards := 0
-	if not (plan.get("cards", []) as Array).is_empty():
+	var new_cards: Array = plan.get("cards", [])
+	if not new_cards.is_empty():
 		# The roster's pilot cards are new to the stage (a Meridian ship's additive arc layers, a new faction's fire ramp):
-		# draw this battle's card set as warmup() does, and keep the new ones beside the stage's first warm resources.
+		# draw only the cards with those signatures (Astra R1: never the ones the stage already drew), and keep them
+		# beside the stage's first warm resources.
 		var keep: Array = (dstate.get("pilot_warm_resources", []) as Array).duplicate()
-		var drawn_cards: Array[Resource] = PILOT.warm_draws(self, tmp)
+		var drawn_cards: Array[Resource] = PILOT.warm_draws(self, tmp, new_cards)
 		for r in drawn_cards:
 			if not keep.has(r):
 				keep.append(r)
 		dstate["pilot_warm_resources"] = keep
 		cards = drawn_cards.size()
+	# Astra R1: the new hulls and cards draw once lit by the full warm-up's point light (its shadow cube pass too, where a
+	# blast may cast one), as they would in warmup(); the munition kits added below sit under it as well.
+	if seen.size() + cards > 0 or not only.is_empty():
+		_warm_light(tmp)
 	rng.state = rng_keep   # issue 3977: nothing above may move the battle's random stream
 	var kits := 0
 	if warmup_batch > 0:
@@ -3690,6 +3683,48 @@ func _settle_warm_debris(rb_ref: WeakRef, below: float) -> void:
 		body.sleeping = true
 
 
+# The warm-up's point light over everything in its root (warmup, and warmup_delta for a kept stage's new hulls and cards,
+# Astra R1 on issue 3990): every material there also draws once lit by a point light, and where a blast may cast a
+# shadow (issue 3063, R555) the light casts one too, so the shadow cube pass compiles under the cover and not at the
+# first big death.
+func _warm_light(tmp: Node3D) -> OmniLight3D:
+	var wl := OmniLight3D.new()
+	wl.name = "fx_warm_light"
+	wl.omni_shadow_mode = OmniLight3D.SHADOW_CUBE
+	wl.shadow_enabled = not compat and quality != "low" and director.enabled and director.blast_shadows
+	wl.light_energy = 2.0
+	wl.omni_range = 20.0 * unit
+	tmp.add_child(wl)
+	return wl
+
+
+# The vertex formats of every surface of a mesh: a draw over the whole mesh (an overlay, an override) builds one pipeline
+# per surface format, so a mesh is new to a per-format warm draw when any of its surfaces is (Astra R1 on issue 3990:
+# surface 0 alone missed a multi-surface hull whose later surface carries another format).
+static func surface_formats(mesh: Mesh) -> PackedInt64Array:
+	var out := PackedInt64Array()
+	for si in mesh.get_surface_count():
+		var f := (mesh as ArrayMesh).surface_get_format(si) if mesh is ArrayMesh else 0
+		if not out.has(f):
+			out.append(f)
+	return out
+
+
+# The per-format keys in formats that `known` does not hold yet, as "<prefix><format>" ("<prefix>none" for a mesh with no
+# surfaces).
+static func _new_format_keys(prefix: String, formats: PackedInt64Array, known: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	if formats.is_empty():
+		if not known.has(prefix + "none"):
+			out.append(prefix + "none")
+		return out
+	for f in formats:
+		var key := "%s%d" % [prefix, f]
+		if not known.has(key):
+			out.append(key)
+	return out
+
+
 # Every hull as it is drawn, with the death overlays on top, and its cuttable PBR surface (from warmup, shared with the
 # arrival warm-up, issue 1232). Returns the next free slot in the warm grid.
 func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
@@ -3703,10 +3738,13 @@ func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
 		var overlays := [dstate["tear_mat"] if dstate.has("tear_mat") else mat(SH.TEAR, 1)]
 		if death_story and dstate.has("tear_strain_mat"): overlays.append(dstate["tear_strain_mat"])
 		# R398: the acid death's glow, compiled before the first acid kill. The overlay's pipeline depends only on the
-		# mesh's vertex format, so one draw per format a battle has (Artoo on PR 1583: not one per hull mesh)
-		var fmt_key := "melt_warm_%d" % smi.mesh.surface_get_format(0) if smi.mesh.get_surface_count() > 0 else "melt_warm_none"
-		if not _warm_seen.has(fmt_key):
-			_warm_seen[fmt_key] = true
+		# vertex format, so one draw per format a battle has (Artoo on PR 1583: not one per hull mesh), keyed on every
+		# surface's format: the overlay covers the whole mesh, so one draw warms all of them (Astra R1 on issue 3990)
+		var formats := surface_formats(smi.mesh)
+		var melt_new := _new_format_keys("melt_warm_", formats, _warm_seen)
+		if not melt_new.is_empty():
+			for fmt_key in melt_new:
+				_warm_seen[fmt_key] = true
 			overlays.append(mat(SH.MELT_GLOW, 1))
 			stats["melt_warm_draws"] = int(stats.get("melt_warm_draws", 0)) + 1
 		for ov in overlays:
@@ -3738,19 +3776,21 @@ func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
 		pm.position = dm.position + Vector3.RIGHT * unit
 		tmp.add_child(dm)
 		tmp.add_child(pm)
-		# R416 (Wounds V2): the interior shader in this hull's vertex format, once per format, before the first breach
-		var ikey := "interior_warm_%d" % smi.mesh.surface_get_format(0) if smi.mesh.get_surface_count() > 0 else "interior_warm_none"
+		# R416 (Wounds V2): the interior shader in this hull's vertex formats, once per format, before the first breach;
+		# like the melt glow, keyed on every surface's format (the override covers the whole mesh)
 		if BREACH.v2_on() and sh.hull.authored:
 			# Live mouths keep early depth. Wreck rooms write depth, so the two
 			# shaders need separate draws and strong references until release.
 			for count in [1, -1]:
-				var key := ("interior_v2_live_" if count > 0 else "interior_v2_") + ikey
-				if _damage_templates.has(key): continue
-				_warm_seen[ikey] = true
+				var role := "interior_v2_live_" if count > 0 else "interior_v2_"
+				var fresh := _new_format_keys(role + "interior_warm_", formats, _damage_templates)
+				if fresh.is_empty(): continue
 				var im := MeshInstance3D.new()
 				im.mesh = smi.mesh
 				im.material_override = HULL.interior_material_v2(null, Transform3D.IDENTITY, {"count": count}, BREACH.wound_of(sh.faction), sh.hull.L, 0.0)
-				_damage_templates[key] = im.material_override
+				for key in fresh:
+					_damage_templates[key] = im.material_override
+					_warm_seen[key.trim_prefix(role)] = true
 				im.scale = dm.scale
 				im.position = dm.position + Vector3.LEFT * unit * (1.0 if count > 0 else 2.0)
 				tmp.add_child(im)

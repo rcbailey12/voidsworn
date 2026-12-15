@@ -64,7 +64,7 @@ static func reset_counts() -> void:
 
 # The cut code as built: the bytes of every CODE script (.gd in the editor; in an export the file its .remap names, or
 # the .gdc beside it) and an export's commit (res://build_info.json, as battle_api.gd snapshot_fingerprint does), made
-# once. "" turns the disk off for the launch.
+# once. "" turns the disk off for the launch, as does any CODE script that cannot be read.
 static func code_print() -> String:
 	_code_lock.lock()
 	if not _code_done:
@@ -80,12 +80,14 @@ static func code_print() -> String:
 			digest.update(var_to_bytes([path, bytes.size()]))
 			if not bytes.is_empty():
 				digest.update(bytes)
-			found += 1
+				found += 1
 		if FileAccess.file_exists(BUILD_INFO):
 			var info = JSON.parse_string(FileAccess.get_file_as_string(BUILD_INFO))
 			if info is Dictionary:
 				digest.update(var_to_bytes([str(info.get("commit", "")), str(info.get("source_diff_sha256", ""))]))
-		_code_print = digest.finish().hex_encode() if found > 0 else ""
+		# Fail closed (Astra R1 on issue 3990): a build missing any cut script could hold an edited cut under an unchanged
+		# print, so the disk is off unless every CODE script was read.
+		_code_print = digest.finish().hex_encode() if found == CODE.size() else ""
 	var out := _code_print
 	_code_lock.unlock()
 	return out
@@ -251,57 +253,134 @@ static func read(key: String) -> Dictionary:
 	return data[2]
 
 
-# The shape fx_death.gd needs back: pieces whose surfaces carry triangle arrays fit to upload and a material index
-# inside mat_count, the split route and the cut's own numbers, all plain data. The checksum already proves the bytes
-# are the ones written; this proves they still make a mesh the engine takes (Arm B on issue 3990): every point finite,
-# every attribute array one entry per vertex, every triangle index inside the vertex list. A bad entry is a miss.
+# The shape fx_death.gd needs back: exactly the payload _disk_pack writes (pieces, the split route, the material count and
+# the cut's own numbers), every piece in the cut's complete layout (_piece_ok), all plain data. The checksum already
+# proves the bytes are the ones written; this proves they still make pieces the breakup and the engine take (Arm B and
+# Astra R1 on issue 3990): every field the breakup reads unguarded is there with its type, every number and point
+# finite, every attribute array one finite entry per vertex, every triangle index inside the vertex list. A bad entry is
+# a miss, and the cut runs live.
+const PAYLOAD_KEYS := ["pieces", "route", "mat_count", "proxy_surfaces_cut", "cut_usec", "hulls_usec"]
+
+
 static func valid_payload(p: Dictionary) -> bool:
-	if not (p.get("pieces") is Array) or (p["pieces"] as Array).is_empty() or typeof(p.get("route")) != TYPE_STRING \
-			or typeof(p.get("mat_count")) != TYPE_INT or typeof(p.get("proxy_surfaces_cut")) != TYPE_INT \
-			or typeof(p.get("cut_usec")) != TYPE_INT or typeof(p.get("hulls_usec")) != TYPE_INT:
+	if p.size() != PAYLOAD_KEYS.size() or not p.has_all(PAYLOAD_KEYS):
+		return false
+	if not (p["pieces"] is Array) or (p["pieces"] as Array).is_empty() or typeof(p["route"]) != TYPE_STRING \
+			or typeof(p["mat_count"]) != TYPE_INT or typeof(p["proxy_surfaces_cut"]) != TYPE_INT \
+			or typeof(p["cut_usec"]) != TYPE_INT or typeof(p["hulls_usec"]) != TYPE_INT:
 		return false
 	var mat_count: int = p["mat_count"]
+	if mat_count < 0 or int(p["proxy_surfaces_cut"]) < 0:
+		return false
 	for pc in p["pieces"]:
 		if not pc is Dictionary or not _piece_ok(pc, mat_count):
 			return false
 	return pure(p)
 
 
-# One piece: its surfaces, and when present its centre, reach, collision hull points, seal (cap) and seam tell.
+# A piece as the cut publishes it: fx_death.gd _blank_pieces makes every PIECE_REQUIRED field (the breakup reads "n",
+# "surfs" and "pts" unguarded, _break_up_inner), and the cut's seal, hull, reach, site and tell passes add the
+# PIECE_OPTIONAL ones. Any other field fails the entry: the label split's (segments, rooms, label_lips) never reaches the
+# disk (precompute's disk_ok excludes a hull with labels), the seal's scratch (_seal) is gone before the pieces are
+# published, and the main thread's (materials, shapes, meshes) are never plain data. The kinds: "int", "bool",
+# "string", "dict", "number" (finite), "length" (finite, above 0), "count" (an int, 0 or more), "vec3" (finite),
+# "points" (every point finite), "marks" (finite Vector4 scorch marks), "arrays" (arrays_ok), "tell" (layers/pilot.gd
+# seam_arrays: [] or arrays_ok).
+const PIECE_REQUIRED := {"surfs": "surfs", "pts": "points", "edge": "points", "n": "count", "organic": "bool",
+	"cap_kind": "int", "ragged": "bool", "frag": "bool", "scorch": "marks", "plan": "dict", "authored": "bool",
+	"faction": "string", "L": "length"}
+const PIECE_OPTIONAL := {"cen": "vec3", "hull": "points", "reach": "number", "reach_usec": "int", "cap": "arrays",
+	"lip": "points", "sec_sites": "points", "section_scale": "number", "boundary_edges": "count", "cap_loops": "count",
+	"cap_fallbacks": "count", "rim_loops": "count", "wreck_skin": "number", "cut_uv_scale": "number",
+	"tell_edges": "points", "tell_arrays": "tell"}
+# A surface row as fx_death.gd _cut_surface writes it. source_slot (the live mesh and surface a Sunward or Glasswright
+# wreck repaints from) and source_pose (that part's frame) come as a pair: _prepare_wreck_surface reads the pose
+# unguarded once it sees the slot. The label split's joint faces (joint_face, joint, other_piece) never reach the disk.
+const SURF_REQUIRED := {"arrays": "arrays", "mat": "int", "interior": "bool", "fmt": "int", "tur": "int", "skin": "bool"}
+const SURF_OPTIONAL := {"room_finish": "bool", "kit_detail": "bool", "fixture_lens": "bool", "source_slot": "slot",
+	"source_pose": "pose"}
+
+
 static func _piece_ok(pc: Dictionary, mat_count: int) -> bool:
-	if not (pc.get("surfs") is Array):
+	for k in pc:
+		var kind: String = PIECE_REQUIRED.get(k, PIECE_OPTIONAL.get(k, ""))
+		if kind.is_empty() or not _field_ok(pc[k], kind):
+			return false
+	if not pc.has_all(PIECE_REQUIRED.keys()):
 		return false
-	if pc.has("cen") and not (pc["cen"] is Vector3 and (pc["cen"] as Vector3).is_finite()):
-		return false
-	if pc.has("reach") and not (typeof(pc["reach"]) in [TYPE_FLOAT, TYPE_INT] and is_finite(float(pc["reach"]))):
-		return false
-	if pc.has("hull") and not (pc["hull"] is PackedVector3Array and _finite_points(pc["hull"])):
-		return false
-	if pc.has("cap") and not (pc["cap"] is Array and arrays_ok(pc["cap"])):
-		return false
-	# seam tells: [] when the piece has no seam edge (layers/pilot.gd seam_arrays), else an indexed strip
-	if pc.has("tell_arrays") and not (pc["tell_arrays"] is Array and ((pc["tell_arrays"] as Array).is_empty() or arrays_ok(pc["tell_arrays"]))):
+	# the seam tell: layers/pilot.gd seam_arrays(tell_edges), its edges in pairs (fx_death.gd _trace_tell writes both)
+	if pc.has("tell_edges") != pc.has("tell_arrays") or (pc.has("tell_edges") and (pc["tell_edges"] as PackedVector3Array).size() % 2 != 0):
 		return false
 	for sd in pc["surfs"]:
-		if not sd is Dictionary or typeof(sd.get("mat")) != TYPE_INT or int(sd["mat"]) < 0 or int(sd["mat"]) >= mat_count:
-			return false
-		if sd.has("source_pose") and not (sd["source_pose"] is Transform3D and (sd["source_pose"] as Transform3D).is_finite()):
-			return false
-		if not (sd.get("arrays") is Array) or not arrays_ok(sd["arrays"]):
+		if not sd is Dictionary or not _surf_ok(sd, mat_count):
 			return false
 	return true
 
 
+static func _surf_ok(sd: Dictionary, mat_count: int) -> bool:
+	for k in sd:
+		var kind: String = SURF_REQUIRED.get(k, SURF_OPTIONAL.get(k, ""))
+		if kind.is_empty() or not _field_ok(sd[k], kind):
+			return false
+	if not sd.has_all(SURF_REQUIRED.keys()) or sd.has("source_slot") != sd.has("source_pose"):
+		return false
+	return int(sd["mat"]) >= 0 and int(sd["mat"]) < mat_count and int(sd["tur"]) >= -1
+
+
+static func _field_ok(v: Variant, kind: String) -> bool:
+	match kind:
+		"int":
+			return typeof(v) == TYPE_INT
+		"count":
+			return typeof(v) == TYPE_INT and int(v) >= 0
+		"bool":
+			return typeof(v) == TYPE_BOOL
+		"string":
+			return typeof(v) == TYPE_STRING
+		"dict":
+			return typeof(v) == TYPE_DICTIONARY
+		"number":
+			return typeof(v) in [TYPE_FLOAT, TYPE_INT] and is_finite(float(v))
+		"length":
+			return typeof(v) in [TYPE_FLOAT, TYPE_INT] and is_finite(float(v)) and float(v) > 0.0
+		"vec3":
+			return typeof(v) == TYPE_VECTOR3 and (v as Vector3).is_finite()
+		"points":
+			return typeof(v) == TYPE_PACKED_VECTOR3_ARRAY and _finite_points(v)
+		"marks":
+			if typeof(v) != TYPE_ARRAY:
+				return false
+			for m in (v as Array):
+				if typeof(m) != TYPE_VECTOR4 or not (m as Vector4).is_finite():
+					return false
+			return true
+		"arrays":
+			return typeof(v) == TYPE_ARRAY and arrays_ok(v)
+		"tell":
+			return typeof(v) == TYPE_ARRAY and ((v as Array).is_empty() or arrays_ok(v))
+		"surfs":
+			return typeof(v) == TYPE_ARRAY
+		"slot":
+			return typeof(v) == TYPE_VECTOR2I and (v as Vector2i).x >= 0 and (v as Vector2i).y >= 0
+		"pose":
+			return typeof(v) == TYPE_TRANSFORM3D and (v as Transform3D).is_finite()
+	return false
+
+
 # One surface's arrays (Mesh.ARRAY_MAX of them) as add_surface_from_arrays takes them for triangles: a non-empty vertex
-# list of finite points; normals, colours and both UV sets one per vertex, tangents four floats per vertex; and either a
-# non-empty index list in threes with every index inside the vertex list, or (no index list) whole triangles of
-# vertices. Any other array (custom channels, bones, weights) is never made by the cut, so it fails the entry.
+# list of finite points; normals, colours and both UV sets one finite entry per vertex, tangents four finite floats per
+# vertex and only beside normals (with the compressed-attribute flag the engine refuses tangents with no normals, and
+# the cut never writes one without the other); and either a non-empty index list in threes with every index inside the
+# vertex list, or (no index list) whole triangles of vertices. Any other array (custom channels, bones, weights) is never
+# made by the cut, so it fails the entry.
 static func arrays_ok(arrays: Array) -> bool:
 	if arrays.size() != Mesh.ARRAY_MAX or not arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
 		return false
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var count := verts.size()
 	if count == 0 or not _finite_points(verts):
+		return false
+	if typeof(arrays[Mesh.ARRAY_TANGENT]) != TYPE_NIL and typeof(arrays[Mesh.ARRAY_NORMAL]) == TYPE_NIL:
 		return false
 	for i in range(1, Mesh.ARRAY_MAX):
 		var a: Variant = arrays[i]
@@ -311,38 +390,77 @@ static func arrays_ok(arrays: Array) -> bool:
 			continue
 		match i:
 			Mesh.ARRAY_NORMAL:
-				if not a is PackedVector3Array or (a as PackedVector3Array).size() != count:
+				if not a is PackedVector3Array or (a as PackedVector3Array).size() != count or not _finite_points(a):
 					return false
 			Mesh.ARRAY_TANGENT:
-				var n := (a as PackedFloat32Array).size() if a is PackedFloat32Array \
-					else ((a as PackedFloat64Array).size() if a is PackedFloat64Array else -1)
-				if n != 4 * count:
+				if a is PackedFloat32Array:
+					if (a as PackedFloat32Array).size() != 4 * count or not _finite_quads((a as PackedFloat32Array).to_byte_array(), count):
+						return false
+				elif a is PackedFloat64Array:
+					if (a as PackedFloat64Array).size() != 4 * count or not _finite_floats(a):
+						return false
+				else:
 					return false
 			Mesh.ARRAY_COLOR:
-				if not a is PackedColorArray or (a as PackedColorArray).size() != count:
+				if not a is PackedColorArray or (a as PackedColorArray).size() != count \
+						or not _finite_quads((a as PackedColorArray).to_byte_array(), count):
 					return false
 			Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2:
-				if not a is PackedVector2Array or (a as PackedVector2Array).size() != count:
+				if not a is PackedVector2Array or (a as PackedVector2Array).size() != count or not _finite_uvs(a):
 					return false
 			Mesh.ARRAY_INDEX:
 				if not a is PackedInt32Array:
 					return false
 				var indices: PackedInt32Array = a
-				if indices.is_empty() or indices.size() % 3 != 0:
+				if indices.is_empty() or indices.size() % 3 != 0 or not _indices_inside(indices, count):
 					return false
-				for index in indices:
-					if index < 0 or index >= count:
-						return false
 			_:
 				return false
 	return true
 
 
+# The finite checks walk each element (a GDScript loop, on the cut worker, never the main thread). A packed array's own
+# == is no NaN test: two PackedFloat32Arrays holding the same NaN compare equal (Godot 4.7.2).
 static func _finite_points(points: PackedVector3Array) -> bool:
 	for v in points:
 		if not v.is_finite():
 			return false
 	return true
+
+
+static func _finite_uvs(uvs: PackedVector2Array) -> bool:
+	for v in uvs:
+		if not v.is_finite():
+			return false
+	return true
+
+
+static func _finite_floats(values: Variant) -> bool:
+	for f in values:
+		if not is_finite(f):
+			return false
+	return true
+
+
+# Four float32s per vertex (tangents, colours) viewed as one Vector4 each: a quarter of the loop (the capital's 41.6 MB
+# entry, issue 3990). An engine whose Vector4 is not four float32s (a double-precision build) views them at another
+# count, so it walks the floats instead.
+static func _finite_quads(bytes: PackedByteArray, count: int) -> bool:
+	var quads := bytes.to_vector4_array()
+	if quads.size() != count:
+		return _finite_floats(bytes.to_float32_array())
+	for q in quads:
+		if not q.is_finite():
+			return false
+	return true
+
+
+# Every triangle index inside the vertex list: the lowest and highest of a sorted copy (a native sort, half the cost of
+# a GDScript walk over every index).
+static func _indices_inside(indices: PackedInt32Array, count: int) -> bool:
+	var sorted := indices.duplicate()
+	sorted.sort()
+	return sorted[0] >= 0 and sorted[sorted.size() - 1] < count
 
 
 # Holds the folder under cache_limit, oldest first (by modified time, then name), never removing `keep` or anything

@@ -2306,6 +2306,9 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if old["stage_stock_input"] == input_key and old["stage_stock_mats"] == _cut_mats(inputs):
 			fx.stage_cut_stock.erase(stock_key)
 			old["stage_stock_hit"] = true
+			# Issue 3990 (Astra R1): these pieces come from the kept stage's stock, not from this load's disk read, so the
+			# last battle's disk_cut never travels with them (finish_precompute's diagnostics and the load clock)
+			old["disk_cut"] = false
 			old["cut_ready_at"] = fx.now
 			s.set_meta("cut_job", old)
 			fx.count_install("stage cut reused")
