@@ -2242,7 +2242,8 @@ func _expect_preview(yard: Yard, action: String, key: String, slot := -1) -> voi
 	if button == null: return
 	var before := _snapshot()
 	_hover(button)
-	var rows: Array = PreviewOp.plan(C, action, key, slot)["rows"]
+	# Wave 2B (issue 4000): a Hull Broker offer is compared against the selected ship, as the yard shows it.
+	var rows: Array = PreviewOp.plan(C, action, key, slot, yard.compare_baseline(action))["rows"]
 	var expected := rows.filter(func(r): return not is_zero_approx(float(r["delta"])))
 	var actual := _preview_labels(yard).map(func(l): return l.get_meta("preview_row"))
 	check(actual == expected, action + " renders the PreviewOp rows exactly")

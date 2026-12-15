@@ -1155,3 +1155,31 @@ static func draw_threat_arc(ci: CanvasItem, a: Vector2, b: Vector2, col: Color, 
 	ci.draw_polyline(PackedVector2Array([tip - along * ch + side * ch * 0.62, tip, tip - along * ch - side * ch * 0.62]),
 		col, wave_stroke(k), true)
 	return pts[pts.size() >> 1]
+
+
+# ---------------------------------------------------------------- Wave 2B additions (issue 4000)
+# draw_hatch_poly(ci, poly, col, k)   draw_hatch's stripes clipped to any polygon (an arc sector, a lane cut-off, a lost
+#                                     region), on the same screen anchor, so a rect hatch and a polygon hatch meet as one
+#                                     pattern. Additive: nothing above changes.
+static func draw_hatch_poly(ci: CanvasItem, poly: PackedVector2Array, col: Color, k: float, gap := HATCH_GAP,
+		width := WAVE_STROKE) -> void:
+	if poly.size() < 3:
+		return
+	var box := Rect2(poly[0], Vector2.ZERO)
+	for p in poly:
+		box = box.expand(p)
+	if box.size.x < 1.0 or box.size.y < 1.0:
+		return
+	var step := maxf(3.0, gap * k)
+	var w := maxf(1.0, width * k)
+	var c := ceilf((box.position.x + box.position.y) / step) * step
+	var last := box.end.x + box.end.y
+	while c <= last:
+		# the stripe x + y = c across the box, cut to the inside of the polygon
+		var x0 := box.position.x - 1.0
+		var x1 := box.end.x + 1.0
+		var stripe := PackedVector2Array([Vector2(x0, c - x0), Vector2(x1, c - x1)])
+		for seg: PackedVector2Array in Geometry2D.intersect_polyline_with_polygon(stripe, poly):
+			if seg.size() >= 2:
+				ci.draw_polyline(seg, col, w, true)
+		c += step

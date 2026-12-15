@@ -1,5 +1,8 @@
 extends RefCounted
 ## Build an action plan from current yard state. Only campaign.gd applies the plan.
+## Issue 4000 (Wave 2B): a Hull Broker offer can compare against an owned ship (baseline_uid). The baseline only
+## re-anchors the rows the screen shows; entries, the bought ship, the price and the reason never read it, so a compare
+## can never change what a purchase does (campaign.gd _apply_preview_op plans with no baseline).
 
 const HullAvailability = preload("res://rules/hull_availability.gd")
 
@@ -8,9 +11,9 @@ const STATS := {"hp": "hull", "maxHp": "max_hull", "shMax": "shield_pool", "rege
 	"dmg": "weapon_damage_multiplier", "hangar": "hangar", "hullRegen": "hull_regen"}
 
 
-static func plan(c, action: String, key: String, slot: int) -> Dictionary:
+static func plan(c, action: String, key: String, slot: int, baseline_uid := "") -> Dictionary:
 	var p := {"action": action, "key": key, "ship": {}, "entries": [], "rows": [], "price": 0.0,
-		"purse": "", "reason": "", "hold_index": slot, "captured": false}
+		"purse": "", "reason": "", "hold_index": slot, "captured": false, "baseline_uid": ""}
 	if c.RUN == null:
 		p["reason"] = "No active fleet."
 		return _finish(p)
@@ -75,7 +78,10 @@ static func plan(c, action: String, key: String, slot: int) -> Dictionary:
 			p["purse"] = c.hullKey()
 			p["price"] = c.capturedHullPrice(t) if p["captured"] else c.jsround(float(t["cost"]) * c.priceMult())
 			var after: Dictionary = c.incoming_ship(key, p["captured"])
-			_entry(p, c, {}, after)
+			var base = c._ship(baseline_uid) if not baseline_uid.is_empty() else null
+			if base is Dictionary:
+				p["baseline_uid"] = str(base["uid"])
+			_entry(p, c, {}, after, base if base is Dictionary else {})
 			if not (p["captured"] or stock.get("hulls", []).has(key)): p["reason"] = "This yard does not sell that hull."
 			elif not p["captured"] and c.jt(t.get("unique")) and run["fleet"].any(func(s): return s["tpl"] == key):
 				p["reason"] = "That unique hull is already in the fleet."
@@ -97,9 +103,16 @@ static func plan(c, action: String, key: String, slot: int) -> Dictionary:
 	return _finish(p)
 
 
-static func _entry(p: Dictionary, c, before: Dictionary, after: Dictionary) -> void:
+static func _entry(p: Dictionary, c, before: Dictionary, after: Dictionary, anchor := {}) -> void:
 	p["ship"] = after
 	p["entries"].append({"before": before, "after": after})
+	if not anchor.is_empty():
+		# Hull to hull: two different gun decks cannot pair up by index, so the guns compare as one volley and one reach.
+		var was := compare_stats(c, anchor)
+		var now := compare_stats(c, after)
+		for key in now:
+			_row(p, key, was.get(key, 0.0), now[key], after["uid"], key == "command_points")
+		return
 	var old := _stats(c, before) if not before.is_empty() else {}
 	var new := _stats(c, after)
 	if p["action"] == "repairAll":
@@ -120,6 +133,32 @@ static func _stats(c, ship: Dictionary) -> Dictionary:
 		for pair in [["dmg", "damage"], ["shots", "shots"], ["r", "range"], ["opt", "optimal_range"], ["cd", "reload"]]:
 			out["weapon.%d.%s" % [i, pair[1]]] = w.get(pair[0], 0) * (float(d["dmg"]) if pair[0] == "dmg" else 1.0)
 	return out
+
+
+# The ship-wide figures of a hull-to-hull compare: _stats without the per-gun rows, plus the whole volley and the reach.
+static func compare_stats(c, ship: Dictionary) -> Dictionary:
+	var out := {}
+	var all := _stats(c, ship)
+	for key: String in all:
+		if not key.begins_with("weapon."):
+			out[key] = all[key]
+	var d: Dictionary = c.derive(ship)
+	out["volley"] = volley(d)
+	var reach := 0.0
+	for w: Dictionary in d["weapons"]:
+		reach = maxf(reach, float(maxi(1, int(round(float(w.get("r", 1)))))))
+	out["reach"] = reach
+	return out
+
+
+# Every gun's volley summed: shots (at least one, rounded as the armament rows print them) x damage x the ship's
+# weapon multiplier (the shipyard theme's weapon_summary volley).
+static func volley(derived: Dictionary) -> float:
+	var total := 0.0
+	var mult := float(derived.get("dmg", 1.0))
+	for w: Dictionary in derived.get("weapons", []):
+		total += float(maxi(1, int(round(float(w.get("shots", 1)))))) * float(w.get("dmg", 0.0)) * mult
+	return total
 
 
 static func _row(p: Dictionary, key: String, old: float, new: float, uid := "", lower_is_better := false) -> void:
