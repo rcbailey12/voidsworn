@@ -13,12 +13,71 @@ from mathutils.geometry import tessellate_polygon
 
 RNG = random.Random(863)
 MATS = {}
-TINTS = {
+
+# Issue 3986 (Neon R547 on fixed_1214_station, #3245, blocker 2): the field takes its paint from the station GLB it is
+# built against. PR 3684's neutral station names its zones past the five legacy families (production.py t2_tiles reads
+# the same split; no export before it had such a name). Against it the field binds the neutral tiles, multiplies them by
+# neutral greys only, and names each material T2_debris_neutral_<zone> with the glTF extra station_look = neutral, so
+# godot/assets/ships/a4_props.gd gives it the neutral "station" read profile. A legacy Run 3 GLB keeps the warm cream
+# tints and the T2_painted_* names, so a field built from it keeps the Directorate damper it was tuned under.
+LEGACY_FAMILIES = ('hgrey', 'hpanel', 'hmetal', 'htrim', 'dark')   # production_finish.COUPONS
+PAINTED = 'T2_painted_'
+NEUTRAL_PREFIX = 'T2_debris_neutral_'
+LEGACY_TINTS = {
     'paint': (0.86, 0.82, 0.75),
     'panel': (0.78, 0.74, 0.68),
     'tear': (0.55, 0.46, 0.37),
     'scorch': (0.48, 0.36, 0.28),
 }
+# Equal channels: no hue of their own over the neutral slate and steel. The skin and panel keep about the station's mean
+# module tone (production_finish.MODULE_TONES, mostly its pale and steel modules), which the debris lacks (it exports no
+# vertex colour); torn edges and burnt backs step down from there. Every value stays under 1 (debris_check.gd reads an
+# inherited tint on every surface).
+NEUTRAL_TINTS = {
+    'paint': (0.88, 0.88, 0.88),
+    'panel': (0.86, 0.86, 0.86),
+    'tear': (0.78, 0.78, 0.78),
+    'scorch': (0.62, 0.62, 0.62),
+}
+# The station tile each debris zone takes, first name found wins: the zone's own name (a future export), then the legacy
+# family name production.py paint_name() keeps for the coupon zones (plate is T2_painted_hgrey in both exports). Skin on
+# plate, cover lips and pods on plate2, torn bare alloy on edge, burnt webs and backs on the structural gunmetal (the
+# deck family on a legacy GLB, as before).
+SOURCES = {
+    'paint': ('plate', 'hgrey'),
+    'panel': ('plate2', 'hpanel'),
+    'tear': ('edge', 'hmetal'),
+    'scorch': ('gunmetal', 'dark'),
+}
+
+
+def base_name(name):
+    """A material name without Blender's .001 suffix."""
+    return name.split('.')[0]
+
+
+def neutral_source(names):
+    """True for a PR 3684 neutral station GLB: one T2_painted_<zone> past the five legacy families."""
+    zones = {base_name(n)[len(PAINTED):] for n in names if n and base_name(n).startswith(PAINTED)}
+    return bool(zones - set(LEGACY_FAMILIES))
+
+
+def palette(names):
+    """(neutral, {zone: (source material name, tint, output name or None)}) for the station's material names."""
+    neutral = neutral_source(names)
+    by_base = {}
+    for n in names:
+        if n:
+            by_base.setdefault(base_name(n), n)
+    out = {}
+    for zone, candidates in SOURCES.items():
+        source = next((by_base[PAINTED + c] for c in candidates if PAINTED + c in by_base), None)
+        if source is None:
+            raise RuntimeError('station GLB has no painted tile for debris zone %s (looked for %s)'
+                               % (zone, ', '.join(PAINTED + c for c in candidates)))
+        tint = (NEUTRAL_TINTS if neutral else LEGACY_TINTS)[zone]
+        out[zone] = (source, tint, NEUTRAL_PREFIX + zone if neutral else None)
+    return neutral, out
 
 # Different parent shapes: swept shielding, a curled strip and a corner of a
 # pressure door. A missing bite and split tips identify the fracture sides.
@@ -46,8 +105,15 @@ def mesh_part(name, vertices, faces, zones):
     return ob
 
 
-def station_paint(source, tint):
-    material = bpy.data.materials['T2_painted_' + source]
+def station_paint(source, tint, name=None):
+    """The station tile `source` times `tint`. With `name` (a neutral field) it is a tagged copy under that name, so two
+    zones may share one tile and the station's own material stays as imported; without it the legacy route tints the
+    imported material in place, as before."""
+    material = bpy.data.materials[source]
+    if name is not None:
+        material = material.copy()
+        material.name = name
+        material['station_look'] = 'neutral'
     tree = material.node_tree
     bsdf = next(node for node in tree.nodes if node.type == 'BSDF_PRINCIPLED')
     base = bsdf.inputs['Base Color']
@@ -237,8 +303,10 @@ def main():
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
     bpy.ops.import_scene.gltf(filepath=str(args.station))
-    for zone, source in [('paint', 'hgrey'), ('panel', 'hpanel'), ('tear', 'hmetal'), ('scorch', 'dark')]:
-        MATS[zone] = station_paint(source, TINTS[zone])
+    neutral, bound = palette([m.name for m in bpy.data.materials])
+    for zone, (source, tint, name) in bound.items():
+        MATS[zone] = station_paint(source, tint, name)
+        print('DEBRIS ZONE', zone, 'from', source, 'tint', tint, 'as', MATS[zone].name, flush=True)
     # Remove Blender's imported objects from the export scene; the source GLB stays untouched.
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
@@ -308,7 +376,12 @@ def main():
     report = dict(code='station_T2_debris', pieces=rows, triangles=sum(r['triangles'] for r in rows),
                   material_source_sha256=hashlib.sha256(args.station.read_bytes()).hexdigest(),
                   generator_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                  method='Detached T2 pressure skin, docking truss and fittings; run 3 PBR tiles with burnt backs and torn edges')
+                  palette='neutral' if neutral else 'legacy',
+                  materials={zone: dict(source=source, tint=list(tint), name=MATS[zone].name)
+                             for zone, (source, tint, _name) in bound.items()},
+                  method=('Detached T2 pressure skin, docking truss and fittings; the station\'s '
+                          + ('neutral slate and steel tiles under neutral greys' if neutral else 'run 3 PBR tiles')
+                          + ' with burnt backs and torn edges'))
     (args.out/'debris_manifest.json').write_text(json.dumps(report, indent=2)+'\n')
     print('T2 DEBRIS BUILT', len(rows), 'pieces;', report['triangles'], 'triangles', flush=True)
 

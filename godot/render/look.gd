@@ -57,6 +57,7 @@ const FLOOK := preload("res://fx/faction_look.gd")
 #   metal     multiplies the metallic map; spec is Godot's specular (0.5 is the default)
 #   ao_light  how much baked AO affects direct light under fleet lighting (#1679, on by default since R433)
 #   rim_light 0 keeps the faction's hulls off the rim light pair below (issue 1315, Glasswrights; leave it out for 1)
+#   detail    the faction whose V2 micro-detail grain the row borrows (leave it out for its own; "station" below only)
 # Damaged hulls keep all of these: fx/fx_hull.gd _exterior copies albedo, rim, metallic, specular and emission energy.
 # The dark factions (Sunward black iron, Hullbreaker rust, Eclipse violet-black) sit near the band's low end and the pale
 # ones (Hegemony, Glasswrights) below its top, so each keeps its own value and colour; the rim light gives the dark ones
@@ -70,6 +71,15 @@ const READ := {
 	"chorus": {"lift": 1.9, "rim": 0.45, "rim_tint": 0.55, "emit": 1.0, "metal": 1.0, "spec": 0.5, "ao_light": 0.35},
 	"ithar": {"lift": 0.4, "rim": 0.1, "rim_tint": 0.25, "emit": 0.15, "metal": 0.4, "spec": 0.3, "rim_light": 0.0, "ao_light": 0.2},
 	"deathless": {"lift": 2.2, "rim": 0.4, "rim_tint": 0.5, "emit": 1.0, "metal": 0.7, "spec": 0.5, "ao_light": 0.4},
+	# Issue 3986 (Neon R547 on fixed_1214_station, #3245): the neutral orbital station (station_T2 and the outpost from PR
+	# 3684 on) is no faction. Its stack bakes final, already dark slate and steel tiles (plate 0.145, edge 0.112, trim
+	# 0.072, deck 0.068, gunmetal 0.042, steel_trim 0.58) on the Directorate's authored scale (its gunmetal and bevel
+	# alloy match the cruiser's), so they show as baked: lift 1.0, never the Directorate's 0.4 that damps the old pale
+	# cream tiles (with V2's 0.95 it multiplied them by 0.38 and crushed T2 to near black, 48.6 to 65.7 percent of cam 26
+	# under luma 25). Rim, emit, metal, spec and ao_light stay the Directorate's (the lamps and windows Neon passed keep
+	# their light), and the row borrows the brushed alloy grain the station always wore. a4_props.gd station_look()
+	# picks it only for a neutral station scene; a Run 3 station and Run 3 debris keep "hegemony".
+	"station": {"lift": 1.0, "rim": 0.08, "rim_tint": 0.2, "emit": 1.0, "metal": 1.0, "spec": 0.5, "ao_light": 0.55, "detail": "hegemony"},
 }
 # The rim light (render/look_rim.gd): energy is its diffuse strength, spec multiplies its specular on top (Light3D
 # light_specular), alpha is how far (degrees) it is tipped up from the camera's line of sight, behind the ships. Calibration 2
@@ -179,11 +189,15 @@ const V2 := {
 		"chorus": [0.92, 0.52, 0.66, 0.68],
 		"ithar": [0.52, 0.0, 0.24, 0.55],
 		"deathless": [1.78, 0.62, 0.65, 0.72],
+		# issue 3986: the neutral station shows its baked albedo (1.0: no damper; the Directorate's authored hulls take
+		# 0.95) with the Directorate's rim, specular and AO floor. A tuning value for the PC look, RULEBOOK 0.4.
+		"station": [1.0, 0.62, 0.72, 0.60],
 	},
 	# pearl_glow_cap: the 3062 timing bench measures it lifted (mode pearl_free, tune v2 pearl_glow_cap 8.0); a cap on
 	# glow costs no frame time, so it stays only for a look reason Neon names (R556)
 	"pearl_glow_cap": 0.86, "chorus_membrane_glow": 0.12,
-	"emit": {"voidsworn": 1.6, "hegemony": 1.35, "corsair": 1.3, "chorus": 1.25, "ithar": 1.0, "deathless": 1.45},
+	# station (issue 3986): the Directorate's, so the station's windows and docking lamps glow as Neon passed them
+	"emit": {"voidsworn": 1.6, "hegemony": 1.35, "corsair": 1.3, "chorus": 1.25, "ithar": 1.0, "deathless": 1.45, "station": 1.35},
 	"tiles": 0.9,
 	# the key light's shadow reach (battle.gd, each frame): the camera's distance to its focus plus the farthest board hex
 	# from that focus plus a margin, at least the floor. Fable's review of the standard (H12): a plain clamp of cam_r x 1.8
@@ -1071,7 +1085,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 			ao_light = maxf(ao_light, float(response[3]))
 		m.ao_light_affect = ao_light
 	if v2:
-		_detail_layer(m, faction)
+		_detail_layer(m, str(r.get("detail", faction)))   # issue 3986: the station borrows the Directorate's grain
 		_pbr_channels(m, faction, authored)
 		ao_floor(m)   # issue 3020 r3
 	if authored:
