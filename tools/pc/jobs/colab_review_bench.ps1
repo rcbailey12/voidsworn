@@ -90,6 +90,24 @@ def verified_plan(runner, source, selector, recipes, pin, runtime_pin=None):
 
 
 def copy_fleet(shared, fleet):
+    props = fleet / "assets/ships/a4_props.gd"
+    props_hash = digest(props) if props.is_file() else None
+    manifests = (Path("gen/manifest.json"), Path("assets/ships/manifest.json"))
+
+    def skip_archived(directory, names):
+        folder = Path(directory).relative_to(shared)
+        skipped = []
+        for name in names:
+            path = folder / name
+            target = fleet / path
+            if path.is_relative_to("assets/ships") and (
+                    name.casefold() == "test" or name.casefold().endswith((".gd", ".gd.uid"))):
+                skipped.append(name)
+            # Merge directories, but only the two installed manifests can replace archived files.
+            elif path not in manifests and target.exists() and not (target.is_dir() and (shared / path).is_dir()):
+                skipped.append(name)
+        return skipped
+
     for relative in ("gen", "assets/ships"):
         source = shared / relative
         require(source.is_dir() and source.resolve() == source, f"Expected a plain fleet folder: {source}")
@@ -97,7 +115,9 @@ def copy_fleet(shared, fleet):
             for name in (dirs + files):
                 item = Path(directory) / name
                 require(not (item.is_symlink() or item.is_junction()), f"Linked fleet input: {item}")
-        shutil.copytree(source, fleet / relative, dirs_exist_ok=True)
+        shutil.copytree(source, fleet / relative, dirs_exist_ok=True, ignore=skip_archived)
+    if props_hash is not None:
+        require(digest(props) == props_hash, "Archived a4_props.gd changed while copying the installed fleet")
 
 
 def install_ships(merge, source, fleet, work, plan, refresh, readback):
