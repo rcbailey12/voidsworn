@@ -47,9 +47,13 @@ because `B` (out along the fin) is 1 across a whole side face.
   over 0.26 on a lit core, and the gap under a swept cap's high end, now carries recessed dark forged louvre slats
   (`siron2`, 0.06 apart, outer edge pitched down) across both core faces between the posts, cut short under a cap's slope.
 - **Sear bustle** (`_sear_turret`): blades dark forged `siron`, 0.03 thick (was light `sworn`, 0.024). The slot glow is
-  `ember` (furnace bed) with its top 0.07 under the blade tops (was 0.02). Iron cheek plates close the slot ends.
+  `ember` (furnace bed) with its top 0.034 under the blade tops (was 0.02 on main; 0.07 in R1 went black from S8's bustle
+  angle, R2). Iron cheek plates (plain boxes, R2) close the slot ends and stand 0.024 over the bed.
 - **Louvres** (`vent`): slats are dark forged `siron2` blades, 0.36 of their pitch thick and pitched 0.26 across, so face on
-  the iron covers about 0.6 of the bed.
+  the iron covers about 0.6 of the bed. R2: the thickness follows the pitch only (`min(0.016, 0.18 pitch)`); R1's floor from
+  the frame width made small louvres' blades thicker than their pitch, so S10's cheeks and reactor louvres, S9O's shoulder
+  louvres and SF3's louvres sealed shut. The blades now open toward the mounted part's up side, so a side louvre shows its
+  heat to the battle camera above it (pitched the other way, SF3 and S10's cheeks showed it only from below).
 - The flat `GLOW_FLAT` rows stay (`emissive_audit` and `warm_shell_selftest` read them). No Sunward ship now carries
   `p3_sun_tip`, `p3_vent` or `p3_window`. `godot/` names `p3_window` only on synthetic test materials
   (`idle_motion_check.gd`, asserting it is not a lamp) and in the bench anchor overlay's fixture list.
@@ -58,15 +62,20 @@ because `B` (out along the fin) is 1 across a whole side face.
 
 Commits: d5afc8a5b (furnace bed, caps, bustle, louvres), 2a40246b1 (spire cores cool toward their posts; proof tools),
 51fd07e8f (spire core mottle), 73d7081a7 (fins clear swept caps, louvre slats over wide gaps, proof tools on OptiX),
-c37a64f61 (slats fill the wedge under a swept cap). Base origin/main 253e4d7b4. Blender 4.5.14. The first rounds ran on CPU;
+c37a64f61 (slats fill the wedge under a swept cap); R2 after Astra's review of 00db8dc2: 5079c7e56 (louvre blades sized by
+pitch only, so small louvres open; bustle bed 0.034 under the blades; plain box cheek plates), 84048e6c5 (louvre blades
+open toward the part's up side, the battle camera's side). Base origin/main 253e4d7b4. Blender 4.5.14. The first rounds ran on CPU;
 once the Board cleared the RTX 5080 for this issue (Dec 14, `gpu_go.txt` "GPU cleared", queue empty) every proof bake and
 render, BEFORE and AFTER, ran again on OptiX, one ship at a time (1.5 to 3.5 min a 4096 bake, against 9 to 25 min on CPU).
 `CPU=1` brings the old CPU path back.
 
 ### Before and after sheets (this folder, `3953_<ship>_<view>_before_after.jpg`)
 
-BEFORE is origin/main 253e4d7b4, AFTER is c37a64f61 (S8, S11, V18, SB4 and SF3 from their preflight blends, S9O, S10 and
-V17 from `bake_only.sh`), all baked at 4096 and 4 samples and rendered by `shots.py` under one sun rig (Cycles OptiX, AgX,
+BEFORE is origin/main 253e4d7b4. AFTER is 84048e6c5 (R2) on the seven sheets the R2 fixes change: `S8_bustle`, `S8_vent`,
+`S10_cheek`, `S10_vent`, `SF3_vent`, `SB4_vent`, `S9O_coolers` (S8, S10, SF3, SB4 from their preflight blends, S9O from
+`bake_only.sh`; BEFORE baked again from main for them). Every other sheet stays at c37a64f61 (S8, S11, V18, SB4 and SF3
+from their preflight blends, S9O, S10 and V17 from `bake_only.sh`): the R2 change there is at most a small louvre in a wide
+view, and Colab rebakes all eight at 4096 after the merge. All baked at 4096 and 4 samples and rendered by `shots.py` under one sun rig (Cycles OptiX, AgX,
 32 samples, denoised).
 
 | Ryan's crop | Sheet |
@@ -101,13 +110,19 @@ Before, S8 alone carried 13 flat vent or tip lights (`p3_sun_tip` 7, `p3_vent` 6
 Detail check numbers (normal relief deg / albedo contrast / roughness spread), floors 1.44 / 0.230 / 0.120. Main's column
 is the saved Colab run `fixed_1214_voidsworn8` @ 0ee8cba4 (64 samples).
 
-| Ship | result at c37a64f61 (OptiX) | branch | main |
+| Ship | result (OptiX) | branch | main |
 |---|---|---|---|
-| S8 | PREFLIGHT PASS, bake 191 s | 1.81 / .377 / .173 | 1.79 / .374 / .173 |
-| S11 | PREFLIGHT PASS, bake 137 s | 1.97 / .327 / .172 | 1.96 / .326 / .172 |
-| V18 | PREFLIGHT PASS, bake 98 s | 1.56 / .266 / .186 | 1.53 / .268 / .187 |
-| SB4 | PREFLIGHT PASS, bake 78 s | 1.53 / .255 / .180 | 1.51 / .256 / .181 |
-| SF3 | PREFLIGHT PASS, bake 74 s | 1.68 / .246 / .176 | 1.64 / .249 / .176 |
+| S8 | PREFLIGHT PASS at 84048e6c5, bake 385 s | 1.81 / .377 / .173 | 1.79 / .374 / .173 |
+| S10 | PREFLIGHT PASS at 84048e6c5, bake 185 s | 1.93 / .277 / .189 | 1.91 / .277 / .189 |
+| SB4 | PREFLIGHT PASS at 84048e6c5, bake 102 s | 1.53 / .255 / .180 | 1.51 / .256 / .181 |
+| SF3 | PREFLIGHT PASS at 84048e6c5, bake 88 s | 1.68 / .246 / .176 | 1.64 / .249 / .176 |
+| S11 | PREFLIGHT PASS at 5079c7e56, bake 164 s | 1.97 / .326 / .172 | 1.96 / .326 / .172 |
+| V18 | PREFLIGHT PASS at 5079c7e56, bake 102 s | 1.56 / .265 / .186 | 1.53 / .268 / .187 |
+
+5079c7e56 differs from 84048e6c5 only in the louvre blades' pitch direction. S8, S10, SF3 and SB4 also passed at 5079c7e56
+with the same numbers. At c37a64f61 (R1): S8 1.81 / .377 / .173, S11 1.97 / .327 / .172, V18 1.56 / .266 / .186, SB4
+1.53 / .255 / .180, SF3 1.68 / .246 / .176. R2 bake times ran long while the PC's CPU was busy (S8 at 84048e6c5 took 37
+min end to end); the Board stopped the rest (S9O, V17 not preflighted; Colab bakes all eight after the merge).
 
 Earlier heads passed too: SB4 and SF3 at 2a40246b1 on CPU (1.53 / .261 / .183, 1.68 / .248 / .177), V18 and S8 at 51fd07e8f
 on CPU (1.56 / .265 / .187, 1.81 / .376 / .173), all five at 73d7081a7 on OptiX.
@@ -117,9 +132,11 @@ export check and its selftest.
 
 ### Other checks
 
-- `warm_shell_selftest.py` at c37a64f61: PASS on all 9 hulls (29 sun_tip fin lights; V18 1, V17 5, S8 7), zero clashes.
-- `stale_bakes.py --pin HEAD` at c37a64f61 (and each earlier head): see `stale_bakes_3953.md`. Zero REBAKE and zero PICTURES on every non-Sunward
+- `warm_shell_selftest.py` at 84048e6c5 (and c37a64f61): PASS on all 9 hulls (29 sun_tip fin lights; V18 1, V17 5, S8 7), zero clashes.
+- `stale_bakes.py --pin HEAD` at 84048e6c5 (and each earlier head): see `stale_bakes_3953.md`. Zero REBAKE and zero PICTURES on every non-Sunward
   run; every Sunward ship in `fixed_1214_voidsworn8` is REBAKE on the two kit files, as it should be.
+- `glow_report.py` (`glow_report_after.txt`): `FLAT_VENT_OR_TIP 0 []` on all eight; S8, S10, SF3, SB4, S9O at 84048e6c5 with
+  the same furnace bed counts as R1.
 - `git diff origin/main HEAD -- tools/blender/kits/shared/ tools/recipe/ tools/colab/ godot/` is empty.
 
 ### For the Board

@@ -1,3 +1,4 @@
+# glow_report.py on the AFTER blends: S8, S10, SF3, SB4 (preflight) and S9O (bake_only) at 84048e6c5 (R2); S11, V17, V18 at c37a64f61 (R1)
 == S8.blend
 LIGHT p3_glow            49 objects  ps_kind {4: 22, 2: 16, 1: 7}  e.g. E1_body_ember, E1_body_glow, E2_body_ember, E2_body_glow, G1p_body_glow, G1s_body_glow
 FLAT_VENT_OR_TIP 0 []

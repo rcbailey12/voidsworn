@@ -1,10 +1,10 @@
-# Issue 3953: stale_bakes.py at c37a64f6 (final HEAD of opus/issue-3953; also run at d5afc8a5, 51fd07e8 and 73d7081a with the same tables)
+# Issue 3953: stale_bakes.py at 84048e6c (R2 code head of opus/issue-3953; also run at d5afc8a5, 51fd07e8, 73d7081a, c37a64f6 and 5079c7e5 with the same tables)
 
 `python tools/colab/stale_bakes.py --pin HEAD <run folders under voidsworn_test/board/colab_1213>`
 
 ## Non-Sunward saved runs (must stay off REBAKE)
 
-Judged against c37a64f6 (HEAD)
+Judged against 84048e6c (HEAD)
 | run | ship | baked at | status | why |
 |---|---|---|---|---|
 | fixed_1213_eclipse | deathless_E11 | 9727a02f | CHECKS | tools/recipe/audit.py |
@@ -42,7 +42,7 @@ CHECKS rows name tools/recipe/audit.py, changed on main by issue 3947 (f0479b18)
 
 ## Sunward saved run (expected REBAKE: the kit change)
 
-Judged against c37a64f6 (HEAD)
+Judged against 84048e6c (HEAD)
 | run | ship | baked at | status | why |
 |---|---|---|---|---|
 | fixed_1214_voidsworn8 | voidsworn_S10 | 0ee8cba4 | REBAKE | tools/blender/kits/voidsworn/parts.py, tools/blender/kits/voidsworn/stack.py |
