@@ -2185,7 +2185,7 @@ static func _stage_cut_key(s, under_cover: bool) -> Array:
 
 
 # Gather the hull's settled surfaces on the main thread, then give the worker a read-only snapshot.
-static func precompute(fx, s, cause := "blast", under_cover := false, shared_cuts: Variant = null, refresh := false) -> void:
+static func precompute(fx, s, cause := "blast", under_cover := false, shared_cuts: Variant = null, refresh := false, opening := false) -> void:
 	if fx.get("closed") == true:   # issue 1435: a released fx takes no new cuts
 		return
 	if fx.get("passive") == true:   # issue 1434: the title backdrop never dies
@@ -2316,7 +2316,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		fx.count_install("stage cut changed inputs" if old["stage_stock_input"] != input_key else "stage cut changed paint")
 	var cut: CutWork
 	var matches: Array = []
-	if shared_cuts != null:
+	if shared_cuts != null and not opening:
 		# Ship IDs still seed the break. Same class and seeds narrow the search, and every input must still match.
 		var key := [s.faction, s.get_meta("cut_class", ""), seeds]
 		matches = shared_cuts.get_or_add(key, [])
@@ -2344,13 +2344,14 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if not s.dead:
 			cut.skip_lods()
 		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes.
-		cut.use_helpers = not refresh
+		cut.use_helpers = not refresh and not opening
 		_init_dirs()
 		RUPTURE.interior_of(s.faction)
 		# Label cuts start at death and can overlap. Leave helpers free for the next dying hull.
 		var share_lanes: bool = (under_cover or inputs.has("labels")) and fx.ships.size() > 1
-		cut.task = fx.submit_death_cut(_run_cut.bind(cut, fx.cut_abort, share_lanes))
-		if shared_cuts != null:
+		if not opening:
+			cut.task = fx.submit_death_cut(_run_cut.bind(cut, fx.cut_abort, share_lanes))
+		if shared_cuts != null and not opening:
 			matches.append(cut)
 	var job := inputs.duplicate()
 	if not stock_key.is_empty():
@@ -2361,10 +2362,14 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		job["plan"] = label_layout["plan"]
 		job["seeds"] = label_layout["seeds"]
 	job["damage_revision"] = s.damage_revision
-	job["session_cut"] = cut.task < 0   # the exact cover cut from an earlier battle, with this ship's paint rebound
+	job["session_cut"] = cut.task < 0 and cut.base_ready()   # the exact cover cut from an earlier battle, with this ship's paint rebound
 	job["out"] = null
 	if s.dead:
 		job["death_priority"] = true
+	# Freeze pose and paint now. An earlier lethal hit can still take the live path.
+	if opening:
+		fx.queue_opening_cut(s, job, cut)
+		return
 	s.set_meta("cut_job", job)
 	s.set_meta("cut_work", cut)
 	s.set_meta("cut_task", cut.task)
@@ -2372,6 +2377,22 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		_poll_dying_cut(fx, s, job)
 	elif not under_cover:
 		fx.later(fx.now + 0.5, func l_prebuild() -> void: _prebuild(fx, s))
+
+
+# Private meshes even for a session or disk hit. The session store keeps
+# arrays only. Dummy MeshStorage must stay on main (issue 3212).
+static func run_opening_cut(cut: CutWork, abort: CutAbort, upload: bool) -> void:
+	if not cut.base_ready():
+		_run_cut(cut, abort, true)
+	if not upload or abort.cancelled():
+		return
+	var meshes: Array[ArrayMesh] = []
+	for piece: Dictionary in cut.pieces:
+		var mesh := _piece_geometry(piece, [], abort)
+		if is_same(mesh, null):
+			return
+		meshes.append(mesh)
+	cut.opening_meshes = meshes
 
 
 static func _prepare_death_cut(fx, s, cause: String) -> void:
@@ -2424,6 +2445,7 @@ class CutWork extends RefCounted:
 	# Optional LOD results are only read after joining the task.
 	var pieces: Array
 	var base_meshes: Array[ArrayMesh]
+	var opening_meshes: Array[ArrayMesh]   # read after join only
 	var lod_meshes: Array[ArrayMesh]
 	var lods: Array
 	var cut_usec := 0
@@ -2682,7 +2704,9 @@ static func finish_precompute(fx, s) -> bool:
 			job["seeds"] = cut.inputs["seeds"]
 		job["cut_usec"] = cut.cut_usec
 		job["hulls_usec"] = cut.hulls_usec
-		if worker_done and cut.task >= 0:
+		if worker_done and not cut.opening_meshes.is_empty():
+			job["prepared_meshes"] = cut.opening_meshes
+		if worker_done and cut.task >= 0 and not job.get("session_cut", false):
 			_remember_session_cut(cut)   # issue 3038: a later battle with this hull and id reuses it
 		if cut.build_live_meshes:
 			job["prepared_meshes"] = cut.lod_meshes if worker_done and not cut.lod_meshes.is_empty() else cut.base_meshes

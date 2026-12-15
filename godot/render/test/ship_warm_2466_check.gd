@@ -34,9 +34,15 @@ class PaintBattle extends BATTLE_SCRIPT:
 	var prime_frames: Array[int] = []
 	var primes: Array[Dictionary] = []
 	var bound_too_soon := false
+	var forced_after_paint := 0
 
 	func _ready() -> void:
 		set_process(false)
+
+	func _ls_yield(gen: int, force := false) -> bool:
+		if force and ship._looked:
+			forced_after_paint += 1
+		return await super._ls_yield(gen, force)
 
 	func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 		prime_frames.append(Engine.get_process_frames())
@@ -113,7 +119,8 @@ func _check_paint_prime_pacing() -> void:
 	battle._ls = {"frames": 0, "worst_stretch": 0}
 	battle._ls_t = Time.get_ticks_usec()
 	root.add_child(battle)
-	var ok := await battle._setup_ship_paint(sv, battle._build_gen, {}, true)
+	var seen := {}
+	var ok := await battle._setup_ship_paint(sv, battle._build_gen, seen, true)
 	var per_frame := {}
 	for frame in battle.prime_frames:
 		per_frame[frame] = int(per_frame.get(frame, 0)) + 1
@@ -133,6 +140,16 @@ func _check_paint_prime_pacing() -> void:
 			"same shader in the new turret layout gets a separate prime")
 		for job in battle.primes:
 			_check(job["surface"]["vertex_count"] == 3, "each prime carries only one tiny surface")
+	# Revisit the same shader/layout set as another cold model. A small CPU
+	# pass needs no forced frame once each layout is proven ready.
+	for mi in [skin, turret, rooms]:
+		for surface in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(surface, null)
+	battle._ls_t = Time.get_ticks_usec()
+	sv._looked = false
+	ok = await battle._setup_ship_paint(sv, battle._build_gen, seen, true)
+	_check(ok and battle.primes.size() == 4 and battle.forced_after_paint == 0,
+		"completed paint needs no forced frame on either a fresh or a primed layout")
 	print("covered paint prime pacing: %d jobs across %d frames, peak %d" % [battle.primes.size(), per_frame.size(), peak])
 	sv.free()
 	battle.free()

@@ -405,6 +405,7 @@ func release(wait := true) -> void:
 	closed = true
 	cut_abort.cancel()
 	attach_report(true)
+	_clear_opening_cuts()
 	LW_BOOK.warm_settle(self)   # issue 3123: take back any finished weapon atlas loads on early release
 	_end_dim()
 	var tids: Array = []
@@ -620,6 +621,7 @@ const ENCOUNTER_STATE := ["wrecks", "proj", "ptrails", "thorn_proj", "craft_runs
 
 # The battle's ships and jobs, as release() drops them, without freeing the pools or shaders. deadline 0: never waits.
 func _drop_encounter(deadline: int) -> void:
+	_clear_opening_cuts()
 	var tids: Array = []
 	var keep: Array = []
 	for tid in _death_cut_tasks.keys():
@@ -1000,6 +1002,8 @@ func step(delta: float) -> void:
 	director.step(self, real)
 	_run_later()
 	_step_mesh_work(t0 + LIVE_MESH_BUDGET)
+	if _opening_live and Time.get_ticks_usec() < t0 + LIVE_MESH_BUDGET:
+		_step_opening_cuts()
 	_gate_physics()
 	t0 = pend("later", t0)
 	_update_feel()
@@ -2434,17 +2438,19 @@ func _parked() -> bool:
 	return closed or not is_inside_tree() or not can_process()
 
 
-func prepare_battle_hulls() -> bool:
+func prepare_battle_hulls(off_cover := false) -> bool:
 	prep_running = true
-	var ok: bool = await _prepare_battle_hulls()
+	var ok: bool = await _prepare_battle_hulls(off_cover)
 	prep_running = false
 	cut_hold = false
-	if _late_watch_after_prep and not ok:
+	if _late_watch_after_prep:
 		_late_watch_after_prep = false
+		if ok:
+			HULL.start_late_watch()
 	return ok
 
 
-func _prepare_battle_hulls() -> bool:
+func _prepare_battle_hulls(off_cover: bool) -> bool:
 	if _parked():
 		return false
 	prep_clock = {}
@@ -2509,13 +2515,34 @@ func _prepare_battle_hulls() -> bool:
 						HULL.wreck_copy_shader(power_mat.shader)
 				if not inside or original.resource_name.ends_with("_inside_skin"):
 					ship.damage_surface(self, mi, si, source)
-		pending.append(ship)
+		if off_cover:
+			DEATH.precompute(self, ship, "blast", true, {}, false, true)
+		else:
+			pending.append(ship)
 		if Time.get_ticks_usec() >= deadline:
 			_prep_frame()
 			await get_tree().process_frame
 			if _parked():
 				return false
 			deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
+	if off_cover:
+		prep_step = "shield skins"
+		_prep_to("skins")
+		var until := Time.get_ticks_msec() + LOAD_WORKER_LIMIT_MS
+		while not _shield_jobs.is_empty():
+			if Time.get_ticks_msec() >= until:
+				return false
+			_finish_shield_skins()
+			if _shield_jobs.is_empty():
+				break
+			_prep_frame()
+			await get_tree().process_frame
+			if _parked():
+				return false
+		defer_initial_cuts = false
+		prep_step = ""
+		_prep_to("")
+		return true
 	# Limit simultaneous cuts so the hull workers and renderer can make progress
 	# together while the loading cover is up.
 	var cut_limit := clampi(OS.get_processor_count() / 2, 1, LOAD_CUT_LIMIT)
@@ -2575,15 +2602,11 @@ func _prepare_battle_hulls() -> bool:
 	defer_initial_cuts = false
 	prep_step = ""
 	_prep_to("")
-	if _late_watch_after_prep:
-		_late_watch_after_prep = false
-		HULL.start_late_watch()   # issue 3038: the effect warm-up ended first; the late shader watch starts now
 	return true
 
 
-# Issue 3038: battle.gd lets the cut workers run on through the effect warm-up (fx_warmup, wreck hulks) and holds only
-# the piece installs, so the cuts no longer stand in line before it. prep_running is true from the start of
-# prepare_battle_hulls to its end.
+# Blocking preparation remains available to tools that inspect completed wrecks.
+# In play only the shield workers can overlap the effect warm-up.
 var cut_hold := false
 var prep_running := false
 var _late_watch_after_prep := false
@@ -3521,7 +3544,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		"cards": (dstate.get("pilot_warm_resources", []) as Array).size(), "guns": (full["loadout"] as Array).size()}
 	tmp.queue_free()
 	if prep_running:
-		_late_watch_after_prep = true   # issue 3038: the hull prep's held cuts still install; it starts the watch at its end
+		_late_watch_after_prep = true   # issue 3038: shield skins still installing, start the watch at the end of prep
 	else:
 		HULL.start_late_watch()
 
@@ -3543,6 +3566,60 @@ func _pilot_card_sigs() -> Array:
 # which covers a skipped warm-up and one cut short by the 20 s cap.
 func cover_warm_done() -> void:
 	_cover_warm_done = true
+	_opening_live = not _opening_queue.is_empty()
+
+
+# Only battle.gd releases these snapshots after hud.loading(false). At most
+# two low-priority jobs, no helpers, one launch or handback per spare FX slice.
+var _opening_queue: Array[Dictionary] = []
+var _opening_active: Array[Dictionary] = []
+var _opening_live := false
+
+
+func _clear_opening_cuts() -> void:
+	_opening_queue.clear()
+	_opening_active.clear()
+	_opening_live = false
+
+
+func queue_opening_cut(ship: SHIP, job: Dictionary, cut: DEATH.CutWork) -> void:
+	_opening_queue.append({"ship": ship, "job": job, "cut": cut})
+
+
+func _step_opening_cuts() -> void:
+	for i in _opening_active.size():
+		var entry := _opening_active[i]
+		var ship: SHIP = entry.ship
+		if ship.gone or ship.dead or not is_same(ship.get_meta("cut_job", {}), entry.job):
+			# Removal, recut or the dying ship's priority poll owns the task now.
+			_opening_active.remove_at(i)
+			return
+		if DEATH.finish_precompute(self, ship):
+			_opening_active.remove_at(i)
+			count_install("cut finished")
+			ship._cut_refresh(self)
+			return
+	if _opening_queue.is_empty():
+		_opening_live = not _opening_active.is_empty()
+		return
+	var next: Dictionary = _opening_queue.front()
+	var s: SHIP = next.ship
+	if ships.get(s.id) != s or s.gone or s.dead or s.has_meta("cut_job") or s.has_meta("cut_task"):
+		_opening_queue.pop_front()
+		return
+	if _opening_active.size() >= 2 or not _damage_ready.is_empty() or _dying_pieces_first():
+		return
+	_opening_queue.pop_front()
+	if not s.cut_matches_damage(next.job):
+		s.set_meta("cut_after_damage", "blast")
+		s._cut_refresh(self)
+		return
+	var cut: DEATH.CutWork = next.cut
+	cut.task = submit_death_cut(DEATH.run_opening_cut.bind(cut, cut_abort, DisplayServer.get_name() != "headless"))
+	s.set_meta("cut_job", next.job)
+	s.set_meta("cut_work", cut)
+	s.set_meta("cut_task", cut.task)
+	_opening_active.append(next)
 
 
 # Issue 3990 (closing issue 3055's roster gap): a battle on a kept stage whose effects warmed before (warmed is true)

@@ -86,6 +86,10 @@ var _stopping := false
 var _queue: Array[Dictionary] = []
 var _finished: Array[Dictionary] = []
 var _active_keys: Dictionary = {}
+# A pipeline RID belongs to one local device. Keep panorama and paired
+# backdrop variants on their first worker. Board maps already use one dispatch.
+var _pipeline_owner := {}
+var _pipeline_transfers: Array[Dictionary] = []
 # At most one job can transfer from a failed second device to the healthy one.
 var _retry_work: Dictionary = {}
 var _unsaved: Array[Dictionary] = []
@@ -407,6 +411,8 @@ func _join_worker() -> void:
 	_held_keys.clear()
 	_active_keys.clear()
 	_retry_work = {}
+	_pipeline_owner.clear()
+	_pipeline_transfers.clear()
 	_stopping = false
 	_save_ready = false
 	_has_device = false
@@ -711,6 +717,14 @@ func _loading() -> bool:
 func _process(_dt: float) -> void:
 	if _exiting: return
 	_refresh_worker()
+	_collect_finished()
+
+
+# Coalesce a burst into a single main-thread callback. Deferred calls drain
+# even when ordinary node processing is paused. Keep _process as a second
+# collection point and for authorizing saves. A reset empties the mailbox.
+func _collect_finished() -> void:
+	if _exiting or not is_inside_tree(): return
 	_mutex.lock()
 	var finished := _finished
 	_finished = []
@@ -787,12 +801,19 @@ func _take_locked(worker: Worker) -> Dictionary:
 	if not _retry_work.is_empty():
 		work = _retry_work
 		_retry_work = {}
-	elif not _queue.is_empty():
+	else:
+		# Active disk misses awaiting the other device stay protected from
+		# drop_waiting, just like a ticket retrying a failed second device.
+		for i in _pipeline_transfers.size():
+			if _pipeline_owner[_pipeline_transfers[i].pipeline_variant] == worker.id:
+				work = _pipeline_transfers.pop_at(i)
+				break
+	if work.is_empty() and not _queue.is_empty():
 		work = _queue.pop_front()
-	elif _save_ready and _active_keys.is_empty():
+	elif work.is_empty() and _save_ready and _active_keys.is_empty():
 		work = {"key": SAVE_JOB, "save": _unsaved.pop_front(), "keep": _held_keys.duplicate()}
 		_save_ready = false
-	else:
+	if work.is_empty():
 		return {}
 	work["worker_id"] = worker.id
 	work["worker_from"] = Time.get_ticks_msec()
@@ -824,12 +845,24 @@ func _worker_loop(worker: Worker) -> void:
 		work_stage = 0
 		work["worker_until"] = Time.get_ticks_msec()
 		_mutex.lock()
+		if value.has("pipeline_variant"):
+			# Disk misses alone need a device. Hand this one straight to the
+			# owning worker, leaving this slot free to read unrelated maps.
+			if not _stopping:
+				work["pipeline_variant"] = value.pipeline_variant
+				_pipeline_transfers.append(work)
+				_wake_locked()
+			_mutex.unlock()
+			continue
 		if value.get("retry", false):
 			# Another worker owns a working device. Retire this slot and let
 			# that worker take the original ticket, including all its pins.
 			# Keep it active so drop_waiting cannot cancel it during transfer.
 			if not _stopping:
 				_retry_work = work
+				for variant in _pipeline_owner.keys():
+					if _pipeline_owner[variant] == worker.id:
+						_pipeline_owner[variant] = 1 - worker.id
 				_wake_locked()
 			_mutex.unlock()
 			print("[world] worker %d could not create a second device, continuing with one worker" % worker.id)
@@ -840,8 +873,11 @@ func _worker_loop(worker: Worker) -> void:
 			value.stages["save"] = "deferred"
 		worker.waiting_canvas = value.get("canvas", false)
 		if not worker.waiting_canvas: _active_keys.erase(work.key)
+		var notify := _finished.is_empty()
 		_finished.append({"work": work, "value": value, "thread_id": OS.get_thread_caller_id()})
 		_mutex.unlock()
+		if notify:
+			_collect_finished.call_deferred()
 	# Release local RIDs on their creating thread. Main joins every started
 	# thread (including a retired slot) before dropping the worker objects.
 	_free_device(worker)
@@ -884,7 +920,7 @@ func _work(work: Dictionary, worker: Worker) -> Dictionary:
 	var half_mips: bool = work.get("half_mips", false)
 	var half_float: bool = work.get("half_float", false) and not board
 	var persist: bool = bool(work.get("persist", true))
-	if not work.has("raster_maps") and (bc7 or not work.has("path")):
+	if not work.has("pipeline_variant") and not work.has("raster_maps") and (bc7 or not work.has("path")):
 		work_stage = 1
 		_disk_mutex.lock()
 		var hit: Variant = _disk_hit(work, board, bc7, half_float)
@@ -1358,10 +1394,23 @@ static func _compute_source(code: String, params: Dictionary, size: Vector2i, bo
 	return {"code": header + defines + code + entry, "data": values.to_byte_array()}
 
 
+# Key by the actual generated program, excluding the uniforms. Local device
+# resources stay on the creating thread, even for concurrent first requests.
+func _claim_pipeline(worker: Worker, program: String) -> Dictionary:
+	var variant := program.sha256_text()
+	_mutex.lock()
+	var owner: int = _pipeline_owner.get_or_add(variant, worker.id)
+	_mutex.unlock()
+	return {} if owner == worker.id else {"pipeline_variant": variant}
+
+
 func _compute(worker: Worker, code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
 	var use_half := half_float and not board
 	var source := _compute_source(code, params, size, board, use_half)
 	if source.has("error"): return {"error": source.error, "failure": "shader"}
+	if not board:
+		var transfer := _claim_pipeline(worker, source.code)
+		if not transfer.is_empty(): return transfer
 	var stages := {"began": Time.get_ticks_msec()}
 	var t := Time.get_ticks_usec()
 	if worker.rd == null:
