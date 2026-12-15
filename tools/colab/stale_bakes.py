@@ -11,7 +11,7 @@ folders, as verify(partial=True) finds them). Without the folder, give label@<sh
 
 Feeds are traced at each pin from that pin's own runner step list: each step's script, then its Python imports and
 the file names it spells out, plus the ship's recipe, build sheet, inventory, concept and camera, its whole faction kit
-folder and the whole shared kit folder. When unsure a file counts (over-listing is safe; missing a ship is not).
+folder and the shared kit files reached along those paths.
 Selftests, tests and docs never count, except a file the recipe names (a concept camera under docs/ does).
 Status per ship, most work first:
   REBAKE    a file that builds its model, paint or export changed (listed)
@@ -393,8 +393,8 @@ def feeds(name, rev, explain=None):
     """{path: 'model' | 'pictures' | 'check'} for one ship at rev (a file on several paths takes the first).
 
     Traced from: that pin's step scripts, the ship's own files and its faction kit's scripts (loaded by path at run
-    time). The whole faction kit and shared kit folders also count, but a shared file is traced only once something
-    on the ship's path imports it, so a shared helper that only a selftest uses cannot pull in that selftest's checks.
+    time). The whole faction kit counts. A shared file counts only when reached on the ship's path, so a shared
+    helper that only a selftest uses cannot pull in that selftest's checks.
     """
     start, kits = seeds(name, rev)
     have = tree(rev)
@@ -417,8 +417,9 @@ def feeds(name, rev, explain=None):
                     seen.add(ref)
                     via.setdefault(ref, path)
                     queue.append(ref)
-    for p in folder:  # every kit file counts; a kit script only a check or picture step runs keeps that kind
-        kind.setdefault(p, "model")
+    for p in folder:  # Include faction assets while preserving any traced check or picture classification.
+        if not p.startswith(SHARED + "/"):
+            kind.setdefault(p, "model")
     if explain is not None:
         explain.update(via)
     return {p: k for p, k in kind.items() if p in start or not excluded(p)}

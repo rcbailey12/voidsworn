@@ -246,7 +246,8 @@ function Invoke-Checked([string]$File, [string[]]$Words) {
   & $File @Words
   if ($LASTEXITCODE -ne 0) {
     $failure = [System.InvalidOperationException]::new("$([IO.Path]::GetFileName($File)) exited $LASTEXITCODE")
-    $failure.Data['ExitCode'] = $LASTEXITCODE
+    # Git also uses 128 for ordinary archive errors. Only a runner lock timeout warrants that retry.
+    if ($File -ne 'git.exe') { $failure.Data['ExitCode'] = $LASTEXITCODE }
     throw $failure
   }
 }
@@ -322,6 +323,22 @@ function Close-FailedReview($Path) {
   catch { Write-Warning "could not close $Path as failed: $_" }
 }
 
+function Assert-ReviewPin($Tools, $Mirror, $Pin) {
+  . (Join-Path $Tools 'pc\runner_common.ps1') cleanup-library
+  function Test-ReviewCommit {
+    $resolved = @(Git @('--git-dir', $Mirror, 'rev-parse', '--verify', '--quiet', "${Pin}^{commit}"))
+    return ($gitExit -eq 0 -and $resolved.Count -eq 1 -and $resolved[0] -ceq $Pin)
+  }
+  if (Test-ReviewCommit) { return }
+
+  # Colab bakes are pinned on main. Refresh only that ref under the runner's writer lock.
+  $origin = if ($test) { $env:PC_TEST_SOURCE } else { 'https://github.com/rcbailey12/voidsworn' }
+  if (-not $origin) { throw 'Review mirror needs a source' }
+  Set-PCGitNonInteractive
+  $null = Update-SharedMirror $Mirror $origin 'colab_review_bench' -ReportWait -Branches @('main') -Required @('main')
+  if (-not (Test-ReviewCommit)) { throw "Review commit $Pin is missing from the mirror after fetching origin/main" }
+}
+
 function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
   if (-not $RunFolder -or -not $Selection) { throw 'Supply the extracted run folder and a faction or recipe IDs' }
   $benchDir = $null
@@ -349,6 +366,7 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     $null = [IO.Directory]::CreateDirectory($pinned)
     $archive = Join-Path $work 'pin.tar'
     $mirror = Join-Path $pc 'repo-mirror.git'
+    Assert-ReviewPin $tools $mirror $pin
     $env:VOIDSWORN_REPO = $pinned
     Invoke-Checked git.exe @("--git-dir=$mirror", 'archive', '--output', $archive, $pin,
       'tools/recipe/ships', 'tools/blender/build_sheets/ships')
@@ -546,6 +564,7 @@ if ($MyInvocation.InvocationName -ne '.') {
     [Console]::Error.WriteLine("Colab review bench failed: $($_.Exception.Message)")
     # 126 is a GPU or disk admission hold from look_bench (issue 3921): the queue records it as gpu_wait_timeout
     # and retries it, where a plain exit 1 would read as job_error.
+    if ($_.Exception.Data['failure_kind'] -eq 'mirror_lock_timeout') { exit 128 }
     if ($_.Exception.Data['ExitCode'] -in @(126, 128, 129)) { exit $_.Exception.Data['ExitCode'] }
     exit 1
   }

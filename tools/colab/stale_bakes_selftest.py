@@ -147,10 +147,27 @@ class StaleBakes(unittest.TestCase):
         row = next(line for line in out.splitlines() if line.startswith("| run | voidsworn_S1 |"))
         return row.split(" | ")[3], row
 
+    def shared_statuses(self, old, new):
+        ships = ("voidsworn_S1", "deathless_E11", "ithar_G1")
+        out = self.run_tool("--pin", new, f"saved@{old}=" + ",".join(ships))
+        rows = {ln.split(" | ")[1]: ln.split(" | ") for ln in out.splitlines() if ln.startswith("| saved | ")}
+        self.assertEqual(set(rows), set(ships), out)
+        return rows
+
+    def test_unreferenced_shared_kit_add_and_edit_stay_current(self):
+        path = "tools/blender/kits/shared/trim_mask.py"
+        added = self.change({path: "MASK = 1\n"})
+        edited = self.change({path: "MASK = 2\n"})
+        for old, new in ((self.base, added), (added, edited)):
+            for row in self.shared_statuses(old, new).values():
+                self.assertEqual(row[3], "CURRENT", row)
+
     def test_shared_kit_change_needs_rebake(self):
-        status, row = self.status({"tools/blender/kits/shared/paint_stack.py": "X = 2\n"})
-        self.assertEqual(status, "REBAKE")
-        self.assertIn("tools/blender/kits/shared/paint_stack.py", row)
+        path = "tools/blender/kits/shared/paint_stack.py"
+        target = self.change({path: "X = 2\n"})
+        for row in self.shared_statuses(self.base, target).values():
+            self.assertEqual(row[3], "REBAKE", row)
+            self.assertIn(path, row[4])
 
     def test_faction_kit_and_pipeline_changes_need_rebake(self):
         for rel in ("tools/blender/kits/voidsworn/parts.py", "tools/recipe/gamedata.py",
