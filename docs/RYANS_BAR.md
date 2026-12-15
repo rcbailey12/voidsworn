@@ -3,7 +3,8 @@
 Every visual, sound and feel job is checked against these lines, in Ryan's own words (FINDINGS, by R number; "..." marks a
 trim). A look or listen review answers only the groups that apply, with one PASS or FAIL line per item. Faction looks
 (Glasswright blown glass, Chorus grown armour, Hullbreaker patchwork, Eclipse precision) live on the per-faction sheets, not
-here. Set: Ryan, Dec 8 2026 02:52 UTC, "yes to all" on the Dec 8 audit (R569).
+here. Set: Ryan, Dec 8 2026 02:52 UTC, "yes to all" on the Dec 8 audit (R569). For ships, lines 7 and 8 are worked out
+across all six factions in docs/playbooks/ships.md section 11 (joins, the light bar, the pre-bake preview; R588).
 
 ## All visuals
 
