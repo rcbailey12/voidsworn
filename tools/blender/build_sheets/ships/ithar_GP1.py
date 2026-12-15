@@ -434,9 +434,21 @@ def build(K):
                note='Drawn out of both hulls\' dorsal canes' + (' and gathered up into O1\'s neck.' if i else '.') if BLOWN else
                'Grows out of both hulls; carries a row of stored light under its arch.')
     K.gw_bridges = bridge_skins(K.coll.objects)
-    # the turret: a lens blister grown on the crown of the forward bridge, on the centreline
-    hl.turret_optic(K, 'O1', (BRIDGES[1], 0.0, 0.25 + 0.72 + 0.20 + 0.19), 'turret', 'violet', s=1.15,
-                    note='The Needle beam: a violet lens blister grown on the crown of the forward bridge, 360 degrees.')
+    if BLOWN:
+        # Register the original socket on the actual swan neck. A second
+        # collar and blister here would occupy the same glass as the crown.
+        crown = made['crown'][0]
+        crown['grp'], crown['role'] = 'O1', 'mount'
+        seat = hl.own_part()
+        seat.fit = dict(pivot=('p', (0, 0, 0)), reach=.299, radius=.322,
+                        muzzles=[('p', (.299, 0, 0))], aim=('d', (1, 0, 0)))
+        K.gun('O1', O1_PIVOT, 0, cal=.09 * 1.15, blen=.299, slot='T', weapon='turret',
+              part=seat, inv=['optics'], band=(0, 5, 10, 15, 20, 30),
+              note='The drawn neck seats the turning hood and cut prism on the bridge.')
+        hk('weapons').crown_detail(K, 'O1', K.coll.objects['O1_turret'])
+        K.built[-1].update(detailed=True, subs=['grown root', 'pearl hood', 'cut stone'])
+    else:
+        hl.turret_optic(K, 'O1', O1_PIVOT, 'turret', 'violet', s=1.15)
     breaks = (-4.35, 4.05)
     breach_x = (4.9, 0.3, -5.1)
     for side, tag in ((1, 'port'), (-1, 'stbd')):

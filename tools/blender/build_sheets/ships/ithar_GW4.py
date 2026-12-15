@@ -52,11 +52,22 @@ def core(x, a, inset=0.0):
         return (min(F.X1, max(F.X0, x)), 0.0, 0.0)
     e = env(t)
     c, R = C_LOBE * e ** 0.5, R_LOBE * e          # the lobe centres stay apart toward the ends, so each lobe rounds off to its own nose
+    # Round the cleft where the lobes meet. The old square root hit zero
+    # partway around a section, pinching the glass into intersecting folds.
     ca, sa = math.cos(a), math.sin(a)
-    d = c * abs(ca) + math.sqrt(max(0.0, R * R - (c * sa) ** 2))
+    c = min(c, .90 * R)
+    d = c * math.hypot(ca, .055) + math.sqrt(max(0., R * R - (c * sa) ** 2))
+    if t < .14:
+        u = t / .14
+        d += (1 - u)**2 * (.145 - d * .55)
     k = d / (C_LOBE + R_LOBE)                 # 1 at the beam's widest
     w = max(0.0, F.HW * k - inset)
     h = max(0.0, F.HH * k / 0.95 - inset)
+    # Tuck the lower return up behind the two stars. The pearl rails
+    # follow this same surface, leaving the original sockets in the cleft.
+    if sa < 0 and t > .70:
+        u = min(1., (t - .70) / .17)
+        h *= 1 - .48 * u*u*(3 - 2*u)
     return (x, w * ca, h * sa)
 
 
@@ -100,7 +111,8 @@ def build(K):
         centre = (F.X0 + U(0.06), side * U(0.105), 0)
         K._obj('inner_pearl_%d' % side, *F.ellipsoid(centre, (U(0.02), U(0.055), U(0.055))),
                'gw_pearl', smooth=True, grp='hull')
-    P = F.gw_kit('parts')
+    optics = F.gw_kit('weapons')
+    F.gw_kit('identity').apply_ribbons(K, K.coll.objects[CODE + '_mosaic_core'])
     # ---------------- the drive: the big ships' grown stern optic (kit hull.stern_drive), where the lobes taper together ----------------
     R_DRIVE = U(0.075)
     gw_hull = F.gw_kit('hull')
@@ -122,13 +134,17 @@ def build(K):
         K._obj(fid + '_casing', *F.tube_mesh(body_pts, [r * min(1.0, 0.45 + 0.55 * i / 3) for i in range(11)], 10), 'gw_pearl', smooth=True, grp=fid)
         K._obj(fid + '_cradle', *F.ellipsoid((U(0.5 * (TORP_X0 + TORP_X1)), y, zc + U(0.006)), (U(0.17), r * 1.2, r * 1.05), 16, 8), 'gw_silver', smooth=True, grp=fid)
         head = Vector((U(TORP_X1 - 0.03), y, zc))
-        K._obj(fid + '_star', *F.ellipsoid(tuple(head), (U(0.035), r * 1.1, r * 1.1), 12, 6), 'gw_gem_amber', smooth=True, grp=fid)
+        # Six pearl rays grow from a silver bezel around the cut amber heart.
+        optics.cut_prism(K, fid + '_star', head, r,
+                         [(-.68,.79), (-.42,1.05), (-.12,1.08), (.25,.93), (.61,.62), (.97,.25)], fid, amber=True)
         for j in range(6):
             an = j * TAU / 6
-            d = Vector((0.55, math.cos(an), math.sin(an))).normalized()
-            tip = head + d * U(0.05)
-            K._obj('%s_spike%d' % (fid, j), *F.tube_mesh([tuple(head), tuple(tip)], [U(0.009), U(0.0015)], 5), 'gw_gem_amber', smooth=True, grp=fid)
-        K._obj(fid + '_point', *P.cut_lens(tuple(head + Vector((U(0.032), 0, 0))), (1, 0, 0), r * 0.55, r * 0.5, 8), 'gw_gem_amber', grp=fid)
+            radial = Vector((0., math.cos(an), math.sin(an)))
+            points = [head + r * (Vector((x, 0., 0.)) + reach * radial)
+                      for x, reach in ((-.68,.62), (-.44,.98), (-.14,1.14), (.26,1.17), (.69,1.08))]
+            K._obj('%s_ray%d' % (fid, j), *gw_hull.tube_mesh(
+                points, [r*w for w in (.12, .21, .17, .10, .018)], 10),
+                'gw_pearl', smooth=True, grp=fid)
         for o in K.coll.objects:
             if o.get('grp') == fid:
                 o['part_kind'] = 'launcher'; o['machine'] = 1

@@ -375,7 +375,7 @@ def tracking(K, hull, fid, size, pivot, muzzle, scale):
             face.material_index = 1
 
 
-def iris_leaves(pos):
+def iris_leaves(pos, *, phase=0., lift=.39):
     """Seven solid pearl vanes. The flush face and its return morph together."""
     rows, cols = 18, 13
     cells = grid(rows, cols)
@@ -395,6 +395,7 @@ def iris_leaves(pos):
                     # Set narrow spiral seams flush into the lip. As the
                     # inner tips retract they separate into distinct leaves.
                     a = (k + .022 + .956 * u) * TAU / IRIS_LEAVES + .95 * (1. - t) ** 1.35
+                    a += phase
                     depth = -.043 + .086 * bevel + layer
                     verts.append(pos(.01 + .995 * t, a, depth))
                     # Retract and lift the tips out of the cut plane. Their outer
@@ -402,7 +403,7 @@ def iris_leaves(pos):
                     inner = 1. - t
                     open_rad = .62 + .385 * t + .065 * inner ** 2 * (1. - math.sin(math.pi * u))
                     open_angle = a + (.20 + .24 * (1. - 2. * u)) * inner
-                    opened.append(pos(open_rad, open_angle, depth + .39 * inner ** 1.4))
+                    opened.append(pos(open_rad, open_angle, depth + lift * inner ** 1.4))
         # The visible face points outward. The return and side walls close
         # the same leaf, rather than relying on double-sided material.
         faces.extend(tuple(offset + k for k in reversed(f)) for f in cells)
@@ -813,6 +814,71 @@ def ribbon_bridge(ob, light, sway, seat=False):
         light.data.update()
 
 
+def cut_prism(K, name, centre, radius, profile, group, *, amber=False):
+    """Twist the facet rows through a silver seat. The last ring faces forward."""
+    verts = []
+    for i, (x, r) in enumerate(profile):
+        for j in range(10):
+            a = TAU * j / 10 + .24 * i
+            verts.append(centre + radius * Vector((x, r * math.cos(a), r * math.sin(a))))
+    faces = grid(len(profile), 10, True)
+    faces += [tuple(reversed(range(10))), tuple(range(len(verts)-10, len(verts)))]
+    ob = K._obj(name, verts, faces, 'gw_pearl', grp=group, role='mount')
+    # Mixed materials on a single moving mesh go through the parts atlas.
+    # Standalone glow slots fall back to pearl there, so store the three
+    # coloured cuts directly on glass corners. No interpolation across facets.
+    for zone in ('gw_silver', 'gw_smoke', 'gw_mosaic'):
+        ob.data.materials.append(bpy.data.materials[zone])
+    hot = (.98, .39, .04) if amber else (.53, .12, .98)
+    colours = {3: (.24, .46, .80), 4: hot, 5: (.44, .97, .79)}
+    ob.data.attributes.new('gw_blown', 'FLOAT', 'POINT').data.foreach_set('value', [1.] * len(verts))
+    tint = ob.data.color_attributes.new('gw_tint', 'FLOAT_COLOR', 'CORNER')
+    for face in ob.data.polygons:
+        i, j = divmod(face.index, 10)
+        cut = prism_finish(i, j) if i < len(profile)-1 else 5
+        face.material_index = min(3, cut)
+        if cut in colours:
+            for loop in face.loop_indices:
+                tint.data[loop].color = (*colours[cut], 1.)
+    return ob
+
+
+def crown_detail(K, fid, pivot):
+    """A combed hood and inset cut stone ride the original rigid end of O1."""
+    centre = pivot.matrix_world.translation
+    focus = cut_prism(K, fid + '_focus', centre, 1.,
+                      [(.112,.071), (.158,.089), (.232,.082), (.272,.078), (.301,.055), (.317,.027)], fid)
+    # Follow the crown's rolled flutes, opening the brow over the silver bore.
+    profile = [(-.335,.014,.045,.012), (-.25,.095,.081,.052), (-.10,.156,.115,.071),
+               (.056,.174,.135,.060), (.20,.157,.138,.045), (.28,.131,.133,.031), (.32,.112,.12,.012)]
+    path = list(spline([Vector(row[:3]) for row in profile], 5))
+    depth = list(spline([Vector((0., 0., row[3])) for row in profile], 5))
+    verts = []
+    for i, (x, width, z) in enumerate(path):
+        for j in range(48):
+            a = j * TAU / 48
+            v = math.cos(a)
+            drop = width * v * v
+            verts.append(centre + Vector((x + .29 * drop, width * v,
+                                           z + depth[i].z * math.sin(a) - .78 * drop)))
+    faces = grid(len(path), 48, True)
+    faces += [tuple(reversed(range(48))), tuple(range(len(verts)-48, len(verts)))]
+    hood = mesh(K, fid, 'brow', verts, faces)
+    ribbon_fields(hood, [math.cos(i*TAU/48) for i in range(len(verts))],
+                  [i//48/(len(path)-1) for i in range(len(verts))])
+    hood.data.attributes.new('gw_smooth', 'FLOAT', 'POINT').data.foreach_set('value', [1.] * len(verts))
+    hood.data.materials.append(bpy.data.materials['gw_silver'])
+    for face in hood.data.polygons:
+        face.material_index = int(face.index % 48 in (0, 23))
+    for part in (hood, focus):
+        world = part.matrix_world.copy()
+        part.parent = pivot
+        part.matrix_world = world
+        part['machine'], part['part_kind'] = 1, 'gun'
+        part['role'], part['turret'] = 'turn', 1
+        part.data.attributes.new('gw_flex', 'FLOAT', 'POINT').data.foreach_set('value', [1.] * len(part.data.vertices))
+
+
 def blown_crown(K, fid, pivot, scale):
     """Issue 2964 run 13: O1's crown is the top of the blown gather, cut level at its waist round the yaw axis (a surface
     of revolution there), so it turns about the pivot with the rim sliding on itself: no gap or twist at any aim. The rim
@@ -842,9 +908,27 @@ def blown_mouth(K, fid, scale):
     def pos(rad, angle, depth):
         z = rad * math.sin(angle)
         return p + r * Vector((depth - rake * z, rad * math.cos(angle), z))
-    verts, opened, faces, rows, cols = iris_leaves(pos)
+    # The shallow Prism bevel needs less lift to keep the open blades
+    # clear in broadside projection. Clock the seams away from the centre.
+    pose = dict(phase=.10, lift=.26) if K.code == 'ithar_GP1' else {}
+    verts, opened, faces, rows, cols = iris_leaves(pos, **pose)
     blades = mesh(K, fid, 'iris_blades', verts, faces)
     strands(blades, rows, cols)
+    if K.code == 'ithar_GP1':
+        # Inlay a silver spiral and a dark, diamond-shaped cut in each
+        # petal. Use the existing faces so the inlay follows the morph.
+        for zone in ('gw_silver', 'gw_smoke'):
+            blades.data.materials.append(bpy.data.materials[zone])
+        stride = len(faces) // IRIS_LEAVES
+        for face in blades.data.polygons:
+            i, j = divmod(face.index % stride, cols - 1)
+            if i >= rows - 1:
+                continue
+            cut = abs(i - 11) + abs(j - 6)
+            if j == 0 or cut == 2:
+                face.material_index = 1
+            elif cut < 2:
+                face.material_index = 2
     blades['gw_iris'] = fid
     delta = [b - a for a, b in zip(verts, opened)]
     blades.data.attributes.new('gw_iris_open', 'FLOAT_VECTOR', 'POINT').data.foreach_set(
@@ -877,6 +961,9 @@ def fit(K, scene):
     # battle view. Leave the structural bridge, bare pearl at the knot.
     brackets = {f'{K.code}_bridge_{end}_silver_{side}' for end in ('aft', 'fwd') for side in ('a', 'f')
                } if K.code == 'ithar_GP1' else set()
+    # O1 uses the finished moving pieces already checked on the sheet.
+    if K.code == 'ithar_GP1' and getattr(K, 'gw_blown', False):
+        sockets = iris_fits.keys()
     for ob in list(K.coll.objects):
         if ob.type == 'MESH' and (ob.get('grp') in sockets or ob.name in brackets):
             bpy.data.objects.remove(ob, do_unlink=True)
