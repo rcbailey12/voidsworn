@@ -669,12 +669,18 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     $env:JW_HASHES = Join-Path $tools 'hashes.txt'
     if (-not $env:PC_GPU_RAM_GB) { $env:PC_GPU_RAM_GB = '4' }
     if (-not $env:PC_GPU_VRAM_GB) { $env:PC_GPU_VRAM_GB = '8' }
+    $priorToolRef = $env:LB_TOOL_REF
     try {
+      # Keep the overlay on the verified capture commit unless the caller chose another tool.
+      if (-not $priorToolRef) { $env:LB_TOOL_REF = $capturePin }
+      Write-Host "Review capture $capturePin with LB_TOOL_REF=$env:LB_TOOL_REF"
       Invoke-Checked (Join-Path $tools 'pc\jobs\look_bench.bat') @($capturePin, 'none')
     } catch {
       $status = Join-Path $env:LB_HOME 'status.txt'
       if (Test-Path -LiteralPath $status -PathType Leaf) { Get-Content -LiteralPath $status -Tail 40 }
       throw
+    } finally {
+      $env:LB_TOOL_REF = $priorToolRef
     }
   } finally {
     try {
