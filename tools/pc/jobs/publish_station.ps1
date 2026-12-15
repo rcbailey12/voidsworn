@@ -1,22 +1,30 @@
 # Issue 4007. Publish a verified Colab Station run, never launch Godot in build\godot.
+# Issue 4009. gen/manifest.json joins the same transaction: the ships.station_T2 and ships.station_outpost rows get the
+# exact build_assets.gd source_stamp of the installed glbs, every other key stays as it was, and opus_job_head.ps1
+# shipcheck must pass on the installed tree. -SyncManifestOnly repairs only those two rows for Station files already
+# installed in BuildRoot (no run folder, pin or approval), with its own backup and UNDO_station_manifest.bat.
+[CmdletBinding(DefaultParameterSetName = 'Publish')]
 param(
-  [Parameter(Position=0, Mandatory=$true)][string]$RunDir,
-  [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$Pin,
-  [ValidatePattern('^[1-9][0-9]*$')][string]$ApprovalComment,
-  [ValidateSet('3245')][string]$ApprovalIssue = '3245',
+  [Parameter(ParameterSetName = 'Publish', Position = 0, Mandatory = $true)][string]$RunDir,
+  [Parameter(ParameterSetName = 'Publish', Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$Pin,
+  [Parameter(ParameterSetName = 'Publish')][ValidatePattern('^[1-9][0-9]*$')][string]$ApprovalComment,
+  [Parameter(ParameterSetName = 'Publish')][ValidateSet('3245')][string]$ApprovalIssue = '3245',
+  [Parameter(ParameterSetName = 'Sync', Mandatory = $true)][switch]$SyncManifestOnly,
   [string]$BuildRoot,
-  [string]$RepoMirror,
+  [Parameter(ParameterSetName = 'Publish')][string]$RepoMirror,
   [string]$OutDir
 )
 $ErrorActionPreference = 'Stop'
 $pc = Join-Path $env:USERPROFILE 'Downloads\voidsworn_test'
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
+$sync = $PSCmdlet.ParameterSetName -eq 'Sync'
 if (!$BuildRoot) { $BuildRoot = Join-Path $pc 'build\godot' }
 if (!$RepoMirror) { $RepoMirror = Join-Path $pc 'repo-mirror.git' }
-if (!$OutDir) { $OutDir = Join-Path $pc "publish\station_$stamp" }
+if (!$OutDir) { $OutDir = Join-Path $pc ('publish\' + $(if ($sync) { 'station_manifest_' } else { 'station_' }) + $stamp) }
 $approval = if ($ApprovalComment) { $ApprovalComment } else { 'search' }
 if (!$env:GH_CONFIG_DIR) { $env:GH_CONFIG_DIR = Join-Path $env:APPDATA 'GitHub CLI' }
 $python = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'
+$head = Join-Path $PSScriptRoot 'opus_job_head.ps1'
 
 # Keep the restore code beside each backup, independent of tools_live refreshes.
 $transaction = @'
@@ -27,11 +35,16 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import sys
 import tempfile
 
 TARGETS = ("assets/ships/station_T2/station_T2.glb", "assets/ships/station_outpost/station_outpost.glb",
            "gen/ships/station_T2.scn", "gen/ships/station_outpost.scn", "gen/ships/station_T2_debris.scn")
+MANIFEST = "gen/manifest.json"
+FILES = TARGETS + (MANIFEST,)
+STATIONS = ("station_T2", "station_outpost")
+GEN_VERSION = 3
 
 
 def require(ok, message):
@@ -70,23 +83,100 @@ def idle(pc):
             require(not claim.read_bytes().strip(), f"Active GPU claim: {claim}")
 
 
-def snapshot(root):
-    return {name: sha(plain(root / name)) for name in TARGETS}
+def snapshot(root, names=FILES):
+    return {name: sha(plain(root / name)) for name in names}
 
 
 def copy_checked(source, dest, expected):
+    # Keep the source write time: the manifest stamp names it, and a same-volume rename keeps it too.
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, dest)
+    times = source.stat()
+    os.utime(dest, ns=(times.st_atime_ns, times.st_mtime_ns))
     require(sha(dest) == expected, f"SHA-256 mismatch: {dest}")
+
+
+def glb_json(path):
+    # The first (JSON) chunk only, as build_assets.gd _glb_json reads it.
+    with path.open("rb") as stream:
+        head = stream.read(20)
+        require(len(head) == 20, f"Bad GLB header: {path}")
+        magic, version, _, size, kind = struct.unpack("<4sIII4s", head)
+        require(magic == b"glTF" and version == 2 and kind == b"JSON" and size <= path.stat().st_size - 20,
+                f"Bad GLB header: {path}")
+        doc = json.loads(stream.read(size).decode("utf-8"))
+    require(isinstance(doc, dict), f"Bad GLB JSON chunk: {path}")
+    return doc
+
+
+def station_row(glb, code, timed=None):
+    # build_assets.gd source_stamp for a ship whose only source is <code>.glb with embedded maps.
+    # timed names the file whose write time the installed glb will carry, when that is not glb itself.
+    timed = timed or glb
+    for folder in {glb.parent, timed.parent}:
+        for extra in ("_damage", "_wreck"):
+            require(not (folder / f"{code}{extra}.glb").exists(), f"{code}{extra}.glb would change the {code} stamp")
+    external = [image.get("uri") for image in glb_json(plain(glb)).get("images", [])
+                if not isinstance(image, dict) or image.get("uri") not in (None, "")
+                and not str(image.get("uri")).startswith("data:")]
+    require(not external, f"{code}.glb has external image URIs {external}; publish embedded maps only")
+    size = glb.stat().st_size
+    require(size, f"Empty {code}.glb")
+    src = json.dumps({code + ".glb": [int(timed.stat().st_mtime), size, sha(glb)]}, separators=(",", ":"))
+    return {"mirror": False, "res": f"res://gen/ships/{code}.scn", "src": src, "v": GEN_VERSION}
+
+
+def glb_name(code):
+    return f"assets/ships/{code}/{code}.glb"
+
+
+def manifest_doc(data):
+    doc = json.loads(data.decode("utf-8"))
+    require(isinstance(doc, dict) and isinstance(doc.get("ships"), dict), f"{MANIFEST} has no ships table")
+    return doc
+
+
+def check_manifest(old, new, rows):
+    # Only the Station rows may differ; every other key and ship row must read back unchanged.
+    before, after = manifest_doc(old), manifest_doc(new)
+    canon = lambda value: json.dumps(value, sort_keys=True, ensure_ascii=False)
+    require(set(before) == set(after) and all(canon(before[key]) == canon(after[key]) for key in before
+                                              if key != "ships"), f"{MANIFEST} changed outside its ships table")
+    others = set(before["ships"]) - set(rows)
+    require(set(after["ships"]) == others | set(rows)
+            and all(canon(before["ships"][code]) == canon(after["ships"][code]) for code in others),
+            f"{MANIFEST} changed another ship row")
+    require(all(canon(after["ships"][code]) == canon(row) for code, row in rows.items()),
+            f"{MANIFEST} Station rows did not read back")
+
+
+def station_manifest(old, rows):
+    # Written as Godot's JSON.stringify(manifest, "  ") writes it: sorted keys, two-space indent.
+    doc = manifest_doc(old)
+    doc["ships"].update(rows)
+    new = json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    check_manifest(old, new, rows)
+    return new
+
+
+def verify_live(game, old):
+    # Exact stamp readback: the rows in the installed manifest are the stamps of the installed glbs.
+    rows = {code: station_row(game / glb_name(code), code) for code in STATIONS}
+    check_manifest(old, (game / MANIFEST).read_bytes(), rows)
 
 
 def replace_set(pc, game, source, before, after, backup, finish):
     # Stage on the destination volume. Each rename is atomic. Keep displaced bytes
-    # until all five readbacks and the final options check succeed, including on undo.
-    require(snapshot(game) == before, "Installed Station changed since the recorded snapshot")
+    # until every readback and the final options check succeed, including on undo.
+    names = tuple(before)
+    require(set(after) == set(names), "Station file lists differ")
+    require(snapshot(game, names) == before, "Installed Station changed since the recorded snapshot")
+    changing = [name for name in names if before[name] != after[name]]
     with tempfile.TemporaryDirectory(dir=backup) as temp:
         stage = Path(temp)
-        for index, name in enumerate(TARGETS):
+        for index, name in enumerate(names):
+            if name not in changing:
+                continue
             if after[name] is not None:
                 copy_checked(plain(source / name), stage / name, after[name])
             if before[name] is not None:
@@ -94,10 +184,10 @@ def replace_set(pc, game, source, before, after, backup, finish):
         idle(pc)
         changed = []
         try:
-            for index, name in enumerate(TARGETS):
-                dest = game / name
-                if before[name] == after[name]:
+            for index, name in enumerate(names):
+                if name not in changing:
                     continue
+                dest = game / name
                 require(sha(plain(dest)) == before[name], f"Station changed during install: {name}")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 if after[name] is None:
@@ -105,7 +195,7 @@ def replace_set(pc, game, source, before, after, backup, finish):
                 else:
                     os.replace(stage / name, dest)
                 changed.append((name, stage / str(index)))
-            require(snapshot(game) == after, "Installed Station SHA-256 readback failed")
+            require(snapshot(game, names) == after, "Installed Station SHA-256 readback failed")
             idle(pc)
             finish()
         except BaseException:
@@ -114,7 +204,7 @@ def replace_set(pc, game, source, before, after, backup, finish):
                     (game / name).unlink()
                 else:
                     os.replace(saved, game / name)
-            require(snapshot(game) == before, f"Rollback failed, see {backup}")
+            require(snapshot(game, names) == before, f"Rollback failed, see {backup}")
             raise
 
 
@@ -131,12 +221,15 @@ if __name__ == "__main__":
     game = backup.parent.parent
     record = json.loads((backup / "station.json").read_bytes())
     require(backup.parent.name == "_replaced" and str(game) == record["game"], "Moved backup")
+    label = {"station": "Station", "station_manifest": "Station manifest"}[record.get("kind", "station")]
     pc = Path(record["pc"])
+    before, after = record["before"], record["after"]
     idle(pc)
     with install_lock(game):
-        require(snapshot(backup) == record["before"], "Station backup changed")
-        replace_set(pc, game, backup, record["after"], record["before"], backup, lambda: None)
-    print("Station undo PASS")
+        require(all(sha(plain(backup / name)) == before[name] for name in before
+                    if before[name] is not None and before[name] != after[name]), f"{label} backup changed")
+        replace_set(pc, game, backup, after, before, backup, lambda: None)
+    print(f"{label} undo PASS")
 '@
 
 $publisher = @'
@@ -152,11 +245,12 @@ import zipfile
 
 helpers = Path(__file__).parent
 sys.path.insert(0, str(helpers))
-import review
-from restore import TARGETS, copy_checked, idle, install_lock, plain, replace_set, require, sha, snapshot
+from restore import (FILES, MANIFEST, STATIONS, TARGETS, copy_checked, glb_name, idle, install_lock, plain,
+                     replace_set, require, sha, snapshot, station_manifest, station_row, verify_live)
 
 API = "repos/rcbailey12/voidsworn/issues"
 KIT = "tools/blender/kits/hegemony_station"
+base_env = dict(os.environ)
 
 
 def approval(issue, comment, bake):
@@ -211,6 +305,7 @@ def overlay(game, fleet):
 
 
 def build(work, run, pin, mirror, issue, comment):
+    import review
     bake = review.read(run / "run_manifest.json")["git_sha"]
     require(re.fullmatch("[0-9a-f]{40}", bake), "Invalid bake pin")
     git = ["git", "--git-dir", mirror]
@@ -290,29 +385,30 @@ def build(work, run, pin, mirror, issue, comment):
     checked[TARGETS[-1]] = review.digest(scene)
     proof = debris / "debris_check.json"
     check(kit / "debris_check.gd", [proof], "debris_check.txt", "T2 DEBRIS CHECK PASS")
-    require(review.read(proof)["pass"] is True and review.digest(glb) == glb_hash and snapshot(fleet) == checked,
-            "Private Station files changed during readback")
-    return fleet, checked
+    require(review.read(proof)["pass"] is True and review.digest(glb) == glb_hash
+            and snapshot(fleet, TARGETS) == checked, "Private Station files changed during readback")
+    return fleet, {name: checked[name] for name in TARGETS}
 
 
-def save_backup(before, after):
+def save_backup(before, after, kind):
     replaced = plain(game / "_replaced")
     replaced.mkdir(exist_ok=True)
     if not plain(replaced / ".gdignore").exists():
         (replaced / ".gdignore").touch(exist_ok=False)
-    backup = replaced / ("station_" + stamp)
+    backup = replaced / (kind + "_" + stamp)
     backup.mkdir()
     for name, expected in before.items():
-        if expected is not None:
+        if expected is not None and expected != after[name]:
             copy_checked(game / name, backup / name, expected)
-    record = dict(game=str(game), pc=str(pc), before=before, after=after)
+    record = dict(game=str(game), pc=str(pc), kind=kind, before=before, after=after)
     (backup / "station.json").write_text(json.dumps(record, indent=2))
     restore = helpers / "restore.py"
     copy_checked(restore, backup / "restore.py", sha(restore))
-    undo = backup / "UNDO_station.bat"
+    undo = backup / f"UNDO_{kind}.bat"
+    label = "Station manifest" if kind == "station_manifest" else "Station"
     undo.write_text('@echo off\nsetlocal EnableExtensions DisableDelayedExpansion\n'
                     '"%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe" -I -B "%~dp0restore.py"\n'
-                    'if errorlevel 1 goto failed\nexit /b 0\n:failed\necho Station undo FAILED\nexit /b 1\n',
+                    f'if errorlevel 1 goto failed\nexit /b 0\n:failed\necho {label} undo FAILED\nexit /b 1\n',
                     encoding="ascii", newline="\r\n")
     report(f"Backup {backup}\nUndo {undo}")
     return backup
@@ -332,10 +428,39 @@ def verify_options():
     require(options() == original, "Ryan's real options changed")
 
 
+def manifest_finish(old, after):
+    def finish():
+        verify_options()
+        verify_live(game, old)
+        report("Station manifest rows read back: " + ", ".join(STATIONS))
+        for name in after:
+            report(f"SHA-256 {after[name]}  {name}")
+    return finish
+
+
+def shipcheck():
+    # The same check every opus_job_head job runs after its ships copy, on the installed tree itself. It runs after the
+    # commit: the Station rows already read back exactly inside the transaction, so a failure here names another ship.
+    # The job then ends FAILED and keeps the install; the backup and its UNDO are printed above.
+    log = output / "shipcheck.txt"
+    shell = Path(base_env.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    with log.open("xb") as stream:
+        code = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", head,
+                               "shipcheck", str(game.parent), str(output / "shipcheck_identity.txt"),
+                               " ".join(STATIONS)], env=base_env, stdout=stream, stderr=subprocess.STDOUT,
+                              timeout=900).returncode
+    text = log.read_text(encoding="utf-8", errors="replace")
+    for line in text.splitlines():
+        if line.strip():
+            report("shipcheck: " + line.strip())
+    require(code == 0 and "ships match their cache" in text, f"shipcheck failed after install, see {log}")
+
+
 def publish():
     require((game / "project.godot").is_file(), f"Missing game project: {game}")
     idle(pc)
     before = snapshot(game)
+    require(before[MANIFEST], f"Missing {MANIFEST}: {game}")
     with tempfile.TemporaryDirectory(prefix="station-", dir=helpers) as folder:
         work = Path(folder)
         for key, path in (("APPDATA", work / "Roaming"), ("LOCALAPPDATA", work / "Local")):
@@ -347,21 +472,61 @@ def publish():
         idle(pc)
         with install_lock(game):
             require(snapshot(game) == before, "Station changed during the private build")
-            backup = save_backup(before, after)
+            old = (game / MANIFEST).read_bytes()
+            require(sha(game / MANIFEST) == before[MANIFEST], f"{MANIFEST} changed while reading")
+            # A replaced glb carries its private copy's write time (copy_checked); a kept one keeps its own.
+            rows = {code: station_row(fleet / glb_name(code), code,
+                                      game / glb_name(code) if after[glb_name(code)] == before[glb_name(code)]
+                                      else None) for code in STATIONS}
+            source = plain(fleet / MANIFEST)
+            source.unlink(missing_ok=True)
+            source.write_bytes(station_manifest(old, rows))
+            after[MANIFEST] = sha(source)
+            backup = save_backup(before, after, "station")
+            replace_set(pc, game, fleet, before, after, backup, manifest_finish(old, after))
+    shipcheck()
 
-            def finish():
-                verify_options()
-                for name in TARGETS:
-                    report(f"SHA-256 {after[name]}  {name}")
 
-            replace_set(pc, game, fleet, before, after, backup, finish)
+def sync():
+    require((game / "project.godot").is_file(), f"Missing game project: {game}")
+    idle(pc)
+    with install_lock(game):
+        for name in FILES:
+            item = plain(game / name)
+            require(item.is_file() and item.stat().st_size, f"Missing or empty live Station file: {name}")
+        before = snapshot(game)
+        old = (game / MANIFEST).read_bytes()
+        require(sha(game / MANIFEST) == before[MANIFEST], f"{MANIFEST} changed while reading")
+        rows = {code: station_row(game / glb_name(code), code) for code in STATIONS}
+        new = station_manifest(old, rows)
+        if json.loads(new) == json.loads(old):
+            report(f"Station rows in {MANIFEST} already match the installed glbs; nothing replaced")
+        else:
+            with tempfile.TemporaryDirectory(prefix="manifest-", dir=helpers) as folder:
+                staged = Path(folder).resolve()
+                source = staged / MANIFEST
+                source.parent.mkdir(parents=True)
+                source.write_bytes(new)
+                after = dict(before, **{MANIFEST: sha(source)})
+                backup = save_backup(before, after, "station_manifest")
+                replace_set(pc, game, staged, before, after, backup, manifest_finish(old, after))
+    shipcheck()
 
 
-_, pc, run, pin, issue, comment, game, mirror, output, stamp = sys.argv
+mode = sys.argv[1]
+if mode == "publish":
+    _, _, pc, run, pin, issue, comment, game, mirror, output, stamp, head = sys.argv
+else:
+    require(mode == "sync", f"Unknown mode {mode}")
+    _, _, pc, game, output, stamp, head = sys.argv
+    run = None
 pc = Path(pc).resolve(strict=True)
 game = plain(Path(game).absolute())
+# shipcheck reads <repo>\godot\gen\manifest.json, so the game folder must be named godot, as build\godot is.
+require(game.name.lower() == "godot", f"BuildRoot must be a folder named godot: {game}")
+require(Path(head).is_file(), f"Missing {head}")
 output = Path(output).resolve()
-require(not output.is_relative_to(game) and not output.is_relative_to(Path(run).resolve()),
+require(not output.is_relative_to(game) and (run is None or not output.is_relative_to(Path(run).resolve())),
         "Output must be outside the game and run")
 output.mkdir(parents=True, exist_ok=True)
 result = output / "result.txt"
@@ -371,7 +536,7 @@ try:
     original = options()
     report(f"Options before {original}")
     try:
-        publish()
+        publish() if mode == "publish" else sync()
     finally:
         report(f"Options after {options()}")
         verify_options()
@@ -382,22 +547,30 @@ except Exception as exc:
     raise
 '@
 
-# Use the same Colab verifier and install_station implementation as the bench.
-. (Join-Path $PSScriptRoot 'colab_review_bench.ps1')
 $parent = (Get-Item -LiteralPath $env:TEMP).FullName
 $helpers = Join-Path $parent ('station-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
-$null = New-Item -ItemType Directory -Path $helpers
+$status = 1
 try {
+  $null = New-Item -ItemType Directory -Path $helpers
   $script = Join-Path $helpers 'publish.py'
   [IO.File]::WriteAllText($script, $publisher)
   [IO.File]::WriteAllText((Join-Path $helpers 'restore.py'), $transaction)
-  [IO.File]::WriteAllText((Join-Path $helpers 'review.py'), $reviewPython)
-  & $python -I -B $script $pc $RunDir $Pin.ToLowerInvariant() $ApprovalIssue $approval $BuildRoot $RepoMirror $OutDir $stamp
+  if ($sync) {
+    & $python -I -B $script sync $pc $BuildRoot $OutDir $stamp $head
+  } else {
+    # Use the same Colab verifier and install_station implementation as the bench.
+    . (Join-Path $PSScriptRoot 'colab_review_bench.ps1')
+    [IO.File]::WriteAllText((Join-Path $helpers 'review.py'), $reviewPython)
+    & $python -I -B $script publish $pc $RunDir $Pin.ToLowerInvariant() $ApprovalIssue $approval $BuildRoot $RepoMirror $OutDir $stamp $head
+  }
   $status = $LASTEXITCODE
 } finally {
-  $owned = Get-Item -LiteralPath $helpers -Force
-  if ($owned.FullName -ieq $helpers -and !($owned.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    Remove-Item -LiteralPath $owned.FullName -Recurse -Force
+  # Never let cleanup hide an earlier error.
+  if ($helpers -and (Test-Path -LiteralPath $helpers)) {
+    $owned = Get-Item -LiteralPath $helpers -Force -ErrorAction SilentlyContinue
+    if ($owned -and $owned.FullName -ieq $helpers -and !($owned.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      Remove-Item -LiteralPath $owned.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
   }
 }
 exit $status
