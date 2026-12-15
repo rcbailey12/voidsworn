@@ -1,0 +1,581 @@
+extends SceneTree
+# Issue 4012 (Tier 3 UI Wave 2C, campaign map D2 Option B) headless check, on the real campaign UI and 3D map at 1920x1080:
+# P  map_intel.gd's look-ahead matches campaign.gd's own rules (nemNodeIs, nemClockProjection and the meeting reset) stop by
+#    stop: the meeting stop, the stop that arms the strike and the hunt clock, with no meeting ahead, a jump that fills the
+#    clock, and a strike already armed; repair_before_boss matches the route planner;
+# H  a route row pointed at or focused lights its stop, its lane (wider) and its ways on (brighter) on the map and mutes the
+#    branches only its sibling jumps reach; the map's pointer on a next jump lights the matching row and the look-ahead
+#    line; leaving restores every lane exactly;
+# N  the filled diamond stays on the stops he holds now; a hollow diamond marks the projected meeting further on; the rail's
+#    Hunter line shows the clock now, after and full, the kit's delta when it rises and its warning when the jump arms him;
+# W  a hurt fleet with no repair stop before the flagship gets the kit's warning shape and No repair before boss, on the
+#    rail, beside the stop on the map and in the stop's tip card;
+# R  R177: the trimmed sentences are off the cards and the screen and live on the hovers (tooltip_text, MOUSE_FILTER_PASS);
+# I  RULEBOOK 9.9: pointing at, focusing and leaving every stop and row changes no save byte, random number, uid or the
+#    unresolved Nemesis;
+# S  17 px floor, 4.5:1 and no overlaps at 90, 100, 110, 120 and 130 percent UI scale at 1080p.
+#   godot --headless --path godot --script res://ui/campaign/test/map_wave2_check.gd
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const Campaign = preload("res://campaign/campaign.gd")
+const UI = preload("res://ui/campaign/campaign_ui.gd")
+const UiScale = preload("res://ui/ui_scale.gd")
+const View = preload("res://campaign/campaign_view.gd")
+const Frames = preload("res://ui/campaign/map_frames.gd")
+const Tips = preload("res://ui/campaign/campaign_tips.gd")
+const Map3D = preload("res://ui/campaign/map3d.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")
+const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
+const GS = preload("res://ui/theme/glass_shell.gd")
+const SCALES := [0.9, 1.0, 1.1, 1.2, 1.3]
+const SCRATCH := "user://map_wave2_check.json"   # never the player's own map prefs
+
+var fails := 0
+var c
+var ui
+var intel
+var ghost_id := ""   # a next fight whose jump, with the clock one win from full, puts the meeting on an earlier stop
+
+
+func _initialize() -> void:
+	UI.prefs_path = SCRATCH
+	GUARD.arm(self, "map_wave2_check", 420.0)
+	_run.call_deferred()
+
+
+func _check(ok: bool, message: String) -> void:
+	print(("PASS " if ok else "FAIL ") + message)
+	if not ok: fails += 1
+
+
+func _frames(n := 4) -> void:
+	for i in n: await process_frame
+
+
+func _run() -> void:
+	root.size = Vector2i(1920, 1080)
+	UiScale.set_player(1.0)
+	c = Campaign.new()
+	var err: String = c.load_tables()
+	if err != "":
+		_check(false, err); quit(1); return
+	c.persist_on = false
+	c.fixed_clock = true
+	c.teaching_tips = false
+	intel = Map3D.Intel.new(c)
+	for seed_value in range(1, 80):
+		c.rng.rnd_seed(seed_value)
+		c.newRun("vex", "voidsworn")
+		c.ACT_enterNode(c.availableNodes()[0])
+		if c.availableNodes().size() < 2: continue
+		_hunter(0.0, false)
+		ghost_id = _find_ghost()
+		_hunter(0.0, false)
+		if ghost_id != "": break
+	_check(ghost_id != "", "a seeded map has a next fight whose jump arms the strike before column 4")
+	c.mapScreen()
+	_parity()
+	_write_pref()
+	await _new_ui()
+	if ui.map3d.loading or ui._routes.size() < 2:
+		_check(false, "the seeded map loads with at least two routes"); _finish(); return
+	await _hover_sync()
+	await _diamonds()
+	await _invariance()
+	await _r177()
+	await _scales()
+	await _hurt()
+	_finish()
+
+
+# ---------------------------------------------------------------- set up
+func _hunter(clock: float, strike: bool, met := 0.0) -> void:
+	var N = c.ensureNemesis()   # test set-up only: the screens never call this (ui_spec_tests.js)
+	N["met"] = met; N["dead"] = false
+	c.RUN["nemClock"] = clock; c.RUN["nemStrike"] = strike
+
+
+func _mult() -> float:
+	return float(c.or_(c.nemBeh(c.nemRead()).get("clock"), 1))
+
+
+func _find_ghost() -> String:
+	_hunter(float(c.NEM_CLOCK) - _mult(), false)
+	var c4 := int(c.RUN["map"]["cols"].size() - 3)
+	for id in c.availableNodes():
+		var n = c.findNode(id)
+		if not (n["type"] in ["battle", "elite"]) or int(n["col"]) >= c4: continue
+		var L: Dictionary = intel.lookahead(str(id))
+		if L.is_empty() or not L["arms"] or not L["nem_ahead"]: continue
+		var m = c.findNode(L["nem_node_id"])
+		if int(m["col"]) < c4: return str(id)
+	return ""
+
+
+func _new_ui() -> void:
+	ui = UI.new()
+	root.add_child(ui)
+	ui.bind(c)
+	await _frames()
+	var deadline := Time.get_ticks_msec() + 60000
+	while ui.map3d.loading and Time.get_ticks_msec() < deadline:
+		await process_frame
+	if ui.map3d._arrival_tween != null: ui.map3d._arrival_tween.kill()
+	ui.map3d._cam_focus = Vector3.ZERO
+	ui.map3d._cam_zoom = 1.0
+	ui.map3d._live_frame(0.5)
+	await _frames(6)
+
+
+func _refresh() -> void:
+	ui.map3d._refresh()
+	ui.render()   # the route list (View.routes) is read when the map page is built
+	await _frames(4)
+	ui.map3d.overlay.queue_redraw()
+	await _frames(2)
+
+
+# ---------------------------------------------------------------- P: parity with campaign.gd
+# The reference walk: campaign.gd's own functions on the live run, with the meeting reset nemAfterBattle makes, then
+# everything put back. (Set-up code: the map itself never writes; section I proves that.)
+func _rules_walk(path: Array) -> Dictionary:
+	var N = c.nemRead()
+	var keep := [c.RUN["nemClock"], c.RUN["nemStrike"], N["met"]]
+	var out := {"nem": "", "armed": "", "clocks": []}
+	for id in path:
+		var n = c.findNode(id)
+		if c.nemNodeIs(n, N):
+			if out["nem"] == "": out["nem"] = str(id)
+			N["met"] = c.RUN["sector"]; c.RUN["nemStrike"] = false; c.RUN["nemClock"] = 0
+		elif n["type"] in ["battle", "elite"]:
+			var p: Dictionary = c.nemClockProjection(1, N)
+			c.RUN["nemClock"] = p["value"]
+			if p["strike"]:
+				c.RUN["nemStrike"] = true
+				if out["armed"] == "": out["armed"] = str(id)
+		out["clocks"].append(c.nemClockGet())
+		if n["type"] == "boss": break
+	c.RUN["nemClock"] = keep[0]; c.RUN["nemStrike"] = keep[1]; N["met"] = keep[2]
+	return out
+
+
+func _parity() -> void:
+	var cmax := float(c.NEM_CLOCK)
+	var seen := {"plain": 0, "arms": 0, "here": 0, "ahead": 0, "ways": 0}
+	for sc in [["no meeting yet", 0.0, false], ["one win from full", cmax - _mult(), false], ["strike armed", 1.0, true]]:
+		_hunter(sc[1], sc[2])
+		var N = c.nemRead()
+		for id in c.availableNodes():
+			id = str(id)
+			var n = c.findNode(id)
+			var L: Dictionary = intel.lookahead(id)
+			if L.is_empty():
+				_check(false, "P %s: %s has a look-ahead" % [sc[0], id]); continue
+			var here: bool = c.nemNodeIs(n, N)
+			_check(L["nem_here"] == here, "P %s: %s nem_here matches nemNodeIs (%s)" % [sc[0], id, str(here)])
+			_check(is_equal_approx(float(L["clock_now"]), c.nemClockGet()) and is_equal_approx(float(L["clock_max"]), cmax), "P %s: %s clock now and full read the run" % [sc[0], id])
+			if here:
+				seen["here"] += 1
+				_check(is_zero_approx(float(L["clock_after"])) and not L["arms"], "P %s: %s a meeting resets the clock" % [sc[0], id])
+			elif n["type"] in ["battle", "elite"]:
+				var proj: Dictionary = c.nemClockProjection(1, N)
+				_check(is_equal_approx(float(L["clock_after"]), float(proj["value"])) and L["arms"] == proj["strike"],
+					"P %s: %s clock_after %s and arms %s match nemClockProjection (%s, %s)" % [sc[0], id, str(L["clock_after"]), str(L["arms"]), str(proj["value"]), str(proj["strike"])])
+				seen["arms" if L["arms"] else "plain"] += 1
+			else:
+				_check(is_equal_approx(float(L["clock_after"]), float(L["clock_now"])) and not L["arms"], "P %s: %s a stop with no fight leaves the clock" % [sc[0], id])
+			for way in L["routes"]:
+				seen["ways"] += 1
+				var ref := _rules_walk(way["path"])
+				var walk: Dictionary = way["nem"]
+				var clocks: Array = walk["steps"].map(func(s): return float(s["clock"]))
+				_check(walk["nem_node_id"] == ref["nem"] and walk["armed_id"] == ref["armed"] and clocks == ref["clocks"],
+					"P %s: %s %s way: meeting %s, armed %s, clocks %s match the rules (%s, %s, %s)" % [sc[0], id, way["name"], walk["nem_node_id"], walk["armed_id"], str(clocks), ref["nem"], ref["armed"], str(ref["clocks"])])
+				var repair := false
+				for sid in way["path"]:
+					var s = c.findNode(sid)
+					if s["type"] != "boss" and intel.is_repair(s): repair = true
+				_check(repair == bool(way["st"]["repair_before_boss"]), "P %s: %s %s way repair_before_boss matches its stops" % [sc[0], id, way["name"]])
+			if L["nem_ahead"]: seen["ahead"] += 1
+			_check(L["repair_before_boss"] == L["routes"].any(func(w): return bool(w["st"]["repair_before_boss"])), "P %s: %s repair_before_boss is any way's" % [sc[0], id])
+	_check(seen["plain"] > 0 and seen["arms"] > 0 and seen["here"] > 0 and seen["ahead"] > 0 and seen["ways"] > 0,
+		"P the three scenarios cover a plain fight, an arming jump, a meeting here and one ahead %s" % str(seen))
+	_hunter(0.0, false)
+
+
+# ---------------------------------------------------------------- H: two-way hover
+func _lanes() -> Dictionary:
+	var out := {}
+	for key in ui.map3d._lanes:
+		var L = ui.map3d._lanes[key]
+		out[key] = [L["mat"].get_shader_parameter("col"), L["mat"].get_shader_parameter("px"), L["mi"].visible if L.has("mi") else true]
+	return out
+
+
+func _row(id: String) -> Button:
+	for r in ui._rows:
+		if r["id"] == id and is_instance_valid(r["btn"]): return r["btn"]
+	return null
+
+
+func _hover_sync() -> void:
+	var chart = ui.map3d
+	var pos := str(c.RUN.get("pos"))
+	var base := _lanes()
+	var cut_seen := 0
+	for r in ui._routes:
+		var id := str(r["id"])
+		var b := _row(id)
+		if b == null:
+			_check(false, "H route %s has a row" % id); continue
+		b.mouse_entered.emit()
+		await _frames(2)
+		_check(chart._hot == id and chart._hot_by_row and ui.lit_route == id, "H pointing at row %s lights its stop on the map (hot %s)" % [id, chart._hot])
+		var strip: Control = ui._rail_host.find_child("LookAhead", true, false)
+		_check(strip != null and strip.get_meta("look_id", "") == id, "H the look-ahead line reads the row pointed at")
+		var lanes := _lanes()
+		var k := float(ui.k)
+		var key := pos + ">" + id
+		_check(lanes.has(key) and is_equal_approx(float(lanes[key][1]), 1.75 * k), "H its own lane is drawn wider (%s)" % key)
+		var look: Dictionary = chart._look
+		var brighter := 0
+		for lk in look.get("lanes", {}):
+			if lanes.has(lk) and not str(lk).begins_with(pos + ">") and lanes[lk][2]:
+				if is_equal_approx((lanes[lk][0] as Color).a, chart.pale(0.6).a): brighter += 1
+		_check(brighter > 0 or look.get("lanes", {}).size() <= 1, "H its ways on read brighter (%d lanes)" % brighter)
+		for lk in lanes:
+			var la = chart._lanes[lk]
+			if la["a"] == "@" or str(la["a"]) == pos: continue
+			if not look["keep"].has(la["a"]) and chart._reachable.has(la["a"]):
+				_check(is_equal_approx((lanes[lk][0] as Color).a, chart.pale(GS.PALE_CUT).a), "H a branch only a sibling reaches is muted (%s)" % lk)
+				cut_seen += 1
+		chart._update_card()
+		_check(not chart.card.visible, "H one popup: no tip card on the map while a row is pointed at")
+		b.mouse_exited.emit()
+		await _frames(2)
+		_check(chart._hot == "" and ui.lit_route == "" and _lanes() == base, "H leaving row %s lets go and restores every lane" % id)
+		b.focus_entered.emit()
+		await _frames(1)
+		_check(chart._hot == id and ui.lit_route == id, "H focusing row %s lights its stop too" % id)
+		b.focus_exited.emit()
+		await _frames(1)
+		_check(chart._hot == "" and _lanes() == base, "H losing focus lets go")
+	_check(cut_seen > 0, "H pointing at one jump mutes what only another jump reaches (%d lanes)" % cut_seen)
+	# the map's pointer on a next jump lights its row
+	chart.overlay.queue_redraw()
+	await _frames(2)
+	var id0 := str(ui._routes[1]["id"])
+	_check(chart._caption_hits.has(id0), "H the second next jump has a caption on the map")
+	if chart._caption_hits.has(id0):
+		var ev := InputEventMouseMotion.new()
+		ev.position = (chart._caption_hits[id0] as Rect2).get_center()
+		chart._gui_input(ev)
+		await _frames(2)
+		var strip: Control = ui._rail_host.find_child("LookAhead", true, false)
+		_check(chart._hot == id0 and not chart._hot_by_row and ui.lit_route == id0 and strip.get_meta("look_id", "") == id0,
+			"H the map's pointer on a next jump lights its row and the look-ahead line")
+		chart.mouse_exited.emit()
+		await _frames(2)
+		_check(chart._hot == "" and ui.lit_route == "" and strip.get_meta("look_id", "") == str(ui.picked) and _lanes() == base,
+			"H leaving the map lets go: the line reads the picked jump again")
+	var deeper := ""
+	for nid in chart._reachable:
+		if not ui._routes.any(func(r): return str(r["id"]) == str(nid)): deeper = str(nid); break
+	if deeper != "":
+		chart._set_hot(deeper)
+		_check(ui.lit_route == "", "H a stop further on lights no row")
+		chart._set_hot("")
+
+
+# ---------------------------------------------------------------- N: hollow and filled diamonds, the hunt clock
+func _hunt_parts() -> Dictionary:
+	return ui._look_ui.get("hunt_parts", {})
+
+
+func _diamonds() -> void:
+	var chart = ui.map3d
+	_hunter(float(c.NEM_CLOCK) - _mult(), false)
+	await _refresh()
+	var L: Dictionary = intel.lookahead(ghost_id)
+	var b := _row(ghost_id)
+	_check(b != null and L["arms"] and L["nem_ahead"], "N the arming jump %s has its row" % ghost_id)
+	if b == null: return
+	b.mouse_entered.emit()
+	await _frames(2)
+	chart.overlay.queue_redraw()
+	await _frames(2)
+	var nid := str(L["nem_node_id"])
+	_check(chart.nem_ghost_marks.has(nid) and not chart._nem_marks.has(nid), "N a hollow diamond marks the projected meeting at %s, not a filled one" % nid)
+	_check(not chart._nem_marks.is_empty() and chart._nem_marks.keys().all(func(x): return chart._nodes[x]["nem"]), "N the filled diamonds stay on the stops he holds now")
+	var P := _hunt_parts()
+	_check(not P.is_empty(), "N the rail has the Hunter line")
+	if not P.is_empty():
+		_check(P["now"].text == c.numstr(L["clock_now"]) and P["after"].text == c.numstr(L["clock_after"]) and P["max"].text == "/ " + c.numstr(c.NEM_CLOCK),
+			"N the hunt clock reads now %s, after %s, full %s" % [P["now"].text, P["after"].text, P["max"].text])
+		_check(P["up"].get_meta("mark") == &"up" and P["warn"].get_meta("mark") == &"warn" and P["mark"].get_meta("mark") == &"nem_hollow",
+			"N a jump that fills the clock shows the kit's delta, its warning and the hollow diamond")
+		_check(P["word"].text == "Strike armed" and ui._look_ui["hunt"].get_meta("arms") == true, "N its words: Strike armed")
+	b.mouse_exited.emit()
+	await _frames(2)
+	chart.overlay.queue_redraw()
+	await _frames(2)
+	_check(chart.nem_ghost_marks.is_empty(), "N no hollow diamond once nothing is pointed at")
+	# a strike already armed: the next fight is his, the filled diamond, Hunter here
+	_hunter(1.0, true)
+	await _refresh()
+	var fight := ""
+	for r in ui._routes:
+		if r["fight"] and r.get("nemesis", false): fight = str(r["id"]); break
+	_check(fight != "", "N with the strike armed a next fight is his")
+	if fight != "":
+		_row(fight).mouse_entered.emit()
+		await _frames(2)
+		chart.overlay.queue_redraw()
+		await _frames(2)
+		P = _hunt_parts()
+		_check(P["mark"].get_meta("mark") == &"nem" and P["word"].text == "Hunter here" and chart._nem_marks.has(fight) and not chart.nem_ghost_marks.has(fight),
+			"N a meeting here is the filled diamond and Hunter here")
+		_check(P["after"].text == "0" and P["up"].get_meta("mark") == &"", "N the meeting resets the clock: no rising delta")
+		_row(fight).mouse_exited.emit()
+		await _frames(2)
+	# no meeting on the way: a plain fight shows the rise and no warning
+	_hunter(0.0, false)
+	await _refresh()
+	for r in ui._routes:
+		var L2: Dictionary = intel.lookahead(str(r["id"]))
+		if not r["fight"] or L2["nem_here"] or L2["arms"]: continue
+		_row(str(r["id"])).mouse_entered.emit()
+		await _frames(2)
+		P = _hunt_parts()
+		_check(P["up"].get_meta("mark") == &"up" and P["warn"].get_meta("mark") == &"", "N a plain win ticks the clock up with no warning")
+		_row(str(r["id"])).mouse_exited.emit()
+		await _frames(2)
+		break
+
+
+# ---------------------------------------------------------------- I: RULEBOOK 9.9
+func _snapshot() -> String:
+	return c.save_text() + "|" + str(c.rng.rng_s) + "|" + str(c.UID) + "|" + JSON.stringify([c.RUN.get("nem"), c.RUN.get("nems"),
+		c.RUN.get("nemClock"), c.RUN.get("nemStrike")]) + "|" + str(ui.picked)
+
+
+func _invariance() -> void:
+	var chart = ui.map3d
+	for sc in [[0.0, false], [float(c.NEM_CLOCK) - _mult(), false], [1.0, true]]:
+		_hunter(sc[0], sc[1])
+		await _refresh()
+		var before := _snapshot()
+		var n := 0
+		for id in chart._nodes:
+			chart._set_hot(str(id)); chart._update_card(); chart.overlay.queue_redraw()
+			await process_frame
+			n += 1
+		chart._set_hot("")
+		for r in ui._rows:
+			var b: Button = r["btn"]
+			b.mouse_entered.emit(); b.focus_entered.emit()
+			await process_frame
+			b.mouse_exited.emit(); b.focus_exited.emit()
+		_check(n > 3 and _snapshot() == before, "I hovering, focusing and leaving every stop (%d) and row changes no save, random number, uid or Nemesis (clock %s, strike %s)" % [n, str(sc[0]), str(sc[1])])
+	_hunter(0.0, false)
+	await _refresh()
+
+
+# ---------------------------------------------------------------- R: R177 Say Less
+static func _flat(t: String) -> String: return t.replace("\n", " ")
+
+
+func _texts(n: Node, out: Array) -> void:
+	if n is Label and n.is_visible_in_tree() and n.text != "": out.append(n.text)
+	for ch in n.get_children(): _texts(ch, out)
+
+
+func _r177() -> void:
+	var cards := {}
+	for card in Tips.CARDS: cards[card[0]] = card[2]
+	var moved := ["At least one route leads to a harder, better-paying elite fight.", "You cannot visit every stop.",
+		"It does not add another meeting.", "A full clock can bring your one meeting for this sector forward.", UI.REPAIR_MORE]
+	for s in moved:
+		_check(not str(cards["c_map"]).contains(s) and not str(cards["c_clock"]).contains(s), "R the teaching cards no longer carry: " + s)
+	_check(Tips.MAP_MORE.contains(moved[0]) and Tips.CLOCK_MORE.contains(moved[2]), "R the trimmed card words are kept for the hovers")
+	var b := _row(str(ui._routes[0]["id"]))
+	b.mouse_entered.emit()
+	await _frames(2)
+	var shown: Array = []
+	_texts(ui._rail_host, shown)
+	for s in moved:
+		_check(not shown.any(func(t): return str(t).contains(s)), "R nothing on the column reads: " + s)
+	var next_l: Label = null
+	for l in ui._rail_host.find_children("*", "Label", true, false):
+		if l.text == "NEXT JUMP": next_l = l
+	_check(next_l != null and _flat(next_l.tooltip_text) == Tips.MAP_MORE and next_l.mouse_filter == Control.MOUSE_FILTER_PASS,
+		"R the map card's longer words are the NEXT JUMP heading's hover")
+	var hunt: Control = ui._look_ui.get("hunt")
+	_check(hunt != null and _flat(hunt.tooltip_text).contains(Tips.CLOCK_MORE) and hunt.mouse_filter == Control.MOUSE_FILTER_PASS,
+		"R the clock card's longer words are the Hunter line's hover")
+	var route: Control = ui._look_ui.get("route")
+	_check(route != null and _flat(route.tooltip_text).contains("Safest way on from") and route.mouse_filter == Control.MOUSE_FILTER_PASS,
+		"R the full ways on are the Ahead line's hover")
+	var strip: Control = ui._rail_host.find_child("HunterStrip", true, false)
+	if strip != null:
+		var on_strip := strip.find_children("*", "HBoxContainer", true, false).any(func(h): return _flat(h.tooltip_text).contains(Tips.CLOCK_MORE))
+		_check(on_strip, "R the Hunter strip's clock carries the clock words on hover")
+	b.mouse_exited.emit()
+	await _frames(2)
+
+
+# ---------------------------------------------------------------- W: a hurt fleet and no repair before the flagship
+func _hurt() -> void:
+	var chart = ui.map3d
+	_hunter(0.0, false, float(c.RUN["sector"]))   # met this sector: no Hunter callout in the way of the tip card
+	for s in c.RUN["fleet"]: s["hp"] = floor(float(c.derive(s)["maxHp"]) * 0.3)
+	await _refresh()
+	_check(intel.fleet_condition()["hurt"], "W the fleet is hurt")
+	var rep: Control = ui._look_ui.get("repair")
+	_check(rep != null, "W a hurt fleet adds the repair mark to the Ahead line")
+	var ok_id := ""
+	for r in ui._routes:
+		if intel.lookahead(str(r["id"]))["repair_before_boss"]: ok_id = str(r["id"]); break
+	if ok_id != "" and rep != null:
+		_row(ok_id).mouse_entered.emit()
+		await _frames(2)
+		_check(ui._look_ui["repair_mark"].get_meta("mark") == &"full" and not ui._look_ui["repair_words"].visible and ui._look_ui["route_words"].text.contains("repair"),
+			"W a way with a repair stop shows the O mark and its repair count, no warning")
+		_row(ok_id).mouse_exited.emit()
+		await _frames(2)
+	# take every repair stop off the map (set-up), so no way on has one
+	for col in c.RUN["map"]["cols"]:
+		for n in col:
+			if n["type"] in ["shipyard", "drydock", "field"]: n["type"] = "event"
+			if n.get("rw") is Dictionary and n["rw"].get("k") == "repair": n.erase("rw")
+	await _refresh()
+	rep = ui._look_ui.get("repair")
+	var id := str(ui._routes[0]["id"])
+	_row(id).mouse_entered.emit()
+	await _frames(2)
+	chart.overlay.queue_redraw()
+	await _frames(2)
+	_check(rep != null and rep.get_meta("warn") == true and ui._look_ui["repair_mark"].get_meta("mark") == &"warn" and ui._look_ui["repair_words"].text == Map3D.NO_REPAIR,
+		"W the rail shows the kit's warning shape and No repair before boss")
+	_check(rep != null and _flat(rep.tooltip_text).contains(UI.REPAIR_MORE) and rep.mouse_filter == Control.MOUSE_FILTER_PASS, "W the full sentence is its hover")
+	_check(chart.warn_marks.has(id), "W the warning shape sits beside the stop on the map")
+	_row(id).mouse_exited.emit()
+	await _frames(2)
+	var deeper := ""
+	for nid in chart._reachable:
+		var n = c.findNode(nid)
+		if not ui._routes.any(func(r): return str(r["id"]) == str(nid)) and not c.jt(n.get("done")) and n["type"] != "boss": deeper = str(nid); break
+	_check(deeper != "", "W a stop further on to point at")
+	if deeper != "":
+		chart._set_hot(deeper)
+		chart._update_card()
+		await _frames(2)
+		var row: Control = chart.card_box.find_child("NoRepair", true, false)
+		var words: Array = []
+		_texts(chart.card_box, words)
+		_check(row != null and row.find_child("Mark", true, false).get_meta("mark") == &"warn" and words.has(Map3D.NO_REPAIR) and not words.has(UI.REPAIR_MORE),
+			"W the stop's tip card says No repair before boss with the warning shape, not the old sentence")
+		chart._set_hot("")
+
+
+# ---------------------------------------------------------------- S: 17 px, 4.5:1, no overlaps at 90 to 130 percent
+static func _lum(col: Color) -> float:
+	var f := func(v: float) -> float: return v / 12.92 if v <= 0.03928 else pow((v + 0.055) / 1.055, 2.4)
+	return 0.2126 * f.call(col.r) + 0.7152 * f.call(col.g) + 0.0722 * f.call(col.b)
+
+
+static func _contrast(a: Color, b: Color) -> float:
+	var la := _lum(a); var lb := _lum(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+static func _overlaps(rects: Array) -> int:
+	var n := 0
+	for i in rects.size():
+		for j in range(i + 1, rects.size()):
+			if (rects[i] as Rect2).grow(-1.0).intersects((rects[j] as Rect2).grow(-1.0)): n += 1
+	return n
+
+
+func _scales() -> void:
+	for s in c.RUN["fleet"]: s["hp"] = floor(float(c.derive(s)["maxHp"]) * 0.3)   # the repair mark on the Ahead line
+	# the busiest Hunter line (the arming jump, its delta and warning), then the busiest column (his strip is in it)
+	for state in [["arming", float(c.NEM_CLOCK) - _mult(), false], ["strike", 1.0, true]]:
+		_hunter(state[1], state[2])
+		for scale: float in SCALES:
+			await _scale_pass(scale, str(state[0]))
+	UiScale.set_player(1.0)
+	ui._rescale()
+	ui.render()
+	await _frames(6)
+
+
+func _scale_pass(scale: float, state: String) -> void:
+		UiScale.set_player(scale)
+		ui._rescale()
+		ui.render()
+		await _frames(8)
+		var tag := "%s %d%%" % [state, int(round(scale * 100.0))]
+		var b := _row(ghost_id)
+		if b != null: b.mouse_entered.emit()
+		await _frames(3)
+		var floor_px: int = ui.px(17)
+		var labels: Array = ui._rail_host.find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree() and l.text != "")
+		var small := labels.filter(func(l): return l.get_theme_font_size("font_size") < floor_px)
+		_check(labels.size() > 10 and small.is_empty(), tag + ": nothing on the column below 17 px " + str(small.map(func(l): return l.text)))
+		var strip: Control = ui._rail_host.find_child("LookAhead", true, false)
+		var lines: Array = strip.get_children().filter(func(x): return x is HBoxContainer)
+		var his: Control = ui._rail_host.find_child("HunterStrip", true, false)
+		var hunt_line: Control = ui._rail_host.find_child("LookHunt", true, false)
+		_check(hunt_line != null and strip.find_child("LookRepair", true, false) != null and (hunt_line.get_parent() == strip) == (his == null),
+			tag + ": the look-ahead shows its Ahead line with the repair mark, and the Hunter line (in his strip when it shows)")
+		if hunt_line != null and hunt_line.get_parent() != strip: lines.append(hunt_line)
+		var dim: Array = []
+		for line in lines:
+			var kids: Array = []
+			for x in line.get_children(): kids.append_array(x.get_children() if x is HBoxContainer else [x])
+			var parts: Array = kids.filter(func(x): return x.is_visible_in_tree() and (not (x is Label) or x.text != "") and (x is Label or x.get_meta("mark", &"") != &""))
+			_check(_overlaps(parts.map(func(x): return x.get_global_rect())) == 0, tag + ": inside %s nothing overlaps" % line.name)
+			for x in parts:
+				if x is Label:
+					var ink: Color = x.get_theme_color("font_color")
+					if _contrast(ink, T3.colour(&"face")) < 4.5 or _contrast(ink, T3.colour(&"groove")) < 4.5: dim.append(x.text)
+					if x.size.x + 0.5 < x.get_minimum_size().x and not x.clip_text: dim.append("cut: " + x.text)
+				else:
+					_check(x.size.x >= float(T3.px(T3.MARK_SIZE, ui.k)) - 0.5, tag + ": a %s mark keeps the 17 px glyph box" % str(x.get_meta("mark")))
+		_check(dim.is_empty(), tag + ": the look-ahead words hold 4.5:1 on the frame and fit " + str(dim))
+		var rb: Control = ui._rail_host.find_child("RouteBlock", true, false)
+		var sc: Control = ui._rail_host.find_child("OrdersScroll", true, false)
+		var jump: Control = ui._rail_host.find_child("JumpAction", true, false)
+		var vp := Rect2(Vector2.ZERO, Vector2(1920, 1080))
+		_check(rb.get_global_rect().grow(1.0).encloses(strip.get_global_rect()) and _overlaps([sc.get_global_rect(), strip.get_global_rect(), jump.get_global_rect()]) == 0,
+			tag + ": the look-ahead sits in the route block between the routes and Jump")
+		var boxes: Array = []
+		for nm in ["SectorHeader", "FleetBlock", "HunterStrip", "RouteBlock"]:
+			var n: Control = ui._rail_host.find_child(nm, true, false)
+			if n != null and n.is_visible_in_tree():
+				boxes.append(n.get_global_rect())
+				_check(vp.grow(1.0).encloses(n.get_global_rect()), tag + ": %s stays on screen" % nm)
+		_check(_overlaps(boxes) == 0, tag + ": the column's blocks do not overlap")
+		var want: float = sc.get_child(0).get_combined_minimum_size().y
+		if his != null and scale > 1.25:
+			# With his strip at 130 percent the route list already scrolled before issue 4012 (215 of 240 px on this seed);
+			# the Ahead line adds one line to that scroll. Every route stays reachable.
+			_check(want > sc.size.y + 1.0 == sc.get_v_scroll_bar().visible, tag + ": with his strip the routes scroll when they must (%d of %d px)" % [want, sc.size.y])
+		else:
+			_check(want <= sc.size.y + 1.0, tag + ": every route row still fits (%d of %d px; look-ahead %d px)" % [want, sc.size.y, strip.size.y])
+		var rows: Array = ui._rows.map(func(r): return (r["btn"] as Control).get_global_rect())
+		_check(_overlaps(rows) == 0, tag + ": the route rows do not overlap")
+		if b != null: b.mouse_exited.emit()
+		await _frames(2)
+
+
+func _write_pref() -> void:
+	var f = FileAccess.open(SCRATCH, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"quality": "low", "fleet_hidden": false}))
+	f.close()
+
+
+func _finish() -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SCRATCH))
+	print("MAP_WAVE2 fails=%d" % fails)
+	quit(1 if fails else 0)

@@ -45,6 +45,7 @@ const ModalFocus = preload("res://ui/theme/modal_focus.gd")
 const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory markers and the Hunter callout
 const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Nemesis, read only
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
+const NO_REPAIR := "No repair before boss"   # issue 4012: the hurt-fleet warning's words, with the kit's warning shape
 const BACKDROP_K := 0.5       # the backdrop's strength in the Briefing build ("dimmed about half")
 const LAYER_AHEAD := 2        # render layer of the stops further on (lit by the Hollow Sun at TIER_LIGHT[1])
 const LAYER_BEHIND := 4       # render layer of the stops behind you or cut off (TIER_LIGHT[2])
@@ -83,6 +84,10 @@ var _sync_lights: Array = []  # lights that pulse in step (the Hegemony look)
 var _debris: Node3D = null
 var _hot := ""
 var _routes: Array = []       # routes through the hovered node (map_intel.routes_through)
+var _look := {}               # issue 4012: the hovered stop's look-ahead (map_intel.lookahead), next jumps included
+var _hot_by_row := false      # the hovered stop came from its route row on the rail (two-way row and map hover)
+var nem_ghost_marks := {}     # id -> where the hollow diamond (a projected Hunter meeting) was drawn last frame
+var warn_marks := {}          # id -> where the No repair before boss warning was drawn last frame
 var _danger := {}             # id -> danger dict (cached per refresh)
 var _focus := 0
 var _kb := -1                 # the stop the arrow keys are on (an index into _kb_order)
@@ -1494,7 +1499,9 @@ func _refresh() -> void:
 	_kb_order.sort_custom(func(a, b):
 		var na = _nodes[a]["n"]; var nb = _nodes[b]["n"]
 		return float(na["col"]) < float(nb["col"]) if float(na["col"]) != float(nb["col"]) else float(na["y"]) < float(nb["y"]))
-	if _hot != "" and not av.has(_hot): _routes = intel.routes_through(_hot)
+	if _hot != "":
+		_look = intel.lookahead(_hot)
+		_routes = _look.get("routes", []) if not av.has(_hot) else []
 	_paint_lanes()
 	var fsig = _fleet_sig()
 	if token != null and fsig != _token_sig and not _flying:   # the fleet changed (a hull bought, sold or lost): redraw the token
@@ -1581,6 +1588,11 @@ func _paint_lanes() -> void:
 	var C = _C()
 	if C == null or C.RUN == null: return
 	var R = C.RUN; var av = _avail(); var lit = _route_lanes(); var kk = float(ui.k) if ui != null and ui.get("k") != null else 1.0
+	# issue 4012: a next jump pointed at (on the map or its row) lights its own lane wider, its ways on brighter, and mutes
+	# the branches only its sibling jumps reach: what choosing it leaves behind
+	var hot_next: bool = _hot != "" and av.has(_hot) and not _look.is_empty()
+	var look_lanes: Dictionary = _look.get("lanes", {}) if hot_next else {}
+	var keep: Dictionary = _look.get("keep", {}) if hot_next else {}
 	var current_col = int(_nodes[R["pos"]]["n"]["col"]) if R.get("pos") != null and _nodes.has(R["pos"]) else -1
 	for k in _lanes:
 		var L = _lanes[k]
@@ -1598,7 +1610,11 @@ func _paint_lanes() -> void:
 		var col = pale(GS.PALE); var w = 0.6
 		if trav or past: col = pale(GS.PALE_CUT)
 		elif lit.has(k): col = pale(0.5)
+		if hot_next and not trav and not past:
+			if look_lanes.has(k): col = pale(0.6)
+			elif not keep.has(L["a"]): col = pale(GS.PALE_CUT)
 		if nxt: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
+		if nxt and hot_next and L["b"] == _hot: w = 1.75
 		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
 		L["mat"].set_shader_parameter("col", col); L["mat"].set_shader_parameter("px", w * kk)
 
@@ -1787,6 +1803,8 @@ func _draw_overlay() -> void:
 	_icon_hits.clear()
 	_body_hits.clear()
 	_nem_marks.clear()
+	nem_ghost_marks.clear()
+	warn_marks.clear()
 	nem_callout_rect = Rect2()
 	_exit_gate_marker_drawn = false
 	_exit_gate_marker_pos = Vector2.ZERO
@@ -1831,6 +1849,10 @@ func _draw_overlay() -> void:
 				var icon_box = Rect2(tp - Vector2.ONE * icon_half, Vector2.ONE * icon_half * 2.0)
 				taken.append(icon_box); _words.append(icon_box)
 				_icon_hits[id] = icon_box
+			var ghost: bool = not d["nem"] and _ghost_ids().has(id)
+			if ghost:   # issue 4012: where the look-ahead projects his meeting on the way pointed at (hollow: not yet certain)
+				Frames.nem_diamond(overlay, tp + Vector2(0, -20.0 * s), 6.0 * s, false, s)
+				nem_ghost_marks[id] = tp + Vector2(0, -20.0 * s)
 			if d["nem"]:
 				GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
 				_nem_marks[id] = tp + Vector2(0, -20.0 * s)
@@ -1907,6 +1929,10 @@ func _draw_overlay() -> void:
 		var num = int(ui.route_num(id)) if ui.has_method("route_num") else i + 1   # the same number as its row
 		Frames.marker(overlay, at + Vector2(m, m) * 0.5, s, str(num if num > 0 else i + 1), ui.font_num_b, id == str(ui.picked))
 		GS.halo_text(overlay, f20, Vector2(at.x + m + gp, at.y + m * 0.5 + (f20.get_ascent(fs) - f20.get_descent(fs)) * 0.5), nm, fs, GS.TEXT, s)
+		if id == _hot and bool(_look.get("warn_repair", false)) and not _flying:   # issue 4012: a hurt fleet, no repair on any way on
+			var wc := Vector2(at.x + cw + Frames.T3.MARK_SIZE * s * 0.5 + 6.0 * s, at.y + m * 0.5)
+			Frames.T3.draw_warn(overlay, wc, s)
+			warn_marks[id] = wc
 	if _flying:
 		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
 		var w3 = _text_width(f14, int(17 * s), t2)
@@ -2010,7 +2036,7 @@ func _update_card() -> void:
 	var C = _C()
 	if _hot == "" or _flying or not _nodes.has(_hot) or _controls_covered() or C.RUN.get("pos") == _hot:
 		card.visible = false; return
-	if _avail().has(_hot) and (_hot_by_key or _hot == str(ui.picked)):
+	if _avail().has(_hot) and (_hot_by_key or _hot_by_row or _hot == str(ui.picked)):
 		card.visible = false; return
 	if _nem_callout_on():
 		card.visible = false; return
@@ -2071,16 +2097,43 @@ func _fill_card(n: Dictionary) -> void:
 				t = "Richest way on: " + ", ".join(PackedStringArray(pay))
 			t += ", worst " + str(st["worst_name"])
 			add.call(t, GS.TEXT2)
-			if fc["hurt"] and not st["repair_before_boss"]: add.call("Your fleet is hurt and this way has no repair stop before the flagship.", GS.TEXT2)
+			if fc["hurt"] and not st["repair_before_boss"]:   # issue 4012 (R177): the warning shape and three words; the sentence is on the rail's hover
+				var wr = HBoxContainer.new(); wr.name = "NoRepair"; wr.add_theme_constant_override("separation", ui.px(8)); wr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				wr.add_child(Frames.mark(ui.k, &"warn")); wr.add_child(ui.tl(NO_REPAIR, 17, 24, GS.TEXT)); card_box.add_child(wr)
 
 # ---------------- input: hover previews a stop, click picks a route, double-click or Enter and Space fly it ----------------
 func _set_hot(h: String) -> void:
+	if h == "": _hot_by_row = false
 	if h == _hot: return
 	_hot = h
 	var next = h != "" and _avail().has(h)
-	_routes = intel.routes_through(h) if (h != "" and intel != null and not next) else []
+	# issue 4012: the look-ahead (pure, RULEBOOK 9.9) for any stop pointed at; the tip card keeps its routes for stops further on
+	_look = intel.lookahead(h) if (h != "" and intel != null) else {}
+	_routes = _look.get("routes", []) if not next else []
 	_paint_lanes()
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if next else Control.CURSOR_ARROW
+	if is_instance_valid(ui) and ui.has_method("map_hot_changed"): ui.map_hot_changed(h)   # the matching route row lights
+
+# Issue 4012: a route row on the rail is pointed at or focused: its stop, lane and ways on light on the map, as if the
+# pointer rested on the stop (no tip card: the row's own hover explains it). "" lets go, only of a row's own preview.
+func preview_route(id: String) -> void:
+	if _flying or backdrop or loading or intel == null: return
+	if id == "":
+		if _hot_by_row: _set_hot("")
+		return
+	if not _nodes.has(id): return
+	_hot_by_key = false
+	_set_hot(id)
+	_hot_by_row = true
+
+# the stops where the hollow diamond goes: the projected meeting on each way shown for the next jump pointed at
+func _ghost_ids() -> Dictionary:
+	var out := {}
+	if _look.is_empty() or _flying: return out
+	for r in _look.get("routes", []):
+		var nid := str(r.get("nem", {}).get("nem_node_id", ""))
+		if nid != "": out[nid] = true
+	return out
 
 func clear_keyboard_preview() -> void:
 	if not _hot_by_key: return
@@ -2126,7 +2179,7 @@ func _gui_input(e: InputEvent) -> void:
 		if _drag:
 			var a = _ground(_drag_at); var b = _ground(e.position); _drag_at = e.position
 			pan_by(a - b); accept_event(); return
-		_hot_by_key = false; _set_hot(_node_at(e.position))
+		_hot_by_key = false; _hot_by_row = false; _set_hot(_node_at(e.position))
 	elif e is InputEventMouseButton:
 		if e.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			_drag = e.pressed; _drag_at = e.position; accept_event()

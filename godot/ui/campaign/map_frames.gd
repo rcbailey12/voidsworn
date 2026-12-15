@@ -138,3 +138,45 @@ static func framed(c: Control, style: StringName = T3.IDENTITY) -> void:
 
 static func leave(c: Control, k: float) -> Tween:
 	return T3.leave(c, k)
+
+
+# ---------------------------------------------------------------- Wave 2C (issue 4012): before you jump
+# The map's consequence marks, drawn in the locked Wave 2 grammar (t3_kit.gd): the warning triangle, the O mark, the
+# delta triangle and the Wave 2 stroke. Shape carries every meaning; colour only repeats it.
+#   nem_diamond(ci, centre, r, filled, k)   the Hunter's diamond. Filled: he meets you there (certain now, as the map has
+#                                           always drawn it). Hollow: where the look-ahead projects the meeting on the
+#                                           way you point at. An ink halo keeps the outline readable on a bright sky.
+#   mark(k, kind)                           a 17 px glyph box (the text floor) for a rail line: &"warn", &"full",
+#                                           &"up" (the clock moves up: a worse change), &"arrow", &"nem", &"nem_hollow"
+#                                           or &"" (empty, keeps its room). Change it with set_mark.
+const MARK_KINDS := [&"", &"warn", &"full", &"up", &"arrow", &"nem", &"nem_hollow"]
+
+
+static func nem_diamond(ci: CanvasItem, centre: Vector2, r: float, filled: bool, k: float) -> void:
+	T3.draw_diamond(ci, centre, r, GS.NEM, k, filled)
+
+
+static func mark(k: float, kind: StringName = &"") -> Control:
+	var c := Control.new(); c.name = "Mark"
+	var side := float(T3.px(T3.MARK_SIZE, k))
+	c.custom_minimum_size = Vector2(side, side); c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	c.set_meta("mark", kind)
+	c.draw.connect(_draw_mark.bind(c, k))
+	return c
+
+
+static func _draw_mark(c: Control, k: float) -> void:
+	var ctr := c.size * 0.5
+	var kind := StringName(c.get_meta("mark", &""))
+	if kind == &"warn": T3.draw_warn(c, ctr, k)
+	elif kind == &"full": T3.draw_mark(c, ctr, T3.MARK_FULL, k)
+	elif kind == &"up": T3.draw_delta(c, ctr, true, false, k)
+	elif kind == &"arrow": T3.draw_chevron(c, ctr, k)
+	elif kind == &"nem": nem_diamond(c, ctr, T3.MARK_SIZE * k * 0.32, true, k)
+	elif kind == &"nem_hollow": nem_diamond(c, ctr, T3.MARK_SIZE * k * 0.36, false, k)
+
+
+static func set_mark(c: Control, kind: StringName) -> void:
+	if c == null or StringName(c.get_meta("mark", &"")) == kind: return
+	c.set_meta("mark", kind); c.queue_redraw()

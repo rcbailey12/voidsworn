@@ -1202,3 +1202,28 @@ static func draw_delta(ci: CanvasItem, centre: Vector2, up: bool, better: bool, 
 		ci.draw_polyline(edge, GS.INK, maxf(1.0, k), true)
 	else:
 		ci.draw_polyline(edge, colour(&"edge_lit"), wave_stroke(k), true)
+
+
+# ---------------------------------------------------------------- Wave 2C additions (issue 4012)
+# draw_diamond(ci, centre, r, col, k, filled)   the Hunter's mark in its two states, one shape for the campaign map, its
+#                                               route rail and the Map key: filled, he meets you there (certain now);
+#                                               hollow (the Wave 2 stroke over an ink halo), where a look-ahead projects
+#                                               the meeting. The fill or the outline carries the state, never colour.
+# draw_chevron(ci, centre, k, col)              a small right-pointing chevron between a figure now and the same figure
+#                                               after a choice (now > after), in the Wave 2 stroke.
+# Additive: nothing above changes.
+static func draw_diamond(ci: CanvasItem, centre: Vector2, r: float, col: Color, k: float, filled := true) -> void:
+	var pts := PackedVector2Array([centre + Vector2(0.0, -r), centre + Vector2(r, 0.0), centre + Vector2(0.0, r), centre + Vector2(-r, 0.0)])
+	if filled:
+		ci.draw_colored_polygon(pts, col)
+		return
+	pts.append(pts[0])
+	ci.draw_polyline(pts, Color(GS.INK, 0.85), _halo(k), true)
+	ci.draw_polyline(pts, col, wave_stroke(k), true)
+
+
+static func draw_chevron(ci: CanvasItem, centre: Vector2, k: float, col = null) -> void:
+	var c: Color = colour(&"text_quiet") if col == null else col
+	var h := MARK_SIZE * k * 0.22
+	ci.draw_polyline(PackedVector2Array([centre + Vector2(-h * 0.6, -h), centre + Vector2(h * 0.6, 0.0), centre + Vector2(-h * 0.6, h)]),
+		c, wave_stroke(k), true)

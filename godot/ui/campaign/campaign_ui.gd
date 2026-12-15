@@ -1509,6 +1509,9 @@ var _rail_host: Control
 var _rail_pending := false
 var _route_click_id := ""
 var _route_click_rect := Rect2()
+var lit_route := ""               # issue 4012: the next jump pointed at, by its row or its stop on the map (two-way hover)
+var _look_ui := {}                # the look-ahead lines under the routes (_lookahead_strip)
+var _look_cache := {}             # id -> map_intel.lookahead(id), for this column (the run does not change while it shows)
 func caps(text: String, size: float = 17, col: Color = BONE3) -> Label: return lbl(text.to_upper(), size, col, font_caps, false)
 # a well holding a block of a dialog: [PanelContainer, VBoxContainer]; bar is the left bar's colour
 func blk(bar_col: Color = Color(0, 0, 0, 0), sep: float = 5, pad_x: float = 12, pad_y: float = 9) -> Array:
@@ -1697,6 +1700,7 @@ func _nem_matters(N: Dictionary) -> bool:
 
 func _briefing_column() -> Control:
 	var H = View.header(C); var S = View.sector_notes(C); var N = View.nemesis(C); var fleet = View.fleet_rows(C)
+	_look_cache.clear(); _look_ui = {}
 	var cw = COL_W - COL_PAD * 2.0
 	var col = MarginContainer.new(); col.name = "OrdersSheet"; col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.mouse_force_pass_scroll_events = false
@@ -1776,6 +1780,7 @@ func _briefing_column() -> Control:
 	var rh = row0(8); rh.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var next_l = _plain("NEXT JUMP", "Campaign map", "label", Frames.ASH, GS.sheet_medium(), "label")
 	next_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; next_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; rh.add_child(next_l)
+	next_l.tooltip_text = _wrap_words(CampaignTips.MAP_MORE); next_l.mouse_filter = Control.MOUSE_FILTER_PASS   # issue 4012 (R177): the map card's longer words
 	var det = tbtn("Route details", 17, 28, _open_overlay.bind("route")); rh.add_child(det)
 	var sc = ScrollContainer.new(); sc.name = "OrdersScroll"; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -1785,7 +1790,7 @@ func _briefing_column() -> Control:
 	var rb = PanelContainer.new(); rb.name = "RouteBlock"; rb.mouse_filter = Control.MOUSE_FILTER_STOP
 	rb.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(rb)
 	var rv = vbox(8); rv.mouse_filter = Control.MOUSE_FILTER_IGNORE; rb.add_child(rv)
-	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(gap(2)); rv.add_child(_jump_button())
+	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(padded(_lookahead_strip(), 6)); rv.add_child(_jump_button())
 	v.add_child(rb)
 	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
 	var host := Control.new()
@@ -1865,10 +1870,14 @@ func route_reward_line(r: Dictionary) -> String:
 
 func _route_row(r: Dictionary) -> Control:
 	var on = r["id"] == picked
+	var id = str(r["id"])
 	var b = Button.new(); b.name = "Route" + str(r["num"]); b.focus_mode = Control.FOCUS_ALL; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	Frames.wire_row(b, k)
 	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
 	Frames.bevel(b, k)
+	# issue 4012: its stop pointed at on the map lights the row with the kit's own hover well (under the picked bar)
+	b.draw.connect(func():
+		if lit_route == id and not b.is_hovered(): b.draw_style_box(b.get_theme_stylebox("hover"), Rect2(Vector2.ZERO, b.size)))
 	if on: Frames.picked_bar(b, k)
 	var h = row0(14); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	h.offset_left = px(18); h.offset_right = -px(12); h.offset_top = px(8); h.offset_bottom = -px(8)
@@ -1901,10 +1910,12 @@ func _route_row(r: Dictionary) -> Control:
 		tv.add_child(rw)
 	b.custom_minimum_size.y = maxf(px(ROUTE_RH), tv.get_combined_minimum_size().y + px(16))
 	tv.minimum_size_changed.connect(func(): if is_instance_valid(b): b.custom_minimum_size.y = maxf(px(ROUTE_RH), tv.get_combined_minimum_size().y + px(16)))
-	var id = str(r["id"])
 	b.pressed.connect(func():
 		map3d.clear_keyboard_preview()
 		pick_route(id))
+	# issue 4012: pointing at or focusing a row lights its stop, lane and ways on on the map; leaving lets go (read only)
+	b.mouse_entered.connect(_preview_route.bind(id)); b.focus_entered.connect(_preview_route.bind(id))
+	b.mouse_exited.connect(_unpreview_route.bind(id)); b.focus_exited.connect(_unpreview_route.bind(id))
 	Kit.wire_sound(b, "quiet")
 	b.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
@@ -1916,6 +1927,146 @@ func _route_row(r: Dictionary) -> Control:
 	b.tooltip_text = _wrap_words(str(r["what"]) + ". " + _detail_text(r))
 	_rows.append({"id": id, "btn": b, "num": numw})
 	return b
+# Issue 4012 (Wave 2C, D2 Option B): two-way hover between a route row and its stop on the map.
+func _preview_route(id: String) -> void:
+	_set_lit(id)
+	if map3d != null and map3d.has_method("preview_route"): map3d.preview_route(id)
+func _unpreview_route(id: String) -> void:
+	if lit_route != id: return
+	_set_lit("")
+	if map3d != null and map3d.has_method("preview_route"): map3d.preview_route("")
+# the map's pointer moved onto (or off) a stop: its row lights when it is a next jump
+func map_hot_changed(h: String) -> void:
+	_set_lit(h if route_num(h) > 0 else "")
+func _set_lit(id: String) -> void:
+	if id == lit_route: return
+	lit_route = id
+	for row in _rows:
+		if is_instance_valid(row["btn"]): row["btn"].queue_redraw()
+	_update_lookahead()
+
+# The look-ahead lines under the routes: the route pointed at (its row or its stop on the map), else the picked one. Two
+# lines, kept short so the route rows still fit at 130 percent. Ahead: the safest way on, and for a hurt fleet the kit's
+# warning and No repair before boss when no way on passes a repair stop (the O mark when one does). Hunter: a filled
+# diamond (he meets you there) or a hollow one (where he meets you further on), the hunt clock now, after the jump and
+# full, the kit's delta when it rises and its warning when the jump arms his strike. The lines never come and go on hover
+# (the column would move under the pointer): only their words and marks change. Their sentences are their hovers (R177).
+func _lookahead(id: String) -> Dictionary:
+	if id == "" or map3d == null or map3d.intel == null: return {}
+	if not _look_cache.has(id): _look_cache[id] = map3d.intel.lookahead(id)
+	return _look_cache[id]
+func _look_word(text: String, col: Color, f: Font = null) -> Label:
+	var l := Label.new(); l.text = text; l.add_theme_font_override("font", f if f != null else GS.sheet_body())
+	l.add_theme_font_size_override("font_size", px(17)); l.add_theme_color_override("font_color", col)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; l.autowrap_mode = TextServer.AUTOWRAP_OFF; l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+func _look_line(nm: String) -> HBoxContainer:
+	var h := row0(8); h.name = nm; h.mouse_filter = Control.MOUSE_FILTER_PASS; h.custom_minimum_size.y = px(22)
+	return h
+func _lookahead_strip() -> Control:
+	var v := vbox(3); v.name = "LookAhead"; v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_look_ui["box"] = v
+	var route := _look_line("LookRoute")
+	route.add_child(_look_word("Ahead", Frames.ASH, GS.sheet_medium()))
+	var rw := _look_word("", GS.TEXT); rw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rw.clip_text = true; rw.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	route.add_child(rw); v.add_child(route)
+	_look_ui["route"] = route; _look_ui["route_words"] = rw
+	var fc: Dictionary = map3d.intel.fleet_condition() if map3d != null and map3d.intel != null else {}
+	if fc.get("hurt", false):   # the fleet's state, not the hover's: the mark is there for the whole column
+		var rep := _look_line("LookRepair")
+		var rm := Frames.mark(k); var rwds := _look_word("", GS.TEXT)
+		rep.add_child(rm); rep.add_child(rwds); route.add_child(rep)
+		_look_ui["repair"] = rep; _look_ui["repair_mark"] = rm; _look_ui["repair_words"] = rwds
+	var N = View.nemesis(C)
+	if not N.is_empty() and not N["dead"] and not _look_ui.has("hunt"): v.add_child(_look_hunt_line())   # else it is in his strip
+	_update_lookahead()
+	return v
+# The Hunter line: in his strip when the column shows it (it is that strip's clock row), else under the routes.
+func _look_hunt_line() -> HBoxContainer:
+	var hunt := _look_line("LookHunt")
+	var parts := {"mark": Frames.mark(k), "word": _look_word("", GS.TEXT), "now": _look_word("", GS.TEXT, font_num),
+		"arrow": Frames.mark(k, &"arrow"), "after": _look_word("", GS.TEXT, font_num), "max": _look_word("", GS.TEXT2, font_num),
+		"up": Frames.mark(k), "warn": Frames.mark(k)}
+	parts["word"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parts["word"].clip_text = true; parts["word"].text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	for key in ["mark", "word", "now", "arrow", "after", "max", "up", "warn"]:
+		parts[key].name = "Look" + str(key).capitalize(); hunt.add_child(parts[key])
+	_look_ui["hunt"] = hunt; _look_ui["hunt_parts"] = parts
+	return hunt
+func _stop_name(id: String) -> String:
+	var n = C.findNode(id)
+	return str(View.stop(C, n)["name"]) if n != null else ""
+func _plural(n: float, one: String, many := "") -> String:
+	return "%s %s" % [C.numstr(n), one if int(n) == 1 else (many if many != "" else one + "s")]
+func _update_lookahead() -> void:
+	if _look_ui.is_empty() or not is_instance_valid(_look_ui["box"]): return
+	var id := lit_route if lit_route != "" else str(picked)
+	var L := _lookahead(id)
+	(_look_ui["box"] as Control).set_meta("look_id", id)
+	var here := _stop_name(id)
+	var shop := "Growth Cradle" if C._is_chorus() else "shipyard"
+	# the way on
+	var rw: Label = _look_ui["route_words"]; var route: Control = _look_ui["route"]
+	if L.is_empty():
+		rw.text = ""; route.tooltip_text = ""
+	else:
+		var r0: Dictionary = L["routes"][0]; var st: Dictionary = r0["st"]
+		if (r0["path"] as Array).size() <= 1: rw.text = "Sector flagship"
+		else:
+			var bits: Array = [_plural(st["fights"], "fight")]
+			if not (bool(L["warn_repair"]) and _look_ui.has("repair")): bits.append(_plural(st["repairs"], "repair"))   # the warning says it
+			if int(st["fights"]) > 0: bits.append(str(st["worst_name"]))
+			rw.text = " · ".join(PackedStringArray(bits))
+		var tips: Array = []
+		for way in L["routes"]:
+			var w: Dictionary = way["st"]
+			var then: Array = []
+			for stop_id in (way["path"] as Array).slice(1): then.append(_stop_name(str(stop_id)))
+			tips.append("%s way on from %s: %s%s, %s, %s, worst %s.%s" % [way["name"], here, _plural(w["fights"], "fight"),
+				(" (%d elite)" % int(w["elites"])) if int(w["elites"]) > 0 else "", _plural(w["repairs"], "repair stop"),
+				_plural(w["shops"], shop), w["worst_name"], (" Then " + ", ".join(PackedStringArray(then)) + ".") if not then.is_empty() else ""])
+		route.tooltip_text = _wrap_words("\n".join(PackedStringArray(tips)))
+	# the Hunter and his clock
+	if _look_ui.has("hunt"):
+		var P: Dictionary = _look_ui["hunt_parts"]; var hunt: Control = _look_ui["hunt"]
+		var nk := &""; var word := ""; var col: Color = GS.TEXT2
+		if not L.is_empty():
+			if L["nem_here"]: nk = &"nem"; word = "Hunter here"; col = GS.NEM
+			elif L["arms"]: nk = &"nem_hollow" if L["nem_ahead"] else &""; word = "Strike armed"; col = GS.NEM
+			elif L["nem_ahead"]: nk = &"nem_hollow"; word = "Hunter in %d jumps" % int(L["nem_jumps"]); col = GS.NEM
+			elif not L["hunting"]: word = "Met this sector"
+			else: word = "No meeting ahead"
+		Frames.set_mark(P["mark"], nk)
+		(P["word"] as Label).text = word; (P["word"] as Label).add_theme_color_override("font_color", col)
+		var now := float(L.get("clock_now", 0.0)); var after := float(L.get("clock_after", now))
+		(P["now"] as Label).text = C.numstr(now); (P["after"] as Label).text = C.numstr(after)
+		(P["max"] as Label).text = "/ " + C.numstr(float(L.get("clock_max", 0.0)))
+		Frames.set_mark(P["up"], &"up" if after > now else &"")
+		Frames.set_mark(P["warn"], &"warn" if bool(L.get("arms", false)) else &"")
+		hunt.set_meta("arms", bool(L.get("arms", false)))
+		var tip: Array = []
+		if not L.is_empty():
+			tip.append("Hunt clock %s of %s now, %s after %s." % [C.numstr(now), C.numstr(float(L["clock_max"])), C.numstr(after), here])
+			if L["arms"]: tip.append("This jump fills the clock and arms his strike: your next fight is his.")
+			if L["nem_here"]: tip.append("The Hunter meets you at %s (filled diamond: certain now)." % here)
+			elif L["nem_ahead"]: tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (hollow diamond)." % [_stop_name(str(L["nem_node_id"])), int(L["nem_jumps"])])
+		var NN = View.nemesis(C)
+		if not NN.is_empty() and NN["strike"]: tip.append("Strike incoming: his fleet is coming, and your next fight is his.")
+		tip.append(CampaignTips.CLOCK_MORE)
+		hunt.tooltip_text = _wrap_words(" ".join(PackedStringArray(tip)))
+	# a hurt fleet and the repair before the flagship
+	if _look_ui.has("repair"):
+		var warn := bool(L.get("warn_repair", false))
+		Frames.set_mark(_look_ui["repair_mark"], &"warn" if warn else &"full")
+		(_look_ui["repair_words"] as Label).text = Map3D.NO_REPAIR if warn else ""   # a way with a repair stop: the O mark alone
+		(_look_ui["repair_words"] as Label).visible = warn
+		var fc: Dictionary = L.get("fleet", {})
+		var hull := "Fleet hull at %d%%, weakest ship at %d%%." % [int(round(float(fc.get("avg", 0.0)) * 100.0)), int(round(float(fc.get("low", 0.0)) * 100.0))]
+		(_look_ui["repair"] as Control).set_meta("warn", warn)
+		(_look_ui["repair"] as Control).tooltip_text = _wrap_words((REPAIR_MORE + " " + hull) if warn else (hull + " A way on from %s passes a repair stop before the flagship." % here))
+const REPAIR_MORE := "Your fleet is hurt and this way has no repair stop before the flagship."
+
 # the detail under the list for the picked route: the objective, the enemy's archetype, a modifier, the board, the estimate
 func _route_fields(r: Dictionary) -> PackedStringArray:
 	var parts: Array = []
@@ -2080,11 +2231,13 @@ func _nemesis_block(N: Dictionary, cw: float) -> Array:
 	var hd = row0(8); hd.add_child(_sheet_words("Hunter", 17, GS.NEM, true))
 	var nm = _sheet_words(str(N["full"]), 17, GS.TEXT, true); nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true
 	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hd.add_child(nm)
+	# issue 4012: the clock's pips sit in the header row; the clock row is the look-ahead's Hunter line (the clock now,
+	# after the jump pointed at or picked, and full; Strike incoming and the clock's rules are its hover, R177)
+	var pips = GS.sheet_pips(k, float(N["clock"]), GS.NEM, 10); pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pips.tooltip_text = "Hunt clock %s of %s" % [C.numstr(N["clock"]), C.numstr(N["clock_max"])]; pips.mouse_filter = Control.MOUSE_FILTER_PASS
+	hd.add_child(pips)
 	hd.add_child(tbtn("Dossier", 17, 24, func(): _open_overlay("dossier"))); tv.add_child(hd)
-	var clock = row0(12); clock.add_child(GS.sheet_pips(k, float(N["clock"]), GS.NEM, 10))
-	clock.add_child(_baseline_row([["Hunt clock ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock"]), font_num, 17, GS.TEXT], [" of ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock_max"]), font_num, 17, GS.TEXT]], 24))
-	if N["strike"]: clock.add_child(_sheet_words("Strike incoming", 17, GS.NEM))
-	tv.add_child(clock)
+	tv.add_child(_look_hunt_line())
 	return [p, p.get_combined_minimum_size().y / k]
 
 # One fleet row (D2): the ship's silhouette, its name, a thin hull bar and the hull figures.
@@ -2243,6 +2396,7 @@ func _map_key() -> Control:
 	body.add_child(_key_mark("ember", "A route you can fly now."))
 	body.add_child(_key_mark("pale", "Every other route. Fainter: cut off. Flown routes are hidden."))
 	body.add_child(_key_mark("nem", "The Hunter meets you at this stop. Point at it for his callout."))
+	body.add_child(_key_mark("nem_hollow", "Hollow: where he meets you on the way you point at, if you win on."))
 	var NK = View.nemesis(C)
 	if not NK.is_empty():   # issue 3809: the column shows the Hunter only when he matters; his Dossier is always here
 		var nrow = row0(12); nrow.add_child(tl("Hunter: " + str(NK["full"]), 17, 28, GS.NEM, GS.sheet_medium(), true))
@@ -2321,6 +2475,7 @@ func _key_mark(kind: String, text: String) -> Control:   # one row of the key: t
 		if kind == "marker": Frames.marker(m, ctr, k, "1", font_num_b, true)
 		elif kind == "ember": m.draw_line(Vector2(0, ctr.y), Vector2(m.size.x, ctr.y), GS.MAP_EMBER, max(2.0, px(2.5)), false)
 		elif kind == "pale": m.draw_line(Vector2(0, ctr.y), Vector2(m.size.x, ctr.y), Color(GS.TEXT, GS.PALE), max(1.0, px(1)), false)
+		elif kind == "nem_hollow": Frames.nem_diamond(m, ctr, px(6), false, k)
 		else: GS.diamond(m, ctr, px(5), GS.NEM))
 	h.add_child(m)
 	var p = para(text, 17, 24, GS.TEXT2, OVER_W - COL_PAD * 2.0 - 56.0, 2); p[0].size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(p[0])

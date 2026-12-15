@@ -174,3 +174,99 @@ func fleet_condition() -> Dictionary:
 		var f = float(sh["hp"]) / max(1.0, float(C.derive(sh)["maxHp"])); tot += f; n += 1; low = min(low, f)
 	var avg = tot / max(1, n)
 	return {"avg": avg, "low": low, "hurt": avg < 0.65 or low < 0.4}
+
+# ---------------- the before-you-jump look-ahead (issue 4012, Wave 2C) ----------------
+# For one stop you could jump to (or any stop still ahead): the safest and the richest way on, where the Hunter meets you,
+# what the hunt clock reads after the jump, and whether a hurt fleet passes a repair stop before the flagship. Pure
+# presentation (RULEBOOK 9.9): it reads the run and the Nemesis through the view (C.nemRead), never resolves or creates
+# him, never draws a random number and never writes a field.
+
+# every stop reachable from id, id included
+func descendants(id: String) -> Dictionary:
+	var out := {}; var pending: Array = [id]
+	while not pending.is_empty():
+		var x = pending.pop_back()
+		if out.has(x): continue
+		out[x] = true
+		pending.append_array(_next(str(x)))
+	return out
+
+# The Hunter along a path, stop by stop, by campaign.gd's own rules: nemNodeIs decides a meeting, a won fight steps the
+# clock as nemClockAdd(1) does (nemClockProjection: his faction's pace, rounded to halves, capped at NEM_CLOCK, a full clock
+# arms the strike while he is unmet this sector), and a meeting resets the clock and the strike (nemAfterBattle). It assumes
+# every fight is won and does not guess a meeting's result; events that move the clock are not projected. The walk ends at
+# the sector flagship.
+func nem_walk(path: Array) -> Dictionary:
+	var by = _by_id()
+	var N = View.nem(C)
+	var sector := float(C.RUN["sector"])
+	var alive: bool = bool(C.jt(N)) and not bool(C.jt(N.get("dead")))
+	var met: float = float(N["met"]) if alive else sector
+	var boss_only: bool = alive and bool(C.nemBossOnly(N))
+	var mult: float = float(C.or_(View.nem_beh(C, N).get("clock"), 1)) if alive else 1.0
+	var cmax := float(C.NEM_CLOCK)
+	var clock: float = float(C.nemClockGet())
+	var strike: bool = bool(C.jt(C.RUN.get("nemStrike")))
+	var c4 := float(C.RUN["map"]["cols"].size() - 3)
+	var out := {"steps": [], "nem_node_id": "", "armed_id": "", "clock_now": clock, "clock_max": cmax, "alive": alive,
+		"hunting": alive and met < sector}
+	for id in path:
+		if not by.has(id): break
+		var n = by[id]; var t = str(n["type"])
+		var meeting := false
+		var armed := false
+		if not C.jt(n.get("done")):
+			if alive and met < sector:
+				if boss_only: meeting = t == "boss"
+				elif t != "boss":
+					if t != "battle" and t != "elite": meeting = float(n["col"]) == c4
+					else: meeting = strike or float(n["col"]) >= c4
+			if meeting:
+				if out["nem_node_id"] == "": out["nem_node_id"] = id
+				met = sector; strike = false; clock = 0.0
+			elif alive and t in ["battle", "elite"]:
+				var value := float(C.clampv(C.jsround((clock + mult) * 2.0) / 2.0, 0, cmax))
+				armed = value >= cmax and met < sector and not strike and not boss_only
+				clock = value
+				if armed:
+					strike = true
+					if out["armed_id"] == "": out["armed_id"] = id
+		out["steps"].append({"id": id, "clock": clock, "strike": strike, "meeting": meeting, "armed": armed})
+		if t == "boss": break
+	return out
+
+# Everything the map and the route rail show for one stop before you commit. {} when no way on passes it.
+#   routes        routes_through(id): Safest first, Richest when it differs; each also carries its "nem" walk
+#   clock_now / clock_after / clock_max    the hunt clock now and after this stop (won), out of NEM_CLOCK
+#   arms          this stop fills the clock and arms his strike (your next fight is his)
+#   nem_here      the Hunter meets you at this very stop (the map's filled diamond)
+#   nem_node_id   where he meets you on the safest way on ("" when he does not); nem_ahead: that is further on
+#   nem_jumps     how many jumps from now to the meeting (this stop is jump 1 when it is a next jump)
+#   repair_before_boss   a way on from here passes a repair stop before the flagship
+#   hurt / warn_repair   the fleet is hurt, and no way on has a repair stop before the flagship
+#   lanes         "a>b" for every lane of the shown ways (from your position); keep: every stop still reachable after it
+func lookahead(id: String) -> Dictionary:
+	var by = _by_id()
+	if id == "" or not by.has(id): return {}
+	var routes := routes_through(id)
+	if routes.is_empty(): return {}
+	var pos = C.RUN.get("pos")
+	var lanes := {}
+	var repair := false
+	for r in routes:
+		r["nem"] = nem_walk(r["path"])
+		if bool(r["st"]["repair_before_boss"]): repair = true
+		var p: Array = ([pos] + r["path"]) if pos != null else r["path"]
+		for i in range(p.size() - 1): lanes[str(p[i]) + ">" + str(p[i + 1])] = true
+	var walk: Dictionary = routes[0]["nem"]
+	var at: int = (routes[0]["path"] as Array).find(id)
+	var step: Dictionary = walk["steps"][at] if at >= 0 and at < walk["steps"].size() else {}
+	var nem_id := str(walk["nem_node_id"])
+	var nem_at: int = (routes[0]["path"] as Array).find(nem_id) if nem_id != "" else -1
+	var fc := fleet_condition()
+	return {"id": id, "routes": routes, "clock_now": float(walk["clock_now"]), "clock_max": float(walk["clock_max"]),
+		"clock_after": float(step.get("clock", walk["clock_now"])), "arms": bool(step.get("armed", false)),
+		"nem_here": bool(step.get("meeting", false)), "nem_node_id": nem_id, "nem_ahead": nem_id != "" and nem_id != id,
+		"nem_jumps": nem_at + 1 if nem_at >= 0 else 0, "hunting": bool(walk["hunting"]), "alive": bool(walk["alive"]),
+		"repair_before_boss": repair, "hurt": bool(fc["hurt"]), "warn_repair": bool(fc["hurt"]) and not repair,
+		"fleet": fc, "lanes": lanes, "keep": descendants(id)}
