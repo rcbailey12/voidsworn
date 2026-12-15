@@ -29,16 +29,21 @@ def require(ok, message):
 
 
 FACTIONS = ("voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony")
+STATION_CODES = ("station_T2", "station_outpost")
+STATION_VIEWS = ("ST1_teaching_3hex", "ST2_big_19hex", "ST3_hole_1hex", "ST4_hole_19hex", "ST5_hole_37hex")
 
 
 def selection(run, selector):
     targets = run["targets"]
+    if selector == "station":
+        require(targets.get("station") == "station", "No station target in this download")
+        return ["station"]
     if selector in FACTIONS:
         wanted = [name for name in targets if name.startswith(selector + "_")]
     else:
         wanted = list(dict.fromkeys(name.strip() for name in selector.split(",")))
         require(all(re.fullmatch(r"[A-Za-z0-9]+_[A-Za-z0-9_]+", name) for name in wanted),
-                "Choose a faction ID or comma-separated recipe IDs")
+                "Choose station, a faction ID or comma-separated recipe IDs")
     require(wanted, f"No {selector} targets in this download")
     return wanted
 
@@ -61,10 +66,15 @@ def verified_plan(runner, source, selector, recipes, pin):
     for name in wanted:
         if name not in receipts:
             print(f"NOT SAVED {name}", flush=True)
+    if selector == "station":
+        require("station" in receipts, "Station was not saved")
     ships = []
     for name, receipt in receipts.items():
         require((source / name / ".done.json").read_bytes() == receipt,
                 f"Receipt changed during verification: {name}")
+        if name == "station":
+            hashes = json.loads(receipt)["sha256"]
+            return dict(run=source.name, pin=pin, station={code: hashes[code + ".glb"] for code in STATION_CODES})
         recipe = read(recipes / (name + ".json"))
         code = run["targets"][name]
         require(recipe["game_code"] == code, f"{name} maps to a different code at {pin}: {code}")
@@ -99,6 +109,38 @@ def install_ships(merge, source, fleet, work, plan, refresh, readback):
         merge.install(fleet, code, snapshot, hashes, refresh, lambda: readback(code))
 
 
+def check_log(path):
+    log = path.read_text(encoding="utf-8", errors="replace")
+    failure = re.search(r"(?m)^.*(?:ERROR:|SCRIPT ERROR|Parse Error:|LOOK_BENCH_PROPS_FAILED|big-spot readback is skipped).*", log)
+    if failure:
+        raise ValueError(f"{path.name}: {failure[0]}")
+    return log
+
+
+def install_station(source, fleet, work, hashes, check):
+    kit = fleet.parent / "tools/blender/kits/hegemony_station"
+    assets = fleet / "assets/ships"
+    for code in STATION_CODES:
+        glb = assets / code / (code + ".glb")
+        glb.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / "station" / glb.name, glb)
+        with glb.open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == hashes[code],
+                    f"Export changed after verification: {glb.name}")
+    # Check both copies before starting Godot. T2 must be ready for the outpost's big-spot readback.
+    for code in STATION_CODES:
+        scene = fleet / "gen/ships" / (code + ".scn")
+        scene.unlink(missing_ok=True)
+        log = code + "_readback.txt"
+        if code == "station_T2":
+            check(str(kit / "install.gd"), [], log, "T2 INSTALL READBACK PASS")
+        else:
+            outpost = assets / code / (code + ".glb")
+            check(str(kit / "outpost_install.gd"), [str(outpost)], log, "OUTPOST INSTALL READBACK PASS")
+        check_log(work / log)
+        require(scene.is_file() and scene.stat().st_size, f"Missing rebuilt {scene.name}")
+
+
 def label(plan, ship):
     return f"{plan['run']} @ {plan['pin'][:12]}, {ship['name']} ({ship['code']}), review stage"
 
@@ -113,6 +155,12 @@ def saved_plan(home, receipt):
             "Receipt and plan pins differ")
     source = Path(receipt["run_folder"])
     require(source.is_absolute() and source.name == plan["run"], "Receipt names another download")
+    if "station" in plan:
+        require(receipt["selection"] == "station" and receipt["factions"] == ["station"]
+                and set(plan["station"]) == set(STATION_CODES)
+                and all(re.fullmatch("[0-9a-f]{64}", sha) for sha in plan["station"].values()),
+                "Invalid station review receipt")
+        return plan
     ships = plan["ships"]
     wanted = selection({"targets": [ship["id"] for ship in ships]}, receipt["selection"])
     require(ships and sorted({s["faction"] for s in ships}) == receipt["factions"], "Wrong receipt factions")
@@ -131,12 +179,66 @@ def capture_file(capture, name):
     return path
 
 
+def review_image(pictures, plan, capture, name):
+    path = capture_file(capture, name)
+    capture_file(capture, name + ".provenance.json")
+    stamp = pictures.verify(path)
+    require(stamp["source_commit"] == plan["pin"], f"Wrong capture pin in {path}")
+    require(stamp["stage"] == pictures.PRE_MERGE_STAGE, f"Wrong capture stage in {path}")
+    return pictures.open_picture(path, required=True).convert("RGB"), stamp
+
+
+def pack_station(pictures, plan, capture, output, report):
+    from PIL import Image, ImageDraw, ImageFont
+
+    require(not (capture / "PROPS_FAILED.txt").exists(), "Found PROPS_FAILED.txt")
+    check_log(capture_file(capture, "import.txt"))
+    require("LOOK_BENCH_DONE" in check_log(capture_file(capture, "bench_log.txt")), "Incomplete props capture")
+    props = report["parts"]["props"]
+    require(props["path"] == "new" and props["failures"] == [], f"Failed station props: {props}")
+    # Props also produces hulks. Only relay the five live station layouts at both fixed cameras.
+    expected = {(view + "_new", cam) for view in STATION_VIEWS for cam in (26, 170)}
+    stills = {}
+    for row in report["stills"]:
+        if row["part"] != "props" or not row["id"].startswith("ST"):
+            continue
+        key = row["id"], row["cam"]
+        require(key in expected and key not in stills and row["old_path"] is False
+                and row["file"] == f"props/{key[0]}__c{key[1]}.png", f"Invalid station capture: {key}")
+        stills[key] = row["file"]
+    require(stills.keys() == expected, f"Missing station captures: {expected - stills.keys()}")
+
+    title = f"{plan['run']} @ {plan['pin'][:12]}, station review"
+    font = ImageFont.truetype("arial.ttf", 18)
+    sheet = Image.new("RGB", (416 * len(STATION_VIEWS), 660), "#10151e")
+    draw = ImageDraw.Draw(sheet)
+    draw.text((8, 6), title, font=font, fill="white")
+    sources = []
+    for i, view in enumerate(STATION_VIEWS):
+        for j, cam in enumerate((26, 170)):
+            image, stamp = review_image(pictures, plan, capture, stills[view + "_new", cam])
+            caption = f"{view}   cam {cam}"
+            canvas = Image.new("RGB", (image.width, image.height + 132), "#10151e")
+            canvas.paste(image)
+            ImageDraw.Draw(canvas).text((8, image.height + 4), f"{caption}   {title}", font=font, fill="white")
+            pictures.save_picture(canvas, output / f"{view}_cam{cam}.png", pictures.PRE_MERGE_STAGE, [stamp])
+            x, y = 8 + 416 * i, 34 + 260 * j
+            draw.text((x, y), caption, font=font, fill="white")
+            image.thumbnail((400, 225), Image.Resampling.LANCZOS)
+            sheet.paste(image, (x, y + 24))
+            sources.append(stamp)
+    pictures.save_picture(sheet, output / "contact.jpg", pictures.PRE_MERGE_STAGE, sources, quality=90)
+    (output / "review.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+
+
 def pack(pictures, plan, capture, output):
     from PIL import Image, ImageDraw, ImageFont
     import textwrap
 
     report = read(capture_file(capture, "bench.json"))
     require(report["commit"] == plan["pin"][:8], "Bench ran a different game pin")
+    if "station" in plan:
+        return pack_station(pictures, plan, capture, output / "station", report)
     stills = {}
     for row in report["stills"]:
         if row["sky"] != "world":
@@ -155,12 +257,7 @@ def pack(pictures, plan, capture, output):
             row = stills[code, cam]
             require(row.get("glb_sha256") == ship["sha256"][code + ".glb"],
                     f"Bench did not prove the downloaded GLB for {code}")
-            path = capture_file(capture, row["file"])
-            capture_file(capture, row["file"] + ".provenance.json")
-            stamp = pictures.verify(path)
-            require(stamp["source_commit"] == plan["pin"], f"Wrong capture pin in {path}")
-            require(stamp["stage"] == pictures.PRE_MERGE_STAGE, f"Wrong capture stage in {path}")
-            image = pictures.open_picture(path, required=True).convert("RGB")
+            image, stamp = review_image(pictures, plan, capture, row["file"])
             caption = label(plan, ship)
             lines = textwrap.fill(caption, width=max(20, (image.width - 16) // 9))
             canvas = Image.new("RGB", (image.width, image.height + 104 + 20 * (lines.count("\n") + 2)), "#10151e")
@@ -225,7 +322,11 @@ def main():
             check("res://render/test/installed_ship_check.gd", [code],
                   code + "_readback.txt", f"INSTALL READBACK PASS code={code} ")
 
-        install_ships(merge, Path(source), fleet, work, read(plan_file), refresh, readback)
+        plan = read(plan_file)
+        if "station" in plan:
+            install_station(Path(source), fleet, work, plan["station"], check)
+        else:
+            install_ships(merge, Path(source), fleet, work, plan, refresh, readback)
     elif step == "pack":
         sys.path.insert(0, str(tools))
         import picture_provenance as pictures
@@ -277,7 +378,19 @@ function Copy-BenchManifest([string]$Checkout) {
   $project = Join-Path $Checkout 'godot'
   # capture_hulls._repair writes gen/manifest.json with tabs during preflight.
   # The fresh copy skips existing files, including that file and the tracked ship manifest.
-  foreach ($name in @('gen\manifest.json', 'assets\ships\manifest.json')) {
+  $files = @('gen\manifest.json', 'assets\ships\manifest.json')
+  if ($env:LB_ARGS -ceq '--part props') {
+    # Props reports layout IDs, not GLB hashes. Ensure the checkout uses both private rebuilds.
+    foreach ($kind in @('rig', 'ring', 'spire')) {
+      if (Test-Path -LiteralPath (Join-Path $project "gen\ships\station_$kind.scn")) {
+        throw "A station_$kind scene would override the review models"
+      }
+    }
+    foreach ($code in @('station_T2', 'station_outpost')) {
+      $files += @("gen\ships\$code.scn", "assets\ships\$code\$code.glb")
+    }
+  }
+  foreach ($name in $files) {
     $source = Join-Path $env:LB_SHIPS $name
     $target = Join-Path $project $name
     $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
@@ -310,7 +423,7 @@ function Save-ReviewReceipt($BenchHome, $PlanPath, $Source, $Selector, $Version,
     pin = $plan.pin
     LB_RUN_NAME = $RunName
     tools_version = $Version
-    factions = @($plan.ships.faction | Sort-Object -Unique)
+    factions = @(if ($plan.station) { 'station' } else { $plan.ships.faction | Sort-Object -Unique })
     relay_date = $date
     plan_sha256 = (Get-FileHash -LiteralPath $saved -Algorithm SHA256).Hash.ToLowerInvariant()
   }
@@ -340,7 +453,7 @@ function Assert-ReviewPin($Tools, $Mirror, $Pin) {
 }
 
 function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
-  if (-not $RunFolder -or -not $Selection) { throw 'Supply the extracted run folder and a faction or recipe IDs' }
+  if (-not $RunFolder -or -not $Selection) { throw 'Supply the extracted run folder and station, a faction or recipe IDs' }
   $benchDir = $null
   trap {
     if ($benchDir) { Close-FailedReview $benchDir.Path }
@@ -374,12 +487,16 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     Invoke-Checked $python @('-I', '-B', $helper, 'verify', $work, $tools, $source, $Selection.Trim(), $pin)
     $planPath = Join-Path $work 'plan.json'
     $plan = Read-JsonFile $planPath
-    $codes = $plan.ships.code -join ','
     $godot = [IO.File]::ReadAllLines((Join-Path $pc 'godot_path.txt'))[0].Trim()
     $watchdog = Join-Path $tools 'pc\tmo.bat'
     Invoke-Checked $python @('-I', '-B', '-c', 'import PIL')
     $before = @(Get-SharedHashes $shared 'BEFORE')
-    Invoke-Checked git.exe @("--git-dir=$mirror", 'archive', '--output', $archive, $pin, 'godot')
+    $paths = @('godot')
+    if ($plan.station) {
+      $paths += @('tools/blender/kits/hegemony_station/install.gd', 'tools/blender/kits/hegemony_station/outpost_install.gd')
+      $env:VS_1767_OLD = ''
+    }
+    Invoke-Checked git.exe (@("--git-dir=$mirror", 'archive', '--output', $archive, $pin) + $paths)
     Invoke-Checked tar.exe @('-xf', $archive, '-C', $pinned)
     Remove-Item -LiteralPath $archive
     $fleet = Join-Path $pinned 'godot'
@@ -414,7 +531,13 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     $env:LB_SHEETS = Join-Path $env:LB_HOME 'sheets'
     $env:LB_RUN_NAME = "colab-review-$id"
     Save-ReviewReceipt $env:LB_HOME $planPath $source $Selection $version $env:LB_RUN_NAME
-    $env:LB_ARGS = "--part fleet --fleet-cams 26,170 --fleet-skies world --fleet-codes $codes --build-ships res://assets/ships"
+    if ($plan.station) {
+      # _props_part always renders cameras 170 and 26.
+      $env:LB_ARGS = '--part props'
+    } else {
+      $codes = $plan.ships.code -join ','
+      $env:LB_ARGS = "--part fleet --fleet-cams 26,170 --fleet-skies world --fleet-codes $codes --build-ships res://assets/ships"
+    }
     $env:LB_MOMENTS = ''
     $env:LB_PRE_RUN = Join-Path $PSScriptRoot 'colab_review_bench.bat'
     $env:CRB_BENCH_HOOK = '1'
