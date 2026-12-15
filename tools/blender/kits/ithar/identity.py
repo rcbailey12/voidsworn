@@ -1,5 +1,5 @@
 """Continuous silver leading on blown glass, with the Prism's sculpted
-clasps, rose-cut focal lenses, cane cuffs and aft observatory arch.
+clasps, rose-cut focal lenses, cane cuffs and silver bridge edges.
 The silver grid is baked into the glass with raised relief. Only the
 sculpted ornaments need physical clearance and shatter cuts.
 """
@@ -301,14 +301,9 @@ def _make_trim_obj(K, name, verts, faces, mat_name, *, smooth=False, tag='', sup
         xs = np.array([v.co.x for v in me.vertices], dtype=np.float32)
         ys = np.array([v.co.y for v in me.vertices], dtype=np.float32)
         zs = np.array([v.co.z for v in me.vertices], dtype=np.float32)
-        if tag == 'arch':
-            y_span = max(float(ys.max() - ys.min()), 1e-4)
-            along = (ys - ys.min()) / y_span
-            across = np.clip((xs - float(xs.mean())) * 2.4, -0.85, 0.85)
-        else:
-            x_span = max(float(xs.max() - xs.min()), 1e-4)
-            along = (xs - xs.min()) / x_span
-            across = np.sin((ys + zs) * 2.6) * 0.55
+        x_span = max(float(xs.max() - xs.min()), 1e-4)
+        along = (xs - xs.min()) / x_span
+        across = np.sin((ys + zs) * 2.6) * 0.55
         for aname in ('gw_across', 'gw_along', 'gw_smooth', 'gw_blown'):
             if me.attributes.get(aname) is None:
                 me.attributes.new(aname, 'FLOAT', 'POINT')
@@ -728,163 +723,11 @@ def _build_focal_lenses(K, pod_surfs, fwd_bridge_surf, yp, guard):
                            'gw_prism_lens', smooth=False, tag='lenses')
 
 
-# ---------------------------------------------- 4. Soaring swept blown-pearl & silver cathedral observatory arch
-def _build_bridge_observatory_arch(K, aft_bridge_surf, fwd_bridge_surf, bridges):
-    """Soaring swept blown-pearl & burnished-silver cathedral observatory arch crowning the aft bridge
-    over a hero faceted royal-amethyst rose-cut prism (gw_prism_lens) with subtle seafoam stored-light accents,
-    plus sleek silver edge filigree flowing down both bridge spans into the pods.
-    """
-    x_aft = bridges[0]
-    c_hit, _ = aft_bridge_surf.ray((x_aft, 0.0, 2.5), (0.0, 0.0, -1.0), reach=3.0)
-    if c_hit is None:
-        raise ValueError('identity: could not locate aft bridge crown for observatory arch')
-    cx, cz = c_hit.x, c_hit.z
-
-    def aft_bridge_pt(y):
-        u = min(1.0, abs(y) / 1.40)
-        x_guess = x_aft - 0.45 * (u ** 1.35)
-        loc, nrm = aft_bridge_surf.ray((x_guess, y, 2.2), (0.0, 0.0, -1.0), reach=2.8)
-        if loc is not None:
-            return loc, nrm
-        return Vector((x_guess, y, cz - 0.22 * u * u)), Vector((0.0, 0.0, 1.0))
-
-    pearl_parts, silver_parts, gem_parts, light_parts = [], [], [], []
-
-    # 1. Flowing blown-pearl saddle canopy base hugging the aft bridge crown seamlessly.
-    saddle_st = []
-    n_sad = 36
-    for i in range(n_sad + 1):
-        s = -1.0 + 2.0 * i / n_sad
-        yy = s * 1.24
-        bp, _ = aft_bridge_pt(yy)
-        env = max(0.0, 1.0 - s * s) ** 0.72
-        hw_x = 0.032 + 0.172 * env
-        h_z = 0.010 + 0.060 * env
-        sink = 0.048
-        saddle_st.append([
-            (bp.x - hw_x,        yy, bp.z - sink),
-            (bp.x - hw_x * 0.74, yy, bp.z + h_z * 0.62),
-            (bp.x,               yy, bp.z + h_z),
-            (bp.x + hw_x * 0.74, yy, bp.z + h_z * 0.62),
-            (bp.x + hw_x,        yy, bp.z - sink),
-        ])
-    pearl_parts.append(_loft(saddle_st))
-
-    # 2. Soaring twin blown-pearl cathedral canopy ribs arching gracefully over the aft bridge crown.
-    arch_height = 0.40
-    arch_span = 1.08
-    for x_bow_sgn in (-1.0, 1.0):
-        arch_st = []
-        up_edge, lo_edge, e_nrm = [], [], []
-        n_a = 56
-        for i in range(n_a + 1):
-            t = i / n_a
-            s = -1.0 + 2.0 * t
-            yy = s * arch_span
-            bp, _ = aft_bridge_pt(yy)
-            arch_u = 1.0 - abs(s)
-            rise = arch_height * (sin(0.5 * pi * arch_u) ** 1.18)
-            flare_x = x_bow_sgn * 0.112 * (sin(pi * t) ** 1.05) * (1.0 - 0.64 * (arch_u ** 2.0))
-            p_c = Vector((bp.x + flare_x, yy, bp.z - 0.032 + rise))
-            wx = 0.032 + 0.014 * (1.0 - sin(pi * t))
-            hz = 0.034 + 0.012 * (arch_u ** 1.3)
-            arch_st.append([
-                (p_c.x - wx,        p_c.y, p_c.z),
-                (p_c.x - wx * 0.45, p_c.y, p_c.z + hz * 0.78),
-                (p_c.x,             p_c.y, p_c.z + hz),
-                (p_c.x + wx * 0.45, p_c.y, p_c.z + hz * 0.78),
-                (p_c.x + wx,        p_c.y, p_c.z),
-                (p_c.x + wx * 0.48, p_c.y, p_c.z - hz * 0.72),
-                (p_c.x - wx * 0.48, p_c.y, p_c.z - hz * 0.72),
-            ])
-            up_edge.append(Vector((p_c.x, p_c.y, p_c.z + hz * 0.94)))
-            lo_edge.append(Vector((p_c.x, p_c.y, p_c.z - hz * 0.70)))
-            e_nrm.append(Vector((x_bow_sgn * 0.25, 0.0, 0.97)).normalized())
-        pearl_parts.append(_loft(arch_st))
-
-        r_up = [0.0135 * (0.85 + 0.22 * sin(pi * i / n_a)) for i in range(n_a + 1)]
-        r_lo = [0.0105 * (0.85 + 0.22 * sin(pi * i / n_a)) for i in range(n_a + 1)]
-        silver_parts.append(_silver_cord(up_edge, e_nrm, r_up, sides=8, flute_amp=0.02, twist_rate=4.0, proud_bias=0.28))
-        silver_parts.append(_silver_cord(lo_edge, [Vector((0.0, 0.0, -1.0))] * (n_a + 1), r_lo,
-                                         sides=8, flute_amp=0.02, twist_rate=4.0, proud_bias=0.22))
-
-    # 3. Delicate curved silver cathedral-tracery ribs linking the soaring vault into the bridge saddle.
-    for sy in (-1.0, 1.0):
-        for frac_y in (0.38, 0.66):
-            yy_bot = sy * arch_span * frac_y
-            yy_top = sy * arch_span * (frac_y - 0.14)
-            bp_b, _ = aft_bridge_pt(yy_bot)
-            bp_t, _ = aft_bridge_pt(yy_top)
-            u_top = 1.0 - abs(yy_top / arch_span)
-            z_top = bp_t.z - 0.032 + arch_height * (sin(0.5 * pi * u_top) ** 1.18)
-            for x_sgn in (-1.0, 1.0):
-                t_top = 0.5 + 0.5 * (yy_top / arch_span)
-                fl_t = x_sgn * 0.112 * (sin(pi * t_top) ** 1.05) * (1.0 - 0.64 * (u_top ** 2.0))
-                p0 = Vector((bp_b.x + x_sgn * 0.075, yy_bot, bp_b.z - 0.015))
-                p2 = Vector((bp_t.x + fl_t, yy_top, z_top))
-                p1 = p0.lerp(p2, 0.50) + Vector((x_sgn * 0.030, -sy * 0.055, 0.032))
-                pts = [p0 * ((1 - q) ** 2) + p1 * (2 * (1 - q) * q) + p2 * (q ** 2) for q in [j / 12.0 for j in range(13)]]
-                nrms = [Vector((x_sgn * 0.35, sy * 0.25, 0.90)).normalized()] * len(pts)
-                silver_parts.append(_silver_cord(pts, nrms, [0.011] * len(pts), sides=8, flute_amp=0.02,
-                                                 twist_rate=4.0, proud_bias=0.0, taper_ends=False))
-
-    # 4. Graceful sculpted silver lancet finial crowning the pointed zenith of the observatory arch.
-    z_zen = cz - 0.032 + arch_height
-    silver_parts.append(_loft([
-        [(cx + 0.048 * cos(i * tau / 10), 0.028 * sin(i * tau / 10), z_zen - 0.030) for i in range(10)],
-        [(cx + 0.044 * cos(i * tau / 10), 0.032 * sin(i * tau / 10), z_zen + 0.018) for i in range(10)],
-        [(cx + 0.018 * cos(i * tau / 10), 0.016 * sin(i * tau / 10), z_zen + 0.068) for i in range(10)],
-        [(cx + 0.003 * cos(i * tau / 10), 0.003 * sin(i * tau / 10), z_zen + 0.112) for i in range(10)],
-    ]))
-
-    # 5. Hero faceted royal-amethyst rose-cut crystal prism centerpiece cradled in 6 blown-pearl lotus petals.
-    z_seat = cz + 0.034
-    rx_g, ry_g, h_g = 0.145, 0.195, 0.148
-    for k in range(6):
-        a = k * tau / 6.0
-        ux, uy = cos(a), sin(a)
-        vx, vy = -uy, ux
-        rad0 = rx_g * abs(ux) + ry_g * abs(uy)
-        p_st = []
-        s_pts, s_nrms = [], []
-        for rf, wf, dz in (
-            (0.62, 0.046, -0.024),
-            (0.86, 0.064,  0.022),
-            (1.04, 0.066,  0.064),
-            (1.18, 0.046,  0.098),
-            (1.28, 0.022,  0.088),
-            (1.34, 0.007,  0.064),
-        ):
-            rr = rad0 * rf
-            px, py = cx + rr * ux, rr * uy
-            zb = z_seat - 0.034 if rf < 1.0 else (z_seat + dz - 0.026)
-            zt = z_seat + dz
-            p_st.append([
-                (px - wf * vx,        py - wf * vy,        zb),
-                (px - wf * 0.65 * vx, py - wf * 0.65 * vy, 0.72 * zt + 0.28 * zb),
-                (px,                  py,                  zt),
-                (px + wf * 0.65 * vx, py + wf * 0.65 * vy, 0.72 * zt + 0.28 * zb),
-                (px + wf * vx,        py + wf * vy,        zb),
-            ])
-            s_pts.append(Vector((px, py, zt + 0.004)))
-            s_nrms.append(Vector((ux * 0.45, uy * 0.45, 0.80)).normalized())
-        pearl_parts.append(_loft(p_st))
-        silver_parts.append(_silver_cord(s_pts, s_nrms, [0.0095] * len(s_pts), sides=8, flute_amp=0.02,
-                                         twist_rate=4.0, proud_bias=0.28))
-
-    gem_parts.append(_rose_cut_lens((cx, 0.0, z_seat + 0.026), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0),
-                                    rx_g, ry_g, h_g, back_depth=0.055, sides=12))
-    for k in range(6):
-        a = (k + 0.5) * tau / 6.0
-        ux, uy = cos(a), sin(a)
-        gx, gy = cx + rx_g * 0.96 * ux, ry_g * 0.96 * uy
-        n_gem = Vector((ux * 0.52, uy * 0.52, 0.85)).normalized()
-        light_parts.append(_rose_cut_lens((gx, gy, z_seat + 0.028), n_gem, (-uy, ux, 0.0),
-                                          0.026, 0.022, 0.040, back_depth=0.048, sides=8))
-    light_parts.append(_rose_cut_lens((cx, 0.0, z_zen - 0.016), (0.0, 0.0, -1.0), (1.0, 0.0, 0.0),
-                                      0.024, 0.030, 0.048, back_depth=0.044, sides=8))
-
-    # 6. Sleek continuous silver edge filigree rails sweeping along both forward & aft bridge shoulders.
+# ---------------------------------------------- 4. Silver bridge edges
+def _build_bridge_edges(K, aft_bridge_surf, fwd_bridge_surf, bridges):
+    # Leave the rear span bare between the shoulders. Only the forward
+    # span has a raised silhouette, where the working prism turns.
+    silver_parts = []
     for b_surf, x_b, y_min in ((fwd_bridge_surf, bridges[1], 0.58), (aft_bridge_surf, bridges[0], 0.95)):
         for sy in (-1.0, 1.0):
             for edge_x in (-0.115, 0.115):
@@ -902,10 +745,8 @@ def _build_bridge_observatory_arch(K, aft_bridge_surf, fwd_bridge_surf, bridges)
                     silver_parts.append(_silver_cord(pts_b, nrms_b, [0.015] * len(pts_b),
                                                      sides=8, flute_amp=0.02, twist_rate=4.0, proud_bias=0.30))
 
-    _make_trim_obj(K, 'gw_arch_mid_pearl', *_join(pearl_parts), 'gw_pearl', smooth=True, tag='arch')
-    _make_trim_obj(K, 'gw_arch_mid_silver', *_join(silver_parts), 'gw_silver', smooth=True, tag='arch')
-    _make_trim_obj(K, 'gw_arch_mid_prism', *_join(gem_parts), 'gw_prism_lens', smooth=False, tag='arch')
-    _make_trim_obj(K, 'gw_arch_mid_light', *_join(light_parts), 'gw_light', smooth=False, tag='arch')
+    _make_trim_obj(K, 'gw_bridge_edges_silver', *_join(silver_parts), 'gw_silver',
+                   smooth=True, tag='bridge_edges')
 
 
 # ----------------------------- 5. Cane-aligned flowing tulip-calyx bow lance-throat & stern drive-dome crowns
@@ -1006,9 +847,9 @@ def apply(K, *, yp=1.72, bridges=(-2.7, 2.2)):
     # Each pod turns around its own centre, including the inside of the cleft.
     for side, pod in pod_objs.items():
         apply_ribbons(K, pod, centre_y=side * yp)
-    # Sculpted blown-pearl & silver convergence cusp clasps, observatory arch, and cane-aligned tulip crowns.
+    # Sculpted blown-pearl & silver convergence cusp clasps, bridge edges and cane-aligned tulip crowns.
     _build_cusp_clasps(K, pod_surfs, yp, guard)
-    _build_bridge_observatory_arch(K, aft_surf, fwd_surf, bridges)
+    _build_bridge_edges(K, aft_surf, fwd_surf, bridges)
     _build_bow_stern_cuffs(K, pod_surfs, yp, guard)
 
     return [o for o in K.coll.objects if o.get('gw_trim')]

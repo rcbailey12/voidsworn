@@ -171,30 +171,31 @@ def _split_crest(K, hull, fid, pivot, centre, r):
             faces.append(tuple(offset+i*cols+j for j in order))
             finish.append(material(max(0, i-1), 0))
 
-    # Fade the socket tangent to the actual cane, then roll up to a
-    # circular lip. Only the hidden part follows the ribbon's slope.
-    land = []
-    for j in range(64):
-        a = TAU*j/64
-        p = centre + r*Vector((-1.24*math.sin(a), .70*math.cos(a), 0))
-        q, _ = hull.sample(p, UP, 4*r)
-        if q is None:
-            raise ValueError(f'{fid} has no ribbon under its socket')
-        land.append((q - centre)/r)
-    # Smooth the buried skirt over the narrow ridge under the centreline.
-    for _ in range(5):
-        land = [Vector((v.x, v.y, (land[j-1].z + 2*v.z + land[(j+1)%64].z)/4))
-                for j, v in enumerate(land)]
+    if K.code != 'ithar_GP1':
+        # Fade the socket tangent to the actual cane, then roll up to a
+        # circular lip. Only the hidden part follows the ribbon's slope.
+        land = []
+        for j in range(64):
+            a = TAU*j/64
+            p = centre + r*Vector((-1.24*math.sin(a), .70*math.cos(a), 0))
+            q, _ = hull.sample(p, UP, 4*r)
+            if q is None:
+                raise ValueError(f'{fid} has no ribbon under its socket')
+            land.append((q - centre)/r)
+        # Smooth the buried skirt over the narrow ridge under the centreline.
+        for _ in range(5):
+            land = [Vector((v.x, v.y, (land[j-1].z + 2*v.z + land[(j+1)%64].z)/4))
+                    for j, v in enumerate(land)]
 
-    def socket(i, a, j):
-        t = i/12
-        q = land[j]
-        lip = Vector((-.57*math.sin(a), .57*math.cos(a), -.30))
-        v = q.lerp(lip, 1 - (1-t)**2)
-        v.z = q.z - .095 + (lip.z - q.z + .095)*t*t
-        return v
+        def socket(i, a, j):
+            t = i/12
+            q = land[j]
+            lip = Vector((-.57*math.sin(a), .57*math.cos(a), -.30))
+            v = q.lerp(lip, 1 - (1-t)**2)
+            v.z = q.z - .095 + (lip.z - q.z + .095)*t*t
+            return v
 
-    loft(13, 64, socket, False, lambda i,j: int(i == 10))
+        loft(13, 64, socket, False, lambda i,j: int(i == 10))
     collar = [(.51,-.41), (.55,-.34), (.58,-.29), (.59,-.25), (.57,-.19), (.52,-.11), (.39,-.06)]
     loft(len(collar), 64, lambda i,a,j: (-collar[i][0]*math.sin(a)/.87, collar[i][0]*math.cos(a),
                                          collar[i][1]), True, lambda i,j: int(i in (1, 2)))
@@ -246,6 +247,7 @@ def _split_crest(K, hull, fid, pivot, centre, r):
         f.material_index = zone
         f.use_smooth = zone < 2
     pivot['gw_skin_contact'] = list(centre + r*Vector((.83*.87, 0, -.41 + .40*.69)))
+    return ob
 
 
 def prism_finish(i, j):
@@ -843,58 +845,37 @@ def cut_prism(K, name, centre, radius, profile, group, *, amber=False):
     return ob
 
 
-def crown_detail(K, fid, pivot):
-    """A combed hood and inset cut stone ride the original rigid end of O1."""
-    centre = pivot.matrix_world.translation
-    focus = cut_prism(K, fid + '_focus', centre, 1.,
-                      [(.112,.071), (.158,.089), (.232,.082), (.272,.078), (.301,.055), (.317,.027)], fid)
-    # Follow the crown's rolled flutes, opening the brow over the silver bore.
-    profile = [(-.335,.014,.045,.012), (-.25,.095,.081,.052), (-.10,.156,.115,.071),
-               (.056,.174,.135,.060), (.20,.157,.138,.045), (.28,.131,.133,.031), (.32,.112,.12,.012)]
-    path = list(spline([Vector(row[:3]) for row in profile], 5))
-    depth = list(spline([Vector((0., 0., row[3])) for row in profile], 5))
-    verts = []
-    for i, (x, width, z) in enumerate(path):
-        for j in range(48):
-            a = j * TAU / 48
-            v = math.cos(a)
-            drop = width * v * v
-            verts.append(centre + Vector((x + .29 * drop, width * v,
-                                           z + depth[i].z * math.sin(a) - .78 * drop)))
-    faces = grid(len(path), 48, True)
-    faces += [tuple(reversed(range(48))), tuple(range(len(verts)-48, len(verts)))]
-    hood = mesh(K, fid, 'brow', verts, faces)
-    ribbon_fields(hood, [math.cos(i*TAU/48) for i in range(len(verts))],
-                  [i//48/(len(path)-1) for i in range(len(verts))])
-    hood.data.attributes.new('gw_smooth', 'FLOAT', 'POINT').data.foreach_set('value', [1.] * len(verts))
-    hood.data.materials.append(bpy.data.materials['gw_silver'])
-    for face in hood.data.polygons:
-        face.material_index = int(face.index % 48 in (0, 23))
-    for part in (hood, focus):
-        world = part.matrix_world.copy()
-        part.parent = pivot
-        part.matrix_world = world
-        part['machine'], part['part_kind'] = 1, 'gun'
-        part['role'], part['turret'] = 'turn', 1
-        part.data.attributes.new('gw_flex', 'FLOAT', 'POINT').data.foreach_set('value', [1.] * len(part.data.vertices))
-
-
-def blown_crown(K, fid, pivot, scale):
-    """Issue 2964 run 13: O1's crown is the top of the blown gather, cut level at its waist round the yaw axis (a surface
-    of revolution there), so it turns about the pivot with the rim sliding on itself: no gap or twist at any aim. The rim
-    ring is the fixed row of the flexing-root rig and the rest turns whole (a blend through the waist would pinch it)."""
-    ob = K.coll.objects[f'{K.code}_{fid}_crown']
-    cx, cy, zw, _ = ob['gw_waist']
-    zw *= scale
-    world = ob.matrix_world.copy()
-    ob.parent = pivot
-    ob.matrix_world = world
-    w = [0. if abs((world @ v.co).z - zw) < 1e-5 else 1. for v in ob.data.vertices]
-    ob.data.attributes.new('gw_flex', 'FLOAT', 'POINT').data.foreach_set('value', w)
-    ob['machine'], ob['part_kind'], ob['grp'], ob['role'] = 1, 'gun', fid, 'mount'
+def blown_crown(K, fid, pivot, tip):
+    """Seat the R5 hood on the Prism bridge before the sheet checks its full sweep."""
+    centre = pivot.matrix_world.translation.copy()
+    # The last facet of the standard crest lies at (.83*.87, 0, -.134).
+    # Match it to the original muzzle without moving the yaw axis or any hardpoint.
+    radius = (tip[0] - centre.x) / (.83 * .87)
+    centre.z = tip[2] + (.41 - .40 * .69) * radius
+    # The sheet checks the stationary mount and moving mesh separately.
+    # Meet the exact bridge cut, then flare into the rotating lip. Each
+    # half is capped independently so no face stretches between the bones.
+    _, _, height, width = K.gw_waist
+    base, w = (height - centre.z)/radius, width/radius
+    foot = [(w, base), (w, base+.036), (w+.013, base+.076), (.37, -.47),
+            (.46, -.43), (.53, -.39), (.56, -.35), (.56, -.30)]
+    cols = 96
+    angles = [TAU*j/cols for j in range(cols)]
+    verts = [centre + radius*Vector((-r*math.sin(a), r*math.cos(a), z))
+             for r, z in foot for a in angles]
+    faces = grid(len(foot), cols, True)
+    faces += [tuple(reversed(range(cols))), tuple(range(len(verts)-cols, len(verts)))]
+    land = mesh(K, fid, 'waist', verts, faces, weights=[0.] * len(verts))
+    ribbon_fields(land, [math.cos(a) for _ in foot for a in angles],
+                  [i/(len(foot)-1) for i in range(len(foot)) for _ in angles])
+    land.data.materials.append(bpy.data.materials['gw_silver'])
+    for face in land.data.polygons:
+        face.material_index = int(face.index // cols == 5)
+    land['gw_waist'] = list(K.gw_waist)
+    land['contact_hosts'] = f'{K.code}_bridge_fwd'
+    crest = _split_crest(K, None, fid, pivot, centre, radius)
+    crest['role'], crest['turret'] = 'turn', 1
     pivot['gw_flex_mount'] = 'R1B'
-    top = max((world @ v.co for v in ob.data.vertices), key=lambda v: v.z)
-    pivot['gw_skin_contact'] = list(top)
 
 
 def blown_mouth(K, fid, scale):
@@ -915,20 +896,13 @@ def blown_mouth(K, fid, scale):
     blades = mesh(K, fid, 'iris_blades', verts, faces)
     strands(blades, rows, cols)
     if K.code == 'ithar_GP1':
-        # Inlay a silver spiral and a dark, diamond-shaped cut in each
-        # petal. Use the existing faces so the inlay follows the morph.
-        for zone in ('gw_silver', 'gw_smoke'):
-            blades.data.materials.append(bpy.data.materials[zone])
+        # A single fine silver seam follows each pearl blade through the morph.
+        blades.data.materials.append(bpy.data.materials['gw_silver'])
         stride = len(faces) // IRIS_LEAVES
         for face in blades.data.polygons:
             i, j = divmod(face.index % stride, cols - 1)
-            if i >= rows - 1:
-                continue
-            cut = abs(i - 11) + abs(j - 6)
-            if j == 0 or cut == 2:
+            if i < rows - 1 and j == 0:
                 face.material_index = 1
-            elif cut < 2:
-                face.material_index = 2
     blades['gw_iris'] = fid
     delta = [b - a for a, b in zip(verts, opened)]
     blades.data.attributes.new('gw_iris_open', 'FLOAT_VECTOR', 'POINT').data.foreach_set(
@@ -970,7 +944,14 @@ def fit(K, scene):
     if getattr(K, 'gw_blown', False):
         bpy.context.view_layer.update()
         for fid in tracking_fits:
-            blown_crown(K, fid, K.coll.objects[f'{fid}_turret'], scale)
+            pivot = K.coll.objects[f'{fid}_turret']
+            # The sheet keeps the mount outside the turning group. Bind
+            # it to the fixed bone only after the contract scales the ship.
+            land = K.coll.objects[f'{fid}_waist']
+            world = land.matrix_world.copy()
+            land.parent = pivot
+            land.matrix_world = world
+            pivot['gw_skin_contact'] = list(Vector(pivot['gw_skin_contact']) * scale)
         for fid in iris_fits:
             blown_mouth(K, fid, scale)
         return

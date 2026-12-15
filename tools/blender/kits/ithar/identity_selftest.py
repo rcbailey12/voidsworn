@@ -95,6 +95,12 @@ def optical_seats(reference):
     prism['hp_rcs_0']['clear'] = .1845
     prism['hp_rcs_1']['clear'] = .1817
     prism['hp_board_0']['clear'] = .1156
+    # The swept hood bounds the forward clearances. Pin the new
+    # distances while retaining the original anchors, normals and axes.
+    prism['hp_breach_1']['clear'] = .2265
+    prism['hp_rcs_2']['clear'] = .2038
+    prism['hp_rcs_3']['clear'] = .2139
+    prism['hp_board_1']['clear'] = .2012
     # The lower collars increase measured clearance. All six locked
     # side frames and the bow breach keep their positions and normals.
     ark = reference['ithar_CD5']['projected']
@@ -342,39 +348,42 @@ def _check_bomber_joins(sc):
 def _check_prism_turn(sc, objs):
     """Only the circular waist is shared with the stationary bridge."""
     pivot = sc.objects['O1_turret']
-    parts = [o for o in objs if o.parent == pivot]
-    assert {o.name for o in parts} == {'ithar_GP1_O1_crown', 'O1_brow', 'O1_focus'}
+    crest = sc.objects['O1_split_crest']
+    land = sc.objects['O1_waist']
+    assert {o for o in objs if o.parent == pivot} == {land, crest}
     assert pivot['gw_flex_mount'] == 'R1B'
-    assert {o.get('gw_iris') for o in objs if o.get('gw_iris')} == {'L1', 'L2'}
+    blades = [o for o in objs if o.get('gw_iris')]
+    assert {o['gw_iris'] for o in blades} == {'L1', 'L2'}
+    for ob in blades:
+        assert {m.name for m in ob.data.materials} == {'gw_pearl', 'gw_silver'}, ob.name
+        assert ob.data.attributes.get('gw_iris_open') is not None
     bridge = sc.objects['ithar_GP1_bridge_fwd']
     support = _bvh_of_objs([bridge])
-    surround = _bvh_of_objs([o for o in objs if o not in parts and o != bridge])
+    surround = _bvh_of_objs([o for o in objs if o not in (land, crest, bridge)])
     origin = pivot.matrix_world.translation
-    points, faces, fixed = [], [], set()
-    for ob in parts:
-        weights = ob.data.attributes['gw_flex'].data
-        assert set(w.value for w in weights) == ({0., 1.} if ob.name.endswith('_crown') else {1.})
-        start = len(points)
-        fixed.update(start+i for i, w in enumerate(weights) if not w.value)
-        points.extend(ob.matrix_world @ v.co - origin for v in ob.data.vertices)
-        faces.extend(tuple(start+j for j in f.vertices) for f in ob.data.polygons)
-    # The two meshes sample the same waist circle at different resolutions.
-    # Coplanar edges need not intersect. Measure the fixed rim against the
-    # collar directly, allowing for the chord error of the coarser mesh.
+    for ob, weight in ((land, 0.), (crest, 1.)):
+        assert {v.value for v in ob.data.attributes['gw_flex'].data} == {weight}, ob.name
+    base = _bvh_of_objs([land])
+    points = [crest.matrix_world @ v.co for v in crest.data.vertices]
+    moving = [tuple(f.vertices) for f in crest.data.polygons]
+    # The bottom ring matches the cut on the bridge. Allow for chord error
+    # between the two samplings of the same circle.
     scale = sc['r209_scale']
-    _, _, height, radius = sc.objects['ithar_GP1_O1_crown']['gw_waist']
-    waist = height * scale
-    rim = [origin + points[i] for i in fixed if points[i].xy.length > .95 * radius * scale]
-    assert len(rim) >= 24 and all(abs(p.z - waist) < 1.e-5 for p in rim)
+    _, _, height, radius = land['gw_waist']
+    foot = [land.matrix_world @ v.co for v in land.data.vertices]
+    rim = [p for p in foot if abs(p.z - height*scale) < 1.e-6]
+    assert len(rim) >= 24
+    assert max(abs((p - origin).xy.length - radius*scale) for p in rim) < 1.e-6
     assert max(support.find_nearest(p)[3] for p in rim) < .002 * scale
+    assert not base.overlap(surround)
     for yaw in range(0, 360, 15):
         rot = Matrix.Rotation(np.radians(yaw), 3, 'Z')
-        verts = [origin + (v if i in fixed else rot @ v) for i, v in enumerate(points)]
-        tree = BVHTree.FromPolygons(verts, faces)
+        verts = [origin + rot @ (v - origin) for v in points]
+        tree = BVHTree.FromPolygons(verts, moving)
+        assert tree.overlap(base), ('O1 separated bearing', yaw)
+        assert not tree.overlap(support), ('O1 bridge clash', yaw)
         assert not tree.overlap(surround), ('O1', yaw)
-        for i, _ in tree.overlap(support):
-            assert any(j in fixed for j in faces[i]), ('O1 bridge clash', yaw)
-    print('PASS O1 24 headings clear, bridge contact confined to the waist', flush=True)
+    print('PASS O1 24 headings clear, rotating lip seated on the fixed bridge waist', flush=True)
 
 
 def _ribbon_coverage(sc, objs, scale):
@@ -608,7 +617,7 @@ def check_scene(identity):
     assert trim_objs, 'no gw_trim objects found in scene'
 
     tags = {o.get('gw_trim_part', '') for o in trim_objs}
-    expected_tags = {'filigree', 'lenses', 'arch', 'cuffs'}
+    expected_tags = {'filigree', 'lenses', 'bridge_edges', 'cuffs'}
     assert tags == expected_tags, f'trim category mismatch: got {tags}, expected {expected_tags}'
 
     for ob in trim_objs:
@@ -622,8 +631,7 @@ def check_scene(identity):
 
     bases = [o for o in objs if o.get('role') == 'hull' and not o.get('gw_trim')]
     base_bvh = _bvh_of_objs(bases)
-    # Silver arches spring from the rolled hull ribbons. Their feet must
-    # meet a ribbon, while the central ribs and bosses stay on the glass.
+    # Only the bridge edges and the inset lenses may touch the spans.
     adjacent = [o for o in bases if '_bridge_' in o.name]
     assert adjacent
     adjacent_bvh = _bvh_of_objs(adjacent)
@@ -679,7 +687,7 @@ def check_scene(identity):
             if mbvh is not None and ob_bvh.overlap(mbvh):
                 mount_overlaps.append((ob.name, mn))
         tag = ob['gw_trim_part']
-        if tag not in ('arch', 'lenses'):
+        if tag not in ('bridge_edges', 'lenses'):
             if ob_bvh.overlap(adjacent_bvh):
                 plate_overlaps.append(ob.name)
             if ob_bvh.overlap(lens_prism_bvh):
@@ -741,16 +749,15 @@ def check_scene(identity):
     assert not floating, f'floating trim islands ({len(floating)}): {floating[:12]}'
 
     if prism:
-        # Verify swept bridge observatory arch is centered on y=0 over the aft bridge.
-        arch_objs = [o for o in trim_objs if o.get('gw_trim_part') == 'arch']
-        assert len(arch_objs) == 4, f'expected 4 observatory arch material layers, got {len(arch_objs)}'
-        arch_crystal = sc.objects.get('gw_arch_mid_prism')
-        assert arch_crystal is not None, 'missing gw_arch_mid_prism centerpiece'
-        ac_pts = [arch_crystal.matrix_world @ v.co for v in arch_crystal.data.vertices]
-        ac_cy = 0.5 * (min(p.y for p in ac_pts) + max(p.y for p in ac_pts))
-        ac_cx = 0.5 * (min(p.x for p in ac_pts) + max(p.x for p in ac_pts))
-        assert abs(ac_cy) < 0.02 * scale, f'observatory crystal off centerline: y={ac_cy:.5f}'
-        assert ac_cx < -2.0 * scale, f'observatory crystal must sit on aft bridge, got x={ac_cx:.4f}'
+        # Keep the structural aft span and its silver shoulders. No second
+        # crown or jewel may stand above the centre of the rear bridge.
+        aft = sc.objects['ithar_GP1_bridge_aft']
+        span = [aft.matrix_world @ v.co for v in aft.data.vertices]
+        roof = max(p.z for p in span if abs(p.y) < .6*scale)
+        assert not any(o.name.startswith('gw_arch_mid_') for o in objs)
+        for ob in trim_objs:
+            assert not any(p.z > roof and abs(p.x/scale + 2.7) < .5 and abs(p.y) < .6*scale
+                           for p in (ob.matrix_world @ v.co for v in ob.data.vertices)), ob.name
 
         # Verify cane convergence teardrop clasps are emitted.
         assert sc.objects.get('gw_filigree_clasps_mid_pearl') is not None, 'missing gw_filigree_clasps_mid_pearl'

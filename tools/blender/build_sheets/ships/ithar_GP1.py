@@ -152,7 +152,6 @@ RAKE = 1.2                    # the mouth is cut on a bevel that faces up to the
 WAIST = 1.15                  # O1's neck is cut level here, a surface of revolution round the turret's yaw axis
 O1_PIVOT, O1_TIP = (2.2, 0.0, 1.36), (2.499, 0.0, 1.36)    # the sheet's turret pivot and muzzle (turret_optic, s=1.15)
 NET = 0.022                   # surface net spacing in sheet units
-CROWN_NET = 0.007             # O1's crown is meshed again on its own, finer, so its rolled flutes read
 
 
 def gather_parts(mouth_x):
@@ -182,31 +181,17 @@ def gather_parts(mouth_x):
                        up=(1, 0, 0))
     swan = bb.Polyline(bb.spline([(px, py, 1.14), (px - 0.02, py, 1.24), (px - 0.14, py, 1.33), (px - 0.28, py, 1.38)], 6),
                        lambda t: 0.115 - 0.01 * t, up=(1, 0, 0))
-    tx, ty, tz = O1_TIP
-
-    def barrel(P):
-        x = P[:, 0]; rho = np.hypot(P[:, 1] - ty, P[:, 2] - tz); a = np.arctan2(P[:, 2] - tz, P[:, 1] - ty)
-        t = np.clip((x - 1.86) / (tx - 1.86), 0, 1)
-        r = 0.10 + 0.07 * np.sin(np.pi * np.clip(t * 0.85, 0, 1)) ** 0.8 + 0.015 * t
-        fl = 0.24 * r * (0.5 + 0.5 * np.cos(9 * a + 2.5 * t)) ** 1.5   # R1B: the rolled flutes, turning a little to the mouth
-        d = rho - (r - fl * bb.ease(t / 0.3))
-        d = bb.smax(d, x - tx, 0.02)
-        d = bb.smax(d, 1.86 - x, 0.10)
-        bore = np.maximum(rho - 0.085, tx - 0.18 - x)
-        return bb.smax(d, -bore, 0.015)
 
     def parts(P):
         return dict(port=pods[0].field(P), stbd=pods[1].field(P), aft=aft.eval(P)[0], fwd=bb.smin(fwd.eval(P)[0], neck.eval(P)[0], 0.12),
-                    crown=bb.smin(bb.smin(swan.eval(P)[0], barrel(P), 0.07), neck.eval(P)[0], 0.05))
+                    crown=bb.smin(swan.eval(P)[0], neck.eval(P)[0], 0.05))
 
     def field(P):
         d = parts(P)
         body = bb.smin(np.minimum(d['port'], d['stbd']), d['aft'], 0.28)
         body = bb.smin(body, d['fwd'], 0.28)
         return np.minimum(body, d['crown'])
-    def crown_field(P):
-        return bb.smax(parts(P)['crown'], WAIST - P[:, 2], 0.0)
-    return dict(pods=pods, aft=aft, fwd=fwd, neck=neck, swan=swan, parts=parts, field=field, crown=crown_field)
+    return dict(pods=pods, aft=aft, fwd=fwd, neck=neck, parts=parts, field=field)
 
 
 # Ryan Dec 8 16:41 UTC: the etched pearl's dashes and ripple read as pits on the drawn canes; COMBED gives every cane, bridge
@@ -253,7 +238,7 @@ def marble(P, a, seed, gap, depth):
 
 
 def blown_build(K, hl):
-    """the pods, bridges and O1 crown as one gather (see BLOWN above)"""
+    """the pods, bridges and O1 neck as one gather (see BLOWN above)"""
     import bpy
     bb = hk('blown_body')
     np = bb.np
@@ -291,17 +276,8 @@ def blown_build(K, hl):
     for f in collar_cap:
         for v in f.verts:
             vn.setdefault(v, (0.0, 0.0, -1.0))
-    # the crown again on its own at CROWN_NET, cut flat at the waist: its rim snapped onto the collar's circle
-    px, py, _ = O1_PIVOT
-    cv, cq = bb.mesh_gather(G['crown'], (1.55, -0.32, WAIST - 0.03), (2.62, 0.32, 1.62), CROWN_NET)
-    low = cv[:, 2] < WAIST + 0.35 * CROWN_NET
-    cv[low, 2] = WAIST
-    rr = np.hypot(cv[:, 0] - px, cv[:, 1] - py)
-    rim = low & (rr > 0.8 * ring_r)
-    cv[rim, 0] = px + (cv[rim, 0] - px) * ring_r / rr[rim]
-    cv[rim, 1] = py + (cv[rim, 1] - py) * ring_r / rr[rim]
-    cbm = bb.to_bmesh(cv, cq)
-    cvn = dict(zip(cbm.verts, map(tuple, bb.field_normals(G['crown'], cv, CROWN_NET).tolist())))
+    # The R5 crest grows from this exact cut. Discard the neck above it.
+    K.gw_waist = (*O1_PIVOT[:2], WAIST, ring_r)
     C = np.array([tuple(f.calc_center_median()) for f in rest])
     d = G['parts'](C)
     names = ['port', 'stbd', 'aft', 'fwd']
@@ -316,8 +292,6 @@ def blown_build(K, hl):
             pod = pod_of[g]; mx, my, mz, rake, rr = pod.mouth
             cut = ((P[:, 0] - mx) + rake * (P[:, 2] - mz)) / np.sqrt(1 + rake * rake)
             return (np.hypot(P[:, 1] - my, P[:, 2] - mz) < rr + 0.004) & (cut > -pod.pocket - 0.02)   # not the squashed lance top
-        if g == 'crown':
-            return (np.hypot(P[:, 1] - O1_TIP[1], P[:, 2] - O1_TIP[2]) < 0.097) & (P[:, 0] > O1_TIP[0] - 0.2)
         return np.zeros(len(P), bool)
 
     def materials(C, g):
@@ -350,14 +324,6 @@ def blown_build(K, hl):
                 wn = np.arctan2(un, wn) / np.pi
                 up = P[:, 2] > 1.0
                 across, along = np.where(up, wn, across), np.where(up, tn, along)
-        else:
-            _, t, w, u = G['swan'].eval(P)
-            w = np.arctan2(u, w) / np.pi
-            ang = np.arctan2(P[:, 2] - O1_TIP[2], P[:, 1] - O1_TIP[1])
-            head = P[:, 0] > 1.9
-            # strands run along the barrel and up the neck (across goes once round, the seam under the barrel)
-            across = np.where(head, ang / np.pi, w)
-            along = np.where(head, 0.5 + (P[:, 0] - 1.86) / 1.2, 0.5 * t)
         if COMBED:
             smooth = np.ones(n)
         return {'gw_across': ('FLOAT', across), 'gw_along': ('FLOAT', along), 'gw_tint': ('COLOR', tint),
@@ -368,11 +334,9 @@ def blown_build(K, hl):
         'stbd': (f'{CODE}_stbd_pane_hull', 'gw_pearl', None, ('gw_pearl', 'gw_mosaic', 'gw_silver')),
         'aft': (f'{CODE}_bridge_aft', 'gw_pearl', None, ('gw_pearl',)),
         'fwd': (f'{CODE}_bridge_fwd', 'gw_pearl', None, ('gw_pearl',)),
-        'crown': (f'{CODE}_O1_crown', 'gw_pearl', 'O1_crown', ('gw_pearl', 'gw_pearl', 'gw_silver')),
     }
-    made = bb.objects_from(K, {k: v for k, v in name_of.items() if k != 'crown'}, groups, bm, materials, attrs, vn)
-    made.update(bb.objects_from(K, {'crown': name_of['crown']}, {'crown': list(cbm.faces)}, cbm, materials, attrs, cvn))
-    bm.free(); cbm.free()
+    made = bb.objects_from(K, name_of, groups, bm, materials, attrs, vn)
+    bm.free()
     stack = hk('stack')
     for g in ('port', 'stbd'):
         ob, normals = made[g]
@@ -396,10 +360,6 @@ def blown_build(K, hl):
         ob, normals = made[g]
         ob['contact_hosts'] = f'{CODE}_port_pane_hull {CODE}_stbd_pane_hull'
         bb.set_normals(ob, normals)
-    crown, normals = made['crown']
-    bb.set_normals(crown, normals)
-    crown['contact_hosts'] = f'{CODE}_bridge_fwd'
-    crown['gw_waist'] = [O1_PIVOT[0], O1_PIVOT[1], WAIST, ring_r]
     K.gw_blown = True
     K.gw_mouths = {('L1' if p.yc > 0 else 'L2'): list(p.mouth) + [MOUTH_R] for p in G['pods']}
     return made
@@ -435,17 +395,14 @@ def build(K):
                'Grows out of both hulls; carries a row of stored light under its arch.')
     K.gw_bridges = bridge_skins(K.coll.objects)
     if BLOWN:
-        # Register the original socket on the actual swan neck. A second
-        # collar and blister here would occupy the same glass as the crown.
-        crown = made['crown'][0]
-        crown['grp'], crown['role'] = 'O1', 'mount'
+        # Register the original pivot and fit the same moving glass the game exports.
         seat = hl.own_part()
         seat.fit = dict(pivot=('p', (0, 0, 0)), reach=.299, radius=.322,
                         muzzles=[('p', (.299, 0, 0))], aim=('d', (1, 0, 0)))
         K.gun('O1', O1_PIVOT, 0, cal=.09 * 1.15, blen=.299, slot='T', weapon='turret',
               part=seat, inv=['optics'], band=(0, 5, 10, 15, 20, 30),
               note='The drawn neck seats the turning hood and cut prism on the bridge.')
-        hk('weapons').crown_detail(K, 'O1', K.coll.objects['O1_turret'])
+        hk('weapons').blown_crown(K, 'O1', K.coll.objects['O1_turret'], O1_TIP)
         K.built[-1].update(detailed=True, subs=['grown root', 'pearl hood', 'cut stone'])
     else:
         hl.turret_optic(K, 'O1', O1_PIVOT, 'turret', 'violet', s=1.15)
@@ -476,7 +433,7 @@ def build(K):
     K.colour('soft white bloom', XS + 0.4, XS - 0.4, 'one stern drive optic per hull, no flame')
     K.change('Opaque panes and pearl instead of the sketch\'s clear glass', 'R337 (Ryan, Nov 19): nothing see-through.')
     K.change('Two arched bridges, the turret blister on the crown of the forward one',
-             'The sketch\'s curved bridges; a blister on the bridge crown clears both hulls through a full turn (turret T, 360).')
+             'The pearl hood and its two swept points turn together on the forward bridge (turret T, 360).')
     K.change('Stored light on the hulls\' inner flanks and under the bridges, not a pool in open space',
              'The cleft is open space between two hulls; the glow sits on the glass that faces it.')
     K.change('Each bow lens point is a short drawn-glass lance with a glowing tip on the hull\'s axis',
