@@ -105,7 +105,7 @@ const EXTRA_CHECKS = {
   5: ['runtime_imports_check', 'aaa_ui_data_test'],
 };
 
-function gamePlan(list, enabled) {
+function gamePlan(list, enabled, balance = true) {
   const full = why => ({ gameMode: 'full', gameShards: ALL_GAME_SHARDS, gameCoreShard: ALL_GAME_SHARDS[0], why: [why] });
   if (!enabled) return full('changed-area Godot checks are off (the workflow plan turns them off for GODOT_CHANGED_AREA_CHECKS=0, ' +
     'false or full, or a forced full run; this standalone CLI needs GODOT_CHANGED_AREA_CHECKS=1)');
@@ -123,7 +123,7 @@ function gamePlan(list, enabled) {
   if (hits.size === ALL_GAME_SHARDS.length) return full('all five Godot areas changed, so all five shards run');
   // The battle/fx group selects about three quarters of the list (over 2,000 s by the recorded times), far past one area
   // job's 600 s budget, so it would run as one overloaded job (PR 2824, Dec 3 2026). Balance it over the five shards.
-  if (hits.has(1)) return full(`${hits.get(1)} is a battle/fx input; that group is most of the list, so all five shards run`);
+  if (balance && hits.has(1)) return full(`${hits.get(1)} is a battle/fx input; that group is most of the list, so all five shards run`);
   const gameShards = ALL_GAME_SHARDS.filter(i => hits.has(i));
   return {
     gameMode: 'area',
@@ -148,20 +148,26 @@ function scriptInputs(script, source) {
   return inputs;
 }
 
-function groupChecks(list, shard, readSource = readGodotSource) {
-  const group = GAME_GROUPS.find(g => g.shard === shard);
-  if (!group) throw new Error(`unknown Godot shard: ${shard}`);
+function* headlessRows(list) {
   const names = new Set();
-  const selected = [];
   for (const line of list.split(/\r?\n/)) {
     if (!line.startsWith('headless|')) continue;
-    const [, script, setup] = line.split('|');
+    const [, script, setup, args] = line.split('|');
     if (setup?.startsWith('step:')) continue; // The workflow owns these, not the named runner.
     const name = path.posix.basename(script, '.gd');
     if (!setup || !/^[a-zA-Z0-9_-]+$/.test(name) || names.has(name)) {
       throw new Error(`invalid or duplicate headless check name: ${script}`);
     }
     names.add(name);
+    yield { name, script, setup, args };
+  }
+}
+
+function groupChecks(list, shard, readSource = readGodotSource) {
+  const group = GAME_GROUPS.find(g => g.shard === shard);
+  if (!group) throw new Error(`unknown Godot shard: ${shard}`);
+  const selected = [];
+  for (const { name, script } of headlessRows(list)) {
     const groups = GAME_GROUPS.filter(g => covers(g.inputs, `godot/${script}`) || EXTRA_CHECKS[g.shard]?.includes(name));
     // An unclassified test stays in every group. Follow direct links to non-core inputs only, since a change to a
     // core input already runs the full suite and must not pull its consumers into an unrelated area run.
@@ -176,6 +182,19 @@ function groupChecks(list, shard, readSource = readGodotSource) {
 
 const checksForShard = (shard, dir = GODOT_DIR) =>
   groupChecks(fs.readFileSync(checkList(dir), 'utf8'), shard, script => readGodotSource(script, dir));
+
+// Local runs target changed game areas. Keep the battle/fx group intact here:
+// spreading its work over five hosted runners is a scheduling decision.
+function localGameChecks(paths, dir = GODOT_DIR) {
+  const game = paths.filter(file => file.startsWith('godot/'));
+  if (!game.length) return [];
+  const plan = gamePlan(game, true, false);
+  const list = fs.readFileSync(checkList(dir), 'utf8');
+  const names = plan.gameMode === 'area' && new Set(plan.gameShards.flatMap(shard =>
+    groupChecks(list, shard, script => readGodotSource(script, dir))));
+  return [...headlessRows(list)].filter(({ name, script }) =>
+    /\/test\/.*_(?:check|test)\.gd$/.test(script) && (!names || names.has(name)));
+}
 
 function replay(ref, makePlan) {
   const git = (...args) => execFileSync('git', args, {
@@ -310,7 +329,7 @@ const ROW_GROUPS = [
     /^godot\/.*\.(gd|tscn)$/, 'godot/project.godot']),
   // CI fixtures read the standing inventory, workflow copies, runner and hashed A16 inputs.
   opusGroup('CI fixtures', ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests', 'auto_pr_body_tests',
-    'run_all_checks_live_tests'], ['contrib/opus/tools/', 'tools/pc/', 'godot/tools/ci/', ...A16_HASHED_INPUTS,
+    'run_all_checks_live_tests', 'prepush_check_tests'], ['contrib/opus/tools/', 'tools/pc/', 'godot/tools/ci/', ...A16_HASHED_INPUTS,
     'tools/recipe/sheet_fixture_hash.py', 'godot/fx/test/fixtures/', 'godot/rules/data/tables.json',
     'docs/ci/', 'contrib/opus/workflows/', 'contrib/codex/workflows/', 'contrib/codex/issue-2179/', '.claude/hooks/',
     '.gitattributes']),
@@ -321,9 +340,10 @@ const ROW_GROUPS = [
   opusGroup('ship export tests', ['look_warnings_tests', 'open_bore_tests', 'detail_check_tests', 'destruct_v2_tests'],
     ['tools/recipe/', 'tools/blender/', 'tools/picture_provenance.py', 'tools/picture_font.json',
       'godot/fx/', 'godot/render/', 'godot/rules/']),
-  opusGroup('ship job tests', ['ship_job_tests', 'publish_ship_tests'], ['tools/recipe/', 'tools/blender/', 'tools/pc/',
+  opusGroup('ship job tests', ['ship_job_tests', 'publish_ship_tests', 'publish_station_tests'], ['tools/recipe/', 'tools/blender/', 'tools/pc/',
     'tools/colab/', 'godot/rules/', 'docs/ship_pipeline/ship_job/wrappers/',
-    ...opusFiles(['find_python', 'ship_job_folder_lock_fixture', 'ship_job_pin_fixture', 'ship_recipe_lock_fixture'])]),
+    ...opusFiles(['find_python', 'ship_job_folder_lock_fixture', 'ship_job_pin_fixture', 'ship_recipe_lock_fixture',
+      'job_bat_lint', 'pc_ephemeral_lint'])]),
   opusGroup('VFX bake tests', ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'],
     ['tools/blender/vfx/', 'tools/pc/', ...opusFiles(['find_python', 'job_bat_lint', 'pc_ephemeral_lint'])]),
   { what: 'Claude hook tests', rows: ['guard.test.cjs'], inputs: ['.claude/hooks/', '.claude/settings.json',
@@ -500,7 +520,7 @@ function selfTest() {
 }
 
 // Export before the replay CLI loads the planner, which uses this module.
-module.exports = { select, checksForShard, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
+module.exports = { select, checksForShard, localGameChecks, skipReason, covers, a16InputChanged, a16HashedInputChanged, RUN_EVERYTHING, RULES_ENTRY_SCRIPTS, WIDE_READ_CHECKS,
   RULES_INPUTS, ROW_GROUPS, BROWSER_ROWS, BROWSER_INPUTS };
 
 if (require.main === module) {

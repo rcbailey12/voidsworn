@@ -108,6 +108,13 @@ function toolPlans() {
     ['contrib/opus/compute/lore_bible_r9.md', 'naming_lint_game'],
   ]) assert.ok(!plan([file]).skip_rows.split(',').includes(row), file + ' needs ' + row);
   const cases = [
+    ['tools/pc/jobs/publish_station.bat', 'publish_station_tests'],
+    ['tools/pc/jobs/publish_station.ps1', 'publish_station_tests'],
+    ['tools/pc/jobs/playtest_export.bat', 'publish_station_tests'],
+    ['tools/pc/jobs/colab_review_bench.bat', 'publish_station_tests'],
+    ['tools/pc/jobs/colab_review_bench.ps1', 'publish_station_tests'],
+    ['contrib/opus/tools/publish_station_tests.js', 'publish_station_tests'],
+    ['contrib/opus/tools/prepush_check.js', 'prepush_check_tests'],
     ['tools/pc/janitor.ps1', 'waiter_loop_tests', 'janitor_ephemeral_tests', 'repack_relay_mirror_tests'],
     ['tools/colab/voidsworn_a100_bulk_bake.ipynb', 'publish_ship_tests'],
     ['tools/blender/kits/ithar/stack.py', 'look_warnings_tests', 'build_manifest_tests'],
@@ -119,7 +126,10 @@ function toolPlans() {
     assert.equal(p.run_standing && p.run_prepare, true, file);
     assert.equal(p.run_game || p.run_godot_prepare || p.run_campaign_reads, false, file);
     assert.equal(p.game_shards, '[]', file);
-    for (const row of required) assert.ok(!p.skip_rows.split(',').includes(row), file + ' needs ' + row);
+    for (const row of required) {
+      assert.equal(checks.filter(c => c.name === row).length, 1, row + ' must run exactly once');
+      assert.ok(!p.skip_rows.split(',').includes(row), file + ' needs ' + row);
+    }
     assert.equal(plan([file], { forceFull: true }).run_game, true, file);
     assert.equal(plan([file], { main: true }).run_game, true, file);
     assert.equal(plan([file, 'godot/audio/cues.json']).run_game, true, file);

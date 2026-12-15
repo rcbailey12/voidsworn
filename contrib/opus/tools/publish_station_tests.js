@@ -45,10 +45,22 @@ checkBatch(playtest);
   assert.doesNotMatch(body, /overnight_export\.ps1|-Check (?:start|promote)|G2_PROMOTE_CHECK=[^"]/);
   // cmd exits are exit /b; exit inside an inline PowerShell command is PowerShell's own.
   assert.doesNotMatch(body, /(?:^|&\s*)exit (?!\/b)/im);
+  const lint = spawnSync(process.execPath, [path.join(repo, 'contrib/opus/tools/job_bat_lint.js'), '--file', playtest],
+    { cwd: repo, encoding: 'utf8', timeout: 120000 });
+  assert.equal(lint.status, 0, lint.stdout + lint.stderr);
+  assert.match(lint.stdout, /^PASS: job_bat_lint/m);
+  const ephemeral = spawnSync(process.execPath, [path.join(repo, 'contrib/opus/tools/pc_ephemeral_lint.js'), playtest,
+    bat, ps], { cwd: repo, encoding: 'utf8', timeout: 120000 });
+  assert.equal(ephemeral.status, 0, ephemeral.stdout + ephemeral.stderr);
+  // Only the shared overnight_export\state.txt record, which the overnight job writes too, is outside _ephemeral.
+  for (const line of (ephemeral.stdout + ephemeral.stderr).split(/\r?\n/).filter(Boolean)) {
+    assert.match(line, /playtest_export\.bat:\d+: literal .* 'overnight_export'/);
+  }
+  console.log('PASS playtest_export.bat job_bat_lint and pc_ephemeral_lint zero errors');
   console.log('PASS playtest_export.bat CRLF, labels, solo queue line, head steps and no night window');
 }
 if (process.platform !== 'win32') {
-  console.log('Batch format PASS. Windows PowerShell 5.1 fixtures require Windows.');
+  console.log('SKIP Station publish fixtures require Windows cmd.exe and PowerShell 5.1');
   process.exit(0);
 }
 
@@ -240,7 +252,7 @@ try {
     assert.match(parsed, /^5\.1\./);
     console.log('PASS PS ' + parsed + ' ParseFile zero errors: ' + path.basename(script));
   }
-  // playtest_export.bat: argument checks before anything else, then the repo's two PC job lints.
+  // playtest_export.bat: validate arguments before the job can start.
   const exportCase = (words, changes, failure) => {
     const res = spawnSync('cmd.exe', ['/d', '/c', 'call', playtest, ...words], { cwd: dir, encoding: 'utf8',
       env: { ...env, PT_PIN: '', PT_DATE: '', OPUS_JOB_HEAD: '', OPUS_JOB_HEAD_PREMERGE: '', ...changes },
@@ -260,18 +272,7 @@ try {
   exportCase([goodPin, goodDate], {}, /no tools_live|no head at/);
   exportCase([goodPin, '2026-12-15T15:30:00Z'], {}, /no tools_live|no head at/);
   exportCase([], { PT_PIN: goodPin, PT_DATE: goodDate }, /no tools_live|no head at/);
-  const lint = spawnSync(process.execPath, [path.join(repo, 'contrib/opus/tools/job_bat_lint.js'), '--file', playtest],
-    { cwd: repo, encoding: 'utf8', timeout: 120000 });
-  assert.equal(lint.status, 0, lint.stdout + lint.stderr);
-  assert.match(lint.stdout, /^PASS: job_bat_lint/m);
-  const ephemeral = spawnSync(process.execPath, [path.join(repo, 'contrib/opus/tools/pc_ephemeral_lint.js'), playtest,
-    bat, ps], { cwd: repo, encoding: 'utf8', timeout: 120000 });
-  assert.equal(ephemeral.status, 0, ephemeral.stdout + ephemeral.stderr);
-  // Only the shared overnight_export\state.txt record, which the overnight job writes too, is outside _ephemeral.
-  for (const line of (ephemeral.stdout + ephemeral.stderr).split(/\r?\n/).filter(Boolean)) {
-    assert.match(line, /playtest_export\.bat:\d+: literal .* 'overnight_export'/);
-  }
-  console.log('PASS playtest_export.bat exit 2 on bad commit or date, job_bat_lint and pc_ephemeral_lint zero errors');
+  console.log('PASS playtest_export.bat exit 2 on bad commit or date');
   put(path.join(dir, 'fixture.py'), fixture);
   for (const [file, name] of [[path.join(dir, 'gh.cmd'), 'gh'], [path.join(tools, 'tmo.bat'), 'tmo']]) {
     put(file, '@echo off\r\n"' + python + '" -I -B "%USERPROFILE%\\fixture.py" ' + name + ' %*\r\nexit /b %ERRORLEVEL%\r\n');
