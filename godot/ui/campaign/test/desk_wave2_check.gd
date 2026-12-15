@@ -15,7 +15,10 @@ extends SceneTree
 # Then, at 1080 Normal: RULEBOOK 9.9 (hovering every tile, tab, the diagram, Mastery and the fleet never moves the run,
 # the profile, the picks, the RNG or the UID, never changes a height, and plays no cue while resting); the six diagrams
 # differ; the beat plays once and stops; locked tiles name their unlock cost; and the live podium sets up, is reused by a
-# redraw, and is freed with the page, leaving no SubViewport or orphan behind. Static: no GS.BLOOD, no em dash.
+# redraw, and is freed with the page, leaving no SubViewport or orphan behind. R2 (Artoo on PR 4021): on a desk whose
+# Alternate plan changes the flagship, Standard and Alternate each show the roster, count, hover and live flagship that
+# campaign.newRun really launches (a second campaign runs it), with no height jump, SubViewport leak or orphan on the
+# toggle; and a same-size admiral's hover reads "(same size)", never "N ships instead of N". Static: no GS.BLOOD, no em dash.
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access")
 const Campaign = preload("res://campaign/campaign.gd")
 const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
@@ -230,6 +233,111 @@ func hovers(tag: String, ear: Ear) -> void:
 	var e := InputEventMouseMotion.new(); e.position = Vector2(2, 2); e.global_position = e.position; root.push_input(e)
 	await frames(2)
 
+# What the run really launches with: a second campaign (the oracle) on the same profile runs campaign.newRun and
+# returns [the flagship's hull, every hull in fleet order]. The desk is checked against this, never against itself.
+func launched(oracle, id: String, fac: String, alt: bool) -> Array:
+	oracle.META = C.META.duplicate(true)
+	oracle.newRun(id, fac, {"alt": alt}, false)
+	if oracle.RUN == null: return ["", []]
+	var tpls := []
+	for s in oracle.RUN["fleet"]: tpls.append(str(s["tpl"]))
+	var f = oracle.flagshipOf()
+	return [str(f["tpl"]) if f != null else "", tpls]
+
+# One look at the desk's fleet well against what newRun launches.
+func well_matches(tag: String, want: Array, alt: bool) -> void:
+	var fleet: Control = ui.page_box.find_child("StartingFleet", true, false)
+	var ships: Array = fleet.find_children("Ship*", "TextureRect", true, false) if fleet != null else []
+	var cell: Control = fleet.find_child("FlagshipPreview", true, false) if fleet != null else null
+	var pod: Control = cell.find_child("DeskPodium", true, false) if cell != null else null
+	var names := []
+	for t in want[1]: names.append(str(C.HULLS[t]["n"]))
+	var tip_ok := fleet != null and fleet.tooltip_text.contains(", ".join(PackedStringArray(names))) and fleet.tooltip_text.contains("Flagship: " + str(C.HULLS[want[0]]["n"]) + ".")
+	check(fleet != null and str(fleet.get_meta("flag_hid", "")) == want[0] and fleet.get_meta("roster", []) == want[1], tag + ": the well's roster and flagship are the ones newRun launches (%s, %s)" % [want[0], str(want[1])])
+	check(ships.size() == want[1].size() and str(fleet.find_child("FleetCount", true, false).text).begins_with(str(want[1].size()) + " "), tag + ": one silhouette per ship and the count says %d" % want[1].size())
+	check(str(fleet.find_child("FleetTitle", true, false).text).begins_with("ALTERNATE " if alt else "STARTING ") and fleet.tooltip_text.begins_with("Alternate starting " if alt else "Starting "), tag + ": the title and hover say which fleet this is")
+	check(tip_ok, tag + ": the hover names every ship and the flagship")
+	check(pod != null and str(pod.get_meta("podium_key", "")).begins_with(want[0] + "|"), tag + ": the live podium turns the flagship newRun names (%s)" % (str(pod.get_meta("podium_key", "")) if pod != null else "none"))
+
+# Artoo on PR 4021: with Alternate picked the well previews the Alternate roster and its flagship. The fixture is an
+# owned desk admiral whose Alternate plan changes the flagship, found from the tables so it follows any rebalance.
+func alternate_fleet() -> void:
+	var oracle = Campaign.new(); oracle.load_tables(); oracle.fixed_clock = true; oracle.teaching_tips = false; oracle.persist_on = false
+	oracle.playtest_default = true
+	C.act("newRunScreen"); await frames(3)
+	var fix := []
+	var mod_fix := []
+	for f in C.RUN_FACTIONS:
+		C.act("pickFaction", str(f)); await frames(2)
+		for id in C.page["data"]["mine"]:
+			if not C.admiralOwned(id): continue
+			C.META["mastery"][id] = 999.0
+			var plan: Dictionary = C.altFleetPlan(id, str(f))
+			if plan["mod"] != null and mod_fix.is_empty(): mod_fix = [str(f), str(id)]
+			if not fix.is_empty(): continue
+			var s0 := launched(oracle, str(id), str(f), false); var a0 := launched(oracle, str(id), str(f), true)
+			if s0[0] != "" and a0[0] != "" and s0[0] != a0[0]: fix = [str(f), str(id), s0, a0]
+	check(not fix.is_empty(), "alternate fixture: an admiral whose Alternate fleet changes the flagship exists")
+	if fix.is_empty():
+		return
+	var std: Array = fix[2]; var alt: Array = fix[3]
+	check(std[0] != alt[0] and std[1] != alt[1], "alternate fixture %s/%s: Standard flagship %s, Alternate flagship %s (they differ)" % [fix[0], fix[1], std[0], alt[0]])
+	C.act("pickFaction", fix[0]); await frames(2)
+	C.act("pickAdmiral", fix[1]); await frames(2)
+	C.act("optAlt", "0"); await frames(4)
+	check(not C.run_opt["alt"] and C.page["data"]["opts"]["alt"] is Dictionary, "the desk has the Alternate plan on offer, Standard picked")
+	var vp0 := root.find_children("*", "SubViewport", true, false).size()
+	var orphans0 := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	var dossier: Control = ui.page_box.find_child("AdmiralDossier", true, false)
+	var h0 := dossier.size.y
+	var fh0: float = ui.page_box.find_child("StartingFleet", true, false).size.y
+	well_matches("Standard", std, false)
+	var pod0 = ui._desk_podium
+	C.act("optAlt", "1"); await frames(6)
+	check(C.run_opt["alt"], "optAlt 1 picks the Alternate fleet")
+	well_matches("Alternate", alt, true)
+	dossier = ui.page_box.find_child("AdmiralDossier", true, false)
+	check(absf(dossier.size.y - h0) <= 0.5 and absf(ui.page_box.find_child("StartingFleet", true, false).size.y - fh0) <= 0.5 and scroll_over() <= 1.0,
+		"Standard to Alternate: no height jump (dossier %.1f to %.1f), still no scroll" % [h0, dossier.size.y])
+	check(not is_instance_valid(pod0) and root.find_children("*", "SubViewport", true, false).size() == vp0, "Standard to Alternate: the old flagship's podium is freed, one SubViewport stays")
+	C.act("optAlt", "0"); await frames(6)
+	well_matches("Back to Standard", std, false)
+	dossier = ui.page_box.find_child("AdmiralDossier", true, false)
+	check(absf(dossier.size.y - h0) <= 0.5 and root.find_children("*", "SubViewport", true, false).size() == vp0, "back to Standard: same height, one SubViewport")
+	check(int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans0, "toggling the fleet leaves no orphan nodes (%d, was %d)" % [int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)), orphans0])
+	# a plan that keeps the roster and fits the carrier a module: the hover says so, and the flagship still matches
+	if not mod_fix.is_empty():
+		C.act("pickFaction", mod_fix[0]); await frames(2)
+		C.act("pickAdmiral", mod_fix[1]); await frames(2)
+		C.act("optAlt", "1"); await frames(4)
+		var m = C.page["data"]["opts"]["alt"]["mod"]
+		well_matches("Alternate with a module (%s/%s)" % mod_fix, launched(oracle, mod_fix[1], mod_fix[0], true), true)
+		check(ui.page_box.find_child("StartingFleet", true, false).tooltip_text.contains("starts with a " + str(C.MODULES[m]["n"]).to_lower()), "the hover names the carrier's bonus module")
+		C.act("optAlt", "0"); await frames(4)
+	else:
+		pass_line("no desk admiral's Alternate plan fits a module today (the module hover is unexercised)")
+	await frames(2)
+
+# Neon R2 on PR 4021: two admirals with the same fleet size read "(same size)", never "3 ships instead of 3."
+func admiral_diff_sizes() -> void:
+	var same := 0; var other := 0; var bad := []
+	for f in C.RUN_FACTIONS:
+		C.picked_faction = str(f)
+		var mine: Array = C._mine()
+		C.picked_admiral = mine[0]
+		var np: int = (C.ADMIRALS[mine[0]]["start"] as Array).size()
+		for id in mine.slice(1):
+			var na: int = (C.ADMIRALS[id]["start"] as Array).size()
+			var d: String = ui._admiral_diff(id)
+			var noun := ("bio-ship" if str(f) == "chorus" else "ship") + ("s" if na != 1 else "")
+			if na == np:
+				same += 1
+				if not d.contains("Starting fleet: %d %s (same size)." % [na, noun]) or d.contains("instead of %d." % np): bad.append(str(id))
+			else:
+				other += 1
+				if not d.contains("Starting fleet: %d %s instead of %d." % [na, noun, np]): bad.append(str(id))
+	check(same > 0 and other > 0 and bad.is_empty(), "admiral diff: %d same-size tiles say (same size), %d others say instead of N (bad: %s)" % [same, other, str(bad)])
+
 func build_campaign(owned_all: bool) -> void:
 	if is_instance_valid(ui):
 		ui.get_parent().queue_free()
@@ -324,7 +432,9 @@ func run() -> void:
 	check(str(C.page["kind"]) != "admiral" and not is_instance_valid(pod) and ui._desk_podium == null
 		and root.find_children("*", "SubViewport", true, false).size() == vp0, "leaving the desk frees the podium and its SubViewport")
 	check(int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans0, "no orphan nodes left behind (%d, was %d)" % [int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)), orphans0])
+	await alternate_fleet()
 	ui.desk_podium_live = null
+	admiral_diff_sizes()
 	# locked tiles name their unlock cost (a profile that owns only the free admirals)
 	await build_campaign(false)
 	C.META["renown"] = 12

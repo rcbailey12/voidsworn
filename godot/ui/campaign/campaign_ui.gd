@@ -1258,7 +1258,9 @@ func _admiral_diff(id) -> String:
 		out.append("Doctrine: " + str(a.doc) + " instead of " + str(p.doc) + ".")
 		if C.jt(a.get("cmd")) and C.jt(p.get("cmd")): out.append("Command: " + str(a.cmd.n) + " instead of " + str(p.cmd.n) + ".")
 		var na: int = (a["start"] as Array).size(); var np: int = (p["start"] as Array).size()
-		out.append("Starting fleet: %d %s instead of %d." % [na, "ships" if na != 1 else "ship", np])
+		var nouns: String = ("bio-ship" if str(C.picked_faction) == "chorus" else "ship") + ("s" if na != 1 else "")
+		if na == np: out.append("Starting fleet: %d %s (same size)." % [na, nouns])
+		else: out.append("Starting fleet: %d %s instead of %d." % [na, nouns, np])
 	if not C.admiralOwned(id):
 		out.append("Locked. Unlock for " + C.numstr(a.cost) + " renown (you have " + C.numstr(C.META.get("renown", 0)) + ").")
 	return "\n".join(out)
@@ -1309,23 +1311,36 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	var well := PanelContainer.new()
 	well.name = "StartingFleet"
 	T3.recess(well, k)
+	# Artoo on PR 4021: the well shows the fleet the run will start with (the Alternate plan when it is picked) and the
+	# flagship newRun will name from that same roster, so the live podium never shows a ship the run will not have.
+	var roster := _desk_roster(a)
+	var flag_hid := _desk_flag_hid(roster.fleet, roster.mod)
 	var names := []
 	var tex := []
-	var flag_hid := ""   # the flagship the run will name: the most command points, then the most hull (campaign.ensureFlagship)
-	for t in a["start"]:
-		var hid = C.equivHull(t, C.picked_faction); var H = C.HULLS[hid]; names.append(str(H["n"]))
-		if flag_hid == "" or _flag_rank(str(hid)) > _flag_rank(flag_hid): flag_hid = str(hid)
+	for hid in roster.fleet:
+		var H = C.HULLS[hid]; names.append(str(H["n"]))
 		tex.append(Kit.silhouette(load("res://render/hull_table.gd").code_for(str(H.get("fac", C.picked_faction)), str(H.get("cls", "")))))
 	var chorus: bool = str(C.picked_faction) == "chorus"
-	well.tooltip_text = ("Starting bio-fleet: " if chorus else "Starting fleet: ") + ", ".join(PackedStringArray(names))
+	var alt: bool = roster.alt
+	well.set_meta("flag_hid", flag_hid)
+	well.set_meta("roster", roster.fleet)
+	well.tooltip_text = ("Alternate starting " if alt else "Starting ") + ("bio-fleet: " if chorus else "fleet: ") + ", ".join(PackedStringArray(names)) + "."
+	if roster.mod != null and C.MODULES.has(roster.mod):
+		well.tooltip_text += "\nThe carrier starts with a " + str(C.MODULES[roster.mod]["n"]).to_lower() + "."
+	if flag_hid != "": well.tooltip_text += "\nFlagship: " + str(C.HULLS[flag_hid]["n"]) + "."
 	well.mouse_filter = Control.MOUSE_FILTER_PASS
 	var v := vbox(2 if cmp else 8)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	well.add_child(v)
 	var head := hbox(14)
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	head.add_child(Kit.label("STARTING BIO-FLEET" if chorus else "STARTING FLEET", 18, k, GS.TEXT, Kit.medium_font(), false))
-	head.add_child(Kit.label(str(names.size()) + (" BIO-SHIPS" if chorus else " SHIPS"), 18, k, GS.TEXT2, Kit.medium_font(), false))
+	# Alternate picked: the title says ALTERNATE in place of STARTING, one word for one, so the row never grows a line
+	var title := Kit.label(("ALTERNATE " if alt else "STARTING ") + ("BIO-FLEET" if chorus else "FLEET"), 18, k, GS.TEXT, Kit.medium_font(), false)
+	title.name = "FleetTitle"
+	head.add_child(title)
+	var count := Kit.label(str(names.size()) + (" BIO-SHIP" if chorus else " SHIP") + ("S" if names.size() != 1 else ""), 18, k, GS.TEXT2, Kit.medium_font(), false)
+	count.name = "FleetCount"
+	head.add_child(count)
 	v.add_child(head)
 	var bay := PanelContainer.new()   # the floor: the hex tile behind, the ticks and ships over it
 	bay.name = "FleetBay"
@@ -1384,9 +1399,44 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	bay.custom_minimum_size.y = sh + px(10 if cmp else 26)
 	return well
 
-func _flag_rank(hid: String) -> float:
+# The roster the run will start with, built as ACT_startRun and newRun build it: the Alternate plan (the desk's
+# opts.alt, from campaign.altFleetPlan) when Mastery I has unlocked it and the player picked it, else the admiral's
+# standard hulls in the picked faction's equivalents. Read-only (RULEBOOK 9.9).
+func _desk_roster(a: Dictionary) -> Dictionary:
+	var data = C.page.get("data") if C.page is Dictionary else null
+	var o = data.get("opts") if data is Dictionary else null
+	if o is Dictionary and int(o.get("ml", 0)) >= 1 and o.get("alt") is Dictionary and bool(C.run_opt.get("alt", false)) \
+			and C.ADMIRALS.has(C.picked_admiral) and a == C.ADMIRALS[C.picked_admiral]:
+		var fl := []
+		for t in o["alt"]["fleet"]: fl.append(str(t))
+		return {"fleet": fl, "mod": o["alt"].get("mod"), "alt": true}
+	var std := []
+	for t in a["start"]: std.append(str(C.equivHull(t, C.picked_faction)))
+	return {"fleet": std, "mod": null, "alt": false}
+
+# The ship newRun names flagship from that roster (campaign.ensureFlagship): the most command points, then the most
+# hull, and on a full tie the earlier ship (its sort is stable). The plan's module goes on the first carrier, as newRun
+# fits it, and counts toward that carrier's hull. Fleet-wide bonuses scale every hull alike, so they never reorder.
+func _desk_flag_hid(fleet: Array, mod) -> String:
+	var modded := -1
+	if mod != null and C.MODULES.has(mod):
+		for i in fleet.size():
+			if C.HULLS[fleet[i]].get("ab") == "launch":
+				modded = i; break
+	var best := ""; var best_rank := -INF
+	for i in fleet.size():
+		var r := _flag_rank(str(fleet[i]), [mod] if i == modded else [])
+		if best == "" or r > best_rank:
+			best = str(fleet[i]); best_rank = r
+	return best
+
+func _flag_rank(hid: String, mods := []) -> float:
 	var H: Dictionary = C.HULLS[hid]
-	return float(C.or_(H.get("cp"), 1)) * 100000.0 + float(H.get("hp", 0))
+	var fx := []
+	for m in mods:
+		if C.MODULES.has(m): fx.append(C.MODULES[m]["fx"])
+	var hp: float = C.jsround(float(H.get("hp", 0)) * (1.0 + float(C.z0(C.sumFx(fx).get("hpPct")))))
+	return float(C.or_(H.get("cp"), 1)) * 100000.0 + hp
 
 # The desk's live flagship. desk_podium_live: null decides by itself (on in a window when the hull's model is built);
 # true or false forces it (the checks drive the podium's setup and teardown headless with it).
