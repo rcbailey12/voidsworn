@@ -61,6 +61,7 @@ const CAMRIG := preload("res://render/camera_rig.gd")
 const BL := preload("res://world/board_look.gd")
 const LIVING := preload("res://world/world_living.gd")
 const BLOCKERS := preload("res://world/blocker_visuals.gd")
+const A4P := preload("res://assets/ships/a4_props.gd")
 const WORLD_PATH := "res://world/world.gd"
 const MOMENTS := "res://bench/look_moments.json"
 const HEX_S := 10.0
@@ -614,11 +615,12 @@ func _unit(hp: float, sh: int) -> Dictionary:
 		"sec": {"prow": {"hp": 30.0 * hp, "max": 30.0}, "mid": {"hp": 40.0 * hp, "max": 40.0}, "eng": {"hp": 30.0 * hp, "max": 30.0, "broken": false}}}
 
 
-func _cam(focus: Vector3, r: float) -> void:
+# `keep_y` aims at the focus's own height (issue 3986: a station prop's cam 26); every other caller aims on the board plane
+func _cam(focus: Vector3, r: float, keep_y := false) -> void:
 	cam.a = -PI / 2.0 - _cam_az
 	cam.b = _cam_pitch
 	cam.r = r
-	cam.t = Vector3(focus.x, 0, focus.z)
+	cam.t = Vector3(focus.x, focus.y if keep_y else 0.0, focus.z)
 	cam.snap()
 
 
@@ -2037,11 +2039,11 @@ func _prop_board(terrain: Dictionary, holes: Array, map: Dictionary, units: Arra
 	return board
 
 
-func _prop_still(item: String, focus: Vector3, cams: Array) -> void:
+func _prop_still(item: String, focus: Vector3, cams: Array, keep_y := false) -> void:
 	var d := out.path_join("props")
 	DirAccess.make_dir_recursive_absolute(d)
 	for r in cams:
-		_cam(focus, float(r))
+		_cam(focus, float(r), keep_y)
 		for k in 8:
 			await _step()
 		var img := _grab()
@@ -2065,6 +2067,19 @@ var prop_failures: Array = []
 func _prop_fail(why: String) -> void:
 	prop_failures.append(why)
 	_warn("props FAIL " + why)
+
+
+# Issue 3986 (Neon R547 on fixed_1214_station, blocker 3): where a station item's cam 26 aims. Cam 170 keeps the midpoint
+# of the station and the parked cruiser (the fleet scale comparison); the close look aims at the drawn station's own world
+# box (A4P.visual_centre: the outpost's lift and a fitted station's scale included, its drifting debris left out), so cam
+# 26 shows the outpost's drums, arms and tower and T2's core instead of the hex plane under them. T2 first, else the old
+# path's O1_37 root; `fallback` when the board drew no station.
+static func prop_focus26(board: Node, fallback: Vector3) -> Vector3:
+	for want in ["station_T2", "station_kind"]:
+		for n in board.find_children("*", "Node3D", true, false):
+			if n.has_meta(want):
+				return A4P.visual_centre(n as Node3D)
+	return fallback
 
 
 func _bench_disk(rings: int) -> Array:
@@ -2133,7 +2148,11 @@ func _props_part() -> void:
 			var qr: PackedStringArray = str(k).split(",")
 			centre += _hex(int(qr[0]), int(qr[1]))
 		centre = centre / float(cells.size()) if not cells.is_empty() else _hex(0, 0)
-		await _prop_still("%s_%s" % [st[0], tag], (centre + sp) * 0.5, [170, 26])
+		# issue 3986: cam 170 beside the cruiser as before; cam 26 on the station itself (prop_focus26), same file names
+		await _prop_still("%s_%s" % [st[0], tag], (centre + sp) * 0.5, [170])
+		var close := prop_focus26(board, (centre + sp) * 0.5)
+		report["parts"]["props"]["%s_c26_focus" % st[0]] = [snappedf(close.x, 0.01), snappedf(close.y, 0.01), snappedf(close.z, 0.01)]
+		await _prop_still("%s_%s" % [st[0], tag], close, [26], true)
 		world.remove_child(board)
 		board.queue_free()
 	# a graveyard: 31 hulk hexes, no fleet (every faction may be drawn); one overview, then each faction's first hulk
