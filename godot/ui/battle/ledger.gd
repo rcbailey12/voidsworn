@@ -517,7 +517,7 @@ func _left_strip_reserve(ship_w: float) -> float:
 	if not losses.is_empty():
 		var lrows := PackedStringArray()
 		for loss in losses:
-			lrows.append_array(_lines(loss, f_body, 17, maxf(ship_w, px(340)) - px(16)))
+			lrows.append_array(_lines(loss_head(loss), f_body, 17, maxf(ship_w, px(340)) - px(16)))
 		var line_h := ceilf(_text_h(f_body, 17)) + px(2)
 		reserve += lrows.size() * line_h + px(22)
 	var cap = ship.get("captain_data")
@@ -580,8 +580,10 @@ func _turn_block(r: Rect2) -> Rect2:
 				if int(row.get("danger", 0)) > 0:
 					threatened.append(waiting[-1])
 		if live > 0:
-			count = "%d of %d ships to act" % [waiting.size(), live]
-			tip = "Still to act: %s. Tab jumps to the next." % ", ".join(waiting) if not waiting.is_empty() else "Every ship has acted."
+			# Issue 3999 (R177, from Arm B): the short count on the deck; its words lead the tip.
+			count = "%d/%d to act" % [waiting.size(), live]
+			tip = "%d of %d ships to act.\n" % [waiting.size(), live]
+			tip += "Still to act: %s. Tab jumps to the next." % ", ".join(waiting) if not waiting.is_empty() else "Every ship has acted."
 			if not threatened.is_empty():
 				tip += "\nThe enemy can reach these first: %s." % ", ".join(threatened)
 	elif enemy_turn():
@@ -823,7 +825,8 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 		if float(row.get("shMax", 0)) > 0.0:
 			tip += " Shield pool %d / %d." % [int(row.get("shp", 0)), int(row.shMax)]
 		if int(row.get("danger", 0)) > 0:
-			tip += "\nThe enemy can reach it first (%d guns)." % int(row.danger)
+			# Issue 3999 (from Arm B): the count is distinct enemies (battle _danger_at), never guns.
+			tip += "\nEnemies in reach next turn: %d." % int(row.danger)
 		if bool(row.get("new", false)):
 			tip += "\nArrived this round."
 	if bool(row.get("flag", false)):
@@ -1634,7 +1637,9 @@ func _enemy_paused_orders(r: Rect2) -> void:
 	var x := r.position.x
 	var y := r.position.y
 	var w := r.size.x
-	_text(x, y, _trim("Guns and orders on hold", f_med, 17, w), f_med, 17, TEXT3, "enemy_paused")
+	# Issue 3999 (R177, from Arm B): two words; the full sentence is the heading's tip.
+	_text(x, y, _trim("Orders paused", f_med, 17, w), f_med, 17, TEXT3, "enemy_paused")
+	_hit(Rect2(x, y, w, ceilf(_text_h(f_med, 17))), "", null, "Guns and orders are on hold during the enemy turn.")
 	var guns: Array = ship.get("weapons", [])
 	var max_gun_rows := 2
 	var shown_guns := mini(guns.size(), max_gun_rows * 2)
@@ -1757,7 +1762,7 @@ func _ship_losses(x: float, deck_y: float, ship_w: float, usable: float) -> void
 	var width := minf(usable, maxf(ship_w, px(340)))
 	var lrows := PackedStringArray()
 	for loss in losses:
-		lrows.append_array(_lines(loss, f_body, 17, width - px(16)))
+		lrows.append_array(_lines(loss_head(loss), f_body, 17, width - px(16)))
 	var line_h := ceilf(_text_h(f_body, 17)) + px(2)
 	var strip := Rect2(x, deck_y - lrows.size() * line_h - px(20), width, lrows.size() * line_h + px(14))
 	for _i in blockers.size():
@@ -1773,7 +1778,13 @@ func _ship_losses(x: float, deck_y: float, ship_w: float, usable: float) -> void
 	blockers.append(strip)
 	for i in lrows.size():
 		_text(x + px(8), strip.position.y + px(6) + i * line_h, lrows[i], f_body, 17, TEXT)
-	_hit(strip, "", null, detail_bb)
+	_hit(strip, "", null, "\n".join(losses) + ("\n" + detail_bb if detail_bb != "" else ""))
+
+
+# Issue 3999 (R177, from Arm B): a loss sentence's head for the deck strip ("Mid lost" from "Mid lost: Sear battery,
+# shield generator disabled."); the whole sentence, with every disabled system, is the strip's tip.
+static func loss_head(loss: String) -> String:
+	return loss.get_slice(":", 0).trim_suffix(".")
 
 
 func _status_strip(x: float, deck_y: float, w: float) -> void:

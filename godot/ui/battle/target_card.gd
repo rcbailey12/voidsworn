@@ -75,6 +75,10 @@ const ROW_H := 26.0          # design px: a weapon row, a meter row and the retu
 const METER_H := 10.0        # design px: a meter's bar
 const MARK_COL := 42.0       # design px: one mark column (SH or ARM; wide enough for the ARM head word)
 const SURE_HIT := 100        # a hit chance that makes an outcome certain; the rules cap every hit at HIT_CAP 95 today, so in play BREAKS waits on a rules-certain hit
+# Issue 3999 (hybrid, from Arm B): the planned spot on screen (hud.wave_ghost_box), Rect2() when none. The card and the
+# hover readout keep off it with the target ship's priority, so the plan you are making and the ship you are reading both
+# stay in view; when nothing clears everything at a large UI scale, a HUD panel gives way first.
+var keep_spot := Rect2()
 
 
 func _init() -> void:
@@ -339,6 +343,8 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 		]
 	var all_avoid: Array = taken.duplicate()
 	all_avoid.append(keep)
+	if keep_spot.has_area():
+		all_avoid.append(keep_spot)
 	var expanded: Array[Vector2] = candidates.duplicate()
 	# Always generate candidates snapped directly clear of every blocker and keepout (handles stacked blockers like shelf + floating log).
 	for b: Rect2 in all_avoid:
@@ -379,6 +385,8 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 		var ship_cover := r.intersection(keep).get_area()
 		if ship_box.has_area():
 			ship_cover += r.intersection(ship_box).get_area() * 10.0
+		if keep_spot.has_area():   # issue 3999: the planned spot weighs like the target: a HUD panel gives way first
+			ship_cover += r.intersection(keep_spot).get_area() * 10.0
 		var hud_cover := 0.0
 		for b: Rect2 in taken:
 			hud_cover += r.grow(gap * 0.2).intersection(b).get_area()
@@ -920,9 +928,9 @@ func _layout_pinned_card() -> void:
 	# --- Latest Section Damage Strip (when any section has taken damage or broken)
 	var dmg_sum := str(pinned_data.get("damage_summary", ""))
 	if dmg_sum != "":
-		var dmg_prefix := "Damage: "
-		var dpw := _add_item(pad, y, dmg_prefix, f_med, 17.0, TEXT2, "damage")
-		_add_item(pad + dpw, y, _trim(dmg_sum, f_num, 17.0, inner_w - dpw), f_num, 17.0, DMG, "damage")
+		# Issue 3999 (R177, from Arm B): the "Damage:" label moved to the line's tip; the red figures name it.
+		_add_item(pad, y, _trim(dmg_sum, f_num, 17.0, inner_w), f_num, 17.0, DMG, "damage")
+		hits.append({"r": Rect2(pad, y, inner_w, ceilf(_text_h(f_num, 17.0))), "act": "", "arg": null, "tip": "Damage: " + dmg_sum})
 		y += ceilf(_text_h(f_num, 17.0)) + px(6)
 
 	var burn_line := str(pinned_data.get("burn_line", ""))
@@ -985,10 +993,13 @@ func _layout_pinned_card() -> void:
 								"col": T3.mark_colour(lv)})
 			else:
 				var reason := str(wo.get("reason", "Cannot fire"))
-				var rw := _width(reason, f_body, 17.0)
+				# Issue 3999 (R177, from Arm B): the row says the reason in short ("Out of range", "Reloading"); its
+				# figures ("16 hexes, range 5", the turns left) stay in the row's tip with the full reason.
+				var short := reason.get_slice(" (", 0)
+				var rw := _width(short, f_body, 17.0)
 				var name_room := maxf(px(100), inner_w - rw - px(14))
 				_add_item(pad, cy, _trim(wlabel, f_med, 17.0, name_room), f_med, 17.0, TEXT2, "weapon")
-				_add_right(pad + inner_w, cy, _trim(reason, f_body, 17.0, inner_w - name_room - px(8)),
+				_add_right(pad + inner_w, cy, _trim(short, f_body, 17.0, inner_w - name_room - px(8)),
 					f_body, 17.0, TEXT2, "weapon_reason")
 				hits.append({"r": Rect2(pad, cy, inner_w, row_h), "act": "", "arg": null,
 					"tip": "%s: %s.%s" % [str(wo.get("name", "")), reason, arc_tip]})
@@ -1036,8 +1047,10 @@ func _layout_pinned_card() -> void:
 		var bar_h := px(30)
 		_los_bar_rect = Rect2(pad, y, inner_w, bar_h)
 		var text_x := _los_bar_rect.position.x + px(30)
+		# Issue 3999 (R177, from Arm B): two words on the bar; the full reason (what blocks the line, or why no gun
+		# bears) is the bar's tip.
 		_add_item(text_x, _los_bar_rect.position.y + roundf((bar_h - _text_h(f_med, 17.0)) * 0.5),
-			_trim(warn_msg, f_med, 17.0, inner_w - px(38)), f_med, 17.0, TEXT, "los", H5.LOS_BG)
+			_trim("Line blocked" if los_blocked else "No shot", f_med, 17.0, inner_w - px(38)), f_med, 17.0, TEXT, "los", H5.LOS_BG)
 		hits.append({"r": _los_bar_rect, "act": "", "arg": null, "tip": warn_msg})
 		y = _los_bar_rect.end.y + px(8)
 

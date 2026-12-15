@@ -729,6 +729,9 @@ func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_
 		return
 	if not target_card.is_pinned() and target_card.hover_data.is_empty():
 		return
+	# Issue 3999 (hybrid, from Arm B): the card and the hover readout keep off the planned spot too (target_card keep_spot),
+	# so its ghost and the exposure tag beside it stay in view at every UI scale and deck size.
+	target_card.keep_spot = wave_ghost_box()
 	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size, pinned_box, hovered_box)
 
 
@@ -1475,9 +1478,12 @@ func _draw_edge_guides() -> void:
 #   tag      the spot's exposure words ("2 enemies bear · was 1"); lethal puts the warning shape in it
 #   bracket  the acting enemy's box: four ivory corner brackets, never a ring (R570)
 # Drawing only: nothing here reads or changes the battle.
+#   ghost_box  the spot on screen (its hexes and the plan's ghost hull): the pinned card and the tag keep off it
 var _wave_layer: Control
 var _wave := {}
-var wave_tag_rect := Rect2()   # where the tag drew (tests read it)
+var wave_tag_rect := Rect2()   # where the tag sits (place_wave_tag; tests read it)
+const TAG_GAPS := [8.0, 30.0, 64.0, 110.0, 170.0]   # design px: how far from the spot each round of tag spots stands
+const TAG_DIRS := [Vector2.UP, Vector2.DOWN, Vector2.RIGHT, Vector2.LEFT, Vector2(1, -1), Vector2(-1, -1), Vector2(1, 1), Vector2(-1, 1)]
 
 
 # The enemy ship acting now (set_phase's actor), "" outside the enemy turn.
@@ -1491,6 +1497,9 @@ func set_wave_marks(m: Dictionary) -> void:
 	if m == _wave:
 		return
 	_wave = m
+	if target_card != null and is_instance_valid(target_card):
+		target_card.keep_spot = wave_ghost_box()   # every later card placement keeps off the spot
+	place_wave_tag()
 	if _wave_layer != null and is_instance_valid(_wave_layer):
 		_wave_layer.queue_redraw()
 
@@ -1499,23 +1508,80 @@ func wave_marks() -> Dictionary:
 	return _wave
 
 
-# The tag's box: centred over the spot, lifted clear of the hex, pulled inside the screen.
-func wave_tag_box(at: Vector2, text: String, warn: bool) -> Rect2:
+# Issue 3999 (hybrid, from Arm B): the planned spot's screen keep-out: the battle's projected footprint and ghost, at least a
+# hex-sized box round its centre, with a small margin. Rect2() when no spot shows.
+func wave_ghost_box() -> Rect2:
+	var g: Vector2 = _wave.get("ghost", Vector2.INF)
+	if not g.is_finite():
+		return Rect2()
+	var half := Vector2.ONE * float(s(22))
+	var box := Rect2(g - half, half * 2.0).merge(Rect2(_wave.get("ghost_box", Rect2(g, Vector2.ZERO))))
+	return box.grow(float(s(6)))
+
+
+# What the exposure tag keeps clear of: the deck and every HUD panel, the pinned card and the hover readout (hud_blockers),
+# the acting enemy's brackets, and any tip or banner on show.
+func wave_tag_avoid() -> Array:
+	var out: Array = hud_blockers()
+	var br: Rect2 = _wave.get("bracket", Rect2())
+	if br.has_area():
+		out.append(br)
+	for node in [tip, dtip, toast_lbl, banner_lbl]:
+		if is_instance_valid(node) and (node as Control).is_visible_in_tree() and (node as Control).modulate.a > 0.05:
+			out.append((node as Control).get_global_rect())
+	return out
+
+
+# Place the tag now (the battle calls this each frame once the plates and the card are placed); redraw when it moves.
+func place_wave_tag() -> void:
+	var r := Rect2()
+	var tag := str(_wave.get("tag", ""))
+	var ghost: Vector2 = _wave.get("ghost", Vector2.INF)
+	if tag != "" and ghost.is_finite() and root != null:
+		var soft: Array = plates_root.visible_rects() if is_instance_valid(plates_root) else []
+		r = wave_tag_box(ghost, tag, bool(_wave.get("lethal", false)), wave_tag_avoid(), soft, wave_ghost_box())
+	if r != wave_tag_rect:
+		wave_tag_rect = r
+		if _wave_layer != null and is_instance_valid(_wave_layer):
+			_wave_layer.queue_redraw()
+
+
+func _wave_tag_size(text: String, warn: bool) -> Vector2:
 	var fs := s(17)
 	var tw := font_semi.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var pad := float(s(10))
 	var mark := float(s(Kit.MARK_SIZE)) + float(s(8)) if warn else 0.0
-	var h := ceilf(font_semi.get_height(fs)) + float(s(10))
-	var w := ceilf(tw + mark + pad * 2.0)
-	var r := Rect2(roundf(at.x - w * 0.5), roundf(at.y - float(s(44)) - h), w, h)
+	return Vector2(ceilf(tw + mark + float(s(10)) * 2.0), ceilf(font_semi.get_height(fs)) + float(s(10)))
+
+
+# Issue 3999 (hybrid, from Arm B): the tag's box. Tried in order, each round a little further out (TAG_GAPS): centred
+# above the spot, below it, beside it, then its four diagonals, pulled inside the screen. A spot must keep off the spot
+# itself and every rect in avoid (hard: the deck, the card, the brackets); the first that also keeps off the soft rects (the
+# ship plates, which draw over the marks layer) wins, else the first hard-clear one. Rect2() when none is clear: no tag
+# beats a tag under the deck or the card.
+func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft: Array = [], spot := Rect2()) -> Rect2:
+	var sz := _wave_tag_size(text, warn)
 	var vs := get_viewport().get_visible_rect().size
-	r.position.x = clampf(r.position.x, float(s(M)), maxf(float(s(M)), vs.x - w - float(s(M))))
-	r.position.y = clampf(r.position.y, float(s(M)), maxf(float(s(M)), vs.y - h - float(s(M))))
-	return r
+	var screen := Rect2(Vector2.ONE * float(s(M)), vs - Vector2.ONE * float(s(M)) * 2.0)
+	var keep := spot if spot.has_area() else Rect2(at, Vector2.ZERO).grow(float(s(22)))
+	var room := float(s(4))
+	var fallback := Rect2()
+	for gap: float in TAG_GAPS:
+		for d: Vector2 in TAG_DIRS:
+			var c := keep.get_center() + Vector2(d.x * (keep.size.x + sz.x), d.y * (keep.size.y + sz.y)) * 0.5 + d * float(s(gap))
+			var p := (c - sz * 0.5).clamp(screen.position, (screen.end - sz).max(screen.position)).round()
+			var r := Rect2(p, sz)
+			if not screen.grow(1.0).encloses(r) or r.intersects(keep):
+				continue
+			if avoid.any(func(b: Rect2) -> bool: return b.intersects(r.grow(room))):
+				continue
+			if not soft.any(func(b: Rect2) -> bool: return b.intersects(r.grow(room))):
+				return r
+			if not fallback.has_area():
+				fallback = r
+	return fallback
 
 
 func _draw_wave_marks() -> void:
-	wave_tag_rect = Rect2()
 	if _wave.is_empty():
 		return
 	var ci := _wave_layer
@@ -1533,10 +1599,9 @@ func _draw_wave_marks() -> void:
 	if br.has_area():
 		Kit.draw_brackets(ci, br, S_TEXT, k)
 	var tag := str(_wave.get("tag", ""))
-	if has_ghost and tag != "":
+	if has_ghost and tag != "" and wave_tag_rect.has_area():
 		var warn := bool(_wave.get("lethal", false))
-		var r := wave_tag_box(ghost, tag, warn)
-		wave_tag_rect = r
+		var r := wave_tag_rect
 		ci.draw_rect(r, Color(GS.INK, 0.92))
 		ci.draw_rect(r, danger if warn else steel, false, maxf(1.0, k))
 		var fs := s(17)
@@ -1608,7 +1673,8 @@ func show_tipcard(id: String, title: String, body: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", s(12))
 	row.add_child(_button("Got it", "tip_ok", id, true))
-	var off := _button("Turn off all tips", "tip_off")
+	var off := _button("Disable tips", "tip_off")   # issue 3999 (R177, from Arm B): the full words moved to its tip
+	off.tooltip_text = "Turn off all teaching tips."
 	off.add_theme_color_override("font_color", S_TEXT2)
 	row.add_child(off)
 	v.add_child(row)

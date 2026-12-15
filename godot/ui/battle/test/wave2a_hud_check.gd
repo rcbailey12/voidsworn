@@ -13,6 +13,12 @@ extends SceneTree
 ##   6. The live battle (battle.tscn, scenario s1): the exposure matches _foot_danger and _danger_at, a hovered weapon row
 ##      shows its fan alone, RETURNS FIRE matches the rules read directly, the verb and the cue are true, the enemy-turn
 ##      bracket and cut-in guard hold, and none of it changes the rules state, the version or the RNG (RULEBOOK 9.9).
+##   7. Hybrid (Arm B port 1): at 90%, 100%, 110%, 120% and 130% UI scale at 1080p, with the deck expanded (H8-1) and
+##      collapsed (H8-5), the pinned card and the hover readout keep off the planned spot, and the exposure tag finds a spot
+##      clear of the deck, the card, the readout and the acting enemy's brackets (or shows none).
+##   8. Hybrid (Arm B port 2): the hovered gun's exact sector. Its bearings are the rules' arcs (and the wide ones under
+##      Swivel Arc Mounts) every 0.25 degree, and its hex-edge outline holds every cell centre within 9 hexes exactly as the
+##      rules' range and arc tests do, for one- and two-hex ships, fixed, wide and all-round arcs.
 ## Run: godot --headless --path godot --script res://ui/battle/test/wave2a_hud_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
@@ -68,6 +74,7 @@ func _run() -> void:
 	await _check_card(h)
 	await _check_deck(h)
 	await _check_world_layer(h)
+	await _check_overlap_scales(h)
 	UiScale.set_player(1.0)
 	h.queue_free()
 	await _frames(2)
@@ -425,6 +432,119 @@ func _check_world_layer(h) -> void:
 	check(not h.wave_tag_rect.has_area(), "world: clearing the marks clears the tag")
 
 
+# ---------------------------------------------------------------- 7. the spot, the card and the tag at every UI scale (hybrid)
+
+const SPOT_HALF := Vector2(46, 34)   # design px: a planned spot's screen box (a hex and its ghost at the battle camera)
+
+
+func _hits_any(r: Rect2, rects: Array) -> bool:
+	return rects.any(func(b: Rect2) -> bool: return b.grow(-1.0).intersects(r.grow(-1.0)))
+
+
+# Brute force (every 8 px): is there any place for a card of size sz inside area that touches none of avoid? When there is,
+# the card must find a clear one; when there is not (a 130% card beside a close spot), a HUD panel may give way.
+func _clear_layout_exists(sz: Vector2, avoid: Array, area: Rect2) -> bool:
+	var y := area.position.y
+	while y + sz.y <= area.end.y:
+		var x := area.position.x
+		while x + sz.x <= area.end.x:
+			if not _hits_any(Rect2(x, y, sz.x, sz.y), avoid):
+				return true
+			x += 8.0
+		y += 8.0
+	return false
+
+
+func _check_overlap_scales(h) -> void:
+	var screen := Rect2(Vector2.ZERO, Vector2(root.size))
+	var ship_at := Vector2(1100, 400)
+	var ship_box := Rect2(1050, 360, 100, 80)
+	var hov_at := Vector2(1560, 250)
+	var hov_box := Rect2(1520, 220, 80, 60)
+	var hov := {"id": "e1", "name": "Ashfall Gunship", "side": "enemy", "hp": 40.0, "maxHp": 40.0, "shp": 0.0, "shMax": 0.0,
+		"best_hit": 61, "no_shot": "", "verb": "Pin"}
+	var text := Battle.exposure_text(2, 1)
+	var moved := 0
+	for sc in [0.9, 1.0, 1.1, 1.2, 1.3]:
+		UiScale.set_player(sc)
+		h._rebuild()
+		await _frames(1)
+		for collapsed in [false, true]:
+			var tag := "%s %d%%" % ["H8-5" if collapsed else "H8-1", roundi(sc * 100)]
+			h.set_deck_collapsed(collapsed)
+			_feed(h, Battle.plan_cue(false))
+			h.set_wave_marks({})
+			h.pin_target(_card(), ship_at, ship_box)
+			h.set_hover_ship(hov, hov_at, hov_box)
+			await _frames(1)
+			h.update_target_card_anchors(ship_at, hov_at, ship_box, hov_box)
+			var natural: Rect2 = h.target_card.pinned_rect()
+			# A spot in the middle of where the card sits with no plan: the card has to move for it.
+			var spots: Array = [natural.get_center(), Vector2(810, 490), Vector2(1450, 330), Vector2(420, 300)]
+			var card_bad := PackedStringArray()
+			var tag_bad := PackedStringArray()
+			var squeezed := PackedStringArray()
+			for i in spots.size() * 2:
+				var g: Vector2 = spots[i >> 1]
+				var with_bracket := (i & 1) == 1
+				# the acting enemy's brackets right over the tag's first choice, so the tag must take another spot
+				var bracket := Rect2(g + Vector2(-60, -150) * sc, Vector2(140, 100) * sc) if with_bracket else Rect2()
+				var half: Vector2 = SPOT_HALF * sc
+				h.set_wave_marks({"ghost": g, "ghost_box": Rect2(g - half, half * 2.0), "tag": text, "lethal": true,
+					"arcs": [{"from": Vector2(200, 160), "lethal": true}], "bracket": bracket})
+				h.update_target_card_anchors(ship_at, hov_at, ship_box, hov_box)
+				h.place_wave_tag()
+				var keep: Rect2 = h.wave_ghost_box()
+				var card_r: Rect2 = h.target_card.pinned_rect()
+				var pill_r: Rect2 = h.target_card.hover_rect()
+				var deck: Array = h.ledger.blockers
+				var t: Rect2 = h.wave_tag_rect
+				var where := "%s%s" % [str(g.round()), " +brackets" if with_bracket else ""]
+				var on_deck := _hits_any(card_r, deck)
+				var room := true
+				if on_deck:
+					var tc = h.target_card
+					var avoid: Array = h._target_card_blockers() + [keep, tc._effective_ship_keepout(ship_at, ship_box, true)]
+					room = _clear_layout_exists(card_r.size, avoid, Rect2(screen.position, screen.size).grow(-tc.px(10)))
+					if not room:
+						var under: Array = deck.filter(func(b: Rect2) -> bool: return b.grow(-1.0).intersects(card_r.grow(-1.0)))
+						squeezed.append("%s (card %s over panel %s)" % [where, str(card_r), str(under[0]) if not under.is_empty() else "?"])
+				if not card_r.has_area() or card_r.intersects(keep) or pill_r.intersects(keep) or card_r.intersects(ship_box) \
+						or (on_deck and room) or _hits_any(pill_r, deck):
+					card_bad.append("%s card %s pill %s spot %s" % [where, str(card_r), str(pill_r), str(keep)])
+				if not t.has_area() or not screen.encloses(t) or t.intersects(keep) or t.intersects(card_r) or t.intersects(pill_r) \
+						or _hits_any(t, deck) or (with_bracket and t.intersects(bracket)):
+					tag_bad.append("%s tag %s" % [where, str(t)])
+				var first_choice: Rect2 = h.wave_tag_box(g, text, true, [], [], keep)
+				if with_bracket and t.has_area() and first_choice.intersects(bracket) and t != first_choice:
+					moved += 1
+				if i == 0 and sc == 1.0 and not collapsed:
+					check(natural.has_point(g) and not card_r.intersects(keep),
+						"%s: the pinned card leaves the planned spot it would cover (was %s, now %s)" % [tag, str(natural), str(card_r)])
+			check(card_bad.is_empty(), "%s: the pinned card and the hover readout never cover the planned spot or the target, and keep off the deck whenever any clear place exists (%s%s)" % [
+				tag, ", ".join(card_bad) if not card_bad.is_empty() else "%d of 8 fully clear" % (8 - squeezed.size()),
+				("; no clear place exists for " + "; ".join(squeezed) + ", so a panel gave way") if not squeezed.is_empty() else ""])
+			check(tag_bad.is_empty(), "%s: the exposure tag sits clear of the spot, the deck, the card, the readout and the brackets (%s)" % [tag,
+				", ".join(tag_bad) if not tag_bad.is_empty() else "8 of 8"])
+			h.clear_hover_ship()
+			h.unpin_target()
+			h.set_wave_marks({})
+	check(moved == 40, "tag: with the brackets over its first choice the tag takes another spot round the planned spot (%d of 40)" % moved)
+	UiScale.set_player(1.0)
+	h._rebuild()
+	h.set_deck_collapsed(false)
+	_feed(h, Battle.plan_cue(false))
+	await _frames(1)
+	# The tag's fallbacks: a plate (soft) over the first spot moves it; plates everywhere keep the first clear spot; no
+	# clear spot at all means no tag.
+	var at := Vector2(900, 420)
+	var first: Rect2 = h.wave_tag_box(at, text, true)
+	var off_plate: Rect2 = h.wave_tag_box(at, text, true, [], [first])
+	check(first.has_area() and off_plate.has_area() and not off_plate.intersects(first), "tag: a ship plate over its first spot moves it (%s to %s)" % [str(first), str(off_plate)])
+	check(h.wave_tag_box(at, text, true, [], [screen]) == first, "tag: with plates everywhere it keeps the first spot clear of the deck and the card")
+	check(not h.wave_tag_box(at, text, true, [screen]).has_area(), "tag: no clear spot shows no tag (never over the deck or the card)")
+
+
 # ---------------------------------------------------------------- 6. the live battle
 
 func _battle_idle(b) -> bool:
@@ -447,6 +567,13 @@ func _wait_threat(b, ms: int) -> void:
 	await _wait_battle_idle(b, ms)
 
 
+# What a failed exposure read depended on, so a timing failure names its cause.
+static func _threat_state(b, want_keys: Array) -> String:
+	return "map ver %d, rules ver %d, current %s, worker busy %s, busy %s, thinking %s, batches %d, phase %s, tag keys %s, plan keys %s" % [
+		int(b._threat_version), int(b.api.version), str(b._threat_current()), str(b._threat_busy), str(b.busy), str(b.thinking),
+		(b.batches as Array).size(), str(b.api.phase), str(b._ghost_threat.get("keys", [])), str(want_keys)]
+
+
 static func _row_marked(wo: Dictionary) -> bool:
 	var lv := ["full", "part", "stop"]
 	return str(wo.get("sh_mark", "")) in lv and str(wo.get("arm_mark", "")) in lv and wo.has("sh_take") and wo.has("hl_take")
@@ -465,6 +592,15 @@ func _check_live_battle() -> void:
 	if not _battle_idle(b):
 		b.free()
 		return
+	# The opening beat holds for OPEN_HOLD seconds of wall clock (a key or a click ends it: _end_opening), and the first UI
+	# pass after it opens the battle-start role prompt once (_sync_ask, api.roles_open), which moves the rules version on
+	# even when no prompt opens. Both belong to the battle start, not to hovering or planning: let them happen before the
+	# set-up and the 9.9 snapshot, so the snapshot never races the banner (1 run in 3 failed before this).
+	b._end_opening()
+	b._sync_ask()
+	await _frames(2)
+	await _wait_battle_idle(b, 10000)
+	check(not b.opening and b.roles_opened, "live: the opening beat and the battle-start role prompt are over before the read-only snapshot")
 	b.cine = "off"
 	b.follow = false
 	# Test set-up (before the read-only snapshot): an enemy three hexes ahead of the first player ship, no terrain.
@@ -560,8 +696,9 @@ func _check_live_battle() -> void:
 	await _frames(1)
 	check(b.plan != null and b.plan_k == pick, "live: a click on the hex plans the move")
 	b._overlay()
-	check(not b._ghost_threat.is_empty() and b._ghost_threat.keys == b._pose_foot(u, b.plan).map(func(x): return b.board.key(x.q, x.r)),
-		"live: the plan's ghost carries the exposure")
+	var plan_keys: Array = b._pose_foot(u, b.plan).map(func(x): return b.board.key(x.q, x.r))
+	check(not b._ghost_threat.is_empty() and b._ghost_threat.keys == plan_keys,
+		"live: the plan's ghost carries the exposure (%s)" % _threat_state(b, plan_keys))
 	var gun := -1
 	for w in u["weapons"]:
 		if w["ready"] and str(w["kind"]) != "flak":
@@ -573,16 +710,24 @@ func _check_live_battle() -> void:
 	check(b.fan_focus == gun and b.fan_shown.any(func(f): return int(f.i) == gun and not bool(f.dim))
 		and b.fan_shown.filter(func(f): return not bool(f.dim)).size() == 1,
 		"live: hovering weapon row %d draws its fan alone at full strength (%s)" % [gun, str(b.fan_shown)])
+	var gw: Dictionary = (u["weapons"] as Array).filter(func(w): return int(w["i"]) == gun)[0]
+	var want_span: Array = Battle.focus_span(str(gw["arc"]), str(gw["kind"]), b._chaser(sid))
+	var exact: Array = b.fan_shown.filter(func(f): return bool(f.get("exact", false)))
+	check(exact.size() == 1 and int(exact[0].i) == gun and exact[0].span == want_span and int(exact[0].range) == int(gw["range"])
+		and is_instance_valid(b.fan_root) and b.ghost.visible and b.fan_root.get_parent() == b.ghost,
+		"live: the hovered gun draws its exact legal sector (%s arc %s, range %d) from the planned ghost" % [str(gw["arc"]), str(want_span), int(gw["range"])])
 	b.hud.weapon_hover.emit(-1)
-	check(b.fan_focus == -1 and b.fan_shown.all(func(f): return not bool(f.dim)), "live: leaving the row brings every fan back")
+	check(b.fan_focus == -1 and b.fan_shown.all(func(f): return not bool(f.dim) and not bool(f.get("exact", false))),
+		"live: leaving the row brings every fan back in its overview shape")
 	var arcs_was: bool = b.arcs_on
 	b.arcs_on = true
 	b._overlay()
 	var all_fans: int = b.fan_shown.size()
 	b.hud.weapon_hover.emit(gun)
 	check(all_fans >= mini(2, fan_n) and b.fan_shown.size() == all_fans and b.fan_shown.filter(func(f): return not bool(f.dim)).size() == 1
-		and b.fan_shown.any(func(f): return int(f.i) == gun and not bool(f.dim)),
-		"live: with firing arcs on, the hovered gun's fan stays bright and the other %d dim, never vanish" % (all_fans - 1))
+		and b.fan_shown.any(func(f): return int(f.i) == gun and not bool(f.dim) and bool(f.get("exact", false)))
+		and b.fan_shown.filter(func(f): return bool(f.get("exact", false))).size() == 1,
+		"live: with firing arcs on, the hovered gun's exact sector stays bright and the other %d overview fans dim, never vanish" % (all_fans - 1))
 	b.hud.weapon_hover.emit(-1)
 	b.arcs_on = arcs_was
 	b._overlay()
@@ -638,7 +783,86 @@ func _check_live_battle() -> void:
 	b.hud.set_phase("player", "", -1.0, {})
 
 	# 9.9: hovering, pinning, planning and the forecasts never touch the rules
-	check(JSON.stringify(b.api.view()) == view_before and int(b.api.R.rng.rng_s) == rng_before and int(b.api.version) == ver_before,
-		"live: none of it changed the rules state, the RNG or the version (RULEBOOK 9.9)")
+	var view_same: bool = JSON.stringify(b.api.view()) == view_before
+	check(view_same and int(b.api.R.rng.rng_s) == rng_before and int(b.api.version) == ver_before,
+		"live: none of it changed the rules state, the RNG or the version (RULEBOOK 9.9) (view %s, rng %d was %d, version %d was %d, phase %s, halted '%s')"
+			% ["same" if view_same else "changed", int(b.api.R.rng.rng_s), rng_before, int(b.api.version), ver_before, str(b.api.phase), str(b.api.halted)])
+	_check_focused_edges(b)
 	b.queue_free()
 	await _frames(3)
+
+
+# ---------------------------------------------------------------- 8. the hovered gun's exact sector against the rules (hybrid)
+
+func _check_focused_edges(b) -> void:
+	var rules = b.api.R
+	# the bearings, every 0.25 degree (the arcs' 0.5 degree edges included), against the rules' own arc tests
+	var off := 0
+	for arc in ["F", "S", "P"]:
+		var plain_span: Array = Battle.focus_span(arc, "lance", false)
+		var wide_span: Array = Battle.focus_span(arc, "lance", true)
+		for i in 1441:
+			var a := -180.0 + 0.25 * i
+			var in_arc: bool = rules._in_arc_angle(a, arc)
+			if (a >= float(plain_span[0]) and a <= float(plain_span[1])) != in_arc:
+				off += 1
+			if (a >= float(wide_span[0]) and a <= float(wide_span[1])) != (in_arc or bool(rules._wide_fixed_arc(a, arc))):
+				off += 1
+	check(off == 0, "focus: the hovered gun's bearings are the rules' arcs, and under Swivel Arc Mounts the wide ones, every 0.25 degree (%d off)" % off)
+	check(Battle.focus_span("F", "turret", true) == Battle.ARC_SPAN["F"] and Battle.focus_span("T", "turret", false) == [-180.0, 180.0]
+		and Battle.focus_span("Q", "lance", false).is_empty(), "focus: a turret mount never widens, an all-round arc covers every bearing")
+	# the outline against every cell centre within 9 hexes: inside exactly when the rules' range and arc tests pass
+	const RNG := 7
+	var two_cls: String = str(rules.TWO_HEX_CLS.keys()[0])
+	var o1: Vector3 = b.board.hex_world(0, 0)
+	var o2: Vector3 = (b.board.hex_world(0, 0) + b.board.hex_world(1, 0)) * 0.5
+	var cases: Array = []
+	for arc in ["F", "S", "P"]:
+		cases.append([arc, false, false])
+		cases.append([arc, false, true])
+		cases.append([arc, true, false])
+	cases.append(["F", true, true])
+	cases.append(["T", false, false])
+	cases.append(["T", true, false])
+	var cells_seen := 0
+	for c in cases:
+		var arc: String = c[0]
+		var two: bool = c[1]
+		var wide: bool = c[2]
+		var span := Battle.focus_span(arc, "lance", wide)
+		var edge: MeshInstance3D = b._focused_edge(RNG, two, span)
+		var key := Vector4(RNG, 1 if two else 0, float(span[0]), float(span[1]))
+		var edges: PackedVector2Array = b._reach_edges[key]
+		var links: PackedInt32Array = b._cell_links(key, edges)
+		var n := edges.size() / 3
+		var poly := PackedVector2Array()
+		var at := 0
+		var steps := 0
+		while steps < n:
+			poly.append(edges[at * 3])
+			at = links[at * 2 + 1]
+			steps += 1
+			if at == 0:
+				break
+		var src := {"q": 0, "r": 0, "facing": 0, "cls": two_cls if two else "Cruiser", "fx": {"chaser": 0.2} if wide else {}}
+		var gun := {"k": "lance", "arc": arc}
+		var wrong := PackedStringArray()
+		var legal_n := 0
+		for q in range(-9, 10):
+			for r in range(-9, 10):
+				if (q == 0 and r == 0) or (two and q == 1 and r == 0):
+					continue
+				var cell := {"q": q, "r": r}
+				var legal: bool = rules.hdist(src, cell) <= RNG and (rules.inArc(src, cell, arc) or rules.chaserArc(src, gun, cell))
+				var p: Vector3 = b.board.hex_world(q, r) - (o2 if two else o1)
+				if Geometry2D.is_point_in_polygon(Vector2(p.x, p.z), poly) != legal:
+					wrong.append("%d,%d" % [q, r])
+				legal_n += 1 if legal else 0
+				cells_seen += 1
+		var drawn: bool = edge.mesh != null and edge.mesh.get_surface_count() == 1
+		check(at == 0 and steps == n and wrong.is_empty() and legal_n > 0 and drawn,
+			"focus %s%s%s range %d: one closed hex-edge outline holds exactly the %d legal cell centres (%s)" % [arc,
+				" two-hex" if two else "", " wide" if wide else "", RNG, legal_n, "off: " + ", ".join(wrong) if not wrong.is_empty() else "0 off"])
+		edge.free()
+	# seven one-hex sectors (360 cells each, the ship's hex left out) and five two-hex ones (359: both its hexes left out)
+	check(cells_seen == 7 * 360 + 5 * 359, "focus: %d cell centres checked against the rules" % cells_seen)

@@ -2,7 +2,6 @@ extends Control
 ## A draw-only ship readout. At rest it shows a team glyph and pips, with no text.
 
 const GS = preload("res://ui/theme/glass_shell.gd")
-const Sections = preload("res://ui/battle/ship_section_state.gd")
 const PANEL := Color(0.064, 0.042, 0.032, 0.96)
 const LOW := Color("#ffab75")
 const LOST := Color("#ffb4a3")
@@ -21,8 +20,6 @@ var state := {}
 var _k := 1.0
 var _zoom := 1.0
 var _cell_widths := PackedFloat32Array()
-var _loss_rows: Array[TextParagraph] = []
-var _font: Font = GS.sheet_body()
 var _medium: Font = GS.sheet_medium()
 var _num: Font = GS.num()
 
@@ -49,7 +46,6 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 		return
 	var parts: Array[Dictionary] = state["sections"]
 	_cell_widths.clear()
-	_loss_rows.clear()
 	var w := _px(352)
 	if not parts.is_empty():
 		for part in parts:
@@ -59,13 +55,8 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 	var h := _row_h(_medium, 19) + _px(6 + 4 + 5 + 6 + 5)
 	if not parts.is_empty():
 		h += _row_h(_medium, 17)
-	for line in Sections.losses(parts):
-		var paragraph := TextParagraph.new()
-		paragraph.width = w - _px(16)
-		paragraph.break_flags = TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-		paragraph.add_string(line, _font, _fs(17))
-		_loss_rows.append(paragraph)
-		h += ceilf(paragraph.get_size().y) + _px(3)
+	# Issue 3999 (R177, from Arm B): no loss sentences under the plate. Each cell names its outage ("LANCE +1 OFF",
+	# "DRIVE HIT"); the sentence with every disabled system is on the pinned card's section tip and the deck's loss tip.
 	size = Vector2(ceilf(w), ceilf(h))
 	queue_redraw()
 
@@ -135,12 +126,6 @@ func _draw() -> void:
 			var col := LOST if part["lost"] else (LOW if fraction < 1.0 else GS.TEXT2)
 			_word(part["cell"], _medium, 17, Vector2(bx, y + _px(7)), cw, col)
 			bx += cw + step_gap
-	y += _px(11)
-	if not parts.is_empty():
-		y += _row_h(_medium, 17)
-	for paragraph in _loss_rows:
-		paragraph.draw(get_canvas_item(), Vector2(x, y), LOST)
-		y += ceilf(paragraph.get_size().y) + _px(3)
 
 
 func _draw_marker() -> void:

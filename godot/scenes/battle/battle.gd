@@ -6285,11 +6285,32 @@ var fan_root: Node3D
 var fan_for := ""
 var fan_key := ""
 var fan_focus := -1                # issue 3999: the hovered weapon row whose fan shows alone (-1: none)
-var fan_shown: Array = []          # issue 3999: the fans drawn last ({i, dim}), for the checks
+var fan_shown: Array = []          # issue 3999: the fans drawn last ({i, dim}; the hovered one adds exact, span, range), for the checks
 var _hover_gun := -1               # issue 3999: the deck weapon row under the pointer (hud weapon_hover)
 const FAN_DIM_ALPHA := 0.16        # issue 3999: the other fans while one weapon row is hovered
 var _fan_edge_mat: StandardMaterial3D   # vertex colours vary by arc, and the material keeps the warm pipeline alive
 const ARC_SPAN := {"F": [-60.5, 60.5], "S": [29.5, 150.5], "P": [-150.5, -29.5]}
+# Issue 3999 (hybrid, from Arm B): Swivel Arc Mounts (fx chaser, rules chaserArc / _wide_fixed_arc) widen a fixed mount:
+# fore to 90 each side, a flank toward the bow only (its aft edge stays). Only the hovered gun's exact sector uses it;
+# the all-guns overview keeps ARC_SPAN.
+const FOCUS_WIDE := {"F": [-90.5, 90.5], "S": [-0.5, 150.5], "P": [-150.5, 0.5]}
+
+
+# Issue 3999: the bearings (fan frame: bow 0, starboard +) a hovered gun may fire on, as the rules test them: its arc
+# (inArc), all round for a turret arc, or the wide arc under Swivel Arc Mounts for a fixed (non-turret) mount. [] when the
+# arc is not one the rules know.
+static func focus_span(arc: String, kind: String, chaser: bool) -> Array:
+	if arc == "T":
+		return [-180.0, 180.0]
+	if not ARC_SPAN.has(arc):
+		return []
+	return FOCUS_WIDE[arc] if chaser and kind != "turret" else ARC_SPAN[arc]
+
+
+# Whether this ship's fixed mounts take the Swivel Arc Mounts' wide arc (a read-only rules read).
+func _chaser(id: String) -> bool:
+	var ru = api.unit(id) if api != null else null
+	return ru != null and api.R.jt(api.R.g(ru.get("fx"), "chaser"))
 
 
 func _make_warm_fan_edge() -> MeshInstance3D:
@@ -6306,15 +6327,20 @@ func _fans(id: String, host: Node3D = null) -> void:
 	var ru = VU.get(id) if id != "" else null
 	var k := ""
 	# Issue 3999: the deck's hovered weapon row (_hover_gun) draws its own fan at full strength and dims the others (or
-	# hides them when the arcs toggle is off). It only counts when that gun is a ready, aimable gun.
+	# hides them when the arcs toggle is off). It only counts when that gun is a ready, aimable gun. The hovered fan is the
+	# exact legal sector (hybrid, from Arm B): every hex the rules let that gun fire on, outlined along the hex edges from the
+	# ship or its ghost (focus_span, _focused_edge); the dimmed overview fans keep their shape.
 	var focus := -1
+	var span: Array = []
 	if ru != null:
 		k = "%s|%d|%d|%d|%s" % [id, int(ru["q"]), int(ru["r"]), int(ru["facing"]), str(host.get_instance_id()) + str(host.position) + str(host.rotation.y) if host != null else ""]
 		for w in ru["weapons"]:
 			k += "1" if w["ready"] else "0"
-			if int(w.get("i", -2)) == _hover_gun and w["ready"] and w["kind"] != "flak" and ARC_SPAN.has(str(w["arc"])):
-				focus = _hover_gun
-		k += "|h%d|%s" % [focus, "a" if arcs_on else ""]
+			if int(w.get("i", -2)) == _hover_gun and w["ready"] and w["kind"] != "flak":
+				span = focus_span(str(w["arc"]), str(w["kind"]), _chaser(id))
+				if not span.is_empty():
+					focus = _hover_gun
+		k += "|h%d|%s|%s" % [focus, "a" if arcs_on else "", str(span)]
 	if k == fan_key:
 		return
 	fan_key = k
@@ -6337,10 +6363,17 @@ func _fans(id: String, host: Node3D = null) -> void:
 	fan_focus = focus
 	for w in order:
 		var arc := str(w["arc"])
-		if not w["ready"] or w["kind"] == "flak" or not ARC_SPAN.has(arc):
+		var hovered := focus >= 0 and int(w.get("i", -1)) == focus
+		if not w["ready"] or w["kind"] == "flak" or (not ARC_SPAN.has(arc) and not hovered):
 			continue
-		var dim := focus >= 0 and int(w.get("i", -1)) != focus
+		var dim := focus >= 0 and not hovered
 		if dim and not arcs_on:
+			continue
+		if hovered:
+			# a gun sharing its overview arc and range never adds that fan dimmed under the exact one
+			done["%s%d" % [arc, int(float(w["range"]) * board.HW + 0.5)]] = true
+			fan_shown.append({"i": focus, "dim": false, "exact": true, "span": span, "range": int(w["range"])})
+			fan_root.add_child(_focused_edge(int(w["range"]), _foot_x(id) > 0.0, span))
 			continue
 		var rad: float = float(w["range"]) * board.HW + 0.5
 		var reach := _cell_reach(_foot_x(id), int(w["range"]))   # R497: the sides stop at the last legal hex
@@ -6468,21 +6501,48 @@ func _cell_reach(foot: float, rng: int) -> Callable:
 var _reach_ckeys := {}   # range -> Array of corner keys, two per outline edge (its start and end)
 
 
-func _cell_outline(rng: int) -> PackedVector2Array:
+# Issue 3999 (hybrid, from Arm B): the hovered gun's exact legal sector, outlined along hex edges. Its cells are every hex
+# within range (from the nearer footprint hex of a two-hex ship) whose centre bears inside span from the footprint centre,
+# the rules' own range and arc tests (hdist, inArc or chaserArc), joined through the ship's own hexes; the stroke runs all
+# round that outline (no wedge clip, so the sides are hex edges too). Traced once per range, footprint and span; each
+# hover only builds the mesh. wave2a_hud_check holds every cell centre against the rules.
+func _focused_edge(rng: int, two: bool, span: Array) -> MeshInstance3D:
+	var key := Vector4(rng, 1 if two else 0, float(span[0]), float(span[1]))
+	if not _reach_edges.has(key):
+		_reach_edges[key] = _cell_outline(rng, two, span, key)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_cell_rim_tris(st, _reach_edges[key], key, -180.0, 180.0, 0.55, Color(EMBER_3D, 0.75), null)
+	return _edge_mesh(st)
+
+
+# two: a two-hex footprint (stern at the grid origin, bow at (1,0), the frame's origin half way); else one hex at the
+# origin. span: the legal bearings in degrees ([] for every bearing, the overview's range outline). focus_key: the cache key
+# a focused outline is kept under (the overview keeps rng).
+func _cell_outline(rng: int, two := true, span := [], focus_key = null) -> PackedVector2Array:
 	var ref := func(h: Vector2i) -> Vector2:   # the fan frame: stern (0,0) and bow (1,0) either side of the origin on +x
 		var p := Vector2(board.HW * (float(h.x) + float(h.y) / 2.0), 1.5 * board.HS * float(h.y))
-		return Vector2(p.x - board.HW * 0.5, p.y)
+		return Vector2(p.x - board.HW * 0.5, p.y) if two else p
+	var inside := func(h: Vector2i) -> bool:
+		if h == Vector2i.ZERO or (two and h == Vector2i(1, 0)):
+			return true   # the ship's own hexes join the sector's sides through the footprint
+		if not (_cell_in(h, rng) if two else _hex_steps(h, Vector2i.ZERO) <= rng):
+			return false
+		if span.is_empty() or float(span[1]) - float(span[0]) >= 360.0:
+			return true   # all round: no bearing test (rad_to_deg(PI) can land a hair past 180 and drop the hexes dead astern)
+		var bearing := rad_to_deg((ref.call(h) as Vector2).angle())
+		return bearing >= float(span[0]) and bearing <= float(span[1])
 	var corner_at := {}
 	var keys: Array = []
 	var out := PackedVector2Array()
 	for q in range(-rng - 1, rng + 3):
 		for r in range(-rng - 1, rng + 2):
 			var h := Vector2i(q, r)
-			if not _cell_in(h, rng):
+			if not inside.call(h):
 				continue
 			for i in 6:
 				var n: Vector2i = h + _CELL_DIRS[i]
-				if _cell_in(n, rng):
+				if inside.call(n):
 					continue
 				for m in [h + _CELL_DIRS[(i + 5) % 6], h + _CELL_DIRS[(i + 1) % 6]]:
 					var trio: Array = [h, n, m]
@@ -6493,8 +6553,9 @@ func _cell_outline(rng: int) -> PackedVector2Array:
 					out.append(corner_at[k])
 					keys.append(k)
 				out.append((ref.call(h) - ref.call(n)).normalized())
-	_reach_ckeys[rng] = keys
-	_reach_links.erase(rng)
+	var key = rng if focus_key == null else focus_key
+	_reach_ckeys[key] = keys
+	_reach_links.erase(key)
 	return out
 
 
@@ -6534,7 +6595,7 @@ static func _clip_wedge(a: Vector2, b: Vector2, lo: float, span: float) -> Array
 var _reach_links := {}   # range -> PackedInt32Array: for edge k, [2k] the edge before it on the outline, [2k + 1] the one after
 
 
-func _cell_links(rng: int, cells: PackedVector2Array) -> PackedInt32Array:
+func _cell_links(rng: Variant, cells: PackedVector2Array) -> PackedInt32Array:   # rng: a range, or a focused outline's key
 	if _reach_links.has(rng):
 		return _reach_links[rng]
 	var keys: Array = _reach_ckeys[rng]   # sol round 6: by grid corner, never by rounded position
@@ -6573,7 +6634,7 @@ static func _clip_half(poly: Array, d: Vector2, side: float) -> Array:
 	return out
 
 
-func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, rng: int, a0: float, a1: float, w: float, c: Color, keep) -> void:
+func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, rng: Variant, a0: float, a1: float, w: float, c: Color, keep) -> void:
 	var full := a1 - a0 >= 300.0
 	var dlo := Vector2(cos(deg_to_rad(a0)), sin(deg_to_rad(a0)))
 	var dhi := Vector2(cos(deg_to_rad(a1)), sin(deg_to_rad(a1)))
@@ -6717,6 +6778,11 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 			for v in [[near - sd, 0.0], [far - sd, 0.5], [far + sd, 0.5], [near - sd, 0.0], [far + sd, 0.5], [near + sd, 0.0]]:
 				st.set_color(Color(col.r, col.g, col.b, v[1] * alpha / 0.75))
 				st.add_vertex(v[0])
+	return _edge_mesh(st)
+
+
+# A fan edge's mesh with the shared additive, unshaded arc material (one material for every fan edge).
+func _edge_mesh(st: SurfaceTool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	if _fan_edge_mat == null:
@@ -7307,9 +7373,11 @@ func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
 	var foot := _pose_foot(u, st)
 	var gkeys: Array = []
 	var world := Vector3.ZERO
+	var cells: Array = []   # each footprint hex's centre, for the spot's screen keep-out (_wave_marks)
 	for h in foot:
 		gkeys.append(board.key(h.q, h.r))
-		world += board.hex_world(int(h.q), int(h.r), 0.6)
+		cells.append(board.hex_world(int(h.q), int(h.r), 0.6))
+		world += cells[-1]
 	var okeys: Array = []
 	for h in u.get("foot", [u]):
 		okeys.append(board.key(h.q, h.r))
@@ -7330,6 +7398,7 @@ func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
 	ex["lethal"] = hp > 0.0 and total * cut >= hp
 	ex["lethal_ids"] = lethal_ids
 	ex["world"] = world / float(maxi(1, foot.size()))
+	ex["cells"] = cells
 	ex["keys"] = gkeys
 	ex["text"] = exposure_text(int(ex.now), int(ex.was))
 	ex["ver"] = int(api.version)
@@ -9879,7 +9948,8 @@ func _plan_text(id: String) -> Dictionary:
 		rows.append("%d more gun%s bear%s %s: click a highlighted enemy to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
-	rows.append("[b]Enter or the Fire button plays it all out.[/b] Backspace steps back, Esc clears the plan.")
+	# Issue 3999 (hybrid, from Arm B): the deck's button reads Confirm plan (issue 3737), so the hint names it.
+	rows.append("[b]Enter or Confirm plan plays it all out.[/b] Backspace steps back, Esc clears the plan.")
 	var turn_only: bool = plan != null and plan.has("rot")
 	var go := ("Turn and fire (Enter)" if turn_only else "Move and fire (Enter)") if moves and guns > 0 else ("Fire %d gun%s (Enter)" % [guns, "" if guns == 1 else "s"] if guns > 0 else ("Turn here (Enter)" if plan != null and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) else "Move here (Enter)"))
 	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
@@ -10594,8 +10664,11 @@ func _process(dt: float) -> void:
 	var ui_us := _live_cpu_start()
 	_board_marks(show_up)
 	if not showcase and hud != null and hud.visible:
-		_ship_plates(get_viewport().get_visible_rect().size, get_viewport().get_mouse_position(), show_up)
+		# Issue 3999 (hybrid): the world marks first, so the pinned card's placement (in _ship_plates) keeps clear of the
+		# planned spot; then the exposure tag takes the room left once the plates and the card are placed.
 		_wave_marks(get_viewport().get_visible_rect().size)
+		_ship_plates(get_viewport().get_visible_rect().size, get_viewport().get_mouse_position(), show_up)
+		hud.place_wave_tag()
 		_step_battle_framing()
 	_live_cpu_end(ui_us, "battle.marks_and_plates")
 	_float_step(dt)
@@ -10778,6 +10851,8 @@ func _wave_marks(vs: Vector2) -> void:
 			var gp := _screen_at(gt.world)
 			if gp.is_finite():
 				m["ghost"] = gp
+				# Issue 3999 (hybrid, from Arm B): the spot's screen keep-out, so the pinned card and the tag stay off it
+				m["ghost_box"] = _spot_screen_box(gt.get("cells", []), gp)
 				if int(gt.now) > 0 or int(gt.was) > 0:
 					m["tag"] = str(gt.text)
 					m["lethal"] = bool(gt.lethal)
@@ -10802,6 +10877,21 @@ func _screen_at(p: Vector3) -> Vector2:
 	if cam == null or cam.is_position_behind(p):
 		return Vector2.INF
 	return cam.unproject_position(p)
+
+
+# Issue 3999 (hybrid): the planned spot on screen: each footprint hex out to its corners (board.HS), and the plan's ghost
+# hull where it stands (its height band can lift it off the hexes). Starts from the spot's centre, so it is never empty.
+func _spot_screen_box(cells: Array, centre: Vector2) -> Rect2:
+	var box := Rect2(centre, Vector2.ZERO)
+	var pts: Array = cells.duplicate()
+	if plan != null and is_instance_valid(ghost) and ghost.visible:
+		pts.append(ghost.global_position)
+	for p: Vector3 in pts:
+		for d in [Vector3.ZERO, Vector3(board.HS, 0, 0), Vector3(-board.HS, 0, 0), Vector3(0, 0, board.HS), Vector3(0, 0, -board.HS)]:
+			var sp := _screen_at(p + d)
+			if sp.is_finite():
+				box = box.expand(sp)
+	return box
 
 
 func _ship_target_box(sv: ShipView, vs: Vector2) -> Rect2:
