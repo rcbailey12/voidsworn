@@ -185,7 +185,7 @@ static var _reach := {}    # not GPU: scene path -> measured horizontal reach at
 static var _outline := {}  # not GPU: scene path -> PackedVector2Array, its mesh boxes' corners and edge points (x, z)
 static var _floor := {}    # not GPU: scene path -> the lowest point of its mesh boxes at unit scale (y)
 static var _fit_cache := {}  # not GPU: path|cells|hex_r|bearing -> Vector2(best bearing, scale)
-static var _painted_cache := {}  # source material id -> [weakref(source), weakref(painted copy)], owns nothing
+static var _painted_cache := {}  # "source material id|read profile" -> [weakref(source), weakref(painted copy)], owns nothing
 
 
 # true when board point `p` (x, z) lies in a pointy-top hex of corner radius `hex_r` centred on any of `cells`
@@ -384,18 +384,12 @@ static func station(size: float, debris_clearance := 0.0, kind := "", with_debri
 		# outpost's damage is its own modelled breach (outpost.py BREACH). Artoo on PR 1998, item 2: a recorded exception.
 		if with_debris and path == T2_PATH and ResourceLoader.exists(T2_DEBRIS_PATH):
 			var debris := _scene_at(T2_DEBRIS_PATH).instantiate() as Node3D
-			debris.name = "station_T2_debris"
+			debris.name = DEBRIS_NAME
 			debris.set_script(load("res://render/station_debris.gd"))
 			t2.add_child(debris)
 			debris.keep_outside(debris_clearance / k)
-		var look = load("res://render/look.gd")
-		var painted := {}
-		for child in t2.find_children("*", "MeshInstance3D", true, false):
-			for i in child.mesh.get_surface_count():
-				var source: Material = child.get_active_material(i)
-				if not painted.has(source):
-					painted[source] = _painted_shared(look, source)
-				child.set_surface_override_material(i, painted[source])
+		# issue 3986: the station and its debris field each take their own scene's read profile (station_look)
+		paint_station(t2)
 		for player in t2.find_children("*", "AnimationPlayer", true, false):
 			var names: PackedStringArray = player.get_animation_list()
 			for anim in names:
@@ -418,12 +412,91 @@ static func station(size: float, debris_clearance := 0.0, kind := "", with_debri
 	return _o1(size, kind)
 
 
-# T2's Directorate finish, one copy per source material shared by every station on the board (Fable on PR 1772, item 3),
-# held weakly like the derelict copies so the cache keeps nothing alive
-static func _painted_shared(look, source: Material) -> Material:
+# Issue 3986 (Neon R547 on fixed_1214_station, #3245, blockers 1 and 2): the look.gd read profile a station scene's own
+# materials take. PR 3684's neutral station (T2 and the outpost) bakes final dark slate and steel tiles, which take the
+# neutral "station" profile; an older Run 3 station (pale cream tiles) keeps the Directorate damper it was tuned under, so
+# a build that still carries one never blows out. A neutral export names its zones past the five legacy families (the
+# split production.py t2_tiles reads too; no export before PR 3684 had such a name), so one T2_painted_<zone> outside them
+# marks the scene neutral. The detached debris is its own scene and is judged alone: debris.py names a neutral rebuild
+# T2_debris_neutral_<zone> (glTF extras station_look = neutral), and a Run 3 field still on disk under a neutral T2 keeps
+# the damper (the neutral profile would lift its pale cream 2.6 times).
+const NEUTRAL_LOOK := "station"
+const LEGACY_LOOK := "hegemony"
+const LEGACY_FAMILIES := ["hgrey", "hpanel", "hmetal", "htrim", "dark"]   # production_finish.py COUPONS
+const PAINTED_PREFIX := "T2_painted_"
+const NEUTRAL_DEBRIS_PREFIX := "T2_debris_neutral_"
+const DEBRIS_NAME := "station_T2_debris"
+
+
+# "station" when `root` (its debris child left out) or, with `debris`, the debris field itself is neutral; else "hegemony"
+static func station_look(root: Node, debris := false) -> String:
+	if root == null:
+		return LEGACY_LOOK
+	for child in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi.mesh == null or (not debris and in_debris(mi, root)):
+			continue
+		for i in mi.mesh.get_surface_count():
+			if neutral_material(mi.get_active_material(i), debris):
+				return NEUTRAL_LOOK
+	return LEGACY_LOOK
+
+
+# true for one neutral station material: a body tile named past the legacy families, a debris tile named by debris.py's
+# neutral rebuild, or either tagged station_look = neutral in its glTF extras. Blender's ".001" copies keep their name.
+static func neutral_material(m: Material, debris := false) -> bool:
+	if m == null:
+		return false
+	var ex = m.get_meta("extras", {})
+	if ex is Dictionary and str((ex as Dictionary).get("station_look", "")) == "neutral":
+		return true
+	var name := m.resource_name.get_slice(".", 0)
+	if debris:
+		return name.begins_with(NEUTRAL_DEBRIS_PREFIX)
+	return name.begins_with(PAINTED_PREFIX) and not name.trim_prefix(PAINTED_PREFIX) in LEGACY_FAMILIES
+
+
+# true when `mi` sits in the station's drifting debris field (under `root`)
+static func in_debris(mi: Node, root: Node) -> bool:
+	var p := mi.get_parent()
+	while p != null and p != root:
+		if p.name == DEBRIS_NAME:
+			return true
+		p = p.get_parent()
+	return false
+
+
+# Dress a station scene in look.gd's finish: its own materials in its profile and its debris field's in the field's own,
+# one painted copy per source material and profile, shared by every station on the board. Records both profiles
+# ("station_look" on the station and on its debris) for the checks and the look bench.
+static func paint_station(t2: Node3D) -> void:
+	var debris := t2.get_node_or_null(DEBRIS_NAME)
+	var body_look := station_look(t2)
+	var debris_look := station_look(debris, true)
+	t2.set_meta("station_look", body_look)
+	if debris != null:
+		debris.set_meta("station_look", debris_look)
+	var look = load("res://render/look.gd")
+	var painted := {}
+	for child in t2.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var profile := debris_look if debris != null and debris.is_ancestor_of(mi) else body_look
+		for i in mi.mesh.get_surface_count():
+			var source: Material = mi.get_active_material(i)
+			var key := "%d|%s" % [source.get_instance_id() if source != null else 0, profile]
+			if not painted.has(key):
+				painted[key] = _painted_shared(look, source, profile)
+			mi.set_surface_override_material(i, painted[key])
+
+
+# The station finish, one copy per source material and read profile shared by every station on the board (Fable on PR
+# 1772, item 3), held weakly like the derelict copies so the cache keeps nothing alive
+static func _painted_shared(look, source: Material, profile := LEGACY_LOOK) -> Material:
 	if source == null:
 		return null
-	var key := source.get_instance_id()
+	var key := "%d|%s" % [source.get_instance_id(), profile]
 	var hit = _painted_cache.get(key)
 	if hit != null and (hit[0] as WeakRef).get_ref() == source:
 		var live = (hit[1] as WeakRef).get_ref()
@@ -432,9 +505,39 @@ static func _painted_shared(look, source: Material) -> Material:
 	for k in _painted_cache.keys():
 		if (_painted_cache[k][0] as WeakRef).get_ref() == null or (_painted_cache[k][1] as WeakRef).get_ref() == null:
 			_painted_cache.erase(k)
-	var made: Material = look.hull(source, "hegemony", true)
+	var made: Material = look.hull(source, profile, true)
 	_painted_cache[key] = [weakref(source), weakref(made)]
 	return made
+
+
+# Issue 3986 (Neon R547, blocker 3): the centre of a placed station's world box (every mesh of its own, the drifting debris
+# left out), so a close camera aims at the station itself. The board lifts the outpost by lift_outpost() and scales every
+# fitted station, which an aim on the hex plane misses (the look bench's cam 26 cropped 85 to 98 percent of the outpost
+# off its top edge). The station's own origin when it has no mesh.
+static func visual_centre(st: Node3D) -> Vector3:
+	var box := AABB()
+	var first := true
+	for child in st.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi.mesh == null or in_debris(mi, st):
+			continue
+		var bb := _world_xf(mi) * mi.get_aabb()
+		box = bb if first else box.merge(bb)
+		first = false
+	return _world_xf(st).origin if first else box.get_center()
+
+
+# a node's world transform, in the tree or not (every Node3D above it, as the engine composes them)
+static func _world_xf(n: Node3D) -> Transform3D:
+	if n.is_inside_tree():
+		return n.global_transform
+	var xf := Transform3D.IDENTITY
+	var p: Node = n
+	while p != null:
+		if p is Node3D:
+			xf = (p as Node3D).transform * xf
+		p = p.get_parent()
+	return xf
 
 
 # the old normalized O1_37 at `size` (the fallback when T2 is not built)
