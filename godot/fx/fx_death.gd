@@ -26,6 +26,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
+const CUT_CACHE := preload("res://fx/fx_death_cut_cache.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 
 const HULL_LAYER := 1
@@ -2269,6 +2270,16 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		cut = CutWork.new()
 		cut.inputs = inputs
 		cut.cover_cut = under_cover and shared_cuts != null   # issue 3038: only the load cover's cuts join the session store
+		if cut.cover_cut and not session_cut_off and not CUT_CACHE.off and not s.dead and not refresh \
+				and s.damage_revision == 0 and live_wounds.is_empty() and death_poses.is_empty() and not has_labels \
+				and not CUT_CACHE.algorithm().is_empty():
+			# Keep exact surface poses on disk, including the sub-grid changes tolerated by the RAM key.
+			var poses: Array = []
+			for sd: Dictionary in surfs:
+				poses.append([sd.xf, sd.get("anchor")])
+			cut.disk_snapshot = [CUT_CACHE.algorithm(), PROXY.enabled(), _cut_key(inputs), poses,
+				s.hull.seams, s.hull.machines, s.hull.destruct_v2, cause]
+			cut.disk_mats = _cut_mats(inputs)
 		# Load cover can share cut arrays across ships. Live cuts own their meshes so each wreck can paint its own surfaces.
 		# Issue 3212: headless bot runs overlap retired cuts with the next battle's main-thread mesh builds on Godot's
 		# non-thread-safe dummy MeshStorage RID_Owner (same dummy limit fx_breach.gd documents); keep mesh upload on main there.
@@ -2347,6 +2358,9 @@ class CutWork extends RefCounted:
 	var inputs: Dictionary
 	var build_live_meshes := false
 	var cover_cut := false   # issue 3038: made by the load cover's hull prep (precompute under_cover with shared_cuts)
+	var disk_snapshot: Array = []
+	var disk_mats: Array = []
+	var disk_hit := false
 	var use_helpers := true
 	var split_route := "cut"
 	var proxy_surfaces_cut := 0   # issue 3080: dense surfaces cut with PROXY.plan_pieces
@@ -2460,6 +2474,17 @@ class CutAbort extends RefCounted:
 
 static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 	var job := work.inputs
+	var disk_key := ""
+	if not work.disk_snapshot.is_empty() and not abort.cancelled():
+		disk_key = CUT_CACHE.key_for(work.disk_snapshot)
+		var entry := CUT_CACHE.read_cut(disk_key, job, work.disk_mats.size())
+		if not entry.is_empty():
+			var rebound: Variant = _swap_piece_mats(entry.pieces, work.disk_mats, false)
+			if rebound is Array:
+				work.proxy_surfaces_cut = int(entry.proxy)
+				work.disk_hit = true
+				abort.publish_base(work, rebound, [] as Array[ArrayMesh])
+				return
 	var tc := Time.get_ticks_usec()
 	work.set_stage("cut")
 	if job.has("wreck_skin"):
@@ -2550,6 +2575,10 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 					return
 				meshes[i] = mesh
 	abort.publish_lods(work, lods, meshes, Time.get_ticks_usec() - tm)
+	if not disk_key.is_empty() and not abort.cancelled():
+		var indexed: Variant = _swap_piece_mats(pieces, work.disk_mats, true)
+		if indexed is Array:
+			CUT_CACHE.write_cut(disk_key, indexed, work.proxy_surfaces_cut)
 
 
 # When the cut is done, upload the pieces' meshes while the battle is quiet, so the break-up itself only shows them
@@ -2591,6 +2620,7 @@ static func finish_precompute(fx, s) -> bool:
 			pieces.append(piece.duplicate())
 		job["out"] = pieces
 		job["partitioned"] = not pieces.is_empty()
+		job["disk_cut"] = cut.disk_hit
 		job["cut_ready_at"] = fx.now
 		job["split_route"] = cut.split_route
 		job["proxy_surfaces_cut"] = cut.proxy_surfaces_cut

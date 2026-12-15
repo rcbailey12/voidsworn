@@ -545,6 +545,8 @@ func encounter_nodes() -> Array:
 # and the per-battle state is as setup left it. Call after encounter_nodes are freed (battle.gd reset_encounter).
 func reset_encounter() -> void:
 	_drop_encounter(0)
+	warmed_new = false
+	warm_counts.clear()
 	cut_abort = DEATH.CutAbort.new()
 	closed = false
 	stage_parked = false
@@ -2389,7 +2391,7 @@ func _build_death_pieces(deadline := -1) -> void:
 		if calls == 0:
 			return
 		# A repeat cut on the warmed stage can use the cover's time budget. Cold and live cuts keep their old slices.
-		var cached_cut: bool = defer_initial_cuts and warmed and bool(entry[1].get("session_cut", false))
+		var cached_cut: bool = defer_initial_cuts and _shared_warm and bool(entry[1].get("session_cut", false))
 		var piece_deadline := deadline
 		if calls > 0 and not cached_cut:
 			calls -= 1
@@ -2648,6 +2650,9 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	if root.has_method("set_thrust_spark_sink"):
 		root.set_thrust_spark_sink(_thrust_spark)
 	s.set_meta("cut_class", String(info.get("cls", "")))
+	if stage_hull_stock:
+		var roster: Dictionary = root.u if root is SHIP_VIEW else info
+		s.set_meta("warm_weapons", roster.get("weapons", []))
 	# Issue 462 (deaths_and_hits.md): a cruiser parts into two halves, a capital into three pieces.
 	s.set_meta("death_cut_count", 2 if s.death_tier == "capital" else 1)
 	ships[id] = s
@@ -2673,7 +2678,7 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 				var t_c := Time.get_ticks_usec()
 				DEATH.precompute(self, s)
 				pend("cut_first", t_c))
-	if warmed and DisplayServer.get_name() != "headless":
+	if _shared_warm and DisplayServer.get_name() != "headless":
 		warm_arrival.call_deferred(s)
 
 
@@ -2755,7 +2760,17 @@ func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
 # Issue 1232: a ship that arrives after the battle's warm-up (a reinforcement) draws its hull once with the death
 # overlays and its cuttable surface, so its first death never builds them in the kill frame. A hull already warmed this
 # battle costs nothing. Drawn a thousandth of its size in front of the camera for two frames: never seen.
-var warmed := false
+var _shared_warm := false
+# Battle._stage_warm_known reads this after arrivals, before it chooses cut_hold and
+# LoadScreen.settle(4, 0). Even a refit on the same hull must veto that shortcut.
+var warmed: bool:
+	get:
+		return _shared_warm and (not stage_hull_stock or _warm_delta().is_empty())
+	set(value):
+		_shared_warm = value
+var warmed_new := false
+var warm_counts := {}
+var _stage_warmed := {}   # signatures only, never the ships or their materials
 var _warm_seen := {}
 var _arrival_cuts := 0
 
@@ -3155,6 +3170,99 @@ func particles_emitted() -> int:
 
 # ---------------------------------------------------------------- shader warm-up (API.md 1)
 
+# Values are current ship ids, used only until this warm-up finishes. Ignore individual
+# ship ids, slot order, cooldowns and paint instances when comparing pipeline inputs.
+func _warm_delta() -> Dictionary:
+	var todo := {}
+	for s: SHIP in ships.values():
+		var formats := PackedInt64Array()
+		for part in s.meshes:
+			if not is_instance_valid(part) or not part is MeshInstance3D: continue
+			var mesh := (part as MeshInstance3D).mesh
+			if mesh == null: continue
+			formats.append(mesh.get_surface_count())
+			for i in mesh.get_surface_count():
+				formats.append(mesh.surface_get_format(i) if mesh is ArrayMesh else 0)
+		var keys := [["hull", s.stage_asset_key, s.hull.code, s.get_meta("cut_class", ""), s.faction, quality, s.meshes.size(), formats],
+			["faction", s.faction]]
+		for weapon: Dictionary in s.get_meta("warm_weapons", []):
+			keys.append(["weapon", s.faction, str(weapon.get("kind", "")), str(weapon.get("id", ""))])
+		for key: Array in keys:
+			if not _stage_warmed.has(key):
+				todo.get_or_add(key, s.id)
+	return todo
+
+
+func _warm_weapons(todo: Dictionary) -> void:
+	# Shared streak, beam, atlas and W2 round pipelines draw once in the full pass.
+	# Resolve only new weapon recipes against that stock. No live volleys or RNG.
+	for key: Array in todo:
+		if key[0] != "weapon": continue
+		var look := WEAP.look_of(key[2], key[3], key[1])
+		WEAP.weapon_force(key[3])
+		var filename := WEAP.w2_round_file(look, key[1])
+		if not filename.is_empty():
+			WEAP._load_w2_glb(self, filename)
+
+
+func _warm_delta_draws(tmp: Node3D, todo: Dictionary) -> void:
+	var seen := {}
+	var hk := 0
+	var slot := 0
+	var kits := WEAP.munition_kits()
+	for key: Array in todo:
+		if key[0] == "hull":
+			var ship: SHIP = ships.get(todo[key])
+			if ship != null:
+				hk = _warm_hull_meshes(tmp, ship, seen, hk)
+				if warmup_batch > 0:
+					await get_tree().process_frame
+					if _parked(): return
+		elif key[0] == "faction":
+			# Same lit and dark nozzle variants as warm_munitions. Its common
+			# strip, craft trail and the other factions already drew on this stage.
+			var faction: String = key[1]
+			for kind: String in kits.get(faction, []):
+				for dark in [false, true]:
+					var body := WEAP._kit_body(self, kind, faction)
+					if body == null: continue
+					if dark:
+						for row in body.get_meta("nozzles", []):
+							(row[0] as MeshInstance3D).set_surface_override_material(int(row[1]), row[3])
+					body.position = Vector3(-6.0 + slot * 1.5, -3.0, 0.0) * unit
+					body.scale = Vector3.ONE * unit
+					tmp.add_child(body)
+					slot += 1
+	# prepare_battle_hulls has fitted this roster's pilot cards. A new faction
+	# can introduce an additive shader. Multiple cards often share one shader.
+	var cards: Array = dstate.get("pilot_cards", [])
+	for card: ShaderMaterial in cards:
+		var id := card.shader.get_instance_id()
+		if _warm_seen.has(id) or seen.has(id): continue
+		seen[id] = true
+		var draw := MeshInstance3D.new()
+		draw.mesh = pictures().quad
+		draw.material_override = card
+		card.set_shader_parameter("born", now)
+		draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tmp.add_child(draw)
+
+
+func _warm_delta_stock(todo: Dictionary) -> void:
+	var kits := WEAP.munition_kits()
+	for key: Array in todo:
+		if key[0] != "faction": continue
+		var faction: String = key[1]
+		var kinds: Array = kits.get(faction, []).duplicate() if not WEAP._old_casing else []
+		if faction == "ithar" and not kinds.has("star"):
+			kinds.append("star")
+		for kind: String in kinds:
+			if kind != "star" and (dstate.get("munition_%s_%s" % [faction, kind], []) as Array).is_empty(): continue
+			WEAP._warm_projectile_stock(self, kind, faction, 4 if kind == "rockets" else 1)
+			if warmup_batch > 0:
+				await RenderingServer.frame_post_draw
+				if _parked(): return
+
 func _warm_hull_adapters() -> void:
 	# The temporary PBR adapter is queried for uniforms at death too. Keep its
 	# shader alive so that query never recompiles it for each new ship.
@@ -3184,6 +3292,12 @@ func _warm_fragment_finish(at: Vector3, t: float, color: Color) -> void:
 func warmup(cam: Camera3D, frames := 4) -> void:
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return
+	var todo := _warm_delta() if stage_hull_stock else {}
+	var partial := stage_hull_stock and _shared_warm
+	warmed_new = false
+	warm_counts.clear()
+	if partial and todo.is_empty():
+		return
 	# Issue 376: rebuilds under the load cover are expected. Start the late watch
 	# once the warm objects have drawn.
 	HULL.pause_late_watch()
@@ -3191,6 +3305,19 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	# watcher apply the nebula's fog policy before deriving shaders from that paint.
 	await get_tree().process_frame
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
+		return
+	_warm_weapons(todo)
+	if partial:
+		var delta := Node3D.new()
+		delta.name = "fx_warm_delta"
+		delta.position = global_transform.affine_inverse() * (cam.global_transform * Vector3(0, 0, -30.0 * unit))
+		if warmup_batch > 0:
+			_warm_off_tree = delta
+		else:
+			add_child(delta)
+		await _warm_delta_draws(delta, todo)
+		if _parked(): return
+		await _finish_warmup(delta, frames, todo, true)
 		return
 	_warm_hull_adapters()
 	LW_BOOK.warm_request(self)   # issue 3123: load weapon layer atlases in background during warm-up
@@ -3443,7 +3570,11 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		DEATH.spawn_debris(self, deep + Vector3(10, 0, 0), Vector3.ZERO, 3, 0.2 * unit)
 		rng.state = rng_keep
 		get_tree().create_timer(0.5).timeout.connect(_settle_warm_debris.bind(weakref(rb), deep.y * 0.5))
-	if warmup_batch <= 0:
+	await _finish_warmup(tmp, frames, todo, false)
+
+
+func _finish_warmup(tmp: Node3D, frames: int, todo: Dictionary, partial: bool) -> void:
+	if warmup_batch <= 0 and not partial:
 		WEAP.warm_craft_trail(self, tmp)
 		dstate["warm_munitions"] = WEAP.warm_munitions(self, tmp)   # issue 1528: the first salvo's body, materials and trail
 	# Issue 1434 (PC run 1: cover frames of 2 to 9 s): every warm mesh drew its first frame together, so all their
@@ -3472,8 +3603,9 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		add_child(tmp)
 		_warm_off_tree = null
 		# these two read the warm root's place in the world, so they come once it is in the tree (a few meshes)
-		WEAP.warm_craft_trail(self, tmp)
-		dstate["warm_munitions"] = WEAP.warm_munitions(self, tmp)   # issue 1528: the first salvo's body, materials and trail
+		if not partial:
+			WEAP.warm_craft_trail(self, tmp)
+			dstate["warm_munitions"] = WEAP.warm_munitions(self, tmp)
 		for i in parked.size():
 			if is_instance_valid(parked[i][0]) and is_instance_valid(parked[i][1]):
 				(parked[i][1] as Node).add_child(parked[i][0])
@@ -3485,7 +3617,10 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 						tmp.queue_free()
 					return
 		_free_warm_parked()   # a parent gone meanwhile left its mesh out of the tree: free it here
-	await WEAP.warm_projectile_stock(self)
+	if partial:
+		await _warm_delta_stock(todo)
+	else:
+		await WEAP.warm_projectile_stock(self)
 	if _parked():
 		if is_instance_valid(tmp):
 			tmp.queue_free()
@@ -3499,7 +3634,13 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	if not is_instance_valid(tmp):
 		HULL.start_late_watch()
 		return
+	for key: Array in todo:
+		_stage_warmed[key] = true
+		warm_counts[key[0]] = int(warm_counts.get(key[0], 0)) + 1
+	for card: ShaderMaterial in dstate.get("pilot_cards", []):
+		_warm_seen[card.shader.get_instance_id()] = true
 	warmed = true
+	warmed_new = true
 	tmp.queue_free()
 	if prep_running:
 		_late_watch_after_prep = true   # issue 3038: the hull prep's held cuts still install; it starts the watch at its end
