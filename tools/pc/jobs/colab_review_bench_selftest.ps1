@@ -34,6 +34,9 @@ shared = pc / "build/godot"
 bat = repo / "tools/pc/jobs/colab_review_bench.bat"
 kit = Path("tools/blender/kits/hegemony_station")
 scene = Path("gen/ships/station_T2_debris.scn")
+manifests = ("gen/manifest.json", "assets/ships/manifest.json")
+archived = ("assets/ships/a4_props.gd", "assets/ships/detail/grain.png", "gen/ships/manifest.json")
+stale = ("old.gd", "old.gd.uid", "test/old_test.gd", "test/data.json")
 blender = pc / "Blender Fixture/blender.exe"
 mode, *args = sys.argv[1:]
 
@@ -92,6 +95,14 @@ def capture():
     runtime = os.environ["RUNTIME"]
     assert args == [runtime, "none"] and os.environ["CRB_STATION_DEBRIS"] == "1"
     assert (root / "checked").is_file()
+    fleet = Path(os.environ["LB_SHIPS"])
+    for name in archived:
+        assert (fleet / name).read_bytes() == (root / "origin/godot" / name).read_bytes(), name
+    for name in manifests:
+        assert (fleet / name).read_bytes() == (shared / name).read_bytes(), name
+    for name in (*stale, "test"):
+        assert not (fleet / "assets/ships" / name).exists(), name
+    assert (fleet / "assets/ships/Other/Other.glb").read_text() == "installed"
     home = Path(os.environ["LB_HOME"])
     (home / ".voidsworn-run-active").touch()
     owner = uuid.uuid4().hex
@@ -143,8 +154,11 @@ if ($env:FAIL_RELAY) { exit 23 }
 Copy-Item -LiteralPath $Folder -Destination (Join-Path $env:USERPROFILE 'relay') -Recurse -ErrorAction Stop
 Write-Output "RELAY2 OK pc-out-$Job $('a' * 40) 14"
 """)
-    for name in ("gen/manifest.json", "assets/ships/manifest.json", scene):
+    for name in (*manifests, *archived, scene):
         put(shared / name, "old")
+    for name in stale:
+        put(shared / "assets/ships" / name, "stale")
+    put(shared / "assets/ships/Other/Other.glb", "installed")
     for code in review.STATION_CODES:
         put(shared / f"assets/ships/{code}/{code}.glb", "old")
     original = tree(shared)
@@ -173,6 +187,8 @@ assert not (base / "godot").exists()
     git("checkout", "-qb", "pr")
     for name in (recipe, sheet, verifier, "godot/project.godot"):
         put(source / name, "runtime")
+    for name in (*manifests, *archived):
+        put(source / "godot" / name, "runtime")
     for name in ("install.gd", "outpost_install.gd", "debris.py", "debris_install.gd", "debris_check.gd", "inspect.gd"):
         put(source / kit / name, "runtime")
     git("add", ".")
@@ -210,6 +226,7 @@ assert not (base / "godot").exists()
         assert not (root / "checked").exists()
     print("PASS invalid and absent runtime commits, ship debris flag, missing Blender and both hash mismatches rejected")
     bench(words, "exited 23", FAIL_RELAY="1")
+    print("PASS station kept archived runtime files, excluded shared scripts and tests, and loaded both fleet manifests")
     home, = (p for p in (pc / "_ephemeral/colab_review").glob("bench-*") if p.is_dir())
     plan = bake.read(home / "plan.json")
     receipt = bake.read(home / "review_receipt.json")
