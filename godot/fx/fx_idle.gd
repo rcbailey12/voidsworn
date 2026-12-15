@@ -485,11 +485,17 @@ static func build(fx, parent: Node3D, h, faction: String, fac: Dictionary, seed_
 	var holder := Node3D.new()
 	holder.name = "fx_idle"
 	parent.add_child(holder)
+	var material := lamp_material(fx)
+	b.build(material, holder, "fx_idle_sprites")
+	return {"node": holder, "mat": material, "rows": r, "motion": String(motion_of(faction)["name"]),
+		"layers": LAYERS_PER_SPOT, "particles": b.particle_count}
+
+
+# Both looping fixtures and one-shot mount repairs use the faction's baked optical profile.
+static func lamp_material(fx) -> ShaderMaterial:
 	var material: ShaderMaterial = fx.mat(SH.IDLE_MOTION, 1)
 	material.set_shader_parameter("lamp_atlas", load(LAMP_ATLAS_PATH))
 	material.set_shader_parameter("lamp_thick", load(LAMP_THICK_PATH))
 	material.set_shader_parameter("heat_atlas", load(HEAT_ATLAS_PATH))
 	material.set_shader_parameter("ring_atlas", load(RING_ATLAS_PATH))
-	b.build(material, holder, "fx_idle_sprites")
-	return {"node": holder, "mat": material, "rows": r, "motion": String(motion_of(faction)["name"]),
-		"layers": LAYERS_PER_SPOT, "particles": b.particle_count}
+	return material

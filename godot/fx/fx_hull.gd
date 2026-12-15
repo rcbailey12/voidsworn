@@ -3881,7 +3881,8 @@ func jam_turret(k: int, yaw: float, droop: float, now: float, deep := false) -> 
 		for pt in points.get("gun", []):
 			if int(pt.get("tur", -1)) == k:
 				var mouth: Vector3 = pt["lp"]
-				droop = minf(droop, clampf(rad_to_deg(atan2(mouth.y, -mouth.z)), 10.0, 16.0))
+				if mouth.z < -1e-4:
+					droop = minf(droop, clampf(rad_to_deg(atan2(mouth.y, -mouth.z)), 10.0, 16.0))
 		t.erase("level_at")
 		t.erase("level_from")
 	if not bool(t["full"]):

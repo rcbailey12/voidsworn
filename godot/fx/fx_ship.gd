@@ -3984,16 +3984,23 @@ func _jam_weapon(k: int, h: int, now: float) -> void:
 	hull.jam_turret(k, hull.turret_yaw(k, now) + off, droop, now, deep)
 
 
-# Ring 2 has a smooth sine envelope. An explicit phase keeps the shared shot stream untouched.
-func _recovery_pulse(fx, p: Vector3, generator := false) -> void:
+# One pulse of the faction's baked lamp core, attached to the restored mount. Period zero disables looping.
+func _recovery_pulse(fx, p: Vector3) -> void:
 	var col: Color = fac["damage_glow"]
-	if generator and fac.get("shield") is Color and faction not in ["deathless", "chorus"]:
-		col = fac["shield"]
-	var size: float = hull.L * (0.30 if generator else 0.15)
-	var soft: bool = fx.reduce_flashing
-	fx.ring(to_world(p), dir_world(Vector3.UP), fx.now, 1.2 if soft else 0.75, col,
-		0.85 if soft else 1.6, size * (1.0 if _reduce_motion() else 0.35), size, 2,
-		0.0, 0.0, 24.0 if generator else 16.0, float(posmod(_seed, 997)) / 997.0)
+	var size: float = hull.L * 0.15
+	var still := _reduce_motion()
+	var life := 1.2 if fx.reduce_flashing else 0.75
+	var bright := 0.85 if fx.reduce_flashing else 1.6
+	var phase := float(posmod(_seed, 997)) / 997.0
+	var batch := POOLS.Batch.new()
+	batch.add(POOLS.quad_shape(), POOLS.pack(Vector4(p.x, p.y, p.z, fx.now),
+		Vector4(0, 1, 0, life), Vector4(col.r, col.g, col.b, bright),
+		Vector4(size if still else size * 0.35, size, 0, phase),
+		Vector4(0, IDLE.STYLE_ID.get(faction, 0), 1 if still else 0, 0)))
+	var pulse := batch.build(IDLE.lamp_material(fx), _dmg_root, "fx_recovery")
+	fx.later(fx.now + life, func l_end_recovery() -> void:
+		if is_instance_valid(pulse):
+			pulse.queue_free())
 
 
 func _refresh_capability(fx) -> void:
@@ -4083,8 +4090,7 @@ func _refresh_capability(fx) -> void:
 			_cue(fx, "dmg_shield_burnout", root.global_position)
 			_gen_loud_at = fx.now
 		elif working_fleet and not g and not dead:
-			var mid: Dictionary = hull.site_sample(HULL.SEC_MID, _seed, Vector2(0.1, 1.1), 2.5)
-			_recovery_pulse(fx, mid.get("p", hull.c + Vector3.UP * hull.H * 0.5), true)
+			_regen(fx)
 			_wlog(["gen_restored", 1, fx.now])
 		gen_down = g
 		_gen_next = fx.now + 0.15   # the generator's first crackle comes right as it goes

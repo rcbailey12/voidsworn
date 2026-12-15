@@ -161,7 +161,38 @@ func _damage(s) -> void:
 	_check(fx.rng.state == before, "lamp rebuild RNG")
 
 
-func _cycle(faction: String, enabled: bool) -> Array:
+func _check_pulses(s, expected: int, soft: bool, still: bool) -> void:
+	var pulses := []
+	for node in s._dmg_root.get_children():
+		if not node is MeshInstance3D or not node.material_override is ShaderMaterial:
+			continue
+		var mat: ShaderMaterial = node.material_override
+		if mat.shader == null or mat.shader.code != IDLE.SH.IDLE_MOTION:
+			continue
+		pulses.append(node)
+		var atlas = mat.get_shader_parameter("lamp_atlas")
+		_check(atlas is Texture2D and atlas.resource_path == IDLE.LAMP_ATLAS_PATH, "authored energy core atlas")
+		var data: Array = node.mesh.surface_get_arrays(0)
+		var timing: Vector2 = data[Mesh.ARRAY_TEX_UV][0]
+		var life: float = data[Mesh.ARRAY_CUSTOM1][3]
+		var tint: PackedFloat32Array = data[Mesh.ARRAY_CUSTOM2]
+		var size: PackedFloat32Array = data[Mesh.ARRAY_CUSTOM3]
+		_check(timing == Vector2(0, IDLE.STYLE_ID[s.faction]), "one-shot faction profile")
+		_check(life >= 0.5 and tint[3] < FX.FLASH_I, "recovery comfort limits")
+		_check((life > 1.0) == soft and (tint[3] < 1.0) == soft, "reduce flashing softens recovery")
+		_check((size[0] == size[1]) == still, "reduce motion holds recovery size")
+		if s.faction == "deathless":
+			_check(tint[2] > tint[0] and tint[0] > tint[1], "violet only")
+		if s.faction == "chorus":
+			_check(tint[1] > tint[0] and tint[0] > tint[2], "organic pulse")
+	_check(pulses.size() == expected, "authored recovery pulses: %d expected %d" % [pulses.size(), expected])
+	fx.now += 1.25
+	fx._run_later()
+	for pulse in pulses:
+		_check(pulse.is_queued_for_deletion(), "one-shot recovery retired")
+
+
+func _cycle(faction: String, enabled: bool, soft := false, still := false) -> Array:
 	OS.set_environment(SWITCH, "1" if enabled else "0")
 	fx.rng.seed = 4004
 	var s = _ship(faction)
@@ -186,6 +217,8 @@ func _cycle(faction: String, enabled: bool) -> Array:
 	_check(absf(t.yaw) >= (22.0 if enabled else 12.0), "off-axis jam")
 	var rings: int = fx.pools.rng.emitted
 	var streaks: int = fx.pools.stk.emitted
+	fx.reduce_flashing = soft
+	s.root.calm = still
 	fx.now += 0.55
 	s.sync(fx, on)
 	s.sync(fx, on)
@@ -193,14 +226,10 @@ func _cycle(faction: String, enabled: bool) -> Array:
 	s.hull.turret_step(fx.now + 2.0)
 	_check(not t.has("jam") and t.node.transform.is_equal_approx(t.rest), "returns to rest")
 	_check(s.working_fleet_state() == init, "mounts, drive and lamps reset")
-	_check(fx.pools.rng.emitted - rings == (2 if enabled else 0) and fx.pools.stk.emitted == streaks, "one pulse per slot, no sparks")
-	if enabled:
-		var packet: PackedFloat32Array = fx.pools.rng.last_packet
-		_check(packet[15] < FX.FLASH_I and packet[11] >= 0.5, "soft ring")
-		if faction == "deathless":
-			_check(packet[14] > packet[12] and packet[12] > packet[13], "violet only")
-		if faction == "chorus":
-			_check(packet[13] > packet[12] and packet[12] > packet[14], "organic pulse")
+	_check(fx.pools.rng.emitted == rings and fx.pools.stk.emitted == streaks, "slot recovery: no SOFT_POP rings or sparks")
+	_check_pulses(s, 2 if enabled else 0, soft, still)
+	fx.reduce_flashing = false
+	s.root.calm = false
 	s.sync(fx, {"weapons": [], "shieldOff": true, "sec": {"eng": {"hp": 30, "max": 100}}})
 	s.flush_damage(fx)
 	trace.append(fx.rng.state)
@@ -208,8 +237,10 @@ func _cycle(faction: String, enabled: bool) -> Array:
 	if enabled:
 		_lamps(s, [1, 1 if s.shielded else 0, 0])
 	fx.reduce_flashing = true
+	rings = fx.pools.rng.emitted
 	s.sync(fx, on)
 	s.flush_damage(fx)
+	_check(fx.pools.rng.emitted == rings, "generator recovery: no SOFT_POP rings")
 	trace.append(fx.rng.state)
 	_check(not s.gen_down and s.eng_tier == 0 and s.dead_nozzles.is_empty(), "drive and generator restored")
 	var beats := []
@@ -220,8 +251,8 @@ func _cycle(faction: String, enabled: bool) -> Array:
 	if s.shielded:
 		want.append(["gen_restored", 1])
 		if enabled:
-			var p: PackedFloat32Array = fx.pools.rng.last_packet
-			_check(p[11] > 1.0 and p[15] < 1.0, "soft generator pulse")
+			_check(s._shield_mat.get_shader_parameter("regen_t") == fx.now and s._shield_until >= fx.now + 1.0,
+				"authored shield regeneration sweep")
 	want.append(["eng_recovered", 0])
 	_check(beats == (want if enabled else []), "transition beats " + str(beats))
 	fx.reduce_flashing = false
@@ -308,11 +339,18 @@ func _run() -> void:
 	_check(arrival[0] == _arrival({"scars": 8, "scarKinds": []}, true, 3)[0], "fallback RNG")
 	for faction in ["voidsworn", "hegemony", "corsair", "ithar", "chorus", "deathless"]:
 		var legacy := _cycle(faction, false)
-		var live := _cycle(faction, true)
-		_check(live == legacy, faction + " RNG across registration, loss and repair")
+		for soft in [false, true]:
+			for still in [false, true]:
+				var live := _cycle(faction, true, soft, still)
+				_check(live == legacy, faction + " RNG across registration, loss and repair")
 		var s = _ship(faction)
 		_comfort_matrix(s)
 		_damage(s)
+		# Only the forward muzzle can limit the droop. Degenerate and rearward markers add no clearance data.
+		s.hull.points.gun.append({"tur": 0, "lp": Vector3.ZERO})
+		s.hull.points.gun.append({"tur": 0, "lp": Vector3(0, -1, 1)})
+		s.hull.jam_turret(0, 25.0, 15.0, fx.now, true)
+		_check(s.hull.turrets[0].jam.droop == 15.0, "ignore non-forward muzzle markers")
 		_remove(s)
 		_check(fx.flash_log.is_empty(), faction + " zero counted flashes")
 	battle.free()
