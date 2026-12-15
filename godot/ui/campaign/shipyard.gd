@@ -2165,17 +2165,7 @@ class DeltaMark extends Control:
 		queue_redraw()
 
 	func _draw() -> void:
-		var c := size * 0.5
-		var h := minf(size.x, size.y) * 0.42
-		var s := -1.0 if up else 1.0
-		var tri := PackedVector2Array([c + Vector2(0.0, s * h), c + Vector2(h, -s * h * 0.78), c + Vector2(-h, -s * h * 0.78)])
-		var edge := tri.duplicate()
-		edge.append(tri[0])
-		if better:
-			draw_colored_polygon(tri, T3.colour(&"act"))
-			draw_polyline(edge, GS.INK, maxf(1.0, k), true)
-		else:
-			draw_polyline(edge, T3.colour(&"edge_lit"), T3.wave_stroke(k), true)
+		T3.draw_delta(self, size * 0.5, up, better, k, minf(size.x, size.y) / maxf(k, 0.01))
 
 
 # Draws over a level gauge's recessed cells: the used part in steel (T3.draw_fill), cells an order would take lit ember,

@@ -1160,7 +1160,12 @@ static func draw_threat_arc(ci: CanvasItem, a: Vector2, b: Vector2, col: Color, 
 # ---------------------------------------------------------------- Wave 2B additions (issue 4000)
 # draw_hatch_poly(ci, poly, col, k)   draw_hatch's stripes clipped to any polygon (an arc sector, a lane cut-off, a lost
 #                                     region), on the same screen anchor, so a rect hatch and a polygon hatch meet as one
-#                                     pattern. Additive: nothing above changes.
+#                                     pattern.
+# draw_delta(ci, centre, up, better, k) the gain/loss shape on a changed figure: a triangle whose apex points the way the
+#                                     number moves, solid ember with an ink edge when the change is better, a hollow
+#                                     steel outline when worse (shape and colour together, never colour alone). Shared
+#                                     by any screen that shows a before and after (Shipyard, Debrief, map rewards).
+# Additive: nothing above changes.
 static func draw_hatch_poly(ci: CanvasItem, poly: PackedVector2Array, col: Color, k: float, gap := HATCH_GAP,
 		width := WAVE_STROKE) -> void:
 	if poly.size() < 3:
@@ -1183,3 +1188,17 @@ static func draw_hatch_poly(ci: CanvasItem, poly: PackedVector2Array, col: Color
 			if seg.size() >= 2:
 				ci.draw_polyline(seg, col, w, true)
 		c += step
+
+
+static func draw_delta(ci: CanvasItem, centre: Vector2, up: bool, better: bool, k: float, size := MARK_SIZE) -> void:
+	var h := size * k * 0.42
+	var s := -1.0 if up else 1.0
+	var tri := PackedVector2Array([centre + Vector2(0.0, s * h), centre + Vector2(h, -s * h * 0.78),
+		centre + Vector2(-h, -s * h * 0.78)])
+	var edge := tri.duplicate()
+	edge.append(tri[0])
+	if better:
+		ci.draw_colored_polygon(tri, colour(&"act"))
+		ci.draw_polyline(edge, GS.INK, maxf(1.0, k), true)
+	else:
+		ci.draw_polyline(edge, colour(&"edge_lit"), wave_stroke(k), true)
