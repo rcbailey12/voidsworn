@@ -252,10 +252,15 @@ func lookahead(id: String) -> Dictionary:
 	if routes.is_empty(): return {}
 	var pos = C.RUN.get("pos")
 	var lanes := {}
+	var keep := descendants(id)
 	var repair := false
+	for did in keep:
+		var dn = by.get(did)
+		if dn != null and str(dn["type"]) != "boss" and not C.jt(dn.get("done")) and is_repair(dn):
+			repair = true
+			break
 	for r in routes:
 		r["nem"] = nem_walk(r["path"])
-		if bool(r["st"]["repair_before_boss"]): repair = true
 		var p: Array = ([pos] + r["path"]) if pos != null else r["path"]
 		for i in range(p.size() - 1): lanes[str(p[i]) + ">" + str(p[i + 1])] = true
 	var walk: Dictionary = routes[0]["nem"]
@@ -266,7 +271,7 @@ func lookahead(id: String) -> Dictionary:
 	var fc := fleet_condition()
 	return {"id": id, "routes": routes, "clock_now": float(walk["clock_now"]), "clock_max": float(walk["clock_max"]),
 		"clock_after": float(step.get("clock", walk["clock_now"])), "arms": bool(step.get("armed", false)),
-		"nem_here": bool(step.get("meeting", false)), "nem_node_id": nem_id, "nem_ahead": nem_id != "" and nem_id != id,
+		"nem_here": bool(step.get("meeting", false)), "nem_node_id": nem_id, "nem_ahead": nem_id != "" and nem_id != id and nem_at > at,
 		"nem_jumps": nem_at + 1 if nem_at >= 0 else 0, "hunting": bool(walk["hunting"]), "alive": bool(walk["alive"]),
 		"repair_before_boss": repair, "hurt": bool(fc["hurt"]), "warn_repair": bool(fc["hurt"]) and not repair,
-		"fleet": fc, "lanes": lanes, "keep": descendants(id)}
+		"fleet": fc, "lanes": lanes, "keep": keep}

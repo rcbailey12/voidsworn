@@ -2034,7 +2034,7 @@ func _update_lookahead() -> void:
 		if not L.is_empty():
 			if L["nem_here"]: nk = &"nem"; word = "Hunter here"; col = GS.NEM
 			elif L["arms"]: nk = &"nem_hollow" if L["nem_ahead"] else &""; word = "Strike armed"; col = GS.NEM
-			elif L["nem_ahead"]: nk = &"nem_hollow"; word = "Hunter in %d jumps" % int(L["nem_jumps"]); col = GS.NEM
+			elif L["nem_ahead"]: nk = &"nem_hollow"; word = "Hunter in %d jump%s" % [int(L["nem_jumps"]), "" if int(L["nem_jumps"]) == 1 else "s"]; col = GS.NEM
 			elif not L["hunting"]: word = "Met this sector"
 			else: word = "No meeting ahead"
 		Frames.set_mark(P["mark"], nk)
