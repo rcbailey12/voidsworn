@@ -1352,6 +1352,7 @@ func _pipe_surface_mesh_count() -> int:
 
 var warming := false
 const ArrivalWarm := preload("res://render/arrival_warm.gd")
+const STAGE_WARM := preload("res://fx/fx_stage_warm.gd")   # issue 3990: the kept stage's warm delta
 const SKEEP := preload("res://render/shader_keep.gd")   # issue 1434: render events for the load bench
 const A4P := preload("res://assets/ships/a4_props.gd")   # issue 1536: the Hold relay beacon prefetch
 var arrival_warm = null   # issue 1289: the hidden copies of the hulls that arrive mid-battle (render/arrival_warm.gd)
@@ -1425,6 +1426,8 @@ var begin_us := {}   # issue 1434 (LOAD9: start to board 1 to 3 s of process ste
 
 func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	stage_warm_skipped = false
+	stage_warm_delta = {}
+	stage_warmed_new = true
 	prep_result = []
 	pipe_base = -1
 	pipe_base_surface_mesh = -1
@@ -1474,7 +1477,10 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 			for i in 2:
 				await get_tree().process_frame
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
-		stage_warm_skipped = render_warmup and _stage_warm_known()   # include any arrival hulls registered above
+		# issue 3990: on a warmed stage, only what this roster adds (any arrival hulls registered above included)
+		var stage_plan: Dictionary = _stage_warm_plan() if render_warmup else {}
+		stage_warm_skipped = not stage_plan.is_empty() and STAGE_WARM.nothing_new(stage_plan)
+		stage_warm_delta = stage_plan if not stage_plan.is_empty() and not stage_warm_skipped else {}
 		if _sliced():
 			load_phase = "prepare_hulls"
 			# Issue 3038: the hull prep runs on beside the effect warm-up below. Its cut workers keep going while the
@@ -1499,6 +1505,7 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	if gfx != null and gfx.has_method("warmup") and render_warmup and not title_backdrop:
 		if stage_warm_skipped:
 			# issue 3055: the stage's effects drew every hull of this battle before; nothing new needs warming
+			stage_warmed_new = false
 			print("[load] battle stage: effect warm-up skipped (battle %d on the stage, every hull drawn before)" % stage_battles)
 			if LoadClock.on:
 				LoadClock.note("stage_warm_skipped", true)
@@ -1509,19 +1516,29 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 			else:
 				preload("res://fx/fx_hull.gd").start_late_watch()
 		else:
-			load_phase = "fx_warmup"
+			# issue 3990: a warmed stage draws only the roster's new hulls, factions and pilot cards (fx.gd warmup_delta); anything else
+			# warms in full as before
+			var delta := stage_warm_delta
+			load_phase = "fx_warmup_delta" if not delta.is_empty() else "fx_warmup"
 			# at most 20 s: a warm-up that never returns must never hold the battle (Opus review, Nov 3)
-			var done := [false]
+			var done := [false, -1]   # done, new items the delta drew (-1: the full warm-up)
 			var run := func() -> void:
-				await gfx.warmup(cam)
+				if delta.is_empty():
+					await gfx.warmup(cam)
+				else:
+					done[1] = await gfx.warmup_delta(cam, delta)
 				done[0] = true
 			run.call()
 			var t0 := Time.get_ticks_msec()
 			while not done[0] and Time.get_ticks_msec() - t0 < 20000:
 				await get_tree().process_frame
 				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
-			if done[0] and stage_mode:
-				_stage_note_warmed()
+			# only a delta that finished and drew nothing new takes the short quiet below
+			stage_warmed_new = delta.is_empty() or not done[0] or int(done[1]) != 0
+			if not delta.is_empty():
+				print("[load] battle stage: delta warm-up (battle %d on the stage): %s" % [stage_battles, str(gfx.stage_warm.last)])
+				if LoadClock.on:
+					LoadClock.note("stage_warm_delta", (gfx.stage_warm.last as Dictionary).duplicate())
 		if arrival_warm != null:
 			arrival_warm.park()
 		load_phase = "wreck_hulk_warm"
@@ -1556,11 +1573,9 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	load_phase = "settle"
 	# issue 3055: with nothing new warmed on the stage, the cover still waits for a quiet pipeline count, a few frames
-	# instead of half a second (a compile still resets the count and holds the cover as before)
-	if stage_warm_skipped:
-		await load("res://main/load_screen.gd").settle(get_tree(), 4, 0)
-	else:
-		await load("res://main/load_screen.gd").settle(get_tree())
+	# instead of half a second (a compile still resets the count and holds the cover as before). Issue 3990: a delta
+	# warm-up that drew anything new waits the full quiet (load_screen.gd settle_for).
+	await load("res://main/load_screen.gd").settle_for(get_tree(), stage_warmed_new)
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	load_phase = ""
 	pipe_base = _pipe_count()
@@ -1574,6 +1589,10 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 		LoadClock.note("begin_us", begin_us.duplicate())
 	hud.loading(false)
 	warming = false
+	# issue 3990 (Artoo on PR 3993): the cover is over, so a ship added from here (a reinforcement) is warm_arrival's; the
+	# roster before it was the warm-up's, or known (a skipped warm-up), never both
+	if gfx != null and gfx.has_method("cover_warm_done"):
+		gfx.cover_warm_done()
 	remove_from_group("battle_loading")
 	cover_dropped.emit(pipe_base_surface_mesh, cover_drop_us)
 	_live_cpu_end(cover_drop_us, "cover_drop")
@@ -11852,7 +11871,7 @@ var _stage_kids := {}          # instance id -> true: the children _ready made, 
 # What the stage keeps across reset_encounter, or what main and _begin set again for each battle. The generation counters
 # never go back: a stale await from the last battle must stay stale.
 const STAGE_KEEP := ["_build_gen", "_gen", "_stage_snap", "_stage_kids", "_stage_parts", "stage_mode", "stage_parked", "stage_battles",
-	"made_us", "music", "softlock_s", "live_cpu_trace", "_vp_saved", "stage", "hud", "quitting", "warmed_hulls",
+	"made_us", "music", "softlock_s", "live_cpu_trace", "_vp_saved", "stage", "hud", "quitting",
 	"_threat_tid", "_think_tid", "_kill_hold_n", "_stage_models", "_stage_rock_stock", "_stage_opening_threat",
 	"_stage_world_key", "round_save_cb", "round_status_cb"]
 const STAGE_MODEL_LIMIT := 12   # one recent fleet pair, without retaining the whole campaign's 4K hulls
@@ -11862,8 +11881,9 @@ var _stage_rock_stock := {}
 var _stage_world_key := PackedByteArray()
 var _world_key := PackedByteArray()
 var _stage_opening_threat := {}   # One exact initial rules state and its derived overlay, never the rules object.
-var warmed_hulls := {}         # hull key -> true: hulls this stage's effects have drawn (warm-up skip test)
 var stage_warm_skipped := false   # this battle skipped the effect warm-up (the load clock and the bench read it)
+var stage_warm_delta := {}        # issue 3990: this battle warmed only these new hulls and factions (fx_stage_warm.gd plan)
+var stage_warmed_new := true      # issue 3990: false only when nothing new was drawn, so the cover takes the short quiet
 
 
 func stage_model_count() -> int:
@@ -12075,27 +12095,11 @@ func stage_fits(a: Dictionary) -> bool:
 
 # Issue 3055 item 1: battle 2 and later on the stage skip the effect warm-up when every hull of this battle was drawn
 # before by these effects (the effect materials and shaders are the stage's own, so their pipelines are built; a hull is
-# known by its code, faction and quality, the same file and paint). One new hull warms everything as before.
-func _stage_warm_known() -> bool:
-	if not stage_mode or stage_battles < 2 or gfx == null or not bool(gfx.get("warmed")) or args.has("stage-full-warm"):
-		return false
-	for k in _stage_hull_keys():
-		if not warmed_hulls.has(k):
-			return false
-	return true
-
-
-func _stage_hull_keys() -> Array:
-	var out: Array = []
-	for id in gfx.ships:
-		var s = gfx.ships[id]
-		var code := str(s.hull.code) if s.hull != null else ""
-		out.append("%s|%s|%d" % [code, str(s.faction) if "faction" in s else "", (s.meshes as Array).size()])
-	return out
-
-
-func _stage_note_warmed() -> void:
-	if gfx == null:
-		return
-	for k in _stage_hull_keys():
-		warmed_hulls[k] = true
+# known by its code, faction and quality, the same file and paint). Issue 3990: one new hull or faction no longer warms
+# everything again: the plan names only what is new (fx_stage_warm.gd, kept on the stage's effects), and _warmup draws
+# just that (fx.gd warmup_delta). {} when this battle is not on a stage that has warmed, so it warms in full.
+func _stage_warm_plan() -> Dictionary:
+	if not stage_mode or stage_battles < 2 or gfx == null or not bool(gfx.get("warmed")) or args.has("stage-full-warm") \
+			or not gfx.has_method("stage_warm_plan"):
+		return {}
+	return gfx.stage_warm_plan()

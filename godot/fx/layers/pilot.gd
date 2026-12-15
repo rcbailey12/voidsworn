@@ -1138,6 +1138,34 @@ static func card_stock_key(fx) -> String:
 	return str(stock)
 
 
+# Issue 3990: each prepared card names what it draws, "card:<event>" for a baked event's layer and "ramp:<faction>" for a
+# faction's fire ramp, so a kept stage's delta warm-up (fx.gd warmup_delta) draws only the signatures new to it.
+const CARD_SIG := &"pilot_card_sig"
+
+
+static func event_sig(key: String) -> String:
+	return "card:%s" % key
+
+
+static func ramp_sig(faction: String) -> String:
+	return "ramp:%s" % faction
+
+
+# The signatures of the cards this roster calls for (_card_stock): the set fx_stage_warm.gd notes and plans.
+static func card_sigs(fx) -> Array:
+	var stock := _card_stock(fx)
+	var sigs: Array = []
+	for key in stock[0]:
+		sigs.append(event_sig(str(key)))
+	for faction in stock[1]:
+		sigs.append(ramp_sig(str(faction)))
+	return sigs
+
+
+static func card_sig(m: Resource) -> String:
+	return str(m.get_meta(CARD_SIG, "")) if m != null else ""
+
+
 static func prepare_cards(fx) -> Array[Resource]:
 	var stock := _card_stock(fx)
 	var keys: Array = stock[0]
@@ -1153,6 +1181,7 @@ static func prepare_cards(fx) -> Array[Resource]:
 			m.set_shader_parameter("born", fx.now)
 			m.set_shader_parameter("intensity", 0.01)
 			m.set_shader_parameter("extent", 0.5 * fx.unit)
+			m.set_meta(CARD_SIG, event_sig(str(key)))
 			out.append(m)
 	# The kill's hot core takes its faction's fire ramp (set_impact_cells), a small texture made on first use.
 	var core := bindings(HIT, "core")
@@ -1164,6 +1193,7 @@ static func prepare_cards(fx) -> Array[Resource]:
 				m.set_shader_parameter("intensity", 0.01)
 				m.set_shader_parameter("extent", 0.5 * fx.unit)
 				set_impact_cells(m, true, _FactionSrc.new(faction), ordnance)
+				m.set_meta(CARD_SIG, ramp_sig(str(faction)))
 				out.append(m)
 	return out
 
@@ -1177,21 +1207,25 @@ class _FactionSrc:
 
 # Draw the shared cards (prepare_cards) and seam ribbon
 # under the battle load cover. Keep their resources after the stand-ins leave.
-static func warm_draws(fx, parent: Node3D) -> Array[Resource]:
+# only (issue 3990, Astra R1): the card signatures to draw (card_sigs; fx.gd warmup_delta passes the ones new to a kept
+# stage). Empty draws every card and the seam ribbon (the full warm-up). Given, it draws only the cards it names and no
+# ribbon (the stage's first full warm-up drew the ribbon and every card it already knows), and returns only those.
+static func warm_draws(fx, parent: Node3D, only: Array = []) -> Array[Resource]:
 	var cards: Array = fx.dstate.get("pilot_cards", [])
 	if cards.is_empty():
 		cards = prepare_cards(fx)
 		fx.dstate["pilot_cards"] = cards
+	if not only.is_empty():
+		var picked: Array[Resource] = []
+		for c in cards:
+			if only.has(card_sig(c)):
+				picked.append(c)
+		for i in picked.size():
+			_warm_card(fx, parent, picked[i], i)
+		return picked
 	var baked: ShaderMaterial = null
 	for i in cards.size():
-		var card := MeshInstance3D.new()
-		card.name = "PilotWarmCard" if i == 0 else "PilotWarmCard%d" % i
-		card.mesh = fx.pictures().quad
-		card.material_override = cards[i]
-		(cards[i] as ShaderMaterial).set_shader_parameter("born", fx.now)
-		card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		card.position = Vector3((i % 4) * 0.6, 1.5 + (i / 4) * 0.6, 0.0) * fx.unit
-		parent.add_child(card)
+		_warm_card(fx, parent, cards[i], i)
 		if baked == null: baked = cards[i]
 	var tell := MeshInstance3D.new()
 	tell.name = "PilotWarmTell"
@@ -1206,6 +1240,18 @@ static func warm_draws(fx, parent: Node3D) -> Array[Resource]:
 	for c in cards:
 		if c != baked: keep.append(c)
 	return keep
+
+
+# One warm card: the shared quad with the card's material, unshadowed, in the warm grid.
+static func _warm_card(fx, parent: Node3D, m: Resource, i: int) -> void:
+	var card := MeshInstance3D.new()
+	card.name = "PilotWarmCard" if i == 0 else "PilotWarmCard%d" % i
+	card.mesh = fx.pictures().quad
+	card.material_override = m
+	(m as ShaderMaterial).set_shader_parameter("born", fx.now)
+	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	card.position = Vector3((i % 4) * 0.6, 1.5 + (i / 4) * 0.6, 0.0) * fx.unit
+	parent.add_child(card)
 
 
 static func _scrap_specs(key: String) -> Array:

@@ -2206,10 +2206,11 @@ static func _warm_projectile_stock(fx, lk: String, faction: String, count: int) 
 
 # Warm stock after the cover's parked meshes have been restored, one kind per
 # draw when sliced warmup is on. Star has its own body/corona even without a kit.
-static func warm_projectile_stock(fx) -> void:
-	var factions := {}
-	for ship in fx.ships.values():
-		factions[String(ship.faction)] = true
+static func warm_projectile_stock(fx, only := {}) -> void:   # only: as warm_munitions (issue 3990)
+	var factions := only.duplicate()
+	if only.is_empty():
+		for ship in fx.ships.values():
+			factions[String(ship.faction)] = true
 	var looks := munition_kits()
 	for faction: String in factions:
 		var kinds: Array = looks.get(faction, []).duplicate() if not _old_casing else []
@@ -3196,10 +3197,13 @@ static func munition_kits() -> Dictionary:
 		if not (out[faction] as Array).has(look):
 			out[faction].append(look)
 	return out
-static func warm_munitions(fx, parent: Node3D) -> int:
-	var factions := {}
-	for s in fx.ships.values():
-		factions[String(s.faction)] = true
+# only: issue 3990's stage delta (fx.gd warmup_delta) names just the factions new to a kept stage; their bodies, not the
+# kit trail the stage's first warm-up already drew. Empty: every faction in the battle, and the trail.
+static func warm_munitions(fx, parent: Node3D, only := {}) -> int:
+	var factions := only.duplicate()
+	if only.is_empty():
+		for s in fx.ships.values():
+			factions[String(s.faction)] = true
 	var warmed := 0
 	var slot := 0
 	# Issue 2200: every kit in the folder, not a fixed list of looks, so a new kit is warmed as soon as it is added.
@@ -3223,6 +3227,8 @@ static func warm_munitions(fx, parent: Node3D) -> int:
 				body.scale = Vector3.ONE * fx.unit
 				parent.add_child(body)
 				slot += 1
+	if not only.is_empty():
+		return warmed
 	# the kit trail: its strip has its own vertex format (position and UV only), so a box does not warm it
 	var trail := MeshInstance3D.new()
 	trail.mesh = kit_trail_strip(fx)

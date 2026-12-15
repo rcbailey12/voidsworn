@@ -1463,7 +1463,8 @@ func play_api(a, opts := {}) -> Dictionary:
 # Neon's performance moonshot, Bet B (Ryan, Dec 6). The first quick or campaign battle of a session is a fresh scene made
 # as the stage (battle.gd stage_mode); leaving it parks the stage and frees that battle's nodes in slices; the next quick
 # or campaign battle resets the stage and begins on it, so the environment, lights, camera, effect pools, materials and
-# shaders are not made again and the effect warm-up can be skipped when every hull was drawn before. A stage made at
+# shaders are not made again and the effect warm-up draws only the hulls and factions the stage has not drawn yet
+# (issue 3990: fx_stage_warm.gd; nothing at all when the roster is known). A stage made at
 # another Graphics or AA setting is dropped for a fresh scene. Off for bot runs, capture jobs and the title's backdrop, or
 # with --no-stage or VS_BATTLE_STAGE=0 (the same build's before, for the PC load clock).
 var stage_battle: Node = null
