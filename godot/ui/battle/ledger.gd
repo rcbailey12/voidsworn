@@ -6,6 +6,9 @@ extends Control
 
 signal act(name: String, arg: Variant)
 signal hover_tip(bb: String, at: Vector2)
+## Issue 3999: the weapon row under the pointer (its rules index), -1 when none. Hovering never acts; the battle draws that
+## gun's fan alone from the ghost.
+signal weapon_hover(wi: int)
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
@@ -49,6 +52,7 @@ const BTN_H_MICRO := 40.0     # H8-5 icon-only orders
 const BTN_GAP := 8.0          # between buttons, both ways
 const SECTION_GAP := 10.0     # between the action row, the order grid and the footer
 const ACTION_H := 46.0        # the action row (Confirm plan, or H8-5's End ship)
+const CUE_H := 30.0           # issue 3999: a consequence row under Confirm (the warning shape, its words, H8-5's Undo key)
 const BTN_PAD := 12.0         # a button's inner left and right padding
 const PRIMARY_PAD := 16.0     # the primary's left padding clears its ember bar
 const ICON_GAP := 10.0        # icon to label
@@ -142,8 +146,19 @@ func _ready() -> void:
 	resized.connect(mark)
 	mouse_exited.connect(func() -> void:
 		_hover = -1
+		_set_weapon_hover(-1)
 		queue_redraw()
 		hover_tip.emit("", Vector2.ZERO))
+
+
+var _weapon_hover := -1
+
+
+func _set_weapon_hover(wi: int) -> void:
+	if wi == _weapon_hover:
+		return
+	_weapon_hover = wi
+	weapon_hover.emit(wi)
 
 
 func mark() -> void:
@@ -1111,10 +1126,13 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		if is_flak:
 			tip += "\nPoint defense: it fires on its own at incoming torpedoes and strike craft in range. It never aims at a ship."
 		elif mine:
-			tip += "\nClick or press %d to fire this gun alone%s." % [wi + 1, " (armed now)" if active else ""]
+			# Issue 3999 (R177): the true verb. A click arms the gun (the next target aims it alone); it never fires.
+			tip += ("\nClick or %d again: all guns." if active else "\nClick or %d: aim this gun alone.") % [wi + 1]
 		# The row's lift sits between the hairline rules, a little wider than the words.
 		var row_r := Rect2(x - px(6), y + px(2), w + px(12), step - px(4))
 		var hi := _hit(row_r, "arm" if mine and not is_flak else "", wi, tip)
+		if not is_flak:
+			hits[hi]["wrow"] = wi
 		_panel(row_r, "row_active" if active else "row", active, hi)
 		if i > 0 and not active and not bool(weapons[i - 1].get("armed", false)):
 			_line(Vector2(x + rule_inset, y), Vector2(x + w - rule_inset, y), Color(GS.SHEET_HAIR, 0.55), 1.0)
@@ -1216,6 +1234,7 @@ func _measure_orders_height(panel_w: float, primary: Dictionary, orders: Array[D
 		parts += 1
 		if _keys_line(primary, iw) != "":
 			total += px(4) + ceilf(_text_h(f_body, 17))
+		total += _cue_rows(primary, iw).size() * px(CUE_H)
 	if not orders.is_empty():
 		var rows_n := _order_row_count(iw, orders.size())
 		total += rows_n * _cell_h() + maxi(0, rows_n - 1) * px(BTN_GAP)
@@ -1279,6 +1298,9 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 			cur_y += px(4)
 			_text(roundf(ix + maxf(0.0, (iw - _width(keys_line, f_body, 17)) * 0.5)), cur_y, keys_line, f_body, 17, TEXT2, "keys")
 			cur_y += ceilf(_text_h(f_body, 17))
+		for cr: Dictionary in _cue_rows(primary, iw):
+			_cue_row(Rect2(ix, cur_y, iw, px(CUE_H)), cr)
+			cur_y += px(CUE_H)
 		cur_y += px(SECTION_GAP)
 
 	var foot_h := px(BTN_H)
@@ -1328,6 +1350,51 @@ func _keys_line(primary: Dictionary, room: float) -> String:
 	if keys == "" or _width(keys, f_body, 17) <= room:
 		return keys
 	return "Enter go · Backspace undo · Esc clear"
+
+
+# Issue 3999: the rows under the action row while a plan is open. The plan's consequence cue (the warning shape and its
+# words from the battle's card: "Ends movement · Can't undo fire", or only "Can't undo fire" for a Glasswright, which keeps
+# its move after firing, R396), and on H8-5, where the orders are icons, the Undo keycap, so a plan's Enter and Bksp keys
+# both survive the collapse. One row when both fit, else the cue first.
+func _cue_rows(primary: Dictionary, iw: float) -> Array:
+	if str(primary.get("act", "")) != "confirm":
+		return []
+	var cue := plain(str(card.get("cue", "")))
+	var undo := deck_collapsed and bool(_button_data("undo").get("on", false))
+	if cue == "" and not undo:
+		return []
+	var cue_w := (px(T3.MARK_SIZE) + px(8) + _width(cue, f_body, 17)) if cue != "" else 0.0
+	if cue != "" and undo and cue_w + px(ICON_GAP) * 2.0 + _undo_key_w() > iw:
+		return [{"cue": cue, "undo": false}, {"cue": "", "undo": true}]
+	return [{"cue": cue, "undo": undo}]
+
+
+func _undo_key_w() -> float:
+	var shown: String = T3.KEYCAP_TEXT.get("Backspace", "Backspace")
+	return maxf(px(KEYCAP_H), _width(shown, f_num, 17) + px(KEYCAP_PAD) * 2.0) + px(8) + _width("Undo", f_med, 17)
+
+
+func _cue_row(r: Rect2, cr: Dictionary) -> void:
+	var cy := r.get_center().y
+	var cue := str(cr.get("cue", ""))
+	if cue != "":
+		var ws := px(T3.MARK_SIZE)
+		marks.append({"k": "warn", "c": Vector2(roundf(r.position.x + ws * 0.5), roundf(cy))})
+		var tx := r.position.x + ws + px(8)
+		var room := r.size.x - ws - px(8) - (_undo_key_w() + px(ICON_GAP) if bool(cr.get("undo", false)) else 0.0)
+		_text(tx, roundf(cy - _text_h(f_body, 17) * 0.5), _trim(cue, f_body, 17, room), f_body, 17, TEXT, "cue")
+		_hit(Rect2(r.position.x, r.position.y, minf(room + ws + px(8), r.size.x), r.size.y), "", null,
+			"%s\nThis plan fires: once it plays, it cannot be taken back%s." % [cue, "" if cue.begins_with("Can't")
+				else ", and the ship cannot move or turn again this activation"])
+	if bool(cr.get("undo", false)):
+		var ub := _button_data("undo")
+		var uw := _undo_key_w()
+		var ur := Rect2(r.end.x - uw - px(4), r.position.y, uw + px(4), r.size.y)
+		_hit(ur, "undo", null, "%s\n%s" % ["Undo (Backspace)", str(ub.get("tip", "Take back the plan's last step."))])
+		var word_w := _width("Undo", f_med, 17)
+		var ty := roundf(cy - _text_h(f_med, 17) * 0.5)
+		_text(r.end.x - word_w, ty, "Undo", f_med, 17, TEXT, "key_word")
+		_keycap(r.end.x - word_w - px(8), ty + f_med.get_ascent(int(px(17))), "Backspace")
 
 
 ## Kept as a public helper for truth_pass_test.gd (which exercises the Command hover region directly).
@@ -1884,6 +1951,8 @@ func _draw() -> void:
 				_paint_section_tile(m)
 			"portrait":
 				draw_texture_rect(m.tex, m.r, false)
+			"warn":
+				T3.draw_warn(self, m.c, k)
 
 	if not primary and fill.a > 0.0 and not _hovered_has_panel():
 		draw_rect(hr, fill)
@@ -2078,6 +2147,7 @@ func _gui_input(e: InputEvent) -> void:
 			_pressed = {}
 		_hover = hit_at(e.position)
 		var h := hits[_hover] if _hover >= 0 and _hover < hits.size() else {}
+		_set_weapon_hover(int(h.get("wrow", -1)))
 		mouse_default_cursor_shape = CURSOR_POINTING_HAND if h.get("act", "") != "" else CURSOR_ARROW
 		hover_tip.emit(str(h.get("tip", "")), Rect2(h.get("r", Rect2())).position)
 		queue_redraw()

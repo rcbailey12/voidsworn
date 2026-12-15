@@ -4,6 +4,7 @@ extends CanvasLayer
 
 signal action(name: String, arg: Variant)
 signal rescaled   # the HUD was rebuilt at a new size; the battle refreshes what it shows
+signal weapon_hover(wi: int)   # issue 3999: the deck's weapon row under the pointer (-1 for none)
 
 const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
@@ -12,6 +13,7 @@ const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
+const Kit := preload("res://ui/theme/t3_kit.gd")
 
 # the orders sheet palette (glass_shell.gd, R176; Glacier R210)
 const S_EMBER := GS.MAP_EMBER
@@ -178,6 +180,7 @@ func reset_encounter() -> void:
 	toast_lbl.modulate.a = 0.0
 	_toast_t = 0.0
 	set_edge_guides([])
+	set_wave_marks({})
 	comms.clear()
 	plates_root.reset_encounter()
 	for f in floats_root.get_children():
@@ -198,6 +201,12 @@ func _build_all() -> void:
 	_edge_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_edge_layer)
 	_edge_layer.draw.connect(_draw_edge_guides)
+	# Issue 3999: the world marks sit over the board and under the ship plates, so a plate's name is never crossed.
+	_wave_layer = Control.new()
+	_wave_layer.name = "WaveMarks"
+	_wave_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_wave_layer)
+	_wave_layer.draw.connect(_draw_wave_marks)
 	if plates_root == null:
 		plates_root = PlateLayer.new()
 	root.add_child(plates_root)
@@ -240,6 +249,9 @@ func _build_ledger() -> void:
 	ledger.deck_collapsed = deck_collapsed
 	ledger.act.connect(func(n: String, arg: Variant) -> void: action.emit(n, arg))
 	ledger.hover_tip.connect(_ledger_tip)
+	# Issue 3999: hovering a weapon row is a look, never an action (action plays the click sound and acts), so it has its own
+	# signal.
+	ledger.weapon_hover.connect(func(wi: int) -> void: weapon_hover.emit(wi))
 	# the board's hover tip belongs to the board: it goes when the pointer comes onto the sheet (the board gets no motion there)
 	ledger.mouse_entered.connect(func() -> void:
 		tip.visible = false
@@ -1453,6 +1465,87 @@ func _draw_edge_guides() -> void:
 			p.y += (font_num.get_ascent(fs) - font_num.get_descent(fs)) * 0.5
 			_edge_layer.draw_circle(at - dir * s(19), s(10), Color(GS.INK, 0.94))
 			_edge_layer.draw_string(font_num, p, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+
+# ---------------------------------------------------------------- Issue 3999: world consequence marks (Wave 2A)
+# What the battle hands over each frame (battle.gd _wave_marks), all in screen pixels:
+#   ghost    the planned (or hovered) spot's centre, Vector2.INF when there is none
+#   arcs     [{from, lethal}]: a thin steel arc from each enemy whose guns reach the spot next turn; a lethal one takes the
+#            danger colour and the warning shape on its middle (shape and colour together, never colour alone)
+#   tag      the spot's exposure words ("2 enemies bear · was 1"); lethal puts the warning shape in it
+#   bracket  the acting enemy's box: four ivory corner brackets, never a ring (R570)
+# Drawing only: nothing here reads or changes the battle.
+var _wave_layer: Control
+var _wave := {}
+var wave_tag_rect := Rect2()   # where the tag drew (tests read it)
+
+
+# The enemy ship acting now (set_phase's actor), "" outside the enemy turn.
+func phase_actor_id() -> String:
+	if _phase_kind != "enemy" or ledger == null:
+		return ""
+	return str((ledger.phase.get("actor", {}) as Dictionary).get("id", ""))
+
+
+func set_wave_marks(m: Dictionary) -> void:
+	if m == _wave:
+		return
+	_wave = m
+	if _wave_layer != null and is_instance_valid(_wave_layer):
+		_wave_layer.queue_redraw()
+
+
+func wave_marks() -> Dictionary:
+	return _wave
+
+
+# The tag's box: centred over the spot, lifted clear of the hex, pulled inside the screen.
+func wave_tag_box(at: Vector2, text: String, warn: bool) -> Rect2:
+	var fs := s(17)
+	var tw := font_semi.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var pad := float(s(10))
+	var mark := float(s(Kit.MARK_SIZE)) + float(s(8)) if warn else 0.0
+	var h := ceilf(font_semi.get_height(fs)) + float(s(10))
+	var w := ceilf(tw + mark + pad * 2.0)
+	var r := Rect2(roundf(at.x - w * 0.5), roundf(at.y - float(s(44)) - h), w, h)
+	var vs := get_viewport().get_visible_rect().size
+	r.position.x = clampf(r.position.x, float(s(M)), maxf(float(s(M)), vs.x - w - float(s(M))))
+	r.position.y = clampf(r.position.y, float(s(M)), maxf(float(s(M)), vs.y - h - float(s(M))))
+	return r
+
+
+func _draw_wave_marks() -> void:
+	wave_tag_rect = Rect2()
+	if _wave.is_empty():
+		return
+	var ci := _wave_layer
+	var steel := Kit.colour(&"edge_lit")
+	var danger := Kit.colour(&"danger")
+	var ghost: Vector2 = _wave.get("ghost", Vector2.INF)
+	var has_ghost := ghost.is_finite()
+	if has_ghost:
+		for a: Dictionary in _wave.get("arcs", []):
+			var lethal := bool(a.get("lethal", false))
+			var mid := Kit.draw_threat_arc(ci, a.from, ghost, danger if lethal else steel, k)
+			if lethal and mid.is_finite():
+				Kit.draw_warn(ci, mid, k)
+	var br: Rect2 = _wave.get("bracket", Rect2())
+	if br.has_area():
+		Kit.draw_brackets(ci, br, S_TEXT, k)
+	var tag := str(_wave.get("tag", ""))
+	if has_ghost and tag != "":
+		var warn := bool(_wave.get("lethal", false))
+		var r := wave_tag_box(ghost, tag, warn)
+		wave_tag_rect = r
+		ci.draw_rect(r, Color(GS.INK, 0.92))
+		ci.draw_rect(r, danger if warn else steel, false, maxf(1.0, k))
+		var fs := s(17)
+		var x := r.position.x + float(s(10))
+		if warn:
+			Kit.draw_warn(ci, Vector2(x + float(s(Kit.MARK_SIZE)) * 0.5, r.get_center().y), k)
+			x += float(s(Kit.MARK_SIZE)) + float(s(8))
+		var base := roundf(r.get_center().y - font_semi.get_height(fs) * 0.5 + font_semi.get_ascent(fs))
+		ci.draw_string(font_semi, Vector2(x, base), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, S_TEXT)
 
 
 # for the trace: visible ship plates that sit under a HUD panel

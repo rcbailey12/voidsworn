@@ -1,0 +1,644 @@
+extends SceneTree
+## Issue 3999 (Tier 3 UI Wave 2A, Battle HUD Option B): headless check for the battle HUD's consequence grammar.
+##   1. The Tier 3 kit's Wave 2 primitives (t3_kit.gd): marks, warning shape, hatch, pin, forecast, brackets and threat
+##      arcs draw at k 1 and 2, keep the shape and colour rules, and add no static (GPU-holding) state.
+##   2. The spot's exposure: ghost_exposure counts each enemy once over a one- or two-hex footprint, matches the danger
+##      counts, and is empty (never a made-up 0) when the threat map is not in.
+##   3. The pinned H6-B card: forecast words (BREAKS / DESTROYED only when every gun is sure, EXPECTED, POSSIBLE), the SH
+##      and HULL meters with their pins, the per-gun SH and ARM marks, RETURNS FIRE only when given, the trimmed footer,
+##      the state-true hover verb; 17 px floor, 4.5:1 contrast and zero overlaps at 90%, 100% and 130%.
+##   4. The H8 deck: the plan summary, the cue beside Confirm (the Glasswright form says only "Can't undo fire") and the
+##      Enter and Bksp keys survive the H8-1 to H8-5 collapse; hovering a weapon row emits weapon_hover, never an action.
+##   5. The world marks layer: threat arcs, the exposure tag and the acting enemy's brackets, under the ship plates.
+##   6. The live battle (battle.tscn, scenario s1): the exposure matches _foot_danger and _danger_at, a hovered weapon row
+##      shows its fan alone, RETURNS FIRE matches the rules read directly, the verb and the cue are true, the enemy-turn
+##      bracket and cut-in guard hold, and none of it changes the rules state, the version or the RNG (RULEBOOK 9.9).
+## Run: godot --headless --path godot --script res://ui/battle/test/wave2a_hud_check.gd
+
+const HUD := preload("res://ui/battle/hud.gd")
+const Kit := preload("res://ui/theme/t3_kit.gd")
+const TargetCard := preload("res://ui/battle/target_card.gd")
+const BattleScene := preload("res://scenes/battle/battle.tscn")
+const Battle := preload("res://scenes/battle/battle.gd")
+const UiScale := preload("res://ui/ui_scale.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")
+const H5 := preload("res://ui/theme/h5_theme.gd")
+const StaticCaches := preload("res://render/static_caches.gd")
+
+var fails := 0
+
+
+func _init() -> void:
+	_run.call_deferred()
+
+
+func check(ok: bool, what: String) -> void:
+	print(("PASS: " if ok else "FAIL: ") + what)
+	if not ok:
+		fails += 1
+
+
+static func _lum(c: Color) -> float:
+	var f := func(v: float) -> float: return v / 12.92 if v <= 0.03928 else pow((v + 0.055) / 1.055, 2.4)
+	return 0.2126 * f.call(c.r) + 0.7152 * f.call(c.g) + 0.0722 * f.call(c.b)
+
+
+static func _contrast(a: Color, b: Color) -> float:
+	var la := _lum(a)
+	var lb := _lum(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+func _frames(n := 3) -> void:
+	for _i in n:
+		await process_frame
+
+
+func _run() -> void:
+	root.size = Vector2i(1920, 1080)
+	root.content_scale_size = Vector2i.ZERO
+	await process_frame
+	_check_kit_rules()
+	await _check_kit_draws()
+	_check_forecast_math()
+	_check_exposure_math()
+	var h := HUD.new()
+	root.add_child(h)
+	await _frames(2)
+	await _check_card(h)
+	await _check_deck(h)
+	await _check_world_layer(h)
+	UiScale.set_player(1.0)
+	h.queue_free()
+	await _frames(2)
+	await _check_live_battle()
+	StaticCaches.clear_all()
+	print("%s: Wave 2A battle HUD check: %d checks failed" % ["PASS" if fails == 0 else "FAIL", fails])
+	quit(1 if fails > 0 else 0)
+
+
+# ---------------------------------------------------------------- 1. the kit
+
+func _check_kit_rules() -> void:
+	check(Kit.mark_colour(Kit.MARK_FULL) == Kit.colour(&"text") and Kit.mark_colour(Kit.MARK_PART) == Kit.colour(&"text_quiet")
+		and Kit.mark_colour(Kit.MARK_STOP) == Kit.colour(&"danger"), "kit: a mark's colour repeats its shape (full text, reduced quiet, stopped danger)")
+	for lv in [Kit.MARK_FULL, Kit.MARK_PART, Kit.MARK_STOP]:
+		check(_contrast(Kit.mark_colour(lv), H5.DECK_BASE) >= 3.0, "kit: %s mark holds 3:1 on the deck (%.2f)" % [lv, _contrast(Kit.mark_colour(lv), H5.DECK_BASE)])
+	check(Kit.MARK_SIZE >= 17.0 and Kit.WAVE_STROKE >= 2.0, "kit: marks fill the 17 px glyph box with the 2 px identity stroke")
+	check(_contrast(Kit.colour(&"edge_lit"), Color("#0a0c10")) >= 3.0, "kit: the steel threat arc holds 3:1 on a dark board")
+	var a := Vector2(200, 600)
+	var b := Vector2(900, 600)
+	var pts := Kit.threat_arc_points(a, b, 1.0)
+	check(pts.size() >= 2 and pts[0].distance_to(a) >= Kit.ARC_INSET - 0.01 and pts[pts.size() - 1].distance_to(b) >= Kit.ARC_INSET - 0.01,
+		"kit: a threat arc stops ARC_INSET short of both ends")
+	check(pts[pts.size() >> 1].y < 600.0 and Kit.threat_arc_points(b, a, 1.0)[pts.size() >> 1].y < 600.0,
+		"kit: a threat arc bows toward the top of the screen either way round")
+	var pts2 := Kit.threat_arc_points(a, b, 2.0)
+	check(pts2.size() >= 2 and pts2[0].distance_to(a) >= Kit.ARC_INSET * 2.0 - 0.01, "kit: the arc inset scales with k")
+	check(Kit.threat_arc_points(a, a + Vector2(20, 0), 1.0).is_empty(), "kit: no arc between ends too close to draw")
+	var src := FileAccess.get_file_as_string("res://ui/theme/t3_kit.gd")
+	var wave := src.substr(src.find("Wave 2 consequence grammar"))
+	check(wave.length() > 100 and not wave.contains("static var") and not wave.contains("draw_arc(") and not wave.contains("draw_circle("),
+		"kit: the Wave 2 section keeps no static state and draws no circle or ring primitive (R570)")
+
+
+var _drew := {}
+
+
+func _check_kit_draws() -> void:
+	var c := Control.new()
+	c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(c)
+	var hatch := H5.theme_tex("breach_hatch", 0.5, false)
+	c.draw.connect(func() -> void:
+		for kk in [1.0, 2.0]:
+			var o: Vector2 = Vector2(40, 40) * kk
+			for i in 3:
+				Kit.draw_mark(c, o + Vector2(30 * i, 0) * kk, [Kit.MARK_FULL, Kit.MARK_PART, Kit.MARK_STOP][i], kk)
+			Kit.draw_warn(c, o + Vector2(120, 0) * kk, kk)
+			var bar := Rect2(o + Vector2(0, 40) * kk, Vector2(300, 10) * kk)
+			Kit.draw_fill(c, Rect2(bar.position, Vector2(bar.size.x * 0.8, bar.size.y)), Kit.colour(&"hull"), kk)
+			_drew["pin_x_%d" % int(kk)] = Kit.draw_forecast(c, bar, 0.8, 0.3, &"danger", kk, hatch)
+			Kit.draw_forecast(c, Rect2(bar.position + Vector2(0, 30) * kk, bar.size), 1.0, 0.0, &"shield", kk)
+			Kit.draw_brackets(c, Rect2(o + Vector2(0, 100) * kk, Vector2(120, 80) * kk), GS.TEXT, kk)
+			_drew["mid_%d" % int(kk)] = Kit.draw_threat_arc(c, o + Vector2(0, 260) * kk, o + Vector2(500, 260) * kk, Kit.colour(&"edge_lit"), kk)
+		_drew["done"] = true)
+	c.queue_redraw()
+	await _frames(3)
+	check(bool(_drew.get("done", false)), "kit: every Wave 2 primitive draws at k 1 and k 2")
+	check(is_equal_approx(float(_drew.get("pin_x_1", -1.0)), roundf(40.0 + 300.0 * 0.3)), "kit: draw_forecast puts the pin at the post-volley share")
+	var mid: Vector2 = _drew.get("mid_1", Vector2.INF)
+	check(mid.is_finite() and mid.y < 300.0, "kit: draw_threat_arc returns its bowed middle for the warning shape")
+	c.queue_free()
+
+
+# ---------------------------------------------------------------- 2. forecast and exposure math
+
+func _row(hit: int, sh: float, hl: float) -> Dictionary:
+	return {"ready_fire": true, "hit": hit, "sh_take": sh, "hl_take": hl}
+
+
+func _check_forecast_math() -> void:
+	var pd := {"bearing": 2, "hp": 26.0, "maxHp": 26.0, "shp": 9.0, "shMax": 9.0,
+		"weapon_odds": [_row(82, 6.0, 8.0), _row(68, 3.0, 6.0), {"ready_fire": false, "hit": -1}]}
+	var f := TargetCard.forecast_for(pd)
+	check(f.sh.after == 0.0 and f.sh.word == "EXPECTED" and not bool(f.sure), "forecast: a pool expected to empty says EXPECTED when a gun can miss, never BREAKS")
+	check(f.hull.after == 12.0 and f.hull.word == "", "forecast: hull 26 after 14 expected ends at 12 with no word (every hit lands: about 19)")
+	var sure := pd.duplicate(true)
+	sure.weapon_odds = [_row(100, 6.0, 18.0), _row(100, 3.0, 9.0)]
+	var fs := TargetCard.forecast_for(sure)
+	check(bool(fs.sure) and fs.sh.word == "BREAKS" and fs.hull.word == "DESTROYED" and fs.hull.after == 0.0,
+		"forecast: BREAKS and DESTROYED only when every bearing gun is sure to hit")
+	var maybe := pd.duplicate(true)
+	maybe.shp = 20.0
+	maybe.shMax = 20.0
+	maybe.weapon_odds = [_row(50, 12.0, 2.0)]
+	var fm := TargetCard.forecast_for(maybe)
+	check(fm.sh.after == 8.0 and fm.sh.word == "POSSIBLE", "forecast: POSSIBLE when the pool falls only if every shot lands (12 at 50%: 24 of 20)")
+	var bare := {"bearing": 1, "hp": 40.0, "maxHp": 40.0, "shp": 0.0, "shMax": 0.0, "exp_shields": 0, "exp_hull": 16,
+		"weapon_odds": [{"ready_fire": true, "hit": 92}]}
+	var fb := TargetCard.forecast_for(bare)
+	check(not fb.has("sh") and fb.hull.after == 24.0 and fb.hull.word == "", "forecast: without per-gun takes the card's expected total stands in; no shield meter without shields")
+	check(TargetCard.forecast_for({"bearing": 0, "hp": 10.0}).is_empty(), "forecast: none when no gun bears")
+
+
+func _check_exposure_math() -> void:
+	var att := {"1,1": ["e1", "e2"], "2,1": ["e1", "e3"], "0,0": ["e1"]}
+	var dmg := {"1,1": 30.0, "2,1": 12.0}
+	var one := Battle.ghost_exposure(["1,1"], ["0,0"], att, dmg)
+	check(one.now == 2 and one.was == 1 and is_equal_approx(float(one.raw), 30.0), "exposure: one hex counts its enemies (2), where it stands (1) and its damage")
+	var two := Battle.ghost_exposure(["1,1", "2,1"], ["0,0"], att, dmg)
+	check(two.now == 3 and (two.ids as Array).count("e1") == 1 and is_equal_approx(float(two.raw), 42.0),
+		"exposure: a two-hex footprint counts each enemy once (3, not 4)")
+	check(Battle.ghost_exposure(["9,9"], ["8,8"], att, dmg).now == 0, "exposure: an unthreatened spot counts 0 from real data")
+	check(Battle.exposure_text(2, 1) == "2 enemies bear · was 1" and Battle.exposure_text(1, 0) == "1 enemy bears · was 0"
+		and Battle.exposure_text(0, 2) == "No enemy bears · was 2", "exposure: the tag's words in one short phrase")
+	check(Battle.plan_cue(false) == "Ends movement · Can't undo fire" and Battle.plan_cue(true) == "Can't undo fire",
+		"cue: firing ends movement except for a ship that keeps its move (Glasswright, R396)")
+
+
+# ---------------------------------------------------------------- 3. the pinned card
+
+func _secs() -> Array:
+	return [{"label": "PROW", "fraction": 1.0, "lost": false}, {"label": "MID", "fraction": 0.7, "lost": false},
+		{"label": "ENG", "fraction": 1.0, "lost": false}]
+
+
+func _card(returns := true, sure := false) -> Dictionary:
+	var hit_a := 100 if sure else 82
+	var hit_b := 100 if sure else 68
+	var d := {"id": "e0", "name": "Hullbreaker Raider", "side": "enemy", "cls": "Raider", "code": "C13s_23", "nem": false,
+		"hp": 26.0, "maxHp": 26.0, "sh": [9, 4, 2, 4], "shp": 9.0, "shMax": 9.0, "arm": 20, "ev": 10, "sections": _secs(),
+		"damage_summary": "", "called": {}, "quad": 0, "routed": [],
+		"weapon_odds": [
+			{"i": 0, "name": "Oath lance", "arc": "F", "ready_fire": true, "hit": hit_a, "dmg": 14, "shots": 1, "dmg_mult": 14,
+				"why": "", "armed": false, "best": true, "sh_take": 6.0, "hl_take": 8.0 if not sure else 18.0,
+				"sh_mark": &"full", "arm_mark": &"full", "sh_tip": "60% passes it.", "arm_tip": "cuts 5% of each hull hit."},
+			{"i": 1, "name": "Heavy sear battery", "arc": "P", "ready_fire": true, "hit": hit_b, "dmg": 9, "shots": 3, "dmg_mult": 3,
+				"why": "", "armed": false, "best": false, "sh_take": 3.0, "hl_take": 6.0 if not sure else 9.0,
+				"sh_mark": &"part", "arm_mark": &"stop", "sh_tip": "30% passes it.", "arm_tip": "cuts 28% of each hull hit."},
+			{"i": 2, "name": "Spark flak", "arc": "T", "ready_fire": false, "hit": -1, "dmg": 0, "why": "", "reason": "Point defense",
+				"armed": false, "best": false}],
+		"bearing": 2, "hit": hit_a, "exp_shields": 9, "exp_hull": 14, "can_call": false, "los_blocked": false, "los_text": "",
+		"line": "Both bearing guns: about 23 damage: 9 to shields, 14 to hull.", "defenses": "armour 20%"}
+	if returns:
+		d["returns"] = {"wi": 0, "gun": "Flank battery", "hit": 52, "dmg": 18, "guns": 2}
+	return d
+
+
+func _text_rects(items: Array) -> Array:
+	return items.map(func(it): return Rect2(float(it.x), float(it.y), float(it.w), float(it.h)))
+
+
+func _overlaps(rects: Array) -> int:
+	var n := 0
+	for i in rects.size():
+		for j in range(i + 1, rects.size()):
+			if (rects[i] as Rect2).grow(-1.0).intersects((rects[j] as Rect2).grow(-1.0)):
+				n += 1
+	return n
+
+
+func _check_card(h) -> void:
+	var tc = h.target_card
+	h.set_hover_ship({"id": "e0", "name": "Hullbreaker Raider", "side": "enemy", "hp": 26.0, "maxHp": 26.0, "shp": 9.0, "shMax": 9.0,
+		"best_hit": 82, "no_shot": "", "verb": "Aim"}, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+	await _frames(1)
+	var segs: Array = tc._hover_segments().map(func(s): return str(s.t))
+	check("Click: Aim" in segs and not segs.any(func(s): return s.contains("Click to pin")), "card: the hover readout names the click's real effect (Click: Aim)")
+	h.set_hover_ship({"id": "e0", "name": "Hullbreaker Raider", "side": "enemy", "hp": 26.0, "maxHp": 26.0, "shp": 9.0, "shMax": 9.0,
+		"best_hit": 82, "no_shot": ""}, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+	check(not tc._hover_segments().any(func(s): return str(s.t).begins_with("Click")), "card: no verb when a click does nothing")
+	h.clear_hover_ship()
+
+	h.pin_target(_card(), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+	await _frames(2)
+	var words: Array = tc.items.map(func(it): return str(it.t))
+	var joined := " | ".join(words)
+	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) >= 0.0), "card: SH and HULL meters both carry the volley's forecast")
+	check("SH" in words and "HULL" in words and "9/9" in words and "26/26" in words, "card: each meter names itself and its figure once")
+	check("EXPECTED" in words and "0" in words and "12" in words, "card: post-volley figures (shield 0, hull 12) and the honest word EXPECTED")
+	check(not ("BREAKS" in words) and not ("DESTROYED" in words), "card: no certain word while any gun can miss")
+	check(tc.items.any(func(it): return str(it.t) == "12" and str(it.face) == "AzeretMono"), "card: the post-volley figure is set in Azeret Mono")
+	check(tc.marks.size() == 4 and tc.marks.map(func(m): return str(m.level)) == ["full", "full", "part", "stop"],
+		"card: two marks per bearing gun in SH and ARM (O O / triangle X)")
+	check("WEAPON" in words and "HIT" in words and "ARM" in words, "card: one head row names the mark columns")
+	check("RETURNS FIRE" in words and tc.warns.size() == 1 and joined.contains("Flank battery 52%") and joined.contains("−18"),
+		"card: RETURNS FIRE shows the warning shape, its gun, hit chance and damage")
+	check(words.any(func(t): return t == "Expected volley: 23 dmg") and not joined.contains("all to hull") and not joined.contains("(F)"),
+		"card: the footer says the total only; the arc letter and the split live in the tips")
+	check(not joined.contains("Hull intact") and not joined.contains("Shield pool") and not joined.contains("Click to pin"),
+		"card: the trimmed words are gone from the surface (R177)")
+	var tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
+	check(tips.contains("9 to shields, 14 to hull.") and tips.contains("Arc: F.") and tips.contains("vs shield: 60% passes it.")
+		and tips.contains("Prow shield catches 9.") and tips.contains("Returns fire:") and tips.contains("EXPECTED: on average"),
+		"card: every moved explanation is in a hover tip")
+	for kk in [0.9, 1.0, 1.3]:
+		tc.set_scale_k(kk)
+		tc.set_pinned_ship(_card(), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+		await _frames(1)
+		var rects := _text_rects(tc.items)
+		var min_fs := 999.0
+		var min_c := 99.0
+		for it in tc.items:
+			min_fs = minf(min_fs, float(it.size))
+			min_c = minf(min_c, _contrast(it.col, it.get("bg", H5.DECK_BASE)))
+		check(min_fs >= 17.0 and min_c >= 4.5, "card k=%.1f: 17 px floor and 4.5:1 (smallest %.0f, lowest %.2f)" % [kk, min_fs, min_c])
+		var shapes: Array = []
+		for m in tc.marks:
+			var ms: float = Kit.MARK_SIZE * kk
+			shapes.append(Rect2(Vector2(m.centre) - Vector2(ms, ms) * 0.5, Vector2(ms, ms)))
+		for wp in tc.warns:
+			var ws: float = Kit.MARK_SIZE * kk
+			shapes.append(Rect2(Vector2(wp) - Vector2(ws, ws) * 0.5, Vector2(ws, ws)))
+		var all := rects.duplicate()
+		all.append_array(shapes)
+		var card_r := Rect2(Vector2.ZERO, tc.pinned_card.size)
+		check(_overlaps(all) == 0 and shapes.all(func(r): return card_r.encloses(r)),
+			"card k=%.1f: zero overlaps between words, marks and the warning shape, all inside the card (%d)" % [kk, _overlaps(all)])
+		var bars_ok: bool = tc.meters.all(func(m): return card_r.encloses(Rect2(m.bar).grow(Kit.PIN_OVERHANG * kk)))
+		check(bars_ok and _overlaps(tc.meters.map(func(m): return Rect2(m.bar)) + rects) == 0, "card k=%.1f: meter bars and their pins sit clear of the words" % kk)
+	tc.set_scale_k(1.0)
+	tc.set_pinned_ship(_card(false, true), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+	await _frames(1)
+	words = tc.items.map(func(it): return str(it.t))
+	check("BREAKS" in words and "DESTROYED" in words and tc.items.any(func(it): return str(it.t) == "DESTROYED" and str(it.face) == "BigShoulders"),
+		"card: sure hits say BREAKS and an engraved DESTROYED")
+	check(not ("RETURNS FIRE" in words) and tc.warns.is_empty(), "card: no RETURNS FIRE row when the target's guns do not reach your spot")
+	var plain := _card(false)
+	for wo in plain.weapon_odds:
+		wo.erase("sh_mark")
+		wo.erase("arm_mark")
+	plain.bearing = 0
+	tc.set_pinned_ship(plain, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+	await _frames(1)
+	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) < 0.0) and tc.marks.is_empty(),
+		"card: with no volley shown the meters show now only and no marks are drawn")
+	h.unpin_target()
+
+
+# ---------------------------------------------------------------- 4. the H8 deck
+
+func _weapons() -> Array:
+	return [
+		{"i": 0, "name": "Lance battery", "arc": "F", "kind": "lance", "range": 6, "distance": 4, "hit": 82, "why": "", "ready": true, "dmg": 14, "cost": "free", "desc": "Forward lance."},
+		{"i": 1, "name": "Sear battery", "arc": "P", "kind": "battery", "range": 5, "distance": 4, "hit": 68, "why": "", "ready": true, "dmg": 9, "cost": "free", "desc": "Port flank."},
+		{"i": 2, "name": "Spark flak", "arc": "T", "kind": "flak", "range": 2, "distance": -1, "hit": -1, "why": "", "ready": true, "cost": "free", "desc": "Point defense."}]
+
+
+func _ship() -> Dictionary:
+	return {"name": "Unyielding Oath", "cls": "Vigil-class cruiser", "side": "player", "flag": true, "hp": 135, "maxHp": 135,
+		"sh": [12, 15, 20, 11], "shMax": 80, "shp": 73, "code": "V15_37", "stats": "Hull 135/135", "captain": "Captain Ilsa Marr",
+		"move": [1, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 1, "flags": "", "weapons": _weapons(),
+		"orders": [{"text": "Brace (B)", "act": "brace", "on": true, "tip": "Hull damage -40%."},
+			{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]}
+
+
+func _plan_card(cue: String) -> Dictionary:
+	return {"name": "Unyielding Oath", "cls": "Vigil-class cruiser", "flag": true, "tag": "ACTING", "more": "2 more ready",
+		"steps": [{"n": 1, "label": "Move", "detail": "1 of 4 left", "st": "now"}, {"n": 2, "label": "Fire", "detail": "2 of 2 guns ready", "st": "todo"},
+			{"n": 3, "label": "End ship", "detail": "Space", "st": "todo"}],
+		"hint": "Move 3 hexes, then fire 2 guns.", "say": "Move 3 hexes, then fire 2 guns at the Raider.",
+		"keys": "Enter plays · Backspace undoes · Esc clears", "cue": cue, "aim": false, "teach": false,
+		"buttons": [{"text": "Move and fire (Enter)", "act": "confirm", "on": true, "primary": true}, {"text": "Clear plan (Esc)", "act": "cancel", "on": true},
+			{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true}, {"text": "End ship (Space)", "act": "end", "on": true, "big": true},
+			{"text": "Step back (Backspace)", "act": "undo", "on": true, "tip": "Take back the last step of the plan."}]}
+
+
+func _feed(h, cue: String) -> void:
+	h.set_info({"foe_name": "Ashfall Hullbreakers", "foe_ships": 2, "heat": 3, "heat_tip": "Heat 3 of 9."})
+	h.set_top(1, "Your turn (3 ready)", "Objective: break their fleet", "End ship (Space)", true, false, false)
+	h.set_roster([{"id": "p0", "name": "Unyielding Oath", "cls": "Picket", "code": "V15_37", "hp": 135, "maxHp": 135, "shMax": 55, "shp": 43,
+		"status": "Up", "sel": true, "done": false, "flag": true, "new": false, "danger": 1}])
+	h.set_panel(_ship())
+	h.set_target({})
+	h.set_card(_plan_card(cue))
+	h.set_phase("player", "", -1.0, {})
+
+
+func _deck_items(h) -> Array:
+	h.ledger.ensure_layout()
+	return h.ledger.items
+
+
+func _check_deck(h) -> void:
+	var full := Battle.plan_cue(false)
+	var glass := Battle.plan_cue(true)
+	for sc in [0.9, 1.0, 1.3]:
+		UiScale.set_player(sc)
+		h._rebuild()
+		await _frames(1)
+		for collapsed in [false, true]:
+			var tag := "%s %d%%" % ["H8-5" if collapsed else "H8-1", roundi(sc * 100)]
+			h.set_deck_collapsed(collapsed)
+			_feed(h, full)
+			await _frames(1)
+			var items: Array = _deck_items(h)
+			var words: Array = items.map(func(it): return str(it.t))
+			check(items.any(func(it): return str(it.role) == "cue" and str(it.t) == full) and h.ledger.marks.any(func(m): return m.k == "warn"),
+				"%s: the cue beside Confirm shows the warning shape and \"%s\"" % [tag, full])
+			check(words.any(func(t): return str(t).begins_with("Move 3 hexes")), "%s: the one-line plan summary survives" % tag)
+			check(h.ledger.hits.any(func(x): return x.act == "confirm") and "Enter" in words, "%s: Confirm keeps its Enter keycap" % tag)
+			check(h.ledger.hits.any(func(x): return x.act == "undo") and (not collapsed or ("Bksp" in words and "Undo" in words)),
+				"%s: Undo keeps its Bksp keycap (H8-5: beside the cue)" % tag)
+			var min_fs := items.reduce(func(m, it): return minf(m, float(it.size)), 999.0)
+			check(float(min_fs) >= 17.0, "%s: deck text meets the 17 px floor (%.0f)" % [tag, float(min_fs)])
+			var cue_r: Array = _text_rects(items.filter(func(it): return str(it.role) in ["cue", "key_word", "key"]))
+			check(_overlaps(_text_rects(items)) == 0, "%s: zero overlaps among the deck's words (%d)" % [tag, _overlaps(_text_rects(items))])
+			check(not cue_r.is_empty() and cue_r.all(func(r): return h.ledger.deck_rects().any(func(d): return Rect2(d).grow(1.0).encloses(r))),
+				"%s: the cue row sits inside the deck" % tag)
+			_feed(h, glass)
+			await _frames(1)
+			words = _deck_items(h).map(func(it): return str(it.t))
+			check(glass in words and not words.any(func(t): return str(t).contains("Ends movement")),
+				"%s: a Glasswright plan says only \"Can't undo fire\" (R396)" % tag)
+			_feed(h, "")
+			await _frames(1)
+			items = _deck_items(h)
+			check(not items.any(func(it): return str(it.role) == "cue") and (not collapsed or items.any(func(it): return str(it.t) == "Bksp")),
+				"%s: a move-only plan shows no fire cue%s" % [tag, " but keeps the Bksp key" if collapsed else ""])
+	UiScale.set_player(1.0)
+	h._rebuild()
+	h.set_deck_collapsed(false)
+	_feed(h, full)
+	await _frames(1)
+	var seen: Array = []
+	var acts: Array = []
+	h.weapon_hover.connect(func(wi: int) -> void: seen.append(wi))
+	h.action.connect(func(n: String, _a: Variant) -> void: acts.append(n))
+	h.ledger.ensure_layout()
+	var row: Dictionary = {}
+	for x in h.ledger.hits:
+		if int(x.get("wrow", -1)) == 1:
+			row = x
+	check(not row.is_empty(), "deck: the weapon rows carry their gun index for hover")
+	var flak_tagged: bool = h.ledger.hits.any(func(x): return int(x.get("wrow", -1)) == 2)
+	check(not flak_tagged, "deck: point defense never claims a fan on hover")
+	if not row.is_empty():
+		var mm := InputEventMouseMotion.new()
+		mm.position = Rect2(row.r).get_center()
+		h.ledger._gui_input(mm)
+		var mm2 := InputEventMouseMotion.new()
+		mm2.position = Vector2(2, 2)
+		h.ledger._gui_input(mm2)
+		h.ledger.mouse_exited.emit()
+		check(seen == [1, -1] and acts.is_empty(), "deck: hovering a weapon row emits weapon_hover (1 then -1) and never an action (%s %s)" % [str(seen), str(acts)])
+		check(str(row.tip).contains("aim this gun alone") and not str(row.tip).contains("fire this gun alone"),
+			"deck: the weapon row's tip names the true verb (aim, never fire)")
+
+
+# ---------------------------------------------------------------- 5. the world marks layer
+
+func _check_world_layer(h) -> void:
+	check(h._wave_layer != null and h._wave_layer.get_index() < h.plates_root.get_index() and h._wave_layer.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"world: the marks layer sits under the ship plates and never takes the pointer")
+	h.set_wave_marks({"ghost": Vector2(900, 620), "tag": Battle.exposure_text(2, 1), "lethal": true,
+		"arcs": [{"from": Vector2(400, 300), "lethal": false}, {"from": Vector2(1400, 260), "lethal": true}],
+		"bracket": Rect2(1300, 200, 120, 90)})
+	await _frames(2)
+	var r: Rect2 = h.wave_tag_rect
+	check(r.has_area() and Rect2(Vector2.ZERO, Vector2(root.size)).encloses(r) and r.end.y < 620.0,
+		"world: the exposure tag draws above its spot, inside the screen (%s)" % str(r))
+	check(h.s(17) >= 17 and _contrast(GS.TEXT, GS.INK) >= 4.5, "world: the tag's words are 17 px and 4.5:1 on their ink")
+	h.set_wave_marks({})
+	await _frames(2)
+	check(not h.wave_tag_rect.has_area(), "world: clearing the marks clears the tag")
+
+
+# ---------------------------------------------------------------- 6. the live battle
+
+func _battle_idle(b) -> bool:
+	return b.api != null and not b.warming and not b.busy and not b.thinking and b.batches.is_empty() and b.api.phase == "player" \
+		and not b._threat_busy
+
+
+func _wait_battle_idle(b, ms: int) -> void:
+	var t0 := Time.get_ticks_msec()
+	while not _battle_idle(b) and Time.get_ticks_msec() - t0 < ms:
+		await process_frame
+	await _frames(6)
+
+
+func _wait_threat(b, ms: int) -> void:
+	var t0 := Time.get_ticks_msec()
+	while not b._threat_current() and Time.get_ticks_msec() - t0 < ms:
+		b._overlay()
+		await process_frame
+	await _wait_battle_idle(b, ms)
+
+
+static func _row_marked(wo: Dictionary) -> bool:
+	var lv := ["full", "part", "stop"]
+	return str(wo.get("sh_mark", "")) in lv and str(wo.get("arm_mark", "")) in lv and wo.has("sh_take") and wo.has("hl_take")
+
+
+func _check_live_battle() -> void:
+	var b = BattleScene.instantiate()
+	b.tips_off = true
+	b.external = true
+	root.add_child(b)
+	b.args["scenario"] = "s1"
+	b.args["seed"] = 1001
+	b.start_default()
+	await _wait_battle_idle(b, 120000)
+	check(_battle_idle(b), "live: reached the player turn")
+	if not _battle_idle(b):
+		b.free()
+		return
+	b.cine = "off"
+	b.follow = false
+	# Test set-up (before the read-only snapshot): an enemy three hexes ahead of the first player ship, no terrain.
+	var rules = b.api.R
+	# the player ship with the most distinct fans (arc and range), so a hovered row has others to dim
+	var shooter: Dictionary = rules.caps("player")[0]
+	var fan_n := 0
+	for c in rules.caps("player"):
+		var kinds := {}
+		for w in c["weapons"]:
+			if str(w.get("k", "")) != "flak" and Battle.ARC_SPAN.has(str(w["arc"])):   # a turret draws no fan
+				kinds["%s%d" % [str(w["arc"]), int(w["r"])]] = true
+		if kinds.size() > fan_n:
+			fan_n = kinds.size()
+			shooter = c
+	if fan_n < 2:
+		for w in shooter["weapons"]:
+			if str(w.get("k", "")) != "flak" and not Battle.ARC_SPAN.has(str(w["arc"])):
+				w["arc"] = "P"   # test set-up only: a second fan for the hover to dim
+				fan_n = 2
+				break
+	var foe: Dictionary = rules.caps("enemy")[0]
+	rules.B["terrain"].clear()
+	var dir: Array = rules.DIRS[int(shooter["facing"])]
+	foe["q"] = int(shooter["q"]) + 3 * int(dir[0])
+	foe["r"] = int(shooter["r"]) + 3 * int(dir[1])
+	b.api.version += 1   # the moved foe is a new position: the rules API's threat map is cached per version
+	b.V = b.api.view()
+	b._index_view()
+	b._sync(b.V)
+	var sid := str(shooter["id"])
+	var foe_id := str(foe["id"])
+	b.select(sid, "roster")
+	await _wait_battle_idle(b, 10000)
+	b.cam.t = b._pos(foe_id).lerp(b._pos(sid), 0.5)
+	b.cam.r = 120.0
+	b.cam.snap()
+	await _wait_threat(b, 30000)
+	check(b._threat_current(), "live: the threat map is in for this rules version")
+	var vs := Vector2(root.size)
+	var view_before := JSON.stringify(b.api.view())
+	var rng_before: int = b.api.R.rng.rng_s
+	var ver_before := int(b.api.version)
+	var u: Dictionary = b.VU[sid]
+
+	# 2. the spot's exposure against the danger counts
+	var pick := ""
+	for k in b.reach_map:
+		var st0 = b._hover_state(k)
+		var hq := int(st0.q)
+		var hr := int(st0.r)
+		if b._unit_at(hq, hr).is_empty() and b._foot_danger(b._pose_foot(u, st0)) > 0:
+			pick = k
+			break
+	check(pick != "", "live: the foe three hexes ahead threatens some move hex (the tag and arcs get real attackers)")
+	if pick == "":
+		for k in b.reach_map:
+			var st1 = b._hover_state(k)
+			if b._unit_at(int(st1.q), int(st1.r)).is_empty():
+				pick = k
+				break
+	check(pick != "", "live: a free move hex to hover")
+	var st = b._hover_state(pick)
+	b.hover = Vector2i(int(st.q), int(st.r))
+	b._overlay()
+	var gt: Dictionary = b._ghost_threat
+	var want_now: int = b._foot_danger(b._pose_foot(u, st))
+	check(not gt.is_empty() and int(gt.now) == want_now and int(gt.was) == b._danger_at(u),
+		"live: the hovered spot's exposure matches the danger counts (%s now %d, was %d)" % [pick, want_now, b._danger_at(u)])
+	b._wave_marks(vs)
+	var wm: Dictionary = b.hud.wave_marks()
+	var tag_ok: bool = (want_now == 0 and b._danger_at(u) == 0) or str(wm.get("tag", "")) == Battle.exposure_text(want_now, b._danger_at(u))
+	var seen_ids: Array = (gt.ids as Array).filter(func(id): return is_instance_valid(b.views.get(id)) and not b.views[id].dead and b.views[id].visible)
+	check(wm.has("ghost") and tag_ok and (wm.get("arcs", []) as Array).size() == seen_ids.size() and (want_now == 0 or not seen_ids.is_empty()),
+		"live: the world tag and one arc per reaching enemy (%s, %d arcs)" % [str(wm.get("tag", "")), (wm.get("arcs", []) as Array).size()])
+	var lethal_arcs := (wm.get("arcs", []) as Array).filter(func(a): return bool(a.lethal))
+	check(lethal_arcs.all(func(a): return str(a.id) in gt.lethal_ids) and (not bool(wm.get("lethal", false)) or bool(gt.lethal)),
+		"live: only a potentially lethal arc takes the warning")
+	var foot2: Array = b.api.R.footAt(int(st.q), int(st.r), int(st.f))
+	var keys2: Array = foot2.map(func(x): return b.board.key(x.q, x.r))
+	check(foot2.size() == 2 and Battle.ghost_exposure(keys2, [], b._danger_attackers, b._threat_cache).now == b._foot_danger(foot2),
+		"live: a two-hex footprint's exposure matches _foot_danger (%d)" % b._foot_danger(foot2))
+	var tv: int = b._threat_version
+	b._threat_version = -1
+	b._overlay()
+	b._wave_marks(vs)
+	check(b._ghost_threat.is_empty() and not b.hud.wave_marks().has("tag"), "live: no tag when the threat map is not in (never a made-up 0)")
+	b._threat_version = tv
+	b._overlay()
+
+	# 3. plan the move, then the single-weapon hover
+	b._on_click()
+	await _frames(1)
+	check(b.plan != null and b.plan_k == pick, "live: a click on the hex plans the move")
+	b._overlay()
+	check(not b._ghost_threat.is_empty() and b._ghost_threat.keys == b._pose_foot(u, b.plan).map(func(x): return b.board.key(x.q, x.r)),
+		"live: the plan's ghost carries the exposure")
+	var gun := -1
+	for w in u["weapons"]:
+		if w["ready"] and str(w["kind"]) != "flak":
+			gun = int(w["i"])
+			break
+	var plan_before = b.plan.duplicate(true)
+	var armed_before: int = b.armed
+	b.hud.weapon_hover.emit(gun)
+	check(b.fan_focus == gun and b.fan_shown.any(func(f): return int(f.i) == gun and not bool(f.dim))
+		and b.fan_shown.filter(func(f): return not bool(f.dim)).size() == 1,
+		"live: hovering weapon row %d draws its fan alone at full strength (%s)" % [gun, str(b.fan_shown)])
+	b.hud.weapon_hover.emit(-1)
+	check(b.fan_focus == -1 and b.fan_shown.all(func(f): return not bool(f.dim)), "live: leaving the row brings every fan back")
+	var arcs_was: bool = b.arcs_on
+	b.arcs_on = true
+	b._overlay()
+	var all_fans: int = b.fan_shown.size()
+	b.hud.weapon_hover.emit(gun)
+	check(all_fans >= mini(2, fan_n) and b.fan_shown.size() == all_fans and b.fan_shown.filter(func(f): return not bool(f.dim)).size() == 1
+		and b.fan_shown.any(func(f): return int(f.i) == gun and not bool(f.dim)),
+		"live: with firing arcs on, the hovered gun's fan stays bright and the other %d dim, never vanish" % (all_fans - 1))
+	b.hud.weapon_hover.emit(-1)
+	b.arcs_on = arcs_was
+	b._overlay()
+	check(b.plan == plan_before and b.armed == armed_before and b.aims.is_empty(), "live: a weapon-row hover changes no plan, aim or armed gun")
+
+	# verbs, returns, marks and the cue
+	var hov: Dictionary = b._hover_ship_info(foe_id)
+	var bears: bool = not b._firing_set(foe_id).is_empty()
+	check(str(hov.get("verb", "")) == ("Aim" if bears else str(hov.get("verb", ""))) and str(hov.get("verb", "")) != "",
+		"live: the hover verb says what a click does (%s)" % str(hov.get("verb", "")))
+	b.hover = Vector2i(int(foe["q"]), int(foe["r"]))
+	b._on_click()
+	await _frames(1)
+	var info: Dictionary = b._target_info(foe_id)
+	check(b._hover_ship_info(foe_id).get("verb", "") == "Unpin", "live: once pinned, the verb says Unpin")
+	var ret: Dictionary = info.get("returns", {})
+	var sst = b._shot_state(foe_id)
+	var me = b.api.R.stateView(b.api.unit(sid), sst) if sst != null else b.api.unit(sid)
+	var fr = b.api.unit(foe_id)
+	var best := -1.0
+	var reach_n := 0
+	for w in fr["weapons"]:
+		if str(w.get("k", "")) != "flak" and rules.le(w.get("off"), 1) and rules.le(w.get("cdLeft"), 1) and rules.inReach(fr, w, me):
+			reach_n += 1
+			best = maxf(best, float(rules.hitChance(fr, w, me)))
+	check((reach_n == 0 and ret.is_empty()) or (not ret.is_empty() and int(ret.guns) == reach_n
+		and is_equal_approx(float(rules.hitChance(fr, fr["weapons"][int(ret.wi)], me)), best)),
+		"live: RETURNS FIRE matches the rules read directly (%d guns reach, best %.0f%%, card %s)" % [reach_n, best, str(ret)])
+	var ready_rows: Array = (info.get("weapon_odds", []) as Array).filter(func(wo): return bool(wo.get("ready_fire", false)))
+	check(ready_rows.all(_row_marked), "live: every bearing gun carries its SH and ARM marks and its takes")
+	var fc := TargetCard.forecast_for(info)
+	if not ready_rows.is_empty():
+		var hl := 0.0
+		for wo in ready_rows:
+			hl += float(wo.hl_take)
+		var want_after := maxf(0.0, roundf(float(info.hp) - hl)) if float(info.hp) - hl >= 1.0 else 0.0
+		check(is_equal_approx(float(fc.hull.after), want_after), "live: the hull forecast is the hull less the guns' expected hull damage (%.0f)" % want_after)
+	if not b.aims.is_empty() or b.atk != null:
+		var card: Dictionary = b._card_info()
+		var keeps: bool = rules.canFade(b.api.unit(sid))
+		check(str(card.get("cue", "")) == Battle.plan_cue(keeps) or (keeps and str(card.get("cue", "")) == Battle.plan_cue(false)),
+			"live: the Confirm cue matches the ship (%s)" % str(card.get("cue", "")))
+
+	# 4. the acting enemy's brackets and the cut-in guard
+	b.hud.set_phase("enemy", "Enemy turn", 0.5, b._enemy_actor_info(foe_id))
+	b._wave_marks(vs)
+	var bm: Dictionary = b.hud.wave_marks()
+	check(Rect2(bm.get("bracket", Rect2())).has_area() and str(bm.get("actor", "")) == foe_id, "live: the acting enemy gets the ivory corner brackets")
+	b.cine_saved = {"cut": true}
+	b._wave_marks(vs)
+	check(b.hud.wave_marks().is_empty(), "live: no world marks during a cut-in")
+	b.cine_saved = {}
+	b.hud.set_phase("player", "", -1.0, {})
+
+	# 9.9: hovering, pinning, planning and the forecasts never touch the rules
+	check(JSON.stringify(b.api.view()) == view_before and int(b.api.R.rng.rng_s) == rng_before and int(b.api.version) == ver_before,
+		"live: none of it changed the rules state, the RNG or the version (RULEBOOK 9.9)")
+	b.queue_free()
+	await _frames(3)

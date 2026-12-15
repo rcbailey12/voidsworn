@@ -319,7 +319,11 @@ func _run() -> void:
 		pt["side"] = "enemy"
 		h.pin_target(pt, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var card_words := " ".join(h.target_card.items.map(func(it): return str(it.t)))
-		check("Expected volley: 16 dmg (" in card_words and "7 shield" in card_words and "9 hull)" in card_words and "73 / 80" in words, "%s: H6-B card shows plain damage split and H8 deck shows actual shield pool" % tag)
+		# Issue 3999 (R177): the footer says the total; its split moved to the footer's tip and onto the SH and HULL meters
+		# (shield pool 46 -> 39 after 7, hull 120 -> 111 after 9).
+		var card_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
+		check("Expected volley: 16 dmg" in card_words and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
+			and "73 / 80" in words, "%s: H6-B card shows the volley total, its split on the meters and in the tip, and H8 deck shows actual shield pool" % tag)
 		if sz.y == 1080:
 			check("Fire for effect" in words, "1080p: Command keeps its full standing name")
 		_badges(h.ledger, tag)
@@ -336,7 +340,8 @@ func _run() -> void:
 		h.set_target(bare)
 		h.pin_target(bare, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var hull_words := " ".join(h.target_card.items.map(func(it): return str(it.t))).to_lower()
-		check("expected volley: 16 dmg, all to hull" in hull_words and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
+		var hull_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
+		check("expected volley: 16 dmg" in hull_words and "All to hull." in hull_tips and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
 		h.unpin_target()
 		h.set_target(target())
 		h.ledger.ensure_layout()

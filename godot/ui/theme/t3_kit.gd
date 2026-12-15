@@ -936,3 +936,222 @@ static func calibration_edge(k: float, height := 60.0, side := 1) -> Control:
 	var e := CalibEdge.new()
 	e.setup(k, height, side)
 	return e
+
+
+# ---------------------------------------------------------------- Wave 2 consequence grammar (issue 3999)
+# One visual grammar for "what happens if" on every Wave 2 screen (battle HUD now; shipyard R6, campaign map D2 and
+# debrief DB1 next), so a forecast, a risk and an effect read the same everywhere:
+#   draw_mark(ci, centre, level, k)             a shape-coded effect: O full, triangle reduced, X mostly stopped. The
+#                                               shape carries the meaning and colour only repeats it.
+#   draw_warn(ci, centre, k)                    the warning shape: a solid danger triangle with an ink stroke and dot.
+#                                               EMBER, HULL_LOW and NEM sit within 25 degrees of hue, so a warning never
+#                                               leans on colour alone (the three-seat Wave 2 rule).
+#   draw_hatch(ci, rect, col, k)                45 degree stripes anchored to the screen, clipped to a rect.
+#   draw_pin(ci, x, top, bottom, k)             a forecast endpoint: an ivory tick with an ink halo and two short caps.
+#   draw_forecast(ci, bar, now, after, meaning, k, hatch)
+#                                               a bar's projected loss from now to after: hatch (an authored texture,
+#                                               tiled at its own size, or stripes in the meaning colour) and the pin.
+#   draw_brackets(ci, rect, col, k)             four corner brackets on a world object; never a ring (R570).
+#   draw_threat_arc(ci, from, to, col, k)       a thin bowed line from a threat to the spot it threatens, with an end
+#                                               chevron; returns its middle so a warning shape can sit on it.
+# All are UI geometry drawn on any CanvasItem and scaled by k. They hold no texture and keep no static state.
+const MARK_FULL := &"full"
+const MARK_PART := &"part"
+const MARK_STOP := &"stop"
+const MARK_SIZE := 17.0          # design px: a mark fills a 17 px glyph box, the text floor
+const MARK_WORD := {MARK_FULL: "full effect", MARK_PART: "reduced", MARK_STOP: "mostly stopped"}
+const WAVE_STROKE := 2.0         # design px: every Wave 2 line (marks, pins, brackets, arcs), the identity icon weight
+const PIN_OVERHANG := 4.0        # design px a forecast pin stands above and below its bar
+const PIN_CAP := 3.0             # design px each side of a pin's caps
+const HATCH_GAP := 6.0           # design px between hatch stripes, measured along the bar
+const BRACKET_ARM := 14.0        # design px along each arm of a corner bracket
+const ARC_BOW := 0.16            # a threat arc bows this share of its length off the straight line
+const ARC_CHEVRON := 7.0         # design px along each side of a threat arc's end chevron
+const ARC_INSET := 18.0          # design px a threat arc stops short of each end (clear of the hulls)
+
+
+# The colour that repeats a mark's shape: the words colour for full, the quiet colour for reduced, danger for stopped.
+static func mark_colour(level: StringName) -> Color:
+	match level:
+		MARK_FULL:
+			return colour(&"text")
+		MARK_PART:
+			return colour(&"text_quiet")
+	return colour(&"danger")
+
+
+static func wave_stroke(k: float) -> float:
+	return maxf(1.5, WAVE_STROKE * k)
+
+
+static func _halo(k: float) -> float:
+	return wave_stroke(k) + maxf(2.0, 2.0 * k)
+
+
+# O, triangle or X in a size x size box (design px) centred on centre. col overrides mark_colour(level).
+static func draw_mark(ci: CanvasItem, centre: Vector2, level: StringName, k: float, col = null, size := MARK_SIZE) -> void:
+	var c: Color = mark_colour(level) if col == null else col
+	var w := wave_stroke(k)
+	var r := maxf(3.0, size * k * 0.5 - w * 0.5)
+	match level:
+		MARK_FULL:
+			var o := PackedVector2Array()
+			for i in 33:
+				var a := TAU * float(i) / 32.0
+				o.append(centre + Vector2(cos(a), sin(a)) * (r - w * 0.25))
+			ci.draw_polyline(o, c, w, true)
+		MARK_PART:
+			var tri := PackedVector2Array([centre + Vector2(0.0, -r * 0.86), centre + Vector2(r * 0.96, r * 0.8),
+				centre + Vector2(-r * 0.96, r * 0.8), centre + Vector2(0.0, -r * 0.86)])
+			ci.draw_polyline(tri, c, w, true)
+		_:
+			var d := r * 0.74
+			ci.draw_line(centre + Vector2(-d, -d), centre + Vector2(d, d), c, w, true)
+			ci.draw_line(centre + Vector2(-d, d), centre + Vector2(d, -d), c, w, true)
+
+
+# The warning shape: a solid triangle in the danger colour with an ink stroke and dot, outlined in ink so it holds on a
+# light face too.
+static func draw_warn(ci: CanvasItem, centre: Vector2, k: float, col = null, size := MARK_SIZE) -> void:
+	var c: Color = colour(&"danger") if col == null else col
+	var h := size * k * 0.5
+	var tri := PackedVector2Array([centre + Vector2(0.0, -h * 0.92), centre + Vector2(h, h * 0.8), centre + Vector2(-h, h * 0.8)])
+	ci.draw_colored_polygon(tri, c)
+	var edge := tri.duplicate()
+	edge.append(tri[0])
+	ci.draw_polyline(edge, GS.INK, maxf(1.0, k), true)
+	var bw := maxf(1.5, 2.0 * k)
+	ci.draw_line(centre + Vector2(0.0, -h * 0.36), centre + Vector2(0.0, h * 0.26), GS.INK, bw)
+	ci.draw_rect(Rect2(centre + Vector2(-bw * 0.5, h * 0.42), Vector2(bw, bw)), GS.INK)
+
+
+# Stripes rising to the right (the breach hatch's direction), anchored to the screen so a moving edge never slides them.
+static func draw_hatch(ci: CanvasItem, r: Rect2, col: Color, k: float, gap := HATCH_GAP, width := WAVE_STROKE) -> void:
+	if r.size.x < 1.0 or r.size.y < 1.0:
+		return
+	var step := maxf(3.0, gap * k)
+	var w := maxf(1.0, width * k)
+	var c := ceilf((r.position.x + r.position.y) / step) * step
+	var last := r.end.x + r.end.y
+	while c <= last:
+		var x0 := maxf(r.position.x, c - r.end.y)
+		var x1 := minf(r.end.x, c - r.position.y)
+		if x1 > x0:
+			ci.draw_line(Vector2(x0, c - x0), Vector2(x1, c - x1), col, w, true)
+		c += step
+
+
+# A texture laid at its own size over r in tiles anchored at origin, cut at r's edges (no repeat flag needed).
+static func draw_tiled(ci: CanvasItem, tex: Texture2D, r: Rect2, origin: Vector2) -> void:
+	if tex == null or r.size.x < 1.0 or r.size.y < 1.0:
+		return
+	var ts := tex.get_size()
+	if ts.x < 1.0 or ts.y < 1.0:
+		return
+	var y := origin.y + floorf((r.position.y - origin.y) / ts.y) * ts.y
+	while y < r.end.y:
+		var x := origin.x + floorf((r.position.x - origin.x) / ts.x) * ts.x
+		while x < r.end.x:
+			var cell := Rect2(Vector2(x, y), ts).intersection(r)
+			if cell.has_area():
+				ci.draw_texture_rect_region(tex, cell, Rect2(cell.position - Vector2(x, y), cell.size))
+			x += ts.x
+		y += ts.y
+
+
+# A meter's fill with the shield bar art's bevel (a lit top lip, a shaded bottom lip), so a hull bar is never flat.
+static func draw_fill(ci: CanvasItem, r: Rect2, col: Color, k: float) -> void:
+	if r.size.x < 1.0 or r.size.y < 1.0:
+		return
+	var lip := maxf(1.0, roundf(r.size.y * 0.16))
+	ci.draw_rect(r, col)
+	ci.draw_rect(Rect2(r.position, Vector2(r.size.x, lip)), col.lightened(0.3))
+	ci.draw_rect(Rect2(r.position.x, r.end.y - lip, r.size.x, lip), col.darkened(0.45))
+	if k > 0.0:
+		ci.draw_rect(Rect2(r.end.x - maxf(1.0, k), r.position.y, maxf(1.0, k), r.size.y), col.darkened(0.25))
+
+
+# A forecast endpoint at x: an ivory tick standing PIN_OVERHANG past both edges of its bar, with short caps.
+static func draw_pin(ci: CanvasItem, x: float, top: float, bottom: float, k: float, col = null) -> void:
+	var c: Color = colour(&"text") if col == null else col
+	var w := wave_stroke(k)
+	var cap := PIN_CAP * k
+	for pass_i in 2:
+		var lc: Color = GS.INK if pass_i == 0 else c
+		var lw := _halo(k) if pass_i == 0 else w
+		ci.draw_line(Vector2(x, top), Vector2(x, bottom), lc, lw)
+		ci.draw_line(Vector2(x - cap, top), Vector2(x + cap, top), lc, lw)
+		ci.draw_line(Vector2(x - cap, bottom), Vector2(x + cap, bottom), lc, lw)
+
+
+# The projected loss on a bar: from after_frac to now_frac (shares of full), hatched, edged in the meaning colour, and
+# the pin at after_frac. hatch: an authored texture tiled at its own size (the hull's breach hatch), or null for stripes
+# in the meaning colour over the groove (the shield's Glacier hatch). Returns the pin's x.
+static func draw_forecast(ci: CanvasItem, bar: Rect2, now_frac: float, after_frac: float, meaning: StringName, k: float,
+		hatch: Texture2D = null) -> float:
+	var a := clampf(after_frac, 0.0, 1.0)
+	var n := clampf(now_frac, a, 1.0)
+	var x0 := roundf(bar.position.x + bar.size.x * a)
+	var x1 := roundf(bar.position.x + bar.size.x * n)
+	var loss := Rect2(x0, bar.position.y, x1 - x0, bar.size.y)
+	if loss.size.x >= 1.0:
+		if hatch != null:
+			draw_tiled(ci, hatch, loss, bar.position)
+		else:
+			ci.draw_rect(loss, colour(&"groove"))
+			draw_hatch(ci, loss, colour(meaning), k)
+		ci.draw_rect(loss, colour(meaning), false, maxf(1.0, k))
+	var o := PIN_OVERHANG * k
+	draw_pin(ci, x0, bar.position.y - o, bar.end.y + o, k)
+	return x0
+
+
+# Four corner brackets just inside r: two arms of BRACKET_ARM each (less on a small box), an ink halo under each.
+static func draw_brackets(ci: CanvasItem, r: Rect2, col: Color, k: float, arm := BRACKET_ARM) -> void:
+	if not r.has_area():
+		return
+	var a := minf(arm * k, minf(r.size.x, r.size.y) * 0.4)
+	var corners := [[r.position, 1.0, 1.0], [Vector2(r.end.x, r.position.y), -1.0, 1.0], [r.end, -1.0, -1.0],
+		[Vector2(r.position.x, r.end.y), 1.0, -1.0]]
+	for pass_i in 2:
+		var lc: Color = GS.INK if pass_i == 0 else col
+		var lw := _halo(k) if pass_i == 0 else wave_stroke(k)
+		for cn in corners:
+			var p: Vector2 = cn[0]
+			ci.draw_polyline(PackedVector2Array([p + Vector2(float(cn[1]) * a, 0.0), p, p + Vector2(0.0, float(cn[2]) * a)]), lc, lw)
+
+
+# The points of a threat arc from a to b: a quadratic curve bowed ARC_BOW of its length toward the top of the screen,
+# cut ARC_INSET short of each end. Empty when the ends are too close to draw.
+static func threat_arc_points(a: Vector2, b: Vector2, k: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var d := b - a
+	var length := d.length()
+	var inset := ARC_INSET * k
+	if length < inset * 2.0 + 8.0 * k:
+		return out
+	var n := Vector2(d.y, -d.x) / length
+	if n.y > 0.0:
+		n = -n
+	var ctrl := (a + b) * 0.5 + n * length * ARC_BOW
+	for i in 25:
+		var t := float(i) / 24.0
+		var p := a.lerp(ctrl, t).lerp(ctrl.lerp(b, t), t)
+		if p.distance_to(a) >= inset and p.distance_to(b) >= inset:
+			out.append(p)
+	return out
+
+
+static func draw_threat_arc(ci: CanvasItem, a: Vector2, b: Vector2, col: Color, k: float) -> Vector2:
+	var pts := threat_arc_points(a, b, k)
+	if pts.size() < 2:
+		return Vector2.INF
+	ci.draw_polyline(pts, Color(GS.INK, 0.72), _halo(k), true)
+	ci.draw_polyline(pts, col, wave_stroke(k), true)
+	var tip := pts[pts.size() - 1]
+	var along := (tip - pts[pts.size() - 2]).normalized()
+	var side := Vector2(-along.y, along.x)
+	var ch := ARC_CHEVRON * k
+	ci.draw_polyline(PackedVector2Array([tip - along * ch + side * ch * 0.62, tip, tip - along * ch - side * ch * 0.62]),
+		col, wave_stroke(k), true)
+	return pts[pts.size() >> 1]
