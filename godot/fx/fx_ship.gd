@@ -101,7 +101,7 @@ var _sick_len := SICK_LEN
 var eng_soot := false           # the drive's last build coughs black soot (Hullbreakers only)
 var _want_off := {}             # weapon slot -> true: the slots the last view held off
 var _exact_slots := false       # the last view carried a weapons list (the old section turret picker stays off)
-var _slot_off := {}             # weapon slot -> true, as shown
+var _slot_off := {}             # weapon slot -> affected section bits, as shown
 var _mount_dead := {}           # weapon slot -> {p, n, sec, next}: the fixed mount that smokes and sparks for that slot
 var _want_eng_hit := false
 var _want_gen := false
@@ -230,7 +230,12 @@ var idle_on := IDLE.enabled()
 var _idle: Dictionary = {}
 var _idle_lamps: Array = []      # issue 3157: the hull's lamp fixtures, {p, n} in the hull frame (IDLE.lamp_points)
 var _idle_lamps_read := false
-var _idle_key := -1      # Reduce flashing (1) and Reduce motion (2) as the batch was built; a change rebuilds it
+var working_fleet := IDLE.working_fleet_enabled()
+var _nemesis_scars: Array = []   # permanent, separate from the bounded, repairable hit history
+var _lamp_sections := [0, 0, 0]
+var _lamp_bits := 0              # packed once on sync, no scanning the mounts in update()
+var _idle_key := -1              # two comfort bits followed by two bits per section
+var _idle_epoch := -INF
 
 
 # How the hull has moved under the root since the ship was added (ShipView's bob and bank), in the root's frame.
@@ -389,6 +394,13 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 			_build_shield(fx)
 	fx.pend("add:shield", t_a)
 	_last_pos = root.global_position
+	if working_fleet and not squadron:
+		# R233: Eclipse kits have no running lights. Keep explicit stand-in fixtures for the shader bench.
+		if faction in IDLE.LAMPLESS and (root is SHIP_VIEW or info.has("code")):
+			idle_on = false
+		var kinds = info.get("nemesis_scars")
+		if kinds is Array and not kinds.is_empty() and not meshes.is_empty():
+			_seed_campaign_scars(fx, kinds)
 	if idle_on:
 		_idle_refresh(fx)
 
@@ -423,22 +435,49 @@ func _group_interior_rooms() -> void:
 		mi.reparent(group, false)
 
 
-# Issue 1685: build (or rebuild) the faction's idle motion batch. Squadrons have none (a wing is craft, not a hull). Reduce
-# flashing and Reduce motion change what is built (fx_idle.gd), so a change of either rebuilds the one batch.
+func _update_lamp_sections() -> void:
+	var faults := (1 if eng_tier > 0 else 0) | (2 if gen_down else 0)
+	for slot in _slot_off:
+		faults |= int(_slot_off[slot])
+	_lamp_bits = 0
+	for i in 3:
+		var state := IDLE.Lamp.HEALTHY
+		if stage[i] >= 4:
+			state = IDLE.Lamp.LOST
+		elif stage[i] >= 2 or faults & (1 << i):
+			state = IDLE.Lamp.WARNING
+		elif _scar_stage[i] > stage[i]:
+			state = IDLE.Lamp.PATCHED
+		_lamp_sections[i] = state
+		_lamp_bits |= state << (2 + i * 2)
+
+
+func _lamp_key(fx) -> int:
+	return _lamp_bits | (1 if fx.reduce_flashing else 0) | (2 if _reduce_motion() else 0)
+
+
+# Keep the blink clock across damage transitions so the unaffected lamps stay in phase.
 func _idle_refresh(fx) -> void:
+	var key := _lamp_key(fx)
+	if key == _idle_key:
+		return
+	if (key & 3) != (_idle_key & 3) or _idle_key < 0:
+		_idle_epoch = fx.now
+	_idle_key = key
 	if is_instance_valid(_idle.get("node")):
 		var old := _idle["node"] as Node
 		if old.get_parent() != null:
 			old.get_parent().remove_child(old)   # out of the tree now, so the new holder does not get a renamed name
 		old.queue_free()
 	_idle = {}
-	_idle_key = (1 if fx.reduce_flashing else 0) + (2 if _reduce_motion() else 0)
 	if squadron or hull == null or not is_instance_valid(_dmg_root):
 		return
 	if _idle_lamps.is_empty() and not _idle_lamps_read:
 		_idle_lamps = IDLE.lamp_points(root, meshes, hull.L, faction)   # issue 3157: the hull's own lamp fixtures, read once
 		_idle_lamps_read = true
-	_idle = IDLE.build(fx, _dmg_root, hull, faction, fac, _seed, fx.reduce_flashing, _reduce_motion(), _idle_lamps)
+	var sections := _lamp_sections if working_fleet and faction not in IDLE.LAMPLESS else []
+	_idle = IDLE.build(fx, _dmg_root, hull, faction, fac, _seed, fx.reduce_flashing, _reduce_motion(),
+		_idle_lamps, sections, _idle_epoch)
 
 
 func _reduce_motion() -> bool:
@@ -446,10 +485,9 @@ func _reduce_motion() -> bool:
 
 
 func _idle_step(fx) -> void:
-	if squadron:
+	if not idle_on or squadron:
 		return
-	var key := (1 if fx.reduce_flashing else 0) + (2 if _reduce_motion() else 0)
-	if key != _idle_key and not dead and not gone:
+	if _lamp_key(fx) != _idle_key and not dead and not gone:
 		_idle_refresh(fx)
 	if not _idle.is_empty() and is_instance_valid(_idle.get("node")):
 		(_idle["node"] as Node3D).visible = not dead and not gone
@@ -2880,16 +2918,20 @@ func _apply_stages(fx, want: Array, marks_changed := false) -> void:
 			# issue 1752: a drive that loses a tier (never a repair, never the arriving state, never the Chorus) fails audibly
 			if tier > eng_tier and _cap_seeded and not dead and faction != "chorus":
 				_cue(fx, "dmg_engine_fail", root.global_position if is_instance_valid(root) else Vector3.ZERO)
+			if working_fleet and tier < eng_tier and not dead:
+				_wlog(["eng_recovered", tier, fx.now])
 			eng_tier = tier
 			_eng_sputter = tier >= 1
 			_build_engines(fx)
 			_refresh_damage_emitters(fx)   # the dead nozzles' bell smoke (the key carries the tier)
 			_wlog(["eng_tier", tier, fx.now])
-		return
-	var sp: bool = int(stage[0]) >= 3
-	if sp != _eng_sputter:
-		_eng_sputter = sp
+	elif (int(stage[0]) >= 3) != _eng_sputter:
+		_eng_sputter = int(stage[0]) >= 3
 		_build_engines(fx)
+	if working_fleet and not squadron:
+		_update_lamp_sections()
+		if idle_on and _lamp_key(fx) != _idle_key:
+			_idle_refresh(fx)
 
 
 func _clear_section(i: int) -> void:
@@ -3185,6 +3227,31 @@ static func _heavy_mark(e) -> bool:
 	return e.style in [BREACH.S_BLAST, BREACH.S_ION, BREACH.S_RAM] or int(e.wt) >= 3
 
 
+# Old campaign damage is cold plating only. Never run the live damage, hit or sound paths on arrival.
+func _seed_campaign_scars(fx, kinds: Array) -> void:
+	for i in mini(3, kinds.size()):
+		var kind := str(kinds[i])
+		var key := hash([_seed, i, kind])
+		var sec := HULL.SEC_ENG if kind == "fled" else HULL.SEC_MID + posmod(key, 2)
+		var spot: Dictionary = hull.site_sample(sec, key, Vector2(0.1, 1.1), 2.5)
+		if spot.is_empty():
+			spot = hull.breach_point(sec, 0)
+		if spot.is_empty():
+			continue
+		var burn := kind in ["fled", "melt", "flay", "tidal"]
+		var scar = BREACH.surface(spot.p, spot.n, hull.L * (0.085 if burn else 0.07),
+			float(posmod(key, 9973)) * 0.01, BREACH.S_SCORCH if burn else BREACH.S_PATCH)
+		scar.sec = sec
+		scar.t0 = fx.now - 60.0
+		scar.heat = 0.0
+		scar.wound_kind = int(fac.get("wound_kind", 0))
+		_nemesis_scars.append(scar)
+		_scar_stage[sec] = maxi(_scar_stage[sec], 1)
+	if not _nemesis_scars.is_empty():
+		_update_lamp_sections()
+		_dmg_request(fx)
+
+
 # Rebuild the hull from its original arrays with every section's damage, on a worker thread; apply when done.
 func _dmg_request(fx) -> void:
 	if fx.get("closed") == true or fx.get("passive") == true:   # issue 1435: a released fx takes no new jobs; 1434: nor the backdrop's
@@ -3195,6 +3262,7 @@ func _dmg_request(fx) -> void:
 	var ents: Array = []
 	for i in 3:
 		ents.append_array(_ents[i])
+	ents.append_array(_nemesis_scars)
 	ents.append_array(visible_marks(fx))
 	ents = BREACH.cap_holes(ents)
 	if fx.compat:
@@ -3909,6 +3977,25 @@ func _read_capability(u: Dictionary, sec: Dictionary) -> void:
 	_want_gen = shielded and not squadron and (u.get("shieldOff") == true or mid_lost)
 
 
+func _jam_weapon(k: int, h: int, now: float) -> void:
+	var deep := working_fleet and wounds_v2
+	var off := ((22.0 if deep else 12.0) + float(h % 13)) * (1.0 if (h >> 4) % 2 == 0 else -1.0)
+	var droop := 10.0 + float((h >> 6) % 7) if deep else 4.0 + float((h >> 6) % 4)
+	hull.jam_turret(k, hull.turret_yaw(k, now) + off, droop, now, deep)
+
+
+# Ring 2 has a smooth sine envelope. An explicit phase keeps the shared shot stream untouched.
+func _recovery_pulse(fx, p: Vector3, generator := false) -> void:
+	var col: Color = fac["damage_glow"]
+	if generator and fac.get("shield") is Color and faction not in ["deathless", "chorus"]:
+		col = fac["shield"]
+	var size: float = hull.L * (0.30 if generator else 0.15)
+	var soft: bool = fx.reduce_flashing
+	fx.ring(to_world(p), dir_world(Vector3.UP), fx.now, 1.2 if soft else 0.75, col,
+		0.85 if soft else 1.6, size * (1.0 if _reduce_motion() else 0.35), size, 2,
+		0.0, 0.0, 24.0 if generator else 16.0, float(posmod(_seed, 997)) / 997.0)
+
+
 func _refresh_capability(fx) -> void:
 	if hull == null or squadron:
 		return
@@ -3917,26 +4004,35 @@ func _refresh_capability(fx) -> void:
 	for slot in _slot_off.keys():
 		if want.has(slot):
 			continue
+		var restored := Vector3.INF
 		for key in _jammed.keys():
 			if int(_jammed[key].get("slot", -1)) == int(slot):
-				hull.unjam_turret(int(_jammed[key]["k"]), fx.now)
+				var k := int(_jammed[key]["k"])
+				hull.unjam_turret(k, fx.now)
+				if working_fleet:
+					restored = (hull.turrets[k]["xf"] as Transform3D).origin + Vector3.UP * hull.L * 0.035
 				_jammed.erase(key)
+		if working_fleet and not dead:
+			if _mount_dead.has(slot):
+				restored = _mount_dead[slot]["p"]
+			if restored.is_finite():
+				_recovery_pulse(fx, restored)
+			_wlog(["slot_repaired", slot, fx.now])
 		_mount_dead.erase(slot)
 		_slot_off.erase(slot)
 		_wlog(["slot_on", slot, fx.now])
 	for slot in want:
 		if _slot_off.has(slot):
 			continue
-		_slot_off[slot] = true
+		var affected := 0
 		var ks: Array = hull.turrets_for_slot(int(slot))
 		for ti in ks.size():
 			var k: int = ks[ti]
+			affected |= 1 << hull.turret_section(k)
 			if hull.turret_jammed(k):
 				continue
 			var h := absi(_seed + int(slot) * 7919 + k * 104729)
-			var off := (12.0 + float(h % 13)) * (1.0 if (h >> 4) % 2 == 0 else -1.0)
-			var droop := 4.0 + float((h >> 6) % 4)
-			hull.jam_turret(k, hull.turret_yaw(k, fx.now) + off, droop, fx.now)
+			_jam_weapon(k, h, fx.now)
 			# two wisps per slot at most (the smoke slots are shared with the sections' own smoke)
 			_jammed["s%d_t%d" % [int(slot), k]] = {"k": k, "next": fx.now + 1.0 + fx.rng.randf() * 2.0,
 				"sec": hull.turret_section(k), "slot": int(slot), "wisp": ti < 2}
@@ -3948,6 +4044,7 @@ func _refresh_capability(fx) -> void:
 			var arc := str(want[slot])
 			var picked := -1
 			if sec_for.has(arc):
+				affected |= 1 << int(sec_for[arc])
 				# Artoo on PR 1749: only a turret no slot owns (an old hull's turret with no muzzle points); a turret that
 				# belongs to a live slot never jams for another slot's loss
 				for k in hull.turrets.size():
@@ -3956,7 +4053,7 @@ func _refresh_capability(fx) -> void:
 						break
 			if picked >= 0:
 				var h2 := absi(_seed + int(slot) * 7919)
-				hull.jam_turret(picked, hull.turret_yaw(picked, fx.now) + (12.0 + float(h2 % 13)) * (1.0 if (h2 >> 4) % 2 == 0 else -1.0), 4.0 + float((h2 >> 6) % 4), fx.now)
+				_jam_weapon(picked, h2, fx.now)
 				_jammed["s%d_t%d" % [int(slot), picked]] = {"k": picked, "next": fx.now + 1.0 + fx.rng.randf() * 2.0,
 					"sec": hull.turret_section(picked), "slot": int(slot), "wisp": true}
 			elif sec_for.has(arc):
@@ -3970,6 +4067,9 @@ func _refresh_capability(fx) -> void:
 			var mp: Vector3 = pt["p"]
 			_mount_dead[slot] = {"p": mp, "n": pt.get("n", Vector3.UP), "sec": hull.section_of(mp.x),
 				"next": fx.now + 0.6 + fx.rng.randf() * 1.5}
+		for mount in ms:
+			affected |= 1 << hull.section_of(mount["p"].x)
+		_slot_off[slot] = affected
 		_wlog(["slot_off", slot, fx.now])
 		knocked.append(slot)
 	# issue 1752: metal hulls only (the Chorus throw no sparks, glass and obsidian are not plated guns); once per sync
@@ -3982,6 +4082,10 @@ func _refresh_capability(fx) -> void:
 		if g and _cap_seen:
 			_cue(fx, "dmg_shield_burnout", root.global_position)
 			_gen_loud_at = fx.now
+		elif working_fleet and not g and not dead:
+			var mid: Dictionary = hull.site_sample(HULL.SEC_MID, _seed, Vector2(0.1, 1.1), 2.5)
+			_recovery_pulse(fx, mid.get("p", hull.c + Vector3.UP * hull.H * 0.5), true)
+			_wlog(["gen_restored", 1, fx.now])
 		gen_down = g
 		_gen_next = fx.now + 0.15   # the generator's first crackle comes right as it goes
 		_wlog(["gen", 1 if g else 0, fx.now])
@@ -4070,6 +4174,20 @@ func capability_state() -> Dictionary:
 		"dead_nozzles": dead_nozzles.duplicate(), "gen": gen_down}
 
 
+func working_fleet_state() -> Dictionary:
+	var repaired := []
+	for i in 3:
+		if _lamp_sections[i] == IDLE.Lamp.PATCHED:
+			repaired.append(i)
+	var turrets := jammed_turrets()
+	turrets.sort()
+	var mounts := _mount_dead.keys()
+	mounts.sort()
+	return {"enabled": working_fleet, "lamp_sections": _lamp_sections.duplicate(), "jammed_turrets": turrets,
+		"dead_mounts": mounts, "eng_tier": eng_tier, "gen_down": gen_down, "repaired_sections": repaired,
+		"nemesis_scars": _nemesis_scars.size()}
+
+
 # Issue 1752: a damage sound through the battle's sound node (fx.sound(), as the missed-shot pass-by), if there is one.
 func _cue(fx, name: String, p: Vector3, gain := 1.0) -> void:
 	_wlog(["sound", name, fx.now])
@@ -4119,9 +4237,7 @@ func _refresh_wounds(fx) -> void:
 				continue
 			var h := absi(_seed + sec * 7919)
 			var k: int = ks[h % ks.size()]
-			var off := (12.0 + float(h % 13)) * (1.0 if (h >> 4) % 2 == 0 else -1.0)
-			var droop := 4.0 + float((h >> 6) % 4)
-			hull.jam_turret(k, hull.turret_yaw(k, fx.now) + off, droop, fx.now)
+			_jam_weapon(k, h, fx.now)
 			_jammed[sec] = {"k": k, "next": fx.now + 1.0 + fx.rng.randf() * 2.0, "sec": sec}
 		elif not hurt and _jammed.has(sec):
 			hull.unjam_turret(int(_jammed[sec]["k"]), fx.now)

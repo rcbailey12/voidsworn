@@ -3311,8 +3311,9 @@ func _read_turrets(root: Node3D) -> void:
 				push_error("Invalid flexing mount rig %s on %s" % [n3.name, code])
 			else:
 				var bind := rig.get_bone_rest(bone).basis
-				var axis := (bind.inverse() * rig.global_basis.inverse() * n3.global_basis.y).normalized()
-				skin = {"rig": rig, "bone": bone, "bind": bind.get_rotation_quaternion(), "axis": axis, "skin_yaw": limit,
+				var local := bind.inverse() * rig.global_basis.inverse() * n3.global_basis
+				skin = {"rig": rig, "bone": bone, "bind": bind.get_rotation_quaternion(), "axis": local.y.normalized(),
+					"pitch_axis": local.x.normalized(), "skin_yaw": limit,
 					"full": fitted, "ymin": -limit, "ymax": limit, "mouth_nodes": [], "seat": int(ex.get("flank_seat", 0))}
 				if ex.has("skin_contact") and ex.has("skin_normal"):
 					var p: Array = ex["skin_contact"]
@@ -3835,6 +3836,12 @@ func turret_step(t: float) -> void:
 			var u := smoothstep(float(jm["t0"]), float(jm["t0"]) + 0.35, t)
 			y = lerpf(float(jm["from"]), float(jm["yaw"]), u)
 			droop = float(jm["droop"]) * u
+		elif tt.has("level_at"):
+			var u := smoothstep(float(tt["level_at"]), float(tt["level_at"]) + 0.35, t)
+			droop = float(tt["level_from"]) * (1.0 - u)
+			if u >= 1.0:
+				tt.erase("level_at")
+				tt.erase("level_from")
 		tt["yaw"] = y
 		var bs := Basis(Vector3.UP, deg_to_rad(y))
 		if droop != 0.0:
@@ -3843,13 +3850,19 @@ func turret_step(t: float) -> void:
 			var rig: Skeleton3D = tt["rig"]
 			var pose := wrapf(y, -180.0, 180.0) if bool(tt["full"]) else clampf(y, float(tt["ymin"]), float(tt["ymax"]))
 			tt["yaw"] = pose
-			if pose != float(tt.get("applied_yaw", INF)):
-				rig.set_bone_pose_rotation(int(tt["bone"]), (tt["bind"] as Quaternion) * Quaternion(tt["axis"], deg_to_rad(pose)))
-				# The skin joint and its socket share the same yaw about the fixed root.
+			var pitch := droop if tt.has("level_at") or (tt.has("jam") and tt["jam"]["deep"]) else 0.0
+			if pose != float(tt.get("applied_yaw", INF)) or pitch != float(tt.get("applied_pitch", 0.0)):
+				var rot := (tt["bind"] as Quaternion) * Quaternion(tt["axis"], deg_to_rad(pose))
 				var turn := Transform3D(Basis(Vector3.UP, deg_to_rad(pose)), Vector3.ZERO)
+				if pitch != 0.0:
+					rot *= Quaternion(tt["pitch_axis"], deg_to_rad(-pitch))
+					turn.basis *= Basis(Vector3.RIGHT, deg_to_rad(-pitch))
+				rig.set_bone_pose_rotation(int(tt["bone"]), rot)
+				# Skin and sockets must return to the same pose after a repair.
 				for socket in tt["mouth_nodes"]:
 					(socket[0] as Node3D).transform = turn * (socket[1] as Transform3D)
 				tt["applied_yaw"] = pose
+				tt["applied_pitch"] = pitch
 		else:
 			(n as Node3D).transform = (tt["rest"] as Transform3D) * Transform3D(bs, Vector3.ZERO)
 		if tt.has("kicks"):
@@ -3858,15 +3871,29 @@ func turret_step(t: float) -> void:
 
 # Issue 1587: a wounded section's turret freezes a little off its aim and sags (view only; the rules never see it). jam_turret
 # holds it at yaw (degrees from rest) dipped by droop degrees from time now; unjam_turret frees it to track and return to rest.
-func jam_turret(k: int, yaw: float, droop: float, now: float) -> void:
+func jam_turret(k: int, yaw: float, droop: float, now: float, deep := false) -> void:
 	if k < 0 or k >= turrets.size():
 		return
 	var t: Dictionary = turrets[k]
 	var from := turret_yaw(k, now)
+	if deep:
+		# Limit the deeper posture by the lowest barrel's height above the mounting plane.
+		for pt in points.get("gun", []):
+			if int(pt.get("tur", -1)) == k:
+				var mouth: Vector3 = pt["lp"]
+				droop = minf(droop, clampf(rad_to_deg(atan2(mouth.y, -mouth.z)), 10.0, 16.0))
+		t.erase("level_at")
+		t.erase("level_from")
 	if not bool(t["full"]):
+		if deep:
+			# At a traverse stop, sag towards the side with room for the larger slew.
+			var opposite := 2.0 * from - yaw
+			var travel := absf(clampf(yaw, t["ymin"], t["ymax"]) - from)
+			if absf(clampf(opposite, t["ymin"], t["ymax"]) - from) > travel:
+				yaw = opposite
 		yaw = clampf(yaw, float(t["ymin"]), float(t["ymax"]))
 	t["segs"] = []
-	t["jam"] = {"yaw": yaw, "droop": droop, "t0": now, "from": from}
+	t["jam"] = {"yaw": yaw, "droop": droop, "t0": now, "from": from, "deep": deep}
 
 
 func unjam_turret(k: int, now: float) -> void:
@@ -3874,6 +3901,12 @@ func unjam_turret(k: int, now: float) -> void:
 		return
 	var t: Dictionary = turrets[k]
 	var y := float(t["jam"]["yaw"])
+	if t["jam"]["deep"]:
+		var start := float(t["jam"]["t0"])
+		var u := smoothstep(start, start + 0.35, now)
+		y = lerpf(float(t["jam"]["from"]), y, u)
+		t["level_from"] = float(t["jam"]["droop"]) * u
+		t["level_at"] = now
 	t.erase("jam")
 	t["segs"] = [{"t0": now, "t1": now + _traverse_time(-y, 0.0), "y0": y, "y1": 0.0, "v0": 0.0}]
 
