@@ -119,6 +119,7 @@ uniform float heat_hold = 0.20;
 uniform float extent = 1.0;
 uniform float min_pixels = 0.0;
 uniform float max_extent = 0.0;   // issue 3064 run 3: a death core's hull cap, which the pixel floor cannot pass (0: none)
+uniform float floor_after_cap = 0.0;   // issue 3887 R3: a wreck secondary's screen floor (px), held after the hull cap (0: none)
 uniform float intensity = 3.8;
 uniform float afterglow = 1.0;    // issue 3887: wreck cooling; also scales the baked palette's minimum gain (reset each take)
 uniform float punch = 1.0;        // extra peak and size while at full heat (heavy hits)
@@ -174,6 +175,7 @@ void vertex() {
 	particle_depth = -view_c.z;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
 	if (max_extent > 0.0) { size = min(size, max_extent); }
+	if (floor_after_cap > 0.0) { size = max(size, px_world(floor_after_cap, -view_c.z, PROJECTION_MATRIX)); }
 	if (oriented_axis) {
 		vec2 dir2 = (VIEW_MATRIX * vec4(card_axis, 0.0)).xy;
 		float dl = length(dir2);
@@ -436,6 +438,7 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	mi.extra_cull_margin = 100.0
 	var m := mi.material_override as ShaderMaterial
 	m.set_shader_parameter("afterglow", 1.0)   # pooled: a cooled late body never leaves its dimming on the next take
+	m.set_shader_parameter("floor_after_cap", 0.0)   # pooled: only a wreck secondary's take holds the floor
 	_bind_atlas(fx, m, atlas_kind)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
@@ -521,6 +524,18 @@ static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: Stri
 	return true
 
 
+# Issue 3887 (R3): the CORE_FLIPBOOK card's drawn size in pixels at view depth `depth` (the vertex shader's sizing,
+# mirrored for checks): extent or pixel floor, under the hull cap, then lifted to floor_after_cap. `fov` is the
+# camera's vertical field of view in degrees at a 1080 px tall frame.
+static func drawn_px(extent: float, min_pixels: float, max_extent: float, floor_after_cap: float, depth: float,
+		fov := 45.0) -> float:
+	var per_px := 2.0 * maxf(depth, 0.01) * tan(deg_to_rad(fov) * 0.5) / 1080.0
+	var size := maxf(extent, min_pixels * per_px)
+	if max_extent > 0.0: size = minf(size, max_extent)
+	if floor_after_cap > 0.0: size = maxf(size, floor_after_cap * per_px)
+	return size / per_px
+
+
 static func sunward_flash_ok(fx, p: Vector3, px: float, life: float, hero: bool, width := 0.0) -> bool:
 	var booked_px := px / WEAP.BURST_PX_K
 	var world := width if width > 0.0 else px * DEATH.STAGING_UNITS_PER_PIXEL
@@ -580,13 +595,7 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	var hull_cap := 0.0
 	if src != null and is_death:
 		hull_cap = float(src.hull.L) * DEATH_BODY_MAX_L * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0)
-		# Issue 3887 (R2): a wreck secondary's hull cap never pulls its card under the playbook's 75 px floor
-		if floor_px > 0.0:
-			var floor_world := floor_px * DEATH.STAGING_UNITS_PER_PIXEL
-			hull_cap = maxf(hull_cap, floor_world)
-			world = maxf(world, minf(floor_world, body_px * DEATH.STAGING_UNITS_PER_PIXEL))
-			if src.has_meta("death_secondary_cards"):
-				(src.get_meta("death_secondary_cards") as Array).append([at, body_px, world, hull_cap, cooling])
+
 	elif station and is_death:
 		var st_cap := 22.0 * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0)
 		world = minf(world, st_cap)
@@ -604,6 +613,11 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	var m := mi.material_override as ShaderMaterial
 	m.set_shader_parameter("afterglow", clampf(cooling, 0.0, 1.0))
 	m.set_shader_parameter("max_extent", hull_cap)
+	# Issue 3887 (R3): a wreck secondary never draws under the playbook's 75 px floor at any view depth; the shader lifts
+	# it after the hull cap (floor_after_cap), so a card already larger keeps its size
+	m.set_shader_parameter("floor_after_cap", floor_px if is_death else 0.0)
+	if floor_px > 0.0 and src != null and src.has_meta("death_secondary_cards"):
+		(src.get_meta("death_secondary_cards") as Array).append([at, body_px, world, hull_cap, cooling, floor_px])
 	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)
 	m.set_shader_parameter("impact_star", hit_profile == "star")
 	m.set_shader_parameter("impact_tight", hit_profile == "tight")

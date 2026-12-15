@@ -35,6 +35,7 @@ const SH := preload("res://fx/fx_shaders.gd")
 const FACTIONS := ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]
 const LATE_ROLES := ["ember_tick", "after_ember", "tether_cable", "tether_snap", "arc_jump"]
 const EPS := 1e-3
+const DEPTHS := [60.0, 170.0, 240.0]   # near, the battle camera, far (R3)
 var failures := 0
 
 
@@ -124,6 +125,17 @@ func _masks() -> void:
 			"%s parses and binds %s (%s)" % [m.shader.resource_name, row[1], str(row[2].resource_path).get_file()])
 	var core_m: ShaderMaterial = CORE._material(fx)
 	check(core_m.shader.get_shader_uniform_list().any(func(u): return str(u["name"]) == "afterglow"), "the core shader parses with afterglow")
+	# R3: the secondary floor is held after the hull cap at the card's own view depth (Astra's case: a 75 px world cap at
+	# depth 180 drew 70.95 px; lifted, it draws 75, and a larger card keeps its size)
+	var code: String = core_m.shader.code
+	var cap_at := code.find("size = min(size, max_extent);")
+	var lift_at := code.find("size = max(size, px_world(floor_after_cap, -view_c.z, PROJECTION_MATRIX));")
+	var cap75: float = 75.0 * DEATH.STAGING_UNITS_PER_PIXEL
+	check(core_m.shader.get_shader_uniform_list().any(func(u): return str(u["name"]) == "floor_after_cap") and cap_at > 0
+		and lift_at > cap_at and absf(CORE.drawn_px(cap75, 75.0, cap75, 0.0, 180.0) - 70.83) < 0.2
+		and absf(CORE.drawn_px(cap75, 75.0, cap75, 75.0, 180.0) - 75.0) < EPS
+		and absf(CORE.drawn_px(cap75 * 1.4, 75.0, 0.0, 75.0, 180.0) - 105.0 * 170.0 / 180.0) < 0.01,
+		"the core shader lifts a capped card to floor_after_cap at its own depth, after the hull cap")
 	world.queue_free()
 
 
@@ -237,12 +249,20 @@ func _full_death(fac: String) -> void:
 		if i > 0 and float(lights[i][1]) > float(lights[i - 1][1]) + EPS: dim = false
 	check(dim, "%s: every secondary's light dims with the heat, never back up (%d lights, %d secondaries: %s)" % [fac,
 		lights.size(), secs.size(), str(lights.map(func(e): return snappedf(float(e[1]), 0.01)))])
-	# R2: the card each secondary actually draws holds the 75 px floor at the battle camera, after the hull cap
+	# R2/R3: the card each secondary actually draws holds the 75 px floor after the hull cap at every view depth (near,
+	# the battle camera's 170, far), and a card already larger keeps exactly its size
 	var cards: Array = s.get_meta("death_secondary_cards", [])
-	var drawn: Array = cards.map(func(e): return _drawn_px(e))
-	check((fac == "chorus" or cards.size() == secs.size()) and drawn.all(func(v): return float(v) >= DEATH.SECONDARY_FLOOR_PX - EPS)
-		and (fac == "chorus" or not cards.is_empty()),
-		"%s: every secondary's drawn card keeps the 75 px floor (%s)" % [fac, str(drawn.map(func(v): return snappedf(float(v), 0.1)))])
+	var floor_ok := (fac == "chorus" or (cards.size() == secs.size() and not cards.is_empty()))
+	var drawn: Array = []
+	for e: Array in cards:
+		for depth in DEPTHS:
+			var v := _drawn_px(e, depth)
+			var before := _drawn_px(e, depth, false)
+			if v < DEATH.SECONDARY_FLOOR_PX - EPS or v < float(e[5]) - EPS: floor_ok = false
+			if before >= float(e[5]) and absf(v - before) > EPS: floor_ok = false
+			if depth == 170.0: drawn.append(v)
+	check(floor_ok, "%s: every secondary's drawn card keeps the 75 px floor at depths %s, larger cards unchanged (%s at 170)" % [fac,
+		str(DEPTHS), str(drawn.map(func(v): return snappedf(float(v), 0.1)))])
 	check(cards.all(func(e): return absf(float(e[4]) - BEATS.late(float(e[0]) - split)) < 0.02),
 		"%s: each secondary card dims with the wreck's heat" % fac)
 	if fac == "corsair":
@@ -311,12 +331,10 @@ func _on_site(nd: Node3D, p: Vector3) -> bool:
 	return false
 
 
-# A secondary card's size at the battle camera: its extent or pixel floor, whichever is larger, under its hull cap.
-func _drawn_px(e: Array) -> float:
-	var upp: float = DEATH.STAGING_UNITS_PER_PIXEL
-	var size := maxf(float(e[2]), float(e[1]) * upp)
-	if float(e[3]) > 0.0: size = minf(size, float(e[3]))
-	return size / upp
+# A secondary card's drawn size in pixels at view `depth` (the core shader's sizing, CORE.drawn_px): its extent or pixel
+# floor, under its hull cap, then lifted to its floor_after_cap (`lifted` false: the size before that lift).
+func _drawn_px(e: Array, depth: float, lifted := true) -> float:
+	return CORE.drawn_px(float(e[2]), float(e[1]), float(e[3]), float(e[5]) if lifted else 0.0, depth)
 
 
 func _mote_ok(r: Dictionary, L: float) -> bool:
@@ -505,6 +523,25 @@ func _arcs() -> void:
 					check(fork.global_position.distance_to(root + fdir * span.length() * 0.5) < EPS
 						and fdir.dot((q - p).normalized()) > 0.85,
 						"hegemony arc: the fork moves with its busbar, rooted on the re-seated path and turned with it")
+					# R3: its seen stretch follows the turned span every frame, as the busbar's does
+					var fshape: Vector2 = (fork.material_override as ShaderMaterial).get_shader_parameter("pic_shape")
+					var want_x := clampf(MERIDIAN._seen(fx, fdir * span.length()), 0.3, 1.0)
+					var bshape: Vector2 = mat.get_shader_parameter("pic_shape")
+					(close[1] as Node3D).rotate_y(0.05)
+					(close[1] as Node3D).position += Vector3(0.0, 0.8, 0.0)
+					MERIDIAN.update_links(fx)
+					var alive := bool(fork.get_meta("pic_live", false)) and int(fork.get_meta("pic_gen")) == int(kids[0]["gen"])
+					check(alive, "hegemony arc: the fork is still pinned after a small lift and turn")
+					if not alive: return
+					var p2: Vector3 = (close[0] as Node3D).to_global(link["p"])
+					var q2: Vector3 = (close[1] as Node3D).to_global(link["q"])
+					var fdir2: Vector3 = (fork.material_override as ShaderMaterial).get_shader_parameter("tear_normal")
+					var fshape2: Vector2 = (fork.material_override as ShaderMaterial).get_shader_parameter("pic_shape")
+					check(is_equal_approx(fshape.x, want_x)
+						and is_equal_approx(fshape2.x, clampf(MERIDIAN._seen(fx, fdir2 * span.length()), 0.3, 1.0))
+						and is_equal_approx(fshape2.y, fshape.y) and fdir2.dot((q2 - p2).normalized()) > 0.85
+						and is_equal_approx(bshape.x, clampf(MERIDIAN._seen(fx, q - p), 0.3, 1.0)),
+						"hegemony arc: the fork's seen stretch is refreshed from its turned span each frame (%.3f to %.3f)" % [fshape.x, fshape2.x])
 				var home: Vector3 = (close[1] as Node3D).position
 				(close[1] as Node3D).position += Vector3(cap * 2.0, 0, 0)
 				MERIDIAN.update_links(fx)

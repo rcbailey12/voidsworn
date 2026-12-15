@@ -260,6 +260,7 @@ static func _spawn_card(fx, src, asset: String, p: Vector3, at: float, life: flo
 	m.set_shader_parameter("min_pixels", floor_px)
 	m.set_shader_parameter("max_extent", max_extent)
 	m.set_shader_parameter("afterglow", 1.0)   # issue 3887: pooled; a cooled secondary never leaves its dimming behind
+	m.set_shader_parameter("floor_after_cap", 0.0)   # ... nor its screen floor
 	m.set_shader_parameter("intensity", active_pow)
 	m.set_shader_parameter("calm_intensity", calm_pow)
 	m.set_shader_parameter("soft_flash", 1.0 if effective_soft else 0.0)
@@ -335,12 +336,7 @@ static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, 
 	var world := fp.x
 	var px := fp.y
 	var cap := fp.z
-	# Issue 3887 (R2): a wreck secondary's card never draws under its own size (at least the playbook's 75 px floor); the
-	# hull cap widens to fit it, and the secondary's own cap (100 px) keeps it off the open rooms (issue 2966 r9)
-	if floor_px > 0.0:
-		px = maxf(px, floor_px)
-		world = maxf(world, floor_px * float(load("res://fx/fx_death.gd").STAGING_UNITS_PER_PIXEL))
-		if cap > 0.0: cap = maxf(cap, world)
+
 	var vel := Vector3.ZERO
 	if is_instance_valid(src) and not is_instance_valid(anchor):
 		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
@@ -360,8 +356,12 @@ static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, 
 			m.set_shader_parameter("mode", float(core_mod.FLAME))
 			m.set_shader_parameter("mid_col", Vector3(tint.r, tint.g, tint.b))
 			m.set_shader_parameter("afterglow", clampf(cooling, 0.0, 1.0))
+			# Issue 3887 (R3): a wreck secondary's card never draws under its own size (75 to 100 px, so never under the
+			# playbook's 75 px floor) at any view depth: the shader lifts it after the hull cap (floor_after_cap); the
+			# secondary's own cap (100 px) keeps it off the open rooms (issue 2966 r9)
+			m.set_shader_parameter("floor_after_cap", floor_px)
 		if is_instance_valid(src) and src.has_meta("death_secondary_cards") and floor_px > 0.0:
-			(src.get_meta("death_secondary_cards") as Array).append([at, px, world, cap, cooling])
+			(src.get_meta("death_secondary_cards") as Array).append([at, px, world, cap, cooling, floor_px])
 	return mi
 
 

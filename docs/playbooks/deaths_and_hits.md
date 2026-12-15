@@ -431,16 +431,16 @@ Ryan's late-aftermath rules (Dec 9 2026, issue 3376 item 6) hold for every facti
    bright flash). Secondary blasts keep Pick A's count and 75 px floor; above it their size follows the curve and never
    exceeds the secondary before it, they go pale (no counted flash) under half heat, and their glow and light dim
    smoothly with the same heat (the core shader's `afterglow`). Sunward seam secondaries take the same pale and cooling
-   path, and the card every secondary actually draws holds the 75 px floor at the battle camera (`SECONDARY_FLOOR_PX`:
-   the hull cap never pulls it under).
+   path, and the card every secondary actually draws holds the 75 px floor (`SECONDARY_FLOOR_PX`) at every view depth:
+   the core shader lifts it after the hull cap (`floor_after_cap`), so a card already larger keeps its size.
 3. **No loose ends.** Every late piece starts on a real site of a piece: its face sites (`face_sites`, six per breaking
    non-organic piece, none rather than the centre when no cut edge was kept), its tear site or its centre. Snap sparks fly
    from both faces, never from mid-gap, and the Chorus rupture and its fallback vents sit on the torn faces' own sockets,
    alternating between the two.
 
 **Live sockets.** A card that spans two drifting pieces (a tether loom, the Hegemony busbar arc, a Meridian late tick) is
-pinned to one real socket on each (`meridian.gd pin`; the busbar's delayed fork rides it, re-seated on its path and
-retired with it), and a card on one piece (a late spark or ember spray, an arc tree)
+pinned to one real socket on each (`meridian.gd pin`; the busbar's delayed fork rides it, re-seated on its path with
+its seen stretch refreshed, and retired with it), and a card on one piece (a late spark or ember spray, an arc tree)
 follows that piece (`follow`); `fx_death.update` re-seats them every frame (`update_links`), so both ends ride their pieces
 as they drift and roll. A pinned card whose sockets part past its cap is retired that frame. `tear_n` is each piece's torn
 face normal on the board plane, looking back toward the break: late sprays are thrown along it, and Meridian's face pops

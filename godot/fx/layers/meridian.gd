@@ -345,7 +345,7 @@ static func _free_kids(fx, link: Dictionary) -> void:
 
 # Re-seat a pinned card's riders on its new path: each keeps its share along the path and its offset, turned as the
 # path turns, so a fork stays on its busbar as the pieces drift and roll.
-static func _seat_kids(link: Dictionary, p: Vector3, d: Vector3) -> void:
+static func _seat_kids(fx, link: Dictionary, p: Vector3, d: Vector3) -> void:
 	var dn := d.normalized()
 	for kid: Dictionary in link.get("kids", []):
 		var pic := (kid["pic"] as WeakRef).get_ref() as MeshInstance3D
@@ -357,7 +357,11 @@ static func _seat_kids(link: Dictionary, p: Vector3, d: Vector3) -> void:
 		var span: Vector3 = turn * (kid["span"] as Vector3)
 		var o := p + d * float(kid["frac"])
 		pic.global_position = o + span * 0.5
-		(pic.material_override as ShaderMaterial).set_shader_parameter("tear_normal", span.normalized())
+		var mat := pic.material_override as ShaderMaterial
+		mat.set_shader_parameter("tear_normal", span.normalized())
+		# R3: the fork's seen stretch follows its turned span, as its busbar's does, so its painted root stays on the path
+		var shape: Vector2 = mat.get_shader_parameter("pic_shape")
+		mat.set_shader_parameter("pic_shape", Vector2(clampf(_seen(fx, span), 0.3, 1.0), shape.y))
 
 
 # One card riding one piece: its world centre `p` and +Y `axis` are kept in the piece's frame.
@@ -400,7 +404,7 @@ static func update_links(fx) -> void:
 			if cb.is_valid(): cb.call()
 			continue
 		pic.global_position = p + d * 0.5
-		_seat_kids(link, p, d)
+		_seat_kids(fx, link, p, d)
 		if link["cable"]:
 			mat.set_shader_parameter("span", d)
 		else:
