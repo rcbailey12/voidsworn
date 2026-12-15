@@ -64,6 +64,14 @@ const TREE_SHARE := 0.34     # a shield tree's longest arm from its root (reach 
 const GAP_CAP_SHARE := 0.82
 const CABLE_CAP_SHARE := 0.55   # the tether is a short taut strand: it snaps once its sockets part wider than this
 const CABLE_HOLD := 0.4         # the planned snap, after the tether first goes taut (Pick A's 9 strikes, 0.05 s apart)
+# Issue 3887 (Neon on PR 3970: the braid never read on C19_51). The tether goes taut when the bite clears: CABLE_HOLD runs
+# from the break plus the timeline's core_delay (0.28 s on cruisers and capitals, whose bite fragments plug the cut until
+# then), so the whole 0.4 s pull shows across the opening gap. The cap snap (CABLE_CAP_SHARE) still wins whenever it comes.
+const LOOM_WIDTH_SHARE := 0.09  # the braid card's width, of the beam (the painted strands fill about 60% of it)...
+const LOOM_MIN_PX := 10.0       # ...never under this many pixels at 1080p, so it reads at the battle camera (170)
+const LOOM_LIFT_SHARE := 0.06   # each end lifted this share of the beam toward the camera, out of the torn lip it sits on
+const LOOM_GLOW := 2.4          # the braid's own heat: its painted strands times a whitened rim colour, drawn over the gap
+const LOOM_SPACING_SHARE := 0.08  # a second cable's sockets sit at least this share of the beam from the first's
 const COOL_FROM := 0.35      # full heat for this long after the split...
 const COOL_HALF := 1.6       # ...then it halves every this many seconds...
 const COOL_FLOOR := 0.18     # ...to this floor
@@ -232,11 +240,16 @@ static func log_piece(fx, row: Dictionary) -> void:
 
 
 # The Hullbreaker tether's strand: the hand-painted braid (assets/fx/parting_loom) stretched from socket `a` to socket `b`
-# on one pooled additive card. Only its X axis runs along the real 3D socket separation, depth included; its width faces
-# the camera. update_links re-seats `span` and the centre every frame while both pieces drift.
+# on one pooled card. Only its X axis runs along the real 3D socket separation, depth included; its width faces the camera.
+# update_links re-seats `span` and the centre every frame while both pieces drift.
+# Issue 3887 (Neon on PR 3970): the braid was additive in the deep Hullbreaker rim red over the core fireball, a few pixels
+# wide and buried in the lip it sits on, so it never showed. Now it is drawn over what is behind it in its painted strands
+# warmed by a whitened rim colour (a hot cable over dark space, a dark-cored strand against the fire); each end is lifted
+# `lift` toward the camera along its own view ray (its socket stays on the same pixel); and its width keeps `min_px`
+# pixels at 1080p (tint.a is the braid's glow).
 const LOOM_SHADER := """
 shader_type spatial;
-render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, blend_add;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, blend_mix;
 global uniform float scene_t;
 global uniform float fx_gain;
 uniform sampler2D artwork : source_color, filter_linear, repeat_disable;
@@ -245,22 +258,26 @@ uniform vec3 span;
 uniform vec2 sizes;
 uniform float born;
 uniform float lifetime;
+uniform float lift = 0.0;
+uniform float min_px = 0.0;
 varying float fade;
 void vertex() {
 	float age = clamp((scene_t - born) / max(lifetime, 0.0001), 0.0, 1.0);
 	vec3 p = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz, 1.0)).xyz;
 	vec3 axis = (VIEW_MATRIX * vec4(span, 0.0)).xyz;
 	vec2 right = length(axis.xy) > 0.0001 ? normalize(axis.xy) : vec2(1.0, 0.0);
-	float width = mix(sizes.x, sizes.y, age);
 	p += VERTEX.x * axis;
+	p -= normalize(p) * min(lift, 0.5 * length(p));
+	float per_px = 2.0 * max(-p.z, 0.01) / (PROJECTION_MATRIX[1][1] * 1080.0);
+	float width = max(mix(sizes.x, sizes.y, age), min_px * per_px);
 	p.xy += VERTEX.y * vec2(-right.y, right.x) * width;
 	POSITION = PROJECTION_MATRIX * vec4(p, 1.0);
 	fade = step(born, scene_t) * (1.0 - smoothstep(0.91, 1.0, age));
 }
 void fragment() {
 	vec4 art = texture(artwork, UV);
-	ALBEDO = art.rgb * tint.rgb * fx_gain;
-	ALPHA = art.a * tint.a * fade;
+	ALBEDO = art.rgb * mix(tint.rgb, vec3(1.0), 0.45) * tint.a * fx_gain;
+	ALPHA = art.a * fade;
 }
 """
 
@@ -272,12 +289,13 @@ static func loom_material(fx) -> ShaderMaterial:
 	return mat
 
 
-static func loom(fx, a: Vector3, b: Vector3, at: float, life: float, col: Color, power: float, width: float) -> MeshInstance3D:
+static func loom(fx, a: Vector3, b: Vector3, at: float, life: float, col: Color, power: float, width: float, lift := 0.0,
+		min_px := 0.0) -> MeshInstance3D:
 	var pic: MeshInstance3D = fx.picture("death_loom", loom_material.bind(fx), "DeathLoom")
 	fx.later(at + life, fx.free_picture.bind(weakref(pic), int(pic.get_meta("pic_gen"))))
 	var span := b - a
 	pic.global_position = (a + b) * 0.5
-	pic.extra_cull_margin = width * 2.0 + span.length()
+	pic.extra_cull_margin = width * 2.0 + span.length() + lift
 	pic.set_meta("fx_picture_kind", "loom")
 	var mat := pic.material_override as ShaderMaterial
 	mat.set_shader_parameter("artwork", LOOM)
@@ -285,6 +303,8 @@ static func loom(fx, a: Vector3, b: Vector3, at: float, life: float, col: Color,
 	mat.set_shader_parameter("sizes", Vector2(width, width * 0.72))
 	mat.set_shader_parameter("born", at)
 	mat.set_shader_parameter("lifetime", life)
+	mat.set_shader_parameter("lift", lift)
+	mat.set_shader_parameter("min_px", min_px)
 	mat.set_shader_parameter("tint", Color(col, minf(power, 0.65) if fx.reduce_flashing else power))
 	return pic
 
@@ -321,6 +341,57 @@ static func face_sites(nd: Node3D) -> PackedVector3Array:
 	if out.is_empty() and nd.has_meta("tear_site"):
 		out.append(nd.to_global(nd.get_meta("tear_site")))
 	return out
+
+
+# Issue 3887: the real sites (world) of `nd`'s torn face toward `other`. A labelled piece keeps one face per open joint
+# (fx_death "face_sites_to", keyed by the neighbour's plan index), so a middle piece's far cut never pairs a cable; any other
+# piece has only the one cut, its face_sites.
+static func gap_sites(nd: Node3D, other: Node3D) -> PackedVector3Array:
+	var to: Dictionary = nd.get_meta("face_sites_to", {})
+	var raw: Variant = to.get(int(other.get_meta("piece_i", -1)), null) if is_instance_valid(other) else null
+	if not raw is PackedVector3Array: return face_sites(nd)
+	var out := PackedVector3Array()
+	for q in (raw as PackedVector3Array):
+		if q.is_finite(): out.append(nd.to_global(q))
+	return out if not out.is_empty() else face_sites(nd)
+
+
+# Issue 3887: the tether's socket pairs, nearest first, each site used once, none wider than `cap`. Unlike Meridian's
+# _closest_opposing_pairs it keeps a pair on one shared lip vertex (zero apart when the cut has only just opened), the
+# truest socket pair across the cut plane: that cable starts at no length and grows straight across as the gap widens.
+static func socket_pairs(sa: PackedVector3Array, sb: PackedVector3Array, cap: float) -> Array:
+	var cands: Array = []
+	for ia in sa.size():
+		for ib in sb.size():
+			var d := sa[ia].distance_to(sb[ib])
+			if d <= cap: cands.append({"ia": ia, "ib": ib, "a": sa[ia], "b": sb[ib], "dist": d})
+	cands.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		if not is_equal_approx(float(x["dist"]), float(y["dist"])): return float(x["dist"]) < float(y["dist"])
+		if int(x["ia"]) != int(y["ia"]): return int(x["ia"]) < int(y["ia"])
+		return int(x["ib"]) < int(y["ib"]))
+	var used_a := {}
+	var used_b := {}
+	var out: Array = []
+	for c in cands:
+		if used_a.has(c["ia"]) or used_b.has(c["ib"]): continue
+		used_a[c["ia"]] = true
+		used_b[c["ib"]] = true
+		out.append(c)
+	return out
+
+
+# Issue 3887: the sites the camera can see, of a cut's rim (world): those on the camera's side of the rim's own centre, so
+# a cable is not seated on the far lip behind the hull. All of them when fewer than two face it or there is no camera.
+static func seen_sites(fx, sites: PackedVector3Array) -> PackedVector3Array:
+	if sites.size() < 3 or not is_instance_valid(fx.camera): return sites
+	var mid := Vector3.ZERO
+	for q in sites: mid += q
+	mid /= float(sites.size())
+	var eye: Vector3 = fx.camera.global_position
+	var out := PackedVector3Array()
+	for q in sites:
+		if (q - mid).dot(eye - q) >= 0.0: out.append(q)
+	return out if out.size() >= 2 else sites
 
 
 # A torn face's outward normal (world), toward the gap: the piece's tear_n, else from its centre out through the site.
@@ -809,7 +880,8 @@ static func _blackout(s, at: float) -> void:
 	s.set_meta("death_blackout_at", at)
 
 
-# Hullbreakers: the two pieces either side of the crack that opened tug on two glowing cables for 0.4 s, the cables snap
+# Hullbreakers: the two pieces either side of the crack that opened tug on two braided cables for 0.4 s once the bite clears
+# (or until they part past the cap), the cables snap
 # with a jolt of sparks, scrap canisters scatter, and two uneven cook-offs go off later.
 static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 	note(s, "tether")
@@ -822,11 +894,17 @@ static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 			for nd in nodes:
 				if is_instance_valid(nd): by_i[int((nd as Node3D).get_meta("piece_i", -1))] = nd
 			if by_i.has(int(gap[0])) and by_i.has(int(gap[1])): pair = [by_i[int(gap[0])], by_i[int(gap[1])]]
+		# issue 3887 (Neon on PR 3970): taut once the bite clears, so the planned snap waits CABLE_HOLD past core_delay
+		var tl = s.get_meta("death_timeline", null)
+		var taut: float = maxf(float(tl.core_delay), 0.0) if tl != null else 0.0
 		var tether := {"ra": weakref(pair[0]), "rb": weakref(pair[1]), "sockets": [], "pics": [], "snapped": false,
-			"end": T + CABLE_HOLD, "col": _col(s, "rim", LOOK.core(s.faction))}
+			"end": T + taut + CABLE_HOLD, "taut": T + taut, "col": _col(s, "rim", LOOK.core(s.faction))}
 		s.set_meta("death_tether", tether)
+		# The nine strikes keep their old times and draws (the last spends the old snap's), so the shared stream is
+		# unchanged; the planned snap itself spends none and comes at the tether's end.
 		for j in 9:
-			fx.later(T + j * 0.05, _cables.bind(fx, s, wreck, tether, j == 8))
+			fx.later(T + j * 0.05, _cables.bind(fx, s, wreck, tether, false, j == 8))
+		fx.later(float(tether["end"]), _planned_snap.bind(fx, s, wreck, tether))
 	spawn_shreds(fx, s, s.to_world(s.hull.c), Vector3.ZERO, 3)
 	var cook := [2.4 + fx.rng.randf() * 0.6, 4.0 + fx.rng.randf() * 1.2]
 	for ci in cook.size():
@@ -855,17 +933,20 @@ static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 # pinned on the two nearest opposing real sites of the pieces' torn faces and re-seated on both drifting sockets every
 # frame (meridian.gd pin / update_links), never a code ribbon between offsets in the gap. Rule 1: no cable is seated across
 # more than cable_cap (0.55 of the beam), and the instant any cable's sockets part wider than that the whole tether snaps
-# on that frame, once and for good (update_links calls _snap; it never re-seats). Otherwise it snaps as planned at
-# CABLE_HOLD. The snap throws spark sprays out of both torn faces from the real sockets, riding their pieces (rule 3;
+# on that frame, once and for good (update_links calls _snap; it never re-seats). Otherwise it snaps as planned
+# CABLE_HOLD after it went taut (_planned_snap, once the bite cleared). The snap throws spark sprays out of both torn faces from the real sockets, riding their pieces (rule 3;
 # they used to burst at the empty mid-gap point). Each strike spends the old ribbons' or snap streaks' draws, so the
 # shared stream reads exactly as before whenever the tether snaps.
-static func _cables(fx, s, wreck: Dictionary, tether: Dictionary, planned: bool) -> void:
+# `planned` snaps the tether now (a check's direct call); `last` marks the ninth strike, which spends the old snap's draws.
+# Issue 3887: the sockets pair on each piece's face toward the other (gap_sites: a labelled middle piece's far cut is never
+# used) and on the camera's side of the cut (seen_sites), and a second cable sits clear of the first so two strands read.
+static func _cables(fx, s, wreck: Dictionary, tether: Dictionary, planned: bool, last := planned) -> void:
 	var a := (tether["ra"] as WeakRef).get_ref() as Node3D
 	var b := (tether["rb"] as WeakRef).get_ref() as Node3D
 	if not is_instance_valid(a) or not is_instance_valid(b):
 		_snap(fx, s, wreck, tether, "lost")
 		return   # the old strike returned before its draws
-	burn(fx, 2 * 8 * 2 if planned else 2)   # the old snap's 16 streak directions, or the old strike's two ribbon seeds
+	burn(fx, 2 * 8 * 2 if last else 2)   # the old snap's 16 streak directions, or the old strike's two ribbon seeds
 	if tether["snapped"]: return
 	if planned:
 		_snap(fx, s, wreck, tether, "planned")
@@ -881,26 +962,30 @@ static func _cables(fx, s, wreck: Dictionary, tether: Dictionary, planned: bool)
 		_hold(wreck, a, true)
 		_hold(wreck, b, true)
 		return
-	var opp: Dictionary = MERIDIAN._closest_opposing_pairs(face_sites(a), face_sites(b), cap)
-	var pairs: Array = opp["pairs"]
+	var sa := gap_sites(a, b)
+	var sb := gap_sites(b, a)
+	var pairs: Array = socket_pairs(seen_sites(fx, sa), seen_sites(fx, sb), cap)
+	if pairs.is_empty(): pairs = socket_pairs(sa, sb, cap)   # the far lip, before none at all
 	if pairs.is_empty():
 		_snap(fx, s, wreck, tether, "cap")   # the joint opened too wide for a braid: never a strand across it
 		return
-	var L: float = s.hull.L
 	var W: float = s.hull.W
 	var life: float = maxf(float(tether["end"]) - fx.now, 0.05)
+	var width := W * LOOM_WIDTH_SHARE
 	for pr in pairs:
 		if sockets.size() == 2: break
 		var pa: Vector3 = pr["a"]
 		var pb: Vector3 = pr["b"]
-		if not sockets.is_empty() and pa.distance_to(a.to_global(sockets[0][0])) < L * 0.01: continue
-		var pic := loom(fx, pa, pb, fx.now, life, tether["col"], 1.6, W * 0.067)
+		if not sockets.is_empty() and (pa.distance_to(a.to_global(sockets[0][0])) < W * LOOM_SPACING_SHARE
+				or pb.distance_to(b.to_global(sockets[0][1])) < W * LOOM_SPACING_SHARE): continue
+		var pic := loom(fx, pa, pb, fx.now, life, tether["col"], LOOM_GLOW, width, W * LOOM_LIFT_SHARE, LOOM_MIN_PX)
 		MERIDIAN.pin(fx, pic, a, pa, b, pb, cap, true, _snap.bind(fx, s, wreck, tether, "cap"))
 		sockets.append([a.to_local(pa), b.to_local(pb)])
 		(tether["pics"] as Array).append([weakref(pic), int(pic.get_meta("pic_gen"))])
 		log_piece(fx, {"role": "tether_cable", "kind": LOOM_KIND, "at": fx.now, "p": pa, "q": pb, "axis": (pb - pa).normalized(),
-			"size": W * 0.067, "life": life, "power": 1.6, "col": tether["col"], "ok": true, "riding": true,
-			"ship": "", "anchored": true, "gap": float(pr["dist"]), "cap": cap, "span": float(pr["dist"])})
+			"size": width, "life": life, "power": LOOM_GLOW, "col": tether["col"], "ok": true, "riding": true,
+			"ship": "", "anchored": true, "gap": float(pr["dist"]), "cap": cap, "span": float(pr["dist"]),
+			"end": float(tether["end"]), "lift": W * LOOM_LIFT_SHARE, "min_px": LOOM_MIN_PX})
 	_hold(wreck, a, true)
 	_hold(wreck, b, true)
 
@@ -913,6 +998,13 @@ static func _snap(fx, s, wreck: Dictionary, tether: Dictionary, why: String) -> 
 	tether["snapped"] = true
 	tether["why"] = why
 	tether["snap_at"] = fx.now
+	var ra := (tether["ra"] as WeakRef).get_ref() as Node3D
+	var rb := (tether["rb"] as WeakRef).get_ref() as Node3D
+	var widest := 0.0   # the widest cable's socket gap on the snap frame (issue 3887 check)
+	if is_instance_valid(ra) and is_instance_valid(rb):
+		for sk in tether["sockets"]:
+			widest = maxf(widest, ra.to_global(sk[0]).distance_to(rb.to_global(sk[1])))
+	tether["snap_gap"] = widest
 	for pk in tether["pics"]:
 		fx.free_picture(pk[0], int(pk[1]))
 	var a := (tether["ra"] as WeakRef).get_ref() as Node3D
@@ -943,6 +1035,15 @@ static func _snap(fx, s, wreck: Dictionary, tether: Dictionary, why: String) -> 
 		var site: Vector3 = sp[1]
 		sparks(fx, s, "tether_snap", site, face_normal(nd, site), fx.now, sp[3], 0.3, 1.8, Vector3.ZERO, null,
 			{"anchored": true, "gap": sp[2], "cap": cap, "why": why}, nd)
+
+
+# Issue 3887: the planned snap, CABLE_HOLD after the tether went taut (the bite cleared). It spends no draws (the ninth
+# strike already spent the old snap's), and does nothing once the cap or a lost piece has snapped it.
+static func _planned_snap(fx, s, wreck: Dictionary, tether: Dictionary) -> void:
+	if tether["snapped"]: return
+	var a := (tether["ra"] as WeakRef).get_ref() as Node3D
+	var b := (tether["rb"] as WeakRef).get_ref() as Node3D
+	_snap(fx, s, wreck, tether, "planned" if is_instance_valid(a) and is_instance_valid(b) else "lost")
 
 
 # A tethered piece's parting speed: held at 35% of what it had (kept in meta "tether_v"), then given back on the snap.

@@ -18,7 +18,15 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #   3. the Hullbreaker tether on stand-in pieces: looms seated on real face sites inside 0.55 W, re-seated on both moving
 #      sockets every frame; the planned snap sparks from the real sockets; ANY cable whose sockets part past the cap snaps
 #      the whole tether on that frame, once and for good (no re-attach when the pieces swing back); a joint too wide at
-#      the first strike never draws a strand; the strikes spend exactly the old ribbons' and snap streaks' draws
+#      the first strike never draws a strand; the strikes spend exactly the old ribbons' and snap streaks' draws; the
+#      planned snap spends none
+#   3b. the tether on real cut hulls (Neon on PR 3970: the C19_51 braid never read), the labelled v2 fixture (a middle
+#      piece between two open joints, as label_lips) and the C19_51 export (v1 seams), killed as a Hullbreaker
+#      Battle-barge: two looms seat on the first strike with no frame-0 snap, each socket on its piece's own face toward
+#      the other (a labelled piece's face_sites_to, never its far cut) and the pair across the cut it opened; the planned
+#      snap comes CABLE_HOLD after the bite clears (core_delay), the looms still live, lifted toward the camera with their
+#      pixel floor and glow, 0.25 s past core_delay while the gap opens inside 0.55 W; pulled past 0.55 W the tether
+#      snaps on that frame with sparks from both sockets, and it never re-attaches
 #   4. arcs: a non-Meridian strike crosses only inside the gap cap on real sites (else swapped, else one face), spends the
 #      old ribbon's and contact pop's two draws, its trees ride their own pieces; the Hegemony busbar (its fork with it) and the Meridian late
 #      ticks are pinned to both moving sockets and retired past the cap; late ticks thin and dim; a sparse face omits an
@@ -32,6 +40,10 @@ const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const CORE := preload("res://fx/layers/core.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const ROOT := preload("res://tools/ci/world_root.gd")
+const V2_FIXTURE := "res://fx/test/fixtures/destruct_v2_fixture.glb.gz"   # destruct_v2_selftest.py --godot-fixture
+const A16_FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"      # the C19_51 export (death_seam_check.gd)
 const FACTIONS := ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]
 const LATE_ROLES := ["ember_tick", "after_ember", "tether_cable", "tether_snap", "arc_jump"]
 const EPS := 1e-3
@@ -57,6 +69,8 @@ func _run() -> void:
 	for fac in FACTIONS:
 		await _full_death(fac)
 	await _tether()
+	await _real_tether(V2_FIXTURE, 40.0, true)
+	await _real_tether(A16_FIXTURE, -1.0, false)
 	await _arcs()
 	await _ticks()
 	await _delayed_pane()
@@ -456,6 +470,176 @@ func _tether() -> void:
 		and rows3.filter(func(r): return r["role"] == "tether_snap").size() == 2
 		and rows3.filter(func(r): return r["role"] == "tether_snap").all(func(r): return _on_site(wide[0], r["p"]) or _on_site(wide[1], r["p"])),
 		"wide: a joint wider than the cap at the first strike draws no strand and spits once from each lip")
+	# issue 3887: the planned snap (CABLE_HOLD past the bite) spends no draws, so moving it left the shared stream as it was
+	var s4 = _ship(fx, world, "t_corsair4", "corsair")
+	var close4 := _pieces(world, BEATS.cable_cap(s4) * 0.3)
+	var t4 := _new_tether(fx, close4[0], close4[1])
+	BEATS._cables(fx, s4, {}, t4, false)
+	var st4: int = fx.rng.state
+	BEATS._planned_snap(fx, s4, {}, t4)
+	BEATS._planned_snap(fx, s4, {}, t4)
+	check(fx.rng.state == st4 and t4["snapped"] and t4["why"] == "planned" and (t4["pics"] as Array).size() == 2
+		and t4["pics"].all(func(pk): return not bool((pk[0] as WeakRef).get_ref().get_meta("pic_live", false))),
+		"planned: the snap at the tether's end retires its looms once and spends no draws")
+	world.queue_free()
+	await process_frame
+
+
+# ---------------------------------------------------------------- 3b. the tether on real cut hulls
+
+func _glb(path: String) -> Node3D:
+	var doc := GLTFDocument.new()
+	var st := GLTFState.new()
+	var bytes := FileAccess.get_file_as_bytes(path).decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP)
+	if bytes.is_empty() or doc.append_from_buffer(bytes, path.get_base_dir(), st) != OK: return null
+	return doc.generate_scene(st)
+
+
+# A socket (piece-local) is one of `nd`'s own torn-face sites toward `other`: a labelled piece's face_sites_to for that
+# neighbour, else its face_sites.
+func _socket_on_face(nd: Node3D, other: Node3D, q: Vector3) -> bool:
+	var to: Dictionary = nd.get_meta("face_sites_to", {})
+	var sites: PackedVector3Array = to.get(int(other.get_meta("piece_i", -1)), nd.get_meta("face_sites", PackedVector3Array()))
+	for p in sites:
+		if p.distance_to(q) < EPS: return true
+	return false
+
+
+func _real_tether(path: String, length: float, labelled: bool) -> void:
+	var tag := "label tether" if labelled else "C19_51 tether"
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0, 60, 60)
+	cam.look_at(Vector3.ZERO)
+	var fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
+	fx.dstate["physics_on"] = true
+	var scene := _glb(path)
+	check(scene != null, "%s: %s loads" % [tag, path.get_file()])
+	if scene == null:
+		world.queue_free()
+		return
+	HULL.separate_imported_rooms(scene)
+	if labelled:
+		# both legal joints open: three pieces, the middle one with a torn face on each (death_seam_check.gd)
+		for node in [scene] + scene.find_children("*", "Node3D", true, false):
+			var ex: Dictionary = node.get_meta("extras", {})
+			if ex.has("voidsworn_destruct") and (ex["voidsworn_destruct"] as Dictionary).has("v2"):
+				ex["voidsworn_destruct"]["v2"]["legal"] = [[0, 1]]
+	fx.add_ship("rt", ROOT.hold(world, scene, length), {"faction": "corsair", "cls": "Battle-barge", "size": 1.0})
+	var s = fx.ship("rt")
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 120000:
+		fx.step(1.0 / 60.0)
+		await process_frame
+		if (s.get_meta("cut_job", {}) as Dictionary).get("built", false): break
+	check(labelled != (s.hull.destruct_v2 as Dictionary).is_empty(), "%s: the hull is %s" % [tag, "labelled (v2)" if labelled else "v1 seams"])
+	fx.dstate["death_pieces"] = []
+	fx.death("rt", "big", {"weapon": "torp"})
+	var tether: Dictionary = {}
+	for i in 600:
+		fx.step(1.0 / 60.0)
+		await process_frame
+		tether = s.get_meta("death_tether", {})
+		if not tether.is_empty() and (not (tether["sockets"] as Array).is_empty() or bool(tether["snapped"])): break
+	var seated := not tether.is_empty() and not bool(tether["snapped"]) and (tether["sockets"] as Array).size() == 2
+	check(seated, "%s: two looms seat on the first strike, no frame-0 snap (%s)" % [tag, str(tether.get("why", "none"))])
+	if not seated:
+		world.queue_free()
+		await process_frame
+		return
+	var a := (tether["ra"] as WeakRef).get_ref() as Node3D
+	var b := (tether["rb"] as WeakRef).get_ref() as Node3D
+	var W: float = s.hull.W
+	var L: float = s.hull.L
+	var cap := BEATS.cable_cap(s)
+	var tl = s.get_meta("death_timeline")
+	var taut := float(tether["taut"])
+	check(is_equal_approx(float(tl.core_delay), 0.28) and is_equal_approx(float(tether["end"]), taut + BEATS.CABLE_HOLD),
+		"%s: the planned snap is CABLE_HOLD after the bite clears (core_delay %.2f, end %.2f s after the break)" % [tag,
+		float(tl.core_delay), float(tether["end"]) - taut + float(tl.core_delay)])
+	var sockets: Array = tether["sockets"]
+	if labelled:
+		var to_a: Dictionary = a.get_meta("face_sites_to", {})
+		var to_b: Dictionary = b.get_meta("face_sites_to", {})
+		check(to_a.has(int(b.get_meta("piece_i"))) and to_b.has(int(a.get_meta("piece_i")))
+			and [to_a, to_b].any(func(d: Dictionary) -> bool: return d.size() == 2),
+			"%s: each labelled piece keeps a face per open joint, the middle piece two (%d, %d)" % [tag, to_a.size(), to_b.size()])
+	else:
+		check(not a.has_meta("face_sites_to") and not b.has_meta("face_sites_to"), "%s: a v1 piece pairs on its one cut's face_sites" % tag)
+	check(sockets.all(func(sk): return _socket_on_face(a, b, sk[0]) and _socket_on_face(b, a, sk[1])),
+		"%s: every socket is a site of its piece's own face toward the other, never a far cut" % tag)
+	# across the cut that opened: each cable's middle sits on the seam whose two sides hold the two pieces
+	var inv: Transform3D = s.xf().affine_inverse()
+	var ca: Vector3 = a.get_meta("piece_cen")
+	var cb: Vector3 = b.get_meta("piece_cen")
+	var across := true
+	var offs: Array = []
+	for sk in sockets:
+		var pa: Vector3 = inv * a.to_global(sk[0])
+		var pb: Vector3 = inv * b.to_global(sk[1])
+		var mid := (pa + pb) * 0.5
+		var best: Dictionary = {}
+		var bd := INF
+		for sm: Dictionary in s.hull.seams:
+			var d := absf(mid.x - DEATH._break_x(sm, mid.z))
+			if d < bd:
+				bd = d
+				best = sm
+		offs.append(snappedf(bd / L, 0.001))
+		var sa := ca.x - DEATH._break_x(best, ca.z)
+		var sb := cb.x - DEATH._break_x(best, cb.z)
+		if bd > L * 0.06 or sa * sb >= 0.0 or pa.distance_to(pb) > 0.25 * W: across = false
+	check(across, "%s: both cables sit across the cut plane between their pieces, seated short (seam offsets %s of L)" % [tag, str(offs)])
+	# well after the bite: the looms still live and drawn to read, while the gap opens inside 0.55 W
+	while fx.now < taut + 0.25:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	var looms := _looms(fx, tether)
+	var live := not bool(tether["snapped"]) and looms.size() == 2
+	var spans: Array = []
+	for link in looms:
+		var card := (link["pic"] as WeakRef).get_ref() as MeshInstance3D
+		var mat := card.material_override as ShaderMaterial
+		var span: Vector3 = mat.get_shader_parameter("span")
+		spans.append(snappedf(span.length() / W, 0.001))
+		if not (bool(card.get_meta("pic_live", false)) and span.length() > 0.02 * W and span.length() <= cap + EPS
+				and mat.get_shader_parameter("artwork") == BEATS.LOOM
+				and is_equal_approx(float(mat.get_shader_parameter("lift")), W * BEATS.LOOM_LIFT_SHARE)
+				and is_equal_approx(float(mat.get_shader_parameter("min_px")), BEATS.LOOM_MIN_PX)
+				and (mat.get_shader_parameter("tint") as Color).a > 1.0
+				and float(mat.get_shader_parameter("born")) + float(mat.get_shader_parameter("lifetime")) >= float(tether["end"]) - EPS):
+			live = false
+	check(live, "%s: 0.25 s past core_delay both braids are live, lifted and floored, spanning the opening gap inside 0.55 W (%s of W)" % [tag,
+		str(spans)])
+	# past 0.55 W: the whole tether snaps that frame, sparks from both real sockets, then never re-attaches
+	var keep := b.global_transform
+	var rows: Array = fx.dstate["death_pieces"]
+	var snaps0 := rows.filter(func(r): return r["role"] == "tether_snap").size()
+	b.global_position += (b.global_position - a.global_position).normalized() * cap * 1.3
+	MERIDIAN.update_links(fx)
+	rows = fx.dstate["death_pieces"]
+	var snaps: Array = rows.filter(func(r): return r["role"] == "tether_snap").slice(snaps0)
+	check(bool(tether["snapped"]) and tether["why"] == "cap" and float(tether["snap_gap"]) > cap and _looms(fx, tether).is_empty()
+		and snaps.size() == 4 and snaps.all(func(r): return bool(r["riding"])),
+		"%s: past 0.55 W the tether snaps that frame (gap %.2f of W), %d sprays from both sockets" % [tag,
+		float(tether.get("snap_gap", 0.0)) / W, snaps.size()])
+	b.global_transform = keep
+	var n_cables := rows.filter(func(r): return r["role"] == "tether_cable").size()
+	for j in 3:
+		BEATS._cables(fx, s, {}, tether, false)
+	for i in 30:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	rows = fx.dstate["death_pieces"]
+	check(rows.filter(func(r): return r["role"] == "tether_cable").size() == n_cables and _looms(fx, tether).is_empty()
+		and tether["pics"].all(func(pk): return not bool((pk[0] as WeakRef).get_ref().get_meta("pic_live", false)))
+		and tether["why"] == "cap",
+		"%s: once snapped it never re-attaches, even with the pieces back together" % tag)
 	world.queue_free()
 	await process_frame
 

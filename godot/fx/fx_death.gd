@@ -10389,6 +10389,20 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		# cable, arc or spark burst (fx_death_beats.gd) anchors on bulkhead edge sites, never in the gap between pieces. A
 		# piece with no kept cut edge gets none (never its centre), and the beats fall back to its tear_site.
 		elif not organic: node.set_meta("face_sites", _edge_sites(pc, cen, face_view, 6, false))
+		# Issue 3887 (Neon on PR 3970): a labelled (v2) piece between two open joints has one torn face per joint, and its
+		# face_sites above spread over both. The Hullbreaker tether seats on the face toward its partner only: the sites of
+		# this piece's lip on each neighbouring piece, keyed by that piece's plan index (fx_death_beats.gd gap_sites).
+		if not organic and pc.has("label_lips"):
+			var by_peer := {}
+			for key: Vector2i in (pc["label_lips"] as Dictionary):
+				var lip: PackedVector3Array = by_peer.get(key.y, PackedVector3Array())
+				lip.append_array(pc["label_lips"][key])
+				by_peer[key.y] = lip
+			var to_peer := {}
+			for peer: int in by_peer:
+				var sites := _edge_sites({"lip": by_peer[peer]}, cen, face_view, 6, false)
+				if not sites.is_empty(): to_peer[peer] = sites
+			node.set_meta("face_sites_to", to_peer)
 		# Separate on the board plane while allowing each piece to tumble freely.
 		var out: Vector3 = cen - h.c
 		out.y = 0.0

@@ -396,7 +396,9 @@ static func update_links(fx) -> void:
 		var whole := is_instance_valid(a) and is_instance_valid(b) and a.is_inside_tree() and b.is_inside_tree()
 		var p := a.to_global(link["p"]) if whole else Vector3.ZERO
 		var d := (b.to_global(link["q"]) - p) if whole else Vector3.ZERO
-		if not whole or d.length() > float(link["cap"]) or d.length() < 1e-4:
+		# issue 3887: a tether cable seated on a shared lip vertex starts at zero length and grows as the cut opens; only an
+		# arc card with no span is dropped
+		if not whole or d.length() > float(link["cap"]) or (d.length() < 1e-4 and not link["cable"]):
 			fx.free_picture(link["pic"], int(link["gen"]))
 			_free_kids(fx, link)
 			links.remove_at(i)

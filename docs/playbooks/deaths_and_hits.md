@@ -421,7 +421,14 @@ Ryan's late-aftermath rules (Dec 9 2026, issue 3376 item 6) hold for every facti
    nearest pair inside the cap; with none, the arc stays on one face. The Hullbreaker tether is tighter: each cable is
    seated only across 0.55 of the beam (`BEATS.cable_cap`), and the instant any one cable's sockets part wider than that,
    the whole tether snaps on that frame, once and for good (it never re-seats if the pieces swing back). A joint already
-   wider than the cap at the first strike draws no strand at all, only a spit of sparks from each lip.
+   wider than the cap at the first strike draws no strand at all, only a spit of sparks from each lip. The tether goes
+   taut when the bite clears: its planned snap comes `CABLE_HOLD` (0.4 s) after the break plus the timeline's
+   `core_delay`, so the whole pull shows across the opening gap rather than behind the bite fragments (Neon on PR 3970,
+   issue 3887). Its sockets sit on each piece's face toward the other (`BEATS.gap_sites`: a labelled piece keeps one
+   face per open joint in `face_sites_to`, so a middle piece's far cut never pairs a cable), on the camera's side of the
+   cut, nearest first and keeping a shared lip vertex (that cable starts at no length). The braid is drawn over the gap
+   in its painted strands warmed by a whitened rim colour, each end lifted toward the camera along its own view ray,
+   never under 10 px at 1080p (`LOOM_*` in `fx_death_beats.gd`).
 2. **Monotonic decay.** After the split, every later beat is no bigger or brighter than the one before. The shared curve is
    `BEATS.late(dt)`: full to 0.35 s, then halving every 1.6 s, never below 0.18; `BEATS.release_count` takes counts down
    the same curve (a Sunward ember tick lets out three sprays at full heat, one once cool). It scales ember ticks,
