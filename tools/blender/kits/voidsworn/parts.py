@@ -1029,11 +1029,21 @@ def _sear_turret(p, barrels, cal, blen, s, pitch, variant):
     p.add('sight', 'body', 'dark', block(R * 0.05, R * 0.28, R * 0.18, 0.018 * s, 0, zo=z0 + 0.33 * s))
     # the bustle: a radiator block behind the dome, vertical fins with ember slats between (a las weapon sheds its heat)
     p.add('bustle', 'body', 'siron2', block(-R * 1.35, -R * 0.7, R * 0.42, 0.11 * s, 0.03 * s, zo=z0 + 0.12 * s))
+    # issue 3953 (Ryan, Dec 14: the bustles read as flat safety-orange stripes): the cooling blades are dark forged iron (siron,
+    # thicker, so the iron owns the top view), the heat is ember sunk in each slot (its top 0.034 under the blade tops, an
+    # ember furnace bed on the emission map: charred against the blade walls, hot down the middle, each slot its own heat),
+    # and two iron cheek plates close the slot ends, so the glow is only ever seen down between the blades. Astra, R2: sunk
+    # 0.07 in a slot under 0.03 wide, the bed went black from S8's bustle angle; at 0.034 it still sits well under the blade
+    # tops and the cheek tops (0.01 under the blades), so it is recessed heat, never a flat stripe on top
+    zg0, zg1 = z0 + 0.22 * s, z0 + 0.356 * s   # the slot bed: from inside the bustle block up to 0.034 under the blade tops
     for j in range(5):
         x = -R * 1.3 + j * R * 0.13
-        p.add('fin%d' % j, 'body', 'sworn', block(x - 0.012 * s, x + 0.012 * s, R * 0.42, 0.09 * s, 0, zo=z0 + 0.3 * s))
+        p.add('fin%d' % j, 'body', 'siron', block(x - 0.015 * s, x + 0.015 * s, R * 0.42, 0.09 * s, 0, zo=z0 + 0.3 * s))
         if j < 4:
-            p.add('finglow%d' % j, 'body', 'embar', block(x + 0.016 * s, x + R * 0.13 - 0.016 * s, R * 0.36, 0.075 * s, 0, zo=z0 + 0.295 * s))
+            p.add('finglow%d' % j, 'body', 'ember', _wbox(x + 0.016 * s, x + R * 0.13 - 0.016 * s, -R * 0.36, R * 0.36, zg0, zg1))
+    xc0, xc1 = -R * 1.3 - 0.015 * s, -R * 1.3 + 4 * R * 0.13 + 0.015 * s
+    p.add('fincheek', 'body', 'siron2', _join([_wbox(xc0, xc1, sg * R * 0.385 - R * 0.025, sg * R * 0.385 + R * 0.025, z0 + 0.21 * s, z0 + 0.38 * s)
+                                               for sg in (1, -1)]))
     trunnion = Vector((R * 0.78, 0, z0 + 0.17 * s))
     E = Matrix.Translation(trunnion) @ Matrix.Rotation(-math.radians(pitch), 4, 'Y')
     mw = R * 0.9 + 0.1 * s * (barrels - 1)
@@ -1338,6 +1348,17 @@ def spinal(length, r=0.2, seg=8, depth=None, point=None, maw=False, **kw):
 # topped side outline, an ember wedge and an iron stub above the cap). The one outline change of the detail pass; the
 # combined pass decides.
 _SPIRE_TOP_UNDER_CAP = True
+# issue 3953: the crown's furnace bed sits this far under the cap's top line (flagship world units, before the part's scale),
+# under dark forged cooling bars this wide, about this far apart
+_FIN_CAP_GAP = 0.015     # issue 3953: clear air between a fin's top and a swept cap's underside
+_FIN_CAP_KEEP = 0.4      # a fin cut shorter than this share of its length under a swept cap is left out
+_SLAT_GAP = 0.26         # issue 3953: a gap between spire fins wider than this gets louvre slats over the lit core
+_SLAT_PITCH = 0.06
+_SLAT_KEEP = 0.15       # a slat cut shorter than this share of the core under a swept cap is left out
+_SLAT_GAP_CAP = 0.16     # the gap left under a swept cap's high end that gets slats (a flat cap's own gap is 0.08)
+_CROWN_SINK = 0.022
+_CROWN_BAR = 0.016
+_CROWN_BAR_PITCH = 0.055
 def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0, lean=None, bars=None, glow='fins', scale=1.0,
              open_fins=False):
     """a radiator spire, standing on the spine block: origin at the root's foot on the spine top, +X forward, +Z up. It sheds
@@ -1425,6 +1446,7 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
     nz = 8
     zs = [zr + (h - zr) * i / nz for i in range(nz + 1)]
     zs = [zs[0], zs[4], zs[5], zs[-1]] if profile == 1 else [zs[0], zs[-1]]
+    caps = []
     for ci, (cx, _) in enumerate(cols):
         def edge(z, i, _cx=cx):
             xa, xb, th = span(z)
@@ -1435,6 +1457,7 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
             return xa, xb, th
         xa, xb, th = edge(h, 0)
         zc = [cap_z(x, xa, xb) for x in (xa, xb)]
+        caps.append((xa, xb, zc))
 
         def ztop(x, _xa=xa, _xb=xb, _zc=zc):
             """the column's top under the cap: 0.105 below the cap's crown line at x (inside the cap skirt, clear of capwaist)"""
@@ -1493,23 +1516,35 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
                  (a1, -hy1, zz(a1, dz1)), (b1, -hy1, zz(b1, dz1)), (b1, hy1, zz(b1, dz1)), (a1, hy1, zz(a1, dz1))]
             return V, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
         p.add('cap%d' % ci, 'body', 'sun_bronze', course(-0.14, -0.085))
-        p.add('capband%d' % ci, 'body', 'sun_gold', course(-0.04, -0.025))
+        # issue 3953 (Ryan, Dec 14: the lit caps read as "single note patches of orange and yellow"): the band under the crown is
+        # oil-dark bronze, not the pale gold trim, so the cap reads forged and scorched round its heat
+        p.add('capband%d' % ci, 'body', 'sun_bronze', course(-0.04, -0.025))
         # the crown's heat vent: above a thin iron crown band, the whole top of the cap between two forged end blocks is an
         # ember grille whose sloped sides follow the old cap's own slope (the end blocks carry the old cap's top corners, so the
         # outline is unchanged). The lit crown is the "burning spires" read at the battle camera (R360 brighter ember), as
         # large as the old cap-top glow, which came from the core standing up through the cap by accident. The flat caps
         # (stepped, twin) keep a cross bar over the middle; the swept caps (blade, raked) leave their sloped top lit end to end.
         ey = env(0.04)[1] + 0.006
-        p.add('capcrown%d' % ci, 'body', 'sun_tip', course(-0.025, 0.034, env(-0.025)[1] - 0.004, env(0.034)[1], x0=xa + 0.035, x1=xb - 0.035))
+        # issue 3953: the crown is a furnace grille, no longer a lit slab. The heat bed (sun_tip, drawn as a recessed furnace bed
+        # on the emission map: charred at its edges, hot deep in the middle) sits CROWN_SINK below the cap's top line, between
+        # the two forged end blocks and under a row of dark forged cooling bars across it, so from the battle camera the cap
+        # reads as scorched iron with the heat glowing up between the bars. The end blocks and bars are dark forged iron
+        # (siron2), not the pale gold trim; their tops are the old cap's top, so the outline from above and the side is unchanged.
+        p.add('capcrown%d' % ci, 'body', 'sun_tip', course(-0.025, 0.034 - _CROWN_SINK, env(-0.025)[1] - 0.004, env(0.034)[1],
+                                                           x0=xa + 0.035, x1=xb - 0.035))
         xm = (xa + xb) / 2
         cb = [course(-0.04, 0.04, ey, ey, x0=xa - 0.01, x1=xa + 0.035), course(-0.04, 0.04, ey, ey, x0=xb - 0.035, x1=xb + 0.01)]
-        if profile in (1, 2):
-            cb.append(course(-0.005, 0.04, ey, ey, x0=xm - 0.018, x1=xm + 0.018))
-        p.add('capbar%d' % ci, 'body', 'sun_gold', _join(cb))
+        gx0, gx1 = xa + 0.035, xb - 0.035
+        nb = max(2, int(round((gx1 - gx0) / _CROWN_BAR_PITCH)))
+        for k in range(1, nb):
+            xg = gx0 + (gx1 - gx0) * k / nb
+            cb.append(course(-0.005, 0.04, ey, ey, x0=xg - _CROWN_BAR / 2, x1=xg + _CROWN_BAR / 2))
+        p.add('capbar%d' % ci, 'body', 'siron2', _join(cb))
         wy = th * 0.82
         p.add('capwaist%d' % ci, 'body', 'siron', course(-0.09, -0.035, wy, wy, 0.0))
         vx0, vx1 = xa + 0.05, xb - 0.05
-        p.add('capvent%d' % ci, 'body', 'embar', course(-0.082, -0.043, wy + 0.006, wy + 0.006, x0=vx0, x1=vx1))
+        # the waist heat vent is the same furnace bed (sun_tip joins the crown's light), graded under its two iron louvre bars
+        p.add('capvent%d' % ci, 'body', 'sun_tip', course(-0.082, -0.043, wy + 0.006, wy + 0.006, x0=vx0, x1=vx1))
         lv = []
         # issue 2460's CROSS test: on the swept caps the low end of the cap comes down over the top fins, so a louvre bar there
         # would pass through a fin; such a bar is left out (the fin itself carries the face there)
@@ -1561,6 +1596,17 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
     # fin is forged thin and tapers to a crisp outer edge, chamfered top and bottom, so the stack reads as sharp iron blades
     # with dark-edged ember slats between them; iron tie rods run down through the fin tips fore and aft, as a real heat sink
     # stack is held, one pair of rods per tier (the stepped profile's two tiers each get their own)
+
+    def under_caps(ztop):
+        """the furthest x forward a horizontal piece whose top is at ztop may reach and stay FIN_CAP_GAP clear under every
+        swept cap's underside (the skirt, 0.14 below the crown line); +inf where no cap comes down to it"""
+        xc = float('inf')
+        for (cxa, cxb, czc) in caps:
+            under = czc[0] - 0.14 - (ztop + _FIN_CAP_GAP)      # clearance under the cap at its aft (high) end
+            drop = czc[0] - czc[1]
+            if drop > 0 and under < drop:
+                xc = min(xc, cxa + (cxb - cxa) * max(0.0, under) / drop)
+        return xc
     fv = []
     rows = []
     for z in fin_levels:
@@ -1569,8 +1615,18 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
         xa, xb, th = span(z)
         f = (z - zr) / (h - zr)
         reach = th + 0.04 + spread * (1 - 0.25 * f)
-        rows.append((z, xa, xb, reach, profile == 1 and f >= shoulder))
         e = 0.05
+        # issue 3953 (Ryan's catch on the S9O aft spire): a swept cap (blade, raked) comes down at its fore end below the top
+        # fins, so a full-length fin ran straight through the cap's low end. A fin now stops FIN_CAP_GAP under the cap's
+        # underside (the skirt, 0.14 below its crown line): it is cut short fore of where the slope meets it, and left out when
+        # less than FIN_CAP_KEEP of its length would remain, so the cap sits clean on the column above its last whole fin.
+        x_cut = under_caps(z + 0.02)
+        xb_full, trimmed = xb, x_cut < xb - e
+        if trimmed:
+            xb = x_cut + e
+            if (xb - xa - 2 * e) < _FIN_CAP_KEEP * (xb_full - xa - 2 * e):
+                continue
+        rows.append((z, xa, xb, reach, profile == 1 and f >= shoulder, trimmed))
         for sg in (1, -1):
             y0, y1 = sg * (th - 0.01), sg * reach
             ti = sg * 0.03   # the tip's chamfer run-in
@@ -1578,16 +1634,58 @@ def radiator(h, L, spread=0.36, profile=0, fins=None, pitch=0.17, t=0.2, seed=0,
                  (xa + e + 0.022, y0, z + 0.02), (xb - e - 0.022, y0, z + 0.02), (xb - e - 0.028, y1 - ti, z + 0.008), (xa + e + 0.028, y1 - ti, z + 0.008)]
             fv.append((V, [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]))
     p.add('fin', 'body', fin_mat, _join(fv))
+    # issue 3953 (Astra's catch on V18): where two fins stand much further apart than the stack's pitch (the stepped
+    # profile leaves out the fin at its shoulder; on the V18 carrier slot that gap is the part the armoured housing shows),
+    # the lit core read as one flat ember bar. Such a gap now carries a row of recessed dark forged louvre slats across both
+    # core faces, between the posts, so the heat shows in slots between iron there too, as everywhere else on the stack.
+    if glow == 'slats' and profile != 2:
+        lz = sorted(r[0] for r in rows)
+        zsh = zr + (h - zr) * shoulder
+        sl = []
+        gaps = [(z0, z1) for z0, z1 in zip(lz, lz[1:]) if z1 - z0 > _SLAT_GAP]
+        # under a swept cap the fins that would run into it are cut or left out, so the core between the last whole fin and
+        # the cap's high end (the wedge under the slope) gets the same slats, each cut short under the slope like the fins
+        # and none where a cut fin already stands
+        whole_z = [r[0] for r in rows if not r[5]]
+        swept = [czc[0] - 0.14 for (_a, _b, czc) in caps if czc[0] > czc[1]]
+        if whole_z and swept and min(swept) - whole_z[-1] > _SLAT_GAP_CAP:
+            gaps.append((whole_z[-1], min(swept)))
+        for z0, z1 in gaps:
+            k = max(1, int((z1 - z0 - 0.06) / _SLAT_PITCH))
+            for i in range(k):
+                z = z0 + 0.03 + (i + 0.5) * (z1 - z0 - 0.06) / k
+                if profile == 1 and abs(z - zsh) < 0.05:
+                    continue
+                if any(abs(z - fz) < 0.035 for fz in lz):
+                    continue
+                xa, xb, th = span(z)
+                x0, x1 = xa + 0.1, min(xb - 0.1, under_caps(z + 0.011))
+                if x1 - x0 < _SLAT_KEEP * (xb - xa - 0.2):
+                    continue
+                for sg in (1, -1):
+                    yi, yo = sg * (th - 0.004), sg * (th + 0.032)
+                    # a louvre blade: its outer edge pitched down, so the slot between blades looks down into the heat
+                    V = [(x0, yi, z - 0.011), (x1, yi, z - 0.011), (x1, yo, z - 0.026), (x0, yo, z - 0.026),
+                         (x0, yi, z + 0.011), (x1, yi, z + 0.011), (x1, yo, z - 0.004), (x0, yo, z - 0.004)]
+                    F = [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+                    if sg < 0:
+                        F = [tuple(reversed(f)) for f in F]
+                    sl.append((V, F))
+        if sl:
+            p.add('coreslat', 'body', 'siron2', _join(sl))
     rods = []
     for tier in (False, True):
         rr = [r for r in rows if r[4] == tier]
         if len(rr) < 2:
             continue
-        a, b = rr[0], rr[-1]
+        whole = [r for r in rr if not r[5]]       # the rods stop in the last whole fin, never in one cut short under a cap
+        if len(whole) < 2:
+            continue
+        a, b = whole[0], whole[-1]
         for sg in (1, -1):
             for end in (0, 1):
                 pts = []
-                for (z, xa, xb, reach, _) in (a, b):
+                for (z, xa, xb, reach, _, _t) in (a, b):
                     x = xa + 0.05 + 0.05 if end == 0 else xb - 0.05 - 0.05
                     y = sg * (reach - 0.07)
                     pts.append((x, y, z))
@@ -1707,11 +1805,21 @@ def vent(w, h, slats=5, depth=0.1, fr=0.05):
     for (yo, zo, hw, hh) in ((0, h / 2 - fr / 2, w / 2, fr / 2), (0, -h / 2 + fr / 2, w / 2, fr / 2), (w / 2 - fr / 2, 0, fr / 2, h / 2), (-w / 2 + fr / 2, 0, fr / 2, h / 2)):
         p.add('frame', 'mount', 'siron2', block(-0.02, depth, hw, hh, 0, yo=yo, zo=zo))
     yw = w / 2 - fr + min(0.008, fr * 0.4)
+    pitch = (h - 2 * fr) / slats
     for i in range(slats):
-        z = -h / 2 + fr + (h - 2 * fr) * (i + 0.5) / slats
-        dz = (h - 2 * fr) / slats * 0.3
-        st_ = min(0.016, fr * 0.32)   # the slat's half thickness (fr: the frame width; 0.016 on the capital ships)
-        p.add('slat%d' % i, 'body', 'siron', prism([(depth * 0.2, [(yw, z - st_), (-yw, z - st_), (-yw, z + st_), (yw, z + st_)]),
+        z = -h / 2 + fr + pitch * (i + 0.5)
+        # issue 3953 (Ryan, Dec 14: the louvre beds read as "candy-bar" stripes of flat beige light, the slats thin lines over
+        # it): each slat is a dark forged blade (siron2) about 0.36 of its pitch thick, pitched 0.26 of a pitch across the recess, so face on
+        # the iron covers about 0.6 of the bed and the graded ember (dark at the frame, hottest deep in the middle) shows only
+        # between the blades. The thickness follows the pitch only (Astra, R2: a floor from the frame width made the blades of a
+        # small louvre, S10's cheeks and reactor louvres, S9O's shoulders, SF3, thicker than their pitch, so they ran into each
+        # other and sealed the vent shut): face on every louvre is 0.38 of its pitch open between blades. The blades are pitched
+        # so the open line of sight runs in from the mounted part's up side, where the battle camera is: pitched the other way a
+        # side louvre (SF3, S10's cheeks) hid its whole bed from above and showed it only from below. A deck louvre stacks fore
+        # and aft, so the beam-on battle camera sees it the same either way. The bottom blade still stops short of the frame
+        dz = -pitch * 0.26
+        st_ = min(0.016, pitch * 0.18)   # the slat's half thickness
+        p.add('slat%d' % i, 'body', 'siron2', prism([(depth * 0.2, [(yw, z - st_), (-yw, z - st_), (-yw, z + st_), (yw, z + st_)]),
                                                     (depth * 0.8, [(yw, z + dz - st_), (-yw, z + dz - st_), (-yw, z + dz + st_),
                                                                    (yw, z + dz + st_)])]))
     for c in p.comps:

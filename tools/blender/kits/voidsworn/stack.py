@@ -495,6 +495,30 @@ SUN_WINDOW_RAMP = (
     (0.78, (.680, .435, .115)),   # radiant incandescent warm gold interior light
     (1.00, (.700, .575, .285)),   # glowing pale champagne-ivory ceiling/filament core (<= 0.70, B < G < R)
 )
+# Issue 3953 (Ryan, Dec 14 2026, on the R547 game-light stills: "the color and approach for the radiators and vents really
+# stands out and looks unfinished across all ships. It looks like single note patches of orange and yellow. Fix the sunward
+# radiators first"). The spire crown grilles (sun_tip), the heat louvre beds and the turret bustle slots (ember on any part
+# that is not an engine bell) and the vision slit glass (glow off an engine) leave the flat one-colour lights (GLOW_FLAT
+# p3_sun_tip, p3_vent, p3_window) and join the emission map as
+# ps_kind 4, a recessed furnace bed: charred near-black iron at the frame, jamb and fin walls, smouldering cherry-umber a
+# little in, deep cherry, ember orange, molten amber at the core of the slot, each bed its own heat and hot spot. The bed's
+# face-local coordinates come from glow_vertex (R across the face's short side, B along its long side, G the bed's own
+# random), so a small slab and a long crown grade the same way. Linear interpolation between stops keeps B < G < R and the
+# brightest channel at FURNACE_PEAK, under the 0.8 glow threshold, at every pixel.
+FURNACE_PEAK = .68
+FURNACE_RAMP = (
+    (0.00, (.008, .0035, .0018)),  # charred black iron at the frame, jamb and fin walls (reads as the base, not as light)
+    (0.18, (.050, .010, .0025)),   # smouldering cherry-umber just inside the edges and corners
+    (0.40, (.200, .036, .0050)),   # deep cherry red, the recess walls
+    (0.64, (.420, .105, .0120)),   # ember orange
+    (0.86, (.580, .205, .0260)),   # molten amber-orange (never the pale butter of the old flat vents)
+    (1.00, (.680, .300, .0520)),   # the hot core deep in the slot (<= FURNACE_PEAK, B < G < R)
+)
+# the bed's heat field: edges cool across the short side from EDGE_V[0] of the half-width out, along the long side from
+# EDGE_U[0]; GAIN the bed-to-bed spread (the hottest bed reaches the core stop, the coolest GAIN[0] of it); MOTTLE the slow
+# unevenness of the heat across one bed, so neighbouring slots never read as identical painted bars
+FURNACE = dict(edge_v=(.08, 1.0), edge_u=(.40, 1.0), u_cool=.82, v_pow=1.7, gain=(.74, 1.0), mottle_scale=55.0, mottle=.22,
+               hot_shift=.22, hot_gain=.16)
 _SUN_WINDOW_PERMS = ((2, 1, 0), (1, 2, 0), (0, 2, 1), (2, 0, 1), (1, 0, 2), (0, 1, 2))
 _SUN_WINDOW_TIERS = (0.04, 0.45, 0.85)
 _SUN_LAMP_SLOTS = (0.94, 0.44, 0.74, 0.38, 0.96, 0.58, 0.84, 0.40, 0.70, 0.92, 0.50)
@@ -584,14 +608,93 @@ def _fallback_sun_window_ps_glow(o):
     return col
 
 
+# issue 3953: the zones drawn as a recessed furnace bed (ps_kind 4) when they sit on any part but an engine bell (the bell's
+# ember lining, throat and plug stay the shared throat drawing): the spire crown grilles and craft cap markers (sun_tip), the
+# heat louvre beds and the turret bustle slots (ember), and the ember-lit glass of the armoured vision slits and gun sights
+# (glow: the Hearth's command slits read as the same flat pale rectangles in Ryan's V18 crop)
+FURNACE_ZONES = ('ember', 'sun_tip', 'glow')
+
+
+def _furnace_vertex(o):
+    """issue 3953: the per-vertex inputs of a furnace bed (ps_kind 4). Every face gets its own vertices (the bed's mesh is split
+    along every edge, which changes nothing a flat-shaded slab shows), so each face carries coordinates in its own plane: R
+    across the face's short side and B along its long side (0..1 over the bed's extent on those axes), G the bed's own random,
+    A 0. A bed is one connected island of the object (a louvre's back plate, one bustle slot, one crown grille); its axes are
+    the island's principal axes, so a bed set on a slanted facet or a turning turret grades the same as one on a flat deck.
+    The coordinates are an affine function of position on each face, so the bake interpolates them exactly and the shader's
+    falloff (furnace_nodes) is evaluated per texel, as sun_window_nodes does for a pane"""
+    import bmesh
+    me = o.data
+    MW = o.matrix_world
+    bm = bmesh.new(); bm.from_mesh(me)
+    bm.verts.ensure_lookup_table(); bm.faces.ensure_lookup_table()
+    parent = list(range(len(bm.verts)))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for f in bm.faces:
+        r0 = find(f.verts[0].index)
+        for v in f.verts[1:]:
+            rv = find(v.index)
+            if rv != r0:
+                parent[rv] = r0
+    W = np.array([tuple(MW @ v.co) for v in bm.verts], np.float64)
+    islands = {}
+    for f in bm.faces:
+        islands.setdefault(find(f.verts[0].index), []).append(f)
+    N3 = MW.to_3x3().inverted_safe().transposed()
+    face_uv = {}
+    for k, (root, faces) in enumerate(sorted(islands.items(), key=lambda kv: tuple(W[kv[0]]))):
+        idx = sorted({v.index for f in faces for v in f.verts})
+        P_ = W[idx]
+        c = P_.mean(0)
+        if len(idx) >= 3:
+            _, axes = np.linalg.eigh(np.cov((P_ - c).T) + np.eye(3) * 1e-12)
+        else:
+            axes = np.eye(3)
+        axes = axes.T                                   # rows: the island's principal axes
+        proj = (P_ - c) @ axes.T
+        lo, ext = proj.min(0), np.maximum(proj.max(0) - proj.min(0), 1e-9)
+        seed = (zlib.crc32(f'{o.name}:{k}'.encode('utf-8')) % 10007) / 10007.0
+        for f in faces:
+            n = np.array(tuple((N3 @ f.normal).normalized()), np.float64)
+            a = int(np.argmax(np.abs(axes @ n)))        # the axis the face looks along
+            inplane = [i for i in range(3) if i != a]
+            lng, sht = sorted(inplane, key=lambda i: -ext[i])
+            face_uv[f] = (axes, c, lo, ext, lng, sht, seed)
+    bmesh.ops.split_edges(bm, edges=bm.edges[:])
+    bm.verts.index_update(); bm.verts.ensure_lookup_table()
+    col = np.zeros((len(bm.verts), 4), np.float32)
+    for f in bm.faces:
+        axes, c, lo, ext, lng, sht, seed = face_uv[f]
+        for v in f.verts:
+            q = (np.array(tuple(MW @ v.co), np.float64) - c) @ axes.T
+            col[v.index] = (float((q[sht] - lo[sht]) / ext[sht]), seed, float((q[lng] - lo[lng]) / ext[lng]), 0.0)
+    bm.to_mesh(me); bm.free(); me.update()
+    return np.clip(col, 0.0, 1.0)
+
+
 def glow_vertex(o):
     """the per-vertex inputs of a light on the map that is not an engine bell (shared bake_engine_glow calls this): colour
     attribute ps_glow R the height up a spire (0 its root, 1 its tip), G the light's own random, B the place out along a fin (0
-    at the spire's column, 1 at the fin's edge); for sun_window: R pane v_local (0 sill, 1 visor), G per-pane lighting seed,
-    B pane u_local (0..1 across each pane), A lamp mode (1 Hearth approach lamp, 0 flank viewport); float attribute ps_kind
-    1 a radiator spire's fins, 2 a gun bore, turret lens or turret radiator fin, 3 a Sunward armored window or lamp pane"""
+    at the spire's column, 1 at the fin's edge), A fore and aft along the spire (issue 3953); for sun_window: R pane v_local (0 sill, 1 visor), G per-pane lighting seed,
+    B pane u_local (0..1 across each pane), A lamp mode (1 Hearth approach lamp, 0 flank viewport); for a furnace bed (issue
+    3953): R across the face's short side, G the bed's random, B along its long side; float attribute ps_kind
+    1 a radiator spire's fins, 2 a gun bore, turret lens or turret radiator fin, 3 a Sunward armored window or lamp pane,
+    4 a furnace bed (spire crown grille, heat louvre bed, turret bustle slot)"""
     me = o.data
     zone = o.get('emissive_zone') or (me.materials[0].name if me.materials and me.materials[0] is not None else '')
+    if zone.split('.')[0] in FURNACE_ZONES and o.get('part_kind') != ENGINE_GLOW['kind']:
+        col = _furnace_vertex(o)        # splits the mesh first: the attributes below are made on the split mesh
+        if me.color_attributes.get('ps_glow') is None: me.color_attributes.new('ps_glow', 'FLOAT_COLOR', 'POINT')
+        if me.attributes.get('ps_kind') is None: me.attributes.new('ps_kind', 'FLOAT', 'POINT')
+        me.color_attributes['ps_glow'].data.foreach_set('color', col.ravel())
+        me.attributes['ps_kind'].data.foreach_set('value', np.full(len(me.vertices), 4.0, np.float32))
+        if o.get('ps_close') is None: o['ps_close'] = 'furnace'
+        return
     has_uv = bool(o.get('sun_window_uv')) and me.color_attributes.get('ps_glow') is not None
     # every attribute is made first and only then looked up again by name and written in one call each (adding an attribute
     # moves the mesh's attribute storage; a handle taken before it crashed Blender 4.5 on Ryan's PC, issue 642)
@@ -613,6 +716,9 @@ def glow_vertex(o):
         col[:, 0] = (W[:, 2] - W[:, 2].min()) / max(float(W[:, 2].max() - W[:, 2].min()), 1e-6)
         cy = (W[:, 1].max() + W[:, 1].min()) / 2; ry = max(float(np.abs(W[:, 1] - cy).max()), 1e-6)
         col[:, 2] = np.abs(W[:, 1] - cy) / ry          # B: out along the fin from the spire's column (0) to the fin's edge (1)
+        # A (issue 3953): fore and aft along the spire (0 aft end, 1 fore end), so the core cools toward its iron posts and a
+        # core seen side on (B 1 the whole face, the open-fin carrier stacks) is never one flat orange band
+        col[:, 3] = (W[:, 0] - W[:, 0].min()) / max(float(W[:, 0].max() - W[:, 0].min()), 1e-6)
         if o.get('ps_close') is None: o['ps_close'] = 'spire'
     else:
         col[:, 0] = .5
@@ -629,7 +735,7 @@ def _ramp_to(col, peak, stops):
 # the bell throat (factions.md: big bells, ember orange, deep-set): the shared throat drawing (shared/paint_stack._throat_glow,
 # the Hullbreakers' hot core on the axis, the plug hottest, hot spots, soot streaks, the lining dark toward the lip, each engine
 # its own), in the game's Sunward engine colour, its top held to BELL_PEAK
-ENGINE_GLOW = dict(kind='engine', zones=('glow', 'ember'), disc=('glow',), plug=(), extra_zones=('embar', 'sun_window'), res_frac=.5,
+ENGINE_GLOW = dict(kind='engine', zones=('glow', 'ember'), disc=('glow',), plug=(), extra_zones=('embar', 'sun_window', 'ember', 'sun_tip', 'glow'), res_frac=.5,
                    core_reach=(.70, 1.6), lining_gain=.60, lining_falloff=2.0, hotspot_scale=700.0, hotspot=(.56, .70),
                    hotspot_gain=.30, streaks=14.0, soot=(.52, .70), soot_gain=.45, bright=(.70, 1.10), hue_shift=.20, strength=1.0,
                    base=(.02, .012, .008),
@@ -644,7 +750,13 @@ ENGINE_GLOW = dict(kind='engine', zones=('glow', 'ember'), disc=('glow',), plug=
 # .45), the fins cool less toward their edges (.50, was .80), less fin-to-fin flicker (.15, was .30) and less striping (.06,
 # was .12). The mean lit level of a spire rises about 1.5 times (.49 to .73 of the peak). Every Sunward spire takes it.
 SPIRE = dict(curve=.9, edge=.50, bright=(.94, 1.0), flicker_scale=90.0, flicker=.15, root=.70, bar_pitch=.0045, bar_gap=(.55, .80),
-             gap_dark=.06)
+             gap_dark=.06, ends=(.40, 1.0, .62), mottle=(.55, .50, .70), mottle_band=(.24, .64), mottle_scale=(3.3, 2.4))
+# issue 3953 (Ryan, Dec 14: "single note patches of orange"): ends, the core's fore-and-aft cooling: from ends[0] of the half
+# length out to the end the core loses up to ends[2] of its heat, hottest mid-length, charred toward the iron posts (the slatted
+# spires hide most of their core's ends behind the posts, so their front view keeps R347's level); mottle, how far the slow
+# heat mottle cools (at its coolest patch) the height-driven colour, the level, and the colour toward dark cherry (the root
+# half of a core sits at the deep ember, so the cherry shift is what moves it there), mottle_band the noise range mapped onto
+# it, mottle_scale its size fore and aft and up the stack (a few patches per spire)
 
 
 def node_sep(nt, vec, H):
@@ -788,6 +900,40 @@ def configure_sun_window_material(mat):
     return mat
 
 
+def furnace_nodes(nt, r, e, d, H):
+    """issue 3953: the recessed furnace bed (ps_kind 4) in its own face-local frame (r across the short side, d along the long
+    side, e the bed's random): dark at the frame, jambs and fin walls, the heat rising across the slot to a hot core a little off
+    centre along it (each bed its own place and heat), a slow mottle so no two slots are the same bar; FURNACE_RAMP colours it"""
+    node, math_, ramp = H['node'], H['math_'], H['ramp']
+    F = FURNACE
+    ev = math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', math_(nt, 'MULTIPLY', r, 2.0), 1.0))
+    centre = math_(nt, 'ADD', .5, math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', math_(nt, 'FRACT', math_(nt, 'MULTIPLY', e, 7.31)), .5),
+                                        F['hot_shift']))
+    eu = math_(nt, 'MULTIPLY', math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', d, centre)), 2.0)
+    across = math_(nt, 'POWER', math_(nt, 'SUBTRACT', 1.0, ramp(nt, ev, F['edge_v'][0], F['edge_v'][1])), F['v_pow'])
+    along = math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', ramp(nt, eu, F['edge_u'][0], F['edge_u'][1]), F['u_cool']))
+    heat = math_(nt, 'MULTIPLY', across, along)
+    # the core: a little extra heat where the slot is deepest (the middle of both sides)
+    heat = math_(nt, 'ADD', heat, math_(nt, 'MULTIPLY', math_(nt, 'MULTIPLY', heat, heat), F['hot_gain']))
+    pv = node(nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', d, 3.1), math_(nt, 'MULTIPLY', e, 17.3)), pv.inputs[0])
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', r, 1.7), math_(nt, 'MULTIPLY', e, 29.7)), pv.inputs[1])
+    nt.links.new(math_(nt, 'MULTIPLY', e, 13.1), pv.inputs[2])
+    mott = H['noise'](pv.outputs[0], 1.8, 2, .5)
+    heat = math_(nt, 'MULTIPLY', heat, math_(nt, 'SUBTRACT', 1.0, math_(nt, 'MULTIPLY', ramp(nt, mott, .30, .72), F['mottle'])))
+    gain = math_(nt, 'ADD', F['gain'][0], math_(nt, 'MULTIPLY', math_(nt, 'FRACT', math_(nt, 'ADD', math_(nt, 'MULTIPLY', e, 3.17), .13)),
+                                                 F['gain'][1] - F['gain'][0]))
+    heat = math_(nt, 'MULTIPLY', heat, gain, clamp=True)
+    cr = node(nt, 'ShaderNodeValToRGB')
+    cr.color_ramp.interpolation = 'LINEAR'
+    for idx, (pos, col) in enumerate(FURNACE_RAMP):
+        el = cr.color_ramp.elements[idx] if idx < 2 else cr.color_ramp.elements.new(pos)
+        el.position = pos
+        el.color = (*col, 1.0)
+    nt.links.new(heat, cr.inputs['Fac'])
+    return cr.outputs['Color']
+
+
 def engine_glow_nodes(nt, r, e, d, a, tc, H):
     """the emission colour of every light on the map (kind 0 bell throat/lining, 1 spire fins, 2 bore/lens, 3 sun_window panes)"""
     import paint_stack as PS
@@ -800,8 +946,19 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     # cooling out to its edge (d, out along the fin), so the fins read as radiator bars, never flat painted planks (R237)
     S_ = SPIRE; h = math_(nt, 'POWER', r, S_['curve'])
     h = math_(nt, 'MULTIPLY', h, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, d, .15, 1.0), S_['edge'])))
+    # issue 3953: a slow heat mottle along the core (fore and aft, up the stack, each spire its own), so a core seen between
+    # the slats or side on is smouldering patches cooler and hotter, never one flat orange band; it cools the colour toward
+    # the deep ember and the level with it, without R347's old hard bar striping
+    mv = H['node'](nt, 'ShaderNodeCombineXYZ')
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', a, S_['mottle_scale'][0]), math_(nt, 'MULTIPLY', e, 17.1)), mv.inputs[0])
+    nt.links.new(math_(nt, 'ADD', math_(nt, 'MULTIPLY', r, S_['mottle_scale'][1]), math_(nt, 'MULTIPLY', e, 9.7)), mv.inputs[1])
+    nt.links.new(math_(nt, 'MULTIPLY', e, 5.3), mv.inputs[2])
+    cool = ramp(nt, H['noise'](mv.outputs[0], 1.6, 2, .55), S_['mottle_band'][0], S_['mottle_band'][1])
+    h = math_(nt, 'MULTIPLY', h, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', cool, S_['mottle'][0])))
     deep = _peak(lin_raw(SPIRE_DEEP), SPIRE_PEAK); hot = _peak(lin_raw(SPIRE_HOT), SPIRE_PEAK)
     scol = mixc(nt, deep, hot, h)
+    cherry = tuple(c * k for c, k in zip(deep, (.78, .42, .30)))      # a cooling patch: the deep ember toward dark cherry
+    scol = mixc(nt, scol, cherry, math_(nt, 'MULTIPLY', cool, S_['mottle'][2]))
     lvl = math_(nt, 'ADD', S_['root'], math_(nt, 'MULTIPLY', h, 1 - S_['root']))
     lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'ADD', S_['bright'][0], math_(nt, 'MULTIPLY', e, S_['bright'][1] - S_['bright'][0])))
     # the fins are cast as upright ember bars with dark iron gaps between them, fore and aft (S8's radiator bars): the bar
@@ -809,6 +966,9 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     sx = node_sep(nt, tc.outputs['Object'], H)
     q = math_(nt, 'MULTIPLY', math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', math_(nt, 'FRACT', math_(nt, 'DIVIDE', sx, S_['bar_pitch'])), .5)), 2.0)
     lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, q, S_['bar_gap'][0], S_['bar_gap'][1]), S_['gap_dark'])))
+    ea = math_(nt, 'ABSOLUTE', math_(nt, 'SUBTRACT', math_(nt, 'MULTIPLY', a, 2.0), 1.0))
+    lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, ea, S_['ends'][0], S_['ends'][1]), S_['ends'][2])))
+    lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', cool, S_['mottle'][1])))
     fl = H['noise'](tc.outputs['Object'], S_['flicker_scale'], 0, .5)      # fin by fin
     lvl = math_(nt, 'MULTIPLY', lvl, math_(nt, 'SUBTRACT', 1, math_(nt, 'MULTIPLY', ramp(nt, fl, .35, .70), S_['flicker'])), clamp=True)
     spire = mulc(nt, scol, lvl)
@@ -818,7 +978,8 @@ def engine_glow_nodes(nt, r, e, d, a, tc, H):
     kd = H['kind']
     out = mixc(nt, throat, spire, math_(nt, 'GREATER_THAN', kd, .5))
     out = mixc(nt, out, bore, math_(nt, 'GREATER_THAN', kd, 1.5))
-    return mixc(nt, out, win, math_(nt, 'GREATER_THAN', kd, 2.5))
+    out = mixc(nt, out, win, math_(nt, 'GREATER_THAN', kd, 2.5))
+    return mixc(nt, out, furnace_nodes(nt, r, e, d, H), math_(nt, 'GREATER_THAN', kd, 3.5))
 
 
 def emissive_audit(job_dir, cell):
