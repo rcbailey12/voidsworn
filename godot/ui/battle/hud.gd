@@ -491,7 +491,7 @@ func set_top(round_n: int, turn: String, objective: String, end_text: String, en
 
 
 # what the battle knows beyond the rows: the enemy's faction, its ship count, the run's Heat level
-# info: {foe_name, foe_crest (Texture2D or null), foe_ships, heat (-1 hides the gauge), heat_tip}
+# info: {foe_name, foe_ships, heat (-1 hides the gauge), heat_tip}
 func set_info(info: Dictionary) -> void:
 	_last["set_info"] = [info]
 	_info = info
