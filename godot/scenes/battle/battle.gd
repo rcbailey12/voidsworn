@@ -10837,7 +10837,8 @@ func _fac_crest(fac: String) -> Texture2D:
 	return _crests[fac]
 
 
-# the top bar: the enemy's faction (its crest is the accent, its name plain), its ships, the run's Heat level
+# the top bar: the enemy's faction (its plain name), its ships, the run's Heat level. Issue 3977: the ledger never drew a
+# faction crest from this info, so it no longer carries one (_fac_crest still feeds the Nemesis block's "tex")
 func _battle_info() -> Dictionary:
 	if api == null or not _api_join():
 		return _info_last
@@ -10859,7 +10860,7 @@ func _battle_info() -> Dictionary:
 				heat += int(_z0(H.get("w")))
 				parts.append(str(H.get("n", h)))
 		tip = "Threat %d of 9: the run's difficulty level, from the optional rules chosen when the run began%s" % [heat, (": " + ", ".join(parts) + ".") if not parts.is_empty() else " (none)."]
-	_info_last = {"foe_name": str(F.get("n", "")) if F is Dictionary else "", "foe_crest": _fac_crest(fac), "foe_ships": foes, "heat": heat, "heat_tip": tip}
+	_info_last = {"foe_name": str(F.get("n", "")) if F is Dictionary else "", "foe_ships": foes, "heat": heat, "heat_tip": tip}
 	return _info_last
 
 
