@@ -286,11 +286,14 @@ func _arrival(cfg: Dictionary, rival: bool, count: int) -> Array:
 	fx.sound().cues.clear()
 	var s = _ship("voidsworn", cfg, rival)
 	var trace := [fx.rng.state]
-	_check(s.working_fleet_state().nemesis_scars == count and s.damage_revision == mini(count, 1), "scar count and single revision")
+	var wf: Dictionary = s.working_fleet_state()
+	_check(wf.nemesis_scars == count and s.damage_revision == mini(count, 1), "scar count and single revision")
+	_check(wf.repaired_sections.is_empty() and wf.lamp_sections == [IDLE.Lamp.HEALTHY, IDLE.Lamp.HEALTHY, IDLE.Lamp.HEALTHY] and s._scar_stage == [0, 0, 0],
+		"scarred healthy arrival stays separate from live repair state")
 	_check(s.stage == [0, 0, 0] and fx.sound().cues.is_empty() and fx.flash_log.is_empty(), "cold arrival")
 	var marks := []
 	for e in s._nemesis_scars:
-		_check(e.heat == 0.0 and e.t0 < fx.now and not e.has_cut() and s._scar_stage[e.sec] == 1, "cold surface")
+		_check(e.heat == 0.0 and e.t0 < fx.now and not e.has_cut(), "cold surface")
 		_check(s.hull.section_of(e.c.x) == e.sec and s._dmg_job.ents.has(e), "on correct plating")
 		marks.append([e.sec, e.style, e.c, e.seed_v])
 	s.flush_damage(fx)

@@ -3246,9 +3246,7 @@ func _seed_campaign_scars(fx, kinds: Array) -> void:
 		scar.heat = 0.0
 		scar.wound_kind = int(fac.get("wound_kind", 0))
 		_nemesis_scars.append(scar)
-		_scar_stage[sec] = maxi(_scar_stage[sec], 1)
 	if not _nemesis_scars.is_empty():
-		_update_lamp_sections()
 		_dmg_request(fx)
 
 
