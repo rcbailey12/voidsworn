@@ -2344,7 +2344,9 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		if not s.dead:
 			cut.skip_lods()
 		# A speculative live refresh need not compete with rendering and physics on their high-priority lanes.
-		cut.use_helpers = not refresh
+		# Issue 4024: a cover cut started after the cover (fx.gd _pump_after_cover_cuts) leaves the high-priority helper lanes to
+		# the round (rules think, hull damage); helpers change only how fast the cut runs, never its pieces
+		cut.use_helpers = not refresh and fx.get("cut_background") != true
 		_init_dirs()
 		RUPTURE.interior_of(s.faction)
 		# Label cuts start at death and can overlap. Leave helpers free for the next dying hull.

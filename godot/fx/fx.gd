@@ -404,6 +404,7 @@ func release(wait := true) -> void:
 	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS if wait else 0
 	closed = true
 	cut_abort.cancel()
+	_clear_after_cover_cuts()   # issue 4024: the cut tasks in flight are joined or retired below with the rest
 	attach_report(true)
 	LW_BOOK.warm_settle(self)   # issue 3123: take back any finished weapon atlas loads on early release
 	_end_dim()
@@ -580,6 +581,8 @@ func reset_encounter() -> void:
 	installs.clear()
 	prof.clear()
 	_arrival_cuts = 0
+	_clear_after_cover_cuts()   # issue 4024: a battle left with cuts still to start leaves none for the next
+	after_cover_stats = {}
 	_cover_warm_done = false   # issue 3990: this battle's roster is the cover warm-up's until the cover ends
 	arrival_warms = 0
 	prep_step = ""
@@ -999,6 +1002,7 @@ func step(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	director.step(self, real)
 	_run_later()
+	_pump_after_cover_cuts()   # issue 4024: the cuts the cover handed on
 	_step_mesh_work(t0 + LIVE_MESH_BUDGET)
 	_gate_physics()
 	t0 = pend("later", t0)
@@ -2447,6 +2451,9 @@ func prepare_battle_hulls() -> bool:
 func _prepare_battle_hulls() -> bool:
 	if _parked():
 		return false
+	# issue 4024: battle.gd releases this load cover's cuts when its warm-ups are done; nothing is released yet
+	_clear_after_cover_cuts()
+	after_cover_stats = {}
 	prep_clock = {}
 	_prep_on = ""
 	_prep_to("adapters")
@@ -2528,12 +2535,21 @@ func _prepare_battle_hulls() -> bool:
 	# frees its worker slot for the next ship; its pieces wait in done_held and install, one cut a frame, once released
 	var done_held: Array[SHIP] = []
 	var held := false
+	var handed_off := false
 	while not pending.is_empty() or not active.is_empty() or not done_held.is_empty():
 		if held and not cut_hold:
 			worker_deadline = Time.get_ticks_msec() + LOAD_WORKER_LIMIT_MS   # the hold's own time is not the workers'
 			active.append_array(done_held)
 			done_held.clear()
 		held = cut_hold
+		# Issue 4024: once battle.gd's cover warm-ups are done (cut_release), the cover stops waiting on cut workers. The
+		# cuts still running and the ships still waiting carry on after the cover drops (_pump_after_cover_cuts).
+		if cuts_after_cover and cut_release and not held:
+			active.append_array(done_held)
+			done_held.clear()
+			_hand_off_cuts(pending, active, shared_cuts)
+			handed_off = true
+			break
 		if Time.get_ticks_msec() >= worker_deadline and not held:
 			return false
 		while active.size() < cut_limit and not pending.is_empty():
@@ -2561,10 +2577,13 @@ func _prepare_battle_hulls() -> bool:
 		await get_tree().process_frame
 		if _parked():
 			return false
-	shared_cuts.clear()
+	if not handed_off:
+		shared_cuts.clear()
 	prep_step = "shield skins and pieces"
 	_prep_to("pieces")
-	while not _piece_builds.is_empty() or not _shield_jobs.is_empty():
+	# Issue 4024: after a hand-off the cut pieces install after the cover on the live budget; the cover waits for the
+	# shield skins only (the shields show from the first frame).
+	while (not _piece_builds.is_empty() and not handed_off) or not _shield_jobs.is_empty():
 		if Time.get_ticks_msec() >= worker_deadline:
 			return false
 		_finish_shield_skins()
@@ -2587,6 +2606,130 @@ func _prepare_battle_hulls() -> bool:
 var cut_hold := false
 var prep_running := false
 var _late_watch_after_prep := false
+
+# Issue 4024 (Ryan's Dec 15 playtest: "cuts 15266 ms/124 frames" behind the Battle 1 cover, "5525 ms/783 frames" on
+# Battle 2): a windowed battle (battle.gd sets cuts_after_cover) no longer holds its cover for cold death cuts. The cover
+# still starts every cut it can while the effect warm-ups run; when battle.gd is done warming it sets cut_release, and
+# the prep hands the cuts in flight and the ships not yet cut to the after-cover pump, then finishes with the shield
+# skins. The pump (driven from step) installs finished cuts on the live mesh budget and starts the rest a few at a time
+# without helper lanes, so the round's own workers (hull damage, rules think) keep their share. A ship cut after the cover
+# is cut exactly as the cover would have cut it: pristine only (no damage, not dying), its turrets read at their rest
+# pose for the snapshot, the cover's shared cut table and the disk store as before. A ship hit before its turn falls back
+# to the live cut a reinforcement takes (precompute with no cover); a ship that dies first takes the death-time cut, as a
+# headless battle always has.
+var cuts_after_cover := false
+var cut_release := false
+const AFTER_COVER_CUT_LIMIT := 2
+var _after_pending: Array[SHIP] = []
+var _after_active: Array[SHIP] = []
+var _after_shared := {}
+var cut_background := false   # true only while the pump's own precompute runs (fx_death.gd reads it for its lanes)
+# what the pump did this battle: handed (ships handed over at the cover), started, finished, live (fell back to a live
+# cut), dropped (died or left first), cover_ms (the prep's wall time to the hand-off)
+var after_cover_stats := {}
+
+
+func _hand_off_cuts(pending: Array[SHIP], active: Array[SHIP], shared_cuts: Dictionary) -> void:
+	_after_pending.append_array(pending)
+	_after_active.append_array(active)
+	_after_shared = shared_cuts
+	pending.clear()
+	active.clear()
+	after_cover_stats = {"handed": _after_pending.size() + _after_active.size(), "in_flight": _after_active.size(),
+		"started": 0, "finished": 0, "live": 0, "dropped": 0, "first_step_us": -1, "done_us": -1}
+	installs["cuts handed to after the cover"] = int(after_cover_stats["handed"])
+
+
+func after_cover_cuts_pending() -> int:
+	return _after_pending.size() + _after_active.size()
+
+
+# Runs once per step, after the cover. Never waits on a worker: a finished cut is joined, its pieces queue for the live
+# mesh budget (_step_mesh_work), and the next pristine ship starts.
+func _pump_after_cover_cuts() -> void:
+	if defer_initial_cuts or closed or (_after_pending.is_empty() and _after_active.is_empty()):
+		return
+	if int(after_cover_stats.get("first_step_us", -1)) < 0:
+		after_cover_stats["first_step_us"] = Time.get_ticks_usec()
+	for i in range(_after_active.size() - 1, -1, -1):
+		var s: SHIP = _after_active[i]
+		if ships.get(s.id) != s or s.gone:
+			_after_active.remove_at(i)
+			after_cover_stats["dropped"] = int(after_cover_stats.get("dropped", 0)) + 1
+			continue
+		if s.dead:
+			# the death path owns it now (_prepare_death_cut polls the same job with death priority)
+			_after_active.remove_at(i)
+			continue
+		if DEATH.finish_precompute(self, s):
+			_after_active.remove_at(i)
+			after_cover_stats["finished"] = int(after_cover_stats.get("finished", 0)) + 1
+			count_install("cut finished after the cover")
+			s._cut_refresh(self)   # as _prebuild: a wound that landed while the cut ran gets its refresh now
+			break   # one install a step; the pieces themselves build on the live budget
+	while _after_active.size() < AFTER_COVER_CUT_LIMIT and not _after_pending.is_empty():
+		var s: SHIP = _after_pending[0]
+		if ships.get(s.id) != s or s.gone or s.dead or s.has_meta("death_start"):
+			_after_pending.pop_front()
+			after_cover_stats["dropped"] = int(after_cover_stats.get("dropped", 0)) + 1
+			continue
+		if s.damage_pending():
+			break   # its wound is still being built; try again next step
+		_after_pending.pop_front()
+		if s.has_meta("cut_task") or s.has_meta("cut_job"):
+			continue   # something else (a lance recut, a refresh) already cut it
+		if s.damage_revision != 0:
+			# no longer pristine: the cover's cut would never match it; take the live cut a reinforcement takes
+			DEATH.precompute(self, s)
+			after_cover_stats["live"] = int(after_cover_stats.get("live", 0)) + 1
+			if s.has_meta("cut_task"):
+				_after_active.append(s)
+			continue
+		_after_cover_precompute(s)
+		after_cover_stats["started"] = int(after_cover_stats.get("started", 0)) + 1
+		if s.has_meta("cut_task"):
+			_after_active.append(s)
+	if _after_pending.is_empty() and _after_active.is_empty():
+		_after_shared.clear()
+		after_cover_stats["done_us"] = Time.get_ticks_usec()
+		print("[load] death cuts after the cover: %s" % str(_after_cover_line()))
+
+
+func _after_cover_line() -> Dictionary:
+	var out := after_cover_stats.duplicate()
+	var t0 := int(out.get("first_step_us", -1))
+	var t1 := int(out.get("done_us", -1))
+	out.erase("first_step_us")
+	out.erase("done_us")
+	if t0 >= 0 and t1 >= t0:
+		out["after_cover_ms"] = (t1 - t0) / 1000
+	return out
+
+
+# The cover's own cut of a ship, taken later: the snapshot is made with every turret back at its rest pose (the pose the
+# cover saw), in this one call on the main thread, so the cut's inputs, its disk key and its pieces match the cover's.
+func _after_cover_precompute(s: SHIP) -> void:
+	var moved: Array = []
+	if s.hull != null:
+		for t: Dictionary in s.hull.turrets:
+			var n = t.get("node")
+			if n is Node3D and is_instance_valid(n) and t.has("rest") and (n as Node3D).transform != (t["rest"] as Transform3D):
+				moved.append([n, (n as Node3D).transform])
+				(n as Node3D).transform = t["rest"]
+	cut_background = true
+	DEATH.precompute(self, s, "blast", true, _after_shared)
+	cut_background = false
+	for m: Array in moved:
+		if is_instance_valid(m[0]):
+			(m[0] as Node3D).transform = m[1]
+
+
+func _clear_after_cover_cuts() -> void:
+	_after_pending.clear()
+	_after_active.clear()
+	_after_shared = {}
+	cut_release = false
+	cut_background = false
 
 
 func _cut_worker_done(s: SHIP) -> bool:

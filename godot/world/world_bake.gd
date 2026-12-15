@@ -79,6 +79,11 @@ class Worker extends RefCounted:
 	# Only this thread touches its device and the RIDs compiled on it.
 	var rd: RenderingDevice
 	var pipelines := {}
+	# Issue 4024: guarded by the service mutex. Every compute variant this worker has compiled or is compiling, so
+	# warm_pipeline skips a device that already holds the shader (each device compiles its own copy: 5.6 s each on the
+	# RTX 5080, Dec 15 playtest), and whether the slot retired after a device failure.
+	var variants := {}
+	var retired := false
 
 var _workers: Array[Worker] = []
 var _mutex := Mutex.new()
@@ -121,6 +126,7 @@ static var _bc7_encoder_available: Variant = null
 var written := 0
 var write_failed := 0
 const SAVE_JOB := "#save"
+const WARM_JOB := "#warm:"   # issue 4024: warm_pipeline's jobs (never pinned, cached or saved)
 const BOARD_SUFFIX := ".bake"
 const BC7_SUFFIX := ".bc7"
 const HALF_SUFFIX := ".bake16"
@@ -618,13 +624,60 @@ func request_bake(key: String, code: String, params: Dictionary, size: Vector2i,
 	return key
 
 
+# Issue 4024 (Ryan's Dec 15 playtest: the campaign map's planet pair waited on "pipeline: 5631 ms" behind its cover):
+# compile a bake shader's compute pipeline on every worker's device while nothing waits on it (main.gd asks once the
+# title has painted). The planet pair's two passes share one shader and run on both workers at once, so each device
+# needs its own copy. One job per worker slot, addressed to that slot (_pick_locked), bakes an 8 by 8 tile it throws
+# away. It never pins, caches, saves or marks a shader failed. Returns how many warm jobs it queued: 0 when there is
+# nothing to warm (no compute renderer, every worker already holds that pipeline, or the jobs are already queued).
+func warm_pipeline(code: String, params: Dictionary, board := false, half_float := false) -> int:
+	var owner := _owner()
+	if owner != self:
+		return owner.warm_pipeline(code, params, board, half_float)
+	if _exiting:
+		return 0
+	var probe := _bake_job(code, params, Vector2i(8, 8), board, half_float)
+	if not bool(probe.get("compute", false)):
+		return 0
+	var variant := str(probe["variant"])
+	var slots: Array[int] = []
+	_mutex.lock()
+	if _workers.is_empty():
+		for i in clampi(worker_count, 1, 2):
+			slots.append(i)
+	else:
+		for worker in _workers:
+			if not worker.retired and not worker.variants.has(variant):
+				slots.append(worker.id)
+	_mutex.unlock()
+	var queued := 0
+	for id in slots:
+		var key := "%s%s:%d" % [WARM_JOB, variant, id]
+		_mutex.lock()
+		var held := _jobs.has(key)
+		_mutex.unlock()
+		if held:
+			continue
+		var work := probe.duplicate(true)
+		work["key"] = key
+		work["warm"] = true
+		work["warm_worker"] = id
+		work["persist"] = false
+		work["started"] = Time.get_ticks_msec()
+		_enqueue(work, false)
+		queued += 1
+	return queued
+
+
 func _bake_job(code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
 	var renderer := _display_renderer()
 	var visible := renderer != ""
 	var work := {"code": code, "params": params.duplicate(true), "size": size, "board": board,
 		"half_float": half_float, "folder": _folder(), "canvas": visible}
+	var variant := _shader_variant(work)
 	work["compute"] = visible and renderer != "gl_compatibility" and not _device_unavailable \
-		and not _failed_shaders.has(_shader_variant(work))
+		and not _failed_shaders.has(variant)
+	work["variant"] = variant   # issue 4024: hashed once here, recorded per worker for warm_pipeline
 	return work
 
 
@@ -708,8 +761,15 @@ func _loading() -> bool:
 	var t := _tree()   # issue 1765: a service still waiting on its deferred add has no get_tree()
 	return t != null and t.has_group(&"battle_loading")
 
+# Issue 4024: when the last _process ran (ticks ms). A reply that waited past its worker's finish waited on the main
+# thread: the hand-back line says how long the frame before it took, so a late hand-back names a main-thread stall.
+var _last_process_ms := -1
+
+
 func _process(_dt: float) -> void:
 	if _exiting: return
+	var gap_ms := Time.get_ticks_msec() - _last_process_ms if _last_process_ms >= 0 else 0
+	_last_process_ms = Time.get_ticks_msec()
 	_refresh_worker()
 	_mutex.lock()
 	var finished := _finished
@@ -723,6 +783,14 @@ func _process(_dt: float) -> void:
 			if value.ok: written += 1
 			else: write_failed += 1
 			print("[world] %s %s later (stages ms %s)" % ["saved" if value.ok else "could not save", work.save.key, value.stages])
+			continue
+		if bool(work.get("warm", false)):
+			print("[world] warmed bake pipeline %s on worker %d in %d ms (stages ms %s)%s" % [str(work.get("variant", "")).get_slice(":", 2).left(12),
+				int(work.get("worker_id", -1)), int(value.get("ms", 0)), value.get("stages", {}),
+				"" if bool(value.get("warmed", false)) else ", not warmed: " + str(value.get("error", ""))])
+			if _jobs.has(key):
+				_jobs[key].done = true
+				_jobs.erase(key)
 			continue
 		var job: Dictionary = _jobs[key]
 		_compute_failure(value, work)
@@ -746,8 +814,11 @@ func _process(_dt: float) -> void:
 				_record_source(key, str(value.get("source", "")))
 				handed_back = (handed_back + " " if handed_back != "" else "") + key.left(12)
 			var now := Time.get_ticks_msec()
-			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, worker %d until %d, handed back at %d ms)" % [
-				value.source, key, work.size.x, work.size.y, now - work.started, value.get("stages", {}), work.started, work.get("worker_from", work.started), work.get("worker_id", -1), work.get("worker_until", now), now])
+			# issue 4024: a reply that sat past its worker's finish names the main-thread frame it waited through
+			var late := now - int(work.get("worker_until", now))
+			var stall := (", main thread frame before the hand-back %d ms" % gap_ms) if late > 250 else ""
+			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, worker %d until %d, handed back at %d ms%s)" % [
+				value.source, key, work.size.x, work.size.y, now - work.started, value.get("stages", {}), work.started, work.get("worker_from", work.started), work.get("worker_id", -1), work.get("worker_until", now), now, stall])
 		elif value.get("error", "") != "":
 			push_error("World bake: " + value.error)
 		_jobs.erase(key)
@@ -784,11 +855,12 @@ func _take_locked(worker: Worker) -> Dictionary:
 		if not resume.is_empty(): worker.waiting_canvas = false
 		return resume
 	var work: Dictionary
+	var pick := _pick_locked(worker) if _retry_work.is_empty() else -1
 	if not _retry_work.is_empty():
 		work = _retry_work
 		_retry_work = {}
-	elif not _queue.is_empty():
-		work = _queue.pop_front()
+	elif pick >= 0:
+		work = _queue.pop_at(pick)
 	elif _save_ready and _active_keys.is_empty():
 		work = {"key": SAVE_JOB, "save": _unsaved.pop_front(), "keep": _held_keys.duplicate()}
 		_save_ready = false
@@ -797,7 +869,38 @@ func _take_locked(worker: Worker) -> Dictionary:
 	work["worker_id"] = worker.id
 	work["worker_from"] = Time.get_ticks_msec()
 	_active_keys[work.key] = worker.id
+	var variant := _compute_variant(work)
+	if variant != "":
+		worker.variants[variant] = true
+	# Issue 4024: a warm job this worker stepped over belongs to its peer; let a sleeping peer look again.
+	if not _queue.is_empty():
+		_wake_locked()
 	return work
+
+
+# Issue 4024: the compute variant a queued job would compile, or "" for one that compiles nothing (an authored map, a
+# raster hand-back, a job the renderer cannot compute). A disk hit still counts: it is only known on the worker.
+static func _compute_variant(work: Dictionary) -> String:
+	if work.has("path") or work.has("raster_maps") or not bool(work.get("compute", false)):
+		return ""
+	return str(work.get("variant", ""))
+
+
+# Issue 4024: called with _mutex held. The first queued job (urgent ones lead) this worker should take, or -1 to sleep.
+# Every real bake goes in queue order to whichever worker is free, as before; only a warm job is addressed to one slot
+# and skipped by the others, unless that slot retired or never started (then anyone takes it, so it never strands).
+func _pick_locked(worker: Worker) -> int:
+	for i in _queue.size():
+		var target := int(_queue[i].get("warm_worker", -1))
+		if target < 0 or target == worker.id:
+			return i
+		var live := false
+		for other in _workers:
+			if other.id == target and not other.retired:
+				live = true
+		if not live:
+			return i
+	return -1
 
 
 func _worker_loop(worker: Worker) -> void:
@@ -828,6 +931,8 @@ func _worker_loop(worker: Worker) -> void:
 			# Another worker owns a working device. Retire this slot and let
 			# that worker take the original ticket, including all its pins.
 			# Keep it active so drop_waiting cannot cancel it during transfer.
+			worker.retired = true   # issue 4024: warm jobs addressed to this slot go to its peer
+			worker.variants.clear()
 			if not _stopping:
 				_retry_work = work
 				_wake_locked()
@@ -879,6 +984,8 @@ static func _folder() -> String:
 	return OS.get_environment("VS_WORLD_CACHE") if OS.has_environment("VS_WORLD_CACHE") else CACHE_DIR
 
 func _work(work: Dictionary, worker: Worker) -> Dictionary:
+	if bool(work.get("warm", false)):
+		return _warm_work(work, worker)
 	var bc7: bool = work.get("bc7", false)
 	var board: bool = work.get("board", false)
 	var half_mips: bool = work.get("half_mips", false)
@@ -932,6 +1039,17 @@ func _work(work: Dictionary, worker: Worker) -> Dictionary:
 		output["canvas"] = work.get("canvas", false)
 		return output
 	return {"canvas": work.get("canvas", false)}
+
+
+# Issue 4024: a warm job compiles the pipeline on this worker's device (a tiny dispatch rides along). A failure is only
+# reported: the real bake meets the same device or shader and recovers through its usual path.
+func _warm_work(work: Dictionary, worker: Worker) -> Dictionary:
+	work_stage = 2
+	var t := Time.get_ticks_msec()
+	var output := _compute(worker, work.code, work.params, work.size, bool(work.get("board", false)), bool(work.get("half_float", false)))
+	if output.get("retry", false):
+		return {"retry": true}
+	return {"warmed": output.has("maps"), "error": str(output.get("error", "")), "stages": output.get("stages", {}), "ms": Time.get_ticks_msec() - t}
 
 
 # Disk reads and their hit stamps share the save/prune lock. Never nest it

@@ -890,6 +890,10 @@ func _begin(a) -> void:
 			A4P.prefetch_station(spots.x == 1, spots.y == 1)
 	if gfx != null:
 		gfx.defer_initial_cuts = sliced
+		if "cuts_after_cover" in gfx:
+			# Issue 4024: the cover hands its unfinished death cuts on to after the cover (fx.gd _pump_after_cover_cuts).
+			# --cover-cuts keeps the old wait (every cut finished under the cover) for a comparison run.
+			gfx.cuts_after_cover = sliced and not title_backdrop and not args.has("cover-cuts")
 		if "passive" in gfx:
 			gfx.passive = title_backdrop   # issue 1434: the backdrop takes no death cuts
 		if "defer_shields" in gfx:
@@ -1548,6 +1552,10 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 		if not prep_result[0]:
 			load_phase = "cut_finish"   # issue 3038: the hull prep's held cuts install now, still under the cover
 			gfx.cut_hold = false
+			# Issue 4024: the warm-ups are done, so the cover stops waiting on cut workers: what is still cutting (and any
+			# ship not started) carries on after the cover drops; the prep finishes with the shield skins
+			if "cut_release" in gfx:
+				gfx.cut_release = true
 		if not await _prep_finished(gen):
 			return
 	# The firing-arc outline first drew at the round 2 handoff in KILLFT (issue 1843).
@@ -1915,7 +1923,12 @@ func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 	SKEEP.event("ship %s prime paint (%s fmt %x)" % [load_ship_code,
 		StageIn._warm_shader_name(work["mat"]), int(work["surface"]["format"])])
 	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
-	_paint_tid = WorkerThreadPool.add_task(StageIn.bake_paint_prime.bind(work))
+	# Issue 4024 (Ryan's Dec 15 playtest: 7 ships over 1475 frames, about 7.4 s of them not in any counted step): the
+	# prime is one tiny mesh whose pipeline compile the main thread waits on, so it runs on a high-priority lane instead of
+	# queueing behind the hull instancing and geometry jobs on the low-priority ones; its wait is counted (prime_us).
+	var t_prime := Time.get_ticks_usec()
+	var f_prime := int(_ls.get("frames", 0))
+	_paint_tid = WorkerThreadPool.add_task(StageIn.bake_paint_prime.bind(work), true, "ship paint prime")
 	# Yield at least once even for a cache hit. No second cold request or proxy draw shares this frame.
 	while true:
 		if not await _ls_yield(gen, true):
@@ -1924,6 +1937,9 @@ func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 			WorkerThreadPool.wait_for_task_completion(_paint_tid)
 			_paint_tid = -1
 			stage.finish_paint_prime(work["key"])
+			_ls["primes"] = int(_ls.get("primes", 0)) + 1
+			_ls["prime_us"] = int(_ls.get("prime_us", 0)) + Time.get_ticks_usec() - t_prime
+			_ls["prime_frames"] = int(_ls.get("prime_frames", 0)) + int(_ls.get("frames", 0)) - f_prime
 			return true
 		if Time.get_ticks_msec() >= deadline:
 			_load_worker_timeout("ship paint " + load_ship_code)
@@ -2042,7 +2058,11 @@ func _make_views_sliced(gen: int) -> bool:
 				if Time.get_ticks_msec() >= room_deadline:
 					_load_worker_timeout("room partition " + room_code)
 					return false
+				var t_room := Time.get_ticks_usec()
 				keep = await _ls_yield(gen, true)
+				# issue 4024: the frames the room partition waited on its worker, not counted in any step before
+				_ls["room_wait_us"] = int(_ls.get("room_wait_us", 0)) + Time.get_ticks_usec() - t_room
+				_ls["room_wait_frames"] = int(_ls.get("room_wait_frames", 0)) + 1
 			elif Time.get_ticks_usec() - _ls_t >= LOAD_ROOM_SLICE_US:
 				keep = await _ls_yield(gen, true)
 			room_time[0] = Time.get_ticks_usec()
@@ -2244,6 +2264,10 @@ func _make_views_sliced(gen: int) -> bool:
 	if int(_ls["ship_warm_frames"]) > 0:
 		print("[load] ship pipeline warm-up: %.1f ms wall time over %d frames (CPU stretches counted above)" %
 			[float(_ls["ship_warm_us"]) / 1000.0, _ls["ship_warm_frames"]])
+	# Issue 4024: the build's waits the line above leaves out, so a slow build names where its frames went
+	print("[load] ship build waits: paint primes %d (%d ms over %d frames), room partition worker %d ms over %d frames" % [
+		int(_ls.get("primes", 0)), int(_ls.get("prime_us", 0)) / 1000, int(_ls.get("prime_frames", 0)),
+		int(_ls.get("room_wait_us", 0)) / 1000, int(_ls.get("room_wait_frames", 0))])
 	return true
 
 

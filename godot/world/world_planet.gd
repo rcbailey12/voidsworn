@@ -686,6 +686,12 @@ static func bake_code() -> String:
 	return BAKE_HEAD + NOISE.NOISE + BAKE_BODY
 
 
+# Issue 4024: the backdrop bake's uniforms as backdrop_maps fills them (any palette compiles the same pipeline), for
+# the bake service's pipeline warm once the title has painted (world.gd warm_bake_pipelines).
+static func warm_params() -> Dictionary:
+	return {"seed": 0.0, "kind": 0, "ca": Vector3(0.7, 0.6, 0.4), "cb": Vector3(0.4, 0.3, 0.2), "cc": Vector3(0.9, 0.85, 0.7), "pass_id": 0}
+
+
 const BAKE_HEAD := """
 shader_type canvas_item;
 render_mode unshaded, blend_disabled;

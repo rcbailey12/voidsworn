@@ -338,9 +338,28 @@ func _prefetch_launch() -> void:
 	if not ResourceLoader.has_cached(HOST_SCRIPT) and ResourceLoader.load_threaded_request(HOST_SCRIPT) == OK:
 		_host_reading = true
 	Sfx.prefetch()
-	if ResourceLoader.load_threaded_request(BATTLE_SCENE) == OK:
+	# Issue 4024 (Ryan's Dec 15 playtest: first frame at 3925 ms, title painted at 8270 ms): read beside the battle scene
+	# and the effects, the host the title waits on took about 5.0 s in cold headless runs instead of 2.0 s alone. The title
+	# path reads the host first and starts those two once it is in (show_title), or at once when anything asks for them.
+	if _host_reading and not _starts_quick_battle():
+		_battle_reads_held = true
+	else:
+		_start_battle_reads()
+
+
+# Issue 4024: true from a title launch's prefetch until the host read ends; the battle scene and effects reads wait for it.
+var _battle_reads_held := false
+
+
+func _start_battle_reads() -> void:
+	if not _battle_reads_held and (_scene_reading or _fx_reading or _battle_scene != null or _fx_script != null):
+		return
+	_battle_reads_held = false
+	if quitting:
+		return
+	if not _scene_reading and _battle_scene == null and ResourceLoader.load_threaded_request(BATTLE_SCENE) == OK:
 		_scene_reading = true   # battle_parts_ready starts the sky read once the scene is read
-	if ResourceLoader.load_threaded_request(FX_SCRIPT) == OK:
+	if not _fx_reading and _fx_script == null and ResourceLoader.load_threaded_request(FX_SCRIPT) == OK:
 		_fx_reading = true
 
 
@@ -730,6 +749,8 @@ func show_title(music_after_draw := false) -> void:
 			if status == ResourceLoader.THREAD_LOAD_LOADED:
 				_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)
 				_host_unavailable = not (_host_script is Script and _host_script.can_instantiate())
+	if _battle_reads_held:
+		_start_battle_reads()   # issue 4024: the host is in (or given up on); the battle scene and effects read now
 	_clear()
 	# C32: set the title's AA before its first draw. The deferred backdrop must not rebuild live render buffers.
 	var vp := get_viewport()
@@ -840,6 +861,8 @@ static func next_showcase_fac() -> String:
 func _start_showcase() -> void:
 	if quitting or title == null or not is_instance_valid(title) or showcase != null or not _showcase_wanted():
 		return
+	if _battle_reads_held:
+		_start_battle_reads()   # issue 4024
 	if _fx_reading or _scene_reading:
 		var t_wait: Node = title
 		if not await battle_parts_ready():
@@ -988,6 +1011,8 @@ var _quick_request := 0
 
 
 func battle_parts_ready() -> bool:
+	if _battle_reads_held:
+		_start_battle_reads()   # issue 4024: asked for before the title started them
 	var deadline := Time.get_ticks_msec() + prefetch_limit_ms
 	while not quitting and (_fx_reading or _scene_reading):
 		var fx := ResourceLoader.THREAD_LOAD_LOADED
@@ -1038,8 +1063,15 @@ func _say_title_painted(t: Node) -> void:
 	await RenderingServer.frame_post_draw
 	if is_instance_valid(t) and t == title:
 		print("[main] title menu painted at %d ms after the engine started (first button: %s)" % [Time.get_ticks_msec(), str(t.get("first_label"))])
+		# Issue 4024: while the player reads the menu, both bake workers compile the backdrop planet's pipeline (5.6 s on
+		# each worker behind the campaign map's cover in the Dec 15 playtest). After the backdrop has started, so its
+		# own world reads first and world.gd is already loaded.
+		get_tree().create_timer(WARM_BAKE_AFTER_S).timeout.connect(func() -> void:
+			if not quitting and ResourceLoader.exists("res://world/world.gd"):
+				load("res://world/world.gd").warm_bake_pipelines(get_tree()))
 
 
+const WARM_BAKE_AFTER_S := 2.0   # issue 4024: seconds after the title paints before the bake pipeline warm is queued
 var _title_wait := 0   # bumped by each show_title that waits on the host read, and by _clear, so only the newest goes on
 var _battle_scene: PackedScene = null
 

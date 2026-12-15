@@ -183,6 +183,17 @@ func _parked() -> bool:
 	return not is_inside_tree() or not can_process()
 
 
+# Issue 4024 (Ryan's Dec 15 playtest): the campaign map's backdrop planet compiled its bake pipeline behind the map's
+# cover, 5.6 s on each of both workers at once. main.gd calls this once the title has painted, so both workers compile
+# it while the player reads the menu; the map's and battles' planet pair then bakes on both workers with no compile.
+# Returns how many warm jobs were queued (0 headless, on Compatibility, or when every worker already holds it).
+static func warm_bake_pipelines(tree: SceneTree) -> int:
+	if tree == null or DisplayServer.get_name() == "headless" or OS.has_environment("VS_NO_BAKE_WARM"):
+		return 0
+	var baker: Node = BAKER.service(tree)
+	return int(baker.warm_pipeline(PL.bake_code(), PL.warm_params()))
+
+
 func wait_ready() -> void:
 	# Hard cap (Opus review, Nov 3): a bake that never finishes must never hold the loading cover.
 	var t0 := Time.get_ticks_msec()
