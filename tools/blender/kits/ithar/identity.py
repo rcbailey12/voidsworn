@@ -1,37 +1,11 @@
-"""Issue 2916 R2 (v3): Jeweler-grade lore-integrated Glasswrights blown-glass, leaded stained-glass, and crystal 3D trim.
-
-Grounded strictly in tools/blender/kits/ithar/README.md and docs/playbooks/factions.md (R192, R196, R337, R572):
-  - Zero industrial louver vents, zero stuck-on flank circles, zero grey perpendicular clamp bands, zero wear.
-  - Uses ONLY canonical Glasswrights materials (stack.py: gw_pearl, gw_silver, gw_prism_lens, gw_light).
-  - Extracts EVERY real colored gw_mosaic opening directly from the blown pod meshes (all 43 dorsal, flank,
-    inner-cleft under-bridge, prow prism, and aft engine windows) so silver lead-came tracery coverage is 100%
-    complete across the entire ship with zero bare or missing patches.
-  - Every trim piece is watertight closed manifold geometry (non_manifold == 0, zero_faces == 0, positive signed
-    volume on every connected island), BVH-fitted onto the real blown-glass hull and bridge skins (zero floating),
-    strictly clear of all weapons, engines, turret, RCS/breach/board hardpoints, and non-host hull, and split
-    strictly inside break compartments (B1 = -4.35, B2 = +4.05).
-
-Five integrated architectural layers:
-  1. Precision Beaded Silver Window Bezel Frames (tag='frames'): trace the exact real gw_mosaic/gw_pearl meniscus
-     boundary of every colored glass window on both pods with subtle milgrain beading and clean transom bars at
-     compartment break seams.
-  2. Multi-Order Art-Nouveau / Cathedral Stained-Glass Tracery (tag='mullions'): sweeping primary Gothic /
-     vesica-piscis interlocking arches (r=0.0130), full-length central spine veins (r=0.0125), and delicate
-     secondary inner lancet foil ribs (r=0.0088) covering 100% of every real mosaic window end-to-end.
-  3. Sculpted Silver Rosette Junction Medallions & Open-Work Rose Rings (tag='rosettes'): miniature 6-petal
-     sculpted silver rosette bosses at every primary mullion crossing, open-work Gothic rose rings inside the
-     widest cathedral bays (letting colored glass glow through the ring), and pinpoint royal-amethyst jewel
-     studs on major hub medallions.
-  4. Sculpted Blown-Pearl & Silver Teardrop Cusp Clasps (tag='filigree') and Cane-Aligned Longitudinal Tulip-Calyx
-     Bow & Stern Crowns (tag='cuffs'): organic blown-glass clasps at cane convergence cusps and 11 cane-aligned
-     longitudinal lotus petals flowing into bow lance throats and stern drive crowns.
-  5. Integrated Rose-Cut Amethyst Focal Lenses (tag='lenses') and Soaring Blown-Pearl Cathedral Observatory Arch
-     (tag='arch'): bilaterally symmetric rose-cut amethyst stones in flowing pearl-and-silver petal calyxes plus
-     the aft-bridge vaulted blown-pearl observatory canopy over a hero royal-amethyst prism and seafoam stored light.
+"""Continuous silver leading on blown glass, with the Prism's sculpted
+clasps, rose-cut focal lenses, cane cuffs and silver bridge edges.
+The silver grid is baked into the glass with raised relief. Only the
+sculpted ornaments need physical clearance and shatter cuts.
 """
 
 import math
-from math import atan2, cos, pi, sin, tau
+from math import cos, pi, sin, tau
 
 import bmesh
 import bpy
@@ -46,7 +20,6 @@ GLOW_TRIM_ZONES = {'gw_prism_lens', 'gw_light'}
 # Exact I15_11 transverse break seams (sheet units) and tight 0.03-unit split band for finished transom joints.
 BREAK_B1 = -4.35
 BREAK_B2 = 4.05
-BREAK_HALF_GAP = 0.018
 
 # Known I15_11 RCS thruster vent locations (sheet units, vent radius 0.085) when K.points is unavailable.
 DEFAULT_RCS_KEEPOUTS = (
@@ -183,56 +156,6 @@ def _silver_cord(points, normals, radii, *, sides=6, flute_amp=0.03, twist_rate=
             ring.append(tuple(c + b * (cos(a) * r * 0.96 * flute) + n * (sin(a) * r * 1.08 * flute)))
         rings.append(ring)
     return _loft(rings)
-
-
-def _rosette_boss(center, normal, u_vec, radius, height, *, lobes=6, back_depth=0.022):
-    """Watertight miniature sculpted 6-petal silver rosette junction medallion seated over a mullion node."""
-    c = Vector(center)
-    n = Vector(normal).normalized()
-    u = Vector(u_vec) - n * Vector(u_vec).dot(n)
-    u = u.normalized() if u.length > 1e-6 else n.orthogonal().normalized()
-    v = n.cross(u).normalized()
-    segs = lobes * 2
-
-    def ring(r_scale, z_off, lobe_amp):
-        out = []
-        for i in range(segs):
-            a = tau * i / segs
-            mod = 1.0 + lobe_amp * cos(lobes * a)
-            rr = radius * r_scale * mod
-            out.append(tuple(c + n * z_off + (u * cos(a) + v * sin(a)) * rr))
-        return out
-
-    r_base = ring(0.86, -back_depth, 0.14)
-    r_gird = ring(1.00, height * 0.25, 0.22)
-    r_brow = ring(0.62, height * 0.78, 0.16)
-    r_top = ring(0.22, height, 0.0)
-    return _loft([r_base, r_gird, r_brow, r_top])
-
-
-def _open_rose_ring(center, normal, u_vec, major_r, tube_r, *, segs=24, sides=6, cusps=8):
-    """Watertight open-work Gothic silver rose-ring medallion with delicate scalloped cathedral cusps.
-
-    Lets the glowing colored stained glass shine unobstructed right through the open center of the ring!
-    """
-    c = Vector(center)
-    n = Vector(normal).normalized()
-    u = Vector(u_vec) - n * Vector(u_vec).dot(n)
-    u = u.normalized() if u.length > 1e-6 else n.orthogonal().normalized()
-    v = n.cross(u).normalized()
-    rings = []
-    for i in range(segs):
-        a = tau * i / segs
-        r_dir = u * cos(a) + v * sin(a)
-        # Smooth circular cathedral rose ring with delicate 8-foil inner bead scallop.
-        r_mod = major_r * (1.0 + 0.035 * cos(cusps * a))
-        tr = tube_r * (1.0 + 0.12 * cos(cusps * a))
-        p = c + r_dir * r_mod + n * (tr * 0.38)
-        rings.append([
-            tuple(p + (r_dir * cos(tau * j / sides) + n * sin(tau * j / sides)) * tr)
-            for j in range(sides)
-        ])
-    return _torus_loft(rings)
 
 
 def _rose_cut_lens(center, axis, u_vec, rx, ry, height, back_depth=0.05, sides=10):
@@ -378,14 +301,9 @@ def _make_trim_obj(K, name, verts, faces, mat_name, *, smooth=False, tag='', sup
         xs = np.array([v.co.x for v in me.vertices], dtype=np.float32)
         ys = np.array([v.co.y for v in me.vertices], dtype=np.float32)
         zs = np.array([v.co.z for v in me.vertices], dtype=np.float32)
-        if tag == 'arch':
-            y_span = max(float(ys.max() - ys.min()), 1e-4)
-            along = (ys - ys.min()) / y_span
-            across = np.clip((xs - float(xs.mean())) * 2.4, -0.85, 0.85)
-        else:
-            x_span = max(float(xs.max() - xs.min()), 1e-4)
-            along = (xs - xs.min()) / x_span
-            across = np.sin((ys + zs) * 2.6) * 0.55
+        x_span = max(float(xs.max() - xs.min()), 1e-4)
+        along = (xs - xs.min()) / x_span
+        across = np.sin((ys + zs) * 2.6) * 0.55
         for aname in ('gw_across', 'gw_along', 'gw_smooth', 'gw_blown'):
             if me.attributes.get(aname) is None:
                 me.attributes.new(aname, 'FLOAT', 'POINT')
@@ -490,19 +408,6 @@ class _ClearanceGuard:
             self.hp_spheres.extend(DEFAULT_RCS_KEEPOUTS)
         self.lens_keepouts = []
 
-    def clears_side_rays(self, mesh):
-        # A smoothed arch can bridge a gap between two valid samples.
-        # Omit only the individual finished cord that crosses a side ray.
-        verts, faces = mesh
-        if not faces:
-            return False
-        tree = BVHTree.FromPolygons(verts, faces)
-        for p, _, _ in self.rays:
-            side = 1 if p.y > 0 else -1
-            if tree.ray_cast(Vector((p.x, side * 8., p.z)), Vector((0, -side, 0)), 8.)[0] is not None:
-                return False
-        return True
-
     def add_lens_keepout(self, center, radius):
         self.lens_keepouts.append((Vector(center), float(radius)))
 
@@ -586,641 +491,6 @@ def _smooth_pts(pts, passes=2):
     return out
 
 
-def _sec_of_x(x):
-    if x <= BREAK_B1 - BREAK_HALF_GAP:
-        return 'stern'
-    if x >= BREAK_B2 + BREAK_HALF_GAP:
-        return 'bow'
-    if BREAK_B1 + BREAK_HALF_GAP <= x <= BREAK_B2 - BREAK_HALF_GAP:
-        return 'mid'
-    return None
-
-
-def _sec_bounds(sec):
-    if sec == 'stern':
-        return -6.32, BREAK_B1 - BREAK_HALF_GAP
-    if sec == 'mid':
-        return BREAK_B1 + BREAK_HALF_GAP, BREAK_B2 - BREAK_HALF_GAP
-    return BREAK_B2 + BREAK_HALF_GAP, 5.20
-
-
-def _unwrap_angle(a, ref):
-    while a - ref > pi:
-        a -= tau
-    while a - ref < -pi:
-        a += tau
-    return a
-
-
-# ------------------------------------------------------------------ 1. Real-mesh gw_mosaic extraction & cathedral glass
-def _extract_mosaic_windows(pod_ob, side, yc):
-    """Extract EVERY real colored gw_mosaic connected window directly off a blown pod mesh.
-
-    Returns a list of window dicts, each carrying:
-      - `area`: real mosaic area in sheet units^2
-      - `loops`: exact ordered 3D boundary polylines between gw_mosaic and gw_pearl
-      - `x_bins`, `a_lo`, `a_hi`: exact continuous unwrapped angular bounds of the colored glass at every x!
-    """
-    mos_idx = next((i for i, m in enumerate(pod_ob.data.materials) if m and m.name == 'gw_mosaic'), None)
-    if mos_idx is None:
-        return []
-    mw = pod_ob.matrix_world
-    bm = bmesh.new()
-    bm.from_mesh(pod_ob.data)
-    bm.faces.ensure_lookup_table()
-    bm.edges.ensure_lookup_table()
-    bm.verts.ensure_lookup_table()
-
-    mos_faces = [f for f in bm.faces if f.material_index == mos_idx]
-    seen_f = set()
-    windows = []
-
-    for f0 in mos_faces:
-        if f0.index in seen_f:
-            continue
-        comp = []
-        stack = [f0]
-        seen_f.add(f0.index)
-        while stack:
-            f = stack.pop()
-            comp.append(f)
-            for e in f.edges:
-                for f2 in e.link_faces:
-                    if f2.material_index == mos_idx and f2.index not in seen_f:
-                        seen_f.add(f2.index)
-                        stack.append(f2)
-        area = sum(f.calc_area() for f in comp)
-        if area < 0.02 or len(comp) < 12:
-            continue
-
-        comp_set = {f.index for f in comp}
-        # 1. Extract exact ordered boundary edge loops of this mosaic window.
-        adj = {}
-        bedge_set = set()
-        for f in comp:
-            for e in f.edges:
-                if e.index in bedge_set:
-                    continue
-                other = [f2 for f2 in e.link_faces if f2.index not in comp_set]
-                if other:
-                    bedge_set.add(e.index)
-                    v0, v1 = e.verts[0].index, e.verts[1].index
-                    adj.setdefault(v0, []).append((v1, e.index))
-                    adj.setdefault(v1, []).append((v0, e.index))
-
-        used_e = set()
-        loops = []
-        for start_v in sorted(adj.keys()):
-            for nxt_v, ei in adj[start_v]:
-                if ei in used_e:
-                    continue
-                chain = [start_v, nxt_v]
-                used_e.add(ei)
-                cur = nxt_v
-                while True:
-                    progressed = False
-                    for nv, nei in adj.get(cur, ()):
-                        if nei not in used_e:
-                            used_e.add(nei)
-                            chain.append(nv)
-                            cur = nv
-                            progressed = True
-                            break
-                    if not progressed:
-                        break
-                pts_loop = [mw @ bm.verts[vi].co for vi in chain]
-                if len(pts_loop) >= 6:
-                    loops.append(pts_loop)
-
-        # 2. Compute continuous unwrapped polar coordinates (x, a_unwrapped) across ALL vertices of this window!
-        # Start from the vertex with minimum x and BFS over mosaic faces so angle unwrapping is 100% seamless
-        # even when a window spirals across +/-pi!
-        v_ang = {}
-        v_pos = {}
-        seed_f = min(comp, key=lambda ff: (mw @ ff.calc_center_median()).x)
-        seed_v = seed_f.verts[0]
-        sp = mw @ seed_v.co
-        v_pos[seed_v.index] = sp
-        v_ang[seed_v.index] = atan2(sp.z, sp.y - yc)
-        q = [seed_v]
-        # Build vertex adjacency strictly within this mosaic window's faces.
-        v_adj = {}
-        for f in comp:
-            fvs = f.verts
-            k_n = len(fvs)
-            for j in range(k_n):
-                va, vb = fvs[j], fvs[(j + 1) % k_n]
-                v_adj.setdefault(va.index, []).append(vb)
-                v_adj.setdefault(vb.index, []).append(va)
-        head = 0
-        while head < len(q):
-            va = q[head]
-            head += 1
-            ref_a = v_ang[va.index]
-            for vb in v_adj.get(va.index, ()):
-                if vb.index in v_ang:
-                    continue
-                bp = mw @ vb.co
-                v_pos[vb.index] = bp
-                v_ang[vb.index] = _unwrap_angle(atan2(bp.z, bp.y - yc), ref_a)
-                q.append(vb)
-
-        # Bin unwrapped angles by x at fine 0.045 spacing so we know EXACT real glass [a_lo(x), a_hi(x)] everywhere!
-        xs_all = [p.x for p in v_pos.values()]
-        x_min, x_max = min(xs_all), max(xs_all)
-        dx = 0.045
-        n_bins = max(4, int(math.ceil((x_max - x_min) / dx)) + 1)
-        bins_lo = [1e9] * n_bins
-        bins_hi = [-1e9] * n_bins
-        for vi, p in v_pos.items():
-            bi = max(0, min(n_bins - 1, int(round((p.x - x_min) / dx))))
-            a = v_ang[vi]
-            if a < bins_lo[bi]:
-                bins_lo[bi] = a
-            if a > bins_hi[bi]:
-                bins_hi[bi] = a
-        # Fill any sparse empty bin by linear interpolation from neighbors.
-        valid_idx = [i for i in range(n_bins) if bins_lo[i] < 1e8]
-        if len(valid_idx) < 2:
-            continue
-        x_bins = [x_min + i * dx for i in valid_idx]
-        a_lo = [bins_lo[i] for i in valid_idx]
-        a_hi = [bins_hi[i] for i in valid_idx]
-        # Gentle 1-pass smoothing on bounds to eliminate single-vertex stair jitter while preserving exact window contour.
-        if len(a_lo) >= 3:
-            a_lo = [a_lo[0]] + [0.25 * a_lo[i - 1] + 0.50 * a_lo[i] + 0.25 * a_lo[i + 1] for i in range(1, len(a_lo) - 1)] + [a_lo[-1]]
-            a_hi = [a_hi[0]] + [0.25 * a_hi[i - 1] + 0.50 * a_hi[i] + 0.25 * a_hi[i + 1] for i in range(1, len(a_hi) - 1)] + [a_hi[-1]]
-
-        windows.append(dict(
-            side=side,
-            yc=yc,
-            area=area,
-            x_min=x_bins[0],
-            x_max=x_bins[-1],
-            x_bins=x_bins,
-            a_lo=a_lo,
-            a_hi=a_hi,
-            loops=loops,
-        ))
-    bm.free()
-    windows.sort(key=lambda w: -w['area'])
-    return windows
-
-
-def _win_bounds_at(win, x):
-    """Interpolate exact real colored glass (a_lo, a_hi, span, a_mid) of `win` at station `x`."""
-    xb = win['x_bins']
-    if x < xb[0] or x > xb[-1]:
-        return None
-    # Binary search in sorted x_bins
-    lo, hi = 0, len(xb) - 1
-    while lo + 1 < hi:
-        mid = (lo + hi) // 2
-        if xb[mid] <= x:
-            lo = mid
-        else:
-            hi = mid
-    denom = xb[hi] - xb[lo]
-    t = (x - xb[lo]) / denom if denom > 1e-8 else 0.0
-    e1 = win['a_lo'][lo] + (win['a_lo'][hi] - win['a_lo'][lo]) * t
-    e2 = win['a_hi'][lo] + (win['a_hi'][hi] - win['a_hi'][lo]) * t
-    span = e2 - e1
-    if span <= 1e-4:
-        return None
-    return e1, e2, span, 0.5 * (e1 + e2)
-
-
-def _resample_polyline(pts, step=0.075):
-    """Resample an open 3D polyline at nearly uniform arc-length `step`."""
-    if len(pts) < 2:
-        return list(pts)
-    cum = [0.0]
-    for i in range(1, len(pts)):
-        cum.append(cum[-1] + (pts[i] - pts[i - 1]).length)
-    total = cum[-1]
-    if total < step * 1.2:
-        return [pts[0], pts[-1]]
-    n = max(3, int(round(total / step)))
-    out = []
-    j = 0
-    for i in range(n + 1):
-        s = total * i / n
-        while j + 1 < len(cum) - 1 and cum[j + 1] < s:
-            j += 1
-        seg = cum[j + 1] - cum[j]
-        t = (s - cum[j]) / seg if seg > 1e-8 else 0.0
-        out.append(pts[j].lerp(pts[j + 1], t))
-    return out
-
-
-def _build_cathedral_windows(K, pod_objs, pod_surfs, yp, guard):
-    """Build complete multi-order Art-Nouveau / cathedral stained-glass tracery over EVERY real gw_mosaic window.
-
-    Produces:
-      - Order 0 (tag='frames'): precision beaded silver outer bezel frames hugging every real mosaic opening +
-        clean transverse mullion bars at compartment break seams.
-      - Order 1+2 (tag='mullions'): rhythmic interlocking Gothic / vesica-piscis primary arches, full-length
-        central spine veins, and fine secondary inner lancet foil ribs across 100% of every mosaic window.
-      - Order 3 (tag='rosettes'): sculpted 6-petal silver rosette junction bosses at every primary crossing,
-        open-work Gothic rose rings inside the widest stained-glass bays, and pinpoint amethyst jewel studs.
-    """
-    frames_sec = {'stern': [], 'mid': [], 'bow': []}
-    mullions_sec = {'stern': [], 'mid': [], 'bow': []}
-    rosettes_silver_sec = {'stern': [], 'mid': [], 'bow': []}
-    rosettes_prism_sec = {'stern': [], 'mid': [], 'bow': []}
-
-    def glass_pt(surf, x, yc, a):
-        """Sample exact point on pod skin along circular polar angle `a = atan2(z, y - yc)` (squash=1.0 matches 1:1!)."""
-        loc, nrm = surf.pod_hit(x, yc, a, squash=1.0)
-        if loc is None:
-            return None, None
-        d_rad = Vector((0.0, cos(a), sin(a))).normalized()
-        return loc, (nrm * 0.55 + d_rad * 0.45).normalized()
-
-    def frame_seat(surf, win, p, yc):
-        """Project boundary point `p` onto pod skin and nudge slightly inward onto the glass edge so the beaded bezel
-        gleams crisply in full view right against the pearl meniscus (zero shadow hide, zero air gap!)."""
-        hp, hn, _ = surf.nearest(p)
-        if hp is None:
-            return None, None
-        d_rad = Vector((0.0, hp.y - yc, hp.z)).normalized()
-        n_use = (hn * 0.50 + d_rad * 0.50).normalized()
-        # Gently pull 0.008 rad toward the glass window midline so the silver frame crowns the exact meniscus crease!
-        b = _win_bounds_at(win, hp.x)
-        if b is not None and b[2] >= 0.04:
-            a_p = _unwrap_angle(atan2(hp.z, hp.y - yc), b[3])
-            sgn_in = 1.0 if b[3] > a_p else -1.0
-            a_in = a_p + sgn_in * min(0.012, b[2] * 0.08)
-            loc_in, n_in = glass_pt(surf, hp.x, yc, a_in)
-            if loc_in is not None:
-                return loc_in, n_in
-        return hp, n_use
-
-    for side in (1, -1):
-        yc = side * yp
-        surf = pod_surfs[side]
-        windows = _extract_mosaic_windows(pod_objs[side], side, yc)
-
-        for win in windows:
-            # ------------------------------------------------------------ ORDER 0: Precision Beaded Silver Bezel Frame
-            # Trace the EXACT real gw_mosaic boundary loop(s), partitioned cleanly by compartment & clearances!
-            for raw_loop in win['loops']:
-                # Partition loop vertices into valid contiguous runs inside single compartments (never crossing B1/B2!).
-                # If a loop is completely valid and inside one single compartment, keep it unbroken as one seamless ring!
-                secs = [_sec_of_x(p.x) for p in raw_loop]
-                ok = [
-                    (sc is not None and not guard.blocked_for_pod_trim(p, pad_mount=0.048, pad_bridge=0.042))
-                    for p, sc in zip(raw_loop, secs)
-                ]
-                is_closed_single = (
-                    all(ok) and len(set(secs)) == 1
-                    and (raw_loop[0] - raw_loop[-1]).length < 0.08
-                )
-                if is_closed_single:
-                    sec = secs[0]
-                    res = _resample_polyline(raw_loop, step=0.072)
-                    if len(res) >= 8:
-                        # Smooth closed loop, then seat directly onto real pod BVH surface.
-                        sm = _smooth_pts(res, passes=2)
-                        sm[-1] = sm[0].copy()
-                        f_pts, f_nrms = [], []
-                        for p in sm:
-                            hp, hn = frame_seat(surf, win, p, yc)
-                            if hp is not None:
-                                f_pts.append(hp)
-                                f_nrms.append(hn)
-                        if len(f_pts) >= 6:
-                            rads = [0.0185] * len(f_pts)
-                            frames_sec[sec].append(
-                                _silver_cord(f_pts, f_nrms, rads, sides=6, flute_amp=0.03,
-                                             bead_amp=0.14, bead_freq=44.0, proud_bias=0.46, taper_ends=False)
-                            )
-                else:
-                    # Split loop cleanly into per-compartment open runs (zero break-seam crossing!).
-                    runs = []
-                    cur_sec = None
-                    cur_pts = []
-                    for p, sc, valid in zip(raw_loop, secs, ok):
-                        if not valid:
-                            if len(cur_pts) >= 3:
-                                runs.append((cur_sec, cur_pts))
-                            cur_sec, cur_pts = None, []
-                            continue
-                        if sc != cur_sec:
-                            if len(cur_pts) >= 3:
-                                runs.append((cur_sec, cur_pts))
-                            cur_sec, cur_pts = sc, [p]
-                        else:
-                            cur_pts.append(p)
-                    if len(cur_pts) >= 3:
-                        runs.append((cur_sec, cur_pts))
-
-                    # Merge wrapped first & last run if they belong to the same compartment and meet at loop seam!
-                    if (len(runs) >= 2 and runs[0][0] == runs[-1][0]
-                            and (runs[-1][1][-1] - runs[0][1][0]).length < 0.08):
-                        runs[0] = (runs[0][0], runs[-1][1] + runs[0][1][1:])
-                        runs.pop()
-
-                    for sec, rpts in runs:
-                        res = _resample_polyline(rpts, step=0.072)
-                        if len(res) < 3:
-                            continue
-                        sm = _smooth_pts(res, passes=2)
-                        f_pts, f_nrms = [], []
-                        s_lo, s_hi = _sec_bounds(sec)
-                        for p in sm:
-                            px = max(s_lo + 0.004, min(s_hi - 0.004, p.x))
-                            hp, hn = frame_seat(surf, win, Vector((px, p.y, p.z)), yc)
-                            if hp is not None and s_lo <= hp.x <= s_hi:
-                                if not guard.blocked_for_pod_trim(hp, pad_mount=0.044, pad_bridge=0.038):
-                                    f_pts.append(hp)
-                                    f_nrms.append(hn)
-                        arc_len = sum((f_pts[ii + 1] - f_pts[ii]).length for ii in range(len(f_pts) - 1))
-                        if len(f_pts) >= 3 and arc_len >= 0.08:
-                            rads = [0.0185] * len(f_pts)
-                            is_loop = (f_pts[-1] - f_pts[0]).length < 0.08
-                            frames_sec[sec].append(
-                                _silver_cord(f_pts, f_nrms, rads, sides=6, flute_amp=0.03,
-                                             bead_amp=0.14, bead_freq=44.0, proud_bias=0.46, taper_ends=not is_loop)
-                            )
-
-            # ------------------------------------------------- ORDER 1+2+3: Multi-Order Cathedral Tracery & Rosettes
-            # Process each break-compartment slice of this real mosaic window separately!
-            for sec in ('stern', 'mid', 'bow'):
-                s_lo, s_hi = _sec_bounds(sec)
-                xa = max(win['x_min'] + 0.02, s_lo + 0.012)
-                xb = min(win['x_max'] - 0.02, s_hi - 0.012)
-                if xb - xa < 0.14:
-                    continue
-
-                # Partition [xa, xb] into contiguous clear sub-runs (skipping only points inside engine/bridge/RCS keepouts).
-                dx_s = 0.06
-                n_s = max(5, int(round((xb - xa) / dx_s)))
-                sub_runs = []
-                cur = []
-                for i in range(n_s + 1):
-                    xx = xa + (xb - xa) * i / n_s
-                    b = _win_bounds_at(win, xx)
-                    if b is None or b[2] < 0.028:
-                        if len(cur) >= 3:
-                            sub_runs.append(cur)
-                        cur = []
-                        continue
-                    e1, e2, span, am = b
-                    loc, nrm = glass_pt(surf, xx, yc, am)
-                    if loc is None or guard.blocked_for_pod_trim(loc, pad_mount=0.048, pad_bridge=0.042):
-                        if len(cur) >= 3:
-                            sub_runs.append(cur)
-                        cur = []
-                        continue
-                    cur.append((xx, e1, e2, span, am, loc, nrm))
-                if len(cur) >= 3:
-                    sub_runs.append(cur)
-
-                # Helper to build one smooth curved cathedral ogive arch across EXACT [e1, e2] between x0 and x1.
-                # Starts flush on the silver bezel frame (e1_u / e2_u) with ZERO protruding side barbs!
-                def build_ogive(x0, x1, *, half_steps=7, radius=0.0132, curve_p=0.88):
-                    pts_l, nrms_l = [], []
-                    pts_r, nrms_r = [], []
-                    for j in range(half_steps + 1):
-                        u = j / half_steps
-                        ux = sin(0.5 * pi * u) ** curve_p
-                        ua = 0.5 - 0.5 * cos(pi * (u ** 0.90))
-                        xx = max(s_lo + 0.008, min(s_hi - 0.008, x0 + (x1 - x0) * ux))
-                        b = _win_bounds_at(win, xx)
-                        if b is None or b[2] < 0.022:
-                            continue
-                        e1_u, e2_u, span_u, am_u = b
-                        # Start right inside the beaded silver bezel frame (0.008 rad inward) so joins are 100% flush!
-                        pad = min(0.010, span_u * 0.06)
-                        a_l = (e1_u + pad) + (am_u - (e1_u + pad)) * ua
-                        a_r = (e2_u - pad) + (am_u - (e2_u - pad)) * ua
-                        pl, nl = glass_pt(surf, xx, yc, a_l)
-                        pr, nr = glass_pt(surf, xx, yc, a_r)
-                        if pl is not None and not guard.blocked_for_pod_trim(pl, pad_mount=0.044, pad_bridge=0.038):
-                            pts_l.append((pl, nl))
-                        if pr is not None and not guard.blocked_for_pod_trim(pr, pad_mount=0.044, pad_bridge=0.038):
-                            pts_r.append((pr, nr))
-                    if len(pts_l) < 4 or len(pts_r) < 4:
-                        return None
-                    all_p = [it[0] for it in pts_l] + [it[0] for it in reversed(pts_r[:-1])]
-                    all_n = [it[1] for it in pts_l] + [it[1] for it in reversed(pts_r[:-1])]
-                    if len(all_p) >= 5:
-                        all_p = [all_p[0]] + _smooth_pts(all_p[1:-1], passes=2) + [all_p[-1]]
-                    for pp in all_p:
-                        pp.x = max(s_lo + 0.005, min(s_hi - 0.005, pp.x))
-                    m_a = len(all_p)
-                    rads_a = [radius * (0.90 + 0.18 * sin(pi * ii / max(1, m_a - 1))) for ii in range(m_a)]
-                    return _silver_cord(all_p, all_n, rads_a, sides=6, flute_amp=0.02,
-                                        twist_rate=4.0, proud_bias=0.34, taper_ends=False)
-
-                # Helper to build a graceful inner Gothic foil arch nested cleanly inside a primary vesica bay
-                # without crossing the central open rose-ring medallion!
-                def build_foil_arc(x_start, x_end, edge_sgn, *, steps=6, radius=0.0088, radial_start=0.22):
-                    pts_b, nrms_b = [], []
-                    for j in range(steps + 1):
-                        u = j / steps
-                        xx = max(s_lo + 0.008, min(s_hi - 0.008, x_start + (x_end - x_start) * u))
-                        b = _win_bounds_at(win, xx)
-                        if b is None or b[2] < 0.05:
-                            continue
-                        e1_u, e2_u, span_u, am_u = b
-                        pad = min(0.010, span_u * 0.06)
-                        half_w = 0.5 * span_u - pad
-                        # Graceful pointed Gothic trefoil cusp arching smoothly from bezel shoulder -> inner foil -> bezel shoulder!
-                        frac = radial_start + (1.0 - radial_start) * (1.0 - sin(pi * u) ** 0.85)
-                        aa = am_u + edge_sgn * half_w * frac
-                        pp, nn = glass_pt(surf, xx, yc, aa)
-                        if pp is not None and not guard.blocked_for_pod_trim(pp, pad_mount=0.044, pad_bridge=0.038):
-                            pts_b.append(pp)
-                            nrms_b.append(nn)
-                    if len(pts_b) < 4:
-                        return None
-                    pts_b = _smooth_pts(pts_b, passes=1)
-                    for pp in pts_b:
-                        pp.x = max(s_lo + 0.005, min(s_hi - 0.005, pp.x))
-                    return _silver_cord(pts_b, nrms_b, [radius] * len(pts_b), sides=6,
-                                        flute_amp=0.01, twist_rate=3.0, proud_bias=0.30, taper_ends=False)
-
-                for run in sub_runs:
-                    x0, x1 = run[0][0], run[-1][0]
-                    run_len = x1 - x0
-                    if run_len < 0.10:
-                        continue
-                    max_span = max(r[3] for r in run)
-
-                    # 0b. Clean transverse silver transom mullion bar if this window touches a break seam (B1 or B2)!
-                    for x_end_seam in (x0, x1):
-                        near_b1 = abs(x_end_seam - BREAK_B1) < 0.065
-                        near_b2 = abs(x_end_seam - BREAK_B2) < 0.065
-                        if near_b1 or near_b2:
-                            b_s = _win_bounds_at(win, x_end_seam)
-                            if b_s is not None and b_s[2] >= 0.04:
-                                e1_s, e2_s, _, _ = b_s
-                                t_pts, t_nrms = [], []
-                                for j in range(9):
-                                    aa = e1_s + (e2_s - e1_s) * j / 8.0
-                                    pp, nn = glass_pt(surf, x_end_seam, yc, aa)
-                                    if pp is not None and not guard.blocked_for_pod_trim(pp, pad_mount=0.044, pad_bridge=0.038):
-                                        pp.x = max(s_lo + 0.006, min(s_hi - 0.006, pp.x))
-                                        t_pts.append(pp)
-                                        t_nrms.append(nn)
-                                if len(t_pts) >= 3:
-                                    frames_sec[sec].append(
-                                        _silver_cord(t_pts, t_nrms, [0.015] * len(t_pts), sides=6,
-                                                     flute_amp=0.02, bead_amp=0.10, bead_freq=42.0,
-                                                     proud_bias=0.32, taper_ends=False)
-                                    )
-
-                    # 1. Plan bay cadence & open-work rose rings FIRST so the central spine stops cleanly at rose rings!
-                    pitch = 0.48 if max_span >= 0.14 else 0.36
-                    n_bays = max(1, int(round(run_len / pitch)))
-                    step_x = run_len / n_bays
-                    bay_centers = []
-                    rose_holes = []  # (center_vec, ring_radius) so spine doesn't slash through open rose eyes!
-
-                    for bi in range(n_bays):
-                        xb0 = x0 + bi * step_x
-                        xb1 = x0 + (bi + 1) * step_x
-                        xm = 0.5 * (xb0 + xb1)
-                        b_m = _win_bounds_at(win, xm)
-                        if b_m is None or b_m[2] < 0.035:
-                            continue
-                        span_m = b_m[2]
-                        bay_centers.append((bi, xm, span_m, b_m[3], xb0, xb1))
-
-                        # Forward & counter-sweeping interlocking Gothic / vesica-piscis arches end-to-end!
-                        x_ap_f = min(x1, xb0 + step_x * 0.94)
-                        if x_ap_f - xb0 >= 0.11:
-                            arc_f = build_ogive(xb0, x_ap_f, half_steps=7, radius=0.0132)
-                            if arc_f is not None:
-                                mullions_sec[sec].append(arc_f)
-
-                        x_ap_a = max(x0, xb1 - step_x * 0.94)
-                        if xb1 - x_ap_a >= 0.11 and span_m >= 0.075:
-                            arc_a = build_ogive(xb1, x_ap_a, half_steps=7, radius=0.0124)
-                            if arc_a is not None:
-                                mullions_sec[sec].append(arc_a)
-
-                        # Delicate Secondary Inner Gothic Foil Arcs hugging the upper & lower stained-glass shoulders!
-                        if span_m >= 0.18 and step_x >= 0.28:
-                            xf0 = xb0 + step_x * 0.12
-                            xf1 = xb1 - step_x * 0.12
-                            rad_in = 0.38 if (span_m >= 0.23 and bi % 2 == 0) else 0.22
-                            for edge_sgn in (-1.0, 1.0):
-                                sub = build_foil_arc(xf0, xf1, edge_sgn, steps=6, radius=0.0088, radial_start=rad_in)
-                                if sub is not None:
-                                    mullions_sec[sec].append(sub)
-
-                    # 2. Order 3: Sculpted Silver Rosette Junction Medallions & Unobstructed Open-Work Rose Rings!
-                    node_xs = [x0 + bi * step_x for bi in range(1, n_bays)]
-                    for xn in node_xs:
-                        bn = _win_bounds_at(win, xn)
-                        if bn is None or bn[2] < 0.095:
-                            continue
-                        pn, nn = glass_pt(surf, xn, yc, bn[3])
-                        if pn is None or guard.blocked_for_pod_trim(pn, pad_mount=0.055, pad_bridge=0.048):
-                            continue
-                        if not (s_lo + 0.035 <= pn.x <= s_hi - 0.035):
-                            continue
-                        r_ros = min(0.034, max(0.020, bn[2] * 0.10))
-                        rosettes_silver_sec[sec].append(
-                            _rosette_boss(pn, nn, (1.0, 0.0, 0.0), r_ros, height=0.020, lobes=6, back_depth=0.022)
-                        )
-
-                    for bi, xm, span_m, am, xb0, xb1 in bay_centers:
-                        if span_m < 0.23:
-                            continue
-                        pm, nm = glass_pt(surf, xm, yc, am)
-                        if pm is None or guard.blocked_for_pod_trim(pm, pad_mount=0.070, pad_bridge=0.060):
-                            continue
-                        if not (s_lo + 0.065 <= pm.x <= s_hi - 0.065):
-                            continue
-                        if bi % 2 == 0:
-                            r_ring = min(0.052, max(0.036, span_m * 0.15))
-                            rosettes_silver_sec[sec].append(
-                                _open_rose_ring(pm, nm, (1.0, 0.0, 0.0), r_ring, tube_r=0.0102,
-                                                segs=24, sides=6, cusps=8)
-                            )
-                            rose_holes.append((pm, r_ring * 0.92))
-                        else:
-                            rosettes_silver_sec[sec].append(
-                                _rosette_boss(pm, nm, (1.0, 0.0, 0.0), 0.034, height=0.022, lobes=6, back_depth=0.024)
-                            )
-                            if sec == 'mid' and span_m >= 0.30:
-                                rosettes_prism_sec[sec].append(
-                                    _rose_cut_lens(pm + nm * 0.016, nm, (1.0, 0.0, 0.0),
-                                                   0.021, 0.019, 0.016, back_depth=0.024, sides=8)
-                                )
-
-                    # 3. Full-length central silver spine vein (splits cleanly & welds flush onto each open rose-ring rim
-                    # so zero bar slashes through a rose eye and zero gap appears between spine and ring!).
-                    sp_all_p = _smooth_pts([r[5] for r in run], passes=2)
-                    sp_all_n = [r[6] for r in run]
-                    sp_segs = []
-                    cur_p, cur_n = [], []
-                    prev_in_hole = None
-
-                    def _snap_to_ring(p_out, p_in, rc, rr):
-                        d = p_out - rc
-                        dn = d.length
-                        if dn < 1e-6:
-                            return p_out
-                        return rc + d * (rr / dn)
-
-                    for idx_p, (pp, nn) in enumerate(zip(sp_all_p, sp_all_n)):
-                        pp.x = max(s_lo + 0.006, min(s_hi - 0.006, pp.x))
-                        hit_hole = None
-                        for rc, rr in rose_holes:
-                            if (pp - rc).length < rr:
-                                hit_hole = (rc, rr)
-                                break
-                        if hit_hole is not None:
-                            if cur_p:
-                                # Weld segment end flush onto the rose ring rim!
-                                p_rim = _snap_to_ring(cur_p[-1], pp, hit_hole[0], hit_hole[1])
-                                p_rim.x = max(s_lo + 0.006, min(s_hi - 0.006, p_rim.x))
-                                cur_p.append(p_rim)
-                                cur_n.append(cur_n[-1])
-                                if len(cur_p) >= 2:
-                                    sp_segs.append((cur_p, cur_n))
-                                cur_p, cur_n = [], []
-                            prev_in_hole = hit_hole
-                        else:
-                            if prev_in_hole is not None and not cur_p:
-                                # Weld new segment start flush onto the far side of the rose ring rim!
-                                p_rim = _snap_to_ring(pp, prev_in_hole[0], prev_in_hole[0], prev_in_hole[1])
-                                p_rim.x = max(s_lo + 0.006, min(s_hi - 0.006, p_rim.x))
-                                cur_p.append(p_rim)
-                                cur_n.append(nn)
-                            prev_in_hole = None
-                            cur_p.append(pp)
-                            cur_n.append(nn)
-                    if len(cur_p) >= 2:
-                        sp_segs.append((cur_p, cur_n))
-                    for sp_p, sp_n in sp_segs:
-                        if sum((sp_p[ii + 1] - sp_p[ii]).length for ii in range(len(sp_p) - 1)) < 0.03:
-                            continue
-                        r_sp = [0.0124] * len(sp_p)
-                        mullions_sec[sec].append(
-                            _silver_cord(sp_p, sp_n, r_sp, sides=6, flute_amp=0.02,
-                                         twist_rate=4.0, proud_bias=0.32, taper_ends=False)
-                        )
-
-    for sec in ('stern', 'mid', 'bow'):
-        _make_trim_obj(K, f'gw_frames_{sec}_silver', *_join(frames_sec[sec]),
-                       'gw_silver', smooth=True, tag='frames')
-        mullions = [mesh for mesh in mullions_sec[sec] if guard.clears_side_rays(mesh)]
-        _make_trim_obj(K, f'gw_mullions_{sec}_silver', *_join(mullions),
-                       'gw_silver', smooth=True, tag='mullions')
-        _make_trim_obj(K, f'gw_rosettes_{sec}_silver', *_join(rosettes_silver_sec[sec]),
-                       'gw_silver', smooth=True, tag='rosettes')
-        if rosettes_prism_sec[sec]:
-            _make_trim_obj(K, f'gw_rosettes_{sec}_prism', *_join(rosettes_prism_sec[sec]),
-                           'gw_prism_lens', smooth=False, tag='rosettes')
-
-
-# --------------------------------------------------------------- 2. Sculpted blown-pearl & silver convergence clasps
 def _build_cusp_clasps(K, pod_surfs, yp, guard):
     """Sculpted Venetian blown-pearl & silver teardrop clasp finials nested at natural cane convergence cusps."""
     clasp_pearl = []
@@ -1453,163 +723,11 @@ def _build_focal_lenses(K, pod_surfs, fwd_bridge_surf, yp, guard):
                            'gw_prism_lens', smooth=False, tag='lenses')
 
 
-# ---------------------------------------------- 4. Soaring swept blown-pearl & silver cathedral observatory arch
-def _build_bridge_observatory_arch(K, aft_bridge_surf, fwd_bridge_surf, bridges):
-    """Soaring swept blown-pearl & burnished-silver cathedral observatory arch crowning the aft bridge
-    over a hero faceted royal-amethyst rose-cut prism (gw_prism_lens) with subtle seafoam stored-light accents,
-    plus sleek silver edge filigree flowing down both bridge spans into the pods.
-    """
-    x_aft = bridges[0]
-    c_hit, _ = aft_bridge_surf.ray((x_aft, 0.0, 2.5), (0.0, 0.0, -1.0), reach=3.0)
-    if c_hit is None:
-        raise ValueError('identity: could not locate aft bridge crown for observatory arch')
-    cx, cz = c_hit.x, c_hit.z
-
-    def aft_bridge_pt(y):
-        u = min(1.0, abs(y) / 1.40)
-        x_guess = x_aft - 0.45 * (u ** 1.35)
-        loc, nrm = aft_bridge_surf.ray((x_guess, y, 2.2), (0.0, 0.0, -1.0), reach=2.8)
-        if loc is not None:
-            return loc, nrm
-        return Vector((x_guess, y, cz - 0.22 * u * u)), Vector((0.0, 0.0, 1.0))
-
-    pearl_parts, silver_parts, gem_parts, light_parts = [], [], [], []
-
-    # 1. Flowing blown-pearl saddle canopy base hugging the aft bridge crown seamlessly.
-    saddle_st = []
-    n_sad = 36
-    for i in range(n_sad + 1):
-        s = -1.0 + 2.0 * i / n_sad
-        yy = s * 1.24
-        bp, _ = aft_bridge_pt(yy)
-        env = max(0.0, 1.0 - s * s) ** 0.72
-        hw_x = 0.032 + 0.172 * env
-        h_z = 0.010 + 0.060 * env
-        sink = 0.048
-        saddle_st.append([
-            (bp.x - hw_x,        yy, bp.z - sink),
-            (bp.x - hw_x * 0.74, yy, bp.z + h_z * 0.62),
-            (bp.x,               yy, bp.z + h_z),
-            (bp.x + hw_x * 0.74, yy, bp.z + h_z * 0.62),
-            (bp.x + hw_x,        yy, bp.z - sink),
-        ])
-    pearl_parts.append(_loft(saddle_st))
-
-    # 2. Soaring twin blown-pearl cathedral canopy ribs arching gracefully over the aft bridge crown.
-    arch_height = 0.40
-    arch_span = 1.08
-    for x_bow_sgn in (-1.0, 1.0):
-        arch_st = []
-        up_edge, lo_edge, e_nrm = [], [], []
-        n_a = 56
-        for i in range(n_a + 1):
-            t = i / n_a
-            s = -1.0 + 2.0 * t
-            yy = s * arch_span
-            bp, _ = aft_bridge_pt(yy)
-            arch_u = 1.0 - abs(s)
-            rise = arch_height * (sin(0.5 * pi * arch_u) ** 1.18)
-            flare_x = x_bow_sgn * 0.112 * (sin(pi * t) ** 1.05) * (1.0 - 0.64 * (arch_u ** 2.0))
-            p_c = Vector((bp.x + flare_x, yy, bp.z - 0.032 + rise))
-            wx = 0.032 + 0.014 * (1.0 - sin(pi * t))
-            hz = 0.034 + 0.012 * (arch_u ** 1.3)
-            arch_st.append([
-                (p_c.x - wx,        p_c.y, p_c.z),
-                (p_c.x - wx * 0.45, p_c.y, p_c.z + hz * 0.78),
-                (p_c.x,             p_c.y, p_c.z + hz),
-                (p_c.x + wx * 0.45, p_c.y, p_c.z + hz * 0.78),
-                (p_c.x + wx,        p_c.y, p_c.z),
-                (p_c.x + wx * 0.48, p_c.y, p_c.z - hz * 0.72),
-                (p_c.x - wx * 0.48, p_c.y, p_c.z - hz * 0.72),
-            ])
-            up_edge.append(Vector((p_c.x, p_c.y, p_c.z + hz * 0.94)))
-            lo_edge.append(Vector((p_c.x, p_c.y, p_c.z - hz * 0.70)))
-            e_nrm.append(Vector((x_bow_sgn * 0.25, 0.0, 0.97)).normalized())
-        pearl_parts.append(_loft(arch_st))
-
-        r_up = [0.0135 * (0.85 + 0.22 * sin(pi * i / n_a)) for i in range(n_a + 1)]
-        r_lo = [0.0105 * (0.85 + 0.22 * sin(pi * i / n_a)) for i in range(n_a + 1)]
-        silver_parts.append(_silver_cord(up_edge, e_nrm, r_up, sides=8, flute_amp=0.02, twist_rate=4.0, proud_bias=0.28))
-        silver_parts.append(_silver_cord(lo_edge, [Vector((0.0, 0.0, -1.0))] * (n_a + 1), r_lo,
-                                         sides=8, flute_amp=0.02, twist_rate=4.0, proud_bias=0.22))
-
-    # 3. Delicate curved silver cathedral-tracery ribs linking the soaring vault into the bridge saddle.
-    for sy in (-1.0, 1.0):
-        for frac_y in (0.38, 0.66):
-            yy_bot = sy * arch_span * frac_y
-            yy_top = sy * arch_span * (frac_y - 0.14)
-            bp_b, _ = aft_bridge_pt(yy_bot)
-            bp_t, _ = aft_bridge_pt(yy_top)
-            u_top = 1.0 - abs(yy_top / arch_span)
-            z_top = bp_t.z - 0.032 + arch_height * (sin(0.5 * pi * u_top) ** 1.18)
-            for x_sgn in (-1.0, 1.0):
-                t_top = 0.5 + 0.5 * (yy_top / arch_span)
-                fl_t = x_sgn * 0.112 * (sin(pi * t_top) ** 1.05) * (1.0 - 0.64 * (u_top ** 2.0))
-                p0 = Vector((bp_b.x + x_sgn * 0.075, yy_bot, bp_b.z - 0.015))
-                p2 = Vector((bp_t.x + fl_t, yy_top, z_top))
-                p1 = p0.lerp(p2, 0.50) + Vector((x_sgn * 0.030, -sy * 0.055, 0.032))
-                pts = [p0 * ((1 - q) ** 2) + p1 * (2 * (1 - q) * q) + p2 * (q ** 2) for q in [j / 12.0 for j in range(13)]]
-                nrms = [Vector((x_sgn * 0.35, sy * 0.25, 0.90)).normalized()] * len(pts)
-                silver_parts.append(_silver_cord(pts, nrms, [0.011] * len(pts), sides=8, flute_amp=0.02,
-                                                 twist_rate=4.0, proud_bias=0.0, taper_ends=False))
-
-    # 4. Graceful sculpted silver lancet finial crowning the pointed zenith of the observatory arch.
-    z_zen = cz - 0.032 + arch_height
-    silver_parts.append(_loft([
-        [(cx + 0.048 * cos(i * tau / 10), 0.028 * sin(i * tau / 10), z_zen - 0.030) for i in range(10)],
-        [(cx + 0.044 * cos(i * tau / 10), 0.032 * sin(i * tau / 10), z_zen + 0.018) for i in range(10)],
-        [(cx + 0.018 * cos(i * tau / 10), 0.016 * sin(i * tau / 10), z_zen + 0.068) for i in range(10)],
-        [(cx + 0.003 * cos(i * tau / 10), 0.003 * sin(i * tau / 10), z_zen + 0.112) for i in range(10)],
-    ]))
-
-    # 5. Hero faceted royal-amethyst rose-cut crystal prism centerpiece cradled in 6 blown-pearl lotus petals.
-    z_seat = cz + 0.034
-    rx_g, ry_g, h_g = 0.145, 0.195, 0.148
-    for k in range(6):
-        a = k * tau / 6.0
-        ux, uy = cos(a), sin(a)
-        vx, vy = -uy, ux
-        rad0 = rx_g * abs(ux) + ry_g * abs(uy)
-        p_st = []
-        s_pts, s_nrms = [], []
-        for rf, wf, dz in (
-            (0.62, 0.046, -0.024),
-            (0.86, 0.064,  0.022),
-            (1.04, 0.066,  0.064),
-            (1.18, 0.046,  0.098),
-            (1.28, 0.022,  0.088),
-            (1.34, 0.007,  0.064),
-        ):
-            rr = rad0 * rf
-            px, py = cx + rr * ux, rr * uy
-            zb = z_seat - 0.034 if rf < 1.0 else (z_seat + dz - 0.026)
-            zt = z_seat + dz
-            p_st.append([
-                (px - wf * vx,        py - wf * vy,        zb),
-                (px - wf * 0.65 * vx, py - wf * 0.65 * vy, 0.72 * zt + 0.28 * zb),
-                (px,                  py,                  zt),
-                (px + wf * 0.65 * vx, py + wf * 0.65 * vy, 0.72 * zt + 0.28 * zb),
-                (px + wf * vx,        py + wf * vy,        zb),
-            ])
-            s_pts.append(Vector((px, py, zt + 0.004)))
-            s_nrms.append(Vector((ux * 0.45, uy * 0.45, 0.80)).normalized())
-        pearl_parts.append(_loft(p_st))
-        silver_parts.append(_silver_cord(s_pts, s_nrms, [0.0095] * len(s_pts), sides=8, flute_amp=0.02,
-                                         twist_rate=4.0, proud_bias=0.28))
-
-    gem_parts.append(_rose_cut_lens((cx, 0.0, z_seat + 0.026), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0),
-                                    rx_g, ry_g, h_g, back_depth=0.055, sides=12))
-    for k in range(6):
-        a = (k + 0.5) * tau / 6.0
-        ux, uy = cos(a), sin(a)
-        gx, gy = cx + rx_g * 0.96 * ux, ry_g * 0.96 * uy
-        n_gem = Vector((ux * 0.52, uy * 0.52, 0.85)).normalized()
-        light_parts.append(_rose_cut_lens((gx, gy, z_seat + 0.028), n_gem, (-uy, ux, 0.0),
-                                          0.026, 0.022, 0.040, back_depth=0.048, sides=8))
-    light_parts.append(_rose_cut_lens((cx, 0.0, z_zen - 0.016), (0.0, 0.0, -1.0), (1.0, 0.0, 0.0),
-                                      0.024, 0.030, 0.048, back_depth=0.044, sides=8))
-
-    # 6. Sleek continuous silver edge filigree rails sweeping along both forward & aft bridge shoulders.
+# ---------------------------------------------- 4. Silver bridge edges
+def _build_bridge_edges(K, aft_bridge_surf, fwd_bridge_surf, bridges):
+    # Leave the rear span bare between the shoulders. Only the forward
+    # span has a raised silhouette, where the working prism turns.
+    silver_parts = []
     for b_surf, x_b, y_min in ((fwd_bridge_surf, bridges[1], 0.58), (aft_bridge_surf, bridges[0], 0.95)):
         for sy in (-1.0, 1.0):
             for edge_x in (-0.115, 0.115):
@@ -1627,10 +745,8 @@ def _build_bridge_observatory_arch(K, aft_bridge_surf, fwd_bridge_surf, bridges)
                     silver_parts.append(_silver_cord(pts_b, nrms_b, [0.015] * len(pts_b),
                                                      sides=8, flute_amp=0.02, twist_rate=4.0, proud_bias=0.30))
 
-    _make_trim_obj(K, 'gw_arch_mid_pearl', *_join(pearl_parts), 'gw_pearl', smooth=True, tag='arch')
-    _make_trim_obj(K, 'gw_arch_mid_silver', *_join(silver_parts), 'gw_silver', smooth=True, tag='arch')
-    _make_trim_obj(K, 'gw_arch_mid_prism', *_join(gem_parts), 'gw_prism_lens', smooth=False, tag='arch')
-    _make_trim_obj(K, 'gw_arch_mid_light', *_join(light_parts), 'gw_light', smooth=False, tag='arch')
+    _make_trim_obj(K, 'gw_bridge_edges_silver', *_join(silver_parts), 'gw_silver',
+                   smooth=True, tag='bridge_edges')
 
 
 # ----------------------------- 5. Cane-aligned flowing tulip-calyx bow lance-throat & stern drive-dome crowns
@@ -1726,34 +842,29 @@ def apply(K, *, yp=1.72, bridges=(-2.7, 2.2)):
     fwd_surf = _HullSurface([fwd_ob])
     guard = _ClearanceGuard(K, [aft_ob, fwd_ob], yp)
 
-    # 1. Symmetric focal rose-cut amethyst lenses first so frames & tracery flow cleanly around them.
+    # Seat the rose-cut stones first so the other ornaments can clear them.
     _build_focal_lenses(K, pod_surfs, fwd_surf, yp, guard)
-    # 2. Complete multi-order cathedral stained-glass tracery over EVERY real gw_mosaic window on both pods!
-    _build_cathedral_windows(K, pod_objs, pod_surfs, yp, guard)
-    # 3. Sculpted blown-pearl & silver convergence cusp clasps, observatory arch, and cane-aligned tulip crowns.
+    # Each pod turns around its own centre, including the inside of the cleft.
+    for side, pod in pod_objs.items():
+        apply_ribbons(K, pod, centre_y=side * yp)
+    # Sculpted blown-pearl & silver convergence cusp clasps, bridge edges and cane-aligned tulip crowns.
     _build_cusp_clasps(K, pod_surfs, yp, guard)
-    _build_bridge_observatory_arch(K, aft_surf, fwd_surf, bridges)
+    _build_bridge_edges(K, aft_surf, fwd_surf, bridges)
     _build_bow_stern_cuffs(K, pod_surfs, yp, guard)
 
-    K.change(
-        'Jeweler-grade Glasswrights 3D trim (v3): 100% real-mesh gw_mosaic coverage with precision beaded silver '
-        'outer bezel frames, multi-order Art-Nouveau / Gothic vesica-piscis arches, secondary lancet foil mullions, '
-        'sculpted silver rosette junction medallions and open-work rose rings, blown-pearl cusp clasps, symmetric '
-        'rose-cut amethyst focal lenses, soaring cathedral observatory arch, and cane-aligned bow/stern tulip crowns',
-        'Issue 2916 R2 v3: complete stained-glass tracery over every mosaic band with zero missing patches (R192, R196, R337).',
-    )
     return [o for o in K.coll.objects if o.get('gw_trim')]
 
 
-def apply_ribbons(K, core, keep_out=None):
+def apply_ribbons(K, core, keep_out=None, *, centre_y=0.):
     """Lay continuous lead coordinates on the original, undivided glass.
 
     Carry phase on corners so the wrap is an integral number of diamonds.
     The two diagonals share one field across ribbons, vents and break lines.
     """
     me = core.data
-    pitch = K.length / (19 if K.code == 'ithar_GV2' else 36)
-    turns = {'ithar_GA1': 22, 'ithar_CD5': 21, 'ithar_GV2': 9, 'ithar_GL1': 15, 'ithar_GS1': 16}[K.code]
+    pitch = K.length / (19 if K.code in ('ithar_GV2', 'ithar_GW4') else 36)
+    turns = {'ithar_GA1': 22, 'ithar_CD5': 21, 'ithar_GV2': 9, 'ithar_GL1': 15, 'ithar_GS1': 16,
+             'ithar_GP1': 14, 'ithar_GW4': 22}[K.code]
     def field(name, data, domain='POINT'):
         attr = me.attributes.get(name) or me.attributes.new(name, 'FLOAT', domain)
         attr.data.foreach_set('value', np.asarray(data, dtype=np.float32))
@@ -1761,7 +872,7 @@ def apply_ribbons(K, core, keep_out=None):
     field('gw_blown', np.ones(len(me.vertices)))
     field('gw_lattice', [float(not keep_out or not keep_out(v.co)) for v in me.vertices])
     field('gw_along_cell', [v.co.x / pitch for v in me.vertices])
-    angle = [math.atan2(v.co.z, v.co.y) for v in me.vertices]
+    angle = [math.atan2(v.co.z, v.co.y - centre_y) for v in me.vertices]
     phases = np.empty(len(me.loops))
     for face in me.polygons:
         a = angle[face.vertices[0]]
