@@ -331,6 +331,11 @@ work (0.10, issue 890). Set: Ryan (R291).
 Every playtest or look fix starts from a source-and-reach trace: what Ryan meant, the system cause, every other ship, faction,
 sound, effect and screen the same cause reaches (backlog ships and effects included), and the one shared place the fix goes
 (2.17). The issue body carries that trace before any build run. The independent reviewer checks the fix against the trace (R501).
+
+**One delivery owner through acceptance (issue 3991).** Keep one builder accountable across fix rounds. Reuse the
+builder's thread for round 2 when practical. Before the first PR push and every fix push, the builder runs the
+affected area's checks or self-test locally. Catch syntax errors before CI.
+
 **One reviewer per pull request, two rounds at most (R532).** By default, choose a different family from the builder.
 Board (Opus) for Codex and DeepSeek code, Neon for visuals, audio and effects, Codex Astra for Board-built code. Artoo's notes
 come on their own and are evidence. A second reviewer only for rules or save-format changes. After round 2 only blockers hold
@@ -338,6 +343,11 @@ the merge; everything else goes to a follow-up issue. No extra review jobs (no s
 opinion of an audit): an outside audit becomes one fix job with its list, and each research topic has one owner. Muse
 gives big finished work only optional feedback, above all for design, never on PR reviews (R541). Use the independent-audit
 checks for the work listed in 3.13.
+
+With `enforce_max_rounds`, `tools/pc/waiter_loop.ps1` stops for the Board (`escalate_max_rounds`) when distinct full `FIX FIRST` heads
+exceed `review.maxRounds` in `tools/pc/facts.json`. The same red `All checks` run raises `escalate_red_stale`
+after 15 minutes by default. `repin_fast_forward` is off by default. It requires proven strict ancestry, fresh
+green checks and, for live adoption, the full new pin in the expected executable job call.
 
 **Opus quota exception (SUPERSEDED by R577 on Dec 12 2026; formerly R574).** The Dec 11 to Dec 12 Opus-pause exception
 for same-family `gpt-6.3-astra` audits ended with the Dec 12 6:00 PM CT reset. Full cross-family PR review applies under

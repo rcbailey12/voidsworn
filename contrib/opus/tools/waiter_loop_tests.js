@@ -1216,46 +1216,66 @@ try {
     assert.match(events[0], ISO_UTC_LINE_RE);
   });
 
-  check('3984: re-pinned live adoption requires the full new pin and leaves stale wrappers untouched', async () => {
+  check('3984/3991: re-pinned live adoption requires the full new pin on the job call, never in rem', async () => {
     const fx = createFixture(tmpRoot, 'repin-live');
     const pin = 'a'.repeat(40);
     const head = 'b'.repeat(40);
     const branch = 'codex/repin-live';
     const stale = path.join(fx.queueDir, 'q_stale.bat');
     const matching = path.join(fx.queueDir, 'running', 'q_matching.bat');
+    const quoted = path.join(fx.queueDir, 'q_quoted.bat');
     const sameId = path.join(fx.queueDir, 'running', 'q_sameid.bat');
     const oldText = 'call test.bat ' + pin + '\r\n';
     const newText = 'call test.bat ' + head + '\r\n';
+    const quotedText = '@echo off\r\nrem previous ' + pin + '\r\nset "OJ_DEFER_RELAY=1"\r\n' +
+      'call "' + path.join(fx.board, 'test.bat') + '" ' + head + '\r\nexit /b %ERRORLEVEL%\r\n';
+    const held = {
+      provenance: 'rem rebuilt at ' + head + '\r\n' + oldText,
+      nopin: ':: ' + head + '\r\ncall test.bat\r\n',
+      wrongjob: 'call other.bat ' + head + '\r\n',
+      extra: oldText + newText,
+      near: 'call test.bat ' + head + 'f\r\n',
+      stale: oldText,
+    };
     fs.writeFileSync(path.join(fx.board, 'test.bat'), '@echo off\r\n');
-    fs.writeFileSync(stale, oldText);
+    for (const [id, text] of Object.entries(held)) {
+      fs.writeFileSync(path.join(fx.queueDir, 'q_' + id + '.bat'), text);
+    }
     fs.writeFileSync(matching, newText);
+    fs.writeFileSync(quoted, quotedText);
     fx.updateState(s => {
       s.branches[branch] = head;
       s.comparisons = { [pin + '...' + head]: { status: 'ahead', behind_by: 0 } };
     });
-    await registerWaiters(fx, ['stale', 'matching', 'sameid'].map(id => ({
+    await registerWaiters(fx, [...Object.keys(held), 'matching', 'quoted', 'sameid'].map(id => ({
       id, pin, branch, repin_fast_forward: true,
-      queue: { bat_name: 'q_' + id + '.bat', bat_local_path: 'board/test.bat', bat_args: '{pin}' },
+      queue: { bat_name: 'q_' + id + '.bat', bat_local_path: 'board/test.bat', bat_args: id === 'nopin' ? '' : '{pin}' },
     })));
     for (const w of Object.values(await tickAt(fx, '10:00:00'))) {
       assert.equal(w.pin, head);
       assert.equal(w.state, 'waiting_checks');
     }
-    // Recovery must not bypass the guard, even with the right waiter ID and a 41-hex near match.
-    const staleIdText = 'set "PC_WAITER_ID=sameid"\r\n' + oldText + 'rem ' + head + 'f\r\n';
+    // Recovery must not bypass the guard, even with the right waiter ID and a full pin in a comment.
+    const staleIdText = 'set "PC_WAITER_ID=sameid"\r\n' + held.provenance;
     fs.writeFileSync(sameId, staleIdText);
     fx.updateState(s => { s.checkRuns[head] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }]; });
     const live = await tickAt(fx, '10:01:00');
-    for (const w of [live.stale, live.sameid]) {
+    for (const id of [...Object.keys(held), 'sameid']) {
+      const w = live[id];
       assert.equal(w.state, 'waiting_deps', w.id);
       assert.equal(w.queue.adopted_existing, false);
       assert.equal(w.queue.queued_utc, '');
     }
-    assert.equal(fs.readFileSync(stale, 'utf8'), oldText);
+    for (const [id, text] of Object.entries(held)) {
+      assert.equal(fs.readFileSync(path.join(fx.queueDir, 'q_' + id + '.bat'), 'utf8'), text, id);
+    }
     assert.equal(fs.readFileSync(sameId, 'utf8'), staleIdText);
     assert.equal(live.matching.state, 'queued');
     assert.equal(live.matching.queue.adopted_existing, true);
     assert.equal(fs.readFileSync(matching, 'utf8'), newText);
+    assert.equal(live.quoted.state, 'queued');
+    assert.equal(live.quoted.queue.adopted_existing, true);
+    assert.equal(fs.readFileSync(quoted, 'utf8'), quotedText);
 
     fs.renameSync(stale, path.join(fx.queueDir, 'done', 'q_stale.bat'));
     const fresh = (await tickAt(fx, '10:02:00')).stale;
