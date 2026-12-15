@@ -211,10 +211,25 @@ if (args[0] !== 'api' || !args[1]) {
   process.exit(2);
 }
 const endpoint = args[1];
-let m = /^repos\\/[^/]+\\/[^/]+\\/commits\\/([0-9a-f]{40})\\/check-runs/.exec(endpoint);
+// checkRuns lists newest first. Keep older runs in the response to catch any-green scans.
+const url = new URL(endpoint, 'https://fixture.invalid/');
+const runs = Object.entries(state.checkRuns).flatMap(([pin, rows]) => rows.map(r => ({ pin, ...r })));
+let m = url.pathname.match(/\\/actions\\/workflows\\/checks\\.yml\\/runs$/);
 if (m) {
-  const runs = state.checkRuns[m[1]] || [];
-  process.stdout.write(JSON.stringify({ total_count: runs.length, check_runs: runs }) + '\\n');
+  const pin = url.searchParams.get('head_sha');
+  const branch = url.searchParams.get('branch');
+  const workflow_runs = runs.filter(r => r.pin === pin).map(r => ({
+    id: runs.indexOf(r) + 1, run_attempt: r.attempt || 1,
+    head_sha: r.sha || pin, head_branch: r.branch || branch, status: r.status, conclusion: r.conclusion,
+  }));
+  process.stdout.write(JSON.stringify({ workflow_runs }));
+  process.exit(0);
+}
+m = url.pathname.match(/\\/actions\\/runs\\/(\\d+)\\/attempts\\/(\\d+)\\/jobs$/);
+if (m && args.includes('--paginate') && args.includes('--slurp')) {
+  const r = runs[Number(m[1]) - 1];
+  if (!r || Number(m[2]) !== (r.attempt || 1)) process.exit(2);
+  process.stdout.write(JSON.stringify([{ jobs: [] }, { jobs: [{ ...r, head_sha: r.jobSha || r.pin }] }]));
   process.exit(0);
 }
 m = /^repos\\/[^/]+\\/[^/]+\\/pulls\\/(\\d+)$/.exec(endpoint);
@@ -1087,6 +1102,38 @@ try {
     assert.match(pr.stdout || '', /^PSVER=\d+\.\d+/m, `PowerShell engine (${PS_EXE}) must be available`);
   });
 
+  check('only the newest checks.yml run and its latest All checks attempt on the pinned head can pass', async () => {
+    const fx = createFixture(tmpRoot, 'latest-checks');
+    const green = { name: 'All checks', status: 'completed', conclusion: 'success' };
+    const red = { ...green, conclusion: 'failure' };
+    const cases = {
+      failed: [red, green],
+      pending: [{ ...green, status: 'in_progress', conclusion: null }, green],
+      cancelled: [{ ...green, conclusion: 'cancelled' }, green],
+      recovered: [{ ...green, attempt: 3, branch: 'codex/recovered' }, red],
+      wrong_head: [{ ...green, sha: 'f'.repeat(40) }],
+      wrong_job: [{ ...green, jobSha: 'f'.repeat(40) }],
+      wrong_name: [{ ...green, name: 'Other All checks' }],
+    };
+    const paths = Object.entries(cases).map(([id, runs], i) => {
+      const pin = String(i + 1).repeat(40);
+      const branch = 'codex/' + id;
+      fx.updateState(s => { s.branches[branch] = pin; s.checkRuns[pin] = runs; });
+      const spec = path.join(fx.dir, id + '.json');
+      fs.writeFileSync(spec, JSON.stringify({ id, pin, branch, deps: { queue_done: ['q_hold.bat'] },
+        queue: { bat_name: 'q_' + id + '.bat' } }));
+      return spec;
+    });
+    const add = await fx.addSpecsBatch(paths);
+    assert.equal(add.status, 0, add.out);
+    const tick = await fx.runWaiter(['-Once']);
+    assert.equal(tick.status, 0, tick.out);
+    const states = new Map(fx.readRegistry().waiters.map(w => [w.id, w.state]));
+    for (const id of Object.keys(cases)) {
+      assert.equal(states.get(id), id === 'recovered' ? 'waiting_deps' : 'waiting_checks', id + ': ' + tick.out);
+    }
+  });
+
   // ------------------------------------------------------------------ 2. Full happy path + Neon look
   check('full happy path: waiting_checks -> waiting_deps -> queued (CRLF) -> relaying (ls-remote verified) -> Neon look -> done', async () => {
     const fx = createFixture(tmpRoot, 'happy-path', { usePs1Relay: true });
@@ -1188,6 +1235,16 @@ try {
     assert.equal(r.status, 0, r.out);
     assert.equal(fx.readRegistry().waiters[0].state, 'waiting_deps');
     assert.ok(fx.readEvents().some(l => ISO_UTC_LINE_RE.test(l) && l.includes('holding') && l.includes('35.0 GB free')), fx.readEvents().join('\n'));
+
+    // A rerun turned red during the disk hold. Do not expose a bat or record dispatch intent.
+    fx.updateState(s => s.checkRuns[pin].unshift({ name: 'All checks', status: 'completed', conclusion: 'failure' }));
+    r = await fx.runWaiter(['-Once'], { PC_WAITER_FAKE_FREE_GB: '100' });
+    assert.equal(r.status, 0, r.out);
+    const held = fx.readRegistry().waiters[0];
+    assert.equal(held.state, 'waiting_deps', r.out);
+    assert.ok(!held.queue.dispatch_intended);
+    assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_gpu3517r1_test_11111111.bat')), false);
+    fx.updateState(s => s.checkRuns[pin].unshift({ name: 'All checks', status: 'completed', conclusion: 'success' }));
 
     // Disk >= 42 GB -> queues CRLF bat and transitions to queued
     r = await fx.runWaiter(['-Once'], { PC_WAITER_FAKE_FREE_GB: '100' });
