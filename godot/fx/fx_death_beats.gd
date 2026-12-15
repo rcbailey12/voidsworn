@@ -789,10 +789,12 @@ static func _embers(fx, s, nodes: Array, T: float) -> void:
 			var sites := face_sites(nd)
 			if sites.is_empty(): return
 			var dt := since_split(fx, s)
-			var k := late(dt)
 			var count := release_count(3, dt)
 			var L: float = s.hull.L
 			for c in count:
+				# Issue 3887 (R2): each staggered spray reads the heat at its own birth, so a later one is never hotter
+				# than the curve allows at the moment it appears
+				var k := late(dt + 0.03 * c)
 				var p: Vector3 = sites[(slot + c) % sites.size()]
 				piece(fx, null, "ember_tick", EMBER_KIND, p, face_normal(nd, p), fx.now + 0.03 * c, L * 0.15 * (0.5 + 0.5 * k),
 					0.5 * (0.6 + 0.4 * k), fx.spark_colour(s.faction, fx.SparkRole.DEATH), 1.5 * k, Vector3.ZERO, 1.0,

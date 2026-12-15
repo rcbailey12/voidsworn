@@ -280,14 +280,19 @@ static func arc(fx, s, a: Vector3, b: Vector3) -> MeshInstance3D:
 	var flip := _r(a, 14, 0.0, 1.0) > 0.5
 	var pic := arc_card(fx, null, (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 1.65, false, null, 1.0,
 		_seen(fx, d), PI if _r(a, 9, 0.0, 1.0) > 0.5 else 0.0, v, flip)
-	fork(fx, s, a, b, v)
+	var branch := fork(fx, s, a, b, v)
+	# Issue 3887 (R2): the fork rides its busbar. pin() takes it along, so a pinned busbar moves its fork with the pieces
+	# and retires it on the same frame, never leaving it floating where the gap was.
+	if is_instance_valid(pic) and is_instance_valid(branch):
+		pic.set_meta("meridian_fork", branch)
 	return pic
 
 
 ## A fork off one busbar arc: a short, dim tapered branch anchored tight along the parent path (never jutting into void).
-static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
+## Returns its card (null when none is drawn); its place on the parent path is kept on it for pin().
+static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> MeshInstance3D:
 	var d := a.distance_to(b)
-	if d < 1e-3 or fx.quality == "low": return
+	if d < 1e-3 or fx.quality == "low": return null
 	var dir := (b - a) / d
 	var side := dir.cross(Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT).normalized()
 	side = side.rotated(dir, _r(a, 1, 0.0, TAU))
@@ -297,12 +302,17 @@ static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
 	if s != null and s.hull != null:
 		max_len = minf(max_len, maxf(float(s.hull.W) * 0.26, 0.15))
 	var flen := minf(d * _r(a + b, 3, 0.16, 0.26), max_len)
-	if flen < 1e-3: return
+	if flen < 1e-3: return null
 	var e: Vector3 = o + (dir * 0.92 + side * 0.32).normalized() * flen
 	var fd := e - o
 	var fv := parent_v + 1 + int(_r(a + b, 15, 0.0, 2.999))
-	arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.020, fd.length() / ARC_REACH, 0.72, false, null, 0.52,
+	var pic := arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.020, fd.length() / ARC_REACH, 0.72, false, null, 0.52,
 		_seen(fx, fd), 0.0, fv, _r(b, 16, 0.0, 1.0) > 0.5)
+	if is_instance_valid(pic):
+		pic.set_meta("fork_frac", o_frac)
+		pic.set_meta("fork_dir", dir)
+		pic.set_meta("fork_span", fd)
+	return pic
 
 
 # ---------------------------------------------------------------- live sockets (issue 3887)
@@ -317,8 +327,37 @@ static func pin(fx, pic: MeshInstance3D, a: Node3D, p: Vector3, b: Node3D, q: Ve
 		on_break := Callable()) -> void:
 	if not is_instance_valid(pic) or not is_instance_valid(a) or not is_instance_valid(b): return
 	var links: Array = fx.dstate.get_or_add("death_links", [])
+	var kids: Array = []
+	var branch: Variant = pic.get_meta("meridian_fork") if pic.has_meta("meridian_fork") else null
+	if branch is MeshInstance3D and is_instance_valid(branch):
+		kids.append({"pic": weakref(branch), "gen": int(branch.get_meta("pic_gen", -1)),
+			"frac": float(branch.get_meta("fork_frac", 0.35)), "dir": branch.get_meta("fork_dir", Vector3.RIGHT),
+			"span": branch.get_meta("fork_span", Vector3.ZERO)})
 	links.append({"pic": weakref(pic), "gen": int(pic.get_meta("pic_gen", -1)), "a": weakref(a), "b": weakref(b),
-		"p": a.to_local(p), "q": b.to_local(q), "cap": cap, "cable": cable, "on_break": on_break})
+		"p": a.to_local(p), "q": b.to_local(q), "cap": cap, "cable": cable, "on_break": on_break, "kids": kids})
+
+
+# Retire a pinned card's riders (a busbar's fork) with it. Each is gen-guarded, so a rider already back in the pool stays.
+static func _free_kids(fx, link: Dictionary) -> void:
+	for kid: Dictionary in link.get("kids", []):
+		fx.free_picture(kid["pic"], int(kid["gen"]))
+
+
+# Re-seat a pinned card's riders on its new path: each keeps its share along the path and its offset, turned as the
+# path turns, so a fork stays on its busbar as the pieces drift and roll.
+static func _seat_kids(link: Dictionary, p: Vector3, d: Vector3) -> void:
+	var dn := d.normalized()
+	for kid: Dictionary in link.get("kids", []):
+		var pic := (kid["pic"] as WeakRef).get_ref() as MeshInstance3D
+		if not is_instance_valid(pic) or int(pic.get_meta("pic_gen", -1)) != int(kid["gen"]) \
+				or not bool(pic.get_meta("pic_live", true)):
+			continue
+		var d0 := (kid["dir"] as Vector3).normalized()
+		var turn := Quaternion(d0, dn) if d0.dot(dn) > -0.999 else Quaternion(Vector3.UP, PI)
+		var span: Vector3 = turn * (kid["span"] as Vector3)
+		var o := p + d * float(kid["frac"])
+		pic.global_position = o + span * 0.5
+		(pic.material_override as ShaderMaterial).set_shader_parameter("tear_normal", span.normalized())
 
 
 # One card riding one piece: its world centre `p` and +Y `axis` are kept in the piece's frame.
@@ -336,6 +375,7 @@ static func update_links(fx) -> void:
 		var pic := (link["pic"] as WeakRef).get_ref() as MeshInstance3D
 		if not is_instance_valid(pic) or int(pic.get_meta("pic_gen", -1)) != int(link["gen"]) \
 				or not bool(pic.get_meta("pic_live", true)):
+			_free_kids(fx, link)
 			links.remove_at(i)
 			continue
 		var a := (link["a"] as WeakRef).get_ref() as Node3D
@@ -354,11 +394,13 @@ static func update_links(fx) -> void:
 		var d := (b.to_global(link["q"]) - p) if whole else Vector3.ZERO
 		if not whole or d.length() > float(link["cap"]) or d.length() < 1e-4:
 			fx.free_picture(link["pic"], int(link["gen"]))
+			_free_kids(fx, link)
 			links.remove_at(i)
 			var cb: Callable = link.get("on_break", Callable())
 			if cb.is_valid(): cb.call()
 			continue
 		pic.global_position = p + d * 0.5
+		_seat_kids(link, p, d)
 		if link["cable"]:
 			mat.set_shader_parameter("span", d)
 		else:

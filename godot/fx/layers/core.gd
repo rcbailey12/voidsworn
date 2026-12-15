@@ -490,8 +490,11 @@ static func sunward_split_growth(tier: String) -> float:
 static var wreck_secondary_hot := false
 
 
+# Issue 3887 (R2): a wreck secondary passes the wreck's heat. `pale` (under half heat) books no flash; `cooling` dims the
+# card's glow (afterglow) and the light smoothly; `floor_px` holds the drawn card at the secondary's own size, never
+# under the playbook's 75 px floor (the old beat clamp drew a cruiser's smallest card at 140 x 1.95 x 0.24 = 65.5 px).
 static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain: float, tint: Color,
-		tell: bool, anchor: Node3D = null, seam_index := -1) -> bool:
+		tell: bool, anchor: Node3D = null, seam_index := -1, pale := false, cooling := 1.0, floor_px := 0.0) -> bool:
 	var size := sunward_scale(tier, s.flagship, chain)
 	var width := size.x * DEATH.STAGING_UNITS_PER_PIXEL
 	if tell:
@@ -499,19 +502,22 @@ static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: Stri
 	var role := "tell_seam_pop" if tell else "seam_secondary"
 	var dur := 0.24 if tell else minf(size.y, 0.56)
 	var beat := clampf(chain * (0.72 if tell else 0.85), 0.24, 0.72)
-	var bright := sunward_flash_ok(fx, p, size.x, dur if tell else size.z, false, width)
+	var bright := not pale and sunward_flash_ok(fx, p, size.x, dur if tell else size.z, false, width)
 	var hot_fire := bright and (tell or wreck_secondary_hot)
 	var flash_life := size.z if bright else (0.24 if tell else 0.48)
 	var mi := DEATH_VFX.emit_sunward_seam_blast(fx, s, p, n, fx.now, tier, beat, not hot_fire, frame,
-		anchor, role, seam_index, dur)
+		anchor, role, seam_index, dur, floor_px, cooling)
 	if mi == null:
 		return false
 	if tell and fx.quality != "low":
 		PILOT.draw(fx, PILOT.HIT, "sparks", p, n, fx.now, width, 0.20, 0.85, 0.0, not bright, s,
 			null, Vector3.ZERO, frame, true, true)
-	var power := (1.8 if bright else 0.85) if tell else (7.0 if hot_fire else 2.0)
+	var base := (1.8 if bright else 0.85) if tell else (7.0 if hot_fire else 2.0)
+	var power := base * clampf(cooling, 0.0, 1.0)
 	fx.light(p, fx.now, flash_life, power, tint, 0 if hot_fire or (tell and bright) else 3,
 		DEATH.CORE_LIGHT_REACH[tier] * chain, bright)
+	if not tell and s.has_meta("death_secondary_lights"):
+		(s.get_meta("death_secondary_lights") as Array).append([fx.now, power, base])
 	return true
 
 
@@ -534,7 +540,7 @@ static func death_pixels(tier: String) -> float:
 # clear the largest heavy-hit floor, even when the beat uses the calm lane.
 static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 		soft: bool, frame = null, beat := 1.0, duration := DEATH_LIFE, faction := LOOK.FALLBACK,
-		station := false, anchor: Node3D = null, cooling := 1.0) -> void:
+		station := false, anchor: Node3D = null, cooling := 1.0, floor_px := 0.0) -> void:
 	if not station and (src.faction if src != null else faction) == "chorus": return  # Tissue ruptures, it does not burn.
 	var scale := float(DEATH_SCALE[tier]) * beat
 	var px := death_pixels(tier) * beat
@@ -545,7 +551,7 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 		if dv is Vector3:
 			vel = dv * 0.5
 	hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
-		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, anchor, station, cooling)
+		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, anchor, station, cooling, floor_px)
 
 
 # The authored fire/energy body of a staged hit (torpedo, shell) or death core: same pool name
@@ -553,7 +559,7 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: float, body_px: float, soft: bool, power: float,
 		_contact: Color, energy: bool, flash_px := 0.0, frame = null, hit_profile := "",
 		death_scale := 0.0, velocity := Vector3.ZERO, fallback_faction := LOOK.FALLBACK, death_tier := "", death_beat := 0.0,
-		anchor: Node3D = null, station := false, cooling := 1.0) -> void:
+		anchor: Node3D = null, station := false, cooling := 1.0, floor_px := 0.0) -> void:
 	var faction: String = src.faction if src != null else fallback_faction
 	var is_death := death_scale > 0.0
 	# Issue 3303 run 2: station falls always burn in warm industrial FLAME mode regardless of holder faction.
@@ -574,6 +580,13 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	var hull_cap := 0.0
 	if src != null and is_death:
 		hull_cap = float(src.hull.L) * DEATH_BODY_MAX_L * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0)
+		# Issue 3887 (R2): a wreck secondary's hull cap never pulls its card under the playbook's 75 px floor
+		if floor_px > 0.0:
+			var floor_world := floor_px * DEATH.STAGING_UNITS_PER_PIXEL
+			hull_cap = maxf(hull_cap, floor_world)
+			world = maxf(world, minf(floor_world, body_px * DEATH.STAGING_UNITS_PER_PIXEL))
+			if src.has_meta("death_secondary_cards"):
+				(src.get_meta("death_secondary_cards") as Array).append([at, body_px, world, hull_cap, cooling])
 	elif station and is_death:
 		var st_cap := 22.0 * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0)
 		world = minf(world, st_cap)

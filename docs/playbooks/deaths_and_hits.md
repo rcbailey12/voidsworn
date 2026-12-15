@@ -426,17 +426,21 @@ Ryan's late-aftermath rules (Dec 9 2026, issue 3376 item 6) hold for every facti
    `BEATS.late(dt)`: full to 0.35 s, then halving every 1.6 s, never below 0.18; `BEATS.release_count` takes counts down
    the same curve (a Sunward ember tick lets out three sprays at full heat, one once cool). It scales ember ticks,
    afterlife embers, Chorus twitches, Hullbreaker cook-offs (the second always calm), Meridian face pops (calm from the
-   fourth) and split vents that open late (a delayed joint's gas, and a Glasswright pane's light, vent cooler and never
-   book a bright flash). Secondary blasts keep Pick A's count and 75 px floor; above it their size follows the curve and
-   never exceeds the secondary before it, they go pale (no counted flash) under half heat, and their glow and light dim
-   smoothly with the same heat (the core shader's `afterglow`).
+   fourth) and split vents that open late (`split_vent_heat`: the same curve read from the joint's delay after the core,
+   with no second grace, so a delayed joint's gas and a Glasswright pane's light vent cooler and a cool one never books a
+   bright flash). Secondary blasts keep Pick A's count and 75 px floor; above it their size follows the curve and never
+   exceeds the secondary before it, they go pale (no counted flash) under half heat, and their glow and light dim
+   smoothly with the same heat (the core shader's `afterglow`). Sunward seam secondaries take the same pale and cooling
+   path, and the card every secondary actually draws holds the 75 px floor at the battle camera (`SECONDARY_FLOOR_PX`:
+   the hull cap never pulls it under).
 3. **No loose ends.** Every late piece starts on a real site of a piece: its face sites (`face_sites`, six per breaking
    non-organic piece, none rather than the centre when no cut edge was kept), its tear site or its centre. Snap sparks fly
    from both faces, never from mid-gap, and the Chorus rupture and its fallback vents sit on the torn faces' own sockets,
    alternating between the two.
 
 **Live sockets.** A card that spans two drifting pieces (a tether loom, the Hegemony busbar arc, a Meridian late tick) is
-pinned to one real socket on each (`meridian.gd pin`), and a card on one piece (a late spark or ember spray, an arc tree)
+pinned to one real socket on each (`meridian.gd pin`; the busbar's delayed fork rides it, re-seated on its path and
+retired with it), and a card on one piece (a late spark or ember spray, an arc tree)
 follows that piece (`follow`); `fx_death.update` re-seats them every frame (`update_links`), so both ends ride their pieces
 as they drift and roll. A pinned card whose sockets part past its cap is retired that frame. `tear_n` is each piece's torn
 face normal on the board plane, looking back toward the break: late sprays are thrown along it, and Meridian's face pops

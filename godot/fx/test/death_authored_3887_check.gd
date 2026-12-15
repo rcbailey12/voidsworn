@@ -12,13 +12,15 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 #      step down in power, size and count and ride their pieces; the secondaries never grow, keep the 75 px floor, go calm
 #      under half heat and their light dims with the heat; the Hullbreaker tether's looms stay under the cable cap and it
 #      snaps; the cook-offs step down; the Meridian face pops step down and go calm and its late ticks keep the gap cap;
-#      the Eclipse implosion is Pick A's ten converging motes on the baked glow; a late Glasswright pane vents cooler
+#      the Eclipse implosion is Pick A's ten converging motes on the baked glow; every secondary books a dimming light and
+#      draws its card at 75 px or more
+#   2b. a Glasswright hull forced to a late snap vents its held joint under full heat (one BEATS.late curve)
 #   3. the Hullbreaker tether on stand-in pieces: looms seated on real face sites inside 0.55 W, re-seated on both moving
 #      sockets every frame; the planned snap sparks from the real sockets; ANY cable whose sockets part past the cap snaps
 #      the whole tether on that frame, once and for good (no re-attach when the pieces swing back); a joint too wide at
 #      the first strike never draws a strand; the strikes spend exactly the old ribbons' and snap streaks' draws
 #   4. arcs: a non-Meridian strike crosses only inside the gap cap on real sites (else swapped, else one face), spends the
-#      old ribbon's and contact pop's two draws, its trees ride their own pieces; the Hegemony busbar and the Meridian late
+#      old ribbon's and contact pop's two draws, its trees ride their own pieces; the Hegemony busbar (its fork with it) and the Meridian late
 #      ticks are pinned to both moving sockets and retired past the cap; late ticks thin and dim; a sparse face omits an
 #      overlong bolt while keeping issue 3139's fallback
 #   5. pooled cards: a cooled core body never leaves its afterglow on the next take of the pool
@@ -56,6 +58,7 @@ func _run() -> void:
 	await _tether()
 	await _arcs()
 	await _ticks()
+	await _delayed_pane()
 	await _pools()
 	print("DEATH_AUTHORED_3887 failures=%d" % failures)
 	quit(1 if failures else 0)
@@ -172,6 +175,7 @@ func _full_death(fac: String) -> void:
 	fx.dstate["death_pieces"] = []
 	s.set_meta("death_vent_heat", [])
 	s.set_meta("death_secondary_lights", [])
+	s.set_meta("death_secondary_cards", [])
 	var stk0: int = fx.pools["stk"].emitted
 	fx.death(sid, "blast")
 	for i in 12 * 60:
@@ -198,9 +202,13 @@ func _full_death(fac: String) -> void:
 		seq.sort_custom(func(x, y): return float(x["at"]) < float(y["at"]))
 		var down := true
 		for i in range(1, seq.size()):
-			if float(seq[i]["power"]) > float(seq[i - 1]["power"]) + EPS or float(seq[i]["size"]) > float(seq[i - 1]["size"]) + EPS \
-					or int(seq[i].get("count", 1)) > int(seq[i - 1].get("count", 1)):
+			if float(seq[i]["power"]) > float(seq[i - 1]["power"]) + EPS or float(seq[i]["size"]) > float(seq[i - 1]["size"]) + EPS:
 				down = false
+		# the release count steps down tick by tick (a tick's staggered sprays may interleave with the next tick's)
+		var by_tick: Array = seq.duplicate()
+		by_tick.sort_custom(func(x, y): return float(x.get("dt", 0.0)) < float(y.get("dt", 0.0)))
+		for i in range(1, by_tick.size()):
+			if int(by_tick[i].get("count", 1)) > int(by_tick[i - 1].get("count", 1)): down = false
 		var under := seq.all(func(r): return float(r["power"]) <= 1.5 * BEATS.late(float(r["at"]) - split) + EPS)
 		check(down and under, "%s: %s steps down with the wreck's heat (%d)" % [fac, role, seq.size()])
 	if fac == "voidsworn":
@@ -218,11 +226,25 @@ func _full_death(fac: String) -> void:
 		if i > 0 and float(e[0]) < float(secs[i - 1][0]) - EPS: secs_ok = false
 	check(secs_ok, "%s: the secondaries never grow, keep the 75 px floor and go calm under half heat (%s)" % [fac,
 		str(secs.map(func(e): return snappedf(float(e[1]), 0.1)))])
+	# R2: every secondary books its light, Sunward included (no empty log), each at its base power times the wreck's heat
 	var lights: Array = s.get_meta("death_secondary_lights", [])
-	var dim := true
-	for i in lights.size():
-		if float(lights[i][1]) >= 5.0 or (i > 0 and float(lights[i][1]) > float(lights[i - 1][1]) + EPS): dim = false
-	check(dim, "%s: a cooled secondary's light dims with the heat, never back up (%d)" % [fac, lights.size()])
+	# (the Chorus timeline schedules no wreck secondary: tissue ruptures, it does not burn, so both its logs stay empty)
+	var dim := (secs.is_empty() == (fac == "chorus")) and lights.size() == secs.size()
+	for i in mini(lights.size(), secs.size()):
+		var heat_i := float(secs[i][3])
+		if absf(float(lights[i][1]) - float(lights[i][2]) * heat_i) > EPS: dim = false
+		if heat_i < 1.0 - EPS and float(lights[i][1]) >= float(lights[i][2]): dim = false
+		if i > 0 and float(lights[i][1]) > float(lights[i - 1][1]) + EPS: dim = false
+	check(dim, "%s: every secondary's light dims with the heat, never back up (%d lights, %d secondaries: %s)" % [fac,
+		lights.size(), secs.size(), str(lights.map(func(e): return snappedf(float(e[1]), 0.01)))])
+	# R2: the card each secondary actually draws holds the 75 px floor at the battle camera, after the hull cap
+	var cards: Array = s.get_meta("death_secondary_cards", [])
+	var drawn: Array = cards.map(func(e): return _drawn_px(e))
+	check((fac == "chorus" or cards.size() == secs.size()) and drawn.all(func(v): return float(v) >= DEATH.SECONDARY_FLOOR_PX - EPS)
+		and (fac == "chorus" or not cards.is_empty()),
+		"%s: every secondary's drawn card keeps the 75 px floor (%s)" % [fac, str(drawn.map(func(v): return snappedf(float(v), 0.1)))])
+	check(cards.all(func(e): return absf(float(e[4]) - BEATS.late(float(e[0]) - split)) < 0.02),
+		"%s: each secondary card dims with the wreck's heat" % fac)
 	if fac == "corsair":
 		var cook: Array = s.get_meta("death_cookoffs", [])
 		check(cook.size() == 2 and float(cook[1][1]) < float(cook[0][1]) and bool(cook[1][2]),
@@ -251,7 +273,8 @@ func _full_death(fac: String) -> void:
 			"deathless: the implosion is Pick A's ten motes on the baked glow, a quarter length out (%d)" % imp.size())
 	if fac == "ithar":
 		var vents: Array = s.get_meta("death_vent_heat", [])
-		check(vents.all(func(e): return float(e[2]) <= 2.2 * float(e[1]) + EPS), "ithar: each pane's light vent cools with its delay (%d)" % vents.size())
+		check(vents.all(func(e): return float(e[1]) <= 1.0 + EPS and float(e[2]) <= 2.2 * float(e[1]) + EPS),
+			"ithar: each pane's light vent is no brighter than its heat allows (%d)" % vents.size())
 	world.queue_free()
 	await process_frame
 
@@ -286,6 +309,14 @@ func _on_site(nd: Node3D, p: Vector3) -> bool:
 	for q in BEATS.face_sites(nd):
 		if q.distance_to(p) < EPS: return true
 	return false
+
+
+# A secondary card's size at the battle camera: its extent or pixel floor, whichever is larger, under its hull cap.
+func _drawn_px(e: Array) -> float:
+	var upp: float = DEATH.STAGING_UNITS_PER_PIXEL
+	var size := maxf(float(e[2]), float(e[1]) * upp)
+	if float(e[3]) > 0.0: size = minf(size, float(e[3]))
+	return size / upp
 
 
 func _mote_ok(r: Dictionary, L: float) -> bool:
@@ -454,7 +485,10 @@ func _arcs() -> void:
 			check(links.size() == 1, "hegemony arc: the busbar is pinned to both sockets (%d)" % links.size())
 			if links.size() == 1:
 				var link: Dictionary = links[0]
+				var kids: Array = link.get("kids", [])
+				check(kids.size() == 1, "hegemony arc: the busbar's delayed fork is pinned with it (%d)" % kids.size())
 				(close[1] as Node3D).position += Vector3(0.2, 0.1, 0.1)
+				(close[1] as Node3D).rotate_y(0.15)
 				MERIDIAN.update_links(fx)
 				var p: Vector3 = (close[0] as Node3D).to_global(link["p"])
 				var q: Vector3 = (close[1] as Node3D).to_global(link["q"])
@@ -463,11 +497,25 @@ func _arcs() -> void:
 				check(card.global_position.is_equal_approx((p + q) * 0.5) and mat.get_shader_parameter("atlas") is Texture2D
 					and is_equal_approx(float(mat.get_shader_parameter("extent")) * MERIDIAN.ARC_REACH, p.distance_to(q)),
 					"hegemony arc: the baked busbar spans its moving sockets")
+				if kids.size() == 1:
+					var fork := (kids[0]["pic"] as WeakRef).get_ref() as MeshInstance3D
+					var span: Vector3 = kids[0]["span"]
+					var root: Vector3 = p + (q - p) * float(kids[0]["frac"])
+					var fdir: Vector3 = (fork.material_override as ShaderMaterial).get_shader_parameter("tear_normal")
+					check(fork.global_position.distance_to(root + fdir * span.length() * 0.5) < EPS
+						and fdir.dot((q - p).normalized()) > 0.85,
+						"hegemony arc: the fork moves with its busbar, rooted on the re-seated path and turned with it")
 				var home: Vector3 = (close[1] as Node3D).position
 				(close[1] as Node3D).position += Vector3(cap * 2.0, 0, 0)
 				MERIDIAN.update_links(fx)
 				check(not bool(card.get_meta("pic_live", false)) or int(card.get_meta("pic_gen")) != int(link["gen"]),
 					"hegemony arc: a busbar whose pieces part past the cap is retired that frame")
+				var left := 0
+				for kid: Dictionary in kids:
+					var f := (kid["pic"] as WeakRef).get_ref() as MeshInstance3D
+					if is_instance_valid(f) and bool(f.get_meta("pic_live", false)) and int(f.get_meta("pic_gen")) == int(kid["gen"]):
+						left += 1
+				check(left == 0, "hegemony arc: its fork is retired on the same frame, nothing left floating (%d)" % left)
 				(close[1] as Node3D).position = home
 		# a wide random pair with a close pair available: swapped for the nearest pair inside the cap
 		var far_a: Vector3 = BEATS.face_sites(close[0])[0]
@@ -538,6 +586,39 @@ func _ticks() -> void:
 	check(MERIDIAN._same_face_pair(sites, 0.5, 0.01, Vector3.ZERO, 1, 0, 1.5).is_empty()
 		and MERIDIAN._same_face_pair(sites, 0.5, 0.01, Vector3.ZERO, 1, 0).size() == 2,
 		"sparse faces omit a bolt longer than the hard ceiling, and keep issue 3139's fallback below it")
+	world.queue_free()
+	await process_frame
+
+
+# R2: a delayed split vent cools on the one BEATS.late curve (no second grace). A Glasswright hull forced to a late snap:
+# its held joint's light vents open 0.95 s after the split and must vent under full heat, dimmer than a full-heat pane.
+func _delayed_pane() -> void:
+	check(is_equal_approx(DEATH.split_vent_heat(0.95 - 0.28), BEATS.late(0.67)) and DEATH.split_vent_heat(0.95 - 0.28) < 1.0
+		and is_equal_approx(DEATH.split_vent_heat(0.15), 1.0),
+		"delayed vent: a late snap 0.95 s after a 0.28 s core vents at %.3f (the opening salvo keeps full heat)" % DEATH.split_vent_heat(0.67))
+	var wf := _world()
+	var world: Node3D = wf[0]
+	var fx = wf[1]
+	var sid := "v_ithar"
+	var s = _ship(fx, world, sid, "ithar")
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 60000:
+		fx.step(1.0 / 60.0)
+		await process_frame
+		if (s.get_meta("cut_job", {}) as Dictionary).get("built", false): break
+	s.set_meta("breakup_force", "late")
+	s.set_meta("death_vent_heat", [])
+	fx.death(sid, "blast")
+	for i in 4 * 60:
+		fx.step(1.0 / 60.0)
+		await process_frame
+	var vents: Array = s.get_meta("death_vent_heat", [])
+	var late_snap := str(s.get_meta("death_breakup", "")) == "late" and int(s.get_meta("death_glued_break", -1)) >= 0
+	var cooled: Array = vents.filter(func(e): return float(e[1]) < 1.0 - EPS)
+	check(late_snap and not cooled.is_empty() and cooled.all(func(e): return float(e[2]) < 2.2 - EPS)
+		and vents.all(func(e): return float(e[2]) <= 2.2 * float(e[1]) + EPS),
+		"delayed vent: the Glasswright late snap's panes vent under full heat, dimmer than the opening salvo (%s, %s)" % [str(s.get_meta("death_breakup", "")),
+		str(vents.map(func(e): return [snappedf(float(e[1]), 0.01), snappedf(float(e[2]), 0.01)]))])
 	world.queue_free()
 	await process_frame
 

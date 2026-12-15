@@ -9106,8 +9106,12 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	var tell := compact and staged_chain and not pale
 	var share := remap(clampf(px, 84.0, 128.0), 84.0, 128.0, 0.22, 0.30) if tell \
 		else remap(clampf(px, 76.0, 140.0), 76.0, 140.0, 0.25, 0.42)
+	# Issue 3887 (R2): a Sunward wreck secondary keeps the same cooling as every other faction's (pale books no flash, the
+	# card's glow and its light dim with the heat), and its drawn card holds the secondary's own size (75 to 100 px)
+	var secondary := not tell and not staged_chain
 	if compact and (tell or not staged_chain) and load("res://fx/layers/core.gd").sunward_chain_blast(fx, src, p, n, frame,
-			src.death_tier, share, tint, tell, anchor, seam_index):
+			src.death_tier, share, tint, tell, anchor, seam_index, pale if secondary else false,
+			cooling if secondary else 1.0, maxf(px, SECONDARY_FLOOR_PX) if secondary else 0.0):
 		if fx.quality != "low": _burn_split_sparks(fx, 5, 4)
 		return
 	if tell:
@@ -9117,7 +9121,7 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 	var core = load("res://fx/layers/core.gd")
 	var tier: String = src.death_tier
 	core.death_body(fx, src, p, n, fx.now, tier, soft, frame, px / core.death_pixels(tier), 0.27, src.faction, false, null,
-		cooling)
+		cooling, SECONDARY_FLOOR_PX if secondary else 0.0)
 	# issue 1077 (prototype): Ryan on pass 4B, "way too much smoke": a strained death's blasts keep one smaller puff
 	if not compact:
 		# Issue 3139: a Meridian pop is crisp, no gas clump; it still rolls the clump's draws (dry), so the shared and the
@@ -9129,13 +9133,19 @@ static func _blast_inner(fx, src, p: Vector3, n: Vector3, px: float, tint: Color
 		fx.light(p, fx.now, 0.13, 1.8, tint, 3, CORE_LIGHT_REACH[src.death_tier] * share)
 	else:
 		fx.light(p + n * 0.6, fx.now, 0.40 if soft else 0.25, 5.0 * cooling, tint, 0)
-		if src.has_meta("death_secondary_lights") and cooling < 1.0:
-			(src.get_meta("death_secondary_lights") as Array).append([fx.now, 5.0 * cooling])
+		if secondary and src.has_meta("death_secondary_lights"):
+			(src.get_meta("death_secondary_lights") as Array).append([fx.now, 5.0 * cooling, 5.0])
 	if fx.quality != "low":
 		_burn_split_sparks(fx, 5, 4)  # life, cone, speed
 
 
 const CORE_VEIL_DELAY := 0.45
+
+
+# Issue 3887 (R2): how hot a split vent is when its joint opens `delay` seconds after the core: the one BEATS.late curve,
+# rounded to the authored delay (a Glasswright late snap at 0.95 s on a 0.28 s core vents at 0.87, not full heat).
+static func split_vent_heat(delay: float) -> float:
+	return BEATS.late(snappedf(maxf(delay, 0.0), 0.001))
 
 
 static func _sunward_tear(s) -> bool:
@@ -9229,11 +9239,12 @@ static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionar
 			if can_lead and not core_vent_queued:
 				offset = 0.0
 				core_vent_queued = true
-			# Issue 3887 (Ryan's Dec 9 rule 2): a joint that opens late vents cooler. The opening salvo (inside 0.8 s of the
-			# core) keeps full heat; a delayed or glued joint steps down with BEATS.late, read from the authored delay so
-			# frame rounding at a different replay clock never changes a plume.
+			# Issue 3887 (Ryan's Dec 9 rule 2): a joint that opens late vents cooler, on the one shared curve: BEATS.late of
+			# its delay after the core (full heat for the curve's own 0.35 s, so the opening salvo keeps it; R2 dropped a
+			# second 0.45 s grace that held a late snap hot to 0.80 s). Read from the authored delay so frame rounding at a
+			# different replay clock never changes a plume.
 			var at: float = fx.now + BREAKUP_SNAP_S if i == held else maxf(core_at, opens_at) + offset
-			var heat := BEATS.late(maxf(snappedf(at - core_at, 0.001) - SPLIT_VENT_HOT_S, 0.0))
+			var heat := split_vent_heat(at - core_at)
 			var vent := _vent_split_face.bind(fx, s, weakref(node), p, flow, length, r.randf(), thick, flash, heat)
 			if i == held:
 				if not bu.has("snap_gas"): bu["snap_gas"] = []
@@ -9727,6 +9738,8 @@ static func _piece_sites(h, seeds: PackedVector3Array, cen: Vector3, count: int,
 # keep off the breaks (this share of the length), so they go off on whole plating, and their card is capped (below).
 const SUNWARD_SITE_OFF_BREAK := 0.10
 const SUNWARD_SECONDARY_MAX_PX := 100.0
+# The playbook's floor for a wreck secondary's drawn size at the battle camera (issue 484); issue 3887 holds it on the card.
+const SECONDARY_FLOOR_PX := 75.0
 
 
 # The same on plain arrays, so the worker cut can do it ahead of the death (issue 484 profiling: 2.4 ms per big break on
@@ -11058,7 +11071,6 @@ const BREAKUP_HEX_REACH := 1.75  # rest radii: the farthest a planned piece's mi
 const SYNTH_YAW := 12.0         # degrees: how far an added breakup joint is turned off square
 const BREAKUP_MIN := 0.15       # of the length: the smallest piece a breakup may leave (0.2 left most real hulls in two)
 const BREAKUP_SNAP_S := 0.95    # seconds after the split: a late snap
-const SPLIT_VENT_HOT_S := 0.45  # issue 3887: a split vent this long after the core still vents at full heat
 const BREAKUP_K_LIN := STORY_DAMP + MAIN_BRAKE          # per second, how fast a planned piece's drift dies away
 const BREAKUP_K_ANG := (STORY_DAMP + MAIN_BRAKE) * 0.5  # ... and its turn
 const BREAKUP_WEIGHTS := {"cruiser": [0.35, 0.30, 0.35], "capital": [0.20, 0.40, 0.40]}   # two, three, late
