@@ -98,6 +98,32 @@ const iProf = main.findIndex(l => /^set "APPDATA=%P%\\profile\\Roaming"$/.test(l
 const iLocal = main.findIndex(l => /^set "LOCALAPPDATA=%P%\\profile\\Local"$/.test(l.s));
 const iFirstTmo = main.findIndex(l => /^call "%TMO%"/.test(l.s));
 assert(iProf >= 0 && iLocal >= 0 && iProf < iFirstTmo && iLocal < iFirstTmo, 'APPDATA and LOCALAPPDATA are redirected before the first step');
+// Issue 3994: run only the profile assignments. A child cmd stands in for gh.
+const profile = main.filter(l => /set "(GH_CONFIG_DIR|APPDATA|LOCALAPPDATA)=/i.test(l.s)).map(l => l.s);
+assert.deepStrictEqual(profile, [
+  'if not defined GH_CONFIG_DIR if defined APPDATA set "GH_CONFIG_DIR=%APPDATA%\\GitHub CLI"',
+  'set "APPDATA=%P%\\profile\\Roaming"',
+  'set "LOCALAPPDATA=%P%\\profile\\Local"',
+]);
+if (process.platform === 'win32') {
+  const P = 'C:\\test publish';
+  const APPDATA = 'C:\\original roaming';
+  for (const override of ['', 'C:\\custom config']) {
+    const probes = ['APPDATA', 'GH_CONFIG_DIR', 'LOCALAPPDATA'].map(name => 'cmd.exe /d /c set ' + name);
+    const child = spawnSync('cmd.exe', ['/d', '/q'], {
+      env: { SystemRoot: process.env.SystemRoot, PROMPT: '$_', P, APPDATA, LOCALAPPDATA: 'C:\\original local', GH_CONFIG_DIR: override },
+      input: [...profile, ...probes, 'exit', ''].join('\r\n'),
+      encoding: 'utf8',
+    });
+    assert.strictEqual(child.status, 0, child.stderr);
+    assert.deepStrictEqual(child.stdout.split(/\r?\n/).filter(s => /^(GH_CONFIG_DIR|APPDATA|LOCALAPPDATA)=/.test(s)), [
+      'APPDATA=' + P + '\\profile\\Roaming',
+      'GH_CONFIG_DIR=' + (override || APPDATA + '\\GitHub CLI'),
+      'LOCALAPPDATA=' + P + '\\profile\\Local',
+    ]);
+  }
+}
+pass('publish preserves the original GitHub CLI config or caller override before redirecting both profile paths');
 assert(code.filter(l => /^powershell .*battle_opts\.json','board_look\.cfg.*real_opts_(before|after)\.txt" 2>&1/.test(l.s)).length === 2, 'both options files are hashed before and after');
 assert(code.some(l => /^type "%P%\\real_opts_after\.txt" >> "%RES%"$/.test(l.s)), 'the hashes go into result.txt');
 assert(code.some(l => /set "FAILED=%OPTSBAD%"/.test(l.s)), 'a change to the real options fails the job');
