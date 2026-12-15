@@ -416,21 +416,42 @@ pulses slowly; a torch death keeps its drive trail through the flare and its pie
 Ryan's late-aftermath rules (Dec 9 2026, issue 3376 item 6) hold for every faction's death, and
 `fx/test/death_authored_3887_check.gd` enforces them headless:
 
-1. **Gap cap.** Anything that crosses the gap between two broken pieces (a Hullbreaker cable, an arc jump, a Meridian tick)
-   spans at most 0.82 of the hull's beam (`BEATS.gap_cap`, the same share as Meridian's `TICK_GAP_MAX_SHARE`). A wider
-   pair is swapped for the nearest pair inside the cap. With none, the arc stays on one face, and a cable snaps early,
-   before its strands draw.
+1. **Gap cap.** An arc that crosses the gap between two broken pieces (an arc jump, a Meridian tick) spans at most 0.82 of
+   the hull's beam (`BEATS.gap_cap`, the same share as Meridian's `TICK_GAP_MAX_SHARE`). A wider pair is swapped for the
+   nearest pair inside the cap; with none, the arc stays on one face. The Hullbreaker tether is tighter: each cable is
+   seated only across 0.55 of the beam (`BEATS.cable_cap`), and the instant any one cable's sockets part wider than that,
+   the whole tether snaps on that frame, once and for good (it never re-seats if the pieces swing back). A joint already
+   wider than the cap at the first strike draws no strand at all, only a spit of sparks from each lip.
 2. **Monotonic decay.** After the split, every later beat is no bigger or brighter than the one before. The shared curve is
-   `BEATS.late(dt)`: full to 0.35 s, then halving every 1.6 s, never below 0.18. It scales ember ticks, afterlife embers,
-   Chorus twitches, secondary blasts (pale once the curve is under 0.5), Hullbreaker cook-offs (the second always calm) and
-   Meridian face pops (calm from the fourth).
+   `BEATS.late(dt)`: full to 0.35 s, then halving every 1.6 s, never below 0.18; `BEATS.release_count` takes counts down
+   the same curve (a Sunward ember tick lets out three sprays at full heat, one once cool). It scales ember ticks,
+   afterlife embers, Chorus twitches, Hullbreaker cook-offs (the second always calm), Meridian face pops (calm from the
+   fourth) and split vents that open late (a delayed joint's gas, and a Glasswright pane's light, vent cooler and never
+   book a bright flash). Secondary blasts keep Pick A's count and 75 px floor; above it their size follows the curve and
+   never exceeds the secondary before it, they go pale (no counted flash) under half heat, and their glow and light dim
+   smoothly with the same heat (the core shader's `afterglow`).
 3. **No loose ends.** Every late piece starts on a real site of a piece: its face sites (`face_sites`, six per breaking
-   non-organic piece), its tear site or its centre. Snap sparks fly from both faces, never from mid-gap.
+   non-organic piece, none rather than the centre when no cut edge was kept), its tear site or its centre. Snap sparks fly
+   from both faces, never from mid-gap, and the Chorus rupture and its fallback vents sit on the torn faces' own sockets,
+   alternating between the two.
+
+**Live sockets.** A card that spans two drifting pieces (a tether loom, the Hegemony busbar arc, a Meridian late tick) is
+pinned to one real socket on each (`meridian.gd pin`), and a card on one piece (a late spark or ember spray, an arc tree)
+follows that piece (`follow`); `fx_death.update` re-seats them every frame (`update_links`), so both ends ride their pieces
+as they drift and roll. A pinned card whose sockets part past its cap is retired that frame. `tear_n` is each piece's torn
+face normal on the board plane, looking back toward the break: late sprays are thrown along it, and Meridian's face pops
+aim along it (as the issue 3139 fixtures always set it; before issue 3887 live pieces had none and the pops faced up).
 
 Every element of a ship death is an authored layer: weapon-layer flipbooks through `fx/layers/book.gd` (threads, glints,
-embers, the lance gather for the Eclipse implosion), shield-arc trees for arcs, Meridian's busbar cards and the Chorus ichor and
-rupture. `fx_death.gd` and `fx_death_beats.gd` call no `fx.rib`, `fx.spr`, `fx.spark` or `fx.stk`; the check scans for them.
-Each replaced draw still burns its old RNG draws, so the seeded stream that later beats read stays as it was.
+embers, and the heat glow for the Eclipse implosion's ten converging motes), shield-arc trees for arcs, Meridian's busbar
+cards, the Chorus ichor and rupture, and three painted masks in `assets/fx` (SVG masters beside their PNGs): the braided
+tether loom (`parting_loom`), the torn seam that draws the death tear line and the Sunward cut tell's seam ribbon
+(`torn_seam`), and the strain hairlines (`stress_hairline`), bound by `fx.mat`. `fx_death.gd`, `fx_death_beats.gd`,
+`layers/meridian.gd`, `layers/core.gd` and `layers/pilot.gd` call no `fx.rib`, `fx.spr`, `fx.spark`, `fx.stk` or `fx.shd`;
+the check scans for them and for the old code-drawn line profiles. Each replaced draw still burns its old RNG draws (the
+tether's 16 ribbon and 32 snap-streak draws, an arc strike's two), so the seeded stream that later beats read stays as it
+was. The `death_pieces` log is opt-in: a check sets `fx.dstate["death_pieces"]` before the death, and live play never
+builds a row.
 
 ## The hits, upgraded
 

@@ -273,14 +273,15 @@ static func chain_sparks(fx, s, p: Vector3, n: Vector3, inherited: Vector3) -> v
 
 
 ## A busbar arc across the gap (fx_death _arc_strike_inner), end to end on the two torn faces, and a fork off it.
-static func arc(fx, s, a: Vector3, b: Vector3) -> void:
+static func arc(fx, s, a: Vector3, b: Vector3) -> MeshInstance3D:
 	var d := b - a
-	if d.length() < 1e-3: return
+	if d.length() < 1e-3: return null
 	var v := int(_r(a + b, 13, 0.0, 3.999))
 	var flip := _r(a, 14, 0.0, 1.0) > 0.5
-	arc_card(fx, null, (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 1.65, false, null, 1.0,
+	var pic := arc_card(fx, null, (a + b) * 0.5, d, fx.now, d.length() / ARC_REACH, 1.65, false, null, 1.0,
 		_seen(fx, d), PI if _r(a, 9, 0.0, 1.0) > 0.5 else 0.0, v, flip)
 	fork(fx, s, a, b, v)
+	return pic
 
 
 ## A fork off one busbar arc: a short, dim tapered branch anchored tight along the parent path (never jutting into void).
@@ -302,6 +303,70 @@ static func fork(fx, s, a: Vector3, b: Vector3, parent_v := 0) -> void:
 	var fv := parent_v + 1 + int(_r(a + b, 15, 0.0, 2.999))
 	arc_card(fx, null, (o + e) * 0.5, fd, fx.now + 0.020, fd.length() / ARC_REACH, 0.72, false, null, 0.52,
 		_seen(fx, fd), 0.0, fv, _r(b, 16, 0.0, 1.0) > 0.5)
+
+
+# ---------------------------------------------------------------- live sockets (issue 3887)
+# A death card that spans two drifting wreck pieces (a Hullbreaker cable, a late arc) is pinned to one real socket on
+# each piece and re-seated every frame (fx_death.update calls update_links), so both ends ride their pieces as they
+# drift and roll. A card that rides one piece (a late spark spray, an ember vent) follows that piece's socket the same
+# way. The pooled picture's pic_gen guards reuse: a link whose picture went back to the pool is dropped, never moved.
+# A pinned card whose sockets part wider than `cap` is retired that frame, and its on_break callback (once) lets the
+# owner react on that exact frame (the Hullbreaker tether snaps there, sparks from both real sockets).
+
+static func pin(fx, pic: MeshInstance3D, a: Node3D, p: Vector3, b: Node3D, q: Vector3, cap: float, cable := false,
+		on_break := Callable()) -> void:
+	if not is_instance_valid(pic) or not is_instance_valid(a) or not is_instance_valid(b): return
+	var links: Array = fx.dstate.get_or_add("death_links", [])
+	links.append({"pic": weakref(pic), "gen": int(pic.get_meta("pic_gen", -1)), "a": weakref(a), "b": weakref(b),
+		"p": a.to_local(p), "q": b.to_local(q), "cap": cap, "cable": cable, "on_break": on_break})
+
+
+# One card riding one piece: its world centre `p` and +Y `axis` are kept in the piece's frame.
+static func follow(fx, pic: MeshInstance3D, nd: Node3D, p: Vector3, axis: Vector3) -> void:
+	if not is_instance_valid(pic) or not is_instance_valid(nd): return
+	var links: Array = fx.dstate.get_or_add("death_links", [])
+	links.append({"pic": weakref(pic), "gen": int(pic.get_meta("pic_gen", -1)), "a": weakref(nd), "p": nd.to_local(p),
+		"axis": nd.global_basis.inverse() * axis})
+
+
+static func update_links(fx) -> void:
+	var links: Array = fx.dstate.get("death_links", [])
+	for i in range(links.size() - 1, -1, -1):
+		var link: Dictionary = links[i]
+		var pic := (link["pic"] as WeakRef).get_ref() as MeshInstance3D
+		if not is_instance_valid(pic) or int(pic.get_meta("pic_gen", -1)) != int(link["gen"]) \
+				or not bool(pic.get_meta("pic_live", true)):
+			links.remove_at(i)
+			continue
+		var a := (link["a"] as WeakRef).get_ref() as Node3D
+		var mat := pic.material_override as ShaderMaterial
+		if not link.has("b"):
+			if not is_instance_valid(a) or not a.is_inside_tree():
+				fx.free_picture(link["pic"], int(link["gen"]))
+				links.remove_at(i)
+				continue
+			pic.global_position = a.to_global(link["p"])
+			mat.set_shader_parameter("tear_normal", (a.global_basis * (link["axis"] as Vector3)).normalized())
+			continue
+		var b := (link["b"] as WeakRef).get_ref() as Node3D
+		var whole := is_instance_valid(a) and is_instance_valid(b) and a.is_inside_tree() and b.is_inside_tree()
+		var p := a.to_global(link["p"]) if whole else Vector3.ZERO
+		var d := (b.to_global(link["q"]) - p) if whole else Vector3.ZERO
+		if not whole or d.length() > float(link["cap"]) or d.length() < 1e-4:
+			fx.free_picture(link["pic"], int(link["gen"]))
+			links.remove_at(i)
+			var cb: Callable = link.get("on_break", Callable())
+			if cb.is_valid(): cb.call()
+			continue
+		pic.global_position = p + d * 0.5
+		if link["cable"]:
+			mat.set_shader_parameter("span", d)
+		else:
+			mat.set_shader_parameter("extent", d.length() / ARC_REACH)
+			mat.set_shader_parameter("tear_normal", d.normalized())
+			var shape: Vector2 = mat.get_shader_parameter("pic_shape")
+			mat.set_shader_parameter("pic_shape", Vector2(clampf(_seen(fx, d), 0.3, 1.0), shape.y))
+	if links.is_empty(): fx.dstate.erase("death_links")
 
 
 ## Late decaying arcs across close torn faces (within TICK_GAP_CAP) or localized on each sheared face, plus face pops.
@@ -370,9 +435,11 @@ static func _closest_opposing_pairs(sa: PackedVector3Array, sb: PackedVector3Arr
 	return {"min_gap": min_gap, "pairs": pairs}
 
 
-# Two distinct real conduit sites on one sheared bulkhead face, preferring compact pairs <= max_span.
+# Two distinct real conduit sites on one sheared bulkhead face, preferring compact pairs <= max_span. A sparse face with
+# no compact pair falls back to its closest pairs (issue 3139 keeps every slot firing), but never to one longer than
+# hard_max (issue 3887: a sparse face omits an overlong bolt instead of stretching one across the whole bulkhead).
 static func _same_face_pair(sites: PackedVector3Array, max_span: float, min_span: float, hint: Vector3,
-		seed_k: int, face_slot: int) -> Array:
+		seed_k: int, face_slot: int, hard_max := INF) -> Array:
 	var n := sites.size()
 	if n < 2: return []
 	var compact: Array = []
@@ -380,7 +447,7 @@ static func _same_face_pair(sites: PackedVector3Array, max_span: float, min_span
 	for i in n:
 		for j in range(i + 1, n):
 			var dist := sites[i].distance_to(sites[j])
-			if dist < min_span: continue
+			if dist < min_span or dist > hard_max: continue
 			var rec := {"a": sites[i], "b": sites[j], "dist": dist}
 			fallback.append(rec)
 			if dist <= max_span:
@@ -433,11 +500,11 @@ static func _tick_bolt(fx, s, ra: WeakRef, rb: WeakRef, ti: int, slot: int, coun
 		var primary_sites := sa if primary == na else sb
 		var secondary_sites := sb if primary == na else sa
 		var chosen := _same_face_pair(primary_sites, face_max, face_min, hint,
-			21 + ti * 7 + (0 if primary == na else 101), face_slot)
+			21 + ti * 7 + (0 if primary == na else 101), face_slot, TICK_GAP_MAX_SHARE * W)
 		var face: Node3D = primary
 		if chosen.is_empty():
 			chosen = _same_face_pair(secondary_sites, face_max, face_min, hint,
-				37 + ti * 7 + (0 if secondary == na else 101), face_slot)
+				37 + ti * 7 + (0 if secondary == na else 101), face_slot, TICK_GAP_MAX_SHARE * W)
 			face = secondary
 		if chosen.is_empty(): return
 		a = chosen[0]
@@ -458,6 +525,14 @@ static func _tick_bolt(fx, s, ra: WeakRef, rb: WeakRef, ti: int, slot: int, coun
 	var pic := arc_card(fx, null, (a + b) * 0.5, d, fx.now, dist / ARC_REACH, power, soft, null, life_scale,
 		_seen(fx, d), spin, ti + slot, flip)
 	if pic != null:
+		# Issue 3887: both ends ride their real sockets as the pieces drift (update_links); a cross-gap bolt whose faces part
+		# past this beat's gap cap is retired that frame. A same-face bolt sits on one rigid piece, so its span never grows.
+		pin(fx, pic, node_a, a, node_b, b, gap_cap if is_cross else maxf(float(TICK_FACE_SPAN[idx]) * W, dist) * 1.05)
+		# Each later beat's filament is thinner as well as dimmer, without pulling its ends off the two contacts.
+		var mat := pic.material_override as ShaderMaterial
+		var shape: Vector2 = mat.get_shader_parameter("pic_shape")
+		shape.y *= sqrt(float(TICK_POWER[idx]) / float(TICK_POWER[0]))
+		mat.set_shader_parameter("pic_shape", shape)
 		pic.set_meta("meridian_tick_idx", ti)
 		pic.set_meta("meridian_tick_mode", "cross_gap" if is_cross else "same_face")
 		pic.set_meta("meridian_tick_a", a)

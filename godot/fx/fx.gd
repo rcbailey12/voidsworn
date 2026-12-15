@@ -866,6 +866,10 @@ func _shader_name(code: String) -> String:
 	return str(_shader_names.get(code, "code " + str(code.hash())))
 
 
+const SEAM_ART := "res://assets/fx/torn_seam.png"
+const HAIR_ART := "res://assets/fx/stress_hairline.png"
+
+
 func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial:
 	var LYS = FX_LAYERS.mod("scorch")
 	if LYS != null: code = LYS.patch_fx(code)   # issue 2419 scorch layer (off: unchanged)
@@ -919,6 +923,12 @@ func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial
 		m.set_shader_parameter("heat_atlas", load("res://fx/atlases/weapons/lw_muzzle_heat/lw_muzzle_heat_color.png"))
 	if code.contains("uniform sampler2D ring_atlas"):
 		m.set_shader_parameter("ring_atlas", load("res://fx/atlases/combat/shield_impact_ripple/shield_impact_ripple_color.png"))
+	# Issue 3887 (RULEBOOK 6.9a): the death tear line, the Sunward cut tell's seam ribbon and the strain hairlines are
+	# authored painted masks (assets/fx, SVG masters beside them), not code-drawn lines.
+	if code.contains("uniform sampler2D seam_art"):
+		m.set_shader_parameter("seam_art", load(SEAM_ART))
+	if code.contains("uniform sampler2D hair_art"):
+		m.set_shader_parameter("hair_art", load(HAIR_ART))
 	return m
 
 

@@ -121,7 +121,7 @@ func _check_shaders(fx: FX) -> void:
 	_check_code("strained power-down", strained.shader.code, ["VERTEX += inverse(mat3(fx_hull_frame)) * fx_strain_offset("])
 	_check_code("strained tear", SH.tear_strain_code(), [
 		"uniform vec3 fx_hair =", "fx_jag_offset(cut_p, axis)", "vec3 so = fx_strain_offset(cut_p, sn, scene_t)",
-		"col += ember * fx_hair.z * line * dash * flick * amt"])
+		"vec4 hair = texture(hair_art, ", "col += ember * fx_hair.z * line * flick * amt"])
 	_check_code("transparent exterior", HULL.exterior_alpha_code(), ["ALPHA = hull_albedo.a * texture(hull_color, UV).a;"])
 
 

@@ -120,6 +120,7 @@ uniform float extent = 1.0;
 uniform float min_pixels = 0.0;
 uniform float max_extent = 0.0;   // issue 3064 run 3: a death core's hull cap, which the pixel floor cannot pass (0: none)
 uniform float intensity = 3.8;
+uniform float afterglow = 1.0;    // issue 3887: wreck cooling; also scales the baked palette's minimum gain (reset each take)
 uniform float punch = 1.0;        // extra peak and size while at full heat (heavy hits)
 uniform float calm_intensity = 1.0;
 uniform float soft_flash = 0.0;
@@ -305,7 +306,7 @@ void fragment() {
 		alpha *= mix(0.66, 0.22, smoothstep(0.0, 1.0 / 60.0, t));
 		col = min(col, vec3(1.0));
 	}
-	ALBEDO = col;
+	ALBEDO = col * afterglow;
 	ALPHA = clamp(alpha, 0.0, 1.0);
 }
 """
@@ -381,7 +382,8 @@ static func warm_mats(fx) -> Array:
 	var m := _material(fx, "sunward_hit")
 	m.set_shader_parameter("born", fx.now)
 	m.set_shader_parameter("intensity", 0.01)
-	return [m] + DEATH_VFX.warm_mats(fx) + MERIDIAN.warm_mats(fx) + RUPTURE.warm_mats(fx, ["tissue_tear"])
+	return [m, DEATH.BEATS.loom_material(fx)] + DEATH_VFX.warm_mats(fx) + MERIDIAN.warm_mats(fx) \
+		+ RUPTURE.warm_mats(fx, ["tissue_tear"])
 
 
 # Issue 3019 run 4: the tear at the split is a spill of broken tissue chunks out of the gap, not one flat strand card.
@@ -396,7 +398,9 @@ static func rupture_tear(fx, look: Dictionary, p: Vector3, axis: Vector3, length
 		var ang := TAU * (float(i) + 0.37 * sin(float(i) * 2.3 + p.x)) / float(count)
 		var out := (across * cos(ang) + over * sin(ang) + along * (0.35 * sin(float(i) * 1.9 + p.z))).normalized()
 		var piece := length * (0.075 + 0.03 * fposmod(float(i) * 0.618 + p.y, 1.0))
-		RUPTURE.chitin(fx, look.tissue, p + out * length * 0.05, out, piece, at + i * 0.012, (0.82 if split else 0.40)
+		# Issue 3887: a split tear's chunks spill from the two real torn faces in turn, never from the empty mid-gap.
+		var socket := (a.to_global(a_local) if i % 2 == 0 else b.to_global(b_local)) if split else p + out * length * 0.05
+		RUPTURE.chitin(fx, look.tissue, socket, out, piece, at + i * 0.012, (0.82 if split else 0.40)
 			+ 0.08 * float(i % 3), out * length * (0.55 + 0.25 * float(i % 2)), null, "tear")
 
 
@@ -431,6 +435,7 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	if frame is Transform3D: mi.set_meta("spawn_frame", frame)
 	mi.extra_cull_margin = 100.0
 	var m := mi.material_override as ShaderMaterial
+	m.set_shader_parameter("afterglow", 1.0)   # pooled: a cooled late body never leaves its dimming on the next take
 	_bind_atlas(fx, m, atlas_kind)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
@@ -529,17 +534,18 @@ static func death_pixels(tier: String) -> float:
 # clear the largest heavy-hit floor, even when the beat uses the calm lane.
 static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 		soft: bool, frame = null, beat := 1.0, duration := DEATH_LIFE, faction := LOOK.FALLBACK,
-		station := false, anchor: Node3D = null) -> void:
+		station := false, anchor: Node3D = null, cooling := 1.0) -> void:
 	if not station and (src.faction if src != null else faction) == "chorus": return  # Tissue ruptures, it does not burn.
 	var scale := float(DEATH_SCALE[tier]) * beat
 	var px := death_pixels(tier) * beat
 	var vel := Vector3.ZERO
-	if src != null:
+	# Issue 3887: a body anchored on a wreck piece rides it; the old ship's drift would carry it off the piece.
+	if src != null and not is_instance_valid(anchor):
 		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
 		if dv is Vector3:
 			vel = dv * 0.5
 	hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
-		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, anchor, station)
+		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, anchor, station, cooling)
 
 
 # The authored fire/energy body of a staged hit (torpedo, shell) or death core: same pool name
@@ -547,7 +553,7 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: float, body_px: float, soft: bool, power: float,
 		_contact: Color, energy: bool, flash_px := 0.0, frame = null, hit_profile := "",
 		death_scale := 0.0, velocity := Vector3.ZERO, fallback_faction := LOOK.FALLBACK, death_tier := "", death_beat := 0.0,
-		anchor: Node3D = null, station := false) -> void:
+		anchor: Node3D = null, station := false, cooling := 1.0) -> void:
 	var faction: String = src.faction if src != null else fallback_faction
 	var is_death := death_scale > 0.0
 	# Issue 3303 run 2: station falls always burn in warm industrial FLAME mode regardless of holder faction.
@@ -583,6 +589,7 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 			if faction == "hegemony" and not station:
 				mi.set_meta("meridian_layer", "arc_blast")
 	var m := mi.material_override as ShaderMaterial
+	m.set_shader_parameter("afterglow", clampf(cooling, 0.0, 1.0))
 	m.set_shader_parameter("max_extent", hull_cap)
 	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)
 	m.set_shader_parameter("impact_star", hit_profile == "star")

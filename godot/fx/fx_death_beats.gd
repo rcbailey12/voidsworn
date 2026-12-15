@@ -25,6 +25,8 @@ const SH := preload("res://fx/fx_shaders.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
+# The Hullbreaker tether's braided strand (issue 3887). The editable SVG master sits beside its double-resolution texture.
+const LOOM := preload("res://assets/fx/parting_loom.png")
 
 # ---------------------------------------------------------------- authored pieces (issue 3887, RULEBOOK 6.9a, R492)
 # Every thrown spark, mote, cable, glow and late arc that a death draws (this file and fx_death.gd) is an authored Blender
@@ -39,23 +41,29 @@ const THREAD_KIND := {"voidsworn": "lw_impact_threads_macro", "corsair": "lw_imp
 const ARC_KIND := {"voidsworn": "lw_shield_arc_shell", "corsair": "lw_shield_arc_torp", "hegemony": "lw_shield_arc_gauss",
 	"ithar": "lw_shield_arc_star", "deathless": "lw_shield_arc_gauss", "chorus": "lw_impact_threads_lance"}
 const EMBER_KIND := "lw_impact_embers"           # soft cooling points drifting out on curved paths
-const GATHER_KIND := "lw_muzzle_gather_lance"    # tilted hoops closing on a focus, motes spiralling in: the implosion
-const CABLE_KIND := "lw_impact_threads_gauss"    # the tightest curved thread cone: one taut, fraying tether strand
 const POP_KIND := "lw_muzzle_pop"                # a tight white-hot pop: a blink, a flash fleck
 const GLOW_KIND := "lw_muzzle_heat"              # a soft heat glow disc that cools and shrinks: a held light
+const MOTE_KIND := GLOW_KIND                     # an Eclipse implosion mote: a shrinking glow converging on the core
+const MOTES := 10                                # Pick A's ten converging motes
+const MOTE_LIFE := 0.28                          # ...closing on the core over the same 0.28 s
+const LOOM_KIND := "parting_loom"                # the tether strand's row in the death_pieces log (assets/fx/parting_loom)
 # impact.py: a thread or point spray's root sits at (0, -0.55) of the 4 unit tile and book.draw carries the card's centre
 # 0.42 of its size up the axis, so the root lands this share of the size up the axis from the point passed.
 const ROOT_SHARE := 0.42 - 0.55 / 4.0
 const REACH_SHARE := 0.62    # the longest baked thread's reach past its root, as a share of the card (2.6 - 0.55 of 4)
 const TREE_SHARE := 0.34     # a shield tree's longest arm from its root (reach 1.35 of the 4 unit tile)
-const GATHER_SHARE := 0.42   # the gather's hoops and motes start this share of the card out from the focus
 # Ryan, Dec 9 2026 18:52 UTC, the three late-aftermath rules:
-#   1 gap cap: a cross-gap cable or arc spans at most GAP_CAP_SHARE of the hull's beam (meridian.gd TICK_GAP_MAX_SHARE),
-#     then the effect moves onto the torn faces (same-face trees, face-anchored sparks), never stretched over a wide gap.
+#   1 gap cap: a cross-gap arc spans at most GAP_CAP_SHARE of the hull's beam (meridian.gd TICK_GAP_MAX_SHARE) and the
+#     Hullbreaker tether at most CABLE_CAP_SHARE; past it the effect moves onto the torn faces (same-face trees,
+#     face-anchored sparks) or the tether snaps that frame, never stretched over a wide gap.
 #   2 monotonic decay: late() steps every post-split tick, spark, vent and flare down in brightness, count and size
 #     with time since the split, so nothing 3.5 to 4 s later fires at split brightness.
-#   3 anchored: every late piece starts on a real site (a torn face's edge sites, tear_site, a hull ray), never mid-gap.
+#   3 anchored: every late piece starts on a real site (a torn face's edge sites, tear_site, a hull ray), never mid-gap,
+#     and rides its piece: cards that span two pieces are pinned to a socket on each, one-piece cards follow their piece
+#     (meridian.gd pin / follow, re-seated every frame by update_links).
 const GAP_CAP_SHARE := 0.82
+const CABLE_CAP_SHARE := 0.55   # the tether is a short taut strand: it snaps once its sockets part wider than this
+const CABLE_HOLD := 0.4         # the planned snap, after the tether first goes taut (Pick A's 9 strikes, 0.05 s apart)
 const COOL_FROM := 0.35      # full heat for this long after the split...
 const COOL_HALF := 1.6       # ...then it halves every this many seconds...
 const COOL_FLOOR := 0.18     # ...to this floor
@@ -105,6 +113,16 @@ static func gap_cap(s) -> float:
 	return GAP_CAP_SHARE * float(s.hull.W)
 
 
+# Rule 1 for the Hullbreaker tether: the widest its sockets may part before it snaps.
+static func cable_cap(s) -> float:
+	return CABLE_CAP_SHARE * float(s.hull.W)
+
+
+# Rule 2 for counts: how many of `maximum` releases a late beat `dt` s after the split still lets out (at least one).
+static func release_count(maximum: int, dt: float) -> int:
+	return maxi(ceili(float(maximum) * late(dt)), 1)
+
+
 # Spend `n` draws of the shared effects stream: a replaced code shape made these, and the rest of the death keeps its rolls.
 static func burn(fx, n: int) -> void:
 	for i in n:
@@ -113,10 +131,12 @@ static func burn(fx, n: int) -> void:
 
 # One authored piece (see the block at the top). `p` is the anchor: for a spray (directional 1) the baked root is put on
 # it, for a centred piece (directional 0) the card's centre. `size` is in world units. `src` is the ship for a piece on its
-# plating and null for one between drifting pieces (it books no spawn against the old hull). The draw runs on a private seed
-# and puts the shared stream back, so pieces never move the death's other rolls. Returns true when a piece was queued.
+# plating and null for one between drifting pieces (it books no spawn against the old hull). `parent`, a wreck piece, makes
+# the card ride that piece (its root and axis kept in the piece's frame every frame) instead of flying on `vel`. The draw
+# runs on a private seed and puts the shared stream back, so pieces never move the death's other rolls. Returns true
+# when a piece was queued.
 static func piece(fx, src, role: String, kind: String, p: Vector3, axis: Vector3, at: float, size: float, life: float,
-		col: Color, power := 1.0, vel := Vector3.ZERO, directional := 1.0, extra := {}) -> bool:
+		col: Color, power := 1.0, vel := Vector3.ZERO, directional := 1.0, extra := {}, parent: Node3D = null) -> bool:
 	if kind == "" or not p.is_finite() or not axis.is_finite() or size <= 1e-4 or life <= 0.0 or col.a <= 0.0:
 		return false
 	var ax := axis.normalized() if axis.length_squared() > 1e-8 else Vector3.UP
@@ -129,35 +149,154 @@ static func piece(fx, src, role: String, kind: String, p: Vector3, axis: Vector3
 	var keep: int = fx.rng.state
 	fx.rng.seed = hash(Vector4(p.x, p.y, p.z, at)) ^ hash(role)
 	var ok := false
-	if kind.begins_with("lw_shield_arc"):
+	var riding := is_instance_valid(parent) and parent.is_inside_tree()
+	if riding:
+		ok = _ride(fx, parent, kind, centre_p, ax, at, size / u, life, col, strength, directional, src)
+	elif kind.begins_with("lw_shield_arc"):
 		ok = load("res://fx/layers/shield.gd").draw_emissive(fx, kind, centre_p, ax, at, size / u, life, col, strength, vel,
 			1.0, directional, 2.0, src)
 	else:
 		ok = BOOK.draw(fx, kind, centre_p, ax, at, size / u, life, col, strength, vel, 1.0, directional, 2.0, src)
 	fx.rng.seed = keep_seed
 	fx.rng.state = keep
-	var row := {"role": role, "kind": kind, "at": at, "p": p, "axis": ax, "size": size, "life": life, "power": strength,
-		"col": col, "ok": ok, "ship": str(src.id) if src is Object and is_instance_valid(src) else ""}
-	row.merge(extra)
-	log_piece(fx, row)
+	if fx.dstate.has("death_pieces"):
+		var row := {"role": role, "kind": kind, "at": at, "p": p, "axis": ax, "size": size, "life": life, "power": strength,
+			"col": col, "ok": ok, "riding": riding, "ship": str(src.id) if src is Object and is_instance_valid(src) else ""}
+		row.merge(extra)
+		log_piece(fx, row)
 	return ok
 
 
+# A piece riding one wreck piece: the same pooled card and shader parameters as the free flipbook (fx_weapons._weapon_gas,
+# shield.draw_emissive), but seated on the piece and followed every frame (meridian.gd follow), so a late spray, ember
+# vent or arc tree stays on its torn face as the half drifts and rolls. Every parameter is set on every take.
+static func _ride(fx, nd: Node3D, kind: String, centre_p: Vector3, ax: Vector3, at: float, size_u: float, life: float,
+		col: Color, strength: float, directional: float, src) -> bool:
+	var arc := kind.begins_with("lw_shield_arc")
+	if not BOOK.has(kind):
+		return BOOK.draw(fx, kind, centre_p, ax, at, size_u, life, col, strength, Vector3.ZERO, 1.0, directional, 2.0, src)
+	var seed: float = fx.rng.randf()
+	var lp: Vector3 = nd.to_local(centre_p + ax * size_u * 0.42 * directional)
+	var la: Vector3 = nd.global_basis.inverse() * ax
+	var ref := weakref(nd)
+	fx.later(at, func l_ride() -> void:
+		var host := ref.get_ref() as Node3D
+		if not is_instance_valid(host) or not host.is_inside_tree() or host.is_queued_for_deletion(): return
+		var mi: MeshInstance3D
+		if arc:
+			var SHIELD = load("res://fx/layers/shield.gd")
+			mi = fx.picture("wgas_add|" + kind, func() -> ShaderMaterial: return SHIELD._emissive_material(fx, kind),
+				"fx_weapon_" + kind)
+		else:
+			var FXW = load("res://fx/fx_weapons.gd")
+			mi = fx.picture("wgas|" + kind, func() -> ShaderMaterial: return FXW._weapon_gas_material(fx, kind),
+				"fx_weapon_" + kind)
+		var axis_now: Vector3 = (host.global_basis * la).normalized()
+		var m := mi.material_override as ShaderMaterial
+		mi.extra_cull_margin = size_u * 3.0
+		m.set_shader_parameter("born", at)
+		m.set_shader_parameter("lifetime", life)
+		m.set_shader_parameter("extent", size_u * fx.unit * (0.25 if m.has_meta("route") else 1.0))
+		m.set_shader_parameter("intensity", strength)
+		m.set_shader_parameter("plasma", 1.0)
+		m.set_shader_parameter("hot", 1.0)
+		m.set_shader_parameter("directional", directional)
+		m.set_shader_parameter("tear_normal", axis_now)
+		m.set_shader_parameter("velocity", Vector3.ZERO)
+		m.set_shader_parameter("min_pixels", 2.0)
+		m.set_shader_parameter("weapon_tint", Vector3(col.r, col.g, col.b))
+		m.set_shader_parameter("opacity", 1.0)
+		m.set_shader_parameter("spin", seed * TAU)
+		m.set_shader_parameter("soft_flash", 0.0)
+		m.set_shader_parameter("calm_intensity", 0.0)
+		m.set_shader_parameter("fade_soft_opacity", false)
+		if arc:
+			m.set_shader_parameter("surface_mode", 0.0)
+			m.set_shader_parameter("dome_curve", Vector2.ZERO)
+			m.set_shader_parameter("max_extent", 0.0)
+		mi.global_position = host.to_global(lp)
+		mi.set_meta("death_ride", host.get_instance_id())
+		MERIDIAN.follow(fx, mi, host, mi.global_position, axis_now)
+		fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen")))))
+	if src != null: fx.record_spawn(src, centre_p, true)
+	return true
+
+
+# The log a check reads (fx.dstate["death_pieces"], capped at LOG_CAP). Only a check opts in, by setting the key before
+# the death: live play never builds a row.
 static func log_piece(fx, row: Dictionary) -> void:
-	var log: Array = fx.dstate.get("death_pieces", [])
+	if not fx.dstate.has("death_pieces"): return
+	var log: Array = fx.dstate["death_pieces"]
 	log.append(row)
 	if log.size() > LOG_CAP: log.pop_front()
-	fx.dstate["death_pieces"] = log
+
+
+# The Hullbreaker tether's strand: the hand-painted braid (assets/fx/parting_loom) stretched from socket `a` to socket `b`
+# on one pooled additive card. Only its X axis runs along the real 3D socket separation, depth included; its width faces
+# the camera. update_links re-seats `span` and the centre every frame while both pieces drift.
+const LOOM_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled, blend_add;
+global uniform float scene_t;
+global uniform float fx_gain;
+uniform sampler2D artwork : source_color, filter_linear, repeat_disable;
+uniform vec4 tint : source_color;
+uniform vec3 span;
+uniform vec2 sizes;
+uniform float born;
+uniform float lifetime;
+varying float fade;
+void vertex() {
+	float age = clamp((scene_t - born) / max(lifetime, 0.0001), 0.0, 1.0);
+	vec3 p = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz, 1.0)).xyz;
+	vec3 axis = (VIEW_MATRIX * vec4(span, 0.0)).xyz;
+	vec2 right = length(axis.xy) > 0.0001 ? normalize(axis.xy) : vec2(1.0, 0.0);
+	float width = mix(sizes.x, sizes.y, age);
+	p += VERTEX.x * axis;
+	p.xy += VERTEX.y * vec2(-right.y, right.x) * width;
+	POSITION = PROJECTION_MATRIX * vec4(p, 1.0);
+	fade = step(born, scene_t) * (1.0 - smoothstep(0.91, 1.0, age));
+}
+void fragment() {
+	vec4 art = texture(artwork, UV);
+	ALBEDO = art.rgb * tint.rgb * fx_gain;
+	ALPHA = art.a * tint.a * fade;
+}
+"""
+
+
+static func loom_material(fx) -> ShaderMaterial:
+	var mat: ShaderMaterial = fx.mat(LOOM_SHADER, 2)
+	mat.set_shader_parameter("artwork", LOOM)
+	mat.set_shader_parameter("lifetime", 0.01)
+	return mat
+
+
+static func loom(fx, a: Vector3, b: Vector3, at: float, life: float, col: Color, power: float, width: float) -> MeshInstance3D:
+	var pic: MeshInstance3D = fx.picture("death_loom", loom_material.bind(fx), "DeathLoom")
+	fx.later(at + life, fx.free_picture.bind(weakref(pic), int(pic.get_meta("pic_gen"))))
+	var span := b - a
+	pic.global_position = (a + b) * 0.5
+	pic.extra_cull_margin = width * 2.0 + span.length()
+	pic.set_meta("fx_picture_kind", "loom")
+	var mat := pic.material_override as ShaderMaterial
+	mat.set_shader_parameter("artwork", LOOM)
+	mat.set_shader_parameter("span", span)
+	mat.set_shader_parameter("sizes", Vector2(width, width * 0.72))
+	mat.set_shader_parameter("born", at)
+	mat.set_shader_parameter("lifetime", life)
+	mat.set_shader_parameter("tint", Color(col, minf(power, 0.65) if fx.reduce_flashing else power))
+	return pic
 
 
 # A faction's spark spray as one authored thread piece, rooted on `p` and thrown along `axis`, reaching about `reach`
 # world units. The Chorus throws no sparks (it tears: wet flecks come from debris()); glass throws no death sparks.
 static func sparks(fx, s, role: String, p: Vector3, axis: Vector3, at: float, reach: float, life: float, power := 1.6,
-		vel := Vector3.ZERO, src = null, extra := {}) -> bool:
+		vel := Vector3.ZERO, src = null, extra := {}, parent: Node3D = null) -> bool:
 	var tint: Color = fx.spark_colour(s.faction, fx.SparkRole.DEATH)
 	if tint.a <= 0.0 or s.faction == "ithar": return false   # glass throws no death sparks (fx.spark's own rule)
 	return piece(fx, src, role, str(THREAD_KIND.get(s.faction, "lw_impact_threads_macro")), p, axis, at,
-		maxf(reach, 1e-3) / REACH_SHARE, life, tint, power, vel, 1.0, extra)
+		maxf(reach, 1e-3) / REACH_SHARE, life, tint, power, vel, 1.0, extra, parent)
 
 
 # The nearest real torn-face sites of two pieces (world), [a, b, gap] for the closest pair within `cap` (or the closest
@@ -201,8 +340,10 @@ static func piece_frame(nd: Node3D) -> Transform3D:
 # Meridian set draws its own split discharge). Was a code zig-zag ribbon between two random face points at any distance.
 # Rule 1: a pair wider than gap_cap is swapped for the nearest opposing pair inside it, and with none the strike stays on
 # face A as a same-face tree. Rule 3: every root is a real torn-face site. Hegemony hulls use the authored Meridian busbar
-# arc pinned end to end (meridian.gd arc and fork); other factions get their own tinted branching tree from each face, its
-# arms running along the gap to meet the other's mid-way. Draws nothing from the shared stream. Returns [a, b, mode].
+# arc pinned end to end (meridian.gd arc and fork) to both drifting sockets, retired the frame they part past the cap;
+# other factions get their own tinted branching tree from each face, its arms running along the gap to meet the other's
+# mid-way, each tree riding its own piece. Draws nothing from the shared stream (the caller spends the old ribbon's and
+# contact pop's two draws). Returns [a, b, mode].
 static func arc_jump(fx, s, na: Node3D, nb: Node3D, a: Vector3, b: Vector3) -> Array:
 	var keep: int = fx.rng.state
 	var cap := gap_cap(s)
@@ -222,9 +363,11 @@ static func arc_jump(fx, s, na: Node3D, nb: Node3D, a: Vector3, b: Vector3) -> A
 	var kind := str(ARC_KIND.get(s.faction, "lw_shield_arc_shell"))
 	var extra := {"mode": mode, "gap": d, "cap": cap, "anchored": true, "a": a, "b": b}
 	if mode == "cross_gap" and s.faction == "hegemony" and MERIDIAN.ready():
-		MERIDIAN.arc(fx, s, a, b)
+		var pic := MERIDIAN.arc(fx, s, a, b)
+		if pic != null: MERIDIAN.pin(fx, pic, na, a, nb, b, cap)
 		var row := {"role": "arc_jump", "kind": "meridian_arc", "at": fx.now, "p": (a + b) * 0.5, "axis": (b - a).normalized(),
-			"size": d / MERIDIAN.ARC_REACH, "life": MERIDIAN.life("arc"), "power": 1.65, "ship": str(s.id)}
+			"size": d / MERIDIAN.ARC_REACH, "life": MERIDIAN.life("arc"), "power": 1.65, "ship": str(s.id), "ok": pic != null,
+			"riding": pic != null}
 		row.merge(extra)
 		log_piece(fx, row)
 	elif mode == "cross_gap":
@@ -234,10 +377,10 @@ static func arc_jump(fx, s, na: Node3D, nb: Node3D, a: Vector3, b: Vector3) -> A
 		var size := clampf(d * 0.5, W * 0.04, cap * 0.5) / TREE_SHARE
 		for end in 2:
 			piece(fx, null, "arc_jump", kind, a if end == 0 else b, tangent, fx.now + 0.01 * end, size, 0.2, col, 2.2,
-				Vector3.ZERO, 1.0, extra)
+				Vector3.ZERO, 1.0, extra, na if end == 0 else nb)
 	else:
 		piece(fx, null, "arc_jump", kind, a, face_normal(na, a), fx.now, W * 0.28 / TREE_SHARE, 0.2, col, 1.8,
-			Vector3.ZERO, 1.0, extra)
+			Vector3.ZERO, 1.0, extra, na)
 	load("res://fx/layers/flash.gd").contact_pop(fx, a, face_normal(na, a), fx.now, 0.12, col, 2.4, L * 0.03, 8.0, null)
 	fx.rng.state = keep
 	return [a, b, mode]
@@ -627,16 +770,17 @@ static func spawn_shreds(fx, s, p: Vector3, vel: Vector3, n: int) -> void:
 # Issue 3887: each tick is one authored ember spray rooted on a real torn-face site and thrown out of the face, and the
 # ticks come in time order with their size, power and life stepping down as the iron cools (Ryan's rule 2: they used to
 # fire at split brightness up to 5.6 s late, in random order).
+# Each tick lets out release_count(3) sprays from neighbouring face sites (three at full heat, one once cool), and every
+# spray rides its piece, so it stays on the seam as the half rolls away.
 static func _embers(fx, s, nodes: Array, T: float) -> void:
 	note(s, "embers")
+	if nodes.is_empty(): return   # the old loop broke before its first roll
 	var n := 6
 	var times: Array = []
 	for j in n:
 		times.append(0.6 + fx.rng.randf_range(0.0, 5.0))
 	times.sort()
 	for j in n:
-		if nodes.is_empty():
-			break
 		var ref := weakref(nodes[j % nodes.size()])
 		var slot := j
 		fx.later(T + float(times[j]), func l_ember() -> void:
@@ -644,12 +788,15 @@ static func _embers(fx, s, nodes: Array, T: float) -> void:
 			if not is_instance_valid(nd): return
 			var sites := face_sites(nd)
 			if sites.is_empty(): return
-			var p: Vector3 = sites[slot % sites.size()]
-			var k := late(since_split(fx, s))
+			var dt := since_split(fx, s)
+			var k := late(dt)
+			var count := release_count(3, dt)
 			var L: float = s.hull.L
-			piece(fx, null, "ember_tick", EMBER_KIND, p, face_normal(nd, p), fx.now, L * 0.15 * (0.5 + 0.5 * k),
-				0.5 * (0.6 + 0.4 * k), fx.spark_colour(s.faction, fx.SparkRole.DEATH), 1.5 * k, Vector3.ZERO, 1.0,
-				{"cool": k, "dt": since_split(fx, s), "anchored": true})
+			for c in count:
+				var p: Vector3 = sites[(slot + c) % sites.size()]
+				piece(fx, null, "ember_tick", EMBER_KIND, p, face_normal(nd, p), fx.now + 0.03 * c, L * 0.15 * (0.5 + 0.5 * k),
+					0.5 * (0.6 + 0.4 * k), fx.spark_colour(s.faction, fx.SparkRole.DEATH), 1.5 * k, Vector3.ZERO, 1.0,
+					{"cool": k, "dt": dt, "anchored": true, "count": count}, nd)
 			burn(fx, 3 * 2))
 
 
@@ -660,16 +807,24 @@ static func _blackout(s, at: float) -> void:
 	s.set_meta("death_blackout_at", at)
 
 
-# Hullbreakers: the two biggest pieces tug on two glowing cables for 0.45 s, the cables snap with a jolt of sparks, scrap
-# canisters scatter, and two uneven cook-offs go off later.
+# Hullbreakers: the two pieces either side of the crack that opened tug on two glowing cables for 0.4 s, the cables snap
+# with a jolt of sparks, scrap canisters scatter, and two uneven cook-offs go off later.
 static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 	note(s, "tether")
 	if nodes.size() >= 2:
-		var ra := weakref(nodes[0])
-		var rb := weakref(nodes[1])
-		var col: Color = _col(s, "rim", LOOK.core(s.faction))
+		var pair: Array = [nodes[0], nodes[1]]
+		var gap: Array = s.get_meta("death_gap", [])
+		if gap.size() == 2:
+			# issue 3887 (as the Navy arcs, issue 1236 round 4): across the crack that opened, not a glued joint
+			var by_i := {}
+			for nd in nodes:
+				if is_instance_valid(nd): by_i[int((nd as Node3D).get_meta("piece_i", -1))] = nd
+			if by_i.has(int(gap[0])) and by_i.has(int(gap[1])): pair = [by_i[int(gap[0])], by_i[int(gap[1])]]
+		var tether := {"ra": weakref(pair[0]), "rb": weakref(pair[1]), "sockets": [], "pics": [], "snapped": false,
+			"end": T + CABLE_HOLD, "col": _col(s, "rim", LOOK.core(s.faction))}
+		s.set_meta("death_tether", tether)
 		for j in 9:
-			fx.later(T + j * 0.05, _cables.bind(fx, s, wreck, ra, rb, col, j == 8))
+			fx.later(T + j * 0.05, _cables.bind(fx, s, wreck, tether, j == 8))
 	spawn_shreds(fx, s, s.to_world(s.hull.c), Vector3.ZERO, 3)
 	var cook := [2.4 + fx.rng.randf() * 0.6, 4.0 + fx.rng.randf() * 1.2]
 	for ci in cook.size():
@@ -682,78 +837,110 @@ static func _tether(fx, s, wreck: Dictionary, nodes: Array, T: float) -> void:
 			var anchor: Vector3 = nd.to_global(nd.get_meta("tear_site", Vector3.ZERO))
 			# The smoke guard measures this detached burst against the moving piece, not the old ship.
 			var frame: Transform3D = nd.global_transform * Transform3D(Basis.IDENTITY, -Vector3(nd.get_meta("piece_cen", Vector3.ZERO)))
-			# issue 3887 (rule 2): the cook-offs step down with the wreck's heat; the later one is always calm and smaller
+			# issue 3887 (rule 2): the cook-offs step down with the wreck's heat; the later one is always calm and smaller,
+			# and each burst rides its piece (rule 3) with its glow cooled the same way
 			var k := late(since_split(fx, s))
 			var beat := 0.16 * sqrt(k) * (1.0 if ci == 0 else 0.8)
 			var soft: bool = ci > 0 or fx.reduce_flashing or not fx.flash_at(anchor, fx.now, s.hull.L * 0.08 * sqrt(k), 28.0, 0.16)
-			core.death_body(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, beat, 0.28)
+			core.death_body(fx, s, anchor, Vector3.UP, fx.now, s.death_tier, soft, frame, beat, 0.28, s.faction, false,
+				nd as Node3D, k)
 			_wisp(fx, s, anchor, fx.now + 0.12, 1.4, s.hull.L * 0.12 * (0.5 + 0.5 * k), Vector3.UP * s.hull.L * 0.05, 0.8 * (0.5 + 0.5 * k), frame)
 			s.set_meta("death_cookoffs", (s.get_meta("death_cookoffs", []) as Array) + [[fx.now, beat, soft]])
 			note(s, "cookoff"))
 
 
-# Issue 3887: the two cables are authored thread strands (CABLE_KIND) pinned on the two nearest opposing real sites of the
-# pieces' torn faces, not ribbons between offsets in the gap. Each cable is a strand from each face reaching half the gap,
-# so the two meet in the middle and neither end is loose (rule 3); they are struck again every 0.15 s so they fray and tug
-# while the pieces drift. The span is capped (rule 1): once the closest pair of sites is wider than gap_cap the cables
-# snap early instead of stretching across a wide gap. The snap throws spark sprays out of both torn faces from the cable
-# roots (they used to burst at the empty mid-gap point).
-static func _cables(fx, s, wreck: Dictionary, ra: WeakRef, rb: WeakRef, col: Color, snap: bool) -> void:
-	var a := ra.get_ref() as Node3D
-	var b := rb.get_ref() as Node3D
+# Issue 3887: the tether is the hand-painted braided loom (assets/fx/parting_loom, one continuous taut strand per cable),
+# pinned on the two nearest opposing real sites of the pieces' torn faces and re-seated on both drifting sockets every
+# frame (meridian.gd pin / update_links), never a code ribbon between offsets in the gap. Rule 1: no cable is seated across
+# more than cable_cap (0.55 of the beam), and the instant any cable's sockets part wider than that the whole tether snaps
+# on that frame, once and for good (update_links calls _snap; it never re-seats). Otherwise it snaps as planned at
+# CABLE_HOLD. The snap throws spark sprays out of both torn faces from the real sockets, riding their pieces (rule 3;
+# they used to burst at the empty mid-gap point). Each strike spends the old ribbons' or snap streaks' draws, so the
+# shared stream reads exactly as before whenever the tether snaps.
+static func _cables(fx, s, wreck: Dictionary, tether: Dictionary, planned: bool) -> void:
+	var a := (tether["ra"] as WeakRef).get_ref() as Node3D
+	var b := (tether["rb"] as WeakRef).get_ref() as Node3D
 	if not is_instance_valid(a) or not is_instance_valid(b):
+		_snap(fx, s, wreck, tether, "lost")
+		return   # the old strike returned before its draws
+	burn(fx, 2 * 8 * 2 if planned else 2)   # the old snap's 16 streak directions, or the old strike's two ribbon seeds
+	if tether["snapped"]: return
+	if planned:
+		_snap(fx, s, wreck, tether, "planned")
 		return
-	if s.has_meta("death_tether_snapped"):
-		return   # an early snap (the gap outgrew the cap) already let them go
+	var cap := cable_cap(s)
+	var sockets: Array = tether["sockets"]
+	if not sockets.is_empty():
+		# The looms are live (update_links); this strike only re-checks the cap so no order of updates lets one over-stretch.
+		for sk in sockets:
+			if a.to_global(sk[0]).distance_to(b.to_global(sk[1])) > cap:
+				_snap(fx, s, wreck, tether, "cap")
+				return
+		_hold(wreck, a, true)
+		_hold(wreck, b, true)
+		return
+	var opp: Dictionary = MERIDIAN._closest_opposing_pairs(face_sites(a), face_sites(b), cap)
+	var pairs: Array = opp["pairs"]
+	if pairs.is_empty():
+		_snap(fx, s, wreck, tether, "cap")   # the joint opened too wide for a braid: never a strand across it
+		return
 	var L: float = s.hull.L
-	var cap := gap_cap(s)
-	var pairs: Array = []
-	for slot in 2:
-		var pr := face_pair(a, b, -1.0, slot)
-		if not pr.is_empty() and (pairs.is_empty() or (pr[0] as Vector3).distance_to(pairs[0][0]) > L * 0.01): pairs.append(pr)
-	var wide: bool = not pairs.is_empty() and float(pairs[0][2]) > cap
-	if wide:
-		snap = true
-	# Neon on PR 1666: the cables hold the two pieces back (their parting speed damped to 35%), and the snap lets them go
-	_hold(wreck, a, not snap)
-	_hold(wreck, b, not snap)
-	var step: int = s.get_meta("death_tether_step", 0)
-	s.set_meta("death_tether_step", step + 1)
-	if snap:
-		s.set_meta("death_tether_snapped", true)
-		for pr in pairs:
-			for end in 2:
-				var nd: Node3D = a if end == 0 else b
-				var site: Vector3 = pr[end]
-				sparks(fx, s, "tether_snap", site, face_normal(nd, site), fx.now, L * 0.1, 0.3, 1.8, _piece_vel(wreck, nd), null,
-					{"anchored": true, "gap": float(pr[2]), "cap": cap})
-		burn(fx, 2 * 8 * 2)   # the old snap streaks' directions
-		note(s, "tether_snap")
-		if wide: note(s, "tether_cap")
-		return
-	if step % 3 != 0:
-		return
+	var W: float = s.hull.W
+	var life: float = maxf(float(tether["end"]) - fx.now, 0.05)
 	for pr in pairs:
-		var pa: Vector3 = pr[0]
-		var pb: Vector3 = pr[1]
-		var gap: float = pr[2]
-		var reach := clampf(gap * 0.55, float(s.hull.W) * 0.05, cap * 0.5)   # two halves never span more than the cap
-		for end in 2:
-			var nd: Node3D = a if end == 0 else b
-			var root: Vector3 = pa if end == 0 else pb
-			var toward: Vector3 = ((pb - pa) if end == 0 else (pa - pb))
-			toward = toward.normalized() if gap > 1e-3 else face_normal(nd, root)
-			piece(fx, null, "tether_cable", CABLE_KIND, root, toward, fx.now, reach / REACH_SHARE, 0.17, col, 1.5,
-				_piece_vel(wreck, nd), 1.0, {"anchored": true, "gap": gap, "cap": cap, "span": reach * 2.0})
+		if sockets.size() == 2: break
+		var pa: Vector3 = pr["a"]
+		var pb: Vector3 = pr["b"]
+		if not sockets.is_empty() and pa.distance_to(a.to_global(sockets[0][0])) < L * 0.01: continue
+		var pic := loom(fx, pa, pb, fx.now, life, tether["col"], 1.6, W * 0.067)
+		MERIDIAN.pin(fx, pic, a, pa, b, pb, cap, true, _snap.bind(fx, s, wreck, tether, "cap"))
+		sockets.append([a.to_local(pa), b.to_local(pb)])
+		(tether["pics"] as Array).append([weakref(pic), int(pic.get_meta("pic_gen"))])
+		log_piece(fx, {"role": "tether_cable", "kind": LOOM_KIND, "at": fx.now, "p": pa, "q": pb, "axis": (pb - pa).normalized(),
+			"size": W * 0.067, "life": life, "power": 1.6, "col": tether["col"], "ok": true, "riding": true,
+			"ship": "", "anchored": true, "gap": float(pr["dist"]), "cap": cap, "span": float(pr["dist"])})
+	_hold(wreck, a, true)
+	_hold(wreck, b, true)
 
 
-# A wreck piece's drift (a physics piece's own velocity, a kinematic one's wreck "fires" entry), so a piece rooted on it rides along.
-static func _piece_vel(wreck: Dictionary, nd: Node3D) -> Vector3:
-	var rb := nd as RigidBody3D
-	if rb != null: return rb.linear_velocity
-	for f in wreck.get("fires", []):
-		if f.get("node") == nd and f.has("vel"): return f["vel"]
-	return Vector3.ZERO
+# The tether lets go: once, for good. Every loom is retired, both pieces get their parting speed back, and each torn face
+# spits sparks from its real cable sockets (from its nearest lip when the joint opened too fast for a braid). `why` is
+# "planned" (CABLE_HOLD), "cap" (the sockets parted past cable_cap) or "lost" (a piece went away).
+static func _snap(fx, s, wreck: Dictionary, tether: Dictionary, why: String) -> void:
+	if tether["snapped"]: return
+	tether["snapped"] = true
+	tether["why"] = why
+	tether["snap_at"] = fx.now
+	for pk in tether["pics"]:
+		fx.free_picture(pk[0], int(pk[1]))
+	var a := (tether["ra"] as WeakRef).get_ref() as Node3D
+	var b := (tether["rb"] as WeakRef).get_ref() as Node3D
+	var ends: Array = [a, b]
+	for nd in ends:
+		if is_instance_valid(nd): _hold(wreck, nd, false)
+	note(s, "tether_snap")
+	if why == "cap": note(s, "tether_cap")
+	if not is_instance_valid(a) or not is_instance_valid(b) or not a.is_inside_tree() or not b.is_inside_tree(): return
+	var cap := cable_cap(s)
+	var L: float = s.hull.L
+	var W: float = s.hull.W
+	var sockets: Array = tether["sockets"]
+	var spits: Array = []   # [node, world site, gap, reach]
+	for sk in sockets:
+		var pa: Vector3 = a.to_global(sk[0])
+		var pb: Vector3 = b.to_global(sk[1])
+		spits.append([a, pa, pa.distance_to(pb), L * 0.1])
+		spits.append([b, pb, pa.distance_to(pb), L * 0.1])
+	if spits.is_empty():
+		var lip := face_pair(a, b, -1.0)
+		if not lip.is_empty():
+			spits.append([a, lip[0], float(lip[2]), W * 0.29])
+			spits.append([b, lip[1], float(lip[2]), W * 0.29])
+	for sp in spits:
+		var nd: Node3D = sp[0]
+		var site: Vector3 = sp[1]
+		sparks(fx, s, "tether_snap", site, face_normal(nd, site), fx.now, sp[3], 0.3, 1.8, Vector3.ZERO, null,
+			{"anchored": true, "gap": sp[2], "cap": cap, "why": why}, nd)
 
 
 # A tethered piece's parting speed: held at 35% of what it had (kept in meta "tether_v"), then given back on the snap.
@@ -782,16 +969,19 @@ static func _implode(fx, s, center: Vector3, T: float) -> void:
 	var L: float = s.hull.L
 	var vi: Color = s.fac.damage_glow
 	var at := T + 0.25
-	# issue 3887: the inward snap is the authored gather (muzzle.py lw_muzzle_gather_lance: tilted hoops closing on the
-	# focus, motes spiralling in on curved paths, the focus swelling), sized so its motes start where Pick A's ten code
-	# dots did (a quarter of the length out) and close on the core over the same 0.28 s. It sits on the hull's own core
-	# plane, so it reads as the violet core collapsing into the wreck; two staggered turns keep Pick A's dense swirl.
+	# issue 3887: Pick A's ten motes, each now the baked heat-glow flipbook (muzzle.py lw_muzzle_heat: a soft disc that
+	# cools and shrinks) tinted the Eclipse violet, starting a quarter of the length out on the flattened ring Pick A drew
+	# and converging on the core over the same 0.28 s. The directions are rolled from the shared stream exactly as the
+	# old dots rolled them, and each mote spends the old sprite's seed, so the rest of the death keeps its rolls.
 	var frame: Transform3D = s.xf()
-	var up: Vector3 = frame.basis.y.normalized()
-	for j in 2:
-		piece(fx, null, "implode", GATHER_KIND, center, up, at + 0.03 * j, L * 0.25 / GATHER_SHARE * (1.0 - 0.18 * j), 0.28,
-			vi, 1.4 - 0.3 * j, Vector3.ZERO, 0.0, {"anchored": true})
-	burn(fx, 10 * 3)   # the old dots' directions and sprite seeds
+	for j in MOTES:
+		var d: Vector3 = fx.rdir()
+		d.y *= 0.4
+		d = d.normalized()
+		var p0: Vector3 = center + d * L * 0.25
+		piece(fx, null, "implode", MOTE_KIND, p0, -d, at, L * 0.04, MOTE_LIFE, vi, 1.65, (center - p0) / MOTE_LIFE, 0.0,
+			{"anchored": true, "focus": center, "p0": p0})
+		fx.rng.randf()   # the old sprite's seed
 	var contact: Dictionary = s.hull.contact_surface(frame.affine_inverse() * center, Vector3.UP, true)
 	if not contact.is_empty():
 		load("res://fx/layers/core.gd").death_body(fx, s, frame * contact.p, frame.basis * contact.n,
@@ -858,7 +1048,7 @@ static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 			if ember and j % 2 == 0:
 				piece(fx, null, "after_ember", EMBER_KIND, p, face_normal(nd, p), fx.now, L * 0.1 * (0.5 + 0.5 * k), 0.4,
 					fx.spark_colour(s.faction, fx.SparkRole.DEATH), 1.5 * k, Vector3.ZERO, 1.0,
-					{"cool": k, "dt": since_split(fx, s), "anchored": true})
+					{"cool": k, "dt": since_split(fx, s), "anchored": true}, nd)
 				burn(fx, 3 * 2)
 			else:
 				_wisp(fx, s, p, fx.now, 0.9, L * 0.025 * (0.5 + 0.5 * k), Vector3.UP * L * 0.04, 0.22 * (0.5 + 0.5 * k), piece_frame(nd))

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="32" viewBox="0 0 512 32">
+  <!-- Issue 3887: hairline stress cracks for a straining hull, tiling along x. Broken, jagged runs with tiny side cracks;
+       red and alpha are the crack (the strain tear overlay tints it with the faction ember). -->
+  <g fill="none" stroke="#fff" stroke-linejoin="round" stroke-linecap="round">
+    <path stroke-width="2.2" d="M0 16 L14 15 27 17 39 14 M52 15 L66 18 80 16 94 13 103 15 M121 17 L135 14 149 16 M163 18 L178 15 191 16 204 13 M222 15 L236 17 250 14 263 16 M281 18 L295 15 308 17 322 14 334 16 M353 15 L367 13 381 16 M396 18 L410 16 424 13 437 15 M455 17 L469 14 483 16 497 15 512 16"/>
+    <path stroke-width="1.2" opacity=".7" d="M27 17 L31 24 M80 16 L76 8 M149 16 L154 23 M191 16 L188 7 M250 14 L255 6 M308 17 L304 25 M381 16 L386 24 M424 13 L420 5 M483 16 L488 23"/>
+  </g>
+</svg>

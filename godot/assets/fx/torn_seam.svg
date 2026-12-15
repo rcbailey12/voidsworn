@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="64" viewBox="0 0 512 64">
+  <!-- Issue 3887: a torn hot seam, tiling along x. Red is the hot core and its shard edges; alpha carries the soft heat
+       halo (black, so it adds coverage and no core). The ripped line steps between plates and throws short fractures. -->
+  <g fill="none" stroke="#000" stroke-linejoin="round" stroke-linecap="round">
+    <path stroke-width="44" opacity=".10" d="M-8 32 C70 24 120 40 200 31 S330 24 400 34 S470 36 520 32"/>
+    <path stroke-width="26" opacity=".18" d="M-8 32 C70 26 120 38 200 31 S330 26 400 33 S470 35 520 32"/>
+    <path stroke-width="13" opacity=".34" d="M0 32 L18 30 31 34 44 29 58 31 64 36 79 35 92 30 110 28 121 33 139 34 150 31 168 27 177 30 193 36 210 35 224 31 240 29 251 33 270 37 287 34 301 29 318 27 332 31 347 35 362 33 380 28 396 30 410 35 427 37 441 32 458 29 473 31 489 35 503 33 512 32"/>
+  </g>
+  <g fill="none" stroke="#fff" stroke-linejoin="round" stroke-linecap="round">
+    <path stroke-width="4.6" d="M0 32 L18 30 31 34 44 29 58 31 64 36 79 35 92 30 110 28 121 33 139 34 150 31 168 27 177 30 193 36 210 35 224 31 240 29 251 33 270 37 287 34 301 29 318 27 332 31 347 35 362 33 380 28 396 30 410 35 427 37 441 32 458 29 473 31 489 35 503 33 512 32"/>
+    <path stroke-width="1.6" opacity=".75" d="M8 35 L22 33 35 37 M84 38 L96 33 112 31 M182 33 L196 39 214 38 M276 40 L291 37 M366 36 L383 31 M432 40 L446 35 462 32 M494 38 L507 36"/>
+    <path stroke-width="1.8" opacity=".85" d="M64 36 L71 46 69 53 M110 28 L104 17 108 9 M193 36 L199 47 M240 29 L233 19 236 12 M318 27 L325 16 M347 35 L341 46 346 55 M427 37 L434 49 M458 29 L452 18"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="27" cy="25" r="1.6" opacity=".8"/><circle cx="133" cy="41" r="1.3" opacity=".7"/>
+    <circle cx="205" cy="26" r="1.8" opacity=".85"/><circle cx="296" cy="42" r="1.4" opacity=".7"/>
+    <circle cx="371" cy="24" r="1.5" opacity=".8"/><circle cx="482" cy="42" r="1.3" opacity=".7"/>
+  </g>
+</svg>

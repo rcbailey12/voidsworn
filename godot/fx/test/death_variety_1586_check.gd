@@ -242,6 +242,7 @@ func _debris_check() -> void:
 			check(_scute_count(fx) == scutes + 1, "%s: a live-painted scute in place of a plate" % fac)
 		var sparks = fx.pools["stk"]
 		var spark_before: int = sparks.emitted
+		fx.dstate["death_pieces"] = []   # issue 3887: the piece log is opt-in (a check sets it; live play never builds it)
 		BEATS._ram(fx, s, fx.now)
 		if fac == "chorus":
 			check(sparks.emitted == spark_before, "Chorus ram throws wet flecks, no sparks")
