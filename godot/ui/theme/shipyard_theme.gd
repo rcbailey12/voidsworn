@@ -230,6 +230,11 @@ static func faction_display_name(C, fac: String) -> String:
 ## Each transaction rebuilds the screen. Share only the read-only rules tables across themes.
 static var _rules: RefCounted
 
+
+static func clear_static() -> void:
+	_rules = null
+
+
 func rules():
 	return load_rules()
 
