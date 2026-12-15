@@ -293,7 +293,7 @@ def material_setup(code, length=26.0):
         bs.inputs['Roughness'].default_value = rough
         bs.inputs['Metallic'].default_value = metal
         bs.inputs['Transmission Weight'].default_value = 0.0   # R337: nothing see-through, inside or out
-    made = stack.setup(kit)
+    made = stack.setup(kit, pearl_needles=code in ('ithar_GL1', 'ithar_GS1'))
     k = 26.0 / length
     if 0 < length <= 1.6 + 1e-6:   # strike craft: the bake's bigger craft cells (stack.cells_per_length)
         k *= stack.CRAFT_CELLS_PER_LENGTH / stack.CELLS_PER_LENGTH
@@ -440,6 +440,60 @@ def _recess_prism_panes(core, skin, x0, x1, ribbons, scale, seat):
     mesh.update()
 
 
+def _bomber_shell(K, skin, field, tag, x0, x1):
+    """Twelve fluted ribbons with inlaid seams, from the drive lip to the nose."""
+    import bpy
+    from mathutils import Vector
+    nu, nv = 160, 16
+    ribbons = []
+    for k in range(field.n):
+        centre = field.centre(k)
+        verts, roots, across, along = [], [], [], []
+        for i in range(nu + 1):
+            t = i / nu
+            # Extra stations as the lobes come together at the drive and nose.
+            u = .5 - .5 * math.cos(math.pi * t)
+            # Stop one fine ring short of a zero-area pole.
+            x = x0 + (x1 - x0) * min(u, .999999)
+            end = _smoothstep(min(u, 1. - u) / .11)
+            # Soften the opposing sway near each tip. Width follows the
+            # distance to the next cane, leaving a pointed leaf of glass.
+            a = field.base(k) + field.twist(x)
+            sway = (centre(x) - a) * end * .68
+            swell = math.sin(field.leaf_f * x + k * math.pi * .5) ** 2
+            for j in range(nv + 1):
+                v = 2 * j / nv - 1
+                gap = TAU / field.n - math.copysign(1., v) * 2 * sway
+                angle = a + sway + v * (.496 * gap * (1 - end) + min(.174 + .042*swell, .47*gap) * end)
+                p = Vector(skin(x, angle))
+                radial = Vector((0., p.y, p.z)).normalized()
+                flute = math.sqrt(max(0., 1 - v*v))
+                # Keep the flute proud right into the optic. Sinking the
+                # ends under the glass would reveal a straight cut across
+                # each ribbon. At the nose fade the lift with the radius.
+                radius = math.hypot(p.y, p.z)
+                lift = .007 + (.012 + (.010 + .013*swell) * end) * flute
+                lift *= _smoothstep(u / .004) * _smoothstep(radius / .09)
+                verts.append(p + radial * lift)
+                roots.append(p - radial * min(.014, .22*radius))
+                across.append(v)
+                along.append(u)
+        faces = [(j, j+1, j+nv+2, j+nv+1) for i in range(nu)
+                 for j in range(i*(nv+1), i*(nv+1)+nv)]
+        ob = K._obj(f'{tag}_ribbon_{k}', verts, faces, 'gw_pearl', smooth=True, grp='hull', recalc_normals=False)
+        for key, values in (('gw_along', along), ('gw_across', across)):
+            ob.data.attributes.new(key, 'FLOAT', 'POINT').data.foreach_set('value', values)
+        thick_shell(ob, .014, centre=False, roots=roots)
+        relax_ribbon_normals(ob, nu, nv)
+        ob['zone'] = 'pearl ribbon'
+        ob.data.materials.append(bpy.data.materials['gw_silver'])
+        for i in range(nu):
+            for j in (0, nv-1):
+                ob.data.polygons[i*nv+j].material_index = 1
+        ribbons.append(ob)
+    return ribbons
+
+
 def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=None, grp=None, nu=160, width=1.0, raise_=0.012):
     """R431: the I8_37 pearl shell on any Glasswright body, from the CD5 Ark's own numbers. The field's long ribbons are fine
     and pillowed (a rounded fold, not a strap); `leaves` swells ride on top of chosen long ribbons,
@@ -447,12 +501,15 @@ def i8_shell(K, skin, field, x0, x1, tag, scale=1.0, leaves=8, seed=0, clamp=Non
     radius against the Ark's (about 2.6), so lifts and silver lines keep the Ark's proportion. `width` widens every ribbon
     for a rounder body than the Ark's, where the same angles leave more glass showing (mosaic_share reports it; no cap, R555).
     Returns the pearl ribbons."""
+    if K.code == 'ithar_GW4':
+        return _bomber_shell(K, skin, field, tag, x0 - .02*K.length, x1 + .01*K.length)
     gw = gw_kit('parts')
     L = x1 - x0
     rib = []
     for k in range(field.n):
+        start = x0 + .012 * L * (1 + math.sin(2.3 * k))
         rib.append(gw.Ribbon(
-            x0 + 0.012 * L * (1 + math.sin(2.3 * k)), x1 - 0.012 * L * (k % 3),
+            start, x1 - 0.012 * L * (k % 3),
             field.centre(k),
             lambda t, k=k: width * (0.135 + 0.025 * math.sin(1.7 * k)) * gw.leaf(0.55, 0.40, 0.40 + 0.05 * math.sin(k), tip=0.0)(t),
             lambda t, v: scale * (0.05 + 0.14 * (1 - v * v) ** 0.5 * (0.5 + 0.5 * math.sin(math.pi * t) ** 0.5)),
@@ -620,12 +677,35 @@ def lay_ribbons(K, ribbons, skin, thick, silver_r, nu=160, nv=8, grp=None, raise
                 # Close the silver inside the tapered pearl end, not on
                 # the same cap plane.
                 pts, radii = pts[:-1], radii[:-1]
+            # tube_mesh winds its closed sections outward. The curled
+            # Ark return can fool Blender's extreme-face orientation test
+            # into reversing a whole length of silver at the first bend.
             trim = K._obj(r.name + ('_silver_p' if side > 0 else '_silver_s'), *tube_mesh(pts, radii, 6),
-                          'gw_silver', smooth=True, grp=grp)
+                          'gw_silver', smooth=True, grp=grp, recalc_normals=K.code != 'ithar_CD5')
             if host:
                 trim['contact_hosts'] = r.name
                 trim['contact_stations'] = 16
     return obs
+
+
+def rolled_crown(skin):
+    """Bridge the mirrored core's sharp dorsal fold with a smooth arc.
+    The opposed normals of the two halves would fold a raised cane back
+    on itself. Keep the original section at both ends of the arc.
+    """
+    def surface(x, a):
+        point = skin(x, a)
+        u = math.remainder(a - math.pi/2, TAU)
+        if abs(u) >= .22:
+            return point
+        d = math.sqrt(u*u + .088**2 * (1. - (u/.22)**2)**3)
+        y, z = skin(x, math.pi/2 + d)[1:]
+        # A convex ridge already has material under the arch. Carry
+        # the cane above its apex instead of cutting into the mosaic.
+        apex = skin(x, math.pi/2)[2]
+        rise = max(0., apex - skin(x, math.pi/2 + .088)[2])
+        return x, y*u/d, z + rise*(1. - (u/.22)**2)**3
+    return surface
 
 
 def ark_ribbon_shell(K, skin, rails, leaves, host):
@@ -655,7 +735,9 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
 
     def wanted(j, x):
         r = rails[j]
-        return (1. + (.55 + .96 * crest(j, x)) * dorsal(r, x)) * r.half(at(r, x))
+        # Give the optics a broad, low cowl on the same long rail.
+        shoulder = math.exp(-((x - (3-j)*6)/1.65)**2) if j in (2, 3, 4) else 0.
+        return (1. + (.15 + .28*crest(j, x) + .65*shoulder)*dorsal(r, x))*r.half(at(r, x))
 
     def edge(j, t, side):
         r = rails[j]
@@ -665,10 +747,12 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
         gap = abs(math.remainder(rails[k].centre(x) - r.centre(x), TAU))
         # Each rail owns its share of the gap. The seam stays a slot rather
         # than two pearl skins crossing when the long lines converge.
-        stop = max(1e-5, gap - .018) * w / max(1e-5, w + wanted(k, x))
+        stop = max(1e-5, gap - .053) * w / max(1e-5, w + wanted(k, x))
         limit = max(1e-5, min(w, stop) - .15 * max(0., .012 - abs(w - stop)) ** 2 / .012)
         blend = max(dorsal(r, x), dorsal(rails[k], x))
-        return r.half(t) * (1. - blend) + limit * blend
+        # Spread each cane to its full sector over the combed return.
+        land = _smoothstep((x+12.28)/1.73)
+        return (math.pi/12+.002)*(1.-land) + (r.half(t)*(1.-blend) + limit*blend)*land
 
     def lift(j, t, v):
         r = rails[j]
@@ -689,7 +773,9 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
             if point[2] > 0.:
                 seat = _smoothstep(1. - abs(point[1]) / .40)
                 h += max(0., .075 - h) * seat
-            return h
+            # Roll over the end of the glass, then curl inside the
+            # drive opening. The last exposed station is still full width.
+            return h - .24*(1. - _smoothstep((x - r.x0)/.125))
         return clamp
 
     fitted = [gw.Ribbon(r.x0, r.x1, r.centre, r.half, lambda t, v, j=j: lift(j, t, v), r.name, crown_clearance(r),
@@ -704,16 +790,31 @@ def ark_ribbon_shell(K, skin, rails, leaves, host):
         def cap(t, v):
             x = r.x0 + (r.x1 - r.x0) * t
             a = r.angle(x, t, v)
-            amount = _smoothstep((math.sin(a) - .29) / .27)
+            amount = _smoothstep((max(math.sin(a), math.sin(r.centre(x))) - .29) / .27)
             return r.lift(t, v) * (1 - amount) - .040 * amount
-        return gw.Ribbon(r.x0, r.x1, r.centre, r.half, cap, r.name, r.clamp)
+        def taper(t):
+            return _smoothstep(t/.12) * _smoothstep((1. - t)/.12)
+        return gw.Ribbon(r.x0, r.x1, r.centre, lambda t: r.half(t)*(.03 + .97*taper(t)),
+                         lambda t,v: (cap(t,v) + .06)*taper(t) - .06, r.name, r.clamp)
 
     # Make the dorsal trim part of the visible pearl skin. An inset tube
     # still crosses both the ribbon and its pane at the grazing shoulder.
     inlaid = {f'long_ribbon_{j}': (-1, 1) for j in (2, 3, 4, 5)}
-    obs = lay_ribbons(K, fitted, skin, .035, .024, nu=180, nv=8, host=host, land_silver=.004,
-                      trim_seat=dorsal, root_seat=lambda r, t: dorsal(r, r.x0 + (r.x1 - r.x0) * t),
-                      trim_tip=True, trim_inset=.17, inlaid_edges=inlaid)
+    # Keep the authored samples at the side hardpoints. Draw only the
+    # staggered first stations back under the common pearl drive return.
+    obs = []
+    for rail in fitted:
+        def return_skin(x, a, start=rail.x0):
+            d = x - start
+            offset = (start + 12.75)*(1.-_smoothstep(d/1.4))
+            # Compress the first two rows into the rounded end face.
+            q = x-offset - .122*_smoothstep(d/.19)*(1.-_smoothstep(d/1.25))
+            _, y, z = skin(max(-12.75, q), a)
+            return q+.012*(1.-_smoothstep(d/.25)), y, z
+        obs += lay_ribbons(K, [rail], return_skin, .035, .024, nu=180, nv=8, host=host, land_silver=.004,
+                           trim_seat=lambda r, x: max(dorsal(r, x), _smoothstep((-11.5-x)/.60)),
+                           root_seat=lambda r, t: dorsal(r, r.x0 + (r.x1 - r.x0)*t),
+                           trim_tip=True, trim_inset=.17, inlaid_edges=inlaid)
     obs += lay_ribbons(K, [shoulder_leaf(r) for r in down], skin, .035, .024, nu=180, nv=8,
                        trim_seat=dorsal, land_silver=.004)
     # The forward starboard breach is fitted to the low tail of leaf 1,
@@ -1139,23 +1240,73 @@ def star_torpedo(K, fid, pos, length, r0, cradle_up, note='', dorsal=False):
 
 
 # ------------------------------------------------------------------------------------------------------------ drive and bays
-def stern_drive(K, fid, c, R, attach=None):
-    """a grown stern optic at centre c (x is the grown body's middle), radius R: deep lens, white bloom and a rose-cut face
-    over it, silver flow lines; propulsion only, no flame. Records the engine (exit at the cut face's apex)."""
+def drive_aperture(K, fid, face_x, y, z, R):
+    """Turn the rim, reflector and nested lens seats around the unchanged engine axis.
+    Profiles are (radius, aft depth) from the old lens datum. The lip stays within the exit plane.
+    """
+    from mathutils import Vector
+
+    def turn(name, zone, profile):
+        verts, faces = [], []
+        comb = K.code == 'ithar_GA1' and name == 'outer_roll'
+        flutes = {'ithar_GP1': 11, 'ithar_GW4': 12}.get(K.code, 0) if name == 'outer_roll' else 0
+        sides = flutes * 16 if flutes else 144 if comb else 64
+        for j, (r, depth) in enumerate(profile):
+            # Preserve cut_lens's float32 arithmetic at the aft extreme.
+            # The recipe normalizes every hardpoint by this model length.
+            x = (Vector((face_x, y, z)) + Vector((-1, 0, 0)) * (depth * R)).x
+            for i in range(sides):
+                a = TAU * i / sides
+                radius = r
+                if flutes:
+                    # Fade the ribs under the silver lip and bury them in
+                    # the pod ahead of the old oval. Keep the exit circular.
+                    hand = -1 if y < 0 else 1
+                    phase = flutes * (a - hand * (.13 * depth + .17 * x) - (.4 if y < 0 else .15))
+                    radius += (.5 + .5 * math.cos(phase)) * (0., .12, .105, .085, .061, .03, 0., 0.)[j]
+                verts.append((x, y + radius * R * math.cos(a), z + radius * R * math.sin(a)))
+                a0 = j * sides + i
+                b0 = j * sides + (i + 1) % sides
+                faces.append((a0, b0, (b0 + sides) % (len(profile) * sides), (a0 + sides) % (len(profile) * sides)))
+        ob = K._obj(fid + '_' + name, verts, faces, zone, smooth=True, grp=fid, role='mount')
+        if flutes:
+            across = ob.data.attributes.new('gw_across', 'FLOAT', 'POINT')
+            across.data.foreach_set('value', [math.cos(TAU*i/16) for i in range(len(verts))])
+        if comb:
+            # Continue twelve cane sections across the last pearl reveal,
+            # reversing every other run to close the phase at the seam.
+            across = ob.data.attributes.new('gw_across', 'FLOAT', 'POINT')
+            across.data.foreach_set('value', [1.-abs(i%24-12)/6 for i in range(len(verts))])
+
+
+    # A continuously shrinking shoulder grows from the existing oval.
+    # Only the thin rolled edge reaches the original exit plane.
+    turn('outer_roll', 'gw_pearl', [(.39, .06), (.84, -.32), (.78, -.14), (.70, .02),
+                                    (.60, .17), (.51, .29), (.44, .35), (.40, .33)])
+    turn('silver_lip', 'gw_silver', [(.36, .23), (.48, .31), (.43, .365), (.40, .38), (.37, .36), (.36, .32)])
+    turn('reflector', 'gw_reflector', [(.18, .16), (.38, .18), (.38, .34), (.33, .30), (.26, .255), (.19, .24)])
+    turn('fine_edge', 'gw_silver', [(.30, .26), (.34, .28), (.33, .306), (.32, .303)])
+    turn('iris', 'gw_silver', [(.18, .21), (.24, .23), (.25, .27), (.22, .31), (.20, .30)])
     gw = gw_kit('parts')
+    K._obj(fid + '_cut_face', *gw.cut_lens((face_x - .225 * R, y, z), (-1, 0, 0),
+                                             .22 * R, .10 * R, 20, .22 * R, .22 * R),
+           'gw_crystal', grp=fid, role='mount')
+    K._obj(fid + '_white_bloom', *ellipsoid((face_x - .28 * R, y, z), (.069 * R, .14 * R, .14 * R), 48, 20),
+           'gw_white_core', smooth=True, grp=fid, role='mount')
+
+
+def stern_drive(K, fid, c, R, attach=None):
+    """Grown stern optic with a recessed reflector, concentric silver rims and a luminous core."""
     x, y, z = c
     face_x = x - 0.64 * R / 0.74 * 0.74
     ex = face_x - 0.38 * R
     ob = K._obj(fid + '_grown_stern', *ellipsoid((x, y, z), (0.85 * R, 0.93 * R, 0.98 * R), 64, 32), 'gw_pearl', smooth=True,
                 grp=fid, role='mount')
     ob['part_kind'] = 'engine'; ob['machine'] = 1
-    K._obj(fid + '_deep_lens', *ellipsoid((face_x - 0.07 * R, y, z), (0.13 * R / 0.74, 0.86 * R, 0.88 * R), 64, 32), 'gw_drive',
-           smooth=True, grp=fid, role='mount')
-    K._obj(fid + '_white_bloom', *ellipsoid((face_x - 0.08 * R, y, z), (0.18 * R / 0.74, 0.44 * R, 0.46 * R), 64, 32),
-           'gw_drive_core', smooth=True, grp=fid, role='mount')
-    K._obj(fid + '_cut_face', *gw.cut_lens((face_x, y, z), (-1, 0, 0), 0.80 * R, 0.38 * R, 10, 0.80 * R, 0.82 * R),
-           'gw_drive_cut', grp=fid, role='mount')
-    for j in range(11):
+    drive_aperture(K, fid, face_x, y, z, R)
+    # The carrier and bomber wrap their own ribbons. The Prism's
+    # eleven canes continue into the flutes of the aperture itself.
+    for j in range(0 if K.code in ('ithar_GA1', 'ithar_GP1', 'ithar_GW4') else 11):
         a = j * TAU / 11
         pts = [(x + 0.855 * R * math.cos(u), y + 0.935 * R * math.sin(u) * math.cos(a), z + 0.985 * R * math.sin(u) * math.sin(a))
                for u in [0.07 + i * 3.0 / 32 for i in range(33)]]
@@ -1216,11 +1367,11 @@ def lens_bay(K, fid, rim, floor, side, craft=3, s=1.0, hangar_index=0, launch=No
         gv, gf = gw_kit('parts').cut_lens((c[0] + 0.08 * cl, c[1] + side * 0.12 * s, c[2]), (0, side, 0), 0.07 * cl, 0.035 * cl, 6)
         K._obj('%s_starling_%d_eye' % (fid, k), gv, gf, 'gw_gem_amber', grp=fid, role='mount')
     mid = floor(0, 0)
-    K.features.append(dict(id=fid, kind='bay', what='hangar lens grown into the %s flank, Starlings parked on stored light' %
+    K.features.append(dict(id=fid, kind='bay', what='hangar lens grown into the %s flank, recessed launch deck' %
                            ('port' if side > 0 else 'starboard'), count=1, pos=tuple(mid), src='picture',
                            note='data.js hangar: squadrons launch out of the flank lens', inv=['hangar_lenses']))
     K.built.append(dict(id=fid, kind='bay', inv=['hangar_lenses'], shaped=True, detailed=True,
-                        subs=['pearl lip', 'silver line', 'stored light floor', '%d parked Starlings' % craft]))
+                        subs=['pearl lip', 'silver line', 'stored light floor', '%d parked Starlings' % craft if craft else 'silver deck guides']))
     K.point('bay', 'hp_bay_%d' % hangar_index, tuple(launch or (mid[0], mid[1] + side * 0.06 * s, mid[2])),
             side='port' if side > 0 else 'stbd', note='flank hangar lens: Starlings launch outward', dir=(0.5, side * 0.87, 0))
 

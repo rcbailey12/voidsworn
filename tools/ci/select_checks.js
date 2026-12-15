@@ -5,7 +5,9 @@
 //   prints rules=true|false, skip_rows=<comma list of run_all_checks.js rows> and one "why:" line per decision.
 //   Also prints run_game, game_mode=none|full|area, game_shards=<JSON array>, and game_core_shard=<first selected shard>.
 //   Run the seeded bot battle and the fallback campaign reads on game_core_shard, even if shard 1 was skipped.
-//   Only GODOT_CHANGED_AREA_CHECKS=1 enables the area plan. Full mode keeps the existing timing-based shards.
+//   This standalone CLI uses the area plan only with GODOT_CHANGED_AREA_CHECKS=1. The live workflow plan (plan.js
+//   areaEnabled) is the other way round: area mode is on unless the variable is 0, false or full (case ignored), and a
+//   forced full run (main pushes, a hand dispatch without a base) is never area-scoped. Full mode keeps the timing-based shards.
 //   --group-checks <shard number> prints the named arguments for run_checks.sh with SHARD=1/1 in area mode.
 //   --replay [main ref] prints a 30-PR replay from local main history, with the area flag forced on.
 // Self-test: node tools/ci/select_checks.js --self-test
@@ -105,7 +107,8 @@ const EXTRA_CHECKS = {
 
 function gamePlan(list, enabled) {
   const full = why => ({ gameMode: 'full', gameShards: ALL_GAME_SHARDS, gameCoreShard: ALL_GAME_SHARDS[0], why: [why] });
-  if (!enabled) return full('changed-area Godot checks are off (GODOT_CHANGED_AREA_CHECKS is not 1)');
+  if (!enabled) return full('changed-area Godot checks are off (the workflow plan turns them off for GODOT_CHANGED_AREA_CHECKS=0, ' +
+    'false or full, or a forced full run; this standalone CLI needs GODOT_CHANGED_AREA_CHECKS=1)');
   if (!list.length) return full('no changed files found, so all five Godot shards run');
   const core = list.find(file => covers(RUN_EVERYTHING, file) || isCore(file));
   if (core) return full(`${core} is a core or CI input, so all five Godot shards run`);

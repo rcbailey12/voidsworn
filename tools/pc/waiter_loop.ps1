@@ -1248,42 +1248,50 @@ function Test-PrStillOpen {
 function Test-AllChecksStatus {
   param(
     [Parameter(Mandatory)][string]$RepoName,
-    [Parameter(Mandatory)][string]$CommitSha
+    [Parameter(Mandatory)][string]$CommitSha,
+    [string]$BranchName
   )
-  $res = Invoke-ExternalCmd -Exe (Get-GhExe) -CmdArgs @('api', "repos/$RepoName/commits/$CommitSha/check-runs?per_page=100")
-  if ($res['ExitCode'] -ne 0) {
-    return [ordered]@{ Ok = $false; Green = $false; RedConclusion = ''; Error = $res['Combined'].Trim() }
-  }
+  # As in review_verdict.js, only checks.yml's newest run and its current attempt count.
+  $status = [ordered]@{ Ok = $true; Green = $false; RedConclusion = ''; Error = '' }
+  $actions = "repos/$RepoName/actions"
+  $url = "$actions/workflows/checks.yml/runs?head_sha=$CommitSha&per_page=1"
+  if ($BranchName) { $url += '&branch=' + [Uri]::EscapeDataString($BranchName) }
   try {
-    $parsed = ConvertFrom-JsonStrict -Text $res['Stdout'] -Context "gh api check-runs $CommitSha"
-  } catch {
-    return [ordered]@{ Ok = $false; Green = $false; RedConclusion = ''; Error = $_.Exception.Message }
-  }
-  if (-not ($parsed -is [System.Collections.IDictionary]) -or -not $parsed.Contains('check_runs')) {
-    return [ordered]@{ Ok = $false; Green = $false; RedConclusion = ''; Error = 'check-runs response missing check_runs array' }
-  }
-  $runs = @($parsed['check_runs'])
-  $greenHits = 0
-  $redConclusion = ''
-  foreach ($r in $runs) {
-    if (-not ($r -is [System.Collections.IDictionary])) { continue }
-    $rName = if ($r.Contains('name')) { [string]$r['name'] } else { '' }
-    $rStatus = if ($r.Contains('status')) { [string]$r['status'] } else { '' }
-    $rConc = if ($r.Contains('conclusion')) { [string]$r['conclusion'] } else { '' }
-    if ($rName -like '*All checks' -and $rStatus -ceq 'completed') {
-      if ($rConc -ceq 'success') {
-        $greenHits++
-      } elseif ([string]::IsNullOrWhiteSpace($redConclusion)) {
-        $redConclusion = if ([string]::IsNullOrWhiteSpace($rConc)) { 'unknown' } else { $rConc }
+    $res = Invoke-ExternalCmd -Exe (Get-GhExe) -CmdArgs @('api', $url)
+    if ($res['ExitCode'] -ne 0) { throw $res['Combined'].Trim() }
+    $parsed = ConvertFrom-JsonStrict -Text $res['Stdout'] -Context "checks.yml runs $CommitSha"
+    if ($parsed['workflow_runs'] -isnot [array]) { throw 'Missing workflow_runs array' }
+    if (-not $parsed['workflow_runs'].Count) { return $status }
+    $latest = $parsed['workflow_runs'][0]
+    if ($latest['head_sha'] -cne $CommitSha -or ($BranchName -and $latest['head_branch'] -cne $BranchName)) {
+      throw 'Latest checks.yml run does not match the requested head'
+    }
+    if ($latest['status'] -cne 'completed') { return $status }
+    if ($latest['conclusion'] -cne 'success') {
+      $status.RedConclusion = [string]$latest['conclusion']
+      return $status
+    }
+    $runId = $latest['id']
+    $attempt = $latest['run_attempt']
+    if ($runId -notmatch '^[1-9][0-9]*$' -or $attempt -notmatch '^[1-9][0-9]*$') { throw 'Missing run ID or attempt' }
+    $jobs = "$actions/runs/$runId/attempts/$attempt/jobs?per_page=100"
+    $res = Invoke-ExternalCmd -Exe (Get-GhExe) -CmdArgs @('api', $jobs, '--paginate', '--slurp')
+    if ($res['ExitCode'] -ne 0) { throw $res['Combined'].Trim() }
+    foreach ($page in (ConvertFrom-Json -InputObject $res['Stdout'] -ErrorAction Stop)) {
+      if ($page.jobs -isnot [array]) { throw 'Missing jobs array' }
+      foreach ($job in $page.jobs) {
+        if ($job.name -ceq 'All checks' -and $job.head_sha -ceq $CommitSha -and
+            $job.status -ceq 'completed' -and $job.conclusion -ceq 'success') {
+          $status.Green = $true
+          return $status
+        }
       }
     }
+  } catch {
+    $status.Ok = $false
+    $status.Error = $_.Exception.Message
   }
-  return [ordered]@{
-    Ok            = $true
-    Green         = ($greenHits -gt 0)
-    RedConclusion = if ($greenHits -gt 0) { '' } else { $redConclusion }
-    Error         = ''
-  }
+  return $status
 }
 
 function Set-WaiterTerminal {
@@ -3413,28 +3421,6 @@ function Step-SingleWaiter {
     $now = Get-WaiterNowUtc $Cfg
     $nowIso = Format-IsoUtc $now
 
-    if ($state -ceq 'waiting_checks') {
-      $chk = Test-AllChecksStatus -RepoName ([string]$Waiter['repo']) -CommitSha $pin
-      if (-not $chk['Ok']) {
-        Write-WaiterLog -Cfg $Cfg -Message "$idVal check-runs poll failed (will retry): $($chk['Error'])"
-        break
-      }
-      if ($chk['Green']) {
-        Write-WaiterLog -Cfg $Cfg -Message "$idVal All checks green on $pin"
-        $Waiter['state'] = 'waiting_deps'
-        $Waiter['updated_utc'] = $nowIso
-        $changed = $true
-        continue
-      }
-      if ([bool]$Waiter['fail_on_red_checks'] -and -not [string]::IsNullOrWhiteSpace($chk['RedConclusion'])) {
-        Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "All checks completed red ($($chk['RedConclusion'])) on $pin8" `
-          -EventMessage "$labelVal not run ($idVal): All checks completed red ($($chk['RedConclusion'])) on $pin8" `
-          -Cfg $Cfg -IsDryRun:$IsDryRun
-        $changed = $true
-      }
-      break
-    }
-
     if ($state -ceq 'waiting_deps') {
       $deps = $Waiter['deps']
       $depsReady = $true
@@ -3511,8 +3497,34 @@ function Step-SingleWaiter {
         }
         Write-WaiterLog -Cfg $Cfg -Message "$idVal import overlap hold cap ($maxMin min) reached; proceeding"
       }
+    }
 
-      # All dependencies satisfied -> queue the bat (or advance non-queue waiter)
+    # Poll on entry, then again immediately before dispatch, even after a long dependency hold.
+    if ($state -ceq 'waiting_checks' -or ($state -ceq 'waiting_deps' -and -not $Waiter['skip_checks'])) {
+      $chk = Test-AllChecksStatus -RepoName $Waiter['repo'] -CommitSha $pin -BranchName $Waiter['branch']
+      if (-not $chk['Ok']) {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal checks.yml poll failed (will retry): $($chk['Error'])"
+        break
+      }
+      if (-not $chk['Green']) {
+        if ([bool]$Waiter['fail_on_red_checks'] -and $chk['RedConclusion']) {
+          Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "All checks completed red ($($chk['RedConclusion'])) on $pin8" `
+            -EventMessage "$labelVal not run ($idVal): All checks completed red ($($chk['RedConclusion'])) on $pin8" `
+            -Cfg $Cfg -IsDryRun:$IsDryRun
+          $changed = $true
+        }
+        break
+      }
+      if ($state -ceq 'waiting_checks') {
+        Write-WaiterLog -Cfg $Cfg -Message "$idVal All checks green on $pin"
+        $Waiter['state'] = 'waiting_deps'
+        $Waiter['updated_utc'] = $nowIso
+        $changed = $true
+        continue
+      }
+    }
+
+    if ($state -ceq 'waiting_deps') {
       if (Invoke-QueueStep -Waiter $Waiter -Cfg $Cfg -IsDryRun:$IsDryRun) {
         $changed = $true
         if ([string]$Waiter['state'] -ceq 'queued') {

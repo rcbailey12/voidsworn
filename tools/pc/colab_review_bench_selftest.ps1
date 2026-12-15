@@ -24,6 +24,8 @@ $scratchName = 'cr' + $id.Substring(0, 8)
 $scratch = Join-Path $parent $scratchName
 $priorEnv = @{}
 foreach ($name in @('USERPROFILE', 'LOCALAPPDATA', 'PC_RUNNER_TEST', 'PC_TEST_PROCESS_TREE',
+                    'PC_TEST_SOURCE', 'PC_MIRROR_LOCK_WAIT_SECONDS', 'PC_TEST_GIT', 'GIT_TERMINAL_PROMPT',
+                    'GCM_INTERACTIVE', 'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE',
                     'PC_TEST_EPHEMERAL_FACTS', 'TEST_RELAY_DATE', 'TEST_RELAY')) {
   $priorEnv[$name] = [Environment]::GetEnvironmentVariable($name)
 }
@@ -241,7 +243,43 @@ print("PASS verified download gate, partial selection, private install, manifest
   foreach ($file in @('picture_provenance.py', 'picture_font.json')) {
     Copy-Item -LiteralPath (Join-Path $repo "tools\$file") -Destination $tools
   }
-  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ephemeral.ps1') -Destination $fakePc
+  foreach ($file in @('ephemeral.ps1', 'runner_common.ps1', 'run_timeout.ps1')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $fakePc
+  }
+  $null = [IO.Directory]::CreateDirectory((Join-Path $tools 'colab'))
+  [IO.File]::WriteAllText((Join-Path $tools 'colab\colab_bake_runner.py'), '')
+
+  # Real git, private source and mirror. No live refs or network.
+  $env:PC_TEST_GIT = ''
+  $env:PC_TEST_SOURCE = Join-Path $scratch 'origin'
+  $env:PC_MIRROR_LOCK_WAIT_SECONDS = '0'
+  $mirror = Join-Path $pc 'repo-mirror.git'
+  Invoke-Checked git.exe @('init', '-q', '-b', 'main', $env:PC_TEST_SOURCE)
+  $commitArgs = @('-C', $env:PC_TEST_SOURCE, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+                  'commit', '-q', '--allow-empty', '-m')
+  Invoke-Checked git.exe ($commitArgs + 'bake')
+  $bake = git.exe -C $env:PC_TEST_SOURCE rev-parse HEAD
+  Invoke-Checked git.exe ($commitArgs + 'later')
+  Assert-ReviewPin $tools $mirror $bake
+  Invoke-Checked git.exe @('--git-dir', $mirror, 'cat-file', '-e', "${bake}^{commit}")
+  function Assert-ReviewFailure($Commit, $ExpectedExit, $Message) {
+    [IO.File]::WriteAllText((Join-Path $scratch 'run_manifest.json'), (@{ git_sha = $Commit } | ConvertTo-Json))
+    $ErrorActionPreference = 'Continue'  # Collect native stderr on Windows PowerShell 5.1.
+    $log = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $helper -RunFolder $scratch -Selection deathless 2>&1
+    if ($LASTEXITCODE -ne $ExpectedExit -or ($log -join ' ') -notlike "*$Message*") {
+      throw "Expected exit $ExpectedExit and '$Message', got $LASTEXITCODE and $log"
+    }
+  }
+  $missing = 'a' * 40
+  $lock = [IO.File]::Open("$mirror.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+  try {
+    # This cached commit has no recipes. Its git archive error must not become a queue retry.
+    Assert-ReviewFailure $bake 1 'git.exe exited 128'
+    Assert-ReviewFailure $missing 128 'shared repo copy stayed locked'
+  } finally { $lock.Dispose() }
+  Assert-ReviewFailure $missing 1 "Review commit $missing is missing"
+  Write-Host 'PASS fetched an older review pin, archive and missing commit exit 1, mirror lock timeout exits 128'
+
   [IO.File]::WriteAllText((Join-Path $fakePc 'facts.json'), '{}')
   [IO.File]::WriteAllText((Join-Path $fakePc 'relay_push.ps1'), @'
 param($Job, $Folder, $Mode)

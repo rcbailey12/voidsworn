@@ -3200,8 +3200,14 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var at = cam.global_transform * Vector3(0, 0, -30.0 * unit)
 	var T = now
 	var c = Color(1, 0.6, 0.3)
+	# Issue 3977 (Moonshot Lane 1): every emitter below draws its per-particle seed from fx.rng, so a full warm-up left
+	# the battle's cosmetic random stream at a different point than a kept stage that skips it (issue 3055). The
+	# warm-up puts the state back after each run of warm draws, before any await, so draws made by others between
+	# frames are kept; fx/test/fx_warmup_rng_3977_check.gd holds warmed and skipped stages to the same next numbers.
+	var rng_keep: int = rng.state
+	# a fixed unit offset per kind (golden angle), not a random direction from fx.rng
 	for k in [0, 1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]:
-		spr(at + rdir(), T, 0.5, c, 0.02, 0.5, 0.5, k)
+		spr(at + Vector3(cos(k * 2.39996), sin(k * 2.39996), 0.0), T, 0.5, c, 0.02, 0.5, 0.5, k)
 	for k in [0, 3, 4, 5, 6, WEAP.BOLT_SHELL, WEAP.BOLT_ENERGY, WEAP.BOLT_CRYSTAL, WEAP.BOLT_SCRAP]:
 		flight_streak(at, T, 0.5, c, 0.02, 1.0, 0.1, k, Vector3(1, 0, 0))
 	spark(at, T, 0.5, "voidsworn", 0.02, 0.06, 0.1, Vector3.RIGHT)
@@ -3227,6 +3233,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 				fb.emit(at, T, 0.5, 0.02 * unit, 0.0, 0.01, 0.0, Vector3.UP, Vector3.ZERO, Color.WHITE, 0.01, 0.0)
 		if gas_batch != null and gas_batch.ok:
 			gas_batch.emit("voidsworn", at, Vector3.UP, T, 1.0, 0.5, 0.02, Vector3.ZERO, 0.01, 0.2, false)
+	rng.state = rng_keep   # issue 3977: the warm draws above leave fx.rng as they found it
 	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -3432,7 +3439,9 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		phys_root.add_child(rb)
 		rb.global_position = deep
 		rb.linear_velocity = Vector3(0.1, 0, 0)
+		rng_keep = rng.state   # issue 3977: the warm debris draws its spin and scatter from fx.rng; put it back after
 		DEATH.spawn_debris(self, deep + Vector3(10, 0, 0), Vector3.ZERO, 3, 0.2 * unit)
+		rng.state = rng_keep
 		get_tree().create_timer(0.5).timeout.connect(_settle_warm_debris.bind(weakref(rb), deep.y * 0.5))
 	if warmup_batch <= 0:
 		WEAP.warm_craft_trail(self, tmp)

@@ -102,6 +102,7 @@ func _apply_load_size() -> void:
 		var crest := TextureRect.new()
 		crest.name = "FactionCrest"
 		crest.texture = crest_tex
+		crest.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		crest.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		crest.custom_minimum_size = Vector2(UiScale.px(52, k), UiScale.px(52, k))

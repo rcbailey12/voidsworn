@@ -583,9 +583,10 @@ func _settings() -> void:
 	_size_settings_list(sc, cols)
 	_fit_settings.call_deferred(sc, cols)
 	if opening:
-		var panel := settings_panel
+		var drawer: WeakRef = weakref(settings_panel)
 		get_tree().process_frame.connect(func() -> void:
-			if is_instance_valid(panel):
+			var panel := drawer.get_ref() as PanelContainer
+			if panel != null and panel == settings_panel:
 				T3.enter(panel, k, bool(main.settings.get("reduce_motion", false))), CONNECT_ONE_SHOT)
 	if _settings_focus != "":
 		for c in settings_panel.find_children("*", "Control", true, false):

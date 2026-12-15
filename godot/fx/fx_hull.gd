@@ -1057,7 +1057,9 @@ static func interior_material_v2(src: Material, frame: Transform3D, mouths: Dict
 				m.set_shader_parameter("base_em_tex", b.emission_texture)
 				# Issue 2966 r6/r2: an open-bay kit keeps HDR glow on its modelled lamp lenses (section_role 0) and core
 				# (role 2), while machinery/console conduit strips (section_role 4) keep a subtle non-HDR emergency floor
-				# inside R420's 0.25 cap so consoles and power trunks read warmly without neon washout.
+				# (0.35, lamp_hdr 1.0) so consoles and power trunks read warmly without neon washout. R420's 0.25 cap no
+				# longer binds interior strip glow (R555, issue 3097 removed the interior brightness clamps); the floor is a
+				# look value chosen by eye, not a cap.
 				if bool(rl[1]) and bool(b.get_meta("fx_open_bay_trim", false)) and int(rl[0]) in [0, 2]:
 					var srole := _section_role(src)
 					var zone := _interior_zone(src)
