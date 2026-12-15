@@ -52,7 +52,6 @@ uniform bool inner_trusted = false;
 uniform bool inner_has_orm = false;
 uniform vec3 inner_tint = vec3(1.0);
 uniform vec3 inner_finish = vec3(0.7, 0.3, 0.0);
-uniform bool inner_glass = false;
 uniform sampler2D inner_color : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D inner_orm : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D inner_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -148,9 +147,6 @@ void fragment() {
 		iorm = vec3(room_finish.x * orm.r, clamp(0.62 + 0.16 * g, 0.0, 1.0), 0.36);
 		itilt = -tilt;
 	}
-	// R420: an inside wall is at most the faction's ceiling, held by scaling so the hue stays (the wreck interior's rule).
-	float inner_mean = (inner.r + inner.g + inner.b) / 3.0;
-	inner *= inner_mean > interior_wall_max && !(has_inner && inner_glass) ? interior_wall_max / inner_mean : 1.0;
 	vec3 base = mix(outside, inner, back);
 	float metal = mix(clamp(skin_finish.y * (has_orm ? orm.b : 1.0), 0.0, 1.0), clamp(iorm.b, 0.0, 1.0), back);
 	float rough = mix(clamp(skin_finish.x * (has_orm ? orm.g : 1.0) + 0.13 * scorch, 0.18, 0.96), clamp(iorm.g, 0.18, 0.96), back);
@@ -650,7 +646,6 @@ static func plate_for(fx, maps: Array, faction: String, detail := [], inner := {
 			var f: Vector2 = inner.get("finish", Vector2(0.7, 0.3))
 			mat.set_shader_parameter("has_inner", true)
 			mat.set_shader_parameter("inner_trusted", bool(inner.get("trusted", false)))
-			mat.set_shader_parameter("inner_glass", faction == "ithar")
 			mat.set_shader_parameter("inner_tint", Vector3(tint.r, tint.g, tint.b))
 			mat.set_shader_parameter("inner_finish", Vector3(f.x, f.y, float(inner.get("normal_scale", 0.0)) if inner_maps[2] != null else 0.0))
 			mat.set_shader_parameter("inner_color", inner_maps[0])

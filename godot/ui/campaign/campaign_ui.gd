@@ -1684,7 +1684,7 @@ func _fleet_hidden_pref() -> bool:
 	return fleet_hidden
 func _store_fleet_hidden(on: bool) -> void:   # the choice itself: saved at once, whatever the column does next
 	fleet_hidden = on; _fleet_pref_read = true
-	write_map_prefs({"fleet_hidden": on, "quality": map_quality})
+	write_map_prefs({"fleet_hidden": on})
 func set_fleet_hidden(on: bool) -> void:
 	_store_fleet_hidden(on)
 	_show_pick_now()

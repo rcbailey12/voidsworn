@@ -74,6 +74,8 @@ var _hover_label: Label = null
 var _hover_row: Control = null
 var _hover_weapon_idx := -1
 var _hover_by_pointer := false
+var _hover_width_limit := -1.0
+var _hover_measured_size := Vector2.ZERO
 
 
 func setup(owner_ui, shared_state: Dictionary) -> void:
@@ -1473,6 +1475,7 @@ func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void
 		_hover_card.hide()
 		return
 	_hover_label.text = tip_text
+	_hover_width_limit = -1.0
 	_position_hover_card()
 	_hover_card.show()
 	set_process(true)
@@ -1501,11 +1504,8 @@ func _process(_delta: float) -> void:
 	_position_hover_card()
 
 
-func _position_hover_card() -> void:
-	if not is_instance_valid(_hover_card) or not is_instance_valid(_hover_row):
-		return
-	var bounds := get_viewport_rect().grow(-float(px(12)))
-	var gap := float(px(14))
+func _measure_hover_card(width_limit: float) -> void:
+	_hover_width_limit = width_limit
 	var sb := _hover_card.get_theme_stylebox("panel")
 	var pad := sb.get_minimum_size() if sb != null else Vector2(28.0, 20.0)
 	var font := _hover_label.get_theme_font("font")
@@ -1513,11 +1513,7 @@ func _position_hover_card() -> void:
 	var nat_w := 0.0
 	for line in _hover_label.text.split("\n"):
 		nat_w = maxf(nat_w, ceilf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x))
-	var max_card_w := minf(float(px(400)), maxf(float(px(240)), bounds.size.x * 0.42))
-	var insp_rect := _inspector_panel.get_global_rect() if is_instance_valid(_inspector_panel) else Rect2()
-	var left_avail := insp_rect.position.x - gap - bounds.position.x
-	var place_left := not _compact and left_avail >= float(px(240))
-	var card_w := minf(nat_w + pad.x + 2.0, minf(max_card_w, left_avail if place_left else bounds.size.x))
+	var card_w := minf(nat_w + pad.x + 2.0, width_limit)
 	var text_w := maxf(float(px(160)), card_w - pad.x)
 	var wrap_flags := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
 	var text_h := ceilf(font.get_multiline_string_size(_hover_label.text, HORIZONTAL_ALIGNMENT_LEFT, text_w, fs, -1, wrap_flags).y)
@@ -1525,8 +1521,27 @@ func _position_hover_card() -> void:
 	var line_count := maxi(1, roundi(text_h / maxf(1.0, font.get_height(fs))))
 	var card_h := ceilf(text_h + float(maxi(0, line_count - 1) * line_sp) + pad.y + 4.0)
 	_hover_label.custom_minimum_size = Vector2(text_w, 0.0)
-	_hover_card.size = Vector2(card_w, card_h)
+	_hover_measured_size = Vector2(card_w, card_h)
 
+
+func _position_hover_card() -> void:
+	if not is_instance_valid(_hover_card) or not is_instance_valid(_hover_row):
+		return
+	var bounds := get_viewport_rect().grow(-float(px(12)))
+	var gap := float(px(14))
+	var max_card_w := minf(float(px(400)), maxf(float(px(240)), bounds.size.x * 0.42))
+	var insp_rect := _inspector_panel.get_global_rect() if is_instance_valid(_inspector_panel) else Rect2()
+	var left_avail := insp_rect.position.x - gap - bounds.position.x
+	var place_left := not _compact and left_avail >= float(px(240))
+	# Follow a scrolling row each frame, but only reflow text on a new tip or a change in available width.
+	var width_limit := minf(max_card_w, left_avail if place_left else bounds.size.x)
+	if width_limit != _hover_width_limit:
+		_measure_hover_card(width_limit)
+	# The container can force a taller first layout until the label wraps at its new width.
+	if _hover_card.size != _hover_measured_size:
+		_hover_card.size = _hover_measured_size
+	var card_w := _hover_measured_size.x
+	var card_h := _hover_measured_size.y
 	var row_rect := _hover_row.get_global_rect()
 	var pos := Vector2.ZERO
 	if place_left:
@@ -1583,6 +1598,7 @@ func _face(cap: Dictionary, side: float) -> Control:
 		texture = Portraits.faction_crest(str(cap["fac"]))
 	var face := TextureRect.new()
 	face.texture = texture
+	face.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	face.custom_minimum_size = Vector2.ONE * px(side)
 	face.size_flags_vertical = SIZE_SHRINK_BEGIN
 	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE

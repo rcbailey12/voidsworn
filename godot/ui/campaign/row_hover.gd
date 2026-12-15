@@ -12,7 +12,8 @@ var _natural_width := 0.0
 var _text_heights: Dictionary = {}
 
 
-func _ready() -> void:
+# A detached column can be discarded before _ready. Own both children from construction.
+func _init() -> void:
 	name = "RowHoverCard"
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -21,6 +22,9 @@ func _ready() -> void:
 	_timer.one_shot = true
 	_timer.timeout.connect(set_process.bind(true))
 	add_child(_timer)
+
+
+func _ready() -> void:
 	set_process(false)
 	hide()
 

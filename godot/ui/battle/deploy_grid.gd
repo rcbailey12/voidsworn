@@ -99,4 +99,5 @@ func _draw() -> void:
 		if ships.has(cell):
 			var ship: Dictionary = ships[cell]
 			var ink := GS.MAP_EMBER if ship.id == selected else GS.TEXT2
-			draw_circle(at, _radius * 0.32, ink, ship.side == "player", 1.5, true)
+			var friendly: bool = ship.side == "player"
+			draw_circle(at, _radius * 0.32, ink, friendly, -1.0 if friendly else 1.5, true)

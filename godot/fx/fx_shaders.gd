@@ -1717,6 +1717,11 @@ void fragment() {
 			float core_f = fld.r * inside;
 			float body_f = fld.g * inside;
 			float wash_f = fld.b * inside;
+			if (pstyle == 3 || pstyle == 4) {
+				// Chorus and Glasswrights glow through the dense centre of the authored flame body.
+				// Only the rocket and ion drives use the red channel's standing shock diamonds.
+				core_f = body_f * body_f * (1.0 - smoothstep(0.0, 0.30, abs(across)));
+			}
 			// A longer burn (cruise) reaches further down the authored plume before the tip thins out.
 			float reach = mix(0.78, 1.0, burn);
 			float tail = 1.0 - smoothstep(reach - 0.22, reach, s);
