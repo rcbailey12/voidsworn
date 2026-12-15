@@ -1216,6 +1216,54 @@ try {
     assert.match(events[0], ISO_UTC_LINE_RE);
   });
 
+  check('3984: re-pinned live adoption requires the full new pin and leaves stale wrappers untouched', async () => {
+    const fx = createFixture(tmpRoot, 'repin-live');
+    const pin = 'a'.repeat(40);
+    const head = 'b'.repeat(40);
+    const branch = 'codex/repin-live';
+    const stale = path.join(fx.queueDir, 'q_stale.bat');
+    const matching = path.join(fx.queueDir, 'running', 'q_matching.bat');
+    const sameId = path.join(fx.queueDir, 'running', 'q_sameid.bat');
+    const oldText = 'call test.bat ' + pin + '\r\n';
+    const newText = 'call test.bat ' + head + '\r\n';
+    fs.writeFileSync(path.join(fx.board, 'test.bat'), '@echo off\r\n');
+    fs.writeFileSync(stale, oldText);
+    fs.writeFileSync(matching, newText);
+    fx.updateState(s => {
+      s.branches[branch] = head;
+      s.comparisons = { [pin + '...' + head]: { status: 'ahead', behind_by: 0 } };
+    });
+    await registerWaiters(fx, ['stale', 'matching', 'sameid'].map(id => ({
+      id, pin, branch, repin_fast_forward: true,
+      queue: { bat_name: 'q_' + id + '.bat', bat_local_path: 'board/test.bat', bat_args: '{pin}' },
+    })));
+    for (const w of Object.values(await tickAt(fx, '10:00:00'))) {
+      assert.equal(w.pin, head);
+      assert.equal(w.state, 'waiting_checks');
+    }
+    // Recovery must not bypass the guard, even with the right waiter ID and a 41-hex near match.
+    const staleIdText = 'set "PC_WAITER_ID=sameid"\r\n' + oldText + 'rem ' + head + 'f\r\n';
+    fs.writeFileSync(sameId, staleIdText);
+    fx.updateState(s => { s.checkRuns[head] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }]; });
+    const live = await tickAt(fx, '10:01:00');
+    for (const w of [live.stale, live.sameid]) {
+      assert.equal(w.state, 'waiting_deps', w.id);
+      assert.equal(w.queue.adopted_existing, false);
+      assert.equal(w.queue.queued_utc, '');
+    }
+    assert.equal(fs.readFileSync(stale, 'utf8'), oldText);
+    assert.equal(fs.readFileSync(sameId, 'utf8'), staleIdText);
+    assert.equal(live.matching.state, 'queued');
+    assert.equal(live.matching.queue.adopted_existing, true);
+    assert.equal(fs.readFileSync(matching, 'utf8'), newText);
+
+    fs.renameSync(stale, path.join(fx.queueDir, 'done', 'q_stale.bat'));
+    const fresh = (await tickAt(fx, '10:02:00')).stale;
+    assert.equal(fresh.state, 'queued');
+    assert.equal(fresh.queue.adopted_existing, false);
+    assert.ok(fs.readFileSync(stale, 'utf8').includes('test.bat" ' + head + '\r\n'));
+  });
+
   check('3984: count distinct FIX FIRST heads across pages, warn once for short pins and hold for the Board', async () => {
     const fx = createFixture(tmpRoot, 'rounds');
     const pin = 'a'.repeat(40);
@@ -1226,7 +1274,7 @@ try {
       s.pulls[3984] = { state: 'open' };
       s.checkRuns[pin] = [{ name: 'All checks', status: 'completed', conclusion: 'success' }];
       s.comments = { 3984: [
-        [verdict('b'), verdict('B'), note('Board (review): PASS at ' + pin + '\nFIX FIRST at ' + pin)],
+        [note(null), verdict('b'), verdict('B'), note('Board (review): PASS at ' + pin + '\nFIX FIRST at ' + pin)],
         [verdict('c'), note('Neon look r3 (delta): **FIX FIRST** (head `abcdef12`)\n' + pin),
           note('FIX FIRST at ' + pin, 'outside'), note('FIX FIRST at ' + 'f'.repeat(41))],
       ] };
@@ -1243,8 +1291,9 @@ try {
     fs.writeFileSync(path.join(fx.board, 'test.bat'), '@echo off\r\n');
     fx.updateState(s => { delete s.comments[3984]; });
     assert.equal((await tickAt(fx, '10:02:00')).cap.state, 'waiting_deps', 'API errors must hold');
-    fx.updateState(s => { s.comments[3984] = [[verdict('b'), verdict('c')], [note('Board review\nVerdict: FIX FIRST\nHead: ' + pin)]]; });
+    fx.updateState(s => { s.comments[3984] = [[verdict('b'), verdict('c')], [note('Board review at aaaaaaaa\nVerdict: FIX FIRST\nHead: ' + pin)]]; });
     assert.equal((await tickAt(fx, '10:03:00')).cap.state, 'escalate_max_rounds');
+    assert.equal(fx.readEvents().filter(l => l.includes('unpinned_verdict_warning')).length, 1);
     await tickAt(fx, '10:04:00');
     assert.equal(fs.existsSync(path.join(fx.queueDir, 'q_cap.bat')), false);
     const events = fx.readEvents().filter(l => l.includes('escalate_max_rounds'));

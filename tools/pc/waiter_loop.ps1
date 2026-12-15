@@ -1451,6 +1451,12 @@ function Get-QueueBatPresence {
   }
 }
 
+function Test-LiveWrapperPin([System.Collections.IDictionary]$Waiter, [string]$Text) {
+  if (-not $Waiter['repin_fast_forward']) { return $true }
+  $pin = [string]$Waiter['pin']
+  return ($pin -cmatch '\A[0-9a-f]{40}\z' -and $Text -match "(?<![0-9a-f])$pin(?![0-9a-f])")
+}
+
 function Find-ExposedDispatchedBat {
   param(
     [Parameter(Mandatory)][System.Collections.IDictionary]$Waiter,
@@ -1513,6 +1519,8 @@ function Find-ExposedDispatchedBat {
     # bat with another waiter's ID (or no ID) cannot be claimed as this waiter's exposed dispatch.
     $matchesThisId = (-not [string]::IsNullOrWhiteSpace($batText) -and ($batText -cmatch $idPattern))
     if ($matchesThisId) {
+      # Without durable dispatch intent, a reused ID alone cannot prove this is the current wrapper.
+      if (-not $dispatchIntended -and -not (Test-LiveWrapperPin $Waiter $batText)) { continue }
       $deferredByFile = ($batText -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$')
       return [ordered]@{
         Found          = $true
@@ -1651,14 +1659,16 @@ function Test-ReviewRoundCap([System.Collections.IDictionary]$Waiter) {
     foreach ($comment in $page) {
       if (-not $comment['user'] -or $comment['user']['login'] -ne $owner) { continue }
       # Like waiting_work.js, read the opener and explicit header fields, not SHAs quoted in notes.
-      $lines = ($comment['body'].Trim() -replace '[*`]', '') -split '\r?\n'
+      $lines = (([string]$comment['body']).Trim() -replace '[*`]', '') -split '\r?\n'
       if ($lines[0] -notmatch '^(?:Neon|Board|Opus|Codex|Artoo|Muse|Duet|Astra|Review|Verdict|FIX FIRST)\b') { continue }
       $fields = @($lines | Select-Object -Skip 1 | Where-Object { $_ -match '^(Verdict|Head|Commit|SHA)\s*:' })
       $header = (@($lines[0]) + $fields) -join ' '
       if ($lines[0] -notmatch '^(?:[^:]*:\s*)?FIX FIRST\b' -and -not ($fields -match '^Verdict\s*:\s*FIX FIRST\b')) { continue }
-      if ($header -notmatch '\b([a-f0-9]{40}|[a-f0-9]{8})\b') { continue }
-      $sha = $Matches[1].ToLowerInvariant()
-      if ($sha.Length -eq 40) { $heads[$sha] = $true } else { $short[$sha] = $true }
+      if ($header -match '\b([a-f0-9]{40})\b') {
+        $heads[$Matches[1].ToLowerInvariant()] = $true
+      } elseif ($header -match '\b([a-f0-9]{8})\b') {
+        $short[$Matches[1].ToLowerInvariant()] = $true
+      }
     }
   }
   return @{ Count = $heads.Count; Limit = $limit; ShortPins = $short.Keys }
@@ -1838,13 +1848,13 @@ function Get-LiveQueueBatOwnership {
       $owner = [string]$Matches[1]
       if ($owner -ceq $WaiterId) {
         $defByFile = ($txt -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$')
-        return [ordered]@{ Exists = $true; OwnedBySelf = $true; OwnedByOther = $false; Unreadable = $false; OwnerId = $owner; Location = $loc; Path = $p; DeferredByFile = $defByFile; Error = '' }
+        return [ordered]@{ Exists = $true; OwnedBySelf = $true; OwnedByOther = $false; Unreadable = $false; OwnerId = $owner; Location = $loc; Path = $p; Text = $txt; DeferredByFile = $defByFile; Error = '' }
       }
       if ($null -eq $firstOther) { $firstOther = [ordered]@{ Loc = $loc; Path = $p; OwnerId = $owner } }
       continue
     }
     if ($null -eq $firstUnowned) {
-      $firstUnowned = [ordered]@{ Loc = $loc; Path = $p; DeferredByFile = ($txt -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$') }
+      $firstUnowned = [ordered]@{ Loc = $loc; Path = $p; Text = $txt; DeferredByFile = ($txt -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$') }
     }
   }
   if ($null -ne $firstOther) {
@@ -1854,7 +1864,7 @@ function Get-LiveQueueBatOwnership {
     return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $true; OwnerId = ''; Location = [string]$firstUnreadable['Loc']; Path = [string]$firstUnreadable['Path']; DeferredByFile = $false; Error = [string]$firstUnreadable['Error'] }
   }
   if ($null -ne $firstUnowned) {
-    return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $false; OwnerId = ''; Location = [string]$firstUnowned['Loc']; Path = [string]$firstUnowned['Path']; DeferredByFile = [bool]$firstUnowned['DeferredByFile']; Error = '' }
+    return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $false; OwnerId = ''; Location = [string]$firstUnowned['Loc']; Path = [string]$firstUnowned['Path']; Text = $firstUnowned['Text']; DeferredByFile = [bool]$firstUnowned['DeferredByFile']; Error = '' }
   }
   # Pending vanished mid-read and no running bat succeeded -> fail closed as unreadable for this tick.
   return [ordered]@{ Exists = $true; OwnedBySelf = $false; OwnedByOther = $false; Unreadable = $true; OwnerId = ''; Location = [string]$pendingVanished['Loc']; Path = [string]$pendingVanished['Path']; DeferredByFile = $false; Error = [string]$pendingVanished['Error'] }
@@ -2193,6 +2203,11 @@ function Complete-LiveQueueBatClaimLocked {
   }
   if ($LiveBat['Unreadable']) {
     Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch under lock for $BatName ($($LiveBat['Location'])): live queue bat is unreadable ($($LiveBat['Error'])); leaving untouched"
+    return $false
+  }
+  # Check the same under-lock snapshot that established ownership, including late arrivals.
+  if (-not (Test-LiveWrapperPin $Waiter $LiveBat['Text'])) {
+    Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch for $BatName ($($LiveBat['Location'])): missing full pin $($Waiter['pin']), leaving untouched"
     return $false
   }
   $liveQ = if ($LiveEntry.Contains('queue') -and ($LiveEntry['queue'] -is [System.Collections.IDictionary])) { $LiveEntry['queue'] } else { $null }
