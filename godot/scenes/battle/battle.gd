@@ -1589,6 +1589,10 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 		LoadClock.note("begin_us", begin_us.duplicate())
 	hud.loading(false)
 	warming = false
+	# issue 3990 (Artoo on PR 3993): the cover is over, so a ship added from here (a reinforcement) is warm_arrival's; the
+	# roster before it was the warm-up's, or known (a skipped warm-up), never both
+	if gfx != null and gfx.has_method("cover_warm_done"):
+		gfx.cover_warm_done()
 	remove_from_group("battle_loading")
 	cover_dropped.emit(pipe_base_surface_mesh, cover_drop_us)
 	_live_cpu_end(cover_drop_us, "cover_drop")

@@ -2102,15 +2102,26 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 
 
 # Issue 3990 (Moonshot Phase 2, Lane 1): the same cover cuts kept on disk between launches (fx_death_cut_cache.gd), under
-# the session store: a fresh launch's first battle reads each hull's cut instead of cutting it again. Only what the
-# session store would keep is kept: a load-cover cut of a living hull with no LODs and no live meshes, all its inputs
-# plain data (with a live wound or a material inside an input the key is "", so that cut never touches the disk). The
-# worker makes the key and reads or writes the entry; the main thread sees a finished CutWork either way. Nothing here draws
-# from fx.rng (the cut never does), so a hit leaves the battle's random stream as a cold cut does.
+# the session store: a fresh launch's first battle reads each hull's cut instead of cutting it again. Only a pristine
+# load-cover cut is kept (precompute sets disk_ok: a living, unwounded hull with no death pose, no label split and no
+# refresh), with no LODs and no live meshes, all its inputs plain data (with a live wound or a material inside an input
+# the key is "", so that cut never touches the disk). The worker makes the key and reads or writes the entry; the main
+# thread sees a finished CutWork either way. Nothing here draws from fx.rng (the cut never does), so a hit leaves the
+# battle's random stream as a cold cut does.
 static func _disk_key(work: CutWork) -> String:
-	if session_cut_off or not work.cover_cut or work.build_live_meshes or not work.lods_skipped() or not CUT_CACHE.enabled():
+	if session_cut_off or not work.cover_cut or not work.disk_ok or work.build_live_meshes or not work.lods_skipped() \
+			or not CUT_CACHE.enabled():
 		return ""
-	return CUT_CACHE.key_for(_cut_key(work.inputs))
+	return CUT_CACHE.key_for(disk_inputs(_cut_key(work.inputs)))
+
+
+# What the disk key hashes besides the cache's version, the engine and the cut code: the session store's key (the inputs
+# with poses snapped to KEY_SNAP, so a millionth of board noise is still the same cut) and whether the dense hulls' proxy
+# cut is on (fx_destruct_proxy.gd, VS_DESTRUCT_PROXY): the same hull splits another way with it off, so an entry cut with
+# the proxy never serves a launch without it, or the reverse (Arm B on issue 3990). Read on the cut worker, as the cut's own
+# PROXY.wants is.
+static func disk_inputs(cut_key: Dictionary) -> Dictionary:
+	return {"cut": cut_key, "proxy": PROXY.enabled()}
 
 
 # A hit publishes the stored pieces with this battle's materials, as the session store does, and reports true. A miss
@@ -2318,6 +2329,11 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		cut = CutWork.new()
 		cut.inputs = inputs
 		cut.cover_cut = under_cover and shared_cuts != null   # issue 3038: only the load cover's cuts join the session store
+		# Issue 3990 (Arm B): the disk keeps only a pristine cover cut: a living hull with no damage rebuilt or waiting as a
+		# live wound, no death pose, no label split and no speculative refresh. The key would miss on most of these anyway;
+		# this says so before any hashing.
+		cut.disk_ok = cut.cover_cut and not s.dead and not refresh and s.damage_revision == 0 and live_wounds.is_empty() \
+			and death_poses.is_empty() and not has_labels
 		# Load cover can share cut arrays across ships. Live cuts own their meshes so each wreck can paint its own surfaces.
 		# Issue 3212: headless bot runs overlap retired cuts with the next battle's main-thread mesh builds on Godot's
 		# non-thread-safe dummy MeshStorage RID_Owner (same dummy limit fx_breach.gd documents); keep mesh upload on main there.
@@ -2397,6 +2413,7 @@ class CutWork extends RefCounted:
 	var build_live_meshes := false
 	var cover_cut := false   # issue 3038: made by the load cover's hull prep (precompute under_cover with shared_cuts)
 	var disk_hit := false   # issue 3990: the pieces came from fx_death_cut_cache.gd (an earlier launch's identical cut)
+	var disk_ok := false   # issue 3990: a pristine cover cut (precompute), the only kind the disk reads or keeps
 	var use_helpers := true
 	var split_route := "cut"
 	var proxy_surfaces_cut := 0   # issue 3080: dense surfaces cut with PROXY.plan_pieces
@@ -2654,6 +2671,7 @@ static func finish_precompute(fx, s) -> bool:
 		job["partitioned"] = not pieces.is_empty()
 		job["cut_ready_at"] = fx.now
 		job["split_route"] = cut.split_route
+		job["disk_cut"] = cut.disk_hit   # issue 3990: the pieces came from an earlier launch's entry (diagnostics, the load clock)
 		job["proxy_surfaces_cut"] = cut.proxy_surfaces_cut
 		job["proxy_cut_used"] = cut.split_route == "cut" and cut.proxy_surfaces_cut > 0
 		if job.has("labels") and cut.split_route == "cut":

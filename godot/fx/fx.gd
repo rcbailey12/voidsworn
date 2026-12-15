@@ -580,6 +580,8 @@ func reset_encounter() -> void:
 	installs.clear()
 	prof.clear()
 	_arrival_cuts = 0
+	_cover_warm_done = false   # issue 3990: this battle's roster is the cover warm-up's until the cover ends
+	arrival_warms = 0
 	prep_step = ""
 	prep_clock = {}
 	cut_hold = false
@@ -2649,6 +2651,9 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	if root.has_method("set_thrust_spark_sink"):
 		root.set_thrust_spark_sink(_thrust_spark)
 	s.set_meta("cut_class", String(info.get("cls", "")))
+	# Issue 3990 (Arm B): the guns this ship carries, [faction, kind, id] each (the battle view's unit on a ShipView, else
+	# info), so a kept stage sees a weapon-only refit of a hull it already knows (fx_stage_warm.gd loadout)
+	s.set_meta("warm_weapons", STAGE_WARM.loadout_of(root.get("u") if root is SHIP_VIEW else info, str(s.faction)))
 	# Issue 462 (deaths_and_hits.md): a cruiser parts into two halves, a capital into three pieces.
 	s.set_meta("death_cut_count", 2 if s.death_tier == "capital" else 1)
 	ships[id] = s
@@ -2674,8 +2679,13 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 				var t_c := Time.get_ticks_usec()
 				DEATH.precompute(self, s)
 				pend("cut_first", t_c))
-	if warmed and DisplayServer.get_name() != "headless":
-		warm_arrival.call_deferred(s)
+	# Issue 3990 (Artoo on PR 3993): one owner per hull. A ship added once this battle's cover warm-up is over (a
+	# reinforcement) is warm_arrival's; the roster added before it is the cover's (warmup, warmup_delta, or nothing on a
+	# known roster), even on a kept stage where warmed is already true from the last battle.
+	if warmed and _cover_warm_done:
+		arrival_warms += 1
+		if DisplayServer.get_name() != "headless":
+			warm_arrival.call_deferred(s)
 
 
 # Keep imported resources resident for this stage. The task owns its private
@@ -2759,13 +2769,19 @@ func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
 var warmed := false
 var _warm_seen := {}
 var _arrival_cuts := 0
+# Issue 3990 (Artoo on PR 3993): false from reset_encounter until this battle's cover warm-up is over (warmup,
+# warmup_delta, or battle.gd at the cover's drop, which covers a skipped warm-up), so a kept stage's opening roster is never
+# also handed to warm_arrival. True on a fresh fx: a scene that sets warmed itself (bench/arrival_damage_probe.gd) still
+# warms its arrivals.
+var _cover_warm_done := true
+var arrival_warms := 0   # issue 3990: ships this battle handed to warm_arrival (headless counts them too; checks read it)
 # Issue 3990: the hulls, munition kits and factions this fx's warm-ups drew (fx_stage_warm.gd). Kept across
 # reset_encounter, so a kept battle stage (issue 3055) warms only a roster's new hulls and factions (warmup_delta).
 var stage_warm = STAGE_WARM.new()
 
 
 func warm_arrival(s: SHIP) -> void:
-	if closed or s == null or s.gone or s.dead:
+	if closed or not _cover_warm_done or s == null or s.gone or s.dead:
 		return
 	var fresh := false
 	for m in s.meshes:
@@ -3504,11 +3520,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		HULL.start_late_watch()
 		return
 	warmed = true
+	_cover_warm_done = true   # issue 3990: the roster is drawn; ships added from here are warm_arrival's
 	var full: Dictionary = stage_warm_plan()   # issue 3990: everything this battle drew, so a kept stage warms only what is new
 	stage_warm.note(full)
 	stage_warm.last = {"full": true, "ships": (full["ships"] as Array).size(), "hulls": (full["hulls"] as Array).size(),
 		"factions": full["factions"], "meshes": seen.size(), "kits": (full["weapons"] as Array).size(),
-		"cards": (dstate.get("pilot_warm_resources", []) as Array).size()}
+		"cards": (dstate.get("pilot_warm_resources", []) as Array).size(), "guns": (full["loadout"] as Array).size()}
 	tmp.queue_free()
 	if prep_running:
 		_late_watch_after_prep = true   # issue 3038: the hull prep's held cuts still install; it starts the watch at its end
@@ -3518,7 +3535,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 
 # Issue 3990: what this battle's roster needs warmed that this fx has not drawn (fx_stage_warm.gd plan).
 func stage_warm_plan() -> Dictionary:
-	return stage_warm.plan(ships, WEAP.munition_kits(), _pilot_card_sigs())
+	return stage_warm.plan(ships, WEAP.munition_kits(), _pilot_card_sigs(), str(quality))
 
 
 # The pilot death cards this roster calls for (layers/pilot.gd _card_stock, the set prepare_cards builds and warm_draws
@@ -3534,12 +3551,20 @@ func _pilot_card_sigs() -> Array:
 	return sigs
 
 
+# Issue 3990 (Artoo on PR 3993): this battle's load cover is over, its roster drawn or known; a ship added from here (a
+# reinforcement) is warm_arrival's. warmup and warmup_delta call it as they end; battle.gd calls it at the cover's drop,
+# which covers a skipped warm-up and one cut short by the 20 s cap.
+func cover_warm_done() -> void:
+	_cover_warm_done = true
+
+
 # Issue 3990 (closing issue 3055's roster gap): a battle on a kept stage whose effects warmed before (warmed is true)
 # draws only the plan's new hulls, with the death overlays and cuttable surfaces (_warm_hull_meshes), and the new
-# factions' munition bodies and projectile stock, and the pilot death cards when the roster brings new ones. The
-# stage-wide effect materials are the stage's own: its first full warm-up built their pipelines. Returns how many new
-# items it drew (hull meshes, munition kits and pilot draws); 0 means nothing new
-# reached a pipeline, so the cover may take the short quiet (battle.gd). fx.rng is as it found it (issue 3977), and the
+# factions' munition bodies and projectile stock, and the pilot death cards when the roster brings new ones, and resolves
+# the guns new to the stage (a weapon-only refit of a known hull, _resolve_gun). The stage-wide effect materials are the
+# stage's own: its first full warm-up built their pipelines. Returns how many new items it drew or resolved (hull meshes,
+# munition kits, pilot draws and guns); 0 means nothing new reached a pipeline, so the cover may take the short quiet
+# (battle.gd). fx.rng is as it found it (issue 3977), and the
 # sliced reveal follows warmup()'s: the root fills out of the tree, its meshes enter warmup_batch at a time.
 func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
@@ -3560,6 +3585,9 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	for faction in plan.get("factions", []):
 		only[str(faction)] = true
 	var rng_keep: int = rng.state
+	var guns := 0
+	for w in plan.get("loadout", []):
+		guns += _resolve_gun(w)
 	var seen := {}
 	var hk := 0
 	for sid in plan.get("ships", []):
@@ -3627,10 +3655,26 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		_late_watch_after_prep = true   # issue 3038: the hull prep's held cuts still install; it starts the watch at its end
 	else:
 		HULL.start_late_watch()
+	_cover_warm_done = true   # the roster is drawn; ships added from here are warm_arrival's
 	stage_warm.note(plan)
 	stage_warm.last = {"full": false, "ships": (plan.get("ships", []) as Array).size(), "hulls": (plan.get("hulls", []) as Array).size(),
-		"factions": plan.get("factions", []), "meshes": seen.size(), "kits": kits, "cards": cards}
-	return seen.size() + kits + cards
+		"factions": plan.get("factions", []), "meshes": seen.size(), "kits": kits, "cards": cards, "guns": guns}
+	return seen.size() + kits + cards + guns
+
+
+# Issue 3990 (Arm B): a gun new to the kept stage on a hull it knows (a weapon-only refit), resolved under the cover as
+# its first volley would: its look, its weight and its W2 round file, loaded and kept (fx_weapons.gd). The stage's first
+# full warm-up drew every look's pipelines and every W2 round; this takes the first shot's lookups and the round file's
+# load off the battle's first volley. It draws nothing and never reads fx.rng. w: [faction, kind, id]. Returns 1.
+func _resolve_gun(w: Array) -> int:
+	var faction := str(w[0])
+	var wid := str(w[2])
+	var look := WEAP.look_of(str(w[1]), wid, faction)
+	WEAP.weapon_force(wid)
+	var round_file := WEAP.w2_round_file(look, faction)
+	if not round_file.is_empty():
+		WEAP._load_w2_glb(self, round_file)
+	return 1
 
 
 func _settle_warm_debris(rb_ref: WeakRef, below: float) -> void:
