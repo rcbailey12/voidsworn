@@ -248,11 +248,12 @@ func _debris_check() -> void:
 		elif fac == "ithar":
 			check(sparks.emitted == spark_before, "Glasswright ram death does not throw free glints")
 		else:
-			var last: PackedFloat32Array = sparks.pending.slice(sparks.pending.size() - 20)
+			# issue 3887 (RULEBOOK 6.9a): the crush throws authored thread sprays in the death tint, no analytic streaks
 			var expected: Color = fx.spark_colour(fac, fx.SparkRole.DEATH)
-			check(sparks.emitted > spark_before and last.size() == 20 and int(last[19]) == fx.SPARK_KIND
-				and Vector3(last[12], last[13], last[14]).is_equal_approx(Vector3(expected.r, expected.g, expected.b)),
-				"%s ram throws shared sparks in the death tint" % fac)
+			var crush: Array = (fx.dstate.get("death_pieces", []) as Array).filter(func(r): return r["role"] == "ram_crush" and r["ship"] == str(s.id))
+			check(sparks.emitted == spark_before and crush.size() == 3
+				and crush.all(func(r): return r["kind"] == BEATS.THREAD_KIND[fac] and r["ok"] and (r["col"] as Color).is_equal_approx(expected)),
+				"%s ram throws authored thread sprays in the death tint (%d)" % [fac, crush.size()])
 	world.queue_free()
 	await process_frame
 

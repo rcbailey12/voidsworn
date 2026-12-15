@@ -411,6 +411,27 @@ the Navy blackout drives the lights only, so the plating strain keeps its clock;
 burst, never the core fireball or a smoke body; under Reduced Flashing the corridor lights hold and fade once and the beacon
 pulses slowly; a torch death keeps its drive trail through the flare and its pieces keep the spiral's speed (capped).
 
+## Late aftermath: three rules and authored pieces only (issue 3887)
+
+Ryan's late-aftermath rules (Dec 9 2026, issue 3376 item 6) hold for every faction's death, and
+`fx/test/death_authored_3887_check.gd` enforces them headless:
+
+1. **Gap cap.** Anything that crosses the gap between two broken pieces (a Hullbreaker cable, an arc jump, a Meridian tick)
+   spans at most 0.82 of the hull's beam (`BEATS.gap_cap`, the same share as Meridian's `TICK_GAP_MAX_SHARE`). A wider
+   pair is swapped for the nearest pair inside the cap. With none, the arc stays on one face, and a cable snaps early,
+   before its strands draw.
+2. **Monotonic decay.** After the split, every later beat is no bigger or brighter than the one before. The shared curve is
+   `BEATS.late(dt)`: full to 0.35 s, then halving every 1.6 s, never below 0.18. It scales ember ticks, afterlife embers,
+   Chorus twitches, secondary blasts (pale once the curve is under 0.5), Hullbreaker cook-offs (the second always calm) and
+   Meridian face pops (calm from the fourth).
+3. **No loose ends.** Every late piece starts on a real site of a piece: its face sites (`face_sites`, six per breaking
+   non-organic piece), its tear site or its centre. Snap sparks fly from both faces, never from mid-gap.
+
+Every element of a ship death is an authored layer: weapon-layer flipbooks through `fx/layers/book.gd` (threads, glints,
+embers, the lance gather for the Eclipse implosion), shield-arc trees for arcs, Meridian's busbar cards and the Chorus ichor and
+rupture. `fx_death.gd` and `fx_death_beats.gd` call no `fx.rib`, `fx.spr`, `fx.spark` or `fx.stk`; the check scans for them.
+Each replaced draw still burns its old RNG draws, so the seeded stream that later beats read stays as it was.
+
 ## The hits, upgraded
 
 One ladder, each step plainly bigger than the last at the battle camera: las, macro, lance, torpedo, death. Built in issue

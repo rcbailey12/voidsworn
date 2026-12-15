@@ -41,6 +41,10 @@ const TICK_CROSS_SLOTS := [2, 1, 0, 0]               # max close-gap bolts per b
 const TICK_FACE_SPAN := [0.58, 0.48, 0.38, 0.30]     # preferred max localized same-face arc span (share of beam W)
 const TICK_GAP_MAX_SHARE := 0.82                     # hard ceiling on any late-tick cross-gap bridge (share of beam W)
 const FACE_POPS := [0.45, 0.72, 1.05, 1.40, 1.80, 2.20]   # torn-face capacitor pops after the arcs start (seconds)
+# Issue 3887 (Ryan's Dec 9 rule 2): the face pops step down in size and power as the capacitors drain; from the fourth on
+# they go off calm (no counted flash), so nothing late fires at split brightness.
+const FACE_POP_BEAT := [0.55, 0.50, 0.44, 0.38, 0.32, 0.27]
+const FACE_POP_CALM_FROM := 3
 # Issue 3139 run 8: 4 staggered split bolts fanning across and slightly proud of the parting cut so the discharge reads
 # as a multi-bolt cluster at cam 170 without piling up into a white blob at cam 26.
 # [delay, cross_off, along_off, lift_extra, along_w, cross_w, up_w, span_mult, power_mult, life_scale, spin_pi, flip_y]
@@ -478,5 +482,8 @@ static func _face_pop(fx, s, ref: WeakRef, i: int) -> void:
 	var frame: Transform3D = (node as Node3D).global_transform * Transform3D(Basis.IDENTITY, -((node as Node3D).get_meta("piece_cen", Vector3.ZERO) as Vector3))
 	var tear: Vector3 = (node as Node3D).get_meta("tear_n", Vector3.ZERO)
 	var n := ((node as Node3D).global_basis * tear).normalized() if tear.length_squared() > 1e-6 else frame.basis.y.normalized()
-	pop(fx, s, p, n, fx.now, false, frame, 0.55)
+	var k := clampi(i, 0, FACE_POP_BEAT.size() - 1)
+	pop(fx, s, p, n, fx.now, i >= FACE_POP_CALM_FROM, frame, float(FACE_POP_BEAT[k]))
 	(s.get_meta("death_face_pops", []) as Array).append(fx.now)
+	if not s.has_meta("death_face_pop_beats"): s.set_meta("death_face_pop_beats", [])
+	(s.get_meta("death_face_pop_beats") as Array).append([fx.now, float(FACE_POP_BEAT[k]), i >= FACE_POP_CALM_FROM])
