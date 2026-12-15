@@ -549,9 +549,14 @@ func _run() -> void:
 		for collapsed in [false, true]:
 			h.set_deck_collapsed(collapsed)
 			h.ledger.ensure_layout()
-			h.click_ship(e0_card, Vector2(wsz.x * 0.85, wsz.y * 0.48), Rect2(wsz.x * 0.82, wsz.y * 0.44, 140.0 * h.k, 84.0 * h.k))
+			h.pin_target(e0_card, Vector2(wsz.x * 0.85, wsz.y * 0.48), Rect2(wsz.x * 0.82, wsz.y * 0.44, 140.0 * h.k, 84.0 * h.k))
 			await process_frame
 			var pr_s := h.target_card.pinned_rect()
+			var pinned := h.is_target_pinned() and pr_s.has_area()
+			check(pinned, "Scale %s at %.2f collapsed=%s: target card is pinned and has area" % [wsz, pscale, collapsed])
+			if not pinned:
+				h.unpin_target()
+				continue
 			var tip_pts := [
 				pr_s.get_center(),
 				Vector2(pr_s.position.x - 120.0, pr_s.get_center().y),

@@ -89,6 +89,7 @@ func _run() -> void:
 	root.remove_child(b2)
 	_check(Battle._detached_thinks.size() == 1, "second step handed off")
 	_check(Battle.reap_thinks(true) == 0 and Battle._detached_thinks.is_empty(), "the quit's join leaves no step running")
+	await process_frame   # Let _think_batch resume and observe the join before freeing its owner.
 	b2.sfx.free()
 	b2.free()
 
@@ -126,6 +127,7 @@ func _run() -> void:
 	root.remove_child(b4)
 	_check(Battle._detached_thinks.is_empty(), "a bot command is joined on exit, not handed off")
 	_check(b4._think_tid < 0 and not b4.thinking, "the joined bot command leaves no worker behind")
+	await process_frame
 	b4.sfx.free()
 	b4.free()
 

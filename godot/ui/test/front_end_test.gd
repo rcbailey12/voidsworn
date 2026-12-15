@@ -13,6 +13,8 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const Title := preload("res://main/title.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const UI := preload("res://ui/campaign/campaign_ui.gd")
+const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
+const Portraits := preload("res://portraits/portraits.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Choice := preload("res://ui/campaign/choice_button.gd")
 const MapChart := preload("res://ui/campaign/map3d.gd")
@@ -334,6 +336,16 @@ func title_checks(snd: FakeSound) -> void:
 	m.settings.erase("brisk_camera")
 	var t := Title.new(); t.main = m; root.add_child(t)
 	await frames()
+	# Close before the next-frame entrance callback. A freed lambda capture logs an engine error even if the UI closes.
+	var errors := preload("res://main/main.gd").ErrCount.new()
+	OS.add_logger(errors)
+	t._settings()
+	var drawer: WeakRef = weakref(t.settings_panel)
+	t._close_settings()
+	await frames(2)
+	OS.remove_logger(errors)
+	check(drawer.get_ref() == null and t.settings_panel == null and errors.n == 0,
+		"same-frame Settings close frees the drawer without errors (%s)" % str(errors.first))
 	var vs := Vector2(root.size)
 	t._settings(); await frames(5)
 	await create_timer(0.35).timeout   # the drawer's slide
@@ -469,7 +481,30 @@ func title_checks(snd: FakeSound) -> void:
 	await frames()
 
 
+func map_pref_checks() -> void:
+	var saved_path := UI.prefs_path
+	UI.prefs_path = "user://front_end_map_%d.json" % OS.get_process_id()
+	var ui := UI.new()
+	# Simulate a map opened before the Graphics change, without writing the player's settings.
+	var graphics := "low" if preload("res://main/player_settings.gd").read_saved().get("quality") == "low" else "high"
+	ui.map_quality = "high" if graphics == "low" else "low"
+	ui.set_fleet_hidden(true)
+	check(UI.read_map_prefs() == {"fleet_hidden": true} and ui._load_map_quality() == graphics,
+		"Hide fleet leaves map detail following Graphics (%s)" % graphics)
+	ui.set_map_quality(ui.map_quality)
+	ui.set_fleet_hidden(false)
+	check(ui._load_map_quality() == ui.map_quality and UI.read_map_prefs().get("fleet_hidden") == false,
+		"Show fleet preserves an explicit map detail choice")
+	ui.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(UI.prefs_path))
+	UI.prefs_path = saved_path
+
+
 func campaign_checks(snd: FakeSound) -> void:
+	map_pref_checks()
+	for id in ["voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony"]:
+		var texture := Portraits.faction_crest(id)
+		check(texture != null and texture.get_size() == Vector2(512, 512), "%s crest loads at 512x512" % id)
 	var C = Campaign.new(); var err = C.load_tables()
 	if err != "": check(false, "campaign tables load: " + err); return
 	C.persist_on = false; C.fixed_clock = true; C.teaching_tips = false
@@ -882,6 +917,8 @@ func row_hover_checks(C, ui) -> void:
 
 
 func shipyard_and_prize_checks(C, ui) -> void:
+	var rules = SYTheme.new().rules()
+	check(rules != null and is_same(rules, SYTheme.new().rules()), "fresh Shipyard themes share loaded rules")
 	C.RUN["credits"] = 10000
 	for i in 12: C.RUN["fleet"].append(C.newShip(C.RUN["fleet"][0]["tpl"]))
 	C.shipyardScreen({"id": "input_yard", "stock": {"hulls": [], "mods": ["prow", "spill", "cogitator", "prow", "spill", "cogitator", "prow"], "sold": [], "cap": []}})

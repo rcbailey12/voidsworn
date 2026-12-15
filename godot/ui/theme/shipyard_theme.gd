@@ -227,21 +227,22 @@ static func faction_display_name(C, fac: String) -> String:
 	return fac.capitalize()
 
 
-## The rules object every shipyard word reads from (issue 3352 run 4): godot/rules/rules.gd with its tables loaded, made
-## once per screen. Arc spans, hit limits, range costs, point defence and turn costs all come from it.
-var _rules = null
+## Each transaction rebuilds the screen. Share only the read-only rules tables across themes.
+static var _rules: RefCounted
 
 func rules():
-	if _rules == null:
-		_rules = load_rules()
-	return _rules
+	return load_rules()
 
 
 static func load_rules():
+	if _rules != null:
+		return _rules
 	var r = BattleAPI.RulesScript.new()
 	var err: String = r.load_tables(BattleAPI.TABLES_PATH)
 	if not err.is_empty():
 		push_error("shipyard rules: " + err)
+	else:
+		_rules = r
 	return r
 
 
