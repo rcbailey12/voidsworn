@@ -138,6 +138,10 @@ uniform float lift;
 uniform float lift_px = 0.35;   // issue 3139 r3: the pull's pixel cap (a Meridian tell clears stepped decks)
 uniform vec3 pigment;
 uniform vec3 tip_col = vec3(1.0, 0.46, 0.16);  // issue 3139: Meridian's tip runs white cyan
+// Issue 3887 (RULEBOOK 6.9a): the ribbon is the authored torn-seam mask (assets/fx/torn_seam), bound by fx.mat: its
+// stepped hot core, shard edges and side fractures run along the cut; code only lays it on the cut and opens it.
+uniform sampler2D seam_art : hint_default_transparent, filter_linear_mipmap, repeat_enable;
+uniform float seam_tiles = 6.0;
 varying float across;
 varying float along;
 
@@ -156,10 +160,11 @@ void vertex() {
 void fragment() {
 	float opened = smoothstep(opening.x, opening.y, scene_t) * 1.18;
 	float passed = opened - along;
-	float mask = smoothstep(0.0, 0.09, passed) * (1.0 - smoothstep(0.22, 1.0, abs(across)));
+	vec4 art = texture(seam_art, vec2(along * seam_tiles, clamp(0.5 + across * 0.5, 0.0, 1.0)));
+	float mask = smoothstep(0.0, 0.09, passed) * art.a;
 	float tip = 1.0 - smoothstep(0.03, 0.24, passed);
-	ALBEDO = mix(pigment, tip_col, tip * 0.6) * fx_gain;
-	ALPHA = mask * mix(0.65 + tip * 0.26, 0.55, fx_calm);
+	ALBEDO = mix(pigment, tip_col, max(tip * 0.6, art.r * art.a * 0.3)) * fx_gain;
+	ALPHA = mask * mix(0.65 + tip * 0.26, 0.55, fx_calm) * (0.6 + 0.4 * art.r);
 }
 """
 

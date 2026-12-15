@@ -119,7 +119,9 @@ uniform float heat_hold = 0.20;
 uniform float extent = 1.0;
 uniform float min_pixels = 0.0;
 uniform float max_extent = 0.0;   // issue 3064 run 3: a death core's hull cap, which the pixel floor cannot pass (0: none)
+uniform float floor_after_cap = 0.0;   // issue 3887 R3: a wreck secondary's screen floor (px), held after the hull cap (0: none)
 uniform float intensity = 3.8;
+uniform float afterglow = 1.0;    // issue 3887: wreck cooling; also scales the baked palette's minimum gain (reset each take)
 uniform float punch = 1.0;        // extra peak and size while at full heat (heavy hits)
 uniform float calm_intensity = 1.0;
 uniform float soft_flash = 0.0;
@@ -173,6 +175,7 @@ void vertex() {
 	particle_depth = -view_c.z;
 	float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));
 	if (max_extent > 0.0) { size = min(size, max_extent); }
+	if (floor_after_cap > 0.0) { size = max(size, px_world(floor_after_cap, -view_c.z, PROJECTION_MATRIX)); }
 	if (oriented_axis) {
 		vec2 dir2 = (VIEW_MATRIX * vec4(card_axis, 0.0)).xy;
 		float dl = length(dir2);
@@ -305,7 +308,7 @@ void fragment() {
 		alpha *= mix(0.66, 0.22, smoothstep(0.0, 1.0 / 60.0, t));
 		col = min(col, vec3(1.0));
 	}
-	ALBEDO = col;
+	ALBEDO = col * afterglow;
 	ALPHA = clamp(alpha, 0.0, 1.0);
 }
 """
@@ -381,7 +384,8 @@ static func warm_mats(fx) -> Array:
 	var m := _material(fx, "sunward_hit")
 	m.set_shader_parameter("born", fx.now)
 	m.set_shader_parameter("intensity", 0.01)
-	return [m] + DEATH_VFX.warm_mats(fx) + MERIDIAN.warm_mats(fx) + RUPTURE.warm_mats(fx, ["tissue_tear"])
+	return [m, DEATH.BEATS.loom_material(fx)] + DEATH_VFX.warm_mats(fx) + MERIDIAN.warm_mats(fx) \
+		+ RUPTURE.warm_mats(fx, ["tissue_tear"])
 
 
 # Issue 3019 run 4: the tear at the split is a spill of broken tissue chunks out of the gap, not one flat strand card.
@@ -396,7 +400,9 @@ static func rupture_tear(fx, look: Dictionary, p: Vector3, axis: Vector3, length
 		var ang := TAU * (float(i) + 0.37 * sin(float(i) * 2.3 + p.x)) / float(count)
 		var out := (across * cos(ang) + over * sin(ang) + along * (0.35 * sin(float(i) * 1.9 + p.z))).normalized()
 		var piece := length * (0.075 + 0.03 * fposmod(float(i) * 0.618 + p.y, 1.0))
-		RUPTURE.chitin(fx, look.tissue, p + out * length * 0.05, out, piece, at + i * 0.012, (0.82 if split else 0.40)
+		# Issue 3887: a split tear's chunks spill from the two real torn faces in turn, never from the empty mid-gap.
+		var socket := (a.to_global(a_local) if i % 2 == 0 else b.to_global(b_local)) if split else p + out * length * 0.05
+		RUPTURE.chitin(fx, look.tissue, socket, out, piece, at + i * 0.012, (0.82 if split else 0.40)
 			+ 0.08 * float(i % 3), out * length * (0.55 + 0.25 * float(i % 2)), null, "tear")
 
 
@@ -431,6 +437,8 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	if frame is Transform3D: mi.set_meta("spawn_frame", frame)
 	mi.extra_cull_margin = 100.0
 	var m := mi.material_override as ShaderMaterial
+	m.set_shader_parameter("afterglow", 1.0)   # pooled: a cooled late body never leaves its dimming on the next take
+	m.set_shader_parameter("floor_after_cap", 0.0)   # pooled: only a wreck secondary's take holds the floor
 	_bind_atlas(fx, m, atlas_kind)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
@@ -485,8 +493,11 @@ static func sunward_split_growth(tier: String) -> float:
 static var wreck_secondary_hot := false
 
 
+# Issue 3887 (R2): a wreck secondary passes the wreck's heat. `pale` (under half heat) books no flash; `cooling` dims the
+# card's glow (afterglow) and the light smoothly; `floor_px` holds the drawn card at the secondary's own size, never
+# under the playbook's 75 px floor (the old beat clamp drew a cruiser's smallest card at 140 x 1.95 x 0.24 = 65.5 px).
 static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: String, chain: float, tint: Color,
-		tell: bool, anchor: Node3D = null, seam_index := -1) -> bool:
+		tell: bool, anchor: Node3D = null, seam_index := -1, pale := false, cooling := 1.0, floor_px := 0.0) -> bool:
 	var size := sunward_scale(tier, s.flagship, chain)
 	var width := size.x * DEATH.STAGING_UNITS_PER_PIXEL
 	if tell:
@@ -494,20 +505,35 @@ static func sunward_chain_blast(fx, s, p: Vector3, n: Vector3, frame, tier: Stri
 	var role := "tell_seam_pop" if tell else "seam_secondary"
 	var dur := 0.24 if tell else minf(size.y, 0.56)
 	var beat := clampf(chain * (0.72 if tell else 0.85), 0.24, 0.72)
-	var bright := sunward_flash_ok(fx, p, size.x, dur if tell else size.z, false, width)
+	var bright := not pale and sunward_flash_ok(fx, p, size.x, dur if tell else size.z, false, width)
 	var hot_fire := bright and (tell or wreck_secondary_hot)
 	var flash_life := size.z if bright else (0.24 if tell else 0.48)
 	var mi := DEATH_VFX.emit_sunward_seam_blast(fx, s, p, n, fx.now, tier, beat, not hot_fire, frame,
-		anchor, role, seam_index, dur)
+		anchor, role, seam_index, dur, floor_px, cooling)
 	if mi == null:
 		return false
 	if tell and fx.quality != "low":
 		PILOT.draw(fx, PILOT.HIT, "sparks", p, n, fx.now, width, 0.20, 0.85, 0.0, not bright, s,
 			null, Vector3.ZERO, frame, true, true)
-	var power := (1.8 if bright else 0.85) if tell else (7.0 if hot_fire else 2.0)
+	var base := (1.8 if bright else 0.85) if tell else (7.0 if hot_fire else 2.0)
+	var power := base * clampf(cooling, 0.0, 1.0)
 	fx.light(p, fx.now, flash_life, power, tint, 0 if hot_fire or (tell and bright) else 3,
 		DEATH.CORE_LIGHT_REACH[tier] * chain, bright)
+	if not tell and s.has_meta("death_secondary_lights"):
+		(s.get_meta("death_secondary_lights") as Array).append([fx.now, power, base])
 	return true
+
+
+# Issue 3887 (R3): the CORE_FLIPBOOK card's drawn size in pixels at view depth `depth` (the vertex shader's sizing,
+# mirrored for checks): extent or pixel floor, under the hull cap, then lifted to floor_after_cap. `fov` is the
+# camera's vertical field of view in degrees at a 1080 px tall frame.
+static func drawn_px(extent: float, min_pixels: float, max_extent: float, floor_after_cap: float, depth: float,
+		fov := 45.0) -> float:
+	var per_px := 2.0 * maxf(depth, 0.01) * tan(deg_to_rad(fov) * 0.5) / 1080.0
+	var size := maxf(extent, min_pixels * per_px)
+	if max_extent > 0.0: size = minf(size, max_extent)
+	if floor_after_cap > 0.0: size = maxf(size, floor_after_cap * per_px)
+	return size / per_px
 
 
 static func sunward_flash_ok(fx, p: Vector3, px: float, life: float, hero: bool, width := 0.0) -> bool:
@@ -529,17 +555,18 @@ static func death_pixels(tier: String) -> float:
 # clear the largest heavy-hit floor, even when the beat uses the calm lane.
 static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 		soft: bool, frame = null, beat := 1.0, duration := DEATH_LIFE, faction := LOOK.FALLBACK,
-		station := false, anchor: Node3D = null) -> void:
+		station := false, anchor: Node3D = null, cooling := 1.0, floor_px := 0.0) -> void:
 	if not station and (src.faction if src != null else faction) == "chorus": return  # Tissue ruptures, it does not burn.
 	var scale := float(DEATH_SCALE[tier]) * beat
 	var px := death_pixels(tier) * beat
 	var vel := Vector3.ZERO
-	if src != null:
+	# Issue 3887: a body anchored on a wreck piece rides it; the old ship's drift would carry it off the piece.
+	if src != null and not is_instance_valid(anchor):
 		var dv: Variant = src.get_meta("death_velocity", Vector3.ZERO)
 		if dv is Vector3:
 			vel = dv * 0.5
 	hit_body(fx, src, p, n, at, duration, px, soft, 1.0 if soft else 3.8,
-		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, anchor, station)
+		Color.WHITE, false, 0.0, frame, "", scale, vel, faction, tier, beat, anchor, station, cooling, floor_px)
 
 
 # The authored fire/energy body of a staged hit (torpedo, shell) or death core: same pool name
@@ -547,7 +574,7 @@ static func death_body(fx, src, p: Vector3, n: Vector3, at: float, tier: String,
 static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: float, body_px: float, soft: bool, power: float,
 		_contact: Color, energy: bool, flash_px := 0.0, frame = null, hit_profile := "",
 		death_scale := 0.0, velocity := Vector3.ZERO, fallback_faction := LOOK.FALLBACK, death_tier := "", death_beat := 0.0,
-		anchor: Node3D = null, station := false) -> void:
+		anchor: Node3D = null, station := false, cooling := 1.0, floor_px := 0.0) -> void:
 	var faction: String = src.faction if src != null else fallback_faction
 	var is_death := death_scale > 0.0
 	# Issue 3303 run 2: station falls always burn in warm industrial FLAME mode regardless of holder faction.
@@ -568,6 +595,7 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 	var hull_cap := 0.0
 	if src != null and is_death:
 		hull_cap = float(src.hull.L) * DEATH_BODY_MAX_L * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0)
+
 	elif station and is_death:
 		var st_cap := 22.0 * clampf(death_beat if death_beat > 0.0 else 1.0, 0.0, 1.0)
 		world = minf(world, st_cap)
@@ -583,7 +611,13 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 			if faction == "hegemony" and not station:
 				mi.set_meta("meridian_layer", "arc_blast")
 	var m := mi.material_override as ShaderMaterial
+	m.set_shader_parameter("afterglow", clampf(cooling, 0.0, 1.0))
 	m.set_shader_parameter("max_extent", hull_cap)
+	# Issue 3887 (R3): a wreck secondary never draws under the playbook's 75 px floor at any view depth; the shader lifts
+	# it after the hull cap (floor_after_cap), so a card already larger keeps its size
+	m.set_shader_parameter("floor_after_cap", floor_px if is_death else 0.0)
+	if floor_px > 0.0 and src != null and src.has_meta("death_secondary_cards"):
+		(src.get_meta("death_secondary_cards") as Array).append([at, body_px, world, hull_cap, cooling, floor_px])
 	m.set_shader_parameter("lifetime", duration if duration <= 0.70 else life)
 	m.set_shader_parameter("impact_star", hit_profile == "star")
 	m.set_shader_parameter("impact_tight", hit_profile == "tight")
