@@ -64,7 +64,8 @@ for key, name in (('key', 'key'), ('key_spec', 'key_spec'), ('fill', 'fill'), ('
     check(L[key] == want, f'light {key} {L[key]} is look.gd V2 {name} {want}')
 check(L['key_dir'] == tuple(float(x) for x in re.search(r'const V2_KEY_DIR := Vector3\(([^)]*)\)', look)[1].split(',')),
       'the key comes from look.gd V2_KEY_DIR')
-check(set(L['read']) == {'voidsworn', 'hegemony', 'corsair', 'chorus', 'ithar', 'deathless'}, 'the V2 diffuse lift for all six factions')
+check(set(L['read']) == {'voidsworn', 'hegemony', 'corsair', 'chorus', 'ithar', 'deathless', 'station'},
+      'the V2 diffuse lift for all six factions and the neutral station row (issue 3986)')
 
 print(('FAIL ' if fails else 'PASS ') + f'battle view: {len(fails)} failures')
 sys.exit(1 if fails else 0)
