@@ -26,7 +26,7 @@ $priorEnv = @{}
 foreach ($name in @('USERPROFILE', 'LOCALAPPDATA', 'PC_RUNNER_TEST', 'PC_TEST_PROCESS_TREE',
                     'PC_TEST_SOURCE', 'PC_MIRROR_LOCK_WAIT_SECONDS', 'PC_TEST_GIT', 'GIT_TERMINAL_PROMPT',
                     'GCM_INTERACTIVE', 'GIT_ASKPASS', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE',
-                    'PC_TEST_EPHEMERAL_FACTS', 'TEST_RELAY_DATE', 'TEST_RELAY')) {
+                    'PC_TEST_EPHEMERAL_FACTS', 'TEST_RELAY_DATE', 'TEST_RELAY', 'TEST_REVIEW_REPO')) {
   $priorEnv[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $null = New-Item -ItemType Directory -Path $scratch
@@ -286,7 +286,8 @@ param($Job, $Folder, $Mode)
 $ErrorActionPreference = 'Stop'
 $leaf = Split-Path -Leaf $Folder
 $faction = $leaf.Split('-')[0]
-$code = (Get-Content -LiteralPath (Join-Path $Folder 'review.json') -Raw | ConvertFrom-Json).ships[0].code
+$review = Get-Content -LiteralPath (Join-Path $Folder 'review.json') -Raw | ConvertFrom-Json
+$code = if ($faction -eq 'station') { 'ST1_teaching_3hex' } else { $review.ships[0].code }
 if ($args.Count -or $Mode -cne 'staged' -or $Job -cne "r547-$faction-$env:TEST_RELAY_DATE") { throw 'wrong relay' }
 foreach ($file in @('build-sha256.txt', "$($code)_cam26.png", "$($code)_cam170.png", 'contact.jpg', 'review.json')) {
   if (-not (Test-Path -LiteralPath (Join-Path $Folder $file) -PathType Leaf)) { throw "missing $file" }
@@ -411,6 +412,196 @@ Write-Output "RELAY2 OK pc-out-$Job $commit 8"
     if ($_.Exception.Message -notlike 'Expected a failed colab_review*') { throw }
   }
   Write-Host 'PASS --resume refused a completed bench'
+
+  # The real -Selection station entry point, private mirror, verifier, hook, packer and staged relay.
+  # Substitute CPU fixtures only for Godot and the look bench, keeping all writes under scratch.
+  $env:TEST_REVIEW_REPO = $repo
+  $env:TEST_RELAY_DATE = Get-Date -Format 'MMdd'
+  $stationTest = Join-Path $scratch 'station_test.py'
+  [IO.File]::WriteAllText($stationTest, @'
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import uuid
+from unittest.mock import patch
+
+from PIL import Image
+import review
+
+root = Path(os.environ["USERPROFILE"])
+pc = root / "Downloads/voidsworn_test"
+shared = pc / "build/godot"
+run = root / "fixed_1214_station"
+repo = Path(os.environ["TEST_REVIEW_REPO"])
+sys.path[:0] = [str(repo / "tools"), str(repo / "tools/colab")]
+import colab_bake_runner as bake
+from colab_bake_selftest import Tests
+import picture_provenance as pictures
+
+codes = ("station_T2", "station_outpost")
+views = ("ST1_teaching_3hex", "ST2_big_19hex", "ST3_hole_1hex", "ST4_hole_19hex", "ST5_hole_37hex")
+mode, *args = sys.argv[1:]
+
+
+def files(folder):
+    return {p.relative_to(folder): bake.digest(p) for p in folder.rglob("*") if p.is_file()}
+
+
+if mode == "prepare":
+    pin, = args
+    fixture = Tests()
+    fixture.src = root / "station_export"
+    fixture.src.mkdir()
+    fixture.station_fixture()
+    refs = {"station.py": "b" * 64}
+    row = bake.save_result(run, "station", "station", pin, "fixture", fixture.src.iterdir(), refs)
+    bake.write_run(run, pin, {"station": "station"}, {"station": row}, {"station": refs})
+    for code in codes:
+        for rel in (f"gen/ships/{code}.scn", f"assets/ships/{code}/{code}.glb"):
+            bake.atomic_json(root / "build/godot" / rel, "stale")
+    shutil.copytree(root / "build/godot", shared)
+    runner = repo / "tools/colab/colab_bake_runner.py"
+    with fixture.assertRaisesRegex(ValueError, "No station target"):
+        review.selection({"targets": {"station": "station_T2"}}, "station")
+    marker = run / "station/.done.json"
+    original = marker.read_bytes()
+    with patch.object(subprocess, "run", side_effect=lambda *a, **kw: marker.write_bytes(original + b" ")):
+        with fixture.assertRaisesRegex(ValueError, "Receipt changed"):
+            review.verified_plan(runner, run, "station", None, pin)
+    marker.write_bytes(original)
+    hashes = {code: row["sha256"][code + ".glb"] for code in codes}
+    private = root / "bad-private"
+    for code in codes:
+        with fixture.assertRaisesRegex(ValueError, "Export changed"):
+            review.install_station(run, private, root, {**hashes, code: "0" * 64}, None)
+
+    def skipped_rebuild(script, args, log, marker):
+        (root / log).write_text(marker)
+
+    bake.atomic_json(private / "gen/ships/station_T2.scn", "stale")
+    with fixture.assertRaisesRegex(ValueError, "Missing rebuilt station_T2"):
+        review.install_station(run, private, root, hashes, skipped_rebuild)
+    print("PASS station refused a wrong target, changed receipt, mismatched GLBs and stale scene")
+
+elif mode == "1800":
+    assert args[:3] == ["fixture", "--headless", "--path"]
+    fleet = Path(args[3])
+    assert fleet == Path(os.environ["TEMP"]) / "pin/godot" and fleet != shared
+    if args[4:] == ["--import"]:
+        assert (fleet / "project.godot").is_file()
+        sys.exit(0)
+    assert args[4] == "--script" and args[6] == "--"
+    script = Path(args[5])
+    kit = Path("tools/blender/kits/hegemony_station")
+    assert script == fleet.parent / kit / script.name
+    assert script.read_text(encoding="utf-8") == (repo / kit / script.name).read_text(encoding="utf-8")
+    if script.name == "install.gd":
+        code, marker = "station_T2", "T2"
+        assert not args[7:]
+    else:
+        assert script.name == "outpost_install.gd"
+        code, marker = "station_outpost", "OUTPOST"
+        assert args[7:] == [str(fleet / "assets/ships/station_outpost/station_outpost.glb")]
+        assert (fleet / "gen/ships/station_T2.scn").read_bytes() == b"station_T2"
+    scene = fleet / f"gen/ships/{code}.scn"
+    assert not scene.exists()
+    assert bake.digest(fleet / f"assets/ships/{code}/{code}.glb") == bake.digest(run / f"station/{code}.glb")
+    scene.write_bytes(code.encode())
+    print(marker, "INSTALL READBACK PASS")
+
+elif mode == "capture":
+    pin, before = args
+    assert before == "none" and pin == bake.read(run / "run_manifest.json")["git_sha"]
+    assert os.environ["LB_ARGS"] == "--part props" and os.environ["PICTURE_PREVIEW_ASSET"] == "1"
+    assert Path(os.environ["LB_SHIPS"]) != shared
+    owner = uuid.uuid4().hex
+    temp = root / ("voidsworn-run-" + owner)
+    project = temp / "repo/godot"
+    # Even if the fresh copy kept stale caches, the hook must restore both private scenes and GLBs.
+    shutil.copytree(shared, project)
+    (temp / ".voidsworn-run-owner").write_text(owner)
+    subprocess.run([os.environ["LB_PRE_RUN"], project.parent], env=dict(os.environ, TEMP=str(temp)), check=True)
+    for code in codes:
+        assert (project / f"gen/ships/{code}.scn").read_bytes() == code.encode()
+        assert bake.digest(project / f"assets/ships/{code}/{code}.glb") == bake.digest(run / f"station/{code}.glb")
+    home = Path(os.environ["LB_HOME"])
+    (home / ".voidsworn-run-active").touch()
+    capture = home / "runs" / os.environ["LB_RUN_NAME"]
+    rows = [dict(part="props", id="HK_voidsworn_new", cam=26)]
+    origin = dict(source_commit=pin, source_dirty=False, source_diff_sha256="", stage=pictures.PRE_MERGE_STAGE)
+    for view in views:
+        for cam in (170, 26):
+            name = f"{view}_new__c{cam}.png"
+            image = Image.new("RGB", (1280, 720), (cam, views.index(view), 91))
+            pictures.save_picture(image, capture / "props" / name, pictures.PRE_MERGE_STAGE,
+                                  [dict(origin, sources=[origin], picture_name=name, image_sha256="0" * 64,
+                                        date="2026-12-14T00:00:00Z")])
+            rows.append(dict(part="props", id=view + "_new", cam=cam, file="props/" + name, old_path=False))
+    report = dict(commit=pin[:8], parts={"props": dict(path="new", failures=[])}, stills=rows)
+    bake.atomic_json(capture / "bench.json", report)
+    (capture / "DONE.txt").write_text(pin[:8])
+    (capture / "import.txt").write_text("fixture import complete")
+    log = capture / "bench_log.txt"
+    log.write_text("SCRIPT ERROR: bad props\nLOOK_BENCH_DONE\n")
+    plan = bake.read(home / "plan.json")
+    with Tests().assertRaisesRegex(ValueError, "bad props"):
+        review.pack(pictures, plan, capture, root / "bad-props")
+    log.write_text("LOOK_BENCH_DONE\n")
+    failed = capture / "PROPS_FAILED.txt"
+    failed.touch()
+    with Tests().assertRaisesRegex(ValueError, "PROPS_FAILED"):
+        review.pack(pictures, plan, capture, root / "bad-props")
+    failed.unlink()
+    rows.pop()
+    with Tests().assertRaisesRegex(ValueError, "Missing station"):
+        review.pack_station(pictures, plan, capture, root / "bad-props", report)
+    print("PASS private station readbacks and props hook, errors, failure marker and missing camera rejected")
+
+elif mode == "verify":
+    branch = root / ("pc-out-r547-station-" + os.environ["TEST_RELAY_DATE"])
+    tip, = branch.glob("station-*")
+    plan = bake.read(tip / "review.json")
+    assert plan["station"] == {code: bake.digest(run / f"station/{code}.glb") for code in codes}
+    assert files(shared) == files(root / "build/godot")
+    assert len(list(tip.glob("*.png"))) == 10
+    for view in views:
+        for cam in (26, 170):
+            path = tip / f"{view}_cam{cam}.png"
+            stamp = pictures.verify(path)
+            assert stamp["source_commit"] == plan["pin"] and stamp["stage"] == pictures.PRE_MERGE_STAGE
+            assert pictures.open_picture(path, required=True).getpixel((0, 0)) == (cam, views.index(view), 91)
+    assert len(pictures.verify(tip / "contact.jpg")["inputs"]) == 10
+    assert Image.open(tip / "contact.jpg").height <= 720
+    print("PASS -Selection station verified both GLBs, 10 stamped ST1-ST5 PNGs, contact sheet and unchanged shared build")
+'@)
+  foreach ($path in @('tools/recipe/ships', 'tools/blender/build_sheets/ships', 'godot', 'tools/blender/kits/hegemony_station')) {
+    $null = [IO.Directory]::CreateDirectory((Join-Path $env:PC_TEST_SOURCE $path))
+  }
+  foreach ($path in @('tools/recipe/ships/test.json', 'tools/blender/build_sheets/ships/test.py', 'godot/project.godot')) {
+    [IO.File]::WriteAllText((Join-Path $env:PC_TEST_SOURCE $path), '')
+  }
+  foreach ($file in @('install.gd', 'outpost_install.gd')) {
+    $path = "tools/blender/kits/hegemony_station/$file"
+    Copy-Item -LiteralPath (Join-Path $repo $path) -Destination (Join-Path $env:PC_TEST_SOURCE $path)
+  }
+  Invoke-Checked git.exe @('-C', $env:PC_TEST_SOURCE, '-c', 'core.autocrlf=false', 'add', '.')
+  Invoke-Checked git.exe ($commitArgs + 'station')
+  $pin = git.exe -C $env:PC_TEST_SOURCE rev-parse HEAD
+  foreach ($file in @('colab/colab_bake_runner.py', 'recipe/manifest_merge.py', 'pc/pysite/sitecustomize.py')) {
+    $dest = Join-Path $tools $file
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $dest))
+    Copy-Item -LiteralPath (Join-Path $repo "tools/$file") -Destination $dest -Force
+  }
+  $null = [IO.Directory]::CreateDirectory((Join-Path $fakePc 'jobs'))
+  [IO.File]::WriteAllText((Join-Path $pc 'godot_path.txt'), 'fixture')
+  [IO.File]::WriteAllText((Join-Path $fakePc 'tmo.bat'), '@python.exe -B "%USERPROFILE%\station_test.py" %*')
+  [IO.File]::WriteAllText((Join-Path $fakePc 'jobs\look_bench.bat'), '@python.exe -B "%USERPROFILE%\station_test.py" capture %*')
+  Invoke-Checked $python @('-B', $stationTest, 'prepare', $pin)
+  Invoke-Checked powershell.exe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $helper,
+    '-RunFolder', (Join-Path $scratch 'fixed_1214_station'), '-Selection', 'station')
+  Invoke-Checked $python @('-B', $stationTest, 'verify')
   Write-Host "PASS PowerShell $($PSVersionTable.PSVersion) ParseFile, zero errors"
 } finally {
   foreach ($name in $priorEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $priorEnv[$name]) }
