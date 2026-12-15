@@ -44,6 +44,9 @@ func _load(bot: bool) -> Array:
 	api.new_battle_scenario("s1", 3197)
 	api.R.B["terrain"].clear()
 	var b := BATTLE.new()
+	# With all ships on one plane, _ready's default fleet can warm the same shield
+	# keys before timing starts. Load only the cold scenario under test.
+	b.external = true
 	b.bot = bot
 	b.cine = "off"
 	b.follow = false

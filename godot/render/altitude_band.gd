@@ -1,28 +1,17 @@
 extends RefCounted
-# Issue 1582 (movement stage 2, Ryan approved Nov 21 2026): class altitude bands. A look only: the rules, arcs, hexes and
-# clicks stay 2D on the battle plane (y = 0). Capitals and stations hold the plane; cruisers and destroyers sit a little
-# above or below it; frigates and escorts screen a little further off it; strike craft patrol well above the ships.
-# Which side and how far comes from the unit id. These are preferred heights. Overlapping fitted hulls take other lanes.
-# Every number here is a tuning value chosen by eye at camera 170 (RULEBOOK 7.7).
-
-# world units at full band (hex corner radius is 10; a frigate is about 10 long, a cruiser about 23)
+# Issue 4025: the fleet shares one plane. Only fitted hull conflicts can displace a ship.
+# These offsets affect drawing only. The board, clicks and combat stay in two dimensions.
 const CAPITAL := 0.0
-const LINE := [2.2, 3.4]       # cruisers, destroyers, transports, carriers: this far off the plane
-const ESCORT := [3.4, 4.8]     # frigates and escorts
-const WING := 10.0             # strike craft patrol this high above the plane
-const BELOW_K := 0.7           # a ship below the plane sits a little closer to it (move overlays tint the plane)
-const CAPITAL_STEP := 4.5       # minimum separation on the first overlapping capital band
-const CLEAR_MARGIN := 0.45     # extra vertical air outside the rotation and idle-motion envelopes
-const SIDE_MARGIN := 0.23
+const WING := 10.0
+const CLEAR_MARGIN := 0.08   # air beyond the fitted rotation envelope
+const SIDE_MARGIN := 0.0
 const LIMIT := 10000.0
 
 const PLANE := ["Dreadnought", "Battleship", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark",
 	"Station"]
-const LINE_CLS := ["Cruiser", "Destroyer", "Transport", "Carrier"]
 
 
-# A seed in 0..1 from the unit id, stable across runs. md5, not String.hash: ids like p1, p2, p3 hash to neighbouring
-# numbers and would all get the same height.
+# Stable phase for the wing's carrier orbit. A unit id never sets a ship's height.
 static func seed_of(id: String) -> float:
 	return float(id.md5_text().substr(0, 7).hex_to_int()) / float(0x10000000)
 
@@ -31,15 +20,7 @@ static func seed_of(id: String) -> float:
 static func height(u: Dictionary) -> float:
 	if bool(u.get("squadron", false)) or str(u.get("cls", "")) == "Squadron":
 		return WING
-	var cls := str(u.get("cls", "Frigate"))
-	if cls in PLANE:
-		return CAPITAL
-	var s := seed_of(str(u.get("id", "")))
-	var band: Array = LINE if cls in LINE_CLS else ESCORT
-	var up := s < 0.6                 # a little more often above: the plane's overlays sit over ships below it
-	var f := fposmod(s * 7.31, 1.0)    # how far inside the band, independent of the side
-	var y := lerpf(float(band[0]), float(band[1]), f)
-	return y if up else -y * BELOW_K
+	return CAPITAL
 
 
 # Separating axes of two yaw-oriented hull boxes in the board plane. A positive
@@ -79,7 +60,7 @@ static func _free_ranges(pos: Vector3, yaw: float, half: Vector3, centre_y: floa
 	return free
 
 
-static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, preferred: float, obstacles: Array, capital: bool) -> float:
+static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, preferred: float, obstacles: Array, _capital: bool) -> float:
 	var free := _free_ranges(pos, yaw, half, lift, obstacles, 0.0)
 	var best := preferred
 	var cost := INF
@@ -87,8 +68,6 @@ static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, p
 		if preferred >= lane.x and preferred <= lane.y:
 			return preferred
 		var y := clampf(preferred, lane.x, lane.y)
-		if capital and absf(y - preferred) < CAPITAL_STEP:
-			y = clampf(preferred + signf(y - preferred) * CAPITAL_STEP, lane.x, lane.y)
 		if absf(y - preferred) < cost:
 			best = y
 			cost = absf(y - preferred)
@@ -104,18 +83,21 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 	var slices := _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, 0.0, INF, pos_only_at)
 	var wanted: PackedFloat32Array = slices["wanted"]
 	var lanes: Array = slices["lanes"]
-	var clear := true
+	# A pass marker is only a side preference for a real crossing. Test the plane first.
+	var clear := wanted[0] == 0.0 and wanted[-1] == 0.0
 	for i in count:
-		var found := false
-		for lane in lanes[i]:
-			if minf(wanted[i], wanted[i + 1]) >= lane.x and maxf(wanted[i], wanted[i + 1]) <= lane.y:
-				found = true
-				break
-		if not found:
-			clear = false
+		if not clear:
 			break
+		clear = false
+		for lane in lanes[i]:
+			if lane.x <= 0.0 and lane.y >= 0.0:
+				clear = true
+				break
 	if clear:
-		return none
+		if wanted.count(0.0) == wanted.size():
+			return none
+		wanted.fill(0.0)
+		return {"height": wanted, "lead": 0.0}
 	# Give a stationary hull room to rise before a stern sweep, and settle after it.
 	# Translating hulls get the same guard only if their normal lead/tail cannot fit.
 	var bounds := _choose_lanes(lanes, wanted)
@@ -142,22 +124,38 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 	if bounds.is_empty():
 		# A pre-existing overlap at a fixed endpoint is not a new move or a new hex.
 		return none
-	var height := wanted.duplicate()
-	height[-1] = bounds[-1].x
-	for i in range(1, count):
-		var limits: Vector2 = bounds[i]
-		height[i] = clampf(height[i], limits.x, limits.y)
-	for reach in [18, 12, 8, 4, 2, 1]:
-		for pass_i in 4:
-			var next := height.duplicate()
-			for i in range(1, count):
-				var limits: Vector2 = bounds[i]
-				var lo := maxi(0, i - reach)
-				var hi := mini(count, i + reach)
-				var eased := lerpf(height[lo], height[hi], float(i - lo) / (hi - lo))
-				next[i] = clampf(lerpf(height[i], eased, 0.65), limits.x, limits.y)
-			height = next
-	return {"height": height, "lead": lead}
+	return {"height": _ease_between_contacts(bounds), "lead": lead}
+
+
+# Start with one coast between the two endpoints. Where it would clip, touch the
+# tightest bound and ease on either side. Adjacent equal-height contacts then
+# share one level pass. Every pair of knots stays in its shared free lane.
+static func _ease_between_contacts(bounds: Array) -> PackedFloat32Array:
+	var last := bounds.size() - 1
+	var height := PackedFloat32Array()
+	height.resize(last + 1)
+	height[0] = bounds[0].x
+	height[last] = bounds[last].x
+	var spans: Array[Vector2i] = [Vector2i(0, last)]
+	while not spans.is_empty():
+		var span: Vector2i = spans.pop_back()
+		var miss := 0.0
+		var contact := -1
+		for i in range(span.x + 1, span.y):
+			var t := float(i - span.x) / (span.y - span.x)
+			# Quintic ease has zero velocity and acceleration at each contact.
+			var k := t * t * t * (10.0 + t * (6.0 * t - 15.0))
+			var y := lerpf(height[span.x], height[span.y], k)
+			var lane: Vector2 = bounds[i]
+			height[i] = clampf(y, lane.x, lane.y)
+			var error := absf(y - height[i])
+			if error > miss and (y < lane.x or y > lane.y):
+				miss = error
+				contact = i
+		if contact >= 0:
+			spans.append(Vector2i(span.x, contact))
+			spans.append(Vector2i(contact, span.y))
+	return height
 
 
 static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, count: int, lead: float, pin_at := INF, pos_only_at := Callable()) -> Dictionary:
@@ -291,7 +289,16 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 					if dx * dx + dz * dz <= rr * rr:
 						run_sat = true
 						break
-			free = _free_ranges(p, yaw, half * k, centre_y, approach_obstacles if approach else obstacles, sweep) if run_sat else empty_free
+			if run_sat:
+				# Sweep translation along the ship's axes. Expanding the beam by the
+				# entire forward stride made close parallel passes look like collisions.
+				var local := Basis(Vector3.UP, -yaw)
+				var travel := (local * (e0p - p)).abs().max((local * (e1p - p)).abs())
+				travel.y = 0.0
+				var turn := maxf(absf(angle_difference(yaw, float(end0[1]))), absf(angle_difference(yaw, float(end1[1]))))
+				free = _free_ranges(p, yaw, half * k + travel, centre_y, approach_obstacles if approach else obstacles, turn * rk)
+			else:
+				free = empty_free
 		if approach and (is_inf(pin_at) or start >= pin_at):
 			# Only the target may be touched. Pin the altitude in the remaining free space.
 			var pinned: Array[Vector2] = []
