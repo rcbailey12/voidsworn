@@ -1451,10 +1451,73 @@ function Get-QueueBatPresence {
   }
 }
 
-function Test-LiveWrapperPin([System.Collections.IDictionary]$Waiter, [string]$Text) {
+# Share the launcher's name and token expansion between dispatch and live adoption.
+function Get-QueueInvocation($Waiter, $Cfg) {
+  $q = $Waiter['queue']
+  $pin = [string]$Waiter['pin']
+  $ctrl = [string]$Waiter['control_pin']
+  $tokens = [ordered]@{
+    pin         = $pin
+    pin8        = $pin.Substring(0, [Math]::Min(8, $pin.Length))
+    control_pin = $ctrl
+    control8    = $ctrl.Substring(0, [Math]::Min(8, $ctrl.Length))
+    id          = [string]$Waiter['id']
+    label       = [string]$Waiter['label']
+  }
+  $jobDir = if ([string]::IsNullOrWhiteSpace([string]$q['job_dir'])) {
+    $Cfg['BoardDir']
+  } else {
+    Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['job_dir']) -Label 'queue.job_dir'
+  }
+  if ($q['bat_source'] -cin @('repo', 'file')) {
+    $destName = if (-not [string]::IsNullOrWhiteSpace([string]$q['bat_dest_name'])) {
+      Expand-WaiterTokens -Template ([string]$q['bat_dest_name']) -Tokens $tokens
+    } else {
+      $src = if ($q['bat_source'] -ceq 'repo') { $q['bat_repo_path'] } else { $q['bat_local_path'] }
+      $stem = [IO.Path]::GetFileNameWithoutExtension($src)
+      $ext = [IO.Path]::GetExtension($src)
+      if ([string]::IsNullOrWhiteSpace($ext)) { $ext = '.bat' }
+      $suffix = $tokens.id -replace '[^A-Za-z0-9._-]', '_'
+      if ($tokens.pin8) { $suffix += '_' + $tokens.pin8 }
+      $stem + '_' + $suffix + $ext
+    }
+    $target = Join-Path $jobDir $destName
+  } else {
+    $target = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['bat_local_path']) -Label 'queue.bat_local_path'
+  }
+  return @{
+    Tokens    = $tokens
+    JobDir    = $jobDir
+    Target    = $target
+    Arguments = Expand-WaiterTokens -Template ([string]$q['bat_args']) -Tokens $tokens
+  }
+}
+
+function Test-LiveWrapperPin([System.Collections.IDictionary]$Waiter, [string]$Text, $Cfg) {
   if (-not $Waiter['repin_fast_forward']) { return $true }
   $pin = [string]$Waiter['pin']
-  return ($pin -cmatch '\A[0-9a-f]{40}\z' -and $Text -match "(?<![0-9a-f])$pin(?![0-9a-f])")
+  if ($pin -cnotmatch '\A[0-9a-f]{40}\z') { return $false }
+  try { $expected = Get-QueueInvocation $Waiter $Cfg } catch { return $false }
+
+  # Accept only a single job call amid the wrapper's comments, setup and exit.
+  # A pin in metadata, another command or the wrong argument cannot prove this job.
+  $seenCall = $false
+  foreach ($raw in ($Text -split '\r?\n')) {
+    $line = $raw.Trim() -replace '^@\s*', ''
+    if (!$line -or $line -match '^(?:rem(?:\s|$)|::)') { continue }
+    if ($seenCall) {
+      if ($line -match '^exit /b %ERRORLEVEL%$') { continue }
+      return $false
+    }
+    if ($line -match '^(?:echo off|set "[^"]+")$') { continue }
+    if ($line -notmatch '^call\s+(?:"([^"]+)"|([^"\s]+))\s+(.+)$') { return $false }
+    $target = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+    if ($target -ne $expected.Target -and $target -ne [IO.Path]::GetFileName($expected.Target)) { return $false }
+    $payload = $Matches[3]
+    if ($payload -cne $expected.Arguments.Trim() -or $payload -notmatch "(?<![0-9a-f])$pin(?![0-9a-f])") { return $false }
+    $seenCall = $true
+  }
+  return $seenCall
 }
 
 function Find-ExposedDispatchedBat {
@@ -1519,8 +1582,8 @@ function Find-ExposedDispatchedBat {
     # bat with another waiter's ID (or no ID) cannot be claimed as this waiter's exposed dispatch.
     $matchesThisId = (-not [string]::IsNullOrWhiteSpace($batText) -and ($batText -cmatch $idPattern))
     if ($matchesThisId) {
-      # Without durable dispatch intent, a reused ID alone cannot prove this is the current wrapper.
-      if (-not $dispatchIntended -and -not (Test-LiveWrapperPin $Waiter $batText)) { continue }
+      # A matching ID alone cannot prove which pin a live wrapper will execute.
+      if (-not $c['IsFinished'] -and -not (Test-LiveWrapperPin $Waiter $batText $Cfg)) { continue }
       $deferredByFile = ($batText -cmatch '(?m)^set "OJ_DEFER_RELAY=1"\r?$')
       return [ordered]@{
         Found          = $true
@@ -2206,8 +2269,8 @@ function Complete-LiveQueueBatClaimLocked {
     return $false
   }
   # Check the same under-lock snapshot that established ownership, including late arrivals.
-  if (-not (Test-LiveWrapperPin $Waiter $LiveBat['Text'])) {
-    Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch for $BatName ($($LiveBat['Location'])): missing full pin $($Waiter['pin']), leaving untouched"
+  if (-not (Test-LiveWrapperPin $Waiter $LiveBat['Text'] $Cfg)) {
+    Write-WaiterLog -Cfg $Cfg -Message "$idVal holding dispatch for $BatName ($($LiveBat['Location'])): cannot verify job call for pin $($Waiter['pin']), leaving untouched"
     return $false
   }
   $liveQ = if ($LiveEntry.Contains('queue') -and ($LiveEntry['queue'] -is [System.Collections.IDictionary])) { $LiveEntry['queue'] } else { $null }
@@ -2408,25 +2471,11 @@ function Invoke-QueueStep {
     $ctrlPin = $resolvedCtrl
     $Waiter['control_pin'] = $ctrlPin
   }
-  $ctrl8 = if ($ctrlPin.Length -ge 8) { $ctrlPin.Substring(0, 8) } else { $ctrlPin }
-
-  $tokens = [ordered]@{
-    pin         = $pin
-    pin8        = $pin8
-    control_pin = $ctrlPin
-    control8    = $ctrl8
-    id          = $idVal
-    label       = $labelVal
-  }
-
-  $jobDirFull = if (-not [string]::IsNullOrWhiteSpace([string]$q['job_dir'])) {
-    Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['job_dir']) -Label 'queue.job_dir'
-  } else {
-    $Cfg['BoardDir']
-  }
-
+  $invocation = Get-QueueInvocation $Waiter $Cfg
+  $tokens = $invocation.Tokens
+  $jobDirFull = $invocation.JobDir
+  $targetBat = $invocation.Target
   $batSource = [string]$q['bat_source']
-  $targetBat = ''
   $preparedBatText = $null
 
   if ($batSource -ceq 'repo') {
@@ -2453,18 +2502,6 @@ function Invoke-QueueStep {
       return $true
     }
     $preparedBatText = ConvertTo-Crlf $show['Stdout']
-    $safeId = ($idVal -replace '[^A-Za-z0-9._-]', '_')
-    $destName = if (-not [string]::IsNullOrWhiteSpace([string]$q['bat_dest_name'])) {
-      Expand-WaiterTokens -Template ([string]$q['bat_dest_name']) -Tokens $tokens
-    } else {
-      $srcLeaf = [IO.Path]::GetFileName($repoRel)
-      $stem = [IO.Path]::GetFileNameWithoutExtension($srcLeaf)
-      $ext = [IO.Path]::GetExtension($srcLeaf)
-      if ([string]::IsNullOrWhiteSpace($ext)) { $ext = '.bat' }
-      $suf = if (-not [string]::IsNullOrWhiteSpace($pin8)) { "${safeId}_${pin8}" } else { $safeId }
-      "${stem}_${suf}${ext}"
-    }
-    $targetBat = Join-Path $jobDirFull $destName
   } elseif ($batSource -ceq 'file') {
     $srcPath = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['bat_local_path']) -Label 'queue.bat_local_path'
     if (-not (Test-Path -LiteralPath $srcPath -PathType Leaf)) {
@@ -2473,20 +2510,7 @@ function Invoke-QueueStep {
       return $true
     }
     $preparedBatText = ConvertTo-Crlf ([IO.File]::ReadAllText($srcPath))
-    $safeId = ($idVal -replace '[^A-Za-z0-9._-]', '_')
-    $destName = if (-not [string]::IsNullOrWhiteSpace([string]$q['bat_dest_name'])) {
-      Expand-WaiterTokens -Template ([string]$q['bat_dest_name']) -Tokens $tokens
-    } else {
-      $srcLeaf = [IO.Path]::GetFileName($srcPath)
-      $stem = [IO.Path]::GetFileNameWithoutExtension($srcLeaf)
-      $ext = [IO.Path]::GetExtension($srcLeaf)
-      if ([string]::IsNullOrWhiteSpace($ext)) { $ext = '.bat' }
-      $suf = if (-not [string]::IsNullOrWhiteSpace($pin8)) { "${safeId}_${pin8}" } else { $safeId }
-      "${stem}_${suf}${ext}"
-    }
-    $targetBat = Join-Path $jobDirFull $destName
   } else {
-    $targetBat = Resolve-InsideRoot -Root $Cfg['PcRoot'] -Candidate ([string]$q['bat_local_path']) -Label 'queue.bat_local_path'
     if (-not (Test-Path -LiteralPath $targetBat -PathType Leaf)) {
       Set-WaiterTerminal -Waiter $Waiter -NewState 'failed' -Reason "direct bat missing: $targetBat" `
         -EventMessage "$labelVal not run ($idVal): missing target bat $targetBat" -Cfg $Cfg -IsDryRun:$IsDryRun
@@ -2516,7 +2540,7 @@ function Invoke-QueueStep {
   $ctrlReceiptPath = if (-not [string]::IsNullOrWhiteSpace($ctrlPin)) {
     Join-Path $jobDirFull ".waiter_control_${safeIdForReceipt}.txt"
   } else { '' }
-  $expandedArgs = Expand-WaiterTokens -Template ([string]$q['bat_args']) -Tokens $tokens
+  $expandedArgs = $invocation.Arguments
   $callLine = if ([string]::IsNullOrWhiteSpace($expandedArgs)) {
     "call `"$targetBat`""
   } else {
