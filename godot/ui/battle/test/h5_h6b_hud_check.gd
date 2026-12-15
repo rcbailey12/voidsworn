@@ -438,8 +438,9 @@ func _run() -> void:
 	# Selecting another enemy moves the single pinned card to enemy 1 and shows labelled per-gun reach reasons.
 	check(h.click_ship(e1_card, Vector2(1280, 360), Rect2(1220, 320, 120, 80)), "Selecting a second enemy moves the pinned card to enemy 1")
 	check(h.pinned_target_id() == e1_id and h.target_card.pinned_card.visible, "Only one card is pinned at a time, now showing enemy 1")
-	check(h.target_card.items.any(func(it): return str(it.t).contains("16 hexes, range 5")),
-		"Out-of-range pinned card labels per-gun reach ('16 hexes, range 5')")
+	check(h.target_card.items.any(func(it): return it.t == "Out of range")
+		and h.target_card.hits.any(func(hit): return "16 hexes, range 5" in hit.tip),
+		"Out-of-range pinned card labels the reason with exact distances on hover")
 
 	# 5. Test ALL FOUR ways to close the pinned card!
 	# Way 1: Visible Close button on the pinned card.

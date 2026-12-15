@@ -3425,7 +3425,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if views.has(e["unit"]):
 					for sv in views.values():
 						sv.set_selected(false)
-					views[e["unit"]].set_selected(true, Board.LS.col("select_enemy"))
+					# The phase actor gets one projected ivory bracket, never a second selection ring.
 					_follow_enemy_activation(e["unit"])
 				await wait(float(PACE["aiGap"]))
 		"move":
@@ -6283,6 +6283,8 @@ func _burn_summary() -> String:
 var fan_root: Node3D
 var fan_for := ""
 var fan_key := ""
+var _fan_hover := -1
+var _fan_wide := false
 var _fan_edge_mat: StandardMaterial3D   # vertex colours vary by arc, and the material keeps the warm pipeline alive
 const ARC_SPAN := {"F": [-60.5, 60.5], "S": [29.5, 150.5], "P": [-150.5, -29.5]}
 
@@ -6304,6 +6306,7 @@ func _fans(id: String, host: Node3D = null) -> void:
 		k = "%s|%d|%d|%d|%s" % [id, int(ru["q"]), int(ru["r"]), int(ru["facing"]), str(host.get_instance_id()) + str(host.position) + str(host.rotation.y) if host != null else ""]
 		for w in ru["weapons"]:
 			k += "1" if w["ready"] else "0"
+		k += "|%d|%s|%s" % [_fan_hover, _fan_wide, ru.get("braced", false)]
 	if k == fan_key:
 		return
 	fan_key = k
@@ -6319,7 +6322,20 @@ func _fans(id: String, host: Node3D = null) -> void:
 	var done := {}
 	for w in ru["weapons"]:
 		var arc := str(w["arc"])
-		if not w["ready"] or w["kind"] == "flak" or not ARC_SPAN.has(arc):
+		if _fan_hover >= 0 and int(w["i"]) != _fan_hover:
+			continue
+		if not w["ready"] or w["kind"] == "flak" or ru.get("braced", false):
+			continue
+		var span: Array = ARC_SPAN.get(arc, [])
+		if _fan_hover >= 0:
+			if arc == "T":
+				span = [-180.0, 180.0]
+			elif _fan_wide: # rules.chaserArc widens only fixed mounts.
+				span = {"F": [-90.5, 90.5], "S": [-0.5, 150.5], "P": [-150.5, 0.5]}.get(arc, span)
+		if span.is_empty():
+			continue
+		if _fan_hover >= 0:
+			fan_root.add_child(_focused_edge(int(w["range"]), _foot_x(id) > 0, span))
 			continue
 		var rad: float = float(w["range"]) * board.HW + 0.5
 		var reach := _cell_reach(_foot_x(id), int(w["range"]))   # R497: the sides stop at the last legal hex
@@ -6328,12 +6344,18 @@ func _fans(id: String, host: Node3D = null) -> void:
 		if done.has(dk):
 			continue
 		done[dk] = true
-		var col: Color = {"lance": Color(1.0, 0.45, 0.3), "torp": Color(1.0, 0.75, 0.3), "gauss": Color(0.5, 1.0, 0.6)}.get(str(w["kind"]), Color(1.0, 0.62, 0.3))
+		var col: Color = Board.LS.ROLE["arc_enemy"]
 		# F1: the edge only. Even a 4.5% fill washed half the board tan: it blends in linear light over a near-black board,
 		# which the tonemapper lifts to about a quarter brightness. --arc-fill brings the fill back for comparisons.
 		if args.has("arc-fill"):
-			fan_root.add_child(_fan_mesh(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, cells))
-		fan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.55, 0.75, null, reach, cells))
+			fan_root.add_child(_fan_mesh(span[0], span[1], rad, col, cells))
+		fan_root.add_child(_fan_edge(span[0], span[1], rad, col, 0.55, 0.75, null, reach, cells))
+
+
+func _show_fans() -> void:
+	var host := ghost if (plan != null or atk != null) and is_instance_valid(ghost) and ghost.visible else null
+	_fans(sel if (arcs_on or _fan_hover >= 0) and _usable(_sel_unit()) else "", host)
+	_enemy_fans(_inspected_enemy() if arcs_on and _fan_hover < 0 else "")
 
 
 # Issue 1446: the inspected enemy's gun arcs, one quiet bone outline per arc and range (line_style "arc_enemy", R362),
@@ -6446,21 +6468,42 @@ func _cell_reach(foot: float, rng: int) -> Callable:
 var _reach_ckeys := {}   # range -> Array of corner keys, two per outline edge (its start and end)
 
 
-func _cell_outline(rng: int) -> PackedVector2Array:
+# Focused previews trace the whole legal sector, including the sides. The overview
+# still clips its shared full-range outline. Neither needs a rules call per frame.
+func _focused_edge(rng: int, two: bool, span: Array) -> MeshInstance3D:
+	var key := Vector4(rng, int(two), span[0], span[1])
+	if not _reach_edges.has(key):
+		_reach_edges[key] = _cell_outline(rng, two, span, key)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_cell_rim_tris(st, _reach_edges[key], key, -180, 180, 0.55, Color(EMBER_3D, 0.75), null)
+	return _edge_mesh(st)
+
+
+func _cell_outline(rng: int, two := true, span := [], focus_key = null) -> PackedVector2Array:
 	var ref := func(h: Vector2i) -> Vector2:   # the fan frame: stern (0,0) and bow (1,0) either side of the origin on +x
 		var p := Vector2(board.HW * (float(h.x) + float(h.y) / 2.0), 1.5 * board.HS * float(h.y))
-		return Vector2(p.x - board.HW * 0.5, p.y)
+		return Vector2(p.x - board.HW * 0.5, p.y) if two else p
+	var inside := func(h: Vector2i) -> bool:
+		if h == Vector2i.ZERO or (two and h == Vector2i.RIGHT):
+			return true # Join both sides of the cone through the source footprint.
+		if not (_cell_in(h, rng) if two else _hex_steps(h, Vector2i.ZERO) <= rng):
+			return false
+		if span.is_empty():
+			return true
+		var bearing := rad_to_deg((ref.call(h) as Vector2).angle())
+		return bearing >= span[0] and bearing <= span[1]
 	var corner_at := {}
 	var keys: Array = []
 	var out := PackedVector2Array()
 	for q in range(-rng - 1, rng + 3):
 		for r in range(-rng - 1, rng + 2):
 			var h := Vector2i(q, r)
-			if not _cell_in(h, rng):
+			if not inside.call(h):
 				continue
 			for i in 6:
 				var n: Vector2i = h + _CELL_DIRS[i]
-				if _cell_in(n, rng):
+				if inside.call(n):
 					continue
 				for m in [h + _CELL_DIRS[(i + 5) % 6], h + _CELL_DIRS[(i + 1) % 6]]:
 					var trio: Array = [h, n, m]
@@ -6471,8 +6514,9 @@ func _cell_outline(rng: int) -> PackedVector2Array:
 					out.append(corner_at[k])
 					keys.append(k)
 				out.append((ref.call(h) - ref.call(n)).normalized())
-	_reach_ckeys[rng] = keys
-	_reach_links.erase(rng)
+	var key = rng if focus_key == null else focus_key
+	_reach_ckeys[key] = keys
+	_reach_links.erase(key)
 	return out
 
 
@@ -6512,7 +6556,7 @@ static func _clip_wedge(a: Vector2, b: Vector2, lo: float, span: float) -> Array
 var _reach_links := {}   # range -> PackedInt32Array: for edge k, [2k] the edge before it on the outline, [2k + 1] the one after
 
 
-func _cell_links(rng: int, cells: PackedVector2Array) -> PackedInt32Array:
+func _cell_links(rng: Variant, cells: PackedVector2Array) -> PackedInt32Array:
 	if _reach_links.has(rng):
 		return _reach_links[rng]
 	var keys: Array = _reach_ckeys[rng]   # sol round 6: by grid corner, never by rounded position
@@ -6551,7 +6595,7 @@ static func _clip_half(poly: Array, d: Vector2, side: float) -> Array:
 	return out
 
 
-func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, rng: int, a0: float, a1: float, w: float, c: Color, keep) -> void:
+func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, rng: Variant, a0: float, a1: float, w: float, c: Color, keep) -> void:
 	var full := a1 - a0 >= 300.0
 	var dlo := Vector2(cos(deg_to_rad(a0)), sin(deg_to_rad(a0)))
 	var dhi := Vector2(cos(deg_to_rad(a1)), sin(deg_to_rad(a1)))
@@ -6695,6 +6739,10 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 			for v in [[near - sd, 0.0], [far - sd, 0.5], [far + sd, 0.5], [near - sd, 0.0], [far + sd, 0.5], [near + sd, 0.0]]:
 				st.set_color(Color(col.r, col.g, col.b, v[1] * alpha / 0.75))
 				st.add_vertex(v[0])
+	return _edge_mesh(st)
+
+
+func _edge_mesh(st: SurfaceTool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	if _fan_edge_mat == null:
@@ -6710,6 +6758,10 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 
 
 func _clear_overlay() -> void:
+	_ghost_readout = {}
+	_hover_readout = {}
+	_fan_hover = -1
+	_fan_wide = false
 	plate_odds = {}   # Artoo on PR 3161: no stale hit odds on the markers once planning ends
 	_fans("")
 	_enemy_fans("")
@@ -6857,11 +6909,14 @@ func _overlay() -> void:
 		if not at.is_empty() and not at["dead"]:
 			for h in at.get("foot", [at]):
 				rings[board.key(h.q, h.r)] = TARGET_ON
-	_fans(sel if (arcs_on and _usable(u)) else "", ghost if (pst != null and ghost != null and ghost.visible) else null)
-	_enemy_fans(_inspected_enemy() if arcs_on else "")
+	_show_fans()
+	_ghost_readout = _exposure(u, pst) if pst != null and mode == "" and _usable(u) else {}
+	_hover_readout = {}
 	var hk: String = board.key(hover.x, hover.y)
 	if reach_map.has(hk) and _unit_at(hover.x, hover.y).is_empty() and _usable(u) and not ability_mode and hk != plan_k:
 		var st = _hover_state(hk)
+		if mode == "" and wing_sel == "":
+			_hover_readout = _exposure(u, st)
 		for h in _pose_foot(u, st):
 			var pk: String = board.key(h.q, h.r)
 			fills[pk] = REACH_HOT
@@ -7218,11 +7273,41 @@ func _pose_foot(u: Dictionary, st: Dictionary) -> Array:
 func _foot_danger(foot: Array) -> int:
 	if foot.size() == 1:
 		return int(_danger.get(board.key(foot[0].q, foot[0].r), 0))
+	return _foot_attackers(foot).size()
+
+
+func _foot_attackers(foot: Array) -> Dictionary:
 	var attackers := {}
 	for h in foot:
 		for id in _danger_attackers.get(board.key(h.q, h.r), []):
 			attackers[id] = true
-	return attackers.size()
+	return attackers
+
+
+# Rebuild on overlay changes only. A valid, sparse map has no entry on a safe hex.
+# Counts are distinct attackers next turn, including enemies that must move first.
+var _ghost_readout := {}
+var _hover_readout := {}
+
+
+func _exposure(u: Dictionary, st: Dictionary) -> Dictionary:
+	if not _danger_shown() or not _threat_current() or _threat_busy or board == null:
+		return {}
+	var foot := _pose_foot(u, st)
+	var sources := _foot_attackers(foot)
+	var center := Vector3.ZERO
+	var raw := 0.0
+	for h in foot:
+		var key: String = board.key(h.q, h.r)
+		center += board.hex_world(h.q, h.r, 0.6)
+		# The map reports fleet damage per cell. Never sum overlapping footprints.
+		raw = maxf(raw, float(_threat_cache.get(key, 0)))
+	var count := _foot_danger(foot)
+	if count != sources.size():
+		return {}
+	var extreme := raw > 0 and raw >= float(u.hp) + float(_z0(u.get("shp")))
+	return {"at": center / foot.size(), "sources": sources.keys(), "extreme": extreme,
+		"text": "%d in reach · was %d" % [count, _danger_at(u)]}
 
 
 var _threat_busy := false
@@ -8891,7 +8976,7 @@ func _tip() -> String:
 	var hk: String = board.key(hover.x, hover.y)
 	if reach_map.has(hk):
 		var st = plan if (plan != null and hk == plan_k) else _hover_state(hk)
-		var t := "[b][color=#7fc4ff]%s[/color][/b]\n%d movement%s." % ["Planned move" if hk == plan_k else "Move here", int(st.cost), (", %d turn%s" % [int(st.get("t", 0)), "" if int(st.get("t", 0)) == 1 else "s"]) if int(st.get("t", 0)) > 0 else ""]
+		var t := "[b][color=#ff8a3a]%s[/color][/b]\n%d movement%s." % ["Confirm" if hk == plan_k else "Move", int(st.cost), (", %d turn%s" % [int(st.get("t", 0)), "" if int(st.get("t", 0)) == 1 else "s"]) if int(st.get("t", 0)) > 0 else ""]
 		if int(st.get("gunsOf", 0)) > 0:
 			t += "\n%d of %d guns bear on an enemy from here." % [int(st.get("guns", 0)), int(st.get("gunsOf", 0))]
 		if _danger_shown() and _threat_current() and not s.is_empty():
@@ -9769,10 +9854,16 @@ func _plan_text(id: String) -> Dictionary:
 		rows.append("%d more gun%s bear%s %s: click a highlighted enemy to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
-	rows.append("[b]Enter or the Fire button plays it all out.[/b] Backspace steps back, Esc clears the plan.")
+	rows.append("[b]Enter or Confirm plan plays it all out.[/b] Backspace steps back, Esc clears the plan.")
 	var turn_only: bool = plan != null and plan.has("rot")
 	var go := ("Turn and fire (Enter)" if turn_only else "Move and fire (Enter)") if moves and guns > 0 else ("Fire %d gun%s (Enter)" % [guns, "" if guns == 1 else "s"] if guns > 0 else ("Turn here (Enter)" if plan != null and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) else "Move here (Enter)"))
-	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
+	var summary := PackedStringArray()
+	if moves:
+		summary.append("Turn" if turn_only else "Move %d" % int(plan.cost))
+	if guns > 0:
+		summary.append("%d gun%s" % [guns, "" if guns == 1 else "s"])
+	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go,
+		"summary": " + ".join(summary) if not summary.is_empty() else "Hold", "guns": guns}
 
 
 func _card_info() -> Dictionary:
@@ -9836,6 +9927,8 @@ func _card_info() -> Dictionary:
 	var say := ""   # issue 271: the sheet's one short sentence for what to do now (the full hint is on the action's hover)
 	var keys := ""   # issue 1589 (Ryan, Nov 22): the keys of an open plan, always on screen beside what it does
 	var btns: Array = []
+	var summary := ""
+	var firing := false
 	if nothing or ending:
 		hint = "[color=#a7b09d]Nothing left to do this round: handing over to the next ship.[/color]"
 		say = "Nothing left to do: handing over."
@@ -9859,14 +9952,18 @@ func _card_info() -> Dictionary:
 		say = "Board: click a gold-ringed enemy."
 		btns.append({"text": "Cancel (Esc)", "act": "cancel", "on": true})
 	elif target != "" and atk != null:
+		summary = "Burn + %d gun%s" % [int(atk.n), "" if int(atk.n) == 1 else "s"]
+		firing = true
 		say = "In reach after a " + _burn_summary() + "."
-		hint = say + " Uses %d movement. The ghost marks the stop. [b]Click again or press Enter to go.[/b] Esc cancels." % int(atk["st"].cost)
+		hint = say + " Uses %d movement. The ghost marks the stop. [b]Confirm plan or press Enter.[/b] Esc cancels." % int(atk["st"].cost)
 		btns.append({"text": "Burn and fire (Enter)", "act": "confirm", "on": true, "primary": true})
 		btns.append({"text": "Cancel (Esc)", "act": "cancel", "on": true})
 		keys = "Enter goes · Backspace undoes · Esc cancels"
 	elif plan != null or not aims.is_empty():
 		# issue 1589: the open plan, step by step; the commit plays all of it as one event
 		var pt := _plan_text(id)
+		summary = pt.summary
+		firing = pt.guns > 0
 		hint = pt["hint"]
 		say = pt["say"]
 		btns.append({"text": pt["go"], "act": "confirm", "on": true, "primary": true})
@@ -9907,9 +10004,18 @@ func _card_info() -> Dictionary:
 	elif bool(u.get("undo", false)):
 		btns.append({"text": "Undo move (Backspace)", "act": "undo", "on": true,
 			"tip": "Take back the last move or turn. Allowed until the ship fires, rams, boards or uses an ability."})
+	var prompt := PackedStringArray()
+	if mleft > 0 and not braced:
+		prompt.append("Move")
+	if bear > 0 and not braced:
+		prompt.append("Aim")
+	var cue := ""
+	if firing and ru != null and not api.R.canFade(ru):
+		cue = "Ends movement" if mleft > 0 else "Can't undo fire"
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
 		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "keys": keys, "buttons": btns, "aim": target != "" and plan == null,
-		"teach": not tips_off}   # issue 3370 run 5: the deck's how-to prompt and plan key row show only with Teaching tips on
+		"summary": summary, "cue": cue, "prompt": " · ".join(prompt) if not prompt.is_empty() else "End ship",
+		"teach": not tips_off}
 
 
 # F1: the play log goes three places: the battle result (campaign_host hands results to the campaign), the campaign's
@@ -10131,6 +10237,7 @@ func _panel_info(player_only := false) -> Dictionary:
 		var arc_name = TBL.get("ARC_NAME", {}).get(str(w["arc"]), str(w["arc"]))
 		var cdv := int(_z0(rw.get("cd")))
 		ws.append({"i": w["i"], "name": str(w["name"]), "kind": w["kind"], "range": int(rw["r"]), "distance": distance, "desc": _weapon_desc(ru, rw, str(arc_name)), "right": right, "ready": w["ready"], "armed": wi == armed and id == sel,
+			"wide": w["kind"] != "turret" and _jt(api.R.g(ru.get("fx"), "chaser")),
 			"arc": str(w["arc"]), "rng": "1-%d" % int(rw["r"]), "arc_tip": "%s, range 1 to %d hexes. Turn with Q / E to bring it to bear." % [str(arc_name), int(rw["r"])],
 			"hit": hit, "dmg": dmg, "why": why, "cost": ("CD %d" % cdv) if cdv > 0 else "free"})
 	info["weapons"] = ws
@@ -10520,18 +10627,44 @@ func _step_battle_framing() -> void:
 	hud.set_edge_guides(guides)
 
 
+# Only projection follows the camera per frame. No worker joins or combat queries here.
+func _project_instruments(mouse: Vector2, on_deck: bool, blockers: Array, actor_box: Rect2) -> void:
+	var weapon: Dictionary = hud.ledger.weapon_at(mouse) if on_deck and _can_act() and not _battle_modal_open() else {}
+	var wi := int(weapon.get("i", -1))
+	var wide := bool(weapon.get("wide", false))
+	if wi != _fan_hover or wide != _fan_wide:
+		_fan_hover = wi
+		_fan_wide = wide
+		if _can_act():
+			_show_fans()
+	var readout := _ghost_readout if on_deck or _hover_readout.is_empty() else _hover_readout
+	if readout.is_empty() or not _danger_shown() or not _threat_current() or _threat_busy or _battle_modal_open() or cam.is_position_behind(readout.at):
+		hud.set_instruments(actor_box, {}, blockers)
+		return
+	var points := PackedVector2Array()
+	for id in readout.sources:
+		var sv: ShipView = views.get(id)
+		if is_instance_valid(sv) and sv.visible and not sv.dead and not cam.is_position_behind(sv.visual_position()):
+			points.append(cam.unproject_position(sv.visual_position()))
+	hud.set_instruments(actor_box, {"at": cam.unproject_position(readout.at), "points": points,
+		"text": readout.text, "extreme": readout.extreme}, blockers)
+
+
 func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 	var blockers: Array = hud.label_blockers()
 	var cutting := not cine_saved.is_empty()
 	var kill_cut := cutting and not _cut_plate_target.is_empty()
 	var screen := Rect2(Vector2.ZERO, vs)
 	var hover_id := ""
-	if not cutting and screen.has_point(mouse) and not hud.over_ui(mouse):
+	var on_deck: bool = not cutting and hud.over_ui(mouse)
+	if not cutting and screen.has_point(mouse) and not on_deck:
 		var h := _ray_hex(mouse)
 		hover_id = str(_unit_at(h.x, h.y).get("id", ""))
 		if hover_id.is_empty():
 			hover_id = hud.plates_root.hovered_ship(mouse)
 	var target_box := Rect2()
+	var actor_box := Rect2()
+	var actor_id: String = hud.enemy_actor_id() if not cutting else ""
 	var bracket_id := ""
 	var bracket_firing := false
 	if not kill_cut:
@@ -10588,8 +10721,14 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
 		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority,
 			_ship_hull_box(sv, vs) if full and not behind else Rect2())
-		if str(id) == bracket_id and not kill_cut and not data["friend"]:
+		if str(id) == bracket_id and bracket_id != actor_id and not kill_cut and not data["friend"]:
 			target_box = _ship_target_box(sv, vs)
+		if str(id) == actor_id and not data["friend"]:
+			actor_box = _ship_target_box(sv, vs)
+	if cutting:
+		hud.set_instruments(Rect2(), {}, blockers)
+	else:
+		_project_instruments(mouse, on_deck, blockers, actor_box)
 	hud.plates_root.place(blockers, vs, hud.k, target_box, bracket_firing)
 	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null and is_instance_valid(hud.target_card):
 		var pin_id := _hud_pinned_target_id()
@@ -10686,10 +10825,11 @@ func _board_marks(show_up: bool) -> void:
 		return a["rank"] > b["rank"] if a["rank"] != b["rank"] else str(a["id"]) < str(b["id"]))
 	for item in ordered:
 		var sv: ShipView = item["view"]
-		var highlight := false if player_firing else sv.has_highlight()
 		var item_id := str(item["id"])
+		var actor: bool = hud is HUD and hud.enemy_actor_id() == item_id
+		var highlight := false if player_firing or actor else sv.has_highlight()
 		var hide_target_foot: bool = (item_id == target or item_id == fire_tid or (item_id == _pinned_uid and str(VU.get(item_id, {}).get("side", "")) == "enemy")) and hud != null and hud.visible
-		var footprint: bool = not player_firing and not highlight and not hide_target_foot
+		var footprint: bool = not player_firing and not highlight and not hide_target_foot and not actor
 		var cells := sv.mark_cells()
 		var radius := sv.mark_radius(highlight)
 		for other in shown:
@@ -10965,6 +11105,30 @@ func _ship_screen_pos(uid: String) -> Vector2:
 	return cam.unproject_position(pos_3d)
 
 
+func _ship_verb(u: Dictionary, bears: bool) -> String:
+	if not _can_act() or mode != "":
+		return ""
+	var uid := str(u.id)
+	if wing_sel != "":
+		return "Strike" if u.side == "enemy" else ("" if u.get("squadron", false) else "Guard")
+	if uid == _pinned_uid:
+		return "Unpin"
+	if u.side == "player":
+		if u.get("squadron", false):
+			return "Order" if api.has_method("wing_order") else ""
+		if uid == sel:
+			if plan != null and plan_k == board.key(u.q, u.r):
+				return "Confirm"
+			return "Cancel" if plan != null or target != "" or not aims.is_empty() else ""
+		return "Select" if _usable(u) else "Pin"
+	if _usable(_sel_unit()) and not _aimed(uid) and not (atk != null and uid == target):
+		if bears:
+			return "Aim"
+		if aims.is_empty() and int(_sel_unit().get("moveLeft", 0)) > 0 and _attack_move(uid) != null:
+			return "Burn + aim"
+	return "Pin"
+
+
 func _hover_ship_info(uid: String) -> Dictionary:
 	if uid == "" or not VU.has(uid) or VU[uid]["dead"] or not _api_join():
 		return {}
@@ -11000,6 +11164,7 @@ func _hover_ship_info(uid: String) -> Dictionary:
 		"shp": float(d.get("shp", _z0(u.get("shp")))),
 		"shMax": float(u["shMax"]),
 		"best_hit": best_hit,
+		"verb": _ship_verb(u, best_hit >= 0),
 		"no_shot": no_shot,
 	}
 
@@ -11053,6 +11218,19 @@ func _ship_card_info(uid: String) -> Dictionary:
 		"bearing": 0,
 		"can_call": false,
 	}
+
+
+# Show the best shot from the enemy's current pose, never a move from the fleet threat map.
+func _return_fire(foe: Dictionary, ghost_unit: Dictionary) -> Dictionary:
+	var best := {}
+	for w in VU[foe.id].weapons:
+		var i := int(w.i)
+		if w.kind == "flak" or not _ready_next(w) or not api.R.inReach(foe, foe.weapons[i], ghost_unit):
+			continue
+		var shot: Dictionary = api.R.previewVolley(foe, [i], ghost_unit)[i]
+		if int(shot.hit) > int(best.get("hit", -1)):
+			best = {"name": str(w.name), "hit": int(shot.hit)}
+	return best
 
 
 # The enemy aimed at (or under the pointer, or explicitly pinned) and what the bearing guns are expected to take from its shield pool and hull.
@@ -11116,6 +11294,7 @@ func _target_info(tid_override := "") -> Dictionary:
 				"ready_fire": true,
 				"hit": w_hit,
 				"dmg": int(round(w_sh + w_hl)),
+				"shield": w_sh, "hull": w_hl,
 				"shots": int(rw["shots"]),
 				"dmg_mult": roundi(p["dmgMult"]),
 				"why": why_txt,
@@ -11200,6 +11379,7 @@ func _target_info(tid_override := "") -> Dictionary:
 		"arm": int(round(float(foe.get("armor", 0)) * 100.0)), "ev": int(_z0(foe.get("ev"))), "sections": parts,
 		"damage_summary": _section_damage_summary(parts),
 		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line,
+		"returns_fire": _return_fire(foe, gsrc) if shot != null else {},
 		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds, "can_call": _aimed(tid) and _can_act(),
 		"bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,
 		"gun_index": best_index, "gun": gun, "kind": kind,

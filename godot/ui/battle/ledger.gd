@@ -332,6 +332,8 @@ func _action() -> Dictionary:
 		# Only an executable plan has both a live confirm and a plan shortcut row (issue 3737: Confirm plan reads distinct).
 		var planned: bool = not str(card.get("keys", "")).is_empty()
 		var hint: String = str(card.get("hint", ""))
+		if planned and ship.get("flags", "") != "":
+			hint += "\n" + plain(str(ship.flags))
 		return {"label": "Confirm plan" if planned else label, "act": "confirm", "glyph": glyph,
 			"planned": planned, "tip": label + "\n" + hint if planned else hint + "\nEsc cancels."}
 	var end_b := _button_data("end")
@@ -502,7 +504,7 @@ func _left_strip_reserve(ship_w: float) -> float:
 	if not losses.is_empty():
 		var lrows := PackedStringArray()
 		for loss in losses:
-			lrows.append_array(_lines(loss, f_body, 17, maxf(ship_w, px(340)) - px(16)))
+			lrows.append_array(_lines(loss.get_slice(":", 0).trim_suffix("."), f_body, 17, maxf(ship_w, px(340)) - px(16)))
 		var line_h := ceilf(_text_h(f_body, 17)) + px(2)
 		reserve += lrows.size() * line_h + px(22)
 	var cap = ship.get("captain_data")
@@ -565,7 +567,7 @@ func _turn_block(r: Rect2) -> Rect2:
 				if int(row.get("danger", 0)) > 0:
 					threatened.append(waiting[-1])
 		if live > 0:
-			count = "%d of %d ships to act" % [waiting.size(), live]
+			count = "%d/%d to act" % [waiting.size(), live]
 			tip = "Still to act: %s. Tab jumps to the next." % ", ".join(waiting) if not waiting.is_empty() else "Every ship has acted."
 			if not threatened.is_empty():
 				tip += "\nThe enemy can reach these first: %s." % ", ".join(threatened)
@@ -808,7 +810,7 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 		if float(row.get("shMax", 0)) > 0.0:
 			tip += " Shield pool %d / %d." % [int(row.get("shp", 0)), int(row.shMax)]
 		if int(row.get("danger", 0)) > 0:
-			tip += "\nThe enemy can reach it first (%d guns)." % int(row.danger)
+			tip += "\nEnemies in reach next turn: %d." % int(row.danger)
 		if bool(row.get("new", false)):
 			tip += "\nArrived this round."
 	if bool(row.get("flag", false)):
@@ -1074,6 +1076,19 @@ func _measure_weapons_height(count: int) -> float:
 
 # Issue 3370 run 5: the weapon rows are an ST-3 list (words on the deck face, hairline rules between rows) with real
 # side padding; a row you can fire lifts into a command button on hover, and the armed gun sits in the engaged button.
+func weapon_at(point: Vector2) -> Dictionary:
+	ensure_layout()
+	if not weapons_r.has_point(point):
+		return {}
+	var i := hit_at(point)
+	if i < 0 or hits[i].act != "arm":
+		return {}
+	for gun in ship.get("weapons", []):
+		if gun.i == hits[i].arg:
+			return gun
+	return {}
+
+
 func _weapons_panel(r: Rect2, weapons: Array) -> void:
 	_panel(r, "deck")
 	var pad_x := px(10 if deck_collapsed else 14)
@@ -1111,7 +1126,7 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		if is_flak:
 			tip += "\nPoint defense: it fires on its own at incoming torpedoes and strike craft in range. It never aims at a ship."
 		elif mine:
-			tip += "\nClick or press %d to fire this gun alone%s." % [wi + 1, " (armed now)" if active else ""]
+			tip += "\nClick or press %d to %s. Existing aims stay set." % [wi + 1, "disarm" if active else "arm this gun alone"]
 		# The row's lift sits between the hairline rules, a little wider than the words.
 		var row_r := Rect2(x - px(6), y + px(2), w + px(12), step - px(4))
 		var hi := _hit(row_r, "arm" if mine and not is_flak else "", wi, tip)
@@ -1213,6 +1228,8 @@ func _measure_orders_height(panel_w: float, primary: Dictionary, orders: Array[D
 	var parts := 0
 	if _has_action_row(primary):
 		total += px(ACTION_H)
+		if primary.get("planned", false) and card.get("summary", "") != "":
+			total += px(34)
 		parts += 1
 		if _keys_line(primary, iw) != "":
 			total += px(4) + ceilf(_text_h(f_body, 17))
@@ -1259,6 +1276,9 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 	var cur_y := iy
 
 	if _has_action_row(primary):
+		if primary.get("planned", false) and card.get("summary", "") != "":
+			_plan_line(Rect2(ix, iy, iw, px(34)))
+			iy += px(34)
 		var act_h := px(ACTION_H)
 		var act_w := iw
 		if deck_collapsed:
@@ -1270,7 +1290,8 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		elif row == "prompt":
 			# Teaching tips only (issue 3370 run 5): a recessed well with the one-line how-to; keycaps teach the rest.
 			_panel(act_r, "well")
-			var sl := _trim("Click a hex to move, an enemy to aim", f_body, 17, act_w - px(24))
+			var sl := _trim(str(card.get("prompt", "Move · Aim")), f_body, 17, act_w - px(24))
+			_hit(act_r, "", null, plain(str(card.get("hint", ""))))
 			_text(roundf(act_r.get_center().x - _width(sl, f_body, 17) * 0.5), roundf(act_r.get_center().y - _text_h(f_body, 17) * 0.5),
 				sl, f_body, 17, TEXT2, "action_hint")
 		cur_y = iy + act_h
@@ -1317,6 +1338,21 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 		var tcy := toggle_r.position.y + (toggle_r.size.y - px(SHADOW)) * 0.5
 		_glyph("deck_expand" if deck_collapsed else "deck_collapse",
 			Vector2(roundf(toggle_r.get_center().x - px(tog_ic) * 0.5), roundf(tcy - px(tog_ic) * 0.5)), tog_ic, TEXT)
+
+
+func _plan_line(r: Rect2) -> void:
+	var cy := r.position.y + px(13)
+	var ty := _centred_y(cy, f_med, 17, CAP_MED)
+	var right := r.end.x
+	if deck_collapsed and _button_data("undo").get("on", false):
+		var cap := _keycap(right, ty + f_med.get_ascent(int(px(17))), "Backspace")
+		right -= cap + px(12)
+	var cue := str(card.get("cue", ""))
+	if cue != "":
+		right -= _right(right, ty, cue, f_med, 17, GS.BLOOD, "fire_cue") + px(12)
+	var summary := str(card.summary)
+	_text(r.position.x, ty, _trim(summary, f_med, 17, right - r.position.x), f_med, 17, TEXT, "plan_summary")
+	_hit(r, "", null, plain(str(card.get("hint", ""))))
 
 
 # The plan's key row (issue 1589 / 3001 UX07): at the 17 px floor; a short form when the full one does not fit.
@@ -1567,7 +1603,8 @@ func _enemy_paused_orders(r: Rect2) -> void:
 	var x := r.position.x
 	var y := r.position.y
 	var w := r.size.x
-	_text(x, y, _trim("Guns and orders on hold", f_med, 17, w), f_med, 17, TEXT3, "enemy_paused")
+	_text(x, y, _trim("Orders paused", f_med, 17, w), f_med, 17, TEXT2, "enemy_paused")
+	_hit(r, "", null, "Guns and orders are on hold during the enemy turn.")
 	var guns: Array = ship.get("weapons", [])
 	var max_gun_rows := 2
 	var shown_guns := mini(guns.size(), max_gun_rows * 2)
@@ -1690,7 +1727,7 @@ func _ship_losses(x: float, deck_y: float, ship_w: float, usable: float) -> void
 	var width := minf(usable, maxf(ship_w, px(340)))
 	var lrows := PackedStringArray()
 	for loss in losses:
-		lrows.append_array(_lines(loss, f_body, 17, width - px(16)))
+		lrows.append_array(_lines(loss.get_slice(":", 0).trim_suffix("."), f_body, 17, width - px(16)))
 	var line_h := ceilf(_text_h(f_body, 17)) + px(2)
 	var strip := Rect2(x, deck_y - lrows.size() * line_h - px(20), width, lrows.size() * line_h + px(14))
 	for _i in blockers.size():
@@ -1706,7 +1743,7 @@ func _ship_losses(x: float, deck_y: float, ship_w: float, usable: float) -> void
 	blockers.append(strip)
 	for i in lrows.size():
 		_text(x + px(8), strip.position.y + px(6) + i * line_h, lrows[i], f_body, 17, TEXT)
-	_hit(strip, "", null, detail_bb)
+	_hit(strip, "", null, "\n".join(losses))
 
 
 func _status_strip(x: float, deck_y: float, w: float) -> void:
@@ -1714,6 +1751,8 @@ func _status_strip(x: float, deck_y: float, w: float) -> void:
 	var say := ""
 	var tip := ""
 	if plain(str(card.get("keys", ""))) != "":
+		if card.get("summary", "") != "":
+			return # The complete plan and flags are on the Confirm hover.
 		say = plain(str(card.get("say", "")))
 		tip = plain(str(card.get("hint", ""))) + ("\n" + fl if fl != "" else "")
 	else:
@@ -1918,11 +1957,11 @@ func _paint_panel(m: Dictionary) -> void:
 		is_prs = _pressed.get("act") == h.act and _pressed.get("arg") == h.arg
 	match style:
 		"deck":
-			draw_style_box(H5.deck_box(), r)
+			draw_style_box(T3.frame_box(T3.IDENTITY, k), r)
 		"well":
 			draw_style_box(H5.well_box(), r)
 		"card":
-			draw_style_box(H5.card_box(), r)
+			draw_style_box(T3.frame_box(T3.UTILITY, k), r)
 		# Issue 3370 run 5: every deck button is the Tier 3 kit's ST-3 command button (authored, baked art).
 		"ember":
 			var st := "pressed" if is_prs else ("hover" if is_hov else "normal")

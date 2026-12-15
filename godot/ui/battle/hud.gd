@@ -10,6 +10,8 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
+const H5 := preload("res://ui/theme/h5_theme.gd")
+const T3 := preload("res://ui/theme/t3_kit.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 
@@ -105,6 +107,9 @@ var comms: CommsBanner
 var comms_still := false
 var _edge_layer: Control
 var _edge_guides: Array[Dictionary] = []
+var _actor_box := Rect2()
+var _exposure := {}
+var _tag_rect := Rect2()
 var _log_lines: Array = []          # the log as plain lines, for the sheet's last three
 var ask_panel: Control              # issue 529: the sheet while a tree prompt is open in it, else null
 var ask_key := ""
@@ -178,6 +183,7 @@ func reset_encounter() -> void:
 	toast_lbl.modulate.a = 0.0
 	_toast_t = 0.0
 	set_edge_guides([])
+	set_instruments(Rect2(), {}, [])
 	comms.clear()
 	plates_root.reset_encounter()
 	for f in floats_root.get_children():
@@ -717,7 +723,10 @@ func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_
 		return
 	if not target_card.is_pinned() and target_card.hover_data.is_empty():
 		return
-	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size, pinned_box, hovered_box)
+	var blockers := _target_card_blockers()
+	if not _exposure.is_empty():
+		blockers.append(Rect2(_exposure.at, Vector2.ZERO).grow(s(44)))
+	target_card.update_anchors(pinned_at, hovered_at, blockers, root.get_viewport_rect().size, pinned_box, hovered_box)
 
 
 func _target_card_blockers() -> Array:
@@ -1431,7 +1440,86 @@ func set_edge_guides(guides: Array[Dictionary]) -> void:
 	_edge_layer.queue_redraw()
 
 
+func enemy_actor_id() -> String:
+	return str(ledger.phase.get("actor", {}).get("id", "")) if _phase_kind == "enemy" else ""
+
+
+func _tag_position(data: Dictionary, blockers: Array) -> Rect2:
+	var at: Vector2 = data.at
+	var screen := root.get_viewport_rect().grow(-s(6))
+	if not screen.has_point(at):
+		return Rect2()
+	var fs := s(17)
+	var extent := font_num.get_string_size(data.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).ceil()
+	extent += Vector2(s(44 if data.extreme else 24), s(16))
+	var avoid := blockers.duplicate()
+	for node in [tip, dtip, toast_lbl, banner_lbl]:
+		if is_instance_valid(node) and node.is_visible_in_tree():
+			avoid.append(node.get_global_rect())
+	for gap in [s(44), s(86), s(132), s(196)]:
+		for dir in [Vector2.DOWN, Vector2.UP, Vector2.RIGHT, Vector2.LEFT, Vector2.ONE, Vector2(-1, 1), Vector2(1, -1), -Vector2.ONE]:
+			var pos: Vector2 = at - extent * 0.5 + dir * (extent * 0.5 + Vector2.ONE * gap)
+			var r := Rect2(pos.clamp(screen.position, screen.end - extent).round(), extent)
+			if r.grow(s(24)).has_point(at) or not screen.encloses(r):
+				continue
+			if not avoid.any(func(b: Rect2) -> bool: return b.intersects(r.grow(s(4)))):
+				return r
+	return Rect2()
+
+
+func set_instruments(actor: Rect2, data: Dictionary, blockers: Array) -> void:
+	var tag := _tag_position(data, blockers) if not data.is_empty() else Rect2()
+	if tag.has_area():
+		blockers.append(tag)
+	if actor.has_area():
+		blockers.append(actor)
+	if actor == _actor_box and data == _exposure and tag == _tag_rect:
+		return
+	_actor_box = actor
+	_exposure = data
+	_tag_rect = tag
+	_edge_layer.queue_redraw()
+
+
+func _draw_instruments() -> void:
+	if _actor_box.has_area():
+		var arm := minf(s(16), _actor_box.size[_actor_box.size.min_axis_index()] * 0.3)
+		for dir in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2.ONE]:
+			var p: Vector2 = _actor_box.get_center() + dir * _actor_box.size * 0.5
+			var corner := PackedVector2Array([p - Vector2(dir.x * arm, 0), p, p - Vector2(0, dir.y * arm)])
+			_edge_layer.draw_polyline(corner, Color(INK, 0.8), 4.0, true)
+			_edge_layer.draw_polyline(corner, S_TEXT, 2.0, true)
+	if _exposure.is_empty():
+		return
+	var at: Vector2 = _exposure.at
+	var alert: bool = _exposure.extreme
+	var tint := BLOOD if alert else T3.colour(&"edge_lit")
+	for source: Vector2 in _exposure.points:
+		var delta := at - source
+		var bend := delta.orthogonal().normalized() * minf(s(28), delta.length() * 0.08)
+		var arc := PackedVector2Array()
+		for i in 17:
+			var t := i / 16.0
+			arc.append(source.lerp(at, t) + bend * (4.0 * t * (1.0 - t)))
+		_edge_layer.draw_polyline(arc, Color(tint, 0.72 if alert else 0.52), 2.0, true)
+		if alert:
+			var axis := delta.normalized() * s(7)
+			var point := arc[8] + axis
+			_edge_layer.draw_polyline(PackedVector2Array([point - axis + axis.orthogonal(), point,
+				point - axis - axis.orthogonal()]), tint, 2.0, true)
+	if _tag_rect.has_area():
+		_edge_layer.draw_style_box(T3.frame_box(T3.UTILITY, k), _tag_rect)
+		var pos := _tag_rect.position + Vector2(s(12), s(8) + font_num.get_ascent(s(17)))
+		if alert:
+			var icon := H5.icon_tex("warn")
+			if icon != null:
+				_edge_layer.draw_texture_rect(icon, Rect2(_tag_rect.position + Vector2(s(9), s(9)), Vector2.ONE * s(18)), false, BLOOD)
+			pos.x += s(20)
+		_edge_layer.draw_string(font_num, pos, _exposure.text, HORIZONTAL_ALIGNMENT_LEFT, -1, s(17), BLOOD if alert else S_TEXT)
+
+
 func _draw_edge_guides() -> void:
+	_draw_instruments()
 	for guide in _edge_guides:
 		var at: Vector2 = guide.at
 		var dir: Vector2 = guide.dir
@@ -1515,7 +1603,8 @@ func show_tipcard(id: String, title: String, body: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", s(12))
 	row.add_child(_button("Got it", "tip_ok", id, true))
-	var off := _button("Turn off all tips", "tip_off")
+	var off := _button("Disable tips", "tip_off")
+	off.tooltip_text = "Turn off all teaching tips."
 	off.add_theme_color_override("font_color", S_TEXT2)
 	row.add_child(off)
 	v.add_child(row)
