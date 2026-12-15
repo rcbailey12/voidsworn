@@ -3,6 +3,8 @@ extends VBoxContainer
 ## One row per wreck (hull outline, name, class, what it can give, its number key), then the picked wreck's
 ## cause and its choices, then Confirm salvage. Picking is preview only: nothing is taken until Confirm (or Enter).
 ## Keys: 1 to 9 pick a wreck, R refit, C credits, T tow, Enter confirms. Fit onto a ship stays a one-press action.
+## Wave 2D (issue 4015): before Confirm, the picked wreck and choice show what they do to the fleet (consequence()):
+## a tow's command points, a refit's hold and the ships that can mount it now, a strip's purse. Read only, like picking.
 
 const HT = preload("res://render/hull_table.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
@@ -10,6 +12,7 @@ const GS = preload("res://ui/theme/glass_shell.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Rules = preload("res://rules/rules.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")
 const PICK_WORDS := {"mod": "Strip for refit", "cred": "Strip for credits", "tow": "Tow it home"}
 
 var ui
@@ -22,6 +25,9 @@ var rows: Array = []
 var detail: VBoxContainer
 var confirm: Button
 var footer := HBoxContainer.new()
+var consequence: VBoxContainer
+const CONSEQ_H := 52.0     # design px: two 17 px rows in every pick, so switching R, C and T never moves the card
+const CP_CELLS := 10       # the command point gauge shows ten cells; each is a tenth of the cap
 
 
 func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
@@ -201,14 +207,17 @@ func _draw_detail() -> void:
 	cause.name = "WreckCause"
 	detail.add_child(cause)
 	if C.jt(y.get("tow")) and C.wreck_tow_over_cap(w):
-		detail.add_child(ui.lbl("No command points left to tow this wreck.", 17, ui.BONE3))
+		detail.add_child(_tow_blocked(w))
 	var choices := ui.flow(8) as HFlowContainer
 	choices.name = "WreckChoices"
 	detail.add_child(choices)
 	for kind in options(selected):
 		choices.add_child(_option(kind, w, y))
-	if pick == "mod" and C.jt(y.get("mod")):
-		# Fit buttons belong only to this preview. Never append them to the modal shortcuts.
+	consequence = _consequence(w, y)
+	detail.add_child(consequence)
+	if pick == "mod" and C.jt(y.get("mod")) and not fit_ships(y["mod"]).is_empty():
+		# Fit buttons belong only to this preview. Never append them to the modal shortcuts. When no ship can take the
+		# refit, the reasons ship by ship are the consequence row's hover (R177), not a line per ship.
 		ui._refit_fit_choices(detail, y["mod"], "fitWreckRefit", str(selected) + ":", acts.duplicate())
 	for child in footer.get_children():
 		footer.remove_child(child)
@@ -258,9 +267,14 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	words.add_child(ui.lbl(pick_title, 18, ui.BONE, ui.font_semi, false))
 	var value := ""
 	match kind:
-		"mod": value = C.modName(y["mod"]) + ": " + str(C.MODULES[y["mod"]]["d"])
+		# R177 (issue 4015): the refit's effect and the tow's terms are the choice's hover; the face keeps the name.
+		"mod":
+			value = C.modName(y["mod"])
+			b.tooltip_text = C.modName(y["mod"]) + ": " + str(C.MODULES[y["mod"]]["d"])
 		"cred": value = "+" + C.numstr(y["cred"]) + " " + C.hullWord()
-		"tow": value = "Joins your fleet at 35% hull"
+		"tow":
+			value = "35% hull"
+			b.tooltip_text = "Joins your fleet at 35% hull. Patch her up at a shipyard."
 	var small := ui.lbl(value, 17, ui.BONE2, null) as Label
 	small.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	small.custom_minimum_size.x = ui.px(200)
@@ -270,3 +284,134 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	b.add_child(row)
 	b.pressed.connect(choose.bind(kind))
 	return b
+
+
+# ---------------------------------------------------------------- Wave 2D (issue 4015): fleet-fit consequences
+# The ships in the fleet that can mount the refit right now: a free slot and a legal fit (C.fitBlock(ship, mod) == "").
+func fit_ships(mod) -> Array:
+	return C.RUN["fleet"].filter(func(ship): return C.fitBlock(ship, mod) == "")
+
+
+# Ships with a refit slot still free, whether or not this refit suits them.
+func free_slot_ships() -> Array:
+	return C.RUN["fleet"].filter(func(ship):
+		var hull: Dictionary = C.HULLS.get(ship.get("tpl"), {})
+		return ship.get("mods") is Array and ship["mods"].size() < int(C.z0(hull.get("slots"))))
+
+
+func _line_row() -> HBoxContainer:
+	var row := ui.hbox(6) as HBoxContainer
+	row.mouse_filter = Control.MOUSE_FILTER_PASS
+	return row
+
+
+func _word(row: Control, text: String, col: Color) -> Label:
+	var l := ui.lbl(text, 17, col, null, false) as Label
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	return l
+
+
+func _fig(row: Control, text: String, col: Color) -> Label:
+	var l := ui.num(text, 17, col) as Label
+	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(l)
+	return l
+
+
+# was > now in the kit's grammar: the delta shape (up and better: a solid ember triangle), the figure before, the
+# chevron, the figure after.
+func _projection(row: Control, label: String, was: String, now: String, kind: StringName = &"up_better") -> void:
+	_word(row, label, ui.BONE2)
+	row.add_child(T3.glyph(ui.k, kind))
+	_fig(row, was, ui.BONE2).name = "Was"
+	row.add_child(T3.glyph(ui.k, &"chevron"))
+	_fig(row, now, ui.BONE).name = "Now"
+
+
+func _consequence(w: Dictionary, y: Dictionary) -> VBoxContainer:
+	var box := ui.vbox(4) as VBoxContainer
+	box.name = "WreckConsequence"
+	box.custom_minimum_size.y = ui.px(CONSEQ_H)
+	box.set_meta("pick", pick)
+	var top := _line_row()
+	top.name = "ConsequenceTop"
+	box.add_child(top)
+	var low := _line_row()
+	low.name = "ConsequenceLow"
+	box.add_child(low)
+	match pick:
+		"tow": _tow_preview(w, top, low)
+		"mod": _mod_preview(y, top, low)
+		"cred": _cred_preview(y, top, low)
+	return box
+
+
+func _tow_preview(w: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void:
+	var hull: Dictionary = C.HULLS.get(w.get("tpl"), {})
+	var cp := float(C.or_(hull.get("cp"), 1))
+	var used: float = C.fleetCP()
+	var cap: float = C.commandCap()
+	_projection(top, "Command points", C.numstr(used), C.numstr(used + cp) + " / " + C.numstr(cap))
+	var gauge := T3.level_gauge(ui.k, CP_CELLS, (used + cp) / maxf(1.0, cap), 12.0, 3.0)
+	gauge.name = "CpGauge"
+	gauge.custom_minimum_size.x = ui.px(150)
+	gauge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(gauge)
+	top.set_meta("used", used); top.set_meta("after", used + cp); top.set_meta("cap", cap)
+	top.tooltip_text = "Towing %s uses %s command points: the fleet uses %s of %s now, %s after." % [C.ship_with_article(str(w["name"])), C.numstr(cp), C.numstr(used), C.numstr(cap), C.numstr(used + cp)]
+	var stats := PackedStringArray([C.clsName(str(hull.get("cls", w.get("cls", "")))), "Hull " + C.numstr(hull.get("hp", 0)), "Speed " + C.numstr(hull.get("sp", 0))])
+	if float(C.z0(hull.get("sh"))) > 0: stats.append("Shield " + C.numstr(hull["sh"]))
+	stats.append(C.numstr(C.z0(hull.get("slots"))) + (" refit slot" if int(C.z0(hull.get("slots"))) == 1 else " refit slots"))
+	_word(low, ", ".join(stats), ui.BONE2).name = "TowStats"
+	low.tooltip_text = str(hull.get("n", "")) + ". She joins at 35% hull; patch her up at a shipyard."
+
+
+func _mod_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void:
+	var mod = y.get("mod")
+	var hold: int = C.RUN["inventory"].size()
+	_projection(top, "Hold", str(hold), str(hold + 1))
+	top.set_meta("hold", hold)
+	top.tooltip_text = C.modName(mod) + " goes to the hold: %d item%s now, %d after." % [hold, "" if hold == 1 else "s", hold + 1]
+	var fits := fit_ships(mod)
+	var free := free_slot_ships()
+	var fleet: Array = C.RUN["fleet"]
+	low.set_meta("fits", fits.size()); low.set_meta("free", free.size())
+	var mark := T3.glyph(ui.k, &"full" if not fits.is_empty() else &"warn")
+	mark.name = "FitMark"
+	low.add_child(mark)
+	var words := ""
+	if not fits.is_empty():
+		words = "Fits %d of %d ship%s now" % [fits.size(), fleet.size(), "" if fleet.size() == 1 else "s"]
+	elif free.is_empty():
+		words = "No free refit slot in the fleet now"
+	else:
+		words = "No ship can mount it now"
+	_word(low, words, ui.BONE2).name = "FitWords"
+	var lines := PackedStringArray()
+	for ship in fleet:
+		var why: String = C.fitBlock(ship, mod)
+		lines.append(str(ship["name"]) + ": " + ("free slot, fits" if why == "" else why))
+	low.tooltip_text = "\n".join(lines) + ("\nIt waits in the hold until a slot frees up." if fits.is_empty() else "")
+
+
+func _cred_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void:
+	var funds: float = C.hullFunds()
+	var gain := float(y["cred"])
+	var purse := "Biomass" if C._is_chorus() else "Credits"
+	_projection(top, purse, C.numstr(funds), C.numstr(funds + gain))
+	top.set_meta("funds", funds); top.set_meta("after", funds + gain); top.set_meta("purse", C.hullKey())
+	top.tooltip_text = "%s: %s now, %s after (+%s)." % [purse, C.numstr(funds), C.numstr(funds + gain), C.numstr(gain)]
+
+
+# A tow the fleet has no command points for: the kit's warning shape, the reason, and the exact figures.
+func _tow_blocked(w: Dictionary) -> HBoxContainer:
+	var hull: Dictionary = C.HULLS.get(w.get("tpl"), {})
+	var cp := float(C.or_(hull.get("cp"), 1))
+	var row := _line_row()
+	row.name = "TowBlocked"
+	row.add_child(T3.glyph(ui.k, &"warn"))
+	_word(row, "No command points left to tow this wreck.", ui.BONE2)
+	_fig(row, "%s / %s CP, needs %s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap()), C.numstr(cp)], ui.BONE2).name = "TowNeed"
+	row.tooltip_text = "Towing %s needs %s command points; the fleet uses %s of %s. Strip it instead, or free command points first." % [C.ship_with_article(str(w["name"])), C.numstr(cp), C.numstr(C.fleetCP()), C.numstr(C.commandCap())]
+	return row

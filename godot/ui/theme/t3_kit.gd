@@ -1227,3 +1227,51 @@ static func draw_chevron(ci: CanvasItem, centre: Vector2, k: float, col = null) 
 	var h := MARK_SIZE * k * 0.22
 	ci.draw_polyline(PackedVector2Array([centre + Vector2(-h * 0.6, -h), centre + Vector2(h * 0.6, 0.0), centre + Vector2(-h * 0.6, h)]),
 		c, wave_stroke(k), true)
+
+
+# ---------------------------------------------------------------- Wave 2D additions (issue 4015)
+# glyph(k, kind)          one 17 px glyph box (the text floor) that draws a Wave 2 mark beside words, so the debrief, the
+#                         wreck ledger and any later screen put the same shapes in a row without each keeping its own
+#                         drawing class. kind: &"warn" (draw_warn), &"full" (the O mark), &"chevron" (draw_chevron),
+#                         &"up_better", &"up_worse", &"down_better", &"down_worse" (draw_delta) or &"" (empty, keeps
+#                         its room so a row never jumps when its mark changes). Change it with set_glyph.
+# Additive: nothing above changes. The glyph holds no texture and keeps no static state.
+const GLYPH_KINDS := [&"", &"warn", &"full", &"chevron", &"up_better", &"up_worse", &"down_better", &"down_worse"]
+
+
+static func glyph(k: float, kind: StringName = &"") -> Control:
+	var c := Control.new()
+	c.name = "Glyph"
+	var side := float(px(MARK_SIZE, k))
+	c.custom_minimum_size = Vector2(side, side)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	c.set_meta("glyph", kind)
+	c.draw.connect(_draw_glyph.bind(c, k))
+	return c
+
+
+static func set_glyph(c: Control, kind: StringName) -> void:
+	if c == null or StringName(c.get_meta("glyph", &"")) == kind:
+		return
+	c.set_meta("glyph", kind)
+	c.queue_redraw()
+
+
+static func _draw_glyph(c: Control, k: float) -> void:
+	var ctr := c.size * 0.5
+	match StringName(c.get_meta("glyph", &"")):
+		&"warn":
+			draw_warn(c, ctr, k)
+		&"full":
+			draw_mark(c, ctr, MARK_FULL, k)
+		&"chevron":
+			draw_chevron(c, ctr, k)
+		&"up_better":
+			draw_delta(c, ctr, true, true, k)
+		&"up_worse":
+			draw_delta(c, ctr, true, false, k)
+		&"down_better":
+			draw_delta(c, ctr, false, true, k)
+		&"down_worse":
+			draw_delta(c, ctr, false, false, k)

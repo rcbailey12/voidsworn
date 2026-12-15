@@ -9,6 +9,7 @@ const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const Portraits = preload("res://portraits/portraits.gd")
 const ShipPortrait = preload("res://ui/campaign/ledger_ship.gd")
 const Killmail = preload("res://ui/campaign/killmail.gd")
+const HT = preload("res://render/hull_table.gd")
 const TXT := UiF2.TEXT_PRIMARY     # T3 meaning "text"
 const TXT2 := UiF2.TEXT_SECONDARY  # T3 meaning "text_quiet"
 const TXT3 := UiF2.TEXT_MUTED      # T3 meaning "text_dim"
@@ -34,6 +35,11 @@ var ship_portrait: Control
 var sheet_scroll: ScrollContainer
 var sheet_content: Control
 var _compact := false
+# Wave 2D (issue 4015): the design widths the page gives its right column (heir cards) and the fleet row's middle box
+# (the named loss spotlight), worked from the same widths _build uses, so a row decides what fits before it is drawn.
+var _right_w := 1920.0
+var _mid_w := 1920.0
+const HEIR_RULE := "Whoever is named earns double for this line."
 
 func setup(host, data: Dictionary) -> void:
 	ui = host; C = ui.C; d = data; R = d["run"]; receipt = R["carry"]["inheritance"]
@@ -263,6 +269,9 @@ func _build() -> void:
 	sheet_content = outer_margin
 
 	var two_col := width >= 1340.0
+	var page_w := width - 2.0 * side_pad
+	_right_w = (page_w - (48.0 if width >= 1560.0 else 32.0)) / 2.2 if two_col else page_w
+	_mid_w = (page_w - 48.0) * 0.9 / 3.1 if two_col else page_w
 	var page := _vbox(6.0 if two_col else 16.0)
 	outer_margin.add_child(page)
 
@@ -369,8 +378,8 @@ func _build_compact() -> void:
 	for entry in [["Full receipt B", "renown"], ["The record R", "record"], ["View hull rewards V", "hulls"], ["View admiral line A", "lineage"]]:
 		_link_in(reward, entry[0], open_detail.bind(entry[1]))
 	body.add_child(reward)
-	_compact_words(body, "PRIORITY TRAINING", "heading", TXT, GS.sheet_name(), "heading")
-	_compact_words(body, "Whoever is named earns double for this line.", "note")
+	var training := _compact_words(body, "PRIORITY TRAINING", "heading", TXT, GS.sheet_name(), "heading")
+	hover(training, HEIR_RULE)   # R177 (issue 4015): the rule is a hover, the cards carry it too
 	var heirs = ui.flow(8)
 	for id in C.shadowAdmirals(R["fac"], R["admiral"]):
 		var card := Button.new()
@@ -388,6 +397,8 @@ func _build_compact() -> void:
 		_compact_words(body, row[0] + "  " + row[1], "receipt", TXT2)
 	timeline = _run_events()
 	loss_records = _saved_losses()
+	_mid_w = width - 48.0
+	_build_loss_spotlight(body)
 	var recap = ui.flow(10)
 	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet F", "fleet"], ["Core sync S", "cores"], ["Hunter lesson L", "nemesis"]]:
 		_link_in(recap, entry[0], open_detail.bind(entry[1]))
@@ -554,6 +565,153 @@ func _build_timeline(parent: VBoxContainer) -> void:
 func _open_killmail(record: Dictionary) -> void:
 	Killmail.open(self, record, k, C.clsName)
 
+# ---------------------------------------------------------------- Wave 2D (issue 4015): the named loss spotlight
+# Lost ships by name on the page itself, not only behind a link: the latest loss as a chip (the captain's face, the ship's
+# name, its hull silhouette and when it went), earlier losses as faces, then "+N" for any the row has no room for. One
+# constant-height row in every state: no losses is the kit's O mark and "No ships lost". Nothing here writes the run; a
+# face with a saved loss record opens that record (the same read-only card as the timeline's cross).
+const SPOT_H := 48.0                  # design px: one row, a 40 x 48 face beside two 17 px lines
+const SPOT_FACE := Vector2(40, 48)
+const SPOT_HULL := Vector2(48, 18)
+const SPOT_GAP := 8.0
+const SPOT_PLUS := 44.0               # design px kept for the "+N" figure
+
+func _spot_entries() -> Array:
+	# The latest first. A saved loss record (issue 2078) when the run has them, else the fallen captains (older runs).
+	var out := []
+	for record in loss_records:
+		out.push_front(_spot_from_record(record))
+	if not out.is_empty(): return out
+	for f in R.get("fallen", []):
+		if not (f is Dictionary) or not (f.get("cap") is Dictionary): continue
+		var saved = f.get("loss")
+		if saved is Dictionary and saved.get("captain") is Dictionary and saved.has_all(["ship_name", "battle", "round"]):
+			out.push_front(_spot_from_record(saved))
+			continue
+		var cap: Dictionary = f["cap"]
+		out.push_front({"ship": str(f.get("ship", "")), "cls": "", "tpl": "", "face": str(cap.get("portrait_id", "")),
+			"captain": str(cap.get("full_name", "")), "when": "Sector " + C.roman(int(f.get("sector", R.get("sector", 1)))),
+			"cause": "", "record": {}})
+	return out
+
+func _spot_from_record(record: Dictionary) -> Dictionary:
+	var cap: Dictionary = record["captain"]
+	return {"ship": str(record["ship_name"]), "cls": str(record.get("ship_class", "")), "tpl": str(record.get("ship_template", "")),
+		"face": str(cap.get("portrait_id", "")), "captain": str(cap.get("full_name", "")),
+		"when": "Battle %d, round %d" % [int(record["battle"]), int(record["round"])],
+		"cause": Killmail.cause_line(record, C.clsName), "record": record}
+
+func _spot_hull(e: Dictionary) -> Texture2D:
+	var tpl: String = e["tpl"]
+	var cls: String = e["cls"] if e["cls"] != "" else str(C.HULLS.get(tpl, {}).get("cls", ""))
+	if cls == "": return null
+	var fac: String = str(C.factionOfTpl(tpl)) if C.HULLS.has(tpl) else str(R.get("fac", ""))
+	return Kit.silhouette(HT.code_for(fac, cls))
+
+func _spot_tip(e: Dictionary) -> String:
+	var lines := [str(e["ship"]) + ((", " + str(C.clsName(e["cls"]))) if e["cls"] != "" else "")]
+	if e["captain"] != "": lines.append("Captain " + str(e["captain"]))
+	lines.append(str(e["when"]))
+	if e["cause"] != "": lines.append(str(e["cause"]))
+	if not e["record"].is_empty(): lines.append("Click for the loss record.")
+	return "\n".join(PackedStringArray(lines))
+
+func _spot_text_w(t: String) -> float:
+	return GS.sheet_body().get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, _font_px(17)).x / k
+
+func _spot_click(node: Control, record: Dictionary) -> void:
+	if record.is_empty(): return
+	node.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	node.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+			node.accept_event()
+			_open_killmail(record))
+
+func _build_loss_spotlight(parent: Control) -> HBoxContainer:
+	var entries := _spot_entries()
+	var lost := maxi(entries.size(), int(R["stats"].get("lost", 0)))
+	var noun := "bio-ship" if R.get("fac") == "chorus" else "ship"
+	var spot := HBoxContainer.new()
+	spot.name = "LossSpotlight"
+	spot.add_theme_constant_override("separation", px(SPOT_GAP))
+	spot.custom_minimum_size.y = px(SPOT_H)
+	spot.size_flags_horizontal = SIZE_EXPAND_FILL
+	spot.set_meta("losses", lost)
+	spot.set_meta("named", entries.size())
+	parent.add_child(spot)
+	hover(spot, _fallen_text())   # R177: the captains-lost line is this row's hover
+	if entries.is_empty():
+		spot.add_child(T3.glyph(k, &"full" if lost == 0 else &""))
+		var words: String = ("No " + noun + "s lost") if lost == 0 else (C.numstr(lost) + " " + noun + ("" if lost == 1 else "s") + " lost")
+		_words_in(spot, words, 17, TXT2, null, false).size_flags_vertical = SIZE_SHRINK_CENTER
+		spot.set_meta("faces", 0)
+		return spot
+	# The latest loss, named.
+	var e: Dictionary = entries[0]
+	var chip := HBoxContainer.new()
+	chip.name = "LossSpot"
+	chip.add_theme_constant_override("separation", px(SPOT_GAP))
+	chip.tooltip_text = _spot_tip(e)
+	chip.mouse_filter = MOUSE_FILTER_PASS
+	spot.add_child(chip)
+	_spot_click(chip, e["record"])
+	var face := Killmail.face(str(e["face"]), k, SPOT_FACE)
+	face.name = "SpotFace"
+	face.size_flags_vertical = SIZE_SHRINK_CENTER
+	chip.add_child(face)
+	var words := VBoxContainer.new()
+	words.mouse_filter = MOUSE_FILTER_IGNORE
+	words.add_theme_constant_override("separation", 0)
+	words.size_flags_vertical = SIZE_SHRINK_CENTER
+	chip.add_child(words)
+	var name_w := _spot_text_w(e["ship"])
+	var line_w := SPOT_HULL.x + 6.0 + _spot_text_w(e["when"])
+	var chip_w := SPOT_FACE.x + SPOT_GAP + maxf(name_w, line_w)
+	var ship_lbl := _words_in(words, str(e["ship"]), 17, TXT, null, chip_w > _mid_w)
+	ship_lbl.name = "SpotShip"
+	var line := HBoxContainer.new()
+	line.mouse_filter = MOUSE_FILTER_IGNORE
+	line.add_theme_constant_override("separation", px(6))
+	words.add_child(line)
+	var hull := TextureRect.new()
+	hull.name = "SpotHull"
+	hull.texture = _spot_hull(e)
+	hull.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	hull.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	hull.custom_minimum_size = Vector2(px(SPOT_HULL.x), px(SPOT_HULL.y))
+	hull.size_flags_vertical = SIZE_SHRINK_CENTER
+	hull.mouse_filter = MOUSE_FILTER_IGNORE
+	line.add_child(hull)
+	_words_in(line, str(e["when"]), 17, TXT2, null, false).name = "SpotWhen"
+	# Earlier losses as faces, as many as the row has room for, then "+N".
+	var room := _mid_w - chip_w - SPOT_GAP
+	var faces := 0
+	for i in range(1, entries.size()):
+		var left_after := lost - 1 - (faces + 1)
+		var need := SPOT_FACE.x + SPOT_GAP + ((SPOT_PLUS + SPOT_GAP) if left_after > 0 else 0.0)
+		if room < need: break
+		room -= SPOT_FACE.x + SPOT_GAP
+		faces += 1
+		var other: Dictionary = entries[i]
+		var thumb := Killmail.face(str(other["face"]), k, SPOT_FACE)
+		thumb.name = "LossFace%d" % i
+		thumb.size_flags_vertical = SIZE_SHRINK_CENTER
+		thumb.mouse_filter = MOUSE_FILTER_PASS
+		thumb.tooltip_text = _spot_tip(other)
+		_spot_click(thumb, other["record"])
+		spot.add_child(thumb)
+	var rest := lost - 1 - faces
+	if rest > 0:
+		var more := _words_in(spot, "+" + C.numstr(rest), 17, TXT2, GS.num(), false)
+		more.name = "SpotMore"
+		more.size_flags_vertical = SIZE_SHRINK_CENTER
+		var names := []
+		for i in range(1 + faces, entries.size()): names.append(str(entries[i]["ship"]) + ", " + str(entries[i]["when"]))
+		if lost > entries.size(): names.append(C.numstr(lost - entries.size()) + " more " + noun + ("" if lost - entries.size() == 1 else "s") + " lost; their captains escaped or were not recorded.")
+		hover(more, "\n".join(PackedStringArray(names)) + "\nRun timeline / Ship losses lists every loss.")
+	spot.set_meta("faces", 1 + faces)
+	return spot
+
 func _build_distinctions(parent: VBoxContainer) -> void:
 	var story = ui._story()
 	var lines: Array = story.distinctions(R) if story != null else []
@@ -610,13 +768,57 @@ func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
 		_words_in(block, "Victory reward: " + str(C.VICTORY_REWARDS[R.carry.victoryReward].n), 20, TXT)
 	if not target.is_empty() and balance >= float(target.cost):
 		_words_in(block, "Affordable now: %s (%s Renown)" % [target.n, C.numstr(target.cost)], 17)
-	var bar := _meter_in(block, balance, float(next.get("cost", maxf(1, balance))))
+	# Wave 2D (issue 4015): the meter and its exact threshold share one row, vault before this run > vault now / next unlock.
+	var meter_row := _hbox(10.0)
+	meter_row.name = "RenownThresholdRow"
+	block.add_child(meter_row)
+	var bar := _meter_in(meter_row, balance, float(next.get("cost", maxf(1, balance))))
 	bar.name = "NextUnlock"
+	if not next.is_empty():
+		var was := float(receipt.get("balance", balance)) - float(R.carry.get("ren", 0))
+		var readout := _threshold(meter_row, was, balance, float(next.cost), "")
+		readout.name = "RenownThreshold"
+		hover(readout, "Vault before this run: %s Renown.\nVault now: %s Renown.\nNext unlock: %s at %s Renown." % [C.numstr(maxf(0.0, was)), C.numstr(balance), next.n, C.numstr(next.cost)])
 	if not next.is_empty():
 		_words_in(block, "Next unlock: %s. %s Renown to go." % [next.n, C.numstr(float(next.cost) - balance)], 18, TXT)
 	else:
 		_words_in(block, "All rewards owned" if target.is_empty() else "All rewards within reach", 17)
 	return bar
+
+# ---------------------------------------------------------------- Wave 2D (issue 4015): the threshold readout
+# A figure before this run, the kit's chevron, the figure now and the next threshold ("26 > 34 / 60"), led by the kit's
+# delta shape when the figure moved (solid ember up when it grew, a hollow steel outline down when it fell, an empty
+# glyph box when it held, so the row keeps its width). Words in the kit's quiet and full text; the details are a hover.
+# compact drops the figure before this run when the row would not fit its column.
+func _threshold(parent: Control, was: float, now: float, next: float, unit: String, compact := false, record_ink := true) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", px(4))
+	row.size_flags_horizontal = SIZE_SHRINK_CENTER
+	row.size_flags_vertical = SIZE_SHRINK_CENTER
+	row.mouse_filter = MOUSE_FILTER_IGNORE
+	parent.add_child(row)
+	was = maxf(0.0, was)
+	var moved := not is_equal_approx(was, now)
+	row.add_child(T3.glyph(k, (&"up_better" if now > was else &"down_worse") if moved else &""))
+	var tail: String = C.numstr(snapped(now, 0.01)) + " / " + C.numstr(snapped(next, 0.01)) + ((" " + unit) if unit != "" else "")
+	if moved and not compact:
+		var w := _words_in(row, C.numstr(snapped(was, 0.01)), 17, TXT2, GS.num(), false, record_ink)
+		w.name = "Was"
+		row.add_child(T3.glyph(k, &"chevron"))
+	var t := _words_in(row, tail, 17, TXT, GS.num(), false, record_ink)
+	t.name = "NowNext"
+	row.set_meta("was", was)
+	row.set_meta("now", now)
+	row.set_meta("next", next)
+	return row
+
+# The design width a threshold readout needs at 17 px (two glyph boxes, its figures and its gaps).
+func _threshold_w(was: float, now: float, next: float, unit: String, with_was: bool) -> float:
+	var f := GS.num(); var fs := _font_px(17)
+	var tail: String = C.numstr(snapped(now, 0.01)) + " / " + C.numstr(snapped(next, 0.01)) + ((" " + unit) if unit != "" else "")
+	var w := f.get_string_size(tail, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / k + T3.MARK_SIZE + 4.0
+	if with_was: w += f.get_string_size(C.numstr(snapped(was, 0.01)), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / k + T3.MARK_SIZE + 8.0
+	return w + 2.0
 
 func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	var xp_row := _hbox(12.0)
@@ -704,7 +906,7 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	_link_in(info, "View admiral line A", func(): open_detail("lineage"))
 
 func _build_heirs(parent: VBoxContainer) -> void:
-	_heading_in(parent, "Priority training", 30)
+	var heading := _heading_in(parent, "Priority training", 30)
 	var ids: Array = C.shadowAdmirals(R["fac"], R["admiral"])
 	var current := str(C.META["heirs"].get(R["fac"], ""))
 	if not ids.is_empty():
@@ -771,9 +973,20 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			var line: Dictionary = C.inheritanceLine(id)
 			var total := float(line["next"]) if line["next"] != null else maxf(1.0, float(line["xp"]))
 			_meter_in(cv, float(line["xp"]), total)
-			var shadow: String = C.numstr(snapped(float(line["xp"]), 0.01)) + " shadow XP"
-			var shadow_lbl := _words_in(cv, shadow, 17, TXT2, GS.num())
-			shadow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			var gain := 0.0
+			for row in receipt["shadow"]:
+				if str(row["id"]) == id: gain = float(row["xp"])
+			if line["next"] != null:
+				# Wave 2D (issue 4015): the next heir threshold up front, shadow XP before this run > now / next level.
+				var now_xp := float(line["xp"]); var next_xp := float(line["next"])
+				var card_w := (_right_w - 12.0 * (ids.size() - 1)) / float(ids.size()) - 20.0
+				var narrow := _threshold_w(now_xp - gain, now_xp, next_xp, "XP", true) > card_w
+				var heir_row := _threshold(cv, now_xp - gain, now_xp, next_xp, "XP", narrow)
+				heir_row.name = "HeirThreshold"
+			else:
+				var shadow: String = C.numstr(snapped(float(line["xp"]), 0.01)) + " shadow XP"
+				var shadow_lbl := _words_in(cv, shadow, 17, TXT2, GS.num())
+				shadow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			var tip: String = ranked + ". Total " + C.numstr(line["xp"]) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(line["remaining"]) + " XP to next level.") + "\nDouble earnings for this line when named."
 			for row in receipt["shadow"]:
 				if row["id"] == id: tip += "\n+" + C.numstr(snapped(float(row["xp"]), 0.01)) + " shadow XP this run (Level " + C.numstr(row["level"]) + ")." + (" Priority: double rate." if float(row["rate"]) == 0.5 else "")
@@ -781,9 +994,19 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			card.tooltip_text = tip
 	else:
 		_words_in(parent, "No benched admirals to name. Confirm to continue.", 20, TXT2)
-	var note := "Named: " + str(C.ADMIRALS[ui._end_heir_pick]["n"]) if ui._end_confirmed and ui._end_heir_pick != "" else "Whoever is named earns double for this line."
+	# R177 (issue 4015): the standing rule ("Whoever is named earns double for this line.") is the heading's hover; the
+	# note line keeps only a status (named, or none set) and its room, so Confirm never moves the page.
+	hover(heading, HEIR_RULE + "\nPick a card or press 1 to 3, then confirm.")
+	var note := "Named: " + str(C.ADMIRALS[ui._end_heir_pick]["n"]) if ui._end_confirmed and ui._end_heir_pick != "" else ""
 	if current == "" and not ui._end_confirmed: note = "No priority admiral set. Confirm selection to continue."
-	_words_in(parent, note, 17, TXT2)
+	if note != "":
+		_words_in(parent, note, 17, TXT2)
+	else:
+		var room := Control.new()
+		room.name = "HeirNoteRoom"
+		room.mouse_filter = MOUSE_FILTER_IGNORE
+		room.custom_minimum_size.y = ceilf(GS.sheet_body().get_height(_font_px(17)))
+		parent.add_child(room)
 	# The one ember box (DB1): the kit's filled go button. Long faction names wrap inside it rather than squeeze.
 	primary = Button.new()
 	primary.name = "ConfirmHeir"
@@ -873,17 +1096,14 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 		_words_in(flag_info, str(C.HULLS[flagship["tpl"]]["n"]) + " - " + str(C.rankName(flagship["cap"])) + " " + str(flagship["cap"]["full_name"]), 17, TXT2)
 		_words_in(flag_info, caption, 17, TXT2, GS.num())
 	else:
-		_words_in(flag_box, _empty_fleet() + "\nThe fleet and its losses are recorded.", 20, TXT2)
+		var none := _words_in(flag_box, _empty_fleet(), 20, TXT2)
+		hover(none, "The fleet and its losses are recorded.\nFull fleet F.")   # R177 (issue 4015)
 
 	# Middle: Fallen captains + deep detail links.
 	var mid_box := _vbox(6.0)
 	mid_box.size_flags_stretch_ratio = 0.9
 	bottom.add_child(mid_box)
-	var lost_text := _fallen_text()
-	if R["fallen"].size() > 2 or lost_text.length() > 44:
-		lost_text = "Captains lost: " + str(R["fallen"].size())
-	var lost := _words_in(mid_box, lost_text, 18, TXT2)
-	hover(lost, _fallen_text())
+	_build_loss_spotlight(mid_box)
 	var detail_links := _flow(18.0, 4.0)
 	mid_box.add_child(detail_links)
 	_link_in(detail_links, "Core sync S", func(): open_detail("cores"))

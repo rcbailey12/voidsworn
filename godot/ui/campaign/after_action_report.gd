@@ -5,6 +5,7 @@ const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")
 const UiF2 = preload("res://ui/theme/ui_f2_theme.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
+const T3 = preload("res://ui/theme/t3_kit.gd")
 const KILL_POINTS := 150
 const TAKEN_WEIGHT := 0.25
 const SCORE_KEYS := ["kills", "damage_dealt", "damage_taken"]
@@ -98,6 +99,9 @@ static func append(ui, parent: VBoxContainer, report: Dictionary, width: float, 
 	var why := "MVP: %d %s, %s damage dealt" % [kills, "kill" if kills == 1 else "kills", figure(best["damage_dealt"])]
 	var reason := Kit.label(why, 18, k, GS.TEXT)
 	reason.name = "MvpReason"
+	# R177 (issue 4015): how the MVP is scored is this line's hover, not two lines under the table.
+	reason.tooltip_text = formula_text()
+	reason.mouse_filter = Control.MOUSE_FILTER_PASS
 	spotlight.add_child(reason)
 	table.add_child(strip)
 
@@ -121,7 +125,7 @@ static func append(ui, parent: VBoxContainer, report: Dictionary, width: float, 
 		line.set_meta("ship_uid", row["ship_uid"])
 		line.set_meta("lost", row["lost"])
 		table.add_child(line)
-		var col := GS.BLOOD if row["lost"] else GS.TEXT
+		var col := T3.colour(&"danger") if row["lost"] else GS.TEXT   # the kit's one loss meaning; "(Lost)" carries it too
 		var identity := ui.vbox(2) as VBoxContainer
 		identity.add_child(Kit.label(str(row["ship_name"]) + ("  (Lost)" if row["lost"] else ""), 19, k, col, GS.sheet_medium()))
 		identity.add_child(Kit.label(str(row["captain"]["full_name"]), 17, k, GS.TEXT2))
@@ -163,10 +167,11 @@ static func append(ui, parent: VBoxContainer, report: Dictionary, width: float, 
 				grid.add_child(stat)
 			line.add_child(grid)
 	table.add_child(GS.thin_bar(k, 0.0, GS.SHEET_HAIR, 0.0, 1.0, GS.SHEET_HAIR))
-	var formula := "MVP score = %d per kill + damage dealt + %d%% of damage taken." % [KILL_POINTS, roundi(TAKEN_WEIGHT * 100)]
-	table.add_child(Kit.label(formula, 17, k, GS.TEXT2))
-	table.add_child(Kit.label("Ties go to kills, then damage dealt, damage taken and flagship.", 17, k, GS.TEXT2))
 	return true
+
+
+static func formula_text() -> String:
+	return "MVP score = %d per kill + damage dealt + %d%% of damage taken.\nTies go to kills, then damage dealt, damage taken and flagship." % [KILL_POINTS, roundi(TAKEN_WEIGHT * 100)]
 
 
 static func _cell(line: BoxContainer, cell: Control, column: int, k: float) -> void:
