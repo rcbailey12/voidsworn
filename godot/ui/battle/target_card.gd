@@ -586,8 +586,10 @@ func _compute_doll_layout(well_r: Rect2, code: String, flip_x: bool, has_shields
 #   POSSIBLE            the expected end point is above 0, but it reaches 0 if every shot lands (each gun's expected
 #                       damage divided by its hit chance: an estimate, said as "if every shot lands" in the tip);
 #   ""                  no word.
-# Empty when no gun bears. Each row's sh_take and hl_take are the gun's expected shield drain and hull damage (battle.gd
-# _target_info); without them the card's exp_shields and exp_hull stand in, with no POSSIBLE.
+# Empty when no gun bears. Each row's sh_take and hl_take are the gun's expected shield damage and hull damage (battle.gd
+# _target_info); without them the card's exp_shields and exp_hull stand in, with no POSSIBLE. Issue 3999 R2: sh_path
+# (battle.gd _shield_path: exp, all, loss) sets the shield's end point and POSSIBLE from the pool's own walk, routing drain
+# and side catch included; the rows' shield damage stands in only without it.
 static func forecast_for(pd: Dictionary) -> Dictionary:
 	if int(pd.get("bearing", 0)) <= 0:
 		return {}
@@ -623,14 +625,25 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 		sure = sure and rows > 0
 	var out := {"sure": sure}
 	if sh_max > 0.0:
-		var after := shp - es
-		after = 0.0 if after < 1.0 else roundf(after)
+		# Issue 3999 R2: with the volley's shield path (battle.gd shield_walk, the rules' own pool walk) the end point is
+		# the pool's expected end and POSSIBLE asks whether every shot landing empties it, so a routed side's extra drain
+		# (SHIELD_ROUTE_LOSS) and the side's catch limit count; the guns' shield damage alone under-reads the pool's loss.
+		var sp: Dictionary = pd.get("sh_path", {})
+		var end := shp - es
+		var all_empty := sh_all >= shp
+		var take := es
+		if sp.has("exp") and sp.has("all"):
+			end = clampf(float(sp.exp), 0.0, shp)
+			all_empty = float(sp.all) <= 0.0
+			take = shp - end
+		var after := 0.0 if end < 1.0 else roundf(end)
 		var word := ""
 		if shp > 0.0 and after <= 0.0:
 			word = "BREAKS" if sure else "EXPECTED"
-		elif shp > 0.0 and sh_all >= shp:
+		elif shp > 0.0 and all_empty:
 			word = "POSSIBLE"
-		out["sh"] = {"now": shp, "max": sh_max, "after": minf(after, shp), "take": es, "word": word}
+		out["sh"] = {"now": shp, "max": sh_max, "after": minf(after, shp), "take": take, "word": word,
+			"drain": maxf(0.0, take - es) if sp.has("exp") else 0.0, "loss": float(sp.get("loss", 0.0))}
 	var h_after := hp - eh
 	h_after = 0.0 if h_after < 1.0 else roundf(h_after)
 	var h_word := ""
@@ -726,6 +739,8 @@ func _meter_tip(key: String, now: float, top: float) -> String:
 func _forecast_tip(key: String, fk: Dictionary) -> String:
 	var what := "shield pool" if key == "sh" else "hull"
 	var s := "\nAfter the volley: %d (about %d to the %s)." % [int(fk.after), roundi(float(fk.take)), what]
+	if key == "sh" and float(fk.get("drain", 0.0)) >= 1.0:
+		s += "\nA hit on a routed side drains %d%% more from the pool." % roundi(float(fk.get("loss", 0.0)) * 100.0)
 	match str(fk.word):
 		"BREAKS":
 			s += "\nBREAKS: every gun is sure to hit, so the shields go down."
@@ -1271,7 +1286,9 @@ func _hit_at(p: Vector2) -> int:
 func _header_tip() -> String:
 	var hp := float(pinned_data.get("hp", 0))
 	var mx := float(pinned_data.get("maxHp", 0))
-	var s := "%s\nHull %s / %s" % [str(pinned_data.get("name", "")), Campaign.hull_text(hp), Campaign.hull_text(mx)]
+	# Issue 3999 R2 (R177 row 5): the header's old "Hull intact" / "Damaged hull" words lead the hull line here.
+	var state := "Damaged hull" if str(pinned_data.get("damage_summary", "")) != "" else "Hull intact"
+	var s := "%s\n%s: %s / %s" % [str(pinned_data.get("name", "")), state, Campaign.hull_text(hp), Campaign.hull_text(mx)]
 	var def := str(pinned_data.get("defenses", ""))
 	if def != "":
 		s += ", " + def

@@ -19,6 +19,13 @@ extends SceneTree
 ##   8. Hybrid (Arm B port 2): the hovered gun's exact sector. Its bearings are the rules' arcs (and the wide ones under
 ##      Swivel Arc Mounts) every 0.25 degree, and its hex-edge outline holds every cell centre within 9 hexes exactly as the
 ##      rules' range and arc tests do, for one- and two-hex ships, fixed, wide and all-round arcs.
+##   9. R2 (Astra 6.3's four blockers, PR 4006): (1) an enemy's arc turns red only on its own reach: a second enemy with
+##      a weak gun that bears and a big one out of arc is never marked lethal (pure, and on real per-enemy threat maps,
+##      which rebuild threat_both exactly); (2) the shield forecast walks the rules' own routed pool (a routed pool of 20
+##      catching 16 at 50% ends near 10 with POSSIBLE, not 12 with no word), its per-gun takes equal the rules' volley
+##      preview, and the SH cross never promises a whole hit past the struck side's catch; (3) the planned spot keeps its
+##      screen keep-out with the reach hatching off, its map stale or the worker recomputing it, while the count, tag and
+##      arcs hide; (4) with the firing arcs off, hovering a reloading gun's row draws no fan at all.
 ## Run: godot --headless --path godot --script res://ui/battle/test/wave2a_hud_check.gd
 
 const HUD := preload("res://ui/battle/hud.gd")
@@ -30,6 +37,25 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const API := preload("res://rules/battle_api.gd")
+const JSM := preload("res://rules/jsm.gd")
+
+
+# R2 fixture: a battle with no scene, its own frame loop off (danger_revision_test's pattern), so the threat worker, the
+# per-enemy maps and the spot's exposure run for real on a board set up exactly.
+class R2Board extends "res://render/board.gd":
+	func refresh() -> void:
+		pass
+
+
+class R2Battle extends "res://scenes/battle/battle.gd":
+	func _ready() -> void:
+		set_process(false)
+	func _overlay() -> void:
+		pass
+	func _refresh_ui() -> void:
+		pass
+
 
 var fails := 0
 
@@ -68,6 +94,8 @@ func _run() -> void:
 	await _check_kit_draws()
 	_check_forecast_math()
 	_check_exposure_math()
+	_check_r2_math()
+	await _check_r2_fixture()
 	var h := HUD.new()
 	root.add_child(h)
 	await _frames(2)
@@ -182,6 +210,253 @@ func _check_exposure_math() -> void:
 		and Battle.exposure_text(0, 2) == "No enemy bears · was 2", "exposure: the tag's words in one short phrase")
 	check(Battle.plan_cue(false) == "Ends movement · Can't undo fire" and Battle.plan_cue(true) == "Can't undo fire",
 		"cue: firing ends movement except for a ship that keeps its move (Glasswright, R396)")
+
+
+# ---------------------------------------------------------------- 9. R2: Astra 6.3's blockers, the pure parts
+
+func _check_r2_math() -> void:
+	# Blocker 1: e1 brings 30 that bears on the spot; e2 brings 3 that bears and 30 more that never can (out of arc), so
+	# its ready-gun ceiling is 33. The ship has 20 hull and no armour.
+	var ids := ["e1", "e2"]
+	var by := {"e1": {"5,5": 30.0}, "e2": {"5,5": 3.0, "6,5": 33.0}}
+	var caps := {"e1": 30.0, "e2": 33.0}
+	var le := Battle.exposure_lethal(ids, ["5,5"], by, caps, 33.0, 20.0, 1.0)
+	check(bool(le.lethal) and le.lethal_ids == ["e1"] and is_equal_approx(float(le.own.e2), 3.0),
+		"R2 lethal: only the enemy whose own bearing damage can end the ship takes the warning (e2 brings 3 here, not 33) (%s)" % str(le.lethal_ids))
+	check(minf(caps.e2, minf(caps.e1 + caps.e2, 33.0)) >= 20.0,
+		"R2 lethal: the old ceiling (min(own guns, the spot's total)) would have marked e2 lethal on the same numbers")
+	var two := Battle.exposure_lethal(ids, ["5,5", "6,5"], by, caps, 66.0, 20.0, 1.0)
+	check(two.lethal_ids == ["e1", "e2"] and is_equal_approx(float(two.own.e2), 33.0),
+		"R2 lethal: a two-hex footprint sums each enemy's own reach over both hexes, capped by its ready guns")
+	var armoured := Battle.exposure_lethal(ids, ["5,5"], by, caps, 33.0, 20.0, 0.5)
+	check(not bool(armoured.lethal) and armoured.lethal_ids.is_empty(), "R2 lethal: the armour's cut applies (30 and 3 at half: neither, nor both, ends 20)")
+	var unknown := Battle.exposure_lethal(ids, ["5,5"], {"e1": {"5,5": 30.0}}, caps, 33.0, 20.0, 1.0)
+	check(unknown.lethal_ids == ["e1"] and bool(unknown.lethal), "R2 lethal: an enemy with no map of its own never takes the warning alone")
+	var merged := Battle.threat_merge(["a", "b"], {"a": {"1,1": 4.0, "2,1": 6.0}, "b": {"1,1": 5.0}})
+	check(merged.dmg == {"1,1": 9.0, "2,1": 6.0} and merged.attackers == {"1,1": ["a", "b"], "2,1": ["a"]}
+		and merged.n == {"1,1": 2, "2,1": 1} and merged.by.b == {"1,1": 5.0},
+		"R2 threat map: the per-enemy maps merge into the fleet map's damage, attackers and counts, and keep each enemy's own")
+	# Blocker 2: the review's case. A routed side (coverage 95%) on a pool of 20; one gun, 50% to hit, 16 a hit: a hit is
+	# caught whole (19 catch) and drains 16 x 1.3 = 20.8, so the pool empties when it lands.
+	var walk := Battle.shield_walk(20.0, 0.3, [{"hit": 50.0, "per": 16.0, "pierce": 0.0, "ion": 1.0, "n": 1,
+		"base_c": 0.95, "route_c": 0.95, "routed": true}])
+	check(is_equal_approx(float(walk.exp), 10.0) and float(walk.all) == 0.0 and is_equal_approx(float(walk.p0), 0.5)
+		and is_equal_approx(float(walk.takes[0]), 8.0),
+		"R2 shield: a routed pool of 20 catching 16 at 50%% ends 10 on average and 0 if it lands (%s)" % str(walk))
+	var pd := {"bearing": 1, "hp": 60.0, "maxHp": 60.0, "shp": 20.0, "shMax": 20.0, "weapon_odds": [_row(50, 8.0, 0.0)]}
+	var old := TargetCard.forecast_for(pd)
+	check(old.sh.after == 12.0 and old.sh.word == "", "R2 shield: from the guns' shield damage alone the card read 12 left and no word (the review's bug)")
+	pd["sh_path"] = {"exp": walk.exp, "all": walk.all, "loss": 0.3}
+	var fr := TargetCard.forecast_for(pd)
+	check(fr.sh.after == 10.0 and fr.sh.word == "POSSIBLE" and is_equal_approx(float(fr.sh.take), 10.0) and is_equal_approx(float(fr.sh.drain), 2.0),
+		"R2 shield: with the routed walk the card reads 10 left and POSSIBLE (%s)" % str(fr.sh))
+	# A side covering half the pool catches 10 of a 14-point hit; that hit routes the side (70%), so the next catches 7
+	# and drains 9.1 of the 10 left: under 1, the pool is empty.
+	var side := Battle.shield_walk(20.0, 0.3, [{"hit": 100.0, "per": 14.0, "pierce": 0.0, "ion": 1.0, "n": 2,
+		"base_c": 0.5, "route_c": 0.7, "routed": false}])
+	check(is_equal_approx(float(side.takes[0]), 17.0) and float(side.all) == 0.0 and float(side.exp) == 0.0,
+		"R2 shield: the side's catch limits each hit (10, then 7 once routed), never the whole 14 (%s)" % str(side))
+
+
+# Blocker 1, 2 and 3 on a real board: two enemies placed three hexes either side of a player ship, the threat worker run
+# for real (per-enemy rules maps), then the spot's exposure, the shield walk against the rules' volley preview, and the
+# SH marks against a side's catch.
+func _check_r2_fixture() -> void:
+	var api := API.new()
+	var err := api.load_rules()
+	check(err == "", "R2 fixture: the rules load %s" % err)
+	if err != "":
+		return
+	api.new_battle_scenario({"seed": 1001, "sector": 1, "admiral": "aelith", "fac_player": "ithar",
+		"fleet": ["i_blade", "i_wisp", "i_wisp"], "fac": "hegemony", "enemies": ["h_interdictor", "h_picket", "h_picket"],
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle"})
+	var R = api.R
+	if R.B.has("terrain"):
+		R.B["terrain"].clear()
+	var me: Dictionary = R.alive("player")[0]
+	var foes: Array = R.alive("enemy")
+	# the weak enemy needs two guns (one that bears, one out of arc); the strong one any gun
+	var e2: Dictionary = foes[0]
+	for e in foes:
+		if _gun_at(e, 1) >= 0:
+			e2 = e
+			break
+	var a: Dictionary = foes[1] if e2 == foes[0] else foes[0]
+	for e in foes:
+		e.merge({"mp": 0, "turnsLeft": 0}, true)   # they hold still next turn: their reach is their guns from where they are
+		for w in e["weapons"]:
+			w["off"] = 99
+	# the player ship at the board's middle, the two enemies three hexes away on opposite sides
+	var on_board := {}
+	var mq := 0.0
+	var mr := 0.0
+	var hexes: Array = R.boardHexes()
+	for h in hexes:
+		on_board[R.hkey(h.q, h.r)] = true
+		mq += float(h.q)
+		mr += float(h.r)
+	var centre := {"q": roundi(mq / hexes.size()), "r": roundi(mr / hexes.size())}
+	var mid: Dictionary = hexes[0]
+	for h in hexes:
+		if R.hdist(h, centre) < R.hdist(mid, centre):
+			mid = h
+	var taken := {}
+	for x in R.alive():
+		if x != me and x != a and x != e2:
+			for f in R.footOf(x):
+				taken[R.hkey(f.q, f.r)] = true
+	me.merge({"q": int(mid.q), "r": int(mid.r)}, true)
+	var placed := false
+	for d in 3:
+		var da: Array = R.DIRS[d]
+		var db: Array = R.DIRS[d + 3]
+		var ka: String = R.hkey(int(mid.q) + 3 * int(da[0]), int(mid.r) + 3 * int(da[1]))
+		var kb: String = R.hkey(int(mid.q) + 3 * int(db[0]), int(mid.r) + 3 * int(db[1]))
+		if on_board.has(ka) and on_board.has(kb) and not taken.has(ka) and not taken.has(kb) and not taken.has(R.hkey(mid.q, mid.r)):
+			a.merge({"q": int(mid.q) + 3 * int(da[0]), "r": int(mid.r) + 3 * int(da[1])}, true)
+			e2.merge({"q": int(mid.q) + 3 * int(db[0]), "r": int(mid.r) + 3 * int(db[1])}, true)
+			placed = true
+			break
+	var ia := _gun_at(a, 0)
+	var is_ := _gun_at(e2, 0)
+	var ib := _gun_at(e2, 1)
+	check(placed and ia >= 0 and is_ >= 0 and ib >= 0 and R.hdist(me, a) == 3 and R.hdist(me, e2) == 3,
+		"R2 fixture: a ship mid-board, two enemies three hexes off on either side, each with the guns the case needs (placed %s at %s, guns %d %d %d, %d board hexes, taken %s)"
+			% [str(placed), R.hkey(mid.q, mid.r), ia, is_, ib, hexes.size(), str(taken.keys())])
+	if not (placed and ia >= 0 and is_ >= 0 and ib >= 0):
+		return
+	# e2 faces away, so its fixed fore gun can never bear on the ship (out of arc); its turret can, for 1 a shot
+	for f in 6:
+		e2["facing"] = f
+		if not R.inArc(e2, me, "F"):
+			break
+	var hp := float(me["hp"])
+	var cut := 1.0 - clampf(float(me.get("armor", 0.0)), 0.0, 1.0)
+	var big := ceilf(hp / maxf(0.05, cut)) + 20.0
+	a["weapons"][ia].merge({"off": 0, "cdLeft": 0, "arc": "T", "r": 5, "shots": 1, "dmg": big}, true)
+	e2["weapons"][is_].merge({"off": 0, "cdLeft": 0, "arc": "T", "r": 5, "shots": 1, "dmg": 1}, true)
+	e2["weapons"][ib].merge({"off": 0, "cdLeft": 0, "arc": "F", "r": 5, "shots": 1, "dmg": big}, true)
+	api.version += 1
+	var b := R2Battle.new()
+	b.api = api
+	b.V = api.view()
+	b._index_view()
+	b.sel = str(me["id"])
+	b.board = R2Board.new()
+	b.add_child(b.board)
+	b.hud = Battle.HUD.new()
+	b.hud.log_text = RichTextLabel.new()
+	b.hud.add_child(b.hud.log_text)
+	root.add_child(b)
+	b._threat_request()
+	b._api_join()
+	await _frames(2)
+	var fresh: Dictionary = api.threat_both()
+	check(b._threat_current() and b._threat_cache == fresh.dmg and b._danger_attackers == fresh.attackers and b._danger == fresh.n,
+		"R2 fixture: the worker's per-enemy maps rebuild the rules' threat_both exactly (damage, attackers, counts)")
+	var aid := str(a["id"])
+	var bid := str(e2["id"])
+	var k: String = b.board.key(me["q"], me["r"])
+	var mul_a := float(a["dmg"]) if R.jt(a.get("dmg")) else 1.0
+	var mul_b := float(e2["dmg"]) if R.jt(e2.get("dmg")) else 1.0
+	var by_a := float((b._threat_by.get(aid, {}) as Dictionary).get(k, 0.0))
+	var by_b := float((b._threat_by.get(bid, {}) as Dictionary).get(k, 0.0))
+	var cap_b := float(b._raw_gun_ceiling(bid))
+	check(is_equal_approx(by_a, big * mul_a) and is_equal_approx(by_b, 1.0 * mul_b) and cap_b * cut >= hp,
+		"R2 fixture: the rules' own maps: the strong enemy brings %.0f, the weak one %.0f (its out-of-arc gun never bears) though its guns total %.0f"
+			% [by_a, by_b, cap_b])
+	var u: Dictionary = b.VU[str(me["id"])]
+	var st := {"q": int(me["q"]), "r": int(me["r"]), "f": int(me["facing"])}
+	var gt: Dictionary = b._ghost_threat_for(u, st)
+	check(bool(gt.get("exposed", false)) and aid in gt.ids and bid in gt.ids and int(gt.now) == 2,
+		"R2 lethal (rules maps): both enemies bear on the spot (%s)" % str(gt.get("ids", [])))
+	check(bool(gt.get("lethal", false)) and aid in gt.get("lethal_ids", []) and not (bid in gt.get("lethal_ids", [])),
+		"R2 lethal (rules maps): the strong enemy's arc takes the warning, the weak one's never (lethal %s)" % str(gt.get("lethal_ids", [])))
+	var old_total := minf(float(b._raw_gun_ceiling(aid)) + cap_b, float(gt.get("raw", 0.0)))
+	check(minf(cap_b, old_total) * cut >= hp, "R2 lethal (rules maps): the old ceiling would have marked the weak enemy lethal here")
+
+	# Blocker 3: the spot keeps its keep-out geometry; the count, arcs and words hide unless the exposure is live
+	var geo_only := func(g: Dictionary) -> bool:
+		return g.get("keys", []) == [k] and (g.get("cells", []) as Array).size() == 1 and g.has("world") \
+			and not g.has("now") and not g.has("exposed") and not g.has("lethal_ids") and not g.has("text")
+	b.danger_on = false
+	check(geo_only.call(b._ghost_threat_for(u, st)), "R2 spot: with the reach hatching off the spot keeps its geometry and shows no count")
+	b.danger_on = true
+	var tv: int = b._threat_version
+	b._threat_version = -1
+	check(geo_only.call(b._ghost_threat_for(u, st)), "R2 spot: with the threat map stale the spot keeps its geometry and shows no count")
+	b._threat_version = tv
+	b._threat_busy = true
+	b._threat_all_busy = true
+	check(not b._exposure_live() and geo_only.call(b._ghost_threat_for(u, st)),
+		"R2 spot: while the worker recomputes the fleet map the cached count hides; the geometry stays")
+	b._threat_all_busy = false
+	check(b._exposure_live() and int(b._ghost_threat_for(u, st).get("now", -1)) == 2,
+		"R2 spot: a worker busy with one inspected enemy's map only leaves the current fleet count up")
+	b._threat_busy = false
+
+	# Blocker 2 on the rules: a routed side, the walked pool's per-gun takes against the rules' own volley preview
+	var foe: Dictionary = {}
+	for e in R.alive("enemy"):
+		if float(R.z0(e.get("shMax"))) > 0.0:
+			foe = e
+			break
+	var guns: Array = []
+	for i in (me["weapons"] as Array).size():
+		if str(me["weapons"][i].get("k", "")) != "flak" and guns.size() < 3:
+			guns.append(i)
+	check(not foe.is_empty() and not guns.is_empty(), "R2 fixture: a shielded enemy and the player ship's guns for the shield walk")
+	if not foe.is_empty() and not guns.is_empty():
+		foe["shp"] = float(foe["shMax"])
+		var q := int(R.shieldQuad(foe, me))
+		if not (foe.get("route") is Array):
+			foe["route"] = [0, 0, 0, 0]
+		foe["route"][q] = 1
+		R.syncShields(foe)
+		var volley: Dictionary = R.previewVolley(me, guns, foe)
+		var sp: Dictionary = b._shield_path(me, guns, foe, volley)
+		var worst := 0.0
+		var es := 0.0
+		for j in (sp.get("guns", []) as Array).size():
+			var gi := int(sp.guns[j])
+			worst = maxf(worst, absf(float(sp.takes[j]) - float(volley[gi]["shield"])))
+			es += float(volley[gi]["shield"])
+		check(not sp.is_empty() and (sp.guns as Array).size() == guns.size() and es > 0.0 and worst < 1e-9,
+			"R2 shield (rules): on a routed side each gun's walked take equals the rules' volley preview (%d guns, %.2f shield, worst %s)"
+				% [guns.size(), es, str(worst)])
+		check(float(sp.exp) < float(foe["shp"]) - es,
+			"R2 shield (rules): the routed pool ends lower than its shield damage alone says (%.2f, not %.2f)" % [float(sp.exp), float(foe["shp"]) - es])
+		# the SH mark against the routed side's catch (one shot, no pierce, no ion: only the side's limit decides)
+		var g1: Dictionary = (me["weapons"][guns[0]] as Dictionary).duplicate(true)
+		g1.merge({"shots": 1, "pierce": 0.0, "armorPierce": 0.0}, true)
+		g1.erase("ion")
+		if str(g1.get("k", "")) == "lance":
+			g1["k"] = "beam"
+		var catch := int(JSM.jsround(float(foe["shp"]) * float(b._shield_side(foe, q).route_c)))
+		var m_small: Dictionary = b._gun_marks(me, g1, foe, false, q, 1.0)
+		var m_big: Dictionary = b._gun_marks(me, g1, foe, false, q, float(catch) + 4.0)
+		var m_huge: Dictionary = b._gun_marks(me, g1, foe, false, q, float(catch) * 4.0)
+		var plain_ok := float(R._expected_pierce(me, g1)) == 0.0 and float(R.ionVs(me, g1, foe)) <= 1.0 and catch > 8
+		check(plain_ok and m_small.sh == &"stop" and str(m_small.sh_tip).contains("whole")
+			and m_big.sh == &"part" and str(m_big.sh_tip).contains("catches up to %d" % catch)
+			and m_huge.sh == &"full" and str(m_huge.sh_tip).contains("catches only %d" % catch),
+			"R2 marks: the cross only when the struck side catches every hit whole (%s %s / %s %s / %s %s)"
+				% [m_small.sh, m_small.sh_tip, m_big.sh, m_big.sh_tip, m_huge.sh, m_huge.sh_tip])
+	await _frames(2)
+	b.hud.free()
+	b.free()
+	await _frames(1)
+
+
+# the index of a unit's n-th gun that is not flak (-1 when it has fewer)
+static func _gun_at(u: Dictionary, n: int) -> int:
+	var seen := 0
+	for i in (u["weapons"] as Array).size():
+		if str(u["weapons"][i].get("k", "")) != "flak":
+			if seen == n:
+				return i
+			seen += 1
+	return -1
 
 
 # ---------------------------------------------------------------- 3. the pinned card
@@ -683,13 +958,61 @@ func _check_live_battle() -> void:
 	var keys2: Array = foot2.map(func(x): return b.board.key(x.q, x.r))
 	check(foot2.size() == 2 and Battle.ghost_exposure(keys2, [], b._danger_attackers, b._threat_cache).now == b._foot_danger(foot2),
 		"live: a two-hex footprint's exposure matches _foot_danger (%d)" % b._foot_danger(foot2))
+	# Issue 3999 R2 (blocker 3): with the map stale, the reach hatching off, or the worker recomputing the fleet map, the
+	# count, tag and arcs hide, and the spot keeps its screen keep-out (the pinned card's keep_spot) all the same.
+	var hover_keys: Array = b._pose_foot(u, st).map(func(x): return b.board.key(x.q, x.r))
+	var spot_kept := func(label: String) -> void:
+		var marks: Dictionary = b.hud.wave_marks()
+		check(b._ghost_threat.get("keys", []) == hover_keys and not b._ghost_threat.has("now") and not marks.has("tag")
+			and (marks.get("arcs", []) as Array).is_empty() and Rect2(marks.get("ghost_box", Rect2())).has_area()
+			and b.hud.target_card.keep_spot.has_area() and b.hud.target_card.keep_spot.encloses(Rect2(marks.ghost_box)),
+			"live R2: %s: no count, tag or arc, and the spot keeps its keep-out (%s)" % [label, str(b.hud.target_card.keep_spot)])
 	var tv: int = b._threat_version
 	b._threat_version = -1
 	b._overlay()
 	b._wave_marks(vs)
-	check(b._ghost_threat.is_empty() and not b.hud.wave_marks().has("tag"), "live: no tag when the threat map is not in (never a made-up 0)")
+	spot_kept.call("threat map not in")
 	b._threat_version = tv
+	b.danger_on = false
 	b._overlay()
+	b._wave_marks(vs)
+	spot_kept.call("reach hatching off")
+	b.danger_on = true
+	b._overlay()
+	b._wave_marks(vs)
+	check(str(b.hud.wave_marks().get("tag", "")) != "" or want_now == 0, "live R2: the hatching back on brings the tag back")
+	# The worker busy on the fleet map, for real: a running task holds _threat_tid (it ends on its own after 5 s at worst,
+	# so a stray join can only stall). The overlay keeps its last drawing while the worker owns the rules (issue 1433), so
+	# the cached exposure is still in _ghost_threat: the frame's marks must drop its tag and arcs, and keep the keep-out.
+	var release := [false]
+	var hold := WorkerThreadPool.add_task(func() -> void:
+		var t0 := Time.get_ticks_msec()
+		while not release[0] and Time.get_ticks_msec() - t0 < 5000:
+			OS.delay_msec(2))
+	b._threat_tid = hold
+	b._threat_busy = true
+	b._threat_all_busy = true
+	b._wave_marks(vs)
+	var busy_marks: Dictionary = b.hud.wave_marks()
+	var busy_ok: bool = not busy_marks.has("tag") and (busy_marks.get("arcs", []) as Array).is_empty() \
+		and Rect2(busy_marks.get("ghost_box", Rect2())).has_area() and b.hud.target_card.keep_spot.has_area()
+	b._overlay()
+	b._wave_marks(vs)
+	var held: Dictionary = b._ghost_threat.duplicate()
+	busy_marks = b.hud.wave_marks()
+	busy_ok = busy_ok and not busy_marks.has("tag") and (busy_marks.get("arcs", []) as Array).is_empty() \
+		and Rect2(busy_marks.get("ghost_box", Rect2())).has_area() and b.hud.target_card.keep_spot.has_area()
+	var live_while_busy: bool = b._exposure_live()
+	release[0] = true
+	WorkerThreadPool.wait_for_task_completion(hold)
+	b._threat_tid = -1
+	b._threat_busy = false
+	b._threat_all_busy = false
+	check(busy_ok and held.get("keys", []) == hover_keys and not live_while_busy,
+		"live R2: worker busy on the fleet map: the cached tag and arcs hide at once and after an overlay pass, the keep-out stays")
+	b._overlay()
+	b._wave_marks(vs)
+	check(str(b.hud.wave_marks().get("tag", "")) != "" or want_now == 0, "live R2: the worker done, the tag is back")
 
 	# 3. plan the move, then the single-weapon hover
 	b._on_click()
@@ -729,6 +1052,29 @@ func _check_live_battle() -> void:
 		and b.fan_shown.filter(func(f): return bool(f.get("exact", false))).size() == 1,
 		"live: with firing arcs on, the hovered gun's exact sector stays bright and the other %d overview fans dim, never vanish" % (all_fans - 1))
 	b.hud.weapon_hover.emit(-1)
+	# Issue 3999 R2 (blocker 4): with the firing arcs off, hovering a reloading gun's row (its focus stays -1) draws no
+	# fan at all, never the overview fans. Test set-up on the view only (the rules never see it): the hovered gun reloads.
+	var gv: Dictionary = (b.VU[sid]["weapons"] as Array).filter(func(w): return int(w["i"]) == gun)[0]
+	var was_ready: bool = gv["ready"]
+	var was_cd = gv.get("cd", 0)
+	gv["ready"] = false
+	gv["cd"] = 2
+	b.arcs_on = false
+	b._overlay()
+	check(b.fan_shown.is_empty() and not is_instance_valid(b.fan_root), "live R2: firing arcs off, no row hovered: no fans")
+	b.hud.weapon_hover.emit(gun)
+	check(b.fan_focus == -1 and b.fan_shown.is_empty() and not is_instance_valid(b.fan_root),
+		"live R2: firing arcs off, hovering a reloading gun's row draws no fan at all (%s)" % str(b.fan_shown))
+	b.hud.weapon_hover.emit(-1)
+	b.arcs_on = true
+	b._overlay()
+	var overview: Array = b.fan_shown.duplicate()
+	b.hud.weapon_hover.emit(gun)
+	check(b.fan_focus == -1 and b.fan_shown == overview and b.fan_shown.all(func(f): return not bool(f.dim)),
+		"live R2: firing arcs on, a reloading row's hover leaves the %d overview fans as they are" % overview.size())
+	b.hud.weapon_hover.emit(-1)
+	gv["ready"] = was_ready
+	gv["cd"] = was_cd
 	b.arcs_on = arcs_was
 	b._overlay()
 	check(b.plan == plan_before and b.armed == armed_before and b.aims.is_empty(), "live: a weapon-row hover changes no plan, aim or armed gun")
@@ -765,6 +1111,22 @@ func _check_live_battle() -> void:
 			hl += float(wo.hl_take)
 		var want_after := maxf(0.0, roundf(float(info.hp) - hl)) if float(info.hp) - hl >= 1.0 else 0.0
 		check(is_equal_approx(float(fc.hull.after), want_after), "live: the hull forecast is the hull less the guns' expected hull damage (%.0f)" % want_after)
+		# Issue 3999 R2 (blocker 2): the shield end point is the walked pool's, and the walk's per-gun takes are the rules'
+		var sp: Dictionary = info.get("sh_path", {})
+		if float(info.get("shMax", 0)) > 0.0:
+			var rows_by := {}
+			for wo in ready_rows:
+				rows_by[int(wo.i)] = wo
+			var worst := 0.0
+			for j in (sp.get("guns", []) as Array).size():
+				worst = maxf(worst, absf(float(sp.takes[j]) - float((rows_by.get(int(sp.guns[j]), {}) as Dictionary).get("sh_take", INF))))
+			var end := clampf(float(sp.get("exp", -1.0)), 0.0, float(info.shp))
+			var want_sh := 0.0 if end < 1.0 else roundf(end)
+			check(not sp.is_empty() and (sp.guns as Array).size() == ready_rows.size() and worst < 1e-9 and float(fc.sh.after) == want_sh,
+				"live R2: the card's shield end point is the walked pool's (%.2f to %.0f) and each gun's take is the rules' (worst %s)"
+					% [float(sp.get("exp", -1.0)), want_sh, str(worst)])
+		else:
+			print("NOTE: live R2: the s1 foe has no shield pool; the shield walk is checked in the fixture")
 	if not b.aims.is_empty() or b.atk != null:
 		var card: Dictionary = b._card_info()
 		var keeps: bool = rules.canFade(b.api.unit(sid))

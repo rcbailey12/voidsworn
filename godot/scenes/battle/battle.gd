@@ -6341,6 +6341,11 @@ func _fans(id: String, host: Node3D = null) -> void:
 				if not span.is_empty():
 					focus = _hover_gun
 		k += "|h%d|%s|%s" % [focus, "a" if arcs_on else "", str(span)]
+		if focus < 0 and not arcs_on:
+			# Issue 3999 R2: with the arcs off only a hovered row that resolves to a ready, drawable gun shows a fan; a
+			# reloading, offline, fired or flak row (focus stays -1) shows none, never the overview fans.
+			ru = null
+			k = ""
 	if k == fan_key:
 		return
 	fan_key = k
@@ -6947,6 +6952,7 @@ func _overlay() -> void:
 			for h in at.get("foot", [at]):
 				rings[board.key(h.q, h.r)] = TARGET_ON
 	# Issue 3999: hovering a deck weapon row shows that gun's fan (from the ghost when one is planned), arcs on or off.
+	# With the arcs off, _fans draws only when that row resolves to a ready, drawable gun (issue 3999 R2).
 	_fans(sel if ((arcs_on or _hover_gun >= 0) and _usable(u)) else "", ghost if (pst != null and ghost != null and ghost.visible) else null)
 	_enemy_fans(_inspected_enemy() if arcs_on else "")
 	var hk: String = board.key(hover.x, hover.y)
@@ -7148,8 +7154,30 @@ func _hover_state(k: String):
 
 
 var _threat_cache := {}
+var _threat_by := {}              # issue 3999 R2: enemy id -> {hex key: that enemy's own best damage there} (threat_merge)
 var _threat_version := -1
 var _threat_pending_version := -1
+var _threat_all_busy := false     # issue 3999 R2: the running worker task recomputes the fleet map (not only one enemy's)
+
+
+# Issue 3999 R2: the fleet threat map from each enemy's own map, summed in the rules' enemy order exactly as the rules'
+# threat_both sums them (battle_api _threat_map_raw: dmg adds each enemy's best per hex, attackers lists the enemies
+# per hex, n counts them), plus by: each enemy's own map, for the planned spot's lethal test. Pure.
+static func threat_merge(ids: Array, by: Dictionary) -> Dictionary:
+	var dmg := {}
+	var cnt := {}
+	var attackers := {}
+	var own := {}
+	for id in ids:
+		var m: Dictionary = by.get(id, {})
+		own[id] = m
+		for k in m:
+			dmg[k] = float(dmg.get(k, 0.0)) + m[k]
+			if not attackers.has(k):
+				attackers[k] = []
+			attackers[k].append(id)
+			cnt[k] = attackers[k].size()
+	return {"dmg": dmg, "n": cnt, "attackers": attackers, "by": own}
 
 
 # ui3d.js computeThreat: for every enemy ship, every hex it can end its move on and every facing there, the guns that bear
@@ -7228,10 +7256,25 @@ func _threat_request(under_cover := false) -> void:
 	var all := (threat_on or _danger_shown()) and not _threat_current()
 	var one := _one_want() if not _one_current() else ""
 	_threat_one_pending = one
+	_threat_all_busy = all
 	var rules = api
+	# Issue 3999 R2: the fleet map is each enemy's own map (rules threat_map(id), read-only), merged here exactly as
+	# threat_both merges them (threat_merge), so the planned spot's lethal test reads each enemy's own reach. Same cost:
+	# threat_both runs the same per-enemy pass. One pass under the API's lock, as threat_both holds it (the lock is
+	# recursive, so each threat_map re-enters it): no main-thread rules call lands between two enemies.
 	var out := [{}]
 	var tid := WorkerThreadPool.add_task(func() -> void:
-		var r: Dictionary = rules.threat_both() if all else {}
+		var r := {}
+		if all:
+			rules._enter()
+			var foes: Array = []
+			for e in rules.R.alive("enemy"):
+				foes.append(str(e["id"]))
+			var by := {}
+			for fid: String in foes:
+				by[fid] = rules.threat_map(fid)
+			rules._leave(false)
+			r = threat_merge(foes, by)
 		if one != "":
 			r["one"] = rules.threat_map(one)
 		out[0] = r)
@@ -7259,6 +7302,7 @@ func _prepare_opening_threat() -> void:
 		_threat_cache = result["dmg"]
 		_danger = result["n"]
 		_danger_attackers = result["attackers"]
+		_threat_by = result.get("by", {})
 		LoadClock.note("opening_threat_reused", true)
 
 
@@ -7327,11 +7371,51 @@ func _foot_danger(foot: Array) -> int:
 #               the ship stands now (_foot_danger and _danger_at count the same)
 #   ids         those enemies, for the thin threat arcs
 #   lethal      the worst case could end the ship: every gun that reaches lands, the armour cuts it, no shield catches it.
-#               A ceiling (said as "could", never a forecast); it is the smaller of the map's damage over the footprint and
-#               the sum of each enemy's ready guns
-#   lethal_ids  the enemies whose own ceiling could end it alone (only their arcs take the warning)
-# Empty when the counts are off or the map is not in for this rules version: the tag never shows a made-up 0.
+#               A ceiling (said as "could", never a forecast): the sum of each enemy's own ceiling (exposure_lethal)
+#   lethal_ids  the enemies whose own ceiling could end it alone (only their arcs take the warning). Issue 3999 R2: an
+#               enemy's ceiling is its own map's damage over the footprint (threat_merge's by: the guns that bear from
+#               its best end state), at most its ready guns' total; never another enemy's damage, so a gun out of arc
+#               or out of reach can't turn its arc red
+# Issue 3999 R2: the spot's geometry (world, cells, keys, unit) is always there while a spot shows, so the pinned card
+# and the tag keep off the planned hex whatever the threat map is doing. The counts, arcs and words (exposed: now, was,
+# ids, lethal, lethal_ids, text) join only while the reach hatching is on and its map is current for this rules version
+# and not being recomputed (_exposure_live): the tag never shows a made-up or a stale count.
 var _ghost_threat := {}
+
+
+# Issue 3999 R2: may the spot show its exposure now? The hatching is on, its map is for this rules version, and the worker
+# is not recomputing the fleet map (a cached count is about to be replaced: hide it, never show it stale).
+func _exposure_live() -> bool:
+	return _danger_shown() and _threat_current() and not (_threat_busy and _threat_all_busy)
+
+
+# Issue 3999 R2: the spot's lethal test from each enemy's own reach. own: each enemy's own map summed over the footprint
+# keys, at most its ready guns (caps). An enemy with no map of its own (by lacks it) counts for nothing alone and the whole
+# spot falls back to the older ceiling (the map's damage over the footprint, at most every enemy's ready guns). Pure.
+static func exposure_lethal(ids: Array, gkeys: Array, by: Dictionary, caps: Dictionary, raw: float, hp: float, cut: float) -> Dictionary:
+	var own := {}
+	var sum_own := 0.0
+	var sum_caps := 0.0
+	var known := true
+	for id in ids:
+		var cap := float(caps.get(id, 0.0))
+		sum_caps += cap
+		if not by.has(id):
+			known = false
+			own[id] = 0.0
+			continue
+		var m: Dictionary = by[id]
+		var d := 0.0
+		for gk in gkeys:
+			d += float(m.get(gk, 0.0))
+		own[id] = minf(d, cap)
+		sum_own += float(own[id])
+	var total := sum_own if known else minf(sum_caps, raw)
+	var lethal_ids: Array = []
+	for id in ids:
+		if hp > 0.0 and by.has(id) and float(own[id]) * cut >= hp:
+			lethal_ids.append(id)
+	return {"lethal": hp > 0.0 and total * cut >= hp, "lethal_ids": lethal_ids, "own": own, "total": total}
 
 
 static func ghost_exposure(ghost_keys: Array, own_keys: Array, attackers: Dictionary, dmg: Dictionary) -> Dictionary:
@@ -7368,7 +7452,7 @@ func _raw_gun_ceiling(id: String) -> float:
 
 
 func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
-	if st == null or u.is_empty() or board == null or not _danger_shown() or not _threat_current():
+	if st == null or u.is_empty() or board == null or api == null:
 		return {}
 	var foot := _pose_foot(u, st)
 	var gkeys: Array = []
@@ -7378,32 +7462,27 @@ func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
 		gkeys.append(board.key(h.q, h.r))
 		cells.append(board.hex_world(int(h.q), int(h.r), 0.6))
 		world += cells[-1]
+	# the spot's geometry: kept whatever the threat map is doing (issue 3999 R2), so the card and the tag keep off it
+	var gt := {"world": world / float(maxi(1, foot.size())), "cells": cells, "keys": gkeys, "ver": int(api.version),
+		"unit": str(u["id"])}
+	if not _exposure_live():
+		return gt
 	var okeys: Array = []
 	for h in u.get("foot", [u]):
 		okeys.append(board.key(h.q, h.r))
 	var ex := ghost_exposure(gkeys, okeys, _danger_attackers, _threat_cache)
 	var ru = api.unit(str(u["id"]))
 	var cut := 1.0 - clampf(float(_z0(ru.get("armor"))) if ru != null else 0.0, 0.0, 1.0)
-	var hp := float(u.get("hp", 0))
 	var caps := {}
-	var sum := 0.0
 	for id in ex.ids:
 		caps[id] = _raw_gun_ceiling(id)
-		sum += float(caps[id])
-	var total := minf(sum, float(ex.raw))
-	var lethal_ids: Array = []
-	for id in ex.ids:
-		if hp > 0.0 and minf(float(caps[id]), total) * cut >= hp:
-			lethal_ids.append(id)
-	ex["lethal"] = hp > 0.0 and total * cut >= hp
-	ex["lethal_ids"] = lethal_ids
-	ex["world"] = world / float(maxi(1, foot.size()))
-	ex["cells"] = cells
-	ex["keys"] = gkeys
-	ex["text"] = exposure_text(int(ex.now), int(ex.was))
-	ex["ver"] = int(api.version)
-	ex["unit"] = str(u["id"])
-	return ex
+	var le := exposure_lethal(ex.ids, gkeys, _threat_by, caps, float(ex.raw), float(u.get("hp", 0)), cut)
+	gt.merge(ex)
+	gt["lethal"] = le.lethal
+	gt["lethal_ids"] = le.lethal_ids
+	gt["text"] = exposure_text(int(ex.now), int(ex.was))
+	gt["exposed"] = true
+	return gt
 
 
 var _threat_busy := false
@@ -7476,9 +7555,10 @@ func _threat_done() -> void:
 		_threat_cache = _threat_next["dmg"]
 		_danger = _threat_next["n"]
 		_danger_attackers = _threat_next["attackers"]
+		_threat_by = _threat_next.get("by", {})
 		if not _opening_threat_key.is_empty() and _threat_version == _opening_threat_ver:
 			_stage_opening_threat = {"key": _opening_threat_key,
-				"result": {"dmg": _threat_cache, "n": _danger, "attackers": _danger_attackers}}
+				"result": {"dmg": _threat_cache, "n": _danger, "attackers": _danger_attackers, "by": _threat_by}}
 	if _threat_next.has("one"):
 		_threat_one = _threat_next["one"]
 		_threat_one_for = _threat_one_pending
@@ -9084,7 +9164,7 @@ func _tip() -> String:
 		if rl != "":
 			t += "\n" + rl
 		# Issue 3999 (R177): the keys as verbs, the click's real effect first (a first click plans, the second commits).
-		t += "\n[color=#7c8674]%s[/color]" % ("Click or Enter: Confirm · Q/E: Face · Esc: Clear" if hk == plan_k else "Click: Move · Q/E: Face")
+		t += "\n[color=#7c8674]%s[/color]" % ("Click or Enter: Confirm · Q/E: Face · Esc: Clear" if hk == plan_k else "Click: Plan move · Q/E: Face")
 		return t
 	var rest := _hex_tip(hk, s)
 	var relay := _relay_line(hover.x, hover.y)
@@ -10847,12 +10927,15 @@ func _wave_marks(vs: Vector2) -> void:
 	var m := {}
 	if cine_saved.is_empty() and not bot and not ended and api != null and cam != null:
 		var gt := _ghost_threat
-		if not gt.is_empty() and int(gt.get("ver", -1)) == int(api.version) and api.phase == "player" and str(gt.get("unit", "")) == sel:
+		if not gt.is_empty() and api.phase == "player" and str(gt.get("unit", "")) == sel:
 			var gp := _screen_at(gt.world)
 			if gp.is_finite():
 				m["ghost"] = gp
-				# Issue 3999 (hybrid, from Arm B): the spot's screen keep-out, so the pinned card and the tag stay off it
+				# Issue 3999 (hybrid, from Arm B): the spot's screen keep-out, so the pinned card and the tag stay off it.
+				# Issue 3999 R2: drawn from the spot's own geometry, with the reach hatching off or its map stale too.
 				m["ghost_box"] = _spot_screen_box(gt.get("cells", []), gp)
+			# the counts, tag and arcs only while that exposure is live for this rules version (never stale or made up)
+			if gp.is_finite() and bool(gt.get("exposed", false)) and int(gt.get("ver", -1)) == int(api.version) and _exposure_live():
 				if int(gt.now) > 0 or int(gt.was) > 0:
 					m["tag"] = str(gt.text)
 					m["lethal"] = bool(gt.lethal)
@@ -11409,7 +11492,7 @@ func _target_info(tid_override := "") -> Dictionary:
 			lo = mini(lo, w_hit)
 			per_gun.append([str(vw["name"]), w_hit])
 			var why_txt := str(api.R.hitWhyText(gsrc, rw, foe, float(w_hit)))
-			var gm := _gun_marks(gsrc, rw, foe, bool(p.get("rear", false)))
+			var gm := _gun_marks(gsrc, rw, foe, bool(p.get("rear", false)), int(p.get("quad", -1)), float(p.get("dmgMult", 0.0)))
 			weapon_odds.append({
 				"i": int(i),
 				"name": str(vw["name"]),
@@ -11508,7 +11591,8 @@ func _target_info(tid_override := "") -> Dictionary:
 		"bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,
 		"gun_index": best_index, "gun": gun, "kind": kind,
 		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": _called_info(tid),
-		"returns": _returns_fire(foe, ru, shot)}
+		"returns": _returns_fire(foe, ru, shot),
+		"sh_path": _shield_path(gsrc, set, foe, volley)}   # issue 3999 R2: the pool's end, routing drain included
 
 
 # Issue 3999: how one gun does against this target's shield and against its armour, as the H6-B card's shape marks
@@ -11517,25 +11601,163 @@ func _target_info(tid_override := "") -> Dictionary:
 #              part: some passes (any pierce, or ion); stop: the pool catches the hull damage until it is down.
 #   vs armour  the plate's cut from a hull hit, halved from the rear: full under 10%, part under 25%, stop from 25%.
 # Read-only rules reads (the same ones the volley preview makes).
-func _gun_marks(src, w: Dictionary, foe, rear: bool) -> Dictionary:
+#   Issue 3999 R2: a side catches at most round(pool x its coverage) of each hit (coverage at most 95%, rules
+#   _estimate_gun), so a gun whose hits outgrow that catch passes the rest with no pierce or ion: the cross (stopped) is
+#   only for a gun whose every shot the struck side catches whole; past half passing it is full, else part.
+# quad and per (the struck side and one shot's damage, from the volley preview) give the side's limit; without them the
+# marks read pierce and ion alone.
+func _gun_marks(src, w: Dictionary, foe, rear: bool, quad := -1, per := 0.0) -> Dictionary:
 	var out := {}
 	var pierce := clampf(float(api.R._expected_pierce(src, w)), 0.0, 1.0)
 	var ion := float(api.R.ionVs(src, w, foe))
-	if float(_z0(foe.get("shp"))) <= 0.0:
+	var shp := float(_z0(foe.get("shp")))
+	var lim := _side_limit(foe, quad, per, pierce, ion, int(w.get("shots", 1))) if shp > 0.0 else {}
+	var passed := float(lim.get("passed", 0.0))
+	if shp <= 0.0:
 		out["sh"] = &"full"
 		out["sh_tip"] = "no shield up."
 	elif pierce >= 0.5 or ion >= 2.0:
 		out["sh"] = &"full"
 		out["sh_tip"] = ("%d%% passes it." % roundi(pierce * 100.0)) if pierce >= 0.5 else ("ion, x%.1f against it." % ion)
+	elif passed >= 0.5:
+		out["sh"] = &"full"
+		out["sh_tip"] = "the %s side catches only %d of each %s hit." % [lim.side, int(lim.catch), _pts(per)]
 	elif pierce > 0.0 or ion > 1.0:
 		out["sh"] = &"part"
 		out["sh_tip"] = ("%d%% passes it." % roundi(pierce * 100.0)) if pierce > 0.0 else ("ion, x%.1f against it." % ion)
+	elif passed > 0.001:
+		out["sh"] = &"part"
+		out["sh_tip"] = "the %s side catches up to %d of each %s hit." % [lim.side, int(lim.catch), _pts(per)]
+	elif not lim.is_empty():
+		out["sh"] = &"stop"
+		out["sh_tip"] = "the %s side catches each %s hit whole while the pool holds." % [lim.side, _pts(per)]
 	else:
 		out["sh"] = &"stop"
 		out["sh_tip"] = "the pool catches it until it is down."
 	var a := clampf(float(api.R.hitArmor(src, w, foe)) * (0.5 if rear else 1.0), 0.0, 1.0)
 	out["arm"] = &"full" if a < 0.10 else (&"part" if a < 0.25 else &"stop")
 	out["arm_tip"] = "cuts %d%% of each hull hit%s." % [roundi(a * 100.0), " (rear: halved)" if rear else ""]
+	return out
+
+
+static func _pts(x: float) -> String:
+	return ("%d-point" % roundi(x)) if absf(x - roundf(x)) < 0.05 else ("%.1f-point" % x)
+
+
+const SIDE_WORD := ["prow", "starboard", "rear", "port"]
+
+
+# Issue 3999 R2: one shield side as the rules' volley estimate reads it (read-only): its coverage before and after
+# routing (capped at SHIELD_COV_MAX) and whether power is already routed to it. {} when the target has no shield pool.
+func _shield_side(foe, quad: int) -> Dictionary:
+	var R = api.R
+	if foe == null or quad < 0 or quad > 3 or not (float(_z0(foe.get("shMax"))) > 0.0) or R.jt(foe.get("isSq")):
+		return {}
+	var cov: Array = foe["cov"] if R.jt(foe.get("cov")) else R.shieldCov(foe["fac"], foe["cls"])
+	var route = foe.get("route")
+	var cmax := float(R.TB.SHIELD_COV_MAX)
+	return {"base_c": minf(cmax, float(cov[quad])), "route_c": minf(cmax, float(cov[quad]) + float(R.TB.SHIELD_ROUTE_BOOST)),
+		"routed": R.jt(route) and R.jt(route[quad]), "loss": float(R.TB.SHIELD_ROUTE_LOSS)}
+
+
+# Issue 3999 R2: how much of one gun's damage the struck side lets through when every shot of it lands on the pool as it
+# stands (shield_walk, this gun alone): passed (0 to 1), the side's catch on the first hit and its name. {} unknown.
+func _side_limit(foe, quad: int, per: float, pierce: float, ion: float, shots: int) -> Dictionary:
+	var sd := _shield_side(foe, quad)
+	if sd.is_empty() or per <= 0.0 or ion <= 0.0:
+		return {}
+	var n := maxi(1, shots)
+	var shp := float(_z0(foe.get("shp")))
+	var walk := shield_walk(shp, float(sd.loss), [{"hit": 100.0, "per": per, "pierce": pierce, "ion": ion, "n": n,
+		"base_c": sd.base_c, "route_c": sd.route_c, "routed": sd.routed}])
+	var caught := float(walk.takes[0]) / ion
+	return {"passed": clampf(1.0 - caught / (per * float(n)), 0.0, 1.0),
+		"catch": int(JSM.jsround(shp * (float(sd.route_c) if bool(sd.routed) else float(sd.base_c)))), "side": SIDE_WORD[quad]}
+
+
+# Issue 3999 R2: the target's shield pool through a volley, walked as the rules' own volley estimate walks it (rules.gd
+# _estimate_gun: read here, never called). A state is (pool left, struck side routed yet) with its chance; each shot hits
+# (its odds) or misses. A hit catches min(its damage less pierce, round(pool x the side's coverage) / ion), the coverage
+# SHIELD_ROUTE_BOOST higher once the side is routed (both capped at SHIELD_COV_MAX); it drains that catch x ion from the
+# pool, and SHIELD_ROUTE_LOSS more when the side was already routed; a pool under 1 is empty, and a hit that leaves some
+# pool routes the side. shots: per gun in firing order, {hit (0 to 100), per (one shot's damage), pierce, ion, n (shots),
+# base_c, route_c, routed (power routed to the side before the volley)}. Returns
+#   exp    the pool's expected end point
+#   all    the pool's end point if every shot lands (the POSSIBLE test)
+#   p0     the chance the pool ends empty
+#   takes  each gun's expected shield damage, as the rules' volley preview reports it (its "shield")
+# Pure. JSM.jsround is the rules' rounding; the Vector2 keys round as the rules' keys do.
+static func shield_walk(pool0: float, loss: float, shots: Array) -> Dictionary:
+	var states := {Vector2(pool0, 0.0): 1.0}
+	var all_key := Vector2(pool0, 0.0)
+	var takes: Array = []
+	for s: Dictionary in shots:
+		var odds := float(s.hit) / 100.0
+		var take := 0.0
+		for _n in int(s.n):
+			var next := {}
+			for key: Vector2 in states:
+				var p: float = states[key]
+				var step := _shield_step(key, s, loss)
+				if odds > 0.0:
+					take += p * odds * float(step[0]) * float(s.ion)
+					next[step[1]] = float(next.get(step[1], 0.0)) + p * odds
+				if odds < 1.0:
+					var mk := Vector2(float(JSM.jsround(float(key.x))), key.y)
+					next[mk] = float(next.get(mk, 0.0)) + p * (1.0 - odds)
+			states = next
+			all_key = _shield_step(all_key, s, loss)[1]
+		takes.append(take)
+	var expect := 0.0
+	var p0 := 0.0
+	for key: Vector2 in states:
+		expect += float(states[key]) * key.x
+		if key.x <= 0.0:
+			p0 += float(states[key])
+	return {"exp": expect, "all": all_key.x, "p0": p0, "takes": takes}
+
+
+# One landed shot on one state: [what the shield catches, the state after]. The hit branch of rules.gd _estimate_gun.
+static func _shield_step(key: Vector2, s: Dictionary, loss: float) -> Array:
+	var routed: bool = bool(s.routed) or key.y > 0.0
+	var c: float = float(s.route_c) if routed else float(s.base_c)
+	var ion := float(s.ion)
+	var absorbed := minf(float(s.per) * (1.0 - float(s.pierce)), float(JSM.jsround(float(key.x) * c)) / ion)
+	var pool := float(key.x)
+	var r := key.y
+	if absorbed > 0.0:
+		pool = maxf(0.0, float(key.x) - absorbed * ion * ((1.0 + loss) if routed else 1.0))
+		if pool < 1.0:
+			pool = 0.0
+		if pool > 0.0:
+			r = 1.0
+	return [absorbed, Vector2(float(JSM.jsround(pool)), r)]
+
+
+# Issue 3999 R2: the shown volley's shield path for the pinned card (target_card.gd forecast_for): shield_walk over the
+# guns in firing order, each gun's odds and one shot's damage as the volley preview gave them (torpedo warheads, called
+# aim and earlier picks included), pierce and ion as the rules read them. {} without a shield pool or a bearing gun.
+func _shield_path(src, guns: Array, foe, volley: Dictionary) -> Dictionary:
+	var shots: Array = []
+	var order: Array = []
+	var sd := {}
+	for i in guns:
+		if not volley.has(i):
+			continue
+		var p: Dictionary = volley[i]
+		sd = _shield_side(foe, int(p.get("quad", -1)))
+		if sd.is_empty():
+			return {}
+		order.append(int(i))
+		var w: Dictionary = src["weapons"][i]
+		shots.append({"hit": float(p.get("hit", 0.0)), "per": float(p.get("dmgMult", 0.0)),
+			"pierce": float(api.R._expected_pierce(src, w)), "ion": float(api.R.ionVs(src, w, foe)), "n": int(w["shots"]),
+			"base_c": sd.base_c, "route_c": sd.route_c, "routed": sd.routed})
+	if shots.is_empty():
+		return {}
+	var out := shield_walk(float(_z0(foe.get("shp"))), float(sd.loss), shots)
+	out["loss"] = float(sd.loss)
+	out["guns"] = order   # takes[j] is gun order[j]'s
 	return out
 
 
