@@ -211,6 +211,8 @@ jobs:
       MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
     outputs:
       tree: ${{ steps.pack.outputs.tree }}
+      # Read only by the issue 3975 shadow, to label its baseline as a cold miss or an exact hit.
+      cache_hit: ${{ steps.assets.outputs.cache-hit }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -659,6 +661,97 @@ jobs:
           { echo "### A16 death seam on the $src"; echo '```'; grep -E '^DEATH_SEAM (ship|fixture|stale|machines|inside|failures)' "$RUNNER_TEMP/death_seam.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if grep -q 'SCRIPT ERROR' "$RUNNER_TEMP/death_seam.log"; then echo "SCRIPT ERROR lines above"; exit 1; fi
           exit $code
+  # Issue 3975 (Phase 1A, Ryan Dec 14 2026): a NON-REQUIRED one-week shadow of two Godot import cache strategies on the
+  # merged tree Prepare Godot just validated. It gates nothing: continue-on-error, absent from All checks' needs, never
+  # uploads ci-prepared-godot or writes ci-godot-tree, and only main saves its seed caches (branches read them).
+  # The two arms run in parallel beside the game checks so the shadow does not hold the run open (Board on PR 3980).
+  # Winner: import-inputs key with a prefix fallback. Loser: HEAD:godot key plus one restore-keys line, in its own
+  # namespace so Prepare Godot's same-run save cannot fake an exact hit. Delete this one job to end the experiment.
+  godot-import-shadow:
+    name: Godot import cache shadow, ${{ matrix.arm }} (not required)
+    needs: [changes, prepare, godot-prepare]
+    if: needs.changes.outputs.run_godot_prepare == 'true' && needs.prepare.result == 'success' && needs.godot-prepare.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [winner, loser]
+    env:
+      MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
+      SHADOW_ARM: ${{ matrix.arm }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}
+      - name: Check the source archive
+        id: source_archive
+        env:
+          CI_SOURCE_MODE: soft
+        run: |
+          eval "$CI_SOURCE_CHECK"
+      - if: steps.source_archive.outputs.ok != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-source
+          path: ${{ runner.temp }}
+      - name: Use the merged tree for the shadow
+        run: |
+          eval "$CI_SOURCE_CHECK"
+          tar -xf "$RUNNER_TEMP/ci-source.tar"
+          rm -f "$RUNNER_TEMP/ci-source.tar"
+          git checkout-index --all --index
+          test "$(git rev-parse 'HEAD^{tree}')" = "$MERGED_TREE"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-prepared-godot
+          path: ${{ runner.temp }}/shadow-baseline
+      - name: Unpack Prepare Godot's import as the baseline
+        run: |
+          b="$RUNNER_TEMP/shadow-baseline"
+          test "$(cat "$b/ci-godot-tree")" = "$MERGED_TREE"
+          mkdir "$b/tree"
+          tar --force-local -xf "$b/ci-import.tar" -C "$b/tree"
+          rm -f "$b/ci-import.tar"
+          test -d "$b/tree/godot/.godot/imported"
+          chmod +x "$b/ci-godot-bin/godot"
+          echo "GODOT=$b/ci-godot-bin/godot" >> "$GITHUB_ENV"
+          echo "SHADOW_BASELINE=$b/tree" >> "$GITHUB_ENV"
+      - name: Hash this arm's cache key
+        id: keys
+        run: sh tools/ci/import_shadow.sh keys "$SHADOW_ARM"
+      - name: Start the arm clock
+        run: echo "SHADOW_CLOCK=$(date +%s)" >> "$GITHUB_ENV"
+      # Winner: winner_key with winner_prefix. Loser: loser_key with the single engine-scoped loser_prefix line.
+      - name: Restore this arm's cache (exact key, one prefix restore-keys line)
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/shadow-${{ matrix.arm }}.tar
+          key: ${{ steps.keys.outputs.key }}
+          restore-keys: ${{ steps.keys.outputs.prefix }}
+      - name: Run the arm (import, load_all, imported-bytes parity)
+        id: arm
+        continue-on-error: true
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.cache.outputs.cache-matched-key }}
+          SHADOW_PACK: ${{ github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && '1' || '0' }}
+        run: sh tools/ci/import_shadow.sh arm "$SHADOW_ARM" "$RUNNER_TEMP/shadow-$SHADOW_ARM.tar" "$CACHE_HIT" "$MATCHED_KEY"
+      - name: Seed this arm's cache (main only)
+        if: github.ref == 'refs/heads/main' && steps.arm.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/shadow-${{ matrix.arm }}.tar
+          key: ${{ steps.keys.outputs.key }}
+      - name: Shadow summary table
+        if: ${{ !cancelled() }}
+        env:
+          BASELINE_CACHE_HIT: ${{ needs.godot-prepare.outputs.cache_hit }}
+        run: node tools/ci/import_shadow.js summary "$SHADOW_ARM"
   # One mark for eligible runs. An absent or failed plan never excuses a job.
   all-checks:
     name: All checks
