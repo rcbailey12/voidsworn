@@ -54,6 +54,7 @@ const REFIT_ROUND := "plasma_orb.glb"
 var failures := 0
 var scratch := ""   # this run's own folder (_own_dir), the cache's directory for parts 1 to 3
 var scratch_dirs: Array[String] = []   # every folder this run made, outermost first (_release_scratch)
+var scratch_files := {}   # path -> true: every file this run created inside its scratch folders
 
 
 func _init() -> void:
@@ -121,6 +122,7 @@ func _prep(ids: Array, hulls: Array = HULLS) -> Array:
 		out[id] = _canon(pieces if pieces is Array else [], DEATH._cut_mats(job) if job.has("surfs") else [])
 		disk[id] = job.get("disk_cut")
 	var state: int = fx.rng.state
+	_note_cache_files()
 	_end(b)
 	return [state, out, disk]
 
@@ -140,6 +142,7 @@ func _hand_cut(damaged: bool, refresh: bool) -> Dictionary:
 	while not DEATH.finish_precompute(fx, s) and Time.get_ticks_msec() - t0 < 60000:
 		await process_frame
 	out["disk_cut"] = (s.get_meta("cut_job", {}) as Dictionary).get("disk_cut")
+	_note_cache_files()
 	_end(b)
 	return out
 
@@ -197,14 +200,15 @@ func _surface_with(payload: Dictionary, slot: int) -> Array:
 func _listing() -> Dictionary:
 	var out := {}
 	for path in CACHE.entries():
+		_own_file(path)
 		out[path] = [FileAccess.get_size(path), FileAccess.get_modified_time(path), FileAccess.get_sha256(path)]
 	return out
 
 
-# Astra R1 on issue 3990: the scratch folders are this run's own. _own_dir makes one fresh (never one already there, a
-# file or a link) and notes it; it returns "" when it cannot, and the caller skips that part. _release_scratch then
-# removes only the plain files in the folders this run made (it never follows or removes a link), and those folders,
-# innermost first: a folder is removed only when empty, so one something else wrote into stays.
+# Astra R1 & R2 on issue 3990: the scratch folders and files are this run's own. _own_dir makes a fresh folder (never
+# one already there, a file or a link) and notes it; _own_file records every file this run writes. _release_scratch then
+# removes only tracked non-link files and attempts empty-only removal on tracked folders innermost first, so any
+# unrelated file (and its parent folder) survives cleanup.
 func _own_dir(path: String) -> String:
 	if path.is_empty() or DirAccess.dir_exists_absolute(path) or FileAccess.file_exists(path) or _is_link(path):
 		return ""
@@ -214,27 +218,48 @@ func _own_dir(path: String) -> String:
 	return path
 
 
+func _own_file(path: String) -> void:
+	if not path.is_empty():
+		scratch_files[path] = true
+
+
+func _note_cache_files() -> void:
+	for path in CACHE.entries():
+		_own_file(path)
+
+
 func _is_link(path: String) -> bool:
 	var parent := DirAccess.open(path.get_base_dir())
 	return parent != null and parent.is_link(path.get_file())
 
 
 func _release_scratch() -> void:
+	var kept_files := {}
+	for fpath in scratch_files.keys():
+		var path := str(fpath)
+		if _is_link(path):
+			kept_files[path] = true
+			continue
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+			if FileAccess.file_exists(path):
+				kept_files[path] = true
+	scratch_files = kept_files
+	var kept_dirs: Array[String] = []
 	for i in range(scratch_dirs.size() - 1, -1, -1):
 		var path: String = scratch_dirs[i]
 		if _is_link(path):
+			kept_dirs.push_front(path)
 			continue
-		var dir := DirAccess.open(path)
-		if dir == null:
-			continue
-		for name in dir.get_files():
-			if not dir.is_link(name):
-				DirAccess.remove_absolute(path.path_join(name))
-		DirAccess.remove_absolute(path)
-	scratch_dirs.clear()
+		if DirAccess.dir_exists_absolute(path):
+			DirAccess.remove_absolute(path)
+			if DirAccess.dir_exists_absolute(path):
+				kept_dirs.push_front(path)
+	scratch_dirs = kept_dirs
 
 
 func _rewrite(path: String, bytes: PackedByteArray) -> void:
+	_own_file(path)
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_buffer(bytes)
 	f.close()
@@ -657,6 +682,7 @@ func _disk_parts() -> void:
 	_rewrite(CACHE.directory.path_join(names[0] + ".bin.123.tmp"), blob)
 	for i in 3:
 		_check(CACHE.write(names[i], blob), "cap entry %d written" % i)
+		_own_file(CACHE.path_for(names[i]))
 		if i < 2:
 			OS.delay_msec(1100)   # modified times count whole seconds
 	var left := CACHE.entries()
@@ -667,6 +693,7 @@ func _disk_parts() -> void:
 	CACHE.cache_limit = 10
 	_check(CACHE.write(names[0], blob) and CACHE.entries() == PackedStringArray([CACHE.path_for(names[0])]),
 		"an entry larger than the whole cap still keeps itself and evicts the rest")
+	_own_file(CACHE.path_for(names[0]))
 	CACHE.cache_limit = CACHE.MAX_CACHE_BYTES
 	CACHE.file_limit = 512
 	_check(not CACHE.write(names[1], blob) and not FileAccess.file_exists(CACHE.path_for(names[1])), "an entry over the per-file cap is never written")
@@ -1071,6 +1098,21 @@ func _run() -> void:
 	await _disk_parts()
 	_code_list()
 	await _stage_parts()
+	if not scratch.is_empty():
+		var sent_dir := _own_dir(scratch.path_join("sentinel"))
+		var owned_path := sent_dir.path_join("owned.bin")
+		var sentinel_path := sent_dir.path_join("unrelated_sentinel.txt")
+		_check(not sent_dir.is_empty(), "sentinel cleanup check claims its own folder")
+		if not sent_dir.is_empty():
+			_rewrite(owned_path, PackedByteArray([1, 2, 3, 4]))
+			var sf := FileAccess.open(sentinel_path, FileAccess.WRITE)
+			sf.store_string("keep")
+			sf.close()
+			_release_scratch()
+			_check(not FileAccess.file_exists(owned_path), "cleanup removes tracked files created by this run")
+			_check(FileAccess.file_exists(sentinel_path) and DirAccess.dir_exists_absolute(sent_dir),
+				"cleanup preserves unrelated files and their folder")
+			_own_file(sentinel_path)
 	_release_scratch()
 	if not scratch.is_empty():
 		_check(not DirAccess.dir_exists_absolute(scratch), "the run removes its own scratch folder and nothing else")
