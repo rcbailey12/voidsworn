@@ -122,7 +122,7 @@ func _prep(ids: Array, hulls: Array = HULLS) -> Array:
 		out[id] = _canon(pieces if pieces is Array else [], DEATH._cut_mats(job) if job.has("surfs") else [])
 		disk[id] = job.get("disk_cut")
 	var state: int = fx.rng.state
-	_note_cache_files()
+	_own_session_cuts()
 	_end(b)
 	return [state, out, disk]
 
@@ -142,7 +142,7 @@ func _hand_cut(damaged: bool, refresh: bool) -> Dictionary:
 	while not DEATH.finish_precompute(fx, s) and Time.get_ticks_msec() - t0 < 60000:
 		await process_frame
 	out["disk_cut"] = (s.get_meta("cut_job", {}) as Dictionary).get("disk_cut")
-	_note_cache_files()
+	_own_session_cuts()
 	_end(b)
 	return out
 
@@ -200,15 +200,15 @@ func _surface_with(payload: Dictionary, slot: int) -> Array:
 func _listing() -> Dictionary:
 	var out := {}
 	for path in CACHE.entries():
-		_own_file(path)
 		out[path] = [FileAccess.get_size(path), FileAccess.get_modified_time(path), FileAccess.get_sha256(path)]
 	return out
 
 
-# Astra R1 & R2 on issue 3990: the scratch folders and files are this run's own. _own_dir makes a fresh folder (never
-# one already there, a file or a link) and notes it; _own_file records every file this run writes. _release_scratch then
-# removes only tracked non-link files and attempts empty-only removal on tracked folders innermost first, so any
-# unrelated file (and its parent folder) survives cleanup.
+# Astra R1-R3 on issue 3990: the scratch folders and files are this run's own. _own_dir makes a fresh folder (never
+# one already there, a file or a link) and notes it; _own_file records only paths actually written by this run (never
+# adopting arbitrary files returned by directory or CACHE.entries() scans). _release_scratch then removes only tracked
+# non-link files and attempts empty-only removal on tracked folders innermost first, so any unrelated file (even a
+# cache-shaped .bin file) and its parent folder survive cleanup.
 func _own_dir(path: String) -> String:
 	if path.is_empty() or DirAccess.dir_exists_absolute(path) or FileAccess.file_exists(path) or _is_link(path):
 		return ""
@@ -223,9 +223,12 @@ func _own_file(path: String) -> void:
 		scratch_files[path] = true
 
 
-func _note_cache_files() -> void:
-	for path in CACHE.entries():
-		_own_file(path)
+func _own_session_cuts() -> void:
+	for bucket in DEATH._session_cuts:
+		for e: Dictionary in DEATH._session_cuts[bucket]:
+			var dk: String = CACHE.key_for(DEATH.disk_inputs(e["key"]))
+			if not dk.is_empty():
+				_own_file(CACHE.path_for(dk))
 
 
 func _is_link(path: String) -> bool:
@@ -1100,19 +1103,27 @@ func _run() -> void:
 	await _stage_parts()
 	if not scratch.is_empty():
 		var sent_dir := _own_dir(scratch.path_join("sentinel"))
-		var owned_path := sent_dir.path_join("owned.bin")
-		var sentinel_path := sent_dir.path_join("unrelated_sentinel.txt")
 		_check(not sent_dir.is_empty(), "sentinel cleanup check claims its own folder")
 		if not sent_dir.is_empty():
-			_rewrite(owned_path, PackedByteArray([1, 2, 3, 4]))
-			var sf := FileAccess.open(sentinel_path, FileAccess.WRITE)
-			sf.store_string("keep")
+			CACHE.directory = sent_dir
+			var owned_key := CACHE.key_for({"owned_sentinel": 1})
+			var owned_path := CACHE.path_for(owned_key)
+			var unrelated_key := CACHE.key_for({"unrelated_bin_sentinel": 1})
+			var sentinel_bin := CACHE.path_for(unrelated_key)
+			var sf := FileAccess.open(sentinel_bin, FileAccess.WRITE)
+			sf.store_buffer(PackedByteArray([9, 8, 7, 6]))
 			sf.close()
+			_check(CACHE.write(owned_key, PackedByteArray([1, 2, 3, 4])), "owned cache entry written for cleanup check")
+			_own_file(owned_path)
+			var listed := _listing()
+			_check(listed.has(sentinel_bin) and listed.has(owned_path),
+				"cache enumeration sees both the owned entry and the unrelated cache-shaped sentinel")
+			CACHE.directory = CACHE.DIRECTORY
 			_release_scratch()
-			_check(not FileAccess.file_exists(owned_path), "cleanup removes tracked files created by this run")
-			_check(FileAccess.file_exists(sentinel_path) and DirAccess.dir_exists_absolute(sent_dir),
-				"cleanup preserves unrelated files and their folder")
-			_own_file(sentinel_path)
+			_check(not FileAccess.file_exists(owned_path), "cleanup removes tracked cache entries written by this run")
+			_check(FileAccess.file_exists(sentinel_bin) and DirAccess.dir_exists_absolute(sent_dir),
+				"cleanup preserves an unrelated cache-shaped .bin sentinel seen during enumeration")
+			_own_file(sentinel_bin)
 	_release_scratch()
 	if not scratch.is_empty():
 		_check(not DirAccess.dir_exists_absolute(scratch), "the run removes its own scratch folder and nothing else")
