@@ -84,7 +84,7 @@ func _check_rest() -> void:
 	var side: Control = yard.find_child("CompareTracks", true, false)
 	check(side != null, "the bench carries the compare tracks")
 	if side == null: return
-	var keys := side.get_children().map(func(c): return str(c.get_meta("yard_track", "")))
+	var keys := side.get_children().filter(func(c): return c.has_meta("yard_track")).map(func(c): return str(c.get_meta("yard_track")))
 	check(keys == ["hull", "shield", "volley", "speed"], "four aligned tracks: Hull, Shield, Volley, Speed: " + str(keys))
 	check(yard._tracks.keys().all(func(k): return yard._tracks[k]["col"].get_meta("track_state") == "rest"), "every track rests with no preview")
 	check(side.find_children("*", "Panel", true, false).is_empty() and side.find_children("*", "PanelContainer", true, false).is_empty(),
@@ -93,7 +93,10 @@ func _check_rest() -> void:
 	var ro: Dictionary = yard._cp_view.get_meta("readout")
 	check(ro["now"].text == "%s/%s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())], "the CP cells read the fleet's points against the limit")
 	check(yard._cp_view.find_children("*", "HBoxContainer", true, false).size() >= 1, "the CP cells are the kit's level gauge")
-	check(not yard._funds_row.visible and not yard._strip_warn.visible, "no funds line and no warning without a preview")
+	check(yard._funds_row.visible and yard._funds_row.get_meta("funds_state", "rest") == "rest" and not yard._funds["was"].visible
+		and yard._funds["now"].text == C.numstr(C.RUN["credits"]) and not yard._strip_warn.visible, "at rest the bench shows today's funds and no warning")
+	var slot: Control = yard.find_child("ConsequenceSlot", true, false)
+	check(slot != null and slot.get_parent() == yard.find_child("CompareTracks", true, false), "the funds and warning share one kept slot under the tracks")
 
 
 # ---------------------------------------------------------------- R177: moved words live on hovers, nothing deleted
@@ -166,13 +169,14 @@ func _check_hull_compare() -> void:
 	# The strip: one more hull's CP lit, the funds left, no warning (affordable, inside the limit).
 	var cp_after := C.fleetCP() + float(C.HULLS["warden"]["cp"])
 	check(is_equal_approx(float(yard._cp_view.get_meta("after", -1.0)), cp_after), "the CP cells project the new hull's points")
-	check(yard._funds_row.visible and yard._funds["was"].text == C.numstr(C.RUN["credits"])
+	check(yard._funds_row.visible and yard._funds["was"].visible and yard._funds["was"].text == C.numstr(C.RUN["credits"])
 		and yard._funds["now"].text == C.numstr(float(C.RUN["credits"]) - float(anchored["price"])), "the funds line reads was to left")
 	check(not yard._strip_warn.visible, "no warning for an affordable hull inside the CP limit")
 	check(yard._inspected == buy, "the inspected offer wears the bright steel rim")
 	check(_snapshot() == before, "the hull compare preview is read-only")
 	_unhover(buy)
-	check(yard._inspected == null and not yard.diagram.has_proposal() and not yard._funds_row.visible, "leaving the offer puts the bench back")
+	check(yard._inspected == null and not yard.diagram.has_proposal() and not yard._funds["was"].visible
+		and yard._funds_row.get_meta("funds_state") == "rest", "leaving the offer puts the bench back")
 
 
 # ---------------------------------------------------------------- C Compare: key and key hint
@@ -270,7 +274,7 @@ func _check_refit_arc() -> void:
 	var slots: Control = yard._slot_view
 	check(slots != null and is_equal_approx(float(slots.get_meta("after", -1.0)), 1.0)
 		and slots.get_meta("readout")["now"].text == "1/%d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells project the slot it takes")
-	check(not yard._funds_row.visible and not yard._strip_warn.visible, "a free fit from the hold shows no funds line")
+	check(not yard._funds["was"].visible and not yard._strip_warn.visible, "a free fit from the hold spends nothing, so the funds stay at rest")
 	check(_snapshot() == before, "the refit preview is read-only")
 	_unhover(fit)
 
@@ -315,7 +319,7 @@ func _check_warnings() -> void:
 	_hover(buy)
 	var over := C.fleetCP() + float(C.HULLS["warden"]["cp"]) - C.commandCap()
 	check(yard._strip_warn.visible and yard._strip_warn.text == "Over the CP limit by " + C.numstr(over)
-		and yard._strip_warn.has_meta("yard_warn"), "one crisp line with the warn shape when the hull would pass the CP limit")
+		and yard._strip_warn.has_meta("yard_warn") and not yard._funds_row.visible, "one crisp line with the warn shape when the hull would pass the CP limit")
 	check(yard._cp_view.get_meta("readout")["mark"].visible and not yard._cp_view.get_meta("readout")["mark"].get_meta("delta_better"),
 		"the CP delta shape turns hollow past the limit")
 	_unhover(buy)
@@ -327,7 +331,8 @@ func _check_warnings() -> void:
 	buy = _button("buyHull", "warden")
 	_hover(buy)
 	var price := float(PreviewOp.plan(C, "buyHull", "warden", -1)["price"])
-	check(yard._strip_warn.visible and yard._strip_warn.text == "Short %s credits" % C.numstr(price), "one crisp line when the hull cannot be afforded")
+	check(yard._strip_warn.visible and yard._strip_warn.text == "Short %s credits" % C.numstr(price) and not yard._funds_row.visible,
+		"one crisp line, in the funds' room, when the hull cannot be afforded")
 	check(yard._funds["now"].text == C.numstr(-price), "the funds line shows the shortfall")
 	var reason: Label = buy.get_parent().get_child(buy.get_index() - 1) if buy.get_index() > 0 else null
 	check(reason != null and reason.text == "Not enough credits." and reason.has_meta("yard_warn"), "the disabled reason keeps its words and gains the warn shape")
@@ -348,8 +353,11 @@ func _check_scales() -> void:
 		var yard := _yard()
 		var tag := "%d%%" % int(round(scale * 100.0))
 		var buy := _button("buyHull", "warden")
+		var body: Control = yard._strip.get_parent()
+		var rest_min := body.get_combined_minimum_size()
 		_hover(buy)
 		await _frames()
+		check(body.get_combined_minimum_size() == rest_min, tag + ": inspecting an order never changes the inspector's size (no jump, no new scroll bar)")
 		var floor_px := ui.px(17)
 		var panel: Control = yard._inspector_panel
 		var bounds: Rect2 = panel.get_global_rect().grow(1.0)
@@ -378,13 +386,14 @@ func _check_scales() -> void:
 			parts.append(t["col"].get_child(0).get_child(0).get_global_rect())
 			check(_overlaps(parts) == 0, tag + ": the %s track's caption, old, shape and new do not overlap" % key)
 			heads.append(t["col"].get_global_rect())
-		check(_overlaps(heads) == 0, tag + ": the four tracks do not overlap")
+		heads.append(yard.find_child("ConsequenceSlot", true, false).get_global_rect())
+		check(_overlaps(heads) == 0, tag + ": the four tracks and the funds slot do not overlap")
 		var side: Control = yard.find_child("CompareTracks", true, false)
 		check(_overlaps([side.get_global_rect(), yard.diagram.get_global_rect()]) == 0, tag + ": the tracks keep clear of the arc schematic")
-		var strip_parts: Array = yard._strip.find_child("StripFlow", true, false).get_children().filter(func(c): return c.visible).map(func(c): return c.get_global_rect())
+		var strip_parts: Array = yard._strip.find_child("StripRow", true, false).get_children().filter(func(c): return c.visible).map(func(c): return c.get_global_rect())
 		check(_overlaps(strip_parts) == 0, tag + ": the CP, refit and funds groups do not overlap")
 		var strip_bits: Array = []
-		for grp in yard._strip.find_child("StripFlow", true, false).get_children():
+		for grp in yard._strip.find_child("StripRow", true, false).get_children():
 			if not grp.visible: continue
 			strip_bits = grp.get_children().filter(func(c): return c.visible).map(func(c): return c.get_global_rect())
 			check(_overlaps(strip_bits) == 0, tag + ": inside " + str(grp.name) + " nothing overlaps")

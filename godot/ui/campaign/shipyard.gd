@@ -24,7 +24,7 @@ const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 
 const TRACK_W := 176.0           # design px: the compare tracks' column beside the 280 px arc diagram on the bench
 const TRACKS := ["hull", "shield", "volley", "speed"]
-const CP_CELLS_MAX := 16         # one cell per command point up to this many; past it each cell holds cap / 16 points
+const CP_CELLS_MAX := 10         # one cell per command point up to this many; past it each cell holds cap / 10 points
 const CAPTURED_WORDS := "Links ripped out. No synchronized fire or Archive restore."
 const CORE_WORDS := "Each mind-stamp rebuilds its ship at Mk I, full hull, no refits."
 const FUNDS_SHORT := ["Not enough credits.", "Not enough biomass.", "Not enough funds.", "Not enough command points."]
@@ -96,7 +96,7 @@ var _tracks := {}                 # TRACKS key -> {"bar", "was", "mark", "now", 
 var _strip: VBoxContainer
 var _cp_view: Control
 var _slot_view: Control
-var _funds_row: HBoxContainer
+var _funds_row: VBoxContainer
 var _funds: Dictionary = {}
 var _strip_warn: Label
 var _compare := true
@@ -949,6 +949,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 		best_volley, "Every gun's volley summed (shots x damage). The bar reads against the strongest volley in your fleet.")
 	_add_track(side, "speed", "SPEED", C.numstr(d["speed"]), SYTheme.TEXT, _meter(float(d["speed"]), best_speed, steel, 7, &"edge_lit"),
 		best_speed, "Movement points each activation. The bar reads against the fastest ship in your fleet.")
+	_build_funds_slot(side)
 
 
 func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
@@ -1937,21 +1938,20 @@ func _project(plan: Dictionary, action: String) -> void:
 
 
 # ---------------------------------------------------------------- the consequence strip
-# CP cells (fleet command points against the limit), the selected ship's refit-slot cells, and, while an order with a
-# price is inspected, the funds left; one warning line (the kit's shape) when it cannot be afforded.
+# CP cells (fleet command points against the limit) and the selected ship's refit-slot cells, on one line whose height
+# never changes. The funds left and the one warning line live in the bench (_build_funds_slot) in room kept for them, so
+# hovering an order never moves the inspector (issue 4000; ui_overflow_3005 at 1280x1024).
 func _build_strip(parent: VBoxContainer, t: Dictionary) -> void:
 	_strip = _column(2)
 	_strip.name = "ConsequenceStrip"
-	var flow := HFlowContainer.new()
-	flow.name = "StripFlow"
-	flow.mouse_filter = MOUSE_FILTER_IGNORE
-	flow.add_theme_constant_override("h_separation", px(18))
-	flow.add_theme_constant_override("v_separation", px(4))
-	_strip.add_child(flow)
+	var line := _row(18)
+	line.name = "StripRow"
+	line.mouse_filter = MOUSE_FILTER_IGNORE
+	_strip.add_child(line)
 	var is_ch: bool = bool(C._is_chorus())
 	var cap: float = C.commandCap()
 	var used: float = C.fleetCP()
-	_cp_view = _gauge_group(flow, "CP", used, cap,
+	_cp_view = _gauge_group(line, "CP", used, cap,
 		"Command points: your fleet uses %s of %s. A new hull takes its own; each cell is %s." % [C.numstr(used), C.numstr(cap),
 		"one point" if cap <= CP_CELLS_MAX else C.numstr(snappedf(cap / CP_CELLS_MAX, 0.01)) + " points"])
 	var slots := int(C.z0(t.get("slots")))
@@ -1959,34 +1959,54 @@ func _build_strip(parent: VBoxContainer, t: Dictionary) -> void:
 	if slots > 0:
 		var mods: Array = selected["mods"]
 		var names := PackedStringArray(mods.map(func(m): return C.modName(m)))
-		_slot_view = _gauge_group(flow, "GRAFTS" if is_ch else "REFITS", float(mods.size()), float(slots),
+		_slot_view = _gauge_group(line, "GRAFTS" if is_ch else "REFITS", float(mods.size()), float(slots),
 			"%s slots: %d of %d used. Refits work hull-wide, never on one gun.%s" % ["Graft" if is_ch else "Refit", mods.size(), slots,
 			("\n" + ", ".join(names)) if not names.is_empty() else ""])
-	_funds_row = _row(6)
-	_funds_row.name = "FundsLeft"
-	_funds_row.mouse_filter = MOUSE_FILTER_PASS
-	_funds_row.tooltip_text = "What is left after this order."
-	var fl := _line("BIOMASS" if C.hullKey() == "bio" else "CREDITS", SYTheme.TEXT2)
-	fl.size_flags_vertical = SIZE_SHRINK_CENTER
-	_funds_row.add_child(fl)
-	var fw := _line("", _dim_ink(), Kit.mono_font())
-	_funds_row.add_child(fw)
-	var fm := DeltaMark.new(k)
-	fm.size_flags_vertical = SIZE_SHRINK_CENTER
-	_funds_row.add_child(fm)
-	var fn := _line("", SYTheme.TEXT, Kit.mono_font())
-	_funds_row.add_child(fn)
-	_funds = {"was": fw, "mark": fm, "now": fn, "caption": fl}
-	_funds_row.hide()
-	flow.add_child(_funds_row)
-	_strip_warn = _warn_word("")
-	_strip_warn.name = "StripWarn"
-	_strip_warn.hide()
-	_strip.add_child(_strip_warn)
 	parent.add_child(_strip)
 
 
-func _gauge_group(flow: HFlowContainer, caption: String, used: float, cap: float, tip: String) -> Control:
+# Under the four tracks: the funds (today's at rest; was, the shape and what is left while a priced order is inspected)
+# or, in the same kept room, the one warning line when the order cannot be afforded or passes the CP limit.
+func _build_funds_slot(side: VBoxContainer) -> void:
+	var slot := Control.new()
+	slot.name = "ConsequenceSlot"
+	slot.mouse_filter = MOUSE_FILTER_IGNORE
+	side.add_child(slot)
+	_funds_row = _column(2)
+	_funds_row.name = "FundsLeft"
+	_funds_row.mouse_filter = MOUSE_FILTER_PASS
+	_funds_row.tooltip_text = "Your funds now, and what is left after the inspected order."
+	var bio: bool = C.hullKey() == "bio"
+	var fl := _line("BIOMASS" if bio else "CREDITS", SYTheme.TEXT2)
+	_funds_row.add_child(fl)
+	var figures := _row(6)
+	figures.mouse_filter = MOUSE_FILTER_IGNORE
+	figures.alignment = BoxContainer.ALIGNMENT_END
+	var fw := _line("", _dim_ink(), Kit.mono_font())
+	fw.hide()
+	figures.add_child(fw)
+	var fm := DeltaMark.new(k)
+	fm.size_flags_vertical = SIZE_SHRINK_CENTER
+	fm.hide()
+	figures.add_child(fm)
+	var fn := _line(C.numstr(C.z0(C.RUN.get("bio" if bio else "credits"))), SYTheme.TEXT, Kit.mono_font())
+	figures.add_child(fn)
+	_funds_row.add_child(figures)
+	_funds = {"was": fw, "mark": fm, "now": fn, "caption": fl, "rest": fn.text}
+	slot.add_child(_funds_row)
+	_funds_row.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_strip_warn = _warn_word("")
+	_strip_warn.name = "StripWarn"
+	_strip_warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_strip_warn.hide()
+	slot.add_child(_strip_warn)
+	_strip_warn.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	# the kept room: the taller of the funds block and a two-line warning, so either fits and nothing moves
+	var line_h := float(px(24))
+	slot.custom_minimum_size.y = maxf(_funds_row.get_combined_minimum_size().y, line_h * 2.0)
+
+
+func _gauge_group(flow: HBoxContainer, caption: String, used: float, cap: float, tip: String) -> Control:
 	var grp := _row(8)
 	grp.name = "Strip_" + caption
 	grp.mouse_filter = MOUSE_FILTER_PASS
@@ -2057,7 +2077,11 @@ func _reset_strip() -> void:
 		ro["now"].text = ro["rest"]
 		ro["overlay"].queue_redraw()
 	if is_instance_valid(_funds_row):
-		_funds_row.hide()
+		_funds_row.show()
+		_funds["was"].hide()
+		_funds["mark"].hide()
+		_funds["now"].text = _funds["rest"]
+		_funds_row.set_meta("funds_state", "rest")
 	if is_instance_valid(_strip_warn):
 		_strip_warn.hide()
 
@@ -2080,12 +2104,16 @@ func _project_strip(plan: Dictionary, action: String, after: Dictionary) -> void
 		var left := funds - price
 		_funds["caption"].text = "BIOMASS" if purse == "bio" else "CREDITS"
 		_funds["was"].text = C.numstr(funds)
+		_funds["was"].show()
 		_funds["mark"].set_dir(false, false)
+		_funds["mark"].show()
 		_funds["now"].text = C.numstr(left)
-		_funds_row.show()
+		_funds_row.set_meta("funds_state", "preview")
 		if left < 0.0 and warn.is_empty():
 			warn = "Short %s %s" % [C.numstr(-left), "biomass" if purse == "bio" else "credits"]
 	if not warn.is_empty():
+		# one crisp line in the funds' kept room
+		_funds_row.hide()
 		_strip_warn.text = warn
 		_strip_warn.show()
 
