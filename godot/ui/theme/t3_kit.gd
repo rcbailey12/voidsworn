@@ -1275,3 +1275,94 @@ static func _draw_glyph(c: Control, k: float) -> void:
 			draw_delta(c, ctr, false, true, k)
 		&"down_worse":
 			draw_delta(c, ctr, false, false, k)
+
+
+# ---------------------------------------------------------------- Wave 2E additions (issue 4019)
+# The Admiral Desk's one-beat faction diagram (godot/ui/campaign/desk_diagram.gd) draws tactical vector linework through
+# these, in the same Wave 2 stroke and ink halo as the marks, pins and threat arcs above, so the desk never keeps its own
+# line art:
+#   draw_vector(ci, a, b, col, k, bow, reach, dashed, head)   a move or fire line from a to b: straight, or bowed by bow
+#                                               (a signed share of its length, positive toward the left of a to b), drawn
+#                                               up to reach (0..1) of its length with the arc's end chevron at its tip;
+#                                               dashed for a formation line or a path already flown. Returns the tip.
+#   draw_hull_pip(ci, centre, facing, size, col, k, hollow)   one ship as a pointed hull wedge facing its heading:
+#                                               solid in its colour with an ink edge, or hollow (the ghost of where it
+#                                               was, a wreck's shadow) in the Wave 2 stroke over an ink halo.
+#   draw_shield_arc(ci, centre, r, mid, span, col, k)   a shield face in front of a ship: an arc of span radians centred
+#                                               on the heading mid, over an ink halo (shield colour only, RULEBOOK 9.5).
+# Additive: nothing above changes. They hold no texture and keep no static state.
+const VECTOR_DASH := 5.0         # design px of each dash on a dashed vector (the gap is the same)
+
+
+static func draw_vector(ci: CanvasItem, a: Vector2, b: Vector2, col: Color, k: float, bow := 0.0, reach := 1.0,
+		dashed := false, head := true) -> Vector2:
+	var d := b - a
+	var length := d.length()
+	if length < 1.0 or reach <= 0.0:
+		return a
+	var n := Vector2(d.y, -d.x) / length
+	var ctrl := (a + b) * 0.5 + n * length * bow
+	var steps := 18 if absf(bow) > 0.001 else 1
+	var last := clampf(reach, 0.0, 1.0)
+	var pts := PackedVector2Array()
+	for i in steps + 1:
+		var t := last * float(i) / float(steps)
+		pts.append(a.lerp(ctrl, t).lerp(ctrl.lerp(b, t), t))
+	var w := wave_stroke(k)
+	if dashed:
+		var dash := maxf(2.0, VECTOR_DASH * k)
+		for pass_i in 2:
+			var lc: Color = Color(GS.INK, 0.72) if pass_i == 0 else col
+			var lw := _halo(k) if pass_i == 0 else w
+			var on := true
+			var left := dash
+			for i in pts.size() - 1:
+				var p := pts[i]
+				var q := pts[i + 1]
+				while p.distance_to(q) > 0.01:
+					var step := minf(left, p.distance_to(q))
+					var r := p.move_toward(q, step)
+					if on:
+						ci.draw_line(p, r, lc, lw, true)
+					left -= step
+					if left <= 0.01:
+						on = not on
+						left = dash
+					p = r
+	else:
+		ci.draw_polyline(pts, Color(GS.INK, 0.72), _halo(k), true)
+		ci.draw_polyline(pts, col, w, true)
+	var tip := pts[pts.size() - 1]
+	if head and pts.size() >= 2:
+		var along := (tip - pts[pts.size() - 2]).normalized()
+		var side := Vector2(-along.y, along.x)
+		var ch := ARC_CHEVRON * k
+		ci.draw_polyline(PackedVector2Array([tip - along * ch + side * ch * 0.62, tip, tip - along * ch - side * ch * 0.62]),
+			col, w, true)
+	return tip
+
+
+static func draw_hull_pip(ci: CanvasItem, centre: Vector2, facing: Vector2, size: float, col: Color, k: float,
+		hollow := false) -> void:
+	var f := facing.normalized() if facing.length() > 0.001 else Vector2.RIGHT
+	var s := Vector2(-f.y, f.x)
+	var h := size * k * 0.5
+	var poly := PackedVector2Array([centre + f * h, centre - f * h * 0.55 + s * h * 0.5, centre - f * h * 0.3,
+		centre - f * h * 0.55 - s * h * 0.5])
+	var edge := poly.duplicate()
+	edge.append(poly[0])
+	if hollow:
+		ci.draw_polyline(edge, Color(GS.INK, 0.85), _halo(k), true)
+		ci.draw_polyline(edge, col, wave_stroke(k), true)
+		return
+	ci.draw_colored_polygon(poly, col)
+	ci.draw_polyline(edge, GS.INK, maxf(1.0, k), true)
+
+
+static func draw_shield_arc(ci: CanvasItem, centre: Vector2, r: float, mid: float, span: float, col: Color, k: float) -> void:
+	var pts := PackedVector2Array()
+	for i in 17:
+		var a := mid - span * 0.5 + span * float(i) / 16.0
+		pts.append(centre + Vector2(cos(a), sin(a)) * r)
+	ci.draw_polyline(pts, Color(GS.INK, 0.72), _halo(k), true)
+	ci.draw_polyline(pts, col, wave_stroke(k), true)

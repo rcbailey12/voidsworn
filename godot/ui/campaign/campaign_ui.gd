@@ -537,6 +537,7 @@ func render() -> void:
 	_acts = pg["acts"]
 	if pg["kind"] != "admiral": desk_opts_open = false; _drawer_shown = false; _focus_opener = false
 	if pg["kind"] != "aspect": aspect_pick = ""; podium = null
+	if pg["kind"] != "admiral": _desk_podium = null   # issue 4019: the desk's live flagship leaves with its page (freed with it)
 	var battle = pg["kind"] == "battle"
 	root.visible = not (battle and hide_on_battle and (C.modal_d == null or C.modal_d["kind"] == "retreat"))   # rewards after a fight show over the battle scene
 	bg.color = INK
@@ -928,9 +929,15 @@ func _desk() -> Control:
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
 	# the faction, unboxed: who they are on the left, the rule they fight by on the right
 	var fr = HBoxContainer.new(); fr.add_theme_constant_override("separation", px(48)); v.add_child(fr)
-	var who = VBoxContainer.new(); who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.size_flags_stretch_ratio = 1.3; fr.add_child(who)
+	# Wave 2E (issue 4019): the faction's signature move in one beat sits beside its name, inside the row's own height
+	var who_row = HBoxContainer.new(); who_row.name = "FactionWho"; who_row.add_theme_constant_override("separation", px(18 if cmp else 24)); who_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who_row.size_flags_stretch_ratio = 1.3; fr.add_child(who_row)
+	var who = VBoxContainer.new(); who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who_row.add_child(who)
 	var fname := Kit.heading(str(C.FACTIONS[fac]["n"]), 32 if cmp else 46, k); fname.name = "FactionName"; who.add_child(fname)
-	var bl = Kit.label(str(C.FACTIONS[fac].get("blurb", "")), 18, k, GS.TEXT2); bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.add_child(bl)
+	# R177 Say less: the line that says how the fleet fights stays; the history behind it is one hover away
+	var blurb := _blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
+	var bl = Kit.label(blurb[0], 18, k, GS.TEXT2); bl.name = "FactionBlurb"; bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.add_child(bl)
+	if blurb[1] != "": bl.tooltip_text = blurb[1]; bl.mouse_filter = Control.MOUSE_FILTER_PASS
+	who_row.add_child(_desk_diagram(fac))
 	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 8)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rules)
 	var FR = C.TB.FAC_RULES.get(fac, {})
 	if not cmp: rules.add_child(gap(8))
@@ -1065,6 +1072,10 @@ func _admiral_card(id, w: float) -> Control:
 	select.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	select.tooltip_text = str(a["d"])
 	if C.jt(a.get("cmd")): select.tooltip_text += "\n" + str(a.cmd.n) + ". " + _cmd_text(a.cmd, C.picked_faction)
+	# Wave 2E (issue 4019): an unpicked or locked tile's hover says how it differs from the pick (read-only, RULEBOOK 9.9)
+	var diff := _admiral_diff(id)
+	if diff != "": select.tooltip_text += "\n\n" + diff
+	select.set_meta("hover_diff", diff)
 	if not found.is_empty():
 		var aa = found[1]
 		press_tag(select, "pickAdmiral", aa)
@@ -1112,6 +1123,7 @@ func _admiral_dossier(id, w: float) -> Control:
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	T3.frame(panel, T3.IDENTITY, k)
+	panel.add_child(_crest_watermark(str(a.get("fac", C.picked_faction)), 160 if cmp else 220))
 	var body := vbox(4 if cmp else 22)
 	panel.add_child(body)
 	var top := hbox(18 if cmp else 26)
@@ -1140,31 +1152,155 @@ func _admiral_dossier(id, w: float) -> Control:
 		if ct != "": wv.add_child(Kit.label(ct, 18, k, GS.TEXT))
 		info.add_child(well)
 	info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
-	info.add_child(_desk_mastery(id))
+	var fb := T3.frame_box(T3.IDENTITY, k)
+	info.add_child(_desk_mastery(id, w - fb.get_margin(SIDE_LEFT) - fb.get_margin(SIDE_RIGHT) - px(side + 8) - px(18 if cmp else 26)))
 	body.add_child(_fleet_well(a, w - px(44)))
 	return panel
 
 # Mastery as AD-4 draws it: MASTERY l/n with the next unlock on the right, one recessed steel-rimmed cell per level on
 # the kit's level gauge (the next one filling, in VERD), and the bench line under it.
-func _desk_mastery(id) -> Control:
+func _desk_mastery(id, info_w := INF) -> Control:
 	var m := _mastery_state(id)
 	var v := vbox(3 if _desk_compact else 6)
 	v.name = "Mastery"
 	var head := hbox(16)
+	head.name = "MasteryHead"
 	head.add_child(Kit.label(str(m.label).to_upper(), 18, k, GS.TEXT, Kit.medium_font(), false))
-	var r := Kit.label(str(m.right), 18, k, GS.TEXT2, Kit.medium_font())
-	r.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(r)
 	v.add_child(head)
 	var cells: int = maxi(1, int(m.cells))
 	var done: int = int(m.done)
 	var fill := clampf((float(done) + (float(m.f) if done < cells else 0.0)) / float(cells), 0.0, 1.0)
 	var b := T3.level_gauge(k, cells, fill, 12.0 if _desk_compact else 14.0)   # progress, not an action: VERD
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Wave 2E (issue 4019): the next threshold up front. A forecast pin marks where the next level lands on the gauge,
+	# and a readout in the DB1 glyph grammar (the kit's chevron, then the XP still to go; the O mark once mastered) sits
+	# on the bench line's row, so the dossier keeps its height. In a window too narrow for both on one line (1280x1024 at
+	# Large and Larger) the readout takes the head's right side and the next-unlock line moves to the hover (R177), so
+	# these rows are never taller or wider than AD-4's. The perk itself, its effect and the exact figures are the hover.
+	var nx := _mastery_next(id)
+	if nx.next != null and done < cells:
+		var notch := Control.new()
+		notch.name = "MasteryNotch"
+		notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		notch.set_anchors_preset(Control.PRESET_FULL_RECT)
+		notch.draw.connect(func(): T3.draw_pin(notch, notch.size.x, -px(2), notch.size.y + px(2), k))
+		b.get_child(done).add_child(notch)
+	var bench_text := _bench_line(id)
+	var long_words := ("%s XP to %s" % [C.numstr(nx.remaining), nx.step]) if nx.next != null else "Mastered"
+	var fs := px(18)
+	var glyph_w := px(T3.MARK_SIZE) + px(4)
+	var inline := Kit.body_font().get_string_size(bench_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + px(14) + glyph_w \
+		+ GS.num().get_string_size(long_words, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= info_w
+	var words: String = long_words if inline or nx.next == null else C.numstr(nx.remaining) + " XP to go"
+	var ro := hbox(4)
+	ro.name = "MasteryReadout"
+	ro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ro.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ro.add_child(T3.glyph(k, &"chevron" if nx.next != null else &"full"))
+	var rl := Kit.label(words, 18, k, GS.TEXT2, GS.num(), false)
+	rl.name = "MasteryToGo"
+	ro.add_child(rl)
+	ro.set_meta("xp", nx.xp); ro.set_meta("next", nx.next); ro.set_meta("remaining", nx.remaining)
+	if inline:
+		var r := Kit.label(str(m.right), 18, k, GS.TEXT2, Kit.medium_font())
+		r.name = "MasteryNext"
+		r.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(r)
+	else:
+		head.add_child(spacer())
+		head.add_child(ro)
 	v.add_child(b)
-	v.add_child(Kit.label(_bench_line(id), 18, k, GS.TEXT3))
+	var bench := hbox(14)
+	bench.name = "BenchRow"
+	bench.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bl := Kit.label(bench_text, 18, k, GS.TEXT3)
+	bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bench.add_child(bl)
+	if inline: bench.add_child(ro)
+	v.add_child(bench)
+	v.mouse_filter = Control.MOUSE_FILTER_PASS
+	v.tooltip_text = nx.tip if inline else str(m.label) + ": " + str(m.right) + "\n" + nx.tip
+	v.set_meta("readout_inline", inline)
 	return v
+
+# The next mastery threshold of an admiral, read-only: its XP now, the next threshold (null once mastered), what is
+# left, the step's short name ("Level 2", "Capstone 2"), the perk and its effect, and the hover's words.
+func _mastery_next(id) -> Dictionary:
+	var x := float(C.masteryXP(id))
+	var l: int = C.masteryLevel(id)
+	var thresholds: Array = C.masteryThresholds(id)
+	var tree: bool = C.LINEAGE_TREES.has(id)
+	var nxt = thresholds[l + 1] if l + 1 < thresholds.size() else null
+	var perk = C.masteryPerk(l + 1) if nxt != null else null
+	var step := "Level %d" % (l + 1)
+	if tree and C.lineageBuild(id)["capstone"] != null:
+		var cm: int = C.capstoneMasteryLevel(id)
+		nxt = C.capstoneMasteryNext(id)
+		perk = C.capstoneMasteryPerk(cm + 1) if nxt != null else null
+		step = "Capstone %d" % (cm + 1)
+	var out := {"xp": x, "next": nxt, "remaining": maxf(0.0, float(nxt) - x) if nxt != null else 0.0, "step": step,
+		"perk": str(perk.get("n", "")) if perk is Dictionary else "", "effect": str(perk.get("d", "")) if perk is Dictionary else ""}
+	if nxt == null:
+		out.tip = "Fully mastered at " + C.numstr(x) + " XP." + (" Level 8 reached: choose a Command evolution in Admiral mastery." if tree and C.lineageBuild(id)["capstone"] == null else "")
+	else:
+		out.tip = "Next, at " + step + ": " + out.perk + "." + ((" " + out.effect) if out.effect != "" else "") + "\n" + C.numstr(out.remaining) + " XP to go (" + C.numstr(x) + " of " + C.numstr(nxt) + " XP)."
+	return out
+
+# Wave 2E (issue 4019): what an unpicked or locked admiral changes against the pick, for its tile's hover. Words only,
+# read from the tables: it never picks, buys or saves anything (RULEBOOK 9.9).
+func _admiral_diff(id) -> String:
+	var a: Dictionary = C.ADMIRALS[id]
+	var out := PackedStringArray()
+	if str(id) != str(C.picked_admiral) and C.ADMIRALS.has(C.picked_admiral):
+		var p: Dictionary = C.ADMIRALS[C.picked_admiral]
+		out.append("Against " + _admiral_title(C.picked_admiral) + ":")
+		out.append("Doctrine: " + str(a.doc) + " instead of " + str(p.doc) + ".")
+		if C.jt(a.get("cmd")) and C.jt(p.get("cmd")): out.append("Command: " + str(a.cmd.n) + " instead of " + str(p.cmd.n) + ".")
+		var na: int = (a["start"] as Array).size(); var np: int = (p["start"] as Array).size()
+		out.append("Starting fleet: %d %s instead of %d." % [na, "ships" if na != 1 else "ship", np])
+	if not C.admiralOwned(id):
+		out.append("Locked. Unlock for " + C.numstr(a.cost) + " renown (you have " + C.numstr(C.META.get("renown", 0)) + ").")
+	return "\n".join(out)
+
+# The faction's own authored crest, faint behind the dossier's words (UI art, never a battle effect). It takes no room
+# and no mouse; its alpha keeps every word on the dossier over 4.5 to 1 (desk_wave2_check measures it).
+const DESK_CREST_ALPHA := 0.07
+func _crest_watermark(fac: String, side: float) -> Control:
+	var host := Control.new()
+	host.name = "CrestWatermarkHost"
+	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var wm := TextureRect.new()
+	wm.name = "CrestWatermark"
+	wm.texture = load("res://portraits/portraits.gd").faction_crest(fac) if ResourceLoader.exists("res://portraits/portraits.gd") else null
+	wm.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; wm.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	wm.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	wm.modulate = Color(1, 1, 1, DESK_CREST_ALPHA)
+	wm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wm.anchor_left = 1.0; wm.anchor_right = 1.0
+	wm.offset_left = -px(side); wm.offset_right = 0; wm.offset_top = 0; wm.offset_bottom = px(side)
+	host.add_child(wm)
+	return host
+
+# R177 Say less on the faction's blurb: [the last sentence (how the fleet fights), the sentences before it (its history)].
+func _blurb_split(text: String) -> Array:
+	var t := text.strip_edges()
+	var cut := t.rfind(". ")
+	if cut < 0: return [t, ""]
+	return [t.substr(cut + 2), t.substr(0, cut + 1)]
+
+# Wave 2E (issue 4019): the faction's one-beat move in a recess (desk_diagram.gd), constant size, hover explains it.
+const DeskDiagram = preload("res://ui/campaign/desk_diagram.gd")
+func _desk_diagram(fac: String) -> Control:
+	var well := PanelContainer.new()
+	well.name = "FactionDiagram"
+	T3.recess(well, k)
+	well.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	well.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var d := DeskDiagram.new()
+	well.add_child(d)
+	d.setup(fac, k, _desk_compact, Kit.faction_accent(fac), _reduce_motion())
+	return well
 
 # AD-3: the starting fleet in one recess, the real silhouettes (the KEEL strip's art) over a hex floor between
 # calibration ticks. The names are on the hover.
@@ -1175,8 +1311,10 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	T3.recess(well, k)
 	var names := []
 	var tex := []
+	var flag_hid := ""   # the flagship the run will name: the most command points, then the most hull (campaign.ensureFlagship)
 	for t in a["start"]:
 		var hid = C.equivHull(t, C.picked_faction); var H = C.HULLS[hid]; names.append(str(H["n"]))
+		if flag_hid == "" or _flag_rank(str(hid)) > _flag_rank(flag_hid): flag_hid = str(hid)
 		tex.append(Kit.silhouette(load("res://render/hull_table.gd").code_for(str(H.get("fac", C.picked_faction)), str(H.get("cls", "")))))
 	var chorus: bool = str(C.picked_faction) == "chorus"
 	well.tooltip_text = ("Starting bio-fleet: " if chorus else "Starting fleet: ") + ", ".join(PackedStringArray(names))
@@ -1200,8 +1338,22 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	lane.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bay.add_child(lane)
 	lane.add_child(T3.calibration_edge(k, 34.0 if cmp else 64.0, 1))
+	# Wave 2E (issue 4019): the flagship turning live at the head of the line (flagship_podium.gd) when this window can
+	# draw it and its hull is built; otherwise (headless, an unbuilt hull) the line is the silhouettes alone, as AD-4.
+	# Every silhouette stays either way, so each hull still reads at a glance.
+	var pw := 0.0
+	if flag_hid != "" and _desk_podium_on(flag_hid):
+		var cell := Control.new()
+		cell.name = "FlagshipPreview"
+		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.clip_contents = true
+		pw = floorf(sh * 2.2)
+		cell.custom_minimum_size = Vector2(pw, sh + px(6 if cmp else 20))
+		cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		lane.add_child(cell)
+		_desk_flagship(cell, flag_hid)
 	var n_ships := maxi(1, names.size())
-	var inner := w - px(32) - px(18)
+	var inner := w - px(32) - px(18) - pw
 	var slot := inner / float(n_ships)
 	var shown := 0
 	for i in names.size():
@@ -1231,6 +1383,38 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	lane.add_child(T3.calibration_edge(k, 34.0 if cmp else 64.0, -1))
 	bay.custom_minimum_size.y = sh + px(10 if cmp else 26)
 	return well
+
+func _flag_rank(hid: String) -> float:
+	var H: Dictionary = C.HULLS[hid]
+	return float(C.or_(H.get("cp"), 1)) * 100000.0 + float(H.get("hp", 0))
+
+# The desk's live flagship. desk_podium_live: null decides by itself (on in a window when the hull's model is built);
+# true or false forces it (the checks drive the podium's setup and teardown headless with it).
+var desk_podium_live = null
+var _desk_podium: Control = null
+func _desk_podium_on(hid: String) -> bool:
+	if desk_podium_live != null: return bool(desk_podium_live)
+	if DisplayServer.get_name() == "headless": return false
+	var unit := {"id": "desk_preview", "fac": C.factionOfTpl(hid), "cls": str(C.HULLS[hid].get("cls", "Frigate")), "tpl": hid, "facing": 0}
+	var path := Podium.Ship.hull_path(unit)
+	return not path.is_empty() and ResourceLoader.exists(path)
+
+# One podium for the desk, kept while the same flagship shows (a redraw reparents it, so it never reloads or snaps back),
+# freed with the page when the flagship changes or the desk closes. Reduce Motion holds it still.
+func _desk_flagship(cell: Control, hid: String) -> void:
+	var fac := str(C.factionOfTpl(hid))
+	var accent := Kit.faction_accent(fac)
+	var key := hid + "|" + accent.to_html() + "|" + str(_reduce_motion())
+	if _desk_podium != null and is_instance_valid(_desk_podium) and not _desk_podium.is_queued_for_deletion() and str(_desk_podium.get_meta("podium_key", "")) == key:
+		if _desk_podium.get_parent() != null: _desk_podium.get_parent().remove_child(_desk_podium)
+		cell.add_child(_desk_podium)
+	else:
+		_desk_podium = Podium.new()
+		_desk_podium.name = "DeskPodium"
+		cell.add_child(_desk_podium)
+		_desk_podium.setup(C, {"tpl": hid, "uid": "desk_preview", "name": str(C.HULLS[hid]["n"])}, accent, _reduce_motion())
+		_desk_podium.set_meta("podium_key", key)
+	_desk_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 func _run_opts_summary() -> String:
 	var bits = []
