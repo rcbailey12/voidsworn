@@ -4305,10 +4305,15 @@ func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ra
 		var at := Vector3(end.x, end.y, end.z) + Basis(Vector3.UP, end_yaw) * ((rest["shift"] as Vector3) + sv.foot_shift)   # R497: the drawn centre
 		var end_half := _flight_half(sv, bank_degrees, float(rest.get("scale", 1.0)))   # at the drawn rest scale, like _set_rest_band
 		end_band = ALT_BAND.resting_band(at, end_yaw + float(rest["yaw"]), end_half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
+	# Issue 4025: a hull noses up to ALT_BAND.CLIMB_PITCH_MAX into a clearance climb (ShipView _gl_climb_pitch), so the
+	# box the flight clearance sweeps is padded by that pitch at the bow and stern; Reduce motion flies level
+	var clear_half := half
+	if not reduce_motion and half != Vector3.ZERO:
+		clear_half.y += half.x * sin(deg_to_rad(ALT_BAND.CLIMB_PITCH_MAX))
 	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": {
 		"rest_yaw": float(rest["yaw"]), "rest_shift": rest["shift"], "rest_scale": float(rest.get("scale", 1.0)),
 		"mass": sk, "cap": MOVE_CAP / 1000.0, "thrusters": jets_only, "nose_first": bool(last.get("nose_first", false)),
-		"corner_pace": corner, "bank_degrees": bank_degrees, "end_band": end_band, "clear_half": half,
+		"corner_pace": corner, "bank_degrees": bank_degrees, "end_band": end_band, "clear_half": clear_half,
 		"obstacles": obstacles, "charge": charge, "wing": wing}}
 
 

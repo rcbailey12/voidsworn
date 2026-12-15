@@ -100,6 +100,14 @@ const SIZE_BIG := 26.0           # drawn length that takes CAPITAL_K of the angl
 const CAPITAL_K := 0.45
 const CAPITAL_SLOW := 1.45
 const TRIM_GAP := 1.1            # seconds: the least gap between two station-keeping jet bursts on one ship
+# Issue 4025 (Ryan, Dec 15 2026 playtest: vertical motion "doesn't feel very space-like, it just feels very random"): the
+# heave is the calm part of station keeping now. It runs at HEAVE_PACE of the base sway (slower than the drift, so the hull
+# floats rather than bobs), carries no rough wobble (the Hullbreakers keep theirs across the beam and in the roll), and
+# takes HEAVE_K of the table's heave on a small hull and HEAVE_K * CAPITAL_HEAVE on a capital (near-flat: a massive hull
+# barely rises or falls on its station). Tuning values (RULEBOOK 7.7).
+const HEAVE_PACE := 0.71
+const HEAVE_K := 0.5
+const CAPITAL_HEAVE := 0.4
 
 
 # The one switch. VS_IDLE_MOTION=1 (or true) turns it on for a run, 0 or false forces it off; otherwise the project
@@ -132,7 +140,7 @@ static func sway(faction: String, t: float, seed_v: float, length: float, level 
 	var rough := float(m["rough"])
 	# each axis at its own ratio of the base pace; the rough wobble is a faster pair of sines, never noise (no pops)
 	var drift := sin(t * w + ph) + rough * 0.35 * sin(t * w * 3.1 + ph * 2.3)
-	var heave := sin(t * w * 1.37 + ph * 1.9) + rough * 0.3 * sin(t * w * 2.7 + ph * 0.7)
+	var heave := sin(t * w * HEAVE_PACE + ph * 1.9)
 	var surge := sin(t * w * 0.61 + ph * 2.9)
 	var roll := sin(t * w * 0.83 + ph * 0.4) + rough * 0.4 * sin(t * w * 2.3 + ph * 3.1)
 	var pitch := sin(t * w * 1.13 + ph * 1.3 + (PI * 0.5 if faction == "chorus" else 0.0))
@@ -142,12 +150,19 @@ static func sway(faction: String, t: float, seed_v: float, length: float, level 
 		heave = sin(2.0 * (t * w + ph))
 	var lin := length
 	return {
-		"off": Vector3(surge * float(m["surge"]) * lin, heave * float(m["heave"]) * lin, drift * float(m["drift"]) * lin),
+		"off": Vector3(surge * float(m["surge"]) * lin, heave * float(m["heave"]) * lin * heave_scale(length),
+			drift * float(m["drift"]) * lin),
 		"roll": 0.0 if level else deg_to_rad(roll * float(m["roll"]) * ang_k),
 		"pitch": deg_to_rad(pitch * float(m["pitch"]) * ang_k),
 		"yaw": deg_to_rad(yaw * float(m["yaw"]) * ang_k),
 		"scale": 1.0 + float(m["breath"]) * sin(t * w * 0.9 + ph * 0.5),
 	}
+
+
+# Issue 4025: the share of the table heave a hull of this drawn length takes (HEAVE_K, near-flat for a capital).
+static func heave_scale(length: float) -> float:
+	var big := clampf((length - SIZE_SMALL) / (SIZE_BIG - SIZE_SMALL), 0.0, 1.0)
+	return HEAVE_K * lerpf(1.0, CAPITAL_HEAVE, big)
 
 
 # Issue 3157 (Artoo 7466349926): the most the drawn hull can reach past its solved rest box while it sways, as extra half
@@ -170,7 +185,7 @@ static func reach(faction: String, length: float, level: bool, half: Vector3) ->
 		absf(r.x.x) * half.x + absf(r.y.x) * half.y + absf(r.z.x) * half.z,
 		absf(r.x.y) * half.x + absf(r.y.y) * half.y + absf(r.z.y) * half.z,
 		absf(r.x.z) * half.x + absf(r.y.z) * half.y + absf(r.z.z) * half.z) * grow
-	var heave_k := 2.0 if faction == "ithar" else 1.0 + rough * 0.3   # the Glasswright heave is a single full sine
+	var heave_k := (2.0 if faction == "ithar" else 1.0) * heave_scale(length)   # issue 4025: one smooth sine, calmed
 	var moved := Vector3(float(m["surge"]) * length, float(m["heave"]) * length * heave_k,
 		float(m["drift"]) * length * (1.0 + rough * 0.35))
 	return (turned - half).max(Vector3.ZERO) + moved

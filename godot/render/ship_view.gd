@@ -1596,6 +1596,10 @@ var _yaw_a := 0.0
 var _puff_cd := {}
 var _idle_time := 0.0
 var _bob_time := 0.0
+# Issue 4025 (Ryan's Dec 15 2026 playtest: vertical motion felt "very random"): a warship's base idle bob, calmed from
+# 0.25 units at 0.6 rad/s (a 10 s wave) to a slow zero-G swell. Reduce motion still holds the hull still.
+const SHIP_BOB := 0.1         # world units
+const SHIP_BOB_W := 0.31      # rad/s (a period of about 20 s)
 # Issue 3157 (R474 redo): station keeping behind VS_IDLE_MOTION / rendering/effects/idle_motion (fx/fx_idle.gd sway), read
 # once per ship. _sway_mix fades the sway in after a move settles and out when the next one starts; _sway_last and _sway_v
 # find each turn of the drift, where a trim jet fires.
@@ -3215,6 +3219,22 @@ func _gl_vacc(p: float) -> float:
 	return (y2 - 2.0 * y1 + y0) / (e * e)
 
 
+# Issue 4025: the nose's share of a clearance climb or dive (radians, + nose up). The flight path's climb angle against
+# its travel (never less than half a hex a unit, so a hull lifting while it turns in place pitches only a little), times
+# ALT_BAND.CLIMB_PITCH_K, held under ALT_BAND.CLIMB_PITCH_MAX: the hull noses gently into the climb on its dorsal and
+# ventral jets and levels over the top, a deliberate trim rather than a lift. battle.gd _glide_plan_data pads the
+# clearance box by this pitch, so the trim cannot reintroduce a clip. A flat move returns zero.
+func _gl_climb_pitch(p: float, v: Vector3) -> float:
+	if gl_clearance.is_empty() and not _gl_has_y:
+		return 0.0
+	var e := 1.0 / 240.0
+	var span := maxf(gl_T + 2.0 * gl_clear_lead, 1e-4)
+	var dy := (_gl_height(minf(p + e, 1.0)) - _gl_height(maxf(p - e, 0.0))) / ((minf(p + e, 1.0) - maxf(p - e, 0.0)) * span)
+	var run := maxf(Vector2(v.x, v.z).length(), 0.5 * gl_hexd)
+	var lim := deg_to_rad(ALT_BAND.CLIMB_PITCH_MAX)
+	return clampf(atan(dy / run) * ALT_BAND.CLIMB_PITCH_K, -lim, lim)
+
+
 # issue 1581: the turning jets as a share of each spin's own push (not of the move's hardest one), so the small last turn
 # of a move still opens with one crisp pair and is killed by the opposite pair (Nov 21 audit: faint puffs at r 170).
 # A spin under about 10 degrees fires softer.
@@ -3332,7 +3352,7 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	# The trim nod is independent of the roll into a moving bend.
 	var hard := clampf(fwd, -1.0, 1.0) * maxf(on_nose, 1.0 if braking else 0.0)
 	var nk := deg_to_rad(lerpf(GL_NOD[0], GL_NOD[1], clampf(mass / 1.25, 0.0, 1.0)))
-	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6, 1.0 - exp(-dts * 3.0))
+	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6 + _gl_climb_pitch(gl_p, v), 1.0 - exp(-dts * 3.0))
 	var bank_target := 0.0
 	var distance := _gl_dist(tm - gl_tm0)
 	var can_bank := not calm and not gl_thr_only and not backing and gl_bank_limit > 0.0 and _gl_powered_at(distance)
@@ -4133,7 +4153,16 @@ func _step_motion(dt: float) -> void:
 	# A slow idle drift, separate from the cinematic flight bank. Issue 1581: at rest in battle the hull also wanders a
 	# little on station (a slow drift across the beam and along the keel); Reduce motion holds it still.
 	var tt := _bob_time
-	var bob := Vector3.ZERO if calm or _guard_mix > 0.0 else Vector3(0, sin(tt * 0.6 + bob_seed) * 0.25, 0)
+	var bob := Vector3.ZERO
+	if not calm and _guard_mix <= 0.0:
+		# Issue 4025: a warship floats on a long, shallow swell (SHIP_BOB over a period of about 20 s, half that on a
+		# capital or carrier); a strike wing keeps its livelier patrol bob
+		if squad_kind.is_empty():
+			var cls := str(u.get("cls", ""))
+			var amp := SHIP_BOB * (0.5 if cls in ALT_BAND.PLANE or cls == "Carrier" else 1.0)
+			bob.y = sin(tt * SHIP_BOB_W + bob_seed) * amp
+		else:
+			bob.y = sin(tt * 0.6 + bob_seed) * 0.25
 	if not calm and not campaign_map and squad_kind.is_empty():
 		bob += Vector3(sin(tt * 0.21 + bob_seed * 1.7) * 0.14, 0, sin(tt * 0.17 + bob_seed * 2.3) * 0.12)
 	# Issue 3157: station keeping (on by default, VS_IDLE_MOTION=0 forces off). At rest the hull drifts, heaves, rolls,

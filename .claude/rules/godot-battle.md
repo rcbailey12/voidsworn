@@ -153,10 +153,15 @@ Ryan, Nov 22, R397). Why:
 Ryan, "Agree no" (issue 1560 item 14) and "Yes agree on skills". Set: Ryan, Nov 22 (R396, R397). Code: `canRotate` and
 `ramInfo` in `godot/rules/rules.gd`.
 
-7.10 **The battle has depth, the rules stay flat.** Capitals hold the battle plane unless their fitted hulls overlap at
-rest, when they take separate bands (issue 2335). Cruisers, destroyers, transports and
-carriers sit a little above or below it, frigates and escorts a little further off it, each at its own height for the
-whole battle, and strike craft patrol well above the ships (godot/render/altitude_band.gd). A faint drop-line in the
+7.10 **The battle has depth, the rules stay flat.** Every warship (capitals, cruisers, destroyers, transports, carriers,
+frigates and escorts) holds one calm battle plane, and strike craft patrol well above the ships
+(godot/render/altitude_band.gd). A hull leaves the plane only where its fitted box would really clip another hull or a
+rock, parked or in flight, and then by the least height that clears, eased in and out over a long rate-limited shoulder
+with a small nose pitch into the climb (none under Reduce motion), never a hop; a capital that must park off the plane
+still takes a separate band (issue 2335). Idle station keeping is a slow, shallow heave, near-flat on a capital. Why:
+"It feels very odd the way they just go up and down, it doesn't feel very space-like, it just feels very random." Set:
+Ryan, Dec 15 2026 playtest, option 2A (issue 4025), replacing the per-ship scatter (cruisers, destroyers, transports
+and carriers a little above or below the plane, frigates and escorts a little further off it). A faint drop-line in the
 footprint's colour (a line style role, render/line_style.gd) runs from an off-plane hull or wing to an anchor dot on
 its hex only while it is hovered, selected or in move planning, never at rest, so ships never stand on flight pegs
 (R554, Ryan Dec 6 2026: hex rings quieter and the starfield dimmer too), and a pointer on a raised hull's or wing's middle picks its own hex. Wings dive

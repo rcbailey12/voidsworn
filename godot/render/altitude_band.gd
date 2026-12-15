@@ -1,45 +1,49 @@
 extends RefCounted
-# Issue 1582 (movement stage 2, Ryan approved Nov 21 2026): class altitude bands. A look only: the rules, arcs, hexes and
-# clicks stay 2D on the battle plane (y = 0). Capitals and stations hold the plane; cruisers and destroyers sit a little
-# above or below it; frigates and escorts screen a little further off it; strike craft patrol well above the ships.
-# Which side and how far comes from the unit id. These are preferred heights. Overlapping fitted hulls take other lanes.
+# Issue 1582 (movement stage 2, Ryan approved Nov 21 2026): altitude bands. A look only: the rules, arcs, hexes and
+# clicks stay 2D on the battle plane (y = 0).
+# Issue 4025 (Ryan's Dec 15 2026 playtest, option 2A): "It feels very odd the way they just go up and down, it doesn't feel
+# very space-like, it just feels very random." Every warship (capitals, cruisers, destroyers, carriers, transports,
+# frigates and escorts) now holds one calm battle plane at y = 0, and only strike craft patrol above it at WING. The old
+# per-id scatter (cruisers and destroyers 2.2 to 3.4 off the plane, frigates 3.4 to 4.8, an md5 coin for above or below)
+# is gone. A hull leaves the plane only where its fitted box would really clip another hull or a rock: parked
+# (resting_band) or in flight (clearance_profile), and then by the least height that clears, eased in and out over a long,
+# rate-limited ramp so it reads as a deliberate trim on the dorsal and ventral jets, never a hop.
 # Every number here is a tuning value chosen by eye at camera 170 (RULEBOOK 7.7).
 
-# world units at full band (hex corner radius is 10; a frigate is about 10 long, a cruiser about 23)
-const CAPITAL := 0.0
-const LINE := [2.2, 3.4]       # cruisers, destroyers, transports, carriers: this far off the plane
-const ESCORT := [3.4, 4.8]     # frigates and escorts
+# world units (hex corner radius is 10; a frigate is about 10 long, a cruiser about 23)
+const CAPITAL := 0.0           # the battle plane: every warship's preferred height
 const WING := 10.0             # strike craft patrol this high above the plane
-const BELOW_K := 0.7           # a ship below the plane sits a little closer to it (move overlays tint the plane)
 const CAPITAL_STEP := 4.5       # minimum separation on the first overlapping capital band
 const CLEAR_MARGIN := 0.45     # extra vertical air outside the rotation and idle-motion envelopes
 const SIDE_MARGIN := 0.23
 const LIMIT := 10000.0
+# Issue 4025: how a flight clearance eases in and out (timeline units: one unit is about one hex of cruise travel).
+# A clearance of height h is reached over max(CLIMB_RAMP_MIN, h / CLIMB_RATE) units before the tight spot and let go over
+# the same after it, on a raised-cosine shoulder, so the climb is gentle at both ends and the steepest climb stays near
+# h * PI / 2 / ramp. The corridor clamp that follows keeps every clearance the solver found (no hull ever clips).
+const CLIMB_RAMP_MIN := 1.1    # units: the shortest shoulder, about a hex of travel each side
+const CLIMB_RATE := 3.2        # world units of height per unit of travel, on average along a shoulder: the steepest climb
+                               # is CLIMB_RATE * PI / 2, about 5 per unit, some 16 degrees against cruise (17.3 a unit)
+const CLIMB_PITCH_MAX := 2.5   # degrees: the most the nose pitches into a climb or a dive (ShipView _glide_thrusters)
+const CLIMB_PITCH_K := 0.45    # the share of the flight path's climb angle the nose takes up
+const BELOW_COST := 1.2        # going under a hull costs this much more than going over (the plane's overlays sit on top)
 
 const PLANE := ["Dreadnought", "Battleship", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark",
 	"Station"]
-const LINE_CLS := ["Cruiser", "Destroyer", "Transport", "Carrier"]
 
 
 # A seed in 0..1 from the unit id, stable across runs. md5, not String.hash: ids like p1, p2, p3 hash to neighbouring
-# numbers and would all get the same height.
+# numbers. Issue 4025: heights no longer read it; the wing guard orbit still phases on it.
 static func seed_of(id: String) -> float:
 	return float(id.md5_text().substr(0, 7).hex_to_int()) / float(0x10000000)
 
 
-# The band height for a battle unit view (the rules view's dictionary). Positive is up.
+# The preferred height for a battle unit view (the rules view's dictionary). Positive is up. Issue 4025: strike craft
+# patrol at WING; every warship of every class holds the battle plane. No id, no seed, no scatter.
 static func height(u: Dictionary) -> float:
 	if bool(u.get("squadron", false)) or str(u.get("cls", "")) == "Squadron":
 		return WING
-	var cls := str(u.get("cls", "Frigate"))
-	if cls in PLANE:
-		return CAPITAL
-	var s := seed_of(str(u.get("id", "")))
-	var band: Array = LINE if cls in LINE_CLS else ESCORT
-	var up := s < 0.6                 # a little more often above: the plane's overlays sit over ships below it
-	var f := fposmod(s * 7.31, 1.0)    # how far inside the band, independent of the side
-	var y := lerpf(float(band[0]), float(band[1]), f)
-	return y if up else -y * BELOW_K
+	return CAPITAL
 
 
 # Separating axes of two yaw-oriented hull boxes in the board plane. A positive
@@ -89,9 +93,12 @@ static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, p
 		var y := clampf(preferred, lane.x, lane.y)
 		if capital and absf(y - preferred) < CAPITAL_STEP:
 			y = clampf(preferred + signf(y - preferred) * CAPITAL_STEP, lane.x, lane.y)
-		if absf(y - preferred) < cost:
+		# Issue 4025: the nearest clear height; parking under a hull costs a little more than over it, so two hulls on
+		# the plane that would clip park one above the other, not one sunk under the move overlays
+		var c := absf(y - preferred) * (BELOW_COST if y < preferred else 1.0)
+		if c < cost:
 			best = y
-			cost = absf(y - preferred)
+			cost = c
 	return best
 
 
@@ -142,22 +149,106 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 	if bounds.is_empty():
 		# A pre-existing overlap at a fixed endpoint is not a new move or a new hex.
 		return none
-	var height := wanted.duplicate()
+	# Issue 4025: the climb shoulders give the shaped height and, per knot, the limits the easing below may use: inside
+	# the corridor, and never under a shoulder (above the wanted height) or over a dip (below it), so the easing smooths
+	# the shoulders' feet and spreads a drop the corridor forces, but cannot pull a climb back into a hop.
+	var per_unit := float(count) / (duration + 2.0 * lead)
+	var shaped := _climb_shoulders(wanted, bounds, count, per_unit)
+	var shoulder: PackedFloat32Array = shaped[0]
+	var height := shoulder.duplicate()
+	var soft: Array = shaped[1]
+	height[0] = wanted[0]
 	height[-1] = bounds[-1].x
 	for i in range(1, count):
-		var limits: Vector2 = bounds[i]
+		var limits: Vector2 = soft[i]
 		height[i] = clampf(height[i], limits.x, limits.y)
 	for reach in [18, 12, 8, 4, 2, 1]:
 		for pass_i in 4:
 			var next := height.duplicate()
 			for i in range(1, count):
-				var limits: Vector2 = bounds[i]
+				var limits: Vector2 = soft[i]
 				var lo := maxi(0, i - reach)
 				var hi := mini(count, i + reach)
 				var eased := lerpf(height[lo], height[hi], float(i - lo) / (hi - lo))
 				next[i] = clampf(lerpf(height[i], eased, 0.65), limits.x, limits.y)
 			height = next
+	# Issue 4025: set off and settle along the shoulder. Near the two ends the easing's chord to the fixed start or resting
+	# height would leave the hull still climbing or sinking as it stops; ease back onto the shaped height there (inside
+	# the same limits), so the hull leaves and arrives level.
+	var edge := maxf(CLIMB_RAMP_MIN * per_unit, 1.0)
+	for i in range(1, count):
+		var w := 1.0 - smoothstep(0.0, edge, float(mini(i, count - i)))
+		if w > 0.0:
+			var limits: Vector2 = soft[i]
+			height[i] = clampf(lerpf(height[i], shoulder[i], w), limits.x, limits.y)
 	return {"height": height, "lead": lead}
+
+
+# Issue 4025: the old profile clamped the wanted height into the corridor and eased it toward straight chords (reach 18
+# slices, 0.4 of a unit, at most), so a hull climbed a straight ramp in under half a hex, struck its clearance and dropped
+# straight back ("toys on a roller-coaster"). Here, in offsets from the wanted height:
+# 1. Each knot's need (how far the corridor pushes it off its wanted height) spreads into a raised-cosine shoulder of
+#    max(CLIMB_RAMP_MIN, need / CLIMB_RATE) units on each side: the highest shoulder above (up), the lowest below (down).
+# 2. Where a hard limit cuts a shoulder (the start and resting heights, a ram's pinned approach, a ceiling over the
+#    climb or a floor under a dip), the shoulder eases down onto that limit over its own raised-cosine ramp instead of
+#    hitting it, so the hull settles toward a fixed height early rather than falling onto it.
+# Returns [the shaped height, per-knot easing limits]. The limits sit inside the corridor (every clearance the solver
+# found holds) and hold the curve on or above its shoulder where it climbs and on or below where it dips. A knot the
+# corridor squeezes harder than a shoulder can follow keeps the corridor alone, so the easing still spreads a forced drop
+# evenly. A move with no need (a clear move) returns its wanted heights unchanged.
+static func _climb_shoulders(wanted: PackedFloat32Array, bounds: Array, count: int, per_unit: float) -> Array:
+	var up := PackedFloat32Array()
+	up.resize(count + 1)
+	up.fill(0.0)
+	var down := PackedFloat32Array()
+	down.resize(count + 1)
+	down.fill(0.0)
+	for j in count + 1:
+		var lim: Vector2 = bounds[j]
+		var d := clampf(wanted[j], lim.x, lim.y) - wanted[j]
+		if d == 0.0:
+			continue
+		var ramp := maxf(maxf(CLIMB_RAMP_MIN, absf(d) / CLIMB_RATE) * per_unit, 1.0)
+		for i in range(maxi(0, j - ceili(ramp)), mini(count, j + ceili(ramp)) + 1):
+			var k := 0.5 + 0.5 * cos(PI * minf(absf(float(i - j)) / ramp, 1.0))
+			if d > 0.0:
+				up[i] = maxf(up[i], d * k)
+			else:
+				down[i] = minf(down[i], d * k)
+	# 2. ease each shoulder onto the hard limits that cut it
+	var up2 := up.duplicate()
+	var down2 := down.duplicate()
+	for j in count + 1:
+		var lim: Vector2 = bounds[j]
+		var cap := lim.y - wanted[j]
+		var flo := lim.x - wanted[j]
+		if up[j] > cap:
+			var ramp := maxf(maxf(CLIMB_RAMP_MIN, (up[j] - cap) / CLIMB_RATE) * per_unit, 1.0)
+			for i in range(maxi(0, j - ceili(ramp)), mini(count, j + ceili(ramp)) + 1):
+				var k := 0.5 + 0.5 * cos(PI * minf(absf(float(i - j)) / ramp, 1.0))
+				up2[i] = minf(up2[i], up[i] + (cap - up[i]) * k)
+		if down[j] < flo:
+			var ramp := maxf(maxf(CLIMB_RAMP_MIN, (flo - down[j]) / CLIMB_RATE) * per_unit, 1.0)
+			for i in range(maxi(0, j - ceili(ramp)), mini(count, j + ceili(ramp)) + 1):
+				var k := 0.5 + 0.5 * cos(PI * minf(absf(float(i - j)) / ramp, 1.0))
+				down2[i] = maxf(down2[i], down[i] + (flo - down[i]) * k)
+	var out := wanted.duplicate()
+	var soft: Array = []
+	soft.resize(count + 1)
+	for i in count + 1:
+		var lim: Vector2 = bounds[i]
+		var u := maxf(up2[i], 0.0)
+		var w := minf(down2[i], 0.0)
+		var y := wanted[i] + u + w
+		out[i] = y
+		var lo := lim.x
+		var hi := lim.y
+		if u > 0.0:
+			lo = maxf(lo, minf(y, hi))
+		if w < 0.0:
+			hi = minf(hi, maxf(y, lim.x))
+		soft[i] = Vector2(lo, maxf(lo, hi))
+	return [out, soft]
 
 
 static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, count: int, lead: float, pin_at := INF, pos_only_at := Callable()) -> Dictionary:
@@ -305,6 +396,10 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 	return {"lanes": lanes, "wanted": wanted}
 
 
+static func _off_cost(y: float, want: float) -> float:
+	return absf(y - want) * (BELOW_COST if y < want else 1.0)
+
+
 static func _pose_scale(pose: Array) -> float:
 	return float(pose[2]) if pose.size() > 2 else 1.0
 
@@ -327,7 +422,8 @@ static func _choose_lanes(lanes: Array, wanted: PackedFloat32Array, alternate_en
 				if low > high:
 					continue
 				var join := clampf(wanted[i], low, high)
-				var cost := float(costs[j]) + absf(y - wanted[i + 1]) + absf(join - wanted[i]) * 0.2
+				# issue 4025: under a hull costs a little more than over it (BELOW_COST)
+				var cost := float(costs[j]) + _off_cost(y, wanted[i + 1]) + absf(join - wanted[i]) * 0.2
 				if cost < best:
 					best = cost
 					from = j
@@ -341,7 +437,7 @@ static func _choose_lanes(lanes: Array, wanted: PackedFloat32Array, alternate_en
 	var end := wanted[-1]
 	for j in prev.size():
 		var y := clampf(wanted[-1], prev[j].x, prev[j].y)
-		var cost := float(costs[j]) + absf(y - wanted[-1]) * 4.0
+		var cost := float(costs[j]) + _off_cost(y, wanted[-1]) * 4.0
 		if (alternate_end or y == wanted[-1]) and cost < best:
 			pick = j
 			best = cost

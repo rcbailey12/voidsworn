@@ -52,24 +52,15 @@ func fixture() -> String:
 func _bands() -> void:
 	for cls in ["Dreadnought", "Battleship", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark"]:
 		check(ALT.height({"id": "x" + cls, "cls": cls}) == 0.0, cls + " holds the battle plane")
-	var up := 0
-	var down := 0
-	var seen := {}
+	# Issue 4025 (Ryan's Dec 15 2026 playtest, option 2A): this used to prove the md5 scatter (cruisers and destroyers 2.2
+	# to 3.4 off the plane, frigates 3.4 to 4.8, both above and below, 30+ distinct heights). Ryan found that scatter "very
+	# random", so every warship now holds the plane for every id; calm_plane_4025_check covers the rest.
 	for i in 40:
-		for cls in ["Cruiser", "Destroyer", "Frigate"]:
+		for cls in ["Cruiser", "Destroyer", "Frigate", "Transport", "Carrier"]:
 			var id := "u%d" % i
-			var y := ALT.height({"id": id, "cls": cls})
-			check(y == ALT.height({"id": id, "cls": cls}), "a ship keeps the same height every time (%s)" % id)
-			var band: Array = ALT.ESCORT if cls == "Frigate" else ALT.LINE
-			var mag := absf(y) if y > 0.0 else absf(y) / ALT.BELOW_K
-			check(mag >= float(band[0]) - 1e-4 and mag <= float(band[1]) + 1e-4, "%s %s sits inside its band (%.2f)" % [cls, id, y])
-			up += 1 if y > 0.0 else 0
-			down += 1 if y < 0.0 else 0
-			seen[snappedf(y, 0.1)] = true
-	check(up > 20 and down > 20, "escorts and line ships sit both above and below the plane (%d up, %d down)" % [up, down])
-	check(seen.size() > 30, "neighbouring ships get distinct heights (%d heights)" % seen.size())
+			check(ALT.height({"id": id, "cls": cls}) == 0.0, "%s %s holds the battle plane (no scatter)" % [cls, id])
 	check(ALT.height({"id": "w", "cls": "Squadron", "squadron": true}) == ALT.WING, "strike craft patrol above the ships")
-	check(ALT.WING > float(ALT.ESCORT[1]) + 3.0, "wings sit clearly above the highest escort")
+	check(ALT.WING >= 8.0, "wings sit clearly above the ship plane")
 
 
 func _view(world: Node3D, cls: String, band: float, origin: Vector3) -> Node3D:
@@ -177,7 +168,8 @@ func _drop(world: Node3D) -> void:
 	world.add_child(fresh)
 	fresh.setup({"id": "fresh", "fac": "hegemony", "cls": "Cruiser", "code": "H9_23", "facing": 0}, Vector3(60, 0, 0))
 	battle._register_fx_ship({"id": "fresh", "fac": "hegemony", "cls": "Cruiser", "size": 2, "squadron": false, "flagship": false}, fresh)
-	check(is_equal_approx(fresh.band_y, ALT.height({"id": "fresh", "cls": "Cruiser"})) and absf(fresh.band_y) > 0.5, "shared registration sets the band (%.2f)" % fresh.band_y)
+	# issue 4025: a cruiser with room rests on the plane (it used to take its md5 band, more than 0.5 off it)
+	check(is_equal_approx(fresh.band_y, ALT.height({"id": "fresh", "cls": "Cruiser"})) and fresh.band_y == 0.0, "shared registration sets the band (%.2f)" % fresh.band_y)
 	battle._register_fx_ship({"id": "fresh", "fac": "hegemony", "cls": "Cruiser", "size": 2, "squadron": false, "flagship": false}, fresh)
 	check(is_equal_approx(fresh.hull.position.y - fresh.hull_lift, fresh.band_y) or absf(fresh.hull_base.y - fresh.band_y) < 0.01, "registering twice keeps the same height")
 	battle.free()
@@ -450,8 +442,9 @@ func _fable(world: Node3D) -> void:
 	battle.free()
 	# the chips hang under every ship band and far under the wings' passes
 	var BD := preload("res://render/board.gd")
-	var lowest_ship: float = float(ALT.ESCORT[1]) * ALT.BELOW_K
-	check(float(BD.FRAG_Y[0]) > lowest_ship + 0.8, "depth chips sit under the lowest ship (%.1f below, ships to %.1f)" % [BD.FRAG_Y[0], lowest_ship])
+	# issue 4025: every warship rests on the plane now; the chips keep the old margin under the retired escort band (3.4)
+	var lowest_ship := 3.4 - ALT.CAPITAL
+	check(float(BD.FRAG_Y[0]) > lowest_ship + 0.8, "depth chips sit well under the ship plane (%.1f below, margin to %.1f)" % [BD.FRAG_Y[0], lowest_ship])
 	check(float(BD.FRAG_R[1]) < HT.HEX_S * 0.5, "and close to their own hex's middle")
 
 

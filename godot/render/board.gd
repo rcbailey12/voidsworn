@@ -1255,8 +1255,9 @@ func _terrain(warm_station := false, wreck_cells := {}) -> void:
 
 
 # Issue 1582 item 4: a few small loose fragments hang below the plane round each rock and debris hex, so a field has
-# depth. They sit under the lowest ship band (render/altitude_band.gd: no ship goes lower than ESCORT[1] * BELOW_K, about
-# 3.4) and far under the wings' passes, so no hull or craft shares their air (Fable on PR 1874, item 3); they keep close to
+# depth. They sit well under the battle plane every warship rests on (render/altitude_band.gd; issue 4025 retired the old
+# escort bands, which reached about 3.4 under it) and far under the wings' passes, so no resting hull or craft shares their
+# air (Fable on PR 1874, item 3); they keep close to
 # their hex's middle because a point under the plane draws a little toward the camera. They never block (the rules' rock
 # stays the hex's core on the plane) and use their own seed so the board's other random draws do not shift. A look only.
 const FRAG_Y := [4.6, 6.5]     # depth under the plane (world units)
