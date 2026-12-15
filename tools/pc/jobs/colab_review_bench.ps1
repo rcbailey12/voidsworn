@@ -2,7 +2,9 @@ param(
   [string]$RunFolder,
   [string]$Selection,
   [string]$Resume,
-  [string]$BenchCheckout
+  [string]$BenchCheckout,
+  [string]$RuntimePin,
+  [switch]$RebuildStationDebris
 )
 $ErrorActionPreference = 'Stop'
 
@@ -12,6 +14,7 @@ $reviewPython = @'
 from collections import defaultdict
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -48,7 +51,7 @@ def selection(run, selector):
     return wanted
 
 
-def verified_plan(runner, source, selector, recipes, pin):
+def verified_plan(runner, source, selector, recipes, pin, runtime_pin=None):
     manifest = source / "run_manifest.json"
     before = manifest.read_bytes()
     run = json.loads(before)
@@ -74,7 +77,8 @@ def verified_plan(runner, source, selector, recipes, pin):
                 f"Receipt changed during verification: {name}")
         if name == "station":
             hashes = json.loads(receipt)["sha256"]
-            return dict(run=source.name, pin=pin, station={code: hashes[code + ".glb"] for code in STATION_CODES})
+            return dict(run=source.name, pin=pin, runtime_pin=runtime_pin or pin,
+                        station={code: hashes[code + ".glb"] for code in STATION_CODES})
         recipe = read(recipes / (name + ".json"))
         code = run["targets"][name]
         require(recipe["game_code"] == code, f"{name} maps to a different code at {pin}: {code}")
@@ -82,12 +86,10 @@ def verified_plan(runner, source, selector, recipes, pin):
                           sha256=json.loads(receipt)["sha256"]))
     require(ships, "No selected ships were saved")
     require(len({ship["code"].casefold() for ship in ships}) == len(ships), "Duplicate selected hull code")
-    return dict(run=source.name, pin=pin, ships=ships)
+    return dict(run=source.name, pin=pin, runtime_pin=runtime_pin or pin, ships=ships)
 
 
 def copy_fleet(shared, fleet):
-    import os
-
     for relative in ("gen", "assets/ships"):
         source = shared / relative
         require(source.is_dir() and source.resolve() == source, f"Expected a plain fleet folder: {source}")
@@ -141,8 +143,61 @@ def install_station(source, fleet, work, hashes, check):
         require(scene.is_file() and scene.stat().st_size, f"Missing rebuilt {scene.name}")
 
 
+def digest(path):
+    require(path.is_file() and path.stat().st_size, f"Missing or empty {path.name}")
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def rebuild_debris(fleet, work, t2_hash, check, watchdog, blender):
+    kit = fleet.parent / "tools/blender/kits/hegemony_station"
+    generator = kit / "debris.py"
+    station = fleet / "assets/ships/station_T2/station_T2.glb"
+    out = work / "debris_out"
+    out.mkdir()
+    require(digest(station) == t2_hash, "Private station_T2.glb changed before debris build")
+    generator_hash = digest(generator)
+    subprocess.run([watchdog, "1800", blender, "--background", "--factory-startup", "--python-exit-code", "1",
+                    "--python", str(generator), "--", "--station", str(station), "--out", str(out)],
+                   cwd=work, env=dict(os.environ, TMO_GODOT_PROOF=""), check=True)
+    glb = out / "station_T2_debris.glb"
+    glb_hash = digest(glb)
+    manifest = read(out / "debris_manifest.json")
+    require(manifest.get("material_source_sha256") == t2_hash == digest(station),
+            "Debris material_source_sha256 differs from verified station_T2.glb")
+    require(manifest.get("generator_sha256") == generator_hash == digest(generator),
+            "Debris generator_sha256 differs from archived debris.py")
+    scene = fleet / "gen/ships/station_T2_debris.scn"
+    scene.unlink(missing_ok=True)
+    check(str(kit / "debris_install.gd"), [str(glb)], "debris_install.txt", "T2 DEBRIS CACHE INSTALLED")
+    check_log(work / "debris_install.txt")
+    scene_hash = digest(scene)
+    check(str(kit / "debris_check.gd"), [str(out / "debris_check.json")], "debris_check.txt", "T2 DEBRIS CHECK PASS")
+    check_log(work / "debris_check.txt")
+    require(digest(scene) == scene_hash and digest(glb) == glb_hash, "Debris changed during readback")
+    # Generators before the neutral palette used the legacy colours exclusively.
+    return dict(material_source_sha256=t2_hash, generator_sha256=generator_hash,
+                glb_sha256=glb_hash, scn_sha256=scene_hash, palette=manifest.get("palette", "legacy"))
+
+
+def run_label(plan):
+    title = f"{plan['run']} @ {plan['pin'][:12]}"
+    if plan["runtime_pin"] != plan["pin"]:
+        title += f", runtime {plan['runtime_pin'][:8]}"
+    return title
+
+
 def label(plan, ship):
-    return f"{plan['run']} @ {plan['pin'][:12]}, {ship['name']} ({ship['code']}), review stage"
+    return f"{run_label(plan)}, {ship['name']} ({ship['code']}), review stage"
+
+
+def write_review(folder, plan, **extra):
+    review = dict(plan, **extra)
+    (folder / "review.json").write_text(json.dumps(review, indent=2) + "\n", encoding="utf-8")
+    lines = [run_label(plan), f"pin {plan['pin']}", f"runtime_pin {plan['runtime_pin']}"]
+    if "debris" in plan:
+        lines.extend(f"debris.{key} {value}" for key, value in plan["debris"].items())
+    (folder / "README.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def saved_plan(home, receipt):
@@ -153,6 +208,13 @@ def saved_plan(home, receipt):
     plan = json.loads(data)
     require(plan["pin"] == receipt["pin"] and re.fullmatch("[0-9a-f]{40}", plan["pin"]),
             "Receipt and plan pins differ")
+    # Failed attempts saved before runtime pins were introduced always captured the bake commit.
+    if "runtime_pin" not in plan and "runtime_pin" not in receipt:
+        plan["runtime_pin"] = plan["pin"]
+    else:
+        require(plan.get("runtime_pin") == receipt.get("runtime_pin")
+                and re.fullmatch("[0-9a-f]{40}", plan["runtime_pin"]), "Receipt and plan runtime pins differ")
+    require(plan.get("debris") == receipt.get("debris"), "Receipt and plan debris differ")
     source = Path(receipt["run_folder"])
     require(source.is_absolute() and source.name == plan["run"], "Receipt names another download")
     if "station" in plan:
@@ -183,7 +245,7 @@ def review_image(pictures, plan, capture, name):
     path = capture_file(capture, name)
     capture_file(capture, name + ".provenance.json")
     stamp = pictures.verify(path)
-    require(stamp["source_commit"] == plan["pin"], f"Wrong capture pin in {path}")
+    require(stamp["source_commit"] == plan["runtime_pin"], f"Wrong capture pin in {path}")
     require(stamp["stage"] == pictures.PRE_MERGE_STAGE, f"Wrong capture stage in {path}")
     return pictures.open_picture(path, required=True).convert("RGB"), stamp
 
@@ -208,7 +270,7 @@ def pack_station(pictures, plan, capture, output, report):
         stills[key] = row["file"]
     require(stills.keys() == expected, f"Missing station captures: {expected - stills.keys()}")
 
-    title = f"{plan['run']} @ {plan['pin'][:12]}, station review"
+    title = f"{run_label(plan)}, station review"
     font = ImageFont.truetype("arial.ttf", 18)
     sheet = Image.new("RGB", (416 * len(STATION_VIEWS), 660), "#10151e")
     draw = ImageDraw.Draw(sheet)
@@ -228,7 +290,7 @@ def pack_station(pictures, plan, capture, output, report):
             sheet.paste(image, (x, y + 24))
             sources.append(stamp)
     pictures.save_picture(sheet, output / "contact.jpg", pictures.PRE_MERGE_STAGE, sources, quality=90)
-    (output / "review.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+    write_review(output, plan)
 
 
 def pack(pictures, plan, capture, output):
@@ -236,7 +298,7 @@ def pack(pictures, plan, capture, output):
     import textwrap
 
     report = read(capture_file(capture, "bench.json"))
-    require(report["commit"] == plan["pin"][:8], "Bench ran a different game pin")
+    require(report["commit"] == plan["runtime_pin"][:8], "Bench ran a different game pin")
     if "station" in plan:
         return pack_station(pictures, plan, capture, output / "station", report)
     stills = {}
@@ -284,10 +346,9 @@ def pack(pictures, plan, capture, output):
                 draw.text((x, y + 26), f"cam {(26, 170)[j]}", font=font, fill="white")
                 sources.append(stamp)
         pictures.save_picture(sheet, output / faction / "contact.jpg", pictures.PRE_MERGE_STAGE, sources, quality=90)
-        receipt = dict(run=plan["run"], pin=plan["pin"], ships=[
+        write_review(output / faction, plan, ships=[
             dict(code=ship["code"], label=label(plan, ship), glb_sha256=ship["sha256"][ship["code"] + ".glb"])
             for ship, _ in ships])
-        (output / faction / "review.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
 
 def main():
@@ -296,12 +357,12 @@ def main():
     tools = Path(tools)
     plan_file = work / "plan.json"
     if step == "verify":
-        source, selector, pin = args
-        plan = verified_plan(tools / "colab/colab_bake_runner.py", Path(source), selector,
-                             work / "pin/tools/recipe/ships", pin)
+        source, selector, pin, runtime_pin, runner = args
+        plan = verified_plan(Path(runner), Path(source), selector,
+                             work / "pin/tools/recipe/ships", pin, runtime_pin)
         plan_file.write_text(json.dumps(plan), encoding="utf-8")
     elif step == "install":
-        source, shared, godot, watchdog = args
+        source, shared, godot, watchdog, *debris = args
         sys.path.insert(0, str(tools / "recipe"))
         sys.path.insert(0, str(tools / "pc/pysite"))
         import sitecustomize  # Inherit ACLs on stage 7 backup directories inside our TEMP.
@@ -325,6 +386,9 @@ def main():
         plan = read(plan_file)
         if "station" in plan:
             install_station(Path(source), fleet, work, plan["station"], check)
+            if debris:
+                plan["debris"] = rebuild_debris(fleet, work, plan["station"]["station_T2"], check, watchdog, *debris)
+                plan_file.write_text(json.dumps(plan), encoding="utf-8")
         else:
             install_ships(merge, Path(source), fleet, work, plan, refresh, readback)
     elif step == "pack":
@@ -334,7 +398,7 @@ def main():
         receipt = read(work / "review_receipt.json")
         plan = saved_plan(work, receipt)
         capture = work / "runs" / receipt["LB_RUN_NAME"]
-        require(capture_file(capture, "DONE.txt").read_text().strip() == plan["pin"][:8],
+        require(capture_file(capture, "DONE.txt").read_text().strip() == plan["runtime_pin"][:8],
                 "Missing completed look bench run at the saved pin")
         pack(pictures, plan, capture, Path(args[0]))
 
@@ -389,11 +453,15 @@ function Copy-BenchManifest([string]$Checkout) {
     foreach ($code in @('station_T2', 'station_outpost')) {
       $files += @("gen\ships\$code.scn", "assets\ships\$code\$code.glb")
     }
+    if ($env:CRB_STATION_DEBRIS -ceq '1') { $files += 'gen\ships\station_T2_debris.scn' }
   }
   foreach ($name in $files) {
     $source = Join-Path $env:LB_SHIPS $name
     $target = Join-Path $project $name
     $hash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+    if ($name -eq 'gen\ships\station_T2_debris.scn' -and $hash -ne $env:CRB_DEBRIS_SHA256) {
+      throw 'Private debris cache differs from the checked scene'
+    }
     Copy-Item -LiteralPath $source -Destination $target -Force
     if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $hash) {
       throw "The private fleet cache did not reach the look bench ($name)"
@@ -421,13 +489,15 @@ function Save-ReviewReceipt($BenchHome, $PlanPath, $Source, $Selector, $Version,
     run_folder = $Source
     selection = $Selector.Trim()
     pin = $plan.pin
+    runtime_pin = $plan.runtime_pin
     LB_RUN_NAME = $RunName
     tools_version = $Version
     factions = @(if ($plan.station) { 'station' } else { $plan.ships.faction | Sort-Object -Unique })
     relay_date = $date
     plan_sha256 = (Get-FileHash -LiteralPath $saved -Algorithm SHA256).Hash.ToLowerInvariant()
   }
-  [IO.File]::WriteAllText((Join-Path $BenchHome 'review_receipt.json'), ($receipt | ConvertTo-Json))
+  if ($plan.debris) { $receipt.debris = $plan.debris }
+  [IO.File]::WriteAllText((Join-Path $BenchHome 'review_receipt.json'), ($receipt | ConvertTo-Json -Depth 5))
   Write-Host "Review bench home: $BenchHome"
 }
 
@@ -444,7 +514,7 @@ function Assert-ReviewPin($Tools, $Mirror, $Pin) {
   }
   if (Test-ReviewCommit) { return }
 
-  # Colab bakes are pinned on main. Refresh only that ref under the runner's writer lock.
+  # A pre-fetched PR head need not be on main. Refresh only main for a missing commit.
   $origin = if ($test) { $env:PC_TEST_SOURCE } else { 'https://github.com/rcbailey12/voidsworn' }
   if (-not $origin) { throw 'Review mirror needs a source' }
   Set-PCGitNonInteractive
@@ -459,11 +529,20 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     if ($benchDir) { Close-FailedReview $benchDir.Path }
     break
   }
-  $runner = Join-Path $tools 'colab\colab_bake_runner.py'
-  if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw "Missing main's verifier at $runner" }
   $source = (Get-Item -LiteralPath $RunFolder).FullName
   $pin = (Read-JsonFile (Join-Path $source 'run_manifest.json')).git_sha
   if ($pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'The run manifest needs a full git pin' }
+  $capturePin = if ($RuntimePin) { $RuntimePin } else { $pin }
+  $installArgs = @()
+  if ($RebuildStationDebris) {
+    $config = Join-Path $Pc 'blender_path.txt'
+    if (-not (Test-Path -LiteralPath $config -PathType Leaf)) { throw "Missing Blender path file $config" }
+    $blender = [IO.File]::ReadAllText($config).Trim()
+    if (-not [IO.Path]::IsPathRooted($blender) -or -not (Test-Path -LiteralPath $blender -PathType Leaf)) {
+      throw "Missing Blender executable in $config"
+    }
+    $installArgs += $blender
+  }
   $id = [guid]::NewGuid().ToString('N')
   $parent = (Get-Item -LiteralPath $env:TEMP).FullName
   $work = Join-Path $parent "voidsworn-run-$id"
@@ -480,11 +559,22 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     $archive = Join-Path $work 'pin.tar'
     $mirror = Join-Path $pc 'repo-mirror.git'
     Assert-ReviewPin $tools $mirror $pin
+    if ($capturePin -cne $pin) { Assert-ReviewPin $tools $mirror $capturePin }
     $env:VOIDSWORN_REPO = $pinned
-    Invoke-Checked git.exe @("--git-dir=$mirror", 'archive', '--output', $archive, $pin,
-      'tools/recipe/ships', 'tools/blender/build_sheets/ships')
+    $inputs = @('tools/recipe/ships', 'tools/blender/build_sheets/ships')
+    $verifier = 'tools/colab/colab_bake_runner.py'
+    # Only legacy single-pin runs can use the installed verifier if the bake tree lacks one.
+    if ($RuntimePin -or $RebuildStationDebris -or
+        (Invoke-Checked git.exe @("--git-dir=$mirror", 'ls-tree', '--name-only', $pin, '--', $verifier))) {
+      $inputs += $verifier
+      $runner = Join-Path $pinned $verifier
+    } else {
+      $runner = Join-Path $tools 'colab\colab_bake_runner.py'
+      if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw "Missing verifier at $runner" }
+    }
+    Invoke-Checked git.exe (@("--git-dir=$mirror", 'archive', '--output', $archive, $pin) + $inputs)
     Invoke-Checked tar.exe @('-xf', $archive, '-C', $pinned)
-    Invoke-Checked $python @('-I', '-B', $helper, 'verify', $work, $tools, $source, $Selection.Trim(), $pin)
+    Invoke-Checked $python @('-I', '-B', $helper, 'verify', $work, $tools, $source, $Selection.Trim(), $pin, $capturePin, $runner)
     $planPath = Join-Path $work 'plan.json'
     $plan = Read-JsonFile $planPath
     $godot = [IO.File]::ReadAllLines((Join-Path $pc 'godot_path.txt'))[0].Trim()
@@ -493,10 +583,15 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     $before = @(Get-SharedHashes $shared 'BEFORE')
     $paths = @('godot')
     if ($plan.station) {
-      $paths += @('tools/blender/kits/hegemony_station/install.gd', 'tools/blender/kits/hegemony_station/outpost_install.gd')
+      $kit = 'tools/blender/kits/hegemony_station'
+      $paths += @("$kit/install.gd", "$kit/outpost_install.gd")
+      if ($RebuildStationDebris) {
+        # debris_check.gd preloads inspect.gd alongside it.
+        $paths += @("$kit/debris.py", "$kit/debris_install.gd", "$kit/debris_check.gd", "$kit/inspect.gd")
+      }
       $env:VS_1767_OLD = ''
     }
-    Invoke-Checked git.exe (@("--git-dir=$mirror", 'archive', '--output', $archive, $pin) + $paths)
+    Invoke-Checked git.exe (@("--git-dir=$mirror", 'archive', '--output', $archive, $capturePin) + $paths)
     Invoke-Checked tar.exe @('-xf', $archive, '-C', $pinned)
     Remove-Item -LiteralPath $archive
     $fleet = Join-Path $pinned 'godot'
@@ -513,7 +608,7 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     $env:TMPDIR = $work
     try {
       Invoke-Checked $watchdog @('1800', $godot, '--headless', '--path', $fleet, '--import')
-      Invoke-Checked $python @('-I', '-B', $helper, 'install', $work, $tools, $source, $shared, $godot, $watchdog)
+      Invoke-Checked $python (@('-I', '-B', $helper, 'install', $work, $tools, $source, $shared, $godot, $watchdog) + $installArgs)
     } finally {
       $env:TEMP = $priorTemp
       $env:TMP = $priorTmp
@@ -530,6 +625,13 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     $env:LB_SHIPS = $fleet
     $env:LB_SHEETS = Join-Path $env:LB_HOME 'sheets'
     $env:LB_RUN_NAME = "colab-review-$id"
+    $env:CRB_STATION_DEBRIS = ''
+    $env:CRB_DEBRIS_SHA256 = ''
+    if ($RebuildStationDebris) {
+      $plan = Read-JsonFile $planPath
+      $env:CRB_STATION_DEBRIS = '1'
+      $env:CRB_DEBRIS_SHA256 = $plan.debris.scn_sha256
+    }
     Save-ReviewReceipt $env:LB_HOME $planPath $source $Selection $version $env:LB_RUN_NAME
     if ($plan.station) {
       # _props_part always renders cameras 170 and 26.
@@ -548,7 +650,7 @@ function Invoke-ReviewCapture($Pc, $Tools, $Version, $Python) {
     if (-not $env:PC_GPU_RAM_GB) { $env:PC_GPU_RAM_GB = '4' }
     if (-not $env:PC_GPU_VRAM_GB) { $env:PC_GPU_VRAM_GB = '8' }
     try {
-      Invoke-Checked (Join-Path $tools 'pc\jobs\look_bench.bat') @($pin, 'none')
+      Invoke-Checked (Join-Path $tools 'pc\jobs\look_bench.bat') @($capturePin, 'none')
     } catch {
       $status = Join-Path $env:LB_HOME 'status.txt'
       if (Test-Path -LiteralPath $status -PathType Leaf) { Get-Content -LiteralPath $status -Tail 40 }
@@ -681,6 +783,15 @@ function Invoke-ColabReview {
 
 if ($MyInvocation.InvocationName -ne '.') {
   try {
+    if ($PSBoundParameters.ContainsKey('RuntimePin') -and $RuntimePin -cnotmatch '\A[0-9a-f]{40}\z') {
+      throw 'RuntimePin must be a full 40-character lowercase hex commit'
+    }
+    if (($Resume -or $BenchCheckout) -and ($RuntimePin -or $RebuildStationDebris)) {
+      throw 'RuntimePin and RebuildStationDebris apply only to a new capture'
+    }
+    if ($RebuildStationDebris -and (!$Selection -or $Selection.Trim() -cne 'station')) {
+      throw 'RebuildStationDebris requires -Selection station'
+    }
     if ($BenchCheckout) { Copy-BenchManifest $BenchCheckout } else { Invoke-ColabReview }
     exit 0
   } catch {
