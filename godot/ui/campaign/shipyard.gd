@@ -82,6 +82,7 @@ var _preview_key := ""
 var _preview_tpl := ""
 var _pending_model := 0
 var _compact := false
+var _narrow_specs := false
 var _active_tab := "drydock"
 var _hover_card: PanelContainer = null
 var _hover_label: Label = null
@@ -132,6 +133,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 	var available: float = ui.get_viewport().get_visible_rect().size.x / k - 32.0
 	var avail_h: float = ui.get_viewport().get_visible_rect().size.y / k
 	_compact = available < 1180.0
+	_narrow_specs = available < 1320.0
 	var pad := px(12 if _compact else 16)
 	for side in ["top", "left", "right", "bottom"]:
 		add_theme_constant_override("margin_" + side, pad)
@@ -1019,7 +1021,7 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 
 func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
 	specs.add_child(_divider())
-	Manifest.append_specs(specs, C, selected, k)
+	Manifest.append_specs(specs, C, selected, k, _narrow_specs)
 	var is_ch: bool = bool(C._is_chorus())
 	specs.add_child(_section("Fitted grafts" if is_ch else "Fitted refits"))
 	var mods: Array = selected["mods"]
@@ -2076,6 +2078,7 @@ func _project_strip(plan: Dictionary, action: String, after: Dictionary) -> void
 	if purse in ["credits", "bio"] and price > 0.0:
 		var funds := float(C.z0(C.RUN.get(purse)))
 		var left := funds - price
+		_funds["caption"].text = "BIOMASS" if purse == "bio" else "CREDITS"
 		_funds["was"].text = C.numstr(funds)
 		_funds["mark"].set_dir(false, false)
 		_funds["now"].text = C.numstr(left)
