@@ -22,6 +22,7 @@ const EVENT_PATHS := preload("res://fx/fx_event_paths.gd")
 const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const DIRECTOR := preload("res://fx/fx_director.gd")   # issue 3063
 const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")   # issue 3063
+const STAGE_WARM := preload("res://fx/fx_stage_warm.gd")   # issue 3990: what a kept stage's effects have warmed
 # Issue 3904: the authored looping main-drive burn (R core, G flame body, B outer wash; tools/blender/vfx/drive_plume_3904)
 const DRIVE_PLUME_FIELDS := "res://fx/atlases/engines/lw_drive_plume/lw_drive_plume_fields.png"
 const SHIP_VIEW := preload("res://render/ship_view.gd")
@@ -2758,6 +2759,9 @@ func _warm_damage_surface(ship: SHIP, part, si: int) -> void:
 var warmed := false
 var _warm_seen := {}
 var _arrival_cuts := 0
+# Issue 3990: the hulls, munition kits and factions this fx's warm-ups drew (fx_stage_warm.gd). Kept across
+# reset_encounter, so a kept battle stage (issue 3055) warms only a roster's new hulls and factions (warmup_delta).
+var stage_warm = STAGE_WARM.new()
 
 
 func warm_arrival(s: SHIP) -> void:
@@ -3500,11 +3504,107 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		HULL.start_late_watch()
 		return
 	warmed = true
+	var full: Dictionary = stage_warm_plan()   # issue 3990: everything this battle drew, so a kept stage warms only what is new
+	stage_warm.note(full)
+	stage_warm.last = {"full": true, "ships": (full["ships"] as Array).size(), "hulls": (full["hulls"] as Array).size(),
+		"factions": full["factions"], "meshes": seen.size(), "kits": (full["weapons"] as Array).size()}
 	tmp.queue_free()
 	if prep_running:
 		_late_watch_after_prep = true   # issue 3038: the hull prep's held cuts still install; it starts the watch at its end
 	else:
 		HULL.start_late_watch()
+
+
+# Issue 3990: what this battle's roster needs warmed that this fx has not drawn (fx_stage_warm.gd plan).
+func stage_warm_plan() -> Dictionary:
+	return stage_warm.plan(ships, WEAP.munition_kits())
+
+
+# Issue 3990 (closing issue 3055's roster gap): a battle on a kept stage whose effects warmed before (warmed is true)
+# draws only the plan's new hulls, with the death overlays and cuttable surfaces (_warm_hull_meshes), and the new
+# factions' munition bodies and projectile stock. The stage-wide effect materials are the stage's own: its first full
+# warm-up built their pipelines. Returns how many new items it drew (hull meshes and munition kits); 0 means nothing new
+# reached a pipeline, so the cover may take the short quiet (battle.gd). fx.rng is as it found it (issue 3977), and the
+# sliced reveal follows warmup()'s: the root fills out of the tree, its meshes enter warmup_batch at a time.
+func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
+	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
+		return 0
+	HULL.pause_late_watch()
+	await get_tree().process_frame   # ShipView sets its paint just after adding the meshes (as warmup)
+	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
+		return 0
+	var at = cam.global_transform * Vector3(0, 0, -30.0 * unit)
+	var tmp := Node3D.new()
+	tmp.name = "fx_warmup_delta"
+	tmp.position = global_transform.affine_inverse() * at
+	if warmup_batch > 0:
+		_warm_off_tree = tmp
+	else:
+		add_child(tmp)
+	var only := {}
+	for faction in plan.get("factions", []):
+		only[str(faction)] = true
+	var rng_keep: int = rng.state
+	var seen := {}
+	var hk := 0
+	for sid in plan.get("ships", []):
+		if ships.has(sid):
+			hk = _warm_hull_meshes(tmp, ships[sid], seen, hk)
+	rng.state = rng_keep   # issue 3977: nothing above may move the battle's random stream
+	var kits := 0
+	if warmup_batch > 0:
+		var parked: Array = _warm_parked   # [mesh, its parent]: the outermost meshes only (warmup)
+		for wc in tmp.find_children("*", "GeometryInstance3D", true, false):
+			var up: Node = wc.get_parent()
+			while up != null and up != tmp and not up is GeometryInstance3D:
+				up = up.get_parent()
+			if up == tmp:
+				parked.append([wc, wc.get_parent()])
+		for pk in parked:
+			(pk[1] as Node).remove_child(pk[0])
+		add_child(tmp)
+		_warm_off_tree = null
+		rng_keep = rng.state
+		if not only.is_empty():
+			kits = WEAP.warm_munitions(self, tmp, only)
+		rng.state = rng_keep
+		for i in parked.size():
+			if is_instance_valid(parked[i][0]) and is_instance_valid(parked[i][1]):
+				(parked[i][1] as Node).add_child(parked[i][0])
+			if (i + 1) % warmup_batch == 0:
+				await RenderingServer.frame_post_draw
+				if _parked():
+					_free_warm_parked()
+					if is_instance_valid(tmp):
+						tmp.queue_free()
+					return 0
+		_free_warm_parked()
+	elif not only.is_empty():
+		rng_keep = rng.state
+		kits = WEAP.warm_munitions(self, tmp, only)
+		rng.state = rng_keep
+	if not only.is_empty():
+		await WEAP.warm_projectile_stock(self, only)
+		if _parked():
+			if is_instance_valid(tmp):
+				tmp.queue_free()
+			return 0
+	for i in frames:
+		await RenderingServer.frame_post_draw
+		if _parked():
+			if is_instance_valid(tmp):
+				tmp.queue_free()
+			return 0
+	if is_instance_valid(tmp):
+		tmp.queue_free()
+	if prep_running:
+		_late_watch_after_prep = true   # issue 3038: the hull prep's held cuts still install; it starts the watch at its end
+	else:
+		HULL.start_late_watch()
+	stage_warm.note(plan)
+	stage_warm.last = {"full": false, "ships": (plan.get("ships", []) as Array).size(), "hulls": (plan.get("hulls", []) as Array).size(),
+		"factions": plan.get("factions", []), "meshes": seen.size(), "kits": kits}
+	return seen.size() + kits
 
 
 func _settle_warm_debris(rb_ref: WeakRef, below: float) -> void:

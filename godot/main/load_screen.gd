@@ -144,6 +144,22 @@ func _process(dt: float) -> void:
 		_phase += dt * 2.4
 		_position_signal()
 
+# Issue 3990: the quiet a load waits for. A kept battle stage whose warm-up drew nothing new (warmed_new false: the
+# warm-up was skipped, or its delta found nothing to draw) takes the short quiet issue 3055 set; any load that drew
+# something new, a delta warm-up's new hulls and factions included, waits the full quiet.
+const STAGE_QUIET_FRAMES := 4
+const STAGE_QUIET_MS := 0
+
+
+static func quiet_for(warmed_new: bool) -> Vector2i:
+	return Vector2i(12, 500) if warmed_new else Vector2i(STAGE_QUIET_FRAMES, STAGE_QUIET_MS)
+
+
+static func settle_for(tree: SceneTree, warmed_new: bool) -> void:
+	var q := quiet_for(warmed_new)
+	await settle(tree, q.x, q.y)
+
+
 # quiet_frames and min_ms: issue 3055 asks for fewer on a battle stage that warmed nothing new (a pipeline compile still
 # resets the count and holds the cover); the defaults are every other load's
 static func settle(tree: SceneTree, quiet_frames := 12, min_ms := 500) -> void:

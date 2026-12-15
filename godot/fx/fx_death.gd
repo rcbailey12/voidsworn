@@ -27,6 +27,7 @@ const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
+const CUT_CACHE := preload("res://fx/fx_death_cut_cache.gd")   # issue 3990: pristine cover cuts kept on disk between launches
 
 const HULL_LAYER := 1
 const DEBRIS_LAYER := 2
@@ -2100,6 +2101,54 @@ static func _session_cut(inputs: Dictionary) -> CutWork:
 	return null
 
 
+# Issue 3990 (Moonshot Phase 2, Lane 1): the same cover cuts kept on disk between launches (fx_death_cut_cache.gd), under
+# the session store: a fresh launch's first battle reads each hull's cut instead of cutting it again. Only what the
+# session store would keep is kept: a load-cover cut of a living hull with no LODs and no live meshes, all its inputs
+# plain data (with a live wound or a material inside an input the key is "", so that cut never touches the disk). The
+# worker makes the key and reads or writes the entry; the main thread sees a finished CutWork either way. Nothing here draws
+# from fx.rng (the cut never does), so a hit leaves the battle's random stream as a cold cut does.
+static func _disk_key(work: CutWork) -> String:
+	if session_cut_off or not work.cover_cut or work.build_live_meshes or not work.lods_skipped() or not CUT_CACHE.enabled():
+		return ""
+	return CUT_CACHE.key_for(_cut_key(work.inputs))
+
+
+# A hit publishes the stored pieces with this battle's materials, as the session store does, and reports true. A miss
+# or a bad entry reports false and the cut runs.
+static func _disk_cut(work: CutWork, abort: CutAbort, key: String) -> bool:
+	var stored := CUT_CACHE.read(key)
+	if stored.is_empty():
+		return false
+	var mats := _cut_mats(work.inputs)
+	if int(stored["mat_count"]) != mats.size():
+		CUT_CACHE.note("rejects")
+		return false
+	var pieces = _swap_piece_mats(stored["pieces"], mats, false)
+	if pieces == null:
+		CUT_CACHE.note("rejects")
+		return false
+	work.split_route = stored["route"]
+	work.proxy_surfaces_cut = int(stored["proxy_surfaces_cut"])
+	work.cut_usec = int(stored["cut_usec"])
+	work.hulls_usec = int(stored["hulls_usec"])
+	work.disk_hit = true
+	if abort.publish_base(work, pieces, [] as Array[ArrayMesh]):
+		abort.publish_lods(work, [], [] as Array[ArrayMesh], 0)   # as a cold cover cut ends: LODs skipped, "cut ready"
+	return true
+
+
+# The entry for a finished cold cut, made before its pieces are published, or empty when it cannot be kept.
+static func _disk_pack(work: CutWork, pieces: Array, key: String) -> PackedByteArray:
+	if pieces.is_empty() or not work.lods_skipped():
+		return PackedByteArray()
+	var mats := _cut_mats(work.inputs)
+	var indexed = _swap_piece_mats(pieces, mats, true)
+	if indexed == null:
+		return PackedByteArray()
+	return CUT_CACHE.pack(key, {"pieces": indexed, "route": work.split_route, "mat_count": mats.size(),
+		"proxy_surfaces_cut": work.proxy_surfaces_cut, "cut_usec": work.cut_usec, "hulls_usec": work.hulls_usec})
+
+
 # Issue 3055: an untouched cover cut can go back to the stage. A ship must own its piece materials
 # exclusively once it takes the cut. Nothing from a damaged, removed, or dead ship goes back.
 static func park_clean_cut(fx, s) -> void:
@@ -2347,6 +2396,7 @@ class CutWork extends RefCounted:
 	var inputs: Dictionary
 	var build_live_meshes := false
 	var cover_cut := false   # issue 3038: made by the load cover's hull prep (precompute under_cover with shared_cuts)
+	var disk_hit := false   # issue 3990: the pieces came from fx_death_cut_cache.gd (an earlier launch's identical cut)
 	var use_helpers := true
 	var split_route := "cut"
 	var proxy_surfaces_cut := 0   # issue 3080: dense surfaces cut with PROXY.plan_pieces
@@ -2461,6 +2511,13 @@ class CutAbort extends RefCounted:
 static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 	var job := work.inputs
 	var tc := Time.get_ticks_usec()
+	# Issue 3990: a pristine load-cover cut may be on disk from an earlier launch. The key hashes the hull's geometry, so
+	# it is made here on the worker, never on the main thread.
+	var disk_key := _disk_key(work)
+	if not disk_key.is_empty() and _disk_cut(work, abort, disk_key):
+		return
+	if not disk_key.is_empty():
+		CUT_CACHE.note("cold")
 	work.set_stage("cut")
 	if job.has("wreck_skin"):
 		var maps: Vector2 = job["cut_texel_maps"]
@@ -2514,10 +2571,14 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			if is_same(mesh, null):
 				return
 			base_meshes.append(mesh)
+	# Issue 3990: packed while this worker still owns the pieces alone; written once they are published.
+	var disk_bytes := _disk_pack(work, pieces, disk_key) if not disk_key.is_empty() else PackedByteArray()
 	# Issue 2336: a death can use the base even if a native LOD call is already in flight.
 	# From here the worker only reads the published base. It never changes a mesh main might have claimed.
 	if not abort.publish_base(work, pieces, base_meshes):
 		return
+	if not disk_bytes.is_empty():
+		CUT_CACHE.write(disk_key, disk_bytes)
 	var lods: Array = []
 	for pc: Dictionary in pieces:
 		if work.lods_skipped():
