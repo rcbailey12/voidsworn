@@ -2561,6 +2561,9 @@ static var _wreck_mesh_cache: Array = []
 static var _wreck_kit_strict_cache: Array = []
 static var _faction_wreck_cache: Dictionary = {}
 static var _faction_tumble_cache: Dictionary = {}
+# Issue 4051: the board-debris pipeline warm keys kept across battles (strings only), and the quality they were drawn at.
+static var _debris_warmed := {}   # not GPU: warm-key strings -> true
+static var _debris_warm_quality := ""   # not GPU: text
 
 
 # Issue 1204: drop what this script's statics hold before the engine shuts down (render/static_caches.gd calls it at quit)
@@ -2569,6 +2572,8 @@ static func clear_static() -> void:
 	_wreck_kit_strict_cache = []
 	_faction_wreck_cache.clear()
 	_faction_tumble_cache.clear()
+	_debris_warmed.clear()
+	_debris_warm_quality = ""
 	_piece_radii.clear()   # keyed by those meshes' instance ids
 	_bolt_card = null   # issue 1360: the shared bolt card
 	_shared_bolt_mats.clear()
@@ -2890,27 +2895,151 @@ func _well(c: Vector3) -> void:
 
 
 func use_ship_debris(ships: Array) -> void:
+	_retire_early_debris()   # issue 4051: the unsliced route never hands over early cuts
 	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris"): return
 	var sources := HD.gather(ships)
 	_start_ship_debris(sources)
 
 
 func use_ship_debris_sliced(ships: Array, checkpoint: Callable) -> void:
-	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris"): return
-	var sources: Array = await HD.gather_sliced(ships, checkpoint)
-	if not is_inside_tree() or _chunk_task >= 0 or has_node("HullDebris"): return
-	_start_ship_debris(sources)
+	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris"):
+		_retire_early_debris()
+		return
+	if _early_debris.is_empty():
+		var sources: Array = await HD.gather_sliced(ships, checkpoint)
+		if not is_inside_tree() or _chunk_task >= 0 or has_node("HullDebris"): return
+		_start_ship_debris(sources)
+		return
+	# Issue 4051: gather's choice, one ship per faction in roster order (the first with a triangle surface). A faction
+	# whose cut started early with exactly that ship, unchanged since, hands its running cut over; any other is read now.
+	var picks: Array = []
+	var seen := {}
+	for ship in ships:
+		if not is_instance_valid(ship): continue
+		var faction := str(ship.get("fac"))
+		if seen.has(faction) or not HD.source_ok(ship): continue
+		seen[faction] = true
+		picks.append([faction, ship])
+	var sources: Array = []   # the sources the board cut still has to cut
+	var layout: Array = []    # per pick in roster order: {"early": entry} or {"job": index into sources}
+	var early_rows: Array = []   # every early cut this board cut collects, picked or stale
+	for pick: Array in picks:
+		var faction: String = pick[0]
+		var ship = pick[1]
+		var early: Dictionary = _early_debris.get(faction, {})
+		if not early.is_empty() and early["ship"] == ship and HD.source_sig(ship) == early["sig"]:
+			layout.append({"early": early})
+			early_rows.append(early)
+			_early_debris.erase(faction)
+			continue
+		var got: Array = await HD.gather_sliced([ship], checkpoint)
+		if not is_inside_tree() or _chunk_task >= 0 or has_node("HullDebris"):
+			for row: Dictionary in early_rows:
+				_early_debris["handed %d" % int(row["tid"])] = row
+			_retire_early_debris()
+			return
+		for source in got:
+			layout.append({"job": sources.size()})
+			sources.append(source)
+	# Early cuts nobody picked stop now; the board cut still collects their tasks, so none is leaked.
+	for faction in _early_debris.keys():
+		var early: Dictionary = _early_debris[faction]
+		if early.has("tid"):
+			(early["abort"] as DEATH.CutAbort).cancel()
+			early_rows.append(early)
+	_early_debris.clear()
+	_start_ship_debris_layout(sources, layout, early_rows)
+
+
+# Issue 4051: one faction's board-debris cut, started as soon as its first ship is registered (battle.gd _install_ship),
+# so the cut overlaps the rest of the fleet's build instead of waiting for every ship. Same source, same cut: the end of
+# the build hands it over only when it is still the faction's pick and nothing it read has changed (source_sig).
+var _early_debris := {}   # faction -> {"ship", "sig", "source", "part", "tid", "abort"}; {} while its readback is in flight
+
+
+func begin_ship_debris(ship: Node3D, checkpoint: Callable) -> void:
+	if not HD.cold_load4() or not DEATH.DEATH_VFX.lossless_perf2(): return
+	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris") or not HD.source_ok(ship): return
+	var faction := str(ship.get("fac"))
+	if _early_debris.has(faction): return
+	_early_debris[faction] = {}
+	var got: Array = await HD.gather_sliced([ship], checkpoint)
+	if not is_inside_tree() or not is_instance_valid(ship) or got.is_empty() or _chunk_task >= 0 \
+			or not (_early_debris.get(faction) is Dictionary) or not (_early_debris[faction] as Dictionary).is_empty():
+		if _early_debris.get(faction) is Dictionary and (_early_debris[faction] as Dictionary).is_empty():
+			_early_debris.erase(faction)
+		return
+	FX._watch_retired()   # the cut hands seal helpers to the reaper, as _start_ship_debris
+	var abort := DEATH.CutAbort.new()
+	var part: Array = []
+	var tid := WorkerThreadPool.add_task(HD.cut_source.bind(got[0], abort, part), false, "board debris early cut")
+	_early_debris[faction] = {"ship": ship, "sig": HD.source_sig(ship), "source": got[0], "part": part, "tid": tid, "abort": abort}
+
+
+# Early cuts not handed to a board cut: stop them and give their tasks to the FX reaper (never waited on this thread).
+func _retire_early_debris() -> void:
+	var tids: Array = []
+	var keep: Array = []
+	for early: Dictionary in _early_debris.values():
+		if early.has("tid"):
+			(early["abort"] as DEATH.CutAbort).cancel()
+			tids.append(int(early["tid"]))
+			keep.append(early)
+	_early_debris.clear()
+	if not tids.is_empty():
+		FX._retire(tids, keep)
+
+
+func early_debris_count() -> int:
+	var n := 0
+	for early: Dictionary in _early_debris.values():
+		if early.has("tid"): n += 1
+	return n
 
 
 func _start_ship_debris(sources: Array) -> void:
-	if sources.is_empty(): return  # keep current debris when assets are absent
+	var layout: Array = []
+	for i in sources.size():
+		layout.append({"job": i})
+	_start_ship_debris_layout(sources, layout, [])
+
+
+# Issue 4051: the board cut cuts only sources not started early. The early cuts' tasks are polled and collected here on
+# the main thread (_install_chunks), and every part lands in its roster place, so the chunks match the one-job cut.
+func _start_ship_debris_layout(sources: Array, layout: Array, early_rows: Array) -> void:
+	if layout.is_empty() and early_rows.is_empty(): return  # keep current debris when assets are absent
 	FX._watch_retired()   # the debris cut uses the same seal helpers as fresh wrecks
-	_chunk_job = {"sources": sources, "chunks": [], "abort": DEATH.CutAbort.new()}
+	_chunk_job = {"sources": sources, "parts": [], "abort": DEATH.CutAbort.new(), "layout": layout, "early": early_rows}
 	_chunk_task = WorkerThreadPool.add_task(_cut_chunks.bind(_chunk_job), false, "board debris cut")
 	_install_chunks()
 
 static func _cut_chunks(job: Dictionary) -> void:
-	job.chunks = HD.cut(job.sources, job.abort)
+	job.parts = HD.cut_parts(job.sources, job.abort)
+
+
+# The job's chunks in roster order once its task and every early cut it holds are done ([] when abandoned).
+static func _job_chunks(job: Dictionary) -> Array:
+	var abort: DEATH.CutAbort = job.abort
+	var parts: Array = job.parts
+	if abort.cancelled() or parts.size() != (job.sources as Array).size():
+		return []
+	var chunks: Array = []
+	for row: Dictionary in job.layout:
+		if row.has("early"):
+			var early: Dictionary = row["early"]
+			if (early["abort"] as DEATH.CutAbort).cancelled():
+				return []
+			chunks.append_array(early["part"])
+		else:
+			chunks.append_array(parts[int(row["job"])])
+	return chunks
+
+
+static func _early_running(job: Dictionary) -> bool:
+	for early: Dictionary in job.get("early", []):
+		if not WorkerThreadPool.is_task_completed(int(early["tid"])):
+			return true
+	return false
 
 # issue 1434 (LOAD29 cold s25: the 7 chunk meshes landed in one prepare_hulls draw, 83 pipelines and 7 s): true while the
 # chunks are still being cut on the worker, so the battle's load waits and stages them in with the rest
@@ -2939,12 +3068,14 @@ static func _chunk_radius(chunk: Dictionary, center: Vector3) -> float:
 
 
 func _install_chunks() -> void:
-	while not WorkerThreadPool.is_task_completed(_chunk_task):
+	while not WorkerThreadPool.is_task_completed(_chunk_task) or _early_running(_chunk_job):
 		await get_tree().process_frame
 		if not is_inside_tree() or _chunk_task < 0: return
 	WorkerThreadPool.wait_for_task_completion(_chunk_task)
+	for early: Dictionary in _chunk_job.get("early", []):
+		WorkerThreadPool.wait_for_task_completion(int(early["tid"]))   # done: collect its id on this thread
 	_chunk_task = -1
-	var chunks: Array = _chunk_job.chunks
+	var chunks: Array = _job_chunks(_chunk_job)
 	_chunk_job = {}
 	var meshes := []
 	var mesh_chunks: Array[Dictionary] = []
@@ -2972,11 +3103,20 @@ func _install_chunks() -> void:
 	add_child(holder)
 	# LOAD38: give each material/layout pair a lit draw and a shadow pass before
 	# the real chunk joins, without showing the proxy in the live scene.
+	var all_warm := false
 	if not _wreck_slots.is_empty() and sliced:
 		var stage := STAGE_IN.new()
+		if HD.cold_load4():
+			# Issue 4051: the pairs drawn in an earlier battle at this quality keep their pipelines; draw only new ones.
+			if _debris_warm_quality != str(W.quality):
+				_debris_warmed.clear()
+				_debris_warm_quality = str(W.quality)
+			stage.share_warmed(_debris_warmed)
 		if not await stage.warm_meshes(holder, meshes, "debris", Callable(), true):
 			_installing = false
 			return
+		# Every pair already had its pipelines: joining the chunks a frame apart would only spend empty frames.
+		all_warm = HD.cold_load4() and stage.new_warms == 0 and not _debris_warmed.is_empty()
 	var index := 0
 	var replaced := {}
 	var radii := {}
@@ -3002,7 +3142,7 @@ func _install_chunks() -> void:
 		if not replaced.has(id): replaced[id] = {"mmi": slot.mmi, "indices": []}
 		replaced[id].indices.append(int(slot.index))
 		_hull_spin.append([pivot, Vector3.UP if slot.get("orbiting", false) else (slot.axis as Vector3).normalized(), float(slot.get("rate", tumble_rate(float(slot.scale))))])
-		if not get_tree().get_nodes_in_group("battle_loading").is_empty():
+		if not all_warm and not get_tree().get_nodes_in_group("battle_loading").is_empty():
 			_installing = true
 			await get_tree().process_frame
 			if not is_inside_tree() or not is_instance_valid(holder):
@@ -3033,10 +3173,15 @@ func _exit_tree() -> void:
 		mat.set_shader_parameter("living_terrain", false)
 	if _chunk_task >= 0:
 		_chunk_job.abort.cancel()
+		var tids: Array = [_chunk_task]
+		for early: Dictionary in _chunk_job.get("early", []):
+			(early["abort"] as DEATH.CutAbort).cancel()   # issue 4051: handed early cuts stop and retire with the job
+			tids.append(int(early["tid"]))
 		# The FX reaper must see the parent too, since it can still hand off seal helpers before it finishes.
-		FX._retire([_chunk_task], [_chunk_job])
+		FX._retire(tids, [_chunk_job])
 		_chunk_task = -1
 		_chunk_job = {}
+	_retire_early_debris()
 
 
 # Issue 1268: capture-only colour options for Ryan's sky sheet. Off unless a capture sets the env vars;

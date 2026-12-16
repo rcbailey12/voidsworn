@@ -34,6 +34,7 @@ var _seen := {}               # material and format key -> true, already given b
 var _pre_us := 0
 var _draw_ms := 0.0
 var _warmed := {}            # shader variant, vertex layout and pass, local to this build
+var new_warms := 0           # issue 4051: warm draws this stage made (keys it had not seen), for callers and checks
 var _warmed_instances := {}  # instance id -> layout/material key, consumed on release
 var _warm_vp: SubViewport = null
 var _warm_mi: MeshInstance3D = null
@@ -92,6 +93,13 @@ static func bake_paint_prime(work: Dictionary) -> void:
 
 # Forward+ prepares surface pipelines even outside a camera's layers. Present a tiny triangle with
 # the real vertex layout, shadow mesh layout and material before the real mesh enters the scenario.
+# Issue 4051: share one warmed-key set across stages, so a caller that warms the same material and layout pairs every
+# battle (world_living.gd board debris) skips a pair it already drew. The keys name shaders by instance id and the
+# pass, layout and lighting, so a key from a freed shader can never match a new one.
+func share_warmed(keys: Dictionary) -> void:
+	_warmed = keys
+
+
 func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callable(), lit := false,
 		step_frame := Callable(), key_light: DirectionalLight3D = null, root_node: Node3D = null) -> bool:
 	if not ship_warm_enabled():
@@ -181,6 +189,7 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 					_drop_warm_viewport()
 				return false
 			_warmed[key] = true
+			new_warms += 1
 			mi_warmed += 1
 		# Issue 2655 run 6: once every surface of a staged ship mesh is warmed in _warm_viewport,
 		# mark that instance so off-screen ships (such as D20_23) release immediately

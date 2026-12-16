@@ -3798,8 +3798,11 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	var surfs: Array = job["surfs"]
 	# Direct calls are serial references. A worker's owner arms the main-thread FX reaper before submitting it.
 	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0 and (is_same(progress, null) or progress.use_helpers)
+	# Issue 4051: an unplanned rupture (the board debris cut) may opt in to the same surface split. Its only shared
+	# state is each piece's first 64 edge sites, merged below in surface order, so the pieces still match a serial cut.
+	var rupture: bool = plan.is_empty() and bool(job.get("parallel_rupture", false))
 	var lanes := 0
-	if parallel and not plan.is_empty() and surfs.size() > 1:
+	if parallel and (not plan.is_empty() or rupture) and surfs.size() > 1:
 		# Leave capacity for block work only when there is a dense surface.
 		var share := share_lanes
 		for sd: Dictionary in surfs:
@@ -3828,6 +3831,8 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			var own: Array = part["pieces"]
 			for c in ns:
 				var src: Dictionary = own[c]
+				if rupture:
+					_merge_edge_sites(pieces[c], src["edge"])
 				var src_surfs: Array = src["surfs"]
 				if src_surfs.is_empty(): continue
 				var pc: Dictionary = pieces[c]
@@ -3923,6 +3928,16 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	if not is_same(progress, null):
 		progress.seal_usec = Time.get_ticks_usec() - seal_start
 	return pieces
+
+
+# Issue 4051: an unplanned cut keeps each piece's first 64 edge sites in triangle order (_classify_block). A split cut
+# collects them per surface or block; appending those lists in order, capped at 64, gives the serial cut's sites.
+static func _merge_edge_sites(pc: Dictionary, sites: PackedVector3Array) -> void:
+	var edge: PackedVector3Array = pc["edge"]
+	var room := 64 - edge.size()
+	if room <= 0 or sites.is_empty(): return
+	edge.append_array(sites if sites.size() <= room else sites.slice(0, room))
+	pc["edge"] = edge
 
 
 static func _trace_tell(pieces: Array) -> void:
@@ -4282,16 +4297,34 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			if e.has_cut(): liners.append(LinerWound.new(e))
 	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
 	var nt := idx.size() / 3
-	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers and not labelled and not plan.is_empty() and nt >= CUT_BLOCK_TRIS * 2 else 1
+	# Issue 4051: an unplanned rupture that opted in splits dense surfaces too. Each block keeps its own edge sites
+	# (block_sites), merged in block order below, so no two blocks write one piece and the sites match a serial cut.
+	var rupture: bool = plan.is_empty() and bool(job.get("parallel_rupture", false))
+	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers and not labelled and (not plan.is_empty() or rupture) and nt >= CUT_BLOCK_TRIS * 2 else 1
 	var lanes := _reserve_cut_lanes(blocks - 1, true) if blocks > 1 else 0
 	var buckets: Array[PackedInt32Array] = []
 	if lanes > 0:
 		var results: Array[Dictionary] = []
 		results.resize(blocks)
+		var block_sites: Array = []
+		for k in blocks:
+			var own_sites: Array = pieces
+			if rupture:
+				own_sites = []
+				for c in ns:
+					own_sites.append({"edge": PackedVector3Array()})
+			block_sites.append(own_sites)
 		_run_cut_batch(func(k: int) -> void:
+			var block_pieces: Array = block_sites[k]
 			results[k] = _classify_block(k * CUT_BLOCK_TRIS, mini((k + 1) * CUT_BLOCK_TRIS, nt), idx, vl,
-				tri_piece, pre, whole_piece, flip, labelled, open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, pieces, abort),
+				tri_piece, pre, whole_piece, flip, labelled, open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, block_pieces, abort),
 			blocks, lanes, "death cut triangles")
+		if rupture:
+			for k in blocks:
+				var own_sites: Array = block_sites[k]
+				for c in ns:
+					var site_row: Dictionary = own_sites[c]
+					_merge_edge_sites(pieces[c], site_row["edge"])
 		# Preserve triangle order within each piece, including first-seen vertex order at block seams.
 		for row: Dictionary in results:
 			if row.is_empty() or (not is_same(abort, null) and abort.cancelled()): return

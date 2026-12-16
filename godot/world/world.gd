@@ -2423,6 +2423,11 @@ func use_ship_debris(ships: Array) -> void:
 	if _living != null: _living.use_ship_debris(ships)
 
 
+# Issue 4051: start one faction's board-debris cut as soon as its first ship is registered (world_living.gd).
+func begin_ship_debris(ship: Node3D, checkpoint: Callable) -> void:
+	if _living != null: await _living.begin_ship_debris(ship, checkpoint)
+
+
 func use_ship_debris_sliced(ships: Array, checkpoint: Callable) -> void:
 	_debris_ships = ships
 	if _living != null: await _living.use_ship_debris_sliced(ships, checkpoint)

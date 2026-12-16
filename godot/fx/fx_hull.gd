@@ -73,6 +73,12 @@ var _gun_turn := {}                # per slot: the rotating first point (HARDPOI
 const GEO_LIMIT := 32
 const SAMPLE_SEED_LIMIT := 8
 static var _hull_geometry := {}
+# Issue 4051: true once one full geometry build and one sample set have finished in this process. Godot 4.7.2 caches an
+# untyped operator's signature into shared bytecode on its first run without atomic ordering (issue 3499), and the
+# geometry and sampling code is untyped in places, so the battle runs several hull analyses at once only after these
+# paths have each run alone once (battle.gd _hull_flight_limit).
+static var geometry_primed := false   # not GPU: a flag
+static var samples_primed := false   # not GPU: a flag
 static var _render_partitions := {}
 
 
@@ -1927,9 +1933,19 @@ static func _pack_raw_geometry_surface(raw: Dictionary) -> Dictionary:
 	}
 
 
+# Issue 4051: the switch for the native decode, the high-priority geometry workers and the shared readback
+# (VS_COLD_LOAD4=0 puts back the element-by-element decode for A/B timing; the output is the same bytes either way).
+static func cold_load4() -> bool:
+	return OS.get_environment("VS_COLD_LOAD4") != "0"
+
+
 static func _decode_raw_vertices(packed: Dictionary, cancel: GeometryCancel = null) -> PackedVector3Array:
 	var vb: PackedByteArray = packed["vertex_data"]
 	var vcnt: int = packed["vertex_count"]
+	if cold_load4() and not bool(packed["compressed"]):
+		# Issue 4051: an uncompressed position stream is vcnt packed float32 triples at offset 0 (_pack_raw_geometry_surface
+		# checked the offset and stride), so the engine converts it in one native pass, bit for bit.
+		return vb.slice(0, vcnt * 12).to_vector3_array()
 	var out := PackedVector3Array()
 	out.resize(vcnt)
 	if bool(packed["compressed"]):
@@ -1959,6 +1975,9 @@ static func _decode_raw_indices(packed: Dictionary, cancel: GeometryCancel = nul
 	if icnt <= 0:
 		return PackedInt32Array()
 	var ib: PackedByteArray = packed["index_data"]
+	if cold_load4() and ib.size() == icnt * 4:
+		# Issue 4051: 32-bit indices only occur past 65536 vertices, so every one is below 2^31: one native pass, exact.
+		return ib.to_int32_array()
 	var out := PackedInt32Array()
 	out.resize(icnt)
 	if ib.size() == icnt * 2:
@@ -1974,14 +1993,16 @@ static func _decode_raw_indices(packed: Dictionary, cancel: GeometryCancel = nul
 	return out
 
 
+# Issue 4051: the battle load waits on these, so they run at high priority (low-priority tasks share a capped slice of
+# the pool with background bakes and the board debris cut).
 static func _queue_geometry(input: Dictionary, out: Array, cancel: GeometryCancel) -> int:
-	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_geometry(input, cancel), false, "hull geometry")
+	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_geometry(input, cancel), cold_load4(), "hull geometry")
 
 
 static func _queue_samples(bounds: AABB, collider: TriangleMesh, seed_v: int, out: Array, cancel: GeometryCancel) -> int:
 	# The battle can abandon the registration while this runs. The task must not hold its analyser or scene.
 	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_sample_set(bounds, collider, seed_v, cancel),
-		false, "hull samples")
+		cold_load4(), "hull samples")
 
 
 static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) -> Dictionary:
@@ -2078,6 +2099,7 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) ->
 	geo["sample_sets"] = {sample_seed: samples}
 	if input["need_core"] and faces.size() >= 3:
 		geo["fallback_core"] = scratch._volume_center(faces)
+	geometry_primed = true
 	return geo
 
 
@@ -2096,6 +2118,7 @@ static func _build_sample_set(bounds: AABB, collider: TriangleMesh, seed_v: int,
 	scratch._find_bow()
 	for side in ["port", "stb", "top"]:
 		scratch.mounts[side] = scratch._mount_row(side)
+	samples_primed = true
 	return {"points": scratch.sp, "normals": scratch.sn, "sections": scratch.ssec, "dirs": scratch._sample_dirs,
 		"section_samples": scratch._section_samples, "bow": scratch.bow, "mounts": scratch.mounts,
 		"aim_state": scratch._rng.state}

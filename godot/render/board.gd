@@ -362,7 +362,8 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 				_terrain_keep.erase(p)
 				_terrain_keep[p] = kept
 				continue   # loaded by an earlier battle this session: load() is a cache hit
-			if ResourceLoader.load_threaded_request(p) == OK:
+			# Issue 4051: sub-threads let one big station or hulk scene read its textures and meshes in parallel.
+			if ResourceLoader.load_threaded_request(p, "", _cold_load4()) == OK:
 				_terrain_loads.append(p)
 		t = _step("terrain_request", t)
 		# the cover stays up and frames keep drawing while this waits, so the wait is long; only a load that never ends
@@ -527,17 +528,13 @@ func _terrain_files() -> Array:
 	var kinds := {}
 	for k in T:
 		kinds[str(T[k])] = true
-	var set_name := "RST"
-	var biome = WI.get("biome")
-	if biome is Dictionary and HT.ROCK_SET.has(biome.get("rock", "")):
-		set_name = HT.ROCK_SET[biome["rock"]]
-	if man.has("rocks"):
-		for code in man["rocks"]:
-			if man["rocks"][code]["set"] == set_name:
-				out.append(str(man["rocks"][code]["res"]))
+	# Issue 4051: with the world renderer drawing the rocks (props_world) the board never places one, so it neither
+	# reads nor waits on the rock library; the board's own rocks keep it (props_world false).
+	if _wants_rock_library():
+		out.append_array(_rock_paths(man))
 	var ships: Dictionary = man.get("ships", {}) if man.get("ships") is Dictionary else {}
 	if kinds.has("hulk"):
-		for code in ["H8_23", "V15_37", "C14s_23", "D20_23"]:
+		for code in _hulk_prefetch_codes():
 			if ships.has(code):
 				out.append(str(ships[code]["res"]))
 	# issue 2459 (Neon on PR 2462): the one derelict of each multi-hex hulk hole, the same code blocker_visuals draws
@@ -1165,23 +1162,61 @@ func _unhandled_input(e: InputEvent) -> void:
 
 # ---------------------------------------------------------------- terrain props
 
-func _rock_lib() -> Array:
-	var man = JSON.parse_string(FileAccess.get_file_as_string("res://gen/manifest.json")) if FileAccess.file_exists("res://gen/manifest.json") else null
+# Issue 4051: the board-debris route switch (VS_COLD_LOAD4=0 is the old route for A/B timing).
+static func _cold_load4() -> bool:
+	return OS.get_environment("VS_COLD_LOAD4") != "0"
+
+
+# Issue 4051: the hulk files worth reading ahead, the ones _hulk can draw. The old list was the four pre-1767 hulks
+# (VS_1767_OLD's set), so a Chorus or Glasswright derelict always loaded on the main thread while unused hulls were read.
+# pick_hulk takes HULK_LOCAL_PCT of its draws from the battle's factions; those factions' hulls are read ahead (all six
+# factions' when none is in the table). A rarer far draw still loads itself, as before. No draw is made here.
+func _hulk_prefetch_codes() -> Array:
+	if not _cold_load4() or A4P.old_path():
+		return A4P.OLD_HULKS.duplicate()
+	var out: Array = []
+	var local := _battle_factions()
+	for fac in A4P.HULKS:
+		if fac in local:
+			out.append_array(A4P.HULKS[fac])
+	if out.is_empty():
+		for fac in A4P.HULKS:
+			out.append_array(A4P.HULKS[fac])
+	return out
+
+
+# Issue 4051: true when the board draws its own rocks (props_world false), the only caller of the rock library.
+func _wants_rock_library() -> bool:
+	return not (props_world and _cold_load4())
+
+
+# The biome's rock set files in the manifest, in manifest order (shared by the prefetch and the library load).
+func _rock_paths(man: Variant) -> Array:
+	var out: Array = []
+	if not (man is Dictionary) or not (man as Dictionary).has("rocks"):
+		return out
 	var set_name := "RST"
 	var biome = WI.get("biome")
 	if biome is Dictionary and HT.ROCK_SET.has(biome.get("rock", "")):
 		set_name = HT.ROCK_SET[biome["rock"]]
+	for code in man["rocks"]:
+		if man["rocks"][code]["set"] == set_name:
+			out.append(str(man["rocks"][code]["res"]))
+	return out
+
+
+func _rock_lib() -> Array:
+	var man = JSON.parse_string(FileAccess.get_file_as_string("res://gen/manifest.json")) if FileAccess.file_exists("res://gen/manifest.json") else null
 	var out: Array = []
-	if man is Dictionary:
-		for code in man["rocks"]:
-			if man["rocks"][code]["set"] == set_name:
-				out.append(load(man["rocks"][code]["res"]))
+	for p in _rock_paths(man):
+		out.append(load(p))
 	return out
 
 
 func _terrain(warm_station := false, wreck_cells := {}) -> void:
 	base_fill.clear()
-	rock_meshes = _rock_lib()
+	# Issue 4051: rock_meshes feed only _rocks, which props_world never calls; skip the main-thread library load.
+	rock_meshes = _rock_lib() if _wants_rock_library() else []
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(WI.get("seed", 1)) if WI.get("seed") != null else 1
 	var T: Dictionary = VW.get("terrain", {})

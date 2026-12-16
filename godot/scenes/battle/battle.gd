@@ -1809,7 +1809,9 @@ const INST_AHEAD := 3
 var _inst_tasks := {}   # unit index -> {"tid", "out": [instance]}
 var _room_tid := -1     # at most one room-LOD decode worker in the sliced setup loop
 var _paint_tid := -1    # at most one cold shader/layout in the sliced paint loop
-var _hull_analysis := {}   # at most one geometry job in the sliced registration loop
+var _hull_analysis := {}   # the geometry job just started in the sliced registration loop
+# Issue 4051: installs whose hull geometry still runs on a worker, in roster order (at most _hull_flight_limit()).
+var _hull_flight: Array = []
 var _ls := {}           # the sliced build's stats in progress
 var _ls_t := 0          # start of the current main-thread stretch
 var _ls_step := ""
@@ -1834,15 +1836,59 @@ func _retire_paint_prime() -> void:
 
 
 func _retire_hull_analysis() -> void:
-	if _hull_analysis.is_empty():
-		return
-	var work: Dictionary = _hull_analysis["geometry"]
-	_hull_analysis = {}
-	# Both full geometry and a cached hull with a new sample seed use this task slot.
-	var tid := int(work["tid"])
-	if tid >= 0:
-		work["cancel"].stop()
-		ShipView.retire_build([], [{"tid": tid}])   # no node output, just like a retired debris cut
+	var flights: Array = _hull_flight
+	_hull_flight = []
+	if not _hull_analysis.is_empty():
+		flights.append({"analysis": _hull_analysis})
+		_hull_analysis = {}
+	for install: Dictionary in flights:
+		var analysis: Dictionary = install.get("analysis", {})
+		if analysis.is_empty():
+			continue
+		var work: Dictionary = analysis["geometry"]
+		# Both full geometry and a cached hull with a new sample seed use this task slot.
+		var tid := int(work["tid"])
+		if tid >= 0:
+			work["cancel"].stop()
+			ShipView.retire_build([], [{"tid": tid}])   # no node output, just like a retired debris cut
+
+
+# Issue 4051: how many ship hull analyses may run on workers at once during the sliced load. One is the old route (the
+# previous ship's geometry overlaps only the next ship's read, rooms and paint); VS_COLD_LOAD4=0 puts it back.
+func _hull_flight_limit() -> int:
+	if OS.get_environment("VS_COLD_LOAD4") == "0" or title_backdrop:
+		return 1
+	# Issue 3499: the untyped geometry and sampling code runs alone once per process before analyses overlap.
+	var FXH := preload("res://fx/fx_hull.gd")
+	if not FXH.geometry_primed or not FXH.samples_primed:
+		return 1
+	return clampi(OS.get_processor_count() / 4, 2, 4)
+
+
+# Issue 4051: the index of the last in-flight install that the new ship could touch, or -1. A held ship must not see
+# the new one, and the new one must not see it, anywhere the rest pose, its neighbour nudge or the altitude band look
+# (rest_pose.gd solve reach, _rest_crowd reach and the flight obstacles, each a hull half plus slides plus a hex), or
+# the poses would differ from the one-at-a-time order. Two hulls of one model also wait, so the second still takes the
+# first one's cached collision tree. The bound is generous on purpose: a far pair (usually across the board) overlaps.
+func _flight_conflict(sv: ShipView) -> int:
+	var widest := 0.0
+	for id in views:
+		var other := views[id] as ShipView
+		if is_instance_valid(other):
+			widest = maxf(widest, Vector2(other.flight_half.x, other.flight_half.z).length() + other.foot_shift.length())
+	var h_new := Vector2(sv.flight_half.x, sv.flight_half.z).length() + sv.foot_shift.length()
+	widest = maxf(widest, h_new)
+	var last := -1
+	for j in _hull_flight.size():
+		var held: ShipView = _hull_flight[j]["view"]
+		if not is_instance_valid(held) or held.hull_res == sv.hull_res or held.code == sv.code:
+			last = j
+			continue
+		var h_held := Vector2(held.flight_half.x, held.flight_half.z).length() + held.foot_shift.length()
+		var reach := 2.0 * (h_held + h_new) + 2.0 * widest + 6.0 * REST_POSE.SLIDE_MAX + 2.0 * HEX_REACH + 2.0
+		if held.footprint_position().distance_to(sv.footprint_position()) <= reach:
+			last = j
+	return last
 
 
 func _start_inst(units: Array, from: int) -> void:
@@ -1945,9 +1991,10 @@ func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
 	var u: Dictionary = install.unit
 	var sv: ShipView = install.view
 	var pm_was: Node.ProcessMode = install.mode
+	var analysis: Dictionary = install.get("analysis", {})
 	load_ship_code = sv.code
-	if not _hull_analysis.is_empty():
-		var tid := int(_hull_analysis.geometry.tid)
+	if not analysis.is_empty():
+		var tid := int(analysis.geometry.tid)
 		var wait_at := Time.get_ticks_usec()
 		_ls_mark("hull worker poll", wait_at)
 		while tid >= 0 and not WorkerThreadPool.is_task_completed(tid):
@@ -1962,8 +2009,8 @@ func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
 	var prof0: Dictionary = (gfx.prof as Dictionary).duplicate() if gfx != null and "prof" in gfx else {}
 	var tr := Time.get_ticks_usec()
 	_ls_mark("register effects", tr)
-	_register_fx_ship(u, sv, _hull_analysis)
-	_hull_analysis = {}
+	install.erase("analysis")   # registration owns the analysis now; a later retire must not stop it
+	_register_fx_ship(u, sv, analysis)
 	sv.process_mode = pm_was
 	var fx_us := Time.get_ticks_usec() - tr
 	_ls["fx"] += fx_us
@@ -1979,7 +2026,25 @@ func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
 						parts[k] = d
 		_ls["worst_fx_parts"] = parts
 	hud.loading_count(install.count, total)
+	# Issue 4051: the faction's board-debris cut starts now, while the rest of the fleet builds (world_living.gd).
+	if world != null and not title_backdrop and world.has_method("begin_ship_debris"):
+		await world.begin_ship_debris(sv, func() -> bool: return await _ls_yield(gen, true))
+		if gen != _build_gen:
+			return false
 	return await _ls_yield(gen, true)
+
+
+# Issue 4051: install held ships in roster order, up to and including index last.
+# Each stays on the list until it has registered, so a build stopped mid-wait still retires its running analysis.
+func _install_flights(gen: int, last: int, total: int) -> bool:
+	while last >= 0 and not _hull_flight.is_empty():
+		var install: Dictionary = _hull_flight[0]
+		last -= 1
+		if not await _install_ship(gen, install, total):
+			return false
+		if not _hull_flight.is_empty() and is_same(_hull_flight[0], install):
+			_hull_flight.pop_front()
+	return true
 
 
 func _make_views_sliced(gen: int) -> bool:
@@ -1995,7 +2060,7 @@ func _make_views_sliced(gen: int) -> bool:
 		"ship_warm_us": 0, "ship_warm_frames": 0, "room_worst_steps": {},
 		"worst_stages": {}, "worst_fx_code": "", "worst_fx_parts": {}, "worker_insts": 0}
 	var ok := true
-	var pending := {}
+	_hull_flight = []
 	var look_shader_sigs := {}
 	hud.loading_count(0, total)
 	for i in total:
@@ -2102,10 +2167,10 @@ func _make_views_sliced(gen: int) -> bool:
 		# One previous geometry job can run during this ship's read, room
 		# split and paint. Finish in roster order before exposing another
 		# neighbour to the clearance solver or keying another hull.
-		if not pending.is_empty():
-			if not await _install_ship(gen, pending, total):
+		var flight_limit := _hull_flight_limit()   # issue 4051: rises once the first analysis has run alone
+		if flight_limit <= 1 and not _hull_flight.is_empty():
+			if not await _install_flights(gen, _hull_flight.size() - 1, total):
 				return false
-			pending = {}
 			load_ship_code = sv.code
 		var te := Time.get_ticks_usec()
 		_ls_mark("fit and finish", te)
@@ -2113,6 +2178,14 @@ func _make_views_sliced(gen: int) -> bool:
 		sv.stage_paint = null
 		sv.set_marker(u["side"] == "player")
 		used += Time.get_ticks_usec() - te
+		if flight_limit > 1 and not _hull_flight.is_empty():
+			# Issue 4051: setup_end reads only this ship. Before it joins the views (the clearance solver's list), every
+			# held ship it could touch registers, in roster order, and the flight never grows past its limit.
+			var last := maxi(_flight_conflict(sv), _hull_flight.size() - flight_limit)
+			if last >= 0:
+				if not await _install_flights(gen, last, total):
+					return false
+				load_ship_code = sv.code
 		if staged:
 			ok = await _ls_yield(gen)
 			if not ok:
@@ -2225,12 +2298,17 @@ func _make_views_sliced(gen: int) -> bool:
 				_ls["worst_geo"] = g_us
 				_ls["worst_geo_code"] = sv.code
 		var install := {"unit": u, "view": sv, "mode": pm_was, "count": i + 1,
-			"deadline": Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS}
-		if not _hull_analysis.is_empty() and int(_hull_analysis.geometry.tid) >= 0:
-			pending = install
-		elif not await _install_ship(gen, install, total):
-			return false
-	if not pending.is_empty() and not await _install_ship(gen, pending, total):
+			"deadline": Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS, "analysis": _hull_analysis}
+		_hull_analysis = {}
+		if not (install["analysis"] as Dictionary).is_empty() and int(install["analysis"].geometry.tid) >= 0:
+			_hull_flight.append(install)
+		else:
+			# A ship with no worker job registers now, after every held ship before it (roster order).
+			if not await _install_flights(gen, _hull_flight.size() - 1, total):
+				return false
+			if not await _install_ship(gen, install, total):
+				return false
+	if not await _install_flights(gen, _hull_flight.size() - 1, total):
 		return false
 	_ls_record(Time.get_ticks_usec())
 	_ls["ships"] = total
@@ -2754,7 +2832,7 @@ func _exit_tree() -> void:
 	_drop_warm_arc()
 	stage.stop()
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
-	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analysis.is_empty() or _room_tid >= 0 or _paint_tid >= 0
+	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analysis.is_empty() or not _hull_flight.is_empty() or _room_tid >= 0 or _paint_tid >= 0
 	_retire_room_task()
 	_retire_paint_prime()
 	_retire_hull_analysis()
