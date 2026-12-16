@@ -4,6 +4,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const VFX := preload("res://fx/fx_death_vfx.gd")
 const HD := preload("res://world/hull_debris.gd")
+const VIEW := preload("res://render/ship_view.gd")
 const CACHE := HD.CACHE
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const SWITCH := "VS_LOSSLESS_PERF2"
@@ -102,6 +103,82 @@ func _joined_helpers() -> bool:
 	return true
 
 
+# The board starts the cut on a worker, which in turn joins any hull tasks.
+func _worker_cut(sources: Array) -> Array:
+	var chunks := []
+	var task := WorkerThreadPool.add_task(func(): chunks.append_array(HD.cut(sources)))
+	WorkerThreadPool.wait_for_task_completion(task)
+	return chunks
+
+
+func _animated_pose() -> void:
+	var ship := VIEW.new()
+	root.add_child(ship)
+	ship.set_process(false)
+	ship.fac = "corsair"
+	ship.hull_source = "ships"
+	ship.hull_pivot = Node3D.new()
+	ship.add_child(ship.hull_pivot)
+	ship.hull = Node3D.new()
+	ship.hull_pivot.add_child(ship.hull)
+	ship.hull_basis = Basis.from_scale(Vector3(3, 1, 1))
+	ship.hull_base = Vector3(0.5, 1, 0)
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_file("res://render/test/fixtures/T560_fx/T560_fx.glb", state) != OK:
+		_check(false, "load the T560 hull")
+		ship.free()
+		return
+	var mount := doc.generate_scene(state) as Node3D
+	ship.hull.add_child(mount)
+	mount.transform = Transform3D(Basis(Vector3.RIGHT, 0.2), Vector3(0.25, 0, 0))
+	ship._collect(ship.hull)
+	var mi := ship.meshes[0] as MeshInstance3D
+	ship.hull.transform = Transform3D(ship.hull_basis, ship.hull_base)
+	var first := HD.gather([ship])
+	_check(first[0].surfs[0].xf == ship.hull.transform * ship._rel(mi), "fitted pose includes nested mesh transforms")
+	var cold := _worker_cut(first)
+	_joined_helpers()
+	_check(not cold.is_empty() and HD._cache.size() == 1, "animated hull cut cached")
+	if cold.is_empty() or HD._cache.size() != 1:
+		ship.free()
+		return
+	var kept: Array = HD._cache.values()[0]
+	var before := var_to_bytes(kept)
+	ship.global_transform = Transform3D(Basis(Vector3.UP, 0.8), Vector3(26, 5, -23))
+	ship.hull_pivot.rotation.y = -0.4
+	ship.hull.transform = Transform3D(Basis(Vector3.RIGHT, 0.12), Vector3(-1, 0.3, 2)) * ship.hull.transform
+	OS.set_environment(SWITCH, "0")
+	_check(HD.gather([ship])[0].surfs[0].xf == ship.global_transform.affine_inverse() * mi.global_transform,
+		"disabled switch keeps the animated board pose")
+	OS.set_environment(SWITCH, "1")
+	CACHE.reset_counts()
+	var warm := _worker_cut(HD.gather([ship]))
+	_check(warm == cold and CACHE.count("reads") == 0 and not _joined_helpers()
+		and is_same(warm[0].surfs[0].arrays, kept[0].surfs[0].arrays) and kept[0].has("cap") and is_same(warm[0].cap, kept[0].cap),
+		"motion hits memory and shares the cached surface and cap arrays")
+	var a := HD.build_mesh(cold[0])
+	var b := HD.build_mesh(warm[0])
+	_check(a.get_surface_count() > 0 and a.get_surface_count() == b.get_surface_count()
+		and CACHE.pure(kept) and before == var_to_bytes(kept), "two mesh builds leave cached geometry and slots unchanged")
+	HD.clear_static()
+	var sliced := await HD.gather_sliced([ship], func():
+		await process_frame
+		ship.global_position.x += 4
+		ship.hull.position.y += 0.45
+		return true, 0)
+	_check(sliced == first, "sliced gather ignores movement during a frame yield")
+	sliced[0].surfs[0].xf.origin.x += 0.000001
+	var disk := _worker_cut(sliced)
+	_check(CACHE.count("hits") == 1 and CACHE.count("writes") == 0 and not _joined_helpers()
+		and is_same(disk[0].surfs[0].arrays, HD._cache.values()[0][0].surfs[0].arrays)
+		and before == var_to_bytes(HD._cache.values()[0]), "sliced pose with sub-snap noise hits disk without recutting")
+	mi.reparent(ship)
+	_check(HD.gather([ship])[0].surfs[0].xf == ship.global_transform.affine_inverse() * mi.global_transform,
+		"meshes outside the fitted hull keep their ship-relative pose")
+	ship.free()
+
+
 func _debris() -> void:
 	var sources := [_source("test4039a"), _source("test4039b")]
 	HD.clear_static()
@@ -110,10 +187,7 @@ func _debris() -> void:
 	_check(not serial.is_empty() and serial[0].has("cap") and HD._cache.is_empty(), "serial cut with sealed caps")
 	OS.set_environment(SWITCH, "1")
 	# Full equality includes the ordered surfaces, every vertex and attribute, caps and metadata.
-	# world_living starts the board cut on a worker, which in turn joins the hull tasks.
-	var cold := []
-	var task := WorkerThreadPool.add_task(func(): cold.append_array(HD.cut(sources)))
-	WorkerThreadPool.wait_for_task_completion(task)
+	var cold := _worker_cut(sources)
 	_check(cold == serial, "parallel chunks match serial")
 	_check(_joined_helpers() or HD.DEATH.cut_lanes(4) == 0, "cold cuts ran on workers")
 	_check(HD._cache.size() == 2 and CACHE.pure(HD._cache), "cache contains only geometry and slots")
@@ -186,9 +260,12 @@ func _run() -> void:
 	CACHE.directory = scratch
 	OS.unset_environment("VS_DEATH_CUT_DISK")
 	OS.unset_environment(SWITCH)
+	# Build the board meshes before the FX warmup starts its late shader watch.
+	await _animated_pose()
+	var old := HD._cache.keys()
 	await _warmup()
 	_debris()
-	var old := HD._cache.keys()
+	old.append_array(HD._cache.keys())
 	CACHE.off = true
 	for i in 6:
 		HD.cut([_source("new%d" % i)])

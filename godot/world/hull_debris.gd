@@ -5,7 +5,7 @@ const DEATH := preload("res://fx/fx_death.gd")
 const CACHE := DEATH.CUT_CACHE
 # The shared cache fingerprints the death cutter. Bump this version when this
 # script changes its seed layout, surface slots or piece selection.
-const ROUTE := "hull_debris_v2"
+const ROUTE := "hull_debris_v3"
 const LIMIT := 6
 static var _cache := {}   # not GPU: geometry only, including integer source slots in place of materials
 static var _lock := Mutex.new()
@@ -15,21 +15,40 @@ static func clear_static() -> void:
 	_cache.clear()
 	_lock.unlock()
 
+
+# Use the fitted hull, before the pivot, rest pose and bob animate it. The
+# baseline keeps the ship inverse captured before any sliced readbacks.
+static func _mesh_pose(ship: Node3D, mi: MeshInstance3D, inv: Variant) -> Transform3D:
+	if inv != null:
+		return inv * mi.global_transform
+	var hull := ship.get("hull") as Node3D
+	if is_instance_valid(hull) and hull.is_ancestor_of(mi) and ship.get("hull_basis") is Basis and ship.get("hull_base") is Vector3:
+		var rel := mi.transform
+		var parent := mi.get_parent()
+		while parent != hull:
+			if parent is Node3D:
+				rel = parent.transform * rel
+			parent = parent.get_parent()
+		return Transform3D(ship.get("hull_basis"), ship.get("hull_base")) * rel
+	return ship.global_transform.affine_inverse() * mi.global_transform
+
+
 static func gather(ships: Array) -> Array:
 	var sources: Array = []
 	var seen := {}
+	var fitted := DEATH.DEATH_VFX.lossless_perf2()
 	for ship in ships:
 		if not is_instance_valid(ship): continue
 		var faction := str(ship.get("fac"))
 		if seen.has(faction): continue
 		var surfaces: Array = []
-		var inv: Transform3D = ship.global_transform.affine_inverse()
+		var inv: Variant = null if fitted else ship.global_transform.affine_inverse()
 		for node in ship.get("meshes"):
 			var mi := node as MeshInstance3D
 			if mi == null or mi.mesh == null: continue
 			for i in mi.mesh.get_surface_count():
 				if mi.mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: continue
-				surfaces.append({"arrays": mi.mesh.surface_get_arrays(i), "xf": inv * mi.global_transform,
+				surfaces.append({"arrays": mi.mesh.surface_get_arrays(i), "xf": _mesh_pose(ship, mi, inv),
 					"mat": mi.get_active_material(i), "fmt": mi.mesh.surface_get_format(i)})
 		if surfaces.is_empty(): continue
 		seen[faction] = true
@@ -41,13 +60,14 @@ static func gather(ships: Array) -> Array:
 static func gather_sliced(ships: Array, checkpoint: Callable, budget_us := 12000) -> Array:
 	var sources: Array = []
 	var seen := {}
+	var fitted := DEATH.DEATH_VFX.lossless_perf2()
 	var slice_start := Time.get_ticks_usec()
 	for ship in ships:
 		if not is_instance_valid(ship): continue
 		var faction := str(ship.get("fac"))
 		if seen.has(faction): continue
 		var surfaces: Array = []
-		var inv: Transform3D = ship.global_transform.affine_inverse()
+		var inv: Variant = null if fitted else ship.global_transform.affine_inverse()
 		for node in ship.get("meshes"):
 			var mi := node as MeshInstance3D
 			if mi == null or mi.mesh == null: continue
@@ -59,7 +79,7 @@ static func gather_sliced(ships: Array, checkpoint: Callable, budget_us := 12000
 					slice_start = Time.get_ticks_usec()
 					if not is_instance_valid(ship) or not is_instance_valid(mi) or mi.mesh == null or i >= mi.mesh.get_surface_count():
 						break
-				surfaces.append({"arrays": mi.mesh.surface_get_arrays(i), "xf": inv * mi.global_transform,
+				surfaces.append({"arrays": mi.mesh.surface_get_arrays(i), "xf": _mesh_pose(ship, mi, inv),
 					"mat": mi.get_active_material(i), "fmt": mi.mesh.surface_get_format(i)})
 			if not is_instance_valid(ship):
 				break
@@ -92,23 +112,18 @@ static func cut(sources: Array, abort: DEATH.CutAbort = null) -> Array:
 
 
 static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out: Array) -> void:
-	var box := AABB()
-	var first := true
-	var surfs: Array = []
-	for sd: Dictionary in source.surfs:
-		if abort != null and abort.cancelled(): return
-		var vertices: PackedVector3Array = sd.xf * sd.arrays[Mesh.ARRAY_VERTEX]
-		for p in vertices:
-			if first: box = AABB(p, Vector3.ZERO); first = false
-			else: box = box.expand(p)
-		# _cut copies mat verbatim but drops empty surfaces. Carry the original slot
-		# through that filtering, even when several surfaces share the same paint.
-		var row := sd.duplicate() if reuse else sd
-		if reuse: row.mat = surfs.size()
-		surfs.append(row)
-	# The death cut digest includes array types, counts and every vertex (including
-	# first/middle/last), index, UV, format and exact transform as well as the bounds.
-	var key := CACHE.key_for({"route": ROUTE, "faction": source.faction, "box": box, "surfs": surfs}) if reuse else ""
+	var surfs: Array = source.surfs
+	var key := ""
+	if reuse:
+		# Hash all packed attributes in order. Only the key snaps the fitted
+		# pose to KEY_SNAP. The cutter uses the original transforms.
+		var inputs := []
+		for sd: Dictionary in surfs:
+			if abort != null and abort.cancelled(): return
+			var row := DEATH._key_surf(sd)
+			row.mat = inputs.size()
+			inputs.append(row)
+		key = CACHE.key_for({"route": ROUTE, "faction": source.faction, "surfs": inputs})
 	var pieces := []
 	if not key.is_empty():
 		_lock.lock()
@@ -121,10 +136,23 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 				_remember(key, pieces)
 	if pieces.is_empty():
 		if abort != null and abort.cancelled(): return
+		var box := AABB()
+		var first := true
+		var cut_surfs := []
+		for sd: Dictionary in surfs:
+			if abort != null and abort.cancelled(): return
+			var vertices: PackedVector3Array = sd.xf * sd.arrays[Mesh.ARRAY_VERTEX]
+			for p in vertices:
+				if first: box = AABB(p, Vector3.ZERO); first = false
+				else: box = box.expand(p)
+			# The cut can drop empty surfaces. Preserve the original paint slot.
+			var row := sd.duplicate() if reuse else sd
+			if reuse: row.mat = cut_surfs.size()
+			cut_surfs.append(row)
 		var seeds := PackedVector3Array()
 		for j in 4:
 			seeds.append(box.position + box.size * Vector3((j + 0.5) / 4.0, 0.5, 0.5))
-		for pc in DEATH._cut({"surfs": surfs, "seeds": seeds}, abort):
+		for pc in DEATH._cut({"surfs": cut_surfs, "seeds": seeds}, abort):
 			if pc.n > 0:
 				pc["faction"] = source.faction
 				pieces.append(pc)
@@ -138,11 +166,9 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 	if not reuse:
 		out.append_array(pieces)
 		return
-	# build_mesh mutates the returned dictionaries. Never lend it the cached copy.
-	for pc: Dictionary in pieces.duplicate(true):
-		for sd: Dictionary in pc.surfs:
-			sd.mat = source.surfs[sd.mat].mat
-		out.append(pc)
+	# build_mesh owns the piece and surface dictionaries. Geometry stays shared.
+	var mats := surfs.map(func(sd: Dictionary): return sd.mat)
+	out.append_array(DEATH._swap_piece_mats(pieces, mats, false))
 
 
 static func _remember(key: String, pieces: Array) -> void:
