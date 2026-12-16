@@ -373,13 +373,21 @@ func wreck_checks() -> void:
 		var top: Control = l.consequence.find_child("ConsequenceTop", true, false)
 		var low: Control = l.consequence.find_child("ConsequenceLow", true, false)
 		var hold: int = C.RUN["inventory"].size()
-		check(top.get_meta("hold") == hold and (top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
-		check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
 		var expect: int = C.RUN["fleet"].filter(func(s): return C.fitBlock(s, y["mod"]) == "").size()
-		check(low.get_meta("fits") == expect and (low.find_child("FitWords", true, false) as Label).text == "Fits %d of %d ships now" % [expect, C.RUN["fleet"].size()], tag + ": refit: %d of %d ships can mount it now" % [expect, C.RUN["fleet"].size()])
+		var pick_mod: Control = l.find_child("Pick_mod", true, false)
+		check(top.get_meta("hold") == hold and low.get_meta("fits") == expect
+			and pick_mod.tooltip_text.contains("Hold %d > %d. Fits %d of %d ship" % [hold, hold + 1, expect, C.RUN["fleet"].size()]),
+			tag + ": refit: the hold %d > %d and %d of %d ships that fit are the choice's hover" % [hold, hold + 1, expect, C.RUN["fleet"].size()])
+		if expect > 0:
+			# Issue 4030 R3: the Fit on buttons already make the choice clear, so no Hold or Fits clutter shows.
+			check(top.find_child("Was", true, false) == null and low.find_child("FitWords", true, false) == null
+				and l.find_children("*", "Button", true, false).any(func(b): return str(b.get_meta("press_act", "")) == "fitWreckRefit"),
+				tag + ": refit: with Fit on buttons shown, no hold or fit count clutter (R3)")
+		else:
+			check((top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
+			check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
 		check(low.mouse_filter == Control.MOUSE_FILTER_PASS and low.tooltip_text.contains("Bright Censure") and low.tooltip_text.contains("Quiet Resolve"), tag + ": refit: the ship list is the hover")
 		var mod_d := str(C.MODULES[y["mod"]]["d"])
-		var pick_mod: Control = l.find_child("Pick_mod", true, false)
 		check(not visible_words(l).contains(mod_d) and pick_mod.tooltip_text.contains(mod_d), tag + ": R177: the refit's effect is the choice's hover")
 		heights["mod"] = l.consequence.size.y
 		row_audit(top, tag + " refit top", k); row_audit(low, tag + " refit low", k)

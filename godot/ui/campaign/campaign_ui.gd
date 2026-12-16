@@ -2045,6 +2045,7 @@ func _briefing_column() -> Control:
 	next_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; next_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; rh.add_child(next_l)
 	next_l.tooltip_text = _wrap_words(CampaignTips.MAP_MORE); next_l.mouse_filter = Control.MOUSE_FILTER_PASS   # issue 4012 (R177): the map card's longer words
 	var det = tbtn("Route details", 17, 28, _open_overlay.bind("route")); rh.add_child(det)
+	det.name = "RouteDetails"
 	var sc = ScrollContainer.new(); sc.name = "OrdersScroll"; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.mouse_filter = Control.MOUSE_FILTER_PASS
 	var routes_v = vbox(8); routes_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; routes_v.mouse_filter = Control.MOUSE_FILTER_IGNORE; sc.add_child(routes_v)
@@ -2053,7 +2054,12 @@ func _briefing_column() -> Control:
 	var rb = PanelContainer.new(); rb.name = "RouteBlock"; rb.mouse_filter = Control.MOUSE_FILTER_STOP
 	rb.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(rb)
 	var rv = vbox(8); rv.mouse_filter = Control.MOUSE_FILTER_IGNORE; rb.add_child(rv)
-	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(padded(_lookahead_strip(), 6)); rv.add_child(_jump_button())
+	# Issue 4030 R3 (Ryan: stop over-explaining): NEXT JUMP holds the jump options and JUMP TO only. The look-ahead lines
+	# (Ahead N fights, Met this sector, No repair before boss, the hunt clock) stay built for the map's hover links but
+	# hidden; their sentences are the Route details button's hover, and the route overlay keeps the full figures.
+	_look_ui["details"] = det
+	var look := padded(_lookahead_strip(), 6); look.name = "LookAheadHost"; look.visible = false
+	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(look); rv.add_child(_jump_button())
 	v.add_child(rb)
 	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
 	var host := Control.new()
@@ -2328,6 +2334,22 @@ func _update_lookahead() -> void:
 		var hull := "Fleet hull at %d%%, weakest ship at %d%%." % [int(round(float(fc.get("avg", 0.0)) * 100.0)), int(round(float(fc.get("low", 0.0)) * 100.0))]
 		(_look_ui["repair"] as Control).set_meta("warn", warn)
 		(_look_ui["repair"] as Control).tooltip_text = _wrap_words((REPAIR_MORE + " " + hull) if warn else (hull + " A way on from %s passes a repair stop before the flagship." % here))
+	_details_tip()
+
+
+# Issue 4030 R3: the hidden look-ahead lines' sentences, gathered on the Route details button's hover: the ways on, the
+# repair warning for a hurt fleet, and the Hunter's clock when his own strip is not showing it.
+func _details_tip() -> void:
+	var det = _look_ui.get("details")
+	if det == null or not is_instance_valid(det): return
+	var parts := PackedStringArray()
+	for key in ["route", "repair", "hunt"]:
+		var line = _look_ui.get(key)
+		if line == null or not is_instance_valid(line): continue
+		if key == "hunt" and not (_look_ui["box"] as Control).is_ancestor_of(line): continue   # his strip shows the clock
+		var tip := str((line as Control).tooltip_text)
+		if tip != "": parts.append(tip)
+	det.tooltip_text = "\n\n".join(parts) if not parts.is_empty() else "Open the route details for the picked stop."
 const REPAIR_MORE := "Your fleet is hurt and this way has no repair stop before the flagship."
 
 # the detail under the list for the picked route: the objective, the enemy's archetype, a modifier, the board, the estimate
@@ -3819,12 +3841,25 @@ func _modal(md: Dictionary) -> void:
 					var option: Dictionary = C.VICTORY_REWARDS[id]
 					add(v, choice(option.n, option.d, "rewardNext", id, acts))
 				v.add_child(_modal_rule())
+			var extra_line: String = str(d.get("extra", ""))
 			if not sm.is_empty():
 				var tally: String = C.numstr(sm["kills"]) + " enemy ship" + ("" if int(sm["kills"]) == 1 else "s") + " destroyed in " + C.numstr(sm["rounds"]) + " round" + ("" if float(sm["rounds"]) == 1 else "s") + "."
+				var pay_tip := ""
 				if victory and not finale:
+					# Issue 4030 R3 (Ryan: one clean credit total): battle pay and the node's spoils read as one figure; the split
+					# is the line's hover.
 					var biomass: bool = d.get("econ") is Dictionary and d["econ"].has("bio")
-					tally += " " + c("Battle pay +", VERD) + n_(C.numstr(d["econ"]["bio"] if biomass else d["credits"]), VERD) + c(" biomass." if biomass else " credits.", VERD)
-				v.add_child(rich(tally, 17))
+					var unit: String = " biomass" if biomass else " credits"
+					var pay := float(d["econ"]["bio"] if biomass else d["credits"])
+					var split := _spoils_split(extra_line, unit)
+					var spoils: float = split[0]
+					extra_line = split[1]
+					tally += " " + c("+", VERD) + n_(C.numstr(pay + spoils), VERD) + c(unit + ".", VERD)
+					pay_tip = "Battle pay +" + C.numstr(pay) + (" · Spoils +" + C.numstr(spoils) if spoils > 0.0 else "") + unit + "."
+				var tally_lbl := rich(tally, 17)
+				tally_lbl.name = "VictoryTally"
+				tally_lbl.tooltip_text = pay_tip
+				v.add_child(tally_lbl)
 			var fates := PackedStringArray()
 			var lost := PackedStringArray()
 			if victory and not sm.get("lost", []).is_empty():
@@ -3842,7 +3877,7 @@ func _modal(md: Dictionary) -> void:
 			var econ: Dictionary = d["econ"] if d.get("econ") is Dictionary else {}   # issue 1178: faction economies on the victory card
 			if econ.has("cullet"): p.call("Cullet from the lost glass: +" + C.numstr(econ["cullet"]) + " credits.", VERD)
 			if econ.has("core"): p.call("Mind-stamp recovered: the " + str(C.HULLS[econ["core"]]["n"]) + " can be rebuilt at a shipyard.", VERD)
-			if d.get("extra", "") != "": p.call(d["extra"], VERD)
+			if extra_line != "": p.call(extra_line, VERD)
 			for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 			var report_data := AfterAction.source(sm, R)
 			var report_host: VBoxContainer = v
@@ -4040,6 +4075,20 @@ func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: Str
 			v.add_child(lbl(str(ship["name"]) + ": " + C.fitBlock(ship, module_id), 17, BONE3))
 	else:
 		v.add_child(ships)
+
+# Issue 4030 R3: the node's "Spoils: +N credits." (campaign.gd winBattle) as [N, the rest of the extra line], so the
+# victory card can fold it into one credit total with the battle pay. Only spoils in the same purse fold in.
+static var _spoils_re: RegEx = null   # not GPU: compiled text pattern
+
+
+static func _spoils_split(extra: String, unit: String) -> Array:
+	if _spoils_re == null:
+		_spoils_re = RegEx.create_from_string("^Spoils: \\+([0-9][0-9,.]*)( [a-z]+)\\.\\s*")
+	var m := _spoils_re.search(extra)
+	if m == null or m.get_string(2) != unit:
+		return [0.0, extra]
+	return [float(m.get_string(1).replace(",", "")), extra.substr(m.get_end()).strip_edges()]
+
 
 # Issue 1402, layout A (Ryan's pick): the wreck ledger list. Picks are preview only until Confirm salvage.
 const WreckLedger = preload("res://ui/campaign/wreck_ledger.gd")

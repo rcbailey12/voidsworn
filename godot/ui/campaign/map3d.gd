@@ -57,6 +57,15 @@ const TIER_LIGHT := [1.0, 0.85, 0.6]   # issue 4030: floors raised so stops furt
 const AMBIENT_FLOOR := 0.55
 const FILL_FLOOR := 0.5
 const LIGHT_LIFT := 1.35
+# Issue 4030 R3 (Ryan Dec 16: "no node pads ... just like lit miniatures and making those more clear"): a key light and a
+# brighter rim reach only the stops and the fleet (render layer 1 and the two tier layers), never the scenery, so every
+# miniature reads off dark space while the nebula, the planets and the Hollow Sun's black core keep their own light.
+const MINI_KEY := 1.15        # the miniatures' key light, from the camera side and above
+const MINI_RIM := 1.1         # the back rim on the miniatures (was the shared 0.6 rim)
+const MINI_MASK := 1 | LAYER_AHEAD | LAYER_BEHIND
+const LANE_AHEAD := 0.4       # issue 4030 R3: a route you cannot take yet reads brighter than GS.PALE (0.25) on dark space
+const LANE_LIT := 0.55        # the routes through the stop pointed at
+const LANE_W := 0.85          # design px of an ordinary route line (was 0.6)
 const TIER_SCALE := [1.0, 0.85, 0.425]
 var ui                        # campaign_ui.gd
 var intel
@@ -138,6 +147,7 @@ var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs 
 var sector_world: Node3D
 var _fill: DirectionalLight3D
 var _rim: DirectionalLight3D      # issue 4030: a soft back light that rims stops, stations and the fleet
+var _mini_key: DirectionalLight3D # issue 4030 R3: the miniatures' own key light (MINI_MASK only)
 var reduce_motion := false
 var reduce_flashing := false
 var _sun_body := {}
@@ -177,7 +187,9 @@ func _ready() -> void:
 	var we = WorldEnvironment.new(); we.environment = env; vp.add_child(we)
 	_fill = DirectionalLight3D.new(); _fill.rotation_degrees = Vector3(-38, 150, 0); _fill.light_color = Color(0.62, 0.72, 1.0); vp.add_child(_fill)
 	_rim = DirectionalLight3D.new(); _rim.basis = Basis.looking_at(Vector3(0.25, -0.5, 0.83), Vector3.UP)
-	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = 0.6; vp.add_child(_rim)
+	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = MINI_RIM; _rim.light_cull_mask = MINI_MASK; vp.add_child(_rim)
+	_mini_key = DirectionalLight3D.new(); _mini_key.name = "MiniatureKey"; _mini_key.basis = Basis.looking_at(Vector3(-0.35, -0.8, -0.48), Vector3.UP)
+	_mini_key.light_color = Color(1.0, 0.95, 0.88); _mini_key.light_energy = MINI_KEY; _mini_key.light_cull_mask = MINI_MASK; vp.add_child(_mini_key)
 	cam = Camera3D.new(); cam.fov = 36.0; cam.near = 0.5; cam.far = 4000.0; vp.add_child(cam)
 	sheet_veil = TextureRect.new(); sheet_veil.texture = GS.sheet_veil(); sheet_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.anchor_right = 0.43; sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
@@ -1616,9 +1628,9 @@ func _paint_lanes() -> void:
 		var nxt = R.get("pos") == L["a"] and av.has(L["b"])
 		var ahead = _reachable.has(L["a"]) and _reachable.has(L["b"])
 		var past = not trav and not nxt and not ahead
-		var col = pale(GS.PALE); var w = 0.6
+		var col = pale(LANE_AHEAD); var w = LANE_W   # issue 4030 R3: brighter, cleaner lanes ahead (GS.PALE was 0.25 at 0.6 px)
 		if trav or past: col = pale(GS.PALE_CUT)
-		elif lit.has(k): col = pale(0.5)
+		elif lit.has(k): col = pale(LANE_LIT)
 		if hot_next and not trav and not past:
 			if look_lanes.has(k): col = pale(0.6)
 			elif not keep.has(L["a"]): col = pale(GS.PALE_CUT)

@@ -81,6 +81,7 @@ var _bay_code: Label
 var _bay_status: Label
 var _live_stats: VBoxContainer
 var _full_specs_box: VBoxContainer
+var _damage_cut := PackedStringArray()   # issue 4030 R3: sections lost last battle, shown as the pill in the arc bench's corner
 var _delta_stats: Label            # issue 4030: up to 2 tags for changes no chip or track shows; the full list on hover
 var _tiles := {}                  # stat chip caption -> {"value", "mark", "rest"} (issue 4030: inline preview deltas)
 var _details_box: VBoxContainer
@@ -710,31 +711,28 @@ func _build_inspector() -> void:
 	_build_captain_and_tiles(insp_body_host, cap, t, d)
 
 	# 3. issue 4000: the consequence strip (CP and refit-slot cells, funds left, one warning line) right above the bench,
-	# then the recessed firing-arc bench with the four aligned compare tracks beside the diagram
-	_build_strip(insp_body_host, t)
-	_build_diagram_well(insp_body_host, t, d)
-
-	# 4. Damage / prize notes and live hover delta banner
+	# then the recessed firing-arc bench with the four aligned compare tracks beside the diagram. Issue 4030 R3 (Option
+	# 2B): a section lost last battle is a compact warning pill in the bench's bottom-left corner, never a stray line.
+	_damage_cut = PackedStringArray()
 	if float(selected["hp"]) < float(d["maxHp"]) and selected.get("yard_sections") is Dictionary:
-		var cut := PackedStringArray()
 		var recorded: Dictionary = Podium.damage_snapshot(selected, d["maxHp"])["sec"]
 		for pair in [["prow", "Prow"], ["mid", "Mid"], ["eng", "Engines"]]:
 			if recorded[pair[0]].get("broken") == true:
-				cut.append(pair[1])
-		if not cut.is_empty():
-			# R177: the words say less; the warning is the kit's shape (the hull warning colour stays for low hull only)
-			var hurt := _warn_word("Damage · " + ", ".join(cut) + " lost")
-			hurt.tooltip_text = "Last battle damage: %s lost. Any paid repair restores %s." % [", ".join(cut), "it" if cut.size() == 1 else "them"]
-			insp_body_host.add_child(hurt)
+				_damage_cut.append(pair[1])
+	_build_strip(insp_body_host, t)
+	_build_diagram_well(insp_body_host, t, d)
+
+	# 4. Prize note
 	if C.jt(selected.get("ripped")):
 		var prize := _word("Prize hull", SYTheme.TEXT2)
 		prize.mouse_filter = MOUSE_FILTER_PASS
 		prize.tooltip_text = "Captured prize, links ripped out."
 		insp_body_host.add_child(prize)
 
-	# 5. Lower Split: the ship's Armament in its own recessed well (left), a vertical divider, then the Ship Orders rail (right).
+	# 5. Lower Split: the ship's Armament in its own recessed well (left), then the Ship Orders in a matching well (right).
 	# Issue 4030 R2 (Ryan: "armament seems like it's lining up or part of the right hand rail"): the well frames what the
-	# ship carries, and the divider plus SHIP ORDERS rail heading keep it apart from what you can do to the ship.
+	# ship carries. Issue 4030 R3 (Option 2B): the orders get the same frame, the same bold header and the same divider,
+	# so both columns read balanced and intentional.
 	var lower := _row(12)
 	lower.name = "LowerSplit"
 	lower.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -752,6 +750,7 @@ func _build_inspector() -> void:
 	arm_well.add_child(arm_col)
 
 	var arm_title := Kit.label("ARMAMENT", 22, k, SYTheme.TEXT, Kit.head_font(), false)
+	arm_title.name = "ArmamentTitle"
 	# R177: the column legend moved to this hover; each row already names its figures (dmg, Range, hit at)
 	arm_title.mouse_filter = MOUSE_FILTER_PASS
 	arm_title.tooltip_text = "Each row: volley damage · range · hit chance.\nHover a row or its cone on the bench for the full figures."
@@ -774,22 +773,20 @@ func _build_inspector() -> void:
 	_live_stats.add_child(_full_specs_box)
 	_populate_full_specs(_full_specs_box, t)
 
-	var rail_div := ColorRect.new()
-	rail_div.name = "ActionRailDivider"
-	rail_div.color = SYTheme.DIVIDER
-	rail_div.custom_minimum_size = Vector2(maxi(1, px(1)), 0)
-	rail_div.size_flags_vertical = SIZE_EXPAND_FILL
-	rail_div.mouse_filter = MOUSE_FILTER_IGNORE
-	lower.add_child(rail_div)
+	var action_well := _panel(sy_theme.well_box(k, 10.0, 8.0))
+	action_well.name = "ActionWell"
+	action_well.size_flags_horizontal = SIZE_FILL
+	action_well.size_flags_vertical = SIZE_EXPAND_FILL
+	lower.add_child(action_well)
 
 	var action_rail := _column(6)
 	action_rail.name = "ActionRail"
 	action_rail.custom_minimum_size.x = px(182 if not _compact else 164)
-	action_rail.size_flags_horizontal = SIZE_FILL
+	action_rail.size_flags_horizontal = SIZE_EXPAND_FILL
 	action_rail.size_flags_vertical = SIZE_EXPAND_FILL
-	lower.add_child(action_rail)
+	action_well.add_child(action_rail)
 
-	var rail_title := Kit.label("SHIP ORDERS", 17, k, SYTheme.TEXT2, Kit.head_font(), false)
+	var rail_title := Kit.label("SHIP ORDERS", 22, k, SYTheme.TEXT, Kit.head_font(), false)
 	rail_title.name = "ActionRailTitle"
 	action_rail.add_child(rail_title)
 	action_rail.add_child(_divider())
@@ -992,6 +989,8 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	diagram.configure(C, selected, d, k, td_tex, flip_sil, sy_theme.shield_ring_texture())
 	diagram.weapon_hovered.connect(_on_wedge_hover)
 	hbox.add_child(diagram)
+	if not _damage_cut.is_empty():
+		_add_damage_pill(diagram)
 
 	# Right (issue 4000, Option B): four aligned, unboxed compare tracks. The engraved groove is the bar; the words sit
 	# above it. At rest each shows today's figure; a preview moves only the stats that change.
@@ -1032,6 +1031,35 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	_add_track(side, "speed", "SPEED", C.numstr(d["speed"]), SYTheme.TEXT, _meter(float(d["speed"]), best_speed, steel, 7, &"edge_lit"),
 		best_speed, "Movement points each activation. The bar reads against the fastest ship in your fleet.")
 	_build_funds_slot(side)
+
+
+# Issue 4030 R3 (Option 2B): the sections lost last battle as one compact warning pill overlaid on the arc bench's
+# bottom-left corner (the kit's warning shape and "Prow lost"); the repair note is its tip. The diagram lifts its
+# bottom-left callout clear of it.
+func _add_damage_pill(host: Control) -> void:
+	var cut := ", ".join(_damage_cut)
+	var pill := _panel(sy_theme.well_box(k, 6.0, 2.0))
+	pill.name = "DamagePill"
+	pill.mouse_filter = MOUSE_FILTER_PASS
+	pill.tooltip_text = "Last battle damage: %s lost. Any paid repair restores %s." % [cut, "it" if _damage_cut.size() == 1 else "them"]
+	var hurt := _warn_word(cut + " lost")
+	hurt.name = "DamageWords"
+	hurt.mouse_filter = MOUSE_FILTER_IGNORE
+	pill.add_child(hurt)
+	host.add_child(pill)
+	var inset := float(px(6))
+	pill.anchor_left = 0.0
+	pill.anchor_right = 0.0
+	pill.anchor_top = 1.0
+	pill.anchor_bottom = 1.0
+	pill.offset_left = inset
+	pill.offset_right = inset
+	pill.offset_top = -inset
+	pill.offset_bottom = -inset
+	pill.grow_horizontal = Control.GROW_DIRECTION_END
+	pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	if "corner_note_h" in host:
+		host.set("corner_note_h", pill.get_combined_minimum_size().y + inset * 2.0)
 
 
 func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
@@ -1111,13 +1139,11 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 
 # Issue 4030: an armament row reads three figures ("35 dmg · Range 5 · 72% hit"), then a plain tag only for what sets
 # the gun apart. The nominal range, falloff and exact pierce figures stay in the row's hover (weapon_summary tooltip).
+# Issue 4030 R3 (Option 2B): no "Pierces shields" or "Pierces armor" words; the row's pierce icon shows it and its hover
+# names it (weapon_summary: "Shield pierce", "Armor pierce", "Ion").
 func _row_line(info: Dictionary) -> String:
 	var parts := PackedStringArray(["%s dmg" % C.numstr(snappedf(float(info["volley"]), 0.1)), "Range %d" % int(info["max_range"]),
 		"%d%% hit" % int(info["best_hit"])])
-	if int(info["pierce_pct"]) > 0 or float(info["ion_mult"]) > 1.0:
-		parts.append("Pierces shields" if int(info["pierce_pct"]) > 0 else "Strips shields")
-	if int(info["armor_pierce_pct"]) > 0:
-		parts.append("Pierces armor")
 	if float(info["vs_sq"]) > 1.0:
 		parts.append("Anti-wing")
 	if int(info["reload"]) > 0:

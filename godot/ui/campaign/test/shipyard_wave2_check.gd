@@ -108,9 +108,20 @@ func _check_r177() -> void:
 	for gone in [Yard.CAPTURED_WORDS, Yard.CORE_WORDS, "VOLLEY · RANGE · HIT AT RANGE"]:
 		check(not texts.has(gone), "R177: the long words no longer sit on the screen: " + gone)
 	check(not texts.any(func(t): return t.begins_with("Last battle damage")), "R177: the damage note is trimmed")
-	var damage: Array = labels.filter(func(l): return l.text.begins_with("Damage · "))
-	check(damage.size() == 1 and damage[0].has_meta("yard_warn") and damage[0].tooltip_text.begins_with("Last battle damage")
-		and damage[0].mouse_filter == Control.MOUSE_FILTER_PASS, "R177: Damage carries the warn shape and the full sentence on hover")
+	# Issue 4030 R3 (Option 2B): the lost sections are a compact warning pill inside the arc bench's bottom-left corner
+	# ("Prow lost" with the kit's warning shape), never a stray line above ARMAMENT; the full sentence is its hover.
+	var pill: Control = yard.find_child("DamagePill", true, false)
+	var words: Label = yard.find_child("DamageWords", true, false)
+	var bench: Control = yard.find_child("ShipyardArcDiagram", true, false)
+	var corner_ok := pill != null and bench != null and pill.get_parent() == bench
+	if corner_ok:
+		var pr: Rect2 = pill.get_global_rect()
+		var br: Rect2 = bench.get_global_rect()
+		corner_ok = br.grow(1.0).encloses(pr) and pr.position.x - br.position.x <= 12.0 * yard.k and br.end.y - pr.end.y <= 12.0 * yard.k
+	check(corner_ok and words != null and words.has_meta("yard_warn") and words.text.ends_with(" lost") and not words.text.begins_with("Damage")
+		and pill.tooltip_text.begins_with("Last battle damage") and pill.mouse_filter == Control.MOUSE_FILTER_PASS
+		and not labels.any(func(l): return l.text.begins_with("Damage · ")),
+		"R177 / R3: the damage is a warning pill in the arc bench's bottom-left corner, the full sentence on hover")
 	var tips := yard.find_children("*", "Control", true, false).map(func(c): return c.tooltip_text)
 	check(tips.any(func(t): return t.begins_with("Each row: volley damage")), "R177: the ARMAMENT legend moved to the title's hover")
 	check(tips.has(Yard.CAPTURED_WORDS), "R177: the captured-hull sentence is the Captured hulls heading's hover")
@@ -156,7 +167,8 @@ func _check_hull_compare() -> void:
 	var arm_rows: Array = yard._live_stats.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_weapon_row"))
 	var row_re := RegEx.create_from_string("^[0-9.]+ dmg · Range [0-9]+ · [0-9]+% hit( · [A-Z][A-Za-z -]*[0-9]*)*$")
 	check(not arm_rows.is_empty() and arm_rows.all(func(r): return row_re.search(str(r.get_meta("row_line"))) != null)
-		and arm_rows.all(func(r): return str(r.get_meta("weapon_summary")["tooltip"]).contains("nominal")),
+		and arm_rows.all(func(r): return str(r.get_meta("weapon_summary")["tooltip"]).contains("nominal"))
+		and not arm_rows.any(func(r): return str(r.get_meta("row_line")).contains("Pierces") or str(r.get_meta("row_line")).contains("Strips")),
 		"armament rows read dmg, range, hit and tags; the range detail lives in the hover: " + str(arm_rows.map(func(r): return r.get_meta("row_line"))))
 	# Issue 4030: no PREVIEW list repeating the chips and tracks; the armament rows stay; other trade-offs are at most
 	# three tags on the ARMAMENT line; the stat chips carry their own deltas.
@@ -165,14 +177,20 @@ func _check_hull_compare() -> void:
 	# Issue 4030 R2: the tags sit in the stat chips' row (never on the ARMAMENT line), at most two lines, unclipped.
 	var tag_lines := yard._delta_stats.text.split("\n", false)
 	var arm_well: Control = yard.find_child("ArmamentWell", true, false)
-	var rail_div: Control = yard.find_child("ActionRailDivider", true, false)
+	var action_well: Control = yard.find_child("ActionWell", true, false)
 	var rail_title: Label = yard.find_child("ActionRailTitle", true, false)
+	var arm_title: Label = yard.find_child("ArmamentTitle", true, false)
 	check(tag_lines.size() <= 2 and yard._delta_stats.get_parent() == yard._tiles["ARMOR"]["tile"].get_parent()
 		and not arm_well.is_ancestor_of(yard._delta_stats), "at most two trade-off tags, beside the stat chips: " + str(tag_lines))
-	check(arm_well != null and rail_div != null and rail_title != null and rail_title.text == "SHIP ORDERS"
-		and arm_well.get_global_rect().end.x <= rail_div.get_global_rect().position.x + 1.0
-		and rail_div.get_global_rect().end.x <= rail_title.get_global_rect().position.x + 1.0,
-		"ArmamentWell sits left of ActionRailDivider and SHIP ORDERS action rail")
+	# Issue 4030 R3 (Option 2B): the Ship Orders sit in a well framed like ARMAMENT, with the same header and divider.
+	check(arm_well != null and action_well != null and rail_title != null and arm_title != null and rail_title.text == "SHIP ORDERS"
+		and arm_well.get_global_rect().end.x <= action_well.get_global_rect().position.x + 1.0
+		and action_well.is_ancestor_of(rail_title) and yard.find_child("ActionRailDivider", true, false) == null
+		and rail_title.get_theme_font_size("font_size") == arm_title.get_theme_font_size("font_size")
+		and rail_title.get_theme_font("font") == arm_title.get_theme_font("font")
+		and rail_title.get_theme_color("font_color") == arm_title.get_theme_color("font_color")
+		and (action_well as PanelContainer).get_theme_stylebox("panel").get_meta("t3_style", &"") == (arm_well as PanelContainer).get_theme_stylebox("panel").get_meta("t3_style", &"-"),
+		"ArmamentWell sits left of a matching SHIP ORDERS well (same frame, header size, weight and colour)")
 	check(not yard._tiles.has("SPEED") and yard._tiles.keys() == ["ARMOR", "TURNS", "COMMAND"], "SPEED reads once, on its track; the chips are Armor, Turns, Command")
 	check(yard._tiles.values().any(func(t): return t["tile"].get_meta("tile_state", "rest") in ["gain", "loss"] and t["mark"].visible),
 		"the stat chips show the compare inline with a signed change")
