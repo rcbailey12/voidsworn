@@ -2730,6 +2730,8 @@ func _clear_index(p: float) -> float:
 	var t := clampf(p, 0.0, 1.0) * gl_clear_clock[last]
 	var i := clampi(gl_clear_clock.bsearch(t) - 1, 0, last - 1)
 	var dt := gl_clear_clock[i + 1] - gl_clear_clock[i]
+	if dt <= 0.0:
+		return float(i)
 	var a := 2.0 * dt / (gl_clear_clock[i + 1] - gl_clear_clock[i - 1]) if i > 0 else 1.0
 	var b := 2.0 * dt / (gl_clear_clock[i + 2] - gl_clear_clock[i]) if i + 1 < last else 1.0
 	return i + cubic_interpolate(0.0, 1.0, 1.0 - 2.0 * a, 2.0 * b, (t - gl_clear_clock[i]) / dt)

@@ -6,6 +6,7 @@ const WING := 10.0
 const CLEAR_MARGIN := 0.08   # air beyond the fitted rotation envelope
 const SIDE_MARGIN := 0.0
 const LIMIT := 10000.0
+const BELOW_COST := 1.2   # Prefer passing above the move overlays when the two clearances tie.
 
 const PLANE := ["Dreadnought", "Battleship", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark",
 	"Station"]
@@ -60,6 +61,10 @@ static func _free_ranges(pos: Vector3, yaw: float, half: Vector3, centre_y: floa
 	return free
 
 
+static func _off_cost(y: float, want: float) -> float:
+	return absf(y - want) * (BELOW_COST if y < want else 1.0)
+
+
 static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, preferred: float, obstacles: Array, _capital: bool) -> float:
 	var free := _free_ranges(pos, yaw, half, lift, obstacles, 0.0)
 	var best := preferred
@@ -68,9 +73,10 @@ static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, p
 		if preferred >= lane.x and preferred <= lane.y:
 			return preferred
 		var y := clampf(preferred, lane.x, lane.y)
-		if absf(y - preferred) < cost:
+		var off := _off_cost(y, preferred)
+		if off < cost:
 			best = y
-			cost = absf(y - preferred)
+			cost = off
 	return best
 
 
@@ -334,7 +340,7 @@ static func _choose_lanes(lanes: Array, wanted: PackedFloat32Array, alternate_en
 				if low > high:
 					continue
 				var join := clampf(wanted[i], low, high)
-				var cost := float(costs[j]) + absf(y - wanted[i + 1]) + absf(join - wanted[i]) * 0.2
+				var cost := float(costs[j]) + _off_cost(y, wanted[i + 1]) + absf(join - wanted[i]) * 0.2
 				if cost < best:
 					best = cost
 					from = j
@@ -348,7 +354,7 @@ static func _choose_lanes(lanes: Array, wanted: PackedFloat32Array, alternate_en
 	var end := wanted[-1]
 	for j in prev.size():
 		var y := clampf(wanted[-1], prev[j].x, prev[j].y)
-		var cost := float(costs[j]) + absf(y - wanted[-1]) * 4.0
+		var cost := float(costs[j]) + _off_cost(y, wanted[-1]) * 4.0
 		if (alternate_end or y == wanted[-1]) and cost < best:
 			pick = j
 			best = cost

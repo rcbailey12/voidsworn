@@ -106,6 +106,9 @@ func _fly(sv, u: Dictionary, path: Array, boxes: Array, dt := DT, hurry := 1.0) 
 	var peak := 0.0
 	var slip := 0.0
 	var peak_lift := 0.0
+	var min_y := start.y
+	var last_rise := 0.0
+	var peak_accel := 0.0
 	var peak_rise := 0.0
 	var peak_pitch := 0.0
 	var min_gaps := PackedFloat32Array()
@@ -119,7 +122,11 @@ func _fly(sv, u: Dictionary, path: Array, boxes: Array, dt := DT, hurry := 1.0) 
 		sv._step_motion(dt)
 		var p: Vector3 = sv.position
 		peak_lift = maxf(peak_lift, absf(p.y))
-		peak_rise = maxf(peak_rise, absf(p.y - last.y) / dt)
+		min_y = minf(min_y, p.y)
+		var rise := (p.y - last.y) / dt
+		peak_rise = maxf(peak_rise, absf(rise))
+		peak_accel = maxf(peak_accel, absf(rise - last_rise) / dt)
+		last_rise = rise
 		peak_pitch = maxf(peak_pitch, absf(rad_to_deg(sv.nod)))
 		var d := Vector2(p.x - last.x, p.z - last.z)
 		var from_start := Vector2(p.x - start.x, p.z - start.z).length()
@@ -145,7 +152,7 @@ func _fly(sv, u: Dictionary, path: Array, boxes: Array, dt := DT, hurry := 1.0) 
 	_check(path == rules_path, "preview and playback leave the rules route untouched")
 	_check(frames < frame_limit, "move finishes")
 	return {"frames": frames, "stops": stops, "bank": bank, "preview": err, "gap": min_gaps, "slip": slip,
-		"lift": peak_lift, "rise": peak_rise, "pitch": peak_pitch}
+		"lift": peak_lift, "min_y": min_y, "rise": peak_rise, "accel": peak_accel, "pitch": peak_pitch}
 
 
 func _soft_turns() -> void:
@@ -206,7 +213,7 @@ func _calm_plane() -> void:
 	box.pos.z = 0.0
 	var parked := ALT.resting_band(box.pos, 0.0, half, 0.0, 0.0, [box], true)
 	var limit := half.y * 2.0 + ALT.CLEAR_MARGIN
-	_check(is_equal_approx(absf(parked), limit), "a thin capital parks without a fixed capital step")
+	_check(parked > 0.0 and is_equal_approx(parked, limit), "a tied capital parks above by just the fitted height")
 	var profile := ALT.clearance_profile(pose, 4.0, half, 0.0, [box], INF)
 	var h: PackedFloat32Array = profile.height
 	_check(not h.is_empty(), "overlap requires a clearance curve")
@@ -215,21 +222,26 @@ func _calm_plane() -> void:
 		var speed := 0.0
 		var accel := 0.0
 		var peak := 0.0
+		var min_h := INF
 		var gap := INF
 		for i in h.size():
 			var p: Vector3 = pose.call(clampf(i * dt - profile.lead, 0.0, 4.0))[0]
 			p.y = h[i]
 			gap = minf(gap, _box_gap(p, half, 0.0, box))
-			peak = maxf(peak, absf(h[i]))
+			min_h = minf(min_h, h[i])
+			peak = maxf(peak, h[i])
 			if i > 0:
 				speed = maxf(speed, absf(h[i] - h[i - 1]) / dt)
 			if i > 1:
 				accel = maxf(accel, absf(h[i] - 2.0 * h[i - 1] + h[i - 2]) / (dt * dt))
 		print("Calm crossing: gap %.3f, peak %.3f, speed %.3f, acceleration %.3f" % [gap, peak, speed, accel])
-		_check(gap > 0.0 and is_equal_approx(peak, limit), "a pass clears by the minimum fitted displacement")
+		_check(gap > 0.0 and min_h >= -1e-4 and is_equal_approx(peak, limit), "a tied pass clears above by just the fitted height")
 		_check(h[0] == 0.0 and h[-1] == 0.0 and speed < 1.4 and accel < 3.0, "the crossing eases in and out")
 	var u := _unit("still", "Frigate", 0, 0, 0, 0.46)
 	var sv: SV = _ship(u)
+	sv.gl_clear_clock = PackedFloat64Array([0.0, 0.0])
+	_check(sv._clear_index(0.5) == 0.0, "a zero-duration clock holds its first sample")
+	sv.gl_clear_clock.clear()
 	sv.idle_sway = true
 	var idle_peak := 0.0
 	for frame in 900:
@@ -243,6 +255,25 @@ func _calm_plane() -> void:
 	battle.views.clear()
 	battle.VU.clear()
 	sv.free()
+
+	var frigate := _unit("crossing", "Frigate", 0, 0, 0, 0.46)
+	var mover: SV = _ship(frigate)
+	var ally: SV = _ship(_unit("ally", "Cruiser", 3, 0, 0, 0.78))
+	_check(mover.band_y == 0.0 and ally.band_y == 0.0, "both ships start on the plane")
+	var path := []
+	for q in range(1, 7):
+		path.append({"q": q, "r": 0, "f": 0})
+	var flown := _fly(mover, frigate, path, battle._hull_obstacles(mover))
+	print("Frigate over cruiser: min y %.3f, peak %.3f, gap %.3f, speed %.3f, pitch %.3f, acceleration %.3f" % [
+		flown.min_y, flown.lift, flown.gap[0], flown.rise, flown.pitch, flown.accel])
+	_check(flown.min_y >= -1e-3 and flown.lift > 0.0 and flown.gap[0] > 0.0 and mover.band_y == 0.0,
+		"the frigate passes over its ally and returns to the plane")
+	_check(flown.rise <= SV.TRIM_SPEED + 0.1 and flown.pitch > 0.0 and flown.pitch <= SV.TRIM_LIMIT and flown.accel < 10.0,
+		"the frigate eases over the cruiser with gentle nose trim")
+	battle.views.clear()
+	battle.VU.clear()
+	mover.free()
+	ally.free()
 
 
 func _crowd() -> void:
@@ -936,8 +967,9 @@ func _dive() -> void:
 			lowest = minf(lowest, p.y)
 	_check(lowest < target.visual_position().y - target.flight_half.y, "the ship actually dives under the enemy fitted box")
 	var result := _fly(sv, u, path, boxes)
-	_check(result.gap[0] > 0.0 and result.preview <= 0.5, "the entire dive clears the enemy and matches the line")
-	print("Fitted dive: peak %.3f, speed %.3f, pitch %.3f degrees" % [result.lift, result.rise, result.pitch])
+	_check(result.min_y < 0.0 and result.gap[0] > 0.0 and result.preview <= 0.5, "the flown dive clears below the enemy and matches the line")
+	print("Fitted dive: min y %.3f, gap %.3f, speed %.3f, pitch %.3f degrees" % [
+		result.min_y, result.gap[0], result.rise, result.pitch])
 	_check(result.rise <= SV.TRIM_SPEED + 0.1 and result.pitch > 0.0 and result.pitch <= SV.TRIM_LIMIT,
 		"the flown dive spends time on the crossing with gentle nose trim")
 	sv.snap_to(battle.board.hex_world(u.q, u.r), SV.yaw_of(u.facing))
