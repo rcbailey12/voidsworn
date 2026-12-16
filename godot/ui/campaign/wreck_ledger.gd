@@ -33,7 +33,7 @@ const CP_CELLS := 10       # the command point gauge shows ten cells; each is a 
 func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	ui = owner_ui; C = owner_ui.C; wrecks = wreck_list; acts = modal_acts
 	name = "WreckLedger"
-	add_theme_constant_override("separation", ui.px(10))
+	add_theme_constant_override("separation", ui.px(12))   # issue 4030 R2: room between the list, the pick and its footer
 	var head := ui.hbox(8) as HBoxContainer
 	footer.set_meta("modal_actions", true)
 	footer.add_theme_constant_override("separation", ui.px(12))
@@ -41,7 +41,7 @@ func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	head.add_child(ui.spacer())
 	head.add_child(ui.lbl("%d wreck%s" % [wrecks.size(), "" if wrecks.size() == 1 else "s"], 17, ui.BONE2, null, false))
 	add_child(head)
-	var list := ui.vbox(4) as VBoxContainer
+	var list := ui.vbox(6) as VBoxContainer
 	list.name = "WreckList"
 	add_child(list)
 	for i in range(wrecks.size()):
@@ -49,7 +49,7 @@ func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 		rows.append(row)
 		list.add_child(row)
 	add_child(T3.tick_divider(ui.k, T3.UTILITY))
-	detail = ui.vbox(8)
+	detail = ui.vbox(10)
 	detail.name = "WreckDetail"
 	add_child(detail)
 	select(0)
@@ -152,7 +152,7 @@ func _row(i: int) -> Control:
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(art)
-	var who := ui.vbox(0) as VBoxContainer
+	var who := ui.vbox(2) as VBoxContainer
 	who.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	who.add_child(ui.lbl(str(w["name"]), 18, ui.BONE, ui.font_semi, false))
@@ -262,7 +262,7 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	var row := ui.hbox(8) as HBoxContainer
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(ui.lbl("■" if on else "□", 17, ui.BONE, null, false))
-	var words := ui.vbox(1) as VBoxContainer
+	var words := ui.vbox(3) as VBoxContainer
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pick_title: String = "Digest for biomass" if (kind == "cred" and C._is_chorus()) else PICK_WORDS[kind]
 	words.add_child(ui.lbl(pick_title, 18, ui.BONE, ui.font_semi, false))

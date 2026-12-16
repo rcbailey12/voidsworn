@@ -2072,7 +2072,6 @@ func _update_card() -> void:
 func _fill_card(n: Dictionary) -> void:
 	var C = _C(); var S = View.stop(C, n)
 	for ch in card_box.get_children(): card_box.remove_child(ch); ch.queue_free()
-	card_box.add_theme_constant_override("separation", ui.px(4))
 	card.add_theme_stylebox_override("panel", GS.tip(ui.k))
 	var tw = 320.0   # the tip's text width at 1080: a small card, long lines wrap
 	card_box.custom_minimum_size.x = ui.px(tw)

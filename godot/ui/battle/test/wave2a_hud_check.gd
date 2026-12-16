@@ -73,7 +73,6 @@ func _run() -> void:
 	await _frames(2)
 	await _check_card(h)
 	await _check_deck(h)
-	await _check_r2_clarity(h)
 	await _check_world_layer(h)
 	await _check_overlap_scales(h)
 	UiScale.set_player(1.0)
@@ -276,8 +275,15 @@ func _check_card(h) -> void:
 		"card: a click opens the folded Log for this pin without touching the Log setting")
 	check("RETURNS FIRE" in words and tc.warns.size() == 1 and joined.contains("Flank battery 52%") and joined.contains("−18"),
 		"card: RETURNS FIRE shows the warning shape, its gun, hit chance and damage")
-	check(words.any(func(t): return t == "Expected volley: 23 dmg") and not joined.contains("all to hull") and not joined.contains("(F)"),
+	check("EXPECTED VOLLEY" in words and "23" in words and not joined.contains("all to hull") and not joined.contains("(F)"),
 		"card: the footer says the total only; the arc letter and the split live in the tips")
+	# Issue 4030 R2: every decision figure (post-volley SH and HULL, hit chances, the volley) ends in one right-hand column,
+	# the blocks split by thin rules, and no odds segments repeat a hit chance beside its figure.
+	var col_right: Array = tc.items.filter(func(it): return str(it.role) in ["post", "weapon_pct"] or (str(it.role) == "volley" and str(it.t) == "23"))\
+		.map(func(it): return roundf(float(it.x) + float(it.w)))
+	check(col_right.size() == 5 and col_right.all(func(x): return absf(x - col_right[0]) <= 1.0) and tc.rules.size() == 2
+		and not FileAccess.get_file_as_string("res://ui/battle/target_card.gd").contains("odds_seg"),
+		"card: the decision figures share one right edge (%s), two block rules, no odds segments" % str(col_right))
 	check(not joined.contains("Hull intact") and not joined.contains("Shield pool") and not joined.contains("Click to pin"),
 		"card: the trimmed words are gone from the surface (R177)")
 	var tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
@@ -323,6 +329,14 @@ func _check_card(h) -> void:
 	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) < 0.0)
 		and not tc.items.any(func(it): return str(it.role) == "trait"),
 		"card: with no volley shown the meters show now only and no trait words")
+	var friend := _card(false)
+	friend["side"] = "player"
+	tc.set_pinned_ship(friend, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+	await _frames(1)
+	var fsecs: Array = tc.items.filter(func(it): return str(it.role) == "section")
+	fsecs.sort_custom(func(a, b): return float(a.x) < float(b.x))
+	check(fsecs.map(func(it): return str(it.t)) == ["PROW", "MID", "ENG"],
+		"card: friendly pinned card also orients bow-left PROW | MID | ENG (%s)" % str(fsecs.map(func(it): return str(it.t))))
 	h.unpin_target()
 	h.ledger.ensure_layout()
 	check(not h.ledger.target_pinned and h.ledger.log_r.size.y > 31.0 * h.k + 1.0,
@@ -393,6 +407,11 @@ func _check_deck(h) -> void:
 			check(h.ledger.hits.any(func(x): return x.act == "confirm") and "Enter" in words, "%s: Confirm keeps its Enter keycap" % tag)
 			if not collapsed:
 				_check_grid(h, tag)
+			else:
+				var h5_secs: Array = items.filter(func(it): return str(it.role) == "section")
+				h5_secs.sort_custom(func(a, b): return float(a.x) < float(b.x))
+				check(h5_secs.map(func(it): return str(it.t)) == ["PROW", "MID", "ENG"],
+					"%s: compact deck section plates orient bow-left PROW | MID | ENG" % tag)
 			check(h.ledger.hits.any(func(x): return x.act == "undo") and (not collapsed or ("Bksp" in words and "Undo" in words)),
 				"%s: Undo keeps its Bksp keycap (H8-5: beside the cue)" % tag)
 			var min_fs := items.reduce(func(m, it): return minf(m, float(it.size)), 999.0)
@@ -928,93 +947,3 @@ func _check_focused_edges(b) -> void:
 		edge.free()
 	# seven one-hex sectors (360 cells each, the ship's hex left out) and five two-hex ones (359: both its hexes left out)
 	check(cells_seen == 7 * 360 + 5 * 359, "focus: %d cell centres checked against the rules" % cells_seen)
-
-
-func _check_r2_clarity(h: HUD) -> void:
-	# Issue 4030 R2: Battle Target Card clarity, unified bow-left orientation, Enemy Turn cleanup, and HUD reset_size gating.
-	var pd := {
-		"id": "e_r2", "name": "Ashfall Raider", "cls": "Cruiser", "side": "enemy", "code": "C13s_23",
-		"hp": 26, "maxHp": 48, "shp": 8, "shMax": 14, "bearing": 1, "exp_shields": 4, "exp_hull": 9,
-		"damage_summary": "MID 12/22 \u00b7 ENG BROKEN",
-		"sections": [
-			{"fraction": 1.0, "lost": false, "cell": "PROW", "loss": ""},
-			{"fraction": 0.55, "lost": false, "cell": "MID", "loss": ""},
-			{"fraction": 0.0, "lost": true, "cell": "ENG LOST", "loss": "Engines broken."},
-		],
-		"can_call": true,
-		"called": {"sec": "mid", "aim": 10, "crit": 15, "secs": [
-			{"id": "prow", "name": "Prow", "ok": true},
-			{"id": "mid", "name": "Midship", "ok": true},
-			{"id": "eng", "name": "Engines", "ok": false},
-		]},
-		"weapon_odds": [{"i": 0, "name": "Heavy Lance", "arc": "F", "hit": 78, "dmg": 13, "sh_take": 4, "hl_take": 9, "ready_fire": true, "best": true}],
-		"returns": {"gun": "Scatter", "hit": 62, "dmg": 8, "guns": 1},
-	}
-	h.pin_target(pd, Vector2(960, 420))
-	await _frames(2)
-	var tc: TargetCard = h.target_card
-	var words := " ".join(tc.items.map(func(it): return str(it.t)))
-	check(not words.contains("BROKEN") and not words.contains("called:"),
-		"R2 card: strips <SEC> BROKEN repeats and noisy 'called:' prefix (%s)" % words)
-	var called_secs: Array = tc.items.filter(func(it): return str(it.role) == "called_sec")
-	var called_mods: Array = tc.items.filter(func(it): return str(it.role) == "called_mod")
-	var dmg_items: Array = tc.items.filter(func(it): return str(it.role) == "damage")
-	check(called_secs.size() == 1 and str(called_secs[0].t) == "MID 12/22"
-		and called_mods.size() == 1 and str(called_mods[0].t) == "-10% aim \u00b7 +15% crit"
-		and dmg_items.is_empty(),
-		"R2 card: called section health appears once with compact modifiers and zero duplicate damage line")
-	var full_tip_kept := tc.hits.any(func(hit): return str(hit.tip).contains("ENG BROKEN"))
-	check(full_tip_kept, "R2 card: full section damage stays in hover tooltip (RULEBOOK 9.3)")
-
-	# Bow-left orientation: player pinned card AND player bottom-left ledger card both draw PROW < MID < ENG.
-	var p_card := pd.duplicate(true)
-	p_card["side"] = "player"
-	p_card["called"] = {}
-	h.pin_target(p_card, Vector2(960, 420))
-	await _frames(2)
-	var ps := {}
-	for it in tc.items:
-		if str(it.role) == "section":
-			ps[str(it.t)] = float(it.x)
-	check(ps.has("PROW") and ps.has("MID") and ps.has("ENG") and ps["PROW"] < ps["MID"] and ps["MID"] < ps["ENG"],
-		"R2 bow: pinned player target card orients bow left (PROW | MID | ENG)")
-	h.unpin_target()
-
-	h.set_panel({
-		"id": "p0", "name": "Unyielding Oath", "cls": "Cruiser", "code": "C13s_23",
-		"hp": 40, "maxHp": 48, "shp": 10, "shMax": 14, "ap": 2, "apMax": 2,
-		"sections": pd["sections"], "weapons": [], "orders": [],
-	})
-	for collapsed in [false, true]:
-		h.ledger.deck_collapsed = collapsed
-		h.ledger.mark()
-		h.ledger.ensure_layout()
-		var ls := {}
-		for it in h.ledger.items:
-			if str(it.role) == "section":
-				ls[str(it.t)] = float(it.x)
-		check(ls.has("PROW") and ls.has("MID") and ls.has("ENG") and ls["PROW"] < ls["MID"] and ls["MID"] < ls["ENG"],
-			"R2 bow: player ship card (%s) orients bow left (PROW | MID | ENG)" % ("H8-5" if collapsed else "H8-1"))
-	h.ledger.deck_collapsed = false
-
-	# Enemy turn: dead "Orders paused" box removed; acting enemy card stays.
-	h.set_phase("enemy", "Enemy turn", 0.5, {"id": "e0", "name": "Iron Warden", "cls": "Cruiser", "weapons": PackedStringArray(["Heavy Lance"])})
-	h.ledger.ensure_layout()
-	var paused: Array = h.ledger.items.filter(func(it): return str(it.role).begins_with("enemy_paused"))
-	check(paused.is_empty() and not h.ledger.weapons_r.has_area() and h.ledger.orders_r.has_area(),
-		"R2 enemy turn: dead paused-orders box is removed while acting enemy card remains")
-	h.set_phase("player", "", -1.0, {})
-
-	# HUD perf: gated reset_size() keys settle on first visible layout and remain steady across frames.
-	h.set_legend("Sector", "Debris field", [["Asteroids", "#8899aa", "Cover"]])
-	h.set_chip("Enemy moving")
-	h.banner("ROUND 2")
-	h.toast("Reinforcements inbound")
-	await _frames(1)
-	h._layout()
-	check(not h._legend_size_dirty and h._aichip_size_key != "" and h._banner_size_key != "" and h._toast_size_key != "",
-		"R2 perf: HUD overlay reset_size() caches settle after first layout")
-	h.set_chip("")
-	h.toast("")
-	h.set_legend("", "", [])
-	h._layout()

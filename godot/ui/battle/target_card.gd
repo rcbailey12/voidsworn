@@ -10,6 +10,10 @@ extends Control
 ## the guns that bear get a row (the rest fold into one quiet line), a plain trait word replaces the SH / ARM marks, and
 ## armour, evasion and the called-shot cost moved to hover (the hit chances and damage already count them). Every number comes from the battle's
 ## rules reads (battle.gd _target_info); the card only arranges them.
+## Issue 4030 R2 (Ryan: "eng broken is obvious based on the visual. That's exactly what I mean by not repeating info"): no
+## section damage line (the cutaway's tint and breach hatch show it, each section's figures are its tip), the called shot
+## is one line, and every decision figure (post-volley SH and HULL, each gun's hit chance, the volley) stands in one
+## right-hand column, the card's three blocks split by thin rules.
 
 signal close_requested(ship_id: String)
 signal called_selected(section_id: String)
@@ -18,6 +22,7 @@ signal pin_changed(on: bool)   # issue 4030: the deck makes room while a card is
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
+const Sections := preload("res://ui/battle/ship_section_state.gd")
 const Brand := preload("res://ui/battle/brand.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
@@ -60,18 +65,18 @@ var leader_from := Vector2.ZERO
 var leader_to := Vector2.ZERO
 var _hover_hit := -1
 var _pressed_act := ""
-var _ready_rows: Array[Dictionary] = []   # issue 4030: the bearing rows' y and hit, for their odds bars
 var _los_bar_rect := Rect2()
+var rules: Array[float] = []    # issue 4030 R2: the thin block rules' y, card local
 var _well_rect := Rect2()
 # Issue 3999: what _draw_pinned_card paints beyond text, kept for tests: the meters ({"meaning", "bar", "now", "after",
 # "forecast"}), the warning shapes (centres) and the forecast.
 var meters: Array[Dictionary] = []
 var warns: Array[Vector2] = []
 var forecast := {}
-var _pct_right := 0.0
 
 const ROW_H := 26.0          # design px: a weapon row, a meter row and the returns row
 const METER_H := 10.0        # design px: a meter's bar
+const FIG := 20.0            # design px: a decision figure in the right-hand column (post-volley, hit chance, volley)
 const SURE_HIT := 100        # a hit chance that makes an outcome certain; the rules cap every hit at HIT_CAP 95 today, so in play BREAKS waits on a rules-certain hit
 # Issue 3999 (hybrid, from Arm B): the planned spot on screen (hud.wave_ghost_box), Rect2() when none. The card and the
 # hover readout keep off it with the target ship's priority, so the plan you are making and the ship you are reading both
@@ -215,6 +220,7 @@ func unpin() -> void:
 	hits.clear()
 	meters.clear()
 	warns.clear()
+	rules.clear()
 	forecast = {}
 	close_rect = Rect2()
 	section_rects.clear()
@@ -558,9 +564,9 @@ func _add_right(x: float, y: float, s: String, f: Font, fs: float, col: Color, r
 	return _add_item(x - _width(s, f, fs), y, s, f, fs, col, role, bg, plate)
 
 
-func _compute_doll_layout(well_r: Rect2, code: String, flip_x: bool, has_shields: bool) -> Dictionary:
-	var doll := H5.paper_doll(code, flip_x)
-	var doll_h := well_r.size.y - (px(44) if has_shields else px(14))
+func _compute_doll_layout(well_r: Rect2, code: String) -> Dictionary:
+	var doll := H5.paper_doll(code)
+	var doll_h := well_r.size.y - px(14)
 	var inner := Rect2(well_r.position.x + px(8), well_r.position.y + px(6), well_r.size.x - px(16), doll_h)
 	var aspect := float(doll.get("aspect", 3.0))
 	var draw_w := inner.size.x
@@ -644,28 +650,29 @@ static func forecast_for(pd: Dictionary) -> Dictionary:
 
 
 # Issue 3999: the SH and HULL meters under the silhouette, one 26 px line each: the label and its figure, the bar, and
-# when a volley is shown its post-volley figure and word. The bar, its hatch and its pin are drawn from `meters`.
+# when a volley is shown its word and post-volley figure. Issue 4030 R2: the post-volley figure ends the line in the card's
+# right-hand figure column (with the hit chances and the volley), its word quiet beside the arrow. The bar, its hatch and
+# its pin are drawn from `meters`.
 func _layout_meters(pad: float, y: float, inner_w: float, hp: float, mx: float, sh_max: float) -> float:
 	meters.clear()
 	var row_h := px(ROW_H)
 	var ty := roundf((row_h - _text_h(f_num, 17.0)) * 0.5)
+	var fy := roundf((row_h - _text_h(f_num, FIG)) * 0.5)
 	var lab_w := maxf(_width("HULL", f_med, 17.0), _width("SH", f_med, 17.0)) + px(8)
 	var fig_w := maxf(_width("%s/%s" % [Campaign.hull_text(mx), Campaign.hull_text(mx)], f_num, 17.0),
 		_width("%d/%d" % [int(sh_max), int(sh_max)], f_num, 17.0)) + px(10)
-	# The right column holds the forecast: "→ 11" in the mono face, then its word.
-	var post_w := 0.0
+	var right := pad + inner_w
+	var post_w := maxf(_width("%d" % int(mx), f_num, FIG), _width("%d" % int(sh_max), f_num, FIG))
 	var word_w := 0.0
 	for key in ["sh", "hull"]:
 		var fk: Dictionary = forecast.get(key, {})
-		if fk.is_empty():
-			continue
-		post_w = maxf(post_w, _width("%d" % int(fk.after), f_num, 17.0))
-		if str(fk.word) != "":
+		if not fk.is_empty() and str(fk.word) != "":
 			word_w = maxf(word_w, _width(str(fk.word), f_name if str(fk.word) == "DESTROYED" else f_med, 17.0))
 	var arrow_w := px(T3.MARK_SIZE)
-	var right_w := (arrow_w + px(6) + post_w + (px(8) + word_w if word_w > 0.0 else 0.0) + px(10)) if not forecast.is_empty() else 0.0
+	var arrow_l := right - post_w - px(6) - arrow_w
+	var bar_end := (arrow_l - (px(8) + word_w if word_w > 0.0 else 0.0) - px(10)) if not forecast.is_empty() else right
 	var bar_x := pad + lab_w + fig_w
-	var bar_w := maxf(px(80), inner_w - lab_w - fig_w - right_w)
+	var bar_w := maxf(px(80), bar_end - bar_x)
 	var lines: Array = []
 	if sh_max > 0.0:
 		lines.append("sh")
@@ -677,7 +684,7 @@ func _layout_meters(pad: float, y: float, inner_w: float, hp: float, mx: float, 
 		var label: String = "SH" if is_sh else "HULL"
 		_add_item(pad, y + ty, label, f_med, 17.0, GLACIER if is_sh else TEXT2, "label")
 		var fig := ("%d/%d" % [int(now), int(top)]) if is_sh else ("%s/%s" % [Campaign.hull_text(now), Campaign.hull_text(top)])
-		_add_right(bar_x - px(10), y + ty, fig, f_num, 17.0, GLACIER if is_sh else TEXT, "figure")
+		_add_right(bar_x - px(10), y + ty, fig, f_num, 17.0, GLACIER if is_sh else TEXT2, "figure")
 		var bar := Rect2(bar_x, roundf(y + (row_h - px(METER_H)) * 0.5), bar_w, px(METER_H))
 		var fk: Dictionary = forecast.get(key, {})
 		var m := {"key": key, "meaning": &"shield" if is_sh else &"danger", "bar": bar,
@@ -686,19 +693,18 @@ func _layout_meters(pad: float, y: float, inner_w: float, hp: float, mx: float, 
 		if not fk.is_empty():
 			m.after = clampf(float(fk.after) / maxf(1.0, top), 0.0, 1.0)
 			m.word = str(fk.word)
-			var rx := bar.end.x + px(10)
-			m["arrow"] = Vector2(roundf(rx + arrow_w * 0.5), roundf(y + row_h * 0.5))
+			m["arrow"] = Vector2(roundf(arrow_l + arrow_w * 0.5), roundf(y + row_h * 0.5))
 			var post_col := GLACIER if is_sh else (DMG if float(fk.after) <= 0.0 else TEXT)
-			_add_item(rx + arrow_w + px(6), y + ty, "%d" % int(fk.after), f_num, 17.0, post_col, "post")
+			_add_right(right, y + fy, "%d" % int(fk.after), f_num, FIG, post_col, "post")
 			if m.word != "":
 				var wf := f_name if m.word == "DESTROYED" else f_med
 				var wy := y + roundf((row_h - _text_h(wf, 17.0)) * 0.5)
-				_add_right(pad + inner_w, wy, m.word, wf, 17.0, DMG if not is_sh else GLACIER, "forecast_word")
+				_add_right(arrow_l - px(8), wy, m.word, wf, 17.0, DMG if not is_sh else GLACIER, "forecast_word")
 			tip += _forecast_tip(key, fk)
 		meters.append(m)
 		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "", "arg": null, "tip": tip})
 		y += row_h
-	return y + px(10)
+	return y
 
 
 func _meter_tip(key: String, now: float, top: float) -> String:
@@ -756,6 +762,7 @@ func _layout_pinned_card() -> void:
 	section_rects.clear()
 	meters.clear()
 	warns.clear()
+	rules.clear()
 	close_rect = Rect2()
 	paper_doll_hull_rect = Rect2()
 	_los_bar_rect = Rect2()
@@ -796,19 +803,14 @@ func _layout_pinned_card() -> void:
 	var is_enemy := str(pinned_data.get("side", "enemy")) == "enemy"
 	var called: Dictionary = pinned_data.get("called", {})
 	var secs_arr: Array = pinned_data.get("sections", [])
-	# Issue 4030 R2: orient every hull silhouette consistently bow-left (PROW | MID | ENG) to match floating plates and deck.
-	var order := ["prow", "mid", "eng"]
 	var called_map := {}
 	for co in called.get("secs", []):
 		called_map[str(co.get("id", ""))] = co
 	var can_call := not called.is_empty() and bool(pinned_data.get("can_call", true))
-	var sec_by_key := {}
-	for i in mini(secs_arr.size(), 3):
-		sec_by_key[["prow", "mid", "eng"][i]] = secs_arr[i]
 
 	var code := str(pinned_data.get("code", ""))
 	# Issue 3999: the Glacier bar left the well for the SH meter, so the silhouette takes the well's full height.
-	var dlay := _compute_doll_layout(_well_rect, code, true, false)
+	var dlay := _compute_doll_layout(_well_rect, code)
 	var doll: Dictionary = dlay["doll"]
 	var img_r: Rect2 = dlay["img_r"]
 	var hull_r: Rect2 = dlay["hull_r"]
@@ -820,7 +822,7 @@ func _layout_pinned_card() -> void:
 	var picked_sec := str(called.get("sec", ""))
 	var sec_lh := _text_h(f_med, 17.0)
 	for i in 3:
-		var zk: String = order[i]
+		var zk: String = Sections.KEYS[i]
 		var zr: Rect2
 		if zrects.has(zk):
 			var zf: Rect2 = zrects[zk]
@@ -833,7 +835,7 @@ func _layout_pinned_card() -> void:
 			var zw := hull_r.size.x / 3.0
 			zr = Rect2(hull_r.position.x + zw * i, hull_r.position.y, zw, hull_r.size.y)
 		section_rects[zk] = zr
-		var sinfo: Dictionary = sec_by_key.get(zk, {})
+		var sinfo: Dictionary = secs_arr[i] if i < secs_arr.size() else {}
 		var lost := bool(sinfo.get("lost", false))
 		var frac := clampf(float(sinfo.get("fraction", 1.0)), 0.0, 1.0)
 		var ok := bool(called_map.get(zk, {}).get("ok", not lost))
@@ -874,84 +876,42 @@ func _layout_pinned_card() -> void:
 		var tip := _section_tip(zk, sinfo, called, ok)
 		hits.append({"r": zr, "act": "called" if clickable else "", "arg": zk, "tip": tip})
 
-	# Issue 4030 R2: parse section damage once, stripping <SEC> BROKEN repeats (the cracked hatched silhouette already
-	# shows broken sections) and folding an active called section's HP into the single called-shot line.
-	var dmg_sum := str(pinned_data.get("damage_summary", ""))
-	var sec_dmg := {}
-	var extra_dmg := PackedStringArray()
-	if dmg_sum != "":
-		for raw_part in dmg_sum.split("\u00b7"):
-			var part := raw_part.strip_edges()
-			if part == "":
-				continue
-			var up := part.to_upper()
-			if up.contains("BROKEN") or up.contains("LOST"):
-				continue
-			var sk := ""
-			if up.begins_with("PROW"):
-				sk = "prow"
-			elif up.begins_with("MID"):
-				sk = "mid"
-			elif up.begins_with("ENG"):
-				sk = "eng"
-			if sk != "":
-				sec_dmg[sk] = part
-				if sk != picked_sec:
-					extra_dmg.append(part)
-			else:
-				extra_dmg.append(part)
-	for zk in ["prow", "mid", "eng"]:
-		if not sec_dmg.has(zk):
-			var si: Dictionary = sec_by_key.get(zk, {})
-			if not bool(si.get("lost", false)) and si.has("hp") and si.has("max"):
-				sec_dmg[zk] = "%s %d/%d" % [zk.to_upper(), roundi(float(si.get("hp", 0))), roundi(float(si.get("max", 0)))]
-
-	y = _well_rect.end.y + px(12)
-	# Active called shot: show the targeted section health once with compact modifiers beside it (no "called:" prefix).
+	y = _well_rect.end.y + px(8)
+	# Issue 4030 R2: once a section is picked, one line shows that section's current HP left ("MID 12/22") and its
+	# crit bonus right ("+15% crit"); the aim cost is already in every hit chance below, so it lives in this line's tip.
 	if picked_sec != "" and not called.is_empty():
-		var called_head := str(sec_dmg.get(picked_sec, picked_sec.to_upper()))
-		var called_mod := "-%d%% aim \u00b7 +%d%% crit" % [int(called.get("aim", 0)), int(called.get("crit", 0))]
-		var lh := ceilf(_text_h(f_num, 17.0))
-		var cw := _add_item(pad, y, called_head, f_num, 17.0, EMBER, "called_sec")
-		var mw := _width(called_mod, f_num, 17.0)
-		var row_start_y := y
-		if cw + px(14) + mw <= inner_w:
-			_add_item(pad + cw + px(14), y, called_mod, f_num, 17.0, TEXT2, "called_mod")
-			y += lh + px(10)
-		else:
-			y += lh + px(4)
-			_add_item(pad, y, _trim(called_mod, f_num, 17.0, inner_w), f_num, 17.0, TEXT2, "called_mod")
-			y += lh + px(10)
-		var ctip := "Called shot on %s: -%d%% aim, +%d%% crit." % [called_head, int(called.get("aim", 0)), int(called.get("crit", 0))]
-		if dmg_sum != "":
-			ctip += "\nSection damage: " + dmg_sum
-		hits.append({"r": Rect2(pad, row_start_y, inner_w, y - row_start_y - px(4)), "act": "", "arg": null, "tip": ctip})
+		var sec_idx := Sections.KEYS.find(picked_sec)
+		var picked_info: Dictionary = secs_arr[sec_idx] if sec_idx >= 0 and sec_idx < secs_arr.size() else {}
+		var called_label := picked_sec.to_upper()
+		if picked_info.has("hp") and picked_info.has("max") and int(picked_info["max"]) > 0:
+			called_label = "%s %d/%d" % [picked_sec.to_upper(), int(picked_info["hp"]), int(picked_info["max"])]
+		var cy := y + roundf((px(ROW_H) - _text_h(f_num, 17.0)) * 0.5)
+		_add_item(pad, cy, called_label, f_num, 17.0, EMBER, "called_mod")
+		_add_right(pad + inner_w, cy, "+%d%% crit" % int(called.get("crit", 0)), f_num, 17.0, TEXT, "called_mod")
+		hits.append({"r": Rect2(pad, y, inner_w, px(ROW_H)), "act": "", "arg": null,
+			"tip": "%s: hull hits aim here, +%d%% crit. The -%d%% aim is already in every hit chance." % [
+				called_label, int(called.get("crit", 0)), int(called.get("aim", 0))]})
+		y += px(ROW_H) + px(4)
 
 	# --- Issue 3999: the SH and HULL meters. Now, with the volley's forecast when guns bear: hatched loss, the pin, the
 	# post-volley figure and its word (forecast_for: certain words only when every bearing gun is sure to hit).
 	var bearing := int(pinned_data.get("bearing", 0))
 	forecast = forecast_for(pinned_data) if is_enemy and bearing > 0 else {}
+	# Issue 4030 R2: no section damage line; the cutaway shows what broke and each section's figures are its tip.
 	y = _layout_meters(pad, y, inner_w, hp, mx, sh_max)
-
-	# --- Remaining damaged non-broken sections (never repeating broken sections or the active called section).
-	if not extra_dmg.is_empty():
-		var clean_dmg := " \u00b7 ".join(extra_dmg)
-		_add_item(pad, y, _trim(clean_dmg, f_num, 17.0, inner_w), f_num, 17.0, DMG, "damage")
-		hits.append({"r": Rect2(pad, y, inner_w, ceilf(_text_h(f_num, 17.0))), "act": "", "arg": null, "tip": "Damage: " + dmg_sum})
-		y += ceilf(_text_h(f_num, 17.0)) + px(8)
 
 	var burn_line := str(pinned_data.get("burn_line", ""))
 	if burn_line != "":
-		_add_item(pad, y, _trim(burn_line, f_med, 17.0, inner_w), f_med, 17.0, TEXT2)
-		y += ceilf(_text_h(f_med, 17.0)) + px(6)
+		_add_item(pad, y + px(2), _trim(burn_line, f_med, 17.0, inner_w), f_med, 17.0, TEXT2)
+		y += ceilf(_text_h(f_med, 17.0)) + px(4)
 
 	# --- Weapon rows: only the guns that bear (issue 4030). A plain trait word only when the gun beats a defence this ship
 	# has; the rest of the per-gun detail is the row's tip. The guns that cannot fire fold into one quiet line.
 	var wodds: Array = pinned_data.get("weapon_odds", [])
 	var row_h := px(ROW_H)
 	var pct_right := pad + inner_w
-	_pct_right = pct_right
-	_ready_rows.clear()
+	if not wodds.is_empty():
+		y = _add_rule(y)
 	var idle := PackedStringArray()
 	var idle_why := PackedStringArray()
 	for wo: Dictionary in wodds:
@@ -966,16 +926,17 @@ func _layout_pinned_card() -> void:
 		var hit_v := int(wo.get("hit", 0))
 		var pct_str := "%d%%" % hit_v
 		var is_best := bool(wo.get("best", false)) or bool(wo.get("armed", false))
-		var name_room := maxf(px(120), inner_w - _width(pct_str, f_num, 17.0) - px(66))
-		var nw := _add_item(pad, y, _trim(wlabel, f_med, 17.0, name_room), f_med, 17.0, TEXT, "weapon")
+		var name_room := maxf(px(120), inner_w - _width(pct_str, f_num, FIG) - px(20))
+		var ny := y + roundf((row_h - _text_h(f_med, 17.0)) * 0.5)
+		var nw := _add_item(pad, ny, _trim(wlabel, f_med, 17.0, name_room), f_med, 17.0, TEXT, "weapon")
 		var traits := PackedStringArray()
 		if is_enemy and StringName(str(wo.get("sh_mark", ""))) == T3.MARK_FULL and float(pinned_data.get("shp", 0)) > 0.0:
 			traits.append("Pierces shields")
 		if is_enemy and StringName(str(wo.get("arm_mark", ""))) == T3.MARK_FULL and int(pinned_data.get("arm", 0)) >= 20:
 			traits.append("Ignores armour")
 		if not traits.is_empty() and name_room - nw > px(60):
-			_add_item(pad + nw + px(10), y, _trim(" \u00b7 ".join(traits), f_body, 17.0, name_room - nw - px(10)), f_body, 17.0, TEXT2, "trait")
-		_add_right(pct_right, y, pct_str, f_num, 17.0, EMBER if is_best else TEXT, "weapon_pct")
+			_add_item(pad + nw + px(10), ny, _trim(" \u00b7 ".join(traits), f_body, 17.0, name_room - nw - px(10)), f_body, 17.0, TEXT2, "trait")
+		_add_right(pct_right, y + roundf((row_h - _text_h(f_num, FIG)) * 0.5), pct_str, f_num, FIG, EMBER if is_best else TEXT, "weapon_pct")
 		var tip_w := "%s: %d%% to hit" % [wlabel, hit_v]
 		if wo.has("shots") and wo.has("dmg_mult"):
 			tip_w += ", %d\u00d7%d" % [wo.shots, wo.dmg_mult]
@@ -986,16 +947,13 @@ func _layout_pinned_card() -> void:
 		if why_txt != "":
 			tip_w += "\n" + why_txt
 		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "", "arg": null, "tip": tip_w + arc_tip})
-		_ready_rows.append({"y": y, "hit": hit_v, "pct_w": _width(pct_str, f_num, 17.0)})
 		y += row_h
 	if not idle.is_empty():
 		var same := idle_why.size() > 0 and Array(idle_why).all(func(t: String) -> bool: return t == idle_why[0])
 		var line := "+%d %s" % [idle.size(), idle_why[0] if same else "can't fire"]
-		_add_item(pad, y, _trim(line, f_body, 17.0, inner_w), f_body, 17.0, TEXT2, "weapon_idle")
+		_add_item(pad, y + roundf((row_h - _text_h(f_body, 17.0)) * 0.5), _trim(line, f_body, 17.0, inner_w), f_body, 17.0, TEXT2, "weapon_idle")
 		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "", "arg": null, "tip": "\n".join(idle)})
 		y += row_h
-	if not wodds.is_empty():
-		y += px(10)
 
 	# --- Bottom Strip: Expected volley damage (when guns bear) OR LOS warning badge (when blocked)
 	var los_blocked := bool(pinned_data.get("los_blocked", false))
@@ -1006,11 +964,13 @@ func _layout_pinned_card() -> void:
 		var exp_sh := int(pinned_data.get("exp_shields", 0))
 		var exp_hl := int(pinned_data.get("exp_hull", 0))
 		var total_dmg := exp_sh + exp_hl
-		var bar_h := px(ROW_H)
-		_add_item(pad, y, "Expected volley: %d dmg" % total_dmg, f_num, 17.0, TEXT, "volley")
+		y = _add_rule(y)
+		# Issue 4030 R2: the label left, the total in the figure column under the hit chances.
+		_add_item(pad, y + roundf((row_h - _text_h(f_med, 17.0)) * 0.5), "EXPECTED VOLLEY", f_med, 17.0, TEXT2, "volley")
+		_add_right(pad + inner_w, y + roundf((row_h - _text_h(f_num, FIG)) * 0.5), "%d" % total_dmg, f_num, FIG, TEXT, "volley")
 		var split := ("%d to shields, %d to hull." % [exp_sh, exp_hl]) if exp_sh > 0 else "All to hull."
-		hits.append({"r": Rect2(pad, y, inner_w, bar_h), "act": "", "arg": null, "tip": "Expected volley: %d damage. %s\n%s" % [total_dmg, split, _header_tip()]})
-		y += bar_h + px(6)
+		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "", "arg": null, "tip": "Expected volley: %d damage. %s\n%s" % [total_dmg, split, _header_tip()]})
+		y += row_h
 
 	# --- Issue 3999: RETURNS FIRE, only when this ship's own guns (ready on its next turn) reach where your ship will
 	# stand (the ghost, else its hex): the warning shape and colour together, its best gun, hit chance and damage.
@@ -1030,13 +990,14 @@ func _layout_pinned_card() -> void:
 			"tip": "Returns fire: on its next turn its %s can reach where your ship will stand: %d%% hit chance, about %d damage%s." % [
 				str(ret.get("gun", "")), int(ret.get("hit", 0)), int(ret.get("dmg", 0)),
 				(" and %d more gun%s bear" % [more - 1, "" if more == 2 else "s"]) if more > 1 else ""]})
-		y += row_h + px(6)
+		y += row_h
 	if is_enemy and (los_blocked or (bearing <= 0 and wodds.is_empty())):
 		var warn_msg := los_text if los_text != "" else str(pinned_data.get("line", "No line of sight"))
 		if warn_msg == "":
 			warn_msg = "No line of sight"
 		warn_msg = _strip_bb(warn_msg)
 		var bar_h := px(30)
+		y += px(6)
 		_los_bar_rect = Rect2(pad, y, inner_w, bar_h)
 		var text_x := _los_bar_rect.position.x + px(30)
 		# Issue 3999 (R177, from Arm B): two words on the bar; the full reason (what blocks the line, or why no gun
@@ -1044,11 +1005,17 @@ func _layout_pinned_card() -> void:
 		_add_item(text_x, _los_bar_rect.position.y + roundf((bar_h - _text_h(f_med, 17.0)) * 0.5),
 			_trim("Line blocked" if los_blocked else "No shot", f_med, 17.0, inner_w - px(38)), f_med, 17.0, TEXT, "los", H5.LOS_BG)
 		hits.append({"r": _los_bar_rect, "act": "", "arg": null, "tip": warn_msg})
-		y = _los_bar_rect.end.y + px(8)
+		y = _los_bar_rect.end.y + px(4)
 
 	# Issue 3370 run 5 (Ryan Dec 13: "the over explaining via text. Esc and x to close"): no close-how-to footer. The X
 	# button shows how to close; its tip names Esc, empty space and a second click.
-	pinned_card.size = Vector2(w, ceilf(y + px(4)))
+	pinned_card.size = Vector2(w, ceilf(y + pad))
+
+
+# Issue 4030 R2: a thin rule between the card's blocks (state, guns, outcome), with even room above and below.
+func _add_rule(y: float) -> float:
+	rules.append(roundf(y + px(6)))
+	return y + px(12)
 
 
 func _draw_pinned_card() -> void:
@@ -1059,14 +1026,6 @@ func _draw_pinned_card() -> void:
 
 	var pad := px(12)
 	var inner_w := r.size.x - pad * 2.0
-	var is_enemy := str(pinned_data.get("side", "enemy")) == "enemy"
-
-	# Pin badge flush beside close button inside the header.
-	var pin_tex := H5.icon_tex("pin")
-	if pin_tex != null:
-		var pin_sz := px(14)
-		var pin_pos := Vector2(close_rect.position.x - pin_sz - px(6), roundf(close_rect.get_center().y - pin_sz * 0.5))
-		pinned_card.draw_texture_rect(pin_tex, Rect2(pin_pos, Vector2(pin_sz, pin_sz)), false, EMBER)
 
 	# Visible Close button: the Tier 3 kit's ST-3 command button (issue 3370 run 5) + X icon on its face.
 	var close_hovered := _hover_hit >= 0 and _hover_hit < hits.size() and str(hits[_hover_hit].act) == "close"
@@ -1079,9 +1038,9 @@ func _draw_pinned_card() -> void:
 		var ic_r := Rect2((face_c - Vector2(ic, ic) * 0.5).round(), Vector2(ic, ic))
 		pinned_card.draw_texture_rect(close_tex, ic_r, false, EMBER if close_hovered else TEXT)
 
-	# Middle row well + top-down paper-doll (always bow-left to match plates and deck).
+	# Section damage and the picked shot live on the silhouette.
 	pinned_card.draw_style_box(H5.well_box(), _well_rect)
-	_draw_paper_doll(_well_rect, true)
+	_draw_paper_doll(_well_rect)
 
 	# Issue 3999: the SH and HULL meters. Track, fill to now, then the forecast's hatched loss and its pin.
 	for m: Dictionary in meters:
@@ -1107,16 +1066,9 @@ func _draw_pinned_card() -> void:
 	for wp: Vector2 in warns:
 		T3.draw_warn(pinned_card, wp, k)
 
-	# Per-weapon segmented odds bars (bearing rows only).
-	var seg_lit := H5.theme_tex("odds_seg_ember")
-	var seg_empty := H5.theme_tex("odds_seg_empty")
-	for rr: Dictionary in _ready_rows:
-		var bar_x := _pct_right - float(rr.pct_w) - px(52)
-		var lit_count := clampi(roundi(float(clampi(int(rr.hit), 0, 100)) / 20.0), 0, 5)
-		for s_i in 5:
-			var stex := seg_lit if s_i < lit_count else seg_empty
-			if stex != null:
-				pinned_card.draw_texture_rect(stex, Rect2(bar_x + s_i * px(9), float(rr.y) + px(6), px(7), px(10)), false)
+	# Issue 4030 R2: the block rules. (The per-gun odds segments went: they drew the hit chance beside its own figure.)
+	for ry: float in rules:
+		pinned_card.draw_line(Vector2(pad, ry), Vector2(pad + inner_w, ry), Color(TEXT3, 0.45), maxf(1.0, px(1)))
 
 	# LOS warning strip background + icon.
 	if _los_bar_rect.has_area():
@@ -1148,10 +1100,10 @@ func _draw_arrow(c: Vector2, col: Color) -> void:
 		c + Vector2(h * 0.2, h * 0.5)]), col, w, true)
 
 
-func _draw_paper_doll(well_r: Rect2, flip_x: bool) -> void:
+func _draw_paper_doll(well_r: Rect2) -> void:
 	var code := str(pinned_data.get("code", ""))
 	# Issue 3999: the shield bar moved out of the well to the SH meter, so the doll takes the well's full height.
-	var dlay := _compute_doll_layout(well_r, code, flip_x, false)
+	var dlay := _compute_doll_layout(well_r, code)
 	var doll: Dictionary = dlay["doll"]
 	if doll.is_empty():
 		return
@@ -1162,7 +1114,7 @@ func _draw_paper_doll(well_r: Rect2, flip_x: bool) -> void:
 	var secs_arr: Array = pinned_data.get("sections", [])
 	var zones: Dictionary = doll.get("zones", {})
 	var broken: Dictionary = doll.get("broken", {})
-	var keys := ["prow", "mid", "eng"]
+	var keys := Sections.KEYS
 	for i in 3:
 		var zk: String = keys[i]
 		var sinfo: Dictionary = secs_arr[i] if i < secs_arr.size() else {"fraction": 1.0, "lost": false}

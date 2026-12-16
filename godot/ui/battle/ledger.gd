@@ -12,6 +12,7 @@ signal weapon_hover(wi: int)
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
+const Sections := preload("res://ui/battle/ship_section_state.gd")
 const Brand := preload("res://ui/battle/brand.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
@@ -984,18 +985,16 @@ func _draw_move_strip(right_x: float, y: float, h: float) -> float:
 func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 	var doll_r := Rect2(well_r.position.x + px(8), well_r.position.y + px(4),
 		well_r.size.x - px(16), maxf(px(38), well_r.size.y - px(8)))
-	# Issue 4030 R2: bow-left orientation (PROW | MID | ENG) matches floating plates and target card.
 	marks.append({
 		"k": "paper_doll",
 		"r": doll_r,
 		"code": str(ship.get("code", "")),
 		"sections": secs,
-		"flip": true,
 	})
 	if secs.is_empty():
 		return
 	# Labels sit inside the hull silhouette, at each zone's own centre (same placement as the H6-B card).
-	var doll := H5.paper_doll(str(ship.get("code", "")), true)
+	var doll := H5.paper_doll(str(ship.get("code", "")))
 	if doll.is_empty():
 		return
 	var img_r := _doll_image_rect(doll_r, doll)
@@ -1005,12 +1004,10 @@ func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 	var zrects: Dictionary = doll.get("zone_rects", {})
 	var zcenters: Dictionary = doll.get("zone_centers", {})
 	var zsolid: Dictionary = doll.get("zone_solid", {})
-	var keys := ["prow", "mid", "eng"]
-	var sec_idx := [0, 1, 2]
 	var lh := _text_h(f_med, 17)
 	for i in 3:
-		var zk: String = keys[i]
-		var si: Dictionary = secs[sec_idx[i]] if sec_idx[i] < secs.size() else {}
+		var zk: String = Sections.KEYS[i]
+		var si: Dictionary = secs[i] if i < secs.size() else {}
 		var lost := bool(si.get("lost", false))
 		var zr: Rect2
 		if zrects.has(zk):
@@ -1022,7 +1019,7 @@ func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 		var c := zr.get_center()
 		if zcenters.has(zk):
 			c = img_r.position + img_r.size * (zcenters[zk] as Vector2)
-		var lab: String = ["PROW", "MID", "ENG"][i]
+		var lab: String = Sections.CELLS[i]
 		var lw := _width(lab, f_med, 17)
 		var min_lx := maxf(hull_r.position.x + px(3), zr.position.x + px(2))
 		var max_lx := minf(hull_r.end.x - lw - px(3), zr.end.x - lw - px(2))
@@ -1047,7 +1044,7 @@ func _doll_image_rect(bounds: Rect2, doll: Dictionary) -> Rect2:
 
 
 func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
-	# H8-5 micro ship well: 3 section-status plates (PROW / MID / ENG, bow left) + compact paper-doll right.
+	# H8-5 micro ship well: 3 section-status plates (PROW / MID / ENG) on the left + compact paper-doll right.
 	var pad := px(6)
 	var ix := well_r.position.x + pad
 	var iy := well_r.position.y + pad
@@ -1056,11 +1053,10 @@ func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
 	var blocks_w := roundf(iw * 0.48)
 	var gap := px(4)
 	var cell_w := floorf((blocks_w - gap * 2.0) / 3.0)
-	var labels := ["PROW", "MID", "ENG"]
-	var sec_idx := [0, 1, 2]
+	var labels := Sections.CELLS
 	for i in 3:
 		var cr := Rect2(ix + i * (cell_w + gap), iy, cell_w, ih)
-		var si: Dictionary = secs[sec_idx[i]] if sec_idx[i] < secs.size() else {"fraction": 1.0, "lost": false}
+		var si: Dictionary = secs[i] if i < secs.size() else {"fraction": 1.0, "lost": false}
 		var lost := bool(si.get("lost", false))
 		var frac := clampf(float(si.get("fraction", 1.0)), 0.0, 1.0)
 		var tint := H5.SEC_BROKEN_EDGE if lost else (H5.SEC_INTACT if frac >= 0.999 else H5.SEC_DAMAGED_BG.lerp(H5.SEC_DAMAGED, clampf(frac, 0.2, 1.0)))
@@ -1081,7 +1077,6 @@ func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
 		"r": doll_r,
 		"code": str(ship.get("code", "")),
 		"sections": secs,
-		"flip": true,
 	})
 
 
@@ -1567,12 +1562,13 @@ func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
 # ---------------------------------------------------------------- Enemy Turn Right Stack
 
 func _layout_enemy_right_stack(right_x: float, deck_bottom: float, right_w: float) -> void:
-	# Issue 4030 R2: show only the acting enemy card during Enemy Turn (no dead "Orders paused" hold box).
 	var actor_h := px(142)
 	orders_r = Rect2(right_x, deck_bottom - actor_h, right_w, actor_h)
 	_panel(orders_r, "deck")
 	_enemy_actor(Rect2(orders_r.position.x + px(10), orders_r.position.y + px(8), orders_r.size.x - px(20), orders_r.size.y - px(16)))
 	blockers.append(orders_r)
+	# Issue 4030 R2: no greyed "Orders paused" box above it. The actor card already says whose turn it is; a panel of
+	# guns and orders that cannot be used gave the player nothing to decide and covered the board.
 
 
 func _enemy_actor(r: Rect2) -> void:
@@ -1959,7 +1955,7 @@ func _paint_section_tile(m: Dictionary) -> void:
 
 func _paint_paper_doll(m: Dictionary) -> void:
 	var bounds: Rect2 = m.r
-	var doll := H5.paper_doll(str(m.code), bool(m.flip))
+	var doll := H5.paper_doll(str(m.code))
 	if doll.is_empty():
 		return
 	var hull_r := _doll_image_rect(bounds, doll)
@@ -1968,7 +1964,7 @@ func _paint_paper_doll(m: Dictionary) -> void:
 	var secs: Array = m.sections
 	var zones: Dictionary = doll.get("zones", {})
 	var broken: Dictionary = doll.get("broken", {})
-	var keys := ["prow", "mid", "eng"]
+	var keys := Sections.KEYS
 	for i in 3:
 		var zk: String = keys[i]
 		var sinfo: Dictionary = secs[i] if i < secs.size() else {"fraction": 1.0, "lost": false}
