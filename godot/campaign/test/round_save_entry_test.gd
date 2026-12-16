@@ -245,7 +245,7 @@ func _run() -> void:
 	if not ev: _check(false, "event: no event with a fight reaching round 2 in seeds 20 to 59")
 	# fallbacks: the map checkpoint stays usable
 	var path := DIR.path_join("other_rules.json")
-	var target := _map_save(path, 14, "deathless", "battle", false)
+	var target := _map_save(path, 16, "deathless", "battle", false)
 	var C = _cold(path); C.act("enterNode", target); _play_to(C, 2)
 	C.save_battle_round(api.take_round_snapshot()); C.leave_battle_saved()
 	var txt := FileAccess.get_file_as_string(path)

@@ -19,6 +19,7 @@ func _yard() -> Variant:
 		if C.ADMIRALS[id].get("fac") == "voidsworn" and adm == null: adm = id
 	C.newRun(adm, "voidsworn", {})
 	C.RUN["sector"] = 2; C.RUN["map"] = C.genSector(2); C.RUN["pos"] = null; C.RUN["credits"] = 5000
+	C.RUN["map"]["cond"] = null  # Test the base price without a sector surcharge.
 	if C.RUN.get("aspect") == null: C.RUN["aspect"] = C.ASPECTS.keys()[0]
 	var target := ""
 	for col in C.RUN["map"]["cols"]:

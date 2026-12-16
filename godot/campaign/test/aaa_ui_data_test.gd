@@ -104,6 +104,7 @@ func verify_commit(c: Campaign, sh: Dictionary, rows: Array, paid: float, action
 
 func shipyard() -> void:
 	var c := fresh()
+	c.RUN["map"]["cond"] = null  # Standard repair prices regardless of the rolled sector.
 	var sh: Dictionary = c.RUN["fleet"][0]
 	var uid: String = sh["uid"]
 	c.RUN["credits"] = 5000
