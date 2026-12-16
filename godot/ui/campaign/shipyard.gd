@@ -45,6 +45,7 @@ var _broker_box: VBoxContainer
 var _market_box: VBoxContainer
 var _refits: VBoxContainer
 var _market: VBoxContainer
+var _direct_fit: Array[Button] = []
 var _hull_offers: Control
 var _first_offer: VBoxContainer
 var _inspector_panel: PanelContainer
@@ -306,9 +307,7 @@ func _build_head(page: VBoxContainer) -> void:
 	res_row.add_theme_constant_override("h_separation", px(18))
 	res_row.add_theme_constant_override("v_separation", px(2))
 	res_plate.add_child(res_row)
-	if C.hullKey() == "bio":
-		res_row.add_child(_inline_stat("BIOMASS", C.numstr(C.z0(C.RUN.get("bio")))))
-	res_row.add_child(_inline_stat("CREDITS", C.numstr(C.RUN["credits"])))
+	res_row.add_child(_inline_stat(C.hullWord().to_upper(), C.numstr(C.hullFunds())))
 	res_row.add_child(_inline_stat("COMMAND POINTS", C.numstr(C.fleetCP()) + "/" + C.numstr(C.commandCap())))
 	right_col.add_child(res_plate)
 
@@ -487,6 +486,10 @@ func _select(ship: Dictionary, keep_focus: bool) -> void:
 		picked.grab_focus()
 	_build_inspector()
 	_build_refits()
+	for b in _direct_fit:
+		b.visible = C.canFitModule(ship, b.get_meta("module"))
+		b.text = "Buy and fit on " + str(ship["name"])
+		b.tooltip_text = b.text + " for " + str(b.get_meta("price"))
 	_show_model(ship, false)
 
 
@@ -524,6 +527,8 @@ func _roster_row(ship: Dictionary) -> Control:
 		Kit.preview(ship["name"], Kit.text_cap("Tooltip", "name")[0]),
 		Kit.preview("%s · Mark %s" % [hull["n"], C.roman(ship["mk"])], Kit.text_cap("Tooltip", "label")[0]),
 		"Carapace" if C._is_chorus() else "Hull", C.hull_text(ship["hp"]), C.hull_text(full), C.numstr(d["shMax"])]
+	var honors: String = C.wingHonors(ship)
+	if not honors.is_empty(): b.tooltip_text += "\n" + honors
 	wrap.add_child(b)
 	wrap.set_meta("card_button", b)
 
@@ -1065,6 +1070,7 @@ func _build_refits() -> void:
 
 
 func _build_market() -> void:
+	_direct_fit.clear()
 	var is_ch: bool = bool(C._is_chorus())
 	# Hull Broker tab contents: Hulls for sale, Captured hulls, Recovered cores
 	_hull_offers = _section("Bio-ships to grow" if is_ch else "Hulls for sale")
@@ -1083,6 +1089,7 @@ func _build_market() -> void:
 		_broker_box.add_child(_word("Each mind-stamp rebuilds its ship at Mk I, full hull, no refits.", SYTheme.TEXT2))
 	for i in cores.size():
 		_broker_box.add_child(_word(str(C.HULLS[cores[i]]["n"]), SYTheme.TEXT, 18, Kit.medium_font()))
+		_offer_loadout(C.incoming_ship(cores[i]))
 		ui._hull_summary(_broker_box, C.incoming_ship(cores[i]), "core:" + str(i))
 		var b := _campaign_button("Rebuild for " + C.numstr(C.coreCost(cores[i])) + " credits", "restoreCore", i, cores[i])
 		var reason := "Not enough credits." if float(C.RUN["credits"]) < float(C.coreCost(cores[i])) else "Not enough command points."
@@ -1112,6 +1119,12 @@ func _build_market() -> void:
 		else:
 			var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
 			_with_reason(_market, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i, mod), str(quote["disabled_reason"]))
+			if str(quote["disabled_reason"]).is_empty():
+				var fit := _campaign_button("Buy and fit", "buyFit", i, mod)
+				fit.set_meta("module", mod)
+				fit.set_meta("price", _price(quote))
+				_direct_fit.append(fit)
+				_market.add_child(fit)
 	_market.add_child(_section("Class grafts" if is_ch else "Class refits"))
 	_market.add_child(_word("A class graft upgrades every bio-ship of that class you own now or later. +6% carapace and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", SYTheme.TEXT2))
 	for cls in C.fleetClasses():
@@ -1121,6 +1134,21 @@ func _build_market() -> void:
 		var desc: String = C.clsName(cls) + " " + "●".repeat(lv) + "○".repeat(mx - lv)
 		var b := _campaign_button(desc + (" (full)" if lv >= mx else " for " + C.numstr(price) + C.shopWord(price)), "buyTrack", cls)
 		_with_reason(_market, b, ("Maximum refit level." if lv >= mx else "Not enough funds.") if b.disabled else "")
+
+
+func _offer_loadout(ship: Dictionary) -> void:
+	var hull: Dictionary = C.HULLS[ship["tpl"]]
+	var guns := PackedStringArray()
+	for w in C.derive(ship)["weapons"]:
+		guns.append(str(w["n"]))
+	var ability: Dictionary = C.ABILITIES.get(hull.get("ab"), {})
+	var slots := int(hull.get("slots", 0))
+	var line := "%s / %d %s slot%s" % [ability.get("n", "No ability"), slots, "graft" if C._is_chorus() else "refit", "" if slots == 1 else "s"]
+	var summary := _word(line, SYTheme.TEXT)
+	summary.mouse_filter = Control.MOUSE_FILTER_PASS
+	summary.tooltip_text = str(ability.get("d", ""))
+	_broker_box.add_child(summary)
+	_broker_box.add_child(_word(", ".join(guns), SYTheme.TEXT2))
 
 
 func _hull_for_sale(tpl: String, captured: bool) -> void:
@@ -1134,6 +1162,7 @@ func _hull_for_sale(tpl: String, captured: bool) -> void:
 	_broker_box.add_child(name_lbl)
 	var points: float = hull["cp"]
 	_broker_box.add_child(Kit.role_label("%s · %s command point%s" % [C.clsName(hull["cls"]), C.numstr(points), "" if points == 1 else "s"], "Shipyard list", "stats", k, SYTheme.TEXT2))
+	_offer_loadout(offer["ship"])
 	var summary := Kit.disclosure(_broker_box, "Offer details", "Shipyard list", k)
 	if _first_offer == null:
 		_first_offer = summary
@@ -1350,7 +1379,7 @@ func _campaign_button(text: String, action: String, arg = "", expected_item := "
 	if action == "sellShip":
 		Kit.wire_sound(b, ui.cue_role(action, "quiet"))
 	Kit.set_text_role(b, "Shipyard list", "action", k, "hint")
-	var found: Array = ui._find(C.page["acts"], action, arg)
+	var found: Array = ui._find(C.page["acts"], "buyMod" if action == "buyFit" else action, arg)
 	b.disabled = found.is_empty() or found[2] == 0
 	ui.press_tag(b, action, arg)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -1369,7 +1398,7 @@ func _matches_slot(action: String, arg, expected_item: String) -> bool:
 	match action:
 		"restoreCore": items = C.RUN.get("cores")
 		"equip": items = C.RUN.get("inventory")
-		"buyMod": items = C.page["data"]["node"]["stock"].get("mods")
+		"buyMod", "buyFit": items = C.page["data"]["node"]["stock"].get("mods")
 		_: return true
 	var index := int(str(arg).get_slice(":", 0))
 	return items is Array and index >= 0 and index < items.size() and items[index] == expected_item
@@ -1387,7 +1416,7 @@ func _activate(button: Button, generation: int, action: String, arg, expected_it
 	# Consume the whole build before dispatch. Campaign changes immediately, UI redraws next frame.
 	state["generation"] += 1
 	var count: int = C.RUN["fleet"].size()
-	ui._campaign_action(action, arg)
+	ui._campaign_action(action, str(arg) + ":" + str(selected["uid"]) if action == "buyFit" else arg)
 	if action == "buyHull" and C.RUN["fleet"].size() > count:
 		state["uid"] = C.RUN["fleet"].back()["uid"]
 

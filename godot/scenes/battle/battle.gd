@@ -116,7 +116,7 @@ const TIP_SELECT_NO_BRACE := "Click a blue hex to plan your move, Q or E to turn
 
 var args := {}
 var api
-var TBL := {}               # the rules tables (FACTIONS, ADMIRALS, ABILITIES, ORDERS, COMMANDS, ARC_NAME, PACE ...), read only
+var TBL := {}               # the rules tables (FACTIONS, ADMIRALS, ABILITIES, ORDERS, ARC_NAME, PACE ...), read only
 var PACE := {}
 var V := {}                # the view the picture is synced to
 var VU := {}               # id -> unit in V
@@ -3860,7 +3860,8 @@ func _log(m: String, c: String) -> void:
 
 
 func _command(id: String) -> Dictionary:
-	for c in (TBL.get("COMMANDS", {}).values() if TBL.get("COMMANDS") is Dictionary else TBL.get("COMMANDS", [])):
+	for admiral in TBL.get("ADMIRALS", {}).values():
+		var c = admiral.get("cmd")
 		if c is Dictionary and str(c.get("id", "")) == id:
 			return c
 	return {"n": id}
@@ -9263,6 +9264,7 @@ func _on_action(name: String, arg) -> void:
 			if sel != "" and _can_act():
 				var id := sel
 				var ab := str(_sel_unit().get("ab", ""))
+				if ab == "reload" and _ui(id).get("ability", {}).get("id") == null: return
 				if ab in ["nova", "blink"]:
 					mode = "" if mode == ab else ab
 					hud.toast({"nova": "Click a hex 3 to 9 ahead for the spinal shell.", "blink": "Click an open hex within 3 to jump to."}[ab])
@@ -9273,6 +9275,7 @@ func _on_action(name: String, arg) -> void:
 		"ram":
 			_ram_press()
 		"board":
+			if mode != "board" and (sel == "" or _ui(sel).get("board", []).is_empty()): return
 			mode = "" if mode == "board" else "board"
 			_refresh_ui()
 		"rotl":
@@ -10019,6 +10022,8 @@ static func _command_tip(command: Dictionary) -> String:
 	var power := int(command["power"])
 	var tip := "Power %d of 3: %s" % [power, command["effect"]]
 	if str(command.get("rider", "")) != "": tip += "\nRider: " + str(command["rider"])   # issue 1651
+	if command.has("targets"): tip += "\n" + str(command["targets"])
+	if command.get("reserve", false): return "Reserve call. " + tip
 	if command["next"] != "": return tip + "\nWait one round for power %d: %s" % [power + 1, command["next"]]
 	return tip + ("\nAlready at full power." if power == 3 else "\nOne more round does not raise the power.")
 
@@ -10038,6 +10043,9 @@ func _class_label(cls) -> String:
 	return str(TBL.get("CLS_NAME", {}).get(str(cls), cls))
 
 
+func _rout_option() -> String:
+	return "" if V.get("no_rout", false) else ", or break their fleet"
+
 func _objective() -> String:
 	if boss_fight:   # issue 2161 (R440, issue 1885): only the boss's death wins a boss fight, so the line says so, like the flagship line
 		for u in V["units"]:
@@ -10046,24 +10054,24 @@ func _objective() -> String:
 		return "Objective: destroy the boss"
 	var o = V.get("obj")
 	if o == null or o.get("type") in ["rout", "ambush"]:
-		return "Objective: break their fleet"
+		return "Objective: destroy the enemy fleet" if V.get("no_rout", false) else "Objective: reduce enemy CP to 35% or less"
 	match str(o["type"]):
 		"flagship":
 			for u in V["units"]:
 				if u["flagship"] and u["side"] == "enemy":
 					return "Objective: destroy the flagship %s" % u["name"]
 		"hunt":
-			return "Objective: catch the flagship before it jumps (round %d/%d)" % [mini(int(V["round"]), int(o.get("rounds", 0))), int(o.get("rounds", 0))]
+			return "Objective: destroy the flagship before it jumps (%d/%d)" % [mini(int(V["round"]), int(o.get("rounds", 0))), int(o.get("rounds", 0))]
 		"defend":
-			return "Objective: hold the station (round %d/%d), integrity %d/%d" % [mini(int(V["round"]), int(o.get("rounds", 0))), int(o.get("rounds", 0)), int(o.get("hp", 0)), int(o.get("hpMax", 0))]
+			return "Keep the station alive through round %d (%d/%d integrity)" % [int(o.get("rounds", 0)), int(o.get("hp", 0)), int(o.get("hpMax", 0))]
 		"intercept":
-			return "Objective: destroy %d of %d transports (%d/%d)" % [int(o.get("need", 0)), int(o.get("total", 0)), int(o.get("kill", 0)), int(o.get("need", 0))]
+			return "Intercept: destroy %d/%d transports before escape (%d down)" % [int(o.get("need", 0)), int(o.get("total", 0)), int(o.get("kill", 0))]
 		"break":
 			# issue 4042: both can also be won by breaking the enemy fleet (rules.gd checkEndRules), so the line says so
-			return "Objective: get %d ships off the far edge (%d/%d), or break their fleet" % [int(o.get("need", 0)), int(o.get("out", 0)), int(o.get("need", 0))]
+			return "Exit via east edge (%d/%d ships)" % [int(o.get("out", 0)), int(o.get("need", 0))] + _rout_option()
 		"hold":
-			return "Objective: hold the relay %d/3 (them %d/3), or break their fleet" % [int(o.get("score", 0)), int(o.get("escore", 0))]
-	return "Objective: break their fleet"
+			return "Relay: score 3 uncontested (%d vs %d)" % [int(o.get("score", 0)), int(o.get("escore", 0))] + _rout_option()
+	return "Objective: destroy the enemy fleet" if V.get("no_rout", false) else "Objective: reduce enemy CP to 35% or less"
 
 
 func _fixed_objective_point() -> Vector3:
@@ -10097,14 +10105,14 @@ func _moving_objective_id() -> String:
 
 const ABILITY_ORDER_HINTS := {
 	"evasive": "Use before a risky move: gain 2 movement and 25 evasion until your next turn.",
-	"reload": "Use after launching torpedoes to ready the tubes again immediately.",
+	"reload": "Reload torpedoes now. Cracked Coolant Manifold costs 3% hull, down to a minimum of 1 hull.",
 	"focus": "Use before a volley to deal 30% more weapon damage this turn.",
 	"surge": "Use after taking shield damage to refill all shield charge.",
 	"nova": "Use against grouped enemies: hover a marked hex 3 to 9 ahead to see damage and friendly fire.",
 	"ionpulse": "Use near shielded enemies: every enemy ship within 4 hexes loses half its shield charge.",
 	"overburn": "Use to close the gap or set up a ram: gain 3 movement and hit 50% harder with a ram this turn.",
 	"frenzy": "Use before firing on exposed hull: deal 20% more damage and heal 30% of hull damage dealt, up to 12% hull per round.",
-	"regrow": "Use after taking hull damage to regrow 25% of this ship's hull.",
+	"regrow": "Regrow 25% of this ship's hull and repair its damaged sections.",
 	"blink": "Use to bypass obstacles: pick an open hex within 3 to jump there through rocks and ships.",
 	"phase": "Use before enemy fire: the next weapon attack before your next turn misses, and you gain 1 movement now.",
 	"reclaim": "Use near a damaged ally: restore 20% hull to the most damaged ship within 3 hexes, including this ship."
@@ -10240,7 +10248,7 @@ func _panel_info(player_only := false) -> Dictionary:
 		var orders: Array = []
 		var ui := _ui(id)
 		orders.append({"text": "Brace (B)", "act": "brace", "on": can and bool(ui.get("orders", {}).get("brace", false)), "active": u["braced"], "tip": _brace_tip(ru)})
-		if u.get("ab") != null and u.get("ab") != "launch":
+		if ui.get("ability", {}).get("id") != null:
 			var ab := str(u["ab"])
 			var A = TBL.get("ABILITIES", {}).get(ab, {})
 			orders.append({"text": str(A.get("n", ab)), "act": "ability", "ability": ab, "cooldown": int(_z0(u.get("abCd"))), "active": mode == ab, "on": can and bool(ui.get("ability", {}).get("useful", false)), "tip": str(ABILITY_ORDER_HINTS.get(ab, A.get("d", "")))})
@@ -10252,7 +10260,8 @@ func _panel_info(player_only := false) -> Dictionary:
 		var board_tip := "Send boarding crews into an adjacent enemy."
 		for b in ui.get("board", []):
 			board_tip += "\n" + _strip_bb(_board_odds_text(id, b))
-		orders.append({"text": "Board (G)", "act": "board", "on": can and not (ui.get("board", []) as Array).is_empty(), "active": mode == "board", "tip": board_tip})
+		if not (ui.get("board", []) as Array).is_empty():
+			orders.append({"text": "Board (G)", "act": "board", "on": can, "active": mode == "board", "tip": board_tip})
 		# issue 1444: every ship the rules give a wing stance (carriers and Aspect of the Brood flagships) gets the buttons
 		if u.get("stance") != null:
 			for stn in ["strike", "screen", "hunt"]:
@@ -10358,8 +10367,6 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 		tr.append("Shield generator offline.")
 	if _jt(ru.get("evBuff")):
 		tr.append("Evasive: +%d evasion." % int(ru["evBuff"]))
-	if _jt(ru.get("lockOn")):
-		tr.append("Locked on: +15 aim, +10% crit.")
 	if _jt(ru.get("focus")):
 		tr.append("Concentrated fire: +30% damage.")
 	if Bs.get("aiFocus") is Dictionary and Bs["aiFocus"].get("id") == ru.get("id") and not u["dead"]:

@@ -1263,7 +1263,15 @@ func modName(m) -> String:
 	if MOD_NAMES.has(f) and jt(MOD_NAMES[f].get(m)): return MOD_NAMES[f][m]
 	return MODULES[m]["n"]
 # issue 1653: the effect line, then the flavour line when the salvage has one (the card footer)
-func relicText(r) -> String: return str(RELICS[r]["d"]) + (("\n" + str(RELICS[r]["fl"])) if jt(RELICS[r].get("fl")) else "")
+func purseText(words: String) -> String:
+	if not _is_chorus(): return words
+	return words.replace("credits", hullWord()).replace("Credits", hullWord().capitalize())
+
+func relicDetail(r) -> String:
+	if r == "ledger2" and _is_chorus(): return "+1 fleet command point, but battles yield 10% less " + hullWord() + "."
+	return purseText(str(RELICS[r]["d"]))
+
+func relicText(r) -> String: return relicDetail(r) + (("\n" + str(RELICS[r]["fl"])) if jt(RELICS[r].get("fl")) else "")
 func relicName(r) -> String:
 	var f = RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "voidsworn"
 	if RELIC_NAMES.has(f) and jt(RELIC_NAMES[f].get(r)): return RELIC_NAMES[f][r]
@@ -1277,7 +1285,12 @@ func relicUseful(r) -> bool:
 	var F = RUN["fleet"] if RUN != null and RUN.get("fleet") is Array else []
 	if r == "lattice": return jt(fleetKit().get("shields"))
 	if r == "coils": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")))
-	if r == "logbook": return F.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
+	if r == "logbook":
+		# Map columns are zero-based. The last flagship grants no captain XP.
+		if RUN != null and RUN.get("sector") == 3 and RUN.get("pos") != null:
+			var node = findNode(RUN["pos"])
+			if node != null and int(node["col"]) >= 5: return false
+		return F.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
 	if r == "martyr": return F.size() > 1
 	# issue 1653 offer gates for the new salvage: each needs the fleet shape it works with
 	if r == "spotter": return F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "launch")
@@ -1865,14 +1878,26 @@ func favourTier(p) -> int:
 # Every core below Synced qualifies; if none does, there is no offer. Refusing marks the offer seen with no other change.
 func syncedTier() -> int:
 	for i in range(FAVOUR_TIERS.size()):
-		if float(FAVOUR_TIERS[i]["at"]) == 12.0: return i
+		if FAVOUR_TIERS[i]["n"] == "Synced": return i
 	return FAVOUR_TIERS.size() - 1
+func syncProgress(p) -> String:
+	var tier = favourTier(p)
+	var score = numstr(favourOf(p))
+	var status = str(FAVOUR_TIERS[tier]["n"])
+	if tier + 1 >= FAVOUR_TIERS.size(): return status + " (" + score + ")"
+	var next = FAVOUR_TIERS[tier + 1]
+	return status + " / " + score + " of " + numstr(next["at"]) + " to " + str(next["n"])
+
 func coreEatEligible() -> Array:
 	var out = []
 	if RUN == null or RUN["fac"] != "chorus": return out
 	var synced = syncedTier()
+	# A saved starting gift also identifies the run's synced Core, even after
+	# restoring a profile with older favour totals.
+	var gift = BOONS.get(RUN.get("giftBoon"), {}).get("p")
 	for p in PATRONS.keys():
-		if favourTier(p) < synced: out.append(p)
+		if favourTier(p) >= synced or p == gift or p == RUN.get("eatenCore"): continue
+		out.append(p)
 	return out
 func coreEatDue() -> bool:
 	return RUN != null and RUN["fac"] == "chorus" and float(RUN["sector"]) == 3.0 and not jt(RUN.get("eatCoreSeen")) and not coreEatEligible().is_empty()
@@ -2011,7 +2036,7 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	if cmL > 0: RUN["lineage"]["mastery"] = cmL   # issue 1650: capstone mastery steps earned when the run starts (set only when earned, so older saves keep their shape)
 	var dev = null
 	for p in RUN["patrons"]:
-		if favourTier(p) >= 2: dev = p; break
+		if favourTier(p) >= syncedTier(): dev = p; break
 	if dev != null:
 		var pool = BOONS.keys().filter(func(id): return BOONS[id].get("p") == dev and not jt(BOONS[id].get("leg")) and boonUseful(id, fleetKit()))
 		if pool.size() > 0:
@@ -2356,12 +2381,15 @@ func ACT_startRun() -> void:
 	_aspect_setup = {"offer": _roll_aspect_offer(), "launchRng": _launch_rng}
 	saveRun()
 	aspectScreen()
+func _aspect_available(k) -> bool:
+	return ASPECTS.has(k) and not (k == "storm" and _is_chorus())
+
 func _roll_aspect_offer() -> Array:
-	return shuffle(ASPECTS.keys()).slice(0, 4 if float(z0(RUN.get("mastery"))) >= 2 else 3)
+	return shuffle(ASPECTS.keys()).filter(_aspect_available).slice(0, 4 if float(z0(RUN.get("mastery"))) >= 2 else 3)
 func aspectScreen() -> void:
 	var f = ensureFlagship()
 	var opts = _aspect_setup.get("offer")
-	if not (opts is Array) or opts.is_empty() or not opts.all(func(k): return ASPECTS.has(k)):
+	if not (opts is Array) or opts.is_empty() or not opts.all(_aspect_available):
 		opts = _roll_aspect_offer()
 		_aspect_setup = {"offer": opts, "launchRng": _launch_rng}
 	W["aspOffer"] = opts
@@ -2384,7 +2412,7 @@ func ACT_backToSetup() -> void:
 	RUN = null; SAVED_RUN = null; persist_save()
 	admiralScreen()
 func ACT_pickAspect(k: String) -> void:
-	if not ASPECTS.has(k) or RUN == null: return
+	if RUN == null or not _aspect_available(k): return
 	changeFleet(_set_aspect.bind(k))
 	tel("aspect_pick", {"id": k})
 	introModal()
@@ -3074,7 +3102,7 @@ func ACT_lateBuy(id: String) -> void:
 	var st = yard_node["stock"]["late"]; shopPay(o["cost"])
 	if o["kind"] == "relic":
 		st["bought"].append(o["r"]); changeFleet(func(): addRelic(o["r"]))
-		toast(relicName(o["r"]) + " is yours. " + str(RELICS[o["r"]]["d"]))
+		toast(relicName(o["r"]) + " is yours. " + relicDetail(o["r"]))
 	else:
 		st["cp"] = true; RUN["lateCp"] = float(z0(RUN.get("lateCp"))) + 1; RUN["cpCap"] = float(RUN["cpCap"]) + 1
 		toast("Command grows: " + numstr(commandCap()) + " command points.")
@@ -3144,14 +3172,22 @@ func ACT_buyHull(h: String) -> void:
 	tel("shop", {"k": "hull", "id": h, "cost": p["price"]})
 	toast(ship_with_article(p["ship"]["name"], true) + " joins the fleet.")
 	shipyardScreen(yard_node)
-func ACT_buyMod(a: String, show_fit := false) -> void:
+func ACT_buyMod(a: String, show_fit := false, fit_uid := "") -> void:
 	if yard_node == null or not str(a).is_valid_int(): return
-	if show_fit and (page.get("kind") != "shipyard" or modal_d != null): return
+	if (show_fit or not fit_uid.is_empty()) and (page.get("kind") != "shipyard" or modal_d != null): return
+	var recipient = null
+	if not fit_uid.is_empty():
+		recipient = _ship(fit_uid)
+		var mods = yard_node["stock"]["mods"]
+		if int(a) < 0 or int(a) >= mods.size() or not canFitModule(recipient, mods[int(a)]): return
 	var p := _apply_preview_op("buyMod", "", int(a))
 	if p.is_empty(): return
 	var m: String = p["key"]
 	tel("shop", {"k": "mod", "id": m, "cost": p["price"]})
-	if show_fit:
+	if recipient != null and _fit_from_hold(RUN["inventory"].size() - 1, recipient):
+		_refit_fitted_notice(m, recipient)
+		shipyardScreen(yard_node)
+	elif show_fit:
 		RUN["boughtRefit"] = {"yard": yard_node.get("id"), "module": m, "index": RUN["inventory"].size() - 1}
 		saveRun()
 		_bought_refit_card()
@@ -3167,6 +3203,8 @@ func _bought_refit_card() -> void:
 	var module_id = RUN["inventory"][int(index)]
 	if module_id != receipt.get("module") or not MODULES.has(module_id): return
 	var acts = []
+	for ship in RUN["fleet"]:
+		if canFitModule(ship, module_id): A(acts, "fitBoughtRefit", ship["uid"])
 	A(acts, "keepBoughtRefit")
 	show_modal("bought_refit", {"module": module_id, "index": int(index)}, acts)
 
@@ -4282,7 +4320,17 @@ func wingPerkGrant(ship, id = null) -> Variant:
 	var pool = WING_PERKS.keys().filter(func(k): return not v["perks"].has(k))
 	var got = id if (jt(id) and pool.has(id)) else pick(pool)
 	v["perks"].append(got); return got
-# wing kills earn perks at WING_XP thresholds; returns the perks gained
+func wingHonors(ship) -> String:
+	if not jt(HULLS[ship["tpl"]].get("hangar")): return ""
+	var vet = or_(ship.get("wingVet"), {})
+	var perks = vet.get("perks", [])
+	var line = "Wing honors / " + numstr(vet.get("kills", 0)) + " kills"
+	if perks.size() < WING_XP.size(): line += ", next at " + numstr(WING_XP[perks.size()])
+	for id in perks:
+		if WING_PERKS.has(id): line += "\n" + str(WING_PERKS[id]["n"]) + ": " + str(WING_PERKS[id]["d"])
+	return line
+
+# Wing kills earn perks at WING_XP thresholds. Return the perks gained.
 func wingVetAfter(ship, kills) -> Array:
 	if not (ship.get("wingVet") is Dictionary): ship["wingVet"] = {"kills": 0, "perks": []}
 	var v = ship["wingVet"]; v["kills"] = float(v["kills"]) + float(kills); var out = []
@@ -4383,7 +4431,7 @@ func applyOutcome(r) -> Array:
 	if jt(r.get("relic")):
 		var rl = randomRelic()
 		if rl != null:
-			addRelic(rl); changeFleet(_noop); out.append("Salvage gained: " + relicName(rl) + ". " + str(RELICS[rl]["d"]))
+			addRelic(rl); changeFleet(_noop); out.append("Salvage gained: " + relicName(rl) + ". " + relicDetail(rl))
 		else:
 			_add_currency(80.0); out.append("No salvage left to find. +80 " + hullWord() + " instead.")
 	if jt(r.get("dmgOne")):

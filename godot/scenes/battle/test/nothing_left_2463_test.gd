@@ -480,7 +480,7 @@ func _run() -> void:
 		["regrow", "hurt_hull", true, "hull below full"],
 		["reclaim", "", false, "no hurt ship within 3"],
 		["reclaim", "hurt_hull", true, "its own hull is hurt"],
-		["reload", "torp_fired", true, "a tube is empty: Reload cuts its wait"],
+		["reload", "torp_fired", true, "with Coolant, paying hull to reload is a manual decision"],
 		["blink", "", true, "a hex to jump to"],
 	]
 	var seen := {}
@@ -520,6 +520,8 @@ func _run() -> void:
 			"hurt_hull":
 				ship["hp"] = int(ship["maxHp"]) - 20
 			"torp_fired":
+				R.RUN["relics"].append("coolant")
+				R._runfx = null
 				var has_torp := false
 				for w in ship["weapons"]:
 					if w["k"] == "torp":

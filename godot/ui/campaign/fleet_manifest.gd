@@ -180,7 +180,9 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 	var tip := [Kit.preview(str(ship["name"]), Kit.text_cap("Tooltip", "name")[0]),
 		Kit.preview(str(hull["n"]) + " · Mk " + C.roman(ship["mk"]), Kit.text_cap("Tooltip", "label")[0]),
 		"Hull " + C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"])]
-	if not ability.is_empty(): tip.append(Kit.preview(str(ability["n"]) + ": " + str(ability["d"]), Kit.text_cap("Tooltip", "effect")[0]))
+	if not ability.is_empty(): tip.append(str(ability["n"]) + ": " + str(ability["d"]))
+	var honors: String = C.wingHonors(ship)
+	if not honors.is_empty(): tip.append(honors)
 	b.tooltip_text = "\n".join(PackedStringArray(tip))
 	row_hover.watch(b)
 	picture(ship, Rect2(22, 5, start - 32, 40), b)
@@ -297,6 +299,9 @@ func specification(ship: Dictionary) -> void:
 	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT), GS.num_bold()))
 	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp); meter(hp, Rect2(0, 0, sheet_w - 14, 8), ship["hp"], d["maxHp"])
 	append_specs(v, C, ship, k)
+	var honors: String = C.wingHonors(ship)
+	if not honors.is_empty(): v.add_child(body(honors, 17))
+	if ship.has("treeRole"): v.add_child(body("Role: " + str(ship["treeRole"]).capitalize(), 17))
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
 	var rank = int(cap["rank"]); var next = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else null
 	var xp = C.rankName(cap) + " · " + C.numstr(cap["xp"])
@@ -405,6 +410,12 @@ func hold(ship: Dictionary) -> void:
 
 func doctrine() -> void:
 	var v = chooser("Fleet doctrine"); var fa = View.faction_action(C)
+	v.add_child(body("Core sync", 20, GS.TEXT))
+	for p in C.RUN["patrons"]:
+		var progress = body(str(C.PATRONS[p]["n"]) + " / " + C.syncProgress(p), 17)
+		progress.mouse_filter = Control.MOUSE_FILTER_PASS
+		progress.tooltip_text = str(C.FAVOUR_TIERS[C.favourTier(p)].get("d", "Take a protocol to gain sync."))
+		v.add_child(progress)
 	if fa.is_empty(): v.add_child(body("No faction action available.")); return
 	v.add_child(body(str(fa["n"]).to_upper(), 32, GS.TEXT, GS.sheet_name())); v.add_child(body(fa["d"]))
 	v.add_child(body(fa["cost"], 18, GS.TEXT))

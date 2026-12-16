@@ -327,7 +327,7 @@ func _i_view() -> Dictionary:
 			"anchor": R.jt(u.get("anchor")), "inSync": R.inSync(u), "rising": u.get("riseAt"), "nemesis": R.jt(u.get("nemFlag")), "covered": u.get("coverBy"),
 			"undo": phase == "player" and u["side"] == "player" and R.canUndo(u)})   # issue 1450: this ship's last move or turn can be taken back
 	return {"ask": B["treeAsk"].duplicate(true) if B.get("treeAsk") is Dictionary else null, "skill_target": R.skillTargetView(), "round": int(B["round"]), "side": B["side"], "phase": phase, "over": B["over"] if R.jt(B.get("over")) else null, "terrain": B["terrain"].duplicate(), "map": B["map"].duplicate(true),
-		"obj": B["obj"].duplicate(true) if B.get("obj") != null else null, "units": us, "focus": B["aiFocus"]["id"] if B.get("aiFocus") != null else null, "arena": B["arena"], "cut": R.CUT.keys() if R.CUT != null else [], "hexes": _hexes, "zones": _zones(), "halt": halted if halted != "" else null,
+		"no_rout": R.jt(B.get("nemNoRout")), "obj": B["obj"].duplicate(true) if B.get("obj") != null else null, "units": us, "focus": B["aiFocus"]["id"] if B.get("aiFocus") != null else null, "arena": B["arena"], "cut": R.CUT.keys() if R.CUT != null else [], "hexes": _hexes, "zones": _zones(), "halt": halted if halted != "" else null,
 		"endCause": R.end_cause if R.jt(B.get("over")) else ""}
 func _zones() -> Dictionary: # battle.js objZone: "exit" (breakthrough: jump clear here), "texit" (intercept: transports escape here), "guard" (defend: the ring 2 hexes out)
 	var o := {}
@@ -596,10 +596,12 @@ func command_info() -> Dictionary:
 		var cmd = R.commandFor("player")
 		if cmd != null:
 			var fac = R.RUN.get("fac", "voidsworn") if R.RUN != null else "voidsworn"
-			var tier: int = int(R.cmdTier())
-			var next: int = int(R.cmdTier(1))
-			info = {"label": str(cmd["n"]), "power": tier + 1, "effect": R.cmdDesc(cmd, tier, fac),
-				"next": R.cmdDesc(cmd, next, fac) if next > tier else "", "used": R.jt(R.B.get("cmdUsed")), "rider": R.riderLine(cmd)}   # issue 1651: the Command's rider line
+			var tier: int = R.commandTier()
+			var next: int = R.commandTier(1)
+			var reserve: bool = R.spareReady()
+			info = {"label": str(cmd["n"]), "power": tier + 1, "effect": R.cmdDesc(cmd, tier, fac, reserve), "reserve": reserve,
+				"next": R.cmdDesc(cmd, next, fac) if next > tier else "", "used": R.jt(R.B.get("cmdUsed")) and not reserve, "rider": R.riderLine(cmd)}   # issue 1651: the Command's rider line
+			if cmd["id"] == "barrage" and R.canCommand("player"): info["targets"] = R.barragePreview()
 	_leave(false)
 	return info
 func command() -> bool:
@@ -707,15 +709,18 @@ func _ui_info_raw(id: String) -> Dictionary:
 	else: o["ram"] = null
 	var bl := []
 	for t in R.boardTargets(u):
-		var b = R.boardOdds(u, t); bl.append({"target": t["id"], "chance": b.chance, "kill": b.kill, "loss": b.loss, "capture": b.capture})
+		var b = R.boardOdds(u, t)
+		if b.chance <= 0: continue
+		bl.append({"target": t["id"], "chance": b.chance, "kill": b.kill, "loss": b.loss, "capture": b.capture})
 	o["board"] = bl
 	var hx := []
 	if u.get("ab") == "nova": hx = R.novaTargets(u)
 	elif u.get("ab") == "blink": hx = R.blinkHexes(u)
 	var hs := []
 	for h in hx: hs.append({"q": int(h.q), "r": int(h.r)})
-	o["ability"] = {"id": null if u.get("ab") == "launch" else u.get("ab"), "ready": R.canAbility(u) if not R.jt(u.get("dead")) else false, "cooldown": u.get("abCd"), "hexes": hs,
-		"useful": R.abilityUseful(u) if not R.jt(u.get("dead")) else false}   # issue 2463: would pressing it do something now
+	var automatic: bool = u.get("ab") == "launch" or R.freeReload(u)
+	o["ability"] = {"id": null if automatic else u.get("ab"), "ready": not automatic and R.canAbility(u), "cooldown": u.get("abCd"), "hexes": hs,
+		"useful": not automatic and R.abilityUseful(u)}   # issue 2463: would pressing it do something now
 	o["can_act"] = R.canStillAct(u)   # issue 2463: the one "this ship can still do something" answer (rules.gd canStillAct)
 	var ws := []
 	var foes := []

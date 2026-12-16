@@ -1133,7 +1133,7 @@ func _admiral_dossier(id, w: float) -> Control:
 		well.name = "CommandWell"
 		T3.recess(well, k)
 		well.mouse_filter = Control.MOUSE_FILTER_PASS
-		well.tooltip_text = "Gets stronger each round you hold it."
+		well.tooltip_text = _wrap_words(str(a.cmd.n) + ". " + ct + " Gets stronger each round you hold it.")
 		var wv := vbox(0 if cmp else 2)
 		well.add_child(wv)
 		wv.add_child(Kit.label(("Command: " + str(a.cmd.n)).to_upper(), 18, k, T3.colour(&"act"), Kit.medium_font(), false))
@@ -1599,8 +1599,7 @@ func _map() -> Control:
 	if not _find(_acts, "saveQuit", "").is_empty(): top.add_child(tbtn("Save and quit", 17, 24, func(): C.act("saveQuit", ""), "", true))
 	wrap.add_child(top)
 	var P = View.purse(C)
-	var bio_cells = [["Biomass", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["bio"]), font_num_b, 28, GS.TEXT], [48]] if P.has("bio") else []
-	var purse = _baseline_row(bio_cells + [["Credits", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["credits"]), font_num_b, 28, GS.TEXT], [48],
+	var purse = _baseline_row([[C.hullWord().capitalize(), GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P[C.hullKey()]), font_num_b, 28, GS.TEXT], [48],
 		["Command points", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["cp"]), font_num_b, 28, GS.TEXT], [0], ["/" + C.numstr(P["cp_cap"]), font_num, 28, GS.TEXT2]], 32)
 	purse.anchor_left = 1.0; purse.anchor_right = 1.0; purse.anchor_top = 1.0; purse.anchor_bottom = 1.0
 	purse.offset_right = -px(48); purse.offset_left = purse.offset_right - purse.custom_minimum_size.x; purse.offset_bottom = -px(40); purse.offset_top = purse.offset_bottom - purse.custom_minimum_size.y
@@ -2257,7 +2256,7 @@ func _map_key() -> Control:
 	var LEG = {"battle": "a fight, pays its reward", "elite": "veteran fleet, drops " + term("relic"), "shipyard": "grow, regrow, evolve" if _ch_map else "buy, repair, upgrade", "drydock": "regrowth or regrowth with biomass" if _ch_map else View.KIND_NOTE["drydock"], "field": "a carapace patch or a smaller patch with biomass" if _ch_map else View.KIND_NOTE["field"], "event": "anything can happen", "boss": "ends the sector"}
 	var st: Array = []
 	for kk in C.NODE_INFO.keys():
-		var _stop_nm: String = "Growth Cradle" if (_ch_map and kk == "shipyard") else str(C.NODE_INFO[kk]["n"])
+		var _stop_nm: String = View.stop_name(C, {"type": kk}) if _ch_map else str(C.NODE_INFO[kk]["n"])
 		st.append("[b]" + esc(_stop_nm) + "[/b] " + esc(LEG.get(kk, "")))
 	body.add_child(_over_text(". ".join(PackedStringArray(st)) + ".", 17))
 	head.call("Danger against your fleet now")
@@ -2924,6 +2923,7 @@ func _campaign_action(act: String, arg = "") -> void:
 	# All end-page exits, including the old progression page's title link, pass here.
 	if _end_return and act == "title": _end_back(); return
 	if act == "buyMod": C.ACT_buyMod(str(arg), true); return
+	if act == "buyFit": C.ACT_buyMod(str(arg).get_slice(":", 0), false, str(arg).get_slice(":", 1)); return
 	var ending = C.page.get("kind") == "end" or _end_return
 	if ending and act in ["title", "newRunScreen", "nextFac"] and not _end_confirmed: return
 	if ending and act in ["progTab", "lineage"]: _end_return = true
@@ -3343,7 +3343,7 @@ func _modal(md: Dictionary) -> void:
 		"event":
 			var ev = d["ev"]
 			v.add_child(_event_header(ev, screen))
-			var ev_body := str(ev.get("b", ""))
+			var ev_body: String = C.purseText(str(ev.get("b", "")))
 			if not ev_body.strip_edges().is_empty():
 				v.add_child(_event_story_well(ev_body, screen))
 			v.add_child(_modal_rule(6.0, 2.0))
@@ -3351,8 +3351,8 @@ func _modal(md: Dictionary) -> void:
 			for i in C.eventChoiceIndices(ev):
 				var o = ev["o"][i]
 				var cost: float = C.eventOptCost(o)
-				var label := str(o.get("display", o.get("l", "")))   # l is also the saved campaign action identity
-				var detail: String = str(o.get("s", "")) + C.relicTradeNote(o)
+				var label: String = C.purseText(str(o.get("display", o.get("l", ""))))   # l is also the saved campaign action identity
+				var detail: String = C.purseText(str(o.get("s", ""))) + C.relicTradeNote(o)
 				var effect = o.get("r")
 				if effect is Dictionary and C.jt(effect.get("loseMod")):
 					var trade: Dictionary = C.refitTradePreview()
@@ -3556,7 +3556,7 @@ func _modal(md: Dictionary) -> void:
 			p.call("We taste heat close by. These cores are not synced with us. Eat one, or leave them.", BONE2)
 			for core in d["cores"]:
 				var P = C.PATRONS[core]; var pc = Color(P["col"])
-				add(v, choice("Eat " + str(P["n"]), "Every bio-ship +10% carapace for this run. Lose its protocols for this run.", "eatCore", core, acts, pc, str(P["glyph"])))
+				add(v, choice("Eat " + str(P["n"]), C.syncProgress(core) + ". Every bio-ship gains 10% carapace. Lose this core's protocols for the run.", "eatCore", core, acts, pc, str(P["glyph"])))
 			v.add_child(foot([abtn("Refuse", "refuseCoreEat", "", false, false, acts)]))
 		"relic":
 			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), BONE3); p.call("Choose one.")
@@ -3614,7 +3614,7 @@ func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: Str
 	for ship in C.RUN["fleet"]:
 		if not C.canFitModule(ship, module_id): continue
 		var arg := prefix + str(ship["uid"])
-		C.A(acts, action, arg)
+		if _find(acts, action, arg).is_empty(): C.A(acts, action, arg)
 		ships.add_child(abtn("Fit onto " + str(ship["name"]), action, arg, false, true, acts))
 	if ships.get_child_count() == 0:
 		ships.free()

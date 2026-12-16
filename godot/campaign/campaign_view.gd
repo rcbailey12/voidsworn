@@ -269,7 +269,8 @@ static func stop_name(C, n) -> String:
 	var t := str(n["type"])
 	if t == "boss": return "Sector flagship"
 	if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]) and not _jt(n.get("done")): return str(C.ENCOUNTERS[n["enc"]]["n"])
-	if t == "shipyard" and C.RUN != null and str(C.RUN.get("fac", "")) == "chorus": return "Growth Cradle"
+	if C._is_chorus() and t in ["shipyard", "drydock", "field"]:
+		return {"shipyard": "Growth Cradle", "drydock": "Regrowth pool", "field": "Field regrowth"}[t]
 	return str(C.NODE_INFO[t]["n"]) if C.NODE_INFO.has(t) else t
 
 
@@ -290,7 +291,7 @@ static func stop(C, n) -> Dictionary:
 	var nem_here := not done and nem_node_is(C, n)   # issue 1175: an unmet Nemesis holds every column 4 stop, rest stops too
 	var fight := t in ["battle", "elite", "boss"] or nem_here
 	var is_ch: bool = C.RUN != null and str(C.RUN.get("fac", "")) == "chorus"
-	var kw: String = "Growth Cradle" if (is_ch and t == "shipyard") else str(KIND_WORD.get(t, t))
+	var kw: String = stop_name(C, n) if (is_ch and t in ["shipyard", "drydock", "field"]) else str(KIND_WORD.get(t, t))
 	var row := {"id": str(n["id"]), "kind": t, "kind_word": kw, "name": stop_name(C, n), "fight": fight, "done": done,
 		"fac": "", "fac_name": "", "rival": false, "what": "", "note": "", "objective": "", "arch": "", "arch_d": "", "mod": "", "mod_d": "",
 		"shape": "", "place": "", "reward": "", "reward_min": false, "nemesis": false}
@@ -332,7 +333,7 @@ static func stop(C, n) -> Dictionary:
 				row["arch"] = str(names.get(fac, names.get("hegemony", "")))
 				row["arch_d"] = str(C.ARCHETYPES[a]["d"])
 		if _jt(n.get("mod")) and C.NODE_MODS.has(n["mod"]):
-			row["mod"] = str(C.NODE_MODS[n["mod"]]["n"]); row["mod_d"] = str(C.NODE_MODS[n["mod"]]["d"])
+			row["mod"] = str(C.NODE_MODS[n["mod"]]["n"]); row["mod_d"] = C.purseText(str(C.NODE_MODS[n["mod"]]["d"]))
 		if _jt(n.get("shape")) and n["shape"] != "open" and C.SHAPES.has(n["shape"]): row["shape"] = _shape_name(C, n["shape"])
 	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
@@ -400,7 +401,7 @@ static func condition_detail(C, cond) -> String:
 	if C._is_chorus():
 		if cond == C.SECTOR_CONDS["scarce"]:
 			return "Growth Cradle costs rise 20%. Regrowth restores 25% less. Battles yield 25% more biomass."
-		return str(cond["d"]).replace("credits", "biomass")
+		return C.purseText(str(cond["d"]))
 	return str(cond["d"])
 
 # The sector in words: who holds it, the sector condition, the rival raiders, the cores in range and the run's Heat rules.
@@ -447,7 +448,7 @@ static func run_notes(C) -> Dictionary:
 		var B0 = C.BOONS[b["id"]]; var r := int(float(C.z0(b.get("r"))))
 		boons.append({"n": str(B0["n"]), "tier": "Linked" if _jt(B0.get("duo")) else str(C.RARITY[r]["n"]), "d": str(C.BOON_D[b["id"]][r])})
 	var relics: Array = []
-	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": str(C.RELICS[r]["d"])})
+	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": C.relicDetail(r)})
 	return {"admiral": admiral(C), "aspect": aspect(C), "boons": boons, "relics": relics, "hold": hold_count(C)}
 
 
