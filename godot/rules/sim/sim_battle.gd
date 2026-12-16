@@ -81,6 +81,7 @@ func player_abilities_fired() -> Dictionary:
 
 func fight(bot: Bot, alternating: bool) -> void:
 	B.alt = alternating
+	bot.begin_battle()
 	if not alternating:
 		_classic_fight(bot)
 		return
@@ -91,6 +92,8 @@ func fight(bot: Bot, alternating: bool) -> void:
 	for round_index in range(MAX_ROUNDS):
 		if jt(B.over):
 			break
+		if bot.choose_retreat():
+			return
 		var round_start := 0.0
 		if timed:
 			saw_loss = _begin_timed_round(saw_loss)
