@@ -6,7 +6,7 @@ extends SceneTree
 # Writes res://gen/hulls/<code>.res (a Mesh with its material), res://gen/hi/<code>.scn (the 8K flagships as scenes),
 # res://gen/rocks/<code>.res, res://gen/sky.res and res://gen/manifest.json. Textures are mipmapped and compressed
 # (S3TC/RGTC) so the GPU reads them as they are.
-# Issue 592: --ships-only refreshes only the ship cache (gen/ships, gen/damage, gen/wreck and the manifest's "ships") from
+# Issue 592: --ships-only refreshes the ship cache (gen/ships, gen/damage, gen/wreck and gen/tex) from
 # assets/ships: the recipe's stage 7 install runs it, so the game reads a newly installed hull, never the cached old one, and an
 # old hull's damage and wreck entries go with it. --gen DIR and --ships DIR move the cache and the ship folders (the install
 # test, render/test/install_refresh_check.gd, runs in user://).
@@ -26,6 +26,8 @@ var manifest := {"hulls": {}, "hi": {}, "rocks": {}, "sky": "", "ships": {}}
 var ships_only := false
 var gen_root := "res://gen"
 var ships_base := "res://assets/ships"
+var shared_tex := OS.get_environment("VS_SHARED_SHIP_TEX") != "0"
+var prune_hi := OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"
 var start_manifest_ok := false   # issue 3081: the run began from a readable manifest (the stale-part prune needs it)
 var import_failures: Array = []   # issue 3081: hulls or parts this run could not import (any one stops the prune)
 
@@ -56,6 +58,9 @@ func _init() -> void:
 		for k in ["hulls", "hi", "rocks", "ships"]:
 			if not manifest.has(k):
 				manifest[k] = {}
+	elif start_manifest_ok and prune_hi:
+		# Even a forced rebuild needs the fallback rows until their replacements succeed.
+		manifest["hi"] = old.get("hi", {})
 	if ships_only:
 		_build_a4_ships()
 		# A sliced install uses next_ship as its resume cursor. It cannot certify a full build.
@@ -313,6 +318,8 @@ func idx_tris(d: Dictionary) -> int:
 # ---------------------------------------------------------------- the 8K flagships
 
 func _build_hi(code: String) -> void:
+	if prune_hi and FileAccess.file_exists(ships_base.path_join(code).path_join(code + ".glb")):
+		return
 	var out := gen_root.path_join("hi/%s.scn" % code)
 	if _current(manifest["hi"], code, out):
 		return
@@ -360,6 +367,9 @@ func _build_hi(code: String) -> void:
 func _build_a4_ships() -> void:
 	if not manifest.has("ships"):
 		manifest["ships"] = {}
+	var tex_dir := gen_root.path_join("tex")
+	if shared_tex:
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(tex_dir))
 	for d in ["ships", "damage", "wreck"]:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root.path_join(d)))
 	var base := ships_base
@@ -388,8 +398,13 @@ func _build_a4_ships() -> void:
 		var stamp := source_stamp(base, code)
 		if manifest["ships"].has(code):
 			var me: Dictionary = manifest["ships"][code]
-			if str(me.get("src", "")) != stamp:
+			if str(me.get("src", "")) != stamp or int(me.get("tex_pool", 0)) != int(shared_tex):
 				me["v"] = 0
+			if shared_tex:
+				for file in me.get("tex", []):
+					if not FileAccess.file_exists(tex_dir.path_join(file)):
+						me["v"] = 0
+						break
 			# A previously interrupted import can leave a current hull with a missing part.
 			for part in ["damage", "wreck"]:
 				var required := FileAccess.file_exists(base.path_join(code).path_join(code + "_" + part + ".glb"))
@@ -397,25 +412,77 @@ func _build_a4_ships() -> void:
 					me["v"] = 0
 		if _cached(manifest["ships"], code, out):
 			continue
-		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp}
-		if not _glb_to_scene(src, out, code):
+		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": int(shared_tex)}
+		var used_tex := {}
+		if not _glb_to_scene(src, out, code, used_tex):
 			import_failures.append(code)
 		else:
 			for extra in [["_damage", gen_root.path_join("damage/%s_damage.scn")], ["_wreck", gen_root.path_join("wreck/%s_wreck.scn")]]:
 				var sp := base.path_join(code).path_join(code + extra[0] + ".glb")
 				if not FileAccess.file_exists(sp):
 					continue
-				if _glb_to_scene(sp, extra[1] % code, code + extra[0]):
+				if _glb_to_scene(sp, extra[1] % code, code + extra[0], used_tex):
 					e[extra[0].substr(1)] = extra[1] % code
 				else:
 					import_failures.append(code + extra[0])
 					e["v"] = 0   # Retry this hull even if the source stamp is unchanged.
+			e["tex"] = used_tex.keys()
+			e["tex"].sort()
 			manifest["ships"][code] = e
 			_save_manifest()
 			print("[assets] A4 ship %s%s" % [code, " (+ breach parts)" if e.has("damage") else ""])
 	manifest.erase("next_ship")
-	_prune_stale_parts()
+	if _can_prune():
+		_prune_stale_parts()
+		_prune_superseded_hi()
+		_prune_stale_tex()
 	_check_a4_ships()
+
+
+func _can_prune() -> bool:
+	if not start_manifest_ok:
+		print("[assets] stale part prune skipped: the run began without a readable manifest")
+		return false
+	if not import_failures.is_empty():
+		print("[assets] stale part prune skipped: imports failed this run: %s" % ", ".join(PackedStringArray(import_failures)))
+		return false
+	return not out_of_time and not manifest.has("next_ship")
+
+
+func _prune_superseded_hi() -> void:
+	if not prune_hi:
+		return
+	var changed := false
+	for code: String in manifest["hi"].keys():
+		var ship = manifest["ships"].get(code)
+		if not (ship is Dictionary) or int(ship.get("v", 0)) != GEN_VERSION or code != code.get_file():
+			continue
+		var out := gen_root.path_join("ships/%s.scn" % code)
+		if ship.get("res") != out or not FileAccess.file_exists(out):
+			continue
+		if not FileAccess.file_exists(ships_base.path_join(code).path_join(code + ".glb")) or ship.get("src") != source_stamp(ships_base, code):
+			continue
+		var path := gen_root.path_join("hi/%s.scn" % code)
+		if manifest["hi"][code].get("res") != path:
+			continue
+		if not FileAccess.file_exists(path) or DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK:
+			manifest["hi"].erase(code)
+			changed = true
+	if changed:
+		_save_manifest()
+
+
+func _prune_stale_tex() -> void:
+	var dir := DirAccess.open(gen_root.path_join("tex"))
+	if dir == null:
+		return
+	var keep := {}
+	for ship in manifest["ships"].values():
+		for file in ship.get("tex", []):
+			keep[file] = true
+	for file in dir.get_files():
+		if file.ends_with(".res") and not keep.has(file):
+			dir.remove(file)
 
 
 # Issue 3081: a hull re-exported without breach parts or wreck chunks loses its manifest's damage and wreck rows, but the
@@ -425,12 +492,6 @@ func _build_a4_ships() -> void:
 # tried, the hull has a current row (this generator, this source stamp) that names no such part, and the hull's folder
 # holds no such part glb. Anything else keeps the file and prints why.
 func _prune_stale_parts() -> void:
-	if not start_manifest_ok:
-		print("[assets] stale part prune skipped: the run began without a readable manifest")
-		return
-	if not import_failures.is_empty():
-		print("[assets] stale part prune skipped: imports failed this run: %s" % ", ".join(PackedStringArray(import_failures)))
-		return
 	for d in ["damage", "wreck"]:
 		var dir := gen_root.path_join(d)
 		var da := DirAccess.open(dir)
@@ -529,7 +590,7 @@ func _check_a4_ships() -> void:
 	print("[assets] check: %d A4 ships in the manifest" % n)
 
 
-func _glb_to_scene(path: String, out: String, name: String) -> bool:
+func _glb_to_scene(path: String, out: String, name: String, used_tex: Dictionary) -> bool:
 	var doc := GLTFDocument.new()
 	var st := GLTFState.new()
 	st.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
@@ -538,8 +599,8 @@ func _glb_to_scene(path: String, out: String, name: String) -> bool:
 		return false
 	var compressed := {}
 	for m in st.get_materials():
-		if m is BaseMaterial3D:
-			_compress_material(m as BaseMaterial3D, compressed)
+		if m is BaseMaterial3D and not _compress_material(m, compressed, used_tex):
+			return false
 	for mesh in st.get_meshes():
 		# Generate before glTF turns the shared ImporterMeshes into runtime ArrayMeshes.
 		mesh.get_mesh().generate_lods(60.0, 25.0, [])
@@ -590,7 +651,32 @@ class ShipSourceImages extends GLTFDocumentExtension:
 		return OK
 
 
-func _compress_material(bm: BaseMaterial3D, compressed: Dictionary) -> void:
+func _pooled_texture(img: Image, normal: bool) -> Texture2D:
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8 if img.detect_alpha() != Image.ALPHA_NONE else Image.FORMAT_RGB8)
+	var hash := HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256)
+	hash.update(PackedInt32Array([img.get_width(), img.get_height(), img.get_format(), int(normal)]).to_byte_array())
+	hash.update(img.get_data())
+	var file := "%s_%s.res" % [hash.finish().hex_encode().left(20), "n" if normal else "c"]
+	var dir := gen_root.path_join("tex")
+	var path := dir.path_join(file)
+	if FileAccess.file_exists(path):
+		var cached := ResourceLoader.load(path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE) as Texture2D
+		if cached != null:
+			return cached
+	# Only publish a complete resource. Reload its final path so the packed scene stores an external reference.
+	var tmp := dir.path_join(".%d_%s" % [OS.get_process_id(), file])
+	if ResourceSaver.save(_compress(img, normal), tmp, ResourceSaver.FLAG_COMPRESS) != OK or DirAccess.rename_absolute(tmp, path) != OK:
+		DirAccess.remove_absolute(tmp)
+		push_warning("Could not save ship texture: " + path)
+		return null
+	return ResourceLoader.load(path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE) as Texture2D
+
+
+# Only A4 scenes supply a texture set. Legacy hi scenes keep their own inline textures.
+func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex = null) -> bool:
 	for prop in ["albedo_texture", "normal_texture", "orm_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]:
 		var t = bm.get(prop)
 		if t is Texture2D and not (t is CompressedTexture2D):
@@ -600,8 +686,16 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary) -> void:
 				var img: Image = (t as Texture2D).get_image()
 				if img == null or img.is_empty():
 					continue
-				compressed[key] = _compress(img, normal)
+				if shared_tex and used_tex != null:
+					var tex := _pooled_texture(img, normal)
+					if tex == null:
+						return false
+					used_tex[tex.resource_path.get_file()] = true
+					compressed[key] = tex
+				else:
+					compressed[key] = _compress(img, normal)
 			bm.set(prop, compressed[key])
+	return true
 
 
 func _own(n: Node, owner_node: Node) -> void:
