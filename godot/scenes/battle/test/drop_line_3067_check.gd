@@ -92,6 +92,15 @@ func _run() -> void:
 		_done()
 		return
 	await _rules_free()
+	# Issue 4025: this open formation no longer supplies random off-plane escorts.
+	# Give two real views explicit clearance offsets to exercise every line state.
+	var lifted := 0
+	for u in b.V["units"]:
+		if u["side"] == "player" and not u["dead"] and b._usable(u):
+			b.views[u["id"]].set_band(3.0 if lifted == 0 else -3.0)
+			lifted += 1
+			if lifted == 2:
+				break
 	b._refresh_ui()
 	var raised := _raised()
 	print("[drop3067] raised hulls and wings with a drop-line built: %d %s" % [raised.size(), str(raised)])

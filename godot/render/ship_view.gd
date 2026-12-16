@@ -843,7 +843,7 @@ func _step_guard_orbit(dt: float) -> void:
 
 
 # ---------------------------------------------------------------- issue 1582: altitude band and drop-line
-# The battle lifts or lowers the drawn hull by its class band (render/altitude_band.gd). The root, the ring and the
+# The battle lifts or lowers the drawn hull for clearance and wing patrol. The root, the ring and the
 # footprint marker stay on the rules hex at the plane; a faint drop-line runs from the hull's centre to a small anchor dot
 # on the plane, so the hex a hull belongs to stays readable at camera 170. A look only: nothing here reaches the rules.
 var band_y := 0.0
@@ -1611,13 +1611,26 @@ var _sway_last := {}
 var _sway_v := Vector3.ZERO
 var _trim_cool := 0.0
 var _sway_level := -1         # 1 for a capital class (no roll at rest, RULEBOOK 7.5), read on first use
-# Issue 3157: how far the sway can carry the drawn hull past its rest box (zero with the flag off, for a wing, or under
-# Reduce motion); battle.gd _flight_half adds it so clearance holds while the hull wanders.
+
+
+static func _drift_gain(level: bool) -> float:
+	return 0.25 if level else 0.5
+
+
+# Issue 3157: battle.gd adds this reach to the fitted box to cover station keeping.
 func idle_reach() -> Vector3:
 	if not idle_sway or not squad_kind.is_empty() or campaign_map or calm or flight_half == Vector3.ZERO:
 		return Vector3.ZERO
 	var cls := str(u.get("cls", ""))
-	return IDLE_MOTION.reach(fac, L, cls in ALT_BAND.PLANE or cls == "Carrier", flight_half)
+	var level := cls in ALT_BAND.PLANE or cls == "Carrier"
+	var reach := IDLE_MOTION.reach(fac, L, level, flight_half)
+	# Keep the turn and breathing envelope, but reserve only the drift we draw.
+	var sway := IDLE_MOTION.sway_of(fac)
+	var unused := L * (1.0 - _drift_gain(level))
+	reach.x -= float(sway["surge"]) * unused
+	reach.z -= float(sway["drift"]) * (1.0 + float(sway["rough"]) * 0.35) * unused
+	reach.y = flight_half.y * float(sway["breath"])
+	return reach
 
 
 var _jets_hp_only := false    # set only while a station-keeping trim fires: authored hp_rcs nozzles only (Neon r3)
@@ -2150,6 +2163,7 @@ var gl_off0 := {}             # R554: the opening turn's sideways path offset (s
 var gl_off1 := {}             # R554: the closing turn's
 var gl_clearance := PackedFloat32Array()
 var gl_clear_lead := 0.0
+var gl_clear_clock := PackedFloat64Array()
 var gl_end_band := 0.0
 var gl_end_rest_yaw := 0.0         # issue 2471: the rest pose to settle into at the end of the glide
 var gl_end_rest_shift := Vector3.ZERO
@@ -2187,6 +2201,8 @@ const GL_NOSE_BLEND := 0.3    # hexes over which a nose-first follow hands over 
 const GL_OFF_EASE := 2.0      # hexes over which an end turn's small sideways step is taken up along the run
 const GL_IGNITE := [0.10, 0.28]   # issue 1581: the drive flares this many seconds before the hull breaks inertia
 const GL_COAST := 0.15        # the drive while coasting under way (battle level about 0.6 of 2): hot, never dark
+const TRIM_LIMIT := 1.2       # degrees, included in the battle's fitted clearance envelope
+const TRIM_SPEED := 10.0      # vertical world units per second at normal playback
 const GL_NOD := [1.0, 2.0]    # degrees of axial trim nod on a hard ignition or stop
 const JET_ON := 0.18          # a jet fires above this level; its puffs carry the level, so they fade in and out
 const PUFF_MIN := 2.4         # issue 521: the smallest jet in a flown move, in world units (a frigate's jets read at r 170)
@@ -2202,7 +2218,8 @@ func play_glide(steps: Array, unit_s: float, opts := {}) -> void:
 	prepare_glide(steps, unit_s, opts)
 	gl_p = 0.0
 	bank = 0.0
-	path_dur = float(opts.get("duration", clampf((gl_T + 2.0 * gl_clear_lead) * unit_s, 0.05, float(opts.get("cap", 7.0)))))
+	var seconds := gl_T * unit_s if gl_clear_clock.is_empty() else gl_clear_clock[-1]
+	path_dur = float(opts.get("duration", clampf(seconds, 0.05, float(opts.get("cap", 7.0)))))
 	path_dur *= float(opts.get("time_scale", 1.0))
 	_prev_pos = position
 	_vel = Vector3.ZERO
@@ -2251,6 +2268,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	gl_off0 = {}
 	gl_off1 = {}
 	gl_clearance = PackedFloat32Array()
+	gl_clear_clock.clear()
 	gl_clear_lead = 0.0
 	gl_end_band = float(opts.get("end_band", band_y))
 	gl_end_rest_yaw = float(opts.get("rest_yaw", 0.0))
@@ -2584,7 +2602,7 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 	gl_final_yaw = la
 	gl_motion_time = t_motion
 	var obstacles: Array = opts.get("obstacles", [])
-	if not obstacles.is_empty():
+	if not obstacles.is_empty() or _gl_has_y:
 		var ram_at := gl_tm0 + _gl_time_at(float(cum[maxi(0, ns - 17)])) if opts.get("charge", false) else INF
 		var half: Vector3 = opts.get("clear_half", Vector3.ZERO)
 		var centre := band_y + hull_lift
@@ -2593,6 +2611,13 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		gl_clear_lead = float(clearance["lead"])
 		if not gl_clearance.is_empty():
 			gl_end_band = band_y + gl_clearance[-1]
+			# Give only the steep parts more time. A shared clock for the hull, rest
+			# pose, jets and preview keeps both axes inside the same swept slice.
+			var dt := (gl_T + 2.0 * gl_clear_lead) * unit_s / (gl_clearance.size() - 1)
+			gl_clear_clock.append(0.0)
+			for i in range(1, gl_clearance.size()):
+				var dy := (gl_clearance[i] - gl_clearance[i - 1]) / TRIM_SPEED
+				gl_clear_clock.append(gl_clear_clock[-1] + sqrt(dt * dt + dy * dy))
 
 
 # one leg's distance along the curve on the time grid (from rest to rest between samples i0 and i1): cruise one hex a
@@ -2704,17 +2729,31 @@ func _gl_dist(t: float) -> float:
 	return clampf(d, b, c)
 
 
+# Map elapsed time to the fractional sweep index. Harmonic means of the two
+# adjacent speeds keep the clock monotone and continuous through each knot.
+func _clear_index(p: float) -> float:
+	var last := gl_clear_clock.size() - 1
+	var t := clampf(p, 0.0, 1.0) * gl_clear_clock[last]
+	var i := clampi(gl_clear_clock.bsearch(t) - 1, 0, last - 1)
+	var dt := gl_clear_clock[i + 1] - gl_clear_clock[i]
+	if dt <= 0.0:
+		return float(i)
+	var a := 2.0 * dt / (gl_clear_clock[i + 1] - gl_clear_clock[i - 1]) if i > 0 else 1.0
+	var b := 2.0 * dt / (gl_clear_clock[i + 2] - gl_clear_clock[i]) if i + 1 < last else 1.0
+	return i + cubic_interpolate(0.0, 1.0, 1.0 - 2.0 * a, 2.0 * b, (t - gl_clear_clock[i]) / dt)
+
+
 func _gl_base_time(p: float) -> float:
+	if not gl_clear_clock.is_empty():
+		p = _clear_index(p) / (gl_clear_clock.size() - 1)
 	return clampf(p * (gl_T + 2.0 * gl_clear_lead) - gl_clear_lead, 0.0, gl_T)
 
 
 func _gl_pose(p: float) -> Array:
 	var pose := _gl_base_pose(_gl_base_time(p))
 	if not gl_clearance.is_empty():
-		var x := clampf(p, 0.0, 1.0) * float(gl_clearance.size() - 1)
-		var i := mini(int(x), gl_clearance.size() - 2)
 		var pos: Vector3 = pose[0]
-		pos.y = lerpf(gl_clearance[i], gl_clearance[i + 1], x - i)
+		pos.y = _gl_height(p)
 		pose[0] = pos
 	return pose
 
@@ -3198,10 +3237,17 @@ func _gl_yaw_acc(p: float) -> float:
 
 func _gl_height(p: float) -> float:
 	if not gl_clearance.is_empty():
-		var x := clampf(p, 0.0, 1.0) * float(gl_clearance.size() - 1)
+		var x := _clear_index(p)
 		var i := mini(int(x), gl_clearance.size() - 2)
-		# Match the precision of the old full pose's Vector3.y before differencing.
-		return Vector3(0.0, lerpf(gl_clearance[i], gl_clearance[i + 1], x - i), 0.0).y
+		# Monotone cubic tangents keep the jets and nose smooth without overshooting a safe slice.
+		var a := gl_clearance[i]
+		var b := gl_clearance[i + 1]
+		var left := a - gl_clearance[maxi(i - 1, 0)]
+		var right := gl_clearance[mini(i + 2, gl_clearance.size() - 1)] - b
+		var d := b - a
+		var m0 := 2.0 * left * d / (left + d) if left * d > 0.0 else 0.0
+		var m1 := 2.0 * right * d / (right + d) if right * d > 0.0 else 0.0
+		return Vector3(0.0, cubic_interpolate(a, b, b - 2.0 * m0, a + 2.0 * m1, x - i), 0.0).y
 	if not _gl_has_y:
 		return 0.0
 	var t := _gl_base_time(p)
@@ -3338,7 +3384,11 @@ func _glide_thrusters(d: Array, dts: float) -> void:
 	# The trim nod is independent of the roll into a moving bend.
 	var hard := clampf(fwd, -1.0, 1.0) * maxf(on_nose, 1.0 if braking else 0.0)
 	var nk := deg_to_rad(lerpf(GL_NOD[0], GL_NOD[1], clampf(mass / 1.25, 0.0, 1.0)))
-	nod = lerpf(nod, 0.0 if calm else hard * nk * 0.6, 1.0 - exp(-dts * 3.0))
+	var trim := hard * nk * 0.6
+	if not gl_clearance.is_empty():
+		var rise := (_gl_height(gl_p + 0.01) - _gl_height(gl_p - 0.01)) / (0.02 * path_dur)
+		trim = clampf(trim * 0.35 + deg_to_rad(1.0) * rise / TRIM_SPEED, -deg_to_rad(TRIM_LIMIT), deg_to_rad(TRIM_LIMIT))
+	nod = 0.0 if calm else lerpf(nod, trim, 1.0 - exp(-dts * 3.0))
 	var bank_target := 0.0
 	var distance := _gl_dist(tm - gl_tm0)
 	var can_bank := not calm and not gl_thr_only and not backing and gl_bank_limit > 0.0 and _gl_powered_at(distance)
@@ -4136,15 +4186,13 @@ func _step_motion(dt: float) -> void:
 			_idle_time = 0.0
 	else:
 		_idle_time = 0.0
-	# A slow idle drift, separate from the cinematic flight bank. Issue 1581: at rest in battle the hull also wanders a
-	# little on station (a slow drift across the beam and along the keel); Reduce motion holds it still.
+	# Issue 4025: keep battle stations level, including wings. Only the campaign map
+	# retains the old heave. The drive pulse above modulates light, never height.
 	var tt := _bob_time
-	var bob := Vector3.ZERO if calm or _guard_mix > 0.0 else Vector3(0, sin(tt * 0.6 + bob_seed) * 0.25, 0)
-	if not calm and not campaign_map and squad_kind.is_empty():
-		bob += Vector3(sin(tt * 0.21 + bob_seed * 1.7) * 0.14, 0, sin(tt * 0.17 + bob_seed * 2.3) * 0.12)
-	# Issue 3157: station keeping (on by default, VS_IDLE_MOTION=0 forces off). At rest the hull drifts, heaves, rolls,
-	# pitches and yaws on its station and its own jets fire at each turn of the drift; a move fades it out first, Reduce
-	# motion holds the hull still.
+	var bob := Vector3.ZERO
+	if campaign_map and not calm and _guard_mix <= 0.0:
+		bob.y = sin(tt * 0.6 + bob_seed) * 0.25
+	# Keep the faction's lateral drift, yaw, breathing and trim jets on the effect clock.
 	var sw := {}
 	if idle_sway and squad_kind.is_empty() and not campaign_map:
 		var want := 0.0 if calm or dead or path_dur > 0.0 or not visible else 1.0
@@ -4153,8 +4201,9 @@ func _step_motion(dt: float) -> void:
 			if _sway_level < 0:
 				var cls := str(u.get("cls", ""))
 				_sway_level = 1 if cls in ALT_BAND.PLANE or cls == "Carrier" else 0
-			sw = IDLE_MOTION.sway(fac, tt, bob_seed, L, _sway_level == 1)
-			bob += (sw["off"] as Vector3) * _sway_mix
+			sw = IDLE_MOTION.sway(fac, tt * 0.72, bob_seed, L, _sway_level == 1)
+			var drift: Vector3 = sw["off"]
+			bob += Vector3(drift.x, 0.0, drift.z) * _sway_mix * _drift_gain(_sway_level == 1)
 			if want > 0.0:
 				_sway_trims(sw, fx_dt)
 		else:
@@ -4171,8 +4220,8 @@ func _step_motion(dt: float) -> void:
 			var nb := Basis(Vector3(0, 0, 1), nod) * Basis(Vector3.RIGHT, bank)
 			if not sw.is_empty():
 				var m := _sway_mix
-				nb = Basis(Vector3.UP, float(sw["yaw"]) * m) * Basis(Vector3(0, 0, 1), nod + float(sw["pitch"]) * m) \
-					* Basis(Vector3.RIGHT, bank + float(sw["roll"]) * m) * Basis.from_scale(Vector3.ONE * lerpf(1.0, float(sw["scale"]), m))
+				nb = Basis(Vector3.UP, float(sw["yaw"]) * m) * Basis(Vector3(0, 0, 1), nod) \
+					* Basis(Vector3.RIGHT, bank) * Basis.from_scale(Vector3.ONE * lerpf(1.0, float(sw["scale"]), m))
 			var centre := Vector3.UP * (hull_lift + band_y)
 			hull.transform = _rest_xf() * Transform3D(nb * hull_basis, centre + nb * (hull_base - centre) + bob)
 		elif squad_kind.is_empty():

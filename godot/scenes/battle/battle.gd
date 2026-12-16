@@ -4088,18 +4088,19 @@ func _flight_half(sv: ShipView, bank_degrees: float, scale := 1.0) -> Vector3:
 	if half == Vector3.ZERO:
 		return half
 	var bank_sin := sin(deg_to_rad(bank_degrees))
-	var nod_sin := sin(deg_to_rad(1.2 if not reduce_motion else 0.0))
+	var nod_sin := sin(deg_to_rad(ShipView.TRIM_LIMIT if not reduce_motion else 0.0))
 	# issue 3157: the idle sway's reach past the rest box (zero unless VS_IDLE_MOTION is on)
 	half += sv.idle_reach() * scale
-	return half + Vector3(0.16 + (half.y + half.z * bank_sin) * nod_sin,
-		0.25 + half.x * nod_sin + half.z * bank_sin, 0.16 + half.y * bank_sin)
+	# No wave heave or unmodelled drift. Reserve only the rotations the view can apply.
+	return half + Vector3((half.y + half.z * bank_sin) * nod_sin,
+		half.x * nod_sin + half.z * bank_sin, half.y * bank_sin)
 
 
 func _bank_limit(u: Dictionary) -> float:
 	if bool(u.get("squadron", false)) or reduce_motion:
 		return 0.0
 	var cls := str(u.get("cls", ""))
-	return 1.5 if cls in ALT_BAND.PLANE or cls == "Carrier" else (5.5 if cls == "Cruiser" else 12.0)
+	return 0.0 if cls in ALT_BAND.PLANE or cls == "Carrier" else (5.5 if cls == "Cruiser" else 12.0)
 
 
 func _hull_obstacles(sv: ShipView, ram_target := "") -> Array:
@@ -4196,8 +4197,8 @@ func _set_rest_band(u: Dictionary, sv: ShipView) -> void:
 		_nudge_neighbours(sv)
 		rest = _solve_rest(u, sv, sv.position, sv.cur_yaw)
 		sv.set_rest(float(rest["yaw"]), rest["shift"], float(rest.get("scale", 1.0)))
-	if not title_backdrop and sv.flight_half != Vector3.ZERO:
-		var half := _flight_half(sv, _bank_limit(u), sv.rest_scale)
+	if not title_backdrop and y != ALT_BAND.WING and sv.flight_half != Vector3.ZERO:
+		var half := _flight_half(sv, 0.0, sv.rest_scale)
 		var obstacles := _flight_obstacles(sv, [], half) if is_instance_valid(board) else _hull_obstacles(sv)
 		var at := sv.position + sv.rest_offset()
 		y = ALT_BAND.resting_band(at, sv.rest_heading(), half, sv.hull_lift, y, obstacles, str(u.get("cls", "")) in ALT_BAND.PLANE)
@@ -4286,9 +4287,9 @@ func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ra
 	var cls := str(u.get("cls", ""))
 	var capital := cls in ALT_BAND.PLANE
 	var corner := 0.28 if capital or cls == "Carrier" else (0.48 if cls == "Cruiser" else 0.65)
-	var bank_degrees := _bank_limit(u)
-	var half := _flight_half(sv, bank_degrees)
 	var steps := _glide_steps(sv, path, sk)
+	var bank_degrees := _bank_limit(u) if steps.any(func(step): return step.has("corner_angle")) else 0.0
+	var half := _flight_half(sv, bank_degrees)
 	var last: Dictionary = steps[-1] if not steps.is_empty() else {}
 	var jets_only := bool(last.get("thrusters", false))
 	var pace := lerpf(MOVE_HEX[0], MOVE_HEX[1], sk) * pow(float(MOVE_PER.get(str(u.get("fac", "")), 1.0)), 0.35)
@@ -4296,7 +4297,7 @@ func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ra
 	if movement != "brisk":
 		pace *= _escort_k(sk, MOVE_ESCORT_PACE)
 	var unit_s := pace * MOVE_CRUISE * (_slide_pace(sk) if jets_only else 1.0) * (0.72 if charge else 1.0) / 1000.0
-	var obstacles := _flight_obstacles(sv, steps, half, ram_target)
+	var obstacles := [] if wing else _flight_obstacles(sv, steps, half, ram_target)
 	var end_band := sv.band_y if charge else ALT_BAND.height(u)
 	var end := sv.position
 	for step in steps:
@@ -4307,7 +4308,7 @@ func _glide_plan_data(sv: ShipView, u: Dictionary, path: Array, charge: bool, ra
 	var rest := {"yaw": 0.0, "shift": Vector3.ZERO, "scale": 1.0} if charge else _solve_rest(u, sv, end, end_yaw)
 	if not charge and not obstacles.is_empty():
 		var at := Vector3(end.x, end.y, end.z) + Basis(Vector3.UP, end_yaw) * ((rest["shift"] as Vector3) + sv.foot_shift)   # R497: the drawn centre
-		var end_half := _flight_half(sv, bank_degrees, float(rest.get("scale", 1.0)))   # at the drawn rest scale, like _set_rest_band
+		var end_half := _flight_half(sv, 0.0, float(rest.get("scale", 1.0)))   # at the drawn rest scale, like _set_rest_band
 		end_band = ALT_BAND.resting_band(at, end_yaw + float(rest["yaw"]), end_half, sv.hull_lift, ALT_BAND.height(u), obstacles, capital)
 	return {"steps": steps, "unit_s": unit_s, "pace": pace, "opts": {
 		"rest_yaw": float(rest["yaw"]), "rest_shift": rest["shift"], "rest_scale": float(rest.get("scale", 1.0)),
@@ -4328,7 +4329,7 @@ func _glide_steps(sv, path: Array, sk: float) -> Array:
 		else:
 			var ov := float(st.get("over", 0)) if st.get("over") != null else 0.0
 			var p: Vector3 = board.hex_world(st["q"], st["r"])
-			p.y = _pass_height(sv, ov, int(st["q"]), int(st["r"])) if ov != 0.0 else 0.0
+			p.y = _pass_height(sv, ov, int(st["q"]), int(st["r"])) if ov != 0.0 and sv.squad_kind.is_empty() else 0.0
 			out.append({"kind": "move", "p": p, "w": 1.0, "slide": _jt(st.get("slip")) or _jt(st.get("rev"))})
 		la = a
 	var n_hex := 0

@@ -547,7 +547,7 @@ func _run() -> void:
 	var watch_was := SKEEP.watch
 	SKEEP.watch = true
 	SKEEP.made.clear()
-	drop_sv.set_band(ALT_BAND.CAPITAL_STEP)   # simulates clearance lift in battle._set_rest_band
+	drop_sv.set_band(4.5)   # simulates clearance lift in battle._set_rest_band
 	# issue 3067 (R554): built hidden at rest; hovering shows them, with no new shader either
 	_check(drop_sv.drop != null and not drop_sv.drop.visible and drop_sv.drop_dot != null and not drop_sv.drop_dot.visible,
 		"lifted capital builds its drop-line and dot after attach, hidden at rest")
