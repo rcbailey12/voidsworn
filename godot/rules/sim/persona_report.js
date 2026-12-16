@@ -178,7 +178,7 @@ function report(rows) {
     console.log(label, '|', set.length, 'options,', set.filter(o => o.flag === 'AUTO').length,
       'AUTO,', set.filter(o => o.flag === 'DEAD').length, 'DEAD');
   }
-  table(['Decision', 'Option', 'Chosen', 'Offered', 'Rate', 'Flag'], items.map(o =>
+  table(['Decision', 'Option', 'Picked', 'Offered', 'Rate', 'Flag'], items.map(o =>
     [o.group, o.id, o.chosen, o.offered, pct(o.chosen, o.offered), o.flag + (o.offered < 10 ? '*' : '')]));
 }
 

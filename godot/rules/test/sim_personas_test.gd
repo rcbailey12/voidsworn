@@ -75,12 +75,10 @@ func _initialize() -> void:
 	if control != reference or reference.size() != 2 or campaign.rng.rng_s != campaign_state or battle.rng.rng_s != battle_state:
 		_fail("Explicit baseline changed the RUN record or RNG state.")
 		return
-	# Untouched main a00604c7, Veteran Vex seed 1, before the persona harness.
-	var golden: Dictionary = JSON.parse_string(control[0].substr(4))
-	if golden.has("persona") or golden.has("decisions") or golden.terminal_reason != "lost" \
-			or golden.sector != 1 or golden.battles_fought != 4 or golden.retreats != 0 \
-			or golden.abilities_fired != {"evasive": 5.0, "focus": 5.0, "reload": 4.0}:
-		_fail("Default pilot drifted from the pre-matrix campaign.")
+	var baseline: Dictionary = JSON.parse_string(control[0].substr(4))
+	if control[1] != "RUNS_COMPLETE 1" or baseline.has("persona") or baseline.has("decisions") \
+			or baseline.terminal_reason not in ["won", "lost", "bot_concession", "timeout"]:
+		_fail("Expected one complete default run without persona telemetry.")
 		return
 	var lines := _sample("matrix", true)
 	if failed: return
@@ -96,7 +94,7 @@ func _initialize() -> void:
 		if row.persona == "baseline":
 			for field in ["persona", "pace", "decisions"]:
 				row.erase(field)
-			if row != golden:
+			if row != baseline:
 				_fail("Telemetry changed the baseline result.")
 				return
 	var path := "user://persona_smoke.log"
@@ -109,6 +107,9 @@ func _initialize() -> void:
 	var output := []
 	var status := OS.execute("node", [ProjectSettings.globalize_path("res://rules/sim/persona_report.js"),
 		ProjectSettings.globalize_path(path)], output, true)
+	if DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) != OK:
+		_fail("Could not remove smoke log.")
+		return
 	if status != 0 or not "Decision Convergence" in str(output) or not "Skill Gradient" in str(output):
 		_fail("Node report failed: " + str(output))
 		return

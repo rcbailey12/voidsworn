@@ -2628,7 +2628,7 @@ func _print_frame(frame: Dictionary, recap: Array, state_path: String) -> void:
 		var rel_s := _relics_compact()
 		var boon_s := _boons_compact()
 		var hold_s := _hold_compact()
-		print("%s: %d | CP: %d/%d | Fleet HP: %d%% (%d ships) | Hold: %s | Relics: %s | Protocols: %s" % [
+		print("%s: %d | CP: %d/%d | Fleet HP: %d%% (%d ships) | Hold: %s | Salvage: %s | Protocols: %s" % [
 			cur_lbl, _current_funds_int(), int(round(C.fleetCP())), int(round(C.commandCap())),
 			_current_fleet_hp_pct(), (C.RUN["fleet"] as Array).size(), hold_s, rel_s, boon_s
 		])
@@ -2813,7 +2813,7 @@ func _print_summary(records: Array, state_path: String) -> void:
 			int(st.get("battles", 0)), int(st.get("elites", 0)), int(st.get("bosses", 0)),
 			int(st.get("kills", 0)), int(st.get("lost", 0))
 		])
-		print("Build: Protocols=%d | Relics=%d | Hold Refits=%d" % [
+		print("Build: Protocols=%d | Salvage=%d | Hold Refits=%d" % [
 			(run.get("boons", []) as Array).size(), (run.get("relics", []) as Array).size(), (run.get("inventory", []) as Array).size()
 		])
 	print("Decisions logged: %d (by phase: %s)" % [decisions, _dict_counts_str(by_phase)])
