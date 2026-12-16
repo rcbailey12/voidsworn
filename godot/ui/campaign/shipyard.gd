@@ -714,27 +714,14 @@ func _build_inspector() -> void:
 	_build_strip(insp_body_host, t)
 	_build_diagram_well(insp_body_host, t, d)
 
-	# 4. Damage / prize notes and live hover delta banner
-	if float(selected["hp"]) < float(d["maxHp"]) and selected.get("yard_sections") is Dictionary:
-		var cut := PackedStringArray()
-		var recorded: Dictionary = Podium.damage_snapshot(selected, d["maxHp"])["sec"]
-		for pair in [["prow", "Prow"], ["mid", "Mid"], ["eng", "Engines"]]:
-			if recorded[pair[0]].get("broken") == true:
-				cut.append(pair[1])
-		if not cut.is_empty():
-			# R177: the words say less; the warning is the kit's shape (the hull warning colour stays for low hull only)
-			var hurt := _warn_word("Damage · " + ", ".join(cut) + " lost")
-			hurt.tooltip_text = "Last battle damage: %s lost. Any paid repair restores %s." % [", ".join(cut), "it" if cut.size() == 1 else "them"]
-			insp_body_host.add_child(hurt)
+	# 4. Prize hull note (Option 2B: battle damage warning pill lives inside the bottom-left of the diagram well)
 	if C.jt(selected.get("ripped")):
 		var prize := _word("Prize hull", SYTheme.TEXT2)
 		prize.mouse_filter = MOUSE_FILTER_PASS
 		prize.tooltip_text = "Captured prize, links ripped out."
 		insp_body_host.add_child(prize)
 
-	# 5. Lower Split: the ship's Armament in its own recessed well (left), a vertical divider, then the Ship Orders rail (right).
-	# Issue 4030 R2 (Ryan: "armament seems like it's lining up or part of the right hand rail"): the well frames what the
-	# ship carries, and the divider plus SHIP ORDERS rail heading keep it apart from what you can do to the ship.
+	# 5. Lower Split: Armament well (left) and matching framed Ship Orders well (right), balanced with identical header & border.
 	var lower := _row(12)
 	lower.name = "LowerSplit"
 	lower.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -752,6 +739,7 @@ func _build_inspector() -> void:
 	arm_well.add_child(arm_col)
 
 	var arm_title := Kit.label("ARMAMENT", 22, k, SYTheme.TEXT, Kit.head_font(), false)
+	arm_title.name = "ArmamentTitle"
 	# R177: the column legend moved to this hover; each row already names its figures (dmg, Range, hit at)
 	arm_title.mouse_filter = MOUSE_FILTER_PASS
 	arm_title.tooltip_text = "Each row: volley damage · range · hit chance.\nHover a row or its cone on the bench for the full figures."
@@ -774,22 +762,20 @@ func _build_inspector() -> void:
 	_live_stats.add_child(_full_specs_box)
 	_populate_full_specs(_full_specs_box, t)
 
-	var rail_div := ColorRect.new()
-	rail_div.name = "ActionRailDivider"
-	rail_div.color = SYTheme.DIVIDER
-	rail_div.custom_minimum_size = Vector2(maxi(1, px(1)), 0)
-	rail_div.size_flags_vertical = SIZE_EXPAND_FILL
-	rail_div.mouse_filter = MOUSE_FILTER_IGNORE
-	lower.add_child(rail_div)
+	var action_well := _panel(sy_theme.well_box(k, 10.0, 8.0))
+	action_well.name = "ActionWell"
+	action_well.custom_minimum_size.x = px(202 if not _compact else 180)
+	action_well.size_flags_horizontal = SIZE_FILL
+	action_well.size_flags_vertical = SIZE_EXPAND_FILL
+	lower.add_child(action_well)
 
 	var action_rail := _column(6)
 	action_rail.name = "ActionRail"
-	action_rail.custom_minimum_size.x = px(182 if not _compact else 164)
-	action_rail.size_flags_horizontal = SIZE_FILL
+	action_rail.size_flags_horizontal = SIZE_EXPAND_FILL
 	action_rail.size_flags_vertical = SIZE_EXPAND_FILL
-	lower.add_child(action_rail)
+	action_well.add_child(action_rail)
 
-	var rail_title := Kit.label("SHIP ORDERS", 17, k, SYTheme.TEXT2, Kit.head_font(), false)
+	var rail_title := Kit.label("SHIP ORDERS", 22, k, SYTheme.TEXT, Kit.head_font(), false)
 	rail_title.name = "ActionRailTitle"
 	action_rail.add_child(rail_title)
 	action_rail.add_child(_divider())
@@ -991,6 +977,40 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 		flip_sil = true
 	diagram.configure(C, selected, d, k, td_tex, flip_sil, sy_theme.shield_ring_texture())
 	diagram.weapon_hovered.connect(_on_wedge_hover)
+	# Option 2B: tuck last-battle section damage directly inside the bottom-left corner of the firing-arc diagram box.
+	if float(selected["hp"]) < float(d["maxHp"]) and selected.get("yard_sections") is Dictionary:
+		var cut := PackedStringArray()
+		var recorded: Dictionary = Podium.damage_snapshot(selected, d["maxHp"])["sec"]
+		for pair in [["prow", "Prow"], ["mid", "Mid"], ["eng", "Engines"]]:
+			if recorded[pair[0]].get("broken") == true:
+				cut.append(pair[1])
+		if not cut.is_empty():
+			var pill_sb := StyleBoxFlat.new()
+			pill_sb.bg_color = Color("#171210", 0.94)
+			pill_sb.border_color = Color(SYTheme.HULL_LOW_BENCH, 0.72)
+			pill_sb.set_border_width_all(maxi(1, px(1)))
+			pill_sb.set_corner_radius_all(px(3))
+			pill_sb.content_margin_left = float(px(8))
+			pill_sb.content_margin_right = float(px(9))
+			pill_sb.content_margin_top = float(px(3))
+			pill_sb.content_margin_bottom = float(px(3))
+			var pill := _panel(pill_sb)
+			pill.name = "DamagePill"
+			pill.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+			pill.grow_horizontal = Control.GROW_DIRECTION_END
+			pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
+			pill.offset_left = float(px(4))
+			pill.offset_bottom = -float(px(4))
+			pill.mouse_filter = MOUSE_FILTER_PASS
+			var dmg_tip := "Last battle damage: %s lost. Any paid repair restores %s." % [", ".join(cut), "it" if cut.size() == 1 else "them"]
+			pill.tooltip_text = dmg_tip
+			var hurt := _warn_word("Damage · " + ", ".join(cut) + " lost")
+			hurt.autowrap_mode = TextServer.AUTOWRAP_OFF
+			hurt.add_theme_color_override("font_color", SYTheme.TEXT)
+			hurt.tooltip_text = dmg_tip
+			pill.add_child(hurt)
+			diagram.add_child(pill)
+			diagram.bottom_left_reserve_px = float(px(36))
 	hbox.add_child(diagram)
 
 	# Right (issue 4000, Option B): four aligned, unboxed compare tracks. The engraved groove is the bar; the words sit
@@ -1109,14 +1129,14 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 			parent.add_child(_divider())
 
 
-# Issue 4030: an armament row reads three figures ("35 dmg · Range 5 · 72% hit"), then a plain tag only for what sets
-# the gun apart. The nominal range, falloff and exact pierce figures stay in the row's hover (weapon_summary tooltip).
+# Issue 4030 R3: an armament row reads three figures ("20 dmg · Range 7 · 72% hit") alongside its inline trait icon.
+# Repeating "Pierces shields" text is omitted (the blue pierce icon sits inline; full pierce/falloff details live on hover).
 func _row_line(info: Dictionary) -> String:
 	var parts := PackedStringArray(["%s dmg" % C.numstr(snappedf(float(info["volley"]), 0.1)), "Range %d" % int(info["max_range"]),
 		"%d%% hit" % int(info["best_hit"])])
-	if int(info["pierce_pct"]) > 0 or float(info["ion_mult"]) > 1.0:
-		parts.append("Pierces shields" if int(info["pierce_pct"]) > 0 else "Strips shields")
-	if int(info["armor_pierce_pct"]) > 0:
+	if int(info["pierce_pct"]) <= 0 and float(info["ion_mult"]) > 1.0:
+		parts.append("Strips shields")
+	if int(info["armor_pierce_pct"]) > 0 and str(info.get("badge_kind", "")) != "armor_pierce":
 		parts.append("Pierces armor")
 	if float(info["vs_sq"]) > 1.0:
 		parts.append("Anti-wing")

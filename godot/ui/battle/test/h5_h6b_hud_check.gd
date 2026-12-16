@@ -447,11 +447,13 @@ func _run() -> void:
 	# Selecting another enemy moves the single pinned card to enemy 1 and shows labelled per-gun reach reasons.
 	check(h.click_ship(e1_card, Vector2(1280, 360), Rect2(1220, 320, 120, 80)), "Selecting a second enemy moves the pinned card to enemy 1")
 	check(h.pinned_target_id() == e1_id and h.target_card.pinned_card.visible, "Only one card is pinned at a time, now showing enemy 1")
-	# Issue 4030: guns that cannot fire fold into one quiet line; each gun's reason and reach stay in its hover tip.
-	check(h.target_card.items.any(func(it): return str(it.t) == "+2 can't fire")
+	# Issue 4030 R3: only weapons that can actually fire are listed (no "+2 can't fire" / "+N out of arc" line);
+	# when zero weapons bear, the "No shot" bar keeps each gun's reason on hover.
+	check(not h.target_card.items.any(func(it): return str(it.role) == "weapon_idle" or str(it.t).contains("can't fire"))
 		and not h.target_card.items.any(func(it): return str(it.role) == "weapon")
+		and h.target_card.items.any(func(it): return str(it.role) == "los" and str(it.t) in ["Line blocked", "No shot"])
 		and h.target_card.hits.any(func(x): return str(x.get("tip", "")).contains("Sear battery: Out of range (16 hexes, range 5)")),
-		"Guns that cannot fire fold into one line, with each gun's reason ('16 hexes, range 5') on hover")
+		"Guns that cannot fire are omitted (no +N out of arc line), with each gun's reason on the LOS/No shot hover")
 
 	# 5. Test ALL FOUR ways to close the pinned card!
 	# Way 1: Visible Close button on the pinned card.

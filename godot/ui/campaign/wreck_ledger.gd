@@ -120,7 +120,7 @@ func handle_key(e: InputEventKey) -> bool:
 func summary() -> String:
 	var w: Dictionary = wrecks[selected]; var y: Dictionary = w["yield"]
 	match pick:
-		"mod": return C.modName(y["mod"]) + " goes to the hold."
+		"mod": return ""
 		"cred": return ("+" + C.numstr(y["cred"]) + " biomass goes to your bio-fleet.") if C._is_chorus() else ("+" + C.numstr(y["cred"]) + " credits go to your fleet.")
 		"tow": return C.ship_with_article(str(w["name"]), true) + " joins your fleet at 35% hull."
 	return "Nothing to salvage."
@@ -223,18 +223,25 @@ func _draw_detail() -> void:
 	for child in footer.get_children():
 		footer.remove_child(child)
 		child.queue_free()
-	var said := ui.lbl(summary(), 17, ui.BONE, null) as Label
-	said.name = "WreckSummary"
-	said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	footer.add_child(said)
+	var sum_txt := summary()
+	if sum_txt != "":
+		var said := ui.lbl(sum_txt, 17, ui.BONE, null) as Label
+		said.name = "WreckSummary"
+		said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		footer.add_child(said)
+	else:
+		footer.add_child(ui.spacer())
 	confirm = Button.new()
 	confirm.name = "ConfirmSalvage"
-	confirm.text = "Confirm salvage"
+	confirm.text = "Keep in hold · Confirm" if pick == "mod" else "Confirm salvage"
 	confirm.disabled = pick == ""
+	if pick == "mod" and C.jt(y.get("mod")):
+		var hold_n: int = C.RUN["inventory"].size()
+		confirm.tooltip_text = "%s goes to the hold (%d -> %d)." % [C.modName(y["mod"]), hold_n, hold_n + 1]
 	UiF2.style_button(confirm, "cta", ui.k, UiF2.CTA_SIZE, ui.cue_role("takeSalvage", "primary"))
 	var enter := ui.keycap("Enter") as Label
 	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	confirm.custom_minimum_size = Vector2(ui.px(236), ui.px(44))
+	confirm.custom_minimum_size = Vector2(ui.px(252 if pick == "mod" else 236), ui.px(44))
 	if pick != "": ui.press_tag(confirm, "takeSalvage", str(selected) + ":" + pick)
 	confirm.pressed.connect(confirm_pick)
 	footer.add_child(confirm)
@@ -268,10 +275,18 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	words.add_child(ui.lbl(pick_title, 18, ui.BONE, ui.font_semi, false))
 	var value := ""
 	match kind:
-		# R177 (issue 4015): the refit's effect and the tow's terms are the choice's hover; the face keeps the name.
+		# R177 (issue 4015 / 4030 R3): the refit's effect, hold count and ship fit breakdown live on the choice's hover.
 		"mod":
 			value = C.modName(y["mod"])
-			b.tooltip_text = C.modName(y["mod"]) + ": " + str(C.MODULES[y["mod"]]["d"])
+			var hold_now: int = C.RUN["inventory"].size()
+			var fits_list := fit_ships(y["mod"])
+			var fleet_arr: Array = C.RUN["fleet"]
+			var mod_tip: String = str(C.modName(y["mod"])) + ": " + str(C.MODULES[y["mod"]]["d"])
+			mod_tip += "\nHold: %d -> %d. Fits %d of %d ship%s now." % [hold_now, hold_now + 1, fits_list.size(), fleet_arr.size(), "" if fleet_arr.size() == 1 else "s"]
+			for ship in fleet_arr:
+				var why: String = C.fitBlock(ship, y["mod"])
+				mod_tip += "\n" + str(ship["name"]) + ": " + ("free slot, fits" if why == "" else why)
+			b.tooltip_text = mod_tip
 		"cred": value = "+" + C.numstr(y["cred"]) + " " + C.hullWord()
 		"tow":
 			value = "35% hull"
@@ -343,7 +358,7 @@ func _consequence(w: Dictionary, y: Dictionary) -> VBoxContainer:
 	box.add_child(low)
 	match pick:
 		"tow": _tow_preview(w, top, low)
-		"mod": _mod_preview(y, top, low)
+		"mod": _mod_preview(box, y, top, low)
 		"cred": _cred_preview(y, top, low)
 	return box
 
@@ -368,32 +383,34 @@ func _tow_preview(w: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	low.tooltip_text = str(hull.get("n", "")) + ". She joins at 35% hull; patch her up at a shipyard."
 
 
-func _mod_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void:
+func _mod_preview(box: VBoxContainer, y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void:
 	var mod = y.get("mod")
 	var hold: int = C.RUN["inventory"].size()
-	_projection(top, "Hold", str(hold), str(hold + 1))
 	top.set_meta("hold", hold)
 	top.tooltip_text = C.modName(mod) + " goes to the hold: %d item%s now, %d after." % [hold, "" if hold == 1 else "s", hold + 1]
+	top.visible = false
 	var fits := fit_ships(mod)
 	var free := free_slot_ships()
 	var fleet: Array = C.RUN["fleet"]
 	low.set_meta("fits", fits.size()); low.set_meta("free", free.size())
-	var mark := T3.glyph(ui.k, &"full" if not fits.is_empty() else &"warn")
-	mark.name = "FitMark"
-	low.add_child(mark)
-	var words := ""
-	if not fits.is_empty():
-		words = "Fits %d of %d ship%s now" % [fits.size(), fleet.size(), "" if fleet.size() == 1 else "s"]
-	elif free.is_empty():
-		words = "No free refit slot in the fleet now"
-	else:
-		words = "No ship can mount it now"
-	_word(low, words, ui.BONE2).name = "FitWords"
 	var lines := PackedStringArray()
 	for ship in fleet:
 		var why: String = C.fitBlock(ship, mod)
 		lines.append(str(ship["name"]) + ": " + ("free slot, fits" if why == "" else why))
 	low.tooltip_text = "\n".join(lines) + ("\nIt waits in the hold until a slot frees up." if fits.is_empty() else "")
+	if not fits.is_empty():
+		# Issue 4030 R3: when compatible ships are shown via direct Fit buttons right below, trim redundant
+		# "Hold 0 > 1" and "Fits N of M ships now" boilerplate; the details live on Pick_mod and Confirm tooltips.
+		low.visible = false
+		box.visible = false
+		box.custom_minimum_size.y = 0
+		return
+	var mark := T3.glyph(ui.k, &"warn")
+	mark.name = "FitMark"
+	low.add_child(mark)
+	var words := "No free refit slot in the fleet now" if free.is_empty() else "No ship can mount it now"
+	_word(low, words, ui.BONE2).name = "FitWords"
+	box.custom_minimum_size.y = ui.px(26)
 
 
 func _cred_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void:

@@ -230,17 +230,18 @@ func _hover_sync() -> void:
 		b.mouse_entered.emit()
 		await _frames(2)
 		_check(chart._hot == id and chart._hot_by_row and ui.lit_route == id, "H pointing at row %s lights its stop on the map (hot %s)" % [id, chart._hot])
-		var strip: Control = ui._rail_host.find_child("LookAhead", true, false)
-		_check(strip != null and strip.get_meta("look_id", "") == id, "H the look-ahead line reads the row pointed at")
+		var det_btn: Control = ui._rail_host.find_child("RouteDetailsButton", true, false)
+		_check(ui._rail_host.find_child("LookAhead", true, false) == null and det_btn != null and det_btn.get_meta("look_id", "") == id,
+			"H NEXT JUMP has no look-ahead footer clutter; Route details tracks the hovered route")
 		var lanes := _lanes()
 		var k := float(ui.k)
 		var key := pos + ">" + id
-		_check(lanes.has(key) and is_equal_approx(float(lanes[key][1]), 1.75 * k), "H its own lane is drawn wider (%s)" % key)
+		_check(lanes.has(key) and is_equal_approx(float(lanes[key][1]), 2.25 * k), "H its own lane is drawn wider (%s)" % key)
 		var look: Dictionary = chart._look
 		var brighter := 0
 		for lk in look.get("lanes", {}):
 			if lanes.has(lk) and not str(lk).begins_with(pos + ">") and lanes[lk][2]:
-				if is_equal_approx((lanes[lk][0] as Color).a, chart.pale(0.6).a): brighter += 1
+				if is_equal_approx((lanes[lk][0] as Color).a, chart.pale(0.82).a): brighter += 1
 		_check(brighter > 0 or look.get("lanes", {}).size() <= 1, "H its ways on read brighter (%d lanes)" % brighter)
 		for lk in lanes:
 			var la = chart._lanes[lk]
@@ -270,13 +271,13 @@ func _hover_sync() -> void:
 		ev.position = (chart._caption_hits[id0] as Rect2).get_center()
 		chart._gui_input(ev)
 		await _frames(2)
-		var strip: Control = ui._rail_host.find_child("LookAhead", true, false)
-		_check(chart._hot == id0 and not chart._hot_by_row and ui.lit_route == id0 and strip.get_meta("look_id", "") == id0,
-			"H the map's pointer on a next jump lights its row and the look-ahead line")
+		var det_btn: Control = ui._rail_host.find_child("RouteDetailsButton", true, false)
+		_check(chart._hot == id0 and not chart._hot_by_row and ui.lit_route == id0 and det_btn != null and det_btn.get_meta("look_id", "") == id0,
+			"H the map's pointer on a next jump lights its row and updates Route details hover")
 		chart.mouse_exited.emit()
 		await _frames(2)
-		_check(chart._hot == "" and ui.lit_route == "" and strip.get_meta("look_id", "") == str(ui.picked) and _lanes() == base,
-			"H leaving the map lets go: the line reads the picked jump again")
+		_check(chart._hot == "" and ui.lit_route == "" and det_btn != null and det_btn.get_meta("look_id", "") == str(ui.picked) and _lanes() == base,
+			"H leaving the map lets go: Route details reads the picked jump again")
 	var deeper := ""
 	for nid in chart._reachable:
 		if not ui._routes.any(func(r): return str(r["id"]) == str(nid)): deeper = str(nid); break
@@ -307,7 +308,9 @@ func _diamonds() -> void:
 	_check(chart.nem_ghost_marks.has(nid) and not chart._nem_marks.has(nid), "N a hollow diamond marks the projected meeting at %s, not a filled one" % nid)
 	_check(not chart._nem_marks.is_empty() and chart._nem_marks.keys().all(func(x): return chart._nodes[x]["nem"]), "N the filled diamonds stay on the stops he holds now")
 	var P := _hunt_parts()
-	_check(not P.is_empty(), "N the rail has the Hunter line")
+	var det_btn_n: Control = ui._rail_host.find_child("RouteDetailsButton", true, false)
+	_check(det_btn_n != null and _flat(det_btn_n.tooltip_text).contains("Hunt clock") and _flat(det_btn_n.tooltip_text).contains("arms his strike"),
+		"N Route details hover carries the hunt clock and armed-strike projection")
 	if not P.is_empty():
 		_check(P["now"].text == c.numstr(L["clock_now"]) and P["after"].text == c.numstr(L["clock_after"]) and P["max"].text == "/ " + c.numstr(c.NEM_CLOCK),
 			"N the hunt clock reads now %s, after %s, full %s" % [P["now"].text, P["after"].text, P["max"].text])
@@ -319,7 +322,7 @@ func _diamonds() -> void:
 	chart.overlay.queue_redraw()
 	await _frames(2)
 	_check(chart.nem_ghost_marks.is_empty(), "N no hollow diamond once nothing is pointed at")
-	# a strike already armed: the next fight is his, the filled diamond, Hunter here
+	# a strike already armed: the next fight is his, the filled diamond, Hunter here (HunterStrip is shown)
 	_hunter(1.0, true)
 	await _refresh()
 	var fight := ""
@@ -332,12 +335,12 @@ func _diamonds() -> void:
 		chart.overlay.queue_redraw()
 		await _frames(2)
 		P = _hunt_parts()
-		_check(P["mark"].get_meta("mark") == &"nem" and P["word"].text == "Hunter here" and chart._nem_marks.has(fight) and not chart.nem_ghost_marks.has(fight),
+		_check(not P.is_empty() and P["mark"].get_meta("mark") == &"nem" and P["word"].text == "Hunter here" and chart._nem_marks.has(fight) and not chart.nem_ghost_marks.has(fight),
 			"N a meeting here is the filled diamond and Hunter here")
-		_check(P["after"].text == "0" and P["up"].get_meta("mark") == &"", "N the meeting resets the clock: no rising delta")
+		_check(not P.is_empty() and P["after"].text == "0" and P["up"].get_meta("mark") == &"", "N the meeting resets the clock: no rising delta")
 		_row(fight).mouse_exited.emit()
 		await _frames(2)
-	# no meeting on the way: a plain fight shows the rise and no warning
+	# no meeting on the way: a plain fight updates Route details hover clock without arming
 	_hunter(0.0, false)
 	await _refresh()
 	for r in ui._routes:
@@ -345,8 +348,9 @@ func _diamonds() -> void:
 		if not r["fight"] or L2["nem_here"] or L2["arms"]: continue
 		_row(str(r["id"])).mouse_entered.emit()
 		await _frames(2)
-		P = _hunt_parts()
-		_check(P["up"].get_meta("mark") == &"up" and P["warn"].get_meta("mark") == &"", "N a plain win ticks the clock up with no warning")
+		var det2: Control = ui._rail_host.find_child("RouteDetailsButton", true, false)
+		_check(det2 != null and _flat(det2.tooltip_text).contains("Hunt clock 0 of") and not _flat(det2.tooltip_text).contains("arms his strike"),
+			"N a plain win ticks the clock up in Route details hover with no warning")
 		_row(str(r["id"])).mouse_exited.emit()
 		await _frames(2)
 		break
@@ -409,12 +413,9 @@ func _r177() -> void:
 		if l.text == "NEXT JUMP": next_l = l
 	_check(next_l != null and _flat(next_l.tooltip_text) == Tips.MAP_MORE and next_l.mouse_filter == Control.MOUSE_FILTER_PASS,
 		"R the map card's longer words are the NEXT JUMP heading's hover")
-	var hunt: Control = ui._look_ui.get("hunt")
-	_check(hunt != null and _flat(hunt.tooltip_text).contains(Tips.CLOCK_MORE) and hunt.mouse_filter == Control.MOUSE_FILTER_PASS,
-		"R the clock card's longer words are the Hunter line's hover")
-	var route: Control = ui._look_ui.get("route")
-	_check(route != null and _flat(route.tooltip_text).contains("Safest way on from") and route.mouse_filter == Control.MOUSE_FILTER_PASS,
-		"R the full ways on are the Ahead line's hover")
+	var det_btn_r: Control = ui._rail_host.find_child("RouteDetailsButton", true, false)
+	_check(det_btn_r != null and _flat(det_btn_r.tooltip_text).contains("Safest way on from"),
+		"R the full ways on are the Route details hover")
 	var strip: Control = ui._rail_host.find_child("HunterStrip", true, false)
 	if strip != null:
 		var on_strip := strip.find_children("*", "HBoxContainer", true, false).any(func(h): return _flat(h.tooltip_text).contains(Tips.CLOCK_MORE))
@@ -430,16 +431,15 @@ func _hurt() -> void:
 	for s in c.RUN["fleet"]: s["hp"] = floor(float(c.derive(s)["maxHp"]) * 0.3)
 	await _refresh()
 	_check(intel.fleet_condition()["hurt"], "W the fleet is hurt")
-	var rep: Control = ui._look_ui.get("repair")
-	_check(rep != null, "W a hurt fleet adds the repair mark to the Ahead line")
 	var ok_id := ""
 	for r in ui._routes:
 		if intel.lookahead(str(r["id"]))["repair_before_boss"]: ok_id = str(r["id"]); break
-	if ok_id != "" and rep != null:
+	if ok_id != "":
 		_row(ok_id).mouse_entered.emit()
 		await _frames(2)
-		_check(ui._look_ui["repair_mark"].get_meta("mark") == &"full" and not ui._look_ui["repair_words"].visible and ui._look_ui["route_words"].text.contains("repair"),
-			"W a way with a repair stop shows the O mark and its repair count, no warning")
+		var det_ok: Control = ui._rail_host.find_child("RouteDetailsButton", true, false)
+		_check(det_ok != null and _flat(det_ok.tooltip_text).contains("passes a repair stop"),
+			"W a way with a repair stop reports it in Route details hover")
 		_row(ok_id).mouse_exited.emit()
 		await _frames(2)
 	# take every repair stop off the map (set-up), so no way on has one
@@ -448,15 +448,19 @@ func _hurt() -> void:
 			if n["type"] in ["shipyard", "drydock", "field"]: n["type"] = "event"
 			if n.get("rw") is Dictionary and n["rw"].get("k") == "repair": n.erase("rw")
 	await _refresh()
-	rep = ui._look_ui.get("repair")
 	var id := str(ui._routes[0]["id"])
 	_row(id).mouse_entered.emit()
 	await _frames(2)
 	chart.overlay.queue_redraw()
 	await _frames(2)
-	_check(rep != null and rep.get_meta("warn") == true and ui._look_ui["repair_mark"].get_meta("mark") == &"warn" and ui._look_ui["repair_words"].text == Map3D.NO_REPAIR,
-		"W the rail shows the kit's warning shape and No repair before boss")
-	_check(rep != null and _flat(rep.tooltip_text).contains(UI.REPAIR_MORE) and rep.mouse_filter == Control.MOUSE_FILTER_PASS, "W the full sentence is its hover")
+	var det_w: Control = ui._rail_host.find_child("RouteDetailsButton", true, false)
+	var rb_w: Control = ui._rail_host.find_child("RouteBlock", true, false)
+	var rb_words: Array = []
+	_texts(rb_w, rb_words)
+	_check(not rb_words.any(func(t): return str(t).contains(Map3D.NO_REPAIR) or str(t).begins_with("Ahead") or str(t).contains("Met this sector")),
+		"W NEXT JUMP stays clean without Ahead / Met this sector / No repair footer clutter")
+	_check(det_w != null and _flat(det_w.tooltip_text).contains(Map3D.NO_REPAIR) and _flat(det_w.tooltip_text).contains(UI.REPAIR_MORE),
+		"W the repair warning and full sentence live in Route details hover")
 	_check(chart.warn_marks.has(id), "W the warning shape sits beside the stop on the map")
 	_row(id).mouse_exited.emit()
 	await _frames(2)
@@ -523,12 +527,12 @@ func _scale_pass(scale: float, state: String) -> void:
 		var small := labels.filter(func(l): return l.get_theme_font_size("font_size") < floor_px)
 		_check(labels.size() > 10 and small.is_empty(), tag + ": nothing on the column below 17 px " + str(small.map(func(l): return l.text)))
 		var strip: Control = ui._rail_host.find_child("LookAhead", true, false)
-		var lines: Array = strip.get_children().filter(func(x): return x is HBoxContainer)
 		var his: Control = ui._rail_host.find_child("HunterStrip", true, false)
 		var hunt_line: Control = ui._rail_host.find_child("LookHunt", true, false)
-		_check(hunt_line != null and strip.find_child("LookRepair", true, false) != null and (hunt_line.get_parent() == strip) == (his == null),
-			tag + ": the look-ahead shows its Ahead line with the repair mark, and the Hunter line (in his strip when it shows)")
-		if hunt_line != null and hunt_line.get_parent() != strip: lines.append(hunt_line)
+		_check(strip == null and (hunt_line != null) == (his != null),
+			tag + ": NEXT JUMP keeps no LookAhead footer clutter; Hunter line sits in HunterStrip only when active")
+		var lines: Array = []
+		if hunt_line != null: lines.append(hunt_line)
 		var dim: Array = []
 		for line in lines:
 			var kids: Array = []
@@ -542,13 +546,14 @@ func _scale_pass(scale: float, state: String) -> void:
 					if x.size.x + 0.5 < x.get_minimum_size().x and not x.clip_text: dim.append("cut: " + x.text)
 				else:
 					_check(x.size.x >= float(T3.px(T3.MARK_SIZE, ui.k)) - 0.5, tag + ": a %s mark keeps the 17 px glyph box" % str(x.get_meta("mark")))
-		_check(dim.is_empty(), tag + ": the look-ahead words hold 4.5:1 on the frame and fit " + str(dim))
+		_check(dim.is_empty(), tag + ": Hunter strip words hold 4.5:1 on the frame and fit " + str(dim))
 		var rb: Control = ui._rail_host.find_child("RouteBlock", true, false)
 		var sc: Control = ui._rail_host.find_child("OrdersScroll", true, false)
 		var jump: Control = ui._rail_host.find_child("JumpAction", true, false)
 		var vp := Rect2(Vector2.ZERO, Vector2(1920, 1080))
-		_check(rb.get_global_rect().grow(1.0).encloses(strip.get_global_rect()) and _overlaps([sc.get_global_rect(), strip.get_global_rect(), jump.get_global_rect()]) == 0,
-			tag + ": the look-ahead sits in the route block between the routes and Jump")
+		_check(rb.get_global_rect().grow(1.0).encloses(sc.get_global_rect()) and rb.get_global_rect().grow(1.0).encloses(jump.get_global_rect())
+			and _overlaps([sc.get_global_rect(), jump.get_global_rect()]) == 0,
+			tag + ": RouteBlock cleanly holds the route cards above Jump with zero overlap")
 		var boxes: Array = []
 		for nm in ["SectorHeader", "FleetBlock", "HunterStrip", "RouteBlock"]:
 			var n: Control = ui._rail_host.find_child(nm, true, false)
@@ -558,11 +563,9 @@ func _scale_pass(scale: float, state: String) -> void:
 		_check(_overlaps(boxes) == 0, tag + ": the column's blocks do not overlap")
 		var want: float = sc.get_child(0).get_combined_minimum_size().y
 		if his != null and scale > 1.25:
-			# With his strip at 130 percent the route list already scrolled before issue 4012 (215 of 240 px on this seed);
-			# the Ahead line adds one line to that scroll. Every route stays reachable.
 			_check(want > sc.size.y + 1.0 == sc.get_v_scroll_bar().visible, tag + ": with his strip the routes scroll when they must (%d of %d px)" % [want, sc.size.y])
 		else:
-			_check(want <= sc.size.y + 1.0, tag + ": every route row still fits (%d of %d px; look-ahead %d px)" % [want, sc.size.y, strip.size.y])
+			_check(want <= sc.size.y + 1.0, tag + ": every route row still fits (%d of %d px)" % [want, sc.size.y])
 		var rows: Array = ui._rows.map(func(r): return (r["btn"] as Control).get_global_rect())
 		_check(_overlaps(rows) == 0, tag + ": the route rows do not overlap")
 		if b != null: b.mouse_exited.emit()

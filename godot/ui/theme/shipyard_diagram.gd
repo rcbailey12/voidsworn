@@ -40,6 +40,7 @@ var _proposed_flip := false
 var _proposed_shield := false     # the proposed ship carries shields (the Glacier ring follows it while inspected)
 var _compare := true              # false: an offer stands alone (C Compare off), no outline and no ghost
 var _delta := {}
+var bottom_left_reserve_px := 0.0
 
 
 func _ensure_rules():
@@ -72,6 +73,7 @@ func configure(C, ship: Dictionary, derived: Dictionary, scale_k: float, topdown
 	_proposal = false
 	_proposed.clear()
 	_delta = {}
+	bottom_left_reserve_px = 0.0
 	var rules = _ensure_rules()
 	var hull: Dictionary = C.HULLS[ship["tpl"]]
 	var cls: String = str(hull.get("cls", ""))
@@ -747,11 +749,11 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 		if anchor.x > p0.x:
 			draw_line(p0, anchor, SYTheme.CALLOUT_LINE, stroke, true)
 
-	# Bottom-left: Port weapon (lower cone)
+	# Bottom-left: Port weapon (lower cone); shift up cleanly when a damage warning pill sits in the bottom-left corner.
 	if rep.has("P"):
 		var p_w: Dictionary = rep["P"]
 		var label := "%s (%d)" % [p_w["short_name"], int(p_w["max_range"])]
-		var y_bot := h_box - float(Kit.px(10.0, k))
+		var y_bot := h_box - float(Kit.px(10.0, k)) - bottom_left_reserve_px
 		draw_string(body, Vector2(pad_x, y_bot), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
 		var tw := body.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var a_mid := BOW_SCREEN_RAD + deg_to_rad((float(p_w["start_deg"]) + float(p_w["end_deg"])) * 0.5)

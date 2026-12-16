@@ -2044,7 +2044,8 @@ func _briefing_column() -> Control:
 	var next_l = _plain("NEXT JUMP", "Campaign map", "label", Frames.ASH, GS.sheet_medium(), "label")
 	next_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; next_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; rh.add_child(next_l)
 	next_l.tooltip_text = _wrap_words(CampaignTips.MAP_MORE); next_l.mouse_filter = Control.MOUSE_FILTER_PASS   # issue 4012 (R177): the map card's longer words
-	var det = tbtn("Route details", 17, 28, _open_overlay.bind("route")); rh.add_child(det)
+	var det = tbtn("Route details", 17, 28, _open_overlay.bind("route")); det.name = "RouteDetailsButton"; rh.add_child(det)
+	_look_ui["details_btn"] = det
 	var sc = ScrollContainer.new(); sc.name = "OrdersScroll"; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.mouse_filter = Control.MOUSE_FILTER_PASS
 	var routes_v = vbox(8); routes_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; routes_v.mouse_filter = Control.MOUSE_FILTER_IGNORE; sc.add_child(routes_v)
@@ -2053,7 +2054,8 @@ func _briefing_column() -> Control:
 	var rb = PanelContainer.new(); rb.name = "RouteBlock"; rb.mouse_filter = Control.MOUSE_FILTER_STOP
 	rb.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(rb)
 	var rv = vbox(8); rv.mouse_filter = Control.MOUSE_FILTER_IGNORE; rb.add_child(rv)
-	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(padded(_lookahead_strip(), 6)); rv.add_child(_jump_button())
+	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(_jump_button())
+	_update_lookahead()
 	v.add_child(rb)
 	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
 	var host := Control.new()
@@ -2263,35 +2265,56 @@ func _stop_name(id: String) -> String:
 func _plural(n: float, one: String, many := "") -> String:
 	return "%s %s" % [C.numstr(n), one if int(n) == 1 else (many if many != "" else one + "s")]
 func _update_lookahead() -> void:
-	if _look_ui.is_empty() or not is_instance_valid(_look_ui["box"]): return
+	if _look_ui.is_empty(): return
 	var id := lit_route if lit_route != "" else str(picked)
 	var L := _lookahead(id)
-	(_look_ui["box"] as Control).set_meta("look_id", id)
 	var here := _stop_name(id)
 	var shop := "Growth Cradle" if C._is_chorus() else "shipyard"
-	# the way on
-	var rw: Label = _look_ui["route_words"]; var route: Control = _look_ui["route"]
-	if L.is_empty():
-		rw.text = ""; route.tooltip_text = ""
-	else:
-		var r0: Dictionary = L["routes"][0]; var st: Dictionary = r0["st"]
-		if (r0["path"] as Array).size() <= 1: rw.text = "Sector flagship"
-		else:
-			var bits: Array = [_plural(st["fights"], "fight")]
-			if not (bool(L["warn_repair"]) and _look_ui.has("repair")): bits.append(_plural(st["repairs"], "repair"))   # the warning says it
-			if int(st["fights"]) > 0: bits.append(str(st["worst_name"]))
-			rw.text = " · ".join(PackedStringArray(bits))
-		var tips: Array = []
+	var det_tips: Array = []
+	if not L.is_empty():
 		for way in L["routes"]:
 			var w: Dictionary = way["st"]
 			var then: Array = []
 			for stop_id in (way["path"] as Array).slice(1): then.append(_stop_name(str(stop_id)))
-			tips.append("%s way on from %s: %s%s, %s, %s, worst %s.%s" % [way["name"], here, _plural(w["fights"], "fight"),
+			det_tips.append("%s way on from %s: %s%s, %s, %s, worst %s.%s" % [way["name"], here, _plural(w["fights"], "fight"),
 				(" (%d elite)" % int(w["elites"])) if int(w["elites"]) > 0 else "", _plural(w["repairs"], "repair stop"),
 				_plural(w["shops"], shop), w["worst_name"], (" Then " + ", ".join(PackedStringArray(then)) + ".") if not then.is_empty() else ""])
-		route.tooltip_text = _wrap_words("\n".join(PackedStringArray(tips)))
-	# the Hunter and his clock
-	if _look_ui.has("hunt"):
+		var fc: Dictionary = L.get("fleet", {})
+		if bool(fc.get("hurt", false)):
+			var hull := "Fleet hull at %d%%, weakest ship at %d%%." % [int(round(float(fc.get("avg", 0.0)) * 100.0)), int(round(float(fc.get("low", 0.0)) * 100.0))]
+			if bool(L.get("warn_repair", false)):
+				det_tips.append(Map3D.NO_REPAIR + ": " + REPAIR_MORE + " " + hull)
+			else:
+				det_tips.append(hull + " A way on from %s passes a repair stop before the flagship." % here)
+		var now_c := float(L.get("clock_now", 0.0)); var after_c := float(L.get("clock_after", now_c))
+		var max_c := float(L.get("clock_max", 0.0))
+		if max_c > 0.0:
+			var hline := "Hunt clock %s of %s now, %s after %s." % [C.numstr(now_c), C.numstr(max_c), C.numstr(after_c), here]
+			if L["arms"]: hline += " This jump arms his strike."
+			if L["nem_here"]: hline += " Hunter meets you at %s." % here
+			elif L["nem_ahead"]: hline += " Hunter meets you at %s in %d jump%s." % [_stop_name(str(L["nem_node_id"])), int(L["nem_jumps"]), "" if int(L["nem_jumps"]) == 1 else "s"]
+			det_tips.append(hline)
+	if _look_ui.has("details_btn") and is_instance_valid(_look_ui["details_btn"]):
+		var det_btn: Control = _look_ui["details_btn"]
+		det_btn.set_meta("look_id", id)
+		det_btn.tooltip_text = _wrap_words("\n".join(PackedStringArray(det_tips))) if not det_tips.is_empty() else ""
+	# If the optional lookahead box is mounted, keep its labels updated too.
+	if _look_ui.has("box") and is_instance_valid(_look_ui["box"]):
+		(_look_ui["box"] as Control).set_meta("look_id", id)
+		var rw: Label = _look_ui["route_words"]; var route: Control = _look_ui["route"]
+		if L.is_empty():
+			rw.text = ""; route.tooltip_text = ""
+		else:
+			var r0: Dictionary = L["routes"][0]; var st: Dictionary = r0["st"]
+			if (r0["path"] as Array).size() <= 1: rw.text = "Sector flagship"
+			else:
+				var bits: Array = [_plural(st["fights"], "fight")]
+				if not (bool(L["warn_repair"]) and _look_ui.has("repair")): bits.append(_plural(st["repairs"], "repair"))
+				if int(st["fights"]) > 0: bits.append(str(st["worst_name"]))
+				rw.text = " · ".join(PackedStringArray(bits))
+			route.tooltip_text = _wrap_words("\n".join(PackedStringArray(det_tips)))
+	# the Hunter and his clock (shown in HunterStrip when active)
+	if _look_ui.has("hunt") and is_instance_valid(_look_ui["hunt"]):
 		var P: Dictionary = _look_ui["hunt_parts"]; var hunt: Control = _look_ui["hunt"]
 		var nk := &""; var word := ""; var col: Color = GS.TEXT2
 		if not L.is_empty():
@@ -2319,10 +2342,10 @@ func _update_lookahead() -> void:
 		tip.append(CampaignTips.CLOCK_MORE)
 		hunt.tooltip_text = _wrap_words(" ".join(PackedStringArray(tip)))
 	# a hurt fleet and the repair before the flagship
-	if _look_ui.has("repair"):
+	if _look_ui.has("repair") and is_instance_valid(_look_ui["repair"]):
 		var warn := bool(L.get("warn_repair", false))
 		Frames.set_mark(_look_ui["repair_mark"], &"warn" if warn else &"full")
-		(_look_ui["repair_words"] as Label).text = Map3D.NO_REPAIR if warn else ""   # a way with a repair stop: the O mark alone
+		(_look_ui["repair_words"] as Label).text = Map3D.NO_REPAIR if warn else ""
 		(_look_ui["repair_words"] as Label).visible = warn
 		var fc: Dictionary = L.get("fleet", {})
 		var hull := "Fleet hull at %d%%, weakest ship at %d%%." % [int(round(float(fc.get("avg", 0.0)) * 100.0)), int(round(float(fc.get("low", 0.0)) * 100.0))]
@@ -2370,6 +2393,25 @@ func _route_details() -> Control:
 			reward = "Unknown" if r["kind"] == "event" else ("Repairs" if r["kind"] in ["field", "drydock"] else ("Growth Cradle access" if C._is_chorus() else "Shipyard access"))
 		Kit.append_text(body, "Pays " + reward, "Campaign map", "reward", k)
 		if map3d.intel != null:
+			var L := _lookahead(picked)
+			if not L.is_empty():
+				var fc: Dictionary = L.get("fleet", {})
+				if bool(fc.get("hurt", false)):
+					var rep_row := row0(8)
+					rep_row.name = "RouteDetailsRepair"
+					rep_row.add_child(Frames.mark(k, &"warn" if bool(L.get("warn_repair", false)) else &"full"))
+					var rep_txt := (Map3D.NO_REPAIR + ". " + REPAIR_MORE) if bool(L.get("warn_repair", false)) else "A way on passes a repair stop before the flagship."
+					var rep_lbl := Kit.label(rep_txt, 17, k, GS.TEXT)
+					rep_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					rep_row.add_child(rep_lbl)
+					body.add_child(rep_row)
+				if float(L.get("clock_max", 0.0)) > 0.0:
+					var h_txt := "Hunt clock: %s -> %s / %s." % [C.numstr(float(L["clock_now"])), C.numstr(float(L["clock_after"])), C.numstr(float(L["clock_max"]))]
+					if L["nem_here"]: h_txt += " Hunter meets you here."
+					elif L["arms"]: h_txt += " Arms his strike."
+					elif L["nem_ahead"]: h_txt += " Hunter in %d jump%s (%s)." % [int(L["nem_jumps"]), "" if int(L["nem_jumps"]) == 1 else "s", _stop_name(str(L["nem_node_id"]))]
+					elif not L["hunting"]: h_txt += " Met this sector."
+					Kit.append_text(body, h_txt, "Campaign map", "detail", k)
 			var _shop_w := "Growth Cradle" if C._is_chorus() else "shipyard"
 			for way in map3d.intel.routes_through(picked):
 				var stats: Dictionary = way["st"]
@@ -3573,6 +3615,18 @@ func _capstone_mastery(id) -> Control:
 const AfterAction = preload("res://ui/campaign/after_action_report.gd")
 const Killmail = preload("res://ui/campaign/killmail.gd")
 
+static func _extract_spoils(extra: String, unit: String) -> Dictionary:
+	if extra == "":
+		return {"spoils": 0.0, "rest": ""}
+	var re := RegEx.create_from_string("Spoils: \\+([0-9]+(?:\\.[0-9]+)?) " + unit + "\\.?")
+	var m := re.search(extra)
+	if m == null:
+		return {"spoils": 0.0, "rest": extra.strip_edges()}
+	var rest := (extra.substr(0, m.get_start()) + " " + extra.substr(m.get_end())).strip_edges()
+	while rest.contains("  "):
+		rest = rest.replace("  ", " ")
+	return {"spoils": float(m.get_string(1)), "rest": rest}
+
 func _modal(md: Dictionary) -> void:
 	_modal_acts = md["acts"].duplicate(); var acts = _modal_acts; var d = md["data"]
 	var report: bool = md["kind"] in ["victory", "defeat_report"]
@@ -3819,12 +3873,28 @@ func _modal(md: Dictionary) -> void:
 					var option: Dictionary = C.VICTORY_REWARDS[id]
 					add(v, choice(option.n, option.d, "rewardNext", id, acts))
 				v.add_child(_modal_rule())
+			var extra_rest := str(d.get("extra", ""))
 			if not sm.is_empty():
 				var tally: String = C.numstr(sm["kills"]) + " enemy ship" + ("" if int(sm["kills"]) == 1 else "s") + " destroyed in " + C.numstr(sm["rounds"]) + " round" + ("" if float(sm["rounds"]) == 1 else "s") + "."
 				if victory and not finale:
 					var biomass: bool = d.get("econ") is Dictionary and d["econ"].has("bio")
-					tally += " " + c("Battle pay +", VERD) + n_(C.numstr(d["econ"]["bio"] if biomass else d["credits"]), VERD) + c(" biomass." if biomass else " credits.", VERD)
-				v.add_child(rich(tally, 17))
+					var unit := "biomass" if biomass else "credits"
+					var pay := float(d["econ"]["bio"] if biomass else d["credits"])
+					var sp := _extract_spoils(extra_rest, unit)
+					var spoils := float(sp["spoils"])
+					extra_rest = str(sp["rest"])
+					var total_pay := pay + spoils
+					var trow := flow(10)
+					trow.name = "VictoryTallyRow"
+					trow.add_child(lbl(tally, 17, BONE, null, false))
+					var pay_lbl := lbl("+%s %s" % [C.numstr(total_pay), unit], 17, VERD, GS.medium(), false)
+					pay_lbl.name = "VictoryPay"
+					pay_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
+					pay_lbl.tooltip_text = ("Battle pay +%s · Spoils +%s" % [C.numstr(pay), C.numstr(spoils)]) if spoils > 0.0 else ("Battle pay +%s %s" % [C.numstr(pay), unit])
+					trow.add_child(pay_lbl)
+					v.add_child(trow)
+				else:
+					v.add_child(rich(tally, 17))
 			var fates := PackedStringArray()
 			var lost := PackedStringArray()
 			if victory and not sm.get("lost", []).is_empty():
@@ -3842,7 +3912,7 @@ func _modal(md: Dictionary) -> void:
 			var econ: Dictionary = d["econ"] if d.get("econ") is Dictionary else {}   # issue 1178: faction economies on the victory card
 			if econ.has("cullet"): p.call("Cullet from the lost glass: +" + C.numstr(econ["cullet"]) + " credits.", VERD)
 			if econ.has("core"): p.call("Mind-stamp recovered: the " + str(C.HULLS[econ["core"]]["n"]) + " can be rebuilt at a shipyard.", VERD)
-			if d.get("extra", "") != "": p.call(d["extra"], VERD)
+			if extra_rest != "": p.call(extra_rest, VERD)
 			for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 			var report_data := AfterAction.source(sm, R)
 			var report_host: VBoxContainer = v

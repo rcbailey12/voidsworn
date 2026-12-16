@@ -108,7 +108,7 @@ func light(parent: Node3D, pos: Vector3, col: Color, size: float = 0.5, blink: b
 	if blink: blinkers.append([g, sys.rng.randf() * TAU, sys.rng.randf_range(1.4, 2.6)])
 	return g
 func spot(parent: Node3D, pos: Vector3, target: Vector3, col: Color, energy: float = 3.0, rng: float = 6.0) -> void:   # a work floodlight
-	var s = SpotLight3D.new(); s.light_color = col; s.light_energy = energy * float(sys.approach["local_fill"]); s.spot_range = rng; s.spot_angle = 32.0; s.spot_attenuation = 0.8
+	var s = SpotLight3D.new(); s.light_color = col; s.light_energy = energy * maxf(0.75, float(sys.approach["local_fill"])) * 1.35; s.spot_range = maxf(rng, 8.0); s.spot_angle = 36.0; s.spot_attenuation = 0.75
 	s.shadow_enabled = false; parent.add_child(s)
 	var dv = target - pos
 	s.transform = Transform3D(Basis.looking_at(dv.normalized(), Vector3.UP if abs(dv.normalized().y) < 0.95 else Vector3.RIGHT) if dv.length() > 0.01 else Basis(), pos)
@@ -371,9 +371,9 @@ func _bay_lights(yard: Node3D, key: Color, rim: Color, energy: float, edge: floa
 		var lamp := OmniLight3D.new()
 		lamp.position = Vector3(1.4, 4.25, 4.1) if front else Vector3(-2.3, 3.65, -3.8)
 		lamp.light_color = key if front else rim
-		lamp.light_energy = (energy if front else edge) * lerpf(0.65, 1.0, float(sys.approach["local_fill"]))
-		lamp.omni_range = 12.0
-		lamp.omni_attenuation = 1.0
+		lamp.light_energy = (energy if front else edge) * lerpf(0.85, 1.25, float(sys.approach["local_fill"]))
+		lamp.omni_range = 14.0
+		lamp.omni_attenuation = 0.85
 		lamp.shadow_enabled = false
 		yard.add_child(lamp)
 

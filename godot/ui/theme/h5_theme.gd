@@ -7,6 +7,7 @@ const Icons := preload("res://ui/battle/icons/keel_icons.gd")
 
 const THEME_DIR := "res://ui/theme/h5/"
 const ICON_DIR := "res://ui/battle/icons/h5/"
+const TRAIT_ICON_DIR := "res://ui/theme/shipyard_art/"
 
 # Warm iron-charcoal H5/H6-B surface and section-damage palette (aligned with glass_shell.gd).
 const DECK_BASE := Color("#141210")
@@ -37,6 +38,33 @@ static func theme_tex(name: String, svg_scale := 2.0, mipmaps := true) -> Textur
 
 static func icon_tex(name: String, svg_scale := 2.0) -> Texture2D:
 	return _load_svg(ICON_DIR + name + ".svg", svg_scale)
+
+
+static func trait_icon(kind: String) -> Texture2D:
+	var fname := ""
+	match kind:
+		"shield_pierce":
+			fname = "ico_shield_pierce.png"
+		"armor_pierce":
+			fname = "ico_armor_pierce.png"
+		_:
+			return null
+	var path := TRAIT_ICON_DIR + fname
+	var key := "trait:" + path
+	if _tex.has(key):
+		return _tex[key]
+	var tex: Texture2D = null
+	if FileAccess.file_exists(path):
+		var im := Image.new()
+		if im.load_png_from_buffer(FileAccess.get_file_as_bytes(path)) == OK and not im.is_empty():
+			im.generate_mipmaps()
+			tex = ImageTexture.create_from_image(im)
+	if tex == null and ResourceLoader.exists(path, "Texture2D"):
+		var loaded = load(path)
+		if loaded is Texture2D:
+			tex = loaded
+	_tex[key] = tex
+	return tex
 
 
 static func arc_icon(arc: String) -> Texture2D:

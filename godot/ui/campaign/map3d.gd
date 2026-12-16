@@ -51,12 +51,12 @@ const LAYER_AHEAD := 2        # render layer of the stops further on (lit by the
 const LAYER_BEHIND := 4       # render layer of the stops behind you or cut off (TIER_LIGHT[2])
 const LAYER_SCENERY := 8
 var region_scenery: Node3D
-const TIER_LIGHT := [1.0, 0.85, 0.6]   # issue 4030: floors raised so stops further on and behind you still read
-# Issue 4030 (Ryan Dec 15: the map was nearly black): the sector's ambient and fill never drop below these, so stops,
-# stations and the fleet read in every sector; the Hollow Sun's core and disc are unshaded and stay black and crisp.
-const AMBIENT_FLOOR := 0.55
-const FILL_FLOOR := 0.5
-const LIGHT_LIFT := 1.35
+const TIER_LIGHT := [1.0, 0.92, 0.72]  # issue 4030 R3: lit miniatures stay crisp across ahead and cut-off stops
+# Issue 4030 R3 (Ryan: brighter lit miniatures against dark space, no node pads): high ambient/key/fill/rim floors
+# illuminate stops, stations and the fleet cleanly while the Hollow Sun core/disc (unshaded) and sky stay crisp.
+const AMBIENT_FLOOR := 0.95
+const FILL_FLOOR := 1.15
+const LIGHT_LIFT := 1.85
 const TIER_SCALE := [1.0, 0.85, 0.425]
 var ui                        # campaign_ui.gd
 var intel
@@ -137,7 +137,8 @@ var _queued_jump := false   # a Jump pressed during loading; it jumps to the con
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var sector_world: Node3D
 var _fill: DirectionalLight3D
-var _rim: DirectionalLight3D      # issue 4030: a soft back light that rims stops, stations and the fleet
+var _key: DirectionalLight3D      # issue 4030 R3: camera-side upper key light on map miniatures (excludes scenery)
+var _rim: DirectionalLight3D      # issue 4030 R3: crisp back rim light separating stops, stations and the fleet off dark space
 var reduce_motion := false
 var reduce_flashing := false
 var _sun_body := {}
@@ -171,13 +172,16 @@ func _ready() -> void:
 	env.glow_enabled = true; env.glow_intensity = 0.55; env.glow_strength = 0.9; env.glow_bloom = 0.0; env.glow_hdr_threshold = 1.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE   # tight glow only: wide levels would wash light over the Hollow Sun's black core
 	for lv in 7: env.set_glow_level(lv, lv >= 1 and lv <= 4)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.32, 0.36, 0.48); env.ambient_light_energy = 0.32
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.46, 0.50, 0.62); env.ambient_light_energy = 0.55
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY   # metal plating picks up the nebula and the stars
 	env.adjustment_enabled = true; env.adjustment_contrast = 1.06; env.adjustment_saturation = 1.08
 	var we = WorldEnvironment.new(); we.environment = env; vp.add_child(we)
-	_fill = DirectionalLight3D.new(); _fill.rotation_degrees = Vector3(-38, 150, 0); _fill.light_color = Color(0.62, 0.72, 1.0); vp.add_child(_fill)
+	var stop_mask := 0xFFFFF & ~LAYER_SCENERY
+	_fill = DirectionalLight3D.new(); _fill.rotation_degrees = Vector3(-38, 150, 0); _fill.light_color = Color(0.76, 0.84, 1.0); _fill.light_cull_mask = stop_mask; vp.add_child(_fill)
+	_key = DirectionalLight3D.new(); _key.basis = Basis.looking_at(Vector3(-0.35, -0.72, -0.60).normalized(), Vector3.UP)
+	_key.light_color = Color(1.0, 0.95, 0.88); _key.light_energy = 1.25; _key.light_cull_mask = stop_mask; vp.add_child(_key)
 	_rim = DirectionalLight3D.new(); _rim.basis = Basis.looking_at(Vector3(0.25, -0.5, 0.83), Vector3.UP)
-	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = 0.6; vp.add_child(_rim)
+	_rim.light_color = Color(0.92, 0.95, 1.0); _rim.light_energy = 1.45; _rim.light_cull_mask = stop_mask; vp.add_child(_rim)
 	cam = Camera3D.new(); cam.fov = 36.0; cam.near = 0.5; cam.far = 4000.0; vp.add_child(cam)
 	sheet_veil = TextureRect.new(); sheet_veil.texture = GS.sheet_veil(); sheet_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.anchor_right = 0.43; sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
@@ -377,9 +381,9 @@ func _wreck(fac: String, cls: String, length: float) -> Node3D:
 			var g = sys.glow(inst, Color(0.95, 0.36, 0.09, 1.0), 0.18, gp, 2.4, 0.65, 0.6); g.scale = Vector3.ONE * 0.22
 	var lt = OmniLight3D.new(); lt.light_color = Color(0.95, 0.36, 0.12); lt.light_energy = 0.7; lt.omni_range = 0.75; inst.add_child(lt)
 	return root
-# a soft cool fill from the camera's side onto a real hull whose far side the Hollow Sun leaves black
+# a bright cool fill from the camera's side onto a real hull whose far side the Hollow Sun leaves dark
 func _hull_fill(parent: Node3D, at: Vector3, rng: float) -> void:
-	var l = OmniLight3D.new(); l.light_color = Color(0.75, 0.82, 1.0); l.light_energy = 1.6; l.omni_range = rng; l.omni_attenuation = 1.2
+	var l = OmniLight3D.new(); l.light_color = Color(0.84, 0.90, 1.0); l.light_energy = 4.2; l.omni_range = maxf(rng, 9.0); l.omni_attenuation = 0.9
 	l.position = at; l.shadow_enabled = false; parent.add_child(l)
 func _code_for(fac: String, cls: String) -> String:
 	if not ResourceLoader.exists(HT_PATH): return ""
@@ -1204,10 +1208,13 @@ func _enemy_fleet(obj: Node3D, n: Dictionary, fac: String) -> float:
 		ship.name = "Leader" if i == 0 else "Escort%d" % i
 		ship.position = member["at"]; ship.rotation.y = member["yaw"]
 		formation.add_child(ship); _map_ship_rim(ship)
-	# A local neutral key keeps dark hulls readable even in the well. The normal stop tiers dim it too.
-	var fill = OmniLight3D.new(); fill.light_color = Color(0.82, 0.87, 1.0)
-	fill.light_energy = 8.0; fill.omni_range = 16.0; fill.omni_attenuation = 0.5
-	fill.position = Vector3(-2, 5, 6); fill.shadow_enabled = false; obj.add_child(fill)
+	# Bright local key + warm rim light keep dark hulls clearly lit off dark space (the stop tiers still scale them).
+	var fill = OmniLight3D.new(); fill.light_color = Color(0.88, 0.92, 1.0)
+	fill.light_energy = 13.0; fill.omni_range = 18.0; fill.omni_attenuation = 0.5
+	fill.position = Vector3(-2, 5.5, 6); fill.shadow_enabled = false; obj.add_child(fill)
+	var rim_l = OmniLight3D.new(); rim_l.light_color = Color(1.0, 0.93, 0.82)
+	rim_l.light_energy = 7.5; rim_l.omni_range = 16.0; rim_l.omni_attenuation = 0.6
+	rim_l.position = Vector3(3.5, 4.5, -5.0); rim_l.shadow_enabled = false; obj.add_child(rim_l)
 	return 4.0 if t == "boss" else 3.2
 
 func _map_ship_rim(hull: Node3D) -> void:
@@ -1216,7 +1223,20 @@ func _map_ship_rim(hull: Node3D) -> void:
 		for surface in mesh.mesh.get_surface_count():
 			var source = mesh.get_active_material(surface)
 			if source is BaseMaterial3D:
-				var material = source.duplicate(); material.rim_enabled = true; material.rim = maxf(material.rim, 0.28); material.rim_tint = 0.15
+				var material: BaseMaterial3D = source.duplicate()
+				material.rim_enabled = true
+				material.rim = maxf(material.rim, 0.65)
+				material.rim_tint = 0.22
+				material.roughness = minf(material.roughness, 0.62)
+				if not material.emission_enabled:
+					material.emission_enabled = true
+					if material.albedo_texture != null:
+						material.emission_texture = material.albedo_texture
+						material.emission = Color(0.92, 0.94, 1.0) * material.albedo_color
+						material.emission_energy_multiplier = 0.24
+					else:
+						material.emission = material.albedo_color.lerp(Color(0.55, 0.60, 0.68), 0.25)
+						material.emission_energy_multiplier = 0.22
 				mesh.set_surface_override_material(surface, material)
 
 var _base_sig := ""
@@ -1230,6 +1250,7 @@ func _shipyard(obj: Node3D, fac: String) -> Node3D:
 	if hull != null:
 		hull.position = Vector3(0, 1.8, 0)
 		yard.add_child(hull)
+		_map_ship_rim(hull)
 	return yard
 
 func _add_node(n: Dictionary) -> void:
@@ -1255,8 +1276,8 @@ func _add_node(n: Dictionary) -> void:
 				var DL = System.look(C.RUN["fac"])   # the dock alone
 				var df = props.dock_frame(obj, DRYDOCK_LEN, 2.2, 2.6, Color(0.44, 0.46, 0.5), teal); df.position = Vector3(0, 1.8, 0); df.rotation_degrees = Vector3(0, -20, 0)
 				var hk = _hull(C.RUN["fac"], "Frigate", 4.0)
-				_hull_fill(df, Vector3(0, 1.4, 2.2), 6.0)   # light the docked hull's shadow side
-				if hk != null: df.add_child(hk)
+				_hull_fill(df, Vector3(0, 1.4, 2.2), 8.0)   # light the docked hull's shadow side
+				if hk != null: df.add_child(hk); _map_ship_rim(hk)
 				else: props.part(df, props.box(3.6, 0.6, 0.9), props.hull_mat(Color(0.4, 0.4, 0.42), DL["main"]))
 				for i in (4 if quality != "low" else 2): _drones.append([props.drone(obj, teal, Color(0.5, 0.52, 0.56)), Vector3(0, 1.8, 0), _rng.randf_range(1.4, 2.2), _rng.randf_range(0.3, 0.6) * (1 if i % 2 == 0 else -1), _rng.randf() * TAU, _rng.randf_range(-0.6, 0.8)])
 				top = 3.4
@@ -1265,8 +1286,8 @@ func _add_node(n: Dictionary) -> void:
 				var green = Color("#7ddc6a"); var FL = System.look(C.RUN["fac"])
 				var tn = Node3D.new(); tn.position = Vector3(0, 1.8, 0); tn.rotation_degrees = Vector3(0, -30, 0); obj.add_child(tn)
 				var tend = _hull(C.RUN["fac"], "Frigate", FIELD_TENDER_LEN)
-				_hull_fill(tn, Vector3(0, 1.2, 2.4), 6.0)
-				if tend != null: tn.add_child(tend)
+				_hull_fill(tn, Vector3(0, 1.2, 2.4), 8.0)
+				if tend != null: tn.add_child(tend); _map_ship_rim(tend)
 				else: props.part(tn, props.box(3.0, 0.6, 0.8), props.hull_mat(Color(0.42, 0.43, 0.46), FL["main"]))
 				var am = props.hull_mat(Color(0.45, 0.46, 0.48), green, 8.0, 0.0, 0.8)
 				for sz in [-1.0, 1.0]:
@@ -1282,13 +1303,13 @@ func _add_node(n: Dictionary) -> void:
 				obj.add_child(sys.mi(sys.sphere(0.32, 16, 8), m7, Vector3(0, 1.8, 0)))
 				sys.glow(obj, cyan, 3.4, Vector3(0, 1.8, 0), 2.2, 0.8, 1.0)
 				top = 3.2
-	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun
+	# crisp cool fill and warm camera-side key over built stops, floored so Sector 2/3 stops never drop dark
 	if needs_fill:
-		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 2.4; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
-		fl.position = Vector3(3.0, 5.0, 4.5); fl.shadow_enabled = false; obj.add_child(fl)
-		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.9, 0.78); ky.light_energy = 1.1; ky.omni_range = 15.0; ky.omni_attenuation = 1.0   # a faint key from the camera's side
+		var lf := maxf(0.75, float(sys.approach["local_fill"]))
+		var fl = OmniLight3D.new(); fl.light_color = Color(0.80, 0.86, 1.0); fl.light_energy = 5.5 * lf; fl.omni_range = 18.0; fl.omni_attenuation = 0.85
+		fl.position = Vector3(3.0, 5.5, 4.5); fl.shadow_enabled = false; obj.add_child(fl)
+		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.94, 0.84); ky.light_energy = 3.6 * lf; ky.omni_range = 17.0; ky.omni_attenuation = 0.85
 		ky.position = Vector3(-2.0, 7.0, 8.0); ky.shadow_enabled = false; obj.add_child(ky)
-		fl.light_energy *= float(sys.approach["local_fill"]); ky.light_energy *= float(sys.approach["local_fill"])
 	# no ring, halo or hover glow under a stop (the Briefing build): the list and the map's words say what you can do there
 	var big = RING_R * (1.55 if t == "boss" else 1.0)
 	var rival = null
@@ -1371,17 +1392,17 @@ func _add_lane(a: String, b: String) -> void:
 	var A = _nodes[a]["pos"]; var B = _nodes[b]["pos"]
 	var curve: Curve3D = sys.lane_curve(A, B); var L := curve.get_baked_length()
 	var trim_a = _nodes[a]["ring_r"] * 1.05; var trim_b = _nodes[b]["ring_r"] * 1.05
-	var mat = sys.mat("LANE_FLAT", {"col": Color(GS.BONE, GS.PALE), "px": 0.6})
+	var mat = sys.mat("LANE_FLAT", {"col": Color(GS.BONE, GS.PALE), "px": 0.9})
 	var mi = sys.mi(sys.route_ribbon(curve, 1.6, trim_a, trim_b), mat, Vector3(0, 0.12, 0)); mi.extra_cull_margin = L
 	root3.add_child(mi)
 	_lanes[a + ">" + b] = {"a": a, "b": b, "mi": mi, "mat": mat}
-# the way in: before a sector's first jump the fleet waits off the chart's edge, and a lime line runs from it to each first stop
+# the way in: before a sector's first jump the fleet waits off the chart's edge, and an ember line runs from it to each first stop
 func _add_entry_lanes() -> void:
 	var C = _C(); var from = _entry_pos()
 	for n in C.RUN["map"]["cols"][0]:
 		if not _nodes.has(n["id"]): continue
 		var curve: Curve3D = sys.lane_curve(from, _nodes[n["id"]]["pos"]); var L := curve.get_baked_length()
-		var mat = sys.mat("LANE_FLAT", {"col": Color(GS.MAP_EMBER, 1.0), "px": 1.25})
+		var mat = sys.mat("LANE_FLAT", {"col": Color(GS.MAP_EMBER, 1.0), "px": 1.65})
 		var mi = sys.mi(sys.route_ribbon(curve, 1.6, 2.0, _nodes[n["id"]]["ring_r"] * 1.05), mat, Vector3(0, 0.12, 0)); mi.extra_cull_margin = L
 		root3.add_child(mi)
 		_lanes["@>" + str(n["id"])] = {"a": "@", "b": str(n["id"]), "mi": mi, "mat": mat}
@@ -1422,6 +1443,7 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	if fs != null: h = _hull(C.factionOfTpl(fs["tpl"]), str(C.HULLS[fs["tpl"]].get("cls", "Cruiser")), TOKEN_FLAGSHIP_LEN)
 	if h != null:
 		t.add_child(h)
+		_map_ship_rim(h)
 		_add_engine_mounts(h)
 	else:
 		var hull = PrismMesh.new(); hull.size = Vector3(1.4, 3.4, 0.5)
@@ -1436,7 +1458,12 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 		var e = _hull(C.factionOfTpl(esc[i]["tpl"]), str(C.HULLS[esc[i]["tpl"]].get("cls", "Frigate")), TOKEN_ESCORT_LEN)
 		if e != null:
 			e.position = Vector3(-3.8, -0.4, 3.0 if i == 0 else -3.0); t.add_child(e)
+			_map_ship_rim(e)
 			_add_engine_mounts(e)
+	var token_key := OmniLight3D.new()
+	token_key.light_color = Color(0.95, 0.94, 0.90); token_key.light_energy = 6.5; token_key.omni_range = 15.0
+	token_key.omni_attenuation = 0.65; token_key.position = Vector3(-1.5, 6.0, 5.5); token_key.shadow_enabled = false
+	t.add_child(token_key)
 	_token_glow = sys.glow(t, L["light"], 3.6, stern, 2.0, 0.6)
 	_token_light = OmniLight3D.new()
 	_token_light.light_color = L["light"]; _token_light.omni_range = 9.0; _token_light.position = stern
@@ -1569,9 +1596,15 @@ func _parts(root: Node) -> Dictionary:
 		if nd is VisualInstance3D: out["vis"].append(nd)
 		var m = nd.material_override if nd is GeometryInstance3D else null
 		# the model's own bounds, in the stop's space: solid meshes only (no glow, cloud or orbit sheets, no scattered rocks)
-		if nd is MeshInstance3D and nd.mesh != null and root.is_inside_tree() and not (m is ShaderMaterial and m.shader != null and m.shader.code.contains("blend_add")):
-			var bb: AABB = inv * nd.global_transform * nd.get_aabb()
-			if bb.size.length() < 16.0: out["aabb"] = bb if out["aabb"].size == Vector3.ZERO else out["aabb"].merge(bb)
+		if nd is MeshInstance3D and nd.mesh != null:
+			if root.is_inside_tree() and not (m is ShaderMaterial and m.shader != null and m.shader.code.contains("blend_add")):
+				var bb: AABB = inv * nd.global_transform * nd.get_aabb()
+				if bb.size.length() < 16.0: out["aabb"] = bb if out["aabb"].size == Vector3.ZERO else out["aabb"].merge(bb)
+			for s in nd.mesh.get_surface_count():
+				var sm = nd.get_surface_override_material(s)
+				if sm is StandardMaterial3D and sm.emission_enabled and not seen.has(sm):
+					seen[sm] = true
+					out["std"].append([sm, sm.emission_energy_multiplier])
 		if m == null or seen.has(m): continue
 		seen[m] = true
 		if m is ShaderMaterial and m.has_meta("map_mat") and m.shader != null:   # the map's own shaders: their brightness is "gain", "light" or "ember"
@@ -1607,7 +1640,7 @@ func _paint_lanes() -> void:
 		var L = _lanes[k]
 		if L["a"] == "@":
 			if L.has("mi"): L["mi"].visible = R.get("pos") == null and av.has(L["b"])
-			L["mat"].set_shader_parameter("col", for_screen(Color(GS.MAP_EMBER, 1.0))); L["mat"].set_shader_parameter("px", 1.25 * kk)
+			L["mat"].set_shader_parameter("col", for_screen(Color(GS.MAP_EMBER, 1.0))); L["mat"].set_shader_parameter("px", 1.65 * kk)
 			continue
 		var A = _nodes[L["a"]]["n"]; var Bn = _nodes[L["b"]]["n"]
 		var behind = int(A["col"]) < current_col
@@ -1616,15 +1649,15 @@ func _paint_lanes() -> void:
 		var nxt = R.get("pos") == L["a"] and av.has(L["b"])
 		var ahead = _reachable.has(L["a"]) and _reachable.has(L["b"])
 		var past = not trav and not nxt and not ahead
-		var col = pale(GS.PALE); var w = 0.6
-		if trav or past: col = pale(GS.PALE_CUT)
-		elif lit.has(k): col = pale(0.5)
+		var col = pale(GS.PALE); var w = 0.9
+		if trav or past: col = pale(GS.PALE_CUT); w = 0.7
+		elif lit.has(k): col = pale(0.72); w = 1.05
 		if hot_next and not trav and not past:
-			if look_lanes.has(k): col = pale(0.6)
-			elif not keep.has(L["a"]): col = pale(GS.PALE_CUT)
-		if nxt: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
-		if nxt and hot_next and L["b"] == _hot: w = 1.75
-		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
+			if look_lanes.has(k): col = pale(0.82); w = 1.05
+			elif not keep.has(L["a"]): col = pale(GS.PALE_CUT); w = 0.7
+		if nxt: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.65
+		if nxt and hot_next and L["b"] == _hot: w = 2.25
+		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.65
 		L["mat"].set_shader_parameter("col", col); L["mat"].set_shader_parameter("px", w * kk)
 
 func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where the fleet is and settles back over the chart

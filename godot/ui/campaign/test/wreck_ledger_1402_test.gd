@@ -146,9 +146,15 @@ func run() -> void:
 		check(art != null and art.texture != null, "row %d shows its hull outline" % (i + 1))
 		check(texts(list.get_child(i)).contains(str(i + 1)), "row %d shows its number key" % (i + 1))
 	var card := texts(ui.modal_box)
-	check(card.contains("Battle pay +") and card.contains("Spoils: +"), "battle pay and the node's spoils are labelled apart")
+	var pay_lbl: Label = ui.modal_box.find_child("VictoryPay", true, false)
+	check(pay_lbl != null and pay_lbl.text.begins_with("+") and pay_lbl.text.ends_with("credits")
+		and not card.contains("Battle pay +") and not card.contains("Spoils: +")
+		and pay_lbl.tooltip_text.contains("Battle pay +") and pay_lbl.tooltip_text.contains("Spoils +"),
+		"battle pay and spoils combine into one credit total with split on hover")
 	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked to start")
-	check(texts(l.footer).contains("goes to the hold."), "the card says where the pick goes before anything is taken")
+	var conf0: Button = l.footer.find_child("ConfirmSalvage", true, false)
+	check(not texts(l.footer).contains("goes to the hold.") and conf0 != null and conf0.text == "Keep in hold · Confirm",
+		"refit hold boilerplate is removed and primary button reads Keep in hold · Confirm")
 	var credits: float = C.RUN["credits"]
 	key(KEY_4)
 	await frames()

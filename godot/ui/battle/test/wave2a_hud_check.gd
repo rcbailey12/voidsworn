@@ -248,19 +248,24 @@ func _check_card(h) -> void:
 	h.ledger.ensure_layout()
 	var words: Array = tc.items.map(func(it): return str(it.t))
 	var joined := " | ".join(words)
-	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) >= 0.0), "card: SH and HULL meters both carry the volley's forecast")
-	check("SH" in words and "HULL" in words and "9/9" in words and "26/26" in words, "card: each meter names itself and its figure once")
+	check(tc.meters.is_empty(), "card: Option 1B removes separate SH and HULL meter bars below the ship frame")
+	check(bool(tc.shield_arc.get("show", false)) and float(tc.shield_arc.get("after", -1.0)) >= 0.0 and tc.hull_footer_rect.has_area(),
+		"card: Option 1B folds glowing blue shield arc + SH pill and bottom HULL readout into the unified ship frame")
+	check("SH" in words and "HULL" in words and "9/9" in words and "26/26" in words, "card: unified frame names SH and HULL with their figures once")
 	check("EXPECTED" in words and "0" in words and "12" in words, "card: post-volley figures (shield 0, hull 12) and the honest word EXPECTED")
 	check(not ("BREAKS" in words) and not ("DESTROYED" in words), "card: no certain word while any gun can miss")
 	check(tc.items.any(func(it): return str(it.t) == "12" and str(it.face) == "AzeretMono"), "card: the post-volley figure is set in Azeret Mono")
-	# Issue 4030: a plain trait word only where the gun beats a defence (the lance passes the shield and the armour; the
-	# battery has no trait); no head row, no marks; the gun that cannot fire folds into one quiet line.
-	var traits: Array = tc.items.filter(func(it): return str(it.role) == "trait").map(func(it): return str(it.t))
-	check(traits == ["Pierces shields \u00b7 Ignores armour"], "card: trait words only on the gun that has them (%s)" % str(traits))
+	# Issue 4030 R3: compact weapon trait icons sit inline next to weapon names; repeating "Pierces shields" text lives on hover only.
+	var traits: Array = tc.items.filter(func(it): return str(it.role) == "trait")
+	var ic_kinds: Array = tc.weapon_icons.map(func(wi): return str(wi.kind))
+	check(traits.is_empty() and ic_kinds == ["shield_pierce", "armor_pierce"] and not joined.contains("Pierces shields"),
+		"card: inline trait icons replace repeating Pierces shields text (%s)" % str(ic_kinds))
 	check(not ("WEAPON" in words) and not ("ARM" in words) and not ("EVD" in words) and not ("SH" in words and "HIT" in words),
 		"card: no mark head row and no armour or evasion chips on the surface")
-	check(tc.items.filter(func(it): return str(it.role) == "weapon").size() == 2 and "+1 point defense" in words
-		and not joined.contains("Spark flak"), "card: only the two bearing guns get rows; the third folds into \"+1 point defense\"")
+	check(tc.items.filter(func(it): return str(it.role) == "weapon").size() == 2
+		and not tc.items.any(func(it): return str(it.role) == "weapon_idle")
+		and not joined.contains("Spark flak") and not joined.contains("point defense"),
+		"card: only weapons that can fire get rows (no +N out of arc / idle line)")
 	check(h.ledger.target_pinned and not h.ledger.weapons_r.has_area() and h.ledger.log_r.size.y <= 31.0 * h.k + 1.0,
 		"card: while pinned the deck's weapon strip steps aside and the Log folds to one line")
 	var log_hit: Array = h.ledger.hits.filter(func(x): return str(x.act) == "log_collapse")
@@ -277,22 +282,30 @@ func _check_card(h) -> void:
 		"card: RETURNS FIRE shows the warning shape, its gun, hit chance and damage")
 	check("EXPECTED VOLLEY" in words and "23" in words and not joined.contains("all to hull") and not joined.contains("(F)"),
 		"card: the footer says the total only; the arc letter and the split live in the tips")
-	# Issue 4030 R2: every decision figure (post-volley SH and HULL, hit chances, the volley) ends in one right-hand column,
-	# the blocks split by thin rules, and no odds segments repeat a hit chance beside its figure.
-	var col_right: Array = tc.items.filter(func(it): return str(it.role) in ["post", "weapon_pct"] or (str(it.role) == "volley" and str(it.t) == "23"))\
+	# Issue 4030 R3: weapon hit chances and expected volley share one right-hand column, blocks split by thin rules.
+	var col_right: Array = tc.items.filter(func(it): return str(it.role) == "weapon_pct" or (str(it.role) == "volley" and str(it.t) == "23"))\
 		.map(func(it): return roundf(float(it.x) + float(it.w)))
-	check(col_right.size() == 5 and col_right.all(func(x): return absf(x - col_right[0]) <= 1.0) and tc.rules.size() == 2
+	check(col_right.size() == 3 and col_right.all(func(x): return absf(x - col_right[0]) <= 1.0) and tc.rules.size() == 2
 		and not FileAccess.get_file_as_string("res://ui/battle/target_card.gd").contains("odds_seg"),
-		"card: the decision figures share one right edge (%s), two block rules, no odds segments" % str(col_right))
+		"card: the weapon hit chances and volley share one right edge (%s), two block rules, no odds segments" % str(col_right))
 	check(not joined.contains("Hull intact") and not joined.contains("Shield pool") and not joined.contains("Click to pin"),
 		"card: the trimmed words are gone from the surface (R177)")
 	var tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
-	check(tips.contains("9 to shields, 14 to hull.") and tips.contains("Arc: F.") and tips.contains("vs shield: 60% passes it.")
+	check(tips.contains("9 to shields, 14 to hull.") and tips.contains("Arc: F.") and tips.contains("Pierces shields") and tips.contains("vs shield: 60% passes it.")
 		and tips.contains("Prow shield catches 9.") and tips.contains("Returns fire:") and tips.contains("EXPECTED: on average"),
 		"card: every moved explanation is in a hover tip")
+	# Option 1B section HP inside hull slices + anchored called-shot crit badge (never top-right corner)
+	var called_card := _card()
+	called_card["sections"] = [
+		{"label": "PROW", "hp": 35, "max": 35, "fraction": 1.0, "lost": false},
+		{"label": "MID", "hp": 30, "max": 54, "fraction": 30.0 / 54.0, "lost": false},
+		{"label": "ENG", "hp": 0, "max": 30, "fraction": 0.0, "lost": true},
+	]
+	called_card["can_call"] = true
+	called_card["called"] = {"sec": "mid", "aim": 15, "crit": 15, "secs": [{"id": "prow", "ok": true}, {"id": "mid", "ok": true}, {"id": "eng", "ok": false}]}
 	for kk in [0.9, 1.0, 1.3]:
 		tc.set_scale_k(kk)
-		tc.set_pinned_ship(_card(), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+		tc.set_pinned_ship(called_card, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
 		var rects := _text_rects(tc.items)
 		var min_fs := 999.0
@@ -305,13 +318,19 @@ func _check_card(h) -> void:
 		for wp in tc.warns:
 			var ws: float = Kit.MARK_SIZE * kk
 			shapes.append(Rect2(Vector2(wp) - Vector2(ws, ws) * 0.5, Vector2(ws, ws)))
+		for wi in tc.weapon_icons:
+			shapes.append(Rect2(wi.rect))
 		var all := rects.duplicate()
 		all.append_array(shapes)
 		var card_r := Rect2(Vector2.ZERO, tc.pinned_card.size)
 		check(_overlaps(all) == 0 and shapes.all(func(r): return card_r.encloses(r)),
-			"card k=%.1f: zero overlaps between words and the warning shape, all inside the card (%d)" % [kk, _overlaps(all)])
-		var bars_ok: bool = tc.meters.all(func(m): return card_r.encloses(Rect2(m.bar).grow(Kit.PIN_OVERHANG * kk)))
-		check(bars_ok and _overlaps(tc.meters.map(func(m): return Rect2(m.bar)) + rects) == 0, "card k=%.1f: meter bars and their pins sit clear of the words" % kk)
+			"card k=%.1f: zero overlaps among words, trait icons and warning shape, all inside the card (%d)" % [kk, _overlaps(all)])
+		var sec_hps: Array = tc.items.filter(func(it): return str(it.role) == "section_hp").map(func(it): return str(it.t))
+		var mid_r: Rect2 = tc.section_rects.get("mid", Rect2())
+		check(sec_hps == ["35", "30/54", "0"] and tc.called_badge_rect.has_area()
+			and absf(tc.called_badge_rect.get_center().x - mid_r.get_center().x) <= 6.0 * kk
+			and tc._well_rect.encloses(tc.called_badge_rect),
+			"card k=%.1f: section HP renders on slices (%s) and +15%% crit badge anchors flush to called section" % [kk, str(sec_hps)])
 	tc.set_scale_k(1.0)
 	tc.set_pinned_ship(_card(false, true), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
@@ -324,11 +343,12 @@ func _check_card(h) -> void:
 		wo.erase("sh_mark")
 		wo.erase("arm_mark")
 	plain.bearing = 0
+	plain.shp = 0.0
+	plain.shMax = 0.0
 	tc.set_pinned_ship(plain, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
-	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) < 0.0)
-		and not tc.items.any(func(it): return str(it.role) == "trait"),
-		"card: with no volley shown the meters show now only and no trait words")
+	check(tc.meters.is_empty() and not bool(tc.shield_arc.get("show", false)) and tc.weapon_icons.is_empty(),
+		"card: 0 max shield skips shield arc and no volley shows no forecast or trait icons")
 	var friend := _card(false)
 	friend["side"] = "player"
 	tc.set_pinned_ship(friend, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
