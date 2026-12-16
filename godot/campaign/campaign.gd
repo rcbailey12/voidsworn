@@ -1263,7 +1263,11 @@ func modName(m) -> String:
 	if MOD_NAMES.has(f) and jt(MOD_NAMES[f].get(m)): return MOD_NAMES[f][m]
 	return MODULES[m]["n"]
 # issue 1653: the effect line, then the flavour line when the salvage has one (the card footer)
-func relicText(r) -> String: return str(RELICS[r]["d"]) + (("\n" + str(RELICS[r]["fl"])) if jt(RELICS[r].get("fl")) else "")
+func relicD(r) -> String:   # issue 4049: the Chorus battle pay lands as biomass (Cold-space hoard), so its text says biomass
+	var d = str(RELICS[r]["d"])
+	return d.replace("credits", hullWord()) if _is_chorus() else d
+func relicText(r) -> String:
+	return relicD(r) + (("\n" + str(RELICS[r]["fl"])) if jt(RELICS[r].get("fl")) else "")
 func relicName(r) -> String:
 	var f = RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "voidsworn"
 	if RELIC_NAMES.has(f) and jt(RELIC_NAMES[f].get(r)): return RELIC_NAMES[f][r]
@@ -1273,11 +1277,20 @@ func runWord(fac = null) -> String:
 	return or_(RUN_WORD.get(f), "run")
 # no shield relic for a shieldless fleet; R1 (relics synthesis fix 4): none that can never act: the coils with no ability in the fleet,
 # the logbook when every captain is at the top rank, the chalked roll for a lone ship
+# issue 4049: the last two jumps before the final boss (sector 3), where extra experience has nothing left to buy
+func relicXpLate() -> bool:
+	if RUN == null or float(z0(RUN.get("sector"))) < 3 or not (RUN.get("map") is Dictionary) or RUN.get("pos") == null: return false
+	var cols = RUN["map"].get("cols")
+	if not (cols is Array): return false
+	for i in range(cols.size()):
+		for n in cols[i]:
+			if n is Dictionary and n.get("id") == RUN["pos"]: return i >= cols.size() - 3
+	return false
 func relicUseful(r) -> bool:
 	var F = RUN["fleet"] if RUN != null and RUN.get("fleet") is Array else []
 	if r == "lattice": return jt(fleetKit().get("shields"))
 	if r == "coils": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")))
-	if r == "logbook": return F.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
+	if r == "logbook": return not relicXpLate() and F.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
 	if r == "martyr": return F.size() > 1
 	# issue 1653 offer gates for the new salvage: each needs the fleet shape it works with
 	if r == "spotter": return F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "launch")
@@ -1874,6 +1887,13 @@ func coreEatEligible() -> Array:
 	for p in PATRONS.keys():
 		if favourTier(p) < synced: out.append(p)
 	return out
+# issue 4049 (PT3): one plain line for a core's sync, "Sync: Partial sync, 6 of 12 to Synced."
+func coreSyncLine(p) -> String:
+	var t = favourTier(p); var nx = FAVOUR_TIERS[t + 1] if t + 1 < FAVOUR_TIERS.size() else null
+	return "Sync: " + str(FAVOUR_TIERS[t]["n"]) + ((", " + numstr(favourOf(p)) + " of " + numstr(nx["at"]) + " to " + str(nx["n"]) + ".") if nx != null else ".")
+func coreSyncShort(p) -> String:   # issue 4049: "Partial sync 6/12" (the next tier's mark), or the tier alone at the top
+	var t = favourTier(p); var nx = FAVOUR_TIERS[t + 1] if t + 1 < FAVOUR_TIERS.size() else null
+	return str(FAVOUR_TIERS[t]["n"]) + ((" " + numstr(favourOf(p)) + "/" + numstr(nx["at"])) if nx != null else "")
 func coreEatDue() -> bool:
 	return RUN != null and RUN["fac"] == "chorus" and float(RUN["sector"]) == 3.0 and not jt(RUN.get("eatCoreSeen")) and not coreEatEligible().is_empty()
 func eatsCoreBoon(b, p) -> bool:
@@ -2357,7 +2377,13 @@ func ACT_startRun() -> void:
 	saveRun()
 	aspectScreen()
 func _roll_aspect_offer() -> Array:
-	return shuffle(ASPECTS.keys()).slice(0, 4 if float(z0(RUN.get("mastery"))) >= 2 else 3)
+	# issue 4049: a flagship with no shields is never offered an aspect whose only use is shields (Storm Array for the Chorus).
+	# The whole list is still shuffled first, so the random stream moves exactly as before.
+	var f = ensureFlagship(); var shieldless: bool = f != null and float(derive(f)["shMax"]) <= 0.0
+	return shuffle(ASPECTS.keys()).filter(func(k): return not (shieldless and aspectNeedsShields(k))).slice(0, 4 if float(z0(RUN.get("mastery"))) >= 2 else 3)
+func aspectNeedsShields(k) -> bool:
+	var fx = ASPECTS[k].get("fx", {}) if ASPECTS.has(k) else {}
+	return fx is Dictionary and not fx.is_empty() and fx.keys().all(func(x): return x in ["ionPlus", "regenPct"]) and fx.has("regenPct")
 func aspectScreen() -> void:
 	var f = ensureFlagship()
 	var opts = _aspect_setup.get("offer")
@@ -3074,7 +3100,7 @@ func ACT_lateBuy(id: String) -> void:
 	var st = yard_node["stock"]["late"]; shopPay(o["cost"])
 	if o["kind"] == "relic":
 		st["bought"].append(o["r"]); changeFleet(func(): addRelic(o["r"]))
-		toast(relicName(o["r"]) + " is yours. " + str(RELICS[o["r"]]["d"]))
+		toast(relicName(o["r"]) + " is yours. " + relicD(o["r"]))
 	else:
 		st["cp"] = true; RUN["lateCp"] = float(z0(RUN.get("lateCp"))) + 1; RUN["cpCap"] = float(RUN["cpCap"]) + 1
 		toast("Command grows: " + numstr(commandCap()) + " command points.")
@@ -4383,7 +4409,7 @@ func applyOutcome(r) -> Array:
 	if jt(r.get("relic")):
 		var rl = randomRelic()
 		if rl != null:
-			addRelic(rl); changeFleet(_noop); out.append("Salvage gained: " + relicName(rl) + ". " + str(RELICS[rl]["d"]))
+			addRelic(rl); changeFleet(_noop); out.append("Salvage gained: " + relicName(rl) + ". " + relicD(rl))
 		else:
 			_add_currency(80.0); out.append("No salvage left to find. +80 " + hullWord() + " instead.")
 	if jt(r.get("dmgOne")):
@@ -5523,6 +5549,8 @@ func finishBattle(result: String) -> void:
 		if u.get("ship") == null: continue
 		var ship = u["ship"]
 		if u["side"] == "player":
+			var asked = B.get("treeRoleAsked") is Dictionary and jt(B["treeRoleAsked"].get(u["id"]))
+			if (asked or jt(u.get("treeRoleChanged"))) and u.get("treeRole") is String: ship["role"] = u["treeRole"]   # issue 4049: the Chorus role the player chose is kept
 			if ship.get("car") == null: ship["car"] = {"dealt": 0, "kills": 0, "battles": 0}
 			var c = ship["car"]; c["dealt"] = float(c["dealt"]) + jsround(float(z0(u.get("dealt")))); c["kills"] = float(c["kills"]) + float(z0(u.get("kills"))); c["battles"] = float(c["battles"]) + 1
 		if jt(u.get("dead")) and not jt(u.get("exited")):

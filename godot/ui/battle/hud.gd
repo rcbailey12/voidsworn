@@ -483,9 +483,9 @@ func set_command(label: String, ready: bool, available := false, armed := false,
 	ledger.mark()
 
 
-func set_top(round_n: int, turn: String, objective: String, end_text: String, end_on: bool, speed_fast: bool, threat_on: bool) -> void:
-	_last["set_top"] = [round_n, turn, objective, end_text, end_on, speed_fast, threat_on]
-	ledger.top = {"round": round_n, "turn": turn, "objective": objective, "end_text": end_text, "end_on": end_on}
+func set_top(round_n: int, turn: String, objective: String, end_text: String, end_on: bool, speed_fast: bool, threat_on: bool, win_rule := "") -> void:
+	_last["set_top"] = [round_n, turn, objective, end_text, end_on, speed_fast, threat_on, win_rule]
+	ledger.top = {"round": round_n, "turn": turn, "objective": objective, "end_text": end_text, "end_on": end_on, "win_rule": win_rule}   # issue 4049: win_rule is the objective's hover
 	ledger.mark()
 	_round = round_n
 

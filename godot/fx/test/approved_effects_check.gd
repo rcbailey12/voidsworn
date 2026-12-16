@@ -285,12 +285,7 @@ func _play_events() -> Dictionary:
 		if not (str(k) in ["blink", "nova", "launch"]):
 			ab = str(k)
 			break
-	var cmd := ""
-	var cs = b.TBL.get("COMMANDS", {})
-	for c in (cs.values() if cs is Dictionary else cs):
-		if c is Dictionary and c.has("id"):
-			cmd = str(c["id"])
-			break
+	var cmd := "barrage"   # issue 4049: Vex's Fire for effect, the Command this check always fired (the old COMMANDS copy is gone)
 	var real = b.gfx
 	var rec := Rec.new()
 	root.add_child(rec)

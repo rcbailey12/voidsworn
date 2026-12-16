@@ -596,12 +596,37 @@ func command_info() -> Dictionary:
 		var cmd = R.commandFor("player")
 		if cmd != null:
 			var fac = R.RUN.get("fac", "voidsworn") if R.RUN != null else "voidsworn"
-			var tier: int = int(R.cmdTier())
-			var next: int = int(R.cmdTier(1))
+			var tier: int = R.cmdGiveTier()   # issue 4049 (PT2): the Reserve Signal Key's second call previews at the tier it fires at
+			var next: int = tier if R.jt(R.B.get("cmdUsed")) else int(R.cmdTier(1))
 			info = {"label": str(cmd["n"]), "power": tier + 1, "effect": R.cmdDesc(cmd, tier, fac),
-				"next": R.cmdDesc(cmd, next, fac) if next > tier else "", "used": R.jt(R.B.get("cmdUsed")), "rider": R.riderLine(cmd)}   # issue 1651: the Command's rider line
+				"next": R.cmdDesc(cmd, next, fac) if next > tier else "", "used": R.jt(R.B.get("cmdUsed")) and not R.spareReady(), "rider": R.riderLine(cmd),   # issue 1651: the Command's rider line
+				"second": R.spareReady(),   # issue 4049 (PT2): the Reserve Signal Key's second call is ready
+				"targets": R.barragePreview("player") if (str(cmd.get("id")) == "barrage" and R.canCommand("player")) else []}   # issue 4049: Fire for effect names its targets
 	_leave(false)
 	return info
+# issue 4049: the battle objective's exact win rule in one line, for the objective's hover (read only)
+func objective_rule() -> String:
+	_enter()
+	var r := _i_objective_rule(); _leave(false); return r
+func _i_objective_rule() -> String:
+	if R == null or R.B == null: return ""
+	var B = R.B
+	if B.get("cfg") is Dictionary and B["cfg"].get("kind") == "boss": return "Win: destroy the boss. Its escorts do not have to die; when it falls they flee."
+	var o = B.get("obj"); var t := str(o.get("type")) if o is Dictionary else "rout"
+	var rout := ""
+	if B.get("cp0") is Dictionary and not R.jt(B.get("nemNoRout")):
+		var start := float(B["cp0"]["enemy"]); var now := float(R.sideCP("enemy")) + float(R.riserCP("enemy"))
+		rout = "their fleet breaks when it is down to %s of its %s command points (now %s; each ship counts its own command points, shown on its card)" % [R.ns(floorf(start * 0.35 * 100.0) / 100.0), R.ns(start), R.ns(now)]
+	var or_rout := (" Or win early: " + rout + ".") if rout != "" else ""
+	match t:
+		"hunt": return "Win: destroy the flagship before it jumps out at the end of round %d. Breaking the escorts does not win this one." % int(o.get("rounds", 6))
+		"intercept": return "Win: destroy %d of the %d transports. If more than %d get through, the escorts break off and you win only part of the prize. Breaking the escorts does not win this one." % [int(o.get("need", 1)), int(o.get("total", 1)), int(o.get("total", 1)) - int(o.get("need", 1))]
+		"break": return "Win: get %d of your ships off the east edge (end a move on a green hex to jump clear)." % int(o.get("need", 1)) + or_rout
+		"hold": return "Win: start 3 rounds with a ship next to the relay and no enemy beside it (you %d of 3). The enemy wins the same way (them %d of 3)." % [int(o.get("score", 0)), int(o.get("escore", 0))] + or_rout
+		"defend": return "Win: keep the station alive to the end of round %d. Each enemy ship next to it at a round's start takes 1 integrity; at 0 you must withdraw." % int(o.get("rounds", 6)) + or_rout
+		"flagship": return "Win: destroy their flagship and the rest scatter." + or_rout
+	if R.jt(B.get("nemNoRout")): return "Win: destroy every enemy ship. This Hunter fights to the last hull."
+	return ("Win: " + rout + ".") if rout != "" else "Win: destroy every enemy ship."
 func command() -> bool:
 	_enter()
 	if halted != "": var h = false; _leave(false); return h

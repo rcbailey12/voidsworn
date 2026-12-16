@@ -1,5 +1,5 @@
 {
-  "sha256": "7c56565c2c0b9f3ed1afcec8c0f9d19c0833abfa027dbd6df6540e833ffecca9",
+  "sha256": "794927c4fe058293607c0f6e874f4341acbede5540fd6eefe37393d379da01d4",
   "source": "repo root",
   "tables": {
     "W": {
@@ -693,7 +693,7 @@
     "MASTERY_PERKS": [
       null,
       {"n":"Alternate fleet","d":"Choose a second starting fleet for this admiral."},
-      {"n":"Wider counsel","d":"Your flagship is offered four refits instead of three."},
+      {"n":"Wider counsel","d":"Your flagship is offered four Aspects instead of three."},
       {"n":"Second Command","d":"Choose between two Commands before the run."},
       {"n":"Flag captain","d":"Your flagship starts at Mk II, its captain two ranks up with a perk."}
     ],

@@ -64,6 +64,7 @@ headless|scenes/battle/test/battle_recovery_2171_test.gd|-|-|issue 2171: shared 
 headless|campaign/test/cinder_prizes_test.gd|-|-|issue 41 (R78 Q9): captured Hegemony and Eclipse hulls at the Crusade yards from run 3, links ripped out, Crusade prices; gate, stock, price, ripped buy, ripped battle rules
 headless|campaign/test/salvage_1653_test.gd|-|-|issue 1653: the new salvage relics and refits are only offered where they can act, every new id has data and card text, ledger2 raises the Command cap
 headless|campaign/test/core_eat_test.gd|-|-|issue 42 (R78 Q15): the Chorus core-eating offer in sector 3, the growth, the lost protocols, refusing, the save round trip and other factions
+headless|campaign/test/pkg1a_4049_check.gd|-|-|issue 4049 Package 1A: second Command preview, regrowth sections, boarding loop, ring-2 launch, Hold the Station win, Fire for effect targets, free torpedo reload, enemy repair log, kept Chorus roles, win rule lines, hidden 0% boarding, core sync, Storm and logbook offer filters, Chorus salvage text
 headless|campaign/test/core_sync_test.gd|-|res://campaign/test/core_sync_cases.json|core sync announcements match the saved cases; the optional shots argument is omitted
 headless|campaign/test/event_distribution_test.gd|-|-|issue 1149: all faction event cards, choices, saved keys and the quiet fallback
 headless|campaign/test/free_exit_test.gd|-|res://campaign/test/free_exit_cases.json.gz|free exits match the saved cases at entry, result and map

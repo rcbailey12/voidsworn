@@ -416,7 +416,7 @@ static func sector_notes(C) -> Dictionary:
 			if C.FACTIONS.has(f): rivals.append(str(C.FACTIONS[f]["n"]).trim_prefix("The "))
 	var cores: Array = []
 	for p in R["patrons"]:
-		if C.PATRONS.has(p): cores.append({"short": str(C.PATRONS[p]["short"]), "name": str(C.PATRONS[p]["n"]), "theme": str(C.PATRONS[p]["theme"])})
+		if C.PATRONS.has(p): cores.append({"short": str(C.PATRONS[p]["short"]), "name": str(C.PATRONS[p]["n"]), "theme": str(C.PATRONS[p]["theme"]), "sync": C.coreSyncShort(p)})   # issue 4049: sync progress
 	var heat: Array = []
 	if R.get("heat") is Array:
 		for kk in R["heat"]:
@@ -447,7 +447,7 @@ static func run_notes(C) -> Dictionary:
 		var B0 = C.BOONS[b["id"]]; var r := int(float(C.z0(b.get("r"))))
 		boons.append({"n": str(B0["n"]), "tier": "Linked" if _jt(B0.get("duo")) else str(C.RARITY[r]["n"]), "d": str(C.BOON_D[b["id"]][r])})
 	var relics: Array = []
-	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": str(C.RELICS[r]["d"])})
+	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": C.relicD(r)})
 	return {"admiral": admiral(C), "aspect": aspect(C), "boons": boons, "relics": relics, "hold": hold_count(C)}
 
 

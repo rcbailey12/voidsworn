@@ -1123,6 +1123,26 @@ func _build_market() -> void:
 		_with_reason(_market, b, ("Maximum refit level." if lv >= mx else "Not enough funds.") if b.disabled else "")
 
 
+# issue 4049: a hull on sale in words: its guns, its special ability and its refit (graft) slots
+static func hull_brief(c, tpl: String) -> String:
+	var hull: Dictionary = c.HULLS[tpl]; var fac := str(c.factionOfTpl(tpl)); var ch := fac == "chorus"
+	var counts := {}; var order := []
+	for pair in hull.get("w", []):
+		var nm := str(c.wName(fac, pair[0]))
+		if not counts.has(nm): order.append(nm)
+		counts[nm] = int(counts.get(nm, 0)) + 1
+	var guns := PackedStringArray()
+	for nm in order: guns.append((str(counts[nm]) + " x " if int(counts[nm]) > 1 else "") + nm)
+	var lines := PackedStringArray(["Weapons: " + (", ".join(guns) if not guns.is_empty() else "none")])
+	var ab = c.ABILITIES.get(hull.get("ab"), {}) if hull.get("ab") != null else {}
+	if hull.get("ab") == "launch": lines.append("Special: launches %s wing%s (hangar %d)" % [str(c.numstr(hull.get("hangar", 1))), "" if int(c.z0(hull.get("hangar"))) == 1 else "s", int(c.z0(hull.get("hangar")))])
+	elif ab is Dictionary and not ab.is_empty(): lines.append("Special: " + str(ab.get("n", "")) + ". " + str(ab.get("d", "")))
+	else: lines.append("Special: none")
+	var slots := int(c.z0(hull.get("slots")))
+	lines.append(("Graft slots: " if ch else "Refit slots: ") + str(slots))
+	return "\n".join(lines)
+
+
 func _hull_for_sale(tpl: String, captured: bool) -> void:
 	var hull: Dictionary = C.HULLS[tpl]
 	var offer := PreviewOp.plan(C, "buyHull", tpl, -1)
@@ -1133,7 +1153,12 @@ func _hull_for_sale(tpl: String, captured: bool) -> void:
 	name_lbl.size.x = float(px(380))
 	_broker_box.add_child(name_lbl)
 	var points: float = hull["cp"]
-	_broker_box.add_child(Kit.role_label("%s · %s command point%s" % [C.clsName(hull["cls"]), C.numstr(points), "" if points == 1 else "s"], "Shipyard list", "stats", k, SYTheme.TEXT2))
+	var stats_lbl := Kit.role_label("%s · %s command point%s" % [C.clsName(hull["cls"]), C.numstr(points), "" if points == 1 else "s"], "Shipyard list", "stats", k, SYTheme.TEXT2)
+	_broker_box.add_child(stats_lbl)
+	# issue 4049: what the hull brings, before you buy it, on hover (the resting card keeps its size for the fit checks)
+	var brief := hull_brief(C, tpl)
+	for l in [name_lbl, stats_lbl]:
+		l.tooltip_text = brief; l.mouse_filter = Control.MOUSE_FILTER_PASS
 	var summary := Kit.disclosure(_broker_box, "Offer details", "Shipyard list", k)
 	if _first_offer == null:
 		_first_offer = summary

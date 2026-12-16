@@ -586,7 +586,10 @@ func _turn_block(r: Rect2) -> Rect2:
 
 	var obj := plain(str(top.get("objective", "")))
 	if obj != "":
+		var obj_y := y
 		y = _paragraph(x, y, obj, w, 2, TEXT2)
+		var rule := str(top.get("win_rule", ""))
+		if rule != "": _hit(Rect2(x, obj_y, w, y - obj_y), "", null, rule)   # issue 4049: the exact win rule on hover; the resting line is unchanged
 
 	var box_w := r.size.x
 	if rows.is_empty():

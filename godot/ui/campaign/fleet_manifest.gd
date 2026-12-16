@@ -180,7 +180,9 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 	var tip := [Kit.preview(str(ship["name"]), Kit.text_cap("Tooltip", "name")[0]),
 		Kit.preview(str(hull["n"]) + " · Mk " + C.roman(ship["mk"]), Kit.text_cap("Tooltip", "label")[0]),
 		"Hull " + C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"])]
-	if not ability.is_empty(): tip.append(Kit.preview(str(ability["n"]) + ": " + str(ability["d"]), Kit.text_cap("Tooltip", "effect")[0]))
+	if not ability.is_empty(): tip.append(str(ability["n"]) + ": " + str(ability["d"]))   # issue 4049: the whole ability line; a tooltip wraps, it never needs an ellipsis
+	var honors := wing_honors(C, ship)
+	if honors != "": tip.append(honors)   # issue 4049: the wings' veteran perks (Ship killers, Picket pilots, Aces...)
 	b.tooltip_text = "\n".join(PackedStringArray(tip))
 	row_hover.watch(b)
 	picture(ship, Rect2(22, 5, start - 32, 40), b)
@@ -380,6 +382,14 @@ static func spec_lines(c, ship: Dictionary) -> Array:
 # A hull as it would arrive (Mk I, no refits), for spec_lines only: never added to the run. Its captain is the one newShip
 # would really install: the nth recovered captain in the reserve when newShip would take one (same test as newShip: no
 # battle running, a reserve to draw from), else a fresh lieutenant. The reserve is read, never popped (issue 1449, Artoo).
+# issue 4049: a carrier's wing honors in one line, "Wing honors: Aces (wings aim 10 better), Ship killers (...)", "" without any
+static func wing_honors(c, ship: Dictionary) -> String:
+	var vet = ship.get("wingVet")
+	if not (vet is Dictionary) or not (vet.get("perks") is Array) or vet["perks"].is_empty(): return ""
+	var parts := PackedStringArray()
+	for p in vet["perks"]:
+		if c.WING_PERKS.has(p): parts.append(str(c.WING_PERKS[p]["n"]) + " (" + str(c.WING_PERKS[p]["d"]).trim_suffix(".").to_lower() + ")")
+	return ("Wing honors: " + ", ".join(parts) + ".") if not parts.is_empty() else ""
 static func preview_ship(c, tpl: String, ripped := false, nth := 0) -> Dictionary:
 	return c.incoming_ship(tpl, ripped, nth)
 

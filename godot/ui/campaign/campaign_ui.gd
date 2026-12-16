@@ -2279,7 +2279,7 @@ func _map_key() -> Control:
 		if index > 0: Kit.append_text(body, _story().sector_cond_line(C.RUN), "Sector intro", "voice", k)
 	if S["rivals"].size() > 0: body.add_child(_over_text("[b]Rival raiders[/b] " + esc(", ".join(PackedStringArray(S["rivals"]))) + ". About one ordinary fight in five comes from a rival outside the sector's main enemy, marked on its row and card.", 17))
 	var cs: Array = []
-	for p in S["cores"]: cs.append(esc(p["short"]))
+	for p in S["cores"]: cs.append(esc(p["short"]) + ((" (" + esc(str(p["sync"])) + ")") if str(p.get("sync", "")) != "" else ""))   # issue 4049: Core Sync progress
 	body.add_child(_over_text("[b]" + term("patrons", true) + " in range[/b] " + ", ".join(PackedStringArray(cs)) + ". Win at a stop carrying a " + term("patron") + "'s " + term("sigil") + " and that " + term("patron") + " offers a " + term("boon") + ".", 17))
 	if S["heat"].size() > 0:
 		var hs: Array = []
@@ -3553,10 +3553,10 @@ func _modal(md: Dictionary) -> void:
 				abtn("Decline: take " + C.numstr(d.get("declineCred", 0)) + " " + C.hullWord(), "boonDecline", "", false, false, acts)]))
 		"eatCore":
 			h2.call("The bio-fleet hungers.")
-			p.call("We taste heat close by. These cores are not synced with us. Eat one, or leave them.", BONE2)
+			p.call("We taste heat close by. These cores are not yet Synced with us. Eat one, or leave them.", BONE2)
 			for core in d["cores"]:
 				var P = C.PATRONS[core]; var pc = Color(P["col"])
-				add(v, choice("Eat " + str(P["n"]), "Every bio-ship +10% carapace for this run. Lose its protocols for this run.", "eatCore", core, acts, pc, str(P["glyph"])))
+				add(v, choice("Eat " + str(P["n"]), "Every bio-ship +10% carapace for this run. Lose its protocols for this run. " + C.coreSyncLine(core), "eatCore", core, acts, pc, str(P["glyph"])))   # issue 4049 (PT3): each core says how far its sync is
 			v.add_child(foot([abtn("Refuse", "refuseCoreEat", "", false, false, acts)]))
 		"relic":
 			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), BONE3); p.call("Choose one.")

@@ -116,7 +116,7 @@ const TIP_SELECT_NO_BRACE := "Click a blue hex to plan your move, Q or E to turn
 
 var args := {}
 var api
-var TBL := {}               # the rules tables (FACTIONS, ADMIRALS, ABILITIES, ORDERS, COMMANDS, ARC_NAME, PACE ...), read only
+var TBL := {}               # the rules tables (FACTIONS, ADMIRALS, ABILITIES, ORDERS, ARC_NAME, PACE ...), read only
 var PACE := {}
 var V := {}                # the view the picture is synced to
 var VU := {}               # id -> unit in V
@@ -3860,7 +3860,8 @@ func _log(m: String, c: String) -> void:
 
 
 func _command(id: String) -> Dictionary:
-	for c in (TBL.get("COMMANDS", {}).values() if TBL.get("COMMANDS") is Dictionary else TBL.get("COMMANDS", [])):
+	for a in (TBL.get("ADMIRALS", {}) as Dictionary).values():   # issue 4049: every admiral carries its own Command (the old COMMANDS copy is gone)
+		var c = a.get("cmd") if a is Dictionary else null
 		if c is Dictionary and str(c.get("id", "")) == id:
 			return c
 	return {"n": id}
@@ -6114,8 +6115,17 @@ func _ui(id: String) -> Dictionary:
 	if not _ui_cache.has(k):
 		if _ui_cache.size() > 16:
 			_ui_cache.clear()
-		_ui_cache[k] = api.ui_info(id) if api.has_method("ui_info") else {}
+		_ui_cache[k] = _hide_dead_boarding(api.ui_info(id) if api.has_method("ui_info") else {})
 	return _ui_cache[k]
+
+
+# issue 4049: a boarding with a 0% capture chance is never offered (no ring, no menu line, the Board button stays off
+# when every target is 0%); the rules still accept it, so seeded bot battles do not change.
+static func _hide_dead_boarding(info: Dictionary) -> Dictionary:
+	if not (info.get("board") is Array): return info
+	var out := info.duplicate()
+	out["board"] = (info["board"] as Array).filter(func(b): return b is Dictionary and int(b.get("chance", 0)) > 0)
+	return out
 
 
 func _wtarget(id: String, wi: int, tid: String) -> Dictionary:
@@ -8252,7 +8262,8 @@ func _on_click() -> void:
 		if not u.is_empty() and u["side"] == "enemy":
 			var id := sel
 			var tid: String = u["id"]
-			if not _cmd(func(): return api.board(id, tid)):
+			var offered := (_ui(id).get("board", []) as Array).any(func(b): return str(b.get("target", "")) == tid)   # issue 4049: 0% targets are not offered
+			if not offered or not _cmd(func(): return api.board(id, tid)):
 				hud.toast(BOARD_OUT_OF_REACH)
 				return
 			plog.act("board", {"target": str(u.get("cls", ""))})
@@ -9755,7 +9766,8 @@ func _refresh_ui() -> void:
 		command_ready and Time.get_ticks_msec() / 1000.0 - cmd_armed_t <= 3.0, _command_tip(command))
 	_sync_arrival()
 	hud.set_info(_battle_info())
-	hud.set_top(int(V["round"]), turn, _objective(), end_text, mine and not busy, user_speed < 1.0, threat_on)
+	hud.set_top(int(V["round"]), turn, _objective(), end_text, mine and not busy, user_speed < 1.0, threat_on,
+		api.objective_rule() if api.has_method("objective_rule") else "")   # issue 4049: the one-line win rule, on hover
 	hud.set_nemesis(_nem_info())
 	hud.set_retreat(can_retreat and not ended, not (mine and not busy))
 	var rows: Array = []
@@ -10018,7 +10030,13 @@ static func _command_tip(command: Dictionary) -> String:
 	if command["used"]: return "Already used this battle."
 	var power := int(command["power"])
 	var tip := "Power %d of 3: %s" % [power, command["effect"]]
+	if bool(command.get("second", false)):   # issue 4049 (PT2): the Reserve Signal Key's second call always fires at power 1
+		tip = "Second call (Reserve Signal Key), always power 1: %s" % command["effect"]
+	var aim: Array = command.get("targets", [])
+	if not aim.is_empty():   # issue 4049: Fire for effect names who each ship will shoot before you give it
+		tip += "\nTargets now: " + "; ".join(PackedStringArray(aim.map(func(x): return str(x))))
 	if str(command.get("rider", "")) != "": tip += "\nRider: " + str(command["rider"])   # issue 1651
+	if bool(command.get("second", false)): return tip
 	if command["next"] != "": return tip + "\nWait one round for power %d: %s" % [power + 1, command["next"]]
 	return tip + ("\nAlready at full power." if power == 3 else "\nOne more round does not raise the power.")
 
@@ -10060,7 +10078,7 @@ func _objective() -> String:
 			return "Objective: destroy %d of %d transports (%d/%d)" % [int(o.get("need", 0)), int(o.get("total", 0)), int(o.get("kill", 0)), int(o.get("need", 0))]
 		"break":
 			# issue 4042: both can also be won by breaking the enemy fleet (rules.gd checkEndRules), so the line says so
-			return "Objective: get %d ships off the far edge (%d/%d), or break their fleet" % [int(o.get("need", 0)), int(o.get("out", 0)), int(o.get("need", 0))]
+			return "Objective: get %d ships off the east edge (%d/%d), or break their fleet" % [int(o.get("need", 0)), int(o.get("out", 0)), int(o.get("need", 0))]   # issue 4049: "east edge", the green hexes
 		"hold":
 			return "Objective: hold the relay %d/3 (them %d/3), or break their fleet" % [int(o.get("score", 0)), int(o.get("escore", 0))]
 	return "Objective: break their fleet"
@@ -10358,8 +10376,6 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 		tr.append("Shield generator offline.")
 	if _jt(ru.get("evBuff")):
 		tr.append("Evasive: +%d evasion." % int(ru["evBuff"]))
-	if _jt(ru.get("lockOn")):
-		tr.append("Locked on: +15 aim, +10% crit.")
 	if _jt(ru.get("focus")):
 		tr.append("Concentrated fire: +30% damage.")
 	if Bs.get("aiFocus") is Dictionary and Bs["aiFocus"].get("id") == ru.get("id") and not u["dead"]:

@@ -223,12 +223,7 @@ func _run() -> void:
 	_check(_sounds() == ["board_grapple"], "the boarding plays only its grapple (%s)" % str(_sounds()))
 
 	print("-- command (the player's: names no unit)")
-	var cmd := ""
-	var cs = b.TBL.get("COMMANDS", {})
-	for c in (cs.values() if cs is Dictionary else cs):
-		if c is Dictionary and c.has("id"):
-			cmd = str(c["id"])
-			break
+	var cmd := "barrage"   # issue 4049: Vex's Fire for effect, the Command this check always fired (the old COMMANDS copy is gone)
 	held = await _play(b, {"t": "command", "side": "player", "id": cmd, "tier": 0, "unit": null}, "command")
 	var cm := _first("fx", "command")
 	_check(not cm.is_empty() and (cm[4] as Array).slice(0, 2) == [flag, cmd], "the command pulses the player's flagship (%s)" % (str(cm[4]) if not cm.is_empty() else "none"))

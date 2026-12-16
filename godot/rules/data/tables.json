@@ -1,6 +1,6 @@
 {
-  "sha256": "9cc833494a631c1b47c455b383f82e407679a5bc14cbc818fd039ffe2bb5a4a4",
-  "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOARD_MULT","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","COMMANDS","CORE_EAT_HULL","CREW_MULT","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","NEM_ADAPT","NEM_ADAPT_FAC","NEM_BEAT_COUNTER","NEM_BEAT_WORD","NEM_FAC","NEM_LINES","NEM_PERSONA","NEM_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIELD_ROUTE_BOOST","SHIELD_ROUTE_LOSS","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
+  "sha256": "e58bd4cc75572bacdb3d4735ac9f635e59237e4c7a9877b14199dd6f2e78f90d",
+  "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOARD_MULT","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CREW_MULT","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","NEM_ADAPT","NEM_ADAPT_FAC","NEM_BEAT_COUNTER","NEM_BEAT_WORD","NEM_FAC","NEM_LINES","NEM_PERSONA","NEM_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIELD_ROUTE_BOOST","SHIELD_ROUTE_LOSS","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
   "tables": {
     "CMD_RIDERS": {
       "vex": {"cmd":"barrage","line":"Flank guns in the free volley deal +10% damage.","n":"#d:3fb999999999999a"},
@@ -709,17 +709,10 @@
       "ithar": ["flak","pulsar","shard","startorp","turret"],
       "deathless": ["doom","flak","gauss","gsentry","nlance","torp"]
     },
-    "MASTERY_XP": [
-      0,
-      6,
-      16,
-      30,
-      50
-    ],
     "MASTERY_PERKS": [
       null,
       {"n":"Alternate fleet","d":"Choose a second starting fleet for this admiral."},
-      {"n":"Wider counsel","d":"Your flagship is offered four refits instead of three."},
+      {"n":"Wider counsel","d":"Your flagship is offered four Aspects instead of three."},
       {"n":"Second Command","d":"Choose between two Commands before the run."},
       {"n":"Flag captain","d":"Your flagship starts at Mk II, its captain two ranks up with a perk."}
     ],
@@ -1598,12 +1591,6 @@
       "dark": {"w":"gutted and dark"},
       "blast": {"w":"destroyed"},
       "tidal": {"w":"torn apart by the Hollow Sun","scrap":1}
-    },
-    "COMMANDS": {
-      "vex": {"id":"barrage","n":"Fire for effect","d":"Every ship fires a free volley at the best target its guns can reach, right now."},
-      "malek": {"id":"hunt","n":"Hunter's salvo","d":"Torpedoes reload at once and every ship deals +30% damage this round."},
-      "ashgrove": {"id":"scramble","n":"Scramble all wings","d":"Every launch ship sends out an extra wing if there is room, then all squadrons strike again with +50% damage this round."},
-      "thale": {"id":"iron","n":"Iron wall","d":"All shields refill and your ships take 40% less hull damage this round."}
     },
     "CMD_POW": {
       "barrage": [0,"#d:3fd0000000000000","#d:3fe0000000000000"],
