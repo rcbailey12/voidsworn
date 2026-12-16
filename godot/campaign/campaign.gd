@@ -1263,7 +1263,15 @@ func modName(m) -> String:
 	if MOD_NAMES.has(f) and jt(MOD_NAMES[f].get(m)): return MOD_NAMES[f][m]
 	return MODULES[m]["n"]
 # issue 1653: the effect line, then the flavour line when the salvage has one (the card footer)
-func relicText(r) -> String: return str(RELICS[r]["d"]) + (("\n" + str(RELICS[r]["fl"])) if jt(RELICS[r].get("fl")) else "")
+func relicDesc(r) -> String:
+	var d := str(RELICS[r]["d"])
+	if _is_chorus():
+		if r == "ledger": return "+25% " + hullWord() + " from battles."
+		if r == "salvage": return "After each battle, gain 15 " + hullWord() + " and regrow 8% carapace."
+		if r == "ledger2": return "+1 fleet command point, but battles yield 10% less " + hullWord() + "."
+		d = d.replace("credits", hullWord())
+	return d
+func relicText(r) -> String: return relicDesc(r) + (("\n" + str(RELICS[r]["fl"])) if jt(RELICS[r].get("fl")) else "")
 func relicName(r) -> String:
 	var f = RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "voidsworn"
 	if RELIC_NAMES.has(f) and jt(RELIC_NAMES[f].get(r)): return RELIC_NAMES[f][r]
@@ -1271,13 +1279,23 @@ func relicName(r) -> String:
 func runWord(fac = null) -> String:
 	var f = fac if jt(fac) else (RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "voidsworn")
 	return or_(RUN_WORD.get(f), "run")
+func _is_late_sector3() -> bool:
+	if RUN == null or int(z0(RUN.get("sector"))) < 3: return false
+	var cols_n: int = RUN["map"]["cols"].size() if (RUN.get("map") is Dictionary and RUN["map"].get("cols") is Array) else 7
+	var col := -1
+	var nd = findNode(RUN.get("curNode")) if jt(RUN.get("curNode")) else (findNode(RUN.get("pos")) if jt(RUN.get("pos")) else null)
+	if nd is Dictionary and nd.has("col"): col = int(nd["col"])
+	elif W.get("rewardCfg") is Dictionary and W["rewardCfg"].has("col"): col = int(W["rewardCfg"]["col"])
+	return col >= cols_n - 2
 # no shield relic for a shieldless fleet; R1 (relics synthesis fix 4): none that can never act: the coils with no ability in the fleet,
-# the logbook when every captain is at the top rank, the chalked roll for a lone ship
+# the logbook when every captain is at the top rank or in late Sector 3 (Jump 6-7 / right before Final Boss), the chalked roll for a lone ship
 func relicUseful(r) -> bool:
 	var F = RUN["fleet"] if RUN != null and RUN.get("fleet") is Array else []
 	if r == "lattice": return jt(fleetKit().get("shields"))
 	if r == "coils": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")))
-	if r == "logbook": return F.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
+	if r == "logbook":
+		if _is_late_sector3(): return false
+		return F.any(func(s): return s.get("cap") is Dictionary and float(z0(s["cap"].get("rank"))) < RANKS.size() - 1)
 	if r == "martyr": return F.size() > 1
 	# issue 1653 offer gates for the new salvage: each needs the fleet shape it works with
 	if r == "spotter": return F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "launch")
@@ -1861,12 +1879,12 @@ func favourTier(p) -> int:
 	for i in range(FAVOUR_TIERS.size()):
 		if f >= float(FAVOUR_TIERS[i]["at"]): t = i
 	return t
-# R78 Q15 (issue 42): the first time a Chorus run reaches sector 3 it may eat one core it has not synced with.
-# Every core below Synced qualifies; if none does, there is no offer. Refusing marks the offer seen with no other change.
+# R78 Q15 (issue 42, PT3 fix #4049): the first time a Chorus run reaches sector 3 it may eat one unsynced core.
+# Any core that has reached Partial sync or higher (tier >= 1) is already synced and filtered out.
 func syncedTier() -> int:
 	for i in range(FAVOUR_TIERS.size()):
-		if float(FAVOUR_TIERS[i]["at"]) == 12.0: return i
-	return FAVOUR_TIERS.size() - 1
+		if float(FAVOUR_TIERS[i]["at"]) > 0.0: return i
+	return 1
 func coreEatEligible() -> Array:
 	var out = []
 	if RUN == null or RUN["fac"] != "chorus": return out
@@ -2181,6 +2199,7 @@ func act(name: String, arg = "") -> void:
 			completeNode(); mapScreen()
 		"buyHull": ACT_buyHull(a)
 		"buyMod": ACT_buyMod(a)
+		"buyFitMod": ACT_buyFitMod(a)
 		"fitBoughtRefit": ACT_finishBoughtRefit(a)
 		"keepBoughtRefit": ACT_finishBoughtRefit()
 		"repair": ACT_repair(a)
@@ -2356,8 +2375,13 @@ func ACT_startRun() -> void:
 	_aspect_setup = {"offer": _roll_aspect_offer(), "launchRng": _launch_rng}
 	saveRun()
 	aspectScreen()
+func _aspect_pool() -> Array:
+	var keys: Array = ASPECTS.keys()
+	if RUN != null and not jt(fleetKit().get("shields")):
+		keys = keys.filter(func(k): return k != "storm")
+	return keys
 func _roll_aspect_offer() -> Array:
-	return shuffle(ASPECTS.keys()).slice(0, 4 if float(z0(RUN.get("mastery"))) >= 2 else 3)
+	return shuffle(_aspect_pool()).slice(0, 4 if float(z0(RUN.get("mastery"))) >= 2 else 3)
 func aspectScreen() -> void:
 	var f = ensureFlagship()
 	var opts = _aspect_setup.get("offer")
@@ -3074,7 +3098,7 @@ func ACT_lateBuy(id: String) -> void:
 	var st = yard_node["stock"]["late"]; shopPay(o["cost"])
 	if o["kind"] == "relic":
 		st["bought"].append(o["r"]); changeFleet(func(): addRelic(o["r"]))
-		toast(relicName(o["r"]) + " is yours. " + str(RELICS[o["r"]]["d"]))
+		toast(relicName(o["r"]) + " is yours. " + relicDesc(o["r"]))
 	else:
 		st["cp"] = true; RUN["lateCp"] = float(z0(RUN.get("lateCp"))) + 1; RUN["cpCap"] = float(RUN["cpCap"]) + 1
 		toast("Command grows: " + numstr(commandCap()) + " command points.")
@@ -3115,7 +3139,13 @@ func shipyardScreen(n) -> void:
 	for h in (st["cap"] if st.get("cap") is Array else []):
 		A(acts, "buyHull", h, preview_op("buyHull", h)[0]["disabled_reason"].is_empty())
 	for i in range(st["mods"].size()):
-		if not _has_num(st["sold"], i): A(acts, "buyMod", i, preview_op("buyMod", "", i)[0]["disabled_reason"].is_empty())
+		if not _has_num(st["sold"], i):
+			var mod_ok: bool = preview_op("buyMod", "", i)[0]["disabled_reason"].is_empty()
+			A(acts, "buyMod", i, mod_ok)
+			var mod_id: String = str(st["mods"][i])
+			for s in RUN["fleet"]:
+				if canFitModule(s, mod_id):
+					A(acts, "buyFitMod", "%d:%s" % [i, str(s["uid"])], mod_ok)
 	for cls in fleetClasses():
 		A(acts, "buyTrack", cls, classTrack(cls) < float(CLASS_TRACK_MAX) and shopCan(classTrackCost(cls)))
 	show_page("shipyard", {"node": n, "pm": pm}, acts)
@@ -3158,6 +3188,26 @@ func ACT_buyMod(a: String, show_fit := false) -> void:
 	else:
 		toast(modName(m) + " is in the hold. Fit it from Refits.")
 		shipyardScreen(yard_node)
+func ACT_buyFitMod(a: String) -> void:
+	if yard_node == null: return
+	var parts := a.split(":", true, 1)
+	if parts.size() != 2 or not parts[0].is_valid_int() or parts[1] == "": return
+	var idx := int(parts[0])
+	var ship = _ship(parts[1])
+	var st = yard_node.get("stock")
+	if ship == null or not (st is Dictionary) or idx < 0 or idx >= st.get("mods", []).size(): return
+	var mod_id := str(st["mods"][idx])
+	if not canFitModule(ship, mod_id): return
+	var p := _apply_preview_op("buyMod", "", idx)
+	if p.is_empty(): return
+	var m: String = p["key"]
+	tel("shop", {"k": "mod", "id": m, "cost": p["price"]})
+	var hold_i: int = RUN["inventory"].size() - 1
+	if hold_i >= 0 and RUN["inventory"][hold_i] == m and _fit_from_hold(hold_i, ship):
+		_refit_fitted_notice(m, ship)
+	else:
+		toast(modName(m) + " is in the hold. Fit it from Refits.")
+	shipyardScreen(yard_node)
 
 func _bought_refit_card() -> void:
 	var receipt = RUN.get("boughtRefit")
@@ -4223,7 +4273,7 @@ func verbCanUse() -> bool:
 func verbCostText(V) -> String:
 	if verbFree(V): return "Free (" + str(V["freeD"]) + ")"
 	var c = V["cost"] if V.get("cost") is Dictionary else {}; var p = []
-	if jt(c.get("cred")): p.append(numstr(c["cred"]) + " credits")
+	if jt(c.get("cred")): p.append(numstr(c["cred"]) + " " + hullWord())
 	if jt(c.get("mod")): p.append("a refit from the hold")
 	if jt(c.get("xp")): p.append(numstr(c["xp"]) + " experience from your flagship captain")
 	return ("Costs " + ", ".join(PackedStringArray(p))) if p.size() > 0 else "No cost"
@@ -4383,7 +4433,7 @@ func applyOutcome(r) -> Array:
 	if jt(r.get("relic")):
 		var rl = randomRelic()
 		if rl != null:
-			addRelic(rl); changeFleet(_noop); out.append("Salvage gained: " + relicName(rl) + ". " + str(RELICS[rl]["d"]))
+			addRelic(rl); changeFleet(_noop); out.append("Salvage gained: " + relicName(rl) + ". " + relicDesc(rl))
 		else:
 			_add_currency(80.0); out.append("No salvage left to find. +80 " + hullWord() + " instead.")
 	if jt(r.get("dmgOne")):
@@ -5540,6 +5590,8 @@ func finishBattle(result: String) -> void:
 				RUN["fallen"].append(fallen)
 			continue
 		ship["hp"] = clampv(jsround(float(u["hp"])), 1, derive(ship)["maxHp"])
+		if u.get("treeRole") is String and u["treeRole"] in ["strike", "screen", "mend"]:
+			ship["treeRole"] = u["treeRole"]
 		# Cosmetic last-battle damage for the yard, never an input to battle setup or derived stats.
 		ship.erase("yard_sections")
 		if u.get("sec") is Dictionary and u["sec"].values().any(func(sec): return jt(sec.get("broken"))):
@@ -5571,7 +5623,7 @@ func finishBattle(result: String) -> void:
 		var p0 = summary["prizes"][0].duplicate(); p0["cause"] = "board"
 		var y0 = salvageYield(p0); var m0 = y0["mod"] if jt(y0.get("mod")) else randomModule()
 		RUN["inventory"].append(m0); RUN["credits"] = float(RUN["credits"]) + 20; summary["corsairBonus"] = m0
-		toast("Prize money: the crews strip a " + modName(m0) + " and 20 credits from " + str(summary["prizes"][0]["name"]) + " before anyone signs for it.")
+		toast("Prize money: the crews strip a " + modName(m0) + " and 20 " + hullWord() + " from " + str(summary["prizes"][0]["name"]) + " before anyone signs for it.")
 	if loot:
 		var dead = B["units"].filter(func(u): return u["side"] == "enemy" and jt(u.get("dead")) and not jt(u.get("fled")) and not jt(u.get("isSq")) and u.get("ship") == null and not jt(u.get("captured")))
 		dead = ssort(dead, func(a, b): return float(z0(b["t"].get("cp"))) - float(z0(a["t"].get("cp"))))

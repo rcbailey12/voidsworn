@@ -177,10 +177,12 @@ func row(ship: Dictionary, damaged: bool, parent: Control) -> void:
 		if ev is InputEventMouseButton and not (ev as InputEventMouseButton).pressed:
 			(func() -> void: if is_instance_valid(b) and b.has_focus(): b.release_focus()).call_deferred())
 	var ability = C.ABILITIES.get(hull.get("ab"), {})
-	var tip := [Kit.preview(str(ship["name"]), Kit.text_cap("Tooltip", "name")[0]),
-		Kit.preview(str(hull["n"]) + " · Mk " + C.roman(ship["mk"]), Kit.text_cap("Tooltip", "label")[0]),
+	var tip := [str(ship["name"]),
+		str(hull["n"]) + " · Mk " + C.roman(ship["mk"]),
 		"Hull " + C.hull_text(ship["hp"]) + " / " + C.hull_text(derived["maxHp"])]
-	if not ability.is_empty(): tip.append(Kit.preview(str(ability["n"]) + ": " + str(ability["d"]), Kit.text_cap("Tooltip", "effect")[0]))
+	if not ability.is_empty(): tip.append(str(ability["n"]) + ": " + str(ability["d"]))
+	var wing_tip := _wing_honors_text(ship, hull)
+	if not wing_tip.is_empty(): tip.append(wing_tip)
 	b.tooltip_text = "\n".join(PackedStringArray(tip))
 	row_hover.watch(b)
 	picture(ship, Rect2(22, 5, start - 32, 40), b)
@@ -297,6 +299,10 @@ func specification(ship: Dictionary) -> void:
 	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT), GS.num_bold()))
 	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp); meter(hp, Rect2(0, 0, sheet_w - 14, 8), ship["hp"], d["maxHp"])
 	append_specs(v, C, ship, k)
+	var wing_honors := _wing_honors_text(ship, hull)
+	if not wing_honors.is_empty():
+		v.add_child(body("WING HONORS", 17, GS.TEXT3, GS.medium()))
+		v.add_child(body(wing_honors.trim_prefix("Wing honors: "), 17))
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
 	var rank = int(cap["rank"]); var next = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else null
 	var xp = C.rankName(cap) + " · " + C.numstr(cap["xp"])
@@ -315,6 +321,23 @@ func specification(ship: Dictionary) -> void:
 		var promote = Button.new(); promote.text = "Choose promotion perk"; style_link(promote)
 		promote.pressed.connect(func(): C.act("promote", ship["uid"])); v.add_child(promote)
 	v.add_child(body("Repairs and Mark upgrades happen at shipyards and repair docks.", 17))
+func _wing_honors_text(ship: Dictionary, hull: Dictionary) -> String:
+	var flag = C.flagshipOf()
+	var has_wings: bool = hull.get("ab") == "launch" or (flag != null and flag["uid"] == ship["uid"] and C.RUN.get("aspect") == "hive")
+	var wperks: Array = C.or_(ship.get("wingPerks"), [])
+	if not has_wings and wperks.is_empty(): return ""
+	var wxp := int(float(C.z0(ship.get("wingXp"))))
+	var wnext := 0
+	for th in C.or_(C.TB.get("WING_XP"), [3, 8, 15]):
+		if wxp < int(th): wnext = int(th); break
+	if not wperks.is_empty():
+		var parts := PackedStringArray()
+		for wk in wperks:
+			var wp: Dictionary = C.TB.get("WING_PERKS", {}).get(wk, {})
+			parts.append("%s (%s)" % [str(wp.get("n", wk)), str(wp.get("d", "")).trim_suffix(".")])
+		var tail := (" · %d/%d wing kills to next" % [wxp, wnext]) if wnext > 0 else " · max honors"
+		return "Wing honors: " + ", ".join(parts) + tail
+	return "Wing honors: %d/%d wing kills to first honor" % [wxp, wnext] if wnext > 0 else ""
 # Issue 1449: the one full specification, shared by this sheet and the shipyard's "Full specs" drawer (shop, captured and
 # regrown hulls). Each line is {"t": text, "k": shield | stat | ability | ability_d | weapon | gun}; callers pick the type.
 # Weapon names take a full line. Matching stretch ratios keep the four readouts

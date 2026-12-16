@@ -308,7 +308,8 @@ func _build_head(page: VBoxContainer) -> void:
 	res_plate.add_child(res_row)
 	if C.hullKey() == "bio":
 		res_row.add_child(_inline_stat("BIOMASS", C.numstr(C.z0(C.RUN.get("bio")))))
-	res_row.add_child(_inline_stat("CREDITS", C.numstr(C.RUN["credits"])))
+	else:
+		res_row.add_child(_inline_stat("CREDITS", C.numstr(C.RUN["credits"])))
 	res_row.add_child(_inline_stat("COMMAND POINTS", C.numstr(C.fleetCP()) + "/" + C.numstr(C.commandCap())))
 	right_col.add_child(res_plate)
 
@@ -520,10 +521,18 @@ func _roster_row(ship: Dictionary) -> Control:
 	b.custom_minimum_size = Vector2(px(252), px(172))
 	b.size_flags_vertical = SIZE_SHRINK_END
 	b.pressed.connect(_select.bind(ship, true))
-	b.tooltip_text = "%s\n%s\n%s %s/%s · Shield %s" % [
-		Kit.preview(ship["name"], Kit.text_cap("Tooltip", "name")[0]),
-		Kit.preview("%s · Mark %s" % [hull["n"], C.roman(ship["mk"])], Kit.text_cap("Tooltip", "label")[0]),
-		"Carapace" if C._is_chorus() else "Hull", C.hull_text(ship["hp"]), C.hull_text(full), C.numstr(d["shMax"])]
+	var tip_lines := PackedStringArray([
+		str(ship["name"]),
+		"%s · Mark %s" % [hull["n"], C.roman(ship["mk"])],
+		"%s %s/%s · Shield %s" % ["Carapace" if C._is_chorus() else "Hull", C.hull_text(ship["hp"]), C.hull_text(full), C.numstr(d["shMax"])],
+	])
+	var ab: Dictionary = C.ABILITIES.get(hull.get("ab"), {})
+	if not ab.is_empty():
+		tip_lines.append("%s: %s" % [str(ab["n"]), str(ab["d"])])
+	var w_line := _wing_honors_line(ship, hull)
+	if not w_line.is_empty():
+		tip_lines.append(w_line)
+	b.tooltip_text = "\n".join(tip_lines)
 	wrap.add_child(b)
 	wrap.set_meta("card_button", b)
 
@@ -986,6 +995,31 @@ func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
 		specs.add_child(Kit.role_label(C.modName(mod), "Full specs", "refit", k, SYTheme.TEXT))
 		Kit.append_text(specs, str(C.MODULES[mod]["d"]), "Full specs", "refit_d", k)
 	specs.add_child(_word("%d of %d slots used" % [mods.size(), int(C.z0(t.get("slots")))], SYTheme.TEXT2))
+	var wing_line := _wing_honors_line(selected, t)
+	if not wing_line.is_empty():
+		specs.add_child(_section("Wing honors"))
+		Kit.append_text(specs, wing_line, "Full specs", "refit_d", k)
+
+
+func _wing_honors_line(ship: Dictionary, hull: Dictionary) -> String:
+	var has_wings: bool = hull.get("ab") == "launch" or (C.flagshipOf() != null and C.flagshipOf()["uid"] == ship["uid"] and C.RUN.get("aspect") == "hive")
+	var wperks: Array = C.or_(ship.get("wingPerks"), [])
+	if not has_wings and wperks.is_empty():
+		return ""
+	var wxp := int(float(C.z0(ship.get("wingXp"))))
+	var wnext := 0
+	for th in C.or_(C.TB.get("WING_XP"), [3, 8, 15]):
+		if wxp < int(th):
+			wnext = int(th)
+			break
+	if not wperks.is_empty():
+		var parts := PackedStringArray()
+		for wk in wperks:
+			var wp: Dictionary = C.TB.get("WING_PERKS", {}).get(wk, {})
+			parts.append("%s (%s)" % [str(wp.get("n", wk)), str(wp.get("d", "")).trim_suffix(".")])
+		var tail := (" · %d/%d kills to next honor" % [wxp, wnext]) if wnext > 0 else " · max honors"
+		return "Wing honors: " + ", ".join(parts) + tail
+	return "Wing honors: %d/%d wing kills to first honor" % [wxp, wnext] if wnext > 0 else ""
 
 
 func _build_actions(action_col: VBoxContainer) -> void:
@@ -1112,6 +1146,17 @@ func _build_market() -> void:
 		else:
 			var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
 			_with_reason(_market, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i, mod), str(quote["disabled_reason"]))
+			var fit_ship = selected if (not selected.is_empty() and C.canFitModule(selected, mod)) else null
+			if fit_ship == null:
+				for fs in C.RUN["fleet"]:
+					if C.canFitModule(fs, mod):
+						fit_ship = fs
+						break
+			if fit_ship != null:
+				var fit_verb := "Grow & graft on " if is_ch else "Buy & fit on "
+				var fit_btn := _campaign_button(fit_verb + str(fit_ship["name"]), "buyFitMod", "%d:%s" % [i, str(fit_ship["uid"])], mod)
+				fit_btn.tooltip_text = "%s%s for %s in one click." % [fit_verb, str(fit_ship["name"]), _price(quote)]
+				_with_reason(_market, fit_btn, str(quote["disabled_reason"]), false)
 	_market.add_child(_section("Class grafts" if is_ch else "Class refits"))
 	_market.add_child(_word("A class graft upgrades every bio-ship of that class you own now or later. +6% carapace and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", SYTheme.TEXT2))
 	for cls in C.fleetClasses():
@@ -1133,7 +1178,29 @@ func _hull_for_sale(tpl: String, captured: bool) -> void:
 	name_lbl.size.x = float(px(380))
 	_broker_box.add_child(name_lbl)
 	var points: float = hull["cp"]
+	var is_ch_hull := bool(C._is_chorus())
 	_broker_box.add_child(Kit.role_label("%s · %s command point%s" % [C.clsName(hull["cls"]), C.numstr(points), "" if points == 1 else "s"], "Shipyard list", "stats", k, SYTheme.TEXT2))
+	var derived_offer: Dictionary = C.derive(offer["ship"])
+	var w_counts := {}
+	var w_order := []
+	for w in derived_offer.get("weapons", []):
+		var wn := str(w.get("n", ""))
+		if wn.is_empty(): continue
+		if not w_counts.has(wn):
+			w_counts[wn] = 0
+			w_order.append(wn)
+		w_counts[wn] = int(w_counts[wn]) + 1
+	var w_parts := PackedStringArray()
+	for wn in w_order:
+		var cnt := int(w_counts[wn])
+		w_parts.append(("%dx %s" % [cnt, wn]) if cnt > 1 else wn)
+	if not w_parts.is_empty():
+		Kit.append_text(_broker_box, "Weapons: " + ", ".join(w_parts), "Shipyard list", "detail", k, SYTheme.TEXT2)
+	var ab_d: Dictionary = C.ABILITIES.get(hull.get("ab"), {})
+	var ab_text: String = ("Ability: " + str(ab_d["n"])) if not ab_d.is_empty() else "No special ability"
+	var slot_n := int(C.z0(hull.get("slots")))
+	var slot_word := ("graft" if is_ch_hull else "refit") + (" slot" if slot_n == 1 else " slots")
+	Kit.append_text(_broker_box, "%s · %d %s" % [ab_text, slot_n, slot_word], "Shipyard list", "detail", k, SYTheme.TEXT2)
 	var summary := Kit.disclosure(_broker_box, "Offer details", "Shipyard list", k)
 	if _first_offer == null:
 		_first_offer = summary
@@ -1369,7 +1436,7 @@ func _matches_slot(action: String, arg, expected_item: String) -> bool:
 	match action:
 		"restoreCore": items = C.RUN.get("cores")
 		"equip": items = C.RUN.get("inventory")
-		"buyMod": items = C.page["data"]["node"]["stock"].get("mods")
+		"buyMod", "buyFitMod": items = C.page["data"]["node"]["stock"].get("mods")
 		_: return true
 	var index := int(str(arg).get_slice(":", 0))
 	return items is Array and index >= 0 and index < items.size() and items[index] == expected_item

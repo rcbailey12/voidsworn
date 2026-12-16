@@ -1,5 +1,5 @@
 {
-  "sha256": "7c56565c2c0b9f3ed1afcec8c0f9d19c0833abfa027dbd6df6540e833ffecca9",
+  "sha256": "31562feef47e7402802b57a0801b7c0fa79d364aca8f554bc03d8f154dcfdfe8",
   "source": "repo root",
   "tables": {
     "W": {
@@ -693,7 +693,7 @@
     "MASTERY_PERKS": [
       null,
       {"n":"Alternate fleet","d":"Choose a second starting fleet for this admiral."},
-      {"n":"Wider counsel","d":"Your flagship is offered four refits instead of three."},
+      {"n":"Wider counsel","d":"Choose from four Flagship Aspects instead of three."},
       {"n":"Second Command","d":"Choose between two Commands before the run."},
       {"n":"Flag captain","d":"Your flagship starts at Mk II, its captain two ranks up with a perk."}
     ],
@@ -1399,13 +1399,13 @@
       "voidsworn": ["planet","station"]
     },
     "ENCOUNTERS": {
-      "rout": {"n":"Engagement","d":"Break their fleet. It flees once it has lost about two thirds of its strength.","shapes":["open","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","archipelago","colossus"]},
-      "ambush": {"n":"Ambush","d":"Two enemy groups close in from both sides. Break their fleet.","shapes":["open","ring","dense","deadstar","shoals","archipelago","colossus"]},
+      "rout": {"n":"Engagement","d":"Break their fleet by cutting enemy strength to 35% CP or less.","shapes":["open","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","archipelago","colossus"]},
+      "ambush": {"n":"Ambush","d":"Two enemy groups close in from both sides. Break their fleet (cut enemy strength to 35% CP or less).","shapes":["open","ring","dense","deadstar","shoals","archipelago","colossus"]},
       "defend": {"n":"Hold the station","d":"Keep enemy ships off the friendly station until round 6 ends. Every enemy ship next to the station at the start of a round knocks out 1 integrity. Its batteries fire on enemies that come close.","shapes":["open","lanes","dense","corridor","archipelago"]},
       "hunt": {"n":"Hunt","d":"Their flagship is running and jumps out at the end of round 6. Destroy it before then.","shapes":["open","corridor","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","colossus"]},
-      "intercept": {"n":"Intercept","d":"Enemy transports are crossing to the far side (red hexes). Destroy them before they get through.","shapes":["open","ring","dense","deadstar","shoals","archipelago"]},
-      "break": {"n":"Breakthrough","d":"Get ships off the far edge (a ship that ends its move on a green hex jumps clear), or break their fleet. Their fleet blocks the way ahead and more close in from behind.","shapes":["open","lanes","corridor","dense","rift","shoals","archipelago","colossus"]},
-      "hold": {"n":"Relay","d":"Have a ship next to the relay, with no enemy there, at the start of 3 rounds, or break their fleet.","shapes":["open","corridor","dense","rift","shoals","hourglass","archipelago","colossus"]},
+      "intercept": {"n":"Intercept","d":"Destroy the required enemy transports before they escape off the east edge (red hexes).","shapes":["open","ring","dense","deadstar","shoals","archipelago"]},
+      "break": {"n":"Breakthrough","d":"Get ships off the east edge (a ship that ends its move on a green hex jumps clear), or break their fleet (35% CP or less). Their fleet blocks the way ahead and more close in from behind.","shapes":["open","lanes","corridor","dense","rift","shoals","archipelago","colossus"]},
+      "hold": {"n":"Relay","d":"Have a ship next to the relay, with no enemy there, at the start of 3 rounds, or break their fleet (35% CP or less).","shapes":["open","corridor","dense","rift","shoals","hourglass","archipelago","colossus"]},
       "flagship": {"n":"Decapitation","d":"Destroy their flagship and the rest of their fleet scatters.","shapes":["open","corridor","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","colossus"]}
     },
     "ENC_POOL": [

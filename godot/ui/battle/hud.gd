@@ -477,15 +477,15 @@ func set_crest(_tex: Texture2D, _tip: String) -> void:
 
 
 # The action is a once-per-battle Command, not a point counter.
-func set_command(label: String, ready: bool, available := false, armed := false, tip := "") -> void:
-	_last["set_command"] = [label, ready, available, armed, tip]
-	ledger.cmd = {"label": label, "id": label, "ready": ready, "available": available, "active": armed, "tip": tip}
+func set_command(label: String, ready: bool, available := false, armed := false, tip := "", reserve := false) -> void:
+	_last["set_command"] = [label, ready, available, armed, tip, reserve]
+	ledger.cmd = {"label": label, "id": label, "ready": ready, "available": available, "active": armed, "tip": tip, "reserve": reserve}
 	ledger.mark()
 
 
-func set_top(round_n: int, turn: String, objective: String, end_text: String, end_on: bool, speed_fast: bool, threat_on: bool) -> void:
-	_last["set_top"] = [round_n, turn, objective, end_text, end_on, speed_fast, threat_on]
-	ledger.top = {"round": round_n, "turn": turn, "objective": objective, "end_text": end_text, "end_on": end_on}
+func set_top(round_n: int, turn: String, objective: String, end_text: String, end_on: bool, speed_fast: bool, threat_on: bool, objective_rule := "") -> void:
+	_last["set_top"] = [round_n, turn, objective, end_text, end_on, speed_fast, threat_on, objective_rule]
+	ledger.top = {"round": round_n, "turn": turn, "objective": objective, "objective_rule": objective_rule, "end_text": end_text, "end_on": end_on}
 	ledger.mark()
 	_round = round_n
 
