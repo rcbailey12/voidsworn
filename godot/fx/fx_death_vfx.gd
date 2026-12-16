@@ -189,18 +189,41 @@ static func bind_asset(fx, m: ShaderMaterial, asset: String) -> bool:
 	return true
 
 
+static func lossless_perf2() -> bool:
+	return OS.get_environment("VS_LOSSLESS_PERF2") != "0"
+
+
 static func warm_mats(fx) -> Array:
-	for asset_key in ASSETS.keys():
-		var asset := str(asset_key)
+	var scoped: bool = lossless_perf2() and fx != null and not fx.ships.is_empty()
+	var factions := {}
+	if scoped:
+		for ship in fx.ships.values():
+			factions[str(ship.faction)] = true
+	var examples := {}
+	for asset: String in ASSETS:
 		var row: Dictionary = ASSETS[asset]
-		var channels: Array = row.get("channels", [])
-		for ch_v in channels:
-			load_tex(fx, tex_path(asset, str(ch_v)))
+		if scoped and not factions.has(row.faction):
+			continue
+		for channel in row.channels:
+			load_tex(fx, tex_path(asset, channel))
+		# One draw for each path in the battle. Galleries keep their original single draw.
+		examples.get_or_add(scoped and row.has_normal, asset)
+	if fx == null:
+		return []   # Texture-only preload. There is no FX owner for a core draw.
+	if examples.is_empty():
+		examples[false] = "death_sunward_core"
 	var core_mod = load("res://fx/layers/core.gd")
-	var m: ShaderMaterial = core_mod._material(fx, "death_sunward_core")
-	m.set_shader_parameter("born", fx.now)
-	m.set_shader_parameter("intensity", 0.01)
-	return [m]
+	var mats := []
+	for asset in examples.values():
+		var m: ShaderMaterial = core_mod._material(fx, asset)
+		m.set_shader_parameter("born", fx.now)
+		m.set_shader_parameter("intensity", 0.01)
+		mats.append(m)
+	if not examples.has(false):
+		var plain: ShaderMaterial = mats[0].duplicate()
+		plain.set_shader_parameter("use_normal_map", false)
+		mats.append(plain)
+	return mats
 
 
 static func _seed(p: Vector3) -> float:
