@@ -3789,6 +3789,10 @@ func _build_damage_emitter(fx, e: Dictionary) -> bool:
 		# Keep main's narrow, outward ion vent on shallow Eclipse wounds.
 		length = hull.L * 0.055
 		axis = n
+	if faction == "ithar":
+		# Issue 4048: align Glasswrights coolant vapour cleanly along the broken cane.
+		axis = n
+		length *= 0.62 if form == DAMAGE_PLUME.Form.VENT else 0.72
 	_attach_damage_plume(fx, e, p, axis, length, form)
 	if form == DAMAGE_PLUME.Form.WOUND:
 		var light_pos: Vector3 = a.p + n * hull.L * 0.025

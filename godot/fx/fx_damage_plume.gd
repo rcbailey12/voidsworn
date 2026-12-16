@@ -13,6 +13,8 @@ const LOOK := preload("res://fx/faction_look.gd")
 const HULK_DENSITY := 0.75
 const HULK_WISP_DENSITY := 0.11
 const HULK_SETTLE_S := 60.0
+const GLASS_WOUND_PRISM := 0.78  # issue 4048: Glasswright wound vapour contour prism shimmer (DAMAGE_PLUME sheath_prism)
+const GLASS_VAPOUR_PRISM := 0.56  # issue 4048: lighter Glasswright dent/vent/wisp vapour prism shimmer
 
 enum Form { SCORCH, DENT, WOUND, VENT, WISP, WING, HULK }
 enum Profile { BASE, ELECTRIC, VIOLET }
@@ -106,6 +108,7 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 	var power := 0.0
 	var period := 1.8
 	var life := 0.0
+	var prism := 0.0
 	match form:
 		Form.SCORCH:
 			density = 0.34
@@ -135,7 +138,15 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 			power *= 0.42
 			if form == Form.WING: sheath = glow * 0.17
 		2: # Clean pale vapour, with no soot or thermal core.
+			# Issue 4048 (Ryan, Dec 16 2026: Glasswright damage looked cheap and unrelated to the ship): a thin, fine
+			# sheath of translucent coolant and crystal vapour with a shimmering contour prism, never an opaque grey puff.
+			# The hot core stays off (glass never burns); cold coolant carries stored light along its density contours.
 			power = 0.0
+			if form != Form.HULK:
+				density *= 0.28
+				width *= 0.56
+				sheath = glow * Color(0.58, 0.82, 0.94)
+				prism = GLASS_WOUND_PRISM if form == Form.WOUND else GLASS_VAPOUR_PRISM
 		3: # Ionisation takes the wound colour, never flame.
 			if form == Form.WING: sheath = glow * 0.095
 			else: power = 0.0
@@ -154,6 +165,10 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 	m.set_shader_parameter("core_power", power)
 	m.set_shader_parameter("density", density)
 	m.set_shader_parameter("dimensions", Vector2(length * width, length))
+	if prism > 0.0:
+		m.set_shader_parameter("sheath_prism", prism)
+		m.set_shader_parameter("loop_curl", 0.065)
+		m.set_shader_parameter("loop_tip", 0.48)
 	if form == Form.HULK:
 		var amount := LOOK.smoke(faction)
 		set_gas(m, faction, length, width, amount, HULK_DENSITY)

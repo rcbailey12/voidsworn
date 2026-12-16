@@ -1,0 +1,343 @@
+extends SceneTree
+# Issue 4048 (Ryan, Dec 16 2026: Glasswright wounds "look very cheap and not coherent with the rest of the glasswright
+# ship"): the Glasswright (ithar, Wounds V2 kind 4) wound reads as the ship's own blown glass.
+#   1. fx_hull keeps stained-glass emission and clearcoat to the broken lip with an 11-ray crazed pearl web, preserves
+#      DEATH_LIGHTS_APPLY verbatim for DEATH_GLASS_PIGMENT, dims prism rim on dead wrecks, gives the back face a glossy
+#      pearl liner, and strips GLASS_COAT_LINE on sources with no CLEARCOAT.
+#   2. _glass_mouth skips raised steel weld patches on glass and builds varied cleaved facets, bevelled crystal
+#      splinters, and snapped canes with silver/gilt came collars and luminous filament cores, all under the skin and
+#      clear of the central sightline across 256 randomized seeds.
+#   3. HOLE keeps shards/canes/cames/seams unmuddied by section_colour with aa_cap 0.06; MARK draws connected forked
+#      glass_star cracks with facet normal tilt, broken ring arcs, micro-glints, and no soot halo or metal trench.
+#   4. INTERIOR and faction_looks.json warm glass cavities to ivory-pearl and gilt metallic frames; DAMAGE_PLUME keeps
+#      core_power 0.0 with cold coolant contour shimmer (film + sheath_prism) aligned along the broken cane.
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const FX := preload("res://fx/fx.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const BREACH := preload("res://fx/fx_breach.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const SH := preload("res://fx/fx_shaders.gd")
+const PLUME := preload("res://fx/fx_damage_plume.gd")
+const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")
+const LOOK := preload("res://fx/faction_look.gd")
+const RUPTURE := preload("res://fx/layers/rupture.gd")
+const SCORCH := preload("res://fx/layers/scorch.gd")
+
+var failures := 0
+var world: Node3D
+var fx: FX
+
+
+func _init() -> void:
+	GUARD.arm(self, "glasswright_wounds_4048_check")
+	_run.call_deferred()
+
+
+func _check(ok: bool, message: String) -> void:
+	print(("  PASS " if ok else "  FAIL ") + message)
+	if not ok:
+		failures += 1
+
+
+# The text of one shader branch: from its opening line to the first of the given end markers after it.
+func _branch(code: String, open: String, close: String) -> String:
+	var a := code.find(open)
+	if a < 0:
+		return ""
+	var b := code.find(close, a + open.length())
+	return code.substr(a, (b if b >= 0 else code.length()) - a)
+
+
+func _check_hull() -> void:
+	var coat := StandardMaterial3D.new()
+	coat.clearcoat_enabled = true
+	coat.emission_enabled = true
+	coat.emission = Color(0.25, 0.85, 0.6)
+	var dm := HULL.damage_material(coat, Transform3D.IDENTITY, {"count": 0}, 24.0)
+	var code: String = dm.shader.code
+	_check(not dm.shader.get_shader_uniform_list().is_empty(), "the hull damage shader still parses")
+	var glass := _branch(code, "} else if (fx_v2 == 4) {", "} else {")
+	_check(not glass.is_empty() and not glass.contains("fx_matte") and not glass.contains("CLEARCOAT *=")
+		and not glass.contains("0.82") and glass.contains("CLEARCOAT = max(CLEARCOAT"),
+		"fx_v2 4 has its own glass branch: no matte soot, no 0.82 roughness, the coat kept and raised at the lip")
+	var keep := code.find("vec3 fx_glass_em = EMISSION;")
+	var apply := code.find("EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;")
+	var restore := code.find("EMISSION = fx_glass_em * (1.0 - smoothstep(0.9, 1.0, fx_soot))")
+	_check(keep >= 0 and apply > keep and restore > apply,
+		"Glasswright stained-glass emission is restored after the verbatim soot multiply, kept up to the broken lip")
+	_check(code.contains(DEATH.DEATH_LIGHTS_APPLY), "DEATH_LIGHTS_APPLY target stays verbatim in outer scope")
+	var pmat := DEATH.power_material(dm.duplicate() as ShaderMaterial, false)
+	var pcode: String = pmat.shader.code
+	_check(pcode.contains("uniform bool death_glass_pigment = false;")
+		and pcode.contains("if (death_glass_pigment && !fx_back_face)")
+		and not pmat.shader.get_shader_uniform_list().is_empty(),
+		"fx_death.power_material injects DEATH_GLASS_PIGMENT and parses cleanly")
+	_check(code.contains("fx_gcraze = max(fx_gcraze") and code.contains("ALBEDO = mix(ALBEDO, vec3(0.78, 0.83, 0.80)")
+		and code.contains("* (1.0 - fx_kept) * mix(0.15, 1.0, clamp(fx_power, 0.0, 1.0));"),
+		"crazed ivory-pearl web replaces the char ring and scales grazing prism emission on dead unpowered wrecks")
+	var back := _branch(code, "} else if (fx_v2 == 4) {\n\t\t// Issue 4048: inner face", "\n\t}\n}")
+	_check(not back.is_empty() and back.contains("ROUGHNESS = mix(0.32, 0.14, opening);")
+		and back.contains("fx_gw_bfr") and back.contains("mix(0.15, 1.0, clamp(fx_power, 0.0, 1.0))"),
+		"fx_hull back-face liner gives broken blown glass a glossy pearl inner sheen")
+	# The soot fall-off a non-glass faction still uses is untouched.
+	_check(code.contains("float fx_matte = max(fx_soot, fx_buckle * 0.75);"), "other factions keep their matte soot round a hole")
+	# Every StandardMaterial3D adapts to EXTERIOR (which draws a coat); a source without CLEARCOAT drops GLASS_COAT_LINE.
+	_check(code.contains(HULL.GLASS_COAT_LINE) == HULL.EXTERIOR.contains("CLEARCOAT"),
+		"the glass coat raise is written where EXTERIOR draws a coat")
+	var plain_src := "shader_type spatial;\nvoid vertex() {}\nvoid fragment() { ALBEDO = vec3(0.5); ROUGHNESS = 0.4; METALLIC = 0.0; SPECULAR = 0.5; EMISSION = vec3(0.0); }\n"
+	var plain_code := HULL._damage_code(plain_src)
+	_check(not plain_code.contains(HULL.GLASS_COAT_LINE),
+		"GLASS_COAT_LINE is stripped from hull sources that draw no CLEARCOAT")
+
+
+func _box_slab() -> HULL:
+	var bm := BoxMesh.new()
+	bm.size = Vector3(24, 6, 8)
+	var arr: Array = bm.get_mesh_arrays()
+	var faces := PackedVector3Array()
+	for i in (arr[Mesh.ARRAY_INDEX] as PackedInt32Array):
+		faces.append((arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)[i])
+	var slab = HULL.new()
+	var tm := TriangleMesh.new()
+	tm.create_from_faces(faces)
+	slab.tm = tm
+	slab.L = 24.0
+	return slab
+
+
+func _check_mouth() -> void:
+	var slab := _box_slab()
+	# 1. Verify S_PATCH skips raised weld plate geometry on glass (wound_kind == 2) while metal keeps it.
+	var bm := BoxMesh.new()
+	bm.size = Vector3(24, 6, 8)
+	var patch_ent := BREACH.surface(Vector3(0, 3, 0), Vector3.UP, 1.2, 13.0, BREACH.S_PATCH)
+	var glass_patch := BREACH.compute({"surfs": [{"arrays": bm.get_mesh_arrays(), "xf": Transform3D.IDENTITY,
+		"aabb": bm.get_aabb(), "mid": 0, "n": 1, "fmt": 0, "mat": StandardMaterial3D.new(), "interior": false, "authored": true}],
+		"ents": [patch_ent], "q": 0.002, "cell": 1.0, "hull": slab, "wound_kind": 2, "mesh_on_worker": false})
+	var metal_patch := BREACH.compute({"surfs": [{"arrays": bm.get_mesh_arrays(), "xf": Transform3D.IDENTITY,
+		"aabb": bm.get_aabb(), "mid": 0, "n": 1, "fmt": 0, "mat": StandardMaterial3D.new(), "interior": false, "authored": true}],
+		"ents": [patch_ent], "q": 0.002, "cell": 1.0, "hull": slab, "wound_kind": 0, "mesh_on_worker": false})
+	_check((glass_patch["parts"][0] as BREACH.Part).pos.is_empty()
+		and not (metal_patch["parts"][0] as BREACH.Part).pos.is_empty(),
+		"S_PATCH skips raised steel weld plates on glass (wound_kind 2) while keeping them on metal")
+
+	# 2. Verify 256 randomized Glasswright breach seeds stay below plating, clear of centre, and carry all new features.
+	var seeds_ok := 0
+	var any_cane := 0
+	var any_came := 0
+	var bad_seeds: Array[int] = []
+	for sd in range(1, 257):
+		var e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, float(sd), "ithar")
+		if e.facets <= 2:
+			bad_seeds.append(sd)
+			continue
+		var pt = BREACH.Part.new()
+		var r := RandomNumberGenerator.new()
+		r.seed = sd
+		BREACH.dress(slab, pt, e, r)
+		var normals := {}
+		var shard_tris := 0
+		var cane_tris := 0
+		var came_tris := 0
+		var seam_upper := 0
+		var seam_lower := 0
+		var radii := [0.0, 0.0]
+		var below := true
+		var clear := true
+		var depth: float = minf(e.cut * 0.88, e.R * 0.9)
+		for k in range(0, pt.pos.size(), 3):
+			var a: Vector3 = pt.pos[k]
+			var b: Vector3 = pt.pos[k + 1]
+			var c: Vector3 = pt.pos[k + 2]
+			var col: Color = pt.col[k]
+			for v in [a, b, c]:
+				below = below and (v - e.c).dot(e.n) <= 1e-3 and Vector2(v.x - e.c.x, v.z - e.c.z).length() <= e.R * 1.6
+			if is_equal_approx(col.b, BREACH.GLASS_SEAM):
+				var d: Vector3 = (a + b + c) / 3.0 - e.c
+				var down: float = -d.dot(e.n)
+				var rr: float = (d + e.n * down).length() / e.R
+				if down < depth * 0.75:
+					seam_upper += 1
+					radii[0] += rr
+				else:
+					seam_lower += 1
+					radii[1] += rr
+			elif is_equal_approx(col.b, 0.75) and is_equal_approx(col.r, BREACH.PART_LIP):
+				shard_tris += 1
+			elif is_equal_approx(col.b, BREACH.GLASS_CANE):
+				cane_tris += 1
+			elif is_equal_approx(col.b, BREACH.GLASS_CAME):
+				came_tris += 1
+			elif col.b == 0.0:
+				var nm: Vector3 = pt.nrm[k]
+				normals[Vector3i(roundi(nm.x * 12.0), roundi(nm.y * 12.0), roundi(nm.z * 12.0))] = true
+			for direction in [Vector3.ZERO, e.t1, -e.t1, e.t2, -e.t2]:
+				var centre: Vector3 = e.c + direction * e.R * 0.22
+				clear = clear and Geometry3D.segment_intersects_triangle(centre + e.n * e.R, centre - e.n * e.cut, a, b, c) == null
+		if cane_tris > 0:
+			any_cane += 1
+		if came_tris > 0:
+			any_came += 1
+		var varied: bool = normals.size() >= e.facets * 6
+		var bands_ok: bool = seam_upper >= e.facets * 2 and seam_lower >= e.facets * 2 \
+			and radii[0] / maxf(seam_upper, 1) > radii[1] / maxf(seam_lower, 1) + 0.17
+		var cane_collar_match: bool = (cane_tris == 0 and came_tris == 0) or (cane_tris == came_tris * 2)
+		var ok: bool = varied and shard_tris >= e.facets * 2 * 12 and bands_ok and cane_collar_match and below and clear
+		if ok:
+			seeds_ok += 1
+		else:
+			bad_seeds.append(sd)
+	_check(seeds_ok == 256 and any_cane >= 200 and any_came == any_cane,
+		"_glass_mouth passes all 256 randomized seeds below plating and clear of centre (%d/256 ok, %d with cane+collar, bad=%s)"
+		% [seeds_ok, any_cane, str(bad_seeds.slice(0, 6))])
+
+
+func _check_shaders() -> void:
+	# 1. HOLE shader: vitreous finish, came collar, non-muddying wall guard, style 14 gate, aa_cap 0.06.
+	var hole_sh := Shader.new()
+	hole_sh.code = SH.HOLE
+	_check(hole_sh.get_shader_uniform_list().any(func(u): return u["name"] == "wound_v2"), "HOLE shader parses cleanly")
+	var hole_patched := Shader.new()
+	hole_patched.code = SCORCH.patch_fx(SH.HOLE)
+	_check(hole_patched.get_shader_uniform_list().any(func(u): return u["name"] == "wound_v2"), "scorch-patched HOLE shader parses cleanly")
+	var hole := _branch(SH.HOLE, "// Issue 4048 (Ryan, Dec 16 2026: \"very cheap", "em_hdr = vec3(0.0);")
+	var vitreous := not hole.is_empty()
+	var re := RegEx.create_from_string("rough = ([0-9.]+);")
+	for m in re.search_all(hole):
+		vitreous = vitreous and float(m.get_string(1)) <= 0.22
+	var mix_re := RegEx.create_from_string("rough = mix\\(([0-9.]+), ([0-9.]+), vC.g\\);")
+	var mm := mix_re.search(hole)
+	vitreous = vitreous and mm != null and float(mm.get_string(1)) <= 0.22 and float(mm.get_string(2)) >= 0.06
+	_check(vitreous and not hole.contains(": 0.65;") and hole.contains("vec3 pearl = vec3(0.78, 0.83, 0.80);")
+		and hole.contains("bool came = dress > 0.20 && dress < 0.30;") and hole.contains("metal = 0.80;")
+		and hole.contains("bool cane = dress > 0.35 && dress < 0.4;") and hole.contains("gfres"),
+		"HOLE glass: vitreous 0.06 to 0.22, silver/gilt came collars, ivory-pearl canes, Fresnel prism facets")
+	_check(SH.HOLE.contains("bool gw_wall = dress < 0.20 && part <= 0.95;")
+		and SH.HOLE.contains("base = mix(base, layers, 0.24);")
+		and SH.HOLE.contains("if (style == 14 && wound_v2 != 4)")
+		and SH.HOLE.contains("float aa_cap = wound_v2 == 4 ? 0.06 : 0.25;"),
+		"HOLE fixes 78%% mud overwrite on glass parts, gates style 14, and uses aa_cap 0.06")
+
+	# 2. MARK shader: connected glass_star, facet tilt, arcs, micro-glints, halo/trench/patch skips, vitreous finish.
+	var mark_sh := Shader.new()
+	mark_sh.code = SH.MARK
+	_check(mark_sh.get_shader_uniform_list().any(func(u): return u["name"] == "wound_v2"), "MARK shader parses cleanly")
+	var mark_patched := Shader.new()
+	mark_patched.code = SCORCH.patch_fx(SH.MARK)
+	_check(mark_patched.get_shader_uniform_list().any(func(u): return u["name"] == "wound_v2"), "scorch-patched MARK shader parses cleanly")
+	var mark := _branch(SH.MARK, "if (wound_v2 == 4 && style != 16 && style != 17 && style != 18) {", "} else if (null_fallback) {")
+	_check(SH.MARK.contains("float glass_star(vec2 q, float seed, float px)")
+		and not mark.is_empty() and not mark.contains("float gone =") and not mark.contains("v2_rim_metal * 0.55")
+		and mark.contains("glass_star(q / R, seed, px)") and mark.contains("vec2 vc = v2cells(q / R * 3.0 + seed);")
+		and mark.contains("vec3 view_tilt =") and mark.contains("float arc =") and mark.contains("float glint ="),
+		"MARK glass: connected glass_star, facet normal tilt, broken ring arcs, micro-glints, zero grey gone discs")
+	_check(SH.MARK.contains("if (H > 0.05 && !null_fallback && wound_v2 != 4)")
+		and SH.MARK.contains("if (style == 15 && wound_v2 != 4)")
+		and SH.MARK.contains("if (style == 14 && wound_v2 != 4)")
+		and SH.MARK.contains("if (wound_v2 == 4 && style != 16 && style != 17 && style != 18) {\n\t\t// Issue 4048:")
+		and SH.MARK.contains("METALLIC = 0.0;\n\t\tSPECULAR = 0.65;"),
+		"MARK glass skips soot halos, metal trenches and steel weld patches while keeping vitreous finish and style 16/17/18")
+
+	# 3. INTERIOR shader and faction_looks.json: warm ivory-pearl roles, gilt metallic frames, glass polish, Fresnel rim.
+	var int_sh := Shader.new()
+	int_sh.code = SH.INTERIOR
+	_check(int_sh.get_shader_uniform_list().any(func(u): return u["name"] == "wound_v2"), "INTERIOR shader parses cleanly")
+	var ithar_int: Dictionary = LOOK.of("ithar")["interior"]
+	var wall_max := float(ithar_int["wall_max"])
+	var roles_ok := is_equal_approx(wall_max, 0.45)
+	for role_name in ["glass", "glass_strut", "wall", "deck", "frame", "cut_edge"]:
+		var rgb: Vector3 = RUPTURE.role_rgb(ithar_int, role_name)
+		roles_ok = roles_ok and rgb.x > rgb.z and rgb[rgb.max_axis_index()] <= wall_max
+	var sock: Array = ithar_int["zone_tint"]["gw_in_socket"]
+	_check(roles_ok and float(sock[0]) >= 0.34 and float(sock[0]) > float(sock[2]),
+		"ithar.interior roles are warm ivory-pearl/gilt within wall_max 0.45 and gw_in_socket is warm bronze")
+	_check(SH.INTERIOR.contains("lit = mix(lit, baked, role == 3 || role == 2 ? 0.82 : 0.62)")
+		and SH.INTERIOR.contains("float polish = glass_frame ? 0.26 : (role == 3 || role == 2 ? 0.12 : 0.20);")
+		and SH.INTERIOR.contains("METALLIC = mix(base_metal, glass_frame ? 0.48 : 0.0, open_f);")
+		and SH.INTERIOR.contains("em += mix(vec3(0.78, 0.83, 0.80), gprism, 0.4) * gfres * 0.05 * open_f * (1.0 - wr * 0.6);"),
+		"INTERIOR preserves baked crystal colour, polishes glass, adds gilt metallic frames and wreck-dimmed Fresnel rim")
+
+	# 4. Scorch layer keeps glossy pearl fracture planes.
+	_check(SCORCH.HULL_BLOCK.contains("ALBEDO = mix(ALBEDO, vec3(0.86, 0.90, 0.89), fx_gfp * 0.35);")
+		and SCORCH.HULL_BLOCK.contains("ROUGHNESS = mix(ROUGHNESS, 0.08, fx_gfp * 0.6);"),
+		"scorch layer keeps glossy pearl fracture planes on Glasswright hulls")
+
+
+func _ship(faction: String):
+	var body := Node3D.new()
+	world.add_child(body)
+	var part := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(20, 4, 6)
+	part.mesh = box
+	part.material_override = StandardMaterial3D.new()
+	body.add_child(part)
+	fx.add_ship(faction, body, {"faction": faction, "cls": "Cruiser", "meshes": [part], "shielded": false})
+	var ship = fx.ship(faction)
+	ship.wounds_v2 = true
+	return ship
+
+
+func _check_plume() -> void:
+	_check(not GAS_BATCH.batched_code(SH.DAMAGE_PLUME).is_empty(), "fx_gas_batch batched_code(DAMAGE_PLUME) still succeeds")
+	var plume_sh := Shader.new()
+	plume_sh.code = SH.DAMAGE_PLUME
+	_check(plume_sh.get_shader_uniform_list().any(func(u): return u["name"] == "sheath_prism")
+		and SH.DAMAGE_PLUME.contains("float film = 4.0 * sheet.a * (1.0 - sheet.a);")
+		and SH.DAMAGE_PLUME.contains("sheath_light += colour_core * spectrum * film * sheath_prism * 0.32 * fx_gain;"),
+		"DAMAGE_PLUME parses cleanly and includes cold coolant contour shimmer (film + sheath_prism)")
+	world = Node3D.new()
+	root.add_child(world)
+	fx = FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"quality": "high", "death_story": "on", "shake": 0.0})
+	var glass = _ship("ithar")
+	var sun = _ship("voidsworn")
+	for form in [PLUME.Form.WOUND, PLUME.Form.VENT, PLUME.Form.DENT]:
+		var g := PLUME.build(fx, world, Vector3.ZERO, Vector3.UP, 4.0, form, glass.fac, 0.0, "g%d" % form, glass._plume_glow(), glass._plume_profile())
+		var v := PLUME.build(fx, world, Vector3.ZERO, Vector3.UP, 4.0, form, sun.fac, 0.0, "v%d" % form, sun._plume_glow(), sun._plume_profile())
+		var gm := g.material_override as ShaderMaterial
+		var vm := v.material_override as ShaderMaterial
+		var sheath: Vector3 = gm.get_shader_parameter("colour_sheath")
+		var dims: Vector2 = gm.get_shader_parameter("dimensions")
+		var vdims: Vector2 = vm.get_shader_parameter("dimensions")
+		var gp: float = float(gm.get_shader_parameter("sheath_prism"))
+		var want_prism := 0.78 if form == PLUME.Form.WOUND else 0.56
+		var vp = vm.get_shader_parameter("sheath_prism")
+		_check(float(gm.get_shader_parameter("density")) <= 0.22 and is_equal_approx(gp, want_prism)
+			and is_equal_approx(float(gm.get_shader_parameter("loop_curl")), 0.065)
+			and is_equal_approx(float(gm.get_shader_parameter("loop_tip")), 0.48)
+			and sheath.x > 0.40 and sheath.y > 0.65 and sheath.z > 0.85 and sheath.z >= sheath.x
+			and float(gm.get_shader_parameter("core_power")) == 0.0 and dims.x < vdims.x * 0.65,
+			"form %d: Glasswright vapour is thin (density %.2f), narrow, pale pearl-cyan %s with prism %.2f and core_power 0.0"
+			% [form, float(gm.get_shader_parameter("density")), str(sheath), gp])
+		_check(float(vp if vp != null else 0.0) == 0.0 and float(vm.get_shader_parameter("density")) >= 0.42,
+			"form %d: the Sunward plume is unchanged (no prism, its own density)" % form)
+		g.free()
+		v.free()
+	# Check fx_ship emitter alignment along the broken cane normal and shortened length.
+	glass._anchors["a1"] = {"p": Vector3(0, 2.0, 0), "n": Vector3(0, 0, 1), "t": {}}
+	var em_w := {"kind": "fire", "st": 4, "sec": 1, "id": "gw_align_w"}
+	var em_v := {"kind": "vent", "st": 4, "sec": 1, "id": "gw_align_v"}
+	_check(glass._build_damage_emitter(fx, em_w) and glass._build_damage_emitter(fx, em_v),
+		"fx_ship builds Glasswright wound and vent emitters")
+	var ax_w: Vector3 = (em_w["mat"] as ShaderMaterial).get_shader_parameter("axis_local")
+	var dim_w: Vector2 = (em_w["mat"] as ShaderMaterial).get_shader_parameter("dimensions")
+	var dim_v: Vector2 = (em_v["mat"] as ShaderMaterial).get_shader_parameter("dimensions")
+	_check(ax_w.is_equal_approx(Vector3(0, 0, 1))
+		and is_equal_approx(dim_w.y, glass.hull.L * 0.19 * 0.72)
+		and is_equal_approx(dim_v.y, glass.hull.L * 0.19 * 0.62),
+		"fx_ship aligns Glasswright emitters along surface normal with compact broken-cane reach")
+	fx.release()
+	world.free()
+
+
+func _run() -> void:
+	_check_hull()
+	_check_mouth()
+	_check_shaders()
+	_check_plume()
+	FX.clear_static()
+	print("GLASSWRIGHT_WOUNDS_4048 failures=", failures)
+	quit(1 if failures else 0)

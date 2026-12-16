@@ -132,6 +132,7 @@ forecast_1444_test 4
 formation_check 7
 frame_rate_steady_check 2
 hit_weight_4032_check 2
+glasswright_wounds_4048_check 6
 free_exit_test 2
 front_end_test 12
 fx_attachments_1965_check 2
