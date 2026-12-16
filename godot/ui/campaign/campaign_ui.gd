@@ -906,7 +906,7 @@ func _desk() -> Control:
 	veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; veil.stretch_mode = TextureRect.STRETCH_SCALE; veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; host.add_child(veil)
 	_desk_compact = vs.y / k < 1000.0
 	var cmp := _desk_compact
-	var cw = minf(vs.x - px(DESK_PAD) * 2, float(px(DESK_W)))
+	var cw = minf(vs.x - px(40 if cmp else DESK_PAD) * 2, float(px(DESK_W)))
 	var left = (vs.x - cw) * 0.5
 	# the scrolling part (only scrolls when a window's shape leaves no room); the action bar below it never moves. Compact
 	# (130% at 1080) keeps a 30 design px top margin so FACTION clears the window edge (Neon, PR 3909) and tightens gaps
@@ -927,28 +927,29 @@ func _desk() -> Control:
 		var b = _crest_tab(str(f), tab_w, crests)
 		if b != null: strip.add_child(b)
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
-	# the faction, unboxed: who they are on the left, the rule they fight by on the right
-	var fr = HBoxContainer.new(); fr.add_theme_constant_override("separation", px(48)); v.add_child(fr)
-	# Wave 2E (issue 4019): the faction's signature move in one beat sits beside its name, inside the row's own height
-	var who_row = HBoxContainer.new(); who_row.name = "FactionWho"; who_row.add_theme_constant_override("separation", px(18 if cmp else 24)); who_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who_row.size_flags_stretch_ratio = 1.3; fr.add_child(who_row)
-	var who = VBoxContainer.new(); who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who_row.add_child(who)
+	# One column split for both rows, down to the last pixel of the portrait grid.
+	var col_gap := 22 if cmp else 34
+	var card_w := floorf((cw * DESK_TILES - px(20)) / 2.0)
+	var tiles_w := 2.0 * card_w + px(20)
+	var fr := hbox(col_gap)
+	v.add_child(fr)
+	var who := vbox(4 if cmp else 8)
+	who.name = "FactionWho"
+	who.custom_minimum_size.x = tiles_w
+	who.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fr.add_child(who)
 	var fname := Kit.heading(str(C.FACTIONS[fac]["n"]), 32 if cmp else 46, k); fname.name = "FactionName"; who.add_child(fname)
 	# R177 Say less: the line that says how the fleet fights stays; the history behind it is one hover away
 	var blurb := _blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
 	var bl = Kit.label(blurb[0], 18, k, GS.TEXT2); bl.name = "FactionBlurb"; bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.add_child(bl)
 	if blurb[1] != "": bl.tooltip_text = blurb[1]; bl.mouse_filter = Control.MOUSE_FILTER_PASS
-	who_row.add_child(_desk_diagram(fac))
-	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 8)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rules)
-	var FR = C.TB.FAC_RULES.get(fac, {})
-	if not cmp: rules.add_child(gap(8))
-	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, GS.TEXT3, Kit.medium_font(), false))
-	var rl = Kit.label(str(FR.get("d", "")), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
+	fr.add_child(_desk_diagram(fac))
 	v.add_child(T3.tick_divider(k, T3.IDENTITY))
 	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them
-	var col_gap := 22 if cmp else 34
 	var selection := hbox(col_gap)
 	v.add_child(selection)
-	var tiles_w := floorf(cw * DESK_TILES)
+	var progress: bool = float(C.META["stats"].get("runs", 0)) > 0.0 or float(C.META.get("renown", 0)) > 0.0 \
+		or C.META.get("mastery", {}).values().any(func(x): return float(x) > 0.0)
 	var col := vbox(8 if cmp else 18); col.custom_minimum_size.x = tiles_w; col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; selection.add_child(col)
 	col.add_child(Kit.section("Admiral", k))
 	var grid := GridContainer.new()
@@ -957,14 +958,13 @@ func _desk() -> Control:
 	grid.add_theme_constant_override("h_separation", px(20))
 	grid.add_theme_constant_override("v_separation", px(10 if cmp else 24))
 	col.add_child(grid)
-	var card_w := floorf((tiles_w - px(20)) / 2.0)
 	_desk_cards = []
 	for id in C.page["data"]["mine"]:
-		var cd := _admiral_card(id, card_w)
+		var cd := _admiral_card(id, card_w, progress)
 		grid.add_child(cd)
 		_desk_cards.append(cd)
 	if C.ADMIRALS.has(C.picked_admiral):
-		var dossier := _admiral_dossier(C.picked_admiral, cw - tiles_w - px(col_gap))
+		var dossier := _admiral_dossier(C.picked_admiral, cw - tiles_w - px(col_gap), progress)
 		selection.add_child(dossier)
 		_desk_enter(dossier)
 	_story_line(v)
@@ -1058,7 +1058,7 @@ func _portrait_bezel(id, side: float, pad: float) -> PanelContainer:
 	p.add_child(_admiral_portrait(id, side))
 	return p
 
-func _admiral_card(id, w: float) -> Control:
+func _admiral_card(id, w: float, progress: bool) -> Control:
 	var a: Dictionary = C.ADMIRALS[id]
 	var owned: bool = C.admiralOwned(id)
 	var picked: bool = C.picked_admiral == id
@@ -1105,9 +1105,10 @@ func _admiral_card(id, w: float) -> Control:
 		select.custom_minimum_size.y = maxf(px(side + 6 + (22 if _desk_compact else 34)), info.get_combined_minimum_size().y + px(24))
 	info.minimum_size_changed.connect(fit)
 	fit.call()
+	if owned and not progress: return card
 	var links := hbox(6)
 	card.add_child(links)
-	if C.LINEAGE_TREES.has(id): add(links, kbtn("Lineage", "lineage", id, "link", 17))
+	if progress and C.LINEAGE_TREES.has(id): add(links, kbtn("Lineage", "lineage", id, "link", 17))
 	if not owned:
 		var unlock: String = "Unlock: " + C.numstr(a.cost) + " renown"
 		var buy := kbtn(unlock, "buyAdmiral", id, "link", 17)
@@ -1115,7 +1116,7 @@ func _admiral_card(id, w: float) -> Control:
 	if links.get_child_count() == 0: links.custom_minimum_size.y = px(26)   # every tile keeps the same foot so rows line up
 	return card
 
-func _admiral_dossier(id, w: float) -> Control:
+func _admiral_dossier(id, w: float, progress: bool) -> Control:
 	var a: Dictionary = C.ADMIRALS[id]
 	var cmp := _desk_compact
 	var panel := PanelContainer.new()
@@ -1148,12 +1149,13 @@ func _admiral_dossier(id, w: float) -> Control:
 		well.tooltip_text = "Gets stronger each round you hold it."
 		var wv := vbox(0 if cmp else 2)
 		well.add_child(wv)
-		wv.add_child(Kit.label(("Command: " + str(a.cmd.n)).to_upper(), 18, k, T3.colour(&"act"), Kit.medium_font(), false))
+		wv.add_child(Kit.label(("Command: " + str(a.cmd.n)).to_upper(), 18, k, T3.colour(&"act"), Kit.medium_font()))
 		if ct != "": wv.add_child(Kit.label(ct, 18, k, GS.TEXT))
 		info.add_child(well)
-	info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
-	var fb := T3.frame_box(T3.IDENTITY, k)
-	info.add_child(_desk_mastery(id, w - fb.get_margin(SIDE_LEFT) - fb.get_margin(SIDE_RIGHT) - px(side + 8) - px(18 if cmp else 26)))
+	if progress:
+		info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
+		var fb := T3.frame_box(T3.IDENTITY, k)
+		info.add_child(_desk_mastery(id, w - fb.get_margin(SIDE_LEFT) - fb.get_margin(SIDE_RIGHT) - px(side + 8) - px(18 if cmp else 26)))
 	body.add_child(_fleet_well(a, w - px(44)))
 	return panel
 
@@ -1297,11 +1299,25 @@ func _desk_diagram(fac: String) -> Control:
 	var well := PanelContainer.new()
 	well.name = "FactionDiagram"
 	T3.recess(well, k)
-	well.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	well.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	well.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var banner := hbox(12 if _desk_compact else 20)
+	well.add_child(banner)
 	var d := DeskDiagram.new()
-	well.add_child(d)
+	banner.add_child(d)
 	d.setup(fac, k, _desk_compact, Kit.faction_accent(fac), _reduce_motion())
+	var rules := vbox(4 if _desk_compact else 8)
+	rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rules.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	banner.add_child(rules)
+	var rule: Dictionary = C.TB.FAC_RULES.get(fac, {})
+	rules.add_child(Kit.label(("Battle rule: " + str(rule.get("n", ""))).to_upper(), 18, k, GS.TEXT, Kit.medium_font()))
+	# The first sentence is the faction's main rule. Keep exceptions and secondary bonuses on hover.
+	var full := str(rule.get("d", ""))
+	var stop := full.find(". ")
+	var summary := Kit.label(full.left(stop + 1) if stop >= 0 else full, 18, k, GS.TEXT2)
+	summary.mouse_filter = Control.MOUSE_FILTER_PASS
+	summary.tooltip_text = full
+	rules.add_child(summary)
 	return well
 
 # AD-3: the starting fleet in one recess, the real silhouettes (the KEEL strip's art) over a hex floor between

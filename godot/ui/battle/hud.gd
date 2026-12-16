@@ -95,6 +95,7 @@ var _end_first: Button = null   # the end card's first button, for the keyboard 
 var _banner_t := 0.0
 var _banner_dur := 0.0
 var toast_lbl: Label
+var _toast_room := 0.0
 var _toast_t := 0.0
 var legend: PanelContainer
 var legend_open := false
@@ -929,6 +930,7 @@ func _build_banner() -> void:
 	banner_lbl.modulate.a = 0.0
 	root.add_child(banner_lbl)
 	toast_lbl = _label("", 19, S_TEXT, font_semi)
+	_toast_room = 0.0
 	toast_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	toast_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast_lbl.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -949,7 +951,9 @@ func banner(text: String, col := BONE, dur := 0.9) -> void:
 
 
 func toast(text: String) -> void:
-	toast_lbl.text = text
+	if toast_lbl.text != text:
+		toast_lbl.text = text
+		_toast_room = 0.0
 	_toast_t = 2.6 if text != "" else 0.0
 	if text == "":
 		toast_lbl.modulate.a = 0.0
@@ -962,6 +966,7 @@ func toast(text: String) -> void:
 # the banner's size: as large as fits the clear part (kept across a HUD rebuild, issue 1559 item 29)
 func _fit_banner() -> void:
 	banner_lbl.add_theme_font_size_override("font_size", maxi(s(28), Brand.fit_size(banner_lbl.text, font_name, s(64), _column().y - _column().x - s(80))))
+	banner_lbl.reset_size()
 
 
 func _build_tip() -> void:
@@ -1006,14 +1011,16 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 		return
 	var vs := root.get_viewport_rect().size
 	var bb: String = recol(t)
-	if dtip_text.text != bb or _dtip_vp != vs:
+	var changed := dtip_text.text != bb or _dtip_vp != vs
+	if changed:
 		_fit_hover(dtip, dtip_text, bb, 420)
 		_dtip_vp = vs
 	elif not dtip.visible and dtip_text.scroll_active:
 		dtip_text.scroll_to_line(0)
 	_dtip_at = at
+	if changed or not dtip.visible:
+		dtip.reset_size()
 	dtip.visible = true
-	dtip.reset_size()
 	_place_dtip()
 	if tipcard != null and is_instance_valid(tipcard) and tipcard.visible and tipcard.get_global_rect().intersects(dtip.get_global_rect()):
 		dtip.visible = false
@@ -1084,13 +1091,15 @@ func show_tip(bb: String, at: Vector2) -> void:
 		return
 	var vs := root.get_viewport_rect().size
 	var rb := recol(bb)
-	if tip_text.text != rb or _tip_vp != vs:
+	var changed := tip_text.text != rb or _tip_vp != vs
+	if changed:
 		_fit_hover(tip, tip_text, rb, 340)
 		_tip_vp = vs
 	elif not tip.visible and tip_text.scroll_active:
 		tip_text.scroll_to_line(0)
+	if changed or not tip.visible:
+		tip.reset_size()
 	tip.visible = true
-	tip.reset_size()
 	_tip_at = at
 	_place_tip()
 
@@ -1307,8 +1316,12 @@ func _build_chip() -> void:
 
 func set_chip(txt: String) -> void:
 	_last["set_chip"] = [txt]
+	if aichip.text == txt and aichip.visible == (txt != ""):
+		return
 	aichip.text = txt
 	aichip.visible = txt != ""
+	if aichip.visible:
+		aichip.reset_size()
 
 
 # ---------------------------------------------------------------- terrain legend (ui3d.js refreshLegend)
@@ -2029,11 +2042,9 @@ func _layout() -> void:
 	var right := vs.x - s(Ledger.MARGIN)
 	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	if legend != null and legend.visible:
-		legend.reset_size()
 		legend.position = Vector2(right - legend.size.x, below).round()
 		below = legend.position.y + legend.size.y + s(10)
 	if aichip.visible:
-		aichip.reset_size()
 		aichip.position = Vector2(clampf((col.x + col.y) * 0.5 - aichip.size.x * 0.5, col.x, maxf(col.x, col.y - aichip.size.x)), s(40)).round()
 	# the onboarding tip card: right side of the clear part, under the corner's words
 	if tipcard != null and is_instance_valid(tipcard):
@@ -2046,19 +2057,19 @@ func _layout() -> void:
 	# the big banner: centred in the clear part
 	var banner_up := banner_lbl.visible and banner_lbl.modulate.a > 0.0 and banner_lbl.text != ""
 	if banner_up:
-		banner_lbl.reset_size()
 		var w := banner_lbl.size.x
 		banner_lbl.position = Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(72)).round()
 	if toast_lbl.visible and toast_lbl.modulate.a > 0.0:
 		# issue 1559 item 17: no wider than the band between the two corner clusters (a long reinforcement list wraps
 		# instead of running off the edge or over the corner words)
 		var room := clampf(col.y - col.x - s(40), float(s(200)), float(s(720)))
-		var natural := font_semi.get_string_size(toast_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, s(19)).x + s(4)
-		var w := minf(natural, room)
-		toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if natural > room else TextServer.AUTOWRAP_OFF
-		toast_lbl.custom_minimum_size.x = w if natural > room else 0.0
-		toast_lbl.reset_size()
-		w = toast_lbl.size.x
+		if room != _toast_room:
+			_toast_room = room
+			var natural := font_semi.get_string_size(toast_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, s(19)).x + s(4)
+			toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if natural > room else TextServer.AUTOWRAP_OFF
+			toast_lbl.custom_minimum_size.x = room if natural > room else 0.0
+			toast_lbl.reset_size()
+		var w := toast_lbl.size.x
 		var p := Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(96))
 		# Reserve the banner's full height, including its halo. Lay out after the fade updates so the first frame fits.
 		if banner_up:

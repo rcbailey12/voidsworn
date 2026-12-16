@@ -86,25 +86,12 @@ func _words_in(parent: Control, t: String, size_px := 18, col := TXT2, face: Fon
 func _heading_in(parent: Control, t: String, size_px := 30, wrap := true, record_ink := true) -> Label:
 	return _words_in(parent, t.to_upper(), size_px, TXT, GS.sheet_name(), wrap, record_ink)
 
-# A link that has a key is the kit's key hint: the keycap pill teaches the key, the words say what it opens ("S  Core
-# sync"). A link with no key stays plain words. The words are what the readability check measures.
+# Keep shortcut letters on hover. The keyboard routes stay live through handle_key.
 func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink := true) -> Button:
 	var parts := t.strip_edges().rsplit(" ", true, 1)
 	if parts.size() == 2 and parts[1] in LINK_KEYS:
-		var words := parts[0].strip_edges()
-		var hint := T3.key_hint(parts[1], words, k, cb, "link")
-		hint.tooltip_text = tip
-		hint.size_flags_horizontal = SIZE_SHRINK_BEGIN
-		hint.set_meta("link_text", words)
-		var w := hint.get_node("Hint/Words") as Label
-		w.add_theme_font_size_override("font_size", _font_px(18))   # before the tree, so _fit_hint measures this size
-		w.add_theme_color_override("font_color", TXT2)
-		hint.custom_minimum_size.y = px(28)   # the 26 px keycap plus a hairline each side: a link row, not a control row
-		_fit_hint(hint)
-		parent.add_child(hint)
-		if record_ink:
-			ink.append({"node": w, "size": 18, "color": TXT2, "text": words})
-		return hint
+		t = parts[0].strip_edges()
+		tip = (tip + "\n" if tip != "" else "") + "%s [%s]" % [t, parts[1]]
 	var b := Button.new()
 	b.text = t
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -272,11 +259,11 @@ func _build() -> void:
 	var page_w := width - 2.0 * side_pad
 	_right_w = (page_w - (48.0 if width >= 1560.0 else 32.0)) / 2.2 if two_col else page_w
 	_mid_w = (page_w - 48.0) * 0.9 / 3.1 if two_col else page_w
-	var page := _vbox(6.0 if two_col else 16.0)
+	var page := _vbox(14.0 if two_col else 20.0)
 	outer_margin.add_child(page)
 
 	# 1. Header: first-loss notice, headline, outcome, and run ending.
-	var header := _vbox(3.0)
+	var header := _vbox(6.0)
 	page.add_child(header)
 	var first := _first_loss()
 	if first != "":
@@ -300,9 +287,9 @@ func _build() -> void:
 	# 2. Middle band: What it bought + Admiral on the left, Priority training + Heirs on the right.
 	var middle: BoxContainer = _hbox(48.0 if width >= 1560.0 else 32.0) if two_col else _vbox(18.0)
 	page.add_child(middle)
-	var left_col := _vbox(8.0)
+	var left_col := _vbox(20.0)
 	left_col.name = "LeftCol"
-	var right_col := _vbox(8.0)
+	var right_col := _vbox(14.0)
 	right_col.name = "RightCol"
 	if two_col: left_col.size_flags_stretch_ratio = 1.2   # the longer column (receipt, admiral, new this run) gets the width
 	middle.add_child(left_col)
@@ -313,7 +300,8 @@ func _build() -> void:
 	_build_heirs(right_col)
 
 	# 3. Recap figures + Run timeline.
-	var recap := _vbox(4.0)
+	page.add_child(T3.tick_divider(k, T3.UTILITY))
+	var recap := _vbox(12.0)
 	page.add_child(recap)
 	var figures := _figures()
 	var fig_grid := GridContainer.new()
@@ -323,14 +311,16 @@ func _build() -> void:
 	fig_grid.add_theme_constant_override("v_separation", px(8))
 	recap.add_child(fig_grid)
 	for i in figures.size():
-		var cell := _vbox(0.0)
-		_words_in(cell, figures[i][0], 52, TXT, GS.num(), false)
+		var cell := _hbox(12)
+		_words_in(cell, figures[i][0], 42, TXT, GS.num(), false)
 		var caption := _words_in(cell, figures[i][1], 17, TXT3)
+		caption.size_flags_vertical = SIZE_SHRINK_CENTER
 		if i == 3: hover(caption, _fallen_text())
 		fig_grid.add_child(cell)
 	_build_timeline(recap)
 
 	# 4. Fleet record + Next run + Exits.
+	page.add_child(T3.tick_divider(k, T3.UTILITY))
 	_build_fleet(page, two_col)
 
 func _enable_scroll_follow_focus() -> void:
@@ -361,7 +351,7 @@ func _build_compact() -> void:
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = SIZE_EXPAND_FILL
 	page.add_child(scroll)
-	var body = ui.vbox(12)
+	var body = ui.vbox(16)
 	body.size_flags_horizontal = SIZE_EXPAND_FILL
 	scroll.add_child(body)
 	if _first_loss() != "": _compact_words(body, _first_loss(), "hint")
@@ -369,6 +359,7 @@ func _build_compact() -> void:
 	_compact_words(body, _outcome(), "outcome")
 	var ending: String = C.runEnding(R, d["victory"], bool(d["abandoned"]))
 	if ending != "": Kit.append_text(body, ending, "Run debrief", "ending", k)
+	body.add_child(T3.tick_divider(k, T3.UTILITY))
 	_compact_words(body, "WHAT IT BOUGHT", "heading", TXT, GS.sheet_name(), "heading")
 	_compact_words(body, "Renown +" + C.numstr(R["carry"]["ren"]), "receipt", TXT)
 	_unlock_progress(body, ui._end_afford(R))
@@ -378,6 +369,7 @@ func _build_compact() -> void:
 	for entry in [["Full receipt B", "renown"], ["The record R", "record"], ["View hull rewards V", "hulls"], ["View admiral line A", "lineage"]]:
 		_link_in(reward, entry[0], open_detail.bind(entry[1]))
 	body.add_child(reward)
+	body.add_child(T3.tick_divider(k, T3.UTILITY))
 	var training := _compact_words(body, "PRIORITY TRAINING", "heading", TXT, GS.sheet_name(), "heading")
 	hover(training, HEIR_RULE)   # R177 (issue 4015): the rule is a hover, the cards carry it too
 	var heirs = ui.flow(8)
@@ -392,6 +384,7 @@ func _build_compact() -> void:
 		cards.append(card)
 		heirs.add_child(card)
 	body.add_child(heirs)
+	body.add_child(T3.tick_divider(k, T3.UTILITY))
 	_compact_words(body, "RUN RECAP", "heading", TXT, GS.sheet_name(), "heading")
 	for row in _figures():
 		_compact_words(body, row[0] + "  " + row[1], "receipt", TXT2)
@@ -403,6 +396,7 @@ func _build_compact() -> void:
 	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet F", "fleet"], ["Core sync S", "cores"], ["Hunter lesson L", "nemesis"]]:
 		_link_in(recap, entry[0], open_detail.bind(entry[1]))
 	body.add_child(recap)
+	body.add_child(T3.tick_divider(k, T3.UTILITY))
 	if not ui._end_confirmed: _compact_words(body, "Confirm priority training first.", "note")
 	_compact_words(body, "NEXT RUN", "heading", TXT, GS.sheet_name(), "heading")
 	var footer = ui.flow(12)
@@ -494,7 +488,7 @@ func _loss_link(chart: Control, x: float, records: Array) -> void:
 	chart.add_child(link)
 
 func _build_timeline(parent: VBoxContainer) -> void:
-	var block := _vbox(3.0)
+	var block := _vbox(7.0)
 	parent.add_child(block)
 	# The caption and the legend share the chart's head row (Neon on PR 3931: the page fits 1080 with a row to spare).
 	var footer_row := _hbox(16.0)
@@ -559,7 +553,7 @@ func _build_timeline(parent: VBoxContainer) -> void:
 		losses.name = "TimelineLossRecords"
 		losses.size_flags_vertical = SIZE_SHRINK_CENTER
 	else:
-		var tl_link := _link_in(footer_row, "Run timeline", open_detail.bind("losses"))
+		var tl_link := _link_in(footer_row, "Ship losses", open_detail.bind("losses"))
 		tl_link.size_flags_vertical = SIZE_SHRINK_CENTER
 
 func _open_killmail(record: Dictionary) -> void:
@@ -589,7 +583,7 @@ func _spot_entries() -> Array:
 			out.push_front(_spot_from_record(saved))
 			continue
 		var cap: Dictionary = f["cap"]
-		out.push_front({"ship": str(f.get("ship", "")), "cls": "", "tpl": "", "face": str(cap.get("portrait_id", "")),
+		out.push_front({"ship": str(f.get("ship", cap.get("full_name", ""))), "cls": "", "tpl": "", "face": str(cap.get("portrait_id", "")),
 			"captain": str(cap.get("full_name", "")), "when": "Sector " + C.roman(int(f.get("sector", R.get("sector", 1)))),
 			"cause": "", "record": {}})
 	return out
@@ -681,6 +675,7 @@ func _build_loss_spotlight(parent: Control) -> HBoxContainer:
 	hull.custom_minimum_size = Vector2(px(SPOT_HULL.x), px(SPOT_HULL.y))
 	hull.size_flags_vertical = SIZE_SHRINK_CENTER
 	hull.mouse_filter = MOUSE_FILTER_IGNORE
+	hull.visible = hull.texture != null
 	line.add_child(hull)
 	_words_in(line, str(e["when"]), 17, TXT2, null, false).name = "SpotWhen"
 	# Earlier losses as faces, as many as the row has room for, then "+N".
@@ -734,7 +729,7 @@ func _build_distinctions(parent: VBoxContainer) -> void:
 	for row in receipt.shadow:
 		if float(row.xp) > 0: _perks(badges, row, float(row.xp))
 	if badges.is_empty(): return
-	var awards := _vbox(2)
+	var awards := _vbox(7)
 	parent.add_child(awards)
 	_heading_in(awards, "New this run", 28)
 	for badge: Array in badges:
@@ -844,9 +839,14 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	_words_in(parent, text, 18, TXT)
 
 func _build_renown(parent: VBoxContainer) -> void:
-	var block := _vbox(3.0)
+	var block := _vbox(8.0)
 	parent.add_child(block)
-	_heading_in(block, "What it bought", 30)
+	var links := _hbox(24.0)
+	block.add_child(links)
+	_heading_in(links, "What it bought", 30)
+	_link_in(links, "Full receipt B", open_detail.bind("renown"))
+	_link_in(links, "The record R", open_detail.bind("record"))
+	_link_in(links, "View hull rewards V", open_detail.bind("hulls"))
 	var cy: Dictionary = R["carry"]; var balance := float(C.META.get("renown", receipt["balance"]))
 	var nums_row := _hbox(12.0)
 	block.add_child(nums_row)
@@ -886,11 +886,6 @@ func _build_renown(parent: VBoxContainer) -> void:
 	if float(cy["ren"]) == 0: reward_lines.append("No renown earned this run.")
 	hover(bar, "\n".join(PackedStringArray(reward_lines)) + "\nSpend renown P. Full receipt B. View hull rewards V.")
 	earned.tooltip_text += "\n" + bar.tooltip_text
-	var links := _flow(22.0, 4.0)
-	block.add_child(links)
-	_link_in(links, "Full receipt B", open_detail.bind("renown"))
-	_link_in(links, "The record R", open_detail.bind("record"))
-	_link_in(links, "View hull rewards V", open_detail.bind("hulls"))
 
 func _build_admiral(parent: VBoxContainer) -> void:
 	var id := str(R["admiral"]); var line: Dictionary = receipt["flown"]
@@ -907,11 +902,13 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	hover(portrait, "View admiral line A.\n+" + C.numstr(R["carry"]["mxGain"]) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
-	var info := _vbox(2.0)
+	var info := _vbox(8.0)
 	row.add_child(info)
-	_heading_in(info, str(C.ADMIRALS[id]["n"]), 30)
+	var head := _hbox(16.0)
+	info.add_child(head)
+	_heading_in(head, str(C.ADMIRALS[id]["n"]), 30)
+	_link_in(head, "View admiral line A", open_detail.bind("lineage"))
 	_mastery_progress(info, line)
-	_link_in(info, "View admiral line A", func(): open_detail("lineage"))
 
 func _build_heirs(parent: VBoxContainer) -> void:
 	var heading := _heading_in(parent, "Priority training", 30)
@@ -950,7 +947,7 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			pad.add_theme_constant_override("margin_bottom", px(8))
 			slot.add_child(pad)
 
-			var cv := _vbox(3.0)
+			var cv := _vbox(6.0)
 			cv.mouse_filter = MOUSE_FILTER_IGNORE
 			pad.add_child(cv)
 			if id == current:
@@ -1067,7 +1064,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	for ship in R["fleet"]:
 		if ship.get("uid") == R.get("flagUid"): flagship = ship; break
 	if flagship.is_empty() and not ui._end_last_flagship.is_empty() and is_same(ui._end_live_run, R): flagship = ui._end_last_flagship
-	var block := _vbox(4.0)
+	var block := _vbox(10.0)
 	parent.add_child(block)
 	_words_in(block, "THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), 17, TXT3)
 	var bottom: BoxContainer = _hbox(24.0) if two_col else _vbox(14.0)
@@ -1095,7 +1092,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 			unavail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			unavail.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			unavail.size_flags_vertical = SIZE_EXPAND_FILL
-		var flag_info := _vbox(2.0)
+		var flag_info := _vbox(6.0)
 		flag_box.add_child(flag_info)
 		var name_label := _heading_in(flag_info, str(flagship["name"]), 30)
 		var car: Dictionary = flagship.get("car", {})
@@ -1108,7 +1105,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 		hover(none, "The fleet and its losses are recorded.\nFull fleet F.")   # R177 (issue 4015)
 
 	# Middle: Fallen captains + deep detail links.
-	var mid_box := _vbox(6.0)
+	var mid_box := _vbox(12.0)
 	mid_box.size_flags_stretch_ratio = 0.9
 	bottom.add_child(mid_box)
 	_build_loss_spotlight(mid_box)
@@ -1119,7 +1116,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	_link_in(detail_links, "Full fleet F", open_detail.bind("fleet"))
 
 	# Right: Next run + gated exits.
-	var next_box := _vbox(4.0)
+	var next_box := _vbox(8.0)
 	next_box.size_flags_stretch_ratio = 0.85
 	bottom.add_child(next_box)
 	_words_in(next_box, "NEXT RUN", 17, TXT3)

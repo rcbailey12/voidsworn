@@ -108,12 +108,18 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	check(well != null and well.get_meta("t3_style", &"") == &"recess" and d != null and d.fac == fac
 		and d.custom_minimum_size == Vector2(T3.px(want.x, k), T3.px(want.y, k)) and absf(d.size.y - d.custom_minimum_size.y) <= 1.0
 		and d.tooltip_text.contains(str(Diagram.MOVES[fac])) and d.mouse_filter == Control.MOUSE_FILTER_PASS
-		and not d._shapes.is_empty(), tag + " the faction diagram: its recess, constant size, this faction, its hover")
+		and d.hull != null and d.hull.get_width() > 0 and not d._shapes.is_empty(), tag + " the faction diagram: its recess, constant size, this faction, its hover")
 	check(d != null and is_equal_approx(float(d.get_meta("draw_k", 1.0)), 1.5), tag + " issue 4030: the diagram's marks draw 1.5x inside the same box")
 	check(d != null and d.beat == 1.0 and not d.is_processing(), tag + " Reduce Motion: the diagram is its still pose")
-	var name_l: Label = page.find_child("FactionName", true, false)
-	check(well != null and name_l != null and well.get_global_rect().position.x >= name_l.get_global_rect().end.x - 1.0
-		and no_overlap(page.find_child("FactionWho", true, false), tag + " name row"), tag + " the diagram sits beside the name, clear of it")
+	var who: Control = page.find_child("FactionWho", true, false)
+	var grid: Control = page.find_child("AdmiralTiles", true, false)
+	var panel: Control = page.find_child("AdmiralDossier", true, false)
+	var full := str(C.TB.FAC_RULES[fac]["d"])
+	check(well.find_children("*", "Label", true, false).any(func(l): return l.text == full.get_slice(". ", 0) + "." and l.tooltip_text == full),
+		tag + " the battle rule leads with its main effect and keeps all conditions on hover")
+	check(who.global_position.x == grid.global_position.x and who.size.x == grid.size.x
+		and well.global_position.x == panel.global_position.x and well.size.x == panel.size.x
+		and no_overlap(well.get_child(0), tag + " battle rule"), tag + " the faction and battle rule share the roster and dossier edges")
 	# R177: the blurb
 	var parts: Array = ui._blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
 	var bl: Label = page.find_child("FactionBlurb", true, false)
@@ -358,6 +364,9 @@ func run() -> void:
 	prefs = Prefs.new(); prefs.name = "Main"; root.add_child(prefs)
 	await build_campaign(true)
 	check(str(C.page["kind"]) == "admiral", "the setup desk opens")
+	check(ui.page_box.find_child("Mastery", true, false) == null and not ui.page_box.find_children("*", "Button", true, false).any(func(b): return b.text == "Lineage"),
+		"Run 1 opens without mastery, bench XP or lineage")
+	C.META["stats"]["runs"] = 1
 	# a spread of mastery: none, partway, at a threshold, mastered
 	var mx := [0.0, 10.0, 30.0, 999.0]
 	var i := 0

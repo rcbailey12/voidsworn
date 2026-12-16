@@ -26,29 +26,30 @@ var detail: VBoxContainer
 var confirm: Button
 var footer := HBoxContainer.new()
 var consequence: VBoxContainer
-const CONSEQ_H := 52.0     # design px: two 17 px rows in every pick, so switching R, C and T never moves the card
+const CONSEQ_H := 60.0     # design px: two 17 px rows in every pick, so switching R, C and T never moves the card
 const CP_CELLS := 10       # the command point gauge shows ten cells; each is a tenth of the cap
 
 
 func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	ui = owner_ui; C = owner_ui.C; wrecks = wreck_list; acts = modal_acts
 	name = "WreckLedger"
-	add_theme_constant_override("separation", ui.px(6))
+	add_theme_constant_override("separation", ui.px(14))
 	var head := ui.hbox(8) as HBoxContainer
 	footer.set_meta("modal_actions", true)
-	footer.add_theme_constant_override("separation", ui.px(12))
+	footer.add_theme_constant_override("separation", ui.px(18))
 	head.add_child(ui.lbl("SALVAGE ONE WRECK", 24, ui.BONE, ui.font_goth, false))
 	head.add_child(ui.spacer())
 	head.add_child(ui.lbl("%d wreck%s" % [wrecks.size(), "" if wrecks.size() == 1 else "s"], 17, ui.BONE2, null, false))
 	add_child(head)
-	var list := ui.vbox(2) as VBoxContainer
+	var list := ui.vbox(6) as VBoxContainer
 	list.name = "WreckList"
 	add_child(list)
 	for i in range(wrecks.size()):
 		var row := _row(i)
 		rows.append(row)
 		list.add_child(row)
-	detail = ui.vbox(6)
+	add_child(T3.tick_divider(ui.k, T3.UTILITY))
+	detail = ui.vbox(12)
 	detail.name = "WreckDetail"
 	add_child(detail)
 	select(0)
@@ -151,7 +152,7 @@ func _row(i: int) -> Control:
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(art)
-	var who := ui.vbox(0) as VBoxContainer
+	var who := ui.vbox(3) as VBoxContainer
 	who.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	who.add_child(ui.lbl(str(w["name"]), 18, ui.BONE, ui.font_semi, false))
@@ -200,15 +201,17 @@ func _draw_detail() -> void:
 		detail.remove_child(child)
 		child.queue_free()
 	var w: Dictionary = wrecks[selected]; var y: Dictionary = w["yield"]
-	var title := ui.lbl(str(w["name"]), 20, ui.BONE, ui.font_semi) as Label
+	var selected_wreck := ui.vbox(4) as VBoxContainer
+	detail.add_child(selected_wreck)
+	var title := ui.lbl(str(w["name"]), 22, ui.BONE, ui.font_semi) as Label
 	title.name = "WreckTitle"
-	detail.add_child(title)
+	selected_wreck.add_child(title)
 	var cause := ui.lbl(_cause(w), 17, ui.BONE2) as Label
 	cause.name = "WreckCause"
-	detail.add_child(cause)
+	selected_wreck.add_child(cause)
 	if C.jt(y.get("tow")) and C.wreck_tow_over_cap(w):
 		detail.add_child(_tow_blocked(w))
-	var choices := ui.flow(8) as HFlowContainer
+	var choices := ui.flow(14) as HFlowContainer
 	choices.name = "WreckChoices"
 	detail.add_child(choices)
 	for kind in options(selected):
@@ -261,7 +264,7 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	var row := ui.hbox(8) as HBoxContainer
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(ui.lbl("■" if on else "□", 17, ui.BONE, null, false))
-	var words := ui.vbox(1) as VBoxContainer
+	var words := ui.vbox(5) as VBoxContainer
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pick_title: String = "Digest for biomass" if (kind == "cred" and C._is_chorus()) else PICK_WORDS[kind]
 	words.add_child(ui.lbl(pick_title, 18, ui.BONE, ui.font_semi, false))
@@ -280,7 +283,8 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	small.custom_minimum_size.x = ui.px(200)
 	words.add_child(small)
 	row.add_child(words)
-	row.add_child(ui.keycap({"mod": "R", "cred": "C", "tow": "T"}[kind]))
+	var key: String = {"mod": "R", "cred": "C", "tow": "T"}[kind]
+	b.tooltip_text = "%s [%s]" % [pick_title, key] + ("\n" + b.tooltip_text if b.tooltip_text != "" else "")
 	b.add_child(row)
 	b.pressed.connect(choose.bind(kind))
 	return b
@@ -330,7 +334,7 @@ func _projection(row: Control, label: String, was: String, now: String, kind: St
 
 
 func _consequence(w: Dictionary, y: Dictionary) -> VBoxContainer:
-	var box := ui.vbox(4) as VBoxContainer
+	var box := ui.vbox(8) as VBoxContainer
 	box.name = "WreckConsequence"
 	box.custom_minimum_size.y = ui.px(CONSEQ_H)
 	box.set_meta("pick", pick)

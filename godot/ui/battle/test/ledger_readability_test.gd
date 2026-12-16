@@ -161,7 +161,7 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 			bs_min = minf(bs_min, float(it["size"]))
 			if str(it["role"]) not in ["name", "action", "enemy_actor_heading"]:
 				check(false, "%s: Big Shoulders only for names, the action and the enemy card title ('%s')" % [label, it["t"]])
-		if nm == "TEXT3" and str(it["role"]) not in ["join", "enemy_paused", "enemy_paused_gun", "enemy_paused_order"]:
+		if nm == "TEXT3" and str(it["role"]) != "join":
 			check(false, "%s: TEXT3 only for joining words and paused orders ('%s', role %s)" % [label, it["t"], it["role"]])
 		if nm == "GLACIER" and str(it["role"]) != "shield":
 			check(false, "%s: Glacier only for shield readouts ('%s')" % [label, it["t"]])
@@ -933,7 +933,7 @@ func _called_states(h, tag: String) -> void:
 	t["sections"] = [
 		{"fraction": 1.0, "lost": false, "cell": "PROW", "loss": ""},
 		{"fraction": 0.0, "lost": true, "cell": "MID LOST", "loss": "Mid lost."},
-		{"fraction": 1.0, "lost": false, "cell": "ENG", "loss": ""},
+		{"fraction": 12.0 / 22.0, "lost": false, "cell": "ENG", "hp": 12, "max": 22, "loss": ""},
 	]
 	t["weapon_odds"] = [{"i": 2, "name": "Oath lance", "arc": "F", "hit": 82, "dmg": 239, "armed": false, "best": true}]
 	t["can_call"] = true
@@ -942,6 +942,7 @@ func _called_states(h, tag: String) -> void:
 		{"id": "mid", "name": "Midship", "ok": false},
 		{"id": "eng", "name": "Engines", "ok": true}]}
 	t["called"] = called
+	t["damage_summary"] = "MID BROKEN · ENG 12/22"
 	t["hit"] = 82
 	t["exp_shields"] = 135
 	t["exp_hull"] = 104
@@ -950,9 +951,10 @@ func _called_states(h, tag: String) -> void:
 	measure(h, tag + " called shot")
 	var tc = h.target_card
 	var words := " ".join(tc.items.map(func(it): return str(it.t)))
-	# Issue 4030: the cost shows once a section is picked (here ENG); before that it is the section's hover tip.
-	check("82%" in words and "ENG called: -10% aim, +15% crit" in words,
-		"%s: called odds and the picked section's cost are readable without a hover on the H6-B card" % tag)
+	check("82%" in words and not "called:" in words and not "BROKEN" in words and not "12/22" in words,
+		"%s: odds on the card, section damage and modifiers only on hover" % tag)
+	check(tc.hits.any(func(hit): return hit.arg == "eng" and "12 / 22 hull" in hit.tip and "-10% aim, +15% crit" in hit.tip),
+		"%s: the selected section still explains the shot" % tag)
 	var picks: Array = []
 	var on_action := func(act: String, arg: Variant) -> void:
 		if act == "called":
@@ -969,8 +971,8 @@ func _called_states(h, tag: String) -> void:
 		var scale: float = tc.k
 		tc.set_scale_k(1.3)
 		var scaled_words := " ".join(tc.items.map(func(it): return str(it.t)))
-		check("ENG called: -10% aim, +15% crit" in scaled_words,
-			"%s: Larger keeps both parts of the aim cost visible" % tag)
+		check("82%" in scaled_words and not "called:" in scaled_words and tc.hits.any(func(hit): return hit.arg == "eng" and "-10% aim, +15% crit" in hit.tip),
+			"%s: Larger keeps odds and the section tip" % tag)
 		tc.set_scale_k(scale)
 	h.unpin_target()
 	h.set_target(target())

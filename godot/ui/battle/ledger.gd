@@ -12,6 +12,7 @@ signal weapon_hover(wi: int)
 
 const GS := preload("res://ui/theme/glass_shell.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
+const Sections := preload("res://ui/battle/ship_section_state.gd")
 const Brand := preload("res://ui/battle/brand.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const Icons := preload("res://ui/battle/icons/keel_icons.gd")
@@ -989,12 +990,11 @@ func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 		"r": doll_r,
 		"code": str(ship.get("code", "")),
 		"sections": secs,
-		"flip": false,
 	})
 	if secs.is_empty():
 		return
 	# Labels sit inside the hull silhouette, at each zone's own centre (same placement as the H6-B card).
-	var doll := H5.paper_doll(str(ship.get("code", "")), false)
+	var doll := H5.paper_doll(str(ship.get("code", "")))
 	if doll.is_empty():
 		return
 	var img_r := _doll_image_rect(doll_r, doll)
@@ -1004,12 +1004,10 @@ func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 	var zrects: Dictionary = doll.get("zone_rects", {})
 	var zcenters: Dictionary = doll.get("zone_centers", {})
 	var zsolid: Dictionary = doll.get("zone_solid", {})
-	var keys := ["eng", "mid", "prow"]
-	var sec_idx := [2, 1, 0]
 	var lh := _text_h(f_med, 17)
 	for i in 3:
-		var zk: String = keys[i]
-		var si: Dictionary = secs[sec_idx[i]] if sec_idx[i] < secs.size() else {}
+		var zk: String = Sections.KEYS[i]
+		var si: Dictionary = secs[i] if i < secs.size() else {}
 		var lost := bool(si.get("lost", false))
 		var zr: Rect2
 		if zrects.has(zk):
@@ -1021,7 +1019,7 @@ func _ship_well_h8_1(well_r: Rect2, secs: Array) -> void:
 		var c := zr.get_center()
 		if zcenters.has(zk):
 			c = img_r.position + img_r.size * (zcenters[zk] as Vector2)
-		var lab: String = ["ENG", "MID", "PROW"][i]
+		var lab: String = Sections.CELLS[i]
 		var lw := _width(lab, f_med, 17)
 		var min_lx := maxf(hull_r.position.x + px(3), zr.position.x + px(2))
 		var max_lx := minf(hull_r.end.x - lw - px(3), zr.end.x - lw - px(2))
@@ -1046,7 +1044,7 @@ func _doll_image_rect(bounds: Rect2, doll: Dictionary) -> Rect2:
 
 
 func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
-	# H8-5 micro ship well: 3 section-status plates (ENG / MID / PROW) on the left + compact paper-doll right.
+	# H8-5 micro ship well: 3 section-status plates (PROW / MID / ENG) on the left + compact paper-doll right.
 	var pad := px(6)
 	var ix := well_r.position.x + pad
 	var iy := well_r.position.y + pad
@@ -1055,11 +1053,10 @@ func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
 	var blocks_w := roundf(iw * 0.48)
 	var gap := px(4)
 	var cell_w := floorf((blocks_w - gap * 2.0) / 3.0)
-	var labels := ["ENG", "MID", "PROW"]
-	var sec_idx := [2, 1, 0]
+	var labels := Sections.CELLS
 	for i in 3:
 		var cr := Rect2(ix + i * (cell_w + gap), iy, cell_w, ih)
-		var si: Dictionary = secs[sec_idx[i]] if sec_idx[i] < secs.size() else {"fraction": 1.0, "lost": false}
+		var si: Dictionary = secs[i] if i < secs.size() else {"fraction": 1.0, "lost": false}
 		var lost := bool(si.get("lost", false))
 		var frac := clampf(float(si.get("fraction", 1.0)), 0.0, 1.0)
 		var tint := H5.SEC_BROKEN_EDGE if lost else (H5.SEC_INTACT if frac >= 0.999 else H5.SEC_DAMAGED_BG.lerp(H5.SEC_DAMAGED, clampf(frac, 0.2, 1.0)))
@@ -1080,7 +1077,6 @@ func _ship_well_h8_5(well_r: Rect2, secs: Array) -> void:
 		"r": doll_r,
 		"code": str(ship.get("code", "")),
 		"sections": secs,
-		"flip": false,
 	})
 
 
@@ -1572,61 +1568,6 @@ func _layout_enemy_right_stack(right_x: float, deck_bottom: float, right_w: floa
 	_enemy_actor(Rect2(orders_r.position.x + px(10), orders_r.position.y + px(8), orders_r.size.x - px(20), orders_r.size.y - px(16)))
 	blockers.append(orders_r)
 
-	if not ship.is_empty():
-		var paused_h := px(136)
-		weapons_r = Rect2(right_x, orders_r.position.y - px(DECK_GAP) - paused_h, right_w, paused_h)
-		_panel(weapons_r, "deck")
-		_enemy_paused_orders(Rect2(weapons_r.position.x + px(10), weapons_r.position.y + px(8), weapons_r.size.x - px(20), weapons_r.size.y - px(16)))
-		blockers.append(weapons_r)
-
-
-func _enemy_paused_orders(r: Rect2) -> void:
-	if ship.is_empty():
-		return
-	var x := r.position.x
-	var y := r.position.y
-	var w := r.size.x
-	# Issue 3999 (R177, from Arm B): two words; the full sentence is the heading's tip.
-	_text(x, y, _trim("Orders paused", f_med, 17, w), f_med, 17, TEXT3, "enemy_paused")
-	_hit(Rect2(x, y, w, ceilf(_text_h(f_med, 17))), "", null, "Guns and orders are on hold during the enemy turn.")
-	var guns: Array = ship.get("weapons", [])
-	var max_gun_rows := 2
-	var shown_guns := mini(guns.size(), max_gun_rows * 2)
-	for i in shown_guns:
-		var g: Dictionary = guns[i]
-		var cell := Vector2(x + (i % 2) * w * 0.5, y + px(24 + floori(i * 0.5) * 24))
-		if cell.y + px(20) > r.end.y:
-			break
-		_glyph(Icons.arc(str(g.get("arc", "T"))), cell, 20, TEXT3)
-		_text(cell.x + px(24), cell.y, _trim(str(g.get("name", "")), f_body, 17, w * 0.5 - px(28)), f_body, 17, TEXT3, "enemy_paused_gun")
-	var gun_rows := mini(max_gun_rows, ceili(float(shown_guns) / 2.0))
-	var labels := PackedStringArray(["End ship", "Next ship"])
-	for o in ship.get("orders", []):
-		var id := str(o.get("act", ""))
-		if id in ["ram", "board"]:
-			continue
-		var label := _without_key(str(o.get("text", "")))
-		var ability := str(o.get("ability", ""))
-		# Same words as the H8 orders panel (_collect_orders), not the old KEEL ones.
-		if id == "rotl":
-			label = "Turn L"
-		elif id == "rotr":
-			label = "Turn R"
-		elif ability == "reload":
-			label = "Reload"
-		elif ability == "focus":
-			label = "Focus"
-		labels.append(label)
-	var order_y := y + px(28 + gun_rows * 24)
-	var cols := 2 if w < px(280) else 3
-	for i in labels.size():
-		var row_y := order_y + px(floori(float(i) / cols) * 22)
-		if row_y + px(22) > r.end.y:
-			break
-		_text(x + float(i % cols) * w / cols, row_y,
-			_trim(labels[i], f_body, 17, w / cols - px(6)), f_body, 17, TEXT3, "enemy_paused_order")
-
-
 func _enemy_actor(r: Rect2) -> void:
 	var actor: Dictionary = phase.get("actor", {})
 	var who := str(actor.get("name", ""))
@@ -2011,7 +1952,7 @@ func _paint_section_tile(m: Dictionary) -> void:
 
 func _paint_paper_doll(m: Dictionary) -> void:
 	var bounds: Rect2 = m.r
-	var doll := H5.paper_doll(str(m.code), bool(m.flip))
+	var doll := H5.paper_doll(str(m.code))
 	if doll.is_empty():
 		return
 	var hull_r := _doll_image_rect(bounds, doll)
@@ -2020,7 +1961,7 @@ func _paint_paper_doll(m: Dictionary) -> void:
 	var secs: Array = m.sections
 	var zones: Dictionary = doll.get("zones", {})
 	var broken: Dictionary = doll.get("broken", {})
-	var keys := ["prow", "mid", "eng"]
+	var keys := Sections.KEYS
 	for i in 3:
 		var zk: String = keys[i]
 		var sinfo: Dictionary = secs[i] if i < secs.size() else {"fraction": 1.0, "lost": false}

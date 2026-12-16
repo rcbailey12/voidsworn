@@ -163,6 +163,9 @@ func badge_checks() -> void:
 	var L = ui.debrief
 	var page: Control = L.sheet_content.get_child(0)
 	check(not page.has_meta("t3_state") and not page.has_meta("t3_scan"), "badges: the debrief page opens with no ember scan over its text")
+	var receipt: Array = L.find_children("*", "Button", true, false).filter(func(b): return b.text == "Full receipt")
+	check(receipt.size() == 1 and "[B]" in receipt[0].tooltip_text, "the receipt shows its shortcut on hover")
+	check(page.get_theme_constant("separation") >= ui.px(12), "recap and fleet have space around their dividers")
 	var labels: Array = L.find_children("*", "Label", true, false)
 	var head: Array = labels.filter(func(l): return l.text == "NEW THIS RUN")
 	check(head.size() == 1, "badges: a run that crosses a perk shows NEW THIS RUN")
@@ -381,6 +384,8 @@ func wreck_checks() -> void:
 		var mod_d := str(C.MODULES[y["mod"]]["d"])
 		var pick_mod: Control = l.find_child("Pick_mod", true, false)
 		check(not visible_words(l).contains(mod_d) and pick_mod.tooltip_text.contains(mod_d), tag + ": R177: the refit's effect is the choice's hover")
+		check("[R]" in pick_mod.tooltip_text and not "R" in visible_words(pick_mod).split("\n"), tag + ": refit shortcut on hover")
+		check(l.detail.get_theme_constant("separation") >= ui.px(10), tag + ": space between the loss and its choices")
 		heights["mod"] = l.consequence.size.y
 		row_audit(top, tag + " refit top", k); row_audit(low, tag + " refit low", k)
 		# Strip for credits: the purse projection.

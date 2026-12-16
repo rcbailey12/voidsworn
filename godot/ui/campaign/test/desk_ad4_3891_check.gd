@@ -121,6 +121,7 @@ func run() -> void:
 	var prefs := Prefs.new(); prefs.name = "Main"; root.add_child(prefs)
 	C = Campaign.new(); C.load_tables(); C.fixed_clock = true; C.teaching_tips = false; C.persist_on = false
 	C.playtest_default = true   # the playtest build owns every admiral (HANDOFF holds), the AD-4 mock's state
+	C.META["stats"]["runs"] = 1   # returning commander with the mastery row available
 	var host := Node.new(); host.name = "Host"; root.add_child(host)
 	var story = load("res://story/story.gd").new(); story.name = "Story"; host.add_child(story)
 	story.attach(C, false)

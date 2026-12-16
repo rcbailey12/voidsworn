@@ -227,6 +227,9 @@ func _run() -> void:
 				sec_out += 1
 	check(sec_n == 0 or (h.ledger.ship_doll_hull_rect.has_area() and sec_out == 0),
 		"H8-1 PROW/MID/ENG labels sit inside the hull outline (%d labels, %d outside)" % [sec_n, sec_out])
+	var parts: Array = h.ledger.items.filter(func(it): return it.role == "section")
+	parts.sort_custom(func(a, b): return a.x < b.x)
+	check(parts.map(func(it): return it.t) == ShipSections.CELLS, "Player cutaway reads prow-first like the floating plate")
 	var frame_tex: Texture2D = H5.card_box().texture
 	check(frame_tex != null and not frame_tex.get_image().has_mipmaps(), "9-patch frames load without mipmaps (crisp bevels)")
 	var tile_img: Image = H5.theme_tex("section_tile").get_image()
@@ -407,6 +410,8 @@ func _run() -> void:
 	check(labels_seen.has("HULL") and labels_seen.has("SH") and not labels_seen.has("ARM") and not labels_seen.has("EVD")
 		and head_tip.contains("Armour ") and head_tip.contains("evasion "),
 		"Pinned card labels HULL and SH; armour and evasion live in the header tip")
+	check(not labels_seen.has("ENG BROKEN") and h.target_card.section_rects.prow.end.x <= h.target_card.section_rects.mid.position.x,
+		"Cutaway shows damage once and keeps the prow on the left")
 	check(doll_hull_r.has_area() and not section_overhang,
 		"Top-down paper-doll PROW/MID/ENG labels sit strictly inside the hull outline (no overhang)")
 
