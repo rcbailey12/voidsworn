@@ -210,22 +210,50 @@ func _check_mouth() -> void:
 	curved.L = 10.0
 	var curved_ok := true
 	var curved_protrusions := 0
+	var curved_tested := 0
+	var curved_bad_tris := 0
+	var curved_bad_nrm := 0
+	var curved_bad_seam := 0
 	for sd in range(1, 33):
 		var ce = BREACH.place_hole(curved, Vector3(0, 0, 0), Vector3.UP, 1.0, float(sd), "ithar")
 		if ce.facets <= 2:
+			curved_ok = false
 			continue
-		var cpt = BREACH.Part.new()
+		var cpt := BREACH.Part.new()
 		var cr := RandomNumberGenerator.new()
 		cr.seed = sd + 500
 		BREACH.dress(curved, cpt, ce, cr)
+		if cpt.pos.size() < 300:
+			curved_ok = false
+		curved_tested += 1
 		for v in cpt.pos:
 			var radial_y := sqrt(maxf(0.0, 4.0 - v.z * v.z)) - 2.0
 			if v.y > radial_y + 1e-3:
 				curved_ok = false
 				curved_protrusions += 1
-	_check(curved_ok, "curved convex plating (radius 2R): zero glass vertices protrude above skin (protrusions=%d)" % curved_protrusions)
+		for k in range(0, cpt.pos.size(), 3):
+			var p0: Vector3 = cpt.pos[k]
+			var p1: Vector3 = cpt.pos[k + 1]
+			var p2: Vector3 = cpt.pos[k + 2]
+			var cw := (p2 - p0).cross(p1 - p0)
+			if cw.length_squared() <= 1e-12:
+				curved_bad_tris += 1
+				curved_ok = false
+				continue
+			var nrm: Vector3 = cpt.nrm[k]
+			if cw.dot(nrm) <= 0.0:
+				curved_bad_nrm += 1
+				curved_ok = false
+			if is_equal_approx(cpt.col[k].b, BREACH.GLASS_SEAM):
+				var open_dir: Vector3 = ce.c + ce.n * ce.R - (p0 + p1 + p2) / 3.0
+				if cw.dot(open_dir) <= 0.0 or nrm.dot(open_dir) <= 0.0:
+					curved_bad_seam += 1
+					curved_ok = false
+	_check(curved_ok and curved_tested == 32,
+		"curved convex plating (radius 2R): %d/32 populated mouths, zero protrusions (%d), nonzero tris (%d bad), nrm-winding (%d bad), seam-opening (%d bad)"
+		% [curved_tested, curved_protrusions, curved_bad_tris, curved_bad_nrm, curved_bad_seam])
 
-	# 4. Verify thin-chip backing strips keep 0.25 (distinct from GLASS_CAME 0.45) so they do not get silver collar metal.
+	# 4. Verify thin-chip backing strips keep 0.25 (distinct from GLASS_CAME 0.45) and stay below curved convex plating.
 	var thin_e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 17.0, "ithar")
 	thin_e.thin_shear = true
 	var thin_pt := BREACH.Part.new()
@@ -236,7 +264,21 @@ func _check_mouth() -> void:
 	var thin_no_came := true
 	for col in thin_pt.col:
 		thin_no_came = thin_no_came and is_equal_approx(col.b, 0.25) and not (col.b > 0.42 and col.b < 0.48)
-	_check(thin_has_backing and thin_no_came, "thin-chip backing strips use 0.25 and never match GLASS_CAME (0.45)")
+	var cthin = BREACH.place_hole(curved, Vector3(0, 0, 0), Vector3.UP, 1.0, 17.0, "ithar")
+	cthin.thin_shear = true
+	cthin.th = 0.3
+	cthin.cut = 0.3
+	var cthin_pt := BREACH.Part.new()
+	var ctr := RandomNumberGenerator.new()
+	ctr.seed = 17
+	BREACH.dress(curved, cthin_pt, cthin, ctr)
+	var cthin_protrusions := 0
+	for v in cthin_pt.pos:
+		var radial_y := sqrt(maxf(0.0, 4.0 - v.z * v.z)) - 2.0
+		if v.y > radial_y + 1e-3:
+			cthin_protrusions += 1
+	_check(thin_has_backing and thin_no_came and not cthin_pt.pos.is_empty() and cthin_protrusions == 0,
+		"thin-chip backing strips use 0.25 (never GLASS_CAME 0.45) and conform below curved 2R skin (protrusions=%d)" % cthin_protrusions)
 
 
 func _check_shaders() -> void:

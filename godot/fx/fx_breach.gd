@@ -3597,10 +3597,18 @@ static func _glass_mouth(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Ar
 		for k in 5:
 			var face := E.c + E.n * E.R - (a[k] + b[k] + a[k + 1] + b[k + 1]) * 0.25
 			if k == 2 or k == 4:
-				# the luminous filament seams: flat bands, so their glow reads as a clean thread
-				var normal := (b[k] - a[k]).cross(a[k + 1] - a[k]).normalized()
-				if normal.dot(face) < 0.0: normal = -normal
-				_quad(pt, a[k], b[k], b[k + 1], a[k + 1], normal, Color(PART_WALL, r.randf(), GLASS_SEAM, 1))
+				# the luminous filament seams: per-triangle normals facing the opening so curved hulls never flip a twisted quad
+				var col_s := Color(PART_WALL, r.randf(), GLASS_SEAM, 1)
+				for tri_pts in [[a[k], b[k], b[k + 1]], [a[k], b[k + 1], a[k + 1]]]:
+					var t0: Vector3 = tri_pts[0]
+					var t1: Vector3 = tri_pts[1]
+					var t2: Vector3 = tri_pts[2]
+					var tn := (t1 - t0).cross(t2 - t0)
+					var tf := E.c + E.n * E.R - (t0 + t1 + t2) / 3.0
+					tn = tn.normalized() if tn.length_squared() > 1e-12 else tf.normalized()
+					if tn.dot(tf) < 0.0:
+						tn = -tn
+					_tri(pt, t0, t1, t2, tn, tn, tn, tn, col_s)
 			elif k == 0:
 				# the broken pearl cross section of the pane itself, just under the intact skin
 				_cleave(hull, pt, E, a[0], b[0], b[1], a[1], E.R * r.randf_range(-0.03, 0.05), Color(PART_LIP, r.randf_range(0.7, 1.0), 0.0, 1), r, seg_top)
@@ -3630,7 +3638,7 @@ static func _glass_mouth(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Ar
 			var w := E.R * r.randf_range(0.06, 0.10)
 			var root := mid + out * E.R * 0.1 - E.n * (w * 0.6)
 			var stub := E.c + out * E.R * r.randf_range(0.68, 0.84) + E.n * (seg_top - (start + w * 0.6 + E.R * r.randf_range(0.0, 0.07)))
-			var slant := E.n * r.randf_range(-0.6, 0.6) + edge_dir * r.randf_range(-0.5, 0.5)
+			var slant := E.n * r.randf_range(0.10, 0.60) + edge_dir * r.randf_range(-0.45, 0.45)
 			_cane(hull, pt, E, root, stub, w, slant, Color(PART_LIP, r.randf_range(0.7, 0.9), GLASS_CANE, 1), seg_top)
 	return ends
 
@@ -3649,9 +3657,19 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 	var lid := E.th * 1.6 + R * 0.04   # just under the skin's back
 	if E.thin_shear:
 		# the chipped layer's backing: two frame strips crossing under it
+		var strip_h := E.th * 0.8
 		for j in 2:
 			var d := (E.t1 if j == 0 else E.t2)
-			_beam(pt, E.c - d * R * 1.2 - n * E.cut * 0.9, E.c + d * R * 1.2 - n * E.cut * 0.9, R * 0.14, E.th * 0.8, n, Color(PART_WALL, 0.6, 0.25, 1))
+			var p_neg := E.c - d * R * 1.2
+			var p_pos := E.c + d * R * 1.2
+			var drop := E.cut * 0.9
+			if E.v2 == 4:
+				var min_top := minf(0.0, minf(_skin_top(hull, E, p_neg), _skin_top(hull, E, p_pos)))
+				var perp := (E.t2 if j == 0 else E.t1) * (R * 0.07)
+				for cp in [p_neg + perp, p_neg - perp, p_pos + perp, p_pos - perp]:
+					min_top = minf(min_top, _skin_top(hull, E, cp))
+				drop = maxf(drop, -min_top + strip_h * 0.5 + 0.004)
+			_beam(pt, p_neg - n * drop, p_pos - n * drop, R * 0.14, strip_h, n, Color(PART_WALL, 0.6, 0.25, 1))
 		return ends
 	if E.v2 == 4 and E.facets > 2:
 		return _glass_mouth(hull, pt, E, r)
