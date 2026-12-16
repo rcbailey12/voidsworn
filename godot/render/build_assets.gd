@@ -28,6 +28,9 @@ var gen_root := "res://gen"
 var ships_base := "res://assets/ships"
 var start_manifest_ok := false   # issue 3081: the run began from a readable manifest (the stale-part prune needs it)
 var import_failures: Array = []   # issue 3081: hulls or parts this run could not import (any one stops the prune)
+var shared_tex := true            # issue 4043: share compressed ship textures in gen/tex/ (VS_SHARED_SHIP_TEX=0 turns off)
+var prune_hi := true              # issue 4043: skip and prune gen/hi scenes covered by gen/ships (VS_PRUNE_SUPERSEDED_HI=0 turns off)
+var built_tex := {}               # key_files written or verified in gen/tex/ during this run
 
 
 func _init() -> void:
@@ -46,6 +49,8 @@ func _init() -> void:
 		i += 1
 	if repo == "":
 		repo = ProjectSettings.globalize_path("res://").get_base_dir().get_base_dir()
+	shared_tex = OS.get_environment("VS_SHARED_SHIP_TEX") != "0"
+	prune_hi = OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"
 	var t0 := Time.get_ticks_msec()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root))
 	t_start = Time.get_ticks_msec()
@@ -173,11 +178,72 @@ func _tex(path: String, normal := false, srgb := true) -> Texture2D:
 	return _compress(img, normal, srgb)
 
 
-func _compress(img: Image, normal := false, _srgb := true) -> Texture2D:
+func _normalize_image(img: Image) -> void:
 	if img.is_compressed():
 		img.decompress()
-	if img.get_format() != Image.FORMAT_RGBA8 and img.get_format() != Image.FORMAT_RGB8:
-		img.convert(Image.FORMAT_RGBA8 if img.detect_alpha() != Image.ALPHA_NONE else Image.FORMAT_RGB8)
+	if img.has_mipmaps():
+		img.clear_mipmaps()
+	var want_fmt := Image.FORMAT_RGBA8 if img.detect_alpha() != Image.ALPHA_NONE else Image.FORMAT_RGB8
+	if img.get_format() != want_fmt:
+		img.convert(want_fmt)
+
+
+func _shared_tex_key(img: Image, normal: bool) -> String:
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA256)
+	var hdr := PackedByteArray()
+	hdr.resize(16)
+	hdr.encode_u32(0, img.get_width())
+	hdr.encode_u32(4, img.get_height())
+	hdr.encode_u32(8, img.get_format())
+	hdr.encode_u32(12, 1 if normal else 0)
+	ctx.update(hdr)
+	ctx.update(img.get_data())
+	return "%s_%s.res" % [ctx.finish().hex_encode().substr(0, 20), "n" if normal else "c"]
+
+
+func _shared_ship_tex(img: Image, normal: bool, used_tex: Dictionary) -> Texture2D:
+	_normalize_image(img)
+	var key_file := _shared_tex_key(img, normal)
+	var tex_dir := gen_root.path_join("tex")
+	var tex_path := tex_dir.path_join(key_file)
+	var shared: Texture2D = null
+	if (not force or built_tex.has(key_file)) and FileAccess.file_exists(tex_path):
+		shared = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE) as Texture2D
+		if shared != null:
+			var simg := shared.get_image()
+			if simg == null or simg.is_empty():
+				shared = null
+	if shared == null:
+		var built := _compress(img, normal)
+		var tmp_path := tex_dir.path_join(".tmp_%d_%s" % [OS.get_process_id(), key_file])
+		var save_err := ResourceSaver.save(built, tmp_path, ResourceSaver.FLAG_COMPRESS)
+		if save_err != OK:
+			push_warning("shared texture save failed (%d): %s" % [save_err, tmp_path])
+			return null
+		var tmp_abs := ProjectSettings.globalize_path(tmp_path)
+		var tex_abs := ProjectSettings.globalize_path(tex_path)
+		var ren_err := DirAccess.rename_absolute(tmp_abs, tex_abs)
+		if ren_err != OK:
+			if FileAccess.file_exists(tex_path):
+				DirAccess.remove_absolute(tex_abs)
+				ren_err = DirAccess.rename_absolute(tmp_abs, tex_abs)
+			if ren_err != OK:
+				DirAccess.remove_absolute(tmp_abs)
+				push_warning("shared texture rename failed (%d): %s" % [ren_err, tex_path])
+				return null
+		var mode := ResourceLoader.CACHE_MODE_REPLACE if force else ResourceLoader.CACHE_MODE_REUSE
+		shared = ResourceLoader.load(tex_path, "Texture2D", mode) as Texture2D
+		if shared == null:
+			push_warning("shared texture reload failed: %s" % tex_path)
+			return null
+	built_tex[key_file] = true
+	used_tex[key_file] = true
+	return shared
+
+
+func _compress(img: Image, normal := false, _srgb := true) -> Texture2D:
+	_normalize_image(img)
 	img.generate_mipmaps()
 	# the ship texture rule (godot/assets/ships/README.md, A4): BC7 high quality for colour, ORM and emissive; BC5 for
 	# normal maps (RGTC from the normal source); mipmaps on; nothing HDR. Falls back to S3TC where BC7 is unavailable.
@@ -313,6 +379,9 @@ func idx_tris(d: Dictionary) -> int:
 # ---------------------------------------------------------------- the 8K flagships
 
 func _build_hi(code: String) -> void:
+	if prune_hi and FileAccess.file_exists(ships_base.path_join(code).path_join(code + ".glb")):
+		print("[assets] skipped max-detail %s (superseded by A4 ship)" % code)
+		return
 	var out := gen_root.path_join("hi/%s.scn" % code)
 	if _current(manifest["hi"], code, out):
 		return
@@ -362,6 +431,8 @@ func _build_a4_ships() -> void:
 		manifest["ships"] = {}
 	for d in ["ships", "damage", "wreck"]:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root.path_join(d)))
+	if shared_tex:
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root.path_join("tex")))
 	var base := ships_base
 	var da := DirAccess.open(base)
 	if da == null:
@@ -395,26 +466,45 @@ func _build_a4_ships() -> void:
 				var required := FileAccess.file_exists(base.path_join(code).path_join(code + "_" + part + ".glb"))
 				if required and (not me.has(part) or not FileAccess.file_exists(str(me[part]))):
 					me["v"] = 0
+			if int(me.get("tex_pool", 0)) != (1 if shared_tex else 0):
+				me["v"] = 0
+			elif shared_tex:
+				var tex_files = me.get("tex")
+				if not (tex_files is Array):
+					me["v"] = 0
+				else:
+					for tf in tex_files:
+						if not FileAccess.file_exists(gen_root.path_join("tex").path_join(str(tf))):
+							me["v"] = 0
+							break
 		if _cached(manifest["ships"], code, out):
 			continue
-		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp}
-		if not _glb_to_scene(src, out, code):
+		var used_tex := {}
+		var tex_arg = used_tex if shared_tex else null
+		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0}
+		if not _glb_to_scene(src, out, code, tex_arg):
 			import_failures.append(code)
 		else:
 			for extra in [["_damage", gen_root.path_join("damage/%s_damage.scn")], ["_wreck", gen_root.path_join("wreck/%s_wreck.scn")]]:
 				var sp := base.path_join(code).path_join(code + extra[0] + ".glb")
 				if not FileAccess.file_exists(sp):
 					continue
-				if _glb_to_scene(sp, extra[1] % code, code + extra[0]):
+				if _glb_to_scene(sp, extra[1] % code, code + extra[0], tex_arg):
 					e[extra[0].substr(1)] = extra[1] % code
 				else:
 					import_failures.append(code + extra[0])
 					e["v"] = 0   # Retry this hull even if the source stamp is unchanged.
+			if shared_tex:
+				var tex_list := used_tex.keys()
+				tex_list.sort()
+				e["tex"] = tex_list
 			manifest["ships"][code] = e
 			_save_manifest()
 			print("[assets] A4 ship %s%s" % [code, " (+ breach parts)" if e.has("damage") else ""])
 	manifest.erase("next_ship")
 	_prune_stale_parts()
+	_prune_stale_tex()
+	_prune_superseded_hi()
 	_check_a4_ships()
 
 
@@ -456,6 +546,116 @@ func _prune_stale_parts() -> void:
 				print("[assets] kept %s (%s)" % [p, why])
 			elif DirAccess.remove_absolute(ProjectSettings.globalize_path(p)) == OK:
 				print("[assets] removed stale %s scene %s (%s has a current row with no %s part)" % [d, p, code, d])
+
+
+func _prune_stale_tex() -> void:
+	if not start_manifest_ok:
+		print("[assets] stale tex prune skipped: the run began without a readable manifest")
+		return
+	if not import_failures.is_empty():
+		print("[assets] stale tex prune skipped: imports failed this run: %s" % ", ".join(PackedStringArray(import_failures)))
+		return
+	if out_of_time or manifest.has("next_ship"):
+		print("[assets] stale tex prune skipped: ship scan did not complete")
+		return
+	var tex_dir := gen_root.path_join("tex")
+	var da := DirAccess.open(tex_dir)
+	if da == null:
+		return
+	var referenced := {}
+	var ships = manifest.get("ships")
+	if ships is Dictionary:
+		for code in ships:
+			var row = ships[code]
+			if not (row is Dictionary):
+				continue
+			var tex_files = row.get("tex", [])
+			if tex_files is Array:
+				for tf in tex_files:
+					referenced[str(tf)] = true
+	for f in da.get_files():
+		if not f.ends_with(".res"):
+			continue
+		if referenced.has(f):
+			continue
+		var p := tex_dir.path_join(f)
+		if DirAccess.remove_absolute(ProjectSettings.globalize_path(p)) == OK:
+			print("[assets] removed stale shared tex %s" % p)
+
+
+func _is_current_a4_ship(code: String) -> bool:
+	var ships = manifest.get("ships")
+	if not (ships is Dictionary) or not ships.has(code):
+		return false
+	var row = ships[code]
+	if not (row is Dictionary):
+		return false
+	var ship_res := str(row.get("res", ""))
+	if int(row.get("v", 0)) != GEN_VERSION or ship_res == "" or not FileAccess.file_exists(ship_res):
+		return false
+	return str(row.get("src", "")) == source_stamp(ships_base, code)
+
+
+func _prune_superseded_hi() -> void:
+	if not prune_hi:
+		return
+	if not start_manifest_ok:
+		print("[assets] superseded hi prune skipped: the run began without a readable manifest")
+		return
+	if not import_failures.is_empty():
+		print("[assets] superseded hi prune skipped: imports failed this run: %s" % ", ".join(PackedStringArray(import_failures)))
+		return
+	if out_of_time or manifest.has("next_ship"):
+		print("[assets] superseded hi prune skipped: ship scan did not complete")
+		return
+	var hi = manifest.get("hi")
+	if not (hi is Dictionary):
+		return
+	var hi_dir_path := gen_root.path_join("hi")
+	var hi_dir_abs := ProjectSettings.globalize_path(hi_dir_path).replace("\\", "/").simplify_path()
+	var hi_prefix := hi_dir_abs + "/"
+	var changed := false
+	for code in hi.keys():
+		var code_s := str(code)
+		if not _is_current_a4_ship(code_s):
+			continue
+		var hi_row = hi[code]
+		var candidates: Array[String] = [hi_dir_path.path_join("%s.scn" % code_s)]
+		if hi_row is Dictionary:
+			var hi_res := str(hi_row.get("res", ""))
+			if hi_res != "" and not candidates.has(hi_res):
+				candidates.append(hi_res)
+		var all_removed := true
+		for candidate in candidates:
+			var cand_abs := ProjectSettings.globalize_path(candidate).replace("\\", "/").simplify_path()
+			if not cand_abs.begins_with(hi_prefix):
+				continue
+			if FileAccess.file_exists(candidate):
+				if DirAccess.remove_absolute(cand_abs) == OK:
+					print("[assets] removed superseded hi scene %s (covered by %s)" % [candidate, str(manifest["ships"][code_s].get("res", ""))])
+				else:
+					push_warning("could not remove superseded hi scene: " + candidate)
+					all_removed = false
+		if all_removed:
+			hi.erase(code)
+			changed = true
+	var da := DirAccess.open(hi_dir_path)
+	if da != null:
+		for f in da.get_files():
+			if not f.ends_with(".scn"):
+				continue
+			var code_s := f.trim_suffix(".scn")
+			if not _is_current_a4_ship(code_s):
+				continue
+			var p := hi_dir_path.path_join(f)
+			var p_abs := ProjectSettings.globalize_path(p).replace("\\", "/").simplify_path()
+			if p_abs.begins_with(hi_prefix) and DirAccess.remove_absolute(p_abs) == OK:
+				print("[assets] removed superseded hi scene %s (covered by %s)" % [p, str(manifest["ships"][code_s].get("res", ""))])
+				if hi.has(code_s):
+					hi.erase(code_s)
+					changed = true
+	if changed:
+		_save_manifest()
 
 
 # Shared by the builder and the install readback. The new stamp format also refreshes older ship scenes once.
@@ -529,7 +729,7 @@ func _check_a4_ships() -> void:
 	print("[assets] check: %d A4 ships in the manifest" % n)
 
 
-func _glb_to_scene(path: String, out: String, name: String) -> bool:
+func _glb_to_scene(path: String, out: String, name: String, used_tex = null) -> bool:
 	var doc := GLTFDocument.new()
 	var st := GLTFState.new()
 	st.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
@@ -539,7 +739,8 @@ func _glb_to_scene(path: String, out: String, name: String) -> bool:
 	var compressed := {}
 	for m in st.get_materials():
 		if m is BaseMaterial3D:
-			_compress_material(m as BaseMaterial3D, compressed)
+			if not _compress_material(m as BaseMaterial3D, compressed, used_tex):
+				return false
 	for mesh in st.get_meshes():
 		# Generate before glTF turns the shared ImporterMeshes into runtime ArrayMeshes.
 		mesh.get_mesh().generate_lods(60.0, 25.0, [])
@@ -590,7 +791,7 @@ class ShipSourceImages extends GLTFDocumentExtension:
 		return OK
 
 
-func _compress_material(bm: BaseMaterial3D, compressed: Dictionary) -> void:
+func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex = null) -> bool:
 	for prop in ["albedo_texture", "normal_texture", "orm_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]:
 		var t = bm.get(prop)
 		if t is Texture2D and not (t is CompressedTexture2D):
@@ -600,8 +801,15 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary) -> void:
 				var img: Image = (t as Texture2D).get_image()
 				if img == null or img.is_empty():
 					continue
-				compressed[key] = _compress(img, normal)
+				if used_tex is Dictionary:
+					var shared := _shared_ship_tex(img, normal, used_tex)
+					if shared == null:
+						return false
+					compressed[key] = shared
+				else:
+					compressed[key] = _compress(img, normal)
 			bm.set(prop, compressed[key])
+	return true
 
 
 func _own(n: Node, owner_node: Node) -> void:
