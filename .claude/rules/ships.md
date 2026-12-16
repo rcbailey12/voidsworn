@@ -183,3 +183,22 @@ Sheet; heavy GPU captures only after green checks and Artoo; quick captures afte
 (Ryan's Ship Graphical Detail and Consistency Upgrade Plan). Set: Ryan, Nov 22 2026 (R411). Replaces the Nov 19 park of
 far-away LODs until a speed check (R328 notes, issue 1152) and, for the game, issue 592's "the game loads no LOD chain":
 stage 6's hand chain stays an analysis product, the game makes its own LODs at import.
+
+5.19 **One ship is one cohesive object: no part reads as bolted on, and no light is a flat single-note patch (R588).**
+Every hull, part, strike craft, station and weapon kit is judged across the whole silhouette, never part by part: armour,
+frames, ribs or ribbons and the outer skin carry through every join. Four joins bind every faction, each in its own
+language: (1) a part that grows from the skin (organ, vent, launch fold, weapon root) is sculpted out of the host before
+the surface pass, never covered by a collar ring, seam patch or second skin; (2) a turret or gun sits on a seat that rises
+out of the hull (barbette, apron, teardrop, grown knot or root), never a stilt, post, drum or plinth; (3) a spinal weapon is
+a channel built through the hull, never a separate bow block or cap; (4) plates, boxes, windows, vents and hatches sit
+flush on the local surface point and normal of a tapering or curved face, and ribbons, strands and lattices end into a
+host, never in a blunt cut or a broken wire (a fine repeating pattern lives in baked shader and normal relief). Every light
+(engine, vent, radiator, window, running light, lens, gem, weapon tip, bile slit) is recessed, framed (louvres, cage,
+mullions, ring or lip) and graded from dark edges to a hot core, or faceted into several tones, under the glow line; slats
+scale to their pitch and nothing passes through a cap. Before any Colab review or final bake the job shows unbaked close
+renders of every join and light it touched against the list in docs/playbooks/ships.md section 11, because a bake keeps
+every geometry defect. Why: the Dec 12 to 14 final bakes fixed the same faults faction by faction (#3953 Sunward, #3954
+Hullbreakers, #3955 Meridian, #3956 Chorus, #3957 Glasswrights, #3820 Eclipse); Ryan, Dec 14 2026: "unify all of those
+learnings into one global design system and modeling standard that respects each faction's unique identity while
+enforcing shared craft principles everywhere". Set: Ryan, Dec 14 2026 (R588). Faction lines: docs/playbooks/ships.md
+section 11. The six-faction audit and cleanup list: contrib/muse/design/ship_cohesion_standard.md.

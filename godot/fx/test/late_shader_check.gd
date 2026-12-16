@@ -128,10 +128,10 @@ func _check_damage_warmup(fx, world: Node3D) -> void:
 	warm.ship("room").hull.authored = true
 	await warm.warmup(cam, 0)
 	check(HULL.late_watch, "the warm-up enables the late watch")
-	var wanted := BOOK.warm_paths()
+	var wanted := BOOK.warm_paths(warm)
 	var cache: Dictionary = warm.dstate.get("weapon_atlases", {})
 	var cold := wanted.filter(func(p): return not (cache.get(p) is Texture2D))
-	check((wanted.size() >= 60 or not BOOK.FX_LAYERS.on("impact")) and cold.is_empty(),
+	check((wanted.size() >= 30 or not BOOK.FX_LAYERS.on("impact")) and cold.is_empty(),
 		"the warm-up loads every weapon layer atlas (%d wanted, cold: %s)" % [wanted.size(), str(cold.slice(0, 3))])
 	for alpha in [false, true]:
 		var source := StandardMaterial3D.new()

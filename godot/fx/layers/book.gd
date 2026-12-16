@@ -34,13 +34,206 @@ static func flight_size(fx, shot: Dictionary) -> float:
 	return size(fx, {}, float(shot["force"])) * float(shot["layer_pulse"])
 
 
-# Issue 3123 / 3130: warm weapon layer atlases in the background during battle warm-up so no piece stalls mid-fight.
-static func warm_paths() -> Array:
+# Retired Stage 2 aliases and unused fragment-spray kinds (never drawn at runtime).
+const RETIRED_KINDS := {
+	"lw_impact_debris": true,          # impact.gd KEEP_HULL_FRAGMENTS := true
+	"lw_impact_shards": true,          # impact.gd KEEP_HULL_FRAGMENTS := true
+	"lw_muzzle_tongue_macro": true,    # replaced by fx_combat_vfx.heavy_muzzle (issue 3563)
+	"lw_muzzle_puff_torp": true,       # replaced by fx_combat_vfx.trail_exhaust (issue 3563)
+	"lw_muzzle_backblast_torp": true,  # replaced by fx_combat_vfx.trail_exhaust (issue 3563)
+	"lw_muzzle_kick_torp": true,       # replaced by fx_combat_vfx.trail_exhaust (issue 3563)
+	"lw_muzzle_kick_rockets": true,    # replaced by fx_combat_vfx.trail_exhaust (issue 3563)
+	"lw_shield_break_hex": true,       # replaced by fx_combat_vfx.shield_break (issue 3563)
+	"lw_trail_exhaust_torp": true,     # replaced by fx_combat_vfx.trail_exhaust (issue 3563)
+	"lw_trail_exhaust_rockets": true,  # replaced by fx_combat_vfx.trail_exhaust (issue 3563)
+}
+
+# Every active baked weapon layer kind under res://fx/atlases/weapons/lw_*.
+# Any unknown future lw_* kind on disk not in RETIRED_KINDS or KNOWN_ACTIVE_KINDS is preloaded as a fail-safe.
+const KNOWN_ACTIVE_KINDS := {
+	"lw_body_core_star": true,
+	"lw_body_glints_star": true,
+	"lw_impact_embers": true,
+	"lw_impact_fracture_star": true,
+	"lw_impact_gauss_jet": true,
+	"lw_impact_glints": true,
+	"lw_impact_threads_gauss": true,
+	"lw_impact_threads_lance": true,
+	"lw_impact_threads_macro": true,
+	"lw_impact_threads_rockets": true,
+	"lw_impact_threads_torp": true,
+	"lw_impact_wound": true,
+	"lw_muzzle_coil_gauss": true,
+	"lw_muzzle_core_lance": true,
+	"lw_muzzle_embers_macro": true,
+	"lw_muzzle_flash_gauss": true,
+	"lw_muzzle_gather_lance": true,
+	"lw_muzzle_heat": true,
+	"lw_muzzle_pop": true,
+	"lw_muzzle_release_star": true,
+	"lw_muzzle_ring": true,
+	"lw_shield_arc_gauss": true,
+	"lw_shield_arc_shell": true,
+	"lw_shield_arc_star": true,
+	"lw_shield_arc_torp": true,
+	"lw_shield_break_ring": true,
+	"lw_trail_wake_star": true,
+}
+
+# Canonical weapon looks each faction's fleet (and reinforcements) can fire (rules/data/tables.json + fx_weapons.look_of).
+const FACTION_LOOKS := {
+	"voidsworn": ["macro", "las", "flak", "lance", "torp"],
+	"corsair": ["auto", "junk", "scatter", "flak", "rockets"],
+	"hegemony": ["plasma_cannon", "plasma", "pflak", "ion", "torp"],
+	"chorus": ["spine", "tendril", "spores", "sporeb", "torp"],
+	"ithar": ["prism", "needle", "mflak", "pulsar", "star"],
+	"deathless": ["gauss", "nlance", "doom", "gflak", "gsentry", "torp"],
+}
+const SHIELDED_FACTIONS := ["voidsworn", "corsair", "hegemony", "ithar"]
+
+
+static func _add_faction(factions: Dictionary, looks: Dictionary, raw: String) -> bool:
+	var fac := raw if FACTION_LOOKS.has(raw) else "voidsworn"
+	factions[fac] = true
+	for lk in FACTION_LOOKS[fac]:
+		looks[lk] = true
+	return fac in SHIELDED_FACTIONS
+
+
+static func _add_loadout(factions: Dictionary, looks: Dictionary, loadout: Variant) -> void:
+	if not (loadout is Array):
+		return
+	for w in loadout:
+		if not (w is Array) or (w as Array).size() < 3:
+			continue
+		var wf := str(w[0])
+		if not wf.is_empty():
+			factions[wf if FACTION_LOOKS.has(wf) else "voidsworn"] = true
+		var lk: String = FXW.look_of(str(w[1]), str(w[2]), wf)
+		if not lk.is_empty():
+			looks[lk] = true
+
+
+static func _wanted_kinds(factions: Dictionary, looks: Dictionary, has_shield: bool) -> Dictionary:
+	var want := {
+		"lw_muzzle_pop": true,
+		"lw_muzzle_heat": true,
+		"lw_muzzle_ring": true,
+		"lw_impact_embers": true,
+	}
+	var has_voidsworn := factions.has("voidsworn")
+	var has_corsair := factions.has("corsair")
+	var has_hegemony := factions.has("hegemony")
+	var has_chorus := factions.has("chorus")
+	var has_ithar := factions.has("ithar")
+	var has_deathless := factions.has("deathless")
+	var has_metal := has_voidsworn or has_corsair or has_hegemony
+	var has_non_chorus := has_metal or has_ithar or has_deathless
+
+	var has_beam := false
+	for lk in ["lance", "ion", "pulsar", "needle", "nlance", "doom"]:
+		if looks.has(lk):
+			has_beam = true
+			break
+	var has_ballistic := false
+	for lk in ["macro", "auto", "junk", "scatter", "flak", "guns"]:
+		if looks.has(lk):
+			has_ballistic = true
+			break
+	var has_gauss := has_deathless or looks.has("gauss")
+	var has_star := has_ithar or looks.has("star")
+	var has_rockets := has_corsair or looks.has("rockets")
+	var has_torp := looks.has("torp")
+	var has_prism := has_ithar or looks.has("prism") or looks.has("pulsar") or looks.has("needle") or looks.has("star")
+
+	if has_non_chorus:
+		want["lw_impact_wound"] = true
+	if has_metal and has_ballistic:
+		want["lw_muzzle_embers_macro"] = true
+	if has_metal or has_deathless or has_ballistic:
+		want["lw_impact_threads_macro"] = true
+	if has_rockets:
+		want["lw_impact_threads_rockets"] = true
+	if has_torp or has_star or has_non_chorus:
+		want["lw_impact_threads_torp"] = true
+
+	if has_beam or has_gauss:
+		want["lw_muzzle_gather_lance"] = true
+	if has_beam:
+		want["lw_muzzle_core_lance"] = true
+	if has_beam or has_deathless or has_chorus:
+		want["lw_impact_threads_lance"] = true
+
+	if has_gauss:
+		want["lw_muzzle_coil_gauss"] = true
+		want["lw_muzzle_flash_gauss"] = true
+		want["lw_impact_gauss_jet"] = true
+	if has_gauss or has_hegemony:
+		want["lw_impact_threads_gauss"] = true
+
+	if has_star:
+		want["lw_body_core_star"] = true
+		want["lw_body_glints_star"] = true
+		want["lw_trail_wake_star"] = true
+		want["lw_muzzle_release_star"] = true
+		want["lw_impact_fracture_star"] = true
+		want["lw_shield_arc_star"] = true
+	if has_prism:
+		want["lw_impact_glints"] = true
+
+	if has_shield:
+		want["lw_shield_break_ring"] = true
+	if has_shield or has_voidsworn:
+		want["lw_shield_arc_shell"] = true
+	if has_corsair or (has_shield and (has_torp or has_rockets or has_star)):
+		want["lw_shield_arc_torp"] = true
+	if has_shield or has_hegemony or has_deathless or has_gauss:
+		want["lw_shield_arc_gauss"] = true
+	return want
+
+
+# Issue 3123 / 3130 / 4041: warm weapon layer atlases in the background during battle warm-up so no piece stalls mid-fight.
+# Bench ships can fire arbitrary weapons. Only scope a battle with a known loadout or an explicit arrival/delta.
+static func warm_paths(fx = null, only_factions: Array = [], only_loadout: Array = []) -> Array:
+	var scoped := false
+	var want := {}
+	if FXW.lossless_perf3():
+		scoped = not only_factions.is_empty() or not only_loadout.is_empty()
+		var factions := {}
+		var looks := {}
+		var has_shield := false
+		if fx != null and "ships" in fx:
+			for s in (fx.ships as Dictionary).values():
+				var loadout: Variant
+				if s is Dictionary:
+					loadout = s.get("warm_weapons", [])
+				elif s is Object and is_instance_valid(s):
+					loadout = s.get_meta("warm_weapons", [])
+				else:
+					continue
+				if loadout is Array and not loadout.is_empty():
+					scoped = true
+					_add_loadout(factions, looks, loadout)
+				if _add_faction(factions, looks, str(s.faction) if "faction" in s else ""):
+					has_shield = true
+				if "shielded" in s and bool(s.shielded):
+					has_shield = true
+		if scoped:
+			for raw_fac in only_factions:
+				if _add_faction(factions, looks, str(raw_fac)):
+					has_shield = true
+			_add_loadout(factions, looks, only_loadout)
+			want = _wanted_kinds(factions, looks, has_shield)
 	var out: Array = []
 	for kind in DirAccess.get_directories_at(DIR):
 		var parts: PackedStringArray = kind.split("_")
 		if parts.size() < 3 or parts[0] != "lw" or not FX_LAYERS.on(parts[1]) or not has(kind):
 			continue
+		if scoped:
+			if RETIRED_KINDS.has(kind):
+				continue
+			if KNOWN_ACTIVE_KINDS.has(kind) and not want.has(kind):
+				continue
 		for ch in ["color", "flow", "thickness"]:
 			var path: String = FXW.WATLAS_DIR + kind + "/" + kind + "_" + ch + ".png"
 			if ResourceLoader.exists(path):
@@ -54,11 +247,11 @@ static var _pending: Array = []   # threaded atlas loads requested, cleared in c
 # Start one threaded request per uncached atlas path. On Godot's headless dummy renderer (issue 3212,
 # non-thread-safe DummyTextureStorage RID_Owner), queue the paths in _pending without spawning worker
 # texture loads and resolve them synchronously on the main thread during warm_collect().
-static func warm_request(fx) -> int:
+static func warm_request(fx, only_factions: Array = [], only_loadout: Array = []) -> int:
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
 	var asked := 0
 	var headless := DisplayServer.get_name() == "headless"
-	for path in warm_paths():
+	for path in warm_paths(fx, only_factions, only_loadout):
 		if textures.get(path) is Texture2D or path in _pending:
 			continue
 		if headless:
