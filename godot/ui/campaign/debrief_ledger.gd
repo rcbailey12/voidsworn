@@ -340,8 +340,8 @@ func _enable_scroll_follow_focus() -> void:
 	if is_instance_valid(sheet_scroll):
 		sheet_scroll.scroll_vertical = 0
 		sheet_scroll.follow_focus = true
-		if is_instance_valid(sheet_content) and sheet_content.get_child_count() > 0:
-			T3.enter(sheet_content.get_child(0), k)   # the kit's detent lock-in and ember scan; instant under Reduce Motion
+		# Issue 4030: no kit entry on this long page; its ember scan rule crossed the text (it read as a divider through
+		# NEW THIS RUN).
 
 func _compact_words(parent: Control, value: String, role: String, tint := TXT2, face: Font = null, style := "") -> Label:
 	var l := Kit.role_label(value, "Run debrief", role, k, tint, face, style)
@@ -712,9 +712,13 @@ func _build_loss_spotlight(parent: Control) -> HBoxContainer:
 	spot.set_meta("faces", 1 + faces)
 	return spot
 
+# Issue 4030: each unlock is one line ("Torben Hark · Alternate fleet unlocked"); what it grants (the hull list, the
+# command, the perk's effect) is that line's hover.
 func _build_distinctions(parent: VBoxContainer) -> void:
 	var story = ui._story()
-	var lines: Array = story.distinctions(R) if story != null else []
+	var badges: Array = []   # [line, hover]
+	for text in (story.distinctions(R) if story != null else []):   # "Medal: Oath Kept. Burn out ..." -> the title, then hover
+		badges.append([str(text).get_slice(". ", 0).trim_suffix("."), str(text)])
 	var hulls := []
 	for event in _run_events("arc_unlock"): hulls.append(event.id)
 	for id in C.META.variants:
@@ -722,20 +726,24 @@ func _build_distinctions(parent: VBoxContainer) -> void:
 	for id in hulls:
 		if C.HULL_VARIANTS.has(id):
 			var hull: Dictionary = C.HULL_VARIANTS[id]
-			lines.append("Hull variant: %s. %s" % [hull.n, hull.d])
+			badges.append(["%s · Hull variant unlocked" % hull.n, str(hull.d)])
 	for id in C.META.admirals:
 		if C.ADMIRALS.has(id) and C.jt(C.META.admirals[id]) and not C.jt(ui._end_owned.admirals.get(id)):
-			lines.append("Admiral unlocked: %s. %s" % [C.ADMIRALS[id].n, C.ADMIRALS[id].d])
-	_perks(lines, receipt.flown, float(R.carry.mxGain))
+			badges.append(["%s · Admiral unlocked" % C.ADMIRALS[id].n, str(C.ADMIRALS[id].d)])
+	_perks(badges, receipt.flown, float(R.carry.mxGain))
 	for row in receipt.shadow:
-		if float(row.xp) > 0: _perks(lines, row, float(row.xp))
-	if lines.is_empty(): return
+		if float(row.xp) > 0: _perks(badges, row, float(row.xp))
+	if badges.is_empty(): return
 	var awards := _vbox(2)
 	parent.add_child(awards)
 	_heading_in(awards, "New this run", 28)
-	for text in lines: _words_in(awards, text, 17, TXT2)   # DB1's 17 detail size
+	for badge: Array in badges:
+		var l := _words_in(awards, badge[0], 17, TXT2, null, false)   # DB1's 17 detail size
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.size_flags_horizontal = SIZE_EXPAND_FILL
+		hover(l, badge[1] if badge[1].begins_with(badge[0]) else badge[0] + "\n" + badge[1])
 
-func _perks(lines: Array, line: Dictionary, gain: float) -> void:
+func _perks(badges: Array, line: Dictionary, gain: float) -> void:
 	var id: String = line.id
 	var total := float(line.get("total", line.xp))
 	var thresholds: Array = C.masteryThresholds(id)
@@ -753,12 +761,12 @@ func _perks(lines: Array, line: Dictionary, gain: float) -> void:
 		elif level == 3:
 			var cmd = C.altCommand(id)
 			if cmd != null: effect += " %s. %s" % [cmd.n, ui._cmd_text(cmd, R.fac)]
-		lines.append("%s / %s. %s" % [who, perk.n, effect])
+		badges.append(["%s · %s unlocked" % [who, perk.n], effect])
 	for i in int(line.capLevel):
 		if float(C.CAPSTONE_MASTERY_XP[i]) <= total - gain: continue
 		var perk: Dictionary = C.CAPSTONE_MASTERY_PERKS[i]
 		var sig = C.capstoneSignature(id) if i == 2 else null
-		lines.append("%s / %s. %s" % [who, perk.n, ("%s. %s" % [sig.n, sig.d]) if sig != null else perk.d])
+		badges.append(["%s · %s unlocked" % [who, perk.n], ("%s. %s" % [sig.n, sig.d]) if sig != null else str(perk.d)])
 
 func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
 	var balance := float(C.META.get("renown", 0))

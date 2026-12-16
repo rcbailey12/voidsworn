@@ -125,11 +125,11 @@ func loss_record(i: int, ship: Dictionary) -> Dictionary:
 		"killer_ship_id": "e1", "killer_ship_name": "Cordon", "killer_ship_class": "Destroyer", "weapon_id": "lance",
 		"weapon_name": "Lance", "hazard_name": "", "round": 3 + i, "battle": 3, "sector": 1, "final_damage": 40.0 + i, "assists": []}
 
-func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "vex") -> Array:
+func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "vex", mastery := 10.0) -> Array:
 	C.rng.rnd_seed(4015)
 	C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false
 	C.META["renown"] = 34; C.META["stats"]["losses"] = 2; C.META["stats"]["wins"] = 1
-	C.META["mastery"][admiral] = 10
+	C.META["mastery"][admiral] = mastery
 	var heirs: Array = C.shadowAdmirals(fac, admiral)
 	for id in heirs: C.META["mastery"][id] = 2 + heirs.find(id) * 1.25
 	C.META["heirs"][fac] = heirs[0]
@@ -153,6 +153,28 @@ func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "
 		R["fleet"] = []; ui._end_last_flagship = {}
 	C.endRun(false)
 	return records
+
+# Issue 4030: an unlock is one line ("Name · Alternate fleet unlocked") with what it grants on hover, and the page opens
+# without the kit's ember scan crossing its text.
+func badge_checks() -> void:
+	var first: float = float(C.masteryThresholds("vex")[1])
+	debrief(0, false, "voidsworn", "vex", first - 1.0)
+	await frames()
+	var L = ui.debrief
+	var page: Control = L.sheet_content.get_child(0)
+	check(not page.has_meta("t3_state") and not page.has_meta("t3_scan"), "badges: the debrief page opens with no ember scan over its text")
+	var labels: Array = L.find_children("*", "Label", true, false)
+	var head: Array = labels.filter(func(l): return l.text == "NEW THIS RUN")
+	check(head.size() == 1, "badges: a run that crosses a perk shows NEW THIS RUN")
+	if head.is_empty(): return
+	var lines: Array = head[0].get_parent().get_children().filter(func(c): return c is Label and c != head[0])
+	var want := "%s · %s unlocked" % [C.ADMIRALS["vex"].n, C.masteryPerk(1).n]
+	var badge: Array = lines.filter(func(l): return l.text == want)
+	check(badge.size() == 1 and str(badge[0].tooltip_text).contains(str(C.HULLS[C.altFleetPlan("vex", "voidsworn").fleet[0]].n)),
+		"badges: \"%s\" is one line and its hover carries the fleet's hulls" % want)
+	check(lines.all(func(l): return l.autowrap_mode == TextServer.AUTOWRAP_OFF and not str(l.text).contains(". ")),
+		"badges: every NEW THIS RUN line is a single line with no sentences: " + str(lines.map(func(l): return l.text)))
+
 
 func db1_states() -> void:
 	for sz in [Vector2i(1920, 1080), Vector2i(1280, 1024)]:
@@ -479,6 +501,7 @@ func run() -> void:
 	static_lints()
 	await db1_states()
 	await db1_trims()
+	await badge_checks()
 	fresh()
 	await frames()
 	await wreck_checks()
