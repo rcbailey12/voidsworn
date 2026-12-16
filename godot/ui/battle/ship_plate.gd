@@ -44,7 +44,7 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 		size = Vector2(ceilf(_px(50.0 + 12.0 * flags) + _odds_w()), ceilf(mh))
 		queue_redraw()
 		return
-	var parts: Array[Dictionary] = state["sections"]
+	var parts: Array[Dictionary] = _ordered(state["sections"])
 	_cell_widths.clear()
 	var w := _px(352)
 	if not parts.is_empty():
@@ -59,6 +59,15 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 	# "DRIVE HIT"); the sentence with every disabled system is on the pinned card's section tip and the deck's loss tip.
 	size = Vector2(ceilf(w), ceilf(h))
 	queue_redraw()
+
+
+# Issue 4030 R2: the plate's cells run the way the ship's card draws its hull. Your ships face right on the deck card
+# (ENG | MID | PROW), so their plates read the same; an enemy's card faces left, so its plate stays PROW | MID | ENG.
+func _ordered(parts: Array[Dictionary]) -> Array[Dictionary]:
+	if not bool(state.get("friend", false)) or parts.size() != 3:
+		return parts
+	var out: Array[Dictionary] = [parts[2], parts[1], parts[0]]
+	return out
 
 
 func _px(value: float) -> float:
@@ -104,7 +113,7 @@ func _draw() -> void:
 	if state["disabled"] or state["generator_lost"]:
 		_hatch(shield, GS.GLACIER)
 	y += _px(8)
-	var parts: Array[Dictionary] = state["sections"]
+	var parts: Array[Dictionary] = _ordered(state["sections"])
 	if parts.is_empty():
 		var f: float = state["hull_fraction"]
 		_bar(Rect2(x, y, w, _px(6)), f, _hull_bar_color(f), GS.BAR_TRACK)

@@ -161,7 +161,7 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 			bs_min = minf(bs_min, float(it["size"]))
 			if str(it["role"]) not in ["name", "action", "enemy_actor_heading"]:
 				check(false, "%s: Big Shoulders only for names, the action and the enemy card title ('%s')" % [label, it["t"]])
-		if nm == "TEXT3" and str(it["role"]) not in ["join", "enemy_paused", "enemy_paused_gun", "enemy_paused_order"]:
+		if nm == "TEXT3" and str(it["role"]) != "join":
 			check(false, "%s: TEXT3 only for joining words and paused orders ('%s', role %s)" % [label, it["t"], it["role"]])
 		if nm == "GLACIER" and str(it["role"]) != "shield":
 			check(false, "%s: Glacier only for shield readouts ('%s')" % [label, it["t"]])
@@ -322,7 +322,8 @@ func _run() -> void:
 		# Issue 3999 (R177): the footer says the total; its split moved to the footer's tip and onto the SH and HULL meters
 		# (shield pool 46 -> 39 after 7, hull 120 -> 111 after 9).
 		var card_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
-		check("Expected volley: 16 dmg" in card_words and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
+		var card_list: Array = h.target_card.items.map(func(it): return str(it.t))
+		check("EXPECTED VOLLEY" in card_list and "16" in card_list and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
 			and "73 / 80" in words, "%s: H6-B card shows the volley total, its split on the meters and in the tip, and H8 deck shows actual shield pool" % tag)
 		if sz.y == 1080:
 			check("Fire for effect" in words, "1080p: Command keeps its full standing name")
@@ -342,7 +343,8 @@ func _run() -> void:
 		h.pin_target(bare, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var hull_words := " ".join(h.target_card.items.map(func(it): return str(it.t))).to_lower()
 		var hull_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
-		check("expected volley: 16 dmg" in hull_words and "All to hull." in hull_tips and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
+		var hull_list: Array = h.target_card.items.map(func(it): return str(it.t))
+		check("EXPECTED VOLLEY" in hull_list and "16" in hull_list and "All to hull." in hull_tips and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
 		h.unpin_target()
 		h.set_target(target())
 		h.ledger.ensure_layout()
@@ -950,9 +952,12 @@ func _called_states(h, tag: String) -> void:
 	measure(h, tag + " called shot")
 	var tc = h.target_card
 	var words := " ".join(tc.items.map(func(it): return str(it.t)))
-	# Issue 4030: the cost shows once a section is picked (here ENG); before that it is the section's hover tip.
-	check("82%" in words and "ENG called: -10% aim, +15% crit" in words,
-		"%s: called odds and the picked section's cost are readable without a hover on the H6-B card" % tag)
+	# Issue 4030 R2: once a section is picked (here ENG) one line names it and its crit; the aim cost is already in every
+	# hit chance, so it is that line's tip (and each section's tip before a pick).
+	var c_tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
+	check("82%" in words and "ENG CALLED" in words and "+15% crit" in words and c_tips.contains("-10% aim is already in every hit chance")
+		and not tc.items.any(func(it): return str(it.t).contains("BROKEN")),
+		"%s: the picked section and its crit read without a hover; the aim cost is its tip; no section damage line" % tag)
 	var picks: Array = []
 	var on_action := func(act: String, arg: Variant) -> void:
 		if act == "called":
@@ -969,8 +974,8 @@ func _called_states(h, tag: String) -> void:
 		var scale: float = tc.k
 		tc.set_scale_k(1.3)
 		var scaled_words := " ".join(tc.items.map(func(it): return str(it.t)))
-		check("ENG called: -10% aim, +15% crit" in scaled_words,
-			"%s: Larger keeps both parts of the aim cost visible" % tag)
+		check("ENG CALLED" in scaled_words and "+15% crit" in scaled_words,
+			"%s: Larger keeps the called line whole" % tag)
 		tc.set_scale_k(scale)
 	h.unpin_target()
 	h.set_target(target())

@@ -95,11 +95,11 @@ func _run() -> void:
 		and title[0].x > shelf.get_center().x and not classes.is_empty() and classes[0].t == b._class_label(enemy.cls)
 		and classes[0].face == "Barlow" and not weapons.is_empty() and weapons[0].t.contains(enemy.weapons[0].name),
 		"right half names the actor, class and weapons in the Council faces")
-	var guns := _text("enemy_paused_gun")
-	var orders := _text("enemy_paused_order")
-	_check(not guns.is_empty() and not orders.is_empty() and guns[0].col == Ledger.TEXT3 and orders[0].col == Ledger.TEXT3
+	# Issue 4030 R2: no dead "Orders paused" box during the enemy turn; nothing on the deck can act.
+	_check(_text("enemy_paused").is_empty() and _text("enemy_paused_gun").is_empty() and _text("enemy_paused_order").is_empty()
+		and not hud.ledger.weapons_r.has_area()
 		and not hud.ledger.hits.any(func(hit): return hit.act in ["arm", "brace", "confirm", "end", "next", "pick"]),
-		"player guns and orders are grey and cannot act")
+		"enemy turn: no paused guns-and-orders box, and no order can act")
 	hud.set_enemy_fire(enemy_id, str(enemy.weapons[0].name))
 	var shot := _text("enemy_actor_firing")
 	_check(not shot.is_empty() and shot[0].t == "Last fired: " + str(enemy.weapons[0].name), "the acting ship's latest weapon is shown")

@@ -114,6 +114,16 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	var name_l: Label = page.find_child("FactionName", true, false)
 	check(well != null and name_l != null and well.get_global_rect().position.x >= name_l.get_global_rect().end.x - 1.0
 		and no_overlap(page.find_child("FactionWho", true, false), tag + " name row"), tag + " the diagram sits beside the name, clear of it")
+	# Issue 4030 R2 (Ryan: "things aren't aligned"): the battle rule banner (glyph and words) spans the dossier edge to
+	# edge, and the faction's name column starts with the admiral tiles.
+	var rule_r: Rect2 = page.find_child("BattleRule", true, false).get_global_rect()
+	var dos_r: Rect2 = page.find_child("AdmiralDossier", true, false).get_global_rect()
+	var tiles_r: Rect2 = page.find_child("AdmiralTiles", true, false).get_global_rect()
+	var who_r: Rect2 = page.find_child("FactionWho", true, false).get_global_rect()
+	check(absf(rule_r.position.x - dos_r.position.x) <= 1.0 and absf(rule_r.end.x - dos_r.end.x) <= 1.0
+		and absf(who_r.position.x - tiles_r.position.x) <= 1.0 and well.get_parent().name == "BattleRule"
+		and absf(well.get_global_rect().position.x - dos_r.position.x) <= 1.0,
+		tag + " the battle rule and its glyph line up with the dossier's edges, the name with the tiles (%s / %s)" % [rule_r, dos_r])
 	# R177: the blurb
 	var parts: Array = ui._blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
 	var bl: Label = page.find_child("FactionBlurb", true, false)
@@ -450,6 +460,12 @@ func run() -> void:
 	await build_campaign(false)
 	C.META["renown"] = 12
 	ui._dirty = true; await frames()
+	# issue 4030 R2: a fresh profile (no run, no mastery XP) shows no Mastery, bench line or Lineage words yet
+	var fresh_words: Array = ui.page_box.find_children("*", "Label", true, false).map(func(l): return str(l.text)) \
+		+ ui.page_box.find_children("*", "Button", true, false).map(func(b): return str(b.text))
+	check(ui._desk_fresh() and ui.page_box.find_child("Mastery", true, false) == null
+		and not fresh_words.any(func(t): return t.contains("benched") or t == "Lineage" or t.begins_with("MASTERY")),
+		"a fresh first run hides Mastery 0/8, the benched XP line and Lineage")
 	var locked_ok := true
 	for f in C.RUN_FACTIONS:
 		C.act("pickFaction", str(f)); await frames(3)

@@ -2029,11 +2029,11 @@ func _layout() -> void:
 	var right := vs.x - s(Ledger.MARGIN)
 	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	if legend != null and legend.visible:
-		legend.reset_size()
+		_refit(legend)
 		legend.position = Vector2(right - legend.size.x, below).round()
 		below = legend.position.y + legend.size.y + s(10)
 	if aichip.visible:
-		aichip.reset_size()
+		_refit(aichip)
 		aichip.position = Vector2(clampf((col.x + col.y) * 0.5 - aichip.size.x * 0.5, col.x, maxf(col.x, col.y - aichip.size.x)), s(40)).round()
 	# the onboarding tip card: right side of the clear part, under the corner's words
 	if tipcard != null and is_instance_valid(tipcard):
@@ -2046,7 +2046,7 @@ func _layout() -> void:
 	# the big banner: centred in the clear part
 	var banner_up := banner_lbl.visible and banner_lbl.modulate.a > 0.0 and banner_lbl.text != ""
 	if banner_up:
-		banner_lbl.reset_size()
+		_refit(banner_lbl)
 		var w := banner_lbl.size.x
 		banner_lbl.position = Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(72)).round()
 	if toast_lbl.visible and toast_lbl.modulate.a > 0.0:
@@ -2057,7 +2057,7 @@ func _layout() -> void:
 		var w := minf(natural, room)
 		toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if natural > room else TextServer.AUTOWRAP_OFF
 		toast_lbl.custom_minimum_size.x = w if natural > room else 0.0
-		toast_lbl.reset_size()
+		_refit(toast_lbl)
 		w = toast_lbl.size.x
 		var p := Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(96))
 		# Reserve the banner's full height, including its halo. Lay out after the fade updates so the first frame fits.
@@ -2074,6 +2074,13 @@ func _layout() -> void:
 		target_card.place(_target_card_blockers(), vs)
 	if tip.visible:
 		_place_tip()
+
+
+# Issue 4030 R2: _layout runs every frame, so a part is re-fitted only when its minimum size moved (its words, its wrap
+# width or the UI scale changed), never as a matter of course.
+static func _refit(c: Control) -> void:
+	if c.size != c.get_combined_minimum_size():
+		c.reset_size()
 
 
 func over_ui(p: Vector2) -> bool:

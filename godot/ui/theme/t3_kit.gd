@@ -1285,7 +1285,7 @@ static func _draw_glyph(c: Control, k: float) -> void:
 #                                               (a signed share of its length, positive toward the left of a to b), drawn
 #                                               up to reach (0..1) of its length with the arc's end chevron at its tip;
 #                                               dashed for a formation line or a path already flown. Returns the tip.
-#   draw_hull_pip(ci, centre, facing, size, col, k, hollow)   one ship as a pointed hull wedge facing its heading:
+#   draw_hull_pip(ci, centre, facing, size, col, k, hollow)   one ship as a warship plan facing its heading:
 #                                               solid in its colour with an ink edge, or hollow (the ghost of where it
 #                                               was, a wreck's shadow) in the Wave 2 stroke over an ink halo.
 #   draw_shield_arc(ci, centre, r, mid, span, col, k)   a shield face in front of a ship: an arc of span radians centred
@@ -1347,8 +1347,12 @@ static func draw_hull_pip(ci: CanvasItem, centre: Vector2, facing: Vector2, size
 	var f := facing.normalized() if facing.length() > 0.001 else Vector2.RIGHT
 	var s := Vector2(-f.y, f.x)
 	var h := size * k * 0.5
-	var poly := PackedVector2Array([centre + f * h, centre - f * h * 0.55 + s * h * 0.5, centre - f * h * 0.3,
-		centre - f * h * 0.55 - s * h * 0.5])
+	# Issue 4030 R2 (Ryan: "improve the icons used for the battle rule"): a warship's plan, not an arrowhead: a pointed
+	# bow, square shoulders, straight flanks and a stern with an engine notch, about 2 to 1, so a hull never reads as
+	# one more arrow beside the move and fire lines.
+	var poly := PackedVector2Array([centre + f * h, centre + f * h * 0.28 + s * h * 0.42, centre - f * h * 0.5 + s * h * 0.42,
+		centre - f * h * 0.72 + s * h * 0.28, centre - f * h * 0.56, centre - f * h * 0.72 - s * h * 0.28,
+		centre - f * h * 0.5 - s * h * 0.42, centre + f * h * 0.28 - s * h * 0.42])
 	var edge := poly.duplicate()
 	edge.append(poly[0])
 	if hollow:

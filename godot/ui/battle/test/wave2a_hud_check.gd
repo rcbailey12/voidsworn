@@ -275,8 +275,15 @@ func _check_card(h) -> void:
 		"card: a click opens the folded Log for this pin without touching the Log setting")
 	check("RETURNS FIRE" in words and tc.warns.size() == 1 and joined.contains("Flank battery 52%") and joined.contains("−18"),
 		"card: RETURNS FIRE shows the warning shape, its gun, hit chance and damage")
-	check(words.any(func(t): return t == "Expected volley: 23 dmg") and not joined.contains("all to hull") and not joined.contains("(F)"),
+	check("EXPECTED VOLLEY" in words and "23" in words and not joined.contains("all to hull") and not joined.contains("(F)"),
 		"card: the footer says the total only; the arc letter and the split live in the tips")
+	# Issue 4030 R2: every decision figure (post-volley SH and HULL, hit chances, the volley) ends in one right-hand column,
+	# the blocks split by thin rules, and no odds segments repeat a hit chance beside its figure.
+	var col_right: Array = tc.items.filter(func(it): return str(it.role) in ["post", "weapon_pct"] or (str(it.role) == "volley" and str(it.t) == "23"))\
+		.map(func(it): return roundf(float(it.x) + float(it.w)))
+	check(col_right.size() == 5 and col_right.all(func(x): return absf(x - col_right[0]) <= 1.0) and tc.rules.size() == 2
+		and not FileAccess.get_file_as_string("res://ui/battle/target_card.gd").contains("odds_seg"),
+		"card: the decision figures share one right edge (%s), two block rules, no odds segments" % str(col_right))
 	check(not joined.contains("Hull intact") and not joined.contains("Shield pool") and not joined.contains("Click to pin"),
 		"card: the trimmed words are gone from the surface (R177)")
 	var tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))

@@ -1571,60 +1571,8 @@ func _layout_enemy_right_stack(right_x: float, deck_bottom: float, right_w: floa
 	_panel(orders_r, "deck")
 	_enemy_actor(Rect2(orders_r.position.x + px(10), orders_r.position.y + px(8), orders_r.size.x - px(20), orders_r.size.y - px(16)))
 	blockers.append(orders_r)
-
-	if not ship.is_empty():
-		var paused_h := px(136)
-		weapons_r = Rect2(right_x, orders_r.position.y - px(DECK_GAP) - paused_h, right_w, paused_h)
-		_panel(weapons_r, "deck")
-		_enemy_paused_orders(Rect2(weapons_r.position.x + px(10), weapons_r.position.y + px(8), weapons_r.size.x - px(20), weapons_r.size.y - px(16)))
-		blockers.append(weapons_r)
-
-
-func _enemy_paused_orders(r: Rect2) -> void:
-	if ship.is_empty():
-		return
-	var x := r.position.x
-	var y := r.position.y
-	var w := r.size.x
-	# Issue 3999 (R177, from Arm B): two words; the full sentence is the heading's tip.
-	_text(x, y, _trim("Orders paused", f_med, 17, w), f_med, 17, TEXT3, "enemy_paused")
-	_hit(Rect2(x, y, w, ceilf(_text_h(f_med, 17))), "", null, "Guns and orders are on hold during the enemy turn.")
-	var guns: Array = ship.get("weapons", [])
-	var max_gun_rows := 2
-	var shown_guns := mini(guns.size(), max_gun_rows * 2)
-	for i in shown_guns:
-		var g: Dictionary = guns[i]
-		var cell := Vector2(x + (i % 2) * w * 0.5, y + px(24 + floori(i * 0.5) * 24))
-		if cell.y + px(20) > r.end.y:
-			break
-		_glyph(Icons.arc(str(g.get("arc", "T"))), cell, 20, TEXT3)
-		_text(cell.x + px(24), cell.y, _trim(str(g.get("name", "")), f_body, 17, w * 0.5 - px(28)), f_body, 17, TEXT3, "enemy_paused_gun")
-	var gun_rows := mini(max_gun_rows, ceili(float(shown_guns) / 2.0))
-	var labels := PackedStringArray(["End ship", "Next ship"])
-	for o in ship.get("orders", []):
-		var id := str(o.get("act", ""))
-		if id in ["ram", "board"]:
-			continue
-		var label := _without_key(str(o.get("text", "")))
-		var ability := str(o.get("ability", ""))
-		# Same words as the H8 orders panel (_collect_orders), not the old KEEL ones.
-		if id == "rotl":
-			label = "Turn L"
-		elif id == "rotr":
-			label = "Turn R"
-		elif ability == "reload":
-			label = "Reload"
-		elif ability == "focus":
-			label = "Focus"
-		labels.append(label)
-	var order_y := y + px(28 + gun_rows * 24)
-	var cols := 2 if w < px(280) else 3
-	for i in labels.size():
-		var row_y := order_y + px(floori(float(i) / cols) * 22)
-		if row_y + px(22) > r.end.y:
-			break
-		_text(x + float(i % cols) * w / cols, row_y,
-			_trim(labels[i], f_body, 17, w / cols - px(6)), f_body, 17, TEXT3, "enemy_paused_order")
+	# Issue 4030 R2: no greyed "Orders paused" box above it. The actor card already says whose turn it is; a panel of
+	# guns and orders that cannot be used gave the player nothing to decide and covered the board.
 
 
 func _enemy_actor(r: Rect2) -> void:

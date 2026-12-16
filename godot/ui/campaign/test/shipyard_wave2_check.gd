@@ -16,6 +16,7 @@ const T3 := preload("res://ui/theme/t3_kit.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const RulesScript := preload("res://rules/rules.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
+const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const Diagram := preload("res://ui/theme/shipyard_diagram.gd")
 
 # The bench's brightest stop and the yard's darkest ground (RULEBOOK 9.4: 4.5:1 over both).
@@ -93,7 +94,7 @@ func _check_rest() -> void:
 	var ro: Dictionary = yard._cp_view.get_meta("readout")
 	check(ro["now"].text == "%s/%s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())], "the CP cells read the fleet's points against the limit")
 	check(yard._cp_view.find_children("*", "HBoxContainer", true, false).size() >= 1, "the CP cells are the kit's level gauge")
-	check(yard._funds_row.visible and yard._funds_row.get_meta("funds_state", "rest") == "rest" and not yard._funds["was"].visible
+	check(yard._funds_row.visible and yard._funds_row.get_meta("funds_state", "rest") == "rest" and not yard._funds["mark"].visible
 		and yard._funds["now"].text == C.numstr(C.RUN["credits"]) and not yard._strip_warn.visible, "at rest the bench shows today's funds and no warning")
 	var slot: Control = yard.find_child("ConsequenceSlot", true, false)
 	check(slot != null and slot.get_parent() == yard.find_child("CompareTracks", true, false), "the funds and warning share one kept slot under the tracks")
@@ -161,18 +162,26 @@ func _check_hull_compare() -> void:
 	# three tags on the ARMAMENT line; the stat chips carry their own deltas.
 	check(not _labels(yard).any(func(l): return l.is_visible_in_tree() and l.text.to_upper() == "PREVIEW") and yard._live_stats.is_visible_in_tree(),
 		"the preview shows no PREVIEW list and keeps the armament rows in place")
-	check(not yard._delta_stats.visible or yard._delta_stats.text.split(" · ").size() <= 3, "at most three trade-off tags: " + yard._delta_stats.text)
+	# Issue 4030 R2: the tags sit in the stat chips' row (never on the ARMAMENT line), at most two lines, unclipped.
+	var tag_lines := yard._delta_stats.text.split("\n", false)
+	check(tag_lines.size() <= 2 and yard._delta_stats.get_parent() == yard._tiles["ARMOR"]["tile"].get_parent()
+		and not yard.find_child("ArmamentWell", true, false).is_ancestor_of(yard._delta_stats), "at most two trade-off tags, beside the stat chips: " + str(tag_lines))
+	check(not yard._tiles.has("SPEED") and yard._tiles.keys() == ["ARMOR", "TURNS", "COMMAND"], "SPEED reads once, on its track; the chips are Armor, Turns, Command")
 	check(yard._tiles.values().any(func(t): return t["tile"].get_meta("tile_state", "rest") in ["gain", "loss"] and t["mark"].visible),
-		"the stat chips show the compare inline with the delta shape")
-	# The tracks: the warden is lighter than the flagship on hull, so Hull falls (hollow steel, apex down).
+		"the stat chips show the compare inline with a signed change")
+	# The tracks: the warden is lighter than the flagship on hull, so Hull falls: the new figure and a red minus change.
 	var hull: Dictionary = yard._tracks["hull"]
-	check(hull["col"].get_meta("track_state") == "loss" and hull["was"].visible and hull["mark"].visible
-		and not hull["mark"].get_meta("delta_up") and not hull["mark"].get_meta("delta_better"), "the Hull track falls from dim old to bright new")
+	check(hull["col"].get_meta("track_state") == "loss" and hull["mark"].visible and str(hull["mark"].text).begins_with("\u2212")
+		and not hull["mark"].get_meta("delta_up") and not hull["mark"].get_meta("delta_better")
+		and hull["mark"].get_theme_color("font_color").is_equal_approx(SYTheme.HULL_LOW_BENCH), "the Hull track shows its new figure and a red minus change")
 	for key in yard._tracks:
 		var t: Dictionary = yard._tracks[key]
 		var moved: bool = t["col"].get_meta("track_state") != "rest"
-		var mark_ok: bool = not moved or (t["mark"].get_meta("delta_up") == (t["col"].get_meta("track_state") == "gain"))
-		check(mark_ok, "the %s delta shape points the way its number moves" % key)
+		var mark_ok: bool = not moved or (t["mark"].get_meta("delta_up") == (t["col"].get_meta("track_state") == "gain")
+			and str(t["mark"].text).begins_with("+" if t["mark"].get_meta("delta_up") else "\u2212"))
+		check(mark_ok, "the %s change's sign follows its number" % key)
+	check(yard._inspector.find_children("*", "Control", true, false).all(func(c): return not (c is Yard.DeltaMark) or c is Label),
+		"no triangle arrows: every change is a signed figure")
 	# The arc delta ghost: exactly the cells rules.gd says changed, with the offer's own guns.
 	var geo: Dictionary = yard.diagram.get_delta_geometry()
 	var want := _expected_delta(C.derive(yard.selected), C.derive(anchored["ship"]))
@@ -182,13 +191,13 @@ func _check_hull_compare() -> void:
 	# The strip: one more hull's CP lit, the funds left, no warning (affordable, inside the limit).
 	var cp_after := C.fleetCP() + float(C.HULLS["warden"]["cp"])
 	check(is_equal_approx(float(yard._cp_view.get_meta("after", -1.0)), cp_after), "the CP cells project the new hull's points")
-	check(yard._funds_row.visible and yard._funds["was"].visible and yard._funds["was"].text == C.numstr(C.RUN["credits"])
-		and yard._funds["now"].text == C.numstr(float(C.RUN["credits"]) - float(anchored["price"])), "the funds line reads was to left")
+	check(yard._funds_row.visible and yard._funds["mark"].visible and yard._funds["mark"].text == "\u2212" + C.numstr(float(anchored["price"]))
+		and yard._funds["now"].text == C.numstr(float(C.RUN["credits"]) - float(anchored["price"])), "the funds line reads what is left and the price spent")
 	check(not yard._strip_warn.visible, "no warning for an affordable hull inside the CP limit")
 	check(yard._inspected == buy, "the inspected offer wears the bright steel rim")
 	check(_snapshot() == before, "the hull compare preview is read-only")
 	_unhover(buy)
-	check(yard._inspected == null and not yard.diagram.has_proposal() and not yard._funds["was"].visible
+	check(yard._inspected == null and not yard.diagram.has_proposal() and not yard._funds["mark"].visible
 		and yard._funds_row.get_meta("funds_state") == "rest", "leaving the offer puts the bench back")
 
 
@@ -287,7 +296,7 @@ func _check_refit_arc() -> void:
 	var slots: Control = yard._slot_view
 	check(slots != null and is_equal_approx(float(slots.get_meta("after", -1.0)), 1.0)
 		and slots.get_meta("readout")["now"].text == "1/%d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells project the slot it takes")
-	check(not yard._funds["was"].visible and not yard._strip_warn.visible, "a free fit from the hold spends nothing, so the funds stay at rest")
+	check(not yard._funds["mark"].visible and not yard._strip_warn.visible, "a free fit from the hold spends nothing, so the funds stay at rest")
 	check(_snapshot() == before, "the refit preview is read-only")
 	_unhover(fit)
 
@@ -396,7 +405,7 @@ func _check_scales() -> void:
 		var heads: Array = []
 		for key in yard._tracks:
 			var t: Dictionary = yard._tracks[key]
-			var parts := [t["was"], t["mark"], t["now"]].filter(func(c): return c.visible).map(func(c): return c.get_global_rect())
+			var parts := [t["mark"], t["now"]].filter(func(c): return c.visible).map(func(c): return c.get_global_rect())
 			parts.append(t["col"].get_child(0).get_child(0).get_global_rect())
 			check(_overlaps(parts) == 0, tag + ": the %s track's caption, old, shape and new do not overlap" % key)
 			heads.append(t["col"].get_global_rect())

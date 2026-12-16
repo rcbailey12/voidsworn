@@ -927,28 +927,29 @@ func _desk() -> Control:
 		var b = _crest_tab(str(f), tab_w, crests)
 		if b != null: strip.add_child(b)
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
-	# the faction, unboxed: who they are on the left, the rule they fight by on the right
-	var fr = HBoxContainer.new(); fr.add_theme_constant_override("separation", px(48)); v.add_child(fr)
-	# Wave 2E (issue 4019): the faction's signature move in one beat sits beside its name, inside the row's own height
-	var who_row = HBoxContainer.new(); who_row.name = "FactionWho"; who_row.add_theme_constant_override("separation", px(18 if cmp else 24)); who_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who_row.size_flags_stretch_ratio = 1.3; fr.add_child(who_row)
-	var who = VBoxContainer.new(); who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who_row.add_child(who)
+	# Issue 4030 R2 (Ryan: "things aren't aligned"): the faction row stands on the admiral row's two columns. Who they
+	# are sits over the admiral tiles; the battle rule (its glyph in a recess, then its name and words) spans the dossier
+	# exactly, left edge to right edge, so nothing floats or indents between the two rows.
+	var col_gap := 22 if cmp else 34
+	var tiles_w := floorf(cw * DESK_TILES)
+	var fr = HBoxContainer.new(); fr.name = "FactionRow"; fr.add_theme_constant_override("separation", px(col_gap)); v.add_child(fr)
+	var who = VBoxContainer.new(); who.name = "FactionWho"; who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.custom_minimum_size.x = tiles_w; fr.add_child(who)
 	var fname := Kit.heading(str(C.FACTIONS[fac]["n"]), 32 if cmp else 46, k); fname.name = "FactionName"; who.add_child(fname)
 	# R177 Say less: the line that says how the fleet fights stays; the history behind it is one hover away
 	var blurb := _blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
 	var bl = Kit.label(blurb[0], 18, k, GS.TEXT2); bl.name = "FactionBlurb"; bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.add_child(bl)
 	if blurb[1] != "": bl.tooltip_text = blurb[1]; bl.mouse_filter = Control.MOUSE_FILTER_PASS
-	who_row.add_child(_desk_diagram(fac))
-	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 8)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rules)
+	var rule_row = HBoxContainer.new(); rule_row.name = "BattleRule"; rule_row.add_theme_constant_override("separation", px(18 if cmp else 24)); rule_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rule_row)
+	rule_row.add_child(_desk_diagram(fac))   # Wave 2E (issue 4019): the rule in one beat, its glyph
+	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 6)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rule_row.add_child(rules)
 	var FR = C.TB.FAC_RULES.get(fac, {})
-	if not cmp: rules.add_child(gap(8))
 	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, GS.TEXT3, Kit.medium_font(), false))
 	var rl = Kit.label(str(FR.get("d", "")), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
 	v.add_child(T3.tick_divider(k, T3.IDENTITY))
-	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them
-	var col_gap := 22 if cmp else 34
+	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them, on the faction row's columns
 	var selection := hbox(col_gap)
+	selection.name = "AdmiralRow"
 	v.add_child(selection)
-	var tiles_w := floorf(cw * DESK_TILES)
 	var col := vbox(8 if cmp else 18); col.custom_minimum_size.x = tiles_w; col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; selection.add_child(col)
 	col.add_child(Kit.section("Admiral", k))
 	var grid := GridContainer.new()
@@ -1107,7 +1108,7 @@ func _admiral_card(id, w: float) -> Control:
 	fit.call()
 	var links := hbox(6)
 	card.add_child(links)
-	if C.LINEAGE_TREES.has(id): add(links, kbtn("Lineage", "lineage", id, "link", 17))
+	if C.LINEAGE_TREES.has(id) and not _desk_fresh(): add(links, kbtn("Lineage", "lineage", id, "link", 17))
 	if not owned:
 		var unlock: String = "Unlock: " + C.numstr(a.cost) + " renown"
 		var buy := kbtn(unlock, "buyAdmiral", id, "link", 17)
@@ -1151,11 +1152,20 @@ func _admiral_dossier(id, w: float) -> Control:
 		wv.add_child(Kit.label(("Command: " + str(a.cmd.n)).to_upper(), 18, k, T3.colour(&"act"), Kit.medium_font(), false))
 		if ct != "": wv.add_child(Kit.label(ct, 18, k, GS.TEXT))
 		info.add_child(well)
-	info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
-	var fb := T3.frame_box(T3.IDENTITY, k)
-	info.add_child(_desk_mastery(id, w - fb.get_margin(SIDE_LEFT) - fb.get_margin(SIDE_RIGHT) - px(side + 8) - px(18 if cmp else 26)))
+	if not _desk_fresh():   # issue 4030 R2: a first run with no progress yet shows no mastery, bench or lineage words
+		info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
+		var fb := T3.frame_box(T3.IDENTITY, k)
+		info.add_child(_desk_mastery(id, w - fb.get_margin(SIDE_LEFT) - fb.get_margin(SIDE_RIGHT) - px(side + 8) - px(18 if cmp else 26)))
 	body.add_child(_fleet_well(a, w - px(44)))
 	return panel
+
+# Issue 4030 R2: a fresh profile (no run played, no admiral with mastery XP) has nothing to read in Mastery 0/8, the
+# benched XP share or Lineage yet, so the desk leaves them out until the first run ends or any XP lands.
+func _desk_fresh() -> bool:
+	if int(C.z0(C.META["stats"].get("runs"))) > 0: return false
+	for aid in C.ADMIRALS:
+		if C.masteryXP(aid) > 0.0: return false
+	return true
 
 # Mastery as AD-4 draws it: MASTERY l/n with the next unlock on the right, one recessed steel-rimmed cell per level on
 # the kit's level gauge (the next one filling, in VERD), and the bench line under it.

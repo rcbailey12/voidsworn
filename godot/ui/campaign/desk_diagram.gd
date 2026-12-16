@@ -1,21 +1,27 @@
 extends Control
 # Issue 4019 (Tier 3 UI Wave 2E, Admiral Desk AD5): the faction's signature move in one beat, a small tactical diagram
-# beside the faction's name. Pure UI vector linework in the Wave 2 grammar: every line, hull and shield goes through the
-# kit's helpers (T3.draw_vector, draw_hull_pip, draw_shield_arc, draw_diamond, draw_brackets, draw_mark), so this file
-# draws no line of its own and holds no texture (RULEBOOK 6.9a: an interface mark, never a battle effect).
-#   Colours by meaning: your ships in the words colour, the move in the faction's own accent (faction_looks.json through
-#   Kit.faction_accent), fire in the action ember, shields in the shield colour only, the enemy a hollow steel diamond.
+# as the battle rule's glyph. Pure UI vector linework in the Wave 2 grammar: lines, hulls, shields and brackets go
+# through the kit's helpers (T3.draw_vector, draw_hull_pip, draw_shield_arc, draw_brackets); only the impact spark and a
+# wreck's crack are drawn here. No texture (RULEBOOK 6.9a: an interface mark, never a battle effect).
+#   Issue 4030 R2 (Ryan: "can we improve the icons used for the battle rule?"): one grammar for all six, read by shape
+#   before colour. Every ship is a warship plan (the kit's hull): yours solid ivory, the enemy solid steel facing you,
+#   a ghost or wreck hollow. Only movement carries an arrowhead (in the faction's accent); fire is a plain ember line
+#   that ends in an impact spark on the enemy, and shields are arcs in the shield colour. The enemy stands in the same
+#   place in every scene, so the six read as one set. (The diamond went: it is the Hunter's mark on the map.)
 #   One beat: on show and on hover the move plays once (BEAT_TIME) and holds its still pose; under Reduce Motion it is
 #   the still pose at once and never runs a frame. Nothing is laid out or allocated per frame at rest: processing stops
 #   when the beat ends. The size is constant per layout (SIZE, SIZE_COMPACT), so the desk never moves.
 #   The hover names the move and explains it in plain words.
 #   Issue 4030: every mark draws DRAW_K larger inside the same box (the box and the desk's layout do not change).
 const T3 := preload("res://ui/theme/t3_kit.gd")
+const GS := preload("res://ui/theme/glass_shell.gd")
 
 const BEAT_TIME := 0.9           # seconds for the one beat
 const SIZE := Vector2(232, 86)   # design px of the drawing area at the desk's normal layout
 const SIZE_COMPACT := Vector2(200, 72)
-const PIP := 15.0                # design px of a hull wedge, before DRAW_K
+const PIP := 15.0                # design px of a hull's length unit, before DRAW_K
+const FOE := Vector2(0.88, 0.5)  # issue 4030 R2: the enemy's place in every scene
+const SPARK := 4.5               # design px: an impact spark's arm, before DRAW_K
 const DRAW_K := 1.5              # issue 4030: hulls, lines, the foe and shields read 1.5x larger in the same box
 const INSET := Vector2(14, 13)   # design px kept clear inside the drawing area (room for the larger flank hulls)
 
@@ -103,72 +109,73 @@ func shape_sig() -> String:
 # Unit coordinates (0..1 across the drawing area, x toward the enemy). Each shape shows from `at` (0..1 of the beat);
 # a line grows from `at` to `to`. Colours are meanings, resolved when drawn: own, quiet, move, fire, shield, edge.
 static func _scene(f: String) -> Array:
+	var foe := {kind = "foe", c = FOE}
 	match f:
-		"voidsworn":
+		"voidsworn":   # the line moves up, then the bow lance and both broadsides converge on one target
 			return [
-				{kind = "vec", a = Vector2(0.03, 0.5), b = Vector2(0.2, 0.5), col = "edge", dashed = true, head = false, at = 0.0, to = 0.3},
-				{kind = "pip", c = Vector2(0.26, 0.5), dir = Vector2.RIGHT, col = "own", s = 1.25},
-				{kind = "pip", c = Vector2(0.42, 0.17), dir = Vector2.RIGHT, col = "own"},
-				{kind = "pip", c = Vector2(0.42, 0.83), dir = Vector2.RIGHT, col = "own"},
-				{kind = "foe", c = Vector2(0.9, 0.5)},
-				{kind = "vec", a = Vector2(0.33, 0.5), b = Vector2(0.84, 0.5), col = "fire", at = 0.3, to = 1.0},
-				{kind = "vec", a = Vector2(0.48, 0.2), b = Vector2(0.85, 0.44), col = "move", bow = 0.18, at = 0.3, to = 1.0},
-				{kind = "vec", a = Vector2(0.48, 0.8), b = Vector2(0.85, 0.56), col = "move", bow = -0.18, at = 0.3, to = 1.0},
+				{kind = "vec", a = Vector2(0.03, 0.5), b = Vector2(0.17, 0.5), col = "move", at = 0.0, to = 0.3},
+				{kind = "fire", a = Vector2(0.34, 0.5), b = Vector2(0.8, 0.5), at = 0.3, to = 1.0},
+				{kind = "fire", a = Vector2(0.46, 0.2), b = Vector2(0.8, 0.46), bow = 0.16, at = 0.35, to = 1.0},
+				{kind = "fire", a = Vector2(0.46, 0.8), b = Vector2(0.8, 0.54), bow = -0.16, at = 0.35, to = 1.0},
+				{kind = "pip", c = Vector2(0.26, 0.5), dir = Vector2.RIGHT, col = "own", s = 1.3},
+				{kind = "pip", c = Vector2(0.4, 0.2), dir = Vector2.RIGHT, col = "own"},
+				{kind = "pip", c = Vector2(0.4, 0.8), dir = Vector2.RIGHT, col = "own"},
+				foe,
+				{kind = "hit", c = Vector2(0.8, 0.5), at = 0.95},
 			]
-		"corsair":
+		"corsair":   # a short hard run into contact, then the boarders go across
 			return [
-				{kind = "ghost", c = Vector2(0.1, 0.4), dir = Vector2.RIGHT, col = "quiet"},
-				{kind = "vec", a = Vector2(0.15, 0.4), b = Vector2(0.62, 0.46), col = "move", at = 0.0, to = 0.6},
-				{kind = "ride", a = Vector2(0.12, 0.4), b = Vector2(0.67, 0.47), col = "own", s = 1.2, at = 0.0, to = 0.6},
-				{kind = "vec", a = Vector2(0.14, 0.84), b = Vector2(0.6, 0.62), col = "move", bow = -0.15, at = 0.1, to = 0.7},
-				{kind = "ride", a = Vector2(0.11, 0.86), b = Vector2(0.66, 0.6), col = "own", bow = -0.15, at = 0.1, to = 0.7},
-				{kind = "foe", c = Vector2(0.8, 0.52)},
-				{kind = "brackets", c = Vector2(0.73, 0.53), r = Vector2(0.2, 0.36), col = "fire", at = 0.7},
+				{kind = "ghost", c = Vector2(0.12, 0.5), dir = Vector2.RIGHT},
+				{kind = "vec", a = Vector2(0.18, 0.5), b = Vector2(0.62, 0.5), col = "move", at = 0.0, to = 0.6},
+				{kind = "ride", a = Vector2(0.12, 0.5), b = Vector2(0.7, 0.5), col = "own", s = 1.2, at = 0.0, to = 0.6},
+				foe,
+				{kind = "brackets", c = Vector2(0.79, 0.5), r = Vector2(0.34, 0.62), at = 0.7},
 			]
-		"ithar":
+		"ithar":   # fire, then glide clear; a ship not struck since its turn refills its shield
 			return [
-				{kind = "foe", c = Vector2(0.88, 0.3)},
-				{kind = "vec", a = Vector2(0.49, 0.47), b = Vector2(0.83, 0.33), col = "fire", at = 0.0, to = 0.45},
-				{kind = "ghost", c = Vector2(0.43, 0.5), dir = Vector2(1, -0.4), col = "quiet", at = 0.45},
-				{kind = "vec", a = Vector2(0.4, 0.58), b = Vector2(0.16, 0.8), col = "move", bow = 0.35, at = 0.45, to = 1.0},
-				{kind = "ride", a = Vector2(0.43, 0.5), b = Vector2(0.13, 0.82), col = "own", bow = 0.35, at = 0.45, to = 1.0, from_dir = Vector2(1, -0.4)},
+				{kind = "ghost", c = Vector2(0.5, 0.5), dir = Vector2.RIGHT, at = 0.45},
+				{kind = "fire", a = Vector2(0.57, 0.5), b = Vector2(0.8, 0.5), at = 0.0, to = 0.4},
+				{kind = "vec", a = Vector2(0.45, 0.6), b = Vector2(0.2, 0.78), col = "move", bow = 0.3, at = 0.45, to = 1.0},
+				{kind = "ride", a = Vector2(0.5, 0.5), b = Vector2(0.16, 0.8), col = "own", bow = 0.3, at = 0.45, to = 1.0, end_dir = Vector2.RIGHT},
+				foe,
+				{kind = "hit", c = Vector2(0.8, 0.5), at = 0.4},
+				{kind = "shield", c = Vector2(0.16, 0.8), at = 0.95},
 			]
-		"deathless":
+		"deathless":   # a broken hull rises from its wreck and fires again
 			return [
-				{kind = "pip", c = Vector2(0.16, 0.42), dir = Vector2.RIGHT, col = "own"},
-				{kind = "foe", c = Vector2(0.88, 0.5)},
-				{kind = "wreck", c = Vector2(0.42, 0.76)},
-				{kind = "ghost", c = Vector2(0.42, 0.76), dir = Vector2.RIGHT, col = "move"},
-				{kind = "vec", a = Vector2(0.46, 0.68), b = Vector2(0.5, 0.3), col = "move", bow = 0.55, at = 0.0, to = 0.7},
-				{kind = "pip", c = Vector2(0.52, 0.24), dir = Vector2.RIGHT, col = "move", s = 1.2, at = 0.7},
-				{kind = "vec", a = Vector2(0.58, 0.27), b = Vector2(0.83, 0.45), col = "fire", at = 0.75, to = 1.0},
+				{kind = "wreck", c = Vector2(0.36, 0.78)},
+				{kind = "vec", a = Vector2(0.38, 0.64), b = Vector2(0.4, 0.34), col = "move", bow = 0.45, at = 0.0, to = 0.7},
+				{kind = "pip", c = Vector2(0.42, 0.24), dir = Vector2.RIGHT, col = "own", s = 1.2, at = 0.7},
+				{kind = "fire", a = Vector2(0.5, 0.27), b = Vector2(0.8, 0.46), at = 0.75, to = 1.0},
+				foe,
+				{kind = "hit", c = Vector2(0.8, 0.47), at = 1.0},
 			]
-		"chorus":
+		"chorus":   # the bio-ship swings round the flank while the swarm strikes from the front
 			return [
-				{kind = "foe", c = Vector2(0.88, 0.55)},
-				{kind = "pip", c = Vector2(0.14, 0.55), dir = Vector2.RIGHT, col = "own", s = 1.45},
-				{kind = "vec", a = Vector2(0.22, 0.4), b = Vector2(0.8, 0.26), col = "move", bow = 0.32, at = 0.0, to = 0.85},
-				{kind = "ride", a = Vector2(0.2, 0.42), b = Vector2(0.82, 0.24), col = "own", bow = 0.32, at = 0.0, to = 0.85},
-				{kind = "pip", c = Vector2(0.44, 0.5), dir = Vector2.RIGHT, col = "quiet", s = 0.7},
-				{kind = "pip", c = Vector2(0.5, 0.66), dir = Vector2.RIGHT, col = "quiet", s = 0.7},
-				{kind = "pip", c = Vector2(0.42, 0.8), dir = Vector2.RIGHT, col = "quiet", s = 0.7},
-				{kind = "vec", a = Vector2(0.48, 0.5), b = Vector2(0.82, 0.54), col = "fire", at = 0.3, to = 1.0},
-				{kind = "vec", a = Vector2(0.54, 0.66), b = Vector2(0.82, 0.58), col = "fire", at = 0.35, to = 1.0},
-				{kind = "vec", a = Vector2(0.46, 0.8), b = Vector2(0.82, 0.62), col = "fire", at = 0.4, to = 1.0},
+				{kind = "vec", a = Vector2(0.2, 0.36), b = Vector2(0.74, 0.18), col = "move", bow = 0.3, at = 0.0, to = 0.85},
+				{kind = "ride", a = Vector2(0.16, 0.42), b = Vector2(0.78, 0.17), col = "own", s = 1.4, bow = 0.3, at = 0.0, to = 0.85},
+				{kind = "fire", a = Vector2(0.48, 0.54), b = Vector2(0.8, 0.5), at = 0.3, to = 1.0},
+				{kind = "fire", a = Vector2(0.46, 0.8), b = Vector2(0.8, 0.54), at = 0.35, to = 1.0},
+				{kind = "pip", c = Vector2(0.42, 0.54), dir = Vector2.RIGHT, col = "own", s = 0.65},
+				{kind = "pip", c = Vector2(0.34, 0.68), dir = Vector2.RIGHT, col = "own", s = 0.65},
+				{kind = "pip", c = Vector2(0.4, 0.82), dir = Vector2.RIGHT, col = "own", s = 0.65},
+				foe,
+				{kind = "hit", c = Vector2(0.8, 0.52), at = 1.0},
 			]
-		"hegemony":
+		"hegemony":   # the formation holds, shields overlapping, and fires together on one target
 			return [
-				{kind = "vec", a = Vector2(0.24, 0.22), b = Vector2(0.24, 0.78), col = "edge", dashed = true, head = false, at = 0.0, to = 0.3},
-				{kind = "pip", c = Vector2(0.24, 0.22), dir = Vector2.RIGHT, col = "own"},
-				{kind = "pip", c = Vector2(0.24, 0.5), dir = Vector2.RIGHT, col = "own", s = 1.25},
-				{kind = "pip", c = Vector2(0.24, 0.78), dir = Vector2.RIGHT, col = "own"},
-				{kind = "shield", c = Vector2(0.24, 0.22), at = 0.15},
-				{kind = "shield", c = Vector2(0.24, 0.5), at = 0.15},
-				{kind = "shield", c = Vector2(0.24, 0.78), at = 0.15},
-				{kind = "foe", c = Vector2(0.88, 0.5)},
-				{kind = "vec", a = Vector2(0.42, 0.24), b = Vector2(0.83, 0.46), col = "fire", at = 0.4, to = 1.0},
-				{kind = "vec", a = Vector2(0.42, 0.5), b = Vector2(0.83, 0.5), col = "fire", at = 0.4, to = 1.0},
-				{kind = "vec", a = Vector2(0.42, 0.76), b = Vector2(0.83, 0.54), col = "fire", at = 0.4, to = 1.0},
+				{kind = "vec", a = Vector2(0.22, 0.2), b = Vector2(0.22, 0.8), col = "edge", dashed = true, head = false, at = 0.0, to = 0.3},
+				{kind = "fire", a = Vector2(0.32, 0.2), b = Vector2(0.8, 0.46), at = 0.4, to = 1.0},
+				{kind = "fire", a = Vector2(0.34, 0.5), b = Vector2(0.8, 0.5), at = 0.4, to = 1.0},
+				{kind = "fire", a = Vector2(0.32, 0.8), b = Vector2(0.8, 0.54), at = 0.4, to = 1.0},
+				{kind = "pip", c = Vector2(0.22, 0.2), dir = Vector2.RIGHT, col = "own"},
+				{kind = "pip", c = Vector2(0.22, 0.5), dir = Vector2.RIGHT, col = "own", s = 1.3},
+				{kind = "pip", c = Vector2(0.22, 0.8), dir = Vector2.RIGHT, col = "own"},
+				{kind = "shield", c = Vector2(0.22, 0.2), at = 0.15},
+				{kind = "shield", c = Vector2(0.22, 0.5), at = 0.15},
+				{kind = "shield", c = Vector2(0.22, 0.8), at = 0.15},
+				foe,
+				{kind = "hit", c = Vector2(0.8, 0.5), at = 1.0},
 			]
 	return []
 
@@ -185,7 +192,7 @@ func _col(meaning: String) -> Color:
 			return T3.colour(&"act")
 		"shield":
 			return T3.colour(&"shield")
-		"edge":
+		"edge", "foe":
 			return T3.colour(&"edge_lit")
 	return T3.colour(&"text_dim")
 
@@ -218,25 +225,41 @@ func _draw() -> void:
 			"vec":
 				T3.draw_vector(self, _at(s.a), _at(s.b), _col(str(s.col)), dk, float(s.get("bow", 0.0)), reach,
 					bool(s.get("dashed", false)), bool(s.get("head", true)))
+			"fire":   # a plain ember line, no head: the impact spark at its end says where it lands
+				T3.draw_vector(self, _at(s.a), _at(s.b), _col("fire"), dk, float(s.get("bow", 0.0)), reach, false, false)
 			"pip":
 				T3.draw_hull_pip(self, _at(s.c), s.dir, PIP * float(s.get("s", 1.0)), _col(str(s.col)), dk)
 			"ghost":
-				T3.draw_hull_pip(self, _at(s.c), s.dir, PIP, _col(str(s.col)), dk, true)
+				T3.draw_hull_pip(self, _at(s.c), s.dir, PIP, _col("quiet"), dk, true)
 			"ride":
 				var a := _at(s.a)
 				var b := _at(s.b)
 				var bow := float(s.get("bow", 0.0))
 				var p := _bez(a, b, bow, reach)
 				var ahead := _bez(a, b, bow, minf(1.0, reach + 0.02)) - _bez(a, b, bow, maxf(0.0, reach - 0.02))
+				if s.has("end_dir"):   # a glide ends facing the fight again
+					ahead = ahead.normalized().slerp(Vector2(s.end_dir), clampf((reach - 0.7) / 0.3, 0.0, 1.0))
 				T3.draw_hull_pip(self, p, ahead, PIP * float(s.get("s", 1.0)), _col(str(s.col)), dk)
-			"foe":
-				T3.draw_diamond(self, _at(s.c), pip * 0.55, _col("foe"), dk, false)
-			"wreck":
-				T3.draw_mark(self, _at(s.c), T3.MARK_STOP, dk, null, PIP)
+			"foe":   # the enemy: solid steel, facing you, a little larger than a line ship
+				T3.draw_hull_pip(self, _at(s.c), Vector2.LEFT, PIP * 1.35, _col("foe"), dk)
+			"wreck":   # a hollow hull with a jagged crack across it
+				var c := _at(s.c)
+				T3.draw_hull_pip(self, c, Vector2.RIGHT, PIP * 1.1, _col("quiet"), dk, true)
+				var u := pip * 0.22
+				draw_polyline(PackedVector2Array([c + Vector2(-u * 0.6, -u * 1.6), c + Vector2(u * 0.4, -u * 0.4),
+					c + Vector2(-u * 0.3, u * 0.5), c + Vector2(u * 0.6, u * 1.6)]), _col("quiet"), T3.wave_stroke(dk), true)
+			"hit":   # the impact spark: four short ember arms over an ink halo
+				var c := _at(s.c)
+				var arm := SPARK * dk
+				for pass_i in 2:
+					for d in [Vector2(1, 1), Vector2(1, -1), Vector2(1, 0), Vector2(0, 1)]:
+						var dd: Vector2 = d.normalized() * arm * (1.0 if absf(d.x * d.y) > 0.0 else 0.6)
+						draw_line(c - dd, c + dd, Color(GS.INK, 0.8) if pass_i == 0 else _col("fire"),
+							T3.wave_stroke(dk) + (maxf(2.0, 2.0 * dk) if pass_i == 0 else 0.0), true)
 			"shield":
 				T3.draw_shield_arc(self, _at(s.c), pip * 1.2,   # issue 4030: at DRAW_K the old 1.55 crossed the box edge
 					0.0, deg_to_rad(110.0), _col("shield"), dk)
 			"brackets":
 				var c := _at(s.c)
 				var half := (size - INSET * k * 2.0) * Vector2(s.r) * 0.5
-				T3.draw_brackets(self, Rect2(c - half, half * 2.0), _col(str(s.col)), dk, 8.0)
+				T3.draw_brackets(self, Rect2(c - half, half * 2.0), _col("fire"), dk, 8.0)
