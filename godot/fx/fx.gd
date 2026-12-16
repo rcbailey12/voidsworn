@@ -3653,6 +3653,8 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	var only := {}
 	for faction in plan.get("factions", []):
 		only[str(faction)] = true
+	if not only.is_empty() and DEATH.DEATH_VFX.lossless_perf2():
+		DEATH.DEATH_VFX.warm_factions(self, only.keys())
 	var rng_keep: int = rng.state
 	var guns := 0
 	for w in plan.get("loadout", []):

@@ -3,9 +3,10 @@ extends RefCounted
 # materials, seal every torn edge with the same caps used by death wrecks.
 const DEATH := preload("res://fx/fx_death.gd")
 const CACHE := DEATH.CUT_CACHE
-const DIRECTORY := "user://cache/hull_debris_v1/"
-const VERSION := 1
-const LIMIT := 16
+# The shared cache fingerprints the death cutter. Bump this version when this
+# script changes its seed layout, surface slots or piece selection.
+const ROUTE := "hull_debris_v2"
+const LIMIT := 6
 static var _cache := {}   # not GPU: geometry only, including integer source slots in place of materials
 static var _lock := Mutex.new()
 
@@ -107,15 +108,17 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 		surfs.append(row)
 	# The death cut digest includes array types, counts and every vertex (including
 	# first/middle/last), index, UV, format and exact transform as well as the bounds.
-	var key := CACHE.key_for({"debris": VERSION, "faction": source.faction, "box": box, "surfs": surfs}) if reuse else ""
+	var key := CACHE.key_for({"route": ROUTE, "faction": source.faction, "box": box, "surfs": surfs}) if reuse else ""
 	var pieces := []
 	if not key.is_empty():
 		_lock.lock()
 		pieces = _cache.get(key, [])
 		_lock.unlock()
-		if pieces.is_empty():
-			pieces = _read(key, surfs.size())
-			if not pieces.is_empty(): _remember(key, pieces)
+		if pieces.is_empty() and CACHE.enabled():
+			var entry := CACHE.read(key)
+			if entry.get("route") == ROUTE and entry.get("mat_count") == surfs.size():
+				pieces = entry.pieces
+				_remember(key, pieces)
 	if pieces.is_empty():
 		if abort != null and abort.cancelled(): return
 		var seeds := PackedVector3Array()
@@ -128,7 +131,10 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 		if abort != null and abort.cancelled(): return
 		if not key.is_empty() and not pieces.is_empty() and CACHE.pure(pieces):
 			_remember(key, pieces)
-			_write(key, surfs.size(), pieces)
+			if CACHE.enabled():
+				var bytes := CACHE.pack(key, {"route": ROUTE, "mat_count": surfs.size(), "pieces": pieces,
+					"proxy_surfaces_cut": 0, "cut_usec": 0, "hulls_usec": 0})
+				CACHE.write(key, bytes)
 	if not reuse:
 		out.append_array(pieces)
 		return
@@ -145,40 +151,6 @@ static func _remember(key: String, pieces: Array) -> void:
 		_cache.erase(_cache.keys()[0])
 	_cache[key] = pieces
 	_lock.unlock()
-
-
-static func _read(key: String, count: int) -> Array:
-	var file := FileAccess.open(DIRECTORY + key + ".bin", FileAccess.READ)
-	if file == null: return []
-	var size := file.get_length()
-	if size <= 36 or size > CACHE.MAX_BYTES: return []
-	# Check the length and keyed digest before asking Godot to decode any variant.
-	var checksum := file.get_buffer(32)
-	if file.get_32() != size - 36 or checksum != CACHE._checksum(key, file.get_buffer(size - 36)):
-		return []
-	file.seek(32)
-	var data = file.get_var(false)
-	if not data is Dictionary or data.get("version") != VERSION or data.get("count") != count \
-			or not data.get("pieces") is Array or not CACHE.pure(data.pieces):
-		return []
-	for pc in data.pieces:
-		if not pc is Dictionary or not CACHE._piece_ok(pc, count): return []
-	return data.pieces
-
-
-static func _write(key: String, count: int, pieces: Array) -> void:
-	if DirAccess.make_dir_recursive_absolute(DIRECTORY) != OK: return
-	var data := {"version": VERSION, "count": count, "pieces": pieces}
-	var bytes := var_to_bytes(data)
-	if bytes.size() + 36 > CACHE.MAX_BYTES: return
-	var path := DIRECTORY + key + ".bin"
-	var temp := "%s.%d.%d.tmp" % [path, OS.get_process_id(), OS.get_thread_caller_id()]
-	var file := FileAccess.open(temp, FileAccess.WRITE)
-	if file == null: return
-	var written := file.store_buffer(CACHE._checksum(key, bytes)) and file.store_var(data, false)
-	file.close()
-	if not written or DirAccess.rename_absolute(temp, path) != OK:
-		DirAccess.remove_absolute(temp)
 
 
 static func build_mesh(chunk: Dictionary) -> ArrayMesh:

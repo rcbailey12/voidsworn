@@ -193,25 +193,31 @@ static func lossless_perf2() -> bool:
 	return OS.get_environment("VS_LOSSLESS_PERF2") != "0"
 
 
-static func warm_mats(fx) -> Array:
-	var scoped: bool = lossless_perf2() and fx != null and not fx.ships.is_empty()
-	var factions := {}
-	if scoped:
-		for ship in fx.ships.values():
-			factions[str(ship.faction)] = true
+# An empty roster preloads the gallery. Otherwise include the station fallback
+# even when no ship in this battle uses that core. Return one asset per draw path.
+static func warm_factions(fx, factions: Array) -> Dictionary:
+	var stations := {}
+	for faction in factions:
+		stations[asset_for_faction(faction, true)] = true
 	var examples := {}
 	for asset: String in ASSETS:
 		var row: Dictionary = ASSETS[asset]
-		if scoped and not factions.has(row.faction):
+		if not factions.is_empty() and row.faction not in factions and not stations.has(asset):
 			continue
 		for channel in row.channels:
 			load_tex(fx, tex_path(asset, channel))
-		# One draw for each path in the battle. Galleries keep their original single draw.
-		examples.get_or_add(scoped and row.has_normal, asset)
+		examples.get_or_add(not factions.is_empty() and row.has_normal, asset)
+	return examples
+
+
+static func warm_mats(fx) -> Array:
+	var factions := {}
+	if lossless_perf2() and fx != null:
+		for ship in fx.ships.values():
+			factions[str(ship.faction)] = true
+	var examples := warm_factions(fx, factions.keys())
 	if fx == null:
 		return []   # Texture-only preload. There is no FX owner for a core draw.
-	if examples.is_empty():
-		examples[false] = "death_sunward_core"
 	var core_mod = load("res://fx/layers/core.gd")
 	var mats := []
 	for asset in examples.values():
@@ -219,10 +225,6 @@ static func warm_mats(fx) -> Array:
 		m.set_shader_parameter("born", fx.now)
 		m.set_shader_parameter("intensity", 0.01)
 		mats.append(m)
-	if not examples.has(false):
-		var plain: ShaderMaterial = mats[0].duplicate()
-		plain.set_shader_parameter("use_normal_map", false)
-		mats.append(plain)
 	return mats
 
 

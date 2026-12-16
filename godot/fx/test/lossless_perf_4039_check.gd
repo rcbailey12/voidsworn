@@ -4,6 +4,7 @@ const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const VFX := preload("res://fx/fx_death_vfx.gd")
 const HD := preload("res://world/hull_debris.gd")
+const CACHE := HD.CACHE
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const SWITCH := "VS_LOSSLESS_PERF2"
 var failures := 0
@@ -26,6 +27,14 @@ func _warm(fx, factions: Array, expected: Array, normal := false) -> void:
 		fx.ships[i] = {"faction": factions[i]}
 	var mats := VFX.warm_mats(fx)
 	fx.ships.clear()
+	_check_maps(fx, expected, str(factions))
+	var modes := {}
+	for m in mats:
+		modes[m.get_shader_parameter("use_normal_map")] = true
+	_check(modes.has(false) and modes.has(true) == normal, "core material paths for %s" % [factions])
+
+
+func _check_maps(fx, expected: Array, label: String) -> void:
 	var paths: Dictionary = fx.dstate["death_vfx_atlases"]
 	var count := 0
 	var valid := true
@@ -35,11 +44,7 @@ func _warm(fx, factions: Array, expected: Array, normal := false) -> void:
 		for channel in spec.channels:
 			count += 1
 			valid = valid and paths.get(VFX.tex_path(asset, channel)) is Texture2D
-	_check(valid and count == paths.size(), "%s loads exactly %d death maps" % [factions, count])
-	var modes := {}
-	for m in mats:
-		modes[m.get_shader_parameter("use_normal_map")] = true
-	_check(modes.has(false) and modes.has(true) == normal, "core material paths for %s" % [factions])
+	_check(valid and count == paths.size(), "%s loads exactly %d death maps" % [label, count])
 
 
 func _warmup() -> void:
@@ -59,8 +64,13 @@ func _warmup() -> void:
 		only_zero = only_zero and path.contains("/rebake/s0/") and paths[path] is Texture2D
 	_check(only_zero, "all seven gameplay routes loaded seed zero only")
 	_warm(fx, ["voidsworn", "corsair", "corsair"], ["voidsworn", "corsair"])
-	_warm(fx, ["hegemony", "chorus"], ["hegemony", "chorus"], true)
-	_warm(fx, ["ithar"], ["ithar"], true)
+	_warm(fx, ["hegemony", "chorus"], ["hegemony", "chorus", "voidsworn"], true)
+	_warm(fx, ["ithar", "deathless"], ["ithar", "deathless", "voidsworn"], true)
+	await fx.warmup_delta(cam, {"factions": ["chorus"]}, 0)
+	_check_maps(fx, ["ithar", "deathless", "voidsworn", "chorus"], "kept stage with both Chorus cards")
+	_warm(fx, ["corsair"], ["corsair"])
+	await fx.warmup_delta(cam, {"factions": ["ithar"]}, 0)
+	_check_maps(fx, ["corsair", "ithar", "voidsworn"], "kept stage with Glasswright ship and station")
 	_warm(fx, ["unknown"], ["voidsworn"])
 	_warm(fx, [], [])
 	_check(VFX.warm_mats(null).is_empty(), "texture preload needs no FX owner")
@@ -93,8 +103,7 @@ func _joined_helpers() -> bool:
 
 
 func _debris() -> void:
-	var run := "test4039_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
-	var sources := [_source(run + "a"), _source(run + "b")]
+	var sources := [_source("test4039a"), _source("test4039b")]
 	HD.clear_static()
 	OS.set_environment(SWITCH, "0")
 	var serial := HD.cut(sources)
@@ -107,11 +116,12 @@ func _debris() -> void:
 	WorkerThreadPool.wait_for_task_completion(task)
 	_check(cold == serial, "parallel chunks match serial")
 	_check(_joined_helpers() or HD.DEATH.cut_lanes(4) == 0, "cold cuts ran on workers")
-	_check(HD._cache.size() == 2 and HD.CACHE.pure(HD._cache), "cache contains only geometry and slots")
+	_check(HD._cache.size() == 2 and CACHE.pure(HD._cache), "cache contains only geometry and slots")
 	if cold.is_empty() or HD._cache.size() != 2: return
 	var keys := HD._cache.keys()
 	for key in keys:
-		_check(HD._read(key, 2) == HD._cache[key] and HD._read(key, 1).is_empty(), "disk round trip and surface count")
+		var entry := CACHE.read(key)
+		_check(entry.get("pieces") == HD._cache[key] and entry.get("mat_count") == 2, "disk round trip and surface count")
 	cold[0].surfs.clear()
 	for source in sources:
 		for sd in source.surfs:
@@ -123,13 +133,32 @@ func _debris() -> void:
 	_check(HD.cut(sources) == serial and is_same(kept, HD._cache[keys[0]]), "memory hit restores distinct live paints")
 	HD.clear_static()
 	_check(HD._cache.is_empty(), "clear_static releases all entries")
-	_check(HD.cut(sources) == serial and HD._cache.size() == 2 and not _joined_helpers(),
+	CACHE.reset_counts()
+	_check(HD.cut(sources) == serial and CACHE.count("hits") == 2 and not _joined_helpers(),
 		"disk hit restores live paints and all fields without recutting")
 	HD.clear_static()
-	var file := FileAccess.open(HD.DIRECTORY + keys[0] + ".bin", FileAccess.WRITE)
+	var file := FileAccess.open(CACHE.path_for(keys[0]), FileAccess.WRITE)
+	if file == null:
+		_check(false, "open scratch entry for corruption test")
+		return
 	file.store_32(123)
 	file.close()
-	_check(HD.cut(sources) == serial and not HD._read(keys[0], 2).is_empty(), "corrupt disk entry recut in source order")
+	_check(HD.cut(sources) == serial and CACHE.count("rejects") == 1 and not CACHE.read(keys[0]).is_empty(),
+		"corrupt disk entry recut in source order")
+	var wrong := CACHE.read(keys[0])
+	wrong.mat_count = 3
+	HD.clear_static()
+	_check(CACHE.write(keys[0], CACHE.pack(keys[0], wrong)) and HD.cut(sources) == serial
+		and CACHE.read(keys[0]).get("mat_count") == 2, "wrong surface count forces a fresh cut")
+	for flag in ["VS_DEATH_CUT_DISK", "off"]:
+		HD.clear_static()
+		CACHE.reset_counts()
+		if flag == "off": CACHE.off = true
+		else: OS.set_environment(flag, "0")
+		_check(HD.cut(sources) == serial and CACHE.count("reads") == 0 and CACHE.count("writes") == 0
+			and HD._cache.size() == 2, "%s disables disk only" % flag)
+		CACHE.off = false
+		OS.unset_environment("VS_DEATH_CUT_DISK")
 	sources[0].surfs[0].arrays[Mesh.ARRAY_VERTEX][1].y += 0.01
 	_check(HD.cut(sources) != serial and HD._cache.size() == 3, "unsampled vertex edit misses")
 	sources[1].surfs[0].xf.origin.z += 0.25
@@ -140,16 +169,42 @@ func _debris() -> void:
 	var abort := HD.DEATH.CutAbort.new()
 	abort.cancel()
 	_check(HD.cut(sources, abort).is_empty(), "cancelled cut returns no partial chunks")
-	for i in 16:
-		HD._remember(str(i), kept)
-	_check(HD._cache.size() == 16 and not HD._cache.has(keys[0]), "only the last 16 entries remain")
-	STATIC_CACHES.clear_all()
-	_check(HD._cache.is_empty(), "shared shutdown clears debris")
+	# One more same-sized cut must evict all older files under a one-entry budget.
+	CACHE.cache_limit = FileAccess.get_size(CACHE.path_for(keys[0]))
+	var fresh := HD.cut([_source("test4039c")])
+	var files := CACHE.entries()
+	_check(not fresh.is_empty() and files.size() == 1 and FileAccess.get_size(files[0]) <= CACHE.cache_limit
+		and files[0] == CACHE.path_for(HD._cache.keys().back()), "debris keeps only the newest cut under a one-file budget")
 
 
 func _run() -> void:
+	var scratch := OS.get_temp_dir().path_join("lossless4039_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	if DirAccess.dir_exists_absolute(scratch) or DirAccess.make_dir_absolute(scratch) != OK:
+		_check(false, "claim fresh debris scratch")
+		quit(1)
+		return
+	CACHE.directory = scratch
+	OS.unset_environment("VS_DEATH_CUT_DISK")
 	OS.unset_environment(SWITCH)
 	await _warmup()
 	_debris()
+	var old := HD._cache.keys()
+	CACHE.off = true
+	for i in 6:
+		HD.cut([_source("new%d" % i)])
+	CACHE.off = false
+	_check(HD._cache.size() == 6 and not old.any(func(key): return HD._cache.has(key)), "only the last six entries remain")
+	STATIC_CACHES.clear_all()
+	_check(HD._cache.is_empty(), "shared shutdown clears debris")
+	# Clean only keys from the cuts above. Never adopt files found in a directory scan.
+	var dir := DirAccess.open(scratch)
+	for key in old:
+		var name := str(key) + ".bin"
+		if dir.file_exists(name) and not dir.is_link(name):
+			dir.remove(name)
+	CACHE.directory = CACHE.DIRECTORY
+	CACHE.cache_limit = CACHE.MAX_CACHE_BYTES
+	dir = null
+	_check(DirAccess.remove_absolute(scratch) == OK, "removed the private debris scratch folder")
 	print("lossless perf 4039 failures=%d" % failures)
 	quit(1 if failures else 0)
