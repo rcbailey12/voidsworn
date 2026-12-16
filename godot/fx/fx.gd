@@ -2039,7 +2039,10 @@ func shake_offset() -> Vector2:
 # the field of view, 0.01 is 1%) in about 0.05 s and eases back over about 0.4 s. Motion, not light: no flash budget,
 # halved with reduce flashing, scaled by the shake setting (off with shake off), smaller far from the camera, and never
 # more than 6% at once. Applied to camera.fov (fx owns only the punch; it puts the camera's own value back after).
+# Issue 4032: none under reduce motion (RULEBOOK 6.2).
 func punch(t: float, amount: float, pos := Vector3.INF) -> void:
+	if reduce_motion:
+		return
 	var a := amount
 	if pos != Vector3.INF and camera != null and is_instance_valid(camera):
 		a /= 1.0 + pos.distance_to(camera.global_position) / (400.0 * unit)
@@ -2974,6 +2977,13 @@ func standalone_hit(id: String, hit: Dictionary, from: Vector3, breaking: bool) 
 func shield_break(id: String, quad: int, hit_lp := Vector3.INF) -> void:
 	if ships.has(id):
 		(ships[id] as SHIP).shield_break(self, quad, hit_lp)
+
+
+# Issue 4032: the rules broke a hull third ("eng", "mid" or "prow"): its blow-out on the 3D ship.
+func section_break(id: String, section: String) -> void:
+	var s: SHIP = ships.get(id)
+	if s != null:
+		s.section_break(self, int(HULL.SEC_NAMES.get(section, -1)))
 
 
 # kill carries the rules weapon and source unit ids, plus the hull-local contact if it was drawn.

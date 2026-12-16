@@ -54,12 +54,17 @@ const SHELL_SPEED := 160.0
 # churning bolt, a splash crater with a droplet fan) carries the identity next to blue shields and the cyan interface
 const PLASMA_COL := Color(0.52, 0.82, 1.0)
 # A hit's momentum for the target's physical reaction (R50, fx_ship.hit_react): torpedoes and rams shove, slugs and
-# shells kick, light guns tap, lances and ions are energy and barely move a ship at all
-const REACT_IMPULSE := {"torp": 6.0, "star": 6.5, "ram": 8.0, "rockets": 2.0, "macro": 1.0, "plasma": 0.7, "gauss": 1.6,
+# shells kick, light guns tap, lances and ions are energy and barely move a ship at all (issue 4032: the heavy kinetic
+# rounds weigh more; beams sell their weight with ENERGY_RING, heat and the brownout instead)
+const REACT_IMPULSE := {"torp": 6.5, "star": 7.0, "ram": 8.0, "rockets": 2.4, "macro": 1.6, "plasma": 0.7, "gauss": 2.2,
 	"auto": 0.3, "scatter": 0.35, "guns": 0.25, "las": 0.08, "prism": 0.12, "flak": 0.2, "pflak": 0.2, "mflak": 0.2,
 	"gflak": 0.25, "spores": 0.1, "spine": 0.45, "tendril": 0.7, "sporeb": 0.2, "bombs": 0.8, "lance": 0.08, "needle": 0.05,
 	"pulsar": 0.05, "ion": 0.03, "doom": 0.1, "nlance": 0.12, "gsentry": 0.25, "junk": 0.45, "plasma_cannon": 0.28}
-const SHOOTER_RECOIL := {"macro": 0.22, "gauss": 0.20, "torp": 0.25, "rockets": 0.18, "star": 0.25}
+const SHOOTER_RECOIL := {"macro": 0.16, "gauss": 0.16, "torp": 0.22, "rockets": 0.16, "star": 0.22}
+# Issue 4032: a beam or energy hit that reaches the hull rings the structure this hard (fx_ship.hit_react ring, impulse
+# units) at weight 2, without the shove; light energy guns (las, prism) ring at half
+const ENERGY_RING := 1.0
+const PEN_STOP_GAP := 0.3   # seconds between two heavy-penetration hit-stops (issue 4032)
 const ABSORBED_IMPULSE := 0.12
 const PLASMA_HOT := Color(0.86, 0.95, 1.0)
 # Projectile and muzzle profiles consumed by the shared STREAK and SPRITE masks.
@@ -3798,6 +3803,10 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var severity := WW.severity(hd, glance, bool(hd.get("fatal", false)))
 	var heavy_rupture := not organic.is_empty() and WW.has_heavy_contact(severity)
 	var breaking: bool = bool(tg.get("breaking", false))
+	# Issue 4032: a real heavy kinetic penetration stops one frame and punches in. Ordnance has its own bigger beat;
+	# beams sell their weight with heat, the brownout and the ring instead (Ryan's pick 1A).
+	var heavy_pen := hull_damage and not glance and not shield_only and not torp and not beam \
+		and (w >= 3 or (w >= 2 and lk in ["gauss", "macro"]))
 	var pilot_surface: bool = tg.get("pilot_surface_hit", false)
 	var frame = tg.get("surface_frame")
 	var surface := frame is Transform3D
@@ -3816,10 +3825,13 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		# ion or crit; only real hull damage, a shield break, a crit or an ion hit that reaches the hull
 		var felt: bool = breaking or (not glance and not absorbed)
 		var brownout := felt and (crit or ion or (beam and lk != "needle") or (hull_damage and (w >= 3 or lk == "gauss")))
-		var dip := (0.70 if crit else (0.62 if ion or w >= 3 else 0.48)) if brownout else 0.0
-		var duration := 0.38 + (dip - 0.40) * 0.85
+		# Issue 4032: a deeper, quicker dip (sharper), so an energy hit reads in the hull's own lights
+		var dip := (0.72 if crit else (0.66 if ion or w >= 3 else 0.55)) if brownout else 0.0
+		var duration := 0.34 + (dip - 0.40) * 0.7
+		var energy := beam or lk in ["las", "prism"]
+		var ring := maxf(imp, ENERGY_RING * (1.0 if beam else 0.5) * (0.6 + 0.2 * float(w))) if felt and energy else imp
 		fx.later(T, func l_hit_react() -> void:
-			Tg.hit_react(fx, imp, lhp, ldr, "glance" if glance else ("shield" if absorbed and not breaking else "hull"))
+			Tg.hit_react(fx, imp, lhp, ldr, "glance" if glance else ("shield" if absorbed and not breaking else "hull"), ring)
 			Tg.hit_power(fx, felt and (hull_damage or breaking or crit or ion), dip, duration))
 		if bio and hull_damage and not shield_only and not glance:
 			# R398 (issue 1394): remember where acid ate into the hull so an acid kill glows only there.
@@ -3865,9 +3877,13 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var explosive := LI0 != null and lk in ["torp", "rockets"]
 		if organic.is_empty() and not Tg.squadron and Tg.weight > 0 and not explosive:
 			var vent_col: Color = Tg.acid_colour() if bio else _penetration_tint(Tg, wound_look, col)
-			_penetration_vent(fx, Tg, tg, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt), vent_col,
+			_penetration_vent(fx, Tg, tg, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt) * (1.25 if heavy_pen else 1.0), vent_col,
 				bio or Tg.faction == "ithar")
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
+	if heavy_pen and hull_present and T >= float(fx.dstate.get("pen_stop_at", -INF)) + PEN_STOP_GAP:
+		fx.dstate["pen_stop_at"] = T   # one stop per volley's worth of shells, never a stutter
+		fx.hit_pause(T, 1)
+		fx.punch(T, 0.004, p)
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):
 			var force := WW.fire(str(hd["weapon"])) if hd.has("weapon") else noted_force(fx)
@@ -4354,7 +4370,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 			fx.spr(pj + nj * 0.2 * k, at, 0.18, contact, 3.0, 1.2 * k, 1.6 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, px * 0.45)
 			# The null trench carries its own violet heat, with no orange plate spot or molten metal.
 			if not null_lance:
-				_heat_spot(fx, pj + nj * 0.1 * k, at, k, 0.55, "lance", 5.0, 1.5, Tg, site.get("surface_frame"))
+				_heat_spot(fx, pj + nj * 0.1 * k, at, k, 0.7, "lance", 6.0, 1.5, Tg, site.get("surface_frame"))   # issue 4032: a hotter sear
 			if not ion and not null_lance and (response.fire_body or response.debris == "glass"):
 				var scale := _spark_size(k)
 				var count := _amount(fx, roundi(5.0 * scale))
@@ -4540,8 +4556,7 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 					"shell", 0.26, response, Vector3.ZERO, Tg, exit["surface_frame"]))
 	_heat_spot(fx, p + n * 0.15 * k, T, k, 0.8, "shell", 6.0, 2.0, Tg, tg.get("surface_frame"))
 	fx.light(p+n*2.0*k,T,0.22,HULL_LIGHT,tint,0)
-	fx.shake(T,0.2 if w>=3 else 0.12,p)
-	if w>=3: fx.hit_pause(T,3)
+	fx.shake(T,0.2 if w>=3 else 0.12,p)   # issue 4032: its hit-stop and punch are the heavy penetration's (_impact_at)
 
 
 # The impact primitive samples the existing baked fire and flow. Its heat map rejects the cold outer lobes, so smoke

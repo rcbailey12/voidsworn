@@ -5196,7 +5196,8 @@ func _land_hit(t_id, h: Dictionary, k: int, land: Dictionary) -> void:
 		land["sh"] = float(land["sh"]) + float(h["shield"])
 		land["hull"] = float(land["hull"]) + float(h["hull"])
 		if float(h["shield"]) > 0:
-			land["sh_f"] = _float_tally(land.get("sh_f"), t_id, _shield_text(land), Color("#92b8e8"), FLOAT_LANE_SHIELD)
+			land["sh_f"] = _float_tally(land.get("sh_f"), t_id, _shield_text(land), Color("#92b8e8"), FLOAT_LANE_SHIELD,
+				not bool(land.get("broke", false)))
 		if bool(h["crit"]):
 			land["crit"] = true
 		if float(h["hull"]) > 0 or bool(h["crit"]):
@@ -5205,22 +5206,31 @@ func _land_hit(t_id, h: Dictionary, k: int, land: Dictionary) -> void:
 			var txt := "−%d hull" % int(land["hull"]) if float(land["hull"]) > 0 else ""
 			if bool(land["crit"]):
 				txt = ("Critical " + txt).strip_edges()
-			land["hull_f"] = _float_tally(land.get("hull_f"), t_id, txt, Color("#ffd27a") if bool(land["crit"]) else Color("#ffad3b"), 0)
+			land["hull_f"] = _float_tally(land.get("hull_f"), t_id, txt, Color("#ffd27a") if bool(land["crit"]) else Color("#ffad3b"), 0,
+				not bool(land["crit"]))
 	if k == int(land["break_k"]):
 		_shield_downs(land)
 
 
 # A float that counts: the first hit makes it, later hits rewrite it and keep it up a little longer.
-func _float_tally(f, id, text: String, col: Color, dy: float):
+# quiet (issue 4032, Ryan's pick 2B): a plain running total settles just above the ship and holds still (full contrast,
+# RULEBOOK 9.4); a turning point (Shields down, Critical) still rises.
+func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
 	if f is Dictionary and is_instance_valid((f as Dictionary)["lbl"]) and not ((f as Dictionary)["lbl"] as Node).is_queued_for_deletion():
 		var lbl: Label = f["lbl"]
 		lbl.text = text
 		lbl.add_theme_color_override("font_color", hud.col_of(col))
 		lbl.reset_size()
 		f["end"] = maxf(float(f.get("end", 1.6)), float(f["t"]) + 1.2)
+		if bool(f.get("quiet", false)) and not quiet:
+			f["rise_from"] = f["t"]   # it rises on from where it settled
+		f["quiet"] = quiet
 		return f
 	_float(id, text, col, dy)
-	return floats[-1] if not floats.is_empty() else null
+	if floats.is_empty():
+		return null
+	floats[-1]["quiet"] = quiet
+	return floats[-1]
 
 
 func _shield_text(land: Dictionary) -> String:
@@ -5372,6 +5382,8 @@ func _display_shields_down(id: String) -> void:
 
 
 func _plate_section_down(id: String, key: String) -> void:
+	if gfx != null and gfx.has_method("section_break"):
+		gfx.section_break(id, key)   # issue 4032: the break shows on the 3D ship, on that hull third
 	if not _plate_state.has(id):
 		return
 	var i: int = ShipSections.KEYS.find(key)
@@ -10741,7 +10753,10 @@ func _float_step(dt: float) -> void:
 		var f: Dictionary = floats[i]
 		f.t += dt
 		var lbl: Label = f.lbl
-		var wp: Vector3 = (f.pos as Vector3) + Vector3(0, 4.0 + f.t * 6.0, 0)
+		var quiet := bool(f.get("quiet", false))
+		var r: float = f.t if quiet else float(f.get("rise_from", 0.0))
+		var lift: float = 2.0 * (1.0 - exp(-r * 8.0)) + (f.t - r) * 6.0
+		var wp: Vector3 = (f.pos as Vector3) + Vector3(0, 4.0 + lift, 0)
 		lbl.visible = not cam.is_position_behind(wp)
 		var fp := cam.unproject_position(wp)
 		var pc = hud.plates.get(str(f.get("id", ""))) if f.has("id") else null
