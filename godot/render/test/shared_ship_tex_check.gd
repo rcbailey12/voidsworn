@@ -16,6 +16,7 @@ const CHECK := preload("res://main/export_ship_check.gd")
 const A := "ZZ4043A"
 const B := "ZZ4043B"
 const H := "ZZ4043H"   # a max-detail row with no A4 ship folder
+const S := "station_outpost"   # a directly installed station scene whose source folder is later removed
 
 var fails := 0
 var run := ""
@@ -236,15 +237,55 @@ func _run() -> void:
 	var r: Dictionary = CHECK.check(pooled.path_join("manifest.json"), srcs, pooled)
 	check(r["fails"].is_empty(), "export_ship_check passes the pooled cache: %s %s" % [r["fails"], r["notes"]])
 
-	# 5. a --force rebuild still prunes a superseded gen/hi scene while keeping an un-superseded one
+	# 5. --force rebuilds: mismatched hi paths stay untouched, VS_PRUNE_SUPERSEDED_HI=0 keeps hi & non-ship metadata,
+	#    normal --force prunes superseded hi, and removing a source folder keeps its surviving scene's unique pool texture.
 	blank_scene(pooled.path_join("hi/%s.scn" % A))
+	var field_file := pooled.path_join("asteroids.json")
+	f = FileAccess.open(field_file, FileAccess.WRITE)
+	f.store_string("[]")
+	f.close()
+	m["field"] = field_file
+	m["hi"][A] = {"v": 3, "res": pooled.path_join("hi/%s.scn" % H)}   # mismatched path: must not delete hi/H.scn
+	f = FileAccess.open(pooled.path_join("manifest.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(m))
+	f.close()
+	builder(pooled)
+	m = manifest(pooled)
+	check(FileAccess.file_exists(pooled.path_join("hi/%s.scn" % H)) and m.get("hi", {}).has(A),
+		"a mismatched gen/hi manifest row never deletes another hi scene")
+
 	m["hi"][A] = {"v": 3, "res": pooled.path_join("hi/%s.scn" % A)}
 	f = FileAccess.open(pooled.path_join("manifest.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(m))
 	f.close()
+	builder(pooled, {"VS_PRUNE_SUPERSEDED_HI": "0"}, ["--force"])
+	m = manifest(pooled)
+	check(m.get("hi", {}).has(A) and FileAccess.file_exists(pooled.path_join("hi/%s.scn" % A))
+		and m.get("hi", {}).has(H) and FileAccess.file_exists(pooled.path_join("hi/%s.scn" % H)),
+		"--ships-only --force with VS_PRUNE_SUPERSEDED_HI=0 preserves gen/hi rows and files")
+	check(m.get("complete") == true and int(m.get("version", 0)) == 3 and str(m.get("field", "")) == field_file,
+		"--ships-only --force preserves non-ship manifest metadata")
+
 	builder(pooled, {}, ["--force"])
 	m = manifest(pooled)
 	check(not m.get("hi", {}).has(A) and not FileAccess.file_exists(pooled.path_join("hi/%s.scn" % A)), "a --force rebuild still prunes a superseded gen/hi scene and row")
 	check(m.get("hi", {}).has(H) and FileAccess.file_exists(pooled.path_join("hi/%s.scn" % H)), "a --force rebuild keeps a gen/hi row with no A4 ship")
+
+	# Removed source folder + --force: the surviving .scn on disk keeps its unique pool texture and passes export_ship_check.
+	write_hull(S, pattern(4))
+	builder(pooled)
+	var tex_s: Array = manifest(pooled).get("ships", {}).get(S, {}).get("tex", [])
+	var s_own: Array = tex_s.filter(func(x): return not tex_a.has(x) and not tex_b2.has(x))
+	var s_dir := ProjectSettings.globalize_path(run.path_join("ships").path_join(S))
+	DirAccess.remove_absolute(s_dir.path_join(S + ".glb"))
+	DirAccess.remove_absolute(s_dir)
+	builder(pooled, {}, ["--force"])
+	m = manifest(pooled)
+	check(not m.get("ships", {}).has(S) and FileAccess.file_exists(pooled.path_join("ships/%s.scn" % S)),
+		"removing %s source drops its manifest row while its scene survives on disk" % S)
+	check(s_own.size() == 1 and pool_files(pooled).has(s_own[0]),
+		"a --force rebuild retains the unique pool texture %s for a surviving scene on disk" % [s_own])
+	r = CHECK.check(pooled.path_join("manifest.json"), srcs, pooled)
+	check(r["fails"].is_empty(), "export_ship_check still passes after source removal and --force: %s" % [r["fails"]])
 	print("SHARED SHIP TEX %s (%s)" % ["PASS" if fails == 0 else "FAIL: %d" % fails, ProjectSettings.globalize_path(run)])
 	quit(0 if fails == 0 else 1)

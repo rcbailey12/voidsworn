@@ -17,6 +17,7 @@ extends SceneTree
 # gen/ships first, so it was never drawn. VS_PRUNE_SUPERSEDED_HI=0 keeps them.
 
 const HT := preload("res://render/hull_table.gd")
+const GRAPH := preload("res://main/ship_export_graph.gd")
 # bump when the generated files change shape; tools/pc/play_godot.bat rebuilds when gen\v<N>.txt is missing
 const GEN_VERSION := 3
 
@@ -64,11 +65,19 @@ func _init() -> void:
 		for k in ["hulls", "hi", "rocks", "ships"]:
 			if not manifest.has(k):
 				manifest[k] = {}
-	elif start_manifest_ok and prune_hi:
-		# Even a forced rebuild keeps old hi rows until their A4 replacements succeed so superseded gen/hi scenes are pruned.
-		var old_hi = old.get("hi", {})
+	elif start_manifest_ok:
+		# Even a forced rebuild keeps old hi rows until replacements succeed (or stay when prune_hi is off).
+		var old_hi = old.get("hi")
 		if old_hi is Dictionary:
 			manifest["hi"] = old_hi
+		if ships_only:
+			# --ships-only --force resets only "ships"; keep non-ship manifest sections and completion metadata.
+			for k in ["hulls", "rocks", "sky", "field", "version", "complete"]:
+				if old.has(k):
+					manifest[k] = old[k]
+			for k in ["hulls", "rocks"]:
+				if not (manifest.get(k) is Dictionary):
+					manifest[k] = {}
 	if ships_only:
 		_build_a4_ships()
 		# A sliced install uses next_ship as its resume cursor. It cannot certify a full build.
@@ -510,11 +519,10 @@ func _prune_stale_parts() -> void:
 func _prune_superseded_hi() -> void:
 	if not prune_hi or not (manifest.get("hi") is Dictionary) or manifest["hi"].is_empty() or _prune_blocked("superseded hi"):
 		return
-	var hi_root := gen_root.path_join("hi").simplify_path() + "/"
 	var changed := false
 	for code_var in manifest["hi"].keys():
 		var code := str(code_var)
-		if code.is_empty() or code != code.get_file():
+		if code.is_empty() or code == "." or code == ".." or code != code.get_file():
 			continue
 		var e = manifest["ships"].get(code)
 		if not (e is Dictionary) or int(e.get("v", 0)) != GEN_VERSION or not FileAccess.file_exists(str(e.get("res", ""))) \
@@ -523,7 +531,8 @@ func _prune_superseded_hi() -> void:
 		var row = manifest["hi"][code]
 		var p := str(row.get("res", "")) if row is Dictionary else ""
 		var clean_p := p.simplify_path()
-		if not clean_p.begins_with(hi_root):
+		var expected := gen_root.path_join("hi/%s.scn" % code).simplify_path()
+		if clean_p != expected:
 			continue
 		if FileAccess.file_exists(clean_p) and DirAccess.remove_absolute(ProjectSettings.globalize_path(clean_p)) != OK:
 			print("[assets] kept %s (it could not be removed)" % clean_p)
@@ -535,7 +544,7 @@ func _prune_superseded_hi() -> void:
 		_save_manifest()
 
 
-# Issue 4043: a pool file no ship row names (a repainted map's old key, a hull that left) goes on a clean refresh.
+# Issue 4043: a pool file no ship row or surviving generated resource names goes on a clean refresh.
 func _prune_stale_tex() -> void:
 	var dir := gen_root.path_join("tex")
 	var da := DirAccess.open(dir)
@@ -547,6 +556,14 @@ func _prune_stale_tex() -> void:
 		if e is Dictionary:
 			for f in e.get("tex", []):
 				keep[str(f)] = true
+	var tex_root := dir.simplify_path() + "/"
+	for rp: String in GRAPH.resource_roots(gen_root):
+		if rp.simplify_path().begins_with(tex_root):
+			continue
+		for dep in ResourceLoader.get_dependencies(rp):
+			var dp := GRAPH.dep_path(str(dep)).simplify_path()
+			if dp.begins_with(tex_root):
+				keep[dp.get_file()] = true
 	var removed := 0
 	for f in da.get_files():
 		if f.get_extension() == "res" and not keep.has(f) and DirAccess.remove_absolute(ProjectSettings.globalize_path(dir.path_join(f))) == OK:
