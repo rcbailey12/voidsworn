@@ -10,6 +10,11 @@ extends SceneTree
 # assets/ships: the recipe's stage 7 install runs it, so the game reads a newly installed hull, never the cached old one, and an
 # old hull's damage and wreck entries go with it. --gen DIR and --ships DIR move the cache and the ship folders (the install
 # test, render/test/install_refresh_check.gd, runs in user://).
+# Issue 4043: the A4 ship scenes point at one shared texture pool, gen/tex/<sha256_20>_<n|c>.res, keyed by the exact
+# image the encoder gets, so a map two hulls share is compressed once, packed once and uploaded once. The scenes hold an
+# ExtResource to it instead of inline megabytes. VS_SHARED_SHIP_TEX=0 writes the old inline scenes. A gen/hi max-detail
+# scene whose code has an A4 ship folder is never built and, once that ship's scene is current, removed: ShipView loads
+# gen/ships first, so it was never drawn. VS_PRUNE_SUPERSEDED_HI=0 keeps them.
 
 const HT := preload("res://render/hull_table.gd")
 # bump when the generated files change shape; tools/pc/play_godot.bat rebuilds when gen\v<N>.txt is missing
@@ -28,6 +33,9 @@ var gen_root := "res://gen"
 var ships_base := "res://assets/ships"
 var start_manifest_ok := false   # issue 3081: the run began from a readable manifest (the stale-part prune needs it)
 var import_failures: Array = []   # issue 3081: hulls or parts this run could not import (any one stops the prune)
+var shared_tex := OS.get_environment("VS_SHARED_SHIP_TEX") != "0"   # issue 4043: A4 ship maps in gen/tex
+var prune_hi := OS.get_environment("VS_PRUNE_SUPERSEDED_HI") != "0"   # issue 4043: gen/hi scenes gen/ships replaces
+var tex_fresh := {}   # pool files this run wrote: a --force run rewrites each one once, then shares it
 
 
 func _init() -> void:
@@ -173,11 +181,16 @@ func _tex(path: String, normal := false, srgb := true) -> Texture2D:
 	return _compress(img, normal, srgb)
 
 
-func _compress(img: Image, normal := false, _srgb := true) -> Texture2D:
+# The exact uncompressed image the encoder reads. The pool hashes this, so one key always means one compressed result.
+static func _canonical(img: Image) -> void:
 	if img.is_compressed():
 		img.decompress()
 	if img.get_format() != Image.FORMAT_RGBA8 and img.get_format() != Image.FORMAT_RGB8:
 		img.convert(Image.FORMAT_RGBA8 if img.detect_alpha() != Image.ALPHA_NONE else Image.FORMAT_RGB8)
+
+
+func _compress(img: Image, normal := false, _srgb := true) -> Texture2D:
+	_canonical(img)
 	img.generate_mipmaps()
 	# the ship texture rule (godot/assets/ships/README.md, A4): BC7 high quality for colour, ORM and emissive; BC5 for
 	# normal maps (RGTC from the normal source); mipmaps on; nothing HDR. Falls back to S3TC where BC7 is unavailable.
@@ -314,6 +327,9 @@ func idx_tris(d: Dictionary) -> int:
 
 func _build_hi(code: String) -> void:
 	var out := gen_root.path_join("hi/%s.scn" % code)
+	if prune_hi and FileAccess.file_exists(ships_base.path_join(code).path_join(code + ".glb")):
+		print("[assets] max-detail %s skipped: the A4 ship %s replaces it" % [code, code])
+		return
 	if _current(manifest["hi"], code, out):
 		return
 	var files: Array = HT.HI_FILES[code]
@@ -360,7 +376,7 @@ func _build_hi(code: String) -> void:
 func _build_a4_ships() -> void:
 	if not manifest.has("ships"):
 		manifest["ships"] = {}
-	for d in ["ships", "damage", "wreck"]:
+	for d in ["ships", "damage", "wreck"] + (["tex"] if shared_tex else []):
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root.path_join(d)))
 	var base := ships_base
 	var da := DirAccess.open(base)
@@ -395,27 +411,55 @@ func _build_a4_ships() -> void:
 				var required := FileAccess.file_exists(base.path_join(code).path_join(code + "_" + part + ".glb"))
 				if required and (not me.has(part) or not FileAccess.file_exists(str(me[part]))):
 					me["v"] = 0
+			# Issue 4043: switching the pool on or off, or a lost pool file, rebuilds the hull.
+			if int(me.get("tex_pool", 0)) != (1 if shared_tex else 0):
+				me["v"] = 0
+			elif shared_tex:
+				for f in me.get("tex", []):
+					if not FileAccess.file_exists(gen_root.path_join("tex").path_join(str(f))):
+						me["v"] = 0
 		if _cached(manifest["ships"], code, out):
 			continue
-		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp}
-		if not _glb_to_scene(src, out, code):
+		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0}
+		var used: Variant = {} if shared_tex else null   # the pool files this hull's three scenes name
+		if not _glb_to_scene(src, out, code, used):
 			import_failures.append(code)
 		else:
 			for extra in [["_damage", gen_root.path_join("damage/%s_damage.scn")], ["_wreck", gen_root.path_join("wreck/%s_wreck.scn")]]:
 				var sp := base.path_join(code).path_join(code + extra[0] + ".glb")
 				if not FileAccess.file_exists(sp):
 					continue
-				if _glb_to_scene(sp, extra[1] % code, code + extra[0]):
+				if _glb_to_scene(sp, extra[1] % code, code + extra[0], used):
 					e[extra[0].substr(1)] = extra[1] % code
 				else:
 					import_failures.append(code + extra[0])
 					e["v"] = 0   # Retry this hull even if the source stamp is unchanged.
+			if used is Dictionary:
+				var names: Array = (used as Dictionary).keys()
+				names.sort()
+				e["tex"] = names
 			manifest["ships"][code] = e
 			_save_manifest()
 			print("[assets] A4 ship %s%s" % [code, " (+ breach parts)" if e.has("damage") else ""])
 	manifest.erase("next_ship")
 	_prune_stale_parts()
+	_prune_superseded_hi()
+	_prune_stale_tex()
 	_check_a4_ships()
+
+
+# The prunes run only on a refresh that proves its manifest describes everything (issue 3081, issue 4043).
+func _prune_blocked(what: String) -> bool:
+	if not start_manifest_ok:
+		print("[assets] %s prune skipped: the run began without a readable manifest" % what)
+		return true
+	if not import_failures.is_empty():
+		print("[assets] %s prune skipped: imports failed this run: %s" % [what, ", ".join(PackedStringArray(import_failures))])
+		return true
+	if out_of_time or manifest.has("next_ship"):
+		print("[assets] %s prune skipped: the ship scan is unfinished" % what)
+		return true
+	return false
 
 
 # Issue 3081: a hull re-exported without breach parts or wreck chunks loses its manifest's damage and wreck rows, but the
@@ -425,11 +469,7 @@ func _build_a4_ships() -> void:
 # tried, the hull has a current row (this generator, this source stamp) that names no such part, and the hull's folder
 # holds no such part glb. Anything else keeps the file and prints why.
 func _prune_stale_parts() -> void:
-	if not start_manifest_ok:
-		print("[assets] stale part prune skipped: the run began without a readable manifest")
-		return
-	if not import_failures.is_empty():
-		print("[assets] stale part prune skipped: imports failed this run: %s" % ", ".join(PackedStringArray(import_failures)))
+	if _prune_blocked("stale part"):
 		return
 	for d in ["damage", "wreck"]:
 		var dir := gen_root.path_join(d)
@@ -456,6 +496,50 @@ func _prune_stale_parts() -> void:
 				print("[assets] kept %s (%s)" % [p, why])
 			elif DirAccess.remove_absolute(ProjectSettings.globalize_path(p)) == OK:
 				print("[assets] removed stale %s scene %s (%s has a current row with no %s part)" % [d, p, code, d])
+
+
+# Issue 4043: a gen/hi max-detail scene goes once its code's A4 ship scene is current (this generator, this source stamp,
+# the file there), because ShipView loads gen/ships first. A hi row with no current A4 ship stays.
+func _prune_superseded_hi() -> void:
+	if not prune_hi or not (manifest.get("hi") is Dictionary) or manifest["hi"].is_empty() or _prune_blocked("superseded hi"):
+		return
+	var hi_root := gen_root.path_join("hi") + "/"
+	var changed := false
+	for code in manifest["hi"].keys():
+		var e = manifest["ships"].get(code)
+		if not (e is Dictionary) or int(e.get("v", 0)) != GEN_VERSION or not FileAccess.file_exists(str(e.get("res", ""))) \
+				or str(e.get("src", "")) != source_stamp(ships_base, code):
+			continue
+		var row = manifest["hi"][code]
+		var p := str(row.get("res", "")) if row is Dictionary else ""
+		if p.begins_with(hi_root) and FileAccess.file_exists(p) and DirAccess.remove_absolute(ProjectSettings.globalize_path(p)) != OK:
+			print("[assets] kept %s (it could not be removed)" % p)
+			continue
+		manifest["hi"].erase(code)
+		changed = true
+		print("[assets] removed superseded max-detail scene %s (the A4 ship %s is current)" % [p, code])
+	if changed:
+		_save_manifest()
+
+
+# Issue 4043: a pool file no ship row names (a repainted map's old key, a hull that left) goes on a clean refresh.
+func _prune_stale_tex() -> void:
+	var dir := gen_root.path_join("tex")
+	var da := DirAccess.open(dir)
+	if da == null or _prune_blocked("stale texture"):
+		return
+	var keep := {}
+	for code in manifest["ships"]:
+		var e = manifest["ships"][code]
+		if e is Dictionary:
+			for f in e.get("tex", []):
+				keep[str(f)] = true
+	var removed := 0
+	for f in da.get_files():
+		if f.get_extension() == "res" and not keep.has(f) and DirAccess.remove_absolute(ProjectSettings.globalize_path(dir.path_join(f))) == OK:
+			removed += 1
+	if removed > 0:
+		print("[assets] removed %d stale pool textures from %s" % [removed, dir])
 
 
 # Shared by the builder and the install readback. The new stamp format also refreshes older ship scenes once.
@@ -529,7 +613,8 @@ func _check_a4_ships() -> void:
 	print("[assets] check: %d A4 ships in the manifest" % n)
 
 
-func _glb_to_scene(path: String, out: String, name: String) -> bool:
+# used: null writes the maps inline; a Dictionary puts them in the gen/tex pool and gathers the pool file names.
+func _glb_to_scene(path: String, out: String, name: String, used: Variant = null) -> bool:
 	var doc := GLTFDocument.new()
 	var st := GLTFState.new()
 	st.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
@@ -537,9 +622,10 @@ func _glb_to_scene(path: String, out: String, name: String) -> bool:
 		push_warning("glTF not loaded: " + path)
 		return false
 	var compressed := {}
+	var mine: Variant = {} if used is Dictionary else null
 	for m in st.get_materials():
 		if m is BaseMaterial3D:
-			_compress_material(m as BaseMaterial3D, compressed)
+			_compress_material(m as BaseMaterial3D, compressed, mine)
 	for mesh in st.get_meshes():
 		# Generate before glTF turns the shared ImporterMeshes into runtime ArrayMeshes.
 		mesh.get_mesh().generate_lods(60.0, 25.0, [])
@@ -550,6 +636,14 @@ func _glb_to_scene(path: String, out: String, name: String) -> bool:
 	ps.pack(scene)
 	var ok := ResourceSaver.save(ps, out, ResourceSaver.FLAG_COMPRESS) == OK
 	scene.free()
+	if ok and mine is Dictionary:
+		# The scene must name each pool file as an external resource, never carry a copy.
+		var deps := "\n".join(ResourceLoader.get_dependencies(out)) + "\n"
+		for f in mine:
+			if not ("/%s\n" % f) in deps:
+				push_warning("%s does not reference its pool texture %s" % [out, f])
+				ok = false
+			used[f] = true
 	return ok
 
 
@@ -590,18 +684,60 @@ class ShipSourceImages extends GLTFDocumentExtension:
 		return OK
 
 
-func _compress_material(bm: BaseMaterial3D, compressed: Dictionary) -> void:
+# used_tex: null compresses inline (the gen/hi scenes, VS_SHARED_SHIP_TEX=0); a Dictionary takes each map from the gen/tex
+# pool and records the pool file names in it.
+func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Variant = null) -> void:
+	var pool := gen_root.path_join("tex") + "/"
 	for prop in ["albedo_texture", "normal_texture", "orm_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]:
 		var t = bm.get(prop)
 		if t is Texture2D and not (t is CompressedTexture2D):
+			if (t as Texture2D).resource_path.begins_with(pool):
+				if used_tex is Dictionary:
+					used_tex[(t as Texture2D).resource_path.get_file()] = true
+				continue   # already a pool texture: never compress it twice
 			var normal: bool = prop == "normal_texture"
 			var key := [t.get_instance_id(), normal]
 			if not compressed.has(key):
 				var img: Image = (t as Texture2D).get_image()
 				if img == null or img.is_empty():
 					continue
-				compressed[key] = _compress(img, normal)
-			bm.set(prop, compressed[key])
+				compressed[key] = _pooled(img, normal) if used_tex is Dictionary else _compress(img, normal)
+			var done: Texture2D = compressed[key]
+			if used_tex is Dictionary and done.resource_path.begins_with(pool):
+				used_tex[done.resource_path.get_file()] = true
+			bm.set(prop, done)
+
+
+# Issue 4043: one pool file per distinct encoder input. A hit skips the mipmaps and the BC7 or BC5 encode; a miss runs the
+# same _compress(), saves through a temporary file and loads the result back, so its resource_path makes PackedScene
+# write an ExtResource. If the pool cannot be written, the map stays inline (same pixels, no sharing).
+func _pooled(img: Image, normal: bool) -> Texture2D:
+	_canonical(img)
+	var hc := HashingContext.new()
+	hc.start(HashingContext.HASH_SHA256)
+	hc.update(("%d|%d|%d|%d|%d|" % [img.get_width(), img.get_height(), img.get_format(), int(img.has_mipmaps()), int(normal)]).to_utf8_buffer())
+	hc.update(img.get_data())
+	var key_file := "%s_%s.res" % [hc.finish().hex_encode().left(20), "n" if normal else "c"]
+	var dir := gen_root.path_join("tex")
+	var tex_path := dir.path_join(key_file)
+	if FileAccess.file_exists(tex_path) and (not force or tex_fresh.has(key_file)):
+		var hit = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE)
+		if hit is Texture2D:
+			return hit
+	var tex := _compress(img, normal)
+	var tmp := dir.path_join("tmp_%d_%s" % [OS.get_process_id(), key_file])
+	var saved := ResourceSaver.save(tex, tmp, ResourceSaver.FLAG_COMPRESS) == OK
+	if saved:
+		if FileAccess.file_exists(tex_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(tex_path))
+		saved = DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(tex_path)) == OK
+	var shared = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE) if saved else null
+	if not (shared is Texture2D):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		push_warning("pool texture not written, kept inline: " + tex_path)
+		return tex
+	tex_fresh[key_file] = true
+	return shared
 
 
 func _own(n: Node, owner_node: Node) -> void:
