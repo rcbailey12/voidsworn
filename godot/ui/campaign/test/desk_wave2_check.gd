@@ -109,6 +109,7 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 		and d.custom_minimum_size == Vector2(T3.px(want.x, k), T3.px(want.y, k)) and absf(d.size.y - d.custom_minimum_size.y) <= 1.0
 		and d.tooltip_text.contains(str(Diagram.MOVES[fac])) and d.mouse_filter == Control.MOUSE_FILTER_PASS
 		and not d._shapes.is_empty(), tag + " the faction diagram: its recess, constant size, this faction, its hover")
+	check(d != null and is_equal_approx(float(d.get_meta("draw_k", 1.0)), 1.5), tag + " issue 4030: the diagram's marks draw 1.5x inside the same box")
 	check(d != null and d.beat == 1.0 and not d.is_processing(), tag + " Reduce Motion: the diagram is its still pose")
 	var name_l: Label = page.find_child("FactionName", true, false)
 	check(well != null and name_l != null and well.get_global_rect().position.x >= name_l.get_global_rect().end.x - 1.0
@@ -422,6 +423,16 @@ func run() -> void:
 	check(pod != null and pod.get_script() == Podium and fleet.find_children("Ship*", "TextureRect", true, false).size() == C.ADMIRALS[C.picked_admiral]["start"].size()
 		and fleet.get_global_rect().grow(1).encloses(cell.get_global_rect()) and scroll_over() <= 1.0, "live: the podium at the head of the line, every silhouette kept, still no scroll")
 	check(pod != null and root.find_children("*", "SubViewport", true, false).size() == vp0 + 1, "one SubViewport for the desk's flagship")
+	# issue 4030: the thumbnail's Hollow Sun is calmed (disc and lensed arcs at DESK_SUN_K), its core still black
+	var stars: Array = pod.find_children("DeadStar", "", true, false) if pod != null else []
+	var loud_sun := []
+	for star in stars:
+		for n in star.find_children("*", "MeshInstance3D", true, false):
+			var m = (n as MeshInstance3D).material_override
+			if m is ShaderMaterial and m.get_shader_parameter("gain") is float and float(m.get_shader_parameter("gain")) > 0.62 * ui.DESK_SUN_K + 0.001: loud_sun.append(str(n.name))
+			if m is StandardMaterial3D and (m as StandardMaterial3D).albedo_color != Color.BLACK: loud_sun.append("core " + str(n.name))
+	check(not stars.is_empty() and stars.all(func(st): return is_equal_approx(float(st.get_meta("desk_calmed", 0.0)), ui.DESK_SUN_K)) and loud_sun.is_empty(),
+		"the thumbnail's Hollow Sun is calmed to %.1f, core black (%d stars, loud: %s)" % [ui.DESK_SUN_K, stars.size(), str(loud_sun)])
 	ui._dirty = true; await frames(4)
 	check(is_instance_valid(pod) and ui.page_box.find_child("DeskPodium", true, false) == pod, "a redraw with the same flagship keeps the same podium")
 	C.act("pickFaction", "corsair"); await frames(6)

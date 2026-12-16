@@ -9,13 +9,15 @@ extends Control
 #   the still pose at once and never runs a frame. Nothing is laid out or allocated per frame at rest: processing stops
 #   when the beat ends. The size is constant per layout (SIZE, SIZE_COMPACT), so the desk never moves.
 #   The hover names the move and explains it in plain words.
+#   Issue 4030: every mark draws DRAW_K larger inside the same box (the box and the desk's layout do not change).
 const T3 := preload("res://ui/theme/t3_kit.gd")
 
 const BEAT_TIME := 0.9           # seconds for the one beat
 const SIZE := Vector2(232, 86)   # design px of the drawing area at the desk's normal layout
 const SIZE_COMPACT := Vector2(200, 72)
-const PIP := 15.0                # design px of a hull wedge
-const INSET := Vector2(10, 9)    # design px kept clear inside the drawing area
+const PIP := 15.0                # design px of a hull wedge, before DRAW_K
+const DRAW_K := 1.5              # issue 4030: hulls, lines, the foe and shields read 1.5x larger in the same box
+const INSET := Vector2(14, 13)   # design px kept clear inside the drawing area (room for the larger flank hulls)
 
 const MOVES := {
 	"voidsworn": "Lance convergence",
@@ -58,6 +60,7 @@ func setup(faction: String, scale_k: float, compact: bool, move_col: Color, rm: 
 	set_meta("faction", fac)
 	set_meta("move", str(MOVES.get(fac, "")))
 	set_meta("shape_sig", shape_sig())
+	set_meta("draw_k", DRAW_K)
 	set_process(false)
 	if not mouse_entered.is_connected(play_beat):
 		mouse_entered.connect(play_beat)
@@ -155,13 +158,13 @@ static func _scene(f: String) -> Array:
 			]
 		"hegemony":
 			return [
-				{kind = "vec", a = Vector2(0.24, 0.2), b = Vector2(0.24, 0.8), col = "edge", dashed = true, head = false, at = 0.0, to = 0.3},
-				{kind = "pip", c = Vector2(0.24, 0.2), dir = Vector2.RIGHT, col = "own"},
+				{kind = "vec", a = Vector2(0.24, 0.22), b = Vector2(0.24, 0.78), col = "edge", dashed = true, head = false, at = 0.0, to = 0.3},
+				{kind = "pip", c = Vector2(0.24, 0.22), dir = Vector2.RIGHT, col = "own"},
 				{kind = "pip", c = Vector2(0.24, 0.5), dir = Vector2.RIGHT, col = "own", s = 1.25},
-				{kind = "pip", c = Vector2(0.24, 0.8), dir = Vector2.RIGHT, col = "own"},
-				{kind = "shield", c = Vector2(0.24, 0.2), at = 0.15},
+				{kind = "pip", c = Vector2(0.24, 0.78), dir = Vector2.RIGHT, col = "own"},
+				{kind = "shield", c = Vector2(0.24, 0.22), at = 0.15},
 				{kind = "shield", c = Vector2(0.24, 0.5), at = 0.15},
-				{kind = "shield", c = Vector2(0.24, 0.8), at = 0.15},
+				{kind = "shield", c = Vector2(0.24, 0.78), at = 0.15},
 				{kind = "foe", c = Vector2(0.88, 0.5)},
 				{kind = "vec", a = Vector2(0.42, 0.24), b = Vector2(0.83, 0.46), col = "fire", at = 0.4, to = 1.0},
 				{kind = "vec", a = Vector2(0.42, 0.5), b = Vector2(0.83, 0.5), col = "fire", at = 0.4, to = 1.0},
@@ -203,7 +206,8 @@ static func _bez(a: Vector2, b: Vector2, bow: float, t: float) -> Vector2:
 func _draw() -> void:
 	if size.x < 4.0 or size.y < 4.0:
 		return
-	var pip := PIP * k
+	var dk := k * DRAW_K   # the marks' scale; the box itself stays at k
+	var pip := PIP * dk
 	for s: Dictionary in _shapes:
 		var at := float(s.get("at", 0.0))
 		var to := float(s.get("to", at))
@@ -212,26 +216,27 @@ func _draw() -> void:
 			continue
 		match str(s.kind):
 			"vec":
-				T3.draw_vector(self, _at(s.a), _at(s.b), _col(str(s.col)), k, float(s.get("bow", 0.0)), reach,
+				T3.draw_vector(self, _at(s.a), _at(s.b), _col(str(s.col)), dk, float(s.get("bow", 0.0)), reach,
 					bool(s.get("dashed", false)), bool(s.get("head", true)))
 			"pip":
-				T3.draw_hull_pip(self, _at(s.c), s.dir, PIP * float(s.get("s", 1.0)), _col(str(s.col)), k)
+				T3.draw_hull_pip(self, _at(s.c), s.dir, PIP * float(s.get("s", 1.0)), _col(str(s.col)), dk)
 			"ghost":
-				T3.draw_hull_pip(self, _at(s.c), s.dir, PIP, _col(str(s.col)), k, true)
+				T3.draw_hull_pip(self, _at(s.c), s.dir, PIP, _col(str(s.col)), dk, true)
 			"ride":
 				var a := _at(s.a)
 				var b := _at(s.b)
 				var bow := float(s.get("bow", 0.0))
 				var p := _bez(a, b, bow, reach)
 				var ahead := _bez(a, b, bow, minf(1.0, reach + 0.02)) - _bez(a, b, bow, maxf(0.0, reach - 0.02))
-				T3.draw_hull_pip(self, p, ahead, PIP * float(s.get("s", 1.0)), _col(str(s.col)), k)
+				T3.draw_hull_pip(self, p, ahead, PIP * float(s.get("s", 1.0)), _col(str(s.col)), dk)
 			"foe":
-				T3.draw_diamond(self, _at(s.c), pip * 0.55, _col("foe"), k, false)
+				T3.draw_diamond(self, _at(s.c), pip * 0.55, _col("foe"), dk, false)
 			"wreck":
-				T3.draw_mark(self, _at(s.c), T3.MARK_STOP, k, null, PIP)
+				T3.draw_mark(self, _at(s.c), T3.MARK_STOP, dk, null, PIP)
 			"shield":
-				T3.draw_shield_arc(self, _at(s.c), pip * 1.55, 0.0, deg_to_rad(110.0), _col("shield"), k)
+				T3.draw_shield_arc(self, _at(s.c), pip * 1.2,   # issue 4030: at DRAW_K the old 1.55 crossed the box edge
+					0.0, deg_to_rad(110.0), _col("shield"), dk)
 			"brackets":
 				var c := _at(s.c)
 				var half := (size - INSET * k * 2.0) * Vector2(s.r) * 0.5
-				T3.draw_brackets(self, Rect2(c - half, half * 2.0), _col(str(s.col)), k, 8.0)
+				T3.draw_brackets(self, Rect2(c - half, half * 2.0), _col(str(s.col)), dk, 8.0)

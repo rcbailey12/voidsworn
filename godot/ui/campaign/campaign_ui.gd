@@ -1464,7 +1464,26 @@ func _desk_flagship(cell: Control, hid: String) -> void:
 		cell.add_child(_desk_podium)
 		_desk_podium.setup(C, {"tpl": hid, "uid": "desk_preview", "name": str(C.HULLS[hid]["n"])}, accent, _reduce_motion())
 		_desk_podium.set_meta("podium_key", key)
+		# the podium builds on ready (off-tree pages); this runs after its own build, which was connected first
+		if _desk_podium.is_node_ready(): _calm_desk_sun(_desk_podium)
+		else: _desk_podium.ready.connect(_calm_desk_sun.bind(_desk_podium), CONNECT_ONE_SHOT)
 	_desk_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+# Issue 4030: in the desk's small thumbnail the podium's Hollow Sun sat right behind the hull and outshone it. Only this
+# thumbnail's own copy is calmed (its disc, lensed arcs and warm light); the core stays black and the big podium is unchanged.
+const DESK_SUN_K := 0.4
+func _calm_desk_sun(pod: Control) -> void:
+	if not is_instance_valid(pod): return
+	for star in pod.find_children("DeadStar", "", true, false):
+		for n in star.find_children("*", "", true, false):
+			if n is MeshInstance3D and n.material_override is ShaderMaterial:
+				var m: ShaderMaterial = n.material_override
+				for pn in ["gain", "arc_gain", "photon"]:
+					var v = m.get_shader_parameter(pn)
+					if v is float: m.set_shader_parameter(pn, v * DESK_SUN_K)
+			elif n is OmniLight3D:
+				(n as OmniLight3D).light_energy *= DESK_SUN_K
+		star.set_meta("desk_calmed", DESK_SUN_K)
 
 func _run_opts_summary() -> String:
 	var bits = []
