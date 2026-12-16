@@ -36,6 +36,10 @@ const STAT_NAMES := {
 	"mark": "Mark", "refit_count": "Fitted refits", "command_points": "Command points",
 	"volley": "Volley", "reach": "Reach",
 }
+# Issue 4030 R2: compact labels for the 2-line PreviewTags slot so long names never ellipsize; full STAT_NAMES stay in hover.
+const TAG_NAMES := {
+	"shield_regen": "SH regen", "hull_regen": "Hull regen", "crit": "Crit", "weapon_damage_multiplier": "Weapon dmg",
+}
 const WEAPON_NAMES := {"damage": "Damage", "shots": "Shots", "range": "Range", "optimal_range": "Optimal range", "reload": "Reload"}
 # Issue 4030: preview rows a stat chip, a compare track, the strip or the bench already shows; only the rest become tags.
 const SHOWN_ELSEWHERE := ["hull", "max_hull", "shield_pool", "volley", "speed", "armor", "turns", "command_points", "mark",
@@ -1379,7 +1383,11 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 	for row: Dictionary in changes:
 		full.append(_stat_name(row, plan) + " " + _change_text(row))
 		if not (str(row["stat_key"]) in SHOWN_ELSEWHERE):
-			tags.append("%s %s%s" % [_stat_name(row, plan), "+" if float(row["delta"]) > 0.0 else "", _fmt(row["stat_key"], row["delta"])])
+			var sk := str(row["stat_key"])
+			var tag_lbl := str(TAG_NAMES.get(sk, _stat_name(row, plan)))
+			var delta_val := float(row["delta"])
+			var sign_s := "+" if delta_val > 0.0 else "\u2212"
+			tags.append("%s %s%s" % [tag_lbl, sign_s, _fmt(sk, absf(delta_val))])
 	if tags.size() > MAX_TAGS:
 		var extra := tags.size() - (MAX_TAGS - 1)
 		tags = tags.slice(0, MAX_TAGS - 1)

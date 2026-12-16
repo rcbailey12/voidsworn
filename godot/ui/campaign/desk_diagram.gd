@@ -156,7 +156,8 @@ static func _scene(f: String) -> Array:
 				{kind = "ghost", c = Vector2(0.5, 0.5), dir = Vector2.RIGHT, at = 0.45},
 				{kind = "fire", a = Vector2(0.58, 0.5), b = Vector2(0.8, 0.5), at = 0.0, to = 0.4},
 				{kind = "vec", a = Vector2(0.45, 0.6), b = Vector2(0.2, 0.78), col = "move", bow = 0.3, at = 0.45, to = 1.0},
-				{kind = "ride", a = Vector2(0.5, 0.5), b = Vector2(0.16, 0.8), col = "own", bow = 0.3, at = 0.45, to = 1.0, end_dir = Vector2.RIGHT},
+				{kind = "ride", a = Vector2(0.5, 0.5), b = Vector2(0.16, 0.8), col = "own", bow = 0.3, at = 0.45, to = 1.0,
+					hold_start = true, start_dir = Vector2.RIGHT, end_dir = Vector2.RIGHT},
 				foe,
 				{kind = "hit", c = Vector2(0.8, 0.5), at = 0.4},
 				{kind = "shield", c = Vector2(0.16, 0.8), at = 0.95},
@@ -254,7 +255,8 @@ func _draw() -> void:
 		var at := float(s.get("at", 0.0))
 		var to := float(s.get("to", at))
 		var reach := 1.0 if beat >= 1.0 else (clampf((beat - at) / maxf(0.001, to - at), 0.0, 1.0) if to > at else (1.0 if beat >= at else 0.0))
-		if reach <= 0.0:
+		var hold_start := bool(s.get("hold_start", false))
+		if reach <= 0.0 and not hold_start:
 			continue
 		match str(s.kind):
 			"vec":
@@ -270,10 +272,14 @@ func _draw() -> void:
 				var a := _at(s.a)
 				var b := _at(s.b)
 				var bow := float(s.get("bow", 0.0))
-				var p := _bez(a, b, bow, reach)
-				var ahead := _bez(a, b, bow, minf(1.0, reach + 0.02)) - _bez(a, b, bow, maxf(0.0, reach - 0.02))
-				if s.has("end_dir"):   # a glide ends facing the fight again
-					ahead = ahead.normalized().slerp(Vector2(s.end_dir), clampf((reach - 0.7) / 0.3, 0.0, 1.0))
+				var p := a if reach <= 0.0 else _bez(a, b, bow, reach)
+				var ahead: Vector2
+				if reach <= 0.0 and s.has("start_dir"):
+					ahead = Vector2(s.start_dir)
+				else:
+					ahead = _bez(a, b, bow, minf(1.0, reach + 0.02)) - _bez(a, b, bow, maxf(0.0, reach - 0.02))
+					if s.has("end_dir"):   # a glide ends facing the fight again
+						ahead = ahead.normalized().slerp(Vector2(s.end_dir), clampf((reach - 0.7) / 0.3, 0.0, 1.0))
 				_draw_own_hull(p, ahead, float(s.get("s", 1.0)), _col(str(s.col)), dk, false)
 			"foe":   # the enemy: solid steel warship facing you, a little larger than a line ship (no Hunter diamond)
 				T3.draw_hull_pip(self, _at(s.c), Vector2.LEFT, PIP * 1.35, _col("foe"), dk)
