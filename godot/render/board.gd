@@ -362,13 +362,13 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 				_terrain_keep.erase(p)
 				_terrain_keep[p] = kept
 				continue   # loaded by an earlier battle this session: load() is a cache hit
-			if ResourceLoader.load_threaded_request(p) == OK:
+			if ResourceLoader.load_threaded_request(p, "", true) == OK:
 				_terrain_loads.append(p)
 		t = _step("terrain_request", t)
 		# the cover stays up and frames keep drawing while this waits, so the wait is long; only a load that never ends
 		# (60 s) goes on without it, logged, and then _terrain() loads that file itself
 		var w0 := Time.get_ticks_msec()
-		while Time.get_ticks_msec() - w0 < TERRAIN_WAIT_MS:
+		while not _terrain_loads.is_empty() and Time.get_ticks_msec() - w0 < TERRAIN_WAIT_MS:
 			await get_tree().process_frame
 			if _parked():
 				return   # _exit_tree handed the loads on
@@ -519,10 +519,14 @@ func _exit_tree() -> void:
 
 # every file _terrain may load for this view: the rock set, the hulks' painted hulls and the station
 func _terrain_files() -> Array:
-	var out := []
 	var man = JSON.parse_string(FileAccess.get_file_as_string("res://gen/manifest.json")) if FileAccess.file_exists("res://gen/manifest.json") else null
 	if not (man is Dictionary):
-		return out
+		return []
+	return _terrain_files_from(man)
+
+
+func _terrain_files_from(man: Dictionary) -> Array:
+	var out := []
 	var T: Dictionary = VW.get("terrain", {})
 	var kinds := {}
 	for k in T:
@@ -531,15 +535,24 @@ func _terrain_files() -> Array:
 	var biome = WI.get("biome")
 	if biome is Dictionary and HT.ROCK_SET.has(biome.get("rock", "")):
 		set_name = HT.ROCK_SET[biome["rock"]]
-	if man.has("rocks"):
+	if not props_world and man.has("rocks"):
 		for code in man["rocks"]:
 			if man["rocks"][code]["set"] == set_name:
 				out.append(str(man["rocks"][code]["res"]))
 	var ships: Dictionary = man.get("ships", {}) if man.get("ships") is Dictionary else {}
 	if kinds.has("hulk"):
-		for code in ["H8_23", "V15_37", "C14s_23", "D20_23"]:
-			if ships.has(code):
-				out.append(str(ships[code]["res"]))
+		# World rocks and scraps consume no terrain draws. With one hulk
+		# we can preview the first draw without loading seven unused ships.
+		# Otherwise fallback shapes can change how many draws follow, so
+		# cover pick_hulk's full pool, including factions outside the roster.
+		var pools := [A4P.OLD_HULKS] if A4P.old_path() else A4P.HULKS.values()
+		if props_world and T.values().count("hulk") == 1:
+			var preview := _terrain_rng()
+			pools = [[A4P.pick_hulk(preview.randi(), _battle_factions())]]
+		for pool in pools:
+			for code in pool:
+				if ships.has(code):
+					out.append(str(ships[code]["res"]))
 	# issue 2459 (Neon on PR 2462): the one derelict of each multi-hex hulk hole, the same code blocker_visuals draws
 	var m0 = VW.get("map", {})
 	if m0 is Dictionary and m0.get("holes", []) is Array:
@@ -1179,11 +1192,16 @@ func _rock_lib() -> Array:
 	return out
 
 
-func _terrain(warm_station := false, wreck_cells := {}) -> void:
-	base_fill.clear()
-	rock_meshes = _rock_lib()
+func _terrain_rng() -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(WI.get("seed", 1)) if WI.get("seed") != null else 1
+	return rng
+
+
+func _terrain(warm_station := false, wreck_cells := {}) -> void:
+	base_fill.clear()
+	rock_meshes = [] if props_world else _rock_lib()
+	var rng := _terrain_rng()
 	var T: Dictionary = VW.get("terrain", {})
 	# Astra on PR 2462: a blocked hole's own renderer (world/blocker_visuals.gd) owns its hexes, so a terrain hulk, rock or
 	# debris roll that lands inside a hole draws nothing here (two hulks drew in one hole on a colossus graveyard)

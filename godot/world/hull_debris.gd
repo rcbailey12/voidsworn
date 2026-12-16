@@ -2,9 +2,9 @@ extends RefCounted
 # Cut actual loaded battle hull arrays. Preserve source UVs, paint and PBR
 # materials, seal every torn edge with the same caps used by death wrecks.
 const DEATH := preload("res://fx/fx_death.gd")
+const SHIP := preload("res://fx/fx_ship.gd")
 const CACHE := DEATH.CUT_CACHE
-# The shared cache fingerprints the death cutter. Bump this version when this
-# script changes its seed layout, surface slots or piece selection.
+# The shared cache fingerprints this script and the death cutter.
 const ROUTE := "hull_debris_v4"
 const LIMIT := 6
 static var _cache := {}   # not GPU: geometry only, including integer source slots in place of materials
@@ -39,30 +39,12 @@ static func _mesh_pose(ship: Node3D, mi: MeshInstance3D, inv: Variant) -> Transf
 
 
 static func gather(ships: Array) -> Array:
-	var sources: Array = []
-	var seen := {}
-	var fitted := DEATH.DEATH_VFX.lossless_perf2()
-	for ship in ships:
-		if not is_instance_valid(ship): continue
-		var faction := str(ship.get("fac"))
-		if seen.has(faction): continue
-		var surfaces: Array = []
-		var inv: Variant = null if fitted else ship.global_transform.affine_inverse()
-		for node in ship.get("meshes"):
-			var mi := node as MeshInstance3D
-			if mi == null or mi.mesh == null: continue
-			for i in mi.mesh.get_surface_count():
-				if mi.mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES: continue
-				surfaces.append({"arrays": mi.mesh.surface_get_arrays(i), "xf": _mesh_pose(ship, mi, inv),
-					"mat": mi.get_active_material(i), "fmt": mi.mesh.surface_get_format(i)})
-		if surfaces.is_empty(): continue
-		seen[faction] = true
-		sources.append({"faction": faction, "surfs": surfaces, "placeholder": ship.get("hull_source") == ""})
-	return sources
+	# Without a checkpoint the common reader cannot suspend.
+	return gather_sliced.call(ships, Callable())
 
 
 # Issue 2466: spread the renderer surface readbacks across frames during a sliced battle load.
-static func gather_sliced(ships: Array, checkpoint: Callable, budget_us := 12000) -> Array:
+static func gather_sliced(ships: Array, checkpoint: Callable, budget_us := 12000, fx = null) -> Array:
 	var sources: Array = []
 	var seen := {}
 	var fitted := DEATH.DEATH_VFX.lossless_perf2()
@@ -71,7 +53,9 @@ static func gather_sliced(ships: Array, checkpoint: Callable, budget_us := 12000
 		if not is_instance_valid(ship): continue
 		var faction := str(ship.get("fac"))
 		if seen.has(faction): continue
+		var reader := SHIP.surface_reader(fx if fx != null else ship.get("fx_clock"), ship)
 		var surfaces: Array = []
+		var slots := []
 		var inv: Variant = null if fitted else ship.global_transform.affine_inverse()
 		for node in ship.get("meshes"):
 			var mi := node as MeshInstance3D
@@ -84,13 +68,15 @@ static func gather_sliced(ships: Array, checkpoint: Callable, budget_us := 12000
 					slice_start = Time.get_ticks_usec()
 					if not is_instance_valid(ship) or not is_instance_valid(mi) or mi.mesh == null or i >= mi.mesh.get_surface_count():
 						break
-				surfaces.append({"arrays": mi.mesh.surface_get_arrays(i), "xf": _mesh_pose(ship, mi, inv),
+				var arrays: Array = reader.call(mi.mesh, i) if reader.is_valid() and mi.mesh is ArrayMesh else mi.mesh.surface_get_arrays(i)
+				slots.append([mi.mesh.get_instance_id(), i])
+				surfaces.append({"arrays": arrays, "xf": _mesh_pose(ship, mi, inv),
 					"mat": mi.get_active_material(i), "fmt": mi.mesh.surface_get_format(i)})
 			if not is_instance_valid(ship):
 				break
 		if surfaces.is_empty(): continue
 		seen[faction] = true
-		sources.append({"faction": faction, "surfs": surfaces, "placeholder": ship.get("hull_source") == ""})
+		sources.append({"faction": faction, "surfs": surfaces, "slots": slots, "placeholder": ship.get("hull_source") == ""})
 	return sources
 
 static func cut(sources: Array, abort: DEATH.CutAbort = null) -> Array:
@@ -116,7 +102,7 @@ static func cut(sources: Array, abort: DEATH.CutAbort = null) -> Array:
 	return chunks
 
 
-static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out: Array) -> void:
+static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out: Array, save: Variant = null) -> void:
 	var surfs: Array = source.surfs
 	var key := ""
 	if reuse:
@@ -151,13 +137,13 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 				if first: box = AABB(p, Vector3.ZERO); first = false
 				else: box = box.expand(p)
 			# The cut can drop empty surfaces. Preserve the original paint slot.
-			var row := sd.duplicate() if reuse else sd
-			if reuse: row.mat = cut_surfs.size()
+			var row := sd.duplicate() if reuse or save is Dictionary else sd
+			if reuse or save is Dictionary: row.mat = cut_surfs.size()
 			cut_surfs.append(row)
 		var seeds := PackedVector3Array()
 		for j in 4:
 			seeds.append(box.position + box.size * Vector3((j + 0.5) / 4.0, 0.5, 0.5))
-		for pc in DEATH._cut({"surfs": cut_surfs, "seeds": seeds}, abort):
+		for pc in DEATH._cut({"surfs": cut_surfs, "seeds": seeds, "board_debris": true}, abort):
 			if pc.n > 0:
 				pc["faction"] = source.faction
 				pieces.append(pc)
@@ -165,15 +151,24 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 		if not key.is_empty() and not pieces.is_empty() and CACHE.pure(pieces):
 			_remember(key, pieces)
 			if CACHE.enabled():
-				var bytes := CACHE.pack(key, {"route": ROUTE, "mat_count": surfs.size(), "pieces": pieces,
-					"proxy_surfaces_cut": 0, "cut_usec": 0, "hulls_usec": 0})
-				CACHE.write(key, bytes)
-	if not reuse:
+				var payload := {"route": ROUTE, "mat_count": surfs.size(), "pieces": pieces,
+					"proxy_surfaces_cut": 0, "cut_usec": 0, "hulls_usec": 0}
+				if save is Dictionary:
+					save[key] = payload   # immutable geometry only, never the live material copies below
+				else:
+					# Standalone callers of cut() expect a completed disk round trip on return.
+					CACHE.write(key, CACHE.pack(key, payload))
+	if not reuse or save is Dictionary:
 		out.append_array(pieces)
 		return
 	# build_mesh owns the piece and surface dictionaries. Geometry stays shared.
 	var mats := surfs.map(func(sd: Dictionary): return sd.mat)
 	out.append_array(DEATH._swap_piece_mats(pieces, mats, false))
+
+
+static func write_entries(entries: Dictionary) -> void:
+	for key: String in entries:
+		CACHE.write(key, CACHE.pack(key, entries[key]))
 
 
 static func _remember(key: String, pieces: Array) -> void:

@@ -8,10 +8,9 @@ extends RefCounted
 ## _swap_piece_mats) and anything with an Object, RID or Callable in it is never written or keyed.
 
 const DIRECTORY := "user://death_cuts"
-# Bump when the cut, the pieces' layout or this file's layout changes. The cut scripts' own bytes and an export's commit
-# are in every key too (code_print), so an edited cut or a new build misses on its own; this is the manual backstop.
+# The cut scripts' own bytes are in every key. VERSION is the manual backstop for a format change.
 const VERSION := "1"
-const MAX_BYTES := 96 * 1024 * 1024          # one entry (the 4K capitals' pieces run to tens of MB)
+const MAX_BYTES := 192 * 1024 * 1024         # allow dense, expanded attributes, still at most a quarter of the folder
 const MAX_CACHE_BYTES := 768 * 1024 * 1024   # the whole folder; the oldest entries go first
 # Every file the cut runs: fx_death.gd and the scripts it preloads (fx/test/death_cut_disk_3990_check.gd holds this list
 # to fx_death.gd's preloads), and this file.
@@ -20,8 +19,7 @@ const CODE := ["res://fx/fx_death.gd", "res://fx/fx_death_cut_cache.gd", "res://
 	"res://fx/fx_wounds_flag.gd", "res://fx/faction_look.gd", "res://fx/fx_damage_plume.gd", "res://fx/weapon_weight.gd",
 	"res://fx/layers/debris.gd", "res://fx/fx_death_beats.gd", "res://fx/fx_destruct_labels.gd", "res://fx/layers/rupture.gd",
 	"res://fx/layers/pilot.gd", "res://fx/layers/meridian.gd", "res://fx/fx_fragments.gd", "res://fx/fx_destruct_proxy.gd",
-	"res://fx/fx_death_vfx.gd"]
-const BUILD_INFO := "res://build_info.json"
+	"res://fx/fx_death_vfx.gd", "res://world/hull_debris.gd"]
 
 # Checks only (as fx_shield_cache.gd off, issue 3197): true makes every cut a miss and reads and writes nothing, so a
 # check sees a cold cut. VS_DEATH_CUT_DISK=0 does the same for a whole run (the PC load clock's before).
@@ -62,35 +60,30 @@ static func reset_counts() -> void:
 	_count_lock.unlock()
 
 
-# The cut code as built: the bytes of every CODE script (.gd in the editor; in an export the file its .remap names, or
-# the .gdc beside it) and an export's commit (res://build_info.json, as battle_api.gd snapshot_fingerprint does), made
-# once. "" turns the disk off for the launch, as does any CODE script that cannot be read.
+# A rebuild can change the export commit and remap paths without changing the cutter.
 static func code_print() -> String:
 	_code_lock.lock()
 	if not _code_done:
 		_code_done = true
-		var digest := HashingContext.new()
-		digest.start(HashingContext.HASH_SHA256)
-		var found := 0
-		for p: String in CODE:
-			var path := script_file(p)
-			if path.is_empty():
-				continue
-			var bytes := FileAccess.get_file_as_bytes(path)
-			digest.update(var_to_bytes([path, bytes.size()]))
-			if not bytes.is_empty():
-				digest.update(bytes)
-				found += 1
-		if FileAccess.file_exists(BUILD_INFO):
-			var info = JSON.parse_string(FileAccess.get_file_as_string(BUILD_INFO))
-			if info is Dictionary:
-				digest.update(var_to_bytes([str(info.get("commit", "")), str(info.get("source_diff_sha256", ""))]))
-		# Fail closed (Astra R1 on issue 3990): a build missing any cut script could hold an edited cut under an unchanged
-		# print, so the disk is off unless every CODE script was read.
-		_code_print = digest.finish().hex_encode() if found == CODE.size() else ""
+		_code_print = _script_digest(CODE)
 	var out := _code_print
 	_code_lock.unlock()
 	return out
+
+
+static func _script_digest(scripts: Array) -> String:
+	var digest := HashingContext.new()
+	digest.start(HashingContext.HASH_SHA256)
+	for p: String in scripts:
+		var path := script_file(p)
+		if path.is_empty():
+			return ""
+		var bytes := FileAccess.get_file_as_bytes(path)
+		if bytes.is_empty():
+			return ""   # never reuse a cut unless the whole cutter was fingerprinted
+		digest.update(var_to_bytes([p, bytes.size()]))
+		digest.update(bytes)
+	return digest.finish().hex_encode()
 
 
 # The file one CODE script is built as, or "" when there is none: the .gd itself in the editor; in an export the file

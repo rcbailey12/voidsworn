@@ -1266,21 +1266,10 @@ static func _decode_surface_lods(surf: Dictionary) -> Dictionary:
 			return {"ok": false, "lods": {}}
 		if primitive == Mesh.PRIMITIVE_TRIANGLES and (n < 3 or n % 3 != 0):
 			return {"ok": false, "lods": {}}
-		var indices: PackedInt32Array
-		if stride == 2:
-			indices = PackedInt32Array()
-			indices.resize(n)
-			for k in n:
-				var idx := data.decode_u16(k * 2)
-				if idx < 0 or idx >= vertex_count:
-					return {"ok": false, "lods": {}}
-				indices[k] = idx
-		else:
-			indices = data.to_int32_array()
-			for k in n:
-				var idx := indices[k]
-				if idx < 0 or idx >= vertex_count:
-					return {"ok": false, "lods": {}}
+		var indices := _unpack_u16(data) if stride == 2 else data.to_int32_array()
+		for idx in indices:
+			if idx < 0 or idx >= vertex_count:
+				return {"ok": false, "lods": {}}
 		if primitive == Mesh.PRIMITIVE_TRIANGLES:
 			var has_tri := false
 			for t in range(0, n, 3):
@@ -1576,7 +1565,7 @@ func _authored(root: Node3D) -> void:
 		return
 
 
-static func faces_of(root: Node3D, meshes: Array, ranges: Variant = null, frames := {}) -> PackedVector3Array:
+static func faces_of(root: Node3D, meshes: Array, ranges: Variant = null, frames := {}, reader := Callable()) -> PackedVector3Array:
 	var faces = PackedVector3Array()
 	var inv = root.global_transform.affine_inverse()
 	for m in meshes:
@@ -1595,9 +1584,10 @@ static func faces_of(root: Node3D, meshes: Array, ranges: Variant = null, frames
 			if interior_material(mesh.surface_get_material(si)):
 				has_inside = true
 				break
-		if not has_inside:
+		var shared := array_mesh != null and reader.is_valid()
+		if not has_inside and not shared:
 			f = mesh.get_faces() # Keep #167's native extraction for older assets.
-		if has_inside or record_ranges:
+		if has_inside or record_ranges or shared:
 			var start: int = faces.size() / 3
 			var to_part := xf.affine_inverse() if record_ranges and not identity else Transform3D.IDENTITY
 			for si in mesh.get_surface_count():
@@ -1607,10 +1597,15 @@ static func faces_of(root: Node3D, meshes: Array, ranges: Variant = null, frames
 				if interior_material(mat) or (primitive != Mesh.PRIMITIVE_TRIANGLES and not strip):
 					continue
 				var corners: int
-				if has_inside:
+				if has_inside or shared:
 					# The outside BVH never lands an impact on a deck inside the hull.
-					var arr := mesh.surface_get_arrays(si)
+					var arr: Array = reader.call(array_mesh, si) if shared else mesh.surface_get_arrays(si)
 					var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+					if not has_inside:
+						# Snap only a private copy. Other consumers need the original positions.
+						v = v.duplicate()
+						for j in v.size():
+							v[j] = v[j].snappedf(0.0001)
 					var idx = arr[Mesh.ARRAY_INDEX]
 					var indexed: bool = idx != null and not idx.is_empty()
 					corners = idx.size() if indexed else v.size()
@@ -1701,7 +1696,7 @@ func fx_band(fallback_length := -1.0) -> String:
 
 # Only the main thread sees the ship or its resources. On a cache miss, read
 # the surfaces in slices before handing detached arrays and mount poses to a worker.
-func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true, checkpoint := Callable()) -> Dictionary:
+func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true, checkpoint := Callable(), reader := Callable()) -> Dictionary:
 	if code == "" and root.get("code") != null:
 		code = str(root.get("code"))
 	_authored(root)   # mark interior materials before taking the outside geometry
@@ -1758,7 +1753,7 @@ func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true, 
 	for read in reads:
 		if checkpoint.is_valid() and not await checkpoint.call():
 			return {}   # the build left the tree during readback
-		_read_geometry_surface(read)
+		_read_geometry_surface(read, reader)
 	input["sample_seed"] = seed_v
 	var build := {"key": key, "resources": resources, "tid": -1}
 	if threaded:
@@ -1846,20 +1841,24 @@ static func _plan_geometry_reads(mesh: Mesh, surfaces: Array, reads: Array, was_
 		reads.append([mesh, surfaces, si, si if array_mesh != null else -1, primitive == Mesh.PRIMITIVE_TRIANGLE_STRIP, inside.is_empty() and not was_mixed])
 
 
-static func _read_geometry_surface(read: Array) -> void:
+static func _read_geometry_surface(read: Array, reader := Callable()) -> void:
 	var mesh: Mesh = read[0]
 	var surfaces: Array = read[1]
 	if read[2] == -1:
 		surfaces.append([-1, mesh.get_faces(), PackedInt32Array(), false, false])
 		return
 	var array_mesh := mesh as ArrayMesh
-	if array_mesh != null and array_mesh.get_blend_shape_count() == 0:
+	var shared := array_mesh != null and reader.is_valid()
+	# Compressed native surface arrays round through float32 before the
+	# AABB transform. Keep the raw worker's exact double arithmetic for them.
+	if array_mesh != null and array_mesh.get_blend_shape_count() == 0 and (not shared \
+			or (array_mesh.surface_get_format(read[2]) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0):
 		var raw := RenderingServer.mesh_get_surface(array_mesh.get_rid(), read[2])
 		var packed := _pack_raw_geometry_surface(raw)
 		if not packed.is_empty():
 			surfaces.append([read[3], packed, PackedInt32Array(), read[4], read[5]])
 			return
-	var arrays := mesh.surface_get_arrays(read[2])
+	var arrays: Array = reader.call(array_mesh, read[2]) if shared else mesh.surface_get_arrays(read[2])
 	if not arrays.is_empty() and arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 		surfaces.append([read[3], arrays[Mesh.ARRAY_VERTEX], indices, read[4], read[5]])
@@ -1930,58 +1929,129 @@ static func _pack_raw_geometry_surface(raw: Dictionary) -> Dictionary:
 static func _decode_raw_vertices(packed: Dictionary, cancel: GeometryCancel = null) -> PackedVector3Array:
 	var vb: PackedByteArray = packed["vertex_data"]
 	var vcnt: int = packed["vertex_count"]
+	if not is_same(cancel, null) and cancel.stopped():
+		return PackedVector3Array()
+	if not bool(packed["compressed"]):
+		# Normals and tangents follow the contiguous float32 positions.
+		return vb.slice(0, vcnt * 12).to_vector3_array()
+	var words := vb.slice(0, vcnt * 8).to_int32_array()
+	var box: AABB = packed["aabb"]
+	var px := box.position.x
+	var py := box.position.y
+	var pz := box.position.z
+	var sx := box.size.x / 65535.0
+	var sy := box.size.y / 65535.0
+	var sz := box.size.z / 65535.0
 	var out := PackedVector3Array()
 	out.resize(vcnt)
-	if bool(packed["compressed"]):
-		var aabb: AABB = packed["aabb"]
-		var px := aabb.position.x
-		var py := aabb.position.y
-		var pz := aabb.position.z
-		var sx := aabb.size.x / 65535.0
-		var sy := aabb.size.y / 65535.0
-		var sz := aabb.size.z / 65535.0
-		for i in vcnt:
-			if cancel != null and (i & 4095) == 0 and cancel.stopped():
-				return PackedVector3Array()
-			var o := i * 8
-			out[i] = Vector3(float(vb.decode_u16(o)) * sx + px, float(vb.decode_u16(o + 2)) * sy + py, float(vb.decode_u16(o + 4)) * sz + pz)
-	else:
-		for i in vcnt:
-			if cancel != null and (i & 4095) == 0 and cancel.stopped():
-				return PackedVector3Array()
-			var o := i * 12
-			out[i] = Vector3(vb.decode_float(o), vb.decode_float(o + 4), vb.decode_float(o + 8))
+	for i in vcnt:
+		if (i & 4095) == 0 and not is_same(cancel, null) and cancel.stopped():
+			return PackedVector3Array()
+		var xy := words[i * 2]
+		var z := words[i * 2 + 1] & 0xffff
+		out[i] = Vector3(float(xy & 0xffff) * sx + px, float((xy >> 16) & 0xffff) * sy + py, float(z) * sz + pz)
+	return out
+
+
+# Two unsigned indices per native word. A triangle list can end on a half word.
+static func _unpack_u16(data: PackedByteArray, cancel: GeometryCancel = null) -> PackedInt32Array:
+	var count := data.size() / 2
+	var words := (data if count % 2 == 0 else data.slice(0, data.size() - 2)).to_int32_array()
+	var out := PackedInt32Array()
+	out.resize(count)
+	for i in words.size():
+		if (i & 4095) == 0 and not is_same(cancel, null) and cancel.stopped():
+			return PackedInt32Array()
+		var pair := words[i]
+		out[2 * i] = pair & 0xffff
+		out[2 * i + 1] = (pair >> 16) & 0xffff
+	if count % 2:
+		out[count - 1] = data[-2] | (data[-1] << 8)
 	return out
 
 
 static func _decode_raw_indices(packed: Dictionary, cancel: GeometryCancel = null) -> PackedInt32Array:
 	var icnt: int = packed["index_count"]
-	if icnt <= 0:
+	if icnt <= 0 or (not is_same(cancel, null) and cancel.stopped()):
 		return PackedInt32Array()
 	var ib: PackedByteArray = packed["index_data"]
-	var out := PackedInt32Array()
-	out.resize(icnt)
-	if ib.size() == icnt * 2:
-		for i in icnt:
-			if cancel != null and (i & 8191) == 0 and cancel.stopped():
-				return PackedInt32Array()
-			out[i] = ib.decode_u16(i * 2)
-	elif ib.size() == icnt * 4:
-		for i in icnt:
-			if cancel != null and (i & 8191) == 0 and cancel.stopped():
-				return PackedInt32Array()
-			out[i] = ib.decode_u32(i * 4)
-	return out
+	return _unpack_u16(ib, cancel) if ib.size() == icnt * 2 else ib.to_int32_array()
 
 
 static func _queue_geometry(input: Dictionary, out: Array, cancel: GeometryCancel) -> int:
-	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_geometry(input, cancel), false, "hull geometry")
+	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_geometry(input, cancel), true, "hull geometry")
 
 
 static func _queue_samples(bounds: AABB, collider: TriangleMesh, seed_v: int, out: Array, cancel: GeometryCancel) -> int:
 	# The battle can abandon the registration while this runs. The task must not hold its analyser or scene.
 	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_sample_set(bounds, collider, seed_v, cancel),
-		false, "hull samples")
+		true, "hull samples")
+
+
+# Workers only see detached positions, indices and transforms. Range starts
+# are part-local until the ordered merge below, independent of completion order.
+static func _expand_part(part: Array, cancel: GeometryCancel) -> Dictionary:
+	var ranges: Array = []
+	var xf: Transform3D = part[1]
+	var identity := xf.is_equal_approx(Transform3D.IDENTITY)
+	var to_part := Transform3D.IDENTITY if identity else xf.affine_inverse()
+	var part_faces := PackedVector3Array()
+	for surf in part[2]:
+		if not is_same(cancel, null) and cancel.stopped():
+			return {}
+		var start: int = part_faces.size() / 3
+		var v: PackedVector3Array
+		var idx: PackedInt32Array
+		if surf[1] is Dictionary:
+			var packed: Dictionary = surf[1]
+			v = _decode_raw_vertices(packed, cancel)
+			if not is_same(cancel, null) and cancel.stopped():
+				return {}
+			idx = _decode_raw_indices(packed, cancel)
+			if not is_same(cancel, null) and cancel.stopped():
+				return {}
+		else:
+			v = surf[1]
+			idx = surf[2]
+		var strip: bool = surf[3]
+		# Mesh.get_faces() goes through a native TriangleMesh, which snaps in
+		# mesh space first. The authored-interior path used raw outside arrays.
+		if surf[4]:
+			if not surf[1] is Dictionary:
+				v = v.duplicate()   # shared surface stock also feeds debris, wounds and shields
+			for j in v.size():
+				if (j & 4095) == 0 and not is_same(cancel, null) and cancel.stopped():
+					return {}
+				v[j] = v[j].snappedf(0.0001)
+		var indexed := not idx.is_empty()
+		var corners := idx.size() if indexed else v.size()
+		var count: int = maxi(corners - 2, 0) if strip else corners / 3
+		if count == 0 or (not strip and corners % 3 != 0):
+			continue
+		if not indexed and not strip:
+			part_faces.append_array(v)
+		else:
+			var offset := part_faces.size()
+			part_faces.resize(offset + count * 3)
+			if strip:
+				for tri in count:
+					if (tri & 4095) == 0 and not is_same(cancel, null) and cancel.stopped():
+						return {}
+					var ids := face_corners(tri, true)
+					part_faces[offset] = v[idx[ids.x] if indexed else ids.x]
+					part_faces[offset + 1] = v[idx[ids.y] if indexed else ids.y]
+					part_faces[offset + 2] = v[idx[ids.z] if indexed else ids.z]
+					offset += 3
+			else:
+				for j in corners:
+					if (j & 8191) == 0 and not is_same(cancel, null) and cancel.stopped():
+						return {}
+					part_faces[offset + j] = v[idx[j]]
+		if surf[0] >= 0:
+			ranges.append({"mi_index": part[0], "surface": surf[0], "start": start, "count": count, "to_part": to_part, "strip": strip})
+	if not identity:
+		part_faces = xf * part_faces
+	return {"faces": part_faces, "ranges": ranges}
 
 
 static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) -> Dictionary:
@@ -1989,64 +2059,30 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null) ->
 	var fixed_faces := PackedVector3Array()
 	var ranges: Array = []
 	var need_fixed_bvh: bool = input["need_fixed_bvh"]
-	for part in input["parts"]:
-		if cancel != null and cancel.stopped():
+	var parts: Array = input["parts"]
+	var expanded: Array[Dictionary] = []
+	var lanes := mini(OS.get_processor_count() / 4, 4)
+	if parts.size() > 1 and lanes > 1 and WorkerThreadPool.get_caller_task_id() >= 0:
+		expanded.resize(parts.size())
+		var group := WorkerThreadPool.add_group_task(func(i: int) -> void:
+			if is_same(cancel, null) or not cancel.stopped():
+				expanded[i] = _expand_part(parts[i], cancel),
+			parts.size(), mini(parts.size(), lanes), true, "hull faces")
+		WorkerThreadPool.wait_for_group_task_completion(group)
+	for i in parts.size():
+		if not is_same(cancel, null) and cancel.stopped():
 			return {}
-		var xf: Transform3D = part[1]
-		var identity := xf.is_equal_approx(Transform3D.IDENTITY)
-		var to_part := Transform3D.IDENTITY if identity else xf.affine_inverse()
-		var part_faces := PackedVector3Array()
-		for surf in part[2]:
-			if cancel != null and cancel.stopped():
-				return {}
-			var start: int = (faces.size() + part_faces.size()) / 3
-			var v: PackedVector3Array
-			var idx: PackedInt32Array
-			if surf[1] is Dictionary:
-				var packed: Dictionary = surf[1]
-				v = _decode_raw_vertices(packed, cancel)
-				if cancel != null and cancel.stopped():
-					return {}
-				idx = _decode_raw_indices(packed, cancel)
-				if cancel != null and cancel.stopped():
-					return {}
-			else:
-				v = surf[1]
-				idx = surf[2]
-			var strip: bool = surf[3]
-			# Mesh.get_faces() goes through a native TriangleMesh, which snaps in
-			# mesh space first. The authored-interior path used raw outside arrays.
-			if surf[4]:
-				for j in v.size():
-					v[j] = v[j].snappedf(0.0001)
-			var indexed := not idx.is_empty()
-			var corners := idx.size() if indexed else v.size()
-			var count: int = maxi(corners - 2, 0) if strip else corners / 3
-			if count == 0 or (not strip and corners % 3 != 0):
-				continue
-			if not indexed and not strip:
-				part_faces.append_array(v)
-			else:
-				var offset := part_faces.size()
-				part_faces.resize(offset + count * 3)
-				if strip:
-					for tri in count:
-						var ids := face_corners(tri, true)
-						part_faces[offset] = v[idx[ids.x] if indexed else ids.x]
-						part_faces[offset + 1] = v[idx[ids.y] if indexed else ids.y]
-						part_faces[offset + 2] = v[idx[ids.z] if indexed else ids.z]
-						offset += 3
-				else:
-					for j in corners:
-						part_faces[offset + j] = v[idx[j]]
-			if surf[0] >= 0:
-				ranges.append({"mi_index": part[0], "surface": surf[0], "start": start, "count": count, "to_part": to_part, "strip": strip})
-		if not identity:
-			part_faces = xf * part_faces
-		faces.append_array(part_faces)
-		if need_fixed_bvh and not part[3]:
-			fixed_faces.append_array(part_faces)
-	if cancel != null and cancel.stopped():
+		var row: Dictionary = _expand_part(parts[i], cancel) if expanded.is_empty() else expanded[i]
+		if row.is_empty():
+			return {}
+		var first := faces.size() / 3
+		for entry: Dictionary in row.ranges:
+			entry["start"] = first + int(entry["start"])
+			ranges.append(entry)
+		faces.append_array(row.faces)
+		if need_fixed_bvh and not bool(parts[i][3]):
+			fixed_faces.append_array(row.faces)
+	if not is_same(cancel, null) and cancel.stopped():
 		return {}
 	# A scratch analyser never owns live nodes or per-ship state.
 	var scratch = new()

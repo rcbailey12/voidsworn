@@ -297,7 +297,7 @@ static func _new_hull(fx, r: Node3D, sid: String, squad: bool):
 static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: Array, checkpoint := Callable()) -> Dictionary:
 	var meshes := parts.filter(_live_mesh) if not parts.is_empty() else _find_meshes(r)
 	var analysis = _new_hull(fx, r, sid, squad)
-	var geometry: Dictionary = await analysis.begin_geometry(r, meshes, hash(sid), true, checkpoint)
+	var geometry: Dictionary = await analysis.begin_geometry(r, meshes, hash(sid), true, checkpoint, surface_reader(fx, r))
 	return {} if geometry.is_empty() else {"analysis": analysis, "meshes": meshes, "geometry": geometry}
 
 
@@ -1319,7 +1319,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 	var faces := PackedVector3Array()
 	if key == "":
 		var t_f := Time.get_ticks_usec()
-		faces = HULL.faces_of(root, meshes, null, frames)
+		faces = HULL.faces_of(root, meshes, null, frames, arrays_of.bind(true))
 		if faces.is_empty():
 			return null
 		key = SHIELD_CACHE.key_for(box, faces, CAGE.shape_tag(_cage))
@@ -1337,7 +1337,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 			_remember_shield_skin(key, arrays)
 		else:
 			if faces.is_empty():
-				faces = HULL.faces_of(root, meshes, null, frames)
+				faces = HULL.faces_of(root, meshes, null, frames, arrays_of.bind(true))
 			if fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
 				fx.queue_shield_skin(self, key, box, faces, bob)
 				return null
@@ -3547,26 +3547,43 @@ var _surface_stock := {}
 
 
 func arrays_of(am: ArrayMesh, si: int, warm := false) -> Array:
+	return _shared_arrays(am, si, _arr_cache, _surface_stock, stage_asset_key, warm)
+
+
+# Debris and the geometry snapshot run before the FxShip exists. Bind the same
+# per-battle dictionary and weak stage stock that setup() will use later.
+static func surface_reader(fx, r: Node3D) -> Callable:
+	if not is_instance_valid(fx) or not "hull_arrays" in fx:
+		return Callable()
+	var asset := ""
+	var stock := {}
+	if fx.stage_hull_stock and r is SHIP_VIEW and not r.hull_res.is_empty():
+		asset = SHIP_VIEW.hull_asset_key(r.code, r.hull_res)
+		stock = fx.stage_surface_stock
+	return _shared_arrays.bind(fx.hull_arrays, stock, asset, true)
+
+
+static func _shared_arrays(am: ArrayMesh, si: int, cache: Dictionary, stock: Dictionary, asset: String, warm: bool) -> Array:
 	var key := [am.get_instance_id(), si]
-	if not _arr_cache.has(key):
-		var stock_key := [stage_asset_key, am.get_instance_id(), si] if not stage_asset_key.is_empty() else []
-		if not stock_key.is_empty() and _surface_stock.has(stock_key):
-			var entry: Variant = _surface_stock[stock_key]
-			_surface_stock.erase(stock_key)
+	if not cache.has(key):
+		var stock_key := [asset, am.get_instance_id(), si] if not asset.is_empty() else []
+		if not stock_key.is_empty() and stock.has(stock_key):
+			var entry: Variant = stock[stock_key]
+			stock.erase(stock_key)
 			var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() == 2 and entry[0] is WeakRef else null
 			if ref != null and ref.get_ref() == am:
-				_surface_stock[stock_key] = entry
-				_arr_cache[key] = entry[1]
-				return _arr_cache[key]
+				stock[stock_key] = entry
+				cache[key] = entry[1]
+				return cache[key]
 		var arrays := am.surface_get_arrays(si)
-		_arr_cache[key] = arrays
+		cache[key] = arrays
 		if warm and not stock_key.is_empty():
-			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
-				prune_surface_stock(_surface_stock)
-			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
-				_surface_stock.erase(_surface_stock.keys()[0])
-			_surface_stock[stock_key] = [weakref(am), arrays]
-	return _arr_cache[key]
+			if stock.size() >= STAGE_SURFACE_LIMIT:
+				prune_surface_stock(stock)
+			if stock.size() >= STAGE_SURFACE_LIMIT:
+				stock.erase(stock.keys()[0])
+			stock[stock_key] = [weakref(am), arrays]
+	return cache[key]
 
 
 static func prune_surface_stock(stock: Dictionary) -> int:

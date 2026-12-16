@@ -3799,7 +3799,9 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# Direct calls are serial references. A worker's owner arms the main-thread FX reaper before submitting it.
 	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0 and (is_same(progress, null) or progress.use_helpers)
 	var lanes := 0
-	if parallel and not plan.is_empty() and surfs.size() > 1:
+	# Board debris has four straight Voronoi cells. A death plan would refine
+	# their triangles and change the cut. Only the work distribution is shared.
+	if parallel and (not plan.is_empty() or bool(job.get("board_debris", false))) and surfs.size() > 1:
 		# Leave capacity for block work only when there is a dense surface.
 		var share := share_lanes
 		for sd: Dictionary in surfs:
@@ -3831,6 +3833,8 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 				var src_surfs: Array = src["surfs"]
 				if src_surfs.is_empty(): continue
 				var pc: Dictionary = pieces[c]
+				if plan.is_empty():
+					_append_cut_edges(pc, src["edge"])
 				var pc_surfs: Array = pc["surfs"]
 				pc_surfs.append_array(src_surfs)
 				pc["n"] = int(pc["n"]) + int(src["n"])
@@ -4136,17 +4140,26 @@ class LinerWound:
 const CUT_BLOCK_TRIS := 16384
 
 
+static func _append_cut_edges(pc: Dictionary, sites: PackedVector3Array) -> void:
+	var edge: PackedVector3Array = pc["edge"]
+	if edge.size() < 64 and not sites.is_empty():
+		edge.append_array(sites.slice(0, 64 - edge.size()))
+		pc["edge"] = edge
+
+
 static func _classify_block(begin: int, end: int, idx: PackedInt32Array, vl: PackedVector3Array,
 		tri_piece: PackedInt32Array, pre: PackedInt32Array, whole_piece: int, flip: bool, labelled: bool,
 		open_wounds: Array, is_sunward_liner: bool, liners: Array[LinerWound], plan: Dictionary,
-		warp: Array, seeds: PackedVector3Array, pieces: Array, abort: CutAbort) -> Dictionary:
-	var ns := pieces.size()
+		warp: Array, seeds: PackedVector3Array, ns: int, abort: CutAbort) -> Dictionary:
 	var n_main_cut := int(plan.get("n_main", ns))
 	var needs_center := (not labelled and tri_piece.is_empty()) or not open_wounds.is_empty()
 	var proxy_assigned_tris := 0
 	var buckets: Array[PackedInt32Array] = []
+	var edges: Array[PackedVector3Array] = []
 	for c in ns:
 		buckets.append(PackedInt32Array())
+		if not labelled and plan.is_empty():
+			edges.append(PackedVector3Array())
 	for t in range(begin * 3, end * 3, 3):
 		if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return {}
 		var a := idx[t]
@@ -4198,14 +4211,10 @@ static func _classify_block(begin: int, end: int, idx: PackedInt32Array, vl: Pac
 		buckets[best].append(a)
 		buckets[best].append(cc if flip else b)
 		buckets[best].append(b if flip else cc)
-		# Only the serial, unplanned rupture collects these first 64 sites.
-		if not labelled and plan.is_empty() and sqrt(bd2) - sqrt(bd) < 0.6:
-			var pc: Dictionary = pieces[best]
-			var edge: PackedVector3Array = pc["edge"]
-			if edge.size() >= 64: continue
-			edge.append(q)
-			pc["edge"] = edge
-	return {"buckets": buckets, "hits": proxy_assigned_tris}
+		# Preserve the first 64 sites in triangle order, never completion order.
+		if not edges.is_empty() and edges[best].size() < 64 and sqrt(bd2) - sqrt(bd) < 0.6:
+			edges[best].append(q)
+	return {"buckets": buckets, "hits": proxy_assigned_tris, "edges": edges}
 
 
 # One surface of the hull, cut into the given pieces (issue 1232: on its own worker when the cut has a plan).
@@ -4282,32 +4291,33 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			if e.has_cut(): liners.append(LinerWound.new(e))
 	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
 	var nt := idx.size() / 3
-	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers and not labelled and not plan.is_empty() and nt >= CUT_BLOCK_TRIS * 2 else 1
+	var split := helpers and not labelled and (not plan.is_empty() or bool(job.get("board_debris", false)))
+	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if split and nt >= CUT_BLOCK_TRIS * 2 else 1
 	var lanes := _reserve_cut_lanes(blocks - 1, true) if blocks > 1 else 0
 	var buckets: Array[PackedInt32Array] = []
+	var results: Array[Dictionary] = []
 	if lanes > 0:
-		var results: Array[Dictionary] = []
 		results.resize(blocks)
 		_run_cut_batch(func(k: int) -> void:
 			results[k] = _classify_block(k * CUT_BLOCK_TRIS, mini((k + 1) * CUT_BLOCK_TRIS, nt), idx, vl,
-				tri_piece, pre, whole_piece, flip, labelled, open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, pieces, abort),
+				tri_piece, pre, whole_piece, flip, labelled, open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, ns, abort),
 			blocks, lanes, "death cut triangles")
-		# Preserve triangle order within each piece, including first-seen vertex order at block seams.
-		for row: Dictionary in results:
-			if row.is_empty() or (not is_same(abort, null) and abort.cancelled()): return
-			proxy_assigned_tris += int(row["hits"])
-			var local: Array[PackedInt32Array] = row["buckets"]
-			if buckets.is_empty():
-				buckets = local
-			else:
-				for c in ns:
-					buckets[c].append_array(local[c])
 	else:
-		var row := _classify_block(0, nt, idx, vl, tri_piece, pre, whole_piece, flip, labelled,
-			open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, pieces, abort)
-		if row.is_empty(): return
-		buckets = row["buckets"]
+		results.append(_classify_block(0, nt, idx, vl, tri_piece, pre, whole_piece, flip, labelled,
+			open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, ns, abort))
+	# Preserve first-seen vertex and edge order at block seams.
+	for row: Dictionary in results:
+		if row.is_empty() or (not is_same(abort, null) and abort.cancelled()): return
 		proxy_assigned_tris += int(row["hits"])
+		var sites: Array[PackedVector3Array] = row["edges"]
+		for c in sites.size():
+			_append_cut_edges(pieces[c], sites[c])
+		var local: Array[PackedInt32Array] = row["buckets"]
+		if buckets.is_empty():
+			buckets = local
+		else:
+			for c in ns:
+				buckets[c].append_array(local[c])
 
 	var pack_start := Time.get_ticks_usec()
 	# 0 = untouched, -1 = transformed in a previous piece, positive = this piece's index + 1.
