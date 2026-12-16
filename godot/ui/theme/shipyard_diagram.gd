@@ -40,6 +40,10 @@ var _proposed_flip := false
 var _proposed_shield := false     # the proposed ship carries shields (the Glacier ring follows it while inspected)
 var _compare := true              # false: an offer stands alone (C Compare off), no outline and no ghost
 var _delta := {}
+var corner_note_h := 0.0:        # issue 4030 R3: room the yard's damage pill takes in the bottom-left corner
+	set(v):
+		corner_note_h = v
+		queue_redraw()
 
 
 func _ensure_rules():
@@ -751,7 +755,7 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 	if rep.has("P"):
 		var p_w: Dictionary = rep["P"]
 		var label := "%s (%d)" % [p_w["short_name"], int(p_w["max_range"])]
-		var y_bot := h_box - float(Kit.px(10.0, k))
+		var y_bot := h_box - float(Kit.px(10.0, k)) - corner_note_h   # issue 4030 R3: clear of the yard's damage pill
 		draw_string(body, Vector2(pad_x, y_bot), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
 		var tw := body.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var a_mid := BOW_SCREEN_RAD + deg_to_rad((float(p_w["start_deg"]) + float(p_w["end_deg"])) * 0.5)

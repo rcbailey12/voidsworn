@@ -41,6 +41,8 @@ func watch(row: Control) -> void:
 
 
 func _start(row: Control, text: String) -> void:
+	# Rebuilding the route rail can move the pointer over a row as the old column exits.
+	if not is_inside_tree() or not row.is_inside_tree(): return
 	hide()
 	set_process(false)
 	_row = row
