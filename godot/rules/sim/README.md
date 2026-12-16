@@ -81,3 +81,66 @@ The story choice uses the event scorer. The bot declines the optional Chorus cor
 - Save each arm through `RUNS_COMPLETE <count>`. The same `compare_trials.js` command checks full-run logs
   for the planned count, completion marker and matching faction, difficulty, admiral and seed keys. Its
   `PAIRED_RUN` rows summarize deltas by faction and difficulty.
+
+## Persona matrix and decision counts
+
+These options apply to `run N`. With `PERSONA` unset or set to `baseline` and `DECISION_LOG` unset or set
+to `0`, the existing Muse policy and output stay unchanged. Each pilot gets the same seed and admiral
+schedule and starts with a fresh profile. Only the simulator's private, per-campaign RNG supplies mistakes.
+Changing a decision can still change subsequent game draws.
+
+| PERSONA | What it tests |
+| --- | --- |
+| baseline | Reference Muse policy |
+| novice | No Brace, noisy targets and facing, missed abilities and Commands, expensive hulls |
+| casual | Smaller mistakes, conservative routes, early repairs under 75% hull |
+| tactician | Coordinated fire, arcs, timing and cost-efficient hulls |
+| shark | Edge and range play, early withdrawals, selling weak ships, flagship refits and core consumption |
+| brawler | Elite fights, close weapons, torpedoes and rams |
+| kiter | Standoff, long guns, evasion and movement left for a fade |
+| capital | Large hulls and Mk upgrades, selling escorts to make room |
+| swarm | Cheap hulls, carriers and wing bonuses |
+| gambler | Risky events, rerolls, high-rank rewards and core consumption ahead of repairs |
+| turtle | Safer routes, cover, board edges and frequent Brace |
+
+`PERSONA=matrix` runs all eleven rows, including the reference. The count is **per pilot, faction and
+difficulty**. The footer covers the whole grid. A default `run 1` matrix is 132 campaigns. Start small.
+Run this example in PowerShell from the repository root with the Godot console path in `GODOT_EXE`.
+
+```powershell
+$env:PFACTION = "voidsworn"
+$env:AI = "veteran"
+$env:PAIRSEED = "0"
+$env:PERSONA = "matrix"
+$env:DECISION_LOG = "1"
+& $env:GODOT_EXE --headless --path godot --script res://rules/sim/balance_sim.gd -- run 1 |
+    Out-File -Encoding utf8 "$env:TEMP\pilots.log"
+node godot/rules/sim/persona_report.js "$env:TEMP\pilots.log"
+```
+
+Pass one or more complete UTF-8 logs to `persona_report.js`, or pipe one log on stdin. Use disjoint seeds,
+factions, difficulties or pilots when splitting work. The report refuses duplicate campaigns, engine errors,
+invalid counts and incomplete logs. Use `compare_trials.js` for two single-pilot arms with distinct `SIM_ARM`
+labels. Its keys intentionally omit the pilot, so a matrix needs the persona report.
+
+`DECISION_LOG=1` adds `persona`, `decisions` and `pace` to each RUN. Every decision group maps an option id
+to `[offered, chosen]`. A kind counts once per decision even if several wrecks or ships offer it. Map choices
+count forks only. Events use event id and choice key or index. Shipyard counts refresh after each enabled
+transaction, including fitting from the hold and leaving. A refit includes buying or equipping a module.
+Salvage includes immediate fitting only with a compatible ship. Captain promotions count the offered perks
+for that captain. Admiral tree picks only occur between runs when unlocked. Fresh profiles normally offer none.
+
+Combat counts independent opportunities. Retreat is checked once per non-boss round, Command while available
+at a ship activation, movement when a different hex is reachable, and Brace and ram when legal. Focus means
+continuing fire on the previous target when another target is also legal. Called shots count volleys with a
+live section to aim at. Ability counts use the pilot's pre- or post-move window, exclude automatic wing
+launches and break out the ability id. Unused means a useful ability was passed up at that window.
+Idle rounds have no pilot-directed weapon fire. Safe positions are moves or holds on an edge or in cover.
+These are proxies for stalling. Retreat totals include forced withdrawals and non-boss timeouts.
+
+The convergence table pools decisions and applies strict thresholds above 85% or below 5%. An asterisk marks
+fewer than ten offers. Read the counts before inferring a preference, especially for forced options. The skill
+check compares matched campaigns on each difficulty. A tie misses the strict gradient. Pacing flags compare
+turtle and shark against matched baseline runs for over 25% longer fights, over 15 percentage points more idle
+rounds, any extra timeouts, at least one extra retreat per run, or over 10 points more wins. These flags are
+leads for playtesting. They do not establish exploits or statistical significance.

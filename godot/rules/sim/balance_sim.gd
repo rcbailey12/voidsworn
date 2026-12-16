@@ -6,6 +6,7 @@ const Bot = preload("res://rules/sim/sim_bot.gd")
 const Campaign = preload("res://campaign/campaign.gd")
 const Rewards = preload("res://rules/sim/sim_rewards.gd")
 const SimRun = preload("res://rules/sim/sim_run.gd")
+const Personas = preload("res://rules/sim/sim_personas.gd")
 const JSM = preload("res://rules/jsm.gd")
 const CAMPAIGN_FLEETS := {
 	1: ["penitent", "harrow", "warden", "warden"],
@@ -46,6 +47,13 @@ func _initialize() -> void:
 		_fail("Usage: balance_sim.gd -- [campaign|campaignrewards|fmatrix|run] [count per cell] [--classic]")
 		return
 	var mode := args[0] if not args.is_empty() else "campaign"
+	var persona := OS.get_environment("PERSONA")
+	if persona not in ["", "matrix"] and persona not in Personas.IDS:
+		_fail("Unknown PERSONA: " + persona)
+		return
+	if mode != "run" and (persona not in ["", "baseline"] or OS.get_environment("DECISION_LOG") == "1"):
+		_fail("PERSONA and DECISION_LOG require full campaigns (-- run N).")
+		return
 	if mode not in MODES:
 		_fail("Unknown mode: " + mode)
 		return
@@ -113,6 +121,23 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 		return
 	var factions: Array = campaign.RUN_FACTIONS if selected.is_empty() else [selected]
 	var levels := ["standard", "veteran"] if ai.is_empty() else [ai]
+	var selected_persona := OS.get_environment("PERSONA")
+	var pilots := Personas.IDS if selected_persona == "matrix" else [selected_persona if selected_persona else "baseline"]
+	var log_decisions := OS.get_environment("DECISION_LOG") == "1"
+	var engine_errors := 0
+	for pilot in pilots:
+		if pilot != "baseline" or pilots.size() > 1:
+			print("PERSONA ", pilot)
+		engine_errors += _run_grid(factions, levels, count, seed_base, pilot, log_decisions, pilots.size() > 1)
+		if failed:
+			return
+	print("RUNS_COMPLETE %d" % (pilots.size() * factions.size() * levels.size() * count))
+	if engine_errors > 0:
+		_fail("%d campaign run(s) hit an engine error." % engine_errors)
+
+
+func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot: String,
+		log_decisions: bool, matrix: bool) -> int:
 	var arm := OS.get_environment("SIM_ARM")
 	var driver := SimRun.new(campaign, battle, bot)
 	var summaries := []
@@ -122,7 +147,7 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 			return campaign.ADMIRALS[id].get("fac", "voidsworn") == faction)
 		if admirals.is_empty():
 			_fail("No admirals for " + faction)
-			return
+			return engine_errors
 		for level in levels:
 			var summary := {"faction": faction, "difficulty": level, "wins": 0, "losses": [0, 0, 0],
 				"concessions": 0, "timeouts": 0, "errors": 0}
@@ -132,7 +157,9 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 				var row := driver.new_record(faction, level, admiral, seed, arm if not arm.is_empty() else "single")
 				var errors := TrialErrors.new()
 				OS.add_logger(errors)
-				driver.play(row)
+				if pilot != "baseline" or log_decisions or matrix:
+					row.persona = pilot
+				driver.play(row, log_decisions)
 				OS.remove_logger(errors)
 				if not errors.first.is_empty():
 					row.terminal_reason = "engine_error"
@@ -150,9 +177,7 @@ func _full_runs(count: int, ai: String, seed_base: int) -> void:
 	for s in summaries:
 		print("%-11s %-12s %5d %6.1f%% %4d %4d %4d %12d %9d %7d" % [s.faction, s.difficulty,
 			count, 100.0 * s.wins / count, s.losses[0], s.losses[1], s.losses[2], s.concessions, s.timeouts, s.errors])
-	print("RUNS_COMPLETE %d" % (factions.size() * levels.size() * count))
-	if engine_errors > 0:
-		_fail("%d campaign run(s) hit an engine error." % engine_errors)
+	return engine_errors
 
 
 func _next_pair() -> void:
