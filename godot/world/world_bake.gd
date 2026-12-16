@@ -638,6 +638,23 @@ func _display_renderer() -> String:
 	return "" if DisplayServer.get_name() == "headless" else RenderingServer.get_current_rendering_method()
 
 
+func warm_pipeline(code: String, params: Dictionary) -> bool:
+	var work := _bake_job(code, params, Vector2i(8, 8), false)
+	if _exiting or not work.compute: return false
+	var source := _compute_source(code, params, work.size)
+	if source.has("error"): return false
+	var variant := str(source.code).sha256_text()
+	var key := "#warm:" + variant
+	if _jobs.has(key): return false
+	_mutex.lock()
+	var busy := _pipeline_owner.has(variant) or _queue.any(func(q): return q.get("code") == code and not q.board and not q.half_float)
+	_mutex.unlock()
+	if busy: return false
+	work.merge({"key": key, "warm": true, "persist": false})
+	_enqueue(work, false)
+	return _jobs.has(key)
+
+
 static func _format_key(key: String, bc7: bool) -> String:
 	return (key + "|bc7").sha256_text() if bc7 else key
 
@@ -714,10 +731,13 @@ func _loading() -> bool:
 	var t := _tree()   # issue 1765: a service still waiting on its deferred add has no get_tree()
 	return t != null and t.has_group(&"battle_loading")
 
+var _last_process_ms := Time.get_ticks_msec()
+
 func _process(_dt: float) -> void:
 	if _exiting: return
 	_refresh_worker()
 	_collect_finished()
+	_last_process_ms = Time.get_ticks_msec()
 
 
 # Coalesce a burst into a single main-thread callback. Deferred calls drain
@@ -760,8 +780,10 @@ func _collect_finished() -> void:
 				_record_source(key, str(value.get("source", "")))
 				handed_back = (handed_back + " " if handed_back != "" else "") + key.left(12)
 			var now := Time.get_ticks_msec()
-			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, worker %d until %d, handed back at %d ms)" % [
-				value.source, key, work.size.x, work.size.y, now - work.started, value.get("stages", {}), work.started, work.get("worker_from", work.started), work.get("worker_id", -1), work.get("worker_until", now), now])
+			var late := now - int(work.get("worker_until", now))
+			var stall := ", main thread frame before the hand-back %d ms" % (now - _last_process_ms) if late > 250 else ""
+			print("[world] %s %s %dx%d in %d ms (worker; stages ms %s; queued at %d, worker from %d, worker %d until %d, handed back at %d ms%s)" % [
+				value.source, key, work.size.x, work.size.y, now - work.started, value.get("stages", {}), work.started, work.get("worker_from", work.started), work.get("worker_id", -1), work.get("worker_until", now), now, stall])
 		elif value.get("error", "") != "":
 			push_error("World bake: " + value.error)
 		_jobs.erase(key)
@@ -915,6 +937,9 @@ static func _folder() -> String:
 	return OS.get_environment("VS_WORLD_CACHE") if OS.has_environment("VS_WORLD_CACHE") else CACHE_DIR
 
 func _work(work: Dictionary, worker: Worker) -> Dictionary:
+	if work.get("warm", false):
+		var output := _compute(worker, work.code, work.params, work.size, false)
+		return {"warmed": output.has("maps"), "ms": Time.get_ticks_msec() - work.worker_from}
 	var bc7: bool = work.get("bc7", false)
 	var board: bool = work.get("board", false)
 	var half_mips: bool = work.get("half_mips", false)

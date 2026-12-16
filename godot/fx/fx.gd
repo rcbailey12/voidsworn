@@ -2443,10 +2443,8 @@ func prepare_battle_hulls(off_cover := false) -> bool:
 	var ok: bool = await _prepare_battle_hulls(off_cover)
 	prep_running = false
 	cut_hold = false
-	if _late_watch_after_prep:
+	if not ok:
 		_late_watch_after_prep = false
-		if ok:
-			HULL.start_late_watch()
 	return ok
 
 
@@ -2539,10 +2537,18 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 			await get_tree().process_frame
 			if _parked():
 				return false
-		defer_initial_cuts = false
-		prep_step = ""
-		_prep_to("")
-		return true
+	elif not await _prepare_blocking_cuts(pending):
+		return false
+	defer_initial_cuts = false
+	prep_step = ""
+	_prep_to("")
+	if _late_watch_after_prep:
+		_late_watch_after_prep = false
+		HULL.start_late_watch()
+	return true
+
+
+func _prepare_blocking_cuts(pending: Array[SHIP]) -> bool:
 	# Limit simultaneous cuts so the hull workers and renderer can make progress
 	# together while the loading cover is up.
 	var cut_limit := clampi(OS.get_processor_count() / 2, 1, LOAD_CUT_LIMIT)
@@ -2599,9 +2605,6 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 		await get_tree().process_frame
 		if _parked():
 			return false
-	defer_initial_cuts = false
-	prep_step = ""
-	_prep_to("")
 	return true
 
 

@@ -22,6 +22,7 @@ const PlayerSettings := preload("res://main/player_settings.gd")
 const LoadClock := preload("res://main/load_clock.gd")   # issue 3010: click to first order, off unless VS_LOAD_CLOCK is set
 const SETTINGS_PATH := PlayerSettings.PATH
 const WORLD_BAKE := preload("res://world/world_bake.gd")   # issue 1434: bakes handed back, for the close frame log
+const PL := preload("res://world/world_planet.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 
@@ -1063,6 +1064,10 @@ func _say_title_painted(t: Node) -> void:
 	await RenderingServer.frame_post_draw
 	if is_instance_valid(t) and t == title:
 		print("[main] title menu painted at %d ms after the engine started (first button: %s)" % [Time.get_ticks_msec(), str(t.get("first_label"))])
+		if DisplayServer.get_name() == "headless" or OS.has_environment("VS_NO_BAKE_WARM"): return
+		await get_tree().create_timer(2.0).timeout
+		if not quitting and is_instance_valid(t) and t == title:
+			WORLD_BAKE.service(get_tree()).warm_pipeline(PL.bake_code(), PL.warm_params())
 
 
 var _title_wait := 0   # bumped by each show_title that waits on the host read, and by _clear, so only the newest goes on

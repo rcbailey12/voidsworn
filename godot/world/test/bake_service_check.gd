@@ -112,6 +112,13 @@ class AffinityBake extends ParallelBake:
 		return super._compute(worker, code, params, size, board, half_float)
 
 
+class WarmBake extends ParallelBake:
+	func _compute(worker: Worker, code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
+		_claim_pipeline(worker, _compute_source(code, params, size, board, half_float).code)
+		if params.pass_id == 1: return {"failure": "shader"}
+		return {"maps": _pixels(params, size)}
+
+
 var failures := 0
 var folder := OS.get_temp_dir().path_join("bake_service_check_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 
@@ -459,6 +466,30 @@ func _parallel() -> void:
 	svc.free()
 
 
+func _warm_pipeline() -> void:
+	var code := PLANET.bake_code()
+	var params := PLANET.warm_params()
+	var svc := WarmBake.new()
+	root.add_child(svc)
+	if DisplayServer.get_name() == "headless":
+		var headless := BAKE.new()
+		_check(not headless.warm_pipeline(code, params) and headless._jobs.is_empty(), "no warm job headless")
+		headless.free()
+	var files := DirAccess.get_files_at(folder)
+	for i in 2:
+		params.pass_id = i
+		_check(svc.warm_pipeline(code, params) and not svc.warm_pipeline(code, params), "queue only one warm per program")
+		var replies := _finished(svc, 1)
+		_check(replies.size() == 1 and replies[0].work.size == Vector2i(8, 8) and replies[0].value.warmed == (i == 0), "warm reports compute result")
+		svc._collect_finished()
+		_check(svc._jobs.is_empty() and not svc.warm_pipeline(code, params), "skip an owned pipeline")
+		code += "\n"
+	_check(BAKE._pins.is_empty() and BAKE._cache.is_empty() and svc._unsaved.is_empty() and DirAccess.get_files_at(folder) == files
+		and svc._failed_shaders.is_empty() and svc._worker_failed_shaders.is_empty(), "warm leaves no pins, maps, files or shader failures")
+	svc._join_worker()
+	svc.free()
+
+
 func _affinity() -> void:
 	var svc := AffinityBake.new()
 	svc.name = "WorldBakes"
@@ -782,6 +813,7 @@ func _run() -> void:
 	await _queue_and_close()
 	await _parallel()
 	await _affinity()
+	_warm_pipeline()
 	await _parallel_retirement()
 	await _planet_pair()
 	await _disk()

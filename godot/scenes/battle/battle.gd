@@ -1898,7 +1898,7 @@ func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 	SKEEP.event("ship %s prime paint (%s fmt %x)" % [load_ship_code,
 		StageIn._warm_shader_name(work["mat"]), int(work["surface"]["format"])])
 	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
-	_paint_tid = WorkerThreadPool.add_task(StageIn.bake_paint_prime.bind(work))
+	_paint_tid = WorkerThreadPool.add_task(StageIn.bake_paint_prime.bind(work), true, "ship paint prime")
 	# Yield at least once even for a cache hit. No second cold request or proxy draw shares this frame.
 	while true:
 		if not await _ls_yield(gen, true):
@@ -1975,7 +1975,7 @@ func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
 						parts[k] = d
 		_ls["worst_fx_parts"] = parts
 	hud.loading_count(install.count, total)
-	return await _ls_yield(gen)
+	return await _ls_yield(gen, true)
 
 
 func _make_views_sliced(gen: int) -> bool:
