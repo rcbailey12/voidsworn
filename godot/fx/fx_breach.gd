@@ -3536,13 +3536,28 @@ static func _cane(hull, pt: Part, E: Ent, a: Vector3, b: Vector3, w: float, slan
 	var ri: Array[Vector3] = []
 	for q in rb:
 		ri.append(cb.lerp(q, 0.38))
+	var open_dir := E.c + E.n * E.R - cb
 	for k in 6:
 		var k1 := (k + 1) % 6
 		var nm := ((ra[k] + ra[k1]) * 0.5 - a).normalized()
 		_quad(pt, ra[k], ra[k1], rc[k1], rc[k], nm, Color(PART_WALL, 0.22 + 0.10 * float(k % 2), GLASS_CAME, 1))
 		_quad(pt, rc[k], rc[k1], rb[k1], rb[k], nm, Color(col.r, col.g * (0.85 + 0.15 * float(k % 2)), col.b, 1))
-		_quad(pt, ri[k], rb[k], rb[k1], ri[k1], cut_n, Color(col.r, 1.0, col.b, 1))
-		_tri(pt, cb, ri[k], ri[k1], cut_n, cut_n, cut_n, cut_n, Color(PART_WALL, col.g, GLASS_SEAM, 1))
+		# Orient every slanted end-cap and luminous core triangle strictly toward the opening so curved hulls never flip a face.
+		var ring_col := Color(col.r, 1.0, col.b, 1)
+		for rq in [[ri[k], rb[k], rb[k1]], [ri[k], rb[k1], ri[k1]]]:
+			var q0: Vector3 = rq[0]
+			var q1: Vector3 = rq[1]
+			var q2: Vector3 = rq[2]
+			var qn := (q1 - q0).cross(q2 - q0)
+			qn = qn.normalized() if qn.length_squared() > 1e-12 else open_dir.normalized()
+			if qn.dot(open_dir) < 0.0:
+				qn = -qn
+			_tri(pt, q0, q1, q2, qn, qn, qn, qn, ring_col)
+		var cn := (ri[k] - cb).cross(ri[k1] - cb)
+		cn = cn.normalized() if cn.length_squared() > 1e-12 else open_dir.normalized()
+		if cn.dot(open_dir) < 0.0:
+			cn = -cn
+		_tri(pt, cb, ri[k], ri[k1], cn, cn, cn, cn, Color(PART_WALL, col.g, GLASS_SEAM, 1))
 
 
 # Issue 2125: follow the polygon cut, then step inward through two broken glass walls. No face spans the centre.
@@ -3656,20 +3671,25 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 	var n := E.n
 	var lid := E.th * 1.6 + R * 0.04   # just under the skin's back
 	if E.thin_shear:
-		# the chipped layer's backing: two frame strips crossing under it
-		var strip_h := E.th * 0.8
+		# the chipped layer's backing: two frame strips crossing under it (segmented along curved glass shells so neither face protrudes)
+		if E.v2 == 4:
+			var strip_h := minf(E.th * 0.42, E.cut * 0.42)
+			var mid_drop := clampf(E.cut * 0.50, strip_h * 0.5 + 0.004, maxf(strip_h * 0.5 + 0.004, E.th - strip_h * 0.5 - 0.004))
+			const SEGS := 6
+			for j in 2:
+				var d := (E.t1 if j == 0 else E.t2)
+				var pts: Array[Vector3] = []
+				for si in SEGS + 1:
+					var u := lerpf(-1.2, 1.2, float(si) / float(SEGS))
+					var base_p := E.c + d * (R * u)
+					var top_p := _skin_top(hull, E, base_p)
+					pts.append(base_p + n * (top_p - mid_drop))
+				for si in SEGS:
+					_beam(pt, pts[si], pts[si + 1], R * 0.12, strip_h, n, Color(PART_WALL, 0.6, 0.25, 1))
+			return ends
 		for j in 2:
 			var d := (E.t1 if j == 0 else E.t2)
-			var p_neg := E.c - d * R * 1.2
-			var p_pos := E.c + d * R * 1.2
-			var drop := E.cut * 0.9
-			if E.v2 == 4:
-				var min_top := minf(0.0, minf(_skin_top(hull, E, p_neg), _skin_top(hull, E, p_pos)))
-				var perp := (E.t2 if j == 0 else E.t1) * (R * 0.07)
-				for cp in [p_neg + perp, p_neg - perp, p_pos + perp, p_pos - perp]:
-					min_top = minf(min_top, _skin_top(hull, E, cp))
-				drop = maxf(drop, -min_top + strip_h * 0.5 + 0.004)
-			_beam(pt, p_neg - n * drop, p_pos - n * drop, R * 0.14, strip_h, n, Color(PART_WALL, 0.6, 0.25, 1))
+			_beam(pt, E.c - d * R * 1.2 - n * E.cut * 0.9, E.c + d * R * 1.2 - n * E.cut * 0.9, R * 0.14, E.th * 0.8, n, Color(PART_WALL, 0.6, 0.25, 1))
 		return ends
 	if E.v2 == 4 and E.facets > 2:
 		return _glass_mouth(hull, pt, E, r)

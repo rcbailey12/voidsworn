@@ -214,7 +214,11 @@ func _check_mouth() -> void:
 	var curved_bad_tris := 0
 	var curved_bad_nrm := 0
 	var curved_bad_seam := 0
+	var curved_seeds: Array[int] = []
 	for sd in range(1, 33):
+		curved_seeds.append(sd)
+	curved_seeds.append(519)
+	for sd in curved_seeds:
 		var ce = BREACH.place_hole(curved, Vector3(0, 0, 0), Vector3.UP, 1.0, float(sd), "ithar")
 		if ce.facets <= 2:
 			curved_ok = false
@@ -249,11 +253,11 @@ func _check_mouth() -> void:
 				if cw.dot(open_dir) <= 0.0 or nrm.dot(open_dir) <= 0.0:
 					curved_bad_seam += 1
 					curved_ok = false
-	_check(curved_ok and curved_tested == 32,
-		"curved convex plating (radius 2R): %d/32 populated mouths, zero protrusions (%d), nonzero tris (%d bad), nrm-winding (%d bad), seam-opening (%d bad)"
-		% [curved_tested, curved_protrusions, curved_bad_tris, curved_bad_nrm, curved_bad_seam])
+	_check(curved_ok and curved_tested == curved_seeds.size(),
+		"curved convex plating (radius 2R): %d/%d populated mouths (incl. seed 519), zero protrusions (%d), nonzero tris (%d bad), nrm-winding (%d bad), seam-opening (%d bad)"
+		% [curved_tested, curved_seeds.size(), curved_protrusions, curved_bad_tris, curved_bad_nrm, curved_bad_seam])
 
-	# 4. Verify thin-chip backing strips keep 0.25 (distinct from GLASS_CAME 0.45) and stay below curved convex plating.
+	# 4. Verify thin-chip backing strips keep 0.25 (distinct from GLASS_CAME 0.45) and stay between outer & inner faces of a curved 2R shell (thickness 0.30).
 	var thin_e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 17.0, "ithar")
 	thin_e.thin_shear = true
 	var thin_pt := BREACH.Part.new()
@@ -272,13 +276,16 @@ func _check_mouth() -> void:
 	var ctr := RandomNumberGenerator.new()
 	ctr.seed = 17
 	BREACH.dress(curved, cthin_pt, cthin, ctr)
-	var cthin_protrusions := 0
+	var cthin_outer_bad := 0
+	var cthin_inner_bad := 0
 	for v in cthin_pt.pos:
-		var radial_y := sqrt(maxf(0.0, 4.0 - v.z * v.z)) - 2.0
-		if v.y > radial_y + 1e-3:
-			cthin_protrusions += 1
-	_check(thin_has_backing and thin_no_came and not cthin_pt.pos.is_empty() and cthin_protrusions == 0,
-		"thin-chip backing strips use 0.25 (never GLASS_CAME 0.45) and conform below curved 2R skin (protrusions=%d)" % cthin_protrusions)
+		var r_shell := Vector2(v.z, v.y + 2.0).length()
+		if r_shell >= 2.0 - 1e-3:
+			cthin_outer_bad += 1
+		if r_shell <= 1.7 + 1e-3:
+			cthin_inner_bad += 1
+	_check(thin_has_backing and thin_no_came and not cthin_pt.pos.is_empty() and cthin_outer_bad == 0 and cthin_inner_bad == 0,
+		"thin-chip backing strips use 0.25 (never GLASS_CAME 0.45) and stay strictly inside curved 2R shell [1.7, 2.0] (outer_bad=%d, inner_bad=%d)" % [cthin_outer_bad, cthin_inner_bad])
 
 
 func _check_shaders() -> void:
