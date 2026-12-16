@@ -34,12 +34,7 @@ static func flight_size(fx, shot: Dictionary) -> float:
 	return size(fx, {}, float(shot["force"])) * float(shot["layer_pulse"])
 
 
-# Issue 4041 (Pass 3A): reversible weapon- & faction-scoped lw_* atlas warmup.
-static func lossless_perf3() -> bool:
-	return OS.get_environment("VS_LOSSLESS_PERF3") != "0"
-
-
-# Retired Stage 2 aliases and unused fragment-spray kinds (never drawn at runtime; skipped when lossless_perf3() is on).
+# Retired Stage 2 aliases and unused fragment-spray kinds (never drawn at runtime).
 const RETIRED_KINDS := {
 	"lw_impact_debris": true,          # impact.gd KEEP_HULL_FRAGMENTS := true
 	"lw_impact_shards": true,          # impact.gd KEEP_HULL_FRAGMENTS := true
@@ -198,34 +193,32 @@ static func _wanted_kinds(factions: Dictionary, looks: Dictionary, has_shield: b
 
 
 # Issue 3123 / 3130 / 4041: warm weapon layer atlases in the background during battle warm-up so no piece stalls mid-fight.
-# Empty roster (fx == null or fx.ships.is_empty() with no delta factions/loadout) or VS_LOSSLESS_PERF3=0 keeps the full gallery.
+# Bench ships can fire arbitrary weapons. Only scope a battle with a known loadout or an explicit arrival/delta.
 static func warm_paths(fx = null, only_factions: Array = [], only_loadout: Array = []) -> Array:
 	var scoped := false
 	var want := {}
-	if lossless_perf3():
-		var has_ships: bool = fx != null and ("ships" in fx) and not (fx.ships as Dictionary).is_empty()
-		if has_ships or not only_factions.is_empty() or not only_loadout.is_empty():
-			scoped = true
-			var factions := {}
-			var looks := {}
-			var has_shield := false
-			if has_ships:
-				for s in (fx.ships as Dictionary).values():
-					var fac := ""
-					if s is Dictionary:
-						fac = str((s as Dictionary).get("faction", ""))
-						if bool((s as Dictionary).get("shielded", false)):
-							has_shield = true
-						_add_loadout(factions, looks, (s as Dictionary).get("warm_weapons", []))
-					elif s is Object:
-						if "faction" in s:
-							fac = str(s.faction)
-						if "shielded" in s and bool(s.shielded):
-							has_shield = true
-						if s.has_meta("warm_weapons"):
-							_add_loadout(factions, looks, s.get_meta("warm_weapons", []))
-					if _add_faction(factions, looks, fac):
-						has_shield = true
+	if FXW.lossless_perf3():
+		scoped = not only_factions.is_empty() or not only_loadout.is_empty()
+		var factions := {}
+		var looks := {}
+		var has_shield := false
+		if fx != null and "ships" in fx:
+			for s in (fx.ships as Dictionary).values():
+				var loadout: Variant
+				if s is Dictionary:
+					loadout = s.get("warm_weapons", [])
+				elif s is Object and is_instance_valid(s):
+					loadout = s.get_meta("warm_weapons", [])
+				else:
+					continue
+				if loadout is Array and not loadout.is_empty():
+					scoped = true
+					_add_loadout(factions, looks, loadout)
+				if _add_faction(factions, looks, str(s.faction) if "faction" in s else ""):
+					has_shield = true
+				if "shielded" in s and bool(s.shielded):
+					has_shield = true
+		if scoped:
 			for raw_fac in only_factions:
 				if _add_faction(factions, looks, str(raw_fac)):
 					has_shield = true

@@ -2829,7 +2829,7 @@ func warm_arrival(s: SHIP) -> void:
 	if not fresh or cam == null:
 		return
 	var lw_asked := 0
-	if LW_BOOK.lossless_perf3():
+	if WEAP.lossless_perf3():
 		lw_asked = LW_BOOK.warm_request(self, [str(s.faction)], s.get_meta("warm_weapons", []))
 	var tmp := Node3D.new()
 	tmp.name = "fx_warm_arrival"
@@ -3682,7 +3682,7 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		DEATH.DEATH_VFX.warm_factions(self, only.keys())
 	var new_loadout: Array = plan.get("loadout", [])
 	var lw_asked := 0
-	if LW_BOOK.lossless_perf3() and (not only.is_empty() or not new_loadout.is_empty()):
+	if WEAP.lossless_perf3() and (not only.is_empty() or not new_loadout.is_empty()):
 		lw_asked = LW_BOOK.warm_request(self, only.keys(), new_loadout)
 	var rng_keep: int = rng.state
 	var guns := 0
