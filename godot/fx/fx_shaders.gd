@@ -2935,6 +2935,7 @@ void fragment() {
 	// R416 (Nov 24, Ryan's yes): the old Chorus magenta flesh, Glasswright glow and Eclipse bus looks are retired; the V2
 	// look below is the only faction look
 	vec3 em_hdr = vec3(0.0);   // Fable B-review H2: rim heat, bus tips and fresh burns (the HDR band; R555, no soft cap)
+	float glass_spec = 0.0;   // issue 4048: the Glasswright mouth's own sheen (0: the shared value below)
 	if (wound_v2 >= 0) {
 		// R416 5.2: the inside of an open wound in the faction's own matter, lit (never a black portal): the cut edge shows
 		// the plate's bare thickness, the mouth dressing its own material (COLOR.b: 0.25 beam or cable, 0.5 tendon,
@@ -2972,16 +2973,56 @@ void fragment() {
 		if (wound_v2 == 3) { em += v2_interior_accent * 0.05 * pow(abs(sin(p.x * 22.0 + n1 * 5.0)), 8.0) * (0.8 + 0.2 * sin(scene_t * 2.3 + seed)); }
 		if (wound_v2 == 4) {
 			// Issue 2125 / R431: the facets are geometry, not dark tiles painted over the floor. Colour lives on seams.
+			// Issue 4048 (Ryan, Dec 16 2026: "very cheap and not coherent with the rest of the glasswright ship"): the
+			// mouth is the hull's own blown glass, vitreous and glossy (0.06 to 0.22), never 0.65 grey plastic. Pane cross
+			// sections and snapped canes are warm ivory pearl (#e4ebe7), crystal splinters are clear glass whose broken
+			// facets catch a soft prism at grazing view, and the seams are luminous jewel filaments (emerald, sapphire,
+			// amethyst, gold) like the stained-glass lattice outside.
 			bool rim = part > 0.95;
 			bool seam = dress > 0.60 && dress < 0.65; // fx_breach GLASS_SEAM
+			bool shard = dress > 0.7 && dress < 0.8;
+			bool cane = dress > 0.35 && dress < 0.4;  // fx_breach GLASS_CANE
 			// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
-			base = v2_interior_lift * mix(0.48, 1.30, vC.g);
-			if (rim) { base = v2_rim_metal * mix(0.38, 0.50, n2); }
-			rough = seam ? 0.25 : 0.65;
+			vec3 pearl = vec3(0.78, 0.83, 0.80);
+			float gfres = pow(1.0 - clamp(abs(dot(snorm(NORMAL), VIEW)), 0.0, 1.0), 3.0);
+			vec3 gprism = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + vC.g * 1.7 + gfres * 1.2 + seed * 0.13));
+			int jw = int(floor(fract(vC.g * 3.7 + seed * 0.31) * 4.0));
+			vec3 jewel = jw == 0 ? vec3(0.25, 1.0, 0.55) : (jw == 1 ? vec3(0.32, 0.58, 1.0) : (jw == 2 ? vec3(0.66, 0.42, 1.0) : vec3(1.0, 0.72, 0.24)));
+			base = mix(v2_interior_lift, pearl * 0.52, 0.55) * mix(0.55, 1.15, vC.g);
+			rough = mix(0.22, 0.14, vC.g);
 			metal = 0.0;
-			ao = rim ? 0.9 : mix(0.45, 0.9, vC.g);
-			em = base * 0.16;
-			if (seam) { em += mix(v2_interior_accent, vec3(0.63, 0.49, 1.0), vC.g) * 0.25; }
+			ao = mix(0.5, 0.95, vC.g);
+			em = base * 0.10 + mix(v2_interior_accent, gprism, 0.6) * gfres * 0.05;
+			glass_spec = 0.5;
+			if (rim) {
+				base = pearl * mix(0.52, 0.72, vC.g) * (0.92 + 0.16 * n2);
+				rough = 0.10;
+				ao = 0.95;
+				em = pearl * 0.05 + gprism * gfres * 0.08;
+				glass_spec = 0.55;
+			}
+			if (cane) {
+				base = pearl * mix(0.55, 0.78, vC.g);
+				rough = 0.12;
+				ao = 0.95;
+				em = pearl * 0.04 * vC.g + v2_interior_accent * 0.03 + gprism * gfres * 0.06;
+				glass_spec = 0.55;
+			}
+			if (shard) {
+				// clear cut glass: little body colour, a strong sheen and the prism catch on its facets
+				base = mix(pearl * 0.34, jewel * 0.2, 0.18) * mix(0.8, 1.1, vC.g);
+				rough = 0.06;
+				ao = 1.0;
+				em = mix(v2_interior_accent, gprism, 0.7) * (0.03 + 0.22 * gfres) + jewel * 0.03;
+				glass_spec = 0.7;
+			}
+			if (seam) {
+				base = pearl * 0.3;
+				rough = 0.08;
+				ao = 1.0;
+				em = mix(v2_interior_accent, jewel, 0.7) * 0.32 * (0.85 + 0.15 * fl);
+				glass_spec = 0.5;
+			}
 			em_hdr = vec3(0.0);
 		}
 		// Issue 2966 r6 (one model): with the faction's plate finish on, the cut thickness, the plate's back, the cavity and
@@ -3092,6 +3133,7 @@ void fragment() {
 	AO = ao;
 	AO_LIGHT_AFFECT = 1.0;
 	SPECULAR = (chitin ? 0.18 : 0.3) * ao;
+	if (glass_spec > 0.0 && style != 14) { SPECULAR = glass_spec * ao; }
 	// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
 	// Rim heat, bus tips and fresh burns (em_hdr) and the soft cavity glow (em) both pass as authored.
 	EMISSION = (max(em, vec3(0.0)) + max(em_hdr, vec3(0.0))) * 0.5 * fx_gain;
@@ -3627,18 +3669,30 @@ void fragment() {
 			em = v2_interior_accent * crack * 0.05 * (0.8 + 0.2 * sin(scene_t * 2.3 + seed)) * a;
 			hs = 0.0;
 		} else if (wound_v2 == 4) {
-			float cr = v2rays(q / R, 7.0 + floor(h21(vec2(seed, 2.0)) * 3.0), seed, 0.03);
+			// Issue 4048 (Ryan, Dec 16 2026: the damage "doesnt even look like it's related to the ship"): a hit on blown
+			// glass stars and crazes. Straight primary rays, finer forked rays between them, broken ring arcs and a few
+			// cleaved micro-facets, all pale pearl and clear glass that catch the sheen and a faint prism glint. No soot,
+			// no dark blotch, no grey disc: the old chipped cells were grey rim metal at up to 64% cover.
+			float cr = v2rays(q / R, 7.0 + floor(h21(vec2(seed, 2.0)) * 3.0), seed, 0.024);
+			float fork = v2rays(q / R * 1.7 + vec2(h21(vec2(seed, 5.0)), h21(vec2(seed, 6.0))) * 0.3, 9.0, seed + 11.0, 0.03) * (1.0 - smoothstep(0.35, 0.75, u));
 			vec2 vc = v2cells(q / R * 3.0 + seed);
-			float plane = (1.0 - smoothstep(0.0, 0.05, vc.x)) * (1.0 - smoothstep(0.6, 1.2, u));
-			float gone = step(0.8, vc.y) * (1.0 - smoothstep(0.2, 0.7, u));
-			float m = max(max(cr, plane), gone * 0.8);
+			float plane = (1.0 - smoothstep(0.0, 0.04, vc.x)) * (1.0 - smoothstep(0.5, 1.0, u));
+			float ga = atan(q.y, q.x) * 1.1140846 + seed * 3.0;
+			float gcell = floor(ga);
+			float rr = 0.2 + 0.25 * h21(vec2(gcell, seed + 2.0));
+			float arc = (1.0 - smoothstep(0.012, 0.03, abs(u - rr))) * step(0.45, h21(vec2(gcell, seed + 7.0)));
+			float chip = step(0.82, vc.y) * (1.0 - smoothstep(0.15, 0.45, u));
+			float lines = max(max(cr, fork * 0.8), max(plane * 0.7, arc * 0.85));
 			material_edge = max(cr, plane) * 0.75;
-			alb = mix(v2_rim_metal * 0.55, vec3(0.9, 0.94, 1.0), max(cr, plane));
-			// Show the fracture lines, not a translucent frosted sheet across the recessed pearl.
-			a *= m * m;
-			rough = 0.30;
-			vec3 spec = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + vc.y));
-			em = (v2_interior_accent * (cr * 0.35 + gone * 0.25) + spec * plane * 0.06) * a;
+			vec3 pearl = vec3(0.78, 0.83, 0.80);
+			alb = mix(pearl, vec3(0.92, 0.95, 0.96), lines);
+			// Show the fracture lines and the few chipped facets, never a frosted sheet across the pane.
+			a *= max(lines * lines, chip * 0.3);
+			rough = mix(0.16, 0.06, max(lines, chip));
+			float gfres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.0);
+			vec3 spec = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + vc.y + gfres * 0.8));
+			float glint = chip * smoothstep(0.82, 1.0, fract(vc.y * 7.0 + dot(VIEW, vec3(1.3, 2.1, 0.7)) * 1.5));
+			em = (v2_interior_accent * (cr * 0.28 + fork * 0.08) + spec * (plane * 0.05 + glint * 0.18 + lines * gfres * 0.06)) * a;
 			hs = 0.0;
 		} else if (wound_v2 == 5) {
 			float st = max(abs(q.x), abs(q.y)) / R;
@@ -3692,6 +3746,11 @@ void fragment() {
 	// a dark halo light grey on the PC frigate, so the darkening never showed
 	METALLIC = mix(0.35, 0.0, hs);
 	SPECULAR = mix(0.5, 0.1, hs);
+	if (wound_v2 == 4 && style != 14 && style != 16 && style != 17 && style != 18) {
+		// Issue 4048: glass fractures are vitreous: no metal, a clear sheen.
+		METALLIC = 0.0;
+		SPECULAR = 0.6;
+	}
 	if (wound_v2 == 0) {
 		// Issue 2966 r12b + polish: burnt Sunward slag and soot stay dark matte charcoal crust with specular AA.
 		vec3 mk_dn = fwidth(NORMAL);
@@ -4101,6 +4160,13 @@ void fragment() {
 	vec3 em = v2_interior_accent * r.z * pulse * fade * open_f * 0.35 * pw;
 	if (!stock_trim) { em += v2_interior_accent * near * 0.04 * (1.0 - wr); }
 	em += glass_pearl * 0.08 * glass_reveal;
+	if (wound_v2 == 4 && open_f > 0.0) {
+		// Issue 4048: exposed glass ribs and gilt optical frames catch a soft pearl-to-prism Fresnel rim, so an open room
+		// reads as the ship's own glasswork, not flat slate. Grazing view only, faint, and dimmed on a wreck.
+		float gfres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
+		vec3 gprism = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + gfres * 1.1 + r.x * 0.3));
+		em += mix(vec3(0.78, 0.83, 0.80), gprism, 0.4) * gfres * 0.05 * open_f * (1.0 - wr * 0.6);
+	}
 	// The small physical core can retain light. Do not emit from the whole housing or wall.
 	if (wound_v2 == 4 && role == 2 && wr > 0.0) {
 		vec3 core_tex = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb;

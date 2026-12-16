@@ -13,6 +13,7 @@ const LOOK := preload("res://fx/faction_look.gd")
 const HULK_DENSITY := 0.75
 const HULK_WISP_DENSITY := 0.11
 const HULK_SETTLE_S := 60.0
+const GLASS_PRISM := 0.6  # issue 4048: the Glasswright vapour's prism shimmer on its wisp edges (DAMAGE_PLUME sheath_prism)
 
 enum Form { SCORCH, DENT, WOUND, VENT, WISP, WING, HULK }
 enum Profile { BASE, ELECTRIC, VIOLET }
@@ -106,6 +107,7 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 	var power := 0.0
 	var period := 1.8
 	var life := 0.0
+	var prism := 0.0
 	match form:
 		Form.SCORCH:
 			density = 0.34
@@ -135,7 +137,15 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 			power *= 0.42
 			if form == Form.WING: sheath = glow * 0.17
 		2: # Clean pale vapour, with no soot or thermal core.
+			# Issue 4048 (Ryan, Dec 16 2026: Glasswright damage looked cheap and unrelated to the ship): a thin, fine
+			# sheath of translucent coolant and crystal vapour, lit pearl with a soft prism shimmer on its edges, never an
+			# opaque grey puff. The hot core stays off (glass never burns); the shimmer is the baked wisps' own edges.
 			power = 0.0
+			if form != Form.HULK:
+				density *= 0.4
+				width *= 0.78
+				sheath = sheath.lerp(glow, 0.5)
+				prism = GLASS_PRISM
 		3: # Ionisation takes the wound colour, never flame.
 			if form == Form.WING: sheath = glow * 0.095
 			else: power = 0.0
@@ -154,6 +164,8 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 	m.set_shader_parameter("core_power", power)
 	m.set_shader_parameter("density", density)
 	m.set_shader_parameter("dimensions", Vector2(length * width, length))
+	if prism > 0.0:
+		m.set_shader_parameter("sheath_prism", prism)
 	if form == Form.HULK:
 		var amount := LOOK.smoke(faction)
 		set_gas(m, faction, length, width, amount, HULK_DENSITY)

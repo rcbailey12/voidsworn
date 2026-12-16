@@ -361,6 +361,10 @@ const HULL_BLOCK := """if (fx_scorch_count > 0) {
 		float fx_hue = 0.42 + 0.46 * fract(dot(fx_lq, vec3(0.11, 0.07, 0.13)));
 		vec3 fx_spec = mix(0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + fx_hue)), vec3(1.0), 0.45);
 		EMISSION += mix(fx_scorch_col, fx_spec, 0.5) * fx_pl * smoothstep(0.35, 0.9, fx_sc) * (0.08 + 0.30 * fx_heat);
+		// issue 4048: each fracture plane is a cleaved glass facet: pale pearl and glossy, never a dull or dark line
+		float fx_gfp = fx_pl * smoothstep(0.35, 0.9, fx_sc);
+		ALBEDO = mix(ALBEDO, vec3(0.86, 0.90, 0.89), fx_gfp * 0.35);
+		ROUGHNESS = mix(ROUGHNESS, 0.08, fx_gfp * 0.6);
 	}
 }
 """

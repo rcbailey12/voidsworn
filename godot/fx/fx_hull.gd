@@ -521,6 +521,9 @@ static func target_substance(faction: String) -> String:
 	return "metal"
 
 
+# Issue 4048: the Glasswright lip's clearcoat line, dropped where the source draws no coat (a write turns the pass on).
+const GLASS_COAT_LINE := "\tCLEARCOAT = max(CLEARCOAT, 0.5 * max(fx_frost, fx_gcraze));   // issue 4048: only where the source draws a coat\n"
+
 # Every hull's lights dim as it wears. Metal surfaces also darken and collect soot at their hits.
 const WEAR_WEATHER := 0.45   # fx_weather at full wear
 const WEAR_POWER := 0.65     # the share of the hull's light lost at full wear
@@ -662,6 +665,7 @@ float fx_px = length(fwidth(fx_hull_p));
 float fx_wound_back = 0.0;   // run 8: the hull's inside seen through a heavy wound stays dark (B21_11 pale pod bulge)
 float fx_lip_wide = 0.0;     // run 8: a wider band round a heavy wound where grazing sheen is held off (white speckle)
 float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where it curves off (matte, no sheen, rim or coat)
+float fx_gcraze = 0.0;       // issue 4048: the Glasswright craze web round a broken lip (fx_v2 4 only)
 """
 	if fixed_wreck:
 		# Issue 2966 r7 (Neon look r6, FIX FIRST 3): a wreck piece draws both sides, and the Vigil's layered plates touch
@@ -750,6 +754,22 @@ float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where 
 		fx_lip_wide = max(fx_lip_wide, 1.0 - smoothstep(R * 0.1, R * 0.5, max(edge + R * 0.035, 0.0)));
 	}
 	fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
+	if (fx_v2 == 4) {
+		// Issue 4048: blown glass breaks in a starred craze, not a char ring. Straight rays run out from the broken lip
+		// at uneven lengths, with a few broken ring arcs between them, all in hull space so nothing swims with the view.
+		float fx_ge = max(edge, 0.0) / R;
+		float fx_gseed = fract(fx_mouths[i].w * 7.31 + float(i) * 0.618);
+		float fx_gk = (atan(y, x) / 6.2831853 + 0.5) * 11.0 + fx_gseed * 3.0;
+		float fx_gid = floor(fx_gk);
+		float fx_gr = sqrt(plane2);
+		float fx_gw = R * 0.03 + fx_px;
+		float fx_gray = 1.0 - smoothstep(fx_gw * 0.4, fx_gw, abs(fract(fx_gk) - 0.5) * 0.5712 * fx_gr);
+		float fx_glen = 0.28 + 0.6 * burnt_hash(vec3(fx_gid, fx_gseed, 1.7));
+		fx_gray *= 1.0 - smoothstep(fx_glen * 0.6, fx_glen, fx_ge);
+		float fx_grr = 0.16 + 0.22 * burnt_hash(vec3(fx_gid, fx_gseed, 4.3));
+		float fx_garc = (1.0 - smoothstep(fx_gw * 0.4, fx_gw, abs(fx_ge - fx_grr) * R)) * step(0.48, burnt_hash(vec3(fx_gid, fx_gseed, 8.9)));
+		fx_gcraze = max(fx_gcraze, max(fx_gray, fx_garc * 0.8) * (1.0 - smoothstep(0.55, 0.9, fx_ge)));
+	}
 }
 """
 	var inside := """
@@ -778,6 +798,17 @@ if (fx_v2 == 0) {
 	METALLIC *= 1.0 - 0.72 * fx_lip_char;
 	CLEARCOAT *= 1.0 - max(fx_soot, fx_buckle * 0.75);
 	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_lip_char));
+} else if (fx_v2 == 4) {
+	// Issue 4048 (Ryan, Dec 16 2026: the wounds "dont even look like it's related to the ship"): glass does not char.
+	// Round a Glasswright hole the plating keeps its gloss, clearcoat and stained-glass light up to the broken lip.
+	// Only a thin frosted stress band at the lip and the craze web change: vitreous, never chalk-matte.
+	float fx_frost = smoothstep(0.62, 1.0, fx_soot);
+	ROUGHNESS = mix(ROUGHNESS, clamp(ROUGHNESS, 0.16, 0.30), fx_frost);
+	ROUGHNESS = mix(ROUGHNESS, 0.08, fx_gcraze * 0.7);
+	METALLIC *= 1.0 - 0.6 * max(fx_frost, fx_gcraze);
+	CLEARCOAT = max(CLEARCOAT, 0.5 * max(fx_frost, fx_gcraze));   // issue 4048: only where the source draws a coat
+	// Geometric specular antialiasing still covers fast-turning buckled faces, so a facet never sparkles white.
+	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_frost));
 } else {
 	float fx_matte = max(fx_soot, fx_buckle * 0.75);
 	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte));
@@ -819,7 +850,18 @@ if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
 }
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;
+vec3 fx_glass_em = EMISSION;
 EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
+if (fx_v2 == 4 && !fx_back_face) {
+	// Issue 4048: the stained glass keeps glowing right up to the fractured lip (no blackout circle round the hole).
+	float fx_lipband = smoothstep(0.62, 1.0, fx_soot);
+	EMISSION = fx_glass_em * (1.0 - smoothstep(0.9, 1.0, fx_soot)) * clamp(fx_power, 0.0, 1.0) * fx_flick;
+	// Crazed ivory-pearl cross sections catch the light; a soft prism catch rides the broken edge at grazing view.
+	ALBEDO = mix(ALBEDO, vec3(0.78, 0.83, 0.80), clamp(fx_gcraze * 0.6 + fx_lipband * 0.22, 0.0, 0.7) * (1.0 - fx_kept));
+	float fx_gfres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
+	vec3 fx_gprism = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + fx_gfres * 1.3 + fx_gcraze * 0.21));
+	EMISSION += mix(interior_light, fx_gprism, 0.65) * max(fx_gcraze, fx_lipband * 0.5) * (0.015 + 0.075 * fx_gfres) * (1.0 - fx_kept);
+}
 if (fx_v2 == 4 || fx_v2 == 5) {
 	// Colour stays on the cut lip. A broad sheen makes a pearl opening read flat and obsidian read lilac.
 	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
@@ -891,6 +933,7 @@ if (fx_back_face) {
 	# Issue 2966 r12c: likewise only damp a clearcoat the source draws (a write turns the coat pass on).
 	if not source.contains("CLEARCOAT"):
 		inside = inside.replace("CLEARCOAT *= 1.0 - fx_matte;   // r12c: a lacquer coat would keep the mirror the matte took away\n", "")
+		inside = inside.replace(GLASS_COAT_LINE, "")
 	if fixed_wreck:
 		inside = inside.replace(" * fx_flick", "")
 	var LYS = FX_LAYERS.mod("scorch")
