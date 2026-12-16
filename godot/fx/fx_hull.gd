@@ -778,6 +778,20 @@ if (fx_v2 == 0) {
 	METALLIC *= 1.0 - 0.72 * fx_lip_char;
 	CLEARCOAT *= 1.0 - max(fx_soot, fx_buckle * 0.75);
 	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.35), 0.0, 1.0)), max(fx_buckle, fx_lip_char));
+} else if (fx_v2 == 4) {
+	// Issue 4048: Glasswrights blown glass and stained glass keep surrounding clearcoat, metallic pearl/silver cames
+	// and stained-glass gloss intact right up to the breach; only the immediate cleaved lip picks up crisp crazed
+	// ivory-pearl frost, subtle specular AA and vitreous edge catch (never a matte soot blackout circle).
+	float fx_gw_lip = smoothstep(0.68, 1.0, fx_soot);
+	vec3 fx_gw_q = fx_hull_p / max(fx_burnt_cell, vec3(0.001));
+	float fx_gw_p1 = abs(fract(dot(fx_gw_q, vec3(1.7, 0.9, -1.3))) - 0.5);
+	float fx_gw_p2 = abs(fract(dot(fx_gw_q, vec3(-1.1, 1.8, 1.2)) + 0.37) - 0.5);
+	float fx_gw_craze = 1.0 - smoothstep(0.015, 0.085, min(fx_gw_p1, fx_gw_p2));
+	float fx_gw_edge = fx_gw_lip * (0.45 + 0.55 * fx_gw_craze);
+	ROUGHNESS = mix(ROUGHNESS, clamp(ROUGHNESS * 0.85 + 0.08 + 0.16 * fx_gw_craze, 0.08, 0.34), fx_gw_lip);
+	ROUGHNESS = mix(ROUGHNESS, sqrt(clamp(ROUGHNESS * ROUGHNESS + min(2.0 * dot(fx_dn, fx_dn), 0.16), 0.0, 1.0)), fx_gw_lip);
+	SPECULAR = mix(SPECULAR, max(SPECULAR, 0.70), fx_gw_lip);
+	ALBEDO = mix(ALBEDO, mix(ALBEDO, vec3(0.88, 0.91, 0.89), 0.34), fx_gw_edge * 0.55);
 } else {
 	float fx_matte = max(fx_soot, fx_buckle * 0.75);
 	ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.82), smoothstep(0.0, 0.5, fx_matte));
@@ -819,10 +833,18 @@ if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
 }
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;
-EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
-if (fx_v2 == 4 || fx_v2 == 5) {
+float fx_em_mask = fx_v2 == 4 ? (1.0 - smoothstep(0.90, 1.0, fx_soot) * 0.25) : (1.0 - fx_soot);
+EMISSION *= fx_em_mask * clamp(fx_power, 0.0, 1.0) * fx_flick;
+if (fx_v2 == 4) {
+	// Issue 4048: keep stained-glass glow intact right up to the fractured lip and add a restrained prismatic Fresnel catch.
+	float fx_gw_rim = smoothstep(0.74, 1.0, fx_soot);
+	float fx_gw_fr = pow(1.0 - abs(dot(NORMAL, VIEW)), 2.5);
+	float fx_gw_ang = fract(dot(fx_hull_p, vec3(0.73, 1.19, 0.89)) * 0.45 + fx_gw_fr * 0.75);
+	vec3 fx_gw_prism = mix(vec3(0.92, 0.95, 0.93), 0.58 + 0.42 * cos(6.2831853 * (vec3(0.08, 0.38, 0.72) + fx_gw_ang)), 0.65);
+	EMISSION += mix(interior_light, fx_gw_prism, 0.55 + 0.45 * fx_gw_fr) * fx_gw_rim * (0.06 + 0.16 * fx_gw_fr);
+} else if (fx_v2 == 5) {
 	// Colour stays on the cut lip. A broad sheen makes a pearl opening read flat and obsidian read lilac.
-	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
+	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * 0.12;
 }
 if (fx_scorch_count > 0) {
 	// issue 484: soot black at the wound, heat-stained bronze further out, embers that cool with the torn faces
@@ -881,6 +903,13 @@ if (fx_back_face) {
 			float ember = smoothstep(0.982, 1.0, burnt_hash(floor(section * 23.0)));
 			EMISSION += section_light(interior_light, ember, 0.055);
 		}
+	} else if (fx_v2 == 4) {
+		// Issue 4048: inner face of broken blown glass keeps a clean vitreous pearl-glass sheen instead of matte grey.
+		float fx_gw_bfr = pow(1.0 - abs(dot(NORMAL, VIEW)), 2.5);
+		ALBEDO = mix(ALBEDO, interior_roles[0] * mix(0.62, 0.92, finish.x), 0.45 * opening);
+		ROUGHNESS = mix(0.32, 0.14, opening);
+		SPECULAR = (0.58 + 0.24 * fx_gw_bfr) * finish.x * opening;
+		EMISSION += interior_light * fx_gw_bfr * 0.08 * opening;
 	}
 }
 """

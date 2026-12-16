@@ -91,7 +91,11 @@ func _check_fire(fx: FX, s) -> void:
 		if s.faction == "hegemony":
 			_check(core.z > core.y and core.y > core.x, "Directorate breach is blue, not amber")
 		elif s.faction == "ithar":
-			_check(emitter.mat.get_shader_parameter("core_power") == 0.0, "Glasswright breach has no thermal core")
+			var gp := float(emitter.mat.get_shader_parameter("core_power"))
+			var gprism := float(emitter.mat.get_shader_parameter("sheath_prism"))
+			var gdens := float(emitter.mat.get_shader_parameter("density"))
+			_check(gp > 0.0 and gp <= 0.45 and gprism > 0.5 and gdens <= 0.35,
+				"Glasswright breach vents delicate luminous prism vapour, never thick grey smoke or thermal fire")
 
 
 func _metal_droplets(fx: FX) -> Array[ShaderMaterial]:

@@ -95,7 +95,8 @@ func _check_wounds(faction: String) -> void:
 		var sheath: Vector3 = m.get_shader_parameter("colour_sheath")
 		var power: float = m.get_shader_parameter("core_power")
 		_check(core.is_equal_approx(Vector3(core_tint.r, core_tint.g, core_tint.b)), faction + " uses its existing wound colour")
-		_check(power == 0.0 if faction in ["ithar", "deathless"] else power > 0.0, faction + " only has its permitted core")
+		var ithar_prism_ok := power > 0.0 and power <= 0.45 and float(m.get_shader_parameter("sheath_prism")) > 0.5 and float(m.get_shader_parameter("density")) <= 0.35
+		_check(power == 0.0 if faction == "deathless" else (ithar_prism_ok if faction == "ithar" else power > 0.0), faction + " only has its permitted core")
 		_check(faction != "ithar" or sheath.x > 0.20 and sheath.z >= sheath.x, "glass sheath is pale, not soot")
 		_check(faction != "deathless" or (core.z > core.x and sheath.z > sheath.x), "Eclipse core and sheath stay violet")
 		_check(faction != "hegemony" or (core.z > core.y and core.y > core.x and sheath.z > sheath.x),

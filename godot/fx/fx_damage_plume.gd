@@ -134,8 +134,13 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 		1: # Living tissue vents organic mist and a low bioluminescent pulse, never metal fire.
 			power *= 0.42
 			if form == Form.WING: sheath = glow * 0.17
-		2: # Clean pale vapour, with no soot or thermal core.
-			power = 0.0
+		2: # Issue 4048: delicate translucent refractive crystal coolant vapour with soft luminous prism shimmer, never opaque grey smoke.
+			power *= 0.28
+			density *= 0.34
+			width *= 0.62
+			period *= 1.25
+			if form == Form.WING:
+				sheath = glow * 0.35
 		3: # Ionisation takes the wound colour, never flame.
 			if form == Form.WING: sheath = glow * 0.095
 			else: power = 0.0
@@ -154,6 +159,11 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 	m.set_shader_parameter("core_power", power)
 	m.set_shader_parameter("density", density)
 	m.set_shader_parameter("dimensions", Vector2(length * width, length))
+	if substance == 2 and form != Form.HULK:
+		m.set_shader_parameter("sheath_prism", 0.85)
+		m.set_shader_parameter("loop_curl", 0.09)
+		m.set_shader_parameter("loop_tip", 0.68)
+		m.set_shader_parameter("loop_tip_end", 0.95)
 	if form == Form.HULK:
 		var amount := LOOK.smoke(faction)
 		set_gas(m, faction, length, width, amount, HULK_DENSITY)

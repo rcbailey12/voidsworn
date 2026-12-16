@@ -3776,11 +3776,15 @@ func _build_damage_emitter(fx, e: Dictionary) -> bool:
 	var axis := (n + Vector3.UP * 0.45).normalized()
 	if e.kind == "fire":
 		form = DAMAGE_PLUME.Form.WOUND
-		length = hull.L * (0.19 if e.st == 4 else 0.15)
+		if faction == "ithar":
+			length = hull.L * (0.14 if e.st == 4 else 0.11)
+			axis = (n + Vector3.UP * 0.18).normalized()
+		else:
+			length = hull.L * (0.19 if e.st == 4 else 0.15)
 		if e.st == 4: p -= n * hull.L * 0.018
 	elif e.kind == "vent":
 		form = DAMAGE_PLUME.Form.VENT
-		length = hull.L * 0.19
+		length = hull.L * (0.13 if faction == "ithar" else 0.19)
 		axis = n
 	elif e.st == 1:
 		form = DAMAGE_PLUME.Form.SCORCH
@@ -3788,6 +3792,10 @@ func _build_damage_emitter(fx, e: Dictionary) -> bool:
 	elif faction == "deathless" and e.st == 2:
 		# Keep main's narrow, outward ion vent on shallow Eclipse wounds.
 		length = hull.L * 0.055
+		axis = n
+	elif faction == "ithar" and e.st == 2:
+		# Issue 4048: sleek outward prism coolant mist on shallow Glasswrights breaches, never a thick grey smoke blob.
+		length = hull.L * 0.08
 		axis = n
 	_attach_damage_plume(fx, e, p, axis, length, form)
 	if form == DAMAGE_PLUME.Form.WOUND:

@@ -3432,40 +3432,231 @@ static func _shard(pt: Part, base: Vector3, tip: Vector3, side: Vector3, w: floa
 	_tri(pt, a, b, tip, -nm, -nm, -nm, -nm, col)
 
 
-# Issue 2125: follow the polygon cut, then step inward through two broken glass walls. No face spans the centre.
+# Clamp a Glasswrights breach vertex strictly below the outer plating and clear of the central sightline.
+static func _glass_clamp(p: Vector3, E: Ent, min_down: float, min_r: float, max_r: float) -> Vector3:
+	var d := p - E.c
+	var h := minf(d.dot(E.n), -min_down)
+	var rad := d - E.n * d.dot(E.n)
+	var rl := rad.length()
+	if rl > 1e-6:
+		if rl < min_r:
+			rad *= min_r / rl
+		elif rl > max_r:
+			rad *= max_r / rl
+	return E.c + rad + E.n * h
+
+
+static func _glass_facet_n(a: Vector3, b: Vector3, c: Vector3, hint: Vector3) -> Vector3:
+	var nm := (b - a).cross(c - a)
+	if nm.length_squared() < 1e-12:
+		return hint.normalized() if hint.length_squared() > 1e-12 else Vector3.UP
+	nm = nm.normalized()
+	return -nm if nm.dot(hint) < 0.0 else nm
+
+
+# Issue 4048: a solid 3D beveled crystal shard (diamond cross-section spear with crisp per-face normals).
+# Top two beveled ridge triangles carry top_col; the underside and base bevels carry body_col.
+static func _glass_shard(pt: Part, E: Ent, base: Vector3, tip: Vector3, side: Vector3, width: float,
+		thick: float, top_col: Color, body_col: Color) -> void:
+	var min_down := maxf(E.th * 0.15, E.R * 0.004)
+	var min_r := E.R * 0.31
+	var max_r := E.R * 1.08
+	var ax := tip - base
+	if ax.length_squared() < 1e-10:
+		return
+	var ax_n := ax.normalized()
+	var s_dir := side - ax_n * side.dot(ax_n)
+	if s_dir.length_squared() < 1e-8:
+		s_dir = ax_n.cross(E.n)
+	s_dir = s_dir.normalized()
+	var up := s_dir.cross(ax_n).normalized()
+	if up.dot(E.n) < 0.0:
+		up = -up
+	var b_left := _glass_clamp(base + s_dir * (width * 0.5), E, min_down, min_r, max_r)
+	var b_right := _glass_clamp(base - s_dir * (width * 0.5), E, min_down, min_r, max_r)
+	var b_top := _glass_clamp(base + up * thick, E, min_down, min_r, max_r)
+	var b_bot := _glass_clamp(base - up * thick, E, min_down + thick * 0.25, min_r, max_r)
+	var p_tip := _glass_clamp(tip, E, min_down, min_r, max_r)
+	var mid := (b_left + b_right + b_top + b_bot + p_tip) * 0.2
+	var n_tl := _glass_facet_n(b_left, b_top, p_tip, (b_left + b_top + p_tip) / 3.0 - mid)
+	var n_tr := _glass_facet_n(b_top, b_right, p_tip, (b_top + b_right + p_tip) / 3.0 - mid)
+	var n_bl := _glass_facet_n(b_bot, b_left, p_tip, (b_bot + b_left + p_tip) / 3.0 - mid)
+	var n_br := _glass_facet_n(b_right, b_bot, p_tip, (b_right + b_bot + p_tip) / 3.0 - mid)
+	var n_cap := -ax_n
+	_tri(pt, b_left, b_top, p_tip, n_tl, n_tl, n_tl, n_tl, top_col)
+	_tri(pt, b_top, b_right, p_tip, n_tr, n_tr, n_tr, n_tr, top_col)
+	_tri(pt, b_bot, b_left, p_tip, n_bl, n_bl, n_bl, n_bl, body_col)
+	_tri(pt, b_right, b_bot, p_tip, n_br, n_br, n_br, n_br, body_col)
+	_tri(pt, b_left, b_bot, b_top, n_cap, n_cap, n_cap, n_cap, body_col)
+	_tri(pt, b_top, b_bot, b_right, n_cap, n_cap, n_cap, n_cap, body_col)
+
+
+# Issue 4048: a snapped 6-sided blown-glass porcelain cane stub with a silver came collar and obliquely cleaved crystal tip.
+static func _glass_cane_stub(pt: Part, E: Ent, base: Vector3, tip: Vector3, radius: float,
+		col_cane: Color, col_cleave: Color, col_came: Color) -> void:
+	var min_down := maxf(E.th * 0.20, E.R * 0.005)
+	var min_r := E.R * 0.32
+	var max_r := E.R * 1.08
+	var ax := tip - base
+	var length := ax.length()
+	if length < 1e-5 or radius < 1e-5:
+		return
+	var dir := ax / length
+	var u := dir.cross(E.n)
+	if u.length_squared() < 1e-6:
+		u = dir.cross(E.t1)
+	u = u.normalized()
+	var v := dir.cross(u).normalized()
+	var collar_at := base + dir * minf(length * 0.24, radius * 1.4)
+	var sides := 6
+	var r0 := PackedVector3Array()
+	var r1 := PackedVector3Array()
+	var r2 := PackedVector3Array()
+	for k in sides:
+		var ang := TAU * float(k) / float(sides)
+		var off := (u * cos(ang) + v * sin(ang)) * radius
+		var slant := dir * (cos(ang) * radius * 0.65)
+		r0.append(_glass_clamp(base + off * 1.12, E, min_down, min_r, max_r))
+		r1.append(_glass_clamp(collar_at + off, E, min_down, min_r, max_r))
+		r2.append(_glass_clamp(tip + off * 0.92 + slant, E, min_down, min_r, max_r))
+	for k in sides:
+		var kn := (k + 1) % sides
+		var ang_m := TAU * (float(k) + 0.5) / float(sides)
+		var out_n := (u * cos(ang_m) + v * sin(ang_m)).normalized()
+		_quad(pt, r0[k], r0[kn], r1[kn], r1[k], out_n, col_came)
+		_quad(pt, r1[k], r1[kn], r2[kn], r2[k], out_n, col_cane)
+	var cleave_n := (dir + u * 0.55).normalized()
+	for k in range(1, sides - 1):
+		_tri(pt, r2[0], r2[k], r2[k + 1], cleave_n, cleave_n, cleave_n, cleave_n, col_cleave)
+
+
+# Issue 2125 / 4048: shattered blown-glass breach mouth. Independently cleaved crystalline bays, staggered luminous
+# crystal filament seams, snapped warm ivory-pearl cane stubs with silver came collars, and 3D beveled jewel shards.
+# Keeps the central sightline completely clear onto the authored interior and stays strictly below the outer plating.
 static func _glass_mouth(pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 	var ends: Array = []
 	var depth := minf(E.cut * 0.88, E.R * 0.9)
 	var start := minf(E.th * 0.9, depth * 0.25)
+	var min_down := maxf(start * 0.35, E.R * 0.004)
+	var min_wall_r := E.R * 0.36
+	var max_r := E.R * 1.08
 	var seg := TAU / float(E.facets)
-	var rows: Array[PackedVector3Array] = []
+	var bays: Array = []
 	for j in E.facets:
-		var a := E.p[5] + seg * j
-		var radial := (E.t1 * cos(a) + E.t2 * sin(a)) * E.R
-		var chip := r.randf_range(-0.055, 0.055)
-		var step_depth := lerpf(start, depth, r.randf_range(0.24, 0.40))
-		rows.append(PackedVector3Array([
-			E.c + radial * (1.0 + chip * 0.4) - E.n * start,
-			E.c + radial * (0.79 + chip) - E.n * step_depth,
-			E.c + radial * (0.70 + chip) - E.n * (step_depth + depth * 0.04),
-			E.c + radial * (0.50 + chip) - E.n * (depth * r.randf_range(0.86, 1.0)),
-			E.c + radial * (0.43 + chip) - E.n * depth,
-		]))
+		var ang_a := E.p[5] + seg * float(j)
+		var ang_b := E.p[5] + seg * float(j + 1)
+		var rad_a := (E.t1 * cos(ang_a) + E.t2 * sin(ang_a)) * E.R
+		var rad_b := (E.t1 * cos(ang_b) + E.t2 * sin(ang_b)) * E.R
+		var split := r.randf_range(0.34, 0.66)
+		var rad_m := rad_a.lerp(rad_b, split)
+		var chip_a := r.randf_range(-0.075, 0.075)
+		var chip_m := r.randf_range(-0.085, 0.085)
+		var chip_b := r.randf_range(-0.075, 0.075)
+		var d1_a := lerpf(start, depth, r.randf_range(0.20, 0.44))
+		var d1_m := lerpf(start, depth, r.randf_range(0.24, 0.50))
+		var d1_b := lerpf(start, depth, r.randf_range(0.20, 0.44))
+		var seam1_drop := depth * r.randf_range(0.05, 0.11)
+		var d3_a := depth * r.randf_range(0.76, 0.92)
+		var d3_m := depth * r.randf_range(0.80, 0.96)
+		var d3_b := depth * r.randf_range(0.76, 0.92)
+		var col_a := PackedVector3Array([
+			_glass_clamp(E.c + rad_a * (1.0 + chip_a * 0.35) - E.n * start, E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_a * clampf(0.80 + chip_a, 0.68, 0.90) - E.n * d1_a, E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_a * clampf(0.69 + chip_a * 0.85, 0.58, 0.80) - E.n * minf(d1_a + seam1_drop, depth * 0.68), E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_a * clampf(0.50 + chip_a * 0.6, 0.41, 0.58) - E.n * d3_a, E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_a * clampf(0.42 + chip_a * 0.5, 0.37, 0.49) - E.n * depth, E, min_down, min_wall_r, max_r),
+		])
+		var col_m := PackedVector3Array([
+			_glass_clamp(E.c + rad_m * (1.0 + chip_m * 0.30) - E.n * (start * r.randf_range(0.85, 1.30)), E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_m * clampf(0.82 + chip_m, 0.68, 0.92) - E.n * d1_m, E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_m * clampf(0.71 + chip_m * 0.85, 0.58, 0.82) - E.n * minf(d1_m + seam1_drop * 1.15, depth * 0.70), E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_m * clampf(0.51 + chip_m * 0.6, 0.41, 0.59) - E.n * d3_m, E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_m * clampf(0.43 + chip_m * 0.5, 0.37, 0.50) - E.n * depth, E, min_down, min_wall_r, max_r),
+		])
+		var col_b := PackedVector3Array([
+			_glass_clamp(E.c + rad_b * (1.0 + chip_b * 0.35) - E.n * start, E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_b * clampf(0.80 + chip_b, 0.68, 0.90) - E.n * d1_b, E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_b * clampf(0.69 + chip_b * 0.85, 0.58, 0.80) - E.n * minf(d1_b + seam1_drop, depth * 0.68), E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_b * clampf(0.50 + chip_b * 0.6, 0.41, 0.58) - E.n * d3_b, E, min_down, min_wall_r, max_r),
+			_glass_clamp(E.c + rad_b * clampf(0.42 + chip_b * 0.5, 0.37, 0.49) - E.n * depth, E, min_down, min_wall_r, max_r),
+		])
+		bays.append([col_a, col_m, col_b, rad_a, rad_b])
 	for j in E.facets:
-		var a := rows[j]
-		var b := rows[(j + 1) % E.facets]
-		for k in 4:
-			var normal := (b[k] - a[k]).cross(a[k + 1] - a[k]).normalized()
-			if normal.dot(E.n) < 0.0: normal = -normal
-			var tone := r.randf_range(0.78, 1.0) if k < 2 else r.randf_range(0.20, 0.46)
-			var seam := GLASS_SEAM if k % 2 == 1 else 0.0
-			_quad(pt, a[k], b[k], b[k + 1], a[k + 1], normal, Color(PART_WALL, tone, seam, 1))
-		# A splinter on an uneven edge breaks up the polygon without blocking the sightline in.
-		var base := a[0].lerp(b[0], r.randf_range(0.22, 0.78))
-		var tip := base.lerp((a[2] + b[2]) * 0.5, r.randf_range(0.58, 1.0))
-		_shard(pt, base, tip, (b[0] - a[0]).normalized(), E.R * r.randf_range(0.09, 0.19), Color(PART_LIP, 0.9, 0.75, 1))
-		if r.randf() < 0.3:
-			ends.append([tip, (tip - base).normalized()])
+		var bay: Array = bays[j]
+		var col_a: PackedVector3Array = bay[0]
+		var col_m: PackedVector3Array = bay[1]
+		var col_b: PackedVector3Array = bay[2]
+		var next_a: PackedVector3Array = bays[(j + 1) % E.facets][0]
+		# Two independently angled cleavage sub-panels per facet break up the regular polygon into jagged glass bays.
+		for sub in 2:
+			var p_l: PackedVector3Array = col_a if sub == 0 else col_m
+			var p_r: PackedVector3Array = col_m if sub == 0 else col_b
+			for k in 4:
+				var q_mid := (p_l[k] + p_r[k] + p_r[k + 1] + p_l[k + 1]) * 0.25
+				var hint := (E.c - q_mid) + E.n * (E.R * 0.45)
+				var normal := _glass_facet_n(p_l[k], p_r[k], p_l[k + 1], hint)
+				var tone := r.randf_range(0.66, 1.0) if k < 2 else r.randf_range(0.24, 0.58)
+				var seam := GLASS_SEAM if k % 2 == 1 else 0.0
+				_quad(pt, p_l[k], p_r[k], p_r[k + 1], p_l[k + 1], normal, Color(PART_WALL, tone, seam, 1))
+		# Close the stepped side-cleave jump between this bay and its neighbour so broken walls read as thick glass slabs.
+		for k in range(1, 4):
+			var gap := (col_b[k] - next_a[k]).length() + (col_b[k + 1] - next_a[k + 1]).length()
+			if gap > E.R * 0.015:
+				var s_mid := (col_b[k] + next_a[k] + next_a[k + 1] + col_b[k + 1]) * 0.25
+				var s_n := _glass_facet_n(col_b[k], next_a[k], next_a[k + 1], (E.c - s_mid) + E.n * (E.R * 0.25))
+				_quad(pt, col_b[k], next_a[k], next_a[k + 1], col_b[k + 1], s_n, Color(PART_WALL, r.randf_range(0.76, 0.98), 0.0, 1))
+		var edge_tan := (col_b[0] - col_a[0]).normalized()
+		# Primary 3D beveled stained-glass prism shard protruding asymmetrically from the cleaved rim (2 PART_LIP ridge tris).
+		var u_p := r.randf_range(0.18, 0.82)
+		var base_p := col_a[0].lerp(col_b[0], u_p) - E.n * (start * r.randf_range(0.15, 0.55))
+		var inward_p := (E.c - base_p)
+		inward_p = (inward_p - E.n * inward_p.dot(E.n)).normalized()
+		var yaw_p := r.randf_range(-0.36, 0.36)
+		var dir_p := (inward_p * cos(yaw_p) + edge_tan * sin(yaw_p) - E.n * r.randf_range(0.18, 0.52)).normalized()
+		var len_p := E.R * r.randf_range(0.24, 0.48)
+		var tip_p := _glass_clamp(base_p + dir_p * len_p, E, min_down * 1.4, E.R * 0.32, max_r)
+		var jewel_p := fposmod(float(j) * 0.27 + r.randf_range(0.0, 0.24), 1.0)
+		_glass_shard(pt, E, base_p, tip_p, edge_tan, E.R * r.randf_range(0.11, 0.22),
+			E.R * r.randf_range(0.032, 0.068), Color(PART_LIP, jewel_p, 0.75, 1), Color(PART_PIPE, jewel_p, 0.75, 1))
+		if r.randf() < 0.38:
+			ends.append([tip_p, (tip_p - base_p).normalized()])
+		# Secondary angular crystal splinters along the uneven rim and mid shelf for multi-scale shattered glasswork.
+		var n_sec := 1 + (1 if r.randf() < 0.55 else 0)
+		for s_i in n_sec:
+			var on_shelf := s_i == 1
+			var u_s := fposmod(u_p + r.randf_range(0.28, 0.62), 0.84) + 0.08
+			var base_s := (col_a[2].lerp(col_b[2], u_s) if on_shelf else col_a[0].lerp(col_b[0], u_s) - E.n * (start * r.randf_range(0.30, 0.85)))
+			var in_s := (E.c - base_s)
+			in_s = (in_s - E.n * in_s.dot(E.n)).normalized()
+			var yaw_s := r.randf_range(-0.48, 0.48)
+			var dir_s := (in_s * cos(yaw_s) + edge_tan * sin(yaw_s) - E.n * r.randf_range(0.12, 0.58)).normalized()
+			var len_s := E.R * (r.randf_range(0.14, 0.28) if on_shelf else r.randf_range(0.16, 0.34))
+			var tip_s := _glass_clamp(base_s + dir_s * len_s, E, min_down * 1.5, E.R * 0.33, max_r)
+			var jewel_s := fposmod(jewel_p + 0.33 + 0.22 * float(s_i) + r.randf_range(-0.08, 0.08), 1.0)
+			var col_s := Color(PART_PIPE, jewel_s, 0.75, 1)
+			_glass_shard(pt, E, base_s, tip_s, edge_tan, E.R * r.randf_range(0.065, 0.14),
+				E.R * r.randf_range(0.022, 0.048), col_s, col_s)
+		# Snapped blown-glass ivory-pearl cane stubs and fractured silver cames jutting unevenly across the rim.
+		if r.randf() < 0.68:
+			var u_c := r.randf_range(0.12, 0.88)
+			var cane_base := col_a[0].lerp(col_b[0], u_c) - E.n * (start * r.randf_range(0.45, 1.05))
+			var cane_in := (E.c - cane_base)
+			cane_in = (cane_in - E.n * cane_in.dot(E.n)).normalized()
+			var cane_yaw := r.randf_range(-0.45, 0.45)
+			var cane_dir := (cane_in * cos(cane_yaw) + edge_tan * sin(cane_yaw) - E.n * r.randf_range(0.16, 0.48)).normalized()
+			var cane_tip := _glass_clamp(cane_base + cane_dir * (E.R * r.randf_range(0.16, 0.38)), E, min_down * 1.6, E.R * 0.34, max_r)
+			_glass_cane_stub(pt, E, cane_base, cane_tip, E.R * r.randf_range(0.030, 0.056),
+				Color(PART_WALL, r.randf_range(0.72, 0.96), 0.25, 1),
+				Color(PART_PIPE, 0.92, 0.75, 1),
+				Color(PART_WALL, 0.18, 0.25, 1))
+		if j % 2 == 0:
+			# Fine fractured silver came rib spanning obliquely across the upper corner bevel.
+			var rib_w := E.R * 0.028
+			var rib_down := maxf(min_down * 1.4, rib_w * 1.2)
+			var rib_a := _glass_clamp(col_a[1].lerp(col_a[0], 0.35), E, rib_down, min_wall_r, max_r)
+			var rib_b := _glass_clamp(col_m[1].lerp(col_b[1], r.randf_range(0.1, 0.55)), E, rib_down, min_wall_r, max_r)
+			if rib_a.distance_squared_to(rib_b) > 1e-8:
+				_beam(pt, rib_a, rib_b, rib_w, rib_w * 1.1, E.n, Color(PART_WALL, 0.16, 0.25, 1))
 	return ends
 
 

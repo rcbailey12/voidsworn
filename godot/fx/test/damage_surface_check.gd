@@ -71,7 +71,13 @@ func _run() -> void:
 		for e in s._damage_emitters:
 			if e.kind == "fire":
 				check((e.source - s._anchor(e.sec, "a").p).dot(s._anchor(e.sec, "a").n) < 0.0, "stage 4 source seated inside")
-			if faction == "ithar": check(e.mat.get_shader_parameter("core_power") == 0.0, "crystal hulls never use flame")
+			if faction == "ithar":
+				var gp := float(e.mat.get_shader_parameter("core_power"))
+				var gprism := float(e.mat.get_shader_parameter("sheath_prism"))
+				var gdens := float(e.mat.get_shader_parameter("density"))
+				var has_prism_core: bool = e.kind == "fire" or e.has("tur") or e.has("mp")
+				var ok_gp := (gp > 0.0 and gp <= 0.45) if has_prism_core else is_zero_approx(gp)
+				check(ok_gp and gprism > 0.5 and gdens <= 0.35, "crystal hulls vent delicate prism mist, never thick smoke or full flame")
 		s.add_mark(fx, "torp", 4, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN)
 		flush(s)
 		var builds_before: int = s.mark_ms.size()
