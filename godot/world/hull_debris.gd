@@ -5,7 +5,7 @@ const DEATH := preload("res://fx/fx_death.gd")
 const CACHE := DEATH.CUT_CACHE
 # The shared cache fingerprints the death cutter. Bump this version when this
 # script changes its seed layout, surface slots or piece selection.
-const ROUTE := "hull_debris_v3"
+const ROUTE := "hull_debris_v4"
 const LIMIT := 6
 static var _cache := {}   # not GPU: geometry only, including integer source slots in place of materials
 static var _lock := Mutex.new()
@@ -29,7 +29,12 @@ static func _mesh_pose(ship: Node3D, mi: MeshInstance3D, inv: Variant) -> Transf
 			if parent is Node3D:
 				rel = parent.transform * rel
 			parent = parent.get_parent()
-		return Transform3D(ship.get("hull_basis"), ship.get("hull_base")) * rel
+		var base: Vector3 = ship.get("hull_base")
+		if OS.get_environment("VS_LOSSLESS_PERF3") != "0":
+			var band_y: Variant = ship.get("band_y")
+			if (band_y is float or band_y is int) and is_finite(float(band_y)):
+				base -= Vector3.UP * float(band_y)
+		return Transform3D(ship.get("hull_basis"), base) * rel
 	return ship.global_transform.affine_inverse() * mi.global_transform
 
 

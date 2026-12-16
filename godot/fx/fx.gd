@@ -2828,6 +2828,9 @@ func warm_arrival(s: SHIP) -> void:
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
 	if not fresh or cam == null:
 		return
+	var lw_asked := 0
+	if WEAP.lossless_perf3():
+		lw_asked = LW_BOOK.warm_request(self, [str(s.faction)], s.get_meta("warm_weapons", []))
 	var tmp := Node3D.new()
 	tmp.name = "fx_warm_arrival"
 	add_child(tmp)
@@ -2842,6 +2845,8 @@ func warm_arrival(s: SHIP) -> void:
 		await RenderingServer.frame_post_draw
 		if closed or not is_inside_tree() or not is_instance_valid(tmp):
 			break
+	if lw_asked > 0:
+		LW_BOOK.warm_settle(self)
 	if is_instance_valid(tmp):
 		tmp.queue_free()
 	if paused and not closed and is_inside_tree():
@@ -3675,6 +3680,10 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		only[str(faction)] = true
 	if not only.is_empty() and DEATH.DEATH_VFX.lossless_perf2():
 		DEATH.DEATH_VFX.warm_factions(self, only.keys())
+	var new_loadout: Array = plan.get("loadout", [])
+	var lw_asked := 0
+	if WEAP.lossless_perf3() and (not only.is_empty() or not new_loadout.is_empty()):
+		lw_asked = LW_BOOK.warm_request(self, only.keys(), new_loadout)
 	var rng_keep: int = rng.state
 	var guns := 0
 	for w in plan.get("loadout", []):
@@ -3725,6 +3734,8 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 			if (i + 1) % warmup_batch == 0:
 				await RenderingServer.frame_post_draw
 				if _parked():
+					if lw_asked > 0:
+						LW_BOOK.warm_settle(self)
 					_free_warm_parked()
 					if is_instance_valid(tmp):
 						tmp.queue_free()
@@ -3734,6 +3745,8 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		rng_keep = rng.state
 		kits = WEAP.warm_munitions(self, tmp, only)
 		rng.state = rng_keep
+	if lw_asked > 0:
+		LW_BOOK.warm_collect(self)
 	if not only.is_empty():
 		await WEAP.warm_projectile_stock(self, only)
 		if _parked():
