@@ -1886,6 +1886,9 @@ func shield_break(fx, quad: int, hit_lp := Vector3.INF) -> void:
 	# Playback can break the shield before the next rules view arrives.
 	_shield_fraction = 0.0
 	hit_power(fx, true)
+	# Issue 4032: stripping the shield is a turning point: a 2-frame hit-stop and a small camera punch (every look).
+	fx.hit_pause(fx.now, 2)
+	fx.punch(fx.now, 0.008, root.global_position)
 	if _fail_look == 1:
 		_break_shear(fx, quad, hit_lp)
 		return
@@ -2140,13 +2143,13 @@ func _regen(fx) -> void:
 const REACT_MASS := [0.6, 1.0, 2.2, 5.0, 12.0]
 # The weighty reaction (r4 review; Ryan: no cartoon push back). A hit does not spring the ship out and back. It plays in
 # three beats, all slower for heavier hulls:
-#   1. onset: the kick builds over a few frames (a frigate jolts, a capital hull's mass soaks it up over a sixth of a
-#      second) while a shudder runs through the structure (lower and longer in big hulls);
+#   1. onset: the kick lands on the first frame (issue 4032: a frigate snaps, a capital hull's mass soaks it up over
+#      about four frames) while a shudder rings through the structure (lower and longer in big hulls);
 #   2. arrest: after a short delay the attitude thrusters fire and brake the spin and the slide at a steady rate (a
 #      visible burn, not an exponential ease): REACT_ARREST seconds for the biggest hit of the moment;
 #   3. recovery: once stopped, the helm brings the ship back level and onto its hex, slowly and without overshoot
 #      (critically damped at REACT_RECOVER rad/s).
-const REACT_ONSET := [0.03, 0.05, 0.08, 0.12, 0.16]
+const REACT_ONSET := [0.012, 0.018, 0.028, 0.042, 0.06]
 const REACT_ARREST := [0.35, 0.5, 0.7, 0.95, 1.2]
 const REACT_RECOVER := [3.6, 3.0, 2.4, 1.9, 1.5]
 const REACT_SHUDDER_HZ := [6.0, 5.5, 5.0, 4.25, 3.5]
@@ -2157,19 +2160,32 @@ var _brk := Vector3.ZERO        # thrusters' braking rate per axis (rad/s2)
 var _brk_p := 0.0               # ... and for the slide (units/s2)
 var _brk_at := 0.0              # when the thrusters start braking
 var react_clock := 0.0          # seconds of reaction integrated so far (issue 1467: the frame-rate check reads it)
+const REACT_SHUDDER_K := 0.006  # issue 4032: radians of tremor per unit of (capped) mass-scaled impulse (was 0.0035)
+const SECTION_BREAK_IMPULSE := 4.0   # a hull third blowing out: about a torpedo's shove, from inside
 
 
 # A hit's physical reaction. impulse: the weapon's momentum (fx_weapons.REACT_IMPULSE: torpedoes and rams shove,
 # shells and slugs kick, lances and ions barely at all); lp, ldir: hit point and shot direction in the ship frame.
-func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull") -> void:
-	if dead or gone or impulse <= 0.0:
+# ring (issue 4032): the structural shudder's strength in the same units, so a beam can ring the hull without shoving
+# it (negative: the impulse). Reduce motion keeps a faint ring and drops the kick and the drift.
+func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull", ring := -1.0) -> void:
+	if dead or gone or (impulse <= 0.0 and ring <= 0.0):
 		return
 	# Issue 462: where the last hit landed (hull space), so a death can open its tear from the side that was hit.
 	if source != "recoil":
 		set_meta("last_hit", [lp, ldir, fx.now])
-	_show_rcs = _show_rcs or source == "hull"
 	var wi := clampi(weight, 0, 4)
 	var m: float = REACT_MASS[wi]
+	var calm: bool = fx.get("reduce_motion") == true or _reduce_motion()
+	# The structure rings lower on heavier hulls (R412: a low tremor, never a buzz), and a capital shudders deeper than
+	# its kick (its mass soaks the shove, not the tremor).
+	var shud := minf(maxf(ring, impulse) / pow(m, 0.35), 4.0) * REACT_SHUDDER_K * (0.3 if calm else 1.0)
+	_shud = maxf(_shudder_at(fx.now), shud)
+	_shud_t = fx.now
+	_reacting = true
+	if calm or impulse <= 0.0:
+		return
+	_show_rcs = _show_rcs or source == "hull"
 	var L: float = maxf(hull.L, 1.0)
 	var d := ldir.normalized()
 	var r: Vector3 = (lp - hull.c) / L
@@ -2190,10 +2206,6 @@ func hit_react(fx, impulse: float, lp: Vector3, ldir: Vector3, source := "hull")
 	_brk = Vector3(maxf(_brk.x, absf(v_after.x) / t_ar), maxf(_brk.y, absf(v_after.y) / t_ar), maxf(_brk.z, absf(v_after.z) / t_ar))
 	_brk_p = maxf(_brk_p, (_pv + _kick_p).length() / (t_ar * 1.3))
 	_brk_at = fx.now + REACT_ONSET[wi] + 0.05
-	# The structure rings lower on heavier hulls.
-	_shud = maxf(_shudder_at(fx.now), minf(impulse / sqrt(m), 4.0) * 0.0035)
-	_shud_t = fx.now
-	_reacting = true
 
 
 static func _brake(v: float, b: float, h: float) -> float:
@@ -4254,6 +4266,30 @@ func _blowout(fx, i: int) -> void:
 		DEATH.BEATS.debris(fx, self, p, fx.now + j * 0.05, 1.6, fx.rcone(n, 0.6) * L * (0.10 + 0.05 * fx.rng.randf()), L * 0.006, 0.5)
 	fx.light(p + n * L * 0.03, fx.now, 0.35, 2.5, glow if eclipse_wound else glow.lerp(Color.WHITE, 0.5), 1)
 	_wlog(["blowout", i, fx.now])
+
+
+# Issue 4032: the rules broke a hull third (section_down: 0 eng, 1 mid, 2 prow). A secondary blow-out on that third's
+# breach anchor (the authored heavy-hit breach plume, where the faction has one), a deep shudder and kick from that
+# spot, a brownout, a 2-frame hit-stop and a small camera punch. The stage 4 wound and its vents stay after it.
+func section_break(fx, i: int) -> void:
+	if dead or gone or squadron or hull == null or i < 0 or i > 2:
+		return
+	var a := _anchor(i, "a")
+	if a.is_empty():
+		a = _anchor(i, "sc0")
+	if a.is_empty():
+		return
+	var lp: Vector3 = a.p
+	var p := to_world(lp)
+	var n := dir_world(a.n).normalized()
+	var k := scale_k()
+	var plume: bool = WEAP.COMBAT_VFX.breach_plume(fx, self, p, n, fx.now, k * 1.1, WEAP._impact_response(self), true)
+	hit_react(fx, SECTION_BREAK_IMPULSE, lp, -(a.n as Vector3), "hull")
+	hit_power(fx, true, 0.62, 0.55)
+	fx.hit_pause(fx.now, 2)
+	fx.punch(fx.now, 0.008, p)
+	fx.shake(fx.now, 0.2, p)
+	_wlog(["section_break", i, 1 if plume else 0, fx.now])
 
 
 # ---------------------------------------------------------------- small events

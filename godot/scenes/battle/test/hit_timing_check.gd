@@ -52,9 +52,9 @@ class Probe extends "res://scenes/battle/battle.gd":
 		said.append([text, float(gfx.now)])
 		super._float(id, text, col, dy)
 
-	func _float_tally(f, id, text: String, col: Color, dy: float):
+	func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
 		said.append([text, float(gfx.now)])
-		return super._float_tally(f, id, text, col, dy)
+		return super._float_tally(f, id, text, col, dy, quiet)
 
 class RecSfx extends "res://audio/sfx.gd":
 	var fx_clock = null

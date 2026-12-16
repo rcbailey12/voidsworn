@@ -25,8 +25,8 @@ class Probe extends "res://scenes/battle/battle.gd":
 			shown.append({"id": str(id), "text": text})
 			floats[-1]["rec"] = shown.size() - 1
 
-	func _float_tally(f, id, text: String, col: Color, dy: float):
-		var r = super._float_tally(f, id, text, col, dy)
+	func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
+		var r = super._float_tally(f, id, text, col, dy, quiet)
 		if r is Dictionary and r.has("rec"):
 			shown[int(r["rec"])]["text"] = text
 		return r
