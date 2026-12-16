@@ -415,11 +415,14 @@ func _r177() -> void:
 	var route: Control = ui._look_ui.get("route")
 	_check(route != null and _flat(route.tooltip_text).contains("Safest way on from") and route.mouse_filter == Control.MOUSE_FILTER_PASS,
 		"R the full ways on are the Ahead line's hover")
-	# Issue 4030 R3: the look-ahead lines are hidden from NEXT JUMP; their sentences are the Route details hover.
+	# Issue 4030 R3: the look-ahead lines are hidden from NEXT JUMP; their sentences are the Route details hover (set on
+	# the real child Button as well as its wrapper so Godot's viewport tooltip lookup displays it).
 	var det: Control = ui._rail_host.find_child("RouteDetails", true, false)
+	var det_btn: Control = det.get_meta("button", null) if det != null else null
 	var look_host: Control = ui._rail_host.find_child("LookAheadHost", true, false)
-	_check(det != null and _flat(det.tooltip_text).contains("Safest way on from") and look_host != null and not look_host.visible,
-		"R NEXT JUMP shows no look-ahead lines; the ways on are the Route details hover")
+	_check(det != null and det_btn is Button and _flat(det.tooltip_text).contains("Safest way on from")
+		and _flat(det_btn.tooltip_text).contains("Safest way on from") and look_host != null and not look_host.visible,
+		"R NEXT JUMP shows no look-ahead lines; the ways on are the Route details child button's hover")
 	var strip: Control = ui._rail_host.find_child("HunterStrip", true, false)
 	if strip != null:
 		var on_strip := strip.find_children("*", "HBoxContainer", true, false).any(func(h): return _flat(h.tooltip_text).contains(Tips.CLOCK_MORE))

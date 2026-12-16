@@ -1042,7 +1042,9 @@ func _add_damage_pill(host: Control) -> void:
 	pill.name = "DamagePill"
 	pill.mouse_filter = MOUSE_FILTER_PASS
 	pill.tooltip_text = "Last battle damage: %s lost. Any paid repair restores %s." % [cut, "it" if _damage_cut.size() == 1 else "them"]
-	var hurt := _warn_word(cut + " lost")
+	# Unwrapped label so the pill takes its natural single-line width (plus the warning triangle's left room).
+	var hurt := _line(cut + " lost", SYTheme.TEXT2)
+	_warn_prefix(hurt)
 	hurt.name = "DamageWords"
 	hurt.mouse_filter = MOUSE_FILTER_IGNORE
 	pill.add_child(hurt)
@@ -1058,8 +1060,11 @@ func _add_damage_pill(host: Control) -> void:
 	pill.offset_bottom = -inset
 	pill.grow_horizontal = Control.GROW_DIRECTION_END
 	pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	if "corner_note_h" in host:
-		host.set("corner_note_h", pill.get_combined_minimum_size().y + inset * 2.0)
+	var sync_note := func() -> void:
+		if is_instance_valid(host) and is_instance_valid(pill) and "corner_note_h" in host:
+			host.set("corner_note_h", maxf(pill.size.y, pill.get_combined_minimum_size().y) + inset * 2.0)
+	sync_note.call()
+	pill.resized.connect(sync_note)
 
 
 func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:

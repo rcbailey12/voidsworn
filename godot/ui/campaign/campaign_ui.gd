@@ -2349,7 +2349,11 @@ func _details_tip() -> void:
 		if key == "hunt" and not (_look_ui["box"] as Control).is_ancestor_of(line): continue   # his strip shows the clock
 		var tip := str((line as Control).tooltip_text)
 		if tip != "": parts.append(tip)
-	det.tooltip_text = "\n\n".join(parts) if not parts.is_empty() else "Open the route details for the picked stop."
+	var text := "\n\n".join(parts) if not parts.is_empty() else "Open the route details for the picked stop."
+	det.tooltip_text = text
+	var btn = det.get_meta("button", null)
+	if btn is Control and is_instance_valid(btn):
+		(btn as Control).tooltip_text = text
 const REPAIR_MORE := "Your fleet is hurt and this way has no repair stop before the flagship."
 
 # the detail under the list for the picked route: the objective, the enemy's archetype, a modifier, the board, the estimate
@@ -3854,8 +3858,12 @@ func _modal(md: Dictionary) -> void:
 					var split := _spoils_split(extra_line, unit)
 					var spoils: float = split[0]
 					extra_line = split[1]
+					var spoil_parts: Array = split[2]
 					tally += " " + c("+", VERD) + n_(C.numstr(pay + spoils), VERD) + c(unit + ".", VERD)
-					pay_tip = "Battle pay +" + C.numstr(pay) + (" · Spoils +" + C.numstr(spoils) if spoils > 0.0 else "") + unit + "."
+					var tip_bits := PackedStringArray(["Battle pay +" + C.numstr(pay)])
+					for sp in spoil_parts:
+						tip_bits.append(str(sp["label"]) + " +" + C.numstr(float(sp["amount"])))
+					pay_tip = " · ".join(tip_bits) + unit + "."
 				var tally_lbl := rich(tally, 17)
 				tally_lbl.name = "VictoryTally"
 				tally_lbl.tooltip_text = pay_tip
@@ -4076,18 +4084,33 @@ func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: Str
 	else:
 		v.add_child(ships)
 
-# Issue 4030 R3: the node's "Spoils: +N credits." (campaign.gd winBattle) as [N, the rest of the extra line], so the
-# victory card can fold it into one credit total with the battle pay. Only spoils in the same purse fold in.
+# Issue 4030 R3: fold the node's "Spoils: +N <unit>." and any "Vault spoils: +N <unit>." clauses (campaign.gd winBattle)
+# into [total_spoils, the rest of the extra line, matched parts], so the victory card shows one total with the split on
+# hover. Only spoils in the same purse fold in; unrelated clauses (field repair, vault refit) stay visible.
 static var _spoils_re: RegEx = null   # not GPU: compiled text pattern
 
 
 static func _spoils_split(extra: String, unit: String) -> Array:
 	if _spoils_re == null:
-		_spoils_re = RegEx.create_from_string("^Spoils: \\+([0-9][0-9,.]*)( [a-z]+)\\.\\s*")
-	var m := _spoils_re.search(extra)
-	if m == null or m.get_string(2) != unit:
-		return [0.0, extra]
-	return [float(m.get_string(1).replace(",", "")), extra.substr(m.get_end()).strip_edges()]
+		_spoils_re = RegEx.create_from_string("(?:^|(?<=\\s))(Vault spoils|Spoils): \\+([0-9][0-9,.]*)( [a-z]+)\\.")
+	var total := 0.0
+	var parts: Array[Dictionary] = []
+	var keep := ""
+	var pos := 0
+	for m in _spoils_re.search_all(extra):
+		if m.get_string(3) != unit:
+			continue
+		keep += extra.substr(pos, m.get_start() - pos)
+		pos = m.get_end()
+		var amt := float(m.get_string(2).replace(",", ""))
+		total += amt
+		parts.append({"label": m.get_string(1), "amount": amt})
+	if parts.is_empty():
+		return [0.0, extra, []]
+	keep += extra.substr(pos)
+	while keep.contains("  "):
+		keep = keep.replace("  ", " ")
+	return [total, keep.strip_edges(), parts]
 
 
 # Issue 1402, layout A (Ryan's pick): the wreck ledger list. Picks are preview only until Confirm salvage.

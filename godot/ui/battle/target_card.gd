@@ -76,6 +76,7 @@ var rules: Array[float] = []    # issue 4030 R2: the thin block rules' y, card l
 var _well_rect := Rect2()
 var _doll_rect := Rect2()         # issue 4030 R3: the silhouette's band inside the ship frame
 var crit_badge := Rect2()         # issue 4030 R3: the called shot's crit badge on its section bracket, card local
+var crit_stem := PackedVector2Array()   # issue 4030 R3: bracket extension line when a slim hull moves the crit badge off its edge
 var trait_icons: Array[Dictionary] = []   # issue 4030 R3: {"r": Rect2, "kind": "shield_pierce" | "armor_pierce"}
 # Issue 3999: what _draw_pinned_card paints beyond text, kept for tests: the meters (issue 4030 R3: {"key", "meaning",
 # "pill", "now", "after", "word"}, plus "arrow" with a volley and "curve" for the shield), the warning shapes (centres) and
@@ -396,71 +397,136 @@ func _place_rect(sz: Vector2, anchor: Vector2, ship_box: Rect2, area: Rect2, tak
 						if _pass == 0:
 							next_wave.append(sp)
 		wave = next_wave
+	var hard: Array[Rect2] = []
+	if ship_box.has_area():
+		hard.append(ship_box)
+	if keep_spot.has_area():
+		hard.append(keep_spot)
 	var best_pos := Vector2.ZERO
 	var best_cost := INF
 	var least_pos := Vector2.ZERO
-	var least_penalty := INF
+	var least_hard_hit := true
+	var least_hard_cover := INF
+	var least_keep_cover := INF
+	var least_hud_cover := INF
 	var least_dist := INF
 	for raw_p in expanded:
-		var p := _clamp_to(raw_p, sz, area)
+		var p := _clamp_rounded(raw_p, sz, area)
 		var r := Rect2(p, sz)
-		var ship_cover := r.intersection(keep).get_area()
-		if ship_box.has_area():
-			ship_cover += r.intersection(ship_box).get_area() * 10.0
-		if keep_spot.has_area():   # issue 3999: the planned spot weighs like the target: a HUD panel gives way first
-			ship_cover += r.intersection(keep_spot).get_area() * 10.0
+		var hard_hit := false
+		var hard_cover := 0.0
+		for hb: Rect2 in hard:
+			if r.intersects(hb):
+				hard_hit = true
+				hard_cover += r.intersection(hb).get_area()
+		var keep_hit := r.intersects(keep)
+		var keep_cover := r.intersection(keep).get_area() if keep_hit else 0.0
+		var hud_margin := 0.0
 		var hud_cover := 0.0
 		for b: Rect2 in taken:
-			hud_cover += r.grow(gap * 0.2).intersection(b).get_area()
+			hud_margin += r.grow(gap * 0.2).intersection(b).get_area()
+			hud_cover += r.intersection(b).get_area()
 		var dist := r.get_center().distance_to(a)
-		if ship_cover <= 0.01 and hud_cover <= 0.01:
+		if not hard_hit and not keep_hit and hud_margin <= 0.01:
 			if dist < best_cost:
 				best_cost = dist
 				best_pos = p
 		else:
-			# Strongly prioritize clearing the target ship and its brackets over every other overlap.
-			var pen := ship_cover * 100.0 + hud_cover
-			if pen < least_penalty or (is_equal_approx(pen, least_penalty) and dist < least_dist):
-				least_penalty = pen
+			if _better_fallback(hard_hit, hard_cover, keep_cover, hud_cover, dist,
+					least_hard_hit, least_hard_cover, least_keep_cover, least_hud_cover, least_dist):
+				least_hard_hit = hard_hit
+				least_hard_cover = hard_cover
+				least_keep_cover = keep_cover
+				least_hud_cover = hud_cover
 				least_dist = dist
 				least_pos = p
 	if best_cost == INF:
 		# Issue 4030 R3: no candidate is fully clear (a large UI scale with the deck, a planned spot and the target all in
-		# play). Before a HUD panel gives way, try every place whose edges sit flush on a blocker's edge or the area's edge
-		# (any clear place slides to one of these): the nearest clear place wins. The target and the planned spot stay fully
-		# clear; a HUD panel's edge and the screen margin may share 2 px (a frame's hairline), the slack a 130% card needs
-		# to sit between the deck and a planned spot.
+		# play). Try every integer-pixel place whose edges sit flush on a keepout, blocker or area edge (any clear place
+		# slides to one of these): the nearest fully clear place wins. If no place clears every HUD panel, enforce both
+		# hard keepouts (the target ship and the planned spot) strictly across the same grid so a HUD panel gives way
+		# before the card ever touches either keepout.
 		var solid: Array[Rect2] = [keep]
-		if ship_box.has_area():
-			solid.append(ship_box)
-		if keep_spot.has_area():
-			solid.append(keep_spot)
+		solid.append_array(hard)
 		for b: Rect2 in taken:
 			solid.append(b.grow(-2.0))
-		var xs: Array[float] = [area.position.x, area.end.x - sz.x, a.x - sz.x * 0.5]
-		var ys: Array[float] = [area.position.y, area.end.y - sz.y, a.y - sz.y * 0.5]
+		var min_gx := maxf(0.0, floorf(area.position.x - 2.0))
+		var max_gx := maxf(min_gx, ceilf(area.end.x - sz.x + 2.0))
+		var min_gy := maxf(0.0, floorf(area.position.y - 2.0))
+		var max_gy := maxf(min_gy, ceilf(area.end.y - sz.y + 2.0))
+		var xs_set := {}
+		var ys_set := {}
+		for raw_x: float in [ceilf(area.position.x), floorf(area.end.x - sz.x), roundf(a.x - sz.x * 0.5), min_gx, max_gx]:
+			if raw_x >= min_gx and raw_x <= max_gx:
+				xs_set[raw_x] = true
+		for raw_y: float in [ceilf(area.position.y), floorf(area.end.y - sz.y), roundf(a.y - sz.y * 0.5), min_gy, max_gy]:
+			if raw_y >= min_gy and raw_y <= max_gy:
+				ys_set[raw_y] = true
 		for b: Rect2 in solid:   # whole pixels, snapped outward, so place()'s rounding never steps back onto a blocker
-			xs.append_array([ceilf(b.end.x), floorf(b.position.x - sz.x)])
-			ys.append_array([ceilf(b.end.y), floorf(b.position.y - sz.y)])
-		for gx: float in xs:
-			if gx < area.position.x - 2.0 or gx > area.end.x - sz.x + 2.0:
-				continue
-			for gy: float in ys:
-				if gy < area.position.y - 2.0 or gy > area.end.y - sz.y + 2.0:
-					continue
+			for raw_x: float in [ceilf(b.end.x), floorf(b.position.x - sz.x)]:
+				if raw_x >= min_gx and raw_x <= max_gx:
+					xs_set[raw_x] = true
+			for raw_y: float in [ceilf(b.end.y), floorf(b.position.y - sz.y)]:
+				if raw_y >= min_gy and raw_y <= max_gy:
+					ys_set[raw_y] = true
+		for gx: float in xs_set.keys():
+			for gy: float in ys_set.keys():
 				var r := Rect2(Vector2(gx, gy), sz)
 				var dist := r.get_center().distance_to(a)
-				if dist >= best_cost:
-					continue
-				var clear := true
-				for b: Rect2 in solid:
-					if r.intersects(b):
-						clear = false
-						break
+				var hard_hit := false
+				var hard_cover := 0.0
+				for hb: Rect2 in hard:
+					if r.intersects(hb):
+						hard_hit = true
+						hard_cover += r.intersection(hb).get_area()
+				var keep_hit := r.intersects(keep)
+				var clear := not hard_hit and not keep_hit
 				if clear:
-					best_cost = dist
-					best_pos = r.position
+					for b: Rect2 in taken:
+						if r.intersects(b.grow(-2.0)):
+							clear = false
+							break
+				if clear:
+					if dist < best_cost:
+						best_cost = dist
+						best_pos = r.position
+				elif best_cost == INF:
+					var keep_cover := r.intersection(keep).get_area() if keep_hit else 0.0
+					var hud_cover := 0.0
+					for b: Rect2 in taken:
+						hud_cover += r.intersection(b).get_area()
+					if _better_fallback(hard_hit, hard_cover, keep_cover, hud_cover, dist,
+							least_hard_hit, least_hard_cover, least_keep_cover, least_hud_cover, least_dist):
+						least_hard_hit = hard_hit
+						least_hard_cover = hard_cover
+						least_keep_cover = keep_cover
+						least_hud_cover = hud_cover
+						least_dist = dist
+						least_pos = r.position
 	return Rect2(best_pos if best_cost < INF else least_pos, sz)
+
+
+func _better_fallback(hard_hit: bool, hard_cover: float, keep_cover: float, hud_cover: float, dist: float,
+		best_hard_hit: bool, best_hard_cover: float, best_keep_cover: float, best_hud_cover: float, best_dist: float) -> bool:
+	if hard_hit != best_hard_hit:
+		return not hard_hit
+	if not is_equal_approx(hard_cover, best_hard_cover):
+		return hard_cover < best_hard_cover
+	if not is_equal_approx(keep_cover, best_keep_cover):
+		return keep_cover < best_keep_cover
+	if not is_equal_approx(hud_cover, best_hud_cover):
+		return hud_cover < best_hud_cover
+	return dist < best_dist
+
+
+func _clamp_rounded(p: Vector2, sz: Vector2, area: Rect2) -> Vector2:
+	var lo_x := ceilf(area.position.x)
+	var hi_x := floorf(area.end.x - sz.x)
+	var lo_y := ceilf(area.position.y)
+	var hi_y := floorf(area.end.y - sz.y)
+	var cx := clampf(roundf(p.x), lo_x, hi_x) if hi_x >= lo_x else roundf(area.position.x)
+	var cy := clampf(roundf(p.y), lo_y, hi_y) if hi_y >= lo_y else roundf(area.position.y)
+	return Vector2(cx, cy)
 
 
 func _clamp_to(p: Vector2, sz: Vector2, area: Rect2) -> Vector2:
@@ -767,23 +833,107 @@ func _shield_curve(left: float, right: float, apex_y: float, end_y: float) -> Pa
 	return pts
 
 
-# Issue 4030 R3: where the called-shot crit badge sits, flush on an edge of the orange section bracket; the first spot
-# that keeps clear of every word, pill and the frame's edge wins.
+# Issue 4030 R3: where the called-shot crit badge sits, flush on an edge of the orange section bracket; when a slim hull's
+# stacked section text covers all four flush edges, extend cleanly off the bracket into open space inside the frame and
+# anchor the badge back to the bracket with a 1 px ember stem.
 func _place_crit_badge(bracket: Rect2, sz: Vector2) -> Rect2:
-	var lo := _well_rect.position.y + px(2)
-	var hi := _well_rect.end.y - sz.y - px(2)
-	var x := clampf(roundf(bracket.get_center().x - sz.x * 0.5), _well_rect.position.x + px(4), _well_rect.end.x - sz.x - px(4))
+	crit_stem = PackedVector2Array()
+	var min_x := ceilf(_well_rect.position.x + px(4))
+	var max_x := maxf(min_x, floorf(_well_rect.end.x - sz.x - px(4)))
+	var lo := ceilf(_well_rect.position.y + px(2))
+	var hi := maxf(lo, floorf(_well_rect.end.y - sz.y - px(2)))
+	var cx := clampf(roundf(bracket.get_center().x - sz.x * 0.5), min_x, max_x)
 	var ys := [bracket.end.y - sz.y * 0.5, bracket.position.y - sz.y * 0.5, bracket.end.y - sz.y, bracket.position.y]
 	var taken: Array[Rect2] = []
 	for it in items:
-		taken.append(Rect2(float(it.x), float(it.y), float(it.w), float(it.h)))
+		var ir := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
+		taken.append(ir)
+		if str(it.role) in ["section", "section_hp"] and bool(it.get("plate", false)):
+			var bg_r := Rect2(ir.position.x - px(3), ir.position.y - px(1), ir.size.x + px(6), ir.size.y + px(2))
+			if paper_doll_hull_rect.has_area():
+				bg_r = bg_r.intersection(paper_doll_hull_rect)
+			if bg_r.has_area():
+				taken.append(bg_r)
 	for m: Dictionary in meters:
 		taken.append(Rect2(m.pill))
+	var is_clear := func(r: Rect2) -> bool:
+		return _well_rect.encloses(r) and not taken.any(func(t: Rect2) -> bool: return t.grow(px(1)).intersects(r))
 	for raw_y in ys:
-		var r := Rect2(x, roundf(clampf(float(raw_y), lo, maxf(lo, hi))), sz.x, sz.y)
-		if not taken.any(func(t: Rect2) -> bool: return t.grow(px(1)).intersects(r)):
+		var r := Rect2(cx, roundf(clampf(float(raw_y), lo, hi)), sz.x, sz.y)
+		if is_clear.call(r):
 			return r
-	return Rect2(x, roundf(clampf(float(ys[0]), lo, maxf(lo, hi))), sz.x, sz.y)
+	# Bracket extension search: gather integer-pixel candidates clear of every word and pill inside the ship frame.
+	var xs_set := {}
+	var ys_set := {}
+	for raw_x: float in [cx, clampf(roundf(bracket.end.x + px(4)), min_x, max_x),
+			clampf(roundf(bracket.position.x - sz.x - px(4)), min_x, max_x), min_x, max_x]:
+		xs_set[clampf(roundf(raw_x), min_x, max_x)] = true
+	for raw_y: float in [bracket.end.y + px(3), bracket.position.y - sz.y - px(3),
+			bracket.get_center().y - sz.y * 0.5, hi, lo]:
+		ys_set[clampf(roundf(raw_y), lo, hi)] = true
+	for t: Rect2 in taken:
+		for raw_x: float in [ceilf(t.end.x + px(2)), floorf(t.position.x - sz.x - px(2))]:
+			xs_set[clampf(raw_x, min_x, max_x)] = true
+		for raw_y: float in [ceilf(t.end.y + px(2)), floorf(t.position.y - sz.y - px(2))]:
+			ys_set[clampf(raw_y, lo, hi)] = true
+	var best_r := Rect2()
+	var best_edge := INF
+	var best_ctr := INF
+	var fallback_r := Rect2(cx, roundf(clampf(float(ys[0]), lo, hi)), sz.x, sz.y)
+	var fallback_ov := INF
+	var bc := bracket.get_center()
+	for gx: float in xs_set.keys():
+		for gy: float in ys_set.keys():
+			var r := Rect2(gx, gy, sz.x, sz.y)
+			if not _well_rect.encloses(r):
+				continue
+			var ov := 0.0
+			for t: Rect2 in taken:
+				var tg := t.grow(px(1))
+				if tg.intersects(r):
+					ov += tg.intersection(r).get_area()
+			var edge_d := _rect_edge_dist(bracket, r)
+			var ctr_d := r.get_center().distance_to(bc)
+			if ov <= 0.0:
+				if edge_d < best_edge - 0.01 or (absf(edge_d - best_edge) <= 0.01 and ctr_d < best_ctr):
+					best_edge = edge_d
+					best_ctr = ctr_d
+					best_r = r
+			elif best_edge == INF and ov < fallback_ov:
+				fallback_ov = ov
+				fallback_r = r
+	var chosen := best_r if best_edge < INF else fallback_r
+	if not chosen.grow(px(1)).intersects(bracket):
+		crit_stem = _crit_badge_stem(bracket, chosen)
+	return chosen
+
+
+static func _rect_edge_dist(a: Rect2, b: Rect2) -> float:
+	var dx := maxf(0.0, maxf(a.position.x - b.end.x, b.position.x - a.end.x))
+	var dy := maxf(0.0, maxf(a.position.y - b.end.y, b.position.y - a.end.y))
+	return Vector2(dx, dy).length()
+
+
+func _crit_badge_stem(bracket: Rect2, badge: Rect2) -> PackedVector2Array:
+	var x_lo := maxf(bracket.position.x, badge.position.x)
+	var x_hi := minf(bracket.end.x, badge.end.x)
+	var y_lo := maxf(bracket.position.y, badge.position.y)
+	var y_hi := minf(bracket.end.y, badge.end.y)
+	if x_hi - x_lo >= px(2):
+		var sx := roundf(clampf(bracket.get_center().x, x_lo + px(1), x_hi - px(1)))
+		var y0 := bracket.end.y if badge.position.y >= bracket.end.y else bracket.position.y
+		var y1 := badge.position.y if badge.position.y >= bracket.end.y else badge.end.y
+		return PackedVector2Array([Vector2(sx, y0), Vector2(sx, y1)])
+	if y_hi - y_lo >= px(2):
+		var sy := roundf(clampf(bracket.get_center().y, y_lo + px(1), y_hi - px(1)))
+		var x0 := bracket.end.x if badge.position.x >= bracket.end.x else bracket.position.x
+		var x1 := badge.position.x if badge.position.x >= bracket.end.x else badge.end.x
+		return PackedVector2Array([Vector2(x0, sy), Vector2(x1, sy)])
+	var sx2 := roundf(bracket.get_center().x)
+	var sy2 := roundf(badge.get_center().y)
+	var by := bracket.end.y if sy2 >= bracket.get_center().y else bracket.position.y
+	var bx := clampf(sx2, badge.position.x, badge.end.x)
+	return PackedVector2Array([Vector2(sx2, by), Vector2(sx2, sy2), Vector2(bx, sy2)])
 
 
 func _meter_tip(key: String, now: float, top: float) -> String:
@@ -845,6 +995,7 @@ func _layout_pinned_card() -> void:
 	trait_icons.clear()
 	close_rect = Rect2()
 	crit_badge = Rect2()
+	crit_stem = PackedVector2Array()
 	paper_doll_hull_rect = Rect2()
 	_los_bar_rect = Rect2()
 	if pinned_data.is_empty():
@@ -1160,6 +1311,8 @@ func _draw_pinned_card() -> void:
 		_draw_plate(pr, Color(GLACIER, 0.55) if m.key == "sh" else Color(TEXT3, 0.6))
 		if m.has("arrow"):
 			_draw_arrow(m.arrow, T3.colour(&"text_quiet"))
+	if crit_stem.size() >= 2:
+		pinned_card.draw_polyline(crit_stem, Color(EMBER, 0.85), maxf(1.0, px(1)), false)
 	if crit_badge.has_area():
 		_draw_plate(crit_badge, EMBER)
 

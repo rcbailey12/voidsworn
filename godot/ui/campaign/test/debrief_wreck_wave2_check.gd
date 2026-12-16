@@ -480,6 +480,30 @@ func chorus_checks() -> void:
 	var bio := float(C.RUN["bio"])
 	check(bio >= 77.0 and top.get_meta("purse") == "bio" and top.get_meta("funds") == bio and top.get_meta("after") == bio + gain
 		and visible_words(top).contains("Biomass") and not visible_words(top).contains("Credits"), "Chorus: biomass %s > %s, not credits" % [C.numstr(bio), C.numstr(bio + gain)])
+	# Issue 4030 R3: Vault spoils folds into VictoryTally alongside Spoils in both credits and biomass purses, while
+	# non-purse extras (Vault refit) remain visible on the card.
+	for fac in ["voidsworn", "chorus"]:
+		salvage_run(fac)
+		var unit := "biomass" if fac == "chorus" else "credits"
+		var node = C.RUN["map"]["cols"][0][0]
+		node["rw"] = {"k": "cred"}
+		C.RUN["pos"] = node["id"]; C.RUN["curNode"] = node["id"]
+		C.rewardFlow({"cfg": {"kind": "battle", "node": node["id"], "winCred": 80, "winMod": true},
+			"kills": 1, "rounds": 3, "lost": [], "xp": [], "wrecks": []})
+		await frames()
+		var tally: RichTextLabel = ui.modal_box.find_child("VictoryTally", true, false)
+		var card_words := visible_words(ui.modal_box)
+		var vdata: Dictionary = C.RUN["reward"]["victory"]
+		var pay := float(vdata["econ"]["bio"] if fac == "chorus" else vdata["credits"])
+		var want_total: String = "+" + str(C.numstr(pay + 45.0 + 80.0)) + " " + unit + "."
+		check(tally != null and tally.get_parsed_text().contains(want_total)
+			and not card_words.contains("Spoils: +") and not card_words.contains("Vault spoils: +")
+			and card_words.contains("Vault refit:")
+			and tally.tooltip_text.contains("Battle pay +" + C.numstr(pay))
+			and tally.tooltip_text.contains("Spoils +45")
+			and tally.tooltip_text.contains("Vault spoils +80"),
+			"victory %s: Spoils and Vault spoils fold into one %s total with breakdown on hover (%s)" % [
+				fac, want_total, tally.tooltip_text if tally != null else "none"])
 
 # ---------------------------------------------------------------- the battle report (after_action_report.gd)
 func report_checks() -> void:

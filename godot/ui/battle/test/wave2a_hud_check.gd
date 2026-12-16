@@ -381,6 +381,44 @@ func _check_card(h) -> void:
 	await _frames(1)
 	check(tc.meters.size() == 1 and str(tc.meters[0].get("key")) == "hull" and not tc.items.any(func(it): return str(it.t) == "SH"),
 		"card R3: no shield curve or SH pill when the enemy has no shield")
+	# Issue 4030 R3 (slim hull regression): Eclipse destroyer D20_23 has a narrow ~22 px MID slice where stacked section
+	# text fills all four flush bracket edges; the crit badge must extend clear of every word and pill with an ember stem.
+	var slim_bad := PackedStringArray()
+	var slim_stems := 0
+	for kk in [0.9, 1.0, 1.3]:
+		tc.set_scale_k(kk)
+		for sh_on in [true, false]:
+			for sec_id in ["prow", "mid", "eng"]:
+				var slim := _card(false)
+				slim["code"] = "D20_23"
+				slim["name"] = "Eclipse Destroyer"
+				if not sh_on:
+					slim["shp"] = 0.0
+					slim["shMax"] = 0.0
+				slim["sections"] = [
+					{"label": "PROW", "fraction": 1.0, "lost": false, "hp": 22, "max": 22},
+					{"label": "MID", "fraction": 0.6, "lost": false, "hp": 18, "max": 30},
+					{"label": "ENG", "fraction": 0.9, "lost": false, "hp": 16, "max": 18}]
+				slim["called"] = {"sec": sec_id, "crit": 15, "aim": 10,
+					"secs": [{"id": "prow", "ok": true}, {"id": "mid", "ok": true}, {"id": "eng", "ok": true}]}
+				slim["can_call"] = true
+				tc.set_pinned_ship(slim, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+				await _frames(1)
+				var s_badge: Rect2 = tc.crit_badge
+				var s_br: Rect2 = Rect2(tc.section_rects[sec_id]).grow(tc.px(2)).intersection(tc._well_rect)
+				var non_badge_items: Array = tc.items.filter(func(it): return str(it.role) != "called_mod")
+				var hits_text: bool = non_badge_items.any(func(it):
+					return Rect2(float(it.x), float(it.y), float(it.w), float(it.h)).intersects(s_badge))
+				var hits_pill: bool = tc.meters.any(func(m): return Rect2(m.pill).intersects(s_badge))
+				var needs_stem := not s_badge.grow(tc.px(1)).intersects(s_br)
+				if needs_stem:
+					slim_stems += 1
+				if not s_badge.has_area() or not tc._well_rect.encloses(s_badge) or hits_text or hits_pill \
+						or _overlaps(_text_rects(tc.items)) > 0 or (needs_stem and tc.crit_stem.size() < 2):
+					slim_bad.append("k=%.1f sh=%s %s badge=%s stem=%d" % [kk, str(sh_on), sec_id, str(s_badge), tc.crit_stem.size()])
+	tc.set_scale_k(1.0)
+	check(slim_bad.is_empty(), "card R3 slim D20_23: crit badge clears every word and pill across all sections and scales with stem when detached (%s, %d stemmed)" % [
+		", ".join(slim_bad) if not slim_bad.is_empty() else "18 of 18 clean", slim_stems])
 	h.unpin_target()
 	h.ledger.ensure_layout()
 	check(not h.ledger.target_pinned and h.ledger.log_r.size.y > 31.0 * h.k + 1.0,
@@ -655,6 +693,23 @@ func _check_overlap_scales(h) -> void:
 			h.unpin_target()
 			h.set_wave_marks({})
 	check(moved == 40, "tag: with the brackets over its first choice the tag takes another spot round the planned spot (%d of 40)" % moved)
+	# Issue 4030 R3 (130% squeezed placement regression): even when a 676x590 card cannot clear every HUD panel, both hard
+	# keepouts (ship_box and keep_spot) stay strictly clear and _place_rect returns exact integer pixels (no post-test
+	# rounding drift back onto a blocker).
+	var tc_sq = h.target_card
+	tc_sq.set_scale_k(1.3)
+	var sq_area := Rect2(13.0, 13.0, 1894.0, 1054.0)
+	var sq_sz := Vector2(676.0, 590.0)
+	var sq_ship := Rect2(1050.0, 360.0, 100.0, 80.0)
+	var sq_spot := Rect2(560.0, 440.0, 119.6, 88.4)
+	var sq_hud := [Rect2(0.0, 0.0, 1920.0, 96.0), Rect2(0.0, 720.0, 1920.0, 360.0), Rect2(1500.0, 96.0, 420.0, 624.0)]
+	tc_sq.keep_spot = sq_spot
+	var sq_r: Rect2 = tc_sq._place_rect(sq_sz, sq_ship.get_center(), sq_ship, sq_area, sq_hud, tc_sq.px(14), true)
+	tc_sq.keep_spot = Rect2()
+	tc_sq.set_scale_k(1.0)
+	check(sq_r.position == sq_r.position.round() and not sq_r.intersects(sq_ship) and not sq_r.intersects(sq_spot)
+		and Rect2(Vector2.ZERO, Vector2(1920, 1080)).encloses(sq_r),
+		"card R3 130%% squeeze: exact integer position (%s), strictly clear of ship_box and keep_spot even when a HUD panel yields" % str(sq_r))
 	UiScale.set_player(1.0)
 	h._rebuild()
 	h.set_deck_collapsed(false)

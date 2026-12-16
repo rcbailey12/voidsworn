@@ -119,9 +119,12 @@ func _check_r177() -> void:
 		var br: Rect2 = bench.get_global_rect()
 		corner_ok = br.grow(1.0).encloses(pr) and pr.position.x - br.position.x <= 12.0 * yard.k and br.end.y - pr.end.y <= 12.0 * yard.k
 	check(corner_ok and words != null and words.has_meta("yard_warn") and words.text.ends_with(" lost") and not words.text.begins_with("Damage")
+		and words.autowrap_mode == TextServer.AUTOWRAP_OFF and words.get_line_count() == 1 and pill.size.x > 65.0 * yard.k
+		and bench.corner_note_h >= pill.size.y + 10.0 * yard.k
 		and pill.tooltip_text.begins_with("Last battle damage") and pill.mouse_filter == Control.MOUSE_FILTER_PASS
 		and not labels.any(func(l): return l.text.begins_with("Damage · ")),
-		"R177 / R3: the damage is a warning pill in the arc bench's bottom-left corner, the full sentence on hover")
+		"R177 / R3: the damage pill sits single-line at natural width in the arc bench's bottom-left corner, updates corner_note_h, and keeps the full sentence on hover (w=%.1f, note_h=%.1f)" % [
+			pill.size.x if pill != null else 0.0, bench.corner_note_h if bench != null else 0.0])
 	var tips := yard.find_children("*", "Control", true, false).map(func(c): return c.tooltip_text)
 	check(tips.any(func(t): return t.begins_with("Each row: volley damage")), "R177: the ARMAMENT legend moved to the title's hover")
 	check(tips.has(Yard.CAPTURED_WORDS), "R177: the captured-hull sentence is the Captured hulls heading's hover")
