@@ -1083,7 +1083,7 @@ func _admiral_card(id, w: float) -> Control:
 		select.pressed.connect(func(): _campaign_action("pickAdmiral", aa))
 		Kit.wire_sound(select, cue_role("pickAdmiral", "tab"))
 	card.add_child(select)
-	var narrow_card := w / k < 230.0
+	var narrow_card := w / k < 235.0
 	var row := hbox(8 if narrow_card else 14)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	select.add_child(row)
