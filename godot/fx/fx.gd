@@ -2689,7 +2689,9 @@ func add_ship(id: String, root: Node3D, info := {}) -> void:
 	s.set_meta("cut_class", String(info.get("cls", "")))
 	# Issue 3990 (Arm B): the guns this ship carries, [faction, kind, id] each (the battle view's unit on a ShipView, else
 	# info), so a kept stage sees a weapon-only refit of a hull it already knows (fx_stage_warm.gd loadout)
-	s.set_meta("warm_weapons", STAGE_WARM.loadout_of(root.get("u") if root is SHIP_VIEW else info, str(s.faction)))
+	# A standalone gallery may omit the loadout entirely. An unarmed battle ship supplies an empty list.
+	if root is SHIP_VIEW or info.has("weapons"):
+		s.set_meta("warm_weapons", STAGE_WARM.loadout_of(root.get("u") if root is SHIP_VIEW else info, str(s.faction)))
 	# Issue 462 (deaths_and_hits.md): a cruiser parts into two halves, a capital into three pieces.
 	s.set_meta("death_cut_count", 2 if s.death_tier == "capital" else 1)
 	ships[id] = s
@@ -3356,7 +3358,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
 	mats.append_array(shared_core.warm_mats(self))
 	mats.append_array(shared_debris.warm_mats(self))
-	LW_BOOK.warm_collect(self)   # issue 3123: every weapon layer atlas is cached before the first shot
+	LW_BOOK.warm_collect(self)   # issue 3123: the roster's weapon layers are cached before the first shot
 	WEAP.warm_w2_meshes(self, tmp)   # issue 3130: warm 3D beam tube, muzzle petals, and W2 mesh round GLBs
 	if quality != "low":
 		mats.append_array(combat_vfx.warm_mats(self))
@@ -3673,6 +3675,10 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	var only := {}
 	for faction in plan.get("factions", []):
 		only[str(faction)] = true
+	# A refit may add a weapon without adding a faction. The stage retains its atlas cache.
+	var warm_layers := WEAP.lossless_perf3() and not ships.is_empty()
+	if warm_layers:
+		LW_BOOK.warm_request(self)
 	if not only.is_empty() and DEATH.DEATH_VFX.lossless_perf2():
 		DEATH.DEATH_VFX.warm_factions(self, only.keys())
 	var rng_keep: int = rng.state
@@ -3734,6 +3740,8 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		rng_keep = rng.state
 		kits = WEAP.warm_munitions(self, tmp, only)
 		rng.state = rng_keep
+	if warm_layers:
+		LW_BOOK.warm_collect(self)   # star stock builds materials from these textures
 	if not only.is_empty():
 		await WEAP.warm_projectile_stock(self, only)
 		if _parked():

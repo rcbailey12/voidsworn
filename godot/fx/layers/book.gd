@@ -12,6 +12,7 @@ const FX_LAYERS := preload("res://fx/fx_layers.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const DIR := "res://fx/atlases/weapons/"
 const WW := preload("res://fx/weapon_weight.gd")
+const STAGE := preload("res://fx/fx_stage_warm.gd")
 const REF := 8.0
 
 
@@ -34,10 +35,70 @@ static func flight_size(fx, shot: Dictionary) -> float:
 	return size(fx, {}, float(shot["force"])) * float(shot["layer_pulse"])
 
 
+# Issue 4041: check the actual draw sites, not just the suffix. Rams and standalone ion hits,
+# shield breaks, station falls and death beats can play without a corresponding gun. Stage 2
+# uses combat_vfx for exhaust and heavy muzzles, and real fragments replace the debris cards.
+const SHARED := [
+	"lw_muzzle_heat", "lw_muzzle_pop", "lw_muzzle_ring", "lw_muzzle_embers_macro",
+	"lw_impact_embers", "lw_impact_wound", "lw_impact_threads_macro", "lw_impact_threads_torp",
+	"lw_impact_threads_lance", "lw_shield_arc_gauss", "lw_shield_arc_shell", "lw_shield_arc_torp",
+	"lw_shield_break_ring",
+]
+
+
+static func _battle_kinds(fx) -> Dictionary:
+	var kinds := {}
+	var looks := {}
+	var roster := false
+	var star_stock := false
+	for ship in fx.ships.values():
+		var faction := str(ship.faction)
+		# Stock builds the Glasswright star body and tail even without a launcher.
+		if faction == "ithar":
+			star_stock = true
+		if faction in ["hegemony", "corsair"]:   # fx_ship._cage_bit, shield styles 1 and 2
+			kinds["lw_impact_threads_rockets"] = true
+		for kind in [FXW.DEATH.BEATS.THREAD_KIND.get(faction, ""), FXW.DEATH.BEATS.ARC_KIND.get(faction, "")]:
+			if kind != "":
+				kinds[kind] = true
+		if ship is Object and not ship.has_meta("warm_weapons"):
+			continue
+		roster = true
+		var guns: Array = STAGE.loadout_of(ship, faction) if ship is Dictionary else ship.get_meta("warm_weapons")
+		for gun in guns:
+			var look := FXW.look_of(gun[1], gun[2], faction)
+			looks[FXW.family_of(look)] = true
+			looks[look] = true
+	if not roster:
+		return {}   # Standalone galleries without any loadout data can fire any gun.
+	for kind in SHARED:
+		kinds[kind] = true
+	if looks.has("lance") or looks.has("gauss"):
+		kinds["lw_muzzle_gather_lance"] = true
+	if looks.has("lance"):
+		kinds["lw_muzzle_core_lance"] = true
+	if looks.has("gauss"):
+		for kind in ["lw_muzzle_coil_gauss", "lw_muzzle_flash_gauss", "lw_impact_threads_gauss", "lw_impact_gauss_jet"]:
+			kinds[kind] = true
+	if looks.has("rockets"):
+		kinds["lw_impact_threads_rockets"] = true
+	if looks.has("prism") or looks.has("pulsar") or looks.has("needle"):
+		kinds["lw_impact_glints"] = true
+	if star_stock or looks.has("star"):
+		for kind in ["lw_body_core_star", "lw_body_glints_star", "lw_trail_wake_star"]:
+			kinds[kind] = true
+	if looks.has("star"):
+		for kind in ["lw_muzzle_release_star", "lw_impact_fracture_star", "lw_shield_arc_star"]:
+			kinds[kind] = true
+	return kinds
+
+
 # Issue 3123 / 3130: warm weapon layer atlases in the background during battle warm-up so no piece stalls mid-fight.
-static func warm_paths() -> Array:
+static func warm_paths(fx = null) -> Array:
 	var out: Array = []
-	for kind in DirAccess.get_directories_at(DIR):
+	var kinds := _battle_kinds(fx) if fx != null and not fx.ships.is_empty() and FXW.lossless_perf3() else {}
+	var names := PackedStringArray(kinds.keys()) if not kinds.is_empty() else DirAccess.get_directories_at(DIR)
+	for kind in names:
 		var parts: PackedStringArray = kind.split("_")
 		if parts.size() < 3 or parts[0] != "lw" or not FX_LAYERS.on(parts[1]) or not has(kind):
 			continue
@@ -58,7 +119,7 @@ static func warm_request(fx) -> int:
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
 	var asked := 0
 	var headless := DisplayServer.get_name() == "headless"
-	for path in warm_paths():
+	for path in warm_paths(fx):
 		if textures.get(path) is Texture2D or path in _pending:
 			continue
 		if headless:

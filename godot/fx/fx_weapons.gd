@@ -151,6 +151,10 @@ static var _old_casing := OS.get_environment("VS_1379_OLD") == "1"
 static var _warned_looks := {}   # not GPU: weapon kinds and ids already reported
 
 
+static func lossless_perf3() -> bool:
+	return OS.get_environment("VS_LOSSLESS_PERF3") != "0"
+
+
 static func look_of(kind: String, wid: String, faction: String) -> String:
 	var lk: String = LOOK_BY_ID.get(wid, "")
 	var fallback := lk.is_empty()
@@ -486,6 +490,29 @@ static func _shield_lp(tg: Dictionary) -> Vector3:
 	return Vector3.INF
 
 
+# Issue 4041: keep first-surface aim on small meshes (including the seeded ring in
+# battle_frame_2336_check). On battle hulls bound the work by the 900 cached skin samples.
+const EXACT_AIM_MAX_TRIANGLES := 2048
+
+
+# Closest facing plate under a scatter or crawl hint. A zero direction admits either
+# face for the old ion fallback. No random draws, so a beam cannot move the next shot.
+static func _plate_sample(hull: HULL, hint: Vector3, outward: Vector3, skip := Vector3.INF) -> Dictionary:
+	var points: PackedVector3Array = hull.sp
+	var normals: PackedVector3Array = hull.sn
+	var best := -1
+	var distance := INF
+	for i in points.size():
+		var d := points[i].distance_squared_to(hint)
+		if d >= distance or (outward != Vector3.ZERO and normals[i].dot(outward) <= 0.0):
+			continue
+		if points[i].distance_squared_to(skip) < 0.0025:
+			continue
+		best = i
+		distance = d
+	return {"p": points[best], "n": normals[best]} if best >= 0 else {}
+
+
 # Where a shot ends: the shield bubble, the hull (section, facing), or past the target for a miss.
 static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Dictionary, quad: int, kt: float,
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {},
@@ -555,10 +582,16 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 		view = (inv.basis * (fx.camera.global_position - to_c)).normalized()
 	var local_from := inv * (from if aim_from == Vector3.INF else aim_from)
 	var clumped := bool(variation.get("clump", false)) and clusters.has(sec)
-	var hp: Dictionary = Tg.hull.hit_point(local_from, sec, quad, view) if exact else {}
+	# hit_point also casts a ray. sampled_hit uses the same 24 aim draws and hero bias.
+	var cached := exact and lossless_perf3() and int(Tg.hull.tri_count) > EXACT_AIM_MAX_TRIANGLES
+	var hp := {}
+	if cached:
+		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, Vector3.INF, true, true)
+	elif exact:
+		hp = Tg.hull.hit_point(local_from, sec, quad, view)
 	var near := Vector3.INF
 	if rhythm != null:
-		# Scatter stays on real plating. Exact shots keep the original first-surface ray.
+		# Scatter stays on real plating in the same section.
 		var anchor: Dictionary = clusters[sec] if clumped else hp
 		var offset := Vector3(rhythm.randf_range(-0.06, 0.06) * Tg.hull.L,
 			rhythm.randf_range(-0.16, 0.16) * Tg.hull.H, rhythm.randf_range(-0.06, 0.06) * Tg.hull.W)
@@ -567,7 +600,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 			offset = (offset - normal * offset.dot(normal)) * float(variation.get("spread", 1.0))
 			near = (anchor["p"] as Vector3) + offset
 		if exact:
-			var aimed: Dictionary = Tg.hull.ray(local_from, near - local_from)
+			var aimed: Dictionary = _plate_sample(Tg.hull, near, local_from - near) if cached else Tg.hull.ray(local_from, near - local_from)
 			if not aimed.is_empty() and Tg.hull.section_of(aimed["p"].x) == Tg.hull.section_of(hp["p"].x):
 				hp = aimed
 	# Issue 3019 run 9: a heavy (crit) hit that tears a Chorus rupture wound keeps clear of that ship's last few heavy
@@ -4336,6 +4369,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 	var ln: Vector3 = tg.get("ln", (frame.basis.transposed() * n).normalized())
 	var local_run := (frame.basis.inverse() * run).normalized()
 	var last := tg
+	var cached := lossless_perf3()
 	for j in steps:
 		var u := float(j) / float(steps - 1)
 		var at := T + u * dur
@@ -4343,8 +4377,11 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 		if _surface_hull_present(Tg):
 			var hint := lp + local_run * reach * (u - 0.35)
 			var outside: Vector3 = hint + ln * Tg.hull.W
-			# Needle crawl reuses cached plating. Heavy beams keep their original single ray per step.
-			var hit: Dictionary = Tg.hull.sampled_hit(outside, Tg.hull.section_of(hint.x), -1, ln, hint) if lk == "needle" else Tg.hull.ray(outside, -ln)
+			var hit: Dictionary
+			if lk == "needle":
+				hit = Tg.hull.sampled_hit(outside, Tg.hull.section_of(hint.x), -1, ln, hint)
+			else:
+				hit = _plate_sample(Tg.hull, hint, ln) if cached else Tg.hull.ray(outside, -ln)
 			if not hit.is_empty() and (hit.p as Vector3).distance_to(hint) < reach:
 				site = {"lp": hit.p, "ln": hit.n, "surface_frame": frame}
 		elif not tg.has("surface_frame"):
@@ -4431,7 +4468,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 
 
 # Issue 1587: an ion hull hit crawls. 2 or 3 short (0.4 s) lightning threads jump from the contact across nearby plating
-# (each lands on the hull where a ray finds it), and the struck ship's lights brown out for half a second (power_dip).
+# (each lands on the hull), and the struck ship's lights brown out for half a second (power_dip).
 static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -> void:
 	_capture_world_contact(Tg, tg)
 	var hot: Color = col.lerp(Color.WHITE, 0.35)
@@ -4439,6 +4476,7 @@ static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -
 	var frame: Transform3D = tg.get("surface_frame", Transform3D.IDENTITY)
 	var lp: Vector3 = tg.get("lp", tg["p"])
 	var ln: Vector3 = tg.get("ln", tg["n"])
+	var cached := lossless_perf3()
 	for j in 2 + (1 if fx.rng.randf() < 0.5 else 0):
 		var tang: Vector3 = fx.rdir().slide(ln).normalized()
 		if tang.is_zero_approx():
@@ -4446,22 +4484,11 @@ static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -
 		var q: Vector3 = lp + tang * reach * fx.rng.randf_range(0.5, 1.0)
 		var tip := {"p": q, "n": ln}
 		if _surface_hull_present(Tg):
-			var hit: Dictionary = Tg.hull.ray(q + ln * Tg.hull.W, -ln)
-			if (not hit.is_empty() and (hit.p as Vector3).distance_to(q) < reach
-					and (hit.p as Vector3).distance_to(lp) >= 0.05):
-				tip = {"lp": hit.p, "ln": hit.n, "surface_frame": frame}
-			else:
-				# Keep the thread count on thin or hollow plating. Use a cached surface point
-				# when the short projection misses the hull.
-				var best := INF
-				for i in Tg.hull.sp.size():
-					var sample: Vector3 = Tg.hull.sp[i]
-					var distance := sample.distance_squared_to(q)
-					if distance < best and sample.distance_squared_to(lp) >= 0.0025:
-						best = distance
-						tip = {"lp": sample, "ln": Tg.hull.sn[i], "surface_frame": frame}
-				if not tip.has("lp"):
-					tip = {"lp": q, "ln": ln, "surface_frame": frame}
+			var hit: Dictionary = _plate_sample(Tg.hull, q, ln, lp) if cached else Tg.hull.ray(q + ln * Tg.hull.W, -ln)
+			if hit.is_empty() or (hit.p as Vector3).distance_to(q) >= reach or (hit.p as Vector3).distance_to(lp) < 0.05:
+				# Keep the thread count on thin or hollow plating when the short projection misses.
+				hit = _plate_sample(Tg.hull, q, Vector3.ZERO, lp)
+			tip = {"lp": hit.get("p", q), "ln": hit.get("n", ln), "surface_frame": frame}
 		elif tg.has("surface_frame"):
 			tip = {"lp": q, "ln": ln, "surface_frame": frame}
 		var at := T + 0.05 + j * 0.11
@@ -4512,6 +4539,32 @@ static func _bio_splat(fx, Tg, tg: Dictionary, T: float, k: float, lash: bool, w
 	fx.shake(T,0.1 if lash else 0.05,p)
 
 
+# A damaging hit already placed the exit crater in add_mark. Reuse that exact
+# surface. For an unmarked hit, favour far-side samples near the slug's line.
+static func _gauss_exit(target, lp: Vector3, ld: Vector3) -> Dictionary:
+	var hull: HULL = target.hull
+	if not lossless_perf3():
+		return hull.ray(lp + ld * (hull.L + hull.W) * 2.0, -ld)
+	for mark in target._marks:
+		if mark.style == target.BREACH.S_GAUSS_OUT and mark.hit_origin == lp and mark.ldir.is_equal_approx(ld):
+			return {"p": mark.c, "n": mark.n}
+	var points: PackedVector3Array = hull.sp
+	var normals: PackedVector3Array = hull.sn
+	var best := -1
+	var score := INF
+	var bias: float = hull.box.size.dot(ld.abs()) * 0.01
+	for i in points.size():
+		var offset := points[i] - lp
+		var depth := offset.dot(ld)
+		if depth <= 0.0 or normals[i].dot(ld) <= 0.0:
+			continue
+		var d := (offset - ld * depth).length_squared() - depth * bias
+		if d < score:
+			score = d
+			best = i
+	return {"p": points[best], "n": normals[best]} if best >= 0 else {}
+
+
 static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Color, k: float, w: int) -> void:
 	_capture_world_contact(Tg, tg)
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
@@ -4532,7 +4585,7 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 		var frame: Transform3D = tg.get("surface_frame", Transform3D.IDENTITY)
 		var lp: Vector3 = tg.get("lp", frame.affine_inverse() * p)
 		var ld := (frame.basis.inverse() * dir).normalized()
-		var far: Dictionary = Tg.hull.ray(lp + ld * (Tg.hull.L + Tg.hull.W) * 2.0, -ld)
+		var far := _gauss_exit(Tg, lp, ld)
 		if not far.is_empty():
 			var exit := {"lp": far.p, "ln": far.n, "surface_frame": frame}
 			tg["exit"] = exit
