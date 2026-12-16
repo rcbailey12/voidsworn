@@ -723,41 +723,31 @@ func _build_inspector() -> void:
 				cut.append(pair[1])
 		if not cut.is_empty():
 			# R177: the words say less; the warning is the kit's shape (the hull warning colour stays for low hull only)
-			var hurt := _warn_word("Damage · " + ", ".join(cut) + " lost")
+			var hurt := _line(", ".join(cut) + " lost", SYTheme.TEXT, Kit.medium_font())
+			_warn_prefix(hurt)
+			hurt.mouse_filter = MOUSE_FILTER_PASS
 			hurt.tooltip_text = "Last battle damage: %s lost. Any paid repair restores %s." % [", ".join(cut), "it" if cut.size() == 1 else "them"]
-			insp_body_host.add_child(hurt)
+			var badge := _panel(sy_theme.well_box(k, 7.0, 3.0))
+			badge.name = "DamageBadge"
+			badge.add_child(hurt)
+			diagram.add_child(badge)
+			badge.set_anchors_and_offsets_preset(PRESET_BOTTOM_LEFT, PRESET_MODE_MINSIZE, px(4))
+			diagram.damage_inset = badge.get_combined_minimum_size().y + px(8)
 	if C.jt(selected.get("ripped")):
 		var prize := _word("Prize hull", SYTheme.TEXT2)
 		prize.mouse_filter = MOUSE_FILTER_PASS
 		prize.tooltip_text = "Captured prize, links ripped out."
 		insp_body_host.add_child(prize)
 
-	# 5. Lower Split: the ship's Armament in its own recessed well (left), a vertical divider, then the Ship Orders rail (right).
-	# Issue 4030 R2 (Ryan: "armament seems like it's lining up or part of the right hand rail"): the well frames what the
-	# ship carries, and the divider plus SHIP ORDERS rail heading keep it apart from what you can do to the ship.
+	# Both inspector columns use the same recessed well and header.
 	var lower := _row(12)
 	lower.name = "LowerSplit"
 	lower.size_flags_horizontal = SIZE_EXPAND_FILL
 	lower.size_flags_vertical = SIZE_EXPAND_FILL
 	insp_body_host.add_child(lower)
 
-	var arm_well := _panel(sy_theme.well_box(k, 10.0, 8.0))
-	arm_well.name = "ArmamentWell"
-	arm_well.size_flags_horizontal = SIZE_EXPAND_FILL
-	arm_well.size_flags_vertical = SIZE_EXPAND_FILL
-	arm_well.size_flags_stretch_ratio = 1.65
-	lower.add_child(arm_well)
-	var arm_col := _column(6)
-	arm_col.size_flags_vertical = SIZE_EXPAND_FILL
-	arm_well.add_child(arm_col)
-
-	var arm_title := Kit.label("ARMAMENT", 22, k, SYTheme.TEXT, Kit.head_font(), false)
-	# R177: the column legend moved to this hover; each row already names its figures (dmg, Range, hit at)
-	arm_title.mouse_filter = MOUSE_FILTER_PASS
-	arm_title.tooltip_text = "Each row: volley damage · range · hit chance.\nHover a row or its cone on the bench for the full figures."
-	arm_col.add_child(arm_title)
-	arm_col.add_child(_divider())
-
+	var arm_col := _inspector_column(lower, "ArmamentWell", "ARMAMENT",
+		"Each row: volley damage · range · hit chance.\nHover a row or its cone on the bench for the full figures.")
 	inspector_scroll = _scroll()
 	inspector_scroll.custom_minimum_size.y = px(272)
 	arm_col.add_child(inspector_scroll)
@@ -774,30 +764,11 @@ func _build_inspector() -> void:
 	_live_stats.add_child(_full_specs_box)
 	_populate_full_specs(_full_specs_box, t)
 
-	var rail_div := ColorRect.new()
-	rail_div.name = "ActionRailDivider"
-	rail_div.color = SYTheme.DIVIDER
-	rail_div.custom_minimum_size = Vector2(maxi(1, px(1)), 0)
-	rail_div.size_flags_vertical = SIZE_EXPAND_FILL
-	rail_div.mouse_filter = MOUSE_FILTER_IGNORE
-	lower.add_child(rail_div)
-
-	var action_rail := _column(6)
-	action_rail.name = "ActionRail"
-	action_rail.custom_minimum_size.x = px(182 if not _compact else 164)
-	action_rail.size_flags_horizontal = SIZE_FILL
-	action_rail.size_flags_vertical = SIZE_EXPAND_FILL
-	lower.add_child(action_rail)
-
-	var rail_title := Kit.label("SHIP ORDERS", 17, k, SYTheme.TEXT2, Kit.head_font(), false)
-	rail_title.name = "ActionRailTitle"
-	action_rail.add_child(rail_title)
-	action_rail.add_child(_divider())
-
+	var rail := _inspector_column(lower, "ActionRail", "SHIP ORDERS")
 	var action_col := _column(6)
-	action_col.size_flags_horizontal = SIZE_EXPAND_FILL
 	action_col.size_flags_vertical = SIZE_EXPAND_FILL
-	action_rail.add_child(action_col)
+	rail.add_child(action_col)
+	action_col.custom_minimum_size.x = px(182 if not _compact else 164)
 	_build_actions(action_col)
 
 	# Bottom full-width Leave Shipyard bar lives in _leave_slot (docked by CampaignUI._page_finish)
@@ -965,6 +936,24 @@ func _set_tile(caption: String, old, new, alone := false) -> void:
 	t["tile"].set_meta("tile_state", "gain" if up else "loss")
 
 
+func _inspector_column(parent: HBoxContainer, id: String, title: String, tip := "") -> VBoxContainer:
+	var well := _panel(sy_theme.well_box(k, 10.0, 8.0))
+	well.name = id
+	well.size_flags_horizontal = SIZE_EXPAND_FILL if id == "ArmamentWell" else SIZE_FILL
+	well.size_flags_vertical = SIZE_EXPAND_FILL
+	parent.add_child(well)
+	var col := _column(6)
+	well.add_child(col)
+	var heading := Kit.label(title, 22, k, SYTheme.TEXT, Kit.head_font(), false)
+	heading.name = id + "Title"
+	if tip != "":
+		heading.mouse_filter = MOUSE_FILTER_PASS
+		heading.tooltip_text = tip
+	col.add_child(heading)
+	col.add_child(_divider())
+	return col
+
+
 func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) -> void:
 	var well := _panel(sy_theme.bench_box(k, 8.0, 8.0))   # the arc bench: the yard's one IDENTITY frame (R578 check 5)
 	well.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -1076,13 +1065,9 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		text_col.mouse_filter = MOUSE_FILTER_IGNORE
 		hrow.add_child(text_col)
 
-		var title_lbl := Kit.label("%s · %s" % [info["name"], info["arc_label"]], 17, k, SYTheme.TEXT, Kit.medium_font(), true, 220.0)
-		title_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
-		text_col.add_child(title_lbl)
-
-		var detail_row := _row(6)
-		detail_row.mouse_filter = MOUSE_FILTER_IGNORE
-		text_col.add_child(detail_row)
+		var title_row := _row(6)
+		title_row.mouse_filter = MOUSE_FILTER_IGNORE
+		text_col.add_child(title_row)
 		var btex := sy_theme.badge_icon(info["badge_kind"])
 		if btex != null:
 			var bicon := TextureRect.new()
@@ -1092,12 +1077,15 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 			bicon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			bicon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			bicon.mouse_filter = MOUSE_FILTER_IGNORE
-			detail_row.add_child(bicon)
+			title_row.add_child(bicon)
+		var title_lbl := Kit.label("%s · %s" % [info["name"], info["arc_label"]], 17, k, SYTheme.TEXT, Kit.medium_font(), true, 160.0)
+		title_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
+		title_row.add_child(title_lbl)
 		var line := _row_line(info)
 		row_wrap.set_meta("row_line", line)
 		var stat_lbl := Kit.label(line, 17, k, SYTheme.TEXT2, Kit.body_font(), true, 200.0)
 		stat_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
-		detail_row.add_child(stat_lbl)
+		text_col.add_child(stat_lbl)
 		# Issue 4030: the lit row's corner bracket keeps clear of the row's last figure.
 		var edge := Control.new()
 		edge.custom_minimum_size.x = px(14)
@@ -1109,19 +1097,10 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 			parent.add_child(_divider())
 
 
-# Issue 4030: an armament row reads three figures ("35 dmg · Range 5 · 72% hit"), then a plain tag only for what sets
-# the gun apart. The nominal range, falloff and exact pierce figures stay in the row's hover (weapon_summary tooltip).
+# Exact falloff and traits stay in the row hover.
 func _row_line(info: Dictionary) -> String:
 	var parts := PackedStringArray(["%s dmg" % C.numstr(snappedf(float(info["volley"]), 0.1)), "Range %d" % int(info["max_range"]),
 		"%d%% hit" % int(info["best_hit"])])
-	if int(info["pierce_pct"]) > 0 or float(info["ion_mult"]) > 1.0:
-		parts.append("Pierces shields" if int(info["pierce_pct"]) > 0 else "Strips shields")
-	if int(info["armor_pierce_pct"]) > 0:
-		parts.append("Pierces armor")
-	if float(info["vs_sq"]) > 1.0:
-		parts.append("Anti-wing")
-	if int(info["reload"]) > 0:
-		parts.append("Reload %d" % int(info["reload"]))
 	return " · ".join(parts)
 
 

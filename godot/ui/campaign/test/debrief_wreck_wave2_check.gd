@@ -4,7 +4,7 @@ extends SceneTree
 #   captain's face, the ship's name, its hull silhouette and battle and round, earlier ones as faces, then "+N"), and the
 #   upfront Renown and heir thresholds (before this run > now / next), checked against the paid receipt.
 #   Wreck ledger: before Confirm, a tow's command point projection and gauge (and the warning shape with the exact figures
-#   when the cap blocks it), a refit's hold delta and how many ships can mount it now (the warning shape when none can),
+#   when the cap blocks it), a refit's direct fit actions and hold confirmation (the warning shape when none can),
 #   and a strip's purse projection in credits or, for the Chorus, biomass.
 #   R177: every trimmed explanation is gone from the always-visible words and present on a hover (MOUSE_FILTER_PASS).
 #   RULEBOOK 9.9: the save text, the RNG state and the UID counter do not move while every wreck, choice, face, readout and
@@ -367,33 +367,28 @@ func wreck_checks() -> void:
 		var k: float = ui.k
 		var y: Dictionary = C.W["wrecks"][0]["yield"]
 		var heights := {}
-		# Refit: the hold delta and the ships that can mount it now.
+		# Refit: choose the hold or a ship that can mount it now.
 		check(l.choose("mod"), tag + ": the refit can be picked")
 		await frames()
-		var top: Control = l.consequence.find_child("ConsequenceTop", true, false)
-		var low: Control = l.consequence.find_child("ConsequenceLow", true, false)
-		var hold: int = C.RUN["inventory"].size()
-		check(top.get_meta("hold") == hold and (top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
-		check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
 		var expect: int = C.RUN["fleet"].filter(func(s): return C.fitBlock(s, y["mod"]) == "").size()
-		check(low.get_meta("fits") == expect and (low.find_child("FitWords", true, false) as Label).text == "Fits %d of %d ships now" % [expect, C.RUN["fleet"].size()], tag + ": refit: %d of %d ships can mount it now" % [expect, C.RUN["fleet"].size()])
-		check(low.mouse_filter == Control.MOUSE_FILTER_PASS and low.tooltip_text.contains("Bright Censure") and low.tooltip_text.contains("Quiet Resolve"), tag + ": refit: the ship list is the hover")
+		var fits := l.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "fitWreckRefit")
+		check(not l.consequence.visible and not visible_words(l).contains("Fits ") and expect > 0 and fits.size() == expect,
+			tag + ": direct fit choices replace the hold and fit counts")
+		check(l.confirm.text == "Keep in hold · Confirm", tag + ": the confirm action names the destination")
 		var mod_d := str(C.MODULES[y["mod"]]["d"])
 		var pick_mod: Control = l.find_child("Pick_mod", true, false)
 		check(not visible_words(l).contains(mod_d) and pick_mod.tooltip_text.contains(mod_d), tag + ": R177: the refit's effect is the choice's hover")
-		heights["mod"] = l.consequence.size.y
-		row_audit(top, tag + " refit top", k); row_audit(low, tag + " refit low", k)
 		# Strip for credits: the purse projection.
 		check(l.choose("cred"), tag + ": credits can be picked")
 		await frames()
-		top = l.consequence.find_child("ConsequenceTop", true, false)
+		var top: Control = l.consequence.find_child("ConsequenceTop", true, false)
 		var funds: float = C.hullFunds()
 		check(top.get_meta("purse") == "credits" and funds == float(C.RUN["credits"]) and top.get_meta("funds") == funds and top.get_meta("after") == funds + float(y["cred"])
 			and (top.find_child("Was", true, false) as Label).text == C.numstr(funds) and (top.find_child("Now", true, false) as Label).text == C.numstr(funds + float(y["cred"])),
 			tag + ": credits: %s > %s" % [C.numstr(funds), C.numstr(funds + float(y["cred"]))])
 		heights["cred"] = l.consequence.size.y
 		row_audit(top, tag + " credits", k)
-		check(absf(heights["mod"] - heights["cred"]) < 0.5 and heights["cred"] >= float(UiScale.px(l.CONSEQ_H, k)) - 1.0, tag + ": the consequence block keeps one height across picks (%s)" % str(heights))
+		check(heights["cred"] >= float(UiScale.px(l.CONSEQ_H, k)) - 1.0, tag + ": the credit projection keeps its space")
 		# No ship can mount it: the warning shape, and the reasons on hover (not a line per ship).
 		var mods: Array = C.MODULES.keys().filter(func(m): return m != y["mod"])
 		for s in C.RUN["fleet"]: s["mods"] = [mods[0], mods[1]]
@@ -402,10 +397,10 @@ func wreck_checks() -> void:
 		l = ledger()
 		l.choose("mod")
 		await frames()
-		low = l.consequence.find_child("ConsequenceLow", true, false)
+		var low: Control = l.consequence.find_child("ConsequenceLow", true, false)
 		check(low.get_meta("fits") == 0 and low.find_child("FitMark", true, false).get_meta("glyph") == &"warn" and (low.find_child("FitWords", true, false) as Label).text == "No free refit slot in the fleet now", tag + ": full slots: the warning shape and the reason")
 		check(low.tooltip_text.contains("Slots taken by") and not visible_words(l).contains("Slots taken by"), tag + ": R177: each ship's block is the hover, not a visible line")
-		check(absf(l.consequence.size.y - heights["mod"]) < 0.5, tag + ": the warning keeps the block's height")
+		check(l.consequence.visible and low.is_visible_in_tree(), tag + ": the warning remains visible")
 		# RULEBOOK 9.9: pick and hover everything.
 		var before := state()
 		var ear := Ear.new(); var old_sound = Kit.sound; Kit.sound = ear

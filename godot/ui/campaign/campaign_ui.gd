@@ -1773,7 +1773,7 @@ var _rail_pending := false
 var _route_click_id := ""
 var _route_click_rect := Rect2()
 var lit_route := ""               # issue 4012: the next jump pointed at, by its row or its stop on the map (two-way hover)
-var _look_ui := {}                # the look-ahead lines under the routes (_lookahead_strip)
+var _look_ui := {}                # Route details and the separate Hunter strip
 var _look_cache := {}             # id -> map_intel.lookahead(id), for this column (the run does not change while it shows)
 func caps(text: String, size: float = 17, col: Color = BONE3) -> Label: return lbl(text.to_upper(), size, col, font_caps, false)
 # a well holding a block of a dialog: [PanelContainer, VBoxContainer]; bar is the left bar's colour
@@ -2053,7 +2053,10 @@ func _briefing_column() -> Control:
 	var rb = PanelContainer.new(); rb.name = "RouteBlock"; rb.mouse_filter = Control.MOUSE_FILTER_STOP
 	rb.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(rb)
 	var rv = vbox(8); rv.mouse_filter = Control.MOUSE_FILTER_IGNORE; rb.add_child(rv)
-	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(padded(_lookahead_strip(), 6)); rv.add_child(_jump_button())
+	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(_jump_button())
+	det.name = "RouteDetails"
+	_look_ui["route"] = det.get_meta("button")
+	_update_lookahead()
 	v.add_child(rb)
 	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
 	var host := Control.new()
@@ -2208,12 +2211,7 @@ func _set_lit(id: String) -> void:
 		if is_instance_valid(row["btn"]): row["btn"].queue_redraw()
 	_update_lookahead()
 
-# The look-ahead lines under the routes: the route pointed at (its row or its stop on the map), else the picked one. Two
-# lines, kept short so the route rows still fit at 130 percent. Ahead: the safest way on, and for a hurt fleet the kit's
-# warning and No repair before boss when no way on passes a repair stop (the O mark when one does). Hunter: a filled
-# diamond (he meets you there) or a hollow one (where he meets you further on), the hunt clock now, after the jump and
-# full, the kit's delta when it rises and its warning when the jump arms his strike. The lines never come and go on hover
-# (the column would move under the pointer): only their words and marks change. Their sentences are their hovers (R177).
+# Preview the hovered stop, falling back to the selected route.
 func _lookahead(id: String) -> Dictionary:
 	if id == "" or map3d == null or map3d.intel == null: return {}
 	if not _look_cache.has(id): _look_cache[id] = map3d.intel.lookahead(id)
@@ -2226,26 +2224,7 @@ func _look_word(text: String, col: Color, f: Font = null) -> Label:
 func _look_line(nm: String) -> HBoxContainer:
 	var h := row0(8); h.name = nm; h.mouse_filter = Control.MOUSE_FILTER_PASS; h.custom_minimum_size.y = px(22)
 	return h
-func _lookahead_strip() -> Control:
-	var v := vbox(3); v.name = "LookAhead"; v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_look_ui["box"] = v
-	var route := _look_line("LookRoute")
-	route.add_child(_look_word("Ahead", Frames.ASH, GS.sheet_medium()))
-	var rw := _look_word("", GS.TEXT); rw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rw.clip_text = true; rw.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	route.add_child(rw); v.add_child(route)
-	_look_ui["route"] = route; _look_ui["route_words"] = rw
-	var fc: Dictionary = map3d.intel.fleet_condition() if map3d != null and map3d.intel != null else {}
-	if fc.get("hurt", false):   # the fleet's state, not the hover's: the mark is there for the whole column
-		var rep := _look_line("LookRepair")
-		var rm := Frames.mark(k); var rwds := _look_word("", GS.TEXT)
-		rep.add_child(rm); rep.add_child(rwds); route.add_child(rep)
-		_look_ui["repair"] = rep; _look_ui["repair_mark"] = rm; _look_ui["repair_words"] = rwds
-	var N = View.nemesis(C)
-	if not N.is_empty() and not N["dead"] and not _look_ui.has("hunt"): v.add_child(_look_hunt_line())   # else it is in his strip
-	_update_lookahead()
-	return v
-# The Hunter line: in his strip when the column shows it (it is that strip's clock row), else under the routes.
+# The clock only appears on the separate Hunter strip when the Hunter is active.
 func _look_hunt_line() -> HBoxContainer:
 	var hunt := _look_line("LookHunt")
 	var parts := {"mark": Frames.mark(k), "word": _look_word("", GS.TEXT), "now": _look_word("", GS.TEXT, font_num),
@@ -2263,25 +2242,16 @@ func _stop_name(id: String) -> String:
 func _plural(n: float, one: String, many := "") -> String:
 	return "%s %s" % [C.numstr(n), one if int(n) == 1 else (many if many != "" else one + "s")]
 func _update_lookahead() -> void:
-	if _look_ui.is_empty() or not is_instance_valid(_look_ui["box"]): return
+	var route: Control = _look_ui.get("route")
+	if not is_instance_valid(route): return
 	var id := lit_route if lit_route != "" else str(picked)
 	var L := _lookahead(id)
-	(_look_ui["box"] as Control).set_meta("look_id", id)
+	route.set_meta("look_id", id)
 	var here := _stop_name(id)
 	var shop := "Growth Cradle" if C._is_chorus() else "shipyard"
-	# the way on
-	var rw: Label = _look_ui["route_words"]; var route: Control = _look_ui["route"]
-	if L.is_empty():
-		rw.text = ""; route.tooltip_text = ""
-	else:
-		var r0: Dictionary = L["routes"][0]; var st: Dictionary = r0["st"]
-		if (r0["path"] as Array).size() <= 1: rw.text = "Sector flagship"
-		else:
-			var bits: Array = [_plural(st["fights"], "fight")]
-			if not (bool(L["warn_repair"]) and _look_ui.has("repair")): bits.append(_plural(st["repairs"], "repair"))   # the warning says it
-			if int(st["fights"]) > 0: bits.append(str(st["worst_name"]))
-			rw.text = " · ".join(PackedStringArray(bits))
-		var tips: Array = []
+	route.tooltip_text = ""
+	if not L.is_empty():
+		var tips := _route_alerts(L, here)
 		for way in L["routes"]:
 			var w: Dictionary = way["st"]
 			var then: Array = []
@@ -2318,16 +2288,26 @@ func _update_lookahead() -> void:
 		if not NN.is_empty() and NN["strike"]: tip.append("Strike incoming: his fleet is coming, and your next fight is his.")
 		tip.append(CampaignTips.CLOCK_MORE)
 		hunt.tooltip_text = _wrap_words(" ".join(PackedStringArray(tip)))
-	# a hurt fleet and the repair before the flagship
-	if _look_ui.has("repair"):
-		var warn := bool(L.get("warn_repair", false))
-		Frames.set_mark(_look_ui["repair_mark"], &"warn" if warn else &"full")
-		(_look_ui["repair_words"] as Label).text = Map3D.NO_REPAIR if warn else ""   # a way with a repair stop: the O mark alone
-		(_look_ui["repair_words"] as Label).visible = warn
-		var fc: Dictionary = L.get("fleet", {})
-		var hull := "Fleet hull at %d%%, weakest ship at %d%%." % [int(round(float(fc.get("avg", 0.0)) * 100.0)), int(round(float(fc.get("low", 0.0)) * 100.0))]
-		(_look_ui["repair"] as Control).set_meta("warn", warn)
-		(_look_ui["repair"] as Control).tooltip_text = _wrap_words((REPAIR_MORE + " " + hull) if warn else (hull + " A way on from %s passes a repair stop before the flagship." % here))
+
+# Keep the clock and repair risk available even when the Hunter has no strip on the map.
+func _route_alerts(L: Dictionary, here: String) -> PackedStringArray:
+	var lines := PackedStringArray()
+	if L.is_empty(): return lines
+	var fc: Dictionary = L.get("fleet", {})
+	if fc.get("hurt", false):
+		if L.get("warn_repair", false): lines.append(REPAIR_MORE)
+		lines.append("Fleet hull at %d%%, weakest ship at %d%%." % [roundi(float(fc.avg) * 100.0), roundi(float(fc.low) * 100.0)])
+	var N = View.nemesis(C)
+	if not N.is_empty() and not N["dead"]:
+		if not L["hunting"]:
+			lines.append("You already met the Hunter this sector.")
+		else:
+			lines.append("Hunt clock %s of %s now, %s after %s." % [C.numstr(L.clock_now), C.numstr(L.clock_max), C.numstr(L.clock_after), here])
+			if L["arms"]: lines.append("This jump arms the Hunter's strike.")
+			if L["nem_here"]: lines.append("The Hunter meets you here.")
+			elif L["nem_ahead"]: lines.append("The Hunter awaits at %s on the safest route." % _stop_name(str(L.nem_node_id)))
+	return lines
+
 const REPAIR_MORE := "Your fleet is hurt and this way has no repair stop before the flagship."
 
 # the detail under the list for the picked route: the objective, the enemy's archetype, a modifier, the board, the estimate
@@ -2371,6 +2351,8 @@ func _route_details() -> Control:
 		Kit.append_text(body, "Pays " + reward, "Campaign map", "reward", k)
 		if map3d.intel != null:
 			var _shop_w := "Growth Cradle" if C._is_chorus() else "shipyard"
+			for alert in _route_alerts(_lookahead(str(picked)), str(r["name"])):
+				Kit.append_text(body, alert, "Campaign map", "detail", k)
 			for way in map3d.intel.routes_through(picked):
 				var stats: Dictionary = way["st"]
 				Kit.append_text(body, "%s way on: %d fight%s, %d repair stop%s, %d %s%s. Worst: %s." % [
@@ -3811,6 +3793,7 @@ func _modal(md: Dictionary) -> void:
 			var title := "Defeat" if not victory else ("Victory / Flagship destroyed" if d["kind"] == "boss" else "Victory")
 			v.add_child(Kit.label(title.to_upper(), 40, k, GS.TEXT, GS.sheet_name()))
 			if str(d.get("beat3Debrief", "")) != "": p.call(d["beat3Debrief"], VERD)
+			var extra := str(d.get("extra", ""))
 			var finale: bool = d.get("finale", false)
 			if finale:
 				h2.call("Persistent victory reward")
@@ -3821,10 +3804,23 @@ func _modal(md: Dictionary) -> void:
 				v.add_child(_modal_rule())
 			if not sm.is_empty():
 				var tally: String = C.numstr(sm["kills"]) + " enemy ship" + ("" if int(sm["kills"]) == 1 else "s") + " destroyed in " + C.numstr(sm["rounds"]) + " round" + ("" if float(sm["rounds"]) == 1 else "s") + "."
+				var receipt := rich(tally, 17)
 				if victory and not finale:
 					var biomass: bool = d.get("econ") is Dictionary and d["econ"].has("bio")
-					tally += " " + c("Battle pay +", VERD) + n_(C.numstr(d["econ"]["bio"] if biomass else d["credits"]), VERD) + c(" biomass." if biomass else " credits.", VERD)
-				v.add_child(rich(tally, 17))
+					var pay := float(d["econ"]["bio"] if biomass else d["credits"])
+					var unit := " biomass." if biomass else " credits."
+					# Saved victories only carry node spoils in this sentence. Preserve any other rewards verbatim.
+					var spoils := 0.0
+					if extra.begins_with("Spoils: +"):
+						var amount := extra.trim_prefix("Spoils: +").get_slice(" ", 0)
+						var line := "Spoils: +" + amount + unit
+						if amount.is_valid_float() and extra.begins_with(line):
+							spoils = float(amount)
+							extra = extra.trim_prefix(line).strip_edges()
+							receipt.tooltip_text = "Battle pay +%s · Spoils +%s" % [C.numstr(pay), C.numstr(spoils)]
+					receipt.name = "VictoryPay"
+					receipt.text = tally + " " + c("+" + C.numstr(pay + spoils) + unit, VERD)
+				v.add_child(receipt)
 			var fates := PackedStringArray()
 			var lost := PackedStringArray()
 			if victory and not sm.get("lost", []).is_empty():
@@ -3842,7 +3838,7 @@ func _modal(md: Dictionary) -> void:
 			var econ: Dictionary = d["econ"] if d.get("econ") is Dictionary else {}   # issue 1178: faction economies on the victory card
 			if econ.has("cullet"): p.call("Cullet from the lost glass: +" + C.numstr(econ["cullet"]) + " credits.", VERD)
 			if econ.has("core"): p.call("Mind-stamp recovered: the " + str(C.HULLS[econ["core"]]["n"]) + " can be rebuilt at a shipyard.", VERD)
-			if d.get("extra", "") != "": p.call(d["extra"], VERD)
+			if extra != "": p.call(extra, VERD)
 			for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 			var report_data := AfterAction.source(sm, R)
 			var report_host: VBoxContainer = v

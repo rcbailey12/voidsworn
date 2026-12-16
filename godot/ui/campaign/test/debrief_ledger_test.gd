@@ -181,7 +181,9 @@ func readability(tag: String) -> void:
 		else:
 			check(screen.grow(1).encloses(boxes[i]["r"]), tag + ": on screen: " + boxes[i]["text"])
 		for j in range(i + 1, boxes.size()):
-			check(not boxes[i]["r"].grow(-1).intersects(boxes[j]["r"].grow(-1)), tag + ": overlap: " + boxes[i]["text"] + " / " + boxes[j]["text"])
+			# Keep the one-pixel inset on both rows without shrinking an empty glyph row below zero.
+			var overlap: Rect2 = boxes[i]["r"].intersection(boxes[j]["r"])
+			check(overlap.size.x <= 2.0 or overlap.size.y <= 2.0, tag + ": overlap: " + boxes[i]["text"] + " / " + boxes[j]["text"])
 	check(contrast(GS.ON_EMBER, GS.MAP_EMBER) >= 4.5, tag + ": action hover contrast")
 	print(tag + ": " + str(boxes.size()) + " text rows; contrast " + str(snapped(worst, 0.01)))
 

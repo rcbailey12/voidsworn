@@ -5,7 +5,7 @@ extends SceneTree
 ##   2. The spot's exposure: ghost_exposure counts each enemy once over a one- or two-hex footprint, matches the danger
 ##      counts, and is empty (never a made-up 0) when the threat map is not in.
 ##   3. The pinned H6-B card: forecast words (BREAKS / DESTROYED only when every gun is sure, EXPECTED, POSSIBLE), the SH
-##      and HULL meters with their pins, the per-gun SH and ARM marks, RETURNS FIRE only when given, the trimmed footer,
+##      and HULL readouts inside the silhouette frame, the gun trait icons, RETURNS FIRE only when given, the trimmed footer,
 ##      the state-true hover verb; 17 px floor, 4.5:1 contrast and zero overlaps at 90%, 100% and 130%.
 ##   4. The H8 deck: the plan summary, the cue beside Confirm (the Glasswright form says only "Can't undo fire") and the
 ##      Enter and Bksp keys survive the H8-1 to H8-5 collapse; hovering a weapon row emits weapon_hover, never an action.
@@ -248,19 +248,18 @@ func _check_card(h) -> void:
 	h.ledger.ensure_layout()
 	var words: Array = tc.items.map(func(it): return str(it.t))
 	var joined := " | ".join(words)
-	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) >= 0.0), "card: SH and HULL meters both carry the volley's forecast")
+	check(tc.readouts.size() == 2 and tc.readouts.all(func(m): return float(m.after) >= 0.0 and tc._well_rect.encloses(m.box)), "card: both forecasts inside the cutaway")
 	check("SH" in words and "HULL" in words and "9/9" in words and "26/26" in words, "card: each meter names itself and its figure once")
-	check("EXPECTED" in words and "0" in words and "12" in words, "card: post-volley figures (shield 0, hull 12) and the honest word EXPECTED")
+	check(not "EXPECTED" in words and "0" in words and "12" in words, "card: post-volley figures (shield 0, hull 12) with EXPECTED on hover")
 	check(not ("BREAKS" in words) and not ("DESTROYED" in words), "card: no certain word while any gun can miss")
 	check(tc.items.any(func(it): return str(it.t) == "12" and str(it.face) == "AzeretMono"), "card: the post-volley figure is set in Azeret Mono")
-	# Issue 4030: a plain trait word only where the gun beats a defence (the lance passes the shield and the armour; the
-	# battery has no trait); no head row, no marks; the gun that cannot fire folds into one quiet line.
-	var traits: Array = tc.items.filter(func(it): return str(it.role) == "trait").map(func(it): return str(it.t))
-	check(traits == ["Pierces shields \u00b7 Ignores armour"], "card: trait words only on the gun that has them (%s)" % str(traits))
+	check(tc.trait_icons.map(func(icon): return icon.kind) == ["shield_pierce", "armor_pierce"]
+		and not joined.contains("Pierces shields") and not joined.contains("Ignores armour"),
+		"card: only icons beside the bearing lance")
 	check(not ("WEAPON" in words) and not ("ARM" in words) and not ("EVD" in words) and not ("SH" in words and "HIT" in words),
 		"card: no mark head row and no armour or evasion chips on the surface")
-	check(tc.items.filter(func(it): return str(it.role) == "weapon").size() == 2 and "+1 point defense" in words
-		and not joined.contains("Spark flak"), "card: only the two bearing guns get rows; the third folds into \"+1 point defense\"")
+	check(tc.items.filter(func(it): return str(it.role) == "weapon").size() == 2 and not joined.contains("+1 point defense")
+		and not joined.contains("Spark flak"), "card: no row or count for unavailable guns")
 	check(h.ledger.target_pinned and not h.ledger.weapons_r.has_area() and h.ledger.log_r.size.y <= 31.0 * h.k + 1.0,
 		"card: while pinned the deck's weapon strip steps aside and the Log folds to one line")
 	var log_hit: Array = h.ledger.hits.filter(func(x): return str(x.act) == "log_collapse")
@@ -277,17 +276,16 @@ func _check_card(h) -> void:
 		"card: RETURNS FIRE shows the warning shape, its gun, hit chance and damage")
 	check("EXPECTED VOLLEY" in words and "23" in words and not joined.contains("all to hull") and not joined.contains("(F)"),
 		"card: the footer says the total only; the arc letter and the split live in the tips")
-	# Issue 4030 R2: every decision figure (post-volley SH and HULL, hit chances, the volley) ends in one right-hand column,
-	# the blocks split by thin rules, and no odds segments repeat a hit chance beside its figure.
-	var col_right: Array = tc.items.filter(func(it): return str(it.role) in ["post", "weapon_pct"] or (str(it.role) == "volley" and str(it.t) == "23"))\
+	# Hit chances and volley share the right edge.
+	var col_right: Array = tc.items.filter(func(it): return str(it.role) == "weapon_pct" or (str(it.role) == "volley" and str(it.t) == "23"))\
 		.map(func(it): return roundf(float(it.x) + float(it.w)))
-	check(col_right.size() == 5 and col_right.all(func(x): return absf(x - col_right[0]) <= 1.0) and tc.rules.size() == 2
+	check(col_right.size() == 3 and col_right.all(func(x): return absf(x - col_right[0]) <= 1.0) and tc.rules.size() == 2
 		and not FileAccess.get_file_as_string("res://ui/battle/target_card.gd").contains("odds_seg"),
 		"card: the decision figures share one right edge (%s), two block rules, no odds segments" % str(col_right))
 	check(not joined.contains("Hull intact") and not joined.contains("Shield pool") and not joined.contains("Click to pin"),
 		"card: the trimmed words are gone from the surface (R177)")
 	var tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
-	check(tips.contains("9 to shields, 14 to hull.") and tips.contains("Arc: F.") and tips.contains("vs shield: 60% passes it.")
+	check(tips.contains("9 to shields, 14 to hull.") and tips.contains("Arc: F.") and tips.contains("Pierces shields") and tips.contains("vs shield: 60% passes it.")
 		and tips.contains("Prow shield catches 9.") and tips.contains("Returns fire:") and tips.contains("EXPECTED: on average"),
 		"card: every moved explanation is in a hover tip")
 	for kk in [0.9, 1.0, 1.3]:
@@ -310,14 +308,24 @@ func _check_card(h) -> void:
 		var card_r := Rect2(Vector2.ZERO, tc.pinned_card.size)
 		check(_overlaps(all) == 0 and shapes.all(func(r): return card_r.encloses(r)),
 			"card k=%.1f: zero overlaps between words and the warning shape, all inside the card (%d)" % [kk, _overlaps(all)])
-		var bars_ok: bool = tc.meters.all(func(m): return card_r.encloses(Rect2(m.bar).grow(Kit.PIN_OVERHANG * kk)))
-		check(bars_ok and _overlaps(tc.meters.map(func(m): return Rect2(m.bar)) + rects) == 0, "card k=%.1f: meter bars and their pins sit clear of the words" % kk)
+		var icons: Array = tc.trait_icons.map(func(icon): return icon.box)
+		check(icons.all(func(r): return card_r.encloses(r)) and _overlaps(icons + rects) == 0, "card k=%.1f: icons clear the text" % kk)
+		var called := _card()
+		called.called = {"sec": "mid", "aim": 10, "crit": 15}
+		called.sections = [{"hp": 35, "max": 35}, {"hp": 30, "max": 54}, {"lost": true, "hp": 0, "max": 30}]
+		tc.set_pinned_ship(called, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+		var hp_items: Array = tc.items.filter(func(it): return it.role == "section_hp")
+		var bonus: Array = tc.items.filter(func(it): return it.role == "called_mod")
+		check(hp_items.map(func(it): return it.t) == ["35", "30/54", "0"] and _overlaps(_text_rects(tc.items)) == 0,
+			"card k=%.1f: each section shows its HP without overlap" % kk)
+		check(bonus.size() == 1 and bonus[0].t == "+15% crit" and absf(bonus[0].x + bonus[0].w * 0.5 - tc.section_rects.mid.get_center().x) <= 1.0
+			and absf(bonus[0].y - tc.section_rects.mid.end.y) <= 6.0 * kk, "card: crit anchored to the called bracket")
 	tc.set_scale_k(1.0)
 	tc.set_pinned_ship(_card(false, true), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
 	words = tc.items.map(func(it): return str(it.t))
-	check("BREAKS" in words and "DESTROYED" in words and tc.items.any(func(it): return str(it.t) == "DESTROYED" and str(it.face) == "BigShoulders"),
-		"card: sure hits say BREAKS and an engraved DESTROYED")
+	var sure_tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
+	check(sure_tips.contains("BREAKS:") and sure_tips.contains("DESTROYED:"), "card: certain outcomes are in the forecast tips")
 	check(not ("RETURNS FIRE" in words) and tc.warns.is_empty(), "card: no RETURNS FIRE row when the target's guns do not reach your spot")
 	var plain := _card(false)
 	for wo in plain.weapon_odds:
@@ -326,9 +334,11 @@ func _check_card(h) -> void:
 	plain.bearing = 0
 	tc.set_pinned_ship(plain, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
-	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) < 0.0)
-		and not tc.items.any(func(it): return str(it.role) == "trait"),
-		"card: with no volley shown the meters show now only and no trait words")
+	check(tc.readouts.size() == 2 and tc.readouts.all(func(m): return not m.has("after")) and tc.trait_icons.is_empty(),
+		"card: current values alone without a volley")
+	plain.shMax = 0
+	tc.set_pinned_ship(plain, Vector2(1100, 400))
+	check(tc.readouts.size() == 1 and tc.readouts[0].key == "hull", "card: no arc or shield value for an unshielded ship")
 	var friend := _card(false)
 	friend["side"] = "player"
 	tc.set_pinned_ship(friend, Vector2(1100, 400), Rect2(1050, 360, 100, 80))

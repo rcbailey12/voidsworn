@@ -51,12 +51,12 @@ const LAYER_AHEAD := 2        # render layer of the stops further on (lit by the
 const LAYER_BEHIND := 4       # render layer of the stops behind you or cut off (TIER_LIGHT[2])
 const LAYER_SCENERY := 8
 var region_scenery: Node3D
-const TIER_LIGHT := [1.0, 0.85, 0.6]   # issue 4030: floors raised so stops further on and behind you still read
+const TIER_LIGHT := [1.0, 0.94, 0.72]   # issue 4030: floors raised so stops further on and behind you still read
 # Issue 4030 (Ryan Dec 15: the map was nearly black): the sector's ambient and fill never drop below these, so stops,
 # stations and the fleet read in every sector; the Hollow Sun's core and disc are unshaded and stay black and crisp.
-const AMBIENT_FLOOR := 0.55
-const FILL_FLOOR := 0.5
-const LIGHT_LIFT := 1.35
+const AMBIENT_FLOOR := 0.78
+const FILL_FLOOR := 0.95
+const LIGHT_LIFT := 1.65
 const TIER_SCALE := [1.0, 0.85, 0.425]
 var ui                        # campaign_ui.gd
 var intel
@@ -177,7 +177,10 @@ func _ready() -> void:
 	var we = WorldEnvironment.new(); we.environment = env; vp.add_child(we)
 	_fill = DirectionalLight3D.new(); _fill.rotation_degrees = Vector3(-38, 150, 0); _fill.light_color = Color(0.62, 0.72, 1.0); vp.add_child(_fill)
 	_rim = DirectionalLight3D.new(); _rim.basis = Basis.looking_at(Vector3(0.25, -0.5, 0.83), Vector3.UP)
-	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = 0.6; vp.add_child(_rim)
+	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = 1.25; vp.add_child(_rim)
+	# Light the miniature layers independently of the nebula and set dressing.
+	_fill.light_cull_mask = 1 | LAYER_AHEAD | LAYER_BEHIND
+	_rim.light_cull_mask = _fill.light_cull_mask
 	cam = Camera3D.new(); cam.fov = 36.0; cam.near = 0.5; cam.far = 4000.0; vp.add_child(cam)
 	sheet_veil = TextureRect.new(); sheet_veil.texture = GS.sheet_veil(); sheet_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.anchor_right = 0.43; sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
@@ -379,7 +382,7 @@ func _wreck(fac: String, cls: String, length: float) -> Node3D:
 	return root
 # a soft cool fill from the camera's side onto a real hull whose far side the Hollow Sun leaves black
 func _hull_fill(parent: Node3D, at: Vector3, rng: float) -> void:
-	var l = OmniLight3D.new(); l.light_color = Color(0.75, 0.82, 1.0); l.light_energy = 1.6; l.omni_range = rng; l.omni_attenuation = 1.2
+	var l = OmniLight3D.new(); l.light_color = Color(0.75, 0.82, 1.0); l.light_energy = 2.8; l.omni_range = rng; l.omni_attenuation = 1.2
 	l.position = at; l.shadow_enabled = false; parent.add_child(l)
 func _code_for(fac: String, cls: String) -> String:
 	if not ResourceLoader.exists(HT_PATH): return ""
@@ -1284,11 +1287,13 @@ func _add_node(n: Dictionary) -> void:
 				top = 3.2
 	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun
 	if needs_fill:
-		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 2.4; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
+		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 4.1; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
 		fl.position = Vector3(3.0, 5.0, 4.5); fl.shadow_enabled = false; obj.add_child(fl)
-		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.9, 0.78); ky.light_energy = 1.1; ky.omni_range = 15.0; ky.omni_attenuation = 1.0   # a faint key from the camera's side
+		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.9, 0.78); ky.light_energy = 2.6; ky.omni_range = 15.0; ky.omni_attenuation = 1.0   # a faint key from the camera's side
 		ky.position = Vector3(-2.0, 7.0, 8.0); ky.shadow_enabled = false; obj.add_child(ky)
-		fl.light_energy *= float(sys.approach["local_fill"]); ky.light_energy *= float(sys.approach["local_fill"])
+		var local_gain := maxf(0.9, float(sys.approach["local_fill"]))
+		fl.light_energy *= local_gain
+		ky.light_energy *= local_gain
 	# no ring, halo or hover glow under a stop (the Briefing build): the list and the map's words say what you can do there
 	var big = RING_R * (1.55 if t == "boss" else 1.0)
 	var rival = null
@@ -1547,8 +1552,9 @@ func _set_tier(d: Dictionary, tier: int) -> void:
 	for sp in P["sprites"]:
 		if is_instance_valid(sp[0]): sp[0].modulate = Color(sp[1].r * f, sp[1].g * f, sp[1].b * f, sp[1].a)
 	for m in P["std"]:
-		m[0].emission_energy_multiplier = m[1] * f
-		if m[0].has_meta("growth_gain"): m[0].set_meta("growth_gain", m[1] * f)
+		var emission := maxf(0.4, float(m[1]) * 1.2) * f
+		m[0].emission_energy_multiplier = emission
+		if m[0].has_meta("growth_gain"): m[0].set_meta("growth_gain", emission)
 	if first:   # the map opens with every stop already at its size
 		d["sc"] = TIER_SCALE[tier]; d["obj"].scale = Vector3.ONE * float(d["sc"])
 func _parts(root: Node) -> Dictionary:
@@ -1607,7 +1613,7 @@ func _paint_lanes() -> void:
 		var L = _lanes[k]
 		if L["a"] == "@":
 			if L.has("mi"): L["mi"].visible = R.get("pos") == null and av.has(L["b"])
-			L["mat"].set_shader_parameter("col", for_screen(Color(GS.MAP_EMBER, 1.0))); L["mat"].set_shader_parameter("px", 1.25 * kk)
+			L["mat"].set_shader_parameter("col", for_screen(Color(GS.MAP_EMBER, 1.0))); L["mat"].set_shader_parameter("px", 1.8 * kk)
 			continue
 		var A = _nodes[L["a"]]["n"]; var Bn = _nodes[L["b"]]["n"]
 		var behind = int(A["col"]) < current_col
@@ -1616,15 +1622,15 @@ func _paint_lanes() -> void:
 		var nxt = R.get("pos") == L["a"] and av.has(L["b"])
 		var ahead = _reachable.has(L["a"]) and _reachable.has(L["b"])
 		var past = not trav and not nxt and not ahead
-		var col = pale(GS.PALE); var w = 0.6
+		var col = pale(0.43); var w = 1.05
 		if trav or past: col = pale(GS.PALE_CUT)
-		elif lit.has(k): col = pale(0.5)
+		elif lit.has(k): col = pale(0.66)
 		if hot_next and not trav and not past:
-			if look_lanes.has(k): col = pale(0.6)
+			if look_lanes.has(k): col = pale(0.78)
 			elif not keep.has(L["a"]): col = pale(GS.PALE_CUT)
-		if nxt: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
-		if nxt and hot_next and L["b"] == _hot: w = 1.75
-		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
+		if nxt: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.8
+		if nxt and hot_next and L["b"] == _hot: w = 2.4
+		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.8
 		L["mat"].set_shader_parameter("col", col); L["mat"].set_shader_parameter("px", w * kk)
 
 func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where the fleet is and settles back over the chart

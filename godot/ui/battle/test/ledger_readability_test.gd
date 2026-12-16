@@ -319,12 +319,12 @@ func _run() -> void:
 		pt["side"] = "enemy"
 		h.pin_target(pt, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var card_words := " ".join(h.target_card.items.map(func(it): return str(it.t)))
-		# Issue 3999 (R177): the footer says the total; its split moved to the footer's tip and onto the SH and HULL meters
+		# Issue 3999 (R177): the footer says the total; its split moved to the footer's tip and onto the SH and HULL readouts
 		# (shield pool 46 -> 39 after 7, hull 120 -> 111 after 9).
 		var card_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
 		var card_list: Array = h.target_card.items.map(func(it): return str(it.t))
 		check("EXPECTED VOLLEY" in card_list and "16" in card_list and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
-			and "73 / 80" in words, "%s: H6-B card shows the volley total, its split on the meters and in the tip, and H8 deck shows actual shield pool" % tag)
+			and "73 / 80" in words, "%s: H6-B card shows the volley total, its split on the readouts and in the tip, and H8 deck shows actual shield pool" % tag)
 		if sz.y == 1080:
 			check("Fire for effect" in words, "1080p: Command keeps its full standing name")
 		h.unpin_target()   # issue 4030: a pinned card hides the deck's weapon strip and folds the Log, checked below unpinned
@@ -952,10 +952,11 @@ func _called_states(h, tag: String) -> void:
 	measure(h, tag + " called shot")
 	var tc = h.target_card
 	var words := " ".join(tc.items.map(func(it): return str(it.t)))
-	# Issue 4030 R2: once a section is picked (here ENG) one line shows its current HP ("ENG 12/22") and its crit
-	# ("+15% crit"); the aim cost is already in every hit chance, so it is that line's tip (no "CALLED" or "BROKEN").
+	# Read the picked slice and its badge directly. Each section now owns its HP.
+	var eng: Rect2 = tc.section_rects.eng
+	var section_hp := func(it): return it.role == "section_hp" and it.t == "12/22" and eng.has_point(Vector2(it.x + it.w * 0.5, it.y))
 	var c_tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
-	check("82%" in words and "ENG 12/22" in words and "+15% crit" in words and c_tips.contains("-10% aim is already in every hit chance")
+	check("82%" in words and tc.items.any(section_hp) and "+15% crit" in words and c_tips.contains("-10% aim is already in every hit chance")
 		and not words.contains("CALLED") and not words.contains("called:")
 		and not tc.items.any(func(it): return str(it.t).contains("BROKEN")),
 		"%s: the picked section HP and crit read without a hover; the aim cost is its tip; no CALLED or BROKEN repeat" % tag)
@@ -975,7 +976,7 @@ func _called_states(h, tag: String) -> void:
 		var scale: float = tc.k
 		tc.set_scale_k(1.3)
 		var scaled_words := " ".join(tc.items.map(func(it): return str(it.t)))
-		check("ENG 12/22" in scaled_words and "+15% crit" in scaled_words,
+		check(tc.items.any(func(it): return it.role == "section_hp" and it.t == "12/22") and "+15% crit" in scaled_words,
 			"%s: Larger keeps the called section HP and crit whole" % tag)
 		tc.set_scale_k(scale)
 	h.unpin_target()

@@ -383,6 +383,9 @@ func _notification(what: int) -> void:
 		queue_redraw()
 
 
+var damage_inset := 0.0
+
+
 func _compute_layout() -> Dictionary:
 	var w := size.x if size.x > 4.0 else custom_minimum_size.x
 	var h := size.y if size.y > 4.0 else custom_minimum_size.y
@@ -390,6 +393,7 @@ func _compute_layout() -> Dictionary:
 		w = float(Kit.px(440.0, k))
 	if h <= 4.0:
 		h = float(Kit.px(250.0, k))
+	h -= damage_inset   # keep the bottom callouts clear of the damage badge
 	# Reserve left margin for callout labels and right margin for ring numbers
 	var left_pad := minf(w * 0.34, float(Kit.px(154.0, k)))
 	var right_pad := float(Kit.px(28.0, k))
