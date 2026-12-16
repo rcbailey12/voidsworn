@@ -13,6 +13,7 @@ extends SceneTree
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const VOICE := preload("res://story/battle_voice.gd")
+const HUD := preload("res://ui/battle/hud.gd")
 
 var fails := 0
 
@@ -45,6 +46,40 @@ class FakeAPI extends RefCounted:
 	func unit(id: String) -> Dictionary: return {"id": id, "weapons": []}
 	func can_fire(_id: String, _wi: int, _target: String) -> bool: return false
 	func ui_info(_id: String) -> Dictionary: return {"weapons": [], "board": [], "ram": null}
+
+
+# Real-HUD end flow (ported from Arm B): the real hud.gd, so the banner label and the end card are the shipped nodes.
+class EndBattle extends "res://scenes/battle/battle.gd":
+	func _ready() -> void: pass
+	func wait(_ms: float, _skippable_cut := false) -> void: pass
+	func _play_log_out(_res: String) -> void: pass
+	func _save_opts() -> void: pass
+	func _refresh_ui() -> void: pass
+
+
+class EndAPI extends RefCounted:
+	var version := 1
+	var phase := "player"
+	func teaching_info() -> Dictionary: return {"battle": 2, "event": null, "arrived": false}
+	func can_command() -> bool: return false
+	func unit(id: String) -> Dictionary: return {"id": id, "weapons": []}
+	func can_fire(_id: String, _wi: int, _target: String) -> bool: return false
+	func ui_info(_id: String) -> Dictionary: return {"weapons": [], "board": [], "ram": null}
+	func battle_result() -> String: return "win"
+
+
+class LabelAPI extends FakeAPI:
+	func command_info() -> Dictionary:
+		return {"label": "Fire for effect", "power": 1, "effect": "+15% damage", "next": "+25% damage", "used": false, "rider": ""}
+
+
+class SilentSfx extends Node:
+	func sting(_win: bool, _parent = null) -> void: pass
+	func explosion_pending() -> bool: return false
+
+
+class SilentDeathAudio extends Node:
+	var deaths: Array = []
 
 
 func _init() -> void:
@@ -147,6 +182,33 @@ func _check_command() -> void:
 		b3._tutorial()
 	check(b3.hud.last != "resolve" and b3.tip_pending != "resolve", "2: a later battle never teaches a Command already used")
 	_free(b3)
+	# Giving Command while its card is on screen takes the card down too, and a spent Command never stays pending.
+	var b4 := _battle("voidsworn")
+	b4.tips = {"select": true, "target": true, "fired": true, "move": true, "threat": true, "close": true, "objective": true}
+	b4.api.n = 2
+	b4.api.command = true
+	b4.tip_slot = "2:player:p1"
+	b4._tutorial()
+	check(b4.tip_current == "resolve" and b4.hud.tipcard != null, "2: the Command card is on screen before the order")
+	b4._tip_completed({"t": "command", "side": "player", "id": "x", "tier": 0, "unit": null})
+	check(b4.tip_current == "" and b4.hud.tipcard == null and b4.tips.has("resolve"), "2: giving Command dismisses its card on screen and retires it")
+	_free(b4)
+	var b5 := _battle("voidsworn")
+	b5.tips = {"select": true, "target": true, "fired": true, "move": true, "threat": true, "close": true, "objective": true}
+	b5.api.n = 2
+	b5.api.command = false
+	b5.tip_pending = "resolve"
+	b5.tip_slot = "2:player:p1"
+	b5._tutorial()
+	check(b5.tip_pending != "resolve" and b5.hud.last != "resolve", "2: a Command no longer ready drops its waiting card")
+	_free(b5)
+	# The Command card names the real button when the admiral's Command has its own name.
+	var b6 := _battle("voidsworn")
+	b6.api = LabelAPI.new()
+	var rbody: String = b6._tip_body(Battle.TIPS[Battle.TIPS.size() - 1])
+	check(Battle.TIPS[Battle.TIPS.size() - 1][0] == "resolve" and rbody.contains("Fire for effect [C]") and sentences(rbody) <= 2 and not rbody.contains("stronger each round"),
+		"2: the Command card names the real button in two sentences: " + rbody)
+	_free(b6)
 	# The confirm toast names the real button.
 	var toast: String = Battle._command_confirm_toast("Fire for effect")
 	check(toast.contains("Fire for effect [C]") and not toast.contains("Click Command again"), "2: the confirm toast names the Command button: " + toast)
@@ -173,6 +235,12 @@ func _check_rout() -> void:
 	b.V["endCause"] = "rout"
 	check(b._end_cause_line() == "Their fleet broke and fled.", "3: a plain rout fight keeps its one line")
 	_free(b)
+	check(Battle.RELAY_RULE.contains("or break their fleet") and Battle.RELAY_RULE.count(".") == 1, "3: the relay rule says 'or break their fleet' in one sentence")
+	var ct = JSON.parse_string(FileAccess.get_file_as_string("res://campaign/data/campaign_tables.json"))
+	var enc: Dictionary = ct["tables"]["ENCOUNTERS"]
+	check(str(enc["hold"]["d"]).contains("break their fleet") and str(enc["break"]["d"]).contains("break their fleet"), "3: the Relay and Breakthrough briefings mention breaking their fleet")
+	var lsrc := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
+	check(lsrc.contains("Or break their fleet to win."), "3: the map key adds 'Or break their fleet to win.' for Relay and Breakthrough")
 	# The heading banner clears before the end card shows its own heading.
 	var src := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
 	var flow := src.find("func _end_flow()")
@@ -210,7 +278,7 @@ func _check_voice() -> void:
 				printerr("  zero-loss win said: " + line)
 			elif line != "":
 				said_clean += 1
-	check(bad == 0, "4: a zero-loss win with the flagship at 10% hull never mourns (%d bad lines)" % bad)
+	check(bad == 0, "4: a zero-loss win with the flagship at 10%% hull never mourns (%d bad lines)" % bad)
 	check(said_clean > 0, "4: a zero-loss win still speaks a clean line")
 	# The voice follows the card's count, not only its own event count.
 	var v2 := _voice(7, "run-4042-lost")
@@ -221,6 +289,80 @@ func _check_voice() -> void:
 	v3.player_lost_ships = 1
 	v3.end_lost = 0
 	check(v3.losses() == 0, "4: the end card's count wins over the voice's own event count")
+	# Every faction (ported from Arm B): a zero-loss win with a battered flagship never picks the bloody or last-stand pools
+	# nor the #3878 casualty wording. (mourns() is the admiral-pool filter; win_clean lines such as Kassar's "zero
+	# casualties" rightly celebrate no losses, so this sweep checks the pools and phrases, not that filter.)
+	var sit: Dictionary = VOICE.new().S
+	var facs := {"voidsworn": "vex", "hegemony": "kassar", "corsair": "grax", "chorus": "matriarch", "ithar": "aelith", "deathless": "khepra"}
+	var bad_fac: Array = []
+	var last_stand_all := {}
+	for fac in facs:
+		var pools: Array = []
+		pools.append_array(sit["outcome"][fac]["win_bloody"])
+		pools.append_array(sit["outcome"][fac]["win_last_stand"])
+		for t in sit["outcome"][fac]["win_last_stand"]:
+			last_stand_all[str(t)] = true
+		for seed in 20:
+			var vf := VOICE.new()
+			vf.setup({"units": [
+				{"id": "p1", "side": "player", "flagship": true, "hp": 10, "maxHp": 100, "name": "Cold Watch"},
+				{"id": "p2", "side": "player", "hp": 40, "maxHp": 50, "name": "Vigil"},
+				{"id": "e1", "side": "enemy", "hp": 0, "maxHp": 100, "name": "Picket"}]},
+				{"admiral": facs[fac], "fac": fac, "seed": seed, "run_key": "zero:%s:%d" % [fac, seed]})
+			vf.rounds_seen = 5
+			vf.end_lost = 0
+			var fl: String = vf.closing(true)
+			var low := fl.to_lower()
+			if pools.any(func(t): return fl.contains(str(t))) or low.contains("didn't make it") or low.contains("check casualties") or low.contains("casualty ledger"):
+				bad_fac.append("%s/%d: %s" % [fac, seed, fl])
+	check(bad_fac.is_empty(), "4: a zero-loss win never mourns in any of the six factions %s" % str(bad_fac.slice(0, 3)))
+	# A Breakthrough ship that jumped clear is not a loss: one ship left on the board is no last stand.
+	var ve := VOICE.new()
+	ve.setup({"units": [
+		{"id": "p1", "side": "player", "flagship": true, "hp": 80, "maxHp": 100, "name": "Cold Watch"},
+		{"id": "p2", "side": "player", "hp": 50, "maxHp": 50, "name": "Vigil"}]},
+		{"admiral": "vex", "fac": "voidsworn", "seed": 7, "run_key": "break_zero"})
+	ve.rounds_seen = 5
+	ve.on_event({"t": "fled", "unit": "p2", "why": "exit"})
+	ve.end_lost = 0
+	var el: String = ve.closing(true)
+	check(not last_stand_all.keys().any(func(t): return el.contains(str(t))) and not VOICE.mourns(el), "4: a ship that jumped clear never triggers a last stand: " + el)
+
+
+func _check_end_card() -> void:
+	# The real HUD: a won battle shows exactly one VICTORY heading, on the end card, with the banner cleared.
+	var eb := EndBattle.new()
+	var real_hud := HUD.new()
+	var sfx := SilentSfx.new()
+	var da := SilentDeathAudio.new()
+	eb.external = true
+	eb.in_campaign = true
+	eb.hud = real_hud
+	eb.api = EndAPI.new()
+	eb.sfx = sfx
+	eb.death_audio = da
+	eb.V = {"round": 3, "obj": {"type": "hold", "score": 1, "escore": 0}, "endCause": "enemy_gone", "units": [
+		{"id": "p1", "side": "player", "dead": false, "fled": false, "squadron": false},
+		{"id": "e1", "side": "enemy", "dead": true, "fled": false, "squadron": false}]}
+	eb.add_child(real_hud)
+	eb.add_child(sfx)
+	eb.add_child(da)
+	root.add_child(eb)
+	eb.set_process(false)
+	eb.set_physics_process(false)
+	await process_frame
+	await eb._end_flow()
+	await process_frame
+	var modal_up: bool = is_instance_valid(real_hud.endcard)
+	var victory_labels := 0
+	if modal_up:
+		for node in real_hud.endcard.find_children("*", "Label", true, false):
+			if (node as Label).text.strip_edges().to_upper() == "VICTORY":
+				victory_labels += 1
+	check(modal_up and victory_labels == 1 and real_hud.banner_lbl.text == "",
+		"3: a won battle shows one VICTORY heading on the end card and clears the banner (modal=%s labels=%d banner='%s')" % [modal_up, victory_labels, real_hud.banner_lbl.text])
+	eb.queue_free()
+	await process_frame
 
 
 func _run() -> void:
@@ -228,5 +370,6 @@ func _run() -> void:
 	_check_command()
 	_check_rout()
 	_check_voice()
+	await _check_end_card()
 	print("first10min_onboarding_check: %s (%d failed)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)

@@ -1,5 +1,5 @@
 {
-  "sha256": "5c072483f7b851c26d1eb7f8b26e0e5f5aac080d4928afc47ada7bc28b41dba6",
+  "sha256": "7c56565c2c0b9f3ed1afcec8c0f9d19c0833abfa027dbd6df6540e833ffecca9",
   "source": "repo root",
   "tables": {
     "W": {
@@ -1404,8 +1404,8 @@
       "defend": {"n":"Hold the station","d":"Keep enemy ships off the friendly station until round 6 ends. Every enemy ship next to the station at the start of a round knocks out 1 integrity. Its batteries fire on enemies that come close.","shapes":["open","lanes","dense","corridor","archipelago"]},
       "hunt": {"n":"Hunt","d":"Their flagship is running and jumps out at the end of round 6. Destroy it before then.","shapes":["open","corridor","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","colossus"]},
       "intercept": {"n":"Intercept","d":"Enemy transports are crossing to the far side (red hexes). Destroy them before they get through.","shapes":["open","ring","dense","deadstar","shoals","archipelago"]},
-      "break": {"n":"Breakthrough","d":"Get ships off the far edge: a ship that ends its move on a green hex jumps clear. Their fleet blocks the way ahead and more close in from behind.","shapes":["open","lanes","corridor","dense","rift","shoals","archipelago","colossus"]},
-      "hold": {"n":"Relay","d":"Have a ship next to the relay, with no enemy there, at the start of 3 rounds.","shapes":["open","corridor","dense","rift","shoals","hourglass","archipelago","colossus"]},
+      "break": {"n":"Breakthrough","d":"Get ships off the far edge (a ship that ends its move on a green hex jumps clear), or break their fleet. Their fleet blocks the way ahead and more close in from behind.","shapes":["open","lanes","corridor","dense","rift","shoals","archipelago","colossus"]},
+      "hold": {"n":"Relay","d":"Have a ship next to the relay, with no enemy there, at the start of 3 rounds, or break their fleet.","shapes":["open","corridor","dense","rift","shoals","hourglass","archipelago","colossus"]},
       "flagship": {"n":"Decapitation","d":"Destroy their flagship and the rest of their fleet scatters.","shapes":["open","corridor","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","colossus"]}
     },
     "ENC_POOL": [

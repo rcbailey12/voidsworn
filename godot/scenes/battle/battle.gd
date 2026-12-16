@@ -6088,8 +6088,10 @@ func _end_flow() -> void:
 		if vl != "":
 			body += "\n\n" + vl
 			recording_cue.emit("voice", vl)
-	# issue 4042 (audit 3878): the end card carries the heading, so the heading banner clears first (no stacked VICTORY)
-	hud.banner("", Color("#ff8a3a"), 0.0)
+	# issue 4042 (audit 3878): a won end card carries the heading, so the heading banner clears first (no stacked VICTORY).
+	# A Withdrawal or Defeat keeps its banner (run_resume_test reads "Withdrawal" from it).
+	if win:
+		hud.banner("", Color("#ff8a3a"), 0.0)
 	hud.show_end(heading, body, win, external, _continue_label(outcome))
 
 
@@ -7597,7 +7599,7 @@ func _well_line(q: int, r: int) -> String:
 
 # Council item 23 (issue 1403): the Hold objective's rule in one sentence, for the hover on the relay hex and the six hexes
 # around it (the rules count a ship within 1 hex, objectiveTick), and for the map key. Fighters never count.
-const RELAY_RULE := "Start a round with a ship on the relay or next to it and no enemy ship there to score 1 (fighters do not count); the first side to 3 wins."
+const RELAY_RULE := "Start a round with a ship on the relay or next to it and no enemy ship there to score 1 (fighters do not count); first to 3 wins, or break their fleet."
 const RELAY_COL := "#ffc759"   # board.gd RELAY_LABEL_COL, the relay hex's gold
 
 
@@ -9030,9 +9032,13 @@ func _legend() -> void:
 	for fx in blockers:
 		rows.append([", ".join(blockers[fx].names), blockers[fx].col, fx])
 	var o = V.get("obj")
-	var E = TBL.get("ENCOUNTERS", {}).get(str(o.get("type")) if o is Dictionary else "rout", null)
+	var o_type := str(o.get("type")) if o is Dictionary else "rout"
+	var E = TBL.get("ENCOUNTERS", {}).get(o_type, null)
 	var title := str(E.get("n", "")) if E is Dictionary else ""
 	var desc := str(E.get("d", "")) if E is Dictionary else ""
+	# issue 4042: Relay and Breakthrough also end when their fleet breaks (rules.gd checkEndRules), so the map key says so
+	if o_type in ["hold", "break"] and not desc.to_lower().contains("break their fleet"):
+		desc = (desc.strip_edges() + " Or break their fleet to win.").strip_edges()
 	var shape = api.world_info().get("shape")
 	if shape != null and str(shape) != "open" and TBL.get("SHAPES", {}).has(str(shape)):
 		var board_name: String = api.R.dead_star_name(api.R.RUN) if shape == "deadstar" else str(TBL["SHAPES"][str(shape)]).to_lower()
@@ -11342,6 +11348,8 @@ func _tip_completed(e: Dictionary) -> void:
 	# so a later battle never teaches a Command the player has already used
 	if kind == "command" and e.get("side") == "player":
 		_tip_retire("resolve", "command")
+		if tip_current == "resolve":   # the card on screen goes too: it no longer describes anything the player can do
+			_tip_dismiss("command")
 		return
 	var id := str(e.get("unit", ""))
 	if _side(id) != "player" or _is_wing(id): return
@@ -11367,11 +11375,13 @@ func _tutorial() -> void:
 	var round_n := int(V["round"])
 	var warn: bool = ev is Dictionary and ev.get("k") in ["reinf_enemy", "reinf_ally"] and not ev.get("done", false) and int(ev.get("warnR", round_n + 1)) <= round_n and round_n < int(ev.get("r", 0)) and not info.get("arrived", false)
 	if tip_pending == "reinforce_warn" and not warn: tip_pending = ""
+	var command_ready: bool = api.has_method("can_command") and api.can_command()
+	if tip_pending == "resolve" and not command_ready: tip_pending = ""   # issue 4042: a spent or unready Command waits no more
 	var cond := {"select": tip_handed, "target": targets, "fired": tip_shot, "move": tip_enemy_done,
 		"threat": int(V["round"]) >= 2, "reinforce_warn": battle_n >= 2 and warn, "close": battle_n >= 2 and close,
 		# issue 4042: Command is taught the first time it is ready, from Battle 2 on (after the objective card); using it first
 		# retires the card for good (_tip_completed), so it never teaches what the player already did
-		"resolve": battle_n >= 2 and api.has_method("can_command") and api.can_command(),
+		"resolve": battle_n >= 2 and command_ready,
 		"objective": battle_n >= 2 and V.get("obj") != null and str(V["obj"].get("type", "rout")) not in ["rout", "ambush"]}
 	# One waiting condition only. It keeps its place until the next available activation.
 	if tip_pending == "":
@@ -11390,10 +11400,15 @@ func _tutorial() -> void:
 			return
 
 
-# Issue 4042: the card text the player reads. "select" drops its Brace clause for a fleet whose faction cannot Brace.
+# Issue 4042: the card text the player reads. "select" drops its Brace clause for a fleet whose faction cannot Brace;
+# "resolve" names the real Command button ("Fire for effect [C]"), as the button itself reads.
 func _tip_body(t: Array) -> String:
 	if t[0] == "select" and _jt(TBL.get("FAC_GATES", {}).get(_player_fac(), {}).get("noBrace")):
 		return TIP_SELECT_NO_BRACE
+	if t[0] == "resolve":
+		var label := _command_label()
+		if label != "" and label != "Command":
+			return "Your admiral's Command is ready: hover %s [C] to see what it does and what waiting adds. It works once per battle, and you press it twice to confirm." % label
 	return str(t[2])
 
 
