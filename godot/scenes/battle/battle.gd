@@ -2265,6 +2265,11 @@ func _register_fx_ship(u: Dictionary, sv: ShipView, analysis := {}) -> void:
 	_set_rest_band(u, sv)
 	if gfx != null and gfx.has_method("add_ship"):
 		var info := {"faction": str(u["fac"]), "cls": str(u["cls"]), "size": float(u["size"]), "squadron": bool(u["squadron"]), "flagship": bool(u["flagship"]), "code": sv.code}
+		if bool(u.get("nemesis", false)) and api != null and api.R != null and api.R.B is Dictionary:
+			var nem = api.R.B.get("nem")
+			if nem is Dictionary:
+				var kinds = nem.get("scarKinds")
+				info["nemesis_scars"] = kinds if kinds is Array and not kinds.is_empty() else ["blast", "blast", "blast"].slice(0, clampi(int(nem.get("scars", 0)), 0, 3))
 		if title_backdrop:
 			info["shielded"] = false   # issue 1434 (item 10): the backdrop never takes a hit, so it builds no shield skin
 		if not sv.a4:

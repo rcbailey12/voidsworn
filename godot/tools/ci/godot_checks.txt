@@ -289,6 +289,7 @@ headless|fx/test/idle_motion_check.gd|-|-|issues 1685 and 3157: idle motion defa
 headless|fx/test/idle_layers_2048_check.gd|-|-|issues 2048 and 3157: fx_idle.gd builds a lamp core and halo per running light in one draw call through SH.IDLE_MOTION, six faction lamp styles, with an explicit off override and all comfort caps
 gpu|fx/test/idle_motion_probe.gd|env:IDLE_OUT|-|issue 1685: frame cost of the idle motions at 20 real hulls, flag off against on (solo, R407: set PC_GPU_MODE=solo; IDLE_MODE=sheets writes the labelled per-faction sheets); needs the built ship files and a window
 headless|fx/test/capability_loss_check.gd|-|-|issue 1741 M3 (R416, Wounds V2): a knocked-out weapon slot jams its own turret and kills its own fixed mount, repair frees them; tiered engine loss with soot only on Hullbreakers; shield generator crackle on shielded ships; flag off keeps main
+headless|fx/test/working_fleet_stage1_check.gd|-|-|issue 4004: section lamps, machinery loss and recovery, cold Nemesis scars, comfort, RNG parity and Working Fleet rollback
 headless|fx/test/playtest_batch3_check.gd|-|-|hits keep the skin, heavy damage opens a break, exhaust stays in space
 headless|fx/test/squadron_check.gd|-|-|451 squadron and carrier checks on stand-in craft
 headless|fx/test/torpedo_flat_flight_check.gd|-|-|issue 1713 (Ryan, Nov 22: "I'd think we'd keep it flat"): a torpedo or rocket slides out of a deck tube at most about 20 degrees up, then never climbs above the higher of its ignition point and its target
