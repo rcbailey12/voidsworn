@@ -98,17 +98,21 @@ const BLOCKERS := preload("res://world/blocker_visuals.gd")   # issue 2471: its 
 const MOVE_ESCORT_PACE := 1.14
 const MOVE_ESCORT_TURN := 1.3
 const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
+# Issue 4042 (First-10-Minutes audit, issue 3878): every card is at most two plain sentences about the input it teaches.
+# "select" swaps its Brace clause for the player's faction (_tip_body): a fleet that cannot Brace never reads about it,
+# and no other faction reads a Glasswright exception.
 const TIPS := [
-	["select", "Moving and facing", "Click a blue hex to plan a move. Turn with Q and E before you confirm. Staying in place gives enemies +10 to hit, while moving 3 or more hexes normally gives them -5. Most ships can Brace instead of firing: this cuts hull damage and removes the +10, but ends the ship's turn. Glasswright ships cannot Brace."],
-	["target", "Firing", "A red hex highlight marks an enemy your ship can aim at. Click it to open its card and aim. Click Fire or press Enter to shoot; close the card with X, Esc, empty space, or clicking the ship again. Use keys 1 to 6 to arm just one gun."],
-	["fired", "Taking turns", "Sides take turns, one ship at a time, until every ship has acted. That is one round. Press Space to end this ship early, or Tab for the next ship. A ship with nothing left to do ends itself."],
-	["move", "Shields and hull", "The blue bar shows your shield pool. All four sides share it. Sides with more coverage block more damage while shields hold. Shields recharge each round. The pale bar shows hull. Hull damage needs repairs."],
-	["threat", "Threat map", "Press R to see where enemy ships and wings can fire next turn. Darker means more raw firepower before misses, shields and armor. Point defense is excluded."],
-	["reinforce_warn", "More ships are coming", "Reinforcements arrive at the map edge. A glowing strip on the edge marks where they will enter, and a toast names the ship when they do. A new arrival acts in the turn order like any other ship."],
-	["close", "Close action", "Up close you have two more attacks. Press X to ram an enemy dead ahead. Press G to board an enemy next to your ship. Win a boarding and the ship is yours for the rest of the fight."],
-	["resolve", "Admiral's Command", "Your admiral's Command is ready. Hover over it to see what it does now and what waiting adds. You can give it once per battle. The icon turns orange after the first press. Press again to give the order."],
-	["objective", "Objectives", "Look beside the round counter at the top left for this fight's goal. Completing that goal can win the battle even with enemy ships still on the board."],
+	["select", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit, and Brace cuts damage instead of firing."],
+	["target", "Firing", "A red hex marks an enemy your ship can hit: click it to aim, then click Fire or press Enter. Keys 1 to 6 arm a single gun, and Esc closes the card."],
+	["fired", "Taking turns", "Sides take turns one ship at a time, and the round ends when every ship has acted. Press Space to end this ship early, or Tab for the next ship."],
+	["move", "Shields and hull", "The blue bar is your shield pool, shared by every side and recharged each round. The pale bar is hull, and hull damage needs repairs."],
+	["threat", "Threat map", "Press R to see where enemy ships and wings can fire next turn. Darker hexes mean more incoming firepower."],
+	["reinforce_warn", "More ships are coming", "A glowing strip on the map edge marks where reinforcements will enter. New arrivals act in the turn order like any other ship."],
+	["close", "Close action", "Up close, press X to ram an enemy dead ahead or G to board one next to your ship. Win a boarding and that ship fights for you for the rest of the battle."],
+	["objective", "Objectives", "This fight's goal sits beside the round counter at the top left. Completing it wins the battle even with enemy ships still on the board."],
+	["resolve", "Admiral's Command", "Your admiral's Command is ready: hover it to see what it does now and what waiting adds. It works once per battle, and you press it twice to give the order."],
 ]
+const TIP_SELECT_NO_BRACE := "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit."
 
 var args := {}
 var api
@@ -5977,8 +5981,8 @@ func _play_result_sound(win: bool, gen: int) -> void:
 
 func _end_cause_line() -> String:
 	match V.get("endCause", ""):
-		"enemy_gone": return "No enemy ships remain in the fight."
-		"rout": return "Their fleet broke and fled."
+		"enemy_gone": return "No enemy ships remain in the fight." + _rout_objective_tail()
+		"rout": return "Their fleet broke and fled." + _rout_objective_tail()
 		"boss", "flagship": return "The enemy flagship is out of the fight."
 		"flagship_escaped": return "The flagship escaped, and its escorts withdrew."
 		"convoy_broken": return "You stopped enough transports to break the convoy."
@@ -5994,6 +5998,17 @@ func _end_cause_line() -> String:
 			if objective is Dictionary and objective.get("type") == "hold":
 				return "Your last ship was destroyed with the relay at %d/3." % int(objective["score"])
 			return "Your last ship was destroyed."
+	return ""
+
+
+# Issue 4042 (audit 3878): a Relay or Breakthrough battle won by breaking the enemy fleet says why 1/3 or 0/2 still won.
+func _rout_objective_tail() -> String:
+	var o = V.get("obj")
+	if not o is Dictionary or boss_fight:
+		return ""
+	match str(o.get("type", "")):
+		"hold": return " Breaking their fleet wins even with the relay at %d/3." % int(o.get("score", 0))
+		"break": return " Breaking their fleet wins even with %d/%d ships off the far edge." % [int(o.get("out", 0)), int(o.get("need", 0))]
 	return ""
 
 
@@ -6065,10 +6080,18 @@ func _end_flow() -> void:
 	if cause != "":
 		body = cause + "\n" + body
 	if voice != null and not withdrawal:   # story hook: your admiral's last word (or the Nemesis's gloat) on the end card
+		# issue 4042 (audit 3878): the voice hears the same loss count the card prints, so "0 of yours lost" never sits
+		# under a line mourning the dead
+		if "end_lost" in voice:
+			voice.end_lost = lost
 		var vl: String = voice.closing(win)
 		if vl != "":
 			body += "\n\n" + vl
 			recording_cue.emit("voice", vl)
+	# issue 4042 (audit 3878): a won end card carries the heading, so the heading banner clears first (no stacked VICTORY).
+	# A Withdrawal or Defeat keeps its banner (run_resume_test reads "Withdrawal" from it).
+	if win:
+		hud.banner("", Color("#ff8a3a"), 0.0)
 	hud.show_end(heading, body, win, external, _continue_label(outcome))
 
 
@@ -7576,7 +7599,7 @@ func _well_line(q: int, r: int) -> String:
 
 # Council item 23 (issue 1403): the Hold objective's rule in one sentence, for the hover on the relay hex and the six hexes
 # around it (the rules count a ship within 1 hex, objectiveTick), and for the map key. Fighters never count.
-const RELAY_RULE := "Start a round with a ship on the relay or next to it and no enemy ship there to score 1 (fighters do not count); the first side to 3 wins."
+const RELAY_RULE := "Start a round with a ship on the relay or next to it and no enemy ship there to score 1 (fighters do not count); first to 3 wins, or break their fleet."
 const RELAY_COL := "#ffc759"   # board.gd RELAY_LABEL_COL, the relay hex's gold
 
 
@@ -9009,9 +9032,13 @@ func _legend() -> void:
 	for fx in blockers:
 		rows.append([", ".join(blockers[fx].names), blockers[fx].col, fx])
 	var o = V.get("obj")
-	var E = TBL.get("ENCOUNTERS", {}).get(str(o.get("type")) if o is Dictionary else "rout", null)
+	var o_type := str(o.get("type")) if o is Dictionary else "rout"
+	var E = TBL.get("ENCOUNTERS", {}).get(o_type, null)
 	var title := str(E.get("n", "")) if E is Dictionary else ""
 	var desc := str(E.get("d", "")) if E is Dictionary else ""
+	# issue 4042: Relay and Breakthrough also end when their fleet breaks (rules.gd checkEndRules), so the map key says so
+	if o_type in ["hold", "break"] and not desc.to_lower().contains("break their fleet"):
+		desc = (desc.strip_edges() + " Or break their fleet to win.").strip_edges()
 	var shape = api.world_info().get("shape")
 	if shape != null and str(shape) != "open" and TBL.get("SHAPES", {}).has(str(shape)):
 		var board_name: String = api.R.dead_star_name(api.R.RUN) if shape == "deadstar" else str(TBL["SHAPES"][str(shape)]).to_lower()
@@ -9270,7 +9297,7 @@ func _on_action(name: String, arg) -> void:
 			var now := Time.get_ticks_msec() / 1000.0
 			if now - cmd_armed_t > 3.0:
 				cmd_armed_t = now
-				hud.toast("Click Command again to give the order: %s" % _command_label())
+				hud.toast(_command_confirm_toast(_command_label()))   # issue 4042: name the button the player pressed
 				_refresh_ui()
 				get_tree().create_timer(3.05, true, false, true).timeout.connect(func() -> void:
 					if cmd_armed_t == now:
@@ -9981,6 +10008,11 @@ func _command_label() -> String:
 	return str(api.command_info().get("label", "Command")) if api != null and api.has_method("command_info") else "Command"
 
 
+# Issue 4042 (audit 3878): the button reads "<Command name> [C]", so the confirm toast names that button, never "Command".
+static func _command_confirm_toast(label: String) -> String:
+	return "Press %s [C] again to give the order." % label
+
+
 static func _command_tip(command: Dictionary) -> String:
 	if command.is_empty(): return ""
 	if command["used"]: return "Already used this battle."
@@ -10027,9 +10059,10 @@ func _objective() -> String:
 		"intercept":
 			return "Objective: destroy %d of %d transports (%d/%d)" % [int(o.get("need", 0)), int(o.get("total", 0)), int(o.get("kill", 0)), int(o.get("need", 0))]
 		"break":
-			return "Objective: get %d ships off the far edge (%d/%d)" % [int(o.get("need", 0)), int(o.get("out", 0)), int(o.get("need", 0))]
+			# issue 4042: both can also be won by breaking the enemy fleet (rules.gd checkEndRules), so the line says so
+			return "Objective: get %d ships off the far edge (%d/%d), or break their fleet" % [int(o.get("need", 0)), int(o.get("out", 0)), int(o.get("need", 0))]
 		"hold":
-			return "Objective: hold the relay %d/3 (them %d/3)" % [int(o.get("score", 0)), int(o.get("escore", 0))]
+			return "Objective: hold the relay %d/3 (them %d/3), or break their fleet" % [int(o.get("score", 0)), int(o.get("escore", 0))]
 	return "Objective: break their fleet"
 
 
@@ -11311,6 +11344,13 @@ func _tip_completed(e: Dictionary) -> void:
 	var kind := str(e.get("t", ""))
 	if kind == "activation":
 		tip_slot = "%s:%s:%s" % [str(V.get("round", 1)), str(e.get("side", "")), str(e.get("unit", ""))]
+	# issue 4042 (audit 3878): the player's Command names no unit; giving it retires the Command card in the saved tips,
+	# so a later battle never teaches a Command the player has already used
+	if kind == "command" and e.get("side") == "player":
+		_tip_retire("resolve", "command")
+		if tip_current == "resolve":   # the card on screen goes too: it no longer describes anything the player can do
+			_tip_dismiss("command")
+		return
 	var id := str(e.get("unit", ""))
 	if _side(id) != "player" or _is_wing(id): return
 	if kind == "move" or (kind == "order" and e.get("order") == "brace"):
@@ -11335,9 +11375,13 @@ func _tutorial() -> void:
 	var round_n := int(V["round"])
 	var warn: bool = ev is Dictionary and ev.get("k") in ["reinf_enemy", "reinf_ally"] and not ev.get("done", false) and int(ev.get("warnR", round_n + 1)) <= round_n and round_n < int(ev.get("r", 0)) and not info.get("arrived", false)
 	if tip_pending == "reinforce_warn" and not warn: tip_pending = ""
+	var command_ready: bool = api.has_method("can_command") and api.can_command()
+	if tip_pending == "resolve" and not command_ready: tip_pending = ""   # issue 4042: a spent or unready Command waits no more
 	var cond := {"select": tip_handed, "target": targets, "fired": tip_shot, "move": tip_enemy_done,
 		"threat": int(V["round"]) >= 2, "reinforce_warn": battle_n >= 2 and warn, "close": battle_n >= 2 and close,
-		"resolve": battle_n >= 3 and api.has_method("can_command") and api.can_command(),
+		# issue 4042: Command is taught the first time it is ready, from Battle 2 on (after the objective card); using it first
+		# retires the card for good (_tip_completed), so it never teaches what the player already did
+		"resolve": battle_n >= 2 and command_ready,
 		"objective": battle_n >= 2 and V.get("obj") != null and str(V["obj"].get("type", "rout")) not in ["rout", "ambush"]}
 	# One waiting condition only. It keeps its place until the next available activation.
 	if tip_pending == "":
@@ -11351,9 +11395,28 @@ func _tutorial() -> void:
 			tip_current = tip_pending
 			tip_pending = ""
 			tip_shown_slots[tip_slot] = true
-			hud.show_tipcard(t[0], t[1], t[2])
+			hud.show_tipcard(t[0], t[1], _tip_body(t))
 			_tip_log("show", t[0])
 			return
+
+
+# Issue 4042: the card text the player reads. "select" drops its Brace clause for a fleet whose faction cannot Brace;
+# "resolve" names the real Command button ("Fire for effect [C]"), as the button itself reads.
+func _tip_body(t: Array) -> String:
+	if t[0] == "select" and _jt(TBL.get("FAC_GATES", {}).get(_player_fac(), {}).get("noBrace")):
+		return TIP_SELECT_NO_BRACE
+	if t[0] == "resolve":
+		var label := _command_label()
+		if label != "" and label != "Command":
+			return "Your admiral's Command is ready: hover %s [C] to see what it does and what waiting adds. It works once per battle, and you press it twice to confirm." % label
+	return str(t[2])
+
+
+func _player_fac() -> String:
+	for u in V.get("units", []):
+		if u.get("side") == "player":
+			return str(u.get("fac", ""))
+	return ""
 
 
 func _load_opts() -> void:

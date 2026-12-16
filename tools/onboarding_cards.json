@@ -2,47 +2,47 @@
   [
     "select",
     "Moving and facing",
-    "Click a blue hex to plan a move. Turn with Q and E before you confirm. Staying in place gives enemies +10 to hit, while moving 3 or more hexes normally gives them -5. Most ships can Brace instead of firing: this cuts hull damage and removes the +10, but ends the ship's turn. Glasswright ships cannot Brace."
+    "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit, and Brace cuts damage instead of firing."
   ],
   [
     "target",
     "Firing",
-    "The red ring means this enemy can be hit from where your ship sits. Click it once to see the hit chance and the damage expected. Click again to fire every gun that bears. Keys 1 to 6 fire one gun at a time."
+    "A red hex marks an enemy your ship can hit: click it to aim, then click Fire or press Enter. Keys 1 to 6 arm a single gun, and Esc closes the card."
   ],
   [
     "fired",
     "Taking turns",
-    "Sides take turns, one ship at a time, until every ship has acted. That is one round. Press Space to end this ship early, or Tab for the next ship. A ship with nothing left to do ends itself."
+    "Sides take turns one ship at a time, and the round ends when every ship has acted. Press Space to end this ship early, or Tab for the next ship."
   ],
   [
     "move",
     "Shields and hull",
-    "The blue bar shows your shield pool. All four sides share it. Sides with more coverage block more damage while shields hold. Shields recharge each round. The pale bar shows hull. Hull damage needs repairs."
+    "The blue bar is your shield pool, shared by every side and recharged each round. The pale bar is hull, and hull damage needs repairs."
   ],
   [
     "threat",
     "Threat map",
-    "Press R for the threat map. It shades every hex enemy guns can reach next turn. Darker means more damage waiting there."
+    "Press R to see where enemy ships and wings can fire next turn. Darker hexes mean more incoming firepower."
   ],
   [
     "reinforce_warn",
     "More ships are coming",
-    "Reinforcements arrive at the map edge. A glowing strip on the edge marks where they will enter, and a toast names the ship when they do. A new arrival acts in the turn order like any other ship."
+    "A glowing strip on the map edge marks where reinforcements will enter. New arrivals act in the turn order like any other ship."
   ],
   [
     "close",
     "Close action",
-    "Up close you have two more attacks. Press X to ram an enemy dead ahead. Press G to board an enemy next to your ship. Win a boarding and the ship is yours for the rest of the fight."
-  ],
-  [
-    "resolve",
-    "Admiral's Command",
-    "Your admiral's Command is ready. Hover over it to see what it does now and what waiting adds. You can give it once per battle. The icon turns orange after the first press. Press again to give the order."
+    "Up close, press X to ram an enemy dead ahead or G to board one next to your ship. Win a boarding and that ship fights for you for the rest of the battle."
   ],
   [
     "objective",
     "Objectives",
-    "Look beside the round counter at the top left for this fight's goal. Completing that goal can win the battle even with enemy ships still on the board."
+    "This fight's goal sits beside the round counter at the top left. Completing it wins the battle even with enemy ships still on the board."
+  ],
+  [
+    "resolve",
+    "Admiral's Command",
+    "Your admiral's Command is ready: hover it to see what it does now and what waiting adds. It works once per battle, and you press it twice to give the order."
   ],
   [
     "c_map",

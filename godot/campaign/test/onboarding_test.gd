@@ -164,10 +164,13 @@ func _run() -> void:
 	b._tip_dismiss("got_it"); b._tip_completed({"t": "board", "unit": "p1"})
 	check(b.tips.has("close"), "resolved boarding retires Close action")
 	b.V.obj.type = "hold"; b.tip_slot = "2:player:p4"; b._tutorial()
-	check(b.hud.last == "objective", "Battle 2 teaches its objective before the Command card is eligible")
-	b._tip_dismiss("got_it"); b.api.n = 3; b.tip_slot = "2:player:p5"; b._tutorial()
-	check(b.hud.last == "resolve", "battle three permits ready Command")
+	check(b.hud.last == "objective", "Battle 2 teaches its objective before the Command card")
+	# issue 4042 (audit 3878): Command is taught in Battle 2 the first time it is ready, not in Battle 3 after use
+	b._tip_dismiss("got_it"); b.tip_slot = "2:player:p5"; b._tutorial()
+	check(b.hud.last == "resolve", "battle two teaches ready Command after its objective")
 	b._tip_dismiss("got_it")
+	b._tip_completed({"t": "command", "side": "player", "id": "cmd", "unit": null})
+	check(b.tips.has("resolve"), "giving Command retires its card, so no later battle teaches it")
 	# Council item 23 (issue 1403): the relay hex and its ring carry the Hold rule in one sentence with both scores
 	b.V.obj = {"type": "hold", "hex": {"q": 2, "r": -1}, "score": 1, "escore": 2}
 	var on_relay: String = b._relay_line(2, -1)

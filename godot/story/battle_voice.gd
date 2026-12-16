@@ -18,6 +18,7 @@ var said := {}                  # moment -> true (each big moment speaks once pe
 var flag_id := ""               # player's flagship unit id
 var player_start_ships := 0     # non-squadron player hulls at battle start
 var player_lost_ships := 0      # non-squadron player hulls destroyed this battle
+var end_lost := -1              # issue 4042: the end card's own loss count, set by the battle before closing (-1: use the count above)
 var rounds_seen := 1            # updated from "round" events
 var sit_spoken := 0             # throttle mid-battle situational reactions (max 2 per battle)
 var _mem_override = null        # optional persistent Dictionary (e.g. career.P["live"]["spoken"])
@@ -165,6 +166,7 @@ func setup(view: Dictionary, inf: Dictionary) -> void:
 	flag_id = ""
 	player_start_ships = 0
 	player_lost_ships = 0
+	end_lost = -1
 	rounds_seen = 1
 	sit_spoken = 0
 	for u in view.get("units", []):
@@ -513,21 +515,39 @@ func _flag_hp_ratio() -> float:
 	return float(units[flag_id]["hp"]) / maxf(1.0, float(units[flag_id]["maxHp"]))
 
 
+# Issue 4042 (First-10-Minutes audit 3878): a win line that mourns the dead or counts casualties. A win with no ship
+# lost never says one (Vex once said "check casualties" right above "0 of yours lost").
+const MOURNS := "(?i)casualt|losses|chassis loss|remain alive|didn.t make it|who we lost|names|loss roll"
+static var _mourns_re: RegEx = null
+
+
+static func mourns(text: String) -> bool:
+	if _mourns_re == null:
+		_mourns_re = RegEx.create_from_string(MOURNS)
+	return _mourns_re.search(text) != null
+
+
+func losses() -> int:
+	return end_lost if end_lost >= 0 else player_lost_ships
+
+
 func closing(win: bool) -> String:
 	if not win and info.get("nem") is Dictionary:
 		var g := _nem_text("gloat")
 		if g != "":
 			return "%s: \"%s\"" % [_nem_name(), g]
+	var lost := losses()
 	if win and str(info.get("run_key", "")) != "" and not S.is_empty():
 		var alive_n := _player_alive_count()
 		var outcome_key := ""
-		if player_start_ships >= 2 and alive_n == 1:
+		# issue 4042: the last-stand and bloody pools speak of the dead, so they need a ship actually lost
+		if player_start_ships >= 2 and alive_n == 1 and lost > 0:
 			outcome_key = "win_last_stand"
-		elif player_lost_ships >= 2 or _flag_hp_ratio() < 0.35:
+		elif lost >= 2 or (lost > 0 and _flag_hp_ratio() < 0.35):
 			outcome_key = "win_bloody"
 		elif rounds_seen <= 3:
 			outcome_key = "win_fast"
-		elif player_lost_ships == 0:
+		elif lost == 0:
 			outcome_key = "win_clean"
 		if outcome_key != "":
 			# Dramatic outcomes always speak; clean wins alternate 50/50 with the admiral's personal win pool
@@ -536,5 +556,20 @@ func closing(win: bool) -> String:
 				var st := sit_text("outcome", outcome_key)
 				if st != "":
 					return "%s: \"%s\"" % [admiral_name(), st]
-	var t := adm_text("win" if win else "loss")
+	var t := adm_clean_win_text() if win and lost == 0 else adm_text("win" if win else "loss")
 	return "%s: \"%s\"" % [admiral_name(), t] if t != "" else ""
+
+
+# Issue 4042: the admiral's own win line for a win with no ship lost, drawn only from lines that mourn no one.
+func adm_clean_win_text() -> String:
+	var adm := str(info.get("admiral", ""))
+	var pool = player_pool(V.get("admirals", {}).get(adm, {}), info.get("flags"), "win")
+	if pool is String:
+		pool = [pool]
+	if not (pool is Array):
+		return ""
+	var clean: Array = (pool as Array).filter(func(line) -> bool: return not mourns(str(line)))
+	if clean.is_empty():
+		return ""
+	var picked := _pick_from(clean, "adm:%s:win:clean" % adm, "win")
+	return _fill(picked) if picked != "" else ""
