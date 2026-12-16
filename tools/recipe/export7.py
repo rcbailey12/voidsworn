@@ -34,7 +34,6 @@
 #   unbaked=1 is for testing the geometry and hard points on a build that has not been baked (no maps are written and the
 #   export json says so; check_export.py fails such a folder unless it is told the same).
 #   contact=1 retains source part IDs for contact_check.py. Private preview exports do this by default.
-#   shared_inside=1 is for flat staging only. The live installer expects per-code map names.
 import os, sys, json, math, struct, hashlib, shutil, time, random, re
 import bpy, bmesh
 import numpy as np
@@ -69,10 +68,6 @@ def die(msg, record=True):
 
 sys.path.insert(0, HERE)
 import paint_guard
-SHARED_INSIDE = kw.get('shared_inside') == '1'
-if SHARED_INSIDE:
-    from io import BytesIO
-    from dedup_inside_textures import shared_name, write_shared
 sc = bpy.context.scene
 PREVIEW = kw.get('preview') == '1'
 CONTACT = kw.get('contact', '1' if PREVIEW else '0') == '1'
@@ -876,28 +871,14 @@ for i, im in enumerate(g.get('images', [])):
     image_name, slot = role[i]
     lossless = slot in ('normal', 'orm')
     new = image_name + ('.png' if lossless else '.jpg')
-    # Keep the image's authored name for role checks and interior_map_means below.
-    shared = SHARED_INSIDE and image_name.startswith(CODE + '_inside_') and shared_name(new) != new
-    if shared:
-        new = shared_name(new)
     src, dst = os.path.join(tmp, im['uri']), os.path.join(OUT, new)
-    target = BytesIO() if shared else dst
     with Image.open(src) as image:
         if image.format == ('PNG' if lossless else 'JPEG'):
-            if shared:
-                with open(src, 'rb') as original:
-                    shutil.copyfileobj(original, target)
-            else:
-                shutil.copyfile(src, dst)
+            shutil.copyfile(src, dst)
         elif lossless:
-            image.save(target, 'PNG')
+            image.save(dst, 'PNG')
         else:
-            image.convert('RGB').save(target, 'JPEG', quality=92)
-    if shared:
-        try:
-            write_shared(dst, target.getvalue())
-        except ValueError as e:
-            die(str(e))
+            image.convert('RGB').save(dst, 'JPEG', quality=92)
     im['uri'] = new
     im['name'] = image_name
     if 'mimeType' in im:

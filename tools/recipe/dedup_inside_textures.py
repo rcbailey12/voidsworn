@@ -1,19 +1,22 @@
 """Relink stage 7 interior maps, without decoding or re-encoding a pixel.
 
-python dedup_inside_textures.py SHIPS [--dry-run] [--manifest]
-python dedup_inside_textures.py SHIPS --apply --stage NEW_FOLDER --manifest
-python dedup_inside_textures.py NEW_FOLDER --verify --manifest
+python dedup_inside_textures.py SHIPS [--dry-run] [--shared-dir] [--manifest]
+python dedup_inside_textures.py SHIPS --apply --stage NEW_FOLDER --shared-dir --manifest
+python dedup_inside_textures.py NEW_FOLDER --verify --shared-dir --manifest
 
-Savings assume one flat directory. For a tree of CODE/ folders, --stage writes
-a separate flat set of GLBs and their images for import experiments. It is not
-a replacement for the per-code install tree. Only a flat folder can be edited
-in place. inside_relinks.json records original paths, image indices and hashes
-for reversal. To undo, copy each shared file back under its old name and set
-the listed image URIs back before removing newly created shared files.
+Default output is flat. For a tree of CODE/ folders, --shared-dir preserves
+them and puts interior maps in their sibling shared_inside/. Use the same
+flag for verification. Prefer --stage to keep the source intact. Without
+--stage, --apply replaces GLBs and removes verified redundant originals.
+inside_relinks.json records original paths, image indices and hashes. To
+undo, restore those files, image URIs and interior_map_means keys and refresh
+manifest hashes before removing newly created shared files.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -23,6 +26,8 @@ import tempfile
 
 INSIDE = re.compile(r'[A-Za-z0-9_-]+_(inside_[a-z0-9_]+_[0-9a-fA-F]{8}_[a-z]+[.](?:jpg|png))')
 REPORT = 'inside_relinks.json'
+SHARED = 'shared_inside'
+PREFIX = '../' + SHARED + '/'
 
 
 def shared_name(name):
@@ -30,19 +35,46 @@ def shared_name(name):
     return 'shared_' + match[1] if match else name
 
 
-def write_shared(path, data):
-    """Stage 7 may reuse an earlier export only if the encoded bytes agree."""
+def shared_uri(name, shared_dir):
+    if not INSIDE.fullmatch(name):
+        raise ValueError(f'invalid interior filename: {name}')
+    return (PREFIX if shared_dir else '') + shared_name(name)
+
+
+@contextmanager
+def atomic_output(path):
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     try:
-        with Path(path).open('xb') as out:
-            out.write(data)
-    except FileExistsError:
-        if fingerprint(Path(path))['sha256'] != hashlib.sha256(data).hexdigest():
+        with tmp:
+            yield tmp
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def write_shared(path, data):
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError(f'linked destination: {path}')
+    if path.exists():
+        if fingerprint(path)['sha256'] != hashlib.sha256(data).hexdigest():
             raise ValueError(f'SHA-256 collision for {path}')
+        return
+    with atomic_output(path) as out:
+        out.write(data)
+
+
+def write_json(path, doc):
+    with atomic_output(path) as out:
+        out.write(json.dumps(doc, indent=1).encode())
 
 
 def fingerprint(path):
+    digest = hashlib.sha256()
     with path.open('rb') as f:
-        return dict(bytes=path.stat().st_size, sha256=hashlib.file_digest(f, 'sha256').hexdigest())
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            digest.update(chunk)
+        return dict(bytes=f.tell(), sha256=digest.hexdigest())
 
 
 def read_json_chunk(path):
@@ -61,83 +93,143 @@ def read_json_chunk(path):
         return doc, offset
 
 
-def relink(src, dest, changes):
+def relink_means(nodes, renames):
+    # check_export._map_mean looks up the exact URI when PIL isn't available.
+    for node in nodes:
+        extras = node.get('extras')
+        if not isinstance(extras, dict):
+            continue
+        for owner in (extras, extras.get('voidsworn_destruct')):
+            if not isinstance(owner, dict) or 'interior_map_means' not in owner:
+                continue
+            means = owner['interior_map_means']
+            for old, new in renames.items():
+                if old not in means:
+                    continue
+                if new in means and means[new] != means[old]:
+                    raise ValueError(f'conflicting interior_map_means for {new}')
+                means[new] = means.pop(old)
+
+
+def relink(src, dest, changes, shared_dir):
     doc, offset = read_json_chunk(src)
+    renames = {}
     for change in changes:
         image = doc['images'][change['index']]
         if image['uri'] != change['old']:
             raise ValueError(f'{src} changed during scan')
-        image['uri'] = change['new']
+        new = shared_uri(change['old'], shared_dir)
+        if new != change['new']:
+            raise ValueError(f'{src}: invalid shared URI')
+        image['uri'] = new
+        renames[change['old']] = new
+    relink_means(doc.get('nodes', []), renames)
     data = json.dumps(doc, separators=(',', ':')).encode()
     data += b' ' * (-len(data) % 4)
     total = src.stat().st_size - offset + 20 + len(data)
-    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as out, src.open('rb') as f:
+    with atomic_output(dest) as out, src.open('rb') as f:
         out.write(struct.pack('<4sIII4s', b'glTF', 2, total, len(data), b'JSON'))
         out.write(data)
         f.seek(offset)
         shutil.copyfileobj(f, out)
-    Path(out.name).replace(dest)
 
 
-def inventory(root):
+def image_name(uri, shared_dir):
+    """Accept one exact sibling URI form. Never join a relative URI to a path."""
+    if shared_dir and uri.startswith(PREFIX):
+        name = uri[len(PREFIX):]
+        if INSIDE.fullmatch(name) and uri == shared_uri(name, True):
+            return name
+    elif (re.fullmatch(r'[A-Za-z0-9_.-]+', uri)
+          and uri.lower() not in ('.', '..', REPORT, 'manifest.json')
+          and not uri.lower().endswith('.glb')):
+        return uri
+    raise ValueError(f'expected a local image filename or canonical shared URI, got {uri!r}')
+
+
+def image_path(root, folder, uri, shared_dir):
+    name = image_name(uri, shared_dir)
+    src = (root / SHARED if uri != name else folder) / name
+    if not src.is_file() or src.is_symlink():
+        raise ValueError(f'missing or linked image: {src}')
+    return src
+
+
+def inventory(root, shared_dir):
     glbs, maps, groups, changes = {}, {}, {}, {}
+    if shared_dir:
+        shared = root / SHARED
+        if shared.is_symlink() or shared.resolve() != shared or (shared.exists() and not shared.is_dir()):
+            raise ValueError(f'expected a real shared directory: {shared}')
     for glb in sorted(root.rglob('*.glb')):
-        if glb.is_symlink():
+        if glb.is_symlink() or glb.resolve() != glb:
             raise ValueError(f'linked GLB: {glb}')
+        if shared_dir and (glb.parent.parent != root or glb.parent == shared):
+            raise ValueError(f'--shared-dir requires GLBs one folder below the root: {glb}')
         if glb.name in glbs:
-            raise ValueError(f'duplicate GLB name in flat output: {glb.name}')
+            raise ValueError(f'duplicate GLB name: {glb.name}')
         glbs[glb.name] = glb
         doc, _ = read_json_chunk(glb)
         for i, image in enumerate(doc.get('images', [])):
             uri = image.get('uri', '')
             if not uri or uri.startswith('data:'):
                 continue
-            if not re.fullmatch(r'[A-Za-z0-9_.-]+', uri) or uri in ('.', '..', REPORT, 'manifest.json'):
-                raise ValueError(f'{glb}: expected a local image filename, got {uri!r}')
-            src = glb.parent / uri
-            if not src.is_file() or src.is_symlink():
-                raise ValueError(f'missing or linked image: {src}')
-            name = shared_name(uri)
-            if not INSIDE.fullmatch(uri):
-                if maps.setdefault(uri, src) != src:
+            src = image_path(root, glb.parent, uri, shared_dir)
+            if not INSIDE.fullmatch(src.name):
+                key = src.relative_to(root) if shared_dir else Path(uri)
+                if maps.setdefault(key, src) != src:
                     raise ValueError(f'duplicate image name in flat output: {uri}')
                 continue
+            name = shared_name(src.name)
             group = groups.setdefault(name, set())
             group.add(src)
             # Include an existing destination even if no GLB references it yet.
-            dest = glb.parent / name
+            dest = (shared if shared_dir else glb.parent) / name
             if dest.is_symlink():
                 raise ValueError(f'linked destination: {dest}')
             if dest.exists():
                 group.add(dest)
-            if uri != name:
-                changes.setdefault(glb.name, []).append(dict(index=i, old=uri, new=name))
+            new = shared_uri(src.name, shared_dir)
+            if uri != new:
+                changes.setdefault(glb.name, []).append(dict(index=i, old=uri, new=new))
     if not glbs:
         raise ValueError(f'no GLBs under {root}')
     return glbs, maps, groups, changes
 
 
-def checked_manifest(root, glbs, hashes):
+def checked_manifest(root, glbs, shared_dir):
     doc = json.loads((root / 'manifest.json').read_bytes())
+    checked = {}
     for code, row in doc['ships'].items():
         files = row['files']
-        referenced = set()
-        for name, info in files.items():
+        glb = glbs.get(code + '.glb')
+        if not glb or glb.name not in files or (shared_dir and glb.parent.name != code):
+            raise ValueError(f'manifest missing ship GLB: {code}')
+        referenced, listed = set(), set()
+        for name in files:
             if name.endswith('.glb'):
-                if info != fingerprint(glbs[name]):
+                path = glbs.get(name)
+                if not path or path.parent != glb.parent:
                     raise ValueError(f'manifest mismatch: {name}')
-                gltf, _ = read_json_chunk(glbs[name])
+                gltf, _ = read_json_chunk(path)
                 referenced.update(im['uri'] for im in gltf.get('images', [])
-                                  if INSIDE.fullmatch(im.get('uri', '')))
-            elif INSIDE.fullmatch(name) and info != hashes.get(shared_name(name)):
-                raise ValueError(f'manifest mismatch: {name}')
-        if referenced != {name for name in files if INSIDE.fullmatch(name)}:
+                                  if INSIDE.fullmatch(im.get('uri', '').removeprefix(PREFIX)))
+            elif INSIDE.fullmatch(image_name(name, shared_dir)):
+                listed.add(name)
+        if referenced != listed:
             raise ValueError(f'manifest interior names differ from GLB: {code}')
+        for name, info in files.items():
+            path = glbs.get(name) or image_path(root, glb.parent, name, shared_dir)
+            if path not in checked:
+                checked[path] = fingerprint(path)
+            if info != checked[path]:
+                raise ValueError(f'manifest mismatch: {name}')
     return doc
 
 
-def run(root, mode='dry-run', stage=None, manifest=False):
-    glbs, maps, groups, changes = inventory(root)
+def run(root, mode='dry-run', stage=None, manifest=False, shared_dir=False):
+    root = root.resolve()
+    glbs, maps, groups, changes = inventory(root, shared_dir)
     nested = any(p.parent != root for p in glbs.values())
     hashes = {}
     removed = saved = 0
@@ -154,7 +246,7 @@ def run(root, mode='dry-run', stage=None, manifest=False):
                    glbs_to_relink=len(changes), interior_files=len(groups) + removed,
                    unique_groups=len(groups), duplicate_files_removed=removed, bytes_saved=saved)
     if manifest:
-        doc = checked_manifest(root, glbs, hashes)
+        doc = checked_manifest(root, glbs, shared_dir)
     if mode == 'verify':
         if changes or removed:
             raise ValueError('interior maps still need relinking')
@@ -164,48 +256,60 @@ def run(root, mode='dry-run', stage=None, manifest=False):
         return summary
     if mode != 'apply' or (not changes and not stage):
         return summary
-    if nested and not stage:
-        raise ValueError('use --stage NEW_FOLDER for GLBs in separate directories')
+    if nested and not stage and not shared_dir:
+        raise ValueError('use --stage NEW_FOLDER or --shared-dir for GLBs in separate directories')
     out = stage or root
     if stage:
-        if stage.is_relative_to(root):
+        if stage.resolve().is_relative_to(root):
             raise ValueError('stage must be outside the source tree')
         out.mkdir()
+        if shared_dir:
+            for folder in {src.parent.name for src in glbs.values()}:
+                (out / folder).mkdir()
+    elif (out / REPORT).exists():
+        raise ValueError(f'preserving prior {REPORT}, use a fresh stage')
+    shared = out / SHARED if shared_dir else out
+    if shared_dir and groups:
+        shared.mkdir(exist_ok=True)
     report = dict(shared=hashes, images=changes,
                   originals={name: [p.relative_to(root).as_posix() for p in sorted(paths)]
                              for name, paths in sorted(groups.items())})
-    with (out / REPORT).open('x', encoding='utf-8') as f:
-        json.dump(report, f, indent=1)
     if stage:
         for name, src in maps.items():
             shutil.copyfile(src, out / name)
     for name, paths in groups.items():
-        dest = out / name
+        dest = shared / name
         if dest not in paths:
-            with dest.open('xb') as f, min(paths).open('rb') as src:
-                shutil.copyfileobj(src, f)
+            write_shared(dest, min(paths).read_bytes())
         if fingerprint(dest) != hashes[name]:
             raise ValueError(f'copy mismatch: {name}')
     for name, src in glbs.items():
+        dest = out / (src.relative_to(root) if shared_dir else name)
         if name in changes:
-            relink(src, out / name, changes[name])
+            relink(src, dest, changes[name], shared_dir)
         elif stage:
-            shutil.copyfile(src, out / name)
+            shutil.copyfile(src, dest)
     if manifest:
-        for row in doc['ships'].values():
+        for code, row in doc['ships'].items():
+            folder = out / code if shared_dir else out
             if stage and 'pc_path' in row:
-                row['pc_path'] = './'
-            row['files'] = {shared_name(name): fingerprint(out / name) if name in changes else info
-                            for name, info in row['files'].items()}
-        with tempfile.NamedTemporaryFile(dir=out, mode='w', encoding='utf-8', delete=False) as f:
-            json.dump(doc, f, indent=1)
-        Path(f.name).replace(out / 'manifest.json')
+                row['pc_path'] = f'{code}/' if shared_dir else './'
+            files = {}
+            for name, info in row['files'].items():
+                if name in changes:
+                    info = fingerprint(folder / name)
+                elif INSIDE.fullmatch(name):
+                    name = shared_uri(name, shared_dir)
+                files[name] = info
+            row['files'] = files
+        write_json(out / 'manifest.json', doc)
     # No source removal until all references have been replaced and checked.
-    run(out, 'verify', manifest=manifest)
+    run(out, 'verify', manifest=manifest, shared_dir=shared_dir)
+    write_json(out / REPORT, report)
     if not stage:
         for name, paths in groups.items():
             for src in paths:
-                if src.name != name:
+                if src != shared / name:
                     if fingerprint(src) != hashes[name]:
                         raise ValueError(f'{src} changed during relink, keeping original')
                     src.unlink()
@@ -220,11 +324,13 @@ if __name__ == '__main__':
         modes.add_argument('--' + mode, dest='mode', action='store_const', const=mode)
     parser.set_defaults(mode='dry-run')
     parser.add_argument('--manifest', action='store_true', help='check and update manifest.json')
-    parser.add_argument('--stage', type=Path, help='write a flat copy in a new folder')
+    parser.add_argument('--stage', type=Path, help='write a copy in a new folder outside the source')
+    parser.add_argument('--shared-dir', action='store_true',
+                        help='keep CODE/ folders and share maps via ../shared_inside/')
     args = parser.parse_args()
     if args.stage and args.mode != 'apply':
         parser.error('--stage requires --apply')
     try:
-        print(json.dumps(run(args.folder.resolve(), args.mode, args.stage and args.stage.resolve(), args.manifest)))
+        print(json.dumps(run(args.folder, args.mode, args.stage, args.manifest, args.shared_dir)))
     except (OSError, ValueError, KeyError, struct.error) as exc:
         parser.error(str(exc))
