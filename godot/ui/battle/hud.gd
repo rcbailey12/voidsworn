@@ -1648,7 +1648,6 @@ func remove_plate(id: String) -> void:
 func show_tipcard(id: String, title: String, body: String) -> void:
 	hide_tipcard()
 	dtip.visible = false   # issue 4030: a deck button's hover tip never sits over a teaching card
-	tip.visible = false
 	_last["show_tipcard"] = [id, title, body]
 	# the orders sheet's one kind of box besides the action (R191, screens.md 2): a near-black square with a hairline edge;
 	# the name in Big Shoulders, the sentences in the second strength, "Got it" the one ember action box. No frame marks.

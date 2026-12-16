@@ -108,9 +108,10 @@ func _run() -> void:
 	_check(is_equal_approx(float(hud.ledger.ship.hp), hp0 - 1.0), "the retained hull takes enemy damage as it lands")
 
 	# Item 3 is already in main. A cut-in also must not unfold the Log early or paint new edge guides.
+	# Issue 4030: opening a teaching card closes a deck hover tip, so the card opens first here.
+	hud.show_tipcard("council_3", "Teaching tip", "A tip that was open before the cut.")
 	hud.show_tip("Board tooltip", Vector2(750, 440))
 	hud._show_dtip()
-	hud.show_tipcard("council_3", "Teaching tip", "A tip that was open before the cut.")
 	_check(hud.tip.visible and hud.dtip.visible and hud.tipcard.visible, "all three tooltips start visible")
 	hud.letterbox(true)
 	hud.show_tip("Board tooltip refresh", Vector2(750, 440))
