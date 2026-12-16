@@ -172,6 +172,10 @@ func _glass_mouth_check(s, e: BREACH.Ent, deck_point: Vector3) -> void:
 	var seams := [0, 0]
 	var radii := [0.0, 0.0]
 	var rim := false
+	var cane_ends := 0
+	var shard_normals := {}
+	var shard_radii: Array[float] = []
+	var bevels_ok := true
 	var clear := true
 	var depth: float = minf(e.cut * 0.88, e.R * 0.9)
 	for k in range(0, part.pos.size(), 3):
@@ -186,6 +190,13 @@ func _glass_mouth_check(s, e: BREACH.Ent, deck_point: Vector3) -> void:
 			var layer := 0 if down < depth * 0.75 else 1
 			seams[layer] += 1
 			radii[layer] += r
+		if is_equal_approx(col.r, BREACH.PART_LIP):
+			if is_equal_approx(col.b, 0.375): cane_ends += 1
+			if is_equal_approx(col.b, 0.75):
+				var normal: Vector3 = part.nrm[k]
+				shard_normals[normal.snapped(Vector3.ONE * 0.1)] = true
+				shard_radii.append(r)
+				bevels_ok = bevels_ok and (c - a).cross(b - a).normalized().dot(normal) > 0.999
 		rim = rim or (is_equal_approx(col.r, BREACH.PART_LIP) and is_equal_approx(col.b, 0.75))
 		for direction in [Vector3.ZERO, e.t1, -e.t1, e.t2, -e.t2]:
 			var centre: Vector3 = e.c + direction * e.R * 0.22
@@ -193,6 +204,9 @@ func _glass_mouth_check(s, e: BREACH.Ent, deck_point: Vector3) -> void:
 	check(seams.min() >= e.facets and radii[0] / maxf(seams[0], 1) > radii[1] / maxf(seams[1], 1) + 0.17 and rim,
 		"2125: Glasswright opening has a fractured rim and two lit seam bands stepping inward (%s triangles)" % str(seams))
 	check(clear, "2125: five rays through the Glasswright centre miss all synthetic dressing")
+	check(cane_ends >= 4 and shard_normals.size() >= e.facets * 2 and bevels_ok
+		and shard_radii.max() - shard_radii.min() > 0.085,
+		"4048: cut cane cores and uneven, solid splinters with distinct facet normals")
 	var mi: MeshInstance3D = s.meshes[0]
 	var interior := mi.get_surface_override_material(1) as ShaderMaterial
 	# Headless does not shade pixels. Use the actual deck hit and the live shader's bounds to check the pearl floor.
@@ -213,6 +227,24 @@ func _glass_mouth_check(s, e: BREACH.Ent, deck_point: Vector3) -> void:
 		and code.contains("lit = mix(lit, glass_pearl, glass_reveal);")
 		and code.contains("em += glass_pearl * 0.08 * glass_reveal;"),
 		"2175: centre ray hits a shaded pearl deck (%.3f linear), darker than both visible wall steps" % floor_value)
+	var skin := mi.get_surface_override_material(0) as ShaderMaterial
+	var source := skin.shader.code if skin != null else ""
+	var glass := source.get_slice("vec3 fx_dn = fwidth(NORMAL);", 1).get_slice("} else {", 0)
+	check(skin != null and skin.get_shader_parameter("fx_v2") == 4
+		and glass.contains("if (fx_v2 == 4)")
+		and glass.contains("EMISSION *= clamp(fx_power, 0.0, 1.0) * fx_flick;")
+		and glass.contains("fx_glass_edge") and not glass.contains("fx_soot")
+		and not glass.contains("CLEARCOAT") and not glass.contains("fx_matte"),
+		"4048: the live glass hull keeps its coat and powered emission through the lip")
+	for sample in [[1, "smoke"], [2, "smoke"], [3, "fire"], [4, "fire"], [4, "vent"]]:
+		var emitter := {"kind": sample[1], "st": sample[0], "sec": 1, "id": "glass_test"}
+		var built: bool = s._build_damage_emitter(fx, emitter)
+		var mist := emitter.get("mat") as ShaderMaterial
+		check(built and mist != null and mist.get_shader_parameter("core_power") == 0.0
+			and mist.get_shader_parameter("sheath_prism") > 0.0
+			and mist.get_shader_parameter("density") > 0.0 and mist.get_shader_parameter("density") <= 0.2
+			and mist.shader.code.contains("sheath_light += colour_core * spectrum * film"),
+			"4048: stage %d %s has luminous translucent prism mist with no flame" % sample)
 
 
 func _glass_layer_check() -> void:

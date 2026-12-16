@@ -130,12 +130,18 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 			period = 3.4
 			density = HULK_DENSITY
 	var sheath := LOOK.scorch_for(fac)
+	var prism_power := 0.0
 	match substance:
 		1: # Living tissue vents organic mist and a low bioluminescent pulse, never metal fire.
 			power *= 0.42
 			if form == Form.WING: sheath = glow * 0.17
-		2: # Clean pale vapour, with no soot or thermal core.
+		2: # Power the cold sheath alone. The thermal core carries its own opaque flash.
 			power = 0.0
+			if form != Form.HULK:
+				prism_power = 0.78 if form == Form.WOUND else 0.56
+				sheath = glow * Color(0.58, 0.82, 0.94)
+				width *= 0.56
+				density *= 0.24
 		3: # Ionisation takes the wound colour, never flame.
 			if form == Form.WING: sheath = glow * 0.095
 			else: power = 0.0
@@ -152,6 +158,10 @@ static func build(fx, parent: Node3D, p: Vector3, axis: Vector3, length: float, 
 	m.set_shader_parameter("colour_sheath", Vector3(sheath.r, sheath.g, sheath.b))
 	m.set_shader_parameter("core_clip", CORE_LIFE)
 	m.set_shader_parameter("core_power", power)
+	if prism_power > 0.0:
+		m.set_shader_parameter("sheath_prism", prism_power)
+		m.set_shader_parameter("loop_curl", 0.065)
+		m.set_shader_parameter("loop_tip", 0.48)
 	m.set_shader_parameter("density", density)
 	m.set_shader_parameter("dimensions", Vector2(length * width, length))
 	if form == Form.HULK:

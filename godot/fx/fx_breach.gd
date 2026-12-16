@@ -1514,7 +1514,8 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 			_walls(parts[i], E)
 		if E.kind == K_HOLE and not authored and not E.thin_shear and E.v2 != 4:
 			_throat(parts[i], E, wound_kind)
-		elif E.style == S_PATCH and not flat:
+		elif E.style == S_PATCH and not flat and wound_kind != 2:
+			# Rejoined glass keeps its fine scar on the skin, without a raised weld plate.
 			_patch(parts[i], E, hull)
 	# conduits and spines (they read the hull's triangle mesh only), then every mesh, all here on the worker: the main
 	# thread only swaps them in (r3 showed the 8K barge's rebuild costing a long frame when the meshes were built there)
@@ -3423,16 +3424,43 @@ static func _beam(pt: Part, a: Vector3, b: Vector3, w: float, h: float, up: Vect
 		_tri(pt, a + cs[0], a + cs[k], a + cs[k + 1], -ax, -ax, -ax, -ax, col)
 
 
-# A thin shard: a flat blade from base (width w) to tip.
-static func _shard(pt: Part, base: Vector3, tip: Vector3, side: Vector3, w: float, col: Color) -> void:
-	var a := base + side * w * 0.5
-	var b := base - side * w * 0.5
-	var nm := (tip - base).cross(side).normalized()
-	_tri(pt, a, b, tip, nm, nm, nm, nm, col)
-	_tri(pt, a, b, tip, -nm, -nm, -nm, -nm, col)
+# Give each cleavage plane its own normal, including the two halves of a twisted bevel.
+static func _glass_face(pt: Part, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, col: Color) -> void:
+	var normal := (b - a).cross(c - a).normalized()
+	if normal.dot(outward) < 0.0: normal = -normal
+	_tri(pt, a, b, c, normal, normal, normal, normal, col)
 
 
-# Issue 2125: follow the polygon cut, then step inward through two broken glass walls. No face spans the centre.
+# Diamond-section cane rooted in the wall. A long break tapers to a splinter.
+# A short one ends in an oblique cross-section with a coloured filament inside.
+static func _glass_cane(pt: Part, root: Vector3, tip: Vector3, side: Vector3, up: Vector3,
+		half_width: float, height: float, stub: bool, shade: float) -> void:
+	var offsets := PackedVector3Array([side * half_width, up * height, -side * half_width, -up * height])
+	var axis := tip - root
+	var centre := tip - axis * 0.18
+	var end := PackedVector3Array()
+	const SLOPE := [0.18, -0.09, -0.18, 0.09]
+	for i in 4:
+		end.append(centre + offsets[i] * 0.72 + axis * SLOPE[i] if stub else tip)
+	for i in 4:
+		var j := (i + 1) % 4
+		var a: Vector3 = root + offsets[i]
+		var b: Vector3 = root + offsets[j]
+		var outward: Vector3 = offsets[i] + offsets[j]
+		var col := Color(PART_LIP, shade, 0.75, 1)
+		_glass_face(pt, a, b, end[i], outward, col)
+		if stub:
+			_glass_face(pt, b, end[j], end[i], outward, col)
+			var u := centre.lerp(end[i], 0.36)
+			var v := centre.lerp(end[j], 0.36)
+			var ivory := Color(PART_LIP, shade, 0.5, 1)
+			_glass_face(pt, end[i], end[j], v, axis, ivory)
+			_glass_face(pt, end[i], v, u, axis, ivory)
+			_glass_face(pt, u, v, centre, axis, Color(PART_LIP, shade, 0.375, 1))
+
+
+# Follow the exact cut polygon at the skin. Break each side once between its corners,
+# with staggered shoulders and two thin light-bearing bevels around an open centre.
 static func _glass_mouth(pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 	var ends: Array = []
 	var depth := minf(E.cut * 0.88, E.R * 0.9)
@@ -3441,31 +3469,42 @@ static func _glass_mouth(pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 	var rows: Array[PackedVector3Array] = []
 	for j in E.facets:
 		var a := E.p[5] + seg * j
-		var radial := (E.t1 * cos(a) + E.t2 * sin(a)) * E.R
-		var chip := r.randf_range(-0.055, 0.055)
-		var step_depth := lerpf(start, depth, r.randf_range(0.24, 0.40))
-		rows.append(PackedVector3Array([
-			E.c + radial * (1.0 + chip * 0.4) - E.n * start,
-			E.c + radial * (0.79 + chip) - E.n * step_depth,
-			E.c + radial * (0.70 + chip) - E.n * (step_depth + depth * 0.04),
-			E.c + radial * (0.50 + chip) - E.n * (depth * r.randf_range(0.86, 1.0)),
-			E.c + radial * (0.43 + chip) - E.n * depth,
-		]))
-	for j in E.facets:
+		var corner := E.t1 * cos(a) + E.t2 * sin(a)
+		var next := E.t1 * cos(a + seg) + E.t2 * sin(a + seg)
+		for u in [0.0, r.randf_range(0.32, 0.68)]:
+			var radial := corner.lerp(next, u) * E.R
+			var shoulder := r.randf_range(0.74, 0.94)
+			var throat := r.randf_range(0.41, 0.62)
+			var ledge := lerpf(start, depth, r.randf_range(0.15, 0.48))
+			var floor_d := depth * r.randf_range(0.85, 1.0)
+			rows.append(PackedVector3Array([
+				E.c + radial - E.n * start,
+				E.c + radial * shoulder - E.n * ledge,
+				E.c + radial * (shoulder - 0.035) - E.n * (ledge + depth * 0.025),
+				E.c + radial * throat - E.n * (floor_d - depth * 0.045),
+				E.c + radial * (throat - 0.025) - E.n * floor_d,
+			]))
+	for j in rows.size():
 		var a := rows[j]
-		var b := rows[(j + 1) % E.facets]
+		var b := rows[(j + 1) % rows.size()]
+		var shade := r.randf()
 		for k in 4:
-			var normal := (b[k] - a[k]).cross(a[k + 1] - a[k]).normalized()
-			if normal.dot(E.n) < 0.0: normal = -normal
-			var tone := r.randf_range(0.78, 1.0) if k < 2 else r.randf_range(0.20, 0.46)
 			var seam := GLASS_SEAM if k % 2 == 1 else 0.0
-			_quad(pt, a[k], b[k], b[k + 1], a[k + 1], normal, Color(PART_WALL, tone, seam, 1))
-		# A splinter on an uneven edge breaks up the polygon without blocking the sightline in.
-		var base := a[0].lerp(b[0], r.randf_range(0.22, 0.78))
-		var tip := base.lerp((a[2] + b[2]) * 0.5, r.randf_range(0.58, 1.0))
-		_shard(pt, base, tip, (b[0] - a[0]).normalized(), E.R * r.randf_range(0.09, 0.19), Color(PART_LIP, 0.9, 0.75, 1))
+			var col := Color(PART_WALL, shade, seam, 1)
+			_glass_face(pt, a[k], b[k], b[k + 1], E.n, col)
+			_glass_face(pt, a[k], b[k + 1], a[k + 1], E.n, col)
+		if j % 2 == 1 and r.randf() < 0.55: continue
+		var side := (b[0] - a[0]).normalized()
+		var root := a[0].lerp(b[0], r.randf_range(0.28, 0.72))
+		var inward := (E.c - root).slide(E.n).normalized()
+		var stub := j % 4 == 0
+		var reach := r.randf_range(0.11, 0.23) if stub else r.randf_range(0.20, 0.42)
+		var tip := root + (inward * reach + side * r.randf_range(-0.13, 0.13)) * E.R
+		tip += E.n * start * r.randf_range(-0.55, 0.38 if stub else 0.93)
+		var width := E.R * (r.randf_range(0.06, 0.095) if stub else r.randf_range(0.027, 0.068))
+		_glass_cane(pt, root, tip, side, E.n, width, minf(width * 0.75, start * 0.62), stub, shade)
 		if r.randf() < 0.3:
-			ends.append([tip, (tip - base).normalized()])
+			ends.append([tip, (tip - root).normalized()])
 	return ends
 
 

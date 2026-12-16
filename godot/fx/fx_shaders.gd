@@ -366,6 +366,9 @@ void fragment() {
 		// Tint the soft edges of the baked wisps, including after the stored-light core fades.
 		vec3 spectrum = 0.77 + 0.42 * cos(vec3(0.0, 2.094, 4.189) + 10.0 * edge_x + 5.0 * s - age * 1.4);
 		sheath_light *= mix(vec3(1.0), spectrum, sheath_prism * smoothstep(0.08, 0.38, abs(edge_x)) * 0.65);
+		// Cold coolant carries stored light along the moving density contours of the bake.
+		float film = 4.0 * sheet.a * (1.0 - sheet.a);
+		sheath_light += colour_core * spectrum * film * sheath_prism * 0.32 * fx_gain;
 	}
 	sheath_light *= 0.68 + sheet.g * 0.6;
 	// A hot impact tints the same gas briefly. It cools to wound scorch, without a second flame.
@@ -2971,17 +2974,26 @@ void fragment() {
 		if (dress > 0.7 && dress < 0.8) { em += v2_interior_accent * 0.22 * (0.6 + 0.4 * vC.g); }
 		if (wound_v2 == 3) { em += v2_interior_accent * 0.05 * pow(abs(sin(p.x * 22.0 + n1 * 5.0)), 8.0) * (0.8 + 0.2 * sin(scene_t * 2.3 + seed)); }
 		if (wound_v2 == 4) {
-			// Issue 2125 / R431: the facets are geometry, not dark tiles painted over the floor. Colour lives on seams.
-			bool rim = part > 0.95;
-			bool seam = dress > 0.60 && dress < 0.65; // fx_breach GLASS_SEAM
-			// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
-			base = v2_interior_lift * mix(0.48, 1.30, vC.g);
-			if (rim) { base = v2_rim_metal * mix(0.38, 0.50, n2); }
-			rough = seam ? 0.25 : 0.65;
+			// The two cleaved edges and their cane share a jewel. Light travels down
+			// the narrow bevels while the deeper body absorbs more of the key.
+			bool filament = part > 0.95 && dress > 0.35 && dress < 0.40;
+			bool seam = filament || (dress > 0.60 && dress < 0.65);
+			bool blade = dress > 0.7 && dress < 0.8;
+			bool end_face = part > 0.95 && dress > 0.45 && dress < 0.55;
+			float fres = pow(clamp(1.0 - abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
+			vec3 gem = vC.g < 0.25 ? interior_prism[0] : (vC.g < 0.5 ? interior_prism[1]
+				: (vC.g < 0.75 ? interior_prism[2] : vec3(0.40, 1.04, 1.55)));
+			vec3 prism = mix(gem, section_prism(p, fres, 1.0, interior_prism), fres * 0.55);
+			vec3 pearl = mix(interior_cut[1], v2_rim_metal, end_face ? 0.68 : 0.26);
+			float recess = smoothstep(0.06, 0.84, deep);
+			base = mix(pearl, v2_interior_lift * 0.42, recess) * mix(0.78, 1.0, n2);
+			base *= mix(vec3(1.0), prism, blade ? 0.86 : (seam ? 0.64 : 0.19));
+			if (filament) { base = gem * 0.19; }
+			rough = blade ? 0.09 : (seam ? 0.12 : mix(0.15, 0.22, recess));
 			metal = 0.0;
-			ao = rim ? 0.9 : mix(0.45, 0.9, vC.g);
-			em = base * 0.16;
-			if (seam) { em += mix(v2_interior_accent, vec3(0.63, 0.49, 1.0), vC.g) * 0.25; }
+			ao = mix(0.97, 0.54, recess);
+			em = base * 0.10 + prism * (seam ? 0.24 : (blade ? 0.095 : 0.018));
+			em += prism * fres * (blade || seam ? 0.20 : 0.09);
 			em_hdr = vec3(0.0);
 		}
 		// Issue 2966 r6 (one model): with the faction's plate finish on, the cut thickness, the plate's back, the cavity and
@@ -3038,13 +3050,12 @@ void fragment() {
 			// Neon look r13b still found a small glint on a torn lip, so keep the lip at the same matte floor as the split.
 			rough = max(rough, part > 0.95 ? 0.78 : 0.55);
 		}
-		if (wound_v2 != 3 && style != 14 && !plate_part) {
+		if (wound_v2 != 3 && wound_v2 != 4 && style != 14 && !plate_part) {
 			vec4 finish;
 			int layer_role = part > 0.95 ? 3 : (dress > 0.2 ? 2 : (part > 0.3 ? 1 : 0));
 			float depth = clamp(deep, 0.0, 1.0);
 			vec3 layers = section_colour(p * 0.5, depth, layer_role, interior_roles, interior_cut,
 				interior_light_depth, interior_wall_max, finish);
-			if (wound_v2 == 4) { layers *= section_prism(p * 0.5, depth, finish.y, interior_prism); }
 			base = mix(base, layers, layer_role == 3 ? 0.55 : 0.78);
 			ao *= mix(0.68, 1.0, finish.x);
 			rough = mix(rough, interior_roughness, finish.y * 0.28);
@@ -3062,7 +3073,7 @@ void fragment() {
 	if (part > 0.95) { em += glow * 0.025; base *= 0.6 + n2 * 0.4; }
 	if (part > 0.4 && part < 0.9) { em += glow * 0.07; }
 	}
-	if (style == 14) {
+	if (style == 14 && wound_v2 != 4) {
 		base = wound_kind == 1 ? vec3(0.22, 0.19, 0.10) : (wound_kind == 2 ? vec3(0.48, 0.53, 0.62) : vec3(0.13, 0.15, 0.17));
 		em = glow * 0.015;
 		em_hdr = vec3(0.0);
@@ -3091,7 +3102,7 @@ void fragment() {
 	METALLIC = metal;
 	AO = ao;
 	AO_LIGHT_AFFECT = 1.0;
-	SPECULAR = (chitin ? 0.18 : 0.3) * ao;
+	SPECULAR = (wound_v2 == 4 ? 0.48 : (chitin ? 0.18 : 0.3)) * ao;
 	// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
 	// Rim heat, bus tips and fresh burns (em_hdr) and the soft cavity glow (em) both pass as authored.
 	EMISSION = (max(em, vec3(0.0)) + max(em_hdr, vec3(0.0))) * 0.5 * fx_gain;
@@ -3201,6 +3212,28 @@ float v2rays(vec2 q, float n, float seed, float w) {
 	}
 	return 1.0 - smoothstep(0.4, 1.0, best);
 }
+// One joint and a finer side branch per ray. The split starts on its parent
+// and inherits its direction, so the web stays joined at every zoom.
+float glass_star(vec2 q, float seed, float px) {
+	float gap = 2.0;
+	for (int i = 0; i < 7; i++) {
+		float id = float(i);
+		float a = (id + h21(vec2(id, seed)) * 0.72) * 0.897598;
+		vec2 ray = vec2(cos(a), sin(a));
+		vec2 side = vec2(-ray.y, ray.x);
+		float split = h21(vec2(seed, id + 9.0));
+		vec2 joint = ray * (0.28 + 0.65 * split);
+		float reach = 0.97 + 0.69 * h21(vec2(id + 4.0, seed));
+		float lean = h21(vec2(id, seed + 2.7)) - 0.5;
+		vec2 tip = ray * reach + side * lean * 0.54;
+		vec2 fork = joint + ray * (0.19 + 0.29 * split) - side * sign(lean) * (0.13 + 0.36 * abs(lean));
+		gap = min(gap, segd(q, vec2(0.0), joint));
+		gap = min(gap, segd(q, joint, tip) * 1.35);
+		gap = min(gap, segd(q, joint, fork) * 2.1);
+	}
+	float width = max(0.022, px);
+	return (1.0 - smoothstep(0.0, width, gap)) * (0.022 / width);
+}
 varying vec3 vL;
 varying vec4 vA;
 varying vec4 vB;
@@ -3230,7 +3263,33 @@ void fragment() {
 	float hd = u;
 	float material_edge = -1.0;
 	bool null_fallback = style == 18 && wound_v2 < 0;
-	if (null_fallback) {
+	if (wound_v2 == 4 && style != 16) {
+		float px = min(length(fwidth(q / R)) * 0.50, 0.12);
+		float star = glass_star(q / R, seed, px);
+		vec2 vc = v2cells(q / R * 3.0 + seed);
+		float width = max(0.056, 3.0 * px);
+		float plane = (1.0 - smoothstep(0.0, width, vc.x)) * (0.056 / width);
+		plane *= 1.0 - smoothstep(0.32, 1.21, u);
+		// A long cut also carries a thread along its axis.
+		if (vE.w > 0.0) {
+			vec2 line = vec2(dot(vE.xyz, t1), dot(vE.xyz, t2)) * vE.w;
+			float gap = segd(q, -line, line) / R;
+			star = max(star, 1.0 - smoothstep(0.0, max(px, 0.036), gap));
+		}
+		material_edge = max(star, plane * 0.68);
+		a = material_edge * (style == 14 ? 0.46 : 0.90);
+		vec3 tilt = t1 * (vc.y - 0.5) + t2 * (fract(vc.y * 5.3) - 0.5);
+		vec3 view_tilt = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * tilt);
+		NORMAL = normalize(NORMAL + view_tilt * (0.38 / max(length(view_tilt), 0.01)));
+		float grazing = pow(clamp(1.0 - abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
+		vec3 prism = 0.62 + 0.38 * cos(vec3(0.0, 2.094, 4.189) + vc.y * 6.283 + grazing);
+		if (style == 17) { prism = vec3(1.0, 0.72, 0.32); }
+		if (style == 18) { prism = vec3(0.62, 0.50, 1.0); }
+		alb = mix(v2_rim_metal, prism, 0.18 + 0.32 * grazing);
+		rough = mix(0.20, 0.11, vc.y);
+		em = prism * (0.11 + 0.26 * grazing) + v2_interior_accent * star * 0.12;
+		if (a < 0.003) { discard; }
+	} else if (null_fallback) {
 		// Build F: with V2 off, a single violet trench, without the target's legacy burn or soot halo.
 		vec2 dd = vec2(dot(vE.xyz, t1), dot(vE.xyz, t2));
 		float along = clamp(dot(q, dd), -vE.w, vE.w);
@@ -3419,7 +3478,7 @@ void fragment() {
 	// scorched fern field round ion burns; bright scraped metal round a ram; a pale spalled field round a gauss exit.
 	float H = vH;
 	float hs = 0.0;   // the halo's share of this pixel (soot is matte: no metal, little specular; r13)
-	if (H > 0.05 && !null_fallback) {
+	if (H > 0.05 && !null_fallback && wound_v2 != 4) {
 		float hb = fbm(q / R * (0.55 / max(H * 0.25, 0.5)) + seed * 1.7);
 		float hn = fbm(q / R * (2.2 / max(H * 0.25, 0.5)) + seed * 3.1);
 		float hu = hd / H + (hb - 0.5) * 0.35;
@@ -3591,7 +3650,7 @@ void fragment() {
 			em += sc * edge * le * 0.6 * ha * smoothstep(0.0, 0.25, age) * exp(-age / 420.0);
 		}
 	}
-	if (style == 15) {
+	if (style == 15 && wound_v2 != 4) {
 		vec2 dd = vec2(dot(vE.xyz, t1), dot(vE.xyz, t2));
 		float along = clamp(dot(q, dd), -vE.w, vE.w);
 		float trench = length(q - dd * along) / R;
@@ -3626,20 +3685,6 @@ void fragment() {
 			rough = 0.3;
 			em = v2_interior_accent * crack * 0.05 * (0.8 + 0.2 * sin(scene_t * 2.3 + seed)) * a;
 			hs = 0.0;
-		} else if (wound_v2 == 4) {
-			float cr = v2rays(q / R, 7.0 + floor(h21(vec2(seed, 2.0)) * 3.0), seed, 0.03);
-			vec2 vc = v2cells(q / R * 3.0 + seed);
-			float plane = (1.0 - smoothstep(0.0, 0.05, vc.x)) * (1.0 - smoothstep(0.6, 1.2, u));
-			float gone = step(0.8, vc.y) * (1.0 - smoothstep(0.2, 0.7, u));
-			float m = max(max(cr, plane), gone * 0.8);
-			material_edge = max(cr, plane) * 0.75;
-			alb = mix(v2_rim_metal * 0.55, vec3(0.9, 0.94, 1.0), max(cr, plane));
-			// Show the fracture lines, not a translucent frosted sheet across the recessed pearl.
-			a *= m * m;
-			rough = 0.30;
-			vec3 spec = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + vc.y));
-			em = (v2_interior_accent * (cr * 0.35 + gone * 0.25) + spec * plane * 0.06) * a;
-			hs = 0.0;
 		} else if (wound_v2 == 5) {
 			float st = max(abs(q.x), abs(q.y)) / R;
 			st += (n1 - 0.5) * 0.13;
@@ -3654,7 +3699,7 @@ void fragment() {
 		}
 		if (v2_soot <= 0.01 && wound_v2 != 5) { hs = 0.0; }
 	}
-	if (style == 14) {
+	if (style == 14 && wound_v2 != 4) {
 		float rg = (u - 0.9) / 0.05;
 		float ridge = exp(-(rg * rg));
 		alb = wound_kind == 1 ? vec3(0.24, 0.21, 0.12) : (wound_kind == 2 ? vec3(0.5, 0.55, 0.64) : vec3(0.16, 0.18, 0.2));
@@ -3690,7 +3735,7 @@ void fragment() {
 	ROUGHNESS = rough;
 	// r13: soot and char are matte and barely reflect; the old flat metallic 0.35 let the key light's glancing sheen turn
 	// a dark halo light grey on the PC frigate, so the darkening never showed
-	METALLIC = mix(0.35, 0.0, hs);
+	METALLIC = wound_v2 == 4 ? 0.0 : mix(0.35, 0.0, hs);
 	SPECULAR = mix(0.5, 0.1, hs);
 	if (wound_v2 == 0) {
 		// Issue 2966 r12b + polish: burnt Sunward slag and soot stay dark matte charcoal crust with specular AA.
@@ -3956,9 +4001,8 @@ void fragment() {
 		} else if (wound_v2 == 5) {
 			lit *= mix(1.0, 0.48, depth) * (structural ? 1.21 + sheen * 0.38 : 1.0);
 		} else if (wound_v2 == 4) {
-			// Keep the crystal map's internal gradient even in a live opening.
-			lit = mix(lit, baked, 0.62) * mix(1.0, 0.63, depth);
-			lit += v2_rim_metal * sheen * (role == 3 ? 0.13 : 0.045);
+			// Preserve the mapped colour gradient through the exposed crystal.
+			lit = mix(lit, baked, role == 3 || role == 2 ? 0.85 : 0.60) * mix(1.0, 0.66, depth);
 		}
 	} else if (wound_v2 != 3 && open_f > 0.0) {
 		float depth = bay_depth;
@@ -3991,6 +4035,14 @@ void fragment() {
 			else if (section_role == 4) { lit *= mix(1.12, 0.88, tear_char); }
 		}
 		ao *= section_finish.x;
+	}
+	bool glass_frame = structural && role != 3;
+	if (wound_v2 == 4 && open_f > 0.0) {
+		// Silver at the grazing edge of gilt frames, pearl along the glass struts.
+		vec3 edge = glass_frame ? mix(interior_roles[2], interior_cut[0], sheen) : interior_cut[1];
+		float tint = glass_frame ? 0.43 : (section_role == 2 ? 0.32 : 0.0);
+		lit = mix(lit, edge * trim_sample.r * (1.0 - 0.36 * bay_depth), tint);
+		lit += edge * sheen * trim_sample.r * (role == 3 ? 0.12 : 0.055);
 	}
 	if (bone) {
 		// Calcified sockets occlude the key, while exposed arches catch it.
@@ -4032,6 +4084,12 @@ void fragment() {
 		ROUGHNESS = role == 1 ? 0.88 : 0.78;
 		METALLIC = 0.0;
 		SPECULAR = (role == 1 ? 0.04 : 0.12) * ao;
+	} else if (wound_v2 == 4) {
+		float polish = glass_frame ? 0.26 : (role == 3 || role == 2 ? 0.12 : 0.20);
+		float finish = mix(polish, orm.g, has_orm ? 0.24 : 0.0);
+		ROUGHNESS = mix(base_rough, sqrt(min(1.0, finish * finish + variance)), open_f);
+		METALLIC = mix(base_metal, glass_frame ? 0.56 : 0.0, open_f);
+		SPECULAR = (0.46 + 0.12 * sheen * open_f) * ao;
 	} else if (stock_trim) {
 		if (wound_v2 == 0) {
 			float in_rough = structural ? clamp(orm.g * 0.82, 0.38, 0.72) : max(orm.g, 0.60);
@@ -4041,18 +4099,11 @@ void fragment() {
 			METALLIC = clamp(base_m * (1.0 - 0.50 * tear_char) * (1.0 - 0.22 * wr_eff * v2_wreck_soot), 0.14, 0.88);
 			SPECULAR = mix(section_role == 2 ? 0.52 : 0.38, 0.14, tear_char) * ao;
 		} else {
-			float finish = orm.g;
-			if (wound_v2 == 4) {
-				finish = role == 3 ? max(0.10, orm.g * 0.86) : max(0.22, orm.g);
-				METALLIC = 0.0;
-				SPECULAR = (role == 3 ? 0.58 + 0.20 * sheen : 0.46) * ao;
-			} else {
-				float floor_rough = wound_v2 == 2 ? 0.42 : (wound_v2 == 1 ? 0.32 : 0.26);
-				finish = structural ? max(floor_rough, orm.g * 0.81) : max(floor_rough + 0.16, orm.g);
-				finish = mix(finish, 0.94, tear_char);
-				METALLIC = (structural ? max(orm.b, 0.53) : orm.b) * (1.0 - 0.68 * tear_char);
-				SPECULAR = mix(structural ? 0.54 : 0.32, 0.12, tear_char) * ao;
-			}
+			float floor_rough = wound_v2 == 2 ? 0.42 : (wound_v2 == 1 ? 0.32 : 0.26);
+			float finish = structural ? max(floor_rough, orm.g * 0.81) : max(floor_rough + 0.16, orm.g);
+			finish = mix(finish, 0.94, tear_char);
+			METALLIC = (structural ? max(orm.b, 0.53) : orm.b) * (1.0 - 0.68 * tear_char);
+			SPECULAR = mix(structural ? 0.54 : 0.32, 0.12, tear_char) * ao;
 			ROUGHNESS = sqrt(min(1.0, finish * finish + variance));
 		}
 	} else {
@@ -4072,8 +4123,8 @@ void fragment() {
 			if (section_role == 2) { metal = max(metal, 0.62); }
 			metal *= 1.0 - 0.45 * tear_char;
 		}
-		METALLIC = wound_v2 == 4 ? 0.0 : mix(base_metal, metal, open_f);
-		float spec_base = mix(0.5 - 0.40 * glass_reveal, 0.26, wound_v2 == 1 ? wr : 0.0);
+		METALLIC = mix(base_metal, metal, open_f);
+		float spec_base = mix(0.5, 0.26, wound_v2 == 1 ? wr : 0.0);
 		if (wound_v2 == 0) { spec_base = mix(section_role == 2 ? 0.54 : spec_base, 0.14, tear_char); }
 		SPECULAR = spec_base * ao;
 	}
@@ -4101,6 +4152,10 @@ void fragment() {
 	vec3 em = v2_interior_accent * r.z * pulse * fade * open_f * 0.35 * pw;
 	if (!stock_trim) { em += v2_interior_accent * near * 0.04 * (1.0 - wr); }
 	em += glass_pearl * 0.08 * glass_reveal;
+	if (wound_v2 == 4 && (role == 3 || role == 2)) {
+		vec3 prism = section_prism(p, bay_depth, sheen, interior_prism);
+		em += prism * sheen * open_f * fade * trim_sample.r * 0.085;
+	}
 	// The small physical core can retain light. Do not emit from the whole housing or wall.
 	if (wound_v2 == 4 && role == 2 && wr > 0.0) {
 		vec3 core_tex = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb;

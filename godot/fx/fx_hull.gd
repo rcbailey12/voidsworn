@@ -647,6 +647,7 @@ static func _damage_code(source: String, disable_fog := false, fixed_wreck := fa
 	code = _inject(code, "vertex", "", "\nfx_hull_p = %s;\nfx_hull_n = mat3(fx_hull_frame) * NORMAL;\n" % hull_pos)
 	var soot := """
 float fx_soot = 0.0;
+float fx_glass_edge = 0.0;
 float fx_lip = 0.0;   // issue 3019 run 2: the hull's own skin at a heavy wound's torn edge
 float fx_buckle = 0.0;   // issue 2966 r12: the buckled plating round a hole (fx_breach buckle_at reaches 1.4 R)
 float fx_crack = 0.0;   // issue 3019 run 6: cracks and fragment seams in the broken armour round a heavy wound
@@ -749,10 +750,31 @@ float fx_kept = 0.0;         // run 11: skin kept at a heavy wound's edge where 
 		fx_lip = max(fx_lip, 1.0 - smoothstep(0.0, R * 0.16, max(edge + R * 0.035, 0.0)));
 		fx_lip_wide = max(fx_lip_wide, 1.0 - smoothstep(R * 0.1, R * 0.5, max(edge + R * 0.035, 0.0)));
 	}
-	fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
+	if (fx_v2 == 4) {
+		// Frost ends within a sliver of the actual polygon, including the discard inset.
+		float width = max(0.068 * R, fx_px);
+		float frost = 1.0 - smoothstep(0.0, width, max(edge + R * 0.035, 0.0));
+		fx_glass_edge = max(fx_glass_edge, frost * (0.068 * R / width));
+	} else {
+		fx_soot = max(fx_soot, 1.0 - smoothstep(0.0, R * 0.65, max(edge, 0.0)));
+	}
 }
 """
 	var inside := """
+vec3 fx_dn = fwidth(NORMAL);
+if (fx_v2 == 4) {
+	// Leave the pane's own coat and stored light intact. Only the cleaved lip catches a pearl highlight.
+	EMISSION *= clamp(fx_power, 0.0, 1.0) * fx_flick;
+	if (fx_glass_edge > 0.0) {
+		float fx_graze = 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0);
+		vec3 fx_jewel = section_prism(fx_hull_p, fx_graze, fx_graze, interior_prism);
+		float fx_polish = sqrt(0.0324 + min(dot(fx_dn, fx_dn), 0.048));
+		ALBEDO = mix(ALBEDO, interior_cut[1], fx_glass_edge * 0.48);
+		ROUGHNESS = mix(ROUGHNESS, fx_polish, fx_glass_edge);
+		SPECULAR = mix(SPECULAR, max(SPECULAR, 0.48), fx_glass_edge);
+		EMISSION += fx_jewel * fx_glass_edge * (0.045 + 0.13 * fx_graze * fx_graze);
+	}
+} else {
 float fx_surface_tone = 1.0 - fx_soot * 0.94 * clamp(fx_v2_soot, 0.0, 1.0);
 // Issue 3019 run 2: the torn lip of a heavy wound is the ship's own skin, its grain and finish kept, darker and wet
 // where it broke. No patch is laid over it.
@@ -766,7 +788,6 @@ ROUGHNESS = mix(ROUGHNESS, max(ROUGHNESS, 0.7), fx_lip);
 // near-black buckled faces mirrored the sky and caught the key as white scanline glints. Burnt, buckled plate is dull:
 // soot and buckle push it toward rough, less metallic iron, and geometric specular antialiasing (roughness rises where
 // the normal turns within a pixel) covers the buckled ring. Plating away from a wound is unchanged (both terms 0).
-vec3 fx_dn = fwidth(NORMAL);
 if (fx_v2 == 0) {
 	// Issue 2966 polish: Sunward torn tear lips char dark matte soot while the bent armor hinge keeps controlled
 	// forged-iron metallic sheen (still widened by geometric specular AA so curved edges never sparkle white).
@@ -820,9 +841,9 @@ if (!fx_back_face && (fx_crack > 0.0 || dot(fx_tilt, fx_tilt) > 0.0)) {
 if (fx_weather > 0.0 && fx_v2 != 1) { fx_surface_tone *= 1.0 - fx_weather * (0.25 + 0.65 * burnt_hash(fx_hull_p * 1.7)); }
 ALBEDO *= fx_surface_tone;
 EMISSION *= (1.0 - fx_soot) * clamp(fx_power, 0.0, 1.0) * fx_flick;
-if (fx_v2 == 4 || fx_v2 == 5) {
-	// Colour stays on the cut lip. A broad sheen makes a pearl opening read flat and obsidian read lilac.
-	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
+if (fx_v2 == 5) {
+	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * 0.12;
+}
 }
 if (fx_scorch_count > 0) {
 	// issue 484: soot black at the wound, heat-stained bronze further out, embers that cool with the torn faces

@@ -2158,15 +2158,23 @@ func _sunward_polish_2966() -> void:
 	root.remove_child(wk_world)
 	wk_world.free()
 
-	var other_expected := {"hegemony": 176, "corsair": 192, "ithar": 128, "deathless": 176, "chorus": 156}
+	# Issue 4048: the same 112 glass rim triangles now carry four cut canes
+	# (20 triangles each) and six solid splinters (4 each) for this seed.
+	var other_expected := {"hegemony": 176, "corsair": 192, "ithar": 112 + 4 * 20 + 6 * 4, "deathless": 176, "chorus": 156}
 	for fac: String in other_expected:
 		var oh := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, fac)
 		var o_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
 			"mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false, "authored": true}],
 			"ents": [oh], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
 		var o_stats := _rim_edge_incidence(o_out, 0.00001)
+		if fac == "ithar":
+			var rim := 0
+			var part: BREACH.Part = o_out["parts"][0]
+			for k in range(0, part.col.size(), 3):
+				if part.col[k].r == BREACH.PART_LIP and is_zero_approx(part.col[k].b): rim += 1
+			_check(rim == 112, "Glasswright dressing preserves the original 112 rim triangles (got %d)" % rim)
 		_check(oh.v2 != 0 and int(o_stats["lip_tris"]) == int(other_expected[fac]),
-			"non-Sunward faction %s keeps untouched breach rim geometry (v2=%d lip_tris=%d expected=%d)" % [
+			"non-Sunward faction %s keeps its expected breach rim geometry (v2=%d lip_tris=%d expected=%d)" % [
 				fac, oh.v2, int(o_stats["lip_tris"]), int(other_expected[fac])])
 	root.remove_child(sroot)
 	sroot.free()
