@@ -64,6 +64,11 @@ func _init() -> void:
 		for k in ["hulls", "hi", "rocks", "ships"]:
 			if not manifest.has(k):
 				manifest[k] = {}
+	elif start_manifest_ok and prune_hi:
+		# Even a forced rebuild keeps old hi rows until their A4 replacements succeed so superseded gen/hi scenes are pruned.
+		var old_hi = old.get("hi", {})
+		if old_hi is Dictionary:
+			manifest["hi"] = old_hi
 	if ships_only:
 		_build_a4_ships()
 		# A sliced install uses next_ship as its resume cursor. It cannot certify a full build.
@@ -185,6 +190,8 @@ func _tex(path: String, normal := false, srgb := true) -> Texture2D:
 static func _canonical(img: Image) -> void:
 	if img.is_compressed():
 		img.decompress()
+	if img.has_mipmaps():
+		img.clear_mipmaps()
 	if img.get_format() != Image.FORMAT_RGBA8 and img.get_format() != Image.FORMAT_RGB8:
 		img.convert(Image.FORMAT_RGBA8 if img.detect_alpha() != Image.ALPHA_NONE else Image.FORMAT_RGB8)
 
@@ -503,21 +510,27 @@ func _prune_stale_parts() -> void:
 func _prune_superseded_hi() -> void:
 	if not prune_hi or not (manifest.get("hi") is Dictionary) or manifest["hi"].is_empty() or _prune_blocked("superseded hi"):
 		return
-	var hi_root := gen_root.path_join("hi") + "/"
+	var hi_root := gen_root.path_join("hi").simplify_path() + "/"
 	var changed := false
-	for code in manifest["hi"].keys():
+	for code_var in manifest["hi"].keys():
+		var code := str(code_var)
+		if code.is_empty() or code != code.get_file():
+			continue
 		var e = manifest["ships"].get(code)
 		if not (e is Dictionary) or int(e.get("v", 0)) != GEN_VERSION or not FileAccess.file_exists(str(e.get("res", ""))) \
 				or str(e.get("src", "")) != source_stamp(ships_base, code):
 			continue
 		var row = manifest["hi"][code]
 		var p := str(row.get("res", "")) if row is Dictionary else ""
-		if p.begins_with(hi_root) and FileAccess.file_exists(p) and DirAccess.remove_absolute(ProjectSettings.globalize_path(p)) != OK:
-			print("[assets] kept %s (it could not be removed)" % p)
+		var clean_p := p.simplify_path()
+		if not clean_p.begins_with(hi_root):
+			continue
+		if FileAccess.file_exists(clean_p) and DirAccess.remove_absolute(ProjectSettings.globalize_path(clean_p)) != OK:
+			print("[assets] kept %s (it could not be removed)" % clean_p)
 			continue
 		manifest["hi"].erase(code)
 		changed = true
-		print("[assets] removed superseded max-detail scene %s (the A4 ship %s is current)" % [p, code])
+		print("[assets] removed superseded max-detail scene %s (the A4 ship %s is current)" % [clean_p, code])
 	if changed:
 		_save_manifest()
 
@@ -624,8 +637,8 @@ func _glb_to_scene(path: String, out: String, name: String, used: Variant = null
 	var compressed := {}
 	var mine: Variant = {} if used is Dictionary else null
 	for m in st.get_materials():
-		if m is BaseMaterial3D:
-			_compress_material(m as BaseMaterial3D, compressed, mine)
+		if m is BaseMaterial3D and not _compress_material(m as BaseMaterial3D, compressed, mine):
+			return false
 	for mesh in st.get_meshes():
 		# Generate before glTF turns the shared ImporterMeshes into runtime ArrayMeshes.
 		mesh.get_mesh().generate_lods(60.0, 25.0, [])
@@ -685,8 +698,8 @@ class ShipSourceImages extends GLTFDocumentExtension:
 
 
 # used_tex: null compresses inline (the gen/hi scenes, VS_SHARED_SHIP_TEX=0); a Dictionary takes each map from the gen/tex
-# pool and records the pool file names in it.
-func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Variant = null) -> void:
+# pool and records the pool file names in it. Returns false if a pool texture could not be written or reloaded.
+func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Variant = null) -> bool:
 	var pool := gen_root.path_join("tex") + "/"
 	for prop in ["albedo_texture", "normal_texture", "orm_texture", "roughness_texture", "metallic_texture", "emission_texture", "ao_texture"]:
 		var t = bm.get(prop)
@@ -701,21 +714,27 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Va
 				var img: Image = (t as Texture2D).get_image()
 				if img == null or img.is_empty():
 					continue
-				compressed[key] = _pooled(img, normal) if used_tex is Dictionary else _compress(img, normal)
+				var built := _pooled(img, normal) if used_tex is Dictionary else _compress(img, normal)
+				if built == null:
+					return false
+				compressed[key] = built
 			var done: Texture2D = compressed[key]
-			if used_tex is Dictionary and done.resource_path.begins_with(pool):
+			if used_tex is Dictionary:
+				if not done.resource_path.begins_with(pool):
+					return false
 				used_tex[done.resource_path.get_file()] = true
 			bm.set(prop, done)
+	return true
 
 
 # Issue 4043: one pool file per distinct encoder input. A hit skips the mipmaps and the BC7 or BC5 encode; a miss runs the
 # same _compress(), saves through a temporary file and loads the result back, so its resource_path makes PackedScene
-# write an ExtResource. If the pool cannot be written, the map stays inline (same pixels, no sharing).
+# write an ExtResource. Fails closed (returns null) if the pool file cannot be written or reloaded.
 func _pooled(img: Image, normal: bool) -> Texture2D:
 	_canonical(img)
 	var hc := HashingContext.new()
 	hc.start(HashingContext.HASH_SHA256)
-	hc.update(("%d|%d|%d|%d|%d|" % [img.get_width(), img.get_height(), img.get_format(), int(img.has_mipmaps()), int(normal)]).to_utf8_buffer())
+	hc.update(("%d|%d|%d|%d|" % [img.get_width(), img.get_height(), img.get_format(), int(normal)]).to_utf8_buffer())
 	hc.update(img.get_data())
 	var key_file := "%s_%s.res" % [hc.finish().hex_encode().left(20), "n" if normal else "c"]
 	var dir := gen_root.path_join("tex")
@@ -723,7 +742,9 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 	if FileAccess.file_exists(tex_path) and (not force or tex_fresh.has(key_file)):
 		var hit = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE)
 		if hit is Texture2D:
-			return hit
+			var hit_img := (hit as Texture2D).get_image()
+			if hit_img != null and not hit_img.is_empty():
+				return hit
 	var tex := _compress(img, normal)
 	var tmp := dir.path_join("tmp_%d_%s" % [OS.get_process_id(), key_file])
 	var saved := ResourceSaver.save(tex, tmp, ResourceSaver.FLAG_COMPRESS) == OK
@@ -731,11 +752,16 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 		if FileAccess.file_exists(tex_path):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(tex_path))
 		saved = DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(tex_path)) == OK
-	var shared = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE) if saved else null
+	var shared = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REPLACE) if saved else null
 	if not (shared is Texture2D):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
-		push_warning("pool texture not written, kept inline: " + tex_path)
-		return tex
+		if FileAccess.file_exists(tmp):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		push_warning("pool texture not written: " + tex_path)
+		return null
+	var shared_img := (shared as Texture2D).get_image()
+	if shared_img == null or shared_img.is_empty():
+		push_warning("pool texture reload empty: " + tex_path)
+		return null
 	tex_fresh[key_file] = true
 	return shared
 

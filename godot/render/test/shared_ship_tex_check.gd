@@ -32,12 +32,14 @@ func check(ok: bool, what: String) -> void:
 		fails += 1
 
 
-func builder(gen: String, env := {}) -> String:
+func builder(gen: String, env := {}, extra_args: Array = []) -> String:
 	for k in env:
 		OS.set_environment(k, env[k])
+	var args := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
+		"res://render/build_assets.gd", "--", "--ships-only", "--ships", run.path_join("ships"), "--gen", gen]
+	args.append_array(extra_args)
 	var out := []
-	var code := OS.execute(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
-		"res://render/build_assets.gd", "--", "--ships-only", "--ships", run.path_join("ships"), "--gen", gen], out, true)
+	var code := OS.execute(OS.get_executable_path(), args, out, true)
 	for k in env:
 		OS.unset_environment(k)
 	var log := "\n".join(out)
@@ -233,5 +235,16 @@ func _run() -> void:
 	CHECK.WING.ship_cache_dir = pooled.path_join("ships")
 	var r: Dictionary = CHECK.check(pooled.path_join("manifest.json"), srcs, pooled)
 	check(r["fails"].is_empty(), "export_ship_check passes the pooled cache: %s %s" % [r["fails"], r["notes"]])
+
+	# 5. a --force rebuild still prunes a superseded gen/hi scene while keeping an un-superseded one
+	blank_scene(pooled.path_join("hi/%s.scn" % A))
+	m["hi"][A] = {"v": 3, "res": pooled.path_join("hi/%s.scn" % A)}
+	f = FileAccess.open(pooled.path_join("manifest.json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(m))
+	f.close()
+	builder(pooled, {}, ["--force"])
+	m = manifest(pooled)
+	check(not m.get("hi", {}).has(A) and not FileAccess.file_exists(pooled.path_join("hi/%s.scn" % A)), "a --force rebuild still prunes a superseded gen/hi scene and row")
+	check(m.get("hi", {}).has(H) and FileAccess.file_exists(pooled.path_join("hi/%s.scn" % H)), "a --force rebuild keeps a gen/hi row with no A4 ship")
 	print("SHARED SHIP TEX %s (%s)" % ["PASS" if fails == 0 else "FAIL: %d" % fails, ProjectSettings.globalize_path(run)])
 	quit(0 if fails == 0 else 1)
