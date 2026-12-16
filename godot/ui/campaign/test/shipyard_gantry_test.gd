@@ -259,6 +259,7 @@ func _check_press(button: Button, cue: String) -> void:
 
 
 func _check_partial_repair(ship: Dictionary) -> void:
+	C.RUN["map"]["cond"] = null   # Standard repair pricing regardless of rolled sector condition.
 	ship["hp"] = C.derive(ship)["maxHp"] - 20.0
 	C.RUN["credits"] = 9
 	C.shipyardScreen(stop)

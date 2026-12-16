@@ -1464,7 +1464,11 @@ func _rebalance_sector_types(cols: Array) -> void:
 					if swapped: break
 				if swapped: break
 			if not swapped:
-				stop["type"] = "event" if t == "battle" else "battle"
+				var replacement := "event" if t == "battle" else "battle"
+				# A three-way opening needs all three legal types.
+				if ci == 1 and _col_type_count(col, replacement) >= max_c:
+					replacement = "shipyard"
+				stop["type"] = replacement
 	var c5: Array = cols[5]
 	var max_c5 := mini(cols[4].size(), ceili(float(c5.size()) * 0.5))
 	for stop in c5:
@@ -1611,6 +1615,10 @@ func _planar_gap_next_cut(plan: Array, n: int, prev_cut: int, route_rng: JSM.Ran
 			best_cuts.append(int(j_cut))
 	return int(best_cuts[int(floor(route_rng.rnd() * best_cuts.size()))])
 func _planar_gap_routes(from_col: Array, to_col: Array, route_rng: JSM.RandomStream, style: String, prev_cut: int) -> Array:
+	# A two-row width change needs the outer lanes to move two row indices.
+	# Pair adjacent lanes on the wide side, keeping each half together.
+	if from_col.size() == 2 and to_col.size() == 4: return [[0, 1], [2, 3]]
+	if from_col.size() == 4 and to_col.size() == 2: return [[0], [0], [1], [1]]
 	var plans: Array = []
 	_planar_gap_collect(0, 0, from_col, to_col, [], plans)
 	if plans.is_empty(): return []
@@ -1627,17 +1635,26 @@ func _planar_gap_routes(from_col: Array, to_col: Array, route_rng: JSM.RandomStr
 		acc += float(weights[idx])
 		if roll < acc: return plans[idx]
 	return plans[plans.size() - 1]
+# The single-stop pinch is a fight before the Shipyard column.
+const SECTOR_WIDTHS := [
+	[1, 2, 1, 3, 4, 4, 1],
+	[1, 2, 4, 2, 4, 3, 1],
+	[1, 2, 4, 3, 2, 3, 1],
+	[1, 2, 2, 4, 3, 4, 1],
+	[1, 2, 3, 4, 3, 2, 1],
+	[1, 3, 4, 4, 3, 4, 1],
+	[1, 2, 3, 3, 4, 4, 1],
+	[1, 2, 3, 4, 4, 3, 1],
+]
 func genSector(s: int) -> Dictionary:
 	var fac = RUN["foes"][s - 1] if RUN != null and RUN.get("foes") is Array and s - 1 < RUN["foes"].size() and jt(RUN["foes"][s - 1]) else pick(SECTOR_POOL[s - 1])
+	# Pick widths and routes on the same local stream without advancing campaign.rng.
+	var route_rng := JSM.RandomStream.new()
+	route_rng.rnd_seed((rng.rng_u32() ^ JSM.imul(s + 1, 0x9E3779B9) ^ 0x85EBCA6B) & 0xFFFFFFFF)
+	var widths: Array = SECTOR_WIDTHS[int(route_rng.rnd() * SECTOR_WIDTHS.size())]
 	var cols = []; var COLS = 7
 	for c in range(COLS):
-		# Issues 3615 & 3634: expanding planar funnel [1, 2, 3, 3..4, 3..4, 4, 1] supports zero-crossing varied branching lanes.
-		var n: int
-		if c == 0 or c == COLS - 1: n = 1
-		elif c == 1: n = 2
-		elif c == 2: n = 3
-		elif c == COLS - 2: n = 4
-		else: n = int(ri(3, 4))
+		var n: int = widths[c]
 		var col = []
 		for i in range(n):
 			var type
@@ -1683,10 +1700,6 @@ func genSector(s: int) -> Dictionary:
 		if cand.size() > 0:
 			var nf = pick(cand); nf["type"] = "field"
 	_rebalance_sector_types(cols)
-	# Issue 3634: derive a deterministic map-local PRNG stream from campaign.rng so route variation stays seeded and reproducible
-	# without perturbing encounter, reward, region, or Nemesis draws later in genSector.
-	var route_rng := JSM.RandomStream.new()
-	route_rng.rnd_seed((rng.rng_u32() ^ JSM.imul(s + 1, 0x9E3779B9) ^ 0x85EBCA6B) & 0xFFFFFFFF)
 	var style_roll := route_rng.rnd()
 	var route_style := "split" if style_roll < 0.38 else ("branch" if style_roll < 0.72 else "merge")
 	var prev_cut := -1
@@ -1694,7 +1707,7 @@ func genSector(s: int) -> Dictionary:
 	for c in range(COLS - 1):
 		var from_col: Array = cols[c]
 		var to_col: Array = cols[c + 1]
-		if to_col.size() == 1 or (from_col.size() == 1 and to_col.size() > 2):
+		if to_col.size() == 1 or from_col.size() == 1:
 			for a in from_col:
 				for b in to_col: edges.append([a["id"], b["id"]])
 			prev_cut = -1

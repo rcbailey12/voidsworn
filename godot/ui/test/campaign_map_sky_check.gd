@@ -220,6 +220,7 @@ func _make_campaign(sector: int) -> RefCounted:
 	c.rng.rnd_seed(3114 + sector * 17)
 	c.newRun("vex", "voidsworn")
 	c.RUN["sector"] = sector
+	c.RUN["map"]["biome"] = {"rock": "stone", "planet": sector}   # Pin distinct sector biomes independent of map width rolls.
 	c.mapScreen()
 	return c
 

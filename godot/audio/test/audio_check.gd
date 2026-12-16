@@ -1123,7 +1123,13 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 	else:
 		_ok(false, "1448 a shipyard stop exists on the first map")
 	C.mapScreen(); await _frames(2)
-	C.act("enterNode", "0-0"); C.act("battle", "win"); await _frames(4)
+	C.RUN["cpCap"] = C.fleetCP() + 10.0   # Keep CP room for a captured prize after the shipyard buy above.
+	C.act("enterNode", "0-0"); C.stub_resolve("win")
+	if not C.B["units"].any(func(u): return C.jt(u.get("captured")) and u["side"] == "player" and not C.jt(u.get("dead"))):
+		for u in C.B["units"]:
+			if u["side"] == "enemy" and not C.jt(u.get("boss")) and not C.jt(u.get("isSq")):
+				u["captured"] = true; u["side"] = "player"; u["dead"] = false; u["hp"] = maxf(1.0, float(u.get("maxHp", 10.0)) * 0.5); break
+	C.ACT_c3continue(); await _frames(4)
 	var prize_ok := C.modal_d != null and str(C.modal_d["kind"]) == "prize"
 	screens["reward"] = [_pressables(ui).size(), _unwired(ui)]
 	var takes: Array = _pressables(ui).filter(func(n): return str(n.get_meta("kit_sound", "")) == "reward" and not bool(n.get("disabled")))
