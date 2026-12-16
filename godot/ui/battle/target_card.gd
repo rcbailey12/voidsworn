@@ -698,7 +698,7 @@ func _layout_meters(pad: float, y: float, inner_w: float, hp: float, mx: float, 
 		meters.append(m)
 		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "", "arg": null, "tip": tip})
 		y += row_h
-	return y + px(6)
+	return y + px(10)
 
 
 func _meter_tip(key: String, now: float, top: float) -> String:
@@ -796,7 +796,8 @@ func _layout_pinned_card() -> void:
 	var is_enemy := str(pinned_data.get("side", "enemy")) == "enemy"
 	var called: Dictionary = pinned_data.get("called", {})
 	var secs_arr: Array = pinned_data.get("sections", [])
-	var order := ["prow", "mid", "eng"] if is_enemy else ["eng", "mid", "prow"]
+	# Issue 4030 R2: orient every hull silhouette consistently bow-left (PROW | MID | ENG) to match floating plates and deck.
+	var order := ["prow", "mid", "eng"]
 	var called_map := {}
 	for co in called.get("secs", []):
 		called_map[str(co.get("id", ""))] = co
@@ -807,7 +808,7 @@ func _layout_pinned_card() -> void:
 
 	var code := str(pinned_data.get("code", ""))
 	# Issue 3999: the Glacier bar left the well for the SH meter, so the silhouette takes the well's full height.
-	var dlay := _compute_doll_layout(_well_rect, code, is_enemy, false)
+	var dlay := _compute_doll_layout(_well_rect, code, true, false)
 	var doll: Dictionary = dlay["doll"]
 	var img_r: Rect2 = dlay["img_r"]
 	var hull_r: Rect2 = dlay["hull_r"]
@@ -873,12 +874,58 @@ func _layout_pinned_card() -> void:
 		var tip := _section_tip(zk, sinfo, called, ok)
 		hits.append({"r": zr, "act": "called" if clickable else "", "arg": zk, "tip": tip})
 
-	y = _well_rect.end.y + px(10)
-	# The called shot's cost shows on the section's hover tip, and here only once a section is picked.
+	# Issue 4030 R2: parse section damage once, stripping <SEC> BROKEN repeats (the cracked hatched silhouette already
+	# shows broken sections) and folding an active called section's HP into the single called-shot line.
+	var dmg_sum := str(pinned_data.get("damage_summary", ""))
+	var sec_dmg := {}
+	var extra_dmg := PackedStringArray()
+	if dmg_sum != "":
+		for raw_part in dmg_sum.split("\u00b7"):
+			var part := raw_part.strip_edges()
+			if part == "":
+				continue
+			var up := part.to_upper()
+			if up.contains("BROKEN") or up.contains("LOST"):
+				continue
+			var sk := ""
+			if up.begins_with("PROW"):
+				sk = "prow"
+			elif up.begins_with("MID"):
+				sk = "mid"
+			elif up.begins_with("ENG"):
+				sk = "eng"
+			if sk != "":
+				sec_dmg[sk] = part
+				if sk != picked_sec:
+					extra_dmg.append(part)
+			else:
+				extra_dmg.append(part)
+	for zk in ["prow", "mid", "eng"]:
+		if not sec_dmg.has(zk):
+			var si: Dictionary = sec_by_key.get(zk, {})
+			if not bool(si.get("lost", false)) and si.has("hp") and si.has("max"):
+				sec_dmg[zk] = "%s %d/%d" % [zk.to_upper(), roundi(float(si.get("hp", 0))), roundi(float(si.get("max", 0)))]
+
+	y = _well_rect.end.y + px(12)
+	# Active called shot: show the targeted section health once with compact modifiers beside it (no "called:" prefix).
 	if picked_sec != "" and not called.is_empty():
-		_add_item(pad, y, "%s called: -%d%% aim, +%d%% crit" % [picked_sec.to_upper(), int(called.get("aim", 0)), int(called.get("crit", 0))],
-			f_num, 17.0, EMBER, "called_mod")
-		y += ceilf(_text_h(f_num, 17.0)) + px(6)
+		var called_head := str(sec_dmg.get(picked_sec, picked_sec.to_upper()))
+		var called_mod := "-%d%% aim \u00b7 +%d%% crit" % [int(called.get("aim", 0)), int(called.get("crit", 0))]
+		var lh := ceilf(_text_h(f_num, 17.0))
+		var cw := _add_item(pad, y, called_head, f_num, 17.0, EMBER, "called_sec")
+		var mw := _width(called_mod, f_num, 17.0)
+		var row_start_y := y
+		if cw + px(14) + mw <= inner_w:
+			_add_item(pad + cw + px(14), y, called_mod, f_num, 17.0, TEXT2, "called_mod")
+			y += lh + px(10)
+		else:
+			y += lh + px(4)
+			_add_item(pad, y, _trim(called_mod, f_num, 17.0, inner_w), f_num, 17.0, TEXT2, "called_mod")
+			y += lh + px(10)
+		var ctip := "Called shot on %s: -%d%% aim, +%d%% crit." % [called_head, int(called.get("aim", 0)), int(called.get("crit", 0))]
+		if dmg_sum != "":
+			ctip += "\nSection damage: " + dmg_sum
+		hits.append({"r": Rect2(pad, row_start_y, inner_w, y - row_start_y - px(4)), "act": "", "arg": null, "tip": ctip})
 
 	# --- Issue 3999: the SH and HULL meters. Now, with the volley's forecast when guns bear: hatched loss, the pin, the
 	# post-volley figure and its word (forecast_for: certain words only when every bearing gun is sure to hit).
@@ -886,13 +933,12 @@ func _layout_pinned_card() -> void:
 	forecast = forecast_for(pinned_data) if is_enemy and bearing > 0 else {}
 	y = _layout_meters(pad, y, inner_w, hp, mx, sh_max)
 
-	# --- Latest Section Damage Strip (when any section has taken damage or broken)
-	var dmg_sum := str(pinned_data.get("damage_summary", ""))
-	if dmg_sum != "":
-		# Issue 3999 (R177, from Arm B): the "Damage:" label moved to the line's tip; the red figures name it.
-		_add_item(pad, y, _trim(dmg_sum, f_num, 17.0, inner_w), f_num, 17.0, DMG, "damage")
+	# --- Remaining damaged non-broken sections (never repeating broken sections or the active called section).
+	if not extra_dmg.is_empty():
+		var clean_dmg := " \u00b7 ".join(extra_dmg)
+		_add_item(pad, y, _trim(clean_dmg, f_num, 17.0, inner_w), f_num, 17.0, DMG, "damage")
 		hits.append({"r": Rect2(pad, y, inner_w, ceilf(_text_h(f_num, 17.0))), "act": "", "arg": null, "tip": "Damage: " + dmg_sum})
-		y += ceilf(_text_h(f_num, 17.0)) + px(6)
+		y += ceilf(_text_h(f_num, 17.0)) + px(8)
 
 	var burn_line := str(pinned_data.get("burn_line", ""))
 	if burn_line != "":
@@ -949,7 +995,7 @@ func _layout_pinned_card() -> void:
 		hits.append({"r": Rect2(pad, y, inner_w, row_h), "act": "", "arg": null, "tip": "\n".join(idle)})
 		y += row_h
 	if not wodds.is_empty():
-		y += px(6)
+		y += px(10)
 
 	# --- Bottom Strip: Expected volley damage (when guns bear) OR LOS warning badge (when blocked)
 	var los_blocked := bool(pinned_data.get("los_blocked", false))
@@ -1033,9 +1079,9 @@ func _draw_pinned_card() -> void:
 		var ic_r := Rect2((face_c - Vector2(ic, ic) * 0.5).round(), Vector2(ic, ic))
 		pinned_card.draw_texture_rect(close_tex, ic_r, false, EMBER if close_hovered else TEXT)
 
-	# Middle row well + top-down paper-doll + right stat chips.
+	# Middle row well + top-down paper-doll (always bow-left to match plates and deck).
 	pinned_card.draw_style_box(H5.well_box(), _well_rect)
-	_draw_paper_doll(_well_rect, is_enemy)
+	_draw_paper_doll(_well_rect, true)
 
 	# Issue 3999: the SH and HULL meters. Track, fill to now, then the forecast's hatched loss and its pin.
 	for m: Dictionary in meters:

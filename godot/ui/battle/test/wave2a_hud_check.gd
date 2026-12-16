@@ -73,6 +73,7 @@ func _run() -> void:
 	await _frames(2)
 	await _check_card(h)
 	await _check_deck(h)
+	await _check_r2_clarity(h)
 	await _check_world_layer(h)
 	await _check_overlap_scales(h)
 	UiScale.set_player(1.0)
@@ -927,3 +928,93 @@ func _check_focused_edges(b) -> void:
 		edge.free()
 	# seven one-hex sectors (360 cells each, the ship's hex left out) and five two-hex ones (359: both its hexes left out)
 	check(cells_seen == 7 * 360 + 5 * 359, "focus: %d cell centres checked against the rules" % cells_seen)
+
+
+func _check_r2_clarity(h: HUD) -> void:
+	# Issue 4030 R2: Battle Target Card clarity, unified bow-left orientation, Enemy Turn cleanup, and HUD reset_size gating.
+	var pd := {
+		"id": "e_r2", "name": "Ashfall Raider", "cls": "Cruiser", "side": "enemy", "code": "C13s_23",
+		"hp": 26, "maxHp": 48, "shp": 8, "shMax": 14, "bearing": 1, "exp_shields": 4, "exp_hull": 9,
+		"damage_summary": "MID 12/22 \u00b7 ENG BROKEN",
+		"sections": [
+			{"fraction": 1.0, "lost": false, "cell": "PROW", "loss": ""},
+			{"fraction": 0.55, "lost": false, "cell": "MID", "loss": ""},
+			{"fraction": 0.0, "lost": true, "cell": "ENG LOST", "loss": "Engines broken."},
+		],
+		"can_call": true,
+		"called": {"sec": "mid", "aim": 10, "crit": 15, "secs": [
+			{"id": "prow", "name": "Prow", "ok": true},
+			{"id": "mid", "name": "Midship", "ok": true},
+			{"id": "eng", "name": "Engines", "ok": false},
+		]},
+		"weapon_odds": [{"i": 0, "name": "Heavy Lance", "arc": "F", "hit": 78, "dmg": 13, "sh_take": 4, "hl_take": 9, "ready_fire": true, "best": true}],
+		"returns": {"gun": "Scatter", "hit": 62, "dmg": 8, "guns": 1},
+	}
+	h.pin_target(pd, Vector2(960, 420))
+	await _frames(2)
+	var tc: TargetCard = h.target_card
+	var words := " ".join(tc.items.map(func(it): return str(it.t)))
+	check(not words.contains("BROKEN") and not words.contains("called:"),
+		"R2 card: strips <SEC> BROKEN repeats and noisy 'called:' prefix (%s)" % words)
+	var called_secs: Array = tc.items.filter(func(it): return str(it.role) == "called_sec")
+	var called_mods: Array = tc.items.filter(func(it): return str(it.role) == "called_mod")
+	var dmg_items: Array = tc.items.filter(func(it): return str(it.role) == "damage")
+	check(called_secs.size() == 1 and str(called_secs[0].t) == "MID 12/22"
+		and called_mods.size() == 1 and str(called_mods[0].t) == "-10% aim \u00b7 +15% crit"
+		and dmg_items.is_empty(),
+		"R2 card: called section health appears once with compact modifiers and zero duplicate damage line")
+	var full_tip_kept := tc.hits.any(func(hit): return str(hit.tip).contains("ENG BROKEN"))
+	check(full_tip_kept, "R2 card: full section damage stays in hover tooltip (RULEBOOK 9.3)")
+
+	# Bow-left orientation: player pinned card AND player bottom-left ledger card both draw PROW < MID < ENG.
+	var p_card := pd.duplicate(true)
+	p_card["side"] = "player"
+	p_card["called"] = {}
+	h.pin_target(p_card, Vector2(960, 420))
+	await _frames(2)
+	var ps := {}
+	for it in tc.items:
+		if str(it.role) == "section":
+			ps[str(it.t)] = float(it.x)
+	check(ps.has("PROW") and ps.has("MID") and ps.has("ENG") and ps["PROW"] < ps["MID"] and ps["MID"] < ps["ENG"],
+		"R2 bow: pinned player target card orients bow left (PROW | MID | ENG)")
+	h.unpin_target()
+
+	h.set_panel({
+		"id": "p0", "name": "Unyielding Oath", "cls": "Cruiser", "code": "C13s_23",
+		"hp": 40, "maxHp": 48, "shp": 10, "shMax": 14, "ap": 2, "apMax": 2,
+		"sections": pd["sections"], "weapons": [], "orders": [],
+	})
+	for collapsed in [false, true]:
+		h.ledger.deck_collapsed = collapsed
+		h.ledger.mark()
+		h.ledger.ensure_layout()
+		var ls := {}
+		for it in h.ledger.items:
+			if str(it.role) == "section":
+				ls[str(it.t)] = float(it.x)
+		check(ls.has("PROW") and ls.has("MID") and ls.has("ENG") and ls["PROW"] < ls["MID"] and ls["MID"] < ls["ENG"],
+			"R2 bow: player ship card (%s) orients bow left (PROW | MID | ENG)" % ("H8-5" if collapsed else "H8-1"))
+	h.ledger.deck_collapsed = false
+
+	# Enemy turn: dead "Orders paused" box removed; acting enemy card stays.
+	h.set_phase("enemy", "Enemy turn", 0.5, {"id": "e0", "name": "Iron Warden", "cls": "Cruiser", "weapons": PackedStringArray(["Heavy Lance"])})
+	h.ledger.ensure_layout()
+	var paused: Array = h.ledger.items.filter(func(it): return str(it.role).begins_with("enemy_paused"))
+	check(paused.is_empty() and not h.ledger.weapons_r.has_area() and h.ledger.orders_r.has_area(),
+		"R2 enemy turn: dead paused-orders box is removed while acting enemy card remains")
+	h.set_phase("player", "", -1.0, {})
+
+	# HUD perf: gated reset_size() keys settle on first visible layout and remain steady across frames.
+	h.set_legend("Sector", "Debris field", [["Asteroids", "#8899aa", "Cover"]])
+	h.set_chip("Enemy moving")
+	h.banner("ROUND 2")
+	h.toast("Reinforcements inbound")
+	await _frames(1)
+	h._layout()
+	check(not h._legend_size_dirty and h._aichip_size_key != "" and h._banner_size_key != "" and h._toast_size_key != "",
+		"R2 perf: HUD overlay reset_size() caches settle after first layout")
+	h.set_chip("")
+	h.toast("")
+	h.set_legend("", "", [])
+	h._layout()

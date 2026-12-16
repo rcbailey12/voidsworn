@@ -86,27 +86,16 @@ func _words_in(parent: Control, t: String, size_px := 18, col := TXT2, face: Fon
 func _heading_in(parent: Control, t: String, size_px := 30, wrap := true, record_ink := true) -> Label:
 	return _words_in(parent, t.to_upper(), size_px, TXT, GS.sheet_name(), wrap, record_ink)
 
-# A link that has a key is the kit's key hint: the keycap pill teaches the key, the words say what it opens ("S  Core
-# sync"). A link with no key stays plain words. The words are what the readability check measures.
+# Issue 4030 R2: quiet text links declutter secondary hotkey pills while keeping keyboard shortcuts on hover and in handle_key.
 func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink := true) -> Button:
 	var parts := t.strip_edges().rsplit(" ", true, 1)
+	var words := t
+	var shortcut := ""
 	if parts.size() == 2 and parts[1] in LINK_KEYS:
-		var words := parts[0].strip_edges()
-		var hint := T3.key_hint(parts[1], words, k, cb, "link")
-		hint.tooltip_text = tip
-		hint.size_flags_horizontal = SIZE_SHRINK_BEGIN
-		hint.set_meta("link_text", words)
-		var w := hint.get_node("Hint/Words") as Label
-		w.add_theme_font_size_override("font_size", _font_px(18))   # before the tree, so _fit_hint measures this size
-		w.add_theme_color_override("font_color", TXT2)
-		hint.custom_minimum_size.y = px(28)   # the 26 px keycap plus a hairline each side: a link row, not a control row
-		_fit_hint(hint)
-		parent.add_child(hint)
-		if record_ink:
-			ink.append({"node": w, "size": 18, "color": TXT2, "text": words})
-		return hint
+		words = parts[0].strip_edges()
+		shortcut = parts[1]
 	var b := Button.new()
-	b.text = t
+	b.text = words
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	GS.plain_button(b, k, 18, GS.sheet_body())
 	b.add_theme_font_size_override("font_size", _font_px(18))
@@ -115,9 +104,15 @@ func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink :=
 	for state in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
 		b.add_theme_color_override(state, TXT)
 	b.add_theme_stylebox_override("focus", UiF2.focus_box(k))
-	b.tooltip_text = tip
+	var full_tip := tip
+	if shortcut != "":
+		full_tip = (full_tip + "\n" if full_tip != "" else "") + "Shortcut: " + shortcut
+	b.tooltip_text = full_tip
+	b.set_meta("link_text", words)
+	if shortcut != "":
+		b.set_meta("link_key", shortcut)
 	b.size_flags_horizontal = SIZE_SHRINK_BEGIN
-	b.custom_minimum_size.y = px(30)
+	b.custom_minimum_size.y = px(24)
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	if record_ink:
@@ -262,9 +257,10 @@ func _build() -> void:
 	var side_pad := 72.0 if width >= 1560.0 else (48.0 if width >= 1220.0 else 32.0)
 	outer_margin.add_theme_constant_override("margin_left", px(side_pad))
 	outer_margin.add_theme_constant_override("margin_right", px(side_pad))
-	# Neon on PR 3931: the whole page, flagship slot and exits included, fits one 1080 screen (debrief_ledger_test checks it)
-	outer_margin.add_theme_constant_override("margin_top", px(10))
-	outer_margin.add_theme_constant_override("margin_bottom", px(10))
+	# Issue 4030 R2: generous breathing room and subtle engraved dividers between major sections,
+	# still fitting one 1920x1080 screen cleanly at 1.0 scale.
+	outer_margin.add_theme_constant_override("margin_top", px(12))
+	outer_margin.add_theme_constant_override("margin_bottom", px(12))
 	sheet_scroll.add_child(outer_margin)
 	sheet_content = outer_margin
 
@@ -272,11 +268,11 @@ func _build() -> void:
 	var page_w := width - 2.0 * side_pad
 	_right_w = (page_w - (48.0 if width >= 1560.0 else 32.0)) / 2.2 if two_col else page_w
 	_mid_w = (page_w - 48.0) * 0.9 / 3.1 if two_col else page_w
-	var page := _vbox(6.0 if two_col else 16.0)
+	var page := _vbox(10.0 if two_col else 18.0)
 	outer_margin.add_child(page)
 
 	# 1. Header: first-loss notice, headline, outcome, and run ending.
-	var header := _vbox(3.0)
+	var header := _vbox(4.0)
 	page.add_child(header)
 	var first := _first_loss()
 	if first != "":
@@ -300,27 +296,30 @@ func _build() -> void:
 	# 2. Middle band: What it bought + Admiral on the left, Priority training + Heirs on the right.
 	var middle: BoxContainer = _hbox(48.0 if width >= 1560.0 else 32.0) if two_col else _vbox(18.0)
 	page.add_child(middle)
-	var left_col := _vbox(8.0)
+	var left_col := _vbox(10.0)
 	left_col.name = "LeftCol"
-	var right_col := _vbox(8.0)
+	var right_col := _vbox(10.0)
 	right_col.name = "RightCol"
 	if two_col: left_col.size_flags_stretch_ratio = 1.2   # the longer column (receipt, admiral, new this run) gets the width
 	middle.add_child(left_col)
 	middle.add_child(right_col)
 	_build_renown(left_col)
+	left_col.add_child(T3.tick_divider(k, T3.UTILITY))
 	_build_admiral(left_col)
 	_build_distinctions(left_col)
 	_build_heirs(right_col)
 
+	page.add_child(T3.tick_divider(k, T3.UTILITY))
+
 	# 3. Recap figures + Run timeline.
-	var recap := _vbox(4.0)
+	var recap := _vbox(8.0)
 	page.add_child(recap)
 	var figures := _figures()
 	var fig_grid := GridContainer.new()
 	fig_grid.size_flags_horizontal = SIZE_EXPAND_FILL
 	fig_grid.columns = figures.size() if width >= 1120.0 else 3
-	fig_grid.add_theme_constant_override("h_separation", px(18))
-	fig_grid.add_theme_constant_override("v_separation", px(8))
+	fig_grid.add_theme_constant_override("h_separation", px(24))
+	fig_grid.add_theme_constant_override("v_separation", px(10))
 	recap.add_child(fig_grid)
 	for i in figures.size():
 		var cell := _vbox(0.0)
@@ -329,6 +328,8 @@ func _build() -> void:
 		if i == 3: hover(caption, _fallen_text())
 		fig_grid.add_child(cell)
 	_build_timeline(recap)
+
+	page.add_child(T3.tick_divider(k, T3.UTILITY))
 
 	# 4. Fleet record + Next run + Exits.
 	_build_fleet(page, two_col)
@@ -734,7 +735,9 @@ func _build_distinctions(parent: VBoxContainer) -> void:
 	for row in receipt.shadow:
 		if float(row.xp) > 0: _perks(badges, row, float(row.xp))
 	if badges.is_empty(): return
-	var awards := _vbox(2)
+	if not _compact:
+		parent.add_child(T3.tick_divider(k, T3.UTILITY))
+	var awards := _vbox(4.0)
 	parent.add_child(awards)
 	_heading_in(awards, "New this run", 28)
 	for badge: Array in badges:
@@ -844,7 +847,7 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	_words_in(parent, text, 18, TXT)
 
 func _build_renown(parent: VBoxContainer) -> void:
-	var block := _vbox(3.0)
+	var block := _vbox(4.0)
 	parent.add_child(block)
 	_heading_in(block, "What it bought", 30)
 	var cy: Dictionary = R["carry"]; var balance := float(C.META.get("renown", receipt["balance"]))
@@ -907,7 +910,7 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	hover(portrait, "View admiral line A.\n+" + C.numstr(R["carry"]["mxGain"]) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
-	var info := _vbox(2.0)
+	var info := _vbox(4.0)
 	row.add_child(info)
 	_heading_in(info, str(C.ADMIRALS[id]["n"]), 30)
 	_mastery_progress(info, line)
@@ -1067,7 +1070,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	for ship in R["fleet"]:
 		if ship.get("uid") == R.get("flagUid"): flagship = ship; break
 	if flagship.is_empty() and not ui._end_last_flagship.is_empty() and is_same(ui._end_live_run, R): flagship = ui._end_last_flagship
-	var block := _vbox(4.0)
+	var block := _vbox(6.0)
 	parent.add_child(block)
 	_words_in(block, "THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), 17, TXT3)
 	var bottom: BoxContainer = _hbox(24.0) if two_col else _vbox(14.0)

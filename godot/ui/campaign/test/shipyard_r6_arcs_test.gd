@@ -317,10 +317,11 @@ func _verify_ship(yard: Yard, ship: Dictionary, spec: Dictionary) -> void:
 	if bool(spec.get("expect_two_hex", false)):
 		check(bool(geom.get("nominal_two_hex", false)), "%s marks diagram as nominal range for two-hex hull" % tpl)
 
-	# Verify stat tiles match derived/tables values (specifically ARMOR 30% on cathedral, never 20%)
+	# Verify stat tiles match derived/tables values (ARMOR, TURNS, COMMAND in top strip; SPEED once on compare bench)
 	var tiles := _stat_tiles(yard)
 	check(tiles.get("ARMOR", "") == C.pct(derived["armor"]), "%s ARMOR tile equals rules (%s)" % [tpl, tiles.get("ARMOR", "")])
-	check(tiles.get("SPEED", "") == C.numstr(derived["speed"]), "%s SPEED tile equals rules (%s)" % [tpl, tiles.get("SPEED", "")])
+	check(not tiles.has("SPEED") and yard._tracks.has("speed") and yard._tracks["speed"]["now"].text == C.numstr(derived["speed"]),
+		"%s SPEED lives once on compare bench and equals rules (%s)" % [tpl, yard._tracks["speed"]["now"].text if yard._tracks.has("speed") else "missing"])
 	check(tiles.get("TURNS", "") == C.numstr(derived["turns"]), "%s TURNS tile equals rules (%s)" % [tpl, tiles.get("TURNS", "")])
 	check(tiles.get("COMMAND", "") == C.numstr(hull_tbl["cp"]), "%s COMMAND tile equals rules (%s)" % [tpl, tiles.get("COMMAND", "")])
 	if spec.has("expect_armor"):

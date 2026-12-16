@@ -99,6 +99,10 @@ var _toast_t := 0.0
 var legend: PanelContainer
 var legend_open := false
 var _legend := {}                   # {title, desc, rows: [[name, colour, effect]]}
+var _legend_size_dirty := true      # Issue 4030 R2: gate per-frame reset_size() calls on HUD overlays
+var _aichip_size_key := ""
+var _banner_size_key := ""
+var _toast_size_key := ""
 
 var ledger                          # the H8 split-corner deck and fleet rail (ledger.gd): what the player sees
 var target_card: TargetCard         # the H6-B hover readout and pinned target card (target_card.gd)
@@ -221,6 +225,10 @@ func _build_all() -> void:
 	_build_banner()
 	_build_chip()
 	_build_legend()
+	_legend_size_dirty = true
+	_aichip_size_key = ""
+	_banner_size_key = ""
+	_toast_size_key = ""
 	_build_tip()
 	if comms == null:
 		comms = CommsBanner.new()
@@ -1348,6 +1356,7 @@ func _swatch(col: String) -> Control:
 
 
 func _draw_legend() -> void:
+	_legend_size_dirty = true
 	for c in legend.get_children():
 		legend.remove_child(c)
 		c.queue_free()
@@ -2029,12 +2038,19 @@ func _layout() -> void:
 	var right := vs.x - s(Ledger.MARGIN)
 	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	if legend != null and legend.visible:
-		legend.reset_size()
+		if _legend_size_dirty:
+			legend.reset_size()
+			_legend_size_dirty = false
 		legend.position = Vector2(right - legend.size.x, below).round()
 		below = legend.position.y + legend.size.y + s(10)
 	if aichip.visible:
-		aichip.reset_size()
+		var ai_key := "%s|%.3f" % [aichip.text, k]
+		if ai_key != _aichip_size_key:
+			aichip.reset_size()
+			_aichip_size_key = ai_key
 		aichip.position = Vector2(clampf((col.x + col.y) * 0.5 - aichip.size.x * 0.5, col.x, maxf(col.x, col.y - aichip.size.x)), s(40)).round()
+	else:
+		_aichip_size_key = ""
 	# the onboarding tip card: right side of the clear part, under the corner's words
 	if tipcard != null and is_instance_valid(tipcard):
 		tipcard.position = Vector2(right - tipcard.size.x, below + s(6)).round()
@@ -2046,19 +2062,27 @@ func _layout() -> void:
 	# the big banner: centred in the clear part
 	var banner_up := banner_lbl.visible and banner_lbl.modulate.a > 0.0 and banner_lbl.text != ""
 	if banner_up:
-		banner_lbl.reset_size()
+		var b_key := "%s|%d|%.3f" % [banner_lbl.text, banner_lbl.get_theme_font_size("font_size"), k]
+		if b_key != _banner_size_key:
+			banner_lbl.reset_size()
+			_banner_size_key = b_key
 		var w := banner_lbl.size.x
 		banner_lbl.position = Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(72)).round()
+	else:
+		_banner_size_key = ""
 	if toast_lbl.visible and toast_lbl.modulate.a > 0.0:
 		# issue 1559 item 17: no wider than the band between the two corner clusters (a long reinforcement list wraps
 		# instead of running off the edge or over the corner words)
 		var room := clampf(col.y - col.x - s(40), float(s(200)), float(s(720)))
-		var natural := font_semi.get_string_size(toast_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, s(19)).x + s(4)
-		var w := minf(natural, room)
-		toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if natural > room else TextServer.AUTOWRAP_OFF
-		toast_lbl.custom_minimum_size.x = w if natural > room else 0.0
-		toast_lbl.reset_size()
-		w = toast_lbl.size.x
+		var t_key := "%s|%d|%.3f" % [toast_lbl.text, roundi(room), k]
+		if t_key != _toast_size_key:
+			var natural := font_semi.get_string_size(toast_lbl.text, HORIZONTAL_ALIGNMENT_LEFT, -1, s(19)).x + s(4)
+			var tw := minf(natural, room)
+			toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if natural > room else TextServer.AUTOWRAP_OFF
+			toast_lbl.custom_minimum_size.x = tw if natural > room else 0.0
+			toast_lbl.reset_size()
+			_toast_size_key = t_key
+		var w := toast_lbl.size.x
 		var p := Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(96))
 		# Reserve the banner's full height, including its halo. Lay out after the fade updates so the first frame fits.
 		if banner_up:
@@ -2066,6 +2090,8 @@ func _layout() -> void:
 		if tipcard != null and is_instance_valid(tipcard) and tipcard.visible and Rect2(p, toast_lbl.size).intersects(tipcard.get_global_rect()):
 			p.x = maxf(col.x, tipcard.get_global_rect().position.x - w - s(16))
 		toast_lbl.position = p.round()
+	else:
+		_toast_size_key = ""
 	# the menu and the end card: centred in the clear part
 	for m in [menu, endcard]:
 		if m != null and is_instance_valid(m):

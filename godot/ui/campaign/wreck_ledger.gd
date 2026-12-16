@@ -33,7 +33,7 @@ const CP_CELLS := 10       # the command point gauge shows ten cells; each is a 
 func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	ui = owner_ui; C = owner_ui.C; wrecks = wreck_list; acts = modal_acts
 	name = "WreckLedger"
-	add_theme_constant_override("separation", ui.px(6))
+	add_theme_constant_override("separation", ui.px(10))
 	var head := ui.hbox(8) as HBoxContainer
 	footer.set_meta("modal_actions", true)
 	footer.add_theme_constant_override("separation", ui.px(12))
@@ -41,14 +41,15 @@ func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
 	head.add_child(ui.spacer())
 	head.add_child(ui.lbl("%d wreck%s" % [wrecks.size(), "" if wrecks.size() == 1 else "s"], 17, ui.BONE2, null, false))
 	add_child(head)
-	var list := ui.vbox(2) as VBoxContainer
+	var list := ui.vbox(4) as VBoxContainer
 	list.name = "WreckList"
 	add_child(list)
 	for i in range(wrecks.size()):
 		var row := _row(i)
 		rows.append(row)
 		list.add_child(row)
-	detail = ui.vbox(6)
+	add_child(T3.tick_divider(ui.k, T3.UTILITY))
+	detail = ui.vbox(8)
 	detail.name = "WreckDetail"
 	add_child(detail)
 	select(0)

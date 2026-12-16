@@ -97,9 +97,9 @@ func _run() -> void:
 		"right half names the actor, class and weapons in the Council faces")
 	var guns := _text("enemy_paused_gun")
 	var orders := _text("enemy_paused_order")
-	_check(not guns.is_empty() and not orders.is_empty() and guns[0].col == Ledger.TEXT3 and orders[0].col == Ledger.TEXT3
+	_check(guns.is_empty() and orders.is_empty() and not hud.ledger.weapons_r.has_area()
 		and not hud.ledger.hits.any(func(hit): return hit.act in ["arm", "brace", "confirm", "end", "next", "pick"]),
-		"player guns and orders are grey and cannot act")
+		"enemy turn hides dead paused-orders box and player controls cannot act")
 	hud.set_enemy_fire(enemy_id, str(enemy.weapons[0].name))
 	var shot := _text("enemy_actor_firing")
 	_check(not shot.is_empty() and shot[0].t == "Last fired: " + str(enemy.weapons[0].name), "the acting ship's latest weapon is shown")

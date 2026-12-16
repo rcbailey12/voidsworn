@@ -950,8 +950,8 @@ func _called_states(h, tag: String) -> void:
 	measure(h, tag + " called shot")
 	var tc = h.target_card
 	var words := " ".join(tc.items.map(func(it): return str(it.t)))
-	# Issue 4030: the cost shows once a section is picked (here ENG); before that it is the section's hover tip.
-	check("82%" in words and "ENG called: -10% aim, +15% crit" in words,
+	# Issue 4030 R2: the called section shows cleanly without "called:" prefix, with compact aim/crit sub-label.
+	check("82%" in words and "-10% aim \u00b7 +15% crit" in words and "called:" not in words,
 		"%s: called odds and the picked section's cost are readable without a hover on the H6-B card" % tag)
 	var picks: Array = []
 	var on_action := func(act: String, arg: Variant) -> void:
@@ -969,7 +969,7 @@ func _called_states(h, tag: String) -> void:
 		var scale: float = tc.k
 		tc.set_scale_k(1.3)
 		var scaled_words := " ".join(tc.items.map(func(it): return str(it.t)))
-		check("ENG called: -10% aim, +15% crit" in scaled_words,
+		check("-10% aim \u00b7 +15% crit" in scaled_words and "called:" not in scaled_words,
 			"%s: Larger keeps both parts of the aim cost visible" % tag)
 		tc.set_scale_k(scale)
 	h.unpin_target()

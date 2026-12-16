@@ -112,8 +112,18 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	check(d != null and is_equal_approx(float(d.get_meta("draw_k", 1.0)), 1.5), tag + " issue 4030: the diagram's marks draw 1.5x inside the same box")
 	check(d != null and d.beat == 1.0 and not d.is_processing(), tag + " Reduce Motion: the diagram is its still pose")
 	var name_l: Label = page.find_child("FactionName", true, false)
+	var who_row: Control = page.find_child("FactionWho", true, false)
+	var banner: Control = page.find_child("BattleRuleBanner", true, false)
+	var adm_col: Control = page.find_child("AdmiralColumn", true, false)
+	var dossier_align: Control = page.find_child("AdmiralDossier", true, false)
 	check(well != null and name_l != null and well.get_global_rect().position.x >= name_l.get_global_rect().end.x - 1.0
-		and no_overlap(page.find_child("FactionWho", true, false), tag + " name row"), tag + " the diagram sits beside the name, clear of it")
+		and no_overlap(who_row, tag + " name row") and no_overlap(banner, tag + " battle rule banner"),
+		tag + " the diagram sits in the Battle Rule banner clear of the name")
+	check(who_row != null and adm_col != null and banner != null and dossier_align != null
+		and absf(who_row.get_global_rect().position.x - adm_col.get_global_rect().position.x) <= 1.5
+		and absf(banner.get_global_rect().position.x - dossier_align.get_global_rect().position.x) <= 1.5
+		and absf(banner.get_global_rect().end.x - dossier_align.get_global_rect().end.x) <= 1.5,
+		tag + " R2 grid: FactionWho and BattleRuleBanner align cleanly to the Admiral roster and dossier columns")
 	# R177: the blurb
 	var parts: Array = ui._blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
 	var bl: Label = page.find_child("FactionBlurb", true, false)
@@ -448,8 +458,20 @@ func run() -> void:
 	admiral_diff_sizes()
 	# locked tiles name their unlock cost (a profile that owns only the free admirals)
 	await build_campaign(false)
+	# Issue 4030 R2 (First-10-Min Run-1 clarity): fresh save with zero mastery XP / zero unlocks hides Mastery, Shadow, Lineage.
+	var fresh_dossier: Control = ui.page_box.find_child("AdmiralDossier", true, false)
+	var fresh_mastery: Control = fresh_dossier.find_child("Mastery", true, false) if fresh_dossier != null else null
+	var fresh_labels: Array = ui.page_box.find_children("*", "Label", true, false).filter(func(l): return (l as Control).is_visible_in_tree()).map(func(l): return str((l as Label).text))
+	var fresh_btns: Array = ui.page_box.find_children("*", "Button", true, false).filter(func(b): return (b as Control).is_visible_in_tree()).map(func(b): return str((b as Button).text))
+	check(fresh_mastery == null
+		and not fresh_labels.any(func(t): return t.contains("MASTERY") or t.contains("Shadow:"))
+		and not fresh_btns.any(func(t): return t == "Lineage"),
+		"R2 Run-1 clarity: fresh save hides Mastery 0/8, Shadow bench jargon, and Lineage buttons")
 	C.META["renown"] = 12
 	ui._dirty = true; await frames()
+	var exp_dossier: Control = ui.page_box.find_child("AdmiralDossier", true, false)
+	check(exp_dossier != null and exp_dossier.find_child("Mastery", true, false) != null,
+		"R2 Run-1 clarity: saves with progress show full Mastery and Lineage again")
 	var locked_ok := true
 	for f in C.RUN_FACTIONS:
 		C.act("pickFaction", str(f)); await frames(3)
