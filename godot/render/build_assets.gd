@@ -745,23 +745,26 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Va
 	return true
 
 
-# Issue 4043: one pool file per distinct encoder input. A hit skips the mipmaps and the BC7 or BC5 encode; a miss runs the
-# same _compress(), saves through a temporary file and loads the result back, so its resource_path makes PackedScene
-# write an ExtResource. Fails closed (returns null) if the pool file cannot be written or reloaded.
+# Issue 4043: one immutable pool file per distinct (GEN_VERSION, shape, format, normal, pixel) encoder input.
+# A valid existing pool file is NEVER removed or moved (even on --force), so surviving .scn files can never lose a working
+# texture if a run fails or stops mid-way. A miss or unreadable/corrupt file encodes via _compress(), validates the temp
+# file before touching the destination, swaps via backup-and-restore, and fails closed (returns null) on any error.
 func _pooled(img: Image, normal: bool) -> Texture2D:
 	_canonical(img)
 	var hc := HashingContext.new()
 	hc.start(HashingContext.HASH_SHA256)
-	hc.update(("%d|%d|%d|%d|" % [img.get_width(), img.get_height(), img.get_format(), int(normal)]).to_utf8_buffer())
+	hc.update(("%d|%d|%d|%d|%d|" % [GEN_VERSION, img.get_width(), img.get_height(), img.get_format(), int(normal)]).to_utf8_buffer())
 	hc.update(img.get_data())
 	var key_file := "%s_%s.res" % [hc.finish().hex_encode().left(20), "n" if normal else "c"]
 	var dir := gen_root.path_join("tex")
 	var tex_path := dir.path_join(key_file)
-	if FileAccess.file_exists(tex_path) and (not force or tex_fresh.has(key_file)):
-		var hit = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REUSE)
+	if FileAccess.file_exists(tex_path):
+		var mode := ResourceLoader.CACHE_MODE_REPLACE if (force and not tex_fresh.has(key_file)) else ResourceLoader.CACHE_MODE_REUSE
+		var hit = ResourceLoader.load(tex_path, "Texture2D", mode)
 		if hit is Texture2D:
 			var hit_img := (hit as Texture2D).get_image()
 			if hit_img != null and not hit_img.is_empty():
+				tex_fresh[key_file] = true
 				return hit
 	var tex := _compress(img, normal)
 	var tmp := dir.path_join("tmp_%d_%s" % [OS.get_process_id(), key_file])
@@ -782,23 +785,29 @@ static func _do_rename(rename_fn: Callable, src: String, dst: String) -> int:
 	return int(rename_fn.call(src, dst)) if rename_fn.is_valid() else DirAccess.rename_absolute(src, dst)
 
 
-# Validates tmp before touching tex_path, skips moving identical files on --force, and restores a backup if replacement fails.
-static func _replace_pool_file(tmp_path: String, tex_path: String, rename_fn: Callable = Callable()) -> Texture2D:
+static func _do_load_tex(load_fn: Callable, path: String, mode: ResourceLoader.CacheMode) -> Variant:
+	return load_fn.call(path, mode) if load_fn.is_valid() else ResourceLoader.load(path, "Texture2D", mode)
+
+
+static func _restore_pool_backup(rename_fn: Callable, bak_path: String, bak_abs: String, dst_abs: String) -> bool:
+	if not FileAccess.file_exists(bak_path):
+		return false
+	if _do_rename(rename_fn, bak_abs, dst_abs) != OK:
+		push_warning("pool texture backup restore failed: " + bak_path)
+		return false
+	return true
+
+
+# Validates tmp before touching tex_path; only invoked when tex_path is missing or corrupt. Restores backup and warns on failure.
+static func _replace_pool_file(tmp_path: String, tex_path: String, rename_fn: Callable = Callable(), load_fn: Callable = Callable()) -> Texture2D:
 	var tmp_abs := ProjectSettings.globalize_path(tmp_path)
 	var dst_abs := ProjectSettings.globalize_path(tex_path)
-	var check = ResourceLoader.load(tmp_path, "Texture2D", ResourceLoader.CACHE_MODE_IGNORE)
+	var check = _do_load_tex(load_fn, tmp_path, ResourceLoader.CACHE_MODE_IGNORE)
 	var check_img: Image = (check as Texture2D).get_image() if check is Texture2D else null
 	if check_img == null or check_img.is_empty():
 		if FileAccess.file_exists(tmp_path):
 			DirAccess.remove_absolute(tmp_abs)
 		return null
-	if FileAccess.file_exists(tex_path) and FileAccess.get_file_as_bytes(tex_path) == FileAccess.get_file_as_bytes(tmp_path):
-		var same = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REPLACE)
-		var same_img: Image = (same as Texture2D).get_image() if same is Texture2D else null
-		if same_img != null and not same_img.is_empty():
-			if FileAccess.file_exists(tmp_path):
-				DirAccess.remove_absolute(tmp_abs)
-			return same
 	var bak_path := tex_path.get_base_dir().path_join("bak_%d_%s" % [OS.get_process_id(), tex_path.get_file()])
 	var bak_abs := ProjectSettings.globalize_path(bak_path)
 	var has_bak := false
@@ -811,18 +820,18 @@ static func _replace_pool_file(tmp_path: String, tex_path: String, rename_fn: Ca
 			return null
 		has_bak = true
 	if _do_rename(rename_fn, tmp_abs, dst_abs) != OK:
-		if has_bak and FileAccess.file_exists(bak_path):
-			_do_rename(rename_fn, bak_abs, dst_abs)
+		if has_bak:
+			_restore_pool_backup(rename_fn, bak_path, bak_abs, dst_abs)
 		if FileAccess.file_exists(tmp_path):
 			DirAccess.remove_absolute(tmp_abs)
 		return null
-	var shared = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REPLACE)
+	var shared = _do_load_tex(load_fn, tex_path, ResourceLoader.CACHE_MODE_REPLACE)
 	var shared_img: Image = (shared as Texture2D).get_image() if shared is Texture2D else null
 	if shared_img == null or shared_img.is_empty():
 		if FileAccess.file_exists(tex_path):
 			DirAccess.remove_absolute(dst_abs)
-		if has_bak and FileAccess.file_exists(bak_path):
-			_do_rename(rename_fn, bak_abs, dst_abs)
+		if has_bak:
+			_restore_pool_backup(rename_fn, bak_path, bak_abs, dst_abs)
 		return null
 	if has_bak and FileAccess.file_exists(bak_path):
 		DirAccess.remove_absolute(bak_abs)

@@ -272,9 +272,15 @@ func _run() -> void:
 		and str(m.get("sky", "")) == pooled.path_join("sky.res") and int(m.get("sky_v", 0)) == 4,
 		"--ships-only --force preserves non-ship manifest metadata including sky_v")
 
-	# 6. failed pool replacement preserves the previous texture so surviving scenes still load cleanly
+	# 6. immutable working pool on --force + failed replacement recovery (failed rename, failed reload, failed restore)
 	var target_tex := pooled.path_join("tex").path_join(shared[0])
 	var orig_bytes := FileAccess.get_file_as_bytes(target_tex)
+	var orig_mtime := FileAccess.get_modified_time(target_tex)
+	OS.delay_msec(1100)
+	builder(pooled, {}, ["--force"])
+	check(FileAccess.file_exists(target_tex) and FileAccess.get_modified_time(target_tex) == orig_mtime
+		and FileAccess.get_file_as_bytes(target_tex) == orig_bytes,
+		"--force leaves valid immutable content-addressed pool textures untouched on disk (zero gap)")
 	var alt_img := pattern(7)
 	alt_img.generate_mipmaps()
 	var alt_tex := ImageTexture.create_from_image(alt_img)
@@ -291,6 +297,32 @@ func _run() -> void:
 		"failed tmp->dst rename restores the original working pool texture byte for byte")
 	check(not FileAccess.file_exists(fail_tmp) and Array(pool_files(pooled)).all(func(x): return not str(x).begins_with("bak_") and not str(x).begins_with("tmp_")),
 		"failed replacement leaves no leftover tmp or bak files")
+	var reload_tmp := pooled.path_join("tex/tmp_reload_" + shared[0])
+	check(ResourceSaver.save(alt_tex, reload_tmp, ResourceSaver.FLAG_COMPRESS) == OK, "wrote tmp texture for failed-reload test")
+	var fail_reload := func(path: String, mode: ResourceLoader.CacheMode) -> Variant:
+		if path == target_tex and mode == ResourceLoader.CACHE_MODE_REPLACE:
+			return null
+		return ResourceLoader.load(path, "Texture2D", mode)
+	var rep_reload := BUILDER._replace_pool_file(reload_tmp, target_tex, Callable(), fail_reload)
+	check(rep_reload == null and FileAccess.file_exists(target_tex) and FileAccess.get_file_as_bytes(target_tex) == orig_bytes,
+		"failed post-rename reload removes bad file and restores original pool texture byte for byte")
+	# Also verify failed backup restore path on a throwaway file returns null cleanly and never touches live pool entries.
+	var scratch_dst := pooled.path_join("tex/zz_restore_fail.res")
+	var scratch_tmp := pooled.path_join("tex/tmp_restore_fail.res")
+	ResourceSaver.save(alt_tex, scratch_dst, ResourceSaver.FLAG_COMPRESS)
+	ResourceSaver.save(alt_tex, scratch_tmp, ResourceSaver.FLAG_COMPRESS)
+	var sdst_abs := ProjectSettings.globalize_path(scratch_dst)
+	var stmp_abs := ProjectSettings.globalize_path(scratch_tmp)
+	var fail_both := func(src: String, dst: String) -> int:
+		if dst == sdst_abs:
+			return ERR_FILE_CANT_WRITE   # fails both tmp->dst and bak->dst restore
+		return DirAccess.rename_absolute(src, dst)
+	var rep_restore_fail := BUILDER._replace_pool_file(scratch_tmp, scratch_dst, fail_both)
+	check(rep_restore_fail == null and not FileAccess.file_exists(scratch_tmp),
+		"failed backup restore fails closed without crashing")
+	for fn in pool_files(pooled):
+		if str(fn).contains("restore_fail"):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(pooled.path_join("tex").path_join(fn)))
 	var sa_reload = ResourceLoader.load(sa, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
 	var sb_reload = ResourceLoader.load(sb, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
 	var ma_after: StandardMaterial3D = null
@@ -311,20 +343,17 @@ func _run() -> void:
 		inst_b.free()
 	check(ma_after != null and mb_after != null and ma_after.albedo_texture != null and mb_after.albedo_texture != null
 		and not ma_after.albedo_texture.get_image().is_empty() and not mb_after.albedo_texture.get_image().is_empty(),
-		"previous scenes still load valid textures from disk after a failed pool replacement")
-	var same_tmp := pooled.path_join("tex/tmp_same_" + shared[0])
-	var sf := FileAccess.open(same_tmp, FileAccess.WRITE)
-	sf.store_buffer(orig_bytes)
-	sf.close()
-	var rename_calls := [0]
-	var count_rename := func(src: String, dst: String) -> int:
-		rename_calls[0] += 1
-		return DirAccess.rename_absolute(src, dst)
-	var rep_same := BUILDER._replace_pool_file(same_tmp, target_tex, count_rename)
-	check(rep_same != null and rename_calls[0] == 0 and not FileAccess.file_exists(same_tmp),
-		"identical --force pool replacement keeps the existing file in place with zero renames")
+		"previous scenes still load valid textures from disk after failed pool replacements")
+	# Corrupt pool file is automatically repaired on --force rebuild.
+	var cf := FileAccess.open(target_tex, FileAccess.WRITE)
+	cf.store_string("corrupt")
+	cf.close()
+	builder(pooled, {}, ["--force"])
+	var repaired = ResourceLoader.load(target_tex, "Texture2D", ResourceLoader.CACHE_MODE_IGNORE)
+	check(repaired is Texture2D and not (repaired as Texture2D).get_image().is_empty(),
+		"corrupt pool file is cleanly repaired on rebuild")
 	r = CHECK.check(pooled.path_join("manifest.json"), srcs, pooled)
-	check(r["fails"].is_empty(), "export_ship_check passes after failed and identical replacement checks: %s" % [r["fails"]])
+	check(r["fails"].is_empty(), "export_ship_check passes after immutability, failure-recovery and repair checks: %s" % [r["fails"]])
 
 	builder(pooled, {}, ["--force"])
 	m = manifest(pooled)
