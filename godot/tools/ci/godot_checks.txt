@@ -142,6 +142,7 @@ headless|rules/test/acid_thorns_name_2161_check.gd|-|-|issue 2161: the Chorus cl
 headless|scenes/battle/test/boss_objective_2161_check.gd|-|-|issue 2161: a boss fight tells the player to destroy the boss, not to break their fleet
 headless|rules/test/rules_1479_test.gd|-|-|issue 1479: overrunning the Nemesis flagship, a hunt target or a convoy transport destroys it (R383), a captured carrier's wings lose their carrier, and an Eclipse wreck rising next round keeps the fight open (browser twin contrib/opus/tools/rules_1479_tests.js)
 headless|scenes/battle/test/end_tally_capture_3786_check.gd|-|-|issue 3786 finding 1: real boarding rules never put your own hull on the enemy side (overrun holds the bridge); end card counts a retaken prize as an enemy kill and a lost prize as yours
+headless|scenes/battle/test/first10min_onboarding_check.gd|-|-|issue 4042: first-10-minutes 2-line faction-tailored battle tips, Command timing/retirement and button toast, Relay/Breakthrough rout victory clarity with single VICTORY header, and zero-loss voice gate
 headless|rules/test/rules_1653_test.gd|-|-|issue 1653: the twelve salvage relics and four refits each do what their card says, checked on rules.gd directly
 headless|rules/test/swivel_flanks_2170_check.gd|-|-|issue 2170: Swivel Arc Mounts widen both flanks toward the bow without adding an aft band, on all six headings
 headless|rules/test/rules_1651_test.gd|-|-|issue 1651: the 24 Command riders each do what their line says, key coverage, and a swapped Command brings its own rider

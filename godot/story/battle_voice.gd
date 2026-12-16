@@ -513,21 +513,58 @@ func _flag_hp_ratio() -> float:
 	return float(units[flag_id]["hp"]) / maxf(1.0, float(units[flag_id]["maxHp"]))
 
 
-func closing(win: bool) -> String:
+func _player_losses() -> int:
+	if _R != null and ("B" in _R):
+		var B = _R.B
+		if B is Dictionary and B.get("units") is Array:
+			var n := 0
+			for ru in B["units"]:
+				if ru is Dictionary and str(ru.get("side", "")) == "player" and not bool(ru.get("isSq", false)) and bool(ru.get("dead", false)) and not bool(ru.get("fled", false)):
+					n += 1
+			return n
+	return player_lost_ships
+
+
+static func _is_casualty_line(line: String) -> bool:
+	var low := line.to_lower()
+	for phrase in ["didn't make it", "casualt", "loss", "most of our crews", "pull the survivors", "paid heavy"]:
+		if low.contains(phrase):
+			return true
+	return false
+
+
+func _adm_clean_win_text() -> String:
+	var adm := str(info.get("admiral", ""))
+	var A: Dictionary = V.get("admirals", {}).get(adm, {})
+	var pool = player_pool(A, info.get("flags"), "win")
+	if pool is Array:
+		var clean: Array = []
+		for item in pool:
+			if not _is_casualty_line(str(item)):
+				clean.append(item)
+		if not clean.is_empty():
+			var picked := _pick_from(clean, "adm:%s:win_zero_loss" % adm, "win")
+			return _fill(picked) if picked != "" else ""
+	return adm_text("win")
+
+
+func closing(win: bool, player_losses: int = -1) -> String:
 	if not win and info.get("nem") is Dictionary:
 		var g := _nem_text("gloat")
 		if g != "":
 			return "%s: \"%s\"" % [_nem_name(), g]
+	_sync()
+	var losses: int = player_losses if player_losses >= 0 else _player_losses()
 	if win and str(info.get("run_key", "")) != "" and not S.is_empty():
 		var alive_n := _player_alive_count()
 		var outcome_key := ""
-		if player_start_ships >= 2 and alive_n == 1:
+		if losses > 0 and player_start_ships >= 2 and alive_n == 1:
 			outcome_key = "win_last_stand"
-		elif player_lost_ships >= 2 or _flag_hp_ratio() < 0.35:
+		elif losses > 0 and (losses >= 2 or _flag_hp_ratio() < 0.35):
 			outcome_key = "win_bloody"
 		elif rounds_seen <= 3:
 			outcome_key = "win_fast"
-		elif player_lost_ships == 0:
+		elif losses == 0:
 			outcome_key = "win_clean"
 		if outcome_key != "":
 			# Dramatic outcomes always speak; clean wins alternate 50/50 with the admiral's personal win pool
@@ -536,5 +573,5 @@ func closing(win: bool) -> String:
 				var st := sit_text("outcome", outcome_key)
 				if st != "":
 					return "%s: \"%s\"" % [admiral_name(), st]
-	var t := adm_text("win" if win else "loss")
+	var t := _adm_clean_win_text() if (win and losses == 0) else adm_text("win" if win else "loss")
 	return "%s: \"%s\"" % [admiral_name(), t] if t != "" else ""

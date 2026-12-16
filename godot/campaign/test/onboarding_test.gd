@@ -165,9 +165,10 @@ func _run() -> void:
 	check(b.tips.has("close"), "resolved boarding retires Close action")
 	b.V.obj.type = "hold"; b.tip_slot = "2:player:p4"; b._tutorial()
 	check(b.hud.last == "objective", "Battle 2 teaches its objective before the Command card is eligible")
-	b._tip_dismiss("got_it"); b.api.n = 3; b.tip_slot = "2:player:p5"; b._tutorial()
-	check(b.hud.last == "resolve", "battle three permits ready Command")
-	b._tip_dismiss("got_it")
+	b._tip_dismiss("got_it"); b.tip_slot = "2:player:p5"; b._tutorial()
+	check(b.hud.last == "resolve", "battle two permits ready Command after objective")
+	b._tip_completed({"t": "command", "side": "player", "unit": null})
+	check(b.tips.has("resolve") and b.hud.tipcard == null, "using Command retires Admiral's Command and dismisses it")
 	# Council item 23 (issue 1403): the relay hex and its ring carry the Hold rule in one sentence with both scores
 	b.V.obj = {"type": "hold", "hex": {"q": 2, "r": -1}, "score": 1, "escore": 2}
 	var on_relay: String = b._relay_line(2, -1)

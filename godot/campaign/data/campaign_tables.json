@@ -1,5 +1,5 @@
 {
-  "sha256": "355273c27b6dcc4ab034da64a46e8c8b7a35886d773f6ee1198844d72e3ec31c",
+  "sha256": "4019d9aab7d4a41fed02ac1130b68de3a228c317e832d64442fda093f5970da7",
   "source": "repo root",
   "tables": {
     "W": {
@@ -1404,8 +1404,8 @@
       "defend": {"n":"Hold the station","d":"Keep enemy ships off the friendly station until round 6 ends. Every enemy ship next to the station at the start of a round knocks out 1 integrity. Its batteries fire on enemies that come close.","shapes":["open","lanes","dense","corridor","archipelago"]},
       "hunt": {"n":"Hunt","d":"Their flagship is running and jumps out at the end of round 6. Destroy it before then.","shapes":["open","corridor","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","colossus"]},
       "intercept": {"n":"Intercept","d":"Enemy transports are crossing to the far side (red hexes). Destroy them before they get through.","shapes":["open","ring","dense","deadstar","shoals","archipelago"]},
-      "break": {"n":"Breakthrough","d":"Get ships off the far edge: a ship that ends its move on a green hex jumps clear. Their fleet blocks the way ahead and more close in from behind.","shapes":["open","lanes","corridor","dense","rift","shoals","archipelago","colossus"]},
-      "hold": {"n":"Relay","d":"Have a ship next to the relay, with no enemy there, at the start of 3 rounds.","shapes":["open","corridor","dense","rift","shoals","hourglass","archipelago","colossus"]},
+      "break": {"n":"Breakthrough","d":"Get ships off the far edge (a ship that ends its move on a green hex jumps clear), or break their fleet. Their fleet blocks the way ahead and more close in from behind.","shapes":["open","lanes","corridor","dense","rift","shoals","archipelago","colossus"]},
+      "hold": {"n":"Relay","d":"Have a ship next to the relay, with no enemy there, at the start of 3 rounds, or break their fleet.","shapes":["open","corridor","dense","rift","shoals","hourglass","archipelago","colossus"]},
       "flagship": {"n":"Decapitation","d":"Destroy their flagship and the rest of their fleet scatters.","shapes":["open","corridor","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","colossus"]}
     },
     "ENC_POOL": [
@@ -1675,15 +1675,15 @@
       "deathless": ["Long Noon","The Unbroken","Last Light Kept","Copy of Ardent","Ninth Shade","Cold Memory","Never-Ending","Gnomon","Dust of Noon","Silent Heir"]
     },
     "TIPS": [
-      ["select","Moving and facing","Click a blue hex to plan your move, and press Q or E to turn before confirming. Sitting still gives enemies +10 aim, moving 3+ hexes gives -5, and Brace cuts hull damage while ending your turn."],
-      ["target","Firing","A red ring marks enemies in range. Click once to preview hit chance and damage, click again to fire all bearing guns, or press 1 to 6 for single mounts."],
-      ["fired","Taking turns","Sides alternate one ship at a time until every hull acts. Press Space to end this ship early, or Tab to switch ships."],
-      ["move","Shields and hull","Cyan arcs are shields that recharge each round and protect each facing by coverage. The amber bar is hull damage that lasts until you pay for repairs."],
-      ["threat","Threat map","Press R for the threat map. Darker hexes mark heavier incoming enemy fire next turn."],
-      ["reinforce_warn","More ships are coming","Enemy reinforcements arrive at the map edge and act in normal turn order. A banner names each incoming hull and flashes its entry point."],
-      ["close","Close action","Press X to ram an enemy straight ahead, or G to board an adjacent hull. Win a boarding action and that ship fights for you."],
-      ["resolve","Admiral's Command","Your admiral's Command fires once per battle and grows stronger each round you wait or whenever you lose a ship. The button glows gold when ready."],
-      ["objective","Objectives","The top bar shows this battle's goal. Completing a non-rout objective wins immediately even with enemy ships still alive."],
+      ["select","Moving and facing","Click a blue hex to plan your move, Q/E to turn, and Enter to confirm. Moving 3+ hexes dodges fire; Brace cuts damage instead of firing."],
+      ["target","Firing","Red hexes mark enemies in range; click one to aim and press Enter or Fire to shoot. Use keys 1 to 6 for one gun, or Esc to close the card."],
+      ["fired","Taking turns","Sides alternate one ship at a time until every ship has acted. Press Space to end this ship early, or Tab to switch ships."],
+      ["move","Shields and hull","The blue bar is your shared shield pool, blocking hits by facing and recharging each round. Hull damage stays across battles until you repair it."],
+      ["threat","Threat map","Press R to see where enemy ships and wings can fire next turn. Darker hexes mark heavier incoming firepower."],
+      ["reinforce_warn","More ships are coming","A glowing edge strip marks where reinforcements will enter and join normal turn order. A notice names each ship as it arrives."],
+      ["close","Close action","Press X to ram an enemy straight ahead, or G to board an adjacent ship. Win a boarding action and that ship fights for you."],
+      ["objective","Objectives","Check the top bar for this battle's goal. Completing it wins immediately even with enemy ships still on the board."],
+      ["resolve","Admiral's Command","Your admiral's Command works once per battle and grows stronger each round you wait. Hover its button to inspect it, then press twice to confirm."],
       ["c_map","The sector map","Pick a connected stop and push toward the sector command fleet at the jump gate. Choose between battles, events, rest stops, and shipyards along the way."],
       ["c_clock","The Hunter clock","The top clock fills as you fight and make loud choices. When it fills, the sector hunter strikes and later battles tighten."],
       ["c_reward","Rewards","Victories pay credits and salvage you can fit at a shipyard, and sometimes offer a captured enemy hull. Full fleets scrap extra prizes for credits on the spot."],
