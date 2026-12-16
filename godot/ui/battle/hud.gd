@@ -266,6 +266,10 @@ func _build_target_card() -> void:
 	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
 	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
 	target_card.hover_tip.connect(_ledger_tip)
+	target_card.pin_changed.connect(func(on: bool) -> void:
+		ledger.target_pinned = on
+		ledger.pin_log_open = false
+		ledger.mark())
 
 
 # The window changed size: build every part again at the new scale and put back what each part showed. The battle log's
@@ -1011,6 +1015,8 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	dtip.visible = true
 	dtip.reset_size()
 	_place_dtip()
+	if tipcard != null and is_instance_valid(tipcard) and tipcard.visible and tipcard.get_global_rect().intersects(dtip.get_global_rect()):
+		dtip.visible = false
 
 
 func _place_dtip() -> void:
@@ -1641,6 +1647,8 @@ func remove_plate(id: String) -> void:
 
 func show_tipcard(id: String, title: String, body: String) -> void:
 	hide_tipcard()
+	dtip.visible = false   # issue 4030: a deck button's hover tip never sits over a teaching card
+	tip.visible = false
 	_last["show_tipcard"] = [id, title, body]
 	# the orders sheet's one kind of box besides the action (R191, screens.md 2): a near-black square with a hairline edge;
 	# the name in Big Shoulders, the sentences in the second strength, "Got it" the one ember action box. No frame marks.
