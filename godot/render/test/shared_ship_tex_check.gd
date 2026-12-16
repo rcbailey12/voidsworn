@@ -13,6 +13,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # Prints SHARED SHIP TEX PASS or FAIL; exit 0 only on PASS.
 
 const CHECK := preload("res://main/export_ship_check.gd")
+const BUILDER := preload("res://render/build_assets.gd")
 const A := "ZZ4043A"
 const B := "ZZ4043B"
 const H := "ZZ4043H"   # a max-detail row with no A4 ship folder
@@ -244,7 +245,11 @@ func _run() -> void:
 	f = FileAccess.open(field_file, FileAccess.WRITE)
 	f.store_string("[]")
 	f.close()
+	var sky_file := pooled.path_join("sky.res")
+	ResourceSaver.save(ImageTexture.create_from_image(pattern(1)), sky_file)
 	m["field"] = field_file
+	m["sky"] = sky_file
+	m["sky_v"] = 4
 	m["hi"][A] = {"v": 3, "res": pooled.path_join("hi/%s.scn" % H)}   # mismatched path: must not delete hi/H.scn
 	f = FileAccess.open(pooled.path_join("manifest.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(m))
@@ -263,8 +268,63 @@ func _run() -> void:
 	check(m.get("hi", {}).has(A) and FileAccess.file_exists(pooled.path_join("hi/%s.scn" % A))
 		and m.get("hi", {}).has(H) and FileAccess.file_exists(pooled.path_join("hi/%s.scn" % H)),
 		"--ships-only --force with VS_PRUNE_SUPERSEDED_HI=0 preserves gen/hi rows and files")
-	check(m.get("complete") == true and int(m.get("version", 0)) == 3 and str(m.get("field", "")) == field_file,
-		"--ships-only --force preserves non-ship manifest metadata")
+	check(m.get("complete") == true and int(m.get("version", 0)) == 3 and str(m.get("field", "")) == field_file
+		and str(m.get("sky", "")) == pooled.path_join("sky.res") and int(m.get("sky_v", 0)) == 4,
+		"--ships-only --force preserves non-ship manifest metadata including sky_v")
+
+	# 6. failed pool replacement preserves the previous texture so surviving scenes still load cleanly
+	var target_tex := pooled.path_join("tex").path_join(shared[0])
+	var orig_bytes := FileAccess.get_file_as_bytes(target_tex)
+	var alt_img := pattern(7)
+	alt_img.generate_mipmaps()
+	var alt_tex := ImageTexture.create_from_image(alt_img)
+	var fail_tmp := pooled.path_join("tex/tmp_fail_" + shared[0])
+	check(ResourceSaver.save(alt_tex, fail_tmp, ResourceSaver.FLAG_COMPRESS) == OK, "wrote alternate tmp texture for replacement-failure test")
+	var dst_abs := ProjectSettings.globalize_path(target_tex)
+	var tmp_abs := ProjectSettings.globalize_path(fail_tmp)
+	var fail_rename := func(src: String, dst: String) -> int:
+		if src == tmp_abs and dst == dst_abs:
+			return ERR_FILE_CANT_WRITE
+		return DirAccess.rename_absolute(src, dst)
+	var rep_fail := BUILDER._replace_pool_file(fail_tmp, target_tex, fail_rename)
+	check(rep_fail == null and FileAccess.file_exists(target_tex) and FileAccess.get_file_as_bytes(target_tex) == orig_bytes,
+		"failed tmp->dst rename restores the original working pool texture byte for byte")
+	check(not FileAccess.file_exists(fail_tmp) and Array(pool_files(pooled)).all(func(x): return not str(x).begins_with("bak_") and not str(x).begins_with("tmp_")),
+		"failed replacement leaves no leftover tmp or bak files")
+	var sa_reload = ResourceLoader.load(sa, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+	var sb_reload = ResourceLoader.load(sb, "", ResourceLoader.CACHE_MODE_IGNORE_DEEP)
+	var ma_after: StandardMaterial3D = null
+	var mb_after: StandardMaterial3D = null
+	if sa_reload is PackedScene:
+		var inst_a: Node = (sa_reload as PackedScene).instantiate()
+		for n in inst_a.find_children("*", "MeshInstance3D", true, false):
+			if n.mesh != null and n.mesh.get_surface_count() > 0:
+				ma_after = n.mesh.surface_get_material(0)
+				break
+		inst_a.free()
+	if sb_reload is PackedScene:
+		var inst_b: Node = (sb_reload as PackedScene).instantiate()
+		for n in inst_b.find_children("*", "MeshInstance3D", true, false):
+			if n.mesh != null and n.mesh.get_surface_count() > 0:
+				mb_after = n.mesh.surface_get_material(0)
+				break
+		inst_b.free()
+	check(ma_after != null and mb_after != null and ma_after.albedo_texture != null and mb_after.albedo_texture != null
+		and not ma_after.albedo_texture.get_image().is_empty() and not mb_after.albedo_texture.get_image().is_empty(),
+		"previous scenes still load valid textures from disk after a failed pool replacement")
+	var same_tmp := pooled.path_join("tex/tmp_same_" + shared[0])
+	var sf := FileAccess.open(same_tmp, FileAccess.WRITE)
+	sf.store_buffer(orig_bytes)
+	sf.close()
+	var rename_calls := [0]
+	var count_rename := func(src: String, dst: String) -> int:
+		rename_calls[0] += 1
+		return DirAccess.rename_absolute(src, dst)
+	var rep_same := BUILDER._replace_pool_file(same_tmp, target_tex, count_rename)
+	check(rep_same != null and rename_calls[0] == 0 and not FileAccess.file_exists(same_tmp),
+		"identical --force pool replacement keeps the existing file in place with zero renames")
+	r = CHECK.check(pooled.path_join("manifest.json"), srcs, pooled)
+	check(r["fails"].is_empty(), "export_ship_check passes after failed and identical replacement checks: %s" % [r["fails"]])
 
 	builder(pooled, {}, ["--force"])
 	m = manifest(pooled)

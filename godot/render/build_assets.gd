@@ -66,18 +66,19 @@ func _init() -> void:
 			if not manifest.has(k):
 				manifest[k] = {}
 	elif start_manifest_ok:
-		# Even a forced rebuild keeps old hi rows until replacements succeed (or stay when prune_hi is off).
-		var old_hi = old.get("hi")
-		if old_hi is Dictionary:
-			manifest["hi"] = old_hi
 		if ships_only:
-			# --ships-only --force resets only "ships"; keep non-ship manifest sections and completion metadata.
-			for k in ["hulls", "rocks", "sky", "field", "version", "complete"]:
-				if old.has(k):
-					manifest[k] = old[k]
-			for k in ["hulls", "rocks"]:
+			# --ships-only --force resets only "ships" and any sliced resume cursor; keep all other manifest entries (including hi and sky_v).
+			manifest = old.duplicate(true)
+			manifest["ships"] = {}
+			manifest.erase("next_ship")
+			for k in ["hulls", "hi", "rocks"]:
 				if not (manifest.get(k) is Dictionary):
 					manifest[k] = {}
+		else:
+			# Even a forced full rebuild keeps old hi rows until replacements succeed (or stay when prune_hi is off).
+			var old_hi = old.get("hi")
+			if old_hi is Dictionary:
+				manifest["hi"] = old_hi
 	if ships_only:
 		_build_a4_ships()
 		# A sliced install uses next_ship as its resume cursor. It cannot certify a full build.
@@ -764,22 +765,67 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 				return hit
 	var tex := _compress(img, normal)
 	var tmp := dir.path_join("tmp_%d_%s" % [OS.get_process_id(), key_file])
-	var saved := ResourceSaver.save(tex, tmp, ResourceSaver.FLAG_COMPRESS) == OK
-	if saved:
-		if FileAccess.file_exists(tex_path):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(tex_path))
-		saved = DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(tex_path)) == OK
-	var shared = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REPLACE) if saved else null
-	if not (shared is Texture2D):
+	if ResourceSaver.save(tex, tmp, ResourceSaver.FLAG_COMPRESS) != OK:
 		if FileAccess.file_exists(tmp):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
 		push_warning("pool texture not written: " + tex_path)
 		return null
-	var shared_img := (shared as Texture2D).get_image()
-	if shared_img == null or shared_img.is_empty():
-		push_warning("pool texture reload empty: " + tex_path)
+	var shared := _replace_pool_file(tmp, tex_path)
+	if shared == null:
+		push_warning("pool texture replace failed: " + tex_path)
 		return null
 	tex_fresh[key_file] = true
+	return shared
+
+
+static func _do_rename(rename_fn: Callable, src: String, dst: String) -> int:
+	return int(rename_fn.call(src, dst)) if rename_fn.is_valid() else DirAccess.rename_absolute(src, dst)
+
+
+# Validates tmp before touching tex_path, skips moving identical files on --force, and restores a backup if replacement fails.
+static func _replace_pool_file(tmp_path: String, tex_path: String, rename_fn: Callable = Callable()) -> Texture2D:
+	var tmp_abs := ProjectSettings.globalize_path(tmp_path)
+	var dst_abs := ProjectSettings.globalize_path(tex_path)
+	var check = ResourceLoader.load(tmp_path, "Texture2D", ResourceLoader.CACHE_MODE_IGNORE)
+	var check_img: Image = (check as Texture2D).get_image() if check is Texture2D else null
+	if check_img == null or check_img.is_empty():
+		if FileAccess.file_exists(tmp_path):
+			DirAccess.remove_absolute(tmp_abs)
+		return null
+	if FileAccess.file_exists(tex_path) and FileAccess.get_file_as_bytes(tex_path) == FileAccess.get_file_as_bytes(tmp_path):
+		var same = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REPLACE)
+		var same_img: Image = (same as Texture2D).get_image() if same is Texture2D else null
+		if same_img != null and not same_img.is_empty():
+			if FileAccess.file_exists(tmp_path):
+				DirAccess.remove_absolute(tmp_abs)
+			return same
+	var bak_path := tex_path.get_base_dir().path_join("bak_%d_%s" % [OS.get_process_id(), tex_path.get_file()])
+	var bak_abs := ProjectSettings.globalize_path(bak_path)
+	var has_bak := false
+	if FileAccess.file_exists(tex_path):
+		if FileAccess.file_exists(bak_path):
+			DirAccess.remove_absolute(bak_abs)
+		if _do_rename(rename_fn, dst_abs, bak_abs) != OK:
+			if FileAccess.file_exists(tmp_path):
+				DirAccess.remove_absolute(tmp_abs)
+			return null
+		has_bak = true
+	if _do_rename(rename_fn, tmp_abs, dst_abs) != OK:
+		if has_bak and FileAccess.file_exists(bak_path):
+			_do_rename(rename_fn, bak_abs, dst_abs)
+		if FileAccess.file_exists(tmp_path):
+			DirAccess.remove_absolute(tmp_abs)
+		return null
+	var shared = ResourceLoader.load(tex_path, "Texture2D", ResourceLoader.CACHE_MODE_REPLACE)
+	var shared_img: Image = (shared as Texture2D).get_image() if shared is Texture2D else null
+	if shared_img == null or shared_img.is_empty():
+		if FileAccess.file_exists(tex_path):
+			DirAccess.remove_absolute(dst_abs)
+		if has_bak and FileAccess.file_exists(bak_path):
+			_do_rename(rename_fn, bak_abs, dst_abs)
+		return null
+	if has_bak and FileAccess.file_exists(bak_path):
+		DirAccess.remove_absolute(bak_abs)
 	return shared
 
 
