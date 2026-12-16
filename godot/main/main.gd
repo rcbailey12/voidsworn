@@ -85,6 +85,8 @@ func _process(_dt: float) -> void:
 			if w != null and is_instance_valid(w) and str(w.get("load_step")) != "":
 				what += ", world " + str(w.get("load_step"))
 		_frames.append("%d ms (%s; %s)" % [(now - _frame_t) / 1000, what if what != "" else "-", parts])
+		if now - _frame_t >= 500000:
+			print("[load] long frame ending at %d ms: %s" % [now / 1000, _frames.back()])
 		if _frames.size() > 8:
 			_frames.pop_front()
 	_frame_t = now
@@ -137,7 +139,8 @@ func quit_clean(code := 0, route := "menu") -> void:
 		_retired = null
 	if music != null and is_instance_valid(music) and music.has_method("release"):
 		music.release()
-	# The sky read starts only after the battle scene is collected. Do not fetch its script during a scene read.
+	# The title can start the panorama before the battle scene is read.
+	Title.SKY_READ.clear_static()
 	if not _scene_reading and ResourceLoader.has_cached(BATTLE_SCRIPT):
 		load(BATTLE_SCRIPT).drop_sky_pending()
 	if _scene_reading and ResourceLoader.load_threaded_get_status(BATTLE_SCENE) == ResourceLoader.THREAD_LOAD_LOADED:
@@ -304,12 +307,16 @@ func _finish_launch(prefetch := false) -> void:
 		add_child(ui_sound)
 		OrdersKit.sound = ui_sound
 		_settings_to_ui_sound()
+	var title_launch := prefetch and player_path == null and not bot_mode and not _starts_quick_battle()
 	if prefetch:
 		# Let the display change run through a frame before the workers compete for the loader.
 		await get_tree().process_frame
 		if quitting:
 			return
-		_prefetch_launch()
+		if title_launch:
+			_prefetch_host()
+		else:
+			_prefetch_launch()
 	if player_path != null:
 		player_path.start.call_deferred(self)
 	elif bot_mode:
@@ -324,7 +331,15 @@ func _finish_launch(prefetch := false) -> void:
 				return
 		quick_battle()
 	else:
-		show_title()
+		await show_title(title_launch)
+		if title_launch and DisplayServer.window_can_draw():
+			# First paint owns the loader. Do not compete with hundreds of audio
+			# requests and the battle script graph for the title's host and fonts.
+			await RenderingServer.frame_post_draw
+			await get_tree().process_frame
+			if quitting or not is_instance_valid(title):
+				return
+			_prefetch_battle()
 		if OS.get_environment("VS_LOAD_CLOCK_DRIVE") != "":
 			# issue 3010: the PC timing job presses the title's own buttons (main/load_clock_drive.gd)
 			var drive: Node = load("res://main/load_clock_drive.gd").new()
@@ -334,9 +349,16 @@ func _finish_launch(prefetch := false) -> void:
 
 
 func _prefetch_launch() -> void:
-	# The title only waits on the campaign host. The scene, effects and sound warm up in the background.
+	_prefetch_host()
+	_prefetch_battle()
+
+
+func _prefetch_host() -> void:
 	if not ResourceLoader.has_cached(HOST_SCRIPT) and ResourceLoader.load_threaded_request(HOST_SCRIPT) == OK:
 		_host_reading = true
+
+
+func _prefetch_battle() -> void:
 	Sfx.prefetch()
 	if ResourceLoader.load_threaded_request(BATTLE_SCENE) == OK:
 		_scene_reading = true   # battle_parts_ready starts the sky read once the scene is read
@@ -589,7 +611,10 @@ func _apply_settings() -> void:
 	for b in [battle, showcase]:
 		if b != null and is_instance_valid(b) and "board" in b and b.board != null and is_instance_valid(b.board):
 			b.board.set_colorblind(colorblind)
-	load("res://render/board.gd").colorblind = colorblind
+	# Board defaults to false. Avoid reading its whole script graph on a
+	# normal title launch, but always update an existing board or an opt-in.
+	if colorblind or ResourceLoader.has_cached("res://render/board.gd"):
+		load("res://render/board.gd").colorblind = colorblind
 	# the player's UI scale (R2, ui_spec.md 4.4): the Settings entry writes settings["ui_scale"], a missing key reads as 1.0
 	load("res://ui/ui_scale.gd").set_player(settings.get("ui_scale", 1.0))
 	# screenshot and capture jobs keep the window the command line asked for (--resolution), so every frame is one size
@@ -1038,6 +1063,11 @@ func _say_title_painted(t: Node) -> void:
 	await RenderingServer.frame_post_draw
 	if is_instance_valid(t) and t == title:
 		print("[main] title menu painted at %d ms after the engine started (first button: %s)" % [Time.get_ticks_msec(), str(t.get("first_label"))])
+		if DisplayServer.get_name() == "headless" or OS.has_environment("VS_NO_BAKE_WARM"): return
+		await get_tree().create_timer(2.0).timeout
+		if not quitting and is_instance_valid(t) and t == title:
+			var pl = load("res://world/world_planet.gd")
+			WORLD_BAKE.service(get_tree()).warm_pipeline(pl.bake_code(), pl.warm_params())
 
 
 var _title_wait := 0   # bumped by each show_title that waits on the host read, and by _clear, so only the newest goes on

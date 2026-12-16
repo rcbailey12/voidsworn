@@ -110,10 +110,27 @@ func _end(b: Array) -> void:
 
 # A whole battle's load cover: [rng state after the prep, {ship id: its pieces in canonical form}, {ship id: its job's
 # disk_cut}].
-func _prep(ids: Array, hulls: Array = HULLS) -> Array:
+func _prep(ids: Array, hulls: Array = HULLS, off_cover := false) -> Array:
 	var b := _battle(ids, hulls)
 	var fx = b[1]
-	await fx.prepare_battle_hulls()
+	var start := Time.get_ticks_msec()
+	var before := [CACHE.count("cold"), CACHE.count("hits"), CACHE.count("writes")]
+	await fx.prepare_battle_hulls(off_cover)
+	if off_cover:
+		var covered := Time.get_ticks_msec() - start
+		_check(not fx._opening_live and fx._opening_queue.size() == ids.size() and fx._death_cut_tasks.is_empty()
+			and ids.all(func(id): return not fx.ship(id).has_meta("cut_task"))
+			and before == [CACHE.count("cold"), CACHE.count("hits"), CACHE.count("writes")],
+			"cover exits before any cut worker, cache read or write")
+		fx.cover_warm_done()
+		var until := start + 60000
+		while (fx._opening_live or not fx._piece_builds.is_empty()) and Time.get_ticks_msec() < until:
+			fx._step_mesh_work(Time.get_ticks_usec() + FX.LIVE_MESH_BUDGET)
+			if fx._opening_live:
+				fx._step_opening_cuts()
+			await process_frame
+		_check(not fx._opening_live and fx._piece_builds.is_empty(), "post-cover cuts and private meshes drain")
+		print("  opening hulls: %d ms covered, %d ms after release" % [covered, Time.get_ticks_msec() - start - covered])
 	var out := {}
 	var disk := {}
 	for id in ids:
@@ -289,6 +306,38 @@ func _piece_with(payload: Dictionary, field: String) -> int:
 	return -1
 
 
+# A lethal hit may arrive before a speculative task starts or while it runs.
+# Neither path may let a late snapshot replace the dying ship's job.
+func _early_death() -> void:
+	var b := _battle(["active", "queued"])
+	var fx = b[1]
+	fx.set_process(false)   # this test advances the opening queue by hand
+	await fx.prepare_battle_hulls(true)
+	fx.cover_warm_done()
+	fx._step_opening_cuts()
+	for id in ["active", "queued"]:
+		var ship = fx.ship(id)
+		var active: Dictionary = ship.get_meta("cut_job", {})
+		ship.dead = true
+		DEATH._prepare_death_cut(fx, ship, "blast")
+		var job: Dictionary = ship.get_meta("cut_job", {})
+		_check(job.get("death_priority", false) and (active.is_empty() if id == "queued" else is_same(job, active)),
+			id + " lethal hit takes priority")
+		var until := Time.get_ticks_msec() + 60000
+		while ship.has_meta("cut_task") and Time.get_ticks_msec() < until:
+			if DEATH.finish_precompute(fx, ship):
+				break
+			await process_frame
+		_check(is_same(ship.get_meta("cut_job", {}), job) and job.get("out") is Array and not job.out.is_empty(),
+			id + " lethal hit has its own pieces")
+	# Drop stale records without re-submitting either worker.
+	for i in 3:
+		fx._step_opening_cuts()
+	_check(not fx._opening_live and fx._opening_queue.is_empty() and fx._opening_active.is_empty(),
+		"no duplicate jobs after early deaths")
+	_end(b)
+
+
 func _disk_parts() -> void:
 	scratch = _own_dir("%s_%d_%d" % [SCRATCH_PREFIX, OS.get_process_id(), Time.get_ticks_usec()])
 	_check(not scratch.is_empty(), "this run claims a scratch folder of its own (%s)" % scratch)
@@ -302,7 +351,7 @@ func _disk_parts() -> void:
 
 	# 1. cold, then a fresh launch's read
 	var tc := Time.get_ticks_usec()
-	var cold: Array = await _prep(["s1", "s2"])
+	var cold: Array = await _prep(["s1", "s2"], HULLS, true)
 	var cold_ms := (Time.get_ticks_usec() - tc) / 1000.0
 	_check(CACHE.count("cold") == 2 and CACHE.count("writes") == 2, "battle 1 cuts both hulls cold and writes two entries (cold %d, writes %d)"
 		% [CACHE.count("cold"), CACHE.count("writes")])
@@ -315,15 +364,18 @@ func _disk_parts() -> void:
 	var hits0 := CACHE.count("hits")
 	var session0 := DEATH.session_cut_hits
 	var t0 := Time.get_ticks_usec()
-	var warm: Array = await _prep(["s1", "s2"])
+	var warm: Array = await _prep(["s1", "s2"], HULLS, true)
 	var ms := (Time.get_ticks_usec() - t0) / 1000.0
 	_check(CACHE.count("hits") == hits0 + 2 and CACHE.count("cold") == 2 and DEATH.session_cut_hits == session0,
 		"with the session store empty, battle 2 reads both cuts from disk and cuts nothing (hits %d, cold %d)"
 		% [CACHE.count("hits") - hits0, CACHE.count("cold")])
+	DEATH.clear_static()
+	var legacy: Array = await _prep(["s1", "s2"])
+	_check(legacy[0] == cold[0] and legacy[1] == cold[1], "off-cover and blocking paths match pieces and RNG")
 	var sizes: Array = []
 	for path in CACHE.entries():
 		sizes.append("%.1f MB" % (FileAccess.get_size(path) / 1048576.0))
-	print("  evidence: load cover with two hulls, cold %.0f ms, from disk %.0f ms; entries %s" % [cold_ms, ms, ", ".join(sizes)])
+	print("  evidence: two hulls including off-cover work, cold %.0f ms, from disk %.0f ms; entries %s" % [cold_ms, ms, ", ".join(sizes)])
 	_check(_store_bytes() == first_store and not first_store.is_empty(), "the read pieces are byte-equal to the cold cut's")
 	for id in ["s1", "s2"]:
 		_check(warm[1][id] == cold[1][id] and not (cold[1][id] as Array).is_empty(), "%s installs the same pieces as its cold cut" % id)
@@ -608,6 +660,7 @@ func _disk_parts() -> void:
 	CACHE.off = true
 	DEATH.clear_static()
 	var off_run: Array = await _prep(["s1", "s2"])
+	await _early_death()
 	CACHE.off = false
 	_check(CACHE.count("reads") == reads0 and CACHE.count("writes") == writes0 and CACHE.count("cold") == cold0,
 		"off: the cuts run with no disk read or write")
@@ -1084,6 +1137,8 @@ func _stage_parts() -> void:
 		and not body.contains("settle(get_tree(), 4, 0)"), "battle.gd takes the short quiet only when nothing new was drawn")
 	_check(body.contains("gfx.cover_warm_done()") and body.find("gfx.cover_warm_done()") > body.find("settle_for(get_tree(), stage_warmed_new)"),
 		"battle.gd hands later ships to warm_arrival only once the cover drops")
+	_check(body.contains("prep_fx.prepare_battle_hulls(true)") and not body.contains("cut_finish"),
+		"battle warm-up selects the off-cover path and never joins the cuts")
 	var fx_src := FileAccess.get_file_as_string("res://fx/fx.gd")
 	_check(fx_src.contains("if warmed and _cover_warm_done:") and fx_src.contains("_cover_warm_done = false   # issue 3990"),
 		"fx.gd add_ship hands a ship to warm_arrival only after the cover's warm-up, reset each battle")

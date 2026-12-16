@@ -62,6 +62,7 @@ var _resize_t := -1.0
 const SHADE_SKY := 0.30      # the even dim over the sky picture while the battle loads
 const SHADE_SHOWN := 0.10    # once the battle is in: the veil carries the words, the battle stays bright
 var _veil: TextureRect
+var _sky_wait_path := ""
 
 func _build() -> void:
 	_menu_rules.clear()
@@ -81,9 +82,11 @@ func _build() -> void:
 	var man = JSON.parse_string(FileAccess.get_file_as_string(_sky_manifest_path)) if FileAccess.file_exists(_sky_manifest_path) else {}
 	var sky_path := str(man.get("sky", "")) if man is Dictionary else ""
 	# Issue 2336: returning to title must not join the battle's retired panorama read.
+	if DisplayServer.get_name() != "headless":
+		SKY_READ.prefetch(sky_path, get_tree())
 	bg.texture = SKY_READ.texture_now(sky_path)
-	if bg.texture != null:
-		bg.modulate = Color(0.55, 0.55, 0.6)
+	_sky_wait_path = sky_path if SKY_READ.pending(sky_path) else ""
+	bg.modulate = Color(0.55, 0.55, 0.6)
 	root.add_child(bg)
 	var shade := ColorRect.new()
 	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -410,6 +413,10 @@ func toast(t: String) -> void:
 
 
 func _process(dt: float) -> void:
+	if not _sky_wait_path.is_empty() and not SKY_READ.reading():
+		if SKY_READ.pending(_sky_wait_path) and is_instance_valid(_bg):
+			_bg.texture = SKY_READ.texture_now(_sky_wait_path)
+		_sky_wait_path = ""
 	var vs := get_viewport().get_visible_rect().size
 	if vs != _built_vs and root != null:
 		if _resize_t < 0.0:

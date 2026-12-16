@@ -17,6 +17,7 @@ var _center: CenterContainer
 var _signal: ColorRect
 var _phase := 0.0
 var _load_vs := Vector2.ZERO
+var _map_reads: Array[String] = []
 # Issue 2463 (Astra on PR 2470): the cover owns the keyboard while it is up, so nothing under it (Name your flagship, a
 # slide-over, the map) reads Esc, typing or Enter. Enter and Space still reach on_confirm, the map's queued Jump (issue
 # 1448), when no overlay is open under the cover.
@@ -61,14 +62,37 @@ func _read_context() -> void:
 		var raw_fac = run.get("fac")
 		if raw_fac is String:
 			faction = raw_fac.strip_edges()
-	if not destination.is_empty(): return
-	destination = "Sector " + campaign.roman(run.get("sector", 1))
 	var raw_map = run.get("map")
 	var map_d: Dictionary = raw_map if raw_map is Dictionary else {}
+	if chart.has_method("_load_sector") and not map_d.is_empty():
+		_prefetch_map_hulls(str(map_d.get("fac", "")))
+	if not destination.is_empty(): return
+	destination = "Sector " + campaign.roman(run.get("sector", 1))
 	var region := str(map_d.get("region", ""))
 	if campaign.REGIONS.has(region):
 		_region = region
 		destination += "   /   " + str(campaign.REGIONS[region]["n"])
+
+
+# Map3D paints this cover for two frames, then builds formations and patrols
+# synchronously in one pass. Overlap their common reads with those frames and
+# the sky setup. Hold the tickets through the build, including repeated escorts.
+func _prefetch_map_hulls(fac: String) -> void:
+	if fac.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	var view = load("res://render/ship_view.gd")
+	for cls in ["Frigate", "Cruiser"]:
+		var path: String = view.hull_path({"fac": fac, "cls": cls}, false)
+		if path.is_empty() or path in _map_reads or ResourceLoader.has_cached(path) or not ResourceLoader.exists(path):
+			continue
+		if ResourceLoader.load_threaded_request(path) == OK:
+			_map_reads.append(path)
+
+
+func _exit_tree() -> void:
+	if not _map_reads.is_empty():
+		load("res://render/ship_view.gd").retire_build(_map_reads, [])
+		_map_reads.clear()
 
 
 func _faction_crest() -> Texture2D:

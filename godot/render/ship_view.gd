@@ -399,6 +399,8 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_roo
 		else:
 			var ps0 = load(man["ships"][code]["res"])
 			if ps0 is PackedScene:
+				if campaign_map:
+					_map_scene = ps0
 				var inst0: Node3D = (ps0 as PackedScene).instantiate()
 				hull.add_child(inst0)
 				made = true
@@ -1576,6 +1578,10 @@ var fx_engines := false:       # G4 draws the engines at the real nozzles: the o
 					var gs := raw_g as Sprite3D
 					if gs != null:
 						gs.visible = false
+# Map formations build synchronously. Keep the scene alive with its view so
+# subsequent members reuse the same resource, meshes and room partitions.
+# Instantiating a PackedScene alone retains only the instantiated resources.
+var _map_scene: PackedScene
 var campaign_map := false     # the map moves the formation and feeds the drive; ships only drift at rest
 var half_w := 1.0             # half the hull's beam and height (from the fitted box), to aim the jets (issue 370)
 var half_h := 0.6

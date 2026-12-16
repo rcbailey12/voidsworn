@@ -1383,23 +1383,6 @@ func _drop_warm_arc() -> void:
 	_warm_arc = null
 
 
-# Issue 3038: the hull prep started in _warmup, [done, prepared]; empty when this load did not run it
-var prep_result: Array = []
-
-
-# Waits for the hull prep (at most its own worker limit, fx.LOAD_WORKER_LIMIT_MS, after the hold), then reports it.
-# False when the battle was left or the prep failed (the load then stops with the usual worker timeout).
-func _prep_finished(gen: int) -> bool:
-	while not prep_result[0]:
-		await get_tree().process_frame
-		if _left(gen): return false   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
-	_print_prep_clock()
-	if not prep_result[1]:
-		_load_worker_timeout("effects prep: " + gfx.prep_step)
-		return false
-	return true
-
-
 # Issue 3038: where prepare_hulls spent its time, by step (wall ms and frames), one console line per battle
 var prep_clock := {}
 func _print_prep_clock() -> void:
@@ -1407,7 +1390,7 @@ func _print_prep_clock() -> void:
 		return
 	prep_clock = (gfx.prep_clock as Dictionary).duplicate()
 	var parts: Array = []
-	for step in ["adapters", "shields", "pilot_cards", "surfaces", "cuts", "pieces"]:
+	for step in ["adapters", "shields", "pilot_cards", "surfaces", "skins", "cuts", "pieces"]:
 		if prep_clock.has(step):
 			parts.append("%s %.0f ms/%d frames" % [step, int(prep_clock[step]) / 1000.0, int(prep_clock.get("frames:" + step, 0))])
 	print("[load] prepare_hulls steps%s: %s" % [" (title backdrop)" if title_backdrop else "", ", ".join(parts)])
@@ -1428,7 +1411,6 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	stage_warm_skipped = false
 	stage_warm_delta = {}
 	stage_warmed_new = true
-	prep_result = []
 	pipe_base = -1
 	pipe_base_surface_mesh = -1
 	cover_drop_us = -1
@@ -1467,7 +1449,8 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 	if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	# issue 1434 (item 10): the title backdrop never fights, so it skips the death cuts, shield skins and effect warm-up
 	var render_warmup := DisplayServer.get_name() != "headless"
-	var prep_checked := false
+	var prep := []
+	var preparing := false
 	if gfx != null and gfx.has_method("warmup") and not title_backdrop:
 		# issue 1289: the reinforcement's hull is built, cut and drawn here with the others, then hidden until it arrives
 		if render_warmup and not arrivals.is_empty():
@@ -1483,25 +1466,19 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 		stage_warm_delta = stage_plan if not stage_plan.is_empty() and not stage_warm_skipped else {}
 		if _sliced():
 			load_phase = "prepare_hulls"
-			# Issue 3038: the hull prep runs on beside the effect warm-up below. Its cut workers keep going while the
-			# warm-ups draw; only their piece installs wait (gfx.cut_hold) until the warm-ups are done, then the prep
-			# finishes under the cover as before (cut_finish), so nothing is left for the battle's first frames.
-			var prep_res := [false, false]   # done, prepared; this load's own array, so a rebuilt battle never reads it
-			prep_result = prep_res
+			# Freeze intact hulls before drawing the effects. Shield workers can
+			# finish during those draws, as they did during the old cut pass.
+			preparing = true
 			var prep_fx = gfx
-			var prep_run := func() -> void:
-				prep_res[1] = await prep_fx.prepare_battle_hulls()
-				prep_res[0] = true
-			prep_run.call()
-			while not prep_result[0] and (not render_warmup or str(gfx.prep_step) != "cuts"):
+			var begin_prep := func() -> void:
+				prep.append(await prep_fx.prepare_battle_hulls(true))
+			begin_prep.call()
+			while prep.is_empty() and str(gfx.prep_step) != "shield skins":
 				await get_tree().process_frame
-				if _left(gen): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
-			if not prep_result[0] and not stage_warm_skipped:
-				gfx.cut_hold = true
-			elif prep_result[0]:
-				if not await _prep_finished(gen):
-					return
-				prep_checked = true
+				if _left(gen): return
+			if not prep.is_empty() and not prep[0]:
+				_load_worker_timeout("effects prep: " + gfx.prep_step)
+				return
 	if gfx != null and gfx.has_method("warmup") and render_warmup and not title_backdrop:
 		if stage_warm_skipped:
 			# issue 3055: the stage's effects drew every hull of this battle before; nothing new needs warming
@@ -1510,7 +1487,7 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 			if LoadClock.on:
 				LoadClock.note("stage_warm_skipped", true)
 			# Duet on PR 3079: the hull prep paused the late shader watch and only the warm-up starts it again, so a
-			# skipped warm-up starts it here (after the prep's held cuts install, as the warm-up does)
+			# skipped warm-up starts it here (after any remaining shield skins install)
 			if gfx.get("prep_running") == true:
 				gfx._late_watch_after_prep = true
 			else:
@@ -1544,11 +1521,15 @@ func _warmup(gen: int, arrivals: Array = [], prefetch_threat := false) -> void:
 		load_phase = "wreck_hulk_warm"
 		await board.warm_wreck_hulks(cam, func() -> bool: return not _left(gen))
 		if _left(gen): return
-	if not prep_result.is_empty() and not prep_checked:
-		if not prep_result[0]:
-			load_phase = "cut_finish"   # issue 3038: the hull prep's held cuts install now, still under the cover
-			gfx.cut_hold = false
-		if not await _prep_finished(gen):
+	if preparing:
+		if prep.is_empty():
+			load_phase = "shield_skins"
+			while prep.is_empty():
+				await get_tree().process_frame
+				if _left(gen): return
+		_print_prep_clock()
+		if not prep[0]:
+			_load_worker_timeout("effects prep: " + gfx.prep_step)
 			return
 	# The firing-arc outline first drew at the round 2 handoff in KILLFT (issue 1843).
 	# Use the camera's two held frames under the cover to draw its exact material and mesh format.
@@ -1658,7 +1639,7 @@ func _make_view_node(u: Dictionary) -> ShipView:
 # cover (worst ship 679 ms). Now the hull files load on worker threads from the moment the roster is known
 # (_preload_hulls), and the cover draws between build steps. The look overrides, scene attachment and effects
 # registration stay on the main thread. The log names the stage that costs most, so the next slice goes where the time is.
-const LOAD_SLICE_MS := 25.0   # leave room for the next indivisible build step before the 50 ms cap
+const LOAD_SLICE_MS := 8.0   # share a short slice across CPU steps, including the next ship
 const LOAD_GEOMETRY_SLICE_US := 8000   # a single renderer readback can consume the rest of the frame budget
 const LOAD_ROOM_SLICE_US := 8000       # room partition surface copy budget per frame slice (issue 2655 run 6)
 const HULL_WORKER_LIMIT_MS := 15_000
@@ -1906,6 +1887,8 @@ func _ls_yield(gen: int, force := false) -> bool:
 		return false
 	_ls["frames"] += 1
 	_ls_t = Time.get_ticks_usec()
+	var waits: Dictionary = _ls.get_or_add("frame_wait_us", {})
+	waits[_ls_step] = int(waits.get(_ls_step, 0)) + _ls_t - now
 	_ls_step_at = _ls_t
 	_ls_steps.clear()
 	return true
@@ -1915,7 +1898,7 @@ func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
 	SKEEP.event("ship %s prime paint (%s fmt %x)" % [load_ship_code,
 		StageIn._warm_shader_name(work["mat"]), int(work["surface"]["format"])])
 	var deadline := Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
-	_paint_tid = WorkerThreadPool.add_task(StageIn.bake_paint_prime.bind(work))
+	_paint_tid = WorkerThreadPool.add_task(StageIn.bake_paint_prime.bind(work), true, "ship paint prime")
 	# Yield at least once even for a cache hit. No second cold request or proxy draw shares this frame.
 	while true:
 		if not await _ls_yield(gen, true):
@@ -1939,16 +1922,60 @@ func _setup_ship_paint(sv: ShipView, gen: int, look_shader_sigs: Dictionary, pri
 		# The stager still primes any new material/layout. A remembered model need not stop just for a shader's first visit this load.
 		var looked := sv.setup_look(int(LOAD_SLICE_MS * 1000.0), null if known else look_shader_sigs, paint_ready)
 		# Flush new material shaders before the worker asks the renderer for their pipelines.
-		if not await _ls_yield(gen, not looked or not known):
+		if not await _ls_yield(gen, not looked):
 			return false
 		var work := stage.take_paint_prime()
 		if not work.is_empty():
 			_ls_mark("prime ship paint", Time.get_ticks_usec())
 			if not await _prime_ship_paint(gen, work):
 				return false
+			# This layout has already crossed both the shader flush and the
+			# worker fence. Binding it need not burn another frame.
+			look_shader_sigs[StageIn._warm_material_key(work.mat)] = true
 		if looked:
 			return true
 	return false
+
+
+func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
+	var u: Dictionary = install.unit
+	var sv: ShipView = install.view
+	var pm_was: Node.ProcessMode = install.mode
+	load_ship_code = sv.code
+	if not _hull_analysis.is_empty():
+		var tid := int(_hull_analysis.geometry.tid)
+		var wait_at := Time.get_ticks_usec()
+		_ls_mark("hull worker poll", wait_at)
+		while tid >= 0 and not WorkerThreadPool.is_task_completed(tid):
+			if Time.get_ticks_msec() >= install.deadline:
+				_load_worker_timeout("hull analysis " + sv.code)
+				return false
+			if not await _ls_yield(gen, true):
+				return false
+		_ls["wait"] += Time.get_ticks_usec() - wait_at
+	if not await _ls_yield(gen):
+		return false
+	var prof0: Dictionary = (gfx.prof as Dictionary).duplicate() if gfx != null and "prof" in gfx else {}
+	var tr := Time.get_ticks_usec()
+	_ls_mark("register effects", tr)
+	_register_fx_ship(u, sv, _hull_analysis)
+	_hull_analysis = {}
+	sv.process_mode = pm_was
+	var fx_us := Time.get_ticks_usec() - tr
+	_ls["fx"] += fx_us
+	if fx_us > _ls["worst_fx"]:
+		_ls["worst_fx"] = fx_us
+		_ls["worst_fx_code"] = sv.code
+		var parts := {}
+		if gfx != null and "prof" in gfx:
+			for k in gfx.prof:
+				if str(k).begins_with("add:"):
+					var d := int(gfx.prof[k]) - int(prof0.get(k, 0))
+					if d > 0:
+						parts[k] = d
+		_ls["worst_fx_parts"] = parts
+	hud.loading_count(install.count, total)
+	return await _ls_yield(gen, true)
 
 
 func _make_views_sliced(gen: int) -> bool:
@@ -1964,6 +1991,7 @@ func _make_views_sliced(gen: int) -> bool:
 		"ship_warm_us": 0, "ship_warm_frames": 0, "room_worst_steps": {},
 		"worst_stages": {}, "worst_fx_code": "", "worst_fx_parts": {}, "worker_insts": 0}
 	var ok := true
+	var pending := {}
 	var look_shader_sigs := {}
 	hud.loading_count(0, total)
 	for i in total:
@@ -2020,7 +2048,7 @@ func _make_views_sliced(gen: int) -> bool:
 		sv.setup_begin(u, board.hex_world(u["q"], u["r"]), true, true)
 		load_ship_code = sv.code
 		var used := Time.get_ticks_usec() - ts
-		ok = await _ls_yield(gen, not warm_model)
+		ok = await _ls_yield(gen)
 		if not ok:
 			return false
 		var room_time := [Time.get_ticks_usec(), 0]
@@ -2059,7 +2087,7 @@ func _make_views_sliced(gen: int) -> bool:
 		used += room_us
 		if room_us > 0:
 			sv.stage_us["rooms"] = room_us
-		ok = await _ls_yield(gen, not warm_model)
+		ok = await _ls_yield(gen)
 		if not ok:
 			return false
 		# Match the covered warm queue to the painted layout before any cold override binds.
@@ -2067,6 +2095,14 @@ func _make_views_sliced(gen: int) -> bool:
 		if not await _setup_ship_paint(sv, gen, look_shader_sigs, prime):
 			return false
 		used += int(sv.stage_us.get("look", 0))
+		# One previous geometry job can run during this ship's read, room
+		# split and paint. Finish in roster order before exposing another
+		# neighbour to the clearance solver or keying another hull.
+		if not pending.is_empty():
+			if not await _install_ship(gen, pending, total):
+				return false
+			pending = {}
+			load_ship_code = sv.code
 		var te := Time.get_ticks_usec()
 		_ls_mark("fit and finish", te)
 		sv.setup_end()
@@ -2074,7 +2110,7 @@ func _make_views_sliced(gen: int) -> bool:
 		sv.set_marker(u["side"] == "player")
 		used += Time.get_ticks_usec() - te
 		if staged:
-			ok = await _ls_yield(gen, not warm_model)
+			ok = await _ls_yield(gen)
 			if not ok:
 				return false
 			# Warm the real drop-line and dot shaders once on the first combat ship regardless of
@@ -2146,7 +2182,7 @@ func _make_views_sliced(gen: int) -> bool:
 		# then leave the geometry and sampling to the worker.
 		var pm_was: Node.ProcessMode = sv.process_mode
 		sv.process_mode = Node.PROCESS_MODE_DISABLED
-		ok = await _ls_yield(gen, not warm_model)
+		ok = await _ls_yield(gen)
 		if not ok:
 			return false
 		if gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship"):
@@ -2184,47 +2220,14 @@ func _make_views_sliced(gen: int) -> bool:
 			if g_us > int(_ls.get("worst_geo", 0)):
 				_ls["worst_geo"] = g_us
 				_ls["worst_geo_code"] = sv.code
-			var tid := int(_hull_analysis["geometry"]["tid"])
-			if tid >= 0:
-				var wait_at := Time.get_ticks_usec()
-				_ls_mark("hull worker poll", wait_at)
-				deadline = Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS
-				while true:
-					ok = await _ls_yield(gen, true)
-					if not ok:
-						return false
-					if WorkerThreadPool.is_task_completed(tid):
-						break
-					if Time.get_ticks_msec() >= deadline:
-						_load_worker_timeout("hull analysis " + sv.code)
-						return false
-				_ls["wait"] += Time.get_ticks_usec() - wait_at
-		ok = await _ls_yield(gen)
-		if not ok:
+		var install := {"unit": u, "view": sv, "mode": pm_was, "count": i + 1,
+			"deadline": Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS}
+		if not _hull_analysis.is_empty() and int(_hull_analysis.geometry.tid) >= 0:
+			pending = install
+		elif not await _install_ship(gen, install, total):
 			return false
-		var prof0: Dictionary = (gfx.prof as Dictionary).duplicate() if gfx != null and "prof" in gfx else {}
-		var tr := Time.get_ticks_usec()
-		_ls_mark("register effects", tr)
-		_register_fx_ship(u, sv, _hull_analysis)
-		_hull_analysis = {}
-		sv.process_mode = pm_was
-		var fx_us := Time.get_ticks_usec() - tr
-		_ls["fx"] += fx_us
-		if fx_us > _ls["worst_fx"]:
-			_ls["worst_fx"] = fx_us
-			_ls["worst_fx_code"] = sv.code
-			var parts := {}
-			if gfx != null and "prof" in gfx:
-				for k in gfx.prof:
-					if str(k).begins_with("add:"):
-						var d := int(gfx.prof[k]) - int(prof0.get(k, 0))
-						if d > 0:
-							parts[k] = d
-			_ls["worst_fx_parts"] = parts
-		hud.loading_count(i + 1, total)
-		ok = await _ls_yield(gen, not warm_model)
-		if not ok:
-			return false
+	if not pending.is_empty() and not await _install_ship(gen, pending, total):
+		return false
 	_ls_record(Time.get_ticks_usec())
 	_ls["ships"] = total
 	_ls["ms"] = (Time.get_ticks_usec() - t0) / 1000
@@ -2241,6 +2244,7 @@ func _make_views_sliced(gen: int) -> bool:
 		_ls["setup"] / 1000, _ls["worst_setup"] / 1000, _ls["worst_code"], _us_ms(_ls["worst_stages"]),
 		_ls["fx"] / 1000, _ls["worst_fx"] / 1000, _ls["worst_fx_code"], _us_ms(_ls["worst_fx_parts"]),
 		int(_ls.get("geo", 0)) / 1000, int(_ls.get("worst_geo", 0)) / 1000, str(_ls.get("worst_geo_code", "-")), _ls["wait"] / 1000, _ls["worker_insts"]])
+	print("[load] ship frame waits (ms) ", _us_ms(_ls.get("frame_wait_us", {})))
 	if int(_ls["ship_warm_frames"]) > 0:
 		print("[load] ship pipeline warm-up: %.1f ms wall time over %d frames (CPU stretches counted above)" %
 			[float(_ls["ship_warm_us"]) / 1000.0, _ls["ship_warm_frames"]])

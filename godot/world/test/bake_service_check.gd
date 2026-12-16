@@ -17,8 +17,14 @@ class GateBake extends BAKE:
 	var mock_bc7_support := false
 	var gate := Semaphore.new()
 	var entered := Semaphore.new()
+	var hold_replies := false
 	var interrupt_strip := false
 	var strips := 0
+
+	func _collect_finished() -> void:
+		if not hold_replies:
+			super._collect_finished()
+
 
 	func _work(work: Dictionary, worker: Worker) -> Dictionary:
 		if work.key == fail_key: return {}
@@ -91,6 +97,26 @@ class ParallelBake extends BAKE:
 		var image := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
 		image.fill(Color.RED if params.pass_id == 0 else Color.BLUE)
 		return image
+
+
+# Exercise the same ownership decision as the device path with two workers
+# racing a cold shader. Keep the first in compute until the second redirects.
+class AffinityBake extends ParallelBake:
+	var redirected := Semaphore.new()
+
+	func _compute(worker: Worker, code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
+		var transfer := _claim_pipeline(worker, code)
+		if not transfer.is_empty():
+			redirected.post()
+			return transfer
+		return super._compute(worker, code, params, size, board, half_float)
+
+
+class WarmBake extends ParallelBake:
+	func _compute(worker: Worker, code: String, params: Dictionary, size: Vector2i, board: bool, half_float := false) -> Dictionary:
+		_claim_pipeline(worker, _compute_source(code, params, size, board, half_float).code)
+		if params.pass_id == 1: return {"failure": "shader"}
+		return {"maps": _pixels(params, size)}
 
 
 var failures := 0
@@ -440,6 +466,57 @@ func _parallel() -> void:
 	svc.free()
 
 
+func _warm_pipeline() -> void:
+	var code := PLANET.bake_code()
+	var params := PLANET.warm_params()
+	var svc := WarmBake.new()
+	root.add_child(svc)
+	if DisplayServer.get_name() == "headless":
+		var headless := BAKE.new()
+		_check(not headless.warm_pipeline(code, params) and headless._jobs.is_empty(), "no warm job headless")
+		headless.free()
+	var files := DirAccess.get_files_at(folder)
+	for i in 2:
+		params.pass_id = i
+		_check(svc.warm_pipeline(code, params) and not svc.warm_pipeline(code, params), "queue only one warm per program")
+		var replies := _finished(svc, 1)
+		_check(replies.size() == 1 and replies[0].work.size == Vector2i(8, 8) and replies[0].value.warmed == (i == 0), "warm reports compute result")
+		svc._collect_finished()
+		_check(svc._jobs.is_empty() and not svc.warm_pipeline(code, params), "skip an owned pipeline")
+		code += "\n"
+	_check(BAKE._pins.is_empty() and BAKE._cache.is_empty() and svc._unsaved.is_empty() and DirAccess.get_files_at(folder) == files
+		and svc._failed_shaders.is_empty() and svc._worker_failed_shaders.is_empty(), "warm leaves no pins, maps, files or shader failures")
+	svc._join_worker()
+	svc.free()
+
+
+func _affinity() -> void:
+	var svc := AffinityBake.new()
+	svc.name = "WorldBakes"
+	root.add_child(svc)
+	svc.set_process(false)
+	var keys: Array[String] = []
+	for i in 2:
+		keys.append(svc.request_bake("paired" + str(i), "same program", {"pass_id": i}, SMALL, 1))
+	var until := Time.get_ticks_msec() + 5000
+	while Time.get_ticks_msec() < until and not svc.redirected.try_wait():
+		OS.delay_msec(1)
+	svc.release.post(2)
+	var replies := _finished(svc, 2)
+	_check(replies.size() == 2 and replies[0].work.worker_id == replies[1].work.worker_id
+		and replies.any(func(r): return r.work.has("pipeline_variant")), "one device owns both cold passes")
+	await process_frame
+	await process_frame
+	_check(svc._jobs.is_empty(), "worker handback runs even with node processing disabled")
+	if svc._jobs.is_empty():
+		var a := await svc.result(keys[0])
+		var b := await svc.result(keys[1])
+		_check(a != null and b != null and a.get_pixel(0, 0) == Color.RED and b.get_pixel(0, 0) == Color.BLUE,
+			"pipeline reuse preserves both parameter sets")
+	BAKE.clear_static()
+	svc.free()
+
+
 func _parallel_retirement() -> void:
 	var palette := {"kind": 3, "a": Vector3.RIGHT, "b": Vector3.UP, "c": Vector3.BACK}
 	var before := Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)
@@ -642,7 +719,7 @@ func _gpu() -> void:
 	root.add_child(svc)
 	svc.add_to_group("battle_loading")
 	# Let the engine's rendering server tick, but hold all results in the worker mailbox.
-	svc.set_process(false)
+	svc.hold_replies = true
 	var parity: Array = []
 	for look in [[1, 6], [4, 8], [3, 7]]:
 		var spec := PLANET.board_job(look[0], look[1])
@@ -661,7 +738,7 @@ func _gpu() -> void:
 		svc._mutex.lock()
 		replies = svc._finished.duplicate()
 		svc._mutex.unlock()
-	svc.set_process(true)
+	svc.hold_replies = false
 	_check(replies.size() == 12, "three board jobs and nine independent legacy passes completed")
 	var devices := 0
 	var pipelines := 0
@@ -735,6 +812,8 @@ func _run() -> void:
 	await _early()
 	await _queue_and_close()
 	await _parallel()
+	await _affinity()
+	_warm_pipeline()
 	await _parallel_retirement()
 	await _planet_pair()
 	await _disk()

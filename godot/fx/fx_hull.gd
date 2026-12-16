@@ -1439,7 +1439,7 @@ static func _partition_rooms_sliced(mi: MeshInstance3D, checkpoint: Callable, on
 			out.resize(raw_surfs.size())
 			var tid := WorkerThreadPool.add_task(func() -> void:
 				for k in raw_surfs.size():
-					out[k] = _decode_surface_lods(raw_surfs[k]))
+					out[k] = _decode_surface_lods(raw_surfs[k]), true, "room LOD decode")
 			if on_worker.is_valid():
 				on_worker.call(tid)
 			while not WorkerThreadPool.is_task_completed(tid):
