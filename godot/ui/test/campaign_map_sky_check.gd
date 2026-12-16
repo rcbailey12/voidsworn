@@ -4,7 +4,7 @@ extends SceneTree
 # fallback on gl_compatibility and VS_SKY_HDR_BAKE=0, R517 P1 spiral galaxy framed inside
 # the map camera cone, ST-B pinpoint stars scaled to the 36-degree map lens, SKY-C stage
 # 1/2/3 matching sector, and zero duplicate sky bakes between map and battle in the same
-# sector), keeps BACKDROP_K = 0.5 dimming, _tier_lights layers, _debris animation, and
+# sector), keeps the BACKDROP_K dimming, _tier_lights layers, _debris animation, and
 # shares world.gd's lensed Hollow Sun core/disc/haze/lens shaders at map scale (SUN_R).
 # Run: godot --headless --path godot --script res://ui/test/campaign_map_sky_check.gd
 
@@ -280,7 +280,7 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 		var smat: ShaderMaterial = chart.env.sky.sky_material as ShaderMaterial if chart.env.sky != null else null
 		_check(chart.env.background_mode == Environment.BG_SKY
 			and is_equal_approx(chart.env.background_energy_multiplier, Map3D.BACKDROP_K),
-			"sector %d keeps BG_SKY and BACKDROP_K = 0.5 dimming (%.3f)" % [sector, chart.env.background_energy_multiplier])
+			"sector %d keeps BG_SKY and the BACKDROP_K dimming (%.3f)" % [sector, chart.env.background_energy_multiplier])
 		_check(sw.has_player_sky() and smat != null and smat == sw._sky_mat
 			and smat.shader == SKEEP.of(SKY.SKY_PREVIEW),
 			"sector %d binds shared SKY-C battle sky shader via world.gd" % sector)

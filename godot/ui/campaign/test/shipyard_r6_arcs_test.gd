@@ -305,12 +305,15 @@ func _verify_ship(yard: Yard, ship: Dictionary, spec: Dictionary) -> void:
 		check(expected_hit >= int(rules.HIT_FLOOR) and expected_hit <= int(rules.HIT_CAP), "%s row %d hit %d%% inside the battle limits" % [tpl, i, expected_hit])
 		check(line.contains(expected_volley + " dmg"), "%s row %d labels volley damage (%s)" % [tpl, i, line])
 		check(line.contains("Range %d" % int(round(float(w["r"])))), "%s row %d labels range (%s)" % [tpl, i, line])
-		check(line.contains("%d%% hit at %d" % [expected_hit, int(summary["opt_range"])]), "%s row %d labels hit %% at best range (%s)" % [tpl, i, line])
+		# Issue 4030: three figures ("35 dmg · Range 5 · 72% hit") and plain tags; the falloff detail is the hover's
+		check(line.begins_with("%s dmg · Range %d · %d%% hit" % [expected_volley, int(round(float(w["r"]))), expected_hit]),
+			"%s row %d reads dmg, range, hit (%s)" % [tpl, i, line])
 		if tpl == "cathedral" and w["id"] == "lance":
-			check(line.contains("60% shield pierce"), "cathedral Oath lance labels 60% shield pierce (not armor pierce): " + line)
+			check(line.contains("Pierces shields") and not line.contains("Pierces armor") and str(summary["tooltip"]).contains("Shield pierce: 60%"),
+				"cathedral Oath lance tags Pierces shields (60% on hover, not armor pierce): " + line)
 		if tpl == "cathedral" and w["id"] == "flak":
-			check(line.contains("3x vs wings") and not line.contains("wings/torp"),
-				"cathedral Spark flak labels 3x vs wings (never wings/torp): " + line)
+			check(line.contains("Anti-wing") and not line.contains("wings/torp"),
+				"cathedral Spark flak tags Anti-wing (3x on hover, never wings/torp): " + line)
 			var tip_s: String = str(summary["tooltip"])
 			check(tip_s.contains("Vs wings: 3x damage") and tip_s.contains("Point defence: %d intercepts a round" % int(rules.PD_INTERCEPTS)) and not tip_s.contains("fighters and torpedoes"),
 				"cathedral Spark flak tooltip separates wings damage multiplier from torpedo/rocket interception: " + tip_s.replace("\n", " | "))

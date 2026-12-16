@@ -46,12 +46,17 @@ const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory 
 const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Nemesis, read only
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
 const NO_REPAIR := "No repair before boss"   # issue 4012: the hurt-fleet warning's words, with the kit's warning shape
-const BACKDROP_K := 0.5       # the backdrop's strength in the Briefing build ("dimmed about half")
+const BACKDROP_K := 0.7       # the backdrop's strength (issue 4030: lifted from 0.5 so the nebula and stars read; the core stays black)
 const LAYER_AHEAD := 2        # render layer of the stops further on (lit by the Hollow Sun at TIER_LIGHT[1])
 const LAYER_BEHIND := 4       # render layer of the stops behind you or cut off (TIER_LIGHT[2])
 const LAYER_SCENERY := 8
 var region_scenery: Node3D
-const TIER_LIGHT := [1.0, 0.75, 0.375]   # cut-off stops have half the ahead brightness
+const TIER_LIGHT := [1.0, 0.85, 0.6]   # issue 4030: floors raised so stops further on and behind you still read
+# Issue 4030 (Ryan Dec 15: the map was nearly black): the sector's ambient and fill never drop below these, so stops,
+# stations and the fleet read in every sector; the Hollow Sun's core and disc are unshaded and stay black and crisp.
+const AMBIENT_FLOOR := 0.55
+const FILL_FLOOR := 0.5
+const LIGHT_LIFT := 1.35
 const TIER_SCALE := [1.0, 0.85, 0.425]
 var ui                        # campaign_ui.gd
 var intel
@@ -132,6 +137,7 @@ var _queued_jump := false   # a Jump pressed during loading; it jumps to the con
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var sector_world: Node3D
 var _fill: DirectionalLight3D
+var _rim: DirectionalLight3D      # issue 4030: a soft back light that rims stops, stations and the fleet
 var reduce_motion := false
 var reduce_flashing := false
 var _sun_body := {}
@@ -170,6 +176,8 @@ func _ready() -> void:
 	env.adjustment_enabled = true; env.adjustment_contrast = 1.06; env.adjustment_saturation = 1.08
 	var we = WorldEnvironment.new(); we.environment = env; vp.add_child(we)
 	_fill = DirectionalLight3D.new(); _fill.rotation_degrees = Vector3(-38, 150, 0); _fill.light_color = Color(0.62, 0.72, 1.0); vp.add_child(_fill)
+	_rim = DirectionalLight3D.new(); _rim.basis = Basis.looking_at(Vector3(0.25, -0.5, 0.83), Vector3.UP)
+	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = 0.6; vp.add_child(_rim)
 	cam = Camera3D.new(); cam.fov = 36.0; cam.near = 0.5; cam.far = 4000.0; vp.add_child(cam)
 	sheet_veil = TextureRect.new(); sheet_veil.texture = GS.sheet_veil(); sheet_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.anchor_right = 0.43; sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
@@ -393,7 +401,8 @@ func _build(sig: String) -> void:
 	sys = System.new(); sys.rng = _rng; sys.q = 1.0 if quality != "low" else 0.0; sys.backdrop_k = BACKDROP_K
 	sys.set_sector(int(C.RUN["sector"]))
 	sys.region = str(m.get("region", ""))
-	env.ambient_light_energy = sys.approach["ambient"]; _fill.light_energy = sys.approach["fill"]
+	env.ambient_light_energy = maxf(AMBIENT_FLOOR, float(sys.approach["ambient"]) * LIGHT_LIFT)
+	_fill.light_energy = maxf(FILL_FLOOR, float(sys.approach["fill"]) * LIGHT_LIFT)
 	props = Props.new(sys); _drones.clear()
 	sector_world = World.new(); root3.add_child(sector_world)
 	var shell := get_tree().root.get_node_or_null("Main")

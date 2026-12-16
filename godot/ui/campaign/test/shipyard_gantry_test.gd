@@ -99,11 +99,9 @@ func _run() -> void:
 	check(repair_item.get_index() == 0 and mark_item.get_parent() == repair_item.get_parent() and mark_item.get_index() == 1,
 		"Repair heads the action column and the Mark upgrade follows it")
 	var repair := _button("repair", uid)
-	var preview: Label
 	_hover(repair)
-	for rendered in _preview_labels(yard):
-		if rendered.get_meta("preview_row")["stat_key"] == "hull": preview = rendered
-	check(preview != null and preview.text == "Hull 94 to 135 (+41)", "repair hover writes the exact live old, new and delta")
+	check(yard._delta_stats.tooltip_text.split("\n").has("Hull 94 to 135 (+41)") and yard._tracks["hull"]["col"].get_meta("track_state") == "gain",
+		"repair hover moves the Hull track and its change list says the exact live old, new and delta")
 	check(_snapshot() == before, "opening and hovering the yard leave the run, RNG and UID alone")
 	_expect_preview(yard, "repair", uid)
 	_expect_preview(yard, "upgradeMk", uid)
@@ -267,7 +265,7 @@ func _check_partial_repair(ship: Dictionary) -> void:
 	var repair := _button("repair", uid)
 	check(not repair.disabled and repair.text == "Repair 18 of 20 for 9", "the visible Repair label shows the partial quote")
 	_hover(repair)
-	var rows := _preview_labels(_yard()).map(func(l): return l.get_meta("preview_row"))
+	var rows := _preview_rows(_yard())
 	var mark := _button("upgradeMk", uid)
 	var quote: Dictionary = C.preview_op("upgradeMk", uid)[0]
 	check(mark.text == "Hull to Mk II\n" + C.numstr(quote["cost"]) + " credits" and mark.disabled and _reason_above(mark, quote["disabled_reason"]), "Mark shows its previewed quote with unit and disabled reason")
@@ -2245,7 +2243,7 @@ func _expect_preview(yard: Yard, action: String, key: String, slot := -1) -> voi
 	# Wave 2B (issue 4000): a Hull Broker offer is compared against the selected ship, as the yard shows it.
 	var rows: Array = PreviewOp.plan(C, action, key, slot, yard.compare_baseline(action))["rows"]
 	var expected := rows.filter(func(r): return not is_zero_approx(float(r["delta"])))
-	var actual := _preview_labels(yard).map(func(l): return l.get_meta("preview_row"))
+	var actual := _preview_rows(yard)
 	check(actual == expected, action + " renders the PreviewOp rows exactly")
 	check(_snapshot() == before, action + " preview is read-only")
 	_unhover(button)
@@ -2260,7 +2258,8 @@ func _pick(uid: String) -> void:
 func _hover(button: Button) -> void: button.get_parent().mouse_entered.emit()
 func _unhover(button: Button) -> void: button.get_parent().mouse_exited.emit()
 func _labels(n: Node) -> Array: return n.find_children("*", "Label", true, false)
-func _preview_labels(yard: Yard) -> Array: return _labels(yard).filter(func(l): return l.has_meta("preview_row"))
+# Issue 4030: the full change list is the preview tags' hover (the chips and tracks show the moved figures).
+func _preview_rows(yard: Yard) -> Array: return yard._delta_stats.get_meta("preview_rows", [])
 func _meter_keys(yard: Yard) -> Array: return yard._meters.keys()
 func _snapshot() -> String: return C.save_text() + "|" + str(C.rng.rng_s) + "|" + str(C.UID)
 

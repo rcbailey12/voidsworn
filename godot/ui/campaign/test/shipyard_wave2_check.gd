@@ -149,8 +149,15 @@ func _check_hull_compare() -> void:
 		"every compare row runs from the selected ship's own figure to the offer's (hull from 94, not from zero)")
 	check(anchored["rows"].any(func(r): return r["stat_key"] == "volley") and anchored["rows"].any(func(r): return r["stat_key"] == "reach"),
 		"the compare carries the whole volley and the reach")
-	var shown := _preview_labels(yard).map(func(l): return l.get_meta("preview_row"))
-	check(shown == anchored["rows"].filter(func(r): return not is_zero_approx(float(r["delta"]))), "the Preview list renders the anchored rows exactly")
+	var shown := _preview_rows(yard)
+	check(shown == anchored["rows"].filter(func(r): return not is_zero_approx(float(r["delta"]))), "the preview's change list carries the anchored rows exactly")
+	# Issue 4030: no PREVIEW list repeating the chips and tracks; the armament rows stay; other trade-offs are at most
+	# three tags on the ARMAMENT line; the stat chips carry their own deltas.
+	check(not _labels(yard).any(func(l): return l.is_visible_in_tree() and l.text.to_upper() == "PREVIEW") and yard._live_stats.is_visible_in_tree(),
+		"the preview shows no PREVIEW list and keeps the armament rows in place")
+	check(not yard._delta_stats.visible or yard._delta_stats.text.split(" · ").size() <= 3, "at most three trade-off tags: " + yard._delta_stats.text)
+	check(yard._tiles.values().any(func(t): return t["tile"].get_meta("tile_state", "rest") in ["gain", "loss"] and t["mark"].visible),
+		"the stat chips show the compare inline with the delta shape")
 	# The tracks: the warden is lighter than the flagship on hull, so Hull falls (hollow steel, apex down).
 	var hull: Dictionary = yard._tracks["hull"]
 	check(hull["col"].get_meta("track_state") == "loss" and hull["was"].visible and hull["mark"].visible
@@ -195,8 +202,8 @@ func _check_compare_toggle() -> void:
 	var geo: Dictionary = yard.diagram.get_delta_geometry()
 	check(not geo.get("compare", true) and geo["gained_cells"].is_empty() and geo["lost_cells"].is_empty(), "with compare off the bench drops the ghost")
 	var alone := PreviewOp.plan(C, "buyHull", "warden", -1)
-	var shown := _preview_labels(yard).map(func(l): return l.get_meta("preview_row"))
-	check(shown == alone["rows"].filter(func(r): return not is_zero_approx(float(r["delta"]))), "with compare off the Preview list is the offer's own rows")
+	var shown := _preview_rows(yard)
+	check(shown == alone["rows"].filter(func(r): return not is_zero_approx(float(r["delta"]))), "with compare off the change list is the offer's own rows")
 	var hint: Button = yard.find_child("KeyHint_C", true, false)
 	check(hint != null, "the Hull Broker shows the [C] Compare key hint")
 	if hint != null:
@@ -364,9 +371,10 @@ func _check_scales() -> void:
 		var watched: Array = []
 		watched.append_array(yard.find_child("CompareTracks", true, false).find_children("*", "Label", true, false))
 		watched.append_array(yard._strip.find_children("*", "Label", true, false))
-		watched.append_array(_preview_labels(yard))
+		watched.append_array(yard._tiles.values().map(func(t): return t["value"]))
+		watched.append(yard._delta_stats)
 		watched = watched.filter(func(l): return l.is_visible_in_tree() and not l.text.is_empty())
-		check(watched.size() >= 10, tag + ": the tracks, the strip and the Preview list have words to check")
+		check(watched.size() >= 10, tag + ": the tracks, the strip, the stat chips and the preview tags have words to check")
 		var small := watched.filter(func(l): return l.get_theme_font_size("font_size") < floor_px)
 		check(small.is_empty(), tag + ": nothing below 17 px: " + str(small.map(func(l): return l.text)))
 		var dim := watched.filter(_low_contrast)
@@ -377,7 +385,7 @@ func _check_scales() -> void:
 		# Across: always inside the inspector. Down: inside, or the inspector shows its scroll bar (issue 3763's rule).
 		var scrolls: bool = yard.inspector_scroll.get_v_scroll_bar().visible
 		var outside := watched.filter(func(l): return not _inside(l.get_global_rect(), bounds, scrolls))
-		check(outside.is_empty(), tag + ": every track, strip and Preview word sits inside the inspector: " + str(outside.map(func(l): return l.text)))
+		check(outside.is_empty(), tag + ": every track, strip, chip and tag word sits inside the inspector: " + str(outside.map(func(l): return l.text)))
 		# Overlaps: inside each track head, across the tracks, track column against the arc schematic, and across the strip.
 		var heads: Array = []
 		for key in yard._tracks:
@@ -397,8 +405,9 @@ func _check_scales() -> void:
 			if not grp.visible: continue
 			strip_bits = grp.get_children().filter(func(c): return c.visible).map(func(c): return c.get_global_rect())
 			check(_overlaps(strip_bits) == 0, tag + ": inside " + str(grp.name) + " nothing overlaps")
-		for line in _preview_labels(yard).map(func(l): return l.get_parent()):
-			check(_overlaps(line.get_children().map(func(c): return c.get_global_rect())) == 0, tag + ": a Preview row's shape and words do not overlap")
+		for t in yard._tiles.values():
+			var bits: Array = [t["value"], t["mark"]].filter(func(c): return c.is_visible_in_tree()).map(func(c): return c.get_global_rect())
+			check(_overlaps(bits) == 0, tag + ": a stat chip's figure and delta shape do not overlap")
 		_unhover(buy)
 	await _resize(Vector2i(1920, 1080), 1.0)
 
@@ -538,7 +547,8 @@ func _pick(uid: String) -> void:
 func _hover(button: Button) -> void: button.get_parent().mouse_entered.emit()
 func _unhover(button: Button) -> void: button.get_parent().mouse_exited.emit()
 func _labels(n: Node) -> Array: return n.find_children("*", "Label", true, false)
-func _preview_labels(yard: Yard) -> Array: return _labels(yard).filter(func(l): return l.has_meta("preview_row"))
+# Issue 4030: the full change list is the preview tags' hover (the chips and tracks show the moved figures).
+func _preview_rows(yard: Yard) -> Array: return yard._delta_stats.get_meta("preview_rows", [])
 func _meter_keys(yard: Yard) -> Array: return yard._meters.keys()
 func _snapshot() -> String: return C.save_text() + "|" + str(C.rng.rng_s) + "|" + str(C.UID)
 

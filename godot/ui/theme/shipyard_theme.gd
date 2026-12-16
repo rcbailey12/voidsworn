@@ -371,24 +371,17 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 
 	var dmg_str: String = C.numstr(snappedf(volley, 0.1)) + " dmg"
 	var per_shot_str: String = C.numstr(snappedf(per_shot, 0.1))
-	var parts := PackedStringArray()
+	# Issue 4030: three scannable figures, then plain tags only for what sets the gun apart; the falloff and the exact
+	# pierce and multipliers are the row's tip.
+	var parts := PackedStringArray([dmg_str, "Range %d" % max_range, "%d%% hit" % best_hit])
+	if pierce_pct > 0 or ion_mult > 1.0:
+		parts.append("Pierces shields" if pierce_pct > 0 else "Strips shields")
+	if armor_pierce_pct > 0:
+		parts.append("Pierces armor")
 	if vs_sq > 1.0:
-		parts.append("%s (%sx vs wings)" % [dmg_str, C.numstr(snappedf(vs_sq, 0.1))])
-	else:
-		parts.append(dmg_str)
-	if pierce_pct > 0:
-		parts.append("%d%% shield pierce" % pierce_pct)
-	elif armor_pierce_pct > 0:
-		parts.append("%d%% armor pierce" % armor_pierce_pct)
-	elif ion_mult > 1.0:
-		parts.append("%sx vs shields" % C.numstr(snappedf(ion_mult, 0.1)))
-	if opt_range < max_range and pierce_pct == 0 and armor_pierce_pct == 0 and ion_mult <= 1.0:
-		parts.append("Range %d (nominal %d)" % [max_range, opt_range])
-	else:
-		parts.append("Range %d" % max_range)
+		parts.append("Anti-wing")
 	if reload_cd > 0:
 		parts.append("Reload %d" % reload_cd)
-	parts.append("%d%% hit at %d" % [best_hit, opt_range])
 
 	var badge_kind := "volley"
 	if kind == "flak":
