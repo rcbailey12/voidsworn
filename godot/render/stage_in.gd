@@ -40,6 +40,9 @@ var _warm_mi: MeshInstance3D = null
 var _warm_vp_key := ""
 var _primed_paint := {}      # shader and vertex layout -> worker completed
 var _pending_paint := {}     # one cold shader/layout job, before its first override bind
+var last_warm_draws := 0
+var last_warm_skipped := 0
+var last_warm_unsupported := 0
 
 
 static func ship_warm_enabled() -> bool:
@@ -94,6 +97,9 @@ static func bake_paint_prime(work: Dictionary) -> void:
 # the real vertex layout, shadow mesh layout and material before the real mesh enters the scenario.
 func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callable(), lit := false,
 		step_frame := Callable(), key_light: DirectionalLight3D = null, root_node: Node3D = null) -> bool:
+	last_warm_draws = 0
+	last_warm_skipped = 0
+	last_warm_unsupported = 0
 	if not ship_warm_enabled():
 		return true
 	# Directional shadow culling also checks the drawing camera's mask in Godot 4.7. Use
@@ -137,10 +143,12 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 			var key := "%s:%s:%d:%d:%d:%d:%s:%s" % [_warm_material_key(mat), _warm_material_key(overlay), fmt, shadow_fmt,
 				cast_shadow, gi_mode, mirrored, lit]
 			if _warmed.has(key):
+				last_warm_skipped += 1
 				mi_warmed += 1
 				continue
 			var proxy := _triangle(fmt, shadow_fmt)
 			if proxy == null:
+				last_warm_unsupported += 1
 				continue
 			if warm == null:
 				if reuse_vp:
@@ -181,6 +189,7 @@ func warm_meshes(host: Node3D, nodes: Array, label: String, keep_going := Callab
 					_drop_warm_viewport()
 				return false
 			_warmed[key] = true
+			last_warm_draws += 1
 			mi_warmed += 1
 		# Issue 2655 run 6: once every surface of a staged ship mesh is warmed in _warm_viewport,
 		# mark that instance so off-screen ships (such as D20_23) release immediately
@@ -361,12 +370,56 @@ static func _shadow_format(mesh: ArrayMesh, surface: int) -> int:
 	return shadow.surface_get_format(surface)
 
 
+static func _triangle_supported(fmt: int) -> bool:
+	var supported := (Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT
+		| Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX)
+	return (fmt & ((1 << Mesh.ARRAY_MAX) - 1) & ~supported) == 0 and (fmt & Mesh.ARRAY_FLAG_USE_2D_VERTICES) == 0
+
+
+static func warm_keys_for(nodes: Array, lit := false, root_node: Node3D = null) -> Dictionary:
+	var keys: Array[String] = []
+	var unsupported := 0
+	for source in nodes:
+		var mi := source as MeshInstance3D
+		var mesh := (mi.mesh if mi != null else source) as Mesh
+		var array_mesh := mesh as ArrayMesh
+		var prim_mesh := mesh as PrimitiveMesh
+		if (array_mesh == null and prim_mesh == null) or (mi != null and mi.skin != null):
+			continue
+		if array_mesh != null and array_mesh.get_blend_shape_count() > 0:
+			continue
+		var cast_shadow := (mi.cast_shadow if mi != null else GeometryInstance3D.SHADOW_CASTING_SETTING_ON) if lit else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var gi_mode := mi.gi_mode if mi != null else GeometryInstance3D.GI_MODE_STATIC
+		var overlay := mi.material_overlay if mi != null else null
+		var mirrored := _is_mirrored(mi, root_node)
+		var surf_count := array_mesh.get_surface_count() if array_mesh != null else 1
+		for surface in surf_count:
+			var fmt := 0
+			if array_mesh != null:
+				if array_mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				fmt = array_mesh.surface_get_format(surface)
+			else:
+				var raw := RenderingServer.mesh_get_surface(prim_mesh.get_rid(), 0)
+				if int(raw.get("primitive", -1)) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				fmt = int(raw.get("format", 0))
+			var mat := mi.get_active_material(surface) if mi != null else mesh.surface_get_material(surface)
+			if mat == null:
+				continue
+			if not _triangle_supported(fmt):
+				unsupported += 1
+				continue
+			var shadow_fmt := _shadow_format(array_mesh, surface) if array_mesh != null and cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF else 0
+			keys.append("%s:%s:%d:%d:%d:%d:%s:%s" % [_warm_material_key(mat), _warm_material_key(overlay), fmt, shadow_fmt,
+				cast_shadow, gi_mode, mirrored, lit])
+	return {"keys": keys, "unsupported": unsupported}
+
+
 # The PSO needs the vertex layout, not the authored data. Skip unusual formats instead of
 # guessing at skin, custom attribute or 2D layouts. Those meshes still go through stage-in.
 static func _triangle(fmt: int, shadow_fmt := 0) -> ArrayMesh:
-	var supported := (Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT
-		| Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX)
-	if (fmt & ((1 << Mesh.ARRAY_MAX) - 1) & ~supported) or (fmt & Mesh.ARRAY_FLAG_USE_2D_VERTICES):
+	if not _triangle_supported(fmt):
 		return null
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
@@ -500,6 +553,15 @@ func prune_freed() -> int:
 			if not _key_alive(String(key), pair[1]):
 				table.erase(key)
 				dropped += 1
+	return dropped
+
+
+static func prune_warm_dict(table: Dictionary) -> int:
+	var dropped := 0
+	for key in table.keys():
+		if not _key_alive(String(key), false):
+			table.erase(key)
+			dropped += 1
 	return dropped
 
 

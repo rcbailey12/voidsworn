@@ -352,33 +352,39 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	props.name = "Terrain"
 	add_child(props)
 	t = _step("grid", t)
+	var wreck_cells := {}
+	for feet in saved_wrecks.values():
+		for cell: Vector2i in feet:
+			wreck_cells[key(cell.x, cell.y)] = true
 	if slice and DisplayServer.get_name() != "headless":
 		# issue 1434 (LOAD14: terrain 0.9 s in one frame): the rock, hulk and station files load on worker threads first.
 		# Every request is collected once or handed on (_drop_terrain_loads), also when the board leaves the tree mid-wait
 		_drop_terrain_loads(false)
-		for p in _terrain_files():
+		for p in _terrain_files(wreck_cells, saved_wrecks):
 			if _terrain_keep.has(p):
 				var kept = _terrain_keep[p]
 				_terrain_keep.erase(p)
 				_terrain_keep[p] = kept
 				continue   # loaded by an earlier battle this session: load() is a cache hit
-			if ResourceLoader.load_threaded_request(p) == OK:
+			# issue 4051: use_sub_threads loads scene textures in parallel while non-headless
+			if ResourceLoader.load_threaded_request(p, "", true) == OK:
 				_terrain_loads.append(p)
 		t = _step("terrain_request", t)
 		# the cover stays up and frames keep drawing while this waits, so the wait is long; only a load that never ends
 		# (60 s) goes on without it, logged, and then _terrain() loads that file itself
 		var w0 := Time.get_ticks_msec()
-		while Time.get_ticks_msec() - w0 < TERRAIN_WAIT_MS:
-			await get_tree().process_frame
-			if _parked():
-				return   # _exit_tree handed the loads on
-			var busy := false
-			for p in _terrain_loads:
-				if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-					busy = true
+		if not _terrain_loads.is_empty():
+			while Time.get_ticks_msec() - w0 < TERRAIN_WAIT_MS:
+				await get_tree().process_frame
+				if _parked():
+					return   # _exit_tree handed the loads on
+				var busy := false
+				for p in _terrain_loads:
+					if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+						busy = true
+						break
+				if not busy:
 					break
-			if not busy:
-				break
 		# each request classified once (Artoo on PR 1445): a finished or failed one is collected here, an unfinished one
 		# is handed on with no second status read in between
 		var running := []
@@ -402,10 +408,6 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 			SV.retire_build(running, [])
 		build_us["terrain_wait"] = (Time.get_ticks_msec() - w0) * 1000
 		t = Time.get_ticks_usec()
-	var wreck_cells := {}
-	for feet: Array[Vector2i] in saved_wrecks.values():
-		for cell: Vector2i in feet:
-			wreck_cells[key(cell.x, cell.y)] = true
 	_terrain(slice and title_backdrop, wreck_cells)
 	for id: String in saved_wrecks:
 		var feet: Array[Vector2i] = saved_wrecks[id]
@@ -517,31 +519,108 @@ func _exit_tree() -> void:
 	_drop_terrain_loads(false)
 
 
-# every file _terrain may load for this view: the rock set, the hulks' painted hulls and the station
-func _terrain_files() -> Array:
-	var out := []
+static func _all_hulk_codes() -> Array[String]:
+	var out: Array[String] = []
+	if A4P.old_path():
+		for code in A4P.OLD_HULKS:
+			out.append(str(code))
+		return out
+	for fac in A4P.HULKS:
+		for code in A4P.HULKS[fac]:
+			var s := str(code)
+			if not out.has(s):
+				out.append(s)
+	return out
+
+
+# Issue 4051: exact hulk codes _terrain() will draw when props_world owns rocks and debris, sharing the
+# exact RNG roll helpers (_roll_hulk_turn, _roll_wreck_bit) so no unused hulks are fetched and no live hulk misses.
+func _predict_terrain_hulk_codes(T: Dictionary, in_hole: Dictionary, wreck_cells: Dictionary, ships: Dictionary, check_exists: bool) -> Array[String]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(WI.get("seed", 1)) if WI.get("seed") != null else 1
+	var facs := _battle_factions()
+	var picked: Array[String] = []
+	for k in T:
+		if in_hole.has(k) or wreck_cells.has(k):
+			continue
+		if str(T[k]) != "hulk":
+			continue
+		var code := A4P.pick_hulk(rng.randi(), facs, "")
+		var ship_entry = ships.get(code)
+		var res_path := str(ship_entry.get("res", "")) if ship_entry is Dictionary else ""
+		var has_scene := (not res_path.is_empty() and (not check_exists or ResourceLoader.exists(res_path)))
+		var has_fallback := (not has_scene and ResourceLoader.exists("res://gen/hulls/%s.res" % code))
+		if not has_scene and not has_fallback:
+			# Missing asset falls back to BV.hulk_fallback() whose RNG stream differs; prefetch all eligible hulks.
+			return _all_hulk_codes()
+		if not picked.has(code):
+			picked.append(code)
+		_roll_hulk_turn(rng)
+		var phase := 0.0
+		for i in 2:
+			phase = float(_roll_wreck_bit(rng, i, 1.25, 1.8, true, phase)["phase"])
+	return picked
+
+
+# every file _terrain may load for this view: the rock set (only when props_world is false), the hulks' painted hulls and the station
+func _terrain_files(wreck_cells := {}, saved_wrecks := {}) -> Array:
 	var man = JSON.parse_string(FileAccess.get_file_as_string("res://gen/manifest.json")) if FileAccess.file_exists("res://gen/manifest.json") else null
 	if not (man is Dictionary):
-		return out
+		return []
+	return _terrain_files_from(man, wreck_cells, saved_wrecks, true)
+
+
+func _terrain_files_from(man: Dictionary, wreck_cells := {}, saved_wrecks := {}, check_exists := true) -> Array:
+	var out := []
 	var T: Dictionary = VW.get("terrain", {})
+	var in_hole := {}
+	var m0 = VW.get("map", {})
+	if m0 is Dictionary and m0.get("holes", []) is Array:
+		for h in m0.get("holes", []):
+			if h is Dictionary:
+				for cell in h.get("cells", []):
+					in_hole[key(int(cell[0]), int(cell[1]))] = true
 	var kinds := {}
 	for k in T:
+		if in_hole.has(k) or wreck_cells.has(k):
+			continue
 		kinds[str(T[k])] = true
-	var set_name := "RST"
-	var biome = WI.get("biome")
-	if biome is Dictionary and HT.ROCK_SET.has(biome.get("rock", "")):
-		set_name = HT.ROCK_SET[biome["rock"]]
-	if man.has("rocks"):
+	# Issue 4051: when props_world is true, world_rocks draws rocks and _rocks() never runs; skip the legacy rock library.
+	if not props_world and man.has("rocks"):
+		var set_name := "RST"
+		var biome = WI.get("biome")
+		if biome is Dictionary and HT.ROCK_SET.has(biome.get("rock", "")):
+			set_name = HT.ROCK_SET[biome["rock"]]
 		for code in man["rocks"]:
 			if man["rocks"][code]["set"] == set_name:
 				out.append(str(man["rocks"][code]["res"]))
 	var ships: Dictionary = man.get("ships", {}) if man.get("ships") is Dictionary else {}
 	if kinds.has("hulk"):
-		for code in ["H8_23", "V15_37", "C14s_23", "D20_23"]:
+		# Issue 4051: match a4_props.gd (HULKS / OLD_HULKS) instead of the legacy 4-hulk list.
+		var hulk_codes: Array[String] = _predict_terrain_hulk_codes(T, in_hole, wreck_cells, ships, check_exists) if props_world else _all_hulk_codes()
+		for code in hulk_codes:
 			if ships.has(code):
 				out.append(str(ships[code]["res"]))
+	if saved_wrecks is Dictionary and not saved_wrecks.is_empty():
+		var facs := _battle_factions()
+		for id_key in saved_wrecks:
+			var id := str(id_key)
+			var feet = saved_wrecks[id_key]
+			if not (feet is Array):
+				continue
+			var fac := _unit_faction(id)
+			for i in feet.size():
+				var cell: Vector2i = feet[i]
+				var k := key(cell.x, cell.y)
+				if not index.is_empty() and not index.has(k):
+					continue
+				var wid := id if i == 0 else id + ":bow"
+				var wrng := RandomNumberGenerator.new()
+				wrng.seed = hash("wreck|%s|%s" % [wid, k])
+				var code := A4P.pick_hulk(wrng.randi(), facs, fac)
+				if ships.has(code):
+					out.append(str(ships[code]["res"]))
 	# issue 2459 (Neon on PR 2462): the one derelict of each multi-hex hulk hole, the same code blocker_visuals draws
-	var m0 = VW.get("map", {})
 	if m0 is Dictionary and m0.get("holes", []) is Array:
 		for h in m0.get("holes", []):
 			if h is Dictionary and str(h.get("kind", "")) == "hulk" and (h.get("cells", []) as Array).size() > 1:
@@ -552,12 +631,12 @@ func _terrain_files() -> Array:
 	if spots != Vector2i.ZERO:
 		# the same station files the battle prefetches: T2 for the big cluster, the outpost for small ones and holes (1791)
 		out += A4P.station_files(spots.x == 1, spots.y == 1)
-	if kinds.has("station"):
+	if kinds.has("station") and (A4P.old_path() or not ResourceLoader.exists(A4P.T2_PATH)):
 		if ships.has("O1_37"):
 			out.append(str(ships["O1_37"]["res"]))
 	var keep := []
 	for p in out:
-		if ResourceLoader.exists(p) and not keep.has(p):
+		if (not check_exists or ResourceLoader.exists(p)) and not keep.has(p):
 			keep.append(p)
 	return keep
 
@@ -1181,7 +1260,7 @@ func _rock_lib() -> Array:
 
 func _terrain(warm_station := false, wreck_cells := {}) -> void:
 	base_fill.clear()
-	rock_meshes = _rock_lib()
+	rock_meshes = [] if props_world else _rock_lib()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(WI.get("seed", 1)) if WI.get("seed") != null else 1
 	var T: Dictionary = VW.get("terrain", {})
@@ -1324,6 +1403,30 @@ func _hulk_bits(c: Vector3, rng: RandomNumberGenerator, faction: String) -> void
 	_wreck_bits(c, rng, 2, 1.25, 1.8, faction, true)
 
 
+static func _roll_wreck_bit(rng: RandomNumberGenerator, i: int, s0: float, s1: float, around_hulk: bool, phase: float) -> Dictionary:
+	var pick := rng.randi()
+	var s := rng.randf_range(s0, s1)
+	var off: Vector3
+	if around_hulk:
+		# Opposite flanks, below the raised hull. Keep the whole scrap inside the hex.
+		phase += rng.randf() * TAU if i == 0 else PI + rng.randf_range(-0.55, 0.55)
+		var radius := HT.hulk_fit_radius() - s - rng.randf_range(0.0, 0.45)
+		off = Vector3(cos(phase) * radius, rng.randf_range(-1.6, 0.4), sin(phase) * radius)
+	else:
+		off = Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
+		# The square scatter can overshoot the hex at its corners. Reserve the
+		# same unit mesh radius as the hulk flank without changing random draws.
+		var horizontal := Vector2(off.x, off.z).limit_length(HT.hulk_fit_radius() - s)
+		off.x = horizontal.x
+		off.z = horizontal.y
+	var euler := Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)
+	return {"pick": pick, "s": s, "off": off, "euler": euler, "phase": phase}
+
+
+static func _roll_hulk_turn(rng: RandomNumberGenerator) -> Basis:
+	return Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
+
+
 # Issue 2459 (RC6) + 1362: loose pieces round a hulk hex and on a debris hex draw faction-matched ship-kit scraps
 # via the shared resolver (BV.LIVING.resolve_debris_factions) so populated and empty/unknown rosters use the same
 # authored scraps as world_living.gd and blocker_visuals.gd, with the same random draws as _rocks.
@@ -1335,30 +1438,22 @@ func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: 
 	var phase := 0.0
 	for i in n:
 		var mi := MeshInstance3D.new()
+		var roll := _roll_wreck_bit(rng, i, s0, s1, around_hulk, phase)
+		var pick: int = int(roll["pick"])
+		phase = float(roll["phase"])
 		if not faction_entries.is_empty():
-			var entry: Dictionary = faction_entries[rng.randi() % faction_entries.size()]
+			var entry: Dictionary = faction_entries[pick % faction_entries.size()]
 			mi.mesh = entry["mesh"] as Mesh
 			mi.material_override = null
 			mi.set_meta("wreck_faction", String(entry["faction"]))
 		else:
-			mi.mesh = pieces[rng.randi() % pieces.size()]
+			mi.mesh = pieces[pick % pieces.size()]
 			mi.material_override = BV.wreck_material()
 		mi.set_meta("wreck_bit", true)
-		var s := rng.randf_range(s0, s1)
-		var off: Vector3
-		if around_hulk:
-			# Opposite flanks, below the raised hull. Keep the whole scrap inside the hex.
-			phase += rng.randf() * TAU if i == 0 else PI + rng.randf_range(-0.55, 0.55)
-			var radius := HT.hulk_fit_radius() - s - rng.randf_range(0.0, 0.45)
-			off = Vector3(cos(phase) * radius, rng.randf_range(-1.6, 0.4), sin(phase) * radius)
-		else:
-			off = Vector3(rng.randf_range(-5.5, 5.5), rng.randf_range(-2.5, 2.5), rng.randf_range(-5.5, 5.5))
-			# The square scatter can overshoot the hex at its corners. Reserve the
-			# same unit mesh radius as the hulk flank without changing random draws.
-			var horizontal := Vector2(off.x, off.z).limit_length(HT.hulk_fit_radius() - s)
-			off.x = horizontal.x
-			off.z = horizontal.y
-		mi.transform = Transform3D(Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3.ONE * s), c + off)
+		var s: float = float(roll["s"])
+		var off: Vector3 = roll["off"]
+		var euler: Vector3 = roll["euler"]
+		mi.transform = Transform3D(Basis.from_euler(euler).scaled(Vector3.ONE * s), c + off)
 		props.add_child(mi)
 
 
@@ -1376,7 +1471,7 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> String:
 		BV.hulk_fallback(props, c, rng, faction)
 		return faction
 	# Same rotation draws and scale as the cold path. Move the parked hulk before making it visible.
-	var turn := Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
+	var turn := _roll_hulk_turn(rng)
 	node.transform = Transform3D(turn.scaled(_hulk_scale(node)), c)
 	if node.get_parent() == null:
 		props.add_child(node)

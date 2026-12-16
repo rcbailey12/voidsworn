@@ -41,6 +41,11 @@ const FILAMENT_SUBDIV := 95
 const CORONA_SUBDIV := 47
 var _chunk_task := -1
 var _chunk_job := {}
+var _chunk_jobs: Array[Dictionary] = []
+var _chunk_factions := {}
+var _chunk_abort: DEATH.CutAbort = null
+var _debris_sealed := false
+var _last_debris_install_yields := 0
 var _wreck_slots: Array = []  # one replaceable kit slot per hex for issue 49's painted hull chunks
 var _hull_spin: Array = []
 var _legacy_debris_mats: Array[ShaderMaterial] = []
@@ -80,6 +85,10 @@ static var _shared_bolt_mats: Array[ShaderMaterial] = []
 static var _shared_gas_lattice: ImageTexture3D = null
 static var _shared_gas_lattice_origin := Vector3.ZERO   # not GPU: origin vector
 static var _shared_fog_noise: ImageTexture3D = null
+# Issue 4051: persist StageIn warmed debris shader/layout keys across battles (render-state sig -> {key: true}).
+const DEBRIS_WARMED_BUCKETS := 8
+const DEBRIS_WARMED_KEYS := 512
+static var _debris_warmed := {}   # not GPU: render-state sig -> Dictionary of StageIn warmed key strings
 
 
 static func selected_bolt_style() -> String:
@@ -2575,6 +2584,7 @@ static func clear_static() -> void:
 	_shared_gas_lattice = null
 	_shared_gas_lattice_origin = Vector3.ZERO
 	_shared_fog_noise = null
+	_debris_warmed.clear()
 
 
 static func _faction_tumble_mesh(faction: String, piece_name: String, src_mesh: Mesh, base_mat: ShaderMaterial) -> Mesh:
@@ -2889,25 +2899,131 @@ func _well(c: Vector3) -> void:
 	W.notes.append("well: background-only lens, 3.5 s inward ripples, cold inner rim, 45 s warm hint, %d infall motes" % count)
 
 
-func use_ship_debris(ships: Array) -> void:
-	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris"): return
-	var sources := HD.gather(ships)
-	_start_ship_debris(sources)
+static func _debris_render_sig(host: Node3D) -> String:
+	var vp := host.get_viewport() if is_instance_valid(host) else null
+	var w3 := host.get_world_3d() if is_instance_valid(host) and host.is_inside_tree() else null
+	var env: Environment = w3.environment if w3 != null else null
+	return "%s:%d:%d:%s:%d:%.3f:%s:%s:%d:%s:%s:%s:%s:%s:%s:%s:%s" % [
+		RenderingServer.get_current_rendering_method(),
+		vp.msaa_3d if vp != null else 0,
+		vp.screen_space_aa if vp != null else 0,
+		vp.use_taa if vp != null else false,
+		vp.scaling_3d_mode if vp != null else 0,
+		vp.scaling_3d_scale if vp != null else 1.0,
+		vp.transparent_bg if vp != null else false,
+		vp.use_debanding if vp != null else false,
+		vp.positional_shadow_atlas_size if vp != null else 0,
+		STAGE_IN._warm_decals_enabled(),
+		STAGE_IN._host_has_spot_light(host),
+		env.volumetric_fog_enabled if env != null else false,
+		env.ssr_enabled if env != null else false,
+		env.ssao_enabled if env != null else false,
+		env.ssil_enabled if env != null else false,
+		env.glow_enabled if env != null else false,
+		env.sdfgi_enabled if env != null else false,
+	]
 
 
-func use_ship_debris_sliced(ships: Array, checkpoint: Callable) -> void:
-	if W._terr_pts.debris.is_empty() or _chunk_task >= 0 or has_node("HullDebris"): return
-	var sources: Array = await HD.gather_sliced(ships, checkpoint)
-	if not is_inside_tree() or _chunk_task >= 0 or has_node("HullDebris"): return
-	_start_ship_debris(sources)
+static func _debris_warm_bucket(host: Node3D) -> Dictionary:
+	var sig := _debris_render_sig(host)
+	var bucket: Dictionary
+	if _debris_warmed.has(sig):
+		bucket = _debris_warmed[sig]
+		_debris_warmed.erase(sig)
+	else:
+		if _debris_warmed.size() >= DEBRIS_WARMED_BUCKETS:
+			_debris_warmed.erase(_debris_warmed.keys()[0])
+		bucket = {}
+	_debris_warmed[sig] = bucket
+	STAGE_IN.prune_warm_dict(bucket)
+	while bucket.size() > DEBRIS_WARMED_KEYS:
+		bucket.erase(bucket.keys()[0])
+	return bucket
 
 
-func _start_ship_debris(sources: Array) -> void:
-	if sources.is_empty(): return  # keep current debris when assets are absent
+static func _all_debris_warmed(meshes: Array, bucket: Dictionary) -> bool:
+	var info := STAGE_IN.warm_keys_for(meshes, true)
+	if int(info["unsupported"]) > 0:
+		return false
+	var keys: Array = info["keys"]
+	if keys.is_empty():
+		return false
+	for k in keys:
+		if not bucket.has(k):
+			return false
+	return true
+
+
+func queue_ship_debris_faction(ship: Node3D, array_reader := Callable()) -> bool:
+	if W._terr_pts.debris.is_empty() or _debris_sealed or _chunk_task >= 0 or has_node("HullDebris"):
+		return false
+	if not is_instance_valid(ship):
+		return false
+	var faction := str(ship.get("fac"))
+	if _chunk_factions.has(faction):
+		return false
+	var source := HD.gather_one(ship, array_reader)
+	if source.is_empty():
+		return false
+	_submit_faction_debris(source)
+	return true
+
+
+func queue_ship_debris_faction_sliced(ship: Node3D, checkpoint: Callable, array_reader := Callable()) -> bool:
+	if W._terr_pts.debris.is_empty() or _debris_sealed or _chunk_task >= 0 or has_node("HullDebris"):
+		return false
+	if not is_instance_valid(ship):
+		return false
+	var faction := str(ship.get("fac"))
+	if _chunk_factions.has(faction):
+		return false
+	var source: Dictionary = await HD.gather_one_sliced(ship, checkpoint, 12000, array_reader)
+	if not is_inside_tree() or _debris_sealed or _chunk_task >= 0 or has_node("HullDebris") or source.is_empty():
+		return false
+	if _chunk_factions.has(str(source["faction"])):
+		return false
+	_submit_faction_debris(source)
+	return true
+
+
+func _submit_faction_debris(source: Dictionary) -> void:
+	var faction: String = source["faction"]
+	_chunk_factions[faction] = true
+	if _chunk_abort == null:
+		_chunk_abort = DEATH.CutAbort.new()
 	FX._watch_retired()   # the debris cut uses the same seal helpers as fresh wrecks
-	_chunk_job = {"sources": sources, "chunks": [], "abort": DEATH.CutAbort.new()}
-	_chunk_task = WorkerThreadPool.add_task(_cut_chunks.bind(_chunk_job), false, "board debris cut")
+	var share := not _chunk_jobs.is_empty()
+	var job := {"faction": faction, "source": source, "chunks": [], "abort": _chunk_abort, "tid": -1}
+	job["tid"] = WorkerThreadPool.add_task(_cut_one_chunk.bind(job, share), false, "board debris cut")
+	_chunk_jobs.append(job)
+
+
+func use_ship_debris(ships: Array, array_reader := Callable()) -> void:
+	if W._terr_pts.debris.is_empty() or _debris_sealed or _chunk_task >= 0 or has_node("HullDebris"): return
+	for ship in ships:
+		queue_ship_debris_faction(ship, array_reader)
+	_seal_and_install_debris()
+
+
+func use_ship_debris_sliced(ships: Array, checkpoint: Callable, array_reader := Callable()) -> void:
+	if W._terr_pts.debris.is_empty() or _debris_sealed or _chunk_task >= 0 or has_node("HullDebris"): return
+	for ship in ships:
+		if not is_instance_valid(ship): continue
+		if _chunk_factions.has(str(ship.get("fac"))): continue
+		await queue_ship_debris_faction_sliced(ship, checkpoint, array_reader)
+		if not is_inside_tree() or _debris_sealed or _chunk_task >= 0 or has_node("HullDebris"): return
+	_seal_and_install_debris()
+
+
+func _seal_and_install_debris() -> void:
+	_debris_sealed = true
+	if _chunk_jobs.is_empty(): return  # keep current debris when assets are absent
 	_install_chunks()
+
+
+static func _cut_one_chunk(job: Dictionary, share_lanes: bool) -> void:
+	job["chunks"] = HD.cut_source(job["source"], job["abort"], share_lanes)
+
 
 static func _cut_chunks(job: Dictionary) -> void:
 	job.chunks = HD.cut(job.sources, job.abort)
@@ -2915,7 +3031,7 @@ static func _cut_chunks(job: Dictionary) -> void:
 # issue 1434 (LOAD29 cold s25: the 7 chunk meshes landed in one prepare_hulls draw, 83 pipelines and 7 s): true while the
 # chunks are still being cut on the worker, so the battle's load waits and stages them in with the rest
 func debris_pending() -> bool:
-	return _chunk_task >= 0 or _installing
+	return not _chunk_jobs.is_empty() or _chunk_task >= 0 or _installing
 
 
 # issue 1434 (LOAD30d cold s25: the 7 chunks added in one frame compiled 59 surface pipelines in its draw, 5.7 s; a
@@ -2939,17 +3055,39 @@ static func _chunk_radius(chunk: Dictionary, center: Vector3) -> float:
 
 
 func _install_chunks() -> void:
-	while not WorkerThreadPool.is_task_completed(_chunk_task):
-		await get_tree().process_frame
-		if not is_inside_tree() or _chunk_task < 0: return
-	WorkerThreadPool.wait_for_task_completion(_chunk_task)
-	_chunk_task = -1
-	var chunks: Array = _chunk_job.chunks
-	_chunk_job = {}
+	var chunks: Array = []
+	if not _chunk_jobs.is_empty():
+		var jobs := _chunk_jobs
+		for job in jobs:
+			var tid := int(job["tid"])
+			while tid >= 0 and not WorkerThreadPool.is_task_completed(tid):
+				await get_tree().process_frame
+				if not is_inside_tree() or _chunk_jobs.is_empty(): return
+		for job in jobs:
+			var tid := int(job["tid"])
+			if tid >= 0:
+				WorkerThreadPool.wait_for_task_completion(tid)
+				job["tid"] = -1
+			chunks.append_array(job["chunks"])
+		_chunk_jobs.clear()
+		_chunk_factions.clear()
+		_chunk_abort = null
+	elif _chunk_task >= 0:
+		while not WorkerThreadPool.is_task_completed(_chunk_task):
+			await get_tree().process_frame
+			if not is_inside_tree() or _chunk_task < 0: return
+		WorkerThreadPool.wait_for_task_completion(_chunk_task)
+		_chunk_task = -1
+		chunks = _chunk_job.chunks
+		_chunk_job = {}
+	else:
+		return
 	var meshes := []
 	var mesh_chunks: Array[Dictionary] = []
 	var sliced := not get_tree().get_nodes_in_group("battle_loading").is_empty()
+	_last_debris_install_yields = 0
 	_installing = true
+	var slice_start := Time.get_ticks_usec()
 	for chunk in chunks:
 		var t_mesh := Time.get_ticks_usec()
 		var mesh := HD.build_mesh(chunk)
@@ -2959,27 +3097,37 @@ func _install_chunks() -> void:
 		meshes.append(mesh)
 		mesh_chunks.append(chunk)
 		SKEEP.event("debris %s buffers made (%d ms)" % [mesh.resource_name, (Time.get_ticks_usec() - t_mesh) / 1000])
-		if sliced:
+		if sliced and Time.get_ticks_usec() - slice_start >= 8000:
+			_last_debris_install_yields += 1
 			await get_tree().process_frame
 			if not is_inside_tree():
 				_installing = false
 				return
+			slice_start = Time.get_ticks_usec()
 	if meshes.is_empty():
 		_installing = false
 		return
 	var holder := Node3D.new()
 	holder.name = "HullDebris"
 	add_child(holder)
-	# LOAD38: give each material/layout pair a lit draw and a shadow pass before
-	# the real chunk joins, without showing the proxy in the live scene.
-	if not _wreck_slots.is_empty() and sliced:
+	# LOAD38 + issue 4051: keep StageIn's warmed shader/layout keys across battles and skip redundant proxy draws
+	# and empty-frame yields when every debris pipeline is already warm for this render state.
+	var warm_bucket := _debris_warm_bucket(holder)
+	var chunks_warmed := _all_debris_warmed(meshes, warm_bucket)
+	if not _wreck_slots.is_empty() and sliced and not chunks_warmed and STAGE_IN.ship_warm_enabled():
 		var stage := STAGE_IN.new()
+		stage._warmed = warm_bucket
 		if not await stage.warm_meshes(holder, meshes, "debris", Callable(), true):
 			_installing = false
 			return
+		while warm_bucket.size() > DEBRIS_WARMED_KEYS:
+			warm_bucket.erase(warm_bucket.keys()[0])
+		chunks_warmed = stage.last_warm_unsupported == 0 and _all_debris_warmed(meshes, warm_bucket)
 	var index := 0
 	var replaced := {}
 	var radii := {}
+	var joined_meshes := {}
+	slice_start = Time.get_ticks_usec()
 	# Replace one existing kit slot per hex, preserving its size, pose and total
 	# count. Keep the other kit shapes visible alongside the painted fleet chunks.
 	for slot in _wreck_slots.duplicate():   # issue 1434: the loop may span frames
@@ -3002,12 +3150,17 @@ func _install_chunks() -> void:
 		if not replaced.has(id): replaced[id] = {"mmi": slot.mmi, "indices": []}
 		replaced[id].indices.append(int(slot.index))
 		_hull_spin.append([pivot, Vector3.UP if slot.get("orbiting", false) else (slot.axis as Vector3).normalized(), float(slot.get("rate", tumble_rate(float(slot.scale))))])
-		if not get_tree().get_nodes_in_group("battle_loading").is_empty():
+		var first_join := not joined_meshes.has(mesh_index)
+		joined_meshes[mesh_index] = true
+		var need_yield := (not chunks_warmed and first_join) or Time.get_ticks_usec() - slice_start >= 8000
+		if need_yield and not get_tree().get_nodes_in_group("battle_loading").is_empty():
 			_installing = true
+			_last_debris_install_yields += 1
 			await get_tree().process_frame
 			if not is_inside_tree() or not is_instance_valid(holder):
 				_installing = false
 				return
+			slice_start = Time.get_ticks_usec()
 	_installing = false
 	# Compact each affected draw once. Do not hide a replaced slot with a zero
 	# scale: a singular normal matrix can feed NaNs into lighting and bloom.
@@ -3031,12 +3184,30 @@ func _install_chunks() -> void:
 func _exit_tree() -> void:
 	for mat in _legacy_debris_mats:
 		mat.set_shader_parameter("living_terrain", false)
+	var tids: Array = []
+	var keep: Array = []
+	if _chunk_abort != null:
+		_chunk_abort.cancel()
+		keep.append(_chunk_abort)
+		_chunk_abort = null
+	if not _chunk_jobs.is_empty():
+		for job in _chunk_jobs:
+			var tid := int(job["tid"])
+			if tid >= 0:
+				tids.append(tid)
+			keep.append(job)
+		_chunk_jobs.clear()
+	_chunk_factions.clear()
+	_debris_sealed = false
 	if _chunk_task >= 0:
 		_chunk_job.abort.cancel()
-		# The FX reaper must see the parent too, since it can still hand off seal helpers before it finishes.
-		FX._retire([_chunk_task], [_chunk_job])
+		tids.append(_chunk_task)
+		keep.append(_chunk_job)
 		_chunk_task = -1
 		_chunk_job = {}
+	if not tids.is_empty():
+		# The FX reaper must see the parent too, since it can still hand off seal helpers before it finishes.
+		FX._retire(tids, keep)
 
 
 # Issue 1268: capture-only colour options for Ryan's sky sheet. Off unless a capture sets the env vars;
