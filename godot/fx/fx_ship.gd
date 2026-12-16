@@ -186,7 +186,8 @@ var _dmg_root: Node3D
 var _seed = 0
 var _anchors = {}          # where each section's damage sits (stays put as the stage grows)
 var _ents = [[], [], []]   # the hull damage entries (fx_breach.Ent) per section
-var _orig: Array = []      # the hull's original surfaces, gathered at the first damage
+var _orig: Array = []      # the hull's original surfaces, gathered under cover or at first damage
+var _orig_prepared := false
 var _dmg_task = -1
 var _dmg_dirty = false
 var _dmg_job: Dictionary = {}
@@ -361,7 +362,7 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	# whenever the hull moved between fx steps (the stills: overlays sank into the bobbing hull at random, which is
 	# why marks came and went between runs)
 	for m in meshes:
-		if m is MeshInstance3D and not BREACH.is_moving_damage_mesh(self, m):
+		if m is MeshInstance3D and not m.has_meta("fx_sealed_interior") and not BREACH.is_moving_damage_mesh(self, m):
 			_ref_mi = m
 			break
 	if _ref_mi != null:
@@ -393,23 +394,35 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 		_idle_refresh(fx)
 
 
+static func lossless_perf_enabled() -> bool:
+	return OS.get_environment("VS_LOSSLESS_PERF") not in ["0", "false"]
+
+
 # Keep rooms with the hull part that moves them, but out of the shadow pass.
 # ShipView splits mixed imports before analysis. Keep the contact shadows
 # on any mixed fixture or other non-ShipView mesh handed to FX directly.
 func _group_interior_rooms() -> void:
 	var rooms := {}
+	var cull := lossless_perf_enabled() and not dead
 	for part in meshes:
 		var mi := part as MeshInstance3D
 		if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
 			continue
 		var inside := true
+		var sealed := cull
 		for si in mi.mesh.get_surface_count():
-			if not HULL.interior_material(mi.mesh.surface_get_material(si)):
+			var base := mi.mesh.surface_get_material(si)
+			if not HULL.interior_material(base):
 				inside = false
 				break
+			if base.resource_name.ends_with("_inside_skin"):
+				sealed = false
 		if not inside:
 			continue
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if sealed:
+			mi.set_meta("fx_sealed_interior", true)
+			mi.visible = false
 		var parent := mi.get_parent()
 		if parent == null or mi.top_level or mi.skin != null or mi.has_meta("interior_partition") or parent.has_meta("interior_rooms"):
 			continue
@@ -3205,7 +3218,8 @@ func _dmg_request(fx) -> void:
 			copy.dir = e.dir; copy.hl = e.hl
 			flat.append(copy)
 		ents = flat
-	if ents.is_empty() and _orig.is_empty():
+	# A pre-gathered hull has nothing to restore until the first actual rebuild.
+	if ents.is_empty() and (_orig.is_empty() or (_orig_prepared and damage_revision == 0)):
 		return
 	if _orig.is_empty():
 		var t_g := Time.get_ticks_usec()

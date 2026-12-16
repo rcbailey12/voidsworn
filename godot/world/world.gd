@@ -1842,6 +1842,9 @@ func _report_backdrop_scale() -> void:
 # The layers round and below the board, by map: an edge scatter (near the board's height, outside it), a deep field far
 # below (seen through the board, small and hazed), a belt stream on belt maps, and a few mountain-sized rocks.
 func fields(mk: String, kind: String) -> void:
+	var lossless := OS.get_environment("VS_LOSSLESS_PERF") not in ["0", "false"]
+	# Keep the original radius for _backdrop_scale. Swap only the final scan, after clamping.
+	var far_scans := lossless and not WR.scan_names().is_empty()
 	var r := RandomNumberGenerator.new()
 	r.seed = int(setting.get("seed", 7)) * 7 + hash(mk)
 	var dens := float(setting.get("rocks", 0.8))
@@ -1869,7 +1872,8 @@ func fields(mk: String, kind: String) -> void:
 		var nm := _pick(kind, r)
 		nm = nm if s > 5.0 else nm + "_lo"
 		s = _backdrop_scale(nm, s, p, 20.0)
-		_batch.add(nm, mat, true, Transform3D(_rand_basis(r).scaled(Vector3.ONE * s), p), _rand_axis(r), r.randf_range(0.01, 0.07) * (3.0 / (2.0 + s)), r.randf())
+		var shadow := not lossless or p.y >= _center.y - 40.0
+		_batch.add(nm, mat, shadow, Transform3D(_rand_basis(r).scaled(Vector3.ONE * s), p), _rand_axis(r), r.randf_range(0.01, 0.07) * (3.0 / (2.0 + s)), r.randf())
 		placed += 1
 	# 2. the deep field: far below, wide, sizes growing with depth so it reads as a volume, never right under a ship's hex
 	var deep := 0
@@ -1889,6 +1893,7 @@ func fields(mk: String, kind: String) -> void:
 		var nm := _pick(kind, r)
 		nm = nm if s > 22.0 else nm + "_lo"
 		s = _backdrop_scale(nm, s, p, 40.0)
+		if far_scans and not nm.ends_with("_lo"): nm += "_lo"
 		_batch.add(nm, mat, false, Transform3D(_rand_basis(r).scaled(Vector3.ONE * s), p), _rand_axis(r), r.randf_range(0.005, 0.04), r.randf())
 		deep += 1
 	# 3. the belt stream: a river of rock under the board, out to the horizon both ways
@@ -1913,6 +1918,7 @@ func fields(mk: String, kind: String) -> void:
 			var nm := _pick(kind, r)
 			nm = nm if s > 22.0 else nm + "_lo"
 			s = _backdrop_scale(nm, s, p, 30.0)
+			if far_scans and not nm.ends_with("_lo"): nm += "_lo"
 			_batch.add(nm, mat, false, Transform3D(_rand_basis(r).scaled(Vector3.ONE * s), p), _rand_axis(r), r.randf_range(0.004, 0.03), r.randf())
 			belt += 1
 	# 4. mountains: a few huge rocks far out, below the horizon, clear of the planet and of the board's footprint
@@ -1932,6 +1938,7 @@ func fields(mk: String, kind: String) -> void:
 			continue
 		var nm := _pick(kind, r)
 		s = _backdrop_scale(nm, s, p)
+		if far_scans: nm += "_lo"
 		_batch.add(nm, mat, false, Transform3D(_rand_basis(r).scaled(Vector3.ONE * s), p), _rand_axis(r), r.randf_range(0.0015, 0.006), r.randf())
 		mts += 1
 	# Ryan scrapped the crystal clusters (Nov 22, issue 1361): the crystal kind is ice comets, a few with tails

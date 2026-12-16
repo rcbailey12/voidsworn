@@ -8435,7 +8435,7 @@ static func _power_down_step(fx, s, budget: int) -> void:
 	while not queue.is_empty():
 		var q: Dictionary = queue[0]
 		var mi := q["mi"] as MeshInstance3D
-		if not is_instance_valid(mi) or mi.mesh == null:
+		if not is_instance_valid(mi) or mi.mesh == null or (mi.has_meta("fx_sealed_interior") and not mi.visible):
 			queue.pop_front()
 			continue
 		var prepared: Array = q["prepared"]

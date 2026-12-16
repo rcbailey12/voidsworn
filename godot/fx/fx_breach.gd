@@ -2910,6 +2910,8 @@ static func _inside_overlay(fx, s, mis: Array, ents: Array, glow: Color) -> void
 		# Eclipse reassembly can find a valid mesh instance with no mesh resource to paint.
 		if mesh == null or mi.is_queued_for_deletion():
 			continue
+		if mi.has_meta("fx_sealed_interior"):
+			mi.visible = int(mouths.get("count", 0)) > 0
 		var frame: Transform3D = s._dmg_root.global_transform.affine_inverse() * mi.global_transform
 		var override: Material = mi.material_override
 		mi.material_override = null
