@@ -1491,12 +1491,33 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		if E.v2 == 4:
 			# Issue 4048 R2: only the outer glass skin's cut edge gets a lip. An inner-wall or rib-underside edge (its
 			# normals facing in or sideways) would extrude out through the stained glass, so it gets none. The kept lip
-			# drops straight in along the wound axis by one glass pane, so it never pokes out of a curved rib.
+			# drops straight in along the wound axis by one glass pane, deriving its normal directly from the extruded
+			# quad and skipping edges parallel to E.n that would collapse to zero area.
 			if na.dot(E.n) <= 0.25 or nb.dot(E.n) <= 0.25:
 				continue
 			var gth := minf(E.th * 0.45, E.R * 0.08)
+			if gth <= 1e-7:
+				continue
+			var edge_cross := (b - a).cross(E.n)
+			if edge_cross.length() <= maxf(E.R * 1e-4, 1e-7):
+				continue
+			var lip_n := edge_cross.normalized()
+			var mid_g := (a + b) * 0.5
+			var to_open := E.c - mid_g
+			to_open -= E.n * to_open.dot(E.n)
+			if to_open.length_squared() > 1e-12:
+				if lip_n.dot(to_open) < 0.0:
+					lip_n = -lip_n
+			else:
+				var fallback_inw: Vector3 = mid_g - (ed["kc"] as Vector3)
+				if lip_n.dot(fallback_inw) < 0.0:
+					lip_n = -lip_n
 			a2 = a - E.n * gth
 			b2 = b - E.n * gth
+			var col_g := Color(PART_LIP, 0.5 + 0.5 * _nz(mid_g * 9.0 / maxf(E.R, 1e-3)), 0, 1)
+			_quad(pt, a, b, b2, a2, lip_n, col_g)
+			_quad(pt, a, b, b2, a2, -lip_n, col_g)
+			continue
 		var mid := (a + b) * 0.5
 		var inw: Vector3 = mid - (ed["kc"] as Vector3)
 		inw = (inw - na * inw.dot(na)).normalized()

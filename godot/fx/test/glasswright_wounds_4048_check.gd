@@ -387,6 +387,9 @@ func _check_double_wall() -> void:
 	var lip_bad_axis := 0
 	var lip_inner := 0
 	var lip_proud := 0
+	var lip_bad_area := 0
+	var lip_bad_nrm := 0
+	var lip_bad_wind := 0
 	var deep := true
 	for sd in seeds:
 		var e = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, float(sd), "ithar")
@@ -407,6 +410,7 @@ func _check_double_wall() -> void:
 		var n_edge: int = n_tri - dpt.pos.size() / 3
 		var gth: float = minf(e.th * 0.45, e.R * 0.08)
 		var lips := 0
+		var lip_idxs: PackedInt32Array = PackedInt32Array()
 		for k in n_tri:
 			var col: Color = pt.col[k * 3]
 			if is_equal_approx(col.r, BREACH.PART_SKIN):
@@ -421,7 +425,22 @@ func _check_double_wall() -> void:
 			if k >= n_edge or not is_equal_approx(col.r, BREACH.PART_LIP):
 				continue
 			lips += 1
+			lip_idxs.append(k)
 			lip_proud += 1 if tri_proud else 0
+			var p0: Vector3 = pt.pos[k * 3]
+			var p1: Vector3 = pt.pos[k * 3 + 1]
+			var p2: Vector3 = pt.pos[k * 3 + 2]
+			var cr: Vector3 = (p1 - p0).cross(p2 - p0)
+			if cr.length() * 0.5 <= 1e-10:
+				lip_bad_area += 1
+			var n0: Vector3 = pt.nrm[k * 3]
+			var n1: Vector3 = pt.nrm[k * 3 + 1]
+			var n2: Vector3 = pt.nrm[k * 3 + 2]
+			if not n0.is_finite() or absf(n0.length() - 1.0) > 1e-4 or n0.distance_to(n1) > 1e-4 or n0.distance_to(n2) > 1e-4:
+				lip_bad_nrm += 1
+			# Godot front faces wind clockwise: (p1 - p0).cross(p2 - p0) points opposite vertex normal n0.
+			if cr.dot(n0) >= 0.0:
+				lip_bad_wind += 1
 			# a kept lip drops straight in along the wound axis by one glass pane, from the outer skin
 			var axis_ok := false
 			var top := -INF
@@ -437,14 +456,51 @@ func _check_double_wall() -> void:
 				lip_bad_axis += 1
 			if _outer_top(outer, top_v) - top > SHELL_GAP * 0.5:
 				lip_inner += 1
+		if lip_idxs.size() % 4 != 0:
+			lip_bad_wind += 1
+		else:
+			for gi in range(0, lip_idxs.size(), 4):
+				var k_f0: int = lip_idxs[gi]
+				var k_b0: int = lip_idxs[gi + 2]
+				var nf: Vector3 = pt.nrm[k_f0 * 3]
+				var nb: Vector3 = pt.nrm[k_b0 * 3]
+				var cf: Vector3 = (pt.pos[k_f0 * 3 + 1] - pt.pos[k_f0 * 3]).cross(pt.pos[k_f0 * 3 + 2] - pt.pos[k_f0 * 3])
+				var cb: Vector3 = (pt.pos[k_b0 * 3 + 1] - pt.pos[k_b0 * 3]).cross(pt.pos[k_b0 * 3 + 2] - pt.pos[k_b0 * 3])
+				if (nf + nb).length() > 1e-4 or cf.dot(cb) >= 0.0:
+					lip_bad_wind += 1
 		lip_total += lips
 		lip_min = mini(lip_min, lips)
 	_check(holes == seeds.size() and deep, "double-walled curved glass shell: %d/%d deep glass cutouts through both walls" % [holes, seeds.size()])
 	_check(skin_tris == 0, "Glasswright glass emits no PART_SKIN backing on a double-walled shell (%d tris)" % skin_tris)
 	_check(proud == 0, "no HOLE-mesh triangle (cut lip, mouth, canes, splinters) stands proud of the outer glass along the wound axis (%d proud)" % proud)
-	_check(lip_min >= 16 and lip_bad_axis == 0 and lip_inner == 0 and lip_proud == 0,
-		"outer cut edges keep a PART_LIP pane (%d total, fewest %d per hole) recessed along -n (%d off-axis), none hung from the inner wall (%d) or proud (%d)"
-		% [lip_total, lip_min, lip_bad_axis, lip_inner, lip_proud])
+	_check(lip_min >= 16 and lip_bad_axis == 0 and lip_inner == 0 and lip_proud == 0
+		and lip_bad_area == 0 and lip_bad_nrm == 0 and lip_bad_wind == 0,
+		"outer cut edges keep a PART_LIP pane (%d total, fewest %d per hole) recessed along -n (%d off-axis), none hung from the inner wall (%d) or proud (%d), with nonzero area (%d), finite unit normals (%d) and opposite winding (%d)"
+		% [lip_total, lip_min, lip_bad_axis, lip_inner, lip_proud, lip_bad_area, lip_bad_nrm, lip_bad_wind])
+	# Vertical cut edge strictly parallel to E.n with outward-smoothed normals must be skipped (zero collapsed lip quads).
+	var ev = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, 7.0, "ithar")
+	ev.set_meta("faction", "ithar")
+	var va := []
+	va.resize(Mesh.ARRAY_MAX)
+	# Shared vertical edge (x=0.04, y=0.0..-0.015, z=0) parallel to E.n=UP; tri 0 centroid inside hole, tri 1 outside.
+	va[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0.04, 0.0, 0.0), Vector3(0.04, -0.015, 0.0), Vector3(0.0, -0.005, 0.0), Vector3(0.08, -0.005, 0.0)])
+	va[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP])
+	va[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 3, 1])
+	var vam := ArrayMesh.new()
+	vam.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, va)
+	var vres: Dictionary = BREACH.compute({
+		"surfs": [{"arrays": va, "xf": Transform3D.IDENTITY, "aabb": vam.get_aabb(),
+			"mid": 99, "n": 1, "fmt": vam.surface_get_format(0), "mat": null, "authored": true}],
+		"ents": [ev], "q": 0.0005, "cell": 0.04, "ovl": 0.001, "hull": shell, "wound_kind": 2,
+		"mesh_on_worker": false})
+	var vpt: BREACH.Part = vres["parts"][0]
+	var v_dpt := BREACH.Part.new()
+	var vr := RandomNumberGenerator.new()
+	vr.seed = int(ev.seed_v * 1000.0) + 5
+	BREACH.dress(shell, v_dpt, ev, vr)
+	var v_edge_tris: int = vpt.pos.size() / 3 - v_dpt.pos.size() / 3
+	_check(v_edge_tris == 0, "vertical cut edge parallel to E.n emits 0 collapsed PART_LIP triangles (%d)" % v_edge_tris)
 	# Zero regression for the metal factions: the same shell still gets their PART_SKIN backing.
 	for fac in ["hegemony", "voidsworn"]:
 		var em = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, 7.0, fac)
