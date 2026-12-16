@@ -14,6 +14,7 @@ const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
+const STAGE_IN := preload("res://render/stage_in.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
@@ -2489,6 +2490,7 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 		if _parked(): return false   # issues 1434 and 1519: a left battle stops here
 		deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
 	_prep_to("surfaces")
+	var gather := SHIP.lossless_perf_enabled()
 	for value in ships.values():
 		var ship: SHIP = value
 		prep_step = "surfaces " + str(ship.id)
@@ -2496,6 +2498,10 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 		FRAGMENTS.warm_source(ship)
 		if ship.weight <= 0:
 			continue
+		var gather_now := gather and ship._orig.is_empty()
+		if gather_now:
+			ship._orig = BREACH.gather(ship)
+			ship._orig_prepared = true
 		for mesh in ship.meshes:
 			var mi := mesh as MeshInstance3D
 			if not is_instance_valid(mi) or mi.mesh == null:
@@ -2517,7 +2523,8 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 			DEATH.precompute(self, ship, "blast", true, {}, false, true)
 		else:
 			pending.append(ship)
-		if Time.get_ticks_usec() >= deadline:
+		# At most one first-hit gather per load slice, even on small ships.
+		if gather_now or Time.get_ticks_usec() >= deadline:
 			_prep_frame()
 			await get_tree().process_frame
 			if _parked():
@@ -3416,16 +3423,19 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	harr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(1, 0, 0)])
 	harr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK])
 	harr[Mesh.ARRAY_COLOR] = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
-	# A cap has position/normal/colour only, unlike the textured hull. Warm its
-	# opaque pass in that exact format before the first death.
+	# Keep the plain backing draw. _section_cap_charts also adds UVs and tangents to cut caps.
 	var cap_arr: Array = harr.duplicate()
 	var cap_mesh := ArrayMesh.new()
 	cap_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, cap_arr)
 	var cap_mi := MeshInstance3D.new()
 	cap_mi.name = "DeathWarmCap"
 	cap_mi.mesh = cap_mesh
-	cap_mi.material_override = mat(DEATH.SLAG, 0)
+	var slag := mat(DEATH.SLAG, 0)
+	cap_mi.material_override = slag
 	tmp.add_child(cap_mi)
+	if SHIP.lossless_perf_enabled():
+		var cap_fmt := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_COLOR
+		_warm_piece_surface(tmp, cap_fmt | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TANGENT, slag)
 	# The approved pilots also run with the experimental layer switch off.
 	dstate["pilot_warm_resources"] = PILOT.warm_draws(self, tmp)
 	var c4 = PackedFloat32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
@@ -3805,9 +3815,34 @@ static func _new_format_keys(prefix: String, formats: PackedInt64Array, known: D
 	return out
 
 
+# The cut upload adds indices but keeps the source UV channels and compression.
+const CUT_FORMAT := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT \
+	| Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+
+
+# One tiny draw per shader and vertex layout, shared by all hulls and later arrivals.
+func _warm_piece_surface(tmp: Node3D, fmt: int, paint: ShaderMaterial, wreck := false) -> void:
+	var key := "piece_%d_%d_%d" % [paint.shader.get_instance_id(), fmt, int(wreck)]
+	if _warm_seen.has(key): return
+	var triangle := STAGE_IN._triangle(fmt)
+	if triangle == null: return
+	_warm_seen[key] = true
+	if wreck:
+		paint = paint.duplicate()
+		paint.shader = HULL.wreck_copy_shader(paint.shader)
+	var proxy := MeshInstance3D.new()
+	proxy.mesh = triangle
+	proxy.material_override = paint
+	proxy.position = Vector3(0, -1, 1) * unit
+	proxy.scale = Vector3.ONE * (unit * 0.6)
+	tmp.add_child(proxy)
+
+
 # Every hull as it is drawn, with the death overlays on top, and its cuttable PBR surface (from warmup, shared with the
 # arrival warm-up, issue 1232). Returns the next free slot in the warm grid.
 func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
+	var warm_pieces := SHIP.lossless_perf_enabled()
+	var wreck := warm_pieces and DEATH._wreck_depth_copy(sh.faction)
 	for m in sh.meshes:
 		if not is_instance_valid(m): continue   # a ship part freed under a live ship (1204 bot runs)
 		var smi := m as MeshInstance3D
@@ -3847,8 +3882,26 @@ func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
 		pm.mesh = smi.mesh
 		for si in smi.mesh.get_surface_count():
 			var source := smi.get_active_material(si)
-			dm.set_surface_override_material(si, hull_damage_template(source, sh.hull.L, sh.faction == "chorus"))
-			pm.set_surface_override_material(si, hull_damage_template(source, sh.hull.L, sh.faction == "chorus", true))
+			var damage := hull_damage_template(source, sh.hull.L, sh.faction == "chorus")
+			dm.set_surface_override_material(si, damage)
+			if warm_pieces and sh.hull.authored and HULL.interior_material(smi.mesh.surface_get_material(si)):
+				pm.set_surface_override_material(si, dark_interior(source))
+				continue
+			var power := hull_damage_template(source, sh.hull.L, sh.faction == "chorus", true)
+			pm.set_surface_override_material(si, power)
+			if warm_pieces and smi.mesh is ArrayMesh:
+				# Ignore Godot's format version bits when comparing with the full-mesh draws above.
+				var raw_fmt := (smi.mesh as ArrayMesh).surface_get_format(si)
+				raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+				var fmt := raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
+				var cut_fmt := (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
+				if cut_fmt != raw_fmt:
+					_warm_piece_surface(tmp, cut_fmt, damage)
+					_warm_piece_surface(tmp, cut_fmt, power)
+				if wreck:
+					_warm_piece_surface(tmp, fmt, power, true)
+					if cut_fmt != fmt:
+						_warm_piece_surface(tmp, cut_fmt, power, true)
 		var dext := maxf(smi.mesh.get_aabb().get_longest_axis_size(), 1e-3)
 		dm.scale = Vector3.ONE * (0.6 * unit / dext)
 		dm.position = Vector3(0, -2, 1) * unit
