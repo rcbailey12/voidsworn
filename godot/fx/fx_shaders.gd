@@ -2982,7 +2982,7 @@ void fragment() {
 			// crystal splinters are clear glass whose broken facets catch a soft prism at grazing view, and the seams
 			// and cane cores are luminous jewel filaments (emerald, sapphire, amethyst, gold) like the stained-glass lattice.
 			bool rim = part > 0.95;
-			bool came = dress > 0.20 && dress < 0.30; // fx_breach GLASS_CAME
+			bool came = dress > 0.42 && dress < 0.48; // fx_breach GLASS_CAME (distinct from 0.25 thin-chip backing)
 			bool seam = dress > 0.60 && dress < 0.65; // fx_breach GLASS_SEAM
 			bool shard = dress > 0.7 && dress < 0.8;
 			bool cane = dress > 0.35 && dress < 0.4;  // fx_breach GLASS_CANE
@@ -3102,7 +3102,7 @@ void fragment() {
 				layers *= section_prism(p * 0.5, depth, finish.y, interior_prism);
 				// Issue 4048: keep cleaved glass shards, canes, silver cames, rims and luminous seams pure and vitreous;
 				// blend cavity depth softly onto recessed inner walls only.
-				bool gw_wall = dress < 0.20 && part <= 0.95;
+				bool gw_wall = (dress < 0.20 || (dress > 0.22 && dress < 0.28)) && part <= 0.95;
 				if (gw_wall) {
 					base = mix(base, layers, 0.24);
 					ao *= mix(0.76, 1.0, finish.x);
@@ -3543,7 +3543,7 @@ void fragment() {
 	// scorched fern field round ion burns; bright scraped metal round a ram; a pale spalled field round a gauss exit.
 	float H = vH;
 	float hs = 0.0;   // the halo's share of this pixel (soot is matte: no metal, little specular; r13)
-	if (H > 0.05 && !null_fallback && wound_v2 != 4) {
+	if (H > 0.05 && !null_fallback && !(wound_v2 == 4 && style != 16 && style != 17 && style != 18)) {
 		float hb = fbm(q / R * (0.55 / max(H * 0.25, 0.5)) + seed * 1.7);
 		float hn = fbm(q / R * (2.2 / max(H * 0.25, 0.5)) + seed * 3.1);
 		float hu = hd / H + (hb - 0.5) * 0.35;

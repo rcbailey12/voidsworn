@@ -32,7 +32,7 @@ const PART_WALL := 0.5
 const PART_PIPE := 0.75
 const PART_BONE := 0.85
 const PART_LIP := 1.0
-const GLASS_CAME := 0.25   # COLOR.b, issue 4048: silver/gilt came collar at a snapped cane root (HOLE)
+const GLASS_CAME := 0.45   # COLOR.b, issue 4048: silver/gilt came collar at a snapped cane root (HOLE; distinct from 0.25 thin-chip backing)
 const GLASS_SEAM := 0.625  # COLOR.b, read by HOLE below the existing 0.75 shard channel
 const GLASS_CANE := 0.375  # COLOR.b, issue 4048: a snapped blown-glass cane in a Glasswright mouth (HOLE)
 
@@ -3435,18 +3435,33 @@ static func _shard(pt: Part, base: Vector3, tip: Vector3, side: Vector3, w: floa
 	_tri(pt, a, b, tip, -nm, -nm, -nm, -nm, col)
 
 
-# Issue 4048: keep a vertex at or below the intact plating (margin m under it), so no glass stands proud of the skin.
-static func _sink(E: Ent, v: Vector3, m: float) -> Vector3:
-	return v - E.n * maxf(0.0, (v - E.c).dot(E.n) + m)
+# Issue 4048: sample the actual curved hull surface above v along E.n (never above the contact plane).
+static func _skin_top(hull, E: Ent, v: Vector3) -> float:
+	if is_same(hull, null):
+		return 0.0
+	var flat := v - E.n * (v - E.c).dot(E.n)
+	var hit: Dictionary = hull.ray(flat + E.n * (E.R * 0.9), -E.n)
+	if hit.is_empty():
+		return 0.0
+	if (hit["n"] as Vector3).dot(E.n) <= 0.25:
+		return 0.0
+	var d := ((hit["p"] as Vector3) - E.c).dot(E.n)
+	return minf(0.0, d) if absf(d) < E.R * 0.75 else 0.0
+
+
+# Issue 4048: keep a vertex at or below the intact curved plating (margin m under it), so no glass stands proud of the skin.
+static func _sink(hull, E: Ent, v: Vector3, m: float, floor_ceil := 0.0) -> Vector3:
+	var ceil_h := minf(floor_ceil, _skin_top(hull, E, v))
+	return v - E.n * maxf(0.0, (v - E.c).dot(E.n) - (ceil_h - m))
 
 
 # Issue 4048: one cleaved glass facet. The quad folds at a centre point pushed off its plane, so its four triangles turn
 # their own ways and catch the light as broken crystal, never one flat plastic panel. Normals face the opening.
-static func _cleave(pt: Part, E: Ent, a: Vector3, b: Vector3, c: Vector3, d: Vector3, fold: float, col: Color, r: RandomNumberGenerator) -> void:
+static func _cleave(hull, pt: Part, E: Ent, a: Vector3, b: Vector3, c: Vector3, d: Vector3, fold: float, col: Color, r: RandomNumberGenerator, floor_ceil := 0.0) -> void:
 	var m := (a + b + c + d) * 0.25
 	var qn := (b - a).cross(d - a)
 	if qn.length_squared() > 1e-12:
-		m = _sink(E, m + qn.normalized() * fold, 0.002)
+		m = _sink(hull, E, m + qn.normalized() * fold, 0.002, floor_ceil)
 	var corners := [a, b, c, d]
 	for k in 4:
 		var p0: Vector3 = corners[k]
@@ -3461,18 +3476,18 @@ static func _cleave(pt: Part, E: Ent, a: Vector3, b: Vector3, c: Vector3, d: Vec
 
 # Issue 4048: a bevelled crystal splinter. A diamond section narrows through a shoulder to the tip: eight flat facets
 # that read as clear cut glass, where the old shard was one paper-thin double-sided triangle.
-static func _crystal(pt: Part, E: Ent, base: Vector3, tip: Vector3, side: Vector3, w: float, col: Color) -> void:
+static func _crystal(hull, pt: Part, E: Ent, base: Vector3, tip: Vector3, side: Vector3, w: float, col: Color, floor_ceil := 0.0) -> void:
 	var ax := tip - base
 	var lift := ax.cross(side).normalized()
 	if lift.dot(E.n) < 0.0: lift = -lift
-	base = _sink(E, base, w * 0.32)
-	tip = _sink(E, tip, 0.002)
+	base = _sink(hull, E, base, w * 0.32, floor_ceil)
+	tip = _sink(hull, E, tip, 0.002, floor_ceil)
 	var sh := base.lerp(tip, 0.55) + side * w * 0.08
 	var ring0 := [base + side * w * 0.5, base + lift * w * 0.28, base - side * w * 0.5, base - lift * w * 0.28]
 	var ring1 := [sh + side * w * 0.3, sh + lift * w * 0.16, sh - side * w * 0.3, sh - lift * w * 0.16]
 	for k in 4:
-		ring0[k] = _sink(E, ring0[k], 0.002)
-		ring1[k] = _sink(E, ring1[k], 0.002)
+		ring0[k] = _sink(hull, E, ring0[k], 0.002, floor_ceil)
+		ring1[k] = _sink(hull, E, ring1[k], 0.002, floor_ceil)
 	for k in 4:
 		var a: Vector3 = ring0[k]
 		var b: Vector3 = ring0[(k + 1) % 4]
@@ -3490,7 +3505,7 @@ static func _crystal(pt: Part, E: Ent, base: Vector3, tip: Vector3, side: Vector
 # Issue 4048: a snapped blown-glass cane: a six-sided rod from a silver/gilt came collar under the intact skin out into
 # the opening, its end broken off on a slant. The slanted cross-section shows a bright ivory-pearl rim (GLASS_CANE,
 # COLOR.g 1) surrounding a tiny luminous jewel filament core (GLASS_SEAM).
-static func _cane(pt: Part, E: Ent, a: Vector3, b: Vector3, w: float, slant: Vector3, col: Color) -> void:
+static func _cane(hull, pt: Part, E: Ent, a: Vector3, b: Vector3, w: float, slant: Vector3, col: Color, floor_ceil := 0.0) -> void:
 	var span := b - a
 	var seg_len := span.length()
 	if seg_len < 1e-5 or w < 1e-5:
@@ -3509,12 +3524,12 @@ static func _cane(pt: Part, E: Ent, a: Vector3, b: Vector3, w: float, slant: Vec
 	for k in 6:
 		var an := TAU * float(k) / 6.0
 		var o := (u * cos(an) + v * sin(an)) * w * 0.5
-		ra.append(_sink(E, a + o * 1.12, 0.003))
-		rc.append(_sink(E, collar_c + o, 0.003))
+		ra.append(_sink(hull, E, a + o * 1.12, 0.003, floor_ceil))
+		rc.append(_sink(hull, E, collar_c + o, 0.003, floor_ceil))
 		# the far end lies on a slanted break plane through b
 		var q := b + o
 		var t := (b - q).dot(cut_n) / maxf(ax.dot(cut_n), 0.2)
-		rb.append(_sink(E, q + ax * t, 0.003))
+		rb.append(_sink(hull, E, q + ax * t, 0.003, floor_ceil))
 	var cb := Vector3.ZERO
 	for q in rb: cb += q
 	cb /= 6.0
@@ -3535,13 +3550,14 @@ static func _cane(pt: Part, E: Ent, a: Vector3, b: Vector3, w: float, slant: Vec
 # blown glass, never a smooth five-ring cone. The outline gets a vertex mid way along every pane edge, each ring is
 # jagged on its own, walls fold into cleaved crystal facets, snapped pearl canes stick out from under the skin and
 # bevelled crystal splinters lean in from the lip. The two lit seam bands stay (the luminous filament seams).
-static func _glass_mouth(pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
+static func _glass_mouth(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 	var ends: Array = []
 	var depth := minf(E.cut * 0.88, E.R * 0.9)
 	var start := minf(E.th * 0.9, depth * 0.25)
 	var seg := TAU / float(E.facets)
 	var n_s := E.facets * 2
 	var rows: Array[PackedVector3Array] = []
+	var tops: PackedFloat32Array = PackedFloat32Array()
 	for s in n_s:
 		var j := s >> 1
 		var a0 := E.p[5] + seg * j
@@ -3557,6 +3573,8 @@ static func _glass_mouth(pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 			outline = c0.lerp(c1, r.randf_range(0.35, 0.65))
 			dir = (outline - E.c).normalized()
 		var rr := (outline - E.c).length()
+		var top_s := _skin_top(hull, E, outline)
+		tops.append(top_s)
 		# odd samples jut in or out on their own, so no ring is a clean concentric circle
 		var jag := r.randf_range(-0.07, 0.07) + (0.04 if s % 2 == 1 and r.randf() < 0.5 else 0.0)
 		var cleave := lerpf(start, depth, r.randf_range(0.06, 0.18))
@@ -3565,17 +3583,17 @@ static func _glass_mouth(pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 		var f2 := f1 - r.randf_range(0.05, 0.10)
 		var f3 := f2 - r.randf_range(0.06, 0.11)
 		var f4 := r.randf_range(0.47, 0.56) + jag
-		rows.append(PackedVector3Array([
-			outline - E.n * start,
-			E.c + dir * rr * f1 - E.n * cleave,
-			E.c + dir * rr * f2 - E.n * step_depth,
-			E.c + dir * rr * f3 - E.n * (step_depth + depth * 0.04),
-			E.c + dir * rr * f4 - E.n * (depth * r.randf_range(0.86, 1.0)),
-			E.c + dir * rr * (f4 - r.randf_range(0.05, 0.1)) - E.n * depth,
-		]))
+		var p0 := _sink(hull, E, outline + E.n * (top_s - start), 0.002, top_s)
+		var p1 := _sink(hull, E, E.c + dir * rr * f1 + E.n * (top_s - cleave), 0.002, top_s)
+		var p2 := _sink(hull, E, E.c + dir * rr * f2 + E.n * (top_s - step_depth), 0.002, top_s)
+		var p3 := _sink(hull, E, E.c + dir * rr * f3 + E.n * (top_s - (step_depth + depth * 0.04)), 0.002, top_s)
+		var p4 := _sink(hull, E, E.c + dir * rr * f4 + E.n * (top_s - (depth * r.randf_range(0.86, 1.0))), 0.002, top_s)
+		var p5 := _sink(hull, E, E.c + dir * rr * (f4 - r.randf_range(0.05, 0.1)) + E.n * (top_s - depth), 0.002, top_s)
+		rows.append(PackedVector3Array([p0, p1, p2, p3, p4, p5]))
 	for s in n_s:
 		var a := rows[s]
 		var b := rows[(s + 1) % n_s]
+		var seg_top := minf(tops[s], tops[(s + 1) % n_s])
 		for k in 5:
 			var face := E.c + E.n * E.R - (a[k] + b[k] + a[k + 1] + b[k + 1]) * 0.25
 			if k == 2 or k == 4:
@@ -3585,13 +3603,14 @@ static func _glass_mouth(pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 				_quad(pt, a[k], b[k], b[k + 1], a[k + 1], normal, Color(PART_WALL, r.randf(), GLASS_SEAM, 1))
 			elif k == 0:
 				# the broken pearl cross section of the pane itself, just under the intact skin
-				_cleave(pt, E, a[0], b[0], b[1], a[1], E.R * r.randf_range(-0.03, 0.05), Color(PART_LIP, r.randf_range(0.7, 1.0), 0.0, 1), r)
+				_cleave(hull, pt, E, a[0], b[0], b[1], a[1], E.R * r.randf_range(-0.03, 0.05), Color(PART_LIP, r.randf_range(0.7, 1.0), 0.0, 1), r, seg_top)
 			else:
 				var tone := r.randf_range(0.62, 0.95) if k == 1 else r.randf_range(0.28, 0.55)
-				_cleave(pt, E, a[k], b[k], b[k + 1], a[k + 1], E.R * r.randf_range(-0.08, 0.08), Color(PART_WALL, tone, 0.0, 1), r)
+				_cleave(hull, pt, E, a[k], b[k], b[k + 1], a[k + 1], E.R * r.randf_range(-0.08, 0.08), Color(PART_WALL, tone, 0.0, 1), r, seg_top)
 	for s in n_s:
 		var a := rows[s]
 		var b := rows[(s + 1) % n_s]
+		var seg_top := minf(tops[s], tops[(s + 1) % n_s])
 		var edge_dir := (b[0] - a[0]).normalized()
 		# A crystal splinter on every pane edge (a second, smaller one on some), leaning inward and down from the lip.
 		for q in (2 if r.randf() < 0.35 else 1):
@@ -3600,18 +3619,19 @@ static func _glass_mouth(pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 			var tip := base.lerp(inner, r.randf_range(0.7, 1.15) * (1.0 if q == 0 else 0.6))
 			tip = E.c + (tip - E.c) - E.n * E.R * r.randf_range(0.0, 0.08)
 			var w := E.R * r.randf_range(0.08, 0.15) * (1.0 if q == 0 else 0.7)
-			_crystal(pt, E, base, tip, edge_dir.rotated(E.n, r.randf_range(-0.35, 0.35)), w, Color(PART_LIP, r.randf_range(0.75, 1.0), 0.75, 1))
+			_crystal(hull, pt, E, base, tip, edge_dir.rotated(E.n, r.randf_range(-0.35, 0.35)), w, Color(PART_LIP, r.randf_range(0.75, 1.0), 0.75, 1), seg_top)
 			if q == 0 and r.randf() < 0.3:
 				ends.append([tip, (tip - base).normalized()])
 		# A snapped cane on about half the pane edges: from under the skin out past the cleave line.
 		if s % 2 == 0 and r.randf() < 0.6:
 			var mid := (a[0] + b[0]) * 0.5
-			var out := (mid - E.c).normalized()
+			var out := (mid - E.c)
+			out = (out - E.n * out.dot(E.n)).normalized()
 			var w := E.R * r.randf_range(0.06, 0.10)
-			var root := mid + out * E.R * 0.1 - E.n * (start + w * 0.6)
-			var stub := E.c + out * E.R * r.randf_range(0.68, 0.84) - E.n * (start + w * 0.6 + E.R * r.randf_range(0.0, 0.07))
+			var root := mid + out * E.R * 0.1 - E.n * (w * 0.6)
+			var stub := E.c + out * E.R * r.randf_range(0.68, 0.84) + E.n * (seg_top - (start + w * 0.6 + E.R * r.randf_range(0.0, 0.07)))
 			var slant := E.n * r.randf_range(-0.6, 0.6) + edge_dir * r.randf_range(-0.5, 0.5)
-			_cane(pt, E, root, stub, w, slant, Color(PART_LIP, r.randf_range(0.7, 0.9), GLASS_CANE, 1))
+			_cane(hull, pt, E, root, stub, w, slant, Color(PART_LIP, r.randf_range(0.7, 0.9), GLASS_CANE, 1), seg_top)
 	return ends
 
 
@@ -3634,7 +3654,7 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 			_beam(pt, E.c - d * R * 1.2 - n * E.cut * 0.9, E.c + d * R * 1.2 - n * E.cut * 0.9, R * 0.14, E.th * 0.8, n, Color(PART_WALL, 0.6, 0.25, 1))
 		return ends
 	if E.v2 == 4 and E.facets > 2:
-		return _glass_mouth(pt, E, r)
+		return _glass_mouth(hull, pt, E, r)
 	# how open it is behind the rim: a deep gap gets a collar of ribs just inside the lip (R416 5.2, grazing views)
 	var deep := 1e9
 	if not is_same(hull, null):

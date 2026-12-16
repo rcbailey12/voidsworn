@@ -191,6 +191,53 @@ func _check_mouth() -> void:
 		"_glass_mouth passes all 256 randomized seeds below plating and clear of centre (%d/256 ok, %d with cane+collar, bad=%s)"
 		% [seeds_ok, any_cane, str(bad_seeds.slice(0, 6))])
 
+	# 3. Verify curved convex plating (radius 2*R cylinder): zero vertices protrude above the curved skin.
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 2.0
+	cyl.bottom_radius = 2.0
+	cyl.height = 10.0
+	cyl.radial_segments = 64
+	cyl.rings = 4
+	var c_arr: Array = cyl.get_mesh_arrays()
+	var c_faces := PackedVector3Array()
+	var rot := Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(0, -2.0, 0))
+	for idx in (c_arr[Mesh.ARRAY_INDEX] as PackedInt32Array):
+		c_faces.append(rot * (c_arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)[idx])
+	var curved = HULL.new()
+	var c_tm := TriangleMesh.new()
+	c_tm.create_from_faces(c_faces)
+	curved.tm = c_tm
+	curved.L = 10.0
+	var curved_ok := true
+	var curved_protrusions := 0
+	for sd in range(1, 33):
+		var ce = BREACH.place_hole(curved, Vector3(0, 0, 0), Vector3.UP, 1.0, float(sd), "ithar")
+		if ce.facets <= 2:
+			continue
+		var cpt = BREACH.Part.new()
+		var cr := RandomNumberGenerator.new()
+		cr.seed = sd + 500
+		BREACH.dress(curved, cpt, ce, cr)
+		for v in cpt.pos:
+			var radial_y := sqrt(maxf(0.0, 4.0 - v.z * v.z)) - 2.0
+			if v.y > radial_y + 1e-3:
+				curved_ok = false
+				curved_protrusions += 1
+	_check(curved_ok, "curved convex plating (radius 2R): zero glass vertices protrude above skin (protrusions=%d)" % curved_protrusions)
+
+	# 4. Verify thin-chip backing strips keep 0.25 (distinct from GLASS_CAME 0.45) so they do not get silver collar metal.
+	var thin_e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 17.0, "ithar")
+	thin_e.thin_shear = true
+	var thin_pt := BREACH.Part.new()
+	var tr := RandomNumberGenerator.new()
+	tr.seed = 17
+	BREACH.dress(slab, thin_pt, thin_e, tr)
+	var thin_has_backing: bool = not thin_pt.col.is_empty()
+	var thin_no_came := true
+	for col in thin_pt.col:
+		thin_no_came = thin_no_came and is_equal_approx(col.b, 0.25) and not (col.b > 0.42 and col.b < 0.48)
+	_check(thin_has_backing and thin_no_came, "thin-chip backing strips use 0.25 and never match GLASS_CAME (0.45)")
+
 
 func _check_shaders() -> void:
 	# 1. HOLE shader: vitreous finish, came collar, non-muddying wall guard, style 14 gate, aa_cap 0.06.
@@ -209,10 +256,10 @@ func _check_shaders() -> void:
 	var mm := mix_re.search(hole)
 	vitreous = vitreous and mm != null and float(mm.get_string(1)) <= 0.22 and float(mm.get_string(2)) >= 0.06
 	_check(vitreous and not hole.contains(": 0.65;") and hole.contains("vec3 pearl = vec3(0.78, 0.83, 0.80);")
-		and hole.contains("bool came = dress > 0.20 && dress < 0.30;") and hole.contains("metal = 0.80;")
+		and hole.contains("bool came = dress > 0.42 && dress < 0.48;") and hole.contains("metal = 0.80;")
 		and hole.contains("bool cane = dress > 0.35 && dress < 0.4;") and hole.contains("gfres"),
 		"HOLE glass: vitreous 0.06 to 0.22, silver/gilt came collars, ivory-pearl canes, Fresnel prism facets")
-	_check(SH.HOLE.contains("bool gw_wall = dress < 0.20 && part <= 0.95;")
+	_check(SH.HOLE.contains("bool gw_wall = (dress < 0.20 || (dress > 0.22 && dress < 0.28)) && part <= 0.95;")
 		and SH.HOLE.contains("base = mix(base, layers, 0.24);")
 		and SH.HOLE.contains("if (style == 14 && wound_v2 != 4)")
 		and SH.HOLE.contains("float aa_cap = wound_v2 == 4 ? 0.06 : 0.25;"),
@@ -231,12 +278,12 @@ func _check_shaders() -> void:
 		and mark.contains("glass_star(q / R, seed, px)") and mark.contains("vec2 vc = v2cells(q / R * 3.0 + seed);")
 		and mark.contains("vec3 view_tilt =") and mark.contains("float arc =") and mark.contains("float glint ="),
 		"MARK glass: connected glass_star, facet normal tilt, broken ring arcs, micro-glints, zero grey gone discs")
-	_check(SH.MARK.contains("if (H > 0.05 && !null_fallback && wound_v2 != 4)")
+	_check(SH.MARK.contains("if (H > 0.05 && !null_fallback && !(wound_v2 == 4 && style != 16 && style != 17 && style != 18))")
 		and SH.MARK.contains("if (style == 15 && wound_v2 != 4)")
 		and SH.MARK.contains("if (style == 14 && wound_v2 != 4)")
 		and SH.MARK.contains("if (wound_v2 == 4 && style != 16 && style != 17 && style != 18) {\n\t\t// Issue 4048:")
 		and SH.MARK.contains("METALLIC = 0.0;\n\t\tSPECULAR = 0.65;"),
-		"MARK glass skips soot halos, metal trenches and steel weld patches while keeping vitreous finish and style 16/17/18")
+		"MARK glass skips ordinary soot halos, metal trenches and steel weld patches while preserving style 16/17/18 halos and vitreous finish")
 
 	# 3. INTERIOR shader and faction_looks.json: warm ivory-pearl roles, gilt metallic frames, glass polish, Fresnel rim.
 	var int_sh := Shader.new()
