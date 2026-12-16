@@ -1938,7 +1938,7 @@ func fields(mk: String, kind: String) -> void:
 			continue
 		var nm := _pick(kind, r)
 		s = _backdrop_scale(nm, s, p)
-		if far_scans: nm += "_lo"
+		if far_scans and not nm.ends_with("_lo"): nm += "_lo"
 		_batch.add(nm, mat, false, Transform3D(_rand_basis(r).scaled(Vector3.ONE * s), p), _rand_axis(r), r.randf_range(0.0015, 0.006), r.randf())
 		mts += 1
 	# Ryan scrapped the crystal clusters (Nov 22, issue 1361): the crystal kind is ice comets, a few with tails

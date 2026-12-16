@@ -3423,16 +3423,19 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	harr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(1, 0, 0)])
 	harr[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK])
 	harr[Mesh.ARRAY_COLOR] = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
-	# A cap has position/normal/colour only, unlike the textured hull. Warm its
-	# opaque pass in that exact format before the first death.
+	# Keep the plain backing draw. _section_cap_charts also adds UVs and tangents to cut caps.
 	var cap_arr: Array = harr.duplicate()
 	var cap_mesh := ArrayMesh.new()
 	cap_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, cap_arr)
 	var cap_mi := MeshInstance3D.new()
 	cap_mi.name = "DeathWarmCap"
 	cap_mi.mesh = cap_mesh
-	cap_mi.material_override = mat(DEATH.SLAG, 0)
+	var slag := mat(DEATH.SLAG, 0)
+	cap_mi.material_override = slag
 	tmp.add_child(cap_mi)
+	if SHIP.lossless_perf_enabled():
+		var cap_fmt := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_COLOR
+		_warm_piece_surface(tmp, cap_fmt | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TANGENT, slag)
 	# The approved pilots also run with the experimental layer switch off.
 	dstate["pilot_warm_resources"] = PILOT.warm_draws(self, tmp)
 	var c4 = PackedFloat32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1])
@@ -3812,9 +3815,9 @@ static func _new_format_keys(prefix: String, formats: PackedInt64Array, known: D
 	return out
 
 
-# The indexed cut upload keeps these channels, without the importer's extra attributes.
+# The cut upload adds indices but keeps the source UV channels and compression.
 const CUT_FORMAT := Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT \
-	| Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX
+	| Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
 
 
 # One tiny draw per shader and vertex layout, shared by all hulls and later arrivals.
@@ -3887,13 +3890,18 @@ func _warm_hull_meshes(tmp: Node3D, sh: SHIP, seen: Dictionary, hk: int) -> int:
 			var power := hull_damage_template(source, sh.hull.L, sh.faction == "chorus", true)
 			pm.set_surface_override_material(si, power)
 			if warm_pieces and smi.mesh is ArrayMesh:
-				var fmt := (smi.mesh as ArrayMesh).surface_get_format(si) & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
-				if fmt != CUT_FORMAT:
-					_warm_piece_surface(tmp, CUT_FORMAT, damage)
-					_warm_piece_surface(tmp, CUT_FORMAT, power)
+				# Ignore Godot's format version bits when comparing with the full-mesh draws above.
+				var raw_fmt := (smi.mesh as ArrayMesh).surface_get_format(si)
+				raw_fmt &= ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+				var fmt := raw_fmt & (CUT_FORMAT | Mesh.ARRAY_FORMAT_COLOR)
+				var cut_fmt := (raw_fmt & CUT_FORMAT) | Mesh.ARRAY_FORMAT_INDEX
+				if cut_fmt != raw_fmt:
+					_warm_piece_surface(tmp, cut_fmt, damage)
+					_warm_piece_surface(tmp, cut_fmt, power)
 				if wreck:
 					_warm_piece_surface(tmp, fmt, power, true)
-					_warm_piece_surface(tmp, CUT_FORMAT, power, true)
+					if cut_fmt != fmt:
+						_warm_piece_surface(tmp, cut_fmt, power, true)
 		var dext := maxf(smi.mesh.get_aabb().get_longest_axis_size(), 1e-3)
 		dm.scale = Vector3.ONE * (0.6 * unit / dext)
 		dm.position = Vector3(0, -2, 1) * unit

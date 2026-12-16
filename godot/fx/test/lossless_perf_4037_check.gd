@@ -28,7 +28,9 @@ func _part(holder: Node3D, label: String, size: Vector3) -> MeshInstance3D:
 	box.subdivide_width = 19
 	box.subdivide_depth = 4
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	var arrays := box.get_mesh_arrays()
+	if label == "armor": arrays[Mesh.ARRAY_TEX_UV2] = arrays[Mesh.ARRAY_TEX_UV]
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var mat := StandardMaterial3D.new()
 	mat.resource_name = label
 	mesh.surface_set_material(0, mat)
@@ -40,8 +42,18 @@ func _part(holder: Node3D, label: String, size: Vector3) -> MeshInstance3D:
 
 func _draws(fx: FX, ship: SHIP, armor: MeshInstance3D, room: MeshInstance3D, enabled: bool) -> void:
 	var tmp := Node3D.new()
-	fx._warm_hull_meshes(tmp, ship, {}, 0)
 	var source := armor.get_active_material(0)
+	# A compressed UV1-only triangle gains indices when cut. The box is already indexed.
+	var mask := ((1 << Mesh.ARRAY_MAX) - 1) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+	var hull_fmt := (armor.mesh as ArrayMesh).surface_get_format(0) & mask
+	var probe_fmt := (hull_fmt & ~(Mesh.ARRAY_FORMAT_INDEX | Mesh.ARRAY_FORMAT_TEX_UV2)) | Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+	var probe := MeshInstance3D.new()
+	probe.mesh = FX.STAGE_IN._triangle(probe_fmt)
+	probe.material_override = source
+	ship.meshes.append(probe)
+	fx._warm_hull_meshes(tmp, ship, {}, 0)
+	ship.meshes.pop_back()
+	probe.free()
 	var damage := fx.hull_damage_template(source, ship.hull.L, false)
 	var power := fx.hull_damage_template(source, ship.hull.L, false, true)
 	var wreck := HULL.wreck_copy_shader(power.shader)
@@ -53,14 +65,14 @@ func _draws(fx: FX, ship: SHIP, armor: MeshInstance3D, room: MeshInstance3D, ena
 			dark_draws += 1
 		var paint := child.material_override as ShaderMaterial
 		if paint == null or paint.shader not in [damage.shader, power.shader, wreck]: continue
-		var fmt := (child.mesh as ArrayMesh).surface_get_format(0) & ((1 << Mesh.ARRAY_MAX) - 1)
+		var fmt := (child.mesh as ArrayMesh).surface_get_format(0) & mask
 		var key := [paint.shader, fmt]
 		formats[key] = int(formats.get(key, 0)) + 1
-	var hull_fmt := (armor.mesh as ArrayMesh).surface_get_format(0) & ((1 << Mesh.ARRAY_MAX) - 1)
-	var cut_fmt := hull_fmt | Mesh.ARRAY_FORMAT_TEX_UV2
-	_check(hull_fmt != cut_fmt and power.shader != wreck, "distinct hull and cut layouts and wreck shader")
+	var cut_fmt := probe_fmt | Mesh.ARRAY_FORMAT_INDEX
+	_check(formats.get([wreck, cut_fmt], 0) == int(enabled), "one compressed UV1-only indexed wreck draw")
 	_check(dark_draws == int(enabled), "actual dark room draw")
-	for key in [[wreck, hull_fmt], [wreck, cut_fmt], [damage.shader, cut_fmt], [power.shader, cut_fmt]]:
+	_check(formats.size() == 5 * int(enabled), "no extra layouts for already indexed surfaces")
+	for key in [[wreck, hull_fmt], [wreck, probe_fmt], [damage.shader, cut_fmt], [power.shader, cut_fmt]]:
 		_check(formats.get(key, 0) == int(enabled), "one draw per shader and format %s" % [key])
 	tmp.free()
 
