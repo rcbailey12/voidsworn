@@ -1083,27 +1083,29 @@ func _admiral_card(id, w: float) -> Control:
 		select.pressed.connect(func(): _campaign_action("pickAdmiral", aa))
 		Kit.wire_sound(select, cue_role("pickAdmiral", "tab"))
 	card.add_child(select)
-	var row := hbox(14)
+	var narrow_card := w / k < 230.0
+	var row := hbox(8 if narrow_card else 14)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	select.add_child(row)
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_left = px(12)
-	row.offset_right = -px(12)
-	var side := 72 if _desk_compact else 92
-	row.add_child(_portrait_bezel(id, side, 3))
+	row.offset_left = px(8 if narrow_card else 12)
+	row.offset_right = -px(8 if narrow_card else 12)
+	var side := 52 if narrow_card else (72 if _desk_compact else 92)
+	row.add_child(_portrait_bezel(id, side, 2 if narrow_card else 3))
 	var info := vbox(2)
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(info)
-	var name_line := Kit.label(_admiral_title(id), 20, k, GS.TEXT if picked else GS.TEXT, GS.medium(), false)
-	var doctrine := Kit.label(str(a.doc), 18, k, GS.TEXT2, GS.medium(), false)
+	var name_line := Kit.label(_admiral_title(id), 17 if narrow_card else 20, k, GS.TEXT if picked else GS.TEXT, GS.medium(), false)
+	var doctrine := Kit.label(str(a.doc), 17 if narrow_card else 18, k, GS.TEXT2, GS.medium(), false)
 	for line: Label in [name_line, doctrine]:
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info.add_child(line)
 	var fit := func():
-		select.custom_minimum_size.y = maxf(px(side + 6 + (22 if _desk_compact else 34)), info.get_combined_minimum_size().y + px(24))
+		var pad_y := px(16) if narrow_card else px(24)
+		select.custom_minimum_size.y = maxf(px(side + 6 + (16 if narrow_card else (22 if _desk_compact else 34))), info.get_combined_minimum_size().y + pad_y)
 	info.minimum_size_changed.connect(fit)
 	fit.call()
 	var links := hbox(6)
