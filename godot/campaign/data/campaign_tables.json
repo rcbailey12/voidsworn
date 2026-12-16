@@ -1,5 +1,5 @@
 {
-  "sha256": "355273c27b6dcc4ab034da64a46e8c8b7a35886d773f6ee1198844d72e3ec31c",
+  "sha256": "5c072483f7b851c26d1eb7f8b26e0e5f5aac080d4928afc47ada7bc28b41dba6",
   "source": "repo root",
   "tables": {
     "W": {
@@ -1675,14 +1675,14 @@
       "deathless": ["Long Noon","The Unbroken","Last Light Kept","Copy of Ardent","Ninth Shade","Cold Memory","Never-Ending","Gnomon","Dust of Noon","Silent Heir"]
     },
     "TIPS": [
-      ["select","Moving and facing","Click a blue hex to plan your move, and press Q or E to turn before confirming. Sitting still gives enemies +10 aim, moving 3+ hexes gives -5, and Brace cuts hull damage while ending your turn."],
+      ["select","Moving and facing","Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit, and Brace cuts damage instead of firing."],
       ["target","Firing","A red ring marks enemies in range. Click once to preview hit chance and damage, click again to fire all bearing guns, or press 1 to 6 for single mounts."],
       ["fired","Taking turns","Sides alternate one ship at a time until every hull acts. Press Space to end this ship early, or Tab to switch ships."],
       ["move","Shields and hull","Cyan arcs are shields that recharge each round and protect each facing by coverage. The amber bar is hull damage that lasts until you pay for repairs."],
       ["threat","Threat map","Press R for the threat map. Darker hexes mark heavier incoming enemy fire next turn."],
       ["reinforce_warn","More ships are coming","Enemy reinforcements arrive at the map edge and act in normal turn order. A banner names each incoming hull and flashes its entry point."],
       ["close","Close action","Press X to ram an enemy straight ahead, or G to board an adjacent hull. Win a boarding action and that ship fights for you."],
-      ["resolve","Admiral's Command","Your admiral's Command fires once per battle and grows stronger each round you wait or whenever you lose a ship. The button glows gold when ready."],
+      ["resolve","Admiral's Command","Your admiral's Command is ready: hover it to see what it does now and what waiting adds. It works once per battle, and you press it twice to give the order."],
       ["objective","Objectives","The top bar shows this battle's goal. Completing a non-rout objective wins immediately even with enemy ships still alive."],
       ["c_map","The sector map","Pick a connected stop and push toward the sector command fleet at the jump gate. Choose between battles, events, rest stops, and shipyards along the way."],
       ["c_clock","The Hunter clock","The top clock fills as you fight and make loud choices. When it fills, the sector hunter strikes and later battles tighten."],
