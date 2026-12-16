@@ -53,10 +53,11 @@ static var _pending := {}   # not GPU: paths only (path -> true), the loaded sce
 # Fable on PR 1772 (7c734f53, item 2): station_T2 is large too, so a battle with station hexes or holes starts reading it
 # (and its debris) on a worker thread as the battle begins; station() collects it.
 static func prefetch_station(big := true, small := true) -> void:
+	var use_sub := cold_load4() and DisplayServer.get_name() != "headless"
 	for p in station_files(big, small):
 		if old_path() or _pending.has(p) or not ResourceLoader.exists(p) or ResourceLoader.has_cached(p):
 			continue
-		if ResourceLoader.load_threaded_request(p) == OK:
+		if ResourceLoader.load_threaded_request(p, "", use_sub) == OK:
 			_pending[p] = true
 
 
@@ -138,7 +139,8 @@ static func prefetch_beacon() -> void:
 	var p := _res(BEACON_CODE)
 	if p == "" or _pending.has(p) or ResourceLoader.has_cached(p):
 		return
-	if ResourceLoader.load_threaded_request(p) == OK:
+	var use_sub := cold_load4() and DisplayServer.get_name() != "headless"
+	if ResourceLoader.load_threaded_request(p, "", use_sub) == OK:
 		_pending[p] = true
 
 
@@ -177,6 +179,10 @@ const KIND_LIGHT_ENERGY := 0.6
 # VS_1767_OLD=1: the path before issue 1767 (T2 only on the big cluster, O1_37 elsewhere, four factions' hulks, soot on
 # every hulk), for before and after captures on one commit (bench/look_bench.gd --part props). Never set in the game.
 const OLD_HULKS := ["H8_23", "V15_37", "C14s_23", "D20_23"]
+
+
+static func cold_load4() -> bool:
+	return OS.get_environment("VS_COLD_LOAD4") != "0"
 
 
 static func old_path() -> bool:

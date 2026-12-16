@@ -361,12 +361,56 @@ static func _shadow_format(mesh: ArrayMesh, surface: int) -> int:
 	return shadow.surface_get_format(surface)
 
 
+static func _triangle_supported(fmt: int) -> bool:
+	var supported := (Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT
+		| Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX)
+	return (fmt & ((1 << Mesh.ARRAY_MAX) - 1) & ~supported) == 0 and (fmt & Mesh.ARRAY_FLAG_USE_2D_VERTICES) == 0
+
+
+static func warm_keys_for(nodes: Array, lit := false, root_node: Node3D = null) -> Dictionary:
+	var keys: Array[String] = []
+	var unsupported := 0
+	for source in nodes:
+		var mi := source as MeshInstance3D
+		var mesh := (mi.mesh if mi != null else source) as Mesh
+		var array_mesh := mesh as ArrayMesh
+		var prim_mesh := mesh as PrimitiveMesh
+		if (array_mesh == null and prim_mesh == null) or (mi != null and mi.skin != null):
+			continue
+		if array_mesh != null and array_mesh.get_blend_shape_count() > 0:
+			continue
+		var cast_shadow := (mi.cast_shadow if mi != null else GeometryInstance3D.SHADOW_CASTING_SETTING_ON) if lit else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var gi_mode := mi.gi_mode if mi != null else GeometryInstance3D.GI_MODE_STATIC
+		var overlay := mi.material_overlay if mi != null else null
+		var mirrored := _is_mirrored(mi, root_node)
+		var surf_count := array_mesh.get_surface_count() if array_mesh != null else 1
+		for surface in surf_count:
+			var fmt := 0
+			if array_mesh != null:
+				if array_mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				fmt = array_mesh.surface_get_format(surface)
+			else:
+				var raw := RenderingServer.mesh_get_surface(prim_mesh.get_rid(), 0)
+				if int(raw.get("primitive", -1)) != Mesh.PRIMITIVE_TRIANGLES:
+					continue
+				fmt = int(raw.get("format", 0))
+			var mat := mi.get_active_material(surface) if mi != null else mesh.surface_get_material(surface)
+			if mat == null:
+				continue
+			if not _triangle_supported(fmt):
+				unsupported += 1
+				continue
+			var shadow_fmt := _shadow_format(array_mesh, surface) if array_mesh != null and cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF else 0
+			keys.append("%s:%s:%d:%d:%d:%d:%s:%s" % [_warm_material_key(mat), _warm_material_key(overlay), fmt, shadow_fmt,
+				cast_shadow, gi_mode, mirrored, lit])
+	return {"keys": keys, "unsupported": unsupported}
+
+
 # The PSO needs the vertex layout, not the authored data. Skip unusual formats instead of
 # guessing at skin, custom attribute or 2D layouts. Those meshes still go through stage-in.
 static func _triangle(fmt: int, shadow_fmt := 0) -> ArrayMesh:
-	var supported := (Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT
-		| Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_INDEX)
-	if (fmt & ((1 << Mesh.ARRAY_MAX) - 1) & ~supported) or (fmt & Mesh.ARRAY_FLAG_USE_2D_VERTICES):
+	if not _triangle_supported(fmt):
 		return null
 	var a := []
 	a.resize(Mesh.ARRAY_MAX)
@@ -500,6 +544,16 @@ func prune_freed() -> int:
 			if not _key_alive(String(key), pair[1]):
 				table.erase(key)
 				dropped += 1
+	return dropped
+
+
+# Debris can share the completed keys without keeping this StageIn or its viewport alive.
+static func prune_warm_dict(table: Dictionary) -> int:
+	var dropped := 0
+	for key in table.keys():
+		if not _key_alive(String(key), false):
+			table.erase(key)
+			dropped += 1
 	return dropped
 
 

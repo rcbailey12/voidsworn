@@ -708,6 +708,7 @@ static func _collect_cut_helpers() -> void:
 # Each frame while any are retired: wait for the finished ones (no wait: they are done), keep the rest.
 static func reap_retired() -> void:
 	_collect_cut_helpers()
+	DEATH.CUT_CACHE.reap_writes()
 	if _retired.is_empty():
 		return
 	for e in _retired.duplicate():
@@ -730,6 +731,7 @@ static func reap_retired() -> void:
 static func drain_retired() -> void:
 	var n := retired_count()
 	if n == 0:
+		DEATH.CUT_CACHE.flush_writes()
 		return
 	var t0 := Time.get_ticks_usec()
 	var deadline := Time.get_ticks_msec() + WORKER_DRAIN_MS
@@ -745,6 +747,7 @@ static func drain_retired() -> void:
 		# A wound worker may have already entered a mesh upload. Quit no longer draws frames to service it.
 		RenderingServer.force_sync()
 		OS.delay_usec(1000)
+	DEATH.CUT_CACHE.flush_writes()
 	print("[fx] drained %d retired jobs before quit in %.0f ms" % [n, float(Time.get_ticks_usec() - t0) / 1000.0])
 
 
@@ -770,6 +773,8 @@ static func clear_static() -> void:
 	_collect_cut_helpers()
 	if not _retired.is_empty():
 		drain_retired()
+	else:
+		DEATH.CUT_CACHE.flush_writes()
 	_live_ids.clear()
 	HULL.clear_static()   # look bench and standalone FX checks also call this quit path
 	LW_BOOK.clear_static()   # issue 3123: drain any pending weapon atlas requests at quit

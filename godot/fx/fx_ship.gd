@@ -297,7 +297,9 @@ static func _new_hull(fx, r: Node3D, sid: String, squad: bool):
 static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: Array, checkpoint := Callable()) -> Dictionary:
 	var meshes := parts.filter(_live_mesh) if not parts.is_empty() else _find_meshes(r)
 	var analysis = _new_hull(fx, r, sid, squad)
-	var geometry: Dictionary = await analysis.begin_geometry(r, meshes, hash(sid), true, checkpoint)
+	var reader := func(mesh: Mesh, si: int) -> Array:
+		return read_surface_arrays(fx, r, mesh, si, true)
+	var geometry: Dictionary = await analysis.begin_geometry(r, meshes, hash(sid), true, checkpoint, reader if HULL.cold_load4() else Callable())
 	return {} if geometry.is_empty() else {"analysis": analysis, "meshes": meshes, "geometry": geometry}
 
 
@@ -1317,9 +1319,11 @@ func _shield_skin(fx = null) -> ArrayMesh:
 	if key == "" and fkey != "":
 		key = _session_shield_keys.get(fkey, "")   # issue 3038: this mesh set's key from an earlier battle
 	var faces := PackedVector3Array()
+	var face_reader := func(mesh: Mesh, si: int) -> Array:
+		return arrays_of(mesh as ArrayMesh, si, true) if mesh is ArrayMesh else mesh.surface_get_arrays(si)
 	if key == "":
 		var t_f := Time.get_ticks_usec()
-		faces = HULL.faces_of(root, meshes, null, frames)
+		faces = HULL.faces_of(root, meshes, null, frames, face_reader)
 		if faces.is_empty():
 			return null
 		key = SHIELD_CACHE.key_for(box, faces, CAGE.shape_tag(_cage))
@@ -1337,7 +1341,7 @@ func _shield_skin(fx = null) -> ArrayMesh:
 			_remember_shield_skin(key, arrays)
 		else:
 			if faces.is_empty():
-				faces = HULL.faces_of(root, meshes, null, frames)
+				faces = HULL.faces_of(root, meshes, null, frames, face_reader)
 			if fx != null and (fx.defer_initial_cuts or bool(fx.get("async_shield_skins"))):
 				fx.queue_shield_skin(self, key, box, faces, bob)
 				return null
@@ -3546,27 +3550,50 @@ const STAGE_SURFACE_LIMIT := 128
 var _surface_stock := {}
 
 
-func arrays_of(am: ArrayMesh, si: int, warm := false) -> Array:
+static func shared_arrays_of(arr_cache: Dictionary, surface_stock: Dictionary, asset_key: String, mesh: Mesh, si: int, warm := false) -> Array:
+	if mesh == null:
+		return []
+	if not mesh is ArrayMesh:
+		return mesh.surface_get_arrays(si)
+	var am := mesh as ArrayMesh
 	var key := [am.get_instance_id(), si]
-	if not _arr_cache.has(key):
-		var stock_key := [stage_asset_key, am.get_instance_id(), si] if not stage_asset_key.is_empty() else []
-		if not stock_key.is_empty() and _surface_stock.has(stock_key):
-			var entry: Variant = _surface_stock[stock_key]
-			_surface_stock.erase(stock_key)
+	if not arr_cache.has(key):
+		var stock_key := [asset_key, am.get_instance_id(), si] if not asset_key.is_empty() else []
+		if not stock_key.is_empty() and surface_stock.has(stock_key):
+			var entry: Variant = surface_stock[stock_key]
+			surface_stock.erase(stock_key)
 			var ref: WeakRef = entry[0] as WeakRef if entry is Array and entry.size() == 2 and entry[0] is WeakRef else null
 			if ref != null and ref.get_ref() == am:
-				_surface_stock[stock_key] = entry
-				_arr_cache[key] = entry[1]
-				return _arr_cache[key]
+				surface_stock[stock_key] = entry
+				arr_cache[key] = entry[1]
+				return arr_cache[key]
 		var arrays := am.surface_get_arrays(si)
-		_arr_cache[key] = arrays
+		arr_cache[key] = arrays
 		if warm and not stock_key.is_empty():
-			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
-				prune_surface_stock(_surface_stock)
-			if _surface_stock.size() >= STAGE_SURFACE_LIMIT:
-				_surface_stock.erase(_surface_stock.keys()[0])
-			_surface_stock[stock_key] = [weakref(am), arrays]
-	return _arr_cache[key]
+			if surface_stock.size() >= STAGE_SURFACE_LIMIT:
+				prune_surface_stock(surface_stock)
+			if surface_stock.size() >= STAGE_SURFACE_LIMIT:
+				surface_stock.erase(surface_stock.keys()[0])
+			surface_stock[stock_key] = [weakref(am), arrays]
+	return arr_cache[key]
+
+
+static func read_surface_arrays(fx, ship_view: Node3D, mesh: Mesh, si: int, warm := false) -> Array:
+	if mesh == null:
+		return []
+	if not HULL.cold_load4() or fx == null or not ("hull_arrays" in fx):
+		return mesh.surface_get_arrays(si)
+	var arr_cache: Dictionary = fx.hull_arrays
+	var use_stock: bool = bool(fx.get("stage_hull_stock")) and ("stage_surface_stock" in fx)
+	var stock: Dictionary = fx.stage_surface_stock if use_stock else {}
+	var asset_key := ""
+	if use_stock and ship_view is SHIP_VIEW and not (ship_view as SHIP_VIEW).hull_res.is_empty():
+		asset_key = SHIP_VIEW.hull_asset_key((ship_view as SHIP_VIEW).code, (ship_view as SHIP_VIEW).hull_res)
+	return shared_arrays_of(arr_cache, stock, asset_key, mesh, si, warm or use_stock)
+
+
+func arrays_of(am: ArrayMesh, si: int, warm := false) -> Array:
+	return shared_arrays_of(_arr_cache, _surface_stock, stage_asset_key, am, si, warm)
 
 
 static func prune_surface_stock(stock: Dictionary) -> int:

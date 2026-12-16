@@ -1095,15 +1095,16 @@ func _begin(a) -> void:
 	# upgrade those slots to cut hull meshes, with the normal load cover and pipeline warm-up.
 	_fixed_objective = _fixed_objective_point()
 	if world != null and not title_backdrop:
+		var debris_reader := _debris_array_reader()
 		if sliced and world.has_method("use_ship_debris_sliced"):
 			var debris_check := func() -> bool:
 				await get_tree().process_frame
 				return gen == _build_gen and is_inside_tree()
-			await world.use_ship_debris_sliced(views.values(), debris_check)
+			await world.use_ship_debris_sliced(views.values(), debris_check, debris_reader)
 			if gen != _build_gen:
 				return
 		else:
-			world.use_ship_debris(views.values())
+			world.use_ship_debris(views.values(), debris_reader)
 	# open on your fleet, looking toward the enemy (the browser game's camera starts over the player's side)
 	var hv: Dictionary = board.home_view(V["units"])   # shared with the Hold relay beacon's placement (issue 1536)
 	cam.home = hv["target"]
@@ -1809,7 +1810,7 @@ const INST_AHEAD := 3
 var _inst_tasks := {}   # unit index -> {"tid", "out": [instance]}
 var _room_tid := -1     # at most one room-LOD decode worker in the sliced setup loop
 var _paint_tid := -1    # at most one cold shader/layout in the sliced paint loop
-var _hull_analysis := {}   # at most one geometry job in the sliced registration loop
+var _hull_analyses: Array[Dictionary] = []   # bounded concurrent hull geometry jobs, registered in roster order
 var _ls := {}           # the sliced build's stats in progress
 var _ls_t := 0          # start of the current main-thread stretch
 var _ls_step := ""
@@ -1833,16 +1834,44 @@ func _retire_paint_prime() -> void:
 		_paint_tid = -1
 
 
+const FX_HULL := preload("res://fx/fx_hull.gd")
+
+
+static func _max_hull_analyses() -> int:
+	if not FX_HULL.cold_load4() or not FX_HULL.analysis_primed:
+		return 1
+	var threads := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if threads <= 0:
+		threads = OS.get_processor_count()
+	return clampi(threads / 2, 2, 4)
+
+
+func _debris_array_reader() -> Callable:
+	if not FX_HULL.cold_load4() or gfx == null or not ("hull_arrays" in gfx):
+		return Callable()
+	var fx_ref = gfx
+	var ship_script := load("res://fx/fx_ship.gd")
+	return func(ship: Node3D, mesh: Mesh, si: int) -> Array:
+		return ship_script.read_surface_arrays(fx_ref, ship, mesh, si, true)
+
+
 func _retire_hull_analysis() -> void:
-	if _hull_analysis.is_empty():
+	if _hull_analyses.is_empty():
 		return
-	var work: Dictionary = _hull_analysis["geometry"]
-	_hull_analysis = {}
-	# Both full geometry and a cached hull with a new sample seed use this task slot.
-	var tid := int(work["tid"])
-	if tid >= 0:
-		work["cancel"].stop()
-		ShipView.retire_build([], [{"tid": tid}])   # no node output, just like a retired debris cut
+	var retired: Array = []
+	for entry: Dictionary in _hull_analyses:
+		var analysis: Dictionary = entry.get("analysis", {})
+		var work: Dictionary = analysis.get("geometry", {})
+		# Both full geometry and a cached hull with a new sample seed use this task slot.
+		var tid := int(work.get("tid", -1))
+		if tid >= 0:
+			var cancel = work.get("cancel")
+			if cancel != null:
+				cancel.stop()
+			retired.append({"tid": tid})
+	_hull_analyses.clear()
+	if not retired.is_empty():
+		ShipView.retire_build([], retired)   # no node output, just like a retired debris cut
 
 
 func _start_inst(units: Array, from: int) -> void:
@@ -1945,9 +1974,10 @@ func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
 	var u: Dictionary = install.unit
 	var sv: ShipView = install.view
 	var pm_was: Node.ProcessMode = install.mode
+	var analysis: Dictionary = install.get("analysis", {})
 	load_ship_code = sv.code
-	if not _hull_analysis.is_empty():
-		var tid := int(_hull_analysis.geometry.tid)
+	if not analysis.is_empty():
+		var tid := int(analysis.geometry.tid)
 		var wait_at := Time.get_ticks_usec()
 		_ls_mark("hull worker poll", wait_at)
 		while tid >= 0 and not WorkerThreadPool.is_task_completed(tid):
@@ -1959,11 +1989,12 @@ func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
 		_ls["wait"] += Time.get_ticks_usec() - wait_at
 	if not await _ls_yield(gen):
 		return false
+	if not _hull_analyses.is_empty() and is_same(_hull_analyses[0], install):
+		_hull_analyses.pop_front()
 	var prof0: Dictionary = (gfx.prof as Dictionary).duplicate() if gfx != null and "prof" in gfx else {}
 	var tr := Time.get_ticks_usec()
 	_ls_mark("register effects", tr)
-	_register_fx_ship(u, sv, _hull_analysis)
-	_hull_analysis = {}
+	_register_fx_ship(u, sv, analysis, bool(install.get("rest_ready", false)))
 	sv.process_mode = pm_was
 	var fx_us := Time.get_ticks_usec() - tr
 	_ls["fx"] += fx_us
@@ -1982,6 +2013,18 @@ func _install_ship(gen: int, install: Dictionary, total: int) -> bool:
 	return await _ls_yield(gen, true)
 
 
+func _drain_ready_hull_analyses(gen: int, total: int) -> bool:
+	while not _hull_analyses.is_empty():
+		var front: Dictionary = _hull_analyses[0]
+		var analysis: Dictionary = front.get("analysis", {})
+		var tid := int(analysis.get("geometry", {}).get("tid", -1))
+		if tid >= 0 and not WorkerThreadPool.is_task_completed(tid):
+			break
+		if not await _install_ship(gen, front, total):
+			return false
+	return true
+
+
 func _make_views_sliced(gen: int) -> bool:
 	var units: Array = V["units"]
 	var total := units.size()
@@ -1995,13 +2038,16 @@ func _make_views_sliced(gen: int) -> bool:
 		"ship_warm_us": 0, "ship_warm_frames": 0, "room_worst_steps": {},
 		"worst_stages": {}, "worst_fx_code": "", "worst_fx_parts": {}, "worker_insts": 0}
 	var ok := true
-	var pending := {}
+	var fast := FX_HULL.cold_load4() and not title_backdrop
+	var debris_reader := _debris_array_reader()
 	var look_shader_sigs := {}
 	hud.loading_count(0, total)
 	for i in total:
 		var u: Dictionary = units[i]
 		if views.has(u["id"]):
 			continue
+		if fast and not await _drain_ready_hull_analyses(gen, total):
+			return false
 		_ls_mark("schedule hull", Time.get_ticks_usec())
 		var p := ShipView.hull_path(u)
 		if title_backdrop and not p.is_empty() and not _preload.has(p) and ShipView.is_kit_res(p) and ResourceLoader.exists(p):
@@ -2099,14 +2145,14 @@ func _make_views_sliced(gen: int) -> bool:
 		if not await _setup_ship_paint(sv, gen, look_shader_sigs, prime):
 			return false
 		used += int(sv.stage_us.get("look", 0))
-		# One previous geometry job can run during this ship's read, room
-		# split and paint. Finish in roster order before exposing another
-		# neighbour to the clearance solver or keying another hull.
-		if not pending.is_empty():
-			if not await _install_ship(gen, pending, total):
-				return false
-			pending = {}
-			load_ship_code = sv.code
+		# Keep the original one-ship overlap until the first complete geometry and sample run has joined.
+		if not fast or _max_hull_analyses() == 1:
+			while not _hull_analyses.is_empty():
+				if not await _install_ship(gen, _hull_analyses[0], total):
+					return false
+		elif not await _drain_ready_hull_analyses(gen, total):
+			return false
+		load_ship_code = sv.code
 		var te := Time.get_ticks_usec()
 		_ls_mark("fit and finish", te)
 		sv.setup_end()
@@ -2189,6 +2235,9 @@ func _make_views_sliced(gen: int) -> bool:
 		ok = await _ls_yield(gen)
 		if not ok:
 			return false
+		var analysis := {}
+		var rest_ready := false
+		var building_tag := ""
 		if gfx != null and "starboard_z" in gfx and gfx.has_method("add_ship"):
 			# The altitude band moves the hull in its root frame. Set it before keying the BVH,
 			# just as for effect registration, or registration rebuilds the geometry at the new pose.
@@ -2199,6 +2248,30 @@ func _make_views_sliced(gen: int) -> bool:
 				ok = await _ls_yield(gen, true)
 				if not ok:
 					return false
+			# Issue 4051: start this faction's board-debris cut as soon as its first source hull and altitude band
+			# are settled, overlapping with hull geometry analysis and subsequent ships.
+			if fast and world != null and world.has_method("queue_ship_debris_faction_sliced"):
+				var early_debris_check := func() -> bool:
+					return await _ls_yield(gen, true)
+				await world.queue_ship_debris_faction_sliced(sv, early_debris_check, debris_reader)
+				if gen != _build_gen or not is_inside_tree():
+					return false
+			# If an earlier in-flight job is building the same hull geometry key, finish up to it in roster order
+			# so this ship hits FxHull's shared BVH cache instead of building the same BVH twice.
+			var hull_tag := "%s|%s" % [sv.code, sv.hull_res] if not sv.hull_res.is_empty() else ""
+			if not hull_tag.is_empty():
+				var dup_idx := -1
+				for qi in _hull_analyses.size():
+					if str(_hull_analyses[qi].get("building_tag", "")) == hull_tag:
+						dup_idx = qi
+				if dup_idx >= 0:
+					for _k in dup_idx + 1:
+						if not await _install_ship(gen, _hull_analyses[0], total):
+							return false
+			while _hull_analyses.size() >= _max_hull_analyses():
+				if not await _install_ship(gen, _hull_analyses[0], total):
+					return false
+			load_ship_code = sv.code
 			var geo_time := [Time.get_ticks_usec(), 0]
 			_ls_mark("hull geometry snapshot", geo_time[0])
 			var ms_list: Array = sv.meshes if not sv.a4 else []
@@ -2210,7 +2283,7 @@ func _make_views_sliced(gen: int) -> bool:
 					keep = await _ls_yield(gen, true)
 				geo_time[0] = Time.get_ticks_usec()
 				return keep
-			var analysis: Dictionary = await load("res://fx/fx_ship.gd").begin_hull_analysis(gfx, sv, str(u["id"]), squad, ms_list, checkpoint)
+			analysis = await load("res://fx/fx_ship.gd").begin_hull_analysis(gfx, sv, str(u["id"]), squad, ms_list, checkpoint)
 			if analysis.is_empty():
 				return false
 			# Issue 3722: FxHull._join_geometry caches faces and the collision tree
@@ -2218,20 +2291,30 @@ func _make_views_sliced(gen: int) -> bool:
 			# geometry local to this ship's registration.
 			if title_backdrop:
 				(analysis["geometry"] as Dictionary).erase("key")
-			_hull_analysis = analysis
+			if not hull_tag.is_empty() and (analysis["geometry"] as Dictionary).has("key") and int(analysis["geometry"]["tid"]) >= 0:
+				building_tag = hull_tag
+			# Keep registration's second clearance solve in roster order, before a new neighbour enters views.
+			if fast:
+				_set_rest_band(u, sv)
+				rest_ready = true
 			var g_us := int(geo_time[1]) + Time.get_ticks_usec() - int(geo_time[0])
 			_ls["geo"] = int(_ls.get("geo", 0)) + g_us
 			if g_us > int(_ls.get("worst_geo", 0)):
 				_ls["worst_geo"] = g_us
 				_ls["worst_geo_code"] = sv.code
 		var install := {"unit": u, "view": sv, "mode": pm_was, "count": i + 1,
-			"deadline": Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS}
-		if not _hull_analysis.is_empty() and int(_hull_analysis.geometry.tid) >= 0:
-			pending = install
+			"deadline": Time.get_ticks_msec() + HULL_WORKER_LIMIT_MS,
+			"analysis": analysis, "rest_ready": rest_ready, "building_tag": building_tag}
+		var has_async_tid := not analysis.is_empty() and int(analysis.geometry.tid) >= 0
+		if has_async_tid or not _hull_analyses.is_empty():
+			_hull_analyses.append(install)
+			if fast and not await _drain_ready_hull_analyses(gen, total):
+				return false
 		elif not await _install_ship(gen, install, total):
 			return false
-	if not pending.is_empty() and not await _install_ship(gen, pending, total):
-		return false
+	while not _hull_analyses.is_empty():
+		if not await _install_ship(gen, _hull_analyses[0], total):
+			return false
 	_ls_record(Time.get_ticks_usec())
 	_ls["ships"] = total
 	_ls["ms"] = (Time.get_ticks_usec() - t0) / 1000
@@ -2263,10 +2346,11 @@ static func _us_ms(d: Dictionary) -> String:
 	return ", ".join(parts) if not parts.is_empty() else "-"
 
 
-func _register_fx_ship(u: Dictionary, sv: ShipView, analysis := {}) -> void:
+func _register_fx_ship(u: Dictionary, sv: ShipView, analysis := {}, rest_ready := false) -> void:
 	# issue 1582: the class altitude band and drop-line, set here so every way a view is built (the opening roster,
 	# reinforcements, a revived or captured hull) gets it before its effects are registered. Same height every call.
-	_set_rest_band(u, sv)
+	if not rest_ready:
+		_set_rest_band(u, sv)
 	if gfx != null and gfx.has_method("add_ship"):
 		var info := {"faction": str(u["fac"]), "cls": str(u["cls"]), "size": float(u["size"]), "squadron": bool(u["squadron"]), "flagship": bool(u["flagship"]), "code": sv.code}
 		if bool(u.get("nemesis", false)) and api != null and api.R != null and api.R.B is Dictionary:
@@ -2754,7 +2838,7 @@ func _exit_tree() -> void:
 	_drop_warm_arc()
 	stage.stop()
 	_build_gen += 1   # issue 1518: a build still awaiting stops at its next step (quit or leave mid-load)
-	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analysis.is_empty() or _room_tid >= 0 or _paint_tid >= 0
+	last_exit_mid_build = not _inst_tasks.is_empty() or _preload.values().has(null) or not _hull_analyses.is_empty() or _room_tid >= 0 or _paint_tid >= 0
 	_retire_room_task()
 	_retire_paint_prime()
 	_retire_hull_analysis()

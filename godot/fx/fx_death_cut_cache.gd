@@ -8,11 +8,10 @@ extends RefCounted
 ## _swap_piece_mats) and anything with an Object, RID or Callable in it is never written or keyed.
 
 const DIRECTORY := "user://death_cuts"
-# Bump when the cut, the pieces' layout or this file's layout changes. The cut scripts' own bytes and an export's commit
-# are in every key too (code_print), so an edited cut or a new build misses on its own; this is the manual backstop.
+# The code fingerprint covers the cut scripts across exports. Bump for a layout or input change outside those scripts.
 const VERSION := "1"
-const MAX_BYTES := 96 * 1024 * 1024          # one entry (the 4K capitals' pieces run to tens of MB)
-const MAX_CACHE_BYTES := 768 * 1024 * 1024   # the whole folder; the oldest entries go first
+const MAX_BYTES := 256 * 1024 * 1024         # one entry (dense 4K hulls such as I15_11 exceed 96 MiB uncompressed)
+const MAX_CACHE_BYTES := 1536 * 1024 * 1024  # the whole folder; the oldest entries go first
 # Every file the cut runs: fx_death.gd and the scripts it preloads (fx/test/death_cut_disk_3990_check.gd holds this list
 # to fx_death.gd's preloads), and this file.
 const CODE := ["res://fx/fx_death.gd", "res://fx/fx_death_cut_cache.gd", "res://fx/fx_shaders.gd", "res://fx/fx_layers.gd",
@@ -21,7 +20,6 @@ const CODE := ["res://fx/fx_death.gd", "res://fx/fx_death_cut_cache.gd", "res://
 	"res://fx/layers/debris.gd", "res://fx/fx_death_beats.gd", "res://fx/fx_destruct_labels.gd", "res://fx/layers/rupture.gd",
 	"res://fx/layers/pilot.gd", "res://fx/layers/meridian.gd", "res://fx/fx_fragments.gd", "res://fx/fx_destruct_proxy.gd",
 	"res://fx/fx_death_vfx.gd"]
-const BUILD_INFO := "res://build_info.json"
 
 # Checks only (as fx_shield_cache.gd off, issue 3197): true makes every cut a miss and reads and writes nothing, so a
 # check sees a cold cut. VS_DEATH_CUT_DISK=0 does the same for a whole run (the PC load clock's before).
@@ -36,6 +34,12 @@ static var _code_lock := Mutex.new()   # not GPU: a lock
 static var _write_lock := Mutex.new()   # not GPU: a lock (one writer and pruner at a time in this process)
 static var _count_lock := Mutex.new()   # not GPU: a lock
 static var _counts := {"reads": 0, "hits": 0, "misses": 0, "rejects": 0, "writes": 0, "unkeyed": 0, "cold": 0}   # not GPU: counts for checks and the load clock
+static var _async_lock := Mutex.new()   # not GPU: guards the background disk-write queue and task ids
+static var _async_queue: Array[Dictionary] = []   # not GPU: plain cache payloads queued for background write
+static var _async_pending_keys := {}   # not GPU: cache keys currently queued or writing on the background worker
+static var _async_task := -1   # not GPU: active background write worker task id
+static var _async_reap_ids: Array[int] = []   # not GPU: completed background write task ids waiting to be joined
+static var _async_seq := 0   # not GPU: monotonic temp filename sequence counter
 
 
 static func enabled() -> bool:
@@ -56,6 +60,7 @@ static func note(name: String) -> void:
 
 
 static func reset_counts() -> void:
+	flush_writes()
 	_count_lock.lock()
 	for k in _counts:
 		_counts[k] = 0
@@ -63,8 +68,8 @@ static func reset_counts() -> void:
 
 
 # The cut code as built: the bytes of every CODE script (.gd in the editor; in an export the file its .remap names, or
-# the .gdc beside it) and an export's commit (res://build_info.json, as battle_api.gd snapshot_fingerprint does), made
-# once. "" turns the disk off for the launch, as does any CODE script that cannot be read.
+# the .gdc beside it), made once. Unrelated commits or .exe rebuilds that do not touch the cut scripts keep valid disk
+# entries alive (issue 4051). "" turns the disk off for the launch, as does any CODE script that cannot be read.
 static func code_print() -> String:
 	_code_lock.lock()
 	if not _code_done:
@@ -81,10 +86,6 @@ static func code_print() -> String:
 			if not bytes.is_empty():
 				digest.update(bytes)
 				found += 1
-		if FileAccess.file_exists(BUILD_INFO):
-			var info = JSON.parse_string(FileAccess.get_file_as_string(BUILD_INFO))
-			if info is Dictionary:
-				digest.update(var_to_bytes([str(info.get("commit", "")), str(info.get("source_diff_sha256", ""))]))
 		# Fail closed (Astra R1 on issue 3990): a build missing any cut script could hold an edited cut under an unchanged
 		# print, so the disk is off unless every CODE script was read.
 		_code_print = digest.finish().hex_encode() if found == CODE.size() else ""
@@ -174,13 +175,17 @@ static func pure(v: Variant) -> bool:
 	return true
 
 
-# The entry's bytes, made on the cut worker before the pieces are published (nothing else reads them yet). Empty when
+# The entry's bytes, made on the cut worker or background write worker (nothing mutates the plain payload). Empty when
 # the payload is not plain data or is over the per-file cap: such a cut stays in the session store only.
 static func pack(key: String, payload: Dictionary) -> PackedByteArray:
+	return _pack_with(key, payload, version, file_limit)
+
+
+static func _pack_with(key: String, payload: Dictionary, ver: String, max_file: int) -> PackedByteArray:
 	if key.length() != 64 or not valid_payload(payload):
 		return PackedByteArray()
-	var bytes := var_to_bytes([version, key, payload])
-	if bytes.size() + 32 > file_limit:
+	var bytes := var_to_bytes([ver, key, payload])
+	if bytes.size() + 32 > max_file:
 		return PackedByteArray()
 	return bytes
 
@@ -188,24 +193,178 @@ static func pack(key: String, payload: Dictionary) -> PackedByteArray:
 # Writes one packed entry: a temp file renamed into place (never a half-written entry under a key), then the folder is
 # held under its cap. False when nothing was written.
 static func write(key: String, bytes: PackedByteArray) -> bool:
-	if not enabled() or key.length() != 64 or bytes.is_empty() or bytes.size() + 32 > file_limit:
+	if not enabled():
+		return false
+	_flush_key(key)
+	return _write_with(key, bytes, directory, file_limit, cache_limit)
+
+
+static func _write_with(key: String, bytes: PackedByteArray, dir_path: String, max_file: int, max_cache: int) -> bool:
+	if key.length() != 64 or bytes.is_empty() or bytes.size() + 32 > max_file:
 		return false
 	_write_lock.lock()
-	var ok := _write_locked(key, bytes)
+	var ok := _write_locked(key, bytes, dir_path, max_cache)
 	_write_lock.unlock()
 	if ok:
 		note("writes")
 	return ok
 
 
-static func _write_locked(key: String, bytes: PackedByteArray) -> bool:
-	if DirAccess.make_dir_recursive_absolute(directory) != OK:
+# Issue 4051: offload pack + atomic disk write from battle-load wait paths onto a single serialized background worker.
+# Captures the current cache settings at enqueue time and deduplicates in-flight keys. Call flush_writes() on teardown.
+static func write_async(key: String, payload: Dictionary) -> bool:
+	if not enabled() or key.length() != 64 or payload.is_empty():
 		return false
-	var path := _path(key)
-	# The process, the writing thread and the clock: no two writers ever share a temp name (Arm B on issue 3990).
-	var temp := "%s.%d.%d.%d.tmp" % [path, OS.get_process_id(), OS.get_thread_caller_id(), Time.get_ticks_usec()]
+	if OS.get_environment("VS_COLD_LOAD4") == "0":
+		return write(key, pack(key, payload))
+	_async_lock.lock()
+	if _async_pending_keys.has(key):
+		_async_lock.unlock()
+		return true
+	_async_pending_keys[key] = true
+	_async_queue.append({
+		"key": key,
+		"payload": payload,
+		"directory": directory,
+		"file_limit": file_limit,
+		"cache_limit": cache_limit,
+		"version": version,
+	})
+	if _async_task < 0:
+		_async_task = WorkerThreadPool.add_task(_drain_async_writes, false, "death cut disk write")
+	_async_lock.unlock()
+	return true
+
+
+static func _write_async_item(item: Dictionary) -> void:
+	var item_key: String = item["key"]
+	var item_payload: Dictionary = item["payload"]
+	var item_ver: String = item["version"]
+	var item_dir: String = item["directory"]
+	var item_file_limit: int = item["file_limit"]
+	var item_cache_limit: int = item["cache_limit"]
+	var bytes := _pack_with(item_key, item_payload, item_ver, item_file_limit)
+	if not bytes.is_empty():
+		_write_with(item_key, bytes, item_dir, item_file_limit, item_cache_limit)
+	_async_lock.lock()
+	_async_pending_keys.erase(item_key)
+	_async_lock.unlock()
+
+
+# Called under _async_lock. Only the main thread collects these IDs, even for completed tasks.
+static func _retire_writer_locked() -> void:
+	_async_reap_ids.append(_async_task)
+	_async_task = -1
+
+
+static func _drain_async_writes() -> void:
+	var tid := WorkerThreadPool.get_caller_task_id()
+	while true:
+		_async_lock.lock()
+		if tid != _async_task:
+			# A pool caller already drained the queue inline and retired this task before it ran.
+			_async_lock.unlock()
+			return
+		if _async_queue.is_empty():
+			_retire_writer_locked()
+			_async_lock.unlock()
+			return
+		var item: Dictionary = _async_queue.pop_front()
+		_async_lock.unlock()
+		_write_async_item(item)
+
+
+# Read-your-own-writes barrier for a single key: zero wait when key is not in flight; if still queued, writes it
+# inline so worker callers can never deadlock on a saturated WorkerThreadPool.
+static func _flush_key(key: String) -> void:
+	while true:
+		_async_lock.lock()
+		if not _async_pending_keys.has(key):
+			_async_lock.unlock()
+			return
+		var found := -1
+		for i in _async_queue.size():
+			var queued: Dictionary = _async_queue[i]
+			if str(queued["key"]) == key:
+				found = i
+				break
+		if found >= 0:
+			var item: Dictionary = _async_queue[found]
+			_async_queue.remove_at(found)
+			_async_lock.unlock()
+			_write_async_item(item)
+			return
+		_async_lock.unlock()
+		OS.delay_usec(500)
+
+
+static func pending_writes() -> int:
+	_async_lock.lock()
+	var n := _async_pending_keys.size()
+	_async_lock.unlock()
+	return n
+
+
+# Non-blocking join of completed background write worker task IDs (called each frame by FX.reap_retired).
+static func reap_writes() -> void:
+	if WorkerThreadPool.get_caller_task_id() >= 0 or OS.get_thread_caller_id() != OS.get_main_thread_id():
+		return
+	_async_lock.lock()
+	if _async_reap_ids.is_empty():
+		_async_lock.unlock()
+		return
+	var ready: Array[int] = []
+	var keep: Array[int] = []
+	for tid in _async_reap_ids:
+		if WorkerThreadPool.is_task_completed(tid):
+			ready.append(tid)
+		else:
+			keep.append(tid)
+	_async_reap_ids = keep
+	_async_lock.unlock()
+	for tid in ready:
+		WorkerThreadPool.wait_for_task_completion(tid)
+
+
+# Pool callers must not join tasks (ERR_BUSY), or wait for an idle writer that cannot start on a full pool.
+# Drain inline, wait for any in-progress keys, then leave the ID for the main thread to collect.
+static func flush_writes() -> void:
+	var can_join := WorkerThreadPool.get_caller_task_id() < 0 and OS.get_thread_caller_id() == OS.get_main_thread_id()
+	while true:
+		_async_lock.lock()
+		if not _async_queue.is_empty():
+			var item: Dictionary = _async_queue.pop_front()
+			_async_lock.unlock()
+			_write_async_item(item)
+			continue
+		if not _async_pending_keys.is_empty():
+			_async_lock.unlock()
+			OS.delay_usec(500)
+			continue
+		if _async_task >= 0:
+			_retire_writer_locked()
+		if not can_join or _async_reap_ids.is_empty():
+			_async_lock.unlock()
+			return
+		var to_join := _async_reap_ids
+		_async_reap_ids = []
+		_async_lock.unlock()
+		for tid in to_join:
+			WorkerThreadPool.wait_for_task_completion(tid)
+
+
+static func _write_locked(key: String, bytes: PackedByteArray, dir_path: String, max_cache: int) -> bool:
+	if DirAccess.make_dir_recursive_absolute(dir_path) != OK:
+		return false
+	var path := dir_path.path_join(key + ".bin")
+	_async_lock.lock()
+	_async_seq += 1
+	var seq := _async_seq
+	_async_lock.unlock()
+	# The process, the writing thread, the clock and a monotonic sequence: no two writers ever share a temp name.
+	var temp := "%s.%d.%d.%d.%d.tmp" % [path, OS.get_process_id(), OS.get_thread_caller_id(), Time.get_ticks_usec(), seq]
 	var file := FileAccess.open(temp, FileAccess.WRITE)
-	if file == null:
+	if is_same(file, null):
 		return false
 	var written := file.store_buffer(_checksum(key, bytes)) and file.store_buffer(bytes)
 	file.flush()
@@ -215,7 +374,7 @@ static func _write_locked(key: String, bytes: PackedByteArray) -> bool:
 	if not written or DirAccess.rename_absolute(temp, path) != OK:
 		DirAccess.remove_absolute(temp)
 		return false
-	prune(path)
+	_prune_in(dir_path, max_cache, path)
 	return true
 
 
@@ -224,13 +383,14 @@ static func _write_locked(key: String, bytes: PackedByteArray) -> bool:
 static func read(key: String) -> Dictionary:
 	if not enabled() or key.length() != 64:
 		return {}
+	_flush_key(key)
 	note("reads")
 	var path := _path(key)
 	if not FileAccess.file_exists(path):
 		note("misses")
 		return {}
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
+	if is_same(file, null):
 		note("misses")
 		return {}
 	var length := file.get_length()
@@ -466,33 +626,38 @@ static func _indices_inside(indices: PackedInt32Array, count: int) -> bool:
 # Holds the folder under cache_limit, oldest first (by modified time, then name), never removing `keep` or anything
 # that is not a finished entry of this cache (a temp file of a write in flight, a stray file).
 static func prune(keep: String) -> void:
-	var dir := DirAccess.open(directory)
-	if dir == null:
+	_prune_in(directory, cache_limit, keep)
+
+
+static func _prune_in(dir_path: String, max_cache: int, keep: String) -> void:
+	var dir := DirAccess.open(dir_path)
+	if is_same(dir, null):
 		return
 	var entries: Array[Array] = []
 	var total := 0
 	for name in dir.get_files():
 		if not _entry_name(name) or dir.is_link(name):   # never follow a link out of the folder (Arm B on issue 3990)
 			continue
-		var path := directory.path_join(name)
+		var path := dir_path.path_join(name)
 		var size := FileAccess.get_size(path)
 		if size <= 0:
 			continue
 		total += size
 		if path != keep:
 			entries.append([FileAccess.get_modified_time(path), path, size])
-	if total <= cache_limit:
+	if total <= max_cache:
 		return
 	entries.sort_custom(func(a: Array, b: Array) -> bool:
 		return a[1] < b[1] if a[0] == b[0] else a[0] < b[0])
 	for entry in entries:
-		if total <= cache_limit:
+		if total <= max_cache:
 			break
 		if DirAccess.remove_absolute(entry[1]) == OK:
 			total -= int(entry[2])
 
 
 static func entries() -> PackedStringArray:
+	flush_writes()
 	var out := PackedStringArray()
 	var dir := DirAccess.open(directory)
 	if dir == null:
