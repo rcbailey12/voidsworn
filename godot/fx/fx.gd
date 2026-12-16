@@ -3372,13 +3372,15 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		if warmup_batch > 0:
 			await get_tree().process_frame
 			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	# Gameplay uses seed zero for all seven production routes.
+	var variants := 1 if DEATH.DEATH_VFX.lossless_perf2() else 3
 	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_", "death/small/flash_", "death/cruiser/flash_", "death/capital/flash_"]:
 		if rel.begins_with("weapons/"):
 			var hit := WEAP.hull_impact_material(self, rel)
 			hit.set_shader_parameter("born", now)
 			hit.set_shader_parameter("intensity", 0.01)
 			mats.append(hit)
-		for variant in 3:
+		for variant in variants:
 			var production := DEATH.route_material(self, SH.DEATH_FLIPBOOK, rel, true, variant)
 			production.set_shader_parameter("born", now)
 			production.set_shader_parameter("intensity", 0.01)
@@ -3661,6 +3663,8 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	var only := {}
 	for faction in plan.get("factions", []):
 		only[str(faction)] = true
+	if not only.is_empty() and DEATH.DEATH_VFX.lossless_perf2():
+		DEATH.DEATH_VFX.warm_factions(self, only.keys())
 	var rng_keep: int = rng.state
 	var guns := 0
 	for w in plan.get("loadout", []):

@@ -189,18 +189,43 @@ static func bind_asset(fx, m: ShaderMaterial, asset: String) -> bool:
 	return true
 
 
-static func warm_mats(fx) -> Array:
-	for asset_key in ASSETS.keys():
-		var asset := str(asset_key)
+static func lossless_perf2() -> bool:
+	return OS.get_environment("VS_LOSSLESS_PERF2") != "0"
+
+
+# An empty roster preloads the gallery. Otherwise include the station fallback
+# even when no ship in this battle uses that core. Return one asset per draw path.
+static func warm_factions(fx, factions: Array) -> Dictionary:
+	var stations := {}
+	for faction in factions:
+		stations[asset_for_faction(faction, true)] = true
+	var examples := {}
+	for asset: String in ASSETS:
 		var row: Dictionary = ASSETS[asset]
-		var channels: Array = row.get("channels", [])
-		for ch_v in channels:
-			load_tex(fx, tex_path(asset, str(ch_v)))
+		if not factions.is_empty() and row.faction not in factions and not stations.has(asset):
+			continue
+		for channel in row.channels:
+			load_tex(fx, tex_path(asset, channel))
+		examples.get_or_add(not factions.is_empty() and row.has_normal, asset)
+	return examples
+
+
+static func warm_mats(fx) -> Array:
+	var factions := {}
+	if lossless_perf2() and fx != null:
+		for ship in fx.ships.values():
+			factions[str(ship.faction)] = true
+	var examples := warm_factions(fx, factions.keys())
+	if fx == null:
+		return []   # Texture-only preload. There is no FX owner for a core draw.
 	var core_mod = load("res://fx/layers/core.gd")
-	var m: ShaderMaterial = core_mod._material(fx, "death_sunward_core")
-	m.set_shader_parameter("born", fx.now)
-	m.set_shader_parameter("intensity", 0.01)
-	return [m]
+	var mats := []
+	for asset in examples.values():
+		var m: ShaderMaterial = core_mod._material(fx, asset)
+		m.set_shader_parameter("born", fx.now)
+		m.set_shader_parameter("intensity", 0.01)
+		mats.append(m)
+	return mats
 
 
 static func _seed(p: Vector3) -> float:
