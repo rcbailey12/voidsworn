@@ -759,6 +759,11 @@ func _collect_finished() -> void:
 			print("[world] %s %s later (stages ms %s)" % ["saved" if value.ok else "could not save", work.save.key, value.stages])
 			continue
 		var job: Dictionary = _jobs[key]
+		if work.get("warm", false):
+			print("[world] warmed bake pipeline %s on worker %d in %d ms%s" % [key.substr(6, 12), int(work.get("worker_id", -1)), int(value.get("ms", 0)), "" if bool(value.get("warmed", false)) else " (skipped)"])
+			job.done = true
+			_jobs.erase(key)
+			continue
 		_compute_failure(value, work)
 		if value.get("canvas", false):
 			_raster(work, job)
@@ -939,6 +944,7 @@ static func _folder() -> String:
 func _work(work: Dictionary, worker: Worker) -> Dictionary:
 	if work.get("warm", false):
 		var output := _compute(worker, work.code, work.params, work.size, false)
+		if output.get("retry", false): return {"retry": true}
 		return {"warmed": output.has("maps"), "ms": Time.get_ticks_msec() - work.worker_from}
 	var bc7: bool = work.get("bc7", false)
 	var board: bool = work.get("board", false)
