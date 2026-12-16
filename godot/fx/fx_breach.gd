@@ -1488,6 +1488,15 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 		var nb: Vector3 = ed["nb"]
 		var a2 := a - na * E.th
 		var b2 := b - nb * E.th
+		if E.v2 == 4:
+			# Issue 4048 R2: only the outer glass skin's cut edge gets a lip. An inner-wall or rib-underside edge (its
+			# normals facing in or sideways) would extrude out through the stained glass, so it gets none. The kept lip
+			# drops straight in along the wound axis by one glass pane, so it never pokes out of a curved rib.
+			if na.dot(E.n) <= 0.25 or nb.dot(E.n) <= 0.25:
+				continue
+			var gth := minf(E.th * 0.45, E.R * 0.08)
+			a2 = a - E.n * gth
+			b2 = b - E.n * gth
 		var mid := (a + b) * 0.5
 		var inw: Vector3 = mid - (ed["kc"] as Vector3)
 		inw = (inw - na * inw.dot(na)).normalized()
@@ -2310,6 +2319,10 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 		# the back of the skin round the cut (and of the peeled plates), a plate's thickness in
 		var pt: Part = _part_of(parts, ow)
 		var shade := 0.35 + 0.3 * _nz(Q * 5.0 / maxf(Eo.R, 1e-3))
+		# Issue 4048 R2: Glasswright glass (v2 4) takes no PART_SKIN backing. Its hulls are double-walled (an inner wall
+		# about 2.7 mm under the stained glass, its normals facing in), so "a plate's thickness in" along an inner-wall
+		# normal pushed the whole inner wall out through the lattice as an opaque ring to 1.6 R. The glass mouth builds
+		# the cleaved lip and walls, and fx_hull draws the shell's own back faces as pearl glass.
 		if Eo.v2 == 0:
 			var qd := Q - Eo.c
 			var qe := maxf(Eo.edge(qd.dot(Eo.t1), qd.dot(Eo.t2)), 0.0)
@@ -2318,7 +2331,7 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 			# Preserve exact reversed topological winding from outer CW (i0, i1, i2) so inner skin joins
 			# the Sunward bevel rim and adjacent inner-skin faces with consistent opposite half-edge directions.
 			_sw_skin_tri_exact(pt, Dp[i0] - n0 * Eo.th, Dp[i2] - n2 * Eo.th, Dp[i1] - n1 * Eo.th, -n0, -n2, -n1, Color(PART_SKIN, shade, 0, 1))
-		else:
+		elif Eo.v2 != 4:
 			_tri(pt, Dp[i0] - n0 * Eo.th, Dp[i1] - n1 * Eo.th, Dp[i2] - n2 * Eo.th, -n0, -n1, -n2, -nsum, Color(PART_SKIN, shade, 0, 1))
 		if maxf(pm[i0], maxf(pm[i1], pm[i2])) > Eo.R * 0.01 and not Eo.through and not authored:
 			_cup_tri(pt, Eo, lents, a, b, c, nsum)

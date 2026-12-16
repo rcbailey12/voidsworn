@@ -11,6 +11,9 @@ extends SceneTree
 #      glass_star cracks with facet normal tilt, broken ring arcs, micro-glints, and no soot halo or metal trench.
 #   4. INTERIOR and faction_looks.json warm glass cavities to ivory-pearl and gilt metallic frames; DAMAGE_PLUME keeps
 #      core_power 0.0 with cold coolant contour shimmer (film + sheath_prism) aligned along the broken cane.
+#   5. R2 (Order 18 look bench): on a double-walled curved glass shell (the inner wall 0.003 under, facing in) the cut
+#      emits no PART_SKIN and nothing stands proud of the outer glass; outer cut edges keep a pane-deep PART_LIP
+#      recessed along -n, and the metal factions keep their PART_SKIN.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -288,6 +291,172 @@ func _check_mouth() -> void:
 		"thin-chip backing strips use 0.25 (never GLASS_CAME 0.45) and stay strictly inside curved 2R shell [1.7, 2.0] (outer_bad=%d, inner_bad=%d)" % [cthin_outer_bad, cthin_inner_bad])
 
 
+# One wall of a curved glass shell: a cylinder along x (radius r) whose top runs through the origin, as the arrays a hull
+# surface hands the cut. inward: the inner wall, normals facing in and winding flipped to match.
+func _shell_wall(r: float, inward: bool) -> Array:
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = r
+	cyl.bottom_radius = r
+	cyl.height = 1.0
+	cyl.radial_segments = 64
+	cyl.rings = 4
+	var arr: Array = cyl.get_mesh_arrays()
+	var rot := Basis(Vector3.FORWARD, PI * 0.5)
+	var off := Vector3(0, -SHELL_R, 0)
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var nm: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var tg: PackedFloat32Array = arr[Mesh.ARRAY_TANGENT]
+	for i in v.size():
+		v[i] = rot * v[i] + off
+		nm[i] = rot * nm[i] * (-1.0 if inward else 1.0)
+		var t := rot * Vector3(tg[i * 4], tg[i * 4 + 1], tg[i * 4 + 2])
+		tg[i * 4] = t.x
+		tg[i * 4 + 1] = t.y
+		tg[i * 4 + 2] = t.z
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	if inward:
+		for k in range(0, idx.size(), 3):
+			var s := idx[k + 1]
+			idx[k + 1] = idx[k + 2]
+			idx[k + 2] = s
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = nm
+	arr[Mesh.ARRAY_TANGENT] = tg
+	arr[Mesh.ARRAY_INDEX] = idx
+	return arr
+
+
+func _faces_of(arr: Array) -> PackedVector3Array:
+	var faces := PackedVector3Array()
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	for i in (arr[Mesh.ARRAY_INDEX] as PackedInt32Array):
+		faces.append(v[i])
+	return faces
+
+
+func _surf_of(arr: Array) -> Dictionary:
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var box := AABB(v[0], Vector3.ZERO)
+	for p in v:
+		box = box.expand(p)
+	return {"arrays": arr, "xf": Transform3D.IDENTITY, "aabb": box, "mid": 0, "n": 2, "fmt": 0,
+		"mat": StandardMaterial3D.new(), "interior": false, "authored": true}
+
+
+# Height of the outer glass skin under x, z along the wound axis (UP), from the outer wall alone. Jittered by a hair so
+# a ray dropped exactly down a facet seam still meets the skin; -INF past the shell's silhouette.
+func _outer_top(outer: TriangleMesh, p: Vector3) -> float:
+	var top := -INF
+	for dz in [0.0, 1e-5, -1e-5]:
+		var hit: Dictionary = outer.intersect_ray(Vector3(p.x, 1.0, p.z + dz), Vector3.DOWN)
+		if not hit.is_empty():
+			top = maxf(top, (hit["position"] as Vector3).y)
+	return top
+
+
+const SHELL_R := 0.3        # curved outer glass wall (a pontoon or rib, in GLB units like the real hulls)
+const SHELL_GAP := 0.003    # the inner wall under it, facing in (I15_11: 2.7 mm under the dorsal, I8_37: 7.7 mm)
+const PROUD_TOL := 0.0005
+
+
+func _check_double_wall() -> void:
+	# Issue 4048 R2 (Order 18 look bench, I15_11 stage 2 and 4, I8_37 heavy): real Glasswright hulls are double-walled.
+	# PART_SKIN pushed the inward-facing inner wall a plate's thickness OUT through the stained glass, and the inner wall's
+	# cut edges extruded PART_LIP out through it too: an opaque grey doughnut to 1.6 R on every breach.
+	var outer_arr := _shell_wall(SHELL_R, false)
+	var inner_arr := _shell_wall(SHELL_R - SHELL_GAP, true)
+	var faces := _faces_of(outer_arr)
+	faces.append_array(_faces_of(inner_arr))
+	var shell = HULL.new()
+	var tm := TriangleMesh.new()
+	tm.create_from_faces(faces)
+	shell.tm = tm
+	shell.L = 1.0
+	var outer := TriangleMesh.new()
+	outer.create_from_faces(_faces_of(outer_arr))
+	var job_of := func(e) -> Dictionary:
+		return {"surfs": [_surf_of(outer_arr), _surf_of(inner_arr)], "ents": [e], "q": shell.L * 2e-4, "cell": shell.L / 16.0,
+			"ovl": shell.L * 0.0006, "hull": shell, "wound_kind": int(LOOK.of(str(e.get_meta("faction"))).get("wound_kind", 0)),
+			"mesh_on_worker": false}
+	var seeds := [3, 7, 11, 19, 23, 42]
+	var holes := 0
+	var skin_tris := 0
+	var proud := 0
+	var lip_total := 0
+	var lip_min := 1 << 30
+	var lip_bad_axis := 0
+	var lip_inner := 0
+	var lip_proud := 0
+	var deep := true
+	for sd in seeds:
+		var e = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, float(sd), "ithar")
+		e.set_meta("faction", "ithar")
+		if not e.has_cut() or e.thin_shear or e.facets <= 2:
+			continue
+		holes += 1
+		# the cut reaches through both walls, as on the real hulls
+		deep = deep and e.cut > SHELL_GAP * 4.0 and e.th > SHELL_GAP * 2.0
+		var res: Dictionary = BREACH.compute(job_of.call(e))
+		var pt: BREACH.Part = res["parts"][0]
+		# The mouth dressing is appended last; replay it to split it from the surface pass and the cut edge before it.
+		var dpt := BREACH.Part.new()
+		var r := RandomNumberGenerator.new()
+		r.seed = int(e.seed_v * 1000.0) + 5
+		BREACH.dress(shell, dpt, e, r)
+		var n_tri: int = pt.pos.size() / 3
+		var n_edge: int = n_tri - dpt.pos.size() / 3
+		var gth: float = minf(e.th * 0.45, e.R * 0.08)
+		var lips := 0
+		for k in n_tri:
+			var col: Color = pt.col[k * 3]
+			if is_equal_approx(col.r, BREACH.PART_SKIN):
+				skin_tris += 1
+			var tri_proud := false
+			for j in 3:
+				var v: Vector3 = pt.pos[k * 3 + j]
+				if v.y > _outer_top(outer, v) + PROUD_TOL:
+					tri_proud = true
+			if tri_proud:
+				proud += 1
+			if k >= n_edge or not is_equal_approx(col.r, BREACH.PART_LIP):
+				continue
+			lips += 1
+			lip_proud += 1 if tri_proud else 0
+			# a kept lip drops straight in along the wound axis by one glass pane, from the outer skin
+			var axis_ok := false
+			var top := -INF
+			var top_v := Vector3.ZERO
+			for j in 3:
+				var p: Vector3 = pt.pos[k * 3 + j]
+				if p.y > top:
+					top = p.y
+					top_v = p
+				for j2 in 3:
+					axis_ok = axis_ok or (p - pt.pos[k * 3 + j2] - e.n * gth).length() < 1e-6
+			if not axis_ok:
+				lip_bad_axis += 1
+			if _outer_top(outer, top_v) - top > SHELL_GAP * 0.5:
+				lip_inner += 1
+		lip_total += lips
+		lip_min = mini(lip_min, lips)
+	_check(holes == seeds.size() and deep, "double-walled curved glass shell: %d/%d deep glass cutouts through both walls" % [holes, seeds.size()])
+	_check(skin_tris == 0, "Glasswright glass emits no PART_SKIN backing on a double-walled shell (%d tris)" % skin_tris)
+	_check(proud == 0, "no HOLE-mesh triangle (cut lip, mouth, canes, splinters) stands proud of the outer glass along the wound axis (%d proud)" % proud)
+	_check(lip_min >= 16 and lip_bad_axis == 0 and lip_inner == 0 and lip_proud == 0,
+		"outer cut edges keep a PART_LIP pane (%d total, fewest %d per hole) recessed along -n (%d off-axis), none hung from the inner wall (%d) or proud (%d)"
+		% [lip_total, lip_min, lip_bad_axis, lip_inner, lip_proud])
+	# Zero regression for the metal factions: the same shell still gets their PART_SKIN backing.
+	for fac in ["hegemony", "voidsworn"]:
+		var em = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, 7.0, fac)
+		em.set_meta("faction", fac)
+		var mres: Dictionary = BREACH.compute(job_of.call(em))
+		var mskin := 0
+		for col in (mres["parts"][0] as BREACH.Part).col:
+			if is_equal_approx(col.r, BREACH.PART_SKIN):
+				mskin += 1
+		_check(em.has_cut() and mskin > 0, "%s keeps its PART_SKIN backing on the same shell (%d verts)" % [fac, mskin])
+
+
 func _check_shaders() -> void:
 	# 1. HOLE shader: vitreous finish, came collar, non-muddying wall guard, style 14 gate, aa_cap 0.06.
 	var hole_sh := Shader.new()
@@ -432,6 +601,7 @@ func _check_plume() -> void:
 func _run() -> void:
 	_check_hull()
 	_check_mouth()
+	_check_double_wall()
 	_check_shaders()
 	_check_plume()
 	FX.clear_static()
