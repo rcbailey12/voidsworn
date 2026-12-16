@@ -151,6 +151,12 @@ func _check_hull_compare() -> void:
 		"the compare carries the whole volley and the reach")
 	var shown := _preview_rows(yard)
 	check(shown == anchored["rows"].filter(func(r): return not is_zero_approx(float(r["delta"]))), "the preview's change list carries the anchored rows exactly")
+	# Issue 4030: each armament row reads "dmg · Range · hit" plus plain tags; the nominal range and falloff are its hover.
+	var arm_rows: Array = yard._live_stats.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_weapon_row"))
+	var row_re := RegEx.create_from_string("^[0-9.]+ dmg · Range [0-9]+ · [0-9]+% hit( · [A-Z][A-Za-z -]*[0-9]*)*$")
+	check(not arm_rows.is_empty() and arm_rows.all(func(r): return row_re.search(str(r.get_meta("row_line"))) != null)
+		and arm_rows.all(func(r): return str(r.get_meta("weapon_summary")["tooltip"]).contains("nominal")),
+		"armament rows read dmg, range, hit and tags; the range detail lives in the hover: " + str(arm_rows.map(func(r): return r.get_meta("row_line"))))
 	# Issue 4030: no PREVIEW list repeating the chips and tracks; the armament rows stay; other trade-offs are at most
 	# three tags on the ARMAMENT line; the stat chips carry their own deltas.
 	check(not _labels(yard).any(func(l): return l.is_visible_in_tree() and l.text.to_upper() == "PREVIEW") and yard._live_stats.is_visible_in_tree(),

@@ -100,9 +100,7 @@ func _check_weapon_words() -> void:
 			var at_best := _battle_hit(d, w, int(info["opt_range"]))
 			check(int(info["base_hit"]) == at1, "%s 1-hex hit %d%% equals rules.hitChance %d%%" % [tag, int(info["base_hit"]), at1])
 			check(int(info["best_hit"]) == at_best, "%s best-range hit %d%% equals rules.hitChance %d%%" % [tag, int(info["best_hit"]), at_best])
-			# Issue 4030: the row says "72% hit" (the nominal-range figure); the range breakdown is the hover's
-			check(str(info["summary_line"]).contains("%d%% hit" % at_best) and not str(info["summary_line"]).contains("nominal"),
-				"%s row prints the battle hit at nominal range, crisply: %s" % [tag, info["summary_line"]])
+			check(str(info["summary_line"]).contains("%d%% hit at %d" % [at_best, int(info["opt_range"])]), "%s row prints the battle hit at best range: %s" % [tag, info["summary_line"]])
 			check(tip.contains("%d%% at 1 hex" % at1), "%s hover prints the battle hit at 1 hex" % tag)
 			# Artoo, PR 3873: the nominal range is where steeper falloff starts, not the best chance to hit (R560: 1 hex is easier)
 			check(not tip.contains("best") and not str(info["summary_line"]).contains("best"), "%s never calls the nominal range the best: %s" % [tag, _one_line(tip)])

@@ -1061,7 +1061,9 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 			bicon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			bicon.mouse_filter = MOUSE_FILTER_IGNORE
 			detail_row.add_child(bicon)
-		var stat_lbl := Kit.label(info["summary_line"], 17, k, SYTheme.TEXT2, Kit.body_font(), true, 200.0)
+		var line := _row_line(info)
+		row_wrap.set_meta("row_line", line)
+		var stat_lbl := Kit.label(line, 17, k, SYTheme.TEXT2, Kit.body_font(), true, 200.0)
 		stat_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 		detail_row.add_child(stat_lbl)
 		# Issue 4030: the lit row's corner bracket keeps clear of the row's last figure.
@@ -1073,6 +1075,22 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		parent.add_child(row_wrap)
 		if i < weapons.size() - 1:
 			parent.add_child(_divider())
+
+
+# Issue 4030: an armament row reads three figures ("35 dmg · Range 5 · 72% hit"), then a plain tag only for what sets
+# the gun apart. The nominal range, falloff and exact pierce figures stay in the row's hover (weapon_summary tooltip).
+func _row_line(info: Dictionary) -> String:
+	var parts := PackedStringArray(["%s dmg" % C.numstr(snappedf(float(info["volley"]), 0.1)), "Range %d" % int(info["max_range"]),
+		"%d%% hit" % int(info["best_hit"])])
+	if int(info["pierce_pct"]) > 0 or float(info["ion_mult"]) > 1.0:
+		parts.append("Pierces shields" if int(info["pierce_pct"]) > 0 else "Strips shields")
+	if int(info["armor_pierce_pct"]) > 0:
+		parts.append("Pierces armor")
+	if float(info["vs_sq"]) > 1.0:
+		parts.append("Anti-wing")
+	if int(info["reload"]) > 0:
+		parts.append("Reload %d" % int(info["reload"]))
+	return " · ".join(parts)
 
 
 func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
