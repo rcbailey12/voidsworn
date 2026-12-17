@@ -2417,12 +2417,24 @@ func ship_debris_pending() -> bool:
 	return _living != null and is_instance_valid(_living) and _living.debris_pending()
 
 
+func queue_ship_debris_faction(ship: Node3D, array_reader := Callable()) -> bool:
+	if _living != null:
+		return _living.queue_ship_debris_faction(ship, array_reader)
+	return false
+
+
+func queue_ship_debris_faction_sliced(ship: Node3D, checkpoint: Callable, array_reader := Callable()) -> bool:
+	if _living != null:
+		return await _living.queue_ship_debris_faction_sliced(ship, checkpoint, array_reader)
+	return false
+
+
 # ShipView scenes are already loaded by the battle; no asset path or GLB import.
-func use_ship_debris(ships: Array) -> void:
+func use_ship_debris(ships: Array, array_reader := Callable()) -> void:
 	_debris_ships = ships
-	if _living != null: _living.use_ship_debris(ships)
+	if _living != null: _living.use_ship_debris(ships, array_reader)
 
 
-func use_ship_debris_sliced(ships: Array, checkpoint: Callable) -> void:
+func use_ship_debris_sliced(ships: Array, checkpoint: Callable, array_reader := Callable()) -> void:
 	_debris_ships = ships
-	if _living != null: await _living.use_ship_debris_sliced(ships, checkpoint)
+	if _living != null: await _living.use_ship_debris_sliced(ships, checkpoint, array_reader)
