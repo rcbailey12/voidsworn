@@ -2556,7 +2556,7 @@ func _format_map_node_option(n: Dictionary, intel) -> String:
 				"mod": bits.append("Reward: Refit")
 				"cred": bits.append("Reward: Bonus %s" % C.hullWord())
 				"repair": bits.append("Reward: 25% repair")
-		var offer := View.salvage_offer_line(View.stop(C, n)) if t == "elite" and C.balancePackOn() else ""   # issue 4049 Package 3A
+		var offer := View.salvage_offer_line(View.stop(C, n)) if (t == "elite" or is_nem) and C.balancePackOn() else ""   # issue 4049 Package 3A
 		if offer != "":
 			bits.append(offer)
 		elif t == "elite" or is_nem:

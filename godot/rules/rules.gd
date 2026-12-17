@@ -2198,7 +2198,7 @@ func startSideTurn(side) -> int:
 		u["braced"] = false; u["coverBy"] = null; u["postFire"] = false; u["postMp"] = 0; u["pivotUsed"] = false; u["moved"] = false
 		u["focus"] = false; u["noTurn"] = false; u["evBuff"] = 0; u["order"] = null; u["ramBoost"] = 0
 		u["mp"] = max(1, u["speed"] - u["st"]["engine"]); u["turnsLeft"] = u["turns"]
-		if side == "enemy" and not jt(u.get("isSq")) and balancePackOn(): _pkg3aEnemyMp(u)   # issue 4049 Package 3A
+		if side == "enemy" and not jt(u.get("isSq")) and balancePackOn(): _pkg3aEnemyMp(u); _pkg3aTempExpire(u)   # issue 4049 Package 3A
 		for k in ["relayBy", "afterburnOn"]: u.erase(k)   # issue 1653: set only when used, so battles without them keep their saved states
 		for k in ["fold", "frenzy"]: u.erase(k)   # issue 1649: an unspent Fold and Blood frenzy's bonus end when the ship's next turn starts
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("beacon") > 0:   # issue 1653 Jump-Slip Beacon
@@ -3933,7 +3933,7 @@ func _expectedVs_raw(u, w, t) -> Dictionary:
 	var raw: float = per * w["shots"] * hit
 	var ion = ionVs(u, w, t)
 	var absorbed := _expected_absorbed(raw, _expected_pierce(u, w), t["sh"][quad], ion)
-	var hull := _expected_hull(raw, absorbed, hitArmor(u, w, t), rear, braceMul(t), cmdTaken(t) * guardMul(t))   # issue 1560: the same armour as the real hit (shred, gauss, acid seams)
+	var hull := _expected_hull(raw, absorbed, hitArmor(u, w, t), rear, braceMul(t), cmdTaken(t) * guardMul(t) * _pkg3aScreenMult(t))   # issue 1560: the same armour as the real hit (shred, gauss, acid seams); issue 4049 Package 3A: and its round 1 screen
 	return {"hit": hit, "dmgMult": per, "raw": raw, "hull": hull, "shield": absorbed * ion, "quad": quad, "rear": rear}
 # the armour a hit meets: spines strip it (shredded), gauss ignores half of it, Voice T3a acid finds the seams below half hull
 func hitArmor(att, w, t) -> float:
@@ -3983,7 +3983,7 @@ func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null, pri
 	var route = t.get("route")
 	if route is Array: target["route"] = route.duplicate()
 	var quad = shieldQuad(t, u); var rear = treeIsRear(u, t, quad)
-	var brace = braceMul(t); var guard = cmdTaken(t) * guardMul(t)
+	var brace = braceMul(t); var guard = cmdTaken(t) * guardMul(t) * _pkg3aScreenMult(t)   # issue 4049 Package 3A: the same round 1 screen as applyHit
 	# R364: torpedoes land in the same shot, in firing order, with their warhead (and Torpedoes Run True's +10 in the salvo round)
 	var torp_true: bool = u["side"] == "player" and cmdActive("player", "hunt") and treeSkill("torpFirst") != null
 	var pnP = treeSkill("preyName")   # Malek T1a: the named prey takes more from every torpedo
@@ -4145,8 +4145,7 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	var armor_share := arm * 0.5 if rear else arm
 	var hull: float = (through + shieldable) * (1.0 - armor_share)
 	hull *= braceMul(t)
-	hull *= cmdTaken(t) * guardMul(t)
-	if t.get("side") == "enemy" and jt(t.get("flagship")) and not jt(t.get("boss")) and _pkg3aScreenHolds(): hull *= PKG3A_HUNT_R1_SCREEN   # issue 4049 Package 3A
+	hull *= cmdTaken(t) * guardMul(t) * _pkg3aScreenMult(t)   # issue 4049 Package 3A: the round 1 screen, the same factor as the forecasts
 	if t.get("m3GuardR") != null and B != null and t["m3GuardR"] == B["round"]: hull *= 0.75   # issue 1650 Hardened Restoration
 	var esH = treeSkill("escorts")
 	if esH != null and att != null and jt(att.get("isSq")) and att["side"] == "enemy" and B != null and B.get("tr") != null and B["tr"].get("escortScreen") == B["round"]: hull *= max(0.0, 1.0 - float(esH["n"]))   # Reyes T3b
@@ -5424,6 +5423,12 @@ func _pkg3aScreenHolds() -> bool:
 		if jt(u.get("dead")) and (u.get("riseAt") == null or jt(u.get("fled"))): continue
 		left += float(screen[str(u["id"])]); kept += 1
 	return screen.size() - kept < PKG3A_ESCORT_HOLD_DOWN and left > float(o["screenCP"]) * PKG3A_ESCORT_HOLD_CP
+# The screen as a hull damage factor on target t: PKG3A_HUNT_R1_SCREEN on the quarry (an enemy flagship, never a boss) while
+# its escorts hold, else 1. applyHit and both forecasts (expectedVs, previewVolley) multiply by this one factor, so a forecast
+# kill or damage number is the real one in round 1 and after the screen breaks.
+func _pkg3aScreenMult(t) -> float:
+	if t.get("side") != "enemy" or not jt(t.get("flagship")) or jt(t.get("boss")): return 1.0
+	return PKG3A_HUNT_R1_SCREEN if _pkg3aScreenHolds() else 1.0
 # The end checks ask this when the quarry is gone: the screen holding keeps the fight on, said once in the log. The next
 # round's objective tick (or the escort losses that break the screen) settles it.
 func _pkg3aEscortsHold(o) -> bool:
@@ -5474,14 +5479,23 @@ func _pkg3aRearHex() -> Variant:
 		var d: float = absf(h.r - mr) + (hc - bb.c0) * 0.5
 		if d < bd: bd = d; best = h
 	return best
-# A boss repair that lands on full hull is not wasted: the overflow becomes temporary hull, up to 12% of its max hull.
+# A boss repair that lands on full hull is not wasted: the overflow becomes temporary hull, up to 12% of its max hull. It
+# lasts until the boss side's next turn starts (_pkg3aTempExpire), marked with the round it was banked in.
 func _pkg3aBossOverhull(u, c, overflow: float) -> void:
 	if overflow <= 0.0: return
 	var add := minf(overflow, float(JSM.jsround(float(u["maxHp"]) * PKG3A_BOSS_TEMP_HULL)) - float(z0(u.get("tempHp"))))
 	if add <= 0.0: return
-	u["tempHp"] = float(z0(u.get("tempHp"))) + add
+	u["tempHp"] = float(z0(u.get("tempHp"))) + add; u["pkg3aTempR"] = B["round"]
 	flt(u, "+" + ns(add) + " temporary hull", "#ff8a6a", -34)
 	logShow(String(u["name"]) + " (" + String(c["n"]) + ": +" + ns(add) + " temporary hull).", "e")
+# At an enemy turn start in a later round than the boss banked its temporary hull, what is left fades. In alternating turns
+# that is the next round's start (it soaks the rest of the round it was banked in); in classic turns the enemy turn of the
+# next round (it soaks your next turn). Either way it is gone before the round after that: banked in round 2, none in round 4.
+func _pkg3aTempExpire(u) -> void:
+	if not u.has("pkg3aTempR") or float(B["round"]) <= float(u["pkg3aTempR"]): return
+	var left := float(z0(u.get("tempHp")))
+	u.erase("pkg3aTempR"); u.erase("tempHp")
+	if left > 0.0: logShow(String(u["name"]) + "'s temporary hull fades (" + ns(left) + ").", "e")
 func survivorsP() -> int:
 	return count_player_survivors(B["units"])
 static func count_player_survivors(units: Array) -> int:

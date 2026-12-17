@@ -388,7 +388,7 @@ static func stop(C, n) -> Dictionary:
 		row["reward_min"] = _jt(rw.get("min"))
 	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
 	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
-	if t == "elite" and not done and C.balancePackOn():   # issue 4049 Package 3A: the elite's salvage pair, rolled with the map
+	if (t == "elite" or nem_here) and not done and C.balancePackOn():   # issue 4049 Package 3A: the elite's salvage pair, rolled with the map, or the one his fight here pays
 		var names: Array = []
 		for r in C.eliteRelicOffer(n): names.append(str(C.relicName(r)))
 		if not names.is_empty(): row["salvage_offer"] = names

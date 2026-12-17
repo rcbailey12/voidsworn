@@ -18,13 +18,18 @@ the check (`balance_pack_on`); the campaign's `balancePackOn()` reads it. The nu
   written down by id and command points after the Hunter's own changes. In round 1, while fewer than 2 of them are lost
   (dead, fled or captured) and the rest keep more than half their command points, the flagship takes 25% less hull damage
   and its death does not end the fight: no flagship scatter, no CP rout, no Hunter jump-out and no anchor break. The log
-  says so once; the next round's objective tick, or the escort losses that break the screen, settle it.
+  says so once; the next round's objective tick, or the escort losses that break the screen, settle it. The real hit and
+  both forecasts (the AI's expected damage and kill test, and the HUD volley preview) multiply by the one screen factor
+  (`_pkg3aScreenMult`), so a forecast kill is a real kill.
 - Elites: budget 1.18, 1.20 and 1.22 times a battle's by sector (was 1.05), and their ships take 1.00, 1.04 and 1.08
   times hull. Each elite stop rolls its two-piece salvage offer when the sector is made, on a side stream seeded from the
   campaign stream's state (read, never advanced, so the map matches a pack-off map), different across one sector's
-  elites while the pool allows, never the Logbook in a late Sector 3 stop. The map card, the Hunter callout, the route row
-  and route details, and the text playtest show it. Entering the fight locks the pair; a piece taken since is replaced by
-  an ordered scan, never a random draw, and the win offers exactly that pair.
+  elites while the pool allows, never the Logbook in a late Sector 3 stop (column 4 on, judged by the stop's own column,
+  not where the fleet is). The map keeps the stream's seed (`pkg3aSeed`). A Hunter fight on a stop that is not an elite or
+  flagship stop is an elite fight, so it offers a pair too, rolled from that seed and the stop's id: the stop he starts on
+  and any stop a full clock moves him to. The map card, the Hunter callout, the route row and route details, and the text
+  playtest show it. Entering the fight locks the pair; a piece taken since is replaced by an ordered scan, never a random
+  draw, taking first a piece no other unvisited elite shows, and the win offers exactly that pair.
 - Relay: while you hold the relay or have a ship within 3 hexes, the two nearest enemy capitals score closing on it at
   3 per hex times urgency, raised by half per point you hold (up to 2), plus 18 on the ring. Once you have scored, a third
   joins while fewer than two of them are on the ring, and urgency gains 0.5. An enemy on the ring makes no post-volley
@@ -34,9 +39,11 @@ the check (`balance_pack_on`); the campaign's `balancePackOn()` reads it. The nu
   A win by getting ships out pays 40% more credits, at least 35.
 - Bosses: the boss warns of its Command at setup and strikes in round 2, moves 1 hex more in round 1, presses forward in
   rounds 1 and 2 (threat weight 0.75, a pull of 1.5 per hex toward your fleet), and a repair on full hull becomes up to
-  12% temporary hull. Hull and damage: Sector 1 1.45 and 1.35, Sector 2 1.70 and 1.55, Sector 3 unchanged.
+  12% temporary hull, which fades at the boss side's next turn start (alternating: the next round; classic: after your next
+  turn). Hull and damage: Sector 1 1.45 and 1.35, Sector 2 1.70 and 1.55, Sector 3 unchanged.
 - Attrition: the free patch after a win is 7% of max hull (was 15%). A retreat moves the Hunter's clock one step at his
-  own rate (the retreat window shows the exact step), after the retreat's hull strain. Sector 3 fights follow 1.000,
+  own rate (the retreat window shows the exact step, and a Hunter the window cannot read moves no clock), after the
+  retreat's hull strain. Sector 3 fights follow 1.000,
   1.000, 1.010, 1.030, 1.050, 1.065, 1.080 across the columns instead of the dip (a boss fight's escorts use 1.0); the
   isolated sim cells, which size fleets by power, get the same change relative to the old curve.
 - First measure, of the boss hull and damage numbers alone before the other boss changes above joined them (Sunward

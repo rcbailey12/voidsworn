@@ -5,10 +5,12 @@
 #      BALANCE_PACK=pkg3a in the sims and --balance-pack in the text playtest, a typo stops them. Off, the map, the campaign
 #      random stream and every encounter budget are what they were.
 #   1. Hunt and Flagship: a sturdier quarry; in round 1 its starting escorts screen it (25% less hull damage) and a kill does
-#      not scatter them until two fall, they lose half their command points or the next round starts.
-#   2. Elites: a bigger budget and sturdier late fleets; a two-piece salvage offer rolled with the map, shown on it, paid on the win.
+#      not scatter them until two fall, they lose half their command points or the next round starts; the forecasts use the
+#      same screen factor as the hit.
+#   2. Elites: a bigger budget and sturdier late fleets; a two-piece salvage offer rolled with the map, shown on it, paid on the win
+#      (a Hunter fight on another stop too); a gap takes a piece no other elite shows; the Logbook goes by the stop's column.
 #   3. Relay contesters close on a held relay; Breakthrough pursuit waves, a harder chase and an extraction bonus; bosses warn
-#      in round 1, close in, and bank a repair's overflow as temporary hull.
+#      in round 1, close in, and bank a repair's overflow as temporary hull until their side's next turn.
 #   4. A 7% free patch after a win, a Hunter clock step on a retreat, sturdier Sector 1 and 2 bosses, the Sector 3 curve.
 # Headless:
 #   godot --headless --path godot --script res://campaign/test/pkg3a_4049_check.gd
@@ -423,6 +425,55 @@ func _test_decapitation() -> void:
 	var boss := _battle(true, {"sector": 2, "kind": "boss", "obj": "rout", "enemies": ["h_boss", "h_picket"]})
 	check(not boss.R.B["obj"].has("screen"), "item 1: a boss fight gets no escort screen")
 	_test_hunter_screen()
+	_test_screen_forecast()
+
+
+# Astra R1 finding 1: the forecasts (expectedVs for the AI and the kill preview, previewVolley for the HUD) use the same round 1
+# screen factor as the real hit, so a forecast kill is a real kill in round 1 and the factor is gone in round 2.
+func _test_screen_forecast() -> void:
+	for pack in [false, true]:
+		var api := _battle(pack, {"sector": 2, "obj": "hunt"})
+		var R = api.R
+		var fq = _flag(R)
+		var att = R.caps("player")[0]
+		var gi := -1
+		for i in att["weapons"].size():
+			if att["weapons"][i].get("k") != "flak": gi = i; break
+		check(fq != null and gi >= 0, "item 1: the forecast test has a quarry and a gun (%s)" % ("on" if pack else "off"))
+		if fq == null or gi < 0: continue
+		var w: Dictionary = att["weapons"][gi]
+		w["crit"] = -999   # one landed hit at the forecast's expected raw damage, so the two must agree
+		fq["shp"] = 0; R.syncShields(fq)
+		var keep := {"hp": fq["hp"], "sec": fq["sec"].duplicate(true)}
+		var fc := {}; var hit := {}; var pv := {}
+		for rd in [1, 2]:
+			R.B["round"] = rd
+			var e: Dictionary = R.expectedVs(att, w, fq)
+			fc[rd] = float(e["hull"])
+			pv[rd] = float(R.previewVolley(att, [gi], fq)[gi]["hull"])
+			hit[rd] = float(R.applyHit(att, w, fq, float(e["raw"]), int(e["quad"]))["hull"])
+			fq["hp"] = keep["hp"]; fq["sec"] = keep["sec"].duplicate(true)
+		R.B["round"] = 1
+		var tag := "on" if pack else "off"
+		var k := Rules.PKG3A_HUNT_R1_SCREEN if pack else 1.0
+		check(fc[2] > 0.0 and hit[1] == JSM.jsround(fc[1]) and hit[2] == JSM.jsround(fc[2]),
+			"item 1: %s, the forecast hull is the real hull in round 1 (%.3f, hit %s) and round 2 (%.3f, hit %s)" % [tag, fc[1], str(hit[1]), fc[2], str(hit[2])])
+		check(is_equal_approx(fc[1], fc[2] * k) and pv[2] > 0.0 and is_equal_approx(pv[1], pv[2] * k),
+			"item 1: %s, both forecasts take x%.2f in round 1 and x1 in round 2 (expected %.3f/%.3f, HUD %.3f/%.3f)" % [tag, k, fc[1], fc[2], pv[1], pv[2]])
+		check(is_equal_approx(R._pkg3aScreenMult(fq), k) and R._pkg3aScreenMult(att) == 1.0, "item 1: %s, the one screen factor is x%.2f on the quarry and x1 on anyone else" % [tag, k])
+		if not pack: continue
+		# hull between the two: round 1 forecasts and lands no kill, round 2 forecasts and lands one
+		fq["hp"] = JSM.jsround((fc[1] + fc[2]) / 2.0)
+		var kills := {}
+		for rd in [1, 2]:
+			R.B["round"] = rd
+			var e: Dictionary = R.expectedVs(att, w, fq)
+			var hp0 = fq["hp"]
+			R.applyHit(att, w, fq, float(e["raw"]), int(e["quad"]))
+			kills[rd] = [float(e["hull"]) >= float(hp0), float(fq["hp"]) <= 0.0]
+			fq["hp"] = hp0; fq["sec"] = keep["sec"].duplicate(true)
+		R.B["round"] = 1
+		check(kills[1] == [false, false] and kills[2] == [true, true], "item 1: on, the kill forecast matches the real hit (round 1 %s, round 2 %s)" % [str(kills[1]), str(kills[2])])
 
 
 # The Hunter's own jump-out and anchor break wait for the screen too.
@@ -487,6 +538,7 @@ func _test_elites() -> void:
 		var s3 := _run_pack(307, true)
 		s3.RUN["sector"] = 3
 		s3.RUN["relics"] = keys.slice(0, lb)
+		for m in _elites(s3): m["done"] = true   # no other elite's shown pieces held back from the top-up
 		var late_top: Array = s3.eliteRelicOffer({"type": "elite", "col": 5, "relicOffer": []})
 		var early_top: Array = s3.eliteRelicOffer({"type": "elite", "col": 1, "relicOffer": []})
 		check(late_top.size() == 2 and not late_top.has("logbook"), "item 2: the top-up skips the Logbook late in Sector 3 (%s)" % str(late_top))
@@ -531,15 +583,20 @@ func _test_elites() -> void:
 	c.RUN["pos"] = n["id"]; c.RUN["curNode"] = n["id"]
 	c.rewardFlow({"cfg": {"kind": "elite", "node": n["id"], "col": n["col"]}, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
 	check(c.W["relicChoice"] == n["relicOffer"] and c.RUN["reward"]["relics"] == n["relicOffer"], "item 2: an elite win offers exactly the previewed pieces")
-	# one of them taken since: the other stays, the first eligible piece by name fills in (no random draw); the fight locks it
+	# one of them taken since: the other stays, the first eligible piece by name that no other elite shows fills in (no random
+	# draw); the fight locks it
 	var d := _run_pack(101, true)
 	var dn: Dictionary = _elites(d)[0]
 	var taken = dn["relicOffer"][0]; var kept = dn["relicOffer"][1]
 	d.addRelic(taken)
+	var others := {}
+	for m in _elites(d):
+		if is_same(m, dn): continue
+		for r in m["relicOffer"]: others[r] = true
 	var fill = null
 	for r in keys:
-		if r != kept and not d.RUN["relics"].has(r) and d.relicUseful(r): fill = r; break
-	check(View.stop(d, dn).get("salvage_offer", []) == [str(d.relicName(kept)), str(d.relicName(fill))], "item 2: the map swaps a taken piece for the first eligible one by name")
+		if r != kept and not d.RUN["relics"].has(r) and d.relicUseful(r) and not others.has(r): fill = r; break
+	check(View.stop(d, dn).get("salvage_offer", []) == [str(d.relicName(kept)), str(d.relicName(fill))], "item 2: the map swaps a taken piece for the first eligible one by name that no other elite shows")
 	var rng0 := d.rng.rng_s
 	var pair: Array = d.eliteRelicOffer(dn)
 	check(pair == [kept, fill] and d.rng.rng_s == rng0, "item 2: the offer is read without a random draw (%s)" % str(pair))
@@ -579,6 +636,144 @@ func _test_elites() -> void:
 	var bs_off = _all_nodes(i_off).filter(func(x): return x["type"] == "boss")[0]; var bs_on = _all_nodes(i_on).filter(func(x): return x["type"] == "boss")[0]
 	var db_off := float(MapIntel.new(i_off).danger(bs_off)["ratio"]); var db_on := float(MapIntel.new(i_on).danger(bs_on)["ratio"])
 	check(db_on > db_off * 1.3, "item 4: the map rates a Sector 2 pack boss more dangerous (%.2f against %.2f)" % [db_on, db_off])
+	_test_elite_reserve()
+	_test_hunter_salvage()
+	_test_logbook_s3()
+
+
+func _names(c: Campaign, pair: Array) -> Array:
+	return pair.map(func(r): return str(c.relicName(r)))
+
+
+# Astra R1 finding 3: a gap left by a piece you took is filled by an eligible piece no other unvisited elite shows, so two
+# elites in one sector never fill their gaps with the same piece while such a piece remains; only then is a shown one shared.
+# Seed 16 is the reviewer's run: both Sector 1 elites lose a piece and the old rule (first eligible by name) gave both the same.
+func _test_elite_reserve() -> void:
+	var c: Campaign = null; var sd_used := 0
+	for sd in [16] + range(17, 80):
+		var t := _run_pack(sd, true)
+		if _elites(t).size() >= 2: c = t; sd_used = sd; break
+	check(c != null, "item 2: a pack map with two elites in one sector (seed %d)" % sd_used)
+	if c == null: return
+	var es := _elites(c)
+	var a: Dictionary = es[0]; var b: Dictionary = es[1]
+	var keys: Array = c.RELICS.keys(); keys.sort()
+	c.addRelic(a["relicOffer"][0]); c.addRelic(b["relicOffer"][0])
+	var shown := {}
+	for n in es:
+		for r in n["relicOffer"]:
+			if not c.RUN["relics"].has(r): shown[r] = true
+	var old_fill := func(n: Dictionary) -> String:
+		for r in keys:
+			if not n["relicOffer"].has(r) and not c.RUN["relics"].has(r) and c.relicUseful(r): return str(r)
+		return ""
+	var rng0 := c.rng.rng_s
+	var pa: Array = c.eliteRelicOffer(a); var pb: Array = c.eliteRelicOffer(b)
+	check(old_fill.call(a) == old_fill.call(b) and old_fill.call(a) != "", "item 2: seed %d, the old rule filled both gaps with %s" % [sd_used, old_fill.call(a)])
+	check(pa.size() == 2 and pb.size() == 2 and pa[0] == a["relicOffer"][1] and pb[0] == b["relicOffer"][1], "item 2: each elite keeps its other piece (%s, %s)" % [str(pa), str(pb)])
+	check(pa[1] != pb[1] and not shown.has(pa[1]) and not shown.has(pb[1]), "item 2: the two gaps get different pieces that no elite shows (%s, %s)" % [pa[1], pb[1]])
+	check(c.rng.rng_s == rng0 and View.stop(c, a)["salvage_offer"] == _names(c, pa) and View.stop(c, b)["salvage_offer"] == _names(c, pb), "item 2: the map shows those pairs, with no campaign draw")
+	c.mapScreen()
+	c._enter_battle_node(b)
+	c.RUN["pos"] = b["id"]; c.RUN["curNode"] = b["id"]
+	c.rewardFlow({"cfg": {"kind": "elite", "node": b["id"], "col": b["col"]}, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
+	check(c.W["relicChoice"] == pb, "item 2: the second elite's win pays its own pair (%s)" % str(c.W["relicChoice"]))
+	# with no unshown eligible piece left, a gap falls back to a piece another elite shows
+	var f := _run_pack(sd_used, true)
+	var fa: Dictionary = _elites(f)[0]
+	var fshown := {}
+	for n in _elites(f):
+		for r in n["relicOffer"]: fshown[r] = true
+	f.RUN["relics"] = keys.filter(func(r): return not fshown.has(r))
+	f.addRelic(fa["relicOffer"][0])
+	var fp: Array = f.eliteRelicOffer(fa)
+	check(fp.size() == 2 and fp[0] == fa["relicOffer"][1] and fshown.has(fp[1]) and not fa["relicOffer"].has(fp[1]), "item 2: with every other piece owned, the gap shares a shown piece (%s)" % str(fp))
+
+
+# Astra R1 finding 4: a Hunter fight on a stop that is not an elite stop is an elite fight and pays salvage, so it shows a
+# pair too: rolled from the map's pkg3aSeed and the stop's id (no campaign draw), on the map and the Hunter callout, locked on
+# entry and paid on the win. Seed 1 stop 4-0 is where the reviewer found him; a full clock moves him onto any battle stop.
+func _test_hunter_salvage() -> void:
+	var c := _run_pack(1, true); var off := _run_pack(1, false)
+	c.mapScreen(); off.mapScreen()
+	check(c.RUN["map"].get("pkg3aSeed") != null and not off.RUN["map"].has("pkg3aSeed") and c.rng.rng_s == off.rng.rng_s, "item 2: only the pack's map keeps its salvage seed; the campaign stream is unmoved")
+	var n = c.findNode("4-0")
+	var N = c.nemRead()
+	check(n != null and not (n["type"] in ["elite", "boss"]) and c.jt(N) and c.nemNodeIs(n, N) and c.battle_node_kind(n, true) == "elite",
+		"item 2: seed 1 stop 4-0 is a %s the Hunter holds: an elite fight" % (str(n["type"]) if n != null else "missing stop"))
+	if n == null or not c.jt(N): return
+	var rng0 := c.rng.rng_s
+	var pair: Array = c.eliteRelicOffer(n)
+	var row := View.stop(c, n)
+	check(pair.size() == 2 and pair[0] != pair[1] and c.rng.rng_s == rng0 and not n.has("relicOffer"), "item 2: his stop offers two pieces, read without a campaign draw or a write (%s)" % str(pair))
+	check(row.get("nemesis") == true and row.get("salvage_offer", []) == _names(c, pair) and View.salvage_offer_line(row) != "", "item 2: the stop card, route row and Hunter callout name them (%s)" % View.salvage_offer_line(row))
+	var elite_pieces := {}
+	for e in _elites(c):
+		for r in c.eliteRelicOffer(e): elite_pieces[r] = true
+	check(not pair.any(func(r): return elite_pieces.has(r)), "item 2: his pair is kept off the elites' pieces")
+	var again := _run_pack(1, true); again.mapScreen()
+	check(again.eliteRelicOffer(again.findNode("4-0")) == pair, "item 2: the same seed shows the same pair on his stop")
+	var off_n = off.findNode("4-0")
+	check(not View.stop(off, off_n).has("salvage_offer") and off.eliteRelicOffer(off_n).is_empty(), "item 2: off, his stop shows no pair")
+	c._enter_battle_node(n)
+	var cfg = c.B["cfg"] if c.B != null else {}
+	check(n.get("relicOffer") == pair and cfg.get("kind") == "elite" and c.jt(cfg.get("nemesis")), "item 2: entering his stop locks the pair for an elite Hunter fight")
+	c.RUN["pos"] = n["id"]; c.RUN["curNode"] = n["id"]
+	c.rewardFlow({"cfg": cfg, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
+	check(c.W["relicChoice"] == pair and c.RUN["reward"]["relics"] == pair, "item 2: his win pays the pair the map showed (%s)" % str(c.W["relicChoice"]))
+	# a full clock moves him onto any battle stop: that stop shows and pays its own pair the same way
+	var m := _run_pack(1, true); m.mapScreen()
+	m.RUN["nemStrike"] = true
+	var bn = null
+	for x in _all_nodes(m):
+		if x["type"] == "battle" and int(x["col"]) < 4 and int(x["col"]) > 0: bn = x; break
+	var mN = m.nemRead()
+	check(bn != null and m.nemNodeIs(bn, mN) and m.battle_node_kind(bn, true) == "elite", "item 2: with his clock full, battle stop %s is his" % (str(bn["id"]) if bn != null else "none"))
+	if bn == null: return
+	var mrng := m.rng.rng_s
+	var mp: Array = m.eliteRelicOffer(bn)
+	check(mp.size() == 2 and m.rng.rng_s == mrng and View.stop(m, bn).get("salvage_offer", []) == _names(m, mp), "item 2: the stop he moved to shows its pair (%s)" % str(mp))
+	m._enter_battle_node(bn)
+	var mcfg = m.B["cfg"] if m.B != null else {}
+	m.RUN["pos"] = bn["id"]; m.RUN["curNode"] = bn["id"]
+	m.rewardFlow({"cfg": mcfg, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
+	check(bn.get("relicOffer") == mp and m.W["relicChoice"] == mp, "item 2: it is locked on entry and paid on the win (%s)" % str(m.W["relicChoice"]))
+
+
+# Astra R1 finding 5: genSector(3) runs while the fleet still sits on the Sector 2 flagship's stop, which relicUseful reads as
+# late Sector 3. The Logbook goes by each Sector 3 stop's own column instead: offered before column 4, never from it on.
+func _test_logbook_s3() -> void:
+	var probe := _run_pack(11, true)
+	var keys: Array = probe.RELICS.keys(); keys.sort()
+	var filler := ""
+	for r in keys:
+		if r != "logbook" and probe.relicUseful(r): filler = r; break
+	var found := false
+	for sd in range(11, 80):
+		var c := _run_pack(sd, true)
+		c.RUN["sector"] = 2; c.RUN["map"] = c.genSector(2)
+		var boss2 = _all_nodes(c).filter(func(x): return x["type"] == "boss")[0]
+		c.RUN["pos"] = boss2["id"]; c.RUN["curNode"] = null
+		# own every piece but the Logbook and one other, so a stop that may offer the Logbook must
+		c.RUN["relics"] = keys.filter(func(r): return r != "logbook" and r != filler)
+		c.RUN["sector"] = 3
+		var stale := not c.relicUseful("logbook")
+		c.RUN["sector"] = 2
+		c._advance_sector()   # the real Sector 2 to 3 step
+		var early := _elites(c).filter(func(x): return int(x["col"]) < 4)
+		var late := _elites(c).filter(func(x): return int(x["col"]) >= 4)
+		if early.is_empty() or late.is_empty(): continue
+		found = true
+		check(int(c.RUN["sector"]) == 3 and stale and c._logbook_ranks_open(), "item 2: seed %d, relicUseful read the Sector 2 flagship's stop as late Sector 3" % sd)
+		check(early.all(func(x): return x["relicOffer"].has("logbook")), "item 2: seed %d, every early Sector 3 elite (%s) can offer the Logbook" % [sd, ", ".join(PackedStringArray(early.map(func(x): return str(x["id"]))))])
+		check(late.all(func(x): return not x["relicOffer"].has("logbook") and not c.eliteRelicOffer(x).has("logbook")), "item 2: seed %d, no late Sector 3 elite (%s) offers it" % [sd, ", ".join(PackedStringArray(late.map(func(x): return str(x["id"]))))])
+		# the top-up goes by the offered stop's column too, wherever the fleet is
+		var far = _all_nodes(c).filter(func(x): return int(x["col"]) == 5)[0]
+		c.RUN["pos"] = far["id"]
+		check(c.eliteRelicOffer({"type": "elite", "col": 3, "relicOffer": []}).has("logbook") and not c.eliteRelicOffer({"type": "elite", "col": 4, "relicOffer": []}).has("logbook"),
+			"item 2: seed %d, a top-up offers the Logbook for column 3 and not column 4, with the fleet at column 5" % sd)
+		break
+	check(found, "item 2: a seed whose Sector 3 map has early and late elites")
 
 
 # ---------------------------------------------------------------- 3. relay, breakthrough, boss round 1
@@ -866,8 +1061,58 @@ func _test_bosses() -> void:
 		var logged: bool = R.B["log"].slice(log0).any(func(e): return str(e.get("m", "")).contains("temporary hull"))
 		if pack: check(temp > 0.0 and temp <= float(JSM.jsround(float(bs["maxHp"]) * 0.12)) and said and not logged, "item 3: on, a full-hull boss repair becomes temporary hull, shown on screen (%s of %s)" % [str(temp), str(bs["maxHp"])])
 		else: check(temp == 0.0, "item 3: off, a full-hull boss repair is wasted as before")
+	_test_boss_temp_hull()
 	var c := _run_pack(77, true)
 	check(Rules.pkg3a_boss_mult(c.RUN, 2) == [float(hull[2]), float(dmg[2])] and Rules.pkg3a_boss_mult({}, 2) == [1.0, 1.0], "item 4: the map's danger estimate reads the same boss multipliers")
+
+
+# Astra R1 finding 2: the boss's banked temporary hull soaks hits until its side's next turn starts, then fades, in both turn
+# modes, and never reaches round 4. The rounds run through the same calls battle_api.gd makes: alternating, the round number
+# then roundStartBoth; classic, the player's turnStart, then the enemy's, then the next round.
+func _test_boss_temp_hull() -> void:
+	for pack in [false, true]:
+		for alt in [true, false]:
+			var api := _battle(pack, {"sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"], "alt": alt})
+			var R = api.R
+			var tag := "%s, %s turns" % ["on" if pack else "off", "alternating" if alt else "classic"]
+			var bs = R.caps("enemy").filter(func(u): return R.jt(u.get("boss")))[0]
+			R.events_on = true; R.events.clear()
+			var temp := func() -> float: return float(R.z0(bs.get("tempHp")))
+			var start_round := func(rd: int) -> void:
+				R.B["round"] = rd
+				if alt: R.roundStartBoth()
+				else: R.turnStart("player")
+			# round 2: the boss's first activation fires its Command on full hull
+			start_round.call(2)
+			if not alt: R.turnStart("enemy")
+			if not pack: R.B["cmdENext"] = 2
+			R.bossCmdFire()
+			var banked: float = temp.call()
+			if not pack:
+				check(banked == 0.0 and not bs.has("pkg3aTempR"), "item 3: %s, no temporary hull and no mark" % tag)
+				for rd in [3, 4]:
+					start_round.call(rd)
+					if not alt: R.turnStart("enemy")
+				check(temp.call() == 0.0 and not bs.has("pkg3aTempR") and not R.events.any(func(e): return str(e.get("text", "")).contains("temporary hull fades")), "item 3: %s, nothing fades" % tag)
+				continue
+			check(banked > 0.0 and bs.get("pkg3aTempR") == 2, "item 3: %s, the round 2 Command banks %s temporary hull" % [tag, str(banked)])
+			# it soaks a hit while it lasts: the rest of round 2 alternating, your round 3 turn classic
+			if not alt:
+				start_round.call(3)
+				check(temp.call() == banked, "item 3: %s, it still stands through your round 3 turn" % tag)
+			var w := {"k": "gun", "pierce": 1.0, "armorPierce": 1.0, "crit": -999}
+			var hp0 = bs["hp"]
+			R.applyHit(R.caps("player")[0], w, bs, 4.0, 0)
+			check(temp.call() < banked and bs["hp"] == hp0, "item 3: %s, a hit while it lasts comes off the temporary hull (%s left, hull %s)" % [tag, str(temp.call()), str(bs["hp"])])
+			# then the boss side's next turn start clears it
+			if alt: start_round.call(3)
+			else: R.turnStart("enemy")
+			var faded: bool = R.events.any(func(e): return e.get("t") == "log" and str(e.get("text", "")).contains("temporary hull fades"))
+			check(temp.call() == 0.0 and not bs.has("tempHp") and not bs.has("pkg3aTempR") and faded,
+				"item 3: %s, it fades at the boss side's round 3 turn start and says so" % tag)
+			start_round.call(4)
+			if not alt: R.turnStart("enemy")
+			check(temp.call() == 0.0 and not bs.has("tempHp"), "item 3: %s, no temporary hull in round 4" % tag)
 
 
 # ---------------------------------------------------------------- 4. attrition and retreat
@@ -946,6 +1191,21 @@ func _test_attrition() -> void:
 	var want = ship["hp"] - JSM.jsround(float(ship["maxHp"]) * 0.1) - JSM.jsround(float(ship["maxHp"]) * 0.06)
 	t.finish_battle("retreat", tb.B)
 	check(t.jt(t.RUN.get("nemStrike")) and ship["ship"]["hp"] == want, "item 4: the Eclipse tithe lands after the strain (%s, want %s)" % [str(ship["ship"]["hp"]), str(want)])
+	# Astra R1 note: a save whose assignment has no registry entry reads no Hunter in the retreat window (+0); the retreat then
+	# moves no clock, though nemLearn makes the commander during the same finish. The next retreat reads and moves him again.
+	var mal := _run_pack(4049, true)
+	mal.ensureNemesis()
+	mal.RUN["nems"].erase(mal.nemAssignSlot()); mal.RUN["nem"] = null
+	var mproj: Dictionary = mal.nemClockProjection(1)
+	var m0 := mal.nemClockGet()
+	var mb = _campaign_fight(mal, "rout", ["h_dominion", "h_picket"])
+	mal.finish_battle("retreat", mb.B)
+	check(float(mproj["delta"]) == 0.0 and mal.nemClockGet() == m0 + float(mproj["delta"]), "item 4: on a save missing its Hunter, the retreat window's step (+%s) is the step taken (%s to %s)" % [str(mproj["delta"]), str(m0), str(mal.nemClockGet())])
+	var mproj2: Dictionary = mal.nemClockProjection(1)
+	var mb2 = _campaign_fight(mal, "rout", ["h_dominion", "h_picket"])
+	var m1 := mal.nemClockGet()
+	mal.finish_battle("retreat", mb2.B)
+	check(mal.nemRead() is Dictionary and float(mproj2["delta"]) > 0.0 and mal.nemClockGet() == float(mproj2["value"]) and mal.nemClockGet() > m1, "item 4: once he is read again, the next retreat steps the clock as shown (+%s)" % str(mproj2["delta"]))
 
 
 # ---------------------------------------------------------------- 5. the sims and the text playtest
@@ -960,8 +1220,9 @@ func _test_sims() -> void:
 	for raw in cases:
 		if BalanceSim._parse_balance_pack(raw) != cases[raw] or Rules.parse_balance_pack(raw) != cases[raw]: ok = false
 	check(ok, "item 0: BALANCE_PACK parses pkg3a and 1 as on, unset, 0, off and false as off, anything else as a typo")
-	# a full sim run launches with the pack from the driver, or from BALANCE_PACK when the driver leaves it empty
-	for setting in [["pkg3a", ""], ["", "pkg3a"], ["", "1"], ["", ""], ["", "typo"]]:
+	# a full sim run launches with the pack from the driver, or from BALANCE_PACK when the driver leaves it empty; a typo in
+	# either stops it before the campaign starts, as balance_sim.gd stops (Astra R1 finding 6: it used to play the run off)
+	for setting in [["pkg3a", ""], ["", "pkg3a"], ["", "1"], ["", ""], ["", "0"], ["", "typo"], ["", "pga3"], ["pga3", ""]]:
 		if setting[1] == "": OS.unset_environment("BALANCE_PACK")
 		else: OS.set_environment("BALANCE_PACK", setting[1])
 		var c := _fresh(601)
@@ -970,9 +1231,15 @@ func _test_sims() -> void:
 		pilot.balance_pack = setting[0]
 		var row := pilot.new_record("voidsworn", "standard", "vex", 4049, "smoke")
 		pilot.play(row)
+		var label := "driver %s, BALANCE_PACK %s" % [setting[0] if setting[0] != "" else "unset", setting[1] if setting[1] != "" else "unset"]
+		if "pga3" in setting or "typo" in setting:
+			var bad: String = setting[0] if setting[0] != "" else setting[1]
+			check(row.terminal_reason != "started" and c.RUN == null and str(row.get("error", "")).contains("Unknown BALANCE_PACK: " + bad),
+				"item 0: a sim run (%s) is rejected before it starts (%s)" % [label, str(row.get("error", "no error"))])
+			continue
 		var want: bool = setting[0] == "pkg3a" or setting[1] in ["pkg3a", "1"]
-		check(row.terminal_reason == "started" and c.RUN != null and c.RUN.has("balancePack") == want and battle.balancePackOn() == want,
-			"item 0: a sim run (driver %s, BALANCE_PACK %s) %s" % [setting[0] if setting[0] != "" else "unset", setting[1] if setting[1] != "" else "unset", "carries the pack" if want else "omits the flag"])
+		check(row.terminal_reason == "started" and not row.has("error") and c.RUN != null and c.RUN.has("balancePack") == want and battle.balancePackOn() == want,
+			"item 0: a sim run (%s) %s" % [label, "carries the pack" if want else "omits the flag"])
 	OS.unset_environment("BALANCE_PACK")
 	# the pack in the sim's own battles
 	for obj in ["hold", "break", "hunt"]:
