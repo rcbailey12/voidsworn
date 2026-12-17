@@ -1858,7 +1858,7 @@ func _debris_array_reader() -> Callable:
 func _retire_hull_analysis() -> void:
 	if _hull_analyses.is_empty():
 		return
-	var retired: Array = []
+	var retired: Array[int] = []
 	for entry: Dictionary in _hull_analyses:
 		var analysis: Dictionary = entry.get("analysis", {})
 		var work: Dictionary = analysis.get("geometry", {})
@@ -1868,10 +1868,11 @@ func _retire_hull_analysis() -> void:
 			var cancel = work.get("cancel")
 			if cancel != null:
 				cancel.stop()
-			retired.append({"tid": tid})
+			retired.append(tid)
 	_hull_analyses.clear()
 	if not retired.is_empty():
-		ShipView.retire_build([], retired)   # no node output, just like a retired debris cut
+		# Drain parents and late part helpers together, even if a parent exits during the quit drain.
+		load("res://fx/fx.gd")._retire(retired, [])
 
 
 func _start_inst(units: Array, from: int) -> void:

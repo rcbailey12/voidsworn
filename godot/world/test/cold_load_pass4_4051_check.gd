@@ -23,6 +23,26 @@ const VIEW := preload("res://render/ship_view.gd")
 var failures := 0
 
 
+class WorkerErrors extends Logger:
+	var lock := Mutex.new()
+	var errors: Array[String] = []
+
+	func _log_error(function: String, _file: String, _line: int, code: String, rationale: String, _editor_notify: bool,
+			error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type != ERROR_TYPE_WARNING:
+			lock.lock()
+			errors.append("%s: %s (%s)" % [function, rationale, code])
+			lock.unlock()
+
+
+class PublishProbe extends DEATH.CutWork:
+	var writes_at_publish := -1
+
+	func publish_base(value: Array, meshes: Array[ArrayMesh]) -> void:
+		writes_at_publish = CACHE.count("writes")
+		super(value, meshes)
+
+
 class FakeShip extends Node3D:
 	var fac := ""
 	var code := ""
@@ -215,13 +235,14 @@ func _fixture_text(path: String, text: String) -> void:
 func _launch_key(inputs: Dictionary, cutter: String, build: String) -> String:
 	var script := GDScript.new()
 	var src := FileAccess.get_file_as_string("res://fx/fx_death_cut_cache.gd")
-	script.source_code = src.replace("res://build_info.json", build).replace(CACHE.CODE[0], cutter)
+	script.source_code = src.replace("res://build_info.json", build).replace("res://world/hull_debris.gd", cutter)
 	if script.reload() != OK:
 		return ""
 	return script.call("key_for", inputs)
 
 
 func _keys() -> void:
+	_check(CACHE.CODE.has("res://world/hull_debris.gd"), "1C: fingerprint includes the board debris cutter")
 	var inputs := {"mesh": PackedVector3Array([Vector3.ONE]), "seed": 71}
 	var path := CACHE.directory.path_join("cutter.gd").replace("\\", "/")
 	var build := CACHE.directory.path_join("build_info.json").replace("\\", "/")
@@ -232,7 +253,7 @@ func _keys() -> void:
 	_check(not before.is_empty() and before == _launch_key(inputs, path, build), "export commit change preserves the cut")
 	_fixture_text(path, "other")
 	var after := _launch_key(inputs, path, build)
-	_check(not after.is_empty() and before != after, "script byte edit invalidates key")
+	_check(not after.is_empty() and before != after, "board debris script byte edit invalidates key")
 	DirAccess.remove_absolute(path)
 	DirAccess.remove_absolute(build)
 	_check(_launch_key(inputs, path, build).is_empty(), "missing cutter disables reuse")
@@ -253,6 +274,11 @@ func _large_entry(entry: Dictionary) -> void:
 	var bytes := CACHE.pack(key, entry)
 	_check(bytes.size() > padding.size() and CACHE.write(key, bytes) and CACHE.read(key) == entry,
 		"over 192 MiB round-trips with checksum and schema checks")
+	OS.set_environment("VS_COLD_LOAD4", "0")
+	_check(CACHE.file_limit == 96 * 1024 * 1024 and CACHE.read(key).is_empty() and not CACHE.write(key, bytes),
+		"1C: baseline rejects the same oversized entry on read and write at 96 MiB")
+	OS.set_environment("VS_COLD_LOAD4", "1")
+	_check(CACHE.file_limit == 256 * 1024 * 1024, "1C: Pass 4 restores the 256 MiB cap")
 	CACHE.file_limit = bytes.size() + 31
 	_check(CACHE.read(key).is_empty() and not CACHE.write(key, bytes), "size cap counts checksum on both paths")
 	CACHE.file_limit = CACHE.MAX_BYTES
@@ -281,6 +307,23 @@ func _worker_flush(payload: Dictionary) -> void:
 	_check(sync and CACHE._async_task < 0 and CACHE._async_reap_ids.is_empty() and CACHE.read(key) == payload,
 		"1C: baseline cache write is synchronous")
 	OS.set_environment("VS_COLD_LOAD4", "1")
+
+
+func _publish_order(surfs: Array) -> void:
+	for mode in ["0", "1"]:
+		OS.set_environment("VS_COLD_LOAD4", mode)
+		CACHE.reset_counts()
+		var work := PublishProbe.new()
+		work.cover_cut = true
+		work.disk_ok = true
+		work.skip_lods()
+		work.inputs = {"surfs": surfs, "sites": false, "plan": {},
+			"seeds": PackedVector3Array([Vector3.LEFT, Vector3.RIGHT * (1.0 + float(mode))])}
+		var task := WorkerThreadPool.add_task(DEATH._run_cut.bind(work, DEATH.CutAbort.new(), true), true)
+		WorkerThreadPool.wait_for_task_completion(task)
+		FX.drain_retired()
+		_check(work.writes_at_publish == (1 if mode == "0" else 0) and CACHE.count("writes") == 1,
+			"1C: cold cut writes once, %s publication" % ("before" if mode == "0" else "after"))
 
 
 func _test_item1_parallel_debris_and_cache() -> void:
@@ -376,6 +419,14 @@ func _test_item1_parallel_debris_and_cache() -> void:
 	FX.drain_retired()
 	_check(chunks_par.size() == 1 and _pieces_equal(chunks_ser, chunks_par[0]), "1A: HD.cut parallel matches serial bit-for-bit")
 	CACHE.flush_writes()
+	# Session hits need no cutting or sealing. The only possible helper is the second source.
+	for mode in ["0", "1"]:
+		OS.set_environment("VS_COLD_LOAD4", mode)
+		var task := WorkerThreadPool.add_task(HD.cut.bind(srcs), true)
+		WorkerThreadPool.wait_for_task_completion(task)
+		var expected := DEATH.cut_lanes(1) if mode == "1" else 0
+		_check(FX.retired_count() == expected, "1A: VS_COLD_LOAD4=%s submits %d extra source helpers" % [mode, expected])
+		FX.drain_retired()
 
 	# Early per-faction start produces identical installed debris meshes and order as batch use_ship_debris
 	var fake_world := FakeWorld.new()
@@ -451,6 +502,7 @@ func _test_item1_parallel_debris_and_cache() -> void:
 	_check(not read_back.is_empty() and CACHE.pack(test_key, read_back) == CACHE.pack(test_key, payload), "1C: async disk write reads back byte-identical payload")
 
 	_worker_flush(payload)
+	_publish_order(srcs[0].surfs)
 	_keys()
 	_large_entry(payload)
 
@@ -471,6 +523,89 @@ func _test_item1_parallel_debris_and_cache() -> void:
 	HD.clear_static()
 	root_node.queue_free()
 	await process_frame
+
+
+func _arrived(signal_count: Semaphore, count: int) -> bool:
+	var deadline := Time.get_ticks_msec() + 10000
+	while count > 0 and Time.get_ticks_msec() < deadline:
+		if signal_count.try_wait():
+			count -= 1
+		else:
+			OS.delay_msec(1)
+	return count == 0
+
+
+# Park every pool thread. Each parent must finish both batches before any
+# thread may take a queued helper. Release the gates on timeout as well.
+func _saturated_batches() -> void:
+	var box := BoxMesh.new()
+	var arrays := box.get_mesh_arrays()
+	var surf := [0, arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_INDEX], false, false]
+	var xf := Transform3D(Basis.IDENTITY, Vector3.RIGHT)
+	var input := {"parts": [[0, Transform3D.IDENTITY, [surf], false], [1, xf, [surf], false]],
+		"need_fixed_bvh": false, "need_core": true, "code": "pool4051", "stb_z": 1.0, "sample_seed": 4051,
+		"box": box.get_aabb().merge(xf * box.get_aabb()),
+		"turrets": [{"xf": Transform3D(Basis.IDENTITY, Vector3.UP * 3.0), "lo": -60.0, "hi": 60.0,
+			"name": "probe", "id": "test", "blocked": []}],
+		"muzzles": [{"tur": 0, "lp": Vector3.RIGHT, "lf": Vector3.RIGHT, "ex": {}}]}
+	var sources := []
+	for faction in ["ithar", "chorus"]:
+		sources.append({"faction": faction, "placeholder": true,
+			"surfs": [{"arrays": arrays, "xf": xf, "mat": 0, "fmt": 0}]})
+	FX.drain_retired()
+	FX._watch_retired()
+	DEATH.take_cut_helper_work()
+	var sink := WorkerErrors.new()
+	OS.add_logger(sink)
+	var pool := int(ProjectSettings.get_setting("threading/worker_pool/max_threads", -1))
+	if pool <= 0:
+		pool = OS.get_processor_count()
+	var parents := mini(2, pool)
+	var ready := Semaphore.new()
+	var start := Semaphore.new()
+	var done := Semaphore.new()
+	var release := Semaphore.new()
+	var results: Array[Dictionary] = []
+	var tasks: Array[int] = []
+	for i in pool:
+		var parent := i < parents
+		var sample := input.duplicate(true) if parent else {}
+		var out := {}
+		if parent:
+			results.append(out)
+		tasks.append(WorkerThreadPool.add_task(func() -> void:
+			ready.post()
+			if parent:
+				start.wait()
+				out["geo"] = HULL._build_geometry(sample, null, DEATH.run_load_batch)
+				out["chunks"] = HD.cut(sources)
+				done.post()
+			release.wait()
+		, true, "4051 pool saturation"))
+	var parked := _arrived(ready, pool)
+	for i in parents:
+		start.post()
+	var finished := _arrived(done, parents)
+	var queued := FX.retired_count()
+	for i in pool:
+		release.post()
+	var joined := true
+	for task in tasks:
+		var err := WorkerThreadPool.wait_for_task_completion(task)
+		joined = joined and err == OK
+	FX.drain_retired()
+	OS.remove_logger(sink)
+	_check(parked and finished and joined and sink.errors.is_empty(),
+		"2B: both batches finished with no free threads (parents=%d, errors=%s)" % [parents, sink.errors])
+	_check((DEATH.cut_lanes(1) == 0 or queued > 0) and DEATH.take_cut_helper_work().is_empty()
+		and DEATH._lanes_in_use == 0 and FX.retired_count() == 0, "2B: main reaped late helpers without running any batch item twice")
+	var geo := HULL._build_geometry(input)
+	var chunks := HD.cut(sources)
+	for i in results.size():
+		var out := results[i]
+		_check(not chunks.is_empty() and _pieces_equal(chunks, out.get("chunks", []))
+			and out.has("geo") and out.geo.faces == geo.faces and out.geo.turrets == geo.turrets
+			and out.geo.sample_sets == geo.sample_sets, "2B: parent %d matches serial hull, first rigid turret and both debris sources" % i)
 
 
 # A mixed hull bypasses Mesh.get_faces snapping so a single ULP in the compressed decode is observable.
@@ -501,6 +636,8 @@ func _test_hull_waves(ship: Node3D, parts: Array, cap: int) -> void:
 			for j in mini(geo.faces.size(), expected.faces.size()):
 				max_error = maxf(max_error, geo.faces[j].distance_to(expected.faces[j]))
 	_check(exact and max_error == 0.0, "2B: 10 waves x %d nested hull workers, A/B exact faces, ranges and samples (max=%.6f)" % [cap, max_error])
+	_check(DEATH.cut_lanes(1) == 0 or FX.retired_count() > 0, "2B: live hull analysis submits part helpers when lanes exist")
+	FX.drain_retired()
 	var read_ok := fx.hull_arrays.size() == 2
 	for mi: MeshInstance3D in parts:
 		var mesh := mi.mesh as ArrayMesh
@@ -514,8 +651,8 @@ func _test_hull_waves(ship: Node3D, parts: Array, cap: int) -> void:
 		battle._hull_analyses.append({"analysis": prepared})
 	var abandoned := battle._hull_analyses.duplicate()
 	battle._retire_hull_analysis()
-	VIEW.drain_build()
-	_check(battle._hull_analyses.is_empty() and VIEW.retired_build_count() == 0
+	FX.drain_retired()
+	_check(battle._hull_analyses.is_empty() and FX.retired_count() == 0 and VIEW.retired_build_count() == 0
 		and abandoned.all(func(row): return row.analysis.geometry.cancel.stopped()), "2B: retire every outstanding analysis")
 	battle.free()
 	fx.free()
@@ -636,6 +773,7 @@ func _test_item2_native_decode_and_concurrent_hull() -> void:
 	# Bounded concurrent hull analysis cap in battle.gd
 	var cap: int = BATTLE._max_hull_analyses()
 	_check(cap >= 2 and cap <= 4, "2B: battle._max_hull_analyses() is bounded in 2..4 (got %d)" % cap)
+	_saturated_batches()
 
 	parts[0].mesh = _make_box_mesh(Vector3(4.012345, 1.23456, 2.01234), 23, 1, 1, true)
 	for mi: MeshInstance3D in parts:

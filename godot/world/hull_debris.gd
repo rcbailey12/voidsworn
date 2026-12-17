@@ -3,8 +3,7 @@ extends RefCounted
 # materials, seal every torn edge with the same caps used by death wrecks.
 const DEATH := preload("res://fx/fx_death.gd")
 const CACHE := DEATH.CUT_CACHE
-# The shared cache fingerprints the death cutter. Bump this version when this
-# script changes its seed layout, surface slots or piece selection.
+# The shared cache fingerprints both this script and the death cutter.
 const ROUTE := "hull_debris_v4"
 const LIMIT := 6
 static var _cache := {}   # not GPU: geometry only, including integer source slots in place of materials
@@ -151,18 +150,17 @@ static func cut(sources: Array, abort: DEATH.CutAbort = null) -> Array:
 	var results: Array[Array] = []
 	for source in sources:
 		results.append([])
-	var multi := sources.size() > 1
+	var parallel := enabled and sources.size() > 1 and CACHE.pass4_enabled() and not DEATH.cut_serial \
+		and WorkerThreadPool.get_caller_task_id() >= 0
 	var run := func(i: int) -> void:
 		if not is_same(abort, null) and abort.cancelled():
 			return
 		var source: Dictionary = sources[i]
 		# Missing-asset blocks still exercise the live cutter (issue 3250).
 		var reuse := enabled and not bool(source.get("placeholder", false))
-		_cut_one(source, abort, reuse, results[i], multi and DEATH.HULL.cold_load4())
-	if enabled and multi:
-		# HD.cut can itself run on a worker. A group wait lets the caller participate on a saturated pool.
-		var group := WorkerThreadPool.add_group_task(run, sources.size(), sources.size(), true, "board debris hull")
-		WorkerThreadPool.wait_for_group_task_completion(group)
+		_cut_one(source, abort, reuse, results[i], parallel)
+	if parallel:
+		DEATH.run_load_batch(run, sources.size(), "board debris hull")
 	else:
 		for i in sources.size():
 			run.call(i)
@@ -194,7 +192,7 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 		_lock.unlock()
 		if pieces.is_empty() and CACHE.enabled():
 			var entry := CACHE.read(key)
-			if entry.get("route") == ROUTE and int(entry.get("mat_count", -1)) == surfs.size():
+			if str(entry.get("route", "")) == ROUTE and int(entry.get("mat_count", -1)) == surfs.size():
 				pieces = entry["pieces"]
 				_remember(key, pieces)
 	if pieces.is_empty():
@@ -224,10 +222,16 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 				pieces.append(pc)
 		if not is_same(abort, null) and abort.cancelled(): return
 		if not key.is_empty() and not pieces.is_empty() and CACHE.pure(pieces):
-			_remember(key, pieces)
+			var payload := {}
 			if CACHE.enabled():
-				CACHE.write_async(key, {"route": ROUTE, "mat_count": surfs.size(), "pieces": pieces,
-					"proxy_surfaces_cut": 0, "cut_usec": 0, "hulls_usec": 0})
+				payload = {"route": ROUTE, "mat_count": surfs.size(), "pieces": pieces,
+					"proxy_surfaces_cut": 0, "cut_usec": 0, "hulls_usec": 0}
+			var background := not payload.is_empty() and CACHE.pass4_enabled()
+			if not payload.is_empty() and not background:
+				CACHE.write(key, CACHE.pack(key, payload))
+			_remember(key, pieces)
+			if background:
+				CACHE.write_async(key, payload)
 	if not reuse:
 		out.append_array(pieces)
 		return

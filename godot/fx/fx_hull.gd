@@ -25,15 +25,17 @@ const SEC_PROW := 2
 const SEC_NAMES := {"eng": 0, "mid": 1, "prow": 2}
 
 var tm: TriangleMesh
-var box = AABB()
-var L = 1.0
+# Issue 3499: analysis workers can reach different branches on their first hull.
+# Keep arithmetic on these fields statically typed, including sample and mount fallbacks.
+var box := AABB()
+var L := 1.0
 var fx_class := ""
-var W = 1.0
-var H = 1.0
-var c = Vector3.ZERO
-var sp = PackedVector3Array()      # sample points
-var sn = PackedVector3Array()      # sample normals
-var ssec = PackedInt32Array()      # sample sections
+var W := 1.0
+var H := 1.0
+var c := Vector3.ZERO
+var sp := PackedVector3Array()      # sample points
+var sn := PackedVector3Array()      # sample normals
+var ssec := PackedInt32Array()      # sample sections
 var _sample_dirs := PackedVector3Array()  # direction from which each point was first visible
 var _section_samples: Array = []
 var nozzles: Array = []             # {p, r, d}: exit point, bell radius, plume direction (all in the root frame)
@@ -55,7 +57,7 @@ var _contact_rng := RandomNumberGenerator.new()  # secondary contacts do not adv
 # opened (the weapons work merged between runs 9 and 10) never moves where its second hole tears.
 var _site_rng := RandomNumberGenerator.new()
 var _site_seed := 0
-var stb_z = 1.0                    # +1: root +Z is starboard (G2), -1: +Z is port
+var stb_z := 1.0                   # +1: root +Z is starboard (G2), -1: +Z is port
 # the attach point service (issue 370)
 var code := ""                     # the hull's code (ShipView.code), for the log lines
 var formation := false             # a squadron's wing of craft: no hull of its own, so no core to miss
@@ -1712,7 +1714,7 @@ func fx_band(fallback_length := -1.0) -> String:
 
 # Only the main thread sees the ship or its resources. On a cache miss, read
 # the surfaces in slices before handing detached arrays and mount poses to a worker.
-func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true, checkpoint := Callable(), array_reader := Callable()) -> Dictionary:
+func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true, checkpoint := Callable(), array_reader := Callable(), part_batch := Callable()) -> Dictionary:
 	if code == "" and root.get("code") != null:
 		code = str(root.get("code"))
 	_authored(root)   # mark interior materials before taking the outside geometry
@@ -1777,7 +1779,7 @@ func begin_geometry(root: Node3D, meshes: Array, seed_v: int, threaded := true, 
 		var out := [{}]
 		build["cancel"] = cancel
 		build["result"] = out
-		build["tid"] = _queue_geometry(input, out, cancel)
+		build["tid"] = _queue_geometry(input, out, cancel, part_batch)
 	else:
 		build["geo"] = _build_geometry(input)
 	return build
@@ -2031,10 +2033,9 @@ static func _decode_raw_indices(packed: Dictionary, cancel: GeometryCancel = nul
 	return PackedInt32Array()
 
 
-static func _queue_geometry(input: Dictionary, out: Array, cancel: GeometryCancel) -> int:
+static func _queue_geometry(input: Dictionary, out: Array, cancel: GeometryCancel, part_batch: Callable) -> int:
 	var fast := cold_load4()
-	var parallel := fast and analysis_primed
-	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_geometry(input, cancel, parallel), fast, "hull geometry")
+	return WorkerThreadPool.add_task(func() -> void: out[0] = _build_geometry(input, cancel, part_batch), fast, "hull geometry")
 
 
 static func _queue_samples(bounds: AABB, collider: TriangleMesh, seed_v: int, out: Array, cancel: GeometryCancel) -> int:
@@ -2110,7 +2111,7 @@ static func _expand_geometry_part(part: Array, cancel: GeometryCancel) -> Dictio
 	return {"faces": part_faces, "ranges": part_ranges, "turning": turning}
 
 
-static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null, parallel := false) -> Dictionary:
+static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null, part_batch := Callable()) -> Dictionary:
 	var has_cancel := not is_same(cancel, null)
 	var faces := PackedVector3Array()
 	var fixed_faces := PackedVector3Array()
@@ -2120,18 +2121,16 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null, pa
 	var part_count := parts.size()
 	var part_results: Array[Dictionary] = []
 	part_results.resize(part_count)
-	if parallel and part_count > 1 and WorkerThreadPool.get_caller_task_id() >= 0:
-		var group_id := WorkerThreadPool.add_group_task(func(p_idx: int) -> void:
-			var part_item: Array = parts[p_idx]
-			part_results[p_idx] = _expand_geometry_part(part_item, cancel),
-			part_count, -1, true, "hull geometry parts")
-		WorkerThreadPool.wait_for_group_task_completion(group_id)
+	var expand := func(p_idx: int) -> void:
+		var part_item: Array = parts[p_idx]
+		part_results[p_idx] = _expand_geometry_part(part_item, cancel)
+	if part_batch.is_valid() and part_count > 1 and WorkerThreadPool.get_caller_task_id() >= 0:
+		part_batch.call(expand, part_count, "hull geometry parts")
 	else:
 		for p_idx in part_count:
 			if has_cancel and cancel.stopped():
 				return {}
-			var part_item: Array = parts[p_idx]
-			part_results[p_idx] = _expand_geometry_part(part_item, cancel)
+			expand.call(p_idx)
 	if has_cancel and cancel.stopped():
 		return {}
 	for p_idx in part_count:
@@ -2166,18 +2165,19 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null, pa
 	if not is_same(cancel, null) and cancel.stopped():
 		return {}
 	scratch._find_nozzles()
-	scratch.turrets = input["turrets"]
+	var mounts_at_rest: Array = input["turrets"]
+	scratch.turrets = mounts_at_rest
 	scratch.points = {"gun": input["muzzles"]}
 	var reach: Array = []
-	if not scratch.turrets.is_empty():
+	if not mounts_at_rest.is_empty():
 		scratch._turret_clearance(_make_bvh(fixed_faces) if need_fixed_bvh else scratch.tm, cancel)
-		for t in scratch.turrets:
+		for t: Dictionary in mounts_at_rest:
 			reach.append({"full": t.get("full"), "ymin": t.get("ymin"), "ymax": t.get("ymax"), "blocked": t["blocked"]})
 	if not is_same(cancel, null) and cancel.stopped():
 		return {}
 	var geo := {"faces": faces, "tm": scratch.tm, "ranges": ranges, "nozzles": scratch.nozzles, "turrets": reach}
 	geo["sample_sets"] = {sample_seed: samples}
-	if input["need_core"] and faces.size() >= 3:
+	if bool(input["need_core"]) and faces.size() >= 3:
 		geo["fallback_core"] = scratch._volume_center(faces)
 	return geo
 
@@ -2240,12 +2240,12 @@ func _geo_key(root: Node3D, meshes: Array) -> Array:
 
 
 func section_of(x: float) -> int:
-	var u = (x - box.position.x) / L
+	var u := (x - box.position.x) / L
 	return SEC_ENG if u < 1.0 / 3.0 else (SEC_PROW if u > 2.0 / 3.0 else SEC_MID)
 
 
 func ray(from: Vector3, dir: Vector3) -> Dictionary:
-	if tm == null:
+	if is_same(tm, null):
 		return {}
 	var h: Dictionary = tm.intersect_ray(from, dir.normalized())
 	if h.is_empty():
@@ -2300,15 +2300,15 @@ func contact_surface(point: Vector3, outward: Vector3, allow_other_panel := fals
 
 
 func _samples(n: int, cancel: GeometryCancel = null) -> void:
-	var diag = box.size.length() * 1.5 + 2.0
-	var tries = 0
+	var diag := box.size.length() * 1.5 + 2.0
+	var tries := 0
 	while sp.size() < n and tries < n * 3:
 		if (tries & 63) == 0 and not is_same(cancel, null) and cancel.stopped():
 			return
 		tries += 1
-		var tgt = c + Vector3((_rng.randf() - 0.5) * box.size.x * 0.9, (_rng.randf() - 0.5) * box.size.y * 0.8, (_rng.randf() - 0.5) * box.size.z * 0.8)
-		var d = _rdir()
-		var h = ray(tgt - d * diag, d)
+		var tgt := c + Vector3((_rng.randf() - 0.5) * box.size.x * 0.9, (_rng.randf() - 0.5) * box.size.y * 0.8, (_rng.randf() - 0.5) * box.size.z * 0.8)
+		var d := _rdir()
+		var h := ray(tgt - d * diag, d)
 		if h.is_empty():
 			continue
 		sp.append(h["p"])
@@ -2318,8 +2318,8 @@ func _samples(n: int, cancel: GeometryCancel = null) -> void:
 	if sp.is_empty():
 		# no triangles: a box's faces
 		for k in 60:
-			var d = _rdir()
-			var p = c + d * box.size * 0.5
+			var d := _rdir()
+			var p := c + d * box.size * 0.5
 			sp.append(p)
 			sn.append(d)
 			ssec.append(section_of(p.x))
@@ -2348,8 +2348,8 @@ func _find_bow() -> void:
 	if found:
 		bow = best_p
 	else:
-		var best = -1e9
-		for p in sp:
+		var best := -1e9
+		for p: Vector3 in sp:
 			if p.x > best:
 				best = p.x
 				bow = p
@@ -2359,14 +2359,14 @@ func _find_bow() -> void:
 
 func _find_nozzles() -> void:
 	# rays from behind on a grid over the stern cross-section; hits near the aftmost point are the stern face
-	var pts: Array = []
-	var minx = 1e9
+	var pts: Array[Vector3] = []
+	var minx := 1e9
 	var hits: Array = []
 	for iy in 12:
 		for iz in 12:
-			var y = box.position.y + (iy + 0.5) / 12.0 * box.size.y
-			var z = box.position.z + (iz + 0.5) / 12.0 * box.size.z
-			var h = ray(Vector3(box.position.x - 5.0, y, z), Vector3(1, 0, 0))
+			var y := box.position.y + (iy + 0.5) / 12.0 * box.size.y
+			var z := box.position.z + (iz + 0.5) / 12.0 * box.size.z
+			var h := ray(Vector3(box.position.x - 5.0, y, z), Vector3(1, 0, 0))
 			if h.is_empty():
 				continue
 			hits.append(h)
@@ -2377,27 +2377,27 @@ func _find_nozzles() -> void:
 	if pts.size() < 2:
 		nozzles = [{"p": Vector3(box.position.x - 0.1, c.y, c.z), "r": clampf(0.18 * minf(W, H), 0.3, 3.0), "d": Vector3(-1, 0, 0)}]
 		return
-	var K = 3 if W > 0.45 * L else 2
+	var K := 3 if W > 0.45 * L else 2
 	if pts.size() < 6:
 		K = 1
 	pts.sort_custom(func(a: Vector3, b: Vector3) -> bool: return a.z < b.z)
-	var cen: Array = []
+	var cen: Array[Vector2] = []
 	for k in K:
 		var q: Vector3 = pts[int((k + 0.5) / K * pts.size())]
 		cen.append(Vector2(q.y, q.z))
-	var asg = PackedInt32Array()
+	var asg := PackedInt32Array()
 	asg.resize(pts.size())
 	for it in 10:
 		for i in pts.size():
-			var bd = 1e9
+			var bd := 1e9
 			for k in K:
-				var dd = Vector2(pts[i].y, pts[i].z).distance_squared_to(cen[k])
+				var dd := Vector2(pts[i].y, pts[i].z).distance_squared_to(cen[k])
 				if dd < bd:
 					bd = dd
 					asg[i] = k
 		for k in K:
-			var m = Vector2.ZERO
-			var cnt = 0
+			var m := Vector2.ZERO
+			var cnt := 0
 			for i in pts.size():
 				if asg[i] == k:
 					m += Vector2(pts[i].y, pts[i].z)
@@ -2405,17 +2405,17 @@ func _find_nozzles() -> void:
 			if cnt > 0:
 				cen[k] = m / cnt
 	nozzles = []
-	var cell = maxf(box.size.y, box.size.z) / 12.0
+	var cell := maxf(box.size.y, box.size.z) / 12.0
 	for k in K:
-		var mx = 1e9
-		var cnt = 0
+		var mx := 1e9
+		var cnt := 0
 		for i in pts.size():
 			if asg[i] == k:
 				mx = minf(mx, pts[i].x)
 				cnt += 1
 		if cnt == 0:
 			continue
-		var r = clampf(sqrt(float(cnt)) * cell * 0.45, 0.12 * minf(W, H), 0.3 * minf(W, H))
+		var r := clampf(sqrt(float(cnt)) * cell * 0.45, 0.12 * minf(W, H), 0.3 * minf(W, H))
 		nozzles.append({"p": Vector3(mx - 0.05, cen[k].x, cen[k].y), "r": r, "d": Vector3(-1, 0, 0)})
 
 
@@ -2512,15 +2512,15 @@ func _kit_nozzles(root: Node3D) -> void:
 
 func _mount_row(side: String) -> Array:
 	var out: Array = []
-	var dir = Vector3(0, 0, -1) if side == "port" else (Vector3(0, 0, 1) if side == "stb" else Vector3(0, -1, 0))
-	for f in [0.28, 0.1, -0.08, -0.26]:
-		var x = c.x + f * L
+	var dir := Vector3(0, 0, -1) if side == "port" else (Vector3(0, 0, 1) if side == "stb" else Vector3(0, -1, 0))
+	for f: float in [0.28, 0.1, -0.08, -0.26]:
+		var x := c.x + f * L
 		var from: Vector3
 		if side == "top":
 			from = Vector3(x, box.end.y + 5.0, c.z)
 		else:
 			from = Vector3(x, c.y + 0.15 * H, c.z - dir.z * (W + 5.0))
-		var h = ray(from, dir)
+		var h := ray(from, dir)
 		# issue 370: a station whose ray misses (a spire, a ring's hole) used to fall back to a point on the bounding box,
 		# which on a hull that does not fill its box is empty space. Now it takes the seen surface sample (a ray hit)
 		# nearest the station whose plating faces that side, or is left out when no plating faces that side at all.
@@ -2697,9 +2697,9 @@ func shield_centre() -> Vector3:
 
 
 func _rdir() -> Vector3:
-	var z = _rng.randf() * 2.0 - 1.0
-	var an = _rng.randf() * TAU
-	var r = sqrt(1.0 - z * z)
+	var z := _rng.randf() * 2.0 - 1.0
+	var an := _rng.randf() * TAU
+	var r := sqrt(1.0 - z * z)
 	return Vector3(r * cos(an), r * sin(an), z)
 
 
@@ -3448,7 +3448,7 @@ func bearing_of(d: Vector3) -> float:
 
 
 static func _in_arc(b: float, lo: float, hi: float) -> bool:
-	for w in [0.0, 360.0, -360.0]:
+	for w: float in [0.0, 360.0, -360.0]:
 		if b + w >= lo - 1e-3 and b + w <= hi + 1e-3:
 			return true
 	return false
@@ -3566,7 +3566,7 @@ func _turret_clearance(tmf: TriangleMesh, cancel: GeometryCancel) -> void:
 			t["ymax"] = flex
 			continue
 		var ok_at := func(yaw: float) -> bool: return _turret_ok(k, yaw, tmf)
-		if not ok_at.call(0.0):
+		if not bool(ok_at.call(0.0)):
 			print("[turret] %s on %s: its barrels touch the ship at rest; it stays at rest" % [t["name"], _who()])
 			t["full"] = false
 			t["ymin"] = 0.0
@@ -3574,13 +3574,14 @@ func _turret_clearance(tmf: TriangleMesh, cancel: GeometryCancel) -> void:
 			continue
 		# walk each way from rest until a yaw is not allowed; the run may pass 180 (the far way round a blocked sector)
 		var hi := 0.0
-		while hi + CLEAR_STEP <= 360.0 and ok_at.call(hi + CLEAR_STEP):
+		while hi + CLEAR_STEP <= 360.0 and bool(ok_at.call(hi + CLEAR_STEP)):
 			hi += CLEAR_STEP
 		var lo := 0.0
-		while lo - CLEAR_STEP > hi - 360.0 and ok_at.call(lo - CLEAR_STEP):
+		while lo - CLEAR_STEP > hi - 360.0 and bool(ok_at.call(lo - CLEAR_STEP)):
 			lo -= CLEAR_STEP
-		t["full"] = hi - lo >= 360.0 - CLEAR_STEP - 1e-3
-		if not t["full"]:
+		var full := hi - lo >= 360.0 - CLEAR_STEP - 1e-3
+		t["full"] = full
+		if not full:
 			hi = _edge(ok_at, hi, hi + CLEAR_STEP)
 			lo = _edge(ok_at, lo, lo - CLEAR_STEP)
 		t["ymin"] = lo
@@ -3591,14 +3592,14 @@ func _turret_clearance(tmf: TriangleMesh, cancel: GeometryCancel) -> void:
 				why.append(y)
 		t["blocked"] = why
 		print("[turret] %s (%s) on %s: arc %.0f to %.0f, trains %s%s" % [t["name"], t["id"], _who(), t["lo"], t["hi"],
-			"all round" if t["full"] else "%.1f to %.1f from rest" % [lo, hi],
+			"all round" if full else "%.1f to %.1f from rest" % [lo, hi],
 			"" if why.is_empty() else "; %d degrees of its arc are kept clear of the ship" % (why.size() * int(CLEAR_STEP))])
 
 
 static func _edge(ok_at: Callable, good: float, bad: float) -> float:
 	for i in 10:
 		var mid := (good + bad) * 0.5
-		if ok_at.call(mid):
+		if bool(ok_at.call(mid)):
 			good = mid
 		else:
 			bad = mid
@@ -3612,7 +3613,7 @@ func _turret_ok(k: int, yaw: float, tmf: TriangleMesh) -> bool:
 	var t: Dictionary = turrets[k]
 	if not _in_arc(_barrel_bearing(k, yaw), float(t["lo"]), float(t["hi"])):
 		return false
-	if tmf == null:
+	if is_same(tmf, null):
 		return true
 	var T := turret_xf(k, yaw)
 	for pt in points.get("gun", []):
@@ -3628,7 +3629,7 @@ func _turret_ok(k: int, yaw: float, tmf: TriangleMesh) -> bool:
 		var d := (b - a).normalized()
 		var s1 := d.cross(Vector3.UP if absf(d.y) < 0.9 else Vector3.RIGHT).normalized() * r
 		var s2 := d.cross(s1).normalized() * r
-		for o in [Vector3.ZERO, s1, -s1, s2, -s2]:
+		for o: Vector3 in [Vector3.ZERO, s1, -s1, s2, -s2]:
 			if not tmf.intersect_segment(a + o, b + o).is_empty():
 				return false
 	return true

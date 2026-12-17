@@ -10,22 +10,24 @@ extends RefCounted
 const DIRECTORY := "user://death_cuts"
 # The code fingerprint covers the cut scripts across exports. Bump for a layout or input change outside those scripts.
 const VERSION := "1"
+const BASE_MAX_BYTES := 96 * 1024 * 1024
 const MAX_BYTES := 256 * 1024 * 1024         # one entry (dense 4K hulls such as I15_11 exceed 96 MiB uncompressed)
 const MAX_CACHE_BYTES := 1536 * 1024 * 1024  # the whole folder; the oldest entries go first
-# Every file the cut runs: fx_death.gd and the scripts it preloads (fx/test/death_cut_disk_3990_check.gd holds this list
-# to fx_death.gd's preloads), and this file.
+# Both cut routes, the death cutter's preloads and this file. Board debris also chooses its own seeds and paint slots.
 const CODE := ["res://fx/fx_death.gd", "res://fx/fx_death_cut_cache.gd", "res://fx/fx_shaders.gd", "res://fx/fx_layers.gd",
 	"res://fx/fx_pool.gd", "res://fx/fx_hull.gd", "res://render/hull_table.gd", "res://fx/fx_breach.gd",
 	"res://fx/fx_wounds_flag.gd", "res://fx/faction_look.gd", "res://fx/fx_damage_plume.gd", "res://fx/weapon_weight.gd",
 	"res://fx/layers/debris.gd", "res://fx/fx_death_beats.gd", "res://fx/fx_destruct_labels.gd", "res://fx/layers/rupture.gd",
 	"res://fx/layers/pilot.gd", "res://fx/layers/meridian.gd", "res://fx/fx_fragments.gd", "res://fx/fx_destruct_proxy.gd",
-	"res://fx/fx_death_vfx.gd"]
+	"res://fx/fx_death_vfx.gd", "res://world/hull_debris.gd"]
 
 # Checks only (as fx_shield_cache.gd off, issue 3197): true makes every cut a miss and reads and writes nothing, so a
 # check sees a cold cut. VS_DEATH_CUT_DISK=0 does the same for a whole run (the PC load clock's before).
 static var off := false
 static var directory := DIRECTORY   # not GPU: a folder path; checks point it at a scratch folder
-static var file_limit := MAX_BYTES   # not GPU: a byte count; checks lower it
+static var file_limit := MAX_BYTES:   # not GPU: checks can lower the active per-entry cap
+	get:
+		return mini(file_limit, MAX_BYTES if pass4_enabled() else BASE_MAX_BYTES)
 static var cache_limit := MAX_CACHE_BYTES   # not GPU: a byte count; checks lower it
 static var version := VERSION   # not GPU: text; checks bump it to prove an older entry misses
 static var _code_print := ""   # not GPU: the cut code's fingerprint, made once
@@ -44,6 +46,10 @@ static var _async_seq := 0   # not GPU: monotonic temp filename sequence counter
 
 static func enabled() -> bool:
 	return not off and OS.get_environment("VS_DEATH_CUT_DISK") != "0"
+
+
+static func pass4_enabled() -> bool:
+	return OS.get_environment("VS_COLD_LOAD4") != "0"
 
 
 static func count(name: String) -> int:
@@ -215,7 +221,7 @@ static func _write_with(key: String, bytes: PackedByteArray, dir_path: String, m
 static func write_async(key: String, payload: Dictionary) -> bool:
 	if not enabled() or key.length() != 64 or payload.is_empty():
 		return false
-	if OS.get_environment("VS_COLD_LOAD4") == "0":
+	if not pass4_enabled():
 		return write(key, pack(key, payload))
 	_async_lock.lock()
 	if _async_pending_keys.has(key):

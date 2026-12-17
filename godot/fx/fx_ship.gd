@@ -299,7 +299,13 @@ static func begin_hull_analysis(fx, r: Node3D, sid: String, squad: bool, parts: 
 	var analysis = _new_hull(fx, r, sid, squad)
 	var reader := func(mesh: Mesh, si: int) -> Array:
 		return read_surface_arrays(fx, r, mesh, si, true)
-	var geometry: Dictionary = await analysis.begin_geometry(r, meshes, hash(sid), true, checkpoint, reader if HULL.cold_load4() else Callable())
+	# Pass the shared batch runner down without making HULL preload its own caller, DEATH.
+	var fast := HULL.cold_load4()
+	var part_batch := Callable()
+	if fast and HULL.analysis_primed:
+		fx._watch_retired()
+		part_batch = DEATH.run_load_batch
+	var geometry: Dictionary = await analysis.begin_geometry(r, meshes, hash(sid), true, checkpoint, reader if fast else Callable(), part_batch)
 	return {} if geometry.is_empty() else {"analysis": analysis, "meshes": meshes, "geometry": geometry}
 
 

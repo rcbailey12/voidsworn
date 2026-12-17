@@ -2614,14 +2614,16 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			if is_same(mesh, null):
 				return
 			base_meshes.append(mesh)
-	# Issue 3990 + 4051: build the plain-data payload while this worker still owns the pieces alone, publish base
-	# immediately, and offload pack + disk write to the serialized background write worker.
+	# Capture plain data under sole ownership. Only Pass 4 publishes before packing and writing.
 	var disk_payload := _disk_payload(work, pieces) if not disk_key.is_empty() else {}
+	var background := not disk_payload.is_empty() and CUT_CACHE.pass4_enabled()
+	if not disk_payload.is_empty() and not background:
+		CUT_CACHE.write(disk_key, CUT_CACHE.pack(disk_key, disk_payload))
 	# Issue 2336: a death can use the base even if a native LOD call is already in flight.
 	# From here the worker only reads the published base. It never changes a mesh main might have claimed.
 	if not abort.publish_base(work, pieces, base_meshes):
 		return
-	if not disk_payload.is_empty():
+	if background:
 		CUT_CACHE.write_async(disk_key, disk_payload)
 	var lods: Array = []
 	for pc: Dictionary in pieces:
@@ -3778,6 +3780,13 @@ static func _run_cut_batch(work: Callable, count: int, lanes: int, label: String
 	_lane_budget_lock.lock()
 	_lanes_in_use -= lanes
 	_lane_budget_lock.unlock()
+
+
+# Hull parts and debris sources share the cutter's budget and main-thread reaper.
+# With no spare lanes the parent runs every item itself.
+static func run_load_batch(work: Callable, count: int, label: String) -> void:
+	var lanes := _reserve_cut_lanes(count - 1, true)
+	_run_cut_batch(work, count, lanes, label)
 
 
 # Issue 3499: Godot 4.7.2's GDScript VM caches OPCODE_OPERATOR signatures into shared bytecode without atomic
