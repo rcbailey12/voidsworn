@@ -45,17 +45,17 @@ func _run() -> void:
 	campaign.modal_d = null
 	campaign.RUN["curNode"] = n["id"]
 	campaign.shipyardScreen(n)
-	for k in ["buyMod", "buyTrack", "lateBuy"]:
+	for k in ["buyMod", "upgradeMk", "lateBuy"]:
 		if not campaign.screen_acts().any(func(a): return a[0] == k and a[2] == 1): _fail("no open " + k + " button with 640 biomass and 0 credits"); return
 	ui.render()
 	for i in range(4): await process_frame
 	var words := []
 	for b in ui.find_children("*", "Button", true, false):
 		if b.text.begins_with("Grow for ") or b.text.begins_with("Graft for ") or b.text.begins_with("Buy for ") or b.text.contains(" for "): words.append(b.text)
-	for want in ["Grow for", "Graft for", "○"]:
+	for want in ["Grow for", "Graft for"]:
 		if not words.any(func(t): return t.contains(want) and t.ends_with(" biomass")): _fail("no \"" + want + "\" button names biomass: " + str(words)); return
 	if headless:
-		print("PASS: built CHO-1, biomass prices on refits, tracks and the late market")
+		print("PASS: built CHO-1, biomass prices on refits, Mark upgrades and the late market")
 		quit(0); return
 	if not await _shot("CHO-1_chorus_late_market"): return
 	# CHO-2: scroll down to the refits for sale and the class refit tracks

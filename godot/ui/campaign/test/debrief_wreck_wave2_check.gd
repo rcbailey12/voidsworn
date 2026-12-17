@@ -132,7 +132,6 @@ func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "
 	C.META["mastery"][admiral] = mastery
 	var heirs: Array = C.shadowAdmirals(fac, admiral)
 	for id in heirs: C.META["mastery"][id] = 2 + heirs.find(id) * 1.25
-	C.META["heirs"][fac] = heirs[0]
 	C.tel_log.clear(); C.RUN = null; C.SAVED_RUN = null
 	C.META["admirals"][admiral] = true
 	C.newRun(admiral, fac)
@@ -260,12 +259,12 @@ func db1_case(tag: String, records: Array) -> void:
 		if row != null:
 			row_audit(row, tag + " heir " + id, k)
 			check(card.get_global_rect().grow(1.0).encloses(row.get_global_rect()), tag + ": heir %s readout stays inside its card" % id)
-	# R177: the heir rule is the heading's hover.
-	check(not visible_words(L).contains(Ledger.HEIR_RULE), tag + ": the heir rule is no longer a visible line")
+	# R177: the bench share rule is the heading's hover.
+	check(not visible_words(L).contains(Ledger.BENCH_RULE), tag + ": the bench share rule is no longer a visible line")
 	var heading: Label = null
 	for item in L.ink:
-		if item["text"] == "PRIORITY TRAINING": heading = item["node"]
-	check(heading != null and heading.mouse_filter == Control.MOUSE_FILTER_PASS and heading.tooltip_text.contains(Ledger.HEIR_RULE), tag + ": the heir rule is the heading's hover")
+		if item["text"] == "SAME-FACTION TRAINING": heading = item["node"]
+	check(heading != null and heading.mouse_filter == Control.MOUSE_FILTER_PASS and heading.tooltip_text.contains(Ledger.BENCH_RULE), tag + ": the bench share rule is the heading's hover")
 	row_audit(spot, tag + " spotlight", k)
 	# Hover and open everything: no height moves, no sound, nothing written (RULEBOOK 9.9).
 	var ear := Ear.new()
@@ -316,7 +315,7 @@ func db1_trims() -> void:
 	await frames()
 	L = ui.debrief
 	check(L._compact and L.find_child("LossSpotlight", true, false) != null, "DB1 compact: the spotlight is on the small-window sheet")
-	check(not visible_words(L).contains(Ledger.HEIR_RULE), "DB1 compact: the heir rule is a hover")
+	check(not visible_words(L).contains(Ledger.BENCH_RULE), "DB1 compact: the bench share rule is a hover")
 	root.size = Vector2i(1920, 1080); ui._rescale()
 
 # ---------------------------------------------------------------- the wreck ledger
@@ -484,10 +483,12 @@ func tow_checks() -> void:
 
 func chorus_checks() -> void:
 	salvage_run("chorus")
-	victory([{"name": "Meridian picket", "tpl": directorate("Frigate"), "fac": "hegemony", "cp": 1, "cause": "melt", "by": "Bright Censure"}])
+	# Use a blast destroyer wreck so the refit vs biomass digest choice stays open on WreckLedger.
+	var tpl := directorate("Destroyer")
+	victory([{"name": "Cordon destroyer", "tpl": tpl, "fac": "hegemony", "cp": C.HULLS[tpl]["cp"], "cause": "blast", "wk": ["lance"], "by": "Bright Censure"}])
 	await frames()
 	var l := ledger()
-	check(l.choose("cred"), "Chorus: digest can be picked")
+	check(l != null and l.choose("cred"), "Chorus: digest can be picked")
 	await frames()
 	var top: Control = l.consequence.find_child("ConsequenceTop", true, false)
 	var gain := float(C.W["wrecks"][0]["yield"]["cred"])

@@ -680,7 +680,6 @@ func _debrief_and_wreck() -> void:
 	var heirs: Array = C.shadowAdmirals("voidsworn", "vex")
 	for i in heirs.size():
 		C.META["mastery"][heirs[i]] = 3.25 + i * 1.25
-	if not heirs.is_empty(): C.META["heirs"]["voidsworn"] = heirs[0]
 	C.newRun("vex", "voidsworn")
 	C.RUN["stats"] = {"battles": 4, "elites": 1, "bosses": 0, "kills": 12, "lost": 0}
 	C.tel("battle_end", {"kind": "battle", "result": "win", "lost": 0})
@@ -700,49 +699,18 @@ func _debrief_and_wreck() -> void:
 			and legend.find_child("Legend_cross", true, false) != null, "B6: the timeline legend draws its marks, not typed |, O, x")
 		check(texts.contains("Renown earned this run") and texts.contains("Renown in the vault"), "B6: the renown figures name the currency")
 		var rates: Array = db.find_children("TrainingRate", "Label", true, false).map(func(l): return (l as Label).text)
-		check(rates.has("ACTIVE FOCUS · 50% XP") and rates.has("25% XP"), "A11: the heir cards name their training rates (%s)" % str(rates))
-		var other := ""
-		for id in heirs:
-			if str(id) != str(heirs[0]): other = str(id); break
-		if other != "" and not ui._end_confirmed:
-			db.choose_heir(other)
-			var after: Array = db.find_children("TrainingRate", "Label", true, false).map(func(l): return (l as Label).text)
-			check(after.has("ACTIVE FOCUS · 25% XP") and after.has("50% XP"), "A11: the 50%% rate follows the pick before Confirm (%s)" % str(after))
-			# B6 (review): the hover follows too: the old focus no longer promises 50%, the new pick does
-			var focus_tip := ""
-			var pick_tip := ""
-			for cd in db.cards:
-				if str(cd.get_meta("id", "")) == str(cd.get_meta("current", "")): focus_tip = (cd as Control).tooltip_text
-				if str(cd.get_meta("id", "")) == other: pick_tip = (cd as Control).tooltip_text
-			check(focus_tip != "" and not focus_tip.contains("50% shadow XP") and focus_tip.contains("25% shadow XP")
-				and pick_tip.contains("names this admiral for 50% shadow XP"),
-				"B6: after the switch the old focus's hover drops to 25%% and the pick's promises 50%% (%s | %s)"
-				% [focus_tip.get_slice("\n", focus_tip.get_slice_count("\n") - 1), pick_tip.get_slice("\n", pick_tip.get_slice_count("\n") - 1)])
-			db.choose_heir(str(heirs[0]))
+		check(rates.size() == heirs.size() and rates.all(func(r): return r == "25% XP"), "A11: all benched admiral cards show flat 25%% XP rate (%s)" % str(rates))
 		check(not texts.contains(".25") and not texts.contains(".75"), "A11: XP figures show at most one decimal place")
-	# B6 (review R2): the compact debrief (a window under 1200 x 700) gives its heir cards the same hover, and a focus
-	# switch rebuilds it there too
+	# Compact debrief (window under 1200 x 700) keeps flat 25% share hover on benched admiral cards.
 	root.size = Vector2i(1100, 680)
 	var cui := _campaign_ui(C)
 	cui.bind(C)
 	await frames(6)
 	var cdb = cui.debrief
 	check(cdb != null and is_instance_valid(cdb) and cdb._compact, "B6 fixture: the debrief opens compact at 1100x680")
-	if cdb != null and is_instance_valid(cdb) and cdb._compact and not cui._end_confirmed:
-		var focus_card: Control = null
-		var other_card: Control = null
-		for cd in cdb.cards:
-			if str(cd.get_meta("id", "")) == str(cd.get_meta("current", "")): focus_card = cd
-			elif other_card == null: other_card = cd
-		check(focus_card != null and other_card != null and focus_card.has_meta("tip_base") and other_card.has_meta("tip_base")
-			and focus_card.tooltip_text.contains("keeps this admiral on 50% shadow XP") and other_card.tooltip_text.contains("Benched at 25%"),
-			"B6: compact heir cards carry the rate hover (%s | %s)" % [focus_card.tooltip_text.get_slice("\n", focus_card.tooltip_text.get_slice_count("\n") - 1) if focus_card != null else "none",
-			other_card.tooltip_text.get_slice("\n", other_card.tooltip_text.get_slice_count("\n") - 1) if other_card != null else "none"])
-		if focus_card != null and other_card != null:
-			cdb.choose_heir(str(other_card.get_meta("id")))
-			check(not focus_card.tooltip_text.contains("50% shadow XP") and focus_card.tooltip_text.contains("drops to 25% shadow XP")
-				and other_card.tooltip_text.contains("names this admiral for 50% shadow XP"),
-				"B6: after a compact focus switch the old focus drops to 25% and the pick promises 50%")
+	if cdb != null and is_instance_valid(cdb) and cdb._compact:
+		check(cdb.cards.size() == heirs.size() and cdb.cards.all(func(cd): return (cd as Control).tooltip_text.contains("flat 25% share")),
+			"B6: compact bench cards carry the flat 25%% share hover")
 	cui.queue_free()
 	await frames(3)
 	root.size = Vector2i(1920, 1080)

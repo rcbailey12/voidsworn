@@ -143,10 +143,10 @@ func walk(c, fac: String, a: String, b: String) -> void:
 		c.act("eventChoice", str(i))
 		if not saint.is_empty():
 			check(c.RUN["relics"].size() == int(saint["relics"]) - 1, label + ": the shard spends one piece of salvage")
+			check(is_equal_approx(float(c.RUN.get("storyNext", {}).get("overfeed", 0.0)), 0.30), label + ": the shard grants +30% temporary hull plating for the next battle")
 			for j in range(c.RUN["fleet"].size()):
-				var sh: Dictionary = c.RUN["fleet"][j]; var mx: float = float(c.derive(sh)["maxHp"])
-				check(float(sh["hp"]) == min(mx, float(saint["hp"][j]) + c.jsround(mx * 0.5)), label + ": the shard repairs ship " + str(j) + " by 50%")
-				check(float(sh["cap"]["xp"]) == float(saint["xp"][j]) + 15.0, label + ": the shard gives captain " + str(j) + " 15 XP")
+				var sh: Dictionary = c.RUN["fleet"][j]
+				check(float(sh["cap"]["xp"]) == float(saint["xp"][j]) + 25.0, label + ": the shard gives captain " + str(j) + " 25 XP")
 		for j in range(before.size()):
 			var sh: Dictionary = c.RUN["fleet"][j]; var was: Dictionary = before[j]
 			var hit: float = c.jsround(was["max"] * 0.1)
@@ -199,9 +199,7 @@ func payout_b2(c, label: String, b: String, was: Dictionary) -> void:
 			check(c.RUN["fleet"].size() == int(was["n"]) + 1 and str(c.HULLS[c.RUN["fleet"][-1]["tpl"]]["n"]) == "Eclipse mote", label + ": broke adds one Eclipse mote")
 			check(clock == clock_up, label + ": broke moves the clock on 1 (" + str(clock) + ")")
 		"dd_lawful":
-			for i in range(int(was["n"])):
-				var sh: Dictionary = c.RUN["fleet"][i]; var mx: float = float(c.derive(sh)["maxHp"])
-				check(float(sh["hp"]) == min(mx, float(was["hp"][i]) + c.jsround(mx * 0.2)), label + ": lawful repairs ship " + str(i) + " by 20%")
+			check(is_equal_approx(float(c.RUN.get("storyNext", {}).get("overfeed", 0.0)), minf(0.35, float(was.get("overfeed", 0.0)) + 0.20)), label + ": lawful grants +20% temporary hull plating for the next battle")
 			check(c.RUN["fleet"].size() == int(was["n"]) and clock == 1.0, label + ": lawful adds no ship and leaves the clock")
 		"hg_left":
 			check(cred == 80.0 and clock == clock_up, label + ": stay on schedule pays 80 credits and moves the clock on 1 (" + str(cred) + ", " + str(clock) + ")")
@@ -248,7 +246,7 @@ func route(fac: String, a: String, b: String, needs_b: String) -> void:
 	# issue 2351 (Neon on PR 2360): each rebalanced beat 2 choice pays exactly what Ryan picked
 	c.RUN["nemClock"] = 1.0   # room for a step either way
 	for sh in c.RUN["fleet"]: sh["hp"] = float(c.jsround(float(c.derive(sh)["maxHp"]) * 0.5))
-	var was := {"cred": float(c.RUN["credits"]), "clock": 1.0, "n": c.RUN["fleet"].size(),
+	var was := {"cred": float(c.RUN["credits"]), "clock": 1.0, "n": c.RUN["fleet"].size(), "overfeed": float(c.RUN.get("storyNext", {}).get("overfeed", 0.0)),
 		"hp": c.RUN["fleet"].map(func(sh): return float(sh["hp"])), "xp": c.RUN["fleet"].map(func(sh): return float(sh["cap"]["xp"]))}
 	choose(c, label + " beat 2", j)
 	payout_b2(c, label, b, was)

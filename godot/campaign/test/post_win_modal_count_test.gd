@@ -34,6 +34,10 @@ func _count(seed: int) -> Array[String]:
 	c.fixed_clock = true
 	c.rng.rnd_seed(seed)
 	c.newRun("vex", "voidsworn")
+	# Issue #4049 Package 2A: perks trigger at Rank 2 and Rank 4, so prime captains near Rank 2 to exercise batched promotions.
+	for s in c.RUN["fleet"]:
+		s["cap"]["rank"] = 1.0
+		s["cap"]["xp"] = float(c.RANK_XP[2]) - 10.0
 	c.mapScreen()
 	c.act("enterNode", c.availableNodes()[0])
 	if c.page.get("kind") != "battle":
@@ -68,7 +72,7 @@ func _check_repairs() -> bool:
 	c.fixed_clock = true
 	var failures := 0
 	for kind in ["drydock", "field"]:
-		for choice in ["service", "stipend"]:
+		for choice in ["service", "overfeed", "stipend"]:
 			c.rng.rnd_seed(1177)
 			c.newRun("vex", "voidsworn")
 			var n = c.RUN["map"]["cols"][0][0]
@@ -77,23 +81,25 @@ func _check_repairs() -> bool:
 			var credits: float = c.RUN["credits"]
 			var expected := []
 			var hp_before := []
-			var rate: float = (0.6 if kind == "drydock" else 0.2) * c.repairMult()
-			if choice == "stipend": rate /= 2
+			var rate: float = 0.6 * c.repairMult()
+			if choice == "stipend": rate /= 2.0
 			for s in c.RUN["fleet"]:
 				var mx: float = c.derive(s)["maxHp"]
 				s["hp"] = floor(mx / 2)
 				hp_before.append(s["hp"])
-				expected.append(s["hp"] + (ceil((mx - s["hp"]) * rate) if kind == "drydock" else c.jsround(mx * rate)))
+				if choice == "overfeed": expected.append(s["hp"])
+				else: expected.append(s["hp"] + ceil((mx - s["hp"]) * rate))
 			c.mapScreen(); c.act("enterNode", id)
 			c.titleScreen(); c.act("continueRun")
-			if c.modal_d == null or c.modal_d["kind"] != "repair_stop" or c.screen_acts().size() != 2 or c.RUN["credits"] != credits or _fleet_hp(c) != hp_before:
-				failures += 1; printerr("%s did not restore both unpaid choices" % kind); continue
+			if c.modal_d == null or c.modal_d["kind"] != "repair_stop" or c.screen_acts().size() != 3 or c.RUN["credits"] != credits or _fleet_hp(c) != hp_before:
+				failures += 1; printerr("%s did not restore all three unpaid choices" % kind); continue
 			c.act("repairStop", choice)
 			c.act("repairStop", choice)
-			var payout: int = (35 if kind == "drydock" else 15) if choice == "stipend" else 0
-			if _fleet_hp(c) != expected or c.RUN["credits"] != credits + payout or not c.jt(c.findNode(id).get("done")) or c.modal_d != null:
-				failures += 1; printerr("%s %s did not apply the expected hull and credits exactly once" % [kind, choice])
-	print("repair stops: both choices at drydock and field repairs, including reload and repeat click (%d failed)" % failures)
+			var payout: int = 35 if choice == "stipend" else 0
+			var of_ok: bool = choice != "overfeed" or is_equal_approx(float(c.RUN.get("storyNext", {}).get("overfeed", 0.0)), 0.15)
+			if not of_ok or _fleet_hp(c) != expected or c.RUN["credits"] != credits + payout or not c.jt(c.findNode(id).get("done")) or c.modal_d != null:
+				failures += 1; printerr("%s %s did not apply expected hull, overfeed and credits exactly once" % [kind, choice])
+	print("repair stops: all unified choices at drydock and legacy field stops, including reload and repeat click (%d failed)" % failures)
 	return failures == 0
 
 func _fleet_hp(c) -> Array:

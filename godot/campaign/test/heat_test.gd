@@ -55,19 +55,18 @@ func _init() -> void:
 	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["stats"]["losses"] = 1
 	c.newRun("vaelen", "ithar", {"heat": ["h_hunted"]})
 	c.endRun(false, true)
-	check(c.masteryXP("vaelen") == 0 and c.META.shadowPool.get("ithar", 0) == 0, "standing down pays neither Threat bonus")
+	check(c.masteryXP("vaelen") == 0 and c.masteryXP("aelith") == 0, "standing down pays neither Threat bonus")
 	c.newRun("vaelen", "ithar", {"heat": ["h_hunted"]})
 	check(c.heatLevel(c.RUN["heat"]) == 2, "h_hunted is two Heat points")
 	c.RUN["stats"]["battles"] = 0; c.endRun(false)
 	check(c.masteryXP("vaelen") == 4, "the flown line gets 2 XP per Heat point")
-	check(c.masteryXP("aelith") == 0, "the Heat payout is not split to benched lines")
-	check(c.META["shadowPool"]["ithar"] == 2, "the faction shadow pool gets 1 XP per Heat point")
+	check(c.masteryXP("aelith") == 1, "benched same-faction admirals receive flat 25% of Heat XP")
 	check(c.META["stats"]["losses"] == 2, "the paid run also records its loss")
 
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["stats"]["losses"] = 1; c.META["mastery"]["vaelen"] = 229
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["stats"]["losses"] = 1; c.META["mastery"]["vaelen"] = 499
 	c.newRun("vaelen", "ithar", {"heat": ["h_flag"]}); c.RUN["stats"]["battles"] = 0; c.endRun(false)
-	check(c.masteryXP("vaelen") == 230, "Heat XP respects the line cap")
-	check(c.META["shadowPool"]["ithar"] == 2, "cap overflow joins the shadow pool with the pool point")
+	check(c.masteryXP("vaelen") == 500, "Heat XP respects the unified 500 XP cap")
+	check(c.masteryXP("aelith") > 0.5, "cap overflow spills cleanly across uncapped same-faction admirals")
 
 	c.META = c.migrateMeta(c.defaultMeta()); c.META["stats"]["wins"] = 1
 	check(c.heatUnlocked(), "an older winner keeps Heat open")

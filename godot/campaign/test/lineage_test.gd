@@ -15,24 +15,24 @@ func _init() -> void:
 		printerr(error); quit(1); return
 	c.fixed_clock = true
 	c.META["admirals"]["vaelen"] = true
-	for run in range(5):
+	for run in range(2):
 		c.newRun("vaelen", "ithar")
-		c.RUN["stats"]["battles"] = 15
+		c.RUN["stats"]["battles"] = 28
 		c.endRun(false)
 		c.RUN = null
-	check(c.masteryXP("vaelen") == 75 and c.masteryLevel("vaelen") == 5, "five runs earn the first tree pick")
+	check(c.masteryXP("vaelen") == 56 and c.masteryLevel("vaelen") == 5, "two runs earn the first tree pick (front-loaded L5=55)")
 	check(not c.lineagePick("vaelen:A:1:0"), "cannot skip a tier")
 	c.act("lineage", "vaelen"); c.act("offerLineage", "vaelen:A:0:0")
 	check(c.lineageBuild("vaelen")["picks"].is_empty(), "preview does not spend the pick")
 	c.act("closeModal"); c.act("confirmLineage", "vaelen:A:0:0")
 	check(c.lineageNodes("vaelen")[1]["state"] == "locked", "unchosen partner locks")
 	check(not c.lineagePick("vaelen:B:0:0"), "one pick at level 5")
-	c.META["mastery"]["vaelen"] = 110
+	c.META["mastery"]["vaelen"] = 90
 	check(c.lineagePick("vaelen:B:0:1"), "independent branch tier")
-	c.META["mastery"]["vaelen"] = 160
+	c.META["mastery"]["vaelen"] = 135
 	check(c.lineagePick("vaelen:A:1:0"), "deepen the first branch")
 	check(not c.lineagePick("vaelen:A:2:0") and not c.lineagePick("vaelen:cap:0"), "only three branch picks and no early capstone")
-	c.META["mastery"]["vaelen"] = 230
+	c.META["mastery"]["vaelen"] = 190
 	check(c.lineagePick("vaelen:cap:1") and not c.lineagePick("vaelen:cap:0"), "one capstone evolution")
 	c.load_save_text(c.save_text())
 	check(c.lineageBuild("vaelen")["capstone"] == 1, "choices survive reopening")
@@ -48,14 +48,14 @@ func _init() -> void:
 	check(c.META["renown"] == 25, "cancel does not charge")
 	c.act("confirmRespec", "vaelen")
 	check(c.META["renown"] == 0 and c.lineageBuild("vaelen")["picks"].is_empty() and c.lineageBuild("vaelen")["capstone"] == null, "25 renown resets the full tree")
-	check(c.masteryXP("vaelen") == 230 and c.lineageRespecCost("vaelen") == 35 and c.lineageRespecCost("aelith") == 25, "XP stays and prices escalate per line")
+	check(c.masteryXP("vaelen") == 190 and c.lineageRespecCost("vaelen") == 35 and c.lineageRespecCost("aelith") == 25, "XP stays and prices escalate per line")
 	for key in ["vaelen:A:0:1", "vaelen:A:1:1", "vaelen:A:2:1", "vaelen:cap:0"]:
 		check(c.lineagePick(key), "deep branch after reset: " + key)
 	c.META["renown"] = 100
 	check(c.lineageRespec("vaelen") and c.META["renown"] == 65 and c.lineageRespecCost("vaelen") == 45, "second reset costs 35")
 	check(not c.lineageRespec("vaelen"), "no charge for an empty reset")
 	for id in c.ADMIRALS.keys():
-		c.META["mastery"][id] = 230
+		c.META["mastery"][id] = 190
 		check(c.masteryLevel(id) == 8, "every admiral reaches the tree: " + str(id))
 		check(c.lineageNodes(id).size() > 0, "every admiral has a tree: " + str(id))
 	var fac_first = {"voidsworn": "vex", "hegemony": "kassar", "corsair": "grax", "chorus": "matriarch", "ithar": "aelith", "deathless": "nekhet"}
@@ -63,7 +63,7 @@ func _init() -> void:
 		var id = fac_first[fac]
 		if not (c.META.get("lineage") is Dictionary): c.META["lineage"] = {}
 		c.META["lineage"].erase(id)
-		c.META["mastery"][id] = 230
+		c.META["mastery"][id] = 190
 		check(c.lineageCanPick(id + ":A:0:0"), fac + " offers a branch pick")
 		c.act("lineage", id); c.act("offerLineage", id + ":A:0:0"); c.act("closeModal")
 		c.act("confirmLineage", id + ":A:0:0")
@@ -75,18 +75,18 @@ func _init() -> void:
 	for id in ["nekhet", "sekhmar", "anuket", "khepra"]:
 		for n in c.lineageNodes(id):
 			check(not ("shield" in str(n["d"]).to_lower()), "Eclipse tree does not touch shields: " + str(n["key"]))
-	for pair in [[0,0],[6,1],[16,2],[30,3],[50,4],[74,4],[75,5],[109,5],[110,6],[159,6],[160,7],[229,7],[230,8]]:
+	for pair in [[0,0],[5,1],[14,2],[26,3],[40,4],[54,4],[55,5],[89,5],[90,6],[134,6],[135,7],[189,7],[190,8],[269,8],[270,9],[369,9],[370,10],[499,10],[500,11]]:
 		c.META["mastery"]["vaelen"] = pair[0]
 		check(c.masteryLevel("vaelen") == pair[1], "XP threshold " + str(pair[0]))
 	var old = c.defaultMeta(); old.erase("lineage")
 	c.META = c.migrateMeta(old)
 	check(c.lineageBuild("vaelen")["picks"].is_empty(), "old profiles migrate")
-	var old_vex = c.defaultMeta(); old_vex.erase("lineage"); old_vex["mastery"]["vex"] = 50
+	var old_vex = c.defaultMeta(); old_vex.erase("lineage"); old_vex["mastery"]["vex"] = 40
 	c.META = c.migrateMeta(old_vex)
-	check(c.masteryXP("vex") == 50, "old XP carries over")
+	check(c.masteryXP("vex") == 40, "old XP carries over")
 	check(c.masteryLevel("vex") == 4, "an old profile keeps its level when a tree arrives")
 	check(c.lineageBuild("vex")["picks"].is_empty(), "an old profile gets no picks it did not earn")
-	c.META["mastery"]["vex"] = 75
+	c.META["mastery"]["vex"] = 55
 	check(c.lineageCanPick("vex:A:0:0"), "the old line earns its first pick at the next level")
 	print("PASS: every faction's XP, tiers, locks, capstones, saves and per-line resets." if failures == 0 else "FAIL: %d checks" % failures)
 	quit(0 if failures == 0 else 1)

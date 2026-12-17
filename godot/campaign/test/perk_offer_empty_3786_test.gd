@@ -33,7 +33,9 @@ func _campaign():
 func _after_battle() -> void:
 	var c = _campaign()
 	if c == null: failures += 1; return
-	for s in c.RUN["fleet"]: s["cap"]["xp"] = float(c.RANK_XP[1]) - 1.0
+	for s in c.RUN["fleet"]:
+		s["cap"]["rank"] = 1.0
+		s["cap"]["xp"] = float(c.RANK_XP[2]) - 1.0
 	c.PERKS = {}
 	c.mapScreen()
 	c.act("enterNode", c.availableNodes()[0])
@@ -50,8 +52,8 @@ func _after_battle() -> void:
 			stuck = kind; break
 		acts.sort_custom(func(a, b): return NEXT.find(a[0]) < NEXT.find(b[0]))
 		c.act(acts[0][0], acts[0][1])
-	var ranked: bool = c.RUN["fleet"].any(func(s): return float(s["cap"]["rank"]) >= 1.0)
-	_check(ranked, "a captain did reach rank 1 in the win (the fixture promotes)")
+	var ranked: bool = c.RUN["fleet"].any(func(s): return float(s["cap"]["rank"]) >= 2.0)
+	_check(ranked, "a captain did reach rank 2 in the win (the fixture promotes)")
 	_check(stuck == "", "no after-battle card is left without an action (stuck on '%s', cards %s)" % [stuck, str(seen)])
 	_check(c.modal_d == null and c.page.get("kind") == "map", "the run is back on the map (page %s)" % str(c.page.get("kind")))
 	_check(c.RUN["fleet"].all(func(s): return float(c.z0(s["cap"].get("pending"))) <= 0.0), "no promotion stays pending")
@@ -65,6 +67,6 @@ func _promote_modal() -> void:
 	c.PERKS = {}
 	var moved_on := [false]
 	c.promoteModal(str(s["uid"]), func(): moved_on[0] = true)
-	var opened: bool = c.modal_d != null and c.modal_d["kind"] == "promote"
+	var opened: bool = c.modal_d != null and c.modal_d["kind"] in ["promote", "promotions"]
 	_check(not opened and moved_on[0], "the Promote card does not open empty; the caller's next step runs (opened %s)" % str(opened))
 	_check(float(s["cap"]["pending"]) == 0.0 and float(s["cap"]["rank"]) == 1.0, "the captain keeps rank 1 with nothing pending")

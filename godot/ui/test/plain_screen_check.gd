@@ -301,7 +301,7 @@ func _screens() -> void:
 	await settle()
 	inspect(ui.debrief, tag)
 	await shot("08_run_debrief")
-	check(ui.debrief.exits.all(func(b): return b.disabled), tag + " debrief exits start gated")
+	check(ui.debrief.exits.all(func(b): return not b.disabled), tag + " debrief exits are ready immediately")
 	await click(ui.debrief, "The record")
 	var ledger := Focus.top_panel()
 	check(ledger != null and words(ledger).contains("fleet"), tag + " full run ending is in The record")

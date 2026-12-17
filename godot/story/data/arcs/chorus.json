@@ -21,10 +21,10 @@
           {
             "k": "ate",
             "l": "Consume the dead pod",
-            "s": "Acid vats drink the dead pod. Hunger grows louder.",
-            "out": "Acid vats drink the frozen meat. Our carapaces thicken.",
+            "s": "Acid vats drink the dead pod and coat our hulls in thick temporary carapace.",
+            "out": "Acid vats drink the frozen meat. Our carapaces thicken for the opening fight.",
             "r": {
-              "healAll": 0.3
+              "overfeed": 0.2
             },
             "flag": "ch_ate"
           },
@@ -64,10 +64,11 @@
           {
             "k": "dove",
             "l": "Rush in and feed",
-            "s": "We gorge on the live buds. Our wake burns bright.",
-            "out": "We drop through the blasts. Acid vats dissolve steel and buds alike.",
+            "s": "We gorge on the live buds for biomass and thick temporary carapace. Our wake burns bright.",
+            "out": "We drop through the blasts. Acid vats dissolve steel and buds alike into fresh biomass and thick shell.",
             "r": {
-              "healAll": 0.3,
+              "overfeed": 0.25,
+              "cred": 35,
               "nemClock": 1
             },
             "flag": "ch_dove",
@@ -105,11 +106,12 @@
           {
             "k": "hunger",
             "l": "Give full control to Hunger",
-            "s": "Gorging scars our shells, then knits them thick. Memory goes silent for this run.",
+            "s": "Gorging scars our shells, then coats them in heavy temporary carapace and extra biomass. Memory goes silent for this run.",
             "out": "We swallow mines, plasma, and buds. Our makers' voices fade under hunger.",
             "r": {
               "dmgAll": 0.1,
-              "healAll": 0.4
+              "overfeed": 0.35,
+              "cred": 40
             },
             "flag": "ch_hunger",
             "if": "flag:ch_ate",

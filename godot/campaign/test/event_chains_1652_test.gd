@@ -168,7 +168,8 @@ func _test_chain_1_tender_and_save_reload() -> void:
 	var clk0 := cs.nemClockGet()
 	var r0: int = cs.RUN["relics"].size()
 	cs.ACT_eventChoice("1")
-	_check(cs.RUN["relics"].size() == r0 + 1 and cs.nemClockGet() >= clk0 + 1.0 and cs.RUN["eventQueue"].is_empty(),
+	var clk_step := float(cs.or_(cs.nemBeh().get("clock"), 1))
+	_check(cs.RUN["relics"].size() == r0 + 1 and is_equal_approx(cs.nemClockGet(), clk0 + clk_step) and cs.RUN["eventQueue"].is_empty(),
 		"Chain 1A strip grants relic, advances hunter clock, and ends chain")
 
 

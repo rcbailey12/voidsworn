@@ -9,7 +9,7 @@ const JSM = preload("res://rules/battle_api.gd").JSM
 
 var C = Campaign.new()
 var fails := 0
-const KINDS = ["mod", "track", "relic", "cp", "reroll"]
+const KINDS = ["mod", "relic", "cp", "reroll"]
 
 func _initialize() -> void: _run.call_deferred()
 
@@ -32,8 +32,6 @@ func _buy_all() -> Dictionary:
 	var R = C.RUN; var st = C.yard_node["stock"]; var got = {}
 	var m = st["mods"][0]; var mc = C.jsround(float(C.MODULES[m]["cost"]) * C.priceMult()); var inv = R["inventory"].size()
 	C.ACT_buyMod("0"); got["mod"] = {"cost": mc, "ok": R["inventory"].size() == inv + 1 and C._has_num(st["sold"], 0)}
-	var cls = C.HULLS[R["fleet"][0]["tpl"]]["cls"]; var lv = C.classTrack(cls); var tc = C.classTrackCost(cls)
-	C.ACT_buyTrack(cls); got["track"] = {"cost": tc, "ok": C.classTrack(cls) == lv + 1}
 	var relic = null
 	for o in C.lateShopOffers():
 		if o["kind"] == "relic" and not C.jt(o["done"]) and relic == null: relic = o

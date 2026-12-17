@@ -302,7 +302,7 @@ func _build_head(page: VBoxContainer) -> void:
 	details_btn.add_theme_color_override("font_color", SYTheme.TEXT2)   # cool quiet ink on the gunmetal plate (Neon r7)
 	var biomass: bool = C.hullKey() == "bio"
 	if biomass:
-		Kit.append_text(_details_box, "The Chorus pay everything in biomass: regrowth, new bio-ships, Marks, grafts, upgrade tracks, protocol rerolls, and the late market.", "Shipyard list", "detail", k)
+		Kit.append_text(_details_box, "The Chorus pay everything in biomass: regrowth, new bio-ships, Marks, grafts, protocol rerolls, and the late market.", "Shipyard list", "detail", k)
 	var pm: float = C.priceMult()
 	var rate: String = C.numstr(snappedf(pm, 0.0001))
 	var unit: String = "biomass" if biomass else ("credit" if pm == 1.0 else "credits")
@@ -310,7 +310,7 @@ func _build_head(page: VBoxContainer) -> void:
 	var hull_word: String = "bio-ships" if is_ch else "hulls"
 	var service := "Regrowth costs" if is_ch else "Repairs cost"
 	var plating := "carapace" if is_ch else "hull"
-	Kit.append_text(_details_box, "%s %s %s per 2 %s, rounded up. A Mark upgrade adds 20%% %s and shields and 15%% damage. New %s come with a fresh %s." % [service, rate, unit, plating, plating, hull_word, rank], "Shipyard list", "detail", k)
+	Kit.append_text(_details_box, "%s %s %s per 2 %s, rounded up. A Mark upgrade adds 25%% %s and shields and 20%% damage. New %s come with a fresh %s." % [service, rate, unit, plating, plating, hull_word, rank], "Shipyard list", "detail", k)
 	bar.add_child(title_plate)
 
 	var left_sp := Control.new()
@@ -1268,7 +1268,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	b = _campaign_button(mark_label, "upgradeMk", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if mark["old"] < 3:
-		b.tooltip_text = "Upgrade %s to Mark %s (+20%% %s and shields, +15%% weapon damage) for %s" % ["bio-ship carapace" if is_ch else "ship hull", C.roman(mark["new"]), plating.to_lower(), mark_price]
+		b.tooltip_text = "Upgrade %s to Mark %s (+25%% %s and shields, +20%% weapon damage) for %s" % ["bio-ship carapace" if is_ch else "ship hull", C.roman(mark["new"]), plating.to_lower(), mark_price]
 	item = _with_reason(action_col, b, str(mark["disabled_reason"]))
 	_wire_preview(b, "upgradeMk", uid, -1, plating + " to Mk " + C.roman(mark["new"]), item)
 
@@ -1381,7 +1381,7 @@ func _build_market() -> void:
 		var reason := "Not enough credits." if float(C.RUN["credits"]) < float(C.coreCost(cores[i])) else "Not enough command points."
 		_with_reason(_broker_box, b, reason if b.disabled else "")
 
-	# Refit Market tab contents: Late market, Refits for sale, Class refits
+	# Refit Market tab contents: Late market, Refits for sale
 	if stock.get("late") is Dictionary:
 		_market.add_child(_section("Late market"))
 		for o: Dictionary in C.lateShopOffers():
@@ -1416,15 +1416,6 @@ func _build_market() -> void:
 				var fit_btn := _campaign_button(fit_verb + str(fit_ship["name"]), "buyFitMod", "%d:%s" % [i, str(fit_ship["uid"])], mod)
 				fit_btn.tooltip_text = "%s%s for %s in one click." % [fit_verb, str(fit_ship["name"]), _price(quote)]
 				_with_reason(_market, fit_btn, str(quote["disabled_reason"]), false)
-	_market.add_child(_section("Class grafts" if is_ch else "Class refits"))
-	_market.add_child(_word("A class graft upgrades every bio-ship of that class you own now or later. +6% carapace and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", SYTheme.TEXT2))
-	for cls in C.fleetClasses():
-		var lv := int(C.classTrack(cls))
-		var mx := int(C.CLASS_TRACK_MAX)
-		var price: float = C.classTrackCost(cls)
-		var desc: String = C.clsName(cls) + " " + "●".repeat(lv) + "○".repeat(mx - lv)
-		var b := _campaign_button(desc + (" (full)" if lv >= mx else " for " + C.numstr(price) + C.shopWord(price)), "buyTrack", cls)
-		_with_reason(_market, b, ("Maximum refit level." if lv >= mx else "Not enough funds.") if b.disabled else "")
 
 
 func _offer_loadout(ship: Dictionary) -> void:

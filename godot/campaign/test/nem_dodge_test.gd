@@ -173,7 +173,7 @@ func _play_rest_meetings() -> int:
 				var choice = D.cur_event["o"][j]
 				if not D.eventOptOk(choice) or (choice.get("r") is Dictionary and D.jt(choice["r"].get("fight"))): continue
 				D.act("eventChoice", str(j)); break
-		else: D.act("repairStop", "service")
+		else: D.act("repairStop", str(D.modal_d["data"]["options"][0]["id"]))
 		if not D.jt(D.findNode(stop_id).get("done")) or D.RUN.get("curNode") != null:
 			bad += 1; printerr("FAIL: using the %s did not finish the stop" % kind)
 	# the flagship fight uses the objective and board its stop showed
@@ -195,7 +195,7 @@ func _at_service(c, kind: String) -> bool:
 	if kind == "shipyard": return c.page.get("kind") == "shipyard" and c.modal_d == null
 	if c.modal_d == null: return false
 	if kind == "event": return c.modal_d["kind"] == "event"
-	return c.modal_d["kind"] == "repair_stop" and c.modal_d["data"]["kind"] == kind
+	return c.modal_d["kind"] == "repair_stop" and c.modal_d["data"]["kind"] == ("drydock" if kind == "field" else kind)
 
 # A meeting at a rest stop replays the same fight after a reload (Artoo, PR 1197): the stop carries a battle seed like a fight
 # stop. For a map made now and for an old map whose column 4 rest stop has no seed: opening the saved map twice gives the

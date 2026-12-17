@@ -661,8 +661,8 @@ func _load_state(state_path: String) -> String:
 	C.teaching_tips = bool(cs["teaching_tips"])
 	C.rng.rng_s = int(cs["rng_s"])
 
-	# Rebind promote_after callable when restoring inside a promote modal
-	if C.modal_d is Dictionary and C.modal_d.get("kind") == "promote":
+	# Rebind promote_after callable when restoring inside a promote/promotions modal outside post-battle promo
+	if C.modal_d is Dictionary and C.modal_d.get("kind") in ["promote", "promotions"] and not (C.RUN is Dictionary and C.RUN.get("reward") is Dictionary and C.RUN["reward"].get("stage") == "promo"):
 		match C.page.get("kind"):
 			"shipyard":
 				C.promote_after = C.shipyardScreen.bind(C.yard_node)
@@ -2014,10 +2014,11 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 		"victory":
 			if bool(d.get("finale", false)):
 				title = "VICTORY - SECTOR III FLAGSHIP DESTROYED!"
-				body.append("Choose one persistent victory reward to keep for future runs:")
-				for id in C.VICTORY_REWARDS.keys():
-					var row: Dictionary = C.VICTORY_REWARDS[id]
-					opts.append(_camp_opt("rewardNext", str(id), "%s | %s" % [str(row["n"]), str(row["d"])]))
+				var vb: Dictionary = d.get("bonus", C.VICTORY_BONUS)
+				body.append("Victory payoff: +%s Renown, +%s Admiral Mastery XP, +%s XP to each same-faction admiral." % [
+					C.numstr(vb.get("ren", 40)), C.numstr(vb.get("flown", 12)), C.numstr(vb.get("bench", 6))
+				])
+				opts.append(_camp_opt("rewardNext", "", "Continue to run debrief"))
 			else:
 				title = "Battle Victory & Salvage"
 				var sm: Dictionary = d.get("summary", {})
@@ -2108,7 +2109,6 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			for a in acts:
 				if str(a[0]) == "boonReroll" and int(a[2]) == 1:
 					opts.append(_camp_opt("boonReroll", str(a[1]), "Reroll offer (costs %d %s, once)" % [int(round(float(d.get("rerollCost", 0)))), C.hullWord()]))
-			opts.append(_camp_opt("boonDecline", "", "Decline offer and take +%d %s" % [int(round(float(d.get("declineCred", 0)))), C.hullWord()]))
 
 		"mod":
 			title = "Recovered Refits"
@@ -2200,20 +2200,30 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			opts.append(_camp_opt("eventBack", "", "Back to event choices"))
 
 		"repair_stop":
-			var drydock := str(d.get("kind", "")) == "drydock"
-			title = "Repair Dock" if drydock else "Field Repairs"
+			title = "Regrowth Pool" if C._is_chorus() else "Repair Dock"
 			var ropts: Array = d.get("options", [])
-			if ropts.size() >= 2:
-				var o0: Dictionary = ropts[0]
-				var o1: Dictionary = ropts[1]
-				opts.append(_camp_opt("repairStop", "service",
-					"Take full service | +%d hull across fleet (%s of %s hull)" % [
-						int(round(float(o0["hp"]))), str(o0["rate"]), "missing" if drydock else "max"
-					]))
-				opts.append(_camp_opt("repairStop", "stipend",
-					"Partial repair + stipend | +%d hull (%s) and +%d %s" % [
-						int(round(float(o1["hp"]))), str(o1["rate"]), int(round(float(o1["credits"]))), C.hullWord()
-					]))
+			for opt in ropts:
+				var oid := str(opt.get("id", "service"))
+				if oid == "service":
+					opts.append(_camp_opt("repairStop", "service",
+						"Take full service | +%d %s across fleet (%s of missing)" % [
+							int(round(float(opt["hp"]))), "carapace" if C._is_chorus() else "hull", str(opt["rate"])
+						]))
+				elif oid == "drill":
+					opts.append(_camp_opt("repairStop", "drill",
+						"Run combat drills | Fleet at full hull, +%d XP to every captain" % int(round(float(opt["xp"])))))
+				elif oid == "overfeed":
+					opts.append(_camp_opt("repairStop", "overfeed",
+						"Emergency overplating | +%s temporary %s for next battle" % [str(opt["rate"]), "carapace" if C._is_chorus() else "hull"]))
+				else:
+					if float(opt.get("hp", 0.0)) > 0.0:
+						opts.append(_camp_opt("repairStop", "stipend",
+							"Partial repair + stipend | +%d %s (%s) and +%d %s" % [
+								int(round(float(opt["hp"]))), "carapace" if C._is_chorus() else "hull", str(opt["rate"]), int(round(float(opt["credits"]))), C.hullWord()
+							]))
+					else:
+						opts.append(_camp_opt("repairStop", "stipend",
+							"Draw reserve stipend | +%d %s" % [int(round(float(opt["credits"]))), C.hullWord()]))
 
 		"eatCore":
 			title = "The Bio-Fleet Hungers (Chorus Sector 3 Choice)"
@@ -2377,7 +2387,7 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 				var up: Dictionary = PreviewOp.plan(C, "upgradeMk", suid, -1)
 				if str(up["reason"]).is_empty():
 					var next_mk: String = str(C.roman(int(sh["mk"]) + 1))
-					opts.append(_camp_opt("upgradeMk", suid, "Upgrade %s to Mk %s (+20%% hull/shields, +15%% dmg) | %d %s" % [
+					opts.append(_camp_opt("upgradeMk", suid, "Upgrade %s to Mk %s (+25%% hull/shields, +20%% dmg) | %d %s" % [
 						str(sh["name"]), next_mk, int(round(float(up["price"]))), C.hullWord()
 					]))
 				elif int(sh["mk"]) < 3:
@@ -2428,15 +2438,6 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 					if C.canFitModule(sh, mid):
 						opts.append(_camp_opt("equip", "%d:%s" % [i, str(sh["uid"])],
 							"Fit from hold: %s -> %s | %s" % [C.modName(mid), str(sh["name"]), str(C.MODULES[mid]["d"])]))
-
-			# Class refit tracks
-			for cls in C.fleetClasses():
-				var lv := int(C.classTrack(cls))
-				var tc := int(round(C.classTrackCost(cls)))
-				if lv < int(C.CLASS_TRACK_MAX) and C.shopCan(tc):
-					opts.append(_camp_opt("buyTrack", str(cls), "Class refit: %s Lv %d->%d (+6%% hull & +6%% dmg for all %ss) | %d %s" % [
-						C.clsName(cls), lv, lv + 1, C.clsName(cls).to_lower(), tc, C.hullWord()
-					]))
 
 			# Sector 3 late market
 			for lo in C.lateShopOffers():
@@ -3149,6 +3150,7 @@ func _event_outcome_summary(o: Dictionary) -> String:
 	if C.jt(r.get("payRelic")): chips.append("Give up salvage")
 	if C.jt(r.get("ambush")): chips.append("Next battle: ambush")
 	if C.jt(r.get("power")): chips.append("Flagship +25% dmg next battle")
+	if C.jt(r.get("overfeed")): chips.append("+%s temp %s next battle" % [C.pct(r["overfeed"]), "carapace" if C._is_chorus() else "hull"])
 	if C.jt(r.get("dmgPctUp")): chips.append("Fleet +10% dmg next battle")
 	if C.jt(r.get("dmgPctDown")): chips.append("Fleet -10% dmg next battle")
 	if C.jt(r.get("core")): chips.append("Free Core Protocol")

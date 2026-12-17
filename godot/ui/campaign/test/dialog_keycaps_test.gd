@@ -48,7 +48,7 @@ func _boon_footer_layout(ui: CampaignUI) -> void:
 	for node in ui.modal_box.find_children("*", "Button", true, false):
 		var button := node as Button
 		var act := str(button.get_meta("press_act", ""))
-		if act not in ["boonReroll", "boonDecline"]: continue
+		if act != "boonReroll": continue
 		var hints := _labels(button)
 		_ok(hints.size() == 1, "B1 %s has one shortcut hint" % act)
 		if hints.size() != 1: continue
@@ -188,8 +188,8 @@ func _run() -> void:
 	f0["cap"]["perks"] = ["laststand"]
 	f1["cap"]["perks"] = []
 	var mixed_n: int = c.RUN["fleet"].size()
-	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}, {"id": "i_plate", "r": 0}], "rerollCost": 40, "declineCred": 30},
-		[["takeBoon", "0", 1], ["takeBoon", "1", 1], ["boonReroll", "", 1], ["boonDecline", "", 1]])
+	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}, {"id": "i_plate", "r": 0}], "rerollCost": 40},
+		[["takeBoon", "0", 1], ["takeBoon", "1", 1], ["boonReroll", "", 1]])
 	await _frames()
 	var mixed_cards: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
 	var l_iron_txt := ""
@@ -204,8 +204,8 @@ func _run() -> void:
 		"uncapped fleet-wide protocol still shows FLEET-WIDE (%d) (%s)" % [mixed_n, i_plate_txt])
 	for sh in c.RUN["fleet"]:
 		sh["cap"]["perks"] = ["laststand"]
-	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}], "rerollCost": 40, "declineCred": 30},
-		[["takeBoon", "0", 1], ["boonReroll", "", 1], ["boonDecline", "", 1]])
+	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}], "rerollCost": 40},
+		[["takeBoon", "0", 1], ["boonReroll", "", 1]])
 	await _frames()
 	var full_cards: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
 	var full_txt := " ".join(PackedStringArray(full_cards[0].find_children("*", "Label", true, false).map(func(l): return l.text))) if not full_cards.is_empty() else ""

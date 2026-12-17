@@ -2,6 +2,7 @@ extends RefCounted
 ## CaptainData is plain save data. Perks, offer and pending are the existing progression state.
 
 const Portraits = preload("res://portraits/portraits.gd")
+const RETIRED_PERKS := ["gunnery", "killer", "ironhull", "helm", "deflector", "stubborn"]
 const CALLSIGNS := {
 	"voidsworn": ["Cinder", "Vigil", "Vesper", "Flint", "Lantern", "Kiln", "Tinder", "Kindle"],
 	"corsair": ["Scrap", "Maw", "Knuckle", "Rust", "Crowbar", "Sparks", "Rivet", "Jackal"],
@@ -20,7 +21,7 @@ static func identity_hash(value: String) -> int:
 
 
 static func perk_pool(known: Array, owned: Array, ship: Dictionary, can_brace: bool, cooldown: float, launches_wings: bool) -> Array:
-	var available := known.filter(func(perk): return not owned.has(perk))
+	var available := known.filter(func(perk): return not owned.has(perk) and not RETIRED_PERKS.has(perk))
 	if ship.shMax <= 0: available.erase("deflector")
 	if not can_brace: available.erase("stubborn")
 	if cooldown <= 1: available.erase("rapid")

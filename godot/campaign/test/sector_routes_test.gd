@@ -3,7 +3,7 @@ extends SceneTree
 const CampaignScript = preload("res://campaign/campaign.gd")
 const System = preload("res://ui/campaign/map3d_system.gd")
 const SECTORS := 3000
-const REST_TYPES := ["shipyard", "drydock", "field"]
+const REST_TYPES := ["shipyard", "drydock"]
 
 func _init() -> void:
 	var campaign = CampaignScript.new()

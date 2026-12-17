@@ -515,7 +515,8 @@ func newCaptain(vet, fac, ship: Dictionary) -> Dictionary:
 		var ab = hull.get("ab")
 		var cooldown: float = ABILITIES.get(ab, {}).get("cd", 0) - z0(d["fx"].get("cdMod"))
 		if ab != "launch" and rfx("coolant") > 0: cooldown -= 1
-		var pool := CaptainData.perk_pool(_sorted_keys(PERKS), c.perks, d, not jt(TB.FAC_GATES.get(fac, {}).get("noBrace")),
+		var active_perks := _sorted_keys(PERKS).filter(func(k): return not jt(PERKS[k].get("retired")))
+		var pool := CaptainData.perk_pool(active_perks, c.perks, d, not jt(TB.FAC_GATES.get(fac, {}).get("noBrace")),
 			cooldown, ab == "launch" and d.hangar > 0)
 		if not pool.is_empty(): c.perks.append(pick(pool))
 	CaptainData.update_trait(c, PERKS)
@@ -664,7 +665,6 @@ func _runFx_raw() -> Dictionary:
 			var x = RELICS[r].get("run") if RELICS.has(r) else null
 			if jt(x):
 				for k in x.keys(): o[k] = z0(o.get(k)) + x[k]
-	if RUN != null and jt(META["unlocked"].get("salvagers")): o["credPct"] = z0(o.get("credPct")) + 0.2
 	return o
 func mkWeapon(id, arc, fx) -> Dictionary:
 	var b: Dictionary = WPN[id]
@@ -694,22 +694,20 @@ func derive(ship: Dictionary) -> Dictionary:
 	lst += asp
 	var fx = sumFx(lst)
 	var mk = ship["mk"] if jt(ship.get("mk")) else 1
-	var mm = 1.0 + 0.2 * (float(mk) - 1.0); var tr = classTrack(t.get("cls"))
+	# Issue 4049 Package 2A: class refit tracks merged into Mk (+25% hull/shields/regen and +20% damage per Mark).
+	var mm = 1.0 + 0.25 * (float(mk) - 1.0)
 	var eat = float(TB.CORE_EAT_HULL) if (RUN != null and jt(RUN.get("eatenCore")) and factionOfTpl(ship["tpl"]) == "chorus") else 0.0   # R78 Q15: mirrors core.js derive
-	var maxHp = JSM.jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct"))) + 0.06 * tr + eat))
+	var maxHp = JSM.jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct"))) + eat))
 	var ws = []
 	for e in t["w"]: ws.append(mkWeapon(e[0], e[1], fx))
 	return {
 		"maxHp": maxHp, "shMax": JSM.jsround(float(t["sh"]) * mm * (1.0 + float(z0(fx.get("shPct")))) * float(TB.SHIELD_POOL_MULT) * _poolFac(t.get("fac"))), "regen": JSM.jsround(float(t["rg"]) * mm * (1.0 + float(z0(fx.get("regenPct")))) * float(TB.SHIELD_REGEN_MULT)),
 		"armor": min(0.6, float(t["ar"]) + float(z0(fx.get("armor")))), "speed": lockerSpeed(float(t["sp"]) + float(z0(fx.get("speed"))), fx), "turns": float(t["tn"]) + float(z0(fx.get("turns"))), "ev": float(t["ev"]) + float(z0(fx.get("ev"))),
-		"aim": z0(fx.get("aim")), "crit": z0(fx.get("crit")), "dmg": 1.0 + 0.15 * (float(mk) - 1.0) + float(z0(fx.get("dmgPct"))) + 0.06 * tr, "fx": fx,
+		"aim": z0(fx.get("aim")), "crit": z0(fx.get("crit")), "dmg": 1.0 + 0.2 * (float(mk) - 1.0) + float(z0(fx.get("dmgPct"))), "fx": fx,
 		"hangar": (float(t["hangar"]) + float(z0(fx.get("hangar"))) + float(z0(fx.get("hive")))) if jt(t.get("hangar")) else z0(fx.get("hive")),
 		"hullRegen": float(z0(fx.get("hullRegen"))) + JSM.jsround(float(z0(fx.get("hullRegenPct"))) * maxHp) + JSM.jsround(float(z0(t.get("regen"))) * mm),
 		"weapons": nameWeapons(t.get("fac"), ws),
 	}
-func classTrack(cls) -> float: # core.js: shared refit level per class (RUN.classTrack)
-	var v = g(g(RUN, "classTrack"), cls) if cls != null else null
-	return float(v) if jt(v) else 0.0
 func heatOn(k) -> bool: return RUN != null and RUN.get("heat") != null and RUN["heat"].has(k)
 func sectorCond() -> Variant:
 	var k = g(g(RUN, "map"), "cond")
@@ -1925,6 +1923,12 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	setupFactionRules()
 	if jt(cfg.get("nemesis")): applyNemesis(cfg["nemesis"])
 	if jt(cfg.get("verb")): applyVerb(cfg["verb"])
+	if jt(cfg.get("storyMods")) and float(z0(cfg["storyMods"].get("overfeed"))) > 0.0:
+		var ov_rate := float(cfg["storyMods"]["overfeed"])
+		for u in B["units"]:
+			if u["side"] == "player" and not jt(u.get("isSq")):
+				var add_ov := JSM.jsround(float(u["maxHp"]) * ov_rate)
+				if add_ov > 0: u["overfeedHp"] = z0(u.get("overfeedHp")) + add_ov
 	if jt(B.get("adapt")) or jt(B.get("adaptWings")):
 		emit({"t": "adaptation", "source": "carrier_report"})
 		var ad = B.get("adapt"); var aw = B.get("adaptWings")
@@ -1952,6 +1956,15 @@ func storyModifierLines(u = null) -> Array:
 	if jt(m.get("power")) and (u == null or jt(u.get("pflag"))): out.append("Flagship weapon damage +25% this battle.")
 	if jt(m.get("dmgPct")): out.append("Fleet damage " + ("+" if m["dmgPct"] > 0 else "") + ns(JSM.jsround(float(m["dmgPct"]) * 100.0)) + "% this battle.")
 	if jt(m.get("syncDown")): out.append("Synchronized fire off in round 1. Returns in round 2." if B["round"] == 1 else "Synchronized fire restored from round 2.")
+	if float(z0(m.get("overfeed"))) > 0.0:
+		var is_ch_ov: bool = (u != null and String(u.get("fac", "")) == "chorus") or (RUN is Dictionary and String(RUN.get("fac", "")) == "chorus")
+		if u != null and u["side"] == "player" and not jt(u.get("isSq")):
+			var rem := int(z0(u.get("overfeedHp")))
+			if rem > 0:
+				out.append(("Carapace overfeed: +" + ns(rem) + " temporary carapace remaining.") if is_ch_ov else ("Hull overplating: +" + ns(rem) + " temporary hull remaining."))
+		else:
+			var pct_s := ns(JSM.jsround(float(m["overfeed"]) * 100.0))
+			out.append(("Carapace overfeed: +" + pct_s + "% temporary carapace this battle.") if is_ch_ov else ("Hull overplating: +" + pct_s + "% temporary hull this battle."))
 	return out
 func _has_flak(u) -> bool:
 	for w in u["weapons"]:
@@ -4130,7 +4143,10 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 			if capM3("tenThousand"): t["m3Repay"] = z0(t.get("m3Repay")) + (hull - max(0.0, float(cap) - have)) * 0.5   # issue 1650 Reclaimed Impact
 			hull = max(0.0, float(cap) - have); treeFx(t, "tenThousand", "the wall counts ten thousand")
 		t["treeRoundDmg"] = have + hull   # Seveth capstone 1
-	var grown_before := float(z0(t.get("tempHp")))
+	var grown_before := float(z0(t.get("tempHp"))) + float(z0(t.get("overfeedHp")))
+	if hull > 0 and z0(t.get("overfeedHp")) > 0:
+		var ab_ov = min(z0(t.get("overfeedHp")), hull); t["overfeedHp"] = z0(t.get("overfeedHp")) - ab_ov; hull -= ab_ov
+		flt(t, "-" + ns(ab_ov) + (" overfeed" if String(t.get("fac", "")) == "chorus" else " overplate"), "#8ff0a0", -30)
 	if hull > 0 and z0(t.get("tempHp")) > 0:
 		var ab = min(z0(t.get("tempHp")), hull); t["tempHp"] = z0(t.get("tempHp")) - ab; hull -= ab; flt(t, "−" + ns(ab) + " grown hull", "#8ff0a0", -30)   # H10
 	var origin := _combat_source(att, w) if combat_origin.is_empty() else combat_origin
@@ -4155,7 +4171,7 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	if t["hp"] <= 0 and jt(t.get("treePrivate")) and t["side"] == "player" and not jt(t.get("m3Held")) and capM3("privateWing"): t["hp"] = 1; t["m3Held"] = 1; m3Fx(t, "privateWing", "the private wing holds together"); flt(t, "Held together", "#f0b35a", -24)   # issue 1650 Welded Together Again
 	var combat_hit := {}
 	if B != null and not jt(t.get("dead")):
-		var hull_applied := maxf(0.0, hull_before - maxf(0.0, float(t["hp"]))) + grown_before - float(z0(t.get("tempHp")))
+		var hull_applied := maxf(0.0, hull_before - maxf(0.0, float(t["hp"]))) + grown_before - float(z0(t.get("tempHp"))) - float(z0(t.get("overfeedHp")))
 		combat_hit = CombatRecords.hit(B, origin, t, shield_applied, hull_applied)
 	if (hull > 0 or absorbed > 0) and att != null and att.get("side") == "player" and t["side"] == "enemy" and not jt(t.get("isSq")) and B != null:   # issue 1653 marks: any landed hit, shields or hull
 		if rfx("flankmark") > 0 and rear and t.get("flankMark") != B["round"]: t["flankMark"] = B["round"]; flt(t, "Marked", "#f0b35a", -24)

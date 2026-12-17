@@ -65,13 +65,24 @@ func fleet_health() -> Dictionary:
 
 
 func repair_stop(options: Array) -> String:
+	var by_id := {}
+	for o in options:
+		by_id[str(o.get("id", ""))] = o
 	if persona != null:
 		if persona.id == "gambler": return "stipend"
-		if persona.id in ["turtle", "casual"] and fleet_health().missing > 0: return "service"
+		if persona.id in ["turtle", "casual"]:
+			if by_id.has("service"): return "service"
+			if by_id.has("overfeed"): return "overfeed"
 	var flag = campaign.flagshipOf()
 	var flag_hp: float = maxf(0.0, flag.hp) / campaign.derive(flag).maxHp if flag != null else 1.0
-	var extra_value: float = (options[0].hp - options[1].hp) / 2.0 * campaign.priceMult()
-	return "service" if extra_value > options[1].credits or fleet_health().fraction < 0.5 or flag_hp < 0.5 else "stipend"
+	if by_id.has("service"):
+		var extra_value: float = (float(by_id["service"].hp) - float(by_id["stipend"].hp)) / 2.0 * campaign.priceMult()
+		return "service" if extra_value > float(by_id["stipend"].credits) or fleet_health().fraction < 0.5 or flag_hp < 0.5 else "stipend"
+	if by_id.has("overfeed") and persona != null and persona.id in ["brawler", "shark", "tactician"]:
+		return "overfeed"
+	if by_id.has("drill") and persona != null and persona.id in ["kiter", "capital", "swarm"]:
+		return "drill"
+	return "overfeed" if by_id.has("overfeed") else ("drill" if by_id.has("drill") else "stipend")
 
 
 func maybe_verb() -> void:
@@ -108,6 +119,7 @@ func _event_score(outcome, hp: float) -> float:
 	var missing := 1.0 - hp
 	var score: float = r.get("cred", 0) + r.get("xp", 0) * 2 + r.get("xpLow", 0) + r.get("xpTop", 0)
 	score += (r.get("healAll", 0) * 300 + (80 if r.get("repairOne") else 0)) * missing
+	score += float(r.get("overfeed", 0)) * 220.0
 	score += 120 if r.get("relic") else 0
 	score += 60 if r.get("mod") or r.get("modId") else 0
 	score += 150 if r.get("ship") or r.get("shipRaw") else 0
@@ -131,9 +143,6 @@ func pick_effect(ids: Array, table: Dictionary) -> String:
 
 
 func pick_boon(offer: Array) -> int:
-	var kit := campaign.fleetKit()
-	if (persona == null or persona.id != "gambler") and not offer.any(func(card): return campaign.boonUseful(card.id, kit)):
-		return -1
 	return _best(range(offer.size()), func(i):
 		var card: Dictionary = offer[i]
 		var boon: Dictionary = campaign.BOONS[card.id]
@@ -319,7 +328,7 @@ func _late_market(buy: Callable) -> void:
 
 const YARD_KINDS := {"buyHull": "buy", "repair": "repair", "repairAll": "repair",
 	"upgradeMk": "upgrade", "sellShip": "decommission", "buyMod": "refit", "equip": "refit",
-	"buyTrack": "track", "lateBuy": "market", "restoreCore": "restore", "leaveYard": "leave"}
+	"lateBuy": "market", "restoreCore": "restore", "leaveYard": "leave"}
 
 
 func _yard_options() -> Array:
@@ -419,9 +428,6 @@ func _yard_score(action: String, arg: String, stock: Dictionary, initial: Array)
 		"lateBuy":
 			if arg == "cp": return 125 if style == "swarm" else 30
 			return 150 if style == "gambler" else 48
-		"buyTrack":
-			if style == "swarm" and campaign.fleetCP() >= campaign.commandCap():
-				return 25
 	return -1
 
 

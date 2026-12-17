@@ -52,9 +52,9 @@ func _init() -> void:
 
 	# earn, run, save, respec to the other capstone, reload: only the chosen capstone's signature is ever active
 	var id = "vaelen"
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"][id] = true; c.META["mastery"][id] = 600.0; pickCap(c, id, 0)
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"][id] = true; c.META["mastery"][id] = 500.0; pickCap(c, id, 0)
 	c.newRun(id, str(c.ADMIRALS[id]["fac"]))
-	check(c.RUN != null and c.RUN["lineage"]["capstone"] == 0 and int(c.RUN["lineage"]["mastery"]) == 3, "a run at 600 XP carries Mastery III of capstone 0")
+	check(c.RUN != null and c.RUN["lineage"]["capstone"] == 0 and int(c.RUN["lineage"]["mastery"]) == 3, "a run at 500 XP carries Mastery III of capstone 0")
 	check(c.capstoneSignature(id) == c.CAPSTONE_MASTERY_FX[id + ":cap:0"], "the lineage screen names capstone 0's signature")
 	c.load_save_text(c.save_text())
 	check(c.RUN != null and int(c.RUN["lineage"]["mastery"]) == 3 and c.RUN["lineage"]["capstone"] == 0, "the run's mastery survives a save and reload")
@@ -68,9 +68,9 @@ func _init() -> void:
 	c.newRun(id, str(c.ADMIRALS[id]["fac"]))
 	check(c.RUN != null and c.RUN["lineage"]["capstone"] == 1 and int(c.RUN["lineage"]["mastery"]) == 3, "the next run carries only capstone 1 at Mastery III")
 	# below the first step, a capstone run carries mastery 0
-	c.RUN = null; c.META["mastery"][id] = 300.0
+	c.RUN = null; c.META["mastery"][id] = 260.0
 	c.newRun(id, str(c.ADMIRALS[id]["fac"]))
-	check(c.RUN != null and int(c.RUN["lineage"].get("mastery", 0)) == 0, "a capstone run under 320 XP carries no mastery")
+	check(c.RUN != null and int(c.RUN["lineage"].get("mastery", 0)) == 0, "a capstone run under 270 XP carries no mastery")
 
 	print("PASS: 48 Mastery III signatures with handlers, 24 Mastery I rows, and only the chosen capstone's mastery reaches a run." if failures == 0 else "FAIL: %d checks" % failures)
 	quit(0 if failures == 0 else 1)

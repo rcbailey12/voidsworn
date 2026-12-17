@@ -27,7 +27,6 @@ func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
 	C.META["stats"]["wins"] = 1
 	C.META["mastery"][admiral] = 10
 	for id in C.shadowAdmirals(fac, admiral): C.META["mastery"][id] = 2 + C.shadowAdmirals(fac, admiral).find(id) * 1.25
-	C.META["heirs"][fac] = C.shadowAdmirals(fac, admiral)[0]
 	C.tel_log.clear(); C.RUN = null; C.SAVED_RUN = null
 	C.META["admirals"][admiral] = true
 	C.newRun(admiral, fac)
@@ -51,7 +50,7 @@ func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
 	R["coreSync"] = {patrons[0]: 9.0}; C.META["favour"][patrons[0]] = 13.0
 	if state == "zero":
 		R["stats"] = {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}
-		R["sector"] = 1; R["t0"] = 0; R["coreSync"] = {}; C.tel_log.clear(); C.META["heirs"].erase(fac)
+		R["sector"] = 1; R["t0"] = 0; R["coreSync"] = {}; C.tel_log.clear()
 	if state in ["battle_loss", "first_battle"]:
 		if state == "first_battle":
 			C.META = C.migrateMeta(C.defaultMeta())
@@ -215,8 +214,8 @@ func close_failed_defeat_report() -> void:
 	ui._campaign_action("title")
 	ui._campaign_action("closeModal")
 	await frames()
-	check(C.page["kind"] == "end" and C.modal_d != null and C.modal_d["kind"] == "saveFailed"
-		and not ui._end_confirmed, "closing defeat report restores mandatory recovery")
+	check(C.page["kind"] == "end" and C.modal_d != null and C.modal_d["kind"] == "saveFailed",
+		"closing defeat report restores mandatory recovery")
 
 func save_failure_checks() -> void:
 	var path := "user://debrief_3697_%d.json" % OS.get_process_id()
@@ -238,7 +237,7 @@ func save_failure_checks() -> void:
 		for action in ["title", "newRunScreen", "nextFac", "progTab"]:
 			ui._campaign_action(action)
 		ui._campaign_action("retrySave")
-		check(not ui._end_confirmed and C.page["kind"] == "end" and C.save_failure_open()
+		check(C.page["kind"] == "end" and C.save_failure_open()
 			and C.save_text() == result, state + " blocks exits and a failed retry pays nothing twice")
 		C.save_path = path
 		ui._campaign_action("retrySave")
@@ -247,21 +246,7 @@ func save_failure_checks() -> void:
 			and C.META["renown"] == 34 + carry["ren"] and run["carry"] == carry and not Campaign.has_saved_run(path),
 			state + " retry saves the exact profile, log and completed checkpoint once")
 		ui._campaign_action("title")
-		check(C.page["kind"] == "end" and not ui._end_confirmed, "saving alone does not confirm training")
-		if state == "win":
-			var heir = C.shadowAdmirals("voidsworn", "vex").back()
-			ui.debrief.choose_heir(heir)
-			C.save_path = blocked
-			ui._end_confirm()
-			check(C.save_failure_open() and not ui._end_confirmed, "a failed priority change keeps exits locked")
-			C.save_path = path
-			ui._campaign_action("retrySave")
-			check(JSON.parse_string(FileAccess.get_file_as_string(path))["meta"]["heirs"]["voidsworn"] == heir,
-				"retry includes the selected priority admiral")
-		else:
-			ui._end_confirm()
-		ui._campaign_action("title")
-		check(C.page["kind"] == "title", state + " allows exit after save and confirmation")
+		check(C.page["kind"] == "title", state + " allows exit directly after save succeeds")
 	var previous := FileAccess.get_file_as_string(path)
 	C.save_path = blocked
 	for state in ["win", "battle_loss"]:
@@ -309,8 +294,8 @@ func _progression_checks() -> void:
 		"an actual Battle 1 loss pays 8 Renown and 2 XP")
 	var progress := all_text(ui.debrief)
 	var goal: Dictionary = ui._end_afford(run_data)[3]
-	check(progress.contains("Next perk: Alternate fleet in 4 XP") and progress.contains("%s Renown to go" % C.numstr(float(goal.cost) - 8)), "exact first loss targets")
-	for entry in [["NextMastery", 2, 6], ["NextUnlock", 8, goal.cost]]:
+	check(progress.contains("Next perk: Alternate fleet in 3 XP") and progress.contains("%s Renown to go" % C.numstr(float(goal.cost) - 8)), "exact first loss targets")
+	for entry in [["NextMastery", 2, 5], ["NextUnlock", 8, goal.cost]]:
 		var bar = ui.debrief.find_child(entry[0], true, false)
 		check(bar != null and bar.get_meta("value") == entry[1] and bar.get_meta("total") == entry[2], "first loss progress " + str(entry[0]))
 	C.newRun("vex", "voidsworn")
@@ -352,20 +337,20 @@ func _progression_checks() -> void:
 		UiScale.set_player(scale_val)
 		await frames(8)
 		var text := all_text(ui.modal_box)
-		check(text.contains("PERSISTENT VICTORY REWARD") and not text.contains("Battle pay"), "only permanent spoils")
-		for reward in C.VICTORY_REWARDS.values(): check(text.contains(reward.n), "choice visible " + str(reward.n))
+		check(text.contains("VICTORY PAYOFF") and not text.contains("Battle pay"), "only permanent spoils")
+		for part in ["+40 Renown", "+12 Admiral Mastery XP", "+6 XP to each same-faction admiral"]: check(text.contains(part), "combined victory bonus visible: " + part)
 		var box = ui.modal_box.find_child("CampaignDialog", true, false)
 		check(box != null and root.get_visible_rect().grow(1).encloses(box.get_global_rect()), "reward dialog fits at %s" % scale_val)
 		for label in ui.modal_box.find_children("*", "Label", true, false):
 			check(label.size.y >= label.get_combined_minimum_size().y - 1 and label.size.x > 0, "reward label fits " + label.text)
-	key(KEY_2)
+	key(KEY_1)
 	await frames()
 	var hull: Dictionary = C.HULL_VARIANTS[C.ARC_VARIANT.voidsworn]
 	var command: Dictionary = C.altCommand("vex")
 	# Issue 4030: each award is one line on the ledger; what it grants is that line's hover.
 	var awards := all_text(ui.debrief)
 	var award_tips := all_tips(ui.debrief)
-	for phrase in ["Victory reward: +12 Admiral Mastery XP", "Medal: Oath Kept", "Title: the Steadfast", "Breaker of the Siphon", hull.n]:
+	for phrase in ["Victory payoff: +40 Renown, +12 Mastery XP, +6 XP to same-faction admirals", "Medal: Oath Kept", "Title: the Steadfast", "Breaker of the Siphon", hull.n]:
 		check(awards.contains(phrase), "award on the ledger: " + str(phrase))
 	for phrase in ["Burn out the siphon relay", "Balanced fleet doctrine", hull.d, C.MASTERY_PERKS[1].d,
 			C.MASTERY_PERKS[2].d, command.n, ui._cmd_text(command, "voidsworn")]:
@@ -398,12 +383,12 @@ func _progression_checks() -> void:
 	check(not playtest_receipt.contains("Playtest: everything unlocked"), "playtest receipt reflects actual unowned doctrines instead of contradicting Next unlock")
 	ui.debrief.close_detail()
 	await frames()
-	# Blocker 4: early capstone selection in playtest still shows the earliest earned mastery threshold (6 XP).
+	# Blocker 4: early capstone selection in playtest still shows the earliest earned mastery threshold (5 XP).
 	C.META.mastery["vex"] = 2
 	C.META["lineage"] = {"vex": {"picks": ["A:0:0", "B:0:0", "C:0:0"], "capstone": 0, "respecs": 0}}
 	var early_line: Dictionary = C.inheritanceLine("vex")
-	check(early_line.hasCap and not C.inheritanceNextIsCap(early_line) and int(early_line.next) == 6 and int(early_line.remaining) == 4,
-		"early capstone in playtest keeps level 1 (6 XP) as next earned mastery threshold")
+	check(early_line.hasCap and not C.inheritanceNextIsCap(early_line) and int(early_line.next) == 5 and int(early_line.remaining) == 3,
+		"early capstone in playtest keeps level 1 (5 XP) as next earned mastery threshold")
 	var early_run: Dictionary = C.page.data.run.duplicate(true)
 	early_run["carry"] = early_run["carry"].duplicate(true)
 	early_run["carry"]["inheritance"] = C.inheritanceSummary(early_run)
@@ -413,8 +398,8 @@ func _progression_checks() -> void:
 	C.show_page("end", early_data, C.page.acts)
 	await frames()
 	var early_txt := all_text(ui.debrief)
-	check(early_txt.contains("Next perk: Alternate fleet in 4 XP") and not early_txt.contains("320"),
-		"playtest debrief with early capstone shows Alternate fleet in 4 XP, not 320 XP")
+	check(early_txt.contains("Next perk: Alternate fleet in 3 XP") and not early_txt.contains("270"),
+		"playtest debrief with early capstone shows Alternate fleet in 3 XP, not 270 XP")
 	C.META.opts.playtestAll = false
 	C.META["lineage"].erase("vex")
 	C.show_page("end", orig_end_data, C.page.acts)
@@ -585,48 +570,22 @@ func run() -> void:
 	ui._campaign_action("title"); await frames()
 	key(KEY_V); await frames(); check(C.page["kind"] == "legacy" and C.prog_tab == "variants", "V opens real hull rewards")
 	ui._campaign_action("title"); await frames(); check(C.page["kind"] == "end", "rewards return to ledger")
-	for action in ["title", "newRunScreen", "nextFac"]:
-		ui._campaign_action(action, "corsair"); check(C.page["kind"] == "end", "unconfirmed exit blocked: " + action)
-	check(ui.debrief.exits.all(func(b): return b.disabled), "both exit words inert")
-	var dim_exits: bool = ui.debrief.exits.all(func(b):
-		return b.get_theme_color("font_disabled_color") == T3.colour(&"disabled") and b.mouse_default_cursor_shape == Control.CURSOR_ARROW)
-	check(dim_exits, "disabled exits show dim ink and an arrow")
-	var original = C.META["heirs"]["voidsworn"]
-	var ids = C.shadowAdmirals("voidsworn", "vex"); var chosen = str(ids[-1])
-	var last_card: Button = ui.debrief.cards[-1]
-	var xp_point := last_card.get_global_rect().position + Vector2(last_card.size.x * 0.5, 235 * ui.k)
-	for down in [true, false]:
-		var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT; click.position = xp_point; click.pressed = down
-		root.push_input(click)
-	check(ui._end_heir_pick == chosen and C.META["heirs"]["voidsworn"] == original, "clicking the Heir XP strip selects without confirming")
-	var other_card: Button = ui.debrief.cards[0]   # the picked card rests on the kit's active art; an unpicked one lights on hover
-	check(other_card.get_theme_stylebox("hover").texture != other_card.get_theme_stylebox("normal").texture
-		and last_card.get_theme_stylebox("normal").texture == T3.art_texture("t3_cmd_active", ui.k)
-		and last_card.mouse_default_cursor_shape == Control.CURSOR_POINTING_HAND, "heir card highlights on hover and the pick rests on the active art")
-	ui.debrief.choose_heir(chosen)
+	check(ui.debrief.exits.all(func(b): return not b.disabled), "debrief exits are enabled immediately without heir confirmation")
 	ui.debrief.open_detail("record"); await frames()
 	var ignored := InputEventKey.new(); ignored.keycode = KEY_X; ignored.pressed = true
 	check(not ui.debrief.handle_key(ignored) and is_instance_valid(ui.debrief.overlay), "detail ignores unrelated keys")
 	ui.debrief.close_detail(); await frames()
-	var enter := InputEventAction.new(); enter.action = "ui_accept"; enter.pressed = true
-	ui.debrief.primary.grab_focus()
-	root.push_input(enter); await frames()
 	var P: Button = ui.debrief.primary
 	check(P.get_theme_color("font_color") == P.get_theme_color("font_pressed_color") and P.get_theme_color("font_focus_color") == P.get_theme_color("font_pressed_color"),
-		"debrief go action keeps one dark ink on its ember face while pressed by keyboard (mode %s)" % P.get_draw_mode())
-	enter.pressed = false
-	root.push_input(enter); await frames()
-	check(ui._end_confirmed and C.META["heirs"]["voidsworn"] == chosen, "Enter confirms selected heir")
-	check(ui.debrief.exits.all(func(b): return not b.disabled), "exits enabled after confirmation")
+		"debrief go action keeps one dark ink on its ember face")
 	var confirmed_h: float = ui.debrief.sheet_content.size.y
-	print("DB1 page height confirmed: %.0f" % confirmed_h)
-	check(confirmed_h <= 1080.0 + 1.0, "confirmed: the whole page fits 1920x1080 without scrolling (%.0f px)" % confirmed_h)
+	print("DB1 page height: %.0f" % confirmed_h)
+	check(confirmed_h <= 1080.0 + 1.0, "debrief: the whole page fits 1920x1080 without scrolling (%.0f px)" % confirmed_h)
 	await capture("confirmed")
-	var confirmed = C.save_text(); ui.render(); await frames(); check(C.save_text() == confirmed, "redraw does not reconfirm or repay")
-	ui._campaign_action("title"); check(C.page["kind"] == "title", "confirmed title exit works")
+	var confirmed = C.save_text(); ui.render(); await frames(); check(C.save_text() == confirmed, "redraw does not repay")
+	ui._campaign_action("title"); check(C.page["kind"] == "title", "title exit works directly from debrief")
 	fixture("win"); await frames(); key(KEY_ENTER); await frames()
-	check(C.META["heirs"]["voidsworn"] == C.shadowAdmirals("voidsworn", "vex")[0], "confirm keeps preselected current heir")
-	key(KEY_ENTER); await frames(); check(C.page["kind"] == "admiral", "second Enter opens next faction")
+	check(C.page["kind"] == "admiral", "Enter opens next faction directly from victory debrief")
 	fixture("win"); await frames()
 	var long_run = C.page["data"]["run"]
 	for ship in long_run["fleet"]:
