@@ -70,6 +70,11 @@ func _initialize() -> void:
 	if not error.is_empty():
 		_fail(error)
 		return
+	if SimRun.balance_pack_env() not in ["", "0", "pkg3a", "1"]:
+		_fail("BALANCE_PACK must be pkg3a, 1 or 0.")
+		return
+	if SimRun.balance_pack_from_env():
+		print("BALANCE_PACK pkg3a")
 	var seed := OS.get_environment("SEED")
 	pair_seed = OS.get_environment("PAIRSEED")
 	if (not seed.is_empty() and not seed.is_valid_int()) or (not pair_seed.is_empty() and not pair_seed.is_valid_int()):
@@ -191,6 +196,8 @@ func _new_run(admiral: String, faction: String, sector: int, credits: int, cp_ca
 	campaign.RUN = {"admiral": admiral, "fac": faction, "credits": credits, "cpCap": cp_cap, "sector": sector,
 		"relics": [], "inventory": [], "fleet": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0},
 		"fallen": [], "boons": [], "patrons": []}
+	if SimRun.balance_pack_from_env():   # issue 4049 Package 3A: omitted when unset
+		campaign.RUN["balancePack"] = battle.BALANCE_PACK_ID
 	battle.RUN = campaign.RUN
 
 

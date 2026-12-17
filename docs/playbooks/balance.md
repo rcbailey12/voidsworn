@@ -7,6 +7,29 @@ Use `campaign` or `campaignrewards` to measure a player ability. Set `PFACTION` 
 such as `deathless` for Eclipse or `chorus` for the Chorus. Leave it unset for a row per faction in each cell.
 Set `ONLY_BOSS=1` for the boss cells and the elite comparison.
 
+**Balance test pack (issue 4049 Package 3A, R377 options first).** A run option, off by default, that a new run
+turns on under "Balance test pack" and the sims turn on with `BALANCE_PACK=pkg3a`. Only a run with it on carries
+`RUN["balancePack"] = "pkg3a"`, so saved results never move. Every change below reads `R.balancePackOn()` (rules) or
+`C.balancePackOn()` (campaign); the numbers are the constants at the top of the pack's block in `godot/rules/rules.gd`
+and `godot/campaign/campaign.gd`, checked by `godot/campaign/test/pkg3a_4049_check.gd`:
+
+- Hunt and Flagship: the enemy flagship takes 1.35 times hull and shields. In round 1 it does not scatter its escorts
+  while they hold more than half their starting command points and fewer than 2 are down; they fight on until that
+  breaks or round 2 starts.
+- Elites: budget 1.18, 1.20 and 1.22 times by sector (was 1.05). Each elite rolls its 2-relic offer on a side stream
+  when the sector is made (the map itself is unchanged), shows it on the map, and pays exactly that pair, topping up
+  past a relic taken since.
+- Relay: enemies weigh closing on a relay you hold or threaten (within 3) at 3 per hex times the urgency, raised by
+  half per relay point you hold (up to 2), plus 10 on the ring; at 2 points a third ship contests. Breakthrough:
+  the pull to block grows 30% a round, pursuers enter behind the fleet in round 3 (1) and round 5 (2), and a clean
+  extraction pays 40% more credits. A boss warns of its Command in round 1.
+- Attrition: the free patch after a win is 7% of max hull (was 15%); a retreat moves the Hunter's clock one step at his
+  own rate. Bosses: Sector 1 hull 1.45 and damage 1.35, Sector 2 1.70 and 1.55, Sector 3 unchanged. Sector 3 fights
+  follow 1.00, 1.00, 1.01, 1.03, 1.05, 1.065, 1.08 across the stops instead of the dip.
+- First measure (Sunward Crusade only, Veteran, `campaignrewards 10`, `PAIRSEED=0`, `CSEC=1,2`): the Sector 1 boss
+  went from 100% wins and 64% hull left to 90% and 56%, the Sector 2 boss from 100% and 81% to 100% and 62%. The
+  Crusade sat at the top of the spec's Sector 2 range (57 to 78%), so the full faction matrix decides the final numbers.
+
 Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell for both arms. Give each arm a distinct
 `SIM_ARM` label and save its output through the `TRIALS_COMPLETE` line. Run
 `node godot/rules/sim/compare_trials.js <control-log> <treatment-log>` to check both trial counts and matching keys

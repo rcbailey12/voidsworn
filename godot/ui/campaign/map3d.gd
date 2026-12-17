@@ -2120,6 +2120,8 @@ func _fill_card(n: Dictionary) -> void:
 	if S["place"] != "": extra.append(S["place"])
 	if not extra.is_empty() and not done: add.call(", ".join(PackedStringArray(extra)), GS.TEXT2)
 	if S["reward"] != "": add.call("Reward " + S["reward"], GS.TEXT2)
+	var relic_line := View.relic_offer_line(S)   # issue 4049 Package 3A: the elite's previewed relic pair
+	if relic_line != "" and not done: add.call(relic_line, GS.TEXT)
 	if S["nemesis"]: add.call("The Hunter meets you here", GS.NEM)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:

@@ -15,6 +15,7 @@ extends SceneTree
 ##   rate    --state <path> --checkpoint <sector1|sector2|sector3|end>
 ##           --hook <1..5> --worthwhile <1..5> [--notes "..."]
 ##   summary --state <path>
+## BALANCE_PACK=pkg3a (or 1) in the environment starts the run with the issue 4049 Package 3A Balance test pack.
 
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "shadowed_variable", "shadowed_variable_base_class", "shadowed_global_identifier", "unused_variable", "unused_parameter", "integer_division", "narrowing_conversion", "confusable_local_declaration", "confusable_local_usage", "return_value_discarded", "incompatible_ternary")
 
@@ -252,6 +253,11 @@ func _cmd_start(args: Dictionary) -> int:
 	C.seed_rng(seed_val & 0xFFFFFFFF)
 	C.picked_faction = fac
 	C.picked_admiral = adm
+	var pack_env := OS.get_environment("BALANCE_PACK").strip_edges().to_lower()
+	if pack_env not in ["", "0", "pkg3a", "1"]:
+		printerr("BALANCE_PACK must be pkg3a, 1 or 0, got: " + pack_env)
+		return 1
+	C.balance_pack_choice = pack_env in ["pkg3a", "1"]   # issue 4049 Package 3A: unset leaves the run without the flag
 	_attach_story(true)
 	C.set_teaching_tips(teaching)
 
@@ -540,6 +546,7 @@ func _save_state(state_path: String) -> String:
 			"picked_faction": C.picked_faction,
 			"run_opt": C.run_opt,
 			"map_trial_choice": C.map_trial_choice,
+			"balance_pack_choice": C.balance_pack_choice,
 			"prog_tab": C.prog_tab,
 			"page": C.page,
 			"modal_d": C.modal_d,
@@ -649,6 +656,7 @@ func _load_state(state_path: String) -> String:
 	C.picked_faction = str(cs["picked_faction"])
 	C.run_opt = cs["run_opt"]
 	C.map_trial_choice = bool(cs["map_trial_choice"])
+	C.balance_pack_choice = bool(cs.get("balance_pack_choice", false))   # older states have no key: off
 	C.prog_tab = str(cs["prog_tab"])
 	C.page = cs["page"]
 	C.modal_d = cs["modal_d"]
@@ -2537,7 +2545,10 @@ func _format_map_node_option(n: Dictionary, intel) -> String:
 				"mod": bits.append("Reward: Refit")
 				"cred": bits.append("Reward: Bonus %s" % C.hullWord())
 				"repair": bits.append("Reward: 25% repair")
-		if t == "elite" or is_nem:
+		var relic_line := View.relic_offer_line(View.stop(C, n))   # issue 4049 Package 3A: the elite's previewed pair
+		if relic_line != "":
+			bits.append(relic_line)
+		elif t == "elite" or is_nem:
 			bits.append("+Relic")
 	else:
 		bits.append(str(C.NODE_INFO.get(t, {}).get("d", "")))

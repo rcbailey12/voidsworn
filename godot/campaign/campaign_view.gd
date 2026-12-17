@@ -42,6 +42,7 @@ static func header(C) -> Dictionary:
 		"jumps": int(m["cols"].size()),
 		"fights": int(float(C.z0(R["stats"].get("battles")))),
 		"map_trial": R.get("mapTrial") == true,
+		"balance_pack": Rules.balance_pack_on(R),   # issue 4049 Package 3A
 		"holder_fac": str(m["fac"]),
 		"holder": str(F.get("n", "")),
 		"holder_blurb": str(F.get("blurb", "")),
@@ -384,7 +385,19 @@ static func stop(C, n) -> Dictionary:
 		row["reward_min"] = _jt(rw.get("min"))
 	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
 	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
+	var offer = n.get("relicOffer")   # issue 4049 Package 3A: the elite's relic pair, rolled with the map (Balance test pack only)
+	if t == "elite" and not done and offer is Array and not offer.is_empty():
+		var names: Array = []
+		for r in offer:
+			if C.RELICS.has(r) and not C.RUN["relics"].has(r): names.append(str(C.relicName(r)))
+		if not names.is_empty(): row["relic_offer"] = names
 	return row
+
+
+# The elite relic preview as one line ("" when the stop has none).
+static func relic_offer_line(row: Dictionary) -> String:
+	var names: Array = row.get("relic_offer", [])
+	return ("Relic offer: " + " or ".join(PackedStringArray(names))) if not names.is_empty() else ""
 
 
 # The route rows of the briefing column: one per stop you can jump to now, numbered from the outer orbit inward (the

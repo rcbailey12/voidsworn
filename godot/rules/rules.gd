@@ -1788,6 +1788,8 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		var e = eList[ei]; var isb: bool = jt(HULLS[e["tpl"]].get("boss"))
 		var scale = sc * (float(at(BOSS_SCALE, s)) * bossFit * (BOSS_FAC[cfg["fac"]] if jt(BOSS_FAC.get(cfg["fac"])) else 1.0) * (1.2 if heatOn("h_flag") else 1.0) if isb else thin)
 		var dmg = dm * (float(at(BOSS_DMG, s)) if isb else thin)
+		if isb and balancePackOn():   # issue 4049 Package 3A: sturdier, harder-hitting Sector 1 and 2 bosses
+			var bm := pkg3a_boss_mult(RUN, s); scale *= bm[0]; dmg *= bm[1]
 		var elite: bool = (eliteIdx != null and eliteIdx.has(ei))
 		if not elite: elite = boss_grade and not isb and rnd() < 0.3
 		if not elite and heatOn("h_elite"): elite = ei == (1 if (jt(HULLS[eList[0]["tpl"]].get("boss")) and eList.size() > 1) else 0)
@@ -1991,16 +1993,40 @@ const ENCOUNTER_FACTORS_V1 := [
 	[0.919, 0.919, 0.908, 0.940, 0.884, 0.910, 0.934],
 ]
 
+# Issue 4049 Package 3A (R377 options pack, RULEBOOK 9.19): a run opts in with RUN.balancePack = "pkg3a" (the admiral
+# desk's Balance test pack switch, or BALANCE_PACK=pkg3a in the sims). Missing means off, so default runs, saved battles and
+# saved campaigns keep every result. Each Package 3A rule below checks balancePackOn(); none of them runs while it is off.
+const BALANCE_PACK_ID := "pkg3a"
+const PKG3A_ELITE_BUDGET := [1.0, 1.18, 1.20, 1.22]   # elite fleet budget by sector (off: 1.05 everywhere)
+const PKG3A_S3_FACTORS := [1.000, 1.000, 1.010, 1.030, 1.050, 1.065, 1.080]   # Sector 3 columns (off: the 0.884..0.940 dip)
+const PKG3A_BOSS_HULL := [1.0, 1.45, 1.70, 1.0]   # boss hull and shields by sector: S1 and S2 bosses, S3 held as measured
+const PKG3A_BOSS_DMG := [1.0, 1.35, 1.55, 1.0]    # boss damage by sector
+const PKG3A_FLAG_HULL := 1.35        # the quarry of a Hunt or Flagship fight: hull and shields
+const PKG3A_ESCORT_HOLD_CP := 0.5    # round 1: escorts fight on after their flagship falls while above this share of their CP...
+const PKG3A_ESCORT_HOLD_DOWN := 2    # ...and fewer than this many of them are down
+const PKG3A_BREAK_WAVES := [3, 5]    # Breakthrough: rounds a pursuit wave enters behind the fleet (1 hull, then 2)
+static func balance_pack_on(run) -> bool:
+	return run is Dictionary and run.get("balancePack") == BALANCE_PACK_ID
+func balancePackOn() -> bool:
+	return balance_pack_on(RUN)
+# [hull, damage] multipliers for a boss under the pack; [1, 1] while it is off (the map's danger estimate reads this too).
+static func pkg3a_boss_mult(run, s) -> Array:
+	if not balance_pack_on(run): return [1.0, 1.0]
+	var i := clampi(int(s), 1, 3)
+	return [float(PKG3A_BOSS_HULL[i]), float(PKG3A_BOSS_DMG[i])]
+
 static func is_teaching_encounter(number) -> bool:
 	return js_eq(number, 1) or js_eq(number, 2)
 
 # Command points for the generated roster, before ship picks, count limits or unit scaling.
 static func encounter_budget(ramp: Dictionary, run, s: int, col: float, kind, ai_level: String, power: Callable, mod, teaching: bool = false, why = null) -> float:
 	var budget = ([0.0, 4.2, 9.5, 14.0][s] + col * (0.9 if s == 1 else (1.0 if s == 2 else 1.1))) * ramp.grow[s]
-	if kind == "elite": budget *= 1.05
+	var pack := balance_pack_on(run)
+	if kind == "elite": budget *= float(PKG3A_ELITE_BUDGET[s]) if pack else 1.05
 	if kind == "boss": budget *= ramp.boss[s]
 	if run != null and js_eq(run.get("encounterCurve"), ENCOUNTER_CURVE_V1):
-		budget *= TEACHING_ENCOUNTER_FACTOR_V1 if teaching else ENCOUNTER_FACTORS_V1[s][clampi(int(col), 0, 6)]
+		var curve: Array = PKG3A_S3_FACTORS if (pack and s == 3) else ENCOUNTER_FACTORS_V1[s]
+		budget *= TEACHING_ENCOUNTER_FACTOR_V1 if teaching else curve[clampi(int(col), 0, 6)]
 	elif run != null and run.get("fleet") != null:
 		budget *= max(ramp.pwMin, min(ramp.pwMax, JSM.pow(max(0.5, power.call()) / ramp.refP[s], ramp.pw)))
 	var multipliers := []
@@ -5322,6 +5348,7 @@ func setupObjective(type) -> void:
 		JSM.ssort(l, func(a, c): return _byCpHp(a, c))
 		if l.size() > 0: l[0]["flagship"] = true
 		else: o.type = "rout"
+	if (o.type == "hunt" or o.type == "flagship") and balancePackOn(): _pkg3aGuardFlagship(o)
 	if o.type == "hold":
 		var c = offToAx(floori(BW / 2.0), floori(BH / 2.0)); var best = null; var bd = 1e9
 		for h in boardHexes():
@@ -5333,6 +5360,39 @@ func setupObjective(type) -> void:
 		for h in boardHexes():
 			if hdist(h, o.hex) <= 1 and blocks(terr(h.q, h.r)): B["terrain"].erase(hkey(h.q, h.r))
 	B["obj"] = o
+# Issue 4049 Package 3A: a Hunt or Flagship quarry is sturdier, and its escorts' starting command points are kept so a
+# round 1 decapitation cannot scatter an intact escort wall (_pkg3aEscortsHold).
+func _pkg3aGuardFlagship(o) -> void:
+	var f = null; var cp0 := 0.0
+	for u in caps("enemy"):
+		if jt(u.get("transport")): continue
+		if jt(u.get("flagship")): f = u
+		else: cp0 += float(u["t"]["cp"]) if jt(u["t"].get("cp")) else 1.0
+	o["escCp0"] = cp0
+	if f != null: _pkg3aToughen(f, PKG3A_FLAG_HULL)
+# Scale a fresh unit's hull (with its sections) and shields by k, keeping how full each is.
+func _pkg3aToughen(u, k: float) -> void:
+	var f: float = clamp_(float(u["hp"]) / maxf(1.0, float(u["maxHp"])), 0.0, 1.0)
+	u["maxHp"] = JSM.jsround(float(u["maxHp"]) * k); u["hp"] = JSM.jsround(float(u["maxHp"]) * f)
+	if u.get("sec") is Dictionary:
+		u["sec"] = {"prow": {"max": JSM.jsround(u["maxHp"] * 0.3)}, "mid": {"max": JSM.jsround(u["maxHp"] * 0.45)}, "eng": {"max": JSM.jsround(u["maxHp"] * 0.25)}}
+		for key in u["sec"].keys(): u["sec"][key]["hp"] = JSM.jsround(u["sec"][key]["max"] * f)
+	if float(z0(u.get("shMax"))) > 0.0:
+		u["shMax"] = JSM.jsround(float(u["shMax"]) * k); u["shp"] = JSM.jsround(float(z0(u.get("shp"))) * k); syncShields(u)
+# True while a dead quarry's escorts still hold: round 1, above half their starting CP and fewer than two of them down.
+# The first time it holds it says so once; the next round's objective tick (or the rout line) settles the fight.
+func _pkg3aEscortsHold(o) -> bool:
+	if not balancePackOn() or o == null or not o.has("escCp0") or float(B["round"]) >= 2.0: return false
+	var cp := 0.0; var down := 0
+	for u in B["units"]:
+		if u["side"] != "enemy" or jt(u.get("isSq")) or jt(u.get("transport")) or jt(u.get("flagship")) or jt(u.get("reinf")): continue
+		if jt(u.get("dead")): down += 1
+		else: cp += float(u["t"]["cp"]) if jt(u["t"].get("cp")) else 1.0
+	var hold: bool = float(o["escCp0"]) > 0.0 and cp > float(o["escCp0"]) * PKG3A_ESCORT_HOLD_CP and down < PKG3A_ESCORT_HOLD_DOWN
+	if hold and not jt(o.get("escortHold")):
+		o["escortHold"] = true
+		logm("The flagship is down, but its escorts hold formation and fight on this round.", "e")
+	return hold
 func survivorsP() -> int:
 	return count_player_survivors(B["units"])
 static func count_player_survivors(units: Array) -> int:
@@ -5405,14 +5465,16 @@ func aiObjScore(u, v) -> float:
 		var cols = []
 		for p in pl: cols.append(p["q"] + floor(p["r"] / 2.0))
 		var lead = JSM.amax(cols); var c = v.q + floor(v.r / 2.0)
-		if not vet: return -max(0, lead + 1 - c) * 1.2
+		# Issue 4049 Package 3A: the pursuit hardens each round, so grinding the board costs more than breaking through
+		var press: float = (1.0 + 0.3 * maxf(0.0, float(B["round"]) - 1.0)) if balancePackOn() else 1.0
+		if not vet: return -max(0, lead + 1 - c) * 1.2 * press
 		var L = null
 		for p in pl:
 			if p["q"] + floor(p["r"] / 2.0) == lead:
 				L = p; break
 		if o.get("c0") == null: o["c0"] = boardBounds().c0
 		var c0 = o.c0; var prog = clamp_((lead - c0) / max(1, o.exitC - c0), 0, 1)
-		return -(max(0, lead + 1 - c) * 1.2 + max(0, absf(v.r - L["r"]) - 2) * 0.5) * (1 + 1.5 * prog)
+		return -(max(0, lead + 1 - c) * 1.2 + max(0, absf(v.r - L["r"]) - 2) * 0.5) * (1 + 1.5 * prog) * press
 	if o.type == "intercept":   # issue 1160: the two escorts nearest the convoy screen it at both levels; the rest fight
 		var d = 99.0; var tr = []
 		for x in B["units"]:
@@ -5437,10 +5499,17 @@ func aiObjScore(u, v) -> float:
 			var dd = hdist(a, o.hex) - hdist(b, o.hex)
 			return dd if dd != 0 else (-1 if String(a["id"]) < String(b["id"]) else 1))
 		var k = JSM.index_same(mine, u); var d = hdist(v, o.hex)
-		if k < 0 or k > 1: return -max(0, d - 5) * 0.4
-		var contested = false
+		# Issue 4049 Package 3A: a third ship joins the contest once you are one tick from taking the relay
+		var pack := balancePackOn(); var crew := 3 if (pack and float(o["score"]) >= 2.0) else 2
+		if k < 0 or k > crew - 1: return -max(0, d - 5) * 0.4
+		var contested = false; var threatened := false
 		for p in caps("player"):
-			if hdist(p, o.hex) <= 1: contested = true
+			var pd = hdist(p, o.hex)
+			if pd <= 1: contested = true
+			if pd <= 3: threatened = true
+		if pack and threatened:   # the contesters close on the relay ring while you hold or threaten it, harder as you score
+			var push: float = urg * (1.0 + 0.5 * minf(2.0, float(o["score"])))
+			return -d * 3.0 * push + (10.0 if d <= 1 else 0.0)
 		var held = hdist(u, o.hex) <= 1 and not contested
 		return -d * 1.6 * urg + (4.0 if (held and d <= 1) else 0.0)
 	return 0.0
@@ -5473,6 +5542,9 @@ func objectiveTick(_dq) -> void:
 				f["dead"] = true; f["fled"] = true; o["escaped"] = true
 				emit({"t": "fled", "unit": f["id"], "why": "escape"}); logm(String(f["name"]) + " jumps out. Its escorts follow.", "e")
 		checkEnd(); return
+	if balancePackOn():   # issue 4049 Package 3A
+		if o.type == "break": _pkg3aPursuit(o)
+		if o.type == "flagship" and jt(o.get("escortHold")): checkEnd()   # the escorts that held in round 1 scatter now
 	if o.type != "hold": return
 	var p = false; var e = false
 	for u in alive("player"):
@@ -5485,6 +5557,35 @@ func objectiveTick(_dq) -> void:
 		o["escore"] = o["escore"] + 1; logm("The enemy holds the relay (" + ns(o["escore"]) + "/3).", "e")
 	elif p and e: logm("The relay is contested.", "x")
 	checkEnd()
+# Issue 4049 Package 3A: Breakthrough pursuit. A warning in round 2, then a wave behind the fleet in rounds 3 (one hull) and
+# 5 (two hulls) while the fleet has not got enough ships out, so extracting beats grinding the board clear.
+func _pkg3aPursuit(o) -> void:
+	var r := int(B["round"])
+	if r == 2: logm("Pursuers close from the rear in round " + ns(PKG3A_BREAK_WAVES[0]) + ". Break through before the net tightens.", "x")
+	var wave: int = PKG3A_BREAK_WAVES.find(r)
+	if wave < 0 or int(z0(o.get("waves"))) > wave: return
+	o["waves"] = wave + 1
+	var fac = B["cfg"]["fac"]; var s = B["sector"] if jt(B.get("sector")) else 1
+	var names := []
+	for _i in range(wave + 1):
+		var h = _pkg3aRearHex()
+		if h == null: break
+		var u = makeUnit("enemy", cheapHull(fac), {"scale": 1.0 + 0.12 * (s - 1), "dmg": 1.0 + 0.08 * (s - 1), "fac": fac})
+		u["q"] = h.q; u["r"] = h.r; u["facing"] = 0; u["reinf"] = true; u["pursuit"] = true
+		B["units"].append(u); names.append(String(u["name"]))
+		if jt(B.get("cp0")): B["cp0"]["enemy"] = B["cp0"]["enemy"] + (u["t"]["cp"] if jt(u["t"].get("cp")) else 1)
+	if names.is_empty(): return
+	logm("Pursuit wave: " + " and ".join(PackedStringArray(names)) + (" close" if names.size() > 1 else " closes") + " from the rear.", "e")
+# A free hex on the fleet's own (west) edge, nearest the middle row, for a pursuer.
+func _pkg3aRearHex() -> Variant:
+	var bb = boardBounds(); var occ = occMap(); var mr = floor((bb.r0 + bb.r1) / 2.0)
+	var best: Variant = null; var bd = 1e9
+	for h in boardHexes():
+		var hc: float = h.q + floor(h.r / 2.0)
+		if hc > bb.c0 + 2 or blocks(terr(h.q, h.r)) or occ.has(hkey(h.q, h.r)): continue
+		var d: float = absf(h.r - mr) + (hc - bb.c0) * 0.5
+		if d < bd: bd = d; best = h
+	return best
 var _end_hold := false   # issue 3796: set only while one blow lands its deaths (ramUnit); checkEnd runs once after
 func checkEnd() -> void:
 	if _end_hold: return
@@ -5545,6 +5646,7 @@ func checkEndRules() -> void:
 			if jt(u.get("exited")): out += 1
 		o["out"] = out
 		if out >= o.need:
+			if balancePackOn(): B["extracted"] = out   # issue 4049 Package 3A: the campaign pays an extraction bonus
 			_set_battle_end("win", "breakthrough"); logm(ns(out) + " ship" + ("s" if out > 1 else "") + " broke through. The fleet jumps clear.", "s"); return
 		if out > 0 and caps("player").size() + risers("player") + out < o.need:
 			_set_battle_end("loss", "breakthrough_short"); B["withdraw"] = true; logm("Too few ships can still get through. The survivors jump clear.", "e"); return
@@ -5566,7 +5668,7 @@ func checkEndRules() -> void:
 		for u in B["units"]:
 			if jt(u.get("flagship")) and u["side"] == "enemy":
 				f = u; break
-		if f != null and jt(f.get("dead")):
+		if f != null and jt(f.get("dead")) and not _pkg3aEscortsHold(o):   # issue 4049 Package 3A: no round 1 scatter of an intact escort
 			_set_battle_end("win", "flagship")
 			B["routed"] = true; logm("The flagship is destroyed. Its escorts scatter.", "s")
 			return
@@ -5574,7 +5676,7 @@ func checkEndRules() -> void:
 		var any = false
 		for u in B["units"]:
 			if jt(u.get("flagship")) and u["side"] == "enemy" and not jt(u.get("dead")): any = true
-		if not any:
+		if not any and not _pkg3aEscortsHold(B["obj"]):
 			_set_battle_end("win", "flagship"); B["routed"] = true; logm("The enemy flagship is gone. The rest of their fleet scatters.", "s"); return
 	if jt(B.get("obj")) and B["obj"].type == "hold":
 		if B["obj"]["score"] >= 3:
@@ -6939,7 +7041,8 @@ func bossCmdTick() -> void:
 	var c = BOSS_CMD.get(boss["fac"])
 	if c == null: return
 	if B.get("cmdENext") == null:
-		if B["round"] >= 2 or boss["hp"] < boss["maxHp"] * 0.6:
+		# Issue 4049 Package 3A: the boss warns in round 1 and strikes in round 2, so no opening round is a free Command bank
+		if B["round"] >= (1 if balancePackOn() else 2) or boss["hp"] < boss["maxHp"] * 0.6:
 			B["cmdENext"] = B["round"] + 1; flt(boss, "Preparing: " + String(c["n"]), "#ff8a6a", -56); logm(String(boss["name"]) + " is preparing " + String(c["n"]) + ". " + bossCmdText(c, boss["fac"]) + " It strikes next round.", "e")
 			emit({"t": "command_warning", "side": "enemy", "id": c["id"], "round": B["cmdENext"], "unit": boss["id"]})
 func bossCmdFire() -> void:

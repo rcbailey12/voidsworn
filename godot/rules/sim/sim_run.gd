@@ -28,6 +28,16 @@ func _init(rules: Campaign, pilot_battle: SimBattle, pilot: Bot) -> void:
 	campaign.fixed_clock = true
 
 
+# Issue 4049 Package 3A: BALANCE_PACK=pkg3a (or 1) plays every run with the Balance test pack; unset or 0 leaves it off, so
+# the run never carries the flag.
+static func balance_pack_env() -> String:
+	return OS.get_environment("BALANCE_PACK").strip_edges().to_lower()
+
+
+static func balance_pack_from_env() -> bool:
+	return balance_pack_env() in ["pkg3a", "1"]
+
+
 func new_record(faction: String, difficulty: String, admiral: String, seed: int, arm: String) -> Dictionary:
 	return {"faction": faction, "difficulty": difficulty, "admiral": admiral, "seed": seed, "arm": arm,
 		"terminal_reason": "engine_error", "sector": 1, "battles_fought": 0, "boss_fights": 0,
@@ -63,6 +73,7 @@ func _play_campaign(row: Dictionary) -> void:
 	campaign.rng.rnd_seed(row.seed)
 	campaign.picked_faction = row.faction
 	campaign.picked_admiral = row.admiral
+	campaign.balance_pack_choice = balance_pack_from_env()
 	campaign.act("startRun")
 	if campaign.RUN == null or campaign.page.kind != "aspect":
 		row.error = "Campaign could not start."
