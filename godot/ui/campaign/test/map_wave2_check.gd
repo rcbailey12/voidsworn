@@ -235,12 +235,12 @@ func _hover_sync() -> void:
 		var lanes := _lanes()
 		var k := float(ui.k)
 		var key := pos + ">" + id
-		_check(lanes.has(key) and is_equal_approx(float(lanes[key][1]), 1.75 * k), "H its own lane is drawn wider (%s)" % key)
+		_check(lanes.has(key) and is_equal_approx(float(lanes[key][1]), Map3D.LANE_HOT * k), "H its own lane is drawn wider (%s)" % key)
 		var look: Dictionary = chart._look
 		var brighter := 0
 		for lk in look.get("lanes", {}):
 			if lanes.has(lk) and not str(lk).begins_with(pos + ">") and lanes[lk][2]:
-				if is_equal_approx((lanes[lk][0] as Color).a, chart.pale(0.6).a): brighter += 1
+				if is_equal_approx((lanes[lk][0] as Color).a, chart.pale(Map3D.LANE_LOOK).a): brighter += 1
 		_check(brighter > 0 or look.get("lanes", {}).size() <= 1, "H its ways on read brighter (%d lanes)" % brighter)
 		for lk in lanes:
 			var la = chart._lanes[lk]
@@ -415,6 +415,14 @@ func _r177() -> void:
 	var route: Control = ui._look_ui.get("route")
 	_check(route != null and _flat(route.tooltip_text).contains("Safest way on from") and route.mouse_filter == Control.MOUSE_FILTER_PASS,
 		"R the full ways on are the Ahead line's hover")
+	# Issue 4030 R3: the look-ahead lines are hidden from NEXT JUMP; their sentences are the Route details hover (set on
+	# the real child Button as well as its wrapper so Godot's viewport tooltip lookup displays it).
+	var det: Control = ui._rail_host.find_child("RouteDetails", true, false)
+	var det_btn: Control = det.get_meta("button", null) if det != null else null
+	var look_host: Control = ui._rail_host.find_child("LookAheadHost", true, false)
+	_check(det != null and det_btn is Button and _flat(det.tooltip_text).contains("Safest way on from")
+		and _flat(det_btn.tooltip_text).contains("Safest way on from") and look_host != null and not look_host.visible,
+		"R NEXT JUMP shows no look-ahead lines; the ways on are the Route details child button's hover")
 	var strip: Control = ui._rail_host.find_child("HunterStrip", true, false)
 	if strip != null:
 		var on_strip := strip.find_children("*", "HBoxContainer", true, false).any(func(h): return _flat(h.tooltip_text).contains(Tips.CLOCK_MORE))
@@ -547,8 +555,10 @@ func _scale_pass(scale: float, state: String) -> void:
 		var sc: Control = ui._rail_host.find_child("OrdersScroll", true, false)
 		var jump: Control = ui._rail_host.find_child("JumpAction", true, false)
 		var vp := Rect2(Vector2.ZERO, Vector2(1920, 1080))
-		_check(rb.get_global_rect().grow(1.0).encloses(strip.get_global_rect()) and _overlaps([sc.get_global_rect(), strip.get_global_rect(), jump.get_global_rect()]) == 0,
-			tag + ": the look-ahead sits in the route block between the routes and Jump")
+		var shown_words: Array = rb.find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree()).map(func(l): return str(l.text))
+		_check(not strip.is_visible_in_tree() and _overlaps([sc.get_global_rect(), jump.get_global_rect()]) == 0
+			and not shown_words.any(func(t): return t == "Ahead" or t == "Met this sector" or t == Map3D.NO_REPAIR),
+			tag + ": NEXT JUMP holds the routes and Jump only (R3: no Ahead, Met this sector or No repair before boss lines)")
 		var boxes: Array = []
 		for nm in ["SectorHeader", "FleetBlock", "HunterStrip", "RouteBlock"]:
 			var n: Control = ui._rail_host.find_child(nm, true, false)

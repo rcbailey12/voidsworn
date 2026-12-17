@@ -36,7 +36,16 @@ const STAT_NAMES := {
 	"mark": "Mark", "refit_count": "Fitted refits", "command_points": "Command points",
 	"volley": "Volley", "reach": "Reach",
 }
+# Issue 4030 R2: compact labels for the 2-line PreviewTags slot so long names never ellipsize; full STAT_NAMES stay in hover.
+const TAG_NAMES := {
+	"shield_regen": "SH regen", "hull_regen": "Hull regen", "crit": "Crit", "weapon_damage_multiplier": "Weapon dmg",
+}
 const WEAPON_NAMES := {"damage": "Damage", "shots": "Shots", "range": "Range", "optimal_range": "Optimal range", "reload": "Reload"}
+# Issue 4030: preview rows a stat chip, a compare track, the strip or the bench already shows; only the rest become tags.
+const SHOWN_ELSEWHERE := ["hull", "max_hull", "shield_pool", "volley", "speed", "armor", "turns", "command_points", "mark",
+	"refit_count", "reach"]
+const MAX_TAGS := 2              # issue 4030 R2: two short lines in the stat chips' row, never a clipped header line
+const TILES := ["ARMOR", "TURNS", "COMMAND"]   # issue 4030 R2: SPEED reads once, on its compare track
 
 var ui
 var C
@@ -72,7 +81,9 @@ var _bay_code: Label
 var _bay_status: Label
 var _live_stats: VBoxContainer
 var _full_specs_box: VBoxContainer
-var _delta_stats: VBoxContainer
+var _damage_cut := PackedStringArray()   # issue 4030 R3: sections lost last battle, shown as the pill in the arc bench's corner
+var _delta_stats: Label            # issue 4030: up to 2 tags for changes no chip or track shows; the full list on hover
+var _tiles := {}                  # stat chip caption -> {"value", "mark", "rest"} (issue 4030: inline preview deltas)
 var _details_box: VBoxContainer
 var _tab_buttons := {}
 var _meters := {}
@@ -92,7 +103,7 @@ var _hover_by_pointer := false
 var _hover_width_limit := -1.0
 var _hover_measured_size := Vector2.ZERO
 # issue 4000: the consequence read
-var _tracks := {}                 # TRACKS key -> {"bar", "was", "mark", "now", "rest", "ink", "full"}
+var _tracks := {}                 # TRACKS key -> {"bar", "mark", "now", "rest", "ink", "full"}
 var _strip: VBoxContainer
 var _cp_view: Control
 var _slot_view: Control
@@ -660,6 +671,7 @@ func _build_inspector() -> void:
 	_clear(_inspector)
 	_meters.clear()
 	_tracks.clear()
+	_tiles.clear()
 	_row_by_weapon.clear()
 	# the broker's and market's orders outlive an inspector rebuild; only the buttons being freed leave the map
 	for id in _preview_buttons.keys():
@@ -695,52 +707,54 @@ func _build_inspector() -> void:
 		insp_body_host = _column(6)
 		outer_sc.add_child(insp_body_host)
 
-	# Captain portrait + Callsign/Name + 4 Machined Stat Tiles (ARMOR, SPEED, TURNS, COMMAND)
+	# Captain portrait + Callsign/Name + the stat chips (ARMOR, TURNS, COMMAND) and a preview's trade-off tags
 	_build_captain_and_tiles(insp_body_host, cap, t, d)
 
 	# 3. issue 4000: the consequence strip (CP and refit-slot cells, funds left, one warning line) right above the bench,
-	# then the recessed firing-arc bench with the four aligned compare tracks beside the diagram
-	_build_strip(insp_body_host, t)
-	_build_diagram_well(insp_body_host, t, d)
-
-	# 4. Damage / prize notes and live hover delta banner
+	# then the recessed firing-arc bench with the four aligned compare tracks beside the diagram. Issue 4030 R3 (Option
+	# 2B): a section lost last battle is a compact warning pill in the bench's bottom-left corner, never a stray line.
+	_damage_cut = PackedStringArray()
 	if float(selected["hp"]) < float(d["maxHp"]) and selected.get("yard_sections") is Dictionary:
-		var cut := PackedStringArray()
 		var recorded: Dictionary = Podium.damage_snapshot(selected, d["maxHp"])["sec"]
 		for pair in [["prow", "Prow"], ["mid", "Mid"], ["eng", "Engines"]]:
 			if recorded[pair[0]].get("broken") == true:
-				cut.append(pair[1])
-		if not cut.is_empty():
-			# R177: the words say less; the warning is the kit's shape (the hull warning colour stays for low hull only)
-			var hurt := _warn_word("Damage · " + ", ".join(cut) + " lost")
-			hurt.tooltip_text = "Last battle damage: %s lost. Any paid repair restores %s." % [", ".join(cut), "it" if cut.size() == 1 else "them"]
-			insp_body_host.add_child(hurt)
+				_damage_cut.append(pair[1])
+	_build_strip(insp_body_host, t)
+	_build_diagram_well(insp_body_host, t, d)
+
+	# 4. Prize note
 	if C.jt(selected.get("ripped")):
 		var prize := _word("Prize hull", SYTheme.TEXT2)
 		prize.mouse_filter = MOUSE_FILTER_PASS
 		prize.tooltip_text = "Captured prize, links ripped out."
 		insp_body_host.add_child(prize)
 
-	# 5. Lower Split: Armament rows (left) + Machined Action buttons (right)
+	# 5. Lower Split: the ship's Armament in its own recessed well (left), then the Ship Orders in a matching well (right).
+	# Issue 4030 R2 (Ryan: "armament seems like it's lining up or part of the right hand rail"): the well frames what the
+	# ship carries. Issue 4030 R3 (Option 2B): the orders get the same frame, the same bold header and the same divider,
+	# so both columns read balanced and intentional.
 	var lower := _row(12)
+	lower.name = "LowerSplit"
 	lower.size_flags_horizontal = SIZE_EXPAND_FILL
 	lower.size_flags_vertical = SIZE_EXPAND_FILL
 	insp_body_host.add_child(lower)
 
+	var arm_well := _panel(sy_theme.well_box(k, 10.0, 8.0))
+	arm_well.name = "ArmamentWell"
+	arm_well.size_flags_horizontal = SIZE_EXPAND_FILL
+	arm_well.size_flags_vertical = SIZE_EXPAND_FILL
+	arm_well.size_flags_stretch_ratio = 1.65
+	lower.add_child(arm_well)
 	var arm_col := _column(6)
-	arm_col.size_flags_horizontal = SIZE_EXPAND_FILL
 	arm_col.size_flags_vertical = SIZE_EXPAND_FILL
-	arm_col.size_flags_stretch_ratio = 1.65
-	lower.add_child(arm_col)
+	arm_well.add_child(arm_col)
 
-	# Armament Header + Micro-legend
-	var arm_head := _row(8)
 	var arm_title := Kit.label("ARMAMENT", 22, k, SYTheme.TEXT, Kit.head_font(), false)
+	arm_title.name = "ArmamentTitle"
 	# R177: the column legend moved to this hover; each row already names its figures (dmg, Range, hit at)
 	arm_title.mouse_filter = MOUSE_FILTER_PASS
-	arm_title.tooltip_text = "Each row: volley damage · range · hit chance at nominal range.\nHover a row or its cone on the bench for the full figures."
-	arm_head.add_child(arm_title)
-	arm_col.add_child(arm_head)
+	arm_title.tooltip_text = "Each row: volley damage · range · hit chance.\nHover a row or its cone on the bench for the full figures."
+	arm_col.add_child(arm_title)
 	arm_col.add_child(_divider())
 
 	inspector_scroll = _scroll()
@@ -759,15 +773,28 @@ func _build_inspector() -> void:
 	_live_stats.add_child(_full_specs_box)
 	_populate_full_specs(_full_specs_box, t)
 
-	_delta_stats = _column(4)
-	_delta_stats.hide()
-	arm_body.add_child(_delta_stats)
+	var action_well := _panel(sy_theme.well_box(k, 10.0, 8.0))
+	action_well.name = "ActionWell"
+	action_well.size_flags_horizontal = SIZE_FILL
+	action_well.size_flags_vertical = SIZE_EXPAND_FILL
+	lower.add_child(action_well)
+
+	var action_rail := _column(6)
+	action_rail.name = "ActionRail"
+	action_rail.custom_minimum_size.x = px(182 if not _compact else 164)
+	action_rail.size_flags_horizontal = SIZE_EXPAND_FILL
+	action_rail.size_flags_vertical = SIZE_EXPAND_FILL
+	action_well.add_child(action_rail)
+
+	var rail_title := Kit.label("SHIP ORDERS", 22, k, SYTheme.TEXT, Kit.head_font(), false)
+	rail_title.name = "ActionRailTitle"
+	action_rail.add_child(rail_title)
+	action_rail.add_child(_divider())
 
 	var action_col := _column(6)
-	action_col.custom_minimum_size.x = px(182 if not _compact else 164)
-	action_col.size_flags_horizontal = SIZE_FILL
+	action_col.size_flags_horizontal = SIZE_EXPAND_FILL
 	action_col.size_flags_vertical = SIZE_EXPAND_FILL
-	lower.add_child(action_col)
+	action_rail.add_child(action_col)
 	_build_actions(action_col)
 
 	# Bottom full-width Leave Shipyard bar lives in _leave_slot (docked by CampaignUI._page_finish)
@@ -849,16 +876,27 @@ func _build_captain_and_tiles(parent: VBoxContainer, cap: Dictionary, t: Diction
 	if C.jt(cap["pending"]):
 		right.add_child(_campaign_button("Choose promotion perk", "promote", selected["uid"]))
 
-	# The four ship stats: ARMOR, SPEED, TURNS, COMMAND (values from C.derive and tables.json, hover words from rules.gd).
+	# The ship stats no track shows: ARMOR, TURNS, COMMAND (values from C.derive and tables.json, hover words from
+	# rules.gd; SPEED reads once, on its compare track, issue 4030 R2).
 	# Issue 3352 run 4 (Audit #4 check 4, "remove every card"): passive numbers get no frame; type and spacing carry them.
 	var tiles := _row(18)
 	tiles.size_flags_horizontal = SIZE_EXPAND_FILL
 	right.add_child(tiles)
 	var tips := SYTheme.stat_tips(C, sy_theme.rules(), selected, d)
-	tiles.add_child(_stat_tile("ARMOR", C.pct(d["armor"]), tips["ARMOR"]))
-	tiles.add_child(_stat_tile("SPEED", C.numstr(d["speed"]), tips["SPEED"]))
-	tiles.add_child(_stat_tile("TURNS", C.numstr(d["turns"]), tips["TURNS"]))
-	tiles.add_child(_stat_tile("COMMAND", C.numstr(t["cp"]), tips["COMMAND"]))
+	var vals := _tile_values(selected)
+	for cap_key in TILES:
+		tiles.add_child(_stat_tile(cap_key, _tile_text(cap_key, vals[cap_key]), tips[cap_key]))
+	# Issue 4030 R2: a preview's other trade-offs (no chip or track shows them), at most two short lines in the chips'
+	# own row, so nothing moves and nothing clips; the hover lists every change.
+	_delta_stats = _line("", SYTheme.TEXT, Kit.mono_font(), true)
+	_delta_stats.name = "PreviewTags"
+	_delta_stats.size_flags_horizontal = SIZE_EXPAND_FILL
+	_delta_stats.size_flags_stretch_ratio = 1.6
+	_delta_stats.size_flags_vertical = SIZE_SHRINK_CENTER
+	_delta_stats.max_lines_visible = MAX_TAGS
+	_delta_stats.mouse_filter = MOUSE_FILTER_PASS
+	_delta_stats.modulate.a = 0.0
+	tiles.add_child(_delta_stats)
 
 
 func _stat_tile(caption: String, value: String, tip: String) -> Control:
@@ -877,10 +915,51 @@ func _stat_tile(caption: String, value: String, tip: String) -> Control:
 	var cl := Kit.label(caption, 17, k, SYTheme.TEXT3, Kit.body_font(), false)
 	cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var vl := Kit.label(value, 20, k, SYTheme.TEXT, Kit.mono_font(), false)
-	vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var mark := DeltaMark.new(k, Kit.mono_font())
+	mark.size_flags_vertical = SIZE_SHRINK_CENTER
+	mark.hide()
+	var val_row := _row(4)
+	val_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	val_row.mouse_filter = MOUSE_FILTER_IGNORE
+	val_row.add_child(vl)
+	val_row.add_child(mark)
 	v.add_child(cl)
-	v.add_child(vl)
+	v.add_child(val_row)
+	_tiles[caption] = {"value": vl, "mark": mark, "rest": value, "tile": p}
 	return p
+
+
+# Issue 4030: a preview's chip figures: the new value with the delta shape beside it; old == new stays at rest.
+func _tile_values(ship: Dictionary) -> Dictionary:
+	var d: Dictionary = C.derive(ship)
+	return {"ARMOR": float(d["armor"]), "TURNS": float(d["turns"]), "COMMAND": float(C.HULLS[ship["tpl"]]["cp"])}
+
+
+func _tile_text(caption: String, v: float) -> String:
+	return C.pct(v) if caption == "ARMOR" else C.numstr(snappedf(v, 0.01))
+
+
+func _set_tile(caption: String, old, new, alone := false) -> void:
+	var t: Dictionary = _tiles.get(caption, {})
+	if t.is_empty():
+		return
+	var mark: DeltaMark = t["mark"]
+	var vl: Label = t["value"]
+	mark.hide()
+	vl.text = t["rest"]
+	t["tile"].set_meta("tile_state", "rest")
+	if old == null or new == null or (is_equal_approx(float(old), float(new)) and not alone):
+		return
+	vl.text = _tile_text(caption, float(new))
+	if alone:
+		t["tile"].set_meta("tile_state", "alone")
+		return
+	# Turns and armour: more is better; a dearer hull's command cost is worse.
+	var up := float(new) > float(old)
+	var step := absf(float(new) - float(old))
+	mark.set_dir(up, up != (caption == "COMMAND"), C.pct(step) if caption == "ARMOR" else C.numstr(snappedf(step, 0.01)))
+	mark.show()
+	t["tile"].set_meta("tile_state", "gain" if up else "loss")
 
 
 func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) -> void:
@@ -910,6 +989,8 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	diagram.configure(C, selected, d, k, td_tex, flip_sil, sy_theme.shield_ring_texture())
 	diagram.weapon_hovered.connect(_on_wedge_hover)
 	hbox.add_child(diagram)
+	if not _damage_cut.is_empty():
+		_add_damage_pill(diagram)
 
 	# Right (issue 4000, Option B): four aligned, unboxed compare tracks. The engraved groove is the bar; the words sit
 	# above it. At rest each shows today's figure; a preview moves only the stats that change.
@@ -950,6 +1031,40 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	_add_track(side, "speed", "SPEED", C.numstr(d["speed"]), SYTheme.TEXT, _meter(float(d["speed"]), best_speed, steel, 7, &"edge_lit"),
 		best_speed, "Movement points each activation. The bar reads against the fastest ship in your fleet.")
 	_build_funds_slot(side)
+
+
+# Issue 4030 R3 (Option 2B): the sections lost last battle as one compact warning pill overlaid on the arc bench's
+# bottom-left corner (the kit's warning shape and "Prow lost"); the repair note is its tip. The diagram lifts its
+# bottom-left callout clear of it.
+func _add_damage_pill(host: Control) -> void:
+	var cut := ", ".join(_damage_cut)
+	var pill := _panel(sy_theme.well_box(k, 6.0, 2.0))
+	pill.name = "DamagePill"
+	pill.mouse_filter = MOUSE_FILTER_PASS
+	pill.tooltip_text = "Last battle damage: %s lost. Any paid repair restores %s." % [cut, "it" if _damage_cut.size() == 1 else "them"]
+	# Unwrapped label so the pill takes its natural single-line width (plus the warning triangle's left room).
+	var hurt := _line(cut + " lost", SYTheme.TEXT2)
+	_warn_prefix(hurt)
+	hurt.name = "DamageWords"
+	hurt.mouse_filter = MOUSE_FILTER_IGNORE
+	pill.add_child(hurt)
+	host.add_child(pill)
+	var inset := float(px(6))
+	pill.anchor_left = 0.0
+	pill.anchor_right = 0.0
+	pill.anchor_top = 1.0
+	pill.anchor_bottom = 1.0
+	pill.offset_left = inset
+	pill.offset_right = inset
+	pill.offset_top = -inset
+	pill.offset_bottom = -inset
+	pill.grow_horizontal = Control.GROW_DIRECTION_END
+	pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var sync_note := func() -> void:
+		if is_instance_valid(host) and is_instance_valid(pill) and "corner_note_h" in host:
+			host.set("corner_note_h", maxf(pill.size.y, pill.get_combined_minimum_size().y) + inset * 2.0)
+	sync_note.call()
+	pill.resized.connect(sync_note)
 
 
 func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
@@ -1011,13 +1126,34 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 			bicon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			bicon.mouse_filter = MOUSE_FILTER_IGNORE
 			detail_row.add_child(bicon)
-		var stat_lbl := Kit.label(info["summary_line"], 17, k, SYTheme.TEXT2, Kit.body_font(), true, 200.0)
+		var line := _row_line(info)
+		row_wrap.set_meta("row_line", line)
+		var stat_lbl := Kit.label(line, 17, k, SYTheme.TEXT2, Kit.body_font(), true, 200.0)
 		stat_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 		detail_row.add_child(stat_lbl)
+		# Issue 4030: the lit row's corner bracket keeps clear of the row's last figure.
+		var edge := Control.new()
+		edge.custom_minimum_size.x = px(14)
+		edge.mouse_filter = MOUSE_FILTER_IGNORE
+		hrow.add_child(edge)
 
 		parent.add_child(row_wrap)
 		if i < weapons.size() - 1:
 			parent.add_child(_divider())
+
+
+# Issue 4030: an armament row reads three figures ("35 dmg · Range 5 · 72% hit"), then a plain tag only for what sets
+# the gun apart. The nominal range, falloff and exact pierce figures stay in the row's hover (weapon_summary tooltip).
+# Issue 4030 R3 (Option 2B): no "Pierces shields" or "Pierces armor" words; the row's pierce icon shows it and its hover
+# names it (weapon_summary: "Shield pierce", "Armor pierce", "Ion").
+func _row_line(info: Dictionary) -> String:
+	var parts := PackedStringArray(["%s dmg" % C.numstr(snappedf(float(info["volley"]), 0.1)), "Range %d" % int(info["max_range"]),
+		"%d%% hit" % int(info["best_hit"])])
+	if float(info["vs_sq"]) > 1.0:
+		parts.append("Anti-wing")
+	if int(info["reload"]) > 0:
+		parts.append("Reload %d" % int(info["reload"]))
+	return " · ".join(parts)
 
 
 func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
@@ -1273,14 +1409,24 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 	_preview_args = [id, action, key, slot, label]
 	var plan := PreviewOp.plan(C, action, key, slot, compare_baseline(action))
 	var changes: Array = plan["rows"].filter(func(r): return not is_zero_approx(float(r["delta"])))
-	_clear(_delta_stats)
-	_delta_stats.add_child(_section("Preview"))
+	var tags := PackedStringArray()
+	var full := PackedStringArray()
 	for row: Dictionary in changes:
-		_delta_stats.add_child(_delta_row(row, plan))
-	if changes.is_empty():
-		_delta_stats.add_child(_word("No stats change.", SYTheme.TEXT2))
-	_live_stats.hide()
-	_delta_stats.show()
+		full.append(_stat_name(row, plan) + " " + _change_text(row))
+		if not (str(row["stat_key"]) in SHOWN_ELSEWHERE):
+			var sk := str(row["stat_key"])
+			var tag_lbl := str(TAG_NAMES.get(sk, _stat_name(row, plan)))
+			var delta_val := float(row["delta"])
+			var sign_s := "+" if delta_val > 0.0 else "\u2212"
+			tags.append("%s %s%s" % [tag_lbl, sign_s, _fmt(sk, absf(delta_val))])
+	if tags.size() > MAX_TAGS:
+		var extra := tags.size() - (MAX_TAGS - 1)
+		tags = tags.slice(0, MAX_TAGS - 1)
+		tags.append("+%d more" % extra)
+	_delta_stats.text = "\n".join(tags)
+	_delta_stats.tooltip_text = "\n".join(full) if not full.is_empty() else "No stats change."
+	_delta_stats.set_meta("preview_rows", changes.duplicate(true))
+	_delta_stats.modulate.a = 1.0 if not tags.is_empty() else 0.0
 	_set_inspected(_preview_buttons.get(id))
 	_project(plan, action)
 	var uid: String = selected["uid"]
@@ -1302,21 +1448,6 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 			_podium.preview_repair(projected)
 
 
-# One row of the full change list: the kit-drawn delta shape (direction of the number; solid ember when better, hollow
-# steel when worse) and the exact words. The words keep the old to new (delta) form; colour never carries it alone.
-func _delta_row(row: Dictionary, plan: Dictionary) -> HBoxContainer:
-	var line := _row(8)
-	var mark := DeltaMark.new(k)
-	mark.set_dir(float(row["delta"]) > 0.0, bool(row["is_better"]))
-	mark.size_flags_vertical = SIZE_SHRINK_CENTER
-	line.add_child(mark)
-	var rendered := _word(_stat_name(row, plan) + " " + _change_text(row), SYTheme.TEXT, 17, Kit.mono_font())
-	rendered.size_flags_horizontal = SIZE_EXPAND_FILL
-	rendered.set_meta("preview_row", row.duplicate())
-	line.add_child(rendered)
-	return line
-
-
 func _preview_model_after(ticket: int, ship: Dictionary) -> void:
 	await get_tree().create_timer(0.18).timeout
 	if ticket == _pending_model and is_inside_tree() and not is_queued_for_deletion() and C.modal_d == null:
@@ -1329,8 +1460,10 @@ func _clear_preview(id: String, restore := true) -> void:
 	_preview_key = ""
 	_preview_args = []
 	_pending_model += 1
-	_delta_stats.hide()
-	_live_stats.show()
+	_delta_stats.text = ""
+	_delta_stats.modulate.a = 0.0
+	if _delta_stats.has_meta("preview_rows"):
+		_delta_stats.remove_meta("preview_rows")
 	_reset_meters()
 	_set_inspected(null)
 	if not restore:
@@ -1350,6 +1483,8 @@ func _reset_meters() -> void:
 		meter.queue_redraw()
 	for key in _tracks:
 		_set_track(key, null, null)
+	for cap_key in _tiles:
+		_set_tile(cap_key, null, null)
 	_reset_strip()
 	if is_instance_valid(diagram):
 		diagram.clear_proposal()
@@ -1810,8 +1945,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
-# One compare track: caption at the left; at the right the old figure (dim), the delta shape and the new figure (bright),
-# or today's figure alone at rest; the bar under them. Unboxed: the engraved groove is the bar.
+# One compare track: caption at the left; at the right the figure (today's at rest; the new one, bright, with its signed
+# change after it while an order is inspected); the bar under them. Unboxed: the engraved groove is the bar.
 func _add_track(parent: VBoxContainer, key: String, caption: String, rest: String, ink: Color, bar: Control, full: float,
 		tip: String) -> void:
 	var col := _column(4)
@@ -1825,29 +1960,25 @@ func _add_track(parent: VBoxContainer, key: String, caption: String, rest: Strin
 	var cap := _line(caption, SYTheme.TEXT2)
 	cap.size_flags_horizontal = SIZE_EXPAND_FILL
 	head.add_child(cap)
-	var was := _line("", _dim_ink(), Kit.mono_font())
-	was.hide()
-	head.add_child(was)
-	var mark := DeltaMark.new(k)
+	var now := _line(rest, ink, Kit.mono_font())
+	head.add_child(now)
+	var mark := DeltaMark.new(k, Kit.mono_font())
 	mark.size_flags_vertical = SIZE_SHRINK_CENTER
 	mark.hide()
 	head.add_child(mark)
-	var now := _line(rest, ink, Kit.mono_font())
-	head.add_child(now)
 	col.add_child(head)
 	bar.size_flags_horizontal = SIZE_EXPAND_FILL
 	col.add_child(bar)
 	parent.add_child(col)
-	_tracks[key] = {"bar": bar, "was": was, "mark": mark, "now": now, "rest": rest, "ink": ink, "full": full, "col": col}
+	_tracks[key] = {"bar": bar, "mark": mark, "now": now, "rest": rest, "ink": ink, "full": full, "col": col}
 
 
-# Old dim, the shape, new bright; only a changed stat moves (old == new stays quiet). alone: an offer without a
-# baseline (C Compare off) shows its own figure and bar, with no delta. null, null puts the track back at rest.
+# New bright with its signed change; only a changed stat moves (old == new stays quiet); the bar's ghost shows the old.
+# alone: an offer without a baseline (C Compare off) shows its own figure and bar, with no delta. null, null: at rest.
 func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
 	var t: Dictionary = _tracks.get(key, {})
 	if t.is_empty():
 		return
-	var was: Label = t["was"]
 	var mark: DeltaMark = t["mark"]
 	var now: Label = t["now"]
 	var bar: Control = t["bar"]
@@ -1855,7 +1986,6 @@ func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
 		if bar.has_meta(m):
 			bar.remove_meta(m)
 	bar.queue_redraw()
-	was.hide()
 	mark.hide()
 	now.text = t["rest"]
 	now.add_theme_color_override("font_color", t["ink"])
@@ -1874,9 +2004,7 @@ func _set_track(key: String, old, new, denom := 0.0, alone := false) -> void:
 		return
 	if is_equal_approx(o, n):
 		return
-	was.text = _track_text(key, o)
-	was.show()
-	mark.set_dir(n > o, n > o)
+	mark.set_dir(n > o, n > o, _track_text(key, absf(n - o)))
 	mark.show()
 	now.text = _track_text(key, n)
 	now.add_theme_color_override("font_color", bright)
@@ -1892,12 +2020,6 @@ func _track_text(key: String, v: float) -> String:
 		"volley":
 			return C.numstr(snappedf(v, 0.1))
 	return C.numstr(snappedf(v, 0.01))
-
-
-# The old figure: the kit's quiet ink, not its dim one (#8e96a2 is only 4.1:1 on the bench's brightest stop #2d3740;
-# RULEBOOK 9.4). Old against new reads by place and the delta shape as well as by brightness.
-static func _dim_ink() -> Color:
-	return T3.colour(&"text_quiet")
 
 
 func _track_values(ship: Dictionary) -> Dictionary:
@@ -1925,6 +2047,10 @@ func _project(plan: Dictionary, action: String) -> void:
 		_set_track("shield", was["shield"], now["shield"], maxf(was["shield"], now["shield"]), alone)
 		_set_track("volley", was["volley"], now["volley"], maxf(float(_tracks["volley"]["full"]), now["volley"]), alone)
 		_set_track("speed", was["speed"], now["speed"], maxf(float(_tracks["speed"]["full"]), now["speed"]), alone)
+		var tw := _tile_values(selected)
+		var tn := _tile_values(after)
+		for cap_key in tw:
+			_set_tile(cap_key, tw[cap_key], tn[cap_key], alone)
 		if is_instance_valid(diagram) and action in ["refit", "upgradeMk", "buyHull"]:
 			var tex: Texture2D = null
 			var flip := false
@@ -1982,17 +2108,14 @@ func _build_funds_slot(side: VBoxContainer) -> void:
 	var figures := _row(6)
 	figures.mouse_filter = MOUSE_FILTER_IGNORE
 	figures.alignment = BoxContainer.ALIGNMENT_END
-	var fw := _line("", _dim_ink(), Kit.mono_font())
-	fw.hide()
-	figures.add_child(fw)
-	var fm := DeltaMark.new(k)
+	var fn := _line(C.numstr(C.z0(C.RUN.get("bio" if bio else "credits"))), SYTheme.TEXT, Kit.mono_font())
+	figures.add_child(fn)
+	var fm := DeltaMark.new(k, Kit.mono_font())
 	fm.size_flags_vertical = SIZE_SHRINK_CENTER
 	fm.hide()
 	figures.add_child(fm)
-	var fn := _line(C.numstr(C.z0(C.RUN.get("bio" if bio else "credits"))), SYTheme.TEXT, Kit.mono_font())
-	figures.add_child(fn)
 	_funds_row.add_child(figures)
-	_funds = {"was": fw, "mark": fm, "now": fn, "caption": fl, "rest": fn.text}
+	_funds = {"mark": fm, "now": fn, "caption": fl, "rest": fn.text}
 	slot.add_child(_funds_row)
 	_funds_row.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_strip_warn = _warn_word("")
@@ -2033,17 +2156,14 @@ func _gauge_group(flow: HBoxContainer, caption: String, used: float, cap: float,
 	view.set_meta("cap", cap)
 	view.set_meta("per", maxf(cap, 1.0) / float(cells))
 	grp.add_child(view)
-	var was := _line("", _dim_ink(), Kit.mono_font())
-	was.hide()
-	grp.add_child(was)
-	var mark := DeltaMark.new(k)
-	mark.size_flags_vertical = SIZE_SHRINK_CENTER
-	mark.hide()
-	grp.add_child(mark)
 	var rest := "%s/%s" % [C.numstr(used), C.numstr(cap)]
 	var now := _line(rest, SYTheme.TEXT, Kit.mono_font())
 	grp.add_child(now)
-	view.set_meta("readout", {"was": was, "mark": mark, "now": now, "rest": rest, "overlay": over})
+	var mark := DeltaMark.new(k, Kit.mono_font())
+	mark.size_flags_vertical = SIZE_SHRINK_CENTER
+	mark.hide()
+	grp.add_child(mark)
+	view.set_meta("readout", {"mark": mark, "now": now, "rest": rest, "overlay": over})
 	flow.add_child(grp)
 	return view
 
@@ -2057,9 +2177,7 @@ func _set_gauge(view: Control, after: float) -> void:
 		return
 	var ro: Dictionary = view.get_meta("readout")
 	view.set_meta("after", after)
-	ro["was"].text = C.numstr(used)
-	ro["was"].show()
-	ro["mark"].set_dir(after > used, after <= cap)
+	ro["mark"].set_dir(after > used, after <= cap, C.numstr(absf(after - used)))
 	ro["mark"].show()
 	ro["now"].text = "%s/%s" % [C.numstr(after), C.numstr(cap)]
 	ro["overlay"].queue_redraw()
@@ -2072,13 +2190,11 @@ func _reset_strip() -> void:
 		var ro: Dictionary = view.get_meta("readout")
 		if view.has_meta("after"):
 			view.remove_meta("after")
-		ro["was"].hide()
 		ro["mark"].hide()
 		ro["now"].text = ro["rest"]
 		ro["overlay"].queue_redraw()
 	if is_instance_valid(_funds_row):
 		_funds_row.show()
-		_funds["was"].hide()
 		_funds["mark"].hide()
 		_funds["now"].text = _funds["rest"]
 		_funds_row.set_meta("funds_state", "rest")
@@ -2103,9 +2219,7 @@ func _project_strip(plan: Dictionary, action: String, after: Dictionary) -> void
 		var funds := float(C.z0(C.RUN.get(purse)))
 		var left := funds - price
 		_funds["caption"].text = "BIOMASS" if purse == "bio" else "CREDITS"
-		_funds["was"].text = C.numstr(funds)
-		_funds["was"].show()
-		_funds["mark"].set_dir(false, false)
+		_funds["mark"].set_dir(false, false, C.numstr(price))
 		_funds["mark"].show()
 		_funds["now"].text = C.numstr(left)
 		_funds_row.set_meta("funds_state", "preview")
@@ -2176,27 +2290,29 @@ func _tipped(c: Control, tip: String) -> Control:
 	return c
 
 
-# The delta shape: a triangle whose apex points the way the number moves; solid ember when the change is better, a
-# hollow steel outline when worse (shape and colour together, never colour alone). Drawn at the kit's 17 px glyph box.
-class DeltaMark extends Control:
+# Issue 4030 R2 (Ryan: "so many arrows"): a change reads as its signed figure after the new value ("+41", "−12"),
+# verd when the change is better and the bench's warm red when worse. The sign carries the direction and the colour the
+# judgement, so colour is never alone; the bar's ghost and the arc bench show the old figure.
+class DeltaMark extends Label:
 	var k := 1.0
 	var up := true
 	var better := true
 
-	func _init(scale_k := 1.0) -> void:
+	func _init(scale_k := 1.0, face: Font = null) -> void:
 		k = scale_k
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		custom_minimum_size = Vector2.ONE * float(T3.px(T3.MARK_SIZE, k))
+		custom_minimum_size.x = float(T3.px(T3.MARK_SIZE, k))
+		if face != null:
+			add_theme_font_override("font", face)
+		add_theme_font_size_override("font_size", T3.px(17.0, k))
 
-	func set_dir(is_up: bool, is_better: bool) -> void:
+	func set_dir(is_up: bool, is_better: bool, figure := "") -> void:
 		up = is_up
 		better = is_better
 		set_meta("delta_up", up)
 		set_meta("delta_better", better)
-		queue_redraw()
-
-	func _draw() -> void:
-		T3.draw_delta(self, size * 0.5, up, better, k, minf(size.x, size.y) / maxf(k, 0.01))
+		text = ("+" if up else "−") + figure
+		add_theme_color_override("font_color", GS.VERD if better else SYTheme.HULL_LOW_BENCH)
 
 
 # Draws over a level gauge's recessed cells: the used part in steel (T3.draw_fill), cells an order would take lit ember,

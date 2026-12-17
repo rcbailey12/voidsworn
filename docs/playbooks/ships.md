@@ -394,6 +394,8 @@ Each line below is a ruling Ryan made; the source is named so anyone can check i
    Why: Ryan, 15:16 UTC on the issue 2894 run 4 close-up: "there's something odd hjappening with the weapons and sacs. they
    don't look integrated in, there's a weird gap on the right, there's just random circles of color"; 15:17 UTC: "chorus
    should all look organic and grown together, not individual parts bolted on to eachother".
+20. **One cohesive ship (R588, Ryan, Dec 14 2026).** The joins, the light bar and the pre-bake preview list in section 11
+   bind every hull, part, strike craft, station and weapon kit of every faction (RULEBOOK 5.19).
 
 ### Named variant parts (issue 812)
 
@@ -966,3 +968,82 @@ gradient, sharing its sheet with 1463 SG); P2 folds into active bakes (1680 map 
 1684 Hullbreaker mesh diet and relief, tied to the 1645 hitch, 1685 faction idle motion). None of it holds an active
 gameplay PR.
 
+## 11. One cohesive ship: joins, the light bar and the pre-bake preview (Ryan, Dec 14 2026, R588; RULEBOOK 5.19)
+
+The Dec 12 to 14 final bakes fixed the same kinds of fault six times, once per faction. This section is the shared
+standard those fixes add up to. Each faction keeps its own language (factions.md, R540, items 18 and 19 above); what is
+shared is the craft. The full reference, the before and after evidence links and the six-faction audit with its one
+cleanup list are in `contrib/muse/design/ship_cohesion_standard.md`. Item 14 (one fix reaches every ship) still holds:
+a cohesion fix lands in the kit when the kit causes it, and a sheet-only fix (R584) names the sibling ships that share the
+pattern in its pull request.
+
+1. **Read the whole silhouette first.** Before changing a part, walk the nine blob-sweep cells (bow, midship, stern from
+   top, side and below) and say for each join how armour, frames, ribs or ribbons and the outer skin carry through it. A
+   part that reads as added on top of the hull fails even when every check passes.
+2. **Grown joins: sculpt the host, then dress it.** An organ, vent, launch fold or weapon root that grows from the skin is
+   made by moving the host surface before the surface pass, so the pass treats it as the body. Chorus: swell the hull mesh
+   into each knoll, sac and mouth before `grow()` (#3956: `swell_hull()`, `swell_mouths()`, `grow_relax()` in
+   `chorus_C13.py` and `chorus_C14.py`). Never a collar ring, seam patch, stacked disc or skin snapshot laid over a finished
+   surface, and never a room tucked so close to the skin that it shows through (#3956: C13's bile room read as a lime
+   patch on the belly).
+3. **Seated weapons: the seat rises out of the hull.** A turret or gun sits on a seat at least as wide as it is tall that
+   grows from the deck or flank: Hullbreaker plated shoulder housing and stepped iron barbette with a base plate and collar
+   (#3954, A17 P1 and S1), Eclipse teardrop barbette or hull-fused EW-1 apron (#3830 E11, E15 `_teardrop_fairing`),
+   Glasswright pearl knot or fluted cowl grown from a ribbon (#3957, #3972). Never a bare box stilt, post, round drum or
+   stepped plinth standing on a neck. Arc and superfire clearance stay checked by the fit check.
+4. **Spinal weapons: a channel through the ship.** The hull loft runs to the bow face at its own datum and the weapon's
+   trench or bore is cut into it, fed from behind by the ship's own lines (bus bars, trunks, manifold) and framed at the
+   mouth by the hull (#3955 H9E: the canyon closes into the open ion trench under a lintel flush with the ridge). Never a
+   separate bow block, cap or pod that stops the hull's lines.
+5. **Flush fittings: the local surface, not a fixed axis.** Plates, boxes, window clusters, vents, hatches and light
+   strips on a tapering or curved face take their position and normal from the surface at that point (#3955: IM5's
+   `surf()` in H10 and O2 replaced `(0, side, 0)` on a tapering band that left a sawtooth from above). A fixed axis normal
+   is right only on a constant-beam face; say so in a comment where it is used. Coincident faces are a fault too: a plate
+   whose underside lies exactly on the beam bakes black on CPU and open on OptiX (#3864: O3's rail plates stand on a toe).
+6. **Ends into a host: no blunt cuts, no broken wires.** A ribbon, strand, cane or rail ends by tapering into a ring,
+   wrapping into an aperture, sinking under a barrel root or meeting another seam (#3957 GA1: twelve ribbons taper into the
+   first bow ring and wrap the stern aperture; CD5 canes curl over the drives). A fine repeating pattern (lattice,
+   filigree, leading) that would have to break round vents, tapers and windows lives in baked shader and normal relief, not
+   in 3D wires (#3972: the baked `gw_mosaic` diamond leading with raised bevel normals on GP1 and GW4).
+7. **The light bar.** No light in any faction is a flat single-note patch. Every engine throat, vent, radiator, window,
+   running light, lens, gem, weapon tip and bile slit has three things:
+   - **Recess:** it sits below the skin in a housing with a lip or wall (#3953: the spire crown bed sunk 0.022 under the
+     cooling bars; #3954: the running lamp in a collar).
+   - **Frame:** louvres, a cage, mullions, a silver ring or a lip cross or surround it (#3953: dark forged iron slats;
+     #3954: two upright bars and a cross rib; #3957 brief: a recessed, silver-ringed drive aperture in place of the flat white octagon).
+   - **Grade:** it bakes as a ramp from dark edges to a hot core through the faction's engine glow map (`ENGINE_GLOW`
+     `extra_zones` in the faction stack, as Sunward, Hullbreaker ships, Eclipse and Meridian's blue line do), or its
+     geometry is faceted so it shows several tones (#3972: faceted amber hearts and cut prism tips). Peaks stay under the
+     0.8 glow line.
+   Slats and bars scale with their pitch, and nothing passes through a cap or another part (#3953: fins stop 0.015 under
+   the swept cap; slats cover any fin gap over 0.26). A light still made by a kit's flat `glow_material()` path is an
+   audit item until it meets the bar or the pull request says why it is exempt (for example a light the game darkens until
+   ignition).
+8. **The pre-bake preview.** A bake keeps every geometry defect exactly, so cohesion is judged before baking. Before any
+   Colab review bake or final bake, the job posts unbaked CPU Cycles close renders, before and after at the same camera
+   (sheets at most 720 px tall plus native 1:1 crops, as #3955 and #3956 did), of every join and light it touched, and
+   answers this list with one line each:
+   - blunt cutoff or a strand that stops short of a host;
+   - gap, open seam, backface or hollow at a join;
+   - second surface: collar, patch, disc or skin laid over the body;
+   - floating piece with no structural tie;
+   - stilt, post, drum or plinth under a weapon;
+   - fitting crooked to its face, or a coincident face;
+   - flat single-note light, or a light with no recess or frame;
+   - part through a cap, fin or another part;
+   - interior showing through the skin.
+   The R547 final views (item 17) stay the last gate before a final bake; this list makes sure they show a finished ship.
+9. **The faction lines.** What each faction's fix taught, in that faction's language:
+   - **Sunward (#3953):** radiators, vents, spire caps and turret bustles are dark forged iron louvres over a recessed
+     furnace bed that grades charred black, cherry, ember, molten amber; no flat yellow or orange patch.
+   - **Hullbreakers (#3954):** turrets on solid armoured barbettes; running lights are recessed caged salvage lamps with a
+     graded lens, never painted stickers. The patchwork stays irregular (R243).
+   - **Meridian (#3955, #3864):** spinal weapons are channels built through the hull; plates, boxes and windows flush to the
+     local tangent and normal; machined plates stand on a toe, never on a coincident face.
+   - **Chorus (#3956, R550):** organs, vents and launch folds are swollen out of the hull mesh before `grow()`; zero collar
+     rings, seam patches or interior leaks.
+   - **Glasswrights (#3957, #3972):** blown-glass ribbons flow unbroken into bow lances, hangar frames and stern caps; the
+     lattice is continuous baked relief; turrets grow from the ribbons (a fluted pearl cowl over twin prongs on a circular
+     turning waist); weapon tips are multi-toned faceted stones, never single-colour cones.
+   - **Eclipse (#3830, #3820):** every weapon sits on the EW-1 seat language (hull-fused apron or teardrop barbette, no neck
+     or pedestal), flush with the hull on capitals, variants and craft alike.

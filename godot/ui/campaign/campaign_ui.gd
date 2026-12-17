@@ -927,28 +927,29 @@ func _desk() -> Control:
 		var b = _crest_tab(str(f), tab_w, crests)
 		if b != null: strip.add_child(b)
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
-	# the faction, unboxed: who they are on the left, the rule they fight by on the right
-	var fr = HBoxContainer.new(); fr.add_theme_constant_override("separation", px(48)); v.add_child(fr)
-	# Wave 2E (issue 4019): the faction's signature move in one beat sits beside its name, inside the row's own height
-	var who_row = HBoxContainer.new(); who_row.name = "FactionWho"; who_row.add_theme_constant_override("separation", px(18 if cmp else 24)); who_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who_row.size_flags_stretch_ratio = 1.3; fr.add_child(who_row)
-	var who = VBoxContainer.new(); who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who_row.add_child(who)
+	# Issue 4030 R2 (Ryan: "things aren't aligned"): the faction row stands on the admiral row's two columns. Who they
+	# are sits over the admiral tiles; the battle rule (its glyph in a recess, then its name and words) spans the dossier
+	# exactly, left edge to right edge, so nothing floats or indents between the two rows.
+	var col_gap := 22 if cmp else 34
+	var tiles_w := floorf(cw * DESK_TILES)
+	var fr = HBoxContainer.new(); fr.name = "FactionRow"; fr.add_theme_constant_override("separation", px(col_gap)); v.add_child(fr)
+	var who = VBoxContainer.new(); who.name = "FactionWho"; who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.custom_minimum_size.x = tiles_w; fr.add_child(who)
 	var fname := Kit.heading(str(C.FACTIONS[fac]["n"]), 32 if cmp else 46, k); fname.name = "FactionName"; who.add_child(fname)
 	# R177 Say less: the line that says how the fleet fights stays; the history behind it is one hover away
 	var blurb := _blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
 	var bl = Kit.label(blurb[0], 18, k, GS.TEXT2); bl.name = "FactionBlurb"; bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.add_child(bl)
 	if blurb[1] != "": bl.tooltip_text = blurb[1]; bl.mouse_filter = Control.MOUSE_FILTER_PASS
-	who_row.add_child(_desk_diagram(fac))
-	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 8)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rules)
+	var rule_row = HBoxContainer.new(); rule_row.name = "BattleRule"; rule_row.add_theme_constant_override("separation", px(18 if cmp else 24)); rule_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rule_row)
+	rule_row.add_child(_desk_diagram(fac))   # Wave 2E (issue 4019): the rule in one beat, its glyph
+	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 6)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rule_row.add_child(rules)
 	var FR = C.TB.FAC_RULES.get(fac, {})
-	if not cmp: rules.add_child(gap(8))
 	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, GS.TEXT3, Kit.medium_font(), false))
 	var rl = Kit.label(str(FR.get("d", "")), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
 	v.add_child(T3.tick_divider(k, T3.IDENTITY))
-	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them
-	var col_gap := 22 if cmp else 34
+	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them, on the faction row's columns
 	var selection := hbox(col_gap)
+	selection.name = "AdmiralRow"
 	v.add_child(selection)
-	var tiles_w := floorf(cw * DESK_TILES)
 	var col := vbox(8 if cmp else 18); col.custom_minimum_size.x = tiles_w; col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; selection.add_child(col)
 	col.add_child(Kit.section("Admiral", k))
 	var grid := GridContainer.new()
@@ -1082,32 +1083,34 @@ func _admiral_card(id, w: float) -> Control:
 		select.pressed.connect(func(): _campaign_action("pickAdmiral", aa))
 		Kit.wire_sound(select, cue_role("pickAdmiral", "tab"))
 	card.add_child(select)
-	var row := hbox(14)
+	var narrow_card := w / k < 235.0
+	var row := hbox(8 if narrow_card else 14)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	select.add_child(row)
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_left = px(12)
-	row.offset_right = -px(12)
-	var side := 72 if _desk_compact else 92
-	row.add_child(_portrait_bezel(id, side, 3))
+	row.offset_left = px(8 if narrow_card else 12)
+	row.offset_right = -px(8 if narrow_card else 12)
+	var side := 52 if narrow_card else (72 if _desk_compact else 92)
+	row.add_child(_portrait_bezel(id, side, 2 if narrow_card else 3))
 	var info := vbox(2)
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(info)
-	var name_line := Kit.label(_admiral_title(id), 20, k, GS.TEXT if picked else GS.TEXT, GS.medium(), false)
-	var doctrine := Kit.label(str(a.doc), 18, k, GS.TEXT2, GS.medium(), false)
+	var name_line := Kit.label(_admiral_title(id), 17 if narrow_card else 20, k, GS.TEXT if picked else GS.TEXT, GS.medium(), false)
+	var doctrine := Kit.label(str(a.doc), 17 if narrow_card else 18, k, GS.TEXT2, GS.medium(), false)
 	for line: Label in [name_line, doctrine]:
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info.add_child(line)
 	var fit := func():
-		select.custom_minimum_size.y = maxf(px(side + 6 + (22 if _desk_compact else 34)), info.get_combined_minimum_size().y + px(24))
+		var pad_y := px(16) if narrow_card else px(24)
+		select.custom_minimum_size.y = maxf(px(side + 6 + (16 if narrow_card else (22 if _desk_compact else 34))), info.get_combined_minimum_size().y + pad_y)
 	info.minimum_size_changed.connect(fit)
 	fit.call()
 	var links := hbox(6)
 	card.add_child(links)
-	if C.LINEAGE_TREES.has(id): add(links, kbtn("Lineage", "lineage", id, "link", 17))
+	if C.LINEAGE_TREES.has(id) and not _desk_fresh(): add(links, kbtn("Lineage", "lineage", id, "link", 17))
 	if not owned:
 		var unlock: String = "Unlock: " + C.numstr(a.cost) + " renown"
 		var buy := kbtn(unlock, "buyAdmiral", id, "link", 17)
@@ -1151,11 +1154,20 @@ func _admiral_dossier(id, w: float) -> Control:
 		wv.add_child(Kit.label(("Command: " + str(a.cmd.n)).to_upper(), 18, k, T3.colour(&"act"), Kit.medium_font(), false))
 		if ct != "": wv.add_child(Kit.label(ct, 18, k, GS.TEXT))
 		info.add_child(well)
-	info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
-	var fb := T3.frame_box(T3.IDENTITY, k)
-	info.add_child(_desk_mastery(id, w - fb.get_margin(SIDE_LEFT) - fb.get_margin(SIDE_RIGHT) - px(side + 8) - px(18 if cmp else 26)))
+	if not _desk_fresh():   # issue 4030 R2: a first run with no progress yet shows no mastery, bench or lineage words
+		info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
+		var fb := T3.frame_box(T3.IDENTITY, k)
+		info.add_child(_desk_mastery(id, w - fb.get_margin(SIDE_LEFT) - fb.get_margin(SIDE_RIGHT) - px(side + 8) - px(18 if cmp else 26)))
 	body.add_child(_fleet_well(a, w - px(44)))
 	return panel
+
+# Issue 4030 R2: a fresh profile (no run played, no admiral with mastery XP) has nothing to read in Mastery 0/8, the
+# benched XP share or Lineage yet, so the desk leaves them out until the first run ends or any XP lands.
+func _desk_fresh() -> bool:
+	if int(C.z0(C.META["stats"].get("runs"))) > 0: return false
+	for aid in C.ADMIRALS:
+		if C.masteryXP(aid) > 0.0: return false
+	return true
 
 # Mastery as AD-4 draws it: MASTERY l/n with the next unlock on the right, one recessed steel-rimmed cell per level on
 # the kit's level gauge (the next one filling, in VERD), and the bench line under it.
@@ -1464,7 +1476,26 @@ func _desk_flagship(cell: Control, hid: String) -> void:
 		cell.add_child(_desk_podium)
 		_desk_podium.setup(C, {"tpl": hid, "uid": "desk_preview", "name": str(C.HULLS[hid]["n"])}, accent, _reduce_motion())
 		_desk_podium.set_meta("podium_key", key)
+		# the podium builds on ready (off-tree pages); this runs after its own build, which was connected first
+		if _desk_podium.is_node_ready(): _calm_desk_sun(_desk_podium)
+		else: _desk_podium.ready.connect(_calm_desk_sun.bind(_desk_podium), CONNECT_ONE_SHOT)
 	_desk_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+# Issue 4030: in the desk's small thumbnail the podium's Hollow Sun sat right behind the hull and outshone it. Only this
+# thumbnail's own copy is calmed (its disc, lensed arcs and warm light); the core stays black and the big podium is unchanged.
+const DESK_SUN_K := 0.4
+func _calm_desk_sun(pod: Control) -> void:
+	if not is_instance_valid(pod): return
+	for star in pod.find_children("DeadStar", "", true, false):
+		for n in star.find_children("*", "", true, false):
+			if n is MeshInstance3D and n.material_override is ShaderMaterial:
+				var m: ShaderMaterial = n.material_override
+				for pn in ["gain", "arc_gain", "photon"]:
+					var v = m.get_shader_parameter(pn)
+					if v is float: m.set_shader_parameter(pn, v * DESK_SUN_K)
+			elif n is OmniLight3D:
+				(n as OmniLight3D).light_energy *= DESK_SUN_K
+		star.set_meta("desk_calmed", DESK_SUN_K)
 
 func _run_opts_summary() -> String:
 	var bits = []
@@ -2016,6 +2047,7 @@ func _briefing_column() -> Control:
 	next_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; next_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; rh.add_child(next_l)
 	next_l.tooltip_text = _wrap_words(CampaignTips.MAP_MORE); next_l.mouse_filter = Control.MOUSE_FILTER_PASS   # issue 4012 (R177): the map card's longer words
 	var det = tbtn("Route details", 17, 28, _open_overlay.bind("route")); rh.add_child(det)
+	det.name = "RouteDetails"
 	var sc = ScrollContainer.new(); sc.name = "OrdersScroll"; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.mouse_filter = Control.MOUSE_FILTER_PASS
 	var routes_v = vbox(8); routes_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; routes_v.mouse_filter = Control.MOUSE_FILTER_IGNORE; sc.add_child(routes_v)
@@ -2024,7 +2056,12 @@ func _briefing_column() -> Control:
 	var rb = PanelContainer.new(); rb.name = "RouteBlock"; rb.mouse_filter = Control.MOUSE_FILTER_STOP
 	rb.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(rb)
 	var rv = vbox(8); rv.mouse_filter = Control.MOUSE_FILTER_IGNORE; rb.add_child(rv)
-	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(padded(_lookahead_strip(), 6)); rv.add_child(_jump_button())
+	# Issue 4030 R3 (Ryan: stop over-explaining): NEXT JUMP holds the jump options and JUMP TO only. The look-ahead lines
+	# (Ahead N fights, Met this sector, No repair before boss, the hunt clock) stay built for the map's hover links but
+	# hidden; their sentences are the Route details button's hover, and the route overlay keeps the full figures.
+	_look_ui["details"] = det
+	var look := padded(_lookahead_strip(), 6); look.name = "LookAheadHost"; look.visible = false
+	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(look); rv.add_child(_jump_button())
 	v.add_child(rb)
 	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
 	var host := Control.new()
@@ -2299,6 +2336,26 @@ func _update_lookahead() -> void:
 		var hull := "Fleet hull at %d%%, weakest ship at %d%%." % [int(round(float(fc.get("avg", 0.0)) * 100.0)), int(round(float(fc.get("low", 0.0)) * 100.0))]
 		(_look_ui["repair"] as Control).set_meta("warn", warn)
 		(_look_ui["repair"] as Control).tooltip_text = _wrap_words((REPAIR_MORE + " " + hull) if warn else (hull + " A way on from %s passes a repair stop before the flagship." % here))
+	_details_tip()
+
+
+# Issue 4030 R3: the hidden look-ahead lines' sentences, gathered on the Route details button's hover: the ways on, the
+# repair warning for a hurt fleet, and the Hunter's clock when his own strip is not showing it.
+func _details_tip() -> void:
+	var det = _look_ui.get("details")
+	if det == null or not is_instance_valid(det): return
+	var parts := PackedStringArray()
+	for key in ["route", "repair", "hunt"]:
+		var line = _look_ui.get(key)
+		if line == null or not is_instance_valid(line): continue
+		if key == "hunt" and not (_look_ui["box"] as Control).is_ancestor_of(line): continue   # his strip shows the clock
+		var tip := str((line as Control).tooltip_text)
+		if tip != "": parts.append(tip)
+	var text := "\n\n".join(parts) if not parts.is_empty() else "Open the route details for the picked stop."
+	det.tooltip_text = text
+	var btn = det.get_meta("button", null)
+	if btn is Control and is_instance_valid(btn):
+		(btn as Control).tooltip_text = text
 const REPAIR_MORE := "Your fleet is hurt and this way has no repair stop before the flagship."
 
 # the detail under the list for the picked route: the objective, the enemy's archetype, a modifier, the board, the estimate
@@ -3790,12 +3847,29 @@ func _modal(md: Dictionary) -> void:
 					var option: Dictionary = C.VICTORY_REWARDS[id]
 					add(v, choice(option.n, option.d, "rewardNext", id, acts))
 				v.add_child(_modal_rule())
+			var extra_line: String = str(d.get("extra", ""))
 			if not sm.is_empty():
 				var tally: String = C.numstr(sm["kills"]) + " enemy ship" + ("" if int(sm["kills"]) == 1 else "s") + " destroyed in " + C.numstr(sm["rounds"]) + " round" + ("" if float(sm["rounds"]) == 1 else "s") + "."
+				var pay_tip := ""
 				if victory and not finale:
+					# Issue 4030 R3 (Ryan: one clean credit total): battle pay and the node's spoils read as one figure; the split
+					# is the line's hover.
 					var biomass: bool = d.get("econ") is Dictionary and d["econ"].has("bio")
-					tally += " " + c("Battle pay +", VERD) + n_(C.numstr(d["econ"]["bio"] if biomass else d["credits"]), VERD) + c(" biomass." if biomass else " credits.", VERD)
-				v.add_child(rich(tally, 17))
+					var unit: String = " biomass" if biomass else " credits"
+					var pay := float(d["econ"]["bio"] if biomass else d["credits"])
+					var split := _spoils_split(extra_line, unit)
+					var spoils: float = split[0]
+					extra_line = split[1]
+					var spoil_parts: Array = split[2]
+					tally += " " + c("+", VERD) + n_(C.numstr(pay + spoils), VERD) + c(unit + ".", VERD)
+					var tip_bits := PackedStringArray(["Battle pay +" + C.numstr(pay)])
+					for sp in spoil_parts:
+						tip_bits.append(str(sp["label"]) + " +" + C.numstr(float(sp["amount"])))
+					pay_tip = " · ".join(tip_bits) + unit + "."
+				var tally_lbl := rich(tally, 17)
+				tally_lbl.name = "VictoryTally"
+				tally_lbl.tooltip_text = pay_tip
+				v.add_child(tally_lbl)
 			var fates := PackedStringArray()
 			var lost := PackedStringArray()
 			if victory and not sm.get("lost", []).is_empty():
@@ -3813,7 +3887,7 @@ func _modal(md: Dictionary) -> void:
 			var econ: Dictionary = d["econ"] if d.get("econ") is Dictionary else {}   # issue 1178: faction economies on the victory card
 			if econ.has("cullet"): p.call("Cullet from the lost glass: +" + C.numstr(econ["cullet"]) + " credits.", VERD)
 			if econ.has("core"): p.call("Mind-stamp recovered: the " + str(C.HULLS[econ["core"]]["n"]) + " can be rebuilt at a shipyard.", VERD)
-			if d.get("extra", "") != "": p.call(d["extra"], VERD)
+			if extra_line != "": p.call(extra_line, VERD)
 			for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 			var report_data := AfterAction.source(sm, R)
 			var report_host: VBoxContainer = v
@@ -4011,6 +4085,35 @@ func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: Str
 			v.add_child(lbl(str(ship["name"]) + ": " + C.fitBlock(ship, module_id), 17, BONE3))
 	else:
 		v.add_child(ships)
+
+# Issue 4030 R3: fold the node's "Spoils: +N <unit>." and any "Vault spoils: +N <unit>." clauses (campaign.gd winBattle)
+# into [total_spoils, the rest of the extra line, matched parts], so the victory card shows one total with the split on
+# hover. Only spoils in the same purse fold in; unrelated clauses (field repair, vault refit) stay visible.
+static var _spoils_re: RegEx = null   # not GPU: compiled text pattern
+
+
+static func _spoils_split(extra: String, unit: String) -> Array:
+	if _spoils_re == null:
+		_spoils_re = RegEx.create_from_string("(?:^|(?<=\\s))(Vault spoils|Spoils): \\+([0-9][0-9,.]*)( [a-z]+)\\.")
+	var total := 0.0
+	var parts: Array[Dictionary] = []
+	var keep := ""
+	var pos := 0
+	for m in _spoils_re.search_all(extra):
+		if m.get_string(3) != unit:
+			continue
+		keep += extra.substr(pos, m.get_start() - pos)
+		pos = m.get_end()
+		var amt := float(m.get_string(2).replace(",", ""))
+		total += amt
+		parts.append({"label": m.get_string(1), "amount": amt})
+	if parts.is_empty():
+		return [0.0, extra, []]
+	keep += extra.substr(pos)
+	while keep.contains("  "):
+		keep = keep.replace("  ", " ")
+	return [total, keep.strip_edges(), parts]
+
 
 # Issue 1402, layout A (Ryan's pick): the wreck ledger list. Picks are preview only until Confirm salvage.
 const WreckLedger = preload("res://ui/campaign/wreck_ledger.gd")

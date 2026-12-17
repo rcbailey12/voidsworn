@@ -101,10 +101,10 @@ func _forecast(b: Battle, ship: Dictionary, foe: Dictionary) -> bool:
 			weapon_tip = region.tip.get_slice("\n", 0)
 	var footer := ""
 	for item in card.items:
-		if item.t.begins_with("Expected volley"):
-			footer = item.t
+		if str(item.get("role", "")) == "volley":
+			footer = (footer + " " + str(item.t)).strip_edges()
 	print("Pinned: ", weapon_tip, " / ", footer)
 	_check(weapon_tip.contains(figure) and weapon_tip.contains("about %d damage" % total)
-		and footer.contains("Expected volley: %d dmg" % total), "pinned weapon and volley total")
+		and footer == "EXPECTED VOLLEY %d" % total, "pinned weapon and volley total")
 	card.free()
 	return true

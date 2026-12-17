@@ -125,11 +125,11 @@ func loss_record(i: int, ship: Dictionary) -> Dictionary:
 		"killer_ship_id": "e1", "killer_ship_name": "Cordon", "killer_ship_class": "Destroyer", "weapon_id": "lance",
 		"weapon_name": "Lance", "hazard_name": "", "round": 3 + i, "battle": 3, "sector": 1, "final_damage": 40.0 + i, "assists": []}
 
-func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "vex") -> Array:
+func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "vex", mastery := 10.0) -> Array:
 	C.rng.rnd_seed(4015)
 	C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false
 	C.META["renown"] = 34; C.META["stats"]["losses"] = 2; C.META["stats"]["wins"] = 1
-	C.META["mastery"][admiral] = 10
+	C.META["mastery"][admiral] = mastery
 	var heirs: Array = C.shadowAdmirals(fac, admiral)
 	for id in heirs: C.META["mastery"][id] = 2 + heirs.find(id) * 1.25
 	C.META["heirs"][fac] = heirs[0]
@@ -153,6 +153,28 @@ func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "
 		R["fleet"] = []; ui._end_last_flagship = {}
 	C.endRun(false)
 	return records
+
+# Issue 4030: an unlock is one line ("Name · Alternate fleet unlocked") with what it grants on hover, and the page opens
+# without the kit's ember scan crossing its text.
+func badge_checks() -> void:
+	var first: float = float(C.masteryThresholds("vex")[1])
+	debrief(0, false, "voidsworn", "vex", first - 1.0)
+	await frames()
+	var L = ui.debrief
+	var page: Control = L.sheet_content.get_child(0)
+	check(not page.has_meta("t3_state") and not page.has_meta("t3_scan"), "badges: the debrief page opens with no ember scan over its text")
+	var labels: Array = L.find_children("*", "Label", true, false)
+	var head: Array = labels.filter(func(l): return l.text == "NEW THIS RUN")
+	check(head.size() == 1, "badges: a run that crosses a perk shows NEW THIS RUN")
+	if head.is_empty(): return
+	var lines: Array = head[0].get_parent().get_children().filter(func(c): return c is Label and c != head[0])
+	var want := "%s · %s unlocked" % [C.ADMIRALS["vex"].n, C.masteryPerk(1).n]
+	var badge: Array = lines.filter(func(l): return l.text == want)
+	check(badge.size() == 1 and str(badge[0].tooltip_text).contains(str(C.HULLS[C.altFleetPlan("vex", "voidsworn").fleet[0]].n)),
+		"badges: \"%s\" is one line and its hover carries the fleet's hulls" % want)
+	check(lines.all(func(l): return l.autowrap_mode == TextServer.AUTOWRAP_OFF and not str(l.text).contains(". ")),
+		"badges: every NEW THIS RUN line is a single line with no sentences: " + str(lines.map(func(l): return l.text)))
+
 
 func db1_states() -> void:
 	for sz in [Vector2i(1920, 1080), Vector2i(1280, 1024)]:
@@ -351,13 +373,21 @@ func wreck_checks() -> void:
 		var top: Control = l.consequence.find_child("ConsequenceTop", true, false)
 		var low: Control = l.consequence.find_child("ConsequenceLow", true, false)
 		var hold: int = C.RUN["inventory"].size()
-		check(top.get_meta("hold") == hold and (top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
-		check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
 		var expect: int = C.RUN["fleet"].filter(func(s): return C.fitBlock(s, y["mod"]) == "").size()
-		check(low.get_meta("fits") == expect and (low.find_child("FitWords", true, false) as Label).text == "Fits %d of %d ships now" % [expect, C.RUN["fleet"].size()], tag + ": refit: %d of %d ships can mount it now" % [expect, C.RUN["fleet"].size()])
+		var pick_mod: Control = l.find_child("Pick_mod", true, false)
+		check(top.get_meta("hold") == hold and low.get_meta("fits") == expect
+			and pick_mod.tooltip_text.contains("Hold %d > %d. Fits %d of %d ship" % [hold, hold + 1, expect, C.RUN["fleet"].size()]),
+			tag + ": refit: the hold %d > %d and %d of %d ships that fit are the choice's hover" % [hold, hold + 1, expect, C.RUN["fleet"].size()])
+		if expect > 0:
+			# Issue 4030 R3: the Fit on buttons already make the choice clear, so no Hold or Fits clutter shows.
+			check(top.find_child("Was", true, false) == null and low.find_child("FitWords", true, false) == null
+				and l.find_children("*", "Button", true, false).any(func(b): return str(b.get_meta("press_act", "")) == "fitWreckRefit"),
+				tag + ": refit: with Fit on buttons shown, no hold or fit count clutter (R3)")
+		else:
+			check((top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
+			check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
 		check(low.mouse_filter == Control.MOUSE_FILTER_PASS and low.tooltip_text.contains("Bright Censure") and low.tooltip_text.contains("Quiet Resolve"), tag + ": refit: the ship list is the hover")
 		var mod_d := str(C.MODULES[y["mod"]]["d"])
-		var pick_mod: Control = l.find_child("Pick_mod", true, false)
 		check(not visible_words(l).contains(mod_d) and pick_mod.tooltip_text.contains(mod_d), tag + ": R177: the refit's effect is the choice's hover")
 		heights["mod"] = l.consequence.size.y
 		row_audit(top, tag + " refit top", k); row_audit(low, tag + " refit low", k)
@@ -450,6 +480,30 @@ func chorus_checks() -> void:
 	var bio := float(C.RUN["bio"])
 	check(bio >= 77.0 and top.get_meta("purse") == "bio" and top.get_meta("funds") == bio and top.get_meta("after") == bio + gain
 		and visible_words(top).contains("Biomass") and not visible_words(top).contains("Credits"), "Chorus: biomass %s > %s, not credits" % [C.numstr(bio), C.numstr(bio + gain)])
+	# Issue 4030 R3: Vault spoils folds into VictoryTally alongside Spoils in both credits and biomass purses, while
+	# non-purse extras (Vault refit) remain visible on the card.
+	for fac in ["voidsworn", "chorus"]:
+		salvage_run(fac)
+		var unit := "biomass" if fac == "chorus" else "credits"
+		var node = C.RUN["map"]["cols"][0][0]
+		node["rw"] = {"k": "cred"}
+		C.RUN["pos"] = node["id"]; C.RUN["curNode"] = node["id"]
+		C.rewardFlow({"cfg": {"kind": "battle", "node": node["id"], "winCred": 80, "winMod": true},
+			"kills": 1, "rounds": 3, "lost": [], "xp": [], "wrecks": []})
+		await frames()
+		var tally: RichTextLabel = ui.modal_box.find_child("VictoryTally", true, false)
+		var card_words := visible_words(ui.modal_box)
+		var vdata: Dictionary = C.RUN["reward"]["victory"]
+		var pay := float(vdata["econ"]["bio"] if fac == "chorus" else vdata["credits"])
+		var want_total: String = "+" + str(C.numstr(pay + 45.0 + 80.0)) + " " + unit + "."
+		check(tally != null and tally.get_parsed_text().contains(want_total)
+			and not card_words.contains("Spoils: +") and not card_words.contains("Vault spoils: +")
+			and card_words.contains("Vault refit:")
+			and tally.tooltip_text.contains("Battle pay +" + C.numstr(pay))
+			and tally.tooltip_text.contains("Spoils +45")
+			and tally.tooltip_text.contains("Vault spoils +80"),
+			"victory %s: Spoils and Vault spoils fold into one %s total with breakdown on hover (%s)" % [
+				fac, want_total, tally.tooltip_text if tally != null else "none"])
 
 # ---------------------------------------------------------------- the battle report (after_action_report.gd)
 func report_checks() -> void:
@@ -479,6 +533,7 @@ func run() -> void:
 	static_lints()
 	await db1_states()
 	await db1_trims()
+	await badge_checks()
 	fresh()
 	await frames()
 	await wreck_checks()

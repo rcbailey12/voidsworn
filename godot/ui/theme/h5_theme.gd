@@ -219,20 +219,19 @@ static func _source_silhouette_image(code: String) -> Image:
 ## - zones: {"prow", "mid", "eng"} white masks clipped to the ship's own silhouette
 ## - broken: {"prow", "mid", "eng"} authored breach-hatch fill with crimson edge
 ## - aspect: width / height of the padded image
-static func paper_doll(code: String, flip_x := false) -> Dictionary:
-	var use_code := code if code != "" else "V15_37"
-	var key := "%s:%d" % [use_code, 1 if flip_x else 0]
+static func paper_doll(code: String) -> Dictionary:
+	var key := code if code != "" else "V15_37"
 	if _dolls.has(key):
 		return _dolls[key]
-	var src := _source_silhouette_image(use_code)
+	var src := _source_silhouette_image(key)
 	if src == null:
 		return {}
 	# Normalize silhouette resolution to ~220 px wide so outline dilation is uniform across all hulls.
 	var target_w := 220
 	var target_h := maxi(36, roundi(float(src.get_height()) * target_w / maxf(1.0, float(src.get_width()))))
 	src.resize(target_w, target_h, Image.INTERPOLATE_LANCZOS)
-	if flip_x:
-		src.flip_x()
+	# Source silhouettes face right; flip once so player cards, floating plates and target cards all read PROW | MID | ENG.
+	src.flip_x()
 	var pad := 14
 	var w := target_w + pad * 2
 	var h := target_h + pad * 2
@@ -248,9 +247,7 @@ static func paper_doll(code: String, flip_x := false) -> Dictionary:
 				mask[px_y * w + px_x] = int(clampf(a * 255.0, 0.0, 255.0))
 				base_img.set_pixel(px_x, px_y, Color(1.0, 1.0, 1.0, a))
 
-	# Section X splits inside the hull bounds [pad, pad + target_w].
-	# Right-pointing (player): ENG left, MID center, PROW right.
-	# Left-pointing (target): PROW left, MID center, ENG right.
+	# Section X splits inside the hull bounds [pad, pad + target_w]: PROW left, MID center, ENG right.
 	var cut1 := pad + int(round(target_w * 0.34))
 	var cut2 := pad + int(round(target_w * 0.66))
 	var seam := 2
@@ -284,11 +281,7 @@ static func paper_doll(code: String, flip_x := false) -> Dictionary:
 			# Leave a crisp bulkhead seam between hull zones.
 			if abs(x - cut1) < seam or abs(x - cut2) < seam:
 				continue
-			var zk := ""
-			if flip_x:
-				zk = "prow" if x < cut1 else ("mid" if x < cut2 else "eng")
-			else:
-				zk = "eng" if x < cut1 else ("mid" if x < cut2 else "prow")
+			var zk := "prow" if x < cut1 else ("mid" if x < cut2 else "eng")
 			if x < int(zone_x0[zk]):
 				zone_x0[zk] = x
 			if x > int(zone_x1[zk]):
@@ -326,7 +319,7 @@ static func paper_doll(code: String, flip_x := false) -> Dictionary:
 		var zy0 := int(zone_y0[zk])
 		var zy1 := int(zone_y1[zk])
 		if zx1 <= zx0 or zy1 <= zy0:
-			var idx := (0 if zk == "prow" else (1 if zk == "mid" else 2)) if flip_x else (0 if zk == "eng" else (1 if zk == "mid" else 2))
+			var idx := 0 if zk == "prow" else (1 if zk == "mid" else 2)
 			zx0 = pad + int(round(target_w * (idx / 3.0)))
 			zx1 = pad + int(round(target_w * ((idx + 1) / 3.0)))
 			zy0 = pad

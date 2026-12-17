@@ -113,6 +113,7 @@ const skipLines = out => out.split(/\r?\n/).map(line => line.trim()).filter(line
 // Hosted CI is Linux. Allow only these Windows-only probes to skip there,
 // not a missing cross-platform dependency in a row that also tests Windows.
 const WINDOWS_ONLY_SKIPS = new Map([
+  ['contrib/opus/tools/publish_station_tests.js', /^SKIP Station publish fixtures require Windows cmd\.exe and PowerShell 5\.1$/],
   ['tools/pc/g2_export_selftest.js', /^SKIP: playtest export fixture needs Windows cmd\.exe$/],
   ['tools/pc/pause_all_selftest.js', /^SKIP Windows pause fixtures:/],
   ['tools/pc/runner_selftest.js', /^SKIP Windows fault matrix:/],
@@ -141,7 +142,7 @@ function exitCodeFor(report) {
 
 // ---------- the checks ----------
 
-function buildChecks(files = fs.readdirSync(__dirname)) {
+function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}) {
   const OPUS = 'contrib/opus/tools/';
   const MUSE = 'contrib/muse/tools/';
   const checks = [];
@@ -163,7 +164,7 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
     'hardpoint_contract_tests', 'heat_tests', 'hull_details_tests', 'inheritance_tests', 'ion_pulse_ai_tests', 'ion_tests', 'job_bat_lint_tests',
     'lineage_tests', 'main_commit_lint_tests', 'memory_lint_tests', 'montecarlo_bot_tests', 'nemesis_121_tests', 'nemesis_122_tests',
     'look_template_check_tests', 'private_details_check_tests', 'nemesis_395_tests', 'nemesis_clash_tests', 'nemesis_teach_tests',
-    'paint_sheet_camera_tests', 'relic_trade_1449_tests', 'repo_media_warn_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
+    'paint_sheet_camera_tests', 'prepush_check_tests', 'relic_trade_1449_tests', 'repo_media_warn_tests', 'retreat_nemesis_1480_tests', 'event_fight_retreat_1628_tests', 'eclipse_violet_1641_tests', 'reporting_238_tests', 'rules_1479_tests', 'rules_1481_tests', 'rules_1560_tests', 'runner_stall_tests',
     'seat_facts_tests', 'shadow_xp_tests', 'shield_pool_tests', 'ship_job_tests', 'squadron_auto_tests', 'story_beat3_tests',
     'ui_spec_tests', 'vfx_bake_quality_lint_tests', 'weapon_match_tests', 'workflow_config_tests',
   ]);
@@ -206,7 +207,9 @@ function buildChecks(files = fs.readdirSync(__dirname)) {
   };
   files.filter(f => f.endsWith('_tests.js') || f === 'campaign_start_test.js').sort().forEach(f => {
     const timeout = process.platform === 'win32' ? windowsRunnerTimeouts[f] ?? 300 : hostedRunnerTimeouts[f] ?? 300;
-    add(OPUS + f, [], 'normal', timeout, false, FAST_AUTO.has(path.basename(f, '.js')));
+    // The local pre-push runner schedules the engine scripts separately by area.
+    const wiring = noGodot && ['fx_death_spawn_tests.js', 'fx_late_shader_tests.js'].includes(f);
+    add(OPUS + f, wiring ? ['--wiring-only'] : [], 'normal', timeout, false, FAST_AUTO.has(path.basename(f, '.js')));
   });
   // Declare each explicit add() below in tools/ci/standing_seconds.json too
   // (1 second until measured). The trusted workflow reads only data from a PR.
@@ -479,10 +482,10 @@ async function main() {
     else if (args[i] === '--jobs' && /^[1-9][0-9]?$/.test(args[i + 1] || '')) jobs = Number(args[++i]);
     else if (args[i] === '--standing-shard' && !shard && /^[12]$/.test(args[i + 1])) shard = Number(args[++i]);
     else if (args[i] === '--skip-rows' && i + 1 < args.length && !args[i + 1].startsWith('--')) skipList = args[++i];
-    else if (!['--json', '--fast', '--dry-run'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>] [--standing-shard <1|2>]'); process.exit(1); }
+    else if (!['--json', '--fast', '--dry-run', '--no-godot'].includes(args[i])) { console.error('Usage: node run_all_checks.js [--json] [--fast] [--dry-run] [--no-godot] [--only <name>] [--jobs <1-99>] [--skip-rows <a,b>] [--standing-shard <1|2>]'); process.exit(1); }
   }
   if (shard && (only || args.includes('--fast') || jobs !== 4)) throw new Error('Standing shards need --jobs 4 without --fast or --only');
-  const checks = buildChecks();
+  const checks = buildChecks(undefined, { noGodot: args.includes('--no-godot') });
   const planRows = process.env.GITHUB_ACTIONS === 'true' ? process.env.SKIP_ROWS : undefined;
   let skips;
   try { skips = selectionSkips(checks, skipList, planRows); } catch (e) { console.error('FAIL: ' + e.message); process.exit(1); }

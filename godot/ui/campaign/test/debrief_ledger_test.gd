@@ -181,13 +181,20 @@ func readability(tag: String) -> void:
 		else:
 			check(screen.grow(1).encloses(boxes[i]["r"]), tag + ": on screen: " + boxes[i]["text"])
 		for j in range(i + 1, boxes.size()):
-			check(not boxes[i]["r"].grow(-1).intersects(boxes[j]["r"].grow(-1)), tag + ": overlap: " + boxes[i]["text"] + " / " + boxes[j]["text"])
+			# Keep the one-pixel inset on both rows without shrinking an empty glyph row below zero.
+			var overlap: Rect2 = boxes[i]["r"].intersection(boxes[j]["r"])
+			check(overlap.size.x <= 2.0 or overlap.size.y <= 2.0, tag + ": overlap: " + boxes[i]["text"] + " / " + boxes[j]["text"])
 	check(contrast(GS.ON_EMBER, GS.MAP_EMBER) >= 4.5, tag + ": action hover contrast")
 	print(tag + ": " + str(boxes.size()) + " text rows; contrast " + str(snapped(worst, 0.01)))
 
 func all_text(n: Node) -> String:
 	var t = str(n.text) + "\n" if n is Label or n is RichTextLabel or n is Button else ""
 	for child in n.get_children(): t += all_text(child)
+	return t
+
+func all_tips(n: Node) -> String:
+	var t = (str(n.tooltip_text) + "\n") if n is Control else ""
+	for child in n.get_children(): t += all_tips(child)
 	return t
 
 func key(code: int) -> void:
@@ -355,15 +362,19 @@ func _progression_checks() -> void:
 	await frames()
 	var hull: Dictionary = C.HULL_VARIANTS[C.ARC_VARIANT.voidsworn]
 	var command: Dictionary = C.altCommand("vex")
+	# Issue 4030: each award is one line on the ledger; what it grants is that line's hover.
 	var awards := all_text(ui.debrief)
-	for phrase in ["Victory reward: +12 Admiral Mastery XP", "Medal: Oath Kept", "Burn out the siphon relay", "Title: the Steadfast",
-			"Balanced fleet doctrine", "Breaker of the Siphon", hull.n, hull.d, C.MASTERY_PERKS[1].d, C.MASTERY_PERKS[2].d,
-			command.n, ui._cmd_text(command, "voidsworn")]:
+	var award_tips := all_tips(ui.debrief)
+	for phrase in ["Victory reward: +12 Admiral Mastery XP", "Medal: Oath Kept", "Title: the Steadfast", "Breaker of the Siphon", hull.n]:
 		check(awards.contains(phrase), "award on the ledger: " + str(phrase))
+	for phrase in ["Burn out the siphon relay", "Balanced fleet doctrine", hull.d, C.MASTERY_PERKS[1].d,
+			C.MASTERY_PERKS[2].d, command.n, ui._cmd_text(command, "voidsworn")]:
+		check(award_tips.contains(phrase) and not awards.contains(phrase), "award detail on hover, not the ledger: " + str(phrase))
 	var locked: String = C.ADMIRALS.keys().filter(func(id): return not C.admiralOwned(id))[0]
 	ui._campaign_action("buyAdmiral", locked)
 	await frames()
-	check(all_text(ui.debrief).contains(C.ADMIRALS[locked].d), "purchased admiral effect on return")
+	check(all_text(ui.debrief).contains("%s · Admiral unlocked" % C.ADMIRALS[locked].n) and all_tips(ui.debrief).contains(C.ADMIRALS[locked].d),
+		"purchased admiral on return, its effect on hover")
 	# Blocker 3: spending Renown updates both main ledger and full receipt guidance from current balance.
 	var second_locked: String = C.ADMIRALS.keys().filter(func(id): return not C.admiralOwned(id))[0]
 	var second_cost := float(C.ADMIRALS[second_locked]["cost"])

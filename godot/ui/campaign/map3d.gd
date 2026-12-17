@@ -46,12 +46,30 @@ const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory 
 const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Nemesis, read only
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
 const NO_REPAIR := "No repair before boss"   # issue 4012: the hurt-fleet warning's words, with the kit's warning shape
-const BACKDROP_K := 0.5       # the backdrop's strength in the Briefing build ("dimmed about half")
+const BACKDROP_K := 0.7       # the backdrop's strength (issue 4030: lifted from 0.5 so the nebula and stars read; the core stays black)
 const LAYER_AHEAD := 2        # render layer of the stops further on (lit by the Hollow Sun at TIER_LIGHT[1])
 const LAYER_BEHIND := 4       # render layer of the stops behind you or cut off (TIER_LIGHT[2])
 const LAYER_SCENERY := 8
 var region_scenery: Node3D
-const TIER_LIGHT := [1.0, 0.75, 0.375]   # cut-off stops have half the ahead brightness
+const TIER_LIGHT := [1.0, 0.92, 0.70]   # issue 4030 R3: floors raised again so stops further on and behind you read as lit miniatures
+# Issue 4030 (Ryan Dec 15: the map was nearly black): the sector's ambient and fill never drop below these, so stops,
+# stations and the fleet read in every sector; the Hollow Sun's core and disc are unshaded and stay black and crisp.
+const AMBIENT_FLOOR := 0.55
+const FILL_FLOOR := 0.5
+const LIGHT_LIFT := 1.35
+# Issue 4030 R3 (Ryan Dec 16: "no node pads ... just like lit miniatures and making those more clear"): a key light and a
+# brighter rim reach only the stops and the fleet (render layer 1 and the two tier layers), never the scenery, so every
+# miniature reads off dark space while the nebula, the planets and the Hollow Sun's black core keep their own light.
+# The sector's cool fill (_fill) shares the same mask; the scenery keeps its own LAYER_SCENERY fill (_build_region).
+const MINI_KEY := 1.15        # the miniatures' key light, from the camera side and above
+const MINI_RIM := 1.1         # the back rim on the miniatures (was the shared 0.6 rim)
+const MINI_MASK := 1 | LAYER_AHEAD | LAYER_BEHIND
+const LANE_AHEAD := 0.45      # issue 4030 R3: a route you cannot take yet reads crisp, well above GS.PALE (0.25) on dark space
+const LANE_LIT := 0.62        # the routes through the stop pointed at
+const LANE_LOOK := 0.72       # issue 4012: a pointed-at jump's ways on, kept above LANE_LIT so they still read brighter
+const LANE_W := 0.9           # design px of an ordinary route line (was 0.6)
+const LANE_NEXT := 1.55       # design px of an ember lane to a next jump (was 1.25)
+const LANE_HOT := 2.1         # design px of the next jump's lane while it is pointed at (was 1.75)
 const TIER_SCALE := [1.0, 0.85, 0.425]
 var ui                        # campaign_ui.gd
 var intel
@@ -132,6 +150,8 @@ var _queued_jump := false   # a Jump pressed during loading; it jumps to the con
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var sector_world: Node3D
 var _fill: DirectionalLight3D
+var _rim: DirectionalLight3D      # issue 4030: a soft back light that rims stops, stations and the fleet
+var _mini_key: DirectionalLight3D # issue 4030 R3: the miniatures' own key light (MINI_MASK only)
 var reduce_motion := false
 var reduce_flashing := false
 var _sun_body := {}
@@ -169,7 +189,12 @@ func _ready() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY   # metal plating picks up the nebula and the stars
 	env.adjustment_enabled = true; env.adjustment_contrast = 1.06; env.adjustment_saturation = 1.08
 	var we = WorldEnvironment.new(); we.environment = env; vp.add_child(we)
-	_fill = DirectionalLight3D.new(); _fill.rotation_degrees = Vector3(-38, 150, 0); _fill.light_color = Color(0.62, 0.72, 1.0); vp.add_child(_fill)
+	_fill = DirectionalLight3D.new(); _fill.rotation_degrees = Vector3(-38, 150, 0); _fill.light_color = Color(0.62, 0.72, 1.0)
+	_fill.light_cull_mask = MINI_MASK; vp.add_child(_fill)
+	_rim = DirectionalLight3D.new(); _rim.basis = Basis.looking_at(Vector3(0.25, -0.5, 0.83), Vector3.UP)
+	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = MINI_RIM; _rim.light_cull_mask = MINI_MASK; vp.add_child(_rim)
+	_mini_key = DirectionalLight3D.new(); _mini_key.name = "MiniatureKey"; _mini_key.basis = Basis.looking_at(Vector3(-0.35, -0.8, -0.48), Vector3.UP)
+	_mini_key.light_color = Color(1.0, 0.95, 0.88); _mini_key.light_energy = MINI_KEY; _mini_key.light_cull_mask = MINI_MASK; vp.add_child(_mini_key)
 	cam = Camera3D.new(); cam.fov = 36.0; cam.near = 0.5; cam.far = 4000.0; vp.add_child(cam)
 	sheet_veil = TextureRect.new(); sheet_veil.texture = GS.sheet_veil(); sheet_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.anchor_right = 0.43; sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
@@ -371,7 +396,7 @@ func _wreck(fac: String, cls: String, length: float) -> Node3D:
 	return root
 # a soft cool fill from the camera's side onto a real hull whose far side the Hollow Sun leaves black
 func _hull_fill(parent: Node3D, at: Vector3, rng: float) -> void:
-	var l = OmniLight3D.new(); l.light_color = Color(0.75, 0.82, 1.0); l.light_energy = 1.6; l.omni_range = rng; l.omni_attenuation = 1.2
+	var l = OmniLight3D.new(); l.light_color = Color(0.75, 0.82, 1.0); l.light_energy = 2.4; l.omni_range = rng; l.omni_attenuation = 1.2
 	l.position = at; l.shadow_enabled = false; parent.add_child(l)
 func _code_for(fac: String, cls: String) -> String:
 	if not ResourceLoader.exists(HT_PATH): return ""
@@ -393,7 +418,8 @@ func _build(sig: String) -> void:
 	sys = System.new(); sys.rng = _rng; sys.q = 1.0 if quality != "low" else 0.0; sys.backdrop_k = BACKDROP_K
 	sys.set_sector(int(C.RUN["sector"]))
 	sys.region = str(m.get("region", ""))
-	env.ambient_light_energy = sys.approach["ambient"]; _fill.light_energy = sys.approach["fill"]
+	env.ambient_light_energy = maxf(AMBIENT_FLOOR, float(sys.approach["ambient"]) * LIGHT_LIFT)
+	_fill.light_energy = maxf(FILL_FLOOR, float(sys.approach["fill"]) * LIGHT_LIFT)
 	props = Props.new(sys); _drones.clear()
 	sector_world = World.new(); root3.add_child(sector_world)
 	var shell := get_tree().root.get_node_or_null("Main")
@@ -1275,9 +1301,9 @@ func _add_node(n: Dictionary) -> void:
 				top = 3.2
 	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun
 	if needs_fill:
-		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 2.4; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
+		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 3.4; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
 		fl.position = Vector3(3.0, 5.0, 4.5); fl.shadow_enabled = false; obj.add_child(fl)
-		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.9, 0.78); ky.light_energy = 1.1; ky.omni_range = 15.0; ky.omni_attenuation = 1.0   # a faint key from the camera's side
+		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.9, 0.78); ky.light_energy = 2.0; ky.omni_range = 15.0; ky.omni_attenuation = 1.0   # a key from the camera's side
 		ky.position = Vector3(-2.0, 7.0, 8.0); ky.shadow_enabled = false; obj.add_child(ky)
 		fl.light_energy *= float(sys.approach["local_fill"]); ky.light_energy *= float(sys.approach["local_fill"])
 	# no ring, halo or hover glow under a stop (the Briefing build): the list and the map's words say what you can do there
@@ -1362,7 +1388,7 @@ func _add_lane(a: String, b: String) -> void:
 	var A = _nodes[a]["pos"]; var B = _nodes[b]["pos"]
 	var curve: Curve3D = sys.lane_curve(A, B); var L := curve.get_baked_length()
 	var trim_a = _nodes[a]["ring_r"] * 1.05; var trim_b = _nodes[b]["ring_r"] * 1.05
-	var mat = sys.mat("LANE_FLAT", {"col": Color(GS.BONE, GS.PALE), "px": 0.6})
+	var mat = sys.mat("LANE_FLAT", {"col": Color(GS.BONE, GS.PALE), "px": LANE_W})
 	var mi = sys.mi(sys.route_ribbon(curve, 1.6, trim_a, trim_b), mat, Vector3(0, 0.12, 0)); mi.extra_cull_margin = L
 	root3.add_child(mi)
 	_lanes[a + ">" + b] = {"a": a, "b": b, "mi": mi, "mat": mat}
@@ -1372,7 +1398,7 @@ func _add_entry_lanes() -> void:
 	for n in C.RUN["map"]["cols"][0]:
 		if not _nodes.has(n["id"]): continue
 		var curve: Curve3D = sys.lane_curve(from, _nodes[n["id"]]["pos"]); var L := curve.get_baked_length()
-		var mat = sys.mat("LANE_FLAT", {"col": Color(GS.MAP_EMBER, 1.0), "px": 1.25})
+		var mat = sys.mat("LANE_FLAT", {"col": Color(GS.MAP_EMBER, 1.0), "px": LANE_NEXT})
 		var mi = sys.mi(sys.route_ribbon(curve, 1.6, 2.0, _nodes[n["id"]]["ring_r"] * 1.05), mat, Vector3(0, 0.12, 0)); mi.extra_cull_margin = L
 		root3.add_child(mi)
 		_lanes["@>" + str(n["id"])] = {"a": "@", "b": str(n["id"]), "mi": mi, "mat": mat}
@@ -1598,7 +1624,7 @@ func _paint_lanes() -> void:
 		var L = _lanes[k]
 		if L["a"] == "@":
 			if L.has("mi"): L["mi"].visible = R.get("pos") == null and av.has(L["b"])
-			L["mat"].set_shader_parameter("col", for_screen(Color(GS.MAP_EMBER, 1.0))); L["mat"].set_shader_parameter("px", 1.25 * kk)
+			L["mat"].set_shader_parameter("col", for_screen(Color(GS.MAP_EMBER, 1.0))); L["mat"].set_shader_parameter("px", LANE_NEXT * kk)
 			continue
 		var A = _nodes[L["a"]]["n"]; var Bn = _nodes[L["b"]]["n"]
 		var behind = int(A["col"]) < current_col
@@ -1607,15 +1633,15 @@ func _paint_lanes() -> void:
 		var nxt = R.get("pos") == L["a"] and av.has(L["b"])
 		var ahead = _reachable.has(L["a"]) and _reachable.has(L["b"])
 		var past = not trav and not nxt and not ahead
-		var col = pale(GS.PALE); var w = 0.6
+		var col = pale(LANE_AHEAD); var w = LANE_W   # issue 4030 R3: crisp, readable lanes ahead (GS.PALE was 0.25 at 0.6 px)
 		if trav or past: col = pale(GS.PALE_CUT)
-		elif lit.has(k): col = pale(0.5)
+		elif lit.has(k): col = pale(LANE_LIT)
 		if hot_next and not trav and not past:
-			if look_lanes.has(k): col = pale(0.6)
+			if look_lanes.has(k): col = pale(LANE_LOOK)
 			elif not keep.has(L["a"]): col = pale(GS.PALE_CUT)
-		if nxt: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
-		if nxt and hot_next and L["b"] == _hot: w = 1.75
-		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
+		if nxt: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = LANE_NEXT
+		if nxt and hot_next and L["b"] == _hot: w = LANE_HOT
+		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = LANE_NEXT
 		L["mat"].set_shader_parameter("col", col); L["mat"].set_shader_parameter("px", w * kk)
 
 func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where the fleet is and settles back over the chart

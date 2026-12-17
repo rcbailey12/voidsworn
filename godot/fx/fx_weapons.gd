@@ -54,12 +54,17 @@ const SHELL_SPEED := 160.0
 # churning bolt, a splash crater with a droplet fan) carries the identity next to blue shields and the cyan interface
 const PLASMA_COL := Color(0.52, 0.82, 1.0)
 # A hit's momentum for the target's physical reaction (R50, fx_ship.hit_react): torpedoes and rams shove, slugs and
-# shells kick, light guns tap, lances and ions are energy and barely move a ship at all
-const REACT_IMPULSE := {"torp": 6.0, "star": 6.5, "ram": 8.0, "rockets": 2.0, "macro": 1.0, "plasma": 0.7, "gauss": 1.6,
+# shells kick, light guns tap, lances and ions are energy and barely move a ship at all (issue 4032: the heavy kinetic
+# rounds weigh more; beams sell their weight with ENERGY_RING, heat and the brownout instead)
+const REACT_IMPULSE := {"torp": 6.5, "star": 7.0, "ram": 8.0, "rockets": 2.4, "macro": 1.6, "plasma": 0.7, "gauss": 2.2,
 	"auto": 0.3, "scatter": 0.35, "guns": 0.25, "las": 0.08, "prism": 0.12, "flak": 0.2, "pflak": 0.2, "mflak": 0.2,
 	"gflak": 0.25, "spores": 0.1, "spine": 0.45, "tendril": 0.7, "sporeb": 0.2, "bombs": 0.8, "lance": 0.08, "needle": 0.05,
 	"pulsar": 0.05, "ion": 0.03, "doom": 0.1, "nlance": 0.12, "gsentry": 0.25, "junk": 0.45, "plasma_cannon": 0.28}
-const SHOOTER_RECOIL := {"macro": 0.22, "gauss": 0.20, "torp": 0.25, "rockets": 0.18, "star": 0.25}
+const SHOOTER_RECOIL := {"macro": 0.16, "gauss": 0.16, "torp": 0.22, "rockets": 0.16, "star": 0.22}
+# Issue 4032: a beam or energy hit that reaches the hull rings the structure this hard (fx_ship.hit_react ring, impulse
+# units) at weight 2, without the shove; light energy guns (las, prism) ring at half
+const ENERGY_RING := 1.0
+const PEN_STOP_GAP := 0.3   # seconds between two heavy-penetration hit-stops (issue 4032)
 const ABSORBED_IMPULSE := 0.12
 const PLASMA_HOT := Color(0.86, 0.95, 1.0)
 # Projectile and muzzle profiles consumed by the shared STREAK and SPRITE masks.
@@ -139,6 +144,32 @@ const HIT_VENT_DELAY := 0.18
 const HIT_VENT_LIFE := 0.48
 # Issue 281 run 6 (R150): the baked muzzle and impact gas read better about 1.5x bigger than run 5 shipped them.
 const WEAPON_GAS_SCALE := 1.5
+
+# Issue 4041: keep first-surface aim on small meshes, including the battle_frame_2336 ring.
+const DENSE_RAY_TRIS := 4096
+
+
+static func lossless_perf3() -> bool:
+	return OS.get_environment("VS_LOSSLESS_PERF3") != "0"
+
+
+# Closest facing plate under a scatter or crawl hint. No random draws, so a
+# heavy beam cannot move the next contact.
+static func _plate_sample(hull: HULL, hint: Vector3, outward: Vector3, skip := Vector3.INF) -> Dictionary:
+	var points: PackedVector3Array = hull.sp
+	var normals: PackedVector3Array = hull.sn
+	var best := -1
+	var distance := INF
+	for i in points.size():
+		var d := points[i].distance_squared_to(hint)
+		if d >= distance or (outward != Vector3.ZERO and normals[i].dot(outward) <= 0.0):
+			continue
+		if points[i].distance_squared_to(skip) < 0.0025:
+			continue
+		best = i
+		distance = d
+	return {"p": points[best], "n": normals[best]} if best >= 0 else {}
+
 
 # Comparison switches are fixed for the process, including the launch timing used by both shot and flight.
 static var _old_launch := OS.get_environment("VS_1379_LAUNCH") == "old"
@@ -550,10 +581,16 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 		view = (inv.basis * (fx.camera.global_position - to_c)).normalized()
 	var local_from := inv * (from if aim_from == Vector3.INF else aim_from)
 	var clumped := bool(variation.get("clump", false)) and clusters.has(sec)
-	var hp: Dictionary = Tg.hull.hit_point(local_from, sec, quad, view) if exact else {}
+	# hit_point also casts a ray. sampled_hit uses the same 24 pairs of aim draws and hero bias.
+	var cached := exact and lossless_perf3() and int(Tg.hull.tri_count) >= DENSE_RAY_TRIS
+	var hp := {}
+	if cached:
+		hp = Tg.hull.sampled_hit(local_from, sec, quad, view, Vector3.INF, true, true)
+	elif exact:
+		hp = Tg.hull.hit_point(local_from, sec, quad, view)
 	var near := Vector3.INF
 	if rhythm != null:
-		# Scatter stays on real plating. Exact shots keep the original first-surface ray.
+		# Scatter stays on real plating in the same section.
 		var anchor: Dictionary = clusters[sec] if clumped else hp
 		var offset := Vector3(rhythm.randf_range(-0.06, 0.06) * Tg.hull.L,
 			rhythm.randf_range(-0.16, 0.16) * Tg.hull.H, rhythm.randf_range(-0.06, 0.06) * Tg.hull.W)
@@ -562,7 +599,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 			offset = (offset - normal * offset.dot(normal)) * float(variation.get("spread", 1.0))
 			near = (anchor["p"] as Vector3) + offset
 		if exact:
-			var aimed: Dictionary = Tg.hull.ray(local_from, near - local_from)
+			var aimed: Dictionary = _plate_sample(Tg.hull, near, local_from - near) if cached else Tg.hull.ray(local_from, near - local_from)
 			if not aimed.is_empty() and Tg.hull.section_of(aimed["p"].x) == Tg.hull.section_of(hp["p"].x):
 				hp = aimed
 	# Issue 3019 run 9: a heavy (crit) hit that tears a Chorus rupture wound keeps clear of that ship's last few heavy
@@ -2206,10 +2243,11 @@ static func _warm_projectile_stock(fx, lk: String, faction: String, count: int) 
 
 # Warm stock after the cover's parked meshes have been restored, one kind per
 # draw when sliced warmup is on. Star has its own body/corona even without a kit.
-static func warm_projectile_stock(fx) -> void:
-	var factions := {}
-	for ship in fx.ships.values():
-		factions[String(ship.faction)] = true
+static func warm_projectile_stock(fx, only := {}) -> void:   # only: as warm_munitions (issue 3990)
+	var factions := only.duplicate()
+	if only.is_empty():
+		for ship in fx.ships.values():
+			factions[String(ship.faction)] = true
 	var looks := munition_kits()
 	for faction: String in factions:
 		var kinds: Array = looks.get(faction, []).duplicate() if not _old_casing else []
@@ -3196,10 +3234,13 @@ static func munition_kits() -> Dictionary:
 		if not (out[faction] as Array).has(look):
 			out[faction].append(look)
 	return out
-static func warm_munitions(fx, parent: Node3D) -> int:
-	var factions := {}
-	for s in fx.ships.values():
-		factions[String(s.faction)] = true
+# only: issue 3990's stage delta (fx.gd warmup_delta) names just the factions new to a kept stage; their bodies, not the
+# kit trail the stage's first warm-up already drew. Empty: every faction in the battle, and the trail.
+static func warm_munitions(fx, parent: Node3D, only := {}) -> int:
+	var factions := only.duplicate()
+	if only.is_empty():
+		for s in fx.ships.values():
+			factions[String(s.faction)] = true
 	var warmed := 0
 	var slot := 0
 	# Issue 2200: every kit in the folder, not a fixed list of looks, so a new kit is warmed as soon as it is added.
@@ -3223,6 +3264,8 @@ static func warm_munitions(fx, parent: Node3D) -> int:
 				body.scale = Vector3.ONE * fx.unit
 				parent.add_child(body)
 				slot += 1
+	if not only.is_empty():
+		return warmed
 	# the kit trail: its strip has its own vertex format (position and UV only), so a box does not warm it
 	var trail := MeshInstance3D.new()
 	trail.mesh = kit_trail_strip(fx)
@@ -3792,6 +3835,10 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 	var severity := WW.severity(hd, glance, bool(hd.get("fatal", false)))
 	var heavy_rupture := not organic.is_empty() and WW.has_heavy_contact(severity)
 	var breaking: bool = bool(tg.get("breaking", false))
+	# Issue 4032: a real heavy kinetic penetration stops one frame and punches in. Ordnance has its own bigger beat;
+	# beams sell their weight with heat, the brownout and the ring instead (Ryan's pick 1A).
+	var heavy_pen := hull_damage and not glance and not shield_only and not torp and not beam \
+		and (w >= 3 or (w >= 2 and lk in ["gauss", "macro"]))
 	var pilot_surface: bool = tg.get("pilot_surface_hit", false)
 	var frame = tg.get("surface_frame")
 	var surface := frame is Transform3D
@@ -3810,10 +3857,13 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		# ion or crit; only real hull damage, a shield break, a crit or an ion hit that reaches the hull
 		var felt: bool = breaking or (not glance and not absorbed)
 		var brownout := felt and (crit or ion or (beam and lk != "needle") or (hull_damage and (w >= 3 or lk == "gauss")))
-		var dip := (0.70 if crit else (0.62 if ion or w >= 3 else 0.48)) if brownout else 0.0
-		var duration := 0.38 + (dip - 0.40) * 0.85
+		# Issue 4032: a deeper, quicker dip (sharper), so an energy hit reads in the hull's own lights
+		var dip := (0.72 if crit else (0.66 if ion or w >= 3 else 0.55)) if brownout else 0.0
+		var duration := 0.34 + (dip - 0.40) * 0.7
+		var energy := beam or lk in ["las", "prism"]
+		var ring := maxf(imp, ENERGY_RING * (1.0 if beam else 0.5) * (0.6 + 0.2 * float(w))) if felt and energy else imp
 		fx.later(T, func l_hit_react() -> void:
-			Tg.hit_react(fx, imp, lhp, ldr, "glance" if glance else ("shield" if absorbed and not breaking else "hull"))
+			Tg.hit_react(fx, imp, lhp, ldr, "glance" if glance else ("shield" if absorbed and not breaking else "hull"), ring)
 			Tg.hit_power(fx, felt and (hull_damage or breaking or crit or ion), dip, duration))
 		if bio and hull_damage and not shield_only and not glance:
 			# R398 (issue 1394): remember where acid ate into the hull so an acid kill glows only there.
@@ -3859,9 +3909,13 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var explosive := LI0 != null and lk in ["torp", "rockets"]
 		if organic.is_empty() and not Tg.squadron and Tg.weight > 0 and not explosive:
 			var vent_col: Color = Tg.acid_colour() if bio else _penetration_tint(Tg, wound_look, col)
-			_penetration_vent(fx, Tg, tg, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt), vent_col,
+			_penetration_vent(fx, Tg, tg, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt) * (1.25 if heavy_pen else 1.0), vent_col,
 				bio or Tg.faction == "ithar")
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
+	if heavy_pen and hull_present and T >= float(fx.dstate.get("pen_stop_at", -INF)) + PEN_STOP_GAP:
+		fx.dstate["pen_stop_at"] = T   # one stop per volley's worth of shells, never a stutter
+		fx.hit_pause(T, 1)
+		fx.punch(T, 0.004, p)
 	if not organic.is_empty():
 		if hull_damage or glance or bool(hd.get("killed", false)):
 			var force := WW.fire(str(hd["weapon"])) if hd.has("weapon") else noted_force(fx)
@@ -4321,8 +4375,11 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 		if _surface_hull_present(Tg):
 			var hint := lp + local_run * reach * (u - 0.35)
 			var outside: Vector3 = hint + ln * Tg.hull.W
-			# Needle crawl reuses cached plating. Heavy beams keep their original single ray per step.
-			var hit: Dictionary = Tg.hull.sampled_hit(outside, Tg.hull.section_of(hint.x), -1, ln, hint) if lk == "needle" else Tg.hull.ray(outside, -ln)
+			var hit: Dictionary
+			if lk == "needle":
+				hit = Tg.hull.sampled_hit(outside, Tg.hull.section_of(hint.x), -1, ln, hint)
+			else:
+				hit = _plate_sample(Tg.hull, hint, ln) if lossless_perf3() else Tg.hull.ray(outside, -ln)
 			if not hit.is_empty() and (hit.p as Vector3).distance_to(hint) < reach:
 				site = {"lp": hit.p, "ln": hit.n, "surface_frame": frame}
 		elif not tg.has("surface_frame"):
@@ -4348,7 +4405,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 			fx.spr(pj + nj * 0.2 * k, at, 0.18, contact, 3.0, 1.2 * k, 1.6 * k, 13, Vector3.ZERO, 0.0, 0.0, 0.0, px * 0.45)
 			# The null trench carries its own violet heat, with no orange plate spot or molten metal.
 			if not null_lance:
-				_heat_spot(fx, pj + nj * 0.1 * k, at, k, 0.55, "lance", 5.0, 1.5, Tg, site.get("surface_frame"))
+				_heat_spot(fx, pj + nj * 0.1 * k, at, k, 0.7, "lance", 6.0, 1.5, Tg, site.get("surface_frame"))   # issue 4032: a hotter sear
 			if not ion and not null_lance and (response.fire_body or response.debris == "glass"):
 				var scale := _spark_size(k)
 				var count := _amount(fx, roundi(5.0 * scale))
@@ -4409,7 +4466,7 @@ static func _beam_burn(fx, lk: String, Tg, tg: Dictionary, T: float, sustain: fl
 
 
 # Issue 1587: an ion hull hit crawls. 2 or 3 short (0.4 s) lightning threads jump from the contact across nearby plating
-# (each lands on the hull where a ray finds it), and the struck ship's lights brown out for half a second (power_dip).
+# (each lands on a cached plate or ray hit), and the struck ship's lights brown out for half a second (power_dip).
 static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -> void:
 	_capture_world_contact(Tg, tg)
 	var hot: Color = col.lerp(Color.WHITE, 0.35)
@@ -4424,7 +4481,7 @@ static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -
 		var q: Vector3 = lp + tang * reach * fx.rng.randf_range(0.5, 1.0)
 		var tip := {"p": q, "n": ln}
 		if _surface_hull_present(Tg):
-			var hit: Dictionary = Tg.hull.ray(q + ln * Tg.hull.W, -ln)
+			var hit: Dictionary = _plate_sample(Tg.hull, q, ln, lp) if lossless_perf3() else Tg.hull.ray(q + ln * Tg.hull.W, -ln)
 			if (not hit.is_empty() and (hit.p as Vector3).distance_to(q) < reach
 					and (hit.p as Vector3).distance_to(lp) >= 0.05):
 				tip = {"lp": hit.p, "ln": hit.n, "surface_frame": frame}
@@ -4534,8 +4591,7 @@ static func _gauss_punch(fx, Tg, tg: Dictionary, T: float, dir: Vector3, col: Co
 					"shell", 0.26, response, Vector3.ZERO, Tg, exit["surface_frame"]))
 	_heat_spot(fx, p + n * 0.15 * k, T, k, 0.8, "shell", 6.0, 2.0, Tg, tg.get("surface_frame"))
 	fx.light(p+n*2.0*k,T,0.22,HULL_LIGHT,tint,0)
-	fx.shake(T,0.2 if w>=3 else 0.12,p)
-	if w>=3: fx.hit_pause(T,3)
+	fx.shake(T,0.2 if w>=3 else 0.12,p)   # issue 4032: its hit-stop and punch are the heavy penetration's (_impact_at)
 
 
 # The impact primitive samples the existing baked fire and flow. Its heat map rejects the cold outer lobes, so smoke

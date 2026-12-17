@@ -24,6 +24,12 @@ const checks = buildChecks();
 const names = checks.map(c => c.name);
 check('row names are unique', new Set(names).size === names.length);
 
+const station = 'contrib/opus/tools/publish_station_tests.js';
+const stationSkip = 'SKIP Station publish fixtures require Windows cmd.exe and PowerShell 5.1';
+check('only the Station Windows fixtures can skip on Linux',
+  windowsSkipAllowed(station, stationSkip, 'linux') && !windowsSkipAllowed(station, stationSkip, 'win32') &&
+  !windowsSkipAllowed(station, stationSkip + '\nSKIP missing lint', 'linux'));
+
 const pilot3122 = checks.find(c => c.name === 'pilot3122_overlay_tests');
 const pilot3122Skip = 'SKIP PILOT3122 overlay fixture requires Windows';
 check('PILOT3122 accepts its Windows-only skip on Linux',
@@ -109,9 +115,9 @@ const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_t
   'board_events_review_tests', 'pc_jobs_1194_tests', 'gpu_queue_tests', 'setup_disk_tests',
   'overnight_export_tests', 'job_bat_lint_tests', 'report_paths_tests', 'scratch_done_tests', 'salvage_stdin_tests',
   'lane_tools_refresh_selftest', 'exe3055_ships_snapshot_selftest', 'janitor_ephemeral_tests', 'gpu_slots_tests'];
-const ciRows = ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests', 'auto_pr_body_tests', 'run_all_checks_live_tests'];
+const ciRows = ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests', 'auto_pr_body_tests', 'run_all_checks_live_tests', 'prepush_check_tests'];
 const exportRows = ['look_warnings_tests', 'open_bore_tests', 'detail_check_tests', 'destruct_v2_tests'];
-const shipRows = ['ship_job_tests', 'publish_ship_tests'];
+const shipRows = ['ship_job_tests', 'publish_ship_tests', 'publish_station_tests'];
 const vfxRows = ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'];
 const tools = [...pcRows, ...ciRows, 'build_manifest_tests', ...exportRows, ...shipRows, ...vfxRows, 'guard.test.cjs'];
 const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];

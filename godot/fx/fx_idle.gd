@@ -111,6 +111,13 @@ static func enabled() -> bool:
 	return bool(ProjectSettings.get_setting("rendering/effects/idle_motion", false))
 
 
+enum Lamp { HEALTHY, WARNING, LOST, PATCHED }
+
+
+static func working_fleet_enabled() -> bool:
+	return OS.get_environment("VS_WORKING_FLEET").to_lower() not in ["0", "false"]
+
+
 static func motion_of(faction: String) -> Dictionary:
 	return MOTIONS.get(faction, {})
 
@@ -326,9 +333,9 @@ static func spots(h, m: Dictionary, still: bool, lamps: Array = []) -> Array:
 # Every scheduled lamp of a ship, as rows {p, n, t (start offset, 0 to period), life, period, i, s0, s1, col, kind,
 # style, layers, still}: the table and the comfort check both read these. `seed_v` is the ship's own hash (its phase,
 # so a fleet does not blink together); `softened` is Reduce flashing, `still` is Reduce motion.
-static func rows(h, faction: String, fac: Dictionary, seed_v: int, softened: bool, still: bool, lamps: Array = []) -> Array:
+static func rows(h, faction: String, fac: Dictionary, seed_v: int, softened: bool, still: bool, lamps: Array = [], sections: Array = []) -> Array:
 	var m := motion_of(faction)
-	if m.is_empty() or h == null:
+	if m.is_empty() or h == null or (faction in LAMPLESS and not sections.is_empty()):
 		return []
 	var sp := spots(h, m, still, lamps)
 	var out: Array = []
@@ -343,6 +350,12 @@ static func rows(h, faction: String, fac: Dictionary, seed_v: int, softened: boo
 	var phase0 := float(posmod(hash(seed_v), 9973)) / 9973.0 * period
 	var n := mini(sp.size(), MAX_SPRITES)
 	for j in n:
+		# Keep the original spot indices and phases. A fault may skip a beat but can never add a start.
+		var state := Lamp.HEALTHY
+		if not sections.is_empty():
+			state = sections[h.section_of(sp[j]["p"].x)]
+		if state == Lamp.LOST:
+			continue
 		var off: float
 		var l := life
 		match order:
@@ -359,13 +372,28 @@ static func rows(h, faction: String, fac: Dictionary, seed_v: int, softened: boo
 		if faction == "ithar":
 			# a faint rainbow walk along the chase (the Glasswrights' rainbow edge), kept pale
 			tint = col.lerp(Color.from_hsv(fmod(0.52 + 0.13 * float(j), 1.0), 0.45, 1.0), 0.5)
+		var intensity := bright
+		var cycle := period
+		if state == Lamp.WARNING:
+			cycle *= 2.0
+			l *= 1.35
+			intensity *= 0.55
+			tint = tint.lerp(fac["damage_glow"], 0.7).darkened(0.12)
+		elif state == Lamp.PATCHED:
+			intensity *= 0.82
+			l *= 1.15
+			tint = tint.lerp(fac["damage_glow"], 0.35).lightened(0.12)
 		var s0: float = h.L * float((m["size"] as Vector2).x)
 		var s1: float = h.L * float((m["size"] as Vector2).y)
 		var normal: Vector3 = (sp[j]["n"] as Vector3).normalized()
 		# a hair off the fixture along its normal, so the lamp is not cut by the hull it sits on
 		var pos: Vector3 = (sp[j]["p"] as Vector3) + normal * s1 * 0.05
-		out.append({"p": pos, "n": normal, "t": off, "life": minf(l, period * 0.95), "period": period, "i": bright,
+		out.append({"p": pos, "n": normal, "t": off, "life": minf(l, cycle * 0.95), "period": cycle, "i": intensity,
 			"s0": s0, "s1": s1, "col": tint, "kind": KIND, "style": style_id, "layers": LAYERS_PER_SPOT, "still": still})
+		if Lamp.LOST in sections:
+			# Preserve the remaining fixtures' shader seeds and slot fractions when a row drops out.
+			out[-1]["spot"] = j
+			out[-1]["total"] = n
 	return out
 
 
@@ -422,8 +450,8 @@ static func stats(r: Array) -> Dictionary:
 
 # Build the ship's layered batch under `parent` (its damage root). Returns {} (nothing built) when the ship has no motion;
 # else {node, mat, rows, motion, layers, particles}. `fx` supplies the shared IDLE_MOTION material and the clock.
-static func build(fx, parent: Node3D, h, faction: String, fac: Dictionary, seed_v: int, softened: bool, still: bool, lamps: Array = []) -> Dictionary:
-	var r := rows(h, faction, fac, seed_v, softened, still, lamps)
+static func build(fx, parent: Node3D, h, faction: String, fac: Dictionary, seed_v: int, softened: bool, still: bool, lamps: Array = [], sections: Array = [], epoch := -INF) -> Dictionary:
+	var r := rows(h, faction, fac, seed_v, softened, still, lamps, sections)
 	if r.is_empty():
 		return {}
 	var b := POOLS.Batch.new()
@@ -435,32 +463,39 @@ static func build(fx, parent: Node3D, h, faction: String, fac: Dictionary, seed_
 		var c: Color = row["col"]
 		var life := float(row["life"])
 		var period := float(row["period"])
-		var t: float = fx.now - period + float(row["t"])
+		var t: float = (fx.now if epoch == -INF else epoch) - period + float(row["t"])
 		var style_f := float(row["style"])
 		var still_f := 1.0 if bool(row["still"]) else 0.0
-		var slot_f := float(j) / total
+		var spot := float(row.get("spot", j))
+		var slot_f := spot / float(row.get("total", total))
 		var s0 := float(row["s0"])
 		var s1 := float(row["s1"])
 		var bright := float(row["i"])
 		# Layer 0: the lamp's hot core.
 		b.add(POOLS.quad_shape(), POOLS.pack(Vector4(p.x, p.y, p.z, t),
 			Vector4(n.x, n.y, n.z, life), Vector4(c.r, c.g, c.b, bright),
-			Vector4(s0, s1, 0.0, fmod(float(j) * 0.137, 0.99)),
+			Vector4(s0, s1, 0.0, fmod(spot * 0.137, 0.99)),
 			Vector4(period, style_f, still_f, slot_f)))
 		# Layer 1: the lamp's soft halo, in the same pulse window (no extra flash starts).
 		b.add(POOLS.quad_shape(), POOLS.pack(Vector4(p.x, p.y, p.z, t),
 			Vector4(n.x, n.y, n.z, life), Vector4(c.r, c.g, c.b, bright * 0.35),
-			Vector4(s0 * 1.4, s1 * 1.6, 1.0, fmod(float(j) * 0.137 + 0.5, 0.99)),
+			Vector4(s0 * 1.4, s1 * 1.6, 1.0, fmod(spot * 0.137 + 0.5, 0.99)),
 			Vector4(period, style_f, still_f, slot_f)))
 		j += 1
 	var holder := Node3D.new()
 	holder.name = "fx_idle"
 	parent.add_child(holder)
+	var material := lamp_material(fx)
+	b.build(material, holder, "fx_idle_sprites")
+	return {"node": holder, "mat": material, "rows": r, "motion": String(motion_of(faction)["name"]),
+		"layers": LAYERS_PER_SPOT, "particles": b.particle_count}
+
+
+# Both looping fixtures and one-shot mount repairs use the faction's baked optical profile.
+static func lamp_material(fx) -> ShaderMaterial:
 	var material: ShaderMaterial = fx.mat(SH.IDLE_MOTION, 1)
 	material.set_shader_parameter("lamp_atlas", load(LAMP_ATLAS_PATH))
 	material.set_shader_parameter("lamp_thick", load(LAMP_THICK_PATH))
 	material.set_shader_parameter("heat_atlas", load(HEAT_ATLAS_PATH))
 	material.set_shader_parameter("ring_atlas", load(RING_ATLAS_PATH))
-	b.build(material, holder, "fx_idle_sprites")
-	return {"node": holder, "mat": material, "rows": r, "motion": String(motion_of(faction)["name"]),
-		"layers": LAYERS_PER_SPOT, "particles": b.particle_count}
+	return material

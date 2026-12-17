@@ -31,6 +31,7 @@ const SCRIPTS := [
 	"res://world/world_planet.gd",
 	"res://world/world_rocks.gd",
 	"res://world/world_living.gd",
+	"res://world/hull_debris.gd",
 	"res://world/blocker_visuals.gd",
 	"res://ui/campaign/map3d_props.gd",
 	"res://ui/campaign/flagship_podium.gd",

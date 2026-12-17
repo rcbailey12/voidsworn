@@ -272,11 +272,13 @@ func _build() -> void:
 	var page_w := width - 2.0 * side_pad
 	_right_w = (page_w - (48.0 if width >= 1560.0 else 32.0)) / 2.2 if two_col else page_w
 	_mid_w = (page_w - 48.0) * 0.9 / 3.1 if two_col else page_w
-	var page := _vbox(6.0 if two_col else 16.0)
+	# Issue 4030 R2 (Ryan: "things are kinda squished together, especially text"): each band gets real room and a rule
+	# between bands; the seven detail keys left the reading flow for one quiet row at the foot (_build_fleet).
+	var page := _vbox(10.0 if two_col else 20.0)
 	outer_margin.add_child(page)
 
 	# 1. Header: first-loss notice, headline, outcome, and run ending.
-	var header := _vbox(3.0)
+	var header := _vbox(4.0)
 	page.add_child(header)
 	var first := _first_loss()
 	if first != "":
@@ -300,9 +302,9 @@ func _build() -> void:
 	# 2. Middle band: What it bought + Admiral on the left, Priority training + Heirs on the right.
 	var middle: BoxContainer = _hbox(48.0 if width >= 1560.0 else 32.0) if two_col else _vbox(18.0)
 	page.add_child(middle)
-	var left_col := _vbox(8.0)
+	var left_col := _vbox(22.0)
 	left_col.name = "LeftCol"
-	var right_col := _vbox(8.0)
+	var right_col := _vbox(10.0)
 	right_col.name = "RightCol"
 	if two_col: left_col.size_flags_stretch_ratio = 1.2   # the longer column (receipt, admiral, new this run) gets the width
 	middle.add_child(left_col)
@@ -313,7 +315,8 @@ func _build() -> void:
 	_build_heirs(right_col)
 
 	# 3. Recap figures + Run timeline.
-	var recap := _vbox(4.0)
+	page.add_child(T3.tick_divider(k, T3.UTILITY))
+	var recap := _vbox(6.0)
 	page.add_child(recap)
 	var figures := _figures()
 	var fig_grid := GridContainer.new()
@@ -331,6 +334,7 @@ func _build() -> void:
 	_build_timeline(recap)
 
 	# 4. Fleet record + Next run + Exits.
+	page.add_child(T3.tick_divider(k, T3.UTILITY))
 	_build_fleet(page, two_col)
 
 func _enable_scroll_follow_focus() -> void:
@@ -340,8 +344,8 @@ func _enable_scroll_follow_focus() -> void:
 	if is_instance_valid(sheet_scroll):
 		sheet_scroll.scroll_vertical = 0
 		sheet_scroll.follow_focus = true
-		if is_instance_valid(sheet_content) and sheet_content.get_child_count() > 0:
-			T3.enter(sheet_content.get_child(0), k)   # the kit's detent lock-in and ember scan; instant under Reduce Motion
+		# Issue 4030: no kit entry on this long page; its ember scan rule crossed the text (it read as a divider through
+		# NEW THIS RUN).
 
 func _compact_words(parent: Control, value: String, role: String, tint := TXT2, face: Font = null, style := "") -> Label:
 	var l := Kit.role_label(value, "Run debrief", role, k, tint, face, style)
@@ -712,9 +716,13 @@ func _build_loss_spotlight(parent: Control) -> HBoxContainer:
 	spot.set_meta("faces", 1 + faces)
 	return spot
 
+# Issue 4030: each unlock is one line ("Torben Hark · Alternate fleet unlocked"); what it grants (the hull list, the
+# command, the perk's effect) is that line's hover.
 func _build_distinctions(parent: VBoxContainer) -> void:
 	var story = ui._story()
-	var lines: Array = story.distinctions(R) if story != null else []
+	var badges: Array = []   # [line, hover]
+	for text in (story.distinctions(R) if story != null else []):   # "Medal: Oath Kept. Burn out ..." -> the title, then hover
+		badges.append([str(text).get_slice(". ", 0).trim_suffix("."), str(text)])
 	var hulls := []
 	for event in _run_events("arc_unlock"): hulls.append(event.id)
 	for id in C.META.variants:
@@ -722,20 +730,24 @@ func _build_distinctions(parent: VBoxContainer) -> void:
 	for id in hulls:
 		if C.HULL_VARIANTS.has(id):
 			var hull: Dictionary = C.HULL_VARIANTS[id]
-			lines.append("Hull variant: %s. %s" % [hull.n, hull.d])
+			badges.append(["%s · Hull variant unlocked" % hull.n, str(hull.d)])
 	for id in C.META.admirals:
 		if C.ADMIRALS.has(id) and C.jt(C.META.admirals[id]) and not C.jt(ui._end_owned.admirals.get(id)):
-			lines.append("Admiral unlocked: %s. %s" % [C.ADMIRALS[id].n, C.ADMIRALS[id].d])
-	_perks(lines, receipt.flown, float(R.carry.mxGain))
+			badges.append(["%s · Admiral unlocked" % C.ADMIRALS[id].n, str(C.ADMIRALS[id].d)])
+	_perks(badges, receipt.flown, float(R.carry.mxGain))
 	for row in receipt.shadow:
-		if float(row.xp) > 0: _perks(lines, row, float(row.xp))
-	if lines.is_empty(): return
-	var awards := _vbox(2)
+		if float(row.xp) > 0: _perks(badges, row, float(row.xp))
+	if badges.is_empty(): return
+	var awards := _vbox(5)
 	parent.add_child(awards)
 	_heading_in(awards, "New this run", 28)
-	for text in lines: _words_in(awards, text, 17, TXT2)   # DB1's 17 detail size
+	for badge: Array in badges:
+		var l := _words_in(awards, badge[0], 17, TXT2, null, false)   # DB1's 17 detail size
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.size_flags_horizontal = SIZE_EXPAND_FILL
+		hover(l, badge[1] if badge[1].begins_with(badge[0]) else badge[0] + "\n" + badge[1])
 
-func _perks(lines: Array, line: Dictionary, gain: float) -> void:
+func _perks(badges: Array, line: Dictionary, gain: float) -> void:
 	var id: String = line.id
 	var total := float(line.get("total", line.xp))
 	var thresholds: Array = C.masteryThresholds(id)
@@ -753,12 +765,12 @@ func _perks(lines: Array, line: Dictionary, gain: float) -> void:
 		elif level == 3:
 			var cmd = C.altCommand(id)
 			if cmd != null: effect += " %s. %s" % [cmd.n, ui._cmd_text(cmd, R.fac)]
-		lines.append("%s / %s. %s" % [who, perk.n, effect])
+		badges.append(["%s · %s unlocked" % [who, perk.n], effect])
 	for i in int(line.capLevel):
 		if float(C.CAPSTONE_MASTERY_XP[i]) <= total - gain: continue
 		var perk: Dictionary = C.CAPSTONE_MASTERY_PERKS[i]
 		var sig = C.capstoneSignature(id) if i == 2 else null
-		lines.append("%s / %s. %s" % [who, perk.n, ("%s. %s" % [sig.n, sig.d]) if sig != null else perk.d])
+		badges.append(["%s · %s unlocked" % [who, perk.n], ("%s. %s" % [sig.n, sig.d]) if sig != null else str(perk.d)])
 
 func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
 	var balance := float(C.META.get("renown", 0))
@@ -836,7 +848,7 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	_words_in(parent, text, 18, TXT)
 
 func _build_renown(parent: VBoxContainer) -> void:
-	var block := _vbox(3.0)
+	var block := _vbox(6.0)
 	parent.add_child(block)
 	_heading_in(block, "What it bought", 30)
 	var cy: Dictionary = R["carry"]; var balance := float(C.META.get("renown", receipt["balance"]))
@@ -878,11 +890,6 @@ func _build_renown(parent: VBoxContainer) -> void:
 	if float(cy["ren"]) == 0: reward_lines.append("No renown earned this run.")
 	hover(bar, "\n".join(PackedStringArray(reward_lines)) + "\nSpend renown P. Full receipt B. View hull rewards V.")
 	earned.tooltip_text += "\n" + bar.tooltip_text
-	var links := _flow(22.0, 4.0)
-	block.add_child(links)
-	_link_in(links, "Full receipt B", open_detail.bind("renown"))
-	_link_in(links, "The record R", open_detail.bind("record"))
-	_link_in(links, "View hull rewards V", open_detail.bind("hulls"))
 
 func _build_admiral(parent: VBoxContainer) -> void:
 	var id := str(R["admiral"]); var line: Dictionary = receipt["flown"]
@@ -899,11 +906,10 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	hover(portrait, "View admiral line A.\n+" + C.numstr(R["carry"]["mxGain"]) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
-	var info := _vbox(2.0)
+	var info := _vbox(5.0)
 	row.add_child(info)
 	_heading_in(info, str(C.ADMIRALS[id]["n"]), 30)
 	_mastery_progress(info, line)
-	_link_in(info, "View admiral line A", func(): open_detail("lineage"))
 
 func _build_heirs(parent: VBoxContainer) -> void:
 	var heading := _heading_in(parent, "Priority training", 30)
@@ -1059,7 +1065,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	for ship in R["fleet"]:
 		if ship.get("uid") == R.get("flagUid"): flagship = ship; break
 	if flagship.is_empty() and not ui._end_last_flagship.is_empty() and is_same(ui._end_live_run, R): flagship = ui._end_last_flagship
-	var block := _vbox(4.0)
+	var block := _vbox(8.0)
 	parent.add_child(block)
 	_words_in(block, "THE FLEET THAT FINISHED IT" if d["victory"] else ("LAST FLAGSHIP - LOST" if R["fleet"].is_empty() and not flagship.is_empty() else "THE FLEET'S LAST RECORD"), 17, TXT3)
 	var bottom: BoxContainer = _hbox(24.0) if two_col else _vbox(14.0)
@@ -1104,11 +1110,6 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	mid_box.size_flags_stretch_ratio = 0.9
 	bottom.add_child(mid_box)
 	_build_loss_spotlight(mid_box)
-	var detail_links := _flow(18.0, 4.0)
-	mid_box.add_child(detail_links)
-	_link_in(detail_links, "Core sync S", func(): open_detail("cores"))
-	_link_in(detail_links, "Hunter lesson L", func(): open_detail("nemesis"))
-	_link_in(detail_links, "Full fleet F", open_detail.bind("fleet"))
 
 	# Right: Next run + gated exits.
 	var next_box := _vbox(4.0)
@@ -1124,6 +1125,14 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	var title := _exit_in(exit_links, "Title screen", func(): ui._campaign_action("title"))
 	for exit in [pick, title]:
 		exit.disabled = not ui._end_confirmed; exit.tooltip_text = "Confirm priority training first." if exit.disabled else ""; exits.append(exit)
+
+	# Issue 4030 R2: every detail key in one quiet row at the foot, out of the reading flow (each key still works anywhere).
+	var records := _flow(24.0, 4.0)
+	records.name = "DetailKeys"
+	block.add_child(records)
+	for entry in [["Full receipt B", "renown"], ["The record R", "record"], ["View hull rewards V", "hulls"], ["View admiral line A", "lineage"],
+			["Core sync S", "cores"], ["Hunter lesson L", "nemesis"], ["Full fleet F", "fleet"]]:
+		_link_in(records, entry[0], open_detail.bind(entry[1]))
 
 func open_detail(which: String, battle_losses: Array = []) -> void:
 	if is_instance_valid(overlay): overlay.queue_free()

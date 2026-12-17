@@ -106,13 +106,25 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	var d = well.find_child("DeskDiagram", true, false) if well != null else null
 	var want: Vector2 = Diagram.SIZE_COMPACT if ui._desk_compact else Diagram.SIZE
 	check(well != null and well.get_meta("t3_style", &"") == &"recess" and d != null and d.fac == fac
+		and d.hull != null and d.hull.get_width() > 0
 		and d.custom_minimum_size == Vector2(T3.px(want.x, k), T3.px(want.y, k)) and absf(d.size.y - d.custom_minimum_size.y) <= 1.0
 		and d.tooltip_text.contains(str(Diagram.MOVES[fac])) and d.mouse_filter == Control.MOUSE_FILTER_PASS
-		and not d._shapes.is_empty(), tag + " the faction diagram: its recess, constant size, this faction, its hover")
+		and not d._shapes.is_empty(), tag + " the faction diagram: its recess, cruiser silhouette, constant size, this faction, its hover")
+	check(d != null and is_equal_approx(float(d.get_meta("draw_k", 1.0)), 1.5), tag + " issue 4030: the diagram's marks draw 1.5x inside the same box")
 	check(d != null and d.beat == 1.0 and not d.is_processing(), tag + " Reduce Motion: the diagram is its still pose")
 	var name_l: Label = page.find_child("FactionName", true, false)
 	check(well != null and name_l != null and well.get_global_rect().position.x >= name_l.get_global_rect().end.x - 1.0
 		and no_overlap(page.find_child("FactionWho", true, false), tag + " name row"), tag + " the diagram sits beside the name, clear of it")
+	# Issue 4030 R2 (Ryan: "things aren't aligned"): the battle rule banner (glyph and words) spans the dossier edge to
+	# edge, and the faction's name column starts with the admiral tiles.
+	var rule_r: Rect2 = page.find_child("BattleRule", true, false).get_global_rect()
+	var dos_r: Rect2 = page.find_child("AdmiralDossier", true, false).get_global_rect()
+	var tiles_r: Rect2 = page.find_child("AdmiralTiles", true, false).get_global_rect()
+	var who_r: Rect2 = page.find_child("FactionWho", true, false).get_global_rect()
+	check(absf(rule_r.position.x - dos_r.position.x) <= 1.0 and absf(rule_r.end.x - dos_r.end.x) <= 1.0
+		and absf(who_r.position.x - tiles_r.position.x) <= 1.0 and well.get_parent().name == "BattleRule"
+		and absf(well.get_global_rect().position.x - dos_r.position.x) <= 1.0,
+		tag + " the battle rule and its glyph line up with the dossier's edges, the name with the tiles (%s / %s)" % [rule_r, dos_r])
 	# R177: the blurb
 	var parts: Array = ui._blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
 	var bl: Label = page.find_child("FactionBlurb", true, false)
@@ -422,6 +434,16 @@ func run() -> void:
 	check(pod != null and pod.get_script() == Podium and fleet.find_children("Ship*", "TextureRect", true, false).size() == C.ADMIRALS[C.picked_admiral]["start"].size()
 		and fleet.get_global_rect().grow(1).encloses(cell.get_global_rect()) and scroll_over() <= 1.0, "live: the podium at the head of the line, every silhouette kept, still no scroll")
 	check(pod != null and root.find_children("*", "SubViewport", true, false).size() == vp0 + 1, "one SubViewport for the desk's flagship")
+	# issue 4030: the thumbnail's Hollow Sun is calmed (disc and lensed arcs at DESK_SUN_K), its core still black
+	var stars: Array = pod.find_children("DeadStar", "", true, false) if pod != null else []
+	var loud_sun := []
+	for star in stars:
+		for n in star.find_children("*", "MeshInstance3D", true, false):
+			var m = (n as MeshInstance3D).material_override
+			if m is ShaderMaterial and m.get_shader_parameter("gain") is float and float(m.get_shader_parameter("gain")) > 0.62 * ui.DESK_SUN_K + 0.001: loud_sun.append(str(n.name))
+			if m is StandardMaterial3D and (m as StandardMaterial3D).albedo_color != Color.BLACK: loud_sun.append("core " + str(n.name))
+	check(not stars.is_empty() and stars.all(func(st): return is_equal_approx(float(st.get_meta("desk_calmed", 0.0)), ui.DESK_SUN_K)) and loud_sun.is_empty(),
+		"the thumbnail's Hollow Sun is calmed to %.1f, core black (%d stars, loud: %s)" % [ui.DESK_SUN_K, stars.size(), str(loud_sun)])
 	ui._dirty = true; await frames(4)
 	check(is_instance_valid(pod) and ui.page_box.find_child("DeskPodium", true, false) == pod, "a redraw with the same flagship keeps the same podium")
 	C.act("pickFaction", "corsair"); await frames(6)
@@ -439,6 +461,12 @@ func run() -> void:
 	await build_campaign(false)
 	C.META["renown"] = 12
 	ui._dirty = true; await frames()
+	# issue 4030 R2: a fresh profile (no run, no mastery XP) shows no Mastery, bench line or Lineage words yet
+	var fresh_words: Array = ui.page_box.find_children("*", "Label", true, false).map(func(l): return str(l.text)) \
+		+ ui.page_box.find_children("*", "Button", true, false).map(func(b): return str(b.text))
+	check(ui._desk_fresh() and ui.page_box.find_child("Mastery", true, false) == null
+		and not fresh_words.any(func(t): return t.contains("benched") or t == "Lineage" or t.begins_with("MASTERY")),
+		"a fresh first run hides Mastery 0/8, the benched XP line and Lineage")
 	var locked_ok := true
 	for f in C.RUN_FACTIONS:
 		C.act("pickFaction", str(f)); await frames(3)
