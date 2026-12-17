@@ -115,11 +115,11 @@
           {
             "k": "split",
             "l": "File a priority exception (50 credits)",
-            "s": "Buy emergency tow coverage for six haulers and repair stock for your column. Five are left behind.",
+            "s": "Buy emergency tow coverage for six haulers and a refit crate for your column. Five are left behind.",
             "out": "Meridian covers salvage for six hull numbers and transmits closure notices to the remaining five.",
             "r": {
               "cost": 50,
-              "healAll": 0.15
+              "mod": 1
             },
             "flag": "hg_split",
             "if": "flag:hg_orders",

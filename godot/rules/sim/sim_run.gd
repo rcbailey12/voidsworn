@@ -176,16 +176,19 @@ func _modal(modal: Dictionary) -> bool:
 				for action in modal.acts:
 					if action[0] == "eventChoice" and action[2]:
 						offered.append(_event_id(data.ev, int(action[1])))
-				_pick("event", offered, _event_id(data.ev, int(choice.get_slice(":", 0))))
+				_pick("event", offered, _event_id(data.ev, int(choice)))
 			if choice.is_empty():
 				# The baseline passes a stop with no legal options.
 				campaign.completeNode()
 				campaign.mapScreen()
 			else:
 				campaign.act("eventChoice", choice)
+		"relic_pick":
+			var idx: int = maxi(0, data.relics.size() - 1)
+			campaign.act("eventChoice", "%d:%d" % [int(data.i), idx])
 		"repair_stop":
 			var repair := policy.repair_stop(data.options)
-			_pick("repair_stop", ["service", "stipend"], repair)
+			_pick("repair_stop", data.options.filter(func(o): return o.get("overfeed", 1.0) > 0.0).map(func(o): return o.order), repair)
 			campaign.act("repairStop", repair)
 		"prize":
 			if persona != null:
@@ -206,7 +209,6 @@ func _modal(modal: Dictionary) -> bool:
 				campaign.act("takeSalvage", "0:" + kind)
 		"boon":
 			var options: Array = data.offer.map(func(card): return card.id)
-			options.append("decline")
 			for action in modal.acts:
 				if action[0] == "boonReroll" and action[2]:
 					options.append("reroll")
@@ -215,11 +217,8 @@ func _modal(modal: Dictionary) -> bool:
 						campaign.act("boonReroll", action[1])
 						return true
 			var pick := policy.pick_boon(data.offer)
-			_pick("boon", options, "decline" if pick < 0 else data.offer[pick].id)
-			if pick < 0:
-				campaign.act("boonDecline")
-			else:
-				campaign.act("takeBoon", pick)
+			_pick("boon", options, data.offer[pick].id)
+			campaign.act("takeBoon", pick)
 		"mod":
 			var module := policy.pick_module(data.opts)
 			_pick("module", data.opts, module)

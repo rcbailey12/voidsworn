@@ -26,13 +26,13 @@ func choose_node(available: Array, retreats: Dictionary) -> String:
 func _node_score(node: Dictionary, hp: float) -> float:
 	var run: Dictionary = campaign.RUN
 	var score: float = {"elite": 50, "boss": 45, "battle": 32, "shipyard": 26, "event": 20,
-		"drydock": 14, "field": 14}.get(node.type, 0)
+		"drydock": 14}.get(node.type, 0)
 	if node.type == "shipyard":
 		score += 8 if run.credits > 180 else 0
 		if run.sector >= 3 and run.credits >= 300:
 			score += 40
 	if 1.0 - hp > 0.45:
-		score += {"drydock": 120, "field": 100, "shipyard": 90, "elite": -25}.get(node.type, 0)
+		score += {"drydock": 120, "shipyard": 90, "elite": -25}.get(node.type, 0)
 	var reward: Dictionary = node.get("rw", {})
 	match reward.get("k"):
 		"boon":
@@ -65,6 +65,10 @@ func fleet_health() -> Dictionary:
 
 
 func repair_stop(options: Array) -> String:
+	if options[0].order == "overfeed":
+		if persona != null and persona.id == "gambler": return "stipend"
+		if persona != null and persona.id in ["turtle", "casual"] and options[0].overfeed > 0.0: return "overfeed"
+		return "drill"
 	if persona != null:
 		if persona.id == "gambler": return "stipend"
 		if persona.id in ["turtle", "casual"] and fleet_health().missing > 0: return "service"
@@ -95,12 +99,8 @@ func choose_event(options: Array, acts: Array) -> String:
 	var best = _best(available, func(action): return _event_score(options[int(action[1])].get("r"), hp))
 	if best == null:
 		return ""
-	var id: String = best[1]
-	var outcome = options[int(id)].get("r")
-	# The browser bot paid the newest relic when the option required one.
-	if outcome is Dictionary and outcome.get("payRelic", false) and campaign.RUN.relics.size() > 1:
-		id += ":" + str(campaign.RUN.relics.size() - 1)
-	return id
+	# The event accepts only its option index. The relic picker asks for payment next.
+	return best[1]
 
 
 func _event_score(outcome, hp: float) -> float:
@@ -130,10 +130,7 @@ func pick_effect(ids: Array, table: Dictionary) -> String:
 	return _best(ids, func(id): return _fx_score(table[id].get("fx")))
 
 
-func pick_boon(offer: Array) -> int:
-	var kit := campaign.fleetKit()
-	if (persona == null or persona.id != "gambler") and not offer.any(func(card): return campaign.boonUseful(card.id, kit)):
-		return -1
+func pick_boon(offer: Array) -> int:   # issue 4049 Package 2A: no Decline, so the best card is always taken
 	return _best(range(offer.size()), func(i):
 		var card: Dictionary = offer[i]
 		var boon: Dictionary = campaign.BOONS[card.id]
@@ -319,7 +316,7 @@ func _late_market(buy: Callable) -> void:
 
 const YARD_KINDS := {"buyHull": "buy", "repair": "repair", "repairAll": "repair",
 	"upgradeMk": "upgrade", "sellShip": "decommission", "buyMod": "refit", "equip": "refit",
-	"buyTrack": "track", "lateBuy": "market", "restoreCore": "restore", "leaveYard": "leave"}
+	"lateBuy": "market", "restoreCore": "restore", "leaveYard": "leave"}
 
 
 func _yard_options() -> Array:
@@ -419,9 +416,6 @@ func _yard_score(action: String, arg: String, stock: Dictionary, initial: Array)
 		"lateBuy":
 			if arg == "cp": return 125 if style == "swarm" else 30
 			return 150 if style == "gambler" else 48
-		"buyTrack":
-			if style == "swarm" and campaign.fleetCP() >= campaign.commandCap():
-				return 25
 	return -1
 
 

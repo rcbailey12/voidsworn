@@ -4,7 +4,7 @@ extends "res://tools/ci/bot_battle.gd"
 
 const CASES := {
 	"voidsworn": [359, "thale", "ascendant"], # Seed 358 reaches the Ascendant yard without enough credits after fleet losses.
-	"hegemony": [346, "reyes", "h_picket_i"], # Wave 2 (#1988/#1510): seed 341 loses at node 6-0 before 2 fights with h_picket_i
+	"hegemony": [344, "reyes", "h_picket_i"], # Issue 4049 Package 2A (protocol offers always taken): seed 346 retreats at 4-3, then loses at 4-2. Seed 341 loses before 2 fights.
 	"corsair": [350, "mott", "c_reaver_t"], # Seed 349 loses at 4-2 without a yard stocking the Reaver variant.
 	"chorus": [340, "razormaw", "b_spitter_s"],
 	"ithar": [343, "vaelen", "i_wisp_l"],

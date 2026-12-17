@@ -287,7 +287,7 @@ func _finish_rewards(c) -> void:
 		guard += 1
 		var acts: Array = c.screen_acts()
 		var picked := false
-		for pref in ["prizeConfirm", "takeSalvage", "rewardNext", "takeBoon", "boonDecline", "takeMod", "takeRelic", "takePerk", "closeModal"]:
+		for pref in ["prizeConfirm", "takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic", "takePerk", "closeModal"]:
 			for a in acts:
 				if a[0] == pref and int(a[2]) == 1:
 					c.act(str(a[0]), str(a[1]))

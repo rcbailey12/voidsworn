@@ -761,11 +761,9 @@ func reward_checks(C, ui) -> void:
 	C.act("takeBoon", "0"); C.act("takeBoon", "0")
 	check(C.RUN["boons"].size() == boons + 1 and C.W.get("boonOffer") == null, "protocol pick is consumed once")
 	var credits := float(C.RUN["credits"])
-	var decline: float = C.boonDeclineCred()
-	C.W["boonOffer"] = [{"id": boon_id, "r": 0}]
-	C.show_modal("boon", {}, [["boonDecline", "", 1]])
-	C.act("boonDecline"); C.act("boonDecline")
-	check(float(C.RUN["credits"]) == credits + decline and C.W.get("boonOffer") == null, "protocol decline pays once")
+	# Issue 4049 Package 2A cut the protocol decline: the retired action pays nothing
+	C.act("boonDecline")
+	check(float(C.RUN["credits"]) == credits, "the retired protocol decline pays nothing")
 	credits = float(C.RUN["credits"])
 	C.show_event({"id": "choice_test", "o": [{"k": "collect", "r": {"cred": 25}}]})
 	C.act("eventChoice", "0"); C.act("eventChoice", "0")

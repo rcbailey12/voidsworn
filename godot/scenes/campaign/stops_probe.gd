@@ -11,7 +11,7 @@ const JSM = BattleAPI.JSM
 
 # kind -> how to recognise it: [node type, map place or ""]
 const KINDS := [["planet", "battle", "planet"], ["station", "battle", "station"], ["belt", "battle", "belt"], ["wreck", "battle", "graveyard"],
-	["nebula", "battle", "storm"], ["shipyard", "shipyard", ""], ["drydock", "drydock", ""], ["field", "field", ""], ["event", "event", ""], ["flagship", "boss", ""]]
+	["nebula", "battle", "storm"], ["shipyard", "shipyard", ""], ["drydock", "drydock", ""], ["event", "event", ""], ["flagship", "boss", ""]]
 
 func _ready() -> void:
 	var out = OS.get_cmdline_user_args()[0] if OS.get_cmdline_user_args().size() > 0 else "user://stops"

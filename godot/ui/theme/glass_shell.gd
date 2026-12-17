@@ -709,7 +709,7 @@ const STOP_ICON_FADED := 0.5
 const STOP_ICONS := {"battle": "Fight", "elite": "Elite fight", "shipyard": "Shipyard", "repair": "Repairs", "event": "Event", "boss": "Sector flagship"}
 
 static func stop_icon(ci: CanvasItem, center: Vector2, kind: String, k: float, opacity := 1.0) -> void:
-	if kind in ["field", "drydock"]: kind = "repair"
+	if kind == "drydock": kind = "repair"   # issue 4049 Package 2A: one repair stop
 	var paths: Array = []
 	var dot := 0.0
 	match kind:

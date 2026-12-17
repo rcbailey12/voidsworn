@@ -176,12 +176,12 @@ func run() -> void:
 			check(incompatible[0].get_theme_color("font_disabled_color") == GS.TEXT3
 				and incompatible[0].mouse_default_cursor_shape == Control.CURSOR_ARROW, "disabled refit shows dim ink and an arrow")
 	await capture("hold"); key(KEY_ESCAPE)
-	# Pending promotions stay on the selected ship's sheet and use the old modal.
+	# Pending promotions stay on the selected ship's sheet; issue 4049 Package 2A opens them on the one batched card, this ship first.
 	target["cap"]["pending"] = 1; C.fleetScreen(""); await frames()
 	var promotion = page().detail.find_children("*", "Button", true, false).filter(func(b): return b.text == "Choose promotion perk")
 	check(not promotion.is_empty(), "promotion remains reachable")
 	if not promotion.is_empty():
-		promotion[0].pressed.emit(); await frames(); check(C.modal_d != null and C.modal_d["kind"] == "promote", "real promotion modal opens")
+		promotion[0].pressed.emit(); await frames(); check(C.modal_d != null and C.modal_d["kind"] == "promotions" and C.modal_d["data"]["ships"][0]["uid"] == target["uid"], "real promotion card opens with this ship first")
 		if C.modal_d != null:
 			var action = C.modal_d["acts"][0]; C.act(action[0], action[1]); await frames()
 			check(int(target["cap"]["pending"]) == 0 and target["cap"]["perks"].size() == 1, "promotion applies and returns to Fleet")

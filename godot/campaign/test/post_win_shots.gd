@@ -27,6 +27,9 @@ func _run() -> void:
 	campaign.fixed_clock = true
 	campaign.rng.rnd_seed(1)
 	campaign.newRun("vex", "voidsworn")
+	# Issue 4049 Package 2A: perks come at ranks 2 and 4, so the captains start one XP short of rank 2 to share one card
+	for s in campaign.RUN["fleet"]:
+		s["cap"]["rank"] = 1.0; s["cap"]["xp"] = float(campaign.RANK_XP[2]) - 1.0
 	ui = CampaignUI.new()
 	root.add_child(ui)
 	ui.C = campaign
@@ -59,12 +62,14 @@ func _run() -> void:
 		_fail("the seeded win must put at least two captains on one promotion card"); return
 	if not await _card("promotions", "P1177_promotions"): return
 
-	for stop in [["drydock", "D1177_drydock"], ["field", "F1177_field_repairs"]]:
+	# Issue 4049 Package 2A: one repair stop; the second card is the same stop with the fleet at full hull (the drill is live)
+	for stop in [["drydock", "D1177_drydock", false], ["drydock", "D1177_drydock_full_hull", true]]:
 		campaign.rng.rnd_seed(1177)
 		campaign.newRun("vex", "voidsworn")
 		var n = campaign.RUN["map"]["cols"][0][0]
 		n["type"] = stop[0]
-		for s in campaign.RUN["fleet"]: s["hp"] = floor(campaign.derive(s)["maxHp"] / 2.0)
+		if not stop[2]:
+			for s in campaign.RUN["fleet"]: s["hp"] = floor(campaign.derive(s)["maxHp"] / 2.0)
 		campaign.mapScreen()
 		campaign.act("enterNode", n["id"])
 		if not await _card("repair_stop", stop[1]): return

@@ -332,7 +332,7 @@ func specification(ship: Dictionary) -> void:
 	if C.jt(cap.get("pending")):
 		var promote = Button.new(); promote.text = "Choose promotion perk"; style_link(promote)
 		promote.pressed.connect(func(): C.act("promote", ship["uid"])); v.add_child(promote)
-	v.add_child(body("Repairs and Mark upgrades happen at shipyards and repair docks.", 17))
+	v.add_child(body("Repairs happen at shipyards and repair docks; Mark upgrades at shipyards.", 17))
 	_spec_bottom_fade(sc)
 
 

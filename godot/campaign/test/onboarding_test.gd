@@ -255,9 +255,9 @@ func _run() -> void:
 	c.RUN.pos = node.id; node.type = "drydock"
 	c.repairStopScreen(node); ui._teaching_screen()
 	check(ui.teaching.current == "", "the Drydock modal does not show the shipyard card")
-	node.type = "field"
+	node.type = "field"   # issue 4049 Package 2A: an older map's field stop opens as the one repair stop
 	c.repairStopScreen(node); ui._teaching_screen()
-	check(ui.teaching.current == "", "a Field Repair stop does not show the shipyard card")
+	check(ui.teaching.current == "", "an old field stop does not show the shipyard card")
 	node.type = "shipyard"
 	c.shipyardScreen(node); ui._teaching_screen()
 	check(ui.teaching.current == "c_shipyard" and Teaching.load_opts().tips.has("c_tree"),

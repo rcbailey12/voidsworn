@@ -453,7 +453,7 @@ func _hurt() -> void:
 	# take every repair stop off the map (set-up), so no way on has one
 	for col in c.RUN["map"]["cols"]:
 		for n in col:
-			if n["type"] in ["shipyard", "drydock", "field"]: n["type"] = "event"
+			if n["type"] in ["shipyard", "drydock"]: n["type"] = "event"
 			if n.get("rw") is Dictionary and n["rw"].get("k") == "repair": n.erase("rw")
 	await _refresh()
 	rep = ui._look_ui.get("repair")

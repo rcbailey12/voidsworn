@@ -2,7 +2,8 @@ extends SceneTree
 # Issue 4015 (Tier 3 UI Wave 2D): the debrief DB1 and the wreck ledger read their consequences in the locked Wave 2 grammar.
 #   DB1: the named loss spotlight (no losses: the O mark and "No ships lost"; losses: the latest as a chip with the
 #   captain's face, the ship's name, its hull silhouette and battle and round, earlier ones as faces, then "+N"), and the
-#   upfront Renown and heir thresholds (before this run > now / next), checked against the paid receipt.
+#   upfront Renown and bench thresholds (before this run > now / next), checked against the paid receipt (the heir cards
+#   became read-only bench cards in issue 4049 Package 2A).
 #   Wreck ledger: before Confirm, a tow's command point projection and gauge (and the warning shape with the exact figures
 #   when the cap blocks it), a refit's hold delta and how many ships can mount it now (the warning shape when none can),
 #   and a strip's purse projection in credits or, for the Chorus, biomass.
@@ -74,7 +75,7 @@ func hover_over(n: Control) -> void:
 	root.push_input(m)
 	await frames(2)
 
-# Hover a node, then rest on it for several frames: entering may give the one cue of a button under it (an heir card,
+# Hover a node, then rest on it for several frames: entering may give the one cue of a button under it (a bench card,
 # a choice), resting gives none (no per-tick audio), and a read-out that is not a button gives none at all.
 func hover_quiet(n: Control, ear: Ear, tag: String, may_cue: bool) -> void:
 	var start := ear.heard.size()
@@ -130,9 +131,8 @@ func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "
 	C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false
 	C.META["renown"] = 34; C.META["stats"]["losses"] = 2; C.META["stats"]["wins"] = 1
 	C.META["mastery"][admiral] = mastery
-	var heirs: Array = C.shadowAdmirals(fac, admiral)
-	for id in heirs: C.META["mastery"][id] = 2 + heirs.find(id) * 1.25
-	C.META["heirs"][fac] = heirs[0]
+	var bench: Array = C.benchAdmirals(fac, admiral)
+	for id in bench: C.META["mastery"][id] = 2 + bench.find(id) * 1.25
 	C.tel_log.clear(); C.RUN = null; C.SAVED_RUN = null
 	C.META["admirals"][admiral] = true
 	C.newRun(admiral, fac)
@@ -245,27 +245,27 @@ func db1_case(tag: String, records: Array) -> void:
 		check(delta != null and delta.get_meta("glyph") == (&"up_better" if float(run["carry"]["ren"]) > 0 else &""), tag + ": the Renown gain wears the kit's delta shape")
 		check(renown != null and renown.mouse_filter == Control.MOUSE_FILTER_PASS and renown.tooltip_text.contains("Next unlock: " + str(aff[3]["n"])), tag + ": the Renown detail is a hover")
 		row_audit(L.find_child("RenownThresholdRow", true, false), tag + " renown row", k)
-	# The upfront heir thresholds.
+	# The upfront bench thresholds.
 	for card in L.cards:
 		var id: String = str(card.get_meta("id"))
 		var line: Dictionary = C.inheritanceLine(id)
-		var row: Control = card.get_parent().find_child("HeirThreshold", true, false)
+		var row: Control = card.find_child("BenchThreshold", true, false)
 		if line["next"] == null: continue
 		var gain := 0.0
 		for r in paid["shadow"]:
 			if str(r["id"]) == id: gain = float(r["xp"])
-		check(row != null and is_equal_approx(row.get_meta("now"), float(line["xp"])) and is_equal_approx(row.get_meta("next"), float(line["next"]))
-			and is_equal_approx(row.get_meta("was"), maxf(0.0, float(line["xp"]) - gain)), tag + ": heir %s reads before this run > now / next level" % id)
-		check(row != null and row.mouse_filter == Control.MOUSE_FILTER_IGNORE, tag + ": the heir readout leaves the card's click alone")
+		check(row != null and row.has_meta("now") and row.has_meta("next") and row.has_meta("was") and is_equal_approx(row.get_meta("now"), float(line["xp"])) and is_equal_approx(row.get_meta("next"), float(line["next"]))
+			and is_equal_approx(row.get_meta("was"), maxf(0.0, float(line["xp"]) - gain)), tag + ": bench %s reads before this run > now / next level" % id)
+		check(row != null and row.mouse_filter == Control.MOUSE_FILTER_IGNORE, tag + ": the bench readout leaves the card's hover alone")
 		if row != null:
-			row_audit(row, tag + " heir " + id, k)
-			check(card.get_global_rect().grow(1.0).encloses(row.get_global_rect()), tag + ": heir %s readout stays inside its card" % id)
-	# R177: the heir rule is the heading's hover.
-	check(not visible_words(L).contains(Ledger.HEIR_RULE), tag + ": the heir rule is no longer a visible line")
+			row_audit(row, tag + " bench " + id, k)
+			check(card.get_global_rect().grow(1.0).encloses(row.get_global_rect()), tag + ": bench %s readout stays inside its card" % id)
+	# R177: the bench rule is the heading's hover.
+	check(not visible_words(L).contains(Ledger.BENCH_RULE), tag + ": the bench rule is no longer a visible line")
 	var heading: Label = null
 	for item in L.ink:
-		if item["text"] == "PRIORITY TRAINING": heading = item["node"]
-	check(heading != null and heading.mouse_filter == Control.MOUSE_FILTER_PASS and heading.tooltip_text.contains(Ledger.HEIR_RULE), tag + ": the heir rule is the heading's hover")
+		if item["text"] == "BENCHED ADMIRALS": heading = item["node"]
+	check(heading != null and heading.mouse_filter == Control.MOUSE_FILTER_PASS and heading.tooltip_text.contains(Ledger.BENCH_RULE), tag + ": the bench rule is the heading's hover")
 	row_audit(spot, tag + " spotlight", k)
 	# Hover and open everything: no height moves, no sound, nothing written (RULEBOOK 9.9).
 	var ear := Ear.new()
@@ -278,11 +278,11 @@ func db1_case(tag: String, records: Array) -> void:
 	for n in spot.find_children("*", "Control", true, false):
 		if n.name == "LossSpot" or str(n.name).begins_with("LossFace") or n.name == "SpotMore": targets.append(n)
 	for n in L.find_children("*", "Control", true, false):
-		if n.name in ["RenownThreshold", "HeirThreshold", "NextUnlock"]: targets.append(n)
+		if n.name in ["RenownThreshold", "BenchThreshold", "NextUnlock"]: targets.append(n)
 	if heading != null: targets.append(heading)
 	for n in targets:
 		if not (n as Control).is_visible_in_tree() or not root.get_visible_rect().has_point((n as Control).get_global_rect().get_center()): continue
-		await hover_quiet(n, ear, tag, n.name == "HeirThreshold")   # an heir readout sits on its card, which cues once
+		await hover_quiet(n, ear, tag, n.name == "BenchThreshold")   # a bench readout sits on its card, which may cue once
 		n.get_tooltip(n.get_local_mouse_position())
 		check(is_equal_approx(L.sheet_content.size.y, page_h) and is_equal_approx(spot.size.y, spot_h), tag + ": hovering " + n.name + " moves no height")
 	Kit.sound = old_sound
@@ -310,13 +310,13 @@ func db1_trims() -> void:
 	for item in L.ink:
 		if item["text"] == "No ships still flying.": none = item["node"]
 	check(none != null and none.mouse_filter == Control.MOUSE_FILTER_PASS and none.tooltip_text.contains("The fleet and its losses are recorded."), tag + ": the record note is the line's hover")
-	# The compact sheet (a small window) keeps the spotlight and puts the heir rule on its heading too.
+	# The compact sheet (a small window) keeps the spotlight and puts the bench rule on its heading too.
 	root.size = Vector2i(1100, 680); ui._rescale()
 	debrief(2)
 	await frames()
 	L = ui.debrief
 	check(L._compact and L.find_child("LossSpotlight", true, false) != null, "DB1 compact: the spotlight is on the small-window sheet")
-	check(not visible_words(L).contains(Ledger.HEIR_RULE), "DB1 compact: the heir rule is a hover")
+	check(not visible_words(L).contains(Ledger.BENCH_RULE), "DB1 compact: the bench rule is a hover")
 	root.size = Vector2i(1920, 1080); ui._rescale()
 
 # ---------------------------------------------------------------- the wreck ledger
@@ -483,10 +483,15 @@ func tow_checks() -> void:
 	if blocked != null: row_audit(blocked, "tow over the cap", ui.k)
 
 func chorus_checks() -> void:
+	# Issue 4049 Package 2A: a scrap-only win is collected straight into the receipt, so the ledger needs a wreck with a refit
 	salvage_run("chorus")
-	victory([{"name": "Meridian picket", "tpl": directorate("Frigate"), "fac": "hegemony", "cp": 1, "cause": "melt", "by": "Bright Censure"}])
+	var refit_tpl := directorate("Destroyer")
+	victory([{"name": "Cordon destroyer", "tpl": refit_tpl, "fac": "hegemony", "cp": C.HULLS[refit_tpl]["cp"], "cause": "blast", "wk": ["lance"], "by": "Bright Censure"},
+		{"name": "Meridian picket", "tpl": directorate("Frigate"), "fac": "hegemony", "cp": 1, "cause": "melt", "by": "Bright Censure"}])
 	await frames()
 	var l := ledger()
+	check(l != null, "Chorus: a wreck with a refit keeps the salvage ledger")
+	if l == null: return
 	check(l.choose("cred"), "Chorus: digest can be picked")
 	await frames()
 	var top: Control = l.consequence.find_child("ConsequenceTop", true, false)

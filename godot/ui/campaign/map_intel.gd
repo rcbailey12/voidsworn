@@ -104,7 +104,7 @@ func _walk(p: Array, out: Array) -> void:
 		out.append(p.duplicate()); return
 	for x in nx:
 		p.append(x); _walk(p, out); p.pop_back()
-func is_repair(n: Dictionary) -> bool: return n["type"] in ["shipyard", "drydock", "field"] or (n.get("rw") is Dictionary and n["rw"].get("k") == "repair")
+func is_repair(n: Dictionary) -> bool: return n["type"] in ["shipyard", "drydock"] or (n.get("rw") is Dictionary and n["rw"].get("k") == "repair")
 func path_stats(p: Array) -> Dictionary:
 	var by = _by_id()
 	var N = View.nem(C)

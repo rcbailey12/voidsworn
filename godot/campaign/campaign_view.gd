@@ -249,9 +249,39 @@ static func nem_panel(C, N) -> Dictionary:
 
 # ---------------------------------------------------------------- the map's words
 
-const KIND_WORD := {"battle": "Fight", "elite": "Elite fight", "boss": "Flagship fight", "event": "Event", "shipyard": "Shipyard", "drydock": "Repair dock", "field": "Field repairs"}
-const CHORUS_STOPS := {"shipyard": "Growth Cradle", "drydock": "Regrowth pool", "field": "Field regrowth"}
-const KIND_NOTE := {"shipyard": "buy, repair, upgrade", "drydock": "repairs or repairs with credits", "field": "a hull patch or a smaller patch with credits", "event": "anything can happen"}
+# Issue 4049 Package 2A: field repairs and the repair dock are one stop ("drydock"); old "field" nodes load as docks
+const KIND_WORD := {"battle": "Fight", "elite": "Elite fight", "boss": "Flagship fight", "event": "Event", "shipyard": "Shipyard", "drydock": "Repair dock"}
+const CHORUS_STOPS := {"shipyard": "Growth Cradle", "drydock": "Regrowth pool"}
+const KIND_NOTE := {"shipyard": "buy, repair, upgrade", "drydock": "repair or overplate, take credits, or drill", "event": "anything can happen"}
+const CHORUS_DOCK_NOTE := "regrow or overfeed, take biomass, or drill"
+
+# The dock and the headless playtest show the same payouts, including a partial top-up at the cap.
+static func repair_order(C, opt: Dictionary) -> Dictionary:
+	var chorus: bool = C.RUN.get("fac") == "chorus"
+	var title := ""
+	var detail := ""
+	match opt["order"]:
+		"drill":
+			title = "Synapse drill" if chorus else "Crew drill"
+			detail = ("Every bio-mind gains " if chorus else "Every captain gains ") + C.numstr(opt["xp"]) + " experience."
+		"overfeed":
+			title = "Carapace overfeed" if chorus else "Emergency overplating"
+			var layer := "temporary carapace" if chorus else "temporary hull"
+			var cap: String = C.numstr(roundi(C.OVERFEED_CAP * 100)) + "%"
+			if opt["overfeed"] > 0.0:
+				detail = "+" + C.numstr(roundi(opt["overfeed"] * 100)) + "% " + layer + " for the next battle. Stacks up to " + cap + "."
+			else:
+				detail = "Already at " + cap + " " + layer + " for the next battle."
+		"service", "stipend":
+			title = "Full regrowth" if chorus else "Full service"
+			if opt["hp"] > 0.0:
+				detail = ("%s of each bio-ship's missing carapace. +%s carapace across the bio-fleet" if chorus else "%s of each ship's missing hull. +%s hull across the fleet") % [opt["rate"], C.numstr(opt["hp"])]
+			if opt["order"] == "stipend":
+				title = "Reserve stipend" if detail.is_empty() else ("Quick regrowth and biomass" if chorus else "Quick patch and stipend")
+				detail += ("" if detail.is_empty() else " and ") + "+" + C.numstr(opt["credits"]) + " " + C.hullWord()
+			detail += "."
+	return {"title": title, "detail": detail}
+
 
 
 # a faction's name inside a sentence ("the Glasswrights", "Ashfall Hullbreakers")
@@ -302,11 +332,8 @@ static func stop(C, n) -> Dictionary:
 			row["note"] = "grow, regrow, evolve"
 			row["objective"] = "Grow bio-ships and grafts, regrow carapace, evolve Marks."
 		elif is_ch and t == "drydock":
-			row["note"] = "full regrowth or less regrowth plus biomass"
-			row["objective"] = "Choose bio-fleet regrowth or smaller regrowth with biomass."
-		elif is_ch and t == "field":
-			row["note"] = "a carapace patch or a smaller patch with biomass"
-			row["objective"] = "Choose a free carapace patch or a smaller patch with biomass."
+			row["note"] = CHORUS_DOCK_NOTE
+			row["objective"] = "Choose regrowth, biomass or a synapse drill. At full carapace, take overfeed in place of regrowth."
 		else:
 			row["note"] = str(KIND_NOTE.get(t, ""))
 			row["objective"] = str(C.NODE_INFO[t]["d"]) if C.NODE_INFO.has(t) else ""

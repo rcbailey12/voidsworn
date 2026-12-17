@@ -3,7 +3,7 @@ extends SceneTree
 const CampaignScript = preload("res://campaign/campaign.gd")
 const System = preload("res://ui/campaign/map3d_system.gd")
 const SECTORS := 3000
-const REST_TYPES := ["shipyard", "drydock", "field"]
+const REST_TYPES := ["shipyard", "drydock"]   # issue 4049 Package 2A: field repairs merged into the drydock
 
 func _init() -> void:
 	var campaign = CampaignScript.new()
@@ -248,8 +248,10 @@ func layout_problem(map: Dictionary) -> String:
 	for c in range(1, 5):
 		if not cols[c].any(func(stop): return stop["type"] in ["battle", "elite"]):
 			return "expected at least one fight in column %d" % c
-		if cols[c].filter(func(stop): return stop["type"] in ["shipyard", "drydock"]).size() > 1:
-			return "expected at most one rest stop in column %d" % c
+		# Issue 4049 Package 2A: the mid-sector repair stop (once Field repairs, now a drydock) may share a column with a
+		# shipyard, as the field stop did; each kind stays at most one per column.
+		if cols[c].filter(func(stop): return stop["type"] == "shipyard").size() > 1 or cols[c].filter(func(stop): return stop["type"] == "drydock").size() > 1:
+			return "expected at most one shipyard and one repair stop in column %d" % c
 	var columns := {}
 	for c in range(cols.size()):
 		var col: Array = cols[c]

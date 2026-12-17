@@ -110,12 +110,23 @@ func _reward_recovery() -> void:
 	c.newRun("vex", "voidsworn")
 	c.mapScreen()
 	c.RUN["reward"] = {"kind": "battle", "rw": {"k": "mod"}, "stage": "victory",
-		"wrecks": [null, {"name": "Derelict", "yield": {"cred": 19}}], "relics": [], "prizes": []}
+		"wrecks": [null, {"name": "Derelict", "yield": {"cred": 19, "mod": "prow"}}], "relics": [], "prizes": []}
 	c.saveRun()
-	c.load_save_text(c.save_text())
+	var parked: String = c.save_text()
+	c.load_save_text(parked)
 	c.act("continueRun")
 	check(c.RUN["reward"]["stage"] == "salvage" and c.RUN["reward"]["wrecks"].size() == 1,
 		"Continue derives salvage from the surviving wreck")
+	# Issue 4049 Package 2A: a surviving wreck with only scrap left is collected on Continue instead of waiting on a choice
+	var cash = Campaign.new()
+	assert(cash.load_tables() == "")
+	var data = JSON.parse_string(parked)
+	data["run"]["reward"]["wrecks"] = [null, {"name": "Derelict", "yield": {"cred": 19}}]
+	cash.load_save_text(JSON.stringify(data))
+	var cash_credits := float(cash.SAVED_RUN["credits"])
+	cash.act("continueRun")
+	check(cash.RUN["reward"]["stage"] == "victory" and cash.RUN["reward"]["wrecks"].is_empty() and float(cash.RUN["credits"]) == cash_credits + 19.0,
+		"Continue collects a scrap-only surviving wreck once")
 	var credits = c.RUN["credits"]
 	c.act("takeSalvage", "0:cred")
 	check(c.RUN["credits"] == credits + 19 and c.RUN["reward"]["stage"] == "pick",

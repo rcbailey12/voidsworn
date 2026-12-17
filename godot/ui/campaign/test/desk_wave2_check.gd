@@ -7,8 +7,8 @@ extends SceneTree
 #   - the dossier's crest watermark is the faction's authored crest, faint (alpha at most 0.12), takes no mouse, and every
 #     word on the dossier keeps 4.5 to 1 over the watermark's brightest possible pixel;
 #   - the starting fleet keeps one silhouette per ship; headless the live flagship falls back to them alone;
-#   - Mastery's readout and notch match C.masteryXP and the thresholds (C.MASTERY_XP, or LINEAGE_XP for a lineage
-#     admiral): XP to go, the notch on the next level's cell, the perk and its effect on the hover;
+#   - Mastery's readout and notch match C.masteryXP and the one bar (LINEAGE_XP, capstone steps included since issue 4049
+#     Package 2A): XP to go, the notch on the next level's cell, the perk and its effect on the hover;
 #   - R177: the faction blurb shows how the fleet fights and its history is on the hover (MOUSE_FILTER_PASS), nothing lost;
 #   - 17 px floor, no overlap in the new rows, zero scroll at 1080p; at 1280x1024 no more scroll than AD-4's worst at
 #     Normal and Large, and the new rows never wider than AD-4's (so the dossier never widens) at every scale.
@@ -155,11 +155,8 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	# mastery
 	var m: Control = dossier.find_child("Mastery", true, false) if dossier != null else null
 	var ro: Control = m.find_child("MasteryReadout", true, false) if m != null else null
-	var thresholds: Array = C.masteryThresholds(id)
 	var xp: float = C.masteryXP(id)
-	var lvl: int = C.masteryLevel(id)
-	var nxt = thresholds[lvl + 1] if lvl + 1 < thresholds.size() else null
-	if C.LINEAGE_TREES.has(id) and C.lineageBuild(id)["capstone"] != null: nxt = C.capstoneMasteryNext(id)
+	var nxt = C.inheritanceLine(id)["next"]   # one bar: it waits at the capstone level until a capstone is chosen
 	var gauge: Control = m.find_child("T3LevelGauge", true, false) if m != null else null
 	var notches: Array = gauge.find_children("MasteryNotch", "", true, false) if gauge != null else []
 	var to_go: Label = ro.find_child("MasteryToGo", true, false) if ro != null else null

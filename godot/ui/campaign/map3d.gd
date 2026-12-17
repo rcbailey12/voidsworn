@@ -30,7 +30,6 @@ const TOKEN_FLAGSHIP_LEN := 8.5   # your fleet marker: the flagship's hull
 const TOKEN_ESCORT_LEN := 4.6     # and each of up to two escorts
 const SHIPYARD_LEN := 6.4         # the largest station node's structure (a shipyard gantry)
 const DRYDOCK_LEN := 5.2
-const FIELD_TENDER_LEN := 3.6
 const REGION_NEBULA_SPREAD := 10.0        # a nebula region's cloud bank
 const REGION_NEBULA_LANDMARK_SPREAD := 5.0
 const WORLD_PLANET_RADIUS := 5.8          # Issue 3114 Run 2: recessed background world (~51% Run 1 screen diameter)
@@ -1257,7 +1256,7 @@ func _add_node(n: Dictionary) -> void:
 	var t = n["type"]; var mats = []; var top = 2.0
 	var gold = Color("#d0a64b"); var teal = Color("#5fb3a6"); var cyan = Color("#62ccff")
 	var fight = t in ["battle", "elite", "boss"]
-	var needs_fill: bool = t in ["drydock", "field"]
+	var needs_fill: bool = t == "drydock"
 	var nfac = C.nodeFaction(n) if fight else ""
 	var d = {"n": n, "pos": p, "theta": pp.x, "r": pp.y, "fac": nfac if nfac != "" else str(C.RUN["map"]["fac"])}
 	if fight:
@@ -1279,22 +1278,6 @@ func _add_node(n: Dictionary) -> void:
 				else: props.part(df, props.box(3.6, 0.6, 0.9), props.hull_mat(Color(0.4, 0.4, 0.42), DL["main"]))
 				for i in (4 if quality != "low" else 2): _drones.append([props.drone(obj, teal, Color(0.5, 0.52, 0.56)), Vector3(0, 1.8, 0), _rng.randf_range(1.4, 2.2), _rng.randf_range(0.3, 0.6) * (1 if i % 2 == 0 else -1), _rng.randf() * TAU, _rng.randf_range(-0.6, 0.8)])
 				top = 3.4
-			"field":
-				# a repair tender: the hull, two lattice crane arms with floodlights, a swarm of drones, welding sparks
-				var green = Color("#7ddc6a"); var FL = System.look(C.RUN["fac"])
-				var tn = Node3D.new(); tn.position = Vector3(0, 1.8, 0); tn.rotation_degrees = Vector3(0, -30, 0); obj.add_child(tn)
-				var tend = _hull(C.RUN["fac"], "Frigate", FIELD_TENDER_LEN)
-				_hull_fill(tn, Vector3(0, 1.2, 2.4), 6.0)
-				if tend != null: tn.add_child(tend)
-				else: props.part(tn, props.box(3.0, 0.6, 0.8), props.hull_mat(Color(0.42, 0.43, 0.46), FL["main"]))
-				var am = props.hull_mat(Color(0.45, 0.46, 0.48), green, 8.0, 0.0, 0.8)
-				for sz in [-1.0, 1.0]:
-					props.truss(tn, Vector3(0.2, 0.3, sz * 0.4), Vector3(1.4, 0.9, sz * 1.5), 0.26, am, 3)
-					props.truss(tn, Vector3(1.4, 0.9, sz * 1.5), Vector3(2.4, 0.4, sz * 1.1), 0.22, am, 2)
-					props.spot(tn, Vector3(2.4, 0.4, sz * 1.1), Vector3(2.6, -0.6, 0), Color(0.8, 1.0, 0.8), 2.4, 5.0)
-				props.sparks(tn, Vector3(2.4, -0.1, 0), 0.6, 4 if quality != "low" else 2)
-				for i in (6 if quality != "low" else 3): _drones.append([props.drone(obj, green, Color(0.5, 0.52, 0.55)), Vector3(0, 1.8, 0), _rng.randf_range(1.6, 2.8), _rng.randf_range(0.35, 0.7) * (1 if i % 2 == 0 else -1), _rng.randf() * TAU, _rng.randf_range(-0.7, 0.9)])
-				top = 3.0
 			"event":
 				sys.clouds(obj, Color(0.25, 0.75, 1.0), Color(0.55, 0.3, 1.0), 6 if quality != "low" else 3, 1.0, Vector3(0, 1.8, 0), 0.6)
 				var m7 = _mat(cyan, 3.0, 0.0, 0.2); mats.append(m7)
@@ -2000,7 +1983,7 @@ func _draw_nem_callout(s: float, left: float, sun_rect: Rect2) -> void:
 	if not _nem_callout_on(): return
 	var C = _C(); var N = View.nemesis(C)
 	var S = View.stop(C, _nodes[_hot]["n"])
-	var what = "Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "field", "event"] else "Elite fight here"
+	var what = "Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "event"] else "Elite fight here"
 	var lines = [["HUNTER", GS.sheet_medium(), 19, GS.NEM], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
 	var anchor: Vector2 = _nem_marks[_hot]
 	var sz = Frames.callout_size(lines, s); var off = 28.0 * s

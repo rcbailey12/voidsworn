@@ -18,6 +18,7 @@ extends SceneTree
 
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "shadowed_variable", "shadowed_variable_base_class", "shadowed_global_identifier", "unused_variable", "unused_parameter", "integer_division", "narrowing_conversion", "confusable_local_declaration", "confusable_local_usage", "return_value_discarded", "incompatible_ternary")
 
+const View = preload("res://campaign/campaign_view.gd")
 const CampaignScript = preload("res://campaign/campaign.gd")
 const BattleAPIScript = preload("res://rules/battle_api.gd")
 const BattleSnap = preload("res://rules/battle_snapshot.gd")
@@ -661,8 +662,8 @@ func _load_state(state_path: String) -> String:
 	C.teaching_tips = bool(cs["teaching_tips"])
 	C.rng.rng_s = int(cs["rng_s"])
 
-	# Rebind promote_after callable when restoring inside a promote modal
-	if C.modal_d is Dictionary and C.modal_d.get("kind") == "promote":
+	# Rebind promote_after callable when restoring inside a promotions modal (issue 4049 Package 2A: one batched screen)
+	if C.modal_d is Dictionary and C.modal_d.get("kind") in ["promote", "promotions"]:
 		match C.page.get("kind"):
 			"shipyard":
 				C.promote_after = C.shipyardScreen.bind(C.yard_node)
@@ -2029,6 +2030,8 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 				])
 				if str(d.get("extra", "")) != "":
 					body.append(str(d["extra"]))
+				if d.has("salvage"):
+					body.append(d["salvage"])
 				var lost: Array = sm.get("lost", [])
 				if not lost.is_empty():
 					var ln := []
@@ -2108,7 +2111,6 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			for a in acts:
 				if str(a[0]) == "boonReroll" and int(a[2]) == 1:
 					opts.append(_camp_opt("boonReroll", str(a[1]), "Reroll offer (costs %d %s, once)" % [int(round(float(d.get("rerollCost", 0)))), C.hullWord()]))
-			opts.append(_camp_opt("boonDecline", "", "Decline offer and take +%d %s" % [int(round(float(d.get("declineCred", 0)))), C.hullWord()]))
 
 		"mod":
 			title = "Recovered Refits"
@@ -2200,20 +2202,11 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			opts.append(_camp_opt("eventBack", "", "Back to event choices"))
 
 		"repair_stop":
-			var drydock := str(d.get("kind", "")) == "drydock"
-			title = "Repair Dock" if drydock else "Field Repairs"
-			var ropts: Array = d.get("options", [])
-			if ropts.size() >= 2:
-				var o0: Dictionary = ropts[0]
-				var o1: Dictionary = ropts[1]
-				opts.append(_camp_opt("repairStop", "service",
-					"Take full service | +%d hull across fleet (%s of %s hull)" % [
-						int(round(float(o0["hp"]))), str(o0["rate"]), "missing" if drydock else "max"
-					]))
-				opts.append(_camp_opt("repairStop", "stipend",
-					"Partial repair + stipend | +%d hull (%s) and +%d %s" % [
-						int(round(float(o1["hp"]))), str(o1["rate"]), int(round(float(o1["credits"]))), C.hullWord()
-					]))
+			title = View.CHORUS_STOPS["drydock"] if C.RUN["fac"] == "chorus" else View.KIND_WORD["drydock"]
+			for opt in d["options"]:
+				if opt.get("overfeed", 1.0) <= 0.0: continue
+				var order := View.repair_order(C, opt)
+				opts.append(_camp_opt("repairStop", opt["order"], order.title + " | " + order.detail))
 
 		"eatCore":
 			title = "The Bio-Fleet Hungers (Chorus Sector 3 Choice)"
@@ -2377,7 +2370,7 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 				var up: Dictionary = PreviewOp.plan(C, "upgradeMk", suid, -1)
 				if str(up["reason"]).is_empty():
 					var next_mk: String = str(C.roman(int(sh["mk"]) + 1))
-					opts.append(_camp_opt("upgradeMk", suid, "Upgrade %s to Mk %s (+20%% hull/shields, +15%% dmg) | %d %s" % [
+					opts.append(_camp_opt("upgradeMk", suid, "Upgrade %s to Mk %s (+20%% hull, shields and dmg) | %d %s" % [
 						str(sh["name"]), next_mk, int(round(float(up["price"]))), C.hullWord()
 					]))
 				elif int(sh["mk"]) < 3:
@@ -2428,15 +2421,6 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 					if C.canFitModule(sh, mid):
 						opts.append(_camp_opt("equip", "%d:%s" % [i, str(sh["uid"])],
 							"Fit from hold: %s -> %s | %s" % [C.modName(mid), str(sh["name"]), str(C.MODULES[mid]["d"])]))
-
-			# Class refit tracks
-			for cls in C.fleetClasses():
-				var lv := int(C.classTrack(cls))
-				var tc := int(round(C.classTrackCost(cls)))
-				if lv < int(C.CLASS_TRACK_MAX) and C.shopCan(tc):
-					opts.append(_camp_opt("buyTrack", str(cls), "Class refit: %s Lv %d->%d (+6%% hull & +6%% dmg for all %ss) | %d %s" % [
-						C.clsName(cls), lv, lv + 1, C.clsName(cls).to_lower(), tc, C.hullWord()
-					]))
 
 			# Sector 3 late market
 			for lo in C.lateShopOffers():

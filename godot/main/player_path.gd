@@ -307,7 +307,7 @@ func _pick_stop(c, offered: Array, planned: String) -> String:
 	if best == "":
 		# No battle fits from here: pass through a stop as a player would (a repair stop first) and plan again after it.
 		for n in offered:
-			if not n.type in BATTLE_TYPES and not n.nemesis and (best == "" or n.type in ["field", "drydock"]):
+			if not n.type in BATTLE_TYPES and not n.nemesis and (best == "" or n.type == "drydock"):
 				best = n.id
 	return best
 

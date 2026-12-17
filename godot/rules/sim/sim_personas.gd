@@ -73,13 +73,13 @@ func route(kind: String, hp: float, funds: float) -> float:
 	match id:
 		"novice": return mistake()
 		"casual":
-			if hp < 0.75 and kind in ["field", "drydock", "shipyard"]:
+			if hp < 0.75 and kind in ["drydock", "shipyard"]:
 				return 80
 			return -40 if kind in ["elite", "event"] else 0
 		"turtle":
-			return {"drydock": 68, "field": 64, "shipyard": 50, "event": 28, "elite": -60}.get(kind, 0)
+			return {"drydock": 68, "shipyard": 50, "event": 28, "elite": -60}.get(kind, 0)
 		"brawler", "shark": return 45 if kind == "elite" else 0
-		"gambler": return {"event": 110, "elite": 65, "drydock": -160, "field": -160}.get(kind, 0)
+		"gambler": return {"event": 110, "elite": 65, "drydock": -160}.get(kind, 0)
 		"capital", "swarm", "tactician": return 28 if kind == "shipyard" and funds >= 150 else 0
 	return 0
 
