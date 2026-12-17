@@ -250,7 +250,9 @@ func _trim_keep_tail(s: String, f: Font, fs: float, w: float) -> String:
 		if _width(line, f, fs) <= w:
 			return line
 	var bare := "... " + core
-	return bare if _width(bare, f, fs) <= w else _trim(s, f, fs, w)
+	if _width(bare, f, fs) <= w:
+		return bare
+	return core if _width(core, f, fs) <= w else _trim(s, f, fs, w)   # too narrow for the mark: the figures alone
 
 
 # The attack log's result clauses that carry what the shot did: hull and shield damage, criticals, or a clean miss.

@@ -370,6 +370,10 @@ func _live_battle() -> void:
 		var ko_trim: String = b.hud.ledger._trim_keep_tail(str(ko[0]), b.hud.ledger.f_body, 17.0, lw)
 		check(ko_trim.contains(str(ko[1])) and ko_trim.begins_with("Meridian") and b.hud.ledger._width(ko_trim, b.hud.ledger.f_body, 17.0) <= lw,
 			"B4: a long knockout keeps '%s' whole and fits 360 px (%s)" % [str(ko[1]), ko_trim])
+	# B4 (review R3): a row with room for the figures but not "... " before them shows the figures alone
+	var tight_w: float = b.hud.ledger._width("24 hull, 2 criticals.", b.hud.ledger.f_body, 17.0) + 1.0
+	var tight: String = b.hud.ledger._trim_keep_tail(str(knockouts[0][0]), b.hud.ledger.f_body, 17.0, tight_w)
+	check(tight == "24 hull, 2 criticals.", "B4: at %.0f px a knockout shows its figures alone (%s)" % [tight_w, tight])
 	b.hud.set_legend("Test", "", [["Asteroids", "#888888", "Blocks fire."]])
 	b.hud.legend_open = true
 	b.hud._draw_legend()

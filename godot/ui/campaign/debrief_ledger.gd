@@ -1071,9 +1071,10 @@ func choose_heir(id: String) -> void:
 	ui._end_heir_pick = id
 	for card in cards:
 		_heir_style(card, card.get_meta("id") == id)
-		var rate_lbl = card.get_meta("rate_label", null)
-		if rate_lbl is Label and is_instance_valid(rate_lbl):
-			rate_lbl.text = _heir_rate_text(str(card.get_meta("id")), str(card.get_meta("current", "")))
+		if card.has_meta("rate_label"):   # compact cards have no rate line (get_meta with a null default logs an error)
+			var rate_lbl = card.get_meta("rate_label")
+			if rate_lbl is Label and is_instance_valid(rate_lbl):
+				rate_lbl.text = _heir_rate_text(str(card.get_meta("id")), str(card.get_meta("current", "")))
 		if card.has_meta("tip_base"):
 			card.tooltip_text = str(card.get_meta("tip_base")) + "\n" + _heir_tip_rate(str(card.get_meta("id")), str(card.get_meta("current", "")))
 
