@@ -322,6 +322,21 @@ def sheet_games():
 
 def main():
     bad = []
+    from ships import chorus_C11
+    weapons = gamedata.weapons('b_razor')
+    mounts = [dict(spinal('T1', 'tendril', 'T'), type='mane')]
+    for i, weapon in enumerate(chorus_C11.THROAT_WEAPONS):
+        mounts.append(dict(spinal(f'M{i + 1}', weapon), type='throat'))
+    bladeback = dict(code=chorus_C11.CODE, weapons=weapons, mounts=mounts, parts=[],
+                     stats={w: gamedata.weapon_stats(w) for w, _ in weapons})
+    probs = WM.check(bladeback)
+    if probs:
+        bad.append('B21_11: ' + '; '.join(probs))
+    else:
+        print('ok   B21_11: all-round tendrils and two fixed forward weapons')
+    mounts[0]['type'] = 'throat'
+    if not any(p.startswith('KIND ') for p in WM.check(bladeback)):
+        bad.append('B21_11: a fixed bow throat cannot replace the all-round tendril crest')
     # CD5 (issue 912): the same Prism lance has fixed bow and turning dorsal mounts.
     for mount, letter in (('fixed', 'F'), ('turret', 'T'), ('launcher', 'F')):
         m = turret('O1', 'pulsar', letter, n=1, rest=0)

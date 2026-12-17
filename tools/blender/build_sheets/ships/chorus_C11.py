@@ -1,6 +1,6 @@
 # chorus_C11: the bladeback, the Chorus cruiser (class Cruiser, 14.5 world units). Issue 623, the Chorus build sheets.
 # Accepted picture: contrib/muse/design/concept_round8b_2026_11/chorus_C11_beauty.jpg and _sheet.jpg (R204).
-# data.js b_razor (Chorus bladeback): tendril T, bioplasma F; ability frenzy; regen 6; no shields.
+# Godot b_razor (Chorus bladeback): tendril T, tendril F, bioplasma F. Frenzy, regen 6, no shields.
 # Designer of record: Opus (R205, R207). The concept guides; it is not traced. Built and judged from the WHOLE pictures first (R229).
 # Measured off the round 8b sheet's true views (bow LEFT; side 90.3 px a unit, plan 89.5; the throats' rims to the stern nodes
 # 12.85 units, the filaments trail on to the full 14.5): the body 5.2 wide and 4.4 deep, blunt at the bow where two throats
@@ -27,6 +27,7 @@ SHEET = dict(version=4, round='the recipe (issue 623)', date='2026-11-13', blend
 PEXP = (2.0, 1.9)    # round over the top and round in the belly: no flat faces (the Board on PR 628)
 FACE_D = 1.5         # the face: a dome of flesh 1.6 forward of the hull's front section, the throats flush in it
 THROATS = ((1.22, -0.28), (-1.22, -0.28))   # throat centres (y, z) in the face
+THROAT_WEAPONS = ('tendril', 'bioplasma')  # port grappling tongue, starboard bile spray
 R_THROAT = 0.82
 WOBBLE = (0.09, 2.1)  # the body's unevenness
 # a bulbous seed: widest and tallest in the front third, rounding over and narrowing aft; the head is the body's own swell
@@ -98,7 +99,7 @@ def build(K):
     def side_th(th, side):
         return th if side > 0 else math.pi - th
 
-    # ---------------- the face and the two throats (bioplasma F) ----------------
+    # ---------------- the face and the two forward weapons ----------------
     # the face: a dome of flesh over the hull's front section, with two holes where the throats open flush in it (round 3, the
     # Board: "fleshy rimmed holes flush in the face: thick lips, a dark wet throat, the glow deep inside")
     s0 = _k.sec_at(HULL, HULL[0][0]); xf = s0[0] - 0.04
@@ -138,7 +139,7 @@ def build(K):
     for i, (ty, tz) in enumerate(THROATS):
         side = 1 if ty > 0 else -1
         L_ = 1.6
-        K.spinal('M%d' % (i + 1), (hx[i] - (L_ - 0.12 * R_THROAT), ty, tz), L_, r=R_THROAT, slot='F', weapon='bioplasma', inv='throats', style='flush', lip_r=R_THROAT * 1.15,
+        K.spinal('M%d' % (i + 1), (hx[i] - (L_ - 0.12 * R_THROAT), ty, tz), L_, r=R_THROAT, slot='F', weapon=THROAT_WEAPONS[i], inv='throats', style='flush', lip_r=R_THROAT * 1.15,
                  teeth=11, seed=7 + i, side=side, gland_at=0.42, note='%s throat: a fleshy rimmed hole flush in the face, a dark wet throat, the bile gland glowing deep inside'
                                                        % ('port' if side > 0 else 'starboard'))
     K.allow_touch('M1', 'M2', 'the two throats\' rims meet at the bow\'s centre (the picture\'s throats side by side)')
@@ -306,7 +307,7 @@ def build(K):
              'Ryan, Nov 20 (R349; C13 round G accepted in game, PR 1308): armour across the entire body, grown not tiled, "caps, but flatter"; '
              'issue 1291 brings C10 to C12 to the same kit calls')
     K.change('Amber in the maws; olive flesh, dark ochre chitin and pale bone', 'Ryan picked the concept amber on the run 6 sheet; the vents and sacs keep the Chorus bile colour.')
-    K.change('The two throats are one battery, the Spine volley (bioplasma F): fleshy rimmed holes flush in a domed face', 'data.js b_razor has one bioplasma slot; both throats fire it (two muzzles, one slot). R184\'s single throat stays a later fleet-sheet question; the accepted picture has two')
+    K.change('Each bow throat fires its own weapon', 'The port throat lashes out with caustic filaments and the starboard throat fires bile spray. Both face forward.')
     K.change('The plume of hair on the back is the boarding tendrils (tendril T), a fixed mane on a muscle crest', 'the slot is all round; a mane reaches every way at once, so it is fixed, not a turret. Its roots stop well forward of the stern so no tendril hangs in a vent\'s jet')
     K.change('The wet dorsal sockets carry a row of pointed, backswept bone spines', 'Run 6 crests read as soft lumps at battle distance; the spines keep the bladeback silhouette sharp.')
     K.change('Irregular closed scutes lap over the flanks and belly, opening around the sac sockets', 'The thick lips and contact shadows give each scute its outline; the faces carry only fine growth and pores.')

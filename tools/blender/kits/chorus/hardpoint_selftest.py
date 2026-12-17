@@ -37,7 +37,7 @@ def load(folder):
 
 
 def is_thorn(row):
-    return row.get('kind') == 'gun' and row.get('weapon') == 'tendril'
+    return row.get('kind') == 'gun' and row.get('weapon') == 'tendril' and row.get('arc') == 'T'
 
 
 def compare(control, variant):
@@ -66,8 +66,8 @@ def check_firing_lanes(variant):
     skin = max((p for p in parts if p.meta.get('closed') and skin_edges(p)[2] > 0),
                key=lambda p: p.area.sum())
     muzzles = [row for row in report['hard_points'] if row['kind'] == 'gun']
-    if sum(row['weapon'] == 'bioplasma' for row in muzzles) != 2:
-        raise ValueError(f'{CODE}: expected two fitted bow muzzles')
+    if sorted(row['weapon'] for row in muzzles if row['arc'] == 'F') != ['bioplasma', 'tendril']:
+        raise ValueError(f'{CODE}: expected one bow muzzle each for bile spray and caustic filaments')
     mouths = [row for row in muzzles if is_thorn(row)]
     if {row.get('socket') for row in mouths} != {f'flank_sac_seat_{i}' for i in range(1, 7)} or len(mouths) != 6:
         raise ValueError(f'{CODE}: expected exactly six flank mouths and no old deck muzzles')
@@ -83,7 +83,7 @@ def check_firing_lanes(variant):
         aim = -Vector(m[:3, 2]).normalized()
         right, up = Vector(m[:3, 0]).normalized(), Vector(m[:3, 1]).normalized()
         bore = ex['radius'] * scale
-        offsets = [(0., 0.)] + (rings if row['weapon'] == 'bioplasma' else [])
+        offsets = [(0., 0.)] + (rings if row['arc'] == 'F' else [])
         for u, v in offsets:
             start = centre + bore * (u * right + v * up)
             if skin.tree.ray_cast(start, aim, length)[0] is not None:

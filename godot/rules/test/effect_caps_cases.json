@@ -117,6 +117,9 @@
     {"name":"guardAura above cap","list":[{"guardAura":"#d:3fe0000000000000"},{"guardAura":"#d:3fe0000000000000"}],"expected":{"guardAura":"#d:3fe0000000000000"}},
     {"name":"guardAura below cap","list":[{"guardAura":"#d:3fc0000000000000"},{"guardAura":"#d:3fc0000000000000"}],"expected":{"guardAura":"#d:3fd0000000000000"}},
     {"name":"guardAura at cap","list":[{"guardAura":"#d:3fe0000000000000"}],"expected":{"guardAura":"#d:3fe0000000000000"}},
+    {"name":"relayCover above cap","list":[{"relayCover":"#d:3fe0000000000000"},{"relayCover":"#d:3fe0000000000000"}],"expected":{"relayCover":"#d:3fe0000000000000"}},
+    {"name":"relayCover below cap","list":[{"relayCover":"#d:3fc0000000000000"},{"relayCover":"#d:3fc0000000000000"}],"expected":{"relayCover":"#d:3fd0000000000000"}},
+    {"name":"relayCover at cap","list":[{"relayCover":"#d:3fe0000000000000"}],"expected":{"relayCover":"#d:3fe0000000000000"}},
     {"name":"ramCap above cap","list":[{"ramCap":"#d:3fd3333333333333"},{"ramCap":"#d:3fd3333333333333"}],"expected":{"ramCap":"#d:3fd3333333333333"}},
     {"name":"ramCap below cap","list":[{"ramCap":"#d:3fb3333333333333"},{"ramCap":"#d:3fb3333333333333"}],"expected":{"ramCap":"#d:3fc3333333333333"}},
     {"name":"ramCap at cap","list":[{"ramCap":"#d:3fd3333333333333"}],"expected":{"ramCap":"#d:3fd3333333333333"}},
@@ -229,8 +232,8 @@
     {"name":"null entries, zero, mixed kinds and unknown keys","list":[null,{},{"dmgPct":3,"speed":1,"aim":0,"futureKind":7},{"speed":1}],"expected":{"dmgPct":2,"speed":2,"aim":0,"futureKind":7}}
   ],
   "derives": [
-    {"name":"all sources share the speed ceiling","run":{"relics":["compass"],"admiral":"grax","boons":[{"id":"r_burn","r":2}],"aspect":"ram","flagUid":"cap_test"},"ship":{"uid":"cap_test","tpl":"warden","mk":1,"mods":["drive"],"cap":{"perks":["helm"]}},"expected":{"speed":9,"fx":{"speed":4,"dmgPct":"#d:3fb999999999999a","ev":10,"ramPct":"#d:3fe3333333333333","ramCap":"#d:3fc999999999999a","ramGuard":1}}},
-    {"name":"below ceiling keeps the full bonus","run":{"relics":["compass"],"admiral":"grax","boons":[],"aspect":null,"flagUid":"cap_test"},"ship":{"uid":"cap_test","tpl":"warden","mk":1,"mods":["drive"],"cap":{"perks":[]}},"expected":{"speed":8,"fx":{"speed":3,"dmgPct":"#d:3fb999999999999a"}}},
+    {"name":"all sources share the speed ceiling","run":{"relics":["compass"],"admiral":"grax","boons":[{"id":"r_burn","r":2}],"aspect":"ram","flagUid":"cap_test"},"ship":{"uid":"cap_test","tpl":"warden","mk":1,"mods":["drive"],"cap":{"perks":["helm"]}},"expected":{"speed":9,"fx":{"turns":1,"momCrit":10,"speed":4,"dmgPct":"#d:3fb999999999999a","ev":10,"ramPct":"#d:3fe3333333333333","ramCap":"#d:3fc999999999999a","ramGuard":1}}},
+    {"name":"below ceiling keeps the full bonus","run":{"relics":["compass"],"admiral":"grax","boons":[],"aspect":null,"flagUid":"cap_test"},"ship":{"uid":"cap_test","tpl":"warden","mk":1,"mods":["drive"],"cap":{"perks":[]}},"expected":{"speed":7,"fx":{"turns":1,"momCrit":10,"speed":2,"dmgPct":"#d:3fb999999999999a"}}},
     {"name":"aspect applies only to the flagship","run":{"relics":[],"admiral":"vex","boons":[],"aspect":"ram","flagUid":"cap_test"},"ship":{"uid":"other_ship","tpl":"warden","mk":1,"mods":[],"cap":{"perks":[]}},"expected":{"speed":5,"fx":{"broadPct":"#d:3fc3333333333333"}}},
     {"name":"no effects","run":{"relics":[],"admiral":"","boons":[]},"ship":{"uid":"cap_test","tpl":"warden","mk":1,"mods":[],"cap":{"perks":[]}},"expected":{"speed":5,"fx":{}}}
   ]

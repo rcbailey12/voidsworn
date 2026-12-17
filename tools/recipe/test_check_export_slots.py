@@ -181,7 +181,8 @@ class ExportSlots(unittest.TestCase):
 
     def test_skin_mouth_owns_slot_and_identifies_parent(self):
         ship = Ship('chorus_C11')
-        ship.exit(1, 'bioplasma', 'F')
+        ship.exit(1, 'tendril', 'F')
+        ship.exit(2, 'bioplasma', 'F')
         t = ship.add('turret_0', kind='turret', skin_bone='SacAim', flank_seat=1)
         m = ship.exit(0, 'tendril', 'T', t)
         self.assertEqual(ship.problems(), [])

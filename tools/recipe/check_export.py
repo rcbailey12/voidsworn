@@ -834,7 +834,7 @@ def main():
                 for c in mz:
                     point = nodes[c]; hx = point.get('extras') or {}
                     f = -WM[c][[0, 2], 2]; f /= max(np.linalg.norm(f), 1e-9)
-                    if hx.get('weapon') != 'tendril' or hx.get('socket') != ex.get('id') or not k or hx.get('turret') != int(k.group(1)) \
+                    if (hx.get('weapon'), hx.get('arc')) != ('tendril', 'T') or hx.get('socket') != ex.get('id') or not k or hx.get('turret') != int(k.group(1)) \
                             or not 0 < hx.get('radius', 0) < LEN * .05 or np.dot(f, fwd[[0, 2]]) < .999:
                         probs.append(f'{point["name"]}: expected a fitted tendril mouth facing along {nm}')
                     flank_muzzles.append(c)
@@ -853,8 +853,8 @@ def main():
         tinfo.append(dict(name=nm, id=ex.get('id'), socket=ex.get('socket'), p=[round(v, 4) for v in p], fwd=[round(v, 3) for v in fwd],
                           axis=[round(v, 3) for v in ax], arc=[ex.get('arc_lo'), ex.get('arc_hi')], muzzles=[nodes[c]['name'] for c in mz], off_mesh=round(d, 4)))
     if flank_seats and (sorted(flank_seats) != list(range(1, 7)) or set(flank_muzzles) != {
-            i for i, n in hps if (n.get('extras') or {}).get('weapon') == 'tendril'}):
-        probs.append('B21_11 needs six unique flank seats and no tendril points away from their mouths')
+            i for i, n in hps if (n.get('extras') or {}).get('weapon') == 'tendril' and n['extras'].get('arc') == 'T'}):
+        probs.append('B21_11 needs six unique flank seats and all-round tendril points only at their mouths')
     probs += chorus_shell_problems(ship, code, flank_seats, kw.get('src'), install=kw.get('install') == '1')
     probs += HP_CONTRACT.turret_problems(trows)
     marked = set(g.get('asset', {}).get('extras', {}).get('turrets_marked') or [])

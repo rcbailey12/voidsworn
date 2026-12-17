@@ -84,7 +84,7 @@ var tel_log: Array = []     # a slim run log (events only), kept with the save; 
 # ======================= setup =======================
 # Every table the campaign reads. load_tables refuses to start when one is missing, and export_campaign.js fails when the oracle
 # lacks one (it also scans the campaign scripts for every TB table they read, so a new table cannot slip past this list).
-const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CMD_TEXT", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
+const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CMD_TEXT", "CORE_EAT_FX", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
 func load_tables(path: String = TABLES_PATH) -> String:
 	flush_async_saves()
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -535,6 +535,9 @@ func repairRunIds(r) -> Variant:
 			if R.get("victory") is Dictionary and R["victory"].get("summary") is Dictionary:
 				_migrate_report(R["victory"]["summary"], r)
 			if not (R.get("rw") is Dictionary): R["rw"] = {}
+			# The pending speaker survives Continue until the ordinary reward is claimed.
+			if R.has("bonusBoon") and (not PATRONS.has(R["bonusBoon"]) or R["bonusBoon"] == r.get("eatenCore") or R["stage"] in ["relic", "promo"] or jt(R["rw"].get("hunter"))):
+				R.erase("bonusBoon")
 			R["relics"] = _keep(R["relics"], RELICS, "relic", rep) if R.get("relics") is Array else []
 			var wr = []
 			if R.get("wrecks") is Array:
@@ -1022,6 +1025,11 @@ func _ship_kit(hull: Dictionary, d: Dictionary) -> Dictionary:
 	if _hull_can_brace(hull): k["brace"] = 1
 	if jt(hull.get("hangar")): k["carrier"] = 1
 	if jt(d["hangar"]): k["sq"] = 1
+	# Every ship can collide. Reserve ram-only cards for a fleet built to charge.
+	if not jt(hull.get("sq")) and (jt(TB.RAM_FAC.get(hull.get("fac"))) or hull.get("ab") == "overburn" \
+			or jt(d["fx"].get("ramPct")) or jt(d["fx"].get("ramGuard")) or jt(d["fx"].get("ramSplash")) \
+			or (RUN != null and RUN.get("relics", []).has("ram"))):
+		k["ram"] = 1
 	return k
 
 # The offer card explains an existing pick. Only the kit is shared with offer eligibility:
@@ -1089,18 +1097,15 @@ func boonUseful(id, kit: Dictionary) -> bool:
 	if id in ["i_brace", "i_wall", "d_bastion"] and not kit.has("brace"): return false
 	var n = BOON_NEED.get(id)
 	return not jt(n) or jt(kit.get(n))
-# R1 (Nov 1, Codex PR #1 boon fix, Ryan's ruling R64; port of core.js): one pool of useful ordinary protocols from the offering core and the run's
-# other cores, the offering core's picks weighted 3 to 1, without replacement, every pick at its own core's sync; no owned, duplicate or
-# useless fillers (an exhausted pool gives a short offer, which boonStep pays 60 credits for). One special slot: legendary or duo, duo 45%.
-func boonOfferPool(p) -> Array:
-	var kit = fleetKit(); var pool = []
+func boonOfferPool(p, kit: Dictionary = fleetKit()) -> Array:
+	var pool = []
 	var eaten = RUN.get("eatenCore")
 	for id in BOONS.keys():
 		var b = BOONS[id]; var bp = b.get("p")
 		if jt(bp) and not jt(b.get("leg")) and (bp == p or RUN["patrons"].has(bp)) and not hasBoon(id) and boonUseful(id, kit) and bp != eaten: pool.append(id)
 	return pool
-func boonOfferDuos(p) -> Array:
-	var have = boonPatrons(); var kit = fleetKit(); var duos = []
+func boonOfferDuos(p, kit: Dictionary = fleetKit()) -> Array:
+	var have = boonPatrons(); var duos = []
 	for id in BOONS.keys():
 		var b = BOONS[id]
 		if not jt(b.get("duo")) or hasBoon(id) or not boonUseful(id, kit) or not b["duo"].has(p) or b["duo"].has(RUN.get("eatenCore")): continue
@@ -1113,7 +1118,12 @@ func boonOfferDuos(p) -> Array:
 func rollBoonOffer(p, minR) -> Array:
 	ensurePatrons()
 	var s = RUN["sector"] if RUN != null else 1
-	var pool = boonOfferPool(p); var out = []
+	var kit := fleetKit()
+	var pool = boonOfferPool(p, kit); var out = []
+	# First take up to two from the speaker. Keep the 3 to 1 weighting for the remaining ordinary cards.
+	var own = pool.filter(func(id): return BOONS[id].get("p") == p)
+	while out.size() < 2 and not own.is_empty():
+		var oid = pick(own); own.erase(oid); pool.erase(oid); out.append({"id": oid, "r": rollRarity(minR, s, BOONS[oid]["p"])})
 	while out.size() < 3 and not pool.is_empty():
 		var total = 0
 		for id in pool: total += 3 if BOONS[id].get("p") == p else 1
@@ -1123,34 +1133,44 @@ func rollBoonOffer(p, minR) -> Array:
 			if x < weight: break
 			x -= weight; at += 1
 		var id = pool[at]; pool.remove_at(at); out.append({"id": id, "r": rollRarity(minR, s, BOONS[id]["p"])})
-	var duos = boonOfferDuos(p); var L = legendaryFor(p, minR); var special = null
+	# Append a special after any remaining ordinary cards, even if it is the only offer.
+	var duos = boonOfferDuos(p, kit); var L = legendaryFor(p, minR, kit); var special = null
 	if L != null: special = {"id": pick(duos), "r": 0} if (not duos.is_empty() and rnd() < 0.45) else {"id": L, "r": 3}
 	elif not duos.is_empty() and (out.size() < 3 or rnd() < 0.45): special = {"id": pick(duos), "r": 0}
 	if special != null:
 		# Duos have a fixed effect. Honour either owner's floor without another random draw.
-		if BOONS[special.id].get("duo", []).any(func(core): return favourTier(core) >= 3): special.r = 1
+		if BOONS[special["id"]].get("duo", []).any(func(core): return favourTier(core) >= 3): special["r"] = 1
+		special["r"] = maxi(int(special["r"]), int(z0(minR)))
 		if out.size() >= 3: out[2] = special
 		else: out.append(special)
 	return out
 # R1 (RWD-6): every protocol an offer from this core could show, so a reroll that cannot change the offer is refused before it charges
 func boonOfferCan(p, minR) -> Array:
 	ensurePatrons()
-	var L = legendaryFor(p, minR); var out = []
-	for id in boonOfferPool(p) + boonOfferDuos(p) + ([L] if L != null else []):
-		if not out.has(id): out.append(id)
-	return out
-func legendaryFor(p, minR) -> Variant:
+	var kit := fleetKit()
+	var pool := boonOfferPool(p, kit)
+	var L = legendaryFor(p, minR, kit)
+	if L != null:
+		# The last slot is always special here. With two speaker cards, a reroll
+		# cannot reach another Core's ordinary cards, even if the pool still has them.
+		var own := pool.filter(func(id): return BOONS[id].get("p") == p)
+		if own.size() >= 2: pool = own
+		pool.append(L)
+	return pool + boonOfferDuos(p, kit)
+func legendaryFor(p, minR, kit: Dictionary = fleetKit()) -> Variant:
 	if not (float(z0(minR)) >= 1): return null
 	if RUN != null and p == RUN.get("eatenCore"): return null
-	var L = null
-	for id in BOONS.keys():
-		if jt(BOONS[id].get("leg")) and BOONS[id].get("p") == p:
-			L = id; break
-	if L == null or hasBoon(L) or not boonUseful(L, fleetKit()): return null
-	var n = 0
+	return eligibleLegendary(p, kit) if coreProtocolCount(p) >= 2 else null
+func eligibleLegendary(p, kit: Dictionary = fleetKit()) -> Variant:
+	for id in BOONS:
+		var b = BOONS[id]
+		if jt(b.get("leg")) and b.get("p") == p and not hasBoon(id) and boonUseful(id, kit): return id
+	return null
+func coreProtocolCount(p) -> int:
+	var n := 0
 	for b in or_(RUN.get("boons"), []):
 		if BOONS.has(b["id"]) and BOONS[b["id"]].get("p") == p and not jt(BOONS[b["id"]].get("leg")): n += 1
-	return L if n >= 2 else null
+	return n
 func rollNodeReward(type) -> Dictionary:
 	ensurePatrons()
 	var ps = RUN["patrons"].filter(func(q): return q != RUN.get("eatenCore"))
@@ -1219,11 +1239,11 @@ func derive(ship: Dictionary) -> Dictionary:
 	for p in ship["cap"]["perks"]:
 		if PERKS.has(p): lst.append(PERKS[p]["fx"])
 	lst += asp
+	lst += coreEatFx(ship)   # R78 Q15, issue 4049 Package 4A: an eaten core grows its own mutation into every Chorus ship, new ships included
 	var fx = sumFx(lst)
 	var mk = float(ship["mk"]) if jt(ship.get("mk")) else 1.0
 	var mm = 1.0 + MK_STEP * (mk - 1.0)   # issue 4049 Package 2A: each Mark adds 20% hull, shields and damage (class refit tracks merged in)
-	var eat = float(TB.CORE_EAT_HULL) if (RUN != null and jt(RUN.get("eatenCore")) and factionOfTpl(ship["tpl"]) == "chorus") else 0.0   # R78 Q15: an eaten core grows every Chorus ship, new ships included
-	var maxHp = jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct"))) + eat))
+	var maxHp = jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct")))))
 	var ws = []
 	for e in t["w"]: ws.append(mkWeapon(e[0], e[1], fx))
 	return {
@@ -1348,12 +1368,10 @@ func _is_late_sector3() -> bool:
 	var node = findNode(id) if id != null else null
 	# Last two stops before the sector flagship, including the flagship column.
 	return node != null and int(node["col"]) >= RUN["map"]["cols"].size() - 3
-# no shield relic for a shieldless fleet; R1 (relics synthesis fix 4): none that can never act: the coils with no ability in the fleet,
-# the logbook when every captain is at the top rank or at the end of sector 3, the chalked roll for a lone ship
+# Usefulness for existing saves is separate from eligibility for new drops.
 func relicUseful(r) -> bool:
 	var F = RUN["fleet"] if RUN != null and RUN.get("fleet") is Array else []
 	if r == "lattice": return jt(fleetKit().get("shields"))
-	if r == "coils": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")))
 	if r == "logbook":
 		if _is_late_sector3(): return false
 		return _logbook_ranks_open()
@@ -1362,7 +1380,10 @@ func relicUseful(r) -> bool:
 	if r == "spotter": return F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "launch")
 	if r == "lastlight": return F.size() > 1
 	if r == "coolant": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")) and HULLS[s["tpl"]].get("ab") != "launch")
-	if r == "ram": return RUN != null and (jt(TB["RAM_FAC"].get(RUN.get("fac"))) or F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "overburn"))
+	if r == "ram":
+		# Founder rolls before newRun adds the starting ships.
+		if F.is_empty(): return RUN != null and jt(TB.RAM_FAC.get(RUN.get("fac")))
+		return jt(fleetKit().get("ram"))
 	return true
 # the Logbook can still teach a captain: one below the top rank
 func _logbook_ranks_open() -> bool:
@@ -1408,29 +1429,30 @@ func fitBlock(sh, m) -> String:
 	var held = []
 	for x in sh["mods"]: held.append(modName(x) if MODULES.has(x) else str(x))
 	return ("Slot taken by " if held.size() == 1 else "Slots taken by ") + " and ".join(held) + "."
+# The same three retired pieces stay readable on old fleets. Never roll them again,
+# even to refill an old preview or a Hunter's pair.
+const RETIRED_DROP_RELICS := ["ledger", "logbook", "salvage"]
+func relicPool() -> Array:
+	return RELICS.keys().filter(func(r): return not RETIRED_DROP_RELICS.has(r) and not RUN["relics"].has(r) and relicUseful(r))
 func randomRelic() -> Variant:
-	var pool = []
-	for r in RELICS.keys():
-		if not RUN["relics"].has(r) and relicUseful(r): pool.append(r)
+	var pool := relicPool()
 	return pick(pool) if pool.size() > 0 else null
 
 # Issue 4049 Package 3A: each elite stop's two-piece salvage offer is rolled with the map and shown on it, so a route can aim at
 # a known piece. A side stream seeded from the campaign stream's state (read, never advanced) keeps the map and every later
-# campaign roll the same as without the pack. Elites in one sector offer different pieces while the pool allows, and a late
-# Sector 3 elite never offers the Logbook. Returns the side stream's seed; genSector keeps it on the map as pkg3aSeed, so a
+# campaign roll the same as without the pack. Elites in one sector offer different pieces while the pool allows.
+# Returns the side stream's seed; genSector keeps it on the map as pkg3aSeed, so a
 # Hunter stop's pair (eliteRelicOffer) is rolled from it later without the campaign stream.
 func _pkg3a_preview_relics(cols: Array, s: int) -> int:
 	var base := (rng.rng_u32() ^ JSM.imul(s + 7, 0x9E3779B9) ^ 0x2545F491) & 0xFFFFFFFF
 	var stream := JSM.RandomStream.new()
 	stream.rnd_seed(base)
 	var shown := []
-	var late_col := cols.size() - 3
+	var available := relicPool(); available.sort()
 	for col in cols:
 		for n in col:
 			if n["type"] != "elite": continue
-			var at := int(n["col"])
-			var pool: Array = RELICS.keys().filter(func(r): return not RUN["relics"].has(r) and _pkg3a_relic_ok(r, s, at, late_col))
-			pool.sort()
+			var pool := available.duplicate()
 			_pkg3a_shuffle(pool, stream)
 			var offer: Array = pool.filter(func(r): return not shown.has(r)).slice(0, 2)
 			for r in pool:
@@ -1441,13 +1463,6 @@ func _pkg3a_preview_relics(cols: Array, s: int) -> int:
 func _pkg3a_shuffle(pool: Array, stream) -> void:
 	for i in range(pool.size() - 1, 0, -1):   # Fisher-Yates on the side stream
 		var j := int(floor(stream.rnd() * float(i + 1))); var t = pool[i]; pool[i] = pool[j]; pool[j] = t
-# Whether piece r may be offered at a stop in sector s, column col: relicUseful, except that the Logbook goes by the stop's own
-# column (none from late_col on in Sector 3: the last two stops before the flagship and its own), not by where the fleet is.
-# genSector(3) runs while the fleet still sits on the Sector 2 flagship's stop, which relicUseful would read as late Sector 3.
-func _pkg3a_relic_ok(r, s: int, col: int, late_col: int) -> bool:
-	if r == "logbook": return not (s == 3 and col >= late_col) and _logbook_ranks_open()
-	return relicUseful(r)
-
 # The salvage a stop offers under the pack, read without a random draw so the map, the hover, the lock and the win agree.
 # An elite stop offers its previewed pair, less any piece you have taken since. A Hunter fight on any stop but the flagship's
 # (battle_node_kind makes it an elite fight) offers a pair rolled on a side stream seeded from the map's pkg3aSeed and the
@@ -1460,10 +1475,8 @@ func eliteRelicOffer(n: Dictionary) -> Array:
 	if not balancePackOn(): return []
 	var stored: bool = n.get("relicOffer") is Array
 	if not stored and not _pkg3a_hunter_salvage(n): return []
-	var s := int(z0(RUN.get("sector")))
 	var cols: Array = RUN["map"]["cols"] if RUN.get("map") is Dictionary else []
-	var late_col := cols.size() - 3 if not cols.is_empty() else 4
-	var keys: Array = RELICS.keys(); keys.sort()
+	var keys := relicPool(); keys.sort()
 	var elites := []; var locked_hunters := []; var held := {}
 	for col in cols:
 		for m in col:
@@ -1477,14 +1490,14 @@ func eliteRelicOffer(n: Dictionary) -> Array:
 				var hkept := _pkg3a_kept(m["relicOffer"]); locked_hunters.append([m, hkept])
 				for r in hkept: held[r] = true
 	for e in elites:
-		_pkg3a_fill(e[1], keys, held, s, int(e[0]["col"]), late_col)
+		_pkg3a_fill(e[1], keys, held)
 		if is_same(e[0], n): return e[1]
 	for h in locked_hunters:
-		_pkg3a_fill(h[1], keys, held, s, int(h[0]["col"]), late_col)
+		_pkg3a_fill(h[1], keys, held)
 		if is_same(h[0], n): return h[1]
 	if stored:   # an off-map stop, or a locked stop the Hunter no longer holds
 		var pair := _pkg3a_kept(n["relicOffer"])
-		_pkg3a_fill(pair, keys, held, s, int(n["col"]), late_col)
+		_pkg3a_fill(pair, keys, held)
 		return pair
 	# Astra 6.3 R2/R3: his unlocked stops roll in map order after elites and locked unbeaten Hunter stops,
 	# each kept off every reserved piece before it so two routes onto him never duplicate while the pool allows.
@@ -1492,15 +1505,14 @@ func eliteRelicOffer(n: Dictionary) -> Array:
 	for col in cols:
 		for m in col:
 			if m.get("relicOffer") is Array or not _pkg3a_hunter_salvage(m): continue
-			var roll := _pkg3a_hunter_roll(m, keys, held, s, late_col)
+			var roll := _pkg3a_hunter_roll(m, keys, held)
 			if is_same(m, n): return roll
 			for r in roll: held[r] = true
-	return _pkg3a_hunter_roll(n, keys, elite_held, s, late_col)   # a stop that is not on the map
+	return _pkg3a_hunter_roll(n, keys, elite_held)   # a stop that is not on the map
 # His pair for one unlocked stop: the eligible pieces shuffled on the stop's side stream, the first two no other stop holds,
 # else the first two at all.
-func _pkg3a_hunter_roll(n: Dictionary, keys: Array, held: Dictionary, s: int, late_col: int) -> Array:
-	var at := int(n["col"])
-	var pool: Array = keys.filter(func(r): return not RUN["relics"].has(r) and _pkg3a_relic_ok(r, s, at, late_col))
+func _pkg3a_hunter_roll(n: Dictionary, keys: Array, held: Dictionary) -> Array:
+	var pool := keys.duplicate()
 	var stream := JSM.RandomStream.new()
 	stream.rnd_seed(_pkg3a_stop_seed(n))
 	_pkg3a_shuffle(pool, stream)
@@ -1517,13 +1529,13 @@ func _pkg3a_hunter_salvage(n: Dictionary) -> bool:
 func _pkg3a_kept(offer: Array) -> Array:
 	var pair := []
 	for r in offer:
-		if RELICS.has(r) and not RUN["relics"].has(r) and not pair.has(r): pair.append(r)
+		if RELICS.has(r) and not RETIRED_DROP_RELICS.has(r) and not RUN["relics"].has(r) and not pair.has(r): pair.append(r)
 	return pair
-func _pkg3a_fill(pair: Array, keys: Array, held: Dictionary, s: int, col: int, late_col: int) -> void:
+func _pkg3a_fill(pair: Array, keys: Array, held: Dictionary) -> void:
 	for shared in [false, true]:
 		for r in keys:
 			if pair.size() >= 2: return
-			if pair.has(r) or RUN["relics"].has(r) or (held.has(r) and not shared) or not _pkg3a_relic_ok(r, s, col, late_col): continue
+			if pair.has(r) or (held.has(r) and not shared): continue
 			pair.append(r); held[r] = true
 # The side stream seed for one stop: the map's pkg3aSeed (a map rolled before it was kept uses its sector) mixed with the id.
 func _pkg3a_stop_seed(n: Dictionary) -> int:
@@ -1903,6 +1915,8 @@ func genSector(s: int) -> Dictionary:
 		if cand.size() > 0:
 			var nf = pick(cand); nf["type"] = "drydock"   # the mid-sector repair stop (issue 4049 Package 2A: was Field repairs)
 	_rebalance_sector_types(cols)
+	if s == 3 and not cols[COLS - 2].any(func(n): return n["type"] == "shipyard"):
+		cols[COLS - 2][0]["type"] = "shipyard"
 	var style_roll := route_rng.rnd()
 	var route_style := "split" if style_roll < 0.38 else ("branch" if style_roll < 0.72 else "merge")
 	var prev_cut := -1
@@ -2090,6 +2104,17 @@ func coreEatEligible() -> Array:
 	for p in PATRONS.keys():
 		if favourTier(p) < synced and not eatsCoreBoon({"id": RUN.get("giftBoon")}, p): out.append(p)
 	return out
+# Issue 4049 Package 4A: each core eaten grows its own mutation (CORE_EAT_FX, the same table rules.gd derives from), in place of
+# the one +10% carapace every core gave. A core with no row keeps that old growth (CORE_EAT_HULL). Twin: rules.gd coreEatFx.
+func coreEatFx(ship: Dictionary) -> Array:
+	if RUN == null or not jt(RUN.get("eatenCore")) or factionOfTpl(ship["tpl"]) != "chorus": return []
+	var row = TB.CORE_EAT_FX.get(RUN["eatenCore"])
+	return [row["fx"]] if row is Dictionary else [{"hpPct": float(TB.CORE_EAT_HULL)}]
+# the mutation in words for the Eat a core choice and the run notes: "Bone plating: Every bio-ship +10% carapace and +5% armor."
+func coreEatText(p) -> String:
+	var row = TB.CORE_EAT_FX.get(p)
+	if row is Dictionary: return str(row["n"]) + ": " + str(row["d"])
+	return "Every bio-ship +" + numstr(jsround(float(TB.CORE_EAT_HULL) * 100.0)) + "% carapace."
 func coreEatDue() -> bool:
 	return RUN != null and RUN["fac"] == "chorus" and float(RUN["sector"]) == 3.0 and not jt(RUN.get("eatCoreSeen")) and not coreEatEligible().is_empty()
 func eatsCoreBoon(b, p) -> bool:
@@ -2105,10 +2130,7 @@ func _eat_core(p) -> void:
 	for q in or_(RUN.get("patrons"), []):
 		if q != p: alt = q; break
 	if alt != null:
-		if RUN.get("map") is Dictionary:
-			for c in RUN["map"]["cols"]:
-				for n in c:
-					if n.get("rw") is Dictionary and n["rw"].get("k") == "boon" and n["rw"].get("p") == p: n["rw"]["p"] = alt
+		_remap_signals(p, alt)
 		if RUN.get("reward") is Dictionary and RUN["reward"].get("rw") is Dictionary and RUN["reward"]["rw"].get("k") == "boon" and RUN["reward"]["rw"].get("p") == p: RUN["reward"]["rw"]["p"] = alt
 func applyEatCore(p) -> bool:
 	if RUN == null or jt(RUN.get("eatCoreSeen")) or not coreEatEligible().has(p): return false
@@ -2608,6 +2630,33 @@ func aspectScreen() -> void:
 	for k in opts: A(acts, "pickAspect", k)
 	A(acts, "backToSetup")
 	show_page("aspect", {"flag": f, "opts": opts}, acts)
+const ASPECT_CORE := {"ram": "rook", "lancer": "star", "hive": "hunger", "storm": "storm", "bulwark": "iron", "admiral": "ember"}
+
+func _remap_signals(old_core, new_core) -> void:
+	if not (RUN.get("map") is Dictionary): return
+	for col in RUN["map"]["cols"]:
+		for node in col:
+			var rw = node.get("rw")
+			if rw is Dictionary and rw.get("k") == "boon" and rw.get("p") == old_core: rw["p"] = new_core
+
+# The opening map already exists. Preserve the gift, every held protocol (including Duos)
+# and the random stream when bringing the Aspect's Core into Sector 1.
+func pairAspectCore(k: String) -> Variant:
+	var core = ASPECT_CORE.get(k)
+	if RUN == null or RUN.get("sector") != 1 or core == null: return null
+	var patrons: Array = RUN["patrons"]
+	if patrons.has(core): return null
+	for i in range(patrons.size() - 1, -1, -1):
+		var old = patrons[i]
+		if eatsCoreBoon({"id": RUN.get("giftBoon")}, old): continue
+		if RUN.get("boons", []).any(func(b): return eatsCoreBoon(b, old)): continue
+		patrons[i] = core
+		_remap_signals(old, core)
+		return old
+	# A restored setup can have every existing Core protected.
+	patrons.append(core)
+	return null
+
 func _set_aspect(k) -> void:
 	RUN["aspect"] = k; ensureFlagship()
 # Issue 1217 phase 4: Back from the flagship page. The run newRun just made has no aspect yet and was never played: drop it,
@@ -2626,6 +2675,7 @@ func ACT_backToSetup() -> void:
 func ACT_pickAspect(k: String) -> void:
 	if RUN == null or not _aspect_allowed(k, ensureFlagship()): return
 	changeFleet(_set_aspect.bind(k))
+	pairAspectCore(k)
 	tel("aspect_pick", {"id": k})
 	introModal()
 func introModal() -> void:
@@ -3291,6 +3341,10 @@ func shipyardStock(n: Dictionary) -> Dictionary:
 	if RUN["fac"] == "ithar" and not own.has("i_song"): own.append("i_song")
 	hulls = own
 	var pickH = ssort(shuffle(hulls.duplicate()).slice(0, 3), func(a, b): return float(or_(HULLS[a].get("cp"), 1)) - float(or_(HULLS[b].get("cp"), 1)))
+	# Stock the second pod after the normal draw. The purchase still needs free command points.
+	if RUN["fac"] == "chorus" and commandCap() >= 10 and not pickH.has("b_brood") \
+			and (legacyHullOn("u_carrier") or RUN["fleet"].any(func(ship): return ship["tpl"] == "b_brood")):
+		pickH.append("b_brood")
 	for h in pickH.duplicate():
 		for vid in HULL_VARIANTS.keys():
 			if HULL_VARIANTS[vid]["base"] == h and variantOwned(vid): pickH.insert(pickH.find(h) + 1, vid)
@@ -3300,9 +3354,7 @@ func shipyardStock(n: Dictionary) -> Dictionary:
 	return n["stock"]
 # issue 1178: the Sector 3 market (twin of campaign_run.js lateStock / lateShopOffers / ACT.lateBuy). Picked without the random stream.
 func lateStock(n: Dictionary) -> Dictionary:
-	var pool = []
-	for r in RELICS.keys():
-		if not RUN["relics"].has(r) and relicUseful(r) and not TB["LATE_SHOP"]["skip"].has(r): pool.append(r)
+	var pool := relicPool().filter(func(r): return not TB["LATE_SHOP"]["skip"].has(r))
 	pool.sort()
 	var k = (int(z0(n.get("col"))) * 7 + int(RUN["stats"]["battles"]) * 3) % pool.size() if pool.size() > 0 else 0
 	return {"relics": [pool[k], pool[(k + 1) % pool.size()]] if pool.size() > 1 else pool.duplicate(), "bought": [], "cp": false}
@@ -4202,6 +4254,21 @@ func nemAdaptWhy(a, fac) -> String:
 	return str(NEM_ADAPT[a]["why"]) if NEM_ADAPT.has(a) else ""
 # #282: the sector modal's adaptation reason, through nemSay with the commander who adapted (the outgoing one)
 func nemAdaptWhyLine(a, N) -> String:
+	var records = N.get("adaptSeen") if N is Dictionary else null
+	var seen = records.get(a) if records is Dictionary else null
+	# The counter groups several tactics. Name only the ones the Hunter saw.
+	var counters := {"shields": ["lance", "ion"], "pd": ["torp", "sq"], "armor": ["ram", "board"],
+		"evasion": ["battery", "broad"], "aim": ["evaded"]}
+	if counters.has(a) and seen is Array:
+		var tactics := {"lance": "lances", "ion": "ion fire", "torp": "torpedoes", "sq": "carrier wings",
+			"ram": "ramming", "board": "boarding", "battery": "batteries", "broad": "flank guns", "evaded": "evasive maneuvers"}
+		var used := PackedStringArray()
+		for key in counters[a]:
+			if seen.has(key): used.append(tactics[key])
+		if not used.is_empty(): return "your " + " and ".join(used)
+		# A fallback counter came from the commander, without a matching observation.
+		return nemSay("his own way of war", N)
+
 	return nemSay(nemAdaptWhy(a, N.get("fac") if jt(N) else null), N)
 # #121 (R101): his own lines from NEM_VOICE, through nemSay. A pool's line is chosen without the rules PRNG: the pick turns with how many
 # times you have met and hurt him and with the sector. Every faction has a table (#395 added the Sunward Crusade); a faction without one would say nothing new and keep NEM_LINES.
@@ -5096,6 +5163,31 @@ func _victory_reward() -> void:
 	for id in VICTORY_REWARDS: A(acts, "rewardNext", id)
 	show_modal("victory", {"kind": "boss", "finale": true, "wrecks": [], "summary": RUN.reward.get("summary", {})}, acts)
 
+# Highest sync among the run's live Cores, with the flagship's Core breaking
+# ties (including fresh profiles with no sync). Lock it before any reward picks.
+func strongestSyncedCore() -> String:
+	var best := ""
+	var paired = ASPECT_CORE.get(RUN.get("aspect"))
+	for core in RUN["patrons"]:
+		if core == RUN.get("eatenCore") or not PATRONS.has(core): continue
+		if best == "" or favourOf(core) > favourOf(best) or (favourOf(core) == favourOf(best) and core == paired):
+			best = core
+	return best
+
+# Reuse the saved pick stage. Consume the pending bonus before the first save
+# so Continue cannot replay the ordinary pick or double-pay the bonus.
+func _start_hunter_offer(reward: Dictionary) -> void:
+	var core: String = reward["bonusBoon"]
+	reward.erase("bonusBoon")
+	reward.erase("rerolled")
+	reward.erase("shortPaid")
+	reward["stage"] = "pick"
+	reward["rw"] = {"k": "boon", "p": core, "min": 1, "hunter": true}
+	reward["boonOffer"] = null
+	reward["modOffer"] = null
+	W["rw"] = reward["rw"]
+	boonStep(core, 1)
+
 func rewardFlow(summary: Dictionary) -> void:
 	var cfg = summary["cfg"]; var s = float(RUN["sector"]); var rf = runFx()
 	RUN["stats"]["battles"] = float(RUN["stats"]["battles"]) + 1
@@ -5112,6 +5204,8 @@ func rewardFlow(summary: Dictionary) -> void:
 		completeNode()
 		_victory_reward()
 		return
+	# Pick the speaker before the normal reward can raise sync. The finale above has no further picks.
+	var bonus := strongestSyncedCore() if jt(cfg.get("nemesis")) and jt(summary.get("nemExploited")) else ""
 	var kindMult = 3.0 if cfg["kind"] == "boss" else (1.6 if cfg["kind"] == "elite" else 1.0)
 	var scnd = sectorCond()
 	var credits = jsround((25.0 + 12.0 * s + 3.0 * float(z0(cfg.get("col")))) * kindMult * (1.0 + float(z0(rf.get("credPct"))) + float(z0(scnd.get("cred") if scnd != null else null))))
@@ -5158,7 +5252,7 @@ func rewardFlow(summary: Dictionary) -> void:
 	if cfg["kind"] == "elite" and balancePackOn() and node != null and node.get("relicOffer") is Array and not jt(cfg.get("queuedFollowup")):
 		W["relicChoice"] = eliteRelicOffer(node)   # issue 4049 Package 3A: the pair the map showed
 	elif cfg["kind"] == "elite" or cfg["kind"] == "boss":
-		W["relicChoice"] = shuffle(RELICS.keys().filter(func(r): return not RUN["relics"].has(r) and relicUseful(r))).slice(0, 3 if cfg["kind"] == "boss" else 2)
+		W["relicChoice"] = shuffle(relicPool()).slice(0, 3 if cfg["kind"] == "boss" else 2)
 	else: W["relicChoice"] = []
 	var wr = []
 	for w in or_(summary.get("wrecks"), []):
@@ -5175,8 +5269,13 @@ func rewardFlow(summary: Dictionary) -> void:
 		"flagName": flagMoved["name"] if flagMoved != null else "", "beat3Debrief": debrief}
 	for key in ["ship_rollups", "lost_ship_records"]:
 		if summary.has(key): RUN["reward"]["victory"]["summary"][key] = summary[key]
+	if bonus != "":
+		RUN["reward"]["bonusBoon"] = bonus
 	var confirmed: Array = summary.get("nem", []).filter(func(line): return line.begins_with("Weakness confirmed: "))
 	if summary.has("nemFound"): confirmed.append(summary["nemFound"])
+	if bonus != "":
+		var weakness := BattleAPI.nem_entry_name(NEM_WEAK, summary["nemExploited"], cfg["nemesis"]["fac"])
+		confirmed.append("%s exploited. Bonus protocol from %s (rare or better)." % [weakness, PATRONS[bonus]["short"]])
 	if not confirmed.is_empty(): RUN["reward"]["victory"]["weaknessConfirmed"] = confirmed
 	_auto_salvage(RUN["reward"])
 	# Bank the win before opening rewards, keeping a Nemesis-held service or queued follow-up's underlying stop open.
@@ -5484,7 +5583,9 @@ func boonStep(p, minR) -> void:
 	var acts = []
 	for i in range(offer.size()): A(acts, "takeBoon", i)
 	A(acts, "boonReroll", str(p) + ":" + numstr(z0(minR)), boonRerollOk(p, minR))
-	show_modal("boon", {"patron": p, "offer": offer, "rerollCost": boonRerollCost()}, acts)
+	var data := {"patron": p, "offer": offer, "rerollCost": boonRerollCost()}
+	if W.get("rw") is Dictionary and W["rw"].get("hunter") == true: data["hunter"] = true
+	show_modal("boon", data, acts)
 # B4 step 3 (v54): reroll a boon offer once per reward for a price that grows each time you reroll in a run. Issue 4049 Package 2A
 # cut the decline-for-credits order (0% of picks): a protocol offer is always taken, and a short offer still pays its 60.
 func boonRerollCost() -> float: return 25.0 + 15.0 * float(z0(RUN.get("boonRerolls") if RUN != null else null))
@@ -5537,6 +5638,10 @@ func ACT_takeBoon(a: String) -> void:
 	tel("boon_pick", {"id": o["id"], "r": z0(o.get("r"))})
 	toast(str(BOONS[o["id"]]["n"]) + " gained."); close_modal(); relicStep()
 func relicStep() -> void:
+	var reward = RUN.get("reward")
+	if reward is Dictionary and jt(reward.get("bonusBoon")):
+		_start_hunter_offer(reward)
+		return
 	if RUN.get("reward") != null and RUN["reward"].get("kind") == "story":
 		RUN["reward"] = null; W["boonOffer"] = null; saveRun(); mapScreen(); return
 	if RUN.get("reward") != null and RUN["reward"]["stage"] != "relic" and RUN["reward"]["stage"] != "promo":
@@ -5586,6 +5691,7 @@ func resumeReward() -> bool:
 		R["stage"] = "victory" if W["wrecks"].is_empty() else "salvage"
 		victoryCard(); return true
 	if R["stage"] == "pick":
+		# Hunter bonuses resume the same saved offer and reroll state as ordinary picks.
 		if R.get("kind") == "mod" and W["rw"].get("k") == null: W["rw"] = {"k": "mod"}
 		ACT_rewardNext(); return true
 	if R["stage"] == "relic":
@@ -5615,8 +5721,14 @@ func _advance_sector() -> void:
 		endRun(true); return
 	var prev = nemActive()
 	RUN["sector"] = float(RUN["sector"]) + 1; RUN["cpCap"] = float(RUN["cpCap"]) + 3; RUN["map"] = genSector(int(RUN["sector"])); RUN["pos"] = null
+	var observed = prev.get("seen") if jt(prev) else null
 	var na = nemAdapt(false, prev) if jt(prev) else null   # B4, #121 (A4): the outgoing commander adapts once, from his own seen
 	nemActive()   # then the incoming one resolves
+	# nemAdapt cleared the observations. Keep this commander's evidence so the
+	# Dossier can still name the same tactic when the Hunter returns.
+	if na != null and observed is Dictionary and nemCanReturn(prev["fac"]):
+		if not (prev.get("adaptSeen") is Dictionary): prev["adaptSeen"] = {}
+		prev["adaptSeen"][na] = observed.keys().filter(func(key): return z0(observed[key]) > 0)
 	for s in RUN["fleet"]:
 		var d = derive(s); s["hp"] = min(float(d["maxHp"]), float(s["hp"]) + jsround(float(d["maxHp"]) * 0.4 * repairMult()))
 	_prepare_arc()
@@ -5825,6 +5937,11 @@ func finishBattle(result: String) -> void:
 			if jt(u.get("nemFlag")):
 				fl = u; break
 		var evasive = evs / max(1.0, float(pl.size())) >= 20
+		# Check before nemAfterBattle reveals anything from the captured logs.
+		var exploited = B.get("nemExploited")
+		var hunter = nemActive()
+		if result == "win" and exploited != null and exploited != "slow" and hunter is Dictionary and hunter["revealed"].has(exploited) and hunter["weak"].has(exploited):
+			summary["nemExploited"] = exploited
 		summary["nem"] = nemAfterBattle(result, fl != null and jt(fl.get("dead")) and not jt(fl.get("fled")), {"found": or_(B.get("nemFound"), []), "fled": jt(B.get("nemFled")), "beat": nemBeatOf(B.get("usage"), evasive), "cause": fl.get("killCause") if fl != null else null, "myFlagDead": B["units"].any(func(u): return jt(u.get("pflag")) and jt(u.get("dead")))})
 	elif result == "win" and jt(nemActive()):
 		var m = nemClockAdd(1)

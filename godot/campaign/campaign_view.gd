@@ -139,6 +139,31 @@ static func nem_warn(C, N) -> String:
 	return str(C.nemWarnLine(N)) if _jt(N) else ""
 
 
+# Keep the outgoing Hunter's lesson with that commander, even if someone else
+# leads the next sector. Do not imply a future encounter after the last one.
+static func hunter_lesson(C, d: Dictionary) -> Array:
+	var a = d.get("adapt")
+	var fac = d.get("adaptFac")
+	if a == null or fac == null or not C.nemCanReturn(fac): return []
+	var title := "%s adapted: %s" % [d.get("adaptWho", ""), C.nemAdaptName(a, fac)]
+	var reason := _lesson_reason(str(d.get("adaptWhy", "")))
+	return [title, (reason + " " if reason != "" else "") + str(C.nemAdaptDesc(a, fac))]
+
+
+static func hunter_counter(C, N: Dictionary, a, rich := false) -> String:
+	var title: String = C.nemAdaptName(a, N["fac"])
+	if rich: title = "[b]" + title + "[/b]"
+	var why := _lesson_reason(C.nemAdaptWhyLine(a, N))
+	return (title + " " + str(C.nemAdaptDesc(a, N["fac"])) + " " + why).strip_edges()
+
+
+static func _lesson_reason(why: String) -> String:
+	why = why.strip_edges().trim_suffix(".")
+	if why == "": return ""
+	if why.ends_with("own way of war"): return "Adapted from " + why + "."
+	return "Learned from your fleet: " + why + "."
+
+
 # The Nemesis block of the briefing column: who hunts you this sector, in a name and two or three lines. {} when the run has
 # no commander. status is the one line that changes: dead, his strike is coming, met this sector, or the warning that the
 # next win fills his clock ("" when there is nothing to say).
@@ -221,8 +246,8 @@ static func nem_dossier(C) -> Array:
 	out.append(["text", "Weaknesses: " + ", ".join(PackedStringArray(ws))])
 	if N["adapt"].size() > 0:
 		var ad: Array = []
-		for a in N["adapt"]: ad.append("[b]" + str(C.nemAdaptName(a, N["fac"])) + "[/b] (" + str(C.nemAdaptDesc(a, N["fac"])).trim_suffix(".") + ")")
-		out.append(["text", "Adapted: " + ", ".join(PackedStringArray(ad))])
+		for a in N["adapt"]: ad.append(hunter_counter(C, N, a, true))
+		out.append(["text", "Adapted: " + " ".join(PackedStringArray(ad))])
 	if _jt(N.get("last_beat")):
 		out.append(["text", str(C.nemPr(N)["He"]) + " remembers losing to your " + str(C.NEM_BEAT_WORD.get(N["last_beat"], N["last_beat"])) + "."])
 	if str(D.get("back", "")) != "": out.append(["text", str(D["back"])])
@@ -386,6 +411,9 @@ static func stop(C, n) -> Dictionary:
 	if rw is Dictionary and not done:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")
 		row["reward_min"] = _jt(rw.get("min"))
+		if t != "boss" or C.RUN["sector"] < 3:
+			var hint := core_hint(C, rw)
+			if hint != "": row["core_hint"] = hint
 	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
 	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
 	if (t == "elite" or nem_here) and not done and C.balancePackOn():   # issue 4049 Package 3A: the elite's salvage pair, rolled with the map, or the one his fight here pays
@@ -393,6 +421,25 @@ static func stop(C, n) -> Dictionary:
 		for r in C.eliteRelicOffer(n): names.append(str(C.relicName(r)))
 		if not names.is_empty(): row["salvage_offer"] = names
 	return row
+
+
+# Only describe live opportunities. A normal stop can build toward a legendary,
+# but only a rare-or-better offer rolls it. A duo is possible, never promised.
+static func core_hint(C, rw: Dictionary) -> String:
+	var core = rw.get("p")
+	if rw.get("k") != "boon" or not C.PATRONS.has(core) or core == C.RUN.get("eatenCore"): return ""
+	var kit: Dictionary = C.fleetKit()
+	var hints := PackedStringArray()
+	var count: int = C.coreProtocolCount(core)
+	var legendary = C.eligibleLegendary(core, kit) if count > 0 else null
+	if legendary != null:
+		if count == 1: hints.append("1 more %s opens legendary" % C.PATRONS[core]["short"])
+		elif _jt(rw.get("min")): hints.append("Legendary live: " + str(C.BOONS[legendary]["n"]))
+		else: hints.append("Legendary at a rare signal")
+	var duos: Array = C.boonOfferDuos(core, kit)
+	if not duos.is_empty():
+		hints.append("Duo live: " + " / ".join(PackedStringArray(duos.map(func(id): return C.BOONS[id]["n"]))))
+	return " · ".join(hints)
 
 
 # The elite salvage preview as one line ("" when the stop has none).
@@ -468,7 +515,7 @@ static func sector_notes(C) -> Dictionary:
 			var tn: String = str(C.FAVOUR_TIERS[ti]["n"])
 			var nx = C.FAVOUR_TIERS[ti + 1]["at"] if ti + 1 < C.FAVOUR_TIERS.size() else null
 			cores.append({"id": p, "short": str(C.PATRONS[p]["short"]), "name": str(C.PATRONS[p]["n"]), "theme": str(C.PATRONS[p]["theme"]),
-				"sync": sy, "tier": ti, "tier_name": tn, "next_at": nx})
+				"sync": sy, "tier": ti, "tier_name": tn, "next_at": nx, "hint": core_hint(C, {"k": "boon", "p": p})})
 	var heat: Array = []
 	if R.get("heat") is Array:
 		for kk in R["heat"]:
@@ -500,7 +547,9 @@ static func run_notes(C) -> Dictionary:
 		boons.append({"n": str(B0["n"]), "tier": "Linked" if _jt(B0.get("duo")) else str(C.RARITY[r]["n"]), "d": str(C.BOON_D[b["id"]][r])})
 	var relics: Array = []
 	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": str(C.relicDesc(r))})
-	return {"admiral": admiral(C), "aspect": aspect(C), "boons": boons, "relics": relics, "hold": hold_count(C)}
+	var eaten = R.get("eatenCore")   # issue 4049 Package 4A: the eaten core's mutation, in words
+	return {"admiral": admiral(C), "aspect": aspect(C), "boons": boons, "relics": relics, "hold": hold_count(C),
+		"eaten": (str(C.PATRONS[eaten]["short"]) + ". " + str(C.coreEatText(eaten))) if (_jt(eaten) and C.PATRONS.has(eaten)) else ""}
 
 
 # a reward in words ("Signal of Crucible", "Refit", "Credits", "Repairs")

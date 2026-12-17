@@ -1986,6 +1986,7 @@ func _draw_nem_callout(s: float, left: float, sun_rect: Rect2) -> void:
 	var S = View.stop(C, _nodes[_hot]["n"])
 	var what = "Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "event"] else "Elite fight here"
 	var lines = [["HUNTER", GS.sheet_medium(), 19, GS.NEM], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
+	if S.has("core_hint"): lines.append([S["core_hint"], GS.sheet_body(), 17, GS.TEXT2])
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: his elite stop's previewed salvage pair
 	if offer != "": lines.append([offer, GS.sheet_body(), 17, GS.TEXT])
 	var anchor: Vector2 = _nem_marks[_hot]
@@ -2123,6 +2124,7 @@ func _fill_card(n: Dictionary) -> void:
 	if S["place"] != "": extra.append(S["place"])
 	if not extra.is_empty() and not done: add.call(", ".join(PackedStringArray(extra)), GS.TEXT2)
 	if S["reward"] != "": add.call("Reward " + S["reward"], GS.TEXT2)
+	if S.has("core_hint"): add.call(S["core_hint"], GS.TEXT)
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: the elite's previewed salvage pair
 	if offer != "" and not done: add.call(offer, GS.TEXT)
 	if S["nemesis"]: add.call("The Hunter meets you here", GS.NEM)
