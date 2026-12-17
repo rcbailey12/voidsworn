@@ -7,11 +7,12 @@
 #   1. Hunt and Flagship: a sturdier quarry; in round 1 its starting escorts screen it (25% less hull damage) and a kill does
 #      not scatter them until two fall, they lose half their command points or the next round starts; the forecasts use the
 #      same screen factor as the hit.
-#   2. Elites: a bigger budget and sturdier late fleets; a two-piece salvage offer rolled with the map, shown on it, paid on the win
-#      (a Hunter fight on another stop too); a gap takes a piece no other elite shows; 4A retires the Logbook in every column.
+#   2. Elites: a bigger budget (no extra hull since the Dec 17 tune); a two-piece salvage offer rolled with the map, shown on
+#      it, paid on the win (a Hunter fight on another stop too); a gap takes a piece no other elite shows; 4A retires the
+#      Logbook in every column.
 #   3. Relay contesters close on a held relay; Breakthrough pursuit waves, a harder chase and an extraction bonus; bosses warn
-#      in round 1, close in, and bank a repair's overflow as temporary hull until their side's next turn.
-#   4. A 7% free patch after a win, a Hunter clock step on a retreat, sturdier Sector 1 and 2 bosses, the Sector 3 curve.
+#      in round 1 and close in; since the tune a repair on full hull banks no temporary hull (a leftover mark still fades).
+#   4. An 11% free patch after a win, a Hunter clock step on a retreat, sturdier Sector 1 and 2 bosses, the Sector 3 curve.
 # Headless:
 #   godot --headless --path godot --script res://campaign/test/pkg3a_4049_check.gd
 extends SceneTree
@@ -196,6 +197,8 @@ func _test_switch() -> void:
 	check(trial.get_index() < trial_words.get_index() and trial_words.get_index() < pack.get_index() and pack.get_index() < words.get_index(),
 		"item 0: the switch and its words sit below Experimental mode and its words")
 	_copy_ok(pack.text + " " + pack.tooltip_text + " " + words.text, "item 0: the switch's words")
+	var patch_words := "%d%% free repair" % roundi(Campaign.PKG3A_PATCH * 100.0)
+	check(words.text.contains(patch_words), "item 0: the switch's words quote the pack's patch (%s)" % patch_words)
 	pack.button_pressed = true
 	check(c.balance_pack_choice and not c.map_trial_choice, "item 0: the switch sets its own choice, not Experimental mode")
 	check(ui._run_opts_summary().contains("balance test"), "item 0: the drawer's summary names the pack (%s)" % ui._run_opts_summary())
@@ -304,7 +307,9 @@ func _test_off_unchanged() -> void:
 					if s == 3 and not curve and not is_equal_approx(b_on / b_off, want): ok_cells = false
 					if s == 3 and not is_equal_approx(boss_on / boss_off, 1.0 / float(Rules.ENCOUNTER_FACTORS_V1[3][col])): ok_boss3 = false
 	check(ok_off, "item 0: off, an elite budget is still 1.05 times a battle's")
-	check(ok_elite, "item 2: on, an elite budget is 1.18, 1.20 and 1.22 times a battle's in Sectors 1, 2 and 3")
+	var eb: Array = Rules.PKG3A_ELITE_BUDGET
+	var eb_tuned := eb.size() == 4 and is_equal_approx(eb[1], 1.15) and is_equal_approx(eb[2], 1.18) and is_equal_approx(eb[3], 1.18)
+	check(ok_elite and eb_tuned, "item 2: on, an elite budget is 1.15, 1.18 and 1.18 times a battle's in Sectors 1, 2 and 3 (%s)" % str(eb.slice(1)))
 	check(ok_s12, "item 4: on, Sector 1 and 2 battle and boss budgets are unchanged")
 	check(ok_s3, "item 4: on, the Sector 3 curve rises 1.00 to 1.08 instead of dipping to 0.884")
 	check(ok_boss3, "item 4: on, a Sector 3 boss fight's escorts use 1.0, not the dip")
@@ -648,7 +653,8 @@ func _test_elites() -> void:
 	e.RUN["pos"] = en["id"]; e.RUN["curNode"] = en["id"]
 	e.rewardFlow({"cfg": {"kind": "elite", "node": en["id"], "col": en["col"]}, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
 	check(e.W["relicChoice"].size() == 2 and not en.has("relicOffer"), "item 2: off, the elite reward is rolled as before")
-	# sturdier late elite fleets: hull x1.04 in Sector 2 and x1.08 in Sector 3, none in Sector 1
+	# no extra elite hull since the Dec 17 tune: x1.00 in every sector, the helper still callable and the ships unchanged
+	check(Rules.PKG3A_ELITE_HULL_STEP == 0.0, "item 2: the elite hull step is 0 (%s)" % str(Rules.PKG3A_ELITE_HULL_STEP))
 	for s in [1, 2, 3]:
 		var S := {"sector": s, "kind": "elite", "obj": "rout", "enemies": ["h_vanguard", "h_interdictor", "h_picket"]}
 		var bo := _battle(false, S); var bn := _battle(true, S)
@@ -657,7 +663,7 @@ func _test_elites() -> void:
 		var eo = bo.R.caps("enemy"); var ei = bn.R.caps("enemy")
 		for i in eo.size():
 			if absf(float(ei[i]["maxHp"]) - float(eo[i]["maxHp"]) * k) > 2.0: ok = false
-		check(ok and is_equal_approx(k, 1.0 + 0.04 * (s - 1)), "item 2: Sector %d elite hulls x%.2f on" % [s, k])
+		check(ok and k == 1.0, "item 2: Sector %d elite hulls x%.2f on, the same as off" % [s, k])
 	# the map's danger estimate reads the bigger elites and bosses
 	var i_off := _run_pack(4070, false); var i_on := _run_pack(4070, true)
 	for cc in [i_off, i_on]:
@@ -668,7 +674,10 @@ func _test_elites() -> void:
 	check(de_on > de_off, "item 2: the map rates a pack elite more dangerous (%.2f against %.2f)" % [de_on, de_off])
 	var bs_off = _all_nodes(i_off).filter(func(x): return x["type"] == "boss")[0]; var bs_on = _all_nodes(i_on).filter(func(x): return x["type"] == "boss")[0]
 	var db_off := float(MapIntel.new(i_off).danger(bs_off)["ratio"]); var db_on := float(MapIntel.new(i_on).danger(bs_on)["ratio"])
-	check(db_on > db_off * 1.3, "item 4: the map rates a Sector 2 pack boss more dangerous (%.2f against %.2f)" % [db_on, db_off])
+	# only the boss's own part of the threat scales (its escorts do not), so the rise sits between 1 and its hull times damage
+	var bm2: Array = Rules.pkg3a_boss_mult(i_on.RUN, 2)
+	var bm2k := float(bm2[0]) * float(bm2[1])
+	check(db_on > db_off and db_on < db_off * bm2k, "item 4: the map rates a Sector 2 pack boss more dangerous, under its own x%.2f (%.2f against %.2f)" % [bm2k, db_on, db_off])
 	_test_elite_reserve()
 	_test_hunter_salvage()
 	_test_hunter_routes()
@@ -1129,7 +1138,7 @@ func _test_breakthrough() -> void:
 
 func _test_bosses() -> void:
 	var hull: Array = Rules.PKG3A_BOSS_HULL; var dmg: Array = Rules.PKG3A_BOSS_DMG
-	check(is_equal_approx(hull[1], 1.45) and is_equal_approx(dmg[1], 1.35) and is_equal_approx(hull[2], 1.70) and is_equal_approx(dmg[2], 1.55) and hull[3] == 1.0 and dmg[3] == 1.0,
+	check(is_equal_approx(hull[1], 1.20) and is_equal_approx(dmg[1], 1.12) and is_equal_approx(hull[2], 1.30) and is_equal_approx(dmg[2], 1.18) and hull[3] == 1.0 and dmg[3] == 1.0,
 		"item 4: the pack raises the Sector 1 and 2 bosses and holds Sector 3 (hull %s, damage %s)" % [str(hull.slice(1)), str(dmg.slice(1))])
 	for s in [1, 2, 3]:
 		var S := {"sector": s, "kind": "boss", "obj": "rout", "enemies": ["h_boss", "h_picket", "h_picket"]}
@@ -1158,30 +1167,34 @@ func _test_bosses() -> void:
 			check(int(bmn["mp"]) == base_mp, "item 3: on, the extra move is round 1 only")
 			on.R.bossCmdFire()
 			check(on.R.jt(on.R.B.get("cmdEUsed")), "item 3: on, the boss Command fires in round 2")
-	# a full-hull Chorus boss banks its repair as temporary hull, up to 12%
+	# a full-hull Chorus boss repair: since the Dec 17 tune it banks no temporary hull, on or off, and says nothing about one
 	for pack in [false, true]:
 		var api := _battle(pack, {"sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"]})
 		var R = api.R
 		R.B["round"] = 2
 		if not pack: R.B["cmdENext"] = 2
-		var log0: int = R.B["log"].size()
-		R.events_on = true; R.events.clear()   # the line is screen-only (logShow), like the repair line, so saved log hashes hold
-		R.bossCmdFire()
 		var bs = R.caps("enemy").filter(func(u): return R.jt(u.get("boss")))[0]
+		var full: bool = bs["hp"] == bs["maxHp"]
+		var log0: int = R.B["log"].size()
+		R.events_on = true; R.events.clear()   # the temporary hull lines are screen-only (flt, logShow), so watch the events
+		R.bossCmdFire()
 		var temp := float(R.z0(bs.get("tempHp")))
-		var said: bool = R.events.any(func(e): return e.get("t") == "log" and str(e.get("text", "")).contains("temporary hull"))
+		var repaired: bool = R.events.any(func(e): return e.get("t") == "float" and e.get("unit") == bs["id"] and str(e.get("text", "")).begins_with("+") and str(e.get("text", "")).ends_with(" hull"))
+		var said: bool = R.events.any(func(e): return str(e.get("text", "")).contains("temporary hull"))
 		var logged: bool = R.B["log"].slice(log0).any(func(e): return str(e.get("m", "")).contains("temporary hull"))
-		if pack: check(temp > 0.0 and temp <= float(JSM.jsround(float(bs["maxHp"]) * 0.12)) and said and not logged, "item 3: on, a full-hull boss repair becomes temporary hull, shown on screen (%s of %s)" % [str(temp), str(bs["maxHp"])])
-		else: check(temp == 0.0, "item 3: off, a full-hull boss repair is wasted as before")
+		check(full and repaired and temp == 0.0 and not bs.has("pkg3aTempR") and not said and not logged,
+			"item 3: %s, a full-hull boss repair lands and adds no temporary hull, with no float or log line about one (%s)" % ["on" if pack else "off", str(temp)])
 	_test_boss_temp_hull()
 	var c := _run_pack(77, true)
 	check(Rules.pkg3a_boss_mult(c.RUN, 2) == [float(hull[2]), float(dmg[2])] and Rules.pkg3a_boss_mult({}, 2) == [1.0, 1.0], "item 4: the map's danger estimate reads the same boss multipliers")
 
 
-# Astra R1 finding 2: the boss's banked temporary hull soaks hits until its side's next turn starts, then fades, in both turn
-# modes, and never reaches round 4. The rounds run through the same calls battle_api.gd makes: alternating, the round number
-# then roundStartBoth; classic, the player's turnStart, then the enemy's, then the next round.
+# Astra R1 finding 2, kept since the Dec 17 tune set the share to 0: a boss Command banks no temporary hull in either turn
+# mode, and a mark already on the boss (planted here at the old 12% share) still soaks hits until its side's next turn
+# starts, then fades, and never reaches round 4. The rounds run through the same calls battle_api.gd makes: alternating, the
+# round number then roundStartBoth; classic, the player's turnStart, then the enemy's, then the next round.
 func _test_boss_temp_hull() -> void:
+	check(Rules.PKG3A_BOSS_TEMP_HULL == 0.0, "item 3: the boss temporary hull share is 0 (%s)" % str(Rules.PKG3A_BOSS_TEMP_HULL))
 	for pack in [false, true]:
 		for alt in [true, false]:
 			var api := _battle(pack, {"sector": 2, "kind": "boss", "obj": "rout", "fac": "chorus", "enemies": ["b_boss", "b_drone"], "alt": alt})
@@ -1199,16 +1212,17 @@ func _test_boss_temp_hull() -> void:
 			if not alt: R.turnStart("enemy")
 			if not pack: R.B["cmdENext"] = 2
 			R.bossCmdFire()
-			var banked: float = temp.call()
+			check(temp.call() == 0.0 and not bs.has("pkg3aTempR"), "item 3: %s, the round 2 Command banks no temporary hull and leaves no mark" % tag)
 			if not pack:
-				check(banked == 0.0 and not bs.has("pkg3aTempR"), "item 3: %s, no temporary hull and no mark" % tag)
 				for rd in [3, 4]:
 					start_round.call(rd)
 					if not alt: R.turnStart("enemy")
 				check(temp.call() == 0.0 and not bs.has("pkg3aTempR") and not R.events.any(func(e): return str(e.get("text", "")).contains("temporary hull fades")), "item 3: %s, nothing fades" % tag)
 				continue
-			check(banked > 0.0 and bs.get("pkg3aTempR") == 2, "item 3: %s, the round 2 Command banks %s temporary hull" % [tag, str(banked)])
-			# it soaks a hit while it lasts: the rest of round 2 alternating, your round 3 turn classic
+			# a leftover mark, as the old share banked it in round 2, soaks a hit while it lasts: the rest of round 2
+			# alternating, your round 3 turn classic
+			var banked := float(JSM.jsround(float(bs["maxHp"]) * 0.12))
+			bs["tempHp"] = banked; bs["pkg3aTempR"] = 2
 			if not alt:
 				start_round.call(3)
 				check(temp.call() == banked, "item 3: %s, it still stands through your round 3 turn" % tag)
@@ -1245,7 +1259,7 @@ func _test_attrition() -> void:
 		if c.B == null: continue
 		c.stub_resolve("win")
 		var expect := {}
-		var rate := 0.07 if pack else 0.15
+		var rate := 0.11 if pack else 0.15
 		for u in c.B["units"]:
 			if u["side"] != "player" or u.get("ship") == null or c.jt(u.get("dead")): continue
 			var mx := float(c.derive(u["ship"])["maxHp"])

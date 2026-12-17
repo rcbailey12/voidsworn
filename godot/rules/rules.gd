@@ -2006,11 +2006,11 @@ const ENCOUNTER_FACTORS_V1 := [
 # desk's Balance test pack switch, or BALANCE_PACK=pkg3a in the sims). Missing means off, so default runs, saved battles and
 # saved campaigns keep every result. Each Package 3A rule checks balancePackOn(); none of them runs while it is off.
 const BALANCE_PACK_ID := "pkg3a"
-const PKG3A_ELITE_BUDGET := [1.0, 1.18, 1.20, 1.22]   # elite fleet budget by sector (off: 1.05 everywhere)
-const PKG3A_ELITE_HULL_STEP := 0.04   # elite fleets' hull by sector: 1.00, 1.04, 1.08
+const PKG3A_ELITE_BUDGET := [1.0, 1.15, 1.18, 1.18]   # elite fleet budget by sector (off: 1.05 everywhere)
+const PKG3A_ELITE_HULL_STEP := 0.0    # elite fleets' extra hull per sector after the first: 0, so 1.00 in every sector
 const PKG3A_S3_FACTORS := [1.000, 1.000, 1.010, 1.030, 1.050, 1.065, 1.080]   # Sector 3 columns (off: the 0.884 to 0.940 dip)
-const PKG3A_BOSS_HULL := [1.0, 1.45, 1.70, 1.0]   # boss hull and shields by sector: S1 and S2 bosses, S3 held as measured
-const PKG3A_BOSS_DMG := [1.0, 1.35, 1.55, 1.0]    # boss damage by sector
+const PKG3A_BOSS_HULL := [1.0, 1.20, 1.30, 1.0]   # boss hull and shields by sector: S1 and S2 bosses, S3 held as measured
+const PKG3A_BOSS_DMG := [1.0, 1.12, 1.18, 1.0]    # boss damage by sector
 const PKG3A_FLAG_HULL := 1.35        # the quarry of a Hunt or Flagship fight: hull and shields
 const PKG3A_HUNT_R1_SCREEN := 0.75   # round 1 hull damage to that quarry while its escort screen holds
 const PKG3A_ESCORT_HOLD_CP := 0.5    # the screen holds while its surviving starting escorts keep more than this share of their CP...
@@ -2018,7 +2018,7 @@ const PKG3A_ESCORT_HOLD_DOWN := 2    # ...and fewer than this many of them are l
 const PKG3A_RING_BONUS := 18.0       # Relay: the contesters' pull onto the scoring ring while you hold or threaten it
 const PKG3A_BREAK_PRESS := 0.3       # Breakthrough: the block pull grows this much a round after the first
 const PKG3A_BREAK_WAVES := [3, 5]    # Breakthrough: rounds a pursuit wave enters behind the fleet (1 hull, then 2)
-const PKG3A_BOSS_TEMP_HULL := 0.12   # a boss repair's overflow becomes temporary hull, up to this share of its max hull
+const PKG3A_BOSS_TEMP_HULL := 0.0    # share of max hull a boss repair's overflow may bank as temporary hull: 0, so none
 static func balance_pack_on(run) -> bool:
 	return run is Dictionary and run.get("balancePack") is String and run["balancePack"] == BALANCE_PACK_ID
 func balancePackOn() -> bool:
@@ -5489,10 +5489,11 @@ func _pkg3aRearHex() -> Variant:
 		var d: float = absf(h.r - mr) + (hc - bb.c0) * 0.5
 		if d < bd: bd = d; best = h
 	return best
-# A boss repair that lands on full hull is not wasted: the overflow becomes temporary hull, up to 12% of its max hull. It
-# lasts until the boss side's next turn starts (_pkg3aTempExpire), marked with the round it was banked in.
+# A boss repair that lands on full hull may bank its overflow as temporary hull, up to PKG3A_BOSS_TEMP_HULL of its max hull.
+# That share is 0 since the Dec 17 2026 tune (boss timeouts rose from 1 to 8 in the A/B), so nothing banks, floats or logs.
+# A banked hull lasts until the boss side's next turn starts (_pkg3aTempExpire), marked with the round it was banked in.
 func _pkg3aBossOverhull(u, c, overflow: float) -> void:
-	if overflow <= 0.0: return
+	if overflow <= 0.0 or PKG3A_BOSS_TEMP_HULL <= 0.0: return
 	var add := minf(overflow, float(JSM.jsround(float(u["maxHp"]) * PKG3A_BOSS_TEMP_HULL)) - float(z0(u.get("tempHp"))))
 	if add <= 0.0: return
 	u["tempHp"] = float(z0(u.get("tempHp"))) + add; u["pkg3aTempR"] = B["round"]
