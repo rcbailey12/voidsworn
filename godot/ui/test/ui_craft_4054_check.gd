@@ -7,8 +7,8 @@
 #   A6  the map's fleet hull bars start at one x for 2 and 3 digit hulls at every UI scale;
 #   A7  an enemy's "destroyed" float renders in the foe ring violet (R575: red is the Hunter's) and pins under its plate;
 #   A8  off-screen markers keep off the pinned card and apart, and a crowded marker's ships fold into a drawn one;
-#       the turn panel keeps its height on the enemy turn; a long log line keeps its result, a long point-defense
-#       result its damage and criticals;
+#       the turn panel keeps its height on the enemy turn; a long log line keeps its result, and a long point-defense
+#       or knockout result its damage and criticals before its system words or names;
 #   A9  the terrain legend reads "Name: effect";
 #   A10 the manifest's 12 px gutter, low-hull bar colour, bottom fade and one-line "Starboard flank";
 #   A11 a defeat with no ship lost never says the fleet was lost; XP at most one decimal; heir rates and hovers follow
@@ -20,7 +20,8 @@
 #   B4  the battle menu's 50% scrim hides the ship plates and its dividers never take focus; H is the ship ability;
 #       Brace is a shield glyph;
 #   B5  the quiet link cue; the parked fleet's rim light; the larger hollow Hunter diamond;
-#   B6  the refit's one-line effect; the tow's arriving hull, Iron hull reserve captain included, as the real salvage;
+#   B6  the refit's one-line effect; the tow's previewed hull is the ship the confirmed salvage awards, with and without
+#       an Iron hull reserve captain;
 #       uniform radio squares; the ember CONFIRM SALVAGE with Enter strictly inside it;
 #   B7  desk words (no "before rounding", no orphaned "+25%."), the bench copy, Evolution available, the Glasswright
 #       side-profile silhouettes.
@@ -356,9 +357,19 @@ func _live_battle() -> void:
 	var pd_tail_w: float = b.hud.ledger._width(pd_line.substr(pd_line.find(": ")), b.hud.ledger.f_body, 17.0)
 	var pd_trim: String = b.hud.ledger._trim_keep_tail(pd_line, b.hud.ledger.f_body, 17.0, lw)
 	check(pd_tail_w > lw * 0.72, "B4: the point-defense fixture's result is wider than 72%% of the row (%.0f of %.0f)" % [pd_tail_w, lw])
-	check(pd_trim.ends_with("24 hull, 2 criticals. Engine hit!") and pd_trim.contains("...") and pd_trim.begins_with("Meridian")
+	check(pd_trim.contains("12 to shields, 24 hull, 2 criticals.") and pd_trim.contains("...") and pd_trim.begins_with("Meridian")
 		and b.hud.ledger._width(pd_trim, b.hud.ledger.f_body, 17.0) <= lw,
 		"B4: a long point-defense log line keeps its damage and criticals and fits its row (%s)" % pd_trim)
+	# B4 (review R2): knockouts at 360 px. The damage and criticals are reserved first, even when they open the result,
+	# and the system words or the names give way; the longest still keeps every figure whole.
+	var knockouts := [
+		["Meridian Dreadnought fires Heavy Macro Battery at Ashfall Lancer Wing: 24 hull, 2 criticals. Shield generator down!", "24 hull, 2 criticals."],
+		["Meridian Dreadnought intercepts with Heavy Flak Battery at Ashfall Lancer Wing: 3 shot down by point defense, 18 to shields, 124 hull, 3 criticals. Shield generator and prow battery knocked out!", "18 to shields, 124 hull, 3 criticals."],
+	]
+	for ko in knockouts:
+		var ko_trim: String = b.hud.ledger._trim_keep_tail(str(ko[0]), b.hud.ledger.f_body, 17.0, lw)
+		check(ko_trim.contains(str(ko[1])) and ko_trim.begins_with("Meridian") and b.hud.ledger._width(ko_trim, b.hud.ledger.f_body, 17.0) <= lw,
+			"B4: a long knockout keeps '%s' whole and fits 360 px (%s)" % [str(ko[1]), ko_trim])
 	b.hud.set_legend("Test", "", [["Asteroids", "#888888", "Blocks fire."]])
 	b.hud.legend_open = true
 	b.hud._draw_legend()
@@ -705,6 +716,33 @@ func _debrief_and_wreck() -> void:
 				% [focus_tip.get_slice("\n", focus_tip.get_slice_count("\n") - 1), pick_tip.get_slice("\n", pick_tip.get_slice_count("\n") - 1)])
 			db.choose_heir(str(heirs[0]))
 		check(not texts.contains(".25") and not texts.contains(".75"), "A11: XP figures show at most one decimal place")
+	# B6 (review R2): the compact debrief (a window under 1200 x 700) gives its heir cards the same hover, and a focus
+	# switch rebuilds it there too
+	root.size = Vector2i(1100, 680)
+	var cui := _campaign_ui(C)
+	cui.bind(C)
+	await frames(6)
+	var cdb = cui.debrief
+	check(cdb != null and is_instance_valid(cdb) and cdb._compact, "B6 fixture: the debrief opens compact at 1100x680")
+	if cdb != null and is_instance_valid(cdb) and cdb._compact and not cui._end_confirmed:
+		var focus_card: Control = null
+		var other_card: Control = null
+		for cd in cdb.cards:
+			if str(cd.get_meta("id", "")) == str(cd.get_meta("current", "")): focus_card = cd
+			elif other_card == null: other_card = cd
+		check(focus_card != null and other_card != null and focus_card.has_meta("tip_base") and other_card.has_meta("tip_base")
+			and focus_card.tooltip_text.contains("keeps this admiral on 50% shadow XP") and other_card.tooltip_text.contains("Benched at 25%"),
+			"B6: compact heir cards carry the rate hover (%s | %s)" % [focus_card.tooltip_text.get_slice("\n", focus_card.tooltip_text.get_slice_count("\n") - 1) if focus_card != null else "none",
+			other_card.tooltip_text.get_slice("\n", other_card.tooltip_text.get_slice_count("\n") - 1) if other_card != null else "none"])
+		if focus_card != null and other_card != null:
+			cdb.choose_heir(str(other_card.get_meta("id")))
+			check(not focus_card.tooltip_text.contains("50% shadow XP") and focus_card.tooltip_text.contains("drops to 25% shadow XP")
+				and other_card.tooltip_text.contains("names this admiral for 50% shadow XP"),
+				"B6: after a compact focus switch the old focus drops to 25% and the pick promises 50%")
+	cui.queue_free()
+	await frames(3)
+	root.size = Vector2i(1920, 1080)
+	await frames(2)
 	# the wreck ledger: a 9 CP cap, five 1 CP ships and a 2 CP tow
 	C.newRun("vex", "voidsworn")
 	C.RUN["fac"] = "corsair"
@@ -746,23 +784,6 @@ func _debrief_and_wreck() -> void:
 		var stats: Label = wl.consequence.find_child("TowStats", true, false)
 		check(stats != null and th.y > 0.0 and stats.text.contains("%s / %s hull (35%%)" % [C.numstr(th.x), C.numstr(th.y)]) and stats.text.contains(" · "),
 			"B6: the tow shows the hull she arrives with (%s)" % (stats.text if stats != null else "none"))
-		# B6 (review): an Iron hull captain waiting in the reserve takes the tow's command, so the ledger follows her perk and
-		# matches the real salvage (ACT_takeSalvage: newShip, then 35% of the derived full hull), run here with no save.
-		var plain_full := th.y
-		var saved_reserve: Array = (C.RUN.get("reserve", []) as Array).duplicate(true)
-		C.RUN["reserve"] = [{"cap": CaptainData.make("iron_4054", "corsair", "Mara Vell", 0, 1, ["ironhull"])}]
-		var iron: Vector2 = wl.tow_hull(tow_tpl)
-		wl.choose("tow")
-		await frames(2)
-		var iron_stats: Label = wl.consequence.find_child("TowStats", true, false)
-		var real: Dictionary = C.newShip(tow_tpl)   # pops the reserve captain, as the real tow does
-		var real_full := float(C.derive(real)["maxHp"])
-		var real_hp := maxf(1.0, C.jsround(real_full * 0.35))
-		check(str(real["cap"]["full_name"]) == "Mara Vell" and is_equal_approx(iron.x, real_hp) and is_equal_approx(iron.y, real_full)
-			and iron.y > plain_full and iron_stats != null and iron_stats.text.contains("%s / %s hull" % [C.numstr(real_hp), C.numstr(real_full)]),
-			"B6: with an Iron hull captain in reserve the tow reads %s / %s, the real salvage's %s / %s (no perk: %s full)"
-			% [C.numstr(iron.x), C.numstr(iron.y), C.numstr(real_hp), C.numstr(real_full), C.numstr(plain_full)])
-		C.RUN["reserve"] = saved_reserve
 		wl.choose("tow")
 		await frames(2)
 		# B1/B6 (review): the confirm is the solid ember primary with display caps, and the Enter keycap sits strictly inside it
@@ -779,5 +800,45 @@ func _debrief_and_wreck() -> void:
 			var low: Control = wl.consequence.find_child("ConsequenceLow", true, false)
 			check(eff != null and eff.text != "" and eff.tooltip_text.contains(":") and low != null and not low.visible,
 				"B6: the refit's one-line effect carries its full words on hover, with no empty second row")
+		# B6 (review R2): the tow the ledger previews is the ship the real salvage awards. Confirm it (ACT_takeSalvage;
+		# persist_on is off, so nothing is written) and read the new ship's own hull back out of the fleet.
+		var plain := await _tow_and_read(C, wl, "Cinder Tooth", "no reserve captain")
+		# The same tow with an Iron hull captain waiting in the reserve: she takes command, and her perk raises the full hull.
+		if plain.y > 0.0:
+			C.RUN["reserve"] = [{"cap": CaptainData.make("iron_4054", "corsair", "Mara Vell", 0, 1, ["ironhull"])}]
+			C.RUN["cpCap"] = 12
+			C.rewardFlow({"cfg": {"kind": "battle", "node": node["id"]}, "kills": 1, "rounds": 3, "lost": [], "xp": [],
+				"wrecks": [{"name": "Ash Tooth", "tpl": tow_tpl, "fac": "corsair", "cp": C.HULLS[tow_tpl]["cp"], "cause": "blast", "wk": ["battery"]}]})
+			await frames(6)
+			var wl2 = ui.modal_box.find_child("WreckLedger", true, false) if is_instance_valid(ui.modal_box) else null
+			check(wl2 != null, "B6 fixture: a second wreck ledger opens for the Iron hull case")
+			if wl2 != null:
+				var iron := await _tow_and_read(C, wl2, "Ash Tooth", "Iron hull reserve captain")
+				var awarded: Dictionary = C.RUN["fleet"][C.RUN["fleet"].size() - 1]
+				check(str(awarded["cap"]["full_name"]) == "Mara Vell" and (awarded["cap"]["perks"] as Array).has("ironhull")
+					and iron.y > plain.y and (C.RUN["reserve"] as Array).is_empty(),
+					"B6: the Iron hull reserve captain took the tow's command and raised her full hull (%s over %s)" % [C.numstr(iron.y), C.numstr(plain.y)])
 	ui.queue_free()
 	await frames(4)
+
+
+# Issue 4054 B6 (review R2): pick the tow on an open wreck ledger, note the hull it previews, confirm the real salvage, and
+# check the awarded ship's own hull and full hull against that preview. Returns (awarded hull, awarded full hull).
+func _tow_and_read(C, wl, wreck_name: String, case: String) -> Vector2:
+	wl.choose("tow")
+	await frames(2)
+	var stats: Label = wl.consequence.find_child("TowStats", true, false)
+	var preview: String = stats.text if stats != null else ""
+	var before: int = (C.RUN["fleet"] as Array).size()
+	check(wl.confirm_pick(), "B6 fixture (%s): the tow confirms" % case)
+	await frames(4)
+	var fleet: Array = C.RUN["fleet"]
+	if fleet.size() != before + 1 or str(fleet[fleet.size() - 1].get("name", "")) != wreck_name:
+		check(false, "B6 (%s): the confirmed tow joins the fleet as %s (%d -> %d ships)" % [case, wreck_name, before, fleet.size()])
+		return Vector2.ZERO
+	var sh: Dictionary = fleet[fleet.size() - 1]
+	var hp := float(sh["hp"])
+	var full := float(C.derive(sh)["maxHp"])
+	check(preview.contains("%s / %s hull (35%%)" % [C.numstr(hp), C.numstr(full)]),
+		"B6 (%s): the tow previewed '%s' and the salvage awarded %s / %s hull" % [case, preview, C.numstr(hp), C.numstr(full)])
+	return Vector2(hp, full)

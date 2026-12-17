@@ -393,6 +393,7 @@ func _build_compact() -> void:
 	var training := _compact_words(body, "PRIORITY TRAINING", "heading", TXT, GS.sheet_name(), "heading")
 	hover(training, HEIR_RULE)   # R177 (issue 4015): the rule is a hover, the cards carry it too
 	var heirs = ui.flow(8)
+	var current := str(C.META["heirs"].get(R["fac"], ""))
 	for id in C.shadowAdmirals(R["fac"], R["admiral"]):
 		var card := Button.new()
 		card.text = ui._end_heir_label(id)
@@ -401,6 +402,7 @@ func _build_compact() -> void:
 		card.set_meta("id", id)
 		card.disabled = ui._end_confirmed
 		_heir_style(card, ui._end_heir_pick == id)
+		_set_heir_tip(card, str(id), current)   # issue 4054 B6: the compact card's hover follows the pick too
 		cards.append(card)
 		heirs.add_child(card)
 	body.add_child(heirs)
@@ -1035,12 +1037,7 @@ func _build_heirs(parent: VBoxContainer) -> void:
 				var shadow: String = C.numstr(snapped(float(line["xp"]), 0.1)) + " shadow XP"
 				var shadow_lbl := _words_in(cv, shadow, 17, TXT2, GS.num())
 				shadow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			var tip: String = ranked + ". Total " + C.numstr(snapped(float(line["xp"]), 0.1)) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(snapped(float(line["remaining"]), 0.1)) + " XP to next level.")
-			for row in receipt["shadow"]:
-				if row["id"] == id: tip += "\n+" + C.numstr(snapped(float(row["xp"]), 0.1)) + " shadow XP this run (Level " + C.numstr(row["level"]) + ")." + (" Priority training: 50%." if float(row["rate"]) == 0.5 else " Benched: 25%.")
-			# Issue 4054 B6: the rate promise follows the pick, so it is kept apart and rebuilt by choose_heir.
-			card.set_meta("tip_base", tip)
-			card.tooltip_text = tip + "\n" + _heir_tip_rate(id, current)
+			_set_heir_tip(card, str(id), current)
 	else:
 		_words_in(parent, "No benched admirals to name. Confirm to continue.", 20, TXT2)
 	# R177 (issue 4015): the standing rule ("Whoever is named earns double for this line.") is the heading's hover; the
@@ -1084,6 +1081,17 @@ func choose_heir(id: String) -> void:
 func _heir_rate_text(id: String, current: String) -> String:
 	var named: String = str(ui._end_heir_pick) if str(ui._end_heir_pick) != "" else current
 	return ("ACTIVE FOCUS · " if id == current else "") + ("50% XP" if id == named else "25% XP")
+
+# Issue 4054 B6: an heir card's hover, full or compact: its fixed facts (rank, shadow XP, this run's share) kept as
+# tip_base, then the rate line for the pick on screen, which choose_heir rebuilds when the pick changes.
+func _set_heir_tip(card: Control, id: String, current: String) -> void:
+	var line: Dictionary = C.inheritanceLine(id)
+	var tip: String = str(ui._end_heir_label(id)) + ". Total " + C.numstr(snapped(float(line["xp"]), 0.1)) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(snapped(float(line["remaining"]), 0.1)) + " XP to next level.")
+	for row in receipt["shadow"]:
+		if str(row["id"]) == id: tip += "\n+" + C.numstr(snapped(float(row["xp"]), 0.1)) + " shadow XP this run (Level " + C.numstr(row["level"]) + ")." + (" Priority training: 50%." if float(row["rate"]) == 0.5 else " Benched: 25%.")
+	card.set_meta("current", current)
+	card.set_meta("tip_base", tip)
+	card.tooltip_text = tip + "\n" + _heir_tip_rate(id, current)
 
 # Issue 4054 B6: the heir card's hover line on its rate, true for the pick on screen: only the named admiral is promised 50%.
 func _heir_tip_rate(id: String, current: String) -> String:

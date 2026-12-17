@@ -211,35 +211,52 @@ func _trim_keep_tail(s: String, f: Font, fs: float, w: float) -> String:
 	var cut := s.find(": ")
 	if cut <= 0:
 		return _trim(s, f, fs, w)
+	var head := s.left(cut)
 	var tail := s.substr(cut)
 	var tail_w := _width(tail, f, fs)
 	if tail_w <= w * 0.72:
-		var head := _trim(s.left(cut), f, fs, w - tail_w)
-		if head != "":
-			return head + tail
-	# A result too long for that (point defense, shields, hull and criticals) keeps its last clauses whole, as many as fit
-	# in 60% of the row, and trims the middle: "Aurora intercepts with... 24 hull, 2 criticals. Engine hit!"
-	var clauses := tail.substr(2).split(", ")
-	if clauses.size() < 2:
-		return _trim(s, f, fs, w)   # one clause of prose (Contact: ...) trims at the end as before
-	var keep := clauses[clauses.size() - 1]
-	var i := clauses.size() - 2
-	# A critical clause ("critical.", "2 criticals. Engine hit!") always brings the damage it rode on ("24 hull").
-	var lead := keep.get_slice(".", 0)
-	if i >= 1 and (lead.ends_with("critical") or lead.ends_with("criticals")):
-		keep = clauses[i] + ", " + keep
-		i -= 1
-	while i >= 1 and _width(clauses[i] + ", " + keep, f, fs) <= w * 0.6:
-		keep = clauses[i] + ", " + keep
-		i -= 1
-	var keep_w := _width(" " + keep, f, fs)
-	if keep_w >= w:
-		return _trim(s, f, fs, w)
-	var front_src := s.left(s.length() - keep.length()).trim_suffix(", ")
-	var front := _trim(front_src, f, fs, w - keep_w)
-	if front == "" or front == front_src:
-		return _trim(s, f, fs, w)
-	return front + " " + keep
+		var short_head := _trim(head, f, fs, w - tail_w)
+		if short_head != "":
+			return short_head + tail
+	# A longer result is the attack log's "<clauses>." with an optional " <system>!" after it (rules.gd). Its damage and
+	# critical clauses are reserved first and always kept whole; as room runs out the other clauses (point defense) go,
+	# then the system words shorten, and the names before it trim, keeping at least a quarter of the row.
+	var body := tail.substr(2)
+	var stop := body.find(". ")
+	var result := body.left(stop) if stop >= 0 else body.trim_suffix(".")
+	var sys := body.substr(stop + 2) if stop >= 0 else ""
+	var figures := PackedStringArray()
+	var others := PackedStringArray()
+	for clause in result.split(", "):
+		if _figure_clause(clause): figures.append(clause)
+		else: others.append(clause)
+	if figures.is_empty():
+		return _trim(s, f, fs, w)   # prose (Contact: ...) trims at the end as before
+	var front_min := minf(_width(head + ":", f, fs), maxf(_width("...", f, fs), w * 0.25))
+	var core := ", ".join(figures) + "."
+	var sys_tail := (" " + sys) if sys != "" else ""
+	var ends: Array[String] = [", ".join(others + figures) + "." + sys_tail, core + sys_tail]
+	var sys_room := w - front_min - _width(" " + core + " ", f, fs)
+	var short_sys := _trim(sys, f, fs, sys_room) if sys != "" and sys_room > 0.0 else ""
+	if short_sys != sys and short_sys.length() < 8:
+		short_sys = ""   # a stub ("E...") says nothing: the names take that room instead
+	ends.append(core + ((" " + short_sys) if short_sys != "" else ""))
+	for end in ends:
+		var end_w := _width(" " + end, f, fs)
+		if end_w > w - front_min:
+			continue
+		var front := head + ":" if _width(head + ": " + end, f, fs) <= w else _trim(head, f, fs, w - end_w)
+		var line := (front if front != "" else "...") + " " + end
+		if _width(line, f, fs) <= w:
+			return line
+	var bare := "... " + core
+	return bare if _width(bare, f, fs) <= w else _trim(s, f, fs, w)
+
+
+# The attack log's result clauses that carry what the shot did: hull and shield damage, criticals, or a clean miss.
+static func _figure_clause(c: String) -> bool:
+	return c.ends_with(" hull") or c.ends_with(" to shields") or c == "critical" or c.ends_with(" criticals") \
+		or c == "no damage" or c == "all shots miss"
 
 
 func _text(x: float, y: float, s: String, f: Font, fs: float, col: Color, role := "", edge := false, backing := false) -> float:
