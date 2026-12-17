@@ -179,7 +179,7 @@ func _chorus() -> void:
 	c.RUN.eatenCore = null
 	check(h.b_razor.tn == 3 and h.b_razor.ar == 0.25, "Bladeback has three turns and a quarter armor")
 	check(h.b_razor.ab == "frenzy" and h.b_drone.ab == "frenzy" and h.b_razor.cp == 3 and h.b_drone.cp == 1, "both Chorus hulls carry Frenzy")
-	check(h.b_razor.w == [["tendril", "T"], ["tendril", "F"], ["bioplasma", "F"]] and h.b_razor == R.TB.HULLS.b_razor, "Bladeback has two tendrils and forward bile spray in both ports")
+	check(h.b_razor.w == [["tendril", "T"], ["tendril", "F"], ["bioplasma", "F"]] and h.b_razor == R.TB.HULLS.b_razor, "Bladeback has two tendrils and forward spine volley in both ports")
 	for id in ["b_razor_s", "b_razor_e"]:
 		var variant = c.HULL_VARIANTS[id]
 		var expected: Dictionary = h.b_razor.duplicate(true)
