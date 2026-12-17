@@ -1197,7 +1197,7 @@ func _desk_mastery(id, info_w := INF) -> Control:
 		notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		notch.set_anchors_preset(Control.PRESET_FULL_RECT)
 		# Issue 4054 B7: the next level is an outlined cell (an ivory rim on the cell it lands in), not an I-beam pin
-		notch.draw.connect(func(): notch.draw_rect(Rect2(Vector2.ZERO, notch.size).grow(-0.5 * T3.wave_stroke(k)), T3.colour(&"text"), false, T3.wave_stroke(k)))
+		notch.draw.connect(func(): T3.draw_cell_rim(notch, Rect2(Vector2.ZERO, notch.size), T3.colour(&"text"), k))
 		b.get_child(done).add_child(notch)
 	var bench_text := _bench_line(id)
 	# Issue 4054 B7: a lineage admiral at level 8 with no evolution picked has something to do, not "Mastered"; the

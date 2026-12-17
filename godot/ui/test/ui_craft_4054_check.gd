@@ -5,12 +5,14 @@
 #   A1  layered Esc and an empty click close the pinned card first and keep the planned shot; a second Esc clears it;
 #   A4  the wreck ledger's CP gauge has one cell per command point while the cap is whole and small (7 of 9 lights 7);
 #   A6  the map's fleet hull bars start at one x for 2 and 3 digit hulls at every UI scale;
-#   A7  an enemy's "destroyed" float takes the foe ring colour (R575: red is the Hunter's) and pins under its plate;
+#   A7  an enemy's "destroyed" float renders in the foe ring violet (R575: red is the Hunter's) and pins under its plate;
 #   A8  off-screen markers keep off the pinned card and apart, and a crowded marker's ships fold into a drawn one;
-#       the turn panel keeps its height on the enemy turn; a long log line keeps its result;
+#       the turn panel keeps its height on the enemy turn; a long log line keeps its result, a long point-defense
+#       result its damage and criticals;
 #   A9  the terrain legend reads "Name: effect";
 #   A10 the manifest's 12 px gutter, low-hull bar colour, bottom fade and one-line "Starboard flank";
-#   A11 a defeat with no ship lost never says the fleet was lost; XP at most one decimal; heir rates named;
+#   A11 a defeat with no ship lost never says the fleet was lost; XP at most one decimal; heir rates and hovers follow
+#       the pick;
 #   B1  arc words carry the degree sign and a true minus; spaced "a / b" readouts;
 #   B2  the engine section reads ENG HIT and the called shot names PROW, MID and ENG;
 #   B3  shipyard sentence case, steady tabs, repair words with the price unit, the TURNS hover under the stat row,
@@ -18,9 +20,11 @@
 #   B4  the battle menu's 50% scrim hides the ship plates and its dividers never take focus; H is the ship ability;
 #       Brace is a shield glyph;
 #   B5  the quiet link cue; the parked fleet's rim light; the larger hollow Hunter diamond;
-#   B6  the refit's one-line effect; the tow's arriving hull; uniform radio squares; Enter inside the confirm;
+#   B6  the refit's one-line effect; the tow's arriving hull, Iron hull reserve captain included, as the real salvage;
+#       uniform radio squares; the ember CONFIRM SALVAGE with Enter strictly inside it;
 #   B7  desk words (no "before rounding", no orphaned "+25%."), the bench copy, Evolution available, the Glasswright
 #       side-profile silhouettes.
+#   Polish: the Chorus shipyard head fits 1280x1024; the bench funds sit on one baseline under a thin divider.
 extends SceneTree
 @warning_ignore_start("untyped_declaration", "unsafe_method_access", "unsafe_call_argument", "inference_on_variant", "unsafe_property_access", "unsafe_cast")
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -42,6 +46,7 @@ const GS := preload("res://ui/theme/glass_shell.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
+const CaptainData := preload("res://rules/captain_data.gd")
 const NBSP := " "
 
 var fails := 0
@@ -79,6 +84,7 @@ func run() -> void:
 	await _fleet_bars_scaled()
 	await _live_battle()
 	await _shipyard_and_manifest()
+	await _chorus_header_fit()
 	await _map_and_desk()
 	await _debrief_and_wreck()
 	StaticCaches.clear_all()
@@ -237,7 +243,7 @@ func _fleet_bars_scaled() -> void:
 		var ships: Array = []
 		for hp in [7, 135, 64]:
 			ships.append({"hp": hp, "max_hp": hp, "frac": 1.0, "flagship": false, "name": "Ship", "cls": "Cruiser", "mk": "I",
-				"captain": "", "promotion": false})
+				"captain": "", "promotion": false, "wing_honors": ""})
 			fig_w = maxf(fig_w, ui._hull_fig_w(str(hp), str(hp)))
 		var xs: Array = []
 		for s in ships:
@@ -294,8 +300,10 @@ func _live_battle() -> void:
 		b._rules_float(eid, "Engines destroyed", "#f0b35a", -36.0)
 		var flt: Dictionary = b.floats[-1]
 		var col: Color = (flt["lbl"] as Label).get_theme_color("font_color")
-		check(col.is_equal_approx(HUD.col_of(HUD.FOE)) and not col.is_equal_approx(GS.NEM) and bool(flt.get("under", false)),
-			"A7: an enemy section-loss float takes the foe ring colour (R575) and pins under the plate")
+		# The label's final font colour itself, against the literal foe ring violet: not ivory (HUD.FOE through col_of), not NEM.
+		check(col.is_equal_approx(Color("#a06bff")) and not col.is_equal_approx(Color("#f0eade"))
+			and not col.is_equal_approx(GS.NEM) and bool(flt.get("under", false)),
+			"A7: an enemy section-loss float renders in the foe ring violet #a06bff (R575) and pins under the plate (%s)" % col.to_html(false))
 		# A8: live markers against the real pinned card
 		b._hud_pin_target(b._ship_card_info(eid), Vector2(960, 540), Rect2(940, 520, 40, 40))
 		await frames(2)
@@ -342,6 +350,15 @@ func _live_battle() -> void:
 		"A8: the turn panel keeps one height on the player and enemy turns (%.1f vs %.1f)" % [top_player, top_enemy])
 	var trimmed: String = b.hud.ledger._trim_keep_tail("Meridian Dreadnought fires Heavy Macro Battery at Reliant: 24 hull, critical.", b.hud.ledger.f_body, 17.0, 260.0)
 	check(trimmed.ends_with("24 hull, critical."), "A8: a long log line trims the names and keeps its result (%s)" % trimmed)
+	# B4 (review): a point-defense result too long for 72% of the row still ends on its damage and criticals
+	var pd_line := "Meridian Dreadnought intercepts with Heavy Flak Battery at Ashfall Lancer Wing: 3 shot down by point defense, 12 to shields, 24 hull, 2 criticals. Engine hit!"
+	var lw := 360.0
+	var pd_tail_w: float = b.hud.ledger._width(pd_line.substr(pd_line.find(": ")), b.hud.ledger.f_body, 17.0)
+	var pd_trim: String = b.hud.ledger._trim_keep_tail(pd_line, b.hud.ledger.f_body, 17.0, lw)
+	check(pd_tail_w > lw * 0.72, "B4: the point-defense fixture's result is wider than 72%% of the row (%.0f of %.0f)" % [pd_tail_w, lw])
+	check(pd_trim.ends_with("24 hull, 2 criticals. Engine hit!") and pd_trim.contains("...") and pd_trim.begins_with("Meridian")
+		and b.hud.ledger._width(pd_trim, b.hud.ledger.f_body, 17.0) <= lw,
+		"B4: a long point-defense log line keeps its damage and criticals and fits its row (%s)" % pd_trim)
 	b.hud.set_legend("Test", "", [["Asteroids", "#888888", "Blocks fire."]])
 	b.hud.legend_open = true
 	b.hud._draw_legend()
@@ -426,6 +443,67 @@ func _campaign_ui(C) -> CampaignUI:
 
 func _labels(host: Node) -> String:
 	return "\n".join(PackedStringArray(host.find_children("*", "Label", true, false).map(func(l): return (l as Label).text)))
+
+
+# Review polish: at 1280x1024 the Chorus shipyard head fits its purse (Biomass and command points: issue 4049 hides the
+# Credits 0) with nothing past the head or the window, and the bench funds read caption and figure on one baseline under
+# a thin divider instead of stacking the figure on a second line.
+func _chorus_header_fit() -> void:
+	root.size = Vector2i(1280, 1024)
+	var C := Campaign.new()
+	check(C.load_tables().is_empty(), "Polish fixture: campaign tables load")
+	C.fixed_clock = true
+	C.persist_on = false
+	C.seed_rng(4054)
+	C.newRun("matriarch", "chorus")
+	C.RUN["bio"] = 8888
+	C.RUN["cpCap"] = 12
+	C.shipyardScreen({"id": "SY-4054C", "type": "shipyard", "stock": {"hulls": [], "cap": [], "mods": [], "sold": []}})
+	var ui := _campaign_ui(C)
+	ui.C = C
+	ui.set_process(false)
+	ui._rescale()
+	ui.render()
+	await frames(6)
+	var yards: Array = ui.page_box.find_children("*", "MarginContainer", true, false).filter(func(n): return n is Yard)
+	check(not yards.is_empty(), "Polish fixture: the Chorus shipyard opens at 1280x1024")
+	if not yards.is_empty():
+		var yard: Yard = yards[0]
+		var head: Control = yard.find_child("YardHead", true, false)
+		var plate: Control = yard.find_child("PursePlate", true, false)
+		var words: Array = plate.find_children("*", "Label", true, false).map(func(l): return (l as Label).text) if plate != null else []
+		check(words.has("BIOMASS") and words.has("COMMAND POINTS") and not words.has("CREDITS"),
+			"Polish: the Chorus purse holds Biomass and command points, no Credits 0 (%s)" % str(words))
+		var screen := Rect2(Vector2.ZERO, Vector2(root.size))
+		var spill := PackedStringArray()
+		if head != null:
+			var hr := head.get_global_rect()
+			if not screen.grow(0.5).encloses(hr): spill.append("YardHead %s" % str(hr))
+			for n in head.find_children("*", "Control", true, false):
+				var c := n as Control
+				if not c.is_visible_in_tree() or c.size.x <= 0.0 or c.size.y <= 0.0: continue
+				if not hr.grow(0.5).encloses(c.get_global_rect()): spill.append(str(c.name))
+				if c is Label and c.get_minimum_size().x > c.size.x + 0.5: spill.append(str(c.name) + " clipped")
+			var kids: Array = head.get_children().filter(func(x): return x is Control and (x as Control).visible and (x as Control).size.x > 0.0)
+			for i in kids.size():
+				for j in range(i + 1, kids.size()):
+					if (kids[i] as Control).get_global_rect().grow(-0.5).intersects((kids[j] as Control).get_global_rect().grow(-0.5)):
+						spill.append("%s over %s" % [kids[i].name, kids[j].name])
+		check(head != null and spill.is_empty(), "Polish: the Chorus shipyard head fits 1280x1024 with no overflow (%s)" % ", ".join(spill))
+		var rule: Control = yard.find_child("FundsDivider", true, false)
+		var cap_l: Label = yard._funds.get("caption") if not yard._funds.is_empty() else null
+		var now_l: Label = yard._funds.get("now") if not yard._funds.is_empty() else null
+		if cap_l != null and now_l != null and rule != null:
+			var base_c := cap_l.global_position.y + cap_l.get_theme_font("font").get_ascent(cap_l.get_theme_font_size("font_size"))
+			var base_n := now_l.global_position.y + now_l.get_theme_font("font").get_ascent(now_l.get_theme_font_size("font_size"))
+			check(cap_l.text == "BIOMASS" and absf(base_c - base_n) <= 1.0 and now_l.global_position.x > cap_l.get_global_rect().end.x
+				and rule.get_global_rect().end.y <= minf(cap_l.global_position.y, now_l.global_position.y) + 0.5,
+				"Polish: the bench funds read caption and figure on one baseline (%.1f vs %.1f) under a thin divider" % [base_c, base_n])
+		else:
+			check(false, "Polish: the bench funds have a divider, caption and figure")
+	ui.queue_free()
+	await frames(3)
+	root.size = Vector2i(1920, 1080)
 
 
 func _shipyard_and_manifest() -> void:
@@ -615,6 +693,16 @@ func _debrief_and_wreck() -> void:
 			db.choose_heir(other)
 			var after: Array = db.find_children("TrainingRate", "Label", true, false).map(func(l): return (l as Label).text)
 			check(after.has("ACTIVE FOCUS · 25% XP") and after.has("50% XP"), "A11: the 50%% rate follows the pick before Confirm (%s)" % str(after))
+			# B6 (review): the hover follows too: the old focus no longer promises 50%, the new pick does
+			var focus_tip := ""
+			var pick_tip := ""
+			for cd in db.cards:
+				if str(cd.get_meta("id", "")) == str(cd.get_meta("current", "")): focus_tip = (cd as Control).tooltip_text
+				if str(cd.get_meta("id", "")) == other: pick_tip = (cd as Control).tooltip_text
+			check(focus_tip != "" and not focus_tip.contains("50% shadow XP") and focus_tip.contains("25% shadow XP")
+				and pick_tip.contains("names this admiral for 50% shadow XP"),
+				"B6: after the switch the old focus's hover drops to 25%% and the pick's promises 50%% (%s | %s)"
+				% [focus_tip.get_slice("\n", focus_tip.get_slice_count("\n") - 1), pick_tip.get_slice("\n", pick_tip.get_slice_count("\n") - 1)])
 			db.choose_heir(str(heirs[0]))
 		check(not texts.contains(".25") and not texts.contains(".75"), "A11: XP figures show at most one decimal place")
 	# the wreck ledger: a 9 CP cap, five 1 CP ships and a 2 CP tow
@@ -658,9 +746,33 @@ func _debrief_and_wreck() -> void:
 		var stats: Label = wl.consequence.find_child("TowStats", true, false)
 		check(stats != null and th.y > 0.0 and stats.text.contains("%s / %s hull (35%%)" % [C.numstr(th.x), C.numstr(th.y)]) and stats.text.contains(" · "),
 			"B6: the tow shows the hull she arrives with (%s)" % (stats.text if stats != null else "none"))
+		# B6 (review): an Iron hull captain waiting in the reserve takes the tow's command, so the ledger follows her perk and
+		# matches the real salvage (ACT_takeSalvage: newShip, then 35% of the derived full hull), run here with no save.
+		var plain_full := th.y
+		var saved_reserve: Array = (C.RUN.get("reserve", []) as Array).duplicate(true)
+		C.RUN["reserve"] = [{"cap": CaptainData.make("iron_4054", "corsair", "Mara Vell", 0, 1, ["ironhull"])}]
+		var iron: Vector2 = wl.tow_hull(tow_tpl)
+		wl.choose("tow")
+		await frames(2)
+		var iron_stats: Label = wl.consequence.find_child("TowStats", true, false)
+		var real: Dictionary = C.newShip(tow_tpl)   # pops the reserve captain, as the real tow does
+		var real_full := float(C.derive(real)["maxHp"])
+		var real_hp := maxf(1.0, C.jsround(real_full * 0.35))
+		check(str(real["cap"]["full_name"]) == "Mara Vell" and is_equal_approx(iron.x, real_hp) and is_equal_approx(iron.y, real_full)
+			and iron.y > plain_full and iron_stats != null and iron_stats.text.contains("%s / %s hull" % [C.numstr(real_hp), C.numstr(real_full)]),
+			"B6: with an Iron hull captain in reserve the tow reads %s / %s, the real salvage's %s / %s (no perk: %s full)"
+			% [C.numstr(iron.x), C.numstr(iron.y), C.numstr(real_hp), C.numstr(real_full), C.numstr(plain_full)])
+		C.RUN["reserve"] = saved_reserve
+		wl.choose("tow")
+		await frames(2)
+		# B1/B6 (review): the confirm is the solid ember primary with display caps, and the Enter keycap sits strictly inside it
+		check(wl.confirm.text == "CONFIRM SALVAGE" and wl.confirm.get_meta("t3_style", &"") == &"command"
+			and wl.confirm.get_theme_color("font_color").is_equal_approx(Color("#100c08"))
+			and wl.confirm.get_theme_stylebox("normal") == (wl.confirm.get_meta("t3_boxes", {}) as Dictionary).get("normal"),
+			"B1/B6: the confirm is the ember primary 'CONFIRM SALVAGE' (%s)" % wl.confirm.text)
 		var enter: Control = wl.confirm.find_child("EnterKeycap", true, false)
-		check(enter != null and wl.confirm.get_global_rect().grow(1.0).encloses(enter.get_global_rect()),
-			"B1/B6: the Enter keycap sits inside the confirm (%s in %s)" % [str(enter.get_global_rect()) if enter != null else "none", str(wl.confirm.get_global_rect())])
+		check(enter != null and wl.confirm.get_global_rect().encloses(enter.get_global_rect()),
+			"B1/B6: the Enter keycap sits strictly inside the confirm (%s in %s)" % [str(enter.get_global_rect()) if enter != null else "none", str(wl.confirm.get_global_rect())])
 		if wl.choose("mod"):
 			await frames(3)
 			var eff: Label = wl.consequence.find_child("RefitEffect", true, false)

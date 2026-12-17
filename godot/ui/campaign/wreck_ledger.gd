@@ -193,15 +193,7 @@ func _radio(on: bool) -> Control:
 	m.custom_minimum_size = Vector2(ui.px(14), ui.px(14))
 	m.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	m.set_meta("on", on)
-	m.draw.connect(func() -> void:
-		var side := float(ui.px(10))
-		var r := Rect2(((m.size - Vector2(side, side)) * 0.5).round(), Vector2(side, side))
-		var lw := maxf(1.2, 1.4 * ui.k)
-		if bool(m.get_meta("on", false)):
-			m.draw_rect(r, T3.colour(&"act"), true)
-			m.draw_rect(r, ui.BONE, false, lw)
-		else:
-			m.draw_rect(r, ui.BONE2, false, lw))
+	m.draw.connect(func() -> void: T3.draw_radio(m, float(ui.px(10)), bool(m.get_meta("on", false)), ui.k, ui.BONE, ui.BONE2))
 	return m
 
 
@@ -251,26 +243,29 @@ func _draw_detail() -> void:
 	footer.add_child(said)
 	confirm = Button.new()
 	confirm.name = "ConfirmSalvage"
-	confirm.text = "Keep in hold · Confirm" if pick == "mod" else "Confirm salvage"   # issue 4030 R3
+	# Issue 4054 B1/B6: the kit's solid ember commit in display caps, as the debrief's CONFIRM PRIORITY (issue 4030 R3 words).
+	confirm.text = "KEEP IN HOLD · CONFIRM" if pick == "mod" else "CONFIRM SALVAGE"
 	confirm.disabled = pick == ""
-	UiF2.style_button(confirm, "cta", ui.k, UiF2.CTA_SIZE, ui.cue_role("takeSalvage", "primary"))
+	T3.go(confirm, ui.k, UiF2.CTA_SIZE)
+	Kit.wire_sound(confirm, ui.cue_role("takeSalvage", "primary"))
 	# Issue 4054 B1/B6: the Enter keycap rides inside the primary button, at its right end, not beside it.
 	var enter := ui.keycap("Enter", not confirm.disabled) as Label
 	enter.name = "EnterKeycap"
 	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var inset := float(ui.px(10))
+	# The kit's own state boxes (T3 builds fresh ones per button, and its press hold swaps between them), so the room
+	# kept for the keycap survives every state.
+	var boxes: Dictionary = confirm.get_meta("t3_boxes", {})
 	var base_margin := {}
-	for st in UiF2.BUTTON_STATES:
-		if confirm.has_theme_stylebox_override(st):
-			var sb: StyleBox = confirm.get_theme_stylebox(st).duplicate()
-			base_margin[st] = maxf(sb.content_margin_right, 0.0)
-			confirm.add_theme_stylebox_override(st, sb)
+	for st in boxes:
+		if st != "focus" and boxes[st] is StyleBox:
+			base_margin[st] = maxf((boxes[st] as StyleBox).content_margin_right, 0.0)
 	# The keycap's true size is known only once it sits in the tree with its theme, so the button's right margin and
 	# width follow it whenever it changes, and the keycap grows leftward from the inset: it never spills past the edge.
 	var fit_keycap := func() -> void:
 		var kw := enter.get_combined_minimum_size()
 		for st in base_margin:
-			(confirm.get_theme_stylebox(st) as StyleBox).content_margin_right = float(base_margin[st]) + kw.x + inset
+			(boxes[st] as StyleBox).content_margin_right = float(base_margin[st]) + kw.x + inset
 		confirm.custom_minimum_size = Vector2(ui.px(236) + kw.x + inset, ui.px(44))
 		enter.offset_left = -kw.x - inset; enter.offset_right = -inset
 		enter.offset_top = -kw.y * 0.5; enter.offset_bottom = kw.y * 0.5
@@ -422,13 +417,13 @@ func _tow_preview(w: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	low.tooltip_text = str(hull.get("n", "")) + ". She joins at 35% hull; patch her up at a shipyard."
 
 
-# Issue 4054 B6: (arriving hull, full hull) for a towed wreck, read-only: campaign.gd's tow gives a fresh hull of this
-# template max(1, round(maxHp * 0.35)). A bare ship record stands in for the new hull, so no id, name or captain is drawn.
+# Issue 4054 B6: (arriving hull, full hull) for a towed wreck, read-only: campaign.gd's tow makes newShip(tpl), which
+# hands command to the first recovered reserve captain when one waits (an Iron hull captain raises the full hull), then
+# sets max(1, round(maxHp * 0.35)). C.incoming_ship(tpl) is that same ship (the broker preview's), so the figures match.
 func tow_hull(tpl: String) -> Vector2:
 	if tpl == "" or not C.HULLS.has(tpl):
 		return Vector2.ZERO
-	var probe := {"uid": "", "tpl": tpl, "mk": 1, "hp": 0, "mods": [], "cap": {"perks": []}}
-	var full := float(C.derive(probe)["maxHp"])
+	var full := float(C.derive(C.incoming_ship(tpl))["maxHp"])
 	return Vector2(maxf(1.0, C.jsround(full * 0.35)), full)
 
 

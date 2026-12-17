@@ -278,6 +278,7 @@ func setup(owner_ui, shared_state: Dictionary) -> void:
 
 func _build_head(page: VBoxContainer) -> void:
 	var bar := _row(14)
+	bar.name = "YardHead"
 	bar.size_flags_horizontal = SIZE_EXPAND_FILL
 	page.add_child(bar)
 	# Narrow windows and Larger text (issue 3005 sweep): the tabs take their own row under the title and purse.
@@ -346,6 +347,7 @@ func _build_head(page: VBoxContainer) -> void:
 	bar.add_child(right_col)
 
 	var res_plate := _panel(sy_theme.header_box(k, 14.0, 6.0))
+	res_plate.name = "PursePlate"
 	# Issue 4054 A2: one locked row (never a flow that wraps), each value in a fixed digit column, so repairing the fleet
 	# (fewer credits, a shorter repair button) never wraps the plate or slides the tabs sideways.
 	var res_row := HBoxContainer.new()
@@ -2318,23 +2320,42 @@ func _build_funds_slot(side: VBoxContainer) -> void:
 	slot.name = "ConsequenceSlot"
 	slot.mouse_filter = MOUSE_FILTER_IGNORE
 	side.add_child(slot)
-	_funds_row = _column(2)
+	_funds_row = _column(4)
 	_funds_row.name = "FundsLeft"
 	_funds_row.mouse_filter = MOUSE_FILTER_PASS
 	_funds_row.tooltip_text = "Your funds now, and what is left after the inspected order."
+	# Issue 4054 (review polish): a thin divider, then the caption and the figure on one baseline; an inspected order's
+	# price mark joins the figure on that same line, so the funds never stack onto a second line at rest.
+	var rule := ColorRect.new()
+	rule.name = "FundsDivider"
+	rule.color = Color(SYTheme.TEXT3, 0.35)
+	rule.custom_minimum_size = Vector2(0.0, maxf(1.0, px(1)))
+	rule.mouse_filter = MOUSE_FILTER_IGNORE
+	_funds_row.add_child(rule)
+	var line := _row(8)
+	line.name = "FundsLine"
+	line.mouse_filter = MOUSE_FILTER_IGNORE
 	var bio: bool = C.hullKey() == "bio"
 	var fl := _line("BIOMASS" if bio else "CREDITS", SYTheme.TEXT2)
-	_funds_row.add_child(fl)
+	var fn := _line(C.numstr(C.z0(C.RUN.get("bio" if bio else "credits"))), SYTheme.TEXT, Kit.mono_font())
+	var asc_l := Kit.body_font().get_ascent(px(17))
+	var asc_v := Kit.mono_font().get_ascent(px(17))
+	line.add_child(_on_baseline(fl, asc_v - asc_l))
+	var gap := Control.new()
+	gap.size_flags_horizontal = SIZE_EXPAND_FILL
+	gap.mouse_filter = MOUSE_FILTER_IGNORE
+	line.add_child(gap)
 	var figures := _row(6)
 	figures.mouse_filter = MOUSE_FILTER_IGNORE
 	figures.alignment = BoxContainer.ALIGNMENT_END
-	var fn := _line(C.numstr(C.z0(C.RUN.get("bio" if bio else "credits"))), SYTheme.TEXT, Kit.mono_font())
-	figures.add_child(fn)
+	figures.size_flags_vertical = SIZE_SHRINK_CENTER
+	figures.add_child(_on_baseline(fn, asc_l - asc_v))
 	var fm := DeltaMark.new(k, Kit.mono_font())
 	fm.size_flags_vertical = SIZE_SHRINK_CENTER
 	fm.hide()
 	figures.add_child(fm)
-	_funds_row.add_child(figures)
+	line.add_child(figures)
+	_funds_row.add_child(line)
 	_funds = {"mark": fm, "now": fn, "caption": fl, "rest": fn.text}
 	slot.add_child(_funds_row)
 	_funds_row.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)

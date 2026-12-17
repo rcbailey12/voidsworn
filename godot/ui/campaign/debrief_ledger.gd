@@ -604,15 +604,7 @@ func _legend_mark(kind: String) -> Control:
 	return m
 
 func _draw_legend_mark(m: Control, kind: String) -> void:
-	var c := m.size * 0.5; var r := minf(m.size.x, m.size.y) * 0.42; var lw := maxf(1, k)
-	if kind == "tick":
-		m.draw_line(c - Vector2(0, r), c + Vector2(0, r), TXT2, lw)
-	elif kind == "ring":
-		m.draw_circle(c, r, TXT, false, lw, true)
-	else:
-		var a := r * 0.72
-		m.draw_line(c - Vector2(a, a), c + Vector2(a, a), T3.colour(&"danger"), lw)
-		m.draw_line(c + Vector2(-a, a), c + Vector2(a, -a), T3.colour(&"danger"), lw)
+	T3.draw_legend_mark(m, m.size * 0.5, minf(m.size.x, m.size.y) * 0.42, kind, maxf(1, k), TXT2, TXT)
 
 func _open_killmail(record: Dictionary) -> void:
 	Killmail.open(self, record, k, C.clsName)
@@ -1043,11 +1035,12 @@ func _build_heirs(parent: VBoxContainer) -> void:
 				var shadow: String = C.numstr(snapped(float(line["xp"]), 0.1)) + " shadow XP"
 				var shadow_lbl := _words_in(cv, shadow, 17, TXT2, GS.num())
 				shadow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			var tip: String = ranked + ". Total " + C.numstr(snapped(float(line["xp"]), 0.1)) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(snapped(float(line["remaining"]), 0.1)) + " XP to next level.") + "\nNamed: 50% XP while benched (25% when not)."
+			var tip: String = ranked + ". Total " + C.numstr(snapped(float(line["xp"]), 0.1)) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(snapped(float(line["remaining"]), 0.1)) + " XP to next level.")
 			for row in receipt["shadow"]:
 				if row["id"] == id: tip += "\n+" + C.numstr(snapped(float(row["xp"]), 0.1)) + " shadow XP this run (Level " + C.numstr(row["level"]) + ")." + (" Priority training: 50%." if float(row["rate"]) == 0.5 else " Benched: 25%.")
-			if id == current: tip += "\nActive focus. Confirming keeps this admiral on 50% shadow XP."
-			card.tooltip_text = tip
+			# Issue 4054 B6: the rate promise follows the pick, so it is kept apart and rebuilt by choose_heir.
+			card.set_meta("tip_base", tip)
+			card.tooltip_text = tip + "\n" + _heir_tip_rate(id, current)
 	else:
 		_words_in(parent, "No benched admirals to name. Confirm to continue.", 20, TXT2)
 	# R177 (issue 4015): the standing rule ("Whoever is named earns double for this line.") is the heading's hover; the
@@ -1084,11 +1077,22 @@ func choose_heir(id: String) -> void:
 		var rate_lbl = card.get_meta("rate_label", null)
 		if rate_lbl is Label and is_instance_valid(rate_lbl):
 			rate_lbl.text = _heir_rate_text(str(card.get_meta("id")), str(card.get_meta("current", "")))
+		if card.has_meta("tip_base"):
+			card.tooltip_text = str(card.get_meta("tip_base")) + "\n" + _heir_tip_rate(str(card.get_meta("id")), str(card.get_meta("current", "")))
 
 # Issue 4054 A11: an heir card's rate line: whoever is named (the pick, else the standing heir) trains at 50%.
 func _heir_rate_text(id: String, current: String) -> String:
 	var named: String = str(ui._end_heir_pick) if str(ui._end_heir_pick) != "" else current
 	return ("ACTIVE FOCUS · " if id == current else "") + ("50% XP" if id == named else "25% XP")
+
+# Issue 4054 B6: the heir card's hover line on its rate, true for the pick on screen: only the named admiral is promised 50%.
+func _heir_tip_rate(id: String, current: String) -> String:
+	var named: String = str(ui._end_heir_pick) if str(ui._end_heir_pick) != "" else current
+	if id == named:
+		return "Active focus. Confirming keeps this admiral on 50% shadow XP." if id == current else "Picked. Confirming names this admiral for 50% shadow XP."
+	if id == current:
+		return "Active focus until you confirm. Another admiral is picked, so this one drops to 25% shadow XP."
+	return "Benched at 25% shadow XP. Pick this card to name this admiral for 50%."
 
 # An heir crest card is a kit command button; the named heir rests on the kit's active art (the ember rim) in every
 # state, so the pick still reads once the cards lock after Confirm. The same call PR 3909 names T3.wire_pick.

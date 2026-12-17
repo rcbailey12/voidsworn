@@ -213,10 +213,33 @@ func _trim_keep_tail(s: String, f: Font, fs: float, w: float) -> String:
 		return _trim(s, f, fs, w)
 	var tail := s.substr(cut)
 	var tail_w := _width(tail, f, fs)
-	if tail_w > w * 0.72:
-		return _trim(s, f, fs, w)   # a long tail is prose (Contact: ...), so the head stays and the end trims as before
-	var head := _trim(s.left(cut), f, fs, w - tail_w)
-	return head + tail if head != "" else _trim(s, f, fs, w)
+	if tail_w <= w * 0.72:
+		var head := _trim(s.left(cut), f, fs, w - tail_w)
+		if head != "":
+			return head + tail
+	# A result too long for that (point defense, shields, hull and criticals) keeps its last clauses whole, as many as fit
+	# in 60% of the row, and trims the middle: "Aurora intercepts with... 24 hull, 2 criticals. Engine hit!"
+	var clauses := tail.substr(2).split(", ")
+	if clauses.size() < 2:
+		return _trim(s, f, fs, w)   # one clause of prose (Contact: ...) trims at the end as before
+	var keep := clauses[clauses.size() - 1]
+	var i := clauses.size() - 2
+	# A critical clause ("critical.", "2 criticals. Engine hit!") always brings the damage it rode on ("24 hull").
+	var lead := keep.get_slice(".", 0)
+	if i >= 1 and (lead.ends_with("critical") or lead.ends_with("criticals")):
+		keep = clauses[i] + ", " + keep
+		i -= 1
+	while i >= 1 and _width(clauses[i] + ", " + keep, f, fs) <= w * 0.6:
+		keep = clauses[i] + ", " + keep
+		i -= 1
+	var keep_w := _width(" " + keep, f, fs)
+	if keep_w >= w:
+		return _trim(s, f, fs, w)
+	var front_src := s.left(s.length() - keep.length()).trim_suffix(", ")
+	var front := _trim(front_src, f, fs, w - keep_w)
+	if front == "" or front == front_src:
+		return _trim(s, f, fs, w)
+	return front + " " + keep
 
 
 func _text(x: float, y: float, s: String, f: Font, fs: float, col: Color, role := "", edge := false, backing := false) -> float:

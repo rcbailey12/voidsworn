@@ -153,8 +153,8 @@ func run() -> void:
 		"battle pay and the node's spoils read as one total, the split on hover (%s)" % (tally.tooltip_text if tally != null else "none"))
 	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked to start")
 	var keep: Button = l.footer.find_child("ConfirmSalvage", true, false)
-	check(not texts(l.footer).contains("goes to the hold.") and keep != null and keep.text == "Keep in hold · Confirm",
-		"the confirm says where the refit goes (Keep in hold · Confirm); no extra hold line (R3)")
+	check(not texts(l.footer).contains("goes to the hold.") and keep != null and keep.text == "KEEP IN HOLD · CONFIRM",
+		"the confirm says where the refit goes (KEEP IN HOLD · CONFIRM, issue 4054 display caps); no extra hold line (R3)")
 	var credits: float = C.RUN["credits"]
 	key(KEY_4)
 	await frames()
@@ -169,7 +169,7 @@ func run() -> void:
 	check(ledger().pick == "cred" and C.RUN["credits"] == credits, "C picks credits and still takes nothing")
 	var paid: float = C.W["wrecks"][0]["yield"]["cred"] if C.W.get("wrecks") is Array else 0.0
 	var conf: Button = ledger().footer.find_child("ConfirmSalvage", true, false)
-	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred" and conf.text == "Confirm salvage",
+	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred" and conf.text == "CONFIRM SALVAGE",
 		"Confirm salvage takes exactly the shown pick")
 	key(KEY_ENTER)
 	await frames()

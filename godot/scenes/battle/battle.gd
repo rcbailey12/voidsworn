@@ -11300,12 +11300,12 @@ func _float(id, text: String, col: Color, dy := 0.0) -> void:
 
 
 # A rules.gd flt() callout. Issue 4054 A7: a section loss ("Engines destroyed") stays pinned just under the struck ship's
-# own plate and never rises toward a neighbour, and an enemy's loss takes the enemy (FOE) tint, so it never reads as a
-# hit on one of your ships.
+# own plate and never rises toward a neighbour, and an enemy's loss takes the foe ring colour (FOE_RING, R575: red is the
+# Hunter's), so it never reads as a hit on one of your ships. Not HUD.FOE: the float's col_of maps that name tint to ivory.
 func _rules_float(unit, text: String, col_s: String, dy: float) -> void:
 	var id := str(unit) if unit != null else ""
 	if id != "" and views.has(id) and text.ends_with(" destroyed"):
-		_float(id, text, HUD.FOE if _side(id) == "enemy" else Color(col_s), 0.0)
+		_float(id, text, HUD.FOE_RING if _side(id) == "enemy" else Color(col_s), 0.0)
 		floats[-1]["under"] = true
 		floats[-1]["end"] = 2.2
 		return

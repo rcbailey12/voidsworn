@@ -153,11 +153,8 @@ const MARK_KINDS := [&"", &"warn", &"full", &"up", &"arrow", &"nem", &"nem_hollo
 
 
 static func nem_diamond(ci: CanvasItem, centre: Vector2, r: float, filled: bool, k: float) -> void:
-	if not filled:
-		# Issue 4054 B5: a crisp, fully dark outline under the hollow (projected) diamond, so it reads over lanes and glow.
-		var pts := PackedVector2Array([centre + Vector2(0.0, -r), centre + Vector2(r, 0.0), centre + Vector2(0.0, r), centre + Vector2(-r, 0.0), centre + Vector2(0.0, -r)])
-		ci.draw_polyline(pts, GS.INK, T3.wave_stroke(k) + maxf(3.0, 3.0 * k), true)
-	T3.draw_diamond(ci, centre, r, GS.NEM, k, filled)
+	# Issue 4054 B5: a crisp, fully dark outline under the hollow (projected) diamond, so it reads over lanes and glow.
+	T3.draw_diamond(ci, centre, r, GS.NEM, k, filled, 0.0 if filled else maxf(3.0, 3.0 * k))
 
 
 static func mark(k: float, kind: StringName = &"") -> Control:
