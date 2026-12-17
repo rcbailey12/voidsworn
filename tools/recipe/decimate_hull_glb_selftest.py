@@ -36,6 +36,9 @@ Pure cases (no Blender: plain Python runs them all):
               attribute, sharing a view without byteStride; a count of 0; MAT2 and MAT3 of bytes or shorts with 4-byte
               column padding (sizes, bounds, decoded values); an existing folder's 8.3 alias typed into --out or --report
               (emulated everywhere, real where the volume makes 8.3 names)
+  review r4   PR 4060 round 4: a final matrix element without trailing column padding (6-byte MAT2 u8, 11-byte MAT3 u8,
+              22-byte MAT3 u16) is accepted and decoded, dense and sparse, and one byte less is refused; a padded matrix
+              starting off a 4-byte boundary (byteOffset 1 or 5, or a view moved by one byte) is refused, dense and sparse
 End-to-end cases (under Blender only): the hull collapses to the cap and stays closed with flat cap normals, no triangle
 spans two UV islands, COLOR_1 is interpolated, mesh.validate and the two-way deviation pass, --inside-ratio halves the
 interior with both rims kept bit for bit, plain-Python --verify-only accepts Blender's output, the BVH max check fails the
@@ -1178,12 +1181,92 @@ def blender_cases(tmp):
         np.zeros((0, 3)), np.zeros((0, 3), np.int64), {}, {}, 4, np.zeros(0, np.int64)), 'invalid decimation target')
 
 
+# ------------------------------------------------------------------------------------------------ PR 4060 review round 4
+
+def trimmed_matrix(m, kind, ctype):
+    """padded_matrix(m) without the last column's trailing padding, the shortest layout glTF 2.0 3.6.2.4 allows."""
+    r, dt = D.MAT_ROWS[kind], np.dtype(D.CTYPE[ctype])
+    pad = ((r * dt.itemsize + 3) & ~3) - r * dt.itemsize
+    data = padded_matrix(m, kind, ctype)
+    return data[:len(data) - pad]
+
+
+def review_r4_cases():
+    """Astra 6.3's round 4 findings on PR 4060: the final element's last matrix column needs no trailing padding, and
+    every matrix column starts on a 4-byte boundary, for dense accessors and sparse values alike."""
+    js0, b0 = make_ship()
+    lay = lambda j, b: lambda: D.check_layout(j, b, 'test')  # noqa: E731
+
+    def dense(m, kind, ctype, pre=b'', cut=0):
+        j, b = copy.deepcopy(js0), bytearray(b0)
+        data = pre + trimmed_matrix(m, kind, ctype)
+        vi = append_view(j, b, data[:len(data) - cut])
+        acc = {'bufferView': vi, 'componentType': ctype, 'count': len(m), 'type': kind}
+        if pre:
+            acc['byteOffset'] = len(pre)
+        j['accessors'].append(acc)
+        return j, bytes(b), len(j['accessors']) - 1
+
+    def sparse(m, kind, ctype, pre=b'', cut=0):
+        j, b = copy.deepcopy(js0), bytearray(b0)
+        iv = append_view(j, b, np.arange(0, 2 * len(m), 2, dtype=np.uint16).tobytes())
+        data = pre + trimmed_matrix(m, kind, ctype)
+        vv = append_view(j, b, data[:len(data) - cut])
+        values = {'bufferView': vv}
+        if pre:
+            values['byteOffset'] = len(pre)
+        j['accessors'].append({'componentType': ctype, 'count': 2 * len(m), 'type': kind, 'sparse': {
+            'count': len(m), 'indices': {'bufferView': iv, 'componentType': 5123}, 'values': values}})
+        return j, bytes(b), vv
+
+    for kind, ctype, lone in (('MAT2', 5121, 6), ('MAT3', 5121, 11), ('MAT3', 5123, 22)):
+        n, dt = D.NCOMP[kind], np.dtype(D.CTYPE[ctype])
+        size = D._elem_layout(kind, ctype)[3]
+        for count in (1, 3):
+            m = (np.arange(count * n).reshape(count, n) * 7 % 250 + 1).astype(dt)
+            tag = f'{kind}_{dt.name}_x{count}'
+            check(len(trimmed_matrix(m, kind, ctype)) == (count - 1) * size + lone,
+                  f'{tag}: the shortest layout is {(count - 1) * size + lone} bytes')
+            j, b, ai = dense(m, kind, ctype)
+            accepted(f'{tag}_dense_without_trailing_padding', lay(j, b))
+            back = D.read_accessor(j, b, ai)
+            check(np.array_equal(back, m) and back.dtype == dt, f'{tag}: dense decode without trailing padding is exact')
+            j, b, ai = dense(m, kind, ctype, cut=1)
+            expect_fail(f'{tag}_dense_one_byte_short', lambda j=j, b=b, ai=ai: D.read_accessor(j, b, ai),
+                        'runs past its buffer view')
+            j, b, vv = sparse(m, kind, ctype)
+            accepted(f'{tag}_sparse_without_trailing_padding', lay(j, b))
+            back = D._decode(D.view_bytes(j, b, vv), 0, count, size, kind, ctype)
+            check(np.array_equal(back, m) and back.dtype == dt, f'{tag}: sparse values decode without trailing padding')
+            j, b, _ = sparse(m, kind, ctype, cut=1)
+            expect_fail(f'{tag}_sparse_one_byte_short', lay(j, b), 'run past their buffer view')
+
+    m = np.arange(8, dtype=np.uint8).reshape(2, 4) + 1
+    for at in (1, 5):
+        j, b, ai = dense(m, 'MAT2', 5121, pre=b'\0' * at)
+        expect_fail(f'MAT2_uint8_dense_at_byte_{at}', lambda j=j, b=b, ai=ai: D.read_accessor(j, b, ai), 'misaligned')
+        expect_fail(f'MAT2_uint8_dense_at_byte_{at}_layout', lay(j, b), 'misaligned')
+        j, b, _ = sparse(m, 'MAT2', 5121, pre=b'\0' * at)
+        expect_fail(f'MAT2_uint8_sparse_at_byte_{at}', lay(j, b), 'misaligned')
+    j, b, ai = dense(m, 'MAT2', 5121, pre=b'\0' * 4)
+    accepted('MAT2_uint8_dense_at_byte_4', lay(j, b))
+    check(np.array_equal(D.read_accessor(j, b, ai), m), 'MAT2 uint8 at byte 4: decoded exactly')
+    j, b, _ = sparse(m, 'MAT2', 5121, pre=b'\0' * 4)
+    accepted('MAT2_uint8_sparse_at_byte_4', lay(j, b))
+    for name, make in (('dense', dense), ('sparse', sparse)):
+        j, b, _ = make(m, 'MAT2', 5121, pre=b'\0' * 4)
+        v = j['bufferViews'][-1]                 # the view moved one byte on: byteOffset 4 is 1 mod 4 in the buffer
+        v['byteOffset'] += 1
+        v['byteLength'] -= 1
+        expect_fail(f'MAT2_uint8_{name}_view_moved_one_byte', lay(j, b), 'misaligned')
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for name, fn in (('reader', lambda: reader_cases(tmp)), ('plan', plan_cases), ('pipeline', lambda: pipeline_cases(tmp / 'p')),
                          ('verify', verify_cases), ('review round 2', lambda: review_r2_cases(tmp / 'r2')),
-                         ('review round 3', lambda: review_r3_cases(tmp / 'r3'))):
+                         ('review round 3', lambda: review_r3_cases(tmp / 'r3')), ('review round 4', review_r4_cases)):
             print(f'{name}:')
             fn()
         if D.bpy is not None:

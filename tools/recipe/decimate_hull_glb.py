@@ -240,10 +240,34 @@ def _elem_layout(kind, ctype):
     return n, dt, dt.itemsize, rows * col, col
 
 
+def _elem_fit(kind, ctype):
+    """(start alignment, bytes the final element needs). glTF 2.0 3.6.2.4 starts every matrix column on a 4-byte boundary
+    but the last column of the last element needs no trailing padding: a lone MAT2 u8 is 6 bytes, MAT3 u8 11, MAT3 u16 22."""
+    _, _, comp, size, col = _elem_layout(kind, ctype)
+    if not col:
+        return comp, size
+    return max(comp, 4), size - col + MAT_ROWS[kind] * comp
+
+
+def _decode(raw, off, count, stride, kind, ctype):
+    """count elements of kind/ctype from raw at off, stride apart, as a (count, ncomp) array; matrix columns are read at
+    their 4-byte padded starts and only their real bytes, so a final element without trailing padding stays in bounds."""
+    n, dt, comp, size, col = _elem_layout(kind, ctype)
+    if stride == size and not (col and col != MAT_ROWS[kind] * comp):
+        return np.frombuffer(raw, dt, count * n, off).reshape(count, n)
+    base = np.frombuffer(raw, np.uint8, len(raw) - off, off)
+    if col:
+        r = MAT_ROWS[kind]
+        cells = np.lib.stride_tricks.as_strided(base, (count, r, r * comp), (stride, col, 1))
+    else:
+        cells = np.lib.stride_tricks.as_strided(base, (count, size), (stride, 1))
+    return np.ascontiguousarray(cells).reshape(count, -1).view(dt).reshape(count, n)
+
+
 def _accessor_span(js, blob, i):
-    """Check one accessor's base storage: a count of at least 1, a component-aligned byteOffset in its view and in the
-    buffer (glTF 2.0 3.6.2.4), a legal byteStride, every element (matrix columns padded to 4 bytes) inside the view and
-    the view inside buffers[0].byteLength. Returns (view bytes, byteOffset, count, ncomp, dtype, stride, element size)."""
+    """Check one accessor's base storage: a count of at least 1, a byteOffset in its view and in the buffer aligned to
+    the component size, or to 4 bytes for any matrix (glTF 2.0 3.6.2.4), a legal byteStride, every element (matrix columns
+    padded to 4 bytes, the final element's last column unpadded) inside the view and the view inside buffers[0].byteLength. Returns (view bytes, byteOffset, count, ncomp, dtype, stride, element size)."""
     accs = js.get('accessors', [])
     if not _is_int(i) or not 0 <= i < len(accs):
         raise CheckFailed(f'accessor {i} does not exist')
@@ -253,6 +277,7 @@ def _accessor_span(js, blob, i):
     if a.get('type') not in NCOMP or a.get('componentType') not in CTYPE:
         raise CheckFailed(f'accessor {i} has unsupported type or componentType')
     n, dt, comp_size, size, _ = _elem_layout(a['type'], a['componentType'])
+    align, last = _elem_fit(a['type'], a['componentType'])
     vi = a['bufferView']
     raw = view_bytes(js, blob, vi)
     bv = js['bufferViews'][vi]
@@ -263,17 +288,17 @@ def _accessor_span(js, blob, i):
         raise CheckFailed(f'accessor {i} has invalid byteOffset {off!r}')
     if not _is_int(count) or count < 1:
         raise CheckFailed(f'accessor {i} has invalid count {count!r} (glTF 2.0 needs at least 1)')
-    if off % comp_size != 0:
-        raise CheckFailed(f'accessor {i} byteOffset {off} is misaligned for component size {comp_size}')
-    if (bv_off + off) % comp_size != 0:
-        raise CheckFailed(f'accessor {i} effective byteOffset {bv_off + off} is misaligned for component size {comp_size}')
+    if off % align != 0:
+        raise CheckFailed(f'accessor {i} byteOffset {off} is misaligned for {align}-byte alignment')
+    if (bv_off + off) % align != 0:
+        raise CheckFailed(f'accessor {i} effective byteOffset {bv_off + off} is misaligned for {align}-byte alignment')
     if 'byteStride' in bv:
         stride = bv['byteStride']
         if not _is_int(stride) or stride < size or stride < 4 or stride > 252 or stride % 4 != 0 or stride % comp_size != 0:
             raise CheckFailed(f'accessor {i} bufferView byteStride {stride!r} is invalid for element size {size}')
     else:
         stride = size
-    end = off + (count - 1) * stride + size
+    end = off + (count - 1) * stride + last
     if end > len(raw):
         raise CheckFailed(f'accessor {i} runs past its buffer view ({end} > {len(raw)})')
     return raw, off, count, n, dt, stride, size
@@ -286,15 +311,8 @@ def read_accessor(js, blob, i):
         raise CheckFailed(f'accessor {i} does not exist')
     if 'sparse' in accs[i] or 'bufferView' not in accs[i]:
         raise CheckFailed(f'accessor {i} is sparse or has no buffer view')
-    raw, off, count, n, dt, stride, size = _accessor_span(js, blob, i)
-    padded = size != n * dt.itemsize
-    if stride == size and not padded:
-        return np.frombuffer(raw, dt, count * n, off).reshape(count, n)
-    rows = np.lib.stride_tricks.as_strided(np.frombuffer(raw, np.uint8, len(raw) - off, off), (count, size), (stride, 1))
-    if padded:            # square matrix: r columns of r components, each column padded to col bytes; drop the padding
-        r, col = MAT_ROWS[accs[i]['type']], _elem_layout(accs[i]['type'], accs[i]['componentType'])[4]
-        rows = rows.reshape(count, r, col)[:, :, :r * dt.itemsize].reshape(count, -1)
-    return np.ascontiguousarray(rows).view(dt).reshape(count, n)
+    raw, off, count, _, _, stride, _ = _accessor_span(js, blob, i)
+    return _decode(raw, off, count, stride, accs[i]['type'], accs[i]['componentType'])
 
 
 def accessor_usage(js):
@@ -331,9 +349,10 @@ def _check_sparse(js, blob, i, label):
         if part == 'indices':
             if info.get('componentType') not in (5121, 5123, 5125):
                 raise CheckFailed(f'{label}: sparse accessor {i} indices are not unsigned')
-            comp = size = np.dtype(CTYPE[info['componentType']]).itemsize
+            comp = size = last = np.dtype(CTYPE[info['componentType']]).itemsize
         else:
-            _, _, comp, size, _ = _elem_layout(a['type'], a['componentType'])
+            size = _elem_layout(a['type'], a['componentType'])[3]
+            comp, last = _elem_fit(a['type'], a['componentType'])   # comp: 4 for any matrix (3.6.2.4)
         vi = info.get('bufferView')
         raw = view_bytes(js, blob, vi)
         bv = js['bufferViews'][vi]
@@ -342,7 +361,7 @@ def _check_sparse(js, blob, i, label):
             raise CheckFailed(f'{label}: sparse accessor {i} {part} sit in a buffer view with byteStride')
         if not _is_int(off) or off < 0 or off % comp or (bv.get('byteOffset', 0) + off) % comp:
             raise CheckFailed(f'{label}: sparse accessor {i} {part} byteOffset {off!r} is misaligned')
-        if off + cnt * size > len(raw):
+        if off + (cnt - 1) * size + last > len(raw):
             raise CheckFailed(f'{label}: sparse accessor {i} {part} run past their buffer view')
         if part == 'indices':
             idx = np.frombuffer(raw, CTYPE[info['componentType']], cnt, off).astype(np.int64)
