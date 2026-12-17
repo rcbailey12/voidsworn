@@ -1443,6 +1443,7 @@ func randomRelic() -> Variant:
 # Hunter stop's pair (eliteRelicOffer) is rolled from it later without the campaign stream.
 func _pkg3a_preview_relics(cols: Array, s: int) -> int:
 	var base := (rng.rng_u32() ^ JSM.imul(s + 7, 0x9E3779B9) ^ 0x2545F491) & 0xFFFFFFFF
+	if not (RUN is Dictionary) or not (RUN.get("relics") is Array) or not (RUN.get("fleet") is Array): return base
 	var stream := JSM.RandomStream.new()
 	stream.rnd_seed(base)
 	var shown := []

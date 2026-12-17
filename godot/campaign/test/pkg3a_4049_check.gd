@@ -1344,11 +1344,20 @@ func _text_step(path: String, args: Array) -> int:
 	return code
 
 
+func _test_gen_sector_no_run() -> void:
+	for stub in [null, {}]:
+		var c = _fresh(19)
+		c.RUN = stub
+		var m = c.genSector(1)
+		check(m is Dictionary and m.has("pkg3aSeed") and m.get("cols") is Array, "item 2: genSector succeeds without an active RUN (%s)" % str(stub))
+
+
 func _run() -> void:
 	_test_defaults()
 	_test_budgets()
 	_test_decapitation()
 	_test_elites()
+	_test_gen_sector_no_run()
 	_test_relay()
 	_test_breakthrough()
 	_test_bosses()
