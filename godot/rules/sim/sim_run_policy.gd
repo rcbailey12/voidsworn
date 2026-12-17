@@ -65,6 +65,7 @@ func fleet_health() -> Dictionary:
 
 
 func repair_stop(options: Array) -> String:
+	if options[0].get("prep", false) and (persona == null or persona.id != "gambler"): return "service"
 	if persona != null:
 		if persona.id == "gambler": return "stipend"
 		if persona.id in ["turtle", "casual"] and fleet_health().missing > 0: return "service"
@@ -131,9 +132,6 @@ func pick_effect(ids: Array, table: Dictionary) -> String:
 
 
 func pick_boon(offer: Array) -> int:
-	var kit := campaign.fleetKit()
-	if (persona == null or persona.id != "gambler") and not offer.any(func(card): return campaign.boonUseful(card.id, kit)):
-		return -1
 	return _best(range(offer.size()), func(i):
 		var card: Dictionary = offer[i]
 		var boon: Dictionary = campaign.BOONS[card.id]
@@ -319,7 +317,7 @@ func _late_market(buy: Callable) -> void:
 
 const YARD_KINDS := {"buyHull": "buy", "repair": "repair", "repairAll": "repair",
 	"upgradeMk": "upgrade", "sellShip": "decommission", "buyMod": "refit", "equip": "refit",
-	"buyTrack": "track", "lateBuy": "market", "restoreCore": "restore", "leaveYard": "leave"}
+	"lateBuy": "market", "restoreCore": "restore", "leaveYard": "leave"}
 
 
 func _yard_options() -> Array:
@@ -419,9 +417,6 @@ func _yard_score(action: String, arg: String, stock: Dictionary, initial: Array)
 		"lateBuy":
 			if arg == "cp": return 125 if style == "swarm" else 30
 			return 150 if style == "gambler" else 48
-		"buyTrack":
-			if style == "swarm" and campaign.fleetCP() >= campaign.commandCap():
-				return 25
 	return -1
 
 

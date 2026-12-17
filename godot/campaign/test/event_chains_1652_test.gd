@@ -165,10 +165,10 @@ func _test_chain_1_tender_and_save_reload() -> void:
 	var cs := _fresh_campaign("voidsworn", "vex", 16529)
 	var ns := _prep_event_node(cs, 0, "chain_tender_1")
 	cs.eventScreen(ns)
-	var clk0 := cs.nemClockGet()
+	var expected: float = cs.nemClockProjection(1).value
 	var r0: int = cs.RUN["relics"].size()
 	cs.ACT_eventChoice("1")
-	_check(cs.RUN["relics"].size() == r0 + 1 and cs.nemClockGet() >= clk0 + 1.0 and cs.RUN["eventQueue"].is_empty(),
+	_check(cs.RUN["relics"].size() == r0 + 1 and cs.nemClockGet() == expected and cs.RUN["eventQueue"].is_empty(),
 		"Chain 1A strip grants relic, advances hunter clock, and ends chain")
 
 
@@ -287,7 +287,7 @@ func _finish_rewards(c) -> void:
 		guard += 1
 		var acts: Array = c.screen_acts()
 		var picked := false
-		for pref in ["prizeConfirm", "takeSalvage", "rewardNext", "takeBoon", "boonDecline", "takeMod", "takeRelic", "takePerk", "closeModal"]:
+		for pref in ["prizeConfirm", "takeSalvage", "rewardNext", "takeBoon", "takeMod", "takeRelic", "takePerk", "closeModal"]:
 			for a in acts:
 				if a[0] == pref and int(a[2]) == 1:
 					c.act(str(a[0]), str(a[1]))

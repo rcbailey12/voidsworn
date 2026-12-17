@@ -11,8 +11,7 @@
 #       or knockout result its damage and criticals before its system words or names;
 #   A9  the terrain legend reads "Name: effect";
 #   A10 the manifest's 12 px gutter, low-hull bar colour, bottom fade and one-line "Starboard flank";
-#   A11 a defeat with no ship lost never says the fleet was lost; XP at most one decimal; heir rates and hovers follow
-#       the pick;
+#   A11 a defeat with no ship lost never says the fleet was lost. Shared XP shows at most one decimal.
 #   B1  arc words carry the degree sign and a true minus; spaced "a / b" readouts;
 #   B2  the engine section reads ENG HIT and the called shot names PROW, MID and ENG;
 #   B3  shipyard sentence case, steady tabs, repair words with the price unit, the TURNS hover under the stat row,
@@ -100,7 +99,7 @@ func _wreck_words() -> void:
 	check(Wreck.cp_cells(13.0) == Wreck.CP_CELLS and Wreck.cp_cells(7.5) == Wreck.CP_CELLS,
 		"A4: a large or fractional cap keeps the fixed cell count")
 	var gauge: Control = T3.level_gauge(1.0, Wreck.cp_cells(9.0), 7.0 / 9.0)
-	var lit: int = gauge.get_children().filter(func(c): return float(c.get_meta("t3_fill", 0.0)) >= 0.999).size()
+	var lit: int = gauge.get_children().filter(func(c): return float(_meta(c, "t3_fill", 0.0)) >= 0.999).size()
 	check(gauge.get_child_count() == 9 and lit == 7, "A4: 7 of 9 command points lights 7 cells of 9 (lit %d of %d)" % [lit, gauge.get_child_count()])
 	gauge.free()
 	var gist := Wreck.gist_of("Squadrons deal +25% damage, and launch ships hold +1 wing. Squadron hull +25%.")
@@ -171,7 +170,7 @@ func _link_cue() -> void:
 	check(b.has_meta("link_cue") and b.get_meta("link_cue") == false and b.draw.get_connections().size() == hooks + 1,
 		"B5: a quiet link gets the underline cue once")
 	GS.link_cue(b, 1.0, true)
-	check(b.get_meta("link_cue") == true and b.draw.get_connections().size() == hooks + 1,
+	check(_meta(b, "link_cue") == true and b.draw.get_connections().size() == hooks + 1,
 		"B5: a second call adds the chevron without a second draw hook")
 	await frames()
 	b.queue_free()
@@ -553,12 +552,12 @@ func _shipyard_and_manifest() -> void:
 	yard = ui.page_box.find_children("*", "MarginContainer", true, false).filter(func(n): return n is Yard)[0]
 	var tab_x_dmg: float = (yard._tab_buttons["drydock"] as Button).global_position.x
 	check(absf(tab_x_full - tab_x_dmg) < 1.0, "A2: the shipyard tabs keep their x when the ship is damaged (%.1f vs %.1f)" % [tab_x_full, tab_x_dmg])
-	var repairs: Array = yard.find_children("*", "Button", true, false).filter(func(x): return x.get_meta("press_act", "") == "repair")
+	var repairs: Array = yard.find_children("*", "Button", true, false).filter(func(x): return _meta(x, "press_act", "") == "repair")
 	check(not repairs.is_empty() and not (repairs[0] as Button).disabled and (repairs[0] as Button).text.contains(" hull · ")
 		and (repairs[0] as Button).text.ends_with(" cr"), "B3: the damaged ship's repair is open and names the hull and the price unit (%s)" % ((repairs[0] as Button).text if not repairs.is_empty() else "none"))
 	check(yard.repair_all.text.begins_with("Repair entire fleet for "), "B3: the fleet repair keeps its truth_pass label (%s)" % yard.repair_all.text)
 	# B3: the owned DamagePill fades out (alpha only) while a broker offer is compared
-	var buys: Array = yard.find_children("*", "Button", true, false).filter(func(x): return x.get_meta("press_act", "") == "buyHull")
+	var buys: Array = yard.find_children("*", "Button", true, false).filter(func(x): return _meta(x, "press_act", "") == "buyHull")
 	var pill: Control = yard.find_child("DamagePill", true, false)
 	check(pill != null and pill.visible and pill.modulate.a > 0.95, "B3: the owned ship's DamagePill shows at rest")
 	if not buys.is_empty() and pill != null:
@@ -597,7 +596,7 @@ func _shipyard_and_manifest() -> void:
 	var mf: Control = ui.page_box.find_child("FL5", true, false)
 	var gutter: MarginContainer = mf.find_child("SpecGutter", true, false) if mf != null else null
 	var meter_host: Control = mf.find_child("SpecHullMeter", true, false) if mf != null else null
-	var bar_col: Color = meter_host.get_child(0).get_meta("meter_color", Color.WHITE) if meter_host != null and meter_host.get_child_count() > 0 else Color.WHITE
+	var bar_col: Color = _meta(meter_host.get_child(0), "meter_color", Color.WHITE) if meter_host != null and meter_host.get_child_count() > 0 else Color.WHITE
 	check(gutter != null and gutter.get_theme_constant("margin_right") >= ui.px(12), "A10: the manifest keeps a 12 px gutter for its scroll bar")
 	check(bar_col.is_equal_approx(GS.HULL_LOW), "A10: the large hull bar takes the low-hull warning colour")
 	check(mf != null and mf.find_child("SpecBottomFade", true, false) != null, "A10: the specification sheet has its bottom fade (arm C)")
@@ -631,22 +630,21 @@ func _map_and_desk() -> void:
 	check(bars.size() >= 2 and absf(x0 - x1) < 0.5, "A6: the map's fleet hull bars start at one x (n=%d, %.1f vs %.1f)" % [bars.size(), x0, x1])
 	var links: Array = ui._rail_host.find_children("*", "Button", true, false).filter(func(x): return x.has_meta("link_cue")) if is_instance_valid(ui._rail_host) else []
 	check(links.size() >= 2, "B5: the map's quiet links carry the link cue (%d)" % links.size())
-	# B7: the desk at Level 8 with no evolution picked yet
+	# B7: the desk with all levels earned but no evolution picked yet
 	C.META = C.migrateMeta(C.defaultMeta())
 	C.META["stats"]["runs"] = 2
 	C.META["mastery"]["vex"] = float(C.masteryThresholds("vex").back()) + 10.0
 	C.act("newRunScreen")
 	C.act("pickFaction", "voidsworn")
 	C.act("pickAdmiral", "vex")
-	ui.render()
 	await frames(4)
 	var to_go: Label = ui.page_box.find_child("MasteryToGo", true, false)
 	var lineage: Array = ui.page_box.find_children("*", "Button", true, false).filter(func(x): return (x as Button).text == "Lineage")
 	check(to_go != null and to_go.text == "Evolution available" and not lineage.is_empty(),
-		"B7: a lineage admiral at Level 8 reads 'Evolution available', with the dossier's Lineage link (%s)" % (to_go.text if to_go != null else "none"))
+		"B7: a fully levelled admiral reads 'Evolution available', with the dossier's Lineage link (%s)" % (to_go.text if to_go != null else "none"))
 	var words := _labels(ui.page_box)
 	check(not words.contains("before rounding"), "B7: the desk never shows the shop-only 'before rounding'")
-	check(words.contains("Benched admirals earn 25% XP") or words.contains("Priority: 50% XP while benched"), "B7: the bench line says who earns what")
+	check(words.contains("Benched admirals earn 25% XP"), "B7: the bench line says who earns what")
 	for code in ["I11_37", "I14_23", "I15_11", "I16_11"]:
 		var img := Image.load_from_file(ProjectSettings.globalize_path("res://ui/battle/icons/ships/%s.png" % code))
 		check(img != null and img.get_width() == 256 and float(img.get_width()) / maxf(1.0, float(img.get_height())) >= 1.5,
@@ -677,10 +675,9 @@ func _debrief_and_wreck() -> void:
 	C.META = C.migrateMeta(C.defaultMeta())
 	C.META["renown"] = 40
 	C.META["mastery"]["vex"] = 12.25
-	var heirs: Array = C.shadowAdmirals("voidsworn", "vex")
-	for i in heirs.size():
-		C.META["mastery"][heirs[i]] = 3.25 + i * 1.25
-	if not heirs.is_empty(): C.META["heirs"]["voidsworn"] = heirs[0]
+	var peers: Array = C.otherAdmirals("voidsworn", "vex")
+	for i in peers.size():
+		C.META["mastery"][peers[i]] = 3.25 + i * 1.25
 	C.newRun("vex", "voidsworn")
 	C.RUN["stats"] = {"battles": 4, "elites": 1, "bosses": 0, "kills": 12, "lost": 0}
 	C.tel("battle_end", {"kind": "battle", "result": "win", "lost": 0})
@@ -699,50 +696,24 @@ func _debrief_and_wreck() -> void:
 		check(legend != null and legend.find_child("Legend_tick", true, false) != null and legend.find_child("Legend_ring", true, false) != null
 			and legend.find_child("Legend_cross", true, false) != null, "B6: the timeline legend draws its marks, not typed |, O, x")
 		check(texts.contains("Renown earned this run") and texts.contains("Renown in the vault"), "B6: the renown figures name the currency")
-		var rates: Array = db.find_children("TrainingRate", "Label", true, false).map(func(l): return (l as Label).text)
-		check(rates.has("ACTIVE FOCUS · 50% XP") and rates.has("25% XP"), "A11: the heir cards name their training rates (%s)" % str(rates))
-		var other := ""
-		for id in heirs:
-			if str(id) != str(heirs[0]): other = str(id); break
-		if other != "" and not ui._end_confirmed:
-			db.choose_heir(other)
-			var after: Array = db.find_children("TrainingRate", "Label", true, false).map(func(l): return (l as Label).text)
-			check(after.has("ACTIVE FOCUS · 25% XP") and after.has("50% XP"), "A11: the 50%% rate follows the pick before Confirm (%s)" % str(after))
-			# B6 (review): the hover follows too: the old focus no longer promises 50%, the new pick does
-			var focus_tip := ""
-			var pick_tip := ""
-			for cd in db.cards:
-				if str(cd.get_meta("id", "")) == str(cd.get_meta("current", "")): focus_tip = (cd as Control).tooltip_text
-				if str(cd.get_meta("id", "")) == other: pick_tip = (cd as Control).tooltip_text
-			check(focus_tip != "" and not focus_tip.contains("50% shadow XP") and focus_tip.contains("25% shadow XP")
-				and pick_tip.contains("names this admiral for 50% shadow XP"),
-				"B6: after the switch the old focus's hover drops to 25%% and the pick's promises 50%% (%s | %s)"
-				% [focus_tip.get_slice("\n", focus_tip.get_slice_count("\n") - 1), pick_tip.get_slice("\n", pick_tip.get_slice_count("\n") - 1)])
-			db.choose_heir(str(heirs[0]))
+		var gains: Array = db.find_children("SharedGain", "Label", true, false)
+		check(gains.size() == peers.size() and gains.all(func(l): return l.text == gains[0].text), "each admiral gets an equal share")
+		for id in peers:
+			var card = db.find_child("Shared_" + id, true, false)
+			check(card != null and card.tooltip_text.contains("XP"), "shared mastery explains progress on hover")
 		check(not texts.contains(".25") and not texts.contains(".75"), "A11: XP figures show at most one decimal place")
-	# B6 (review R2): the compact debrief (a window under 1200 x 700) gives its heir cards the same hover, and a focus
-	# switch rebuilds it there too
+	# A small window shows the same faction payout.
 	root.size = Vector2i(1100, 680)
 	var cui := _campaign_ui(C)
 	cui.bind(C)
 	await frames(6)
 	var cdb = cui.debrief
 	check(cdb != null and is_instance_valid(cdb) and cdb._compact, "B6 fixture: the debrief opens compact at 1100x680")
-	if cdb != null and is_instance_valid(cdb) and cdb._compact and not cui._end_confirmed:
-		var focus_card: Control = null
-		var other_card: Control = null
-		for cd in cdb.cards:
-			if str(cd.get_meta("id", "")) == str(cd.get_meta("current", "")): focus_card = cd
-			elif other_card == null: other_card = cd
-		check(focus_card != null and other_card != null and focus_card.has_meta("tip_base") and other_card.has_meta("tip_base")
-			and focus_card.tooltip_text.contains("keeps this admiral on 50% shadow XP") and other_card.tooltip_text.contains("Benched at 25%"),
-			"B6: compact heir cards carry the rate hover (%s | %s)" % [focus_card.tooltip_text.get_slice("\n", focus_card.tooltip_text.get_slice_count("\n") - 1) if focus_card != null else "none",
-			other_card.tooltip_text.get_slice("\n", other_card.tooltip_text.get_slice_count("\n") - 1) if other_card != null else "none"])
-		if focus_card != null and other_card != null:
-			cdb.choose_heir(str(other_card.get_meta("id")))
-			check(not focus_card.tooltip_text.contains("50% shadow XP") and focus_card.tooltip_text.contains("drops to 25% shadow XP")
-				and other_card.tooltip_text.contains("names this admiral for 50% shadow XP"),
-				"B6: after a compact focus switch the old focus drops to 25% and the pick promises 50%")
+	if cdb != null and is_instance_valid(cdb) and cdb._compact:
+		var summary := _labels(cdb)
+		check(summary.contains("25%"), "the compact debrief explains the share")
+		for id in peers:
+			check(summary.contains(cui._end_admiral_label(id)), "compact balance for " + str(id))
 	cui.queue_free()
 	await frames(3)
 	root.size = Vector2i(1920, 1080)
@@ -781,7 +752,7 @@ func _debrief_and_wreck() -> void:
 		var lit := 0
 		if gauge != null:
 			for c in gauge.get_children():
-				if float(c.get_meta("t3_fill", 0.0)) > 0.001: lit += 1
+				if float(_meta(c, "t3_fill", 0.0)) > 0.001: lit += 1
 		var expect := int(round(C.fleetCP() + float(C.HULLS[tow_tpl]["cp"])))
 		check(gauge != null and gauge.get_child_count() == 9 and lit == expect, "A4: the tow's CP gauge (%d / 9) draws 9 cells with %d lit" % [expect, lit])
 		var th: Vector2 = wl.tow_hull(tow_tpl)
@@ -791,9 +762,9 @@ func _debrief_and_wreck() -> void:
 		wl.choose("tow")
 		await frames(2)
 		# B1/B6 (review): the confirm is the solid ember primary with display caps, and the Enter keycap sits strictly inside it
-		check(wl.confirm.text == "CONFIRM SALVAGE" and wl.confirm.get_meta("t3_style", &"") == &"command"
+		check(wl.confirm.text == "CONFIRM SALVAGE" and _meta(wl.confirm, "t3_style", &"") == &"command"
 			and wl.confirm.get_theme_color("font_color").is_equal_approx(Color("#100c08"))
-			and wl.confirm.get_theme_stylebox("normal") == (wl.confirm.get_meta("t3_boxes", {}) as Dictionary).get("normal"),
+			and wl.confirm.get_theme_stylebox("normal") == (_meta(wl.confirm, "t3_boxes", {}) as Dictionary).get("normal"),
 			"B1/B6: the confirm is the ember primary 'CONFIRM SALVAGE' (%s)" % wl.confirm.text)
 		var enter: Control = wl.confirm.find_child("EnterKeycap", true, false)
 		check(enter != null and wl.confirm.get_global_rect().encloses(enter.get_global_rect()),
@@ -846,3 +817,7 @@ func _tow_and_read(C, wl, wreck_name: String, case: String) -> Vector2:
 	check(preview.contains("%s / %s hull (35%%)" % [C.numstr(hp), C.numstr(full)]),
 		"B6 (%s): the tow previewed '%s' and the salvage awarded %s / %s hull" % [case, preview, C.numstr(hp), C.numstr(full)])
 	return Vector2(hp, full)
+
+
+static func _meta(node, key, fallback = null) -> Variant:
+	return node.get_meta(key) if node != null and node.has_meta(key) else fallback

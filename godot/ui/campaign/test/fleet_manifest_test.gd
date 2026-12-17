@@ -181,7 +181,7 @@ func run() -> void:
 	var promotion = page().detail.find_children("*", "Button", true, false).filter(func(b): return b.text == "Choose promotion perk")
 	check(not promotion.is_empty(), "promotion remains reachable")
 	if not promotion.is_empty():
-		promotion[0].pressed.emit(); await frames(); check(C.modal_d != null and C.modal_d["kind"] == "promote", "real promotion modal opens")
+		promotion[0].pressed.emit(); await frames(); check(C.modal_d != null and C.modal_d["kind"] == "promotions", "real promotion modal opens")
 		if C.modal_d != null:
 			var action = C.modal_d["acts"][0]; C.act(action[0], action[1]); await frames()
 			check(int(target["cap"]["pending"]) == 0 and target["cap"]["perks"].size() == 1, "promotion applies and returns to Fleet")

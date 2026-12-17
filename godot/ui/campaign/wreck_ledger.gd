@@ -193,20 +193,20 @@ func _radio(on: bool) -> Control:
 	m.custom_minimum_size = Vector2(ui.px(14), ui.px(14))
 	m.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	m.set_meta("on", on)
-	m.draw.connect(func() -> void: T3.draw_radio(m, float(ui.px(10)), bool(m.get_meta("on", false)), ui.k, ui.BONE, ui.BONE2))
+	m.draw.connect(func() -> void: T3.draw_radio(m, float(ui.px(10)), bool((m.has_meta("on") and m.get_meta("on"))), ui.k, ui.BONE, ui.BONE2))
 	return m
 
 
-func _cause(w: Dictionary) -> String:
+static func cause_text(campaign, w: Dictionary) -> String:
 	var y: Dictionary = w["yield"]
-	var cause := str(w.get("impact", C.CAUSE_WORD.get(w.get("cause"), "destroyed")))
+	var cause := str(w.get("impact", campaign.CAUSE_WORD.get(w.get("cause"), "destroyed")))
 	if w.get("cause") == "tidal":
-		cause = cause.replace("Hollow Sun", Rules.dead_star_name(C.RUN, true))
+		cause = cause.replace("Hollow Sun", Rules.dead_star_name(campaign.RUN, true))
 	cause = cause.substr(0, 1).to_upper() + cause.substr(1)
-	var bonus: int = C.wreck_credit_bonus(w.get("cause"))
+	var bonus: int = campaign.wreck_credit_bonus(w.get("cause"))
 	if bonus > 0:
-		return "%s: no module or hull recovered, +%d%% %s." % [cause, bonus, C.hullWord()]
-	var by: String = " by " + C.ship_with_article(str(w["by"])) if C.jt(w.get("by")) else ""
+		return "%s: no module or hull recovered, +%d%% %s." % [cause, bonus, campaign.hullWord()]
+	var by: String = " by " + campaign.ship_with_article(str(w["by"])) if campaign.jt(w.get("by")) else ""
 	return cause + by + "." + (" No refit recoverable." if y.get("mod") == null else "")
 
 
@@ -218,7 +218,7 @@ func _draw_detail() -> void:
 	var title := ui.lbl(str(w["name"]), 20, ui.BONE, ui.font_semi) as Label
 	title.name = "WreckTitle"
 	detail.add_child(title)
-	var cause := ui.lbl(_cause(w), 17, ui.BONE2) as Label
+	var cause := ui.lbl(cause_text(C, w), 17, ui.BONE2) as Label
 	cause.name = "WreckCause"
 	detail.add_child(cause)
 	if C.jt(y.get("tow")) and C.wreck_tow_over_cap(w):
@@ -255,7 +255,7 @@ func _draw_detail() -> void:
 	var inset := float(ui.px(10))
 	# The kit's own state boxes (T3 builds fresh ones per button, and its press hold swaps between them), so the room
 	# kept for the keycap survives every state.
-	var boxes: Dictionary = confirm.get_meta("t3_boxes", {})
+	var boxes: Dictionary = (confirm.get_meta("t3_boxes") if confirm.has_meta("t3_boxes") else {})
 	var base_margin := {}
 	for st in boxes:
 		if st != "focus" and boxes[st] is StyleBox:

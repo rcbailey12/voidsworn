@@ -15,7 +15,7 @@
         "text": [
           "Your fleet wakes from cold-cycle sleep on schedule. K-1 Kovar is ours. Calyx feeds the Chorus. Four more cores remain outside our control while the stellar frame waits dark.",
           "An outer relay fell to {rival} eight years after its keeper's last Archive sync. {rival_deed}",
-          "Pursue now before stolen ciphers spread across the sector, or pause to repair and dissect the stripped frame."
+          "Pursue now before stolen ciphers spread across the sector, or pause to dissect the stripped frame."
         ],
         "options": [
           {
@@ -34,11 +34,11 @@
           },
           {
             "k": "patient",
-            "l": "Repair and dissect the dismantled frame",
-            "s": "Hold orbit to mend your frames while your Umbras study the tool marks.",
+            "l": "Dissect the dismantled frame",
+            "s": "Hold orbit while your Umbras teach every captain to read the tool marks.",
             "out": "Your Umbras lay the stripped chassis on deck and trace every cut to find a cipher flaw.",
             "r": {
-              "healAll": 0.15
+              "xp": 15
             },
             "flag": "dd_patient"
           }
@@ -79,10 +79,10 @@
           {
             "k": "lawful",
             "l": "Keep the Upload's prohibition",
-            "s": "Seal the empty racks untouched. The Archive logs your restraint and restores fleet plating.",
+            "s": "Seal the empty racks untouched. The Archive releases a compliance payment.",
             "out": "The storage racks stay dark. Your Umbras seal the vault and log the hour.",
             "r": {
-              "healAll": 0.2
+              "cred": 50
             },
             "flag": "dd_lawful"
           },

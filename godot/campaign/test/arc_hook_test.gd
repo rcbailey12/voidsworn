@@ -38,7 +38,7 @@ func play(seed: int, mode: String) -> Dictionary:
 	C.rng.rnd_seed(seed); C.UID = 1; C.META = C.defaultMeta(); C.SAVED_RUN = null; C.ended = false
 	C.titleScreen()
 	var s := seed; var steps := 0; var streak := 0
-	const STAY = ["closeModal", "buyHull", "buyMod", "repair", "repairAll", "upgradeMk", "sellShip", "sellConfirm", "yardFleet", "equip", "unequip", "promote", "fleetScreen", "pickFaction", "pickAdmiral", "optAlt", "optCmd", "optHeat", "progTab", "buyVariant", "c3retreat", "c3retreatNo", "factionVerb", "buyTrack"]
+	const STAY = ["closeModal", "buyHull", "buyMod", "repair", "repairAll", "upgradeMk", "sellShip", "sellConfirm", "yardFleet", "equip", "unequip", "promote", "fleetScreen", "pickFaction", "pickAdmiral", "optAlt", "optCmd", "optHeat", "progTab", "buyVariant", "c3retreat", "c3retreatNo", "factionVerb"]
 	var trail := PackedStringArray(); var maxs := 0
 	while not C.ended and steps < 4000:
 		steps += 1

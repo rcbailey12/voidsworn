@@ -55,19 +55,18 @@ func _init() -> void:
 	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["stats"]["losses"] = 1
 	c.newRun("vaelen", "ithar", {"heat": ["h_hunted"]})
 	c.endRun(false, true)
-	check(c.masteryXP("vaelen") == 0 and c.META.shadowPool.get("ithar", 0) == 0, "standing down pays neither Threat bonus")
+	check(c.masteryXP("vaelen") == 0 and c.masteryXP("aelith") == 0, "standing down pays neither Threat bonus")
 	c.newRun("vaelen", "ithar", {"heat": ["h_hunted"]})
 	check(c.heatLevel(c.RUN["heat"]) == 2, "h_hunted is two Heat points")
 	c.RUN["stats"]["battles"] = 0; c.endRun(false)
 	check(c.masteryXP("vaelen") == 4, "the flown line gets 2 XP per Heat point")
-	check(c.masteryXP("aelith") == 0, "the Heat payout is not split to benched lines")
-	check(c.META["shadowPool"]["ithar"] == 2, "the faction shadow pool gets 1 XP per Heat point")
+	check(is_equal_approx(c.masteryXP("aelith"), 2.0 / 3), "the other admirals split one XP per Heat point")
 	check(c.META["stats"]["losses"] == 2, "the paid run also records its loss")
 
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["stats"]["losses"] = 1; c.META["mastery"]["vaelen"] = 229
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["stats"]["losses"] = 1; c.META["mastery"]["vaelen"] = 459
 	c.newRun("vaelen", "ithar", {"heat": ["h_flag"]}); c.RUN["stats"]["battles"] = 0; c.endRun(false)
-	check(c.masteryXP("vaelen") == 230, "Heat XP respects the line cap")
-	check(c.META["shadowPool"]["ithar"] == 2, "cap overflow joins the shadow pool with the pool point")
+	check(c.masteryXP("vaelen") == 460, "Heat XP respects the line cap")
+	check(is_equal_approx(c.masteryXP("aelith"), 1.0 / 3), "the faction bonus stays fixed at the cap")
 
 	c.META = c.migrateMeta(c.defaultMeta()); c.META["stats"]["wins"] = 1
 	check(c.heatUnlocked(), "an older winner keeps Heat open")
@@ -77,5 +76,5 @@ func _init() -> void:
 	check(c.RUN["heat"].is_empty(), "a fresh profile cannot launch with Heat")
 	c.META["stats"]["losses"] = 1; c.ACT_startRun()
 	check(c.RUN["heat"] == ["h_flag"], "a profile with one loss can launch with Heat")
-	print("PASS: Heat opens after the first loss and pays 2 XP per point to the flown line and 1 to the shadow pool." if failures == 0 else "FAIL: %d checks" % failures)
+	print("PASS: Heat opens after the first loss and pays 2 XP per point to the flown line and 1 shared by the faction." if failures == 0 else "FAIL: %d checks" % failures)
 	quit(0 if failures == 0 else 1)

@@ -1,4 +1,4 @@
-# Issue 1484: picture CHO-1, a Sector 3 Chorus shipyard with every price in biomass (refits, class refit tracks and the late
+# Issue 1484: picture CHO-1, a Sector 3 Chorus shipyard with every price in biomass (refits, Mk and the late
 # market). Headless it only checks the page builds and names biomass on those buttons; with a display it saves the picture.
 #   godot --path godot --rendering-method gl_compatibility --resolution 1280x720 --script res://campaign/test/chorus_biomass_1484_shots.gd -- <out folder>
 extends SceneTree
@@ -45,28 +45,27 @@ func _run() -> void:
 	campaign.modal_d = null
 	campaign.RUN["curNode"] = n["id"]
 	campaign.shipyardScreen(n)
-	for k in ["buyMod", "buyTrack", "lateBuy"]:
+	for k in ["buyMod", "lateBuy"]:
 		if not campaign.screen_acts().any(func(a): return a[0] == k and a[2] == 1): _fail("no open " + k + " button with 640 biomass and 0 credits"); return
 	ui.render()
 	for i in range(4): await process_frame
 	var words := []
 	for b in ui.find_children("*", "Button", true, false):
 		if b.text.begins_with("Grow for ") or b.text.begins_with("Graft for ") or b.text.begins_with("Buy for ") or b.text.contains(" for "): words.append(b.text)
-	for want in ["Grow for", "Graft for", "○"]:
+	for want in ["Grow for", "Graft for"]:
 		if not words.any(func(t): return t.contains(want) and t.ends_with(" biomass")): _fail("no \"" + want + "\" button names biomass: " + str(words)); return
+	var marks = ui.find_children("*", "Button", true, false).filter(func(b): return b.text.contains(" to Mk ") and b.text.ends_with(" biomass"))
+	if marks.is_empty(): _fail("no Mk upgrade priced in biomass"); return
 	if headless:
-		print("PASS: built CHO-1, biomass prices on refits, tracks and the late market")
+		print("PASS: built CHO-1, biomass prices on refits, Mk and the late market")
 		quit(0); return
 	if not await _shot("CHO-1_chorus_late_market"): return
-	# CHO-2: scroll down to the refits for sale and the class refit tracks
-	var tl = ui.find_children("*", "Label", true, false).filter(func(l): return l.text.begins_with("A class refit upgrades"))
-	if tl.is_empty(): _fail("no class refit line"); return
-	var sp = tl[0].get_parent()
-	while sp != null and not (sp is ScrollContainer): sp = sp.get_parent()
-	if sp == null: _fail("the shipyard page does not scroll"); return
-	sp.scroll_vertical = int(max(0.0, tl[0].global_position.y + float(sp.scroll_vertical) - sp.global_position.y - sp.size.y + 330.0))
+	# CHO-2: show the refit market.
+	var market = ui.find_children("*", "Button", true, false).filter(func(b): return b.has_meta("yard_tab") and b.get_meta("yard_tab") == "market")
+	if market.is_empty(): _fail("missing market tab"); return
+	market[0].pressed.emit()
 	for i in range(4): await process_frame
-	if not await _shot("CHO-2_chorus_refits_tracks"): return
+	if not await _shot("CHO-2_chorus_graft_market"): return
 	print("Saved CHO-1 and CHO-2")
 	quit(0)
 

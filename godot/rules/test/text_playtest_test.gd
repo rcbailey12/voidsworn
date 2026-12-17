@@ -263,10 +263,8 @@ func _test_full_e2e_flow() -> void:
 		_fail("Did not reach a Sector 1 shipyard within navigation budget; ended at: " + str(r["screen"]))
 		return
 
-	# Perform a real shipyard action (buy refit/hull/track/repair) if affordable, then leave shipyard
+	# Perform a real shipyard action (buy refit/hull) if affordable, then leave shipyard
 	var buy_i := _find_opt(r["options"], "buy refit:")
-	if buy_i < 0:
-		buy_i = _find_opt(r["options"], "class refit:")
 	if buy_i < 0:
 		buy_i = _find_opt(r["options"], "buy hull:")
 	if buy_i >= 0:

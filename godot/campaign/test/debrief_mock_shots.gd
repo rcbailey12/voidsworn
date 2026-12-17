@@ -7,7 +7,7 @@
 # Shots: today_top, today_bottom (the shipped end page, scrolled to the top and the bottom), mock_top, mock_bottom (the
 # spec's layout for the same run), mock_first_top (the same run as a first-ever loss: kicker and teaching block).
 # The run: Sunward Crusade, Admiral Roderic Vex, lost in sector II after 6 battles (one elite, one sector flagship), the
-# Nemesis met and beaten once, Oath-Captain Malek Draven named heir. Rows whose per-run data is not recorded yet (the
+# Nemesis met and beaten once. Rows whose per-run data is not recorded yet (the
 # Nemesis lesson log, #24 and #122) show the spec's line shapes filled from the run's own Nemesis.
 extends SceneTree
 const PG := preload("res://render/placeholder_guard.gd")
@@ -78,7 +78,6 @@ func _run() -> void:
 	C.META = C.migrateMeta(C.defaultMeta())
 	C.META["opts"]["playtestAll"] = false   # the real game after the playtest phase: renown buys things
 	C.META["renown"] = 34
-	C.META["heirs"]["voidsworn"] = "malek"
 	C.META["stats"]["finishedRuns"] = 3; C.META["stats"]["losses"] = 2; C.META["stats"]["best"] = 2
 	C.newRun("vex", "voidsworn")
 	var R = C.RUN
@@ -169,16 +168,15 @@ func _mock(d: Dictionary, nem: Dictionary, first: bool) -> Control:
 		r1.add_child(ui.lbl("Next: the cheapest unowned reward is still out of reach. Your renown stays saved.", 17, BONE2))
 	var b1 = ui.hbox(8); b1.add_child(_btn("Spend renown")); r1.add_child(b1)
 	iv.add_child(r1); iv.add_child(_rule())
-	# row 2: lineage and tree progress, shadow XP as sub-lines
+	# Lineage and shared faction XP.
 	var r2 = ui.vbox(4); _row_head(r2, "Lineage")
 	r2.add_child(ui.rich("[b]" + C.ADMIRALS[flown["id"]]["n"] + "[/b]: +" + C.numstr(snapped(float(cy["mxGain"]), 0.01)) + " XP. Level " + str(flown["level"]) + ".", 17))
 	var nxt = flown["next"]
 	r2.add_child(_bar(1.0 if nxt == null else float(flown["xp"]) / max(1.0, float(nxt))))
-	if nxt == null: r2.add_child(ui.lbl(C.numstr(flown["xp"]) + " XP. This line is at its current cap; further XP goes to shadow learning.", 15, BONE3))
+	if nxt == null: r2.add_child(ui.lbl(C.numstr(flown["xp"]) + " XP. Fully mastered.", 15, BONE3))
 	else: r2.add_child(ui.lbl(C.numstr(flown["xp"]) + " of " + C.numstr(nxt) + " XP. " + C.numstr(flown["remaining"]) + " to level " + str(int(flown["level"]) + 1) + ": " + str(C.masteryPerk(int(flown["level"]) + 1)["n"]) + ".", 15, BONE3))
-	for row in rc["shadow"]:
-		var heir = C.META["heirs"].get(R["fac"]) == row["id"]
-		r2.add_child(ui.lbl(str(C.ADMIRALS[row["id"]]["n"]) + ": +" + C.numstr(snapped(float(row["xp"]), 0.01)) + " shadow XP (level " + C.numstr(row["level"]) + ")." + (" Heir: double rate." if heir else ""), 15, GILT if heir else BONE2))
+	for row in rc["shared"]:
+		r2.add_child(ui.lbl("%s: +%s XP (level %s)." % [C.ADMIRALS[row.id].n, C.numstr(snapped(float(row.xp), 0.1)), C.numstr(row.level)], 15, BONE2))
 	iv.add_child(r2); iv.add_child(_rule())
 	# row 3: core sync (ticked cores only)
 	var r3 = ui.vbox(4); _row_head(r3, "Core sync")
@@ -197,13 +195,6 @@ func _mock(d: Dictionary, nem: Dictionary, first: bool) -> Control:
 	r5.add_child(ui.lbl(C.TB.STORY_BEAT3[R["fac"]]["learning"], 17, BONE))
 	iv.add_child(r5)
 	v.add_child(ip)
-	# 4. heir block
-	var hp = ui.panel(UIScript.IRON3, UIScript.IRON, 14); var hv = ui.vbox(6); hp.add_child(hv)
-	hv.add_child(ui.caps("Heir to the line", 13, GILT))
-	var hid = C.META["heirs"].get(R["fac"])
-	hv.add_child(ui.lbl((str(C.ADMIRALS[hid]["n"]) + " is the current heir. The heir's line earns double shadow XP from the next run.") if hid != null else "No heir named.", 16, BONE))
-	var hb = ui.hbox(8); hb.add_child(_btn("Change heir")); hv.add_child(hb)
-	v.add_child(hp)
 	# 5. recap
 	var tiles = ui.flow(8)
 	var tl = [[s["battles"], "battles won"], [s["bosses"], "flagships destroyed"], [s["kills"], "enemy ships destroyed"], [C.z0(s.get("lost")), "ships lost"]]

@@ -34,7 +34,7 @@ func _init() -> void:
 func _press_button(host: Node, action: String) -> bool:
 	for node in host.find_children("*", "Button", true, false):
 		var button := node as Button
-		if button.is_visible_in_tree() and not button.disabled and button.get_meta("press_act", "") == action:
+		if button.is_visible_in_tree() and not button.disabled and button.has_meta("press_act") and button.get_meta("press_act") == action:
 			button.pressed.emit()
 			return true
 	return false
@@ -111,15 +111,15 @@ func _reward_recovery() -> void:
 	c.mapScreen()
 	c.RUN["reward"] = {"kind": "battle", "rw": {"k": "mod"}, "stage": "victory",
 		"wrecks": [null, {"name": "Derelict", "yield": {"cred": 19}}], "relics": [], "prizes": []}
+	var credits = c.RUN["credits"]
 	c.saveRun()
 	c.load_save_text(c.save_text())
 	c.act("continueRun")
-	check(c.RUN["reward"]["stage"] == "salvage" and c.RUN["reward"]["wrecks"].size() == 1,
-		"Continue derives salvage from the surviving wreck")
-	var credits = c.RUN["credits"]
-	c.act("takeSalvage", "0:cred")
-	check(c.RUN["credits"] == credits + 19 and c.RUN["reward"]["stage"] == "pick",
-		"the recovered wreck pays out and advances")
+	check(c.RUN.reward.stage == "victory" and c.RUN.reward.wrecks.is_empty() and c.RUN.credits == credits + 19,
+		"Continue auto-collects the surviving cash wreck")
+	c.act("rewardNext")
+	check(c.RUN.credits == credits + 19 and c.RUN.reward.stage == "pick",
+		"the recovered wreck pays out only once and advances")
 	c.RUN["reward"]["modOffer"] = []
 	c.RUN["reward"]["relics"] = [c.RELICS.keys()[0]]
 	c.saveRun()

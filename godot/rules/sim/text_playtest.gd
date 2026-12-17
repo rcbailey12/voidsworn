@@ -661,16 +661,11 @@ func _load_state(state_path: String) -> String:
 	C.teaching_tips = bool(cs["teaching_tips"])
 	C.rng.rng_s = int(cs["rng_s"])
 
-	# Rebind promote_after callable when restoring inside a promote modal
-	if C.modal_d is Dictionary and C.modal_d.get("kind") == "promote":
-		match C.page.get("kind"):
-			"shipyard":
-				C.promote_after = C.shipyardScreen.bind(C.yard_node)
-			"fleet":
-				C.promote_after = C.fleetScreen.bind(C.page["data"].get("back", "map"))
-			_:
-				C.promote_after = C.mapScreen
-
+	if C.modal_d is Dictionary and C.modal_d.kind == "promotions" and C.RUN.get("reward") == null:
+		match C.page.kind:
+			"shipyard": C.promote_after = C.shipyardScreen.bind(C.yard_node)
+			"fleet": C.promote_after = C.fleetScreen.bind(C.page.data.get("back", "map"))
+			_: C.promote_after = C._resume_pending_stop if C.modal_d.data.get("resumeStop", false) else C.mapScreen
 	_attach_story(false)
 
 	var bs = root.get("battle")
@@ -876,6 +871,7 @@ func _push_victory_recap(md: Dictionary) -> void:
 		_push_recap("Ships lost: " + ", ".join(PackedStringArray(names)))
 	if str(md.get("extra", "")) != "":
 		_push_recap(str(md["extra"]))
+	if md.has("salvageReceipt"): _push_recap(md.salvageReceipt)
 	for wc in md.get("weaknessConfirmed", []):
 		_push_recap(str(wc))
 
@@ -2014,10 +2010,8 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 		"victory":
 			if bool(d.get("finale", false)):
 				title = "VICTORY - SECTOR III FLAGSHIP DESTROYED!"
-				body.append("Choose one persistent victory reward to keep for future runs:")
-				for id in C.VICTORY_REWARDS.keys():
-					var row: Dictionary = C.VICTORY_REWARDS[id]
-					opts.append(_camp_opt("rewardNext", str(id), "%s | %s" % [str(row["n"]), str(row["d"])]))
+				body.append(C.VICTORY_RECEIPT)
+				opts.append(_camp_opt("rewardNext", "", "Continue to run debrief"))
 			else:
 				title = "Battle Victory & Salvage"
 				var sm: Dictionary = d.get("summary", {})
@@ -2027,6 +2021,7 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 				body.append("Enemies destroyed: %d in %d rounds | Battle pay: +%d %s." % [
 					int(sm.get("kills", 0)), int(sm.get("rounds", 0)), pay_amt, pay_word
 				])
+				if d.has("salvageReceipt"): body.append(d.salvageReceipt)
 				if str(d.get("extra", "")) != "":
 					body.append(str(d["extra"]))
 				var lost: Array = sm.get("lost", [])
@@ -2108,7 +2103,6 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			for a in acts:
 				if str(a[0]) == "boonReroll" and int(a[2]) == 1:
 					opts.append(_camp_opt("boonReroll", str(a[1]), "Reroll offer (costs %d %s, once)" % [int(round(float(d.get("rerollCost", 0)))), C.hullWord()]))
-			opts.append(_camp_opt("boonDecline", "", "Decline offer and take +%d %s" % [int(round(float(d.get("declineCred", 0)))), C.hullWord()]))
 
 		"mod":
 			title = "Recovered Refits"
@@ -2137,15 +2131,6 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			for r in d.get("opts", []):
 				var rid := str(r)
 				opts.append(_camp_opt("takeRelic", rid, "%s | %s" % [C.relicName(rid), str(C.RELICS[rid]["d"])]))
-
-		"promote":
-			var sh: Dictionary = d["ship"]
-			title = "Captain Promotion: %s (%s)" % [str(sh["cap"]["full_name"]), str(sh["name"])]
-			body.append("Now %s. Choose one captain perk:" % C.rankName(sh["cap"]))
-			for pk in sh["cap"]["offer"]:
-				var p_id := str(pk)
-				opts.append(_camp_opt("takePerk", "%s:%s" % [str(sh["uid"]), p_id],
-					"%s | %s" % [str(C.PERKS[p_id]["n"]), str(C.PERKS[p_id]["d"])]))
 
 		"promotions":
 			title = "Captain Promotions"
@@ -2200,20 +2185,10 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			opts.append(_camp_opt("eventBack", "", "Back to event choices"))
 
 		"repair_stop":
-			var drydock := str(d.get("kind", "")) == "drydock"
-			title = "Repair Dock" if drydock else "Field Repairs"
-			var ropts: Array = d.get("options", [])
-			if ropts.size() >= 2:
-				var o0: Dictionary = ropts[0]
-				var o1: Dictionary = ropts[1]
-				opts.append(_camp_opt("repairStop", "service",
-					"Take full service | +%d hull across fleet (%s of %s hull)" % [
-						int(round(float(o0["hp"]))), str(o0["rate"]), "missing" if drydock else "max"
-					]))
-				opts.append(_camp_opt("repairStop", "stipend",
-					"Partial repair + stipend | +%d hull (%s) and +%d %s" % [
-						int(round(float(o1["hp"]))), str(o1["rate"]), int(round(float(o1["credits"]))), C.hullWord()
-					]))
+			title = "Regrowth pool" if C.RUN.fac == "chorus" else "Repair dock"
+			for opt in d.options:
+				opts.append(_camp_opt("repairStop", opt.id, opt.title + " | " + opt.detail))
+
 
 		"eatCore":
 			title = "The Bio-Fleet Hungers (Chorus Sector 3 Choice)"
@@ -2340,7 +2315,7 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 			if inv_n > 0:
 				fleet_tag += " (%d refit%s in hold)" % [inv_n, "" if inv_n == 1 else "s"]
 			if promos > 0:
-				fleet_tag += " (%d promotion%s ready!)" % [promos, "" if promos == 1 else "s"]
+				opts.append(_camp_opt("promote", C.pendingCaptain(), "Choose captain perks (%d pending)" % promos))
 			opts.append(_camp_opt("fleetScreen", "", "Manage Fleet & Refits" + fleet_tag))
 
 		"shipyard":
@@ -2377,7 +2352,7 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 				var up: Dictionary = PreviewOp.plan(C, "upgradeMk", suid, -1)
 				if str(up["reason"]).is_empty():
 					var next_mk: String = str(C.roman(int(sh["mk"]) + 1))
-					opts.append(_camp_opt("upgradeMk", suid, "Upgrade %s to Mk %s (+20%% hull/shields, +15%% dmg) | %d %s" % [
+					opts.append(_camp_opt("upgradeMk", suid, "Upgrade %s to Mk %s (+20%% hull, shields and damage) | %d %s" % [
 						str(sh["name"]), next_mk, int(round(float(up["price"]))), C.hullWord()
 					]))
 				elif int(sh["mk"]) < 3:
@@ -2428,15 +2403,6 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 					if C.canFitModule(sh, mid):
 						opts.append(_camp_opt("equip", "%d:%s" % [i, str(sh["uid"])],
 							"Fit from hold: %s -> %s | %s" % [C.modName(mid), str(sh["name"]), str(C.MODULES[mid]["d"])]))
-
-			# Class refit tracks
-			for cls in C.fleetClasses():
-				var lv := int(C.classTrack(cls))
-				var tc := int(round(C.classTrackCost(cls)))
-				if lv < int(C.CLASS_TRACK_MAX) and C.shopCan(tc):
-					opts.append(_camp_opt("buyTrack", str(cls), "Class refit: %s Lv %d->%d (+6%% hull & +6%% dmg for all %ss) | %d %s" % [
-						C.clsName(cls), lv, lv + 1, C.clsName(cls).to_lower(), tc, C.hullWord()
-					]))
 
 			# Sector 3 late market
 			for lo in C.lateShopOffers():

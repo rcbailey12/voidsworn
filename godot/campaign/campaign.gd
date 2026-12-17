@@ -26,14 +26,14 @@ const TABLES_PATH := "res://campaign/data/campaign_tables.json"
 # ---------------- tables ----------------
 var TB: Dictionary = {}
 var W_; var HULLS; var FACTIONS; var MODULES; var PERKS; var RELICS; var ADMIRALS; var RANKS; var RANK_XP; var PATRONS; var BOONS
-var BOON_FX; var BOON_D; var BOON_NEED; var RARITY; var ASPECTS; var HEAT; var HULL_VARIANTS; var MASTERY_XP; var MASTERY_PERKS; var LINEAGE_XP; var LINEAGE_TREES; var TREE_FX; var CAPSTONE_MASTERY_XP; var CAPSTONE_MASTERY_PERKS; var CAPSTONE_MASTERY_FX; var MASTERY_I_FX
+var BOON_FX; var BOON_D; var BOON_NEED; var RARITY; var ASPECTS; var HEAT; var HULL_VARIANTS; var MASTERY_PERKS; var LINEAGE_XP; var LINEAGE_TREES; var TREE_FX; var CAPSTONE_MASTERY_PERKS; var CAPSTONE_MASTERY_FX; var MASTERY_I_FX
 var FAVOUR_TIERS; var SECTOR_CONDS; var SECTOR_POOL; var EVENTS; var CAPTAINS; var SHIP_NAMES; var MORE_SHIP_NAMES; var FNAMES
 var MOD_NEED; var MOD_NAMES; var RELIC_NAMES; var RUN_WORD; var ENCOUNTERS; var ENC_POOL; var ENC_SPECIAL; var REGIONS; var FAC_REGION
 var REGION_BIOME; var ROCK_KINDS; var DEEP_MAPS; var FAC_MAP; var BEVENTS; var KILL_CAUSES; var FAC_WNAMES; var FAC_WTRAIT; var WTRAITS
 var ABILITIES; var ARC_NAME; var NODE_INFO; var NODE_MODS; var ARCHETYPES; var SHAPES; var REWARD_DEF; var MAP_NAME; var WIN_TITLE
 var LEGACY; var CMD_TEXT; var CAUSE_WORD; var RUN_FACTIONS
 var NEM_TRAITS; var NEM_PERSONA; var NEM_FAC; var NEM_ADAPT_FAC; var NEM_LINES; var NEM_BEAT_WORD; var ARC_VARIANT; var NEM_VOICE; var NEM_BEAT_COUNTER
-var NEM_WEAK; var NEM_ADAPT; var NEM_CLOCK; var FAC_VERBS; var WING_PERKS; var WING_XP; var EVENT_FALLBACK; var FAC_GATES; var CLASS_TRACK_MAX; var KIND_WORD; var CINDER_PRIZES; var CINDER_FIRST_RUN
+var NEM_WEAK; var NEM_ADAPT; var NEM_CLOCK; var FAC_VERBS; var WING_PERKS; var WING_XP; var EVENT_FALLBACK; var FAC_GATES; var KIND_WORD; var CINDER_PRIZES; var CINDER_FIRST_RUN
 
 # ---------------- state ----------------
 var META: Dictionary = {}
@@ -82,7 +82,7 @@ var tel_log: Array = []     # a slim run log (events only), kept with the save; 
 # ======================= setup =======================
 # Every table the campaign reads. load_tables refuses to start when one is missing, and export_campaign.js fails when the oracle
 # lacks one (it also scans the campaign scripts for every TB table they read, so a new table cannot slip past this list).
-const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CLASS_TRACK_MAX", "CMD_TEXT", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "MASTERY_XP", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_XP", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
+const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CMD_TEXT", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
 func load_tables(path: String = TABLES_PATH) -> String:
 	flush_async_saves()
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -103,8 +103,8 @@ func load_tables(path: String = TABLES_PATH) -> String:
 	W_ = TB.W; HULLS = TB.HULLS; MODULES = TB.MODULES; PERKS = TB.PERKS; RELICS = TB.RELICS; ADMIRALS = TB.ADMIRALS
 	FACTIONS = HullAvailability.live_factions(TB.FACTIONS, HULLS)
 	RANKS = TB.RANKS; RANK_XP = TB.RANK_XP; PATRONS = TB.PATRONS; BOONS = TB.BOONS; BOON_FX = TB.BOON_FX; BOON_D = TB.BOON_D; BOON_NEED = TB.BOON_NEED
-	RARITY = TB.RARITY; ASPECTS = TB.ASPECTS; HEAT = TB.HEAT; HULL_VARIANTS = TB.HULL_VARIANTS; MASTERY_XP = TB.MASTERY_XP; MASTERY_PERKS = TB.MASTERY_PERKS; LINEAGE_XP = TB.LINEAGE_XP; LINEAGE_TREES = TB.LINEAGE_TREES; TREE_FX = TB.TREE_FX
-	CAPSTONE_MASTERY_XP = TB.CAPSTONE_MASTERY_XP; CAPSTONE_MASTERY_PERKS = TB.CAPSTONE_MASTERY_PERKS; CAPSTONE_MASTERY_FX = TB.CAPSTONE_MASTERY_FX; MASTERY_I_FX = TB.MASTERY_I_FX
+	RARITY = TB.RARITY; ASPECTS = TB.ASPECTS; HEAT = TB.HEAT; HULL_VARIANTS = TB.HULL_VARIANTS; MASTERY_PERKS = TB.MASTERY_PERKS; LINEAGE_XP = TB.LINEAGE_XP; LINEAGE_TREES = TB.LINEAGE_TREES; TREE_FX = TB.TREE_FX
+	CAPSTONE_MASTERY_PERKS = TB.CAPSTONE_MASTERY_PERKS; CAPSTONE_MASTERY_FX = TB.CAPSTONE_MASTERY_FX; MASTERY_I_FX = TB.MASTERY_I_FX
 	FAVOUR_TIERS = TB.FAVOUR_TIERS; SECTOR_CONDS = TB.SECTOR_CONDS; SECTOR_POOL = TB.SECTOR_POOL; EVENTS = TB.EVENTS; CAPTAINS = TB.CAPTAINS
 	SHIP_NAMES = TB.SHIP_NAMES; MORE_SHIP_NAMES = TB.MORE_SHIP_NAMES; FNAMES = TB.FNAMES; MOD_NEED = TB.MOD_NEED; MOD_NAMES = TB.MOD_NAMES
 	RELIC_NAMES = TB.RELIC_NAMES; RUN_WORD = TB.RUN_WORD; ENCOUNTERS = TB.ENCOUNTERS; ENC_POOL = TB.ENC_POOL; ENC_SPECIAL = TB.ENC_SPECIAL
@@ -115,7 +115,7 @@ func load_tables(path: String = TABLES_PATH) -> String:
 	RUN_FACTIONS = TB.RUN_FACTIONS
 	NEM_TRAITS = TB.NEM_TRAITS; NEM_PERSONA = TB.NEM_PERSONA; NEM_FAC = TB.NEM_FAC; NEM_ADAPT_FAC = TB.NEM_ADAPT_FAC; NEM_LINES = TB.NEM_LINES; NEM_BEAT_WORD = TB.NEM_BEAT_WORD; ARC_VARIANT = TB.ARC_VARIANT; NEM_VOICE = TB.NEM_VOICE; NEM_BEAT_COUNTER = TB.NEM_BEAT_COUNTER
 	NEM_WEAK = TB.NEM_WEAK; NEM_ADAPT = TB.NEM_ADAPT; NEM_CLOCK = TB.NEM_CLOCK; FAC_VERBS = TB.FAC_VERBS; WING_PERKS = TB.WING_PERKS; WING_XP = TB.WING_XP
-	EVENT_FALLBACK = TB.EVENT_FALLBACK; FAC_GATES = TB.FAC_GATES; CLASS_TRACK_MAX = TB.CLASS_TRACK_MAX; KIND_WORD = TB.KIND_WORD
+	EVENT_FALLBACK = TB.EVENT_FALLBACK; FAC_GATES = TB.FAC_GATES; KIND_WORD = TB.KIND_WORD
 	CINDER_PRIZES = TB.CINDER_PRIZES; CINDER_FIRST_RUN = TB.CINDER_FIRST_RUN   # R78 Q9: captured Hegemony and Eclipse hulls at the Crusade yards from run 3
 	META = defaultMeta(); META["backfilled"] = 1; META["wonFix41"] = 1   # a fresh Godot profile has no browser history to back-fill
 	return ""
@@ -274,7 +274,7 @@ func nameWeapons(fac, list: Array) -> Array:
 const SAVE_VERSION := 2
 func defaultMeta() -> Dictionary:
 	return {"v": SAVE_VERSION, "renown": 0, "unlocked": {}, "admirals": {"vex": true}, "fallen": [], "stats": {"runs": 0, "best": 0, "wins": 0}, "opts": {}, "tel": [], "updated": 0,
-		"mastery": {}, "heirs": {}, "shadowPool": {}, "favour": {}, "variants": {}, "heatBest": {}}
+		"mastery": {}, "favour": {}, "variants": {}, "heatBest": {}}
 # The browser's mastery and favour back-fill of old run logs (backfilled, wonFix41) is not carried: a Godot profile never had a
 # browser log (R33: old saves are not migrated). The loss back-fill is carried: a Godot profile saved before the Heat gate still
 # has its run log, and Heat must open on the next load.
@@ -297,6 +297,29 @@ func migrateMeta(m: Dictionary, log: Array = []) -> Dictionary:
 	if not jt(m.get("v")) or float(m["v"]) < 2:
 		m["opts"] = or_(m.get("opts"), {}); m["tel"] = or_(m.get("tel"), []); m["v"] = 2
 	for k in ["mastery", "favour", "variants", "heatBest"]: m[k] = or_(m.get(k), {})
+	# Paid War chest ranks now buy one supply grant. Refund the retired purchases once.
+	var owned: Dictionary = m["unlocked"]
+	var refund := 0
+	if jt(owned.get("chest2")) or jt(owned.get("chest3")):
+		if not jt(owned.get("chest1")): refund -= 20
+		owned["chest1"] = true
+	const RETIRED_COSTS := {"chest2": 40, "chest3": 65, "salvagers": 40}
+	for key in RETIRED_COSTS:
+		if jt(owned.get(key)): refund += RETIRED_COSTS[key]
+		owned.erase(key)
+	if refund > 0: m["renown"] = float(z0(m.get("renown"))) + refund
+	# Pay out any previously banked faction XP once, then retire the bank.
+	var bank = m.get("shadowPool")
+	if bank is Dictionary:
+		for fac in bank:
+			var amount = bank[fac]
+			var ids := otherAdmirals(fac, "")
+			if ids.is_empty() or not (amount is float or amount is int) or amount <= 0: continue
+			for id in ids:
+				var before := float(z0(m.mastery.get(id)))
+				m.mastery[id] = maxf(before, minf(masteryXPCap(id), before + float(amount) / ids.size()))
+	m.erase("heirs")
+	m.erase("shadowPool")
 	if not jt(m.get("backfilled")): m["backfilled"] = 1
 	if not jt(m.get("wonFix41")): m["wonFix41"] = 1
 	m["fallen"] = _migrate_fallen(m["fallen"], "voidsworn", "hall")
@@ -319,7 +342,7 @@ func runDefaults() -> Dictionary:
 	return {"fac": "voidsworn", "foes": null, "admiral": "vex", "credits": 0, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
 		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": 0, "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "patrons": [],
 		"aspect": null, "flagUid": null, "heat": [], "mastery": 0, "ransoms": 0, "altFleet": false, "cmdOverride": null, "giftBoon": null, "reserve": [], "seenEvents": [],
-		"eventQueue": [], "regionsUsed": [], "condsUsed": [], "curNode": null, "reinf": 0, "flags": {}, "nem": null, "verbUsed": 0, "verbNext": null, "classTrack": {}, "boonRerolls": 0,
+		"eventQueue": [], "regionsUsed": [], "condsUsed": [], "curNode": null, "reinf": 0, "flags": {}, "nem": null, "verbUsed": 0, "verbNext": null, "boonRerolls": 0,
 		"eatenCore": null, "eatCoreSeen": false}
 func normalizeRun(r) -> Variant:
 	if not (r is Dictionary): return r
@@ -413,6 +436,7 @@ func repairRunIds(r) -> Variant:
 			if not (col_nodes is Array): continue
 			for nd in col_nodes:
 				if not (nd is Dictionary): continue
+				if nd.get("type") == "field": nd["type"] = "drydock"
 				if nd.get("queuedEv") is Dictionary:
 					var nqid = nd["queuedEv"].get("evId")
 					if not (nqid is String) or not ev_ids.has(nqid):
@@ -432,11 +456,16 @@ func repairRunIds(r) -> Variant:
 	var active_captains := []
 	for i in range(r["fleet"].size()):
 		var s: Dictionary = r["fleet"][i]
+		# Preserve the old hull and damage on ships already in service. New ships use only Mk.
+		if r.get("classTrack") is Dictionary:
+			var paid = r.classTrack.get(HULLS[s.tpl].get("cls"))
+			if (paid is float or paid is int) and paid > 0: s.legacyHullBonus = 0.06 * clampi(int(paid), 0, 3)
 		s["cap"] = CaptainData.migrate(s.get("cap"), "captain:" + str(s.get("uid", i)), r["fac"], PERKS)
 		active_captains.append(s["cap"])
 		s["mods"] = _keep(s["mods"], MODULES, "refit", rep)
 		if not (s.get("name") is String): s["name"] = HULLS[s["tpl"]]["n"]
 		if not (s.get("hp") is int or s.get("hp") is float) or not (float(s["hp"]) > 0): s["hp"] = 1
+	r.erase("classTrack")
 	var res = []
 	for x in r["reserve"]:
 		if not (x is Dictionary): continue
@@ -867,14 +896,10 @@ func shipName(fac) -> String:
 	for n in (base if base.size() > 0 else SHIP_NAMES):
 		if not used.has(n): pool.append(n)
 	return pick(pool if pool.size() > 0 else SHIP_NAMES)
-func newCaptain(vet, fac, uid: String, ship: Dictionary = {}) -> Dictionary:
+func newCaptain(vet, fac, uid: String, _ship_data: Dictionary = {}) -> Dictionary:
 	var faction := str(fac) if jt(fac) else "voidsworn"
 	var name := capName(fac)
-	var perks: Array = []
-	var c := CaptainData.make("captain:" + uid, faction, name, RANK_XP[1] if jt(vet) else 0, 1 if jt(vet) else 0, perks)
-	if jt(vet) and not ship.is_empty():
-		ship["cap"] = c
-		_roll_captain_perk(ship)
+	var c := CaptainData.make("captain:" + uid, faction, name, RANK_XP[1] if jt(vet) else 0, 1 if jt(vet) else 0)
 	CaptainData.update_trait(c, PERKS)
 	CaptainData.assign_portrait(c, CaptainData.used_portraits(RUN))
 	return c
@@ -1130,7 +1155,6 @@ func runFx() -> Dictionary:
 			var x = RELICS[r].get("run") if RELICS.has(r) else null
 			if jt(x):
 				for k in x.keys(): o[k] = float(z0(o.get(k))) + float(x[k])
-	if RUN != null and jt(META["unlocked"].get("salvagers")): o["credPct"] = float(z0(o.get("credPct"))) + 0.2
 	return o
 func mkWeapon(id, arc, fx) -> Dictionary:
 	var b: Dictionary = W_[id]
@@ -1160,37 +1184,25 @@ func derive(ship: Dictionary) -> Dictionary:
 	lst += asp
 	var fx = sumFx(lst)
 	var mk = float(ship["mk"]) if jt(ship.get("mk")) else 1.0
-	var mm = 1.0 + 0.2 * (mk - 1.0); var tr = classTrack(t.get("cls"))   # B4 step 3: the class refit track adds 6% hull and 6% damage per level
+	var mm = 1.0 + 0.2 * (mk - 1.0)
+	var legacy_bonus := float(ship.get("legacyHullBonus", 0.0))
 	var eat = float(TB.CORE_EAT_HULL) if (RUN != null and jt(RUN.get("eatenCore")) and factionOfTpl(ship["tpl"]) == "chorus") else 0.0   # R78 Q15: an eaten core grows every Chorus ship, new ships included
-	var maxHp = jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct"))) + 0.06 * tr + eat))
+	var maxHp = jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct"))) + legacy_bonus + eat))
 	var ws = []
 	for e in t["w"]: ws.append(mkWeapon(e[0], e[1], fx))
 	return {
 		"maxHp": maxHp, "shMax": jsround(float(t["sh"]) * mm * (1.0 + float(z0(fx.get("shPct")))) * float(TB.SHIELD_POOL_MULT) * (float(TB.SHIELD_POOL_FAC[t["fac"]]) if (t.get("fac") != null and TB.SHIELD_POOL_FAC.has(t["fac"])) else 1.0)),   # core.js (SHIELD_POOL_FAC[t.fac]||1)
 		"regen": jsround(float(t["rg"]) * mm * (1.0 + float(z0(fx.get("regenPct")))) * float(TB.SHIELD_REGEN_MULT)),
 		"armor": min(0.6, float(t["ar"]) + float(z0(fx.get("armor")))), "speed": lockerSpeed(float(t["sp"]) + float(z0(fx.get("speed"))), fx), "turns": float(t["tn"]) + float(z0(fx.get("turns"))), "ev": float(t["ev"]) + float(z0(fx.get("ev"))),
-		"aim": z0(fx.get("aim")), "crit": z0(fx.get("crit")), "dmg": 1.0 + 0.15 * (mk - 1.0) + float(z0(fx.get("dmgPct"))) + 0.06 * tr, "fx": fx,
+		"aim": z0(fx.get("aim")), "crit": z0(fx.get("crit")), "dmg": mm + float(z0(fx.get("dmgPct"))) + legacy_bonus, "fx": fx,
 		"hangar": (float(t["hangar"]) + float(z0(fx.get("hangar"))) + float(z0(fx.get("hive")))) if jt(t.get("hangar")) else z0(fx.get("hive")),
 		"hullRegen": float(z0(fx.get("hullRegen"))) + jsround(float(z0(fx.get("hullRegenPct"))) * maxHp) + jsround(float(z0(t.get("regen"))) * mm),
 		"weapons": nameWeapons(t.get("fac"), ws),
 	}
-# B4 step 3: shared refit tracks per class, bought at shipyards (RUN.classTrack[cls] 0..3)
-func classTrack(cls) -> float:
-	if RUN == null or not (RUN.get("classTrack") is Dictionary) or cls == null: return 0.0
-	return float(z0(RUN["classTrack"].get(cls)))
-func classTrackCost(cls) -> float: return jsround((60.0 + 50.0 * classTrack(cls)) * priceMult())
-func _track_up(cls) -> void:
-	if not (RUN.get("classTrack") is Dictionary): RUN["classTrack"] = {}
-	RUN["classTrack"][cls] = classTrack(cls) + 1
-func buyClassTrack(cls) -> bool:
-	if RUN == null or classTrack(cls) >= float(CLASS_TRACK_MAX): return false
-	var c = classTrackCost(cls)
-	if not shopCan(c): return false
-	shopPay(c); changeFleet(_track_up.bind(cls)); return true
 # Issue 1556: a change that would take the hull under 1 keeps what it could not take (hpOwed [amount, the hull it left]),
 # and a later gain on the same hull pays that back first, so taking a hull refit off and on again never adds hull.
 # Twin: core.js changeShip.
-# One hull adjustment for every max-hull change, one ship (changeShip) or the fleet (changeFleet: class refits, the Aspect).
+# One hull adjustment for every max-hull change, one ship (changeShip) or the fleet (changeFleet: relics, the Aspect).
 func changeShip(ship: Dictionary, fn: Callable) -> void:
 	var before = derive(ship)["maxHp"]; fn.call(ship); adjustHull(ship, before, derive(ship)["maxHp"])
 func adjustHull(ship: Dictionary, before, after) -> void:
@@ -1238,7 +1250,7 @@ func _is_chorus() -> bool: return RUN != null and RUN.get("fac") == "chorus"
 func _add_currency(amount: float) -> void:
 	var k := hullKey()
 	RUN[k] = float(z0(RUN.get(k))) + amount
-# issue 1484 (R382) & issue 3627: the Chorus pay for refits, class refit tracks, protocol rerolls and the late market in biomass only.
+# issue 1484 (R382) & issue 3627: the Chorus pay for refits, Marks, protocol rerolls and the late market in biomass only.
 # Every other fleet pays these in credits.
 func shopKey(_c = 0) -> String: return "bio" if RUN != null and RUN.get("fac") == "chorus" else "credits"
 func shopCan(c) -> bool: return RUN != null and float(z0(RUN.get(shopKey(c)))) >= float(c)
@@ -1251,7 +1263,8 @@ func mkCost(s) -> float: return jsround((40.0 * float(HULLS[s["tpl"]]["cp"]) * f
 func addXp(ship, n) -> void:
 	var c = ship["cap"]; c["xp"] = float(c["xp"]) + jsround(float(n) * (1.0 + float(z0(runFx().get("xpPct")))))
 	while float(c["rank"]) < RANKS.size() - 1 and float(c["xp"]) >= float(RANK_XP[int(c["rank"]) + 1]):
-		c["rank"] = float(c["rank"]) + 1; c["pending"] = float(c["pending"]) + 1
+		c["rank"] = float(c["rank"]) + 1
+		if int(c["rank"]) in [2, 4]: c["pending"] = float(c["pending"]) + 1
 func modulePool() -> Array:
 	var kit = fleetKit(); var all = MODULES.keys(); var ok = []
 	for m in all:
@@ -1453,7 +1466,7 @@ func _col_constraints_ok(col: Array, ci: int) -> bool:
 # Issue 3615: satisfy per-column copy limits (<= ceil(N/2)) via type-conserving swaps across columns 1..4 first,
 # preserving the sector encounter mix without consuming RNG; fall back to a single-stop rewrite only when no legal swap exists.
 func _rebalance_sector_types(cols: Array) -> void:
-	const SWAP_PREF := ["battle", "event", "field", "elite", "shipyard"]
+	const SWAP_PREF := ["battle", "event", "drydock", "elite", "shipyard"]
 	for ci in range(1, 5):
 		var col: Array = cols[ci]
 		var max_c := mini(cols[ci - 1].size(), ceili(float(col.size()) * 0.5))
@@ -1492,7 +1505,7 @@ func _rebalance_sector_types(cols: Array) -> void:
 		if _col_type_count(c5, t5) <= max_c5: continue
 		var best_r := "drydock"
 		var best_cnt := 99
-		for cand_r in ["shipyard", "drydock", "field"]:
+		for cand_r in ["shipyard", "drydock"]:
 			if cand_r == t5: continue
 			var cnt := _col_type_count(c5, cand_r)
 			if cnt < best_cnt:
@@ -1676,7 +1689,7 @@ func genSector(s: int) -> Dictionary:
 			var type
 			if c == 0: type = "shipyard" if s >= 2 else "battle"
 			elif c == COLS - 1: type = "boss"
-			elif c == COLS - 2: type = pick(["shipyard", "drydock", "field"])
+			elif c == COLS - 2: type = pick(["shipyard", "drydock"])
 			else:
 				var x = rnd()
 				type = "battle" if x < 0.48 else ("elite" if x < 0.61 else ("event" if x < 0.78 else ("shipyard" if x < 0.9 else "drydock")))
@@ -1709,12 +1722,14 @@ func genSector(s: int) -> Dictionary:
 			var cand = col.filter(func(n): return n["type"] != "shipyard" and n["type"] != "drydock")
 			var nb = pick(cand) if cand.size() > 0 else col[col.size() - 1]
 			nb["type"] = "battle"
-	if true:
-		var c3 = int(ri(2, COLS - 3)); var col = cols[c3]
-		var fights = col.filter(func(n): return n["type"] == "battle" or n["type"] == "elite")
+	# A repair dock can appear mid-sector, but never at the cost of the guaranteed shipyard.
+	var eligible := cols.slice(2, COLS - 2).filter(func(col):
+		return not col.any(func(n): return n["type"] in ["shipyard", "drydock"]))
+	if not eligible.is_empty():
+		var col = pick(eligible)
+		var fights = col.filter(func(n): return n["type"] in ["battle", "elite"])
 		var cand = col.filter(func(n): return n["type"] == "event" or (n["type"] == "battle" and fights.size() > 1))
-		if cand.size() > 0:
-			var nf = pick(cand); nf["type"] = "field"
+		if not cand.is_empty(): pick(cand)["type"] = "drydock"
 	_rebalance_sector_types(cols)
 	var style_roll := route_rng.rnd()
 	var route_style := "split" if style_roll < 0.38 else ("branch" if style_roll < 0.72 else "merge")
@@ -1794,32 +1809,21 @@ func masteryLevel(id) -> int:
 	for i in range(1, masteryThresholds(id).size()):
 		if x >= float(masteryThresholds(id)[i]): l = i
 	return l
-func masteryThresholds(id) -> Array: return LINEAGE_XP if LINEAGE_TREES.has(id) else MASTERY_XP
+func masteryThresholds(_id) -> Array: return LINEAGE_XP
 func masteryPerk(level) -> Dictionary:
 	if level < MASTERY_PERKS.size(): return MASTERY_PERKS[level]
+	if level > 8: return CAPSTONE_MASTERY_PERKS[level - 9]
 	return {"n": "Command evolution", "d": "Choose a capstone in Admiral mastery."} if level == 8 else {"n": "Lineage choice", "d": "Choose a branch skill in Admiral mastery."}
-# Job 7 step 14: capstone mastery. Choosing the level 8 evolution opens three more levels at 320, 440 and 600 XP.
-# The line still stops at 230 until an evolution is chosen, so an unmet tree never banks mastery it cannot show.
-func masteryXPCap(id) -> float:
-	var t = masteryThresholds(id)
-	if not LINEAGE_TREES.has(id): return float(t[-1])
-	return maxf(float(t[-1]), float(CAPSTONE_MASTERY_XP[-1])) if lineageBuild(id)["capstone"] != null else float(t[-1])
+
+# All 24 admirals bank XP on the same scale. The top effects attach to a chosen evolution.
+func masteryXPCap(_id) -> float: return float(LINEAGE_XP[-1])
 func capstoneMasteryLevel(id) -> int:
-	if not LINEAGE_TREES.has(id) or lineageBuild(id)["capstone"] == null: return 0
-	var x = masteryXP(id); var l = 0
-	for i in range(CAPSTONE_MASTERY_XP.size()):
-		if x >= float(CAPSTONE_MASTERY_XP[i]): l = i + 1
-	return l
-func capstoneMasteryPerk(level) -> Variant:
-	return CAPSTONE_MASTERY_PERKS[level - 1] if level >= 1 and level <= CAPSTONE_MASTERY_PERKS.size() else null
+	return maxi(0, masteryLevel(id) - 8) if lineageBuild(id)["capstone"] != null else 0
 # issue 1650: the Mastery III signature (name and line) of the admiral's chosen capstone, or null before one is chosen
 func capstoneSignature(id) -> Variant:
 	if not LINEAGE_TREES.has(id): return null
 	var c = lineageBuild(id)["capstone"]
 	return null if c == null else CAPSTONE_MASTERY_FX.get("%s:cap:%d" % [id, int(c)])
-func capstoneMasteryNext(id) -> Variant:
-	var l = capstoneMasteryLevel(id)
-	return null if l >= CAPSTONE_MASTERY_XP.size() else CAPSTONE_MASTERY_XP[l]
 func lineageBuild(id) -> Dictionary:
 	var tree = LINEAGE_TREES.get(id); var raw = or_(or_(META.get("lineage"), {}).get(id), {}); var picks = []; var ranks = {"A": 0, "B": 0, "C": 0}
 	var lvl = 8 if playtestAll() else masteryLevel(id)   # R69 playtest switch (issue #305): every tree node is open while it is on
@@ -1988,8 +1992,6 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	RUN["patrons"] = shuffle(PATRONS.keys()).slice(0, 4); RUN["aspect"] = null; RUN["flagUid"] = null; RUN["nem"] = null
 	if teaching_tips and float(z0(META["stats"].get("finishedRuns", META["stats"].get("runs")))) < 2: RUN["teachingGate"] = true
 	if jt(META["unlocked"].get("chest1")): RUN["credits"] += 75
-	if jt(META["unlocked"].get("chest2")): RUN["credits"] += 75
-	if jt(META["unlocked"].get("chest3")): RUN["credits"] += 75
 	if fac == "chorus":   # issue 1178: the Chorus start with their purse as biomass
 		RUN["bio"] = RUN["credits"]; RUN["credits"] = 0.0
 	if jt(META["unlocked"].get("founder")):
@@ -2018,7 +2020,7 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 		var f = flagshipOf()
 		if f != null:
 			f["mk"] = max(float(or_(f.get("mk"), 1)), 2); f["cap"]["rank"] = max(float(f["cap"]["rank"]), 2); f["cap"]["xp"] = max(float(f["cap"]["xp"]), float(RANK_XP[2]))
-			if f["cap"]["perks"].size() < 2: _roll_captain_perk(f)
+			f["cap"]["pending"] = 1
 			f["hp"] = derive(f)["maxHp"]
 		CaptainData.update_trait(f["cap"], PERKS)
 	var lb = lineageBuild(admiralId)   # issue #305: a run snapshots the flown admiral's tree, because picks can only change between runs
@@ -2108,9 +2110,13 @@ func act(name: String, arg = "") -> void:
 		"title": titleScreen()
 		"closeModal":
 			if not _arc_after(modal_d):
-				var resume_stop: bool = modal_d is Dictionary and modal_d.get("kind") == "event_result" and jt(modal_d.get("data", {}).get("resumeStop"))
-				close_modal()
-				if resume_stop: _resume_pending_stop()
+				var result: bool = modal_d is Dictionary and modal_d.kind == "event_result"
+				var resume_stop: bool = result and jt(modal_d.data.get("resumeStop"))
+				if result and RUN != null and RUN.get("reward") == null and pendingCaptain() != "":
+					promotionsStep(_resume_pending_stop if resume_stop else mapScreen, resume_stop)
+				else:
+					close_modal()
+					if resume_stop: _resume_pending_stop()
 		"beat3":
 			if not showCoreEatOffer() and not showBeat3(): close_modal()
 		"eatCore":
@@ -2169,7 +2175,6 @@ func act(name: String, arg = "") -> void:
 		"startRun": ACT_startRun()
 		"pickAspect": ACT_pickAspect(a)
 		"backToSetup": ACT_backToSetup()
-		"nameHeir": ACT_nameHeir(a)
 		"nextFac":
 			picked_faction = a; META["opts"]["lastFac"] = a; admiralScreen()
 		"saveQuit":
@@ -2231,8 +2236,6 @@ func act(name: String, arg = "") -> void:
 		"takeRelic": ACT_takeRelic(a)
 		"factionVerb": ACT_factionVerb()
 		"boonReroll": ACT_boonReroll(a)
-		"boonDecline": ACT_boonDecline()
-		"buyTrack": ACT_buyTrack(a)
 		_: push_warning("campaign: unknown action " + name)
 
 # ======================= campaign_meta.js: title, admiral, aspect, progression, help, run end =======================
@@ -2485,40 +2488,28 @@ func nextFacPick() -> Variant:
 		var v = facProgress(f)
 		if v > bestv: best = f; bestv = v
 	return best
-func shadowAdmirals(fac, flown) -> Array:
+func otherAdmirals(fac, flown) -> Array:
 	return ADMIRALS.keys().filter(func(id): return or_(ADMIRALS[id].get("fac"), "voidsworn") == fac and id != flown)
-func shadowRate(id) -> float:
-	return 0.5 if META["heirs"].get(or_(ADMIRALS[id].get("fac"), "voidsworn")) == id else 0.25
-func masteryCredit(id, xp) -> Dictionary:
-	var cap = masteryXPCap(id); var old = masteryXP(id); var total = old + xp
-	META["mastery"][id] = max(old, min(cap, total))   # a reset evolution keeps its earned XP even when the cap drops back to 230
-	return {"xp": max(0.0, META["mastery"][id] - old), "overflow": max(0.0, total - max(cap, old))}
-func awardLineageXP(flown, fac, xp, flown_bonus := 0, shadow_bonus := 0) -> Dictionary:
-	# Victory bonuses are targeted. Only normal earnings generate matching shadow XP.
-	var active = masteryCredit(flown, xp + flown_bonus); var shadow = []
-	for id in shadowAdmirals(fac, flown): shadow.append({"id": id, "xp": 0.0, "rate": shadowRate(id)})
-	var pool = float(z0(META["shadowPool"].get(fac))) + active["overflow"] + shadow_bonus
-	for row in shadow:
-		var gain = masteryCredit(row["id"], xp * shadowRate(row["id"])); row["xp"] += gain["xp"]; pool += gain["overflow"]
-	while pool > 0:
-		var open = shadow.filter(func(row): return masteryXP(row["id"]) < masteryXPCap(row["id"]))
-		if open.is_empty(): break
-		var weight = 0.0
-		for row in open: weight += shadowRate(row["id"])
-		var budget = pool; pool = 0.0
-		for row in open:
-			var gain = masteryCredit(row["id"], budget * shadowRate(row["id"]) / weight); row["xp"] += gain["xp"]; pool += gain["overflow"]
-	META["shadowPool"][fac] = pool
-	return {"mxGain": active["xp"], "mxOverflow": active["overflow"], "shadow": shadow, "shadowBank": pool}
+
+func masteryCredit(id, xp) -> float:
+	var old := masteryXP(id)
+	var gain := clampf(float(xp), 0.0, maxf(0.0, masteryXPCap(id) - old))
+	META["mastery"][id] = old + gain
+	return gain
+
+func awardLineageXP(flown, fac, xp, flown_bonus := 0, faction_bonus := 0) -> Dictionary:
+	var active := masteryCredit(flown, xp + flown_bonus)
+	var others := otherAdmirals(fac, flown)
+	var share := float(xp) * 0.25 + float(faction_bonus) / maxi(1, others.size())
+	var shared := []
+	for id in others: shared.append({"id": id, "xp": masteryCredit(id, share)})
+	return {"mxGain": active, "shared": shared}
+
 func inheritanceLine(id) -> Dictionary:
-	var level = masteryLevel(id); var xp = masteryXP(id); var thresholds = masteryThresholds(id)
-	var tree = LINEAGE_TREES.has(id); var build = lineageBuild(id) if tree else null; var has_cap = build != null and build["capstone"] != null
-	var cap_level = capstoneMasteryLevel(id) if tree else 0; var cap_next = capstoneMasteryNext(id) if tree else null
-	var base_next = thresholds[level + 1] if level + 1 < thresholds.size() else null
-	var next = base_next if base_next != null else (cap_next if has_cap else null)
-	return {"id": id, "xp": xp, "level": level, "next": next, "remaining": 0 if next == null else max(0.0, float(next) - xp), "hasCap": has_cap, "capLevel": cap_level, "capNext": cap_next}
-func inheritanceNextIsCap(line: Dictionary) -> bool:
-	return jt(line.get("hasCap")) and line.get("next") != null and line.get("capNext") != null and is_equal_approx(float(line["next"]), float(line["capNext"]))
+	var level = masteryLevel(id); var xp = masteryXP(id)
+	var next = LINEAGE_XP[level + 1] if level + 1 < LINEAGE_XP.size() else null
+	return {"id": id, "xp": xp, "level": level, "next": next, "remaining": 0 if next == null else max(0.0, float(next) - xp),
+		"hasCap": lineageBuild(id)["capstone"] != null, "capLevel": capstoneMasteryLevel(id)}
 func inheritanceSummary(run) -> Dictionary:
 	var cy = run["carry"]; var balance = float(z0(META.get("renown"))); var affordable = []
 	for id in LEGACY:
@@ -2537,9 +2528,9 @@ func inheritanceSummary(run) -> Dictionary:
 	var earned = []
 	for level in range(int(cy["mx0"]) + 1, mini(4, int(cy["mx1"])) + 1): earned.append(MASTERY_PERKS[level].duplicate(true))
 	flown.merge({"tree": tree, "pending": maxi(0, mini(3, int(flown["level"]) - 4) - build["picks"].size()) if tree else 0, "capstoneReady": ready, "chosen": chosen, "earned": earned})
-	var shadow = []
-	for row in cy["shadow"]:
-		var entry = inheritanceLine(row["id"]); entry.merge(row, true); entry["total"] = masteryXP(row["id"]); shadow.append(entry)
+	var shared = []
+	for row in cy["shared"]:
+		var entry = inheritanceLine(row["id"]); entry.merge(row, true); entry["total"] = masteryXP(row["id"]); shared.append(entry)
 	var cores = []
 	for id in run.get("coreSync", {}):
 		var before = run["coreSync"][id]
@@ -2547,31 +2538,22 @@ func inheritanceSummary(run) -> Dictionary:
 		var total = favourOf(id); var tier = favourTier(id); var next = FAVOUR_TIERS[tier + 1] if tier + 1 < FAVOUR_TIERS.size() else null
 		cores.append({"id": id, "before": before, "gain": total - float(before), "total": total, "tier": tier, "next": next["at"] if next != null else null,
 			"remaining": float(next["at"]) - total if next != null else 0, "tierUp": total >= float(FAVOUR_TIERS[tier]["at"]) and float(before) < float(FAVOUR_TIERS[tier]["at"])})
-	return {"balance": balance, "affordable": affordable, "flown": flown, "shadow": shadow, "cores": cores, "nem": nemDebrief(run)}
+	return {"balance": balance, "affordable": affordable, "flown": flown, "shared": shared, "cores": cores, "nem": nemDebrief(run)}
 func endActions(run, nf) -> Array:
 	var acts = []
 	A(acts, "progTab", "legacy"); A(acts, "progTab", "variants")
 	if LINEAGE_TREES.has(run["admiral"]): A(acts, "lineage", run["admiral"])
 	else: A(acts, "progTab", "mastery")
-	for id in shadowAdmirals(run["fac"], run["admiral"]): A(acts, "nameHeir", id, META["heirs"].get(run["fac"]) != id)
 	if nf != null:
 		A(acts, "nextFac", nf); A(acts, "newRunScreen")
 	else: A(acts, "newRunScreen")
 	A(acts, "title")
 	return acts
-func ACT_nameHeir(id) -> void:
-	if page.get("kind") != "end" or RUN != null or SAVED_RUN != null: return
-	var d = page["data"]; var run = d["run"]
-	if not shadowAdmirals(run["fac"], run["admiral"]).has(id): return
-	META["heirs"][run["fac"]] = id; persist_save(true)
-	show_page("end", d, endActions(run, d["next"]))
-	if not last_save_ok: _show_save_failure()
-func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
+func endRun(victory: bool, abandoned: bool = false) -> void:
 	flush_async_saves()
 	if RUN == null or jt(RUN.get("over")): return
-	if victory and _is_finale(RUN) and prize.is_empty(): return
-	if prize != "" and (not victory or abandoned or not VICTORY_REWARDS.has(prize) or not _is_finale(RUN)
-			or META.get("lastVictoryReward") == _run_identity(RUN)): return
+	var finale := victory and not abandoned and _is_finale(RUN)
+	if finale and META.get("lastVictoryReward") == _run_identity(RUN): return
 	# Clear the old checkpoint before staging its earnings. Commit both changes together or leave the run as it was.
 	var old = []
 	if abandoned:
@@ -2597,19 +2579,16 @@ func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 		participation = maxi(0, 8 - int(ren))
 		ren = maxi(8, int(ren))
 		mxEarned = maxi(2, int(mxEarned))
-	var bonus: Dictionary = VICTORY_REWARDS.get(prize, {})
-	if not bonus.is_empty():
+	if finale:
 		META["lastVictoryReward"] = _run_identity(RUN)
 		RUN["reward"] = null
-		ren += int(bonus.get("ren", 0))
-		tel("victory_reward", {"id": prize})
+		ren += VICTORY_BONUS.ren
+		tel("victory_reward", VICTORY_BONUS.duplicate())
 	META["renown"] = float(z0(META.get("renown"))) + ren
-	var earnings = awardLineageXP(RUN["admiral"], RUN["fac"], mxEarned, int(bonus.get("flown", 0)), int(bonus.get("shadow", 0)))
-	if hl > 0 and not abandoned:
-		# R63: +2 XP per Heat point to the flown line, +1 to the faction shadow pool; cap overflow joins the pool
-		var hx = masteryCredit(RUN["admiral"], hl * 2.0)
-		earnings["mxGain"] = float(earnings["mxGain"]) + float(hx["xp"]); earnings["mxOverflow"] = float(earnings["mxOverflow"]) + float(hx["overflow"])
-		earnings["shadowBank"] = float(z0(META["shadowPool"].get(RUN["fac"]))) + float(hx["overflow"]) + hl; META["shadowPool"][RUN["fac"]] = earnings["shadowBank"]
+	var heat_bonus := 0 if abandoned else int(hl)
+	var earnings = awardLineageXP(RUN["admiral"], RUN["fac"], mxEarned,
+		2 * heat_bonus + (VICTORY_BONUS.flown if finale else 0),
+		heat_bonus + (VICTORY_BONUS.shared if finale else 0))
 	var mx1 = masteryLevel(RUN["admiral"])
 	runXPTel(RUN, earnings, victory)   # Job 7 step 11: per run XP by line for the F1 play log report
 	if victory and hl > 0:
@@ -2617,11 +2596,11 @@ func endRun(victory: bool, abandoned: bool = false, prize: String = "") -> void:
 	RUN["carry"] = {"ren": ren, "mx0": mx0, "mx1": mx1, "hl": hl}
 	RUN["carry"].merge(earnings)
 	if participation > 0: RUN["carry"]["participation"] = participation
-	if not bonus.is_empty(): RUN["carry"]["victoryReward"] = prize
+	if finale: RUN["carry"]["victoryReward"] = VICTORY_RECEIPT
 	if arcs_on and not abandoned and arc_end_cb is Callable and (arc_end_cb as Callable).is_valid() and _arc_played(3): arc_end_cb.call(victory)
 	RUN["carry"]["inheritance"] = inheritanceSummary(RUN)
 	RUN["over"] = true; SAVED_RUN = null; saved_battle = null
-	if abandoned or not bonus.is_empty(): _persist_save(false, true)
+	if abandoned or finale: _persist_save(false, true)
 	else: persist_save()
 	if abandoned and not last_save_ok:
 		SAVED_RUN = old[0]; saved_battle = old[1]; saved_in_yard = old[2]; META = old[3]; tel_log = old[4]
@@ -2720,6 +2699,7 @@ func mapScreen() -> void:
 	for n in all:
 		if not RUN.has("pendingArc") and avail.has(n["id"]): A(acts, "enterNode", n["id"])
 	if verbFor() != null: A(acts, "factionVerb", "", verbCanUse())
+	if pendingCaptain() != "": A(acts, "promote", pendingCaptain())
 	A(acts, "fleetScreen")
 	show_page("map", {"avail": avail}, acts)
 func ACT_enterNode(id: String) -> void:
@@ -2991,32 +2971,23 @@ func ACT_unequip(arg: String) -> void:
 	changeShip(s, _pop_mod.bind(int(p[1]), got))
 	if got.size() > 0 and jt(got[0]): RUN["inventory"].append(got[0])
 	_fleet_back()
+func pendingCaptain() -> String:
+	for ship in RUN.fleet:
+		if jt(ship.cap.get("pending")): return str(ship.uid)
+	return ""
+
 func promoteModal(uid: String, after: Callable) -> void:
-	var s = _ship(uid)
-	if s == null or not jt(s["cap"].get("pending")):
-		after.call(); return
-	_offer_perks(s)
-	if or_(s["cap"].get("offer"), []).is_empty():
-		after.call(); return
-	promote_after = after
-	var acts = []
-	for p in s["cap"]["offer"]: A(acts, "takePerk", uid + ":" + p)
-	show_modal("promote", {"ship": s}, acts)
+	if _ship(uid) == null: return
+	promotionsStep(after)
 func _captain_perk_pool(ship: Dictionary) -> Array:
 	var hull: Dictionary = HULLS[ship["tpl"]]
 	var d: Dictionary = derive(ship)
 	var ab = hull.get("ab")
 	var cooldown: float = TB.ABILITIES.get(ab, {}).get("cd", 0) - z0(d["fx"].get("cdMod"))
 	if ab != "launch" and z0(runFx().get("coolant")) > 0: cooldown -= 1
-	var known: Array = PERKS.keys()
-	known.sort()
-	return CaptainData.perk_pool(known, ship.cap.perks, d, _hull_can_brace(hull), cooldown, ab == "launch" and d.hangar > 0)
+	return CaptainData.perk_pool(ship.cap.perks, d, cooldown, ab == "launch" and d.hangar > 0).filter(func(id): return PERKS.has(id))
 
-func _roll_captain_perk(ship: Dictionary) -> void:
-	var pool := _captain_perk_pool(ship)
-	if not pool.is_empty(): ship["cap"]["perks"].append(pick(pool))
-
-# issue 3786: an empty pool would leave the promotion modal with no action and no Esc. Like _roll_captain_perk, skip it:
+# An empty pool must never leave the player stuck in a promotion.
 # the captain keeps the rank, the promotion step is dropped and the offer stays empty, so callers move on.
 func _offer_perks(s: Dictionary) -> void:
 	var pool := _captain_perk_pool(s)
@@ -3031,14 +3002,10 @@ func _take_perk(sh, perk) -> void:
 	CaptainData.update_trait(sh["cap"], PERKS)
 func ACT_takePerk(arg: String) -> void:
 	var p = arg.split(":"); var s = _ship(p[0])
-	if s == null or p.size() != 2 or not jt(s["cap"].get("pending")) or not or_(s["cap"].get("offer"), []).has(p[1]): return
+	if modal_d == null or modal_d.kind != "promotions" or not modal_d.acts.any(func(a): return a[0] == "takePerk" and a[1] == arg and jt(a[2])): return
+	if s == null or p.size() != 2 or not jt(s.cap.get("pending")) or not or_(s.cap.get("offer"), []).has(p[1]): return
 	changeShip(s, _take_perk.bind(p[1]))
-	if RUN.get("reward") != null and RUN["reward"]["stage"] == "promo":
-		promotionsStep()
-		return
-	close_modal()
-	if float(s["cap"]["pending"]) > 0: promoteModal(p[0], promote_after)
-	else: promote_after.call()
+	promotionsStep(promote_after, modal_d.data.get("resumeStop", false))
 func _has_num(arr: Array, x) -> bool:
 	for v in arr:
 		if (v is int or v is float) and float(v) == float(x): return true
@@ -3144,8 +3111,6 @@ func shipyardScreen(n) -> void:
 			for s in RUN["fleet"]:
 				if canFitModule(s, mod_id):
 					A(acts, "buyFitMod", "%d:%s" % [i, str(s["uid"])], mod_ok)
-	for cls in fleetClasses():
-		A(acts, "buyTrack", cls, classTrack(cls) < float(CLASS_TRACK_MAX) and shopCan(classTrackCost(cls)))
 	show_page("shipyard", {"node": n, "pm": pm}, acts)
 	if n.get("id") != null: RUN["inYard"] = n["id"]
 	else: RUN.erase("inYard")
@@ -3153,19 +3118,6 @@ func shipyardScreen(n) -> void:
 	if RUN.has("boughtRefit"): _bought_refit_card()
 # a class as players see it (data.js clsName, lore round 8 row 4.0): cls stays the lookup key
 func clsName(c) -> String: return str(TB.get("CLS_NAME", {}).get(str(c), str(c)))
-func fleetClasses() -> Array:
-	var out = []
-	for s in RUN["fleet"]:
-		var c = HULLS[s["tpl"]].get("cls")
-		if not out.has(c): out.append(c)
-	return out
-func ACT_buyTrack(cls: String) -> void:
-	if not buyClassTrack(cls): return
-	tel("shop", {"k": "track", "id": cls, "lv": classTrack(cls)})
-	if _is_chorus():
-		toast("Growth Cradle: " + clsName(cls) + " graft level " + numstr(classTrack(cls)) + ". Every bio-ship of this class grows stronger.")
-	else: toast(clsName(cls) + " refit level " + numstr(classTrack(cls)) + ": every " + clsName(cls).to_lower() + " gains.")
-	shipyardScreen(yard_node)
 func ACT_buyHull(h: String) -> void:
 	var p := _apply_preview_op("buyHull", h)
 	if p.is_empty(): return
@@ -3314,44 +3266,51 @@ func ACT_sellConfirm(uid: String) -> void:
 	RUN["inventory"].append_array(s["mods"]); hullPay(-sellValue(s)); RUN["fleet"].remove_at(i)
 	changeFleet(func(): ensureFlagship())   # issue 1384: selling the flagship hands the Aspect on at once (campaign_run.js sellConfirm)
 	close_modal(); shipyardScreen(yard_node)
-func _repair_stop_options(kind: String) -> Array:
-	var drydock := kind == "drydock"
-	var rate := (0.6 if drydock else 0.2) * repairMult()
+func _repair_stop_options() -> Array:
 	var options := []
+	var ready: bool = RUN.fleet.all(func(ship): return ship.hp >= 0.9 * derive(ship).maxHp)
 	for cut in [false, true]:
-		var r: float = rate / 2 if cut else rate
+		var rate: float = (0.3 if cut else 0.6) * repairMult()
 		var hp := 0.0
 		var gains := []
-		for s in RUN["fleet"]:
-			var mx := float(derive(s)["maxHp"])
-			var miss := maxf(0, mx - float(s["hp"]))
-			var gain := minf(miss, ceilf(miss * r) if drydock else jsround(mx * r))
+		for ship in RUN.fleet:
+			var missing := maxf(0.0, float(derive(ship).maxHp) - ship.hp)
+			var gain := minf(missing, ceilf(missing * rate))
 			gains.append(gain)
 			hp += gain
-		options.append({"rate": numstr(jsround(r * 10000) / 100.0) + "%", "hp": hp, "gains": gains, "credits": (35 if drydock else 15) if cut else 0})
+		var prep: bool = ready and not cut
+		var title := "Regrow carapace" if _is_chorus() else "Repair the fleet"
+		var lines := PackedStringArray()
+		if hp > 0:
+			lines.append("+%s %s across the fleet (%s%% of missing %s)." % [numstr(hp), "carapace" if _is_chorus() else "hull", numstr(jsround(rate * 10000) / 100.0), "carapace" if _is_chorus() else "hull"])
+		if prep:
+			title = "Rehearse the attack"
+			lines.append("+10% fleet damage next battle.")
+		if cut:
+			title = "Take supplies"
+			lines.append("+35 " + hullWord() + ".")
+		options.append({"id": "stipend" if cut else "service", "title": title, "detail": " ".join(lines),
+			"hp": hp, "gains": gains, "credits": 35 if cut else 0, "prep": prep})
 	return options
 
-func repairStopScreen(n: Dictionary) -> void:
+func repairStopScreen(_n: Dictionary) -> void:
 	mapScreen()
 	saveRun()
 	var acts := []
-	A(acts, "repairStop", "service"); A(acts, "repairStop", "stipend")
-	show_modal("repair_stop", {"kind": n["type"], "options": _repair_stop_options(n["type"])}, acts)
+	var options := _repair_stop_options()
+	for opt in options: A(acts, "repairStop", opt.id)
+	show_modal("repair_stop", {"kind": "drydock", "options": options}, acts)
 
 func ACT_repairStop(choice: String) -> void:
-	if not (choice in ["service", "stipend"]) or modal_d == null or modal_d["kind"] != "repair_stop": return
+	if not (choice in ["service", "stipend"]) or modal_d == null or modal_d.kind != "repair_stop": return
 	var n = findNode(RUN.get("curNode"))
-	if n == null or jt(n.get("done")) or not (n["type"] in ["drydock", "field"]): return
-	var opt = _repair_stop_options(n["type"])[0 if choice == "service" else 1]
-	for i in range(RUN["fleet"].size()):
-		var s = RUN["fleet"][i]
-		s["hp"] = float(s["hp"]) + opt["gains"][i]
-	_add_currency(float(opt["credits"]))
-	if n["type"] == "field": tel("field_repairs", {})
+	if n == null or jt(n.get("done")) or not (n.type in ["drydock", "field"]): return
+	var opt: Dictionary = _repair_stop_options()[0 if choice == "service" else 1]
+	for i in RUN.fleet.size(): RUN.fleet[i].hp += opt.gains[i]
+	if opt.prep: applyOutcome({"dmgPctUp": 1})
+	_add_currency(float(opt.credits))
 	completeNode(); mapScreen()
-	var result := "+" + numstr(opt["hp"]) + (" carapace across the bio-fleet" if _is_chorus() else " hull across the fleet")
-	if opt["credits"] > 0: result += " and +" + numstr(opt["credits"]) + " " + hullWord()
-	toast(result + ".")
+	toast(opt.detail)
 func _ev_fits(e) -> bool: return not jt(e.get("queuedOnly")) and not (jt(e.get("not")) and e["not"].has(RUN["fac"])) and e["id"] != EVENT_FALLBACK
 func _event_by_id(ev_id: String) -> Variant:
 	for e in EVENTS:
@@ -4157,12 +4116,12 @@ func nemTelSummary() -> Variant:
 	return {"assign": (RUN["nemAssign"].duplicate() if RUN.get("nemAssign") is Array else []), "escapes": float(z0(RUN.get("nemEscapes"))), "compound": comp}
 # Job 7 step 11: per run XP earnings by line, one event per finished run, saved with the profile in the play log.
 # A line is an admiral's lineage: the flown line earns its full payout and each benched line of the same faction earns
-# its shadow share (the row the debrief already shows). The F1 play log report reads these events for median XP per run
+# its automatic share (the row the debrief already shows). The F1 play log report reads these events for median XP per run
 # per line. No Nemesis counter is kept here: escapes and compounding are read from the #122 run_end record.
 func runXPTel(run, earnings, victory) -> Dictionary:
 	if run == null or earnings == null: return {}
 	var lines = [{"id": run["admiral"], "xp": earnings["mxGain"]}]
-	for row in earnings.get("shadow", []): lines.append({"id": row["id"], "xp": row["xp"]})
+	for row in earnings.get("shared", []): lines.append({"id": row["id"], "xp": row["xp"]})
 	var rec = {"fac": run["fac"], "admiral": run["admiral"], "victory": victory, "sector": run.get("sector", 1), "lines": lines}
 	tel("run_xp", rec)
 	return rec
@@ -4546,7 +4505,7 @@ func applyOutcome(r) -> Array:
 			if alt != null: p = alt
 		if p != null:
 			RUN["reward"] = {"kind": "story", "rw": {"k": "boon", "p": p}, "stage": "pick", "relics": [], "wrecks": [], "prizes": [], "boonOffer": null, "modOffer": null}
-			out.append("1 free protocol offer from " + str(PATRONS[p]["short"]) + ". Choose 1 protocol or decline for " + numstr(boonDeclineCred()) + " " + hullWord() + ".")
+			out.append("Choose a free protocol from " + str(PATRONS[p]["short"]) + ".")
 	if r.get("queue") is Dictionary:
 		_queue_event(r["queue"])
 		var qstops := maxi(1, int(or_(r["queue"].get("afterStops"), 1)))
@@ -4837,20 +4796,16 @@ func factionWinEcon(credits: float, summary: Dictionary) -> Dictionary:
 # gain live, or the effective rate if Continue only has the saved marker.
 const REPAIR_REWARD := "Field repairs: every ship repairs 25% of its hull."
 
-const VICTORY_REWARDS := {
-	"renown": {"n": "+40 Renown", "d": "Spend it on doctrine, hull variants or admirals.", "ren": 40},
-	"mastery": {"n": "+12 Admiral Mastery XP", "d": "Train your admiral. Excess XP goes to the faction's other admirals.", "flown": 12},
-	"shadow": {"n": "+18 Shadow XP", "d": "Train the other admirals in your faction. Priority training earns a double share.", "shadow": 18},
-}
+const VICTORY_BONUS := {"ren": 40, "flown": 12, "shared": 18}
+const VICTORY_RECEIPT := "+40 renown, +12 admiral XP and +6 XP for each other admiral in your faction."
 
 static func _is_finale(run) -> bool:
 	return run is Dictionary and run.get("sector") == 3 and run.get("reward") is Dictionary \
 		and run.reward.get("kind") == "boss" and run.reward.get("stage") == "finale"
 
 func _victory_reward() -> void:
-	# Keep the victory and rewardNext contract for simulators that take the first choice.
 	var acts := []
-	for id in VICTORY_REWARDS: A(acts, "rewardNext", id)
+	A(acts, "rewardNext")
 	show_modal("victory", {"kind": "boss", "finale": true, "wrecks": [], "summary": RUN.reward.get("summary", {})}, acts)
 
 func rewardFlow(summary: Dictionary) -> void:
@@ -5074,6 +5029,23 @@ func ACT_prizeConfirm() -> void:
 	victoryCard()
 func victoryCard() -> void:
 	var ws = or_(W.get("wrecks"), [])
+	# Exactly one wreck pays out. Check the entire offer before making an irreversible choice.
+	if not ws.is_empty() and not ws.any(func(w): return jt(w["yield"].get("mod")) or jt(w["yield"].get("tow"))):
+		var best = ws[0]
+		for w in ws:
+			if w["yield"].cred > best["yield"].cred: best = w
+		var amount := float(best["yield"].cred)
+		_add_currency(amount)
+		tel("salvage_pick", {"k": "cred", "cause": best.get("cause"), "auto": true})
+		var reward: Dictionary = RUN.reward
+		if not (reward.get("victory") is Dictionary): reward.victory = {}
+		reward.victory.salvagedWreck = best
+		reward.victory.salvageReceipt = "Salvage from %s: +%s %s." % [best.get("name", "the wreck"), numstr(amount), hullWord()]
+		ws = []
+		W.wrecks = ws
+		reward.wrecks = ws
+		reward.stage = "victory"
+		saveRun()
 	var acts = []
 	for i in range(ws.size()):
 		var y = ws[i]["yield"]
@@ -5135,7 +5107,7 @@ func ACT_rewardNext(choice: String = "") -> void:
 	if RUN == null or jt(RUN.get("over")): return
 	if _is_finale(RUN):
 		if modal_d != null and modal_d["kind"] == "victory" and modal_d["data"].get("finale", false):
-			endRun(true, false, "renown" if choice == "" else choice)
+			if choice == "": endRun(true)
 		return
 	if choice != "": return
 	if RUN.get("reward") != null and RUN["reward"]["stage"] == "victory":
@@ -5197,10 +5169,8 @@ func boonStep(p, minR) -> void:
 		toast("Nothing left to offer. +60 " + hullWord() + "."); relicStep(); return
 	var acts = []
 	for i in range(offer.size()): A(acts, "takeBoon", i)
-	A(acts, "boonReroll", str(p) + ":" + numstr(z0(minR)), boonRerollOk(p, minR)); A(acts, "boonDecline")
-	show_modal("boon", {"patron": p, "offer": offer, "rerollCost": boonRerollCost(), "declineCred": boonDeclineCred()}, acts)
-# B4 step 3 (v54): decline a boon offer for credits, or reroll it once per reward for a price that grows each time you reroll in a run
-func boonDeclineCred() -> float: return 30.0 + 10.0 * float(or_(RUN.get("sector") if RUN != null else null, 1))
+	A(acts, "boonReroll", str(p) + ":" + numstr(z0(minR)), boonRerollOk(p, minR))
+	show_modal("boon", {"patron": p, "offer": offer, "rerollCost": boonRerollCost()}, acts)
 func boonRerollCost() -> float: return 25.0 + 15.0 * float(z0(RUN.get("boonRerolls") if RUN != null else null))
 # R1 (RWD-6): no reroll (and no charge) when the core has nothing beyond what is already on offer
 func boonRerollOk(p = null, minR = null) -> bool:
@@ -5225,16 +5195,10 @@ func boonReroll(p, minR) -> Variant:
 	while k < 4 and off.size() > 0 and _all_old(off, old):
 		off = rollBoonOffer(p, minR); k += 1
 	RUN["reward"]["boonOffer"] = off; return off
-func boonDecline() -> float:
-	var c = boonDeclineCred(); _add_currency(c); return c
 func ACT_boonReroll(a: String) -> void:
 	var parts = a.split(":"); var p = parts[0]; var m = (float(parts[1]) if parts.size() > 1 and parts[1].is_valid_float() else 0.0)
 	if boonReroll(p, m) == null: return
 	saveRun(); close_modal(); boonStep(p, m)
-func ACT_boonDecline() -> void:
-	if modal_d == null or modal_d["kind"] != "boon" or W.get("boonOffer") == null: return
-	W["boonOffer"] = null
-	var c = boonDecline(); tel("boon_decline", {"cred": c}); toast("You decline. +" + numstr(c) + " " + hullWord() + "."); close_modal(); relicStep()
 func _add_boon(o) -> void:
 	RUN["boons"] = or_(RUN.get("boons"), []); RUN["boons"].append({"id": o["id"], "r": z0(o.get("r"))})
 func ACT_takeBoon(a: String) -> void:
@@ -5277,7 +5241,9 @@ func ACT_takeRelic(r: String) -> void:
 	W["relicChoice"] = null
 	if RUN.get("reward") != null: RUN["reward"]["relics"] = []
 	close_modal(); promotionsStep()
-func promotionsStep() -> void:
+# One roster for both reward and page promotions. Keep the page until every choice is resolved.
+func promotionsStep(after := Callable(), resume_stop := false) -> void:
+	promote_after = after
 	var ships := []
 	var acts := []
 	for s in RUN["fleet"]:
@@ -5286,12 +5252,18 @@ func promotionsStep() -> void:
 		if or_(s["cap"].get("offer"), []).is_empty(): continue
 		ships.append(s)
 		for p in s["cap"]["offer"]: A(acts, "takePerk", s["uid"] + ":" + p)
-	if ships.is_empty():
+	if after.is_valid():
+		saveRun()
+		if ships.is_empty():
+			promote_after = Callable()
+			after.call()
+			return
+	elif ships.is_empty():
 		afterBattle()
 		return
-	if RUN.get("reward") != null:
+	elif RUN.get("reward") != null:
 		RUN["reward"]["stage"] = "promo"; RUN["reward"]["relics"] = []; saveRun()
-	show_modal("promotions", {"ships": ships}, acts)
+	show_modal("promotions", {"ships": ships, "resumeStop": resume_stop}, acts)
 func resumeReward() -> bool:
 	W.erase("repairReceipt")
 	var R = RUN.get("reward") if RUN != null else null

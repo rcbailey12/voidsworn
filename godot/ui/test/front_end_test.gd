@@ -315,7 +315,7 @@ func choice_checks() -> void:
 
 func action(root_node: Node, act: String, arg: String) -> Control:
 	for b in root_node.find_children("*", "Control", true, false):
-		if b.get_meta("press_act", "") == act and b.get_meta("press_arg", "") == arg:
+		if _meta(b, "press_act", "") == act and _meta(b, "press_arg", "") == arg:
 			return b
 	return null
 
@@ -374,8 +374,8 @@ func title_checks(snd: FakeSound) -> void:
 	var us: Button = null
 	var brisk: Button = null
 	for c in t.settings_panel.find_children("*", "Button", true, false):
-		if c.get_meta("setting_key", "") == "ui_scale": us = c
-		if c.get_meta("setting_key", "") == "brisk_camera": brisk = c
+		if _meta(c, "setting_key", "") == "ui_scale": us = c
+		if _meta(c, "setting_key", "") == "brisk_camera": brisk = c
 	check(brisk != null and brisk.text == "Off", "Title Settings shows Brisk camera Off when the saved key is missing")
 	if brisk != null:
 		var before := m.saves
@@ -383,7 +383,7 @@ func title_checks(snd: FakeSound) -> void:
 		check(brisk.text == "On" and m.settings["brisk_camera"] and m.saves == before + 1, "the Brisk camera row saves its new setting")
 	us.grab_focus(); us.pressed.emit(); await frames(6)
 	var fo := root.gui_get_focus_owner()
-	check(fo != null and fo.get_meta("setting_key", "") == "ui_scale" and t.settings_panel != null, "changing the UI scale keeps focus on the UI scale row")
+	check(fo != null and _meta(fo, "setting_key", "") == "ui_scale" and t.settings_panel != null, "changing the UI scale keeps focus on the UI scale row")
 	check(str(m.settings["ui_scale"]) == "0.9", "the UI scale cycled from Larger to Small")
 	# Esc closes and saves Settings
 	var saves := m.saves; snd.heard.clear()
@@ -394,12 +394,12 @@ func title_checks(snd: FakeSound) -> void:
 	var kids: Array = t.menu.get_children().filter(func(c): return c is Button)
 	var primaries := 0
 	for b in kids:
-		if b.get_meta("kit_sound", "") == "primary": primaries += 1
-	check(kids.size() >= 6 and kids[0].get_meta("kit_sound", "") == "primary" and primaries == 1, "the title has exactly one ember action, first (%d entries)" % kids.size())
+		if _meta(b, "kit_sound", "") == "primary": primaries += 1
+	check(kids.size() >= 6 and _meta(kids[0], "kit_sound", "") == "primary" and primaries == 1, "the title has exactly one ember action, first (%d entries)" % kids.size())
 	check(t.menu.get_global_rect().end.x < vs.x * 0.45, "the title menu stays in the left column")
 	# ST-4 (issue 3892): the Tier 3 utility frame, even hairline rows, Esc Back and Key bindings at the foot of Battle
 	t._settings(); await frames(6)
-	check(t.settings_panel.get_meta("t3_style", &"") == T3.UTILITY and t.settings_panel.get_theme_stylebox("panel") is StyleBoxTexture,
+	check(_meta(t.settings_panel, "t3_style", &"") == T3.UTILITY and t.settings_panel.get_theme_stylebox("panel") is StyleBoxTexture,
 		"Settings sits in the Tier 3 utility frame (60-degree chamfers)")
 	var frames_by_section := {}
 	var heights := {}
@@ -409,11 +409,11 @@ func title_checks(snd: FakeSound) -> void:
 	var hair_ok := true
 	for fr in t.settings_panel.find_children("*", "PanelContainer", true, false):
 		if not fr.has_meta("row"): continue
-		var r: HBoxContainer = fr.get_meta("row")
+		var r: HBoxContainer = _meta(fr, "row")
 		var lb: Label = r.get_child(0)
 		var last := false
 		for sec in Title.SETTINGS_LAYOUT:
-			if str(sec[2][-1][1]) == str(r.get_meta("row_label")): last = true
+			if str(sec[2][-1][1]) == str(_meta(r, "row_label")): last = true
 		var bw: int = (fr.get_theme_stylebox("panel") as StyleBoxFlat).border_width_bottom
 		hair_ok = hair_ok and (bw == 0 if last else bw >= 1)
 		if lb.get_line_count() == 1: heights[int(round(fr.size.y))] = true
@@ -423,7 +423,7 @@ func title_checks(snd: FakeSound) -> void:
 	var keys_btn: Button = null
 	var esc_back: Button = null
 	for c in t.settings_panel.find_children("*", "Button", true, false):
-		if c.get_meta("setting_key", "") == "key_bindings": keys_btn = c
+		if _meta(c, "setting_key", "") == "key_bindings": keys_btn = c
 		if c.name == "KeyHint_Esc": esc_back = c
 	check(keys_btn != null and keys_btn.text == "View keys" and keys_btn.get_node_or_null("NextChoice") != null, "Key bindings reads View keys with its chevron")
 	check(esc_back != null and esc_back.find_child("T3Keycap", true, false) != null, "the footer has the Esc keycap beside Back")
@@ -433,7 +433,7 @@ func title_checks(snd: FakeSound) -> void:
 		check(t.settings_panel == null and m.saves == s0 + 1, "Esc Back closes Settings and saves, like the Esc key")
 	t._settings(); await frames(4)
 	for c in t.settings_panel.find_children("*", "Button", true, false):
-		if c.get_meta("setting_key", "") == "key_bindings": keys_btn = c
+		if _meta(c, "setting_key", "") == "key_bindings": keys_btn = c
 	if keys_btn != null:
 		m.runs.clear()
 		keys_btn.pressed.emit(); await frames()
@@ -761,12 +761,6 @@ func reward_checks(C, ui) -> void:
 	C.act("takeBoon", "0"); C.act("takeBoon", "0")
 	check(C.RUN["boons"].size() == boons + 1 and C.W.get("boonOffer") == null, "protocol pick is consumed once")
 	var credits := float(C.RUN["credits"])
-	var decline: float = C.boonDeclineCred()
-	C.W["boonOffer"] = [{"id": boon_id, "r": 0}]
-	C.show_modal("boon", {}, [["boonDecline", "", 1]])
-	C.act("boonDecline"); C.act("boonDecline")
-	check(float(C.RUN["credits"]) == credits + decline and C.W.get("boonOffer") == null, "protocol decline pays once")
-	credits = float(C.RUN["credits"])
 	C.show_event({"id": "choice_test", "o": [{"k": "collect", "r": {"cred": 25}}]})
 	C.act("eventChoice", "0"); C.act("eventChoice", "0")
 	check(float(C.RUN["credits"]) == credits + 25 and C.cur_event == null, "event credits pay once")
@@ -924,7 +918,7 @@ func shipyard_and_prize_checks(C, ui) -> void:
 	C.shipyardScreen({"id": "input_yard", "stock": {"hulls": [], "mods": ["prow", "spill", "cogitator", "prow", "spill", "cogitator", "prow"], "sold": [], "cap": []}})
 	await frames()
 	for tb in ui.page_box.find_children("*", "Button", true, false):
-		if tb.get_meta("yard_tab", "") == "market":
+		if _meta(tb, "yard_tab", "") == "market":
 			tb.pressed.emit(); await frames(); break
 	var yard := ui.page_box.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer
 	var saved := set_scroll(yard)
@@ -970,3 +964,7 @@ func music_checks() -> void:
 	check(ok, "the faction preview plays each faction's own track (%s)" % str(got))
 	check(mp.faction_preview_id("nobody") == "", "an unknown faction has no preview (the title music stays)")
 	mp.queue_free()
+
+
+static func _meta(node, key, fallback = null) -> Variant:
+	return node.get_meta(key) if node != null and node.has_meta(key) else fallback

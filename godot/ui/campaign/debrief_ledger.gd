@@ -1,6 +1,6 @@
 extends Control
 # DB1, The Ledger Page. Presentation only: the paid receipt remains the source.
-# Tier 3 kit (issue 3894 run 1, R585): the go action, heir picks, key hints, exits, meters, the detail frame and the
+# Tier 3 kit (issue 3894 run 1, R585): the go action, key hints, exits, meters, the detail frame and the
 # dividers come from godot/ui/theme/t3_kit.gd, and text takes the kit's three meanings (text, text_quiet, text_dim).
 const GS = preload("res://ui/theme/glass_shell.gd")
 const T3 = preload("res://ui/theme/t3_kit.gd")
@@ -23,7 +23,6 @@ var receipt: Dictionary
 var k := 1.0
 var width := 1920.0
 var ink: Array = []
-var cards: Array = []
 var exits: Array = []
 var primary: Button
 var overlay: Control
@@ -35,11 +34,11 @@ var ship_portrait: Control
 var sheet_scroll: ScrollContainer
 var sheet_content: Control
 var _compact := false
-# Wave 2D (issue 4015): the design widths the page gives its right column (heir cards) and the fleet row's middle box
+# Wave 2D (issue 4015): the design widths the page gives its right column (admiral cards) and the fleet row's middle box
 # (the named loss spotlight), worked from the same widths _build uses, so a row decides what fits before it is drawn.
 var _right_w := 1920.0
 var _mid_w := 1920.0
-const HEIR_RULE := "The named admiral earns 50% XP while benched; the others earn 25%."   # issue 4054 B6: the real shares
+const SHARE_RULE := "Benched admirals earn 25% of run XP plus bonuses."
 
 func setup(host, data: Dictionary) -> void:
 	ui = host; C = ui.C; d = data; R = d["run"]; receipt = R["carry"]["inheritance"]
@@ -131,7 +130,7 @@ func _fit_hint(hint: Button) -> void:
 		var row := hint.get_node("Hint") as Control
 		hint.custom_minimum_size.x = maxf(hint.custom_minimum_size.x, row.get_combined_minimum_size().x), CONNECT_ONE_SHOT)
 
-# An exit is a kit command button (dim words and an arrow cursor while the heir is unconfirmed).
+# The exits use kit command buttons.
 func _exit_in(parent: Control, t: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = t
@@ -307,7 +306,7 @@ func _build() -> void:
 
 	page.add_child(T3.tick_divider(k, T3.IDENTITY))
 
-	# 2. Middle band: What it bought + Admiral on the left, Priority training + Heirs on the right.
+	# The admiral and the fleet's shared XP sit side by side on wide screens.
 	var middle: BoxContainer = _hbox(48.0 if width >= 1560.0 else 32.0) if two_col else _vbox(18.0)
 	page.add_child(middle)
 	var left_col := _vbox(22.0)
@@ -320,7 +319,7 @@ func _build() -> void:
 	_build_renown(left_col)
 	_build_admiral(left_col)
 	_build_distinctions(left_col)
-	_build_heirs(right_col)
+	_build_shared_xp(right_col)
 
 	# 3. Recap figures + Run timeline.
 	page.add_child(T3.tick_divider(k, T3.UTILITY))
@@ -390,22 +389,10 @@ func _build_compact() -> void:
 	for entry in [["Full receipt B", "renown"], ["The record R", "record"], ["View hull rewards V", "hulls"], ["View admiral line A", "lineage"]]:
 		_link_in(reward, entry[0], open_detail.bind(entry[1]))
 	body.add_child(reward)
-	var training := _compact_words(body, "PRIORITY TRAINING", "heading", TXT, GS.sheet_name(), "heading")
-	hover(training, HEIR_RULE)   # R177 (issue 4015): the rule is a hover, the cards carry it too
-	var heirs = ui.flow(8)
-	var current := str(C.META["heirs"].get(R["fac"], ""))
-	for id in C.shadowAdmirals(R["fac"], R["admiral"]):
-		var card := Button.new()
-		card.text = ui._end_heir_label(id)
-		card.pressed.connect(choose_heir.bind(str(id)))
-		card.name = "Heir_" + str(id)
-		card.set_meta("id", id)
-		card.disabled = ui._end_confirmed
-		_heir_style(card, ui._end_heir_pick == id)
-		_set_heir_tip(card, str(id), current)   # issue 4054 B6: the compact card's hover follows the pick too
-		cards.append(card)
-		heirs.add_child(card)
-	body.add_child(heirs)
+	_compact_words(body, "FACTION MASTERY", "heading", TXT, GS.sheet_name(), "heading")
+	_compact_words(body, SHARE_RULE, "note")
+	for row in receipt.shared:
+		_compact_words(body, _share_text(row), "receipt", TXT2)
 	_compact_words(body, "RUN RECAP", "heading", TXT, GS.sheet_name(), "heading")
 	for row in _figures():
 		_compact_words(body, row[0] + "  " + row[1], "receipt", TXT2)
@@ -417,23 +404,20 @@ func _build_compact() -> void:
 	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet F", "fleet"], ["Core sync S", "cores"], ["Hunter lesson L", "nemesis"]]:
 		_link_in(recap, entry[0], open_detail.bind(entry[1]))
 	body.add_child(recap)
-	if not ui._end_confirmed: _compact_words(body, "Confirm priority training first.", "note")
 	_compact_words(body, "NEXT RUN", "heading", TXT, GS.sheet_name(), "heading")
 	var footer = ui.flow(12)
 	page.add_child(footer)
-	var next := "Confirm priority" if not ui._end_confirmed else ("Play as " + str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else "Pick the next faction")
+	var next := "Play as " + str(C.FACTIONS[d["next"]]["n"]) if d["next"] != null else "Pick the next faction"
 	primary = Button.new()
 	primary.text = next
 	T3.go(primary, k, 20)
 	Kit.wire_sound(primary, "primary")
 	primary.pressed.connect(advance)
-	primary.name = "ConfirmHeir"
+	primary.name = "NextRun"
 	primary.set_meta("end_primary", true)
 	footer.add_child(primary)
 	for entry in [["Pick a faction", "newRunScreen"], ["Title screen", "title"]]:
 		var b := _exit_in(footer, entry[0], ui._campaign_action.bind(entry[1]))
-		b.disabled = not ui._end_confirmed
-		b.tooltip_text = "Confirm priority training first." if b.disabled else ""
 		exits.append(b)
 
 func _run_events(kind := "battle_end") -> Array:
@@ -777,7 +761,7 @@ func _build_distinctions(parent: VBoxContainer) -> void:
 		if C.ADMIRALS.has(id) and C.jt(C.META.admirals[id]) and not C.jt(ui._end_owned.admirals.get(id)):
 			badges.append(["%s · Admiral unlocked" % C.ADMIRALS[id].n, str(C.ADMIRALS[id].d)])
 	_perks(badges, receipt.flown, float(R.carry.mxGain))
-	for row in receipt.shadow:
+	for row in receipt.shared:
 		if float(row.xp) > 0: _perks(badges, row, float(row.xp))
 	if badges.is_empty(): return
 	var awards := _vbox(5)
@@ -807,19 +791,17 @@ func _perks(badges: Array, line: Dictionary, gain: float) -> void:
 		elif level == 3:
 			var cmd = C.altCommand(id)
 			if cmd != null: effect += " %s. %s" % [cmd.n, ui._cmd_text(cmd, R.fac)]
+		if level == 11:
+			var sig = C.capstoneSignature(id)
+			if sig != null: effect = "%s. %s" % [sig.n, sig.d]
 		badges.append(["%s · %s unlocked" % [who, perk.n], effect])
-	for i in int(line.capLevel):
-		if float(C.CAPSTONE_MASTERY_XP[i]) <= total - gain: continue
-		var perk: Dictionary = C.CAPSTONE_MASTERY_PERKS[i]
-		var sig = C.capstoneSignature(id) if i == 2 else null
-		badges.append(["%s · %s unlocked" % [who, perk.n], ("%s. %s" % [sig.n, sig.d]) if sig != null else str(perk.d)])
 
 func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
 	var balance := float(C.META.get("renown", 0))
 	var next: Dictionary = aff[3]
 	var target: Dictionary = aff[0]
 	if R.carry.has("victoryReward"):
-		_words_in(block, "Victory reward: " + str(C.VICTORY_REWARDS[R.carry.victoryReward].n), 20, TXT)
+		_words_in(block, "Victory bonus: " + R.carry.victoryReward, 20, TXT)
 	if not target.is_empty() and balance >= float(target.cost):
 		_words_in(block, "Affordable now: %s (%s Renown)" % [target.n, C.numstr(target.cost)], 17)
 	# Wave 2D (issue 4015): the meter and its exact threshold share one row, vault before this run > vault now / next unlock.
@@ -884,7 +866,7 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	# Issue 4054 A11: XP figures at most one decimal place, and the threshold spaced as everywhere else ("a / b").
 	var text: String = "+%s Mastery XP" % C.numstr(snappedf(float(R.carry.mxGain), 0.1))
 	if line.next != null:
-		var perk: Dictionary = C.capstoneMasteryPerk(int(line.capLevel) + 1) if C.inheritanceNextIsCap(line) else C.masteryPerk(int(line.level) + 1)
+		var perk: Dictionary = C.masteryPerk(int(line.level) + 1)
 		text += " (%s / %s). Next perk: %s in %s XP." % [C.numstr(snappedf(float(line.xp), 0.1)), C.numstr(snappedf(float(line.next), 0.1)), perk.n, C.numstr(snappedf(float(line.remaining), 0.1))]
 	else:
 		text += ". Full mastery." if line.hasCap else ". Current level cap reached."
@@ -954,10 +936,13 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	_heading_in(info, str(C.ADMIRALS[id]["n"]), 30)
 	_mastery_progress(info, line)
 
-func _build_heirs(parent: VBoxContainer) -> void:
-	var heading := _heading_in(parent, "Priority training", 30)
-	var ids: Array = C.shadowAdmirals(R["fac"], R["admiral"])
-	var current := str(C.META["heirs"].get(R["fac"], ""))
+func _share_text(row: Dictionary) -> String:
+	var progress: String = "Fully mastered." if row.next == null else "%s XP to level %d." % [C.numstr(snappedf(row.remaining, 0.1)), int(row.level) + 1]
+	return "%s  +%s XP. %s" % [ui._end_admiral_label(row.id), C.numstr(snappedf(row.xp, 0.1)), progress]
+
+func _build_shared_xp(parent: VBoxContainer) -> void:
+	hover(_heading_in(parent, "Faction mastery", 30), SHARE_RULE)
+	var ids: Array = C.otherAdmirals(R.fac, R.admiral)
 	if not ids.is_empty():
 		var card_row := _hbox(12.0)
 		parent.add_child(card_row)
@@ -968,18 +953,11 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			slot.size_flags_vertical = SIZE_FILL
 			card_row.add_child(slot)
 
-			var card := Button.new()
-			card.disabled = ui._end_confirmed
-			GS.button_pointer(card)
-			card.name = "Heir_" + id
-			card.set_meta("id", id)
-			_heir_style(card, ui._end_heir_pick == id)
-			card.size_flags_horizontal = SIZE_EXPAND_FILL
-			card.size_flags_vertical = SIZE_EXPAND_FILL
-			card.custom_minimum_size.y = px(252)
-			slot.add_child(card)
-			cards.append(card)
-			card.pressed.connect(func(): choose_heir(id))
+			slot.name = "Shared_" + id
+			slot.mouse_filter = MOUSE_FILTER_PASS
+			slot.custom_minimum_size.y = px(252)
+			var share: Dictionary = receipt.shared[i]
+			hover(slot, _share_text(share))
 
 			var pad := MarginContainer.new()
 			pad.mouse_filter = MOUSE_FILTER_IGNORE
@@ -987,22 +965,16 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			pad.size_flags_vertical = SIZE_EXPAND_FILL
 			for side in ["left", "right"]:
 				pad.add_theme_constant_override("margin_" + side, px(10))
-			pad.add_theme_constant_override("margin_top", px(13))   # clear of the kit button's 11 px lit top rim
+			pad.add_theme_constant_override("margin_top", px(13))
 			pad.add_theme_constant_override("margin_bottom", px(8))
 			slot.add_child(pad)
 
 			var cv := _vbox(3.0)
 			cv.mouse_filter = MOUSE_FILTER_IGNORE
 			pad.add_child(cv)
-			# Issue 4054 A11: every card names its training rate (the named heir 50%, the rest 25%), and the active focus
-			# keeps its tag; the line follows the pick before Confirm. text_quiet: 4.5:1 on the raised face (Neon).
-			var rate_lbl := _words_in(cv, _heir_rate_text(id, current), 17, TXT2, null, false)
-			rate_lbl.name = "TrainingRate"
+			var rate_lbl := _words_in(cv, "+%s XP" % C.numstr(snappedf(share.xp, 0.1)), 17, TXT2, null, false)
+			rate_lbl.name = "SharedGain"
 			rate_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			rate_lbl.clip_text = true
-			rate_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-			card.set_meta("rate_label", rate_lbl)
-			card.set_meta("current", current)
 			var crest := TextureRect.new()
 			crest.texture = Portraits.crest(id)
 			crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1011,7 +983,7 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			crest.custom_minimum_size = Vector2(px(112), px(96))
 			crest.size_flags_horizontal = SIZE_SHRINK_CENTER
 			cv.add_child(crest)
-			var ranked: String = ui._end_heir_label(id); var comma := ranked.rfind(", ")
+			var ranked: String = ui._end_admiral_label(id); var comma := ranked.rfind(", ")
 			var name_lbl := _heading_in(cv, ranked.substr(0, comma), 28)
 			name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			var rank := _words_in(cv, ranked.substr(comma + 2), 17, TXT2)
@@ -1023,41 +995,20 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			var line: Dictionary = C.inheritanceLine(id)
 			var total := float(line["next"]) if line["next"] != null else maxf(1.0, float(line["xp"]))
 			_meter_in(cv, float(line["xp"]), total)
-			var gain := 0.0
-			for row in receipt["shadow"]:
-				if str(row["id"]) == id: gain = float(row["xp"])
+			var gain := float(share.xp)
 			if line["next"] != null:
-				# Wave 2D (issue 4015): the next heir threshold up front, shadow XP before this run > now / next level.
 				var now_xp := float(line["xp"]); var next_xp := float(line["next"])
 				var card_w := (_right_w - 12.0 * (ids.size() - 1)) / float(ids.size()) - 20.0
 				var narrow := _threshold_w(now_xp - gain, now_xp, next_xp, "XP", true) > card_w
-				var heir_row := _threshold(cv, now_xp - gain, now_xp, next_xp, "XP", narrow)
-				heir_row.name = "HeirThreshold"
+				var progress := _threshold(cv, now_xp - gain, now_xp, next_xp, "XP", narrow)
+				progress.name = "SharedThreshold"
 			else:
-				var shadow: String = C.numstr(snapped(float(line["xp"]), 0.1)) + " shadow XP"
-				var shadow_lbl := _words_in(cv, shadow, 17, TXT2, GS.num())
-				shadow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			_set_heir_tip(card, str(id), current)
-	else:
-		_words_in(parent, "No benched admirals to name. Confirm to continue.", 20, TXT2)
-	# R177 (issue 4015): the standing rule ("Whoever is named earns double for this line.") is the heading's hover; the
-	# note line keeps only a status (named, or none set) and its room, so Confirm never moves the page.
-	hover(heading, HEIR_RULE + "\nPick a card or press 1 to 3, then confirm.")
-	var note := "Named: " + str(C.ADMIRALS[ui._end_heir_pick]["n"]) if ui._end_confirmed and ui._end_heir_pick != "" else ""
-	if current == "" and not ui._end_confirmed: note = "No priority admiral set. Confirm selection to continue."
-	if note != "":
-		_words_in(parent, note, 17, TXT2)
-	else:
-		var room := Control.new()
-		room.name = "HeirNoteRoom"
-		room.mouse_filter = MOUSE_FILTER_IGNORE
-		room.custom_minimum_size.y = ceilf(GS.sheet_body().get_height(_font_px(17)))
-		parent.add_child(room)
+				_words_in(cv, "Fully mastered", 17, TXT2).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# The one ember box (DB1): the kit's filled go button. Long faction names wrap inside it rather than squeeze.
 	primary = Button.new()
-	primary.name = "ConfirmHeir"
+	primary.name = "NextRun"
 	primary.set_meta("end_primary", true)
-	primary.text = "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
+	primary.text = "PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION"
 	T3.go(primary, k, UiF2.CTA_SIZE)
 	Kit.wire_sound(primary, "primary")
 	primary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1066,56 +1017,8 @@ func _build_heirs(parent: VBoxContainer) -> void:
 	parent.add_child(primary)
 	primary.pressed.connect(advance)
 
-func choose_heir(id: String) -> void:
-	if ui._end_confirmed: return
-	ui._end_heir_pick = id
-	for card in cards:
-		_heir_style(card, card.get_meta("id") == id)
-		if card.has_meta("rate_label"):   # compact cards have no rate line (get_meta with a null default logs an error)
-			var rate_lbl = card.get_meta("rate_label")
-			if rate_lbl is Label and is_instance_valid(rate_lbl):
-				rate_lbl.text = _heir_rate_text(str(card.get_meta("id")), str(card.get_meta("current", "")))
-		if card.has_meta("tip_base"):
-			card.tooltip_text = str(card.get_meta("tip_base")) + "\n" + _heir_tip_rate(str(card.get_meta("id")), str(card.get_meta("current", "")))
-
-# Issue 4054 A11: an heir card's rate line: whoever is named (the pick, else the standing heir) trains at 50%.
-func _heir_rate_text(id: String, current: String) -> String:
-	var named: String = str(ui._end_heir_pick) if str(ui._end_heir_pick) != "" else current
-	return ("ACTIVE FOCUS · " if id == current else "") + ("50% XP" if id == named else "25% XP")
-
-# Issue 4054 B6: an heir card's hover, full or compact: its fixed facts (rank, shadow XP, this run's share) kept as
-# tip_base, then the rate line for the pick on screen, which choose_heir rebuilds when the pick changes.
-func _set_heir_tip(card: Control, id: String, current: String) -> void:
-	var line: Dictionary = C.inheritanceLine(id)
-	var tip: String = str(ui._end_heir_label(id)) + ". Total " + C.numstr(snapped(float(line["xp"]), 0.1)) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(snapped(float(line["remaining"]), 0.1)) + " XP to next level.")
-	for row in receipt["shadow"]:
-		if str(row["id"]) == id: tip += "\n+" + C.numstr(snapped(float(row["xp"]), 0.1)) + " shadow XP this run (Level " + C.numstr(row["level"]) + ")." + (" Priority training: 50%." if float(row["rate"]) == 0.5 else " Benched: 25%.")
-	card.set_meta("current", current)
-	card.set_meta("tip_base", tip)
-	card.tooltip_text = tip + "\n" + _heir_tip_rate(id, current)
-
-# Issue 4054 B6: the heir card's hover line on its rate, true for the pick on screen: only the named admiral is promised 50%.
-func _heir_tip_rate(id: String, current: String) -> String:
-	var named: String = str(ui._end_heir_pick) if str(ui._end_heir_pick) != "" else current
-	if id == named:
-		return "Active focus. Confirming keeps this admiral on 50% shadow XP." if id == current else "Picked. Confirming names this admiral for 50% shadow XP."
-	if id == current:
-		return "Active focus until you confirm. Another admiral is picked, so this one drops to 25% shadow XP."
-	return "Benched at 25% shadow XP. Pick this card to name this admiral for 50%."
-
-# An heir crest card is a kit command button; the named heir rests on the kit's active art (the ember rim) in every
-# state, so the pick still reads once the cards lock after Confirm. The same call PR 3909 names T3.wire_pick.
-func _heir_style(card: Button, selected: bool) -> void:
-	if not card.has_meta("t3_boxes"): T3.button(card, k, "cmd", 18)
-	var boxes: Dictionary = card.get_meta("t3_boxes")
-	for st in ["normal", "hover", "disabled"]:
-		boxes[st] = T3.cmd_box("cmd", "active" if selected else st, k)
-		card.add_theme_stylebox_override(st, boxes[st])
-	card.set_meta("t3_picked", selected)
-
 func advance() -> void:
 	if C.save_failure_open(): return
-	if not ui._end_confirmed: ui._end_confirm(); return
 	ui._campaign_action("nextFac", d["next"]) if d["next"] != null else ui._campaign_action("newRunScreen")
 
 func _fallen_text() -> String:
@@ -1195,7 +1098,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	var pick := _exit_in(exit_links, "Pick a faction", func(): ui._campaign_action("newRunScreen"))
 	var title := _exit_in(exit_links, "Title screen", func(): ui._campaign_action("title"))
 	for exit in [pick, title]:
-		exit.disabled = not ui._end_confirmed; exit.tooltip_text = "Confirm priority training first." if exit.disabled else ""; exits.append(exit)
+		exits.append(exit)
 
 	# Issue 4030 R2: every detail key in one quiet row at the foot, out of the reading flow (each key still works anywhere).
 	var records := _flow(24.0, 4.0)
@@ -1255,7 +1158,7 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 			entry.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			body.add_child(entry)
 	if which == "fleet" and R["fleet"].is_empty(): body.add_child(ui.lbl(_empty_fleet(), 18, TXT2))
-	# issue 1559 item 16: modal for the keyboard (Tab cannot reach the heir cards or Confirm behind the shade)
+	# Keep keyboard focus inside the detail overlay.
 	load("res://ui/theme/modal_focus.gd").attach(overlay, close)
 
 func close_detail() -> void:
@@ -1268,9 +1171,5 @@ func handle_key(e: InputEventKey) -> bool:
 		close_detail()
 		return true
 	if KEYS.has(e.keycode): open_detail(KEYS[e.keycode]); return true
-	if e.keycode >= KEY_1 and e.keycode <= KEY_3:
-		var i := int(e.keycode - KEY_1)
-		if i < cards.size(): choose_heir(str(cards[i].get_meta("id")))
-		return true
 	if e.keycode in [KEY_ENTER, KEY_KP_ENTER]: advance(); return true
 	return false

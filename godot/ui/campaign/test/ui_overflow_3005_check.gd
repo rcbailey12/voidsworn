@@ -41,7 +41,7 @@ func settle(n := 5) -> void:
 func _click_disclosure(host: Node, title: String) -> bool:
 	for n in host.find_children("*", "Button", true, false):
 		var b := n as Button
-		if b.is_visible_in_tree() and (b.text == title or b.get_meta("disclosure", "") == title):
+		if b.is_visible_in_tree() and (b.text == title or _meta(b, "disclosure", "") == title):
 			b.pressed.emit()
 			return true
 	return false
@@ -51,7 +51,7 @@ func _click_all_disclosures(host: Node, title: String, limit := 2) -> int:
 	var count := 0
 	for n in host.find_children("*", "Button", true, false):
 		var b := n as Button
-		if b.is_visible_in_tree() and (b.text == title or b.get_meta("disclosure", "") == title or b.text.begins_with(title)):
+		if b.is_visible_in_tree() and (b.text == title or _meta(b, "disclosure", "") == title or b.text.begins_with(title)):
 			b.pressed.emit()
 			count += 1
 			if count >= limit:
@@ -290,9 +290,8 @@ func _setup_debrief_run(fac: String, admiral: String, victory := false) -> void:
 	c.META["stats"]["losses"] = 1
 	c.META["stats"]["wins"] = 2
 	c.META["mastery"][admiral] = 140
-	for id in c.shadowAdmirals(fac, admiral):
+	for id in c.otherAdmirals(fac, admiral):
 		c.META["mastery"][id] = 18.5
-	c.META["heirs"][fac] = c.shadowAdmirals(fac, admiral)[0]
 	c.tel_log.clear()
 	c.RUN = null
 	c.SAVED_RUN = null
@@ -361,26 +360,26 @@ func _audit_debrief() -> void:
 			if L.sheet_scroll != null:
 				check(L.sheet_scroll.scroll_vertical == 0, tag + ": starts at top headline (scroll_v=%d)" % L.sheet_scroll.scroll_vertical)
 
-			# Verify full sheet elements stay intact: portraits, meters, timeline, heir cards, ship portrait.
+			# Verify full sheet elements stay intact: portraits, meters, timeline, faction cards, ship portrait.
 			var timeline_node: Control = L.find_child("RunTimeline", true, false) as Control
 			check(timeline_node != null and timeline_node.is_visible_in_tree() and timeline_node.size.x > 100.0 and timeline_node.size.y >= 20.0,
 				tag + ": battle timeline present with non-zero size")
 			if timeline_node != null:
 				check(timeline_node.has_meta("mark_span"), tag + ": timeline records its mark span")
-				var span: Vector2 = timeline_node.get_meta("mark_span", Vector2(-1, INF))
+				var span: Vector2 = _meta(timeline_node, "mark_span", Vector2(-1, INF))
 				check(span.x >= 0.0 and span.y <= timeline_node.size.y + 1.0,
 					tag + ": timeline rings and marks stay inside the chart, off the sector labels (%s vs h=%.1f)" % [str(span), timeline_node.size.y])
 			var tex_rects: Array = L.find_children("*", "TextureRect", true, false).filter(func(t):
 				var tr := t as TextureRect
 				return tr.is_visible_in_tree() and tr.texture != null and tr.texture != GS.ledger_veil() and tr.size.x > 20.0 and tr.size.y > 20.0)
-			# Admiral portrait + heir crests (at least 3)
-			check(tex_rects.size() >= 3, tag + ": portraits and heir crests intact (%d found)" % tex_rects.size())
+			# Admiral portrait + faction crests (at least 3)
+			check(tex_rects.size() >= 3, tag + ": portraits and faction crests intact (%d found)" % tex_rects.size())
 			var meters: Array = L.find_children("*", "Control", true, false).filter(func(n):
 				return (n as Control).is_visible_in_tree() and n.has_meta("value") and (n as Control).size.x > 20.0)
-			check(meters.size() >= 4, tag + ": renown, admiral, and heir XP meters intact (%d found)" % meters.size())
+			check(meters.size() >= 4, tag + ": renown, admiral, and faction XP meters intact (%d found)" % meters.size())
 			check(L.ship_portrait != null and L.ship_portrait.is_visible_in_tree() and L.ship_portrait.size.x > 80.0 and L.ship_portrait.size.y > 40.0,
 				tag + ": flagship portrait container present (%s)" % (str(L.ship_portrait.size) if L.ship_portrait != null else "null"))
-			check(L.cards.size() >= 2, tag + ": heir cards present (%d)" % L.cards.size())
+			check(L.find_children("Shared_*", "MarginContainer", true, false).size() == 3, tag + ": three shared mastery balances")
 			check(L.primary != null and L.primary.is_visible_in_tree() and L.exits.size() == 2, tag + ": primary CTA and exits present")
 
 			# Measure rendered font sizes and line heights for headline, heading, outcome body, and caption.
@@ -712,7 +711,7 @@ func _audit_shipyard() -> void:
 				check(tip_count >= 3, tag + ": shipyard buttons carry tooltips (%d)" % tip_count)
 				var repair_btn: Button = null
 				for b in yard.find_children("*", "Button", true, false):
-					if b.get_meta("press_act", "") == "repair":
+					if _meta(b, "press_act", "") == "repair":
 						repair_btn = b as Button
 						break
 				if repair_btn != null:
@@ -760,3 +759,7 @@ func _run() -> void:
 	preload("res://render/static_caches.gd").clear_all()
 	print("UI overflow 3005 check: %s (%d failures)" % ["PASS" if failures == 0 else "FAIL", failures])
 	quit(0 if failures == 0 else 1)
+
+
+static func _meta(node, key, fallback = null) -> Variant:
+	return node.get_meta(key) if node != null and node.has_meta(key) else fallback

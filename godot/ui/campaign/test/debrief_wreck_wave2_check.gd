@@ -2,7 +2,7 @@ extends SceneTree
 # Issue 4015 (Tier 3 UI Wave 2D): the debrief DB1 and the wreck ledger read their consequences in the locked Wave 2 grammar.
 #   DB1: the named loss spotlight (no losses: the O mark and "No ships lost"; losses: the latest as a chip with the
 #   captain's face, the ship's name, its hull silhouette and battle and round, earlier ones as faces, then "+N"), and the
-#   upfront Renown and heir thresholds (before this run > now / next), checked against the paid receipt.
+#   upfront Renown and shared XP thresholds (before this run > now / next), checked against the paid receipt.
 #   Wreck ledger: before Confirm, a tow's command point projection and gauge (and the warning shape with the exact figures
 #   when the cap blocks it), a refit's hold delta and how many ships can mount it now (the warning shape when none can),
 #   and a strip's purse projection in credits or, for the Chorus, biomass.
@@ -74,7 +74,7 @@ func hover_over(n: Control) -> void:
 	root.push_input(m)
 	await frames(2)
 
-# Hover a node, then rest on it for several frames: entering may give the one cue of a button under it (an heir card,
+# Hover a node, then rest on it for several frames: entering may give the one cue of a button under it (an shared XP card,
 # a choice), resting gives none (no per-tick audio), and a read-out that is not a button gives none at all.
 func hover_quiet(n: Control, ear: Ear, tag: String, may_cue: bool) -> void:
 	var start := ear.heard.size()
@@ -130,9 +130,8 @@ func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "
 	C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false
 	C.META["renown"] = 34; C.META["stats"]["losses"] = 2; C.META["stats"]["wins"] = 1
 	C.META["mastery"][admiral] = mastery
-	var heirs: Array = C.shadowAdmirals(fac, admiral)
-	for id in heirs: C.META["mastery"][id] = 2 + heirs.find(id) * 1.25
-	C.META["heirs"][fac] = heirs[0]
+	var peers: Array = C.otherAdmirals(fac, admiral)
+	for id in peers: C.META["mastery"][id] = 2 + peers.find(id) * 1.25
 	C.tel_log.clear(); C.RUN = null; C.SAVED_RUN = null
 	C.META["admirals"][admiral] = true
 	C.newRun(admiral, fac)
@@ -200,7 +199,7 @@ func db1_case(tag: String, records: Array) -> void:
 	check(absf(spot.size.y - float(UiScale.px(Ledger.SPOT_H, k))) <= 1.5, tag + ": the spotlight keeps its one row height (%.1f)" % spot.size.y)
 	if records.is_empty():
 		var mark: Control = spot.find_child("Glyph", true, false)
-		check(mark != null and mark.get_meta("glyph") == &"full" and visible_words(spot) == "No ships lost", tag + ": no losses: the O mark and No ships lost, nothing else")
+		check(mark != null and _meta(mark, "glyph") == &"full" and visible_words(spot) == "No ships lost", tag + ": no losses: the O mark and No ships lost, nothing else")
 		check(spot.find_child("LossSpot", true, false) == null, tag + ": no losses: no chip")
 	else:
 		var latest: Dictionary = records.back()
@@ -214,14 +213,14 @@ func db1_case(tag: String, records: Array) -> void:
 			check(ship_l != null and ship_l.text == latest["ship_name"], tag + ": the chip names the ship")
 			check(when_l != null and when_l.text == "Battle %d, round %d" % [latest["battle"], latest["round"]], tag + ": the chip says the battle and round")
 			check(hull != null and hull.texture != null and hull.size.x > 10.0, tag + ": the chip shows the hull silhouette")
-			check(face != null and face.get_meta("portrait_id") == str(latest["captain"]["portrait_id"]) and face.size.x > 20.0, tag + ": the chip shows the captain's face")
+			check(face != null and _meta(face, "portrait_id") == str(latest["captain"]["portrait_id"]) and face.size.x > 20.0, tag + ": the chip shows the captain's face")
 			check(chip.tooltip_text.contains(str(latest["captain"]["full_name"])) and chip.tooltip_text.contains("Killed by Cordon"), tag + ": the chip's hover names the captain and the cause")
-		var faces: int = spot.get_meta("faces")
+		var faces: int = _meta(spot, "faces")
 		check(faces >= 1 and faces <= records.size(), tag + ": the row shows %d of %d faces" % [faces, records.size()])
 		for i in range(1, faces):
 			var thumb: TextureRect = spot.find_child("LossFace%d" % i, true, false)
 			var rec: Dictionary = records[records.size() - 1 - i]
-			check(thumb != null and thumb.get_meta("portrait_id") == str(rec["captain"]["portrait_id"]) and thumb.tooltip_text.contains(str(rec["ship_name"])), tag + ": face %d is the next loss back" % i)
+			check(thumb != null and _meta(thumb, "portrait_id") == str(rec["captain"]["portrait_id"]) and thumb.tooltip_text.contains(str(rec["ship_name"])), tag + ": face %d is the next loss back" % i)
 		var more: Label = spot.find_child("SpotMore", true, false)
 		if faces < records.size():
 			check(more != null and more.text == "+%d" % (records.size() - faces), tag + ": the rest are counted (+%d)" % (records.size() - faces))
@@ -237,35 +236,35 @@ func db1_case(tag: String, records: Array) -> void:
 	var renown: Control = L.find_child("RenownThreshold", true, false)
 	if not aff[3].is_empty():
 		var was := maxf(0.0, float(paid["balance"]) - float(run["carry"]["ren"]))
-		check(renown != null and is_equal_approx(renown.get_meta("was"), was) and is_equal_approx(renown.get_meta("now"), float(C.META["renown"]))
-			and is_equal_approx(renown.get_meta("next"), float(aff[3]["cost"])), tag + ": Renown reads before this run > now / next unlock from the receipt")
+		check(renown != null and is_equal_approx(_meta(renown, "was"), was) and is_equal_approx(_meta(renown, "now"), float(C.META["renown"]))
+			and is_equal_approx(_meta(renown, "next"), float(aff[3]["cost"])), tag + ": Renown reads before this run > now / next unlock from the receipt")
 		var nn: Label = renown.find_child("NowNext", true, false) if renown != null else null
 		check(nn != null and nn.text == C.numstr(C.META["renown"]) + " / " + C.numstr(aff[3]["cost"]), tag + ": the Renown figures are exact")
 		var delta: Control = renown.find_child("Glyph", true, false) if renown != null else null
-		check(delta != null and delta.get_meta("glyph") == (&"up_better" if float(run["carry"]["ren"]) > 0 else &""), tag + ": the Renown gain wears the kit's delta shape")
+		check(delta != null and _meta(delta, "glyph") == (&"up_better" if float(run["carry"]["ren"]) > 0 else &""), tag + ": the Renown gain wears the kit's delta shape")
 		check(renown != null and renown.mouse_filter == Control.MOUSE_FILTER_PASS and renown.tooltip_text.contains("Next unlock: " + str(aff[3]["n"])), tag + ": the Renown detail is a hover")
 		row_audit(L.find_child("RenownThresholdRow", true, false), tag + " renown row", k)
-	# The upfront heir thresholds.
-	for card in L.cards:
-		var id: String = str(card.get_meta("id"))
+	# The upfront shared XP thresholds.
+	for card in L.find_children("Shared_*", "MarginContainer", true, false):
+		var id: String = str(card.name).trim_prefix("Shared_")
 		var line: Dictionary = C.inheritanceLine(id)
-		var row: Control = card.get_parent().find_child("HeirThreshold", true, false)
+		var row: Control = card.find_child("SharedThreshold", true, false)
 		if line["next"] == null: continue
 		var gain := 0.0
-		for r in paid["shadow"]:
+		for r in paid["shared"]:
 			if str(r["id"]) == id: gain = float(r["xp"])
-		check(row != null and is_equal_approx(row.get_meta("now"), float(line["xp"])) and is_equal_approx(row.get_meta("next"), float(line["next"]))
-			and is_equal_approx(row.get_meta("was"), maxf(0.0, float(line["xp"]) - gain)), tag + ": heir %s reads before this run > now / next level" % id)
-		check(row != null and row.mouse_filter == Control.MOUSE_FILTER_IGNORE, tag + ": the heir readout leaves the card's click alone")
+		check(row != null and is_equal_approx(_meta(row, "now"), float(line["xp"])) and is_equal_approx(_meta(row, "next"), float(line["next"]))
+			and is_equal_approx(_meta(row, "was"), maxf(0.0, float(line["xp"]) - gain)), tag + ": shared XP %s reads before this run > now / next level" % id)
+		check(row != null and row.mouse_filter == Control.MOUSE_FILTER_IGNORE, tag + ": the shared XP readout does not intercept the tooltip")
 		if row != null:
-			row_audit(row, tag + " heir " + id, k)
-			check(card.get_global_rect().grow(1.0).encloses(row.get_global_rect()), tag + ": heir %s readout stays inside its card" % id)
-	# R177: the heir rule is the heading's hover.
-	check(not visible_words(L).contains(Ledger.HEIR_RULE), tag + ": the heir rule is no longer a visible line")
+			row_audit(row, tag + " shared XP " + id, k)
+			check(card.get_global_rect().grow(1.0).encloses(row.get_global_rect()), tag + ": shared XP %s readout stays inside its card" % id)
+	# R177: the shared XP rule is the heading's hover.
+	check(not visible_words(L).contains(Ledger.SHARE_RULE), tag + ": the shared XP rule is no longer a visible line")
 	var heading: Label = null
 	for item in L.ink:
-		if item["text"] == "PRIORITY TRAINING": heading = item["node"]
-	check(heading != null and heading.mouse_filter == Control.MOUSE_FILTER_PASS and heading.tooltip_text.contains(Ledger.HEIR_RULE), tag + ": the heir rule is the heading's hover")
+		if item["text"] == "FACTION MASTERY": heading = item["node"]
+	check(heading != null and heading.mouse_filter == Control.MOUSE_FILTER_PASS and heading.tooltip_text.contains(Ledger.SHARE_RULE), tag + ": the shared XP rule is the heading's hover")
 	row_audit(spot, tag + " spotlight", k)
 	# Hover and open everything: no height moves, no sound, nothing written (RULEBOOK 9.9).
 	var ear := Ear.new()
@@ -278,11 +277,11 @@ func db1_case(tag: String, records: Array) -> void:
 	for n in spot.find_children("*", "Control", true, false):
 		if n.name == "LossSpot" or str(n.name).begins_with("LossFace") or n.name == "SpotMore": targets.append(n)
 	for n in L.find_children("*", "Control", true, false):
-		if n.name in ["RenownThreshold", "HeirThreshold", "NextUnlock"]: targets.append(n)
+		if n.name in ["RenownThreshold", "SharedThreshold", "NextUnlock"]: targets.append(n)
 	if heading != null: targets.append(heading)
 	for n in targets:
 		if not (n as Control).is_visible_in_tree() or not root.get_visible_rect().has_point((n as Control).get_global_rect().get_center()): continue
-		await hover_quiet(n, ear, tag, n.name == "HeirThreshold")   # an heir readout sits on its card, which cues once
+		await hover_quiet(n, ear, tag, false)
 		n.get_tooltip(n.get_local_mouse_position())
 		check(is_equal_approx(L.sheet_content.size.y, page_h) and is_equal_approx(spot.size.y, spot_h), tag + ": hovering " + n.name + " moves no height")
 	Kit.sound = old_sound
@@ -310,13 +309,13 @@ func db1_trims() -> void:
 	for item in L.ink:
 		if item["text"] == "No ships still flying.": none = item["node"]
 	check(none != null and none.mouse_filter == Control.MOUSE_FILTER_PASS and none.tooltip_text.contains("The fleet and its losses are recorded."), tag + ": the record note is the line's hover")
-	# The compact sheet (a small window) keeps the spotlight and puts the heir rule on its heading too.
+	# The compact sheet (a small window) keeps the spotlight and puts the shared XP rule on its heading too.
 	root.size = Vector2i(1100, 680); ui._rescale()
 	debrief(2)
 	await frames()
 	L = ui.debrief
 	check(L._compact and L.find_child("LossSpotlight", true, false) != null, "DB1 compact: the spotlight is on the small-window sheet")
-	check(not visible_words(L).contains(Ledger.HEIR_RULE), "DB1 compact: the heir rule is a hover")
+	check(visible_words(L).contains(Ledger.SHARE_RULE), "DB1 compact explains the quarter share")
 	root.size = Vector2i(1920, 1080); ui._rescale()
 
 # ---------------------------------------------------------------- the wreck ledger
@@ -375,25 +374,25 @@ func wreck_checks() -> void:
 		var hold: int = C.RUN["inventory"].size()
 		var expect: int = C.RUN["fleet"].filter(func(s): return C.fitBlock(s, y["mod"]) == "").size()
 		var pick_mod: Control = l.find_child("Pick_mod", true, false)
-		check(top.get_meta("hold") == hold and low.get_meta("fits") == expect
+		check(_meta(top, "hold") == hold and _meta(low, "fits") == expect
 			and pick_mod.tooltip_text.contains("Hold %d \u2192 %d. Fits %d of %d ship" % [hold, hold + 1, expect, C.RUN["fleet"].size()]),
 			tag + ": refit: the hold %d to %d (issue 4054 B1 arrow) and %d of %d ships that fit are the choice's hover" % [hold, hold + 1, expect, C.RUN["fleet"].size()])
 		if expect > 0:
 			# Issue 4030 R3: the Fit on buttons already make the choice clear, so no Hold or Fits clutter shows.
 			check(top.find_child("Was", true, false) == null and low.find_child("FitWords", true, false) == null
-				and l.find_children("*", "Button", true, false).any(func(b): return str(b.get_meta("press_act", "")) == "fitWreckRefit"),
+				and l.find_children("*", "Button", true, false).any(func(b): return str(_meta(b, "press_act", "")) == "fitWreckRefit"),
 				tag + ": refit: with Fit on buttons shown, no hold or fit count clutter (R3)")
 			# Issue 4054 B6: one line says what the refit does, and the Fit onto buttons follow it with no empty band
 			var gist: Label = top.find_child("RefitEffect", true, false)
 			var fit_btn: Control = null
 			for b in l.find_children("*", "Button", true, false):
-				if str(b.get_meta("press_act", "")) == "fitWreckRefit": fit_btn = b; break
+				if str(_meta(b, "press_act", "")) == "fitWreckRefit": fit_btn = b; break
 			check(gist != null and gist.text == l.refit_gist(y["mod"]) and gist.text != "" and not low.visible and fit_btn != null
 				and fit_btn.get_global_rect().position.y - gist.get_global_rect().end.y < float(UiScale.px(30, k)),
 				tag + ": refit: a one-line summary sits right over the Fit onto buttons (issue 4054 B6)")
 		else:
 			check((top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
-			check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
+			check(_meta(top.find_child("Glyph", true, false), "glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
 		check(low.mouse_filter == Control.MOUSE_FILTER_PASS and low.tooltip_text.contains("Bright Censure") and low.tooltip_text.contains("Quiet Resolve"), tag + ": refit: the ship list is the hover")
 		var mod_d := str(C.MODULES[y["mod"]]["d"])
 		check(not visible_words(l).contains(mod_d) and pick_mod.tooltip_text.contains(mod_d), tag + ": R177: the refit's effect is the choice's hover")
@@ -406,7 +405,7 @@ func wreck_checks() -> void:
 		await frames()
 		top = l.consequence.find_child("ConsequenceTop", true, false)
 		var funds: float = C.hullFunds()
-		check(top.get_meta("purse") == "credits" and funds == float(C.RUN["credits"]) and top.get_meta("funds") == funds and top.get_meta("after") == funds + float(y["cred"])
+		check(_meta(top, "purse") == "credits" and funds == float(C.RUN["credits"]) and _meta(top, "funds") == funds and _meta(top, "after") == funds + float(y["cred"])
 			and (top.find_child("Was", true, false) as Label).text == C.numstr(funds) and (top.find_child("Now", true, false) as Label).text == C.numstr(funds + float(y["cred"])),
 			tag + ": credits: %s > %s" % [C.numstr(funds), C.numstr(funds + float(y["cred"]))])
 		heights["cred"] = l.consequence.size.y
@@ -423,7 +422,7 @@ func wreck_checks() -> void:
 		l.choose("mod")
 		await frames()
 		low = l.consequence.find_child("ConsequenceLow", true, false)
-		check(low.get_meta("fits") == 0 and low.find_child("FitMark", true, false).get_meta("glyph") == &"warn" and (low.find_child("FitWords", true, false) as Label).text == "No free refit slot in the fleet now", tag + ": full slots: the warning shape and the reason")
+		check(_meta(low, "fits") == 0 and _meta(low.find_child("FitMark", true, false), "glyph") == &"warn" and (low.find_child("FitWords", true, false) as Label).text == "No free refit slot in the fleet now", tag + ": full slots: the warning shape and the reason")
 		check(low.tooltip_text.contains("Slots taken by") and not visible_words(l).contains("Slots taken by"), tag + ": R177: each ship's block is the hover, not a visible line")
 		check(absf(l.consequence.size.y - heights["cred"]) < 0.5, tag + ": the warning keeps the block's height")
 		# RULEBOOK 9.9: pick and hover everything.
@@ -461,10 +460,10 @@ func tow_checks() -> void:
 	await frames()
 	var top: Control = l.consequence.find_child("ConsequenceTop", true, false)
 	var used: float = C.fleetCP(); var cap: float = C.commandCap()
-	check(top.get_meta("used") == used and top.get_meta("after") == used + cp and top.get_meta("cap") == cap, "tow: command points %s > %s / %s" % [C.numstr(used), C.numstr(used + cp), C.numstr(cap)])
-	check((top.find_child("Now", true, false) as Label).text == C.numstr(used + cp) + " / " + C.numstr(cap) and top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", "tow: the projection reads in the kit's delta and chevron")
+	check(_meta(top, "used") == used and _meta(top, "after") == used + cp and _meta(top, "cap") == cap, "tow: command points %s > %s / %s" % [C.numstr(used), C.numstr(used + cp), C.numstr(cap)])
+	check((top.find_child("Now", true, false) as Label).text == C.numstr(used + cp) + " / " + C.numstr(cap) and _meta(top.find_child("Glyph", true, false), "glyph") == &"up_better", "tow: the projection reads in the kit's delta and chevron")
 	var gauge: Control = top.find_child("CpGauge", true, false)
-	check(gauge != null and gauge.get_meta("t3_style") == &"gauge" and is_equal_approx(gauge.get_meta("t3_fill"), (used + cp) / cap), "tow: the kit's level gauge shows the fleet after the tow")
+	check(gauge != null and _meta(gauge, "t3_style") == &"gauge" and is_equal_approx(_meta(gauge, "t3_fill"), (used + cp) / cap), "tow: the kit's level gauge shows the fleet after the tow")
 	var stats: Label = l.consequence.find_child("TowStats", true, false)
 	var th: Vector2 = l.tow_hull(hull)
 	check(stats != null and stats.text.begins_with(C.clsName(C.HULLS[hull]["cls"])) and stats.text.contains("%s / %s hull (35%%)" % [C.numstr(th.x), C.numstr(th.y)]),
@@ -477,14 +476,15 @@ func tow_checks() -> void:
 	await frames()
 	l = ledger()
 	var blocked: Control = l.find_child("TowBlocked", true, false)
-	check(not "tow" in l.options(0) and blocked != null and blocked.find_child("Glyph", true, false).get_meta("glyph") == &"warn", "tow over the cap: the warning shape, and tow is not offered")
+	check(not "tow" in l.options(0) and blocked != null and _meta(blocked.find_child("Glyph", true, false), "glyph") == &"warn", "tow over the cap: the warning shape, and tow is not offered")
 	var need: Label = blocked.find_child("TowNeed", true, false) if blocked != null else null
 	check(need != null and need.text == "%s / %s CP, needs %s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap()), C.numstr(cp)] and visible_words(l).contains("No command points left to tow this wreck."), "tow over the cap: the exact reason")
 	if blocked != null: row_audit(blocked, "tow over the cap", ui.k)
 
 func chorus_checks() -> void:
 	salvage_run("chorus")
-	victory([{"name": "Meridian picket", "tpl": directorate("Frigate"), "fac": "hegemony", "cp": 1, "cause": "melt", "by": "Bright Censure"}])
+	victory([{"name": "Meridian picket", "tpl": directorate("Frigate"), "fac": "hegemony", "cp": 1, "cause": "melt", "by": "Bright Censure"},
+		{"name": "Second wreck", "tpl": "penitent", "cp": 2, "cause": "blast", "wk": ["gauss"]}])
 	await frames()
 	var l := ledger()
 	check(l.choose("cred"), "Chorus: digest can be picked")
@@ -492,7 +492,7 @@ func chorus_checks() -> void:
 	var top: Control = l.consequence.find_child("ConsequenceTop", true, false)
 	var gain := float(C.W["wrecks"][0]["yield"]["cred"])
 	var bio := float(C.RUN["bio"])
-	check(bio >= 77.0 and top.get_meta("purse") == "bio" and top.get_meta("funds") == bio and top.get_meta("after") == bio + gain
+	check(bio >= 77.0 and _meta(top, "purse") == "bio" and _meta(top, "funds") == bio and _meta(top, "after") == bio + gain
 		and visible_words(top).contains("Biomass") and not visible_words(top).contains("Credits"), "Chorus: biomass %s > %s, not credits" % [C.numstr(bio), C.numstr(bio + gain)])
 	# Issue 4030 R3: Vault spoils folds into VictoryTally alongside Spoils in both credits and biomass purses, while
 	# non-purse extras (Vault refit) remain visible on the card.
@@ -557,3 +557,7 @@ func run() -> void:
 	print("Debrief and wreck Wave 2D: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static()
 	quit(0 if failures == 0 else 1)
+
+
+static func _meta(node, key, fallback = null) -> Variant:
+	return node.get_meta(key) if node != null and node.has_meta(key) else fallback

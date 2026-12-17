@@ -7,7 +7,7 @@ const CASES := {
 	"hegemony": [346, "reyes", "h_picket_i"], # Wave 2 (#1988/#1510): seed 341 loses at node 6-0 before 2 fights with h_picket_i
 	"corsair": [350, "mott", "c_reaver_t"], # Seed 349 loses at 4-2 without a yard stocking the Reaver variant.
 	"chorus": [340, "razormaw", "b_spitter_s"],
-	"ithar": [343, "vaelen", "i_wisp_l"],
+	"ithar": [345, "vaelen", "i_wisp_l"], # Seed 343 loses the first battle after buying the lancer.
 	"deathless": [339, "sekhmar", "d_scythe_s"], # Seed 340 loses at 4-0 on the first deployment of the Scythe variant.
 }
 

@@ -130,7 +130,7 @@ func walk(c, fac: String, a: String, b: String) -> void:
 		if not c.eventOptOk(o): continue
 		start(c, fac, flags)
 		check(c.showBeat3(), label + ": " + str(o["k"]) + " decision opens")
-		var saint := {}   # issue 2351: Seren's shard spends one piece of salvage, repairs 50% and gives 15 XP
+		var saint := {}   # The shard trades one relic for next-battle damage and captain XP.
 		if str(o["k"]) == "vs_lit_saint":
 			for sh in c.RUN["fleet"]: sh["hp"] = float(c.jsround(float(c.derive(sh)["maxHp"]) * 0.4))
 			saint = {"relics": c.RUN["relics"].size(), "hp": c.RUN["fleet"].map(func(sh): return float(sh["hp"])), "xp": c.RUN["fleet"].map(func(sh): return float(sh["cap"]["xp"]))}
@@ -144,8 +144,8 @@ func walk(c, fac: String, a: String, b: String) -> void:
 		if not saint.is_empty():
 			check(c.RUN["relics"].size() == int(saint["relics"]) - 1, label + ": the shard spends one piece of salvage")
 			for j in range(c.RUN["fleet"].size()):
-				var sh: Dictionary = c.RUN["fleet"][j]; var mx: float = float(c.derive(sh)["maxHp"])
-				check(float(sh["hp"]) == min(mx, float(saint["hp"][j]) + c.jsround(mx * 0.5)), label + ": the shard repairs ship " + str(j) + " by 50%")
+				var sh: Dictionary = c.RUN["fleet"][j]
+				check(float(sh.hp) == saint.hp[j] and is_equal_approx(c.RUN.storyNext.dmgPct, 0.1), label + ": the shard primes next-battle damage")
 				check(float(sh["cap"]["xp"]) == float(saint["xp"][j]) + 15.0, label + ": the shard gives captain " + str(j) + " 15 XP")
 		for j in range(before.size()):
 			var sh: Dictionary = c.RUN["fleet"][j]; var was: Dictionary = before[j]
@@ -199,9 +199,7 @@ func payout_b2(c, label: String, b: String, was: Dictionary) -> void:
 			check(c.RUN["fleet"].size() == int(was["n"]) + 1 and str(c.HULLS[c.RUN["fleet"][-1]["tpl"]]["n"]) == "Eclipse mote", label + ": broke adds one Eclipse mote")
 			check(clock == clock_up, label + ": broke moves the clock on 1 (" + str(clock) + ")")
 		"dd_lawful":
-			for i in range(int(was["n"])):
-				var sh: Dictionary = c.RUN["fleet"][i]; var mx: float = float(c.derive(sh)["maxHp"])
-				check(float(sh["hp"]) == min(mx, float(was["hp"][i]) + c.jsround(mx * 0.2)), label + ": lawful repairs ship " + str(i) + " by 20%")
+			check(cred == 50.0, label + ": lawful releases the compliance payment")
 			check(c.RUN["fleet"].size() == int(was["n"]) and clock == 1.0, label + ": lawful adds no ship and leaves the clock")
 		"hg_left":
 			check(cred == 80.0 and clock == clock_up, label + ": stay on schedule pays 80 credits and moves the clock on 1 (" + str(cred) + ", " + str(clock) + ")")

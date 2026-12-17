@@ -7,8 +7,7 @@ extends SceneTree
 #   - the dossier's crest watermark is the faction's authored crest, faint (alpha at most 0.12), takes no mouse, and every
 #     word on the dossier keeps 4.5 to 1 over the watermark's brightest possible pixel;
 #   - the starting fleet keeps one silhouette per ship; headless the live flagship falls back to them alone;
-#   - Mastery's readout and notch match C.masteryXP and the thresholds (C.MASTERY_XP, or LINEAGE_XP for a lineage
-#     admiral): XP to go, the notch on the next level's cell, the perk and its effect on the hover;
+#   - Mastery's readout and notch match C.masteryXP and LINEAGE_XP, from first unlock to final mastery.
 #   - R177: the faction blurb shows how the fleet fights and its history is on the hover (MOUSE_FILTER_PASS), nothing lost;
 #   - 17 px floor, no overlap in the new rows, zero scroll at 1080p; at 1280x1024 no more scroll than AD-4's worst at
 #     Normal and Large, and the new rows never wider than AD-4's (so the dossier never widens) at every scale.
@@ -105,12 +104,12 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	var well: PanelContainer = page.find_child("FactionDiagram", true, false)
 	var d = well.find_child("DeskDiagram", true, false) if well != null else null
 	var want: Vector2 = Diagram.SIZE_COMPACT if ui._desk_compact else Diagram.SIZE
-	check(well != null and well.get_meta("t3_style", &"") == &"recess" and d != null and d.fac == fac
+	check(well != null and _meta(well, "t3_style", &"") == &"recess" and d != null and d.fac == fac
 		and d.hull != null and d.hull.get_width() > 0
 		and d.custom_minimum_size == Vector2(T3.px(want.x, k), T3.px(want.y, k)) and absf(d.size.y - d.custom_minimum_size.y) <= 1.0
 		and d.tooltip_text.contains(str(Diagram.MOVES[fac])) and d.mouse_filter == Control.MOUSE_FILTER_PASS
 		and not d._shapes.is_empty(), tag + " the faction diagram: its recess, cruiser silhouette, constant size, this faction, its hover")
-	check(d != null and is_equal_approx(float(d.get_meta("draw_k", 1.0)), 1.5), tag + " issue 4030: the diagram's marks draw 1.5x inside the same box")
+	check(d != null and is_equal_approx(float(_meta(d, "draw_k", 1.0)), 1.5), tag + " issue 4030: the diagram's marks draw 1.5x inside the same box")
 	check(d != null and d.beat == 1.0 and not d.is_processing(), tag + " Reduce Motion: the diagram is its still pose")
 	var name_l: Label = page.find_child("FactionName", true, false)
 	check(well != null and name_l != null and well.get_global_rect().position.x >= name_l.get_global_rect().end.x - 1.0
@@ -159,13 +158,12 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	var xp: float = C.masteryXP(id)
 	var lvl: int = C.masteryLevel(id)
 	var nxt = thresholds[lvl + 1] if lvl + 1 < thresholds.size() else null
-	if C.LINEAGE_TREES.has(id) and C.lineageBuild(id)["capstone"] != null: nxt = C.capstoneMasteryNext(id)
 	var gauge: Control = m.find_child("T3LevelGauge", true, false) if m != null else null
 	var notches: Array = gauge.find_children("MasteryNotch", "", true, false) if gauge != null else []
 	var to_go: Label = ro.find_child("MasteryToGo", true, false) if ro != null else null
 	if nxt != null:
 		var rem := float(nxt) - xp
-		check(ro != null and float(ro.get_meta("xp")) == xp and float(ro.get_meta("next")) == float(nxt) and is_equal_approx(float(ro.get_meta("remaining")), rem)
+		check(ro != null and float(_meta(ro, "xp")) == xp and float(_meta(ro, "next")) == float(nxt) and is_equal_approx(float(_meta(ro, "remaining")), rem)
 			and to_go.text.begins_with(C.numstr(rem) + " XP to") and m.tooltip_text.contains(C.numstr(rem) + " XP to go") and m.mouse_filter == Control.MOUSE_FILTER_PASS,
 			tag + " Mastery readout: %s XP to go matches the save and the thresholds" % C.numstr(rem))
 		var ui_next: Dictionary = ui._mastery_next(id)
@@ -179,7 +177,7 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 	# R177 at a narrow window: the next-unlock line moves from the head to the hover, never lost; at 1080 it stays put
 	var nl: Label = m.find_child("MasteryNext", true, false) if m != null else null
 	var mright := str(ui._mastery_state(id).right)
-	if m != null and bool(m.get_meta("readout_inline", true)):
+	if m != null and bool(_meta(m, "readout_inline", true)):
 		check(nl != null and nl.text == mright and ro.get_parent().name == "BenchRow", tag + " the readout shares the bench line's row; the next-unlock line stays")
 	else:
 		check(res.y != 1080 and nl == null and m.tooltip_text.contains(mright) and ro.get_parent().name == "MasteryHead", tag + " narrow: the readout takes the head, the next-unlock line is on the hover")
@@ -266,11 +264,11 @@ func well_matches(tag: String, want: Array, alt: bool) -> void:
 	var names := []
 	for t in want[1]: names.append(str(C.HULLS[t]["n"]))
 	var tip_ok := fleet != null and fleet.tooltip_text.contains(", ".join(PackedStringArray(names))) and fleet.tooltip_text.contains("Flagship: " + str(C.HULLS[want[0]]["n"]) + ".")
-	check(fleet != null and str(fleet.get_meta("flag_hid", "")) == want[0] and fleet.get_meta("roster", []) == want[1], tag + ": the well's roster and flagship are the ones newRun launches (%s, %s)" % [want[0], str(want[1])])
+	check(fleet != null and str(_meta(fleet, "flag_hid", "")) == want[0] and _meta(fleet, "roster", []) == want[1], tag + ": the well's roster and flagship are the ones newRun launches (%s, %s)" % [want[0], str(want[1])])
 	check(ships.size() == want[1].size() and str(fleet.find_child("FleetCount", true, false).text).begins_with(str(want[1].size()) + " "), tag + ": one silhouette per ship and the count says %d" % want[1].size())
 	check(str(fleet.find_child("FleetTitle", true, false).text).begins_with("ALTERNATE " if alt else "STARTING ") and fleet.tooltip_text.begins_with("Alternate starting " if alt else "Starting "), tag + ": the title and hover say which fleet this is")
 	check(tip_ok, tag + ": the hover names every ship and the flagship")
-	check(pod != null and str(pod.get_meta("podium_key", "")).begins_with(want[0] + "|"), tag + ": the live podium turns the flagship newRun names (%s)" % (str(pod.get_meta("podium_key", "")) if pod != null else "none"))
+	check(pod != null and str(_meta(pod, "podium_key", "")).begins_with(want[0] + "|"), tag + ": the live podium turns the flagship newRun names (%s)" % (str(_meta(pod, "podium_key", "")) if pod != null else "none"))
 
 # Artoo on PR 4021: with Alternate picked the well previews the Alternate roster and its flagship. The fixture is an
 # owned desk admiral whose Alternate plan changes the flagship, found from the tables so it follows any rebalance.
@@ -405,9 +403,9 @@ func run() -> void:
 	check(sigs.size() == C.RUN_FACTIONS.size(), "six factions draw six different scenes (%d)" % sigs.size())
 	# the unpicked tiles say how they differ
 	var tiles: Array = ui.page_box.find_children("AdmiralPortrait", "Button", true, false)
-	var diffs := tiles.filter(func(t): return str(t.get_meta("press_arg", "")) != str(C.picked_admiral))
-	check(diffs.size() == 3 and diffs.all(func(t): return str(t.get_meta("hover_diff", "")).contains("Doctrine: ") and t.tooltip_text.contains(str(t.get_meta("hover_diff"))))
-		and str(tiles.filter(func(t): return str(t.get_meta("press_arg", "")) == str(C.picked_admiral))[0].get_meta("hover_diff", "x")) == "",
+	var diffs := tiles.filter(func(t): return str(_meta(t, "press_arg", "")) != str(C.picked_admiral))
+	check(diffs.size() == 3 and diffs.all(func(t): return str(_meta(t, "hover_diff", "")).contains("Doctrine: ") and t.tooltip_text.contains(str(_meta(t, "hover_diff"))))
+		and tiles.any(func(t): return str(_meta(t, "press_arg", "")) == str(C.picked_admiral) and _meta(t, "hover_diff", "x") == ""),
 		"each unpicked tile's hover names what it changes; the pick's has no diff")
 	# the beat: plays once, then holds still
 	prefs.settings.reduce_motion = false
@@ -443,7 +441,7 @@ func run() -> void:
 			var m = (n as MeshInstance3D).material_override
 			if m is ShaderMaterial and m.get_shader_parameter("gain") is float and float(m.get_shader_parameter("gain")) > 0.62 * ui.DESK_SUN_K + 0.001: loud_sun.append(str(n.name))
 			if m is StandardMaterial3D and (m as StandardMaterial3D).albedo_color != Color.BLACK: loud_sun.append("core " + str(n.name))
-	check(not stars.is_empty() and stars.all(func(st): return is_equal_approx(float(st.get_meta("desk_calmed", 0.0)), ui.DESK_SUN_K)) and loud_sun.is_empty(),
+	check(not stars.is_empty() and stars.all(func(st): return is_equal_approx(float(_meta(st, "desk_calmed", 0.0)), ui.DESK_SUN_K)) and loud_sun.is_empty(),
 		"the thumbnail's Hollow Sun is calmed to %.1f, core black (%d stars, loud: %s)" % [ui.DESK_SUN_K, stars.size(), str(loud_sun)])
 	ui._dirty = true; await frames(4)
 	check(is_instance_valid(pod) and ui.page_box.find_child("DeskPodium", true, false) == pod, "a redraw with the same flagship keeps the same podium")
@@ -472,9 +470,9 @@ func run() -> void:
 	for f in C.RUN_FACTIONS:
 		C.act("pickFaction", str(f)); await frames(3)
 		for t in ui.page_box.find_children("AdmiralPortrait", "Button", true, false):
-			var id := str(t.get_meta("press_arg", ""))
+			var id := str(_meta(t, "press_arg", ""))
 			if id == "" or C.admiralOwned(id): continue
-			locked_ok = locked_ok and str(t.get_meta("hover_diff", "")).contains("Locked. Unlock for " + C.numstr(C.ADMIRALS[id].cost) + " renown (you have 12)")
+			locked_ok = locked_ok and str(_meta(t, "hover_diff", "")).contains("Locked. Unlock for " + C.numstr(C.ADMIRALS[id].cost) + " renown (you have 12)")
 	check(locked_ok, "a locked tile's hover names its unlock cost and the renown in hand")
 	var before := state()
 	await hovers("locked profile", ear)
@@ -495,3 +493,7 @@ func run() -> void:
 	Podium.clear_static()
 	print("desk_wave2_check: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(0 if fails == 0 else 1)
+
+
+static func _meta(node, key, fallback = null) -> Variant:
+	return node.get_meta(key) if node != null and node.has_meta(key) else fallback

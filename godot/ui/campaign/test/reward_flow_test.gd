@@ -71,7 +71,7 @@ func kind() -> String:
 func control(action: String, arg := "", scope: Node = null) -> Control:
 	if scope == null: scope = ui.modal_box
 	for node in scope.find_children("*", "Control", true, false):
-		if node.get_meta("press_act", "") == action and node.get_meta("press_arg", "") == arg:
+		if _meta(node, "press_act", "") == action and _meta(node, "press_arg", "") == arg:
 			return node
 	return null
 
@@ -149,15 +149,15 @@ func promotion_words_check() -> void:
 	fixture()
 	var ship: Dictionary = C.RUN["fleet"][0]
 	ship["cap"]["pending"] = 1
-	ship["cap"]["offer"] = ["steady", "helm"]
+	ship["cap"]["offer"] = ["steady", "laststand"]
 	var steady := "Distance starts reducing this ship's accuracy 2 hexes later."
-	var helm := "This ship gains 1 movement point."
+	var last_stand := "Once per battle, this ship survives a killing hit with 1 hull left."
 	C.promotionsStep()
 	await frames()
-	check(kind() == "promotions" and words().contains(steady) and words().contains(helm), "C39: the battle promotion card says what each perk does for the ship")
+	check(kind() == "promotions" and words().contains(steady) and words().contains(last_stand), "C39: the battle promotion card says what each perk does for the ship")
 	C.promoteModal(ship["uid"], func(): pass)
 	await frames()
-	check(kind() == "promote" and words().contains(steady) and words().contains(helm), "C39: the single-captain card uses the same copy")
+	check(kind() == "promotions" and words().contains(steady) and words().contains(last_stand), "C39: the single-captain card uses the same copy")
 	var rules = preload("res://rules/rules.gd").new()
 	check(rules.load_tables("res://rules/data/tables.json") == "" and rules.PERKS == C.PERKS, "C39: both Godot perk tables agree")
 
@@ -301,11 +301,11 @@ func wreck_checks() -> void:
 		await frames()
 		var card := words()
 		check(card.contains(row[2] + ": no module or hull recovered, +30% credits."), "wreck names cause and credits bonus for " + row[2])
-		check(card.contains("Strip for credits") and card.contains("+36 credits"), "exact rounded credit payout is shown")
-		check(offers() == ["cred"], "only credits are offered for a scrapped wreck")
-		var credits: float = C.RUN["credits"]
-		take("cred")
-		check(C.RUN["credits"] == credits + 36 and C.RUN["inventory"].is_empty(), "claim pays the existing credit amount once")
+		check(card.contains("Salvage from") and card.contains("+36 credits"), "the receipt shows the exact rounded salvage")
+		check(offers().is_empty(), "no redundant scrap choice")
+		var credits: float = C.RUN.credits
+		await reload()
+		check(C.RUN.credits == credits and words().contains("+36 credits"), "the receipt survives reload without paying twice")
 
 func blocked_tow_check() -> void:
 	fixture()
@@ -341,7 +341,7 @@ func won_checks() -> void:
 	victory({"name": "Broken Crown", "tpl": "penitent", "cp": 2, "cause": "blast"}, {"k": "mod"})
 	C.RUN["reward"]["modOffer"] = [REFIT, "hangar"]
 	await frames()
-	take("cred")
+	click("rewardNext", "")
 	await frames()
 	check(kind() == "mod" and C.RUN["inventory"].is_empty(), "the won offer opens without a grant")
 	check(control("fitRewardRefit", "hangar:" + uid) == null, "incompatible hulls are excluded even with a free slot")
@@ -369,7 +369,7 @@ func double_click_reward_check() -> void:
 	var uid: String = ship["uid"]
 	victory({"name": "Broken Crown", "tpl": "penitent", "cp": 2, "cause": "blast"}, {"k": "mod"})
 	C.RUN["reward"]["modOffer"] = [REFIT]
-	C.act("takeSalvage", "0:cred")
+	C.act("rewardNext")
 	await frames()
 	var fit := control("fitRewardRefit", REFIT + ":" + uid) as Button
 	check(fit != null, "quick-fit button is present for the double click")
@@ -402,7 +402,7 @@ func full_reward_check() -> void:
 	var slot_count: int = ship["mods"].size()
 	victory({"name": "Broken Crown", "tpl": "penitent", "cp": 2, "cause": "blast"}, {"k": "mod"})
 	C.RUN["reward"]["modOffer"] = [REFIT]
-	C.act("takeSalvage", "0:cred")
+	C.act("rewardNext")
 	await frames()
 	check(control("fitRewardRefit", REFIT + ":" + uid) == null and words().contains(C.fitBlock(ship, REFIT)) and C.fitBlock(ship, REFIT).contains("taken by"), "a full fleet sees why it cannot fit a won refit (names what fills the slot)")
 	C.act("fitRewardRefit", REFIT + ":" + uid)
@@ -472,3 +472,7 @@ func run() -> void:
 	await frames()
 	if failures == 0: print("PASS: wreck payouts, reward quick-fit, paid refits, full slots, Continue, captain fates and promotion wording")
 	quit(0 if failures == 0 else 1)
+
+
+static func _meta(node, key, fallback = null) -> Variant:
+	return node.get_meta(key) if node != null and node.has_meta(key) else fallback

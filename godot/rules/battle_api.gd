@@ -140,11 +140,15 @@ func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 	if S.has("encounterCurve"): run["encounterCurve"] = S["encounterCurve"]
 	if R.jt(S.get("aspect")): run["aspect"] = S.aspect
 	if S.get("heat") != null: run["heat"] = S.heat.duplicate()
-	if S.get("class_track") != null: run["classTrack"] = S.class_track.duplicate()
 	if S.get("lineage") != null: run["lineage"] = S.lineage.duplicate(true)   # issue #305: the run snapshot of the flown admiral's tree
 	if S.get("cmdOverride") != null: run["cmdOverride"] = S.cmdOverride.duplicate(true)   # issue 1651: a Command swapped in by Mastery III (its own rider follows it)
 	R.RUN = run
 	for t in S.fleet: run["fleet"].append(R.newShip(t, R.jt(S.get("vet"))))
+	if S.get("marks") is Array:
+		for i in range(min(S.marks.size(), run["fleet"].size())):
+			var ship: Dictionary = run["fleet"][i]
+			ship["mk"] = S.marks[i]
+			ship["hp"] = R.derive(ship)["maxHp"]
 	if S.get("mods") is Array:   # issue 1653: refits per fleet ship, in fleet order
 		for i in range(min(S.mods.size(), run["fleet"].size())): run["fleet"][i]["mods"] = S.mods[i].duplicate()
 	run["flagUid"] = run["fleet"][0]["uid"]

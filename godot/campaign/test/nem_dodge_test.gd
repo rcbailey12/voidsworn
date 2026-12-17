@@ -195,7 +195,7 @@ func _at_service(c, kind: String) -> bool:
 	if kind == "shipyard": return c.page.get("kind") == "shipyard" and c.modal_d == null
 	if c.modal_d == null: return false
 	if kind == "event": return c.modal_d["kind"] == "event"
-	return c.modal_d["kind"] == "repair_stop" and c.modal_d["data"]["kind"] == kind
+	return c.modal_d["kind"] == "repair_stop" and c.modal_d["data"]["kind"] == "drydock"
 
 # A meeting at a rest stop replays the same fight after a reload (Artoo, PR 1197): the stop carries a battle seed like a fight
 # stop. For a map made now and for an old map whose column 4 rest stop has no seed: opening the saved map twice gives the

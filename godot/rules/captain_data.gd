@@ -19,10 +19,11 @@ static func identity_hash(value: String) -> int:
 	return hash_word
 
 
-static func perk_pool(known: Array, owned: Array, ship: Dictionary, can_brace: bool, cooldown: float, launches_wings: bool) -> Array:
-	var available := known.filter(func(perk): return not owned.has(perk))
-	if ship.shMax <= 0: available.erase("deflector")
-	if not can_brace: available.erase("stubborn")
+# Keep PERKS intact so an old officer's earned traits still work, but only offer these eight.
+const ACTIVE_PERKS := ["steady", "broad", "lanceadept", "rapid", "wing", "hunter", "laststand", "flanker"]
+
+static func perk_pool(owned: Array, ship: Dictionary, cooldown: float, launches_wings: bool) -> Array:
+	var available := ACTIVE_PERKS.filter(func(perk): return not owned.has(perk))
 	if cooldown <= 1: available.erase("rapid")
 	if not launches_wings: available.erase("wing")
 	if not ship.weapons.any(func(w): return w.arc in ["P", "S"]): available.erase("broad")

@@ -46,7 +46,7 @@ func key(code: Key) -> void:
 
 func find_button(host: Node, title: String) -> Button:
 	for n in host.find_children("*", "Button", true, false):
-		if n.is_visible_in_tree() and (n.text == title or n.get_meta("disclosure", "") == title or n.get_meta("link_text", "") == title):   # link_text: a kit key hint (issue 3894)
+		if n.is_visible_in_tree() and (n.text == title or _meta(n, "disclosure", "") == title or _meta(n, "link_text", "") == title):   # link_text: a kit key hint (issue 3894)
 			return n
 	return null
 
@@ -76,8 +76,8 @@ func inspect(host: Node, caption: String) -> void:
 	for n in host.find_children("*", "Control", true, false):
 		if not n.is_visible_in_tree() or not n.has_meta("text_role"): continue
 		if not (n is Label or n is Button or n is LineEdit) or n.text.is_empty(): continue
-		var screen: String = n.get_meta("text_screen")
-		var role: String = n.get_meta("text_role")
+		var screen: String = _meta(n, "text_screen")
+		var role: String = _meta(n, "text_role")
 		var id := screen + " / " + role
 		if n.text.length() > str(longest.get(id, "")).length(): longest[id] = n.text
 		var budget := Kit.text_cap(screen, role)
@@ -242,13 +242,13 @@ func _screens() -> void:
 	inspect(ui.page_box, tag)
 	if root.size == Vector2i(1920, 1080):
 		for n in ui.page_box.find_children("*", "Label", true, false):
-			if n.text != "Daybreak-class dreadnought" or n.get_meta("text_role", "") != "stock name": continue
+			if n.text != "Daybreak-class dreadnought" or _meta(n, "text_role", "") != "stock name": continue
 			var live: String = n.text
 			var face: Font = n.get_theme_font("font")
 			var size: int = n.get_theme_font_size("font_size")
-			check(Kit.text_issue(live, n.get_meta("text_screen"), n.get_meta("text_role"), face, size, n.size.x).is_empty(), "the real Daybreak name fits")
+			check(Kit.text_issue(live, _meta(n, "text_screen"), _meta(n, "text_role"), face, size, n.size.x).is_empty(), "the real Daybreak name fits")
 			n.text = "A".repeat(37)
-			injected = Kit.text_issue(n.text, n.get_meta("text_screen"), n.get_meta("text_role"), face, size, n.size.x)
+			injected = Kit.text_issue(n.text, _meta(n, "text_screen"), _meta(n, "text_role"), face, size, n.size.x)
 			n.text = live
 			break
 	await shot("04_shipyard_summary")
@@ -261,7 +261,7 @@ func _screens() -> void:
 	await shot("05_full_specs")
 	if shots != "":
 		for n in ui.page_box.find_children("*", "Label", true, false):
-			if n.is_visible_in_tree() and n.get_meta("text_role", "") == "gun" and not n.tooltip_text.is_empty():
+			if n.is_visible_in_tree() and _meta(n, "text_role", "") == "gun" and not n.tooltip_text.is_empty():
 				var ancestor: Node = n.get_parent()
 				while ancestor != null and not ancestor is ScrollContainer: ancestor = ancestor.get_parent()
 				if ancestor != null: ancestor.ensure_control_visible(n)
@@ -301,7 +301,7 @@ func _screens() -> void:
 	await settle()
 	inspect(ui.debrief, tag)
 	await shot("08_run_debrief")
-	check(ui.debrief.exits.all(func(b): return b.disabled), tag + " debrief exits start gated")
+	check(ui.debrief.exits.size() == 2 and ui.debrief.exits.all(func(b): return not b.disabled), tag + " a saved debrief needs no extra choice")
 	await click(ui.debrief, "The record")
 	var ledger := Focus.top_panel()
 	check(ledger != null and words(ledger).contains("fleet"), tag + " full run ending is in The record")
@@ -356,3 +356,6 @@ func _screens() -> void:
 	check(root.gui_get_focus_owner() == find_button(ui.modal_box, "Keep it"), tag + " destructive modal focuses Keep it")
 	await key(KEY_ESCAPE)
 	check(c.modal_d == null, tag + " Escape keeps the run")
+
+static func _meta(node, key, fallback = null) -> Variant:
+	return node.get_meta(key) if node.has_meta(key) else fallback

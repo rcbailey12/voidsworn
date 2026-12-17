@@ -872,7 +872,7 @@
   "rounds": 12,
   "bot": "full",
   "map": "open",
-  "note": "Stream B step 1: Hegemony synchronized fire on both sides (anchors, the sync mark, losing the anchor), Hegemony ion locking shield regen, the drill verb (sync radius 4, +20%), class refit track",
+  "note": "Stream B step 1: Hegemony synchronized fire on both sides (anchors, the sync mark, losing the anchor), Hegemony ion locking shield regen, the drill verb (sync radius 4, +20%), Mk II interdictors",
   "seed": 26026,
   "sector": 2,
   "admiral": "kassar",
@@ -893,10 +893,7 @@
    "h_picket"
   ],
   "verb": "drill",
-  "class_track": {
-   "Destroyer": 2,
-   "Frigate": 1
-  }
+  "marks": [1, 2, 2, 1, 1]
  },
  "s27": {
   "obj": "rout",

@@ -35,6 +35,8 @@ func _count(seed: int) -> Array[String]:
 	c.rng.rnd_seed(seed)
 	c.newRun("vex", "voidsworn")
 	c.mapScreen()
+	if seed % 2 == 0:
+		for ship in c.RUN.fleet: c.addXp(ship, 79)
 	c.act("enterNode", c.availableNodes()[0])
 	if c.page.get("kind") != "battle":
 		printerr("seed %d did not open the first battle" % seed)
@@ -77,23 +79,23 @@ func _check_repairs() -> bool:
 			var credits: float = c.RUN["credits"]
 			var expected := []
 			var hp_before := []
-			var rate: float = (0.6 if kind == "drydock" else 0.2) * c.repairMult()
+			var rate: float = 0.6 * c.repairMult()
 			if choice == "stipend": rate /= 2
 			for s in c.RUN["fleet"]:
 				var mx: float = c.derive(s)["maxHp"]
 				s["hp"] = floor(mx / 2)
 				hp_before.append(s["hp"])
-				expected.append(s["hp"] + (ceil((mx - s["hp"]) * rate) if kind == "drydock" else c.jsround(mx * rate)))
+				expected.append(s["hp"] + ceil((mx - s["hp"]) * rate))
 			c.mapScreen(); c.act("enterNode", id)
 			c.titleScreen(); c.act("continueRun")
 			if c.modal_d == null or c.modal_d["kind"] != "repair_stop" or c.screen_acts().size() != 2 or c.RUN["credits"] != credits or _fleet_hp(c) != hp_before:
 				failures += 1; printerr("%s did not restore both unpaid choices" % kind); continue
 			c.act("repairStop", choice)
 			c.act("repairStop", choice)
-			var payout: int = (35 if kind == "drydock" else 15) if choice == "stipend" else 0
+			var payout: int = 35 if choice == "stipend" else 0
 			if _fleet_hp(c) != expected or c.RUN["credits"] != credits + payout or not c.jt(c.findNode(id).get("done")) or c.modal_d != null:
 				failures += 1; printerr("%s %s did not apply the expected hull and credits exactly once" % [kind, choice])
-	print("repair stops: both choices at drydock and field repairs, including reload and repeat click (%d failed)" % failures)
+	print("repair stops: both choices at new and legacy repair stops, including reload and repeat click (%d failed)" % failures)
 	return failures == 0
 
 func _fleet_hp(c) -> Array:

@@ -15,12 +15,12 @@ func _init() -> void:
 		printerr(error); quit(1); return
 	c.fixed_clock = true
 	c.META["admirals"]["vaelen"] = true
-	for run in range(5):
+	for run in range(2):
 		c.newRun("vaelen", "ithar")
-		c.RUN["stats"]["battles"] = 15
+		c.RUN["stats"]["battles"] = 30
 		c.endRun(false)
 		c.RUN = null
-	check(c.masteryXP("vaelen") == 75 and c.masteryLevel("vaelen") == 5, "five runs earn the first tree pick")
+	check(c.masteryXP("vaelen") == 60 and c.masteryLevel("vaelen") == 5, "two runs earn the first tree pick")
 	check(not c.lineagePick("vaelen:A:1:0"), "cannot skip a tier")
 	c.act("lineage", "vaelen"); c.act("offerLineage", "vaelen:A:0:0")
 	check(c.lineageBuild("vaelen")["picks"].is_empty(), "preview does not spend the pick")
@@ -75,7 +75,7 @@ func _init() -> void:
 	for id in ["nekhet", "sekhmar", "anuket", "khepra"]:
 		for n in c.lineageNodes(id):
 			check(not ("shield" in str(n["d"]).to_lower()), "Eclipse tree does not touch shields: " + str(n["key"]))
-	for pair in [[0,0],[6,1],[16,2],[30,3],[50,4],[74,4],[75,5],[109,5],[110,6],[159,6],[160,7],[229,7],[230,8]]:
+	for pair in [[0,0],[6,1],[16,2],[30,3],[45,4],[59,4],[60,5],[89,5],[90,6],[129,6],[130,7],[179,7],[180,8],[250,9],[340,10],[460,11]]:
 		c.META["mastery"]["vaelen"] = pair[0]
 		check(c.masteryLevel("vaelen") == pair[1], "XP threshold " + str(pair[0]))
 	var old = c.defaultMeta(); old.erase("lineage")
