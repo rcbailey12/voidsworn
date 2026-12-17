@@ -4214,43 +4214,19 @@ func repairSection(t, sec, frac) -> bool:
 		if jt(t.get("secSave")):
 			t["turns"] = t["secSave"]["turns"]; t["ev"] = t["secSave"]["ev"]; t["secSave"] = null
 	return true
-func _regrow_sections(u) -> void:
+func _regrow_sections(u, healed) -> void:
 	if not (u.get("sec") is Dictionary): return
-	var sections = u["sec"]
-	var total = 0
-	var capacity = 0
-	for s in sections.values():
-		total += s["hp"]
-		capacity += s["max"]
-	# Section caps are rounded separately and can fall one point short.
-	if capacity < u["maxHp"]:
-		sections["mid"]["max"] += u["maxHp"] - capacity
-		capacity = u["maxHp"]
-	var left = u["hp"] - total
-	if left < 0:
-		# A hit can spill past a broken section. Keep every working section intact.
-		var excess = -left
-		var removable = 0
-		for s in sections.values(): removable += max(0, s["hp"] - 1)
-		for s in sections.values():
-			if removable <= 0 or excess <= 0: break
-			var room = max(0, s["hp"] - 1)
-			var take = JSM.jsround(float(room) * excess / removable)
-			s["hp"] -= take
-			excess -= take
-			removable -= room
-		return
-	var missing = capacity - total
-	for k in sections:
-		var s = sections[k]
-		var room = s["max"] - s["hp"]
-		if left <= 0 or missing <= 0: break
-		var add = min(room, JSM.jsround(float(room) * left / missing))
-		if add > 0:
-			if jt(s.get("broken")): repairSection(u, k, float(add) / s["max"])
+	# Overflow damages the hull independently. Spend only this heal, restoring disabled systems first.
+	for broken in [true, false]:
+		for k in u["sec"]:
+			if healed <= 0: return
+			var s = u["sec"][k]
+			if jt(s.get("broken")) != broken: continue
+			var add = min(healed, s["max"] - s["hp"])
+			if add <= 0: continue
+			if broken: repairSection(u, k, float(add) / s["max"])
 			else: s["hp"] += add
-		left -= add
-		missing -= room
+			healed -= add
 
 func damageSection(t, sec, dmg, by) -> void:
 	if not jt(t.get("sec")) or not jt(t["sec"].get(sec)) or dmg <= 0: return
@@ -5016,25 +4992,39 @@ func boardTargets(u) -> Array:
 		if not okB: return []   # Grax T2b and capstone 2: board after firing
 	var o = []
 	for t in alive("enemy" if u["side"] == "player" else "player"):
-		if not jt(t.get("isSq")) and hdist(u, t) == 1 and (first == null or first["id"] != t["id"]): o.append(t)
+		if jt(t.get("isSq")) or z0(t.get("crew")) <= 0 or not jt(t.get("crewMax")): continue
+		if hdist(u, t) != 1 or (first != null and first["id"] == t["id"]): continue
+		if boardOnlyHolds(t) and not _canRaidGuard(u, t): continue
+		o.append(t)
 	return o
 func treeRailBonus(u) -> float:   # Grax T1b: a ship that crossed the burn at speed boards at +25% strength
 	if u == null or jt(u.get("isSq")) or u["side"] != "player": return 0.0
 	var r = treeSkill("railBoarding")
 	return treeAddVal(u, "boardPct", r["n"]) if (r != null and cmdActive(u["side"], "surge") and z0(u.get("hexMoved")) >= 4) else 0.0
-func boardCanCaptureOrScuttle(u, t) -> bool:
-	if t == null or jt(t.get("boss")): return false
-	# Enemy ships cannot capture a player's own (non-captured) hull: overrun holds the bridge with 0 hull damage.
-	if t.get("side") == "player" and not jt(t.get("captured")): return false
-	return true
+func boardCanCaptureOrScuttle(_u, t) -> bool:
+	return t != null and (jt(t.get("captured")) or (t["side"] != "player" and not jt(t.get("boss"))))
+func _bridgeGuard(t) -> float:
+	return max(2, JSM.jsround(t["crewMax"] * 0.15))
+func boardOnlyHolds(t) -> bool:
+	return t != null and not boardCanCaptureOrScuttle(null, t) and t["crew"] <= _bridgeGuard(t)
+func _canRaidGuard(u, t) -> bool:
+	# A weaker raid can still drain crew. Even a guaranteed overrun can sabotage a working system.
+	if JSM.jsround(_boardStrength(u) * 0.75 * 0.38) < t["crew"]: return true
+	var st = t["st"]
+	if z0(st.get("fire")) < 2 or st["engine"] < t["speed"] - 1: return true
+	if t["shMax"] > 0 and z0(st.get("shieldOff")) < 2: return true
+	return t["weapons"].any(func(w): return z0(w.get("off")) < 2)
+func _boardStrength(u) -> float:
+	return u["crew"] * (BOARD_MULT[u["fac"]] if jt(BOARD_MULT.get(u["fac"])) else 1.0) * (1.0 + z0(g(u.get("fx"), "boardPct")) + treeRailBonus(u))
 func captureChance(u, t) -> float:
-	if t != null and not boardCanCaptureOrScuttle(u, t): return 0.0
-	var s: float = u["crew"] * (BOARD_MULT[u["fac"]] if jt(BOARD_MULT.get(u["fac"])) else 1.0) * (1.0 + z0(g(u.get("fx"), "boardPct")) + treeRailBonus(u)) * 0.38
+	return _overrunChance(u, t) if boardCanCaptureOrScuttle(u, t) else 0.0
+func _overrunChance(u, t) -> float:
+	var s: float = _boardStrength(u) * 0.38
 	if s <= 0: return 0.0
 	var x: float = (t["crew"] - 0.5) / s
 	return JSM.jsround(100.0 * max(0.0, min(1.0, (1.25 - x) / 0.5)))
 func boardOdds(u, t) -> Dictionary:
-	var a: float = u["crew"] * (BOARD_MULT[u["fac"]] if jt(BOARD_MULT.get(u["fac"])) else 1.0) * (1.0 + z0(g(u.get("fx"), "boardPct")) + treeRailBonus(u))
+	var a: float = _boardStrength(u)
 	var d: float = t["crew"] * (BOARD_MULT[t["fac"]] if jt(BOARD_MULT.get(t["fac"])) else 1.0) * (2.25 if jt(t.get("repel")) else 1.5)
 	var p = captureChance(u, t)
 	return {"kill": JSM.jsround(a * 0.38), "loss": JSM.jsround(d * 0.3), "chance": p, "capture": p >= 50}
@@ -5063,10 +5053,10 @@ func boardUnit(u, t) -> bool:
 		return false
 	if jt(t.get("nem")) and u["side"] == "player": nemTrip("board")   # R42: his thin crews show once you board
 	if treeRailBonus(u) > 0.0: treeFx(u, "railBoarding", "through the airlock")   # Grax T1b
-	var a = u["crew"] * (BOARD_MULT[u["fac"]] if jt(BOARD_MULT.get(u["fac"])) else 1.0) * (1.0 + z0(g(u.get("fx"), "boardPct")) + treeRailBonus(u)) * (0.75 + rnd() * 0.5)
+	var a = _boardStrength(u) * (0.75 + rnd() * 0.5)
 	var d = t["crew"] * (BOARD_MULT[t["fac"]] if jt(BOARD_MULT.get(t["fac"])) else 1.0) * (2.25 if jt(t.get("repel")) else 1.5) * (0.75 + rnd() * 0.5)
 	var kill = JSM.jsround(a * 0.38); var loss = min(u["crew"] - 1, JSM.jsround(d * 0.3)); t["crew"] = max(0, t["crew"] - kill); u["crew"] = max(1, u["crew"] - loss)
-	var holds: bool = t["crew"] <= 0 and (t["side"] == "player" or jt(t.get("boss"))) and not jt(t.get("captured"))
+	var holds: bool = t["crew"] <= 0 and not boardCanCaptureOrScuttle(u, t)
 	var scuttle: bool = t["crew"] <= 0 and not holds and boardScuttles(t)
 	var outcome = "overrun" if holds else ("scuttle" if scuttle else ("capture" if t["crew"] <= 0 else "raid"))
 	emit({"t": "board", "unit": u["id"], "target": t["id"], "result": outcome, "kill": kill, "loss": loss})
@@ -5077,8 +5067,8 @@ func boardUnit(u, t) -> bool:
 		logm("Boarding parties from " + String(u["name"]) + " overrun " + String(t["name"]) + " and scuttle it.", pp(u))
 		var scuttle_hit := _combat_hull(t, float(t["hp"]), _combat_source(u, {"id": "board", "n": "Boarding"}))
 		t["killCause"] = "dark"; t["hp"] = 0; killUnit(t, u, false, scuttle_hit); checkEnd(); return true
-	if t["crew"] <= 0 and (t["side"] == "player" or jt(t.get("boss"))) and not jt(t.get("captured")):
-		t["crew"] = max(2, JSM.jsround(t["crewMax"] * 0.15)); var s1 = systemDamage(t); var s2 = systemDamage(t)
+	if holds:
+		t["crew"] = _bridgeGuard(t); var s1 = systemDamage(t); var s2 = systemDamage(t)
 		flt(t, "Holds the bridge", "#f0b35a", -30)
 		logm(String(u["name"]) + "'s boarders overrun " + String(t["name"]) + ", but the last of its crew hold the bridge." + ((" Saboteurs: " + String(s1).to_lower()) if jt(s1) else "") + ((", " + String(s2).to_lower()) if jt(s2) else "") + ".", pp(u))
 		if jt(B.get("usage")) and t["side"] == "player": B["usage"]["overrun"] = z0(B["usage"].get("overrun")) + 1
@@ -5113,13 +5103,15 @@ func tacticRam(u) -> bool:
 	return false
 func _aiHasBoardTarget(u) -> bool:
 	for t in boardTargets(u):
-		if boardCanCaptureOrScuttle(u, t) and boardOdds(u, t).chance >= 70: return true
+		if not boardOnlyHolds(t): return true
 	return false
 func tacticBoard(u) -> bool:
 	var best: Variant = null; var bv = 0.0
 	for t in boardTargets(u):
-		if not boardCanCaptureOrScuttle(u, t): continue
-		var o = boardOdds(u, t); var v: float = 100.0 + t["maxHp"] / 10.0 if o.chance >= 70 else 0.0
+		# Enemy raids can thin a protected crew, but another overrun just restores the bridge guard.
+		if boardOnlyHolds(t): continue
+		var chance = _overrunChance(u, t) if u["side"] == "enemy" else captureChance(u, t)
+		var v: float = 100.0 + t["maxHp"] / 10.0 if chance >= 70 else 0.0
 		if v > bv: bv = v; best = t
 	if best != null:
 		boardUnit(u, best); return true
@@ -5618,7 +5610,7 @@ func cmdDesc(c, tier, fac) -> String:
 			if fac == "deathless": return damage + " Any ships carrying torpedoes reload them at once."
 			if fac == "hegemony": return damage
 			return "Torpedoes reload at once and every ship deals +%s damage for the rest of this round." % pct.call(v)
-		"scramble": return "Every " + car + " launches " + ("two extra wings" if tier >= 2 else "an extra wing") + " right now if there are open adjacent hexes, even past its hangar limit. Then every " + sq + " you have makes a bonus attack immediately, with +" + pct.call(v) + " damage."
+		"scramble": return "Every " + car + " launches " + ("two extra wings" if tier >= 2 else "an extra wing") + " right now if there is room nearby, even past its hangar limit. Then every " + sq + " you have makes a bonus attack immediately, with +" + pct.call(v) + " damage."
 		"iron": return ("Your ships take " + pct.call(v + 0.1) + " less hull damage for the rest of this round.") if (fac == "chorus" or fac == "deathless") else ("All shields refill and your ships take " + pct.call(v) + " less hull damage for the rest of this round.")
 		"restore": return "Every ship repairs " + pct.call(v) + " of its hull right now."
 		"surge": return "Every ship gains +" + ns(v) + " movement and " + ("+2 turns" if tier >= 2 else "+1 turn") + " this round, and enemy fire loses 20 accuracy against you."
@@ -6964,7 +6956,7 @@ func barragePreview(side = "player") -> Array:
 	var olS = treeChoice("ship") if (side == "player" and treeSkill("oneLens") != null) else null
 	var olT = treeChoice("enemy") if (olS != null and treeSkill("oneLens") != null) else null
 	var sunT = treeChoice("enemy") if (side == "player" and treeSkill("sunLens") != null) else null
-	var grandS = treeSkill("grandLedger") if (side == "player" and treeSkill("grandLedger") != null and not jt(B["tr"].get("grandUsed"))) else null
+	var grandS = treeSkill("grandLedger") if (side == "player" and B.get("tr") != null and not jt(B["tr"].get("grandUsed"))) else null
 	var grandT = treeChoice("enemy") if grandS != null else null
 	for u in caps(side):
 		var counts := {}
@@ -7037,7 +7029,7 @@ func runCommand(side, c, tier) -> bool:
 		var sunT = treeChoice("enemy") if sunS != null else null
 		if sunS != null and sunT != null: B["tr"]["sunTarget"] = sunT["id"]; B["tr"]["sunFirstDone"] = 0; treeFx(sunT, "sunLens", "the sun goes through one lens")   # Saro capstone 1
 		if sunT != null and capM3("sunLens"): sunT["m3Strip"] = z0(sunT.get("m3Strip")) + 0.1; m3Fx(sunT, "sunLens", "the target loses 10% armor for the battle")   # issue 1650 Mastery III
-		var grandS = treeSkill("grandLedger") if (side == "player" and treeSkill("grandLedger") != null and not jt(B["tr"].get("grandUsed"))) else null
+		var grandS = treeSkill("grandLedger") if (side == "player" and B.get("tr") != null and not jt(B["tr"].get("grandUsed"))) else null
 		var grandT = treeChoice("enemy") if grandS != null else null
 		if grandS != null and grandT != null: B["tr"]["grandUsed"] = 1; B["tr"]["grandTarget"] = grandT["id"]; B["tr"]["grandFirstDone"] = 0; treeFx(grandT, "grandLedger", "target marked on the roll")   # Vex capstone 1
 		if grandT != null and grandS != null and capM3("grandLedger"): grandT["m3NoBrace"] = B["round"]; m3Fx(grandT, "grandLedger", "the marked ship cannot brace"); flt(grandT, "Exposed", "#ff7a6e", -24)   # issue 1650 Mastery III
@@ -8243,7 +8235,7 @@ func _useAbility_raw(u, arg = null) -> bool:
 	if a == "regrow":
 		var h = min(u["maxHp"] - u["hp"], JSM.jsround(u["maxHp"] * 0.25))
 		if h > 0:
-			u["hp"] = u["hp"] + h; _regrow_sections(u); treeMarkRepair(u); flt(u, "+" + ns(h) + " hull", "#8ff0a0", -24)
+			u["hp"] = u["hp"] + h; _regrow_sections(u, h); treeMarkRepair(u); flt(u, "+" + ns(h) + " hull", "#8ff0a0", -24)
 			logShow(String(u["name"]) + " (Rapid regrowth: +" + ns(h) + " hull).", pp(u))
 	if a == "reclaim":
 		var ts = []
@@ -8906,7 +8898,7 @@ func _can_act_here(u, origin: Vector2i) -> bool:
 	for w in u["weapons"]:
 		for t in foes:
 			if canFire(u, w, t): return true
-	if boardTargets(u).any(func(t): return boardOdds(u, t).chance > 0) or ramInfo(u) != null: return true
+	if not boardTargets(u).is_empty() or ramInfo(u) != null: return true
 	for o in ORDERS:
 		if canOrder(u, o): return true
 	# A reachable other hex, even with zero movement if a tree bonus pays for it.

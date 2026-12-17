@@ -188,7 +188,6 @@ func _board() -> void:
 	var foe: Dictionary = api.R.alive("enemy")[0]
 	me.merge({"q": 3, "r": 6, "facing": 0}, true)
 	foe.merge({"q": 4, "r": 6}, true)
-	foe["crew"] = mini(int(foe["crew"]), 6)   # weakened enemy crew so capture odds are > 0% (0% boarding is hidden from menus)
 	var b := _battle(api)
 	_sync(b)
 	b.sel = me["id"]

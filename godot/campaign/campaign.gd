@@ -4331,7 +4331,7 @@ func wingPerkGrant(ship, id = null) -> Variant:
 	var got = id if (jt(id) and pool.has(id)) else pick(pool)
 	v["perks"].append(got); return got
 func wingHonors(ship) -> String:
-	if not jt(HULLS[ship["tpl"]].get("hangar")) and not (RUN.get("aspect") == "hive" and ship["uid"] == RUN.get("flagUid")): return ""
+	if not jt(HULLS[ship["tpl"]].get("hangar")) and not (RUN != null and RUN.get("aspect") == "hive" and ship["uid"] == RUN.get("flagUid")): return ""
 	var vet = or_(ship.get("wingVet"), {})
 	var perks = vet.get("perks", [])
 	var line = "Wing honors: " + numstr(vet.get("kills", 0)) + " kills"

@@ -1,5 +1,5 @@
 {
-  "sha256": "798f38e383276837a72ab1330ba81d6740e49b31a5379401a1645f172e1d52af",
+  "sha256": "776940ea692ae08b5dbb005215711748ebdf37689da5abd3c4bdc7a690c3d1f8",
   "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOARD_MULT","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CREW_MULT","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","NEM_ADAPT","NEM_ADAPT_FAC","NEM_BEAT_COUNTER","NEM_BEAT_WORD","NEM_FAC","NEM_LINES","NEM_PERSONA","NEM_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIELD_ROUTE_BOOST","SHIELD_ROUTE_LOSS","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
   "tables": {
     "CMD_RIDERS": {
@@ -215,7 +215,7 @@
       "evasive": {"n":"Evasive burn","d":"+25 evasion until your next turn and +2 movement now.","cd":3},
       "reload": {"n":"Reload torpedoes","d":"Empty tubes reload automatically when ready. If reloading costs hull, you choose when to reload.","cd":3},
       "focus": {"n":"Concentrated fire","d":"All of this ship’s weapons deal +30% damage this turn.","cd":3},
-      "launch": {"n":"Automatic wings","d":"Carriers start with wings in flight. Wings move and fight on their own each round. At round start, each ready carrier automatically replaces one lost wing if an adjacent hex is open and spares remain. Replacements fight from next round, with one spare per hangar slot.","cd":1},
+      "launch": {"n":"Automatic wings","d":"Carriers start with wings in flight. Wings move and fight on their own each round. At round start, each ready carrier automatically replaces one lost wing if a free hex is nearby and spares remain. Replacements fight from next round, with one spare per hangar slot.","cd":1},
       "surge": {"n":"Shield surge","d":"The shield pool is restored to full strength.","cd":4},
       "nova": {"n":"Spinal cannon","d":"Spinal shell: base 40 damage in a fore hex 3 to 9 away, 20 adjacent. Hits friends too.","cd":3,"target":true},
       "ionpulse": {"n":"Ion pulse","d":"Every enemy ship within 4 hexes loses half of its shield pool.","cd":3},

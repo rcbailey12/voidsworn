@@ -3,12 +3,12 @@
 extends "res://tools/ci/bot_battle.gd"
 
 const CASES := {
-	"voidsworn": [358, "thale", "ascendant"], # Seed 357 ends before two deployments on the new routes.
+	"voidsworn": [359, "thale", "ascendant"], # Seed 358 reaches the Ascendant yard without enough credits after fleet losses.
 	"hegemony": [346, "reyes", "h_picket_i"], # Wave 2 (#1988/#1510): seed 341 loses at node 6-0 before 2 fights with h_picket_i
-	"corsair": [349, "mott", "c_reaver_t"], # Seed 346 ends before two deployments on the new routes.
+	"corsair": [350, "mott", "c_reaver_t"], # Seed 349 loses at 4-2 without a yard stocking the Reaver variant.
 	"chorus": [340, "razormaw", "b_spitter_s"],
 	"ithar": [343, "vaelen", "i_wisp_l"],
-	"deathless": [340, "sekhmar", "d_scythe_s"], # Issue 3714: seed 350 misses the second deployment at node 3-2.
+	"deathless": [339, "sekhmar", "d_scythe_s"], # Seed 340 loses at 4-0 on the first deployment of the Scythe variant.
 }
 
 

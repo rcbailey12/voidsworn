@@ -743,8 +743,7 @@ func _ui_info_raw(id: String) -> Dictionary:
 	var bl := []
 	for t in R.boardTargets(u):
 		var b = R.boardOdds(u, t)
-		if float(b.chance) > 0.0:
-			bl.append({"target": t["id"], "chance": b.chance, "kill": b.kill, "loss": b.loss, "capture": b.capture})
+		bl.append({"target": t["id"], "chance": b.chance, "kill": b.kill, "loss": b.loss, "capture": b.capture})
 	o["board"] = bl
 	var hx := []
 	if u.get("ab") == "nova": hx = R.novaTargets(u)

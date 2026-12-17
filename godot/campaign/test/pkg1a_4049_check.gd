@@ -1,7 +1,7 @@
 # Issue #4049 Package 1A:
 # Covers all 6 live playtest bugs, dead-offer filters, Option A player-facing name guard,
 # dead-state cleanup, Chorus role persistence, objective win-rule text, enemy heal logging,
-# Fire for effect target preview, 0% boarding suppression, torpedo auto-reload,
+# Fire for effect target preview, boarding raids, torpedo auto-reload,
 # shipyard buyable hull specs + 1-click buy & fit, Core Sync / wing honors, and no ellipsis truncation.
 # Headless:
 #   godot --headless --path godot --script res://campaign/test/pkg1a_4049_check.gd
@@ -133,15 +133,18 @@ func _test_bug2_rapid_regrowth_sections() -> void:
 	u["hp"] = float(u["sec"]["prow"]["hp"]) + float(u["sec"]["mid"]["hp"]) + float(u["sec"]["eng"]["hp"])
 	u["maxHp"] = pmax + mmax + emax
 	R.B["log"] = []
+	R.events.clear()
 	var hp_before := float(u["hp"])
 	var ok: bool = R.useAbility(u)
 	var sec_sum := float(u["sec"]["prow"]["hp"]) + float(u["sec"]["mid"]["hp"]) + float(u["sec"]["eng"]["hp"])
 	check(ok and float(u["hp"]) > hp_before and is_equal_approx(sec_sum, float(u["hp"])),
 		"Bug 2 (unbroken): Rapid regrowth syncs section HP sum (%s) with ship HP (%s)" % [str(sec_sum), str(u["hp"])])
-	check(R.B["log"].any(func(e): return str(e.get("m", "")).contains("Rapid regrowth")),
-		"Bug 2: Rapid regrowth logs heal in battle log")
+	var heal_line := "%s (Rapid regrowth: +%d hull)." % [u.name, u.hp - hp_before]
+	check(R.events.any(func(e): return e.t == "log" and e.text == heal_line),
+		"Bug 2: Rapid regrowth shows the ship and exact hull healed in the battle log")
+	check(heal_line not in str(R.B.log), "The heal notice stays out of the deterministic rules log")
 
-	# Case B: broken prow section restored when healing exceeds unbroken deficits
+	# Case B: only the prow needs repairs.
 	u["abCd"] = 0
 	u["sec"]["prow"]["hp"] = 0.0
 	u["sec"]["prow"]["broken"] = true
@@ -153,13 +156,23 @@ func _test_bug2_rapid_regrowth_sections() -> void:
 	check(ok2 and not R.jt(u["sec"]["prow"].get("broken")) and is_equal_approx(sec_sum2, float(u["hp"])),
 		"Bug 2 (broken): Rapid regrowth mends broken section and keeps section sum (%s) synced with hull (%s)" % [str(sec_sum2), str(u["hp"])])
 
-
+	# Case C: damage spilled through the prow, so the remaining sections exceed the hull.
 	u["abCd"] = 0
+	R.damageSection(u, "prow", pmax, null)
+	u.sec.mid.hp = mmax - 1
+	u.sec.eng.hp = emax - 1
 	u["hp"] = 1
+	var before: Dictionary = u.sec.duplicate(true)
 	check(R.useAbility(u), "Regrowth can heal damage that spilled past a section")
-	var total := 0.0
-	for sec in u["sec"].values(): total += sec["hp"]
-	check(is_equal_approx(total, u["hp"]), "Regrowth reconciles overflow damage with the hull")
+	check(before.prow.broken and not u.sec.prow.broken and u.sec.prow.hp == min(pmax, u.hp - 1),
+		"Overflow: the broken prow gets first claim on the heal")
+	var restored := 0.0
+	for key in before:
+		var sec = u.sec[key]
+		restored += sec.hp - before[key].hp
+		check(sec.hp >= before[key].hp and sec.hp <= before[key].max and sec.max == before[key].max,
+			"Overflow: regrowth never trims or expands the %s section" % key)
+	check(restored == u.hp - 1, "Overflow: sections receive only the hull actually healed")
 
 
 func _test_bug3_dreadnought_boarding_loop() -> void:
@@ -175,9 +188,9 @@ func _test_bug3_dreadnought_boarding_loop() -> void:
 	boss["crewMax"] = 120
 	boss["crew"] = 120
 	p["crewMax"] = 10
-	p["crew"] = 4
+	p["crew"] = 2
 	p["captured"] = false
-	boss["q"] = 10; boss["r"] = 10; boss["facing"] = 3
+	boss["q"] = 10; boss["r"] = 10; boss["facing"] = 0
 	p["q"] = 9; p["r"] = 10; p["facing"] = 0
 	R.settleFoot(boss); R.settleFoot(p)
 
@@ -189,16 +202,30 @@ func _test_bug3_dreadnought_boarding_loop() -> void:
 	# Run AI activation: boss must NOT overrun-board the player frigate.
 	R.B["log"] = []
 	R.startSideTurn("enemy")
-	boss["q"] = 10; boss["r"] = 10; boss["facing"] = 3
+	boss["q"] = 10; boss["r"] = 10; boss["facing"] = 0
 	p["q"] = 9; p["r"] = 10; p["facing"] = 0
 	R.aiUnit(boss)
 	var boarded_log: bool = R.B["log"].any(func(e): return str(e.get("m", "")).contains("overrun") or str(e.get("m", "")).contains("boards"))
 	check(not boarded_log, "Bug 3: Dreadnought boss AI does not repeatedly overrun-board player frigate")
 
-	# Enemy CAN still recapture a player-captured prize.
-	p["captured"] = true
-	check(R.boardCanCaptureOrScuttle(boss, p) and R.captureChance(boss, p) >= 70.0,
-		"Bug 3: enemy can still recapture a player-captured prize hull")
+	var raids := _fresh_api({
+		"seed": 40493, "admiral": "vex", "fac_player": "voidsworn",
+		"fleet": ["warden"], "fac": "corsair", "enemies": ["c_reaver"],
+		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
+	})
+	R = raids.R
+	p = R.caps("player")[0]
+	var raider = R.caps("enemy")[0]
+	p.q = 9; p.r = 10; p.crewMax = 20; p.crew = 8
+	raider.q = 10; raider.r = 10; raider.crewMax = 40; raider.crew = 40
+	check(R._aiHasBoardTarget(raider) and R.tacticBoard(raider) and p.side == "player" and p.crew == 3,
+		"Hullbreakers raid an original ship down to its bridge guard without capturing it")
+	R.startSideTurn("enemy")
+	check(not R.boardTargets(raider).is_empty() and not R._aiHasBoardTarget(raider) and not R.tacticBoard(raider),
+		"Hullbreakers stop repeating overruns at the bridge guard")
+	p.captured = true
+	check(R.captureChance(raider, p) >= 70 and R.tacticBoard(raider) and p.side == "enemy",
+		"Hullbreakers can retake a prize with the same low crew")
 
 
 func _test_bug4_carrier_ring2_spawn() -> void:
@@ -592,8 +619,11 @@ func _test_group4_combat_clarity() -> void:
 	var ctip: String = Battle._command_tip(cinfo)
 	check(ctip.contains("Likely targets") and ctip.contains(str(eb["name"])),
 		"Group 4: Fire for effect hover tip shows who it will shoot")
+	Rb.B.tree = [{"k": "grandLedger"}]
+	Rb.B.tr = null
+	check(Rb.barragePreview() is Array, "Grand Ledger preview tolerates a missing turn record")
 
-	# 4. 0% boarding suppression
+	# 4. A raid can kill crew and sabotage systems even at 0% capture.
 	var api_bd := _fresh_api({
 		"seed": 40506, "admiral": "vex", "fac_player": "voidsworn",
 		"fleet": ["warden"], "fac": "hegemony", "enemies": ["h_dominion"],
@@ -603,16 +633,37 @@ func _test_group4_combat_clarity() -> void:
 	var pbd: Dictionary = _cap_units(Rbd, "player")[0]
 	var ebd: Dictionary = _cap_units(Rbd, "enemy")[0]
 	ebd["boss"] = true
-	pbd["q"] = 8; pbd["r"] = 8; ebd["q"] = 9; ebd["r"] = 8
+	pbd["q"] = 8; pbd["r"] = 8; ebd["q"] = 9; ebd["r"] = 8; ebd["facing"] = 0
 	Rbd.settleFoot(pbd); Rbd.settleFoot(ebd)
+	ebd.crewMax = 120; ebd.crew = 120
 	api_bd.version += 1
-	check((api_bd.ui_info(pbd["id"])["board"] as Array).is_empty(),
-		"Group 4: 0% boarding target (boss) is omitted from ui_info board menu")
+	var raids: Array = api_bd.ui_info(pbd.id).board
+	var raid_view := Battle.new()
+	raid_view.api = api_bd
+	check(raids.size() == 1 and raids[0].chance == 0 and raids[0].kill > 0
+		and "a raid only" in raid_view._board_odds_text(pbd.id, raids[0]),
+		"A boss with defenders stays boardable and the tooltip explains the raid")
+	raid_view.free()
 	ebd["boss"] = false
+	api_bd.version += 1
+	raids = api_bd.ui_info(pbd.id).board
+	check(raids.size() == 1 and raids[0].chance == 0, "A high-crew ship can be raided at zero capture chance")
+	ebd.crew = 0
+	api_bd.version += 1
+	check(api_bd.ui_info(pbd.id).board.is_empty(), "Board omits targets with no crew")
 	ebd["crew"] = 2
 	api_bd.version += 1
 	check(not (api_bd.ui_info(pbd["id"])["board"] as Array).is_empty(),
 		"Group 4: >0% boarding target still appears in ui_info board menu")
+	ebd.boss = true
+	ebd.crewMax = 10
+	pbd.crewMax = 40; pbd.crew = 40
+	api_bd.version += 1
+	check(not api_bd.ui_info(pbd.id).board.is_empty(), "A protected bridge can still be sabotaged")
+	ebd.st.fire = 2; ebd.st.engine = ebd.speed - 1; ebd.st.shieldOff = 2
+	for weapon in ebd.weapons: weapon.off = 2
+	api_bd.version += 1
+	check(api_bd.ui_info(pbd.id).board.is_empty(), "Board omits an overrun that can neither drain crew nor damage systems")
 
 	# 5. Free Reload torpedoes auto-resolve (and manual when Cracked Coolant Manifold is equipped)
 	var api_r := _fresh_api({
@@ -672,6 +723,7 @@ func _test_group4_combat_clarity() -> void:
 
 func _test_group4_shipyard_and_tooltips() -> void:
 	var c := _fresh_campaign(40509)
+	check(c.RUN == null and c.wingHonors({"tpl": "warden"}) == "", "Wing honors tolerate a hull preview outside a run")
 	c.newRun("ashgrove", "voidsworn")
 	c.RUN["credits"] = 1000.0
 	c.RUN["cpCap"] = 20.0

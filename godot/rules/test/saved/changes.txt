@@ -1,5 +1,5 @@
 Saved manifest before: 268eb5dbc38143ef1c838d07fdca1f6822f41e42c8124341ceabb51595b28e91
-Saved manifest after: a3a71f95c7d2ba01fa6b44c067da328249769b8d27d14ee9030b53537ed9c7d7
+Saved manifest after: 0cedecb9151ef5af37edd53e5b7f911f21386fe9b57f53801763e57c27697bf5
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
@@ -10,7 +10,7 @@ FAIL battle s1
 FAIL battle s2
   turn 0, round 1, after tick player; unit x05 (player penitent)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 221; total records: 222 -> 179
+  later changed records: 221; total records: 222 -> 155
 FAIL battle s3
   turn 0, round 1, after tick player; unit x04 (player penitent)
   state.units[0].fullAhead: false -> <missing>
@@ -42,7 +42,7 @@ FAIL battle s9
 FAIL battle s10
   turn 0, round 1, after tick player; unit x05 (player reliquary)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 346; total records: 347 -> 347
+  later changed records: 425; total records: 347 -> 426
 FAIL battle s11
   turn 0, round 1, after tick player; unit x05 (player penitent)
   state.units[0].fullAhead: false -> <missing>
@@ -110,11 +110,11 @@ FAIL battle s26
 FAIL battle s27
   turn 0, round 1, after tick player; unit x06 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 249; total records: 235 -> 250
+  later changed records: 234; total records: 235 -> 235
 FAIL battle s28
   turn 0, round 1, after tick player; unit x07 (player d_harvester)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 261; total records: 262 -> 228
+  later changed records: 261; total records: 262 -> 262
 FAIL battle s29
   turn 0, round 1, after tick player; unit x06 (player cathedral)
   state.units[0].fullAhead: false -> <missing>
@@ -142,7 +142,7 @@ FAIL battle s34
 FAIL battle s35
   turn 0, round 1, after tick player; unit x06 (player cathedral)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 283; total records: 284 -> 273
+  later changed records: 283; total records: 284 -> 282
 FAIL battle s36
   turn 0, round 1, after tick player; unit x07 (player cathedral)
   state.units[0].fullAhead: false -> <missing>
@@ -162,7 +162,7 @@ FAIL battle s39
 FAIL battle s40
   turn 0, round 1, after tick player; unit x05 (player cathedral)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 323; total records: 324 -> 265
+  later changed records: 323; total records: 324 -> 234
 FAIL battle s41
   turn 0, round 1, after tick player; unit x05 (player cathedral)
   state.units[0].fullAhead: false -> <missing>
@@ -234,11 +234,11 @@ FAIL battle s57
 FAIL battle t_casttwice
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 101; total records: 102 -> 91
+  later changed records: 101; total records: 102 -> 92
 FAIL battle t_flakskip
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 97; total records: 93 -> 98
+  later changed records: 96; total records: 93 -> 97
 FAIL battle t_lensaloft
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
@@ -270,7 +270,7 @@ FAIL battle t_twoimages
 FAIL battle t_angles
   turn 0, round 1, after tick player; unit x04 (player i_wisp)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 81; total records: 77 -> 82
+  later changed records: 76; total records: 77 -> 77
 FAIL battle t_refraction
   turn 0, round 1, after tick player; unit x03 (player i_wisp)
   state.units[0].fullAhead: false -> <missing>
@@ -290,7 +290,7 @@ FAIL battle t_rechargelit
 FAIL battle t_glasscorrected
   turn 0, round 1, after tick player; unit x03 (player i_wisp)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 112; total records: 113 -> 103
+  later changed records: 112; total records: 113 -> 111
 FAIL battle t_hardlight
   turn 0, round 1, after tick player; unit x03 (player i_song)
   state.units[0].fullAhead: false -> <missing>
@@ -554,7 +554,7 @@ FAIL battle t_rundown
 FAIL battle t_razorprey
   turn 0, round 1, after tick player; unit x03 (player b_razor)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 80; total records: 79 -> 81
+  later changed records: 78; total records: 79 -> 78
 FAIL battle t_frenzyfeeds
   turn 0, round 1, after tick player; unit x04 (player b_razor)
   state.units[0].fullAhead: false -> <missing>
@@ -578,7 +578,7 @@ FAIL battle t_growhurts
 FAIL battle t_skinthick
   turn 0, round 1, after tick player; unit x03 (player b_razor)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 56; total records: 57 -> 57
+  later changed records: 59; total records: 57 -> 60
 FAIL battle t_fleshknit
   turn 0, round 1, after tick player; unit x03 (player b_razor)
   state.units[0].fullAhead: false -> <missing>
@@ -614,7 +614,7 @@ FAIL battle t_acidseams
 FAIL battle t_manymouths
   turn 0, round 1, after tick player; unit x05 (player b_spitter)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 141; total records: 142 -> 140
+  later changed records: 141; total records: 142 -> 142
 FAIL battle t_volleygrows
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
   state.units[0].fullAhead: false -> <missing>
@@ -622,7 +622,7 @@ FAIL battle t_volleygrows
 FAIL battle t_mouthdeep
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 73; total records: 74 -> 66
+  later changed records: 73; total records: 74 -> 74
 FAIL battle t_broodreserve
   turn 0, round 1, after tick player; unit x03 (player b_brood)
   state.units[0].fullAhead: false -> <missing>
@@ -678,7 +678,7 @@ FAIL battle t_hb_darktorps
 FAIL battle t_hb_cutturn
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 43; total records: 44 -> 36
+  later changed records: 79; total records: 44 -> 80
 FAIL battle t_hb_secondknife
   turn 0, round 1, after tick player; unit x04 (player c_reaver)
   state.units[0].fullAhead: false -> <missing>
@@ -878,7 +878,7 @@ FAIL battle t_heg_rehearsed
 FAIL battle t_heg_fullgroup
   turn 0, round 1, after tick player; unit x02 (player h_vanguard)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 131; total records: 132 -> 130
+  later changed records: 133; total records: 132 -> 134
 FAIL battle t_heg_escorts
   turn 0, round 1, after tick player; unit x04 (player h_vanguard)
   state.units[0].fullAhead: false -> <missing>
@@ -926,23 +926,23 @@ FAIL battle t_heg_flagshipstandard
 FAIL battle t7a_flightpaths
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 104; total records: 105 -> 86
+  later changed records: 104; total records: 105 -> 105
 FAIL battle t7a_replay
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 93; total records: 89 -> 94
+  later changed records: 103; total records: 89 -> 104
 FAIL battle t7a_starlings
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 98; total records: 99 -> 96
+  later changed records: 98; total records: 99 -> 99
 FAIL battle t7a_flightcast
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 96; total records: 97 -> 96
+  later changed records: 108; total records: 97 -> 109
 FAIL battle t7a_forgeahead
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 127; total records: 128 -> 112
+  later changed records: 127; total records: 128 -> 107
 FAIL battle t7a_onelens
   turn 0, round 1, after tick player; unit x04 (player i_song)
   state.units[0].fullAhead: false -> <missing>
@@ -1062,11 +1062,11 @@ FAIL battle t7b_ecl_iterfire
 FAIL battle r1423_totality_escort
   turn 0, round 1, after tick player; unit x06 (player ascendant)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 294; total records: 290 -> 295
+  later changed records: 293; total records: 290 -> 294
 FAIL battle t7b_ecl_triage
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 113; total records: 114 -> 114
+  later changed records: 114; total records: 114 -> 115
 FAIL battle t7b_ch_broodsplits
   turn 0, round 1, after tick player; unit x03 (player b_brood)
   state.units[0].fullAhead: false -> <missing>
@@ -1090,7 +1090,7 @@ FAIL battle t7b_ch_growth
 FAIL battle t7b_ch_spat
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 83; total records: 84 -> 73
+  later changed records: 83; total records: 84 -> 70
 FAIL battle t7b_ecl_targetarchived
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].fullAhead: false -> <missing>
@@ -1194,11 +1194,11 @@ FAIL battle r1653_spare
 FAIL battle r1653_ram
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 187; total records: 178 -> 188
+  later changed records: 182; total records: 178 -> 183
 FAIL battle r1653_mirror
   turn 0, round 1, after tick player; unit x05 (player penitent)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 136; total records: 137 -> 133
+  later changed records: 139; total records: 137 -> 140
 FAIL battle r1653_beacon
   turn 0, round 1, after tick player; unit x05 (player penitent)
   state.units[0].fullAhead: false -> <missing>
@@ -1234,11 +1234,11 @@ FAIL battle s1649_frenzy
 FAIL battle t7a_flightcast_m3
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 117; total records: 98 -> 118
+  later changed records: 98; total records: 98 -> 99
 FAIL battle t7a_forgeahead_m3
   turn 0, round 1, after tick player; unit x03 (player i_carrier)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 112; total records: 113 -> 113
+  later changed records: 112; total records: 113 -> 108
 FAIL battle t_ecl_outshadow_m3
   turn 0, round 1, after tick player; unit x04 (player d_harvester)
   state.units[0].fullAhead: false -> <missing>
@@ -1414,7 +1414,7 @@ FAIL battle t_volleygrows_m3
 FAIL battle t_mouthdeep_m3
   turn 0, round 1, after tick player; unit x03 (player b_spitter)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 73; total records: 74 -> 66
+  later changed records: 73; total records: 74 -> 71
 FAIL battle t_heg_permanentfile_m3
   turn 0, round 1, after tick player; unit x05 (player h_dominion)
   state.units[0].fullAhead: false -> <missing>
@@ -1494,15 +1494,15 @@ FAIL battle r1651_aelith
 FAIL battle r1651_vaelen
   turn 0, round 1, after tick player; unit x03 (player i_song)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 73; total records: 74 -> 73
+  later changed records: 73; total records: 74 -> 72
 FAIL battle r1651_thorne
   turn 0, round 1, after tick player; unit x05 (player i_blade)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 190; total records: 191 -> 182
+  later changed records: 190; total records: 191 -> 178
 FAIL battle r1651_mirelle
   turn 0, round 1, after tick player; unit x04 (player i_song)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 114; total records: 115 -> 106
+  later changed records: 114; total records: 115 -> 102
 FAIL battle r1651_nekhet
   turn 0, round 1, after tick player; unit x03 (player d_harvester)
   state.units[0].fullAhead: false -> <missing>
@@ -1525,4 +1525,4 @@ FAIL battle r1651_cmdoverride
   later changed records: 70; total records: 71 -> 70
 FAIL file threat_s4.json
   map.2.-1,10: "407b428f5c28f5c3" -> "407cb5c28f5c28f7"
-FAIL: saved Godot results; 380 battles checked, 380 changed, 1 other files changed, 381 failures; 69.719 s
+FAIL: saved Godot results; 380 battles checked, 380 changed, 1 other files changed, 381 failures; 96.493 s
