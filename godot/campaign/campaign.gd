@@ -1477,6 +1477,20 @@ func eliteRelicOffer(n: Dictionary) -> Array:
 		var pair := _pkg3a_kept(n["relicOffer"])
 		_pkg3a_fill(pair, keys, held, s, int(n["col"]), late_col)
 		return pair
+	# Astra 6.3 R2: his unlocked stops roll in map order after the elites, each kept off the pieces rolled before it, so two
+	# routes onto him never show the same piece while the pool allows. Once he is met no other stop is his, so only unlocked
+	# stops can stand side by side here.
+	var elite_held := held.duplicate()
+	for col in cols:
+		for m in col:
+			if m.get("relicOffer") is Array or not _pkg3a_hunter_salvage(m): continue
+			var roll := _pkg3a_hunter_roll(m, keys, held, s, late_col)
+			if is_same(m, n): return roll
+			for r in roll: held[r] = true
+	return _pkg3a_hunter_roll(n, keys, elite_held, s, late_col)   # a stop that is not on the map
+# His pair for one unlocked stop: the eligible pieces shuffled on the stop's side stream, the first two no other stop holds,
+# else the first two at all.
+func _pkg3a_hunter_roll(n: Dictionary, keys: Array, held: Dictionary, s: int, late_col: int) -> Array:
 	var at := int(n["col"])
 	var pool: Array = keys.filter(func(r): return not RUN["relics"].has(r) and _pkg3a_relic_ok(r, s, at, late_col))
 	var stream := JSM.RandomStream.new()
@@ -5769,11 +5783,12 @@ func finishBattle(result: String) -> void:
 	flush_async_saves()
 	if B == null or jt(B.get("finished")): return
 	B["finished"] = true
-	# Issue 4049 Package 3A: the retreat window reads the Hunter with nemRead; read him the same way before nemLearn below can
-	# make a commander a save lacks, so the clock step the window showed and the step the retreat takes agree
-	var pkg3a_hunter: bool = result == "retreat" and balancePackOn() and nemRead() is Dictionary
 	saved_battle = null   # issue 1451: the fight is being settled; its round save goes with the next checkpoint
 	result = BattleAPI.settled_result(result, B)
+	# Issue 4049 Package 3A: the retreat window reads the Hunter with nemRead; read him the same way before nemLearn below can
+	# make a commander a save lacks, so the clock step the window showed and the step the retreat takes agree. Read after the
+	# result is settled, so a forced withdrawal (a lost objective with ships still out) steps the clock like a chosen retreat.
+	var pkg3a_hunter: bool = result == "retreat" and balancePackOn() and nemRead() is Dictionary
 	B["campaignResult"] = result
 	if RUN.get("teachingGate") == true and B["units"].any(func(u): return jt(u.get("reinf"))): RUN["teachingReinforced"] = true
 	var cfg = B["cfg"]

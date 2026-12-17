@@ -426,6 +426,7 @@ func _test_decapitation() -> void:
 	check(not boss.R.B["obj"].has("screen"), "item 1: a boss fight gets no escort screen")
 	_test_hunter_screen()
 	_test_screen_forecast()
+	_test_veteran_screen()
 
 
 # Astra R1 finding 1: the forecasts (expectedVs for the AI and the kill preview, previewVolley for the HUD) use the same round 1
@@ -474,6 +475,38 @@ func _test_screen_forecast() -> void:
 			fq["hp"] = hp0; fq["sec"] = keep["sec"].duplicate(true)
 		R.B["round"] = 1
 		check(kills[1] == [false, false] and kills[2] == [true, true], "item 1: on, the kill forecast matches the real hit (round 1 %s, round 2 %s)" % [str(kills[1]), str(kills[2])])
+
+
+# Astra 6.3 R2 finding 2: the Veteran AI's threat cell takes the same round 1 screen as applyHit and both forecasts, so the
+# quarry reads the danger to it at x0.75 while its escorts hold and x1 from round 2 (x1 in both rounds without the pack).
+func _test_veteran_screen() -> void:
+	for pack in [false, true]:
+		var tag := "on" if pack else "off"
+		var api := _battle(pack, {"sector": 2, "obj": "hunt", "ai": "veteran"})
+		var R = api.R
+		var fq = _flag(R)
+		var att = R.caps("player")[0]
+		var spot = null
+		if fq != null:
+			for h in R.boardHexes():
+				if R.hdist(h, fq) == 2 and R.unitAt(h.q, h.r) == null and not R.blocks(R.terr(h.q, h.r)): spot = h; break
+		check(fq != null and spot != null, "item 1: %s, the Veteran threat test has a quarry and a hex two from it" % tag)
+		if fq == null or spot == null: continue
+		att["q"] = spot.q; att["r"] = spot.r
+		var gf := {}
+		for rd in [1, 2]:
+			R.B["round"] = rd
+			gf[rd] = -1.0
+			for f in 6:   # the first facing that brings a gun to bear on the quarry
+				att["facing"] = f
+				var cell = R._ai_threat_cell(fq, R._ai_threat_guns([att], fq))
+				if not cell.arcs.is_empty(): gf[rd] = float(cell.guard_factor); break
+		R.B["round"] = 1
+		var base: float = R.cmdTaken(fq) * R.guardMul(fq)
+		var k := Rules.PKG3A_HUNT_R1_SCREEN if pack else 1.0
+		check(gf[1] > 0.0 and gf[2] > 0.0 and is_equal_approx(gf[1], base * k) and is_equal_approx(gf[2], base),
+			"item 1: %s, the Veteran threat cell's guard factor is x%.2f in round 1 and x1 in round 2 (%.3f, %.3f, base %.3f)" % [tag, k, gf[1], gf[2], base])
+		check(is_equal_approx(gf[1], base * R._pkg3aScreenMult(fq)), "item 1: %s, the threat cell uses the one screen factor applyHit uses (x%.2f)" % [tag, R._pkg3aScreenMult(fq)])
 
 
 # The Hunter's own jump-out and anchor break wait for the screen too.
@@ -638,6 +671,7 @@ func _test_elites() -> void:
 	check(db_on > db_off * 1.3, "item 4: the map rates a Sector 2 pack boss more dangerous (%.2f against %.2f)" % [db_on, db_off])
 	_test_elite_reserve()
 	_test_hunter_salvage()
+	_test_hunter_routes()
 	_test_logbook_s3()
 
 
@@ -738,6 +772,65 @@ func _test_hunter_salvage() -> void:
 	m.RUN["pos"] = bn["id"]; m.RUN["curNode"] = bn["id"]
 	m.rewardFlow({"cfg": mcfg, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
 	check(bn.get("relicOffer") == mp and m.W["relicChoice"] == mp, "item 2: it is locked on entry and paid on the win (%s)" % str(m.W["relicChoice"]))
+
+
+# The unlocked stops the Hunter holds, in map order.
+func _hunter_stops(c: Campaign) -> Array:
+	return _all_nodes(c).filter(func(n): return not (n.get("relicOffer") is Array) and c._pkg3a_hunter_salvage(n))
+
+
+# Astra 6.3 R2 finding 3: two routes onto him (unlocked stops he holds side by side) rolled their pairs apart from the
+# elites' pieces but not from each other, so both could show the same piece. They now roll in map order, each kept off the
+# pieces before it. Seed 12 is the reviewer's run: from 3-1 the routes to 4-2 and 4-3 both showed Founders' rangefinder.
+func _test_hunter_routes() -> void:
+	var c: Campaign = null; var sd_used := 0; var a = null; var b = null
+	var keys: Array = []; var elite_pieces := {}
+	for sd in [12] + range(13, 80):
+		var t := _run_pack(sd, true); t.mapScreen()
+		var ep := {}
+		for e in _elites(t):
+			for r in t.eliteRelicOffer(e): ep[r] = true
+		var ks: Array = t.RELICS.keys(); ks.sort()
+		var late := int(t.RUN["map"]["cols"].size()) - 3
+		var hs := _hunter_stops(t)
+		for i in hs.size():
+			for j in range(i + 1, hs.size()):
+				if a != null or int(hs[i]["col"]) != int(hs[j]["col"]): continue
+				# the old rule: each stop rolled against the elites' pieces only
+				var oi: Array = t._pkg3a_hunter_roll(hs[i], ks, ep, int(t.RUN["sector"]), late)
+				var oj: Array = t._pkg3a_hunter_roll(hs[j], ks, ep.duplicate(), int(t.RUN["sector"]), late)
+				if oi.any(func(r): return oj.has(r)): a = hs[i]; b = hs[j]
+		if a != null: c = t; sd_used = sd; keys = ks; elite_pieces = ep; break
+	check(c != null, "item 2: a pack map with two routes onto the Hunter in one column that the old rule gave a shared piece (seed %d)" % sd_used)
+	if c == null: return
+	var s := int(c.RUN["sector"]); var late_col := int(c.RUN["map"]["cols"].size()) - 3
+	var old_a: Array = c._pkg3a_hunter_roll(a, keys, elite_pieces, s, late_col)
+	var old_b: Array = c._pkg3a_hunter_roll(b, keys, elite_pieces.duplicate(), s, late_col)
+	var shared: Array = old_a.filter(func(r): return old_b.has(r))
+	print("INFO  seed %d, stops %s and %s: the old rule showed %s on both" % [sd_used, a["id"], b["id"], str(_names(c, shared))])
+	var rng0 := c.rng.rng_s
+	var pa: Array = c.eliteRelicOffer(a); var pb: Array = c.eliteRelicOffer(b)
+	check(pa.size() == 2 and pb.size() == 2 and not pa.any(func(r): return pb.has(r)),
+		"item 2: seed %d, stops %s and %s show no shared piece (%s, %s)" % [sd_used, a["id"], b["id"], str(_names(c, pa)), str(_names(c, pb))])
+	check(not (pa + pb).any(func(r): return elite_pieces.has(r)), "item 2: both stay off the elites' pieces")
+	var first: Dictionary = _hunter_stops(c)[0]
+	var first_old: Array = c._pkg3a_hunter_roll(first, keys, elite_pieces.duplicate(), s, late_col)
+	check(c.eliteRelicOffer(first) == first_old, "item 2: his first stop in map order (%s) keeps the pair it showed before (%s)" % [first["id"], str(first_old)])
+	# across every stop he holds in the sector: no piece twice while unreserved pieces remain
+	var seen := {}; var dup := []
+	for n in _hunter_stops(c):
+		for r in c.eliteRelicOffer(n):
+			if seen.has(r): dup.append(r)
+			seen[r] = true
+	var spare: Array = keys.filter(func(r): return not c.RUN["relics"].has(r) and not elite_pieces.has(r) and not seen.has(r) and c._pkg3a_relic_ok(r, s, int(b["col"]), late_col))
+	check(dup.is_empty() and not spare.is_empty(), "item 2: no piece shows on two of his %d stops, with %d eligible pieces still unshown" % [_hunter_stops(c).size(), spare.size()])
+	check(c.rng.rng_s == rng0 and not a.has("relicOffer") and not b.has("relicOffer") and View.stop(c, a)["salvage_offer"] == _names(c, pa) and View.stop(c, b)["salvage_offer"] == _names(c, pb),
+		"item 2: the map shows those pairs, read with no campaign draw or write")
+	c._enter_battle_node(b)
+	var cfg = c.B["cfg"] if c.B != null else {}
+	c.RUN["pos"] = b["id"]; c.RUN["curNode"] = b["id"]
+	c.rewardFlow({"cfg": cfg, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
+	check(b.get("relicOffer") == pb and c.W["relicChoice"] == pb, "item 2: the second route locks and pays its own pair (%s)" % str(c.W["relicChoice"]))
 
 
 # Astra R1 finding 5: genSector(3) runs while the fleet still sits on the Sector 2 flagship's stop, which relicUseful reads as
@@ -1206,6 +1299,30 @@ func _test_attrition() -> void:
 	var m1 := mal.nemClockGet()
 	mal.finish_battle("retreat", mb2.B)
 	check(mal.nemRead() is Dictionary and float(mproj2["delta"]) > 0.0 and mal.nemClockGet() == float(mproj2["value"]) and mal.nemClockGet() > m1, "item 4: once he is read again, the next retreat steps the clock as shown (+%s)" % str(mproj2["delta"]))
+	_test_forced_retreat_clock()
+
+
+# Astra 6.3 R2 finding 1: a forced withdrawal (a lost Relay or Breakthrough with ships still out) is settled from the rules'
+# "loss" into a retreat, and it now steps the Hunter clock like a chosen retreat. The step used to be read before the result
+# was settled, so a forced withdrawal moved no clock.
+func _test_forced_retreat_clock() -> void:
+	for obj in ["hold", "break"]:
+		for pack in [false, true]:
+			var tag := "%s, %s" % ["on" if pack else "off", "Relay" if obj == "hold" else "Breakthrough"]
+			var c := _run_pack(4049, pack)
+			c.ensureNemesis()
+			var proj: Dictionary = c.nemClockProjection(1)
+			var start := c.nemClockGet()
+			var battle = _campaign_fight(c, obj, ["h_dominion", "h_interdictor", "h_picket"])
+			battle.B["withdraw"] = true
+			check(API.settled_result("loss", battle.B) == "retreat", "item 4: %s, the rules' loss with ships still out settles as a retreat" % tag)
+			c.finish_battle("loss", battle.B)
+			check(str(battle.B.get("campaignResult")) == "retreat", "item 4: %s, the campaign books the withdrawal as a retreat (%s)" % [tag, str(battle.B.get("campaignResult"))])
+			if pack:
+				check(float(proj["delta"]) > 0.0 and c.nemClockGet() == float(proj["value"]) and c.nemClockGet() > start,
+					"item 4: %s, the forced withdrawal steps the Hunter clock +%s (%s to %s)" % [tag, str(proj["delta"]), str(start), str(c.nemClockGet())])
+			else:
+				check(c.nemClockGet() == start, "item 4: %s, the forced withdrawal leaves the Hunter clock alone" % tag)
 
 
 # ---------------------------------------------------------------- 5. the sims and the text playtest

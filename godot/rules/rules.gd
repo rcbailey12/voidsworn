@@ -8655,7 +8655,7 @@ func _ai_threat_cell(v: Dictionary, foes: Array[AiThreatSource]) -> AiThreatCell
 	if not cell.arcs.is_empty():
 		cell.cover_penalty = _cover_penalty(v)
 		cell.brace_factor = braceMul(v)
-		cell.guard_factor = cmdTaken(v) * guardMul(v)
+		cell.guard_factor = cmdTaken(v) * guardMul(v) * _pkg3aScreenMult(v)   # issue 4049 Package 3A: the same round 1 screen as applyHit and the forecasts
 	return cell
 
 func evalThreatVet(v: Dictionary, foes: Array[AiThreatSource], cells: Dictionary, move_rules: Dictionary, burn_evade: bool, line_evade: bool) -> float:
