@@ -328,6 +328,8 @@ func _i_view() -> Dictionary:
 			"undo": phase == "player" and u["side"] == "player" and R.canUndo(u)})   # issue 1450: this ship's last move or turn can be taken back
 	return {"ask": B["treeAsk"].duplicate(true) if B.get("treeAsk") is Dictionary else null, "skill_target": R.skillTargetView(), "round": int(B["round"]), "side": B["side"], "phase": phase, "over": B["over"] if R.jt(B.get("over")) else null, "terrain": B["terrain"].duplicate(), "map": B["map"].duplicate(true),
 		"obj": B["obj"].duplicate(true) if B.get("obj") != null else null, "units": us, "focus": B["aiFocus"]["id"] if B.get("aiFocus") != null else null, "arena": B["arena"], "cut": R.CUT.keys() if R.CUT != null else [], "hexes": _hexes, "zones": _zones(), "halt": halted if halted != "" else null,
+		"enemy_cp": R.sideCP("enemy") + R.riserCP("enemy"), "enemy_start_cp": R.z0(R.g(B.get("cp0"), "enemy")),
+		"no_rout": R.jt(B.get("nemNoRout")),
 		"endCause": R.end_cause if R.jt(B.get("over")) else ""}
 func _zones() -> Dictionary: # battle.js objZone: "exit" (breakthrough: jump clear here), "texit" (intercept: transports escape here), "guard" (defend: the ring 2 hexes out)
 	var o := {}
@@ -596,12 +598,45 @@ func command_info() -> Dictionary:
 		var cmd = R.commandFor("player")
 		if cmd != null:
 			var fac = R.RUN.get("fac", "voidsworn") if R.RUN != null else "voidsworn"
-			var tier: int = int(R.cmdTier())
-			var next: int = int(R.cmdTier(1))
-			info = {"label": str(cmd["n"]), "power": tier + 1, "effect": R.cmdDesc(cmd, tier, fac),
-				"next": R.cmdDesc(cmd, next, fac) if next > tier else "", "used": R.jt(R.B.get("cmdUsed")), "rider": R.riderLine(cmd)}   # issue 1651: the Command's rider line
+			var used_first: bool = R.jt(R.B.get("cmdUsed"))
+			var has_spare: bool = R.rfx("spare") > 0 and not R.jt(R.B.get("spareUsed"))
+			var reserve_ready: bool = R.spareReady()
+			var reserve_pending: bool = used_first and has_spare and not reserve_ready
+			var is_reserve: bool = reserve_ready or reserve_pending
+			var tier: int = 0 if is_reserve else int(R.cmdTier())
+			var next: int = 0 if is_reserve else int(R.cmdTier(1))
+			info = {
+				"id": str(cmd["id"]),
+				"label": str(cmd["n"]),
+				"power": tier + 1,
+				"effect": R.cmdDesc(cmd, tier, fac),
+				"next": R.cmdDesc(cmd, next, fac) if next > tier else "",
+				"used": used_first and not reserve_ready,
+				"reserve": reserve_ready,
+				"reserve_pending": reserve_pending,
+				"rider": "" if is_reserve else R.riderLine(cmd),   # issue 1651: the Command's rider line (no second rider on Reserve)
+			}
+			if str(cmd["id"]) == "barrage" and not info["used"]:
+				var prev: Array = R.barragePreview("player")
+				info["preview"] = prev
+				info["targets_text"] = _barrage_preview_text(prev)
 	_leave(false)
 	return info
+static func _barrage_preview_text(prev: Array) -> String:
+	var lines := PackedStringArray()
+	var any_shot := false
+	for row in prev:
+		var ts: Array = row.get("targets", [])
+		if ts.is_empty(): continue
+		any_shot = true
+		var parts := PackedStringArray()
+		for t in ts:
+			var gn := int(t.get("guns", 1))
+			parts.append("%s (%d gun%s)" % [str(t.get("name", "")), gn, "" if gn == 1 else "s"])
+		lines.append("%s -> %s" % [str(row.get("ship", "")), ", ".join(parts)])
+	if not any_shot:
+		return "Likely targets (ships can retarget): no enemy in arc and range."
+	return "Likely targets (ships can retarget):\n" + "\n".join(lines)
 func command() -> bool:
 	_enter()
 	if halted != "": var h = false; _leave(false); return h
@@ -707,7 +742,8 @@ func _ui_info_raw(id: String) -> Dictionary:
 	else: o["ram"] = null
 	var bl := []
 	for t in R.boardTargets(u):
-		var b = R.boardOdds(u, t); bl.append({"target": t["id"], "chance": b.chance, "kill": b.kill, "loss": b.loss, "capture": b.capture})
+		var b = R.boardOdds(u, t)
+		bl.append({"target": t["id"], "chance": b.chance, "kill": b.kill, "loss": b.loss, "capture": b.capture})
 	o["board"] = bl
 	var hx := []
 	if u.get("ab") == "nova": hx = R.novaTargets(u)
@@ -1208,7 +1244,7 @@ func _player_handoff(restored := false) -> void:
 		if not restored: _round_capture()
 		return
 	R.checkEnd()
-	if not R.jt(B.get("over")) and B.get("emptyRounds", 0) >= MAX_EMPTY_ROUNDS:
+	if not R.jt(B.get("over")) and B.get("emptyRounds", 0) >= MAX_EMPTY_ROUNDS and not R.isFinalHoldRound():
 		# Boss battles cannot settle as a retreat.
 		if B["cfg"].get("kind") == "boss":
 			R.logm("No ships can return to the field. The battle is lost.", "e")

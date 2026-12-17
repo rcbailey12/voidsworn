@@ -56,6 +56,7 @@ func click(kill: String) -> String:
 	var u: Dictionary = P[0]; var t: Dictionary = E[0]
 	u["q"] = 8; u["r"] = 8; t["q"] = 9 if kill != "reach" else 11; t["r"] = 8
 	u["crew"] = u["crewMax"]; u["mp"] = u["speed"]; u["boarded"] = false; u["braced"] = false
+	t["crew"] = 1 # Make this a viable capture so the click reaches the on-board hook.
 	for w in u["weapons"]: w["fired"] = false
 	R.hook_cb = func(k, _who):
 		if k != "board": return

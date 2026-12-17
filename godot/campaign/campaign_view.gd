@@ -87,6 +87,7 @@ static func fleet_rows(C) -> Array:
 			"promotion": _jt(s["cap"].get("pending")),
 			"free_slots": int(T["slots"]) - int(s["mods"].size()),
 			"hold": hold,
+			"wing_honors": C.wingHonors(s),
 		})
 	return out
 
@@ -249,6 +250,7 @@ static func nem_panel(C, N) -> Dictionary:
 # ---------------------------------------------------------------- the map's words
 
 const KIND_WORD := {"battle": "Fight", "elite": "Elite fight", "boss": "Flagship fight", "event": "Event", "shipyard": "Shipyard", "drydock": "Repair dock", "field": "Field repairs"}
+const CHORUS_STOPS := {"shipyard": "Growth Cradle", "drydock": "Regrowth pool", "field": "Field regrowth"}
 const KIND_NOTE := {"shipyard": "buy, repair, upgrade", "drydock": "repairs or repairs with credits", "field": "a hull patch or a smaller patch with credits", "event": "anything can happen"}
 
 
@@ -269,7 +271,8 @@ static func stop_name(C, n) -> String:
 	var t := str(n["type"])
 	if t == "boss": return "Sector flagship"
 	if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]) and not _jt(n.get("done")): return str(C.ENCOUNTERS[n["enc"]]["n"])
-	if t == "shipyard" and C.RUN != null and str(C.RUN.get("fac", "")) == "chorus": return "Growth Cradle"
+	if C.RUN != null and str(C.RUN.get("fac", "")) == "chorus" and CHORUS_STOPS.has(t):
+		return CHORUS_STOPS[t]
 	return str(C.NODE_INFO[t]["n"]) if C.NODE_INFO.has(t) else t
 
 
@@ -290,7 +293,7 @@ static func stop(C, n) -> Dictionary:
 	var nem_here := not done and nem_node_is(C, n)   # issue 1175: an unmet Nemesis holds every column 4 stop, rest stops too
 	var fight := t in ["battle", "elite", "boss"] or nem_here
 	var is_ch: bool = C.RUN != null and str(C.RUN.get("fac", "")) == "chorus"
-	var kw: String = "Growth Cradle" if (is_ch and t == "shipyard") else str(KIND_WORD.get(t, t))
+	var kw: String = CHORUS_STOPS[t] if is_ch and CHORUS_STOPS.has(t) else str(KIND_WORD.get(t, t))
 	var row := {"id": str(n["id"]), "kind": t, "kind_word": kw, "name": stop_name(C, n), "fight": fight, "done": done,
 		"fac": "", "fac_name": "", "rival": false, "what": "", "note": "", "objective": "", "arch": "", "arch_d": "", "mod": "", "mod_d": "",
 		"shape": "", "place": "", "reward": "", "reward_min": false, "nemesis": false}
@@ -299,7 +302,7 @@ static func stop(C, n) -> Dictionary:
 			row["note"] = "grow, regrow, evolve"
 			row["objective"] = "Grow bio-ships and grafts, regrow carapace, evolve Marks."
 		elif is_ch and t == "drydock":
-			row["note"] = "regrowth or regrowth with biomass"
+			row["note"] = "full regrowth or less regrowth plus biomass"
 			row["objective"] = "Choose bio-fleet regrowth or smaller regrowth with biomass."
 		elif is_ch and t == "field":
 			row["note"] = "a carapace patch or a smaller patch with biomass"
@@ -332,7 +335,9 @@ static func stop(C, n) -> Dictionary:
 				row["arch"] = str(names.get(fac, names.get("hegemony", "")))
 				row["arch_d"] = str(C.ARCHETYPES[a]["d"])
 		if _jt(n.get("mod")) and C.NODE_MODS.has(n["mod"]):
-			row["mod"] = str(C.NODE_MODS[n["mod"]]["n"]); row["mod_d"] = str(C.NODE_MODS[n["mod"]]["d"])
+			row["mod"] = str(C.NODE_MODS[n["mod"]]["n"])
+			var md_d := str(C.NODE_MODS[n["mod"]]["d"])
+			row["mod_d"] = md_d.replace("credits", C.hullWord()) if is_ch else md_d
 		if _jt(n.get("shape")) and n["shape"] != "open" and C.SHAPES.has(n["shape"]): row["shape"] = _shape_name(C, n["shape"])
 	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
@@ -416,7 +421,13 @@ static func sector_notes(C) -> Dictionary:
 			if C.FACTIONS.has(f): rivals.append(str(C.FACTIONS[f]["n"]).trim_prefix("The "))
 	var cores: Array = []
 	for p in R["patrons"]:
-		if C.PATRONS.has(p): cores.append({"short": str(C.PATRONS[p]["short"]), "name": str(C.PATRONS[p]["n"]), "theme": str(C.PATRONS[p]["theme"])})
+		if C.PATRONS.has(p):
+			var sy: float = C.favourOf(p)
+			var ti: int = C.favourTier(p)
+			var tn: String = str(C.FAVOUR_TIERS[ti]["n"])
+			var nx = C.FAVOUR_TIERS[ti + 1]["at"] if ti + 1 < C.FAVOUR_TIERS.size() else null
+			cores.append({"id": p, "short": str(C.PATRONS[p]["short"]), "name": str(C.PATRONS[p]["n"]), "theme": str(C.PATRONS[p]["theme"]),
+				"sync": sy, "tier": ti, "tier_name": tn, "next_at": nx})
 	var heat: Array = []
 	if R.get("heat") is Array:
 		for kk in R["heat"]:
@@ -447,7 +458,7 @@ static func run_notes(C) -> Dictionary:
 		var B0 = C.BOONS[b["id"]]; var r := int(float(C.z0(b.get("r"))))
 		boons.append({"n": str(B0["n"]), "tier": "Linked" if _jt(B0.get("duo")) else str(C.RARITY[r]["n"]), "d": str(C.BOON_D[b["id"]][r])})
 	var relics: Array = []
-	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": str(C.RELICS[r]["d"])})
+	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": str(C.relicDesc(r))})
 	return {"admiral": admiral(C), "aspect": aspect(C), "boons": boons, "relics": relics, "hold": hold_count(C)}
 
 

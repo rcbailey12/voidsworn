@@ -286,8 +286,9 @@ func _play_events() -> Dictionary:
 			ab = str(k)
 			break
 	var cmd := ""
-	var cs = b.TBL.get("COMMANDS", {})
-	for c in (cs.values() if cs is Dictionary else cs):
+	var adms = b.TBL.get("ADMIRALS", {})
+	for a in (adms.values() if adms is Dictionary else adms):
+		var c = a.get("cmd") if a is Dictionary else null
 		if c is Dictionary and c.has("id"):
 			cmd = str(c["id"])
 			break

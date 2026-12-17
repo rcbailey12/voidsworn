@@ -355,19 +355,13 @@ func _build_head(page: VBoxContainer) -> void:
 	var stats: Array = []
 	if C.hullKey() == "bio":
 		stats.append(["BIOMASS", C.numstr(C.z0(C.RUN.get("bio"))), 5])
-	stats.append(["CREDITS", C.numstr(C.RUN["credits"]), 5])
-	# With a third purse (biomass) the locked row would run past a 1280 window, so command points take their short
-	# caption there; the hover says the whole name.
-	var three: bool = str(C.hullKey()) == "bio"
-	stats.append(["CP" if three else "COMMAND POINTS", C.numstr(C.fleetCP()) + " / " + C.numstr(C.commandCap()), 7])
+	else:
+		stats.append(["CREDITS", C.numstr(C.RUN["credits"]), 5])   # issue 4049: the Chorus trades in biomass, so no Credits 0
+	stats.append(["COMMAND POINTS", C.numstr(C.fleetCP()) + " / " + C.numstr(C.commandCap()), 7])
 	for i in stats.size():
 		if i > 0:
 			res_row.add_child(_stat_divider())
-		var cell := _inline_stat(str(stats[i][0]), str(stats[i][1]), int(stats[i][2]))
-		if str(stats[i][0]) == "CP":
-			cell.mouse_filter = MOUSE_FILTER_PASS
-			cell.tooltip_text = "Command points: your fleet uses %s of %s." % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())]
-		res_row.add_child(cell)
+		res_row.add_child(_inline_stat(str(stats[i][0]), str(stats[i][1]), int(stats[i][2])))
 	right_col.add_child(res_plate)
 
 	var quick_row := _row(8)
@@ -613,10 +607,18 @@ func _roster_row(ship: Dictionary) -> Control:
 	b.custom_minimum_size = Vector2(px(252), px(172))
 	b.size_flags_vertical = SIZE_SHRINK_END
 	b.pressed.connect(_select.bind(ship, true))
-	b.tooltip_text = "%s\n%s\n%s %s/%s · Shield %s" % [
-		Kit.preview(ship["name"], Kit.text_cap("Tooltip", "name")[0]),
-		Kit.preview("%s · Mark %s" % [hull["n"], C.roman(ship["mk"])], Kit.text_cap("Tooltip", "label")[0]),
-		"Carapace" if C._is_chorus() else "Hull", C.hull_text(ship["hp"]), C.hull_text(full), C.numstr(d["shMax"])]
+	var tip_lines := PackedStringArray([
+		str(ship["name"]),
+		"%s · Mark %s" % [hull["n"], C.roman(ship["mk"])],
+		"%s %s/%s · Shield %s" % ["Carapace" if C._is_chorus() else "Hull", C.hull_text(ship["hp"]), C.hull_text(full), C.numstr(d["shMax"])],
+	])
+	var ab: Dictionary = C.ABILITIES.get(hull.get("ab"), {})
+	if not ab.is_empty():
+		tip_lines.append("%s: %s" % [str(ab["n"]), str(ab["d"])])
+	var w_line: String = C.wingHonors(ship)
+	if not w_line.is_empty():
+		tip_lines.append(w_line)
+	b.tooltip_text = "\n".join(tip_lines)
 	wrap.add_child(b)
 	wrap.set_meta("card_button", b)
 
@@ -1240,6 +1242,10 @@ func _populate_full_specs(specs: VBoxContainer, t: Dictionary) -> void:
 		specs.add_child(Kit.role_label(C.modName(mod), "Full specs", "refit", k, SYTheme.TEXT))
 		Kit.append_text(specs, str(C.MODULES[mod]["d"]), "Full specs", "refit_d", k)
 	specs.add_child(_word("%d of %d slots used" % [mods.size(), int(C.z0(t.get("slots")))], SYTheme.TEXT2))
+	var wing_line: String = C.wingHonors(selected)
+	if not wing_line.is_empty():
+		specs.add_child(_section("Wing honors"))
+		Kit.append_text(specs, wing_line, "Full specs", "refit_d", k)
 
 
 func _build_actions(action_col: VBoxContainer) -> void:
@@ -1397,6 +1403,17 @@ func _build_market() -> void:
 		else:
 			var quote: Dictionary = C.preview_op("buyMod", "", i)[0]
 			_with_reason(_market, _campaign_button(("Graft for " if is_ch else "Buy for ") + _price(quote), "buyMod", i, mod), str(quote["disabled_reason"]))
+			var fit_ship = selected if (not selected.is_empty() and C.canFitModule(selected, mod)) else null
+			if fit_ship == null:
+				for fs in C.RUN["fleet"]:
+					if C.canFitModule(fs, mod):
+						fit_ship = fs
+						break
+			if fit_ship != null:
+				var fit_verb := "Grow & graft on " if is_ch else "Buy & fit on "
+				var fit_btn := _campaign_button(fit_verb + str(fit_ship["name"]), "buyFitMod", "%d:%s" % [i, str(fit_ship["uid"])], mod)
+				fit_btn.tooltip_text = "%s%s for %s in one click." % [fit_verb, str(fit_ship["name"]), _price(quote)]
+				_with_reason(_market, fit_btn, str(quote["disabled_reason"]), false)
 	_market.add_child(_section("Class grafts" if is_ch else "Class refits"))
 	_market.add_child(_word("A class graft upgrades every bio-ship of that class you own now or later. +6% carapace and +6% damage per level." if is_ch else "A class refit upgrades every ship of that class you own now or later. +6% hull and +6% damage per level.", SYTheme.TEXT2))
 	for cls in C.fleetClasses():
@@ -1406,6 +1423,21 @@ func _build_market() -> void:
 		var desc: String = C.clsName(cls) + " " + "●".repeat(lv) + "○".repeat(mx - lv)
 		var b := _campaign_button(desc + (" (full)" if lv >= mx else " for " + C.numstr(price) + C.shopWord(price)), "buyTrack", cls)
 		_with_reason(_market, b, ("Maximum refit level." if lv >= mx else "Not enough funds.") if b.disabled else "")
+
+
+func _offer_loadout(ship: Dictionary) -> void:
+	var hull: Dictionary = C.HULLS[ship["tpl"]]
+	var guns := PackedStringArray()
+	for w in C.derive(ship)["weapons"]:
+		guns.append(str(w["n"]))
+	var ability: Dictionary = C.ABILITIES.get(hull.get("ab"), {})
+	var slots := int(hull.get("slots", 0))
+	var line := "Ability: %s / %d %s slot%s" % [ability.get("n", "No ability"), slots, "graft" if C._is_chorus() else "refit", "" if slots == 1 else "s"]
+	var summary := _word(line, SYTheme.TEXT)
+	summary.mouse_filter = Control.MOUSE_FILTER_PASS
+	summary.tooltip_text = str(ability.get("d", ""))
+	_broker_box.add_child(summary)
+	_broker_box.add_child(_word("Weapons: " + ", ".join(guns), SYTheme.TEXT2))
 
 
 func _hull_for_sale(tpl: String, captured: bool) -> void:
@@ -1422,6 +1454,7 @@ func _hull_for_sale(tpl: String, captured: bool) -> void:
 	cp_line.mouse_filter = MOUSE_FILTER_PASS
 	cp_line.tooltip_text = "Takes %s command point%s of your fleet's limit (%s of %s used now)." % [C.numstr(points), "" if points == 1 else "s", C.numstr(C.fleetCP()), C.numstr(C.commandCap())]
 	_broker_box.add_child(cp_line)
+	_offer_loadout(offer["ship"])
 	var summary := Kit.disclosure(_broker_box, "Offer details", "Shipyard list", k)
 	if _first_offer == null:
 		_first_offer = summary
@@ -1682,7 +1715,7 @@ func _matches_slot(action: String, arg, expected_item: String) -> bool:
 	match action:
 		"restoreCore": items = C.RUN.get("cores")
 		"equip": items = C.RUN.get("inventory")
-		"buyMod": items = C.page["data"]["node"]["stock"].get("mods")
+		"buyMod", "buyFitMod": items = C.page["data"]["node"]["stock"].get("mods")
 		_: return true
 	var index := int(str(arg).get_slice(":", 0))
 	return items is Array and index >= 0 and index < items.size() and items[index] == expected_item

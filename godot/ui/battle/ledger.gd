@@ -629,7 +629,11 @@ func _turn_block(r: Rect2) -> Rect2:
 
 	var obj := plain(str(top.get("objective", "")))
 	if obj != "":
+		var obj_y0 := y
 		y = _paragraph(x, y, obj, w, 2, TEXT2)
+		var obj_rule := plain(str(top.get("objective_rule", "")))
+		if obj_rule != "":
+			_hit(Rect2(x, obj_y0, w, maxf(1.0, y - obj_y0)), "", null, obj + "\n" + obj_rule)
 
 	var box_w := r.size.x
 	if rows.is_empty():
@@ -1511,7 +1515,8 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			}
 	if bool(cmd.get("available", false)) or bool(cmd.get("ready", false)):
 		var cmd_name := str(cmd.get("label", "Command"))
-		var tip := "%s (C)\nYour Admiral's Command, once per battle: %s." % [cmd_name, cmd_name]
+		var is_reserve := bool(cmd.get("reserve", false))
+		var tip := ("%s (C)\nReserve Signal Key: second use of %s at Power 1." if is_reserve else "%s (C)\nYour Admiral's Command, once per battle: %s.") % [cmd_name, cmd_name]
 		var details := str(cmd.get("tip", ""))
 		if details != "":
 			tip += "\n" + details

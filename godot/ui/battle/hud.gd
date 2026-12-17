@@ -493,15 +493,15 @@ func set_crest(_tex: Texture2D, _tip: String) -> void:
 
 
 # The action is a once-per-battle Command, not a point counter.
-func set_command(label: String, ready: bool, available := false, armed := false, tip := "") -> void:
-	_last["set_command"] = [label, ready, available, armed, tip]
-	ledger.cmd = {"label": label, "id": label, "ready": ready, "available": available, "active": armed, "tip": tip}
+func set_command(label: String, ready: bool, available := false, armed := false, tip := "", reserve := false) -> void:
+	_last["set_command"] = [label, ready, available, armed, tip, reserve]
+	ledger.cmd = {"label": label, "id": label, "ready": ready, "available": available, "active": armed, "tip": tip, "reserve": reserve}
 	ledger.mark()
 
 
-func set_top(round_n: int, turn: String, objective: String, end_text: String, end_on: bool, speed_fast: bool, threat_on: bool) -> void:
-	_last["set_top"] = [round_n, turn, objective, end_text, end_on, speed_fast, threat_on]
-	ledger.top = {"round": round_n, "turn": turn, "objective": objective, "end_text": end_text, "end_on": end_on}
+func set_top(round_n: int, turn: String, objective: String, end_text: String, end_on: bool, speed_fast: bool, threat_on: bool, objective_rule := "") -> void:
+	_last["set_top"] = [round_n, turn, objective, end_text, end_on, speed_fast, threat_on, objective_rule]
+	ledger.top = {"round": round_n, "turn": turn, "objective": objective, "objective_rule": objective_rule, "end_text": end_text, "end_on": end_on}
 	ledger.mark()
 	_round = round_n
 
@@ -2171,7 +2171,10 @@ func _layout() -> void:
 		if banner_up:
 			p.y = maxf(p.y, banner_lbl.get_global_rect().end.y + s(12))
 		if tipcard != null and is_instance_valid(tipcard) and tipcard.visible and Rect2(p, toast_lbl.size).intersects(tipcard.get_global_rect()):
-			p.x = maxf(col.x, tipcard.get_global_rect().position.x - w - s(16))
+			# At Larger the card can leave too little space on the left even for a wrapped notice.
+			var avoid: Array = ledger.blockers.duplicate()
+			avoid.append(tipcard.get_global_rect())
+			p = tip_spot(p, toast_lbl.size, col, p.y, vs.y - toast_lbl.size.y - s(M), s(8), 0.0, avoid)
 		toast_lbl.position = p.round()
 	# the menu and the end card: centred in the clear part
 	for m in [menu, endcard]:

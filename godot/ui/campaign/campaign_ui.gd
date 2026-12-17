@@ -1903,9 +1903,10 @@ func _map() -> Control:
 	if not _find(_acts, "saveQuit", "").is_empty(): top.add_child(tbtn("Save and quit", 17, 24, func(): C.act("saveQuit", ""), "", true))
 	wrap.add_child(top)
 	var P = View.purse(C)
-	var bio_cells = [["Biomass", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["bio"]), font_num_b, 28, GS.TEXT], [48]] if P.has("bio") else []
-	var purse = _baseline_row(bio_cells + [["Credits", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["credits"]), font_num_b, 28, GS.TEXT], [48],
-		["Command points", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["cp"]), font_num_b, 28, GS.TEXT], [0], [" / " + C.numstr(P["cp_cap"]), font_num, 28, GS.TEXT2]], 32)   # issue 4054 A6: "a / b" everywhere
+	# Issue 4049 hides the Chorus credits (it trades in biomass); issue 4054 A6 writes "a / b" everywhere.
+	var currency_cells = [["Biomass", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["bio"]), font_num_b, 28, GS.TEXT], [48]] if P.has("bio") else [["Credits", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["credits"]), font_num_b, 28, GS.TEXT], [48]]
+	var purse = _baseline_row(currency_cells + [
+		["Command points", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["cp"]), font_num_b, 28, GS.TEXT], [0], [" / " + C.numstr(P["cp_cap"]), font_num, 28, GS.TEXT2]], 32)
 	purse.anchor_left = 1.0; purse.anchor_right = 1.0; purse.anchor_top = 1.0; purse.anchor_bottom = 1.0
 	purse.offset_right = -px(48); purse.offset_left = purse.offset_right - purse.custom_minimum_size.x; purse.offset_bottom = -px(40); purse.offset_top = purse.offset_bottom - purse.custom_minimum_size.y
 	wrap.add_child(purse)
@@ -2165,7 +2166,7 @@ const FLEET_RH := 40.0
 const ROUTE_RH := 88.0
 
 func _objective_line(r: Dictionary) -> String:
-	var short = {"Engagement": "Break their fleet to make it flee.", "Ambush": "Break the fleets closing in from both sides.", "Hold the station": "Keep enemies off the station through round 6.", "Hunt": "Destroy their flagship before round 6 ends.", "Intercept": "Destroy the transports before they escape.", "Breakthrough": "Get your ships onto the far jump hexes.", "Relay": "Hold the relay, unopposed, for 3 rounds.", "Decapitation": "Destroy their flagship to scatter the fleet.", "Sector flagship": "Beat the command ship to end the sector."}
+	var short = {"Engagement": "Cut enemy strength to 35% CP or less.", "Ambush": "Break the fleets closing in from both sides (35% CP or less).", "Hold the station": "Keep enemies off the station through round 6.", "Hunt": "Destroy their flagship before round 6 ends.", "Intercept": "Destroy the required transports before they reach the red edge.", "Breakthrough": "Get your ships onto the east edge (green hexes), or break their fleet.", "Relay": "Hold the relay unopposed for 3 rounds, or break their fleet.", "Decapitation": "Destroy their flagship to scatter the fleet.", "Sector flagship": "Beat the command ship to end the sector."}
 	var be := str(r.get("boss_enc", ""))
 	if be != "":   # Keep the rolled encounter name, but only the command ship's death wins.
 		return be + ": destroy the command ship to win."
@@ -2607,7 +2608,9 @@ func _fleet_line(s: Dictionary, rh: float, fig_w := 0.0) -> Control:
 	figures.custom_minimum_size.x = maxf(figures.custom_minimum_size.x, maxf(hw, fig_w))
 	figures.name = "HullFigures"
 	figures.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(figures)
-	h.tooltip_text = _wrap_words(s["name"] + ", " + s["cls"] + " Mk " + s["mk"] + ("  (flagship)" if s["flagship"] else "") + "\n" + s["captain"] + ("\nPromotion ready" if s["promotion"] else ""))
+	var ftip: String = s["name"] + ", " + s["cls"] + " Mk " + s["mk"] + ("  (flagship)" if s["flagship"] else "") + "\n" + s["captain"] + ("\nPromotion ready" if s["promotion"] else "")
+	if not s["wing_honors"].is_empty(): ftip += "\n" + s["wing_honors"]
+	h.tooltip_text = _wrap_words(ftip)
 	return h
 
 # Issue 4054 A6: the width of a fleet row's hull figures ("hp / max") as _baseline_row lays them out: two runs, each
@@ -2758,13 +2761,13 @@ func _map_key() -> Control:
 	head.call("Stops")
 	var _ch_map: bool = C._is_chorus()
 	for icon_kind in GS.STOP_ICONS:
-		var _ic_lbl: String = "Growth Cradle" if (_ch_map and icon_kind == "shipyard") else str(GS.STOP_ICONS[icon_kind])
+		var _ic_lbl: String = View.CHORUS_STOPS.get(icon_kind, GS.STOP_ICONS[icon_kind]) if _ch_map else GS.STOP_ICONS[icon_kind]
 		var icon_row = row0(8); icon_row.add_child(GS.stop_key(icon_kind, k)); icon_row.add_child(tl(_ic_lbl, 17, 26, GS.TEXT))
 		body.add_child(icon_row)
-	var LEG = {"battle": "a fight, pays its reward", "elite": "veteran fleet, drops " + term("relic"), "shipyard": "grow, regrow, evolve" if _ch_map else "buy, repair, upgrade", "drydock": "regrowth or regrowth with biomass" if _ch_map else View.KIND_NOTE["drydock"], "field": "a carapace patch or a smaller patch with biomass" if _ch_map else View.KIND_NOTE["field"], "event": "anything can happen", "boss": "ends the sector"}
+	var LEG = {"battle": "a fight, pays its reward", "elite": "veteran fleet, drops " + term("relic"), "shipyard": "grow, regrow, evolve" if _ch_map else "buy, repair, upgrade", "drydock": "full regrowth or less regrowth plus biomass" if _ch_map else View.KIND_NOTE["drydock"], "field": "a carapace patch or a smaller patch with biomass" if _ch_map else View.KIND_NOTE["field"], "event": "anything can happen", "boss": "ends the sector"}
 	var st: Array = []
 	for kk in C.NODE_INFO.keys():
-		var _stop_nm: String = "Growth Cradle" if (_ch_map and kk == "shipyard") else str(C.NODE_INFO[kk]["n"])
+		var _stop_nm: String = View.CHORUS_STOPS.get(kk, C.NODE_INFO[kk]["n"]) if _ch_map else C.NODE_INFO[kk]["n"]
 		st.append("[b]" + esc(_stop_nm) + "[/b] " + esc(LEG.get(kk, "")))
 	body.add_child(_over_text(". ".join(PackedStringArray(st)) + ".", 17))
 	head.call("Danger against your fleet now")
@@ -2786,7 +2789,9 @@ func _map_key() -> Control:
 		if index > 0: Kit.append_text(body, _story().sector_cond_line(C.RUN), "Sector intro", "voice", k)
 	if S["rivals"].size() > 0: body.add_child(_over_text("[b]Rival raiders[/b] " + esc(", ".join(PackedStringArray(S["rivals"]))) + ". About one ordinary fight in five comes from a rival outside the sector's main enemy, marked on its row and card.", 17))
 	var cs: Array = []
-	for p in S["cores"]: cs.append(esc(p["short"]))
+	for p in S["cores"]:
+		var prog: String = (C.numstr(p["sync"]) + "/" + C.numstr(p["next_at"])) if p.get("next_at") != null else C.numstr(p["sync"])
+		cs.append(esc(p["short"]) + " (" + esc(str(p.get("tier_name", "Listening"))) + " " + prog + ")")
 	body.add_child(_over_text("[b]" + term("patrons", true) + " in range[/b] " + ", ".join(PackedStringArray(cs)) + ". Win at a stop carrying a " + term("patron") + "'s " + term("sigil") + " and that " + term("patron") + " offers a " + term("boon") + ".", 17))
 	if S["heat"].size() > 0:
 		var hs: Array = []
@@ -3842,7 +3847,7 @@ func _modal(md: Dictionary) -> void:
 		"repair_stop":
 			var drydock: bool = d["kind"] == "drydock"
 			var is_ch_rep: bool = str(R.get("fac", "")) == "chorus"
-			h2.call(("Regrowth pool" if drydock else "Field regrowth") if is_ch_rep else ("Repair dock" if drydock else "Field repairs"))
+			h2.call(View.CHORUS_STOPS[d["kind"]] if is_ch_rep else View.KIND_WORD[d["kind"]])
 			for i in range(d["options"].size()):
 				var opt: Dictionary = d["options"][i]
 				var detail := ("%s of each bio-ship's %s carapace. +%s carapace across the bio-fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])]) if is_ch_rep else ("%s of each ship's %s hull. +%s hull across the fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])])
@@ -4049,7 +4054,10 @@ func _modal(md: Dictionary) -> void:
 		"boon":
 			var P = C.PATRONS[d["patron"]]; var pc = Color(P["col"])
 			var hd = hbox(12); var sg = lbl(P["glyph"], 26, INK, font_semi, false); var sgp = panel(pc, pc, 6); sgp.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; sgp.add_child(sg); hd.add_child(sgp)
-			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 23, pc, font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2)); hd.add_child(hv); v.add_child(hd)
+			var b_sync: float = C.favourOf(d["patron"]); var b_tier: int = C.favourTier(d["patron"])
+			var b_next = C.FAVOUR_TIERS[b_tier + 1] if b_tier + 1 < C.FAVOUR_TIERS.size() else null
+			var sync_line := "Core sync: %s (%s%s)" % [str(C.FAVOUR_TIERS[b_tier]["n"]), C.numstr(b_sync), (" / %s to %s" % [C.numstr(b_next["at"]), str(b_next["n"])]) if b_next != null else ""]
+			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 23, pc, font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2)); hv.add_child(lbl(sync_line, 17, BONE3)); hd.add_child(hv); v.add_child(hd)
 			p.call("“" + str(P["quote"]) + "”", BONE2); p.call(str(C.REWARD_DEF["boon"]), BONE3)
 			var offer = d["offer"]
 			for i in range(offer.size()):
@@ -4081,7 +4089,10 @@ func _modal(md: Dictionary) -> void:
 			p.call("We taste heat close by. These cores are not synced with us. Eat one, or leave them.", BONE2)
 			for core in d["cores"]:
 				var P = C.PATRONS[core]; var pc = Color(P["col"])
-				add(v, choice("Eat " + str(P["n"]), "Every bio-ship +10% carapace for this run. Lose its protocols for this run.", "eatCore", core, acts, pc, str(P["glyph"])))
+				var e_sync: float = C.favourOf(core); var e_tier: int = C.favourTier(core)
+				var e_next = C.FAVOUR_TIERS[e_tier + 1] if e_tier + 1 < C.FAVOUR_TIERS.size() else null
+				var e_tag := "%s · %s (%s%s)" % [str(P["glyph"]), str(C.FAVOUR_TIERS[e_tier]["n"]), C.numstr(e_sync), ("/" + C.numstr(e_next["at"])) if e_next != null else ""]
+				add(v, choice("Eat " + str(P["n"]), "Every bio-ship +10% carapace for this run. Lose its protocols for this run.", "eatCore", core, acts, pc, e_tag))
 			v.add_child(foot([abtn("Refuse", "refuseCoreEat", "", false, false, acts)]))
 		"relic":
 			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), BONE3); p.call("Choose one.")
@@ -4552,7 +4563,7 @@ const REWARD_ACTS := ["takeMod", "takeBoon", "takeSalvage", "prizeConfirm", "tak
 static func press_tag(b: Control, act: String, arg) -> void:
 	b.set_meta("press_act", act); b.set_meta("press_arg", str(arg))
 func cue_role(act: String, fallback: String) -> String:
-	if act in ["buyMod", "lateBuy", "sellShip", "sellConfirm"]: return "purchase"
+	if act in ["buyMod", "buyFitMod", "lateBuy", "sellShip", "sellConfirm"]: return "purchase"
 	if act in ["repair", "repairAll", "equip", "fitRewardRefit", "fitWreckRefit", "fitBoughtRefit"]: return "install"
 	if act == "takeRelic": return "relic"
 	if act in REWARD_ACTS: return "reward"
