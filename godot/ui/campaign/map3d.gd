@@ -177,7 +177,7 @@ func _ready() -> void:
 	vp = SubViewport.new(); vp.own_world_3d = true; vpc.add_child(vp)
 	# issue 1437: the player's Render scale (main.gd _apply_display) covers this full-screen view too
 	vp.add_to_group("player_3d_viewport")
-	var rs := float(Engine.get_meta("render_scale", 1.0))
+	var rs := float(Engine.get_meta("render_scale")) if Engine.has_meta("render_scale") else 1.0
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if rs >= 1.0 else Viewport.SCALING_3D_MODE_FSR
 	vp.scaling_3d_scale = rs
 	env = Environment.new()
@@ -1266,7 +1266,7 @@ func _add_node(n: Dictionary) -> void:
 			"shipyard":
 				var yard := _shipyard(obj, C.RUN["fac"])
 				# The organic, monolith and kiln kits supply their own key and rim.
-				needs_fill = yard != null and yard.get_meta("bay_kit_id", "") == "industrial"
+				needs_fill = yard != null and yard.has_meta("bay_kit_id") and yard.get_meta("bay_kit_id") == "industrial"
 				top = 3.8
 			"drydock":
 				# a dock frame round a docked hull, work lights on it, drones at the plates
@@ -1508,7 +1508,8 @@ func _refresh() -> void:
 	_kb_order.clear()
 	for id in _nodes:
 		var d = _nodes[id]; var n = d["n"]; var done = C.jt(n.get("done"))
-		if n["type"] in ["battle", "elite", "boss"] and (d["fac"] != C.nodeFaction(n) or d["obj"].get_node("EnemyFleet").get_meta("danger_level") != int(intel.danger(n).get("level", 1))):
+		var fleet = d["obj"].get_node_or_null("EnemyFleet")
+		if n["type"] in ["battle", "elite", "boss"] and (d["fac"] != C.nodeFaction(n) or fleet == null or not fleet.has_meta("danger_level") or fleet.get_meta("danger_level") != int(intel.danger(n).get("level", 1))):
 			root3.remove_child(d["obj"]); d["obj"].queue_free()
 			_add_node(n); d = _nodes[id]
 		var current = C.RUN.get("pos") == id
@@ -1985,6 +1986,8 @@ func _draw_nem_callout(s: float, left: float, sun_rect: Rect2) -> void:
 	var S = View.stop(C, _nodes[_hot]["n"])
 	var what = "Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "event"] else "Elite fight here"
 	var lines = [["HUNTER", GS.sheet_medium(), 19, GS.NEM], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
+	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: his elite stop's previewed salvage pair
+	if offer != "": lines.append([offer, GS.sheet_body(), 17, GS.TEXT])
 	var anchor: Vector2 = _nem_marks[_hot]
 	var sz = Frames.callout_size(lines, s); var off = 28.0 * s
 	var cands = [anchor + Vector2(off, -off - sz.y), anchor + Vector2(-off - sz.x, -off - sz.y), anchor + Vector2(off, off), anchor + Vector2(-off - sz.x, off)]
@@ -2120,6 +2123,8 @@ func _fill_card(n: Dictionary) -> void:
 	if S["place"] != "": extra.append(S["place"])
 	if not extra.is_empty() and not done: add.call(", ".join(PackedStringArray(extra)), GS.TEXT2)
 	if S["reward"] != "": add.call("Reward " + S["reward"], GS.TEXT2)
+	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: the elite's previewed salvage pair
+	if offer != "" and not done: add.call(offer, GS.TEXT)
 	if S["nemesis"]: add.call("The Hunter meets you here", GS.NEM)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:

@@ -16,6 +16,9 @@ var policy: Policy
 var record: Dictionary
 var retreats: Dictionary
 var persona: Persona
+# Issue 4049 Package 3A: "pkg3a" plays every run with the Balance test pack. balance_sim.gd sets it from BALANCE_PACK; a driver
+# that leaves it empty reads BALANCE_PACK itself (a typo there counts as off; balance_sim.gd stops on one).
+var balance_pack := ""
 
 
 func _init(rules: Campaign, pilot_battle: SimBattle, pilot: Bot) -> void:
@@ -63,6 +66,8 @@ func _play_campaign(row: Dictionary) -> void:
 	campaign.rng.rnd_seed(row.seed)
 	campaign.picked_faction = row.faction
 	campaign.picked_admiral = row.admiral
+	var pack := balance_pack if not balance_pack.is_empty() else SimBattle.parse_balance_pack(OS.get_environment("BALANCE_PACK"))
+	campaign.balance_pack_choice = pack == SimBattle.BALANCE_PACK_ID
 	campaign.act("startRun")
 	if campaign.RUN == null or campaign.page.kind != "aspect":
 		row.error = "Campaign could not start."

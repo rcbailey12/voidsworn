@@ -46,6 +46,12 @@ Divide `dealt` by `taken` for the player-side damage exchange ratio.
 - `CSEC=1,3` selects campaign sectors. `ONLY_BOSS=1` selects the sector 1 and 3 boss cells and the sector 1
   elite comparison in either campaign mode. In matrix mode, `FROWS` and `FCOLS` select player and enemy
   factions by ID. `CPT` sets fleet command points and `NOADM=1` uses the reference no-admiral setup.
+- `BALANCE_PACK=pkg3a` (or `1`) plays every mode with the issue 4049 Package 3A Balance test pack on, the same run
+  option as the new run drawer's "Balance test pack" switch (R377, options first). Unset, `0`, `off` or `false` leaves
+  the run without the `balancePack` key, so default results stay byte for byte; any other value stops the sim before
+  it plays. The log prints `BALANCE_PACK pkg3a` when it is on. `sim_run.gd` and `text_playtest.gd` read the same
+  variable (`text_playtest.gd start --balance-pack` too), and the text playtest keeps the choice in its state file.
+  The rules are listed in `docs/playbooks/balance.md`.
 - `AI=standard`, `CAP=0`, `BOTCMD=0`, and `BOTBRACE=0` select the rules or bot options from the prior sim.
   `PACE_OLD=1` changes the timing estimate. `CATS=1` prints a timing breakdown in plain campaign mode.
 - Set `SIM_BUILD` to an absolute JSON file path for a build comparison. Apply the same fixture in both arms with

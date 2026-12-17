@@ -39,6 +39,13 @@ var build := {}
 var build_enabled := false
 var alternating := true
 var failed := false
+var balance_pack := ""   # issue 4049 Package 3A: BALANCE_PACK, parsed once ("" off, "pkg3a" on)
+
+
+# Issue 4049 Package 3A: unset, 0, off or false is off; 1 or pkg3a turns the Balance test pack on; any other value is a
+# typo, "__invalid__", and the sim stops before it plays (rules.gd parse_balance_pack is the one parser).
+static func _parse_balance_pack(raw: String) -> String:
+	return SimBattle.parse_balance_pack(raw)
 
 
 func _initialize() -> void:
@@ -70,6 +77,12 @@ func _initialize() -> void:
 	if not error.is_empty():
 		_fail(error)
 		return
+	var raw_pack := OS.get_environment("BALANCE_PACK")
+	balance_pack = _parse_balance_pack(raw_pack)
+	if balance_pack == "__invalid__":
+		_fail("Unknown BALANCE_PACK: " + raw_pack + " (use pkg3a, 1, 0 or leave it unset).")
+		return
+	if not balance_pack.is_empty(): print("BALANCE_PACK ", balance_pack)
 	var seed := OS.get_environment("SEED")
 	pair_seed = OS.get_environment("PAIRSEED")
 	if (not seed.is_empty() and not seed.is_valid_int()) or (not pair_seed.is_empty() and not pair_seed.is_valid_int()):
@@ -140,6 +153,7 @@ func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot
 		log_decisions: bool, matrix: bool) -> int:
 	var arm := OS.get_environment("SIM_ARM")
 	var driver := SimRun.new(campaign, battle, bot)
+	driver.balance_pack = balance_pack
 	var summaries := []
 	var engine_errors := 0
 	for faction in factions:
@@ -191,6 +205,7 @@ func _new_run(admiral: String, faction: String, sector: int, credits: int, cp_ca
 	campaign.RUN = {"admiral": admiral, "fac": faction, "credits": credits, "cpCap": cp_cap, "sector": sector,
 		"relics": [], "inventory": [], "fleet": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0},
 		"fallen": [], "boons": [], "patrons": []}
+	if balance_pack == SimBattle.BALANCE_PACK_ID: campaign.RUN["balancePack"] = SimBattle.BALANCE_PACK_ID   # issue 4049 Package 3A: omitted when off
 	battle.RUN = campaign.RUN
 
 

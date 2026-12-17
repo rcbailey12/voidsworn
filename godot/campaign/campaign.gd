@@ -66,6 +66,7 @@ var picked_admiral := "vex"
 var picked_faction := "voidsworn"
 var run_opt := {"alt": false, "cmdAlt": false, "heat": []}
 var map_trial_choice := false
+var balance_pack_choice := false   # issue 4049 Package 3A: the desk's Balance test pack switch (R377 options pack), off by default
 var prog_tab := "variants"
 var page := {"kind": "none", "data": {}, "acts": []}
 var modal_d = null       # {kind, data, acts} or null
@@ -1272,6 +1273,12 @@ func priceMult() -> float:
 	var c = sectorCond()
 	return (0.85 if jt(META["unlocked"].get("wrights")) else 1.0) * (1.25 if heatOn("h_coffers") else 1.0) * float(or_(c.get("price") if c != null else null, 1))
 func heatOn(k) -> bool: return RUN != null and RUN.get("heat") is Array and RUN["heat"].has(k)
+# Issue 4049 Package 3A: the Balance test pack (R377 options pack). RUN.balancePack = "pkg3a" turns it on for one run; missing
+# means off, so default runs and saves are unchanged. rules.gd owns the id and the check, so battle and campaign agree.
+func balancePackOn() -> bool: return BattleAPI.RulesScript.balance_pack_on(RUN)
+const PKG3A_PATCH := 0.07           # the free hull patch after a win (off: 0.15)
+const PKG3A_EXTRACT_BONUS := 0.4    # a Breakthrough won by getting ships out pays this much more...
+const PKG3A_EXTRACT_MIN := 35.0     # ...and at least this many credits more
 func repairMult() -> float:
 	var c = sectorCond()
 	return (0.5 if heatOn("h_repair") else 1.0) * float(or_(c.get("repair") if c != null else null, 1))
@@ -1402,6 +1409,44 @@ func randomRelic() -> Variant:
 	for r in RELICS.keys():
 		if not RUN["relics"].has(r) and relicUseful(r): pool.append(r)
 	return pick(pool) if pool.size() > 0 else null
+
+# Issue 4049 Package 3A: each elite stop's two-piece salvage offer is rolled with the map and shown on it, so a route can aim at
+# a known piece. A side stream seeded from the campaign stream's state (read, never advanced) keeps the map and every later
+# campaign roll the same as without the pack. Elites in one sector offer different pieces while the pool allows, and a late
+# Sector 3 elite never offers the Logbook.
+func _pkg3a_preview_relics(cols: Array, s: int) -> void:
+	var stream := JSM.RandomStream.new()
+	stream.rnd_seed((rng.rng_u32() ^ JSM.imul(s + 7, 0x9E3779B9) ^ 0x2545F491) & 0xFFFFFFFF)
+	var shown := []
+	for col in cols:
+		for n in col:
+			if n["type"] != "elite": continue
+			var late := s == 3 and int(n["col"]) >= 4
+			var pool: Array = RELICS.keys().filter(func(r): return not (late and r == "logbook") and not RUN["relics"].has(r) and relicUseful(r))
+			pool.sort()
+			for i in range(pool.size() - 1, 0, -1):   # Fisher-Yates on the side stream
+				var j := int(floor(stream.rnd() * float(i + 1))); var t = pool[i]; pool[i] = pool[j]; pool[j] = t
+			var offer: Array = pool.filter(func(r): return not shown.has(r)).slice(0, 2)
+			for r in pool:
+				if offer.size() >= 2: break
+				if not offer.has(r): offer.append(r)
+			n["relicOffer"] = offer; shown.append_array(offer)
+
+# The salvage an elite stop offers: its previewed pair, less any piece you have taken since, topped up by an ordered scan (no
+# random draw, so the map, the hover and the win always agree). A previewed piece stays even if a ship loss makes it less
+# useful; _enter_battle_node locks the pair before the fight for that reason. [] without the pack or a preview.
+func eliteRelicOffer(n: Dictionary) -> Array:
+	if not balancePackOn() or not (n.get("relicOffer") is Array): return []
+	var pair := []
+	for r in n["relicOffer"]:
+		if RELICS.has(r) and not RUN["relics"].has(r) and not pair.has(r): pair.append(r)
+	var late := int(z0(RUN.get("sector"))) == 3 and int(n["col"]) >= 4
+	var keys: Array = RELICS.keys(); keys.sort()
+	for r in keys:
+		if pair.size() >= 2: break
+		if late and r == "logbook": continue
+		if not pair.has(r) and not RUN["relics"].has(r) and relicUseful(r): pair.append(r)
+	return pair
 func equivHull(tpl, fac) -> Variant:
 	if not jt(fac) or fac == "voidsworn" or HULLS[tpl].get("fac") == fac: return tpl
 	var T = HULLS[tpl]; var ros = []
@@ -1838,6 +1883,7 @@ func genSector(s: int) -> Dictionary:
 		if n["type"] == "boss": n.merge(bossEncounter(), true)
 	if RUN != null and RUN.get("teachingGate") == true and s == 1:
 		cols[0][0]["teachingShape"] = cols[0][0]["shape"]; cols[0][0]["shape"] = "open"
+	if balancePackOn(): _pkg3a_preview_relics(cols, s)   # issue 4049 Package 3A
 	return {"fac": fac, "cols": cols, "edges": edges, "cond": cond, "region": region, "biome": biome}
 func sectorCond() -> Variant:
 	if RUN == null or RUN.get("map") == null: return null
@@ -2053,6 +2099,8 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	RUN["encounterCurve"] = BattleAPI.RulesScript.ENCOUNTER_CURVE_V1
 	# Missing means off, so old saves and default runs keep their existing save format.
 	if opt.get("mapTrial") == true: RUN["mapTrial"] = true
+	var bp = opt.get("balancePack")   # issue 4049 Package 3A, same rule: true or "pkg3a"
+	if (bp is bool and bp) or (bp is String and bp == BattleAPI.RulesScript.BALANCE_PACK_ID): RUN["balancePack"] = BattleAPI.RulesScript.BALANCE_PACK_ID
 	RUN["patrons"] = shuffle(PATRONS.keys()).slice(0, 4); RUN["aspect"] = null; RUN["flagUid"] = null; RUN["nem"] = null
 	if teaching_tips and float(z0(META["stats"].get("finishedRuns", META["stats"].get("runs")))) < 2: RUN["teachingGate"] = true
 	if jt(META["unlocked"].get("chest1")): RUN["credits"] += WAR_CHEST   # issue 4049 Package 2A: one War chest (I to III folded in)
@@ -2238,6 +2286,8 @@ func act(name: String, arg = "") -> void:
 			run_opt["cmdAlt"] = a == "1"; admiralScreen()
 		"optMapTrial":
 			if page.get("kind") == "admiral": map_trial_choice = a == "1"
+		"optBalancePack":
+			if page.get("kind") == "admiral": balance_pack_choice = a == "1"
 		"optHeat":
 			var i = run_opt["heat"].find(a)
 			if i >= 0: run_opt["heat"].remove_at(i)
@@ -2314,6 +2364,7 @@ func titleScreen() -> void:
 	flush_async_saves()
 	RUN = null; B = null
 	map_trial_choice = false
+	balance_pack_choice = false
 	var acts = []
 	var saved = SAVED_RUN != null or _broken_run
 	if saved: A(acts, "continueRun")
@@ -2443,9 +2494,12 @@ func ACT_startRun() -> void:
 	if META.has("parkedRng"):
 		rng.rnd_seed(int(META["parkedRng"])); META.erase("parkedRng")
 	_launch_rng = JSM.to_u32(rng.rng_s)
-	newRun(picked_admiral, picked_faction, {"alt": run_opt["alt"] and ml >= 1, "cmdAlt": run_opt["cmdAlt"] and ml >= 3,
-		"heat": run_opt["heat"].duplicate() if heatUnlocked() else [], "mapTrial": map_trial_choice}, false)
+	var options := {"alt": run_opt["alt"] and ml >= 1, "cmdAlt": run_opt["cmdAlt"] and ml >= 3,
+		"heat": run_opt["heat"].duplicate() if heatUnlocked() else [], "mapTrial": map_trial_choice}
+	if balance_pack_choice: options["balancePack"] = BattleAPI.RulesScript.BALANCE_PACK_ID   # issue 4049 Package 3A
+	newRun(picked_admiral, picked_faction, options, false)
 	map_trial_choice = false
+	balance_pack_choice = false
 	tel("run_start", {"fac": RUN["fac"], "admiral": picked_admiral})
 	_aspect_setup = {"offer": _roll_aspect_offer(), "launchRng": _launch_rng}
 	saveRun()
@@ -2479,6 +2533,7 @@ func ACT_backToSetup() -> void:
 	if RUN == null or jt(RUN.get("aspect")): return
 	if _launch_rng >= 0: META["parkedRng"] = _launch_rng
 	map_trial_choice = RUN.get("mapTrial") == true   # Test maps stays on for the next Launch (Godot only; the browser has none)
+	balance_pack_choice = balancePackOn()   # issue 4049 Package 3A: so does the Balance test pack
 	META["stats"]["runs"] = max(0.0, float(z0(META["stats"].get("runs"))) - 1.0)
 	RUN = null; SAVED_RUN = null; persist_save()
 	admiralScreen()
@@ -2862,6 +2917,8 @@ func battle_node_kind(n: Dictionary, nem: bool) -> String:
 	return kind
 
 func _enter_battle_node(n: Dictionary) -> void:
+	# Issue 4049 Package 3A: lock the salvage pair the map shows before losses in the fight can change what the fleet could use
+	if balancePackOn() and n.get("relicOffer") is Array: n["relicOffer"] = eliteRelicOffer(n)
 	var nem = nemNodeIs(n)
 	var kind = battle_node_kind(n, nem); var fac = nodeFaction(n)
 	if kind == "boss" and nem:   # issue 1480 (R384): he joins the boss fight
@@ -4971,6 +5028,9 @@ func rewardFlow(summary: Dictionary) -> void:
 	var credits = jsround((25.0 + 12.0 * s + 3.0 * float(z0(cfg.get("col")))) * kindMult * (1.0 + float(z0(rf.get("credPct"))) + float(z0(scnd.get("cred") if scnd != null else null))))
 	if cfg.get("mod") == "bounty": credits = jsround(credits * 1.5)
 	if jt(summary.get("partial")): credits = jsround(credits / 2.0)
+	var extract_bonus := 0.0
+	if jt(summary.get("extracted")) and balancePackOn():   # issue 4049 Package 3A: a Breakthrough won by getting ships out
+		extract_bonus = maxf(PKG3A_EXTRACT_MIN, float(jsround(credits * PKG3A_EXTRACT_BONUS))); credits += extract_bonus
 	if jt(rf.get("salvage")):
 		credits += 15
 		for sh in RUN["fleet"]:
@@ -5002,8 +5062,13 @@ func rewardFlow(summary: Dictionary) -> void:
 		extra = wm_line if extra == "" else (extra + " " + wm_line)
 	if cfg.get("winQueue") is Dictionary:
 		_queue_event(cfg["winQueue"])
+	if extract_bonus > 0.0:
+		var ex_line := "Clean extraction: +" + numstr(extract_bonus) + " " + hullWord() + " in the pay."
+		extra = ex_line if extra == "" else (extra + " " + ex_line)
 	W["rewardCfg"] = cfg; W["rw"] = rw; W["boonOffer"] = null; W["modOffer"] = null
-	if cfg["kind"] == "elite" or cfg["kind"] == "boss":
+	if cfg["kind"] == "elite" and balancePackOn() and node != null and node.get("relicOffer") is Array and not jt(cfg.get("queuedFollowup")):
+		W["relicChoice"] = eliteRelicOffer(node)   # issue 4049 Package 3A: the pair the map showed
+	elif cfg["kind"] == "elite" or cfg["kind"] == "boss":
 		W["relicChoice"] = shuffle(RELICS.keys().filter(func(r): return not RUN["relics"].has(r) and relicUseful(r))).slice(0, 3 if cfg["kind"] == "boss" else 2)
 	else: W["relicChoice"] = []
 	var wr = []
@@ -5731,9 +5796,18 @@ func finishBattle(result: String) -> void:
 			CombatRecords.ship_rollup(B, u["id"])["captain_xp"] = float(ship["cap"]["xp"]) - xp_before
 			summary["xp"].append({"ship": ship["name"], "cap": ship["cap"].duplicate(true), "xp": xp, "up": float(ship["cap"]["rank"]) > float(rk)})
 	if result == "win":
+		var patch := PKG3A_PATCH if balancePackOn() else 0.15   # issue 4049 Package 3A: hull damage carries between fights
 		for sh in RUN["fleet"]:
-			var mx = float(derive(sh)["maxHp"]); sh["hp"] = min(mx, float(sh["hp"]) + jsround(mx * 0.15))
+			var mx = float(derive(sh)["maxHp"]); sh["hp"] = min(mx, float(sh["hp"]) + jsround(mx * patch))
 		summary["patched"] = true
+		if balancePackOn() and jt(B.get("extracted")): summary["extracted"] = true
+	elif result == "retreat" and balancePackOn() and jt(nemActive()):
+		# Issue 4049 Package 3A: a retreat gives the Hunter time. After the hull strain above, so a strike's damage is not copied over.
+		var N = nemActive()
+		var step := float(nemClockProjection(1, N)["delta"])
+		var mr := nemClockAdd(1)
+		if mr != "": summary["nemWarn"] = mr
+		elif step > 0.0: summary["nemWarn"] = nemSay("The retreat gives " + nemFull(N) + " time: his clock moves +" + numstr(step) + ".", N)
 	if loot:
 		for u in B["units"]:
 			if not (jt(u.get("captured")) and u["side"] == "player" and (not jt(u.get("dead")) or jt(u.get("exited"))) and u.get("ship") == null and not jt(u.get("isSq"))): continue
