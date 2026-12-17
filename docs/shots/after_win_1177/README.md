@@ -13,9 +13,10 @@ choice. It counts each card once, including a single promotions card across all 
 | Protocols and refits | 24 | 24 |
 | Total | 163 | 101 |
 
-The repair choices use 60% or 30% of missing hull at a drydock, with 35 credits on the smaller repair. Field repairs
-use 20% or 10% of maximum hull, with 15 credits on the smaller patch. The existing repair modifiers apply to both choices.
-The larger service keeps the previous rate at each stop, so the more capable drydock still matters to a damaged fleet.
+Issue 4049 Package 2A merged field repairs into the drydock, so there is one repair stop with three orders: full service
+(60% of missing hull), a repair with a stipend (30% of missing hull and 35 credits) and a crew drill (every captain gains
+20 experience, offered even at full hull). The existing repair modifiers apply to both hull orders. An older map's field
+stop opens as this stop.
 
 ## Review pictures
 
@@ -26,8 +27,8 @@ clearance to collect the pictures and their provenance sidecars.
 | --- | --- |
 | `V1177_victory` | Victory, the confirmed Nemesis weakness and the wreck choices on the same card |
 | `P1177_promotions` | Perk picks for several captains on one card |
-| `D1177_drydock` | The drydock's two hull and credit offers |
-| `F1177_field_repairs` | The field stop's two hull and credit offers |
+| `D1177_drydock` | The repair stop's three orders for a damaged fleet |
+| `D1177_drydock_full_hull` | The repair stop at full hull: service is dim and the crew drill is live |
 
 Run from the checkout on the graphics lane. The script writes PNGs no taller than 720 px and stamps each with its code
 and source revision. The runner collects them from the issue's `shots` folder.

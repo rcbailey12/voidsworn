@@ -661,8 +661,8 @@ func _load_state(state_path: String) -> String:
 	C.teaching_tips = bool(cs["teaching_tips"])
 	C.rng.rng_s = int(cs["rng_s"])
 
-	# Rebind promote_after callable when restoring inside a promote modal
-	if C.modal_d is Dictionary and C.modal_d.get("kind") == "promote":
+	# Rebind promote_after callable when restoring inside a promotions modal (issue 4049 Package 2A: one batched screen)
+	if C.modal_d is Dictionary and C.modal_d.get("kind") in ["promote", "promotions"]:
 		match C.page.get("kind"):
 			"shipyard":
 				C.promote_after = C.shipyardScreen.bind(C.yard_node)
@@ -2108,7 +2108,6 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			for a in acts:
 				if str(a[0]) == "boonReroll" and int(a[2]) == 1:
 					opts.append(_camp_opt("boonReroll", str(a[1]), "Reroll offer (costs %d %s, once)" % [int(round(float(d.get("rerollCost", 0)))), C.hullWord()]))
-			opts.append(_camp_opt("boonDecline", "", "Decline offer and take +%d %s" % [int(round(float(d.get("declineCred", 0)))), C.hullWord()]))
 
 		"mod":
 			title = "Recovered Refits"
@@ -2199,21 +2198,22 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 				opts.append(_camp_opt("eventChoice", "%d:%d" % [ev_i, j], "Give up %s | %s" % [C.relicName(rid), str(C.RELICS[rid]["d"])]))
 			opts.append(_camp_opt("eventBack", "", "Back to event choices"))
 
-		"repair_stop":
-			var drydock := str(d.get("kind", "")) == "drydock"
-			title = "Repair Dock" if drydock else "Field Repairs"
+		"repair_stop":   # issue 4049 Package 2A: one repair stop with three orders
+			title = "Repair Dock"
 			var ropts: Array = d.get("options", [])
-			if ropts.size() >= 2:
+			if ropts.size() >= 3:
 				var o0: Dictionary = ropts[0]
 				var o1: Dictionary = ropts[1]
-				opts.append(_camp_opt("repairStop", "service",
-					"Take full service | +%d hull across fleet (%s of %s hull)" % [
-						int(round(float(o0["hp"]))), str(o0["rate"]), "missing" if drydock else "max"
-					]))
+				var o2: Dictionary = ropts[2]
+				if float(o0["hp"]) > 0.0:
+					opts.append(_camp_opt("repairStop", "service",
+						"Take full service | +%d hull across fleet (%s of missing hull)" % [int(round(float(o0["hp"]))), str(o0["rate"])]))
 				opts.append(_camp_opt("repairStop", "stipend",
 					"Partial repair + stipend | +%d hull (%s) and +%d %s" % [
 						int(round(float(o1["hp"]))), str(o1["rate"]), int(round(float(o1["credits"]))), C.hullWord()
 					]))
+				opts.append(_camp_opt("repairStop", "drill",
+					"Crew drill | every captain gains %d experience, no repairs" % int(o2.get("xp", 0))))
 
 		"eatCore":
 			title = "The Bio-Fleet Hungers (Chorus Sector 3 Choice)"
@@ -2377,7 +2377,7 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 				var up: Dictionary = PreviewOp.plan(C, "upgradeMk", suid, -1)
 				if str(up["reason"]).is_empty():
 					var next_mk: String = str(C.roman(int(sh["mk"]) + 1))
-					opts.append(_camp_opt("upgradeMk", suid, "Upgrade %s to Mk %s (+20%% hull/shields, +15%% dmg) | %d %s" % [
+					opts.append(_camp_opt("upgradeMk", suid, "Upgrade %s to Mk %s (+20%% hull, shields and dmg) | %d %s" % [
 						str(sh["name"]), next_mk, int(round(float(up["price"]))), C.hullWord()
 					]))
 				elif int(sh["mk"]) < 3:
@@ -2428,15 +2428,6 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 					if C.canFitModule(sh, mid):
 						opts.append(_camp_opt("equip", "%d:%s" % [i, str(sh["uid"])],
 							"Fit from hold: %s -> %s | %s" % [C.modName(mid), str(sh["name"]), str(C.MODULES[mid]["d"])]))
-
-			# Class refit tracks
-			for cls in C.fleetClasses():
-				var lv := int(C.classTrack(cls))
-				var tc := int(round(C.classTrackCost(cls)))
-				if lv < int(C.CLASS_TRACK_MAX) and C.shopCan(tc):
-					opts.append(_camp_opt("buyTrack", str(cls), "Class refit: %s Lv %d->%d (+6%% hull & +6%% dmg for all %ss) | %d %s" % [
-						C.clsName(cls), lv, lv + 1, C.clsName(cls).to_lower(), tc, C.hullWord()
-					]))
 
 			# Sector 3 late market
 			for lo in C.lateShopOffers():

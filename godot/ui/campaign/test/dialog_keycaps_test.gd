@@ -1,7 +1,7 @@
 extends SceneTree
 # Issue 1559 items 7 and 26 (menus audit): in a campaign dialog the number keys 1 to 9 pick its enabled actions in order, so every
-# one of those actions must show its key cap. The boon offer ran Reroll on 4 and Decline on 5 with no cap shown, and Decline
-# cannot be taken back. Opens the boon offer (as boon_fleet_test stages it) and checks, for each number key the dialog takes,
+# one of those actions must show its key cap. The boon offer ran Reroll on 4 and Decline on 5 with no cap shown (issue 4049
+# Package 2A later cut Decline, so Reroll is the one footer action). Opens the boon offer (as boon_fleet_test stages it) and checks, for each number key the dialog takes,
 # that a control in the dialog for that action carries a cap with that number. Then presses the Reroll key and checks it
 # rerolled (the key matches the cap).
 # Prints PASS or FAIL lines; exit 0 when all pass.
@@ -48,7 +48,7 @@ func _boon_footer_layout(ui: CampaignUI) -> void:
 	for node in ui.modal_box.find_children("*", "Button", true, false):
 		var button := node as Button
 		var act := str(button.get_meta("press_act", ""))
-		if act not in ["boonReroll", "boonDecline"]: continue
+		if act != "boonReroll": continue
 		var hints := _labels(button)
 		_ok(hints.size() == 1, "B1 %s has one shortcut hint" % act)
 		if hints.size() != 1: continue
@@ -154,6 +154,7 @@ func _run() -> void:
 		if on[i][0] == "boonReroll":
 			reroll_key = i
 	_ok(reroll_key >= 0, "Reroll is offered")
+	_ok(not on.any(func(a): return a[0] == "boonDecline"), "issue 4049 Package 2A: the boon offer has no Decline")
 	if reroll_key >= 0:
 		var before := JSON.stringify(c.modal_d["data"]["offer"])
 		await _key(KEY_KP_1 + reroll_key)   # item 26: the keypad's digits work in a dialog too
@@ -188,8 +189,8 @@ func _run() -> void:
 	f0["cap"]["perks"] = ["laststand"]
 	f1["cap"]["perks"] = []
 	var mixed_n: int = c.RUN["fleet"].size()
-	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}, {"id": "i_plate", "r": 0}], "rerollCost": 40, "declineCred": 30},
-		[["takeBoon", "0", 1], ["takeBoon", "1", 1], ["boonReroll", "", 1], ["boonDecline", "", 1]])
+	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}, {"id": "i_plate", "r": 0}], "rerollCost": 40},
+		[["takeBoon", "0", 1], ["takeBoon", "1", 1], ["boonReroll", "", 1]])
 	await _frames()
 	var mixed_cards: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
 	var l_iron_txt := ""
@@ -204,8 +205,8 @@ func _run() -> void:
 		"uncapped fleet-wide protocol still shows FLEET-WIDE (%d) (%s)" % [mixed_n, i_plate_txt])
 	for sh in c.RUN["fleet"]:
 		sh["cap"]["perks"] = ["laststand"]
-	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}], "rerollCost": 40, "declineCred": 30},
-		[["takeBoon", "0", 1], ["boonReroll", "", 1], ["boonDecline", "", 1]])
+	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}], "rerollCost": 40},
+		[["takeBoon", "0", 1], ["boonReroll", "", 1]])
 	await _frames()
 	var full_cards: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
 	var full_txt := " ".join(PackedStringArray(full_cards[0].find_children("*", "Label", true, false).map(func(l): return l.text))) if not full_cards.is_empty() else ""

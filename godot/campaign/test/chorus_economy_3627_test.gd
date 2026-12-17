@@ -268,19 +268,19 @@ func _test_chorus_shop_biomass_only() -> void:
 		"Chorus refit preview at 0 bio / 500 credits reports Not enough biomass. (got: %s)" % str(p_mix[0]["disabled_reason"] if p_mix.size() > 0 else "empty"))
 	check(c.shopKey(50.0) == "bio" and not c.shopCan(50.0) and c.shopWord(50.0) == " biomass",
 		"Chorus shop helpers never fall back to credits with mixed purse (0 bio / 500 credits)")
-	var cls: String = c.HULLS[c.RUN["fleet"][0]["tpl"]]["cls"]
-	var track0: int = c.classTrack(cls)
+	var mk_ship: Dictionary = c.RUN["fleet"][0]
+	var mk0: float = float(mk_ship["mk"])
 	var cap0: float = float(c.RUN["cpCap"])
 	var inv_mix: int = c.RUN["inventory"].size()
 	c.ACT_buyMod("0")
-	c.ACT_buyTrack(cls)
+	c.ACT_upgradeMk(str(mk_ship["uid"]))
 	c.ACT_lateBuy("cp")
 	c.ensurePatrons()
 	var pat: String = c.RUN["patrons"][0]
 	c.RUN["reward"] = {"kind": "story", "rw": {"k": "boon", "p": pat}, "stage": "pick", "relics": [], "wrecks": [], "prizes": [], "boonOffer": c.rollBoonOffer(pat, 0), "modOffer": null}
 	var reroll_res = c.boonReroll(pat, 0)
-	check(c.RUN["inventory"].size() == inv_mix and c.classTrack(cls) == track0 and float(c.RUN["cpCap"]) == cap0 and reroll_res == null,
-		"Chorus mixed purse (0 bio / 500 credits) rejects refit, track, late market, and protocol reroll")
+	check(c.RUN["inventory"].size() == inv_mix and float(mk_ship["mk"]) == mk0 and float(c.RUN["cpCap"]) == cap0 and reroll_res == null,
+		"Chorus mixed purse (0 bio / 500 credits) rejects refit, Mark upgrade, late market, and protocol reroll")
 	check(float(c.RUN["bio"]) == 0.0 and float(c.RUN["credits"]) == 500.0,
 		"Chorus mixed purse leaves both bio (0) and credits (500) untouched")
 	ui.queue_free()
@@ -378,11 +378,10 @@ func _test_chorus_hidden_paths_and_save_repair() -> void:
 	check(float(c2.RUN["bio"]) == 100.0 and float(c2.RUN["credits"]) == 0.0,
 		"Continue retry on Chorus short boon offer does not double-pay")
 
-	# Also check boonDecline pays bio and 0 credits for Chorus
-	var decline_amt: float = c2.boonDeclineCred()
+	# Issue 4049 Package 2A cut boonDecline; the retired action pays nothing
 	c2.act("boonDecline")
-	check(float(c2.RUN["bio"]) == 100.0 + decline_amt and float(c2.RUN["credits"]) == 0.0,
-		"Chorus boonDecline pays bio and 0 credits")
+	check(float(c2.RUN["bio"]) == 100.0 and float(c2.RUN["credits"]) == 0.0,
+		"the retired boonDecline action pays nothing on a Chorus run")
 
 	# 3c. Over-cap captured hull auto-scrap compared against exact ordinary victory baseline (0 credits)
 	var c3_base = _new_campaign(362705)

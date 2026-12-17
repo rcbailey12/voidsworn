@@ -185,7 +185,7 @@ func _modal(modal: Dictionary) -> bool:
 				campaign.act("eventChoice", choice)
 		"repair_stop":
 			var repair := policy.repair_stop(data.options)
-			_pick("repair_stop", ["service", "stipend"], repair)
+			_pick("repair_stop", ["service", "stipend", "drill"], repair)
 			campaign.act("repairStop", repair)
 		"prize":
 			if persona != null:
@@ -206,7 +206,6 @@ func _modal(modal: Dictionary) -> bool:
 				campaign.act("takeSalvage", "0:" + kind)
 		"boon":
 			var options: Array = data.offer.map(func(card): return card.id)
-			options.append("decline")
 			for action in modal.acts:
 				if action[0] == "boonReroll" and action[2]:
 					options.append("reroll")
@@ -215,11 +214,8 @@ func _modal(modal: Dictionary) -> bool:
 						campaign.act("boonReroll", action[1])
 						return true
 			var pick := policy.pick_boon(data.offer)
-			_pick("boon", options, "decline" if pick < 0 else data.offer[pick].id)
-			if pick < 0:
-				campaign.act("boonDecline")
-			else:
-				campaign.act("takeBoon", pick)
+			_pick("boon", options, data.offer[pick].id)
+			campaign.act("takeBoon", pick)
 		"mod":
 			var module := policy.pick_module(data.opts)
 			_pick("module", data.opts, module)

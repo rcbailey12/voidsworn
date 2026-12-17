@@ -94,7 +94,7 @@ headless|scenes/battle/test/volley_voice_check.gd|-|-|issue 1551: a volley's fir
 headless|scenes/battle/test/nemesis_hail_check.gd|-|-|issue 1911 (C27): a campaign Nemesis battle shows one Nemesis opening hail (the story voice owns it, the rules hail stays in B.log off screen), read as intro, hail, admiral reply, contact
 headless|campaign/test/late_fixes_1384.gd|-|-|issue 1384: selling the flagship hands it on, a regrown Eclipse ship never sells above its regrow cost, ascendant and captured hulls carry the Crusade shop discount, an eaten core is remapped in beat 3 and boonStep
 headless|campaign/test/chorus_biomass_1484.gd|-|-|issues 1484 and 3627: Chorus pays refits, class refit tracks, protocol rerolls and the late market in biomass only (never falling back to credits), the Crusade pay credits
-headless|campaign/test/chorus_biomass_1484_shots.gd|-|-|issue 1484: the Sector 3 Chorus shipyard (CHO-1, CHO-2) builds with biomass on refit, class refit and late market buttons
+headless|campaign/test/chorus_biomass_1484_shots.gd|-|-|issue 1484: the Sector 3 Chorus shipyard (CHO-1, CHO-2) builds with biomass on refit, Mark upgrade and late market buttons
 headless|campaign/test/salvage_1653_shots.gd|-|-|issue 1653: the salvage offer with three new relics and the recovered refits card with the four new refits build
 headless|campaign/test/parity_campaign.gd|step:Campaign parity (30 seeded runs, same as tools/pc/parity_campaign.bat)|-|run by godot/campaign/test/run_parity_campaign.sh in its own step
 headless|campaign/test/playtest_switch_test.gd|-|-|the playtest switch: off in the harnesses, on when the UI binds
@@ -109,7 +109,7 @@ gpu|campaign/test/save_menu_shot.gd|-|{out}/SAVE-1.png|issue 1451 picture SAVE-1
 headless|campaign/test/run_resume_test.gd|-|-|issues 1125 and 1402: boosted fight replay, withdrawal and its end card, Continue, boss exit, prize salvage, yard doctrine and Career backup recovery
 headless|campaign/test/save_test.gd|-|-|the campaign save is atomic and keeps a backup
 headless|campaign/test/sector_routes_test.gd|-|-|issue 1176: 3,000 sectors, two-exit rate, distinct stop types, reachability, rest stops and boss
-headless|campaign/test/shadow_xp_test.gd|-|res://campaign/test/shadow_xp_cases.json|shadow XP, heirs and saves match the saved overflow cases
+headless|campaign/test/shadow_xp_test.gd|-|-|issue 4049 Package 2A: the flown admiral takes the earning and every benched admiral a flat 25%
 headless|campaign/test/story_buff_resume_test.gd|-|-|issue 1338: a resumed Sector III fight never gets a spent story buff back; a pre-storyGuard save is repaired once
 headless|campaign/test/story_beat3_test.gd|-|-|story beat 3 card text, choices, gated run payoff and one-time victory debrief across reloads
 headless|campaign/test/beat3_paths_test.gd|-|-|issue 1990: every faction's beat 1 and 2 paths into beat 3 offer only the outlines.md choices that fit, with a fallback; every path played from the real arc cards through act(); the picked salvage is the piece spent
@@ -399,7 +399,7 @@ gpu|ui/campaign/test/map_d2_shots.gd|-|{out} 1920x1080|issue 3809: campaign map 
 gpu|campaign/test/nem_col4_shots.gd|-|{out}|issue 1175: the orders rail with a column 4 shipyard holding the Nemesis meeting and the flagship stop with its objective and board; needs a window, draws no ship
 gpu|campaign/test/retreat_map_1480_shots.gd|-|{out}|issue 1480 RET-1: the map after a real retreat, the fleet back on the stop it jumped from and the fight still on the map; needs a window and the built hulls
 gpu|campaign/test/nem_panel_shots.gd|-|{out} --no-tips|Nemesis panel screenshots (issue 122): needs a window
-gpu|campaign/test/post_win_shots.gd|compat|{out}|issue 1177: victory with salvage, promotions, drydock and field repairs cards, no ship models needed
+gpu|campaign/test/post_win_shots.gd|compat|{out}|issue 1177: victory with salvage, promotions, and the one repair stop at half and full hull (issue 4049 Package 2A), no ship models needed
 gpu|campaign/test/map_approach_shots.gd|-|{out} --no-tips|sector approach at a matched jump, region fleets, far stops, Map key, spacing and uncapped frame times (issues 420 and 438)
 gpu|campaign/test/map_region_shots.gd|-|{out} --no-tips|all five generated regions, three matched sectors, Map key, four-route fleet fit and uncapped frame times (issue 465)
 gpu|campaign/test/nemesis_teach_shots.gd|-|{out}|Nemesis teaching screenshots: needs a window
@@ -505,3 +505,4 @@ headless|ui/campaign/test/shipyard_wave2_check.gd|-|-|issue 4000 (Wave 2B): Ship
 headless|ui/campaign/test/map_wave2_check.gd|userdir|-|issue 4012 (Wave 2C): the campaign map look-ahead matches campaign.gd (meeting stop, arming stop, hunt clock and repair before the flagship) across no meeting, a clock-filling jump and an armed strike; two-way route row and map hover with the wider lane, brighter ways on and muted sibling branches; hollow versus filled Hunter diamond and the hunt clock delta and warning; No repair before boss with the kit warning on the rail, map and tip card; the R177 words on hovers; every hover read-only (save, random stream, uid, Nemesis); 17 px, 4.5:1 and no overlaps at 90 to 130 percent at 1080p
 headless|world/test/cold_load_pass4_4051_check.gd|-|-|issue 4051: Cold-Load Pass 4 lossless parallel unplanned debris cutting, early faction start, async disk cache writes, commit-free cache keys, lifted 96 MiB cap, native bulk decode and concurrent hull geometry analysis, terrain rock skip and A4P.HULKS prefetch alignment, shared GPU surface readback and persistent warm debris records
 headless|campaign/test/pkg1a_4049_check.gd|-|-|issue 4049 Package 1A: 6 live playtest bugs, dead-offer filters, Option A player-facing name guard, dead-state cleanup, Chorus role persistence, objective win rules, enemy heal logging, Fire for effect preview, 0% capture raids and empty targets, torpedo auto-reload, shipyard clarity and 1-click buy-fit
+headless|campaign/test/pkg2a_4049_check.gd|-|-|issue 4049 Package 2A: class refit tracks folded into the Mark with old-save refunds, behavior perks at ranks 2 and 4 with batched promotions, no protocol decline and cash-only salvage auto-collect, one repair stop with a crew drill and no story heals, one mastery bar with a flat 25% bench share, one War chest

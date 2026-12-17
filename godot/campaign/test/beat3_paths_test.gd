@@ -130,7 +130,7 @@ func walk(c, fac: String, a: String, b: String) -> void:
 		if not c.eventOptOk(o): continue
 		start(c, fac, flags)
 		check(c.showBeat3(), label + ": " + str(o["k"]) + " decision opens")
-		var saint := {}   # issue 2351: Seren's shard spends one piece of salvage, repairs 50% and gives 15 XP
+		var saint := {}   # issue 2351: Seren's shard spends one piece of salvage and gives 15 XP; issue 4049 Package 2A: it primes the flagship (+25% next battle) instead of a heal
 		if str(o["k"]) == "vs_lit_saint":
 			for sh in c.RUN["fleet"]: sh["hp"] = float(c.jsround(float(c.derive(sh)["maxHp"]) * 0.4))
 			saint = {"relics": c.RUN["relics"].size(), "hp": c.RUN["fleet"].map(func(sh): return float(sh["hp"])), "xp": c.RUN["fleet"].map(func(sh): return float(sh["cap"]["xp"]))}
@@ -145,8 +145,9 @@ func walk(c, fac: String, a: String, b: String) -> void:
 			check(c.RUN["relics"].size() == int(saint["relics"]) - 1, label + ": the shard spends one piece of salvage")
 			for j in range(c.RUN["fleet"].size()):
 				var sh: Dictionary = c.RUN["fleet"][j]; var mx: float = float(c.derive(sh)["maxHp"])
-				check(float(sh["hp"]) == min(mx, float(saint["hp"][j]) + c.jsround(mx * 0.5)), label + ": the shard repairs ship " + str(j) + " by 50%")
+				check(float(sh["hp"]) == min(mx, float(saint["hp"][j])), label + ": the shard no longer heals ship " + str(j))
 				check(float(sh["cap"]["xp"]) == float(saint["xp"][j]) + 15.0, label + ": the shard gives captain " + str(j) + " 15 XP")
+			check(c.RUN.get("storyNext") is Dictionary and c.RUN["storyNext"].get("power") == true, label + ": the shard primes the flagship for the next battle")
 		for j in range(before.size()):
 			var sh: Dictionary = c.RUN["fleet"][j]; var was: Dictionary = before[j]
 			var hit: float = c.jsround(was["max"] * 0.1)
@@ -199,9 +200,10 @@ func payout_b2(c, label: String, b: String, was: Dictionary) -> void:
 			check(c.RUN["fleet"].size() == int(was["n"]) + 1 and str(c.HULLS[c.RUN["fleet"][-1]["tpl"]]["n"]) == "Eclipse mote", label + ": broke adds one Eclipse mote")
 			check(clock == clock_up, label + ": broke moves the clock on 1 (" + str(clock) + ")")
 		"dd_lawful":
-			for i in range(int(was["n"])):
-				var sh: Dictionary = c.RUN["fleet"][i]; var mx: float = float(c.derive(sh)["maxHp"])
-				check(float(sh["hp"]) == min(mx, float(was["hp"][i]) + c.jsround(mx * 0.2)), label + ": lawful repairs ship " + str(i) + " by 20%")
+			for i in range(int(was["n"])):   # issue 4049 Package 2A: the Archive's commendation replaces the old 20% heal
+				var sh: Dictionary = c.RUN["fleet"][i]
+				check(float(sh["hp"]) == float(was["hp"][i]), label + ": lawful leaves ship " + str(i) + "'s hull alone")
+				check(float(sh["cap"]["xp"]) == float(was["xp"][i]) + 20.0, label + ": lawful gives captain " + str(i) + " 20 XP")
 			check(c.RUN["fleet"].size() == int(was["n"]) and clock == 1.0, label + ": lawful adds no ship and leaves the clock")
 		"hg_left":
 			check(cred == 80.0 and clock == clock_up, label + ": stay on schedule pays 80 credits and moves the clock on 1 (" + str(cred) + ", " + str(clock) + ")")

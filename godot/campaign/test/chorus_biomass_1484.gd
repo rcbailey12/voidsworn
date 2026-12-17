@@ -1,5 +1,6 @@
-# Issues 1484 (R382, RULEBOOK 11.9) and 3627: Chorus biomass pays for refits, class refit tracks, protocol rerolls and the
+# Issues 1484 (R382, RULEBOOK 11.9) and 3627: Chorus biomass pays for refits, Mark upgrades, protocol rerolls and the
 # Sector 3 late market in biomass only (never falling back to credits); a Crusade run pays credits.
+# Issue 4049 Package 2A folded the class refit tracks into the Mark, so the Mark upgrade takes the old track purchase's place.
 # Headless:
 #   godot --headless --path godot --script res://campaign/test/chorus_biomass_1484.gd
 extends SceneTree
@@ -9,7 +10,7 @@ const JSM = preload("res://rules/battle_api.gd").JSM
 
 var C = Campaign.new()
 var fails := 0
-const KINDS = ["mod", "track", "relic", "cp", "reroll"]
+const KINDS = ["mod", "mk", "relic", "cp", "reroll"]
 
 func _initialize() -> void: _run.call_deferred()
 
@@ -32,8 +33,8 @@ func _buy_all() -> Dictionary:
 	var R = C.RUN; var st = C.yard_node["stock"]; var got = {}
 	var m = st["mods"][0]; var mc = C.jsround(float(C.MODULES[m]["cost"]) * C.priceMult()); var inv = R["inventory"].size()
 	C.ACT_buyMod("0"); got["mod"] = {"cost": mc, "ok": R["inventory"].size() == inv + 1 and C._has_num(st["sold"], 0)}
-	var cls = C.HULLS[R["fleet"][0]["tpl"]]["cls"]; var lv = C.classTrack(cls); var tc = C.classTrackCost(cls)
-	C.ACT_buyTrack(cls); got["track"] = {"cost": tc, "ok": C.classTrack(cls) == lv + 1}
+	var sh = R["fleet"][0]; var lv = float(sh["mk"]); var kc = C.mkCost(sh)
+	C.ACT_upgradeMk(str(sh["uid"])); got["mk"] = {"cost": kc, "ok": float(sh["mk"]) == lv + 1}
 	var relic = null
 	for o in C.lateShopOffers():
 		if o["kind"] == "relic" and not C.jt(o["done"]) and relic == null: relic = o
@@ -79,5 +80,5 @@ func _run() -> void:
 	for k in KINDS: check(g.has(k) and g[k]["ok"], "Crusade with credits buys the " + k)
 	check(float(R["credits"]) == 5000.0 - _sum(g), "Crusade credits pay the whole bill (" + str(R["credits"]) + ")")
 
-	if fails == 0: print("PASS: Chorus biomass only pays for refits, tracks, rerolls and the late market (issues 1484 and 3627)")
+	if fails == 0: print("PASS: Chorus biomass only pays for refits, Mark upgrades, rerolls and the late market (issues 1484 and 3627)")
 	quit(1 if fails else 0)

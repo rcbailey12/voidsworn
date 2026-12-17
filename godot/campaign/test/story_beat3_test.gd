@@ -91,7 +91,7 @@ func legacy_reward_checks(c, ui) -> void:
 		var pending = c.clone(c.RUN["storyNext"])
 		c.RUN = c.clone(c.SAVED_RUN)
 		check(c.RUN["storyNext"] == pending, "pending modifier survives reload")
-		if row[0] == "chorus" and row[1] == 0: c.act("storyCore"); c.act("boonDecline")
+		if row[0] == "chorus" and row[1] == 0: c.act("storyCore"); c.act("takeBoon", "0")
 		var b = real_battle(c, api); var r = api.R
 		check(c.RUN.get("storyNext") == null and c.SAVED_RUN.get("storyNext") == pending, "battle entry spends the live modifier and keeps the retry checkpoint")
 		check(" ".join(PackedStringArray(r.storyModifierLines())).contains(row[3]), "battle modifier visible")
@@ -122,7 +122,7 @@ func legacy_reward_checks(c, ui) -> void:
 	b["round"] = 2; r.syncMarkShot(ships[0], target)
 	check(r.inSync(ships[0]) and r.syncOn(ships[1], target), "round 2 sync works normally")
 	for pair in [["corsair", "rook"], ["chorus", "hunger"]]:
-		for take in [true, false]:
+		for take in [true]:   # issue 4049 Package 2A cut the decline, so the core offer is always a pick
 			choose(c, pair[0], 0)
 			var purse: String = c.hullKey()
 			var funds = float(c.RUN[purse]); var boons = c.RUN["boons"].size(); var pos = c.RUN["pos"]
@@ -134,10 +134,10 @@ func legacy_reward_checks(c, ui) -> void:
 			if take: await shot(str(pair[0]) + "_core_offer")
 			c.RUN = c.clone(c.SAVED_RUN); c.resumeReward()
 			check(c.W["boonOffer"] == offer, "reload keeps the same offer")
-			c.act("takeBoon", "0") if take else c.act("boonDecline")
+			c.act("takeBoon", "0")
 			check(c.RUN["boons"].size() == boons + (1 if take else 0), "take adds one protocol")
-			check(float(c.RUN[purse]) == funds + (0 if take else 60), "decline pays 60 " + c.hullWord())
-			if pair[0] == "chorus": check(float(c.RUN["credits"]) == 0.0, "chorus decline pays 0 credits")
+			check(float(c.RUN[purse]) == funds, "taking the core offer costs no " + c.hullWord())
+			if pair[0] == "chorus": check(float(c.RUN["credits"]) == 0.0, "chorus core offer leaves credits at 0")
 			check(c.RUN["reward"] == null and c.RUN["pos"] == pos, "story offer returns without completing a map node")
 			c.RUN = c.clone(c.SAVED_RUN); check(c.RUN["reward"] == null, "resolved offer stays resolved")
 		choose(c, pair[0], 0)

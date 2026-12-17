@@ -19,10 +19,20 @@ static func identity_hash(value: String) -> int:
 	return hash_word
 
 
-static func perk_pool(known: Array, owned: Array, ship: Dictionary, can_brace: bool, cooldown: float, launches_wings: bool) -> Array:
+# Issue 4049 Package 2A: a veteran captain (the Veteran officers unlock, veteran hires) starts at Captain, the first perk rank.
+const VET_RANK := 2
+
+
+# Issue 4049 Package 2A: only behavior perks are offered. A row marked "retired" (the flat stat perks that duplicated refits,
+# and Stubborn) stays in PERKS so a captain who already has it keeps it, but is never offered again. Sorted for a stable draw.
+static func offer_ids(perks: Dictionary) -> Array:
+	var ids: Array = perks.keys().filter(func(id): return not (perks[id] is Dictionary and perks[id].get("retired", false)))
+	ids.sort()
+	return ids
+
+
+static func perk_pool(known: Array, owned: Array, ship: Dictionary, _can_brace: bool, cooldown: float, launches_wings: bool) -> Array:
 	var available := known.filter(func(perk): return not owned.has(perk))
-	if ship.shMax <= 0: available.erase("deflector")
-	if not can_brace: available.erase("stubborn")
 	if cooldown <= 1: available.erase("rapid")
 	if not launches_wings: available.erase("wing")
 	if not ship.weapons.any(func(w): return w.arc in ["P", "S"]): available.erase("broad")

@@ -75,7 +75,8 @@ func _init() -> void:
 	for id in ["nekhet", "sekhmar", "anuket", "khepra"]:
 		for n in c.lineageNodes(id):
 			check(not ("shield" in str(n["d"]).to_lower()), "Eclipse tree does not touch shields: " + str(n["key"]))
-	for pair in [[0,0],[6,1],[16,2],[30,3],[50,4],[74,4],[75,5],[109,5],[110,6],[159,6],[160,7],[229,7],[230,8]]:
+	# issue 4049 Package 2A: the front-loaded one-bar curve (the first tree pick at 55 XP, around run 2)
+	for pair in [[0,0],[6,1],[14,2],[24,3],[38,4],[54,4],[55,5],[79,5],[80,6],[114,6],[115,7],[164,7],[165,8]]:
 		c.META["mastery"]["vaelen"] = pair[0]
 		check(c.masteryLevel("vaelen") == pair[1], "XP threshold " + str(pair[0]))
 	var old = c.defaultMeta(); old.erase("lineage")

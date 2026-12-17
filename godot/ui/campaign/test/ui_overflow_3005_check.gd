@@ -290,9 +290,8 @@ func _setup_debrief_run(fac: String, admiral: String, victory := false) -> void:
 	c.META["stats"]["losses"] = 1
 	c.META["stats"]["wins"] = 2
 	c.META["mastery"][admiral] = 140
-	for id in c.shadowAdmirals(fac, admiral):
+	for id in c.benchAdmirals(fac, admiral):
 		c.META["mastery"][id] = 18.5
-	c.META["heirs"][fac] = c.shadowAdmirals(fac, admiral)[0]
 	c.tel_log.clear()
 	c.RUN = null
 	c.SAVED_RUN = null

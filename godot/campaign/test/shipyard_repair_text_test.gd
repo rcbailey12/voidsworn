@@ -43,7 +43,7 @@ func _repair_line(fac: String) -> String:
 
 func _run() -> void:
 	# The whole label must match exactly; only the sector price is a number we read back (issue 1575 review: no loose prefix).
-	const TAIL := " per 2 hull, rounded up. A Mark upgrade adds 20% hull and shields and 15% damage. New {vessel} come with a fresh {who}."
+	const TAIL := " per 2 hull, rounded up. A Mark upgrade adds 20% hull, shields and damage. New {vessel} come with a fresh {who}."
 	var cases := [["voidsworn", "credit", "hulls", "lieutenant"], ["chorus", "biomass", "bio-ships", "spawn-mind"]]
 	var num := RegEx.create_from_string("^(?:Repairs cost|Regrowth costs) ([0-9]+(?:\\.[0-9]+)?) ")
 	for c in cases:

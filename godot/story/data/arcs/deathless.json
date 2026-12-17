@@ -34,11 +34,11 @@
           },
           {
             "k": "patient",
-            "l": "Repair and dissect the dismantled frame",
-            "s": "Hold orbit to mend your frames while your Umbras study the tool marks.",
+            "l": "Strip and dissect the dismantled frame",
+            "s": "Hold orbit to strip the frame for a refit while your Umbras study the tool marks.",
             "out": "Your Umbras lay the stripped chassis on deck and trace every cut to find a cipher flaw.",
             "r": {
-              "healAll": 0.15
+              "mod": 1
             },
             "flag": "dd_patient"
           }
@@ -79,10 +79,10 @@
           {
             "k": "lawful",
             "l": "Keep the Upload's prohibition",
-            "s": "Seal the empty racks untouched. The Archive logs your restraint and restores fleet plating.",
+            "s": "Seal the empty racks untouched. The Archive logs your restraint and stamps every mind with it.",
             "out": "The storage racks stay dark. Your Umbras seal the vault and log the hour.",
             "r": {
-              "healAll": 0.2
+              "xp": 20
             },
             "flag": "dd_lawful"
           },

@@ -1,5 +1,6 @@
 extends SceneTree
-# Job 7 step 14: capstone mastery in the Godot campaign. A chosen level 8 evolution deepens at 320, 440 and 600 XP.
+# Job 7 step 14: capstone mastery in the Godot campaign. A chosen level 8 evolution deepens through levels 9 to 11 of the
+# one mastery bar (issue 4049 Package 2A: LINEAGE_XP holds all 11 levels).
 # The effect texts are placeholders until the tree pack carries them.
 #   godot --headless --path godot --script res://campaign/test/capstone_mastery_test.gd
 const Campaign = preload("res://campaign/campaign.gd")
@@ -21,57 +22,62 @@ func _init() -> void:
 		printerr(error); quit(1); return
 	c.fixed_clock = true
 
-	# a line at 320 XP on its chosen evolution shows mastery level 1 and its effect
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = 320.0; evo(c, "vaelen")
-	check(c.masteryLevel("vaelen") == 8, "the evolution stays at tree level 8")
-	check(c.capstoneMasteryLevel("vaelen") == 1, "320 XP is capstone mastery 1")
-	check(is_equal_approx(c.masteryXPCap("vaelen"), 600.0), "a chosen evolution opens the cap to 600")
+	# Issue 4049 Package 2A: capstone mastery is levels 9 to 11 of the one bar (LINEAGE_XP), read from the table
+	var L: Array = c.LINEAGE_XP
+	var lv8 := float(L[8]); var cm1 := float(L[9]); var cm2 := float(L[10]); var cm3 := float(L[11])
+	check(L.size() == 12, "one bar of 11 levels")
+	# a line at the first capstone step on its chosen evolution shows mastery level 9 (capstone mastery 1) and its effect
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = cm1; evo(c, "vaelen")
+	check(c.masteryLevel("vaelen") == 9, "the one bar reads level 9 at the first capstone step")
+	check(c.capstoneMasteryLevel("vaelen") == 1, "the first capstone step is capstone mastery 1")
+	check(is_equal_approx(c.masteryXPCap("vaelen"), cm3), "a chosen evolution opens the cap to the top of the bar")
 	check(c.capstoneMasteryPerk(1) != null and str(c.capstoneMasteryPerk(1)["d"]).length() > 0, "mastery 1 has an effect line")
+	check(c.masteryPerk(9) == c.capstoneMasteryPerk(1), "level 9 of the bar is capstone mastery 1")
 	c.act("lineage", "vaelen")
 	check(c.page.get("kind") == "lineage", "the lineage screen builds")
 
-	# XP below 230 cannot buy mastery
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = 229.0
+	# XP below level 8 cannot buy mastery
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = lv8 - 1.0
 	check(not c.lineagePick("vaelen:cap:0"), "no evolution below level 8")
 	check(c.capstoneMasteryLevel("vaelen") == 0, "no mastery below the evolution")
-	check(is_equal_approx(c.masteryXPCap("vaelen"), 230.0), "an unmet line still caps at 230")
-	c.META["mastery"]["vaelen"] = 320.0
-	check(c.capstoneMasteryLevel("vaelen") == 0, "XP alone cannot buy mastery without the evolution")
+	check(is_equal_approx(c.masteryXPCap("vaelen"), lv8), "an unmet line still caps at level 8")
+	c.META["mastery"]["vaelen"] = cm1
+	check(c.capstoneMasteryLevel("vaelen") == 0 and c.masteryLevel("vaelen") == 8, "XP alone cannot buy mastery without the evolution")
 
 	# the three thresholds
-	for pair in [[0, 0], [319, 0], [320, 1], [439, 1], [440, 2], [599, 2], [600, 3], [900, 3]]:
+	for pair in [[0.0, 0], [cm1 - 1.0, 0], [cm1, 1], [cm2 - 1.0, 1], [cm2, 2], [cm3 - 1.0, 2], [cm3, 3], [cm3 + 300.0, 3]]:
 		c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = float(pair[0]); evo(c, "vaelen")
 		check(c.capstoneMasteryLevel("vaelen") == pair[1], "capstone mastery threshold " + str(pair[0]))
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = 320.0; evo(c, "vaelen")
-	check(c.capstoneMasteryNext("vaelen") == 440, "320 XP points at 440 next")
-	c.META["mastery"]["vaelen"] = 600.0
-	check(c.capstoneMasteryNext("vaelen") == null, "600 XP is full mastery")
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = cm1; evo(c, "vaelen")
+	check(float(c.capstoneMasteryNext("vaelen")) == cm2, "the first step points at the second next")
+	c.META["mastery"]["vaelen"] = cm3
+	check(c.capstoneMasteryNext("vaelen") == null, "the top of the bar is full mastery")
 
-	# XP past 230 deepens the chosen evolution on a real run instead of spilling at once
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["mastery"]["vaelen"] = 300.0; evo(c, "vaelen")
+	# XP past level 8 deepens the chosen evolution on a real run instead of spilling at once
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["mastery"]["vaelen"] = cm1 - 20.0; evo(c, "vaelen")
 	c.newRun("vaelen", "ithar"); c.RUN["stats"]["battles"] = 8; c.endRun(false); c.RUN = null
-	check(c.masteryXP("vaelen") == 308.0, "XP past 230 deepens the chosen evolution")
-	check(c.capstoneMasteryLevel("vaelen") == 0, "308 XP is still below mastery 1")
+	check(c.masteryXP("vaelen") == cm1 - 12.0, "XP past level 8 deepens the chosen evolution")
+	check(c.capstoneMasteryLevel("vaelen") == 0, "still below capstone mastery 1")
 
-	# without an evolution the same run still stops at 230
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["mastery"]["vaelen"] = 229.0
+	# without an evolution the same run still stops at level 8
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["mastery"]["vaelen"] = lv8 - 1.0
 	c.newRun("vaelen", "ithar"); c.RUN["stats"]["battles"] = 8; c.endRun(false); c.RUN = null
-	check(c.masteryXP("vaelen") == 230.0, "an unmet line stops at 230")
+	check(c.masteryXP("vaelen") == lv8, "an unmet line stops at level 8")
 	check(c.capstoneMasteryLevel("vaelen") == 0, "an unmet line shows no mastery")
 
 	# save round trip
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = 440.0; evo(c, "vaelen")
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = cm2; evo(c, "vaelen")
 	c.load_save_text(c.save_text())
 	check(c.capstoneMasteryLevel("vaelen") == 2, "mastery survives reopening a save")
 
 	# a respec withdraws the evolution and with it the mastery display and the raised cap
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = 440.0; evo(c, "vaelen"); c.META["renown"] = 100
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["mastery"]["vaelen"] = cm2; evo(c, "vaelen"); c.META["renown"] = 100
 	check(c.lineageRespec("vaelen"), "the line resets")
-	check(c.capstoneMasteryLevel("vaelen") == 0, "a reset evolution shows no mastery")
-	check(is_equal_approx(c.masteryXPCap("vaelen"), 230.0), "a reset line caps at 230 again")
+	check(c.capstoneMasteryLevel("vaelen") == 0 and c.masteryLevel("vaelen") == 8, "a reset evolution shows no mastery")
+	check(is_equal_approx(c.masteryXPCap("vaelen"), lv8), "a reset line caps at level 8 again")
 	var gain = c.masteryCredit("vaelen", 50.0)
-	check(c.masteryXP("vaelen") == 440.0, "a reset line keeps the XP it already earned")
-	check(is_equal_approx(float(gain["overflow"]), 50.0), "new XP past the reset cap goes to shadow learning")
+	check(c.masteryXP("vaelen") == cm2, "a reset line keeps the XP it already earned")
+	check(is_equal_approx(float(gain["overflow"]), 50.0), "new XP past the reset cap is reported as overflow (no shadow pool keeps it)")
 
-	print("PASS: capstone mastery opens at 320, 440 and 600 XP only after the level 8 evolution, and shows its effect." if failures == 0 else "FAIL: %d checks" % failures)
+	print("PASS: capstone mastery opens at bar levels 9 to 11 only after the level 8 evolution, and shows its effect." if failures == 0 else "FAIL: %d checks" % failures)
 	quit(0 if failures == 0 else 1)

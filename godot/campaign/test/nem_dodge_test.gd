@@ -49,7 +49,7 @@ func _route_intel(c) -> int:
 	var stop = cols[4][0]
 	var start = cols[0][0]
 	var boss = cols.back()[0]
-	for kind in ["shipyard", "event", "field", "drydock"]:
+	for kind in ["shipyard", "event", "drydock"]:
 		stop.type = kind
 		var path = [stop.id, boss.id]
 		var stats = intel.path_stats(path)
@@ -73,7 +73,7 @@ func _route_intel(c) -> int:
 	var cols2 = c.RUN["map"]["cols"]
 	var b1: Dictionary = cols2[1][0]; b1["type"] = "battle"
 	var b2: Dictionary = cols2[2][0]; b2["type"] = "battle"
-	var rest4: Dictionary = cols2[4][0]; rest4["type"] = "field"
+	var rest4: Dictionary = cols2[4][0]; rest4["type"] = "drydock"
 	var boss2: Dictionary = cols2.back()[0]
 	c.RUN["nemClock"] = float(c.NEM_CLOCK) - 1.0
 	c.RUN["nemStrike"] = false
@@ -129,9 +129,10 @@ func _reach_boss_unmet(C, m, N) -> bool:
 	return false
 
 # Issue 1177: every service remains open after its Nemesis fight, through a reload of the rewards and the service itself.
+# Issue 4049 Package 2A merged the field repair stop into the drydock, so the drydock is the one repair stop here.
 func _play_rest_meetings() -> int:
 	var bad := 0
-	for kind in ["shipyard", "drydock", "field", "event"]:
+	for kind in ["shipyard", "drydock", "event"]:
 		var C = CampaignScript.new(); C.load_tables(); C.fixed_clock = true
 		C.rng.rnd_seed(1175)
 		C.newRun("vex", "voidsworn")
@@ -188,7 +189,7 @@ func _play_rest_meetings() -> int:
 	D.mapScreen(); D.act("enterNode", boss["id"])
 	var bc = D.B["cfg"] if D.B != null and D.B.get("cfg") is Dictionary else {}
 	if bc.get("obj") != "ambush" or bc.get("shape") != "hourglass": bad += 1; printerr("FAIL: the boss fight did not use its stop's objective and board: %s %s" % [bc.get("obj"), bc.get("shape")])
-	print("nem_dodge: the win led to the column 4 shipyard, drydock, field and event and each resumed on reload; boss fight read its stop (%d failed)" % bad)
+	print("nem_dodge: the win led to the column 4 shipyard, drydock and event and each resumed on reload; boss fight read its stop (%d failed)" % bad)
 	return bad
 
 func _at_service(c, kind: String) -> bool:

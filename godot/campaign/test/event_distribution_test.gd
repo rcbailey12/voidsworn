@@ -284,7 +284,7 @@ func choose(c: CampaignScript, acts: Array, rng: RandomNumberGenerator) -> Array
 		return [] if pool.is_empty() else pool[rng.randi_range(0, pool.size() - 1)]
 	for preferred in ["battle", "refuseCoreEat", "repairAll", "repairStop", "prizeConfirm",
 		"takeRelic", "takeMod", "takeBoon", "pickAspect", "eventChoice", "closeModal", "beat3",
-		"storyCore", "rewardNext", "takeSalvage", "takePerk", "leaveYard", "boonDecline"]:
+		"storyCore", "rewardNext", "takeSalvage", "takePerk", "leaveYard"]:
 		for a in acts:
 			if a[0] == preferred:
 				return a

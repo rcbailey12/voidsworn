@@ -123,8 +123,8 @@ func _finale_checks() -> int:
 			if c.RUN.credits <= credits or c.RUN.reward.stage != "victory" or c.RUN.reward.relics.is_empty():
 				fails += 1; printerr("FAIL: missing normal sector %d boss spoils" % sector)
 			continue
-		if c.RUN.credits != credits or c.RUN.reward.stage != "finale" or c.screen_acts().size() != 3 or not c.saneRun(c.SAVED_RUN):
-			fails += 1; printerr("FAIL: final boss must checkpoint only the three permanent choices")
+		if c.RUN.credits != credits or c.RUN.reward.stage != "finale" or c.screen_acts().size() != 1 or not c.saneRun(c.SAVED_RUN):
+			fails += 1; printerr("FAIL: final boss must checkpoint only the one victory payoff")   # issue 4049 Package 2A
 	var choices: Array = c.screen_acts().duplicate(true)
 	var path: String = c.save_path
 	c.save_path = path.path_join("unwritable/save.json")
@@ -147,20 +147,22 @@ func _finale_checks() -> int:
 		resumed.act("rewardNext", "invalid")
 		if resumed.RUN == null:
 			fails += 1; printerr("FAIL: invalid claim paid"); continue
-		if choice[1] == "shadow": resumed.save_path = path.path_join("unwritable/save.json")
+		var hold: bool = choice[1] == c.VICTORY_REWARD_ID
+		if hold: resumed.save_path = path.path_join("unwritable/save.json")
 		resumed.act(choice[0], choice[1])
-		if choice[1] == "shadow":
+		if hold:
 			if not resumed.save_failure_open():
 				fails += 1; printerr("FAIL: failed claim must hold the paid snapshot")
 			resumed.save_path = path
 			resumed.act("retrySave")
 		if resumed.page.kind != "end" or not resumed.page.data.victory or resumed.page.data.run.carry.victoryReward != choice[1]:
 			fails += 1; printerr("FAIL: missing victory receipt"); continue
-		var expected_ren := 27 + (40 if choice[1] == "renown" else 0)
-		var expected_xp := 15 + (12 if choice[1] == "mastery" else 0)
-		var shadow := 0.0
-		for id in resumed.shadowAdmirals("voidsworn", "vex"): shadow += resumed.masteryXP(id) - 15.0 * resumed.shadowRate(id)
-		if resumed.META.renown != expected_ren or resumed.masteryXP("vex") != expected_xp or not is_equal_approx(shadow, 18.0 if choice[1] == "shadow" else 0.0):
+		# Issue 4049 Package 2A: the one payoff pays both parts; the bench takes its flat share of the whole earning
+		var expected_ren := 27 + 40
+		var expected_xp := 15 + 12
+		var bench_ok := true
+		for id in resumed.benchAdmirals("voidsworn", "vex"): bench_ok = bench_ok and is_equal_approx(resumed.masteryXP(id), expected_xp * resumed.BENCH_SHARE)
+		if resumed.META.renown != expected_ren or resumed.masteryXP("vex") != expected_xp or not bench_ok:
 			fails += 1; printerr("FAIL: incorrect victory payout " + str(choice))
 		var paid: Dictionary = resumed.META.duplicate(true)
 		resumed.act(choice[0], choice[1])
@@ -178,7 +180,7 @@ func _finale_checks() -> int:
 	c.load_save_text(checkpoint)
 	c.act("continueRun")
 	c.act("rewardNext")
-	if c.page.kind != "end" or c.page.data.run.carry.victoryReward != "renown":
+	if c.page.kind != "end" or c.page.data.run.carry.victoryReward != c.VICTORY_REWARD_ID:
 		fails += 1; printerr("FAIL: headless simulator default did not finish")
 	# Blocker 1: Sector 3 flagship finishBattle skips captain XP and promotions (and rank-up audio signal).
 	var b3 = CampaignScript.new()
@@ -227,7 +229,7 @@ func _finale_checks() -> int:
 	var arc_ckpt := FileAccess.get_file_as_string(arc_save_path)
 	arc_c.act("continueRun")
 	arc_c.save_path = arc_save_path.path_join("unwritable/save.json")
-	arc_c.act("rewardNext", "renown")
+	arc_c.act("rewardNext", arc_c.VICTORY_REWARD_ID)
 	if not arc_c.save_failure_open() or not FileAccess.file_exists(arc_career_path) \
 			or st1.career.P["chronicle"].size() != 1 or int(st1.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
 		fails += 1; printerr("FAIL: failed victory save fixture did not persist arc once on Career")
@@ -247,7 +249,7 @@ func _finale_checks() -> int:
 		fails += 1; printerr("FAIL: reloaded Career profile missing persisted arc entry before retry")
 	arc_c2.load_save_text(arc_ckpt)
 	arc_c2.act("continueRun")
-	arc_c2.act("rewardNext", "renown")
+	arc_c2.act("rewardNext", arc_c2.VICTORY_REWARD_ID)
 	if arc_c2.page.kind != "end" or st2.career.P["chronicle"].size() != 1 \
 			or str(st2.career.P["chronicle"][0].get("run_key", "")) != expected_run_id \
 			or not (st2.career.P.get("arc_runs") is Dictionary and st2.career.P["arc_runs"].has(expected_run_id)) \

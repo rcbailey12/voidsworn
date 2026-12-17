@@ -301,7 +301,8 @@ func _screens() -> void:
 	await settle()
 	inspect(ui.debrief, tag)
 	await shot("08_run_debrief")
-	check(ui.debrief.exits.all(func(b): return b.disabled), tag + " debrief exits start gated")
+	# Issue 4049 Package 2A: no heir to confirm, so the exits are live as soon as the run record is saved.
+	check(not ui.debrief.exits.is_empty() and ui.debrief.exits.all(func(b): return not b.disabled), tag + " debrief exits are live at once")
 	await click(ui.debrief, "The record")
 	var ledger := Focus.top_panel()
 	check(ledger != null and words(ledger).contains("fleet"), tag + " full run ending is in The record")

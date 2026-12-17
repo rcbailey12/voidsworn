@@ -249,9 +249,10 @@ static func nem_panel(C, N) -> Dictionary:
 
 # ---------------------------------------------------------------- the map's words
 
-const KIND_WORD := {"battle": "Fight", "elite": "Elite fight", "boss": "Flagship fight", "event": "Event", "shipyard": "Shipyard", "drydock": "Repair dock", "field": "Field repairs"}
-const CHORUS_STOPS := {"shipyard": "Growth Cradle", "drydock": "Regrowth pool", "field": "Field regrowth"}
-const KIND_NOTE := {"shipyard": "buy, repair, upgrade", "drydock": "repairs or repairs with credits", "field": "a hull patch or a smaller patch with credits", "event": "anything can happen"}
+# Issue 4049 Package 2A: field repairs and the repair dock are one stop ("drydock"); old "field" nodes load as docks
+const KIND_WORD := {"battle": "Fight", "elite": "Elite fight", "boss": "Flagship fight", "event": "Event", "shipyard": "Shipyard", "drydock": "Repair dock"}
+const CHORUS_STOPS := {"shipyard": "Growth Cradle", "drydock": "Regrowth pool"}
+const KIND_NOTE := {"shipyard": "buy, repair, upgrade", "drydock": "repairs, repairs with credits, or a crew drill", "event": "anything can happen"}
 
 
 # a faction's name inside a sentence ("the Glasswrights", "Ashfall Hullbreakers")
@@ -302,11 +303,8 @@ static func stop(C, n) -> Dictionary:
 			row["note"] = "grow, regrow, evolve"
 			row["objective"] = "Grow bio-ships and grafts, regrow carapace, evolve Marks."
 		elif is_ch and t == "drydock":
-			row["note"] = "full regrowth or less regrowth plus biomass"
-			row["objective"] = "Choose bio-fleet regrowth or smaller regrowth with biomass."
-		elif is_ch and t == "field":
-			row["note"] = "a carapace patch or a smaller patch with biomass"
-			row["objective"] = "Choose a free carapace patch or a smaller patch with biomass."
+			row["note"] = "regrowth, regrowth with biomass, or a swarm drill"
+			row["objective"] = "Choose bio-fleet regrowth, a smaller regrowth with biomass, or a swarm drill."
 		else:
 			row["note"] = str(KIND_NOTE.get(t, ""))
 			row["objective"] = str(C.NODE_INFO[t]["d"]) if C.NODE_INFO.has(t) else ""

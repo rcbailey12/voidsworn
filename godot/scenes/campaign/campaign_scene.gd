@@ -132,7 +132,7 @@ func _mapshots(dir: String) -> void:
 	if C.page["kind"] == "map": await _shot(dir, "m5_sector2")
 	get_tree().quit(0)
 func _shots_pick(kind: String, acts: Array, seen: Dictionary):
-	var want = {"event": "event", "drydock": "drydock", "shipyard": "shipyard", "field": "field"}
+	var want = {"event": "event", "drydock": "drydock", "shipyard": "shipyard"}
 	var has = func(name, arg = null):
 		for x in acts:
 			if x[0] == name and (arg == null or x[1] == arg): return x
@@ -377,7 +377,7 @@ func _briefing(dir: String) -> void:
 	print("briefing: ", _ro_log.size(), " pictures; not reached: ", missing)
 	get_tree().quit(0)
 func _ro_pick(kind: String, acts: Array):
-	var want = ["elite", "event", "shipyard", "drydock", "battle", "field", "boss"]
+	var want = ["elite", "event", "shipyard", "drydock", "battle", "boss"]
 	match kind:
 		"map":
 			if not _ro_seen.has("fleet") and _ro_has(acts, "fleetScreen") != null: return _ro_has(acts, "fleetScreen")

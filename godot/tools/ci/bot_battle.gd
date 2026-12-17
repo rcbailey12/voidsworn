@@ -50,6 +50,7 @@ var requested := false
 var log := ErrLog.new()
 var t0 := 0
 var ended := false   # set when the check has printed its result and asked to quit
+var retreated: Array = []   # nodes the bot pulled back from; it picks another open fight before meeting one again
 
 
 func _init() -> void:
@@ -173,13 +174,14 @@ func _click(name: String, arg := "") -> bool:
 func _unlocked_pick(have_hull: bool) -> Variant:
 	var acts: Array = C.screen_acts().filter(func(x): return int(x[2]) == 1)
 	var kinds := ["battle", "elite", "shipyard"] if have_hull else ["shipyard", "battle", "elite"]
-	for kind in kinds:
-		for x in acts:
-			if x[0] == "enterNode" and C.findNode(x[1]).get("type") == kind: return x
-	# Use normal rewards to pay for the hull. Scrap a wreck and decline a boon for credits when offered.
+	for again in [false, true]:
+		for kind in kinds:
+			for x in acts:
+				if x[0] == "enterNode" and C.findNode(x[1]).get("type") == kind and (again or not retreated.has(x[1])): return x
+	# Use normal rewards to pay for the hull. Scrap a wreck for credits when offered; a protocol offer is always taken (issue 4049 Package 2A cut the decline).
 	for x in acts:
 		if x[0] == "takeSalvage" and str(x[1]).ends_with(":cred"): return x
-	for name in ["prizeConfirm", "rewardNext", "boonDecline", "takeRelic", "leaveYard", "repairStop", "refuseCoreEat"]:
+	for name in ["prizeConfirm", "rewardNext", "takeBoon", "takeRelic", "leaveYard", "repairStop", "refuseCoreEat"]:
 		for x in acts:
 			if x[0] == name: return x
 	return _pick(acts)
@@ -209,6 +211,7 @@ func _make_room(tpl: String) -> void:
 
 func _run_unlocked(seed: int, fac: String, admiral: String, tpl: String) -> bool:
 	print("bot battle: unlocked seed %d, %s as %s, buying %s" % [seed, fac, admiral, tpl])
+	retreated.clear()
 	if not _start(seed, true): return false
 	var hull_unlocked: bool = C.legacyHullOn(LEGACY_HULLS[tpl]) if LEGACY_HULLS.has(tpl) else C.HULL_VARIANTS.has(tpl) and C.variantOwned(tpl)
 	if not C.playtestAll() or not hull_unlocked or C.factionOfTpl(tpl) != fac or C.factionGate(fac, tpl) != null:
@@ -226,6 +229,7 @@ func _run_unlocked(seed: int, fac: String, admiral: String, tpl: String) -> bool
 		if requested:
 			var result := await _play_rules_battle(uid, tpl)
 			if result == "": return false
+			if result == "retreat": continue   # the fight is still on the map, so it does not count: the bot plays it again
 			if uid != "":
 				deployed_fights += 1
 				if deployed_fights == 2:
@@ -297,6 +301,7 @@ func _play_rules_battle(uid: String, tpl: String) -> String:
 			"over":
 				var result: String = api.battle_result()
 				print("bot battle: result %s after %d rounds at node %s" % [result, int(api.R.B["round"]), C.RUN["curNode"]])
+				if result == "retreat": return _settle_retreat()
 				return _settle_battle(result)
 			"player":
 				var id := ""
@@ -364,6 +369,25 @@ func _close_scene(b) -> void:
 	await process_frame
 	await process_frame
 	load("res://render/static_caches.gd").clear_all()   # issue 1204: the game's one list of GPU-holding statics
+
+
+# A lost objective fight with ships still alive settles as a retreat, passed on as campaign_host.gd does: the fleet jumps
+# back to its last stop and the fight stays on the map. Issue 4049 Package 2A: taking every protocol offer (no decline for
+# credits) moved the unlocked runs onto a path that meets one.
+func _settle_retreat() -> String:
+	var node = C.RUN["curNode"]
+	var bad: Array = []
+	if log.script_errors > 0: bad.append("%d script error(s)" % log.script_errors)
+	if log.unknown > 0: bad.append("%d unknown event line(s)" % log.unknown)
+	C.finish_battle("retreat", api.R.B)
+	retreated.append(node)
+	var n = C.findNode(node) if node != null else null
+	print("bot battle: retreat from node %s, campaign page after the battle: %s" % [node, str(C.page.get("kind"))])
+	if C.pending_battle != null or C.RUN.get("curNode") != null or n == null or C.jt(n.get("done")) or C.page.get("kind") != "map":
+		bad.append("the campaign did not send the fleet back with the fight still on the map")
+	if not bad.is_empty():
+		_fail("; ".join(PackedStringArray(bad))); return ""
+	return "retreat"
 
 
 func _settle_battle(res: String, errors := []) -> String:

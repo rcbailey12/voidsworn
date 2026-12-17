@@ -323,9 +323,9 @@ func abtn(text: String, act: String, arg = "", primary: bool = false, small: boo
 		var ui_role := "tab_active" if act in ["pickFaction", "pickAdmiral", "progTab"] else "primary"
 		UiF2.style_button(b, ui_role, k, 17.0 if small else 18.0, cue_role(act, "primary" if ui_role == "primary" else "tab"))
 	# issue 1559 item 7: in a dialog its number key shows after the label, as on the choices and the finishing action (a
-	# boon's 4 and 5 ran Reroll and Decline with no cap shown, and Decline cannot be taken back)
+	# boon's Reroll ran with no cap shown; Decline was cut in issue 4049 Package 2A)
 	var kk = _key_for(list, act, arg)
-	if kk != "" and act in ["boonReroll", "boonDecline"]:
+	if kk != "" and act == "boonReroll":
 		_boon_shortcut(b, kk)
 	elif kk != "":
 		var cap = keycap(kk); cap.mouse_filter = Control.MOUSE_FILTER_IGNORE; cap.name = "keycap"
@@ -838,7 +838,7 @@ func _title() -> Control:
 # the AD-1 top (FACTION, six chamfered order-well tabs straight over the backdrop with no tray, the picked one lit with
 # the kit's ember rim, and its music plays; the faction's name and blurb unboxed on the left, its battle rule on the
 # right; an engraved hex-tick divider), the AD-2 admirals (a 2x2 grid of portrait tiles, Lineage under each, the picked
-# tile lit; beside it the dossier, an identity frame with the big 1:1 portrait, doctrine, passive, Mastery and Shadow)
+# tile lit; beside it the dossier, an identity frame with the big 1:1 portrait, doctrine, passive, Mastery and the bench share)
 # and the AD-3 wells (COMMAND in its own recess under an ember heading; STARTING FLEET in one recess of real ship
 # silhouettes over a hex floor between calibration ticks). The quote line, then the fixed bar: Back, Run options (a
 # drawer from the right) and the one ember action, Launch. Hover a tile to read its bonus and Command without changing
@@ -1244,7 +1244,7 @@ func _desk_mastery(id, info_w := INF) -> Control:
 # The next mastery threshold of an admiral, read-only: its XP now, the next threshold (null once mastered), what is
 # left, the step's short name ("Level 2", "Capstone 2"), the perk and its effect, and the hover's words.
 func _evolution_open(id) -> bool:
-	return C.LINEAGE_TREES.has(id) and C.lineageBuild(id)["capstone"] == null and C.masteryLevel(id) + 1 >= (C.masteryThresholds(id) as Array).size()
+	return C.LINEAGE_TREES.has(id) and C.lineageBuild(id)["capstone"] == null and C.masteryLevel(id) >= C.CAPSTONE_LEVEL
 
 
 # Issue 4054 B7: table words as the desk shows them: the shop-only "before rounding" aside goes (the price stays in the
@@ -1263,18 +1263,15 @@ func _mastery_next(id) -> Dictionary:
 	var l: int = C.masteryLevel(id)
 	var thresholds: Array = C.masteryThresholds(id)
 	var tree: bool = C.LINEAGE_TREES.has(id)
-	var nxt = thresholds[l + 1] if l + 1 < thresholds.size() else null
+	var has_cap: bool = tree and C.lineageBuild(id)["capstone"] != null
+	# Issue 4049 Package 2A: one bar of 11 levels; the three past level 8 (capstone mastery) need a chosen capstone
+	var nxt = thresholds[l + 1] if l + 1 < thresholds.size() and (l < C.CAPSTONE_LEVEL or has_cap) else null
 	var perk = C.masteryPerk(l + 1) if nxt != null else null
 	var step := "Level %d" % (l + 1)
-	if tree and C.lineageBuild(id)["capstone"] != null:
-		var cm: int = C.capstoneMasteryLevel(id)
-		nxt = C.capstoneMasteryNext(id)
-		perk = C.capstoneMasteryPerk(cm + 1) if nxt != null else null
-		step = "Capstone %d" % (cm + 1)
 	var out := {"xp": x, "next": nxt, "remaining": maxf(0.0, float(nxt) - x) if nxt != null else 0.0, "step": step,
 		"perk": str(perk.get("n", "")) if perk is Dictionary else "", "effect": str(perk.get("d", "")) if perk is Dictionary else ""}
 	if nxt == null:
-		out.tip = "Fully mastered at " + C.numstr(x) + " XP." + (" Level 8 reached: choose a Command evolution in Admiral mastery." if tree and C.lineageBuild(id)["capstone"] == null else "")
+		out.tip = "Fully mastered at " + C.numstr(x) + " XP." + (" Level 8 reached: choose a Command evolution in Admiral mastery." if tree and not has_cap else "")
 	else:
 		out.tip = "Next, at " + step + ": " + out.perk + "." + ((" " + out.effect) if out.effect != "" else "") + "\n" + C.numstr(out.remaining) + " XP to go (" + C.numstr(x) + " of " + C.numstr(nxt) + " XP)."
 	return out
@@ -1605,25 +1602,22 @@ func _cmd_text(cmd, fac) -> String:
 	return str(t.get(fac, "")) if t != null else ""
 # The words and fill of an admiral's mastery (or capstone mastery), for any bar: label, the next unlock (right), f (the
 # fill toward the next level), cells (levels in all) and done (levels reached).
+# Issue 4049 Package 2A: one bar per admiral (LINEAGE_XP, 11 levels); levels 9 to 11 are capstone mastery and open once
+# a capstone is chosen, so level 8 with no capstone points at Lineage instead of a next threshold.
 func _mastery_state(id) -> Dictionary:
-	var l = C.masteryLevel(id); var x = C.masteryXP(id); var thresholds = C.masteryThresholds(id); var nx = thresholds[l + 1] if l + 1 < thresholds.size() else null
-	var tree = C.LINEAGE_TREES.has(id); var build = C.lineageBuild(id) if tree else null; var has_cap = build != null and build["capstone"] != null
-	var label = ""; var right = ""; var f = 1.0; var cells = thresholds.size() - 1; var done = l
-	if has_cap:
-		var cm = C.capstoneMasteryLevel(id); var cm_next = C.capstoneMasteryNext(id)
-		var base = float(C.CAPSTONE_MASTERY_XP[cm - 1]) if cm > 0 else float(thresholds[thresholds.size() - 1])
-		label = "Capstone mastery " + str(cm) + "/" + str(C.CAPSTONE_MASTERY_XP.size())
-		right = (C.numstr(x) + "/" + C.numstr(cm_next) + ": next " + str(C.capstoneMasteryPerk(cm + 1)["n"]).to_lower()) if cm_next != null else "fully mastered"
-		f = min(1.0, (x - base) / (float(cm_next) - base)) if cm_next != null else 1.0
-		cells = C.CAPSTONE_MASTERY_XP.size(); done = cm
-	else:
-		label = "Mastery " + str(l) + "/" + str(thresholds.size() - 1)
-		right = (C.numstr(x) + "/" + C.numstr(nx) + ": next " + str(C.masteryPerk(l + 1)["n"]).to_lower()) if nx != null else ("Evolution available in Lineage" if tree else "mastered")
-		f = min(1.0, (x - float(thresholds[l])) / (float(nx) - float(thresholds[l]))) if nx != null else 1.0
-	return {"label": label, "right": right, "f": f, "cells": cells, "done": done}
+	var l: int = C.masteryLevel(id); var x = C.masteryXP(id); var thresholds: Array = C.masteryThresholds(id)
+	var tree: bool = C.LINEAGE_TREES.has(id); var has_cap: bool = tree and C.lineageBuild(id)["capstone"] != null
+	var gate: bool = l >= C.CAPSTONE_LEVEL and not has_cap
+	var nx = thresholds[l + 1] if l + 1 < thresholds.size() and not gate else null
+	var right := ""
+	if nx != null: right = C.numstr(x) + "/" + C.numstr(nx) + ": next " + str(C.masteryPerk(l + 1)["n"]).to_lower()
+	elif gate: right = "Evolution available in Lineage" if tree else "mastered"
+	else: right = "fully mastered"
+	var f = min(1.0, (x - float(thresholds[l])) / (float(nx) - float(thresholds[l]))) if nx != null else 1.0
+	return {"label": "Mastery " + str(l) + "/" + str(thresholds.size() - 1), "right": right, "f": f, "cells": thresholds.size() - 1, "done": l}
 func _bench_line(id) -> String:   # the XP an admiral earns while another flies
 	# Issue 4054 B7: says who earns what, in a sentence
-	return "Priority: 50% XP while benched" if C.META["heirs"].get(C.or_(C.ADMIRALS[id].get("fac"), "voidsworn")) == id else "Benched admirals earn 25% XP"
+	return "Benched admirals earn %d%% XP" % int(round(C.BENCH_SHARE * 100.0))   # issue 4049 Package 2A: one flat share, no heir
 func _mastery_bar(id, short := false) -> Control:
 	var m := _mastery_state(id)
 	var v = vbox(3)
@@ -2177,7 +2171,7 @@ func _objective_line(r: Dictionary) -> String:
 func route_fight_line(r: Dictionary) -> String:
 	var dg: Dictionary = r.get("danger", {})
 	if r.get("nemesis", false):
-		var t = "Hunter fight, then the stop" if r["kind"] in ["shipyard", "drydock", "field", "event"] else "Hunter meeting"
+		var t = "Hunter fight, then the stop" if r["kind"] in ["shipyard", "drydock", "event"] else "Hunter meeting"
 		return t + ((" · " + str(dg["band"])) if not dg.is_empty() else "")
 	if not r["fight"]: return str(r["kind_word"]) + " · No fight"
 	return str(r["kind_word"]) + ((" · " + str(dg["band"])) if not dg.is_empty() else "")
@@ -2449,7 +2443,7 @@ func _route_details() -> Control:
 			Kit.append_text(body, field, "Campaign map", "route detail", k)
 		var reward := str(r["reward"])
 		if reward.is_empty():
-			reward = "Unknown" if r["kind"] == "event" else ("Repairs" if r["kind"] in ["field", "drydock"] else ("Growth Cradle access" if C._is_chorus() else "Shipyard access"))
+			reward = "Unknown" if r["kind"] == "event" else ("Repairs" if r["kind"] == "drydock" else ("Growth Cradle access" if C._is_chorus() else "Shipyard access"))
 		Kit.append_text(body, "Pays " + reward, "Campaign map", "reward", k)
 		if map3d.intel != null:
 			var _shop_w := "Growth Cradle" if C._is_chorus() else "shipyard"
@@ -2764,7 +2758,7 @@ func _map_key() -> Control:
 		var _ic_lbl: String = View.CHORUS_STOPS.get(icon_kind, GS.STOP_ICONS[icon_kind]) if _ch_map else GS.STOP_ICONS[icon_kind]
 		var icon_row = row0(8); icon_row.add_child(GS.stop_key(icon_kind, k)); icon_row.add_child(tl(_ic_lbl, 17, 26, GS.TEXT))
 		body.add_child(icon_row)
-	var LEG = {"battle": "a fight, pays its reward", "elite": "veteran fleet, drops " + term("relic"), "shipyard": "grow, regrow, evolve" if _ch_map else "buy, repair, upgrade", "drydock": "full regrowth or less regrowth plus biomass" if _ch_map else View.KIND_NOTE["drydock"], "field": "a carapace patch or a smaller patch with biomass" if _ch_map else View.KIND_NOTE["field"], "event": "anything can happen", "boss": "ends the sector"}
+	var LEG = {"battle": "a fight, pays its reward", "elite": "veteran fleet, drops " + term("relic"), "shipyard": "grow, regrow, evolve" if _ch_map else "buy, repair, upgrade", "drydock": "regrowth, regrowth with biomass, or a swarm drill" if _ch_map else View.KIND_NOTE["drydock"], "event": "anything can happen", "boss": "ends the sector"}
 	var st: Array = []
 	for kk in C.NODE_INFO.keys():
 		var _stop_nm: String = View.CHORUS_STOPS.get(kk, C.NODE_INFO[kk]["n"]) if _ch_map else C.NODE_INFO[kk]["n"]
@@ -3063,9 +3057,9 @@ func _legacy() -> Control:
 				var cv = card(false, 300)
 				cv[1].add_child(_plain("Level " + str(i) + ": " + str(C.MASTERY_PERKS[i]["n"]), "Progression", "card name", BONE, font_semi))
 				_progression_effect(cv[1], C.MASTERY_PERKS[i]["d"])
-				cv[1].add_child(_plain(C.numstr(C.MASTERY_XP[i]) + " mastery", "Progression", "label", BONE3))
+				cv[1].add_child(_plain(C.numstr(C.LINEAGE_XP[i]) + " mastery", "Progression", "label", BONE3))
 				mc.add_child(cv[0])
-			var cv_m = card(false, 300); cv_m[1].add_child(lbl("Capstone mastery", 19, BONE, font_semi)); cv_m[1].add_child(lbl("Choose a Command evolution at level 8 (230 XP), then keep deepening it at 320, 440 and 600 XP.", 18, BONE2)); mc.add_child(cv_m[0])
+			var cv_m = card(false, 300); cv_m[1].add_child(lbl("Capstone mastery", 19, BONE, font_semi)); cv_m[1].add_child(lbl(_capstone_steps_line(), 18, BONE2)); mc.add_child(cv_m[0])
 			v.add_child(mc)
 			for f in C.favFirst():
 				v.add_child(Kit.section(str(C.FACTIONS[f]["n"]), k)); var ac = flow()
@@ -3278,8 +3272,6 @@ func _help_keys(v: VBoxContainer) -> void:
 # ---------------- run end ----------------
 # Debrief presentation reads the paid receipt. Local selections never write the profile.
 var _end_run = null
-var _end_heir_pick := ""
-var _end_heir_named := ""
 
 func _end_plain(pad: float = 0) -> MarginContainer:
 	var m = MarginContainer.new()
@@ -3376,7 +3368,7 @@ func _end_nem(v: VBoxContainer, R: Dictionary) -> void:
 		if N.get("dead", false): v.add_child(rich("Hunter lesson: " + who + " is destroyed. Everything you learned fighting them carries forward.", 18)); shown = true
 	if not shown: v.add_child(lbl("No Hunter meeting this run." if int(nz.get("met", 0)) == 0 else "No weakness was taught this run.", 18, GS.TEXT2))
 
-func _end_heir_rank_words() -> Array:
+func _end_rank_words() -> Array:
 	var out = []
 	for f in C.CAPTAINS.keys():
 		for w in C.CAPTAINS[f]["ranks"]:
@@ -3386,17 +3378,16 @@ func _end_heir_rank_words() -> Array:
 	out.sort_custom(func(a, b): return a.length() > b.length())
 	return out
 
-func _end_heir_label(id: String) -> String:
-	# Design 4.5: the row names the candidate, then their rank. A name that already opens with a rank
+func _end_bench_label(id: String) -> String:
+	# Design 4.5: the row names the admiral, then their rank. A name that already opens with a rank
 	# word keeps that word in the rank slot; otherwise the candidate holds their faction's top rank.
 	var nm = str(C.ADMIRALS[id]["n"])
-	for w in _end_heir_rank_words():
+	for w in _end_rank_words():
 		if nm.begins_with(w + " "): return nm.substr(w.length() + 1) + ", " + w
 	var ranks = C.CAPTAINS[str(C.or_(C.ADMIRALS[id].get("fac"), "voidsworn"))]["ranks"]
 	return nm + ", " + str(ranks[ranks.size() - 1])
 
 var _end_data: Dictionary = {}
-var _end_confirmed := false
 var _end_return := false
 var _end_last_flagship: Dictionary = {}
 var _end_live_run = null
@@ -3407,22 +3398,11 @@ const Debrief = preload("res://ui/campaign/debrief_ledger.gd")
 func _end(d: Dictionary) -> Control:
 	var R = d["run"]
 	if not is_same(_end_run, R):
-		_end_run = R; _end_heir_named = ""; _end_confirmed = false
+		_end_run = R   # issue 4049 Package 2A: no heir to name, so the exits need no confirm step
 		_end_owned = {"variants": C.META.variants.duplicate(), "admirals": C.META.admirals.duplicate()}
-		_end_heir_pick = str(C.META["heirs"].get(R["fac"], ""))
-		if not C.shadowAdmirals(R["fac"], R["admiral"]).has(_end_heir_pick):
-			var ids = C.shadowAdmirals(R["fac"], R["admiral"])
-			_end_heir_pick = str(ids[0]) if not ids.is_empty() else ""
 	_end_data = d; _end_return = false
 	debrief = Debrief.new(); debrief.setup(self, d)
 	return debrief
-
-func _end_confirm() -> void:
-	if _end_confirmed or C.save_failure_open(): return
-	if _end_heir_pick != "" and C.META["heirs"].get(_end_run["fac"]) != _end_heir_pick:
-		_end_heir_named = _end_heir_pick; C.act("nameHeir", _end_heir_pick)
-	_end_confirmed = not C.save_failure_open()
-	_dirty = true
 
 func _end_back() -> void:
 	_end_return = false
@@ -3431,14 +3411,11 @@ func _end_back() -> void:
 func _campaign_action(act: String, arg = "") -> void:
 	if C.save_failure_open():
 		C.act(act, arg)
-		if act == "retrySave" and C.last_save_ok and C.page.get("kind") == "end" and _end_heir_named != "":
-			_end_confirmed = true
 		return
 	# All end-page exits, including the old progression page's title link, pass here.
 	if _end_return and act == "title": _end_back(); return
 	if act == "buyMod": C.ACT_buyMod(str(arg), true); return
 	var ending = C.page.get("kind") == "end" or _end_return
-	if ending and act in ["title", "newRunScreen", "nextFac"] and not _end_confirmed: return
 	if ending and act in ["progTab", "lineage"]: _end_return = true
 	C.act(act, arg)
 	if ending and act == "buyAdmiral": _end_back()
@@ -3456,7 +3433,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		r1.add_child(lbl("Renown: " + C.numstr(cy["ren"]) + " earned. " + C.numstr(balance) + " in the vault.", 18, GS.TEXT))
 		if float(cy["ren"]) == 0: r1.add_child(lbl("No renown earned this run", 18, GS.TEXT2))
 		if cy.has("participation"): r1.add_child(lbl("+%s Renown for combat participation." % C.numstr(cy.participation), 17, GS.TEXT2))
-		if cy.has("victoryReward"): r1.add_child(lbl("Victory reward: " + str(C.VICTORY_REWARDS[cy.victoryReward].n), 17, GS.TEXT2))
+		if cy.has("victoryReward") and C.VICTORY_REWARDS.has(cy.victoryReward): r1.add_child(lbl(str(C.VICTORY_REWARDS[cy.victoryReward].n), 17, GS.TEXT2))
 		r1.add_child(lbl(C.numstr(float(s["battles"]) * 2) + " from battles, " + C.numstr(float(s["elites"]) * 4) + " from elites, " + C.numstr(float(s["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(s["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.", 17, GS.TEXT2))
 		if float(cy["hl"]) > 0: r1.add_child(lbl("Threat " + C.numstr(cy["hl"]) + ": renown paid at x" + C.numstr(1 + 0.1 * float(cy["hl"])) + ".", 17, GS.TEXT2))
 		var aff = _end_afford(R); var target: Dictionary = aff[0]; var affordable_now: Array = aff[4]
@@ -3477,7 +3454,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 		var tab = str(target.get("tab", "legacy"))
 		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "legacy" else "View doctrine", "progTab", "legacy"))
 		add(spend, _end_btn("Spend renown" if not C.playtestAll() and tab == "variants" else "View hull rewards", "progTab", "variants"))
-		# Admiral rewards share the receipt view, so they cannot bypass the heir.
+		# Admiral rewards share the receipt view.
 		var admirals = Button.new(); admirals.text = "View admirals" if C.playtestAll() else "Unlock admirals"
 		admirals.pressed.connect(func(): debrief.open_detail("admirals"))
 		spend.add_child(admirals)
@@ -3510,12 +3487,11 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 			r2.add_child(linebtn)
 		for row in receipt["shadow"]:
 			if float(row["xp"]) > 0:
-				var shadow = lbl(str(C.ADMIRALS[row["id"]]["n"]) + ": +" + C.numstr(snapped(float(row["xp"]), 0.1)) + " shadow XP (Level " + C.numstr(row["level"]) + ")." + (" Priority training: 50%." if float(row["rate"]) == 0.5 else " Benched: 25%."), 17, GS.TEXT2)   # issue 4054 B6
+				var shadow = lbl(str(C.ADMIRALS[row["id"]]["n"]) + ": +" + C.numstr(snapped(float(row["xp"]), 0.1)) + " XP while benched (Level " + C.numstr(row["level"]) + ", " + str(int(round(float(row["rate"]) * 100.0))) + "% share).", 17, GS.TEXT2)   # issue 4049 Package 2A: one flat bench share
 				shadow.mouse_filter = Control.MOUSE_FILTER_PASS; shadow.tooltip_text = "Total " + C.numstr(row["total"]) + " XP. " + ("Fully mastered." if row["next"] == null else C.numstr(row["remaining"]) + " XP to " + ("capstone mastery " + C.roman(int(row.get("capLevel", 0)) + 1) if C.inheritanceNextIsCap(row) else "level " + str(int(row["level"]) + 1)) + ".")
 				r2.add_child(shadow)
-		if float(cy["mxOverflow"]) > 0: r2.add_child(lbl(C.numstr(cy["mxOverflow"]) + " XP past this line's cap went to shadow learning.", 17, GS.TEXT2))
-		if float(cy["shadowBank"]) > 0: r2.add_child(lbl(C.numstr(cy["shadowBank"]) + " shadow XP saved for an uncapped benched line.", 17, GS.TEXT2))
-		if float(cy["hl"]) > 0: r2.add_child(lbl("Threat " + C.numstr(cy["hl"]) + " paid " + C.numstr(float(cy["hl"]) * 2) + " XP to " + str(C.ADMIRALS[R["admiral"]]["n"]) + " and " + C.numstr(cy["hl"]) + " XP to the faction shadow pool.", 17, GS.TEXT2))
+		if float(cy["mxOverflow"]) > 0: r2.add_child(lbl(C.numstr(cy["mxOverflow"]) + " XP past this line's full bar is not kept.", 17, GS.TEXT2))
+		if float(cy["hl"]) > 0: r2.add_child(lbl("Threat " + C.numstr(cy["hl"]) + " paid " + C.numstr(float(cy["hl"]) * 2) + " XP to " + str(C.ADMIRALS[R["admiral"]]["n"]) + ".", 17, GS.TEXT2))
 	if section == "cores":
 		var r3 = _end_row(v, "Core sync"); var cores = receipt.get("cores", []).duplicate(); cores.sort_custom(func(x, y): return x["tierUp"] and not y["tierUp"])
 		if cores.is_empty(): r3.add_child(lbl("No protocols taken this run.", 18, GS.TEXT2))
@@ -3634,9 +3610,16 @@ func _lineage(id) -> Control:
 		var perk: Dictionary = C.MASTERY_PERKS[i]
 		trunk.add_child(_plain(str(i) + ". " + str(perk["n"]), "Lineage", "skill name", BONE, font_semi))
 		Kit.append_text(trunk, perk["d"], "Lineage", "detail", k)
-		trunk.add_child(_plain(C.numstr(C.MASTERY_XP[i]) + " XP: " + ("earned" if level >= i else "not yet earned"), "Lineage", "state", BONE2))
+		trunk.add_child(_plain(C.numstr(C.LINEAGE_XP[i]) + " XP: " + ("earned" if level >= i else "not yet earned"), "Lineage", "state", BONE2))
 	Kit.append_text(v, "Reset clears all branch picks and the capstone. XP and trunk perks stay. This line has been reset " + C.numstr(build["respecs"]) + " times. You have " + C.numstr(C.z0(C.META.get("renown"))) + " renown.", "Lineage", "detail", k)
 	return v   # Back (to Admiral mastery) and Reset line sit in the page's fixed bar (_kit_page)
+# Issue 4049 Package 2A: capstone mastery is the top three levels of the one mastery bar (LINEAGE_XP 9 to 11)
+func _capstone_xp_words() -> String:
+	var xs := PackedStringArray()
+	for s in range(1, C.capstoneMasterySteps() + 1): xs.append(C.numstr(C.capstoneMasteryXP(s)))
+	return (", ".join(xs.slice(0, xs.size() - 1)) + " and " + xs[xs.size() - 1]) if xs.size() > 1 else "".join(xs)
+func _capstone_steps_line() -> String:
+	return "Choose a Command evolution at level 8 (" + C.numstr(C.LINEAGE_XP[C.CAPSTONE_LEVEL]) + " XP), then keep deepening it at " + _capstone_xp_words() + " XP: levels 9 to 11 of the same bar."
 func _capstone_effect(i: int) -> String:
 	var value = C.CAPSTONE_MASTERY_PERKS[i].get("d")
 	var effect := value.strip_edges() as String if value is String else ""
@@ -3646,7 +3629,7 @@ func _capstone_effect(i: int) -> String:
 func _capstone_mastery(id) -> Control:
 	var tree = C.LINEAGE_TREES[id]; var build = C.lineageBuild(id); var v = vbox(6)
 	if build["capstone"] == null:
-		v.add_child(lbl("Choose a Command evolution to open capstone mastery at 320, 440 and 600 XP.", 17, BONE3)); return v
+		v.add_child(lbl("Choose a Command evolution to open capstone mastery at " + _capstone_xp_words() + " XP.", 17, BONE3)); return v
 	var chosen = tree["capstones"][int(build["capstone"])]; var xp = C.masteryXP(id); var l = C.capstoneMasteryLevel(id); var nx = C.capstoneMasteryNext(id)
 	v.add_child(lbl("Capstone mastery: " + str(chosen["n"]), 20, BONE, font_semi))
 	v.add_child(lbl((C.numstr(xp) + " XP. This evolution is at full mastery.") if nx == null else (C.numstr(xp) + " / " + C.numstr(nx) + " XP. " + C.numstr(float(nx) - xp) + " XP to capstone mastery " + C.roman(l + 1) + "."), 17, BONE3))
@@ -3658,7 +3641,7 @@ func _capstone_mastery(id) -> Control:
 		var sig = C.capstoneSignature(id) if i == 2 else null   # issue 1650: Mastery III names the chosen capstone's own signature
 		if sig is Dictionary: effect = str(sig["n"]) + ". " + str(sig["d"])
 		if not effect.is_empty(): cv[1].add_child(lbl(effect, 17, BONE2))
-		cv[1].add_child(lbl(C.numstr(C.CAPSTONE_MASTERY_XP[i]) + " XP", 17, BONE3))
+		cv[1].add_child(lbl(C.numstr(C.capstoneMasteryXP(i + 1)) + " XP", 17, BONE3))
 		if not earned: cv[0].modulate.a = 0.55
 		row.add_child(cv[0])
 	v.add_child(row)
@@ -3845,14 +3828,24 @@ func _modal(md: Dictionary) -> void:
 			p.call(_s_body, BONE2)
 			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Reabsorb" if _s_fac == "chorus" else "Decommission", "sellConfirm", d["ship"]["uid"], acts)]))
 		"repair_stop":
-			var drydock: bool = d["kind"] == "drydock"
+			# Issue 4049 Package 2A: one repair stop (field repairs merged in) with three orders. The crew drill is the
+			# full-hull order, so a stop reached at full strength still pays.
 			var is_ch_rep: bool = str(R.get("fac", "")) == "chorus"
-			h2.call(View.CHORUS_STOPS[d["kind"]] if is_ch_rep else View.KIND_WORD[d["kind"]])
-			for i in range(d["options"].size()):
-				var opt: Dictionary = d["options"][i]
-				var detail := ("%s of each bio-ship's %s carapace. +%s carapace across the bio-fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])]) if is_ch_rep else ("%s of each ship's %s hull. +%s hull across the fleet" % [opt["rate"], "missing" if drydock else "maximum", C.numstr(opt["hp"])])
-				if opt["credits"] > 0: detail += " and +" + C.numstr(opt["credits"]) + " " + C.hullWord()
-				add(v, choice((("Regrowth and " if is_ch_rep else "Repairs and ") + C.hullWord()) if i else ("Take full regrowth" if is_ch_rep else "Take the full service"), detail + ".", "repairStop", "stipend" if i else "service", acts))
+			h2.call(View.CHORUS_STOPS["drydock"] if is_ch_rep else View.KIND_WORD["drydock"])
+			if C.jt(d.get("full")): p.call("Every bio-ship is at full carapace. A swarm drill still pays." if is_ch_rep else "Every ship is at full hull. A crew drill still pays.", BONE2)
+			for opt in d["options"]:
+				var order := str(opt.get("order", ""))
+				var title := ""
+				var detail := ""
+				if order == "drill":
+					title = "Swarm drill" if is_ch_rep else "Crew drill"
+					detail = ("Every bio-mind gains " if is_ch_rep else "Every captain gains ") + C.numstr(opt.get("xp", 0)) + (" experience. No regrowth." if is_ch_rep else " experience. No repairs.")
+				else:
+					detail = ("%s of each bio-ship's missing carapace. +%s carapace across the bio-fleet" if is_ch_rep else "%s of each ship's missing hull. +%s hull across the fleet") % [opt["rate"], C.numstr(opt["hp"])]
+					if float(opt["credits"]) > 0: detail += " and +" + C.numstr(opt["credits"]) + " " + C.hullWord()
+					detail += "."
+					title = (("Regrowth and " if is_ch_rep else "Repairs and ") + C.hullWord()) if order == "stipend" else ("Take full regrowth" if is_ch_rep else "Take the full service")
+				add(v, choice(title, detail, "repairStop", order, acts))
 		"event":
 			var ev = d["ev"]
 			v.add_child(_event_header(ev, screen))
@@ -3908,11 +3901,11 @@ func _modal(md: Dictionary) -> void:
 			if str(d.get("beat3Debrief", "")) != "": p.call(d["beat3Debrief"], VERD)
 			var finale: bool = d.get("finale", false)
 			if finale:
-				h2.call("Persistent victory reward")
-				p.call("Choose one reward to keep for future runs.")
-				for id in C.VICTORY_REWARDS:
-					var option: Dictionary = C.VICTORY_REWARDS[id]
-					add(v, choice(option.n, option.d, "rewardNext", id, acts))
+				# Issue 4049 Package 2A: one combined payoff replaces the old three-way pick
+				h2.call("Victory payoff")
+				p.call("The campaign win pays once, into the run debrief.")
+				var option: Dictionary = C.VICTORY_REWARDS[C.VICTORY_REWARD_ID]
+				add(v, choice(option.n, option.d, "rewardNext", C.VICTORY_REWARD_ID, acts))
 				v.add_child(_modal_rule())
 			var extra_line: String = str(d.get("extra", ""))
 			if not sm.is_empty():
@@ -3955,6 +3948,7 @@ func _modal(md: Dictionary) -> void:
 			if econ.has("cullet"): p.call("Cullet from the lost glass: +" + C.numstr(econ["cullet"]) + " credits.", VERD)
 			if econ.has("core"): p.call("Mind-stamp recovered: the " + str(C.HULLS[econ["core"]]["n"]) + " can be rebuilt at a shipyard.", VERD)
 			if extra_line != "": p.call(extra_line, VERD)
+			if str(d.get("salvage", "")) != "": p.call(str(d["salvage"]), VERD)   # issue 4049 Package 2A: cash-only salvage is collected for you
 			for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 			var report_data := AfterAction.source(sm, R)
 			var report_host: VBoxContainer = v
@@ -4082,8 +4076,7 @@ func _modal(md: Dictionary) -> void:
 					tag += "  ·  0 eligible ships"
 				add(v, choice(b["n"], detail, "takeBoon", i, acts, null,
 					tag, EMBER if C.jt(duo) else Color(R0["col"]), false, fleet_line))
-			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts),
-				abtn("Decline: take " + C.numstr(d.get("declineCred", 0)) + " " + C.hullWord(), "boonDecline", "", false, false, acts)]))
+			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)]))   # issue 4049 Package 2A: no Decline
 		"eatCore":
 			h2.call("The bio-fleet hungers.")
 			p.call("We taste heat close by. These cores are not synced with us. Eat one, or leave them.", BONE2)
@@ -4101,7 +4094,7 @@ func _modal(md: Dictionary) -> void:
 			var s = d["ship"]; h2.call("Promotion")
 			v.add_child(rich(esc(s["cap"]["full_name"]) + " of the [i]" + esc(s["name"]) + "[/i] is now " + esc(C.rankName(s["cap"])) + ". Choose one perk.", 17)); p.call(str(C.REWARD_DEF["promotion"]), BONE3)
 			for pk in s["cap"]["offer"]: add(v, choice(C.PERKS[pk]["n"], C.PERKS[pk]["d"], "takePerk", s["uid"] + ":" + pk, acts))
-		"promotions":
+		"promotions":   # issue 4049 Package 2A: every promotion, after a battle or not, resolves on this one screen
 			h2.call("Promotions"); p.call("Choose a perk for each captain.", BONE2)
 			p.call(str(C.REWARD_DEF["promotion"]), BONE3)
 			for s in d["ships"]:
