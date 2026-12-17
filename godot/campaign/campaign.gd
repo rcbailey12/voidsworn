@@ -1464,22 +1464,30 @@ func eliteRelicOffer(n: Dictionary) -> Array:
 	var cols: Array = RUN["map"]["cols"] if RUN.get("map") is Dictionary else []
 	var late_col := cols.size() - 3 if not cols.is_empty() else 4
 	var keys: Array = RELICS.keys(); keys.sort()
-	var elites := []; var held := {}
+	var elites := []; var locked_hunters := []; var held := {}
 	for col in cols:
 		for m in col:
-			if m["type"] != "elite" or jt(m.get("done")) or not (m.get("relicOffer") is Array): continue
-			var kept := _pkg3a_kept(m["relicOffer"]); elites.append([m, kept])
-			for r in kept: held[r] = true
+			if jt(m.get("done")) or not (m.get("relicOffer") is Array): continue
+			if m["type"] == "elite":
+				var kept := _pkg3a_kept(m["relicOffer"]); elites.append([m, kept])
+				for r in kept: held[r] = true
+			elif _pkg3a_hunter_salvage(m):
+				# Astra 6.3 R3: a Hunter stop locked on entry and retreated from stays unbeaten on the map,
+				# so reserve its locked pair alongside elites before rolling any other unlocked Hunter stop.
+				var hkept := _pkg3a_kept(m["relicOffer"]); locked_hunters.append([m, hkept])
+				for r in hkept: held[r] = true
 	for e in elites:
 		_pkg3a_fill(e[1], keys, held, s, int(e[0]["col"]), late_col)
 		if is_same(e[0], n): return e[1]
-	if stored:   # a locked Hunter stop, or a stop that is not on the map
+	for h in locked_hunters:
+		_pkg3a_fill(h[1], keys, held, s, int(h[0]["col"]), late_col)
+		if is_same(h[0], n): return h[1]
+	if stored:   # an off-map stop, or a locked stop the Hunter no longer holds
 		var pair := _pkg3a_kept(n["relicOffer"])
 		_pkg3a_fill(pair, keys, held, s, int(n["col"]), late_col)
 		return pair
-	# Astra 6.3 R2: his unlocked stops roll in map order after the elites, each kept off the pieces rolled before it, so two
-	# routes onto him never show the same piece while the pool allows. Once he is met no other stop is his, so only unlocked
-	# stops can stand side by side here.
+	# Astra 6.3 R2/R3: his unlocked stops roll in map order after elites and locked unbeaten Hunter stops,
+	# each kept off every reserved piece before it so two routes onto him never duplicate while the pool allows.
 	var elite_held := held.duplicate()
 	for col in cols:
 		for m in col:

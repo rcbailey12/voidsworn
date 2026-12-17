@@ -831,6 +831,26 @@ func _test_hunter_routes() -> void:
 	c.RUN["pos"] = b["id"]; c.RUN["curNode"] = b["id"]
 	c.rewardFlow({"cfg": cfg, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
 	check(b.get("relicOffer") == pb and c.W["relicChoice"] == pb, "item 2: the second route locks and pays its own pair (%s)" % str(c.W["relicChoice"]))
+	# Astra 6.3 R3 regression: entering the first Hunter route locks relicOffer on it; retreating leaves it unbeaten
+	# on the map, and the sibling unlocked Hunter route must still reserve that locked pair so no duplicate returns.
+	var rc := _run_pack(sd_used, true); rc.mapScreen()
+	var ra: Dictionary = rc.findNode(a["id"]); var rb: Dictionary = rc.findNode(b["id"])
+	var pre_a: Array = rc.eliteRelicOffer(ra); var pre_b: Array = rc.eliteRelicOffer(rb)
+	rc._enter_battle_node(ra)
+	check(ra.get("relicOffer") == pre_a and not rc.jt(ra.get("done")), "item 2: entering %s locks its Hunter salvage pair before retreat" % ra["id"])
+	rc.retreatBack(); rc.mapScreen()
+	var r_rng := rc.rng.rng_s
+	var post_a: Array = rc.eliteRelicOffer(ra); var post_b: Array = rc.eliteRelicOffer(rb)
+	check(post_a == pre_a and post_b.size() == 2 and not post_a.any(func(r): return post_b.has(r)),
+		"item 2: after retreat from locked Hunter stop %s, sibling route %s keeps distinct salvage (%s vs %s)" % [ra["id"], rb["id"], str(_names(rc, post_a)), str(_names(rc, post_b))])
+	check(rc.rng.rng_s == r_rng and View.stop(rc, rb)["salvage_offer"] == _names(rc, post_b),
+		"item 2: post-retreat map view matches sibling pair without advancing campaign RNG")
+	rc._enter_battle_node(rb)
+	var rcfg = rc.B["cfg"] if rc.B != null else {}
+	rc.RUN["pos"] = rb["id"]; rc.RUN["curNode"] = rb["id"]
+	rc.rewardFlow({"cfg": rcfg, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
+	check(rb.get("relicOffer") == post_b and rc.W["relicChoice"] == post_b and not post_a.any(func(r): return rc.W["relicChoice"].has(r)),
+		"item 2: winning sibling route %s after retreat pays non-duplicate salvage (%s)" % [rb["id"], str(rc.W["relicChoice"])])
 
 
 # Astra R1 finding 5: genSector(3) runs while the fleet still sits on the Sector 2 flagship's stop, which relicUseful reads as
