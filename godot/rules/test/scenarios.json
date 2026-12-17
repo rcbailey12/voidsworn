@@ -6128,7 +6128,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37297,
+  "seed": 37323,
   "admiral": "grax",
   "fleet": [
    "c_raider",
@@ -6148,7 +6148,7 @@
    ],
    "capstone": null
   },
-  "note": "Hullbreakers: shared The Flagship Takes the First Scar (grax:C:0:0) redirects a hit to the flagship. Issue 4049: at seed 37295, the flagship no longer intercepts a hit with Grax's lower damage."
+  "note": "Hullbreakers: shared The Flagship Takes the First Scar (grax:C:0:0) redirects a hit to the flagship. Issue 4049: at seed 37295, the flagship no longer intercepts a hit with Grax's lower damage. Issue 3765: at 8% bonus damage, seed 37297 ends without a redirect."
  },
  "t_hb_trophystandard": {
   "sector": 1,
@@ -6988,7 +6988,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31509,
+  "seed": 31518,
   "admiral": "reyes",
   "fleet": [
    "h_vanguard",
@@ -7010,7 +7010,7 @@
    ],
    "capstone": null
   },
-  "note": "Hegemony Reyes Procedure Rehearsed: every extra wing gains +10 aim on the strike again"
+  "note": "Hegemony Reyes Procedure Rehearsed: every extra wing gains +10 aim on the strike again. Issue 3765: with stronger wings and shields, seed 31509 no longer triggers the extra strike."
  },
  "t_heg_fullgroup": {
   "sector": 1,

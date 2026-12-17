@@ -216,14 +216,14 @@ func _chorus() -> void:
 
 func _doctrines() -> void:
 	const TUNED := {
-		"razormaw": {"turns": 1.0, "rearPct": 0.10},
-		"mending": {"hullRegenPct": 0.02, "huntPct": 0.10},
-		"grax": {"speed": 1.0, "dmgPct": 0.05},
+		"razormaw": {"turns": 1.0, "rearPct": 0.05},
+		"mending": {"hullRegenPct": 0.01, "huntPct": 0.08},
+		"grax": {"speed": 1.0, "dmgPct": 0.08},
 		"vorn": {"aim": 10.0, "crit": 10.0, "dmgPct": 0.10, "shPct": 0.10},
 		"maren": {"lineEv": 8.0, "lineGuard": 0.12, "dmgPct": 0.10},
 		"mott": {"hangar": 1.0, "sqIgnite": 0.25, "sqPct": 0.20, "dmgPct": 0.05},
 		"mirelle": {"shPct": 0.20, "regenPct": 0.25, "dmgPct": 0.10},
-		"khepra": {"bracePlus": 0.15, "riposte": 24.0, "hpPct": 0.10},
+		"khepra": {"bracePlus": 0.15, "riposte": 28.0, "hpPct": 0.15, "dmgPct": 0.10},
 	}
 	var signatures := {"vorn": "aim", "grax": "dmgPct", "razormaw": "rearPct", "mirelle": "shPct",
 		"ashgrove": "sqHp", "reyes": "guardAura", "mott": "sqIgnite", "matriarch": "feast",
@@ -345,7 +345,7 @@ func _battle_triggers() -> void:
 	var prior = target.hp
 	R.landVolley(target, target.weapons[0], u, {"quad": 0, "shBefore": 0, "shots": [true], "called": null,
 		"res": {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}})
-	check(target.hp == prior - 24, "Khepra returns fire while braced")
+	check(target.hp == prior - 28, "Khepra returns fire while braced")
 	R.B.nem = {"weak": ["slow", "ion", "flank"], "revealed": ["flank", "slow"], "fac": "corsair"}
 	R.nemTrip("ion")
 	R.nemTrip("ion")
