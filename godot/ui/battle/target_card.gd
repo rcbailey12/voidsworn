@@ -610,11 +610,11 @@ func _hover_segments() -> Array[Dictionary]:
 	var hp := float(hover_data.get("hp", 0))
 	var mx := maxf(1.0, float(hover_data.get("maxHp", 1)))
 	var hull_col := DMG if hp / mx < 0.35 else TEXT
-	segs.append({"t": "HULL %s/%s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)], "f": f_num, "fs": 17.0, "col": hull_col})
+	segs.append({"t": "HULL %s / %s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)], "f": f_num, "fs": 17.0, "col": hull_col})
 	var sh_max := float(hover_data.get("shMax", 0))
 	if sh_max > 0.0:
 		var shp := float(hover_data.get("shp", 0))
-		segs.append({"t": "SH %d/%d" % [roundi(shp), roundi(sh_max)], "f": f_num, "fs": 17.0, "col": GLACIER})
+		segs.append({"t": "SH %d / %d" % [roundi(shp), roundi(sh_max)], "f": f_num, "fs": 17.0, "col": GLACIER})
 	var best_hit := int(hover_data.get("best_hit", -1))
 	if str(hover_data.get("side", "")) == "enemy":
 		if best_hit >= 0:
@@ -774,7 +774,7 @@ func _layout_stat_pill(key: String, at: Vector2, centred: bool, hp: float, mx: f
 	var now := float(pinned_data.get("shp", 0)) if is_sh else hp
 	var top := sh_max if is_sh else mx
 	var label := "SH" if is_sh else "HULL"
-	var fig := ("%d/%d" % [int(now), int(top)]) if is_sh else ("%s/%s" % [Campaign.hull_text(now), Campaign.hull_text(top)])
+	var fig := ("%d / %d" % [int(now), int(top)]) if is_sh else ("%s / %s" % [Campaign.hull_text(now), Campaign.hull_text(top)])
 	var fk: Dictionary = forecast.get(key, {})
 	var word := str(fk.get("word", "")) if not fk.is_empty() else ""
 	var wf := f_name if word == "DESTROYED" else f_med
@@ -981,7 +981,7 @@ func _mark_tip(wo: Dictionary) -> String:
 	if sh_t != "":
 		s += "\nvs shield: " + sh_t
 	if arm_t != "":
-		s += "\nvs armour: " + arm_t
+		s += "\nvs armor: " + arm_t
 	return s
 
 
@@ -1068,6 +1068,7 @@ func _layout_pinned_card() -> void:
 	var picked_sec := str(called.get("sec", ""))
 	var sec_lh := _text_h(f_med, 17.0)
 	var num_h := _text_h(f_num, 17.0)
+	var sec_rows: Array[Dictionary] = []
 	for i in 3:
 		var zk: String = Sections.KEYS[i]
 		var zr: Rect2
@@ -1088,32 +1089,36 @@ func _layout_pinned_card() -> void:
 		var ok := bool(called_map.get(zk, {}).get("ok", not lost))
 		var clickable := can_call and ok and not lost
 		var lab := zk.to_upper()
-		# Issue 4030 R3: the section's HP sits in its own slice: its figure alone ("35"), hp/max on the called section
-		# ("30/54"), 0 once lost.
+		# Issue 4030 R3 & 4054: the section's HP sits in its own slice: its figure alone ("35"), hp / max on the called section
+		# ("30 / 54"), 0 once lost.
 		var num := ""
 		if sinfo.has("hp") and sinfo.has("max"):
 			var shp_i := 0 if lost else int(sinfo["hp"])
-			num = ("%d/%d" % [shp_i, int(sinfo["max"])]) if picked_sec == zk and not lost else "%d" % shp_i
+			num = ("%d / %d" % [shp_i, int(sinfo["max"])]) if picked_sec == zk and not lost else "%d" % shp_i
 		var lw := _width(lab, f_med, 17.0)
 		var nw := _width(num, f_num, 17.0) if num != "" else 0.0
-		var stacked := num != "" and sec_lh + num_h + px(2) <= hull_r.size.y
+		var stacked := num != "" and (sec_lh + num_h + px(2) <= hull_r.size.y or lw + px(6) + nw > zr.size.x - px(8))
 		var bw := maxf(lw, nw) if stacked else (lw + (px(6) + nw if num != "" else 0.0))
 		var bh := (sec_lh + num_h) if stacked else maxf(sec_lh, num_h if num != "" else 0.0)
 		var center_pt := zr.get_center()
 		if zcenters.has(zk):
 			var zc: Vector2 = zcenters[zk]
 			center_pt = Vector2(img_r.position.x + img_r.size.x * zc.x, img_r.position.y + img_r.size.y * zc.y)
-		# Clamp the block strictly inside its hull zone and inside the outer hull outline (never overhanging!). Issue
-		# 3370 run 5 (Neon r4 note 1): 6 px clear of the outline, so a tapering prow never touches the first letter.
+		# Clamp label strictly inside its hull zone and outer hull outline (never overhanging!). When stacked, center
+		# the label by lw alone so a wide called-section "22 / 22" below it never pushes PROW into MID on slim hulls.
+		var l_min_x := maxf(hull_r.position.x + px(6), zr.position.x + px(4))
+		var l_max_x := minf(hull_r.end.x - lw - px(6), zr.end.x - lw - px(4))
+		var lx := roundf(clampf(center_pt.x - lw * 0.5, l_min_x, maxf(l_min_x, l_max_x)))
 		var min_bx := maxf(hull_r.position.x + px(6), zr.position.x + px(4))
 		var max_bx := minf(hull_r.end.x - bw - px(6), zr.end.x - bw - px(4))
 		var bx := roundf(clampf(center_pt.x - bw * 0.5, min_bx, maxf(min_bx, max_bx)))
-		var min_by := hull_r.position.y + px(1)
-		var max_by := hull_r.end.y - bh - px(1)
+		var y_box := hull_r if bh <= hull_r.size.y - px(2) else _doll_rect
+		var min_by := y_box.position.y + px(1)
+		var max_by := y_box.end.y - bh - px(1)
 		var by := roundf(clampf(center_pt.y - bh * 0.5, min_by, maxf(min_by, max_by)))
 
 		# A word that cannot sit in its zone with that room gets its dark plate, so it never rides a silhouette edge.
-		var roomy := bw + px(12) <= zr.size.x
+		var roomy := bw + px(12) <= zr.size.x and bh <= hull_r.size.y - px(2)
 		var use_plate := lost or picked_sec == zk or not bool(zsolid.get(zk, false)) or not roomy
 		var lcol: Color
 		var lbg: Color
@@ -1126,15 +1131,43 @@ func _layout_pinned_card() -> void:
 		else:
 			lcol = H5.SEC_INK
 			lbg = H5.SEC_INTACT if frac >= 0.999 else H5.SEC_DAMAGED_BG.lerp(H5.SEC_DAMAGED, clampf(frac, 0.2, 1.0))
-		if stacked:
-			_add_item(roundf(bx + (bw - lw) * 0.5), by, lab, f_med, 17.0, lcol, "section", lbg, use_plate)
-			_add_item(roundf(bx + (bw - nw) * 0.5), by + roundf(sec_lh), num, f_num, 17.0, lcol, "section_hp", lbg, use_plate)
-		else:
-			_add_item(bx, by + roundf((bh - sec_lh) * 0.5), lab, f_med, 17.0, lcol, "section", lbg, use_plate)
-			if num != "":
-				_add_item(bx + lw + px(6), by + roundf((bh - num_h) * 0.5), num, f_num, 17.0, lcol, "section_hp", lbg, use_plate)
-		var tip := _section_tip(zk, sinfo, called, ok)
-		hits.append({"r": zr, "act": "called" if clickable else "", "arg": zk, "tip": tip})
+		var nx := roundf(clampf(center_pt.x - nw * 0.5, hull_r.position.x + px(3), maxf(hull_r.position.x + px(3), hull_r.end.x - nw - px(3)))) if stacked else (bx + lw + px(6))
+		sec_rows.append({
+			"zk": zk, "zr": zr, "lab": lab, "num": num, "lw": lw, "nw": nw, "stacked": stacked,
+			"lx": lx if stacked else bx, "ly": by if stacked else (by + roundf((bh - sec_lh) * 0.5)),
+			"nx": nx, "ny": (by + roundf(sec_lh)) if stacked else (by + roundf((bh - num_h) * 0.5)),
+			"col": lcol, "bg": lbg, "plate": use_plate, "tip": _section_tip(zk, sinfo, called, ok), "clickable": clickable,
+		})
+	# Issue 4054: keep stacked section labels and HP figures horizontally separated on slim hulls (e.g. D20_23).
+	var sec_gap := px(5)
+	var hp_left := hull_r.position.x + px(3)
+	var hp_right := hull_r.end.x - px(3)
+	var hp_total := 0.0
+	for r_i in sec_rows:
+		if str(r_i["num"]) != "":
+			hp_total += float(r_i["nw"]) + sec_gap
+	if hp_total - sec_gap > hp_right - hp_left:
+		hp_left = _doll_rect.position.x + px(4)
+		hp_right = _doll_rect.end.x - px(4)
+	for i in range(1, sec_rows.size()):
+		var prev: Dictionary = sec_rows[i - 1]
+		var cur: Dictionary = sec_rows[i]
+		if bool(prev["stacked"]) and bool(cur["stacked"]) and str(prev["num"]) != "" and str(cur["num"]) != "":
+			var need_x: float = float(prev["nx"]) + float(prev["nw"]) + sec_gap
+			if float(cur["nx"]) < need_x:
+				cur["nx"] = roundf(need_x)
+	for i in range(sec_rows.size() - 1, -1, -1):
+		var cur: Dictionary = sec_rows[i]
+		if not bool(cur["stacked"]) or str(cur["num"]) == "":
+			continue
+		var lim: float = hp_right if i == sec_rows.size() - 1 else (float(sec_rows[i + 1]["nx"]) - sec_gap)
+		if float(cur["nx"]) + float(cur["nw"]) > lim:
+			cur["nx"] = roundf(maxf(hp_left, lim - float(cur["nw"])))
+	for r_i in sec_rows:
+		_add_item(float(r_i["lx"]), float(r_i["ly"]), str(r_i["lab"]), f_med, 17.0, r_i["col"], "section", r_i["bg"], bool(r_i["plate"]))
+		if str(r_i["num"]) != "":
+			_add_item(float(r_i["nx"]), float(r_i["ny"]), str(r_i["num"]), f_num, 17.0, r_i["col"], "section_hp", r_i["bg"], bool(r_i["plate"]))
+		hits.append({"r": r_i["zr"], "act": "called" if bool(r_i["clickable"]) else "", "arg": str(r_i["zk"]), "tip": str(r_i["tip"])})
 
 	_layout_stat_pill("hull", Vector2(_well_rect.position.x + px(8), hull_y), false, hp, mx, sh_max)
 
@@ -1145,7 +1178,7 @@ func _layout_pinned_card() -> void:
 		var picked_info: Dictionary = secs_arr[sec_idx] if sec_idx >= 0 and sec_idx < secs_arr.size() else {}
 		var called_label := picked_sec.to_upper()
 		if picked_info.has("hp") and picked_info.has("max") and int(picked_info["max"]) > 0:
-			called_label = "%s %d/%d" % [picked_sec.to_upper(), int(picked_info["hp"]), int(picked_info["max"])]
+			called_label = "%s %d / %d" % [picked_sec.to_upper(), int(picked_info["hp"]), int(picked_info["max"])]
 		var crit_txt := "+%d%% crit" % int(called.get("crit", 0))
 		var bsz := Vector2(ceilf(_width(crit_txt, f_num, 17.0) + px(PILL_PAD) * 2.0), pill_h)
 		var bracket: Rect2 = Rect2(section_rects[picked_sec]).grow(px(2)).intersection(_well_rect)
@@ -1153,7 +1186,7 @@ func _layout_pinned_card() -> void:
 		_add_item(crit_badge.position.x + px(PILL_PAD), crit_badge.position.y + roundf((pill_h - _text_h(f_num, 17.0)) * 0.5),
 			crit_txt, f_num, 17.0, EMBER, "called_mod")
 		hits.append({"r": crit_badge, "act": "", "arg": null,
-			"tip": "%s: hull hits aim here, +%d%% crit. The -%d%% aim is already in every hit chance." % [
+			"tip": "%s: hull hits aim here, +%d%% crit. The −%d%% aim is already in every hit chance." % [
 				called_label, int(called.get("crit", 0)), int(called.get("aim", 0))]})
 
 	y = _well_rect.end.y + px(8)
@@ -1190,7 +1223,7 @@ func _layout_pinned_card() -> void:
 		if is_enemy and StringName(str(wo.get("sh_mark", ""))) == T3.MARK_FULL and float(pinned_data.get("shp", 0)) > 0.0:
 			traits.append({"kind": "shield_pierce", "word": "Pierces shields", "why": str(wo.get("sh_tip", ""))})
 		if is_enemy and StringName(str(wo.get("arm_mark", ""))) == T3.MARK_FULL and int(pinned_data.get("arm", 0)) >= 20:
-			traits.append({"kind": "armor_pierce", "word": "Ignores armour", "why": str(wo.get("arm_tip", ""))})
+			traits.append({"kind": "armor_pierce", "word": "Ignores armor", "why": str(wo.get("arm_tip", ""))})
 		var icons_w := (px(10) + traits.size() * icon_sz + (traits.size() - 1) * px(4)) if not traits.is_empty() else 0.0
 		var name_room := maxf(px(120), inner_w - _width(pct_str, f_num, FIG) - px(20) - icons_w)
 		var ny := y + roundf((row_h - _text_h(f_med, 17.0)) * 0.5)
@@ -1533,7 +1566,7 @@ func _header_tip() -> String:
 		for i in mini(sh.size(), 4):
 			parts.append("%s %d%s" % [words[i], int(sh[i]), " (routed)" if i in routed else ""])
 		s += "\nShield pool %d of %d. Sides catch: %s." % [int(pinned_data.get("shp", 0)), int(pinned_data.get("shMax", 0)), ", ".join(parts)]
-	s += "\nArmour %d%% (cuts hull damage), evasion %d (cuts hit chance): every hit chance and damage figure here counts both." % [
+	s += "\nArmor %d%% (cuts hull damage), evasion %d (cuts hit chance): every hit chance and damage figure here counts both." % [
 		int(pinned_data.get("arm", 0)), int(pinned_data.get("ev", 0))]
 	if str(pinned_data.get("line", "")) != "":
 		s += "\n" + _strip_bb(str(pinned_data.get("line", "")))
@@ -1551,7 +1584,7 @@ func _section_tip(zk: String, sinfo: Dictionary, called: Dictionary, ok: bool) -
 		hp_line = " (%d / %d hull)" % [int(sinfo["hp"]), int(sinfo["max"])]
 	if called.is_empty() or not ok:
 		return "%s%s." % [nice, hp_line]
-	return "%s%s: click to aim hull hits here (-%d%% aim, +%d%% crit)." % [nice, hp_line, int(called.get("aim", 0)), int(called.get("crit", 0))]
+	return "%s%s: click to aim hull hits here (−%d%% aim, +%d%% crit)." % [nice, hp_line, int(called.get("aim", 0)), int(called.get("crit", 0))]
 
 
 static var _bb_re: RegEx = null   # not GPU: compiled text pattern

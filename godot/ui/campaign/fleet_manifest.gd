@@ -71,6 +71,7 @@ func link(t: String, rect: Rect2, cb: Callable, parent: Control = self, tip := "
 
 func meter(parent: Control, rect: Rect2, hp: float, total: float, col := GS.TEXT2) -> void:
 	var bar = Control.new(); bar.mouse_filter = MOUSE_FILTER_IGNORE
+	bar.set_meta("meter_color", col)
 	bar.draw.connect(func():
 		bar.draw_rect(Rect2(Vector2.ZERO, bar.size), GS.SHEET_HAIR)
 		bar.draw_rect(Rect2(Vector2.ZERO, Vector2(bar.size.x * clampf(hp / maxf(1, total), 0, 1), bar.size.y)), col))
@@ -152,6 +153,7 @@ func build() -> void:
 	footer.offset_right = -ui.px(15)
 	var label := words("DONE", Rect2(), UiF2.CTA_SIZE, GS.TEXT, GS.action_font(k), footer)
 	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.size_flags_horizontal = SIZE_EXPAND_FILL
 	Kit.wire_feedback(primary, boxes["hover"])
@@ -286,7 +288,14 @@ func body(t: String, fs := 18, col := GS.TEXT2, face: Font = null) -> Label:
 func specification(ship: Dictionary) -> void:
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.set_anchors_preset(PRESET_FULL_RECT); detail.add_child(sc)
 	sc.follow_focus = true
-	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(10)); v.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(v)
+	# Issue 4054: 12 px right scrollbar gutter and bottom room so right-aligned numbers never clip and bottom lines stay clean.
+	var pad := MarginContainer.new()
+	pad.name = "SpecGutter"
+	pad.size_flags_horizontal = SIZE_EXPAND_FILL
+	pad.add_theme_constant_override("margin_right", ui.px(12))
+	pad.add_theme_constant_override("margin_bottom", ui.px(18))
+	sc.add_child(pad)
+	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(10)); v.size_flags_horizontal = SIZE_EXPAND_FILL; pad.add_child(v)
 	var hull = C.HULLS[ship["tpl"]]; var d = C.derive(ship); var cap = ship["cap"]
 	v.add_child(body(str(ship["name"]).to_upper(), 32, GS.TEXT, GS.sheet_name()))
 	v.add_child(body("Mk " + C.roman(ship["mk"]) + " · " + str(hull["n"]) + " · Command points: " + C.numstr(hull["cp"]), 17))
@@ -294,8 +303,11 @@ func specification(ship: Dictionary) -> void:
 	if st != null and C.flagshipOf() != null and C.flagshipOf()["uid"] == ship["uid"]:
 		var rename = Button.new(); rename.text = "Rename flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
 	if C.jt(ship.get("ripped")): v.add_child(body("Captured prize, links ripped out.", 17))
-	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT), GS.num_bold()))
-	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp); meter(hp, Rect2(0, 0, sheet_w - 14, 8), ship["hp"], d["maxHp"])
+	var hp_tint := GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT)
+	var bar_tint := GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT2)
+	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, hp_tint, GS.num_bold()))
+	var hp = Control.new(); hp.name = "SpecHullMeter"; hp.custom_minimum_size.y = ui.px(10); v.add_child(hp)
+	meter(hp, Rect2(0, 0, sheet_w - 26, 8), ship["hp"], d["maxHp"], bar_tint)
 	append_specs(v, C, ship, k)
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
 	var rank = int(cap["rank"]); var next = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else null
@@ -307,7 +319,7 @@ func specification(ship: Dictionary) -> void:
 	v.add_child(body(xp, 17))
 	if next != null:
 		var progress = Control.new(); progress.custom_minimum_size.y = ui.px(8); v.add_child(progress)
-		var start = float(C.RANK_XP[rank]); meter(progress, Rect2(0, 0, sheet_w - 14, 5), float(cap["xp"]) - start, float(next) - start)
+		var start = float(C.RANK_XP[rank]); meter(progress, Rect2(0, 0, sheet_w - 26, 5), float(cap["xp"]) - start, float(next) - start)
 	if cap["perks"].is_empty(): v.add_child(body("No perks yet.", 17))
 	for p in cap["perks"]:
 		v.add_child(body(str(C.PERKS[p]["n"]) + ". " + str(C.PERKS[p]["d"]), 17))
@@ -315,6 +327,41 @@ func specification(ship: Dictionary) -> void:
 		var promote = Button.new(); promote.text = "Choose promotion perk"; style_link(promote)
 		promote.pressed.connect(func(): C.act("promote", ship["uid"])); v.add_child(promote)
 	v.add_child(body("Repairs and Mark upgrades happen at shipyards and repair docks.", 17))
+	# Soft bottom fade mask when the spec column overflows, preventing abruptly sliced half-lines at the bottom edge.
+	var fade := TextureRect.new()
+	fade.name = "SpecBottomFade"
+	fade.mouse_filter = MOUSE_FILTER_IGNORE
+	var grad := GradientTexture2D.new()
+	grad.fill_from = Vector2(0.5, 0.0)
+	grad.fill_to = Vector2(0.5, 1.0)
+	grad.width = 4
+	grad.height = 32
+	var g := Gradient.new()
+	g.set_color(0, Color(GS.INK, 0.0))
+	g.set_color(1, Color(GS.INK, 0.96))
+	grad.gradient = g
+	fade.texture = grad
+	fade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fade.stretch_mode = TextureRect.STRETCH_SCALE
+	fade.anchor_left = 0.0
+	fade.anchor_right = 1.0
+	fade.anchor_top = 1.0
+	fade.anchor_bottom = 1.0
+	fade.offset_top = -ui.px(26)
+	fade.offset_bottom = 0
+	fade.offset_right = -ui.px(12)
+	detail.add_child(fade)
+	var vbar := sc.get_v_scroll_bar()
+	var fade_ref := weakref(fade)
+	var vbar_ref := weakref(vbar)
+	var sync_fade := func(_val = 0.0) -> void:
+		var f_live = fade_ref.get_ref()
+		var v_live = vbar_ref.get_ref()
+		if f_live != null and v_live != null and is_instance_valid(f_live) and is_instance_valid(v_live):
+			(f_live as Control).visible = (v_live as ScrollBar).visible and (v_live as ScrollBar).value + (v_live as ScrollBar).page < (v_live as ScrollBar).max_value - 2.0
+	vbar.value_changed.connect(sync_fade)
+	vbar.changed.connect(sync_fade)
+	sync_fade.call_deferred()
 # Issue 1449: the one full specification, shared by this sheet and the shipyard's "Full specs" drawer (shop, captured and
 # regrown hulls). Each line is {"t": text, "k": shield | stat | ability | ability_d | weapon | gun}; callers pick the type.
 # Weapon names take a full line. Matching stretch ratios keep the four readouts
@@ -344,12 +391,13 @@ static func _weapon_row(parent: VBoxContainer, values: Array, scale: float, head
 	row.set_meta("weapon_row", true)
 	row.add_theme_constant_override("separation", Kit.px(4, scale))
 	parent.add_child(row)
+	var ratios := [42, 26, 16, 16] if values.size() == 4 else [56, 44]
 	for i in values.size():
 		var face := GS.medium() if header or i == 0 or values.size() == 2 else GS.num()
 		var cell := Kit.label(str(values[i]), 17, scale, GS.TEXT3 if header else GS.TEXT2, face, false)
-		cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cell.autowrap_mode = TextServer.AUTOWRAP_OFF if (values.size() == 4 and i == 0) else TextServer.AUTOWRAP_WORD_SMART
 		cell.size_flags_horizontal = SIZE_EXPAND_FILL
-		cell.size_flags_stretch_ratio = [26, 32, 20, 22][i]
+		cell.size_flags_stretch_ratio = ratios[i]
 		if not header:
 			cell.tooltip_text = tip
 			cell.mouse_filter = MOUSE_FILTER_PASS

@@ -410,16 +410,43 @@ static func style_button(b: Button, k: float, role := "quiet", size := 18.0) -> 
 	UiF2.style_button(b, ui_role, k, size, sound_role, -1.0, pad_y)
 
 
-# A plain text link (no box): glass_shell's plain_button in the kit's face, with the kit's sound.
+# A plain text link (no box): glass_shell's plain_button in the kit's face, with a subtle trailing chevron and hover underline.
 static func link(text: String, k: float, cb := Callable(), size := 18.0) -> Button:
 	var b := Button.new()
 	b.text = text
-	GS.plain_button(b, k, maxf(size, UiScale.MIN_TEXT), medium_font())
+	var fs := maxf(size, UiScale.MIN_TEXT)
+	GS.plain_button(b, k, fs, medium_font())
+	for st in ["normal", "hover", "pressed", "disabled"]:
+		var sb := b.get_theme_stylebox(st)
+		if sb != null:
+			var copy := sb.duplicate() as StyleBox
+			copy.content_margin_right = maxf(copy.content_margin_right, float(px(14.0, k)))
+			b.add_theme_stylebox_override(st, copy)
 	b.add_theme_color_override("font_color", GS.TEXT2)
 	b.add_theme_color_override("font_hover_color", GS.TEXT)
 	b.add_theme_color_override("font_focus_color", GS.TEXT)
 	b.add_theme_color_override("font_pressed_color", GS.TEXT)
 	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
+	b.set_meta("link_cue", true)
+	b.draw.connect(func() -> void:
+		var f := medium_font()
+		var fpx := px(fs, k)
+		var tw := f.get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fpx).x
+		var sb_n := b.get_theme_stylebox("normal")
+		var lx := sb_n.content_margin_left if sb_n != null else 0.0
+		var hot := b.is_hovered() or b.has_focus()
+		var col := GS.TEXT if hot else Color(GS.TEXT2, 0.72)
+		var cx := minf(b.size.x - float(px(5.0, k)), lx + tw + float(px(6.0, k)))
+		var cy := roundf(b.size.y * 0.5)
+		var ch := maxf(3.0, 3.2 * k)
+		b.draw_polyline(PackedVector2Array([Vector2(cx - ch * 0.55, cy - ch), Vector2(cx + ch * 0.55, cy), Vector2(cx - ch * 0.55, cy + ch)]), col, maxf(1.2, 1.3 * k), true)
+		if hot:
+			var uy := minf(b.size.y - 1.0, cy + f.get_descent(fpx) + float(px(4.0, k)))
+			b.draw_line(Vector2(lx, uy), Vector2(minf(b.size.x, lx + tw), uy), Color(GS.MAP_EMBER, 0.85), maxf(1.0, k)))
+	b.mouse_entered.connect(b.queue_redraw)
+	b.mouse_exited.connect(b.queue_redraw)
+	b.focus_entered.connect(b.queue_redraw)
+	b.focus_exited.connect(b.queue_redraw)
 	wire_sound(b, "link")
 	if cb.is_valid():
 		b.pressed.connect(cb)

@@ -944,7 +944,7 @@ func _desk() -> Control:
 	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 6)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rule_row.add_child(rules)
 	var FR = C.TB.FAC_RULES.get(fac, {})
 	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, GS.TEXT3, Kit.medium_font(), false))
-	var rl = Kit.label(str(FR.get("d", "")), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
+	var rl = Kit.label(str(FR.get("d", "")).replace(" before rounding", ""), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
 	v.add_child(T3.tick_divider(k, T3.IDENTITY))
 	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them, on the faction row's columns
 	var selection := hbox(col_gap)
@@ -1141,7 +1141,7 @@ func _admiral_dossier(id, w: float) -> Control:
 	top.add_child(info)
 	info.add_child(Kit.label(_admiral_title(id).to_upper(), 26 if cmp else 32, k, GS.TEXT, Kit.head_font()))
 	info.add_child(Kit.label(str(a.doc).to_upper(), 18 if cmp else 20, k, T3.colour(&"act"), Kit.medium_font()))
-	info.add_child(Kit.label(str(a.d), 18, k, GS.TEXT))
+	info.add_child(Kit.label(_bind_short_tokens(str(a.d)), 18, k, GS.TEXT))
 	if C.jt(a.get("cmd")):   # AD-3: Command in its own recess under an ember heading
 		var ct := _cmd_text(a.cmd, C.picked_faction)
 		var well := PanelContainer.new()
@@ -1191,29 +1191,38 @@ func _desk_mastery(id, info_w := INF) -> Control:
 	# these rows are never taller or wider than AD-4's. The perk itself, its effect and the exact figures are the hover.
 	var nx := _mastery_next(id)
 	if nx.next != null and done < cells:
+		# Issue 4054: clean outlined cell border replacing serif I-beam ticks on the mastery bar.
 		var notch := Control.new()
 		notch.name = "MasteryNotch"
 		notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		notch.set_anchors_preset(Control.PRESET_FULL_RECT)
-		notch.draw.connect(func(): T3.draw_pin(notch, notch.size.x, -px(2), notch.size.y + px(2), k))
+		notch.draw.connect(func(): notch.draw_rect(Rect2(Vector2.ZERO, notch.size).grow(-0.5), T3.colour(&"text"), false, maxf(1.5, 1.5 * k)))
 		b.get_child(done).add_child(notch)
 	var bench_text := _bench_line(id)
-	var long_words := ("%s XP to %s" % [C.numstr(nx.remaining), nx.step]) if nx.next != null else "Mastered"
+	var evo_pending := bool(nx.get("evo_pending", false))
+	var long_words := ("%s XP to %s" % [C.numstr(nx.remaining), nx.step]) if nx.next != null else ("Evolution available" if evo_pending else "Mastered")
 	var fs := px(18)
 	var glyph_w := px(T3.MARK_SIZE) + px(4)
 	var inline := Kit.body_font().get_string_size(bench_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + px(14) + glyph_w \
-		+ GS.num().get_string_size(long_words, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= info_w
+		+ Kit.medium_font().get_string_size(long_words, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= info_w
 	var words: String = long_words if inline or nx.next == null else C.numstr(nx.remaining) + " XP to go"
 	var ro := hbox(4)
 	ro.name = "MasteryReadout"
 	ro.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ro.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	ro.add_child(T3.glyph(k, &"chevron" if nx.next != null else &"full"))
-	var rl := Kit.label(words, 18, k, GS.TEXT2, GS.num(), false)
+	ro.add_child(T3.glyph(k, &"chevron" if (nx.next != null or evo_pending) else &"full"))
+	var rl := Kit.label(words, 18, k, T3.colour(&"act") if evo_pending else GS.TEXT2, Kit.medium_font(), false)
 	rl.name = "MasteryToGo"
 	ro.add_child(rl)
-	ro.set_meta("xp", nx.xp); ro.set_meta("next", nx.next); ro.set_meta("remaining", nx.remaining)
+	var evo_btn: Button = null
+	if evo_pending:
+		evo_btn = Kit.link("Lineage", k, func(): C.act("lineage", id), 17.0)
+		evo_btn.name = "EvolutionLineageLink"
+		evo_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ro.set_meta("xp", nx.xp); ro.set_meta("next", nx.next); ro.set_meta("remaining", nx.remaining); ro.set_meta("evo_pending", evo_pending)
 	if inline:
+		if evo_btn != null:
+			head.add_child(evo_btn)
 		var r := Kit.label(str(m.right), 18, k, GS.TEXT2, Kit.medium_font())
 		r.name = "MasteryNext"
 		r.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -1230,6 +1239,7 @@ func _desk_mastery(id, info_w := INF) -> Control:
 	bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bench.add_child(bl)
 	if inline: bench.add_child(ro)
+	elif evo_btn != null: bench.add_child(evo_btn)
 	v.add_child(bench)
 	v.mouse_filter = Control.MOUSE_FILTER_PASS
 	v.tooltip_text = nx.tip if inline else str(m.label) + ": " + str(m.right) + "\n" + nx.tip
@@ -1251,13 +1261,24 @@ func _mastery_next(id) -> Dictionary:
 		nxt = C.capstoneMasteryNext(id)
 		perk = C.capstoneMasteryPerk(cm + 1) if nxt != null else null
 		step = "Capstone %d" % (cm + 1)
+	var evo_pending: bool = tree and C.lineageBuild(id)["capstone"] == null and nxt == null
 	var out := {"xp": x, "next": nxt, "remaining": maxf(0.0, float(nxt) - x) if nxt != null else 0.0, "step": step,
-		"perk": str(perk.get("n", "")) if perk is Dictionary else "", "effect": str(perk.get("d", "")) if perk is Dictionary else ""}
-	if nxt == null:
-		out.tip = "Fully mastered at " + C.numstr(x) + " XP." + (" Level 8 reached: choose a Command evolution in Admiral mastery." if tree and C.lineageBuild(id)["capstone"] == null else "")
+		"perk": str(perk.get("n", "")) if perk is Dictionary else "", "effect": str(perk.get("d", "")) if perk is Dictionary else "",
+		"evo_pending": evo_pending}
+	if evo_pending:
+		out.tip = "Level 8 reached at " + C.numstr(x) + " XP. Command evolution available in Lineage."
+	elif nxt == null:
+		out.tip = "Fully mastered at " + C.numstr(x) + " XP."
 	else:
 		out.tip = "Next, at " + step + ": " + out.perk + "." + ((" " + out.effect) if out.effect != "" else "") + "\n" + C.numstr(out.remaining) + " XP to go (" + C.numstr(x) + " of " + C.numstr(nxt) + " XP)."
 	return out
+
+
+# Issue 4054: keep trailing sentence-end modifier tokens ("+25%.", "+1.") glued to the word before them so they never wrap as orphans.
+static func _bind_short_tokens(text: String) -> String:
+	var rx := RegEx.new()
+	rx.compile(" (?=[+\\-−]\\d+%?\\.(?:\\s|$))")
+	return rx.sub(text, "\u00a0", true)
 
 # Wave 2E (issue 4019): what an unpicked or locked admiral changes against the pick, for its tile's hover. Words only,
 # read from the tables: it never picks, buys or saves anything (RULEBOOK 9.9).
@@ -1370,15 +1391,38 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	# Every silhouette stays either way, so each hull still reads at a glance.
 	var pw := 0.0
 	if flag_hid != "" and _desk_podium_on(flag_hid):
+		# Issue 4054: pair the 3D flagship thumbnail with a FLAGSHIP label and subtle vertical divider so ship counts match pictures.
+		var flag_group := vbox(2)
+		flag_group.name = "FlagshipGroup"
+		flag_group.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		flag_group.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var flag_cap := Kit.label("FLAGSHIP", 17, k, GS.TEXT3, Kit.medium_font(), false)
+		flag_cap.name = "FlagshipLabel"
+		flag_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		flag_group.add_child(flag_cap)
 		var cell := Control.new()
 		cell.name = "FlagshipPreview"
 		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cell.clip_contents = true
 		pw = floorf(sh * 2.2)
-		cell.custom_minimum_size = Vector2(pw, sh + px(6 if cmp else 20))
+		cell.custom_minimum_size = Vector2(pw, sh + px(2 if cmp else 10))
 		cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		lane.add_child(cell)
+		flag_group.add_child(cell)
+		lane.add_child(flag_group)
 		_desk_flagship(cell, flag_hid)
+		var div_pad := MarginContainer.new()
+		div_pad.name = "FlagshipDivider"
+		div_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		div_pad.add_theme_constant_override("margin_left", px(8))
+		div_pad.add_theme_constant_override("margin_right", px(8))
+		div_pad.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var vline := ColorRect.new()
+		vline.color = Color(GS.SHEET_HAIR, 0.9)
+		vline.custom_minimum_size = Vector2(maxf(1.0, float(px(1))), roundf(sh * 0.78))
+		vline.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		div_pad.add_child(vline)
+		lane.add_child(div_pad)
+		pw += px(18)
 	var n_ships := maxi(1, names.size())
 	var inner := w - px(32) - px(18) - pw
 	var slot := inner / float(n_ships)
@@ -1578,17 +1622,17 @@ func _mastery_state(id) -> Dictionary:
 	if has_cap:
 		var cm = C.capstoneMasteryLevel(id); var cm_next = C.capstoneMasteryNext(id)
 		var base = float(C.CAPSTONE_MASTERY_XP[cm - 1]) if cm > 0 else float(thresholds[thresholds.size() - 1])
-		label = "Capstone mastery " + str(cm) + "/" + str(C.CAPSTONE_MASTERY_XP.size())
-		right = (C.numstr(x) + "/" + C.numstr(cm_next) + ": next " + str(C.capstoneMasteryPerk(cm + 1)["n"]).to_lower()) if cm_next != null else "fully mastered"
+		label = "Capstone mastery " + str(cm) + " / " + str(C.CAPSTONE_MASTERY_XP.size())
+		right = (C.numstr(x) + " / " + C.numstr(cm_next) + ": next " + str(C.capstoneMasteryPerk(cm + 1)["n"]).to_lower()) if cm_next != null else "fully mastered"
 		f = min(1.0, (x - base) / (float(cm_next) - base)) if cm_next != null else 1.0
 		cells = C.CAPSTONE_MASTERY_XP.size(); done = cm
 	else:
-		label = "Mastery " + str(l) + "/" + str(thresholds.size() - 1)
-		right = (C.numstr(x) + "/" + C.numstr(nx) + ": next " + str(C.masteryPerk(l + 1)["n"]).to_lower()) if nx != null else ("Level 8 reached: choose a Command evolution" if tree else "mastered")
+		label = "Mastery " + str(l) + " / " + str(thresholds.size() - 1)
+		right = (C.numstr(x) + " / " + C.numstr(nx) + ": next " + str(C.masteryPerk(l + 1)["n"]).to_lower()) if nx != null else ("Evolution available in Lineage" if tree else "mastered")
 		f = min(1.0, (x - float(thresholds[l])) / (float(nx) - float(thresholds[l]))) if nx != null else 1.0
 	return {"label": label, "right": right, "f": f, "cells": cells, "done": done}
 func _bench_line(id) -> String:   # the XP an admiral earns while another flies
-	return ("Priority: 50%" if C.META["heirs"].get(C.or_(C.ADMIRALS[id].get("fac"), "voidsworn")) == id else "Shadow: 25%") + " XP while benched"
+	return "Priority focus: earns 50% XP while benched" if C.META["heirs"].get(C.or_(C.ADMIRALS[id].get("fac"), "voidsworn")) == id else "Benched admirals earn 25% XP"
 func _mastery_bar(id, short := false) -> Control:
 	var m := _mastery_state(id)
 	var v = vbox(3)
@@ -1833,7 +1877,25 @@ func tbtn(text: String, size: float, lh: float, cb: Callable, tip_t: String = ""
 	b.add_theme_color_override("font_color", GS.TEXT2); b.add_theme_color_override("font_hover_color", GS.TEXT); b.add_theme_color_override("font_focus_color", GS.TEXT)
 	if over_map:
 		b.add_theme_color_override("font_outline_color", Color(GS.HALO, 1.0)); b.add_theme_constant_override("outline_size", maxi(6, px(10)))
-	w.custom_minimum_size = Vector2(ceil(GS.sheet_body().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(size)).x) + 2.0, px(lh))
+	var fpx := px(maxf(17, size))
+	var tw := ceil(GS.sheet_body().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fpx).x)
+	w.custom_minimum_size = Vector2(tw + px(14), px(lh))
+	# Issue 4054: give quiet clickable links a subtle trailing chevron and hover underline.
+	b.set_meta("link_cue", true)
+	b.draw.connect(func() -> void:
+		var hot := b.is_hovered() or b.has_focus()
+		var col := GS.TEXT if hot else Color(GS.TEXT2, 0.72)
+		var cx := minf(b.size.x - float(px(4)), tw + float(px(7)))
+		var cy := roundf(b.size.y * 0.5)
+		var ch := maxf(3.0, 3.0 * k)
+		b.draw_polyline(PackedVector2Array([Vector2(cx - ch * 0.55, cy - ch), Vector2(cx + ch * 0.55, cy), Vector2(cx - ch * 0.55, cy + ch)]), col, maxf(1.2, 1.3 * k), true)
+		if hot:
+			var uy := minf(b.size.y - 1.0, cy + GS.sheet_body().get_descent(fpx) + float(px(3)))
+			b.draw_line(Vector2(0.0, uy), Vector2(minf(b.size.x, tw), uy), Color(GS.MAP_EMBER, 0.85), maxf(1.0, k)))
+	b.mouse_entered.connect(b.queue_redraw)
+	b.mouse_exited.connect(b.queue_redraw)
+	b.focus_entered.connect(b.queue_redraw)
+	b.focus_exited.connect(b.queue_redraw)
 	if tip_t != "": b.tooltip_text = tip_t
 	b.pressed.connect(cb); w.add_child(b); b.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); w.set_meta("button", b)
 	return w
@@ -1869,7 +1931,7 @@ func _map() -> Control:
 	var P = View.purse(C)
 	var bio_cells = [["Biomass", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["bio"]), font_num_b, 28, GS.TEXT], [48]] if P.has("bio") else []
 	var purse = _baseline_row(bio_cells + [["Credits", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["credits"]), font_num_b, 28, GS.TEXT], [48],
-		["Command points", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["cp"]), font_num_b, 28, GS.TEXT], [0], ["/" + C.numstr(P["cp_cap"]), font_num, 28, GS.TEXT2]], 32)
+		["Command points", GS.sheet_body(), 17, GS.TEXT2], [12], [C.numstr(P["cp"]), font_num_b, 28, GS.TEXT], [0], [" / " + C.numstr(P["cp_cap"]), font_num, 28, GS.TEXT2]], 32)
 	purse.anchor_left = 1.0; purse.anchor_right = 1.0; purse.anchor_top = 1.0; purse.anchor_bottom = 1.0
 	purse.offset_right = -px(48); purse.offset_left = purse.offset_right - purse.custom_minimum_size.x; purse.offset_bottom = -px(40); purse.offset_top = purse.offset_bottom - purse.custom_minimum_size.y
 	wrap.add_child(purse)
@@ -2029,7 +2091,11 @@ func _briefing_column() -> Control:
 	hide_b.pressed.connect(on_hide); Kit.wire_sound(hide_b, "quiet")
 	fh.add_child(hide_b); fv.add_child(fh)
 	var list = vbox(0); list.size_flags_horizontal = Control.SIZE_EXPAND_FILL; list.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	for ship in fleet: list.add_child(_fleet_line(ship, FLEET_RH))
+	var hp_col_w: float = ceilf(font_num.get_string_size("888", HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x) + ceilf(font_num.get_string_size(" / 888", HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x)
+	for ship in fleet:
+		var sw: float = ceilf(font_num.get_string_size(C.hull_text(ship["hp"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x) + ceilf(font_num.get_string_size(" / " + C.hull_text(ship["max_hp"]), HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x)
+		hp_col_w = maxf(hp_col_w, sw)
+	for ship in fleet: list.add_child(_fleet_line(ship, FLEET_RH, hp_col_w))
 	var fleet_scroll = ScrollContainer.new(); fleet_scroll.name = "FleetScroll"; fleet_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	fleet_scroll.custom_minimum_size.y = px(FLEET_RH * mini(7, fleet.size())); fleet_scroll.add_child(list)
 	fleet_scroll.visible = not hidden
@@ -2165,6 +2231,19 @@ func _route_row(r: Dictionary) -> Control:
 		var dm = Control.new(); dm.name = "HunterMark"; dm.custom_minimum_size = Vector2(px(14), px(14)); dm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		dm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		dm.draw.connect(func(): GS.diamond(dm, dm.size * 0.5, px(6), GS.NEM)); name_row.add_child(dm)
+	# Issue 4054: repeat the quiet no-repair warning icon on the NEXT JUMP route card (icon + hover only, 4030 R3 quiet look).
+	if map3d != null and map3d.intel != null:
+		var look: Dictionary = map3d.intel.lookahead(id)
+		if bool(look.get("warn_repair", false)):
+			var wm := Control.new()
+			wm.name = "NoRepairMark"
+			wm.custom_minimum_size = Vector2(px(17), px(17))
+			wm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			wm.mouse_filter = Control.MOUSE_FILTER_PASS
+			wm.tooltip_text = "No repair stop ahead before the boss while your fleet is damaged."
+			wm.set_meta("mark", &"warn")
+			wm.draw.connect(func(): T3.draw_warn(wm, wm.size * 0.5, k))
+			name_row.add_child(wm)
 	tv.add_child(name_row)
 	var fl_row = row0(10)
 	var fl = _plain(route_fight_line(r), "Campaign map", "warning" if r.get("nemesis", false) else "fight", GS.NEM if r.get("nemesis", false) else GS.TEXT2)
@@ -2532,7 +2611,7 @@ func _nemesis_block(N: Dictionary, cw: float) -> Array:
 	return [p, p.get_combined_minimum_size().y / k]
 
 # One fleet row (D2): the ship's silhouette, its name, a thin hull bar and the hull figures.
-func _fleet_line(s: Dictionary, rh: float) -> Control:
+func _fleet_line(s: Dictionary, rh: float, hp_col_w := 0.0) -> Control:
 	var h = hbox(12); h.mouse_filter = Control.MOUSE_FILTER_STOP; h.custom_minimum_size.y = px(rh)
 	var sil_w := 44.0
 	var tex: Texture2D = Kit.silhouette(str(s.get("hull_code", "")))
@@ -2542,16 +2621,26 @@ func _fleet_line(s: Dictionary, rh: float) -> Control:
 	if s["flagship"] and tex == null:
 		sil.draw.connect(func(): GS.diamond(sil, sil.size * 0.5, px(5), GS.MAP_EMBER))
 	h.add_child(sil)
-	var hp = C.hull_text(s["hp"]) + " / " + C.hull_text(s["max_hp"])
-	var hw = ceil(font_num.get_string_size(hp, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x)
+	var figures = _baseline_row([[C.hull_text(s["hp"]), font_num, 17, (HULL_LOW if float(s["frac"]) < 0.35 else HULL) if float(s["frac"]) < 0.999 else GS.TEXT], [" / " + C.hull_text(s["max_hp"]), font_num, 17, GS.TEXT2]], rh)
+	figures.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	# Issue 4054: reserve one shared numeric column width ("888 / 888" or wider) so every fleet health bar starts at the exact same x.
+	var col_w := maxf(hp_col_w, maxf(
+		ceil(font_num.get_string_size("888", HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x) + ceil(font_num.get_string_size(" / 888", HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x),
+		figures.custom_minimum_size.x))
 	var nm = _plain(str(s["name"]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
 	nm.add_theme_font_size_override("font_size", px(24))
 	nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true; nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; h.add_child(nm)
-	h.add_child(Frames.hull_bar(k, float(s["frac"]), 64, 6))
-	var figures = _baseline_row([[C.hull_text(s["hp"]), font_num, 17, (HULL_LOW if float(s["frac"]) < 0.35 else HULL) if float(s["frac"]) < 0.999 else GS.TEXT], [" / " + C.hull_text(s["max_hp"]), font_num, 17, GS.TEXT2]], rh)
-	figures.custom_minimum_size.x = maxf(figures.custom_minimum_size.x, hw)
-	figures.size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(figures)
+	var hb := Frames.hull_bar(k, float(s["frac"]), 64, 6)
+	hb.name = "FleetHullBar"
+	h.add_child(hb)
+	var fig_slot := HBoxContainer.new()
+	fig_slot.name = "FleetHullSlot"
+	fig_slot.alignment = BoxContainer.ALIGNMENT_END
+	fig_slot.custom_minimum_size.x = col_w
+	fig_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fig_slot.add_child(figures)
+	h.add_child(fig_slot)
 	h.tooltip_text = _wrap_words(s["name"] + ", " + s["cls"] + " Mk " + s["mk"] + ("  (flagship)" if s["flagship"] else "") + "\n" + s["captain"] + ("\nPromotion ready" if s["promotion"] else ""))
 	return h
 

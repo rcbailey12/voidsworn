@@ -587,7 +587,7 @@ func _turn_block(r: Rect2) -> Rect2:
 					threatened.append(waiting[-1])
 		if live > 0:
 			# Issue 3999 (R177, from Arm B): the short count on the deck; its words lead the tip.
-			count = "%d/%d to act" % [waiting.size(), live]
+			count = "%d / %d to act" % [waiting.size(), live]
 			tip = "%d of %d ships to act.\n" % [waiting.size(), live]
 			tip += "Still to act: %s. Tab jumps to the next." % ", ".join(waiting) if not waiting.is_empty() else "Every ship has acted."
 			if not threatened.is_empty():
@@ -602,10 +602,11 @@ func _turn_block(r: Rect2) -> Rect2:
 		_hit(Rect2(x, y, cw, ceilf(_text_h(f_body, 17)) + px(2)), "", null, tip)
 		y += ceilf(_text_h(f_body, 17)) + px(4)
 
+	# Issue 4054: keep the divider/progress slot present on both turns so the fleet list never jumps 6 px on enemy turn.
+	_line(Vector2(x, y), Vector2(x + w, y), GS.SHEET_HAIR, 2.0)
 	if enemy_turn() and float(phase.get("p", -1)) >= 0.0:
-		_line(Vector2(x, y), Vector2(x + w, y), GS.SHEET_HAIR, 2.0)
 		_line(Vector2(x, y), Vector2(x + w * clampf(float(phase.p), 0.0, 1.0), y), TEXT2, 2.0)
-		y += px(6)
+	y += px(6)
 
 	var obj := plain(str(top.get("objective", "")))
 	if obj != "":
@@ -690,7 +691,7 @@ func _top_right(r: Rect2) -> Rect2:
 		y += maxi(int(menu_h), int(ceilf(_text_h(f_name, fs)))) + px(4)
 
 		var sub_x := r.position.x + pad
-		var ships_txt := "%s, %d ship%s" % [faction, n, "" if n == 1 else "s"]
+		var ships_txt := "%d ship%s" % [n, "" if n == 1 else "s"]
 		var hw := 0.0
 		if int(info.get("heat", -1)) >= 0:
 			var hnum := str(clampi(int(info.heat), 0, 9))
@@ -793,7 +794,7 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 	var hy := y + pad
 	_text(ix, hy, "YOUR FLEET", f_med, 17, TEXT2)
 	if paged:
-		var pg_txt := "%d/%d" % [fleet_page + 1, last_page + 1]
+		var pg_txt := "%d / %d" % [fleet_page + 1, last_page + 1]
 		var next_r := Rect2(ix + iw - px(24), hy - px(2), px(24), px(24))
 		var prev_r := Rect2(next_r.position.x - px(28), hy - px(2), px(24), px(24))
 		var prev_on := fleet_page > 0
@@ -841,8 +842,8 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 	var hi := _hit(r, "pick" if pickable else "", row.get("id"), tip + "\nClick to pick it." if pickable else tip)
 	_panel(r, "fleet_active" if sel else "fleet", sel, hi)
 
-	var ix := r.position.x + px(8)
-	var sil_w := minf(px(60), r.size.x * 0.28)
+	var ix := r.position.x + px(14)
+	var sil_w := minf(px(56), r.size.x * 0.26)
 	_silhouette(str(row.get("code", "")), Rect2(ix, r.position.y + px(7), sil_w, px(23)), col, h)
 	_fleet_bars(ix, r.position.y + px(35), sil_w, row, h, col)
 
@@ -864,7 +865,8 @@ func _fleet_bars(x: float, y: float, w: float, row: Dictionary, h: float, col: C
 
 func _ship_card(r: Rect2) -> void:
 	_panel(r, "deck")
-	var pad_x := px(8 if deck_collapsed else 10)
+	var tight_head := r.size.x < px(445)
+	var pad_x := px(7 if (deck_collapsed or tight_head) else 10)
 	var pad_y := px(7 if deck_collapsed else 8)
 	var x := r.position.x + pad_x
 	var y := r.position.y + pad_y
@@ -880,26 +882,32 @@ func _ship_card(r: Rect2) -> void:
 	var head_h := px(30)
 	var num_y := y + roundf((head_h - _text_h(f_num, 17)) * 0.5)
 	var right_cursor := x + w
+	var hgap := px(4 if tight_head else 8)
+	var ic_gap := px(2 if tight_head else 4)
 
 	# Shield readout (Glacier) + Hull readout via _integrity() so all Glacier shield drawing stays in shield helpers.
-	var sh_used := _integrity_header(right_cursor, num_y, shp, sh_max)
+	var sh_used := _integrity_header(right_cursor, num_y, shp, sh_max, ic_gap)
 	if sh_used > 0.0:
-		right_cursor -= sh_used + px(8)
-	var hp_txt := "%s/%s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
+		right_cursor -= sh_used + hgap
+	var hp_txt := "%s / %s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
 	var hp_w := _right(right_cursor, num_y, hp_txt, f_num, 17, hull_col, "figure")
-	hp_w += _header_icon(right_cursor - hp_w, num_y, "hull_mark", hull_col)
-	right_cursor -= hp_w + px(8)
+	hp_w += _header_icon(right_cursor - hp_w, num_y, "hull_mark", hull_col, ic_gap)
+	right_cursor -= hp_w + hgap
 
 	var nm := str(ship.get("name", ""))
 	var name_w := maxf(px(72), right_cursor - x)
 	_name(Rect2(x, y, name_w, head_h), nm, 28, NEM if _is_nem(nm) else TEXT)
 
-	# Bottom bar strip: Glacier shield bar left | MOVE label + authored pips right.
+	# Bottom bar strip: Glacier shield bar left | vertical hairline | MOVE label + authored pips right.
 	var strip_h := px(22)
 	var strip_y := r.end.y - pad_y - strip_h
 	var mv_used := _draw_move_strip(x + w, strip_y, strip_h)
-	var bar_w := maxf(px(64), w - mv_used - px(10))
+	var sep_gap := px(18) if sh_max > 0.0 and mv_used > 0.0 else px(10)
+	var bar_w := maxf(px(64), w - mv_used - sep_gap)
 	_integrity(Rect2(x, strip_y, bar_w, strip_h), shp, sh_max, _routed_tag(ship.get("routed", [])))
+	if sh_max > 0.0 and mv_used > 0.0:
+		var div_x := roundf(x + bar_w + sep_gap * 0.5)
+		_line(Vector2(div_x, strip_y + px(3)), Vector2(div_x, strip_y + strip_h - px(3)), Color(GS.SHEET_HAIR, 0.9), maxf(1.0, px(1)))
 
 	# Recessed paper-doll well between header and bottom strip (zero circular shield halos).
 	var well_y := y + head_h + px(4)
@@ -916,21 +924,22 @@ func _ship_card(r: Rect2) -> void:
 	_hit(r, "", null, detail_bb + _captain_hover())
 
 
-func _integrity_header(right_x: float, y: float, shp: float, sh_max: float) -> float:
+func _integrity_header(right_x: float, y: float, shp: float, sh_max: float, ic_gap := -1.0) -> float:
 	if sh_max <= 0.0:
 		return 0.0
 	var sh_txt := "%d / %d" % [roundi(shp), roundi(sh_max)]
 	var w := _right(right_x, y, sh_txt, f_num, 17, GLACIER, "shield")
-	return w + _header_icon(right_x - w, y, "shield_mark", GLACIER)
+	return w + _header_icon(right_x - w, y, "shield_mark", GLACIER, ic_gap)
 
 
 # Authored hull or shield mark just left of a header number, on both deck states, so the numbers never stand bare.
-func _header_icon(num_left: float, y: float, id: String, col: Color) -> float:
+func _header_icon(num_left: float, y: float, id: String, col: Color, ic_gap := -1.0) -> float:
 	var ic_sz := 20.0   # the readability floor for glyphs (ledger_readability_test)
-	var ic_x := num_left - px(ic_sz) - px(4)
+	var g := px(4) if ic_gap < 0.0 else ic_gap
+	var ic_x := num_left - px(ic_sz) - g
 	var ic_y := roundf(y + (_text_h(f_num, 17) - px(ic_sz)) * 0.5)
 	_glyph(id, Vector2(ic_x, ic_y), ic_sz, col)
-	return px(ic_sz) + px(4)
+	return px(ic_sz) + g
 
 
 func _integrity(bar_area: Rect2, shp: float, sh_max: float, tag := "") -> void:
@@ -1154,13 +1163,13 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		var right_used := 0.0
 		var rx := in_x + in_w
 		if why == "offline":
-			right_used = _right(rx, ty, "OFFLINE", f_num, 17, TEXT3, "join")
+			right_used = _right(rx, ty, "OFFLINE", f_med, 17, TEXT3, "join")
 		elif why.begins_with("reloading "):
 			right_used = _right(rx, ty, "CD " + why.get_slice(" ", 1), f_num, 17, TEXT2)
 		elif why == "fired":
-			right_used = _right(rx, ty, "FIRED", f_num, 17, TEXT3, "join")
+			right_used = _right(rx, ty, "FIRED", f_med, 17, TEXT3, "join")
 		elif is_flak:
-			right_used = _right(rx, ty, "Defense", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "Defense", f_med, 17, TEXT2)
 		elif hit_v >= 0:
 			var seg_w := px(6 if deck_collapsed else 8)
 			var seg_h := px(10)
@@ -1178,15 +1187,15 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 			var pct_w := _right(bar_x - px(8), pct_y, "%d%%" % hit_v, f_num, pct_fs, EMBER if (is_best or active) else TEXT)
 			right_used = bar_w + px(8) + pct_w
 		elif dist > max_dist or why == "out of range":
-			right_used = _right(rx, ty, "OUT OF RANGE", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "OUT OF RANGE", f_med, 17, TEXT2)
 		elif why == "no enemy in arc" or why == "out of arc":
-			right_used = _right(rx, ty, "OUT OF ARC", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "OUT OF ARC", f_med, 17, TEXT2)
 		elif why == "line blocked":
-			right_used = _right(rx, ty, "BLOCKED", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "BLOCKED", f_med, 17, TEXT2)
 		elif dist >= 0 and why not in ["", "ready"]:
-			right_used = _right(rx, ty, "NO SHOT", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "NO SHOT", f_med, 17, TEXT2)
 		else:
-			right_used = _right(rx, ty, "READY", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "READY", f_med, 17, TEXT2)
 
 		var name_x := in_x + px(ic_sz) + px(ICON_GAP)
 		var name_room := maxf(px(40), in_w - (px(ic_sz) + px(ICON_GAP)) - right_used - px(12))
@@ -1453,6 +1462,8 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			var tip_head := original
 			if id == "brace" and not ("(" in tip_head):
 				tip_head = "Brace (B)"
+			elif id == "ability" and not ("(" in tip_head):
+				tip_head = "%s (U)" % original
 			elif id == "rotl" and not ("(" in tip_head):
 				tip_head = "Turn left (Q)"
 			elif id == "rotr" and not ("(" in tip_head):
@@ -1515,7 +1526,8 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 
 
 # Every order that has a key shows it as a keycap (Neon r4 note: Brace had none); the H8-5 icons show it on hover.
-const ORDER_KEYS := {"brace": "B", "rotl": "Q", "rotr": "E", "ram": "X", "board": "G"}
+# Issue 4054: ship ability uses U so Focus fire never conflicts with F (camera focus).
+const ORDER_KEYS := {"brace": "B", "ability": "U", "rotl": "Q", "rotr": "E", "ram": "X", "board": "G"}
 
 
 func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
@@ -1751,7 +1763,7 @@ func _log(right: float, bottom: float, w: float) -> void:
 				_hit(Rect2(tx, ty, right - tx, px(49)), "", null, entry)
 			_text(tx, ty + px(24), tail, f_body, 17, col, "log", true)
 			continue
-		var caption := _trim(entry, f_body, 17, room)
+		var caption := _trim_log_entry(entry, f_body, 17, room)
 		_text(tx, ty, caption, f_body, 17, col, "log", true)
 		if not folded and caption != entry:
 			_hit(Rect2(tx, ty, right - tx, px(25)), "", null, entry)
@@ -1761,6 +1773,25 @@ func _log(right: float, bottom: float, w: float) -> void:
 	if not log_follow_folded:
 		_hit(Rect2(log_r.position, Vector2(w, px(29))), "log_collapse", null, log_tip + " L opens the full history.")
 	blockers.append(log_r)
+
+
+# Issue 4054: keep the damage type and outcome after ": " visible when trimming a single-line battle log entry,
+# without mistaking speaker/category prefixes ("Contact: ...", "Name: \"...\"") for damage tails.
+func _trim_log_entry(entry: String, f: Font, fs: float, max_w: float) -> String:
+	if _width(entry, f, fs) <= max_w:
+		return entry
+	var sep := entry.rfind(": ")
+	if sep > maxi(10, entry.length() / 3):
+		var head := entry.substr(0, sep)
+		var tail := entry.substr(sep)
+		var tail_w := _width("..." + tail, f, fs)
+		if tail_w <= max_w * 0.65 and not tail.contains("\""):
+			var keep := head
+			while not keep.is_empty() and _width(keep + "..." + tail, f, fs) > max_w:
+				keep = keep.substr(0, keep.length() - 1).strip_edges(false, true)
+			if not keep.is_empty():
+				return keep + "..." + tail
+	return _trim(entry, f, fs, max_w)
 
 
 # ---------------------------------------------------------------- Shared Readout Helpers (kept for tests & tips)

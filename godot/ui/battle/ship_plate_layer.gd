@@ -16,8 +16,8 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-# avoid: the ship's own hull on screen (issue 3102: up close a full plate sat over Destroyer 3's turret); a full plate
-# is placed clear of it, an empty rect places it as before
+# avoid: the ship's own hull on screen (issue 3102, issue 4054: keep both full plates and compact pip plates clear of
+# their ship's hull); an empty rect places it as before
 func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: float, k: float, priority: int,
 		avoid := Rect2()) -> void:
 	var p: Plate = plates.get(id)
@@ -30,7 +30,7 @@ func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: f
 	p.wanted = not data.is_empty()
 	if p.wanted:
 		p.anchor = at
-		p.avoid = avoid if full else Rect2()
+		p.avoid = avoid
 		p.priority = priority
 		p.present(data, full, distance, k)
 	else:

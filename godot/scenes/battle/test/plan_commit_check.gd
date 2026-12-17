@@ -405,11 +405,13 @@ func _run() -> void:
 	b._on_key(KEY_BACKSPACE)
 	_check(b.plan == null and b.aims.is_empty(), "Backspace then takes the planned move back")
 	_check(_rules() == before, "stepping back changed nothing in the rules")
-	# Esc clears the plan
+	# Issue 4054 Bucket A1: layered Esc (1st Esc closes only the pinned target card keeping the plan; 2nd Esc clears the plan)
 	_click_hex(int(best.q), int(best.r))
 	_click_unit(picks[0])
 	b._on_key(KEY_ESCAPE)
-	_check(b.plan == null and b.aims.is_empty() and b.plan_steps.is_empty(), "Esc clears the whole plan")
+	_check(not b.hud.is_target_pinned() and b.plan != null and not b.aims.is_empty(), "1st Esc closes only the pinned card and keeps the plan")
+	b._on_key(KEY_ESCAPE)
+	_check(b.plan == null and b.aims.is_empty() and b.plan_steps.is_empty(), "2nd Esc clears the whole plan")
 	# plan again and commit: one batch, the move then the fire
 	# a Burn and fire replaced by a planned move (Codex on PR 1643): its target is no pick, so the next enemy click aims
 	var far := ""
@@ -441,6 +443,8 @@ func _run() -> void:
 		_click_unit(picks[0])
 		_check(b.aims.size() >= 1 and b.batches.is_empty() and _rules() == before, "the next enemy click aims from the ghost; nothing is committed")
 		b._on_key(KEY_ESCAPE)
+		if b.plan != null or not b.aims.is_empty():
+			b._on_key(KEY_ESCAPE)
 	_click_hex(int(best.q), int(best.r))
 	for e in picks:
 		_click_unit(e)

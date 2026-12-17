@@ -212,7 +212,7 @@ func badge_icon(kind: String) -> Texture2D:
 static func arc_short_label(w: Dictionary) -> String:
 	var arc := str(w.get("arc", "T"))
 	if str(w.get("k", "")) == "flak":
-		return "Point defence"
+		return "Point defense"
 	match arc:
 		"F": return "Fore"
 		"P": return "Port"
@@ -272,18 +272,22 @@ static func arc_span(rules_obj, arc: String, chaser := false) -> Dictionary:
 
 static func _signed_deg(v: float) -> String:
 	var i := int(round(v))
-	return ("+%d" % i) if i > 0 else str(i)
+	if i > 0:
+		return "+%d°" % i
+	if i < 0:
+		return "−%d°" % abs(i)
+	return "0°"
 
 
-## An arc span in words, nearer the bow first: "-60 to +60 deg off bow", "+30 to +150", "-30 to -150", "all round, 360 deg".
+## An arc span in words, nearer the bow first: "−60° to +60° off bow", "+30° to +150°", "−30° to −150°", "all round, 360°".
 static func arc_words(span: Dictionary) -> String:
 	if bool(span["all_round"]):
-		return "all round, 360 deg"
+		return "all round, 360°"
 	var a := float(span["start_deg"])
 	var b := float(span["end_deg"])
 	if a < 0.0 and b <= 0.0:   # port side: name the bow edge first
-		return "%s to %s deg off bow" % [_signed_deg(b), _signed_deg(a)]
-	return "%s to %s deg off bow" % [_signed_deg(a), _signed_deg(b)]
+		return "%s to %s off bow" % [_signed_deg(b), _signed_deg(a)]
+	return "%s to %s off bow" % [_signed_deg(a), _signed_deg(b)]
 
 
 ## Whether this weapon fires wider under Swivel Arc Mounts (rules.gd chaserArc: fixed, non-turret weapons only).
@@ -402,45 +406,72 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 
 	var arc_name: String = {"F": "Fore", "P": "Port", "S": "Starboard", "T": "Turret"}.get(arc, arc)
 	var arc_line := "Arc: %s (%s)" % [arc_name, arc_words(wide_span)]
+	var arc_bb := "[b]Arc:[/b] %s (%s)" % [arc_name, arc_words(wide_span)]
 	if swivel:
 		var pen: int = int(round(float(C.z0(fx.get("chaser"))) * 100.0))
-		arc_line += "\n%s: %d%% damage outside the normal %s" % [_module_name_with(C, "chaser", "Swivel Arc Mounts"), -pen, arc_words(span)]
-	var hit_line := "Hit before evasion and cover: %d%% at 1 hex" % base_hit
+		var sw_line := "%s: −%d%% damage outside the normal %s" % [_module_name_with(C, "chaser", "Swivel Arc Mounts"), pen, arc_words(span)]
+		arc_line += "\n" + sw_line
+		arc_bb += "\n" + sw_line
+	var hit_body := "%d%% at 1 hex" % base_hit
 	if opt_range > 1:
-		hit_line += ", %d%% at nominal range %d" % [best_hit, opt_range]
+		hit_body += ", %d%% at nominal range %d" % [best_hit, opt_range]
 	if opt_range < max_range and falloff > 0.0:
-		hit_line += ", then -%s%% a hex out to %d" % [C.numstr(falloff), max_range]
-	hit_line += " (always %d%% to %d%%)" % [int(hit_floor), int(hit_cap)]
+		hit_body += ", then −%s%%/hex out to %d" % [C.numstr(falloff), max_range]
+	hit_body += " (always %d%% to %d%%)" % [int(hit_floor), int(hit_cap)]
+	var range_body := "up to %d hexes (nominal %d: steeper falloff starts past it)" % [max_range, opt_range]
+	var key_plain := "Volley: %d × %s = %s" % [shots, per_shot_str, dmg_str]
+	var key_bb := "[b]Volley:[/b] %d × %s = %s" % [shots, per_shot_str, dmg_str]
+	if crit_pct > 0:
+		key_plain += " · Crit %d%%" % crit_pct
+		key_bb += " · [b]Crit:[/b] %d%%" % crit_pct
+	if reload_cd > 0:
+		key_plain += " · Reload %d" % reload_cd
+		key_bb += " · [b]Reload:[/b] %d" % reload_cd
 	var tip_lines := PackedStringArray([
 		"%s · %s" % [str(w.get("n", "Weapon")), arc_label],
+		key_plain,
+		"Range: " + range_body,
+		"Hit (before evasion/cover): " + hit_body,
 		arc_line,
-		"Volley: %d x %s = %s" % [shots, per_shot_str, dmg_str],
-		"Range: up to %d hexes (nominal %d: closer is always a little easier, steeper falloff starts past it)" % [max_range, opt_range],
-		hit_line,
 	])
-	if crit_pct > 0:
-		tip_lines.append("Crit chance: %d%%" % crit_pct)
+	var bb_lines := PackedStringArray([
+		"[b]%s[/b] · %s" % [str(w.get("n", "Weapon")), arc_label],
+		key_bb,
+		"[b]Range:[/b] " + range_body,
+		"[b]Hit:[/b] " + hit_body,
+		arc_bb,
+	])
 	if pierce_pct > 0:
 		tip_lines.append("Shield pierce: %d%% bypasses shields" % pierce_pct)
+		bb_lines.append("[b]Shield pierce:[/b] %d%% bypasses shields" % pierce_pct)
 	if armor_pierce_pct > 0:
 		tip_lines.append("Armor pierce: ignores %d%% of target armor" % armor_pierce_pct)
+		bb_lines.append("[b]Armor pierce:[/b] ignores %d%% of target armor" % armor_pierce_pct)
 	if ion_mult > 1.0:
 		tip_lines.append("Ion: %sx damage against shields" % C.numstr(snappedf(ion_mult, 0.1)))
+		bb_lines.append("[b]Ion:[/b] %sx damage against shields" % C.numstr(snappedf(ion_mult, 0.1)))
 	if vs_sq > 1.0:
 		tip_lines.append("Vs wings: %sx damage" % C.numstr(snappedf(vs_sq, 0.1)))
+		bb_lines.append("[b]Vs wings:[/b] %sx damage" % C.numstr(snappedf(vs_sq, 0.1)))
 	if kind == "flak":
-		# Artoo on PR 3873: the two point-defence uses measure range from different things (rules.gd rocketDefense and the
+		# Artoo on PR 3873: the two point-defense uses measure range from different things (rules.gd rocketDefense and the
 		# wing intercept in the attack path), and only the wing volley always spends an intercept.
-		tip_lines.append("Point defence: %d intercepts a round." % int(RS.PD_INTERCEPTS))
-		tip_lines.append("  Rockets and torpedoes fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance); a miss spends nothing." % [
-			max_range, int(round(float(RS.PD_INTERCEPT_CHANCE) * 100.0))])
-		tip_lines.append("  A wing within %d hexes of this ship that attacks a friendly ship: this gun fires at it, spending one intercept." % max_range)
+		var pd1 := "Point defense: %d intercepts a round." % int(RS.PD_INTERCEPTS)
+		var pd2 := "  Rockets and torpedoes fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance); a miss spends nothing." % [
+			max_range, int(round(float(RS.PD_INTERCEPT_CHANCE) * 100.0))]
+		var pd3 := "  A wing within %d hexes of this ship that attacks a friendly ship: this gun fires at it, spending one intercept." % max_range
+		tip_lines.append(pd1)
+		tip_lines.append(pd2)
+		tip_lines.append(pd3)
+		bb_lines.append("[b]Point defense:[/b] %d intercepts a round." % int(RS.PD_INTERCEPTS))
+		bb_lines.append(pd2)
+		bb_lines.append(pd3)
 	if vs_cap > 0.0 and vs_cap < 1.0:
 		tip_lines.append("Vs ships: %d%% damage" % int(round(vs_cap * 100.0)))
-	if reload_cd > 0:
-		tip_lines.append("Reload: %d turn%s" % [reload_cd, "" if reload_cd == 1 else "s"])
+		bb_lines.append("[b]Vs ships:[/b] %d%% damage" % int(round(vs_cap * 100.0)))
 	if not trait_desc.is_empty():
 		tip_lines.append("Trait: " + trait_desc)
+		bb_lines.append("[b]Trait:[/b] " + trait_desc)
 
 	return {
 		"name": str(w.get("n", "Weapon")),
@@ -467,4 +498,5 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 		"badge_kind": badge_kind,
 		"summary_line": " · ".join(parts),
 		"tooltip": "\n".join(tip_lines),
+		"tooltip_bb": "\n".join(bb_lines),
 	}

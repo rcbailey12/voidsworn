@@ -61,7 +61,7 @@ func _run() -> void:
 		var hull := doc.generate_scene(state) as Node3D
 		view.add_child(hull)
 		var box := _flatten(hull)
-		var top: bool = box.size.y < box.size.x * 0.13 or manifest[code].faction == "ithar"
+		var top: bool = box.size.y < box.size.x * 0.13
 		var center := box.get_center()
 		var extent := box.size.length() + 4.0
 		camera.far = extent * 3.0

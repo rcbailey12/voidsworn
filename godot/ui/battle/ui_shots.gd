@@ -405,6 +405,8 @@ func run(battle) -> void:
 		await _shot("3_enemy_clicked")
 		b._on_key(KEY_ESCAPE)
 		await _idle()
+		b._on_key(KEY_ESCAPE)
+		await _idle()
 	# 4. an onboarding tip card and the terrain legend opened (both show in real play; screenshot jobs turn tips off)
 	b.hud.show_tip("", Vector2.ZERO)
 	b._hud_clear_hover_ship()
@@ -501,27 +503,30 @@ func run(battle) -> void:
 		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before,
 			"5e_close_x: visible X button closes card without firing")
 		await _shot("5e_close_x")
-		# Close 2: Esc closes card.
+		# Close 2: 1st Esc closes only the pinned card and keeps the planned shot intact.
 		b.hover = Vector2i(t2_q, t2_r)
 		b._on_click()
 		await _idle()
 		b._on_key(KEY_ESCAPE)
 		await _idle()
-		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before,
-			"5f_close_esc: Esc closes card without firing")
+		_note(not b.hud.is_target_pinned() and b.target == t2 and not b.aims.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+			"5f_close_esc: 1st Esc closes card and keeps planned shot intact")
 		await _shot("5f_close_esc")
-		# Close 3: clicking empty space closes card.
+		# Close 3: clicking empty space closes only the pinned card and keeps the planned shot intact.
 		b.hover = Vector2i(t2_q, t2_r)
 		b._on_click()
 		await _idle()
 		b.hover = Vector2i(99999, 99999)
 		b._on_click()
 		await _idle()
-		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before,
-			"5g_close_empty_space: clicking empty space closes card without firing")
+		_note(not b.hud.is_target_pinned() and b.target == t2 and not b.aims.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+			"5g_close_empty_space: clicking empty space closes card and keeps planned shot intact")
 		await _shot("5g_close_empty_space")
+		# 2nd Esc clears the planned shot once no card is pinned.
 		b._on_key(KEY_ESCAPE)
 		await _idle()
+		_note(b.target == "" and b.aims.is_empty(),
+			"5h_second_esc_clears_plan: 2nd Esc clears the planned shot")
 	# 6. the enemy's turn: end the ship that is up
 	b._hud_clear_hover_ship()
 	b.hud.show_tip("", Vector2.ZERO)

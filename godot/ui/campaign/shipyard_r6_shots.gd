@@ -238,7 +238,7 @@ func _run() -> void:
 		return
 	var fore_info: Dictionary = fore_row.get_meta("weapon_summary", {})
 	var wide_words := "Arc: Fore (%s)" % SYTheme.arc_words(fore_info["arc_span"])
-	var pen_words := "%s: -%d%% damage outside the normal %s" % [str(C.MODULES[swivel]["n"]),
+	var pen_words := "%s: −%d%% damage outside the normal %s" % [str(C.MODULES[swivel]["n"]),
 		int(round(float(C.derive(flag_ship)["fx"]["chaser"]) * 100.0)), SYTheme.arc_words(fore_info["normal_arc_span"])]
 	if not str(fore_info["tooltip"]).contains(wide_words) or not str(fore_info["tooltip"]).contains(pen_words):
 		printerr("shipyard_r6_shots: FAIL swivel Fore hover words are not the rules probe's: ", _one_line(str(fore_info["tooltip"])))
@@ -264,11 +264,18 @@ func _run() -> void:
 	for ship: Dictionary in C.RUN["fleet"]:
 		var full := float(C.derive(ship)["maxHp"])
 		ship["hp"] = float(round(full * float(shares[str(ship["uid"])])))
+	# Issue 4054: refresh shipyard actions after injecting damage so repair buttons render enabled.
+	C.shipyardScreen(stop)
 	yard = await _remount(str(flag_ship["uid"]), TARGET_CODE)
 	if yard == null:
 		_finish(1)
 		return
 	if not _check_hull_state(yard, flag_ship, true):
+		_finish(1)
+		return
+	var check_repair_btn := _repair_button(yard)
+	if check_repair_btn == null or check_repair_btn.disabled or yard.repair_all.disabled:
+		printerr("shipyard_r6_shots: FAIL damaged fleet repair actions are disabled after damage injection")
 		_finish(1)
 		return
 	await RenderingServer.frame_post_draw
@@ -437,7 +444,7 @@ func _swivel_module() -> String:
 ## The selected ship's hull readout must be warning red exactly when it is under the 35% line (GS.hull_tint).
 func _check_hull_state(yard: Yard, ship: Dictionary, want_low: bool) -> bool:
 	var full := float(C.derive(ship)["maxHp"])
-	var text := "%s/%s" % [C.hull_text(ship["hp"]), C.hull_text(full)]
+	var text := "%s / %s" % [C.hull_text(ship["hp"]), C.hull_text(full)]
 	var lbl := _hull_readout(yard)
 	if lbl == null or lbl.text != text:
 		printerr("shipyard_r6_shots: FAIL hull readout %s not found for %s" % [text, str(ship["name"])])
@@ -455,7 +462,7 @@ func _check_hull_state(yard: Yard, ship: Dictionary, want_low: bool) -> bool:
 
 func _hull_readout(yard: Yard) -> Label:
 	var full := float(C.derive(yard.selected)["maxHp"])
-	var text := "%s/%s" % [C.hull_text(yard.selected["hp"]), C.hull_text(full)]
+	var text := "%s / %s" % [C.hull_text(yard.selected["hp"]), C.hull_text(full)]
 	for node in yard._inspector_panel.find_children("*", "Label", true, false):
 		if node is Label and (node as Label).text == text and node.is_visible_in_tree():
 			return node

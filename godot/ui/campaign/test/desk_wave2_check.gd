@@ -172,7 +172,12 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 		check(notches.size() == 1 and notches[0].get_parent() == gauge.get_child(ui._mastery_state(id).done) and m.tooltip_text.contains(str(ui_next.perk)),
 			tag + " the notch marks the next level's cell, the hover names its perk (" + str(ui_next.perk) + ")")
 	else:
-		check(ro != null and to_go.text == "Mastered" and notches.is_empty(), tag + " mastered: the O mark, no notch")
+		var evo_pending: bool = C.LINEAGE_TREES.has(id) and C.lineageBuild(id)["capstone"] == null
+		var evo_btn: Button = m.find_child("EvolutionLineageLink", true, false) if m != null else null
+		if evo_pending:
+			check(ro != null and to_go.text == "Evolution available" and evo_btn != null and notches.is_empty(), tag + " evolution pending: Evolution available + Lineage link, no notch")
+		else:
+			check(ro != null and to_go.text == "Mastered" and notches.is_empty(), tag + " mastered: the O mark, no notch")
 	check(ro != null and ro.get_child(0).name == "Glyph" and no_overlap(m.find_child("BenchRow", true, false), tag + " bench row") and no_overlap(m, tag + " mastery") and no_overlap(m.find_child("MasteryHead", true, false), tag + " mastery head"),
 		tag + " the readout leads with a kit glyph, clear of the bench line")
 	# R177 at a narrow window: the next-unlock line moves from the head to the hover, never lost; at 1080 it stays put

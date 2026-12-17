@@ -313,7 +313,7 @@ func _run() -> void:
 		for x in h.ledger.items:
 			words.append(str(x["t"]))
 		var joined := " | ".join(words)
-		check("FIRE THE OATH LANCE" in joined and "92%" in joined and "UNYIELDING OATH" in joined and "Meridian Directorate, 2 ships" in joined, "%s: the H8-1 deck shows the ship, odds, enemy faction and fire button" % tag)
+		check("FIRE THE OATH LANCE" in joined and "92%" in joined and "UNYIELDING OATH" in joined and "2 ships" in joined, "%s: the H8-1 deck shows the ship, odds, enemy count and fire button" % tag)
 		var pt := target()
 		pt["id"] = "e0"
 		pt["side"] = "enemy"
@@ -437,7 +437,7 @@ func _run() -> void:
 func _badges(ledger, tag: String) -> void:
 	# Issue 3370 run 5: every order that has a key shows it once, as a keycap pill inside its own button (H8-5's icon-only
 	# orders show theirs on hover); the key text is quiet Azeret Mono on its label's baseline (issue 3737).
-	var want := {"end": "Space", "next": "Tab", "rotl": "Q", "rotr": "E", "brace": "B", "command": "C", "confirm": "Enter",
+	var want := {"end": "Space", "next": "Tab", "rotl": "Q", "rotr": "E", "brace": "B", "ability": "U", "command": "C", "confirm": "Enter",
 		"cancel": "Esc", "undo": "Bksp", "ram": "X", "board": "G"}
 	var keys: Array = ledger.items.filter(func(it): return it.role == "key")
 	var ok := true
@@ -955,7 +955,7 @@ func _called_states(h, tag: String) -> void:
 	# Issue 4030 R2: once a section is picked (here ENG) one line shows its current HP ("ENG 12/22") and its crit
 	# ("+15% crit"); the aim cost is already in every hit chance, so it is that line's tip (no "CALLED" or "BROKEN").
 	var c_tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
-	check("82%" in words and "ENG 12/22" in words and "+15% crit" in words and c_tips.contains("-10% aim is already in every hit chance")
+	check("82%" in words and "ENG 12 / 22" in words and "+15% crit" in words and c_tips.contains("−10% aim is already in every hit chance")
 		and not words.contains("CALLED") and not words.contains("called:")
 		and not tc.items.any(func(it): return str(it.t).contains("BROKEN")),
 		"%s: the picked section HP and crit read without a hover; the aim cost is its tip; no CALLED or BROKEN repeat" % tag)
@@ -975,7 +975,7 @@ func _called_states(h, tag: String) -> void:
 		var scale: float = tc.k
 		tc.set_scale_k(1.3)
 		var scaled_words := " ".join(tc.items.map(func(it): return str(it.t)))
-		check("ENG 12/22" in scaled_words and "+15% crit" in scaled_words,
+		check("ENG 12 / 22" in scaled_words and "+15% crit" in scaled_words,
 			"%s: Larger keeps the called section HP and crit whole" % tag)
 		tc.set_scale_k(scale)
 	h.unpin_target()

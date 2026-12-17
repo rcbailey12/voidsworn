@@ -610,7 +610,7 @@ static func level_gauge(k: float, cells: int, fill: float, h := 14.0, gap := 6.0
 		row.add_child(cell)
 		var f := clampf(fill * cells - i, 0.0, 1.0)
 		cell.set_meta("t3_fill", f)
-		if f <= 0.0:
+		if f <= 0.001:
 			continue
 		# the fill is always drawn at the cell's full size and clipped at its fraction, so the 9-patch never squashes
 		var clip := Control.new()
@@ -1071,17 +1071,14 @@ static func draw_fill(ci: CanvasItem, r: Rect2, col: Color, k: float) -> void:
 		ci.draw_rect(Rect2(r.end.x - maxf(1.0, k), r.position.y, maxf(1.0, k), r.size.y), col.darkened(0.25))
 
 
-# A forecast endpoint at x: an ivory tick standing PIN_OVERHANG past both edges of its bar, with short caps.
+# A forecast endpoint at x: a clean vertical notch standing PIN_OVERHANG past both edges of its bar (no serif I-beam caps).
 static func draw_pin(ci: CanvasItem, x: float, top: float, bottom: float, k: float, col = null) -> void:
 	var c: Color = colour(&"text") if col == null else col
 	var w := wave_stroke(k)
-	var cap := PIN_CAP * k
 	for pass_i in 2:
 		var lc: Color = GS.INK if pass_i == 0 else c
 		var lw := _halo(k) if pass_i == 0 else w
 		ci.draw_line(Vector2(x, top), Vector2(x, bottom), lc, lw)
-		ci.draw_line(Vector2(x - cap, top), Vector2(x + cap, top), lc, lw)
-		ci.draw_line(Vector2(x - cap, bottom), Vector2(x + cap, bottom), lc, lw)
 
 
 # The projected loss on a bar: from after_frac to now_frac (shares of full), hatched, edged in the meaning colour, and
@@ -1217,16 +1214,20 @@ static func draw_diamond(ci: CanvasItem, centre: Vector2, r: float, col: Color, 
 	if filled:
 		ci.draw_colored_polygon(pts, col)
 		return
+	ci.draw_colored_polygon(pts, Color(GS.INK, 0.72))
 	pts.append(pts[0])
-	ci.draw_polyline(pts, Color(GS.INK, 0.85), _halo(k), true)
-	ci.draw_polyline(pts, col, wave_stroke(k), true)
+	ci.draw_polyline(pts, Color(GS.INK, 0.90), _halo(k) * 1.1, true)
+	ci.draw_polyline(pts, col, wave_stroke(k) * 1.15, true)
 
 
+# Issue 4054: clean right-pointing arrow (shaft + head) replacing bare ">" chevron between before and after figures.
 static func draw_chevron(ci: CanvasItem, centre: Vector2, k: float, col = null) -> void:
 	var c: Color = colour(&"text_quiet") if col == null else col
-	var h := MARK_SIZE * k * 0.22
-	ci.draw_polyline(PackedVector2Array([centre + Vector2(-h * 0.6, -h), centre + Vector2(h * 0.6, 0.0), centre + Vector2(-h * 0.6, h)]),
-		c, wave_stroke(k), true)
+	var h := MARK_SIZE * k * 0.28
+	var w := wave_stroke(k)
+	ci.draw_line(centre + Vector2(-h * 1.15, 0.0), centre + Vector2(h * 0.85, 0.0), c, w, true)
+	ci.draw_polyline(PackedVector2Array([centre + Vector2(h * 0.15, -h * 0.85), centre + Vector2(h * 0.95, 0.0), centre + Vector2(h * 0.15, h * 0.85)]),
+		c, w, true)
 
 
 # ---------------------------------------------------------------- Wave 2D additions (issue 4015)

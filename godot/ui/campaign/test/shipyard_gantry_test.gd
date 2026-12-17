@@ -264,7 +264,7 @@ func _check_partial_repair(ship: Dictionary) -> void:
 	ui.render()
 	var uid: String = ship["uid"]
 	var repair := _button("repair", uid)
-	check(not repair.disabled and repair.text == "Repair 18 of 20 for 9", "the visible Repair label shows the partial quote")
+	check(not repair.disabled and repair.text == "Repair +18 of 20 hull · 9 cr", "the visible Repair label shows the partial quote")
 	_hover(repair)
 	var rows := _preview_rows(_yard())
 	var mark := _button("upgradeMk", uid)

@@ -409,7 +409,7 @@ func _run() -> void:
 	# Issue 4030: armour and evasion moved to the header's hover tip (every hit chance and damage figure counts them).
 	var head_tip := str(h.target_card._header_tip())
 	check(labels_seen.has("HULL") and labels_seen.has("SH") and not labels_seen.has("ARM") and not labels_seen.has("EVD")
-		and head_tip.contains("Armour ") and head_tip.contains("evasion "),
+		and head_tip.contains("Armor ") and head_tip.contains("evasion "),
 		"Pinned card labels HULL and SH; armour and evasion live in the header tip")
 	check(not labels_seen.has("ENG BROKEN") and h.target_card.section_rects.prow.end.x <= h.target_card.section_rects.mid.position.x,
 		"Pinned cutaway shows damage once without ENG BROKEN repeat and keeps PROW on the left")

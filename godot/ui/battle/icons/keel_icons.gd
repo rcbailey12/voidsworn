@@ -11,7 +11,7 @@ const PATHS := {
 	"gauss": '<path d="M3 12h17l8 4-8 4H3m5-11v14m5-14v14m5-14v14"/>',
 	"hull": '<path d="M3 13h22l4 5-2 3H7l-4-4zM3 17h25M15 13v8"/>',
 	"shield": '<path d="M16 3 27 9.5v13L16 29 5 22.5v-13zM16 3v26"/>',
-	"brace": '<path d="m5 10 10 10h2l10-10" stroke-width="3"/><path d="M12 25h8"/>',
+	"brace": '<path d="M16 4 26 8v8c0 6-4.5 10-10 12.5C10.5 26 6 22 6 16V8z"/><path d="M16 9v14.5M10.5 14h11" stroke-width="1.8"/>',
 	"focus": '<path d="M5 12V5h7m8 0h7v7m0 8v7h-7m-8 0H5v-7"/><circle cx="16" cy="16" r="2" fill="white" stroke="none"/>',
 	"turn": '<path d="M13 4a12 12 0 1014 9l-2-5m-1 7-1-7 7 1"/><circle cx="16" cy="16" r="1.8" fill="white" stroke="none"/>',
 	"fire_effect": '<path d="M6 6h8m4 0h8M9 11v11m7-10v15m7-16v13M6 19l3 4 3-4m1 5 3 4 3-4m1-3 3 4 3-4"/>',

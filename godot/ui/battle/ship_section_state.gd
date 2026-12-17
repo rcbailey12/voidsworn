@@ -42,7 +42,7 @@ static func read(unit: Dictionary, just_lost := "") -> Array[Dictionary]:
 				# The rules leave steerage speed and one turn. Do not claim thrust is zero.
 				disabled_systems.append("full thrust")
 				disabled_systems.append("evasion")
-				short = "DRIVE HIT"
+				short = "ENG HIT"
 				line = "Engines lost: full thrust and evasion disabled."
 			elif not disabled_systems.is_empty():
 				line = "%s lost: %s disabled." % [NAMES[i], ", ".join(disabled_systems)]

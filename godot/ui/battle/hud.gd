@@ -622,7 +622,7 @@ func keys_text(classic_mode: Variant = null) -> String:
 		"Click a blue hex to move the ghost. Click an enemy to pin its card and aim.",
 		"Close the card with X, [b]Esc[/b], empty space, or that ship again.",
 		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
-		"[b]B[/b] brace    [b]X[/b] ram    [b]G[/b] board",
+		"[b]B[/b] brace    [b]U[/b] ship ability    [b]X[/b] ram    [b]G[/b] board",
 		"[b]Enter[/b] confirm plan, or click the planned hex again.",
 		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
 		"[b]Esc[/b] clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
@@ -686,11 +686,15 @@ func pin_target(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> void:
 		dtip.visible = false
 	target_card.set_pinned_ship(info, anchor, ship_box)
 	target_card.place(_target_card_blockers(), root.get_viewport_rect().size)
+	if _edge_layer != null:
+		_edge_layer.queue_redraw()
 
 
 func unpin_target() -> void:
 	if target_card != null:
 		target_card.unpin()
+	if _edge_layer != null:
+		_edge_layer.queue_redraw()
 
 
 func pinned_target_id() -> String:
@@ -737,6 +741,8 @@ func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_
 	# so its ghost and the exposure tag beside it stay in view at every UI scale and deck size.
 	target_card.keep_spot = wave_ghost_box()
 	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size, pinned_box, hovered_box)
+	if _edge_layer != null and not _edge_guides.is_empty():
+		_edge_layer.queue_redraw()
 
 
 func _target_card_blockers() -> Array:
@@ -1389,7 +1395,7 @@ func _draw_legend() -> void:
 		h.add_theme_constant_override("separation", s(8))
 		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(_swatch(str(r[1])))
-		var t := _rich(recol("[b]%s[/b] %s" % [str(r[0]), str(r[2])]), 18)
+		var t := _rich(recol("[b]%s:[/b] %s" % [str(r[0]), str(r[2])]), 18)
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		t.custom_minimum_size.x = s(356)
 		h.add_child(t)
@@ -1452,28 +1458,98 @@ func set_edge_guides(guides: Array[Dictionary]) -> void:
 	_edge_layer.queue_redraw()
 
 
-func _draw_edge_guides() -> void:
+# Issue 4054: keep off-screen enemy edge guides clear of the pinned target card and spaced apart.
+func resolved_edge_guides() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if _edge_guides.is_empty():
+		return out
+	var card_rects: Array = []
+	if target_card != null and is_instance_valid(target_card) and target_card.is_visible_in_tree() and target_card.modulate.a > 0.5:
+		card_rects = target_card.visible_rects()
+	var panel_rects: Array = _target_card_blockers()
+	var rad := float(s(19))
+	var min_sep := float(s(44))
+	var vs := get_viewport().get_visible_rect().size
+	var margin := float(s(22))
+	var bounds := Rect2(Vector2(margin, margin), (vs - Vector2(margin * 2.0, margin * 2.0)).max(Vector2.ONE))
+	var card_pad := float(s(6))
+	var clear_of := func(pt: Vector2, placed: Array[Dictionary]) -> bool:
+		var r := Rect2(pt - Vector2.ONE * rad, Vector2.ONE * rad * 2.0)
+		for cr in card_rects:
+			if (cr as Rect2).grow(card_pad).intersects(r):
+				return false
+		for g in placed:
+			if pt.distance_to(g.at as Vector2) < min_sep:
+				return false
+		return true
+	var clear_panels := func(pt: Vector2) -> bool:
+		var r := Rect2(pt - Vector2.ONE * rad, Vector2.ONE * rad * 2.0)
+		for pr in panel_rects:
+			if (pr as Rect2).intersects(r):
+				return false
+		return true
 	for guide in _edge_guides:
+		var base_at: Vector2 = guide.at
+		var dir: Vector2 = (guide.dir as Vector2).normalized()
+		if dir.length_squared() < 0.001:
+			dir = Vector2.RIGHT
+		var tangent := dir.orthogonal()
+		var chosen := base_at
+		var ok: bool = clear_of.call(base_at, out)
+		if not ok:
+			var step := float(s(12))
+			var max_shift := float(s(260))
+			var d := step
+			while d <= max_shift and not ok:
+				for sign_v: float in [1.0, -1.0]:
+					var cand: Vector2 = (base_at + tangent * (d * sign_v)).clamp(bounds.position, bounds.end)
+					if clear_of.call(cand, out) and clear_panels.call(cand):
+						chosen = cand
+						ok = true
+						break
+				d += step
+		if not ok:
+			continue   # Suppress guides that cannot clear the pinned target card or neighbour spacing.
+		var resolved := guide.duplicate()
+		resolved["at"] = chosen
+		resolved["dir"] = dir
+		resolved["radius"] = rad
+		out.append(resolved)
+	return out
+
+
+func _draw_edge_guides() -> void:
+	for guide in resolved_edge_guides():
 		var at: Vector2 = guide.at
 		var dir: Vector2 = guide.dir
 		var objective: bool = guide.get("objective", false)
 		var count: int = guide.get("count", 1)
+		var rad: float = float(guide.get("radius", s(19)))
 		var side := dir.orthogonal()
 		var col := S_EMBER if objective else S_TEXT
-		_edge_layer.draw_circle(at, s(18), Color(GS.INK, 0.94), true, -1.0, true)
-		var arrow := PackedVector2Array([at - dir * s(1) - side * s(6), at + dir * s(7), at - dir * s(1) + side * s(6)])
-		_edge_layer.draw_polyline(arrow, col, s(2), true)
-		if objective:
-			var p := at - dir * s(6)
-			_edge_layer.draw_colored_polygon(PackedVector2Array([p + dir * s(3), p + side * s(4), p - dir * s(4), p - side * s(4)]), col)
-		if count > (0 if objective else 1):
+		var ring_col := S_EMBER if objective else GS.NEM
+		_edge_layer.draw_circle(at, rad, Color(GS.INK, 0.94), true, -1.0, true)
+		_edge_layer.draw_arc(at, rad - maxf(1.0, float(s(1.5))), 0.0, TAU, 36, ring_col, maxf(1.5, float(s(2))), true)
+		var show_count := count > (0 if objective else 1)
+		if show_count:
+			# Keep the count cleanly inside the disc and tuck the directional pointer at the rim.
+			var rim_tip := at + dir * (rad - float(s(3)))
+			var rim_base := at + dir * (rad - float(s(8)))
+			var arrow := PackedVector2Array([rim_base - side * s(5), rim_tip, rim_base + side * s(5)])
+			_edge_layer.draw_polyline(arrow, ring_col, maxf(1.5, float(s(2))), true)
 			var fs := s(17)
 			var label := str(count)
-			var p := at - dir * s(19)
-			p.x -= font_num.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.5
-			p.y += (font_num.get_ascent(fs) - font_num.get_descent(fs)) * 0.5
-			_edge_layer.draw_circle(at - dir * s(19), s(10), Color(GS.INK, 0.94))
+			var center := at - dir * float(s(2))
+			var p := Vector2(
+				center.x - font_num.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.5,
+				center.y + (font_num.get_ascent(fs) - font_num.get_descent(fs)) * 0.5)
 			_edge_layer.draw_string(font_num, p, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+		else:
+			var arrow := PackedVector2Array([at - dir * s(1) - side * s(6), at + dir * s(7), at - dir * s(1) + side * s(6)])
+			_edge_layer.draw_polyline(arrow, col, s(2), true)
+			if objective:
+				var p := at - dir * s(6)
+				_edge_layer.draw_colored_polygon(PackedVector2Array([p + dir * s(3), p + side * s(4), p - dir * s(4), p - side * s(4)]), col)
 
 
 # ---------------------------------------------------------------- Issue 3999: world consequence marks (Wave 2A)
@@ -1777,18 +1853,25 @@ var menu_tag := ""
 
 
 func show_menu(title: String, items: Array, row := -1, body := "", tag := "") -> void:
-	# a toggle in the menu builds it again: keep the keyboard on the same row
+	# a toggle in the menu builds it again: keep the keyboard on the same button row
 	var refocus := row if row >= 0 else 0
 	if row < 0 and menu != null and is_instance_valid(menu):
-		var fo := get_viewport().gui_get_focus_owner()
-		if fo != null and menu.is_ancestor_of(fo):
-			refocus = maxi(0, fo.get_index() - 1)   # row 0 is the title label
+		var cur_row := menu_row()
+		if cur_row >= 0:
+			refocus = cur_row
 	hide_menu()
 	menu_tag = tag
 	_last["show_menu"] = [title, items, body, tag]
-	# issue 1559 item 1: the menu is modal. A clear sheet under it eats every click (the board, the sheet, the log), the
-	# keyboard stays inside it (ui/theme/modal_focus.gd), and battle.gd lets only Esc through to the battle.
+	# issue 1559 item 1 & issue 4054: modal blocker with a 54% dark scrim hiding floating nameplates behind the menu.
 	menu_block = ModalFocus.blocker(root)
+	var scrim := ColorRect.new()
+	scrim.name = "menu_scrim"
+	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scrim.color = Color(0.02, 0.02, 0.03, 0.54)
+	menu_block.add_child(scrim)
+	if plates_root != null and is_instance_valid(plates_root):
+		plates_root.visible = false
 	var mw := _modal(30, 22)
 	menu = mw[0]
 	ModalFocus.attach(menu)
@@ -1796,8 +1879,7 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 	v.add_theme_constant_override("separation", s(2))
 	v.custom_minimum_size = Vector2(s(360), 0)
 	# issue 1559 item 2: the rows scroll inside a box no taller than the screen (about 20 rows ran off the top and bottom at
-	# Large and Larger, and the UI scale toggle lives in this menu). The keyboard scrolls it (follow_focus); row 0 is still
-	# the title, so the rows keep their indices.
+	# Large and Larger, and the UI scale toggle lives in this menu).
 	var sc := ScrollContainer.new()
 	sc.name = "menu_scroll"
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1806,11 +1888,25 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 	sc.add_child(v)
 	var t := _label(title.to_upper(), 40, S_TEXT, font_name)
 	v.add_child(t)
+	var buttons: Array[Button] = []
 	for it in items:
+		if it.size() >= 1 and str(it[0]) == "---":
+			var div := Control.new()
+			div.name = "menu_divider"
+			div.set_meta("menu_divider", true)
+			div.custom_minimum_size = Vector2(0, maxf(6.0, float(s(8))))
+			div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			div.focus_mode = Control.FOCUS_NONE
+			div.draw.connect(func() -> void:
+				var dy := roundf(div.size.y * 0.5)
+				div.draw_line(Vector2(0.0, dy), Vector2(div.size.x, dy), Color(GS.SHEET_HAIR, 0.85), maxf(1.0, float(s(1)))))
+			v.add_child(div, true)
+			continue
 		var bt := _button(str(it[0]), str(it[1]), it[2] if it.size() > 2 else null, it == items[0], true)
 		bt.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		bt.custom_minimum_size.y = s(42)   # issue 3763: 21 rows at s(44) ran 20 px past the box at 2560x1377
+		bt.custom_minimum_size.y = s(40)   # issue 3763 & 4054: fits all rows + section dividers cleanly at 2560x1377
 		v.add_child(bt)
+		buttons.append(bt)
 	if body != "":
 		var bl := _rich(recol(body), 18)
 		bl.custom_minimum_size = Vector2(s(560), 0)
@@ -1820,8 +1916,13 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 	var tall := want.y > room
 	sc.custom_minimum_size = Vector2(want.x + (float(sc.get_v_scroll_bar().get_combined_minimum_size().x) + s(6) if tall else 0.0), minf(want.y, maxf(room, float(s(120)))))
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if tall else ScrollContainer.SCROLL_MODE_DISABLED
-	if items.size() > 0:
-		_focus_menu_button.call_deferred(v.get_child(1 + mini(refocus, items.size() - 1)))
+	if not buttons.is_empty():
+		var target_btn: Button = buttons[0]
+		if refocus >= 0 and refocus + 1 < v.get_child_count() and v.get_child(refocus + 1) is Button:
+			target_btn = v.get_child(refocus + 1) as Button
+		elif refocus >= 0:
+			target_btn = buttons[mini(refocus, buttons.size() - 1)]
+		_focus_menu_button.call_deferred(target_btn)
 
 
 func _focus_menu_button(button: Button) -> void:
@@ -1950,13 +2051,13 @@ func hide_ask() -> void:
 	ask_panel = null
 
 
-# the menu row the keyboard is on (row 0 is the first item), or -1 with no menu or no focus in it
+# the menu button row the keyboard is on (matching child index - 1 after the title), or -1 with no menu or no focus
 func menu_row() -> int:
 	if menu == null or not is_instance_valid(menu):
 		return -1
 	var fo := get_viewport().gui_get_focus_owner()
-	if fo != null and menu.is_ancestor_of(fo):
-		return maxi(0, fo.get_index() - 1)   # row 0 is the title label
+	if fo != null and fo is Button and menu.is_ancestor_of(fo):
+		return fo.get_index() - 1
 	return -1
 
 
@@ -1969,6 +2070,8 @@ func hide_menu() -> void:
 	if menu_block != null and is_instance_valid(menu_block):
 		menu_block.queue_free()
 	menu_block = null
+	if plates_root != null and is_instance_valid(plates_root):
+		plates_root.visible = true
 	if endcard != null and is_instance_valid(endcard) and _end_first != null and is_instance_valid(_end_first):
 		_grab_end_focus.call_deferred(weakref(_end_first))
 

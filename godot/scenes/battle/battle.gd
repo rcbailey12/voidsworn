@@ -257,7 +257,7 @@ var atk = null                # a rehearsed attack-move on that target: {st, n, 
 var aims: Array = []
 # Issue 2033 (AAA item 7): each pick may call a priority section ({tid, guns, sec}; sec "" = none, else "prow", "mid", "eng").
 # The target bar offers it once the enemy is aimed; the rules apply it at the commit (rules.gd calledAim, TB.CALLED_SHOT).
-const CALLED_NAME := {"prow": "Weapons", "mid": "Midship", "eng": "Engines"}
+const CALLED_NAME := {"prow": "PROW", "mid": "MID", "eng": "ENG"}
 var plan_steps: Array = []
 var up_idx := -1              # fleet-list index of the last ship handed over (the next hand-over goes on from there)
 var handed_t := -9.0          # real time of the last hand-over: Space cannot end a ship in its first half second
@@ -1601,17 +1601,12 @@ func _enemy_fac() -> String:
 func _index_view() -> void:
 	VU.clear()
 	_plate_state.clear()
-	var enemy_numbers := {}
 	for u in V["units"]:
 		VU[u["id"]] = u
 		var friend: bool = u["side"] == "player"
-		var plate_name: String = u["name"]
-		if not friend:
-			var label := _class_label(u["cls"])
-			var number := int(enemy_numbers.get(label, 0)) + 1
-			enemy_numbers[label] = number
-			if not bool(u.get("nemesis", false)):
-				plate_name = "%s %d" % [label, number]
+		# Issue 4054: one ship, one name across floating plates, target card, status strip and battle log.
+		var raw_name := str(u.get("name", ""))
+		var plate_name: String = raw_name if raw_name != "" else _class_label(u["cls"])
 		var parts := ShipSections.read(u)
 		_plate_state[u["id"]] = {"name": plate_name, "friend": friend, "sections": parts,
 			"nemesis": not friend and bool(u.get("nemesis", false)),
@@ -7937,7 +7932,7 @@ func _on_key(k: int) -> void:
 		if gfx != null and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
 		return
-	if k in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_Q, KEY_E, KEY_BACKSPACE, KEY_B, KEY_X, KEY_G]:
+	if k in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_Q, KEY_E, KEY_BACKSPACE, KEY_B, KEY_U, KEY_X, KEY_G]:
 		# Keep the handover guard at keypress time, so an early Space never becomes an End after the worker.
 		if k == KEY_SPACE and Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
 			return
@@ -7947,22 +7942,22 @@ func _on_key(k: int) -> void:
 		KEY_K:
 			_skip_current_camera_kind()
 		KEY_ESCAPE:
-			# F1: Esc drops the newest thing first (an ability or boarding pick, a wing pick, the plan or target, the armed
-			# weapon, the ship you were looking at); the ship that is up stays up. With nothing to drop it opens the menu.
+			# Issue 4054: Esc is layered so closing a pinned target card never wipes the planned shot.
+			# 1st Esc closes only the pinned card; 2nd Esc clears the plan.
 			if mode != "":
 				mode = ""
 			elif wing_sel != "":
 				wing_sel = ""
 				hud.toast("Wing order cancelled.")
+			elif _pinned_uid != "" or _hud_is_target_pinned():
+				_pinned_uid = ""
+				inspect = ""
+				_hud_unpin_target()
 			elif plan != null or target != "" or not aims.is_empty():
 				_cancel("esc")
 				return
 			elif armed >= 0:
 				armed = -1
-			elif _pinned_uid != "" or _hud_is_target_pinned():
-				_pinned_uid = ""
-				inspect = ""
-				_hud_unpin_target()
 			elif inspect != "":
 				inspect = ""
 			else:
@@ -8010,6 +8005,12 @@ func _on_key(k: int) -> void:
 			_rotate(1)
 		KEY_B:
 			_order("brace")
+		KEY_U:
+			if sel != "" and _can_act():
+				var su := _sel_unit()
+				if not su.is_empty() and su.get("ab") != null and str(su.get("ab")) != "launch":
+					if bool(_ui(sel).get("ability", {}).get("useful", false)):
+						_on_action("ability", null)
 		KEY_X:
 			_ram_press()
 		KEY_G:
@@ -8395,12 +8396,16 @@ func _on_click() -> void:
 	if not _can_act() or not _api_join():
 		return
 	if hover.x == 99999:
-		if plan != null or target != "" or not aims.is_empty():
-			_cancel("click")
-		elif _pinned_uid != "" or _hud_is_target_pinned() or inspect != "":
+		if _pinned_uid != "" or _hud_is_target_pinned():
 			_pinned_uid = ""
 			inspect = ""
 			_hud_unpin_target()
+			sfx.play("ui_cancel")
+			_refresh_ui()
+		elif plan != null or target != "" or not aims.is_empty():
+			_cancel("click")
+		elif inspect != "":
+			inspect = ""
 			sfx.play("ui_cancel")
 			_refresh_ui()
 		return
@@ -8534,13 +8539,18 @@ func _on_click() -> void:
 		sfx.play("ui_click")
 		_refresh_ui()
 		return
-	if plan != null or target != "" or not aims.is_empty():
-		_cancel("click")
-		return
-	if _pinned_uid != "" or _hud_is_target_pinned() or inspect != "":
+	if _pinned_uid != "" or _hud_is_target_pinned():
 		_pinned_uid = ""
 		inspect = ""
 		_hud_unpin_target()
+		sfx.play("ui_cancel")
+		_refresh_ui()
+		return
+	if plan != null or target != "" or not aims.is_empty():
+		_cancel("click")
+		return
+	if inspect != "":
+		inspect = ""
 		sfx.play("ui_cancel")
 		_refresh_ui()
 
@@ -9230,9 +9240,9 @@ func _legend() -> void:
 func _ship_tip(u: Dictionary) -> String:
 	var col := "#52f0c4" if u["side"] == "player" else "#c4a4ff"
 	var d: Dictionary = disp.get(u["id"], {"hp": u["hp"], "sh": u["sh"]})
-	var t := "[b][color=%s]%s%s[/color][/b]\n[color=#a7b09d]%s[/color]\nHull [color=#ffad3b]%s/%s[/color]" % [col, "\u2605 " if u["flagship"] else "", str(u["name"]), _class_label(u["cls"]), Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"])]
+	var t := "[b][color=%s]%s%s[/color][/b]\n[color=#a7b09d]%s[/color]\nHull [color=#ffad3b]%s / %s[/color]" % [col, "\u2605 " if u["flagship"] else "", str(u["name"]), _class_label(u["cls"]), Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"])]
 	if float(u["shMax"]) > 0:
-		t += "   Shield pool [color=#92b8e8]%d[/color]/%d" % [int(_z0(u.get("shp"))), int(u["shMax"])]
+		t += "   Shield pool [color=#92b8e8]%d[/color] / %d" % [int(_z0(u.get("shp"))), int(u["shMax"])]
 		# issue 3225 item 2: name the sides in words, and say nothing when none catch (was raw "sides 0 0 0 0")
 		var sh: Array = d.get("sh", [])
 		if sh.size() >= 4 and (sh as Array).any(func(v) -> bool: return int(v) > 0):
@@ -9463,6 +9473,8 @@ func _on_action(name: String, arg) -> void:
 			_refresh_ui()
 		"top":
 			cam.toggle_top()
+			if hud != null and hud.menu != null:
+				_open_menu(hud.menu_row())
 		"speed":
 			user_speed = 0.45 if user_speed >= 1.0 else 1.0
 			_save_opts()
@@ -9771,7 +9783,7 @@ func _check_round_write(wait := false) -> void:
 func _open_menu(row := -1) -> void:
 	_submit_round_snapshot(true)
 	_check_round_write(true)
-	var items: Array = [["Resume", "menu_close"]]
+	var items: Array = [["Resume", "menu_close"], ["---"]]
 	items.append(["Sound: %s" % ("on" if sfx.on else "off"), "opt", "sound"])
 	items.append(["Speed: %s" % ("fast" if user_speed < 1.0 else "normal"), "opt", "speed"])
 	items.append(["Movement: %s" % movement, "opt", "movement"])
@@ -9781,16 +9793,18 @@ func _open_menu(row := -1) -> void:
 	items.append(["Teaching tips: %s" % ("off" if tips_off else "on"), "opt", "tips"])
 	items.append(["Reduce flashing: %s" % ("on" if reduce_flashing else "off"), "opt", "flash"])
 	items.append(["Reduce motion: %s" % ("on" if reduce_motion else "off"), "opt", "motion"])
-	items.append(["UI scale: %s" % _ui_scale_name(), "opt", "uiscale"])
+	items.append(["UI scale: %s" % _ui_scale_name().to_lower(), "opt", "uiscale"])
 	items.append(["Screen shake: %s" % ("full" if shake_scale >= 1.0 else ("reduced" if shake_scale > 0.0 else "off")), "opt", "shake"])
+	items.append(["---"])
 	items.append(["Threat map: %s" % ("on" if threat_on else "off"), "opt", "threat"])
 	items.append(["Reach hatching: %s" % ("on" if danger_on else "off"), "opt", "danger"])
 	items.append(["Firing arcs: %s" % ("on" if arcs_on else "off"), "opt", "arcs"])
 	# issue 271 (E1): the view keys that left the screen are listed here (they still work: T, Z, R, Esc)
-	items.append(["Top-down view (T)", "top"])
+	items.append(["Top-down view: %s (T)" % ("on" if (cam != null and cam.topdown) else "off"), "top"])
 	if board != null and BL.current() == "cine":
 		items.append(["Tactical grid: %s (Z)" % ("on" if BL.tactical else "off"), "grid"])
 	items.append(["Controls", "keys"])
+	items.append(["---"])
 	if external and not in_campaign:
 		items.append(["Quit to title", "to_title"])
 	elif in_campaign and round_save_cb.is_valid() and round_saved > 0:
@@ -10336,11 +10350,11 @@ func _panel_info(player_only := false) -> Dictionary:
 	var base_sp := int(_z0(ru.get("speed")))
 	var eng_pen := int(_z0((ru.get("st") if ru.get("st") is Dictionary else {}).get("engine")))
 	var cur_max_sp := maxi(1, base_sp - eng_pen)
-	var stats := "Hull [color=#ffad3b]%s/%s[/color]   Armor %d%%   Evasion %d\nMovement %d of %d   Turns %d" % [Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"]), int(round(float(ru.get("armor", 0)) * 100.0)), int(_z0(ru.get("ev"))), mleft, base_sp, int(u["turnsLeft"])]
+	var stats := "Hull [color=#ffad3b]%s / %s[/color]   Armor %d%%   Evasion %d\nMovement %d of %d   Turns %d" % [Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"]), int(round(float(ru.get("armor", 0)) * 100.0)), int(_z0(ru.get("ev"))), mleft, base_sp, int(u["turnsLeft"])]
 	if u.get("fired", false) and mleft < int(u["mp"]):
 		stats += "\n[color=#7c8674]Fired.%s[/color]" % (" Movement left: %d." % mleft if mleft > 0 else "")
 	if u.get("crew") != null:
-		stats += "   Crew %d/%d" % [int(u["crew"]), int(u["crewMax"])]
+		stats += "   Crew %d / %d" % [int(u["crew"]), int(u["crewMax"])]
 	if u["braced"]:
 		stats += "\n[color=#9fd4ff]Braced: hull damage −40% until its next turn.[/color]"
 	if u["burning"]:
@@ -10866,8 +10880,10 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		data["hull_fraction"] = clampf(float(d.get("hp", u["hp"])) / maxf(1.0, float(u["maxHp"])), 0.0, 1.0)
 		data["odds"] = plate_odds.get(str(id), -1) if not data["friend"] else -1   # issue 3111 run 2: the best ready gun's chance on each enemy in reach
 		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
-		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority,
-			_ship_hull_box(sv, vs) if full and not behind else Rect2())
+		var hull_avoid := _ship_hull_box(sv, vs) if not behind else Rect2()
+		if not full and hull_avoid.has_area():
+			hull_avoid = hull_avoid.grow(3.0 * hud.k)
+		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority, hull_avoid)
 		if str(id) == bracket_id and not kill_cut and not data["friend"]:
 			target_box = _ship_target_box(sv, vs)
 	hud.plates_root.place(blockers, vs, hud.k, target_box, bracket_firing)
@@ -11062,43 +11078,73 @@ func _marks_overlap(cells: PackedVector2Array, radius: float, other: Dictionary)
 
 # floating numbers, the bot's turn and its trace: every frame, plates or not
 func _float_step(dt: float) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var bottom_limit := vs.y - 6.0 * float(hud.k)
+	if hud != null and hud.ledger != null and hud.ledger.sheet_r.has_area():
+		bottom_limit = minf(bottom_limit, hud.ledger.sheet_r.position.y - 4.0 * float(hud.k))
 	for i in range(floats.size() - 1, -1, -1):
 		var f: Dictionary = floats[i]
 		f.t += dt
 		var lbl: Label = f.lbl
-		var quiet := bool(f.get("quiet", false))
-		var r: float = f.t if quiet else float(f.get("rise_from", 0.0))
-		var lift: float = 2.0 * (1.0 - exp(-r * 8.0)) + (f.t - r) * 6.0
-		var wp: Vector3 = (f.pos as Vector3) + Vector3(0, 4.0 + lift, 0)
-		lbl.visible = not cam.is_position_behind(wp)
-		var fp := cam.unproject_position(wp)
-		var pc = hud.plates.get(str(f.get("id", ""))) if f.has("id") else null
+		var fid := str(f.get("id", ""))
+		var pc = hud.plates.get(fid) if fid != "" else null
 		if pc != null and is_instance_valid(pc) and (pc as Control).visible:
-			# a ship's numbers start above its name plate and rise from there, never across it (run 2 pictures)
+			# Issue 4054: keep combat callouts tightly attached to the struck ship's plate (underneath it by default)
+			# so enemy losses like "Engines destroyed" never drift across a friendly ship nearby.
+			lbl.visible = true
 			var plate_rect: Rect2 = (pc as Control).get_rect()
-			var base := minf(fp.y + lbl.size.y * 0.5, plate_rect.position.y - 4.0 * hud.k)
-			lbl.position = Vector2(clampf(fp.x, plate_rect.position.x, plate_rect.end.x) - lbl.size.x * 0.5, base - lbl.size.y + f.dy)
+			var gap_k := 4.0 * float(hud.k)
+			var drift := clampf(float(f.t) * 8.0 * float(hud.k), 0.0, 10.0 * float(hud.k))
+			var anchor_below := plate_rect.end.y + gap_k + lbl.size.y + drift <= bottom_limit
+			var fx := clampf(plate_rect.get_center().x - lbl.size.x * 0.5, 4.0, maxf(4.0, vs.x - lbl.size.x - 4.0))
+			var fy := (plate_rect.end.y + gap_k + drift) if anchor_below else (plate_rect.position.y - gap_k - lbl.size.y - drift)
+			lbl.position = Vector2(roundf(fx), roundf(fy))
+			f["below"] = anchor_below
+			f["plate"] = plate_rect
 		else:
-			lbl.position = fp - lbl.size * 0.5 + Vector2(0, f.dy)
+			var quiet := bool(f.get("quiet", false))
+			var r: float = f.t if quiet else float(f.get("rise_from", 0.0))
+			var lift: float = minf(4.0, 1.5 * (1.0 - exp(-r * 8.0)) + (f.t - r) * 2.5)
+			var wp: Vector3 = (f.pos as Vector3) + Vector3(0, 3.0 + lift, 0)
+			lbl.visible = not cam.is_position_behind(wp)
+			var fp := cam.unproject_position(wp)
+			lbl.position = fp - lbl.size * 0.5 + Vector2(0, clampf(float(f.dy), -24.0 * float(hud.k), 24.0 * float(hud.k)))
+			f["below"] = false
+			f["plate"] = Rect2()
 		var f_end := float(f.get("end", 1.6))
 		# The HUD's separate callout layer stays outside the cut fade (issue 2194).
 		lbl.modulate.a = clampf(f_end - f.t, 0.0, 1.0)
 		if f.t > f_end:
 			lbl.queue_free()
 			floats.remove_at(i)
-	# Issue 3540: keep simultaneous combat floats on the same ship (hull, shield, Fire on deck) vertically separated.
+	# Issue 3540 & 4054: keep simultaneous combat floats vertically separated and clear of other ships' plates.
+	var plate_rects := {}
+	if hud != null and hud.plates_root != null:
+		for pid in hud.plates_root.plates:
+			var pl: Control = hud.plates_root.plates[pid]
+			if is_instance_valid(pl) and pl.visible:
+				plate_rects[str(pid)] = pl.get_rect()
 	var placed: Array[Rect2] = []
 	for f: Dictionary in floats:
 		var lbl: Label = f.lbl
 		if not is_instance_valid(lbl) or not lbl.visible:
 			continue
 		var r := Rect2(lbl.position, lbl.size)
+		var fid := str(f.get("id", ""))
+		var below := bool(f.get("below", false))
 		var pad: float = 2.0 * float(hud.k)
 		for _pass in 4:
 			var moved := false
 			for other: Rect2 in placed:
 				if r.intersects(other):
-					r.position.y = other.position.y - r.size.y - pad
+					r.position.y = (other.end.y + pad) if below else (other.position.y - r.size.y - pad)
+					moved = true
+			for pid in plate_rects:
+				if pid == fid:
+					continue
+				var pr: Rect2 = plate_rects[pid]
+				if r.intersects(pr):
+					r.position.y = (pr.end.y + pad) if below else (pr.position.y - r.size.y - pad)
 					moved = true
 			if not moved:
 				break
@@ -11124,8 +11170,15 @@ func _float_step(dt: float) -> void:
 func _float(id, text: String, col: Color, dy := 0.0) -> void:
 	if not views.has(id):
 		return
-	_float_at(_pos(id), text, col, dy)
+	var side := _side(id)
+	var final_col := col
+	# Issue 4054: tint enemy damage and section-loss callouts enemy red (GS.NEM) so they never read as player ship hits.
+	if side == "enemy" and not text.contains("shield") and not text.contains("Shield") \
+			and text != "Miss" and text != "Near miss" and text != "Risen" and text != "Reassembled" and text != "Folded":
+		final_col = Color("#ff6050")
+	_float_at(_pos(id), text, final_col, dy)
 	floats[-1]["id"] = str(id)
+	floats[-1]["side"] = side
 
 
 func _float_at(pos: Vector3, text: String, col: Color, dy := 0.0) -> void:
@@ -11390,7 +11443,7 @@ static func _section_damage_summary(parts: Array[Dictionary]) -> String:
 		elif float(part.get("fraction", 1.0)) < 0.999:
 			var hp_i := roundi(float(part.get("hp", 0.0)))
 			var mx_i := maxi(1, roundi(float(part.get("max", 1.0))))
-			dmg_items.append("%s %d/%d" % [lbl, hp_i, mx_i])
+			dmg_items.append("%s %d / %d" % [lbl, hp_i, mx_i])
 	return " · ".join(dmg_items)
 
 

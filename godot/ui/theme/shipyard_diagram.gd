@@ -766,31 +766,39 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 			draw_line(start_pt, elbow, SYTheme.CALLOUT_LINE, stroke, true)
 			draw_line(elbow, anchor, SYTheme.CALLOUT_LINE, stroke, true)
 
-	# Top-right note for two-hex hulls: rules.gd measures distance from nearest occupied hex (bow or stern)
+	# Top-right note for two-hex hulls: subtle dark backing keeps the outer range ring clear of text (issue 4054).
+	var pad_bg := float(Kit.px(4.0, k))
+	var asc := body.get_ascent(fs)
+	var desc := body.get_descent(fs)
+	var bg_col := Color(0.06, 0.08, 0.10, 0.90)
 	if _is_two_hex:
 		var nom := "Nominal (2-hex hull)"
 		var nom_w := body.get_string_size(nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-		var nx := maxf(center.x + float(Kit.px(20.0, k)), w_box - nom_w - float(Kit.px(4.0, k)))
-		draw_string(body, Vector2(nx, float(Kit.px(22.0, k))), nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
+		var nx := maxf(center.x + float(Kit.px(20.0, k)), w_box - nom_w - float(Kit.px(6.0, k)))
+		var ny := float(Kit.px(22.0, k))
+		draw_rect(Rect2(nx - pad_bg, ny - asc - pad_bg * 0.5, nom_w + pad_bg * 2.0, asc + desc + pad_bg), bg_col)
+		draw_string(body, Vector2(nx, ny), nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
 
-	# Bottom-right: All-round / Flak weapon
+	# Bottom-right: All-round / Flak weapon (subtle dark backing clears outer range rings + US spelling)
 	if rep.has("T"):
 		var t_w: Dictionary = rep["T"]
 		var fl_name := str(t_w["name"])
-		var fl_sub := "%d hex point defence" % int(t_w["max_range"]) if t_w["kind"] == "flak" else "%d hex all-round" % int(t_w["max_range"])
+		var fl_sub := "%d hex point defense" % int(t_w["max_range"]) if t_w["kind"] == "flak" else "%d hex all-round" % int(t_w["max_range"])
 		var w1 := body.get_string_size(fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var w2 := body.get_string_size(fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var block_w := maxf(w1, w2)
-		var rx := maxf(center.x + float(Kit.px(26.0, k)), w_box - block_w - float(Kit.px(4.0, k)))
-		var y2 := h_box - float(Kit.px(4.0, k))
+		var rx := maxf(center.x + float(Kit.px(26.0, k)), w_box - block_w - float(Kit.px(6.0, k)))
+		var y2 := h_box - float(Kit.px(6.0, k))
 		var y1 := y2 - line_h
-		draw_string(body, Vector2(rx, y1), fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
-		draw_string(body, Vector2(rx, y2), fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
+		var box_r := Rect2(rx - pad_bg, y1 - asc - pad_bg * 0.5, block_w + pad_bg * 2.0, (y2 - y1) + asc + desc + pad_bg)
 		var ring_r := float(t_w["max_range"]) * px_per_hex
-		var target_pt := Vector2(rx - float(Kit.px(6.0, k)), y1 - float(Kit.px(5.0, k)))
+		var target_pt := Vector2(box_r.position.x - float(Kit.px(2.0, k)), y1 - float(Kit.px(5.0, k)))
 		var dir := (target_pt - center).normalized()
 		var p_ring := center + dir * ring_r
 		draw_line(p_ring, target_pt, SYTheme.FLAK_EDGE, stroke, true)
+		draw_rect(box_r, bg_col)
+		draw_string(body, Vector2(rx, y1), fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
+		draw_string(body, Vector2(rx, y2), fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
 
 
 static func _short_weapon_name(full: String, arc: String, kind: String) -> String:
