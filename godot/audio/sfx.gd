@@ -490,7 +490,8 @@ func _layers(name: String, cue: Dictionary, variant := "", take := -1) -> Array:
 		vl = _layers(name + ":" + variant, vc, "", take)
 		if take >= 0 and vl.is_empty():
 			return []
-		if bool(vd.get("replace", false)) and not vl.is_empty():
+		# A replace variant owns the whole sound; never fall back to base layers while its clip is still loading.
+		if bool(vd.get("replace", false)):
 			return vl
 	var out: Array = []
 	var sampled := false
@@ -1028,6 +1029,7 @@ func _reap_voices(voices: Array, now: float) -> void:
 
 func stop_all(parking := false) -> void:
 	_pending_generation += 1
+	_late_beds.clear()
 	last.clear()
 	_pend.clear()
 	_played.clear()
@@ -1068,7 +1070,9 @@ func stop_all(parking := false) -> void:
 		_gun_frame = -1
 	else:
 		for player in _terrain_beds.values():
-			player.queue_free()
+			if is_instance_valid(player):
+				player.stop()
+				player.queue_free()
 	_terrain_beds.clear()
 
 
@@ -1355,7 +1359,7 @@ func _start_bridge() -> void:
 	_amb.volume_db = -60.0
 	_amb.play(randf() * st.get_length() * 0.5)
 	# Issue 1752: the bridge bed (amb_bridge_bed) replaces the room tone; 0.113 matches the old 0.032 tone's level
-	create_tween().tween_property(_amb, "volume_db", linear_to_db(0.113), 5.0)
+	_amb.create_tween().tween_property(_amb, "volume_db", linear_to_db(0.113), 5.0)
 
 
 # Issue 3055: a battle stage parks between battles. The room tone goes with the battle, so the next one fades it in fresh.
@@ -1388,4 +1392,4 @@ func terrain_bed(name: String, random_offset := false) -> void:
 	_terrain_beds[name] = player
 	player.volume_db = -60.0
 	player.play(randf() * stream.get_length() if random_offset else 0.0)
-	create_tween().tween_property(player, "volume_db", linear_to_db(float(c["g"]) * float(layers[0].g)), 4.0)
+	player.create_tween().tween_property(player, "volume_db", linear_to_db(float(c["g"]) * float(layers[0].g)), 4.0)
