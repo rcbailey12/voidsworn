@@ -344,6 +344,9 @@ const ROW_GROUPS = [
     'tools/colab/', 'godot/rules/', 'docs/ship_pipeline/ship_job/wrappers/',
     ...opusFiles(['find_python', 'ship_job_folder_lock_fixture', 'ship_job_pin_fixture', 'ship_recipe_lock_fixture',
       'job_bat_lint', 'pc_ephemeral_lint'])]),
+  // #4043: the hull decimation selftest builds its ship in a temporary folder and reads no game data.
+  opusGroup('hull decimation tests', ['decimate_hull_glb_tests'],
+    ['tools/recipe/decimate_hull_glb.py', 'tools/recipe/decimate_hull_glb_selftest.py']),
   opusGroup('VFX bake tests', ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'],
     ['tools/blender/vfx/', 'tools/pc/', ...opusFiles(['find_python', 'job_bat_lint', 'pc_ephemeral_lint'])]),
   { what: 'Claude hook tests', rows: ['guard.test.cjs'], inputs: ['.claude/hooks/', '.claude/settings.json',
@@ -412,6 +415,7 @@ function selfTest() {
     [['godot/project.godot'], true, ['GPU slots', naming]],
     [['tools/pc/runner_common.ps1'], false, pcGroups],
     [['tools/recipe/kit.py'], false, [ship, jobs]],
+    [['tools/recipe/decimate_hull_glb.py'], false, [ship, jobs, 'hull decimation tests']],
     [['contrib/opus/tools/memory_lint.js'], false, [ci]],
     [['contrib/opus/tools/helper_clone_tests.js'], false, [pc, ci]],
     [['contrib/opus/tools/test_teardown.js'], false, [pc, 'ephemeral cleanup', 'GPU slots', ci]],
