@@ -1,5 +1,5 @@
 Saved manifest before: 268eb5dbc38143ef1c838d07fdca1f6822f41e42c8124341ceabb51595b28e91
-Saved manifest after: 0cedecb9151ef5af37edd53e5b7f911f21386fe9b57f53801763e57c27697bf5
+Saved manifest after: d409173e035d10bd9375a6160ccf7eabe259f58813689a043a8bc4eb8166dcc4
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
@@ -1194,7 +1194,7 @@ FAIL battle r1653_spare
 FAIL battle r1653_ram
   turn 0, round 1, after tick player; unit x04 (player c_marauder)
   state.units[0].fullAhead: false -> <missing>
-  later changed records: 182; total records: 178 -> 183
+  later changed records: 187; total records: 178 -> 188
 FAIL battle r1653_mirror
   turn 0, round 1, after tick player; unit x05 (player penitent)
   state.units[0].fullAhead: false -> <missing>
@@ -1525,4 +1525,4 @@ FAIL battle r1651_cmdoverride
   later changed records: 70; total records: 71 -> 70
 FAIL file threat_s4.json
   map.2.-1,10: "407b428f5c28f5c3" -> "407cb5c28f5c28f7"
-FAIL: saved Godot results; 380 battles checked, 380 changed, 1 other files changed, 381 failures; 96.493 s
+FAIL: saved Godot results; 380 battles checked, 380 changed, 1 other files changed, 381 failures; 49.200 s

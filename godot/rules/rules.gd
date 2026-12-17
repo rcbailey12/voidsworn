@@ -4992,7 +4992,8 @@ func boardTargets(u) -> Array:
 		if not okB: return []   # Grax T2b and capstone 2: board after firing
 	var o = []
 	for t in alive("enemy" if u["side"] == "player" else "player"):
-		if jt(t.get("isSq")) or z0(t.get("crew")) <= 0 or not jt(t.get("crewMax")): continue
+		if jt(t.get("isSq")) or not jt(t.get("crewMax")): continue
+		if z0(t.get("crew")) <= 0 and not boardCanCaptureOrScuttle(u, t): continue
 		if hdist(u, t) != 1 or (first != null and first["id"] == t["id"]): continue
 		if boardOnlyHolds(t) and not _canRaidGuard(u, t): continue
 		o.append(t)

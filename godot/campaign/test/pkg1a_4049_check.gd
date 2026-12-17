@@ -650,7 +650,13 @@ func _test_group4_combat_clarity() -> void:
 	check(raids.size() == 1 and raids[0].chance == 0, "A high-crew ship can be raided at zero capture chance")
 	ebd.crew = 0
 	api_bd.version += 1
-	check(api_bd.ui_info(pbd.id).board.is_empty(), "Board omits targets with no crew")
+	raids = api_bd.ui_info(pbd.id).board
+	check(raids.size() == 1 and raids[0].target == ebd.id and raids[0].chance == 100,
+		"Board offers a crewless enemy ship at 100% capture")
+	ebd.boss = true
+	api_bd.version += 1
+	check(api_bd.ui_info(pbd.id).board.is_empty(), "Board omits a crewless ship with a protected bridge")
+	ebd.boss = false
 	ebd["crew"] = 2
 	api_bd.version += 1
 	check(not (api_bd.ui_info(pbd["id"])["board"] as Array).is_empty(),
