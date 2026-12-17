@@ -1939,6 +1939,7 @@ static var session_cut_off := false   # not GPU: a switch for checks that need a
 
 
 static func clear_static() -> void:
+	CUT_CACHE.flush_writes()
 	_session_cuts.clear()
 	_session_cut_count = 0
 	_cut_helper_lock.lock()
@@ -2148,16 +2149,16 @@ static func _disk_cut(work: CutWork, abort: CutAbort, key: String) -> bool:
 	return true
 
 
-# The entry for a finished cold cut, made before its pieces are published, or empty when it cannot be kept.
-static func _disk_pack(work: CutWork, pieces: Array, key: String) -> PackedByteArray:
+# The plain-data payload for a finished cold cut, made before its pieces are published, or empty when it cannot be kept.
+static func _disk_payload(work: CutWork, pieces: Array) -> Dictionary:
 	if pieces.is_empty() or not work.lods_skipped():
-		return PackedByteArray()
+		return {}
 	var mats := _cut_mats(work.inputs)
-	var indexed = _swap_piece_mats(pieces, mats, true)
-	if indexed == null:
-		return PackedByteArray()
-	return CUT_CACHE.pack(key, {"pieces": indexed, "route": work.split_route, "mat_count": mats.size(),
-		"proxy_surfaces_cut": work.proxy_surfaces_cut, "cut_usec": work.cut_usec, "hulls_usec": work.hulls_usec})
+	var indexed: Variant = _swap_piece_mats(pieces, mats, true)
+	if is_same(indexed, null):
+		return {}
+	return {"pieces": indexed, "route": work.split_route, "mat_count": mats.size(),
+		"proxy_surfaces_cut": work.proxy_surfaces_cut, "cut_usec": work.cut_usec, "hulls_usec": work.hulls_usec}
 
 
 # Issue 3055: an untouched cover cut can go back to the stage. A ship must own its piece materials
@@ -2613,13 +2614,19 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 			if is_same(mesh, null):
 				return
 			base_meshes.append(mesh)
-	# Issue 3990: packed while this worker still owns the pieces alone; written once they are published.
-	var disk_bytes := _disk_pack(work, pieces, disk_key) if not disk_key.is_empty() else PackedByteArray()
+	# Capture plain data under sole ownership. Only Pass 4 publishes before packing and writing.
+	var disk_payload := _disk_payload(work, pieces) if not disk_key.is_empty() else {}
+	var background := not disk_payload.is_empty() and CUT_CACHE.pass4_enabled()
+	var disk_bytes := PackedByteArray()
+	if not disk_payload.is_empty() and not background:
+		disk_bytes = CUT_CACHE.pack(disk_key, disk_payload)
 	# Issue 2336: a death can use the base even if a native LOD call is already in flight.
 	# From here the worker only reads the published base. It never changes a mesh main might have claimed.
 	if not abort.publish_base(work, pieces, base_meshes):
 		return
-	if not disk_bytes.is_empty():
+	if background:
+		CUT_CACHE.write_async(disk_key, disk_payload)
+	elif not disk_bytes.is_empty():
 		CUT_CACHE.write(disk_key, disk_bytes)
 	var lods: Array = []
 	for pc: Dictionary in pieces:
@@ -3778,6 +3785,13 @@ static func _run_cut_batch(work: Callable, count: int, lanes: int, label: String
 	_lane_budget_lock.unlock()
 
 
+# Hull parts and debris sources share the cutter's budget and main-thread reaper.
+# With no spare lanes the parent runs every item itself.
+static func run_load_batch(work: Callable, count: int, label: String) -> void:
+	var lanes := _reserve_cut_lanes(count - 1, true)
+	_run_cut_batch(work, count, lanes, label)
+
+
 # Issue 3499: Godot 4.7.2's GDScript VM caches OPCODE_OPERATOR signatures into shared bytecode without atomic
 # ordering across threads. Worker-reachable cut and seal functions avoid `!= null`, `== null`, `not <Object>`,
 # `not <Variant>`, and untyped binary operators so every operator compiles to the static OPCODE_OPERATOR_VALIDATED path.
@@ -3797,9 +3811,12 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	# 5.4 s, longer than a capital's 2.67 s death, so a kill before the cut was ready lost its pieces.
 	var surfs: Array = job["surfs"]
 	# Direct calls are serial references. A worker's owner arms the main-thread FX reaper before submitting it.
-	var parallel := not cut_serial and WorkerThreadPool.get_caller_task_id() >= 0 and (is_same(progress, null) or progress.use_helpers)
+	# Godot reports a group item through get_caller_group_id() only, even inside another task.
+	var worker := WorkerThreadPool.get_caller_task_id() >= 0 or WorkerThreadPool.get_caller_group_id() >= 0
+	var parallel := not cut_serial and worker and (is_same(progress, null) or progress.use_helpers)
 	var lanes := 0
-	if parallel and not plan.is_empty() and surfs.size() > 1:
+	var parallel_surfaces := parallel and (not plan.is_empty() or HULL.cold_load4())
+	if parallel_surfaces and surfs.size() > 1:
 		# Leave capacity for block work only when there is a dense surface.
 		var share := share_lanes
 		for sd: Dictionary in surfs:
@@ -3808,11 +3825,16 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			if idx is PackedInt32Array and (idx as PackedInt32Array).size() >= CUT_BLOCK_TRIS * 6:
 				share = true
 				break
+			var verts: Variant = arrays[Mesh.ARRAY_VERTEX]
+			var nonindexed := is_same(idx, null) or (idx is PackedInt32Array and (idx as PackedInt32Array).is_empty())
+			if nonindexed and verts is PackedVector3Array and (verts as PackedVector3Array).size() >= CUT_BLOCK_TRIS * 6:
+				share = true
+				break
 		lanes = _reserve_cut_lanes(surfs.size() - 1, share)
 	if lanes == 0:
 		for sd: Dictionary in surfs:
 			if not is_same(abort, null) and abort.cancelled(): return []
-			_cut_surface(job, sd, pieces, ns, plan, warp, seeds, abort, progress, parallel)
+			_cut_surface(job, sd, pieces, ns, plan, warp, seeds, abort, progress, parallel_surfaces)
 	else:
 		var parts: Array = []
 		for i in surfs.size():
@@ -3821,7 +3843,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 			var sd_i: Dictionary = surfs[i]
 			var part_i: Dictionary = parts[i]
 			var part_pieces: Array = part_i["pieces"]
-			_cut_surface(job, sd_i, part_pieces, ns, plan, warp, seeds, abort, progress, parallel),
+			_cut_surface(job, sd_i, part_pieces, ns, plan, warp, seeds, abort, progress, parallel_surfaces),
 			surfs.size(), lanes, "death cut surfaces")
 		for part: Dictionary in parts:
 			if not is_same(abort, null) and abort.cancelled(): return []
@@ -3838,6 +3860,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 				var src_pts: PackedVector3Array = src["pts"]
 				pts.append_array(src_pts)
 				pc["pts"] = pts
+				_append_edge_sites(pc, src["edge"])
 	# each piece seals its own boundary loops (no shared state), so the pieces seal side by side too
 	if not is_same(abort, null) and abort.cancelled(): return []
 	if not is_same(progress, null):
@@ -4143,10 +4166,14 @@ static func _classify_block(begin: int, end: int, idx: PackedInt32Array, vl: Pac
 	var ns := pieces.size()
 	var n_main_cut := int(plan.get("n_main", ns))
 	var needs_center := (not labelled and tri_piece.is_empty()) or not open_wounds.is_empty()
+	var collect_edge := not labelled and plan.is_empty()
 	var proxy_assigned_tris := 0
 	var buckets: Array[PackedInt32Array] = []
+	var edges: Array[PackedVector3Array] = []
 	for c in ns:
 		buckets.append(PackedInt32Array())
+		if collect_edge:
+			edges.append(PackedVector3Array())
 	for t in range(begin * 3, end * 3, 3):
 		if (t & 1023) == 0 and not is_same(abort, null) and abort.cancelled(): return {}
 		var a := idx[t]
@@ -4198,17 +4225,27 @@ static func _classify_block(begin: int, end: int, idx: PackedInt32Array, vl: Pac
 		buckets[best].append(a)
 		buckets[best].append(cc if flip else b)
 		buckets[best].append(b if flip else cc)
-		# Only the serial, unplanned rupture collects these first 64 sites.
-		if not labelled and plan.is_empty() and sqrt(bd2) - sqrt(bd) < 0.6:
-			var pc: Dictionary = pieces[best]
-			var edge: PackedVector3Array = pc["edge"]
-			if edge.size() >= 64: continue
-			edge.append(q)
-			pc["edge"] = edge
-	return {"buckets": buckets, "hits": proxy_assigned_tris}
+		# Issue 4051: collect up to 64 edge sites per block locally so parallel blocks and surfaces merge in exact serial order.
+		if collect_edge and sqrt(bd2) - sqrt(bd) < 0.6:
+			var e_arr: PackedVector3Array = edges[best]
+			if e_arr.size() < 64:
+				e_arr.append(q)
+				edges[best] = e_arr
+	return {"buckets": buckets, "hits": proxy_assigned_tris, "edges": edges}
 
 
-# One surface of the hull, cut into the given pieces (issue 1232: on its own worker when the cut has a plan).
+# Merge in source order at both block and surface boundaries. A piece only uses the first 64 sites.
+static func _append_edge_sites(piece: Dictionary, sites: PackedVector3Array) -> void:
+	if sites.is_empty():
+		return
+	var edge: PackedVector3Array = piece["edge"]
+	var room := 64 - edge.size()
+	if room > 0:
+		edge.append_array(sites if sites.size() <= room else sites.slice(0, room))
+		piece["edge"] = edge
+
+
+# One surface of the hull, cut into the given pieces.
 static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int, plan: Dictionary, warp: Array, seeds: PackedVector3Array, abort: CutAbort, progress: CutWork = null, helpers := false) -> void:
 	if not is_same(abort, null) and abort.cancelled(): return
 	var start := Time.get_ticks_usec()
@@ -4282,9 +4319,10 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			if e.has_cut(): liners.append(LinerWound.new(e))
 	var pre: PackedInt32Array = PROXY.plan_pieces(vl, idx, plan, _piece_at) if not plan.is_empty() and tri_piece.is_empty() and whole_piece < 0 else PackedInt32Array()
 	var nt := idx.size() / 3
-	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers and not labelled and not plan.is_empty() and nt >= CUT_BLOCK_TRIS * 2 else 1
+	var blocks := ceili(float(nt) / CUT_BLOCK_TRIS) if helpers and not labelled and nt >= CUT_BLOCK_TRIS * 2 else 1
 	var lanes := _reserve_cut_lanes(blocks - 1, true) if blocks > 1 else 0
 	var buckets: Array[PackedInt32Array] = []
+	var collect_edge := not labelled and route_plan.is_empty()
 	if lanes > 0:
 		var results: Array[Dictionary] = []
 		results.resize(blocks)
@@ -4292,7 +4330,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			results[k] = _classify_block(k * CUT_BLOCK_TRIS, mini((k + 1) * CUT_BLOCK_TRIS, nt), idx, vl,
 				tri_piece, pre, whole_piece, flip, labelled, open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, pieces, abort),
 			blocks, lanes, "death cut triangles")
-		# Preserve triangle order within each piece, including first-seen vertex order at block seams.
+		# Preserve triangle order and edge-site order within each piece across block seams.
 		for row: Dictionary in results:
 			if row.is_empty() or (not is_same(abort, null) and abort.cancelled()): return
 			proxy_assigned_tris += int(row["hits"])
@@ -4302,12 +4340,20 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			else:
 				for c in ns:
 					buckets[c].append_array(local[c])
+			if collect_edge:
+				var row_edges: Array[PackedVector3Array] = row["edges"]
+				for c in ns:
+					_append_edge_sites(pieces[c], row_edges[c])
 	else:
 		var row := _classify_block(0, nt, idx, vl, tri_piece, pre, whole_piece, flip, labelled,
 			open_wounds, is_sunward_liner, liners, route_plan, warp, seeds, pieces, abort)
 		if row.is_empty(): return
 		buckets = row["buckets"]
 		proxy_assigned_tris += int(row["hits"])
+		if collect_edge:
+			var row_edges: Array[PackedVector3Array] = row["edges"]
+			for c in ns:
+				_append_edge_sites(pieces[c], row_edges[c])
 
 	var pack_start := Time.get_ticks_usec()
 	# 0 = untouched, -1 = transformed in a previous piece, positive = this piece's index + 1.
