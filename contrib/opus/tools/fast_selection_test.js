@@ -118,8 +118,9 @@ const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_t
 const ciRows = ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests', 'auto_pr_body_tests', 'run_all_checks_live_tests', 'prepush_check_tests'];
 const exportRows = ['look_warnings_tests', 'open_bore_tests', 'detail_check_tests', 'destruct_v2_tests'];
 const shipRows = ['ship_job_tests', 'publish_ship_tests', 'publish_station_tests'];
+const hullDecimateRows = ['decimate_hull_glb_tests'];
 const vfxRows = ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'];
-const tools = [...pcRows, ...ciRows, 'build_manifest_tests', ...exportRows, ...shipRows, ...vfxRows, 'guard.test.cjs'];
+const tools = [...pcRows, ...ciRows, 'build_manifest_tests', ...exportRows, ...shipRows, ...hullDecimateRows, ...vfxRows, 'guard.test.cjs'];
 const bookkeepingRows = ['seat_facts_tests', 'retired_names_lint'];
 // This fixture is independent of the selector so an accidental addition cannot hide in both CLIs.
 const browserRows = [
@@ -139,10 +140,10 @@ try {
     ['docs only', 'docs/fixture.md', [...tools, 'r1_tests', 'naming_lint_game', 'seat_facts_tests', ...browserRows]],
     ['live plan', 'docs/plans/pc/guard.md', [...tools, 'r1_tests', 'naming_lint_game', ...browserRows]],
     ['effects only', 'godot/fx/fx_weapons.gd', [...pcRows.filter(row => row !== 'gpu_slots_tests'), ...ciRows, 'build_manifest_tests', ...shipRows,
-      ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
+      ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', ...bookkeepingRows, ...browserRows]],
     ['recipe only', 'tools/recipe/stage5_fail_selftest.js', [...pcRows, ...ciRows, 'build_manifest_tests',
-      ...vfxRows, 'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
-    ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['build_manifest_tests', ...exportRows,
+      ...hullDecimateRows, ...vfxRows, 'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
+    ['PC tools only', 'tools/pc/lane_tools_refresh.ps1', ['build_manifest_tests', ...exportRows, ...hullDecimateRows,
       'guard.test.cjs', 'r1_tests', 'naming_lint_game', ...bookkeepingRows, ...browserRows]],
     ['browser rules', 'battle.js', [...tools, ...bookkeepingRows]],
   ]) {

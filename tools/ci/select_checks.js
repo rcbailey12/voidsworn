@@ -415,6 +415,7 @@ function selfTest() {
     [['godot/project.godot'], true, ['GPU slots', naming]],
     [['tools/pc/runner_common.ps1'], false, pcGroups],
     [['tools/recipe/kit.py'], false, [ship, jobs]],
+    [['tools/recipe/decimate_hull_glb.py'], false, [ship, jobs, 'hull decimation tests']],
     [['contrib/opus/tools/memory_lint.js'], false, [ci]],
     [['contrib/opus/tools/helper_clone_tests.js'], false, [pc, ci]],
     [['contrib/opus/tools/test_teardown.js'], false, [pc, 'ephemeral cleanup', 'GPU slots', ci]],
