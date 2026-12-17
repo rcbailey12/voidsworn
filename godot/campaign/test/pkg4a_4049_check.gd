@@ -118,8 +118,14 @@ func _offers() -> void:
 	check(View.core_hint(c, rw).is_empty(), "eaten Core shows no lane")
 	c.RUN.eatenCore = null
 	for id in c.boonOfferPool("iron").slice(1): c.RUN.boons.append({"id": id, "r": 0})
-	check(c.rollBoonOffer("iron", 1).size() == 1, "an exhausted third slot cannot put a special first or second")
-	check(View.core_hint(c, rw) == "", "a missing third slot shows no live Duo or legendary")
+	var last_card: String = c.boonOfferPool("iron")[0]
+	var short := c.rollBoonOffer("iron", 0)
+	check(short.size() == 2 and short[0].id == last_card and c.boonOfferDuos("iron").has(short[1].id), "a Duo follows the last ordinary card")
+	check("Duo live: " in View.core_hint(c, rw), "the last Duo is visible on the map")
+	c.RUN.boons.append(short[0])
+	for id in c.boonOfferDuos("iron"): c.RUN.boons.append({"id": id, "r": 0})
+	check(c.boonOfferCan("iron", 1) == ["L_iron"] and "Legendary live: " in View.core_hint(c, rw), "map and reroll agree when only the legendary remains")
+	check(c.rollBoonOffer("iron", 1) == [{"id": "L_iron", "r": 3}] and c.rollBoonOffer("iron", 0).is_empty(), "the final legendary still needs a rare signal")
 	c = _fresh("maren")
 	c.RUN.fleet = [c.newShip("h_picket")]
 	c.RUN.flagUid = c.RUN.fleet[0].uid
@@ -172,9 +178,14 @@ func _chorus() -> void:
 	check(c.derive(legacy) == R.derive(legacy) and c.derive(legacy).maxHp == c.jsround(h.b_razor.hp * 1.1), "an unknown Core keeps legacy growth in both derives")
 	c.RUN.eatenCore = null
 	check(h.b_razor.tn == 3 and h.b_razor.ar == 0.25, "Bladeback has three turns and a quarter armor")
-	check(h.b_razor.ab == "overburn" and h.b_drone.ab == "frenzy" and h.b_razor.w == [["tendril", "T"], ["bioplasma", "F"]], "Bladeback charges on its fitted hardpoints")
+	check(h.b_razor.ab == "frenzy" and h.b_drone.ab == "frenzy" and h.b_razor.cp == 3 and h.b_drone.cp == 1, "both Chorus hulls carry Frenzy")
+	check(h.b_razor.w == [["tendril", "T"], ["tendril", "F"], ["bioplasma", "F"]] and h.b_razor == R.TB.HULLS.b_razor, "Bladeback has two tendrils and forward bile spray in both ports")
 	for id in ["b_razor_s", "b_razor_e"]:
-		check(h[id].ab != h.b_razor.ab and h[id].w != h.b_razor.w, "variant stays distinct " + id)
+		var variant = c.HULL_VARIANTS[id]
+		var expected: Dictionary = h.b_razor.duplicate(true)
+		expected.merge(variant.mod, true)
+		expected.merge({"n": variant.n, "w": variant.w, "variant": id, "base": variant.base}, true)
+		check(h[id] == expected and h[id] == R.TB.HULLS[id] and h[id].w != h.b_razor.w, id + " inherits all unmodified Bladeback stats")
 	c.RUN.sector = 3
 	c.RUN.cpCap = 10
 	c.RUN.bio = 1500
@@ -216,6 +227,8 @@ func _doctrines() -> void:
 			seen.append(fx)
 		check(seen.size() == 24, "all admirals covered")
 	check(c0.ADMIRALS.ashgrove.fx.sqHp == 0.25 and c0.MASTERY_I_FX.ashgrove.sqHp == 0.30, "Ashgrove wing hull, base and Mastery I")
+	check(c0.ADMIRALS.ashgrove.fx.sqPct == 0.40 and c0.MASTERY_I_FX.ashgrove.sqPct == 0.45 and c0.MASTERY_I_FX.ashgrove.spareWings == 2, "Ashgrove wing damage and Mastery I reserves")
+	check(c0.ADMIRALS.matriarch.fx == {"hangar": 1.0, "sqPct": 0.15, "feast": 0.06} and c0.MASTERY_I_FX.matriarch == {"hangar": 1.0, "sqPct": 0.20, "feast": 0.08}, "Matriarch wings gain damage and feed their pod")
 	for id in signatures:
 		var c := _fresh(id)
 		var key = signatures[id]
@@ -232,6 +245,18 @@ func _doctrines() -> void:
 
 func _salvage() -> void:
 	var c := _fresh()
+	var stacked := [c.RELICS.lattice.fx, c.MODULES.spill.fx]
+	check(c.sumFx(stacked).spill == 0.45 and api.R.sumFx(stacked).spill == 0.45, "Lattice and Bleed-Off Capacitor share the spill cap")
+	var founder := _fresh()
+	founder.META.unlocked.founder = true
+	founder.rng.rnd_seed(21)
+	founder.newRun("vex", "voidsworn", {}, false)
+	check(founder.RUN.relics == ["ram"], "a Sunward founder can draw the Iron Ram Charter before ships are added")
+	founder.RUN.fleet = []
+	founder.RUN.relics = []
+	for fac in founder.RUN_FACTIONS:
+		founder.RUN.fac = fac
+		check(founder.relicPool().has("ram") == founder.TB.RAM_FAC.has(fac), fac + " founder roll uses faction ram eligibility")
 	var pool := c.relicPool()
 	check(pool.has("ledger2") and RETIRED.all(func(id): return c.RELICS.has(id) and not pool.has(id)), "retired relics kept for saves and Black Fleet Ledger still drops")
 	c.RUN.relics = RETIRED.duplicate()
@@ -339,6 +364,9 @@ func _battle_triggers() -> void:
 
 func _hunter() -> void:
 	var c := _fresh()
+	var fallback := {"fac": "chorus", "g": "n", "adaptSeen": {"armor": [], "pd": ["battery"]}}
+	for counter_id in ["armor", "pd"]:
+		check("Adapted from its own way of war." in View.hunter_counter(c, fallback, counter_id), "a fallback counter credits the Hunter without inventing a tactic")
 	c.RUN.merge({"nemAssign": ["corsair", "hegemony", "corsair"], "nems": {"corsair": c.newNemesis("corsair")}, "nem": null}, true)
 	var prev = c.nemActive()
 	prev.seen = {"ion": 10}

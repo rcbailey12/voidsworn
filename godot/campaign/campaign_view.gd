@@ -429,7 +429,6 @@ static func core_hint(C, rw: Dictionary) -> String:
 	var core = rw.get("p")
 	if rw.get("k") != "boon" or not C.PATRONS.has(core) or core == C.RUN.get("eatenCore"): return ""
 	var kit: Dictionary = C.fleetKit()
-	if C.boonOfferPool(core, kit).size() < 2: return ""   # No third slot for a special.
 	var hints := PackedStringArray()
 	var count: int = C.coreProtocolCount(core)
 	var legendary = C.eligibleLegendary(core, kit) if count > 0 else null

@@ -281,7 +281,14 @@ def check_hull(code, state, base):
     hp = state['hp']
     old = json.loads(json.dumps(state))
     # Compare the entire unrounded recipe, including all RCS mouth vectors,
-    # turrets, engine geometry and tear paths. Strip only the two L1 records.
+    # turrets, engine geometry and tear paths.
+    if pilot:
+        # The two bow throats used to share slot 1. Only M2's slot number changed.
+        bow = {m['socket']: m for m in old['hp']['muzzles'] if m['socket'] in ('M1', 'M2')}
+        assert bow['M1']['slot'] == 1 and weapons[1] == ('tendril', 'F')
+        assert bow['M2']['slot'] == 2 and weapons[2] == ('bioplasma', 'F')
+        if any(q['socket'] == 'M2' and q['slot'] == 1 for q in base['hp']['muzzles']):
+            bow['M2']['slot'] = 1
     if spitter:
         new = [m for m in hp['muzzles'] if m['socket'] == 'L1']
         assert len(new) == 1 and new[0]['name'] == 'L1_0', new
@@ -406,7 +413,7 @@ def check_hull(code, state, base):
     blocked, depths = [], []
     for m in hp['muzzles']:
         weapon, arc = weapons[m['slot']]
-        if weapon not in ('bioplasma', 'torp'):
+        if weapon not in ('bioplasma', 'torp') and (weapon, arc) != ('tendril', 'F'):
             continue
         aim = Vector(m['aim']).normalized()
         u = aim.orthogonal().normalized()

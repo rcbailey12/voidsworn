@@ -1133,14 +1133,14 @@ func rollBoonOffer(p, minR) -> Array:
 			if x < weight: break
 			x -= weight; at += 1
 		var id = pool[at]; pool.remove_at(at); out.append({"id": id, "r": rollRarity(minR, s, BOONS[id]["p"])})
-	if out.size() < 2: return out   # Only the third slot can carry a Duo or legendary.
+	# Append a special after any remaining ordinary cards, even if it is the only offer.
 	var duos = boonOfferDuos(p, kit); var L = legendaryFor(p, minR, kit); var special = null
 	if L != null: special = {"id": pick(duos), "r": 0} if (not duos.is_empty() and rnd() < 0.45) else {"id": L, "r": 3}
 	elif not duos.is_empty() and (out.size() < 3 or rnd() < 0.45): special = {"id": pick(duos), "r": 0}
 	if special != null:
 		# Duos have a fixed effect. Honour either owner's floor without another random draw.
-		if BOONS[special.id].get("duo", []).any(func(core): return favourTier(core) >= 3): special.r = 1
-		special.r = maxi(int(special.r), int(z0(minR)))
+		if BOONS[special["id"]].get("duo", []).any(func(core): return favourTier(core) >= 3): special["r"] = 1
+		special["r"] = maxi(int(special["r"]), int(z0(minR)))
 		if out.size() >= 3: out[2] = special
 		else: out.append(special)
 	return out
@@ -1149,10 +1149,9 @@ func boonOfferCan(p, minR) -> Array:
 	ensurePatrons()
 	var kit := fleetKit()
 	var pool := boonOfferPool(p, kit)
-	if pool.size() < 2: return pool
 	var L = legendaryFor(p, minR, kit)
 	if L != null:
-		# The third slot is always special here. With two speaker cards, a reroll
+		# The last slot is always special here. With two speaker cards, a reroll
 		# cannot reach another Core's ordinary cards, even if the pool still has them.
 		var own := pool.filter(func(id): return BOONS[id].get("p") == p)
 		if own.size() >= 2: pool = own
@@ -1381,7 +1380,10 @@ func relicUseful(r) -> bool:
 	if r == "spotter": return F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "launch")
 	if r == "lastlight": return F.size() > 1
 	if r == "coolant": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")) and HULLS[s["tpl"]].get("ab") != "launch")
-	if r == "ram": return jt(fleetKit().get("ram"))
+	if r == "ram":
+		# Founder rolls before newRun adds the starting ships.
+		if F.is_empty(): return RUN != null and jt(TB.RAM_FAC.get(RUN.get("fac")))
+		return jt(fleetKit().get("ram"))
 	return true
 # the Logbook can still teach a captain: one below the top rank
 func _logbook_ranks_open() -> bool:
@@ -4264,7 +4266,8 @@ func nemAdaptWhyLine(a, N) -> String:
 		for key in counters[a]:
 			if seen.has(key): used.append(tactics[key])
 		if not used.is_empty(): return "your " + " and ".join(used)
-		return ""
+		# A fallback counter came from the commander, without a matching observation.
+		return nemSay("his own way of war", N)
 
 	return nemSay(nemAdaptWhy(a, N.get("fac") if jt(N) else null), N)
 # #121 (R101): his own lines from NEM_VOICE, through nemSay. A pool's line is chosen without the rules PRNG: the pick turns with how many

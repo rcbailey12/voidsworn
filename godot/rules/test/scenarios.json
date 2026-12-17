@@ -4480,7 +4480,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 37121,
+  "seed": 37141,
   "admiral": "razormaw",
   "fleet": [
    "b_razor",
@@ -5636,7 +5636,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33238,
+  "seed": 33249,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -8531,7 +8531,7 @@
   ],
   "cmdRound": 3,
   "rounds": 5,
-  "seed": 38221,
+  "seed": 38222,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8621,7 +8621,7 @@
   ],
   "cmdRound": 2,
   "rounds": 6,
-  "seed": 38215,
+  "seed": 38220,
   "lineage": {
    "id": "razormaw",
    "picks": [
@@ -8947,7 +8947,7 @@
   ],
   "rounds": 6,
   "cmdRound": 2,
-  "seed": 53045,
+  "seed": 53106,
   "note": "Issue 529: Matriarch The Brood Does Not Stop (matriarch:cap:1): an extra swarm that destroys its target strikes another enemy at half damage",
   "lineage": {
    "id": "matriarch",

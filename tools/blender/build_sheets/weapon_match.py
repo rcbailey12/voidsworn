@@ -141,6 +141,10 @@ def check(ship):
         if fid in slots:
             by_slot.setdefault(slots[fid], []).append(m)
         row = FITS.get(m['weapon'])
+        # The Bladeback fires its forward tendril from the port throat. The
+        # all-round tendrils still require the crest or a turning mount.
+        if (ship.get('code'), m['weapon'], m['letter']) == ('chorus_C11', 'tendril', 'F'):
+            row = ({'throat'}, {'fixed'})
         if row is None:
             probs.append(f'KIND {fid}: weapon {m["weapon"]!r} has no row in the weapon-match table (weapon_match.FITS); add it from Godot')
         else:

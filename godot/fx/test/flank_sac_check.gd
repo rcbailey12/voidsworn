@@ -36,7 +36,9 @@ func _fixture() -> Node3D:
 	scene.add_child(core)
 	for i in 2:
 		var hp := Node3D.new()
+		# The installed two-slot export predates the split between the bow weapons.
 		hp.name = "hp_w1_bioplasma_F_%d" % i
+		hp.position = Vector3(0.5, 0, -0.1 if i == 0 else 0.1)
 		hp.rotation.y = -PI / 2.0
 		scene.add_child(hp)
 	for i in 6:
@@ -96,13 +98,21 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "shake": 0.0})
-	fx.add_ship("A", body, {"faction": "chorus", "cls": "Cruiser", "code": "B21_11"})
-	var s = fx.ship("A")
+	fx.add_ship("B21_11", body, {"faction": "chorus", "cls": "Cruiser", "code": "B21_11"})
+	var s = fx.ship("B21_11")
 	var h = s.hull
 	_check(h.flank_sacs.size() == 6 and h.points["gun"].size() == 8, "six fitted sac mouths and two bow throats import")
 	var muzzles := {}
-	for muzzle in scene.find_children("hp_w1_*", "Node3D", true, false):
+	for muzzle in scene.find_children("hp_w*_F_*", "Node3D", true, false):
 		muzzles[muzzle] = (muzzle as Node3D).global_transform
+	_check(muzzles.size() == 2, "both bow throats are fitted")
+	for slot in [1, 2]:
+		var weapon := "tendril" if slot == 1 else "bioplasma"
+		var shots: Array = h.guns(slot, weapon, h.core + Vector3.RIGHT * 40.0, 2)
+		var side := -1.0 if slot == 1 else 1.0
+		for shot in shots:
+			_check(shot.get("src") == "hp" and not shot.has("tur") and (shot["p"] as Vector3).z * side > 0.0,
+				weapon + " fires from its own fixed bow throat")
 	var kept := 0
 	for mesh in s.meshes:
 		var mi := mesh as MeshInstance3D
@@ -210,7 +220,7 @@ func _check_rupture_fallback(fx, s, t: float) -> void:
 	var n: Vector3 = s.dir_world(rest.n)
 	WEAP._rupture_hit(fx, s, {"p": p, "n": n, "lp": rest.p, "ln": rest.n}, fx.now, -n, 1.0,
 		"auto", DEATH.rupture_palette(s), WW.Severity.KILL, 11.0)
-	fx.death("A")
+	fx.death("B21_11")
 	fx.step(0.0)
 	var leak := fx.find_child("Rupture_tell", false, false) as MeshInstance3D
 	var origin := DEATH.rupture_pose(s) * posed

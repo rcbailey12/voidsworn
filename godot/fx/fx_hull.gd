@@ -2821,6 +2821,10 @@ func _read_points(root: Node3D) -> void:
 				row["weapon"] = str(ex.get("weapon", m.get_string(2)))
 				row["arc"] = str(ex.get("arc", m.get_string(3)))
 				row["i"] = int(m.get_string(4))
+				# Earlier Bladeback exports grouped both bow throats under bile spray.
+				if code == "B21_11" and row["slot"] == 1 and row["weapon"] == "bioplasma" and row["arc"] == "F":
+					if row["i"] == 0: row["weapon"] = "tendril"
+					else: row["slot"] = 2
 				if ex.has("iris") and ex.has("iris_exit"):
 					var blades := root.find_child(str(ex["iris"]), true, false) as MeshInstance3D
 					var exit_: Array = ex["iris_exit"]
@@ -3188,8 +3192,9 @@ func _gun_points(slot: int, weapon: String, target_local: Vector3, d: Vector3) -
 		if weapon_skin or k in flank_sacs or pt.has("iris"):
 			if not ws or (slot >= 0 and not matches_slot):
 				continue
-		if not flank_sacs.is_empty() and pt_weapon == "tendril" and int(pt.get("tur", -1)) not in flank_sacs:
-			continue  # refuse obsolete deck points on earlier versions of this rig
+		if not flank_sacs.is_empty() and pt_weapon == "tendril" and k not in flank_sacs:
+			# Only the forward slot owns the fixed bow throat. Ignore obsolete deck points.
+			if pt.get("arc") != "F" or not matches_slot or not ws: continue
 		if not (ws or matches_slot or matches_family) or not _bears(pt, target_local, d):
 			continue
 		if matches_slot:
