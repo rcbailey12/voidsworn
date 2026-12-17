@@ -857,14 +857,17 @@ if (fx_v2 == 4 && !fx_back_face) {
 	float fx_lipband = smoothstep(0.62, 1.0, fx_soot);
 	EMISSION = fx_glass_em * (1.0 - smoothstep(0.9, 1.0, fx_soot)) * clamp(fx_power, 0.0, 1.0) * fx_flick;
 	// Crazed ivory-pearl cross sections catch the light; a soft prism catch rides the broken edge at grazing view.
-	ALBEDO = mix(ALBEDO, vec3(0.78, 0.83, 0.80), clamp(fx_gcraze * 0.6 + fx_lipband * 0.22, 0.0, 0.7) * (1.0 - fx_kept));
+	// Issue 4048 R3 (Ryan, Order 18B: the wound "reads much brighter than the rest of the ship"): the craze is the
+	// hull's own dim pearl and only partly covers the glass, and its prism catch is faint, never a white halo.
+	ALBEDO = mix(ALBEDO, vec3(0.34, 0.37, 0.36), clamp(fx_gcraze * 0.42 + fx_lipband * 0.14, 0.0, 0.45) * (1.0 - fx_kept));
 	float fx_gfres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
 	vec3 fx_gprism = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + fx_gfres * 1.3 + fx_gcraze * 0.21));
-	EMISSION += mix(interior_light, fx_gprism, 0.65) * max(fx_gcraze, fx_lipband * 0.5) * (0.015 + 0.075 * fx_gfres) * (1.0 - fx_kept) * mix(0.15, 1.0, clamp(fx_power, 0.0, 1.0));
+	EMISSION += mix(interior_light, fx_gprism, 0.65) * max(fx_gcraze, fx_lipband * 0.5) * (0.004 + 0.025 * fx_gfres) * (1.0 - fx_kept) * mix(0.15, 1.0, clamp(fx_power, 0.0, 1.0));
 }
 if (fx_v2 == 4 || fx_v2 == 5) {
 	// Colour stays on the cut lip. A broad sheen makes a pearl opening read flat and obsidian read lilac.
-	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.05);
+	// Issue 4048 R3: the Glasswright lip glow is a faint thread (Order 18B); Eclipse keeps its 0.12.
+	EMISSION += interior_light * smoothstep(0.83, 1.0, fx_soot) * (fx_v2 == 5 ? 0.12 : 0.015);
 }
 if (fx_scorch_count > 0) {
 	// issue 484: soot black at the wound, heat-stained bronze further out, embers that cool with the torn faces
@@ -929,7 +932,7 @@ if (fx_back_face) {
 		ALBEDO = mix(ALBEDO, interior_roles[0] * mix(0.62, 0.92, finish.x), 0.45 * opening);
 		ROUGHNESS = mix(0.32, 0.14, opening);
 		SPECULAR = (0.58 + 0.24 * fx_gw_bfr) * finish.x * opening;
-		EMISSION += interior_light * fx_gw_bfr * 0.08 * opening * mix(0.15, 1.0, clamp(fx_power, 0.0, 1.0));
+		EMISSION += interior_light * fx_gw_bfr * 0.025 * opening * mix(0.15, 1.0, clamp(fx_power, 0.0, 1.0));   // R3 (Order 18B): faint
 	}
 }
 """

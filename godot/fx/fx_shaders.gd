@@ -2978,62 +2978,66 @@ void fragment() {
 			// Issue 2125 / R431: the facets are geometry, not dark tiles painted over the floor. Colour lives on seams.
 			// Issue 4048 (Ryan, Dec 16 2026: "very cheap and not coherent with the rest of the glasswright ship"): the
 			// mouth is the hull's own blown glass, vitreous and glossy (0.06 to 0.22), never 0.65 grey plastic. Pane cross
-			// sections and snapped canes are warm ivory pearl (#e4ebe7), cane roots sit in silver/gilt came collars,
+			// sections and snapped canes are ivory pearl, cane roots sit in silver/gilt came collars,
 			// crystal splinters are clear glass whose broken facets catch a soft prism at grazing view, and the seams
-			// and cane cores are luminous jewel filaments (emerald, sapphire, amethyst, gold) like the stained-glass lattice.
+			// and cane cores are jewel filaments (emerald, sapphire, amethyst, gold) like the stained-glass lattice.
+			// Issue 4048 R3 (Ryan, Order 18B: "the wound reads much brighter than the rest of the ship, so it looks odd";
+			// I15_11 wound centre 129 against hull 40 to 53, I8_37 cracks clipping to 254): the pearl sits in the hull's
+			// own dim ivory rib range, the cavity recedes into shadow, and scene light (glossy rough, glass_spec) carries
+			// the sheen. Self-emission is only a faint Fresnel prism and quiet jewel threads, never a self-lit white glare.
 			bool rim = part > 0.95;
 			bool came = dress > 0.42 && dress < 0.48; // fx_breach GLASS_CAME (distinct from 0.25 thin-chip backing)
 			bool seam = dress > 0.60 && dress < 0.65; // fx_breach GLASS_SEAM
 			bool shard = dress > 0.7 && dress < 0.8;
 			bool cane = dress > 0.35 && dress < 0.4;  // fx_breach GLASS_CANE
 			// R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
-			vec3 pearl = vec3(0.78, 0.83, 0.80);
+			vec3 pearl = vec3(0.30, 0.33, 0.32);
 			float gfres = pow(1.0 - clamp(abs(dot(snorm(NORMAL), VIEW)), 0.0, 1.0), 3.0);
 			vec3 gprism = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + vC.g * 1.7 + gfres * 1.2 + seed * 0.13));
 			int jw = int(floor(fract(vC.g * 3.7 + seed * 0.31) * 4.0));
 			vec3 jewel = jw == 0 ? vec3(0.25, 1.0, 0.55) : (jw == 1 ? vec3(0.32, 0.58, 1.0) : (jw == 2 ? vec3(0.66, 0.42, 1.0) : vec3(1.0, 0.72, 0.24)));
-			base = mix(v2_interior_lift, pearl * 0.52, 0.55) * mix(0.55, 1.15, vC.g);
+			base = mix(v2_interior_lift * 0.42, pearl * 0.55, 0.55) * mix(0.38, 0.85, vC.g);
 			rough = mix(0.22, 0.14, vC.g);
 			metal = 0.0;
-			ao = mix(0.5, 0.95, vC.g);
-			em = base * 0.10 + mix(v2_interior_accent, gprism, 0.6) * gfres * 0.05;
+			ao = mix(0.28, 0.72, vC.g);
+			em = base * 0.02 + mix(v2_interior_accent, gprism, 0.6) * gfres * 0.02;
 			glass_spec = 0.5;
 			if (rim) {
-				base = pearl * mix(0.52, 0.72, vC.g) * (0.92 + 0.16 * n2);
+				base = pearl * mix(0.65, 0.92, vC.g) * (0.92 + 0.16 * n2);
 				rough = 0.10;
-				ao = 0.95;
-				em = pearl * 0.05 + gprism * gfres * 0.08;
+				ao = 0.85;
+				em = gprism * gfres * 0.025;
 				glass_spec = 0.55;
 			}
 			if (came) {
 				// Silver/gilt came collar framing a snapped cane root.
-				base = vec3(0.76, 0.77, 0.74) * (0.85 + 0.22 * n2);
+				base = vec3(0.34, 0.35, 0.33) * (0.85 + 0.22 * n2);
 				rough = 0.18;
 				metal = 0.80;
 				ao = 0.90;
-				em = gprism * gfres * 0.06;
+				em = gprism * gfres * 0.025;
 				glass_spec = 0.60;
 			}
 			if (cane) {
-				base = pearl * mix(0.55, 0.78, vC.g);
+				base = pearl * mix(0.65, 0.95, vC.g);
 				rough = 0.12;
-				ao = 0.95;
-				em = pearl * 0.04 * vC.g + v2_interior_accent * 0.03 + gprism * gfres * 0.06;
+				ao = 0.85;
+				em = v2_interior_accent * 0.015 + gprism * gfres * 0.025;
 				glass_spec = 0.55;
 			}
 			if (shard) {
 				// clear cut glass: little body colour, a strong sheen and the prism catch on its facets
-				base = mix(pearl * 0.34, jewel * 0.2, 0.18) * mix(0.8, 1.1, vC.g);
+				base = mix(pearl * 0.55, jewel * 0.14, 0.22) * mix(0.8, 1.1, vC.g);
 				rough = 0.06;
 				ao = 1.0;
-				em = mix(v2_interior_accent, gprism, 0.7) * (0.03 + 0.22 * gfres) + jewel * 0.03;
+				em = mix(v2_interior_accent, gprism, 0.7) * (0.01 + 0.07 * gfres) + jewel * 0.015;
 				glass_spec = 0.7;
 			}
 			if (seam) {
-				base = pearl * 0.3;
+				base = pearl * 0.45;
 				rough = 0.08;
 				ao = 1.0;
-				em = mix(v2_interior_accent, jewel, 0.7) * 0.32 * (0.85 + 0.15 * fl);
+				em = mix(v2_interior_accent, jewel, 0.75) * 0.14 * (0.85 + 0.15 * fl);
 				glass_spec = 0.5;
 			}
 			em_hdr = vec3(0.0);
@@ -3101,11 +3105,12 @@ void fragment() {
 			if (wound_v2 == 4) {
 				layers *= section_prism(p * 0.5, depth, finish.y, interior_prism);
 				// Issue 4048: keep cleaved glass shards, canes, silver cames, rims and luminous seams pure and vitreous;
-				// blend cavity depth softly onto recessed inner walls only.
+				// blend cavity depth onto recessed inner walls only. R3 (Order 18B): the walls take most of the
+				// section depth shadow again, so the cavity recedes into the hull's own darkness instead of glowing.
 				bool gw_wall = (dress < 0.20 || (dress > 0.22 && dress < 0.28)) && part <= 0.95;
 				if (gw_wall) {
-					base = mix(base, layers, 0.24);
-					ao *= mix(0.76, 1.0, finish.x);
+					base = mix(base, layers, 0.62);
+					ao *= mix(0.65, 1.0, finish.x);
 				}
 			} else {
 				base = mix(base, layers, layer_role == 3 ? 0.55 : 0.78);
@@ -3347,12 +3352,15 @@ void fragment() {
 		float grazing = pow(clamp(1.0 - abs(dot(NORMAL, VIEW)), 0.0, 1.0), 3.0);
 		vec3 prism = 0.62 + 0.38 * cos(vec3(0.0, 2.094, 4.189) + vc.y * 6.283 + grazing);
 		float glint = chip * smoothstep(0.82, 1.0, fract(vc.y * 7.0 + dot(VIEW, vec3(1.3, 2.1, 0.7)) * 1.5));
-		vec3 pearl = vec3(0.78, 0.83, 0.80);
-		alb = mix(mix(pearl, vec3(0.92, 0.95, 0.96), lines), prism, 0.14 + 0.28 * grazing);
+		// Issue 4048 R3 (Ryan, Order 18B: the wound "reads much brighter than the rest of the ship"; overlapping I8_37
+		// cracks clipped to 254): a cool frosted fracture in the hull's own value range, never snow white. A lighter
+		// decal lets the stained glass read through the web, and the crack only catches scene light and a faint prism.
+		vec3 pearl = vec3(0.28, 0.31, 0.31);
+		alb = mix(mix(pearl, vec3(0.45, 0.48, 0.49), lines), prism, 0.14 + 0.28 * grazing);
 		float cover = max(lines, chip * 0.3);
-		a = cover * (style == 14 ? 0.46 : 0.90);
+		a = cover * (style == 14 ? 0.30 : 0.58);
 		rough = mix(0.18, 0.07, max(lines, chip));
-		em = (v2_interior_accent * star * 0.16 + prism * (0.09 + 0.24 * grazing + glint * 0.20)) * clamp(a, 0.0, 1.0);
+		em = (v2_interior_accent * star * 0.03 + prism * (0.015 + 0.06 * grazing + glint * 0.06)) * clamp(a, 0.0, 1.0);
 		if (a < 0.003) { discard; }
 	} else if (null_fallback) {
 		// Build F: with V2 off, a single violet trench, without the target's legacy burn or soot halo.
@@ -4112,7 +4120,7 @@ void fragment() {
 		vec3 edge = glass_frame ? mix(interior_roles[2], interior_cut[0], sheen) : interior_cut[1];
 		float tint = glass_frame ? 0.43 : (section_role == 2 ? 0.32 : 0.0);
 		lit = mix(lit, edge * trim_sample.r * (1.0 - 0.36 * bay_depth), tint);
-		lit += edge * sheen * trim_sample.r * (role == 3 ? 0.14 : 0.06);
+		lit += edge * sheen * trim_sample.r * (role == 3 ? 0.06 : 0.025);   // R3 (Order 18B): a soft grazing catch, not a lift
 	}
 	if (bone) {
 		// Calcified sockets occlude the key, while exposed arches catch it.
@@ -4226,9 +4234,10 @@ void fragment() {
 	if (wound_v2 == 4 && open_f > 0.0) {
 		// Issue 4048: exposed glass ribs and gilt optical frames catch a soft pearl-to-prism Fresnel rim, so an open room
 		// reads as the ship's own glasswork, not flat slate. Grazing view only, faint, and dimmed on a wreck.
+		// R3 (Order 18B): the rim tint is the hull's dim pearl, so the opening never glows brighter than the ship.
 		float gfres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
 		vec3 gprism = 0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + gfres * 1.1 + r.x * 0.3));
-		em += mix(vec3(0.78, 0.83, 0.80), gprism, 0.4) * gfres * 0.05 * open_f * (1.0 - wr * 0.6);
+		em += mix(vec3(0.32, 0.35, 0.34), gprism, 0.4) * gfres * 0.02 * open_f * (1.0 - wr * 0.6);
 	}
 	// The small physical core can retain light. Do not emit from the whole housing or wall.
 	if (wound_v2 == 4 && role == 2 && wr > 0.0) {

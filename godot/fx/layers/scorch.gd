@@ -360,10 +360,12 @@ const HULL_BLOCK := """if (fx_scorch_count > 0) {
 		if (fx_sc > 0.3) { fx_pl = 1.0 - smoothstep(0.0, 0.06, fx_ls_cells(fx_lq * 0.8)); }
 		float fx_hue = 0.42 + 0.46 * fract(dot(fx_lq, vec3(0.11, 0.07, 0.13)));
 		vec3 fx_spec = mix(0.5 + 0.5 * cos(6.2831853 * (vec3(0.0, 0.33, 0.67) + fx_hue)), vec3(1.0), 0.45);
-		EMISSION += mix(fx_scorch_col, fx_spec, 0.5) * fx_pl * smoothstep(0.35, 0.9, fx_sc) * (0.08 + 0.30 * fx_heat);
-		// issue 4048: each fracture plane is a cleaved glass facet: pale pearl and glossy, never a dull or dark line
+		// issue 4048 R3 (Ryan, Order 18B: the wound "reads much brighter than the rest of the ship"): a faint glow only
+		EMISSION += mix(fx_scorch_col, fx_spec, 0.5) * fx_pl * smoothstep(0.35, 0.9, fx_sc) * (0.02 + 0.08 * fx_heat);
+		// issue 4048: each fracture plane is a cleaved glass facet: glossy, never a dull or dark line; R3: its pearl is the
+		// hull's own dim ivory, so the plane catches scene light instead of reading as a pale painted stripe
 		float fx_gfp = fx_pl * smoothstep(0.35, 0.9, fx_sc);
-		ALBEDO = mix(ALBEDO, vec3(0.86, 0.90, 0.89), fx_gfp * 0.35);
+		ALBEDO = mix(ALBEDO, vec3(0.38, 0.41, 0.41), fx_gfp * 0.22);
 		ROUGHNESS = mix(ROUGHNESS, 0.08, fx_gfp * 0.6);
 	}
 }

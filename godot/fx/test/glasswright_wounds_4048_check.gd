@@ -14,6 +14,9 @@ extends SceneTree
 #   5. R2 (Order 18 look bench): on a double-walled curved glass shell (the inner wall 0.003 under, facing in) the cut
 #      emits no PART_SKIN and nothing stands proud of the outer glass; outer cut edges keep a pane-deep PART_LIP
 #      recessed along -n, and the metal factions keep their PART_SKIN.
+#   6. R3 (Order 18B, Ryan: "the wound reads much brighter than the rest of the ship, so it looks odd"): the wound,
+#      crack, craze, fracture-plane and interior rim pearls stay in the hull's own dim ivory range (no 0.78+ or 0.92+
+#      snow-white albedo) and their self-emission stays a faint catch that cannot blow out over dark stained glass.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -75,7 +78,7 @@ func _check_hull() -> void:
 		and pcode.contains("if (death_glass_pigment && !fx_back_face)")
 		and not pmat.shader.get_shader_uniform_list().is_empty(),
 		"fx_death.power_material injects DEATH_GLASS_PIGMENT and parses cleanly")
-	_check(code.contains("fx_gcraze = max(fx_gcraze") and code.contains("ALBEDO = mix(ALBEDO, vec3(0.78, 0.83, 0.80)")
+	_check(code.contains("fx_gcraze = max(fx_gcraze") and code.contains("ALBEDO = mix(ALBEDO, vec3(0.34, 0.37, 0.36)")
 		and code.contains("* (1.0 - fx_kept) * mix(0.15, 1.0, clamp(fx_power, 0.0, 1.0));"),
 		"crazed ivory-pearl web replaces the char ring and scales grazing prism emission on dead unpowered wrecks")
 	var back := _branch(code, "} else if (fx_v2 == 4) {\n\t\t// Issue 4048: inner face", "\n\t}\n}")
@@ -532,15 +535,16 @@ func _check_shaders() -> void:
 	var mix_re := RegEx.create_from_string("rough = mix\\(([0-9.]+), ([0-9.]+), vC.g\\);")
 	var mm := mix_re.search(hole)
 	vitreous = vitreous and mm != null and float(mm.get_string(1)) <= 0.22 and float(mm.get_string(2)) >= 0.06
-	_check(vitreous and not hole.contains(": 0.65;") and hole.contains("vec3 pearl = vec3(0.78, 0.83, 0.80);")
+	_check(vitreous and not hole.contains(": 0.65;") and hole.contains("vec3 pearl = vec3(0.30, 0.33, 0.32);")
 		and hole.contains("bool came = dress > 0.42 && dress < 0.48;") and hole.contains("metal = 0.80;")
 		and hole.contains("bool cane = dress > 0.35 && dress < 0.4;") and hole.contains("gfres"),
 		"HOLE glass: vitreous 0.06 to 0.22, silver/gilt came collars, ivory-pearl canes, Fresnel prism facets")
 	_check(SH.HOLE.contains("bool gw_wall = (dress < 0.20 || (dress > 0.22 && dress < 0.28)) && part <= 0.95;")
-		and SH.HOLE.contains("base = mix(base, layers, 0.24);")
+		and SH.HOLE.contains("base = mix(base, layers, 0.62);")
+		and SH.HOLE.contains("ao *= mix(0.65, 1.0, finish.x);")
 		and SH.HOLE.contains("if (style == 14 && wound_v2 != 4)")
 		and SH.HOLE.contains("float aa_cap = wound_v2 == 4 ? 0.06 : 0.25;"),
-		"HOLE fixes 78%% mud overwrite on glass parts, gates style 14, and uses aa_cap 0.06")
+		"HOLE keeps glass parts off the 78%% mud overwrite, shades only recessed walls with section depth, gates style 14, and uses aa_cap 0.06")
 
 	# 2. MARK shader: connected glass_star, facet tilt, arcs, micro-glints, halo/trench/patch skips, vitreous finish.
 	var mark_sh := Shader.new()
@@ -572,19 +576,106 @@ func _check_shaders() -> void:
 	for role_name in ["glass", "glass_strut", "wall", "deck", "frame", "cut_edge"]:
 		var rgb: Vector3 = RUPTURE.role_rgb(ithar_int, role_name)
 		roles_ok = roles_ok and rgb.x > rgb.z and rgb[rgb.max_axis_index()] <= wall_max
+	# R3 (Order 18B): gw_in_socket multiplies the frame role in the interior bake (interior_trim.py); the socket stays a
+	# recess under a quarter of every warm role, so sockets read deep and dimensional, never a lit bronze plate (R2's
+	# [0.36, 0.32, 0.24] tint fails this).
 	var sock: Array = ithar_int["zone_tint"]["gw_in_socket"]
-	_check(roles_ok and float(sock[0]) >= 0.34 and float(sock[0]) > float(sock[2]),
-		"ithar.interior roles are warm ivory-pearl/gilt within wall_max 0.45 and gw_in_socket is warm bronze")
+	var frame_rgb: Vector3 = RUPTURE.role_rgb(ithar_int, "frame")
+	var sock_rgb := Vector3(frame_rgb.x * float(sock[0]), frame_rgb.y * float(sock[1]), frame_rgb.z * float(sock[2]))
+	var sock_recessed := true
+	for role_name in ["glass", "glass_strut", "wall", "deck", "frame", "cut_edge"]:
+		var rgb: Vector3 = RUPTURE.role_rgb(ithar_int, role_name)
+		sock_recessed = sock_recessed and sock_rgb[sock_rgb.max_axis_index()] < (rgb.x + rgb.y + rgb.z) / 3.0 * 0.25
+	_check(roles_ok and sock_recessed,
+		"ithar.interior roles are warm ivory-pearl/gilt within wall_max 0.45 and gw_in_socket keeps sockets a dark recess %s" % str(sock_rgb))
 	_check(SH.INTERIOR.contains("lit = mix(lit, baked, role == 3 || role == 2 ? 0.82 : 0.62)")
 		and SH.INTERIOR.contains("float polish = glass_frame ? 0.26 : (role == 3 || role == 2 ? 0.12 : 0.20);")
 		and SH.INTERIOR.contains("METALLIC = mix(base_metal, glass_frame ? 0.48 : 0.0, open_f);")
-		and SH.INTERIOR.contains("em += mix(vec3(0.78, 0.83, 0.80), gprism, 0.4) * gfres * 0.05 * open_f * (1.0 - wr * 0.6);"),
+		and SH.INTERIOR.contains("em += mix(vec3(0.32, 0.35, 0.34), gprism, 0.4) * gfres * 0.02 * open_f * (1.0 - wr * 0.6);"),
 		"INTERIOR preserves baked crystal colour, polishes glass, adds gilt metallic frames and wreck-dimmed Fresnel rim")
 
 	# 4. Scorch layer keeps glossy pearl fracture planes.
-	_check(SCORCH.HULL_BLOCK.contains("ALBEDO = mix(ALBEDO, vec3(0.86, 0.90, 0.89), fx_gfp * 0.35);")
+	_check(SCORCH.HULL_BLOCK.contains("ALBEDO = mix(ALBEDO, vec3(0.38, 0.41, 0.41), fx_gfp * 0.22);")
 		and SCORCH.HULL_BLOCK.contains("ROUGHNESS = mix(ROUGHNESS, 0.08, fx_gfp * 0.6);"),
 		"scorch layer keeps glossy pearl fracture planes on Glasswright hulls")
+
+
+# Every float in an "X * <float>" product of one statement, as gains to cap.
+func _gains(stmt: String) -> PackedFloat64Array:
+	var out := PackedFloat64Array()
+	for m in RegEx.create_from_string("\\*\\s*([0-9]+\\.[0-9]+)").search_all(stmt):
+		out.append(float(m.get_string(1)))
+	return out
+
+
+func _check_hull_anchored() -> void:
+	# R3 (Order 18B RTX 5080 PNGs, Ryan: "the wound reads much brighter than the rest of the ship, so it looks odd"):
+	# I15_11 hull 40 to 53 mean luminance against a 129 wound centre with crack peaks at 255; I8_37 hull 124 against
+	# 166 with overlapping cracks at 254. Every pearl albedo the wound paints stays in the hull's own dim ivory range,
+	# and its self-emission stays a faint catch, so a wound can never self-light past the glass it sits in.
+	const PEARL_MAX := 0.50   # R2 painted 0.78 to 0.96; the hull's lit ivory ribs sit near 0.3
+	var dm := HULL.damage_material(StandardMaterial3D.new(), Transform3D.IDENTITY, {"count": 0}, 24.0)
+	var hull_code: String = dm.shader.code
+	var hole := _branch(SH.HOLE, "// Issue 4048 (Ryan, Dec 16 2026: \"very cheap", "em_hdr = vec3(0.0);")
+	var mark := _branch(SH.MARK, "if (wound_v2 == 4 && style != 16 && style != 17 && style != 18) {", "} else if (null_fallback) {")
+	var craze := _branch(hull_code, "if (fx_v2 == 4 && !fx_back_face) {", "if (fx_scorch_count > 0) {")
+	var liner := _branch(hull_code, "} else if (fx_v2 == 4) {\n\t\t// Issue 4048: inner face", "\n\t}\n}")
+	var planes := _branch(SCORCH.HULL_BLOCK, "} else if (fx_v2 == 4) {", "ROUGHNESS = mix(ROUGHNESS, 0.08")
+	var rim := _branch(SH.INTERIOR, "// Issue 4048: exposed glass ribs", "// The small physical core")
+	# 1. Pearl albedo targets: the HOLE pearl and came collar, the MARK pearl and its line peak, the hull craze, the
+	#    scorch fracture plane and the INTERIOR rim tint. A count guard keeps a renamed literal from passing unseen.
+	var pearl_re := RegEx.create_from_string(
+		"(?:vec3 pearl = |base = |ALBEDO = mix\\(ALBEDO, |alb = mix\\(mix\\(pearl, |em \\+= mix\\()vec3\\(([0-9.]+), ([0-9.]+), ([0-9.]+)\\)")
+	var pearls: Array[Vector3] = []
+	for text in [hole, mark, craze, planes, rim]:
+		for m in pearl_re.search_all(text):
+			pearls.append(Vector3(float(m.get_string(1)), float(m.get_string(2)), float(m.get_string(3))))
+	var brightest := 0.0
+	for p in pearls:
+		brightest = maxf(brightest, p[p.max_axis_index()])
+	_check(pearls.size() >= 7 and brightest <= PEARL_MAX and not hole.is_empty() and not mark.is_empty()
+		and not craze.is_empty() and not planes.is_empty() and not rim.is_empty(),
+		"wound, crack, craze, fracture-plane and rim pearls stay hull-anchored (%d literals, brightest %.2f <= %.2f; R2 painted 0.78 to 0.96)"
+		% [pearls.size(), brightest, PEARL_MAX])
+	# 2. HOLE self-emission: no flat pearl self-glow, every direct gain a faint catch (R2: pearl * 0.05, seams 0.32).
+	var hole_gain := 0.0
+	var hole_pearl_glow := false
+	var hole_em := 0
+	for m in RegEx.create_from_string("\\bem = ([^;]*);").search_all(hole):
+		hole_em += 1
+		hole_pearl_glow = hole_pearl_glow or m.get_string(1).contains("pearl")
+		for g in _gains(m.get_string(1)):
+			hole_gain = maxf(hole_gain, g)
+	_check(hole_em >= 6 and not hole_pearl_glow and hole_gain <= 0.15,
+		"HOLE glass self-emission is a faint Fresnel and jewel catch (%d statements, top gain %.3f <= 0.15, no pearl self-glow)" % [hole_em, hole_gain])
+	# 3. MARK crack: its peak self-emission (star + prism base + grazing + glint) and its decal opacity stay low, so
+	#    overlapping hits never stack to a white hotspot (R2 peaked at 0.69 emission and 0.90 opacity).
+	var mark_em := RegEx.create_from_string("em = \\(v2_interior_accent \\* star \\* ([0-9.]+) \\+ prism \\* \\(([0-9.]+) \\+ ([0-9.]+) \\* grazing \\+ glint \\* ([0-9.]+)\\)\\) \\* clamp\\(a, 0.0, 1.0\\);").search(mark)
+	var mark_a := RegEx.create_from_string("a = cover \\* \\(style == 14 \\? ([0-9.]+) : ([0-9.]+)\\);").search(mark)
+	var mark_peak := -1.0
+	if mark_em != null:
+		mark_peak = 0.0
+		for i in range(1, 5):
+			mark_peak += float(mark_em.get_string(i))
+	_check(mark_em != null and mark_peak <= 0.20 and mark_a != null and float(mark_a.get_string(1)) <= 0.35
+		and float(mark_a.get_string(2)) <= 0.60,
+		"MARK crack self-emission peaks at %.3f (<= 0.20) with decal opacity %s, so stacked cracks cannot clip to white"
+		% [mark_peak, "%s / %s" % [mark_a.get_string(1), mark_a.get_string(2)] if mark_a != null else "missing"])
+	# 4. Hull craze, lip, back-face liner, scorch fracture planes and interior rim emission stay faint; Eclipse keeps 0.12.
+	var craze_em := RegEx.create_from_string("\\(([0-9.]+) \\+ ([0-9.]+) \\* fx_gfres\\)").search(craze)
+	var lip := RegEx.create_from_string("\\(fx_v2 == 5 \\? ([0-9.]+) : ([0-9.]+)\\)").search(hull_code)
+	var bfr := RegEx.create_from_string("fx_gw_bfr \\* ([0-9.]+) \\* opening").search(liner)
+	var plane_em := RegEx.create_from_string("\\* \\(([0-9.]+) \\+ ([0-9.]+) \\* fx_heat\\);").search(planes)
+	var rim_em := RegEx.create_from_string("gfres \\* ([0-9.]+) \\* open_f").search(rim)
+	var faint: bool = craze_em != null and lip != null and bfr != null and plane_em != null and rim_em != null
+	if faint:
+		faint = float(craze_em.get_string(1)) + float(craze_em.get_string(2)) <= 0.05 \
+			and float(lip.get_string(2)) <= 0.03 and is_equal_approx(float(lip.get_string(1)), 0.12) \
+			and float(bfr.get_string(1)) <= 0.04 \
+			and float(plane_em.get_string(1)) + float(plane_em.get_string(2)) <= 0.15 \
+			and float(rim_em.get_string(1)) <= 0.03
+	_check(faint,
+		"hull craze, Glasswright lip, back-face liner, scorch fracture planes and interior rim keep faint self-emission (Eclipse lip stays 0.12)")
 
 
 func _ship(faction: String):
@@ -662,6 +753,7 @@ func _run() -> void:
 	_check_mouth()
 	_check_double_wall()
 	_check_shaders()
+	_check_hull_anchored()
 	_check_plume()
 	FX.clear_static()
 	print("GLASSWRIGHT_WOUNDS_4048 failures=", failures)
