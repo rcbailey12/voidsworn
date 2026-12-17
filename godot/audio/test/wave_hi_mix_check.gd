@@ -77,7 +77,9 @@ func _run() -> void:
 
 	_check_decoded_takes(s, index)
 	_check_late_beds(s, index)
+	_check_late_replace_variants(s, index)
 	_check_wave_h_baseline(s, index)
+	_check_disk_staged_coverage(s, index)
 	_check_wave_i_and_3125(s, index)
 	_check_order_and_ui_takes(s)
 	_check_take_gain_coverage(s)
@@ -167,6 +169,71 @@ func _check_late_beds(s: Sfx, index: Dictionary) -> void:
 	s.clips = ready
 
 
+func _check_late_replace_variants(s: Sfx, index: Dictionary) -> void:
+	# While a replace variant's recording is still being read on a worker, it must stay quiet
+	# rather than leaking the base cue's generic engine or steel layers.
+	var ready := s.clips
+	var cases := [
+		["engine", "chorus", "ship_engine_chorus_waveh", 0.0, false],
+		["engine", "craft.ithar", "craft_engine_glasswright_waveh", 0.0, true],
+		["boom_l", "chorus", "death_chorus_rupture", 0.0, false],
+		["hit_heavy", "ithar", "hit_heavy_glass_waveh", Weight.hit(Weight.fire("lance"), Weight.Severity.HEAVY), false],
+		["shield_break", "voidsworn", "shield_break_sunward", Weight.fire("lance"), false],
+	]
+	var anchor := func() -> Vector3: return Vector3.ZERO
+	for row in cases:
+		var cname: String = row[0]
+		var variant: String = row[1]
+		var set_key: String = row[2]
+		var force: float = float(row[3])
+		var is_craft: bool = bool(row[4])
+		var cue: Dictionary = s.cues[cname]
+		var files: Array = index.get(set_key, [])
+		var saved_streams := {}
+		s.stop_all()
+		s.clips = ready.duplicate()
+		s.clips.erase(set_key)
+		for file in files:
+			var p := "res://audio/clips/" + str(file)
+			saved_streams[p] = Sfx._streams.get(p)
+			Sfx._streams.erase(p)
+			s._late.append([p, "clips", set_key])
+		_check(s._layers(cname, cue, variant).is_empty(),
+			"%s:%s stays quiet instead of leaking base cue while %s is pending" % [cname, variant, set_key])
+		_check(s._mixed_layers(cname, cue, variant, force).is_empty(),
+			"%s:%s calibrated mix stays quiet instead of leaking base cue while %s is pending" % [cname, variant, set_key])
+		if cname == "engine":
+			var fac := variant.trim_prefix("craft.")
+			s.move_engine("late_eng_" + variant, anchor, fac, 0.34 if is_craft else 0.75, false, is_craft)
+		else:
+			s.play(cname, {"variant": variant, "weight": force})
+		_check((s.by_cue.get(cname, []) as Array).is_empty() and not s.last.has(cname),
+			"%s:%s starts no fallback voice and returns cooldown while %s is pending" % [cname, variant, set_key])
+		for p in saved_streams:
+			if saved_streams[p] != null:
+				Sfx._streams[p] = saved_streams[p]
+		s._collect_late()
+		_check(s.clips.get(set_key, []).size() == files.size(), set_key + " joins clips after late read completes")
+		if cname == "engine":
+			var fac := variant.trim_prefix("craft.")
+			s.move_engine("late_eng_ok_" + variant, anchor, fac, 0.34 if is_craft else 0.75, false, is_craft)
+		else:
+			s.play(cname, {"variant": variant, "weight": force})
+		var voices: Array = s.by_cue.get(cname, [])
+		var expected_streams: Array = s.clips.get(set_key, [])
+		var valid := not voices.is_empty()
+		if valid:
+			var playing_streams: Array = voices[0]["players"].map(func(p): return p.stream)
+			if cname == "engine":
+				var loops: Array = expected_streams.map(func(st): return s._loop_copies.get(st))
+				valid = playing_streams.any(func(st): return st in loops)
+			else:
+				valid = playing_streams.any(func(st): return st in expected_streams)
+		_check(valid, "%s:%s plays its approved %s take once late read finishes" % [cname, variant, set_key])
+		s.stop_all()
+	s.clips = ready
+
+
 func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 	var live := _read_json(_repo_path(WAVE_H_LIVE))
 	_check(live.get("wires") is Array, "wiring_waveh_live.json loads")
@@ -203,11 +270,18 @@ func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 		"craft_engine_chorus_waveh": "craft_engine_chorus_waveh_reroll_t4.ogg",
 		"chunk_cool_eclipse_waveh": "chunk_cool_eclipse_waveh_reroll4_t4.ogg",
 		"death_powerdown_hullbreaker_waveh": "death_powerdown_hullbreaker_waveh_reroll4_t3.ogg",
+		"shield_hit_sunward_waveh": "shield_hit_chorus_waveh_t1.ogg",
+		"shield_hit_glasswright_waveh": "shield_hit_chorus_waveh_t4.ogg",
 	}
 	for set_key in critical:
 		var fname: String = critical[set_key]
 		var files: Array = index.get(set_key, [])
 		_check(fname in files, "approved baseline take stays wired: %s -> %s" % [set_key, fname])
+	var shield_vars: Dictionary = s.cues["shield"].get("variants", {})
+	_check(_has_layer(shield_vars.get("voidsworn", {}), "shield_hit_sunward_waveh")
+		and _has_layer(shield_vars.get("ithar", {}), "shield_hit_glasswright_waveh")
+		and not shield_vars.has("chorus") and not shield_vars.has("deathless"),
+		"Wave H shield reassignments wire Sunward and Glasswright without giving Chorus or Eclipse shields")
 
 	# A loaded sample normally masks the old synth fallback. Check the table as well as playback.
 	for cname in s.cues:
@@ -223,6 +297,53 @@ func _check_wave_h_baseline(s: Sfx, index: Dictionary) -> void:
 				_check(layer.st != null and layer.st.get_length() > 0.01 and layer.g > 0.0,
 					key + " plays a positive-length stream at nonzero gain")
 	_check(not Sfx._streams.has("res://audio/synth/ambient_bed.ogg"), "retired bed stays unloaded")
+
+
+func _check_disk_staged_coverage(s: Sfx, index: Dictionary) -> void:
+	# Every staged Wave H, Wave I, J1, or 3125 recording on disk must be indexed and live on a
+	# real cue, variant, or WeaponMix body set (no picked takes left stranded on disk).
+	var wired_sets := {"ambient": true, WeaponMix.BODY_SET: true}
+	for bset in WeaponMix.BODY_BY_FACTION.values():
+		wired_sets[str(bset)] = true
+	for cname in s.cues:
+		var cue: Dictionary = s.cues[cname]
+		for layer in cue.get("layers", []):
+			if layer is Dictionary and layer.has("s"):
+				wired_sets[str(layer["s"])] = true
+		for vd in cue.get("variants", {}).values():
+			for layer in vd.get("layers", []):
+				if layer is Dictionary and layer.has("s"):
+					wired_sets[str(layer["s"])] = true
+	var file_to_sets := {}
+	for set_key in index:
+		for fname in index[set_key]:
+			var fn := str(fname)
+			if not file_to_sets.has(fn):
+				file_to_sets[fn] = []
+			(file_to_sets[fn] as Array).append(str(set_key))
+	var dir := DirAccess.open("res://audio/clips")
+	_check(dir != null, "res://audio/clips directory opens")
+	if dir == null:
+		return
+	var staged_live := 0
+	var staged_unwired := []
+	for fname in dir.get_files():
+		if not fname.ends_with(".ogg"):
+			continue
+		var low := fname.to_lower()
+		if not (low.contains("waveh") or low.contains("wavei") or low.contains("_j1") or low.contains("3125")):
+			continue
+		var sets: Array = file_to_sets.get(fname, [])
+		if sets.any(func(k): return wired_sets.has(k)):
+			staged_live += 1
+		else:
+			staged_unwired.append(fname)
+	_check(staged_live >= 118 and staged_unwired.is_empty(),
+		"all %d Wave H/I/J1/3125 clips on disk are indexed and wired live (unwired: %s)" % [staged_live, str(staged_unwired)])
+	var raw_cues := FileAccess.get_file_as_string("res://audio/cues.json")
+	var raw_index := FileAccess.get_file_as_string("res://audio/clips/index.json")
+	_check(not raw_cues.contains("ambient_bed.ogg") and not raw_index.contains("ambient_bed.ogg"),
+		"retired synth ambient_bed.ogg has zero references in cues.json and clips/index.json")
 
 
 func _check_wave_i_and_3125(s: Sfx, index: Dictionary) -> void:
@@ -527,7 +648,13 @@ func _check_engines_and_bodies(s: Sfx, index: Dictionary) -> void:
 	var bridge_st := s._amb.stream as AudioStreamOggVorbis if s._amb != null else null
 	_check(s._amb != null and s._amb.playing and s._amb.bus == &"ambient" and bridge_st != null and bridge_st.loop and bridge_st.get_length() > 1.0,
 		"bridge layer (amb_bridge_bed_0.ogg) loops on ambient bus")
+	var active_beds := []
+	for bed_key in ["ambient_bed", "evt_gravity_well", "evt_nebula_bed"]:
+		active_beds.append(s._terrain_beds.get(bed_key))
 	s.stop_all()
+	_check(s._terrain_beds.is_empty() and s._late_beds.is_empty()
+		and active_beds.all(func(p): return p != null and not p.playing and p.is_queued_for_deletion()),
+		"stop_all stops and retires all terrain and opening beds immediately")
 	s.ambient_stop()
 
 
