@@ -124,6 +124,8 @@ var _engine_mounts: Array[Vector3] = []
 var _token_ships: Array[Node3D] = []
 var _token_glow: MeshInstance3D
 var _token_light: OmniLight3D
+var _token_rim: OmniLight3D   # issue 4054 B5: a soft key over the fleet, so the parked token reads against the dark
+const TOKEN_RIM_ENERGY := 0.9
 var _wake_samples: Array = []
 var _wake_mesh: ImmediateMesh
 var _wake_node: MeshInstance3D
@@ -1458,6 +1460,15 @@ func _make_token() -> Node3D:   # your fleet at map scale: the flagship's real h
 	_token_light = OmniLight3D.new()
 	_token_light.light_color = L["light"]; _token_light.omni_range = 9.0; _token_light.position = stern
 	t.add_child(_token_light)
+	# Issue 4054 B5: a warm ivory rim and fill from above and ahead of the hulls (no shadows). The engine light is out
+	# while the fleet sits at a stop, so without it the parked token went flat and dark against the map.
+	_token_rim = OmniLight3D.new()
+	_token_rim.name = "TokenRim"
+	_token_rim.light_color = Color(0.96, 0.9, 0.8)
+	_token_rim.omni_range = 9.0
+	_token_rim.position = Vector3(2.2, 4.5, 2.6)
+	_token_rim.shadow_enabled = false
+	t.add_child(_token_rim)
 	_set_token_drive(0.0)
 	return t
 
@@ -1478,6 +1489,8 @@ func _set_token_drive(burn: float) -> void:
 		_token_glow.material_override.set_shader_parameter("gain", 0.6 * burn)
 	if _token_light != null:
 		_token_light.light_energy = 2.4 * burn
+	if _token_rim != null:
+		_token_rim.light_energy = TOKEN_RIM_ENERGY * (1.0 - 0.5 * clampf(burn, 0.0, 1.0))   # the drive takes over in flight
 
 func _engine_positions() -> Array:
 	var positions: Array = []
@@ -1877,7 +1890,8 @@ func _draw_overlay() -> void:
 				_icon_hits[id] = icon_box
 			var ghost: bool = not d["nem"] and _ghost_ids().has(id)
 			if ghost:   # issue 4012: where the look-ahead projects his meeting on the way pointed at (hollow: not yet certain)
-				Frames.nem_diamond(overlay, tp + Vector2(0, -20.0 * s), 6.0 * s, false, s)
+				# Issue 4054 B5: about 1.5 times the old 6 px, over a crisp dark outline (Frames.nem_diamond).
+				Frames.nem_diamond(overlay, tp + Vector2(0, -20.0 * s), GHOST_DIAMOND_R * s, false, s)
 				nem_ghost_marks[id] = tp + Vector2(0, -20.0 * s)
 			if d["nem"]:
 				GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
@@ -1968,7 +1982,7 @@ func _draw_overlay() -> void:
 		var body: Rect2 = _body_hits[_hot]
 		var color := GS.TEXT if _hot_by_key else GS.MAP_EMBER
 		if body.position.x >= left and (has_focus() if _hot_by_key else av.has(_hot)):
-			overlay.draw_rect(body.grow(3.0 * s), color, false, max(2.0, 2.0 * s))
+			overlay.draw_rect(hover_frame(_hot, s).grow(3.0 * s), color, false, max(2.0, 2.0 * s))
 
 # Issue 3809 (D2 nem): the Hunter's callout. It shows only while the pointer (or the arrow keys) rests on a stop he holds,
 # never changes the picked jump, and keeps off the column, the sun and the words already drawn. nem_callout_rect is where
@@ -1999,6 +2013,19 @@ func _draw_nem_callout(s: float, left: float, sun_rect: Rect2) -> void:
 	nem_callout_rect = Frames.draw_callout(overlay, anchor, at.round(), lines, s)
 	_words.append(nem_callout_rect)
 
+# Issue 4054 A5: the hover and focus frame takes in the stop's model, its type icon and any Hunter diamond above it, so
+# the orange box never slices the marker. hover_frame_rect keeps the last frame drawn for the headless check.
+const GHOST_DIAMOND_R := 9.0
+var hover_frame_rect := Rect2()
+func hover_frame(id: String, s: float) -> Rect2:
+	var r: Rect2 = _body_hits.get(id, Rect2())
+	if _icon_hits.has(id): r = r.merge(_icon_hits[id])
+	for marks in [_nem_marks, nem_ghost_marks]:
+		if marks.has(id):
+			var half := (GHOST_DIAMOND_R + 3.0) * s
+			r = r.merge(Rect2(marks[id] - Vector2(half, half), Vector2(half, half) * 2.0))
+	hover_frame_rect = r
+	return r
 func _sun_rect() -> Rect2:
 	var r = sys.sun_core_radius(SUN_R) * float(sys.approach["disc_outer"])
 	var centre = _screen(sys.sun_pos)

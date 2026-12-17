@@ -622,7 +622,7 @@ func keys_text(classic_mode: Variant = null) -> String:
 		"Click a blue hex to move the ghost. Click an enemy to pin its card and aim.",
 		"Close the card with X, [b]Esc[/b], empty space, or that ship again.",
 		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
-		"[b]B[/b] brace    [b]X[/b] ram    [b]G[/b] board",
+		"[b]B[/b] brace    [b]H[/b] ship ability    [b]X[/b] ram    [b]G[/b] board",
 		"[b]Enter[/b] confirm plan, or click the planned hex again.",
 		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
 		"[b]Esc[/b] clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
@@ -1389,7 +1389,7 @@ func _draw_legend() -> void:
 		h.add_theme_constant_override("separation", s(8))
 		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(_swatch(str(r[1])))
-		var t := _rich(recol("[b]%s[/b] %s" % [str(r[0]), str(r[2])]), 18)
+		var t := _rich(recol("[b]%s:[/b] %s" % [str(r[0]), str(r[2])]), 18)   # issue 4054 A9: "Debris: Ships...", never "Debris Ships..."
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		t.custom_minimum_size.x = s(356)
 		h.add_child(t)
@@ -1446,33 +1446,77 @@ func battle_frame(reserve_shelf := false, padded := true) -> Dictionary:
 
 
 func set_edge_guides(guides: Array[Dictionary]) -> void:
-	if guides == _edge_guides:
+	var card := target_card.pinned_rect() if target_card != null and is_instance_valid(target_card) else Rect2()
+	if guides == _edge_guides and card == _edge_card_rect:
 		return
 	_edge_guides = guides
+	_edge_card_rect = card
 	_edge_layer.queue_redraw()
 
 
-func _draw_edge_guides() -> void:
-	for guide in _edge_guides:
+# Issue 4054 A8: where each off-screen marker was drawn last (centres; empty when a marker had no clear spot), for the
+# headless check. A marker never sits on the pinned target card, stays EDGE_GAP apart from the others, and keeps its
+# count inside its own disc; an enemy marker carries the FOE ring (the enemy role colour: red is the Hunter's, R575).
+var edge_guide_spots: Array[Vector2] = []
+var _edge_card_rect := Rect2()
+const EDGE_R := 18.0     # design px: a marker disc's radius
+const EDGE_GAP := 44.0   # design px: the least distance between two marker centres
+
+
+func edge_guide_layout(guides: Array[Dictionary], card: Rect2, view: Rect2) -> Array[Vector2]:
+	var out: Array[Vector2] = []
+	var r := float(s(EDGE_R))
+	var keep := card.grow(float(s(6))) if card.has_area() else Rect2()
+	var inside := view.grow(-r)
+	for guide in guides:
 		var at: Vector2 = guide.at
+		var side: Vector2 = (guide.dir as Vector2).orthogonal()
+		var spot := Vector2.INF
+		for i in 13:
+			var step := float(int((i + 1) / 2.0)) * float(s(EDGE_GAP)) * (1.0 if i % 2 == 1 else -1.0)
+			var c := at + side * step
+			if i > 0 and not inside.has_point(c):
+				continue
+			if keep.has_area() and keep.intersects(Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0)):
+				continue
+			if out.any(func(o: Vector2) -> bool: return o.is_finite() and o.distance_to(c) < float(s(EDGE_GAP))):
+				continue
+			spot = c
+			break
+		out.append(spot)
+	return out
+
+
+func _draw_edge_guides() -> void:
+	var view := Rect2(Vector2.ZERO, _edge_layer.size) if _edge_layer.size.x > 0.0 else get_viewport().get_visible_rect()
+	edge_guide_spots = edge_guide_layout(_edge_guides, _edge_card_rect, view)
+	for gi in _edge_guides.size():
+		var guide: Dictionary = _edge_guides[gi]
+		var at: Vector2 = edge_guide_spots[gi]
+		if not at.is_finite():
+			continue   # no clear spot beside the card or the other markers: this one waits until there is room
 		var dir: Vector2 = guide.dir
 		var objective: bool = guide.get("objective", false)
 		var count: int = guide.get("count", 1)
 		var side := dir.orthogonal()
 		var col := S_EMBER if objective else S_TEXT
-		_edge_layer.draw_circle(at, s(18), Color(GS.INK, 0.94), true, -1.0, true)
-		var arrow := PackedVector2Array([at - dir * s(1) - side * s(6), at + dir * s(7), at - dir * s(1) + side * s(6)])
-		_edge_layer.draw_polyline(arrow, col, s(2), true)
-		if objective:
+		_edge_layer.draw_circle(at, s(EDGE_R), Color(GS.INK, 0.94), true, -1.0, true)
+		if not objective:
+			_edge_layer.draw_arc(at, float(s(EDGE_R)) - 1.0, 0.0, TAU, 40, FOE_RING, maxf(1.5, float(s(2))), true)
+		var counted := count > (0 if objective else 1)
+		# with a count the arrow moves to the rim, pointing out, and the count sits in the disc's middle
+		var tip := at + dir * (float(s(15)) if counted else float(s(7)))
+		var back := tip - dir * float(s(8))
+		_edge_layer.draw_polyline(PackedVector2Array([back - side * s(6 if not counted else 5), tip, back + side * s(6 if not counted else 5)]), col, s(2), true)
+		if objective and not counted:
 			var p := at - dir * s(6)
 			_edge_layer.draw_colored_polygon(PackedVector2Array([p + dir * s(3), p + side * s(4), p - dir * s(4), p - side * s(4)]), col)
-		if count > (0 if objective else 1):
+		if counted:
 			var fs := s(17)
 			var label := str(count)
-			var p := at - dir * s(19)
-			p.x -= font_num.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.5
-			p.y += (font_num.get_ascent(fs) - font_num.get_descent(fs)) * 0.5
-			_edge_layer.draw_circle(at - dir * s(19), s(10), Color(GS.INK, 0.94))
+			var c := at - dir * float(s(3))
+			var p := Vector2(c.x - font_num.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.5,
+				c.y + (font_num.get_ascent(fs) - font_num.get_descent(fs)) * 0.5)
 			_edge_layer.draw_string(font_num, p, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
@@ -1789,6 +1833,13 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 	# issue 1559 item 1: the menu is modal. A clear sheet under it eats every click (the board, the sheet, the log), the
 	# keyboard stays inside it (ui/theme/modal_focus.gd), and battle.gd lets only Esc through to the battle.
 	menu_block = ModalFocus.blocker(root)
+	# Issue 4054 B4: a 50% dark scrim under the menu, so the board's plates and floats behind it go quiet.
+	var scrim := ColorRect.new()
+	scrim.name = "menu_scrim"
+	scrim.color = Color(GS.INK, MENU_SCRIM_A)
+	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_block.add_child(scrim)
 	var mw := _modal(30, 22)
 	menu = mw[0]
 	ModalFocus.attach(menu)
@@ -1807,6 +1858,9 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 	var t := _label(title.to_upper(), 40, S_TEXT, font_name)
 	v.add_child(t)
 	for it in items:
+		if str(it[1]) == "---":
+			v.add_child(_menu_divider())   # issue 4054 B4: a section divider (never a button, never focused)
+			continue
 		var bt := _button(str(it[0]), str(it[1]), it[2] if it.size() > 2 else null, it == items[0], true)
 		bt.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		bt.custom_minimum_size.y = s(42)   # issue 3763: 21 rows at s(44) ran 20 px past the box at 2560x1377
@@ -1821,7 +1875,28 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 	sc.custom_minimum_size = Vector2(want.x + (float(sc.get_v_scroll_bar().get_combined_minimum_size().x) + s(6) if tall else 0.0), minf(want.y, maxf(room, float(s(120)))))
 	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if tall else ScrollContainer.SCROLL_MODE_DISABLED
 	if items.size() > 0:
-		_focus_menu_button.call_deferred(v.get_child(1 + mini(refocus, items.size() - 1)))
+		var at := 1 + mini(refocus, v.get_child_count() - 2)
+		while at < v.get_child_count() - 1 and not (v.get_child(at) is Button):
+			at += 1   # a divider holds no focus: the next row takes it
+		if v.get_child(at) is Button:
+			_focus_menu_button.call_deferred(v.get_child(at))
+
+
+const MENU_SCRIM_A := 0.5
+
+
+# Issue 4054 B4: a menu section divider: a hairline with a little air above and below.
+func _menu_divider() -> Control:
+	var d := Control.new()
+	d.name = "menu_divider"
+	d.set_meta("menu_divider", true)   # a second divider in the same list is renamed by the engine; the meta stays
+	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	d.focus_mode = Control.FOCUS_NONE
+	d.custom_minimum_size = Vector2(0, s(4))   # with the row gaps, two of these still fit every row at 2560x1377 unscrolled
+	d.draw.connect(func() -> void:
+		var y := roundf(d.size.y * 0.5)
+		d.draw_line(Vector2(s(6), y), Vector2(d.size.x - s(6), y), Color(S_HAIR, 0.9), maxf(1.0, float(s(1)))))
+	return d
 
 
 func _focus_menu_button(button: Button) -> void:

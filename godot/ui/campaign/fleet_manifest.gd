@@ -69,6 +69,10 @@ func link(t: String, rect: Rect2, cb: Callable, parent: Control = self, tip := "
 	style_link(b)
 	b.tooltip_text = tip; b.pressed.connect(cb); at(b, rect, parent); ink.append(b); return b
 
+const SHEET_GUTTER := 12.0   # design px: the specification sheet's right gutter for its scroll bar (issue 4054 A10)
+const ARC_WIDEST := "Starboard flank"   # the longest arc name (campaign_tables ARC_NAME), reserved in the weapon table
+
+
 func meter(parent: Control, rect: Rect2, hp: float, total: float, col := GS.TEXT2) -> void:
 	var bar = Control.new(); bar.mouse_filter = MOUSE_FILTER_IGNORE
 	bar.draw.connect(func():
@@ -286,7 +290,11 @@ func body(t: String, fs := 18, col := GS.TEXT2, face: Font = null) -> Label:
 func specification(ship: Dictionary) -> void:
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.set_anchors_preset(PRESET_FULL_RECT); detail.add_child(sc)
 	sc.follow_focus = true
-	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(10)); v.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(v)
+	# Issue 4054 A10: a right gutter keeps the scroll bar off the words, and bottom room lets the last line scroll fully
+	# clear instead of stopping half cut at the edge.
+	var gut = MarginContainer.new(); gut.name = "SheetGutter"; gut.size_flags_horizontal = SIZE_EXPAND_FILL; gut.mouse_filter = MOUSE_FILTER_IGNORE
+	gut.add_theme_constant_override("margin_right", ui.px(SHEET_GUTTER)); gut.add_theme_constant_override("margin_bottom", ui.px(18)); sc.add_child(gut)
+	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(10)); v.size_flags_horizontal = SIZE_EXPAND_FILL; gut.add_child(v)
 	var hull = C.HULLS[ship["tpl"]]; var d = C.derive(ship); var cap = ship["cap"]
 	v.add_child(body(str(ship["name"]).to_upper(), 32, GS.TEXT, GS.sheet_name()))
 	v.add_child(body("Mk " + C.roman(ship["mk"]) + " · " + str(hull["n"]) + " · Command points: " + C.numstr(hull["cp"]), 17))
@@ -295,7 +303,9 @@ func specification(ship: Dictionary) -> void:
 		var rename = Button.new(); rename.text = "Rename flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
 	if C.jt(ship.get("ripped")): v.add_child(body("Captured prize, links ripped out.", 17))
 	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT), GS.num_bold()))
-	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp); meter(hp, Rect2(0, 0, sheet_w - 14, 8), ship["hp"], d["maxHp"])
+	# issue 4054 A10: the large hull bar takes the same low-hull warning colour as the figures above it
+	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp)
+	meter(hp, Rect2(0, 0, sheet_w - 14 - SHEET_GUTTER, 8), ship["hp"], d["maxHp"], GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT2))
 	append_specs(v, C, ship, k)
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
 	var rank = int(cap["rank"]); var next = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else null
@@ -307,7 +317,7 @@ func specification(ship: Dictionary) -> void:
 	v.add_child(body(xp, 17))
 	if next != null:
 		var progress = Control.new(); progress.custom_minimum_size.y = ui.px(8); v.add_child(progress)
-		var start = float(C.RANK_XP[rank]); meter(progress, Rect2(0, 0, sheet_w - 14, 5), float(cap["xp"]) - start, float(next) - start)
+		var start = float(C.RANK_XP[rank]); meter(progress, Rect2(0, 0, sheet_w - 14 - SHEET_GUTTER, 5), float(cap["xp"]) - start, float(next) - start)
 	if cap["perks"].is_empty(): v.add_child(body("No perks yet.", 17))
 	for p in cap["perks"]:
 		v.add_child(body(str(C.PERKS[p]["n"]) + ". " + str(C.PERKS[p]["d"]), 17))
@@ -349,7 +359,11 @@ static func _weapon_row(parent: VBoxContainer, values: Array, scale: float, head
 		var cell := Kit.label(str(values[i]), 17, scale, GS.TEXT3 if header else GS.TEXT2, face, false)
 		cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cell.size_flags_horizontal = SIZE_EXPAND_FILL
-		cell.size_flags_stretch_ratio = [26, 32, 20, 22][i]
+		# Issue 4054 A10: a wider arc column, and every four-column row (header too) reserves the longest arc name, so
+		# "Starboard flank" stays on one line and the columns still line up.
+		cell.size_flags_stretch_ratio = [34, 28, 18, 20][i]
+		if i == 0 and values.size() == 4:
+			cell.custom_minimum_size.x = ceilf(GS.medium().get_string_size(ARC_WIDEST, HORIZONTAL_ALIGNMENT_LEFT, -1, Kit.px(17, scale)).x) + 2.0
 		if not header:
 			cell.tooltip_text = tip
 			cell.mouse_filter = MOUSE_FILTER_PASS

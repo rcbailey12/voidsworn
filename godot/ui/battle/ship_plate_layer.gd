@@ -30,7 +30,8 @@ func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: f
 	p.wanted = not data.is_empty()
 	if p.wanted:
 		p.anchor = at
-		p.avoid = avoid if full else Rect2()
+		# Issue 4054 A8: a compact plate keeps clear of its own hull too (its pips sat on the ship model).
+		p.avoid = avoid
 		p.priority = priority
 		p.present(data, full, distance, k)
 	else:
@@ -102,9 +103,18 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 		var rb := roundi(pb.anchor.y / (12.0 * k))
 		return ra > rb if ra != rb else a.naturalnocasecmp_to(b) < 0)
 	hidden_count = 0
+	# Issue 4054 A8: compact pips also keep off every other ship's hull on screen, then fall back to their own hull only.
+	var hulls: Array = []
+	for id in order:
+		if plates[id].avoid.has_area():
+			hulls.append(plates[id].avoid)
 	for id in order:
 		var p: Plate = plates[id]
-		var rect := _nearby(p, area, taken + [p.avoid], gap) if p.avoid.has_area() else Rect2()
+		var rect := Rect2()
+		if not p.full and hulls.size() > 1:
+			rect = _nearby(p, area, taken + hulls, gap)
+		if not rect.has_area() and p.avoid.has_area():
+			rect = _nearby(p, area, taken + [p.avoid], gap)
 		if not rect.has_area():
 			rect = _nearby(p, area, taken, gap)   # a hull that fills the screen leaves no room: place it as before
 		if rect.has_area():

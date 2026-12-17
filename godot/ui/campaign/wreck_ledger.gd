@@ -27,7 +27,8 @@ var confirm: Button
 var footer := HBoxContainer.new()
 var consequence: VBoxContainer
 const CONSEQ_H := 52.0     # design px: two 17 px rows in every pick, so switching R, C and T never moves the card
-const CP_CELLS := 10       # the command point gauge shows ten cells; each is a tenth of the cap
+const CP_CELLS := 10       # past CP_ONE_CELL_MAX the command point gauge shows ten cells, each a tenth of the cap
+const CP_ONE_CELL_MAX := 12   # issue 4054 A4: up to this cap, one cell per command point (7 / 9 lights 7 of 9 cells)
 
 
 func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
@@ -136,10 +137,7 @@ func _row(i: int) -> Control:
 	b.set_meta("wreck", i)
 	var row := ui.hbox(10) as HBoxContainer
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var mark := ui.lbl("", 17, ui.BONE, null, false) as Label
-	mark.name = "Mark"
-	mark.custom_minimum_size.x = ui.px(14)
-	row.add_child(mark)
+	row.add_child(_radio(false))
 	var tpl: String = str(w.get("tpl", ""))
 	var cls: String = str(w.get("cls", C.HULLS.get(tpl, {}).get("cls", "")))
 	var fac: String = str(w.get("fac", C.factionOfTpl(tpl) if tpl != "" else ""))
@@ -180,8 +178,29 @@ func _style_row(b, on: bool) -> void:
 		b.disabled = false; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		b.sb_normal = n; b.sb_hover = h; b.sb_pressed = p; b._style()
 	b.set_meta("selected", on)
-	var mark: Label = b.find_child("Mark", true, false)
-	if mark != null: mark.text = "■" if on else "□"
+	var mark: Control = b.find_child("Mark", true, false)
+	if mark != null:
+		mark.set_meta("on", on)
+		mark.queue_redraw()
+
+
+# Issue 4054 B6: one radio square for the wreck rows and the choices alike, drawn (an outlined square, filled when
+# picked), so it never depends on a font having the square glyphs.
+func _radio(on: bool) -> Control:
+	var m := Control.new()
+	m.name = "Mark"
+	m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	m.custom_minimum_size = Vector2(ui.px(14), ui.px(14))
+	m.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	m.set_meta("on", on)
+	m.draw.connect(func():
+		var side := minf(m.size.x, m.size.y)
+		var r := Rect2((m.size - Vector2(side, side)) * 0.5, Vector2(side, side))
+		var lw := maxf(1.0, roundf(1.5 * ui.k))
+		m.draw_rect(r.grow(-lw * 0.5), ui.BONE, false, lw)
+		if bool(m.get_meta("on", false)):
+			m.draw_rect(r.grow(-lw * 2.5), ui.BONE))
+	return m
 
 
 func _cause(w: Dictionary) -> String:
@@ -233,14 +252,25 @@ func _draw_detail() -> void:
 	confirm.text = "Keep in hold · Confirm" if pick == "mod" else "Confirm salvage"   # issue 4030 R3
 	confirm.disabled = pick == ""
 	UiF2.style_button(confirm, "cta", ui.k, UiF2.CTA_SIZE, ui.cue_role("takeSalvage", "primary"))
-	var enter := ui.keycap("Enter") as Label
+	# Issue 4054 B1/B6: the Enter keycap rides inside the primary button, at its right end, not beside it.
+	var enter := ui.keycap("Enter", not confirm.disabled) as Label
+	enter.name = "EnterKeycap"
 	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	confirm.custom_minimum_size = Vector2(ui.px(236), ui.px(44))
+	var kw := enter.get_combined_minimum_size()
+	var inset := float(ui.px(10))
+	for st in UiF2.BUTTON_STATES:
+		if confirm.has_theme_stylebox_override(st):
+			var sb: StyleBox = confirm.get_theme_stylebox(st).duplicate()
+			sb.content_margin_right = maxf(sb.content_margin_right, 0.0) + kw.x + inset
+			confirm.add_theme_stylebox_override(st, sb)
+	confirm.custom_minimum_size = Vector2(ui.px(236) + kw.x + inset, ui.px(44))
 	if pick != "": ui.press_tag(confirm, "takeSalvage", str(selected) + ":" + pick)
 	confirm.pressed.connect(confirm_pick)
 	footer.add_child(confirm)
-	enter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	footer.add_child(enter)
+	confirm.add_child(enter)
+	enter.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	enter.offset_left = -kw.x - inset; enter.offset_right = -inset
+	enter.offset_top = -kw.y * 0.5; enter.offset_bottom = kw.y * 0.5
 	# Enter always confirms: a clicked row or choice would otherwise keep the focus and take Enter for itself.
 	if not confirm.disabled: _focus_confirm.call_deferred()
 
@@ -262,7 +292,7 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	b.ring = UiF2.focus_box(ui.k)
 	var row := ui.hbox(8) as HBoxContainer
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(ui.lbl("■" if on else "□", 17, ui.BONE, null, false))
+	row.add_child(_radio(on))
 	var words := ui.vbox(3) as VBoxContainer
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pick_title: String = "Digest for biomass" if (kind == "cred" and C._is_chorus()) else PICK_WORDS[kind]
@@ -277,10 +307,12 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 			var hold: int = C.RUN["inventory"].size()
 			var fleet: Array = C.RUN["fleet"]
 			b.tooltip_text = C.modName(y["mod"]) + ": " + str(C.MODULES[y["mod"]]["d"]) \
-				+ "\nHold %d > %d. Fits %d of %d ship%s now." % [hold, hold + 1, fit_ships(y["mod"]).size(), fleet.size(), "" if fleet.size() == 1 else "s"]
+				+ "\nHold %d \u2192 %d. Fits %d of %d ship%s now." % [hold, hold + 1, fit_ships(y["mod"]).size(), fleet.size(), "" if fleet.size() == 1 else "s"]
 		"cred": value = "+" + C.numstr(y["cred"]) + " " + C.hullWord()
 		"tow":
-			value = "35% hull"
+			# Issue 4054 B6: the hull she actually arrives with, as campaign.gd tows her (35% of her fresh maximum).
+			var th := tow_hull(str(w.get("tpl", "")))
+			value = "%s / %s hull (35%%)" % [C.numstr(th.x), C.numstr(th.y)] if th.y > 0.0 else "35% hull"
 			b.tooltip_text = "Joins your fleet at 35% hull. Patch her up at a shipyard."
 	var small := ui.lbl(value, 17, ui.BONE2, null) as Label
 	small.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -360,7 +392,7 @@ func _tow_preview(w: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	var used: float = C.fleetCP()
 	var cap: float = C.commandCap()
 	_projection(top, "Command points", C.numstr(used), C.numstr(used + cp) + " / " + C.numstr(cap))
-	var gauge := T3.level_gauge(ui.k, CP_CELLS, (used + cp) / maxf(1.0, cap), 12.0, 3.0)
+	var gauge := T3.level_gauge(ui.k, cp_cells(cap), (used + cp) / maxf(1.0, cap), 12.0, 3.0)
 	gauge.name = "CpGauge"
 	gauge.custom_minimum_size.x = ui.px(150)
 	gauge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -372,6 +404,22 @@ func _tow_preview(w: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	stats.append(C.numstr(C.z0(hull.get("slots"))) + (" refit slot" if int(C.z0(hull.get("slots"))) == 1 else " refit slots"))
 	_word(low, ", ".join(stats), ui.BONE2).name = "TowStats"
 	low.tooltip_text = str(hull.get("n", "")) + ". She joins at 35% hull; patch her up at a shipyard."
+
+
+# Issue 4054 B6: (arriving hull, full hull) for a towed wreck, read-only: campaign.gd's tow gives a fresh hull of this
+# template max(1, round(maxHp * 0.35)). A bare ship record stands in for the new hull, so no id, name or captain is drawn.
+func tow_hull(tpl: String) -> Vector2:
+	if tpl == "" or not C.HULLS.has(tpl):
+		return Vector2.ZERO
+	var probe := {"uid": "", "tpl": tpl, "mk": 1, "hp": 0, "mods": [], "cap": {"perks": []}}
+	var full := float(C.derive(probe)["maxHp"])
+	return Vector2(maxf(1.0, C.jsround(full * 0.35)), full)
+
+
+# Issue 4054 A4: the gauge's cell count, one per command point while the cap is small, so cells match the figures.
+static func cp_cells(cap: float) -> int:
+	var whole := int(round(cap))
+	return maxi(1, whole) if whole <= CP_ONE_CELL_MAX and is_equal_approx(cap, float(whole)) else CP_CELLS
 
 
 func _mod_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void:
@@ -392,12 +440,42 @@ func _mod_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	# so the hold count and the fit count stay in the choice's hover; the block keeps its height (nothing moves).
 	if not fits.is_empty():
 		top.set_meta("trimmed", true)
+		# Issue 4054 B6: one line says what the refit does, and the Fit onto buttons sit right under it (the empty band
+		# the reserved second row left above them is gone). The whole effect stays the choice's hover (R177).
+		var gist := _word(top, refit_gist(mod), ui.BONE2)
+		gist.name = "RefitSummary"
+		gist.clip_text = true
+		gist.text_overrun_behavior = TextServer.OVERRUN_TRIM_WORD_ELLIPSIS
+		gist.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gist.custom_minimum_size.x = ui.px(120)
+		low.visible = false
+		(top.get_parent() as Control).custom_minimum_size.y = 0.0
 		return
 	_projection(top, "Hold", str(hold), str(hold + 1))
 	var mark := T3.glyph(ui.k, &"warn")
 	mark.name = "FitMark"
 	low.add_child(mark)
 	_word(low, "No free refit slot in the fleet now" if free.is_empty() else "No ship can mount it now", ui.BONE2).name = "FitWords"
+
+
+# Issue 4054 B6: a refit's effect in one short clause for the face (its first clause, at most REFIT_GIST_MAX letters on
+# a word boundary); the full description is the choice's hover.
+const REFIT_GIST_MAX := 48
+static func gist_of(d: String) -> String:
+	var t := d.strip_edges()
+	for sep in [". ", "; ", ", "]:
+		var cut := t.find(sep)
+		if cut > 0: t = t.left(cut)
+	t = t.trim_suffix(".")
+	if t.length() > REFIT_GIST_MAX:
+		var room := t.left(REFIT_GIST_MAX)
+		var sp := room.rfind(" ")
+		t = (room.left(sp) if sp > 12 else room).strip_edges()
+	return t
+
+
+func refit_gist(mod) -> String:
+	return gist_of(str(C.MODULES.get(mod, {}).get("d", "")))
 
 
 func _cred_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void:

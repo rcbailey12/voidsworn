@@ -212,7 +212,7 @@ func badge_icon(kind: String) -> Texture2D:
 static func arc_short_label(w: Dictionary) -> String:
 	var arc := str(w.get("arc", "T"))
 	if str(w.get("k", "")) == "flak":
-		return "Point defence"
+		return "Point defense"
 	match arc:
 		"F": return "Fore"
 		"P": return "Port"
@@ -270,20 +270,27 @@ static func arc_span(rules_obj, arc: String, chaser := false) -> Dictionary:
 	return {"all_round": false, "start_deg": float(inside[0]), "end_deg": float(inside[inside.size() - 1]), "arc": arc}
 
 
+# Issue 4054 B1: a signed figure with a true minus (U+2212), never an ASCII hyphen, for deltas and penalties.
+static func _minus(v: float) -> String:
+	var t := String.num(absf(v), 1).trim_suffix(".0")
+	return ("\u2212" + t) if v < 0.0 else t
+
+
 static func _signed_deg(v: float) -> String:
 	var i := int(round(v))
-	return ("+%d" % i) if i > 0 else str(i)
+	return ("+%d" % i) if i > 0 else (("\u2212%d" % -i) if i < 0 else "0")   # issue 4054 B1: a true minus
 
 
-## An arc span in words, nearer the bow first: "-60 to +60 deg off bow", "+30 to +150", "-30 to -150", "all round, 360 deg".
+## An arc span in words, nearer the bow first: "-60 to +60° off bow", "+30 to +150°", "-30 to -150°", "all round, 360°"
+## (issue 4054 B3: the degree sign, never "deg").
 static func arc_words(span: Dictionary) -> String:
 	if bool(span["all_round"]):
-		return "all round, 360 deg"
+		return "all round, 360°"
 	var a := float(span["start_deg"])
 	var b := float(span["end_deg"])
 	if a < 0.0 and b <= 0.0:   # port side: name the bow edge first
-		return "%s to %s deg off bow" % [_signed_deg(b), _signed_deg(a)]
-	return "%s to %s deg off bow" % [_signed_deg(a), _signed_deg(b)]
+		return "%s to %s° off bow" % [_signed_deg(b), _signed_deg(a)]
+	return "%s to %s° off bow" % [_signed_deg(a), _signed_deg(b)]
 
 
 ## Whether this weapon fires wider under Swivel Arc Mounts (rules.gd chaserArc: fixed, non-turret weapons only).
@@ -404,19 +411,22 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	var arc_line := "Arc: %s (%s)" % [arc_name, arc_words(wide_span)]
 	if swivel:
 		var pen: int = int(round(float(C.z0(fx.get("chaser"))) * 100.0))
-		arc_line += "\n%s: %d%% damage outside the normal %s" % [_module_name_with(C, "chaser", "Swivel Arc Mounts"), -pen, arc_words(span)]
+		arc_line += "\n%s: %s%% damage outside the normal %s" % [_module_name_with(C, "chaser", "Swivel Arc Mounts"), _minus(-pen), arc_words(span)]
+	# Issue 4054 B3: the key stats come first (they read in the hover's medium face), then the arc, then one compact hit
+	# line: the falloff in a true minus, with a space before the battle's limits.
+	var key_line := "Volley %d x %s = %s · Range %d · %d%% hit at %d" % [shots, per_shot_str, dmg_str, max_range, best_hit, opt_range]
 	var hit_line := "Hit before evasion and cover: %d%% at 1 hex" % base_hit
 	if opt_range > 1:
 		hit_line += ", %d%% at nominal range %d" % [best_hit, opt_range]
 	if opt_range < max_range and falloff > 0.0:
-		hit_line += ", then -%s%% a hex out to %d" % [C.numstr(falloff), max_range]
+		hit_line += ", then %s%% a hex out to %d" % [_minus(-falloff), max_range]
 	hit_line += " (always %d%% to %d%%)" % [int(hit_floor), int(hit_cap)]
 	var tip_lines := PackedStringArray([
 		"%s · %s" % [str(w.get("n", "Weapon")), arc_label],
+		key_line,
 		arc_line,
-		"Volley: %d x %s = %s" % [shots, per_shot_str, dmg_str],
-		"Range: up to %d hexes (nominal %d: closer is always a little easier, steeper falloff starts past it)" % [max_range, opt_range],
 		hit_line,
+		"Nominal range %d of %d: closer is always a little easier, steeper falloff starts past it." % [opt_range, max_range],
 	])
 	if crit_pct > 0:
 		tip_lines.append("Crit chance: %d%%" % crit_pct)
@@ -431,7 +441,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	if kind == "flak":
 		# Artoo on PR 3873: the two point-defence uses measure range from different things (rules.gd rocketDefense and the
 		# wing intercept in the attack path), and only the wing volley always spends an intercept.
-		tip_lines.append("Point defence: %d intercepts a round." % int(RS.PD_INTERCEPTS))
+		tip_lines.append("Point defense: %d intercepts a round." % int(RS.PD_INTERCEPTS))
 		tip_lines.append("  Rockets and torpedoes fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance); a miss spends nothing." % [
 			max_range, int(round(float(RS.PD_INTERCEPT_CHANCE) * 100.0))])
 		tip_lines.append("  A wing within %d hexes of this ship that attacks a friendly ship: this gun fires at it, spending one intercept." % max_range)

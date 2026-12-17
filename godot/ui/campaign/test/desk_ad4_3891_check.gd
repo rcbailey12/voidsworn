@@ -67,7 +67,8 @@ func _desk_state(tag: String) -> void:
 	var texts := PackedStringArray()
 	for l in dossier.find_children("*", "Label", true, false): texts.append(l.text)
 	var all := "\n".join(texts)
-	check(all.contains(str(a.doc).to_upper()) and all.contains(str(a.d)), tag + " doctrine and passive are on the dossier")
+	# issue 4054 B7: the passive reads in the desk's words (desk_words: no shop aside, the last word held to the one before)
+	check(all.contains(str(a.doc).to_upper()) and all.contains(ui.desk_words(str(a.d))), tag + " doctrine and passive are on the dossier")
 	var cmd_well: PanelContainer = dossier.find_child("CommandWell", true, false)
 	if C.jt(a.get("cmd")):
 		check(cmd_well != null and cmd_well.get_meta("t3_style", &"") == &"recess" and all.contains(("Command: " + str(a.cmd.n)).to_upper()),

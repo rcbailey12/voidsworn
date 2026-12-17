@@ -823,6 +823,7 @@ func _verify_live_battle_close_and_fire() -> void:
 	await _wait_battle_idle(b, 5000)
 	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
 		"Live close 2: Esc closes card without committing fire")
+	check(b._aimed(foe_id), "Live close 2 (issue 4054 A1): the first Esc keeps the planned shot")
 
 	# Live close way 3: clicking empty space (both on-board empty hex and off-board empty space).
 	_click_battle_hex(b, foe_q, foe_r)
@@ -832,6 +833,7 @@ func _verify_live_battle_close_and_fire() -> void:
 	await _wait_battle_idle(b, 5000)
 	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
 		"Live close 3a: clicking empty board hex closes card without committing fire")
+	check(b._aimed(foe_id), "Live close 3a (issue 4054 A1): an empty-hex click keeps the planned shot")
 	_click_battle_hex(b, foe_q, foe_r)
 	await _wait_battle_idle(b, 5000)
 	_click_battle_hex(b, 99999, 99999)

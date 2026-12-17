@@ -405,9 +405,13 @@ func _run() -> void:
 	b._on_key(KEY_BACKSPACE)
 	_check(b.plan == null and b.aims.is_empty(), "Backspace then takes the planned move back")
 	_check(_rules() == before, "stepping back changed nothing in the rules")
-	# Esc clears the plan
+	# Esc clears the plan. Issue 4054 A1: Esc is layered, so with the aimed ship's card pinned the first press closes
+	# only the card (the plan and its aims stay) and the next press clears the plan.
 	_click_hex(int(best.q), int(best.r))
 	_click_unit(picks[0])
+	if b._pinned_uid != "":
+		b._on_key(KEY_ESCAPE)
+		_check(b._pinned_uid == "" and b.plan != null and not b.aims.is_empty(), "the first Esc closes only the pinned card; the plan stays")
 	b._on_key(KEY_ESCAPE)
 	_check(b.plan == null and b.aims.is_empty() and b.plan_steps.is_empty(), "Esc clears the whole plan")
 	# plan again and commit: one batch, the move then the fire
@@ -440,6 +444,9 @@ func _run() -> void:
 			b._on_key(KEY_BACKSPACE)
 		_click_unit(picks[0])
 		_check(b.aims.size() >= 1 and b.batches.is_empty() and _rules() == before, "the next enemy click aims from the ghost; nothing is committed")
+		# issue 4054 A1: a pinned card takes the first Esc, the plan the next
+		if b._pinned_uid != "":
+			b._on_key(KEY_ESCAPE)
 		b._on_key(KEY_ESCAPE)
 	_click_hex(int(best.q), int(best.r))
 	for e in picks:

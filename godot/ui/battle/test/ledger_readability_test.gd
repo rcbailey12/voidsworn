@@ -313,7 +313,8 @@ func _run() -> void:
 		for x in h.ledger.items:
 			words.append(str(x["t"]))
 		var joined := " | ".join(words)
-		check("FIRE THE OATH LANCE" in joined and "92%" in joined and "UNYIELDING OATH" in joined and "Meridian Directorate, 2 ships" in joined, "%s: the H8-1 deck shows the ship, odds, enemy faction and fire button" % tag)
+		check("FIRE THE OATH LANCE" in joined and "92%" in joined and "UNYIELDING OATH" in joined and (int(words.has("MERIDIAN DIRECTORATE")) + int(words.has("Meridian Directorate, 2 ships")) == 1) and (words.has("2 ships") or words.has("Meridian Directorate, 2 ships")),
+			"%s: the H8-1 deck shows the ship, odds, enemy faction (named in full once, issue 4054 B4) and fire button" % tag)
 		var pt := target()
 		pt["id"] = "e0"
 		pt["side"] = "enemy"
@@ -438,7 +439,7 @@ func _badges(ledger, tag: String) -> void:
 	# Issue 3370 run 5: every order that has a key shows it once, as a keycap pill inside its own button (H8-5's icon-only
 	# orders show theirs on hover); the key text is quiet Azeret Mono on its label's baseline (issue 3737).
 	var want := {"end": "Space", "next": "Tab", "rotl": "Q", "rotr": "E", "brace": "B", "command": "C", "confirm": "Enter",
-		"cancel": "Esc", "undo": "Bksp", "ram": "X", "board": "G"}
+		"cancel": "Esc", "undo": "Bksp", "ram": "X", "board": "G", "ability": "H"}   # issue 4054 B4: the ship ability's key is H
 	var keys: Array = ledger.items.filter(func(it): return it.role == "key")
 	var ok := true
 	var expected := 0

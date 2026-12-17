@@ -1601,17 +1601,12 @@ func _enemy_fac() -> String:
 func _index_view() -> void:
 	VU.clear()
 	_plate_state.clear()
-	var enemy_numbers := {}
 	for u in V["units"]:
 		VU[u["id"]] = u
 		var friend: bool = u["side"] == "player"
+		# Issue 4054 B2: one enemy ship, one name. The plate says the name the target card, the strip and the log say
+		# (no "Destroyer 1" on the board beside a named card); the class stays on the card and the hover.
 		var plate_name: String = u["name"]
-		if not friend:
-			var label := _class_label(u["cls"])
-			var number := int(enemy_numbers.get(label, 0)) + 1
-			enemy_numbers[label] = number
-			if not bool(u.get("nemesis", false)):
-				plate_name = "%s %d" % [label, number]
 		var parts := ShipSections.read(u)
 		_plate_state[u["id"]] = {"name": plate_name, "friend": friend, "sections": parts,
 			"nemesis": not friend and bool(u.get("nemesis", false)),
@@ -3398,7 +3393,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"float":
 			# rules.gd flt(): the boon and lineage callout over a ship (issue #305)
 			var dyv = e.get("dy")
-			_float(e.get("unit"), str(e.get("text", "")), Color(str(e.get("color", "#d0a64b"))), float(dyv) if dyv != null else 0.0)
+			_rules_float(e.get("unit"), str(e.get("text", "")), str(e.get("color", "#d0a64b")), float(dyv) if dyv != null else 0.0)
 		"wing":
 			# a squadron appears beside its carrier: draw it now (the view after the batch fills in the rest)
 			if not views.has(e["unit"]):
@@ -4932,7 +4927,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 			hud.add_log(str(g.get("text", "")), str(g.get("kind", "")) if g.get("kind") != null else "")
 		elif g["t"] == "float":
 			var gdy = g.get("dy")
-			_float(g.get("unit"), str(g.get("text", "")), Color(str(g.get("color", "#d0a64b"))), float(gdy) if gdy != null else 0.0)
+			_rules_float(g.get("unit"), str(g.get("text", "")), str(g.get("color", "#d0a64b")), float(gdy) if gdy != null else 0.0)
 		elif g["t"] == "section_down":   # issue 1481 review: the section loss rides in its volley now, so its log line plays here
 			var sec := str(g["section"])
 			_log("%s: %s destroyed. %s" % [_name(g["unit"]), SEC_NAME.get(sec, sec), "Forward weapons silenced." if sec == "prow" else "Flank guns and shield generator gone." if sec == "mid" else "Engines crippled."], "e" if _side(g["unit"]) == "player" else "p")
@@ -7937,7 +7932,7 @@ func _on_key(k: int) -> void:
 		if gfx != null and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
 		return
-	if k in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_Q, KEY_E, KEY_BACKSPACE, KEY_B, KEY_X, KEY_G]:
+	if k in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_Q, KEY_E, KEY_BACKSPACE, KEY_B, KEY_X, KEY_G, KEY_H]:
 		# Keep the handover guard at keypress time, so an early Space never becomes an End after the worker.
 		if k == KEY_SPACE and Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
 			return
@@ -7954,15 +7949,15 @@ func _on_key(k: int) -> void:
 			elif wing_sel != "":
 				wing_sel = ""
 				hud.toast("Wing order cancelled.")
+			elif _close_pin_only():
+				# Issue 4054 A1: Esc is layered. The first press closes only the pinned target card and keeps the plan;
+				# the next press drops the plan.
+				return
 			elif plan != null or target != "" or not aims.is_empty():
 				_cancel("esc")
 				return
 			elif armed >= 0:
 				armed = -1
-			elif _pinned_uid != "" or _hud_is_target_pinned():
-				_pinned_uid = ""
-				inspect = ""
-				_hud_unpin_target()
 			elif inspect != "":
 				inspect = ""
 			else:
@@ -8010,6 +8005,8 @@ func _on_key(k: int) -> void:
 			_rotate(1)
 		KEY_B:
 			_order("brace")
+		KEY_H:
+			_ability_key()
 		KEY_X:
 			_ram_press()
 		KEY_G:
@@ -8018,6 +8015,17 @@ func _on_key(k: int) -> void:
 				_refresh_ui()
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
 			_arm(k - KEY_1, true)
+
+
+# Issue 4054 B4: the ship's own ability (Focus fire and the others) answers H, so it never shares F with the camera focus.
+# It takes the same path as its order button and only when that button is lit.
+func _ability_key() -> void:
+	var u := _sel_unit()
+	if u.is_empty() or u.get("ab") == null or str(u["ab"]) == "launch" or not _can_act() or not _usable(u):
+		return
+	if int(_z0(u.get("abCd"))) > 0 or not bool(_ui(sel).get("ability", {}).get("useful", false)):
+		return
+	_on_action("ability", null)
 
 
 func _arm(i: int, from_hotkey := false) -> void:
@@ -8395,12 +8403,13 @@ func _on_click() -> void:
 	if not _can_act() or not _api_join():
 		return
 	if hover.x == 99999:
-		if plan != null or target != "" or not aims.is_empty():
+		# Issue 4054 A1: an empty-space click closes only the pinned card and keeps the planned shot.
+		if _close_pin_only():
+			pass
+		elif plan != null or target != "" or not aims.is_empty():
 			_cancel("click")
-		elif _pinned_uid != "" or _hud_is_target_pinned() or inspect != "":
-			_pinned_uid = ""
+		elif inspect != "":
 			inspect = ""
-			_hud_unpin_target()
 			sfx.play("ui_cancel")
 			_refresh_ui()
 		return
@@ -8534,15 +8543,30 @@ func _on_click() -> void:
 		sfx.play("ui_click")
 		_refresh_ui()
 		return
+	if _close_pin_only():
+		return   # issue 4054 A1: an empty hex closes only the pinned card; the plan stays
 	if plan != null or target != "" or not aims.is_empty():
 		_cancel("click")
 		return
-	if _pinned_uid != "" or _hud_is_target_pinned() or inspect != "":
-		_pinned_uid = ""
+	if inspect != "":
 		inspect = ""
-		_hud_unpin_target()
 		sfx.play("ui_cancel")
 		_refresh_ui()
+
+
+# Issue 4054 A1: close only the pinned target card (Esc or an empty click). The plan, target and aims stay, so the
+# next Esc or empty click drops the plan. Returns false when no card is pinned.
+func _close_pin_only() -> bool:
+	if _pinned_uid == "" and not _hud_is_target_pinned():
+		return false
+	var was := _pinned_uid if _pinned_uid != "" else _hud_pinned_target_id()
+	_pinned_uid = ""
+	if inspect == was:
+		inspect = ""   # as the card's own close button does
+	_hud_unpin_target()
+	sfx.play("ui_cancel")
+	_refresh_ui()
+	return true
 
 
 # F1: target an enemy with the ship that is up (no rules call that changes anything)
@@ -9463,6 +9487,8 @@ func _on_action(name: String, arg) -> void:
 			_refresh_ui()
 		"top":
 			cam.toggle_top()
+			if hud != null and is_instance_valid(hud.get("menu")):
+				_open_menu(hud.menu_row())   # issue 4054 B4: the row shows the view's new state
 		"speed":
 			user_speed = 0.45 if user_speed >= 1.0 else 1.0
 			_save_opts()
@@ -9772,6 +9798,7 @@ func _open_menu(row := -1) -> void:
 	_submit_round_snapshot(true)
 	_check_round_write(true)
 	var items: Array = [["Resume", "menu_close"]]
+	items.append(["", "---"])   # issue 4054 B4: two quiet dividers split Resume, the settings and the exits
 	items.append(["Sound: %s" % ("on" if sfx.on else "off"), "opt", "sound"])
 	items.append(["Speed: %s" % ("fast" if user_speed < 1.0 else "normal"), "opt", "speed"])
 	items.append(["Movement: %s" % movement, "opt", "movement"])
@@ -9781,16 +9808,17 @@ func _open_menu(row := -1) -> void:
 	items.append(["Teaching tips: %s" % ("off" if tips_off else "on"), "opt", "tips"])
 	items.append(["Reduce flashing: %s" % ("on" if reduce_flashing else "off"), "opt", "flash"])
 	items.append(["Reduce motion: %s" % ("on" if reduce_motion else "off"), "opt", "motion"])
-	items.append(["UI scale: %s" % _ui_scale_name(), "opt", "uiscale"])
+	items.append(["UI scale: %s" % _ui_scale_name().to_lower(), "opt", "uiscale"])   # issue 4054 B4: lower case, as every row
 	items.append(["Screen shake: %s" % ("full" if shake_scale >= 1.0 else ("reduced" if shake_scale > 0.0 else "off")), "opt", "shake"])
 	items.append(["Threat map: %s" % ("on" if threat_on else "off"), "opt", "threat"])
 	items.append(["Reach hatching: %s" % ("on" if danger_on else "off"), "opt", "danger"])
 	items.append(["Firing arcs: %s" % ("on" if arcs_on else "off"), "opt", "arcs"])
 	# issue 271 (E1): the view keys that left the screen are listed here (they still work: T, Z, R, Esc)
-	items.append(["Top-down view (T)", "top"])
+	items.append(["Top-down view: %s (T)" % ("on" if cam != null and "topdown" in cam and bool(cam.topdown) else "off"), "top"])   # issue 4054 B4: its state
 	if board != null and BL.current() == "cine":
 		items.append(["Tactical grid: %s (Z)" % ("on" if BL.tactical else "off"), "grid"])
 	items.append(["Controls", "keys"])
+	items.append(["", "---"])
 	if external and not in_campaign:
 		items.append(["Quit to title", "to_title"])
 	elif in_campaign and round_save_cb.is_valid() and round_saved > 0:
@@ -10866,8 +10894,9 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		data["hull_fraction"] = clampf(float(d.get("hp", u["hp"])) / maxf(1.0, float(u["maxHp"])), 0.0, 1.0)
 		data["odds"] = plate_odds.get(str(id), -1) if not data["friend"] else -1   # issue 3111 run 2: the best ready gun's chance on each enemy in reach
 		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
+		# issue 4054 A8: every plate gets its hull box, so compact pips keep off the ship models too
 		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority,
-			_ship_hull_box(sv, vs) if full and not behind else Rect2())
+			_ship_hull_box(sv, vs) if not behind else Rect2())
 		if str(id) == bracket_id and not kill_cut and not data["friend"]:
 			target_box = _ship_target_box(sv, vs)
 	hud.plates_root.place(blockers, vs, hud.k, target_box, bracket_firing)
@@ -11068,12 +11097,20 @@ func _float_step(dt: float) -> void:
 		var lbl: Label = f.lbl
 		var quiet := bool(f.get("quiet", false))
 		var r: float = f.t if quiet else float(f.get("rise_from", 0.0))
-		var lift: float = 2.0 * (1.0 - exp(-r * 8.0)) + (f.t - r) * 6.0
+		var under := bool(f.get("under", false))
+		var lift: float = 0.0 if under else 2.0 * (1.0 - exp(-r * 8.0)) + (f.t - r) * 6.0
 		var wp: Vector3 = (f.pos as Vector3) + Vector3(0, 4.0 + lift, 0)
 		lbl.visible = not cam.is_position_behind(wp)
 		var fp := cam.unproject_position(wp)
 		var pc = hud.plates.get(str(f.get("id", ""))) if f.has("id") else null
-		if pc != null and is_instance_valid(pc) and (pc as Control).visible:
+		if under:
+			# issue 4054 A7: hangs just under the struck ship's plate (or its own hull when no plate shows), never rising
+			if pc != null and is_instance_valid(pc) and (pc as Control).visible:
+				var pr: Rect2 = (pc as Control).get_rect()
+				lbl.position = Vector2(pr.get_center().x - lbl.size.x * 0.5, pr.end.y + 2.0 * hud.k)
+			else:
+				lbl.position = fp - Vector2(lbl.size.x * 0.5, 0.0)
+		elif pc != null and is_instance_valid(pc) and (pc as Control).visible:
 			# a ship's numbers start above its name plate and rise from there, never across it (run 2 pictures)
 			var plate_rect: Rect2 = (pc as Control).get_rect()
 			var base := minf(fp.y + lbl.size.y * 0.5, plate_rect.position.y - 4.0 * hud.k)
@@ -11094,11 +11131,12 @@ func _float_step(dt: float) -> void:
 			continue
 		var r := Rect2(lbl.position, lbl.size)
 		var pad: float = 2.0 * float(hud.k)
+		var down := bool(f.get("under", false))   # issue 4054 A7: a pinned section loss stacks down, away from the plate
 		for _pass in 4:
 			var moved := false
 			for other: Rect2 in placed:
 				if r.intersects(other):
-					r.position.y = other.position.y - r.size.y - pad
+					r.position.y = (other.end.y + pad) if down else (other.position.y - r.size.y - pad)
 					moved = true
 			if not moved:
 				break
@@ -11126,6 +11164,19 @@ func _float(id, text: String, col: Color, dy := 0.0) -> void:
 		return
 	_float_at(_pos(id), text, col, dy)
 	floats[-1]["id"] = str(id)
+
+
+# A rules.gd flt() callout. Issue 4054 A7: a section loss ("Engines destroyed") stays pinned just under the struck ship's
+# own plate and never rises toward a neighbour, and an enemy's loss takes the enemy (FOE) tint, so it never reads as a
+# hit on one of your ships.
+func _rules_float(unit, text: String, col_s: String, dy: float) -> void:
+	var id := str(unit) if unit != null else ""
+	if id != "" and views.has(id) and text.ends_with(" destroyed"):
+		_float(id, text, HUD.FOE if _side(id) == "enemy" else Color(col_s), 0.0)
+		floats[-1]["under"] = true
+		floats[-1]["end"] = 2.2
+		return
+	_float(unit, text, Color(col_s), dy)
 
 
 func _float_at(pos: Vector3, text: String, col: Color, dy := 0.0) -> void:

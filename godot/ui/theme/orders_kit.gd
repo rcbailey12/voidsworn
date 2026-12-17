@@ -420,6 +420,7 @@ static func link(text: String, k: float, cb := Callable(), size := 18.0) -> Butt
 	b.add_theme_color_override("font_focus_color", GS.TEXT)
 	b.add_theme_color_override("font_pressed_color", GS.TEXT)
 	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
+	GS.link_cue(b, k)   # issue 4054 B5: every quiet link underlines on hover and focus
 	wire_sound(b, "link")
 	if cb.is_valid():
 		b.pressed.connect(cb)
