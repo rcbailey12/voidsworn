@@ -30,6 +30,7 @@
   "core_sync_tests": 1,
   "death_pick_a_3562_tests": 22.23,
   "death_table_tests": 0.62,
+  "decimate_hull_glb_tests": 3.77,
   "destruct_v2_tests": 7.17,
   "detail_check_tests": 11.13,
   "doc_check_tests": 7.82,

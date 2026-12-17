@@ -344,6 +344,9 @@ const ROW_GROUPS = [
     'tools/colab/', 'godot/rules/', 'docs/ship_pipeline/ship_job/wrappers/',
     ...opusFiles(['find_python', 'ship_job_folder_lock_fixture', 'ship_job_pin_fixture', 'ship_recipe_lock_fixture',
       'job_bat_lint', 'pc_ephemeral_lint'])]),
+  // #4043: the hull decimation selftest builds its ship in a temporary folder and reads no game data.
+  opusGroup('hull decimation tests', ['decimate_hull_glb_tests'],
+    ['tools/recipe/decimate_hull_glb.py', 'tools/recipe/decimate_hull_glb_selftest.py']),
   opusGroup('VFX bake tests', ['death_pick_a_3562_tests', 'combat_vfx_3563_tests'],
     ['tools/blender/vfx/', 'tools/pc/', ...opusFiles(['find_python', 'job_bat_lint', 'pc_ephemeral_lint'])]),
   { what: 'Claude hook tests', rows: ['guard.test.cjs'], inputs: ['.claude/hooks/', '.claude/settings.json',
