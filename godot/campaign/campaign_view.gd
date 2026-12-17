@@ -42,6 +42,7 @@ static func header(C) -> Dictionary:
 		"jumps": int(m["cols"].size()),
 		"fights": int(float(C.z0(R["stats"].get("battles")))),
 		"map_trial": R.get("mapTrial") == true,
+		"balance_pack": Rules.balance_pack_on(R),   # issue 4049 Package 3A
 		"holder_fac": str(m["fac"]),
 		"holder": str(F.get("n", "")),
 		"holder_blurb": str(F.get("blurb", "")),
@@ -355,6 +356,9 @@ static func stop(C, n) -> Dictionary:
 		row["objective"] = str(C.nemSay("You fight him here, then use the stop.", nem(C)))
 	elif _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 		row["objective"] = str(C.ENCOUNTERS[n["enc"]]["d"])
+		if C.balancePackOn():   # issue 4049 Package 3A: the pack's objective rules, said where the route is chosen
+			if n["enc"] == "break": row["objective"] += " Getting ships out pays a clean extraction bonus. Pursuers enter from the rear in rounds 3 and 5."
+			elif n["enc"] in ["hunt", "flagship"]: row["objective"] += " In round 1 its escorts fight on until two of them fall or they lose half their strength."
 		if _jt(n.get("arch")) and C.ARCHETYPES.has(n["arch"]):
 			var a = C.effArch(n["arch"], fac)
 			if a != null and C.ARCHETYPES.has(a):
@@ -384,7 +388,17 @@ static func stop(C, n) -> Dictionary:
 		row["reward_min"] = _jt(rw.get("min"))
 	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
 	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
+	if (t == "elite" or nem_here) and not done and C.balancePackOn():   # issue 4049 Package 3A: the elite's salvage pair, rolled with the map, or the one his fight here pays
+		var names: Array = []
+		for r in C.eliteRelicOffer(n): names.append(str(C.relicName(r)))
+		if not names.is_empty(): row["salvage_offer"] = names
 	return row
+
+
+# The elite salvage preview as one line ("" when the stop has none).
+static func salvage_offer_line(row: Dictionary) -> String:
+	var names: Array = row.get("salvage_offer", [])
+	return ("Salvage offer: " + " or ".join(PackedStringArray(names))) if not names.is_empty() else ""
 
 
 # The route rows of the briefing column: one per stop you can jump to now, numbered from the outer orbit inward (the

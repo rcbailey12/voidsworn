@@ -8,13 +8,15 @@ extends SceneTree
 ## Commands:
 ##   start   --state <path> --seed <int> [--faction voidsworn] [--admiral vex]
 ##           [--difficulty standard|veteran] [--persona <label>] [--mode interactive|auto-battle]
-##           [--setup] [--no-teaching]
+##           [--setup] [--no-teaching] [--balance-pack pkg3a|1|0]
 ##   step    --state <path> --pick <idx> [--why "..."] [--alts "..."] [--confusion "..."]
 ##           [--mode interactive|auto-battle]
 ##   show    --state <path>
 ##   rate    --state <path> --checkpoint <sector1|sector2|sector3|end>
 ##           --hook <1..5> --worthwhile <1..5> [--notes "..."]
 ##   summary --state <path>
+## Issue 4049 Package 3A: --balance-pack (or BALANCE_PACK in the environment) set to pkg3a or 1 starts the run with the
+## Balance test pack; unset or 0 leaves it off; any other value stops the start. The state file keeps the choice.
 
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "shadowed_variable", "shadowed_variable_base_class", "shadowed_global_identifier", "unused_variable", "unused_parameter", "integer_division", "narrowing_conversion", "confusable_local_declaration", "confusable_local_usage", "return_value_discarded", "incompatible_ternary")
 
@@ -100,6 +102,13 @@ func _print_usage() -> void:
 	print("  rate    --state <path> --checkpoint <sector1|sector2|sector3|end>")
 	print("          --hook <1..5> --worthwhile <1..5> [--notes \"...\"]")
 	print("  summary --state <path>")
+
+
+# Issue 4049 Package 3A: with the Balance test pack a retreat moves the Hunter's clock at his own rate (read only).
+func _retreat_clock_note() -> String:
+	if not C.balancePackOn() or not (C.nemRead() is Dictionary): return ""
+	var step := float(C.nemClockProjection(1)["delta"])
+	return (" | Hunter clock +" + C.numstr(step)) if step > 0.0 else ""
 
 
 func _parse_args(args: PackedStringArray) -> Dictionary:
@@ -242,6 +251,11 @@ func _cmd_start(args: Dictionary) -> int:
 	var persona := str(args.get("persona", "")).strip_edges()
 	var teaching := not bool(args.get("no-teaching", false))
 	var start_at_setup := bool(args.get("setup", false))
+	var raw_pack := str(args.get("balance-pack", OS.get_environment("BALANCE_PACK")))
+	var pack := BattleAPIScript.RulesScript.parse_balance_pack(raw_pack)
+	if pack == "__invalid__":
+		printerr("--balance-pack (or BALANCE_PACK) must be pkg3a, 1 or 0, got: " + raw_pack)
+		return 1
 
 	# Fresh zero-meta profile
 	C.META = C.defaultMeta()
@@ -252,6 +266,7 @@ func _cmd_start(args: Dictionary) -> int:
 	C.seed_rng(seed_val & 0xFFFFFFFF)
 	C.picked_faction = fac
 	C.picked_admiral = adm
+	C.balance_pack_choice = pack == BattleAPIScript.RulesScript.BALANCE_PACK_ID   # issue 4049 Package 3A: off leaves the run without the flag
 	_attach_story(true)
 	C.set_teaching_tips(teaching)
 
@@ -555,6 +570,7 @@ func _save_state(state_path: String) -> String:
 		},
 		"battle": null,
 	}
+	if C.balance_pack_choice: live_root["campaign"]["balance_pack_choice"] = true   # issue 4049 Package 3A: written only when on
 	if api != null and api.R != null and api.R.B != null:
 		live_root["battle"] = {
 			"run": api.R.RUN,
@@ -649,6 +665,7 @@ func _load_state(state_path: String) -> String:
 	C.picked_faction = str(cs["picked_faction"])
 	C.run_opt = cs["run_opt"]
 	C.map_trial_choice = bool(cs["map_trial_choice"])
+	C.balance_pack_choice = bool(cs.get("balance_pack_choice", false))   # issue 4049 Package 3A: older states have no key (off)
 	C.prog_tab = str(cs["prog_tab"])
 	C.page = cs["page"]
 	C.modal_d = cs["modal_d"]
@@ -1545,7 +1562,7 @@ func _build_battle_options() -> Dictionary:
 			"domain": "battle",
 			"kind": "retreat",
 			"unit_id": uid,
-			"label": "Retreat from battle | Jump back to last stop (surviving ships take 10% hull strain)",
+			"label": "Retreat from battle | Jump back to last stop (surviving ships take 10% hull strain)" + _retreat_clock_note(),
 		})
 
 	return {
@@ -2253,6 +2270,7 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 			var fac_n := _faction_name(fac_id)
 			var cmd: Dictionary = adm.get("cmd", {}) if adm.get("cmd") is Dictionary else {}
 			title = "New Run Setup - Faction & Admiral"
+			if C.balance_pack_choice: body.append("Balance test pack on")   # issue 4049 Package 3A
 			body.append("Selected Faction: %s (%s)" % [fac_n, fac_id])
 			body.append("Selected Admiral: %s | Command: %s" % [str(adm["n"]), str(cmd.get("n", "None"))])
 			if str(adm.get("doc", "")) != "":
@@ -2299,6 +2317,7 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 			var intel = MapIntelScript.new(C)
 			intel.ai_level = str(_meta.get("difficulty", "standard"))
 			title = "Sector %d Map - %s space" % [int(C.RUN["sector"]), _faction_name(str(m["fac"]))]
+			if C.balancePackOn(): body.append("Balance test pack on")   # issue 4049 Package 3A
 			var cond = C.sectorCond()
 			var reg_id := str(m.get("region", ""))
 			var reg_n := str(C.REGIONS.get(reg_id, {}).get("n", reg_id))
@@ -2537,7 +2556,10 @@ func _format_map_node_option(n: Dictionary, intel) -> String:
 				"mod": bits.append("Reward: Refit")
 				"cred": bits.append("Reward: Bonus %s" % C.hullWord())
 				"repair": bits.append("Reward: 25% repair")
-		if t == "elite" or is_nem:
+		var offer := View.salvage_offer_line(View.stop(C, n)) if (t == "elite" or is_nem) and C.balancePackOn() else ""   # issue 4049 Package 3A
+		if offer != "":
+			bits.append(offer)
+		elif t == "elite" or is_nem:
 			bits.append("+Relic")
 	else:
 		bits.append(str(C.NODE_INFO.get(t, {}).get("d", "")))

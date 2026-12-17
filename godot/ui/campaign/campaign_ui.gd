@@ -1538,6 +1538,7 @@ func _run_opts_summary() -> String:
 	var hl = C.heatLevel(C.run_opt.get("heat", []))
 	if float(hl) > 0: bits.append("Threat " + C.numstr(hl))
 	if C.map_trial_choice: bits.append("experimental")
+	if C.balance_pack_choice: bits.append("balance test")   # issue 4049 Package 3A
 	return (": " + ", ".join(PackedStringArray(bits))) if not bits.is_empty() else ""
 const DRAWER_DIM := 0.75   # alpha of the HALO ink over the page behind the Run options drawer
 func _desk_drawer(host: Control) -> void:
@@ -1645,6 +1646,20 @@ func _run_options() -> Control:
 	var explanation := lbl("A test setting, not the tuned game. Try new battle maps, faster ships and longer gun ranges for this run.", 17, BONE2)
 	explanation.name = "TrialExplanation"
 	v.add_child(explanation)
+	# Issue 4049 Package 3A (R377 options pack): below Experimental mode, so that switch stays the drawer's first control
+	var pack = CheckBox.new()
+	pack.name = "BalancePackToggle"
+	pack.text = "Balance test pack"
+	pack.add_theme_font_override("font", GS.medium())
+	pack.tooltip_text = "Balance test pack. Tougher fights and objectives for this whole run."
+	pack.add_theme_font_size_override("font_size", px(18))
+	pack.button_pressed = C.balance_pack_choice
+	pack.toggled.connect(func(on): C.act("optBalancePack", "1" if on else "0"))
+	pack.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	v.add_child(pack)
+	var pack_words := lbl("A test of tougher fights, not the tuned game. Sturdier enemy flagships and bosses, bigger elites that show their salvage on the map, enemies that press objectives, 7% free repair after a win, and retreats that move the Hunter's clock.", 17, BONE2)
+	pack_words.name = "BalancePackExplanation"
+	v.add_child(pack_words)
 	var cards = vbox(14); var o = C.page["data"]["opts"]; var id = C.picked_admiral; var a = C.ADMIRALS[id]   # issue 1217: stacked in the desk's drawer
 	if int(o["ml"]) >= 1:
 		var cv = card(false, 380); cv[1].add_child(lbl("Starting fleet", 20, BONE, font_semi))
@@ -2023,6 +2038,10 @@ func _briefing_column() -> Control:
 		var trial_status := _sheet_words("Test map package on", 17, GS.TEXT2)
 		trial_status.name = "MapTrialStatus"
 		upper.add_child(trial_status)
+	if H.get("balance_pack", false):   # issue 4049 Package 3A: shows only while the pack is on, like the trial label
+		var pack_status := _sheet_words("Balance test pack on", 17, GS.TEXT2)
+		pack_status.name = "BalancePackStatus"
+		upper.add_child(pack_status)
 	var cond_t := _condition_line(S)
 	if cond_t != "":   # D2: "This sector: <effect>"; the condition's name and full rule are in the tooltip
 		var eff := cond_t.substr(cond_t.find(": ") + 2) if cond_t.find(": ") >= 0 else cond_t
@@ -2179,6 +2198,8 @@ func route_fight_line(r: Dictionary) -> String:
 	if not r["fight"]: return str(r["kind_word"]) + " · No fight"
 	return str(r["kind_word"]) + ((" · " + str(dg["band"])) if not dg.is_empty() else "")
 func route_reward_line(r: Dictionary) -> String:
+	var offer := View.salvage_offer_line(r)   # issue 4049 Package 3A: an elite's previewed pair names the salvage
+	if offer != "": return offer
 	var reward := str(r["reward"])
 	if reward != "": return "Reward: " + reward
 	if r["kind"] == "event": return "Reward unknown"
@@ -2419,6 +2440,8 @@ func _route_fields(r: Dictionary) -> PackedStringArray:
 	if r["shape"] != "": where.append(r["shape"] + " board")
 	if r["place"] != "": where.append("at " + ("an " if r["place"].substr(0, 1) in ["a", "e", "i", "o", "u"] else "a ") + r["place"])
 	if where.size() > 0: parts.append(", ".join(PackedStringArray(where)).substr(0, 1).to_upper() + ", ".join(PackedStringArray(where)).substr(1) + ".")
+	var offer := View.salvage_offer_line(r)   # issue 4049 Package 3A: once in the details (the route row has its own line)
+	if offer != "": parts.append(offer + ".")
 	var dg: Dictionary = r.get("danger", {})
 	if r["fight"] and not dg.is_empty():
 		var t = "%s (estimate), about %d%% of your fleet's strength" % [dg["band"], int(round(dg["ratio"] * 100.0))]
@@ -4099,7 +4122,12 @@ func _modal(md: Dictionary) -> void:
 					options.add_child(button)
 				pv.add_child(options); v.add_child(pp)
 		"retreat":
-			h2.call("Retreat?"); p.call("The fleet jumps clear. Every surviving ship takes 10% hull strain, and this stop counts as cleared.")
+			# R381: a retreat goes back to the last stop and the fight stays on the map (this used to say the stop counts as cleared)
+			var retreat_clock := ""   # issue 4049 Package 3A: a retreat feeds the Hunter at his own clock rate (read only)
+			if C.balancePackOn() and C.nemRead() is Dictionary:
+				var rclk := float(C.nemClockProjection(1)["delta"])
+				if rclk > 0.0: retreat_clock = " The Hunter's clock moves +" + C.numstr(rclk) + "."
+			h2.call("Retreat?"); p.call("The fleet jumps clear, back to the last stop. Every surviving ship takes 10% hull strain. The fight stays on the map." + retreat_clock)
 			v.add_child(foot([abtn("Stay and fight", "c3retreatNo", "", false, false, acts), fin("Jump out", "c3retreatYes", "", acts)]))
 		_:
 			for a in acts: add(v, abtn(a[0] + " " + a[1], a[0], a[1], false, false, acts))
