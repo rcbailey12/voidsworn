@@ -536,7 +536,11 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 		"ithar: stored light fades without a metal rim. No free glint sprites.")
 	var pearl: Vector3 = glass.get("cap_albedo", Vector3.ZERO)
 	var glass_inside: Dictionary = LOOK.of("ithar")["interior"]
-	check(pearl.is_equal_approx(_rgb(glass_inside["roles"]["glass"])) and pearl[pearl.min_axis_index()] >= 0.26
+	# RULEBOOK 0.4 (R555, R556): how pale the pearl is is a look number, a sheet warning; the role-table match is the
+	# fail. Issue 4048 R3 (Ryan, Order 18B) dimmed the glass role so Glasswright wounds sit inside the hull's own values.
+	if pearl[pearl.min_axis_index()] < 0.26:
+		print("WARN ithar: the death cap pearl %s is under its 0.26 guide; judge it on the look sheet (R555)" % str(pearl))
+	check(pearl.is_equal_approx(_rgb(glass_inside["roles"]["glass"])) and pearl[pearl.min_axis_index()] > 0.0
 		and pearl[pearl.max_axis_index()] <= float(glass_inside["wall_max"]) and slag.contains("ALBEDO *= backing ? 0.36 : 1.0"),
 		"ithar: the unlit lip and bulkhead use pale pearl glass, not the scorched hull tint")
 	check(flesh.get("cap_kind") == DEATH.CAP_FLESH and not flesh["seam_hot"] and not flesh["seam_overrun"],

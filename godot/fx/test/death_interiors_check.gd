@@ -2158,7 +2158,9 @@ func _sunward_polish_2966() -> void:
 	root.remove_child(wk_world)
 	wk_world.free()
 
-	var other_expected := {"hegemony": 176, "corsair": 192, "ithar": 128, "deathless": 176, "chorus": 156}
+	# Issue 4048 rebuilt the Glasswright mouth on purpose (cleaved facets, crystal splinters, snapped canes with ivory
+	# cross-section rings and came collars): 128 to 572 (all other non-Sunward factions unchanged).
+	var other_expected := {"hegemony": 176, "corsair": 192, "ithar": 572, "deathless": 176, "chorus": 156}
 	for fac: String in other_expected:
 		var oh := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, fac)
 		var o_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),

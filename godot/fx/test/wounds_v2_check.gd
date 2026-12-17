@@ -207,7 +207,12 @@ func _glass_mouth_check(s, e: BREACH.Ent, deck_point: Vector3) -> void:
 	var floor_value := lift.dot(Vector3.ONE) / 3.0 * float(floor_match.get_string(1)) * reveal * maxf(reveal, open_f) if floor_match != null else 0.0
 	var hole_node := s._dmg_root.get_node_or_null("fx_damage_inside") as MeshInstance3D
 	var hole := hole_node.material_override as ShaderMaterial if hole_node != null else null
-	check(floor_value >= 0.08 and floor_value <= 0.16 and hole != null and is_equal_approx(float(interior.get_shader_parameter("v2_wall_max")), 0.45)
+	# RULEBOOK 0.4 (R555, R556): the pearl floor's 0.08 lower guide is a look number, a sheet warning and never a fail.
+	# Issue 4048 R3 (Ryan, Order 18B: the wound "reads much brighter than the rest of the ship") took the Glasswright
+	# deck under it so the wound sits inside the hull's own values; the floor must still exist and stay lit (above 0).
+	if floor_value < 0.08:
+		print("WARN 2175: the Glasswright pearl deck floor %.3f linear is under its 0.08 guide; judge it on the look sheet (R555)" % floor_value)
+	check(floor_value > 0.0 and floor_value <= 0.16 and hole != null and is_equal_approx(float(interior.get_shader_parameter("v2_wall_max")), 0.45)
 		and is_equal_approx(float(hole.get_shader_parameter("v2_wall_max")), 0.45)
 		and bool(interior.get_shader_parameter("trusted")) and (interior.get_shader_parameter("base_albedo") as Color).r < 0.03
 		and code.contains("lit = mix(lit, glass_pearl, glass_reveal);")
