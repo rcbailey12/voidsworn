@@ -65,10 +65,12 @@ func _init() -> void:
 		c.load_save_text(c.save_text())
 		check(not c.META.has("shadowPool"), f["name"] + ": no pool after reopening")
 
-	# an old profile: the heir pick and the pool are dropped, never paid out
+	# An old profile shares the bank once, then retires the pool and heir pick.
 	var old = c.defaultMeta(); old["heirs"] = {"ithar": "aelith"}; old["shadowPool"] = {"ithar": 20}; old["mastery"] = {"aelith": 10.0}
 	c.META = c.migrateMeta(old)
-	check(not c.META.has("heirs") and not c.META.has("shadowPool") and c.masteryXP("aelith") == 10.0, "old profiles migrate without a payout")
+	check(not c.META.has("heirs") and not c.META.has("shadowPool") and c.masteryXP("aelith") == 15.0, "old profiles share the bank with all four admirals")
+	c.META = c.migrateMeta(c.META)
+	check(c.masteryXP("aelith") == 15.0, "a second migration cannot pay again")
 	check(c.saneMeta(old) and c.saneMeta(c.META), "old and new profiles both pass the profile check")
 	print("PASS: the flown admiral takes the earning, every benched admiral takes a flat 25%, and nothing is banked." if failures == 0 else "FAIL: %d checks" % failures)
 	quit(0 if failures == 0 else 1)

@@ -283,8 +283,26 @@ const WAR_CHEST := 150   # the single War chest's starting credits (biomass for 
 # Issue 4049 Package 2A: one mastery bar per admiral. Benched admirals of the flown faction take this flat share of a run's
 # mastery XP; there is no heir to name and no shadow pool to bank.
 const BENCH_SHARE := 0.25
+func _pay_shadow_pool(m: Dictionary, fac, amount) -> void:
+	if not (amount is int or amount is float) or not is_finite(amount) or amount <= 0: return
+	# Share the bank evenly. Pay admirals nearest their cap first so their
+	# unused share goes to the others without lowering existing XP.
+	var ids := benchAdmirals(fac, "")
+	var room := {}
+	for id in ids:
+		room[id] = maxf(0.0, masteryXPCap(id, m) - masteryXP(id, m))
+	ids.sort_custom(func(a, b): return room[a] < room[b])
+	var left := float(amount)
+	for i in ids.size():
+		var id = ids[i]
+		var gain := minf(room[id], left / (ids.size() - i))
+		if gain > 0.0: m["mastery"][id] = masteryXP(id, m) + gain
+		left -= gain
+
 func _migrate_package_2a_meta(m: Dictionary) -> void:
-	# The old heir pick and shadow pool are bookkeeping for the retired split; they are dropped, never paid out twice.
+	var bank = m.get("shadowPool")
+	if bank is Dictionary:
+		for fac in bank: _pay_shadow_pool(m, fac, bank[fac])
 	m.erase("heirs"); m.erase("shadowPool")
 	var unlocked = m.get("unlocked")
 	if not (unlocked is Dictionary): return
@@ -1832,7 +1850,7 @@ func sectorCond() -> Variant:
 # first tree pick (level 5) lands in a second run. The bar stops at level 8 until a capstone is chosen, so it never banks
 # mastery it cannot show.
 const CAPSTONE_LEVEL := 8
-func masteryXP(id) -> float: return float(z0(META["mastery"].get(id))) if META.get("mastery") != null else 0.0
+func masteryXP(id, profile: Dictionary = META) -> float: return float(z0(profile["mastery"].get(id))) if profile.get("mastery") != null else 0.0
 func masteryThresholds(_id = null) -> Array: return LINEAGE_XP
 func _bar_level(x: float) -> int:
 	var l = 0
@@ -1843,15 +1861,15 @@ func masteryLevel(id) -> int:
 	var l := _bar_level(masteryXP(id))
 	if l > CAPSTONE_LEVEL and not _has_capstone(id): l = CAPSTONE_LEVEL
 	return l
-func _has_capstone(id) -> bool: return LINEAGE_TREES.has(id) and lineageBuild(id)["capstone"] != null
+func _has_capstone(id, profile: Dictionary = META) -> bool: return LINEAGE_TREES.has(id) and lineageBuild(id, profile)["capstone"] != null
 func masteryPerk(level) -> Dictionary:
 	if level < MASTERY_PERKS.size(): return MASTERY_PERKS[level]
 	if level > CAPSTONE_LEVEL:
 		var cp = capstoneMasteryPerk(level - CAPSTONE_LEVEL)
 		if cp is Dictionary: return cp
 	return {"n": "Command evolution", "d": "Choose a capstone in Admiral mastery."} if level == CAPSTONE_LEVEL else {"n": "Lineage choice", "d": "Choose a branch skill in Admiral mastery."}
-func masteryXPCap(id) -> float:
-	return float(LINEAGE_XP[-1]) if _has_capstone(id) else float(LINEAGE_XP[CAPSTONE_LEVEL])
+func masteryXPCap(id, profile: Dictionary = META) -> float:
+	return float(LINEAGE_XP[-1]) if _has_capstone(id, profile) else float(LINEAGE_XP[CAPSTONE_LEVEL])
 # Capstone mastery is the bar's top three levels, counted once a capstone is chosen (0 to 3, what RUN.lineage.mastery holds).
 func capstoneMasteryLevel(id) -> int:
 	if not _has_capstone(id): return 0
@@ -1868,11 +1886,11 @@ func capstoneSignature(id) -> Variant:
 func capstoneMasteryNext(id) -> Variant:
 	var l = capstoneMasteryLevel(id)
 	return null if l >= capstoneMasterySteps() else LINEAGE_XP[CAPSTONE_LEVEL + l + 1]
-func lineageBuild(id) -> Dictionary:
-	var tree = LINEAGE_TREES.get(id); var raw = or_(or_(META.get("lineage"), {}).get(id), {}); var picks = []; var ranks = {"A": 0, "B": 0, "C": 0}
+func lineageBuild(id, profile: Dictionary = META) -> Dictionary:
+	var tree = LINEAGE_TREES.get(id); var raw = or_(or_(profile.get("lineage"), {}).get(id), {}); var picks = []; var ranks = {"A": 0, "B": 0, "C": 0}
 	# R69 playtest switch (issue #305): every tree node is open while it is on. The raw bar level (capped at the capstone level)
 	# is read here, not masteryLevel, which asks lineageBuild whether a capstone is chosen.
-	var lvl = CAPSTONE_LEVEL if playtestAll() else mini(_bar_level(masteryXP(id)), CAPSTONE_LEVEL)
+	var lvl = CAPSTONE_LEVEL if playtestAll(profile) else mini(_bar_level(masteryXP(id, profile)), CAPSTONE_LEVEL)
 	if tree != null and raw is Dictionary and raw.get("picks") is Array:
 		for key in raw["picks"].slice(0, maxi(0, mini(3, lvl - 4))):
 			var node = str(key).split(":")
@@ -2383,9 +2401,8 @@ func admiralOwned(id) -> bool:
 # for the parity harnesses; campaign_ui.gd (the real game) turns the default on. The player's choice lives in META.opts.playtestAll.
 var playtest_default := false
 const PLAYTEST_HULLS = ["u_carrier", "u_battleship", "u_dread"]
-func playtestAll() -> bool:
-	if META == null: return false
-	var o = META.get("opts") if META.get("opts") is Dictionary else {}
+func playtestAll(profile: Dictionary = META) -> bool:
+	var o = profile.get("opts") if profile.get("opts") is Dictionary else {}
 	return jt(o.get("playtestAll")) if o.has("playtestAll") else playtest_default
 func set_playtest_all(on: bool) -> void:
 	if not (META.get("opts") is Dictionary): META["opts"] = {}
@@ -3364,14 +3381,12 @@ func ACT_sellConfirm(uid: String) -> void:
 	RUN["inventory"].append_array(s["mods"]); hullPay(-sellValue(s)); RUN["fleet"].remove_at(i)
 	changeFleet(func(): ensureFlagship())   # issue 1384: selling the flagship hands the Aspect on at once (campaign_run.js sellConfirm)
 	close_modal(); shipyardScreen(yard_node)
-# Issue 4049 Package 2A: Field repairs and Repair dock are one repair stop (the "drydock" type; an older map's "field" stop opens
-# as one). Three orders: full service (60% of each ship's missing hull), half service with a stipend (30% and 35 credits, biomass
-# for the Chorus), or a crew drill that repairs nothing and gives every captain 20 experience, so a fleet that arrives at full
-# hull still has a real choice. Full service is off when no hull is missing.
+# At full hull, plating replaces service and the stipend pays without a repair.
 const REPAIR_STOP_RATE := 0.6
 const REPAIR_STOP_STIPEND := 35
 const REPAIR_DRILL_XP := 20
-const REPAIR_ORDERS := ["service", "stipend", "drill"]
+const REPAIR_OVERFEED := 0.15
+const OVERFEED_CAP := 0.35
 func _repair_stop_options(_kind := "drydock") -> Array:
 	var rate := REPAIR_STOP_RATE * repairMult()
 	var options := []
@@ -3386,34 +3401,49 @@ func _repair_stop_options(_kind := "drydock") -> Array:
 			gains.append(gain)
 			hp += gain
 		options.append({"order": "stipend" if cut else "service", "rate": numstr(jsround(r * 10000) / 100.0) + "%", "hp": hp, "gains": gains, "credits": REPAIR_STOP_STIPEND if cut else 0})
-	options.append({"order": "drill", "rate": "0%", "hp": 0.0, "gains": [], "credits": 0, "xp": REPAIR_DRILL_XP})
+	if options[0]["hp"] <= 0.0:
+		var pending: Dictionary = or_(RUN.get("storyNext"), {})
+		var before := float(pending.get("overfeed", 0))
+		var total := minf(OVERFEED_CAP, before + REPAIR_OVERFEED)
+		options[0] = {"order": "overfeed", "overfeed": total - before, "total": total, "hp": 0.0, "credits": 0}
+	options.append({"order": "drill", "hp": 0.0, "credits": 0, "xp": REPAIR_DRILL_XP})
 	return options
 
-func repairStopScreen(n: Dictionary) -> void:
+func repairStopScreen(_n: Dictionary) -> void:
 	mapScreen()
 	saveRun()
 	var opts := _repair_stop_options()
 	var acts := []
-	A(acts, "repairStop", "service", float(opts[0]["hp"]) > 0.0); A(acts, "repairStop", "stipend"); A(acts, "repairStop", "drill")
-	show_modal("repair_stop", {"kind": "drydock", "options": opts, "full": float(opts[0]["hp"]) <= 0.0}, acts)
+	for opt in opts: A(acts, "repairStop", opt["order"], opt.get("overfeed", 1.0) > 0.0)
+	show_modal("repair_stop", {"kind": "drydock", "options": opts, "full": opts[0]["order"] == "overfeed"}, acts)
 
 func ACT_repairStop(choice: String) -> void:
-	if not (choice in REPAIR_ORDERS) or modal_d == null or modal_d["kind"] != "repair_stop": return
+	if modal_d == null or modal_d["kind"] != "repair_stop": return
 	var n = findNode(RUN.get("curNode"))
 	if n == null or jt(n.get("done")) or not (n["type"] in ["drydock", "field"]): return
-	var opt = _repair_stop_options()[REPAIR_ORDERS.find(choice)]
+	var opts := _repair_stop_options()
+	var index := opts.find_custom(func(o): return o["order"] == choice)
+	if index < 0: return
+	var opt: Dictionary = opts[index]
 	var result := ""
 	if choice == "drill":
 		for s in RUN["fleet"]: addXp(s, opt["xp"])
-		result = ("Swarm drill: every bio-mind" if _is_chorus() else "Crew drill: every captain") + " gains " + numstr(opt["xp"]) + " experience"
+		result = ("Synapse drill: every bio-mind" if _is_chorus() else "Crew drill: every captain") + " gains " + numstr(opt["xp"]) + " experience"
 		tel("crew_drill", {})
+	elif choice == "overfeed":
+		if opt["overfeed"] <= 0.0: return
+		var pending: Dictionary = or_(RUN.get("storyNext"), {})
+		pending["overfeed"] = opt["total"]
+		RUN["storyNext"] = pending
+		result = "+" + numstr(jsround(opt["total"] * 100)) + ("% temporary carapace" if _is_chorus() else "% temporary hull") + " for the next battle"
 	else:
 		for i in range(RUN["fleet"].size()):
 			var s = RUN["fleet"][i]
 			s["hp"] = float(s["hp"]) + opt["gains"][i]
 		_add_currency(float(opt["credits"]))
-		result = "+" + numstr(opt["hp"]) + (" carapace across the bio-fleet" if _is_chorus() else " hull across the fleet")
-		if opt["credits"] > 0: result += " and +" + numstr(opt["credits"]) + " " + hullWord()
+		if opt["hp"] > 0.0:
+			result = "+" + numstr(opt["hp"]) + (" carapace across the bio-fleet" if _is_chorus() else " hull across the fleet")
+		if opt["credits"] > 0: result += (" and " if not result.is_empty() else "") + "+" + numstr(opt["credits"]) + " " + hullWord()
 	completeNode(); mapScreen()
 	toast(result + ".")
 	offerPendingPromotions(mapScreen)   # a drill that ranks captains up opens their promotions on one screen

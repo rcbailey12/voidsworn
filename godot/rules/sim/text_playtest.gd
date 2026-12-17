@@ -18,6 +18,7 @@ extends SceneTree
 
 @warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "shadowed_variable", "shadowed_variable_base_class", "shadowed_global_identifier", "unused_variable", "unused_parameter", "integer_division", "narrowing_conversion", "confusable_local_declaration", "confusable_local_usage", "return_value_discarded", "incompatible_ternary")
 
+const View = preload("res://campaign/campaign_view.gd")
 const CampaignScript = preload("res://campaign/campaign.gd")
 const BattleAPIScript = preload("res://rules/battle_api.gd")
 const BattleSnap = preload("res://rules/battle_snapshot.gd")
@@ -2029,6 +2030,8 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 				])
 				if str(d.get("extra", "")) != "":
 					body.append(str(d["extra"]))
+				if d.has("salvage"):
+					body.append(d["salvage"])
 				var lost: Array = sm.get("lost", [])
 				if not lost.is_empty():
 					var ln := []
@@ -2198,22 +2201,12 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 				opts.append(_camp_opt("eventChoice", "%d:%d" % [ev_i, j], "Give up %s | %s" % [C.relicName(rid), str(C.RELICS[rid]["d"])]))
 			opts.append(_camp_opt("eventBack", "", "Back to event choices"))
 
-		"repair_stop":   # issue 4049 Package 2A: one repair stop with three orders
-			title = "Repair Dock"
-			var ropts: Array = d.get("options", [])
-			if ropts.size() >= 3:
-				var o0: Dictionary = ropts[0]
-				var o1: Dictionary = ropts[1]
-				var o2: Dictionary = ropts[2]
-				if float(o0["hp"]) > 0.0:
-					opts.append(_camp_opt("repairStop", "service",
-						"Take full service | +%d hull across fleet (%s of missing hull)" % [int(round(float(o0["hp"]))), str(o0["rate"])]))
-				opts.append(_camp_opt("repairStop", "stipend",
-					"Partial repair + stipend | +%d hull (%s) and +%d %s" % [
-						int(round(float(o1["hp"]))), str(o1["rate"]), int(round(float(o1["credits"]))), C.hullWord()
-					]))
-				opts.append(_camp_opt("repairStop", "drill",
-					"Crew drill | every captain gains %d experience, no repairs" % int(o2.get("xp", 0))))
+		"repair_stop":
+			title = View.CHORUS_STOPS["drydock"] if C.RUN["fac"] == "chorus" else View.KIND_WORD["drydock"]
+			for opt in d["options"]:
+				if opt.get("overfeed", 1.0) <= 0.0: continue
+				var order := View.repair_order(C, opt)
+				opts.append(_camp_opt("repairStop", opt["order"], order.title + " | " + order.detail))
 
 		"eatCore":
 			title = "The Bio-Fleet Hungers (Chorus Sector 3 Choice)"

@@ -4,10 +4,9 @@
 #   2. Captain perks are behavior-only and come at ranks 2 and 4; retired perks stay valid on old saves; Veteran officers start
 #      at rank 2; the Mastery IV Flag captain stays two ranks up; promotions resolve on one batched card.
 #   3. No protocol decline; a cash-only salvage is collected straight into the receipt, a refit or tow keeps the full choice.
-#   4. One repair stop (an old "field" stop loads as the drydock) with full service, a stipend, and a crew drill that still
-#      means something at full hull; no story choice heals.
+#   4. One repair stop. Overplating replaces service at full hull. No story choice heals.
 #   5. One mastery bar per admiral (the capstone steps on top), the first lineage pick around 55 XP, a flat 25% bench share,
-#      old heirs and shadow pools dropped, one finale payoff.
+#      old banks paid once, one finale payoff.
 #   6. One War chest; War chest II and III and Recovery crews refunded on old profiles; Command authority I and II kept.
 # Headless:
 #   godot --headless --path godot --script res://campaign/test/pkg2a_4049_check.gd
@@ -19,6 +18,10 @@ const API := preload("res://rules/battle_api.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CaptainData := preload("res://rules/captain_data.gd")
 const Ledger := preload("res://ui/campaign/debrief_ledger.gd")
+const SimRun := preload("res://rules/sim/sim_run.gd")
+const CampaignUI := preload("res://ui/campaign/campaign_ui.gd")
+const CampaignTips := preload("res://ui/campaign/campaign_tips.gd")
+const MapIntel := preload("res://ui/campaign/map_intel.gd")
 
 const RETIRED_PERKS := ["gunnery", "killer", "ironhull", "helm", "deflector", "stubborn"]
 const KEPT_PERKS := ["steady", "broad", "lanceadept", "rapid", "wing", "hunter", "laststand", "flanker"]
@@ -74,6 +77,26 @@ func _reopen(c: Campaign, edit: Callable) -> Campaign:
 func _no_old_names(text: String, what: String) -> void:
 	var hits := OLD_NAMES.filter(func(w): return text.contains(w))
 	check(hits.is_empty(), "Option A names: %s uses no retired name %s" % [what, str(hits)])
+	check(not text.contains(String.chr(0x2014)), what + " has no em dash")
+
+
+func _render(c: Campaign) -> CampaignUI:
+	var ui := CampaignUI.new()
+	root.add_child(ui)
+	ui.C = c
+	ui.teaching = CampaignTips.new()
+	ui.teaching.disabled = true
+	ui.add_child(ui.teaching)
+	ui.set_process(false)
+	ui.use_3d_map = false
+	ui.map3d.intel = MapIntel.new(c)
+	ui.render()
+	return ui
+
+
+func _sim(c: Campaign) -> SimRun:
+	var battle := SimRun.SimBattle.new()
+	return SimRun.new(c, battle, SimRun.Bot.new(battle))
 
 
 func _directorate(c: Campaign, cls: String) -> String:
@@ -83,9 +106,9 @@ func _directorate(c: Campaign, cls: String) -> String:
 	return ""
 
 
-func _victory(c: Campaign, wrecks: Array) -> void:
+func _victory(c: Campaign, wrecks: Array, reward := "cred") -> void:
 	var node = c.RUN["map"]["cols"][0][0]
-	node["rw"] = {"k": "cred"}
+	node["rw"] = {"k": reward}
 	c.RUN["pos"] = node["id"]; c.RUN["curNode"] = node["id"]
 	c.rewardFlow({"cfg": {"kind": "battle", "node": node["id"]}, "kills": wrecks.size(), "rounds": 4, "lost": [], "xp": [], "wrecks": wrecks})
 
@@ -112,7 +135,7 @@ func _test_mk_merge() -> void:
 	s["mk"] = 2; var d2 = c.derive(s)
 	s["mk"] = 3; var d3 = c.derive(s)
 	check(is_equal_approx(float(d2["dmg"]) - float(d1["dmg"]), 0.2) and is_equal_approx(float(d3["dmg"]) - float(d1["dmg"]), 0.4),
-		"item 1: each Mark adds 20% weapon damage (%s, %s, %s)" % [str(d1["dmg"]), str(d2["dmg"]), str(d3["dmg"])])
+		"item 1: each Mark adds 20%% weapon damage (%s, %s, %s)" % [str(d1["dmg"]), str(d2["dmg"]), str(d3["dmg"])])
 	check(float(d1["maxHp"]) < float(d2["maxHp"]) and float(d2["maxHp"]) < float(d3["maxHp"]) and float(d1["shMax"]) <= float(d2["shMax"]),
 		"item 1: each Mark raises max hull and never lowers shields")
 	for name in ["buyClassTrack", "ACT_buyTrack", "classTrack", "classTrackCost"]:
@@ -127,6 +150,16 @@ func _test_mk_merge() -> void:
 	check(d.RUN != null and not d.RUN.has("classTrack") and not d.RUN.has("_trackRefund"), "item 1: the old track leaves no state behind")
 	check(d.toasts.any(func(t): return str(t).begins_with("Class refits are part of Marks now")), "item 1: the refund is explained once on Continue")
 	check(d.RUN != null and d.RUN["fleet"].all(func(sh): return float(sh["hp"]) <= float(d.derive(sh)["maxHp"])), "item 1: no ship keeps hull above its new maximum")
+	d.saveRun()
+	var twice := _reopen(d, func(_saved): pass)
+	check(twice.RUN.credits == d.RUN.credits and not twice.RUN.has("classTrack"), "item 1: a second save does not refund the track again")
+	twice.RUN.credits = 1000
+	twice.shipyardScreen({"id": "yard", "type": "shipyard", "col": 1})
+	var ship = twice.RUN.fleet[0]
+	var price = twice.mkCost(ship)
+	check(_live(twice, "buyTrack").is_empty(), "item 1: no class purchase in the yard")
+	twice.act("upgradeMk", ship.uid)
+	check(ship.mk == 2 and twice.RUN.credits == 1000 - price, "item 1: one Mk purchase at the stated price")
 	# the Chorus refund lands in biomass
 	var ch := _fresh(4050)
 	ch.newRun("matriarch", "chorus"); ch.mapScreen(); ch.saveRun()
@@ -158,11 +191,15 @@ func _test_captain_perks() -> void:
 		seen.append([int(s["cap"]["rank"]), int(s["cap"]["pending"])])
 	check(seen == [[1, 0], [2, 1], [3, 1], [4, 2]], "item 2: addXp adds a pending perk only on reaching ranks 2 and 4 %s" % str(seen))
 	# an old save holding a retired perk keeps it, and the ship still derives
-	s["cap"]["perks"] = ["gunnery", "steady"]
+	s["cap"]["perks"] = RETIRED_PERKS + ["steady"]
+	s["cap"]["pending"] = 0
 	c.mapScreen(); c.saveRun()
 	var d := _reopen(c, func(_saved): pass)
 	var kept: Array = d.RUN["fleet"][0]["cap"]["perks"] if d.RUN != null else []
-	check(kept.has("gunnery") and kept.has("steady"), "item 2: a save holding a retired perk keeps it on load (%s)" % str(kept))
+	check(kept == RETIRED_PERKS + ["steady"], "item 2: an old save keeps all retired perks on load (%s)" % str(kept))
+	d.saveRun()
+	var twice := _reopen(d, func(_saved): pass)
+	check(twice.RUN.fleet[0].cap.perks == kept and twice.derive(twice.RUN.fleet[0]).maxHp > 0, "item 2: every retired perk survives a second save and load")
 	# Veteran officers: every starting captain at rank 2 with one perk
 	var v := _fresh()
 	v.META["unlocked"]["vets"] = true
@@ -189,6 +226,43 @@ func _test_captain_perks() -> void:
 	p.act("repairStop", "drill")
 	check(p.modal_d != null and p.modal_d["kind"] == "promotions" and p.modal_d["data"]["ships"].size() == p.RUN["fleet"].size(),
 		"item 2: every captain the drill promotes is on one promotions card")
+	_resolve_batch(p, "drill")
+
+
+func _resolve_batch(c: Campaign, source: String) -> void:
+	var sim := _sim(c)
+	for left in range(c.RUN.fleet.size(), 0, -1):
+		if c.modal_d == null or c.modal_d.kind != "promotions" or c.modal_d.data.ships.size() != left:
+			check(false, source + " must show every pending captain together")
+			return
+		var offers := _live(c, "takePerk")
+		check(not offers.is_empty() and offers.all(func(a): return KEPT_PERKS.has(a.get_slice(":", 1))), source + " offers only behavior perks")
+		check(sim._modal(c.modal_d), source + " simulator handles the batch")
+	check(c.modal_d == null and c.RUN.fleet.all(func(sh): return sh.cap.pending == 0 and sh.cap.perks.size() == 1), source + " settles each captain once")
+	check(c.page.kind == (source if source in ["shipyard", "fleet"] else "map"), source + " returns to its caller")
+
+
+func _test_promotion_routes() -> void:
+	for source in ["map", "fleet", "shipyard", "battle", "event"]:
+		var c := _fresh()
+		c.newRun("vex", "voidsworn")
+		for sh in c.RUN.fleet:
+			c.addXp(sh, c.RANK_XP[2] - (1 if source == "event" else 0))
+			sh.cap.offer = ["gunnery", "stubborn"]
+		c.mapScreen()
+		match source:
+			"event":
+				c.show_event(c._event_by_id("veterans"))
+				c.act("eventChoice", "0")
+				c.act("closeModal")
+			"battle":
+				c.RUN.reward = {"kind": "battle", "stage": "promo"}
+				c.promotionsStep()
+			_:
+				if source == "fleet": c.act("fleetScreen")
+				if source == "shipyard": c.shipyardScreen({"id": "yard", "type": "shipyard", "col": 1})
+				c.act("promote", c.RUN.fleet[0].uid)
+		_resolve_batch(c, source)
 
 
 # ---------------------------------------------------------------- 3. no decline; cash-only salvage collects itself
@@ -229,6 +303,52 @@ func _test_boon_and_salvage() -> void:
 	_victory(m, [{"name": "Cordon destroyer", "tpl": tpl, "fac": "hegemony", "cp": m.HULLS[tpl]["cp"], "cause": "blast", "wk": ["lance"], "by": "test"}])
 	var mw: Array = m.W.get("wrecks", [])
 	check(not mw.is_empty() and m.screen_acts().any(func(a): return a[0] == "takeSalvage" and str(a[1]).ends_with(":mod")), "item 3: a refit wreck keeps the full salvage choice")
+	_check_ledger(m, "refit")
+	var t := _fresh(1403)
+	t.newRun("grax", "corsair")
+	t.mapScreen()
+	t.RUN.cpCap = t.fleetCP() + 4
+	var tow = t.HULLS.keys().filter(func(id): return t.HULLS[id].get("fac") == "corsair" and float(t.HULLS[id].cp) <= 2 and t.factionGate("corsair", id) == null)[0]
+	_victory(t, [{"name": "Stern", "tpl": tow, "cp": 1, "cause": "melt"}, {"name": "Crown", "tpl": tow, "cp": t.HULLS[tow].cp, "cause": "blast"}])
+	check(_live(t, "takeSalvage").has("1:tow") and t.W.wrecks.size() == 2 and not t.RUN.reward.victory.has("salvage"), "item 3: a tow keeps the whole choice including cash wrecks")
+	_check_ledger(t, "tow")
+	for fac in ["voidsworn", "chorus"]:
+		var a := _fresh(1404)
+		a.newRun("matriarch" if fac == "chorus" else "vex", fac)
+		a.mapScreen()
+		var purse := a.hullKey()
+		var funds := float(a.RUN[purse])
+		_victory(a, [{"name": "Scout", "tpl": tpl, "cp": 1, "cause": "blast"}, {"name": "Cordon", "tpl": tpl, "cp": 2, "cause": "melt"}], "repair")
+		var v = a.RUN.reward.victory
+		var payout := float(v.econ.bio if fac == "chorus" else v.credits)
+		var receipt := str(v.get("salvage", ""))
+		check(receipt.contains("Cordon") and receipt.ends_with("+36 " + a.hullWord() + " (Dissolved: +30% " + a.hullWord() + ")."), "item 3: best wreck and kill bonus shown in " + receipt)
+		_no_old_names(receipt, fac + " salvage receipt")
+		check(a.RUN[purse] == funds + payout + 36 and (fac != "chorus" or a.RUN.credits == 0), "item 3: correct purse paid once for " + fac)
+		check(a.SAVED_RUN.reward.wrecks.is_empty() and _live(a, "takeSalvage").is_empty(), "item 3: no paid wreck left in the checkpoint")
+		a.resumeReward()
+		check(a.RUN[purse] == funds + payout + 36, "item 3: reopening rewards cannot repay " + fac)
+
+
+func _check_ledger(c: Campaign, kind: String) -> void:
+	var ui := _render(c)
+	check(ui.modal_box.find_child("WreckLedger", true, false) != null, "item 3: " + kind + " still renders WreckLedger")
+	ui.free()
+
+
+func _test_relic_trade() -> void:
+	var c := _fresh()
+	c.newRun("vex", "voidsworn")
+	c.RUN.relics = ["martyr", "coils", "lattice"]
+	# At low health the shrine's full repair is the best event choice.
+	for s in c.RUN.fleet: s.hp = 1
+	var ev = c._event_by_id("shrine")
+	c.show_event(ev)
+	var sim := _sim(c)
+	check(sim.policy.choose_event(ev.o, c.modal_d.acts) == "2", "payRelic chooses the plain event id")
+	check(sim._modal(c.modal_d) and c.modal_d.kind == "relic_pick" and c.RUN.relics.size() == 3, "payRelic opens the picker before paying")
+	check(sim._modal(c.modal_d) and c.modal_d.kind == "event_result" and c.RUN.relics == ["martyr", "coils"], "the simulator pays only the newest relic")
+	check(sim._modal(c.modal_d) and c.modal_d == null and c.page.kind == "map", "the simulator exits the event without stalling")
 
 
 # ---------------------------------------------------------------- 4. one repair stop with a real full-hull order
@@ -255,7 +375,7 @@ func _test_repair_stop() -> void:
 	f.newRun("vex", "voidsworn")
 	_enter_stop(f, "drydock")
 	var flive := _live(f, "repairStop")
-	check(f.modal_d != null and f.modal_d["data"].get("full", false) and not flive.has("service") and flive.has("drill"), "item 4: a full-hull fleet gets the drill, not an empty repair %s" % str(flive))
+	check(f.modal_d != null and f.modal_d["data"].get("full", false) and flive == ["overfeed", "stipend", "drill"], "item 4: three full-hull choices %s" % str(flive))
 	var hp_before: Array = f.RUN["fleet"].map(func(sh): return float(sh["hp"]))
 	var xp_before: Array = f.RUN["fleet"].map(func(sh): return float(sh["cap"]["xp"]))
 	f.act("repairStop", "drill")
@@ -278,9 +398,94 @@ func _test_repair_stop() -> void:
 	check(rules_tables["STORY_BEAT3"] == campaign_tables["STORY_BEAT3"], "item 4: both tables carry the same Sector III story choices")
 	for fac in ["chorus", "deathless", "hegemony", "voidsworn", "corsair", "ithar"]:
 		var path := "res://story/data/arcs/%s.json" % fac
-		if not FileAccess.file_exists(path): continue
+		check(FileAccess.file_exists(path), "item 4: the %s story arc exists" % fac)
 		var text := FileAccess.get_file_as_string(path)
 		check(not text.contains("\"healAll\""), "item 4: the %s story arc has no heal outcome" % fac)
+
+
+func _test_dock_orders() -> void:
+	for fac in ["voidsworn", "chorus"]:
+		var c := _fresh()
+		var chorus: bool = fac == "chorus"
+		c.newRun("matriarch" if chorus else "vex", fac)
+		var node := _enter_stop(c, "drydock")
+		var ui := _render(c)
+		var text := ""
+		for item in ui.modal_box.find_children("*", "Control", true, false):
+			if item is Label or item is Button: text += item.text + "\n"
+			if item is RichTextLabel: text += item.get_parsed_text() + "\n"
+		ui.free()
+		_no_old_names(text, fac + " full dock")
+		check(text.contains("Carapace overfeed" if chorus else "Emergency overplating") and text.contains("Synapse drill" if chorus else "Crew drill") and text.contains("Reserve stipend"), fac + " full dock names all three orders")
+		check(text.contains("+15%") and text.contains("+35 " + c.hullWord()) and not text.contains("+0 hull") and not text.contains("+0 carapace"), fac + " full dock shows no empty repair")
+		var purse := c.hullKey()
+		var funds := float(c.RUN[purse])
+		c.act("repairStop", "service")
+		check(not node.get("done", false) and c.modal_d.kind == "repair_stop", "full dock rejects stale service")
+		c.act("repairStop", "stipend")
+		c.act("repairStop", "stipend")
+		check(node.done and c.RUN[purse] == funds + 35 and c.toasts.back() == "+35 " + c.hullWord() + ".", fac + " reserve stipend pays once without an empty repair toast")
+
+	for case in [["turtle", false, "service"], ["gambler", false, "stipend"], ["turtle", true, "overfeed"], ["baseline", true, "drill"], ["gambler", true, "stipend"]]:
+		var c := _fresh()
+		c.newRun("vex", "voidsworn")
+		if not case[1]: c.RUN.fleet[0].hp -= 20
+		var node := _enter_stop(c, "drydock")
+		var sim := _sim(c)
+		sim.persona = SimRun.Persona.new(case[0], 4049, true)
+		sim.policy.persona = sim.persona
+		check(sim.policy.repair_stop(c.modal_d.data.options) == case[2], "simulator selects " + case[2])
+		check(sim._modal(c.modal_d) and node.done and c.modal_d == null, "simulator settles " + case[2])
+
+
+func _test_overfeed() -> void:
+	var c := _fresh()
+	c.newRun("vex", "voidsworn")
+	c.RUN.storyNext = {"power": true}
+	_enter_stop(c, "drydock")
+	c.act("repairStop", "overfeed")
+	check(c.SAVED_RUN.storyNext.power and is_equal_approx(c.SAVED_RUN.storyNext.overfeed, 0.15), "plating joins existing story effects in the stop checkpoint")
+	var api := API.new()
+	check(api.load_rules() == "", "load the real battle rules for overplating")
+	c.battle_mode = "external"
+	c.battle_setup = func(run, cfg):
+		api.new_battle(run, cfg)
+		return api.R.B
+	var cfg := {"kind": "battle", "fac": "hegemony", "col": 1, "seed": 4049, "obj": "rout", "shape": "open", "map": "belt", "enemies": [{"tpl": "h_picket"}]}
+	c.battleScreen(cfg)
+	var r = api.R
+	var ships = r.B.units.filter(func(u): return u.side == "player" and not u.get("isSq"))
+	check(c.RUN.storyNext == null and ships.size() == c.RUN.fleet.size() and ships.all(func(u): return u.get("overfeedHp") == c.jsround(u.maxHp * 0.15)), "one battle receives 15% of each ship's actual maximum hull")
+	check(r.B.units.all(func(u): return ships.has(u) or not u.has("overfeedHp")), "plating excludes enemies and wings")
+	var ship = ships[0]
+	var enemy = r.B.units.filter(func(u): return u.side == "enemy")[0]
+	var before := float(ship.get("overfeedHp", 0))
+	check(before > 0 and str(r.storyModifierLines()).contains("+15%") and str(r.storyModifierLines(ship)).contains("remaining"), "the battle and ship show active plating")
+	ship.tempHp = 10.0
+	var hp := float(ship.hp)
+	var weapon := {"k": "gun", "pierce": 1.0, "armorPierce": 1.0}
+	r.applyHit(enemy, weapon, ship, 2.0, 0)
+	var remaining := float(ship.overfeedHp)
+	check(remaining > 0 and remaining < before and ship.tempHp == 10 and ship.hp == hp, "plating absorbs before grown hull and hull")
+	check(is_equal_approx(r.B.combat_events.back().hull_applied, before - remaining), "the combat record includes absorbed plating damage exactly once")
+	r.B.tree = [{"k": "formation"}]
+	r.B.round += 1
+	r.roundStartBoth()
+	check(ship.tempHp == 0 and ship.overfeedHp == remaining, "a new round clears grown hull and preserves spent plating")
+	ship.tempHp = 3.0
+	r.applyHit(enemy, weapon, ship, remaining + 10.0, 0)
+	check(ship.overfeedHp == 0 and ship.tempHp == 0 and ship.hp < hp and not str(r.storyModifierLines(ship)).contains("remaining"), "excess damage reaches hull and clears the plating line")
+	check(is_equal_approx(r.B.combat_events.back().hull_applied, remaining + 3 + hp - ship.hp), "the combat record counts both buffers and hull once")
+	c.battleScreen(cfg)
+	check(c.B.units.all(func(u): return not u.has("overfeedHp")), "the next battle starts without the spent plating")
+
+	var ch := _fresh()
+	ch.newRun("matriarch", "chorus")
+	ch.RUN.storyNext = {"overfeed": 0.30}
+	_enter_stop(ch, "drydock")
+	check(is_equal_approx(ch.modal_d.data.options[0].overfeed, 0.05), "show only the remaining space at the cap")
+	ch.act("repairStop", "overfeed")
+	check(is_equal_approx(ch.RUN.storyNext.overfeed, 0.35) and ch.toasts.back().contains("+35% temporary carapace"), "carapace overfeed stops at 35%")
 
 
 # ---------------------------------------------------------------- 5. one mastery bar and the flat bench share
@@ -310,9 +515,32 @@ func _test_mastery_bar() -> void:
 	old["heirs"] = {"voidsworn": "malek"}; old["shadowPool"] = {"voidsworn": 30}; old["mastery"] = {"malek": 12.0}
 	check(c.saneMeta(old.duplicate(true)), "item 5: an old profile with heirs and a shadow pool still passes the profile check")
 	var m: Dictionary = c.migrateMeta(old)
-	check(not m.has("heirs") and not m.has("shadowPool") and float(m["mastery"]["malek"]) == 12.0, "item 5: the heir and pool are dropped without a payout")
+	check(not m.has("heirs") and not m.has("shadowPool") and m.mastery.malek == 19.5 and m.mastery.vex == 7.5 and m.mastery.size() == 4, "item 5: old bank splits evenly including the old heir")
+	var paid: Dictionary = m.mastery.duplicate()
+	check(c.migrateMeta(m).mastery == paid, "item 5: the old bank cannot be paid twice")
+	var capped := c.defaultMeta()
+	capped.mastery = {"malek": 164, "vex": 165, "ashgrove": 165, "thale": 165}
+	capped.lineage = {"vex": {"picks": ["A:0:0", "B:0:0", "C:0:0"], "capstone": 0}}
+	capped.shadowPool = {"voidsworn": 20}
+	c.migrateMeta(capped)
+	check(capped.mastery.malek == 165 and capped.mastery.vex == 184 and capped.mastery.thale == 165, "item 5: use the incoming profile's capstone and redistribute capped shares")
+	var high := c.defaultMeta()
+	high.mastery = {"vex": 300}
+	high.shadowPool = {"voidsworn": 1000}
+	c.migrateMeta(high)
+	check(high.mastery.vex == 300 and high.mastery.malek == 165, "item 5: respect mastery caps and preserve pre-existing above-cap XP")
 	check(c.VICTORY_REWARDS.size() == 1 and c.VICTORY_REWARDS.has(c.VICTORY_REWARD_ID), "item 5: one combined finale payoff")
 	_no_old_names(str(c.VICTORY_REWARDS) + Ledger.BENCH_RULE, "the finale payoff and the bench rule")
+	var win := _fresh()
+	win.newRun("vex", "voidsworn")
+	win.RUN.sector = 3
+	var boss = win.RUN.map.cols.back()[0]
+	win.RUN.pos = boss.id
+	win.RUN.curNode = boss.id
+	win.rewardFlow({"cfg": {"kind": "boss", "node": boss.id}, "kills": 0, "rounds": 4, "lost": [], "xp": []})
+	check(_live(win, "rewardNext") == [win.VICTORY_REWARD_ID], "item 5: only the combined payoff can be claimed")
+	win.act("rewardNext")
+	check(win.page.kind == "end" and win.page.data.run.carry.victoryReward == win.VICTORY_REWARD_ID, "item 5: the simulator's default claim reaches the finale receipt")
 
 
 # ---------------------------------------------------------------- 6. Legacy trimmed
@@ -358,8 +586,12 @@ func _run() -> void:
 	check(not rules_tables.is_empty() and not campaign_tables.is_empty(), "both table files parse")
 	_test_mk_merge()
 	_test_captain_perks()
+	_test_promotion_routes()
 	_test_boon_and_salvage()
+	_test_relic_trade()
 	_test_repair_stop()
+	_test_dock_orders()
+	_test_overfeed()
 	_test_mastery_bar()
 	_test_legacy()
 	print("pkg2a_4049_check: %s (%d passed, %d failed)" % ["PASS" if fails == 0 else "FAIL", passed, fails])

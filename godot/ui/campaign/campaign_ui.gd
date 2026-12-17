@@ -641,9 +641,9 @@ func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.I
 		var strip = _live_child("FactionTabs")
 		if strip != null:
 			var kept = ModalFocus.find_focus_key(page_box, keep_key)
-			if kept == null or (kept.get_parent() == strip and not kept.get_meta("t3_picked", false)):
+			if kept == null or (kept.get_parent() == strip and not (kept.has_meta("t3_picked") and kept.get_meta("t3_picked"))):
 				for t in strip.get_children():
-					if t is Button and t.get_meta("t3_picked", false) and not t.disabled:
+					if t is Button and t.has_meta("t3_picked") and t.get_meta("t3_picked") and not t.disabled:
 						t.grab_focus(_focus_hidden)
 						return
 			kept.grab_focus(_focus_hidden)
@@ -694,7 +694,7 @@ func _trap_focus(root_n: Node, keep: Node) -> void:
 		_trap_focus(ch, keep)
 func _end_primary(n: Node) -> Button:
 	if n.is_queued_for_deletion(): return null   # issue 1559 item 6
-	if n is Button and n.get_meta("end_primary", false): return n
+	if n is Button and (n.has_meta("end_primary") and n.get_meta("end_primary")): return n
 	for ch in n.get_children():
 		var found = _end_primary(ch)
 		if found != null: return found
@@ -998,8 +998,11 @@ func _desk_enter(node: Control) -> void:
 	if key == _desk_entered: return
 	_desk_entered = key
 	if not is_inside_tree(): return
+	# The dossier may be rebuilt before the animation starts.
+	var target := weakref(node)
 	get_tree().process_frame.connect(func():
-		if is_instance_valid(node) and node.is_inside_tree(): T3.enter(node, k), CONNECT_ONE_SHOT)
+		var live := target.get_ref() as Control
+		if live != null and live.is_inside_tree(): T3.enter(live, k), CONNECT_ONE_SHOT)
 # A tab keeps its crest only where the name still fits beside it on one line, words whole.
 func _tab_crest_fits(f: String, w: float) -> bool:
 	if w / k < 170.0: return false
@@ -1498,7 +1501,7 @@ func _desk_flagship(cell: Control, hid: String) -> void:
 	var fac := str(C.factionOfTpl(hid))
 	var accent := Kit.faction_accent(fac)
 	var key := hid + "|" + accent.to_html() + "|" + str(_reduce_motion())
-	if _desk_podium != null and is_instance_valid(_desk_podium) and not _desk_podium.is_queued_for_deletion() and str(_desk_podium.get_meta("podium_key", "")) == key:
+	if is_instance_valid(_desk_podium) and not _desk_podium.is_queued_for_deletion() and _desk_podium.has_meta("podium_key") and _desk_podium.get_meta("podium_key") == key:
 		if _desk_podium.get_parent() != null: _desk_podium.get_parent().remove_child(_desk_podium)
 		cell.add_child(_desk_podium)
 	else:
@@ -1705,7 +1708,7 @@ func _podium() -> Control:
 	# issue 1559 item 27: a pick re-renders the page; the same flagship keeps its live podium (no reload hitch, and the
 	# turning ship carries on from where it was instead of snapping back to its start angle)
 	var pkey = str(f.get("uid", "")) + "|" + str(f["tpl"]) + "|" + accent.to_html() + "|" + str(_reduce_motion())
-	if podium != null and is_instance_valid(podium) and not podium.is_queued_for_deletion() and str(podium.get_meta("podium_key", "")) == pkey:
+	if is_instance_valid(podium) and not podium.is_queued_for_deletion() and podium.has_meta("podium_key") and podium.get_meta("podium_key") == pkey:
 		if podium.get_parent() != null: podium.get_parent().remove_child(podium)
 		stage.add_child(podium)
 	else:
@@ -2401,7 +2404,7 @@ func _details_tip() -> void:
 		if tip != "": parts.append(tip)
 	var text := "\n\n".join(parts) if not parts.is_empty() else "Open the route details for the picked stop."
 	det.tooltip_text = text
-	var btn = det.get_meta("button", null)
+	var btn = (det.get_meta("button") if det.has_meta("button") else null)
 	if btn is Control and is_instance_valid(btn):
 		(btn as Control).tooltip_text = text
 const REPAIR_MORE := "Your fleet is hurt and this way has no repair stop before the flagship."
@@ -2758,7 +2761,7 @@ func _map_key() -> Control:
 		var _ic_lbl: String = View.CHORUS_STOPS.get(icon_kind, GS.STOP_ICONS[icon_kind]) if _ch_map else GS.STOP_ICONS[icon_kind]
 		var icon_row = row0(8); icon_row.add_child(GS.stop_key(icon_kind, k)); icon_row.add_child(tl(_ic_lbl, 17, 26, GS.TEXT))
 		body.add_child(icon_row)
-	var LEG = {"battle": "a fight, pays its reward", "elite": "veteran fleet, drops " + term("relic"), "shipyard": "grow, regrow, evolve" if _ch_map else "buy, repair, upgrade", "drydock": "regrowth, regrowth with biomass, or a swarm drill" if _ch_map else View.KIND_NOTE["drydock"], "event": "anything can happen", "boss": "ends the sector"}
+	var LEG = {"battle": "a fight, pays its reward", "elite": "veteran fleet, drops " + term("relic"), "shipyard": "grow, regrow, evolve" if _ch_map else "buy, repair, upgrade", "drydock": View.CHORUS_DOCK_NOTE if _ch_map else View.KIND_NOTE["drydock"], "event": "anything can happen", "boss": "ends the sector"}
 	var st: Array = []
 	for kk in C.NODE_INFO.keys():
 		var _stop_nm: String = View.CHORUS_STOPS.get(kk, C.NODE_INFO[kk]["n"]) if _ch_map else C.NODE_INFO[kk]["n"]
@@ -3297,10 +3300,10 @@ func _end_btn(text: String, act: String, arg = "", primary := false) -> Button:
 	return b
 
 func _end_style(n: Node) -> void:
-	if n is Label and not n.get_meta("end_number", false): n.add_theme_font_override("font", GS.sheet_body())
+	if n is Label and not (n.has_meta("end_number") and n.get_meta("end_number")): n.add_theme_font_override("font", GS.sheet_body())
 	if n is Button:
 		n.add_theme_stylebox_override("focus", UiF2.focus_box(k))
-	if n is Button and not n.get_meta("end_primary", false):
+	if n is Button and not (n.has_meta("end_primary") and n.get_meta("end_primary")):
 		n.add_theme_color_override("font_color", GS.TEXT); n.add_theme_color_override("font_focus_color", GS.TEXT); n.add_theme_color_override("font_hover_color", GS.TEXT)
 		var boxes := GS.row_boxes(k, false, 10, 8)
 		for state in boxes: n.add_theme_stylebox_override(state, boxes[state])
@@ -3828,24 +3831,12 @@ func _modal(md: Dictionary) -> void:
 			p.call(_s_body, BONE2)
 			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Reabsorb" if _s_fac == "chorus" else "Decommission", "sellConfirm", d["ship"]["uid"], acts)]))
 		"repair_stop":
-			# Issue 4049 Package 2A: one repair stop (field repairs merged in) with three orders. The crew drill is the
-			# full-hull order, so a stop reached at full strength still pays.
 			var is_ch_rep: bool = str(R.get("fac", "")) == "chorus"
 			h2.call(View.CHORUS_STOPS["drydock"] if is_ch_rep else View.KIND_WORD["drydock"])
-			if C.jt(d.get("full")): p.call("Every bio-ship is at full carapace. A swarm drill still pays." if is_ch_rep else "Every ship is at full hull. A crew drill still pays.", BONE2)
+			if C.jt(d.get("full")): p.call("Every bio-ship is at full carapace." if is_ch_rep else "Every ship is at full hull.", BONE2)
 			for opt in d["options"]:
-				var order := str(opt.get("order", ""))
-				var title := ""
-				var detail := ""
-				if order == "drill":
-					title = "Swarm drill" if is_ch_rep else "Crew drill"
-					detail = ("Every bio-mind gains " if is_ch_rep else "Every captain gains ") + C.numstr(opt.get("xp", 0)) + (" experience. No regrowth." if is_ch_rep else " experience. No repairs.")
-				else:
-					detail = ("%s of each bio-ship's missing carapace. +%s carapace across the bio-fleet" if is_ch_rep else "%s of each ship's missing hull. +%s hull across the fleet") % [opt["rate"], C.numstr(opt["hp"])]
-					if float(opt["credits"]) > 0: detail += " and +" + C.numstr(opt["credits"]) + " " + C.hullWord()
-					detail += "."
-					title = (("Regrowth and " if is_ch_rep else "Repairs and ") + C.hullWord()) if order == "stipend" else ("Take full regrowth" if is_ch_rep else "Take the full service")
-				add(v, choice(title, detail, "repairStop", order, acts))
+				var order := View.repair_order(C, opt)
+				add(v, choice(order.title, order.detail, "repairStop", opt["order"], acts))
 		"event":
 			var ev = d["ev"]
 			v.add_child(_event_header(ev, screen))
@@ -4204,7 +4195,7 @@ func _well_text(v: VBoxContainer) -> void:
 # paragraph breathing room, tactical conditions strip, faction comms boxes, and outcome chips.
 func _finish_button(host: Control) -> Control:
 	for ch in host.get_children():
-		if ch is Button and ch.visible and not ch.disabled and ch.get_meta("finish", false):
+		if ch is Button and ch.visible and not ch.disabled and (ch.has_meta("finish") and ch.get_meta("finish")):
 			return ch
 	return null
 

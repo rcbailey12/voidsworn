@@ -176,16 +176,19 @@ func _modal(modal: Dictionary) -> bool:
 				for action in modal.acts:
 					if action[0] == "eventChoice" and action[2]:
 						offered.append(_event_id(data.ev, int(action[1])))
-				_pick("event", offered, _event_id(data.ev, int(choice.get_slice(":", 0))))
+				_pick("event", offered, _event_id(data.ev, int(choice)))
 			if choice.is_empty():
 				# The baseline passes a stop with no legal options.
 				campaign.completeNode()
 				campaign.mapScreen()
 			else:
 				campaign.act("eventChoice", choice)
+		"relic_pick":
+			var idx: int = maxi(0, data.relics.size() - 1)
+			campaign.act("eventChoice", "%d:%d" % [int(data.i), idx])
 		"repair_stop":
 			var repair := policy.repair_stop(data.options)
-			_pick("repair_stop", ["service", "stipend", "drill"], repair)
+			_pick("repair_stop", data.options.filter(func(o): return o.get("overfeed", 1.0) > 0.0).map(func(o): return o.order), repair)
 			campaign.act("repairStop", repair)
 		"prize":
 			if persona != null:

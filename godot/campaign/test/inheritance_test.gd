@@ -29,7 +29,7 @@ func _init() -> void:
 		check(JSM.canon(carry) == JSM.canon(f["carry"]), f["name"] + ": exact receipt parity")
 		for key in ["renown", "mastery", "unlocked", "variants", "lineage", "stats"]:
 			check(JSM.canon(c.META.get(key)) == JSM.canon(f["expected"].get(key)), f["name"] + ": profile " + key)
-		# Issue 4049 Package 2A: no heir and no shadow pool; an old profile carrying them migrates without a payout
+		# Issue 4049 Package 2A: the old faction bank is settled during migration.
 		check(not c.META.has("heirs") and not c.META.has("shadowPool"), f["name"] + ": no heir or shadow pool left in the profile")
 		var saved = JSON.parse_string(c.save_text())
 		check(saved["run"] == {"none": true}, f["name"] + ": no resumable ended run")

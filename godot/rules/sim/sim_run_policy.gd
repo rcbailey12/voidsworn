@@ -65,8 +65,10 @@ func fleet_health() -> Dictionary:
 
 
 func repair_stop(options: Array) -> String:
-	# Issue 4049 Package 2A: the third order is the crew drill, the order to take when the fleet is already whole
-	if float(options[0].hp) <= 0.0: return "drill"
+	if options[0].order == "overfeed":
+		if persona != null and persona.id == "gambler": return "stipend"
+		if persona != null and persona.id in ["turtle", "casual"] and options[0].overfeed > 0.0: return "overfeed"
+		return "drill"
 	if persona != null:
 		if persona.id == "gambler": return "stipend"
 		if persona.id in ["turtle", "casual"] and fleet_health().missing > 0: return "service"
@@ -97,12 +99,8 @@ func choose_event(options: Array, acts: Array) -> String:
 	var best = _best(available, func(action): return _event_score(options[int(action[1])].get("r"), hp))
 	if best == null:
 		return ""
-	var id: String = best[1]
-	var outcome = options[int(id)].get("r")
-	# The browser bot paid the newest relic when the option required one.
-	if outcome is Dictionary and outcome.get("payRelic", false) and campaign.RUN.relics.size() > 1:
-		id += ":" + str(campaign.RUN.relics.size() - 1)
-	return id
+	# The event accepts only its option index. The relic picker asks for payment next.
+	return best[1]
 
 
 func _event_score(outcome, hp: float) -> float:

@@ -570,7 +570,7 @@ func _select(ship: Dictionary, keep_focus: bool) -> void:
 		var slot := _roster_row(s)
 		_roster.add_child(slot)
 		if s["uid"] == ship["uid"]:
-			picked = slot.get_meta("card_button", null) as Button
+			picked = (slot.get_meta("card_button") if slot.has_meta("card_button") else null) as Button
 	if keep_focus and is_instance_valid(picked):
 		picked.grab_focus()
 	_build_inspector()
@@ -1158,7 +1158,7 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		_row_by_weapon[i] = row_wrap
 		# issue 4000: the row its cone names (or the pointer) lights wears the kit's steel brackets, never a ring (R570)
 		row_wrap.draw.connect(func():
-			if row_wrap.get_meta("lit", false):
+			if (row_wrap.has_meta("lit") and row_wrap.get_meta("lit")):
 				T3.draw_brackets(row_wrap, Rect2(Vector2.ZERO, row_wrap.size), T3.colour(&"edge_lit"), k, 10.0))
 		row_wrap.mouse_entered.connect(_show_weapon_hover.bind(row_wrap, info, i))
 		row_wrap.mouse_exited.connect(_hide_weapon_hover.bind(row_wrap))
@@ -1844,7 +1844,7 @@ func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void
 func _show_tile_hover(tile: Control, caption: String) -> void:
 	if not is_instance_valid(_hover_card) or not is_instance_valid(_hover_label) or C.modal_d != null:
 		return
-	var tip := str(tile.get_meta("tile_tip", ""))
+	var tip := str((tile.get_meta("tile_tip") if tile.has_meta("tile_tip") else ""))
 	if tip.is_empty():
 		return
 	var val_lbl = _tiles.get(caption, {}).get("value")
@@ -2012,7 +2012,7 @@ func _meter(value: float, full: float, tint: Color, height: float, meaning: Stri
 			T3.draw_fill(bar, Rect2(x0, inner.position.y, x1 - x0, inner.size.y), T3.colour(&"act"), k)
 			T3.draw_pin(bar, roundf(x1), inner.position.y - o, inner.end.y + o, k)
 		elif now < was - 0.002:
-			var m: StringName = bar.get_meta("meaning", &"edge_lit")
+			var m: StringName = (bar.get_meta("meaning") if bar.has_meta("meaning") else &"edge_lit")
 			T3.draw_forecast(bar, inner, was, now, m if m in [&"hull", &"shield"] else &"edge_lit", k))
 	return bar
 
@@ -2401,10 +2401,10 @@ func _gauge_group(flow: HBoxContainer, caption: String, used: float, cap: float,
 
 
 func _set_gauge(view: Control, after: float) -> void:
-	if not is_instance_valid(view):
+	if not is_instance_valid(view) or not view.has_meta("readout"):
 		return
-	var used := float(view.get_meta("used"))
-	var cap := float(view.get_meta("cap"))
+	var used := float((view.get_meta("used") if view.has_meta("used") else 0.0))
+	var cap := float((view.get_meta("cap") if view.has_meta("cap") else 0.0))
 	if is_equal_approx(after, used):
 		return
 	var ro: Dictionary = view.get_meta("readout")
@@ -2417,7 +2417,7 @@ func _set_gauge(view: Control, after: float) -> void:
 
 func _reset_strip() -> void:
 	for view in [_cp_view, _slot_view]:
-		if view == null or not is_instance_valid(view):
+		if not is_instance_valid(view) or not view.has_meta("readout"):
 			continue
 		var ro: Dictionary = view.get_meta("readout")
 		if view.has_meta("after"):
@@ -2480,7 +2480,7 @@ func _light_row(idx: int) -> void:
 		if not is_instance_valid(r):
 			continue
 		var on := int(i) == idx
-		if bool(r.get_meta("lit", false)) != on:
+		if bool((r.has_meta("lit") and r.get_meta("lit"))) != on:
 			r.set_meta("lit", on)
 			r.queue_redraw()
 
@@ -2566,9 +2566,9 @@ class GaugeOverlay extends Control:
 	func _draw() -> void:
 		if view == null or gauge == null:
 			return
-		var per := maxf(0.0001, float(view.get_meta("per", 1.0)))
-		var used := float(view.get_meta("used", 0.0))
-		var after := float(view.get_meta("after", used))
+		var per := maxf(0.0001, float((view.get_meta("per") if view.has_meta("per") else 1.0)))
+		var used := float((view.get_meta("used") if view.has_meta("used") else 0.0))
+		var after := float((view.get_meta("after") if view.has_meta("after") else used))
 		var cells := gauge.get_child_count()
 		var rim := maxf(2.0, 3.0 * k)
 		var pin_x := -1.0

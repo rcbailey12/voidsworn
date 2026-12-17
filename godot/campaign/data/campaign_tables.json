@@ -1,5 +1,5 @@
 {
-  "sha256": "9dad8613269709df93c1bdb08c4eea6553c122a6466594563d564a03058da394",
+  "sha256": "e52e6e601bbd2e4e6ecad43dfed5dac47fedcaa87336719a12f6ab2ca90fd27c",
   "source": "repo root",
   "tables": {
     "W": {
@@ -1578,7 +1578,7 @@
       "battle": {"n":"Battle","d":"A standard engagement."},
       "elite": {"n":"Elite fleet","d":"Tougher enemies with veteran captains. Drops salvage."},
       "shipyard": {"n":"Shipyard","d":"Buy hulls and refits, repair, upgrade Marks."},
-      "drydock": {"n":"Repair dock","d":"Choose a fleet repair, a smaller repair with credits, or a crew drill."},
+      "drydock": {"n":"Repair dock","d":"Choose repairs, a stipend or a crew drill. At full hull, take overplating in place of repairs."},
       "event": {"n":"Unknown signal","d":"Something is out there. Could be anything."},
       "boss": {"n":"Sector flagship","d":"The sector’s command ship and its escort."}
     },

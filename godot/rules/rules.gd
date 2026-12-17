@@ -1928,6 +1928,12 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	if RUN.get("mapTrial") == true:
 		for u in B["units"]: _map_trial_scale_unit(u)
 		B["mapTrialReady"] = true
+	# Dock plating lasts for this battle. Lineage's grown hull resets each round.
+	var mods = cfg.get("storyMods")
+	if mods is Dictionary and float(mods.get("overfeed", 0)) > 0.0:
+		for u in B["units"]:
+			if u["side"] == "player" and not jt(u.get("isSq")):
+				u["overfeedHp"] = JSM.jsround(float(u["maxHp"]) * float(mods["overfeed"]))
 	startSideTurn("player")
 	for u in alive("enemy"): u["intercepts"] = max(0, PD_INTERCEPTS - z0(u.get("treeFlakDown"))) if _has_flak(u) else 0
 	var F = FACTIONS[cfg["fac"]]
@@ -1948,6 +1954,13 @@ func storyModifierLines(u = null) -> Array:
 	if jt(m.get("power")) and (u == null or jt(u.get("pflag"))): out.append("Flagship weapon damage +25% this battle.")
 	if jt(m.get("dmgPct")): out.append("Fleet damage " + ("+" if m["dmgPct"] > 0 else "") + ns(JSM.jsround(float(m["dmgPct"]) * 100.0)) + "% this battle.")
 	if jt(m.get("syncDown")): out.append("Synchronized fire off in round 1. Returns in round 2." if B["round"] == 1 else "Synchronized fire restored from round 2.")
+	if jt(m.get("overfeed")):
+		var chorus: bool = RUN is Dictionary and RUN.get("fac") == "chorus"
+		var layer := "temporary carapace" if chorus else "temporary hull"
+		if u == null:
+			out.append("+" + ns(JSM.jsround(float(m["overfeed"]) * 100.0)) + "% " + layer + " this battle.")
+		elif not jt(u.get("isSq")) and jt(u.get("overfeedHp")):
+			out.append("+" + ns(u["overfeedHp"]) + " " + layer + " remaining.")
 	return out
 func _has_flak(u) -> bool:
 	for w in u["weapons"]:
@@ -4128,6 +4141,11 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 			if capM3("tenThousand"): t["m3Repay"] = z0(t.get("m3Repay")) + (hull - max(0.0, float(cap) - have)) * 0.5   # issue 1650 Reclaimed Impact
 			hull = max(0.0, float(cap) - have); treeFx(t, "tenThousand", "the wall counts ten thousand")
 		t["treeRoundDmg"] = have + hull   # Seveth capstone 1
+	var plating_absorbed := minf(hull, float(z0(t.get("overfeedHp"))))
+	if plating_absorbed > 0.0:
+		t["overfeedHp"] -= plating_absorbed
+		hull -= plating_absorbed
+		flt(t, "-" + ns(plating_absorbed) + (" overfeed" if t.get("fac") == "chorus" else " overplating"), "#8ff0a0", -30)
 	var grown_before := float(z0(t.get("tempHp")))
 	if hull > 0 and z0(t.get("tempHp")) > 0:
 		var ab = min(z0(t.get("tempHp")), hull); t["tempHp"] = z0(t.get("tempHp")) - ab; hull -= ab; flt(t, "−" + ns(ab) + " grown hull", "#8ff0a0", -30)   # H10
@@ -4154,7 +4172,7 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	var combat_hit := {}
 	if B != null and not jt(t.get("dead")):
 		var hull_applied := maxf(0.0, hull_before - maxf(0.0, float(t["hp"]))) + grown_before - float(z0(t.get("tempHp")))
-		combat_hit = CombatRecords.hit(B, origin, t, shield_applied, hull_applied)
+		combat_hit = CombatRecords.hit(B, origin, t, shield_applied, hull_applied + plating_absorbed)
 	if (hull > 0 or absorbed > 0) and att != null and att.get("side") == "player" and t["side"] == "enemy" and not jt(t.get("isSq")) and B != null:   # issue 1653 marks: any landed hit, shields or hull
 		if rfx("flankmark") > 0 and rear and t.get("flankMark") != B["round"]: t["flankMark"] = B["round"]; flt(t, "Marked", "#f0b35a", -24)
 		if rfx("spotter") > 0 and jt(att.get("isSq")) and t.get("spotMark") != B["round"]: t["spotMark"] = B["round"]; flt(t, "Marked", "#f0b35a", -24)
