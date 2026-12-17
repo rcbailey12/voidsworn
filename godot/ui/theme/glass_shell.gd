@@ -598,6 +598,46 @@ static func plain_button(b: Button, k: float, size := 17.0, f: Font = null) -> v
 	button_pointer(b)
 
 
+# Issue 4054 B5: the quiet text link's cue. A hairline underline under the words while the pointer or the keyboard is
+# on it, and (chevron) a small thin chevron after the words for a link that opens a page. Drawn over the button, so the
+# words, their width and the button's name never change. Give the chevron LINK_CHEVRON_W design px of room.
+const LINK_CHEVRON_W := 12.0
+static func link_cue(b: Button, k: float, chevron := false) -> void:
+	if b == null:
+		return
+	var had := b.has_meta("link_cue")
+	b.set_meta("link_cue", chevron or bool(b.get_meta("link_cue", false)))   # a second call may add the chevron
+	if had:
+		b.queue_redraw()
+		return
+	b.draw.connect(func():
+		var chevron_on := bool(b.get_meta("link_cue", false))
+		var f := b.get_theme_font("font")
+		var fs := b.get_theme_font_size("font_size")
+		if f == null or b.text == "":
+			return
+		var tw := f.get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var sb := b.get_theme_stylebox("normal")
+		var ml := sb.get_margin(SIDE_LEFT) if sb != null else 0.0
+		var mr := sb.get_margin(SIDE_RIGHT) if sb != null else 0.0
+		var room := float(px(LINK_CHEVRON_W, k)) if chevron_on else 0.0
+		var x0 := ml
+		if b.alignment == HORIZONTAL_ALIGNMENT_CENTER:
+			x0 = (b.size.x - tw - room) * 0.5
+		elif b.alignment == HORIZONTAL_ALIGNMENT_RIGHT:
+			x0 = b.size.x - mr - tw - room
+		var asc := f.get_ascent(fs)
+		var base_y := roundf((b.size.y - (asc + f.get_descent(fs))) * 0.5 + asc)
+		var lw := float(maxi(1, px(1, k)))
+		var on := b.is_hovered() or b.has_focus()
+		var col: Color = b.get_theme_color("font_hover_color") if on else b.get_theme_color("font_color")
+		if chevron_on:
+			var cx := x0 + tw + float(px(5, k)); var cy := base_y - asc * 0.36; var a := float(px(3, k))
+			b.draw_polyline(PackedVector2Array([Vector2(cx, cy - a), Vector2(cx + a, cy), Vector2(cx, cy + a)]), col, lw, true)
+		if on and not b.disabled:
+			b.draw_line(Vector2(x0, base_y + float(px(3, k))), Vector2(x0 + tw, base_y + float(px(3, k))), Color(col, 0.8), lw))
+
+
 # The Briefing jump CTA on the locked UI-F2 Dual-Cap Obsidian bar.
 static func jump_boxes(k: float) -> Dictionary:
 	return _uif2().button_boxes("cta", k)

@@ -774,7 +774,7 @@ func _layout_stat_pill(key: String, at: Vector2, centred: bool, hp: float, mx: f
 	var now := float(pinned_data.get("shp", 0)) if is_sh else hp
 	var top := sh_max if is_sh else mx
 	var label := "SH" if is_sh else "HULL"
-	var fig := ("%d/%d" % [int(now), int(top)]) if is_sh else ("%s/%s" % [Campaign.hull_text(now), Campaign.hull_text(top)])
+	var fig := ("%d / %d" % [int(now), int(top)]) if is_sh else ("%s / %s" % [Campaign.hull_text(now), Campaign.hull_text(top)])   # issue 4054 B1
 	var fk: Dictionary = forecast.get(key, {})
 	var word := str(fk.get("word", "")) if not fk.is_empty() else ""
 	var wf := f_name if word == "DESTROYED" else f_med

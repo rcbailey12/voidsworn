@@ -203,6 +203,64 @@ func _trim(s: String, f: Font, fs: float, w: float) -> String:
 	return text + "..." if not text.is_empty() else ""
 
 
+# Issue 4054 B4: a log line too long for its row keeps its result (after the first ": ", such as "24 hull, critical.")
+# and trims the names before it instead, so the damage it did never falls off the end.
+func _trim_keep_tail(s: String, f: Font, fs: float, w: float) -> String:
+	if _width(s, f, fs) <= w:
+		return s
+	var cut := s.find(": ")
+	if cut <= 0:
+		return _trim(s, f, fs, w)
+	var head := s.left(cut)
+	var tail := s.substr(cut)
+	var tail_w := _width(tail, f, fs)
+	if tail_w <= w * 0.72:
+		var short_head := _trim(head, f, fs, w - tail_w)
+		if short_head != "":
+			return short_head + tail
+	# A longer result is the attack log's "<clauses>." with an optional " <system>!" after it (rules.gd). Its damage and
+	# critical clauses are reserved first and always kept whole; as room runs out the other clauses (point defense) go,
+	# then the system words shorten, and the names before it trim, keeping at least a quarter of the row.
+	var body := tail.substr(2)
+	var stop := body.find(". ")
+	var result := body.left(stop) if stop >= 0 else body.trim_suffix(".")
+	var sys := body.substr(stop + 2) if stop >= 0 else ""
+	var figures := PackedStringArray()
+	var others := PackedStringArray()
+	for clause in result.split(", "):
+		if _figure_clause(clause): figures.append(clause)
+		else: others.append(clause)
+	if figures.is_empty():
+		return _trim(s, f, fs, w)   # prose (Contact: ...) trims at the end as before
+	var front_min := minf(_width(head + ":", f, fs), maxf(_width("...", f, fs), w * 0.25))
+	var core := ", ".join(figures) + "."
+	var sys_tail := (" " + sys) if sys != "" else ""
+	var ends: Array[String] = [", ".join(others + figures) + "." + sys_tail, core + sys_tail]
+	var sys_room := w - front_min - _width(" " + core + " ", f, fs)
+	var short_sys := _trim(sys, f, fs, sys_room) if sys != "" and sys_room > 0.0 else ""
+	if short_sys != sys and short_sys.length() < 8:
+		short_sys = ""   # a stub ("E...") says nothing: the names take that room instead
+	ends.append(core + ((" " + short_sys) if short_sys != "" else ""))
+	for end in ends:
+		var end_w := _width(" " + end, f, fs)
+		if end_w > w - front_min:
+			continue
+		var front := head + ":" if _width(head + ": " + end, f, fs) <= w else _trim(head, f, fs, w - end_w)
+		var line := (front if front != "" else "...") + " " + end
+		if _width(line, f, fs) <= w:
+			return line
+	var bare := "... " + core
+	if _width(bare, f, fs) <= w:
+		return bare
+	return core if _width(core, f, fs) <= w else _trim(s, f, fs, w)   # too narrow for the mark: the figures alone
+
+
+# The attack log's result clauses that carry what the shot did: hull and shield damage, criticals, or a clean miss.
+static func _figure_clause(c: String) -> bool:
+	return c.ends_with(" hull") or c.ends_with(" to shields") or c == "critical" or c.ends_with(" criticals") \
+		or c == "no damage" or c == "all shots miss"
+
+
 func _text(x: float, y: float, s: String, f: Font, fs: float, col: Color, role := "", edge := false, backing := false) -> float:
 	if s == "":
 		return 0.0
@@ -569,7 +627,7 @@ func _turn_block(r: Rect2) -> Rect2:
 	while turn_fs > 28.0 and _width(turn, f_name, turn_fs) > w:
 		turn_fs -= 1.0
 	_text(x, y, _trim(turn, f_name, turn_fs, w), f_name, turn_fs, EMBER if mine_turn() else TEXT, "name")
-	y += ceilf(_text_h(f_name, turn_fs)) + px(1)
+	y += ceilf(_text_h(f_name, 30)) + px(1)   # issue 4054 A8 (from arm B): a title shrunk to fit keeps the 30 px line, so nothing below moves
 
 	var count := ""
 	var tip := ""
@@ -587,7 +645,7 @@ func _turn_block(r: Rect2) -> Rect2:
 					threatened.append(waiting[-1])
 		if live > 0:
 			# Issue 3999 (R177, from Arm B): the short count on the deck; its words lead the tip.
-			count = "%d/%d to act" % [waiting.size(), live]
+			count = "%d / %d to act" % [waiting.size(), live]   # issue 4054 B1: a / b
 			tip = "%d of %d ships to act.\n" % [waiting.size(), live]
 			tip += "Still to act: %s. Tab jumps to the next." % ", ".join(waiting) if not waiting.is_empty() else "Every ship has acted."
 			if not threatened.is_empty():
@@ -601,10 +659,14 @@ func _turn_block(r: Rect2) -> Rect2:
 		var cw := _text(x, y, _trim(count, f_body, 17, w), f_body, 17, TEXT2)
 		_hit(Rect2(x, y, cw, ceilf(_text_h(f_body, 17)) + px(2)), "", null, tip)
 		y += ceilf(_text_h(f_body, 17)) + px(4)
+	elif not rows.is_empty():
+		y += ceilf(_text_h(f_body, 17)) + px(4)   # issue 4054 A8: the count line keeps its room on every turn
 
 	if enemy_turn() and float(phase.get("p", -1)) >= 0.0:
 		_line(Vector2(x, y), Vector2(x + w, y), GS.SHEET_HAIR, 2.0)
 		_line(Vector2(x, y), Vector2(x + w * clampf(float(phase.p), 0.0, 1.0), y), TEXT2, 2.0)
+	if not rows.is_empty() or (enemy_turn() and float(phase.get("p", -1)) >= 0.0):
+		# Issue 4054 A8: the panel keeps the divider's room on your turn too, so the fleet list below never jumps 6 px.
 		y += px(6)
 
 	var obj := plain(str(top.get("objective", "")))
@@ -690,11 +752,16 @@ func _top_right(r: Rect2) -> Rect2:
 		var fs := 30.0
 		while fs > 28.0 and _width(header_txt, f_name, fs) > room:
 			fs -= 1.0
-		_text(r.position.x + pad, y - px(2), _trim(header_txt, f_name, fs, room), f_name, fs, TEXT, "name")
+		var shown_head := _trim(header_txt, f_name, fs, room)
+		_text(r.position.x + pad, y - px(2), shown_head, f_name, fs, TEXT, "name")
 		y += maxi(int(menu_h), int(ceilf(_text_h(f_name, fs)))) + px(4)
 
 		var sub_x := r.position.x + pad
-		var ships_txt := "%s, %d ship%s" % [faction, n, "" if n == 1 else "s"]
+		# Issue 4054 B4: the faction is named once. The header above says it, so the line under it is the count alone,
+		# unless a narrow deck cut the header short; then this line keeps the whole name.
+		var ships_txt := "%d ship%s" % [n, "" if n == 1 else "s"]
+		if shown_head != header_txt:
+			ships_txt = "%s, %s" % [faction, ships_txt]
 		var hw := 0.0
 		if int(info.get("heat", -1)) >= 0:
 			var hnum := str(clampi(int(info.heat), 0, 9))
@@ -797,7 +864,7 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 	var hy := y + pad
 	_text(ix, hy, "YOUR FLEET", f_med, 17, TEXT2)
 	if paged:
-		var pg_txt := "%d/%d" % [fleet_page + 1, last_page + 1]
+		var pg_txt := "%d / %d" % [fleet_page + 1, last_page + 1]
 		var next_r := Rect2(ix + iw - px(24), hy - px(2), px(24), px(24))
 		var prev_r := Rect2(next_r.position.x - px(28), hy - px(2), px(24), px(24))
 		var prev_on := fleet_page > 0
@@ -845,7 +912,7 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 	var hi := _hit(r, "pick" if pickable else "", row.get("id"), tip + "\nClick to pick it." if pickable else tip)
 	_panel(r, "fleet_active" if sel else "fleet", sel, hi)
 
-	var ix := r.position.x + px(8)
+	var ix := r.position.x + px(FLEET_ROW_INSET)   # issue 4054 A8: clear of the orange selection stripe
 	var sil_w := minf(px(60), r.size.x * 0.28)
 	_silhouette(str(row.get("code", "")), Rect2(ix, r.position.y + px(7), sil_w, px(23)), col, h)
 	_fleet_bars(ix, r.position.y + px(35), sil_w, row, h, col)
@@ -857,6 +924,9 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 	_right(r.end.x - px(8), r.position.y + px(5), hull, f_num, 17, hull_col)
 	var st_col := EMBER if st in ["Acting", "Up"] else TEXT2
 	_text(tx, r.position.y + px(26), _trim(st, f_body, 17, r.end.x - tx - px(10)), f_body, 17, st_col)
+
+
+const FLEET_ROW_INSET := 14.0   # design px from a fleet row's left edge to its silhouette and bars (was 8)
 
 
 func _fleet_bars(x: float, y: float, w: float, row: Dictionary, h: float, col: Color) -> void:
@@ -889,12 +959,19 @@ func _ship_card(r: Rect2) -> void:
 	var sh_used := _integrity_header(right_cursor, num_y, shp, sh_max)
 	if sh_used > 0.0:
 		right_cursor -= sh_used + px(8)
-	var hp_txt := "%s/%s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
+	var nm := str(ship.get("name", ""))
+	# Issue 4054 B1: a / b, as the shield figure. On a deck so narrow that the two mono spaces would cut the ship's
+	# name, the figure closes up to a/b instead: the name outranks the spacing.
+	var hp_txt := "%s / %s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
+	var tight := "%s/%s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
+	var name_need := _width(nm.to_upper(), f_name, 28)
+	var name_room := right_cursor - _width(hp_txt, f_num, 17) - px(24) - px(8) - x   # px(24): _header_icon's width
+	if name_need > name_room and name_need <= name_room + _width(hp_txt, f_num, 17) - _width(tight, f_num, 17):
+		hp_txt = tight
 	var hp_w := _right(right_cursor, num_y, hp_txt, f_num, 17, hull_col, "figure")
 	hp_w += _header_icon(right_cursor - hp_w, num_y, "hull_mark", hull_col)
 	right_cursor -= hp_w + px(8)
 
-	var nm := str(ship.get("name", ""))
 	var name_w := maxf(px(72), right_cursor - x)
 	_name(Rect2(x, y, name_w, head_h), nm, 28, NEM if _is_nem(nm) else TEXT)
 
@@ -902,7 +979,13 @@ func _ship_card(r: Rect2) -> void:
 	var strip_h := px(22)
 	var strip_y := r.end.y - pad_y - strip_h
 	var mv_used := _draw_move_strip(x + w, strip_y, strip_h)
-	var bar_w := maxf(px(64), w - mv_used - px(10))
+	# Issue 4054 B4: the Glacier shield bar and the MOVE pips are two readouts, so a hairline with air on both sides
+	# parts them instead of the bar running into the MOVE word.
+	var split := px(22) if mv_used > 0.0 and sh_max > 0.0 else px(10)
+	var bar_w := maxf(px(64), w - mv_used - split)
+	if split > px(10):
+		var sx := roundf(x + bar_w + split * 0.5)
+		_line(Vector2(sx, strip_y + px(3)), Vector2(sx, strip_y + strip_h - px(3)), GS.SHEET_HAIR, 1.0)
 	_integrity(Rect2(x, strip_y, bar_w, strip_h), shp, sh_max, _routed_tag(ship.get("routed", [])))
 
 	# Recessed paper-doll well between header and bottom strip (zero circular shield halos).
@@ -1164,7 +1247,7 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 		elif why == "fired":
 			right_used = _right(rx, ty, "FIRED", f_num, 17, TEXT3, "join")
 		elif is_flak:
-			right_used = _right(rx, ty, "Defense", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "Defense", f_med, 17, TEXT2)
 		elif hit_v >= 0:
 			var seg_w := px(6 if deck_collapsed else 8)
 			var seg_h := px(10)
@@ -1182,15 +1265,15 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 			var pct_w := _right(bar_x - px(8), pct_y, "%d%%" % hit_v, f_num, pct_fs, EMBER if (is_best or active) else TEXT)
 			right_used = bar_w + px(8) + pct_w
 		elif dist > max_dist or why == "out of range":
-			right_used = _right(rx, ty, "OUT OF RANGE", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "OUT OF RANGE", f_med, 17, TEXT2)   # issue 4054 A9: words in the label face, never mono
 		elif why == "no enemy in arc" or why == "out of arc":
-			right_used = _right(rx, ty, "OUT OF ARC", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "OUT OF ARC", f_med, 17, TEXT2)
 		elif why == "line blocked":
-			right_used = _right(rx, ty, "BLOCKED", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "BLOCKED", f_med, 17, TEXT2)
 		elif dist >= 0 and why not in ["", "ready"]:
-			right_used = _right(rx, ty, "NO SHOT", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "NO SHOT", f_med, 17, TEXT2)
 		else:
-			right_used = _right(rx, ty, "READY", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "READY", f_med, 17, TEXT2)
 
 		var name_x := in_x + px(ic_sz) + px(ICON_GAP)
 		var name_room := maxf(px(40), in_w - (px(ic_sz) + px(ICON_GAP)) - right_used - px(12))
@@ -1457,6 +1540,8 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			var tip_head := original
 			if id == "brace" and not ("(" in tip_head):
 				tip_head = "Brace (B)"
+			elif id == "ability" and not ("(" in tip_head):
+				tip_head = original + " (H)"
 			elif id == "rotl" and not ("(" in tip_head):
 				tip_head = "Turn left (Q)"
 			elif id == "rotr" and not ("(" in tip_head):
@@ -1520,7 +1605,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 
 
 # Every order that has a key shows it as a keycap (Neon r4 note: Brace had none); the H8-5 icons show it on hover.
-const ORDER_KEYS := {"brace": "B", "rotl": "Q", "rotr": "E", "ram": "X", "board": "G"}
+const ORDER_KEYS := {"brace": "B", "ability": "H", "rotl": "Q", "rotr": "E", "ram": "X", "board": "G"}   # issue 4054 B4: H, never F (camera focus)
 
 
 func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
@@ -1756,7 +1841,7 @@ func _log(right: float, bottom: float, w: float) -> void:
 				_hit(Rect2(tx, ty, right - tx, px(49)), "", null, entry)
 			_text(tx, ty + px(24), tail, f_body, 17, col, "log", true)
 			continue
-		var caption := _trim(entry, f_body, 17, room)
+		var caption := _trim_keep_tail(entry, f_body, 17, room)   # issue 4054 B4: the damage it did stays at the end
 		_text(tx, ty, caption, f_body, 17, col, "log", true)
 		if not folded and caption != entry:
 			_hit(Rect2(tx, ty, right - tx, px(25)), "", null, entry)

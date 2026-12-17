@@ -238,7 +238,7 @@ func _run() -> void:
 		return
 	var fore_info: Dictionary = fore_row.get_meta("weapon_summary", {})
 	var wide_words := "Arc: Fore (%s)" % SYTheme.arc_words(fore_info["arc_span"])
-	var pen_words := "%s: -%d%% damage outside the normal %s" % [str(C.MODULES[swivel]["n"]),
+	var pen_words := "%s: \u2212%d%% damage outside the normal %s" % [str(C.MODULES[swivel]["n"]),
 		int(round(float(C.derive(flag_ship)["fx"]["chaser"]) * 100.0)), SYTheme.arc_words(fore_info["normal_arc_span"])]
 	if not str(fore_info["tooltip"]).contains(wide_words) or not str(fore_info["tooltip"]).contains(pen_words):
 		printerr("shipyard_r6_shots: FAIL swivel Fore hover words are not the rules probe's: ", _one_line(str(fore_info["tooltip"])))
@@ -264,6 +264,9 @@ func _run() -> void:
 	for ship: Dictionary in C.RUN["fleet"]:
 		var full := float(C.derive(ship)["maxHp"])
 		ship["hp"] = float(round(full * float(shares[str(ship["uid"])])))
+	# Issue 4054 A11: the yard's orders are enabled from C.page["acts"], which shipyardScreen built for the repaired
+	# fleet; rebuild them for the damaged one so the repair orders render enabled, as after any real battle.
+	C.shipyardScreen(C.yard_node)
 	yard = await _remount(str(flag_ship["uid"]), TARGET_CODE)
 	if yard == null:
 		_finish(1)
@@ -437,7 +440,7 @@ func _swivel_module() -> String:
 ## The selected ship's hull readout must be warning red exactly when it is under the 35% line (GS.hull_tint).
 func _check_hull_state(yard: Yard, ship: Dictionary, want_low: bool) -> bool:
 	var full := float(C.derive(ship)["maxHp"])
-	var text := "%s/%s" % [C.hull_text(ship["hp"]), C.hull_text(full)]
+	var text := "%s / %s" % [C.hull_text(ship["hp"]), C.hull_text(full)]
 	var lbl := _hull_readout(yard)
 	if lbl == null or lbl.text != text:
 		printerr("shipyard_r6_shots: FAIL hull readout %s not found for %s" % [text, str(ship["name"])])
@@ -450,12 +453,15 @@ func _check_hull_state(yard: Yard, ship: Dictionary, want_low: bool) -> bool:
 	if _repair_text(yard).begins_with("Fully") or yard.repair_all.text.begins_with("Fleet fully"):
 		printerr("shipyard_r6_shots: FAIL damaged fleet still reads fully repaired: ", _one_line(yard.repair_all.text))
 		return false
+	if yard.repair_all.disabled and str(C.preview_op("repairAll")[0]["disabled_reason"]).is_empty():
+		printerr("shipyard_r6_shots: FAIL damaged fleet repair order is disabled (stale page actions): ", _one_line(yard.repair_all.text))
+		return false
 	return true
 
 
 func _hull_readout(yard: Yard) -> Label:
 	var full := float(C.derive(yard.selected)["maxHp"])
-	var text := "%s/%s" % [C.hull_text(yard.selected["hp"]), C.hull_text(full)]
+	var text := "%s / %s" % [C.hull_text(yard.selected["hp"]), C.hull_text(full)]
 	for node in yard._inspector_panel.find_children("*", "Label", true, false):
 		if node is Label and (node as Label).text == text and node.is_visible_in_tree():
 			return node
@@ -678,9 +684,13 @@ func _find_tooltip_rect(node: Node) -> Rect2:
 func _find_tooltip_text(node: Node) -> String:
 	for child in node.get_children(true):
 		if (child is PopupPanel and child.visible) or (child is Control and child.name == "RowHoverCard" and child.is_visible_in_tree()):
+			# Issue 4054 B3: the row card holds a head label and a detail label; read them as one text.
+			var texts := PackedStringArray()
 			for l in child.find_children("*", "Label", true, false):
 				if not (l as Label).text.is_empty():
-					return (l as Label).text
+					texts.append((l as Label).text)
+			if not texts.is_empty():
+				return "\n".join(texts)
 			for r in child.find_children("*", "RichTextLabel", true, false):
 				return (r as RichTextLabel).get_parsed_text()
 		var nested := _find_tooltip_text(child)

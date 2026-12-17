@@ -92,7 +92,7 @@ func _check_rest() -> void:
 		"the tracks are unboxed (the engraved groove is the bar)")
 	check(_meter_keys(yard) == ["hull", "shield_pool"], "the hull and shield pool meters keep their keys")
 	var ro: Dictionary = yard._cp_view.get_meta("readout")
-	check(ro["now"].text == "%s/%s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())], "the CP cells read the fleet's points against the limit")
+	check(ro["now"].text == "%s / %s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())], "the CP cells read the fleet's points against the limit")
 	check(yard._cp_view.find_children("*", "HBoxContainer", true, false).size() >= 1, "the CP cells are the kit's level gauge")
 	check(yard._funds_row.visible and yard._funds_row.get_meta("funds_state", "rest") == "rest" and not yard._funds["mark"].visible
 		and yard._funds["now"].text == C.numstr(C.RUN["credits"]) and not yard._strip_warn.visible, "at rest the bench shows today's funds and no warning")
@@ -251,7 +251,7 @@ func _check_compare_toggle() -> void:
 	check(hint != null, "the Hull Broker shows the [C] Compare key hint")
 	if hint != null:
 		hint.pressed.emit()
-	check(yard._compare and yard.compare_baseline("buyHull") == flag_uid and yard._compare_words.text == "vs " + str(yard.selected["name"]),
+	check(yard._compare and yard.compare_baseline("buyHull") == flag_uid and yard._compare_words.text.begins_with("Comparing ") and yard._compare_words.text.ends_with(" with " + str(yard.selected["name"])),   # issue 4054 B3
 		"the key hint turns the compare back on against the selected ship")
 	var shift := InputEventKey.new()
 	shift.keycode = KEY_C
@@ -323,7 +323,7 @@ func _check_refit_arc() -> void:
 		"a refit that changes no headline figure moves no track")
 	var slots: Control = yard._slot_view
 	check(slots != null and is_equal_approx(float(slots.get_meta("after", -1.0)), 1.0)
-		and slots.get_meta("readout")["now"].text == "1/%d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells project the slot it takes")
+		and slots.get_meta("readout")["now"].text == "1 / %d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells project the slot it takes")
 	check(not yard._funds["mark"].visible and not yard._strip_warn.visible, "a free fit from the hold spends nothing, so the funds stay at rest")
 	check(_snapshot() == before, "the refit preview is read-only")
 	_unhover(fit)
@@ -478,7 +478,7 @@ func _check_equipped() -> void:
 	check(tags.size() == 1 and tags[0].get_meta("yard_equipped") == "chaser", "the fitted refit wears its EQUIPPED tag")
 	var holds := yard.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "equip")
 	check(holds.all(func(b): return not seat.is_ancestor_of(b)), "the hold's candidates stay apart from the recess")
-	check(yard._slot_view.get_meta("readout")["now"].text == "1/%d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells count the fitted refit")
+	check(yard._slot_view.get_meta("readout")["now"].text == "1 / %d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells count the fitted refit")
 
 
 # ---------------------------------------------------------------- independent arc arithmetic (rules.gd only)

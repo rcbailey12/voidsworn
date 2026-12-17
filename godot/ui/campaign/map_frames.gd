@@ -153,7 +153,8 @@ const MARK_KINDS := [&"", &"warn", &"full", &"up", &"arrow", &"nem", &"nem_hollo
 
 
 static func nem_diamond(ci: CanvasItem, centre: Vector2, r: float, filled: bool, k: float) -> void:
-	T3.draw_diamond(ci, centre, r, GS.NEM, k, filled)
+	# Issue 4054 B5: a crisp, fully dark outline under the hollow (projected) diamond, so it reads over lanes and glow.
+	T3.draw_diamond(ci, centre, r, GS.NEM, k, filled, 0.0 if filled else maxf(3.0, 3.0 * k))
 
 
 static func mark(k: float, kind: StringName = &"") -> Control:
@@ -174,7 +175,7 @@ static func _draw_mark(c: Control, k: float) -> void:
 	elif kind == &"up": T3.draw_delta(c, ctr, true, false, k)
 	elif kind == &"arrow": T3.draw_chevron(c, ctr, k)
 	elif kind == &"nem": nem_diamond(c, ctr, T3.MARK_SIZE * k * 0.32, true, k)
-	elif kind == &"nem_hollow": nem_diamond(c, ctr, T3.MARK_SIZE * k * 0.36, false, k)
+	elif kind == &"nem_hollow": nem_diamond(c, ctr, T3.MARK_SIZE * k * 0.42, false, k)   # issue 4054 B5: larger, within its 17 px box
 
 
 static func set_mark(c: Control, kind: StringName) -> void:

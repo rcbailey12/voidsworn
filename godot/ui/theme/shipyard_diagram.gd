@@ -710,6 +710,7 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 		var s: Dictionary = rep["S"]
 		var label := "%s (%d)" % [s["short_name"], int(s["max_range"])]
 		var y_top := float(Kit.px(22.0, k))
+		_text_back(body, Vector2(pad_x, y_top), label, fs)
 		draw_string(body, Vector2(pad_x, y_top), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
 		var tw := body.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var a_mid := BOW_SCREEN_RAD + deg_to_rad((float(s["start_deg"]) + float(s["end_deg"])) * 0.5)
@@ -730,7 +731,7 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 				break
 		var lo := int(round(minf(absf(float(ov["start_deg"])), absf(float(ov["end_deg"])))))
 		var hi := int(round(maxf(absf(float(ov["start_deg"])), absf(float(ov["end_deg"])))))
-		var ov_label := "%d-%d deg overlap" % [lo, hi]
+		var ov_label := "%d-%d° overlap" % [lo, hi]   # issue 4054 B3: the degree sign
 		var y_ov := float(Kit.px(48.0, k))
 		draw_string(body, Vector2(pad_x, y_ov), ov_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.OVERLAP_TEXT)
 		var tw := body.get_string_size(ov_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
@@ -744,6 +745,7 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 		var f: Dictionary = rep["F"]
 		var label := "%s (%d)" % [f["short_name"], int(f["max_range"])]
 		var y_mid := center.y + float(Kit.px(5.0, k))
+		_text_back(body, Vector2(pad_x, y_mid), label, fs)
 		draw_string(body, Vector2(pad_x, y_mid), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
 		var tw := body.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var anchor := center + Vector2(-float(f["max_range"]) * px_per_hex, 0.0)
@@ -756,6 +758,7 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 		var p_w: Dictionary = rep["P"]
 		var label := "%s (%d)" % [p_w["short_name"], int(p_w["max_range"])]
 		var y_bot := h_box - float(Kit.px(10.0, k)) - corner_note_h   # issue 4030 R3: clear of the yard's damage pill
+		_text_back(body, Vector2(pad_x, y_bot), label, fs)
 		draw_string(body, Vector2(pad_x, y_bot), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
 		var tw := body.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var a_mid := BOW_SCREEN_RAD + deg_to_rad((float(p_w["start_deg"]) + float(p_w["end_deg"])) * 0.5)
@@ -771,26 +774,40 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 		var nom := "Nominal (2-hex hull)"
 		var nom_w := body.get_string_size(nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var nx := maxf(center.x + float(Kit.px(20.0, k)), w_box - nom_w - float(Kit.px(4.0, k)))
+		_text_back(body, Vector2(nx, float(Kit.px(22.0, k))), nom, fs)   # issue 4054 A3: the range ring never crosses it
 		draw_string(body, Vector2(nx, float(Kit.px(22.0, k))), nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
 
 	# Bottom-right: All-round / Flak weapon
 	if rep.has("T"):
 		var t_w: Dictionary = rep["T"]
 		var fl_name := str(t_w["name"])
-		var fl_sub := "%d hex point defence" % int(t_w["max_range"]) if t_w["kind"] == "flak" else "%d hex all-round" % int(t_w["max_range"])
+		var fl_sub := "%d hex point defense" % int(t_w["max_range"]) if t_w["kind"] == "flak" else "%d hex all-round" % int(t_w["max_range"])
 		var w1 := body.get_string_size(fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var w2 := body.get_string_size(fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var block_w := maxf(w1, w2)
 		var rx := maxf(center.x + float(Kit.px(26.0, k)), w_box - block_w - float(Kit.px(4.0, k)))
 		var y2 := h_box - float(Kit.px(4.0, k))
 		var y1 := y2 - line_h
-		draw_string(body, Vector2(rx, y1), fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
-		draw_string(body, Vector2(rx, y2), fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
 		var ring_r := float(t_w["max_range"]) * px_per_hex
 		var target_pt := Vector2(rx - float(Kit.px(6.0, k)), y1 - float(Kit.px(5.0, k)))
 		var dir := (target_pt - center).normalized()
 		var p_ring := center + dir * ring_r
 		draw_line(p_ring, target_pt, SYTheme.FLAK_EDGE, stroke, true)
+		# Issue 4054 A3: a quiet well-coloured backing under both lines, so the outer ring stops at the words.
+		_text_back(body, Vector2(rx, y1), fl_name, fs)
+		_text_back(body, Vector2(rx, y2), fl_sub, fs)
+		draw_string(body, Vector2(rx, y1), fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
+		draw_string(body, Vector2(rx, y2), fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
+
+
+# Issue 4054 A3: a subtle dark plate behind a callout (baseline at pos), in the well's own colour, so hex range rings
+# and cone edges break at the text instead of running through it.
+func _text_back(font: Font, pos: Vector2, text: String, fs: int) -> void:
+	var sz := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+	var pad := float(Kit.px(3.0, k))
+	var asc := font.get_ascent(fs)
+	var r := Rect2(pos.x - pad, pos.y - asc - pad * 0.5, sz.x + pad * 2.0, sz.y + pad)
+	draw_rect(r, Color(SYTheme.WELL_BG, 0.86), true)
 
 
 static func _short_weapon_name(full: String, arc: String, kind: String) -> String:

@@ -938,6 +938,38 @@ static func calibration_edge(k: float, height := 60.0, side := 1) -> Control:
 	return e
 
 
+# ---------------------------------------------------------------- Issue 4054: small interface marks
+# Drawn here, with the kit's other marks, so every screen shares one shape and stroke (RULEBOOK 6.9a HUD geometry).
+# draw_radio         a radio square of side px centred in its control: picked fills in the "picked thing" colour
+#                    with a bright rim, unpicked is a quiet rim; one size either way, so a row never shifts.
+# draw_cell_rim      an outlined cell (the next level on a progress gauge), inset by half the stroke.
+# draw_legend_mark   a timeline legend mark, as the timeline draws it: "tick" (a battle), "ring" (a flagship kill)
+#                    or "cross" (a loss, in the danger colour).
+static func draw_radio(ci: Control, side: float, on: bool, k: float, rim_on: Color, rim_off: Color) -> void:
+	var r := Rect2(((ci.size - Vector2(side, side)) * 0.5).round(), Vector2(side, side))
+	var lw := maxf(1.2, 1.4 * k)
+	if on:
+		ci.draw_rect(r, colour(&"act"), true)
+		ci.draw_rect(r, rim_on, false, lw)
+	else:
+		ci.draw_rect(r, rim_off, false, lw)
+
+
+static func draw_cell_rim(ci: CanvasItem, r: Rect2, col: Color, k: float) -> void:
+	ci.draw_rect(r.grow(-0.5 * wave_stroke(k)), col, false, wave_stroke(k))
+
+
+static func draw_legend_mark(ci: CanvasItem, centre: Vector2, r: float, kind: String, lw: float, tick_col: Color, ring_col: Color) -> void:
+	if kind == "tick":
+		ci.draw_line(centre - Vector2(0, r), centre + Vector2(0, r), tick_col, lw)
+	elif kind == "ring":
+		ci.draw_circle(centre, r, ring_col, false, lw, true)
+	else:
+		var a := r * 0.72
+		ci.draw_line(centre - Vector2(a, a), centre + Vector2(a, a), colour(&"danger"), lw)
+		ci.draw_line(centre + Vector2(-a, a), centre + Vector2(a, -a), colour(&"danger"), lw)
+
+
 # ---------------------------------------------------------------- Wave 2 consequence grammar (issue 3999)
 # One visual grammar for "what happens if" on every Wave 2 screen (battle HUD now; shipyard R6, campaign map D2 and
 # debrief DB1 next), so a forecast, a risk and an effect read the same everywhere:
@@ -1212,21 +1244,29 @@ static func draw_delta(ci: CanvasItem, centre: Vector2, up: bool, better: bool, 
 # draw_chevron(ci, centre, k, col)              a small right-pointing chevron between a figure now and the same figure
 #                                               after a choice (now > after), in the Wave 2 stroke.
 # Additive: nothing above changes.
-static func draw_diamond(ci: CanvasItem, centre: Vector2, r: float, col: Color, k: float, filled := true) -> void:
+# outline (hollow only, issue 4054 B5): an extra fully dark rim that much wider than the stroke, under the halo, so a
+# projected mark reads over lanes and glow.
+static func draw_diamond(ci: CanvasItem, centre: Vector2, r: float, col: Color, k: float, filled := true, outline := 0.0) -> void:
 	var pts := PackedVector2Array([centre + Vector2(0.0, -r), centre + Vector2(r, 0.0), centre + Vector2(0.0, r), centre + Vector2(-r, 0.0)])
 	if filled:
 		ci.draw_colored_polygon(pts, col)
 		return
 	pts.append(pts[0])
+	if outline > 0.0:
+		ci.draw_polyline(pts, GS.INK, wave_stroke(k) + outline, true)
 	ci.draw_polyline(pts, Color(GS.INK, 0.85), _halo(k), true)
 	ci.draw_polyline(pts, col, wave_stroke(k), true)
 
 
+# Issue 4054 B1 (from arm C): a short right arrow (shaft and head) between a before and an after figure, so "26 > 34"
+# never reads as "greater than".
 static func draw_chevron(ci: CanvasItem, centre: Vector2, k: float, col = null) -> void:
 	var c: Color = colour(&"text_quiet") if col == null else col
-	var h := MARK_SIZE * k * 0.22
-	ci.draw_polyline(PackedVector2Array([centre + Vector2(-h * 0.6, -h), centre + Vector2(h * 0.6, 0.0), centre + Vector2(-h * 0.6, h)]),
-		c, wave_stroke(k), true)
+	var h := MARK_SIZE * k * 0.28
+	var w := wave_stroke(k)
+	ci.draw_line(centre + Vector2(-h * 1.15, 0.0), centre + Vector2(h * 0.85, 0.0), c, w, true)
+	ci.draw_polyline(PackedVector2Array([centre + Vector2(h * 0.15, -h * 0.85), centre + Vector2(h * 0.95, 0.0), centre + Vector2(h * 0.15, h * 0.85)]),
+		c, w, true)
 
 
 # ---------------------------------------------------------------- Wave 2D additions (issue 4015)

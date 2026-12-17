@@ -12,7 +12,7 @@ const MARKER_INK := Color("#161411")
 const PIP_TRACK := Color("#655e54")
 
 var anchor := Vector2.ZERO
-var avoid := Rect2()   # issue 3102: the ship's own hull on screen, kept clear by a full plate
+var avoid := Rect2()   # issue 3102: the ship's own hull on screen, kept clear by its plate (compact too since issue 4054 A8)
 var wanted := false
 var priority := 0
 var full := false
@@ -56,7 +56,7 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 	if not parts.is_empty():
 		h += _row_h(_medium, 17)
 	# Issue 3999 (R177, from Arm B): no loss sentences under the plate. Each cell names its outage ("LANCE +1 OFF",
-	# "DRIVE HIT"); the sentence with every disabled system is on the pinned card's section tip and the deck's loss tip.
+	# "ENG HIT"); the sentence with every disabled system is on the pinned card's section tip and the deck's loss tip.
 	size = Vector2(ceilf(w), ceilf(h))
 	queue_redraw()
 
