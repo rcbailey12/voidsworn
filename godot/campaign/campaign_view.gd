@@ -327,7 +327,7 @@ static func stop(C, n) -> Dictionary:
 	var kw: String = CHORUS_STOPS[t] if is_ch and CHORUS_STOPS.has(t) else str(KIND_WORD.get(t, t))
 	var row := {"id": str(n["id"]), "kind": t, "kind_word": kw, "name": stop_name(C, n), "fight": fight, "done": done,
 		"fac": "", "fac_name": "", "rival": false, "what": "", "note": "", "objective": "", "arch": "", "arch_d": "", "mod": "", "mod_d": "",
-		"shape": "", "place": "", "reward": "", "reward_min": false, "nemesis": false}
+		"shape": "", "place": "", "reward": "", "reward_min": false, "nemesis": false, "lane": ""}
 	if not fight:
 		if is_ch and t == "shipyard":
 			row["note"] = "grow, regrow, evolve"
@@ -386,6 +386,7 @@ static func stop(C, n) -> Dictionary:
 	if rw is Dictionary and not done:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")
 		row["reward_min"] = _jt(rw.get("min"))
+		if rw.get("k") == "boon": row["lane"] = str(C.laneHint(rw.get("p"), _jt(rw.get("min"))))   # issue 4049 Package 4A: the build lane this signal feeds
 	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
 	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
 	if (t == "elite" or nem_here) and not done and C.balancePackOn():   # issue 4049 Package 3A: the elite's salvage pair, rolled with the map, or the one his fight here pays
@@ -475,7 +476,7 @@ static func sector_notes(C) -> Dictionary:
 			if C.HEAT.has(kk): heat.append({"n": str(C.HEAT[kk]["n"]), "d": str(C.HEAT[kk]["d"])})
 	return {"holder": str(F.get("n", "")), "holder_blurb": str(F.get("blurb", "")),
 		"cond_n": str(cond["n"]) if cond != null else "", "cond_d": condition_detail(C, cond),
-		"rivals": rivals, "cores": cores, "heat": heat, "heat_level": float(C.heatLevel(R["heat"])) if R.get("heat") is Array and R["heat"].size() > 0 else 0.0}
+		"rivals": rivals, "cores": cores, "lanes": C.laneHints(), "heat": heat, "heat_level": float(C.heatLevel(R["heat"])) if R.get("heat") is Array and R["heat"].size() > 0 else 0.0}
 
 
 # The faction action in one line: its name, what it does, its cost in short words, and whether it is used this sector or
@@ -500,7 +501,9 @@ static func run_notes(C) -> Dictionary:
 		boons.append({"n": str(B0["n"]), "tier": "Linked" if _jt(B0.get("duo")) else str(C.RARITY[r]["n"]), "d": str(C.BOON_D[b["id"]][r])})
 	var relics: Array = []
 	for r in R["relics"]: relics.append({"n": str(C.relicName(r)), "d": str(C.relicDesc(r))})
-	return {"admiral": admiral(C), "aspect": aspect(C), "boons": boons, "relics": relics, "hold": hold_count(C)}
+	var eaten = R.get("eatenCore")   # issue 4049 Package 4A: the eaten core's mutation, in words
+	return {"admiral": admiral(C), "aspect": aspect(C), "boons": boons, "relics": relics, "hold": hold_count(C),
+		"eaten": (str(C.PATRONS[eaten]["short"]) + ". " + str(C.coreEatText(eaten))) if (_jt(eaten) and C.PATRONS.has(eaten)) else ""}
 
 
 # a reward in words ("Signal of Crucible", "Refit", "Credits", "Repairs")

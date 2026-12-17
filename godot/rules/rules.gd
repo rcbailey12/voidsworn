@@ -681,6 +681,12 @@ func mkWeapon(id, arc, fx) -> Dictionary:
 	return w
 # issue 1653 Heavy Breach Lockers: -1 speed, never below 2 (a ship already at 2 or less keeps its speed)
 func lockerSpeed(sp: float, fx) -> float: return (sp - 1.0 if sp - 1.0 >= 2.0 else min(sp, max(sp, 2.0))) if jt(fx.get("lockerSlow")) else sp
+# Issue 4049 Package 4A: each eaten core grows its own mutation into every Chorus ship (TB.CORE_EAT_FX), in place of the one +10%
+# carapace (TB.CORE_EAT_HULL, kept for a core with no row). Twin: campaign.gd coreEatFx.
+func coreEatFx(ship: Dictionary) -> Array:
+	if RUN == null or not jt(RUN.get("eatenCore")) or factionOfTpl(ship["tpl"]) != "chorus": return []
+	var row = TB.CORE_EAT_FX.get(RUN["eatenCore"])
+	return [row["fx"]] if row is Dictionary else [{"hpPct": float(TB.CORE_EAT_HULL)}]
 func derive(ship: Dictionary) -> Dictionary:
 	var t: Dictionary = HULLS[ship["tpl"]]
 	var asp = []
@@ -691,11 +697,11 @@ func derive(ship: Dictionary) -> Dictionary:
 	for p in ship["cap"]["perks"]:
 		if PERKS.has(p): lst.append(PERKS[p]["fx"])
 	lst += asp
+	lst += coreEatFx(ship)   # R78 Q15, issue 4049 Package 4A: the eaten core's own mutation, the same list campaign.gd derives
 	var fx = sumFx(lst)
 	var mk = ship["mk"] if jt(ship.get("mk")) else 1
 	var mm = 1.0 + MK_STEP * (float(mk) - 1.0)   # issue 4049 Package 2A: hull, shields and damage share the Mark step
-	var eat = float(TB.CORE_EAT_HULL) if (RUN != null and jt(RUN.get("eatenCore")) and factionOfTpl(ship["tpl"]) == "chorus") else 0.0   # R78 Q15: mirrors core.js derive
-	var maxHp = JSM.jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct"))) + eat))
+	var maxHp = JSM.jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct")))))
 	var ws = []
 	for e in t["w"]: ws.append(mkWeapon(e[0], e[1], fx))
 	return {
@@ -3194,6 +3200,11 @@ func nemSig(kind: String) -> void:
 # R42 weaknesses found by triggering them: logged once, known for the rest of the run (no random draws)
 func nemTrip(k: String) -> void:
 	if B == null or B.get("nem") == null or not nemWeak(k): return
+	# Issue 4049 Package 4A: each weakness your fleet turned on him this battle, known or new, for the campaign's payoff. Slow is
+	# left out: it shows on its own each round, nothing you did.
+	if k != "slow":
+		if B.get("nemUsed") == null: B["nemUsed"] = []
+		if not B["nemUsed"].has(k): B["nemUsed"].append(k)
 	if B.get("nemFound") == null: B["nemFound"] = []
 	var rev = B["nem"].get("revealed") if B["nem"].get("revealed") != null else []
 	if B["nemFound"].has(k) or rev.has(k): return

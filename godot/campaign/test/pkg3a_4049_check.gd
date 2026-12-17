@@ -575,7 +575,8 @@ func _test_elites() -> void:
 		var late_top: Array = s3.eliteRelicOffer({"type": "elite", "col": 5, "relicOffer": []})
 		var early_top: Array = s3.eliteRelicOffer({"type": "elite", "col": 1, "relicOffer": []})
 		check(late_top.size() == 2 and not late_top.has("logbook"), "item 2: the top-up skips the Logbook late in Sector 3 (%s)" % str(late_top))
-		check(not s3.relicUseful("logbook") or early_top.has("logbook"), "item 2: an early Sector 3 elite may still offer it (%s)" % str(early_top))
+		# issue 4049 Package 4A retired the Logbook from every drop pool, so an early top-up skips it too and still fills two
+		check(early_top.size() == 2 and not early_top.has("logbook"), "item 2: Package 4A: an early Sector 3 top-up skips the retired Logbook and still fills two (%s)" % str(early_top))
 	# the map names the pair: the stop row, the route row and the route details, once each
 	var n: Dictionary = elites[0]
 	var row := View.stop(c, n)
@@ -854,13 +855,15 @@ func _test_hunter_routes() -> void:
 
 
 # Astra R1 finding 5: genSector(3) runs while the fleet still sits on the Sector 2 flagship's stop, which relicUseful reads as
-# late Sector 3. The Logbook goes by each Sector 3 stop's own column instead: offered before column 4, never from it on.
+# late Sector 3, so each Sector 3 stop's pair goes by the stop's own column, not by where the fleet is. Issue 4049 Package 4A
+# then retired the Logbook from every drop pool: no Sector 3 elite offers it, early or late, and the one other piece left
+# unowned fills every early and late pair and every top-up, wherever the fleet is.
 func _test_logbook_s3() -> void:
 	var probe := _run_pack(11, true)
 	var keys: Array = probe.RELICS.keys(); keys.sort()
 	var filler := ""
 	for r in keys:
-		if r != "logbook" and probe.relicUseful(r): filler = r; break
+		if r != "logbook" and probe.relicDrops(r): filler = r; break
 	var found := false
 	for sd in range(11, 80):
 		var c := _run_pack(sd, true)
@@ -878,13 +881,13 @@ func _test_logbook_s3() -> void:
 		if early.is_empty() or late.is_empty(): continue
 		found = true
 		check(int(c.RUN["sector"]) == 3 and stale and c._logbook_ranks_open(), "item 2: seed %d, relicUseful read the Sector 2 flagship's stop as late Sector 3" % sd)
-		check(early.all(func(x): return x["relicOffer"].has("logbook")), "item 2: seed %d, every early Sector 3 elite (%s) can offer the Logbook" % [sd, ", ".join(PackedStringArray(early.map(func(x): return str(x["id"]))))])
+		check(early.all(func(x): return x["relicOffer"] == [filler]), "item 2: seed %d, every early Sector 3 elite (%s) offers the one piece left, %s, and not the retired Logbook" % [sd, ", ".join(PackedStringArray(early.map(func(x): return str(x["id"])))), filler])
 		check(late.all(func(x): return not x["relicOffer"].has("logbook") and not c.eliteRelicOffer(x).has("logbook")), "item 2: seed %d, no late Sector 3 elite (%s) offers it" % [sd, ", ".join(PackedStringArray(late.map(func(x): return str(x["id"]))))])
 		# the top-up goes by the offered stop's column too, wherever the fleet is
 		var far = _all_nodes(c).filter(func(x): return int(x["col"]) == 5)[0]
 		c.RUN["pos"] = far["id"]
-		check(c.eliteRelicOffer({"type": "elite", "col": 3, "relicOffer": []}).has("logbook") and not c.eliteRelicOffer({"type": "elite", "col": 4, "relicOffer": []}).has("logbook"),
-			"item 2: seed %d, a top-up offers the Logbook for column 3 and not column 4, with the fleet at column 5" % sd)
+		check(c.eliteRelicOffer({"type": "elite", "col": 3, "relicOffer": []}) == [filler] and c.eliteRelicOffer({"type": "elite", "col": 4, "relicOffer": []}) == [filler],
+			"item 2: seed %d, a top-up for column 3 and for column 4 offers %s and never the Logbook, with the fleet at column 5" % [sd, filler])
 		break
 	check(found, "item 2: a seed whose Sector 3 map has early and late elites")
 

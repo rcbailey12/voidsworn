@@ -866,6 +866,8 @@ func _advance_non_interactive(mode: String) -> void:
 					_push_recap(str(md["adaptLine"]))
 				elif md.get("adapt") != null and str(md.get("adaptWho", "")) != "":
 					_push_recap("%s adapted (%s)." % [str(md["adaptWho"]), C.nemAdaptName(md["adapt"], md.get("adaptFac"))])
+				if md.get("adapt") != null and str(md.get("adaptLearned", "")) != "":   # issue 4049 Package 4A: what he learned and what it does now
+					_push_recap("%s %s: %s" % [str(md["adaptLearned"]), C.nemAdaptName(md["adapt"], md.get("adaptFac")), C.nemAdaptDesc(md["adapt"], md.get("adaptFac"))])
 				var next_act := str(acts[0][0]) if not acts.is_empty() else "closeModal"
 				C.act(next_act)
 				_drain_toasts()
@@ -896,6 +898,8 @@ func _push_victory_recap(md: Dictionary) -> void:
 		_push_recap(str(md["extra"]))
 	for wc in md.get("weaknessConfirmed", []):
 		_push_recap(str(wc))
+	if str(md.get("nemBonus", "")) != "":   # issue 4049 Package 4A: the Hunter payoff
+		_push_recap(str(md["nemBonus"]))
 
 
 func _advance_enemy_steps() -> void:
@@ -2110,6 +2114,7 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 			title = "Core Protocol Offer: %s (%s)" % [str(P["n"]), str(P.get("theme", ""))]
 			if str(P.get("quote", "")) != "":
 				body.append("\"%s\"" % str(P["quote"]))
+			if d.get("bonus", false): body.append("Hunter payoff: an extra offer for beating him through his weakness.")   # issue 4049 Package 4A
 			var offer: Array = d.get("offer", [])
 			for i in range(offer.size()):
 				var o: Dictionary = offer[i]
@@ -2227,10 +2232,10 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 
 		"eatCore":
 			title = "The Bio-Fleet Hungers (Chorus Sector 3 Choice)"
-			body.append("Consume one unsynced core for +10% carapace across all bio-ships (losing its protocols for this run), or refuse:")
+			body.append("Consume one unsynced core: each grows its own mutation into every bio-ship, and its protocols are lost for this run. Or refuse:")
 			for core in d.get("cores", []):
 				var cid := str(core)
-				opts.append(_camp_opt("eatCore", cid, "Eat %s | +10%% carapace run-wide, lose its protocols" % str(C.PATRONS[cid]["n"])))
+				opts.append(_camp_opt("eatCore", cid, "Eat %s | %s Lose its protocols" % [str(C.PATRONS[cid]["n"]), C.coreEatText(cid)]))   # issue 4049 Package 4A
 			opts.append(_camp_opt("refuseCoreEat", "", "Refuse (keep all cores)"))
 
 		"sell":
@@ -2553,6 +2558,8 @@ func _format_map_node_option(n: Dictionary, intel) -> String:
 				"boon":
 					var pname := str(C.PATRONS.get(rw.get("p"), {}).get("short", "Core"))
 					bits.append("Reward: %s protocol" % pname)
+					var lane := str(C.laneHint(rw.get("p"), C.jt(rw.get("min"))))   # issue 4049 Package 4A: the build lane it feeds
+					if lane != "": bits.append(lane)
 				"mod": bits.append("Reward: Refit")
 				"cred": bits.append("Reward: Bonus %s" % C.hullWord())
 				"repair": bits.append("Reward: 25% repair")
