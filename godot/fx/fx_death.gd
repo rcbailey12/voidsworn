@@ -2617,14 +2617,17 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 	# Capture plain data under sole ownership. Only Pass 4 publishes before packing and writing.
 	var disk_payload := _disk_payload(work, pieces) if not disk_key.is_empty() else {}
 	var background := not disk_payload.is_empty() and CUT_CACHE.pass4_enabled()
+	var disk_bytes := PackedByteArray()
 	if not disk_payload.is_empty() and not background:
-		CUT_CACHE.write(disk_key, CUT_CACHE.pack(disk_key, disk_payload))
+		disk_bytes = CUT_CACHE.pack(disk_key, disk_payload)
 	# Issue 2336: a death can use the base even if a native LOD call is already in flight.
 	# From here the worker only reads the published base. It never changes a mesh main might have claimed.
 	if not abort.publish_base(work, pieces, base_meshes):
 		return
 	if background:
 		CUT_CACHE.write_async(disk_key, disk_payload)
+	elif not disk_bytes.is_empty():
+		CUT_CACHE.write(disk_key, disk_bytes)
 	var lods: Array = []
 	for pc: Dictionary in pieces:
 		if work.lods_skipped():

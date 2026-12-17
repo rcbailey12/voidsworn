@@ -40,7 +40,21 @@ class PublishProbe extends DEATH.CutWork:
 
 	func publish_base(value: Array, meshes: Array[ArrayMesh]) -> void:
 		writes_at_publish = CACHE.count("writes")
+		# The packed header records the version in effect on each side of publication.
+		CACHE.version += "_published"
 		super(value, meshes)
+
+
+class SourceProbe extends DEATH.CutAbort:
+	var tasks := {}
+
+	func cancelled() -> bool:
+		var task := WorkerThreadPool.get_caller_task_id()
+		if task >= 0:
+			_lock.lock()
+			tasks[task] = true
+			_lock.unlock()
+		return super()
 
 
 class FakeShip extends Node3D:
@@ -319,11 +333,19 @@ func _publish_order(surfs: Array) -> void:
 		work.skip_lods()
 		work.inputs = {"surfs": surfs, "sites": false, "plan": {},
 			"seeds": PackedVector3Array([Vector3.LEFT, Vector3.RIGHT * (1.0 + float(mode))])}
+		var version := CACHE.version
+		var key := DEATH._disk_key(work)
 		var task := WorkerThreadPool.add_task(DEATH._run_cut.bind(work, DEATH.CutAbort.new(), true), true)
 		WorkerThreadPool.wait_for_task_completion(task)
+		CACHE._async_lock.lock()
+		var background := CACHE._async_task >= 0 or not CACHE._async_reap_ids.is_empty()
+		CACHE._async_lock.unlock()
 		FX.drain_retired()
-		_check(work.writes_at_publish == (1 if mode == "0" else 0) and CACHE.count("writes") == 1,
-			"1C: cold cut writes once, %s publication" % ("before" if mode == "0" else "after"))
+		CACHE.version = version if mode == "0" else version + "_published"
+		var packed_in_order := not CACHE.read(key).is_empty()
+		CACHE.version = version
+		_check(packed_in_order and work.writes_at_publish == 0 and CACHE.count("writes") == 1 and background == (mode == "1"),
+			"1C: " + ("pack, publish, synchronous write" if mode == "0" else "publish, background pack and write"))
 
 
 func _test_item1_parallel_debris_and_cache() -> void:
@@ -406,10 +428,18 @@ func _test_item1_parallel_debris_and_cache() -> void:
 
 	var ships_pair := [ship_a, ship_b]
 	var srcs := HD.gather(ships_pair)
+	# Force real cuts in all three runs, even when the previous run produced the same keys.
+	var prev_off := CACHE.off
+	CACHE.off = true
 	DEATH.cut_serial = true
 	var chunks_ser := HD.cut(srcs)
 	DEATH.cut_serial = false
 	HD.clear_static()
+	OS.set_environment("VS_COLD_LOAD4", "0")
+	var chunks_base := HD.cut(srcs)
+	FX.drain_retired()
+	HD.clear_static()
+	OS.set_environment("VS_COLD_LOAD4", "1")
 	var chunks_par := []
 	var t_hd := WorkerThreadPool.add_task(func():
 		chunks_par.append(HD.cut(srcs))
@@ -417,15 +447,21 @@ func _test_item1_parallel_debris_and_cache() -> void:
 	WorkerThreadPool.wait_for_task_completion(t_hd)
 	DEATH.cut_serial = prev_serial
 	FX.drain_retired()
-	_check(chunks_par.size() == 1 and _pieces_equal(chunks_ser, chunks_par[0]), "1A: HD.cut parallel matches serial bit-for-bit")
-	CACHE.flush_writes()
-	# Session hits need no cutting or sealing. The only possible helper is the second source.
+	CACHE.off = prev_off
+	_check(not chunks_ser.is_empty() and chunks_par.size() == 1 and _pieces_equal(chunks_ser, chunks_base)
+		and _pieces_equal(chunks_base, chunks_par[0]), "1A: serial, baseline and Pass 4 debris match bit-for-bit in source order")
+	# Session hits need no cutting or sealing, so only source dispatch can produce task IDs.
+	OS.set_environment("VS_COLD_LOAD4", "0")
+	var probe := SourceProbe.new()
+	var hits := HD.cut(srcs, probe)
+	_check(probe.tasks.size() == srcs.size() and _pieces_equal(hits, chunks_base),
+		"1A: baseline main thread joins one task per source and keeps source order")
 	for mode in ["0", "1"]:
 		OS.set_environment("VS_COLD_LOAD4", mode)
 		var task := WorkerThreadPool.add_task(HD.cut.bind(srcs), true)
 		WorkerThreadPool.wait_for_task_completion(task)
 		var expected := DEATH.cut_lanes(1) if mode == "1" else 0
-		_check(FX.retired_count() == expected, "1A: VS_COLD_LOAD4=%s submits %d extra source helpers" % [mode, expected])
+		_check(FX.retired_count() == expected, "1A: VS_COLD_LOAD4=%s worker submits %d extra source helpers" % [mode, expected])
 		FX.drain_retired()
 
 	# Early per-faction start produces identical installed debris meshes and order as batch use_ship_debris

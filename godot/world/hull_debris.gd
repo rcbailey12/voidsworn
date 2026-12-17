@@ -150,8 +150,9 @@ static func cut(sources: Array, abort: DEATH.CutAbort = null) -> Array:
 	var results: Array[Array] = []
 	for source in sources:
 		results.append([])
-	var parallel := enabled and sources.size() > 1 and CACHE.pass4_enabled() and not DEATH.cut_serial \
-		and WorkerThreadPool.get_caller_task_id() >= 0
+	var multi := enabled and sources.size() > 1 and not DEATH.cut_serial
+	var pass4 := CACHE.pass4_enabled()
+	var parallel := multi and pass4 and WorkerThreadPool.get_caller_task_id() >= 0
 	var run := func(i: int) -> void:
 		if not is_same(abort, null) and abort.cancelled():
 			return
@@ -161,6 +162,14 @@ static func cut(sources: Array, abort: DEATH.CutAbort = null) -> Array:
 		_cut_one(source, abort, reuse, results[i], parallel)
 	if parallel:
 		DEATH.run_load_batch(run, sources.size(), "board debris hull")
+	elif multi and not pass4 and Thread.is_main_thread():
+		# Baseline joins one high-priority task per source. Never join child tasks from a pool worker.
+		var tasks: Array[int] = []
+		for i in sources.size():
+			if not is_same(abort, null) and abort.cancelled(): break
+			tasks.append(WorkerThreadPool.add_task(run.bind(i), true, "board debris hull"))
+		for task in tasks:
+			WorkerThreadPool.wait_for_task_completion(task)
 	else:
 		for i in sources.size():
 			run.call(i)
