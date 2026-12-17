@@ -16,10 +16,12 @@ var policy: Policy
 var record: Dictionary
 var retreats: Dictionary
 var persona: Persona
-# Issue 4049 Package 3A: "pkg3a" plays every run with the Balance test pack. balance_sim.gd sets it from BALANCE_PACK; a driver
-# that leaves it empty reads BALANCE_PACK itself. A typo in either stops the run before it starts (row.error), as balance_sim.gd
-# stops on one.
+# Compatibility for existing drivers. These inputs all use the game defaults.
 var balance_pack := ""
+
+
+static func valid_balance_pack(raw: String) -> bool:
+	return raw.strip_edges().to_lower() in ["", "0", "off", "false", "pkg3a", "1"]
 
 
 func _init(rules: Campaign, pilot_battle: SimBattle, pilot: Bot) -> void:
@@ -68,12 +70,10 @@ func _play_campaign(row: Dictionary) -> void:
 	campaign.picked_faction = row.faction
 	campaign.picked_admiral = row.admiral
 	var raw_pack := balance_pack if not balance_pack.is_empty() else OS.get_environment("BALANCE_PACK")
-	var pack := SimBattle.parse_balance_pack(raw_pack)
-	if pack == "__invalid__":   # the same parser and words as balance_sim.gd: a typo never plays an unpacked campaign
+	if not valid_balance_pack(raw_pack):
 		row.error = "Unknown BALANCE_PACK: " + raw_pack + " (use pkg3a, 1, 0 or leave it unset)."
 		printerr(row.error)
 		return
-	campaign.balance_pack_choice = pack == SimBattle.BALANCE_PACK_ID
 	campaign.act("startRun")
 	if campaign.RUN == null or campaign.page.kind != "aspect":
 		row.error = "Campaign could not start."

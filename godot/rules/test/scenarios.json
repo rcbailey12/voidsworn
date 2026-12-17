@@ -2353,8 +2353,8 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "note": "Tree fixture: Brin Flaw in the Glass Corrected (mirelle:A:2:0) refills the first emptied facing Issue 3748: seed 15832 no longer empties a facing with the 48/18 sliver.",
-  "seed": 15847,
+  "note": "Tree fixture: Brin Flaw in the Glass Corrected (mirelle:A:2:0) refills the first emptied facing Issue 3748: seed 15832 no longer empties a facing with the 48/18 sliver. Issue 4049: at seed 15847, a shield facing no longer empties with Mirelle's stronger shields and the new boss opening.",
+  "seed": 15849,
   "admiral": "mirelle",
   "fleet": [
    "i_wisp",
@@ -4480,7 +4480,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 37141,
+  "seed": 37148,
   "admiral": "razormaw",
   "fleet": [
    "b_razor",
@@ -4502,7 +4502,7 @@
    ],
    "capstone": null
   },
-  "note": "Chorus: Razormaw Breath Before the Bite (razormaw:A:2:1) costs a surrounded enemy 20 accuracy"
+  "note": "Chorus: Razormaw Breath Before the Bite (razormaw:A:2:1) costs a surrounded enemy 20 accuracy. Issue 4049: at seed 37141, the brood no longer surrounds its target after Razormaw trades speed for a turn."
  },
  "t_throatred": {
   "sector": 1,
@@ -4877,7 +4877,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31515,
+  "seed": 31516,
   "admiral": "voice",
   "fleet": [
    "b_spitter",
@@ -4897,7 +4897,7 @@
    ],
    "capstone": null
   },
-  "note": "Chorus: Voice Many Mouths at Once (voice:A:2:1) costs a target hit by four ships 20 accuracy Issue 3748: seed 31514 no longer lands four hits on one target against the Sector 3 boss."
+  "note": "Chorus: Voice Many Mouths at Once (voice:A:2:1) costs a target hit by four ships 20 accuracy Issue 3748: seed 31514 no longer lands four hits on one target against the Sector 3 boss. Issue 4049: at seed 31515, four bio-ships no longer hit one target after the boss opening changed."
  },
  "t_volleygrows": {
   "sector": 1,
@@ -6128,7 +6128,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37295,
+  "seed": 37297,
   "admiral": "grax",
   "fleet": [
    "c_raider",
@@ -6148,7 +6148,7 @@
    ],
    "capstone": null
   },
-  "note": "Hullbreakers: shared The Flagship Takes the First Scar (grax:C:0:0) redirects a hit to the flagship"
+  "note": "Hullbreakers: shared The Flagship Takes the First Scar (grax:C:0:0) redirects a hit to the flagship. Issue 4049: at seed 37295, the flagship no longer intercepts a hit with Grax's lower damage."
  },
  "t_hb_trophystandard": {
   "sector": 1,
@@ -6225,7 +6225,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 33202,
+  "seed": 33203,
   "admiral": "kassar",
   "fleet": [
    "h_dominion",
@@ -6246,7 +6246,7 @@
    ],
    "capstone": 0
   },
-  "note": "Hegemony Kassar Second Volley: one more synced ship fires out of arc"
+  "note": "Hegemony Kassar Second Volley: one more synced ship fires out of arc. Issue 4049: at seed 33202, the extra shot no longer fires with the new boss opening."
  },
  "t_heg_sharedsolution": {
   "sector": 1,
@@ -8621,7 +8621,7 @@
   ],
   "cmdRound": 2,
   "rounds": 6,
-  "seed": 38220,
+  "seed": 38235,
   "lineage": {
    "id": "razormaw",
    "picks": [
@@ -8629,7 +8629,7 @@
    ],
    "capstone": null
   },
-  "note": "Chorus Razormaw Teeth at the Throat (razormaw:A:0:1): the first rear hit in the frenzy pays"
+  "note": "Chorus Razormaw Teeth at the Throat (razormaw:A:0:1): the first rear hit in the frenzy pays. Issue 4049: at seed 38220, the frenzy no longer lands a rear hit after Razormaw trades speed for a turn."
  },
  "t7b_ch_tideearly": {
   "sector": 1,
