@@ -1,6 +1,6 @@
 {
-  "sha256": "6c5a7a430bb60836ef682d3f2bf6cf81fc001726a43e827d831cd31ba9dd7155",
-  "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOARD_MULT","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","COMMANDS","CORE_EAT_HULL","CREW_MULT","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","NEM_ADAPT","NEM_ADAPT_FAC","NEM_BEAT_COUNTER","NEM_BEAT_WORD","NEM_FAC","NEM_LINES","NEM_PERSONA","NEM_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIELD_ROUTE_BOOST","SHIELD_ROUTE_LOSS","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
+  "sha256": "798f38e383276837a72ab1330ba81d6740e49b31a5379401a1645f172e1d52af",
+  "required": ["MASTERY_I_FX","CMD_RIDERS","ABILITIES","ADMIRALS","AI_STICK","CALLED_SHOT","ARC_NAME","ARENAS","ASPECTS","AXIS_SHAPES","BEAT3_REWARDS","BEVENTS","BH","BLOCKING","BOARD_MULT","BOONS","BOSS_CMD","BOSS_DMG","BOSS_FAC","BOSS_SCALE","BW","CAPTAINS","CHORUS_BITE","CMD_POW","CORE_EAT_HULL","CREW_MULT","CX","DIRS","ENCOUNTERS","ENC_ARENA","ENC_ROUNDS","FACTIONS","FACTION_AI","FAC_GATES","FAC_MAP","FAC_VERBS","FAC_WNAMES","FAC_WTRAIT","FEED_CAP","FEED_KILL","FEED_NEAR","FEED_R","FX_CAPS","HEX_S","HEX_W","HULLS","LEGION_HP","LINEAGE_TREES","META","MODULES","MORE_SHIP_NAMES","MOVE_BASE","MOVE_RULES","NEM_ADAPT","NEM_ADAPT_FAC","NEM_BEAT_COUNTER","NEM_BEAT_WORD","NEM_FAC","NEM_LINES","NEM_PERSONA","NEM_WEAK","ORDERS","PACE","PATRONS","PERKS","QUAD_NAME","RAMP","RAM_FAC","RANK_XP","RARITY","REGION_BIOME","RELICS","ROCK_KINDS","SECTOR_CONDS","SEC_NAME","SEC_OF_QUAD","SHAPES","SHIELD_COV","SHIELD_COV_FAC","SHIELD_COV_MAX","SHIELD_COV_MIN","SHIELD_POOL_FAC","SHIELD_POOL_MULT","SHIELD_REGEN_MULT","SHIELD_ROUTE_BOOST","SHIELD_ROUTE_LOSS","SHIP_NAMES","SQ_LEASH","SYNC_AIM","RANGE_STEP","SYNC_DMG","SYNC_R","TORP_WARHEAD","TREE_FX","TREE_MAY","TREE_ROLES","W","WELL_ASSIST","WELL_DMG","WELL_PULL","WELL_RIM","WING_HUNT_LEASH","WING_SCREEN_R","WING_SCREEN_TORP","WING_STANCES","WTRAITS"],
   "tables": {
     "CMD_RIDERS": {
       "vex": {"cmd":"barrage","line":"Flank guns in the free volley deal +10% damage.","n":"#d:3fb999999999999a"},
@@ -213,7 +213,7 @@
     ],
     "ABILITIES": {
       "evasive": {"n":"Evasive burn","d":"+25 evasion until your next turn and +2 movement now.","cd":3},
-      "reload": {"n":"Reload torpedoes","d":"Torpedo tubes are ready to fire again immediately.","cd":3},
+      "reload": {"n":"Reload torpedoes","d":"Empty tubes reload automatically when ready. If reloading costs hull, you choose when to reload.","cd":3},
       "focus": {"n":"Concentrated fire","d":"All of this ship’s weapons deal +30% damage this turn.","cd":3},
       "launch": {"n":"Automatic wings","d":"Carriers start with wings in flight. Wings move and fight on their own each round. At round start, each ready carrier automatically replaces one lost wing if an adjacent hex is open and spares remain. Replacements fight from next round, with one spare per hangar slot.","cd":1},
       "surge": {"n":"Shield surge","d":"The shield pool is restored to full strength.","cd":4},
@@ -297,7 +297,7 @@
       "spotter": {"n":"Forward Spotter Pods","d":"Enemies hit by your wings take +10% damage from your ships for the rest of this round.","fl":"Small craft paint the weak plates before the heavy guns speak.","run":{"spotter":"#d:3fb999999999999a"}},
       "lastlight": {"n":"Burning Standard","d":"Once your flagship drops below 30% hull or falls, all other ships deal +20% damage for the battle.","fl":"When the banner burns, nobody holds a shell back.","run":{"lastlight":"#d:3fc999999999999a"}},
       "coolant": {"n":"Cracked Coolant Manifold","d":"Active ability cooldowns -1 (min 1). Each active use costs 3% hull (cannot drop below 1).","fl":"Bleed the reactor straight into the hull frames and worry later.","run":{"coolant":"#d:3f9eb851eb851eb8"}},
-      "spare": {"n":"Reserve Signal Key","d":"Give your Command a second time each battle at tier 0, from next round on. No second rider or Mastery II.","fl":"Kept sealed in lead for the hour the first order runs dry.","run":{"spare":1}},
+      "spare": {"n":"Reserve Signal Key","d":"From the next round, give your Command once more at Power 1. It gains no rider or Mastery II bonus.","fl":"Kept sealed in lead for the hour the first order runs dry.","run":{"spare":1}},
       "ledger2": {"n":"Black Fleet Ledger","d":"+1 fleet command point, but battles yield 10% fewer credits (or 10% less biomass for the Chorus).","fl":"Another hull on the line always takes its cut before port.","run":{"credPct":"#d:bfb999999999999a"}},
       "ram": {"n":"Iron Ram Charter","d":"Rams deal +50% damage (cap 50% target hull) and inflict zero recoil on the ramming ship.","fl":"Heavy prows were forged for one argument and nothing else.","run":{"ramCharter":"#d:3fe0000000000000"}},
       "mirror": {"n":"Feedback Lattice Core","d":"First hull hit each ship takes per battle returns 50% hull damage to the attacker (10% boss cap).","fl":"Half the blow rides straight back down the firing line.","run":{"mirror":"#d:3fe0000000000000"}},
@@ -709,17 +709,10 @@
       "ithar": ["flak","pulsar","shard","startorp","turret"],
       "deathless": ["doom","flak","gauss","gsentry","nlance","torp"]
     },
-    "MASTERY_XP": [
-      0,
-      6,
-      16,
-      30,
-      50
-    ],
     "MASTERY_PERKS": [
       null,
       {"n":"Alternate fleet","d":"Choose a second starting fleet for this admiral."},
-      {"n":"Wider counsel","d":"Your flagship is offered four refits instead of three."},
+      {"n":"Wider counsel","d":"Choose from four Flagship Aspects instead of three."},
       {"n":"Second Command","d":"Choose between two Commands before the run."},
       {"n":"Flag captain","d":"Your flagship starts at Mk II, its captain two ranks up with a perk."}
     ],
@@ -1454,13 +1447,13 @@
       "voidsworn": ["planet","station"]
     },
     "ENCOUNTERS": {
-      "rout": {"n":"Engagement","d":"Break their fleet. It flees once it has lost about two thirds of its strength.","shapes":["open","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","archipelago","colossus"]},
-      "ambush": {"n":"Ambush","d":"Two enemy groups close in from both sides. Break their fleet.","shapes":["open","ring","dense","deadstar","shoals","archipelago","colossus"]},
+      "rout": {"n":"Engagement","d":"Break their fleet by cutting enemy strength to 35% CP or less.","shapes":["open","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","archipelago","colossus"]},
+      "ambush": {"n":"Ambush","d":"Two enemy groups close in from both sides. Break their fleet (cut enemy strength to 35% CP or less).","shapes":["open","ring","dense","deadstar","shoals","archipelago","colossus"]},
       "defend": {"n":"Hold the station","d":"Keep enemy ships off the friendly station until round 6 ends. Every enemy ship next to the station at the start of a round knocks out 1 integrity. Its batteries fire on enemies that come close.","shapes":["open","lanes","dense","corridor","archipelago"]},
       "hunt": {"n":"Hunt","d":"Their flagship is running and jumps out at the end of round 6. Destroy it before then.","shapes":["open","corridor","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","colossus"]},
-      "intercept": {"n":"Intercept","d":"Enemy transports are crossing to the far side (red hexes). Destroy them before they get through.","shapes":["open","ring","dense","deadstar","shoals","archipelago"]},
-      "break": {"n":"Breakthrough","d":"Get ships off the far edge: a ship that ends its move on a green hex jumps clear. Their fleet blocks the way ahead and more close in from behind.","shapes":["open","lanes","corridor","dense","rift","shoals","archipelago","colossus"]},
-      "hold": {"n":"Relay","d":"Have a ship next to the relay, with no enemy there, at the start of 3 rounds.","shapes":["open","corridor","dense","rift","shoals","hourglass","archipelago","colossus"]},
+      "intercept": {"n":"Intercept","d":"Destroy the required enemy transports before they reach the red edge.","shapes":["open","ring","dense","deadstar","shoals","archipelago"]},
+      "break": {"n":"Breakthrough","d":"Get ships off the east edge (a ship that ends its move on a green hex jumps clear), or break their fleet (35% CP or less). Their fleet blocks the way ahead and more close in from behind.","shapes":["open","lanes","corridor","dense","rift","shoals","archipelago","colossus"]},
+      "hold": {"n":"Relay","d":"Have a ship next to the relay, with no enemy there, at the start of 3 rounds, or break their fleet (35% CP or less).","shapes":["open","corridor","dense","rift","shoals","hourglass","archipelago","colossus"]},
       "flagship": {"n":"Decapitation","d":"Destroy their flagship and the rest of their fleet scatters.","shapes":["open","corridor","lanes","ring","dense","deadstar","rift","shoals","hourglass","archipelago","colossus"]}
     },
     "ENC_POOL": [
@@ -1598,12 +1591,6 @@
       "dark": {"w":"gutted and dark"},
       "blast": {"w":"destroyed"},
       "tidal": {"w":"torn apart by the Hollow Sun","scrap":1}
-    },
-    "COMMANDS": {
-      "vex": {"id":"barrage","n":"Fire for effect","d":"Every ship fires a free volley at the best target its guns can reach, right now."},
-      "malek": {"id":"hunt","n":"Hunter's salvo","d":"Torpedoes reload at once and every ship deals +30% damage this round."},
-      "ashgrove": {"id":"scramble","n":"Scramble all wings","d":"Every launch ship sends out an extra wing if there is room, then all squadrons strike again with +50% damage this round."},
-      "thale": {"id":"iron","n":"Iron wall","d":"All shields refill and your ships take 40% less hull damage this round."}
     },
     "CMD_POW": {
       "barrage": [0,"#d:3fd0000000000000","#d:3fe0000000000000"],

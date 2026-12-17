@@ -13,7 +13,7 @@ func start_run(admiral: String, fac: String) -> void:
 	C.META = C.migrateMeta(C.defaultMeta()); C.newRun(admiral, fac)
 	C.RUN["sector"] = 3; C.RUN["patrons"] = ["iron", "storm", "hunger", "rook"]; C.RUN["flags"] = {}; C.RUN["boons"] = []
 	C.RUN["map"] = C.genSector(3)
-	C.META["favour"] = {"iron": 0.0, "storm": 6.0, "hunger": 11.0, "star": 15.0, "rook": 0.0, "ember": 0.0}
+	C.META["favour"] = {"iron": 0.0, "storm": 6.0, "hunger": 3.0, "star": 15.0, "rook": 0.0, "ember": 0.0}
 
 func _initialize() -> void:
 	C = CampaignScript.new(); var error = C.load_tables()
@@ -27,7 +27,7 @@ func _initialize() -> void:
 	check(C.showCoreEatOffer(), "the offer is shown")
 	check(C.modal_d != null and C.modal_d["kind"] == "eatCore", "the eat screen opens")
 	var acts = C.modal_d["acts"]; var cores = C.modal_d["data"]["cores"]
-	check(cores.has("iron") and cores.has("hunger") and not cores.has("star"), "every core below Synced qualifies")
+	check(cores.has("iron") and cores.has("hunger") and not cores.has("storm") and not cores.has("star"), "only unsynced cores (below Partial sync) qualify")
 	check(acts.any(func(a): return a[0] == "refuseCoreEat"), "a Refuse button")
 	for p in cores: check(acts.any(func(a): return a[0] == "eatCore" and a[1] == p), "a button for " + str(C.PATRONS[p]["n"]))
 	start_run("matriarch", "chorus"); C.RUN["sector"] = 2
@@ -44,8 +44,8 @@ func _initialize() -> void:
 	var ally = C.newShip("penitent"); ally["hp"] = C.derive(ally)["maxHp"]; C.RUN["fleet"].append(ally)
 	var before = []
 	for s in C.RUN["fleet"]: before.append({"uid": s["uid"], "tpl": s["tpl"], "hp": s["hp"], "max": C.derive(s)["maxHp"]})
-	check(not C.applyEatCore("star"), "a Synced core cannot be eaten")
-	check(C.applyEatCore("hunger"), "a core below Synced can be eaten")
+	check(not C.applyEatCore("star") and not C.applyEatCore("storm"), "a Partial sync or Synced core cannot be eaten")
+	check(C.applyEatCore("hunger"), "an unsynced core can be eaten")
 	check(C.RUN["eatenCore"] == "hunger" and C.RUN["eatCoreSeen"] == true, "the choice is recorded")
 	for old in before:
 		var s = null
