@@ -127,6 +127,8 @@ headless|rules/test/ion_pulse_ai_test.gd|-|-|issue 1447: when the enemy AI fires
 headless|rules/test/balance_sim_abilities_test.gd|-|-|issue 1705: campaign, campaignrewards and boss cells field the selected player fleet and count phase and frenzy uses on a fixed seed, plus both sides for every active ability
 headless|rules/test/balance_sim_run_test.gd|-|run 2|issue 1705: two seeded full runs report completion, shop purchases and boss fights
 headless|rules/test/balance_sim_refit_test.gd|-|-|issue 1992: the Chorus sim buys and fits a refit using biomass and keeps its shop reserve
+headless|rules/test/sim_personas_test.gd|-|-|issue 4049: keep the baseline record and RNG unchanged, run all pilots and check decision counts and the Node report
+headless|rules/test/text_playtest_test.gd|-|-|issue 4049: play across CLI processes and check battle actions, rewards, shipyard, ratings, invalid picks and decision logs
 headless|rules/test/rules_1560_test.gd|-|-|issue 1560 and R396: battle rules audit fixes (no turn or ram after firing, hits never heal, fleeing escorts stay gone, AI and forecast fixes); twin of contrib/opus/tools/rules_1560_tests.js
 headless|rules/test/boss_1885_test.gd|-|-|issue 1885: half-hull escorts flee below the rout threshold and only the boss's death wins the fight
 headless|rules/test/boss_mutual_kill_3796_test.gd|-|-|issue 3796 (R579): the boss dying in the same blow as the last player capital (ram either way, turn tick, braced counter-fire) wins, and a lone fleet loss stays fleet_lost

@@ -275,6 +275,7 @@ ship_state_plates_check 19
 shipyard_gantry_test 5
 shipyard_repair_text_test 4
 showcase_quiet_check 23
+sim_personas_test 59
 skill_target_picker_test 8
 sky_retry_2336_check 22
 small_death_vent_2048_check 5
@@ -295,6 +296,7 @@ story_test 7
 swivel_flanks_2170_check 1
 targeted_ability_test 3
 terrain_polish_2048_check 1
+text_playtest_test 50
 threat_input_2170_check 9
 threat_preview_test 14
 throwaway_profile_check 1
