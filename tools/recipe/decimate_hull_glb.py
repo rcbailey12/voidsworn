@@ -31,19 +31,21 @@ What it does, and only this:
 verify() then proves the glTF JSON outside accessors, bufferViews and buffers is identical (nodes hp_*, turret_*, iris_*,
 extras with voidsworn_destruct and interior_map_means, materials, image URIs, skins), every other buffer view is identical
 byte for byte, every accessor in the source and the output obeys glTF 2.0 section 3.6.2.4 and its bounds without reading
-padding (vertex attributes and morph targets 4-byte aligned with a legal stride, no byteStride on index data, sparse parts
-inside their views, morph target counts equal to POSITION's), and each rewritten primitive is healthy: finite, matching
-vertex attribute counts, indices in range, no degenerate triangles, unit normals, true min and max, no unused vertex, UVs
-inside their old bounds without collapsing non-degenerate spans, every rim and junction point kept bit for bit, the exact
-face-incidence count of every open and non-manifold edge, inside 0.5 percent of the ship's box, and a two-way surface
-deviation over every welded vertex, the face centroids and area-weighted samples whose p99 stays within 0.5 percent and
-whose max stays within 2 percent of the ship (a lone spike or dent fails). The deviation uses Blender's BVH under Blender
-and a NumPy grid in plain Python, which refuses a mesh past its budget rather than pass it; Blender also runs
-mesh.validate(). Every write destination (the output glb, --report, sibling copies and ../shared_inside/ copies) is
-validated before writing: no part Windows could read as another file (a trailing dot or space, a reserved character or
-device name, an 8.3 ~N alias), no link, junction or reparse point on it or any existing ancestor, no collision with a
-source input or another destination, nothing inside a Godot project and no project.godot copied. New files are published
-exclusively (a hard link from a flushed temp file, or an O_EXCL create), so an existing file is never replaced.
+padding (every count at least 1, matrix columns padded to 4 bytes, vertex attributes and morph targets 4-byte aligned with
+a legal stride and a byteStride on any view two or more of them share, no byteStride on index data, sparse parts inside
+their views with indices in range and strictly increasing, morph target counts equal to POSITION's), and each rewritten
+primitive is healthy: finite, matching vertex attribute counts, indices in range, no degenerate triangles, unit normals,
+true min and max, no unused vertex, UVs inside their old bounds without collapsing non-degenerate spans, every rim and
+junction point kept bit for bit, the exact face-incidence count of every open and non-manifold edge, inside 0.5 percent
+of the ship's box, and a two-way surface deviation over every welded vertex, the face centroids and area-weighted samples
+whose p99 stays within 0.5 percent and whose max stays within 2 percent of the ship (a lone spike or dent fails). The
+deviation uses Blender's BVH under Blender and a NumPy grid in plain Python, which refuses a mesh past its budget rather
+than pass it; Blender also runs mesh.validate(). Every write destination (the output glb, --report, sibling copies and
+../shared_inside/ copies) is validated before writing: no part Windows could read as another file (a trailing dot or
+space, a reserved character or device name, an 8.3 ~N alias in the path as typed or as resolved), no link, junction or
+reparse point on it or any existing ancestor, no collision with a source input or another destination, nothing inside a
+Godot project and no project.godot copied. New files are published exclusively (a hard link from a flushed temp file, or
+an O_EXCL create), so an existing file is never replaced.
 
 Self-test: python tools/recipe/decimate_hull_glb_selftest.py (pure checks), or run it under Blender for the full
 end-to-end decimation as well.
@@ -72,6 +74,7 @@ except ImportError:  # the plan, rebuild and verify parts still run without Blen
 
 CTYPE = {5120: 'i1', 5121: 'u1', 5122: '<i2', 5123: '<u2', 5125: '<u4', 5126: '<f4'}
 NCOMP = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT2': 4, 'MAT3': 9, 'MAT4': 16}
+MAT_ROWS = {'MAT2': 2, 'MAT3': 3, 'MAT4': 4}
 INSIDE_TAG = '_inside_'
 MIN_HULL_CAP = 5         # int(5 * CAP_FILL) == 4, the smallest closed 3D surface; rejects tiny caps that round to 0
 INSIDE_MIN_TRIS = 2000   # --inside-ratio leaves smaller interior primitives alone
@@ -225,10 +228,22 @@ def view_bytes(js, blob, vi):
     return blob[s:s + bl]
 
 
+def _elem_layout(kind, ctype):
+    """(ncomp, dtype, component size, element size in bytes, matrix column size in bytes or 0). glTF 2.0 3.6.2.4 starts
+    every matrix column on a 4-byte boundary, so a MAT2 or MAT3 of bytes and a MAT3 of shorts carry padding: MAT2 u8 is
+    8 bytes, MAT3 u8 12, MAT3 u16 24; float matrices and MAT4 have none."""
+    n, dt = NCOMP[kind], np.dtype(CTYPE[ctype])
+    rows = MAT_ROWS.get(kind)
+    if rows is None:
+        return n, dt, dt.itemsize, n * dt.itemsize, 0
+    col = (rows * dt.itemsize + 3) & ~3
+    return n, dt, dt.itemsize, rows * col, col
+
+
 def _accessor_span(js, blob, i):
-    """Check one accessor's base storage: a component-aligned byteOffset in its view and in the buffer (glTF 2.0 3.6.2.4),
-    a legal byteStride, every element inside the view and the view inside buffers[0].byteLength. Returns (view bytes,
-    byteOffset, count, ncomp, dtype, stride, element size)."""
+    """Check one accessor's base storage: a count of at least 1, a component-aligned byteOffset in its view and in the
+    buffer (glTF 2.0 3.6.2.4), a legal byteStride, every element (matrix columns padded to 4 bytes) inside the view and
+    the view inside buffers[0].byteLength. Returns (view bytes, byteOffset, count, ncomp, dtype, stride, element size)."""
     accs = js.get('accessors', [])
     if not _is_int(i) or not 0 <= i < len(accs):
         raise CheckFailed(f'accessor {i} does not exist')
@@ -237,8 +252,7 @@ def _accessor_span(js, blob, i):
         raise CheckFailed(f'accessor {i} has no buffer view')
     if a.get('type') not in NCOMP or a.get('componentType') not in CTYPE:
         raise CheckFailed(f'accessor {i} has unsupported type or componentType')
-    n, dt = NCOMP[a['type']], np.dtype(CTYPE[a['componentType']])
-    comp_size, size = dt.itemsize, n * dt.itemsize
+    n, dt, comp_size, size, _ = _elem_layout(a['type'], a['componentType'])
     vi = a['bufferView']
     raw = view_bytes(js, blob, vi)
     bv = js['bufferViews'][vi]
@@ -247,8 +261,8 @@ def _accessor_span(js, blob, i):
     count = a.get('count')
     if not _is_int(off) or off < 0:
         raise CheckFailed(f'accessor {i} has invalid byteOffset {off!r}')
-    if not _is_int(count) or count < 0:
-        raise CheckFailed(f'accessor {i} has invalid count {count!r}')
+    if not _is_int(count) or count < 1:
+        raise CheckFailed(f'accessor {i} has invalid count {count!r} (glTF 2.0 needs at least 1)')
     if off % comp_size != 0:
         raise CheckFailed(f'accessor {i} byteOffset {off} is misaligned for component size {comp_size}')
     if (bv_off + off) % comp_size != 0:
@@ -259,7 +273,7 @@ def _accessor_span(js, blob, i):
             raise CheckFailed(f'accessor {i} bufferView byteStride {stride!r} is invalid for element size {size}')
     else:
         stride = size
-    end = off + (count - 1) * stride + size if count else off
+    end = off + (count - 1) * stride + size
     if end > len(raw):
         raise CheckFailed(f'accessor {i} runs past its buffer view ({end} > {len(raw)})')
     return raw, off, count, n, dt, stride, size
@@ -273,11 +287,13 @@ def read_accessor(js, blob, i):
     if 'sparse' in accs[i] or 'bufferView' not in accs[i]:
         raise CheckFailed(f'accessor {i} is sparse or has no buffer view')
     raw, off, count, n, dt, stride, size = _accessor_span(js, blob, i)
-    if count == 0:
-        return np.zeros((0, n), dt)
-    if stride == size:
+    padded = size != n * dt.itemsize
+    if stride == size and not padded:
         return np.frombuffer(raw, dt, count * n, off).reshape(count, n)
     rows = np.lib.stride_tricks.as_strided(np.frombuffer(raw, np.uint8, len(raw) - off, off), (count, size), (stride, 1))
+    if padded:            # square matrix: r columns of r components, each column padded to col bytes; drop the padding
+        r, col = MAT_ROWS[accs[i]['type']], _elem_layout(accs[i]['type'], accs[i]['componentType'])[4]
+        rows = rows.reshape(count, r, col)[:, :, :r * dt.itemsize].reshape(count, -1)
     return np.ascontiguousarray(rows).view(dt).reshape(count, n)
 
 
@@ -296,14 +312,18 @@ def accessor_usage(js):
 
 
 def _check_sparse(js, blob, i, label):
-    """Bounds and alignment of a sparse accessor's indices and values (no byteStride on either view)."""
+    """Bounds and alignment of a sparse accessor's indices and values (no byteStride on either view), and the stored
+    indices themselves: each below the accessor's count and strictly increasing (glTF 2.0 3.6.2.3), so none repeats."""
     a = js['accessors'][i]
     sp = a['sparse']
     if a.get('type') not in NCOMP or a.get('componentType') not in CTYPE:
         raise CheckFailed(f'{label}: accessor {i} has unsupported type or componentType')
+    total = a.get('count')
+    if not _is_int(total) or total < 1:
+        raise CheckFailed(f'{label}: sparse accessor {i} has invalid count {total!r} (glTF 2.0 needs at least 1)')
     cnt = sp.get('count') if isinstance(sp, dict) else None
-    if not _is_int(cnt) or not 1 <= cnt <= a.get('count', 0):
-        raise CheckFailed(f'{label}: sparse accessor {i} has an invalid count {cnt!r}')
+    if not _is_int(cnt) or not 1 <= cnt <= total:
+        raise CheckFailed(f'{label}: sparse accessor {i} has an invalid sparse count {cnt!r} (1 to {total})')
     for part in ('indices', 'values'):
         info = sp.get(part)
         if not isinstance(info, dict):
@@ -313,8 +333,7 @@ def _check_sparse(js, blob, i, label):
                 raise CheckFailed(f'{label}: sparse accessor {i} indices are not unsigned')
             comp = size = np.dtype(CTYPE[info['componentType']]).itemsize
         else:
-            comp = np.dtype(CTYPE[a['componentType']]).itemsize
-            size = comp * NCOMP[a['type']]
+            _, _, comp, size, _ = _elem_layout(a['type'], a['componentType'])
         vi = info.get('bufferView')
         raw = view_bytes(js, blob, vi)
         bv = js['bufferViews'][vi]
@@ -325,23 +344,38 @@ def _check_sparse(js, blob, i, label):
             raise CheckFailed(f'{label}: sparse accessor {i} {part} byteOffset {off!r} is misaligned')
         if off + cnt * size > len(raw):
             raise CheckFailed(f'{label}: sparse accessor {i} {part} run past their buffer view')
+        if part == 'indices':
+            idx = np.frombuffer(raw, CTYPE[info['componentType']], cnt, off).astype(np.int64)
+            if int(idx.max()) >= total:
+                raise CheckFailed(f'{label}: sparse accessor {i} index {int(idx.max())} is out of range '
+                                  f'(the accessor has {total} elements)')
+            if not bool(np.all(idx[1:] > idx[:-1])):
+                k = int(np.flatnonzero(idx[1:] <= idx[:-1])[0])
+                raise CheckFailed(f'{label}: sparse accessor {i} indices are not strictly increasing ({int(idx[k])} '
+                                  f'then {int(idx[k + 1])}), glTF 2.0 3.6.2.3')
 
 
 def check_layout(js, blob, label):
     """Raise unless every accessor obeys glTF 2.0 section 3.6.2.4 and stays inside its storage: base and sparse bounds
     against the buffer view and buffers[0].byteLength, component alignment, vertex attributes and morph targets aligned to
     4 bytes in their view and in the buffer (byteStride, when present, a multiple of 4 from 4 to 252; tightly packed
-    elements a multiple of 4 long), no byteStride on an index buffer view, and every attribute and morph target count
-    equal to POSITION's."""
+    elements a multiple of 4 long; a byteStride required on any view two or more vertex or morph target accessors share),
+    a count of at least 1 on every accessor, no byteStride on an index buffer view, and every attribute and morph target
+    count equal to POSITION's."""
     accs, views = js.get('accessors', []), js.get('bufferViews', [])
     use = accessor_usage(js)
     for v in use:
         if not _is_int(v) or not 0 <= v < len(accs):
             raise CheckFailed(f'{label}: a primitive names accessor {v!r}, which does not exist')
+    # buffer view -> how many distinct vertex attribute and morph target accessors read it
+    vertex_views = Counter(a['bufferView'] for i, a in enumerate(accs)
+                           if 'vertex' in use.get(i, ()) and _is_int(a.get('bufferView')))
     for i, a in enumerate(accs):
         kinds = use.get(i, set())
         if len(kinds) > 1:
             raise CheckFailed(f'{label}: accessor {i} is used both as a vertex attribute and as indices')
+        if not _is_int(a.get('count')) or a['count'] < 1:
+            raise CheckFailed(f'{label}: accessor {i} has invalid count {a.get("count")!r} (glTF 2.0 needs at least 1)')
         if 'bufferView' in a:
             _, off, count, _, _, _, size = _accessor_span(js, blob, i)
             bv = views[a['bufferView']]
@@ -351,9 +385,13 @@ def check_layout(js, blob, label):
                     raise CheckFailed(f'{label}: accessor {i} (a vertex attribute) starts at byte {off} of its view and '
                                       f'{at} of the buffer, which is not 4-byte aligned (glTF 2.0 3.6.2.4)')
                 stride = bv.get('byteStride')
-                if stride is not None and (not _is_int(stride) or stride % 4 or not 4 <= stride <= 252):
+                if stride is None and vertex_views[a['bufferView']] > 1:
+                    raise CheckFailed(f'{label}: accessor {i} (a vertex attribute) shares buffer view {a["bufferView"]} '
+                                      f'with {vertex_views[a["bufferView"]] - 1} other vertex or morph target '
+                                      'accessor(s), and that view has no byteStride (glTF 2.0 requires one)')
+                if stride is not None and (not _is_int(stride) or stride % 4 or not 4 <= stride <= 252 or stride < size):
                     raise CheckFailed(f'{label}: accessor {i} (a vertex attribute) has byteStride {stride!r}, not a '
-                                      'multiple of 4 from 4 to 252 (glTF 2.0 3.6.2.4)')
+                                      f'multiple of 4 from 4 to 252 at least its {size}-byte element (glTF 2.0 3.6.2.4)')
                 if stride is None and size % 4 and count > 1:
                     raise CheckFailed(f'{label}: accessor {i} (a vertex attribute) packs {size}-byte elements without a '
                                       'byteStride, so they are not 4-byte aligned (glTF 2.0 3.6.2.4)')
@@ -1277,10 +1315,11 @@ WIN_RESERVED_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 SHORT_NAME_ALIAS = re.compile(r'~[0-9]')
 
 
-def _name_problem(name, resolved):
+def _name_problem(name):
     """Why Windows could read one path part as some other file, or ''. These rules hold on every system, so a staging
-    folder stays portable. resolved adds the 8.3 rule: resolve() spells out an existing alias, so a ~N still in the
-    resolved path is a part that does not exist yet, and creating it could open whichever file owns that short name."""
+    folder stays portable. The 8.3 rule runs on every part as typed and again after resolve(): resolve() spells out an
+    existing alias (LONGDI~1 becomes longdirectory), so only the typed check sees one, and a ~N still in the resolved
+    path is a part that does not exist yet, where creating it could open whichever file owns that short name."""
     if name in ('.', '..'):
         return ''
     if not name:
@@ -1291,7 +1330,7 @@ def _name_problem(name, resolved):
         return 'holds a character Windows reserves (a colon names an NTFS stream of another file)'
     if name.split('.')[0].rstrip(' ').upper() in WIN_DEVICES:
         return 'is a Windows device name'
-    if resolved and SHORT_NAME_ALIAS.search(name):
+    if SHORT_NAME_ALIAS.search(name):
         return 'looks like an 8.3 short name (~N), which can be another name for an existing file'
     return ''
 
@@ -1368,9 +1407,11 @@ def _is_same_or_inside(path, folder):
 def _check_dest(path, label):
     """Validate one write destination before anything is written. Refuses a part Windows could read as another file, a
     link, junction or reparse point on the path or any existing ancestor, an ancestor that is a file, and anything inside
-    a Godot project. Returns the resolved path the collision checks compare (Windows paths compare without case)."""
+    a Godot project. Every part is checked as typed (relative parts and, for an absolute path, every folder from the
+    drive down) before resolution and again resolved. Returns the resolved path the collision checks compare (Windows
+    paths compare without case)."""
     for name in _parts(path):
-        why = _name_problem(name, resolved=False)
+        why = _name_problem(name)
         if why:
             raise CheckFailed(f'{label} {path}: the part {name!r} {why}')
     for p in _chain(path):
@@ -1378,7 +1419,7 @@ def _check_dest(path, label):
             raise CheckFailed(f'{label} {path} runs through a link or junction at {p}: refusing to write through it')
     res = Path(path).resolve(strict=False)
     for name in _parts(res):
-        why = _name_problem(name, resolved=True)
+        why = _name_problem(name)
         if why:
             raise CheckFailed(f'{label} {res}: the part {name!r} {why}')
     for p in res.parents:

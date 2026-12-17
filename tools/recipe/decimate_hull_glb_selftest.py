@@ -31,6 +31,11 @@ Pure cases (no Blender: plain Python runs them all):
               --verify-only fails the folded quad and the NumPy grid fails closed past its budget; a 5 percent dent on a
               64k-triangle hull fails the max check while p99 passes; degenerate triangles give exact segment and point
               distances; a source of only welded-degenerate triangles is refused cleanly
+  review r3   PR 4060 round 3: sparse indices at or past count, repeated or descending (u8, u16, u32, read at their
+              byteOffset), a sparse count of 0 or past the accessor; two vertex attributes, or a morph target and an
+              attribute, sharing a view without byteStride; a count of 0; MAT2 and MAT3 of bytes or shorts with 4-byte
+              column padding (sizes, bounds, decoded values); an existing folder's 8.3 alias typed into --out or --report
+              (emulated everywhere, real where the volume makes 8.3 names)
 End-to-end cases (under Blender only): the hull collapses to the cap and stays closed with flat cap normals, no triangle
 spans two UV islands, COLOR_1 is interpolated, mesh.validate and the two-way deviation pass, --inside-ratio halves the
 interior with both rims kept bit for bit, plain-Python --verify-only accepts Blender's output, the BVH max check fails the
@@ -793,7 +798,7 @@ def review_r2_cases(tmp):
           'publish without hard links: a new file is written, the existing one kept, no temp file left')
     if os.name == 'nt':           # the attack end to end with the name rule switched off: publication alone still holds
         saved = D._name_problem
-        D._name_problem = lambda name, resolved: ''
+        D._name_problem = lambda name: ''
         try:
             out = tmp / 'nr1' / 'T01'
             expect_fail('trailing_dot_report_without_name_rule', run(out, out / 'T01.glb.'), 'refusing to overwrite')
@@ -917,6 +922,173 @@ def review_r2_cases(tmp):
     check(all(f.read_bytes() == v for f, v in before.items()), 'review r2: the source folder and shared_inside are untouched')
 
 
+# ------------------------------------------------------------------------------------------------ PR 4060 review round 3
+
+def append_view(j, b, data):
+    """Append data as a new 4-byte aligned buffer view of (j, b); returns its index. Edits j and the bytearray b."""
+    b += b'\0' * (-len(b) % 4)
+    j['bufferViews'].append({'buffer': 0, 'byteOffset': len(b), 'byteLength': len(data)})
+    b += data
+    j['buffers'][0]['byteLength'] = len(b)
+    return len(j['bufferViews']) - 1
+
+
+def with_sparse(js, blob, idx, total=10, ctype=5123, pre=(), cnt=None):
+    """(js, blob) plus an unused view-less float VEC3 accessor of total elements whose sparse indices are pre + idx stored
+    as ctype, read from byteOffset len(pre) * component size, sparse count cnt (default len(idx))."""
+    j, b = copy.deepcopy(js), bytearray(blob)
+    dt = np.dtype(D.CTYPE[ctype])
+    iv = append_view(j, b, np.asarray(list(pre) + list(idx), dt).tobytes())
+    vv = append_view(j, b, np.zeros((max(len(idx), 1), 3), np.float32).tobytes())
+    ind = {'bufferView': iv, 'componentType': ctype}
+    if pre:
+        ind['byteOffset'] = len(pre) * dt.itemsize
+    j['accessors'].append({'componentType': 5126, 'count': total, 'type': 'VEC3', 'sparse': {
+        'count': len(idx) if cnt is None else cnt, 'indices': ind, 'values': {'bufferView': vv}}})
+    return j, bytes(b)
+
+
+def padded_matrix(m, kind, ctype):
+    """Elements of m (count, ncomp) laid out with every matrix column padded to 4 bytes with 0xEE filler."""
+    r, dt = D.MAT_ROWS[kind], np.dtype(D.CTYPE[ctype])
+    col = (r * dt.itemsize + 3) & ~3
+    out = bytearray()
+    for e in np.asarray(m, dt):
+        for c in range(r):
+            out += e[c * r:(c + 1) * r].tobytes() + b'\xee' * (col - r * dt.itemsize)
+    return bytes(out)
+
+
+def accepted(name, fn):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001 (a positive control: any refusal is the failure being reported)
+        check(False, f'{name}: refused ({type(e).__name__}: {e})')
+        return
+    check(True, f'{name}: accepted')
+
+
+def review_r3_cases(tmp):
+    """Astra 6.3's round 3 findings on PR 4060: sparse index values, shared unstrided vertex views, zero counts, matrix
+    column padding and an existing 8.3 alias typed into --out or --report (plain Python and again under Blender)."""
+    js0, b0 = make_ship()
+    lay = lambda j, b: lambda: D.check_layout(j, b, 'test')  # noqa: E731
+
+    # 1. Sparse indices: decoded from their own view at their byteOffset, below count and strictly increasing.
+    accepted('sparse_good_u16', lay(*with_sparse(js0, b0, [1, 4, 9])))
+    accepted('sparse_good_u8_offset', lay(*with_sparse(js0, b0, [0, 5, 9], ctype=5121, pre=[200, 250, 255, 99])))
+    accepted('sparse_good_u32_full', lay(*with_sparse(js0, b0, list(range(10)), ctype=5125)))
+    for name, kw, word in [
+        ('sparse_index_equals_count', dict(idx=[1, 4, 10]), 'out of range'),
+        ('sparse_index_past_count_u8', dict(idx=[0, 200], ctype=5121), 'out of range'),
+        ('sparse_index_past_count_u32', dict(idx=[3, 2 ** 32 - 1], ctype=5125), 'out of range'),
+        ('sparse_duplicate_index', dict(idx=[1, 4, 4]), 'strictly increasing'),
+        ('sparse_descending_index', dict(idx=[4, 1, 9]), 'strictly increasing'),
+        ('sparse_descending_index_u32', dict(idx=[9, 8], ctype=5125), 'strictly increasing'),
+        ('sparse_count_zero', dict(idx=[1], cnt=0), 'invalid sparse count'),
+        ('sparse_count_past_accessor', dict(idx=list(range(11))), 'invalid sparse count'),
+    ]:
+        expect_fail(name, lay(*with_sparse(js0, b0, **kw)), word)
+    j, b = with_sparse(js0, b0, [1, 4, 9], pre=[12])   # stored [12, 1, 4, 9]: from byteOffset 2 it is [1, 4, 9]
+    accepted('sparse_byte_offset_skips_the_prefix', lay(j, b))
+    j['accessors'][-1]['sparse']['indices'].pop('byteOffset')
+    expect_fail('sparse_byte_offset_zero_reads_the_prefix', lay(j, b), 'index 12 is out of range')
+    j, b = with_sparse(js0, b0, [1, 4, 9])
+    j['accessors'][-1]['count'] = 0
+    expect_fail('sparse_accessor_count_zero', lay(j, b), 'needs at least 1')
+
+    # 2. A view two vertex or morph target accessors share needs a byteStride; every count is at least 1.
+    hull = js0['meshes'][0]['primitives'][1]
+    iris = js0['meshes'][1]['primitives'][0]
+
+    def share(src_acc, dst_acc, stride=None):
+        j = copy.deepcopy(js0)
+        j['accessors'][dst_acc]['bufferView'] = j['accessors'][src_acc]['bufferView']
+        if stride is not None:
+            j['bufferViews'][j['accessors'][src_acc]['bufferView']]['byteStride'] = stride
+        return j
+    pos, nrm = hull['attributes']['POSITION'], hull['attributes']['NORMAL']
+    expect_fail('two_attributes_share_unstrided_view', lay(share(pos, nrm), b0), 'has no byteStride')
+    accepted('two_attributes_share_strided_view', lay(share(pos, nrm, 12), b0))
+    expect_fail('two_attributes_share_view_stride_too_small', lay(share(pos, nrm, 8), b0), 'byteStride')
+    tgt = iris['targets'][0]['POSITION']
+    expect_fail('morph_target_and_attribute_share_unstrided_view', lay(share(iris['attributes']['NORMAL'], tgt), b0),
+                'has no byteStride')
+    expect_fail('verify_source_shared_unstrided_view',
+                lambda: D.verify(share(pos, nrm), b0, share(pos, nrm), b0, blender=False), 'the source glb')
+    one = copy.deepcopy(js0)          # the turret reads the iris's NORMAL accessor: one accessor, so no stride is needed
+    one['meshes'][2]['primitives'][0]['attributes']['NORMAL'] = iris['attributes']['NORMAL']
+    accepted('one_accessor_in_two_primitives_needs_no_stride', lay(one, b0))
+    for name, ai in (('zero_count_vertex_attribute', nrm), ('zero_count_indices', hull['indices']),
+                     ('zero_count_unused_matrix', len(js0['accessors']) - 1)):
+        j = copy.deepcopy(js0)
+        j['accessors'][ai]['count'] = 0
+        expect_fail(name, lay(j, b0), 'needs at least 1')
+        expect_fail(f'{name}_read', lambda j=j, ai=ai: D.read_accessor(j, b0, ai), 'needs at least 1')
+
+    # 2. Matrix columns start on 4-byte boundaries: the element size, the bounds and the decoded values.
+    sizes = {('MAT2', 5121): 8, ('MAT2', 5120): 8, ('MAT2', 5123): 8, ('MAT2', 5122): 8,
+             ('MAT3', 5121): 12, ('MAT3', 5120): 12, ('MAT3', 5123): 24, ('MAT3', 5122): 24,
+             ('MAT4', 5121): 16, ('MAT4', 5123): 32, ('MAT2', 5126): 16, ('MAT3', 5126): 36, ('MAT4', 5126): 64}
+    got = {k: D._elem_layout(*k)[3] for k in sizes}
+    check(got == sizes, f'matrix element sizes with 4-byte column padding: {got}')
+    for kind, ctype in (('MAT2', 5121), ('MAT2', 5122), ('MAT3', 5121), ('MAT3', 5123), ('MAT3', 5120)):
+        n = D.NCOMP[kind]
+        dt = np.dtype(D.CTYPE[ctype])
+        m = (np.arange(3 * n).reshape(3, n) % 100 + (0 if dt.kind == 'u' else -50)).astype(dt)
+        j, b = copy.deepcopy(js0), bytearray(b0)
+        vi = append_view(j, b, padded_matrix(m, kind, ctype))
+        j['accessors'].append({'bufferView': vi, 'componentType': ctype, 'count': 3, 'type': kind})
+        ai = len(j['accessors']) - 1
+        size = D._elem_layout(kind, ctype)[3]
+        back = D.read_accessor(j, bytes(b), ai)
+        check(np.array_equal(back, m) and back.dtype == dt,
+              f'{kind} {dt.name}: three {size}-byte padded elements read back without their padding')
+        accepted(f'{kind}_{dt.name}_padded_layout', lay(j, bytes(b)))
+        if size == n * dt.itemsize:       # MAT2 of shorts: two 4-byte columns, no padding, the control
+            continue
+        j['bufferViews'][vi]['byteLength'] = 3 * n * dt.itemsize       # the unpadded length: too short
+        expect_fail(f'{kind}_{dt.name}_unpadded_view', lambda j=j, b=bytes(b), ai=ai: D.read_accessor(j, b, ai),
+                    'runs past its buffer view')
+
+    # 3. An existing directory's 8.3 alias typed into --out or --report is refused before resolve() spells it out.
+    src = write_ship(tmp / 'ships' / 'T01')
+    quiet = lambda *_: None  # noqa: E731
+
+    def run(out_dir, report=None):
+        return lambda: D.decimate_file(src, out_dir, 6000, report=report, log=quiet, decimator=identity)
+    longdir = tmp / 'al' / 'longdirectory'
+    longdir.mkdir(parents=True)
+    saved = Path.resolve
+
+    def resolve_expanding_alias(self, strict=False):   # what Windows does for an existing alias, on any system
+        return saved(type(self)(*['longdirectory' if p == 'LONGDI~1' else p for p in self.parts]), strict=strict)
+    try:
+        Path.resolve = resolve_expanding_alias
+        check(Path(tmp / 'al' / 'LONGDI~1').resolve() == longdir.resolve(), 'alias emulation: LONGDI~1 resolves to longdirectory')
+        # The message names the path as typed, so it is the typed check that refused it (resolve() erased the alias).
+        typed_out, typed_rep = tmp / 'al' / 'LONGDI~1' / 'T01', tmp / 'al' / 'LONGDI~1' / 'rep.json'
+        expect_fail('raw_alias_out', run(typed_out), f"--out {typed_out}: the part 'LONGDI~1' looks like an 8.3 short name")
+        expect_fail('raw_alias_report', run(tmp / 'al_rep' / 'T01', typed_rep),
+                    f"--report {typed_rep}: the part 'LONGDI~1' looks like an 8.3 short name")
+        expect_fail('raw_alias_relative', lambda: D._check_dest(Path('LONGDI~1') / 'rep.json', '--report'),
+                    "the part 'LONGDI~1' looks like an 8.3 short name")
+    finally:
+        Path.resolve = saved
+    real = short_name(longdir)
+    if real is not None:
+        alias = longdir.parent / real.name     # only the last part short, so the refusal must name it
+        check(alias.resolve() == longdir.resolve() and alias.name.upper() != longdir.name.upper(),
+              f'real 8.3 alias {alias.name} resolves to {longdir.name}')
+        expect_fail(f'real_alias_out ({alias.name})', run(alias / 'T01'), f"the part '{alias.name}' looks like an 8.3")
+        expect_fail(f'real_alias_report ({alias.name})', run(tmp / 'al_rep3' / 'T01', alias / 'rep.json'),
+                    f"--report {alias / 'rep.json'}: the part '{alias.name}'")
+    else:
+        print('  note: no 8.3 names here; the emulated alias above covers the typed-path rule')
+    check(not any(longdir.iterdir()) and not any((tmp / n).exists() for n in ('al_rep', 'al_rep3')),
+          'raw alias: nothing was written through the alias or beside it')
+
+
 # ------------------------------------------------------------------------------------------------ end to end (Blender)
 
 def blender_cases(tmp):
@@ -1010,7 +1182,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for name, fn in (('reader', lambda: reader_cases(tmp)), ('plan', plan_cases), ('pipeline', lambda: pipeline_cases(tmp / 'p')),
-                         ('verify', verify_cases), ('review round 2', lambda: review_r2_cases(tmp / 'r2'))):
+                         ('verify', verify_cases), ('review round 2', lambda: review_r2_cases(tmp / 'r2')),
+                         ('review round 3', lambda: review_r3_cases(tmp / 'r3'))):
             print(f'{name}:')
             fn()
         if D.bpy is not None:
