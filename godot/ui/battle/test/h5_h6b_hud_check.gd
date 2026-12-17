@@ -227,6 +227,10 @@ func _run() -> void:
 				sec_out += 1
 	check(sec_n == 0 or (h.ledger.ship_doll_hull_rect.has_area() and sec_out == 0),
 		"H8-1 PROW/MID/ENG labels sit inside the hull outline (%d labels, %d outside)" % [sec_n, sec_out])
+	var parts: Array = h.ledger.items.filter(func(it): return str(it.role) == "section")
+	parts.sort_custom(func(a, b): return float(a.x) < float(b.x))
+	check(parts.map(func(it): return str(it.t)) == ShipSections.CELLS,
+		"H8-1 player cutaway reads PROW | MID | ENG left-to-right like the floating plate")
 	var frame_tex: Texture2D = H5.card_box().texture
 	check(frame_tex != null and not frame_tex.get_image().has_mipmaps(), "9-patch frames load without mipmaps (crisp bevels)")
 	var tile_img: Image = H5.theme_tex("section_tile").get_image()
@@ -258,7 +262,7 @@ func _run() -> void:
 	check(h8_5_ship.get_area() < h8_1_ship.get_area() and h8_5_weapons.size.y < h8_1_weapons.size.y
 		and h8_5_orders.size.y < h8_1_orders.size.y and open_center_5 > open_center_1,
 		"H8-5 micro corners shrink ship, weapons, and orders while widening open center (%.0f -> %.0f px)" % [open_center_1, open_center_5])
-	# H8-5 orders below END SHIP are icon-only on one row, with full name and hotkey in hover tips.
+	# H8-5 orders above END SHIP (the commit row, issue 4030) are icon-only on one row, with full name and hotkey in hover tips.
 	var order_acts := ["brace", "ability", "rotl", "rotr", "command", "undo", "next"]
 	var h8_5_order_hits: Array = h.ledger.hits.filter(func(hit): return str(hit.act) in order_acts)
 	var h8_5_ys := {}
@@ -280,7 +284,7 @@ func _run() -> void:
 			if hr.grow(-1.0).intersects(h.ledger.item_rect(it)):
 				h8_5_icon_only = false
 	check(h8_5_order_hits.size() >= 5 and h8_5_ys.size() == 1,
-		"H8-5 places orders on a single horizontal row under END SHIP (%d buttons, %d row(s))" % [h8_5_order_hits.size(), h8_5_ys.size()])
+		"H8-5 places orders on a single horizontal row above END SHIP (%d buttons, %d row(s))" % [h8_5_order_hits.size(), h8_5_ys.size()])
 	check(h8_5_icon_only, "H8-5 order row is icon-only with zero text clutter on the buttons")
 	check(h8_5_tips_ok, "H8-5 icon-only order buttons expose full name and hotkey on hover")
 
@@ -402,8 +406,13 @@ func _run() -> void:
 			var sr_item := Rect2(float(it.x), float(it.y), float(it.w), float(it.h))
 			if sr_item.position.x < doll_hull_r.position.x - 1.0 or sr_item.end.x > doll_hull_r.end.x + 1.0:
 				section_overhang = true
-	check(labels_seen.has("HULL") and labels_seen.has("SH") and labels_seen.has("ARM") and labels_seen.has("EVD"),
-		"Pinned card labels every header and defense number (HULL, SH, ARM, EVD)")
+	# Issue 4030: armour and evasion moved to the header's hover tip (every hit chance and damage figure counts them).
+	var head_tip := str(h.target_card._header_tip())
+	check(labels_seen.has("HULL") and labels_seen.has("SH") and not labels_seen.has("ARM") and not labels_seen.has("EVD")
+		and head_tip.contains("Armour ") and head_tip.contains("evasion "),
+		"Pinned card labels HULL and SH; armour and evasion live in the header tip")
+	check(not labels_seen.has("ENG BROKEN") and h.target_card.section_rects.prow.end.x <= h.target_card.section_rects.mid.position.x,
+		"Pinned cutaway shows damage once without ENG BROKEN repeat and keeps PROW on the left")
 	check(doll_hull_r.has_area() and not section_overhang,
 		"Top-down paper-doll PROW/MID/ENG labels sit strictly inside the hull outline (no overhang)")
 
@@ -438,8 +447,13 @@ func _run() -> void:
 	# Selecting another enemy moves the single pinned card to enemy 1 and shows labelled per-gun reach reasons.
 	check(h.click_ship(e1_card, Vector2(1280, 360), Rect2(1220, 320, 120, 80)), "Selecting a second enemy moves the pinned card to enemy 1")
 	check(h.pinned_target_id() == e1_id and h.target_card.pinned_card.visible, "Only one card is pinned at a time, now showing enemy 1")
-	check(h.target_card.items.any(func(it): return str(it.t).contains("16 hexes, range 5")),
-		"Out-of-range pinned card labels per-gun reach ('16 hexes, range 5')")
+	# Issue 4030 R3: only guns that can fire get a row (no "+N can't fire" line); with none, the warning bar's tip names each
+	# gun's reason and reach.
+	check(not h.target_card.items.any(func(it): return str(it.t).contains("can't fire") or str(it.role) == "weapon_idle")
+		and not h.target_card.items.any(func(it): return str(it.role) == "weapon")
+		and h.target_card.items.any(func(it): return str(it.role) == "los" and str(it.t) in ["No shot", "Line blocked"])
+		and h.target_card.hits.any(func(x): return str(x.get("tip", "")).contains("Sear battery: Out of range (16 hexes, range 5)")),
+		"No gun can fire: no idle line, the No shot or Line blocked bar names each gun's reason ('16 hexes, range 5') on hover")
 
 	# 5. Test ALL FOUR ways to close the pinned card!
 	# Way 1: Visible Close button on the pinned card.

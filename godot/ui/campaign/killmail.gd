@@ -63,7 +63,7 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 	var identity := HBoxContainer.new()
 	identity.add_theme_constant_override("separation", UiScale.px(12, k))
 	body.add_child(identity)
-	_add_portrait(identity, str(cap["portrait_id"]), k)
+	_add_portrait(identity, str(cap["portrait_id"]), k).name = "VictimPortrait"
 	var words := _column(k, 3)
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	identity.add_child(words)
@@ -96,15 +96,20 @@ func _build(record: Dictionary, k: float, class_label: Callable, beside_report: 
 	ModalFocus.attach(self, close)
 
 
-func _add_portrait(parent: HBoxContainer, id: String, k: float) -> void:
+# The lost captain's face as the loss record shows it, at any design size (issue 4015: the debrief's named loss
+# spotlight uses the same face through face()). No portrait on file draws a quiet head-and-shoulders mark, never an
+# empty hole. parent may be null: the caller places it.
+static func face(id: String, k: float, design_size: Vector2) -> TextureRect:
+	return _add_portrait(null, id, k, design_size)
+
+
+static func _add_portrait(parent: Control, id: String, k: float, design_size := Vector2(82, 92)) -> TextureRect:
 	var portrait := TextureRect.new()
-	portrait.name = "VictimPortrait"
 	portrait.set_meta("portrait_id", id)
 	portrait.texture = Portraits.captain_face(id)
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	portrait.custom_minimum_size = Vector2(UiScale.px(82, k), UiScale.px(92, k))
-	portrait.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	portrait.custom_minimum_size = Vector2(UiScale.px(design_size.x, k), UiScale.px(design_size.y, k))
 	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if portrait.texture == null:
 		portrait.draw.connect(func():
@@ -112,7 +117,25 @@ func _add_portrait(parent: HBoxContainer, id: String, k: float) -> void:
 			portrait.draw_rect(Rect2(Vector2.ZERO, portrait.size), GS.INK)
 			portrait.draw_circle(Vector2(w * 0.5, w * 0.36), w * 0.15, GS.SHEET_HAIR, true, -1.0, true)
 			portrait.draw_circle(Vector2(w * 0.5, w * 0.87), w * 0.31, GS.SHEET_HAIR, true, -1.0, true))
-	parent.add_child(portrait)
+	if parent != null:
+		portrait.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		parent.add_child(portrait)
+	return portrait
+
+
+# The one line a loss gives at a glance: how it died (issue 4015, the debrief spotlight's hover and the record agree).
+static func cause_line(record: Dictionary, class_label: Callable) -> String:
+	var hazard := str(record.get("hazard_name", ""))
+	var killer := str(record.get("killer_ship_name", ""))
+	if not hazard.is_empty(): return "Hazard: " + hazard
+	if killer.is_empty(): return "Killer not recorded"
+	var by := "Killed by " + _ship_words(killer, str(record.get("killer_ship_class", "")), class_label)
+	var weapon := str(record.get("weapon_name", ""))
+	return by + (" (" + weapon + ")" if not weapon.is_empty() else "")
+
+
+static func _ship_words(ship_name: String, ship_class: String, class_label: Callable) -> String:
+	return ship_name if ship_class.is_empty() else "%s  /  %s" % [ship_name, class_label.call(ship_class)]
 
 
 func _column(k: float, gap: float) -> VBoxContainer:
@@ -132,7 +155,7 @@ func _rule(parent: VBoxContainer, k: float) -> void:
 
 
 func _ship(ship_name: String, ship_class: String, class_label: Callable) -> String:
-	return ship_name if ship_class.is_empty() else "%s  /  %s" % [ship_name, class_label.call(ship_class)]
+	return _ship_words(ship_name, ship_class, class_label)
 
 
 func _input(event: InputEvent) -> void:

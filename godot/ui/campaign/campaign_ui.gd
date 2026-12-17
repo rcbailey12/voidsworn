@@ -537,6 +537,7 @@ func render() -> void:
 	_acts = pg["acts"]
 	if pg["kind"] != "admiral": desk_opts_open = false; _drawer_shown = false; _focus_opener = false
 	if pg["kind"] != "aspect": aspect_pick = ""; podium = null
+	if pg["kind"] != "admiral": _desk_podium = null   # issue 4019: the desk's live flagship leaves with its page (freed with it)
 	var battle = pg["kind"] == "battle"
 	root.visible = not (battle and hide_on_battle and (C.modal_d == null or C.modal_d["kind"] == "retreat"))   # rewards after a fight show over the battle scene
 	bg.color = INK
@@ -926,22 +927,29 @@ func _desk() -> Control:
 		var b = _crest_tab(str(f), tab_w, crests)
 		if b != null: strip.add_child(b)
 	v.add_child(T3.tick_divider(k, T3.UTILITY))
-	# the faction, unboxed: who they are on the left, the rule they fight by on the right
-	var fr = HBoxContainer.new(); fr.add_theme_constant_override("separation", px(48)); v.add_child(fr)
-	var who = VBoxContainer.new(); who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.size_flags_stretch_ratio = 1.3; fr.add_child(who)
+	# Issue 4030 R2 (Ryan: "things aren't aligned"): the faction row stands on the admiral row's two columns. Who they
+	# are sits over the admiral tiles; the battle rule (its glyph in a recess, then its name and words) spans the dossier
+	# exactly, left edge to right edge, so nothing floats or indents between the two rows.
+	var col_gap := 22 if cmp else 34
+	var tiles_w := floorf(cw * DESK_TILES)
+	var fr = HBoxContainer.new(); fr.name = "FactionRow"; fr.add_theme_constant_override("separation", px(col_gap)); v.add_child(fr)
+	var who = VBoxContainer.new(); who.name = "FactionWho"; who.add_theme_constant_override("separation", px(4 if cmp else 8)); who.custom_minimum_size.x = tiles_w; fr.add_child(who)
 	var fname := Kit.heading(str(C.FACTIONS[fac]["n"]), 32 if cmp else 46, k); fname.name = "FactionName"; who.add_child(fname)
-	var bl = Kit.label(str(C.FACTIONS[fac].get("blurb", "")), 18, k, GS.TEXT2); bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.add_child(bl)
-	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 8)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rules)
+	# R177 Say less: the line that says how the fleet fights stays; the history behind it is one hover away
+	var blurb := _blurb_split(str(C.FACTIONS[fac].get("blurb", "")))
+	var bl = Kit.label(blurb[0], 18, k, GS.TEXT2); bl.name = "FactionBlurb"; bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; who.add_child(bl)
+	if blurb[1] != "": bl.tooltip_text = blurb[1]; bl.mouse_filter = Control.MOUSE_FILTER_PASS
+	var rule_row = HBoxContainer.new(); rule_row.name = "BattleRule"; rule_row.add_theme_constant_override("separation", px(18 if cmp else 24)); rule_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fr.add_child(rule_row)
+	rule_row.add_child(_desk_diagram(fac))   # Wave 2E (issue 4019): the rule in one beat, its glyph
+	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 6)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rule_row.add_child(rules)
 	var FR = C.TB.FAC_RULES.get(fac, {})
-	if not cmp: rules.add_child(gap(8))
 	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, GS.TEXT3, Kit.medium_font(), false))
 	var rl = Kit.label(str(FR.get("d", "")), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
 	v.add_child(T3.tick_divider(k, T3.IDENTITY))
-	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them
-	var col_gap := 22 if cmp else 34
+	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them, on the faction row's columns
 	var selection := hbox(col_gap)
+	selection.name = "AdmiralRow"
 	v.add_child(selection)
-	var tiles_w := floorf(cw * DESK_TILES)
 	var col := vbox(8 if cmp else 18); col.custom_minimum_size.x = tiles_w; col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; selection.add_child(col)
 	col.add_child(Kit.section("Admiral", k))
 	var grid := GridContainer.new()
@@ -1065,38 +1073,44 @@ func _admiral_card(id, w: float) -> Control:
 	select.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	select.tooltip_text = str(a["d"])
 	if C.jt(a.get("cmd")): select.tooltip_text += "\n" + str(a.cmd.n) + ". " + _cmd_text(a.cmd, C.picked_faction)
+	# Wave 2E (issue 4019): an unpicked or locked tile's hover says how it differs from the pick (read-only, RULEBOOK 9.9)
+	var diff := _admiral_diff(id)
+	if diff != "": select.tooltip_text += "\n\n" + diff
+	select.set_meta("hover_diff", diff)
 	if not found.is_empty():
 		var aa = found[1]
 		press_tag(select, "pickAdmiral", aa)
 		select.pressed.connect(func(): _campaign_action("pickAdmiral", aa))
 		Kit.wire_sound(select, cue_role("pickAdmiral", "tab"))
 	card.add_child(select)
-	var row := hbox(14)
+	var narrow_card := w / k < 235.0
+	var row := hbox(8 if narrow_card else 14)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	select.add_child(row)
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.offset_left = px(12)
-	row.offset_right = -px(12)
-	var side := 72 if _desk_compact else 92
-	row.add_child(_portrait_bezel(id, side, 3))
+	row.offset_left = px(8 if narrow_card else 12)
+	row.offset_right = -px(8 if narrow_card else 12)
+	var side := 52 if narrow_card else (72 if _desk_compact else 92)
+	row.add_child(_portrait_bezel(id, side, 2 if narrow_card else 3))
 	var info := vbox(2)
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(info)
-	var name_line := Kit.label(_admiral_title(id), 20, k, GS.TEXT if picked else GS.TEXT, GS.medium(), false)
-	var doctrine := Kit.label(str(a.doc), 18, k, GS.TEXT2, GS.medium(), false)
+	var name_line := Kit.label(_admiral_title(id), 17 if narrow_card else 20, k, GS.TEXT if picked else GS.TEXT, GS.medium(), false)
+	var doctrine := Kit.label(str(a.doc), 17 if narrow_card else 18, k, GS.TEXT2, GS.medium(), false)
 	for line: Label in [name_line, doctrine]:
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info.add_child(line)
 	var fit := func():
-		select.custom_minimum_size.y = maxf(px(side + 6 + (22 if _desk_compact else 34)), info.get_combined_minimum_size().y + px(24))
+		var pad_y := px(16) if narrow_card else px(24)
+		select.custom_minimum_size.y = maxf(px(side + 6 + (16 if narrow_card else (22 if _desk_compact else 34))), info.get_combined_minimum_size().y + pad_y)
 	info.minimum_size_changed.connect(fit)
 	fit.call()
 	var links := hbox(6)
 	card.add_child(links)
-	if C.LINEAGE_TREES.has(id): add(links, kbtn("Lineage", "lineage", id, "link", 17))
+	if C.LINEAGE_TREES.has(id) and not _desk_fresh(): add(links, kbtn("Lineage", "lineage", id, "link", 17))
 	if not owned:
 		var unlock: String = "Unlock: " + C.numstr(a.cost) + " renown"
 		var buy := kbtn(unlock, "buyAdmiral", id, "link", 17)
@@ -1112,6 +1126,7 @@ func _admiral_dossier(id, w: float) -> Control:
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	T3.frame(panel, T3.IDENTITY, k)
+	panel.add_child(_crest_watermark(str(a.get("fac", C.picked_faction)), 160 if cmp else 220))
 	var body := vbox(4 if cmp else 22)
 	panel.add_child(body)
 	var top := hbox(18 if cmp else 26)
@@ -1139,32 +1154,167 @@ func _admiral_dossier(id, w: float) -> Control:
 		wv.add_child(Kit.label(("Command: " + str(a.cmd.n)).to_upper(), 18, k, T3.colour(&"act"), Kit.medium_font(), false))
 		if ct != "": wv.add_child(Kit.label(ct, 18, k, GS.TEXT))
 		info.add_child(well)
-	info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
-	info.add_child(_desk_mastery(id))
+	if not _desk_fresh():   # issue 4030 R2: a first run with no progress yet shows no mastery, bench or lineage words
+		info.add_child(T3.tick_divider(k, T3.UTILITY if cmp else T3.IDENTITY))
+		var fb := T3.frame_box(T3.IDENTITY, k)
+		info.add_child(_desk_mastery(id, w - fb.get_margin(SIDE_LEFT) - fb.get_margin(SIDE_RIGHT) - px(side + 8) - px(18 if cmp else 26)))
 	body.add_child(_fleet_well(a, w - px(44)))
 	return panel
 
+# Issue 4030 R2: a fresh profile (no run played, no admiral with mastery XP) has nothing to read in Mastery 0/8, the
+# benched XP share or Lineage yet, so the desk leaves them out until the first run ends or any XP lands.
+func _desk_fresh() -> bool:
+	if int(C.z0(C.META["stats"].get("runs"))) > 0: return false
+	for aid in C.ADMIRALS:
+		if C.masteryXP(aid) > 0.0: return false
+	return true
+
 # Mastery as AD-4 draws it: MASTERY l/n with the next unlock on the right, one recessed steel-rimmed cell per level on
 # the kit's level gauge (the next one filling, in VERD), and the bench line under it.
-func _desk_mastery(id) -> Control:
+func _desk_mastery(id, info_w := INF) -> Control:
 	var m := _mastery_state(id)
 	var v := vbox(3 if _desk_compact else 6)
 	v.name = "Mastery"
 	var head := hbox(16)
+	head.name = "MasteryHead"
 	head.add_child(Kit.label(str(m.label).to_upper(), 18, k, GS.TEXT, Kit.medium_font(), false))
-	var r := Kit.label(str(m.right), 18, k, GS.TEXT2, Kit.medium_font())
-	r.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(r)
 	v.add_child(head)
 	var cells: int = maxi(1, int(m.cells))
 	var done: int = int(m.done)
 	var fill := clampf((float(done) + (float(m.f) if done < cells else 0.0)) / float(cells), 0.0, 1.0)
 	var b := T3.level_gauge(k, cells, fill, 12.0 if _desk_compact else 14.0)   # progress, not an action: VERD
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Wave 2E (issue 4019): the next threshold up front. A forecast pin marks where the next level lands on the gauge,
+	# and a readout in the DB1 glyph grammar (the kit's chevron, then the XP still to go; the O mark once mastered) sits
+	# on the bench line's row, so the dossier keeps its height. In a window too narrow for both on one line (1280x1024 at
+	# Large and Larger) the readout takes the head's right side and the next-unlock line moves to the hover (R177), so
+	# these rows are never taller or wider than AD-4's. The perk itself, its effect and the exact figures are the hover.
+	var nx := _mastery_next(id)
+	if nx.next != null and done < cells:
+		var notch := Control.new()
+		notch.name = "MasteryNotch"
+		notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		notch.set_anchors_preset(Control.PRESET_FULL_RECT)
+		notch.draw.connect(func(): T3.draw_pin(notch, notch.size.x, -px(2), notch.size.y + px(2), k))
+		b.get_child(done).add_child(notch)
+	var bench_text := _bench_line(id)
+	var long_words := ("%s XP to %s" % [C.numstr(nx.remaining), nx.step]) if nx.next != null else "Mastered"
+	var fs := px(18)
+	var glyph_w := px(T3.MARK_SIZE) + px(4)
+	var inline := Kit.body_font().get_string_size(bench_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + px(14) + glyph_w \
+		+ GS.num().get_string_size(long_words, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= info_w
+	var words: String = long_words if inline or nx.next == null else C.numstr(nx.remaining) + " XP to go"
+	var ro := hbox(4)
+	ro.name = "MasteryReadout"
+	ro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ro.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ro.add_child(T3.glyph(k, &"chevron" if nx.next != null else &"full"))
+	var rl := Kit.label(words, 18, k, GS.TEXT2, GS.num(), false)
+	rl.name = "MasteryToGo"
+	ro.add_child(rl)
+	ro.set_meta("xp", nx.xp); ro.set_meta("next", nx.next); ro.set_meta("remaining", nx.remaining)
+	if inline:
+		var r := Kit.label(str(m.right), 18, k, GS.TEXT2, Kit.medium_font())
+		r.name = "MasteryNext"
+		r.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(r)
+	else:
+		head.add_child(spacer())
+		head.add_child(ro)
 	v.add_child(b)
-	v.add_child(Kit.label(_bench_line(id), 18, k, GS.TEXT3))
+	var bench := hbox(14)
+	bench.name = "BenchRow"
+	bench.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bl := Kit.label(bench_text, 18, k, GS.TEXT3)
+	bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bench.add_child(bl)
+	if inline: bench.add_child(ro)
+	v.add_child(bench)
+	v.mouse_filter = Control.MOUSE_FILTER_PASS
+	v.tooltip_text = nx.tip if inline else str(m.label) + ": " + str(m.right) + "\n" + nx.tip
+	v.set_meta("readout_inline", inline)
 	return v
+
+# The next mastery threshold of an admiral, read-only: its XP now, the next threshold (null once mastered), what is
+# left, the step's short name ("Level 2", "Capstone 2"), the perk and its effect, and the hover's words.
+func _mastery_next(id) -> Dictionary:
+	var x := float(C.masteryXP(id))
+	var l: int = C.masteryLevel(id)
+	var thresholds: Array = C.masteryThresholds(id)
+	var tree: bool = C.LINEAGE_TREES.has(id)
+	var nxt = thresholds[l + 1] if l + 1 < thresholds.size() else null
+	var perk = C.masteryPerk(l + 1) if nxt != null else null
+	var step := "Level %d" % (l + 1)
+	if tree and C.lineageBuild(id)["capstone"] != null:
+		var cm: int = C.capstoneMasteryLevel(id)
+		nxt = C.capstoneMasteryNext(id)
+		perk = C.capstoneMasteryPerk(cm + 1) if nxt != null else null
+		step = "Capstone %d" % (cm + 1)
+	var out := {"xp": x, "next": nxt, "remaining": maxf(0.0, float(nxt) - x) if nxt != null else 0.0, "step": step,
+		"perk": str(perk.get("n", "")) if perk is Dictionary else "", "effect": str(perk.get("d", "")) if perk is Dictionary else ""}
+	if nxt == null:
+		out.tip = "Fully mastered at " + C.numstr(x) + " XP." + (" Level 8 reached: choose a Command evolution in Admiral mastery." if tree and C.lineageBuild(id)["capstone"] == null else "")
+	else:
+		out.tip = "Next, at " + step + ": " + out.perk + "." + ((" " + out.effect) if out.effect != "" else "") + "\n" + C.numstr(out.remaining) + " XP to go (" + C.numstr(x) + " of " + C.numstr(nxt) + " XP)."
+	return out
+
+# Wave 2E (issue 4019): what an unpicked or locked admiral changes against the pick, for its tile's hover. Words only,
+# read from the tables: it never picks, buys or saves anything (RULEBOOK 9.9).
+func _admiral_diff(id) -> String:
+	var a: Dictionary = C.ADMIRALS[id]
+	var out := PackedStringArray()
+	if str(id) != str(C.picked_admiral) and C.ADMIRALS.has(C.picked_admiral):
+		var p: Dictionary = C.ADMIRALS[C.picked_admiral]
+		out.append("Against " + _admiral_title(C.picked_admiral) + ":")
+		out.append("Doctrine: " + str(a.doc) + " instead of " + str(p.doc) + ".")
+		if C.jt(a.get("cmd")) and C.jt(p.get("cmd")): out.append("Command: " + str(a.cmd.n) + " instead of " + str(p.cmd.n) + ".")
+		var na: int = (a["start"] as Array).size(); var np: int = (p["start"] as Array).size()
+		var nouns: String = ("bio-ship" if str(C.picked_faction) == "chorus" else "ship") + ("s" if na != 1 else "")
+		if na == np: out.append("Starting fleet: %d %s (same size)." % [na, nouns])
+		else: out.append("Starting fleet: %d %s instead of %d." % [na, nouns, np])
+	if not C.admiralOwned(id):
+		out.append("Locked. Unlock for " + C.numstr(a.cost) + " renown (you have " + C.numstr(C.META.get("renown", 0)) + ").")
+	return "\n".join(out)
+
+# The faction's own authored crest, faint behind the dossier's words (UI art, never a battle effect). It takes no room
+# and no mouse; its alpha keeps every word on the dossier over 4.5 to 1 (desk_wave2_check measures it).
+const DESK_CREST_ALPHA := 0.07
+func _crest_watermark(fac: String, side: float) -> Control:
+	var host := Control.new()
+	host.name = "CrestWatermarkHost"
+	host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var wm := TextureRect.new()
+	wm.name = "CrestWatermark"
+	wm.texture = load("res://portraits/portraits.gd").faction_crest(fac) if ResourceLoader.exists("res://portraits/portraits.gd") else null
+	wm.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; wm.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	wm.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	wm.modulate = Color(1, 1, 1, DESK_CREST_ALPHA)
+	wm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wm.anchor_left = 1.0; wm.anchor_right = 1.0
+	wm.offset_left = -px(side); wm.offset_right = 0; wm.offset_top = 0; wm.offset_bottom = px(side)
+	host.add_child(wm)
+	return host
+
+# R177 Say less on the faction's blurb: [the last sentence (how the fleet fights), the sentences before it (its history)].
+func _blurb_split(text: String) -> Array:
+	var t := text.strip_edges()
+	var cut := t.rfind(". ")
+	if cut < 0: return [t, ""]
+	return [t.substr(cut + 2), t.substr(0, cut + 1)]
+
+# Wave 2E (issue 4019): the faction's one-beat move in a recess (desk_diagram.gd), constant size, hover explains it.
+const DeskDiagram = preload("res://ui/campaign/desk_diagram.gd")
+func _desk_diagram(fac: String) -> Control:
+	var well := PanelContainer.new()
+	well.name = "FactionDiagram"
+	T3.recess(well, k)
+	well.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	well.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	var d := DeskDiagram.new()
+	well.add_child(d)
+	d.setup(fac, k, _desk_compact, Kit.faction_accent(fac), _reduce_motion())
+	return well
 
 # AD-3: the starting fleet in one recess, the real silhouettes (the KEEL strip's art) over a hex floor between
 # calibration ticks. The names are on the hover.
@@ -1173,21 +1323,36 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	var well := PanelContainer.new()
 	well.name = "StartingFleet"
 	T3.recess(well, k)
+	# Artoo on PR 4021: the well shows the fleet the run will start with (the Alternate plan when it is picked) and the
+	# flagship newRun will name from that same roster, so the live podium never shows a ship the run will not have.
+	var roster := _desk_roster(a)
+	var flag_hid := _desk_flag_hid(roster.fleet, roster.mod)
 	var names := []
 	var tex := []
-	for t in a["start"]:
-		var hid = C.equivHull(t, C.picked_faction); var H = C.HULLS[hid]; names.append(str(H["n"]))
+	for hid in roster.fleet:
+		var H = C.HULLS[hid]; names.append(str(H["n"]))
 		tex.append(Kit.silhouette(load("res://render/hull_table.gd").code_for(str(H.get("fac", C.picked_faction)), str(H.get("cls", "")))))
 	var chorus: bool = str(C.picked_faction) == "chorus"
-	well.tooltip_text = ("Starting bio-fleet: " if chorus else "Starting fleet: ") + ", ".join(PackedStringArray(names))
+	var alt: bool = roster.alt
+	well.set_meta("flag_hid", flag_hid)
+	well.set_meta("roster", roster.fleet)
+	well.tooltip_text = ("Alternate starting " if alt else "Starting ") + ("bio-fleet: " if chorus else "fleet: ") + ", ".join(PackedStringArray(names)) + "."
+	if roster.mod != null and C.MODULES.has(roster.mod):
+		well.tooltip_text += "\nThe carrier starts with a " + str(C.MODULES[roster.mod]["n"]).to_lower() + "."
+	if flag_hid != "": well.tooltip_text += "\nFlagship: " + str(C.HULLS[flag_hid]["n"]) + "."
 	well.mouse_filter = Control.MOUSE_FILTER_PASS
 	var v := vbox(2 if cmp else 8)
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	well.add_child(v)
 	var head := hbox(14)
 	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	head.add_child(Kit.label("STARTING BIO-FLEET" if chorus else "STARTING FLEET", 18, k, GS.TEXT, Kit.medium_font(), false))
-	head.add_child(Kit.label(str(names.size()) + (" BIO-SHIPS" if chorus else " SHIPS"), 18, k, GS.TEXT2, Kit.medium_font(), false))
+	# Alternate picked: the title says ALTERNATE in place of STARTING, one word for one, so the row never grows a line
+	var title := Kit.label(("ALTERNATE " if alt else "STARTING ") + ("BIO-FLEET" if chorus else "FLEET"), 18, k, GS.TEXT, Kit.medium_font(), false)
+	title.name = "FleetTitle"
+	head.add_child(title)
+	var count := Kit.label(str(names.size()) + (" BIO-SHIP" if chorus else " SHIP") + ("S" if names.size() != 1 else ""), 18, k, GS.TEXT2, Kit.medium_font(), false)
+	count.name = "FleetCount"
+	head.add_child(count)
 	v.add_child(head)
 	var bay := PanelContainer.new()   # the floor: the hex tile behind, the ticks and ships over it
 	bay.name = "FleetBay"
@@ -1200,8 +1365,22 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	lane.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bay.add_child(lane)
 	lane.add_child(T3.calibration_edge(k, 34.0 if cmp else 64.0, 1))
+	# Wave 2E (issue 4019): the flagship turning live at the head of the line (flagship_podium.gd) when this window can
+	# draw it and its hull is built; otherwise (headless, an unbuilt hull) the line is the silhouettes alone, as AD-4.
+	# Every silhouette stays either way, so each hull still reads at a glance.
+	var pw := 0.0
+	if flag_hid != "" and _desk_podium_on(flag_hid):
+		var cell := Control.new()
+		cell.name = "FlagshipPreview"
+		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.clip_contents = true
+		pw = floorf(sh * 2.2)
+		cell.custom_minimum_size = Vector2(pw, sh + px(6 if cmp else 20))
+		cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		lane.add_child(cell)
+		_desk_flagship(cell, flag_hid)
 	var n_ships := maxi(1, names.size())
-	var inner := w - px(32) - px(18)
+	var inner := w - px(32) - px(18) - pw
 	var slot := inner / float(n_ships)
 	var shown := 0
 	for i in names.size():
@@ -1231,6 +1410,92 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	lane.add_child(T3.calibration_edge(k, 34.0 if cmp else 64.0, -1))
 	bay.custom_minimum_size.y = sh + px(10 if cmp else 26)
 	return well
+
+# The roster the run will start with, built as ACT_startRun and newRun build it: the Alternate plan (the desk's
+# opts.alt, from campaign.altFleetPlan) when Mastery I has unlocked it and the player picked it, else the admiral's
+# standard hulls in the picked faction's equivalents. Read-only (RULEBOOK 9.9).
+func _desk_roster(a: Dictionary) -> Dictionary:
+	var data = C.page.get("data") if C.page is Dictionary else null
+	var o = data.get("opts") if data is Dictionary else null
+	if o is Dictionary and int(o.get("ml", 0)) >= 1 and o.get("alt") is Dictionary and bool(C.run_opt.get("alt", false)) \
+			and C.ADMIRALS.has(C.picked_admiral) and a == C.ADMIRALS[C.picked_admiral]:
+		var fl := []
+		for t in o["alt"]["fleet"]: fl.append(str(t))
+		return {"fleet": fl, "mod": o["alt"].get("mod"), "alt": true}
+	var std := []
+	for t in a["start"]: std.append(str(C.equivHull(t, C.picked_faction)))
+	return {"fleet": std, "mod": null, "alt": false}
+
+# The ship newRun names flagship from that roster (campaign.ensureFlagship): the most command points, then the most
+# hull, and on a full tie the earlier ship (its sort is stable). The plan's module goes on the first carrier, as newRun
+# fits it, and counts toward that carrier's hull. Fleet-wide bonuses scale every hull alike, so they never reorder.
+func _desk_flag_hid(fleet: Array, mod) -> String:
+	var modded := -1
+	if mod != null and C.MODULES.has(mod):
+		for i in fleet.size():
+			if C.HULLS[fleet[i]].get("ab") == "launch":
+				modded = i; break
+	var best := ""; var best_rank := -INF
+	for i in fleet.size():
+		var r := _flag_rank(str(fleet[i]), [mod] if i == modded else [])
+		if best == "" or r > best_rank:
+			best = str(fleet[i]); best_rank = r
+	return best
+
+func _flag_rank(hid: String, mods := []) -> float:
+	var H: Dictionary = C.HULLS[hid]
+	var fx := []
+	for m in mods:
+		if C.MODULES.has(m): fx.append(C.MODULES[m]["fx"])
+	var hp: float = C.jsround(float(H.get("hp", 0)) * (1.0 + float(C.z0(C.sumFx(fx).get("hpPct")))))
+	return float(C.or_(H.get("cp"), 1)) * 100000.0 + hp
+
+# The desk's live flagship. desk_podium_live: null decides by itself (on in a window when the hull's model is built);
+# true or false forces it (the checks drive the podium's setup and teardown headless with it).
+var desk_podium_live = null
+var _desk_podium: Control = null
+func _desk_podium_on(hid: String) -> bool:
+	if desk_podium_live != null: return bool(desk_podium_live)
+	if DisplayServer.get_name() == "headless": return false
+	var unit := {"id": "desk_preview", "fac": C.factionOfTpl(hid), "cls": str(C.HULLS[hid].get("cls", "Frigate")), "tpl": hid, "facing": 0}
+	var path := Podium.Ship.hull_path(unit)
+	return not path.is_empty() and ResourceLoader.exists(path)
+
+# One podium for the desk, kept while the same flagship shows (a redraw reparents it, so it never reloads or snaps back),
+# freed with the page when the flagship changes or the desk closes. Reduce Motion holds it still.
+func _desk_flagship(cell: Control, hid: String) -> void:
+	var fac := str(C.factionOfTpl(hid))
+	var accent := Kit.faction_accent(fac)
+	var key := hid + "|" + accent.to_html() + "|" + str(_reduce_motion())
+	if _desk_podium != null and is_instance_valid(_desk_podium) and not _desk_podium.is_queued_for_deletion() and str(_desk_podium.get_meta("podium_key", "")) == key:
+		if _desk_podium.get_parent() != null: _desk_podium.get_parent().remove_child(_desk_podium)
+		cell.add_child(_desk_podium)
+	else:
+		_desk_podium = Podium.new()
+		_desk_podium.name = "DeskPodium"
+		cell.add_child(_desk_podium)
+		_desk_podium.setup(C, {"tpl": hid, "uid": "desk_preview", "name": str(C.HULLS[hid]["n"])}, accent, _reduce_motion())
+		_desk_podium.set_meta("podium_key", key)
+		# the podium builds on ready (off-tree pages); this runs after its own build, which was connected first
+		if _desk_podium.is_node_ready(): _calm_desk_sun(_desk_podium)
+		else: _desk_podium.ready.connect(_calm_desk_sun.bind(_desk_podium), CONNECT_ONE_SHOT)
+	_desk_podium.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+# Issue 4030: in the desk's small thumbnail the podium's Hollow Sun sat right behind the hull and outshone it. Only this
+# thumbnail's own copy is calmed (its disc, lensed arcs and warm light); the core stays black and the big podium is unchanged.
+const DESK_SUN_K := 0.4
+func _calm_desk_sun(pod: Control) -> void:
+	if not is_instance_valid(pod): return
+	for star in pod.find_children("DeadStar", "", true, false):
+		for n in star.find_children("*", "", true, false):
+			if n is MeshInstance3D and n.material_override is ShaderMaterial:
+				var m: ShaderMaterial = n.material_override
+				for pn in ["gain", "arc_gain", "photon"]:
+					var v = m.get_shader_parameter(pn)
+					if v is float: m.set_shader_parameter(pn, v * DESK_SUN_K)
+			elif n is OmniLight3D:
+				(n as OmniLight3D).light_energy *= DESK_SUN_K
+		star.set_meta("desk_calmed", DESK_SUN_K)
 
 func _run_opts_summary() -> String:
 	var bits = []
@@ -1509,6 +1774,9 @@ var _rail_host: Control
 var _rail_pending := false
 var _route_click_id := ""
 var _route_click_rect := Rect2()
+var lit_route := ""               # issue 4012: the next jump pointed at, by its row or its stop on the map (two-way hover)
+var _look_ui := {}                # the look-ahead lines under the routes (_lookahead_strip)
+var _look_cache := {}             # id -> map_intel.lookahead(id), for this column (the run does not change while it shows)
 func caps(text: String, size: float = 17, col: Color = BONE3) -> Label: return lbl(text.to_upper(), size, col, font_caps, false)
 # a well holding a block of a dialog: [PanelContainer, VBoxContainer]; bar is the left bar's colour
 func blk(bar_col: Color = Color(0, 0, 0, 0), sep: float = 5, pad_x: float = 12, pad_y: float = 9) -> Array:
@@ -1697,6 +1965,7 @@ func _nem_matters(N: Dictionary) -> bool:
 
 func _briefing_column() -> Control:
 	var H = View.header(C); var S = View.sector_notes(C); var N = View.nemesis(C); var fleet = View.fleet_rows(C)
+	_look_cache.clear(); _look_ui = {}
 	var cw = COL_W - COL_PAD * 2.0
 	var col = MarginContainer.new(); col.name = "OrdersSheet"; col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.mouse_force_pass_scroll_events = false
@@ -1776,7 +2045,9 @@ func _briefing_column() -> Control:
 	var rh = row0(8); rh.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var next_l = _plain("NEXT JUMP", "Campaign map", "label", Frames.ASH, GS.sheet_medium(), "label")
 	next_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; next_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; rh.add_child(next_l)
+	next_l.tooltip_text = _wrap_words(CampaignTips.MAP_MORE); next_l.mouse_filter = Control.MOUSE_FILTER_PASS   # issue 4012 (R177): the map card's longer words
 	var det = tbtn("Route details", 17, 28, _open_overlay.bind("route")); rh.add_child(det)
+	det.name = "RouteDetails"
 	var sc = ScrollContainer.new(); sc.name = "OrdersScroll"; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.mouse_filter = Control.MOUSE_FILTER_PASS
 	var routes_v = vbox(8); routes_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; routes_v.mouse_filter = Control.MOUSE_FILTER_IGNORE; sc.add_child(routes_v)
@@ -1785,7 +2056,12 @@ func _briefing_column() -> Control:
 	var rb = PanelContainer.new(); rb.name = "RouteBlock"; rb.mouse_filter = Control.MOUSE_FILTER_STOP
 	rb.add_theme_stylebox_override("panel", Frames.panel(k)); Frames.framed(rb)
 	var rv = vbox(8); rv.mouse_filter = Control.MOUSE_FILTER_IGNORE; rb.add_child(rv)
-	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(gap(2)); rv.add_child(_jump_button())
+	# Issue 4030 R3 (Ryan: stop over-explaining): NEXT JUMP holds the jump options and JUMP TO only. The look-ahead lines
+	# (Ahead N fights, Met this sector, No repair before boss, the hunt clock) stay built for the map's hover links but
+	# hidden; their sentences are the Route details button's hover, and the route overlay keeps the full figures.
+	_look_ui["details"] = det
+	var look := padded(_lookahead_strip(), 6); look.name = "LookAheadHost"; look.visible = false
+	rv.add_child(padded(rh, 6)); rv.add_child(sc); rv.add_child(look); rv.add_child(_jump_button())
 	v.add_child(rb)
 	# Routes first: the route scroll shows every row when it can; the fleet then scrolls in whole rows in the space left.
 	var host := Control.new()
@@ -1865,10 +2141,14 @@ func route_reward_line(r: Dictionary) -> String:
 
 func _route_row(r: Dictionary) -> Control:
 	var on = r["id"] == picked
+	var id = str(r["id"])
 	var b = Button.new(); b.name = "Route" + str(r["num"]); b.focus_mode = Control.FOCUS_ALL; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	Frames.wire_row(b, k)
 	b.add_theme_stylebox_override("focus", GS.focus_ring(k))
 	Frames.bevel(b, k)
+	# issue 4012: its stop pointed at on the map lights the row with the kit's own hover well (under the picked bar)
+	b.draw.connect(func():
+		if lit_route == id and not b.is_hovered(): b.draw_style_box(b.get_theme_stylebox("hover"), Rect2(Vector2.ZERO, b.size)))
 	if on: Frames.picked_bar(b, k)
 	var h = row0(14); b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	h.offset_left = px(18); h.offset_right = -px(12); h.offset_top = px(8); h.offset_bottom = -px(8)
@@ -1901,10 +2181,12 @@ func _route_row(r: Dictionary) -> Control:
 		tv.add_child(rw)
 	b.custom_minimum_size.y = maxf(px(ROUTE_RH), tv.get_combined_minimum_size().y + px(16))
 	tv.minimum_size_changed.connect(func(): if is_instance_valid(b): b.custom_minimum_size.y = maxf(px(ROUTE_RH), tv.get_combined_minimum_size().y + px(16)))
-	var id = str(r["id"])
 	b.pressed.connect(func():
 		map3d.clear_keyboard_preview()
 		pick_route(id))
+	# issue 4012: pointing at or focusing a row lights its stop, lane and ways on on the map; leaving lets go (read only)
+	b.mouse_entered.connect(_preview_route.bind(id)); b.focus_entered.connect(_preview_route.bind(id))
+	b.mouse_exited.connect(_unpreview_route.bind(id)); b.focus_exited.connect(_unpreview_route.bind(id))
 	Kit.wire_sound(b, "quiet")
 	b.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
@@ -1916,6 +2198,166 @@ func _route_row(r: Dictionary) -> Control:
 	b.tooltip_text = _wrap_words(str(r["what"]) + ". " + _detail_text(r))
 	_rows.append({"id": id, "btn": b, "num": numw})
 	return b
+# Issue 4012 (Wave 2C, D2 Option B): two-way hover between a route row and its stop on the map.
+func _preview_route(id: String) -> void:
+	_set_lit(id)
+	if map3d != null and map3d.has_method("preview_route"): map3d.preview_route(id)
+func _unpreview_route(id: String) -> void:
+	if lit_route != id: return
+	_set_lit("")
+	if map3d != null and map3d.has_method("preview_route"): map3d.preview_route("")
+# the map's pointer moved onto (or off) a stop: its row lights when it is a next jump
+func map_hot_changed(h: String) -> void:
+	_set_lit(h if route_num(h) > 0 else "")
+func _set_lit(id: String) -> void:
+	if id == lit_route: return
+	lit_route = id
+	for row in _rows:
+		if is_instance_valid(row["btn"]): row["btn"].queue_redraw()
+	_update_lookahead()
+
+# The look-ahead lines under the routes: the route pointed at (its row or its stop on the map), else the picked one. Two
+# lines, kept short so the route rows still fit at 130 percent. Ahead: the safest way on, and for a hurt fleet the kit's
+# warning and No repair before boss when no way on passes a repair stop (the O mark when one does). Hunter: a filled
+# diamond (he meets you there) or a hollow one (where he meets you further on), the hunt clock now, after the jump and
+# full, the kit's delta when it rises and its warning when the jump arms his strike. The lines never come and go on hover
+# (the column would move under the pointer): only their words and marks change. Their sentences are their hovers (R177).
+func _lookahead(id: String) -> Dictionary:
+	if id == "" or map3d == null or map3d.intel == null: return {}
+	if not _look_cache.has(id): _look_cache[id] = map3d.intel.lookahead(id)
+	return _look_cache[id]
+func _look_word(text: String, col: Color, f: Font = null) -> Label:
+	var l := Label.new(); l.text = text; l.add_theme_font_override("font", f if f != null else GS.sheet_body())
+	l.add_theme_font_size_override("font_size", px(17)); l.add_theme_color_override("font_color", col)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; l.autowrap_mode = TextServer.AUTOWRAP_OFF; l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
+func _look_line(nm: String) -> HBoxContainer:
+	var h := row0(8); h.name = nm; h.mouse_filter = Control.MOUSE_FILTER_PASS; h.custom_minimum_size.y = px(22)
+	return h
+func _lookahead_strip() -> Control:
+	var v := vbox(3); v.name = "LookAhead"; v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_look_ui["box"] = v
+	var route := _look_line("LookRoute")
+	route.add_child(_look_word("Ahead", Frames.ASH, GS.sheet_medium()))
+	var rw := _look_word("", GS.TEXT); rw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rw.clip_text = true; rw.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	route.add_child(rw); v.add_child(route)
+	_look_ui["route"] = route; _look_ui["route_words"] = rw
+	var fc: Dictionary = map3d.intel.fleet_condition() if map3d != null and map3d.intel != null else {}
+	if fc.get("hurt", false):   # the fleet's state, not the hover's: the mark is there for the whole column
+		var rep := _look_line("LookRepair")
+		var rm := Frames.mark(k); var rwds := _look_word("", GS.TEXT)
+		rep.add_child(rm); rep.add_child(rwds); route.add_child(rep)
+		_look_ui["repair"] = rep; _look_ui["repair_mark"] = rm; _look_ui["repair_words"] = rwds
+	var N = View.nemesis(C)
+	if not N.is_empty() and not N["dead"] and not _look_ui.has("hunt"): v.add_child(_look_hunt_line())   # else it is in his strip
+	_update_lookahead()
+	return v
+# The Hunter line: in his strip when the column shows it (it is that strip's clock row), else under the routes.
+func _look_hunt_line() -> HBoxContainer:
+	var hunt := _look_line("LookHunt")
+	var parts := {"mark": Frames.mark(k), "word": _look_word("", GS.TEXT), "now": _look_word("", GS.TEXT, font_num),
+		"arrow": Frames.mark(k, &"arrow"), "after": _look_word("", GS.TEXT, font_num), "max": _look_word("", GS.TEXT2, font_num),
+		"up": Frames.mark(k), "warn": Frames.mark(k)}
+	parts["word"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parts["word"].clip_text = true; parts["word"].text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	for key in ["mark", "word", "now", "arrow", "after", "max", "up", "warn"]:
+		parts[key].name = "Look" + str(key).capitalize(); hunt.add_child(parts[key])
+	_look_ui["hunt"] = hunt; _look_ui["hunt_parts"] = parts
+	return hunt
+func _stop_name(id: String) -> String:
+	var n = C.findNode(id)
+	return str(View.stop(C, n)["name"]) if n != null else ""
+func _plural(n: float, one: String, many := "") -> String:
+	return "%s %s" % [C.numstr(n), one if int(n) == 1 else (many if many != "" else one + "s")]
+func _update_lookahead() -> void:
+	if _look_ui.is_empty() or not is_instance_valid(_look_ui["box"]): return
+	var id := lit_route if lit_route != "" else str(picked)
+	var L := _lookahead(id)
+	(_look_ui["box"] as Control).set_meta("look_id", id)
+	var here := _stop_name(id)
+	var shop := "Growth Cradle" if C._is_chorus() else "shipyard"
+	# the way on
+	var rw: Label = _look_ui["route_words"]; var route: Control = _look_ui["route"]
+	if L.is_empty():
+		rw.text = ""; route.tooltip_text = ""
+	else:
+		var r0: Dictionary = L["routes"][0]; var st: Dictionary = r0["st"]
+		if (r0["path"] as Array).size() <= 1: rw.text = "Sector flagship"
+		else:
+			var bits: Array = [_plural(st["fights"], "fight")]
+			if not (bool(L["warn_repair"]) and _look_ui.has("repair")): bits.append(_plural(st["repairs"], "repair"))   # the warning says it
+			if int(st["fights"]) > 0: bits.append(str(st["worst_name"]))
+			rw.text = " · ".join(PackedStringArray(bits))
+		var tips: Array = []
+		for way in L["routes"]:
+			var w: Dictionary = way["st"]
+			var then: Array = []
+			for stop_id in (way["path"] as Array).slice(1): then.append(_stop_name(str(stop_id)))
+			tips.append("%s way on from %s: %s%s, %s, %s, worst %s.%s" % [way["name"], here, _plural(w["fights"], "fight"),
+				(" (%d elite)" % int(w["elites"])) if int(w["elites"]) > 0 else "", _plural(w["repairs"], "repair stop"),
+				_plural(w["shops"], shop), w["worst_name"], (" Then " + ", ".join(PackedStringArray(then)) + ".") if not then.is_empty() else ""])
+		route.tooltip_text = _wrap_words("\n".join(PackedStringArray(tips)))
+	# the Hunter and his clock
+	if _look_ui.has("hunt"):
+		var P: Dictionary = _look_ui["hunt_parts"]; var hunt: Control = _look_ui["hunt"]
+		var nk := &""; var word := ""; var col: Color = GS.TEXT2
+		if not L.is_empty():
+			if L["nem_here"]: nk = &"nem"; word = "Hunter here"; col = GS.NEM
+			elif L["arms"]: nk = &"nem_hollow" if L["nem_ahead"] else &""; word = "Strike armed"; col = GS.NEM
+			elif L["nem_ahead"]: nk = &"nem_hollow"; word = "Hunter in %d jump%s" % [int(L["nem_jumps"]), "" if int(L["nem_jumps"]) == 1 else "s"]; col = GS.NEM
+			elif not L["hunting"]: word = "Met this sector"
+			else: word = "No meeting ahead"
+		Frames.set_mark(P["mark"], nk)
+		(P["word"] as Label).text = word; (P["word"] as Label).add_theme_color_override("font_color", col)
+		var now := float(L.get("clock_now", 0.0)); var after := float(L.get("clock_after", now))
+		(P["now"] as Label).text = C.numstr(now); (P["after"] as Label).text = C.numstr(after)
+		(P["max"] as Label).text = "/ " + C.numstr(float(L.get("clock_max", 0.0)))
+		Frames.set_mark(P["up"], &"up" if after > now else &"")
+		Frames.set_mark(P["warn"], &"warn" if bool(L.get("arms", false)) else &"")
+		hunt.set_meta("arms", bool(L.get("arms", false)))
+		var tip: Array = []
+		if not L.is_empty():
+			tip.append("Hunt clock %s of %s now, %s after %s." % [C.numstr(now), C.numstr(float(L["clock_max"])), C.numstr(after), here])
+			if L["arms"]: tip.append("This jump fills the clock and arms his strike: your next fight is his.")
+			if L["nem_here"]: tip.append("The Hunter meets you at %s (filled diamond: certain now)." % here)
+			elif L["nem_ahead"]: tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (hollow diamond)." % [_stop_name(str(L["nem_node_id"])), int(L["nem_jumps"])])
+		var NN = View.nemesis(C)
+		if not NN.is_empty() and NN["strike"]: tip.append("Strike incoming: his fleet is coming, and your next fight is his.")
+		tip.append(CampaignTips.CLOCK_MORE)
+		hunt.tooltip_text = _wrap_words(" ".join(PackedStringArray(tip)))
+	# a hurt fleet and the repair before the flagship
+	if _look_ui.has("repair"):
+		var warn := bool(L.get("warn_repair", false))
+		Frames.set_mark(_look_ui["repair_mark"], &"warn" if warn else &"full")
+		(_look_ui["repair_words"] as Label).text = Map3D.NO_REPAIR if warn else ""   # a way with a repair stop: the O mark alone
+		(_look_ui["repair_words"] as Label).visible = warn
+		var fc: Dictionary = L.get("fleet", {})
+		var hull := "Fleet hull at %d%%, weakest ship at %d%%." % [int(round(float(fc.get("avg", 0.0)) * 100.0)), int(round(float(fc.get("low", 0.0)) * 100.0))]
+		(_look_ui["repair"] as Control).set_meta("warn", warn)
+		(_look_ui["repair"] as Control).tooltip_text = _wrap_words((REPAIR_MORE + " " + hull) if warn else (hull + " A way on from %s passes a repair stop before the flagship." % here))
+	_details_tip()
+
+
+# Issue 4030 R3: the hidden look-ahead lines' sentences, gathered on the Route details button's hover: the ways on, the
+# repair warning for a hurt fleet, and the Hunter's clock when his own strip is not showing it.
+func _details_tip() -> void:
+	var det = _look_ui.get("details")
+	if det == null or not is_instance_valid(det): return
+	var parts := PackedStringArray()
+	for key in ["route", "repair", "hunt"]:
+		var line = _look_ui.get(key)
+		if line == null or not is_instance_valid(line): continue
+		if key == "hunt" and not (_look_ui["box"] as Control).is_ancestor_of(line): continue   # his strip shows the clock
+		var tip := str((line as Control).tooltip_text)
+		if tip != "": parts.append(tip)
+	var text := "\n\n".join(parts) if not parts.is_empty() else "Open the route details for the picked stop."
+	det.tooltip_text = text
+	var btn = det.get_meta("button", null)
+	if btn is Control and is_instance_valid(btn):
+		(btn as Control).tooltip_text = text
+const REPAIR_MORE := "Your fleet is hurt and this way has no repair stop before the flagship."
+
 # the detail under the list for the picked route: the objective, the enemy's archetype, a modifier, the board, the estimate
 func _route_fields(r: Dictionary) -> PackedStringArray:
 	var parts: Array = []
@@ -2080,11 +2522,13 @@ func _nemesis_block(N: Dictionary, cw: float) -> Array:
 	var hd = row0(8); hd.add_child(_sheet_words("Hunter", 17, GS.NEM, true))
 	var nm = _sheet_words(str(N["full"]), 17, GS.TEXT, true); nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true
 	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hd.add_child(nm)
+	# issue 4012: the clock's pips sit in the header row; the clock row is the look-ahead's Hunter line (the clock now,
+	# after the jump pointed at or picked, and full; Strike incoming and the clock's rules are its hover, R177)
+	var pips = GS.sheet_pips(k, float(N["clock"]), GS.NEM, 10); pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pips.tooltip_text = "Hunt clock %s of %s" % [C.numstr(N["clock"]), C.numstr(N["clock_max"])]; pips.mouse_filter = Control.MOUSE_FILTER_PASS
+	hd.add_child(pips)
 	hd.add_child(tbtn("Dossier", 17, 24, func(): _open_overlay("dossier"))); tv.add_child(hd)
-	var clock = row0(12); clock.add_child(GS.sheet_pips(k, float(N["clock"]), GS.NEM, 10))
-	clock.add_child(_baseline_row([["Hunt clock ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock"]), font_num, 17, GS.TEXT], [" of ", GS.sheet_body(), 17, GS.TEXT2], [C.numstr(N["clock_max"]), font_num, 17, GS.TEXT]], 24))
-	if N["strike"]: clock.add_child(_sheet_words("Strike incoming", 17, GS.NEM))
-	tv.add_child(clock)
+	tv.add_child(_look_hunt_line())
 	return [p, p.get_combined_minimum_size().y / k]
 
 # One fleet row (D2): the ship's silhouette, its name, a thin hull bar and the hull figures.
@@ -2243,6 +2687,7 @@ func _map_key() -> Control:
 	body.add_child(_key_mark("ember", "A route you can fly now."))
 	body.add_child(_key_mark("pale", "Every other route. Fainter: cut off. Flown routes are hidden."))
 	body.add_child(_key_mark("nem", "The Hunter meets you at this stop. Point at it for his callout."))
+	body.add_child(_key_mark("nem_hollow", "Hollow: where he meets you on the way you point at, if you win on."))
 	var NK = View.nemesis(C)
 	if not NK.is_empty():   # issue 3809: the column shows the Hunter only when he matters; his Dossier is always here
 		var nrow = row0(12); nrow.add_child(tl("Hunter: " + str(NK["full"]), 17, 28, GS.NEM, GS.sheet_medium(), true))
@@ -2321,6 +2766,7 @@ func _key_mark(kind: String, text: String) -> Control:   # one row of the key: t
 		if kind == "marker": Frames.marker(m, ctr, k, "1", font_num_b, true)
 		elif kind == "ember": m.draw_line(Vector2(0, ctr.y), Vector2(m.size.x, ctr.y), GS.MAP_EMBER, max(2.0, px(2.5)), false)
 		elif kind == "pale": m.draw_line(Vector2(0, ctr.y), Vector2(m.size.x, ctr.y), Color(GS.TEXT, GS.PALE), max(1.0, px(1)), false)
+		elif kind == "nem_hollow": Frames.nem_diamond(m, ctr, px(6), false, k)
 		else: GS.diamond(m, ctr, px(5), GS.NEM))
 	h.add_child(m)
 	var p = para(text, 17, 24, GS.TEXT2, OVER_W - COL_PAD * 2.0 - 56.0, 2); p[0].size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(p[0])
@@ -3401,12 +3847,29 @@ func _modal(md: Dictionary) -> void:
 					var option: Dictionary = C.VICTORY_REWARDS[id]
 					add(v, choice(option.n, option.d, "rewardNext", id, acts))
 				v.add_child(_modal_rule())
+			var extra_line: String = str(d.get("extra", ""))
 			if not sm.is_empty():
 				var tally: String = C.numstr(sm["kills"]) + " enemy ship" + ("" if int(sm["kills"]) == 1 else "s") + " destroyed in " + C.numstr(sm["rounds"]) + " round" + ("" if float(sm["rounds"]) == 1 else "s") + "."
+				var pay_tip := ""
 				if victory and not finale:
+					# Issue 4030 R3 (Ryan: one clean credit total): battle pay and the node's spoils read as one figure; the split
+					# is the line's hover.
 					var biomass: bool = d.get("econ") is Dictionary and d["econ"].has("bio")
-					tally += " " + c("Battle pay +", VERD) + n_(C.numstr(d["econ"]["bio"] if biomass else d["credits"]), VERD) + c(" biomass." if biomass else " credits.", VERD)
-				v.add_child(rich(tally, 17))
+					var unit: String = " biomass" if biomass else " credits"
+					var pay := float(d["econ"]["bio"] if biomass else d["credits"])
+					var split := _spoils_split(extra_line, unit)
+					var spoils: float = split[0]
+					extra_line = split[1]
+					var spoil_parts: Array = split[2]
+					tally += " " + c("+", VERD) + n_(C.numstr(pay + spoils), VERD) + c(unit + ".", VERD)
+					var tip_bits := PackedStringArray(["Battle pay +" + C.numstr(pay)])
+					for sp in spoil_parts:
+						tip_bits.append(str(sp["label"]) + " +" + C.numstr(float(sp["amount"])))
+					pay_tip = " · ".join(tip_bits) + unit + "."
+				var tally_lbl := rich(tally, 17)
+				tally_lbl.name = "VictoryTally"
+				tally_lbl.tooltip_text = pay_tip
+				v.add_child(tally_lbl)
 			var fates := PackedStringArray()
 			var lost := PackedStringArray()
 			if victory and not sm.get("lost", []).is_empty():
@@ -3424,7 +3887,7 @@ func _modal(md: Dictionary) -> void:
 			var econ: Dictionary = d["econ"] if d.get("econ") is Dictionary else {}   # issue 1178: faction economies on the victory card
 			if econ.has("cullet"): p.call("Cullet from the lost glass: +" + C.numstr(econ["cullet"]) + " credits.", VERD)
 			if econ.has("core"): p.call("Mind-stamp recovered: the " + str(C.HULLS[econ["core"]]["n"]) + " can be rebuilt at a shipyard.", VERD)
-			if d.get("extra", "") != "": p.call(d["extra"], VERD)
+			if extra_line != "": p.call(extra_line, VERD)
 			for line in d.get("weaknessConfirmed", []): p.call(line, VERD)
 			var report_data := AfterAction.source(sm, R)
 			var report_host: VBoxContainer = v
@@ -3622,6 +4085,35 @@ func _refit_fit_choices(v: VBoxContainer, module_id, action: String, prefix: Str
 			v.add_child(lbl(str(ship["name"]) + ": " + C.fitBlock(ship, module_id), 17, BONE3))
 	else:
 		v.add_child(ships)
+
+# Issue 4030 R3: fold the node's "Spoils: +N <unit>." and any "Vault spoils: +N <unit>." clauses (campaign.gd winBattle)
+# into [total_spoils, the rest of the extra line, matched parts], so the victory card shows one total with the split on
+# hover. Only spoils in the same purse fold in; unrelated clauses (field repair, vault refit) stay visible.
+static var _spoils_re: RegEx = null   # not GPU: compiled text pattern
+
+
+static func _spoils_split(extra: String, unit: String) -> Array:
+	if _spoils_re == null:
+		_spoils_re = RegEx.create_from_string("(?:^|(?<=\\s))(Vault spoils|Spoils): \\+([0-9][0-9,.]*)( [a-z]+)\\.")
+	var total := 0.0
+	var parts: Array[Dictionary] = []
+	var keep := ""
+	var pos := 0
+	for m in _spoils_re.search_all(extra):
+		if m.get_string(3) != unit:
+			continue
+		keep += extra.substr(pos, m.get_start() - pos)
+		pos = m.get_end()
+		var amt := float(m.get_string(2).replace(",", ""))
+		total += amt
+		parts.append({"label": m.get_string(1), "amount": amt})
+	if parts.is_empty():
+		return [0.0, extra, []]
+	keep += extra.substr(pos)
+	while keep.contains("  "):
+		keep = keep.replace("  ", " ")
+	return [total, keep.strip_edges(), parts]
+
 
 # Issue 1402, layout A (Ryan's pick): the wreck ledger list. Picks are preview only until Confirm salvage.
 const WreckLedger = preload("res://ui/campaign/wreck_ledger.gd")

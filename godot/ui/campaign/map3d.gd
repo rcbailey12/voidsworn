@@ -45,12 +45,31 @@ const ModalFocus = preload("res://ui/theme/modal_focus.gd")
 const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory markers and the Hunter callout
 const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Nemesis, read only
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
-const BACKDROP_K := 0.5       # the backdrop's strength in the Briefing build ("dimmed about half")
+const NO_REPAIR := "No repair before boss"   # issue 4012: the hurt-fleet warning's words, with the kit's warning shape
+const BACKDROP_K := 0.7       # the backdrop's strength (issue 4030: lifted from 0.5 so the nebula and stars read; the core stays black)
 const LAYER_AHEAD := 2        # render layer of the stops further on (lit by the Hollow Sun at TIER_LIGHT[1])
 const LAYER_BEHIND := 4       # render layer of the stops behind you or cut off (TIER_LIGHT[2])
 const LAYER_SCENERY := 8
 var region_scenery: Node3D
-const TIER_LIGHT := [1.0, 0.75, 0.375]   # cut-off stops have half the ahead brightness
+const TIER_LIGHT := [1.0, 0.92, 0.70]   # issue 4030 R3: floors raised again so stops further on and behind you read as lit miniatures
+# Issue 4030 (Ryan Dec 15: the map was nearly black): the sector's ambient and fill never drop below these, so stops,
+# stations and the fleet read in every sector; the Hollow Sun's core and disc are unshaded and stay black and crisp.
+const AMBIENT_FLOOR := 0.55
+const FILL_FLOOR := 0.5
+const LIGHT_LIFT := 1.35
+# Issue 4030 R3 (Ryan Dec 16: "no node pads ... just like lit miniatures and making those more clear"): a key light and a
+# brighter rim reach only the stops and the fleet (render layer 1 and the two tier layers), never the scenery, so every
+# miniature reads off dark space while the nebula, the planets and the Hollow Sun's black core keep their own light.
+# The sector's cool fill (_fill) shares the same mask; the scenery keeps its own LAYER_SCENERY fill (_build_region).
+const MINI_KEY := 1.15        # the miniatures' key light, from the camera side and above
+const MINI_RIM := 1.1         # the back rim on the miniatures (was the shared 0.6 rim)
+const MINI_MASK := 1 | LAYER_AHEAD | LAYER_BEHIND
+const LANE_AHEAD := 0.45      # issue 4030 R3: a route you cannot take yet reads crisp, well above GS.PALE (0.25) on dark space
+const LANE_LIT := 0.62        # the routes through the stop pointed at
+const LANE_LOOK := 0.72       # issue 4012: a pointed-at jump's ways on, kept above LANE_LIT so they still read brighter
+const LANE_W := 0.9           # design px of an ordinary route line (was 0.6)
+const LANE_NEXT := 1.55       # design px of an ember lane to a next jump (was 1.25)
+const LANE_HOT := 2.1         # design px of the next jump's lane while it is pointed at (was 1.75)
 const TIER_SCALE := [1.0, 0.85, 0.425]
 var ui                        # campaign_ui.gd
 var intel
@@ -83,6 +102,10 @@ var _sync_lights: Array = []  # lights that pulse in step (the Hegemony look)
 var _debris: Node3D = null
 var _hot := ""
 var _routes: Array = []       # routes through the hovered node (map_intel.routes_through)
+var _look := {}               # issue 4012: the hovered stop's look-ahead (map_intel.lookahead), next jumps included
+var _hot_by_row := false      # the hovered stop came from its route row on the rail (two-way row and map hover)
+var nem_ghost_marks := {}     # id -> where the hollow diamond (a projected Hunter meeting) was drawn last frame
+var warn_marks := {}          # id -> where the No repair before boss warning was drawn last frame
 var _danger := {}             # id -> danger dict (cached per refresh)
 var _focus := 0
 var _kb := -1                 # the stop the arrow keys are on (an index into _kb_order)
@@ -127,6 +150,8 @@ var _queued_jump := false   # a Jump pressed during loading; it jumps to the con
 var _queued_id := ""        # the stop the queued Jump confirmed; the jump runs only if it is still the pick and still offered
 var sector_world: Node3D
 var _fill: DirectionalLight3D
+var _rim: DirectionalLight3D      # issue 4030: a soft back light that rims stops, stations and the fleet
+var _mini_key: DirectionalLight3D # issue 4030 R3: the miniatures' own key light (MINI_MASK only)
 var reduce_motion := false
 var reduce_flashing := false
 var _sun_body := {}
@@ -164,7 +189,12 @@ func _ready() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY   # metal plating picks up the nebula and the stars
 	env.adjustment_enabled = true; env.adjustment_contrast = 1.06; env.adjustment_saturation = 1.08
 	var we = WorldEnvironment.new(); we.environment = env; vp.add_child(we)
-	_fill = DirectionalLight3D.new(); _fill.rotation_degrees = Vector3(-38, 150, 0); _fill.light_color = Color(0.62, 0.72, 1.0); vp.add_child(_fill)
+	_fill = DirectionalLight3D.new(); _fill.rotation_degrees = Vector3(-38, 150, 0); _fill.light_color = Color(0.62, 0.72, 1.0)
+	_fill.light_cull_mask = MINI_MASK; vp.add_child(_fill)
+	_rim = DirectionalLight3D.new(); _rim.basis = Basis.looking_at(Vector3(0.25, -0.5, 0.83), Vector3.UP)
+	_rim.light_color = Color(0.86, 0.9, 1.0); _rim.light_energy = MINI_RIM; _rim.light_cull_mask = MINI_MASK; vp.add_child(_rim)
+	_mini_key = DirectionalLight3D.new(); _mini_key.name = "MiniatureKey"; _mini_key.basis = Basis.looking_at(Vector3(-0.35, -0.8, -0.48), Vector3.UP)
+	_mini_key.light_color = Color(1.0, 0.95, 0.88); _mini_key.light_energy = MINI_KEY; _mini_key.light_cull_mask = MINI_MASK; vp.add_child(_mini_key)
 	cam = Camera3D.new(); cam.fov = 36.0; cam.near = 0.5; cam.far = 4000.0; vp.add_child(cam)
 	sheet_veil = TextureRect.new(); sheet_veil.texture = GS.sheet_veil(); sheet_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	sheet_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); sheet_veil.anchor_right = 0.43; sheet_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(sheet_veil)
@@ -366,7 +396,7 @@ func _wreck(fac: String, cls: String, length: float) -> Node3D:
 	return root
 # a soft cool fill from the camera's side onto a real hull whose far side the Hollow Sun leaves black
 func _hull_fill(parent: Node3D, at: Vector3, rng: float) -> void:
-	var l = OmniLight3D.new(); l.light_color = Color(0.75, 0.82, 1.0); l.light_energy = 1.6; l.omni_range = rng; l.omni_attenuation = 1.2
+	var l = OmniLight3D.new(); l.light_color = Color(0.75, 0.82, 1.0); l.light_energy = 2.4; l.omni_range = rng; l.omni_attenuation = 1.2
 	l.position = at; l.shadow_enabled = false; parent.add_child(l)
 func _code_for(fac: String, cls: String) -> String:
 	if not ResourceLoader.exists(HT_PATH): return ""
@@ -388,7 +418,8 @@ func _build(sig: String) -> void:
 	sys = System.new(); sys.rng = _rng; sys.q = 1.0 if quality != "low" else 0.0; sys.backdrop_k = BACKDROP_K
 	sys.set_sector(int(C.RUN["sector"]))
 	sys.region = str(m.get("region", ""))
-	env.ambient_light_energy = sys.approach["ambient"]; _fill.light_energy = sys.approach["fill"]
+	env.ambient_light_energy = maxf(AMBIENT_FLOOR, float(sys.approach["ambient"]) * LIGHT_LIFT)
+	_fill.light_energy = maxf(FILL_FLOOR, float(sys.approach["fill"]) * LIGHT_LIFT)
 	props = Props.new(sys); _drones.clear()
 	sector_world = World.new(); root3.add_child(sector_world)
 	var shell := get_tree().root.get_node_or_null("Main")
@@ -1270,9 +1301,9 @@ func _add_node(n: Dictionary) -> void:
 				top = 3.2
 	# a soft cool fill over built stops, so their plating reads on the side away from the Hollow Sun
 	if needs_fill:
-		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 2.4; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
+		var fl = OmniLight3D.new(); fl.light_color = Color(0.7, 0.78, 1.0); fl.light_energy = 3.4; fl.omni_range = 16.0; fl.omni_attenuation = 1.1
 		fl.position = Vector3(3.0, 5.0, 4.5); fl.shadow_enabled = false; obj.add_child(fl)
-		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.9, 0.78); ky.light_energy = 1.1; ky.omni_range = 15.0; ky.omni_attenuation = 1.0   # a faint key from the camera's side
+		var ky = OmniLight3D.new(); ky.light_color = Color(1.0, 0.9, 0.78); ky.light_energy = 2.0; ky.omni_range = 15.0; ky.omni_attenuation = 1.0   # a key from the camera's side
 		ky.position = Vector3(-2.0, 7.0, 8.0); ky.shadow_enabled = false; obj.add_child(ky)
 		fl.light_energy *= float(sys.approach["local_fill"]); ky.light_energy *= float(sys.approach["local_fill"])
 	# no ring, halo or hover glow under a stop (the Briefing build): the list and the map's words say what you can do there
@@ -1357,7 +1388,7 @@ func _add_lane(a: String, b: String) -> void:
 	var A = _nodes[a]["pos"]; var B = _nodes[b]["pos"]
 	var curve: Curve3D = sys.lane_curve(A, B); var L := curve.get_baked_length()
 	var trim_a = _nodes[a]["ring_r"] * 1.05; var trim_b = _nodes[b]["ring_r"] * 1.05
-	var mat = sys.mat("LANE_FLAT", {"col": Color(GS.BONE, GS.PALE), "px": 0.6})
+	var mat = sys.mat("LANE_FLAT", {"col": Color(GS.BONE, GS.PALE), "px": LANE_W})
 	var mi = sys.mi(sys.route_ribbon(curve, 1.6, trim_a, trim_b), mat, Vector3(0, 0.12, 0)); mi.extra_cull_margin = L
 	root3.add_child(mi)
 	_lanes[a + ">" + b] = {"a": a, "b": b, "mi": mi, "mat": mat}
@@ -1367,7 +1398,7 @@ func _add_entry_lanes() -> void:
 	for n in C.RUN["map"]["cols"][0]:
 		if not _nodes.has(n["id"]): continue
 		var curve: Curve3D = sys.lane_curve(from, _nodes[n["id"]]["pos"]); var L := curve.get_baked_length()
-		var mat = sys.mat("LANE_FLAT", {"col": Color(GS.MAP_EMBER, 1.0), "px": 1.25})
+		var mat = sys.mat("LANE_FLAT", {"col": Color(GS.MAP_EMBER, 1.0), "px": LANE_NEXT})
 		var mi = sys.mi(sys.route_ribbon(curve, 1.6, 2.0, _nodes[n["id"]]["ring_r"] * 1.05), mat, Vector3(0, 0.12, 0)); mi.extra_cull_margin = L
 		root3.add_child(mi)
 		_lanes["@>" + str(n["id"])] = {"a": "@", "b": str(n["id"]), "mi": mi, "mat": mat}
@@ -1494,7 +1525,9 @@ func _refresh() -> void:
 	_kb_order.sort_custom(func(a, b):
 		var na = _nodes[a]["n"]; var nb = _nodes[b]["n"]
 		return float(na["col"]) < float(nb["col"]) if float(na["col"]) != float(nb["col"]) else float(na["y"]) < float(nb["y"]))
-	if _hot != "" and not av.has(_hot): _routes = intel.routes_through(_hot)
+	if _hot != "":
+		_look = intel.lookahead(_hot)
+		_routes = _look.get("routes", []) if not av.has(_hot) else []
 	_paint_lanes()
 	var fsig = _fleet_sig()
 	if token != null and fsig != _token_sig and not _flying:   # the fleet changed (a hull bought, sold or lost): redraw the token
@@ -1581,12 +1614,17 @@ func _paint_lanes() -> void:
 	var C = _C()
 	if C == null or C.RUN == null: return
 	var R = C.RUN; var av = _avail(); var lit = _route_lanes(); var kk = float(ui.k) if ui != null and ui.get("k") != null else 1.0
+	# issue 4012: a next jump pointed at (on the map or its row) lights its own lane wider, its ways on brighter, and mutes
+	# the branches only its sibling jumps reach: what choosing it leaves behind
+	var hot_next: bool = _hot != "" and av.has(_hot) and not _look.is_empty()
+	var look_lanes: Dictionary = _look.get("lanes", {}) if hot_next else {}
+	var keep: Dictionary = _look.get("keep", {}) if hot_next else {}
 	var current_col = int(_nodes[R["pos"]]["n"]["col"]) if R.get("pos") != null and _nodes.has(R["pos"]) else -1
 	for k in _lanes:
 		var L = _lanes[k]
 		if L["a"] == "@":
 			if L.has("mi"): L["mi"].visible = R.get("pos") == null and av.has(L["b"])
-			L["mat"].set_shader_parameter("col", for_screen(Color(GS.MAP_EMBER, 1.0))); L["mat"].set_shader_parameter("px", 1.25 * kk)
+			L["mat"].set_shader_parameter("col", for_screen(Color(GS.MAP_EMBER, 1.0))); L["mat"].set_shader_parameter("px", LANE_NEXT * kk)
 			continue
 		var A = _nodes[L["a"]]["n"]; var Bn = _nodes[L["b"]]["n"]
 		var behind = int(A["col"]) < current_col
@@ -1595,11 +1633,15 @@ func _paint_lanes() -> void:
 		var nxt = R.get("pos") == L["a"] and av.has(L["b"])
 		var ahead = _reachable.has(L["a"]) and _reachable.has(L["b"])
 		var past = not trav and not nxt and not ahead
-		var col = pale(GS.PALE); var w = 0.6
+		var col = pale(LANE_AHEAD); var w = LANE_W   # issue 4030 R3: crisp, readable lanes ahead (GS.PALE was 0.25 at 0.6 px)
 		if trav or past: col = pale(GS.PALE_CUT)
-		elif lit.has(k): col = pale(0.5)
-		if nxt: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
-		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = 1.25
+		elif lit.has(k): col = pale(LANE_LIT)
+		if hot_next and not trav and not past:
+			if look_lanes.has(k): col = pale(LANE_LOOK)
+			elif not keep.has(L["a"]): col = pale(GS.PALE_CUT)
+		if nxt: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = LANE_NEXT
+		if nxt and hot_next and L["b"] == _hot: w = LANE_HOT
+		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = LANE_NEXT
 		L["mat"].set_shader_parameter("col", col); L["mat"].set_shader_parameter("px", w * kk)
 
 func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where the fleet is and settles back over the chart
@@ -1787,6 +1829,8 @@ func _draw_overlay() -> void:
 	_icon_hits.clear()
 	_body_hits.clear()
 	_nem_marks.clear()
+	nem_ghost_marks.clear()
+	warn_marks.clear()
 	nem_callout_rect = Rect2()
 	_exit_gate_marker_drawn = false
 	_exit_gate_marker_pos = Vector2.ZERO
@@ -1831,6 +1875,10 @@ func _draw_overlay() -> void:
 				var icon_box = Rect2(tp - Vector2.ONE * icon_half, Vector2.ONE * icon_half * 2.0)
 				taken.append(icon_box); _words.append(icon_box)
 				_icon_hits[id] = icon_box
+			var ghost: bool = not d["nem"] and _ghost_ids().has(id)
+			if ghost:   # issue 4012: where the look-ahead projects his meeting on the way pointed at (hollow: not yet certain)
+				Frames.nem_diamond(overlay, tp + Vector2(0, -20.0 * s), 6.0 * s, false, s)
+				nem_ghost_marks[id] = tp + Vector2(0, -20.0 * s)
 			if d["nem"]:
 				GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
 				_nem_marks[id] = tp + Vector2(0, -20.0 * s)
@@ -1907,6 +1955,10 @@ func _draw_overlay() -> void:
 		var num = int(ui.route_num(id)) if ui.has_method("route_num") else i + 1   # the same number as its row
 		Frames.marker(overlay, at + Vector2(m, m) * 0.5, s, str(num if num > 0 else i + 1), ui.font_num_b, id == str(ui.picked))
 		GS.halo_text(overlay, f20, Vector2(at.x + m + gp, at.y + m * 0.5 + (f20.get_ascent(fs) - f20.get_descent(fs)) * 0.5), nm, fs, GS.TEXT, s)
+		if id == _hot and bool(_look.get("warn_repair", false)) and not _flying:   # issue 4012: a hurt fleet, no repair on any way on
+			var wc := Vector2(at.x + cw + Frames.T3.MARK_SIZE * s * 0.5 + 6.0 * s, at.y + m * 0.5)
+			Frames.T3.draw_warn(overlay, wc, s)
+			warn_marks[id] = wc
 	if _flying:
 		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
 		var w3 = _text_width(f14, int(17 * s), t2)
@@ -2010,7 +2062,7 @@ func _update_card() -> void:
 	var C = _C()
 	if _hot == "" or _flying or not _nodes.has(_hot) or _controls_covered() or C.RUN.get("pos") == _hot:
 		card.visible = false; return
-	if _avail().has(_hot) and (_hot_by_key or _hot == str(ui.picked)):
+	if _avail().has(_hot) and (_hot_by_key or _hot_by_row or _hot == str(ui.picked)):
 		card.visible = false; return
 	if _nem_callout_on():
 		card.visible = false; return
@@ -2071,16 +2123,43 @@ func _fill_card(n: Dictionary) -> void:
 				t = "Richest way on: " + ", ".join(PackedStringArray(pay))
 			t += ", worst " + str(st["worst_name"])
 			add.call(t, GS.TEXT2)
-			if fc["hurt"] and not st["repair_before_boss"]: add.call("Your fleet is hurt and this way has no repair stop before the flagship.", GS.TEXT2)
+			if fc["hurt"] and not st["repair_before_boss"]:   # issue 4012 (R177): the warning shape and three words; the sentence is on the rail's hover
+				var wr = HBoxContainer.new(); wr.name = "NoRepair"; wr.add_theme_constant_override("separation", ui.px(8)); wr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				wr.add_child(Frames.mark(ui.k, &"warn")); wr.add_child(ui.tl(NO_REPAIR, 17, 24, GS.TEXT)); card_box.add_child(wr)
 
 # ---------------- input: hover previews a stop, click picks a route, double-click or Enter and Space fly it ----------------
 func _set_hot(h: String) -> void:
+	if h == "": _hot_by_row = false
 	if h == _hot: return
 	_hot = h
 	var next = h != "" and _avail().has(h)
-	_routes = intel.routes_through(h) if (h != "" and intel != null and not next) else []
+	# issue 4012: the look-ahead (pure, RULEBOOK 9.9) for any stop pointed at; the tip card keeps its routes for stops further on
+	_look = intel.lookahead(h) if (h != "" and intel != null) else {}
+	_routes = _look.get("routes", []) if not next else []
 	_paint_lanes()
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if next else Control.CURSOR_ARROW
+	if is_instance_valid(ui) and ui.has_method("map_hot_changed"): ui.map_hot_changed(h)   # the matching route row lights
+
+# Issue 4012: a route row on the rail is pointed at or focused: its stop, lane and ways on light on the map, as if the
+# pointer rested on the stop (no tip card: the row's own hover explains it). "" lets go, only of a row's own preview.
+func preview_route(id: String) -> void:
+	if _flying or backdrop or loading or intel == null: return
+	if id == "":
+		if _hot_by_row: _set_hot("")
+		return
+	if not _nodes.has(id): return
+	_hot_by_key = false
+	_set_hot(id)
+	_hot_by_row = true
+
+# the stops where the hollow diamond goes: the projected meeting on each way shown for the next jump pointed at
+func _ghost_ids() -> Dictionary:
+	var out := {}
+	if _look.is_empty() or _flying: return out
+	for r in _look.get("routes", []):
+		var nid := str(r.get("nem", {}).get("nem_node_id", ""))
+		if nid != "": out[nid] = true
+	return out
 
 func clear_keyboard_preview() -> void:
 	if not _hot_by_key: return
@@ -2126,7 +2205,7 @@ func _gui_input(e: InputEvent) -> void:
 		if _drag:
 			var a = _ground(_drag_at); var b = _ground(e.position); _drag_at = e.position
 			pan_by(a - b); accept_event(); return
-		_hot_by_key = false; _set_hot(_node_at(e.position))
+		_hot_by_key = false; _hot_by_row = false; _set_hot(_node_at(e.position))
 	elif e is InputEventMouseButton:
 		if e.button_index in [MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 			_drag = e.pressed; _drag_at = e.position; accept_event()

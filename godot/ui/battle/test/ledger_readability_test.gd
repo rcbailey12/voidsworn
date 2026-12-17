@@ -161,7 +161,7 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 			bs_min = minf(bs_min, float(it["size"]))
 			if str(it["role"]) not in ["name", "action", "enemy_actor_heading"]:
 				check(false, "%s: Big Shoulders only for names, the action and the enemy card title ('%s')" % [label, it["t"]])
-		if nm == "TEXT3" and str(it["role"]) not in ["join", "enemy_paused", "enemy_paused_gun", "enemy_paused_order"]:
+		if nm == "TEXT3" and str(it["role"]) != "join":
 			check(false, "%s: TEXT3 only for joining words and paused orders ('%s', role %s)" % [label, it["t"], it["role"]])
 		if nm == "GLACIER" and str(it["role"]) != "shield":
 			check(false, "%s: Glacier only for shield readouts ('%s')" % [label, it["t"]])
@@ -319,9 +319,15 @@ func _run() -> void:
 		pt["side"] = "enemy"
 		h.pin_target(pt, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var card_words := " ".join(h.target_card.items.map(func(it): return str(it.t)))
-		check("Expected volley: 16 dmg (" in card_words and "7 shield" in card_words and "9 hull)" in card_words and "73 / 80" in words, "%s: H6-B card shows plain damage split and H8 deck shows actual shield pool" % tag)
+		# Issue 3999 (R177): the footer says the total; its split moved to the footer's tip and onto the SH and HULL meters
+		# (shield pool 46 -> 39 after 7, hull 120 -> 111 after 9).
+		var card_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
+		var card_list: Array = h.target_card.items.map(func(it): return str(it.t))
+		check("EXPECTED VOLLEY" in card_list and "16" in card_list and "7 to shields, 9 to hull." in card_tips and "39" in card_words and "111" in card_words
+			and "73 / 80" in words, "%s: H6-B card shows the volley total, its split on the meters and in the tip, and H8 deck shows actual shield pool" % tag)
 		if sz.y == 1080:
 			check("Fire for effect" in words, "1080p: Command keeps its full standing name")
+		h.unpin_target()   # issue 4030: a pinned card hides the deck's weapon strip and folds the Log, checked below unpinned
 		_badges(h.ledger, tag)
 		_log_states(h, tag)
 		if sz.y == 1080:
@@ -336,7 +342,9 @@ func _run() -> void:
 		h.set_target(bare)
 		h.pin_target(bare, Vector2(sz.x * 0.65, sz.y * 0.42))
 		var hull_words := " ".join(h.target_card.items.map(func(it): return str(it.t))).to_lower()
-		check("expected volley: 16 dmg, all to hull" in hull_words and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
+		var hull_tips := " ".join(h.target_card.hits.map(func(x): return str(x.get("tip", ""))))
+		var hull_list: Array = h.target_card.items.map(func(it): return str(it.t))
+		check("EXPECTED VOLLEY" in hull_list and "16" in hull_list and "All to hull." in hull_tips and not "0 shield" in hull_words and not "shield," in hull_words, "%s: unshielded preview says all to hull" % tag)
 		h.unpin_target()
 		h.set_target(target())
 		h.ledger.ensure_layout()
@@ -448,9 +456,14 @@ func _badges(ledger, tag: String) -> void:
 	var caps: Array = ledger.marks.filter(func(m): return m.k == "panel" and str(m.style) in ["keycap", "keycap_dim"])
 	check(keys.all(func(it): return caps.any(func(m): return Rect2(m.r).grow(1).encloses(ledger.item_rect(it)))),
 		tag + " each key sits on its own keycap pill, never jammed against the button edge")
-	var footer: Array = ledger.items.filter(func(it): return it.t in ["End ship", "Next ship", "Space", "Tab"])
-	check(footer.size() == 4 and footer.all(func(it): return it.y + it.asc == footer[0].y + footer[0].asc),
-		tag + " ship commands share a baseline and print each shortcut once")
+	# Issue 4030: End ship is the bottom commit row when no plan is open, else a grid order beside Next ship; either way a
+	# grid order's label sits on its keycap's baseline and each shortcut prints once.
+	var ok_base := true
+	for pair in [["End ship", "Space"], ["Next ship", "Tab"]]:
+		var lab: Array = ledger.items.filter(func(it): return it.t == pair[0])
+		var key: Array = ledger.items.filter(func(it): return it.t == pair[1])
+		ok_base = ok_base and key.size() == 1 and (lab.is_empty() or lab[0].y + lab[0].asc == key[0].y + key[0].asc)
+	check(ok_base, tag + " ship commands share a baseline with their keys and print each shortcut once")
 
 
 func _battle_scales() -> void:
@@ -493,17 +506,19 @@ func _battle_scales() -> void:
 			feed(h, {"card": card, "ship": ship("Unyielding Oath", "Vigil", weapons(), orders(true))})
 			measure(h, tag + " unplanned")
 			_badges(h.ledger, tag)
-			var cells: Dictionary = _order_cells(h.ledger)
 			check(not acts(h).has("confirm") and h.ledger.marks.all(func(m): return m.k != "action"), tag + " no plan to confirm")
 			card = card_fire()
 			card["keys"] = "Enter plays · Backspace undoes · Esc clears"
 			h.set_card(card)
 			measure(h, tag + " planned")
 			_badges(h.ledger, tag)
-			check(_order_cells(h.ledger) == cells and h.ledger.hits.any(func(hit): return hit.act == "confirm" and hit.primary)
+			var planned_cells: Dictionary = _order_cells(h.ledger)
+			var conf: Array = h.ledger.hits.filter(func(hit): return hit.act == "confirm" and hit.primary)
+			check(not conf.is_empty() and planned_cells.values().all(func(r): return Rect2(r).end.y <= Rect2(conf[0].r).position.y)
+				and is_equal_approx(Rect2(planned_cells.end).position.y, Rect2(planned_cells.next).position.y)
 				and h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN" and it.col == GS.ON_EMBER)
 				and h.ledger.items.any(func(it): return it.t == "End ship" and it.col == GS.TEXT2)
-				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Confirm Plan outranks fixed End ship")
+				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Confirm Plan is the bottom row; End ship steps into the grid, quiet")
 			var words: String = " ".join(h.ledger.items.map(func(it): return it.t))
 			# Issue 3370 run 5: with Teaching tips off the plan's keys are the keycaps on its buttons, each once, and
 			# no key row; Teaching tips on adds the one-line key row back.
@@ -512,8 +527,10 @@ func _battle_scales() -> void:
 			card["teach"] = true
 			h.set_card(card)
 			h.ledger.ensure_layout()
-			check(h.ledger.items.filter(func(it): return it.role == "keys").size() == 1 and _order_cells(h.ledger) == cells,
-				tag + " Teaching tips on adds the plan key row without moving End ship or Next ship")
+			var taught: Dictionary = _order_cells(h.ledger)
+			check(h.ledger.items.filter(func(it): return it.role == "keys").size() == 1
+				and is_equal_approx(Rect2(taught.end).position.y, Rect2(taught.next).position.y),
+				tag + " Teaching tips on adds the plan key row; End ship and Next ship keep their shared row")
 			card.erase("teach")
 			h.set_card(card)
 			h.ledger.ensure_layout()
@@ -524,7 +541,8 @@ func _battle_scales() -> void:
 				if hit.act in ["confirm", "rotl", "rotr", "end", "next"]:
 					h.ledger._gui_input(_click(hit.r.get_center()))
 			h.action.disconnect(record)
-			check(emitted == ["confirm", "rotl", "rotr", "end", "next"], tag + " command clicks send the original actions (%s)" % str(emitted))
+			emitted.sort()
+			check(emitted == ["confirm", "end", "next", "rotl", "rotr"], tag + " command clicks send the original actions (%s)" % str(emitted))
 			await _forecast(b, tag)
 			await _dialogs(b, tag)
 		h.queue_free()
@@ -777,6 +795,7 @@ func _ship_art() -> void:
 
 func _log_states(h, tag: String) -> void:
 	var L = h.ledger
+	L.ensure_layout()
 	check(L.log_r.end.y < L.sheet_r.position.y and L.items.filter(func(it): return it.role == "log").size() == 4,
 		"%s: floating log defaults to three lines above the shelf" % tag)
 	check(is_equal_approx(L.dark_at(L.log_r.get_center()), Brand.KEEL_LOG_VEIL) and L.dark_at(L.sheet_r.get_center()) > 1.8 * Brand.KEEL_LOG_VEIL,
@@ -806,7 +825,6 @@ func _log_states(h, tag: String) -> void:
 
 func _fixed_orders(h, tag: String) -> void:
 	var L = h.ledger
-	var first := _order_cells(L)
 	var card := card_fire()
 	card["keys"] = "Enter plays · Backspace undoes · Esc clears"
 	card["teach"] = true   # issue 3370 run 5: the key row shows only with Teaching tips on
@@ -830,26 +848,29 @@ func _fixed_orders(h, tag: String) -> void:
 		var hits_words: Array = L.items.filter(func(it): return it != key_rows[0] and kr.intersects(Rect2(it.x, it.y, it.w, it.h).grow(-1)))
 		check(hits_words.is_empty(), "%s: UX07: the plan-key row overlaps no other words (%s)" % [tag, str(hits_words.map(func(it): return it.t))])
 	var reload_hit: Array = L.hits.filter(func(hit): return hit.act == "ability")
-	check(first == dense and first.size() == 2, "%s: Council 13: End ship and Next ship stay put with more orders and plan keys" % tag)
+	check(dense.size() == 2 and is_equal_approx(Rect2(dense.end).position.y, Rect2(dense.next).position.y),
+		"%s: Council 13: End ship and Next ship share one row with more orders and plan keys" % tag)
 	check(L.items.any(func(it): return it.t == "Reload") and reload_hit.size() == 1 and str(reload_hit[0].tip).contains("Use after launching"),
 		"%s: Council 13: Reload fits and explains when to use it" % tag)
 	check(h.target_card.items.any(func(it): return str(it.t).contains("3-hex burn: 1 of 1 guns")),
 		"%s: Council 1: H6-B target card shows the burn and gun count without hover" % tag)
 	h.unpin_target()
+	L.ensure_layout()
 	check(L.items.any(func(it): return it.t == "Defense") and not L.hits.any(func(hit): return hit.act == "arm" and hit.arg == 1),
 		"%s: Council 7: flak shows Defense, even out of range, without an arm action" % tag)
 	card["buttons"] = card["buttons"].filter(func(button): return button.act != "next")
 	h.set_card(card)
 	var sparse := _order_cells(L)
-	check(sparse.has("end") and sparse["end"] == first.get("end") and not sparse.has("next"),
-		"%s: Council 13: unavailable Next ship leaves a blank without moving End ship" % tag)
+	var grid_w: float = L.orders_r.size.x - L.px(L.PANEL_PAD) * 2.0
+	check(sparse.has("end") and not sparse.has("next") and absf(Rect2(sparse.end).size.x - grid_w) <= 1.0,
+		"%s: Council 13: with Next ship unavailable, End ship spans its row (no empty cell)" % tag)
 	card["buttons"] = card["buttons"].filter(func(button): return button.act != "confirm")
 	h.set_card(card)
 	L.ensure_layout()
 	var resting := _order_cells(L)
-	check(resting.get("end") == first.get("end") and not L.marks.any(func(m): return m.k == "action")
-		and L.items.any(func(it): return str(it.t) == "End ship") and L.items.any(func(it): return str(it.role) == "key" and str(it.t) == "Space"),
-		"%s: H8-1 resting deck keeps End ship in its fixed footer slot with its Space key, and no ember action box" % tag)
+	check(resting.has("end") and Rect2(resting.end).end.y >= L.orders_r.end.y - L.px(L.PANEL_PAD) - 1.0 and not L.marks.any(func(m): return m.k == "action")
+		and L.items.any(func(it): return str(it.t) == "END SHIP") and L.items.any(func(it): return str(it.role) == "key" and str(it.t) == "Space"),
+		"%s: H8-1 resting deck: END SHIP is the bottom commit row with its Space key, and no ember fill" % tag)
 	feed(h, {})
 	L.ensure_layout()
 
@@ -912,9 +933,9 @@ func _called_states(h, tag: String) -> void:
 	t["side"] = "enemy"
 	t["code"] = "C13s_23"
 	t["sections"] = [
-		{"fraction": 1.0, "lost": false, "cell": "PROW", "loss": ""},
-		{"fraction": 0.0, "lost": true, "cell": "MID LOST", "loss": "Mid lost."},
-		{"fraction": 1.0, "lost": false, "cell": "ENG", "loss": ""},
+		{"fraction": 1.0, "lost": false, "cell": "PROW", "hp": 22, "max": 22, "loss": ""},
+		{"fraction": 0.0, "lost": true, "cell": "MID LOST", "hp": 0, "max": 22, "loss": "Mid lost."},
+		{"fraction": 12.0 / 22.0, "lost": false, "cell": "ENG", "hp": 12, "max": 22, "loss": ""},
 	]
 	t["weapon_odds"] = [{"i": 2, "name": "Oath lance", "arc": "F", "hit": 82, "dmg": 239, "armed": false, "best": true}]
 	t["can_call"] = true
@@ -931,8 +952,13 @@ func _called_states(h, tag: String) -> void:
 	measure(h, tag + " called shot")
 	var tc = h.target_card
 	var words := " ".join(tc.items.map(func(it): return str(it.t)))
-	check("82%" in words and "-10% AIM" in words and "+15% CRIT" in words,
-		"%s: called odds and their cost are readable without a hover on the H6-B card" % tag)
+	# Issue 4030 R2: once a section is picked (here ENG) one line shows its current HP ("ENG 12/22") and its crit
+	# ("+15% crit"); the aim cost is already in every hit chance, so it is that line's tip (no "CALLED" or "BROKEN").
+	var c_tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
+	check("82%" in words and "ENG 12/22" in words and "+15% crit" in words and c_tips.contains("-10% aim is already in every hit chance")
+		and not words.contains("CALLED") and not words.contains("called:")
+		and not tc.items.any(func(it): return str(it.t).contains("BROKEN")),
+		"%s: the picked section HP and crit read without a hover; the aim cost is its tip; no CALLED or BROKEN repeat" % tag)
 	var picks: Array = []
 	var on_action := func(act: String, arg: Variant) -> void:
 		if act == "called":
@@ -949,8 +975,8 @@ func _called_states(h, tag: String) -> void:
 		var scale: float = tc.k
 		tc.set_scale_k(1.3)
 		var scaled_words := " ".join(tc.items.map(func(it): return str(it.t)))
-		check("-10% AIM" in scaled_words and "+15% CRIT" in scaled_words,
-			"%s: Larger keeps both parts of the aim cost visible" % tag)
+		check("ENG 12/22" in scaled_words and "+15% crit" in scaled_words,
+			"%s: Larger keeps the called section HP and crit whole" % tag)
 		tc.set_scale_k(scale)
 	h.unpin_target()
 	h.set_target(target())

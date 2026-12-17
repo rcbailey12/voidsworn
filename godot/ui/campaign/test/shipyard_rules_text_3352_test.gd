@@ -238,9 +238,9 @@ func _check_screen() -> void:
 		if l.text == "%s/%s" % [C.hull_text(yard.selected["hp"]), C.hull_text(C.derive(yard.selected)["maxHp"])]:
 			var ink: Color = l.get_theme_color("font_color")
 			check(ink != GS.HULL_LOW and ink != SYTheme.HULL_LOW_BENCH, "a 99% hull readout is not drawn in the danger colour (battle or bench ink)")
-	# four stat readouts with no frame, hover words from rules
+	# three top stat readouts with no frame (SPEED lives once on the compare bench), hover words from rules
 	var tiles := yard.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_stat_tile"))
-	check(tiles.size() == 4, "four stat readouts (got %d)" % tiles.size())
+	check(tiles.size() == 3, "three top stat readouts (got %d)" % tiles.size())
 	for t in tiles:
 		check(not (t is PanelContainer) and not t.has_theme_stylebox_override("panel"), "%s readout has no card frame" % t.get_meta("yard_stat_tile"))
 		check(not str(t.tooltip_text).to_lower().contains("free 60"), "%s hover never says turns are free" % t.get_meta("yard_stat_tile"))

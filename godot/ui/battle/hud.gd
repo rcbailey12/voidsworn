@@ -4,6 +4,7 @@ extends CanvasLayer
 
 signal action(name: String, arg: Variant)
 signal rescaled   # the HUD was rebuilt at a new size; the battle refreshes what it shows
+signal weapon_hover(wi: int)   # issue 3999: the deck's weapon row under the pointer (-1 for none)
 
 const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
@@ -12,6 +13,7 @@ const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
+const Kit := preload("res://ui/theme/t3_kit.gd")
 
 # the orders sheet palette (glass_shell.gd, R176; Glacier R210)
 const S_EMBER := GS.MAP_EMBER
@@ -178,6 +180,7 @@ func reset_encounter() -> void:
 	toast_lbl.modulate.a = 0.0
 	_toast_t = 0.0
 	set_edge_guides([])
+	set_wave_marks({})
 	comms.clear()
 	plates_root.reset_encounter()
 	for f in floats_root.get_children():
@@ -198,6 +201,12 @@ func _build_all() -> void:
 	_edge_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_edge_layer)
 	_edge_layer.draw.connect(_draw_edge_guides)
+	# Issue 3999: the world marks sit over the board and under the ship plates, so a plate's name is never crossed.
+	_wave_layer = Control.new()
+	_wave_layer.name = "WaveMarks"
+	_wave_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_wave_layer)
+	_wave_layer.draw.connect(_draw_wave_marks)
 	if plates_root == null:
 		plates_root = PlateLayer.new()
 	root.add_child(plates_root)
@@ -240,6 +249,9 @@ func _build_ledger() -> void:
 	ledger.deck_collapsed = deck_collapsed
 	ledger.act.connect(func(n: String, arg: Variant) -> void: action.emit(n, arg))
 	ledger.hover_tip.connect(_ledger_tip)
+	# Issue 3999: hovering a weapon row is a look, never an action (action plays the click sound and acts), so it has its own
+	# signal.
+	ledger.weapon_hover.connect(func(wi: int) -> void: weapon_hover.emit(wi))
 	# the board's hover tip belongs to the board: it goes when the pointer comes onto the sheet (the board gets no motion there)
 	ledger.mouse_entered.connect(func() -> void:
 		tip.visible = false
@@ -254,6 +266,10 @@ func _build_target_card() -> void:
 	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
 	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
 	target_card.hover_tip.connect(_ledger_tip)
+	target_card.pin_changed.connect(func(on: bool) -> void:
+		ledger.target_pinned = on
+		ledger.pin_log_open = false
+		ledger.mark())
 
 
 # The window changed size: build every part again at the new scale and put back what each part showed. The battle log's
@@ -717,6 +733,9 @@ func update_target_card_anchors(pinned_at: Vector2, hovered_at: Vector2, pinned_
 		return
 	if not target_card.is_pinned() and target_card.hover_data.is_empty():
 		return
+	# Issue 3999 (hybrid, from Arm B): the card and the hover readout keep off the planned spot too (target_card keep_spot),
+	# so its ghost and the exposure tag beside it stay in view at every UI scale and deck size.
+	target_card.keep_spot = wave_ghost_box()
 	target_card.update_anchors(pinned_at, hovered_at, _target_card_blockers(), root.get_viewport_rect().size, pinned_box, hovered_box)
 
 
@@ -996,6 +1015,8 @@ func _ledger_tip(t: String, at: Vector2) -> void:
 	dtip.visible = true
 	dtip.reset_size()
 	_place_dtip()
+	if tipcard != null and is_instance_valid(tipcard) and tipcard.visible and tipcard.get_global_rect().intersects(dtip.get_global_rect()):
+		dtip.visible = false
 
 
 func _place_dtip() -> void:
@@ -1455,6 +1476,149 @@ func _draw_edge_guides() -> void:
 			_edge_layer.draw_string(font_num, p, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
+# ---------------------------------------------------------------- Issue 3999: world consequence marks (Wave 2A)
+# What the battle hands over each frame (battle.gd _wave_marks), all in screen pixels:
+#   ghost    the planned (or hovered) spot's centre, Vector2.INF when there is none
+#   arcs     [{from, lethal}]: a thin steel arc from each enemy whose guns reach the spot next turn; a lethal one takes the
+#            danger colour and the warning shape on its middle (shape and colour together, never colour alone)
+#   tag      the spot's exposure words ("2 enemies bear · was 1"); lethal puts the warning shape in it
+#   bracket  the acting enemy's box: four ivory corner brackets, never a ring (R570)
+# Drawing only: nothing here reads or changes the battle.
+#   ghost_box  the spot on screen (its hexes and the plan's ghost hull): the pinned card and the tag keep off it
+var _wave_layer: Control
+var _wave := {}
+var wave_tag_rect := Rect2()   # where the tag sits (place_wave_tag; tests read it)
+const TAG_GAPS := [8.0, 30.0, 64.0, 110.0, 170.0]   # design px: how far from the spot each round of tag spots stands
+const TAG_DIRS := [Vector2.UP, Vector2.DOWN, Vector2.RIGHT, Vector2.LEFT, Vector2(1, -1), Vector2(-1, -1), Vector2(1, 1), Vector2(-1, 1)]
+
+
+# The enemy ship acting now (set_phase's actor), "" outside the enemy turn.
+func phase_actor_id() -> String:
+	if _phase_kind != "enemy" or ledger == null:
+		return ""
+	return str((ledger.phase.get("actor", {}) as Dictionary).get("id", ""))
+
+
+func set_wave_marks(m: Dictionary) -> void:
+	if m == _wave:
+		return
+	_wave = m
+	if target_card != null and is_instance_valid(target_card):
+		target_card.keep_spot = wave_ghost_box()   # every later card placement keeps off the spot
+	place_wave_tag()
+	if _wave_layer != null and is_instance_valid(_wave_layer):
+		_wave_layer.queue_redraw()
+
+
+func wave_marks() -> Dictionary:
+	return _wave
+
+
+# Issue 3999 (hybrid, from Arm B): the planned spot's screen keep-out: the battle's projected footprint and ghost, at least a
+# hex-sized box round its centre, with a small margin. Rect2() when no spot shows.
+func wave_ghost_box() -> Rect2:
+	var g: Vector2 = _wave.get("ghost", Vector2.INF)
+	if not g.is_finite():
+		return Rect2()
+	var half := Vector2.ONE * float(s(22))
+	var box := Rect2(g - half, half * 2.0).merge(Rect2(_wave.get("ghost_box", Rect2(g, Vector2.ZERO))))
+	return box.grow(float(s(6)))
+
+
+# What the exposure tag keeps clear of: the deck and every HUD panel, the pinned card and the hover readout (hud_blockers),
+# the acting enemy's brackets, and any tip or banner on show.
+func wave_tag_avoid() -> Array:
+	var out: Array = hud_blockers()
+	var br: Rect2 = _wave.get("bracket", Rect2())
+	if br.has_area():
+		out.append(br)
+	for node in [tip, dtip, toast_lbl, banner_lbl]:
+		if is_instance_valid(node) and (node as Control).is_visible_in_tree() and (node as Control).modulate.a > 0.05:
+			out.append((node as Control).get_global_rect())
+	return out
+
+
+# Place the tag now (the battle calls this each frame once the plates and the card are placed); redraw when it moves.
+func place_wave_tag() -> void:
+	var r := Rect2()
+	var tag := str(_wave.get("tag", ""))
+	var ghost: Vector2 = _wave.get("ghost", Vector2.INF)
+	if tag != "" and ghost.is_finite() and root != null:
+		var soft: Array = plates_root.visible_rects() if is_instance_valid(plates_root) else []
+		r = wave_tag_box(ghost, tag, bool(_wave.get("lethal", false)), wave_tag_avoid(), soft, wave_ghost_box())
+	if r != wave_tag_rect:
+		wave_tag_rect = r
+		if _wave_layer != null and is_instance_valid(_wave_layer):
+			_wave_layer.queue_redraw()
+
+
+func _wave_tag_size(text: String, warn: bool) -> Vector2:
+	var fs := s(17)
+	var tw := font_semi.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var mark := float(s(Kit.MARK_SIZE)) + float(s(8)) if warn else 0.0
+	return Vector2(ceilf(tw + mark + float(s(10)) * 2.0), ceilf(font_semi.get_height(fs)) + float(s(10)))
+
+
+# Issue 3999 (hybrid, from Arm B): the tag's box. Tried in order, each round a little further out (TAG_GAPS): centred
+# above the spot, below it, beside it, then its four diagonals, pulled inside the screen. A spot must keep off the spot
+# itself and every rect in avoid (hard: the deck, the card, the brackets); the first that also keeps off the soft rects (the
+# ship plates, which draw over the marks layer) wins, else the first hard-clear one. Rect2() when none is clear: no tag
+# beats a tag under the deck or the card.
+func wave_tag_box(at: Vector2, text: String, warn: bool, avoid: Array = [], soft: Array = [], spot := Rect2()) -> Rect2:
+	var sz := _wave_tag_size(text, warn)
+	var vs := get_viewport().get_visible_rect().size
+	var screen := Rect2(Vector2.ONE * float(s(M)), vs - Vector2.ONE * float(s(M)) * 2.0)
+	var keep := spot if spot.has_area() else Rect2(at, Vector2.ZERO).grow(float(s(22)))
+	var room := float(s(4))
+	var fallback := Rect2()
+	for gap: float in TAG_GAPS:
+		for d: Vector2 in TAG_DIRS:
+			var c := keep.get_center() + Vector2(d.x * (keep.size.x + sz.x), d.y * (keep.size.y + sz.y)) * 0.5 + d * float(s(gap))
+			var p := (c - sz * 0.5).clamp(screen.position, (screen.end - sz).max(screen.position)).round()
+			var r := Rect2(p, sz)
+			if not screen.grow(1.0).encloses(r) or r.intersects(keep):
+				continue
+			if avoid.any(func(b: Rect2) -> bool: return b.intersects(r.grow(room))):
+				continue
+			if not soft.any(func(b: Rect2) -> bool: return b.intersects(r.grow(room))):
+				return r
+			if not fallback.has_area():
+				fallback = r
+	return fallback
+
+
+func _draw_wave_marks() -> void:
+	if _wave.is_empty():
+		return
+	var ci := _wave_layer
+	var steel := Kit.colour(&"edge_lit")
+	var danger := Kit.colour(&"danger")
+	var ghost: Vector2 = _wave.get("ghost", Vector2.INF)
+	var has_ghost := ghost.is_finite()
+	if has_ghost:
+		for a: Dictionary in _wave.get("arcs", []):
+			var lethal := bool(a.get("lethal", false))
+			var mid := Kit.draw_threat_arc(ci, a.from, ghost, danger if lethal else steel, k)
+			if lethal and mid.is_finite():
+				Kit.draw_warn(ci, mid, k)
+	var br: Rect2 = _wave.get("bracket", Rect2())
+	if br.has_area():
+		Kit.draw_brackets(ci, br, S_TEXT, k)
+	var tag := str(_wave.get("tag", ""))
+	if has_ghost and tag != "" and wave_tag_rect.has_area():
+		var warn := bool(_wave.get("lethal", false))
+		var r := wave_tag_rect
+		ci.draw_rect(r, Color(GS.INK, 0.92))
+		ci.draw_rect(r, danger if warn else steel, false, maxf(1.0, k))
+		var fs := s(17)
+		var x := r.position.x + float(s(10))
+		if warn:
+			Kit.draw_warn(ci, Vector2(x + float(s(Kit.MARK_SIZE)) * 0.5, r.get_center().y), k)
+			x += float(s(Kit.MARK_SIZE)) + float(s(8))
+		var base := roundf(r.get_center().y - font_semi.get_height(fs) * 0.5 + font_semi.get_ascent(fs))
+		ci.draw_string(font_semi, Vector2(x, base), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, S_TEXT)
+
+
 # for the trace: visible ship plates that sit under a HUD panel
 func plate_names_under_panels() -> int:
 	var blockers := hud_blockers()
@@ -1483,6 +1647,7 @@ func remove_plate(id: String) -> void:
 
 func show_tipcard(id: String, title: String, body: String) -> void:
 	hide_tipcard()
+	dtip.visible = false   # issue 4030: a deck button's hover tip never sits over a teaching card
 	_last["show_tipcard"] = [id, title, body]
 	# the orders sheet's one kind of box besides the action (R191, screens.md 2): a near-black square with a hairline edge;
 	# the name in Big Shoulders, the sentences in the second strength, "Got it" the one ember action box. No frame marks.
@@ -1515,7 +1680,8 @@ func show_tipcard(id: String, title: String, body: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", s(12))
 	row.add_child(_button("Got it", "tip_ok", id, true))
-	var off := _button("Turn off all tips", "tip_off")
+	var off := _button("Disable tips", "tip_off")   # issue 3999 (R177, from Arm B): the full words moved to its tip
+	off.tooltip_text = "Turn off all teaching tips."
 	off.add_theme_color_override("font_color", S_TEXT2)
 	row.add_child(off)
 	v.add_child(row)
@@ -1863,11 +2029,11 @@ func _layout() -> void:
 	var right := vs.x - s(Ledger.MARGIN)
 	var below: float = (float(ledger.foe_r.end.y) + float(s(10))) if ledger.foe_r.has_area() else float(s(140))
 	if legend != null and legend.visible:
-		legend.reset_size()
+		_refit(legend)
 		legend.position = Vector2(right - legend.size.x, below).round()
 		below = legend.position.y + legend.size.y + s(10)
 	if aichip.visible:
-		aichip.reset_size()
+		_refit(aichip)
 		aichip.position = Vector2(clampf((col.x + col.y) * 0.5 - aichip.size.x * 0.5, col.x, maxf(col.x, col.y - aichip.size.x)), s(40)).round()
 	# the onboarding tip card: right side of the clear part, under the corner's words
 	if tipcard != null and is_instance_valid(tipcard):
@@ -1880,7 +2046,7 @@ func _layout() -> void:
 	# the big banner: centred in the clear part
 	var banner_up := banner_lbl.visible and banner_lbl.modulate.a > 0.0 and banner_lbl.text != ""
 	if banner_up:
-		banner_lbl.reset_size()
+		_refit(banner_lbl)
 		var w := banner_lbl.size.x
 		banner_lbl.position = Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(72)).round()
 	if toast_lbl.visible and toast_lbl.modulate.a > 0.0:
@@ -1891,7 +2057,7 @@ func _layout() -> void:
 		var w := minf(natural, room)
 		toast_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if natural > room else TextServer.AUTOWRAP_OFF
 		toast_lbl.custom_minimum_size.x = w if natural > room else 0.0
-		toast_lbl.reset_size()
+		_refit(toast_lbl)
 		w = toast_lbl.size.x
 		var p := Vector2(clampf((col.x + col.y) * 0.5 - w * 0.5, col.x, maxf(col.x, col.y - w)), s(96))
 		# Reserve the banner's full height, including its halo. Lay out after the fade updates so the first frame fits.
@@ -1908,6 +2074,13 @@ func _layout() -> void:
 		target_card.place(_target_card_blockers(), vs)
 	if tip.visible:
 		_place_tip()
+
+
+# Issue 4030 R2: _layout runs every frame, so a part is re-fitted only when its minimum size moved (its words, its wrap
+# width or the UI scale changed), never as a matter of course.
+static func _refit(c: Control) -> void:
+	if c.size != c.get_combined_minimum_size():
+		c.reset_size()
 
 
 func over_ui(p: Vector2) -> bool:

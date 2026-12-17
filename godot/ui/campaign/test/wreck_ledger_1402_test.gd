@@ -146,9 +146,15 @@ func run() -> void:
 		check(art != null and art.texture != null, "row %d shows its hull outline" % (i + 1))
 		check(texts(list.get_child(i)).contains(str(i + 1)), "row %d shows its number key" % (i + 1))
 	var card := texts(ui.modal_box)
-	check(card.contains("Battle pay +") and card.contains("Spoils: +"), "battle pay and the node's spoils are labelled apart")
+	# Issue 4030 R3: battle pay and the node's spoils read as one credit total; the split is the line's hover.
+	var tally: Control = ui.modal_box.find_child("VictoryTally", true, false)
+	check(tally != null and not card.contains("Battle pay +") and not card.contains("Spoils: +")
+		and tally.tooltip_text.contains("Battle pay +") and tally.tooltip_text.contains("Spoils +"),
+		"battle pay and the node's spoils read as one total, the split on hover (%s)" % (tally.tooltip_text if tally != null else "none"))
 	check(l.selected == 0 and l.pick == "mod", "the first wreck and its refit are picked to start")
-	check(texts(l.footer).contains("goes to the hold."), "the card says where the pick goes before anything is taken")
+	var keep: Button = l.footer.find_child("ConfirmSalvage", true, false)
+	check(not texts(l.footer).contains("goes to the hold.") and keep != null and keep.text == "Keep in hold · Confirm",
+		"the confirm says where the refit goes (Keep in hold · Confirm); no extra hold line (R3)")
 	var credits: float = C.RUN["credits"]
 	key(KEY_4)
 	await frames()
@@ -163,7 +169,8 @@ func run() -> void:
 	check(ledger().pick == "cred" and C.RUN["credits"] == credits, "C picks credits and still takes nothing")
 	var paid: float = C.W["wrecks"][0]["yield"]["cred"] if C.W.get("wrecks") is Array else 0.0
 	var conf: Button = ledger().footer.find_child("ConfirmSalvage", true, false)
-	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred", "Confirm salvage takes exactly the shown pick")
+	check(conf != null and conf.get_meta("press_act", "") == "takeSalvage" and conf.get_meta("press_arg", "") == "0:cred" and conf.text == "Confirm salvage",
+		"Confirm salvage takes exactly the shown pick")
 	key(KEY_ENTER)
 	await frames()
 	check(C.RUN["credits"] == credits + paid and C.RUN["inventory"].is_empty(), "Enter confirms: credits paid once, no refit")

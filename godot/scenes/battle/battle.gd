@@ -340,6 +340,7 @@ func _ready() -> void:
 	add_child(hud)
 	rp["hud"] = Time.get_ticks_usec() - t_p
 	hud.action.connect(_on_action)
+	hud.weapon_hover.connect(_on_weapon_hover)   # issue 3999: a look, never an action (no click sound, nothing changes)
 	hud.rescaled.connect(_refresh_ui)   # UI pass: the HUD was rebuilt for a new window size
 	hud.rescaled.connect(_frame_planning)
 	if showcase:
@@ -6432,8 +6433,33 @@ func _burn_summary() -> String:
 var fan_root: Node3D
 var fan_for := ""
 var fan_key := ""
+var fan_focus := -1                # issue 3999: the hovered weapon row whose fan shows alone (-1: none)
+var fan_shown: Array = []          # issue 3999: the fans drawn last ({i, dim}; the hovered one adds exact, span, range), for the checks
+var _hover_gun := -1               # issue 3999: the deck weapon row under the pointer (hud weapon_hover)
+const FAN_DIM_ALPHA := 0.16        # issue 3999: the other fans while one weapon row is hovered
 var _fan_edge_mat: StandardMaterial3D   # vertex colours vary by arc, and the material keeps the warm pipeline alive
 const ARC_SPAN := {"F": [-60.5, 60.5], "S": [29.5, 150.5], "P": [-150.5, -29.5]}
+# Issue 3999 (hybrid, from Arm B): Swivel Arc Mounts (fx chaser, rules chaserArc / _wide_fixed_arc) widen a fixed mount:
+# fore to 90 each side, a flank toward the bow only (its aft edge stays). Only the hovered gun's exact sector uses it;
+# the all-guns overview keeps ARC_SPAN.
+const FOCUS_WIDE := {"F": [-90.5, 90.5], "S": [-0.5, 150.5], "P": [-150.5, 0.5]}
+
+
+# Issue 3999: the bearings (fan frame: bow 0, starboard +) a hovered gun may fire on, as the rules test them: its arc
+# (inArc), all round for a turret arc, or the wide arc under Swivel Arc Mounts for a fixed (non-turret) mount. [] when the
+# arc is not one the rules know.
+static func focus_span(arc: String, kind: String, chaser: bool) -> Array:
+	if arc == "T":
+		return [-180.0, 180.0]
+	if not ARC_SPAN.has(arc):
+		return []
+	return FOCUS_WIDE[arc] if chaser and kind != "turret" else ARC_SPAN[arc]
+
+
+# Whether this ship's fixed mounts take the Swivel Arc Mounts' wide arc (a read-only rules read).
+func _chaser(id: String) -> bool:
+	var ru = api.unit(id) if api != null else null
+	return ru != null and api.R.jt(api.R.g(ru.get("fx"), "chaser"))
 
 
 func _make_warm_fan_edge() -> MeshInstance3D:
@@ -6449,13 +6475,26 @@ func _make_warm_fan_edge() -> MeshInstance3D:
 func _fans(id: String, host: Node3D = null) -> void:
 	var ru = VU.get(id) if id != "" else null
 	var k := ""
+	# Issue 3999: the deck's hovered weapon row (_hover_gun) draws its own fan at full strength and dims the others (or
+	# hides them when the arcs toggle is off). It only counts when that gun is a ready, aimable gun. The hovered fan is the
+	# exact legal sector (hybrid, from Arm B): every hex the rules let that gun fire on, outlined along the hex edges from the
+	# ship or its ghost (focus_span, _focused_edge); the dimmed overview fans keep their shape.
+	var focus := -1
+	var span: Array = []
 	if ru != null:
 		k = "%s|%d|%d|%d|%s" % [id, int(ru["q"]), int(ru["r"]), int(ru["facing"]), str(host.get_instance_id()) + str(host.position) + str(host.rotation.y) if host != null else ""]
 		for w in ru["weapons"]:
 			k += "1" if w["ready"] else "0"
+			if int(w.get("i", -2)) == _hover_gun and w["ready"] and w["kind"] != "flak":
+				span = focus_span(str(w["arc"]), str(w["kind"]), _chaser(id))
+				if not span.is_empty():
+					focus = _hover_gun
+		k += "|h%d|%s|%s" % [focus, "a" if arcs_on else "", str(span)]
 	if k == fan_key:
 		return
 	fan_key = k
+	fan_shown = []
+	fan_focus = -1
 	if fan_root != null:
 		if is_instance_valid(fan_root):
 			fan_root.queue_free()
@@ -6466,9 +6505,24 @@ func _fans(id: String, host: Node3D = null) -> void:
 	(host if host != null else views[id]).add_child(fan_root)
 	fan_root.position = Vector3(_foot_x(id), -0.35, 0.0)   # R497: arcs are measured from a two-hex ship's footprint centre
 	var done := {}
-	for w in ru["weapons"]:
+	var order: Array = (ru["weapons"] as Array).duplicate()
+	if focus >= 0:
+		# the hovered gun first, so a gun sharing its arc and range never claims that fan dimmed
+		order.sort_custom(func(a, b) -> bool: return int(a.get("i", -1)) == focus and int(b.get("i", -1)) != focus)
+	fan_focus = focus
+	for w in order:
 		var arc := str(w["arc"])
-		if not w["ready"] or w["kind"] == "flak" or not ARC_SPAN.has(arc):
+		var hovered := focus >= 0 and int(w.get("i", -1)) == focus
+		if not w["ready"] or w["kind"] == "flak" or (not ARC_SPAN.has(arc) and not hovered):
+			continue
+		var dim := focus >= 0 and not hovered
+		if dim and not arcs_on:
+			continue
+		if hovered:
+			# a gun sharing its overview arc and range never adds that fan dimmed under the exact one
+			done["%s%d" % [arc, int(float(w["range"]) * board.HW + 0.5)]] = true
+			fan_shown.append({"i": focus, "dim": false, "exact": true, "span": span, "range": int(w["range"])})
+			fan_root.add_child(_focused_edge(int(w["range"]), _foot_x(id) > 0.0, span))
 			continue
 		var rad: float = float(w["range"]) * board.HW + 0.5
 		var reach := _cell_reach(_foot_x(id), int(w["range"]))   # R497: the sides stop at the last legal hex
@@ -6477,12 +6531,13 @@ func _fans(id: String, host: Node3D = null) -> void:
 		if done.has(dk):
 			continue
 		done[dk] = true
+		fan_shown.append({"i": int(w.get("i", -1)), "dim": dim})
 		var col: Color = {"lance": Color(1.0, 0.45, 0.3), "torp": Color(1.0, 0.75, 0.3), "gauss": Color(0.5, 1.0, 0.6)}.get(str(w["kind"]), Color(1.0, 0.62, 0.3))
 		# F1: the edge only. Even a 4.5% fill washed half the board tan: it blends in linear light over a near-black board,
 		# which the tonemapper lifts to about a quarter brightness. --arc-fill brings the fill back for comparisons.
 		if args.has("arc-fill"):
 			fan_root.add_child(_fan_mesh(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, cells))
-		fan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.55, 0.75, null, reach, cells))
+		fan_root.add_child(_fan_edge(ARC_SPAN[arc][0], ARC_SPAN[arc][1], rad, col, 0.55, FAN_DIM_ALPHA if dim else 0.75, null, reach, cells))
 
 
 # Issue 1446: the inspected enemy's gun arcs, one quiet bone outline per arc and range (line_style "arc_enemy", R362),
@@ -6595,21 +6650,48 @@ func _cell_reach(foot: float, rng: int) -> Callable:
 var _reach_ckeys := {}   # range -> Array of corner keys, two per outline edge (its start and end)
 
 
-func _cell_outline(rng: int) -> PackedVector2Array:
+# Issue 3999 (hybrid, from Arm B): the hovered gun's exact legal sector, outlined along hex edges. Its cells are every hex
+# within range (from the nearer footprint hex of a two-hex ship) whose centre bears inside span from the footprint centre,
+# the rules' own range and arc tests (hdist, inArc or chaserArc), joined through the ship's own hexes; the stroke runs all
+# round that outline (no wedge clip, so the sides are hex edges too). Traced once per range, footprint and span; each
+# hover only builds the mesh. wave2a_hud_check holds every cell centre against the rules.
+func _focused_edge(rng: int, two: bool, span: Array) -> MeshInstance3D:
+	var key := Vector4(rng, 1 if two else 0, float(span[0]), float(span[1]))
+	if not _reach_edges.has(key):
+		_reach_edges[key] = _cell_outline(rng, two, span, key)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_cell_rim_tris(st, _reach_edges[key], key, -180.0, 180.0, 0.55, Color(EMBER_3D, 0.75), null)
+	return _edge_mesh(st)
+
+
+# two: a two-hex footprint (stern at the grid origin, bow at (1,0), the frame's origin half way); else one hex at the
+# origin. span: the legal bearings in degrees ([] for every bearing, the overview's range outline). focus_key: the cache key
+# a focused outline is kept under (the overview keeps rng).
+func _cell_outline(rng: int, two := true, span := [], focus_key = null) -> PackedVector2Array:
 	var ref := func(h: Vector2i) -> Vector2:   # the fan frame: stern (0,0) and bow (1,0) either side of the origin on +x
 		var p := Vector2(board.HW * (float(h.x) + float(h.y) / 2.0), 1.5 * board.HS * float(h.y))
-		return Vector2(p.x - board.HW * 0.5, p.y)
+		return Vector2(p.x - board.HW * 0.5, p.y) if two else p
+	var inside := func(h: Vector2i) -> bool:
+		if h == Vector2i.ZERO or (two and h == Vector2i(1, 0)):
+			return true   # the ship's own hexes join the sector's sides through the footprint
+		if not (_cell_in(h, rng) if two else _hex_steps(h, Vector2i.ZERO) <= rng):
+			return false
+		if span.is_empty() or float(span[1]) - float(span[0]) >= 360.0:
+			return true   # all round: no bearing test (rad_to_deg(PI) can land a hair past 180 and drop the hexes dead astern)
+		var bearing := rad_to_deg((ref.call(h) as Vector2).angle())
+		return bearing >= float(span[0]) and bearing <= float(span[1])
 	var corner_at := {}
 	var keys: Array = []
 	var out := PackedVector2Array()
 	for q in range(-rng - 1, rng + 3):
 		for r in range(-rng - 1, rng + 2):
 			var h := Vector2i(q, r)
-			if not _cell_in(h, rng):
+			if not inside.call(h):
 				continue
 			for i in 6:
 				var n: Vector2i = h + _CELL_DIRS[i]
-				if _cell_in(n, rng):
+				if inside.call(n):
 					continue
 				for m in [h + _CELL_DIRS[(i + 5) % 6], h + _CELL_DIRS[(i + 1) % 6]]:
 					var trio: Array = [h, n, m]
@@ -6620,8 +6702,9 @@ func _cell_outline(rng: int) -> PackedVector2Array:
 					out.append(corner_at[k])
 					keys.append(k)
 				out.append((ref.call(h) - ref.call(n)).normalized())
-	_reach_ckeys[rng] = keys
-	_reach_links.erase(rng)
+	var key = rng if focus_key == null else focus_key
+	_reach_ckeys[key] = keys
+	_reach_links.erase(key)
 	return out
 
 
@@ -6661,7 +6744,7 @@ static func _clip_wedge(a: Vector2, b: Vector2, lo: float, span: float) -> Array
 var _reach_links := {}   # range -> PackedInt32Array: for edge k, [2k] the edge before it on the outline, [2k + 1] the one after
 
 
-func _cell_links(rng: int, cells: PackedVector2Array) -> PackedInt32Array:
+func _cell_links(rng: Variant, cells: PackedVector2Array) -> PackedInt32Array:   # rng: a range, or a focused outline's key
 	if _reach_links.has(rng):
 		return _reach_links[rng]
 	var keys: Array = _reach_ckeys[rng]   # sol round 6: by grid corner, never by rounded position
@@ -6700,7 +6783,7 @@ static func _clip_half(poly: Array, d: Vector2, side: float) -> Array:
 	return out
 
 
-func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, rng: int, a0: float, a1: float, w: float, c: Color, keep) -> void:
+func _cell_rim_tris(st: SurfaceTool, cells: PackedVector2Array, rng: Variant, a0: float, a1: float, w: float, c: Color, keep) -> void:
 	var full := a1 - a0 >= 300.0
 	var dlo := Vector2(cos(deg_to_rad(a0)), sin(deg_to_rad(a0)))
 	var dhi := Vector2(cos(deg_to_rad(a1)), sin(deg_to_rad(a1)))
@@ -6844,6 +6927,11 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 			for v in [[near - sd, 0.0], [far - sd, 0.5], [far + sd, 0.5], [near - sd, 0.0], [far + sd, 0.5], [near + sd, 0.0]]:
 				st.set_color(Color(col.r, col.g, col.b, v[1] * alpha / 0.75))
 				st.add_vertex(v[0])
+	return _edge_mesh(st)
+
+
+# A fan edge's mesh with the shared additive, unshaded arc material (one material for every fan edge).
+func _edge_mesh(st: SurfaceTool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	if _fan_edge_mat == null:
@@ -6860,6 +6948,7 @@ func _fan_edge(a0: float, a1: float, rad: float, col: Color, w := 0.55, alpha :=
 
 func _clear_overlay() -> void:
 	plate_odds = {}   # Artoo on PR 3161: no stale hit odds on the markers once planning ends
+	_ghost_threat = {}
 	_fans("")
 	_enemy_fans("")
 	board.set_overlay({}, {})
@@ -7006,11 +7095,14 @@ func _overlay() -> void:
 		if not at.is_empty() and not at["dead"]:
 			for h in at.get("foot", [at]):
 				rings[board.key(h.q, h.r)] = TARGET_ON
-	_fans(sel if (arcs_on and _usable(u)) else "", ghost if (pst != null and ghost != null and ghost.visible) else null)
+	# Issue 3999: hovering a deck weapon row shows that gun's fan (from the ghost when one is planned), arcs on or off.
+	_fans(sel if ((arcs_on or _hover_gun >= 0) and _usable(u)) else "", ghost if (pst != null and ghost != null and ghost.visible) else null)
 	_enemy_fans(_inspected_enemy() if arcs_on else "")
 	var hk: String = board.key(hover.x, hover.y)
+	var spot = pst if (pst != null and _usable(u) and not ability_mode) else null
 	if reach_map.has(hk) and _unit_at(hover.x, hover.y).is_empty() and _usable(u) and not ability_mode and hk != plan_k:
 		var st = _hover_state(hk)
+		spot = st
 		for h in _pose_foot(u, st):
 			var pk: String = board.key(h.q, h.r)
 			fills[pk] = REACH_HOT
@@ -7020,6 +7112,8 @@ func _overlay() -> void:
 		arrow.rotation.y = ShipView.yaw_of(st.f)
 		if pst == null:
 			_path_dots(u, st)
+	# Issue 3999: the hovered move hex first, else the plan's spot; drawn each frame by _wave_marks.
+	_ghost_threat = _ghost_threat_for(u, spot) if spot != null else {}
 	var shot_target := _unit_at(hover.x, hover.y)
 	if shot_target.is_empty() and target != "": shot_target = VU.get(target, {})
 	if not shot_target.is_empty() and shot_target.get("side") == "enemy":
@@ -7372,6 +7466,93 @@ func _foot_danger(foot: Array) -> int:
 		for id in _danger_attackers.get(board.key(h.q, h.r), []):
 			attackers[id] = true
 	return attackers.size()
+
+
+# ---------------------------------------------------------------- Issue 3999 (Wave 2A): the planned spot's exposure
+# What the spot you plan (or the move hex you hover) is exposed to next turn, read from the same worker-computed map as the
+# danger bands (threat_both: per hex, the enemies whose ready guns reach it from any hex they can end on), never a rules
+# call on the main thread for the counts:
+#   now, was    distinct enemies over the whole footprint (a two-hex ship counts each enemy once), at the spot and where
+#               the ship stands now (_foot_danger and _danger_at count the same)
+#   ids         those enemies, for the thin threat arcs
+#   lethal      the worst case could end the ship: every gun that reaches lands, the armour cuts it, no shield catches it.
+#               A ceiling (said as "could", never a forecast); it is the smaller of the map's damage over the footprint and
+#               the sum of each enemy's ready guns
+#   lethal_ids  the enemies whose own ceiling could end it alone (only their arcs take the warning)
+# Empty when the counts are off or the map is not in for this rules version: the tag never shows a made-up 0.
+var _ghost_threat := {}
+
+
+static func ghost_exposure(ghost_keys: Array, own_keys: Array, attackers: Dictionary, dmg: Dictionary) -> Dictionary:
+	var ids := {}
+	var raw := 0.0
+	for gk in ghost_keys:
+		for id in attackers.get(gk, []):
+			ids[str(id)] = true
+		raw += float(dmg.get(gk, 0.0))
+	var was := {}
+	for ok in own_keys:
+		for id in attackers.get(ok, []):
+			was[str(id)] = true
+	return {"now": ids.size(), "was": was.size(), "ids": ids.keys(), "raw": raw}
+
+
+static func exposure_text(now: int, was: int) -> String:
+	var head := "No enemy bears" if now <= 0 else ("1 enemy bears" if now == 1 else "%d enemies bear" % now)
+	return "%s · was %d" % [head, was]
+
+
+# One enemy's worst volley next turn: every gun the threat map counts (not flak, offline and reload at most 1), every shot,
+# times its damage and the ship's damage multiplier, as threat_both sums it. Read-only.
+func _raw_gun_ceiling(id: String) -> float:
+	var e = api.unit(id)
+	if e == null:
+		return 0.0
+	var mul := float(e["dmg"]) if api.R.jt(e.get("dmg")) else 1.0
+	var s := 0.0
+	for w in e["weapons"]:
+		if str(w.get("k", "")) != "flak" and api.R.le(w.get("off"), 1) and api.R.le(w.get("cdLeft"), 1):
+			s += float(w["shots"]) * float(w["dmg"]) * mul
+	return s
+
+
+func _ghost_threat_for(u: Dictionary, st) -> Dictionary:
+	if st == null or u.is_empty() or board == null or not _danger_shown() or not _threat_current():
+		return {}
+	var foot := _pose_foot(u, st)
+	var gkeys: Array = []
+	var world := Vector3.ZERO
+	var cells: Array = []   # each footprint hex's centre, for the spot's screen keep-out (_wave_marks)
+	for h in foot:
+		gkeys.append(board.key(h.q, h.r))
+		cells.append(board.hex_world(int(h.q), int(h.r), 0.6))
+		world += cells[-1]
+	var okeys: Array = []
+	for h in u.get("foot", [u]):
+		okeys.append(board.key(h.q, h.r))
+	var ex := ghost_exposure(gkeys, okeys, _danger_attackers, _threat_cache)
+	var ru = api.unit(str(u["id"]))
+	var cut := 1.0 - clampf(float(_z0(ru.get("armor"))) if ru != null else 0.0, 0.0, 1.0)
+	var hp := float(u.get("hp", 0))
+	var caps := {}
+	var sum := 0.0
+	for id in ex.ids:
+		caps[id] = _raw_gun_ceiling(id)
+		sum += float(caps[id])
+	var total := minf(sum, float(ex.raw))
+	var lethal_ids: Array = []
+	for id in ex.ids:
+		if hp > 0.0 and minf(float(caps[id]), total) * cut >= hp:
+			lethal_ids.append(id)
+	ex["lethal"] = hp > 0.0 and total * cut >= hp
+	ex["lethal_ids"] = lethal_ids
+	ex["world"] = world / float(maxi(1, foot.size()))
+	ex["cells"] = cells
+	ex["keys"] = gkeys
+	ex["text"] = exposure_text(int(ex.now), int(ex.was))
+	ex["ver"] = int(api.version)
+	ex["unit"] = str(u["id"])
+	return ex
 
 
 var _threat_busy := false
@@ -9041,20 +9222,18 @@ func _tip() -> String:
 	if reach_map.has(hk):
 		var st = plan if (plan != null and hk == plan_k) else _hover_state(hk)
 		var t := "[b][color=#7fc4ff]%s[/color][/b]\n%d movement%s." % ["Planned move" if hk == plan_k else "Move here", int(st.cost), (", %d turn%s" % [int(st.get("t", 0)), "" if int(st.get("t", 0)) == 1 else "s"]) if int(st.get("t", 0)) > 0 else ""]
+		# Issue 3999 (R177): "guns bear" says enough; the enemies that can reach the spot (Council 7, issue 1401) moved out
+		# of this tip to the exposure tag and threat arcs drawn on the spot itself (_ghost_threat, _wave_marks).
 		if int(st.get("gunsOf", 0)) > 0:
-			t += "\n%d of %d guns bear on an enemy from here." % [int(st.get("guns", 0)), int(st.get("gunsOf", 0))]
-		if _danger_shown() and _threat_current() and not s.is_empty():
-			var nh := _foot_danger(_pose_foot(s, st))
-			var nn := _danger_at(s)
-			if nh > 0 or nn > 0:
-				t += "\n[color=#c4a4ff]%d enem%s can reach you here[/color] [color=#7c8674](%d where you are)[/color]" % [nh, "y" if nh == 1 else "ies", nn]   # Council 7 (issue 1401)
+			t += "\n%d of %d guns bear." % [int(st.get("guns", 0)), int(st.get("gunsOf", 0))]
 		var wl := _well_line(hover.x, hover.y)
 		if wl != "":
 			t += "\n" + wl
 		var rl := _relay_line(hover.x, hover.y)
 		if rl != "":
 			t += "\n" + rl
-		t += "\n[color=#7c8674]Q/E change the facing. %s[/color]" % ("Click again or Enter to go. Esc cancels." if hk == plan_k else "Click to plan the move (nothing moves yet).")
+		# Issue 3999 (R177): the keys as verbs, the click's real effect first (a first click plans, the second commits).
+		t += "\n[color=#7c8674]%s[/color]" % ("Click or Enter: Confirm · Q/E: Face · Esc: Clear" if hk == plan_k else "Click: Move · Q/E: Face")
 		return t
 	var rest := _hex_tip(hk, s)
 	var relay := _relay_line(hover.x, hover.y)
@@ -9922,7 +10101,8 @@ func _plan_text(id: String) -> Dictionary:
 		rows.append("%d more gun%s bear%s %s: click a highlighted enemy to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
-	rows.append("[b]Enter or the Fire button plays it all out.[/b] Backspace steps back, Esc clears the plan.")
+	# Issue 3999 (hybrid, from Arm B): the deck's button reads Confirm plan (issue 3737), so the hint names it.
+	rows.append("[b]Enter or Confirm plan plays it all out.[/b] Backspace steps back, Esc clears the plan.")
 	var turn_only: bool = plan != null and plan.has("rot")
 	var go := ("Turn and fire (Enter)" if turn_only else "Move and fire (Enter)") if moves and guns > 0 else ("Fire %d gun%s (Enter)" % [guns, "" if guns == 1 else "s"] if guns > 0 else ("Turn here (Enter)" if plan != null and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) else "Move here (Enter)"))
 	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
@@ -10060,9 +10240,31 @@ func _card_info() -> Dictionary:
 	elif bool(u.get("undo", false)):
 		btns.append({"text": "Undo move (Backspace)", "act": "undo", "on": true,
 			"tip": "Take back the last move or turn. Allowed until the ship fires, rams, boards or uses an ability."})
+	# Issue 3999: the consequence cue beside Confirm, only when the plan fires (an aim, or Burn and fire).
+	var cue := ""
+	if not nothing and not ending and not braced and ((target != "" and atk != null) or not aims.is_empty()):
+		cue = _plan_cue(ru, float(atk["st"].cost) if atk != null else (float(plan.get("cost", 0)) if plan != null else 0.0))
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
 		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "keys": keys, "buttons": btns, "aim": target != "" and plan == null,
+		"cue": cue,
 		"teach": not tips_off}   # issue 3370 run 5: the deck's how-to prompt and plan key row show only with Teaching tips on
+
+
+# Issue 3999: the cue beside Confirm when a plan fires. A shot cannot be taken back (RULEBOOK 9.17), and it ends a ship's
+# movement for the activation, turns in place included, except a Glasswright's, which keeps half the movement it has left
+# (all of it under Vell's surge) when that is at least 1 (R396; rules postMp).
+func _plan_cue(ru, cost: float) -> String:
+	if ru == null:
+		return ""
+	var keeps := false
+	if api.R.canFade(ru) and not bool(_z0(ru.get("isSq"))):
+		var left := maxf(0.0, float(_z0(ru.get("mp"))) - cost)
+		keeps = (left if api.R.treeFullFade(ru) else floorf(left * 0.5)) >= 1.0
+	return plan_cue(keeps)
+
+
+static func plan_cue(keeps_move: bool) -> String:
+	return "Can't undo fire" if keeps_move else "Ends movement · Can't undo fire"
 
 
 # F1: the play log goes three places: the battle result (campaign_host hands results to the campaign), the campaign's
@@ -10621,7 +10823,11 @@ func _process(dt: float) -> void:
 	var ui_us := _live_cpu_start()
 	_board_marks(show_up)
 	if not showcase and hud != null and hud.visible:
+		# Issue 3999 (hybrid): the world marks first, so the pinned card's placement (in _ship_plates) keeps clear of the
+		# planned spot; then the exposure tag takes the room left once the plates and the card are placed.
+		_wave_marks(get_viewport().get_visible_rect().size)
 		_ship_plates(get_viewport().get_visible_rect().size, get_viewport().get_mouse_position(), show_up)
+		hud.place_wave_tag()
 		_step_battle_framing()
 	_live_cpu_end(ui_us, "battle.marks_and_plates")
 	_float_step(dt)
@@ -10781,6 +10987,70 @@ func _ship_hull_box(sv: ShipView, vs: Vector2) -> Rect2:
 				box = Rect2(at, Vector2.ZERO) if first else box.expand(at)
 				first = false
 	return box.intersection(Rect2(Vector2.ZERO, vs))
+
+
+# Issue 3999: the deck's weapon row under the pointer. Only the fans change (the overlay redraws them); the plan, the
+# aims and the armed gun stay as they are.
+func _on_weapon_hover(wi: int) -> void:
+	if wi == _hover_gun:
+		return
+	_hover_gun = wi
+	if not quitting and board != null and _can_act():
+		_overlay()
+
+
+# Issue 3999 (Wave 2A): the world marks each frame, projected from what _overlay worked out (no rules read here): the
+# planned spot's exposure tag, a thin threat arc from each enemy that can reach it, and in the enemy turn the acting ship's
+# corner brackets. Nothing shows in a cut-in, a bot run or after the battle.
+func _wave_marks(vs: Vector2) -> void:
+	var m := {}
+	if cine_saved.is_empty() and not bot and not ended and api != null and cam != null:
+		var gt := _ghost_threat
+		if not gt.is_empty() and int(gt.get("ver", -1)) == int(api.version) and api.phase == "player" and str(gt.get("unit", "")) == sel:
+			var gp := _screen_at(gt.world)
+			if gp.is_finite():
+				m["ghost"] = gp
+				# Issue 3999 (hybrid, from Arm B): the spot's screen keep-out, so the pinned card and the tag stay off it
+				m["ghost_box"] = _spot_screen_box(gt.get("cells", []), gp)
+				if int(gt.now) > 0 or int(gt.was) > 0:
+					m["tag"] = str(gt.text)
+					m["lethal"] = bool(gt.lethal)
+				var arcs: Array = []
+				for id in gt.ids:
+					var sv = views.get(id)
+					if is_instance_valid(sv) and not sv.dead and sv.visible:
+						var p := _screen_at(sv.visual_position())
+						if p.is_finite():
+							arcs.append({"id": id, "from": p, "lethal": id in gt.lethal_ids})
+				m["arcs"] = arcs
+		var actor: String = hud.phase_actor_id()
+		if actor != "" and is_instance_valid(views.get(actor)) and not views[actor].dead and views[actor].visible:
+			var br := _ship_target_box(views[actor], vs)
+			if br.has_area():
+				m["bracket"] = br
+				m["actor"] = actor
+	hud.set_wave_marks(m)
+
+
+func _screen_at(p: Vector3) -> Vector2:
+	if cam == null or cam.is_position_behind(p):
+		return Vector2.INF
+	return cam.unproject_position(p)
+
+
+# Issue 3999 (hybrid): the planned spot on screen: each footprint hex out to its corners (board.HS), and the plan's ghost
+# hull where it stands (its height band can lift it off the hexes). Starts from the spot's centre, so it is never empty.
+func _spot_screen_box(cells: Array, centre: Vector2) -> Rect2:
+	var box := Rect2(centre, Vector2.ZERO)
+	var pts: Array = cells.duplicate()
+	if plan != null and is_instance_valid(ghost) and ghost.visible:
+		pts.append(ghost.global_position)
+	for p: Vector3 in pts:
+		for d in [Vector3.ZERO, Vector3(board.HS, 0, 0), Vector3(-board.HS, 0, 0), Vector3(0, 0, board.HS), Vector3(0, 0, -board.HS)]:
+			var sp := _screen_at(p + d)
+			if sp.is_finite():
+				box = box.expand(sp)
+	return box
 
 
 func _ship_target_box(sv: ShipView, vs: Vector2) -> Rect2:
@@ -11163,7 +11433,37 @@ func _hover_ship_info(uid: String) -> Dictionary:
 		"shMax": float(u["shMax"]),
 		"best_hit": best_hit,
 		"no_shot": no_shot,
+		"verb": _click_verb(uid),
 	}
+
+
+# Issue 3999 (R177): what a click on this ship does now, in one word or two, from the same branches as _on_click: the
+# hover readout says it instead of a fixed "Click to pin". "" when a click does nothing.
+func _click_verb(uid: String) -> String:
+	if not VU.has(uid) or api == null or api.phase != "player" or ended or ending or busy:   # a click while the threat map computes is kept and replayed
+		return ""
+	var u: Dictionary = VU[uid]
+	var s := _sel_unit()
+	if u["side"] == "enemy":
+		if _pinned_uid == uid:
+			return "Unpin"
+		if not _usable(s) or _aimed(uid) or (atk != null and target == uid):
+			return "Pin"
+		if not _firing_set(uid).is_empty():
+			return "Aim"
+		if aims.is_empty() and int(s.get("moveLeft", 0)) > 0 and _attack_move(uid) != null:
+			return "Burn and aim"
+		return "Pin"
+	if u["side"] != "player" or bool(u.get("squadron", false)):
+		return ""
+	if uid == sel:
+		if plan != null and plan_k == board.key(int(u["q"]), int(u["r"])):
+			return "Confirm"
+		return "Clear plan" if (plan != null or target != "" or not aims.is_empty()) else ""
+	var act := _active_id()
+	if (act != "" and act != uid) or not _usable(u):
+		return "Unpin" if _pinned_uid == uid else "Pin"
+	return "Select"
 
 
 static func _section_damage_summary(parts: Array[Dictionary]) -> String:
@@ -11271,6 +11571,7 @@ func _target_info(tid_override := "") -> Dictionary:
 			lo = mini(lo, w_hit)
 			per_gun.append([str(vw["name"]), w_hit])
 			var why_txt := str(api.R.hitWhyText(gsrc, rw, foe, float(w_hit)))
+			var gm := _gun_marks(gsrc, rw, foe, bool(p.get("rear", false)))
 			weapon_odds.append({
 				"i": int(i),
 				"name": str(vw["name"]),
@@ -11284,6 +11585,9 @@ func _target_info(tid_override := "") -> Dictionary:
 				"reason": "",
 				"armed": int(i) == armed,
 				"best": false,
+				# issue 3999: the card's forecast and marks (target_card.gd forecast_for, the SH and ARM columns)
+				"sh_take": w_sh, "hl_take": w_hl,
+				"sh_mark": gm.sh, "arm_mark": gm.arm, "sh_tip": gm.sh_tip, "arm_tip": gm.arm_tip,
 			})
 			if w_hit > best:
 				best = w_hit
@@ -11365,7 +11669,71 @@ func _target_info(tid_override := "") -> Dictionary:
 		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds, "can_call": _aimed(tid) and _can_act(),
 		"bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,
 		"gun_index": best_index, "gun": gun, "kind": kind,
-		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": _called_info(tid)}
+		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": _called_info(tid),
+		"returns": _returns_fire(foe, ru, shot)}
+
+
+# Issue 3999: how one gun does against this target's shield and against its armour, as the H6-B card's shape marks
+# (full, part or stop: t3_kit.gd MARK_*) and the words for the row's tip.
+#   vs shield  full: no shield is up, or the gun mostly passes it (pierce 50% or more) or ion strips it (x2 or more);
+#              part: some passes (any pierce, or ion); stop: the pool catches the hull damage until it is down.
+#   vs armour  the plate's cut from a hull hit, halved from the rear: full under 10%, part under 25%, stop from 25%.
+# Read-only rules reads (the same ones the volley preview makes).
+func _gun_marks(src, w: Dictionary, foe, rear: bool) -> Dictionary:
+	var out := {}
+	var pierce := clampf(float(api.R._expected_pierce(src, w)), 0.0, 1.0)
+	var ion := float(api.R.ionVs(src, w, foe))
+	if float(_z0(foe.get("shp"))) <= 0.0:
+		out["sh"] = &"full"
+		out["sh_tip"] = "no shield up."
+	elif pierce >= 0.5 or ion >= 2.0:
+		out["sh"] = &"full"
+		out["sh_tip"] = ("%d%% passes it." % roundi(pierce * 100.0)) if pierce >= 0.5 else ("ion, x%.1f against it." % ion)
+	elif pierce > 0.0 or ion > 1.0:
+		out["sh"] = &"part"
+		out["sh_tip"] = ("%d%% passes it." % roundi(pierce * 100.0)) if pierce > 0.0 else ("ion, x%.1f against it." % ion)
+	else:
+		out["sh"] = &"stop"
+		out["sh_tip"] = "the pool catches it until it is down."
+	var a := clampf(float(api.R.hitArmor(src, w, foe)) * (0.5 if rear else 1.0), 0.0, 1.0)
+	out["arm"] = &"full" if a < 0.10 else (&"part" if a < 0.25 else &"stop")
+	out["arm_tip"] = "cuts %d%% of each hull hit%s." % [roundi(a * 100.0), " (rear: halved)" if rear else ""]
+	return out
+
+
+# Issue 3999: RETURNS FIRE on the H6-B card. The target's own guns that will be ready on its next turn (the threat map's
+# test: not flak, offline and reload at most 1) and that reach where your ship will stand (the planned spot, else where it
+# is) from where the target stands now (range, arc, line of sight: rules inReach): the best by hit chance, its expected
+# damage there (previewVolley), and how many bear. Empty when none does. Read-only rules reads.
+func _returns_fire(foe, ru, st) -> Dictionary:
+	if foe == null or ru == null or bool(_z0(foe.get("dead"))):
+		return {}
+	var me = api.R.stateView(ru, st) if st != null else ru
+	var best_wi := -1
+	var best_hit := -1.0
+	var n := 0
+	var ws: Array = foe["weapons"]
+	for wi in ws.size():
+		var w: Dictionary = ws[wi]
+		if str(w.get("k", "")) == "flak" or not api.R.le(w.get("off"), 1) or not api.R.le(w.get("cdLeft"), 1):
+			continue
+		if not api.R.inReach(foe, w, me):
+			continue
+		n += 1
+		var h := float(api.R.hitChance(foe, w, me))
+		if h > best_hit:
+			best_hit = h
+			best_wi = wi
+	if best_wi < 0:
+		return {}
+	var pv: Dictionary = api.R.previewVolley(foe, [best_wi], me)
+	var shot: Dictionary = pv.get(best_wi, {})
+	var dmg := float(shot.get("shield", 0.0)) + float(shot.get("hull", 0.0))
+	var gname := str(ws[best_wi].get("n", ws[best_wi].get("name", "")))
+	var tv: Dictionary = VU.get(str(foe.get("id", "")), {})
+	if tv.has("weapons") and best_wi < (tv["weapons"] as Array).size():
+		gname = str(tv["weapons"][best_wi].get("name", gname))
+	return {"wi": best_wi, "gun": gname, "hit": roundi(float(shot.get("hit", best_hit))), "dmg": roundi(dmg), "guns": n}
 
 
 # Issue 2033: what the target bar's priority pick shows: the pick, each section and whether it can still be called, and the
