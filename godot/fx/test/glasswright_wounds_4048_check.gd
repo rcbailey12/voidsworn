@@ -632,10 +632,10 @@ func _check_shaders() -> void:
 
 # An upper bound on one emission statement: every colour, Fresnel, flicker and mask term set to 1 (each runs 0 to 1),
 # so a parenthesised gain such as the shard's (0.01 + 0.07 * gfres) counts in full, not just "* <float>" factors.
-# Returns -1.0 when the statement cannot be bounded: a subtraction would make the 1s an under-estimate, and an
-# unknown call (vec3, pow) does not parse.
+# Returns -1.0 when the statement cannot be bounded: any minus sign (spaced, compact or a negative literal; shader
+# gains use no exponents) would make the 1s an under-estimate, and an unknown call (vec3, pow) does not parse.
 func _em_peak(stmt: String) -> float:
-	if stmt.contains(" - "):
+	if stmt.contains("-"):
 		return -1.0
 	var src := stmt.replace("mix(", "lerp(")
 	var out := ""
@@ -653,6 +653,30 @@ func _em_peak(stmt: String) -> float:
 	if ex.has_execute_failed() or not (v is float or v is int):
 		return -1.0
 	return float(v)
+
+
+# Every emission write in one shader block: "em =" and "em +=" (an "em -=" cannot be bounded). The block's bound is
+# its brightest "em =" plus every "em +=", since an add may land on any part, so an added term such as
+# "em += pearl * 0.05;" can slip past neither the bound nor the flat pearl self-glow guard.
+func _em_block(text: String) -> Dictionary:
+	var sets: Array[float] = []
+	var adds := 0.0
+	var bounded := true
+	var pearl := false
+	var count := 0
+	for m in RegEx.create_from_string("\\bem\\s*([-+]?=)(?!=)\\s*([^;]*);").search_all(text):
+		count += 1
+		var peak := _em_peak(m.get_string(2)) if m.get_string(1) != "-=" else -1.0
+		bounded = bounded and peak >= 0.0
+		pearl = pearl or m.get_string(2).contains("pearl")
+		if m.get_string(1) == "=":
+			sets.append(snappedf(peak, 0.001))
+		else:
+			adds += maxf(peak, 0.0)
+	var top := adds
+	for s in sets:
+		top = maxf(top, s + adds)
+	return {"count": count, "sets": sets, "adds": snappedf(adds, 0.001), "top": top, "bounded": bounded, "pearl": pearl}
 
 
 func _check_hull_anchored() -> void:
@@ -674,47 +698,42 @@ func _check_hull_anchored() -> void:
 	# 1. Pearl albedo targets: the HOLE pearl and came collar, the MARK pearl and its line peak, the hull craze, the
 	#    scorch fracture plane and the INTERIOR rim tint. A count guard keeps a renamed literal from passing unseen.
 	var pearl_re := RegEx.create_from_string(
-		"(?:vec3 pearl = |base = |ALBEDO = mix\\(ALBEDO, |alb = mix\\(mix\\(pearl, |em \\+= mix\\()vec3\\(([0-9.]+), ([0-9.]+), ([0-9.]+)\\)")
+		"(?:vec3 pearl = |base = |ALBEDO = mix\\(ALBEDO, |alb = mix\\(mix\\(pearl, |em \\+= mix\\()vec3\\((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\\)")
 	var pearls: Array[Vector3] = []
 	for text in [hole, mark, craze, planes, rim]:
 		for m in pearl_re.search_all(text):
 			pearls.append(Vector3(float(m.get_string(1)), float(m.get_string(2)), float(m.get_string(3))))
 	var brightest := 0.0
+	var valid := true
 	for p in pearls:
 		brightest = maxf(brightest, p[p.max_axis_index()])
+		valid = valid and p[p.min_axis_index()] >= 0.0 and p[p.max_axis_index()] <= 1.0
 	_check(pearls.size() >= 7 and not hole.is_empty() and not mark.is_empty() and not craze.is_empty()
 		and not planes.is_empty() and not rim.is_empty(),
 		"the hull-anchor guard reads every Glasswright pearl albedo target (%d literals across 5 branches)" % pearls.size())
+	_check(valid, "every Glasswright pearl albedo literal is a valid colour, each channel 0 to 1 %s" % str(pearls))
 	_look(brightest <= PEARL_MAX,
 		"wound, crack, craze, fracture-plane and rim pearls stay hull-anchored (brightest %.2f, guide %.2f; R2 painted 0.78 to 0.96)"
 		% [brightest, PEARL_MAX])
 	# 2. HOLE self-emission, bounded per statement with parenthesised gains in full (R2: base 0.15, shard 0.28, seam
 	#    0.32). A flat pearl self-glow term (R2 rim and cane) is structure, not a level, so it still fails.
-	var hole_peaks: Array[float] = []
-	var hole_bounded := true
-	var hole_pearl_glow := false
-	for m in RegEx.create_from_string("\\bem = ([^;]*);").search_all(hole):
-		var peak := _em_peak(m.get_string(1))
-		hole_bounded = hole_bounded and peak >= 0.0
-		hole_peaks.append(snappedf(peak, 0.001))
-		hole_pearl_glow = hole_pearl_glow or m.get_string(1).contains("pearl")
-	var hole_top := -1.0
-	for p in hole_peaks:
-		hole_top = maxf(hole_top, p)
-	_check(hole_peaks.size() >= 6 and hole_bounded and not hole_pearl_glow,
-		"HOLE glass self-emission is readable and bounded in all %d statements, parenthesised gains included, with no flat pearl self-glow"
-		% hole_peaks.size())
-	_look(hole_top <= 0.15,
-		"HOLE glass self-emission stays a faint Fresnel and jewel catch: bounds %s for base, rim, came, cane, shard, seam (top %.3f, guide 0.15)"
-		% [str(hole_peaks), hole_top])
+	var hb := _em_block(hole)
+	_check(int(hb["count"]) >= 6 and bool(hb["bounded"]) and not bool(hb["pearl"]),
+		"HOLE glass self-emission is readable and bounded in all %d em = / em += statements, parenthesised gains included, with no flat pearl self-glow"
+		% int(hb["count"]))
+	_look(float(hb["top"]) <= 0.15,
+		"HOLE glass self-emission stays a faint Fresnel and jewel catch: bounds %s for base, rim, came, cane, shard, seam, plus %.3f added (top %.3f, guide 0.15)"
+		% [str(hb["sets"]), float(hb["adds"]), float(hb["top"])])
 	# 3. MARK crack: the glass fracture's own base self-emission (star, prism, grazing and glint terms) and its decal
 	#    opacity (R2 0.69 and 0.46 / 0.90). The shared fresh-hit edge_glow (first 2.5 s) and fx_gain apply downstream of
 	#    this branch for every faction, so this bounds the fracture's contribution only.
-	var mark_stmt := RegEx.create_from_string("\\bem = ([^;]*);").search(mark)
-	var mark_peak := _em_peak(mark_stmt.get_string(1)) if mark_stmt != null else -1.0
+	var mb := _em_block(mark)
+	var mark_peak: float = float(mb["top"]) if int(mb["count"]) >= 1 and bool(mb["bounded"]) else -1.0
 	var mark_a := RegEx.create_from_string("a = cover \\* \\(style == 14 \\? ([0-9.]+) : ([0-9.]+)\\);").search(mark)
-	_check(mark_peak >= 0.0 and mark_a != null and float(mark_a.get_string(1)) <= 1.0 and float(mark_a.get_string(2)) <= 1.0,
-		"MARK glass-fracture base self-emission is readable and bounded, and its decal opacity is a valid 0 to 1 coverage")
+	_check(mark_peak >= 0.0 and not bool(mb["pearl"]) and mark_a != null and float(mark_a.get_string(1)) <= 1.0
+		and float(mark_a.get_string(2)) <= 1.0,
+		"MARK glass-fracture base self-emission is readable and bounded in all %d em = / em += statements with no flat pearl self-glow, and its decal opacity is a valid 0 to 1 coverage"
+		% int(mb["count"]))
 	_look(mark_peak <= 0.20 and mark_a != null and float(mark_a.get_string(1)) <= 0.35 and float(mark_a.get_string(2)) <= 0.60,
 		"MARK glass-fracture base self-emission peaks at %.3f (guide 0.20) with decal opacity %s (guide 0.35 / 0.60), before the shared fresh-hit edge_glow and fx_gain"
 		% [mark_peak, "%s / %s" % [mark_a.get_string(1), mark_a.get_string(2)] if mark_a != null else "missing"])
