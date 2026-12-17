@@ -21,8 +21,8 @@ the check (`balance_pack_on`); the campaign's `balancePackOn()` reads it. The nu
   says so once; the next round's objective tick, or the escort losses that break the screen, settle it. The real hit and
   both forecasts (the AI's expected damage and kill test, and the HUD volley preview) multiply by the one screen factor
   (`_pkg3aScreenMult`), so a forecast kill is a real kill.
-- Elites: budget 1.18, 1.20 and 1.22 times a battle's by sector (was 1.05), and their ships take 1.00, 1.04 and 1.08
-  times hull. Each elite stop rolls its two-piece salvage offer when the sector is made, on a side stream seeded from the
+- Elites: budget 1.15, 1.18 and 1.18 times a battle's by sector (was 1.05); their ships take no extra hull in any
+  sector. Each elite stop rolls its two-piece salvage offer when the sector is made, on a side stream seeded from the
   campaign stream's state (read, never advanced, so the map matches a pack-off map), different across one sector's
   elites while the pool allows, never the Logbook in a late Sector 3 stop (column 4 on, judged by the stop's own column,
   not where the fleet is). The map keeps the stream's seed (`pkg3aSeed`). A Hunter fight on a stop that is not an elite or
@@ -37,19 +37,23 @@ the check (`balance_pack_on`); the campaign's `balancePackOn()` reads it. The nu
 - Breakthrough: the block pull grows 30% a round; a warning in round 2; pursuit waves behind the fleet in round 3 (1
   hull) and round 5 (2 hulls), which run the fleet down; enemy capitals gain 1 movement from round 3 and 2 from round 5.
   A win by getting ships out pays 40% more credits, at least 35.
-- Bosses: the boss warns of its Command at setup and strikes in round 2, moves 1 hex more in round 1, presses forward in
-  rounds 1 and 2 (threat weight 0.75, a pull of 1.5 per hex toward your fleet), and a repair on full hull becomes up to
-  12% temporary hull, which fades at the boss side's next turn start (alternating: the next round; classic: after your next
-  turn). Hull and damage: Sector 1 1.45 and 1.35, Sector 2 1.70 and 1.55, Sector 3 unchanged.
-- Attrition: the free patch after a win is 7% of max hull (was 15%). A retreat moves the Hunter's clock one step at his
+- Bosses: the boss warns of its Command at setup and strikes in round 2, moves 1 hex more in round 1, and presses forward
+  in rounds 1 and 2 (threat weight 0.75, a pull of 1.5 per hex toward your fleet). A repair on full hull banks no
+  temporary hull (`PKG3A_BOSS_TEMP_HULL` is 0; a banked hull would fade at the boss side's next turn start). Hull and
+  damage: Sector 1 1.20 and 1.12, Sector 2 1.30 and 1.18, Sector 3 unchanged.
+- Attrition: the free patch after a win is 11% of max hull (was 15%). A retreat moves the Hunter's clock one step at his
   own rate (the retreat window shows the exact step, and a Hunter the window cannot read moves no clock), after the
   retreat's hull strain. Sector 3 fights follow 1.000,
   1.000, 1.010, 1.030, 1.050, 1.065, 1.080 across the columns instead of the dip (a boss fight's escorts use 1.0); the
   isolated sim cells, which size fleets by power, get the same change relative to the old curve.
-- First measure, of the boss hull and damage numbers alone before the other boss changes above joined them (Sunward
-  Crusade only, Veteran, `campaignrewards 10`, `PAIRSEED=0`, `CSEC=1,2`): the Sector 1 boss went from 100% wins and 64%
-  hull left to 90% and 56%, the Sector 2 boss from 100% and 81% to 100% and 62%. The full faction matrix with the whole
-  pack decides the final numbers.
+- First measure, of the first boss hull and damage numbers (1.45 and 1.35, 1.70 and 1.55) alone before the other boss
+  changes above joined them (Sunward Crusade only, Veteran, `campaignrewards 10`, `PAIRSEED=0`, `CSEC=1,2`): the Sector 1
+  boss went from 100% wins and 64% hull left to 90% and 56%, the Sector 2 boss from 100% and 81% to 100% and 62%. The
+  full faction matrix with the whole pack decides the final numbers.
+- Dialed back (Ryan, Dec 17 2026). The first full pack (elite budget 1.18, 1.20 and 1.22 with 1.04 and 1.08 elite hull,
+  the boss numbers above, 12% boss temporary hull, a 7% patch) dropped the overall win rate from 25.8% to 10.8% in a
+  132-campaign and 720-trial A/B: Sector 1 losses rose from 15 to 37 and boss timeouts from 1 to 8. The numbers in the
+  bullets above soften that stat stack; the progression, rewards and objective fixes are unchanged.
 
 Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell for both arms. Give each arm a distinct
 `SIM_ARM` label and save its output through the `TRIALS_COMPLETE` line. Run

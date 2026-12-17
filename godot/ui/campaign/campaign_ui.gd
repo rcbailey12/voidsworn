@@ -1657,7 +1657,7 @@ func _run_options() -> Control:
 	pack.toggled.connect(func(on): C.act("optBalancePack", "1" if on else "0"))
 	pack.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	v.add_child(pack)
-	var pack_words := lbl("A test of tougher fights, not the tuned game. Sturdier enemy flagships and bosses, bigger elites that show their salvage on the map, enemies that press objectives, 7% free repair after a win, and retreats that move the Hunter's clock.", 17, BONE2)
+	var pack_words := lbl("A test of tougher fights, not the tuned game. Sturdier enemy flagships and bosses, bigger elites that show their salvage on the map, enemies that press objectives, 11% free repair after a win, and retreats that move the Hunter's clock.", 17, BONE2)
 	pack_words.name = "BalancePackExplanation"
 	v.add_child(pack_words)
 	var cards = vbox(14); var o = C.page["data"]["opts"]; var id = C.picked_admiral; var a = C.ADMIRALS[id]   # issue 1217: stacked in the desk's drawer

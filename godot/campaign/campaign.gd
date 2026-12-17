@@ -1296,7 +1296,7 @@ func heatOn(k) -> bool: return RUN != null and RUN.get("heat") is Array and RUN[
 # Issue 4049 Package 3A: the Balance test pack (R377 options pack). RUN.balancePack = "pkg3a" turns it on for one run; missing
 # means off, so default runs and saves are unchanged. rules.gd owns the id and the check, so battle and campaign agree.
 func balancePackOn() -> bool: return BattleAPI.RulesScript.balance_pack_on(RUN)
-const PKG3A_PATCH := 0.07           # the free hull patch after a win (off: 0.15)
+const PKG3A_PATCH := 0.11           # the free hull patch after a win (off: 0.15)
 const PKG3A_EXTRACT_BONUS := 0.4    # a Breakthrough won by getting ships out pays this much more...
 const PKG3A_EXTRACT_MIN := 35.0     # ...and at least this many credits more
 func repairMult() -> float:
