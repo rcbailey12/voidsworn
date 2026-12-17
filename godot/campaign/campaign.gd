@@ -66,6 +66,7 @@ var picked_admiral := "vex"
 var picked_faction := "voidsworn"
 var run_opt := {"alt": false, "cmdAlt": false, "heat": []}
 var map_trial_choice := false
+var balance_pack_choice := false
 var prog_tab := "variants"
 var page := {"kind": "none", "data": {}, "acts": []}
 var modal_d = null       # {kind, data, acts} or null
@@ -1272,6 +1273,7 @@ func priceMult() -> float:
 	var c = sectorCond()
 	return (0.85 if jt(META["unlocked"].get("wrights")) else 1.0) * (1.25 if heatOn("h_coffers") else 1.0) * float(or_(c.get("price") if c != null else null, 1))
 func heatOn(k) -> bool: return RUN != null and RUN.get("heat") is Array and RUN["heat"].has(k)
+func balancePackOn() -> bool: return RUN is Dictionary and RUN.get("balancePack") == "pkg3a"
 func repairMult() -> float:
 	var c = sectorCond()
 	return (0.5 if heatOn("h_repair") else 1.0) * float(or_(c.get("repair") if c != null else null, 1))
@@ -1402,6 +1404,32 @@ func randomRelic() -> Variant:
 	for r in RELICS.keys():
 		if not RUN["relics"].has(r) and relicUseful(r): pool.append(r)
 	return pick(pool) if pool.size() > 0 else null
+
+# Use the sector's local route stream after the last route draw. Opting in
+# changes neither the route nor the campaign rolls that follow it.
+func _roll_elite_relics(n: Dictionary, s: int, stream: JSM.RandomStream) -> void:
+	var pool := []
+	for r in RELICS:
+		if r == "logbook" and s == 3 and n.col >= 4: continue
+		if not RUN["relics"].has(r) and relicUseful(r): pool.append(r)
+	var pair := []
+	while pair.size() < 2 and not pool.is_empty():
+		pair.append(pool.pop_at(int(stream.rnd() * pool.size())))
+	n["eliteRelics"] = pair
+
+# Map, hover and victory all resolve the same offer. Keep unclaimed picks
+# even if a ship is lost in the fight. Replace duplicates without a random draw.
+func eliteRelicOffer(n: Dictionary) -> Array:
+	if not balancePackOn() or not n.has("eliteRelics"): return []
+	var pair := []
+	for r in n["eliteRelics"]:
+		if RELICS.has(r) and not RUN["relics"].has(r) and not pair.has(r): pair.append(r)
+	for r in RELICS:
+		if pair.size() >= 2: break
+		if r == "logbook" and RUN["sector"] == 3 and n.col >= 4: continue
+		if not pair.has(r) and not RUN["relics"].has(r) and relicUseful(r): pair.append(r)
+	return pair
+
 func equivHull(tpl, fac) -> Variant:
 	if not jt(fac) or fac == "voidsworn" or HULLS[tpl].get("fac") == fac: return tpl
 	var T = HULLS[tpl]; var ros = []
@@ -1836,6 +1864,10 @@ func genSector(s: int) -> Dictionary:
 	# the one the fight always used) and shown on the boss stop; the fight reads them (an old save without them rolls there)
 	for n in cols[COLS - 1]:
 		if n["type"] == "boss": n.merge(bossEncounter(), true)
+	if balancePackOn():
+		for col in cols:
+			for n in col:
+				if n["type"] == "elite": _roll_elite_relics(n, s, route_rng)
 	if RUN != null and RUN.get("teachingGate") == true and s == 1:
 		cols[0][0]["teachingShape"] = cols[0][0]["shape"]; cols[0][0]["shape"] = "open"
 	return {"fac": fac, "cols": cols, "edges": edges, "cond": cond, "region": region, "biome": biome}
@@ -2053,6 +2085,7 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	RUN["encounterCurve"] = BattleAPI.RulesScript.ENCOUNTER_CURVE_V1
 	# Missing means off, so old saves and default runs keep their existing save format.
 	if opt.get("mapTrial") == true: RUN["mapTrial"] = true
+	if opt.get("balancePack") == "pkg3a": RUN["balancePack"] = "pkg3a"
 	RUN["patrons"] = shuffle(PATRONS.keys()).slice(0, 4); RUN["aspect"] = null; RUN["flagUid"] = null; RUN["nem"] = null
 	if teaching_tips and float(z0(META["stats"].get("finishedRuns", META["stats"].get("runs")))) < 2: RUN["teachingGate"] = true
 	if jt(META["unlocked"].get("chest1")): RUN["credits"] += WAR_CHEST   # issue 4049 Package 2A: one War chest (I to III folded in)
@@ -2238,6 +2271,8 @@ func act(name: String, arg = "") -> void:
 			run_opt["cmdAlt"] = a == "1"; admiralScreen()
 		"optMapTrial":
 			if page.get("kind") == "admiral": map_trial_choice = a == "1"
+		"optBalancePack":
+			if page.get("kind") == "admiral": balance_pack_choice = a == "1"
 		"optHeat":
 			var i = run_opt["heat"].find(a)
 			if i >= 0: run_opt["heat"].remove_at(i)
@@ -2314,6 +2349,7 @@ func titleScreen() -> void:
 	flush_async_saves()
 	RUN = null; B = null
 	map_trial_choice = false
+	balance_pack_choice = false
 	var acts = []
 	var saved = SAVED_RUN != null or _broken_run
 	if saved: A(acts, "continueRun")
@@ -2443,9 +2479,12 @@ func ACT_startRun() -> void:
 	if META.has("parkedRng"):
 		rng.rnd_seed(int(META["parkedRng"])); META.erase("parkedRng")
 	_launch_rng = JSM.to_u32(rng.rng_s)
-	newRun(picked_admiral, picked_faction, {"alt": run_opt["alt"] and ml >= 1, "cmdAlt": run_opt["cmdAlt"] and ml >= 3,
-		"heat": run_opt["heat"].duplicate() if heatUnlocked() else [], "mapTrial": map_trial_choice}, false)
+	var options := {"alt": run_opt["alt"] and ml >= 1, "cmdAlt": run_opt["cmdAlt"] and ml >= 3,
+		"heat": run_opt["heat"].duplicate() if heatUnlocked() else [], "mapTrial": map_trial_choice}
+	if balance_pack_choice: options["balancePack"] = "pkg3a"
+	newRun(picked_admiral, picked_faction, options, false)
 	map_trial_choice = false
+	balance_pack_choice = false
 	tel("run_start", {"fac": RUN["fac"], "admiral": picked_admiral})
 	_aspect_setup = {"offer": _roll_aspect_offer(), "launchRng": _launch_rng}
 	saveRun()
@@ -2479,6 +2518,7 @@ func ACT_backToSetup() -> void:
 	if RUN == null or jt(RUN.get("aspect")): return
 	if _launch_rng >= 0: META["parkedRng"] = _launch_rng
 	map_trial_choice = RUN.get("mapTrial") == true   # Test maps stays on for the next Launch (Godot only; the browser has none)
+	balance_pack_choice = balancePackOn()
 	META["stats"]["runs"] = max(0.0, float(z0(META["stats"].get("runs"))) - 1.0)
 	RUN = null; SAVED_RUN = null; persist_save()
 	admiralScreen()
@@ -2862,6 +2902,9 @@ func battle_node_kind(n: Dictionary, nem: bool) -> String:
 	return kind
 
 func _enter_battle_node(n: Dictionary) -> void:
+	# Lock any replacement shown on the map before reinforcements or losses
+	# can change which relics the fleet could use.
+	if balancePackOn() and n.has("eliteRelics"): n["eliteRelics"] = eliteRelicOffer(n)
 	var nem = nemNodeIs(n)
 	var kind = battle_node_kind(n, nem); var fac = nodeFaction(n)
 	if kind == "boss" and nem:   # issue 1480 (R384): he joins the boss fight
@@ -4990,6 +5033,9 @@ func rewardFlow(summary: Dictionary) -> void:
 	if rw["k"] == "repair":
 		W["repairReceipt"] = _restore_fleet(0.25 * repairMult())
 		extra = REPAIR_REWARD
+	if balancePackOn() and summary.has("extractionBonus"):
+		_add_currency(summary.extractionBonus)
+		extra = (extra + " Breakthrough bonus +%d %s." % [summary.extractionBonus, hullWord()]).strip_edges()
 	if jt(cfg.get("winCred")):
 		var wc := float(cfg["winCred"])
 		_add_currency(wc)
@@ -5003,7 +5049,9 @@ func rewardFlow(summary: Dictionary) -> void:
 	if cfg.get("winQueue") is Dictionary:
 		_queue_event(cfg["winQueue"])
 	W["rewardCfg"] = cfg; W["rw"] = rw; W["boonOffer"] = null; W["modOffer"] = null
-	if cfg["kind"] == "elite" or cfg["kind"] == "boss":
+	if balancePackOn() and cfg["kind"] == "elite" and node != null and node.has("eliteRelics") and not jt(cfg.get("queuedFollowup")):
+		W["relicChoice"] = eliteRelicOffer(node)
+	elif cfg["kind"] == "elite" or cfg["kind"] == "boss":
 		W["relicChoice"] = shuffle(RELICS.keys().filter(func(r): return not RUN["relics"].has(r) and relicUseful(r))).slice(0, 3 if cfg["kind"] == "boss" else 2)
 	else: W["relicChoice"] = []
 	var wr = []
@@ -5731,9 +5779,14 @@ func finishBattle(result: String) -> void:
 			CombatRecords.ship_rollup(B, u["id"])["captain_xp"] = float(ship["cap"]["xp"]) - xp_before
 			summary["xp"].append({"ship": ship["name"], "cap": ship["cap"].duplicate(true), "xp": xp, "up": float(ship["cap"]["rank"]) > float(rk)})
 	if result == "win":
+		var patch := 0.07 if balancePackOn() else 0.15
+		if balancePackOn() and B.has("extractionBonus"): summary["extractionBonus"] = B["extractionBonus"]
 		for sh in RUN["fleet"]:
-			var mx = float(derive(sh)["maxHp"]); sh["hp"] = min(mx, float(sh["hp"]) + jsround(mx * 0.15))
+			var mx = float(derive(sh)["maxHp"]); sh["hp"] = min(mx, float(sh["hp"]) + jsround(mx * patch))
 		summary["patched"] = true
+	elif result == "retreat" and balancePackOn() and jt(nemActive()):
+		# Settle hull strain first so copying the ships back cannot undo a strike.
+		summary["nemWarn"] = nemClockAdd(1)
 	if loot:
 		for u in B["units"]:
 			if not (jt(u.get("captured")) and u["side"] == "player" and (not jt(u.get("dead")) or jt(u.get("exited"))) and u.get("ship") == null and not jt(u.get("isSq"))): continue

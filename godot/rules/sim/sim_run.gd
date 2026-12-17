@@ -63,6 +63,7 @@ func _play_campaign(row: Dictionary) -> void:
 	campaign.rng.rnd_seed(row.seed)
 	campaign.picked_faction = row.faction
 	campaign.picked_admiral = row.admiral
+	campaign.balance_pack_choice = OS.get_environment("BALANCE_PACK") in ["pkg3a", "1"]
 	campaign.act("startRun")
 	if campaign.RUN == null or campaign.page.kind != "aspect":
 		row.error = "Campaign could not start."

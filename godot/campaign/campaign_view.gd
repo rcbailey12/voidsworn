@@ -42,6 +42,7 @@ static func header(C) -> Dictionary:
 		"jumps": int(m["cols"].size()),
 		"fights": int(float(C.z0(R["stats"].get("battles")))),
 		"map_trial": R.get("mapTrial") == true,
+		"balance_pack": C.balancePackOn(),
 		"holder_fac": str(m["fac"]),
 		"holder": str(F.get("n", "")),
 		"holder_blurb": str(F.get("blurb", "")),
@@ -355,6 +356,11 @@ static func stop(C, n) -> Dictionary:
 		row["objective"] = str(C.nemSay("You fight him here, then use the stop.", nem(C)))
 	elif _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 		row["objective"] = str(C.ENCOUNTERS[n["enc"]]["d"])
+		if C.balancePackOn():
+			if n["enc"] == "break":
+				row["objective"] += " Extract for +%d %s. Pursuers gain speed in rounds 3 and 5." % [Rules.EXTRACTION_BONUS, C.hullWord()]
+			elif n["enc"] in ["hunt", "flagship"]:
+				row["objective"] += " In round 1, escorts fight on until they lose two ships or half their command points."
 		if _jt(n.get("arch")) and C.ARCHETYPES.has(n["arch"]):
 			var a = C.effArch(n["arch"], fac)
 			if a != null and C.ARCHETYPES.has(a):
@@ -384,6 +390,10 @@ static func stop(C, n) -> Dictionary:
 		row["reward_min"] = _jt(rw.get("min"))
 	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
 	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
+	if t == "elite" and not done and C.balancePackOn():
+		var names := PackedStringArray()
+		for id in C.eliteRelicOffer(n): names.append(C.relicName(id))
+		if not names.is_empty(): row["relic_preview"] = "Choose " + " or ".join(names)
 	return row
 
 

@@ -191,6 +191,8 @@ func _new_run(admiral: String, faction: String, sector: int, credits: int, cp_ca
 	campaign.RUN = {"admiral": admiral, "fac": faction, "credits": credits, "cpCap": cp_cap, "sector": sector,
 		"relics": [], "inventory": [], "fleet": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0},
 		"fallen": [], "boons": [], "patrons": []}
+	if OS.get_environment("BALANCE_PACK") in ["pkg3a", "1"]:
+		campaign.RUN["balancePack"] = "pkg3a"
 	battle.RUN = campaign.RUN
 
 

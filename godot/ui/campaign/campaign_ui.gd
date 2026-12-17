@@ -1538,6 +1538,7 @@ func _run_opts_summary() -> String:
 	var hl = C.heatLevel(C.run_opt.get("heat", []))
 	if float(hl) > 0: bits.append("Threat " + C.numstr(hl))
 	if C.map_trial_choice: bits.append("experimental")
+	if C.balance_pack_choice: bits.append("balance test")
 	return (": " + ", ".join(PackedStringArray(bits))) if not bits.is_empty() else ""
 const DRAWER_DIM := 0.75   # alpha of the HALO ink over the page behind the Run options drawer
 func _desk_drawer(host: Control) -> void:
@@ -1645,6 +1646,18 @@ func _run_options() -> Control:
 	var explanation := lbl("A test setting, not the tuned game. Try new battle maps, faster ships and longer gun ranges for this run.", 17, BONE2)
 	explanation.name = "TrialExplanation"
 	v.add_child(explanation)
+	var pack := CheckBox.new()
+	pack.name = "BalancePackToggle"
+	pack.text = "Test battle balance"
+	pack.add_theme_font_override("font", GS.medium())
+	pack.add_theme_font_size_override("font_size", px(18))
+	pack.button_pressed = C.balance_pack_choice
+	pack.toggled.connect(func(on): C.act("optBalancePack", "1" if on else "0"))
+	pack.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	v.add_child(pack)
+	var pack_copy := lbl("Tougher elites reveal their relics. Bosses strike sooner, enemies press objectives and victory repairs 7% of each ship. Retreat advances the Hunter clock.", 17, BONE2)
+	pack_copy.name = "BalancePackExplanation"
+	v.add_child(pack_copy)
 	var cards = vbox(14); var o = C.page["data"]["opts"]; var id = C.picked_admiral; var a = C.ADMIRALS[id]   # issue 1217: stacked in the desk's drawer
 	if int(o["ml"]) >= 1:
 		var cv = card(false, 380); cv[1].add_child(lbl("Starting fleet", 20, BONE, font_semi))
@@ -2023,6 +2036,10 @@ func _briefing_column() -> Control:
 		var trial_status := _sheet_words("Test map package on", 17, GS.TEXT2)
 		trial_status.name = "MapTrialStatus"
 		upper.add_child(trial_status)
+	if H["balance_pack"]:
+		var pack_status := _sheet_words("Battle balance test on", 17, GS.TEXT2)
+		pack_status.name = "BalancePackStatus"
+		upper.add_child(pack_status)
 	var cond_t := _condition_line(S)
 	if cond_t != "":   # D2: "This sector: <effect>"; the condition's name and full rule are in the tooltip
 		var eff := cond_t.substr(cond_t.find(": ") + 2) if cond_t.find(": ") >= 0 else cond_t
@@ -2179,6 +2196,7 @@ func route_fight_line(r: Dictionary) -> String:
 	if not r["fight"]: return str(r["kind_word"]) + " · No fight"
 	return str(r["kind_word"]) + ((" · " + str(dg["band"])) if not dg.is_empty() else "")
 func route_reward_line(r: Dictionary) -> String:
+	if r.has("relic_preview"): return r["relic_preview"]
 	var reward := str(r["reward"])
 	if reward != "": return "Reward: " + reward
 	if r["kind"] == "event": return "Reward unknown"
@@ -2412,6 +2430,7 @@ const REPAIR_MORE := "Your fleet is hurt and this way has no repair stop before 
 # the detail under the list for the picked route: the objective, the enemy's archetype, a modifier, the board, the estimate
 func _route_fields(r: Dictionary) -> PackedStringArray:
 	var parts: Array = []
+	if r.has("relic_preview"): parts.append(r["relic_preview"] + ".")
 	if r["objective"] != "": parts.append(r["objective"])
 	if r["arch"] != "": parts.append(r["arch"] + ": " + r["arch_d"])
 	if r["mod"] != "": parts.append(r["mod"] + ": " + r["mod_d"])
@@ -4099,7 +4118,11 @@ func _modal(md: Dictionary) -> void:
 					options.add_child(button)
 				pv.add_child(options); v.add_child(pp)
 		"retreat":
-			h2.call("Retreat?"); p.call("The fleet jumps clear. Every surviving ship takes 10% hull strain, and this stop counts as cleared.")
+			h2.call("Retreat?")
+			if C.balancePackOn():
+				p.call("Return to the previous stop. Surviving ships lose 10% hull. The fight stays on the map.")
+				if C.nemClockProjection(1).delta > 0: p.call("The Hunter clock advances.")
+			else: p.call("The fleet jumps clear. Every surviving ship takes 10% hull strain, and this stop counts as cleared.")
 			v.add_child(foot([abtn("Stay and fight", "c3retreatNo", "", false, false, acts), fin("Jump out", "c3retreatYes", "", acts)]))
 		_:
 			for a in acts: add(v, abtn(a[0] + " " + a[1], a[0], a[1], false, false, acts))

@@ -252,6 +252,7 @@ func _cmd_start(args: Dictionary) -> int:
 	C.seed_rng(seed_val & 0xFFFFFFFF)
 	C.picked_faction = fac
 	C.picked_admiral = adm
+	C.balance_pack_choice = OS.get_environment("BALANCE_PACK") in ["pkg3a", "1"]
 	_attach_story(true)
 	C.set_teaching_tips(teaching)
 
@@ -555,6 +556,8 @@ func _save_state(state_path: String) -> String:
 		},
 		"battle": null,
 	}
+	if C.balance_pack_choice:
+		live_root["campaign"]["balance_pack_choice"] = true
 	if api != null and api.R != null and api.R.B != null:
 		live_root["battle"] = {
 			"run": api.R.RUN,
@@ -649,6 +652,7 @@ func _load_state(state_path: String) -> String:
 	C.picked_faction = str(cs["picked_faction"])
 	C.run_opt = cs["run_opt"]
 	C.map_trial_choice = bool(cs["map_trial_choice"])
+	C.balance_pack_choice = bool(cs.get("balance_pack_choice", false))
 	C.prog_tab = str(cs["prog_tab"])
 	C.page = cs["page"]
 	C.modal_d = cs["modal_d"]
@@ -1545,7 +1549,7 @@ func _build_battle_options() -> Dictionary:
 			"domain": "battle",
 			"kind": "retreat",
 			"unit_id": uid,
-			"label": "Retreat from battle | Jump back to last stop (surviving ships take 10% hull strain)",
+			"label": "Retreat from battle | Jump back to last stop (surviving ships take 10% hull strain)" + (" | Hunter clock advances" if C.balancePackOn() and C.nemClockProjection(1).delta > 0 else ""),
 		})
 
 	return {
@@ -2253,6 +2257,7 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 			var fac_n := _faction_name(fac_id)
 			var cmd: Dictionary = adm.get("cmd", {}) if adm.get("cmd") is Dictionary else {}
 			title = "New Run Setup - Faction & Admiral"
+			if C.balance_pack_choice: body.append("Battle balance test on")
 			body.append("Selected Faction: %s (%s)" % [fac_n, fac_id])
 			body.append("Selected Admiral: %s | Command: %s" % [str(adm["n"]), str(cmd.get("n", "None"))])
 			if str(adm.get("doc", "")) != "":
@@ -2299,6 +2304,7 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 			var intel = MapIntelScript.new(C)
 			intel.ai_level = str(_meta.get("difficulty", "standard"))
 			title = "Sector %d Map - %s space" % [int(C.RUN["sector"]), _faction_name(str(m["fac"]))]
+			if C.balancePackOn(): body.append("Battle balance test on")
 			var cond = C.sectorCond()
 			var reg_id := str(m.get("region", ""))
 			var reg_n := str(C.REGIONS.get(reg_id, {}).get("n", reg_id))
@@ -2538,7 +2544,7 @@ func _format_map_node_option(n: Dictionary, intel) -> String:
 				"cred": bits.append("Reward: Bonus %s" % C.hullWord())
 				"repair": bits.append("Reward: 25% repair")
 		if t == "elite" or is_nem:
-			bits.append("+Relic")
+			bits.append(View.stop(C, n).get("relic_preview", "+Relic") if C.balancePackOn() else "+Relic")
 	else:
 		bits.append(str(C.NODE_INFO.get(t, {}).get("d", "")))
 	# Route lookahead (next stops reachable from this node)

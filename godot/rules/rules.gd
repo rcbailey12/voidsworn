@@ -707,6 +707,7 @@ func derive(ship: Dictionary) -> Dictionary:
 		"weapons": nameWeapons(t.get("fac"), ws),
 	}
 func heatOn(k) -> bool: return RUN != null and RUN.get("heat") != null and RUN["heat"].has(k)
+func balancePackOn() -> bool: return RUN is Dictionary and RUN.get("balancePack") == "pkg3a"
 func sectorCond() -> Variant:
 	var k = g(g(RUN, "map"), "cond")
 	return SECTOR_CONDS[k] if jt(k) and SECTOR_CONDS.has(k) else null
@@ -1788,6 +1789,13 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		var e = eList[ei]; var isb: bool = jt(HULLS[e["tpl"]].get("boss"))
 		var scale = sc * (float(at(BOSS_SCALE, s)) * bossFit * (BOSS_FAC[cfg["fac"]] if jt(BOSS_FAC.get(cfg["fac"])) else 1.0) * (1.2 if heatOn("h_flag") else 1.0) if isb else thin)
 		var dmg = dm * (float(at(BOSS_DMG, s)) if isb else thin)
+		if balancePackOn():
+			if isb:
+				# Earlier Command also reaches S3. Leave the final boss's own stats alone.
+				scale *= [1.0, 1.12, 1.18, 1.0][int(s)]
+				dmg *= [1.0, 1.08, 1.12, 1.0][int(s)]
+			elif eliteIdx != null:
+				scale *= 1.0 + 0.04 * (s - 1)
 		var elite: bool = (eliteIdx != null and eliteIdx.has(ei))
 		if not elite: elite = boss_grade and not isb and rnd() < 0.3
 		if not elite and heatOn("h_elite"): elite = ei == (1 if (jt(HULLS[eList[0]["tpl"]].get("boss")) and eList.size() > 1) else 0)
@@ -1920,6 +1928,8 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	setupObjective(cfg.get("obj"))
 	setupFactionRules()
 	if jt(cfg.get("nemesis")): applyNemesis(cfg["nemesis"])
+	if balancePackOn() and cfg.get("kind") != "boss" and B["obj"].type in ["hunt", "flagship"]:
+		_setup_flagship_screen()
 	if jt(cfg.get("verb")): applyVerb(cfg["verb"])
 	if jt(B.get("adapt")) or jt(B.get("adaptWings")):
 		emit({"t": "adaptation", "source": "carrier_report"})
@@ -1942,6 +1952,10 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	var boss_grade: bool = cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
 	if cfg.get("kind") == "elite" and not boss_grade: logm("Elite captains command this fleet.", "e")
 	if boss_grade: logm(String(HULLS[F["boss"]]["n"]) + " is here. Everything else is escort.", "e")
+	if balancePackOn():
+		if boss_grade: bossCmdTick()
+		elif B["obj"].type == "break":
+			logm("Break through for +%d %s. Pursuers gain speed in rounds 3 and 5." % [EXTRACTION_BONUS, "biomass" if RUN.get("fac") == "chorus" else "credits"], "s")
 	for line in storyModifierLines(): logm(line, "ember")
 func storyDamageMult(u) -> float:
 	var m = B.get("cfg", {}).get("storyMods") if B != null else null
@@ -1990,6 +2004,7 @@ const ENCOUNTER_FACTORS_V1 := [
 	[0.980, 0.980, 1.016, 1.022, 1.001, 1.019, 1.035],
 	[0.919, 0.919, 0.908, 0.940, 0.884, 0.910, 0.934],
 ]
+const PACK_SECTOR_3 := [1.00, 1.01, 1.02, 1.04, 1.05, 1.06, 1.08]
 
 static func is_teaching_encounter(number) -> bool:
 	return js_eq(number, 1) or js_eq(number, 2)
@@ -1997,12 +2012,21 @@ static func is_teaching_encounter(number) -> bool:
 # Command points for the generated roster, before ship picks, count limits or unit scaling.
 static func encounter_budget(ramp: Dictionary, run, s: int, col: float, kind, ai_level: String, power: Callable, mod, teaching: bool = false, why = null) -> float:
 	var budget = ([0.0, 4.2, 9.5, 14.0][s] + col * (0.9 if s == 1 else (1.0 if s == 2 else 1.1))) * ramp.grow[s]
-	if kind == "elite": budget *= 1.05
+	var pack: bool = run is Dictionary and run.get("balancePack") == "pkg3a"
+	if kind == "elite": budget *= 1.20 if pack else 1.05
 	if kind == "boss": budget *= ramp.boss[s]
+	var column := clampi(int(col), 0, 6)
+	var late_pack := pack and s == 3 and not teaching
+	var late_factor: float = 1.0 if kind == "boss" else PACK_SECTOR_3[column]
 	if run != null and js_eq(run.get("encounterCurve"), ENCOUNTER_CURVE_V1):
-		budget *= TEACHING_ENCOUNTER_FACTOR_V1 if teaching else ENCOUNTER_FACTORS_V1[s][clampi(int(col), 0, 6)]
+		if teaching: budget *= TEACHING_ENCOUNTER_FACTOR_V1
+		elif late_pack: budget *= late_factor
+		else: budget *= ENCOUNTER_FACTORS_V1[s][column]
 	elif run != null and run.get("fleet") != null:
 		budget *= max(ramp.pwMin, min(ramp.pwMax, JSM.pow(max(0.5, power.call()) / ramp.refP[s], ramp.pw)))
+		# The isolated simulator cells use fleet power. Apply the same relative
+		# change there without switching the control's underlying curve.
+		if late_pack: budget *= late_factor / ENCOUNTER_FACTORS_V1[s][column]
 	var multipliers := []
 	if ai_level == "standard": multipliers.append(["Standard AI", ramp.std])
 	if s == 3 and ramp.get("late") is Dictionary:
@@ -2149,6 +2173,9 @@ func startSideTurn(side) -> int:
 		u["braced"] = false; u["coverBy"] = null; u["postFire"] = false; u["postMp"] = 0; u["pivotUsed"] = false; u["moved"] = false
 		u["focus"] = false; u["noTurn"] = false; u["evBuff"] = 0; u["order"] = null; u["ramBoost"] = 0
 		u["mp"] = max(1, u["speed"] - u["st"]["engine"]); u["turnsLeft"] = u["turns"]
+		if side == "enemy" and balancePackOn() and not jt(u.get("isSq")):
+			if jt(u.get("boss")) and B["round"] == 1: u["mp"] += 1
+			elif B.get("obj") != null and B["obj"].type == "break": u["mp"] += _pursuit_speed()
 		for k in ["relayBy", "afterburnOn"]: u.erase(k)   # issue 1653: set only when used, so battles without them keep their saved states
 		for k in ["fold", "frenzy"]: u.erase(k)   # issue 1649: an unspent Fold and Blood frenzy's bonus end when the ship's next turn starts
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("beacon") > 0:   # issue 1653 Jump-Slip Beacon
@@ -3007,10 +3034,7 @@ func applyNemesis(N) -> void: # battle.js applyNemesis (R42 and R49: traits, fac
 		if tr.has("regrowth"): u["hullRegen"] = u["hullRegen"] + 4
 		if tr.has("veterans") or fed > 0:
 			var k: float = 1.0 + (0.12 if tr.has("veterans") else 0.0) + fed
-			u["maxHp"] = JSM.jsround(u["maxHp"] * k); u["hp"] = JSM.jsround(u["hp"] * k)
-			if jt(u.get("sec")):
-				for sk in u["sec"].keys():
-					u["sec"][sk]["max"] = JSM.jsround(u["sec"][sk]["max"] * k); u["sec"][sk]["hp"] = JSM.jsround(u["sec"][sk]["hp"] * k)
+			_scale_hull(u, k)
 		if tr.has("shielded") and u["shMax"] > 0:
 			u["shMax"] = JSM.jsround(u["shMax"] * 1.2); u["shp"] = u["shMax"]; syncShields(u)
 		if tr.has("boarders"):
@@ -3099,6 +3123,7 @@ func nemDuelTarget() -> Variant:
 # R42: a Corsair or Ithar Nemesis withdraws from a lost fight (checked at each enemy turn start)
 func nemFleeCheck() -> void:
 	if B == null or B.get("nem") == null or not jt(B.get("nemFlee")) or jt(B.get("nemFled")) or jt(B.get("over")): return
+	if _screen_holds(): return
 	var f = null
 	for u in B["units"]:
 		if jt(u.get("nemFlag")) and not jt(u.get("dead")) and u["side"] == "enemy": f = u; break
@@ -3153,6 +3178,7 @@ func nemTrip(k: String) -> void:
 	logm(("Weakness found: " + str(entry["n"]) + ". " + str(entry["d"])) if entry is Dictionary else ("Weakness found: " + str(k) + "."), "s")
 func nemBreak() -> void:
 	if B == null or B.get("nem") == null or jt(B.get("nemBroken")) or not nemWeak("anchor"): return
+	if _screen_holds(): return
 	var f = null
 	for u in B["units"]:
 		if jt(u.get("nemFlag")) and not jt(u.get("dead")) and u["side"] == "enemy": f = u; break
@@ -5289,6 +5315,45 @@ func sideCP(side) -> float:
 func _byCpHp(a, c) -> float:
 	var d = (float(c["t"]["cp"]) if jt(c["t"].get("cp")) else 1.0) - (float(a["t"]["cp"]) if jt(a["t"].get("cp")) else 1.0)
 	return d if d != 0.0 else float(c["maxHp"] - a["maxHp"])
+func _scale_hull(u: Dictionary, factor: float) -> void:
+	u["maxHp"] = JSM.jsround(u["maxHp"] * factor)
+	u["hp"] = JSM.jsround(u["hp"] * factor)
+	if jt(u.get("sec")):
+		for section in u["sec"].values():
+			section["max"] = JSM.jsround(section["max"] * factor)
+			section["hp"] = JSM.jsround(section["hp"] * factor)
+
+# Record the actual starting guard after Hunter fleet changes. Reinforcements and
+# wings cannot replace it, and captured capitals count as escorts lost.
+func _setup_flagship_screen() -> void:
+	var screen := {}
+	var cp := 0.0
+	for u in caps("enemy"):
+		if jt(u.get("flagship")) or jt(u.get("nemFlag")):
+			_scale_hull(u, 1.35)
+		elif not jt(u.get("transport")):
+			screen[u["id"]] = float(u["t"].get("cp", 1))
+			cp += screen[u["id"]]
+	B["obj"]["screen"] = screen
+	B["obj"]["screenCP"] = cp
+
+func _screen_holds() -> bool:
+	var o = B.get("obj")
+	if not balancePackOn() or o == null or not o.has("screen") or B["round"] >= 2: return false
+	var left := 0.0
+	var lost: int = o.screen.size()
+	for u in B["units"]:
+		if u["side"] != "enemy" or not o.screen.has(u["id"]): continue
+		if jt(u.get("dead")) and (u.get("riseAt") == null or jt(u.get("fled"))): continue
+		left += o.screen[u["id"]]
+		lost -= 1
+	return lost < 2 and left > o.screenCP * 0.5
+
+const EXTRACTION_BONUS := 35
+
+func _pursuit_speed() -> int:
+	return int(B["round"] >= 3) + int(B["round"] >= 5)
+
 func setupObjective(type) -> void:
 	var o = {"type": type if jt(type) else "rout", "score": 0, "escore": 0}
 	if o.type == "flagship" and caps("enemy").size() < 3:
@@ -5405,14 +5470,15 @@ func aiObjScore(u, v) -> float:
 		var cols = []
 		for p in pl: cols.append(p["q"] + floor(p["r"] / 2.0))
 		var lead = JSM.amax(cols); var c = v.q + floor(v.r / 2.0)
-		if not vet: return -max(0, lead + 1 - c) * 1.2
+		var pursuit := -2.0 * _pursuit_speed() * _mind(v, pl, 30) if balancePackOn() else 0.0
+		if not vet: return pursuit - max(0, lead + 1 - c) * 1.2
 		var L = null
 		for p in pl:
 			if p["q"] + floor(p["r"] / 2.0) == lead:
 				L = p; break
 		if o.get("c0") == null: o["c0"] = boardBounds().c0
 		var c0 = o.c0; var prog = clamp_((lead - c0) / max(1, o.exitC - c0), 0, 1)
-		return -(max(0, lead + 1 - c) * 1.2 + max(0, absf(v.r - L["r"]) - 2) * 0.5) * (1 + 1.5 * prog)
+		return pursuit - (max(0, lead + 1 - c) * 1.2 + max(0, absf(v.r - L["r"]) - 2) * 0.5) * (1 + 1.5 * prog)
 	if o.type == "intercept":   # issue 1160: the two escorts nearest the convoy screen it at both levels; the rest fight
 		var d = 99.0; var tr = []
 		for x in B["units"]:
@@ -5438,6 +5504,14 @@ func aiObjScore(u, v) -> float:
 			return dd if dd != 0 else (-1 if String(a["id"]) < String(b["id"]) else 1))
 		var k = JSM.index_same(mine, u); var d = hdist(v, o.hex)
 		if k < 0 or k > 1: return -max(0, d - 5) * 0.4
+		if balancePackOn():
+			# Send the nearest two into the scoring ring even when the player
+			# already occupies the centre.
+			var threatened: bool = o.score >= 1 or _mind(o.hex, caps("player"), 30) <= 3
+			if threatened:
+				var pressure: float = urg * (1.0 + 0.5 * o.score)
+				return pressure * (60.0 if d <= 1 else -12.0 * (d - 1))
+			return -max(0, d - 1) * 5.0 * urg
 		var contested = false
 		for p in caps("player"):
 			if hdist(p, o.hex) <= 1: contested = true
@@ -5452,6 +5526,9 @@ func aiObjUrgency(o) -> float:
 func objectiveTick(_dq) -> void:
 	var o = B.get("obj")
 	if o == null or jt(B.get("over")): return
+	if o.type == "flagship" and balancePackOn() and B["round"] == 2:
+		checkEnd()
+		return
 	if o.type == "defend":
 		if B["round"] > o["rounds"]:
 			checkEnd() # No extra integrity tick after the final round.
@@ -5545,6 +5622,7 @@ func checkEndRules() -> void:
 			if jt(u.get("exited")): out += 1
 		o["out"] = out
 		if out >= o.need:
+			if balancePackOn(): B["extractionBonus"] = EXTRACTION_BONUS
 			_set_battle_end("win", "breakthrough"); logm(ns(out) + " ship" + ("s" if out > 1 else "") + " broke through. The fleet jumps clear.", "s"); return
 		if out > 0 and caps("player").size() + risers("player") + out < o.need:
 			_set_battle_end("loss", "breakthrough_short"); B["withdraw"] = true; logm("Too few ships can still get through. The survivors jump clear.", "e"); return
@@ -5567,6 +5645,7 @@ func checkEndRules() -> void:
 			if jt(u.get("flagship")) and u["side"] == "enemy":
 				f = u; break
 		if f != null and jt(f.get("dead")):
+			if _screen_holds(): return
 			_set_battle_end("win", "flagship")
 			B["routed"] = true; logm("The flagship is destroyed. Its escorts scatter.", "s")
 			return
@@ -5575,6 +5654,7 @@ func checkEndRules() -> void:
 		for u in B["units"]:
 			if jt(u.get("flagship")) and u["side"] == "enemy" and not jt(u.get("dead")): any = true
 		if not any:
+			if _screen_holds(): return   # also blocks the ordinary CP rout after a high-CP flagship falls
 			_set_battle_end("win", "flagship"); B["routed"] = true; logm("The enemy flagship is gone. The rest of their fleet scatters.", "s"); return
 	if jt(B.get("obj")) and B["obj"].type == "hold":
 		if B["obj"]["score"] >= 3:
@@ -6939,7 +7019,7 @@ func bossCmdTick() -> void:
 	var c = BOSS_CMD.get(boss["fac"])
 	if c == null: return
 	if B.get("cmdENext") == null:
-		if B["round"] >= 2 or boss["hp"] < boss["maxHp"] * 0.6:
+		if B["round"] >= (1 if balancePackOn() else 2) or boss["hp"] < boss["maxHp"] * 0.6:
 			B["cmdENext"] = B["round"] + 1; flt(boss, "Preparing: " + String(c["n"]), "#ff8a6a", -56); logm(String(boss["name"]) + " is preparing " + String(c["n"]) + ". " + bossCmdText(c, boss["fac"]) + " It strikes next round.", "e")
 			emit({"t": "command_warning", "side": "enemy", "id": c["id"], "round": B["cmdENext"], "unit": boss["id"]})
 func bossCmdFire() -> void:
@@ -9098,6 +9178,9 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 # for a ram, a Glasswright fade or an escape ability; what it then does stays its own tactics.
 func aiAfterFire(u, live: Callable, runner) -> bool:
 	if not jt(u.get("dead")) and not canStillAct(u): return not jt(B.get("over"))
+	# A post-volley fade or blink would give back the point just contested.
+	if balancePackOn() and B.get("obj") != null and B["obj"].type == "hold" and hdist(u, B["obj"].hex) <= 1:
+		return live.call() and not jt(B.get("over"))
 	if not jt(u.get("isSq")) and not jt(runner) and not jt(u.get("dead")): tacticRam(u)
 	if jt(B.get("over")) or jt(u.get("dead")) or not live.call(): return false
 	if not jt(u.get("isSq")) and not jt(runner) and canFade(u):
