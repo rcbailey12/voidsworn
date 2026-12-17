@@ -215,8 +215,19 @@ func _chorus() -> void:
 
 
 func _doctrines() -> void:
-	var signatures := {"ashgrove": "sqHp", "reyes": "guardAura", "mott": "sqIgnite", "matriarch": "feast",
-		"aelith": "ionPlus", "mending": "huntPct", "nekhet": "lineGuard", "thale": "bracePlus", "maren": "stillPct", "khepra": "riposte"}
+	const TUNED := {
+		"razormaw": {"turns": 1.0, "rearPct": 0.10},
+		"mending": {"hullRegenPct": 0.02, "huntPct": 0.10},
+		"grax": {"speed": 1.0, "dmgPct": 0.05},
+		"vorn": {"aim": 10.0, "crit": 10.0, "dmgPct": 0.10, "shPct": 0.10},
+		"maren": {"lineEv": 8.0, "lineGuard": 0.12, "dmgPct": 0.10},
+		"mott": {"hangar": 1.0, "sqIgnite": 0.25, "sqPct": 0.20, "dmgPct": 0.05},
+		"mirelle": {"shPct": 0.20, "regenPct": 0.25, "dmgPct": 0.10},
+		"khepra": {"bracePlus": 0.15, "riposte": 24.0, "hpPct": 0.10},
+	}
+	var signatures := {"vorn": "aim", "grax": "dmgPct", "razormaw": "rearPct", "mirelle": "shPct",
+		"ashgrove": "sqHp", "reyes": "guardAura", "mott": "sqIgnite", "matriarch": "feast",
+		"aelith": "ionPlus", "mending": "huntPct", "nekhet": "lineGuard", "thale": "bracePlus", "maren": "lineGuard", "khepra": "riposte"}
 	var R = api.R
 	var c0 := _fresh()
 	for mastered in [false, true]:
@@ -234,6 +245,9 @@ func _doctrines() -> void:
 		var key = signatures[id]
 		var base = c.ADMIRALS[id].fx
 		var plus = c.MASTERY_I_FX[id]
+		if TUNED.has(id):
+			check(base == TUNED[id], id + " has the tuned doctrine")
+			check(base.keys().all(func(k): return plus.get(k, 0) >= base[k]), id + " keeps every bonus at Mastery I")
 		check(base == R.TB.ADMIRALS[id].fx and plus == R.TB.MASTERY_I_FX[id] and plus[key] > base[key], id + " improves its own signature")
 		R.RUN = c.RUN
 		var ship = c.RUN.fleet[0]
@@ -314,13 +328,15 @@ func _battle_triggers() -> void:
 	u.fx = doctrines.nekhet.fx
 	check(is_equal_approx(R._guard_raw(u), 0.9), "Nekhet protects a ship in formation")
 	u.fx = doctrines.maren.fx
+	check(is_equal_approx(R._guard_raw(u), 0.88), "Maren reduces hull damage by 12% in formation")
 	var accuracy = R._hitChance_raw(target, target.weapons[0], u)
 	ally.r = 9
 	check(is_equal_approx(R._hitChance_raw(target, target.weapons[0], u), accuracy + 8), "Maren evades in formation")
 	u.hexMoved = 0
 	var steady = R.dmgMult(u, plain, target, false)
 	u.hexMoved = 1
-	check(steady > R.dmgMult(u, plain, target, false), "Maren gains battery damage when stationary")
+	check(is_equal_approx(R._guard_raw(u), 1.0) and is_equal_approx(steady, R.dmgMult(u, plain, target, false)) and u.fx.dmgPct == 0.10,
+		"Maren keeps 10% weapon damage after moving out of formation and loses the guard")
 	u.fx = doctrines.mending.fx
 	var healthy = R.dmgMult(u, gun, target, false)
 	target.hp = floor(target.maxHp / 3)
@@ -329,7 +345,7 @@ func _battle_triggers() -> void:
 	var prior = target.hp
 	R.landVolley(target, target.weapons[0], u, {"quad": 0, "shBefore": 0, "shots": [true], "called": null,
 		"res": {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}})
-	check(target.hp == prior - 12, "Khepra returns fire while braced")
+	check(target.hp == prior - 24, "Khepra returns fire while braced")
 	R.B.nem = {"weak": ["slow", "ion", "flank"], "revealed": ["flank", "slow"], "fac": "corsair"}
 	R.nemTrip("ion")
 	R.nemTrip("ion")

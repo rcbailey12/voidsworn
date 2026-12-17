@@ -7,12 +7,12 @@ Use `campaign` or `campaignrewards` to measure a player ability. Set `PFACTION` 
 such as `deathless` for Eclipse or `chorus` for the Chorus. Leave it unset for a row per faction in each cell.
 Set `ONLY_BOSS=1` for the boss cells and the elite comparison.
 
-**Balance test pack (issue 4049 Package 3A, R377 options first).** A run option, off by default. A new run turns it
-on with "Balance test pack" in the admiral desk's Run options drawer (below Experimental mode). The sims turn it on with
-`BALANCE_PACK=pkg3a` (or `1`); `text_playtest.gd start` also takes `--balance-pack`. Only a run with it on carries
-`RUN["balancePack"] = "pkg3a"`, so default runs, saved battles and saved campaigns never move. `rules.gd` owns the id and
-the check (`balance_pack_on`); the campaign's `balancePackOn()` reads it. The numbers are the `PKG3A_` constants in
-`godot/rules/rules.gd` and `godot/campaign/campaign.gd`, checked by `godot/campaign/test/pkg3a_4049_check.gd`:
+**Default difficulty and objectives (issue 4049, tuned Package 3A).** Campaigns, isolated battles and text
+playtests use the same rules. Experimental mode remains a separate map trial. Saves with or without the old
+`balancePack` flag continue under these defaults. The simulator accepts the old `BALANCE_PACK` and
+`--balance-pack` values for compatibility. None of them disables these rules. The numbers live in
+`godot/rules/rules.gd` and `godot/campaign/campaign.gd`. Run `godot/campaign/test/pkg3a_4049_check.gd`
+to check the defaults, old saves and map previews.
 
 - Hunt and Flagship (never a boss fight): the enemy flagship takes 1.35 times hull and shields. Its starting escorts are
   written down by id and command points after the Hunter's own changes. In round 1, while fewer than 2 of them are lost
@@ -23,9 +23,8 @@ the check (`balance_pack_on`); the campaign's `balancePackOn()` reads it. The nu
   (`_pkg3aScreenMult`), so a forecast kill is a real kill.
 - Elites: budget 1.15, 1.18 and 1.18 times a battle's by sector (was 1.05); their ships take no extra hull in any
   sector. Each elite stop rolls its two-piece salvage offer when the sector is made, on a side stream seeded from the
-  campaign stream's state (read, never advanced, so the map matches a pack-off map), different across one sector's
-  elites while the pool allows, never the Logbook in a late Sector 3 stop (column 4 on, judged by the stop's own column,
-  not where the fleet is). The map keeps the stream's seed (`pkg3aSeed`). A Hunter fight on a stop that is not an elite or
+  campaign stream's state without advancing it. Offers differ across elites while the pool allows. The Logbook
+  has left the drop pool in every sector. The map keeps the seed (`pkg3aSeed`). A Hunter fight away from an elite or
   flagship stop is an elite fight, so it offers a pair too, rolled from that seed and the stop's id: the stop he starts on
   and any stop a full clock moves him to. The map card, the Hunter callout, the route row and route details, and the text
   playtest show it. Entering the fight locks the pair; a piece taken since is replaced by an ordered scan, never a random
@@ -36,7 +35,7 @@ the check (`balance_pack_on`); the campaign's `balancePackOn()` reads it. The nu
   fade, blink or ram off it.
 - Breakthrough: the block pull grows 30% a round; a warning in round 2; pursuit waves behind the fleet in round 3 (1
   hull) and round 5 (2 hulls), which run the fleet down; enemy capitals gain 1 movement from round 3 and 2 from round 5.
-  A win by getting ships out pays 40% more credits, at least 35.
+  Getting ships out pays a 40% bonus, at least 35 credits or biomass.
 - Bosses: the boss warns of its Command at setup and strikes in round 2, moves 1 hex more in round 1, and presses forward
   in rounds 1 and 2 (threat weight 0.75, a pull of 1.5 per hex toward your fleet). A repair on full hull banks no
   temporary hull (`PKG3A_BOSS_TEMP_HULL` is 0; a banked hull would fade at the boss side's next turn start). Hull and
@@ -49,11 +48,18 @@ the check (`balance_pack_on`); the campaign's `balancePackOn()` reads it. The nu
 - First measure, of the first boss hull and damage numbers (1.45 and 1.35, 1.70 and 1.55) alone before the other boss
   changes above joined them (Sunward Crusade only, Veteran, `campaignrewards 10`, `PAIRSEED=0`, `CSEC=1,2`): the Sector 1
   boss went from 100% wins and 64% hull left to 90% and 56%, the Sector 2 boss from 100% and 81% to 100% and 62%. The
-  full faction matrix with the whole pack decides the final numbers.
+  later tuning pass below superseded those values.
 - Dialed back (Ryan, Dec 17 2026). The first full pack (elite budget 1.18, 1.20 and 1.22 with 1.04 and 1.08 elite hull,
   the boss numbers above, 12% boss temporary hull, a 7% patch) dropped the overall win rate from 25.8% to 10.8% in a
   132-campaign and 720-trial A/B: Sector 1 losses rose from 15 to 37 and boss timeouts from 1 to 8. The numbers in the
   bullets above soften that stat stack; the progression, rewards and objective fixes are unchanged.
+
+The eight admiral changes in issue 4049 also apply to Mastery I, which replaces the base doctrine. Red Wake
+gains a turn instead of speed and deals 10% more damage on rear hits. Mending Throng regrows 2% carapace and
+deals 10% more damage to wounded prey below half carapace. Nine-Weld keeps his speed with a 5% damage bonus. Vorn adds damage
+and shields. Maren gains protection in formation and deals extra weapon damage even after moving. Mott adds
+wing and weapon damage. Brin gains stronger shields, recharge and weapon damage. Seveth gains hull, a stronger
+brace and 24 counterfire damage.
 
 Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell for both arms. Give each arm a distinct
 `SIM_ARM` label and save its output through the `TRIALS_COMPLETE` line. Run

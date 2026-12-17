@@ -1794,9 +1794,9 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 		var e = eList[ei]; var isb: bool = jt(HULLS[e["tpl"]].get("boss"))
 		var scale = sc * (float(at(BOSS_SCALE, s)) * bossFit * (BOSS_FAC[cfg["fac"]] if jt(BOSS_FAC.get(cfg["fac"])) else 1.0) * (1.2 if heatOn("h_flag") else 1.0) if isb else thin)
 		var dmg = dm * (float(at(BOSS_DMG, s)) if isb else thin)
-		if isb and balancePackOn():   # issue 4049 Package 3A: sturdier, harder-hitting Sector 1 and 2 bosses
-			var bm := pkg3a_boss_mult(RUN, s); scale *= bm[0]; dmg *= bm[1]
-		elif eliteIdx != null and balancePackOn(): scale *= pkg3a_elite_hull(RUN, s)   # and sturdier Sector 2 and 3 elite fleets
+		if isb:   # issue 4049 Package 3A: sturdier, harder-hitting Sector 1 and 2 bosses
+			var bm := pkg3a_boss_mult(s); scale *= bm[0]; dmg *= bm[1]
+		elif eliteIdx != null: scale *= pkg3a_elite_hull(s)
 		var elite: bool = (eliteIdx != null and eliteIdx.has(ei))
 		if not elite: elite = boss_grade and not isb and rnd() < 0.3
 		if not elite and heatOn("h_elite"): elite = ei == (1 if (jt(HULLS[eList[0]["tpl"]].get("boss")) and eList.size() > 1) else 0)
@@ -1929,7 +1929,7 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	setupObjective(cfg.get("obj"))
 	setupFactionRules()
 	if jt(cfg.get("nemesis")): applyNemesis(cfg["nemesis"])
-	if balancePackOn(): _pkg3aGuardFlagship()   # issue 4049 Package 3A: after the Hunter's own changes to his fleet
+	_pkg3aGuardFlagship()   # issue 4049 Package 3A: after the Hunter's own changes to his fleet
 	if jt(cfg.get("verb")): applyVerb(cfg["verb"])
 	if jt(B.get("adapt")) or jt(B.get("adaptWings")):
 		emit({"t": "adaptation", "source": "carrier_report"})
@@ -1952,7 +1952,7 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	var boss_grade: bool = cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss"
 	if cfg.get("kind") == "elite" and not boss_grade: logm("Elite captains command this fleet.", "e")
 	if boss_grade: logm(String(HULLS[F["boss"]]["n"]) + " is here. Everything else is escort.", "e")
-	if balancePackOn(): _pkg3aOpening(boss_grade)
+	_pkg3aOpening(boss_grade)
 	for line in storyModifierLines(): logm(line, "ember")
 func storyDamageMult(u) -> float:
 	var m = B.get("cfg", {}).get("storyMods") if B != null else null
@@ -1993,22 +1993,17 @@ const ENCOUNTER_CURVE_V1 := 1
 # Issue 4049 Package 2A: one Mark step for hull, shields and damage. Class refit tracks were merged into Mk; campaign.gd reads this.
 const MK_STEP := 0.2
 const TEACHING_ENCOUNTER_FACTOR_V1 := 0.75   # the legacy starter factor in the two teaching fixtures
-# R430: mean legacy fleet-power factor at fight entry, using the 30 campaign parity seeds.
-# Interpolate sparse columns in CP and pool S3 columns 3 and 4 to keep the base rising.
+# R430: mean legacy fleet-power factors for Sectors 1 and 2. Sector 3 rises by column (issue 4049).
 const ENCOUNTER_FACTORS_V1 := [
 	[],
 	[0.996, 0.994, 0.975, 1.000, 1.036, 1.064, 1.086],
 	[0.980, 0.980, 1.016, 1.022, 1.001, 1.019, 1.035],
-	[0.919, 0.919, 0.908, 0.940, 0.884, 0.910, 0.934],
+	[1.000, 1.000, 1.010, 1.030, 1.050, 1.065, 1.080],
 ]
-
-# Issue 4049 Package 3A (R377 options pack, RULEBOOK 9.19): a run opts in with RUN.balancePack = "pkg3a" (the admiral
-# desk's Balance test pack switch, or BALANCE_PACK=pkg3a in the sims). Missing means off, so default runs, saved battles and
-# saved campaigns keep every result. Each Package 3A rule checks balancePackOn(); none of them runs while it is off.
-const BALANCE_PACK_ID := "pkg3a"
-const PKG3A_ELITE_BUDGET := [1.0, 1.15, 1.18, 1.18]   # elite fleet budget by sector (off: 1.05 everywhere)
+# Power-based cells and older runs already reflect the original curve. Apply only the relative change.
+const POWER_BASE_S3 := [0.919, 0.919, 0.908, 0.940, 0.884, 0.910, 0.934]
+const PKG3A_ELITE_BUDGET := [1.0, 1.15, 1.18, 1.18]   # elite fleet budget by sector
 const PKG3A_ELITE_HULL_STEP := 0.0    # elite fleets' extra hull per sector after the first: 0, so 1.00 in every sector
-const PKG3A_S3_FACTORS := [1.000, 1.000, 1.010, 1.030, 1.050, 1.065, 1.080]   # Sector 3 columns (off: the 0.884 to 0.940 dip)
 const PKG3A_BOSS_HULL := [1.0, 1.20, 1.30, 1.0]   # boss hull and shields by sector: S1 and S2 bosses, S3 held as measured
 const PKG3A_BOSS_DMG := [1.0, 1.12, 1.18, 1.0]    # boss damage by sector
 const PKG3A_FLAG_HULL := 1.35        # the quarry of a Hunt or Flagship fight: hull and shields
@@ -2019,24 +2014,12 @@ const PKG3A_RING_BONUS := 18.0       # Relay: the contesters' pull onto the scor
 const PKG3A_BREAK_PRESS := 0.3       # Breakthrough: the block pull grows this much a round after the first
 const PKG3A_BREAK_WAVES := [3, 5]    # Breakthrough: rounds a pursuit wave enters behind the fleet (1 hull, then 2)
 const PKG3A_BOSS_TEMP_HULL := 0.0    # share of max hull a boss repair's overflow may bank as temporary hull: 0, so none
-static func balance_pack_on(run) -> bool:
-	return run is Dictionary and run.get("balancePack") is String and run["balancePack"] == BALANCE_PACK_ID
-func balancePackOn() -> bool:
-	return balance_pack_on(RUN)
-# The sims' BALANCE_PACK value: unset, 0, off or false is off (""), 1 or pkg3a is the pack, anything else is a typo ("__invalid__").
-static func parse_balance_pack(raw) -> String:
-	var val := str(raw).strip_edges().to_lower()
-	if val in ["", "0", "off", "false"]: return ""
-	if val in ["1", BALANCE_PACK_ID]: return BALANCE_PACK_ID
-	return "__invalid__"
-# [hull, damage] multipliers for a boss under the pack; [1, 1] while it is off (the map's danger estimate reads this too).
-static func pkg3a_boss_mult(run, s) -> Array:
-	if not balance_pack_on(run): return [1.0, 1.0]
+# The map and battles use the same sector multipliers.
+static func pkg3a_boss_mult(s) -> Array:
 	var i := clampi(int(s), 1, 3)
 	return [float(PKG3A_BOSS_HULL[i]), float(PKG3A_BOSS_DMG[i])]
-# The hull multiplier for an elite fleet's ships under the pack; 1 while it is off.
-static func pkg3a_elite_hull(run, s) -> float:
-	return 1.0 + PKG3A_ELITE_HULL_STEP * float(clampi(int(s), 1, 3) - 1) if balance_pack_on(run) else 1.0
+static func pkg3a_elite_hull(s) -> float:
+	return 1.0 + PKG3A_ELITE_HULL_STEP * float(clampi(int(s), 1, 3) - 1)
 
 static func is_teaching_encounter(number) -> bool:
 	return js_eq(number, 1) or js_eq(number, 2)
@@ -2044,20 +2027,15 @@ static func is_teaching_encounter(number) -> bool:
 # Command points for the generated roster, before ship picks, count limits or unit scaling.
 static func encounter_budget(ramp: Dictionary, run, s: int, col: float, kind, ai_level: String, power: Callable, mod, teaching: bool = false, why = null) -> float:
 	var budget = ([0.0, 4.2, 9.5, 14.0][s] + col * (0.9 if s == 1 else (1.0 if s == 2 else 1.1))) * ramp.grow[s]
-	var pack := balance_pack_on(run)   # issue 4049 Package 3A
-	if kind == "elite": budget *= float(PKG3A_ELITE_BUDGET[s]) if pack else 1.05
+	if kind == "elite": budget *= float(PKG3A_ELITE_BUDGET[s])
 	if kind == "boss": budget *= ramp.boss[s]
 	var column := clampi(int(col), 0, 6)
-	# Package 3A Sector 3: the curve rises instead of dipping; a boss fight's escorts use 1.0
-	var late_pack := pack and s == 3 and not teaching
-	var late_factor: float = (1.0 if kind == "boss" else float(PKG3A_S3_FACTORS[column])) if late_pack else 1.0
+	var factor: float = 1.0 if s == 3 and kind == "boss" else ENCOUNTER_FACTORS_V1[s][column]
 	if run != null and js_eq(run.get("encounterCurve"), ENCOUNTER_CURVE_V1):
-		if late_pack: budget *= late_factor
-		else: budget *= TEACHING_ENCOUNTER_FACTOR_V1 if teaching else ENCOUNTER_FACTORS_V1[s][column]
+		budget *= TEACHING_ENCOUNTER_FACTOR_V1 if teaching else factor
 	elif run != null and run.get("fleet") != null:
 		budget *= max(ramp.pwMin, min(ramp.pwMax, JSM.pow(max(0.5, power.call()) / ramp.refP[s], ramp.pw)))
-		# The isolated sim cells size fleets by power, not the curve: give them the same relative Sector 3 change.
-		if late_pack: budget *= late_factor / float(ENCOUNTER_FACTORS_V1[s][column])
+		if s == 3 and not teaching: budget *= factor / float(POWER_BASE_S3[column])
 	var multipliers := []
 	if ai_level == "standard": multipliers.append(["Standard AI", ramp.std])
 	if s == 3 and ramp.get("late") is Dictionary:
@@ -2204,7 +2182,7 @@ func startSideTurn(side) -> int:
 		u["braced"] = false; u["coverBy"] = null; u["postFire"] = false; u["postMp"] = 0; u["pivotUsed"] = false; u["moved"] = false
 		u["focus"] = false; u["noTurn"] = false; u["evBuff"] = 0; u["order"] = null; u["ramBoost"] = 0
 		u["mp"] = max(1, u["speed"] - u["st"]["engine"]); u["turnsLeft"] = u["turns"]
-		if side == "enemy" and not jt(u.get("isSq")) and balancePackOn(): _pkg3aEnemyMp(u); _pkg3aTempExpire(u)   # issue 4049 Package 3A
+		if side == "enemy" and not jt(u.get("isSq")): _pkg3aEnemyMp(u); _pkg3aTempExpire(u)   # issue 4049 Package 3A
 		for k in ["relayBy", "afterburnOn"]: u.erase(k)   # issue 1653: set only when used, so battles without them keep their saved states
 		for k in ["fold", "frenzy"]: u.erase(k)   # issue 1649: an unspent Fold and Blood frenzy's bonus end when the ship's next turn starts
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("beacon") > 0:   # issue 1653 Jump-Slip Beacon
@@ -5395,7 +5373,7 @@ func setupObjective(type) -> void:
 		for h in boardHexes():
 			if hdist(h, o.hex) <= 1 and blocks(terr(h.q, h.r)): B["terrain"].erase(hkey(h.q, h.r))
 	B["obj"] = o
-# ---------------- issue 4049 Package 3A: the Balance test pack's battle rules (R377 options pack) ----------------
+# ---------------- issue 4049 Package 3A: objectives and boss openings ----------------
 # A Hunt or Flagship quarry (never a boss) is sturdier, and its starting escorts are written down by id and command points
 # after the Hunter's own fleet changes, so reinforcements and wings never stand in for them and a captured escort counts as lost.
 func _pkg3aGuardFlagship() -> void:
@@ -5423,7 +5401,7 @@ func _pkg3aToughen(u, k: float) -> void:
 # True in round 1 while the quarry's starting escort screen holds: fewer than two of those escorts lost (dead, fled or
 # captured; a wreck rising next round still stands) and the survivors above half their starting command points.
 func _pkg3aScreenHolds() -> bool:
-	if B == null or not balancePackOn(): return false
+	if B == null: return false
 	var o = B.get("obj")
 	if o == null or not (o.get("screen") is Dictionary) or float(B["round"]) >= 2.0: return false
 	var screen: Dictionary = o["screen"]
@@ -5447,7 +5425,7 @@ func _pkg3aEscortsHold(o) -> bool:
 		o["screenHeld"] = true
 		logm("The flagship is down, but its escorts hold formation and fight on this round.", "e")
 	return true
-# The opening words and moves the pack adds, after the contact lines.
+# Objective and boss warnings, after the contact lines.
 func _pkg3aOpening(boss_grade: bool) -> void:
 	var o = B.get("obj")
 	if o != null and o.get("screen") is Dictionary and not o["screen"].is_empty():
@@ -5581,7 +5559,7 @@ func aiObjScore(u, v) -> float:
 		var lead = JSM.amax(cols); var c = v.q + floor(v.r / 2.0)
 		# Issue 4049 Package 3A: the block hardens each round, so grinding the board costs more than breaking through;
 		# a pursuer that came in behind the fleet runs it down
-		var press: float = (1.0 + PKG3A_BREAK_PRESS * maxf(0.0, float(B["round"]) - 1.0)) if balancePackOn() else 1.0
+		var press: float = 1.0 + PKG3A_BREAK_PRESS * maxf(0.0, float(B["round"]) - 1.0)
 		if jt(u.get("pursuit")): return -_mind(v, pl, 30) * 1.5 * press
 		if not vet: return -max(0, lead + 1 - c) * 1.2 * press
 		var L = null
@@ -5615,20 +5593,18 @@ func aiObjScore(u, v) -> float:
 			var dd = hdist(a, o.hex) - hdist(b, o.hex)
 			return dd if dd != 0 else (-1 if String(a["id"]) < String(b["id"]) else 1))
 		var k = JSM.index_same(mine, u); var d = hdist(v, o.hex)
-		if balancePackOn():   # issue 4049 Package 3A: the two nearest close on a relay you hold or threaten (within 3)
-			var held := false; var near := false
-			for p in caps("player"):
-				var pd = hdist(p, o.hex)
-				if pd <= 1: held = true
-				if pd <= 3: near = true
-			var ring := 0
-			for e in mine:
-				if not is_same(e, u) and hdist(e, o.hex) <= 1: ring += 1
-			# a third joins once you have scored and fewer than two of them are on the ring
-			var crew: bool = (k >= 0 and k <= 1) or (k == 2 and float(o["score"]) >= 1.0 and ring < 2)
-			if crew and (held or near or float(o["score"]) >= 1.0):
-				var push: float = urg * (1.0 + 0.5 * minf(2.0, float(o["score"])))
-				return -float(d) * 3.0 * push + (PKG3A_RING_BONUS * push if d <= 1 else 0.0)
+		# The nearest ships close on the ring when the player is within three hexes or has scored.
+		var near := false
+		for p in caps("player"):
+			if hdist(p, o.hex) <= 3: near = true; break
+		var ring := 0
+		for e in mine:
+			if not is_same(e, u) and hdist(e, o.hex) <= 1: ring += 1
+		# a third joins once you have scored and fewer than two of them are on the ring
+		var crew: bool = (k >= 0 and k <= 1) or (k == 2 and float(o["score"]) >= 1.0 and ring < 2)
+		if crew and (near or float(o["score"]) >= 1.0):
+			var push: float = urg * (1.0 + 0.5 * minf(2.0, float(o["score"])))
+			return -float(d) * 3.0 * push + (PKG3A_RING_BONUS * push if d <= 1 else 0.0)
 		if k < 0 or k > 1: return -max(0, d - 5) * 0.4
 		var contested = false
 		for p in caps("player"):
@@ -5639,7 +5615,7 @@ func aiObjScore(u, v) -> float:
 func aiObjUrgency(o) -> float:
 	var done: float = clamp_((float(B["round"] if jt(B.get("round")) else 1) - 1.0) / float(o["rounds"] if jt(o.get("rounds")) else ENC_ROUNDS), 0.0, 1.0)
 	if o.type == "defend": return 1.0 + done * 1.2 + (0.6 if o["hp"] <= 2 else 0.0)
-	if o.type == "hold": return 1.0 + done * 0.8 + (0.5 if o["score"] >= 1 and balancePackOn() else 0.0) + (0.8 if o["score"] >= 2 else 0.0) + (0.4 if o["escore"] >= 2 else 0.0)   # issue 4049 Package 3A: +0.5 once you have scored
+	if o.type == "hold": return 1.0 + done * 0.8 + (0.5 if o["score"] >= 1 else 0.0) + (0.8 if o["score"] >= 2 else 0.0) + (0.4 if o["escore"] >= 2 else 0.0)   # issue 4049 Package 3A: +0.5 once you have scored
 	return 1.0
 func objectiveTick(_dq) -> void:
 	var o = B.get("obj")
@@ -5665,9 +5641,8 @@ func objectiveTick(_dq) -> void:
 				f["dead"] = true; f["fled"] = true; o["escaped"] = true
 				emit({"t": "fled", "unit": f["id"], "why": "escape"}); logm(String(f["name"]) + " jumps out. Its escorts follow.", "e")
 		checkEnd(); return
-	if balancePackOn():   # issue 4049 Package 3A
-		if o.type == "break": _pkg3aPursuit(o)
-		if o.type == "flagship" and jt(o.get("screenHeld")): checkEnd()   # the escorts that held in round 1 scatter now
+	if o.type == "break": _pkg3aPursuit(o)
+	if o.type == "flagship" and jt(o.get("screenHeld")): checkEnd()   # the escorts that held in round 1 scatter now
 	if o.type != "hold": return
 	var p = false; var e = false
 	for u in alive("player"):
@@ -5740,7 +5715,7 @@ func checkEndRules() -> void:
 			if jt(u.get("exited")): out += 1
 		o["out"] = out
 		if out >= o.need:
-			if balancePackOn(): B["extracted"] = out   # issue 4049 Package 3A: the campaign pays a clean extraction bonus
+			B["extracted"] = out   # issue 4049 Package 3A: the campaign pays a clean extraction bonus
 			_set_battle_end("win", "breakthrough"); logm(ns(out) + " ship" + ("s" if out > 1 else "") + " broke through. The fleet jumps clear.", "s"); return
 		if out > 0 and caps("player").size() + risers("player") + out < o.need:
 			_set_battle_end("loss", "breakthrough_short"); B["withdraw"] = true; logm("Too few ships can still get through. The survivors jump clear.", "e"); return
@@ -7138,7 +7113,7 @@ func bossCmdTick() -> void:
 	if c == null: return
 	if B.get("cmdENext") == null:
 		# Issue 4049 Package 3A: the boss warns in round 1 and strikes in round 2, so no opening round is a free Command bank
-		if B["round"] >= (1 if balancePackOn() else 2) or boss["hp"] < boss["maxHp"] * 0.6:
+		if B["round"] >= 1 or boss["hp"] < boss["maxHp"] * 0.6:
 			B["cmdENext"] = B["round"] + 1; flt(boss, "Preparing: " + String(c["n"]), "#ff8a6a", -56); logm(String(boss["name"]) + " is preparing " + String(c["n"]) + ". " + bossCmdText(c, boss["fac"]) + " It strikes next round.", "e")
 			emit({"t": "command_warning", "side": "enemy", "id": c["id"], "round": B["cmdENext"], "unit": boss["id"]})
 func bossCmdFire() -> void:
@@ -7822,7 +7797,7 @@ func runCommand(side, c, tier) -> bool:
 				for kGW in secFixed: gwList.append({"id": u["id"], "sec": kGW, "amt": amt})   # Mending T2b
 			if not skin: flt(u, "+" + ns(JSM.jsround(u["maxHp"] * rp)) + " hull", "#8ff0a0", -20)
 			if not p and u["hp"] > hp0: logShow(String(u["name"]) + " (" + String(c["n"]) + ": +" + ns(u["hp"] - hp0) + " hull).", "e")
-			if not p and jt(u.get("boss")) and balancePackOn(): _pkg3aBossOverhull(u, c, float(heal) - float(u["hp"] - hp0))   # issue 4049 Package 3A
+			if not p and jt(u.get("boss")): _pkg3aBossOverhull(u, c, float(heal) - float(u["hp"] - hp0))   # issue 4049 Package 3A
 			if p and beyond != null and secFixed.size() > 0:
 				if u.get("treeRebuilt") == null: u["treeRebuilt"] = {}
 				for k in secFixed:
@@ -9299,7 +9274,7 @@ func aiAbilities(u, live: Callable, mode) -> bool:
 func aiAfterFire(u, live: Callable, runner) -> bool:
 	if not jt(u.get("dead")) and not canStillAct(u): return not jt(B.get("over"))
 	# Issue 4049 Package 3A: an enemy on the relay ring keeps the point it just contested (no post-volley fade, blink or ram)
-	if u["side"] == "enemy" and not jt(u.get("isSq")) and not jt(u.get("dead")) and balancePackOn() and B.get("obj") != null and B["obj"].type == "hold" and hdist(u, B["obj"].hex) <= 1:
+	if u["side"] == "enemy" and not jt(u.get("isSq")) and not jt(u.get("dead")) and B.get("obj") != null and B["obj"].type == "hold" and hdist(u, B["obj"].hex) <= 1:
 		return live.call() and not jt(B.get("over"))
 	if not jt(u.get("isSq")) and not jt(runner) and not jt(u.get("dead")): tacticRam(u)
 	if jt(B.get("over")) or jt(u.get("dead")) or not live.call(): return false
@@ -9372,7 +9347,7 @@ func aiUnit(u) -> void:
 	var prof = nemProf(u, FACTION_AI[u["fac"]] if jt(FACTION_AI.get(u["fac"])) else FACTION_AI["voidsworn"])
 	var tw: float = 0.0
 	# Issue 4049 Package 3A: in rounds 1 and 2 a boss presses forward (less weight on threat, a pull toward your fleet)
-	var pkg3a_push: bool = jt(u.get("boss")) and balancePackOn() and int(B["round"]) <= 2
+	var pkg3a_push: bool = jt(u.get("boss")) and int(B["round"]) <= 2
 	if not states.is_empty():
 		tw = (0.65 if vet and jt(u.get("flagship")) else aiHurtW(u, prof)) * prof["tw"]   # issue 1160: the hurt curve at both levels
 		if pkg3a_push: tw *= 0.75

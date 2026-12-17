@@ -6,7 +6,7 @@ const CASES := {
 	"voidsworn": [359, "thale", "ascendant"], # Seed 358 reaches the Ascendant yard without enough credits after fleet losses.
 	"hegemony": [344, "reyes", "h_picket_i"], # Issue 4049 Package 2A (protocol offers always taken): seed 346 retreats at 4-3, then loses at 4-2. Seed 341 loses before 2 fights.
 	"corsair": [351, "mott", "c_reaver_t"], # Issue 4049 Package 4A (Mott now ignites targets with wing hits): seed 350 loses at 2-2 before two fights with the Reaver variant.
-	"chorus": [342, "razormaw", "b_spitter_s"], # Issue 4049 Package 4A: seed 340 loses the purchased Spitter during the retreat at 2-2.
+	"chorus": [343, "razormaw", "b_spitter_s"], # Issue 4049: at seed 342 the bought Spitter no longer deploys at 4-0 after the fight at 2-0.
 	"ithar": [343, "vaelen", "i_wisp_l"],
 	"deathless": [339, "sekhmar", "d_scythe_s"], # Seed 340 loses at 4-0 on the first deployment of the Scythe variant.
 }
