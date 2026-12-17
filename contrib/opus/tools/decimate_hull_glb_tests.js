@@ -2,7 +2,9 @@
 // Issue 4043 pass 3B: the hull decimation tool (tools/recipe/decimate_hull_glb.py). Runs its selftest as a normal row in
 // plain Python: the strict glb reader, the plan and its refusals (destruct v2, skins, morph targets, shared or interleaved
 // storage), the whole decimate, verify and stage pipeline through a numpy stand-in decimator, the path guards (never in
-// place, never inside a Godot project, never overwriting a shared map) and every verify mutation. Needs numpy (CI
+// place, never inside a Godot project, never overwriting a shared map), every verify mutation and the PR 4060 round 2
+// hardening (Windows name aliases, links and junctions, exclusive publication, glTF 2.0 layout, the plain NumPy
+// surface deviation that fails closed past its budget, the max check, degenerate triangles). Needs numpy (CI
 // installs it); without it the selftest prints SKIP and passes. The Blender end-to-end decimation runs on the PC:
 // blender -b --factory-startup --python-exit-code 1 -P tools/recipe/decimate_hull_glb_selftest.py
 const path = require('path');

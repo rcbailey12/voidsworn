@@ -21,13 +21,24 @@ Pure cases (no Blender: plain Python runs them all):
               a renamed hard point, a changed URI, edited destruct extras, skin matrix bytes, parts, iris or turret data,
               the hull pushed out, a repeated index, an index out of range, a NaN, a long normal, a min/max that lies,
               a UV past its old bounds, a vertex no triangle uses, a moved rim point, a hole that opens new rim edges, a retyped accessor, a
-              retargeted buffer view, a destruct v2 source
+              retargeted buffer view, a destruct v2 source, a U8 or U16 vertex attribute off 4-byte alignment, a byteStride on
+              index data or of 6, an undersized or overlong morph target, a sparse part past its view
+  review r2   PR 4060 round 2: a --report or --out with a trailing dot or space, an 8.3 ~N alias, a device name or an NTFS
+              stream (each refused before writing); publish_new never replaces a file by its own name, another case, a
+              trailing dot or a real 8.3 alias (Windows), even with the name rule switched off; a junction (Windows) or
+              symlink on --out, below it, before a '..', on --report or as ../shared_inside/ is refused on Python 3.11 and
+              3.12; a project.godot beside the source is never copied; the source's own layout is checked; plain-Python
+              --verify-only fails the folded quad and the NumPy grid fails closed past its budget; a 5 percent dent on a
+              64k-triangle hull fails the max check while p99 passes; degenerate triangles give exact segment and point
+              distances; a source of only welded-degenerate triangles is refused cleanly
 End-to-end cases (under Blender only): the hull collapses to the cap and stays closed with flat cap normals, no triangle
 spans two UV islands, COLOR_1 is interpolated, mesh.validate and the two-way deviation pass, --inside-ratio halves the
-interior with both rims kept bit for bit, and plain-Python --verify-only accepts Blender's output.
+interior with both rims kept bit for bit, plain-Python --verify-only accepts Blender's output, the BVH max check fails the
+dent, and blender_collapse refuses an empty triangle list.
 """
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -60,6 +71,9 @@ def expect_fail(name, fn, word):
         fn()
     except D.CheckFailed as e:
         check(word in str(e), f'{name}: refused for its own reason ({e})')
+        return
+    except Exception as e:  # a crash (ZeroDivisionError, KeyError) is not a clean refusal
+        check(False, f'{name}: crashed with {type(e).__name__} ({e}) instead of CheckFailed')
         return
     check(False, f'{name}: was accepted')
 
@@ -318,6 +332,56 @@ def make_folded_quad_pair():
     return (js_a, b_a), (js_b, b_b), P, I_a.reshape(-1, 3), I_b.reshape(-1, 3)
 
 
+def make_spike_pair(depth=0.05):
+    """The 64k-triangle hull cylinder (span 1) and a copy with one mid-side vertex dented inward by depth: every other
+    check still passes and p99 barely moves, so only the max deviation (every vertex sampled) can catch it."""
+    P, N, UV, I = cylinder()
+    js0, b0 = make_single_hull_glb(P, N, UV, I)
+    k = 60 * 181 + 45                                  # ring 60 (x = 0), segment 45: (0, 0, 0.2), off the UV seam
+    P2 = P.copy()
+    P2[k, 1:] *= np.float32((0.2 - depth) / 0.2)
+    p = js0['meshes'][0]['primitives'][0]
+    js1, b1 = D.rebuild(js0, b0, {p['attributes']['POSITION']: P2})
+    return (js0, b0), (js1, b1), len(I) // 3
+
+
+def make_all_repeated_glb():
+    """A hull of 12 triangles that each use two copies of one position: every triangle repeats a welded corner."""
+    Q = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], np.float32)
+    P = np.repeat(Q, 2, axis=0)                        # vertices 2i and 2i + 1 share a position
+    I = np.array([[2 * i, 2 * i + 1, 2 * j] for i in range(4) for j in range(4) if i != j], np.uint32).ravel()
+    return make_single_hull_glb(P, np.tile(np.float32([0, 0, 1]), (8, 1)), np.zeros((8, 2), np.float32), I)
+
+
+def dir_link(link, target):
+    """A directory link the way the platform makes one without admin rights: an NTFS junction on Windows (a reparse
+    point that is not a symlink, which Path.is_junction() would need Python 3.12 to see), a symlink elsewhere."""
+    if os.name == 'nt':
+        try:
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        except (ImportError, AttributeError):
+            subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)], check=True, capture_output=True)
+        return 'junction'
+    os.symlink(target, link, target_is_directory=True)
+    return 'symlink'
+
+
+def short_name(path):
+    """The 8.3 alias Windows made for path, or None (another system, or a volume that makes no 8.3 names)."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+    from ctypes import wintypes
+    get = ctypes.WinDLL('kernel32', use_last_error=True).GetShortPathNameW
+    get.argtypes, get.restype = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD], wintypes.DWORD
+    buf = ctypes.create_unicode_buffer(32768)
+    n = get(str(path), buf, 32768)
+    if not 0 < n < 32768 or Path(buf.value).name.lower() == Path(path).name.lower():
+        return None
+    return Path(buf.value)
+
+
 # ------------------------------------------------------------------------------------------------ pure cases
 
 def reader_cases(tmp):
@@ -548,6 +612,14 @@ def verify_cases():
         assert P[k, 0] == P[:, 0].min()
         put(b, at(j, ai, k * 12 + 4), np.float32([P[k, 1] * 0.99]))
 
+    def offset_in_grown_view(j, b, ai, off):
+        """Give accessor ai a byteOffset of off inside a view grown by 4 bytes, so only the alignment can fail."""
+        j['bufferViews'][j['accessors'][ai]['bufferView']]['byteLength'] += 4
+        j['accessors'][ai]['byteOffset'] = off
+        b.extend(b'\0' * 4)
+        j['buffers'][0]['byteLength'] = len(b)
+
+    iris_target = js1['meshes'][1]['primitives'][0]['targets'][0]['POSITION']
     ibm_view = js1['accessors'][js1['skins'][0]['inverseBindMatrices']]['bufferView']
     cases = [
         ('node_renamed', lambda j, b: j['nodes'][0].update(name='hp_core_x'), 'outside accessors'),
@@ -605,6 +677,20 @@ def verify_cases():
         ), 'misaligned'),
         ('attr_count_mismatch', lambda j, b: j['accessors'][hull['attributes']['NORMAL']].update(
             count=j['accessors'][hull['attributes']['POSITION']]['count'] - 1), 'does not match POSITION count'),
+        # Review r2 finding 3: glTF 2.0 3.6.2.4 vertex attributes on 4 bytes, no index stride, morph and sparse bounds
+        ('vertex_u8_offset_1', lambda j, b: offset_in_grown_view(j, b, hull['attributes']['COLOR_0'], 1), '4-byte aligned'),
+        ('vertex_u16_offset_2', lambda j, b: offset_in_grown_view(j, b, hull['attributes']['COLOR_1'], 2), '4-byte aligned'),
+        ('index_byte_stride_4', lambda j, b: j['bufferViews'][j['accessors'][hull['indices']]['bufferView']].update(
+            byteStride=4), 'forbids byteStride on index data'),
+        ('vertex_stride_6', lambda j, b: j['bufferViews'][j['accessors'][hull['attributes']['COLOR_0']]['bufferView']].update(
+            byteStride=6), 'byteStride'),
+        ('morph_target_undersized', lambda j, b: j['accessors'][iris_target].update(count=2),
+         'morph target 0 POSITION count 2 does not match POSITION count 3'),
+        ('morph_target_past_view', lambda j, b: j['accessors'][iris_target].update(count=5), 'runs past its buffer view'),
+        ('sparse_past_view', lambda j, b: j['accessors'][iris_target].update(sparse={
+            'count': 1, 'indices': {'bufferView': j['accessors'][iris_target]['bufferView'], 'componentType': 5125,
+                                    'byteOffset': 1 << 20},
+            'values': {'bufferView': j['accessors'][iris_target]['bufferView']}}), 'run past their buffer view'),
     ]
     for name, edit, word in cases:
         expect_fail(name, tampered(edit), word)
@@ -625,13 +711,20 @@ def verify_cases():
     expect_fail('junction_3_to_1_rim', lambda: D.verify(j_src, b_src, j_dst, b_dst, blender=False), 'incidence changed')
 
     # Defect 6 regression (pure Python): folded quad diagonal flip caught by face-sampled deviation
-    _, _, fq_P, fq_Ta, fq_Tb = make_folded_quad_pair()
+    (fq_ja, fq_ba), (fq_jb, fq_bb), fq_P, fq_Ta, fq_Tb = make_folded_quad_pair()
     fq_span = float((fq_P.max(axis=0) - fq_P.min(axis=0)).max())
-    d_ab = D.deviation(fq_P, fq_Ta, fq_P, fq_Tb)
-    d_ba = D.deviation(fq_P, fq_Tb, fq_P, fq_Ta)
+    d_ab = D.deviation(fq_P, fq_Ta, fq_P, fq_Tb, engine='brute')
+    d_ba = D.deviation(fq_P, fq_Tb, fq_P, fq_Ta, engine='brute')
     check(float(np.percentile(d_ab, 99) / fq_span) > 0.25 and float(np.percentile(d_ba, 99) / fq_span) > 0.25,
           f'folded_quad pure: diagonal flip caught both ways (p99 {np.percentile(d_ab, 99) / fq_span:.3f}, '
           f'{np.percentile(d_ba, 99) / fq_span:.3f} of span; max {d_ab.max() / fq_span:.4f})')
+    g_ab = D.deviation(fq_P, fq_Ta, fq_P, fq_Tb, engine='grid')
+    fin = np.isfinite(g_ab)
+    check(fin.any() and (~fin).any() and np.array_equal(g_ab[fin], d_ab[fin])
+          and bool((d_ab[~fin] > D.DEV_MAX_TOL * fq_span).all()),
+          f'folded_quad grid: equal to every-pair distances up to 2 percent of the ship, inf only past it '
+          f'({int(fin.sum())} exact, {int((~fin).sum())} past)')
+    expect_fail('folded_quad_plain_verify', lambda: D.verify(fq_ja, fq_ba, fq_jb, fq_bb, blender=False), 'surface deviation')
     p0, _ = slots(js0, 0, 1)
     extra = {ai: (lambda arr: np.r_[arr, arr[:1]])(D.read_accessor(js1, b1, ai)) for ai in p0['attributes'].values()}
     j3, b3 = D.rebuild(js1, b1, extra)                  # one more copy of vertex 0 that no triangle uses
@@ -640,6 +733,188 @@ def verify_cases():
     v2['nodes'][4]['extras']['voidsworn_destruct']['v2'] = {'ranges': []}
     expect_fail('v2_source', lambda: D.verify(v2, b0, js1, b1, blender=False), 'voidsworn_destruct v2')
     return js0, b0
+
+
+# ------------------------------------------------------------------------------------------------ PR 4060 review round 2
+
+def review_r2_cases(tmp):
+    """Astra 6.3's round 2 findings on PR 4060, one block each (these run in plain Python and again under Blender's 3.11)."""
+    src = write_ship(tmp / 'ships' / 'T01')
+    before = {f: f.read_bytes() for f in src.parent.parent.rglob('*') if f.is_file()}
+    quiet = lambda *_: None  # noqa: E731
+
+    def run(out_dir, report=None, s=src, cap=6000, decimator=identity):
+        return lambda: D.decimate_file(s, out_dir, cap, report=report, log=quiet, decimator=decimator)
+
+    # 1. Names Windows could read as another file are refused on every destination before anything is written.
+    for name, out, rep, word in [
+        ('report_trailing_dot', tmp / 'n1' / 'T01', tmp / 'n1' / 'T01' / 'T01.glb.', 'ends in a dot'),
+        ('report_trailing_space', tmp / 'n2' / 'T01', tmp / 'n2' / 'T01' / 'T01.glb ', 'ends in a dot or a space'),
+        ('out_trailing_dot', tmp / 'n3.' / 'T01', None, 'ends in a dot'),
+        ('report_8dot3_alias', tmp / 'n4' / 'T01', tmp / 'n4' / 'T01' / 'T01_IN~1.JPG', '8.3 short name'),
+        ('out_8dot3_alias', tmp / 'STAGE~1' / 'T01', None, '8.3 short name'),
+        ('report_device_name', tmp / 'n5' / 'T01', tmp / 'n5' / 'T01' / 'NUL.json', 'device name'),
+        ('report_com_port', tmp / 'n6' / 'T01', tmp / 'n6' / 'T01' / 'com1.txt', 'device name'),
+        ('report_ntfs_stream', tmp / 'n7' / 'T01', tmp / 'n7' / 'T01' / 'T01.glb:evil', 'reserves'),
+    ]:
+        expect_fail(name, run(out, rep), word)
+        check(not out.parent.exists(), f'{name}: nothing was written')
+
+    # 1. Exclusive publication: nothing ever replaces an existing file, however its name is spelled.
+    pub = tmp / 'publish'
+    pub.mkdir()
+    (pub / 'T01.glb').write_bytes(b'original')
+    expect_fail('publish_existing', lambda: D.publish_new(pub / 'T01.glb', b'evil'), 'refusing to overwrite')
+    if os.name == 'nt':
+        expect_fail('publish_trailing_dot_alias', lambda: D.publish_new(pub / 'T01.glb.', b'evil'), 'refusing to overwrite')
+        expect_fail('publish_other_case', lambda: D.publish_new(pub / 't01.GLB', b'evil'), 'refusing to overwrite')
+    (pub / 'T01_inside_0_base.jpg').write_bytes(b'sibling')
+    alias = short_name(pub / 'T01_inside_0_base.jpg')
+    if alias is not None:
+        expect_fail(f'publish_8dot3_alias ({alias.name})', lambda: D.publish_new(alias, b'evil'), 'refusing to overwrite')
+    else:
+        print('  note: no 8.3 names here; the ~N name rule above covers the alias')
+    check((pub / 'T01.glb').read_bytes() == b'original' and (pub / 'T01_inside_0_base.jpg').read_bytes() == b'sibling'
+          and sorted(p.name for p in pub.iterdir()) == ['T01.glb', 'T01_inside_0_base.jpg'],
+          'publish: the existing files are untouched and no temp file is left')
+    saved_link = os.link              # a volume without hard links (FAT, some shares): the O_EXCL path still holds
+
+    def no_links(*_a, **_k):
+        raise OSError(1, 'hard links are not supported here')
+    os.link = no_links
+    try:
+        D.publish_new(pub / 'fresh.bin', b'new')
+        expect_fail('publish_existing_without_hard_links', lambda: D.publish_new(pub / 'T01.glb', b'evil'),
+                    'refusing to overwrite')
+    finally:
+        os.link = saved_link
+    check((pub / 'fresh.bin').read_bytes() == b'new' and (pub / 'T01.glb').read_bytes() == b'original'
+          and not [p for p in pub.iterdir() if p.suffix == '.tmp'],
+          'publish without hard links: a new file is written, the existing one kept, no temp file left')
+    if os.name == 'nt':           # the attack end to end with the name rule switched off: publication alone still holds
+        saved = D._name_problem
+        D._name_problem = lambda name, resolved: ''
+        try:
+            out = tmp / 'nr1' / 'T01'
+            expect_fail('trailing_dot_report_without_name_rule', run(out, out / 'T01.glb.'), 'refusing to overwrite')
+            check((out / 'T01.glb').read_bytes()[:4] == b'glTF', 'trailing_dot_report_without_name_rule: the glb survives')
+            if alias is not None:
+                out = tmp / 'nr2' / 'T01'
+                try:
+                    run(out, out / 'T01_IN~1.JPG')()
+                    outcome = 'written as its own file'
+                except D.CheckFailed as e:
+                    outcome = f'refused ({e})'
+                check((out / 'T01_inside_0_base.jpg').read_bytes() == (src.parent / 'T01_inside_0_base.jpg').read_bytes()
+                      and (out / 'T01.glb').read_bytes()[:4] == b'glTF'
+                      and short_name(out / 'T01_inside_0_base.jpg') is None,
+                      f'8dot3_report_without_name_rule: {outcome}; the copied sibling has no 8.3 alias to hit (a hard '
+                      'link gets none) and survives byte for byte')
+        finally:
+            D._name_problem = saved
+
+    # 2. Links, NTFS junctions and reparse points on any destination or existing ancestor, on Python 3.11 as well.
+    real = tmp / 'link_target'
+    real.mkdir()
+    kind = dir_link(tmp / 'dlink', real)
+    check(D._is_link(tmp / 'dlink') and not D._is_link(real),
+          f'{kind}: _is_link sees it on Python {sys.version_info[0]}.{sys.version_info[1]}')
+    if kind == 'junction':
+        check(not (tmp / 'dlink').is_symlink() and not os.path.islink(tmp / 'dlink'),
+              'junction: is_symlink() and islink() both miss it, so the reparse-point bit is what catches it')
+    expect_fail(f'out_through_{kind}', run(tmp / 'dlink' / 'T01'), 'link or junction')
+    expect_fail(f'out_below_{kind}', run(tmp / 'dlink' / 'deep' / 'T01'), 'link or junction')
+    expect_fail(f'out_dotdot_past_{kind}', run(tmp / 'dlink' / '..' / 'dd' / 'T01'), 'link or junction')
+    expect_fail(f'report_through_{kind}', run(tmp / 'lr' / 'T01', tmp / 'dlink' / 'rep.json'), 'link or junction')
+    (tmp / 'lstage').mkdir()
+    dir_link(tmp / 'lstage' / 'shared_inside', real)
+    expect_fail(f'shared_inside_{kind}', run(tmp / 'lstage' / 'T01'), 'link or junction')
+    check(not any(real.iterdir()) and not (tmp / 'lr').exists() and not (tmp / 'dd').exists()
+          and not (tmp / 'lstage' / 'T01').exists(), f'{kind}: nothing was written through it or beside it')
+
+    # 2. A project.godot beside the source is never copied into the staging folder.
+    pg = write_ship(tmp / 'pg' / 'ships' / 'T01')
+    (pg.parent / 'Project.Godot').write_text('; a game\n', encoding='utf-8')
+    expect_fail('project_godot_sibling', run(tmp / 'pg' / 'stage' / 'T01', s=pg), 'project.godot')
+    check(not (tmp / 'pg' / 'stage').exists(), 'project_godot_sibling: nothing written')
+
+    # 3. glTF 2.0 3.6.2.4 on the source too (the output side is in verify_cases), and tightly packed vertex elements.
+    js0, b0 = make_ship()
+    js1, b1 = coarse(js0, b0)
+    hull = js0['meshes'][0]['primitives'][1]
+
+    def stride_on_indices(j):
+        j = copy.deepcopy(j)
+        j['bufferViews'][j['accessors'][hull['indices']]['bufferView']]['byteStride'] = 4
+        return j
+    expect_fail('source_index_byte_stride', lambda: D.verify(stride_on_indices(js0), b0, stride_on_indices(js1), b1,
+                                                             blender=False), 'the source glb')
+    packed = copy.deepcopy(js0)
+    packed['accessors'][hull['attributes']['COLOR_0']]['type'] = 'VEC3'
+    expect_fail('packed_u8_vec3_attribute', lambda: D.check_layout(packed, b0, 'test'), 'packs 3-byte elements')
+
+    # 4. Plain-Python --verify-only runs the surface deviation and fails the folded quad.
+    (fa, fab), (fb, fbb), _, _, _ = make_folded_quad_pair()
+    for side, (j, b) in (('fq_src', (fa, fab)), ('fq_out', (fb, fbb))):
+        (tmp / side / 'T02').mkdir(parents=True)
+        (tmp / side / 'T02' / 'T02.glb').write_bytes(D.glb_bytes(j, b))
+    r = subprocess.run([sys.executable, str(TOOL), '--verify-only', str(tmp / 'fq_src' / 'T02' / 'T02.glb'),
+                        str(tmp / 'fq_out' / 'T02' / 'T02.glb')], capture_output=True, text=True, timeout=300)
+    check(r.returncode == 1 and 'surface deviation' in r.stdout and 'PASS' not in r.stdout,
+          f'cli: plain-Python --verify-only fails the folded quad (exit {r.returncode}: {r.stdout.strip()[-140:]})')
+    tri_P, tri_T = np.float32([[0, 0, 0], [1, 0, 0], [0, 1, 0]]), np.int64([[0, 1, 2]])
+    saved = D.GRID_PAIR_BUDGET
+    D.GRID_PAIR_BUDGET = 100      # 204 samples x 1 triangle: past it, so the grid must refuse rather than guess
+    try:
+        expect_fail('grid_budget_fails_closed',
+                    lambda: D.deviation(tri_P, tri_T, tri_P, tri_T, engine='grid', area_samples=200), 'run it under Blender')
+        if D.bpy is None:
+            expect_fail('verify_budget_fails_closed', lambda: D.verify(js0, b0, js1, b1, blender=False), 'run it under Blender')
+    finally:
+        D.GRID_PAIR_BUDGET = saved
+
+    # 5. A lone dent on a 64k-triangle hull: p99 stays tiny, every vertex is sampled, the max check fails it.
+    (s0, sb0), (s1, sb1), ntris = make_spike_pair()
+    p = s0['meshes'][0]['primitives'][0]
+    P0 = D.read_accessor(s0, sb0, p['attributes']['POSITION']).astype(np.float64)
+    T0 = D.read_accessor(s0, sb0, p['indices']).reshape(-1, 3)
+    P1 = D.read_accessor(s1, sb1, p['attributes']['POSITION']).astype(np.float64)
+    moved = np.flatnonzero((P1 != P0).any(axis=1))
+    pts = D.surface_samples(P1, T0)
+    check(ntris >= 50000 and len(moved) == 1 and np.linalg.norm(pts - P1[moved[0]], axis=1).min() == 0.0,
+          f'spike: {ntris} triangles, the one dented vertex is a sample point')
+    st = D._dev_stats(D.deviation(P1, T0, P0, T0, span=1.0), 1.0, 'default')
+    check(st['p99_frac'] <= D.DEV_TOL and not st['max_frac'] <= D.DEV_MAX_TOL,
+          f'spike: p99 {st["p99_frac"]:.5f} passes, so only the max ({D._pct(st["max_frac"])}) can catch it')
+    expect_fail(f'spike_{ntris}_tris', lambda: D.verify(s0, sb0, s1, sb1, blender=False), 'max is')
+
+    # 6. Degenerate triangles: exact point-to-segment or point-to-point distance, never 0.5 for a point on AB.
+    a, b, m = [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 0.0, 0.0]
+    for name, tri, pt, want in [
+        ('A=A!=B, on AB', [a, a, b], m, 0.0),
+        ('A=A!=B, off AB', [a, a, b], [0.5, 0.3, 0.0], 0.3),
+        ('A!=B=B, on AB', [a, b, b], [0.25, 0.0, 0.0], 0.0),
+        ('A=C!=B, on AB', [a, b, a], [0.75, 0.0, 0.0], 0.0),
+        ('A=B=C', [b, b, b], [1.0, 0.0, 0.4], 0.4),
+        ('collinear, past the end', [a, m, b], [2.0, 0.0, 0.0], 1.0),
+    ]:
+        P, T, q = np.array(tri), np.array([[0, 1, 2]]), np.array([pt])
+        d_b, d_g = D._point_to_tris_dist(q, P, T)[0], D._grid_dist(q, P, T, 2.0)[0]
+        ok = d_b == want if want == 0.0 else abs(d_b - want) < 1e-12
+        check(ok and d_g == d_b, f'degenerate {name}: distance {d_b!r} (grid {d_g!r}), want {want}')
+
+    # 7. A source whose every triangle repeats a welded corner is refused cleanly, never ZeroDivisionError.
+    rj, rb = make_all_repeated_glb()
+
+    def dividing(up, tris, uv, floats, target, pinned):
+        return identity(up, tris, uv, floats, target / len(tris), pinned)   # what blender_collapse divides by
+    expect_fail('all_repeated_decimate_prim', lambda: D.decimate_prim(rj, rb, rj['meshes'][0]['primitives'][0], 4, dividing),
+                'repeats a welded corner')
+    (tmp / 'rr' / 'T02').mkdir(parents=True)
+    (tmp / 'rr' / 'T02' / 'T02.glb').write_bytes(D.glb_bytes(rj, rb))
+    expect_fail('all_repeated_decimate_file', run(tmp / 'rr_out' / 'T02', s=tmp / 'rr' / 'T02' / 'T02.glb', cap=5,
+                                                  decimator=dividing if D.bpy is None else None), 'repeats a welded corner')
+    check(all(f.read_bytes() == v for f, v in before.items()), 'review r2: the source folder and shared_inside are untouched')
 
 
 # ------------------------------------------------------------------------------------------------ end to end (Blender)
@@ -724,12 +999,18 @@ def blender_cases(tmp):
     check(float(np.abs(d_bvh - d_np).max()) < 1e-5,
           f'e2e folded_quad: BVH and pure-numpy point-to-triangle distances agree (max diff {np.abs(d_bvh - d_np).max():.2e})')
 
+    # Review r2 findings 5 and 7 under Blender: the BVH max check fails a lone dent; the collapse refuses no triangles.
+    (s0, sb0), (s1, sb1), ntris = make_spike_pair()
+    expect_fail(f'e2e spike_{ntris}_tris (BVH)', lambda: D.verify(s0, sb0, s1, sb1, blender=True), 'max is')
+    expect_fail('e2e blender_collapse_no_triangles', lambda: D.blender_collapse(
+        np.zeros((0, 3)), np.zeros((0, 3), np.int64), {}, {}, 4, np.zeros(0, np.int64)), 'invalid decimation target')
+
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for name, fn in (('reader', lambda: reader_cases(tmp)), ('plan', plan_cases), ('pipeline', lambda: pipeline_cases(tmp / 'p')),
-                         ('verify', verify_cases)):
+                         ('verify', verify_cases), ('review round 2', lambda: review_r2_cases(tmp / 'r2'))):
             print(f'{name}:')
             fn()
         if D.bpy is not None:

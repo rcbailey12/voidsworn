@@ -6,6 +6,9 @@
   Plan or check (plain Python with numpy, no Blender):
     python tools/recipe/decimate_hull_glb.py SRC/CODE.glb --dry-run --hull-cap N
     python tools/recipe/decimate_hull_glb.py --verify-only SRC/CODE.glb OUT_DIR/CODE.glb
+  Check a large ship (plain NumPy has a size budget for the surface deviation and fails closed past it; I15_11 is past it):
+    blender -b --factory-startup --python-exit-code 1 -P tools/recipe/decimate_hull_glb.py -- --verify-only SRC/CODE.glb
+        OUT_DIR/CODE.glb
 
 Policy. RULEBOOK 3.9 (R553): no ship has a triangle budget or target, so --hull-cap has no default. N is the number an
 issue brief names for one ship and one measured reason (issue 4043: I15_11's blown-glass net, ithar_GP1.py NET 0.022,
@@ -27,13 +30,20 @@ What it does, and only this:
   * rebuilds the binary chunk with every other buffer view copied byte for byte.
 verify() then proves the glTF JSON outside accessors, bufferViews and buffers is identical (nodes hp_*, turret_*, iris_*,
 extras with voidsworn_destruct and interior_map_means, materials, image URIs, skins), every other buffer view is identical
-byte for byte, every accessor obeys glTF 2.0 alignment and bounds without reading padding, and each rewritten primitive is
-healthy: finite, matching vertex attribute counts, indices in range, no degenerate triangles, unit normals, true min and max,
-no unused vertex, UVs inside their old bounds without collapsing non-degenerate spans, every rim and junction point kept bit
-for bit, the exact face-incidence count of every open and non-manifold edge, inside 0.5 percent of the ship's box; under
-Blender also mesh.validate() and two-way vertex-plus-face surface deviation. Every write destination (the output glb,
---report, sibling copies and ../shared_inside/ copies) is validated before writing so nothing collides with source inputs,
-overwrites a different file or enters a Godot project. Writes are atomic.
+byte for byte, every accessor in the source and the output obeys glTF 2.0 section 3.6.2.4 and its bounds without reading
+padding (vertex attributes and morph targets 4-byte aligned with a legal stride, no byteStride on index data, sparse parts
+inside their views, morph target counts equal to POSITION's), and each rewritten primitive is healthy: finite, matching
+vertex attribute counts, indices in range, no degenerate triangles, unit normals, true min and max, no unused vertex, UVs
+inside their old bounds without collapsing non-degenerate spans, every rim and junction point kept bit for bit, the exact
+face-incidence count of every open and non-manifold edge, inside 0.5 percent of the ship's box, and a two-way surface
+deviation over every welded vertex, the face centroids and area-weighted samples whose p99 stays within 0.5 percent and
+whose max stays within 2 percent of the ship (a lone spike or dent fails). The deviation uses Blender's BVH under Blender
+and a NumPy grid in plain Python, which refuses a mesh past its budget rather than pass it; Blender also runs
+mesh.validate(). Every write destination (the output glb, --report, sibling copies and ../shared_inside/ copies) is
+validated before writing: no part Windows could read as another file (a trailing dot or space, a reserved character or
+device name, an 8.3 ~N alias), no link, junction or reparse point on it or any existing ancestor, no collision with a
+source input or another destination, nothing inside a Godot project and no project.godot copied. New files are published
+exclusively (a hard link from a flushed temp file, or an O_EXCL create), so an existing file is never replaced.
 
 Self-test: python tools/recipe/decimate_hull_glb_selftest.py (pure checks), or run it under Blender for the full
 end-to-end decimation as well.
@@ -46,6 +56,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import struct
 import sys
 import tempfile
@@ -66,7 +77,13 @@ MIN_HULL_CAP = 5         # int(5 * CAP_FILL) == 4, the smallest closed 3D surfac
 INSIDE_MIN_TRIS = 2000   # --inside-ratio leaves smaller interior primitives alone
 CAP_FILL = 0.96          # aim under the cap so one pass lands inside it
 BBOX_TOL = 0.005         # 0.5 percent of the ship's longest side
-DEV_TOL = 0.005          # p99 surface deviation, both ways, as a share of the ship's longest side (Blender only)
+DEV_TOL = 0.005          # p99 surface deviation, both ways, as a share of the ship's longest side
+DEV_MAX_TOL = 0.02       # max surface deviation, both ways: a lone spike or dent (I15_11 at a 260000 cap: 0.089 percent)
+AREA_SAMPLES = 20000     # area-weighted interior points per side, on top of every welded vertex and the face centroids
+CENTROID_CAP = 250000    # face centroids per side; a fixed-seed pick past it (every vertex is always sampled)
+GRID_CELL_BUDGET = 6_000_000    # plain NumPy deviation: grid entries per pass (a few hundred MB of work arrays) ...
+GRID_PAIR_BUDGET = 40_000_000   # ... and point-triangle tests per pass; past either it fails closed and asks for Blender
+GRID_CHUNK = 1 << 19            # point-triangle tests per NumPy batch
 UV_SPAN_MIN_FRAC = 0.01  # keep at least 1 percent of a non-degenerate UV axis span (catches collapse to all-zero)
 FROZEN_KEYS = ('accessors', 'bufferViews', 'buffers')
 PIN_FACTOR = 1000.0      # Blender's vertex group factor: an edge touching a pinned vertex costs this times its length
@@ -132,18 +149,50 @@ def glb_bytes(js, blob):
     return out
 
 
-def write_atomic(path, data):
-    """Write bytes beside their final name, then rename over it: a crash never leaves a half file under that name."""
+def publish_new(path, data=None, src=None):
+    """Create path holding data (or a copy of the file src) and never replace a file. The bytes reach the disk in a temp
+    file beside it first, then a hard link gives them the final name. The link fails when any file already answers to
+    that name, however it is spelled (another case, a trailing dot or space, an 8.3 alias), so nothing is clobbered and a
+    crash never leaves a half file under the final name. Where hard links are unsupported an O_EXCL create does the same
+    existence check."""
     path = Path(path)
-    tmp = tempfile.NamedTemporaryFile(dir=path.parent, prefix='.' + path.name + '.', suffix='.tmp', delete=False)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name + '.', suffix='.tmp')
     try:
-        with tmp:
-            tmp.write(data)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        os.replace(tmp.name, path)
+        with os.fdopen(fd, 'wb') as f:
+            if src is None:
+                f.write(data)
+            else:
+                with open(src, 'rb') as s:
+                    shutil.copyfileobj(s, f)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            raise CheckFailed(f'{path} already exists (or another name for it does): refusing to overwrite it') from None
+        except OSError:
+            _publish_exclusive(tmp, path)
     finally:
-        Path(tmp.name).unlink(missing_ok=True)
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+
+
+def _publish_exclusive(tmp, path):
+    """publish_new where hard links are unsupported (FAT, some shares): O_EXCL still never opens an existing file."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o666)
+    except FileExistsError:
+        raise CheckFailed(f'{path} already exists (or another name for it does): refusing to overwrite it') from None
+    try:
+        with os.fdopen(fd, 'wb') as f, open(tmp, 'rb') as t:
+            shutil.copyfileobj(t, f)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        os.unlink(path)
+        raise
 
 
 def sha(path):
@@ -176,14 +225,16 @@ def view_bytes(js, blob, vi):
     return blob[s:s + bl]
 
 
-def read_accessor(js, blob, i):
-    """The accessor as a numpy array of its stored type, shape (count, ncomp), enforcing glTF 2.0 alignment and bounds."""
+def _accessor_span(js, blob, i):
+    """Check one accessor's base storage: a component-aligned byteOffset in its view and in the buffer (glTF 2.0 3.6.2.4),
+    a legal byteStride, every element inside the view and the view inside buffers[0].byteLength. Returns (view bytes,
+    byteOffset, count, ncomp, dtype, stride, element size)."""
     accs = js.get('accessors', [])
     if not _is_int(i) or not 0 <= i < len(accs):
         raise CheckFailed(f'accessor {i} does not exist')
     a = accs[i]
-    if 'sparse' in a or 'bufferView' not in a:
-        raise CheckFailed(f'accessor {i} is sparse or has no buffer view')
+    if 'bufferView' not in a:
+        raise CheckFailed(f'accessor {i} has no buffer view')
     if a.get('type') not in NCOMP or a.get('componentType') not in CTYPE:
         raise CheckFailed(f'accessor {i} has unsupported type or componentType')
     n, dt = NCOMP[a['type']], np.dtype(CTYPE[a['componentType']])
@@ -208,17 +259,134 @@ def read_accessor(js, blob, i):
             raise CheckFailed(f'accessor {i} bufferView byteStride {stride!r} is invalid for element size {size}')
     else:
         stride = size
-    if count == 0:
-        if off > len(raw):
-            raise CheckFailed(f'accessor {i} byteOffset {off} runs past its buffer view ({len(raw)})')
-        return np.zeros((0, n), dt)
-    end = off + (count - 1) * stride + size
+    end = off + (count - 1) * stride + size if count else off
     if end > len(raw):
         raise CheckFailed(f'accessor {i} runs past its buffer view ({end} > {len(raw)})')
+    return raw, off, count, n, dt, stride, size
+
+
+def read_accessor(js, blob, i):
+    """The accessor as a numpy array of its stored type, shape (count, ncomp), enforcing glTF 2.0 alignment and bounds."""
+    accs = js.get('accessors', [])
+    if not _is_int(i) or not 0 <= i < len(accs):
+        raise CheckFailed(f'accessor {i} does not exist')
+    if 'sparse' in accs[i] or 'bufferView' not in accs[i]:
+        raise CheckFailed(f'accessor {i} is sparse or has no buffer view')
+    raw, off, count, n, dt, stride, size = _accessor_span(js, blob, i)
+    if count == 0:
+        return np.zeros((0, n), dt)
     if stride == size:
         return np.frombuffer(raw, dt, count * n, off).reshape(count, n)
     rows = np.lib.stride_tricks.as_strided(np.frombuffer(raw, np.uint8, len(raw) - off, off), (count, size), (stride, 1))
     return np.ascontiguousarray(rows).view(dt).reshape(count, n)
+
+
+def accessor_usage(js):
+    """{accessor index: {'vertex', 'index'}} from every primitive's attributes, morph targets and indices."""
+    use = {}
+    for m in js.get('meshes', []):
+        for p in m.get('primitives', []):
+            refs = [(v, 'vertex') for v in (p.get('attributes') or {}).values()]
+            refs += [(v, 'vertex') for t in (p.get('targets') or []) for v in t.values()]
+            if 'indices' in p:
+                refs.append((p['indices'], 'index'))
+            for v, kind in refs:
+                use.setdefault(v, set()).add(kind)
+    return use
+
+
+def _check_sparse(js, blob, i, label):
+    """Bounds and alignment of a sparse accessor's indices and values (no byteStride on either view)."""
+    a = js['accessors'][i]
+    sp = a['sparse']
+    if a.get('type') not in NCOMP or a.get('componentType') not in CTYPE:
+        raise CheckFailed(f'{label}: accessor {i} has unsupported type or componentType')
+    cnt = sp.get('count') if isinstance(sp, dict) else None
+    if not _is_int(cnt) or not 1 <= cnt <= a.get('count', 0):
+        raise CheckFailed(f'{label}: sparse accessor {i} has an invalid count {cnt!r}')
+    for part in ('indices', 'values'):
+        info = sp.get(part)
+        if not isinstance(info, dict):
+            raise CheckFailed(f'{label}: sparse accessor {i} has no {part}')
+        if part == 'indices':
+            if info.get('componentType') not in (5121, 5123, 5125):
+                raise CheckFailed(f'{label}: sparse accessor {i} indices are not unsigned')
+            comp = size = np.dtype(CTYPE[info['componentType']]).itemsize
+        else:
+            comp = np.dtype(CTYPE[a['componentType']]).itemsize
+            size = comp * NCOMP[a['type']]
+        vi = info.get('bufferView')
+        raw = view_bytes(js, blob, vi)
+        bv = js['bufferViews'][vi]
+        off = info.get('byteOffset', 0)
+        if 'byteStride' in bv:
+            raise CheckFailed(f'{label}: sparse accessor {i} {part} sit in a buffer view with byteStride')
+        if not _is_int(off) or off < 0 or off % comp or (bv.get('byteOffset', 0) + off) % comp:
+            raise CheckFailed(f'{label}: sparse accessor {i} {part} byteOffset {off!r} is misaligned')
+        if off + cnt * size > len(raw):
+            raise CheckFailed(f'{label}: sparse accessor {i} {part} run past their buffer view')
+
+
+def check_layout(js, blob, label):
+    """Raise unless every accessor obeys glTF 2.0 section 3.6.2.4 and stays inside its storage: base and sparse bounds
+    against the buffer view and buffers[0].byteLength, component alignment, vertex attributes and morph targets aligned to
+    4 bytes in their view and in the buffer (byteStride, when present, a multiple of 4 from 4 to 252; tightly packed
+    elements a multiple of 4 long), no byteStride on an index buffer view, and every attribute and morph target count
+    equal to POSITION's."""
+    accs, views = js.get('accessors', []), js.get('bufferViews', [])
+    use = accessor_usage(js)
+    for v in use:
+        if not _is_int(v) or not 0 <= v < len(accs):
+            raise CheckFailed(f'{label}: a primitive names accessor {v!r}, which does not exist')
+    for i, a in enumerate(accs):
+        kinds = use.get(i, set())
+        if len(kinds) > 1:
+            raise CheckFailed(f'{label}: accessor {i} is used both as a vertex attribute and as indices')
+        if 'bufferView' in a:
+            _, off, count, _, _, _, size = _accessor_span(js, blob, i)
+            bv = views[a['bufferView']]
+            at = bv.get('byteOffset', 0) + off
+            if 'vertex' in kinds:
+                if off % 4 or at % 4:
+                    raise CheckFailed(f'{label}: accessor {i} (a vertex attribute) starts at byte {off} of its view and '
+                                      f'{at} of the buffer, which is not 4-byte aligned (glTF 2.0 3.6.2.4)')
+                stride = bv.get('byteStride')
+                if stride is not None and (not _is_int(stride) or stride % 4 or not 4 <= stride <= 252):
+                    raise CheckFailed(f'{label}: accessor {i} (a vertex attribute) has byteStride {stride!r}, not a '
+                                      'multiple of 4 from 4 to 252 (glTF 2.0 3.6.2.4)')
+                if stride is None and size % 4 and count > 1:
+                    raise CheckFailed(f'{label}: accessor {i} (a vertex attribute) packs {size}-byte elements without a '
+                                      'byteStride, so they are not 4-byte aligned (glTF 2.0 3.6.2.4)')
+                if bv.get('target', 34962) != 34962:
+                    raise CheckFailed(f'{label}: accessor {i} (a vertex attribute) sits in a buffer view whose target '
+                                      'is not ARRAY_BUFFER')
+            if 'index' in kinds:
+                if 'byteStride' in bv:
+                    raise CheckFailed(f'{label}: accessor {i} (indices) sits in buffer view {a["bufferView"]}, which '
+                                      'defines byteStride (glTF 2.0 forbids byteStride on index data)')
+                if a['componentType'] not in (5121, 5123, 5125) or a['type'] != 'SCALAR':
+                    raise CheckFailed(f'{label}: accessor {i} (indices) is not an unsigned scalar')
+                if bv.get('target', 34963) != 34963:
+                    raise CheckFailed(f'{label}: accessor {i} (indices) sits in a buffer view whose target is not '
+                                      'ELEMENT_ARRAY_BUFFER')
+        if 'sparse' in a:
+            _check_sparse(js, blob, i, label)
+    for mi, m in enumerate(js.get('meshes', [])):
+        for pi, p in enumerate(m.get('primitives', [])):
+            attrs = p.get('attributes') or {}
+            ref = 'POSITION' if 'POSITION' in attrs else next(iter(attrs), None)
+            if ref is None:
+                continue
+            pc = accs[attrs[ref]].get('count')
+            for k, v in attrs.items():
+                if accs[v].get('count') != pc:
+                    raise CheckFailed(f'{label} mesh {mi} prim {pi}: attribute {k} count {accs[v].get("count")} '
+                                      f'does not match {ref} count {pc}')
+            for ti, t in enumerate(p.get('targets') or []):
+                for k, v in t.items():
+                    if accs[v].get('count') != pc:
+                        raise CheckFailed(f'{label} mesh {mi} prim {pi}: morph target {ti} {k} count '
+                                          f'{accs[v].get("count")} does not match {ref} count {pc}')
 
 
 def to_float(js, i, arr):
@@ -458,6 +626,8 @@ def blender_collapse(up, tris, corner_uv, corner_float, target, pinned):
     {name: (t*3,k)} interpolated, not guarded, pinned welded ids to collapse last. Returns positions (m,3), corner vertex
     ids (c,), corner layers by name (c,k), the triangle count and the ratio used. Corners come in triangle order.
     """
+    if not len(tris) or not _is_int(target) or target < 1:
+        raise CheckFailed(f'invalid decimation target {target!r} for {len(tris)} triangles')
     me = bpy.data.meshes.new('dec_src')
     ob = None
     try:
@@ -572,6 +742,8 @@ def decimate_prim(js, blob, p, target, decimator):
     if len(I) % 3 or (len(I) and (I.min() < 0 or I.max() >= len(P))):
         raise CheckFailed('source indices are not whole triangles inside the vertex range')
     up, W, ok = welded_tris(P, I)        # a source triangle with a repeated welded corner is not a face: leave it out
+    if not ok.any():
+        raise CheckFailed(f'every one of the {len(W)} source triangles repeats a welded corner: no face to decimate')
     tris, corners = W[ok], I.reshape(-1, 3)[ok].ravel()
     Nn = read_accessor(js, blob, attrs['NORMAL']).astype(np.float64)
     uv = {k: read_accessor(js, blob, v).astype(np.float64)[corners] for k, v in attrs.items() if k.startswith('TEXCOORD_')}
@@ -752,102 +924,213 @@ def _bvh(P, T):
         bpy.data.meshes.remove(me)
 
 
-def surface_samples(P, T, samples=40000):
-    """Deterministic sample points on (P, T): vertices, face centroids, and area-weighted triangle interior points."""
-    P32 = np.asarray(P, np.float32)
+def surface_samples(P, T, area_samples=AREA_SAMPLES, centroid_cap=CENTROID_CAP):
+    """Deterministic sample points on (P, T): every welded vertex the triangles use (a lone spiked vertex is never sampled
+    away), every face centroid up to centroid_cap (a fixed-seed pick past it), and area_samples area-weighted interior
+    points (a folded quad keeps its corners but moves its face)."""
+    P32 = np.asarray(P, np.float32).reshape(-1, 3)
     T = np.asarray(T, np.int64).reshape(-1, 3)
     if not len(P32):
         return np.zeros((0, 3), np.float64)
     rng = np.random.default_rng(4043)
-    if not len(T):
-        pick = rng.choice(len(P32), min(samples, len(P32)), replace=False, shuffle=False)
-        return P32[pick].astype(np.float64)
-    n_v = min(len(P32), max(1, samples // 4))
-    n_c = min(len(T), max(1, samples // 4))
-    n_a = min(max(0, samples - n_v - n_c), max(n_v + n_c, 1024))
-    v_pts = P32 if n_v == len(P32) else P32[rng.choice(len(P32), n_v, replace=False, shuffle=False)]
-    ct = T if n_c == len(T) else T[rng.choice(len(T), n_c, replace=False, shuffle=False)]
-    c_pts = (P32[ct[:, 0]].astype(np.float64) + P32[ct[:, 1]] + P32[ct[:, 2]]) / 3.0
-    parts = [v_pts.astype(np.float64), c_pts]
-    if n_a > 0:
+    parts = [weld(P32[np.unique(T)] if len(T) else P32)[0].astype(np.float64)]
+    if len(T):
+        ct = T if len(T) <= centroid_cap else T[np.sort(rng.choice(len(T), centroid_cap, replace=False))]
+        parts.append((P32[ct[:, 0]].astype(np.float64) + P32[ct[:, 1]] + P32[ct[:, 2]]) / 3.0)
         areas = 0.5 * np.linalg.norm(np.cross(P32[T[:, 1]] - P32[T[:, 0]], P32[T[:, 2]] - P32[T[:, 0]]), axis=1)
         cdf = np.cumsum(areas, dtype=np.float64)
         total = float(cdf[-1])
-        if total > 0.0:
-            u = rng.uniform(0.0, total, size=n_a)
+        if area_samples > 0 and total > 0.0:
+            u = rng.uniform(0.0, total, size=area_samples)
             tri_idx = np.minimum(np.searchsorted(cdf, u, side='right'), len(T) - 1)
-            r1 = np.sqrt(rng.random(n_a))
-            r2 = rng.random(n_a)
+            r1 = np.sqrt(rng.random(area_samples))
+            r2 = rng.random(area_samples)
             t_pick = T[tri_idx]
-            area_pts = ((1.0 - r1)[:, None] * P32[t_pick[:, 0]]
-                        + (r1 * (1.0 - r2))[:, None] * P32[t_pick[:, 1]]
-                        + (r1 * r2)[:, None] * P32[t_pick[:, 2]])
-            parts.append(area_pts)
+            parts.append((1.0 - r1)[:, None] * P32[t_pick[:, 0]]
+                         + (r1 * (1.0 - r2))[:, None] * P32[t_pick[:, 1]]
+                         + (r1 * r2)[:, None] * P32[t_pick[:, 2]])
     return np.vstack(parts)
 
 
+def _dot(u, v):
+    return np.einsum('ij,ij->i', u, v)
+
+
+def _tri_frames(A, B, C):
+    """Per-triangle (A, AB, AC, N = AB x AC, |AB|^2, |AC|^2, AB.AC, |N|^2): everything _frame_dist2 needs that does not
+    depend on the point."""
+    AB, AC = B - A, C - A
+    N = np.cross(AB, AC)
+    return A, AB, AC, N, _dot(AB, AB), _dot(AC, AC), _dot(AB, AC), _dot(N, N)
+
+
+def _frame_dist2(p, A, AB, AC, N, ab2, ac2, abac, nn):
+    """Squared distance from point p to triangle (A, A + AB, A + AC), row by row, exactly, from four dot products per
+    row. A proper triangle gives its plane distance (from the normal, so a point on the face is at 0 without
+    cancellation) when the point projects inside it, else the nearest of its three edges. A degenerate one (a repeated
+    or collinear corner: A == B != C, A == C != B, B == C != A or A == B == C) is only its edges, so the answer is the
+    exact point-to-segment or point-to-point distance (a point on segment AB is at 0) and nothing divides by zero."""
+    ap = p - A
+    ap2, d1, d2, h = _dot(ap, ap), _dot(ap, AB), _dot(ap, AC), _dot(ap, N)
+
+    def seg(base2, lin, len2):           # |q - t e|^2 at the nearest t in [0, 1], from |q|^2, q.e and |e|^2
+        t = np.clip(lin / np.where(len2 > 0, len2, 1.0), 0.0, 1.0)
+        return base2 - 2.0 * t * lin + t * t * len2
+
+    bc2 = ab2 + ac2 - 2.0 * abac                                   # BC = AC - AB, and BP = AP - AB
+    best = np.minimum(np.minimum(seg(ap2, d1, ab2), seg(ap2, d2, ac2)),
+                      seg(ap2 - 2.0 * d1 + ab2, d2 - d1 - abac + ab2, bc2))
+    proper = nn > 1e-12 * ab2 * ac2                                # a sliver thinner than 1e-6 rad counts as its edges
+    ds = np.where(proper, nn, 1.0)
+    v = (ac2 * d1 - abac * d2) / ds                                # barycentric coordinates of the projection
+    w = (ab2 * d2 - abac * d1) / ds
+    inside = proper & (v >= 0) & (w >= 0) & (v + w <= 1)
+    return np.maximum(np.where(inside, np.minimum(h * h / ds, best), best), 0.0)
+
+
 def _point_to_tris_dist(pts, P_to, T_to):
-    """Exact Euclidean distance from each point in pts (M,3) to triangle mesh (P_to, T_to), pure numpy."""
+    """Exact Euclidean distance from each point in pts (M,3) to triangle mesh (P_to, T_to), every pair, in plain numpy.
+    Meant for small meshes and for checking the grid and the BVH; deviation() uses those for real ships."""
+    pts = np.asarray(pts, np.float64).reshape(-1, 3)
+    P_to = np.asarray(P_to, np.float64).reshape(-1, 3)
+    T_to = np.asarray(T_to, np.int64).reshape(-1, 3)
     if not len(pts):
         return np.zeros(0, np.float64)
     if not len(T_to):
         return np.full(len(pts), np.inf, np.float64)
-    A, B, C = P_to[T_to[:, 0]], P_to[T_to[:, 1]], P_to[T_to[:, 2]]
+    fr = _tri_frames(P_to[T_to[:, 0]], P_to[T_to[:, 1]], P_to[T_to[:, 2]])
     best = np.full(len(pts), np.inf, np.float64)
-    for j in range(len(T_to)):
-        a, b, c = A[j], B[j], C[j]
-        ab, ac = b - a, c - a
-        ap = pts - a
-        d1, d2 = ap @ ab, ap @ ac
-        bp = pts - b
-        d3, d4 = bp @ ab, bp @ ac
-        cp = pts - c
-        d5, d6 = cp @ ab, cp @ ac
-        vc = d1 * d4 - d3 * d2
-        vb = d5 * d2 - d1 * d6
-        va = d3 * d6 - d5 * d4
-        denom = va + vb + vc
-        safe_d = np.where(np.abs(denom) > 1e-30, denom, 1.0)
-        closest = a + (vb / safe_d)[:, None] * ab + (vc / safe_d)[:, None] * ac
-        m_bc = (va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0)
-        if m_bc.any():
-            den = (d4 - d3) + (d5 - d6)
-            w = np.where(den > 1e-30, (d4 - d3) / np.where(den > 1e-30, den, 1.0), 0.0)
-            closest[m_bc] = b + w[m_bc, None] * (c - b)
-        m_ac = (vb <= 0) & (d2 >= 0) & (d6 <= 0)
-        if m_ac.any():
-            den = d2 - d6
-            w = np.where(den > 1e-30, d2 / np.where(den > 1e-30, den, 1.0), 0.0)
-            closest[m_ac] = a + w[m_ac, None] * ac
-        m_ab = (vc <= 0) & (d1 >= 0) & (d3 <= 0)
-        if m_ab.any():
-            den = d1 - d3
-            v = np.where(den > 1e-30, d1 / np.where(den > 1e-30, den, 1.0), 0.0)
-            closest[m_ab] = a + v[m_ab, None] * ab
-        m_c = (d6 >= 0) & (d5 <= d6)
-        if m_c.any():
-            closest[m_c] = c
-        m_b = (d3 >= 0) & (d4 <= d3)
-        if m_b.any():
-            closest[m_b] = b
-        m_a = (d1 <= 0) & (d2 <= 0)
-        if m_a.any():
-            closest[m_a] = a
-        best = np.minimum(best, np.sum((pts - closest) ** 2, axis=1))
+    tstep = min(len(T_to), GRID_CHUNK)
+    pstep = max(1, GRID_CHUNK // tstep)
+    for i in range(0, len(pts), pstep):
+        p = pts[i:i + pstep]
+        for j in range(0, len(T_to), tstep):
+            k = min(tstep, len(T_to) - j)
+            rows = np.tile(np.arange(j, j + k), len(p))
+            d2 = _frame_dist2(np.repeat(p, k, axis=0), *(f[rows] for f in fr))
+            best[i:i + pstep] = np.minimum(best[i:i + pstep], d2.reshape(len(p), k).min(axis=1))
     return np.sqrt(best)
 
 
-def deviation(P_from, T_from, P_to, T_to, samples=40000):
-    """Distances from vertex, centroid and area-weighted samples of (P_from, T_from) to surface (P_to, T_to)."""
-    pts = surface_samples(P_from, T_from, samples=samples)
+def _grid_budget(what, n, budget, tris):
+    return CheckFailed(f'surface deviation in plain NumPy needs {n} {what} for {tris} triangles ({budget} allowed): '
+                       'too large for plain Python, so it is not passed; run it under Blender: blender -b '
+                       '--factory-startup --python-exit-code 1 -P tools/recipe/decimate_hull_glb.py -- --verify-only '
+                       'ORIG OUT')
+
+
+def _grid_dist(pts, P, T, radius):
+    """Distance from each point to the triangle mesh (P, T): exact where it is at most radius, inf where it is farther.
+    A uniform grid in plain NumPy: every triangle is listed in each cell its box, grown by radius, touches, so a point's
+    own cell lists every triangle within radius of it and one lookup settles it. Raises CheckFailed past the grid budget
+    instead of returning a guess."""
+    n = len(pts)
+    best = np.full(n, np.inf)
+    if not n or not len(T):
+        return best
+    A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    tlo, thi = np.minimum(np.minimum(A, B), C), np.maximum(np.maximum(A, B), C)
+    fr = _tri_frames(A, B, C)
+    del B, C
+    cell = max(2.0 * radius, 0.5 * float(np.median((thi - tlo).max(axis=1))))   # half a triangle: fewest tests
+    if not (np.isfinite(cell) and cell > 0 and np.isfinite(pts).all() and np.isfinite(tlo).all() and np.isfinite(thi).all()):
+        raise CheckFailed('surface deviation: the mesh or its samples are not finite')
+    origin = np.minimum(tlo.min(axis=0) - radius, pts.min(axis=0))
+    ilo = np.floor((tlo - radius - origin) / cell).astype(np.int64)
+    ihi = np.floor((thi + radius - origin) / cell).astype(np.int64)
+    q = np.floor((pts - origin) / cell).astype(np.int64)
+    dims = np.maximum(ihi.max(axis=0), q.max(axis=0)) + 1
+    if int(dims[0]) * int(dims[1]) * int(dims[2]) >= 1 << 62:
+        raise _grid_budget('grid cells', int(dims[0]) * int(dims[1]) * int(dims[2]), 1 << 62, len(T))
+    ext = ihi - ilo + 1
+    per = ext[:, 0] * ext[:, 1] * ext[:, 2]
+    total = int(per.sum())
+    if total > GRID_CELL_BUDGET:
+        raise _grid_budget('grid entries', total, GRID_CELL_BUDGET, len(T))
+    tid = np.repeat(np.arange(len(T), dtype=np.int64), per)
+    local = np.arange(total, dtype=np.int64) - np.repeat(np.cumsum(per) - per, per)
+    yz = (ext[:, 1] * ext[:, 2])[tid]
+    z = ext[tid, 2]
+    key = ((ilo[tid, 0] + local // yz) * dims[1] + ilo[tid, 1] + (local % yz) // z) * dims[2] + ilo[tid, 2] + local % z
+    del local, yz, z
+    order = np.argsort(key, kind='stable')
+    key, tid = key[order], tid[order]
+    del order
+    ustart = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+    ukey = key[ustart]
+    ucount = np.diff(np.r_[ustart, len(key)])
+    qkey = (q[:, 0] * dims[1] + q[:, 1]) * dims[2] + q[:, 2]
+    pos = np.minimum(np.searchsorted(ukey, qkey), len(ukey) - 1)
+    cnt = np.where(ukey[pos] == qkey, ucount[pos], 0)
+    pairs = int(cnt.sum())
+    if pairs > GRID_PAIR_BUDGET:
+        raise _grid_budget('point-triangle tests', pairs, GRID_PAIR_BUDGET, len(T))
+    ends = np.cumsum(cnt)
+    i = 0
+    while i < n:
+        base = int(ends[i - 1]) if i else 0
+        j = max(i + 1, int(np.searchsorted(ends, base + GRID_CHUNK, side='right')))
+        c = cnt[i:j]
+        tot = int(c.sum())
+        if tot:
+            first = np.cumsum(c) - c
+            pid = np.repeat(np.arange(i, j), c)
+            tri = tid[np.repeat(ustart[pos[i:j]], c) + np.arange(tot) - np.repeat(first, c)]
+            d2 = _frame_dist2(pts[pid], *(f[tri] for f in fr))
+            nz = c > 0
+            best[i:j][nz] = np.minimum.reduceat(d2, first[nz])
+        i = j
+    d = np.sqrt(best)
+    d[d > radius] = np.inf
+    return d
+
+
+def deviation(P_from, T_from, P_to, T_to, span=None, engine=None, area_samples=AREA_SAMPLES):
+    """Distances from surface_samples of (P_from, T_from) to the surface (P_to, T_to). engine 'bvh', the default under
+    Blender, gives every distance exactly. 'grid', the default in plain Python, is exact up to DEV_MAX_TOL of span and inf
+    beyond it, which fails the max check just the same, and raises CheckFailed for a mesh past its budget rather than
+    pass it. 'brute' tries every pair (small meshes only). span defaults to the longest side of both meshes' box."""
+    pts = surface_samples(P_from, T_from, area_samples)
     if not len(pts):
         return np.zeros(0, np.float64)
-    if bpy is not None:
+    P_to = np.asarray(P_to, np.float64).reshape(-1, 3)
+    T_to = np.asarray(T_to, np.int64).reshape(-1, 3)
+    engine = engine or ('bvh' if bpy is not None else 'grid')
+    if engine == 'bvh':
         tree = _bvh(P_to, T_to)
         find = tree.find_nearest
         return np.fromiter((h[3] if h[0] is not None else np.inf for h in map(find, pts.tolist())),
                            dtype=np.float64, count=len(pts))
-    return _point_to_tris_dist(pts, np.asarray(P_to, np.float64), np.asarray(T_to, np.int64).reshape(-1, 3))
+    if engine == 'brute':
+        return _point_to_tris_dist(pts, P_to, T_to)
+    if engine != 'grid':
+        raise ValueError(f'unknown deviation engine {engine!r}')
+    if span is None:
+        both = np.vstack([np.asarray(P_from, np.float64).reshape(-1, 3), P_to])
+        span = float((both.max(axis=0) - both.min(axis=0)).max())
+    if not span > 0:
+        span = 1.0
+    d = np.full(len(pts), np.inf)
+    todo = np.arange(len(pts))
+    for frac in (DEV_TOL / 4, DEV_TOL, DEV_MAX_TOL):   # most points settle in the cheap first pass
+        d[todo] = _grid_dist(pts[todo], P_to, T_to, frac * span)
+        todo = todo[~np.isfinite(d[todo])]
+        if not len(todo):
+            break
+    return d
+
+
+def _dev_stats(dist, span, engine):
+    """Report numbers for one direction; with an inf (a point farther than the grid looks) p99 takes a real sample."""
+    finite = bool(np.isfinite(dist).all())
+    p99 = float(np.percentile(dist, 99)) if finite else float(np.percentile(dist, 99, method='higher'))
+    top = float(dist.max())
+    return {'engine': engine, 'samples': int(len(dist)), 'mean': float(dist.mean()) if finite else float('inf'),
+            'p99': p99, 'max': top, 'p99_frac': p99 / span, 'max_frac': top / span}
+
+
+def _pct(frac):
+    return f'{frac:.4%}' if np.isfinite(frac) else f'more than {DEV_MAX_TOL:.0%}'
 
 
 def blender_validate(P, T):
@@ -873,13 +1156,18 @@ def verify(src_js, src_blob, out_js, out_blob, blender=None):
     bad = refuse_file(src_js)
     if bad:
         raise CheckFailed('the source glb ' + bad)
+    check_layout(src_js, src_blob, 'the source glb')
     d = _diff(_strip(src_js), _strip(out_js))
     if d:
         raise CheckFailed('glTF JSON changed outside accessors and buffers: ' + d)
-    if len(src_js['accessors']) != len(out_js['accessors']) or len(src_js['bufferViews']) != len(out_js['bufferViews']):
+    if len(src_js['accessors']) != len(out_js.get('accessors', [])) or \
+            len(src_js['bufferViews']) != len(out_js.get('bufferViews', [])):
         raise CheckFailed('accessor or buffer view count changed')
-    if len(out_js['buffers']) != 1 or not 0 <= len(out_blob) - out_js['buffers'][0]['byteLength'] < 4:
+    out_bufs = out_js.get('buffers', [])
+    if len(out_bufs) != 1 or not _is_int(out_bufs[0].get('byteLength')) or \
+            not 0 <= len(out_blob) - out_bufs[0]['byteLength'] < 4:
         raise CheckFailed('the buffer does not fill the binary chunk')
+    check_layout(out_js, out_blob, 'the output glb')
     inside = {str(m) for vd in destruct_blocks(src_js) for m in vd.get('interior_materials', [])}
     skinned = {n['mesh'] for n in src_js.get('nodes', []) if 'skin' in n and 'mesh' in n}
     refs = storage_refs(src_js)
@@ -911,22 +1199,11 @@ def verify(src_js, src_blob, out_js, out_blob, blender=None):
             raise CheckFailed(f'buffer view {i} changed: {_diff(_without(a, keys), _without(b, keys))}')
         if i not in views and view_bytes(src_js, src_blob, i) != view_bytes(out_js, out_blob, i):
             raise CheckFailed(f'buffer view {i} data changed (accessor data changed outside the rewritten primitives)')
-    for i, a in enumerate(out_js['accessors']):
-        if 'sparse' not in a and 'bufferView' in a:
-            read_accessor(out_js, out_blob, i)
-    for mi, mesh in enumerate(out_js['meshes']):
-        for pi, p in enumerate(mesh['primitives']):
-            attrs = p.get('attributes', {})
-            if 'POSITION' in attrs:
-                pc = out_js['accessors'][attrs['POSITION']]['count']
-                for k, v in attrs.items():
-                    if out_js['accessors'][v]['count'] != pc:
-                        raise CheckFailed(
-                            f'mesh {mi} prim {pi}: attribute {k} count {out_js["accessors"][v]["count"]} '
-                            f'does not match POSITION count {pc}'
-                        )
     lo0, hi0 = ship_extent(src_js)
     span = float((hi0 - lo0).max())
+    if not (np.isfinite(span) and span > 0):
+        raise CheckFailed(f'the source ship has no extent to measure deviation against ({span})')
+    engine = 'bvh' if bpy is not None else 'grid'
     before, after = {}, {}
     for mi, pi in rewritten:
         p_src, p = src_js['meshes'][mi]['primitives'][pi], out_js['meshes'][mi]['primitives'][pi]
@@ -964,33 +1241,111 @@ def verify(src_js, src_blob, out_js, out_blob, blender=None):
             raise CheckFailed(
                 f'{where}: open or non-manifold edges changed ({lost} lost, {added} new, {changed} incidence changed)'
             )
-        if blender:
-            P0 = read_accessor(src_js, src_blob, p_src['attributes']['POSITION']).astype(np.float64)
-            T0 = read_accessor(src_js, src_blob, p_src['indices']).reshape(-1, 3)
-            T0 = T0[distinct(T0)]
-            P1 = read_accessor(out_js, out_blob, p['attributes']['POSITION']).astype(np.float64)
-            T1 = read_accessor(out_js, out_blob, p['indices']).reshape(-1, 3)
-            if not blender_validate(P1, T1):
-                raise CheckFailed(f'{where}: Blender had to repair the rewritten triangles (mesh.validate)')
-            for way, dist in (('source_to_out', deviation(P0, T0, P1, T1)), ('out_to_source', deviation(P1, T1, P0, T0))):
-                h[way] = {'mean': float(dist.mean()), 'p99': float(np.percentile(dist, 99)), 'max': float(dist.max()),
-                          'p99_frac': float(np.percentile(dist, 99) / span)}
-                if not h[way]['p99_frac'] <= DEV_TOL:
-                    raise CheckFailed(f'{where}: surface deviation {way} p99 is {h[way]["p99_frac"]:.4%} of the ship')
+        P0 = read_accessor(src_js, src_blob, p_src['attributes']['POSITION']).astype(np.float64)
+        T0 = read_accessor(src_js, src_blob, p_src['indices']).reshape(-1, 3)
+        T0 = T0[distinct(T0)]
+        P1 = read_accessor(out_js, out_blob, p['attributes']['POSITION']).astype(np.float64)
+        T1 = read_accessor(out_js, out_blob, p['indices']).reshape(-1, 3)
+        if blender and not blender_validate(P1, T1):
+            raise CheckFailed(f'{where}: Blender had to repair the rewritten triangles (mesh.validate)')
+        # Both ways, always (plain Python included): the vertices alone pass a folded quad, p99 alone passes a lone spike.
+        for way, (Pa, Ta, Pb, Tb) in (('source_to_out', (P0, T0, P1, T1)), ('out_to_source', (P1, T1, P0, T0))):
+            h[way] = _dev_stats(deviation(Pa, Ta, Pb, Tb, span=span, engine=engine), span, engine)
+            if not h[way]['p99_frac'] <= DEV_TOL:
+                raise CheckFailed(f'{where}: surface deviation {way} p99 is {_pct(h[way]["p99_frac"])} of the ship '
+                                  f'(limit {DEV_TOL:.1%})')
+            if not h[way]['max_frac'] <= DEV_MAX_TOL:
+                raise CheckFailed(f'{where}: surface deviation {way} max is {_pct(h[way]["max_frac"])} of the ship '
+                                  f'(limit {DEV_MAX_TOL:.0%}): a lone spike or dent')
         before[f'{mi}:{pi}'], after[f'{mi}:{pi}'] = h0, h
     lo1, hi1 = ship_extent(out_js)
     ship_delta = float(max(np.abs(lo1 - lo0).max(), np.abs(hi1 - hi0).max()) / span)
     if ship_delta >= BBOX_TOL:
         raise CheckFailed(f'ship bounding box moved {ship_delta:.4%}')
+    how = 'Blender BVH' if engine == 'bvh' else 'a NumPy grid'
+    checks = 'run' if blender else f'skipped (mesh.validate needs Blender; the surface deviation ran with {how})'
     return {'rewritten': rewritten, 'ship_bbox_delta_frac': ship_delta, 'frozen_json_identical': True,
-            'blender_checks': 'run' if blender else 'skipped (plain Python: mesh.validate and surface deviation need Blender)',
-            'health_before': before, 'health_after': after}
+            'blender_checks': checks, 'deviation_engine': engine, 'health_before': before, 'health_after': after}
 
 
 # ------------------------------------------------------------------------------------------------ files
 
+FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+WIN_DEVICES = frozenset({'CON', 'PRN', 'AUX', 'NUL', 'CONIN$', 'CONOUT$'}
+                        | {f'{p}{d}' for p in ('COM', 'LPT') for d in '123456789¹²³'})
+WIN_RESERVED_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+SHORT_NAME_ALIAS = re.compile(r'~[0-9]')
+
+
+def _name_problem(name, resolved):
+    """Why Windows could read one path part as some other file, or ''. These rules hold on every system, so a staging
+    folder stays portable. resolved adds the 8.3 rule: resolve() spells out an existing alias, so a ~N still in the
+    resolved path is a part that does not exist yet, and creating it could open whichever file owns that short name."""
+    if name in ('.', '..'):
+        return ''
+    if not name:
+        return 'is empty'
+    if name[-1] in '. ':
+        return 'ends in a dot or a space, which Windows drops, so it names another file'
+    if WIN_RESERVED_CHARS.search(name):
+        return 'holds a character Windows reserves (a colon names an NTFS stream of another file)'
+    if name.split('.')[0].rstrip(' ').upper() in WIN_DEVICES:
+        return 'is a Windows device name'
+    if resolved and SHORT_NAME_ALIAS.search(name):
+        return 'looks like an 8.3 short name (~N), which can be another name for an existing file'
+    return ''
+
+
+def _parts(path):
+    p = Path(path)
+    return p.parts[1:] if p.anchor else p.parts
+
+
 def _is_link(path):
-    return path.is_symlink() or (hasattr(path, 'is_junction') and path.is_junction())
+    """True for a symbolic link, an NTFS junction or any other Windows reparse point. Path.is_junction() needs Python
+    3.12 and Blender 4.5 bundles 3.11.15, so this reads the reparse-point bit (0x400) from os.lstat, which never follows
+    the link, with GetFileAttributesW when the stat result lacks it. A path that cannot be read counts as a link, so
+    nothing is written through it."""
+    p = os.fspath(path)
+    try:
+        st = os.lstat(p)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    if os.name != 'nt':
+        return False
+    attrs = getattr(st, 'st_file_attributes', None)
+    if attrs is None:
+        attrs = _win_file_attributes(p)
+    return bool(attrs & FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _win_file_attributes(p):
+    import ctypes
+    from ctypes import wintypes
+    get = ctypes.WinDLL('kernel32', use_last_error=True).GetFileAttributesW
+    get.argtypes, get.restype = [wintypes.LPCWSTR], wintypes.DWORD
+    attrs = get(p)
+    return FILE_ATTRIBUTE_REPARSE_POINT if attrs == 0xFFFFFFFF else attrs
+
+
+def _chain(path):
+    """The path and each of its ancestors, both as typed (from the working folder) and as os.path.abspath spells them, so
+    a link the typed path walks through before a '..' is seen too."""
+    raw = Path(path)
+    if not raw.is_absolute():
+        raw = Path.cwd() / raw
+    cur = Path(raw.anchor)
+    out = [cur]
+    for part in raw.parts[1:]:
+        cur = cur / part
+        out.append(cur)
+    lex = Path(os.path.abspath(path))
+    out += [lex, *lex.parents]
+    return list(dict.fromkeys(out))
 
 
 def godot_project_root(path):
@@ -1010,40 +1365,48 @@ def _is_same_or_inside(path, folder):
     return path == folder or folder in path.parents
 
 
-def _check_parent_dirs(path, label):
-    for p in Path(path).resolve(strict=False).parents:
+def _check_dest(path, label):
+    """Validate one write destination before anything is written. Refuses a part Windows could read as another file, a
+    link, junction or reparse point on the path or any existing ancestor, an ancestor that is a file, and anything inside
+    a Godot project. Returns the resolved path the collision checks compare (Windows paths compare without case)."""
+    for name in _parts(path):
+        why = _name_problem(name, resolved=False)
+        if why:
+            raise CheckFailed(f'{label} {path}: the part {name!r} {why}')
+    for p in _chain(path):
+        if _is_link(p):
+            raise CheckFailed(f'{label} {path} runs through a link or junction at {p}: refusing to write through it')
+    res = Path(path).resolve(strict=False)
+    for name in _parts(res):
+        why = _name_problem(name, resolved=True)
+        if why:
+            raise CheckFailed(f'{label} {res}: the part {name!r} {why}')
+    for p in res.parents:
         if p.exists() and not p.is_dir():
             raise CheckFailed(f'{label} has non-directory ancestor {p}')
+    gp = godot_project_root(path)
+    if gp is not None:
+        raise CheckFailed(f'{label} is inside the Godot project at {gp}: stage the result outside the game tree')
+    return res
 
 
 def check_paths(src, out_dir, report=None):
-    src_raw, out_raw = Path(src), Path(out_dir)
+    src_raw = Path(src)
     if _is_link(src_raw) or not src_raw.is_file() or src_raw.suffix.lower() != '.glb':
         raise CheckFailed(f'the source must be a real .glb file: {src_raw}')
-    if _is_link(out_raw):
-        raise CheckFailed(f'--out is a link: {out_raw}')
-    _check_parent_dirs(out_raw, '--out')
-    src_res, out_res = src_raw.resolve(), out_raw.resolve(strict=False)
+    src_res = src_raw.resolve()
+    out_res = _check_dest(out_dir, '--out')
     if _is_same_or_inside(out_res, src_res.parent) or _is_same_or_inside(src_res, out_res):
         raise CheckFailed('--out is the source folder or inside it: this tool never writes in place')
-    gp = godot_project_root(out_raw)
-    if gp is not None:
-        raise CheckFailed(f'--out is inside the Godot project at {gp}: stage the result outside the game tree')
     if out_res.exists() and (not out_res.is_dir() or any(out_res.iterdir())):
         raise CheckFailed(f'--out must be a new or empty folder: {out_res}')
+    out_glb = _check_dest(out_res / src_res.name, 'the output glb')
     rep_raw = Path(report) if report else out_res / 'decimate_report.json'
-    if _is_link(rep_raw):
-        raise CheckFailed(f'--report is a link: {rep_raw}')
-    _check_parent_dirs(rep_raw, '--report')
-    rep_res = rep_raw.resolve(strict=False)
+    rep_res = _check_dest(rep_raw, '--report')
     if _is_same_or_inside(rep_res, src_res.parent) or rep_res == src_res:
         raise CheckFailed(f'--report collides with the source folder or file ({rep_res}): this tool never writes in place')
-    gp = godot_project_root(rep_raw)
-    if gp is not None:
-        raise CheckFailed(f'--report is inside the Godot project at {gp}: stage the result outside the game tree')
-    if rep_raw.exists() or rep_res.exists():
+    if os.path.lexists(rep_raw) or os.path.lexists(rep_res):
         raise CheckFailed(f'--report already exists ({rep_res}): refusing to overwrite it')
-    out_glb = (out_res / src_res.name).resolve(strict=False)
     if rep_res == out_glb or rep_res == out_res or _is_same_or_inside(out_res, rep_res):
         raise CheckFailed(f'--report collides with --out or the output glb ({rep_res})')
     return src_res, out_res, rep_res
@@ -1054,22 +1417,27 @@ def sibling_pairs(src, out_dir, js):
     src, out_dir = Path(src).resolve(), Path(out_dir).resolve(strict=False)
     pairs, seen = [], set()
     for f in sorted(src.parent.iterdir()):
-        if f.name == src.name or f.is_dir():
+        if f.name == src.name:
             continue
-        if f.is_symlink() or not f.is_file():
-            raise CheckFailed(f'{f.name} beside the source is a link or not a regular file')
+        if f.name.lower() == 'project.godot':
+            raise CheckFailed(f'{f.name} (a project.godot) sits beside the source: copying it would make the staging '
+                              'folder a Godot project, so this tool refuses the folder')
+        if f.is_dir() and not _is_link(f):
+            continue
+        if _is_link(f) or not f.is_file():
+            raise CheckFailed(f'{f.name} beside the source is a link, a junction or not a regular file')
         pair = (f.resolve(), out_dir / f.name)
         pairs.append(pair)
         seen.add(pair)
     for uri, kind in image_uris(js):
         if kind == 'local':
             s = src.parent / uri
-            if s.is_symlink() or not s.is_file():
+            if _is_link(s) or not s.is_file():
                 raise CheckFailed(f'image {uri} is missing or linked beside the source')
         else:
             fname = SHARED_URI.fullmatch(uri).group(1)
             s = src.parent.parent / 'shared_inside' / fname
-            if s.is_symlink() or not s.is_file():
+            if _is_link(s) or not s.is_file():
                 raise CheckFailed(f'image {uri} is missing or linked beside the source')
             dst = out_dir.parent / 'shared_inside' / fname
             pair = (s.resolve(), dst)
@@ -1082,50 +1450,30 @@ def sibling_pairs(src, out_dir, js):
 def validate_destinations(src, out_dir, js, report_path):
     """Validate every write destination (output glb, report, siblings, ../shared_inside/) before writing anything."""
     src_res = Path(src).resolve()
-    out_res = Path(out_dir).resolve(strict=False)
-    rep_res = Path(report_path).resolve(strict=False)
-    out_glb = (out_res / src_res.name).resolve(strict=False)
+    out_res = _check_dest(out_dir, '--out')
+    rep_res = _check_dest(report_path, '--report')
+    out_glb = _check_dest(out_res / src_res.name, 'the output glb')
     pairs = sibling_pairs(src_res, out_res, js)
     input_files = {src_res} | {s for s, _ in pairs}
 
     if rep_res in input_files or _is_same_or_inside(rep_res, src_res.parent):
         raise CheckFailed(f'--report collides with a source input ({rep_res}): this tool never writes in place')
-    gp = godot_project_root(rep_res)
-    if gp is not None:
-        raise CheckFailed(f'--report is inside the Godot project at {gp}: stage the result outside the game tree')
-    if rep_res.exists() or rep_res.is_symlink():
+    if os.path.lexists(rep_res):
         raise CheckFailed(f'--report already exists ({rep_res}): refusing to overwrite it')
-
     if out_glb in input_files or _is_same_or_inside(out_glb, src_res.parent):
         raise CheckFailed(f'output glb collides with a source input ({out_glb}): this tool never writes in place')
-    gp = godot_project_root(out_glb)
-    if gp is not None:
-        raise CheckFailed(f'output glb is inside the Godot project at {gp}: stage the result outside the game tree')
-    if out_glb.exists() or out_glb.is_symlink():
+    if os.path.lexists(out_glb):
         raise CheckFailed(f'output glb already exists ({out_glb}): refusing to overwrite it')
 
     shared_dir = out_res.parent / 'shared_inside'
-    has_shared = any(dst.parent == shared_dir for _, dst in pairs)
-    if has_shared:
-        if _is_link(shared_dir):
-            raise CheckFailed(f'{shared_dir} is a link: refusing to write shared_inside through a link')
+    if any(dst.parent == shared_dir for _, dst in pairs):
+        _check_dest(shared_dir, 'the ../shared_inside/ destination')
         if shared_dir.exists() and not shared_dir.is_dir():
             raise CheckFailed(f'{shared_dir} exists and is not a folder')
-        gp = godot_project_root(shared_dir)
-        if gp is not None:
-            raise CheckFailed(f'shared_inside destination {shared_dir} is inside the Godot project at {gp}: '
-                              'stage the result outside the game tree')
 
     dst_owners = {out_glb: src_res, rep_res: None}
     for s_res, dst_raw in pairs:
-        if _is_link(dst_raw):
-            raise CheckFailed(f'{dst_raw} is a link: refusing to overwrite it')
-        _check_parent_dirs(dst_raw, str(dst_raw))
-        dst_res = dst_raw.resolve(strict=False)
-        gp = godot_project_root(dst_raw)
-        if gp is not None:
-            raise CheckFailed(f'destination {dst_res} is inside the Godot project at {gp}: '
-                              'stage the result outside the game tree')
+        dst_res = _check_dest(dst_raw, 'destination')
         if _is_same_or_inside(dst_res, src_res.parent) or dst_res in input_files:
             raise CheckFailed(f'destination {dst_res} collides with source input {s_res}: this tool never writes in place')
         if _is_same_or_inside(dst_res, rep_res) or _is_same_or_inside(rep_res, dst_res):
@@ -1133,30 +1481,23 @@ def validate_destinations(src, out_dir, js, report_path):
         if dst_res in dst_owners and dst_owners[dst_res] != s_res:
             raise CheckFailed(f'destination {dst_res} collides with another write target')
         dst_owners[dst_res] = s_res
-        if dst_raw.exists():
+        if os.path.lexists(dst_raw):
             if not dst_raw.is_file() or sha(s_res) != sha(dst_res):
                 raise CheckFailed(f'{dst_res} already exists and differs from {s_res}: refusing to overwrite it')
     return pairs
 
 
 def copy_siblings(src, out_dir, js):
-    """Copy, then hash-check, every sibling. A destination that exists must already be identical: nothing is overwritten."""
+    """Copy, then hash-check, every sibling. A destination that exists must already be identical, and a new one is
+    published exclusively (publish_new), so nothing is overwritten."""
     copied = {}
     for s, dst in sibling_pairs(src, out_dir, js):
-        if dst.exists() or dst.is_symlink():
-            if dst.is_symlink() or not dst.is_file() or sha(s) != sha(dst):
+        if os.path.lexists(dst):
+            if _is_link(dst) or not dst.is_file() or sha(s) != sha(dst):
                 raise CheckFailed(f'{dst} already exists and differs from {s}: refusing to overwrite it')
         else:
             dst.parent.mkdir(parents=True, exist_ok=True)
-            tmp = tempfile.NamedTemporaryFile(dir=dst.parent, prefix='.' + dst.name + '.', suffix='.tmp', delete=False)
-            try:
-                with tmp, open(s, 'rb') as f:
-                    shutil.copyfileobj(f, tmp)
-                    tmp.flush()
-                    os.fsync(tmp.fileno())
-                os.replace(tmp.name, dst)
-            finally:
-                Path(tmp.name).unlink(missing_ok=True)
+            publish_new(dst, src=s)
         copied[dst.resolve(strict=False).relative_to(out_dir.parent).as_posix()] = s.stat().st_size
     check_siblings(src, out_dir, js)
     return copied
@@ -1166,7 +1507,7 @@ def check_siblings(src, out_dir, js):
     """Raise unless every sibling of the source sits beside the output, byte for byte."""
     pairs = sibling_pairs(src, out_dir, js)
     for s, dst in pairs:
-        if dst.is_symlink() or not dst.is_file() or sha(s) != sha(dst):
+        if _is_link(dst) or not dst.is_file() or sha(s) != sha(dst):
             raise CheckFailed(f'{dst.name} beside the output is missing or differs from the source copy')
     return len(pairs)
 
@@ -1178,6 +1519,7 @@ def decimate_file(src, out_dir, hull_cap, inside_ratio=0.0, report=None, log=pri
     src, out_dir, report_path = check_paths(src, out_dir, report)
     t_start = time.time()
     js, blob = read_glb(src)
+    check_layout(js, blob, 'the source glb')
     rows = plan(js, hull_cap, inside_ratio)
     validate_destinations(src, out_dir, js, report_path)
     for r in rows:
@@ -1209,7 +1551,7 @@ def decimate_file(src, out_dir, hull_cap, inside_ratio=0.0, report=None, log=pri
     validate_destinations(src, out_dir, js, report_path)
     out_dir.mkdir(parents=True, exist_ok=True)
     copied = copy_siblings(src, out_dir, js)
-    write_atomic(out_dir / src.name, data)
+    publish_new(out_dir / src.name, data)
     if (out_dir / src.name).read_bytes() != data:
         raise CheckFailed('the written glb differs from the verified bytes')
     prims = []
@@ -1226,7 +1568,7 @@ def decimate_file(src, out_dir, hull_cap, inside_ratio=0.0, report=None, log=pri
            'decimated': runs, 'skipped': [r for r in rows if r['skip']], 'primitives': prims,
            'copied_unchanged': copied, 'seconds': round(time.time() - t_start, 1), **result}
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic(report_path, json.dumps(rep, indent=1).encode('utf-8'))
+    publish_new(report_path, json.dumps(rep, indent=1).encode('utf-8'))
     log(f'[decimate] {src.name}: {rep["tris_before"]} -> {rep["tris_after"]} tris, {rep["bytes_before"] / 1e6:.1f} -> '
         f'{rep["bytes_after"] / 1e6:.1f} MB, frozen JSON identical, {len(copied)} siblings hash-checked, verify PASS')
     return rep
@@ -1254,13 +1596,16 @@ def main(argv):
     ap.add_argument('--inside-ratio', type=float, default=0.0, help='0 keeps interiors untouched (default)')
     ap.add_argument('--report', default='', help='default OUT_DIR/decimate_report.json')
     ap.add_argument('--dry-run', action='store_true', help='print the plan, write nothing (no Blender needed)')
-    ap.add_argument('--verify-only', nargs=2, metavar=('ORIG', 'OUT'), help='verify an output against its source (no Blender needed)')
+    ap.add_argument('--verify-only', nargs=2, metavar=('ORIG', 'OUT'),
+                    help='verify an output against its source (plain Python up to the NumPy deviation budget, '
+                         'Blender for larger ships; never a PASS without the surface deviation)')
     a = ap.parse_args(argv)
     try:
         if a.verify_only:
             res = verify_files(*a.verify_only)
             print(json.dumps(res, indent=1))
-            print(f'[decimate] verify PASS: {len(res["rewritten"])} primitive(s) rewritten, everything else identical')
+            print(f'[decimate] verify PASS: {len(res["rewritten"])} primitive(s) rewritten, everything else identical, '
+                  f'surface deviation by {res["deviation_engine"]}')
             return 0
         if not a.src:
             ap.error('the source glb is required unless --verify-only is given')
