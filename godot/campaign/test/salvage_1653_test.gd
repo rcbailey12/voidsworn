@@ -93,7 +93,7 @@ func _initialize() -> void:
 	C.addRelic("ledger2")
 	check(C.commandCap() == used + C.HULLS.warden.cp and C.preview_op("buyHull", "warden")[0].disabled_reason.is_empty(),
 		"reacquiring the Ledger restores exactly one point and the hull fits")
-	check(C.TB["LATE_SHOP"]["skip"].has("ledger2"), "ledger2 stays out of the late shop")
+	check(not C.TB["LATE_SHOP"]["skip"].has("ledger2") and C.TB["LATE_SHOP"]["skip"].has("ledger"), "the late shop keeps Black Fleet Ledger and retires the credit bonus")
 
 	# the Ledger's cut also reaches the Chorus kill biomass (Artoo on PR 1744)
 	start("chorus")

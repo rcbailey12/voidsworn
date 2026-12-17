@@ -691,11 +691,13 @@ func derive(ship: Dictionary) -> Dictionary:
 	for p in ship["cap"]["perks"]:
 		if PERKS.has(p): lst.append(PERKS[p]["fx"])
 	lst += asp
+	# One mutation per run, including bio-ships grown after the choice.
+	if RUN != null and t.get("fac") == "chorus" and TB.CORE_EAT_FX.has(RUN.get("eatenCore")):
+		lst.append(TB.CORE_EAT_FX[RUN["eatenCore"]])
 	var fx = sumFx(lst)
 	var mk = ship["mk"] if jt(ship.get("mk")) else 1
 	var mm = 1.0 + MK_STEP * (float(mk) - 1.0)   # issue 4049 Package 2A: hull, shields and damage share the Mark step
-	var eat = float(TB.CORE_EAT_HULL) if (RUN != null and jt(RUN.get("eatenCore")) and factionOfTpl(ship["tpl"]) == "chorus") else 0.0   # R78 Q15: mirrors core.js derive
-	var maxHp = JSM.jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct"))) + eat))
+	var maxHp = JSM.jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct")))))
 	var ws = []
 	for e in t["w"]: ws.append(mkWeapon(e[0], e[1], fx))
 	return {
@@ -3196,7 +3198,12 @@ func nemTrip(k: String) -> void:
 	if B == null or B.get("nem") == null or not nemWeak(k): return
 	if B.get("nemFound") == null: B["nemFound"] = []
 	var rev = B["nem"].get("revealed") if B["nem"].get("revealed") != null else []
-	if B["nemFound"].has(k) or rev.has(k): return
+	if B["nemFound"].has(k): return
+	# A known weakness fired this battle. Keep discovery and payoff separate:
+	# a second hit on a weakness just discovered is still a discovery.
+	if rev.has(k):
+		if not B.has("nemExploited"): B["nemExploited"] = k
+		return
 	B["nemFound"].append(k)
 	if B["nem"].get("revealed") == null: B["nem"]["revealed"] = []
 	B["nem"]["revealed"].append(k)

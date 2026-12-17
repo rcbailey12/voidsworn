@@ -1,14 +1,666 @@
-Saved manifest before: d409173e035d10bd9375a6160ccf7eabe259f58813689a043a8bc4eb8166dcc4
-Saved manifest after: 39465ca0bf3f57fb67295e0d7c10b60470da0e0ac5c36403ca25eea78c6782f4
+Saved manifest before: 39465ca0bf3f57fb67295e0d7c10b60470da0e0ac5c36403ca25eea78c6782f4
+Saved manifest after: edae3d5ab36ffef873df0104e62b7127442d6fbf84e82eebd4765c6b88b3d478
 
 Saved Godot results: changed battles
 Later differences count changed records after the first, aligned by turn index.
+FAIL battle s6
+  turn 0, round 1, after tick player; unit x06 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 320; total records: 321 -> 200
+FAIL battle s7
+  turn 0, round 1, after tick player; unit x05 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 407; total records: 343 -> 408
 FAIL battle s8
-  turn 0, round 1, after tick player; unit x06 (player penitent)
-  state.units[1].fx.bracePlus: 0.4 [d:3fd999999999999a] -> 0.25 [d:3fd0000000000000]
-  later changed records: 125; total records: 125 -> 126
-FAIL battle s26
-  turn 0, round 1, after tick player; unit x07 (player h_interdictor)
-  state.units[1].dmg: 1.12 [d:3ff1eb851eb851ec] -> 1
-  later changed records: 154; total records: 155 -> 137
-FAIL: saved Godot results; 380 battles checked, 2 changed, 0 other files changed, 2 failures; 23.423 s
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].armor: 0.36 [d:3fd70a3d70a3d70a] -> 0.3 [d:3fd3333333333333]
+  later changed records: 125; total records: 126 -> 117
+FAIL battle s9
+  turn 0, round 1, after tick player; unit x05 (player ascendant)
+  state.units[0].fx.burnEv: <missing> -> 12
+  later changed records: 315; total records: 307 -> 316
+FAIL battle s13
+  turn 0, round 1, after tick player; unit x05 (player reliquary)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 208; total records: 206 -> 209
+FAIL battle s15
+  turn 0, round 1, after tick player; unit x05 (player penitent)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 193; total records: 194 -> 187
+FAIL battle s16
+  turn 0, round 1, after tick player; unit x05 (player cathedral)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 273; total records: 274 -> 197
+FAIL battle s18
+  turn 0, round 1, after tick player; unit x05 (player penitent)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 247; total records: 248 -> 202
+FAIL battle s21
+  turn 0, round 1, after tick player; unit x05 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 243; total records: 219 -> 244
+FAIL battle s23
+  turn 0, round 1, after tick player; unit x011 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 642; total records: 575 -> 643
+FAIL battle s24
+  turn 0, round 1, after tick player; unit x07 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 394; total records: 395 -> 393
+FAIL battle s25
+  turn 0, round 1, after tick player; unit x06 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 322; total records: 323 -> 289
+FAIL battle s27
+  turn 0, round 1, after tick player; unit x06 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 238; total records: 235 -> 239
+FAIL battle s28
+  turn 0, round 1, after tick player; unit x07 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 261; total records: 262 -> 262
+FAIL battle s30
+  turn 0, round 1, after tick player; unit x06 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 379; total records: 352 -> 380
+FAIL battle s40
+  turn 0, round 1, after tick player; unit x013 (enemy b_razor)
+  state.units[8].ab: "frenzy" -> "overburn"
+  later changed records: 233; total records: 234 -> 221
+FAIL battle s42
+  turn 0, round 1, after tick player; unit x05 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 107; total records: 108 -> 107
+FAIL battle s43
+  turn 0, round 1, after tick player; unit x04 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 125; total records: 122 -> 126
+FAIL battle s45
+  turn 0, round 1, after tick player; unit x04 (player b_razor_e)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 153; total records: 125 -> 154
+FAIL battle s48
+  turn 0, round 1, after tick player; unit x010 (enemy b_razor)
+  state.units[5].ab: "frenzy" -> "overburn"
+  later changed records: 138; total records: 139 -> 125
+FAIL battle s53
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 108; total records: 109 -> 109
+FAIL battle s54
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 62; total records: 63 -> 63
+FAIL battle s55
+  turn 0, round 1, after tick player; unit x04 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 174; total records: 152 -> 175
+FAIL battle s56
+  turn 0, round 1, after tick player; unit x04 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 156; total records: 157 -> 152
+FAIL battle t_casttwice
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 108; total records: 92 -> 109
+FAIL battle t_flakskip
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 114; total records: 97 -> 115
+FAIL battle t_lensaloft
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 54; total records: 50 -> 55
+FAIL battle t_escortname
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 54; total records: 39 -> 55
+FAIL battle t_firstwave
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 73; total records: 74 -> 74
+FAIL battle t_wingreserve
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 62; total records: 57 -> 63
+FAIL battle t_generation
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 63; total records: 56 -> 64
+FAIL battle t_wingsdebt
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 112; total records: 97 -> 113
+FAIL battle t_rollwings
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 91; total records: 83 -> 92
+FAIL battle t_oathwings
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 104; total records: 75 -> 105
+FAIL battle t_holdcounted
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 41; total records: 42 -> 42
+FAIL battle t_oathstillness
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 36; total records: 37 -> 37
+FAIL battle t_unpaid
+  turn 0, round 1, after tick player; unit x04 (player warden)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 132; total records: 133 -> 132
+FAIL battle t_wallanswers
+  turn 0, round 1, after tick player; unit x03 (player warden)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 72; total records: 73 -> 73
+FAIL battle t_irontestament
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 49; total records: 50 -> 50
+FAIL battle t_ecl_restoreninth
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 76; total records: 77 -> 77
+FAIL battle t_ecl_restoredbeyond
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 114; total records: 115 -> 115
+FAIL battle t_ecl_copiescontribute
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 75; total records: 76 -> 74
+FAIL battle t_ecl_tenthframe
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 104; total records: 105 -> 105
+FAIL battle t_ecl_earliercopy
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 84; total records: 83 -> 85
+FAIL battle t_ecl_platesshadow
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 90; total records: 91 -> 91
+FAIL battle t_ecl_twicerestored
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 95; total records: 93 -> 96
+FAIL battle t_ecl_layersshift
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 75; total records: 76 -> 76
+FAIL battle t_ecl_nolayer
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 112; total records: 113 -> 111
+FAIL battle t_ecl_stillness
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 100; total records: 101 -> 101
+FAIL battle t_ecl_tenthousand
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 156; total records: 157 -> 157
+FAIL battle t_ecl_restoredfleet
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 99; total records: 100 -> 100
+FAIL battle t_ecl_iterationswap
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 51; total records: 52 -> 52
+FAIL battle t_ecl_flagshipindex
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 51; total records: 52 -> 52
+FAIL battle t_ecl_framezero
+  turn 0, round 1, after tick player; unit x04 (player d_scythe)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 50; total records: 51 -> 51
+FAIL battle t_choosebrood
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 56; total records: 57 -> 57
+FAIL battle t_sporetide
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 52; total records: 51 -> 53
+FAIL battle t_everythroat
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 47; total records: 46 -> 48
+FAIL battle t_secondthroat
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 109; total records: 105 -> 110
+FAIL battle t_rundown
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 87; total records: 88 -> 88
+FAIL battle t_razorprey
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 77; total records: 78 -> 78
+FAIL battle t_frenzyfeeds
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 111; total records: 112 -> 106
+FAIL battle t_breathbite
+  turn 0, round 1, after tick player; unit x06 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 83; total records: 84 -> 77
+FAIL battle t_throatred
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 58; total records: 59 -> 59
+FAIL battle t_preyeverymouth
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 76; total records: 57 -> 77
+FAIL battle t_growhurts
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 87; total records: 80 -> 88
+FAIL battle t_skinthick
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 59; total records: 60 -> 51
+FAIL battle t_fleshknit
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 48; total records: 49 -> 34
+FAIL battle t_refuseholes
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 94; total records: 95 -> 94
+FAIL battle t_tideend
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 42; total records: 43 -> 29
+FAIL battle t_tornback
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 66; total records: 67 -> 63
+FAIL battle t_acidseams
+  turn 0, round 1, after tick player; unit x06 (player b_razor)
+  state.units[2].ab: "frenzy" -> "overburn"
+  later changed records: 44; total records: 43 -> 45
+FAIL battle t_broodreserve
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 44; total records: 44 -> 45
+FAIL battle t_firstthroat
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 63; total records: 64 -> 59
+FAIL battle t_throatdeep
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 46; total records: 45 -> 47
+FAIL battle t_hb_patchedwing
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 48; total records: 49 -> 49
+FAIL battle t_hb_hulkmore
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 42; total records: 36 -> 43
+FAIL battle t_hb_retasked
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 83; total records: 71 -> 84
+FAIL battle t_hb_wreckline
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 45; total records: 42 -> 46
+FAIL battle t_hb_wholeyard
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 71; total records: 64 -> 72
+FAIL battle t_hb_screaming
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 142; total records: 133 -> 143
+FAIL battle t_hb_swarmscrap
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 53; total records: 52 -> 54
+FAIL battle t_hb_privatewing
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 46; total records: 47 -> 47
+FAIL battle t_heg_cruisers
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 104; total records: 105 -> 96
+FAIL battle t_heg_launchorder
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 53; total records: 51 -> 54
+FAIL battle t_heg_secondwave
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 90; total records: 91 -> 91
+FAIL battle t_heg_rehearsed
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 96; total records: 92 -> 97
+FAIL battle t_heg_fullgroup
+  turn 0, round 1, after tick player; unit x02 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 133; total records: 134 -> 103
+FAIL battle t_heg_escorts
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 75; total records: 73 -> 76
+FAIL battle t_heg_onetarget
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 59; total records: 59 -> 60
+FAIL battle t_heg_standinggroup
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 62; total records: 63 -> 63
+FAIL battle t_heg_columnstraight
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> <missing>
+  later changed records: 108; total records: 109 -> 109
+FAIL battle t_heg_overflow
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> <missing>
+  later changed records: 103; total records: 90 -> 104
+FAIL battle t_heg_bell
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> <missing>
+  later changed records: 107; total records: 86 -> 108
+FAIL battle t_heg_rotation
+  turn 0, round 1, after tick player; unit x06 (player h_dominion)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> <missing>
+  later changed records: 122; total records: 101 -> 123
+FAIL battle t_heg_columnendures
+  turn 0, round 1, after tick player; unit x05 (player h_picket)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> <missing>
+  later changed records: 115; total records: 107 -> 116
+FAIL battle t_heg_filedarmor
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> <missing>
+  later changed records: 129; total records: 130 -> 122
+FAIL battle t_heg_standardcovers
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> <missing>
+  later changed records: 99; total records: 100 -> 98
+FAIL battle t_heg_flagshipstandard
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> <missing>
+  later changed records: 99; total records: 100 -> 96
+FAIL battle t7a_flightpaths
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 110; total records: 105 -> 111
+FAIL battle t7a_replay
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 103; total records: 104 -> 103
+FAIL battle t7a_starlings
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 98; total records: 99 -> 96
+FAIL battle t7a_flightcast
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 113; total records: 109 -> 114
+FAIL battle t7a_forgeahead
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 146; total records: 107 -> 147
+FAIL battle t7a_accountsplits
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 70; total records: 71 -> 70
+FAIL battle t7a_screensshift
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 34; total records: 35 -> 35
+FAIL battle t7a_wallearly
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 50; total records: 51 -> 51
+FAIL battle t7a_wallmoves
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 41; total records: 42 -> 42
+FAIL battle t7b_ecl_formation_a
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 99; total records: 90 -> 100
+FAIL battle t7b_ecl_formation_d
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 68; total records: 69 -> 69
+FAIL battle t7b_ecl_wall
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 94; total records: 94 -> 95
+FAIL battle t7b_ecl_archive
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 99; total records: 100 -> 94
+FAIL battle t7b_ecl_iterfire
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 112; total records: 112 -> 113
+FAIL battle t7b_ecl_triage
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 114; total records: 115 -> 76
+FAIL battle t7b_ch_broodsplits
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 70; total records: 70 -> 71
+FAIL battle t7b_ch_nine
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 87; total records: 76 -> 88
+FAIL battle t7b_ch_teeth
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 88; total records: 75 -> 89
+FAIL battle t7b_ch_tideearly
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 67; total records: 61 -> 68
+FAIL battle t7b_ch_growth
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 107; total records: 72 -> 108
+FAIL battle t529_roles_strike
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 73; total records: 71 -> 74
+FAIL battle t529_roles_screen
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 72; total records: 68 -> 73
+FAIL battle t529_roles_mend
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 76; total records: 69 -> 77
+FAIL battle t529_roles_change
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 82; total records: 81 -> 83
+FAIL battle t529_spawned
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 77; total records: 75 -> 78
+FAIL battle t529_nostop
+  turn 0, round 1, after tick player; unit x04 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 113; total records: 100 -> 114
+FAIL battle t529_scent
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 60; total records: 51 -> 61
+FAIL battle t529_may_grow_no
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 89; total records: 90 -> 61
+FAIL battle s1450_undo_chorus
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 179; total records: 180 -> 180
+FAIL battle s1450_undo_classic
+  turn 0, round 1, after tick player; unit x05 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 386; total records: 334 -> 387
+FAIL battle r1653_spotter
+  turn 0, round 1, after tick player; unit x05 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 199; total records: 177 -> 200
+FAIL battle r1653_coolant
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 165; total records: 144 -> 166
+FAIL battle s1649_frenzy
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 166; total records: 167 -> 135
+FAIL battle t7a_flightcast_m3
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.5 [d:3fe0000000000000]
+  later changed records: 113; total records: 99 -> 114
+FAIL battle t7a_forgeahead_m3
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.5 [d:3fe0000000000000]
+  later changed records: 146; total records: 108 -> 147
+FAIL battle t_rollwings_m3
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 88; total records: 85 -> 89
+FAIL battle t_oathwings_m3
+  turn 0, round 1, after tick player; unit x03 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 108; total records: 94 -> 109
+FAIL battle t_ecl_tenthousand_m3
+  turn 0, round 1, after tick player; unit x05 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.13 [d:3fc0a3d70a3d70a4]
+  later changed records: 154; total records: 155 -> 147
+FAIL battle t_ecl_restoredfleet_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.bracePlus: <missing> -> 0.13 [d:3fc0a3d70a3d70a4]
+  later changed records: 99; total records: 100 -> 100
+FAIL battle t_heg_standardcovers_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.19 [d:3fc851eb851eb852] -> <missing>
+  later changed records: 97; total records: 98 -> 98
+FAIL battle t_heg_flagshipstandard_m3
+  turn 0, round 1, after tick player; unit x05 (player h_dominion)
+  state.units[0].fx.hpPct: 0.19 [d:3fc851eb851eb852] -> <missing>
+  later changed records: 121; total records: 122 -> 98
+FAIL battle t7b_ch_nine_m3
+  turn 0, round 1, after tick player; unit x03 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.08 [d:3fb47ae147ae147b]
+  later changed records: 91; total records: 79 -> 92
+FAIL battle t529_nostop_m3
+  turn 0, round 1, after tick player; unit x04 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.08 [d:3fb47ae147ae147b]
+  later changed records: 100; total records: 101 -> 100
+FAIL battle t_tideend_m3
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 34; total records: 35 -> 29
+FAIL battle t_tornback_m3
+  turn 0, round 1, after tick player; unit x04 (player b_drone)
+  state.units[0].fx.hullRegenPct: 0.05 [d:3fa999999999999a] -> 0.04 [d:3fa47ae147ae147b]
+  later changed records: 66; total records: 67 -> 57
+FAIL battle t_hb_swarmscrap_m3
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.31 [d:3fd3d70a3d70a3d7] -> <missing>
+  later changed records: 50; total records: 51 -> 51
+FAIL battle t_hb_privatewing_m3
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.31 [d:3fd3d70a3d70a3d7] -> <missing>
+  later changed records: 125; total records: 126 -> 122
+FAIL battle t_ecl_tenthframe_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.05 [d:3fa999999999999a] -> 0.04 [d:3fa47ae147ae147b]
+  later changed records: 107; total records: 105 -> 108
+FAIL battle t_ecl_earliercopy_m3
+  turn 0, round 1, after tick player; unit x04 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.05 [d:3fa999999999999a] -> 0.04 [d:3fa47ae147ae147b]
+  later changed records: 84; total records: 85 -> 85
+FAIL battle t_throatred_m3
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 53; total records: 47 -> 54
+FAIL battle t_preyeverymouth_m3
+  turn 0, round 1, after tick player; unit x06 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 109; total records: 110 -> 91
+FAIL battle t_heg_onetarget_m3
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.15 [d:3fc3333333333333]
+  later changed records: 40; total records: 41 -> 41
+FAIL battle t_heg_standinggroup_m3
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.15 [d:3fc3333333333333]
+  later changed records: 85; total records: 86 -> 84
+FAIL battle t_irontestament_m3
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].fx.hpPct: 0.13 [d:3fc0a3d70a3d70a4] -> <missing>
+  later changed records: 49; total records: 50 -> 50
+FAIL battle t7a_wallmoves_m3
+  turn 0, round 1, after tick player; unit x03 (player cathedral)
+  state.units[0].fx.hpPct: 0.13 [d:3fc0a3d70a3d70a4] -> <missing>
+  later changed records: 41; total records: 42 -> 42
+FAIL battle r1651_ashgrove
+  turn 0, round 1, after tick player; unit x05 (player reliquary)
+  state.units[0].fx.spareWings: <missing> -> 2
+  later changed records: 95; total records: 89 -> 96
+FAIL battle r1651_thale
+  turn 0, round 1, after tick player; unit x04 (player penitent)
+  state.units[0].fx.hpPct: 0.1 [d:3fb999999999999a] -> <missing>
+  later changed records: 136; total records: 128 -> 137
+FAIL battle r1651_reyes
+  turn 0, round 1, after tick player; unit x04 (player h_vanguard)
+  state.units[0].fx.guardAura: <missing> -> 0.12 [d:3fbeb851eb851eb8]
+  later changed records: 104; total records: 105 -> 97
+FAIL battle r1651_maren
+  turn 0, round 1, after tick player; unit x03 (player h_dominion)
+  state.units[0].fx.hpPct: 0.2 [d:3fc999999999999a] -> <missing>
+  later changed records: 136; total records: 137 -> 131
+FAIL battle r1651_mott
+  turn 0, round 1, after tick player; unit x03 (player c_hulk)
+  state.units[0].fx.sqHp: 0.25 [d:3fd0000000000000] -> <missing>
+  later changed records: 146; total records: 114 -> 147
+FAIL battle r1651_matriarch
+  turn 0, round 1, after tick player; unit x04 (player b_brood)
+  state.units[0].fx.feast: <missing> -> 0.06 [d:3faeb851eb851eb8]
+  later changed records: 68; total records: 54 -> 69
+FAIL battle r1651_razormaw
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 71; total records: 72 -> 72
+FAIL battle r1651_mending
+  turn 0, round 1, after tick player; unit x03 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 97; total records: 98 -> 91
+FAIL battle r1651_voice
+  turn 0, round 1, after tick player; unit x04 (player b_razor)
+  state.units[0].ab: "frenzy" -> "overburn"
+  later changed records: 71; total records: 43 -> 72
+FAIL battle r1651_aelith
+  turn 0, round 1, after tick player; unit x03 (player i_carrier)
+  state.units[0].fx.ionPlus: <missing> -> 0.4 [d:3fd999999999999a]
+  later changed records: 137; total records: 138 -> 121
+FAIL battle r1651_nekhet
+  turn 0, round 1, after tick player; unit x03 (player d_harvester)
+  state.units[0].fx.hullRegenPct: 0.04 [d:3fa47ae147ae147b] -> 0.03 [d:3f9eb851eb851eb8]
+  later changed records: 76; total records: 77 -> 77
+FAIL battle r1651_khepra
+  turn 0, round 1, after tick player; unit x04 (player d_jackal)
+  state.units[0].fx.bracePlus: <missing> -> 0.1 [d:3fb999999999999a]
+  later changed records: 78; total records: 79 -> 79
+FAIL: saved Godot results; 380 battles checked, 165 changed, 0 other files changed, 165 failures; 45.588 s

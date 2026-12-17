@@ -39,14 +39,14 @@ func _initialize() -> void:
 	check(C.coreEatEligible().is_empty(), "another faction has no eligible cores")
 	check(not C.coreEatDue() and not C.showCoreEatOffer(), "another faction is never offered")
 
-	# eat: every Chorus ship grows, a non-Chorus ship does not, and new ships get the growth
+	# Iron grows every Chorus ship, including new ones, without growing foreign hulls.
 	start_run("matriarch", "chorus")
 	var ally = C.newShip("penitent"); ally["hp"] = C.derive(ally)["maxHp"]; C.RUN["fleet"].append(ally)
 	var before = []
 	for s in C.RUN["fleet"]: before.append({"uid": s["uid"], "tpl": s["tpl"], "hp": s["hp"], "max": C.derive(s)["maxHp"]})
 	check(not C.applyEatCore("star") and not C.applyEatCore("storm"), "a Partial sync or Synced core cannot be eaten")
-	check(C.applyEatCore("hunger"), "an unsynced core can be eaten")
-	check(C.RUN["eatenCore"] == "hunger" and C.RUN["eatCoreSeen"] == true, "the choice is recorded")
+	check(C.applyEatCore("iron"), "an unsynced core can be eaten")
+	check(C.RUN["eatenCore"] == "iron" and C.RUN["eatCoreSeen"] == true, "the choice is recorded")
 	for old in before:
 		var s = null
 		for x in C.RUN["fleet"]:
@@ -60,9 +60,9 @@ func _initialize() -> void:
 			check(float(s["hp"]) == float(old["hp"]), "a non-Chorus ship keeps its hull")
 	var plain = 0.0
 	start_run("matriarch", "chorus"); plain = C.derive(C.newShip("b_drone"))["maxHp"]
-	start_run("matriarch", "chorus"); C.applyEatCore("hunger")
+	start_run("matriarch", "chorus"); C.applyEatCore("iron")
 	check(C.derive(C.newShip("b_drone"))["maxHp"] > plain, "a ship built after the meal gets the growth")
-	check(not C.applyEatCore("iron"), "the offer can only be taken once")
+	check(not C.applyEatCore("hunger"), "the offer can only be taken once")
 	check(not C.showCoreEatOffer(), "a taken offer never shows again")
 
 	# protocols: the eaten core's boons and its duos are lost, other boons stay, and its pool is gone
@@ -104,7 +104,8 @@ func _initialize() -> void:
 	C.RUN = C.migrateRun(C.clone(saved))
 	check(C.RUN["eatenCore"] == "hunger" and C.RUN["eatCoreSeen"] == true, "the choice survives save and load")
 	var reloaded = C.RUN["fleet"].filter(func(s): return C.factionOfTpl(s["tpl"]) == "chorus")[0]
-	check(C.derive(reloaded)["maxHp"] > float(C.HULLS[reloaded["tpl"]]["hp"]), "the grown hull survives the reload")
+	var fx = C.derive(reloaded)["fx"]
+	check(fx["sqPct"] == 0.25 and fx["hullRegenPct"] == 0.02, "Hunger wing damage and regrowth survive the reload")
 	check(not C.coreEatDue(), "the save does not offer it a second time")
 	var old = C.clone(C.RUN); old.erase("eatenCore"); old.erase("eatCoreSeen")
 	C.RUN = C.migrateRun(old)

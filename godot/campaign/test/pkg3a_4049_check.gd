@@ -8,7 +8,7 @@
 #      not scatter them until two fall, they lose half their command points or the next round starts; the forecasts use the
 #      same screen factor as the hit.
 #   2. Elites: a bigger budget and sturdier late fleets; a two-piece salvage offer rolled with the map, shown on it, paid on the win
-#      (a Hunter fight on another stop too); a gap takes a piece no other elite shows; the Logbook goes by the stop's column.
+#      (a Hunter fight on another stop too); a gap takes a piece no other elite shows; 4A retires the Logbook in every column.
 #   3. Relay contesters close on a held relay; Breakthrough pursuit waves, a harder chase and an extraction bonus; bosses warn
 #      in round 1, close in, and bank a repair's overflow as temporary hull until their side's next turn.
 #   4. A 7% free patch after a win, a Hunter clock step on a retreat, sturdier Sector 1 and 2 bosses, the Sector 3 curve.
@@ -575,7 +575,7 @@ func _test_elites() -> void:
 		var late_top: Array = s3.eliteRelicOffer({"type": "elite", "col": 5, "relicOffer": []})
 		var early_top: Array = s3.eliteRelicOffer({"type": "elite", "col": 1, "relicOffer": []})
 		check(late_top.size() == 2 and not late_top.has("logbook"), "item 2: the top-up skips the Logbook late in Sector 3 (%s)" % str(late_top))
-		check(not s3.relicUseful("logbook") or early_top.has("logbook"), "item 2: an early Sector 3 elite may still offer it (%s)" % str(early_top))
+		check(early_top.size() == 2 and not early_top.has("logbook"), "item 2: an early Sector 3 top-up also skips the retired Logbook (%s)" % str(early_top))
 	# the map names the pair: the stop row, the route row and the route details, once each
 	var n: Dictionary = elites[0]
 	var row := View.stop(c, n)
@@ -628,7 +628,7 @@ func _test_elites() -> void:
 		for r in m["relicOffer"]: others[r] = true
 	var fill = null
 	for r in keys:
-		if r != kept and not d.RUN["relics"].has(r) and d.relicUseful(r) and not others.has(r): fill = r; break
+		if r != kept and d.relicPool().has(r) and not others.has(r): fill = r; break
 	check(View.stop(d, dn).get("salvage_offer", []) == [str(d.relicName(kept)), str(d.relicName(fill))], "item 2: the map swaps a taken piece for the first eligible one by name that no other elite shows")
 	var rng0 := d.rng.rng_s
 	var pair: Array = d.eliteRelicOffer(dn)
@@ -699,7 +699,7 @@ func _test_elite_reserve() -> void:
 			if not c.RUN["relics"].has(r): shown[r] = true
 	var old_fill := func(n: Dictionary) -> String:
 		for r in keys:
-			if not n["relicOffer"].has(r) and not c.RUN["relics"].has(r) and c.relicUseful(r): return str(r)
+			if not n["relicOffer"].has(r) and c.relicPool().has(r): return str(r)
 		return ""
 	var rng0 := c.rng.rng_s
 	var pa: Array = c.eliteRelicOffer(a); var pb: Array = c.eliteRelicOffer(b)
@@ -790,22 +790,20 @@ func _test_hunter_routes() -> void:
 		var ep := {}
 		for e in _elites(t):
 			for r in t.eliteRelicOffer(e): ep[r] = true
-		var ks: Array = t.RELICS.keys(); ks.sort()
-		var late := int(t.RUN["map"]["cols"].size()) - 3
+		var ks := t.relicPool(); ks.sort()
 		var hs := _hunter_stops(t)
 		for i in hs.size():
 			for j in range(i + 1, hs.size()):
 				if a != null or int(hs[i]["col"]) != int(hs[j]["col"]): continue
 				# the old rule: each stop rolled against the elites' pieces only
-				var oi: Array = t._pkg3a_hunter_roll(hs[i], ks, ep, int(t.RUN["sector"]), late)
-				var oj: Array = t._pkg3a_hunter_roll(hs[j], ks, ep.duplicate(), int(t.RUN["sector"]), late)
+				var oi: Array = t._pkg3a_hunter_roll(hs[i], ks, ep)
+				var oj: Array = t._pkg3a_hunter_roll(hs[j], ks, ep.duplicate())
 				if oi.any(func(r): return oj.has(r)): a = hs[i]; b = hs[j]
 		if a != null: c = t; sd_used = sd; keys = ks; elite_pieces = ep; break
 	check(c != null, "item 2: a pack map with two routes onto the Hunter in one column that the old rule gave a shared piece (seed %d)" % sd_used)
 	if c == null: return
-	var s := int(c.RUN["sector"]); var late_col := int(c.RUN["map"]["cols"].size()) - 3
-	var old_a: Array = c._pkg3a_hunter_roll(a, keys, elite_pieces, s, late_col)
-	var old_b: Array = c._pkg3a_hunter_roll(b, keys, elite_pieces.duplicate(), s, late_col)
+	var old_a: Array = c._pkg3a_hunter_roll(a, keys, elite_pieces)
+	var old_b: Array = c._pkg3a_hunter_roll(b, keys, elite_pieces.duplicate())
 	var shared: Array = old_a.filter(func(r): return old_b.has(r))
 	print("INFO  seed %d, stops %s and %s: the old rule showed %s on both" % [sd_used, a["id"], b["id"], str(_names(c, shared))])
 	var rng0 := c.rng.rng_s
@@ -814,7 +812,7 @@ func _test_hunter_routes() -> void:
 		"item 2: seed %d, stops %s and %s show no shared piece (%s, %s)" % [sd_used, a["id"], b["id"], str(_names(c, pa)), str(_names(c, pb))])
 	check(not (pa + pb).any(func(r): return elite_pieces.has(r)), "item 2: both stay off the elites' pieces")
 	var first: Dictionary = _hunter_stops(c)[0]
-	var first_old: Array = c._pkg3a_hunter_roll(first, keys, elite_pieces.duplicate(), s, late_col)
+	var first_old: Array = c._pkg3a_hunter_roll(first, keys, elite_pieces.duplicate())
 	check(c.eliteRelicOffer(first) == first_old, "item 2: his first stop in map order (%s) keeps the pair it showed before (%s)" % [first["id"], str(first_old)])
 	# across every stop he holds in the sector: no piece twice while unreserved pieces remain
 	var seen := {}; var dup := []
@@ -822,7 +820,7 @@ func _test_hunter_routes() -> void:
 		for r in c.eliteRelicOffer(n):
 			if seen.has(r): dup.append(r)
 			seen[r] = true
-	var spare: Array = keys.filter(func(r): return not c.RUN["relics"].has(r) and not elite_pieces.has(r) and not seen.has(r) and c._pkg3a_relic_ok(r, s, int(b["col"]), late_col))
+	var spare: Array = keys.filter(func(r): return not elite_pieces.has(r) and not seen.has(r))
 	check(dup.is_empty() and not spare.is_empty(), "item 2: no piece shows on two of his %d stops, with %d eligible pieces still unshown" % [_hunter_stops(c).size(), spare.size()])
 	check(c.rng.rng_s == rng0 and not a.has("relicOffer") and not b.has("relicOffer") and View.stop(c, a)["salvage_offer"] == _names(c, pa) and View.stop(c, b)["salvage_offer"] == _names(c, pb),
 		"item 2: the map shows those pairs, read with no campaign draw or write")
@@ -853,21 +851,21 @@ func _test_hunter_routes() -> void:
 		"item 2: winning sibling route %s after retreat pays non-duplicate salvage (%s)" % [rb["id"], str(rc.W["relicChoice"])])
 
 
-# Astra R1 finding 5: genSector(3) runs while the fleet still sits on the Sector 2 flagship's stop, which relicUseful reads as
-# late Sector 3. The Logbook goes by each Sector 3 stop's own column instead: offered before column 4, never from it on.
+# Package 4A: an old Logbook still has its column/rank usefulness gate, but a new
+# offer must skip it on both sides of that gate, even if it would fill an empty slot.
 func _test_logbook_s3() -> void:
 	var probe := _run_pack(11, true)
 	var keys: Array = probe.RELICS.keys(); keys.sort()
 	var filler := ""
 	for r in keys:
-		if r != "logbook" and probe.relicUseful(r): filler = r; break
+		if probe.relicPool().has(r): filler = r; break
 	var found := false
 	for sd in range(11, 80):
 		var c := _run_pack(sd, true)
 		c.RUN["sector"] = 2; c.RUN["map"] = c.genSector(2)
 		var boss2 = _all_nodes(c).filter(func(x): return x["type"] == "boss")[0]
 		c.RUN["pos"] = boss2["id"]; c.RUN["curNode"] = null
-		# own every piece but the Logbook and one other, so a stop that may offer the Logbook must
+		# Leave exactly one eligible piece. A second pick would have to be the Logbook.
 		c.RUN["relics"] = keys.filter(func(r): return r != "logbook" and r != filler)
 		c.RUN["sector"] = 3
 		var stale := not c.relicUseful("logbook")
@@ -878,13 +876,14 @@ func _test_logbook_s3() -> void:
 		if early.is_empty() or late.is_empty(): continue
 		found = true
 		check(int(c.RUN["sector"]) == 3 and stale and c._logbook_ranks_open(), "item 2: seed %d, relicUseful read the Sector 2 flagship's stop as late Sector 3" % sd)
-		check(early.all(func(x): return x["relicOffer"].has("logbook")), "item 2: seed %d, every early Sector 3 elite (%s) can offer the Logbook" % [sd, ", ".join(PackedStringArray(early.map(func(x): return str(x["id"]))))])
-		check(late.all(func(x): return not x["relicOffer"].has("logbook") and not c.eliteRelicOffer(x).has("logbook")), "item 2: seed %d, no late Sector 3 elite (%s) offers it" % [sd, ", ".join(PackedStringArray(late.map(func(x): return str(x["id"]))))])
-		# the top-up goes by the offered stop's column too, wherever the fleet is
-		var far = _all_nodes(c).filter(func(x): return int(x["col"]) == 5)[0]
-		c.RUN["pos"] = far["id"]
-		check(c.eliteRelicOffer({"type": "elite", "col": 3, "relicOffer": []}).has("logbook") and not c.eliteRelicOffer({"type": "elite", "col": 4, "relicOffer": []}).has("logbook"),
-			"item 2: seed %d, a top-up offers the Logbook for column 3 and not column 4, with the fleet at column 5" % sd)
+		for stop in early + late:
+			check(stop["relicOffer"] == [filler] and c.eliteRelicOffer(stop) == [filler], "item 2: seed %d, no retired drop at %s" % [sd, stop["id"]])
+		for col in [3, 4]:
+			c.RUN["pos"] = c.RUN["map"]["cols"][col][0]["id"]
+			check(c.relicUseful("logbook") == (col < 4), "item 2: legacy Logbook usefulness at column %d" % col)
+			for at in [3, 4]:
+				var top := c.eliteRelicOffer({"type": "elite", "col": at, "relicOffer": ["logbook"]})
+				check(top == [filler], "item 2: column %d top-up skips old stock from fleet column %d" % [at, col])
 		break
 	check(found, "item 2: a seed whose Sector 3 map has early and late elites")
 

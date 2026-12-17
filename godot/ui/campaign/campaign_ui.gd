@@ -2241,8 +2241,8 @@ func _route_row(r: Dictionary) -> Control:
 	if r["fight"] and not dg.is_empty():
 		var pips = GS.sheet_pips(k, float(dg["level"]), GS.TEXT, 8); pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER; fl_row.add_child(pips)
 	tv.add_child(fl_row)
-	var rw_t := route_reward_line(r)
-	if rw_t != "":
+	for rw_t in [route_reward_line(r), r.get("core_hint", "")]:
+		if rw_t == "": continue
 		var rw = _plain(rw_t, "Campaign map", "danger", GS.TEXT2)
 		rw.autowrap_mode = TextServer.AUTOWRAP_OFF; rw.clip_text = true; rw.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tv.add_child(rw)
@@ -2440,6 +2440,7 @@ func _route_fields(r: Dictionary) -> PackedStringArray:
 	if r["shape"] != "": where.append(r["shape"] + " board")
 	if r["place"] != "": where.append("at " + ("an " if r["place"].substr(0, 1) in ["a", "e", "i", "o", "u"] else "a ") + r["place"])
 	if where.size() > 0: parts.append(", ".join(PackedStringArray(where)).substr(0, 1).to_upper() + ", ".join(PackedStringArray(where)).substr(1) + ".")
+	if r.has("core_hint"): parts.append(r["core_hint"] + ".")
 	var offer := View.salvage_offer_line(r)   # issue 4049 Package 3A: once in the details (the route row has its own line)
 	if offer != "": parts.append(offer + ".")
 	var dg: Dictionary = r.get("danger", {})
@@ -3768,17 +3769,17 @@ func _modal(md: Dictionary) -> void:
 			_sector_detail_number = int(R["sector"])
 			_sector_extra = _story_text().split("\n", false)
 			var adapt_quote := ""
-			if md["kind"] == "sector" and d.get("adapt") != null and d.get("adaptFac") != null and C.nemCanReturn(d["adaptFac"]):
-				var na = d["adapt"]; var nf = d["adaptFac"]
+			var lesson := View.hunter_lesson(C, d) if md["kind"] == "sector" else []
+			if not lesson.is_empty():
 				var aw = blk(ALERT, 6, 16, 12); aw[0].set_meta("keep", true)
 				aw[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				var ah = hbox(8); ah.add_child(tagl("Hunter", ALERT, true)); ah.add_child(lbl("ADAPTED TO YOU", 17, BONE, GS.medium(), false)); aw[1].add_child(ah)
-				Kit.append_text(aw[1], str(d.get("adaptWho", "")) + " has adapted: " + str(C.nemAdaptName(na, nf)), screen, "detail", k, BONE)
-				Kit.append_text(aw[1], "If you meet this hunter again: " + str(C.nemAdaptDesc(na, nf)), screen, "detail", k, BONE2)
-				var adapt_why := str(d.get("adaptWhy", "")).strip_edges()
-				if adapt_why != "":
-					Kit.append_text(aw[1], adapt_why, screen, "detail", k, BONE2)
-				adapt_quote = str(d.get("adaptLine", "")).strip_edges()
+				var returning: bool = C.nemCanReturn(d["adaptFac"])
+				var ah = hbox(8); ah.add_child(tagl("Hunter", ALERT, true))
+				ah.add_child(lbl("ADAPTED TO YOU" if returning else "LAST CONTACT", 17, BONE, GS.medium(), false))
+				aw[1].add_child(ah)
+				Kit.append_text(aw[1], lesson[0], screen, "detail", k, BONE)
+				Kit.append_text(aw[1], lesson[1], screen, "detail", k, BONE2)
+				if returning: adapt_quote = str(d.get("adaptLine", "")).strip_edges()
 				v.add_child(aw[0])
 			for line in _sector_extra:
 				var cleaned := str(line).strip_edges()
@@ -4066,7 +4067,9 @@ func _modal(md: Dictionary) -> void:
 			var b_next = C.FAVOUR_TIERS[b_tier + 1] if b_tier + 1 < C.FAVOUR_TIERS.size() else null
 			var sync_line := "Core sync: %s (%s%s)" % [str(C.FAVOUR_TIERS[b_tier]["n"]), C.numstr(b_sync), (" / %s to %s" % [C.numstr(b_next["at"]), str(b_next["n"])]) if b_next != null else ""]
 			var hv = vbox(0); hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hv.add_child(lbl(P["n"], 23, pc, font_goth)); hv.add_child(lbl(P["theme"], 17, BONE2)); hv.add_child(lbl(sync_line, 17, BONE3)); hd.add_child(hv); v.add_child(hd)
-			p.call("“" + str(P["quote"]) + "”", BONE2); p.call(str(C.REWARD_DEF["boon"]), BONE3)
+			if d.get("hunter") == true: p.call("Hunter weakness exploited. Choose a bonus protocol.", VERD)
+			else: p.call("“" + str(P["quote"]) + "”", BONE2)
+			p.call(str(C.REWARD_DEF["boon"]), BONE3)
 			var offer = d["offer"]
 			for i in range(offer.size()):
 				var o = offer[i]; var b = C.BOONS[o["id"]]; var r = int(C.z0(o.get("r"))); var R0 = C.RARITY[r]; var duo = b.get("duo")
@@ -4093,13 +4096,13 @@ func _modal(md: Dictionary) -> void:
 			v.add_child(foot([abtn("Reroll the offer (" + C.numstr(d.get("rerollCost", 0)) + (C.shopWord(d.get("rerollCost", 0)) if C.shopWord(d.get("rerollCost", 0)) != "" else " credits") + ", once)", "boonReroll", _arg_of(acts, "boonReroll"), false, false, acts)]))   # issue 4049 Package 2A: no Decline
 		"eatCore":
 			h2.call("The bio-fleet hungers.")
-			p.call("We taste heat close by. These cores are not synced with us. Eat one, or leave them.", BONE2)
+			p.call("Eat an unsynced Core. Lose its protocols. Mutate every bio-ship.", BONE2)
 			for core in d["cores"]:
 				var P = C.PATRONS[core]; var pc = Color(P["col"])
 				var e_sync: float = C.favourOf(core); var e_tier: int = C.favourTier(core)
 				var e_next = C.FAVOUR_TIERS[e_tier + 1] if e_tier + 1 < C.FAVOUR_TIERS.size() else null
 				var e_tag := "%s · %s (%s%s)" % [str(P["glyph"]), str(C.FAVOUR_TIERS[e_tier]["n"]), C.numstr(e_sync), ("/" + C.numstr(e_next["at"])) if e_next != null else ""]
-				add(v, choice("Eat " + str(P["n"]), "Every bio-ship +10% carapace for this run. Lose its protocols for this run.", "eatCore", core, acts, pc, e_tag))
+				add(v, choice("Eat " + str(P["n"]), C.coreMutationText(core), "eatCore", core, acts, pc, e_tag))
 			v.add_child(foot([abtn("Refuse", "refuseCoreEat", "", false, false, acts)]))
 		"relic":
 			h2.call("The flagship’s vault" if d["boss"] else "Spoils of the elite"); p.call(str(C.REWARD_DEF["relic"]), BONE3); p.call("Choose one.")
@@ -4295,10 +4298,7 @@ func _ship_fits_cap(tpl: String, use_default_cp: bool) -> bool:
 
 func _has_available_relic() -> bool:
 	if C == null or C.RUN == null: return true
-	var owned: Array = C.RUN.get("relics", [])
-	for rk in C.RELICS.keys():
-		if not owned.has(rk) and C.relicUseful(rk): return true
-	return false
+	return not C.relicPool().is_empty()
 
 func _upgrade_one_gains_mk() -> bool:
 	if C == null or C.RUN == null: return true

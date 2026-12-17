@@ -139,6 +139,20 @@ static func nem_warn(C, N) -> String:
 	return str(C.nemWarnLine(N)) if _jt(N) else ""
 
 
+# Keep the outgoing Hunter's lesson with that commander, even if someone else
+# leads the next sector. Do not imply a future encounter after the last one.
+static func hunter_lesson(C, d: Dictionary) -> Array:
+	var a = d.get("adapt")
+	var fac = d.get("adaptFac")
+	if a == null or fac == null: return []
+	var why := str(d.get("adaptWhy", "")).strip_edges()
+	var who := str(d.get("adaptWho", ""))
+	var lead := who + " learned to counter " + why + "." if why.begins_with("your ") else who + " changed tactics."
+	var change := str(C.nemAdaptName(a, fac))
+	if C.nemCanReturn(fac): return [lead, change + ". " + str(C.nemAdaptDesc(a, fac))]
+	return [lead, change + ". This Hunter has left your route."]
+
+
 # The Nemesis block of the briefing column: who hunts you this sector, in a name and two or three lines. {} when the run has
 # no commander. status is the one line that changes: dead, his strike is coming, met this sector, or the warning that the
 # next win fills his clock ("" when there is nothing to say).
@@ -386,6 +400,9 @@ static func stop(C, n) -> Dictionary:
 	if rw is Dictionary and not done:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")
 		row["reward_min"] = _jt(rw.get("min"))
+		if t != "boss" or C.RUN["sector"] < 3:
+			var hint := core_hint(C, rw)
+			if hint != "": row["core_hint"] = hint
 	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
 	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
 	if (t == "elite" or nem_here) and not done and C.balancePackOn():   # issue 4049 Package 3A: the elite's salvage pair, rolled with the map, or the one his fight here pays
@@ -393,6 +410,23 @@ static func stop(C, n) -> Dictionary:
 		for r in C.eliteRelicOffer(n): names.append(str(C.relicName(r)))
 		if not names.is_empty(): row["salvage_offer"] = names
 	return row
+
+
+# Only describe live opportunities. A normal stop can build toward a legendary,
+# but only a rare-or-better offer rolls it. A duo is possible, never promised.
+static func core_hint(C, rw: Dictionary) -> String:
+	var core = rw.get("p")
+	if rw.get("k") != "boon" or not C.PATRONS.has(core) or core == C.RUN.get("eatenCore"): return ""
+	var hints := PackedStringArray()
+	var count: int = C.coreProtocolCount(core)
+	if count > 0 and C.eligibleLegendary(core) != null:
+		if count == 1: hints.append("1 more %s opens legendary" % C.PATRONS[core]["short"])
+		elif _jt(rw.get("min")): hints.append("Legendary available")
+		else: hints.append("Legendary at a rare signal")
+	var duos: Array = C.boonOfferDuos(core)
+	if not duos.is_empty():
+		hints.append("Duo · " + " / ".join(PackedStringArray(duos.map(func(id): return C.BOONS[id]["n"]))))
+	return " · ".join(hints)
 
 
 # The elite salvage preview as one line ("" when the stop has none).
