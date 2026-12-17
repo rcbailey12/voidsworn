@@ -25,7 +25,7 @@ Every major package runs **Opus 5.5** (`claudeAgent/claude-opus-5-5`, `xhigh`) +
 **Open PRs (1):** **PR #3092** (trim pilot) **HOLD** until after `#3804`/playtest (`#3065` blocked).
 
 **Phase 2 Queue (Conflict-Free Order)**
-1. **CI Flake Fix:** Deterministic seed in `godot/fx/test/nebula_storm_3129_check.gd` (shard-4 shimmer flake).
+1. **CI Flake Fix:** Deterministic clock freeze in `godot/world/test/nebula_storm_3129_check.gd` (shard-4 shimmer flake).
 2. **`#4049` Pkg 2A (3-Way Hybrid, serial):** Click fatigue & layer merges (`Class tracks -> Mk`, behavior-only perks + 1-screen promotions, cut `boon decline`, auto-collect cash/biomass salvage, merge repair stops + replace Jump-0 heals, single mastery bar, trim Legacy).
 3. **`#4043` Decimate Tool PR (parallel, zero overlap):** Synthesize `work/issue-4043-*` (`4f525e0ff` 240k `I15_11` + inside-texture dedup tool); never touch live `build\godot\`.
 4. **`#4049` Pkg 3A (Options Pack first, R377, serial after 2A):** Difficulty & objective fixes + 6-faction A/B vs baseline -> **Ryan sign-off**.

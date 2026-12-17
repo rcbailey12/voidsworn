@@ -45,6 +45,8 @@ var _shader_log := _ShaderErrorLogger.new()
 func _init() -> void:
 	GUARD.arm(self, "nebula_storm_3129_check", 120.0)
 	OS.set_environment("VS_WORLD_PREVIEW", "1")
+	OS.unset_environment("VS_STORM_BOLTS")
+	OS.unset_environment("VS_NEBULA_ROUTE")
 	_run.call_deferred()
 
 
@@ -482,7 +484,6 @@ func _check_bank_spread(living, gfx, board) -> void:
 
 
 func _check_battle_states() -> void:
-	OS.unset_environment("VS_STORM_BOLTS")
 	OS.set_environment("VS_NEBULA_ROUTE", "fog")
 	var api := API.new()
 	_check(api.load_rules() == "", "rules load for battle state check")
@@ -506,6 +507,9 @@ func _check_battle_states() -> void:
 	battle.showcase = true
 	battle.args["quality"] = "max"
 	root.add_child(battle)
+	# _begin awaits warmup frames. Freeze the FX clock before a cascade can
+	# advance the seeded RNG, move the cursor or book flashes during setup.
+	battle.gfx.manual = true
 	await battle._begin(api)
 	battle.cam.t = Vector3.ZERO
 	battle.cam.r = 170.0
@@ -516,6 +520,8 @@ func _check_battle_states() -> void:
 		battle.free()
 		return
 
+	# Terrain time advanced independently during warmup. Only STEP drives it from here.
+	living.clock = 0.0
 	_check_storm_setup(living)
 
 	# 1. N2 & S2 card counts and authored map bindings

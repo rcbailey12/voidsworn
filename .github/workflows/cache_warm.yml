@@ -37,7 +37,7 @@ jobs:
     name: Seed the Godot, Blender and import caches on main
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       XDG_DATA_HOME: ${{ github.workspace }}/.godot_user   # user:// for the import; never a real profile
     steps:
