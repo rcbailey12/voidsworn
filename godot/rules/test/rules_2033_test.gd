@@ -43,7 +43,6 @@ func _init() -> void:
 		["later guns use normal aim and crit after the called section breaks", c_broken_between_guns],
 		["strike craft and destroyed sections cannot be called", c_ok],
 		["Standard AI never calls", c_standard],
-		["Veteran calls Engines on a ship under Full Ahead", c_vet_runner],
 		["Veteran calls Engines on a Breakthrough fleet", c_vet_break],
 		["Veteran calls Weapons on the top threat, nothing on the others", c_vet_threat],
 		["AI volleys route to Engines or Weapons only on Veteran", c_ai_fire],
@@ -138,15 +137,10 @@ func _vet_setup(level: String) -> Array:
 	return [u, w]
 
 func c_standard() -> Array:
-	var s = _vet_setup("standard"); P[0]["fullAhead"] = true
+	var s = _vet_setup("standard"); B["obj"] = {"type": "break", "exitC": 99}
 	var a = R.aiCalledSec(s[0], s[1], P[0]); var b = R.aiCalledSec(s[0], s[1], P[1])
 	R.AI_LEVEL = "veteran"
 	return [a == null and b == null, str(a) + ", " + str(b)]
-
-func c_vet_runner() -> Array:
-	var s = _vet_setup("veteran"); P[1]["fullAhead"] = true
-	var a = R.aiCalledSec(s[0], s[1], P[1])
-	return [a == "eng", str(a)]
 
 func c_vet_break() -> Array:
 	var s = _vet_setup("veteran"); B["obj"] = {"type": "break", "exitC": 99}
@@ -162,7 +156,8 @@ func c_ai_fire() -> Array:
 	var results := []
 	for c in [["standard", true], ["veteran", true], ["veteran", false]]:
 		fresh(["penitent"], "hegemony", ["h_dominion"]); var u = E[0]; var t = P[0]
-		R.AI_LEVEL = c[0]; t["fullAhead"] = c[1]
+		R.AI_LEVEL = c[0]
+		if c[1]: B["obj"] = {"type": "break", "exitC": 99}
 		gun(u, 6); u["aim"] = 200
 		t["hp"] = 99999; t["maxHp"] = 99999; t["shp"] = 0; R.syncShields(t); t["ev"] = 0
 		for k in R.CALLED_SECS: t["sec"][k]["hp"] = 99999

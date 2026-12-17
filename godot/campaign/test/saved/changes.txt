@@ -1,0 +1,44 @@
+Issue 4049, Package 1A compared with main 6d28bac69
+
+12 Shipyard actions only (c1, c3, c5, c6, c8, c12, c16, c17, c22, c24, c26, c28)
+13 late Logbook filter (c2, c4, c7, c9, c10, c13, c14, c18, c19, c23, c27, c29, c30)
+2 Storm Array removed (c11, c20)
+2 protected Cores (c15, c21)
+1 unchanged (c25)
+
+Each seed belongs to one group. Steps are zero-based record indices.
+For the menu-only comparison, remove buyFitMod from the available actions
+and compare every other field, including chosen actions, run state and RNG.
+To isolate late Logbook offers, replay all seeds with that filter disabled.
+
+c1  190 -> 190 records, Shipyard actions only, first Buy & fit at 28
+c2  214 -> 214 records, late Logbook filter, first Buy & fit at 41, first non-button difference at 196 after battle
+c3  63 -> 63 records, Shipyard actions only, first Buy & fit at 16
+c4  187 -> 187 records, late Logbook filter, first Buy & fit at 28, first non-button difference at 175 after battle
+c5  216 -> 216 records, Shipyard actions only, first Buy & fit at 26
+c6  196 -> 196 records, Shipyard actions only, first Buy & fit at 57
+c7  178 -> 178 records, late Logbook filter, first Buy & fit at 26, first non-button difference at 143 after battle
+c8  132 -> 132 records, Shipyard actions only, first Buy & fit at 62
+c9  187 -> 187 records, late Logbook filter, first Buy & fit at 29, first non-button difference at 171 after battle
+c10  197 -> 197 records, late Logbook filter, first Buy & fit at 61, first non-button difference at 183 after battle
+c11  20 -> 20 records, Storm Array removed, first non-button difference at 14 after startRun
+c12  183 -> 183 records, Shipyard actions only, first Buy & fit at 16
+c13  183 -> 183 records, late Logbook filter, first Buy & fit at 56, first non-button difference at 168 after battle
+c14  214 -> 214 records, late Logbook filter, first Buy & fit at 71, first non-button difference at 191 after battle
+c15  178 -> 178 records, protected Cores, first Buy & fit at 24, first non-button difference at 130 after beat3
+c16  35 -> 35 records, Shipyard actions only, first Buy & fit at 15
+c17  208 -> 208 records, Shipyard actions only, first Buy & fit at 48
+c18  184 -> 184 records, late Logbook filter, first Buy & fit at 25, first non-button difference at 167 after battle
+c19  205 -> 205 records, late Logbook filter, first Buy & fit at 66, first non-button difference at 178 after battle
+c20  157 -> 157 records, Storm Array removed, first Buy & fit at 45, first non-button difference at 8 after startRun, Logbook also changes step 142
+c21  199 -> 199 records, protected Cores, first Buy & fit at 49, first non-button difference at 140 after beat3, Logbook also changes step 175
+c22  238 -> 238 records, Shipyard actions only, first Buy & fit at 88
+c23  215 -> 215 records, late Logbook filter, first Buy & fit at 56, first non-button difference at 200 after battle
+c24  232 -> 232 records, Shipyard actions only, first Buy & fit at 35
+c25  29 -> 29 records, unchanged
+c26  204 -> 204 records, Shipyard actions only, first Buy & fit at 90
+c27  245 -> 245 records, late Logbook filter, first Buy & fit at 28, first non-button difference at 233 after battle
+c28  203 -> 203 records, Shipyard actions only, first Buy & fit at 57
+c29  189 -> 197 records, late Logbook filter, first Buy & fit at 25, first non-button difference at 150 after battle
+c30  133 -> 133 records, late Logbook filter, first Buy & fit at 50, first non-button difference at 120 after battle
+Nemesis / Hunter  223 -> 223 records, unchanged
