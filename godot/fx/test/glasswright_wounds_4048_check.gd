@@ -460,14 +460,15 @@ func _check_double_wall() -> void:
 			lip_bad_wind += 1
 		else:
 			for gi in range(0, lip_idxs.size(), 4):
-				var k_f0: int = lip_idxs[gi]
-				var k_b0: int = lip_idxs[gi + 2]
-				var nf: Vector3 = pt.nrm[k_f0 * 3]
-				var nb: Vector3 = pt.nrm[k_b0 * 3]
-				var cf: Vector3 = (pt.pos[k_f0 * 3 + 1] - pt.pos[k_f0 * 3]).cross(pt.pos[k_f0 * 3 + 2] - pt.pos[k_f0 * 3])
-				var cb: Vector3 = (pt.pos[k_b0 * 3 + 1] - pt.pos[k_b0 * 3]).cross(pt.pos[k_b0 * 3 + 2] - pt.pos[k_b0 * 3])
-				if (nf + nb).length() > 1e-4 or cf.dot(cb) >= 0.0:
-					lip_bad_wind += 1
+				for sub in 2:
+					var k_f0: int = lip_idxs[gi + sub]
+					var k_b0: int = lip_idxs[gi + 2 + sub]
+					var nf: Vector3 = pt.nrm[k_f0 * 3]
+					var nb: Vector3 = pt.nrm[k_b0 * 3]
+					var cf: Vector3 = (pt.pos[k_f0 * 3 + 1] - pt.pos[k_f0 * 3]).cross(pt.pos[k_f0 * 3 + 2] - pt.pos[k_f0 * 3])
+					var cb: Vector3 = (pt.pos[k_b0 * 3 + 1] - pt.pos[k_b0 * 3]).cross(pt.pos[k_b0 * 3 + 2] - pt.pos[k_b0 * 3])
+					if (nf + nb).length() > 1e-4 or cf.dot(cb) >= 0.0:
+						lip_bad_wind += 1
 		lip_total += lips
 		lip_min = mini(lip_min, lips)
 	_check(holes == seeds.size() and deep, "double-walled curved glass shell: %d/%d deep glass cutouts through both walls" % [holes, seeds.size()])
@@ -480,6 +481,8 @@ func _check_double_wall() -> void:
 	# Vertical cut edge strictly parallel to E.n with outward-smoothed normals must be skipped (zero collapsed lip quads).
 	var ev = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, 7.0, "ithar")
 	ev.set_meta("faction", "ithar")
+	ev.buckle = 0.0
+	ev.tess = 0.0
 	var va := []
 	va.resize(Mesh.ARRAY_MAX)
 	# Shared vertical edge (x=0.04, y=0.0..-0.015, z=0) parallel to E.n=UP; tri 0 centroid inside hole, tri 1 outside.
