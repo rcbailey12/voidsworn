@@ -546,7 +546,7 @@ func _test_elites() -> void:
 	var valid := true; var seen := []
 	for n in elites:
 		var o = n.get("relicOffer")
-		if not (o is Array) or o.size() != 2 or o[0] == o[1] or not o.all(func(r): return c.RELICS.has(r) and not c.RUN["relics"].has(r) and c.relicUseful(r)): valid = false
+		if not (o is Array) or o.size() != 2 or o[0] == o[1] or not o.all(func(r): return c.RELICS.has(r) and not c.RUN["relics"].has(r) and c.relicInDropPool(r) and c.relicUseful(r)): valid = false
 		else: seen.append_array(o)
 	var unique := {}
 	for r in seen: unique[r] = true
@@ -575,7 +575,8 @@ func _test_elites() -> void:
 		var late_top: Array = s3.eliteRelicOffer({"type": "elite", "col": 5, "relicOffer": []})
 		var early_top: Array = s3.eliteRelicOffer({"type": "elite", "col": 1, "relicOffer": []})
 		check(late_top.size() == 2 and not late_top.has("logbook"), "item 2: the top-up skips the Logbook late in Sector 3 (%s)" % str(late_top))
-		check(not s3.relicUseful("logbook") or early_top.has("logbook"), "item 2: an early Sector 3 elite may still offer it (%s)" % str(early_top))
+		check(not early_top.has("logbook") and s3._logbook_col_ok(3, 1, 4) and not s3._logbook_col_ok(3, 5, 4),
+			"item 2: retired Logbook stays out of elite top-ups while column-gated exclusion holds (%s)" % str(early_top))
 	# the map names the pair: the stop row, the route row and the route details, once each
 	var n: Dictionary = elites[0]
 	var row := View.stop(c, n)
@@ -628,7 +629,7 @@ func _test_elites() -> void:
 		for r in m["relicOffer"]: others[r] = true
 	var fill = null
 	for r in keys:
-		if r != kept and not d.RUN["relics"].has(r) and d.relicUseful(r) and not others.has(r): fill = r; break
+		if r != kept and not d.RUN["relics"].has(r) and d.relicInDropPool(r) and d.relicUseful(r) and not others.has(r): fill = r; break
 	check(View.stop(d, dn).get("salvage_offer", []) == [str(d.relicName(kept)), str(d.relicName(fill))], "item 2: the map swaps a taken piece for the first eligible one by name that no other elite shows")
 	var rng0 := d.rng.rng_s
 	var pair: Array = d.eliteRelicOffer(dn)
@@ -699,7 +700,7 @@ func _test_elite_reserve() -> void:
 			if not c.RUN["relics"].has(r): shown[r] = true
 	var old_fill := func(n: Dictionary) -> String:
 		for r in keys:
-			if not n["relicOffer"].has(r) and not c.RUN["relics"].has(r) and c.relicUseful(r): return str(r)
+			if not n["relicOffer"].has(r) and not c.RUN["relics"].has(r) and c.relicInDropPool(r) and c.relicUseful(r): return str(r)
 		return ""
 	var rng0 := c.rng.rng_s
 	var pa: Array = c.eliteRelicOffer(a); var pb: Array = c.eliteRelicOffer(b)
@@ -853,22 +854,22 @@ func _test_hunter_routes() -> void:
 		"item 2: winning sibling route %s after retreat pays non-duplicate salvage (%s)" % [rb["id"], str(rc.W["relicChoice"])])
 
 
-# Astra R1 finding 5: genSector(3) runs while the fleet still sits on the Sector 2 flagship's stop, which relicUseful reads as
-# late Sector 3. The Logbook goes by each Sector 3 stop's own column instead: offered before column 4, never from it on.
+# Astra R1 finding 5 (updated for Issue 4049 Package 4A): pure-economy relics (ledger, logbook, salvage) are retired from
+# elite drop pools while keeping definitions for old saves and keeping Sector 3 column-gated exclusion intact.
 func _test_logbook_s3() -> void:
 	var probe := _run_pack(11, true)
 	var keys: Array = probe.RELICS.keys(); keys.sort()
 	var filler := ""
 	for r in keys:
-		if r != "logbook" and probe.relicUseful(r): filler = r; break
+		if probe.relicInDropPool(r) and probe.relicUseful(r): filler = r; break
 	var found := false
 	for sd in range(11, 80):
 		var c := _run_pack(sd, true)
 		c.RUN["sector"] = 2; c.RUN["map"] = c.genSector(2)
 		var boss2 = _all_nodes(c).filter(func(x): return x["type"] == "boss")[0]
 		c.RUN["pos"] = boss2["id"]; c.RUN["curNode"] = null
-		# own every piece but the Logbook and one other, so a stop that may offer the Logbook must
-		c.RUN["relics"] = keys.filter(func(r): return r != "logbook" and r != filler)
+		# own every piece except retired economy relics and one active filler
+		c.RUN["relics"] = keys.filter(func(r): return r != "logbook" and r != "ledger" and r != "salvage" and r != filler)
 		c.RUN["sector"] = 3
 		var stale := not c.relicUseful("logbook")
 		c.RUN["sector"] = 2
@@ -878,13 +879,15 @@ func _test_logbook_s3() -> void:
 		if early.is_empty() or late.is_empty(): continue
 		found = true
 		check(int(c.RUN["sector"]) == 3 and stale and c._logbook_ranks_open(), "item 2: seed %d, relicUseful read the Sector 2 flagship's stop as late Sector 3" % sd)
-		check(early.all(func(x): return x["relicOffer"].has("logbook")), "item 2: seed %d, every early Sector 3 elite (%s) can offer the Logbook" % [sd, ", ".join(PackedStringArray(early.map(func(x): return str(x["id"]))))])
+		check(c._logbook_col_ok(3, 3, 4) and not c._logbook_col_ok(3, 4, 4), "item 2: seed %d, column-gated exclusion distinguishes early vs late Sector 3" % sd)
+		check(early.all(func(x): return not x["relicOffer"].has("logbook") and not x["relicOffer"].has("ledger") and not x["relicOffer"].has("salvage")),
+			"item 2: seed %d, early Sector 3 elites exclude retired economy relics" % sd)
 		check(late.all(func(x): return not x["relicOffer"].has("logbook") and not c.eliteRelicOffer(x).has("logbook")), "item 2: seed %d, no late Sector 3 elite (%s) offers it" % [sd, ", ".join(PackedStringArray(late.map(func(x): return str(x["id"]))))])
-		# the top-up goes by the offered stop's column too, wherever the fleet is
+		# the top-up never returns retired economy relics at any column, and still offers the remaining active filler
 		var far = _all_nodes(c).filter(func(x): return int(x["col"]) == 5)[0]
 		c.RUN["pos"] = far["id"]
-		check(c.eliteRelicOffer({"type": "elite", "col": 3, "relicOffer": []}).has("logbook") and not c.eliteRelicOffer({"type": "elite", "col": 4, "relicOffer": []}).has("logbook"),
-			"item 2: seed %d, a top-up offers the Logbook for column 3 and not column 4, with the fleet at column 5" % sd)
+		check(c.eliteRelicOffer({"type": "elite", "col": 3, "relicOffer": []}) == [filler] and c.eliteRelicOffer({"type": "elite", "col": 4, "relicOffer": []}) == [filler],
+			"item 2: seed %d, top-up excludes retired economy relics and fills from active pool" % sd)
 		break
 	check(found, "item 2: a seed whose Sector 3 map has early and late elites")
 

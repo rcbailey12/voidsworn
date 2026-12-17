@@ -1988,6 +1988,8 @@ func _draw_nem_callout(s: float, left: float, sun_rect: Rect2) -> void:
 	var lines = [["HUNTER", GS.sheet_medium(), 19, GS.NEM], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: his elite stop's previewed salvage pair
 	if offer != "": lines.append([offer, GS.sheet_body(), 17, GS.TEXT])
+	var lane := View.lane_hint_line(S)   # issue 4049 Package 4A: concise duo & legendary progress
+	if lane != "": lines.append([lane, GS.sheet_body(), 17, GS.TEXT])
 	var anchor: Vector2 = _nem_marks[_hot]
 	var sz = Frames.callout_size(lines, s); var off = 28.0 * s
 	var cands = [anchor + Vector2(off, -off - sz.y), anchor + Vector2(-off - sz.x, -off - sz.y), anchor + Vector2(off, off), anchor + Vector2(-off - sz.x, off)]
@@ -2125,6 +2127,8 @@ func _fill_card(n: Dictionary) -> void:
 	if S["reward"] != "": add.call("Reward " + S["reward"], GS.TEXT2)
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: the elite's previewed salvage pair
 	if offer != "" and not done: add.call(offer, GS.TEXT)
+	var lane := View.lane_hint_line(S)   # issue 4049 Package 4A: concise duo & legendary progress
+	if lane != "" and not done: add.call(lane, GS.TEXT)
 	if S["nemesis"]: add.call("The Hunter meets you here", GS.NEM)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:

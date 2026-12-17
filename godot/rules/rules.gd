@@ -691,11 +691,14 @@ func derive(ship: Dictionary) -> Dictionary:
 	for p in ship["cap"]["perks"]:
 		if PERKS.has(p): lst.append(PERKS[p]["fx"])
 	lst += asp
+	if RUN != null and jt(RUN.get("eatenCore")) and factionOfTpl(ship["tpl"]) == "chorus":   # issue 4049 Package 4A: 6 distinct Core-specific mutations (mirrors campaign.gd derive)
+		var eat_row = TB.get("CORE_EAT_FX", {}).get(RUN["eatenCore"]) if TB.get("CORE_EAT_FX") is Dictionary else null
+		if eat_row is Dictionary and eat_row.get("fx") is Dictionary: lst.append(eat_row["fx"])
+		else: lst.append({"hpPct": float(TB.CORE_EAT_HULL)})
 	var fx = sumFx(lst)
 	var mk = ship["mk"] if jt(ship.get("mk")) else 1
 	var mm = 1.0 + MK_STEP * (float(mk) - 1.0)   # issue 4049 Package 2A: hull, shields and damage share the Mark step
-	var eat = float(TB.CORE_EAT_HULL) if (RUN != null and jt(RUN.get("eatenCore")) and factionOfTpl(ship["tpl"]) == "chorus") else 0.0   # R78 Q15: mirrors core.js derive
-	var maxHp = JSM.jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct"))) + eat))
+	var maxHp = JSM.jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct")))))
 	var ws = []
 	for e in t["w"]: ws.append(mkWeapon(e[0], e[1], fx))
 	return {
@@ -2199,10 +2202,17 @@ func startSideTurn(side) -> int:
 		u["focus"] = false; u["noTurn"] = false; u["evBuff"] = 0; u["order"] = null; u["ramBoost"] = 0
 		u["mp"] = max(1, u["speed"] - u["st"]["engine"]); u["turnsLeft"] = u["turns"]
 		if side == "enemy" and not jt(u.get("isSq")) and balancePackOn(): _pkg3aEnemyMp(u); _pkg3aTempExpire(u)   # issue 4049 Package 3A
-		for k in ["relayBy", "afterburnOn"]: u.erase(k)   # issue 1653: set only when used, so battles without them keep their saved states
+		for k in ["relayBy", "afterburnOn", "coilSurge"]: u.erase(k)   # issue 1653 / 4049 Package 4A: set only when used, so battles without them keep their saved states
 		for k in ["fold", "frenzy"]: u.erase(k)   # issue 1649: an unspent Fold and Blood frenzy's bonus end when the ship's next turn starts
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("beacon") > 0:   # issue 1653 Jump-Slip Beacon
 			u["mp"] = u["mp"] + int(rfx("beacon")); u["turnsLeft"] = u["turnsLeft"] + 1; flt(u, "Jump slip", "#9fe3ff", -24)
+		if side == "player" and not jt(u.get("isSq")) and rfx("compass") > 0:   # issue 4049 Package 4A Founders' compass: +2 mp and +1 turn when starting clear (>3 hexes from enemies)
+			var clear := true
+			for e in alive("enemy"):
+				if not jt(e.get("isSq")) and hdist(u, e) <= 3:
+					clear = false; break
+			if clear:
+				u["mp"] = u["mp"] + int(rfx("compass")); u["turnsLeft"] = u["turnsLeft"] + 1; flt(u, "Clear vector", "#9fe3ff", -24)
 		if side == "player" and B["round"] == 1 and not jt(u.get("isSq")) and rfx("quiet") > 0: flt(u, "Shrouded", "#9fe3ff", -40)   # issue 1653 Cold-Hull Dampener
 		if u.get("m3Pin") != null and u["m3Pin"] == B["round"]: u["mp"] = 0   # issue 1650 Pinned in the Swarm
 		if u.get("m3EvR") != null and u["m3EvR"] == B["round"]: u["evBuff"] = min(float(TB.FX_CAPS.ev), z0(u.get("evBuff")) + 10.0)   # issue 1650 Archived Evasion
@@ -3194,6 +3204,8 @@ func nemSig(kind: String) -> void:
 # R42 weaknesses found by triggering them: logged once, known for the rest of the run (no random draws)
 func nemTrip(k: String) -> void:
 	if B == null or B.get("nem") == null or not nemWeak(k): return
+	if B.get("nemExploited") == null: B["nemExploited"] = []   # issue 4049 Package 4A: track every Hunter weakness tripped this battle (including already-revealed ones)
+	if not B["nemExploited"].has(k): B["nemExploited"].append(k)
 	if B.get("nemFound") == null: B["nemFound"] = []
 	var rev = B["nem"].get("revealed") if B["nem"].get("revealed") != null else []
 	if B["nemFound"].has(k) or rev.has(k): return
@@ -3755,6 +3767,10 @@ func _guard_raw(t) -> float:
 	for x in near: aura = max(aura, float(z0(g(x.get("fx"), "guardAura"))))
 	if aura != 0.0: m *= 1.0 - aura
 	return m
+# issue 4049 Package 4A Tempered hullweave: first hull hit each ship suffers per round deals 25% less hull damage
+func weaveMul(t) -> float:
+	if B == null or t == null or t.get("side") != "player" or jt(t.get("isSq")) or rfx("armourweave") <= 0: return 1.0
+	return (1.0 - rfx("armourweave")) if t.get("weaveRound") != B["round"] else 1.0
 func ionOf(att, w) -> float:
 	var f = ownerFx(att)
 	return float(w["ion"] if jt(w.get("ion")) else 1) + z0(f.get("ionPlus")) + (z0(f.get("ionLance")) if w.get("k") == "lance" else 0)
@@ -3894,6 +3910,7 @@ func dmgMult(u, w, t, rear, first_rear := true) -> float:
 			if rfx("lastlight") > 0 and jt(B.get("lastlight")) and not jt(u.get("pflag")): m += rfx("lastlight")
 			if rfx("spotter") > 0 and t.get("spotMark") == B["round"]: m += rfx("spotter")
 			if jt(u.get("spillReady")): m += float(z0(g(u.get("fx"), "spill")))
+			if jt(u.get("coilSurge")) and rfx("coils") > 0: m += rfx("coils")   # issue 4049 Package 4A Hand-wound plasma coils
 			if jt(g(u.get("fx"), "chaser")) and not inArc(u, t, w["arc"]) and chaserArc(u, w, t): m -= float(g(u["fx"], "chaser"))
 		if rfx("flankmark") > 0 and t.get("flankMark") == B["round"]: m += rfx("flankmark")
 	var base: float = w["dmg"] * m
@@ -3933,7 +3950,7 @@ func _expectedVs_raw(u, w, t) -> Dictionary:
 	var raw: float = per * w["shots"] * hit
 	var ion = ionVs(u, w, t)
 	var absorbed := _expected_absorbed(raw, _expected_pierce(u, w), t["sh"][quad], ion)
-	var hull := _expected_hull(raw, absorbed, hitArmor(u, w, t), rear, braceMul(t), cmdTaken(t) * guardMul(t) * _pkg3aScreenMult(t))   # issue 1560: the same armour as the real hit (shred, gauss, acid seams); issue 4049 Package 3A: and its round 1 screen
+	var hull := _expected_hull(raw, absorbed, hitArmor(u, w, t), rear, braceMul(t), cmdTaken(t) * guardMul(t) * _pkg3aScreenMult(t) * weaveMul(t))   # issue 1560: the same armour as the real hit (shred, gauss, acid seams); issue 4049 Package 3A/4A: round 1 screen and Tempered hullweave
 	return {"hit": hit, "dmgMult": per, "raw": raw, "hull": hull, "shield": absorbed * ion, "quad": quad, "rear": rear}
 # the armour a hit meets: spines strip it (shredded), gauss ignores half of it, Voice T3a acid finds the seams below half hull
 func hitArmor(att, w, t) -> float:
@@ -4146,6 +4163,8 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	var hull: float = (through + shieldable) * (1.0 - armor_share)
 	hull *= braceMul(t)
 	hull *= cmdTaken(t) * guardMul(t) * _pkg3aScreenMult(t)   # issue 4049 Package 3A: the round 1 screen, the same factor as the forecasts
+	if hull > 0.0 and weaveMul(t) < 1.0:
+		hull *= weaveMul(t); t["weaveRound"] = B["round"]; flt(t, "Weave braced", "#c8e0b8", -24)   # issue 4049 Package 4A Tempered hullweave
 	if t.get("m3GuardR") != null and B != null and t["m3GuardR"] == B["round"]: hull *= 0.75   # issue 1650 Hardened Restoration
 	var esH = treeSkill("escorts")
 	if esH != null and att != null and jt(att.get("isSq")) and att["side"] == "enemy" and B != null and B.get("tr") != null and B["tr"].get("escortScreen") == B["round"]: hull *= max(0.0, 1.0 - float(esH["n"]))   # Reyes T3b
@@ -4220,6 +4239,11 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	if jt(of.get("pyre")) and not jt(t.get("isSq")) and t["hp"] < t["maxHp"] / 2.0: t["pyre"] = true
 	var hull_before := maxf(0.0, float(t["hp"]))
 	t["hp"] = t["hp"] - hull; att["dealt"] = att["dealt"] + hull
+	if t["side"] == "player" and not jt(t.get("isSq")) and t["hp"] > 0 and not jt(t.get("dead")) and rfx("lattice") > 0 and not jt(t.get("latticeUsed")) and t["shMax"] > 0 and sp0 > 0 and float(z0(t.get("shp"))) <= 0:
+		t["latticeUsed"] = 1   # issue 4049 Package 4A Lattice shield matrix: once per battle per ship, rebound 25% shields on break
+		t["shp"] = min(float(t["shMax"]), float(JSM.jsround(float(t["shMax"]) * rfx("lattice"))))
+		syncShields(t); flt(t, "Lattice surge", "#9fe3ff", -40)
+		logm(String(t["name"]) + " (Lattice surge: shields rebound to 25%).", "p")
 	if t["hp"] <= 0 and jt(t.get("treePrivate")) and t["side"] == "player" and not jt(t.get("m3Held")) and capM3("privateWing"): t["hp"] = 1; t["m3Held"] = 1; m3Fx(t, "privateWing", "the private wing holds together"); flt(t, "Held together", "#f0b35a", -24)   # issue 1650 Welded Together Again
 	var combat_hit := {}
 	if B != null and not jt(t.get("dead")):
@@ -8422,6 +8446,8 @@ func _useAbility_raw(u, arg = null) -> bool:
 		if ccH > 0:
 			_combat_hull(u, ccH, _combat_source(null, {}, "Cracked Coolant Manifold"))
 			flt(u, "Coolant burn", "#ff7a6e", -40)
+	if u["side"] == "player" and a != "launch" and rfx("coils") > 0:   # issue 4049 Package 4A Hand-wound plasma coils: active ability grants +20% weapon damage this turn
+		u["coilSurge"] = 1; flt(u, "Coil surge", "#ffe0a8", -36)
 	if jt(B.get("usage")) and u["side"] == "player": B["usage"]["ab"][u["ab"]] = z0(B["usage"]["ab"].get(u["ab"])) + 1
 	emit({"t": "ability", "unit": u["id"], "ab": a, "hex": arg.get("hex") if arg is Dictionary else null})
 	if a == "evasive":

@@ -221,7 +221,10 @@ static func nem_dossier(C) -> Array:
 	out.append(["text", "Weaknesses: " + ", ".join(PackedStringArray(ws))])
 	if N["adapt"].size() > 0:
 		var ad: Array = []
-		for a in N["adapt"]: ad.append("[b]" + str(C.nemAdaptName(a, N["fac"])) + "[/b] (" + str(C.nemAdaptDesc(a, N["fac"])).trim_suffix(".") + ")")
+		for a in N["adapt"]:
+			var why := str(C.nemAdaptWhyLine(a, N)).strip_edges().trim_suffix(".")
+			var desc := str(C.nemAdaptDesc(a, N["fac"])).trim_suffix(".")
+			ad.append("[b]" + str(C.nemAdaptName(a, N["fac"])) + "[/b] (" + desc + ("; learned: " + why if why != "" else "") + ")")
 		out.append(["text", "Adapted: " + ", ".join(PackedStringArray(ad))])
 	if _jt(N.get("last_beat")):
 		out.append(["text", str(C.nemPr(N)["He"]) + " remembers losing to your " + str(C.NEM_BEAT_WORD.get(N["last_beat"], N["last_beat"])) + "."])
@@ -392,7 +395,46 @@ static func stop(C, n) -> Dictionary:
 		var names: Array = []
 		for r in C.eliteRelicOffer(n): names.append(str(C.relicName(r)))
 		if not names.is_empty(): row["salvage_offer"] = names
+	if rw is Dictionary and rw.get("k") == "boon" and not done and C.PATRONS.has(rw.get("p")):
+		var prog := core_lane_progress(C, str(rw["p"]), t == "elite" or t == "boss" or nem_here)
+		if prog["hint"] != "": row["lane_hint"] = prog["hint"]
 	return row
+
+
+# Issue 4049 Package 4A: concise read-only duo & legendary progress for one Core on the map.
+static func core_lane_progress(C, p: String, is_elite: bool = false) -> Dictionary:
+	var R = C.RUN
+	if R == null or not C.PATRONS.has(p) or R.get("eatenCore") == p:
+		return {"held": 0, "leg_need": 0, "leg_ready": false, "duos": [], "hint": ""}
+	var short_n := str(C.PATRONS[p]["short"])
+	var held := 0
+	for b in C.or_(R.get("boons"), []):
+		if b is Dictionary and C.BOONS.has(b.get("id")) and C.BOONS[b["id"]].get("p") == p and not _jt(C.BOONS[b["id"]].get("leg")):
+			held += 1
+	var leg_id = null
+	for id in C.BOONS.keys():
+		if _jt(C.BOONS[id].get("leg")) and C.BOONS[id].get("p") == p:
+			leg_id = id; break
+	var kit: Dictionary = C.fleetKit()
+	var leg_open: bool = leg_id != null and not C.hasBoon(leg_id) and C.boonUseful(leg_id, kit)
+	var leg_need := maxi(0, 2 - held) if leg_open else 0
+	var leg_ready: bool = leg_open and held >= 2
+	var duos: Array = []
+	for did in C.boonOfferDuos(p):
+		duos.append(str(C.BOONS[did]["n"]))
+	var bits: Array = []
+	if leg_ready:
+		bits.append(short_n + (" legendary live" if is_elite else " legendary on elites"))
+	elif leg_open and leg_need == 1:
+		bits.append("1 more " + short_n + " opens legendary")
+	if not duos.is_empty():
+		var shown := duos.slice(0, 2)
+		bits.append(("Duo: " if not bits.is_empty() else "Duo live: ") + ", ".join(PackedStringArray(shown)))
+	return {"held": held, "leg_need": leg_need, "leg_ready": leg_ready, "duos": duos, "hint": " · ".join(PackedStringArray(bits))}
+
+
+static func lane_hint_line(row: Dictionary) -> String:
+	return str(row.get("lane_hint", ""))
 
 
 # The elite salvage preview as one line ("" when the stop has none).
@@ -461,21 +503,25 @@ static func sector_notes(C) -> Dictionary:
 		for f in [R["foes"][3], R["foes"][4]]:
 			if C.FACTIONS.has(f): rivals.append(str(C.FACTIONS[f]["n"]).trim_prefix("The "))
 	var cores: Array = []
+	var lane_hints: Array = []
 	for p in R["patrons"]:
 		if C.PATRONS.has(p):
 			var sy: float = C.favourOf(p)
 			var ti: int = C.favourTier(p)
 			var tn: String = str(C.FAVOUR_TIERS[ti]["n"])
 			var nx = C.FAVOUR_TIERS[ti + 1]["at"] if ti + 1 < C.FAVOUR_TIERS.size() else null
+			var prog := core_lane_progress(C, str(p), false)
+			if prog["hint"] != "" and not lane_hints.has(prog["hint"]):
+				lane_hints.append(prog["hint"])
 			cores.append({"id": p, "short": str(C.PATRONS[p]["short"]), "name": str(C.PATRONS[p]["n"]), "theme": str(C.PATRONS[p]["theme"]),
-				"sync": sy, "tier": ti, "tier_name": tn, "next_at": nx})
+				"sync": sy, "tier": ti, "tier_name": tn, "next_at": nx, "lane_hint": prog["hint"], "duos": prog["duos"], "held": prog["held"], "leg_need": prog["leg_need"]})
 	var heat: Array = []
 	if R.get("heat") is Array:
 		for kk in R["heat"]:
 			if C.HEAT.has(kk): heat.append({"n": str(C.HEAT[kk]["n"]), "d": str(C.HEAT[kk]["d"])})
 	return {"holder": str(F.get("n", "")), "holder_blurb": str(F.get("blurb", "")),
 		"cond_n": str(cond["n"]) if cond != null else "", "cond_d": condition_detail(C, cond),
-		"rivals": rivals, "cores": cores, "heat": heat, "heat_level": float(C.heatLevel(R["heat"])) if R.get("heat") is Array and R["heat"].size() > 0 else 0.0}
+		"rivals": rivals, "cores": cores, "lane_hints": lane_hints, "heat": heat, "heat_level": float(C.heatLevel(R["heat"])) if R.get("heat") is Array and R["heat"].size() > 0 else 0.0}
 
 
 # The faction action in one line: its name, what it does, its cost in short words, and whether it is used this sector or

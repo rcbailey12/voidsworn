@@ -34,7 +34,7 @@ var REGION_BIOME; var ROCK_KINDS; var DEEP_MAPS; var FAC_MAP; var BEVENTS; var K
 var ABILITIES; var ARC_NAME; var NODE_INFO; var NODE_MODS; var ARCHETYPES; var SHAPES; var REWARD_DEF; var MAP_NAME; var WIN_TITLE
 var LEGACY; var CMD_TEXT; var CAUSE_WORD; var RUN_FACTIONS
 var NEM_TRAITS; var NEM_PERSONA; var NEM_FAC; var NEM_ADAPT_FAC; var NEM_LINES; var NEM_BEAT_WORD; var ARC_VARIANT; var NEM_VOICE; var NEM_BEAT_COUNTER
-var NEM_WEAK; var NEM_ADAPT; var NEM_CLOCK; var FAC_VERBS; var WING_PERKS; var WING_XP; var EVENT_FALLBACK; var FAC_GATES; var KIND_WORD; var CINDER_PRIZES; var CINDER_FIRST_RUN
+var NEM_WEAK; var NEM_ADAPT; var NEM_CLOCK; var FAC_VERBS; var WING_PERKS; var WING_XP; var EVENT_FALLBACK; var FAC_GATES; var KIND_WORD; var CINDER_PRIZES; var CINDER_FIRST_RUN; var CORE_EAT_FX
 
 # ---------------- state ----------------
 var META: Dictionary = {}
@@ -84,7 +84,7 @@ var tel_log: Array = []     # a slim run log (events only), kept with the save; 
 # ======================= setup =======================
 # Every table the campaign reads. load_tables refuses to start when one is missing, and export_campaign.js fails when the oracle
 # lacks one (it also scans the campaign scripts for every TB table they read, so a new table cannot slip past this list).
-const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CMD_TEXT", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
+const REQUIRED_TABLES = ["ABILITIES", "ADMIRALS", "ARCHETYPES", "ARC_NAME", "ARC_VARIANT", "ASPECTS", "BEVENTS", "BOONS", "BOON_D", "BOON_FX", "BOON_NEED", "BOSS_DMG", "BOSS_ENC", "BOSS_FAC", "BOSS_SCALE", "CAPTAINS", "CAUSE_WORD", "CINDER_FIRST_RUN", "CINDER_PRIZES", "CMD_TEXT", "CORE_EAT_FX", "CORE_EAT_HULL", "DEEP_MAPS", "ENCOUNTERS", "ENC_POOL", "ENC_SPECIAL", "EVENTS", "EVENT_FALLBACK", "FACTIONS", "FAC_GATES", "FAC_MAP", "FAC_REGION", "FAC_VERBS", "FAC_WNAMES", "FAC_WTRAIT", "FAVOUR_TIERS", "FNAMES", "FX_CAPS", "HEAT", "HULLS", "HULL_VARIANTS", "KILL_CAUSES", "KIND_WORD", "LEGACY", "MAP_NAME", "MASTERY_PERKS", "LINEAGE_XP", "LINEAGE_TREES", "CAPSTONE_MASTERY_PERKS", "CAPSTONE_MASTERY_FX", "MASTERY_I_FX", "MODULES", "MOD_NAMES", "MOD_NEED", "MORE_SHIP_NAMES", "NEM_ADAPT", "NEM_ADAPT_FAC", "NEM_BEAT_WORD", "NEM_CLOCK", "NEM_FAC", "NEM_LINES", "NEM_PERSONA", "NEM_TRAITS", "NEM_VOICE", "NEM_WEAK", "NODE_INFO", "NODE_MODS", "PATRONS", "PERKS", "RAMP", "RANKS", "RANK_XP", "RARITY", "REGIONS", "REGION_BIOME", "RELICS", "RELIC_NAMES", "REWARD_DEF", "ROCK_KINDS", "RUN_FACTIONS", "RUN_WORD", "SECTOR_CONDS", "SECTOR_POOL", "SHAPES", "SHIP_NAMES", "TREE_FX", "W", "WING_PERKS", "WING_XP", "WIN_TITLE", "WTRAITS", "LATE_SHOP", "CULLET", "BIO_KILL"]
 func load_tables(path: String = TABLES_PATH) -> String:
 	flush_async_saves()
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -119,6 +119,7 @@ func load_tables(path: String = TABLES_PATH) -> String:
 	NEM_WEAK = TB.NEM_WEAK; NEM_ADAPT = TB.NEM_ADAPT; NEM_CLOCK = TB.NEM_CLOCK; FAC_VERBS = TB.FAC_VERBS; WING_PERKS = TB.WING_PERKS; WING_XP = TB.WING_XP
 	EVENT_FALLBACK = TB.EVENT_FALLBACK; FAC_GATES = TB.FAC_GATES; KIND_WORD = TB.KIND_WORD
 	CINDER_PRIZES = TB.CINDER_PRIZES; CINDER_FIRST_RUN = TB.CINDER_FIRST_RUN   # R78 Q9: captured Hegemony and Eclipse hulls at the Crusade yards from run 3
+	CORE_EAT_FX = TB.CORE_EAT_FX
 	META = defaultMeta(); META["backfilled"] = 1; META["wonFix41"] = 1   # a fresh Godot profile has no browser history to back-fill
 	return ""
 static func _dec(v):
@@ -526,7 +527,7 @@ func repairRunIds(r) -> Variant:
 			if R.get("summary") is Dictionary: _migrate_report(R["summary"], r)
 			else: R["summary"] = {}
 		else:
-			if not (R.get("stage") in ["prize", "salvage", "victory", "pick", "relic", "promo"]): R["stage"] = "promo"
+			if not (R.get("stage") in ["prize", "salvage", "victory", "pick", "bonusBoon", "relic", "promo"]): R["stage"] = "promo"
 			var pz = []
 			if R.get("prizes") is Array:
 				for p in R["prizes"]:
@@ -550,6 +551,15 @@ func repairRunIds(r) -> Variant:
 					for o in R["boonOffer"]:
 						if not (o is Dictionary) or not BOONS.has(o.get("id")): bad = true
 				if bad: R["boonOffer"] = null
+			if R.get("bonusBoon") != null:
+				if not (R["bonusBoon"] is Dictionary) or not PATRONS.has(R["bonusBoon"].get("p")):
+					R.erase("bonusBoon"); R.erase("bonusBoonOffer")
+			if R.get("bonusBoonOffer") != null:
+				var bad_bb = not (R["bonusBoonOffer"] is Array)
+				if not bad_bb:
+					for o in R["bonusBoonOffer"]:
+						if not (o is Dictionary) or not BOONS.has(o.get("id")): bad_bb = true
+				if bad_bb: R["bonusBoonOffer"] = null
 			if R.get("modOffer") != null:
 				var bad2 = not (R["modOffer"] is Array) or R["modOffer"].is_empty()
 				if not bad2:
@@ -1022,6 +1032,8 @@ func _ship_kit(hull: Dictionary, d: Dictionary) -> Dictionary:
 	if _hull_can_brace(hull): k["brace"] = 1
 	if jt(hull.get("hangar")): k["carrier"] = 1
 	if jt(d["hangar"]): k["sq"] = 1
+	if jt(TB["RAM_FAC"].get(hull.get("fac"))) or hull.get("ab") == "overburn" or jt(d["fx"].get("ramPct")) or jt(d["fx"].get("ramGuard")) or (RUN != null and RUN.get("relics") is Array and RUN["relics"].has("ram")):
+		k["ram"] = 1
 	return k
 
 # The offer card explains an existing pick. Only the kit is shared with offer eligibility:
@@ -1114,15 +1126,22 @@ func rollBoonOffer(p, minR) -> Array:
 	ensurePatrons()
 	var s = RUN["sector"] if RUN != null else 1
 	var pool = boonOfferPool(p); var out = []
-	while out.size() < 3 and not pool.is_empty():
+	# Issue 4049 Package 4A: Core offer floor draws up to 2 cards from speaker Core p first, eliminating 0/3 misses.
+	var own = pool.filter(func(id): return BOONS[id].get("p") == p)
+	var other = pool.filter(func(id): return BOONS[id].get("p") != p)
+	while out.size() < 2 and not own.is_empty():
+		var at = int(floor(rnd() * own.size()))
+		var id = own[at]; own.remove_at(at); out.append({"id": id, "r": rollRarity(minR, s, BOONS[id]["p"])})
+	var rest = own + other
+	while out.size() < 3 and not rest.is_empty():
 		var total = 0
-		for id in pool: total += 3 if BOONS[id].get("p") == p else 1
+		for id in rest: total += 3 if BOONS[id].get("p") == p else 1
 		var x = rnd() * total; var at = 0
-		while at < pool.size() - 1:
-			var weight = 3 if BOONS[pool[at]].get("p") == p else 1
+		while at < rest.size() - 1:
+			var weight = 3 if BOONS[rest[at]].get("p") == p else 1
 			if x < weight: break
 			x -= weight; at += 1
-		var id = pool[at]; pool.remove_at(at); out.append({"id": id, "r": rollRarity(minR, s, BOONS[id]["p"])})
+		var id = rest[at]; rest.remove_at(at); out.append({"id": id, "r": rollRarity(minR, s, BOONS[id]["p"])})
 	var duos = boonOfferDuos(p); var L = legendaryFor(p, minR); var special = null
 	if L != null: special = {"id": pick(duos), "r": 0} if (not duos.is_empty() and rnd() < 0.45) else {"id": L, "r": 3}
 	elif not duos.is_empty() and (out.size() < 3 or rnd() < 0.45): special = {"id": pick(duos), "r": 0}
@@ -1219,11 +1238,14 @@ func derive(ship: Dictionary) -> Dictionary:
 	for p in ship["cap"]["perks"]:
 		if PERKS.has(p): lst.append(PERKS[p]["fx"])
 	lst += asp
+	if RUN != null and jt(RUN.get("eatenCore")) and factionOfTpl(ship["tpl"]) == "chorus":   # issue 4049 Package 4A: 6 distinct Core-specific mutations (mirrors rules.gd derive)
+		var eat_row = CORE_EAT_FX.get(RUN["eatenCore"]) if CORE_EAT_FX is Dictionary else null
+		if eat_row is Dictionary and eat_row.get("fx") is Dictionary: lst.append(eat_row["fx"])
+		else: lst.append({"hpPct": float(TB.CORE_EAT_HULL)})
 	var fx = sumFx(lst)
 	var mk = float(ship["mk"]) if jt(ship.get("mk")) else 1.0
 	var mm = 1.0 + MK_STEP * (mk - 1.0)   # issue 4049 Package 2A: each Mark adds 20% hull, shields and damage (class refit tracks merged in)
-	var eat = float(TB.CORE_EAT_HULL) if (RUN != null and jt(RUN.get("eatenCore")) and factionOfTpl(ship["tpl"]) == "chorus") else 0.0   # R78 Q15: an eaten core grows every Chorus ship, new ships included
-	var maxHp = jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct"))) + eat))
+	var maxHp = jsround(float(t["hp"]) * mm * (1.0 + float(z0(fx.get("hpPct")))))
 	var ws = []
 	for e in t["w"]: ws.append(mkWeapon(e[0], e[1], fx))
 	return {
@@ -1348,12 +1370,16 @@ func _is_late_sector3() -> bool:
 	var node = findNode(id) if id != null else null
 	# Last two stops before the sector flagship, including the flagship column.
 	return node != null and int(node["col"]) >= RUN["map"]["cols"].size() - 3
-# no shield relic for a shieldless fleet; R1 (relics synthesis fix 4): none that can never act: the coils with no ability in the fleet,
+# Issue 4049 Package 4A: pure-economy auto-pick relics retired from elite/boss/shop drop pools (kept in RELICS for older saves; ledger2 stays in elite/boss pools).
+const RETIRED_RELIC_POOL := ["ledger", "logbook", "salvage"]
+func relicInDropPool(r) -> bool:
+	return RELICS.has(r) and not RETIRED_RELIC_POOL.has(r)
+# no shield relic for a shieldless fleet; R1 (relics synthesis fix 4): none that can never act: the coils with no active ability in the fleet,
 # the logbook when every captain is at the top rank or at the end of sector 3, the chalked roll for a lone ship
 func relicUseful(r) -> bool:
 	var F = RUN["fleet"] if RUN != null and RUN.get("fleet") is Array else []
 	if r == "lattice": return jt(fleetKit().get("shields"))
-	if r == "coils": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")))
+	if r == "coils": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")) and HULLS[s["tpl"]].get("ab") != "launch")
 	if r == "logbook":
 		if _is_late_sector3(): return false
 		return _logbook_ranks_open()
@@ -1362,7 +1388,7 @@ func relicUseful(r) -> bool:
 	if r == "spotter": return F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "launch")
 	if r == "lastlight": return F.size() > 1
 	if r == "coolant": return F.any(func(s): return HULLS.has(s["tpl"]) and jt(HULLS[s["tpl"]].get("ab")) and HULLS[s["tpl"]].get("ab") != "launch")
-	if r == "ram": return RUN != null and (jt(TB["RAM_FAC"].get(RUN.get("fac"))) or F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "overburn"))
+	if r == "ram": return RUN != null and (jt(TB["RAM_FAC"].get(RUN.get("fac"))) or jt(fleetKit().get("ram")) or F.any(func(s): return HULLS.has(s["tpl"]) and HULLS[s["tpl"]].get("ab") == "overburn"))
 	return true
 # the Logbook can still teach a captain: one below the top rank
 func _logbook_ranks_open() -> bool:
@@ -1411,7 +1437,7 @@ func fitBlock(sh, m) -> String:
 func randomRelic() -> Variant:
 	var pool = []
 	for r in RELICS.keys():
-		if not RUN["relics"].has(r) and relicUseful(r): pool.append(r)
+		if not RUN["relics"].has(r) and relicInDropPool(r) and relicUseful(r): pool.append(r)
 	return pick(pool) if pool.size() > 0 else null
 
 # Issue 4049 Package 3A: each elite stop's two-piece salvage offer is rolled with the map and shown on it, so a route can aim at
@@ -1444,8 +1470,11 @@ func _pkg3a_shuffle(pool: Array, stream) -> void:
 # Whether piece r may be offered at a stop in sector s, column col: relicUseful, except that the Logbook goes by the stop's own
 # column (none from late_col on in Sector 3: the last two stops before the flagship and its own), not by where the fleet is.
 # genSector(3) runs while the fleet still sits on the Sector 2 flagship's stop, which relicUseful would read as late Sector 3.
+func _logbook_col_ok(s: int, col: int, late_col: int) -> bool:
+	return not (s == 3 and col >= late_col) and _logbook_ranks_open()
 func _pkg3a_relic_ok(r, s: int, col: int, late_col: int) -> bool:
-	if r == "logbook": return not (s == 3 and col >= late_col) and _logbook_ranks_open()
+	if not relicInDropPool(r): return false
+	if r == "logbook": return _logbook_col_ok(s, col, late_col)
 	return relicUseful(r)
 
 # The salvage a stop offers under the pack, read without a random draw so the map, the hover, the lock and the win agree.
@@ -1903,6 +1932,14 @@ func genSector(s: int) -> Dictionary:
 		if cand.size() > 0:
 			var nf = pick(cand); nf["type"] = "drydock"   # the mid-sector repair stop (issue 4049 Package 2A: was Field repairs)
 	_rebalance_sector_types(cols)
+	# Issue 4049 Package 4A: guarantee a late Sector 3 Shipyard / Growth Cradle before the Final Boss (within max_c5 so forks stay distinct).
+	if s == 3:
+		var c5s: Array = cols[COLS - 2]
+		var target_yards := maxi(1, mini(cols[COLS - 3].size(), ceili(float(c5s.size()) * 0.5)))
+		for stop in c5s:
+			if _col_type_count(c5s, "shipyard") >= target_yards: break
+			if stop["type"] != "shipyard":
+				stop["type"] = "shipyard"
 	var style_roll := route_rng.rnd()
 	var route_style := "split" if style_roll < 0.38 else ("branch" if style_roll < 0.72 else "merge")
 	var prev_cut := -1
@@ -2090,6 +2127,11 @@ func coreEatEligible() -> Array:
 	for p in PATRONS.keys():
 		if favourTier(p) < synced and not eatsCoreBoon({"id": RUN.get("giftBoon")}, p): out.append(p)
 	return out
+func coreEatInfo(p) -> Dictionary:
+	return CORE_EAT_FX[p] if (p != null and CORE_EAT_FX is Dictionary and CORE_EAT_FX.has(p)) else {"n": "Carapace growth", "d": "+10% carapace across bio-ships.", "fx": {"hpPct": float(TB.CORE_EAT_HULL)}}
+func coreEatDesc(p) -> String:
+	var info := coreEatInfo(p)
+	return str(info["n"]) + ": " + str(info["d"])
 func coreEatDue() -> bool:
 	return RUN != null and RUN["fac"] == "chorus" and float(RUN["sector"]) == 3.0 and not jt(RUN.get("eatCoreSeen")) and not coreEatEligible().is_empty()
 func eatsCoreBoon(b, p) -> bool:
@@ -2623,9 +2665,37 @@ func ACT_backToSetup() -> void:
 	META["stats"]["runs"] = max(0.0, float(z0(META["stats"].get("runs"))) - 1.0)
 	RUN = null; SAVED_RUN = null; persist_save()
 	admiralScreen()
+# Issue 4049 Package 4A: picking a Flagship Aspect guarantees its matching Core is in RUN["patrons"] from Jump 1.
+const ASPECT_CORE := {"ram": "rook", "lancer": "star", "hive": "hunger", "storm": "storm", "bulwark": "iron", "admiral": "ember"}
+func _pair_aspect_core(k: String) -> void:
+	if RUN == null: return
+	var core = ASPECT_CORE.get(k)
+	if core == null or not PATRONS.has(core): return
+	ensurePatrons()
+	var patrons: Array = RUN["patrons"]
+	if patrons.has(core) or patrons.is_empty(): return
+	var keep := {}
+	var gift = RUN.get("giftBoon")
+	if gift != null and BOONS.has(gift) and jt(BOONS[gift].get("p")):
+		keep[BOONS[gift]["p"]] = true
+	for b in or_(RUN.get("boons"), []):
+		if b is Dictionary and BOONS.has(b.get("id")) and jt(BOONS[b["id"]].get("p")):
+			keep[BOONS[b["id"]]["p"]] = true
+	var slot := patrons.size() - 1
+	for i in range(patrons.size() - 1, -1, -1):
+		if not keep.has(patrons[i]):
+			slot = i; break
+	var displaced = patrons[slot]
+	patrons[slot] = core
+	if RUN.get("map") is Dictionary and RUN["map"].get("cols") is Array:
+		for col in RUN["map"]["cols"]:
+			for n in col:
+				if n is Dictionary and n.get("rw") is Dictionary and n["rw"].get("k") == "boon" and n["rw"].get("p") == displaced:
+					n["rw"]["p"] = core
 func ACT_pickAspect(k: String) -> void:
 	if RUN == null or not _aspect_allowed(k, ensureFlagship()): return
 	changeFleet(_set_aspect.bind(k))
+	_pair_aspect_core(k)
 	tel("aspect_pick", {"id": k})
 	introModal()
 func introModal() -> void:
@@ -3289,8 +3359,14 @@ func shipyardStock(n: Dictionary) -> Dictionary:
 		if not own.has(e): own.append(e)
 	# The standard hulls skip the four-point Prism when mapped by command cost.
 	if RUN["fac"] == "ithar" and not own.has("i_song"): own.append("i_song")
+	# Issue 4049 Package 4A: Chorus can grow a 2nd Carrier Pod at high CP without requiring u_carrier meta unlock.
+	if RUN["fac"] == "chorus" and (commandCap() >= 10.0 or float(RUN["sector"]) >= 2.0) and not own.has("b_brood"):
+		own.append("b_brood")
 	hulls = own
-	var pickH = ssort(shuffle(hulls.duplicate()).slice(0, 3), func(a, b): return float(or_(HULLS[a].get("cp"), 1)) - float(or_(HULLS[b].get("cp"), 1)))
+	var picked_hulls: Array = shuffle(hulls.duplicate()).slice(0, 3)
+	if RUN["fac"] == "chorus" and float(RUN["sector"]) >= 3.0 and hulls.has("b_brood") and not picked_hulls.has("b_brood") and not picked_hulls.is_empty():
+		picked_hulls[picked_hulls.size() - 1] = "b_brood"
+	var pickH = ssort(picked_hulls, func(a, b): return float(or_(HULLS[a].get("cp"), 1)) - float(or_(HULLS[b].get("cp"), 1)))
 	for h in pickH.duplicate():
 		for vid in HULL_VARIANTS.keys():
 			if HULL_VARIANTS[vid]["base"] == h and variantOwned(vid): pickH.insert(pickH.find(h) + 1, vid)
@@ -3302,7 +3378,7 @@ func shipyardStock(n: Dictionary) -> Dictionary:
 func lateStock(n: Dictionary) -> Dictionary:
 	var pool = []
 	for r in RELICS.keys():
-		if not RUN["relics"].has(r) and relicUseful(r) and not TB["LATE_SHOP"]["skip"].has(r): pool.append(r)
+		if not RUN["relics"].has(r) and relicInDropPool(r) and relicUseful(r) and not TB["LATE_SHOP"]["skip"].has(r): pool.append(r)
 	pool.sort()
 	var k = (int(z0(n.get("col"))) * 7 + int(RUN["stats"]["battles"]) * 3) % pool.size() if pool.size() > 0 else 0
 	return {"relics": [pool[k], pool[(k + 1) % pool.size()]] if pool.size() > 1 else pool.duplicate(), "bought": [], "cp": false}
@@ -4203,6 +4279,42 @@ func nemAdaptWhy(a, fac) -> String:
 # #282: the sector modal's adaptation reason, through nemSay with the commander who adapted (the outgoing one)
 func nemAdaptWhyLine(a, N) -> String:
 	return nemSay(nemAdaptWhy(a, N.get("fac") if jt(N) else null), N)
+# Issue 4049 Package 4A: clear sector-transition announcement of what the Hunter learned from your fleet.
+func nemAdaptAnnounce(a, N) -> String:
+	if a == null or not jt(N): return ""
+	var fac = N.get("fac")
+	var who := nemFull(N)
+	var aname := nemAdaptName(a, fac)
+	var why := nemAdaptWhyLine(a, N).strip_edges().trim_suffix(".")
+	var desc := nemAdaptDesc(a, fac).strip_edges()
+	if why != "":
+		var clause := ("from " + why) if why.ends_with("own way of war") else ("because " + why)
+		return nemSay(who + " adapted (" + aname + ") " + clause + ". " + desc, N)
+	return nemSay(who + " adapted (" + aname + "). " + desc, N)
+func _core_boon_count(p) -> int:
+	var n := 0
+	for b in or_(RUN.get("boons") if RUN != null else null, []):
+		if b is Dictionary and BOONS.has(b.get("id")):
+			var B0 = BOONS[b["id"]]
+			if B0.get("p") == p or (jt(B0.get("duo")) and B0["duo"].has(p)): n += 1
+	return n
+# Issue 4049 Package 4A: strongest synced active Core for Hunter revealed-weakness payoff (skips eaten Core).
+func strongestSyncedCore() -> Variant:
+	ensurePatrons()
+	var eaten = RUN.get("eatenCore") if RUN != null else null
+	var cands: Array = []
+	for p in or_(RUN.get("patrons") if RUN != null else null, []):
+		if PATRONS.has(p) and p != eaten and not cands.has(p): cands.append(p)
+	if cands.is_empty():
+		for p in PATRONS.keys():
+			if p != eaten: cands.append(p)
+	if cands.is_empty(): return null
+	var best = cands[0]; var best_sy := favourOf(best); var best_bn := _core_boon_count(best)
+	for i in range(1, cands.size()):
+		var p = cands[i]; var sy := favourOf(p); var bn := _core_boon_count(p)
+		if sy > best_sy or (sy == best_sy and bn > best_bn):
+			best = p; best_sy = sy; best_bn = bn
+	return best
 # #121 (R101): his own lines from NEM_VOICE, through nemSay. A pool's line is chosen without the rules PRNG: the pick turns with how many
 # times you have met and hurt him and with the sector. Every faction has a table (#395 added the Sunward Crusade); a faction without one would say nothing new and keep NEM_LINES.
 func nemPersonaVoice(N) -> Variant:
@@ -4278,6 +4390,20 @@ func nemAfterBattle(result: String, flagDead: bool, o: Dictionary = {}) -> Array
 		N["gloat"] = "retreat"; out.append(nemSay("You pull back. " + nemFull() + " holds the field, and the meeting still waits.", N)); return out
 	N["met"] = RUN["sector"]; RUN["nemStrike"] = false; RUN["nemClock"] = 0; var back = false   # #121: any meeting resets the run's clock and strike
 	if result == "win":
+		# Issue 4049 Package 4A: beating the Hunter by exploiting a revealed weakness grants a bonus protocol from your strongest synced Core.
+		var rev_before: Array = or_(N.get("revealed"), []).duplicate()
+		var trig_raw = o.get("exploited") if o.has("exploited") else o.get("found")
+		var hit_revealed: Array = []
+		if trig_raw is Array:
+			for k in trig_raw:
+				if N["weak"].has(k) and rev_before.has(k) and not hit_revealed.has(k):
+					hit_revealed.append(k)
+		if not hit_revealed.is_empty():
+			var pay_core = strongestSyncedCore()
+			if pay_core != null and PATRONS.has(pay_core):
+				W["nemWeakPayoff"] = {"p": pay_core, "min": 1, "weak": hit_revealed}
+				var wnames := ", ".join(PackedStringArray(hit_revealed.map(func(k): return BattleAPI.nem_entry_name(NEM_WEAK, k, N["fac"]))))
+				out.append("Weakness exploited (" + wnames + "): bonus protocol from " + str(PATRONS[pay_core]["n"]) + ".")
 		N["beaten"] = float(N["beaten"]) + 1; N["gloat"] = null
 		if jt(o.get("beat")):
 			N["last_beat"] = o["beat"]; nemBeatTeach(o["beat"])
@@ -5154,11 +5280,17 @@ func rewardFlow(summary: Dictionary) -> void:
 	if extract_bonus > 0.0:
 		var ex_line := "Clean extraction: +" + numstr(extract_bonus) + " " + hullWord() + " in the pay."
 		extra = ex_line if extra == "" else (extra + " " + ex_line)
+	var bonus_boon = null
+	if summary.get("nemWeakPayoff") is Dictionary and PATRONS.has(summary["nemWeakPayoff"].get("p")):
+		var bp = summary["nemWeakPayoff"]["p"]
+		bonus_boon = {"p": bp, "min": z0(summary["nemWeakPayoff"].get("min", 1))}
+		var bb_line := "Bonus protocol: " + str(PATRONS[bp]["n"]) + " (Hunter weakness exploited)."
+		extra = bb_line if extra == "" else (extra + " " + bb_line)
 	W["rewardCfg"] = cfg; W["rw"] = rw; W["boonOffer"] = null; W["modOffer"] = null
 	if cfg["kind"] == "elite" and balancePackOn() and node != null and node.get("relicOffer") is Array and not jt(cfg.get("queuedFollowup")):
 		W["relicChoice"] = eliteRelicOffer(node)   # issue 4049 Package 3A: the pair the map showed
 	elif cfg["kind"] == "elite" or cfg["kind"] == "boss":
-		W["relicChoice"] = shuffle(RELICS.keys().filter(func(r): return not RUN["relics"].has(r) and relicUseful(r))).slice(0, 3 if cfg["kind"] == "boss" else 2)
+		W["relicChoice"] = shuffle(RELICS.keys().filter(func(r): return not RUN["relics"].has(r) and relicInDropPool(r) and relicUseful(r))).slice(0, 3 if cfg["kind"] == "boss" else 2)
 	else: W["relicChoice"] = []
 	var wr = []
 	for w in or_(summary.get("wrecks"), []):
@@ -5167,6 +5299,7 @@ func rewardFlow(summary: Dictionary) -> void:
 	var prizes = or_(summary.get("prizes"), []).filter(func(p): return p != null and HULLS.has(p.get("tpl")))
 	RUN["reward"] = {"kind": cfg["kind"], "node": cfg.get("node"), "rw": rw, "relics": W["relicChoice"], "wrecks": W["wrecks"], "prizes": prizes,
 		"stage": "prize" if prizes.size() > 0 else ("salvage" if W["wrecks"].size() > 0 and not salvageIsCashOnly(W["wrecks"]) else "victory"), "boonOffer": null, "modOffer": null}
+	if bonus_boon != null: RUN["reward"]["bonusBoon"] = bonus_boon
 	if jt(cfg.get("queuedFollowup")): RUN["reward"]["queuedFollowup"] = true
 	var debrief := beat3Debrief()
 	if debrief != "": RUN["beat3DebriefSeen"] = true
@@ -5437,7 +5570,7 @@ func ACT_rewardNext(choice: String = "") -> void:
 			opts = shuffle(modulePool()).slice(0, 3)
 			if opts.is_empty():
 				W["modOffer"] = null
-				relicStep()
+				bonusBoonStep()
 				return
 			if reward != null:
 				reward["modOffer"] = opts
@@ -5446,7 +5579,7 @@ func ACT_rewardNext(choice: String = "") -> void:
 		var acts = []
 		for m in opts: A(acts, "takeMod", m)
 		show_modal("mod", {"opts": opts}, acts); return
-	relicStep()
+	bonusBoonStep()
 func _refit_fitted_notice(module_id, ship: Dictionary) -> void:
 	toast(modName(module_id) + " fitted onto " + ship_with_article(str(ship["name"])) + ".")
 
@@ -5462,37 +5595,62 @@ func ACT_takeMod(m: String, uid := "") -> void:
 		changeShip(ship, _push_mod.bind(m))
 		_refit_fitted_notice(m, ship)
 	tel("reward_pick", {"k": "mod", "id": m})
-	close_modal(); relicStep()
-func boonStep(p, minR) -> void:
+	close_modal(); bonusBoonStep()
+func bonusBoonStep() -> void:
+	var R = RUN.get("reward") if RUN != null else null
+	if R != null and R.get("kind") == "story":
+		relicStep(); return
+	if R != null and R.get("bonusBoon") is Dictionary:
+		var bb: Dictionary = R["bonusBoon"]
+		R["stage"] = "bonusBoon"; R["boonOffer"] = null; R["modOffer"] = null; saveRun()
+		boonStep(bb.get("p"), z0(bb.get("min")), true)
+		return
+	relicStep()
+func boonStep(p, minR, is_bonus: bool = false) -> void:
 	if RUN != null and RUN.get("eatenCore") != null and RUN["eatenCore"] == p:   # issue 1384: campaign_run.js boonStep remaps an eaten core
 		for q in or_(RUN.get("patrons"), []):
 			if q != p:
 				p = q; break
 	if not PATRONS.has(p):
-		relicStep(); return
-	var offer = RUN["reward"]["boonOffer"] if (RUN.get("reward") != null and RUN["reward"].get("boonOffer") != null) else rollBoonOffer(p, minR)
+		if is_bonus:
+			if RUN.get("reward") != null: RUN["reward"].erase("bonusBoon"); RUN["reward"].erase("bonusBoonOffer")
+			relicStep()
+		else: bonusBoonStep()
+		return
+	var offer_key := "bonusBoonOffer" if is_bonus else "boonOffer"
+	var short_key := "bonusShortPaid" if is_bonus else "shortPaid"
+	var offer = RUN["reward"][offer_key] if (RUN.get("reward") != null and RUN["reward"].get(offer_key) != null) else rollBoonOffer(p, minR)
 	W["boonOffer"] = offer
-	if RUN.get("reward") != null and RUN["reward"].get("boonOffer") == null:
-		RUN["reward"]["boonOffer"] = offer; saveRun()
-	if offer.size() < 3 and not (RUN.get("reward") != null and jt(RUN["reward"].get("shortPaid"))):   # R1 (R64): a short offer pays 60 credits (biomass for Chorus), once per reward
+	if RUN.get("reward") != null and RUN["reward"].get(offer_key) == null:
+		RUN["reward"][offer_key] = offer; saveRun()
+	if offer.size() < 3 and not (RUN.get("reward") != null and jt(RUN["reward"].get(short_key))):   # R1 (R64): a short offer pays 60 credits (biomass for Chorus), once per reward
 		_add_currency(60.0)
 		if RUN.get("reward") != null:
-			RUN["reward"]["shortPaid"] = 1; saveRun()
+			RUN["reward"][short_key] = 1; saveRun()
 		if offer.size() > 0: toast("Only " + str(offer.size()) + " on offer: +60 " + hullWord() + ".")
 	if offer.size() == 0:
-		toast("Nothing left to offer. +60 " + hullWord() + "."); relicStep(); return
+		toast("Nothing left to offer. +60 " + hullWord() + ".")
+		if is_bonus:
+			if RUN.get("reward") != null: RUN["reward"].erase("bonusBoon"); RUN["reward"].erase("bonusBoonOffer")
+			relicStep()
+		else: bonusBoonStep()
+		return
 	var acts = []
 	for i in range(offer.size()): A(acts, "takeBoon", i)
-	A(acts, "boonReroll", str(p) + ":" + numstr(z0(minR)), boonRerollOk(p, minR))
-	show_modal("boon", {"patron": p, "offer": offer, "rerollCost": boonRerollCost()}, acts)
+	A(acts, "boonReroll", str(p) + ":" + numstr(z0(minR)) + (":1" if is_bonus else ""), boonRerollOk(p, minR, is_bonus))
+	var md_data := {"patron": p, "offer": offer, "rerollCost": boonRerollCost()}
+	if is_bonus: md_data["bonus"] = true
+	show_modal("boon", md_data, acts)
 # B4 step 3 (v54): reroll a boon offer once per reward for a price that grows each time you reroll in a run. Issue 4049 Package 2A
 # cut the decline-for-credits order (0% of picks): a protocol offer is always taken, and a short offer still pays its 60.
 func boonRerollCost() -> float: return 25.0 + 15.0 * float(z0(RUN.get("boonRerolls") if RUN != null else null))
 # R1 (RWD-6): no reroll (and no charge) when the core has nothing beyond what is already on offer
-func boonRerollOk(p = null, minR = null) -> bool:
-	if not (RUN != null and RUN.get("reward") != null and not jt(RUN["reward"].get("rerolled")) and shopCan(boonRerollCost())): return false
+func boonRerollOk(p = null, minR = null, is_bonus: bool = false) -> bool:
+	var rr_key := "bonusRerolled" if is_bonus else "rerolled"
+	var offer_key := "bonusBoonOffer" if is_bonus else "boonOffer"
+	if not (RUN != null and RUN.get("reward") != null and not jt(RUN["reward"].get(rr_key)) and shopCan(boonRerollCost())): return false
 	if p == null: return true
-	var cur = _offer_ids(or_(RUN["reward"].get("boonOffer"), []))
+	var cur = _offer_ids(or_(RUN["reward"].get(offer_key), []))
 	return boonOfferCan(p, minR).any(func(id): return not cur.has(id))
 func _offer_ids(off: Array) -> Array:
 	var o = []
@@ -5502,23 +5660,27 @@ func _all_old(off: Array, old: Array) -> bool:
 	for x in off:
 		if not old.has(x["id"]): return false
 	return true
-func boonReroll(p, minR) -> Variant:
-	if not boonRerollOk(p, minR): return null
-	shopPay(boonRerollCost()); RUN["boonRerolls"] = float(z0(RUN.get("boonRerolls"))) + 1; RUN["reward"]["rerolled"] = true
-	var old = _offer_ids(or_(RUN["reward"].get("boonOffer"), []))
+func boonReroll(p, minR, is_bonus: bool = false) -> Variant:
+	if not boonRerollOk(p, minR, is_bonus): return null
+	var rr_key := "bonusRerolled" if is_bonus else "rerolled"
+	var offer_key := "bonusBoonOffer" if is_bonus else "boonOffer"
+	shopPay(boonRerollCost()); RUN["boonRerolls"] = float(z0(RUN.get("boonRerolls"))) + 1; RUN["reward"][rr_key] = true
+	var old = _offer_ids(or_(RUN["reward"].get(offer_key), []))
 	var off = rollBoonOffer(p, minR)
 	var k = 0
 	while k < 4 and off.size() > 0 and _all_old(off, old):
 		off = rollBoonOffer(p, minR); k += 1
-	RUN["reward"]["boonOffer"] = off; return off
+	RUN["reward"][offer_key] = off; return off
 func ACT_boonReroll(a: String) -> void:
 	var parts = a.split(":"); var p = parts[0]; var m = (float(parts[1]) if parts.size() > 1 and parts[1].is_valid_float() else 0.0)
-	if boonReroll(p, m) == null: return
-	saveRun(); close_modal(); boonStep(p, m)
+	var is_bonus := parts.size() > 2 and parts[2] == "1"
+	if boonReroll(p, m, is_bonus) == null: return
+	saveRun(); close_modal(); boonStep(p, m, is_bonus)
 func _add_boon(o) -> void:
 	RUN["boons"] = or_(RUN.get("boons"), []); RUN["boons"].append({"id": o["id"], "r": z0(o.get("r"))})
 func ACT_takeBoon(a: String) -> void:
 	if modal_d == null or modal_d["kind"] != "boon": return
+	var was_bonus := bool(modal_d["data"].get("bonus", false))
 	var offer = or_(W.get("boonOffer"), []); var i = int(a)
 	var o = offer[i] if i >= 0 and i < offer.size() else null
 	if o == null: return
@@ -5535,7 +5697,11 @@ func ACT_takeBoon(a: String) -> void:
 		if t1 > t0: sync_notices.append("Core sync: " + str(PATRONS[p]["n"]) + " reached " + str(FAVOUR_TIERS[t1]["n"]) + " (" + numstr(favourOf(p)) + " sync). " + str(FAVOUR_TIERS[t1].get("d", "")))
 	if not sync_notices.is_empty(): toast(" ".join(PackedStringArray(sync_notices)))
 	tel("boon_pick", {"id": o["id"], "r": z0(o.get("r"))})
-	toast(str(BOONS[o["id"]]["n"]) + " gained."); close_modal(); relicStep()
+	toast(str(BOONS[o["id"]]["n"]) + " gained."); close_modal()
+	if was_bonus:
+		if RUN.get("reward") != null: RUN["reward"].erase("bonusBoon"); RUN["reward"].erase("bonusBoonOffer")
+		relicStep()
+	else: bonusBoonStep()
 func relicStep() -> void:
 	if RUN.get("reward") != null and RUN["reward"].get("kind") == "story":
 		RUN["reward"] = null; W["boonOffer"] = null; saveRun(); mapScreen(); return
@@ -5588,6 +5754,8 @@ func resumeReward() -> bool:
 	if R["stage"] == "pick":
 		if R.get("kind") == "mod" and W["rw"].get("k") == null: W["rw"] = {"k": "mod"}
 		ACT_rewardNext(); return true
+	if R["stage"] == "bonusBoon":
+		bonusBoonStep(); return true
 	if R["stage"] == "relic":
 		relicStep(); return true
 	promotionsStep(); return true
@@ -5623,7 +5791,8 @@ func _advance_sector() -> void:
 	saveRun(); mapScreen()
 	var acts = []; A(acts, "beat3" if float(RUN["sector"]) == 3 else "closeModal")
 	show_modal("sector", {"fac": RUN["map"]["fac"], "cond": sectorCond(), "region": RUN["map"].get("region"), "adapt": na if jt(prev) else null,
-		"adaptFac": prev.get("fac") if jt(prev) else null, "adaptWho": nemFull(prev) if jt(prev) else "", "adaptLine": nemAdaptLine(prev, na) if (jt(prev) and na != null) else "", "adaptWhy": nemAdaptWhyLine(na, prev) if (jt(prev) and na != null) else ""}, acts)
+		"adaptFac": prev.get("fac") if jt(prev) else null, "adaptWho": nemFull(prev) if jt(prev) else "", "adaptLine": nemAdaptLine(prev, na) if (jt(prev) and na != null) else "", "adaptWhy": nemAdaptWhyLine(na, prev) if (jt(prev) and na != null) else "",
+		"adaptAnnounce": nemAdaptAnnounce(na, prev) if (jt(prev) and na != null) else ""}, acts)
 
 # ======================= campaign3d.js: battles =======================
 func nodeSeeds(nodes: Array) -> int:
@@ -5825,7 +5994,10 @@ func finishBattle(result: String) -> void:
 			if jt(u.get("nemFlag")):
 				fl = u; break
 		var evasive = evs / max(1.0, float(pl.size())) >= 20
-		summary["nem"] = nemAfterBattle(result, fl != null and jt(fl.get("dead")) and not jt(fl.get("fled")), {"found": or_(B.get("nemFound"), []), "fled": jt(B.get("nemFled")), "beat": nemBeatOf(B.get("usage"), evasive), "cause": fl.get("killCause") if fl != null else null, "myFlagDead": B["units"].any(func(u): return jt(u.get("pflag")) and jt(u.get("dead")))})
+		W.erase("nemWeakPayoff")
+		summary["nem"] = nemAfterBattle(result, fl != null and jt(fl.get("dead")) and not jt(fl.get("fled")), {"found": or_(B.get("nemFound"), []), "exploited": or_(B.get("nemExploited"), []), "fled": jt(B.get("nemFled")), "beat": nemBeatOf(B.get("usage"), evasive), "cause": fl.get("killCause") if fl != null else null, "myFlagDead": B["units"].any(func(u): return jt(u.get("pflag")) and jt(u.get("dead")))})
+		if W.get("nemWeakPayoff") is Dictionary:
+			summary["nemWeakPayoff"] = W["nemWeakPayoff"]; W.erase("nemWeakPayoff")
 	elif result == "win" and jt(nemActive()):
 		var m = nemClockAdd(1)
 		if m != "": summary["nemWarn"] = m

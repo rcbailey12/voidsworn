@@ -862,10 +862,14 @@ func _advance_non_interactive(mode: String) -> void:
 				var cond = md.get("cond")
 				var cond_txt := (" | Condition: %s (%s)" % [str(cond.get("n", "")), str(cond.get("d", ""))]) if cond is Dictionary else ""
 				_push_recap("Advanced to Sector %d (%s space, +3 CP cap, 40%% fleet repair)%s." % [sec_n, fac_n, cond_txt])
-				if str(md.get("adaptLine", "")) != "":
-					_push_recap(str(md["adaptLine"]))
-				elif md.get("adapt") != null and str(md.get("adaptWho", "")) != "":
-					_push_recap("%s adapted (%s)." % [str(md["adaptWho"]), C.nemAdaptName(md["adapt"], md.get("adaptFac"))])
+				if md.get("adapt") != null and md.get("adaptFac") != null and C.nemCanReturn(md["adaptFac"]):
+					var ann := str(md.get("adaptAnnounce", "")).strip_edges()
+					if ann != "":
+						_push_recap("Hunter adapted: " + ann)
+					elif str(md.get("adaptWho", "")) != "":
+						_push_recap("%s adapted (%s)." % [str(md["adaptWho"]), C.nemAdaptName(md["adapt"], md.get("adaptFac"))])
+					if str(md.get("adaptLine", "")) != "":
+						_push_recap(str(md["adaptLine"]))
 				var next_act := str(acts[0][0]) if not acts.is_empty() else "closeModal"
 				C.act(next_act)
 				_drain_toasts()
@@ -2227,10 +2231,10 @@ func _build_modal_frame(md: Dictionary) -> Dictionary:
 
 		"eatCore":
 			title = "The Bio-Fleet Hungers (Chorus Sector 3 Choice)"
-			body.append("Consume one unsynced core for +10% carapace across all bio-ships (losing its protocols for this run), or refuse:")
+			body.append("Consume one unsynced core for a bio-fleet mutation (losing its protocols for this run), or refuse:")
 			for core in d.get("cores", []):
 				var cid := str(core)
-				opts.append(_camp_opt("eatCore", cid, "Eat %s | +10%% carapace run-wide, lose its protocols" % str(C.PATRONS[cid]["n"])))
+				opts.append(_camp_opt("eatCore", cid, "Eat %s | %s Lose its protocols." % [str(C.PATRONS[cid]["n"]), C.coreEatDesc(cid)]))
 			opts.append(_camp_opt("refuseCoreEat", "", "Refuse (keep all cores)"))
 
 		"sell":
@@ -2553,6 +2557,9 @@ func _format_map_node_option(n: Dictionary, intel) -> String:
 				"boon":
 					var pname := str(C.PATRONS.get(rw.get("p"), {}).get("short", "Core"))
 					bits.append("Reward: %s protocol" % pname)
+					var lhint := View.lane_hint_line(View.stop(C, n))
+					if lhint != "":
+						bits.append(lhint)
 				"mod": bits.append("Reward: Refit")
 				"cred": bits.append("Reward: Bonus %s" % C.hullWord())
 				"repair": bits.append("Reward: 25% repair")
