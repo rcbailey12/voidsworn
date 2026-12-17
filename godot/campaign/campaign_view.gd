@@ -42,6 +42,7 @@ static func header(C) -> Dictionary:
 		"jumps": int(m["cols"].size()),
 		"fights": int(float(C.z0(R["stats"].get("battles")))),
 		"map_trial": R.get("mapTrial") == true,
+		"balance_pack": C.balancePackOn(),
 		"holder_fac": str(m["fac"]),
 		"holder": str(F.get("n", "")),
 		"holder_blurb": str(F.get("blurb", "")),
@@ -326,7 +327,7 @@ static func stop(C, n) -> Dictionary:
 	var kw: String = CHORUS_STOPS[t] if is_ch and CHORUS_STOPS.has(t) else str(KIND_WORD.get(t, t))
 	var row := {"id": str(n["id"]), "kind": t, "kind_word": kw, "name": stop_name(C, n), "fight": fight, "done": done,
 		"fac": "", "fac_name": "", "rival": false, "what": "", "note": "", "objective": "", "arch": "", "arch_d": "", "mod": "", "mod_d": "",
-		"shape": "", "place": "", "reward": "", "reward_min": false, "nemesis": false}
+		"shape": "", "place": "", "reward": "", "reward_min": false, "nemesis": false, "elite_salvage": []}
 	if not fight:
 		if is_ch and t == "shipyard":
 			row["note"] = "grow, regrow, evolve"
@@ -383,7 +384,15 @@ static func stop(C, n) -> Dictionary:
 		row["reward"] = reward_label(C, rw) + (" (rare or better)" if _jt(rw.get("min")) else "")
 		row["reward_min"] = _jt(rw.get("min"))
 	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
-	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
+	var elite_preview: Array = []
+	if C.balancePackOn() and t == "elite" and not done and n.get("eliteSalvage") is Array:
+		for rid in n["eliteSalvage"]:
+			if C.RELICS.has(rid) and not C.RUN["relics"].has(rid):
+				elite_preview.append(str(C.relicName(rid)))
+	row["elite_salvage"] = elite_preview
+	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done:
+		var salvage_label := ("salvage (" + " / ".join(PackedStringArray(elite_preview)) + ")") if not elite_preview.is_empty() else "salvage"
+		row["reward"] = (str(row["reward"]) + " and " + salvage_label) if row["reward"] != "" else (salvage_label.substr(0, 1).to_upper() + salvage_label.substr(1))
 	return row
 
 

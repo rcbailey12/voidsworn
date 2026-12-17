@@ -242,6 +242,8 @@ func _cmd_start(args: Dictionary) -> int:
 	var persona := str(args.get("persona", "")).strip_edges()
 	var teaching := not bool(args.get("no-teaching", false))
 	var start_at_setup := bool(args.get("setup", false))
+	var raw_pack := str(args.get("balance-pack", OS.get_environment("BALANCE_PACK"))).strip_edges().to_lower()
+	var balance_pack_on := (raw_pack == "1" or raw_pack == CampaignScript.BALANCE_PACK_PKG3A)
 
 	# Fresh zero-meta profile
 	C.META = C.defaultMeta()
@@ -252,6 +254,7 @@ func _cmd_start(args: Dictionary) -> int:
 	C.seed_rng(seed_val & 0xFFFFFFFF)
 	C.picked_faction = fac
 	C.picked_admiral = adm
+	C.balance_pack_choice = balance_pack_on
 	_attach_story(true)
 	C.set_teaching_tips(teaching)
 
@@ -540,6 +543,7 @@ func _save_state(state_path: String) -> String:
 			"picked_faction": C.picked_faction,
 			"run_opt": C.run_opt,
 			"map_trial_choice": C.map_trial_choice,
+			"balance_pack_choice": C.balance_pack_choice,
 			"prog_tab": C.prog_tab,
 			"page": C.page,
 			"modal_d": C.modal_d,
@@ -649,6 +653,7 @@ func _load_state(state_path: String) -> String:
 	C.picked_faction = str(cs["picked_faction"])
 	C.run_opt = cs["run_opt"]
 	C.map_trial_choice = bool(cs["map_trial_choice"])
+	C.balance_pack_choice = bool(cs.get("balance_pack_choice", false))
 	C.prog_tab = str(cs["prog_tab"])
 	C.page = cs["page"]
 	C.modal_d = cs["modal_d"]
@@ -2538,7 +2543,15 @@ func _format_map_node_option(n: Dictionary, intel) -> String:
 				"cred": bits.append("Reward: Bonus %s" % C.hullWord())
 				"repair": bits.append("Reward: 25% repair")
 		if t == "elite" or is_nem:
-			bits.append("+Relic")
+			var pnames: Array = []
+			if C.balancePackOn() and t == "elite" and n.get("eliteSalvage") is Array:
+				for rid in n["eliteSalvage"]:
+					if C.RELICS.has(rid) and not C.RUN["relics"].has(rid):
+						pnames.append(str(C.relicName(rid)))
+			if not pnames.is_empty():
+				bits.append("+Salvage: %s" % " / ".join(PackedStringArray(pnames)))
+			else:
+				bits.append("+Relic")
 	else:
 		bits.append(str(C.NODE_INFO.get(t, {}).get("d", "")))
 	# Route lookahead (next stops reachable from this node)

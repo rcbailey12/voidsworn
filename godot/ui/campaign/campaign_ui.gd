@@ -1538,6 +1538,7 @@ func _run_opts_summary() -> String:
 	var hl = C.heatLevel(C.run_opt.get("heat", []))
 	if float(hl) > 0: bits.append("Threat " + C.numstr(hl))
 	if C.map_trial_choice: bits.append("experimental")
+	if C.balance_pack_choice: bits.append("difficulty pack")
 	return (": " + ", ".join(PackedStringArray(bits))) if not bits.is_empty() else ""
 const DRAWER_DIM := 0.75   # alpha of the HALO ink over the page behind the Run options drawer
 func _desk_drawer(host: Control) -> void:
@@ -1645,6 +1646,19 @@ func _run_options() -> Control:
 	var explanation := lbl("A test setting, not the tuned game. Try new battle maps, faster ships and longer gun ranges for this run.", 17, BONE2)
 	explanation.name = "TrialExplanation"
 	v.add_child(explanation)
+	var pack = CheckBox.new()
+	pack.name = "BalancePackToggle"
+	pack.text = "Difficulty & objective pack (3A)"
+	pack.add_theme_font_override("font", GS.medium())
+	pack.tooltip_text = "Opt-in balance test pack: tougher flagships and elites, contested objectives, slower post-battle patching, and retreat Hunter pressure. Applies to this whole run."
+	pack.add_theme_font_size_override("font_size", px(18))
+	pack.button_pressed = C.balance_pack_choice
+	pack.toggled.connect(func(on): C.act("optBalancePack", "1" if on else "0"))
+	pack.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	v.add_child(pack)
+	var pack_explanation := lbl("Opt-in balance test: protects enemy flagships in round 1, raises elite risk with map salvage previews, sharpens Relay, Breakthrough and bosses, trims free post-win repair to 7%, and adds +1 Hunter clock on retreat.", 17, BONE2)
+	pack_explanation.name = "BalancePackExplanation"
+	v.add_child(pack_explanation)
 	var cards = vbox(14); var o = C.page["data"]["opts"]; var id = C.picked_admiral; var a = C.ADMIRALS[id]   # issue 1217: stacked in the desk's drawer
 	if int(o["ml"]) >= 1:
 		var cv = card(false, 380); cv[1].add_child(lbl("Starting fleet", 20, BONE, font_semi))
@@ -2023,6 +2037,10 @@ func _briefing_column() -> Control:
 		var trial_status := _sheet_words("Test map package on", 17, GS.TEXT2)
 		trial_status.name = "MapTrialStatus"
 		upper.add_child(trial_status)
+	if H.get("balance_pack", false):
+		var pack_status := _sheet_words("Difficulty pack 3A on", 17, GS.TEXT2)
+		pack_status.name = "BalancePackStatus"
+		upper.add_child(pack_status)
 	var cond_t := _condition_line(S)
 	if cond_t != "":   # D2: "This sector: <effect>"; the condition's name and full rule are in the tooltip
 		var eff := cond_t.substr(cond_t.find(": ") + 2) if cond_t.find(": ") >= 0 else cond_t
@@ -2419,6 +2437,9 @@ func _route_fields(r: Dictionary) -> PackedStringArray:
 	if r["shape"] != "": where.append(r["shape"] + " board")
 	if r["place"] != "": where.append("at " + ("an " if r["place"].substr(0, 1) in ["a", "e", "i", "o", "u"] else "a ") + r["place"])
 	if where.size() > 0: parts.append(", ".join(PackedStringArray(where)).substr(0, 1).to_upper() + ", ".join(PackedStringArray(where)).substr(1) + ".")
+	var elite_salvage: Array = r.get("elite_salvage", [])
+	if not elite_salvage.is_empty():
+		parts.append("Salvage offer: " + " or ".join(PackedStringArray(elite_salvage)) + ".")
 	var dg: Dictionary = r.get("danger", {})
 	if r["fight"] and not dg.is_empty():
 		var t = "%s (estimate), about %d%% of your fleet's strength" % [dg["band"], int(round(dg["ratio"] * 100.0))]
@@ -4099,7 +4120,11 @@ func _modal(md: Dictionary) -> void:
 					options.add_child(button)
 				pv.add_child(options); v.add_child(pp)
 		"retreat":
-			h2.call("Retreat?"); p.call("The fleet jumps clear. Every surviving ship takes 10% hull strain, and this stop counts as cleared.")
+			h2.call("Retreat?")
+			var rtxt := "The fleet jumps clear. Every surviving ship takes 10% hull strain, and this stop counts as cleared."
+			if C.balancePackOn():
+				rtxt = "The fleet jumps clear. Every surviving ship takes 10% hull strain, the stop stays on the map, and the Hunter clock rises by 1."
+			p.call(rtxt)
 			v.add_child(foot([abtn("Stay and fight", "c3retreatNo", "", false, false, acts), fin("Jump out", "c3retreatYes", "", acts)]))
 		_:
 			for a in acts: add(v, abtn(a[0] + " " + a[1], a[0], a[1], false, false, acts))

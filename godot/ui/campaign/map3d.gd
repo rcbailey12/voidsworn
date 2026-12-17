@@ -2120,6 +2120,8 @@ func _fill_card(n: Dictionary) -> void:
 	if S["place"] != "": extra.append(S["place"])
 	if not extra.is_empty() and not done: add.call(", ".join(PackedStringArray(extra)), GS.TEXT2)
 	if S["reward"] != "": add.call("Reward " + S["reward"], GS.TEXT2)
+	var er: Array = S.get("elite_salvage", [])
+	if not er.is_empty() and not done: add.call("Salvage offer: " + " or ".join(PackedStringArray(er)), GS.TEXT)
 	if S["nemesis"]: add.call("The Hunter meets you here", GS.NEM)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:

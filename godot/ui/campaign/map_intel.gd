@@ -39,10 +39,10 @@ func _danger(n: Dictionary, nem: bool) -> Dictionary:
 		var fac = C.RUN["map"]["fac"]; var btpl = C.FACTIONS[fac].get("boss")
 		var bcp = float(C.or_(C.HULLS[btpl].get("cp"), 6)) if btpl != null and C.HULLS.has(btpl) else 6.0
 		var fit = max(0.55, min(1.0, P / [0.0, 6.0, 9.0, 12.0][s]))
-		boss_part = bcp * float(C.TB["BOSS_SCALE"][s]) * fit * float(C.TB["BOSS_FAC"].get(fac, 1.0)) * float(C.TB["BOSS_DMG"][s]) * (1.2 if C.heatOn("h_flag") else 1.0) * 1.6
+		boss_part = bcp * float(C.TB["BOSS_SCALE"][s]) * BattleAPI.RulesScript.boss_scale_mult(C.RUN, s) * fit * float(C.TB["BOSS_FAC"].get(fac, 1.0)) * float(C.TB["BOSS_DMG"][s]) * BattleAPI.RulesScript.boss_dmg_mult(C.RUN, s) * (1.2 if C.heatOn("h_flag") else 1.0) * 1.6
 	var tough = (1.0 + 0.12 * (s - 1)) * (1.0 + 0.08 * (s - 1)) * float(R["thin"][s]) * (float(R["escort"]) if kind == "boss" else 1.0)
 	var threat = budget * tough + boss_part
-	if kind == "elite": threat *= 1.25            # the bigger half of an elite fleet are elites
+	if kind == "elite": threat *= 1.25 * BattleAPI.RulesScript.elite_scale_mult(C.RUN, s) * BattleAPI.RulesScript.elite_dmg_mult(C.RUN, s)            # the bigger half of an elite fleet are elites
 	if mod == "veteran": threat *= 1.08; why.append(["veteran crews", 1.08])
 	if C.heatOn("h_elite"): threat *= 1.08; why.append(["Threat: Veteran escorts", 1.08])
 	if nem: threat = _nem_threat(threat, tough, why)

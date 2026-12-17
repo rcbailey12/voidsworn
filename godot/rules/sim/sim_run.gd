@@ -16,6 +16,14 @@ var policy: Policy
 var record: Dictionary
 var retreats: Dictionary
 var persona: Persona
+var balance_pack := ""
+
+
+static func _env_balance_pack() -> String:
+	var val := OS.get_environment("BALANCE_PACK").strip_edges().to_lower()
+	if val == "1" or val == Campaign.BALANCE_PACK_PKG3A:
+		return Campaign.BALANCE_PACK_PKG3A
+	return ""
 
 
 func _init(rules: Campaign, pilot_battle: SimBattle, pilot: Bot) -> void:
@@ -63,6 +71,8 @@ func _play_campaign(row: Dictionary) -> void:
 	campaign.rng.rnd_seed(row.seed)
 	campaign.picked_faction = row.faction
 	campaign.picked_admiral = row.admiral
+	var pack := balance_pack if not balance_pack.is_empty() else _env_balance_pack()
+	campaign.balance_pack_choice = (pack == Campaign.BALANCE_PACK_PKG3A)
 	campaign.act("startRun")
 	if campaign.RUN == null or campaign.page.kind != "aspect":
 		row.error = "Campaign could not start."

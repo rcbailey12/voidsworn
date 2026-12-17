@@ -39,6 +39,16 @@ var build := {}
 var build_enabled := false
 var alternating := true
 var failed := false
+var balance_pack := ""
+
+
+static func _parse_balance_pack(raw: String) -> String:
+	var val := raw.strip_edges().to_lower()
+	if val == "" or val == "0" or val == "off" or val == "false":
+		return ""
+	if val == "1" or val == Campaign.BALANCE_PACK_PKG3A:
+		return Campaign.BALANCE_PACK_PKG3A
+	return "__invalid__"
 
 
 func _initialize() -> void:
@@ -72,6 +82,11 @@ func _initialize() -> void:
 		return
 	var seed := OS.get_environment("SEED")
 	pair_seed = OS.get_environment("PAIRSEED")
+	var raw_pack := OS.get_environment("BALANCE_PACK")
+	balance_pack = _parse_balance_pack(raw_pack)
+	if balance_pack == "__invalid__":
+		_fail("Unknown BALANCE_PACK: " + raw_pack)
+		return
 	if (not seed.is_empty() and not seed.is_valid_int()) or (not pair_seed.is_empty() and not pair_seed.is_valid_int()):
 		_fail("SEED and PAIRSEED must be integers.")
 		return
@@ -140,6 +155,7 @@ func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot
 		log_decisions: bool, matrix: bool) -> int:
 	var arm := OS.get_environment("SIM_ARM")
 	var driver := SimRun.new(campaign, battle, bot)
+	driver.balance_pack = balance_pack
 	var summaries := []
 	var engine_errors := 0
 	for faction in factions:
@@ -191,6 +207,8 @@ func _new_run(admiral: String, faction: String, sector: int, credits: int, cp_ca
 	campaign.RUN = {"admiral": admiral, "fac": faction, "credits": credits, "cpCap": cp_cap, "sector": sector,
 		"relics": [], "inventory": [], "fleet": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0},
 		"fallen": [], "boons": [], "patrons": []}
+	if balance_pack == Campaign.BALANCE_PACK_PKG3A:
+		campaign.RUN["balancePack"] = Campaign.BALANCE_PACK_PKG3A
 	battle.RUN = campaign.RUN
 
 
