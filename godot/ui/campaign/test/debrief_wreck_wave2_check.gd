@@ -376,13 +376,21 @@ func wreck_checks() -> void:
 		var expect: int = C.RUN["fleet"].filter(func(s): return C.fitBlock(s, y["mod"]) == "").size()
 		var pick_mod: Control = l.find_child("Pick_mod", true, false)
 		check(top.get_meta("hold") == hold and low.get_meta("fits") == expect
-			and pick_mod.tooltip_text.contains("Hold %d > %d. Fits %d of %d ship" % [hold, hold + 1, expect, C.RUN["fleet"].size()]),
-			tag + ": refit: the hold %d > %d and %d of %d ships that fit are the choice's hover" % [hold, hold + 1, expect, C.RUN["fleet"].size()])
+			and pick_mod.tooltip_text.contains("Hold %d \u2192 %d. Fits %d of %d ship" % [hold, hold + 1, expect, C.RUN["fleet"].size()]),
+			tag + ": refit: the hold %d to %d (issue 4054 B1 arrow) and %d of %d ships that fit are the choice's hover" % [hold, hold + 1, expect, C.RUN["fleet"].size()])
 		if expect > 0:
 			# Issue 4030 R3: the Fit on buttons already make the choice clear, so no Hold or Fits clutter shows.
 			check(top.find_child("Was", true, false) == null and low.find_child("FitWords", true, false) == null
 				and l.find_children("*", "Button", true, false).any(func(b): return str(b.get_meta("press_act", "")) == "fitWreckRefit"),
 				tag + ": refit: with Fit on buttons shown, no hold or fit count clutter (R3)")
+			# Issue 4054 B6: one line says what the refit does, and the Fit onto buttons follow it with no empty band
+			var gist: Label = top.find_child("RefitEffect", true, false)
+			var fit_btn: Control = null
+			for b in l.find_children("*", "Button", true, false):
+				if str(b.get_meta("press_act", "")) == "fitWreckRefit": fit_btn = b; break
+			check(gist != null and gist.text == l.refit_gist(y["mod"]) and gist.text != "" and not low.visible and fit_btn != null
+				and fit_btn.get_global_rect().position.y - gist.get_global_rect().end.y < float(UiScale.px(30, k)),
+				tag + ": refit: a one-line summary sits right over the Fit onto buttons (issue 4054 B6)")
 		else:
 			check((top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
 			check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
@@ -390,7 +398,9 @@ func wreck_checks() -> void:
 		var mod_d := str(C.MODULES[y["mod"]]["d"])
 		check(not visible_words(l).contains(mod_d) and pick_mod.tooltip_text.contains(mod_d), tag + ": R177: the refit's effect is the choice's hover")
 		heights["mod"] = l.consequence.size.y
-		row_audit(top, tag + " refit top", k); row_audit(low, tag + " refit low", k)
+		heights["fits"] = expect
+		row_audit(top, tag + " refit top", k)
+		if expect == 0: row_audit(low, tag + " refit low", k)   # issue 4054 B6: with Fit onto buttons the low row folds away
 		# Strip for credits: the purse projection.
 		check(l.choose("cred"), tag + ": credits can be picked")
 		await frames()
@@ -401,7 +411,9 @@ func wreck_checks() -> void:
 			tag + ": credits: %s > %s" % [C.numstr(funds), C.numstr(funds + float(y["cred"]))])
 		heights["cred"] = l.consequence.size.y
 		row_audit(top, tag + " credits", k)
-		check(absf(heights["mod"] - heights["cred"]) < 0.5 and heights["cred"] >= float(UiScale.px(l.CONSEQ_H, k)) - 1.0, tag + ": the consequence block keeps one height across picks (%s)" % str(heights))
+		# Issue 4054 B6: a refit with Fit onto buttons drops the reserved band (its buttons follow the summary line); every
+		# other pick keeps one height.
+		check((heights.get("fits", 0) > 0 or absf(heights["mod"] - heights["cred"]) < 0.5) and heights["cred"] >= float(UiScale.px(l.CONSEQ_H, k)) - 1.0, tag + ": the consequence block keeps one height across picks (%s)" % str(heights))
 		# No ship can mount it: the warning shape, and the reasons on hover (not a line per ship).
 		var mods: Array = C.MODULES.keys().filter(func(m): return m != y["mod"])
 		for s in C.RUN["fleet"]: s["mods"] = [mods[0], mods[1]]
@@ -413,7 +425,7 @@ func wreck_checks() -> void:
 		low = l.consequence.find_child("ConsequenceLow", true, false)
 		check(low.get_meta("fits") == 0 and low.find_child("FitMark", true, false).get_meta("glyph") == &"warn" and (low.find_child("FitWords", true, false) as Label).text == "No free refit slot in the fleet now", tag + ": full slots: the warning shape and the reason")
 		check(low.tooltip_text.contains("Slots taken by") and not visible_words(l).contains("Slots taken by"), tag + ": R177: each ship's block is the hover, not a visible line")
-		check(absf(l.consequence.size.y - heights["mod"]) < 0.5, tag + ": the warning keeps the block's height")
+		check(absf(l.consequence.size.y - heights["cred"]) < 0.5, tag + ": the warning keeps the block's height")
 		# RULEBOOK 9.9: pick and hover everything.
 		var before := state()
 		var ear := Ear.new(); var old_sound = Kit.sound; Kit.sound = ear
@@ -454,7 +466,9 @@ func tow_checks() -> void:
 	var gauge: Control = top.find_child("CpGauge", true, false)
 	check(gauge != null and gauge.get_meta("t3_style") == &"gauge" and is_equal_approx(gauge.get_meta("t3_fill"), (used + cp) / cap), "tow: the kit's level gauge shows the fleet after the tow")
 	var stats: Label = l.consequence.find_child("TowStats", true, false)
-	check(stats != null and stats.text.begins_with(C.clsName(C.HULLS[hull]["cls"])) and stats.text.contains("Hull " + C.numstr(C.HULLS[hull]["hp"])), "tow: the hull's class and key stats at a glance")
+	var th: Vector2 = l.tow_hull(hull)
+	check(stats != null and stats.text.begins_with(C.clsName(C.HULLS[hull]["cls"])) and stats.text.contains("%s / %s hull (35%%)" % [C.numstr(th.x), C.numstr(th.y)]),
+		"tow: the hull's class and the hull she arrives with at a glance (issue 4054 B6)")
 	check(not visible_words(l.find_child("Pick_tow", true, false)).contains("Joins your fleet") and l.find_child("Pick_tow", true, false).tooltip_text.contains("Joins your fleet at 35% hull"), "tow: R177: the tow's terms are the choice's hover")
 	row_audit(top, "tow top", ui.k); row_audit(stats.get_parent(), "tow low", ui.k)
 	# Over the cap: the warning shape and the exact figures; tow is not offered.

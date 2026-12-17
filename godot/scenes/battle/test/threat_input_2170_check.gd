@@ -188,7 +188,8 @@ func _check_off_board_cancel(scenario: String) -> void:
 		"new inspection": b.inspect = other
 		"new aim": b.aims.append({"tid": other, "guns": []})
 	await _release_threat_worker(b, gate)
-	_check(b._click_q.is_empty() and b.commands == 0 and b.target == "", scenario + ": click consumed without firing")
+	# Issue 4054 A1: an empty click with a card pinned closes only the card, so a planned target stays planned.
+	_check(b._click_q.is_empty() and b.commands == 0 and b.target == initial_target, scenario + ": click consumed without firing")
 	match scenario:
 		"new pin": _check(b._pinned_uid == other, "stale click preserves the newer pin")
 		"new inspection": _check(b.inspect == other, "stale click preserves the newer inspection")

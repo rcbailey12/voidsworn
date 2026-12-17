@@ -97,11 +97,14 @@ var _narrow_specs := false
 var _active_tab := "drydock"
 var _hover_card: PanelContainer = null
 var _hover_label: Label = null
+var _hover_head: Label = null   # issue 4054 B3: the weapon's name and key stats, in the medium face, above the detail
 var _hover_row: Control = null
 var _hover_weapon_idx := -1
 var _hover_by_pointer := false
 var _hover_width_limit := -1.0
 var _hover_measured_size := Vector2.ZERO
+var _hover_place_below := false   # issue 4054 B3: a stat tile's card sits under the stat row, clear of ARMOR and the captain
+var _damage_pill: Control = null   # issue 4054 B3: faded out while a broker offer is compared, so its loss never reads as the offer's
 # issue 4000: the consequence read
 var _tracks := {}                 # TRACKS key -> {"bar", "mark", "now", "rest", "ink", "full"}
 var _strip: VBoxContainer
@@ -343,15 +346,28 @@ func _build_head(page: VBoxContainer) -> void:
 	bar.add_child(right_col)
 
 	var res_plate := _panel(sy_theme.header_box(k, 14.0, 6.0))
-	var res_row := HFlowContainer.new()
-	res_row.alignment = FlowContainer.ALIGNMENT_END
-	res_row.add_theme_constant_override("h_separation", px(18))
-	res_row.add_theme_constant_override("v_separation", px(2))
+	# Issue 4054 A2: one locked row (never a flow that wraps), each value in a fixed digit column, so repairing the fleet
+	# (fewer credits, a shorter repair button) never wraps the plate or slides the tabs sideways.
+	var res_row := HBoxContainer.new()
+	res_row.alignment = BoxContainer.ALIGNMENT_END
+	res_row.add_theme_constant_override("separation", px(12))
 	res_plate.add_child(res_row)
+	var stats: Array = []
 	if C.hullKey() == "bio":
-		res_row.add_child(_inline_stat("BIOMASS", C.numstr(C.z0(C.RUN.get("bio")))))
-	res_row.add_child(_inline_stat("CREDITS", C.numstr(C.RUN["credits"])))
-	res_row.add_child(_inline_stat("COMMAND POINTS", C.numstr(C.fleetCP()) + "/" + C.numstr(C.commandCap())))
+		stats.append(["BIOMASS", C.numstr(C.z0(C.RUN.get("bio"))), 5])
+	stats.append(["CREDITS", C.numstr(C.RUN["credits"]), 5])
+	# With a third purse (biomass) the locked row would run past a 1280 window, so command points take their short
+	# caption there; the hover says the whole name.
+	var three: bool = str(C.hullKey()) == "bio"
+	stats.append(["CP" if three else "COMMAND POINTS", C.numstr(C.fleetCP()) + " / " + C.numstr(C.commandCap()), 7])
+	for i in stats.size():
+		if i > 0:
+			res_row.add_child(_stat_divider())
+		var cell := _inline_stat(str(stats[i][0]), str(stats[i][1]), int(stats[i][2]))
+		if str(stats[i][0]) == "CP":
+			cell.mouse_filter = MOUSE_FILTER_PASS
+			cell.tooltip_text = "Command points: your fleet uses %s of %s." % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())]
+		res_row.add_child(cell)
 	right_col.add_child(res_plate)
 
 	var quick_row := _row(8)
@@ -365,24 +381,58 @@ func _build_head(page: VBoxContainer) -> void:
 	repair_all.autowrap_mode = TextServer.AUTOWRAP_OFF
 	var all_box := _with_reason(quick_row, repair_all, str(repairs[0]["disabled_reason"]), hurt)
 	all_box.size_flags_horizontal = SIZE_FILL
-	var rep_w := Kit.medium_font().get_string_size(repair_all.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(36)
+	# Issue 4054 A2: size the button for its widest wording (a four-digit repair bill), repaired or not, so the column
+	# keeps one width.
+	var widest: String = ("Regrow entire bio-fleet for 8888" if is_ch else "Repair entire fleet for 8888")
+	var rep_w := Kit.medium_font().get_string_size(widest, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(36)
+	rep_w = maxf(rep_w, Kit.medium_font().get_string_size(repair_all.text, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x + px(36))
 	all_box.custom_minimum_size.x = minf(px(360), maxf(all_box.custom_minimum_size.x, rep_w))
 	if hurt:
 		_wire_preview(repair_all, "repairAll", "", -1, "Regrow bio-fleet" if is_ch else "Repair fleet", all_box)
 	var hold_count: int = C.RUN["inventory"].size()
-	var hold := _campaign_button(("GRAFT HOLD (%d)" if is_ch else "REFIT HOLD (%d)") % hold_count, "yardFleet")
+	var hold := _campaign_button(("Graft hold (%d)" if is_ch else "Refit hold (%d)") % hold_count, "yardFleet")
 	hold.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hold.autowrap_mode = TextServer.AUTOWRAP_OFF
 	quick_row.add_child(hold)
 
 
-func _inline_stat(caption: String, value: String) -> HBoxContainer:
+func _inline_stat(caption: String, value: String, digits := 0) -> HBoxContainer:
 	var row := _row(8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	var l := Kit.label(caption, 17, k, SYTheme.TEXT3, Kit.body_font(), false)
 	var v := Kit.label(value, 18, k, SYTheme.TEXT, Kit.mono_font(), false)
-	row.add_child(l)
-	row.add_child(v)
+	# Issue 4054 B3: caption and value sit on one baseline (the face with the shorter ascent drops by the difference),
+	# and the value keeps a fixed mono column.
+	if digits > 0:
+		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		var cell := Kit.mono_font().get_string_size("8".repeat(maxi(digits, value.length())), HORIZONTAL_ALIGNMENT_LEFT, -1, px(18)).x
+		v.custom_minimum_size.x = ceilf(cell)
+	var asc_l := Kit.body_font().get_ascent(px(17))
+	var asc_v := Kit.mono_font().get_ascent(px(18))
+	row.add_child(_on_baseline(l, asc_v - asc_l))
+	row.add_child(_on_baseline(v, asc_l - asc_v))
 	return row
+
+
+func _on_baseline(l: Label, drop: float) -> Control:
+	l.size_flags_vertical = SIZE_SHRINK_BEGIN
+	var m := MarginContainer.new()
+	m.mouse_filter = MOUSE_FILTER_IGNORE
+	m.size_flags_vertical = SIZE_SHRINK_CENTER
+	m.add_theme_constant_override("margin_top", maxi(0, roundi(drop)))
+	m.add_theme_constant_override("margin_bottom", maxi(0, roundi(-drop)))
+	m.add_child(l)
+	return m
+
+
+# Issue 4054 B3: a thin quiet divider between the header plate's stats.
+func _stat_divider() -> ColorRect:
+	var d := ColorRect.new()
+	d.color = Color(SYTheme.TEXT3, 0.35)
+	d.custom_minimum_size = Vector2(maxf(1.0, px(1)), px(18))
+	d.size_flags_vertical = SIZE_SHRINK_CENTER
+	d.mouse_filter = MOUSE_FILTER_IGNORE
+	return d
 
 
 func _set_tab(tab_id: String) -> void:
@@ -673,6 +723,7 @@ func _build_inspector() -> void:
 	_tracks.clear()
 	_tiles.clear()
 	_row_by_weapon.clear()
+	_damage_pill = null
 	# the broker's and market's orders outlive an inspector rebuild; only the buttons being freed leave the map
 	for id in _preview_buttons.keys():
 		var b = _preview_buttons[id]
@@ -900,7 +951,7 @@ func _build_captain_and_tiles(parent: VBoxContainer, cap: Dictionary, t: Diction
 
 
 func _stat_tile(caption: String, value: String, tip: String) -> Control:
-	var p := MarginContainer.new()
+	var p := StatTileBox.new()
 	for side in ["margin_left", "margin_right"]:
 		p.add_theme_constant_override(side, 0)
 	p.add_theme_constant_override("margin_top", px(4))
@@ -909,6 +960,11 @@ func _stat_tile(caption: String, value: String, tip: String) -> Control:
 	p.mouse_filter = MOUSE_FILTER_PASS
 	p.tooltip_text = "%s: %s\n%s" % [caption, value, tip]
 	p.set_meta("yard_stat_tile", caption)
+	# Issue 4054 B3: the yard's own hover card replaces the engine tooltip (StatTileBox returns none), placed below the row.
+	p.set_meta("tile_tip", tip)
+	p.mouse_entered.connect(_show_tile_hover.bind(p, caption))
+	p.mouse_exited.connect(_hide_weapon_hover.bind(p))
+	p.tree_exiting.connect(_hide_weapon_hover.bind(p))
 	var v := _column(1)
 	v.mouse_filter = MOUSE_FILTER_IGNORE
 	p.add_child(v)
@@ -962,6 +1018,19 @@ func _set_tile(caption: String, old, new, alone := false) -> void:
 	t["tile"].set_meta("tile_state", "gain" if up else "loss")
 
 
+# Issue 4054 B3: a bought hull adds its command points to the fleet's, so the COMMAND chip shows the fleet's total after
+# buying against the limit ("12 / 14", with the rise as the delta shape), not the hull against the selected ship.
+func _set_fleet_cp_tile(cp: float) -> void:
+	var used: float = C.fleetCP()
+	var after := used + cp
+	_set_tile("COMMAND", used, after)
+	var t: Dictionary = _tiles.get("COMMAND", {})
+	if t.is_empty():
+		return
+	(t["value"] as Label).text = "%s / %s" % [C.numstr(after), C.numstr(C.commandCap())]
+	t["tile"].set_meta("fleet_cp_after", after)
+
+
 func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) -> void:
 	var well := _panel(sy_theme.bench_box(k, 8.0, 8.0))   # the arc bench: the yard's one IDENTITY frame (R578 check 5)
 	well.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -1009,7 +1078,7 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 	hull_meter.set_meta("yard_meter", "hull")
 	hull_meter.set_meta("full", float(d["maxHp"]))
 	_meters["hull"] = hull_meter
-	_add_track(side, "hull", "CARAPACE" if is_ch else "HULL", "%s/%s" % [C.hull_text(selected["hp"]), C.hull_text(d["maxHp"])],
+	_add_track(side, "hull", "CARAPACE" if is_ch else "HULL", "%s / %s" % [C.hull_text(selected["hp"]), C.hull_text(d["maxHp"])],   # issue 4054 B1: a / b
 		hull_tint, hull_meter, float(d["maxHp"]), "%s now / full. Below 35%% it turns the warning colour, as on the battle plate." % ("Carapace" if is_ch else "Hull"))
 	var sh_meter := _meter(float(d["shMax"]), maxf(1.0, float(d["shMax"])), SYTheme.GLACIER, 7, &"shield")
 	sh_meter.set_meta("yard_meter", "shield_pool")
@@ -1041,14 +1110,17 @@ func _add_damage_pill(host: Control) -> void:
 	var pill := _panel(sy_theme.well_box(k, 6.0, 2.0))
 	pill.name = "DamagePill"
 	pill.mouse_filter = MOUSE_FILTER_PASS
-	pill.tooltip_text = "Last battle damage: %s lost. Any paid repair restores %s." % [cut, "it" if _damage_cut.size() == 1 else "them"]
-	# Unwrapped label so the pill takes its natural single-line width (plus the warning triangle's left room).
-	var hurt := _line(cut + " lost", SYTheme.TEXT2)
+	var owner := str(selected.get("name", ""))
+	pill.tooltip_text = "Last battle damage on %s: %s lost. Any paid repair restores %s." % [owner, cut, "it" if _damage_cut.size() == 1 else "them"]
+	# Unwrapped label so the pill takes its natural single-line width (plus the warning triangle's left room). Issue 4054
+	# B3: the owned ship's name leads, so the loss never reads as the broker offer's while one is compared on the bench.
+	var hurt := _line(("%s: %s lost" % [owner, cut]) if owner != "" else cut + " lost", SYTheme.TEXT2)
 	_warn_prefix(hurt)
 	hurt.name = "DamageWords"
 	hurt.mouse_filter = MOUSE_FILTER_IGNORE
 	pill.add_child(hurt)
 	host.add_child(pill)
+	_damage_pill = pill
 	var inset := float(px(6))
 	pill.anchor_left = 0.0
 	pill.anchor_right = 0.0
@@ -1179,7 +1251,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	var plating := "Carapace" if is_ch else "Hull"
 	var mark_label: String = "%s to Mk %s\n%s" % [plating, C.roman(mark["new"]), mark_price] if mark["old"] < 3 else "Max %s Mark" % plating
 
-	var repair_label: String = ui._yard_repair_label(repairs, " biomass" if repairs[0]["currency"] == "bio" else "")
+	var repair_label: String = _repair_words(repairs)
 	var b := _campaign_button(repair_label, "repair", uid)
 	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var item := _with_reason(action_col, b, str(repairs[0]["disabled_reason"]), repair_label not in ["Fully repaired", "Fully regrown"])
@@ -1197,7 +1269,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 		if C.preview_op("refit", uid, i)[0]["disabled_reason"].is_empty():
 			fit.append(i)
 	var refit_reason := "The hold is empty." if C.RUN["inventory"].is_empty() else (("No compatible graft." if is_ch else "No compatible refit.") if fit.is_empty() else "")
-	b = _order_button("FIT GRAFT" if is_ch else "FIT REFIT", func():
+	b = _order_button("Fit graft" if is_ch else "Fit refit", func():   # issue 4054 B3: sentence case orders
 		_set_tab("market")
 		_go_to(_refits))
 	b.disabled = not refit_reason.is_empty()
@@ -1205,7 +1277,7 @@ func _build_actions(action_col: VBoxContainer) -> void:
 	if fit.size() == 1:
 		_wire_preview(b, "refit", uid, fit[0], ("Graft " if is_ch else "Fit ") + C.modName(C.RUN["inventory"][fit[0]]), item)
 
-	var specs_btn := _order_button("FULL SPECS", func():
+	var specs_btn := _order_button("Full specs", func():
 		if is_instance_valid(_full_specs_box):
 			_full_specs_box.visible = not _full_specs_box.visible
 			if _full_specs_box.visible and is_instance_valid(inspector_scroll):
@@ -1407,6 +1479,7 @@ func _preview(id: String, action: String, key: String, slot: int, label: String,
 	_reset_meters()
 	_preview_key = id
 	_preview_args = [id, action, key, slot, label]
+	_sync_compare_words()
 	var plan := PreviewOp.plan(C, action, key, slot, compare_baseline(action))
 	var changes: Array = plan["rows"].filter(func(r): return not is_zero_approx(float(r["delta"])))
 	var tags := PackedStringArray()
@@ -1459,6 +1532,7 @@ func _clear_preview(id: String, restore := true) -> void:
 		return
 	_preview_key = ""
 	_preview_args = []
+	_sync_compare_words()
 	_pending_model += 1
 	_delta_stats.text = ""
 	_delta_stats.modulate.a = 0.0
@@ -1486,6 +1560,7 @@ func _reset_meters() -> void:
 	for cap_key in _tiles:
 		_set_tile(cap_key, null, null)
 	_reset_strip()
+	_fade_damage_pill(false)
 	if is_instance_valid(diagram):
 		diagram.clear_proposal()
 
@@ -1539,6 +1614,25 @@ func _fmt(stat: String, value: float) -> String:
 	if stat in ["armor", "crit"]:
 		return C.pct(value)
 	return C.numstr(snappedf(value, 0.01))
+
+
+# Issue 4054 B3: the ship's repair order names what it buys and what it costs, "Repair +165 hull · 83 cr" (a part
+# repair: "+18 of 20 hull"), from the same preview rows the hover reads. The fleet-wide repair keeps its sentence.
+func _repair_words(rows: Array) -> String:
+	var hull: Dictionary = ui._preview_row(rows, "hull")
+	var max_hull: Dictionary = ui._preview_row(rows, "max_hull")
+	var is_ch: bool = bool(C._is_chorus())
+	var verb := "Regrow" if is_ch else "Repair"
+	if hull.is_empty() or max_hull.is_empty():
+		return verb
+	var missing: float = float(max_hull["old"]) - float(hull["old"])
+	if missing <= 0.0:
+		return "Fully regrown" if is_ch else "Fully repaired"
+	var points: float = float(hull["delta"])
+	var shown_missing: int = maxi(1, int(C.hull_text(max_hull["old"])) - int(C.hull_text(hull["old"])))
+	var part: String = C.hull_text(points) + " of " if points > 0.0 and points < missing else ""
+	var purse := " biomass" if str(rows[0].get("currency", "")) == "bio" else " cr"
+	return "%s +%s%d %s · %s%s" % [verb, part, shown_missing, "carapace" if is_ch else "hull", C.numstr(hull["cost"]), purse]
 
 
 func _price(row: Dictionary, with_credits := true) -> String:
@@ -1670,13 +1764,25 @@ func _build_hover_card() -> void:
 	_hover_card.z_index = 40
 	_hover_card.mouse_filter = MOUSE_FILTER_IGNORE
 	_hover_card.add_theme_stylebox_override("panel", sy_theme.tooltip_box(k, 14.0, 10.0))
+	var stack := VBoxContainer.new()
+	stack.mouse_filter = MOUSE_FILTER_IGNORE
+	stack.add_theme_constant_override("separation", px(4))
+	_hover_card.add_child(stack)
+	_hover_head = Label.new()
+	_hover_head.name = "HoverHead"
+	_hover_head.mouse_filter = MOUSE_FILTER_IGNORE
+	_hover_head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hover_head.add_theme_font_override("font", Kit.medium_font())
+	_hover_head.add_theme_font_size_override("font_size", px(17))
+	_hover_head.add_theme_color_override("font_color", SYTheme.TEXT)
+	stack.add_child(_hover_head)
 	_hover_label = Label.new()
 	_hover_label.mouse_filter = MOUSE_FILTER_IGNORE
 	_hover_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hover_label.add_theme_font_override("font", Kit.body_font())
 	_hover_label.add_theme_font_size_override("font_size", px(17))
-	_hover_label.add_theme_color_override("font_color", SYTheme.TEXT)
-	_hover_card.add_child(_hover_label)
+	_hover_label.add_theme_color_override("font_color", SYTheme.TEXT2)
+	stack.add_child(_hover_label)
 	_hover_card.hide()
 	add_child(_hover_card)
 
@@ -1686,6 +1792,7 @@ func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void
 		return
 	_hover_row = row
 	_hover_weapon_idx = weapon_idx
+	_hover_place_below = false
 	_hover_by_pointer = row.get_global_rect().grow(4.0).has_point(get_global_mouse_position())
 	_light_row(weapon_idx)
 	if is_instance_valid(diagram):
@@ -1694,7 +1801,41 @@ func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void
 	if tip_text.is_empty():
 		_hover_card.hide()
 		return
-	_hover_label.text = tip_text
+	# Issue 4054 B3: the first two lines (name, then the key stats) read first, in the medium face; the rest is detail.
+	var tip_lines := tip_text.split("\n")
+	var head_n := mini(2, tip_lines.size())
+	_hover_head.text = "\n".join(tip_lines.slice(0, head_n))
+	_hover_label.text = "\n".join(tip_lines.slice(head_n))
+	_hover_label.visible = not _hover_label.text.is_empty()
+	_hover_width_limit = -1.0
+	_position_hover_card()
+	_hover_card.show()
+	set_process(true)
+
+
+# Issue 4054 B3: a stat tile's hover, in the same card as a weapon row's, but strictly below the stat row so TURNS never
+# covers ARMOR or the captain portrait. The tile keeps tooltip_text for checks and captures; StatTileBox shows no popup.
+func _show_tile_hover(tile: Control, caption: String) -> void:
+	if not is_instance_valid(_hover_card) or not is_instance_valid(_hover_label) or C.modal_d != null:
+		return
+	var tip := str(tile.get_meta("tile_tip", ""))
+	if tip.is_empty():
+		return
+	var val_lbl = _tiles.get(caption, {}).get("value")
+	var val_txt: String = val_lbl.text if val_lbl is Label and is_instance_valid(val_lbl) else ""
+	_hover_row = tile
+	_hover_weapon_idx = -1
+	_hover_place_below = true
+	_hover_by_pointer = tile.get_global_rect().grow(4.0).has_point(get_global_mouse_position())
+	_light_row(-1)
+	if is_instance_valid(diagram):
+		diagram.set_highlight_weapon(-1)
+	if is_instance_valid(_hover_head):
+		_hover_head.text = "%s: %s" % [caption, val_txt]
+		_hover_label.text = tip
+	else:
+		_hover_label.text = "%s: %s\n%s" % [caption, val_txt, tip]
+	_hover_label.visible = not _hover_label.text.is_empty()
 	_hover_width_limit = -1.0
 	_position_hover_card()
 	_hover_card.show()
@@ -1706,6 +1847,7 @@ func _hide_weapon_hover(row: Control = null) -> void:
 		return
 	_hover_row = null
 	_hover_weapon_idx = -1
+	_hover_place_below = false
 	_hover_by_pointer = false
 	if is_instance_valid(_hover_card):
 		_hover_card.hide()
@@ -1729,19 +1871,31 @@ func _measure_hover_card(width_limit: float) -> void:
 	_hover_width_limit = width_limit
 	var sb := _hover_card.get_theme_stylebox("panel")
 	var pad := sb.get_minimum_size() if sb != null else Vector2(28.0, 20.0)
-	var font := _hover_label.get_theme_font("font")
-	var fs := _hover_label.get_theme_font_size("font_size")
 	var nat_w := 0.0
-	for line in _hover_label.text.split("\n"):
-		nat_w = maxf(nat_w, ceilf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x))
+	var parts: Array = [_hover_head, _hover_label] if is_instance_valid(_hover_head) else [_hover_label]
+	for lbl: Label in parts:
+		var font := lbl.get_theme_font("font")
+		var fs := lbl.get_theme_font_size("font_size")
+		for line in lbl.text.split("\n"):
+			nat_w = maxf(nat_w, ceilf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x))
 	var card_w := minf(nat_w + pad.x + 2.0, width_limit)
 	var text_w := maxf(float(px(160)), card_w - pad.x)
 	var wrap_flags := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
-	var text_h := ceilf(font.get_multiline_string_size(_hover_label.text, HORIZONTAL_ALIGNMENT_LEFT, text_w, fs, -1, wrap_flags).y)
-	var line_sp := _hover_label.get_theme_constant("line_spacing")
-	var line_count := maxi(1, roundi(text_h / maxf(1.0, font.get_height(fs))))
-	var card_h := ceilf(text_h + float(maxi(0, line_count - 1) * line_sp) + pad.y + 4.0)
-	_hover_label.custom_minimum_size = Vector2(text_w, 0.0)
+	var text_h := 0.0
+	var shown := 0
+	for lbl: Label in parts:
+		if lbl.text.is_empty():
+			continue
+		var font := lbl.get_theme_font("font")
+		var fs := lbl.get_theme_font_size("font_size")
+		var h := ceilf(font.get_multiline_string_size(lbl.text, HORIZONTAL_ALIGNMENT_LEFT, text_w, fs, -1, wrap_flags).y)
+		var line_sp := lbl.get_theme_constant("line_spacing")
+		var line_count := maxi(1, roundi(h / maxf(1.0, font.get_height(fs))))
+		text_h += h + float(maxi(0, line_count - 1) * line_sp)
+		lbl.custom_minimum_size = Vector2(text_w, 0.0)
+		shown += 1
+	text_h += float(maxi(0, shown - 1) * px(4))
+	var card_h := ceilf(text_h + pad.y + 4.0)
 	_hover_measured_size = Vector2(card_w, card_h)
 
 
@@ -1752,6 +1906,22 @@ func _position_hover_card() -> void:
 	var gap := float(px(14))
 	var max_card_w := minf(float(px(400)), maxf(float(px(240)), bounds.size.x * 0.42))
 	var insp_rect := _inspector_panel.get_global_rect() if is_instance_valid(_inspector_panel) else Rect2()
+	if _hover_place_below:
+		# Issue 4054 B3: centred under the hovered tile, its top below the whole stat row (the tile's parent), so the
+		# card never covers a neighbouring tile's figure or the captain portrait beside the row.
+		var tile_rect := _hover_row.get_global_rect()
+		var parent_ctrl := _hover_row.get_parent() as Control
+		var row_bottom := maxf(tile_rect.end.y, parent_ctrl.get_global_rect().end.y) if parent_ctrl != null else tile_rect.end.y
+		var below_limit := minf(max_card_w, bounds.size.x)
+		if below_limit != _hover_width_limit:
+			_measure_hover_card(below_limit)
+		if _hover_card.size != _hover_measured_size:
+			_hover_card.size = _hover_measured_size
+		var below := Vector2(
+			clampf(tile_rect.get_center().x - _hover_measured_size.x * 0.5, bounds.position.x, maxf(bounds.position.x, bounds.end.x - _hover_measured_size.x)),
+			clampf(row_bottom + float(px(6)), bounds.position.y, maxf(bounds.position.y, bounds.end.y - _hover_measured_size.y)))
+		_hover_card.global_position = below.round()
+		return
 	var left_avail := insp_rect.position.x - gap - bounds.position.x
 	var place_left := not _compact and left_avail >= float(px(240))
 	# Follow a scrolling row each frame, but only reflow text on a new tip or a change in available width.
@@ -1927,7 +2097,11 @@ func toggle_compare() -> void:
 func _sync_compare_words() -> void:
 	if not is_instance_valid(_compare_words):
 		return
-	_compare_words.text = ("vs " + str(selected["name"])) if _compare and not selected.is_empty() else "Off: offers alone"
+	# Issue 4054 B3: the broker strip says what reads against what: the inspected offer (or every offer) and the ship.
+	var offer := "offers"
+	if _preview_args.size() >= 3 and str(_preview_args[1]) == "buyHull" and C.HULLS.has(str(_preview_args[2])):
+		offer = str(C.HULLS[str(_preview_args[2])]["n"])
+	_compare_words.text = ("Comparing %s with %s" % [offer, str(selected["name"])]) if _compare and not selected.is_empty() else "Off: offers alone"
 	_compare_words.mouse_filter = MOUSE_FILTER_PASS
 	_compare_words.tooltip_text = "C Compare: each offer reads against the selected ship (pick another in Dry Dock), or alone."
 
@@ -2050,7 +2224,10 @@ func _project(plan: Dictionary, action: String) -> void:
 		var tw := _tile_values(selected)
 		var tn := _tile_values(after)
 		for cap_key in tw:
-			_set_tile(cap_key, tw[cap_key], tn[cap_key], alone)
+			if action == "buyHull" and cap_key == "COMMAND":
+				_set_fleet_cp_tile(float(tn[cap_key]))   # issue 4054 B3: a purchase reads as the fleet's total after it
+			else:
+				_set_tile(cap_key, tw[cap_key], tn[cap_key], alone)
 		if is_instance_valid(diagram) and action in ["refit", "upgradeMk", "buyHull"]:
 			var tex: Texture2D = null
 			var flip := false
@@ -2060,7 +2237,17 @@ func _project(plan: Dictionary, action: String) -> void:
 					tex = _trimmed(Kit.silhouette(HT.code_for(C.factionOfTpl(after["tpl"]), str(C.HULLS[after["tpl"]]["cls"]))))
 					flip = true
 			diagram.set_proposal(C, C.derive(after), tex, flip, not alone)
+	_fade_damage_pill(action == "buyHull" and not after.is_empty())
 	_project_strip(plan, action, after)
+
+
+# Issue 4054 B3: the owned ship's damage pill fades out (alpha only, so the inspector keeps its height) while a broker
+# offer is previewed, and comes back on any other preview or the rest state.
+func _fade_damage_pill(hidden: bool) -> void:
+	if not is_instance_valid(_damage_pill):
+		return
+	_damage_pill.modulate.a = 0.0 if hidden else 1.0
+	_damage_pill.mouse_filter = MOUSE_FILTER_IGNORE if hidden else MOUSE_FILTER_PASS
 
 
 # ---------------------------------------------------------------- the consequence strip
@@ -2156,7 +2343,7 @@ func _gauge_group(flow: HBoxContainer, caption: String, used: float, cap: float,
 	view.set_meta("cap", cap)
 	view.set_meta("per", maxf(cap, 1.0) / float(cells))
 	grp.add_child(view)
-	var rest := "%s/%s" % [C.numstr(used), C.numstr(cap)]
+	var rest := "%s / %s" % [C.numstr(used), C.numstr(cap)]
 	var now := _line(rest, SYTheme.TEXT, Kit.mono_font())
 	grp.add_child(now)
 	var mark := DeltaMark.new(k, Kit.mono_font())
@@ -2179,7 +2366,7 @@ func _set_gauge(view: Control, after: float) -> void:
 	view.set_meta("after", after)
 	ro["mark"].set_dir(after > used, after <= cap, C.numstr(absf(after - used)))
 	ro["mark"].show()
-	ro["now"].text = "%s/%s" % [C.numstr(after), C.numstr(cap)]
+	ro["now"].text = "%s / %s" % [C.numstr(after), C.numstr(cap)]
 	ro["overlay"].queue_redraw()
 
 
@@ -2317,6 +2504,12 @@ class DeltaMark extends Label:
 
 # Draws over a level gauge's recessed cells: the used part in steel (T3.draw_fill), cells an order would take lit ember,
 # cells it would free hatched, and the kit's ivory pin where it ends.
+# Issue 4054 B3: a stat tile whose engine tooltip is silenced; the yard's own hover card shows its words below the row.
+class StatTileBox extends MarginContainer:
+	func _get_tooltip(_at_position: Vector2) -> String:
+		return ""
+
+
 class GaugeOverlay extends Control:
 	var k := 1.0
 	var view: Control

@@ -69,8 +69,13 @@ func link(t: String, rect: Rect2, cb: Callable, parent: Control = self, tip := "
 	style_link(b)
 	b.tooltip_text = tip; b.pressed.connect(cb); at(b, rect, parent); ink.append(b); return b
 
+const SHEET_GUTTER := 12.0   # design px: the specification sheet's right gutter for its scroll bar (issue 4054 A10)
+const ARC_WIDEST := "Starboard flank"   # the longest arc name (campaign_tables ARC_NAME), reserved in the weapon table
+
+
 func meter(parent: Control, rect: Rect2, hp: float, total: float, col := GS.TEXT2) -> void:
 	var bar = Control.new(); bar.mouse_filter = MOUSE_FILTER_IGNORE
+	bar.set_meta("meter_color", col)   # issue 4054 A10: checks read the fill colour (low hull tint)
 	bar.draw.connect(func():
 		bar.draw_rect(Rect2(Vector2.ZERO, bar.size), GS.SHEET_HAIR)
 		bar.draw_rect(Rect2(Vector2.ZERO, Vector2(bar.size.x * clampf(hp / maxf(1, total), 0, 1), bar.size.y)), col))
@@ -152,6 +157,7 @@ func build() -> void:
 	footer.offset_right = -ui.px(15)
 	var label := words("DONE", Rect2(), UiF2.CTA_SIZE, GS.TEXT, GS.action_font(k), footer)
 	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.size_flags_horizontal = SIZE_EXPAND_FILL
 	Kit.wire_feedback(primary, boxes["hover"])
@@ -286,7 +292,11 @@ func body(t: String, fs := 18, col := GS.TEXT2, face: Font = null) -> Label:
 func specification(ship: Dictionary) -> void:
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.set_anchors_preset(PRESET_FULL_RECT); detail.add_child(sc)
 	sc.follow_focus = true
-	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(10)); v.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(v)
+	# Issue 4054 A10: a right gutter keeps the scroll bar off the words, and bottom room lets the last line scroll fully
+	# clear instead of stopping half cut at the edge.
+	var gut = MarginContainer.new(); gut.name = "SpecGutter"; gut.size_flags_horizontal = SIZE_EXPAND_FILL; gut.mouse_filter = MOUSE_FILTER_IGNORE
+	gut.add_theme_constant_override("margin_right", ui.px(SHEET_GUTTER)); gut.add_theme_constant_override("margin_bottom", ui.px(18)); sc.add_child(gut)
+	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(10)); v.size_flags_horizontal = SIZE_EXPAND_FILL; gut.add_child(v)
 	var hull = C.HULLS[ship["tpl"]]; var d = C.derive(ship); var cap = ship["cap"]
 	v.add_child(body(str(ship["name"]).to_upper(), 32, GS.TEXT, GS.sheet_name()))
 	v.add_child(body("Mk " + C.roman(ship["mk"]) + " · " + str(hull["n"]) + " · Command points: " + C.numstr(hull["cp"]), 17))
@@ -295,7 +305,9 @@ func specification(ship: Dictionary) -> void:
 		var rename = Button.new(); rename.text = "Rename flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
 	if C.jt(ship.get("ripped")): v.add_child(body("Captured prize, links ripped out.", 17))
 	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT), GS.num_bold()))
-	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp); meter(hp, Rect2(0, 0, sheet_w - 14, 8), ship["hp"], d["maxHp"])
+	# issue 4054 A10: the large hull bar takes the same low-hull warning colour as the figures above it
+	var hp = Control.new(); hp.name = "SpecHullMeter"; hp.custom_minimum_size.y = ui.px(10); v.add_child(hp)
+	meter(hp, Rect2(0, 0, sheet_w - 14 - SHEET_GUTTER, 8), ship["hp"], d["maxHp"], GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT2))
 	append_specs(v, C, ship, k)
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
 	var rank = int(cap["rank"]); var next = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else null
@@ -307,7 +319,7 @@ func specification(ship: Dictionary) -> void:
 	v.add_child(body(xp, 17))
 	if next != null:
 		var progress = Control.new(); progress.custom_minimum_size.y = ui.px(8); v.add_child(progress)
-		var start = float(C.RANK_XP[rank]); meter(progress, Rect2(0, 0, sheet_w - 14, 5), float(cap["xp"]) - start, float(next) - start)
+		var start = float(C.RANK_XP[rank]); meter(progress, Rect2(0, 0, sheet_w - 14 - SHEET_GUTTER, 5), float(cap["xp"]) - start, float(next) - start)
 	if cap["perks"].is_empty(): v.add_child(body("No perks yet.", 17))
 	for p in cap["perks"]:
 		v.add_child(body(str(C.PERKS[p]["n"]) + ". " + str(C.PERKS[p]["d"]), 17))
@@ -315,6 +327,48 @@ func specification(ship: Dictionary) -> void:
 		var promote = Button.new(); promote.text = "Choose promotion perk"; style_link(promote)
 		promote.pressed.connect(func(): C.act("promote", ship["uid"])); v.add_child(promote)
 	v.add_child(body("Repairs and Mark upgrades happen at shipyards and repair docks.", 17))
+	_spec_bottom_fade(sc)
+
+
+# Issue 4054 A10: a soft ink fade over the sheet's bottom edge while more lines sit below it, so a half line never reads
+# as sliced off; it hides once the sheet is scrolled to the end or fits without a scroll bar.
+func _spec_bottom_fade(sc: ScrollContainer) -> void:
+	var fade := TextureRect.new()
+	fade.name = "SpecBottomFade"
+	fade.mouse_filter = MOUSE_FILTER_IGNORE
+	var grad := GradientTexture2D.new()
+	grad.fill_from = Vector2(0.5, 0.0)
+	grad.fill_to = Vector2(0.5, 1.0)
+	grad.width = 4
+	grad.height = 32
+	var g := Gradient.new()
+	g.set_color(0, Color(GS.INK, 0.0))
+	g.set_color(1, Color(GS.INK, 0.96))
+	grad.gradient = g
+	fade.texture = grad
+	fade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fade.stretch_mode = TextureRect.STRETCH_SCALE
+	fade.anchor_left = 0.0
+	fade.anchor_right = 1.0
+	fade.anchor_top = 1.0
+	fade.anchor_bottom = 1.0
+	fade.offset_top = -ui.px(26)
+	fade.offset_bottom = 0
+	fade.offset_right = -ui.px(SHEET_GUTTER)
+	detail.add_child(fade)
+	var vbar := sc.get_v_scroll_bar()
+	var fade_ref := weakref(fade)
+	var vbar_ref := weakref(vbar)
+	var sync_fade := func(_val = 0.0) -> void:
+		var f_live = fade_ref.get_ref()
+		var v_live = vbar_ref.get_ref()
+		if f_live == null or v_live == null or not is_instance_valid(f_live) or not is_instance_valid(v_live):
+			return
+		var bar := v_live as ScrollBar
+		(f_live as Control).visible = bar.visible and bar.value + bar.page < bar.max_value - 2.0
+	vbar.value_changed.connect(sync_fade)
+	vbar.changed.connect(sync_fade)
+	sync_fade.call_deferred()
 # Issue 1449: the one full specification, shared by this sheet and the shipyard's "Full specs" drawer (shop, captured and
 # regrown hulls). Each line is {"t": text, "k": shield | stat | ability | ability_d | weapon | gun}; callers pick the type.
 # Weapon names take a full line. Matching stretch ratios keep the four readouts
@@ -349,7 +403,11 @@ static func _weapon_row(parent: VBoxContainer, values: Array, scale: float, head
 		var cell := Kit.label(str(values[i]), 17, scale, GS.TEXT3 if header else GS.TEXT2, face, false)
 		cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cell.size_flags_horizontal = SIZE_EXPAND_FILL
-		cell.size_flags_stretch_ratio = [26, 32, 20, 22][i]
+		# Issue 4054 A10: a wider arc column, and every four-column row (header too) reserves the longest arc name, so
+		# "Starboard flank" stays on one line and the columns still line up.
+		cell.size_flags_stretch_ratio = [34, 28, 18, 20][i]
+		if i == 0 and values.size() == 4:
+			cell.custom_minimum_size.x = ceilf(GS.medium().get_string_size(ARC_WIDEST, HORIZONTAL_ALIGNMENT_LEFT, -1, Kit.px(17, scale)).x) + 2.0
 		if not header:
 			cell.tooltip_text = tip
 			cell.mouse_filter = MOUSE_FILTER_PASS

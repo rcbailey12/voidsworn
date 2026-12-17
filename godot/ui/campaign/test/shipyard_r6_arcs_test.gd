@@ -312,7 +312,7 @@ func _verify_ship(yard: Yard, ship: Dictionary, spec: Dictionary) -> void:
 			check(line.contains("3x vs wings") and not line.contains("wings/torp"),
 				"cathedral Spark flak labels 3x vs wings (never wings/torp): " + line)
 			var tip_s: String = str(summary["tooltip"])
-			check(tip_s.contains("Vs wings: 3x damage") and tip_s.contains("Point defence: %d intercepts a round" % int(rules.PD_INTERCEPTS)) and not tip_s.contains("fighters and torpedoes"),
+			check(tip_s.contains("Vs wings: 3x damage") and tip_s.contains("Point defense: %d intercepts a round" % int(rules.PD_INTERCEPTS)) and not tip_s.contains("fighters and torpedoes"),
 				"cathedral Spark flak tooltip separates wings damage multiplier from torpedo/rocket interception: " + tip_s.replace("\n", " | "))
 	if bool(spec.get("expect_two_hex", false)):
 		check(bool(geom.get("nominal_two_hex", false)), "%s marks diagram as nominal range for two-hex hull" % tpl)

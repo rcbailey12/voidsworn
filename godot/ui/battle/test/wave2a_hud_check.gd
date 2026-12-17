@@ -249,7 +249,7 @@ func _check_card(h) -> void:
 	var words: Array = tc.items.map(func(it): return str(it.t))
 	var joined := " | ".join(words)
 	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) >= 0.0), "card: SH and HULL pills both carry the volley's forecast")
-	check("SH" in words and "HULL" in words and "9/9" in words and "26/26" in words, "card: each pill names itself and its figure once")
+	check("SH" in words and "HULL" in words and "9 / 9" in words and "26 / 26" in words, "card: each pill names itself and its figure once (a / b, issue 4054 B1)")
 	# Issue 4030 R3 (Option 1B): one ship frame holds both pills and the shield curve; no stat bars sit below it.
 	var sh_m: Array = tc.meters.filter(func(m): return str(m.key) == "sh")
 	var hl_m: Array = tc.meters.filter(func(m): return str(m.key) == "hull")

@@ -1222,11 +1222,15 @@ static func draw_diamond(ci: CanvasItem, centre: Vector2, r: float, col: Color, 
 	ci.draw_polyline(pts, col, wave_stroke(k), true)
 
 
+# Issue 4054 B1 (from arm C): a short right arrow (shaft and head) between a before and an after figure, so "26 > 34"
+# never reads as "greater than".
 static func draw_chevron(ci: CanvasItem, centre: Vector2, k: float, col = null) -> void:
 	var c: Color = colour(&"text_quiet") if col == null else col
-	var h := MARK_SIZE * k * 0.22
-	ci.draw_polyline(PackedVector2Array([centre + Vector2(-h * 0.6, -h), centre + Vector2(h * 0.6, 0.0), centre + Vector2(-h * 0.6, h)]),
-		c, wave_stroke(k), true)
+	var h := MARK_SIZE * k * 0.28
+	var w := wave_stroke(k)
+	ci.draw_line(centre + Vector2(-h * 1.15, 0.0), centre + Vector2(h * 0.85, 0.0), c, w, true)
+	ci.draw_polyline(PackedVector2Array([centre + Vector2(h * 0.15, -h * 0.85), centre + Vector2(h * 0.95, 0.0), centre + Vector2(h * 0.15, h * 0.85)]),
+		c, w, true)
 
 
 # ---------------------------------------------------------------- Wave 2D additions (issue 4015)

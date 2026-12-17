@@ -172,7 +172,8 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 		check(notches.size() == 1 and notches[0].get_parent() == gauge.get_child(ui._mastery_state(id).done) and m.tooltip_text.contains(str(ui_next.perk)),
 			tag + " the notch marks the next level's cell, the hover names its perk (" + str(ui_next.perk) + ")")
 	else:
-		check(ro != null and to_go.text == "Mastered" and notches.is_empty(), tag + " mastered: the O mark, no notch")
+		var done_word := "Evolution available" if ui._evolution_open(id) else "Mastered"   # issue 4054 B7
+		check(ro != null and to_go.text == done_word and notches.is_empty(), tag + " mastered: the O mark, no notch, and " + done_word)
 	check(ro != null and ro.get_child(0).name == "Glyph" and no_overlap(m.find_child("BenchRow", true, false), tag + " bench row") and no_overlap(m, tag + " mastery") and no_overlap(m.find_child("MasteryHead", true, false), tag + " mastery head"),
 		tag + " the readout leads with a kit glyph, clear of the bench line")
 	# R177 at a narrow window: the next-unlock line moves from the head to the hover, never lost; at 1080 it stays put

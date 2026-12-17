@@ -571,7 +571,7 @@ func run() -> void:
 		if code == KEY_A:
 			check(text.contains(str(C.ADMIRALS[run_data["admiral"]]["n"])), "lineage keeps flown admiral")
 			for row in paid["shadow"]:
-				if float(row["xp"]) > 0: check(text.contains(str(C.ADMIRALS[row["id"]]["n"])) and text.contains(C.numstr(snapped(float(row["xp"]), 0.01))), "lineage keeps shadow earnings for " + str(row["id"]))
+				if float(row["xp"]) > 0: check(text.contains(str(C.ADMIRALS[row["id"]]["n"])) and text.contains(C.numstr(snapped(float(row["xp"]), 0.1))), "lineage keeps shadow earnings for " + str(row["id"]))
 		if code == KEY_S:
 			for row in paid["cores"]: check(text.contains(str(C.PATRONS[row["id"]]["n"])) and text.contains(C.numstr(row["total"])), "sync keeps count for " + str(row["id"]))
 		if code == KEY_R:
