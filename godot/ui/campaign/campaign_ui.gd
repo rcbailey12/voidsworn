@@ -281,6 +281,27 @@ func keycap(key: String, on_ember: bool = false) -> Label:
 	l.add_theme_stylebox_override("normal", GS.keycap_on_ember(k) if on_ember else GS.keycap(k))
 	l.size_flags_vertical = Control.SIZE_SHRINK_CENTER; l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	return l
+# Map, debrief and salvage accept Enter directly. Other buttons advertise it while focused.
+func commit_key(button: Button, focus_only := false) -> void:
+	var enter := keycap("Enter", true)
+	enter.name = "CommitKey"
+	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(enter)
+	enter.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	var key_size := enter.get_combined_minimum_size()
+	enter.offset_left = -key_size.x - px(12)
+	enter.offset_right = -px(12)
+	enter.offset_top = -key_size.y * 0.5
+	enter.offset_bottom = key_size.y * 0.5
+	if focus_only:
+		# Never change the button's width as keyboard focus moves.
+		enter.visible = button.has_focus()
+		button.focus_entered.connect(enter.show)
+		button.focus_exited.connect(enter.hide)
+	for state in button.get_meta("t3_boxes"):
+		if state != "focus":
+			button.get_meta("t3_boxes")[state].content_margin_right = key_size.x + px(22)
+
 func bar(f: float, w: float = 0) -> Control:   # a hull bar: segmented, HULL_LOW under the one hull-low line (HD9)
 	var b = GS.seg_bar(k, f, HULL_LOW if f < 0.35 else HULL, GS.BAR_TRACK, 6, 10)
 	b.custom_minimum_size.x = px(w); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -884,6 +905,7 @@ func _desk_launch() -> Button:
 	b.name = "LaunchButton"
 	b.text = ("Launch the " + C.runWord(C.picked_faction)).to_upper()
 	T3.go(b, k, 20)
+	commit_key(b, true)
 	b.disabled = found[2] == 0
 	b.set_meta("finish", true)
 	var tw := b.get_theme_font("font").get_string_size(b.text, HORIZONTAL_ALIGNMENT_LEFT, -1, b.get_theme_font_size("font_size")).x
@@ -944,7 +966,7 @@ func _desk() -> Control:
 	var rules = VBoxContainer.new(); rules.add_theme_constant_override("separation", px(4 if cmp else 6)); rules.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rule_row.add_child(rules)
 	var FR = C.TB.FAC_RULES.get(fac, {})
 	rules.add_child(Kit.label(("Battle rule: " + str(FR.get("n", ""))).to_upper(), 18, k, GS.TEXT3, Kit.medium_font(), false))
-	var rl = Kit.label(str(FR.get("d", "")), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
+	var rl = Kit.label(str(FR.get("d", "")).replace(" before rounding", ""), 18, k, GS.TEXT2); rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; rules.add_child(rl)
 	v.add_child(T3.tick_divider(k, T3.IDENTITY))
 	# ADMIRAL: the four portrait tiles (AD-2) and the dossier beside them, on the faction row's columns
 	var selection := hbox(col_gap)
@@ -1098,7 +1120,7 @@ func _admiral_card(id, w: float) -> Control:
 	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(info)
 	var name_line := Kit.label(_admiral_title(id), 17 if narrow_card else 20, k, GS.TEXT if picked else GS.TEXT, GS.medium(), false)
-	var doctrine := Kit.label(str(a.doc), 17 if narrow_card else 18, k, GS.TEXT2, GS.medium(), false)
+	var doctrine := Kit.label(_doctrine(a), 17 if narrow_card else 18, k, GS.TEXT2, GS.medium(), false)
 	for line: Label in [name_line, doctrine]:
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1110,7 +1132,11 @@ func _admiral_card(id, w: float) -> Control:
 	fit.call()
 	var links := hbox(6)
 	card.add_child(links)
-	if C.LINEAGE_TREES.has(id) and not _desk_fresh(): add(links, kbtn("Lineage", "lineage", id, "link", 17))
+	if C.LINEAGE_TREES.has(id) and not _desk_fresh():
+		var link := kbtn("Lineage", "lineage", id, "link", 17)
+		if link != null:
+			_link_underline(link)
+			links.add_child(link)
 	if not owned:
 		var unlock: String = "Unlock: " + C.numstr(a.cost) + " renown"
 		var buy := kbtn(unlock, "buyAdmiral", id, "link", 17)
@@ -1140,8 +1166,8 @@ func _admiral_dossier(id, w: float) -> Control:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(info)
 	info.add_child(Kit.label(_admiral_title(id).to_upper(), 26 if cmp else 32, k, GS.TEXT, Kit.head_font()))
-	info.add_child(Kit.label(str(a.doc).to_upper(), 18 if cmp else 20, k, T3.colour(&"act"), Kit.medium_font()))
-	info.add_child(Kit.label(str(a.d), 18, k, GS.TEXT))
+	info.add_child(Kit.label(_doctrine(a).to_upper(), 18 if cmp else 20, k, T3.colour(&"act"), Kit.medium_font()))
+	info.add_child(Kit.label(str(a.d).replace("Squadron hull +25%.", "Squadron\u00a0hull\u00a0+25%."), 18, k, GS.TEXT))
 	if C.jt(a.get("cmd")):   # AD-3: Command in its own recess under an ember heading
 		var ct := _cmd_text(a.cmd, C.picked_faction)
 		var well := PanelContainer.new()
@@ -1171,11 +1197,22 @@ func _desk_fresh() -> bool:
 
 # Mastery as AD-4 draws it: MASTERY l/n with the next unlock on the right, one recessed steel-rimmed cell per level on
 # the kit's level gauge (the next one filling, in VERD), and the bench line under it.
+func _doctrine(a: Dictionary) -> String:
+	return str(a.doc).replace("wings +25%", "wings\u00a0+25%")
+
+
+func _link_underline(button: Button) -> void:
+	button.draw.connect(func():
+		if button.is_hovered() or button.has_focus():
+			var y := button.size.y - px(3)
+			button.draw_line(Vector2(0, y), Vector2(button.size.x, y), GS.TEXT2, maxf(k, 1.0)))
+
+
 func _desk_mastery(id, info_w := INF) -> Control:
 	var m := _mastery_state(id)
 	var v := vbox(3 if _desk_compact else 6)
 	v.name = "Mastery"
-	var head := hbox(16)
+	var head := hbox(8 if m.pending else 16)
 	head.name = "MasteryHead"
 	head.add_child(Kit.label(str(m.label).to_upper(), 18, k, GS.TEXT, Kit.medium_font(), false))
 	v.add_child(head)
@@ -1195,21 +1232,22 @@ func _desk_mastery(id, info_w := INF) -> Control:
 		notch.name = "MasteryNotch"
 		notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		notch.set_anchors_preset(Control.PRESET_FULL_RECT)
-		notch.draw.connect(func(): T3.draw_pin(notch, notch.size.x, -px(2), notch.size.y + px(2), k))
+		notch.draw.connect(func(): notch.draw_rect(Rect2(Vector2.ZERO, notch.size).grow(-1.0), GS.TEXT2, false, maxf(1.0, k)))
 		b.get_child(done).add_child(notch)
 	var bench_text := _bench_line(id)
-	var long_words := ("%s XP to %s" % [C.numstr(nx.remaining), nx.step]) if nx.next != null else "Mastered"
+	var long_words := ("%s XP to %s" % [C.numstr(snappedf(nx.remaining, 0.1)), nx.step]) if nx.next != null else ("Evolution available" if m.pending else "Mastered")
 	var fs := px(18)
 	var glyph_w := px(T3.MARK_SIZE) + px(4)
-	var inline := Kit.body_font().get_string_size(bench_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + px(14) + glyph_w \
-		+ GS.num().get_string_size(long_words, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= info_w
-	var words: String = long_words if inline or nx.next == null else C.numstr(nx.remaining) + " XP to go"
+	var inline: bool = not m.pending and Kit.body_font().get_string_size(bench_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + px(14) + glyph_w \
+		+ Kit.medium_font().get_string_size(long_words, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= info_w
+	var words: String = long_words if inline or nx.next == null else C.numstr(snappedf(nx.remaining, 0.1)) + " XP to go"
 	var ro := hbox(4)
 	ro.name = "MasteryReadout"
 	ro.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ro.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	ro.add_child(T3.glyph(k, &"chevron" if nx.next != null else &"full"))
-	var rl := Kit.label(words, 18, k, GS.TEXT2, GS.num(), false)
+	if not m.pending:
+		ro.add_child(T3.glyph(k, &"chevron" if nx.next != null else &"full"))
+	var rl := Kit.label(words, 18, k, GS.TEXT2, Kit.medium_font(), false)
 	rl.name = "MasteryToGo"
 	ro.add_child(rl)
 	ro.set_meta("xp", nx.xp); ro.set_meta("next", nx.next); ro.set_meta("remaining", nx.remaining)
@@ -1229,7 +1267,13 @@ func _desk_mastery(id, info_w := INF) -> Control:
 	var bl := Kit.label(bench_text, 18, k, GS.TEXT3)
 	bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bench.add_child(bl)
-	if inline: bench.add_child(ro)
+	if m.pending:
+		var link := kbtn("Lineage", "lineage", id, "link", 17)
+		if link != null:
+			_link_underline(link)
+			bench.add_child(link)
+	elif inline:
+		bench.add_child(ro)
 	v.add_child(bench)
 	v.mouse_filter = Control.MOUSE_FILTER_PASS
 	v.tooltip_text = nx.tip if inline else str(m.label) + ": " + str(m.right) + "\n" + nx.tip
@@ -1254,7 +1298,7 @@ func _mastery_next(id) -> Dictionary:
 	var out := {"xp": x, "next": nxt, "remaining": maxf(0.0, float(nxt) - x) if nxt != null else 0.0, "step": step,
 		"perk": str(perk.get("n", "")) if perk is Dictionary else "", "effect": str(perk.get("d", "")) if perk is Dictionary else ""}
 	if nxt == null:
-		out.tip = "Fully mastered at " + C.numstr(x) + " XP." + (" Level 8 reached: choose a Command evolution in Admiral mastery." if tree and C.lineageBuild(id)["capstone"] == null else "")
+		out.tip = "Choose a Command evolution in Lineage." if tree and C.lineageBuild(id)["capstone"] == null else "Fully mastered at " + C.numstr(snappedf(x, 0.1)) + " XP."
 	else:
 		out.tip = "Next, at " + step + ": " + out.perk + "." + ((" " + out.effect) if out.effect != "" else "") + "\n" + C.numstr(out.remaining) + " XP to go (" + C.numstr(x) + " of " + C.numstr(nxt) + " XP)."
 	return out
@@ -1331,7 +1375,14 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 	var tex := []
 	for hid in roster.fleet:
 		var H = C.HULLS[hid]; names.append(str(H["n"]))
-		tex.append(Kit.silhouette(load("res://render/hull_table.gd").code_for(str(H.get("fac", C.picked_faction)), str(H.get("cls", "")))))
+		var code := str(load("res://render/hull_table.gd").code_for(str(H.get("fac", C.picked_faction)), str(H.get("cls", ""))))
+		var profile := Kit.silhouette(code)
+		# These Glasswright hulls carry vertical vanes. The perpendicular projection shows their long profile.
+		if str(C.picked_faction) == "ithar" and profile != null and profile.get_width() < 2 * profile.get_height():
+			var path := "res://ui/battle/icons/ships_top/" + code + ".png"
+			if ResourceLoader.exists(path):
+				profile = load(path)
+		tex.append(profile)
 	var chorus: bool = str(C.picked_faction) == "chorus"
 	var alt: bool = roster.alt
 	well.set_meta("flag_hid", flag_hid)
@@ -1374,11 +1425,22 @@ func _fleet_well(a: Dictionary, w: float) -> Control:
 		cell.name = "FlagshipPreview"
 		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		cell.clip_contents = true
+		var caption := Kit.label("FLAGSHIP", 17, k, GS.TEXT2, Kit.medium_font(), false)
+		caption.name = "FlagshipLabel"
+		caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		lane.add_child(caption)
 		pw = floorf(sh * 2.2)
 		cell.custom_minimum_size = Vector2(pw, sh + px(6 if cmp else 20))
 		cell.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		lane.add_child(cell)
 		_desk_flagship(cell, flag_hid)
+		var divider := ColorRect.new()
+		divider.color = GS.SHEET_HAIR
+		divider.custom_minimum_size = Vector2(maxi(1, px(1)), sh)
+		divider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lane.add_child(divider)
+		pw += caption.get_combined_minimum_size().x + divider.custom_minimum_size.x
 	var n_ships := maxi(1, names.size())
 	var inner := w - px(32) - px(18) - pw
 	var slot := inner / float(n_ships)
@@ -1578,17 +1640,17 @@ func _mastery_state(id) -> Dictionary:
 	if has_cap:
 		var cm = C.capstoneMasteryLevel(id); var cm_next = C.capstoneMasteryNext(id)
 		var base = float(C.CAPSTONE_MASTERY_XP[cm - 1]) if cm > 0 else float(thresholds[thresholds.size() - 1])
-		label = "Capstone mastery " + str(cm) + "/" + str(C.CAPSTONE_MASTERY_XP.size())
-		right = (C.numstr(x) + "/" + C.numstr(cm_next) + ": next " + str(C.capstoneMasteryPerk(cm + 1)["n"]).to_lower()) if cm_next != null else "fully mastered"
+		label = "Capstone mastery " + str(cm) + " / " + str(C.CAPSTONE_MASTERY_XP.size())
+		right = (C.numstr(snappedf(float(x), 0.1)) + " / " + C.numstr(cm_next) + ": next " + str(C.capstoneMasteryPerk(cm + 1)["n"]).to_lower()) if cm_next != null else "fully mastered"
 		f = min(1.0, (x - base) / (float(cm_next) - base)) if cm_next != null else 1.0
 		cells = C.CAPSTONE_MASTERY_XP.size(); done = cm
 	else:
-		label = "Mastery " + str(l) + "/" + str(thresholds.size() - 1)
-		right = (C.numstr(x) + "/" + C.numstr(nx) + ": next " + str(C.masteryPerk(l + 1)["n"]).to_lower()) if nx != null else ("Level 8 reached: choose a Command evolution" if tree else "mastered")
+		label = "Mastery " + str(l) + " / " + str(thresholds.size() - 1)
+		right = (C.numstr(snappedf(float(x), 0.1)) + " / " + C.numstr(nx) + ": next " + str(C.masteryPerk(l + 1)["n"]).to_lower()) if nx != null else ("Evolution available" if tree else "mastered")
 		f = min(1.0, (x - float(thresholds[l])) / (float(nx) - float(thresholds[l]))) if nx != null else 1.0
-	return {"label": label, "right": right, "f": f, "cells": cells, "done": done}
+	return {"pending": tree and not has_cap and nx == null, "label": label, "right": right, "f": f, "cells": cells, "done": done}
 func _bench_line(id) -> String:   # the XP an admiral earns while another flies
-	return ("Priority: 50%" if C.META["heirs"].get(C.or_(C.ADMIRALS[id].get("fac"), "voidsworn")) == id else "Shadow: 25%") + " XP while benched"
+	return "Priority admirals earn 50% XP" if C.META["heirs"].get(C.or_(C.ADMIRALS[id].get("fac"), "voidsworn")) == id else "Benched admirals earn 25% XP"
 func _mastery_bar(id, short := false) -> Control:
 	var m := _mastery_state(id)
 	var v = vbox(3)
@@ -2014,6 +2076,7 @@ func _briefing_column() -> Control:
 			fleet_tip += "\nFleet hull at %d%%. " % int(round(fc["avg"] * 100)) + ("Plan a repair stop before the flagship." if repairs else "No repair stop remains before the flagship.")
 	var refit = tbtn("Promote" if pend else "Refits", 17, 30, func(): C.act("fleetScreen", ""), _wrap_words(("Promote captains and refit. " if pend else "Fleet and refits. ") + fleet_tip))
 	refit.name = "FleetRefits"; refit.size_flags_vertical = Control.SIZE_SHRINK_CENTER; fh.add_child(refit)
+	_link_underline(refit.get_meta("button"))
 	var fleet_scroll_ref := [null]
 	var hide_b = Button.new(); hide_b.name = "HideFleet"; hide_b.text = "Show fleet" if hidden else "Hide fleet"
 	Frames.small_button(hide_b, k, GS.sheet_body(), 17); hide_b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2046,7 +2109,15 @@ func _briefing_column() -> Control:
 	var next_l = _plain("NEXT JUMP", "Campaign map", "label", Frames.ASH, GS.sheet_medium(), "label")
 	next_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; next_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; rh.add_child(next_l)
 	next_l.tooltip_text = _wrap_words(CampaignTips.MAP_MORE); next_l.mouse_filter = Control.MOUSE_FILTER_PASS   # issue 4012 (R177): the map card's longer words
+	var repair_warning := Frames.mark(k, &"warn")
+	repair_warning.name = "NextJumpRepair"
+	repair_warning.mouse_filter = Control.MOUSE_FILTER_PASS
+	repair_warning.tooltip_text = _wrap_words(Map3D.NO_REPAIR + ". " + REPAIR_MORE)
+	repair_warning.hide()
+	rh.add_child(repair_warning)
+	_look_ui["next_repair"] = repair_warning
 	var det = tbtn("Route details", 17, 28, _open_overlay.bind("route")); rh.add_child(det)
+	_link_underline(det.get_meta("button"))
 	det.name = "RouteDetails"
 	var sc = ScrollContainer.new(); sc.name = "OrdersScroll"; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -2274,6 +2345,8 @@ func _update_lookahead() -> void:
 	if _look_ui.is_empty() or not is_instance_valid(_look_ui["box"]): return
 	var id := lit_route if lit_route != "" else str(picked)
 	var L := _lookahead(id)
+	if _look_ui.has("next_repair"):
+		_look_ui.next_repair.visible = bool(L.get("warn_repair", false))
 	(_look_ui["box"] as Control).set_meta("look_id", id)
 	var here := _stop_name(id)
 	var shop := "Growth Cradle" if C._is_chorus() else "shipyard"
@@ -2427,17 +2500,17 @@ func _jump_button() -> Button:
 	_jump_lbl = _plain(text, "Campaign map", "title", ink, GS.sheet_name(), "display")
 	_jump_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_jump_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_jump_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	h.add_child(_jump_lbl)
-	var arrow = tl("", 19, 56, ink, GS.sheet_body()); arrow.custom_minimum_size.x = px(12); h.add_child(arrow)
+	var enter := keycap("Enter", true)
+	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(enter)
 	var lbl: Label = _jump_lbl
 	var paint := func():
 		var want: Color = ink_off if b.disabled else ink
 		if lbl.get_theme_color("font_color") != want: lbl.add_theme_color_override("font_color", want)
 	paint.call(); b.draw.connect(paint)
-	b.draw.connect(arrow.queue_redraw)
-	arrow.draw.connect(func():
-		var col: Color = ink_off if b.disabled else ink
-		var ctr = arrow.size * 0.5; arrow.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-px(5), -px(6)), ctr + Vector2(px(6), 0), ctr + Vector2(-px(5), px(6))]), col))
+	enter.visible = not b.disabled
 	b.pressed.connect(_jump); _jump_btn = b
 	Kit.wire_sound(b, "primary")
 	return b
@@ -2542,8 +2615,9 @@ func _fleet_line(s: Dictionary, rh: float) -> Control:
 	if s["flagship"] and tex == null:
 		sil.draw.connect(func(): GS.diamond(sil, sil.size * 0.5, px(5), GS.MAP_EMBER))
 	h.add_child(sil)
-	var hp = C.hull_text(s["hp"]) + " / " + C.hull_text(s["max_hp"])
-	var hw = ceil(font_num.get_string_size(hp, HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x)
+	# Match the two independently rounded runs drawn by _baseline_row for "888 / 888".
+	var hw := ceilf(font_num.get_string_size("888", HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x) \
+		+ ceilf(font_num.get_string_size(" / 888", HORIZONTAL_ALIGNMENT_LEFT, -1, px(17)).x)
 	var nm = _plain(str(s["name"]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
 	nm.add_theme_font_size_override("font_size", px(24))
 	nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true; nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -2870,7 +2944,9 @@ func _yard_repair_label(rows: Array, currency_suffix: String) -> String:
 	# issue 3352 run 4: whole hull points as the hull readout shows them (a 217.8 hull read "Repair 2.19999999999 for 2")
 	var shown_missing: int = maxi(1, int(C.hull_text(max_hull["old"])) - int(C.hull_text(hull["old"])))
 	var partial: String = C.hull_text(points) + " of " if points > 0.0 and points < missing else ""
-	return verb + " " + partial + str(shown_missing) + " for " + C.numstr(hull["cost"]) + currency_suffix
+	var gain := partial + str(shown_missing)
+	var part := "carapace" if C._is_chorus() else "hull"
+	return "%s +%s %s · %s%s" % [verb, gain, part, C.numstr(hull["cost"]), currency_suffix]
 
 const Shipyard := preload("res://ui/campaign/shipyard.gd")
 var _yard_run = null

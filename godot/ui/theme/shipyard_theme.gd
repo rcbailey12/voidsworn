@@ -212,7 +212,7 @@ func badge_icon(kind: String) -> Texture2D:
 static func arc_short_label(w: Dictionary) -> String:
 	var arc := str(w.get("arc", "T"))
 	if str(w.get("k", "")) == "flak":
-		return "Point defence"
+		return "Point defense"
 	match arc:
 		"F": return "Fore"
 		"P": return "Port"
@@ -272,18 +272,18 @@ static func arc_span(rules_obj, arc: String, chaser := false) -> Dictionary:
 
 static func _signed_deg(v: float) -> String:
 	var i := int(round(v))
-	return ("+%d" % i) if i > 0 else str(i)
+	return ("+%d" % i) if i > 0 else str(i).replace("-", "−")
 
 
 ## An arc span in words, nearer the bow first: "-60 to +60 deg off bow", "+30 to +150", "-30 to -150", "all round, 360 deg".
 static func arc_words(span: Dictionary) -> String:
 	if bool(span["all_round"]):
-		return "all round, 360 deg"
+		return "all round, 360°"
 	var a := float(span["start_deg"])
 	var b := float(span["end_deg"])
 	if a < 0.0 and b <= 0.0:   # port side: name the bow edge first
-		return "%s to %s deg off bow" % [_signed_deg(b), _signed_deg(a)]
-	return "%s to %s deg off bow" % [_signed_deg(a), _signed_deg(b)]
+		return "%s to %s° off bow" % [_signed_deg(b), _signed_deg(a)]
+	return "%s to %s° off bow" % [_signed_deg(a), _signed_deg(b)]
 
 
 ## Whether this weapon fires wider under Swivel Arc Mounts (rules.gd chaserArc: fixed, non-turret weapons only).
@@ -404,18 +404,18 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	var arc_line := "Arc: %s (%s)" % [arc_name, arc_words(wide_span)]
 	if swivel:
 		var pen: int = int(round(float(C.z0(fx.get("chaser"))) * 100.0))
-		arc_line += "\n%s: %d%% damage outside the normal %s" % [_module_name_with(C, "chaser", "Swivel Arc Mounts"), -pen, arc_words(span)]
+		arc_line += "\n%s: −%d%% damage outside the normal %s" % [_module_name_with(C, "chaser", "Swivel Arc Mounts"), pen, arc_words(span)]
 	var hit_line := "Hit before evasion and cover: %d%% at 1 hex" % base_hit
 	if opt_range > 1:
 		hit_line += ", %d%% at nominal range %d" % [best_hit, opt_range]
 	if opt_range < max_range and falloff > 0.0:
-		hit_line += ", then -%s%% a hex out to %d" % [C.numstr(falloff), max_range]
-	hit_line += " (always %d%% to %d%%)" % [int(hit_floor), int(hit_cap)]
+		hit_line += "\nFalloff: −%s%% per hex out to %d" % [C.numstr(falloff), max_range]
+	hit_line += "\u00a0(always %d%% to %d%%)" % [int(hit_floor), int(hit_cap)]
 	var tip_lines := PackedStringArray([
-		"%s · %s" % [str(w.get("n", "Weapon")), arc_label],
+		"%s · %s damage · %d hexes" % [str(w.get("n", "Weapon")), dmg_str, max_range],
+		"Volley: %d × %s = %s · %s" % [shots, per_shot_str, dmg_str, arc_label],
 		arc_line,
-		"Volley: %d x %s = %s" % [shots, per_shot_str, dmg_str],
-		"Range: up to %d hexes (nominal %d: closer is always a little easier, steeper falloff starts past it)" % [max_range, opt_range],
+		"Nominal range %d: steeper falloff starts past it." % opt_range,
 		hit_line,
 	])
 	if crit_pct > 0:
@@ -431,7 +431,7 @@ static func weapon_summary(C, derived: Dictionary, w: Dictionary, rules_obj = nu
 	if kind == "flak":
 		# Artoo on PR 3873: the two point-defence uses measure range from different things (rules.gd rocketDefense and the
 		# wing intercept in the attack path), and only the wing volley always spends an intercept.
-		tip_lines.append("Point defence: %d intercepts a round." % int(RS.PD_INTERCEPTS))
+		tip_lines.append("Point defense: %d intercepts a round." % int(RS.PD_INTERCEPTS))
 		tip_lines.append("  Rockets and torpedoes fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance); a miss spends nothing." % [
 			max_range, int(round(float(RS.PD_INTERCEPT_CHANCE) * 100.0))])
 		tip_lines.append("  A wing within %d hexes of this ship that attacks a friendly ship: this gun fires at it, spending one intercept." % max_range)

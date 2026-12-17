@@ -314,7 +314,11 @@ static func primary(b: Button, k := 1.0, size_px := 18.0) -> Button:
 
 
 static func go(b: Button, k := 1.0, size_px := 18.0) -> Button:
-	return button(b, k, "ember", size_px)
+	button(b, k, "ember", size_px)
+	b.text = b.text.to_upper()
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.add_theme_font_override("font", GS.sheet_name())
+	return b
 
 
 static func keycap(text: String, k := 1.0, dim := false) -> PanelContainer:

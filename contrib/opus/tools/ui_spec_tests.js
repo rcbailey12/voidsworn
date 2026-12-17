@@ -341,7 +341,7 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   check(/HOVER_RING: Color = LS\.ROLE\["hover"\]/.test(board) && /"hover": Color\(1\.0, 0\.541, 0\.227/.test(lineStyle) && !/0\.78, 0\.96, 0\.23/.test(board + sv + bg + lineStyle), 'the hovered hex and the ring under the ship that is up are ember on the 3D board (lime retired, R191)');
   check(!/#c8f53a|#4fc4ff/.test(bg), 'battle.gd writes no lime and no old shield cyan');
   check(/"say": say/.test(bg) && /"nem": bool\(tu\.get\("nemesis", false\)\)/.test(bg), 'the activation card carries one short sentence and the target says when it is the Nemesis');
-  check(/\["Top-down view \(T\)", "top"\]/.test(bg) && /\["Controls", "keys"\]/.test(bg) && /"grid":/.test(bg), 'view keys live under Menu and Controls');
+  check(/\["Top-down view: %s \(T\)" % \("on" if cam != null and cam\.topdown else "off"\), "top"\]/.test(bg) && /\["Controls", "keys"\]/.test(bg) && /"grid":/.test(bg), 'view keys live under Menu and Controls');
   check(/func show_ask\(/.test(hud) && /ledger\.ask = a/.test(hud) && /func _prompt\(/.test(led), 'the issue 529 tree prompt is docked to the turn block');
   check(/headless\|ui\/battle\/test\/ledger_readability_test\.gd\|/.test(read('godot/tools/ci/godot_checks.txt')), 'the readability check is listed in godot/tools/ci/godot_checks.txt');
 }

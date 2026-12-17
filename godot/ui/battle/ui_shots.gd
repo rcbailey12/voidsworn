@@ -405,6 +405,9 @@ func run(battle) -> void:
 		await _shot("3_enemy_clicked")
 		b._on_key(KEY_ESCAPE)
 		await _idle()
+		if b.plan != null or b.target != "" or not b.aims.is_empty():
+			b._on_key(KEY_ESCAPE)
+			await _idle()
 	# 4. an onboarding tip card and the terrain legend opened (both show in real play; screenshot jobs turn tips off)
 	b.hud.show_tip("", Vector2.ZERO)
 	b._hud_clear_hover_ship()
@@ -505,9 +508,12 @@ func run(battle) -> void:
 		b.hover = Vector2i(t2_q, t2_r)
 		b._on_click()
 		await _idle()
+		var shot_before: Array = b.aims.duplicate(true)
+		var move_before: String = b.plan_k
 		b._on_key(KEY_ESCAPE)
 		await _idle()
-		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before,
+		_note(not b.hud.is_target_pinned() and b.target == t2 and b.aims == shot_before and not shot_before.is_empty() \
+			and b.plan_k == move_before and JSON.stringify(b.api.view()) == rules_before,
 			"5f_close_esc: Esc closes card without firing")
 		await _shot("5f_close_esc")
 		# Close 3: clicking empty space closes card.
@@ -517,11 +523,13 @@ func run(battle) -> void:
 		b.hover = Vector2i(99999, 99999)
 		b._on_click()
 		await _idle()
-		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before,
+		_note(not b.hud.is_target_pinned() and b.target == t2 and b.aims == shot_before and not shot_before.is_empty() \
+			and b.plan_k == move_before and JSON.stringify(b.api.view()) == rules_before,
 			"5g_close_empty_space: clicking empty space closes card without firing")
 		await _shot("5g_close_empty_space")
 		b._on_key(KEY_ESCAPE)
 		await _idle()
+		_note(b.aims.is_empty() and b.target == "" and b.plan == null, "Esc after dismissal clears the plan")
 	# 6. the enemy's turn: end the ship that is up
 	b._hud_clear_hover_ship()
 	b.hud.show_tip("", Vector2.ZERO)

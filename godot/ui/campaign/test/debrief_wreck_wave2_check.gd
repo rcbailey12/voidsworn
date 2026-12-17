@@ -151,7 +151,7 @@ func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "
 	R["sector"] = 2
 	if empty_fleet:
 		R["fleet"] = []; ui._end_last_flagship = {}
-	C.endRun(false)
+	C.endRun(losses == 0 and not empty_fleet)
 	return records
 
 # Issue 4030: an unlock is one line ("Name · Alternate fleet unlocked") with what it grants on hover, and the page opens
@@ -241,8 +241,8 @@ func db1_case(tag: String, records: Array) -> void:
 			and is_equal_approx(renown.get_meta("next"), float(aff[3]["cost"])), tag + ": Renown reads before this run > now / next unlock from the receipt")
 		var nn: Label = renown.find_child("NowNext", true, false) if renown != null else null
 		check(nn != null and nn.text == C.numstr(C.META["renown"]) + " / " + C.numstr(aff[3]["cost"]), tag + ": the Renown figures are exact")
-		var delta: Control = renown.find_child("Glyph", true, false) if renown != null else null
-		check(delta != null and delta.get_meta("glyph") == (&"up_better" if float(run["carry"]["ren"]) > 0 else &""), tag + ": the Renown gain wears the kit's delta shape")
+		var delta := visible_words(renown) if renown != null else ""
+		check(delta.contains("→") == (float(run["carry"]["ren"]) > 0), tag + ": the Renown change uses an arrow")
 		check(renown != null and renown.mouse_filter == Control.MOUSE_FILTER_PASS and renown.tooltip_text.contains("Next unlock: " + str(aff[3]["n"])), tag + ": the Renown detail is a hover")
 		row_audit(L.find_child("RenownThresholdRow", true, false), tag + " renown row", k)
 	# The upfront heir thresholds.
@@ -376,7 +376,7 @@ func wreck_checks() -> void:
 		var expect: int = C.RUN["fleet"].filter(func(s): return C.fitBlock(s, y["mod"]) == "").size()
 		var pick_mod: Control = l.find_child("Pick_mod", true, false)
 		check(top.get_meta("hold") == hold and low.get_meta("fits") == expect
-			and pick_mod.tooltip_text.contains("Hold %d > %d. Fits %d of %d ship" % [hold, hold + 1, expect, C.RUN["fleet"].size()]),
+			and pick_mod.tooltip_text.contains("Hold %d → %d. Fits %d of %d ship" % [hold, hold + 1, expect, C.RUN["fleet"].size()]),
 			tag + ": refit: the hold %d > %d and %d of %d ships that fit are the choice's hover" % [hold, hold + 1, expect, C.RUN["fleet"].size()])
 		if expect > 0:
 			# Issue 4030 R3: the Fit on buttons already make the choice clear, so no Hold or Fits clutter shows.
@@ -385,12 +385,16 @@ func wreck_checks() -> void:
 				tag + ": refit: with Fit on buttons shown, no hold or fit count clutter (R3)")
 		else:
 			check((top.find_child("Was", true, false) as Label).text == str(hold) and (top.find_child("Now", true, false) as Label).text == str(hold + 1), tag + ": refit: hold %d > %d" % [hold, hold + 1])
-			check(top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", tag + ": refit: the hold gain wears the delta shape")
+			check(visible_words(top).contains("→"), tag + ": refit: the hold gain wears the delta shape")
 		check(low.mouse_filter == Control.MOUSE_FILTER_PASS and low.tooltip_text.contains("Bright Censure") and low.tooltip_text.contains("Quiet Resolve"), tag + ": refit: the ship list is the hover")
 		var mod_d := str(C.MODULES[y["mod"]]["d"])
-		check(not visible_words(l).contains(mod_d) and pick_mod.tooltip_text.contains(mod_d), tag + ": R177: the refit's effect is the choice's hover")
+		check(visible_words(top).contains(mod_d.get_slice(". ", 0)) and pick_mod.tooltip_text.contains(mod_d), tag + ": R177: the refit has an inline summary and a full hover")
 		heights["mod"] = l.consequence.size.y
-		row_audit(top, tag + " refit top", k); row_audit(low, tag + " refit low", k)
+		row_audit(top, tag + " refit top", k)
+		if expect == 0:
+			row_audit(low, tag + " refit low", k)
+		else:
+			check(not low.visible and top.has_node("RefitEffect"), tag + ": one effect line before Fit")
 		# Strip for credits: the purse projection.
 		check(l.choose("cred"), tag + ": credits can be picked")
 		await frames()
@@ -401,7 +405,7 @@ func wreck_checks() -> void:
 			tag + ": credits: %s > %s" % [C.numstr(funds), C.numstr(funds + float(y["cred"]))])
 		heights["cred"] = l.consequence.size.y
 		row_audit(top, tag + " credits", k)
-		check(absf(heights["mod"] - heights["cred"]) < 0.5 and heights["cred"] >= float(UiScale.px(l.CONSEQ_H, k)) - 1.0, tag + ": the consequence block keeps one height across picks (%s)" % str(heights))
+		check(heights["mod"] <= heights["cred"] + 0.5 and heights["cred"] >= float(UiScale.px(l.CONSEQ_H, k)) - 1.0, tag + ": the refit block does not reserve empty rows above Fit (%s)" % str(heights))
 		# No ship can mount it: the warning shape, and the reasons on hover (not a line per ship).
 		var mods: Array = C.MODULES.keys().filter(func(m): return m != y["mod"])
 		for s in C.RUN["fleet"]: s["mods"] = [mods[0], mods[1]]
@@ -413,7 +417,7 @@ func wreck_checks() -> void:
 		low = l.consequence.find_child("ConsequenceLow", true, false)
 		check(low.get_meta("fits") == 0 and low.find_child("FitMark", true, false).get_meta("glyph") == &"warn" and (low.find_child("FitWords", true, false) as Label).text == "No free refit slot in the fleet now", tag + ": full slots: the warning shape and the reason")
 		check(low.tooltip_text.contains("Slots taken by") and not visible_words(l).contains("Slots taken by"), tag + ": R177: each ship's block is the hover, not a visible line")
-		check(absf(l.consequence.size.y - heights["mod"]) < 0.5, tag + ": the warning keeps the block's height")
+		check(absf(l.consequence.size.y - heights["cred"]) < 0.5, tag + ": the warning keeps the two-row height")
 		# RULEBOOK 9.9: pick and hover everything.
 		var before := state()
 		var ear := Ear.new(); var old_sound = Kit.sound; Kit.sound = ear
@@ -450,11 +454,11 @@ func tow_checks() -> void:
 	var top: Control = l.consequence.find_child("ConsequenceTop", true, false)
 	var used: float = C.fleetCP(); var cap: float = C.commandCap()
 	check(top.get_meta("used") == used and top.get_meta("after") == used + cp and top.get_meta("cap") == cap, "tow: command points %s > %s / %s" % [C.numstr(used), C.numstr(used + cp), C.numstr(cap)])
-	check((top.find_child("Now", true, false) as Label).text == C.numstr(used + cp) + " / " + C.numstr(cap) and top.find_child("Glyph", true, false).get_meta("glyph") == &"up_better", "tow: the projection reads in the kit's delta and chevron")
+	check((top.find_child("Now", true, false) as Label).text == C.numstr(used + cp) + " / " + C.numstr(cap) and visible_words(top).contains("→"), "tow: the projection reads in the kit's delta and chevron")
 	var gauge: Control = top.find_child("CpGauge", true, false)
 	check(gauge != null and gauge.get_meta("t3_style") == &"gauge" and is_equal_approx(gauge.get_meta("t3_fill"), (used + cp) / cap), "tow: the kit's level gauge shows the fleet after the tow")
 	var stats: Label = l.consequence.find_child("TowStats", true, false)
-	check(stats != null and stats.text.begins_with(C.clsName(C.HULLS[hull]["cls"])) and stats.text.contains("Hull " + C.numstr(C.HULLS[hull]["hp"])), "tow: the hull's class and key stats at a glance")
+	check(stats != null and stats.text.begins_with(C.clsName(C.HULLS[hull]["cls"])) and stats.text.contains(l._tow_hull({"tpl": hull})), "tow: the hull's class and key stats at a glance")
 	check(not visible_words(l.find_child("Pick_tow", true, false)).contains("Joins your fleet") and l.find_child("Pick_tow", true, false).tooltip_text.contains("Joins your fleet at 35% hull"), "tow: R177: the tow's terms are the choice's hover")
 	row_audit(top, "tow top", ui.k); row_audit(stats.get_parent(), "tow low", ui.k)
 	# Over the cap: the warning shape and the exact figures; tow is not offered.

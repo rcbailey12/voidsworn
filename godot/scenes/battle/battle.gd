@@ -1601,19 +1601,11 @@ func _enemy_fac() -> String:
 func _index_view() -> void:
 	VU.clear()
 	_plate_state.clear()
-	var enemy_numbers := {}
 	for u in V["units"]:
 		VU[u["id"]] = u
 		var friend: bool = u["side"] == "player"
-		var plate_name: String = u["name"]
-		if not friend:
-			var label := _class_label(u["cls"])
-			var number := int(enemy_numbers.get(label, 0)) + 1
-			enemy_numbers[label] = number
-			if not bool(u.get("nemesis", false)):
-				plate_name = "%s %d" % [label, number]
 		var parts := ShipSections.read(u)
-		_plate_state[u["id"]] = {"name": plate_name, "friend": friend, "sections": parts,
+		_plate_state[u["id"]] = {"name": str(u["name"]), "friend": friend, "sections": parts,
 			"nemesis": not friend and bool(u.get("nemesis", false)),
 			"shield_max": float(u["shMax"]),
 			"generator_lost": parts.size() == 3 and parts[1]["lost"] and u["shieldOff"]}
@@ -5234,7 +5226,7 @@ func _float_tally(f, id, text: String, col: Color, dy: float, quiet := false):
 	if f is Dictionary and is_instance_valid((f as Dictionary)["lbl"]) and not ((f as Dictionary)["lbl"] as Node).is_queued_for_deletion():
 		var lbl: Label = f["lbl"]
 		lbl.text = text
-		lbl.add_theme_color_override("font_color", hud.col_of(col))
+		lbl.add_theme_color_override("font_color", hud.col_of(_float_color(id, text, col)))
 		lbl.reset_size()
 		f["end"] = maxf(float(f.get("end", 1.6)), float(f["t"]) + 1.2)
 		if bool(f.get("quiet", false)) and not quiet:
@@ -6009,7 +6001,7 @@ func _rout_objective_tail() -> String:
 		return ""
 	match str(o.get("type", "")):
 		"hold": return " Breaking their fleet wins even with the relay at %d/3." % int(o.get("score", 0))
-		"break": return " Breaking their fleet wins even with %d/%d ships off the far edge." % [int(o.get("out", 0)), int(o.get("need", 0))]
+		"break": return " Breaking their fleet wins even with %d / %d ships off the far edge." % [int(o.get("out", 0)), int(o.get("need", 0))]
 	return ""
 
 
@@ -7893,6 +7885,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo:
 		_on_key((e as InputEventKey).keycode)
+		if e.keycode == KEY_ESCAPE:
+			get_viewport().set_input_as_handled()
 
 
 func _on_key(k: int) -> void:
@@ -7937,7 +7931,7 @@ func _on_key(k: int) -> void:
 		if gfx != null and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
 		return
-	if k in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_Q, KEY_E, KEY_BACKSPACE, KEY_B, KEY_X, KEY_G]:
+	if k in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_Q, KEY_E, KEY_BACKSPACE, KEY_B, KEY_X, KEY_G, KEY_J]:
 		# Keep the handover guard at keypress time, so an early Space never becomes an End after the worker.
 		if k == KEY_SPACE and Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
 			return
@@ -7947,8 +7941,9 @@ func _on_key(k: int) -> void:
 		KEY_K:
 			_skip_current_camera_kind()
 		KEY_ESCAPE:
-			# F1: Esc drops the newest thing first (an ability or boarding pick, a wing pick, the plan or target, the armed
-			# weapon, the ship you were looking at); the ship that is up stays up. With nothing to drop it opens the menu.
+			# Dismiss the readout before touching any part of a queued order.
+			if _dismiss_target_card():
+				return
 			if mode != "":
 				mode = ""
 			elif wing_sel != "":
@@ -7959,10 +7954,6 @@ func _on_key(k: int) -> void:
 				return
 			elif armed >= 0:
 				armed = -1
-			elif _pinned_uid != "" or _hud_is_target_pinned():
-				_pinned_uid = ""
-				inspect = ""
-				_hud_unpin_target()
 			elif inspect != "":
 				inspect = ""
 			else:
@@ -8010,6 +8001,10 @@ func _on_key(k: int) -> void:
 			_rotate(1)
 		KEY_B:
 			_order("brace")
+		KEY_J:
+			if sel != "" and _can_act() and _api_join() and _usable(_sel_unit()) \
+					and _sel_unit().get("ab") == "focus" and _ui(sel).get("ability", {}).get("useful", false):
+				_on_action("ability", null)
 		KEY_X:
 			_ram_press()
 		KEY_G:
@@ -8375,6 +8370,13 @@ func _on_hover(p: Vector2) -> void:
 	_ptr_depth -= 1
 
 
+func _dismiss_target_card() -> bool:
+	if _pinned_uid == "" and not _hud_is_target_pinned():
+		return false
+	_on_action("close_target", _pinned_uid if _pinned_uid != "" else _hud_pinned_target_id())
+	return true
+
+
 func _on_click() -> void:
 	if _rules_halt_shown: return
 	if hud.ask_panel != null and is_instance_valid(hud.ask_panel):
@@ -8395,9 +8397,11 @@ func _on_click() -> void:
 	if not _can_act() or not _api_join():
 		return
 	if hover.x == 99999:
+		if _dismiss_target_card():
+			return
 		if plan != null or target != "" or not aims.is_empty():
 			_cancel("click")
-		elif _pinned_uid != "" or _hud_is_target_pinned() or inspect != "":
+		elif inspect != "":
 			_pinned_uid = ""
 			inspect = ""
 			_hud_unpin_target()
@@ -8517,6 +8521,8 @@ func _on_click() -> void:
 		plog.note("inspects")
 		_refresh_ui()
 		return
+	if _dismiss_target_card():
+		return
 	var hk: String = board.key(hover.x, hover.y)
 	if not s.is_empty() and reach_map.has(hk) and _usable(s):
 		# F1: the first click plans the move (the ghost); a second click on the same hex, Enter or Move here commits it
@@ -8537,7 +8543,7 @@ func _on_click() -> void:
 	if plan != null or target != "" or not aims.is_empty():
 		_cancel("click")
 		return
-	if _pinned_uid != "" or _hud_is_target_pinned() or inspect != "":
+	if inspect != "":
 		_pinned_uid = ""
 		inspect = ""
 		_hud_unpin_target()
@@ -9230,7 +9236,7 @@ func _legend() -> void:
 func _ship_tip(u: Dictionary) -> String:
 	var col := "#52f0c4" if u["side"] == "player" else "#c4a4ff"
 	var d: Dictionary = disp.get(u["id"], {"hp": u["hp"], "sh": u["sh"]})
-	var t := "[b][color=%s]%s%s[/color][/b]\n[color=#a7b09d]%s[/color]\nHull [color=#ffad3b]%s/%s[/color]" % [col, "\u2605 " if u["flagship"] else "", str(u["name"]), _class_label(u["cls"]), Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"])]
+	var t := "[b][color=%s]%s%s[/color][/b]\n[color=#a7b09d]%s[/color]\nHull [color=#ffad3b]%s / %s[/color]" % [col, "\u2605 " if u["flagship"] else "", str(u["name"]), _class_label(u["cls"]), Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"])]
 	if float(u["shMax"]) > 0:
 		t += "   Shield pool [color=#92b8e8]%d[/color]/%d" % [int(_z0(u.get("shp"))), int(u["shMax"])]
 		# issue 3225 item 2: name the sides in words, and say nothing when none catch (was raw "sides 0 0 0 0")
@@ -9306,7 +9312,7 @@ func _attack_tip(t_id: String) -> String:
 		elif shot != null:
 			var d: float = api.R.hdist(gsrc, tu)
 			if d < 1 or d > float(w["r"]):
-				right = "[color=#7c8674]out of range (%d/%d)[/color]" % [int(d), int(vw["range"])]
+				right = "[color=#7c8674]out of range (%d / %d)[/color]" % [int(d), int(vw["range"])]
 			elif not (api.R.inArc(gsrc, tu, w["arc"]) or api.R.chaserArc(gsrc, w, tu)):
 				right = "[color=#7c8674]out of arc[/color]"
 			elif not blockers.is_empty():
@@ -9341,9 +9347,9 @@ func _attack_tip(t_id: String) -> String:
 			t += " (braced)"
 	if shot != null:
 		t += "\nFrom the marked hex."
-	t += "\n[b]%s[/b]  [color=#a7b09d]Hull %s/%s, %s[/color]\n" % [str(tv["name"]), Campaign.hull_text(tv["hp"]), Campaign.hull_text(tv["maxHp"]), _target_defenses(tu)]
+	t += "\n[b]%s[/b]  [color=#a7b09d]Hull %s / %s, %s[/color]\n" % [str(tv["name"]), Campaign.hull_text(tv["hp"]), Campaign.hull_text(tv["maxHp"]), _target_defenses(tu)]
 	if n == 0:
-		t += "[color=#92b8e8]Shield pool %d/%d[/color]." % [int(_z0(tu.get("shp"))), int(tv["shMax"])] if float(tv["shMax"]) > 0 else "Unshielded."
+		t += "[color=#92b8e8]Shield pool %d / %d[/color]." % [int(_z0(tu.get("shp"))), int(tv["shMax"])] if float(tv["shMax"]) > 0 else "Unshielded."
 	elif float(tv["shMax"]) > 0:
 		t += "Hits the [color=#92b8e8][b]%s shield[/b][/color] (pool [color=#92b8e8]%d[/color]/%d, this side catches %d)%s." % [QUAD_NAME[quad], int(_z0(tu.get("shp"))), int(tv["shMax"]), int(tv["sh"][quad]), " [color=#ffad3b]down, straight to hull[/color]" if float(_z0(tu.get("shp"))) < 1 else ""]
 		if quad in _routed_sides(tv) and float(_z0(tu.get("shp"))) >= 1:
@@ -9781,13 +9787,13 @@ func _open_menu(row := -1) -> void:
 	items.append(["Teaching tips: %s" % ("off" if tips_off else "on"), "opt", "tips"])
 	items.append(["Reduce flashing: %s" % ("on" if reduce_flashing else "off"), "opt", "flash"])
 	items.append(["Reduce motion: %s" % ("on" if reduce_motion else "off"), "opt", "motion"])
-	items.append(["UI scale: %s" % _ui_scale_name(), "opt", "uiscale"])
+	items.append(["UI scale: %s" % _ui_scale_name().to_lower(), "opt", "uiscale"])
 	items.append(["Screen shake: %s" % ("full" if shake_scale >= 1.0 else ("reduced" if shake_scale > 0.0 else "off")), "opt", "shake"])
 	items.append(["Threat map: %s" % ("on" if threat_on else "off"), "opt", "threat"])
 	items.append(["Reach hatching: %s" % ("on" if danger_on else "off"), "opt", "danger"])
 	items.append(["Firing arcs: %s" % ("on" if arcs_on else "off"), "opt", "arcs"])
 	# issue 271 (E1): the view keys that left the screen are listed here (they still work: T, Z, R, Esc)
-	items.append(["Top-down view (T)", "top"])
+	items.append(["Top-down view: %s (T)" % ("on" if cam != null and cam.topdown else "off"), "top"])
 	if board != null and BL.current() == "cine":
 		items.append(["Tactical grid: %s (Z)" % ("on" if BL.tactical else "off"), "grid"])
 	items.append(["Controls", "keys"])
@@ -10008,7 +10014,7 @@ func _plan_text(id: String) -> Dictionary:
 		for i in set:
 			sh += float((volley.get(i, {}) as Dictionary).get("shield", 0))
 			hl += float((volley.get(i, {}) as Dictionary).get("hull", 0))
-		var at_sec := (" (%s)" % CALLED_NAME[str(a["sec"])]) if CALLED_NAME.has(str(a.get("sec", ""))) else ""   # issue 2033
+		var at_sec := (" (%s)" % str(a["sec"]).to_upper()) if CALLED_NAME.has(str(a.get("sec", ""))) else ""   # issue 2033
 		rows.append("[color=#ff8a6a]%d gun%s at %s%s:[/color] about [color=#92b8e8]%d shield[/color] and [color=#ffad3b]%d hull[/color] damage." % [set.size(), "" if set.size() == 1 else "s", _name(str(a["tid"])), at_sec, int(round(sh)), int(round(hl))])
 		says.append("%d gun%s at %s%s." % [set.size(), "" if set.size() == 1 else "s", _name(str(a["tid"])), at_sec])
 	var free := _red_ring_guns()
@@ -10017,7 +10023,7 @@ func _plan_text(id: String) -> Dictionary:
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
 	# Issue 3999 (hybrid, from Arm B): the deck's button reads Confirm plan (issue 3737), so the hint names it.
-	rows.append("[b]Enter or Confirm plan plays it all out.[/b] Backspace steps back, Esc clears the plan.")
+	rows.append("[b]Enter or Confirm plan plays it all out.[/b] Backspace steps back. Esc closes the target card first, then clears the plan.")
 	var turn_only: bool = plan != null and plan.has("rot")
 	var go := ("Turn and fire (Enter)" if turn_only else "Move and fire (Enter)") if moves and guns > 0 else ("Fire %d gun%s (Enter)" % [guns, "" if guns == 1 else "s"] if guns > 0 else ("Turn here (Enter)" if plan != null and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) else "Move here (Enter)"))
 	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
@@ -10255,14 +10261,14 @@ func _objective() -> String:
 				if u["flagship"] and u["side"] == "enemy":
 					return "Objective: destroy the flagship %s" % u["name"]
 		"hunt":
-			return "Objective: catch the flagship before it jumps (round %d/%d)" % [mini(int(V["round"]), int(o.get("rounds", 0))), int(o.get("rounds", 0))]
+			return "Objective: catch the flagship before it jumps (round %d / %d)" % [mini(int(V["round"]), int(o.get("rounds", 0))), int(o.get("rounds", 0))]
 		"defend":
-			return "Objective: hold the station (round %d/%d), integrity %d/%d" % [mini(int(V["round"]), int(o.get("rounds", 0))), int(o.get("rounds", 0)), int(o.get("hp", 0)), int(o.get("hpMax", 0))]
+			return "Objective: hold the station (round %d / %d), integrity %d / %d" % [mini(int(V["round"]), int(o.get("rounds", 0))), int(o.get("rounds", 0)), int(o.get("hp", 0)), int(o.get("hpMax", 0))]
 		"intercept":
-			return "Objective: destroy %d of %d transports (%d/%d)" % [int(o.get("need", 0)), int(o.get("total", 0)), int(o.get("kill", 0)), int(o.get("need", 0))]
+			return "Objective: destroy %d of %d transports (%d / %d)" % [int(o.get("need", 0)), int(o.get("total", 0)), int(o.get("kill", 0)), int(o.get("need", 0))]
 		"break":
 			# issue 4042: both can also be won by breaking the enemy fleet (rules.gd checkEndRules), so the line says so
-			return "Objective: get %d ships off the far edge (%d/%d), or break their fleet" % [int(o.get("need", 0)), int(o.get("out", 0)), int(o.get("need", 0))]
+			return "Objective: get %d ships off the far edge (%d / %d), or break their fleet" % [int(o.get("need", 0)), int(o.get("out", 0)), int(o.get("need", 0))]
 		"hold":
 			return "Objective: hold the relay %d/3 (them %d/3), or break their fleet" % [int(o.get("score", 0)), int(o.get("escore", 0))]
 	return "Objective: break their fleet"
@@ -10336,11 +10342,11 @@ func _panel_info(player_only := false) -> Dictionary:
 	var base_sp := int(_z0(ru.get("speed")))
 	var eng_pen := int(_z0((ru.get("st") if ru.get("st") is Dictionary else {}).get("engine")))
 	var cur_max_sp := maxi(1, base_sp - eng_pen)
-	var stats := "Hull [color=#ffad3b]%s/%s[/color]   Armor %d%%   Evasion %d\nMovement %d of %d   Turns %d" % [Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"]), int(round(float(ru.get("armor", 0)) * 100.0)), int(_z0(ru.get("ev"))), mleft, base_sp, int(u["turnsLeft"])]
+	var stats := "Hull [color=#ffad3b]%s / %s[/color]   Armor %d%%   Evasion %d\nMovement %d of %d   Turns %d" % [Campaign.hull_text(d["hp"]), Campaign.hull_text(u["maxHp"]), int(round(float(ru.get("armor", 0)) * 100.0)), int(_z0(ru.get("ev"))), mleft, base_sp, int(u["turnsLeft"])]
 	if u.get("fired", false) and mleft < int(u["mp"]):
 		stats += "\n[color=#7c8674]Fired.%s[/color]" % (" Movement left: %d." % mleft if mleft > 0 else "")
 	if u.get("crew") != null:
-		stats += "   Crew %d/%d" % [int(u["crew"]), int(u["crewMax"])]
+		stats += "   Crew %d / %d" % [int(u["crew"]), int(u["crewMax"])]
 	if u["braced"]:
 		stats += "\n[color=#9fd4ff]Braced: hull damage −40% until its next turn.[/color]"
 	if u["burning"]:
@@ -10471,7 +10477,7 @@ func _panel_info(player_only := false) -> Dictionary:
 
 
 # ---------------------------------------------------------------- the full ship sheet (ui3d.js refreshPanel)
-const SEC_LBL := {"prow": "Fore", "mid": "Core", "eng": "Engines"}
+const SEC_LBL := {"prow": "PROW", "mid": "MID", "eng": "ENG"}
 static var _boon_d = null   # not GPU: campaign_tables.json BOON_D: boon id -> description per rarity
 
 
@@ -10788,15 +10794,8 @@ func _step_battle_framing() -> void:
 		var guide: Dictionary = cam.edge_guide(p, frame.area, regions)
 		if guide.is_empty():
 			continue
-		var grouped := false
-		for g in guides:
-			if (g.at as Vector2).distance_to(guide.at) < hud.s(49):
-				g["count"] += 1
-				grouped = true
-				break
-		if not grouped:
-			guide["count"] = 1
-			guides.append(guide)
+		guide["count"] = 1
+		guides.append(guide)
 	hud.set_edge_guides(guides)
 
 
@@ -10867,7 +10866,7 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 		data["odds"] = plate_odds.get(str(id), -1) if not data["friend"] else -1   # issue 3111 run 2: the best ready gun's chance on each enemy in reach
 		var priority := 4 if cut_target else (3 if in_cut or id == sel else (2 if full else 0))
 		hud.plates_root.set_ship(str(id), sp, data, full, cam.r, hud.k, priority,
-			_ship_hull_box(sv, vs) if full and not behind else Rect2())
+			_ship_hull_box(sv, vs) if not behind else Rect2())
 		if str(id) == bracket_id and not kill_cut and not data["friend"]:
 			target_box = _ship_target_box(sv, vs)
 	hud.plates_root.place(blockers, vs, hud.k, target_box, bracket_firing)
@@ -11076,8 +11075,9 @@ func _float_step(dt: float) -> void:
 		if pc != null and is_instance_valid(pc) and (pc as Control).visible:
 			# a ship's numbers start above its name plate and rise from there, never across it (run 2 pictures)
 			var plate_rect: Rect2 = (pc as Control).get_rect()
-			var base := minf(fp.y + lbl.size.y * 0.5, plate_rect.position.y - 4.0 * hud.k)
-			lbl.position = Vector2(clampf(fp.x, plate_rect.position.x, plate_rect.end.x) - lbl.size.x * 0.5, base - lbl.size.y + f.dy)
+			# A hit belongs to its own ship. Keep the stack fixed to its plate as the camera moves.
+			var above: float = plate_rect.position.y - 4.0 * hud.k - lbl.size.y
+			lbl.position = Vector2(plate_rect.get_center().x - lbl.size.x * 0.5, above)
 		else:
 			lbl.position = fp - lbl.size * 0.5 + Vector2(0, f.dy)
 		var f_end := float(f.get("end", 1.6))
@@ -11094,14 +11094,33 @@ func _float_step(dt: float) -> void:
 			continue
 		var r := Rect2(lbl.position, lbl.size)
 		var pad: float = 2.0 * float(hud.k)
-		for _pass in 4:
+		var plate = hud.plates.get(str(f.get("id", "")))
+		var anchored := is_instance_valid(plate) and (plate as Control).visible
+		var obstacles := placed.duplicate()
+		if anchored:
+			for other in hud.plates.values():
+				if other.visible:
+					obstacles.append(other.get_rect())
+					if other.avoid.has_area():
+						obstacles.append(other.avoid)
+		for _pass in obstacles.size() + 1:
 			var moved := false
-			for other: Rect2 in placed:
+			for other: Rect2 in obstacles:
 				if r.intersects(other):
 					r.position.y = other.position.y - r.size.y - pad
 					moved = true
 			if not moved:
 				break
+		if anchored and (r.position.y < 0 or r.end.y < plate.position.y - 3.0 * r.size.y):
+			r.position.y = plate.get_rect().end.y + pad
+			for _pass in obstacles.size() + 1:
+				var moved := false
+				for other: Rect2 in obstacles:
+					if r.intersects(other):
+						r.position.y = other.end.y + pad
+						moved = true
+				if not moved:
+					break
 		lbl.position = r.position
 		placed.append(r)
 	if bot and not busy and not thinking and not warming and not _threat_busy and not ended and api.phase == "player" and Engine.get_process_frames() % 2 == 0:
@@ -11121,10 +11140,17 @@ func _float_step(dt: float) -> void:
 		_quit_report()
 
 
+func _float_color(id, text: String, col: Color) -> Color:
+	# Leave shields, stances and faction effects in their own colors.
+	if _side(id) == "enemy" and (text.ends_with(" destroyed") or text.ends_with(" hull")):
+		return HUD.GS.BLOOD
+	return col
+
+
 func _float(id, text: String, col: Color, dy := 0.0) -> void:
 	if not views.has(id):
 		return
-	_float_at(_pos(id), text, col, dy)
+	_float_at(_pos(id), text, _float_color(id, text, col), dy)
 	floats[-1]["id"] = str(id)
 
 
@@ -11390,7 +11416,7 @@ static func _section_damage_summary(parts: Array[Dictionary]) -> String:
 		elif float(part.get("fraction", 1.0)) < 0.999:
 			var hp_i := roundi(float(part.get("hp", 0.0)))
 			var mx_i := maxi(1, roundi(float(part.get("max", 1.0))))
-			dmg_items.append("%s %d/%d" % [lbl, hp_i, mx_i])
+			dmg_items.append("%s %d / %d" % [lbl, hp_i, mx_i])
 	return " · ".join(dmg_items)
 
 

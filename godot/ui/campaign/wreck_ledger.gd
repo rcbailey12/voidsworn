@@ -27,7 +27,29 @@ var confirm: Button
 var footer := HBoxContainer.new()
 var consequence: VBoxContainer
 const CONSEQ_H := 52.0     # design px: two 17 px rows in every pick, so switching R, C and T never moves the card
-const CP_CELLS := 10       # the command point gauge shows ten cells; each is a tenth of the cap
+static func cp_cells(cap: float) -> int:
+	return maxi(1, int(cap)) if cap <= 12.0 else 10
+
+
+func _tow_hull(w: Dictionary) -> String:
+	var full := float(C.incoming_ship(str(w["tpl"]))["hp"])
+	var arriving := maxf(1.0, float(C.jsround(full * 0.35)))
+	return "%s / %s hull (35%%)" % [C.hull_text(arriving), C.hull_text(full)]
+
+
+func _radio(on: bool) -> Control:
+	var mark := Control.new()
+	mark.name = "Mark"
+	mark.mouse_filter = MOUSE_FILTER_IGNORE
+	mark.custom_minimum_size = Vector2.ONE * ui.px(16)
+	mark.size_flags_vertical = SIZE_SHRINK_CENTER
+	mark.set_meta("selected", on)
+	mark.draw.connect(func():
+		var rect := Rect2(Vector2.ZERO, mark.size).grow(-1)
+		mark.draw_rect(rect, GS.TEXT2, false, maxf(1.0, ui.k))
+		if mark.get_meta("selected"):
+			mark.draw_rect(rect.grow(-ui.px(3)), GS.MAP_EMBER))
+	return mark
 
 
 func build(owner_ui, wreck_list: Array, modal_acts: Array) -> void:
@@ -136,10 +158,7 @@ func _row(i: int) -> Control:
 	b.set_meta("wreck", i)
 	var row := ui.hbox(10) as HBoxContainer
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var mark := ui.lbl("", 17, ui.BONE, null, false) as Label
-	mark.name = "Mark"
-	mark.custom_minimum_size.x = ui.px(14)
-	row.add_child(mark)
+	row.add_child(_radio(false))
 	var tpl: String = str(w.get("tpl", ""))
 	var cls: String = str(w.get("cls", C.HULLS.get(tpl, {}).get("cls", "")))
 	var fac: String = str(w.get("fac", C.factionOfTpl(tpl) if tpl != "" else ""))
@@ -180,8 +199,10 @@ func _style_row(b, on: bool) -> void:
 		b.disabled = false; b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		b.sb_normal = n; b.sb_hover = h; b.sb_pressed = p; b._style()
 	b.set_meta("selected", on)
-	var mark: Label = b.find_child("Mark", true, false)
-	if mark != null: mark.text = "■" if on else "□"
+	var mark: Control = b.find_child("Mark", true, false)
+	if mark != null:
+		mark.set_meta("selected", on)
+		mark.queue_redraw()
 
 
 func _cause(w: Dictionary) -> String:
@@ -232,15 +253,13 @@ func _draw_detail() -> void:
 	confirm.name = "ConfirmSalvage"
 	confirm.text = "Keep in hold · Confirm" if pick == "mod" else "Confirm salvage"   # issue 4030 R3
 	confirm.disabled = pick == ""
-	UiF2.style_button(confirm, "cta", ui.k, UiF2.CTA_SIZE, ui.cue_role("takeSalvage", "primary"))
-	var enter := ui.keycap("Enter") as Label
-	enter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	confirm.custom_minimum_size = Vector2(ui.px(236), ui.px(44))
+	T3.go(confirm, ui.k, UiF2.CTA_SIZE)
+	Kit.wire_sound(confirm, ui.cue_role("takeSalvage", "primary"))
+	ui.commit_key(confirm)
+	confirm.custom_minimum_size = Vector2(ui.px(236), ui.px(48))
 	if pick != "": ui.press_tag(confirm, "takeSalvage", str(selected) + ":" + pick)
 	confirm.pressed.connect(confirm_pick)
 	footer.add_child(confirm)
-	enter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	footer.add_child(enter)
 	# Enter always confirms: a clicked row or choice would otherwise keep the focus and take Enter for itself.
 	if not confirm.disabled: _focus_confirm.call_deferred()
 
@@ -262,7 +281,7 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	b.ring = UiF2.focus_box(ui.k)
 	var row := ui.hbox(8) as HBoxContainer
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(ui.lbl("■" if on else "□", 17, ui.BONE, null, false))
+	row.add_child(_radio(on))
 	var words := ui.vbox(3) as VBoxContainer
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pick_title: String = "Digest for biomass" if (kind == "cred" and C._is_chorus()) else PICK_WORDS[kind]
@@ -277,10 +296,10 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 			var hold: int = C.RUN["inventory"].size()
 			var fleet: Array = C.RUN["fleet"]
 			b.tooltip_text = C.modName(y["mod"]) + ": " + str(C.MODULES[y["mod"]]["d"]) \
-				+ "\nHold %d > %d. Fits %d of %d ship%s now." % [hold, hold + 1, fit_ships(y["mod"]).size(), fleet.size(), "" if fleet.size() == 1 else "s"]
+				+ "\nHold %d → %d. Fits %d of %d ship%s now." % [hold, hold + 1, fit_ships(y["mod"]).size(), fleet.size(), "" if fleet.size() == 1 else "s"]
 		"cred": value = "+" + C.numstr(y["cred"]) + " " + C.hullWord()
 		"tow":
-			value = "35% hull"
+			value = _tow_hull(w)
 			b.tooltip_text = "Joins your fleet at 35% hull. Patch her up at a shipyard."
 	var small := ui.lbl(value, 17, ui.BONE2, null) as Label
 	small.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -326,13 +345,11 @@ func _fig(row: Control, text: String, col: Color) -> Label:
 	return l
 
 
-# was > now in the kit's grammar: the delta shape (up and better: a solid ember triangle), the figure before, the
-# chevron, the figure after.
-func _projection(row: Control, label: String, was: String, now: String, kind: StringName = &"up_better") -> void:
+# Keep the label and arrow in the text face, with the two figures in the number face.
+func _projection(row: Control, label: String, was: String, now: String) -> void:
 	_word(row, label, ui.BONE2)
-	row.add_child(T3.glyph(ui.k, kind))
 	_fig(row, was, ui.BONE2).name = "Was"
-	row.add_child(T3.glyph(ui.k, &"chevron"))
+	_word(row, "→", ui.BONE)
 	_fig(row, now, ui.BONE).name = "Now"
 
 
@@ -360,17 +377,17 @@ func _tow_preview(w: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 	var used: float = C.fleetCP()
 	var cap: float = C.commandCap()
 	_projection(top, "Command points", C.numstr(used), C.numstr(used + cp) + " / " + C.numstr(cap))
-	var gauge := T3.level_gauge(ui.k, CP_CELLS, (used + cp) / maxf(1.0, cap), 12.0, 3.0)
+	var gauge := T3.level_gauge(ui.k, cp_cells(cap), (used + cp) / maxf(1.0, cap), 12.0, 3.0)
 	gauge.name = "CpGauge"
 	gauge.custom_minimum_size.x = ui.px(150)
 	gauge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	top.add_child(gauge)
 	top.set_meta("used", used); top.set_meta("after", used + cp); top.set_meta("cap", cap)
 	top.tooltip_text = "Towing %s uses %s command points: the fleet uses %s of %s now, %s after." % [C.ship_with_article(str(w["name"])), C.numstr(cp), C.numstr(used), C.numstr(cap), C.numstr(used + cp)]
-	var stats := PackedStringArray([C.clsName(str(hull.get("cls", w.get("cls", "")))), "Hull " + C.numstr(hull.get("hp", 0)), "Speed " + C.numstr(hull.get("sp", 0))])
+	var stats := PackedStringArray([C.clsName(str(hull.get("cls", w.get("cls", "")))), _tow_hull(w), "Speed " + C.numstr(hull.get("sp", 0))])
 	if float(C.z0(hull.get("sh"))) > 0: stats.append("Shield " + C.numstr(hull["sh"]))
 	stats.append(C.numstr(C.z0(hull.get("slots"))) + (" refit slot" if int(C.z0(hull.get("slots"))) == 1 else " refit slots"))
-	_word(low, ", ".join(stats), ui.BONE2).name = "TowStats"
+	_word(low, " · ".join(stats), ui.BONE2).name = "TowStats"
 	low.tooltip_text = str(hull.get("n", "")) + ". She joins at 35% hull; patch her up at a shipyard."
 
 
@@ -388,12 +405,20 @@ func _mod_preview(y: Dictionary, top: HBoxContainer, low: HBoxContainer) -> void
 		var why: String = C.fitBlock(ship, mod)
 		lines.append(str(ship["name"]) + ": " + ("free slot, fits" if why == "" else why))
 	low.tooltip_text = "\n".join(lines) + ("\nIt waits in the hold until a slot frees up." if fits.is_empty() else "")
-	# Issue 4030 R3: when a ship can mount it, the Fit on <Ship> buttons and Keep in hold already make the choice clear,
-	# so the hold count and the fit count stay in the choice's hover; the block keeps its height (nothing moves).
+	if fits.is_empty():
+		_projection(top, "Hold", str(hold), str(hold + 1))
+	var effect := _word(top, str(C.MODULES[mod]["d"]).get_slice(". ", 0), ui.BONE2)
+	effect.name = "RefitEffect"
+	effect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	effect.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	effect.mouse_filter = MOUSE_FILTER_PASS
+	effect.tooltip_text = str(C.MODULES[mod]["d"])
 	if not fits.is_empty():
+		# The fit buttons already show which ships can mount it.
 		top.set_meta("trimmed", true)
+		top.get_parent().custom_minimum_size.y = 0
+		low.hide()
 		return
-	_projection(top, "Hold", str(hold), str(hold + 1))
 	var mark := T3.glyph(ui.k, &"warn")
 	mark.name = "FitMark"
 	low.add_child(mark)

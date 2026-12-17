@@ -30,7 +30,7 @@ func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: f
 	p.wanted = not data.is_empty()
 	if p.wanted:
 		p.anchor = at
-		p.avoid = avoid if full else Rect2()
+		p.avoid = avoid
 		p.priority = priority
 		p.present(data, full, distance, k)
 	else:
@@ -105,7 +105,7 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 	for id in order:
 		var p: Plate = plates[id]
 		var rect := _nearby(p, area, taken + [p.avoid], gap) if p.avoid.has_area() else Rect2()
-		if not rect.has_area():
+		if not rect.has_area() and (not p.avoid.has_area() or p.priority > 0):
 			rect = _nearby(p, area, taken, gap)   # a hull that fills the screen leaves no room: place it as before
 		if rect.has_area():
 			p.position = rect.position

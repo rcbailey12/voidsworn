@@ -261,7 +261,7 @@ func _run() -> void:
 	check(cradle_txt.contains("GROWTH CRADLE") and cradle_txt.contains("LEAVE GROWTH CRADLE"),
 		"Chorus shipyard screen shows GROWTH CRADLE and LEAVE GROWTH CRADLE")
 	# Shipyard R6 (issue 3352): the fleet sits on Growth Bay cards and the offers on the Bio-ship Broker tab.
-	check(cradle_txt.contains("GROWTH BAY") and cradle_txt.contains("BIO-SHIP BROKER") and cradle_txt.contains("GRAFT MARKET") and cradle_txt.to_lower().contains("regrow") and cradle_txt.contains("FIT GRAFT"),
+	check(cradle_txt.contains("GROWTH BAY") and cradle_txt.contains("BIO-SHIP BROKER") and cradle_txt.contains("GRAFT MARKET") and cradle_txt.to_lower().contains("regrow") and cradle_txt.contains("Fit graft"),
 		"Chorus Growth Cradle tabs and orders use bio-ship, graft and regrowth terminology")
 	var cradle_yard: Node = null
 	for ch in ui.page_box.get_children():

@@ -238,7 +238,7 @@ func _run() -> void:
 		return
 	var fore_info: Dictionary = fore_row.get_meta("weapon_summary", {})
 	var wide_words := "Arc: Fore (%s)" % SYTheme.arc_words(fore_info["arc_span"])
-	var pen_words := "%s: -%d%% damage outside the normal %s" % [str(C.MODULES[swivel]["n"]),
+	var pen_words := "%s: −%d%% damage outside the normal %s" % [str(C.MODULES[swivel]["n"]),
 		int(round(float(C.derive(flag_ship)["fx"]["chaser"]) * 100.0)), SYTheme.arc_words(fore_info["normal_arc_span"])]
 	if not str(fore_info["tooltip"]).contains(wide_words) or not str(fore_info["tooltip"]).contains(pen_words):
 		printerr("shipyard_r6_shots: FAIL swivel Fore hover words are not the rules probe's: ", _one_line(str(fore_info["tooltip"])))
@@ -264,6 +264,8 @@ func _run() -> void:
 	for ship: Dictionary in C.RUN["fleet"]:
 		var full := float(C.derive(ship)["maxHp"])
 		ship["hp"] = float(round(full * float(shares[str(ship["uid"])])))
+	# Rebuild the actions from the damaged fleet before the UI snapshots the page.
+	C.shipyardScreen(stop)
 	yard = await _remount(str(flag_ship["uid"]), TARGET_CODE)
 	if yard == null:
 		_finish(1)
@@ -280,7 +282,7 @@ func _run() -> void:
 		return
 	var readout_rect := _hull_readout_rect(yard)
 	var repair_btn := _repair_button(yard)
-	if not readout_rect.has_area() or repair_btn == null:
+	if not readout_rect.has_area() or repair_btn == null or repair_btn.disabled or yard.repair_all.disabled:
 		printerr("shipyard_r6_shots: FAIL damaged state has no hull readout or repair order to crop")
 		_finish(1)
 		return

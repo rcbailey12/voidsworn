@@ -66,8 +66,8 @@ func _desk_state(tag: String) -> void:
 		tag + " the hero portrait is the painted file, 1:1 and uncropped")
 	var texts := PackedStringArray()
 	for l in dossier.find_children("*", "Label", true, false): texts.append(l.text)
-	var all := "\n".join(texts)
-	check(all.contains(str(a.doc).to_upper()) and all.contains(str(a.d)), tag + " doctrine and passive are on the dossier")
+	var all := "\n".join(texts).replace("\u00a0", " ")
+	check(all.contains(str(a.doc).to_upper()) and all.contains(str(a.d).replace(" before rounding", "")), tag + " doctrine and passive are on the dossier")
 	var cmd_well: PanelContainer = dossier.find_child("CommandWell", true, false)
 	if C.jt(a.get("cmd")):
 		check(cmd_well != null and cmd_well.get_meta("t3_style", &"") == &"recess" and all.contains(("Command: " + str(a.cmd.n)).to_upper()),

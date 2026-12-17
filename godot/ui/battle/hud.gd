@@ -1389,7 +1389,7 @@ func _draw_legend() -> void:
 		h.add_theme_constant_override("separation", s(8))
 		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		h.add_child(_swatch(str(r[1])))
-		var t := _rich(recol("[b]%s[/b] %s" % [str(r[0]), str(r[2])]), 18)
+		var t := _rich(recol("[b]%s:[/b] %s" % [str(r[0]), str(r[2])]), 18)
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		t.custom_minimum_size.x = s(356)
 		h.add_child(t)
@@ -1445,10 +1445,29 @@ func battle_frame(reserve_shelf := false, padded := true) -> Dictionary:
 	return {"area": area, "covers": covers}
 
 
+func _space_guides(guides: Array[Dictionary], pinned: Rect2) -> Array[Dictionary]:
+	var visible_guides: Array[Dictionary] = []
+	var card := pinned.grow(s(26)) if pinned.has_area() else Rect2()
+	for guide in guides:
+		var at: Vector2 = guide.at
+		if card.has_point(at):
+			continue
+		var crowded := false
+		for previous in visible_guides:
+			if at.distance_to(previous.at) < s(52):
+				previous.count += guide.count
+				crowded = true
+				break
+		if not crowded:
+			visible_guides.append(guide.duplicate())
+	return visible_guides
+
+
 func set_edge_guides(guides: Array[Dictionary]) -> void:
-	if guides == _edge_guides:
+	var visible_guides := _space_guides(guides, target_card.pinned_rect() if is_target_pinned() else Rect2())
+	if visible_guides == _edge_guides:
 		return
-	_edge_guides = guides
+	_edge_guides = visible_guides
 	_edge_layer.queue_redraw()
 
 
@@ -1460,19 +1479,19 @@ func _draw_edge_guides() -> void:
 		var count: int = guide.get("count", 1)
 		var side := dir.orthogonal()
 		var col := S_EMBER if objective else S_TEXT
-		_edge_layer.draw_circle(at, s(18), Color(GS.INK, 0.94), true, -1.0, true)
-		var arrow := PackedVector2Array([at - dir * s(1) - side * s(6), at + dir * s(7), at - dir * s(1) + side * s(6)])
+		var numbered := count > (0 if objective else 1)
+		var radius := s(23 if numbered else 18)
+		_edge_layer.draw_circle(at, radius, Color(GS.INK, 0.94), true, -1.0, true)
+		_edge_layer.draw_circle(at, radius, S_EMBER if objective else GS.BLOOD, false, s(2), true)
+		var tip := at + dir * s(12 if numbered else 5)
+		var arrow := PackedVector2Array([tip - side * s(6), tip + dir * s(6), tip + side * s(6)])
 		_edge_layer.draw_polyline(arrow, col, s(2), true)
-		if objective:
-			var p := at - dir * s(6)
-			_edge_layer.draw_colored_polygon(PackedVector2Array([p + dir * s(3), p + side * s(4), p - dir * s(4), p - side * s(4)]), col)
-		if count > (0 if objective else 1):
+		if numbered:
 			var fs := s(17)
 			var label := str(count)
-			var p := at - dir * s(19)
+			var p := at - dir * s(3)
 			p.x -= font_num.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x * 0.5
 			p.y += (font_num.get_ascent(fs) - font_num.get_descent(fs)) * 0.5
-			_edge_layer.draw_circle(at - dir * s(19), s(10), Color(GS.INK, 0.94))
 			_edge_layer.draw_string(font_num, p, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
@@ -1789,6 +1808,11 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 	# issue 1559 item 1: the menu is modal. A clear sheet under it eats every click (the board, the sheet, the log), the
 	# keyboard stays inside it (ui/theme/modal_focus.gd), and battle.gd lets only Esc through to the battle.
 	menu_block = ModalFocus.blocker(root)
+	var shade := ColorRect.new()
+	shade.color = Color(0, 0, 0, 0.5)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_block.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var mw := _modal(30, 22)
 	menu = mw[0]
 	ModalFocus.attach(menu)
@@ -1810,6 +1834,15 @@ func show_menu(title: String, items: Array, row := -1, body := "", tag := "") ->
 		var bt := _button(str(it[0]), str(it[1]), it[2] if it.size() > 2 else null, it == items[0], true)
 		bt.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		bt.custom_minimum_size.y = s(42)   # issue 3763: 21 rows at s(44) ran 20 px past the box at 2560x1377
+		# Use a child divider so keyboard row indices stay stable through a settings rebuild.
+		if title == "Menu" and (it[1] in ["restart", "to_title", "save_quit", "save_quit_older", "quit"] or (it[1] == "opt" and it[2] == "sound")):
+			var rule := ColorRect.new()
+			rule.color = GS.SHEET_HAIR
+			rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			bt.add_child(rule)
+			rule.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+			rule.offset_top = -s(2)
+			rule.offset_bottom = 0
 		v.add_child(bt)
 	if body != "":
 		var bl := _rich(recol(body), 18)

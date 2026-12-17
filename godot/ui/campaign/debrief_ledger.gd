@@ -224,8 +224,14 @@ func _flow(h_sep: float, v_sep := 4.0) -> HFlowContainer:
 	f.add_theme_constant_override("v_separation", px(v_sep))
 	return f
 
+func _fleet_lost() -> bool:
+	return not d["victory"] and not d["abandoned"] and int(R["stats"].get("lost", 0)) > 0
+
+
 func _headline() -> String:
-	return str(C.WIN_TITLE.get(R["fac"], "Victory")) if d["victory"] else ("Run abandoned" if d["abandoned"] else "The fleet is lost")
+	if d["victory"]: return str(C.WIN_TITLE.get(R["fac"], "Victory"))
+	if d["abandoned"]: return "Run abandoned"
+	return "The fleet is lost" if _fleet_lost() else "Expedition ended"
 
 func _empty_fleet() -> String:
 	return "No bio-ships survive." if R.get("fac") == "chorus" else "No ships still flying."
@@ -233,10 +239,11 @@ func _empty_fleet() -> String:
 func _outcome() -> String:
 	if d["victory"]: return "Flagship defeated. Sector " + C.roman(R["sector"]) + " secured."
 	if d["abandoned"]: return "The fleet stands down. Its deeds are recorded."
+	if not _fleet_lost(): return "The expedition ends in Sector " + C.roman(R["sector"]) + "."
 	return ("The last bio-ship falls silent in Sector " if R.get("fac") == "chorus" else "The last hull goes dark in Sector ") + C.roman(R["sector"]) + "."
 
 func _first_loss() -> String:
-	if d["victory"] or d["abandoned"] or int(C.META["stats"].get("losses", 0)) != 1: return ""
+	if not _fleet_lost() or int(C.META["stats"].get("losses", 0)) != 1: return ""
 	return "FIRST EXPEDITION LOST. THE LESSONS STAY." if R["fac"] == "voidsworn" else "FIRST RUN COMPLETE. KNOWLEDGE CARRIES FORWARD."
 
 func _figures() -> Array:
@@ -415,6 +422,7 @@ func _build_compact() -> void:
 	primary = Button.new()
 	primary.text = next
 	T3.go(primary, k, 20)
+	ui.commit_key(primary)
 	Kit.wire_sound(primary, "primary")
 	primary.pressed.connect(advance)
 	primary.name = "ConfirmHeir"
@@ -512,7 +520,7 @@ func _build_timeline(parent: VBoxContainer) -> void:
 	block.add_child(sectors_row)
 	for sector in range(1, 4):
 		var label: String = "SECTOR " + C.roman(sector) if sector <= int(R["sector"]) else "UNREACHED"
-		var caption := _words_in(sectors_row, label, 17, TXT3, GS.num(), true)
+		var caption := _words_in(sectors_row, label, 17, TXT3, GS.sheet_medium(), true)
 		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var chart := Control.new()
 	chart.mouse_filter = MOUSE_FILTER_PASS
@@ -550,10 +558,33 @@ func _build_timeline(parent: VBoxContainer) -> void:
 				chart.draw_line(Vector2(x - 5 * k, (cy + 26) * k), Vector2(x + 5 * k, (cy + 16) * k), T3.colour(&"danger"), maxf(1, k)))
 	chart.resized.connect(func(): chart.queue_redraw())
 	block.add_child(chart)
-	var legend := "Battle |   Flagship kill O   Loss x   " + ("HOME" if d["victory"] else ("STOOD DOWN" if d["abandoned"] else "FLEET LOST"))
-	if timeline.is_empty(): legend = "Battle sequence unavailable for this older run. Saved totals above."
-	var leg_lbl := _words_in(footer_row, legend, 17, TXT2)
-	leg_lbl.size_flags_vertical = SIZE_SHRINK_CENTER
+	if timeline.is_empty():
+		_words_in(footer_row, "Battle sequence unavailable for this older run. Saved totals above.", 17, TXT2)
+	else:
+		var legend := _flow(12, 2)
+		footer_row.add_child(legend)
+		for kind in ["Battle", "Flagship kill", "Loss"]:
+			var pair := _hbox(4)
+			legend.add_child(pair)
+			var icon := Control.new()
+			icon.name = "TimelineMark"
+			icon.mouse_filter = MOUSE_FILTER_IGNORE
+			icon.custom_minimum_size = Vector2.ONE * px(18)
+			icon.size_flags_vertical = SIZE_SHRINK_CENTER
+			icon.draw.connect(func():
+				var p := icon.size * 0.5
+				var stroke := maxf(1.0, k)
+				if kind == "Battle":
+					icon.draw_line(p - Vector2.DOWN * px(7), p + Vector2.DOWN * px(7), TXT2, stroke)
+				elif kind == "Flagship kill":
+					icon.draw_circle(p, px(7), TXT, false, stroke, true)
+				else:
+					for dir in [Vector2(1, 1), Vector2(1, -1)]:
+						icon.draw_line(p - dir * px(5), p + dir * px(5), T3.colour(&"danger"), stroke, true))
+			pair.add_child(icon)
+			_words_in(pair, kind, 17, TXT2, null, false)
+		var status := "HOME" if d["victory"] else ("STOOD DOWN" if d["abandoned"] else ("FLEET LOST" if _fleet_lost() else "RUN ENDED"))
+		_words_in(legend, status, 17, TXT2, null, false)
 	if not loss_records.is_empty():
 		var open_losses := func():
 			if loss_records.size() == 1: _open_killmail(loss_records[0])
@@ -798,10 +829,7 @@ func _unlock_progress(block: VBoxContainer, aff: Array) -> Control:
 	return bar
 
 # ---------------------------------------------------------------- Wave 2D (issue 4015): the threshold readout
-# A figure before this run, the kit's chevron, the figure now and the next threshold ("26 > 34 / 60"), led by the kit's
-# delta shape when the figure moved (solid ember up when it grew, a hollow steel outline down when it fell, an empty
-# glyph box when it held, so the row keeps its width). Words in the kit's quiet and full text; the details are a hover.
-# compact drops the figure before this run when the row would not fit its column.
+# Compact rows keep the current figure and next threshold. Wider rows also show the change.
 func _threshold(parent: Control, was: float, now: float, next: float, unit: String, compact := false, record_ink := true) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", px(4))
@@ -811,12 +839,11 @@ func _threshold(parent: Control, was: float, now: float, next: float, unit: Stri
 	parent.add_child(row)
 	was = maxf(0.0, was)
 	var moved := not is_equal_approx(was, now)
-	row.add_child(T3.glyph(k, (&"up_better" if now > was else &"down_worse") if moved else &""))
-	var tail: String = C.numstr(snapped(now, 0.01)) + " / " + C.numstr(snapped(next, 0.01)) + ((" " + unit) if unit != "" else "")
+	var tail: String = C.numstr(snapped(now, 0.1)) + " / " + C.numstr(snapped(next, 0.1)) + ((" " + unit) if unit != "" else "")
 	if moved and not compact:
-		var w := _words_in(row, C.numstr(snapped(was, 0.01)), 17, TXT2, GS.num(), false, record_ink)
+		var w := _words_in(row, C.numstr(snapped(was, 0.1)), 17, TXT2, GS.num(), false, record_ink)
 		w.name = "Was"
-		row.add_child(T3.glyph(k, &"chevron"))
+		_words_in(row, "→", 17, TXT2, GS.sheet_medium(), false, record_ink)
 	var t := _words_in(row, tail, 17, TXT, GS.num(), false, record_ink)
 	t.name = "NowNext"
 	row.set_meta("was", was)
@@ -824,12 +851,14 @@ func _threshold(parent: Control, was: float, now: float, next: float, unit: Stri
 	row.set_meta("next", next)
 	return row
 
-# The design width a threshold readout needs at 17 px (two glyph boxes, its figures and its gaps).
+# Measure the figures and the optional arrow in their respective faces.
 func _threshold_w(was: float, now: float, next: float, unit: String, with_was: bool) -> float:
 	var f := GS.num(); var fs := _font_px(17)
-	var tail: String = C.numstr(snapped(now, 0.01)) + " / " + C.numstr(snapped(next, 0.01)) + ((" " + unit) if unit != "" else "")
-	var w := f.get_string_size(tail, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / k + T3.MARK_SIZE + 4.0
-	if with_was: w += f.get_string_size(C.numstr(snapped(was, 0.01)), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / k + T3.MARK_SIZE + 8.0
+	var tail: String = C.numstr(snapped(now, 0.1)) + " / " + C.numstr(snapped(next, 0.1)) + ((" " + unit) if unit != "" else "")
+	var w := f.get_string_size(tail, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / k
+	if with_was:
+		w += f.get_string_size(C.numstr(snapped(was, 0.1)), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / k
+		w += GS.sheet_medium().get_string_size("→", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x / k + 8.0
 	return w + 2.0
 
 func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
@@ -839,10 +868,10 @@ func _mastery_progress(parent: VBoxContainer, line: Dictionary) -> void:
 	lv.size_flags_vertical = SIZE_SHRINK_CENTER
 	var total := float(line.next) if line.next != null else maxf(1, float(line.xp))
 	_meter_in(xp_row, float(line.xp), total).name = "NextMastery"
-	var text: String = "+%s Mastery XP" % C.numstr(R.carry.mxGain)
+	var text: String = "+%s Mastery XP" % C.numstr(snappedf(float(R.carry.mxGain), 0.1))
 	if line.next != null:
 		var perk: Dictionary = C.capstoneMasteryPerk(int(line.capLevel) + 1) if C.inheritanceNextIsCap(line) else C.masteryPerk(int(line.level) + 1)
-		text += " (%s/%s). Next perk: %s in %s XP." % [C.numstr(line.xp), C.numstr(line.next), perk.n, C.numstr(line.remaining)]
+		text += " (%s / %s). Next perk: %s in %s XP." % [C.numstr(snappedf(float(line.xp), 0.1)), C.numstr(line.next), perk.n, C.numstr(snappedf(float(line.remaining), 0.1))]
 	else:
 		text += ". Full mastery." if line.hasCap else ". Current level cap reached."
 	_words_in(parent, text, 18, TXT)
@@ -858,7 +887,7 @@ func _build_renown(parent: VBoxContainer) -> void:
 	left_pair.add_theme_constant_override("separation", px(12))
 	nums_row.add_child(left_pair)
 	var earned := _words_in(left_pair, C.numstr(cy["ren"]), 48, TXT, GS.num(), false)
-	var earned_cap := _words_in(left_pair, "earned this run", 20, TXT2, null, false)
+	var earned_cap := _words_in(left_pair, "Renown earned", 20, TXT2, null, false)
 	earned_cap.size_flags_vertical = SIZE_SHRINK_CENTER
 	var nums_gap := Control.new()
 	nums_gap.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -867,10 +896,10 @@ func _build_renown(parent: VBoxContainer) -> void:
 	var right_pair := HBoxContainer.new()
 	right_pair.add_theme_constant_override("separation", px(12))
 	nums_row.add_child(right_pair)
-	var vault_cap := _words_in(right_pair, "in the vault", 20, TXT2, null, false)
+	var vault_cap := _words_in(right_pair, "Vault Renown", 20, TXT2, null, false)
 	vault_cap.size_flags_vertical = SIZE_SHRINK_CENTER
 	_words_in(right_pair, C.numstr(balance), 48, TXT, GS.num(), false)
-	var breakdown: String = "What this " + ("victory" if d["victory"] else "death") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\n"
+	var breakdown: String = "What this " + ("victory" if d["victory"] else "run") + " bought:\n" + C.numstr(float(R["stats"]["battles"]) * 2) + " from battles, " + C.numstr(float(R["stats"]["elites"]) * 4) + " from elites, " + C.numstr(float(R["stats"]["bosses"]) * 15) + " from flagships, " + C.numstr(floor(float(R["stats"]["kills"]) / 4)) + " from kills, " + C.numstr((float(R["sector"]) - 1) * 5) + " for sectors reached.\n"
 	# issue 3786: endRun pays round(base x Threat) first, then lifts a settled combat loss to 8. Show both steps in that
 	# order so the hover sums to the headline; the figures are worked the same way endRun works them.
 	var hl := float(C.z0(cy.get("hl")))
@@ -903,7 +932,7 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	portrait.custom_minimum_size = Vector2.ONE * px(104)
 	portrait.size_flags_vertical = SIZE_SHRINK_BEGIN
 	row.add_child(portrait)
-	hover(portrait, "View admiral line A.\n+" + C.numstr(R["carry"]["mxGain"]) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
+	hover(portrait, "View admiral line A.\n+" + C.numstr(snappedf(float(R["carry"]["mxGain"]), 0.1)) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
 	var info := _vbox(5.0)
@@ -951,14 +980,10 @@ func _build_heirs(parent: VBoxContainer) -> void:
 			var cv := _vbox(3.0)
 			cv.mouse_filter = MOUSE_FILTER_IGNORE
 			pad.add_child(cv)
-			if id == current:
-				var current_label := _words_in(cv, "ACTIVE FOCUS", 17, TXT2)   # text_quiet: 4.5:1 on the raised face (Neon)
-				current_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			else:
-				var top_sp := Control.new()
-				top_sp.mouse_filter = MOUSE_FILTER_IGNORE
-				top_sp.custom_minimum_size.y = px(21)
-				cv.add_child(top_sp)
+			var rate := _words_in(cv, "50% XP" if id == (ui._end_heir_pick if ui._end_heir_pick != "" else current) else "25% XP", 17, TXT2)
+			rate.name = "TrainingRate"
+			rate.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			card.set_meta("rate_label", rate)
 			var crest := TextureRect.new()
 			crest.texture = Portraits.crest(id)
 			crest.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -990,12 +1015,12 @@ func _build_heirs(parent: VBoxContainer) -> void:
 				var heir_row := _threshold(cv, now_xp - gain, now_xp, next_xp, "XP", narrow)
 				heir_row.name = "HeirThreshold"
 			else:
-				var shadow: String = C.numstr(snapped(float(line["xp"]), 0.01)) + " shadow XP"
+				var shadow: String = C.numstr(snapped(float(line["xp"]), 0.1)) + " shadow XP"
 				var shadow_lbl := _words_in(cv, shadow, 17, TXT2, GS.num())
 				shadow_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			var tip: String = ranked + ". Total " + C.numstr(line["xp"]) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(line["remaining"]) + " XP to next level.") + "\nDouble earnings for this line when named."
+			var tip: String = ranked + ". Total " + C.numstr(snappedf(float(line["xp"]), 0.1)) + " shadow XP. " + ("Fully mastered." if line["next"] == null else C.numstr(snappedf(float(line["remaining"]), 0.1)) + " XP to next level.") + "\nDouble earnings for this line when named."
 			for row in receipt["shadow"]:
-				if row["id"] == id: tip += "\n+" + C.numstr(snapped(float(row["xp"]), 0.01)) + " shadow XP this run (Level " + C.numstr(row["level"]) + ")." + (" Priority: double rate." if float(row["rate"]) == 0.5 else "")
+				if row["id"] == id: tip += "\n+" + C.numstr(snapped(float(row["xp"]), 0.1)) + " shadow XP this run (Level " + C.numstr(row["level"]) + ")." + (" Priority: double rate." if float(row["rate"]) == 0.5 else "")
 			if id == current: tip += "\nActive focus. Confirming keeps this admiral on double shadow XP."
 			card.tooltip_text = tip
 	else:
@@ -1019,6 +1044,7 @@ func _build_heirs(parent: VBoxContainer) -> void:
 	primary.set_meta("end_primary", true)
 	primary.text = "CONFIRM PRIORITY" if not ui._end_confirmed else ("PLAY AS " + str(C.FACTIONS[d["next"]]["n"]).to_upper() if d["next"] != null else "PICK THE NEXT FACTION")
 	T3.go(primary, k, UiF2.CTA_SIZE)
+	ui.commit_key(primary)
 	Kit.wire_sound(primary, "primary")
 	primary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	primary.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -1031,6 +1057,9 @@ func choose_heir(id: String) -> void:
 	ui._end_heir_pick = id
 	for card in cards:
 		_heir_style(card, card.get_meta("id") == id)
+		var rate: Label = card.get_meta("rate_label", null)
+		if rate != null:
+			rate.text = "50% XP" if card.get_meta("id") == id else "25% XP"
 
 # An heir crest card is a kit command button; the named heir rests on the kit's active art (the ember rim) in every
 # state, so the pick still reads once the cards lock after Confirm. The same call PR 3909 names T3.wire_pick.
@@ -1097,7 +1126,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 		flag_box.add_child(flag_info)
 		var name_label := _heading_in(flag_info, str(flagship["name"]), 30)
 		var car: Dictionary = flagship.get("car", {})
-		var caption: String = C.numstr(car.get("kills", 0)) + " KILLS - " + C.numstr(car.get("dealt", 0)) + " DMG"
+		var caption: String = C.numstr(car.get("kills", 0)) + " KILLS · " + C.numstr(car.get("dealt", 0)) + " DMG"
 		hover(name_label, "Flagship: " + str(flagship["name"]) + ", " + caption + " across " + C.numstr(car.get("battles", 0)) + " battles.\nFull fleet F.")
 		_words_in(flag_info, str(C.HULLS[flagship["tpl"]]["n"]) + " - " + str(C.rankName(flagship["cap"])) + " " + str(flagship["cap"]["full_name"]), 17, TXT2)
 		_words_in(flag_info, caption, 17, TXT2, GS.num())

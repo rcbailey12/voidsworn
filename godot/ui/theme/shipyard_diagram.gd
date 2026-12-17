@@ -771,19 +771,21 @@ func _draw_callouts(lay: Dictionary, stroke: float, guns: Array) -> void:
 		var nom := "Nominal (2-hex hull)"
 		var nom_w := body.get_string_size(nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var nx := maxf(center.x + float(Kit.px(20.0, k)), w_box - nom_w - float(Kit.px(4.0, k)))
+		draw_rect(Rect2(nx, Kit.px(22.0, k) - body.get_ascent(fs), nom_w, body.get_height(fs)).grow(2.0 * k), Color("#10161efa"))
 		draw_string(body, Vector2(nx, float(Kit.px(22.0, k))), nom, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
 
 	# Bottom-right: All-round / Flak weapon
 	if rep.has("T"):
 		var t_w: Dictionary = rep["T"]
 		var fl_name := str(t_w["name"])
-		var fl_sub := "%d hex point defence" % int(t_w["max_range"]) if t_w["kind"] == "flak" else "%d hex all-round" % int(t_w["max_range"])
+		var fl_sub := "%d hex point defense" % int(t_w["max_range"]) if t_w["kind"] == "flak" else "%d hex all-round" % int(t_w["max_range"])
 		var w1 := body.get_string_size(fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var w2 := body.get_string_size(fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var block_w := maxf(w1, w2)
 		var rx := maxf(center.x + float(Kit.px(26.0, k)), w_box - block_w - float(Kit.px(4.0, k)))
 		var y2 := h_box - float(Kit.px(4.0, k))
 		var y1 := y2 - line_h
+		draw_rect(Rect2(rx, y1 - body.get_ascent(fs), block_w, line_h + body.get_height(fs)).grow(2.0 * k), Color("#10161efa"))
 		draw_string(body, Vector2(rx, y1), fl_name, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT)
 		draw_string(body, Vector2(rx, y2), fl_sub, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, SYTheme.TEXT2)
 		var ring_r := float(t_w["max_range"]) * px_per_hex

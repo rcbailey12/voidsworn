@@ -150,7 +150,7 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 		var col: Color = it["col"]
 		var hx := col.to_html(false)
 		var nm: String = allowed.get(hx, "")
-		var filled: bool = it.role == "action" and L.marks.any(func(m): return m.k == "action" and m.planned and m.r.encloses(L.item_rect(it)))
+		var filled: bool = it.role == "action" and L.marks.any(func(m): return m.k == "action" and m.r.encloses(L.item_rect(it)))
 		if filled and col == GS.ON_EMBER:
 			nm = "ON_EMBER"
 		if nm == "":
@@ -313,7 +313,7 @@ func _run() -> void:
 		for x in h.ledger.items:
 			words.append(str(x["t"]))
 		var joined := " | ".join(words)
-		check("FIRE THE OATH LANCE" in joined and "92%" in joined and "UNYIELDING OATH" in joined and "Meridian Directorate, 2 ships" in joined, "%s: the H8-1 deck shows the ship, odds, enemy faction and fire button" % tag)
+		check("FIRE THE OATH LANCE" in joined and "92%" in joined and "UNYIELDING OATH" in joined and "2 ships" in words and "Meridian Directorate, 2 ships" not in words, "%s: the H8-1 deck shows the ship, odds, enemy count and fire button" % tag)
 		var pt := target()
 		pt["id"] = "e0"
 		pt["side"] = "enemy"
@@ -438,7 +438,7 @@ func _badges(ledger, tag: String) -> void:
 	# Issue 3370 run 5: every order that has a key shows it once, as a keycap pill inside its own button (H8-5's icon-only
 	# orders show theirs on hover); the key text is quiet Azeret Mono on its label's baseline (issue 3737).
 	var want := {"end": "Space", "next": "Tab", "rotl": "Q", "rotr": "E", "brace": "B", "command": "C", "confirm": "Enter",
-		"cancel": "Esc", "undo": "Bksp", "ram": "X", "board": "G"}
+		"cancel": "Esc", "undo": "Bksp", "ram": "X", "board": "G", "ability": "J"}
 	var keys: Array = ledger.items.filter(func(it): return it.role == "key")
 	var ok := true
 	var expected := 0
@@ -506,7 +506,7 @@ func _battle_scales() -> void:
 			feed(h, {"card": card, "ship": ship("Unyielding Oath", "Vigil", weapons(), orders(true))})
 			measure(h, tag + " unplanned")
 			_badges(h.ledger, tag)
-			check(not acts(h).has("confirm") and h.ledger.marks.all(func(m): return m.k != "action"), tag + " no plan to confirm")
+			check(not acts(h).has("confirm") and h.ledger.marks.all(func(m): return m.k != "action" or not m.planned), tag + " no plan to confirm")
 			card = card_fire()
 			card["keys"] = "Enter plays · Backspace undoes · Esc clears"
 			h.set_card(card)
@@ -868,9 +868,9 @@ func _fixed_orders(h, tag: String) -> void:
 	h.set_card(card)
 	L.ensure_layout()
 	var resting := _order_cells(L)
-	check(resting.has("end") and Rect2(resting.end).end.y >= L.orders_r.end.y - L.px(L.PANEL_PAD) - 1.0 and not L.marks.any(func(m): return m.k == "action")
+	check(resting.has("end") and Rect2(resting.end).end.y >= L.orders_r.end.y - L.px(L.PANEL_PAD) - 1.0 and L.marks.any(func(m): return m.k == "action" and not m.planned and m.r == resting.end)
 		and L.items.any(func(it): return str(it.t) == "END SHIP") and L.items.any(func(it): return str(it.role) == "key" and str(it.t) == "Space"),
-		"%s: H8-1 resting deck: END SHIP is the bottom commit row with its Space key, and no ember fill" % tag)
+		"%s: H8-1 resting deck: END SHIP is the bottom commit row with its Space key and amber fill" % tag)
 	feed(h, {})
 	L.ensure_layout()
 
@@ -952,10 +952,10 @@ func _called_states(h, tag: String) -> void:
 	measure(h, tag + " called shot")
 	var tc = h.target_card
 	var words := " ".join(tc.items.map(func(it): return str(it.t)))
-	# Issue 4030 R2: once a section is picked (here ENG) one line shows its current HP ("ENG 12/22") and its crit
+	# Issue 4030 R2: once a section is picked (here ENG) one line shows its current HP ("ENG 12 / 22") and its crit
 	# ("+15% crit"); the aim cost is already in every hit chance, so it is that line's tip (no "CALLED" or "BROKEN").
 	var c_tips := " ".join(tc.hits.map(func(x): return str(x.get("tip", ""))))
-	check("82%" in words and "ENG 12/22" in words and "+15% crit" in words and c_tips.contains("-10% aim is already in every hit chance")
+	check("82%" in words and "ENG 12 / 22" in words and "+15% crit" in words and c_tips.contains("-10% aim is already in every hit chance")
 		and not words.contains("CALLED") and not words.contains("called:")
 		and not tc.items.any(func(it): return str(it.t).contains("BROKEN")),
 		"%s: the picked section HP and crit read without a hover; the aim cost is its tip; no CALLED or BROKEN repeat" % tag)
@@ -975,7 +975,7 @@ func _called_states(h, tag: String) -> void:
 		var scale: float = tc.k
 		tc.set_scale_k(1.3)
 		var scaled_words := " ".join(tc.items.map(func(it): return str(it.t)))
-		check("ENG 12/22" in scaled_words and "+15% crit" in scaled_words,
+		check("ENG 12 / 22" in scaled_words and "+15% crit" in scaled_words,
 			"%s: Larger keeps the called section HP and crit whole" % tag)
 		tc.set_scale_k(scale)
 	h.unpin_target()

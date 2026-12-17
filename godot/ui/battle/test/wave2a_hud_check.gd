@@ -249,7 +249,7 @@ func _check_card(h) -> void:
 	var words: Array = tc.items.map(func(it): return str(it.t))
 	var joined := " | ".join(words)
 	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) >= 0.0), "card: SH and HULL pills both carry the volley's forecast")
-	check("SH" in words and "HULL" in words and "9/9" in words and "26/26" in words, "card: each pill names itself and its figure once")
+	check("SH" in words and "HULL" in words and "9 / 9" in words and "26 / 26" in words, "card: each pill names itself and its figure once")
 	# Issue 4030 R3 (Option 1B): one ship frame holds both pills and the shield curve; no stat bars sit below it.
 	var sh_m: Array = tc.meters.filter(func(m): return str(m.key) == "sh")
 	var hl_m: Array = tc.meters.filter(func(m): return str(m.key) == "hull")
@@ -362,7 +362,7 @@ func _check_card(h) -> void:
 	await _frames(1)
 	var hp_items: Array = tc.items.filter(func(it): return str(it.role) == "section_hp")
 	hp_items.sort_custom(func(a, b): return float(a.x) < float(b.x))
-	check(hp_items.map(func(it): return str(it.t)) == ["35", "30/54", "0"],
+	check(hp_items.map(func(it): return str(it.t)) == ["35", "30 / 54", "0"],
 		"card R3: each slice prints its own HP, hp/max on the called section (%s)" % str(hp_items.map(func(it): return str(it.t))))
 	var mid_br: Rect2 = Rect2(tc.section_rects.mid).grow(2.0)
 	var badge: Rect2 = tc.crit_badge
@@ -372,7 +372,7 @@ func _check_card(h) -> void:
 	check(badge.has_area() and tc._well_rect.encloses(badge) and on_edge and badge_words.size() == 1 and str(badge_words[0].t) == "+15% crit"
 		and badge.encloses(Rect2(float(badge_words[0].x), float(badge_words[0].y), float(badge_words[0].w), float(badge_words[0].h))),
 		"card R3: the crit badge sits flush on the called section's bracket, inside the frame (%s vs %s)" % [str(badge), str(mid_br)])
-	check(_overlaps(_text_rects(tc.items)) == 0 and tc.hits.any(func(x): return str(x.get("tip", "")).contains("MID 30/54: hull hits aim here, +15% crit")),
+	check(_overlaps(_text_rects(tc.items)) == 0 and tc.hits.any(func(x): return str(x.get("tip", "")).contains("MID 30 / 54: hull hits aim here, +15% crit")),
 		"card R3: zero word overlaps in the frame and the full aim and crit detail on the badge's tip")
 	var bare_sh := _card(false)
 	bare_sh["shp"] = 0.0

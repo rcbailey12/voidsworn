@@ -113,7 +113,7 @@ func _check_weapon_words() -> void:
 			check(tip.contains("(always %d%% to %d%%)" % [int(rules.HIT_FLOOR), int(rules.HIT_CAP)]), "%s hover names the battle's hit limits" % tag)
 			check(not tip.contains("99%"), "%s hover never names 99%%" % tag)
 			if str(w["k"]) == "flak":
-				var pd_head := "Point defence: %d intercepts a round." % int(rules.PD_INTERCEPTS)
+				var pd_head := "Point defense: %d intercepts a round." % int(rules.PD_INTERCEPTS)
 				# rockets: range is to the protected ship and a failed roll spends nothing (rules.rocketDefense)
 				var pd_rocket := "Rockets and torpedoes fired at a friendly ship within %d hexes of this one: each intercept downs a shot %d%% of the time (normal chance); a miss spends nothing." % [
 					int(round(float(w["r"]))), int(round(float(rules.PD_INTERCEPT_CHANCE) * 100.0))]
@@ -149,11 +149,11 @@ func _check_swivel_words() -> void:
 		var want := "Arc: %s (%s)" % [_arc_name(arc), _probe_words(arc, wide)]
 		check(tip.contains(want), "swivel %s arc words equal rules.gd _wide_fixed_arc (%s): %s" % [w["id"], want, _one_line(tip)])
 		if wide:
-			var pen_line := "%s: -%d%% damage outside the normal %s" % [str(C.MODULES[mod]["n"]), pen, _probe_words(arc, false)]
+			var pen_line := "%s: −%d%% damage outside the normal %s" % [str(C.MODULES[mod]["n"]), pen, _probe_words(arc, false)]
 			check(tip.contains(pen_line), "swivel %s names the module, its penalty and the normal arc (%s)" % [w["id"], pen_line])
 		if arc == "F" and wide:
 			seen_fore = true
-			check(tip.contains("-90 to +90") and not tip.contains("Arc: Fore (-60 to +60"), "swivel Fore reads -90 to +90, as drawn (Astra's finding): " + _one_line(tip))
+			check(tip.contains("−90 to +90") and not tip.contains("Arc: Fore (−60 to +60"), "swivel Fore reads −90 to +90, as drawn (Astra's finding): " + _one_line(tip))
 	check(seen_fore, "the swivel test hull has a fixed Fore weapon")
 	ship["mods"] = []
 
@@ -346,7 +346,7 @@ func _battle_hit(d: Dictionary, w: Dictionary, dist: int) -> int:
 
 func _probe_words(arc: String, wide: bool) -> String:
 	if arc == "T":
-		return "all round, 360 deg"
+		return "all round, 360°"
 	var lo := 999
 	var hi := -999
 	for deg in range(-180, 180):
@@ -354,10 +354,10 @@ func _probe_words(arc: String, wide: bool) -> String:
 		if ok:
 			lo = mini(lo, deg)
 			hi = maxi(hi, deg)
-	var s := func(v: int) -> String: return ("+%d" % v) if v > 0 else str(v)
+	var s := func(v: int) -> String: return ("+%d" % v) if v > 0 else str(v).replace("-", "−")
 	if lo < 0 and hi <= 0:
-		return "%s to %s deg off bow" % [s.call(hi), s.call(lo)]
-	return "%s to %s deg off bow" % [s.call(lo), s.call(hi)]
+		return "%s to %s° off bow" % [s.call(hi), s.call(lo)]
+	return "%s to %s° off bow" % [s.call(lo), s.call(hi)]
 
 
 func _arc_name(arc: String) -> String:

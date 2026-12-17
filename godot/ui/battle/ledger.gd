@@ -569,7 +569,7 @@ func _turn_block(r: Rect2) -> Rect2:
 	while turn_fs > 28.0 and _width(turn, f_name, turn_fs) > w:
 		turn_fs -= 1.0
 	_text(x, y, _trim(turn, f_name, turn_fs, w), f_name, turn_fs, EMBER if mine_turn() else TEXT, "name")
-	y += ceilf(_text_h(f_name, turn_fs)) + px(1)
+	y += ceilf(_text_h(f_name, 30)) + px(1)
 
 	var count := ""
 	var tip := ""
@@ -587,7 +587,7 @@ func _turn_block(r: Rect2) -> Rect2:
 					threatened.append(waiting[-1])
 		if live > 0:
 			# Issue 3999 (R177, from Arm B): the short count on the deck; its words lead the tip.
-			count = "%d/%d to act" % [waiting.size(), live]
+			count = "%d / %d to act" % [waiting.size(), live]
 			tip = "%d of %d ships to act.\n" % [waiting.size(), live]
 			tip += "Still to act: %s. Tab jumps to the next." % ", ".join(waiting) if not waiting.is_empty() else "Every ship has acted."
 			if not threatened.is_empty():
@@ -600,11 +600,13 @@ func _turn_block(r: Rect2) -> Rect2:
 	if count != "":
 		var cw := _text(x, y, _trim(count, f_body, 17, w), f_body, 17, TEXT2)
 		_hit(Rect2(x, y, cw, ceilf(_text_h(f_body, 17)) + px(2)), "", null, tip)
+	if count != "" or not rows.is_empty():
 		y += ceilf(_text_h(f_body, 17)) + px(4)
 
 	if enemy_turn() and float(phase.get("p", -1)) >= 0.0:
 		_line(Vector2(x, y), Vector2(x + w, y), GS.SHEET_HAIR, 2.0)
 		_line(Vector2(x, y), Vector2(x + w * clampf(float(phase.p), 0.0, 1.0), y), TEXT2, 2.0)
+	if not rows.is_empty() or enemy_turn():
 		y += px(6)
 
 	var obj := plain(str(top.get("objective", "")))
@@ -690,7 +692,7 @@ func _top_right(r: Rect2) -> Rect2:
 		y += maxi(int(menu_h), int(ceilf(_text_h(f_name, fs)))) + px(4)
 
 		var sub_x := r.position.x + pad
-		var ships_txt := "%s, %d ship%s" % [faction, n, "" if n == 1 else "s"]
+		var ships_txt := "%d ship%s" % [n, "" if n == 1 else "s"]
 		var hw := 0.0
 		if int(info.get("heat", -1)) >= 0:
 			var hnum := str(clampi(int(info.heat), 0, 9))
@@ -793,7 +795,7 @@ func _fleet_rail(x: float, y: float, w: float, max_h: float) -> Rect2:
 	var hy := y + pad
 	_text(ix, hy, "YOUR FLEET", f_med, 17, TEXT2)
 	if paged:
-		var pg_txt := "%d/%d" % [fleet_page + 1, last_page + 1]
+		var pg_txt := "%d / %d" % [fleet_page + 1, last_page + 1]
 		var next_r := Rect2(ix + iw - px(24), hy - px(2), px(24), px(24))
 		var prev_r := Rect2(next_r.position.x - px(28), hy - px(2), px(24), px(24))
 		var prev_on := fleet_page > 0
@@ -841,7 +843,7 @@ func _fleet_slot(r: Rect2, row: Dictionary) -> void:
 	var hi := _hit(r, "pick" if pickable else "", row.get("id"), tip + "\nClick to pick it." if pickable else tip)
 	_panel(r, "fleet_active" if sel else "fleet", sel, hi)
 
-	var ix := r.position.x + px(8)
+	var ix := r.position.x + px(14)
 	var sil_w := minf(px(60), r.size.x * 0.28)
 	_silhouette(str(row.get("code", "")), Rect2(ix, r.position.y + px(7), sil_w, px(23)), col, h)
 	_fleet_bars(ix, r.position.y + px(35), sil_w, row, h, col)
@@ -882,15 +884,21 @@ func _ship_card(r: Rect2) -> void:
 	var right_cursor := x + w
 
 	# Shield readout (Glacier) + Hull readout via _integrity() so all Glacier shield drawing stays in shield helpers.
-	var sh_used := _integrity_header(right_cursor, num_y, shp, sh_max)
-	if sh_used > 0.0:
-		right_cursor -= sh_used + px(8)
-	var hp_txt := "%s/%s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
-	var hp_w := _right(right_cursor, num_y, hp_txt, f_num, 17, hull_col, "figure")
-	hp_w += _header_icon(right_cursor - hp_w, num_y, "hull_mark", hull_col)
-	right_cursor -= hp_w + px(8)
-
 	var nm := str(ship.get("name", ""))
+	var hp_txt := "%s / %s" % [Campaign.hull_text(hp), Campaign.hull_text(mx)]
+	var sh_txt := "%d / %d" % [roundi(shp), roundi(sh_max)]
+	var required := _width(nm.to_upper(), f_name, 28) + _width(hp_txt, f_num, 17) + px(32)
+	if sh_max > 0:
+		required += _width(sh_txt, f_num, 17) + px(32)
+	# Use the narrower label face for fractions before shortening a ship's name.
+	var face := f_med if required + px(4) > w else f_num
+	var sh_used := _integrity_header(right_cursor, num_y, shp, sh_max, face)
+	if sh_used > 0.0:
+		right_cursor -= sh_used + px(7)
+	var hp_w := _right(right_cursor, num_y, hp_txt, face, 17, hull_col, "figure")
+	hp_w += _header_icon(right_cursor - hp_w, num_y, "hull_mark", hull_col)
+	right_cursor -= hp_w + px(7)
+
 	var name_w := maxf(px(72), right_cursor - x)
 	_name(Rect2(x, y, name_w, head_h), nm, 28, NEM if _is_nem(nm) else TEXT)
 
@@ -898,8 +906,10 @@ func _ship_card(r: Rect2) -> void:
 	var strip_h := px(22)
 	var strip_y := r.end.y - pad_y - strip_h
 	var mv_used := _draw_move_strip(x + w, strip_y, strip_h)
-	var bar_w := maxf(px(64), w - mv_used - px(10))
+	var bar_w := maxf(px(64), w - mv_used - px(22))
 	_integrity(Rect2(x, strip_y, bar_w, strip_h), shp, sh_max, _routed_tag(ship.get("routed", [])))
+	var divider := x + bar_w + px(10)
+	_line(Vector2(divider, strip_y), Vector2(divider, strip_y + strip_h), GS.SHEET_HAIR, 1.0)
 
 	# Recessed paper-doll well between header and bottom strip (zero circular shield halos).
 	var well_y := y + head_h + px(4)
@@ -916,11 +926,11 @@ func _ship_card(r: Rect2) -> void:
 	_hit(r, "", null, detail_bb + _captain_hover())
 
 
-func _integrity_header(right_x: float, y: float, shp: float, sh_max: float) -> float:
+func _integrity_header(right_x: float, y: float, shp: float, sh_max: float, face: Font) -> float:
 	if sh_max <= 0.0:
 		return 0.0
 	var sh_txt := "%d / %d" % [roundi(shp), roundi(sh_max)]
-	var w := _right(right_x, y, sh_txt, f_num, 17, GLACIER, "shield")
+	var w := _right(right_x, y, sh_txt, face, 17, GLACIER, "shield")
 	return w + _header_icon(right_x - w, y, "shield_mark", GLACIER)
 
 
@@ -1178,9 +1188,9 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 			var pct_w := _right(bar_x - px(8), pct_y, "%d%%" % hit_v, f_num, pct_fs, EMBER if (is_best or active) else TEXT)
 			right_used = bar_w + px(8) + pct_w
 		elif dist > max_dist or why == "out of range":
-			right_used = _right(rx, ty, "OUT OF RANGE", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "OUT OF RANGE", f_med, 17, TEXT2)
 		elif why == "no enemy in arc" or why == "out of arc":
-			right_used = _right(rx, ty, "OUT OF ARC", f_num, 17, TEXT2)
+			right_used = _right(rx, ty, "OUT OF ARC", f_med, 17, TEXT2)
 		elif why == "line blocked":
 			right_used = _right(rx, ty, "BLOCKED", f_num, 17, TEXT2)
 		elif dist >= 0 and why not in ["", "ready"]:
@@ -1404,12 +1414,10 @@ func _keycap(x_right: float, baseline: float, key: String, dim := false) -> floa
 
 func _action_box(r: Rect2, a: Dictionary) -> void:
 	var hi := _hit(r, a.act, null, str(a.tip), true)
-	# Issue 3737: an executable plan is the one filled ember button; any other confirm (or the H8-5 End ship) is the
-	# ember-barred primary in ember ink, so Confirm plan always outranks it.
+	# Only the main commit row gets the filled treatment. Keep the plan state for guidance.
 	var planned: bool = bool(a.get("planned", false))
-	if str(a.act) == "confirm":
-		marks.append({"k": "action", "r": r, "planned": planned})
-	_panel(r, "ember" if planned else "primary", false, hi)
+	marks.append({"k": "action", "r": r, "planned": planned})
+	_panel(r, "ember", false, hi)
 	var key := "Enter" if str(a.act) == "confirm" else ("Space" if str(a.act) == "end" else ("Tab" if str(a.act) == "next" else ""))
 	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5
 	var fs := 28.0
@@ -1427,7 +1435,7 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	lab = _trim(lab, f_name, fs, right - left)
 	var lw := _width(lab, f_name, fs)
 	var lx := roundf(clampf(r.get_center().x - lw * 0.5, left, maxf(left, right - lw)))
-	_text(lx, _centred_y(cy, f_name, fs, CAP_NAME), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
+	_text(lx, _centred_y(cy, f_name, fs, CAP_NAME), lab, f_name, fs, GS.ON_EMBER, "action")
 
 
 func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
@@ -1441,7 +1449,7 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			var label := _without_key(original)
 			var key := str(o.get("ability", id))
 			if key == "focus":
-				label = "Focus"
+				label = "Focus fire"
 			elif key == "reload":
 				label = "Reload"
 			elif id == "rotl":
@@ -1451,6 +1459,8 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 				label = "Turn R"
 				key = "turn_right"
 			var tip_head := original
+			if key == "focus":
+				tip_head = "Focus fire (J)"
 			if id == "brace" and not ("(" in tip_head):
 				tip_head = "Brace (B)"
 			elif id == "rotl" and not ("(" in tip_head):
@@ -1462,9 +1472,9 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			by_slot[slot] = {
 				"act": id, "arg": o.get("arg"), "on": bool(o.get("on", false)), "label": label,
 				"tip": tip_head + ("\n" + body if body != "" else ""),
-				"glyph": key if id in ["rotl", "rotr"] else Icons.order(key),
+				"glyph": "shield_mark" if id == "brace" else key if id in ["rotl", "rotr"] else Icons.order(key),
 				"active": bool(o.get("active", false)), "cooldown": int(o.get("cooldown", 0)),
-				"key": ORDER_KEYS.get(id, ""),
+				"key": "J" if key == "focus" else ORDER_KEYS.get(id, ""),
 			}
 	if bool(cmd.get("available", false)) or bool(cmd.get("ready", false)):
 		var cmd_name := str(cmd.get("label", "Command"))
@@ -1717,6 +1727,17 @@ func _pin_folds_log() -> bool:
 	return target_pinned and not pin_log_open and not log_collapsed
 
 
+func _log_caption(entry: String, room: float) -> String:
+	if _width(entry, f_body, 17) <= room:
+		return entry
+	# Keep the outcome (including the damage type) when the attacker and weapon run long.
+	var tail := entry.get_slice(": ", entry.get_slice_count(": ") - 1)
+	while not tail.is_empty() and _width(tail, f_body, 17) > room * 0.58:
+		tail = tail.substr(tail.find(" ") + 1) if " " in tail else ""
+	var suffix := " " + tail if not tail.is_empty() else ""
+	return _trim(entry, f_body, 17, room - _width(suffix, f_body, 17)) + suffix
+
+
 func _log(right: float, bottom: float, w: float) -> void:
 	log_r = Rect2()
 	if not log_enabled:
@@ -1751,7 +1772,7 @@ func _log(right: float, bottom: float, w: float) -> void:
 				_hit(Rect2(tx, ty, right - tx, px(49)), "", null, entry)
 			_text(tx, ty + px(24), tail, f_body, 17, col, "log", true)
 			continue
-		var caption := _trim(entry, f_body, 17, room)
+		var caption := _log_caption(entry, room)
 		_text(tx, ty, caption, f_body, 17, col, "log", true)
 		if not folded and caption != entry:
 			_hit(Rect2(tx, ty, right - tx, px(25)), "", null, entry)

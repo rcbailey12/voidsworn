@@ -73,6 +73,7 @@ func _run() -> void:
 	await _check_read_only_sweep()
 	check(_snapshot() == first, "every hover, toggle and wedge above left the run, the save, the RNG and the UID counter alone")
 	await _check_warnings()
+	await _check_header()
 	await _check_scales()
 	await _check_equipped()
 	print("Shipyard Wave 2B: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
@@ -92,7 +93,7 @@ func _check_rest() -> void:
 		"the tracks are unboxed (the engraved groove is the bar)")
 	check(_meter_keys(yard) == ["hull", "shield_pool"], "the hull and shield pool meters keep their keys")
 	var ro: Dictionary = yard._cp_view.get_meta("readout")
-	check(ro["now"].text == "%s/%s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())], "the CP cells read the fleet's points against the limit")
+	check(ro["now"].text == "%s / %s" % [C.numstr(C.fleetCP()), C.numstr(C.commandCap())], "the CP cells read the fleet's points against the limit")
 	check(yard._cp_view.find_children("*", "HBoxContainer", true, false).size() >= 1, "the CP cells are the kit's level gauge")
 	check(yard._funds_row.visible and yard._funds_row.get_meta("funds_state", "rest") == "rest" and not yard._funds["mark"].visible
 		and yard._funds["now"].text == C.numstr(C.RUN["credits"]) and not yard._strip_warn.visible, "at rest the bench shows today's funds and no warning")
@@ -121,7 +122,7 @@ func _check_r177() -> void:
 	check(corner_ok and words != null and words.has_meta("yard_warn") and words.text.ends_with(" lost") and not words.text.begins_with("Damage")
 		and words.autowrap_mode == TextServer.AUTOWRAP_OFF and words.get_line_count() == 1 and pill.size.x > 65.0 * yard.k
 		and bench.corner_note_h >= pill.size.y + 10.0 * yard.k
-		and pill.tooltip_text.begins_with("Last battle damage") and pill.mouse_filter == Control.MOUSE_FILTER_PASS
+		and pill.tooltip_text.begins_with(str(yard.selected["name"]) + " last battle:") and pill.mouse_filter == Control.MOUSE_FILTER_PASS
 		and not labels.any(func(l): return l.text.begins_with("Damage · ")),
 		"R177 / R3: the damage pill sits single-line at natural width in the arc bench's bottom-left corner, updates corner_note_h, and keeps the full sentence on hover (w=%.1f, note_h=%.1f)" % [
 			pill.size.x if pill != null else 0.0, bench.corner_note_h if bench != null else 0.0])
@@ -251,7 +252,7 @@ func _check_compare_toggle() -> void:
 	check(hint != null, "the Hull Broker shows the [C] Compare key hint")
 	if hint != null:
 		hint.pressed.emit()
-	check(yard._compare and yard.compare_baseline("buyHull") == flag_uid and yard._compare_words.text == "vs " + str(yard.selected["name"]),
+	check(yard._compare and yard.compare_baseline("buyHull") == flag_uid and yard._compare_words.text == "Comparing %s with %s" % [yard._preview_args[4], yard.selected["name"]] and yard._cp_view.get_meta("readout")["caption"].text == "Fleet CP after",
 		"the key hint turns the compare back on against the selected ship")
 	var shift := InputEventKey.new()
 	shift.keycode = KEY_C
@@ -323,7 +324,7 @@ func _check_refit_arc() -> void:
 		"a refit that changes no headline figure moves no track")
 	var slots: Control = yard._slot_view
 	check(slots != null and is_equal_approx(float(slots.get_meta("after", -1.0)), 1.0)
-		and slots.get_meta("readout")["now"].text == "1/%d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells project the slot it takes")
+		and slots.get_meta("readout")["now"].text == "1 / %d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells project the slot it takes")
 	check(not yard._funds["mark"].visible and not yard._strip_warn.visible, "a free fit from the hold spends nothing, so the funds stay at rest")
 	check(_snapshot() == before, "the refit preview is read-only")
 	_unhover(fit)
@@ -397,6 +398,24 @@ func _check_warnings() -> void:
 
 
 # ---------------------------------------------------------------- 17 px, 4.5:1 and no overlaps at 90 to 130 percent
+func _check_header() -> void:
+	var fleet: Array = C.RUN["fleet"].duplicate(true)
+	var tab_x: float = _yard()._tab_buttons["drydock"].global_position.x
+	var row: Control = _yard().find_child("ResourceRow", true, false)
+	var before := row.get_global_rect()
+	for ship in C.RUN["fleet"]:
+		ship["hp"] = C.derive(ship)["maxHp"]
+		ship.erase("yard_sections")
+	C.shipyardScreen(stop)
+	await _resize(Vector2i(1920, 1080), 1.0)
+	row = _yard().find_child("ResourceRow", true, false)
+	check(row is HBoxContainer and row.get_global_rect() == before and _yard()._tab_buttons["drydock"].global_position.x == tab_x,
+		"repairing the fleet keeps the resource row and tabs fixed at 1080p")
+	C.RUN["fleet"] = fleet
+	C.shipyardScreen(stop)
+	await _resize(Vector2i(1920, 1080), 1.0)
+
+
 func _check_scales() -> void:
 	for scale: float in SCALES:
 		await _resize(Vector2i(1920, 1080), scale)
@@ -478,7 +497,7 @@ func _check_equipped() -> void:
 	check(tags.size() == 1 and tags[0].get_meta("yard_equipped") == "chaser", "the fitted refit wears its EQUIPPED tag")
 	var holds := yard.find_children("*", "Button", true, false).filter(func(b): return b.get_meta("press_act", "") == "equip")
 	check(holds.all(func(b): return not seat.is_ancestor_of(b)), "the hold's candidates stay apart from the recess")
-	check(yard._slot_view.get_meta("readout")["now"].text == "1/%d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells count the fitted refit")
+	check(yard._slot_view.get_meta("readout")["now"].text == "1 / %d" % int(C.HULLS["ascendant"]["slots"]), "the refit-slot cells count the fitted refit")
 
 
 # ---------------------------------------------------------------- independent arc arithmetic (rules.gd only)

@@ -286,7 +286,29 @@ func body(t: String, fs := 18, col := GS.TEXT2, face: Font = null) -> Label:
 func specification(ship: Dictionary) -> void:
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.set_anchors_preset(PRESET_FULL_RECT); detail.add_child(sc)
 	sc.follow_focus = true
-	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", ui.px(10)); v.size_flags_horizontal = SIZE_EXPAND_FILL; sc.add_child(v)
+	var gutter := MarginContainer.new()
+	gutter.size_flags_horizontal = SIZE_EXPAND_FILL
+	gutter.add_theme_constant_override("margin_right", ui.px(12))
+	gutter.add_theme_constant_override("margin_bottom", ui.px(30))
+	sc.add_child(gutter)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", ui.px(10))
+	gutter.add_child(v)
+	var fade := ColorRect.new()
+	fade.mouse_filter = MOUSE_FILTER_IGNORE
+	fade.set_anchors_and_offsets_preset(PRESET_BOTTOM_WIDE)
+	fade.offset_top = -ui.px(24)
+	fade.offset_right = -ui.px(16)
+	fade.color = Color.TRANSPARENT
+	detail.add_child(fade)
+	var scroll := sc.get_v_scroll_bar() as VScrollBar
+	fade.draw.connect(func():
+		for y in int(fade.size.y):
+			fade.draw_line(Vector2(0, y), Vector2(fade.size.x, y), Color(GS.INK, float(y) / fade.size.y)))
+	var update_fade := func(): fade.visible = scroll.value + scroll.page < scroll.max_value - 1
+	scroll.changed.connect(update_fade)
+	scroll.value_changed.connect(func(_value): update_fade.call())
+	update_fade.call()
 	var hull = C.HULLS[ship["tpl"]]; var d = C.derive(ship); var cap = ship["cap"]
 	v.add_child(body(str(ship["name"]).to_upper(), 32, GS.TEXT, GS.sheet_name()))
 	v.add_child(body("Mk " + C.roman(ship["mk"]) + " · " + str(hull["n"]) + " · Command points: " + C.numstr(hull["cp"]), 17))
@@ -295,7 +317,13 @@ func specification(ship: Dictionary) -> void:
 		var rename = Button.new(); rename.text = "Rename flagship"; style_link(rename); rename.pressed.connect(func(): st.open_rename()); v.add_child(rename)
 	if C.jt(ship.get("ripped")): v.add_child(body("Captured prize, links ripped out.", 17))
 	v.add_child(body(C.hull_text(ship["hp"]) + " / " + C.hull_text(d["maxHp"]), 30, GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT), GS.num_bold()))
-	var hp = Control.new(); hp.custom_minimum_size.y = ui.px(10); v.add_child(hp); meter(hp, Rect2(0, 0, sheet_w - 14, 8), ship["hp"], d["maxHp"])
+	var hp := Control.new()
+	hp.custom_minimum_size.y = ui.px(10)
+	v.add_child(hp)
+	var tint := GS.hull_tint(float(ship["hp"]), float(d["maxHp"]), GS.TEXT2)
+	hp.draw.connect(func():
+		hp.draw_rect(Rect2(Vector2.ZERO, hp.size), GS.SHEET_HAIR)
+		hp.draw_rect(Rect2(0, 0, hp.size.x * clampf(float(ship["hp"]) / maxf(1.0, float(d["maxHp"])), 0, 1), hp.size.y), tint))
 	append_specs(v, C, ship, k)
 	v.add_child(body(str(cap["full_name"]).to_upper(), 28, GS.TEXT, GS.sheet_name()))
 	var rank = int(cap["rank"]); var next = C.RANK_XP[rank + 1] if rank + 1 < C.RANK_XP.size() else null
@@ -307,7 +335,7 @@ func specification(ship: Dictionary) -> void:
 	v.add_child(body(xp, 17))
 	if next != null:
 		var progress = Control.new(); progress.custom_minimum_size.y = ui.px(8); v.add_child(progress)
-		var start = float(C.RANK_XP[rank]); meter(progress, Rect2(0, 0, sheet_w - 14, 5), float(cap["xp"]) - start, float(next) - start)
+		var start = float(C.RANK_XP[rank]); meter(progress, Rect2(0, 0, sheet_w - 32, 5), float(cap["xp"]) - start, float(next) - start)
 	if cap["perks"].is_empty(): v.add_child(body("No perks yet.", 17))
 	for p in cap["perks"]:
 		v.add_child(body(str(C.PERKS[p]["n"]) + ". " + str(C.PERKS[p]["d"]), 17))
@@ -349,7 +377,9 @@ static func _weapon_row(parent: VBoxContainer, values: Array, scale: float, head
 		var cell := Kit.label(str(values[i]), 17, scale, GS.TEXT3 if header else GS.TEXT2, face, false)
 		cell.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cell.size_flags_horizontal = SIZE_EXPAND_FILL
-		cell.size_flags_stretch_ratio = [26, 32, 20, 22][i]
+		cell.size_flags_stretch_ratio = [39, 23, 18, 20][i]
+		if i == 0 and values.size() == 4:
+			cell.custom_minimum_size.x = ceilf(face.get_string_size("Starboard flank", HORIZONTAL_ALIGNMENT_LEFT, -1, Kit.px(17, scale)).x)
 		if not header:
 			cell.tooltip_text = tip
 			cell.mouse_filter = MOUSE_FILTER_PASS

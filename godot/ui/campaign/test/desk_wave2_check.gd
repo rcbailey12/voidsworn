@@ -172,16 +172,22 @@ func desk_state(tag: String, res: Vector2i, scale: float) -> void:
 		check(notches.size() == 1 and notches[0].get_parent() == gauge.get_child(ui._mastery_state(id).done) and m.tooltip_text.contains(str(ui_next.perk)),
 			tag + " the notch marks the next level's cell, the hover names its perk (" + str(ui_next.perk) + ")")
 	else:
-		check(ro != null and to_go.text == "Mastered" and notches.is_empty(), tag + " mastered: the O mark, no notch")
-	check(ro != null and ro.get_child(0).name == "Glyph" and no_overlap(m.find_child("BenchRow", true, false), tag + " bench row") and no_overlap(m, tag + " mastery") and no_overlap(m.find_child("MasteryHead", true, false), tag + " mastery head"),
-		tag + " the readout leads with a kit glyph, clear of the bench line")
+		check(ro != null and to_go.text == ("Evolution available" if C.LINEAGE_TREES.has(id) and C.lineageBuild(id)["capstone"] == null else "Mastered") and notches.is_empty(), tag + " mastered: the O mark, no notch")
+	var pending: bool = ui._mastery_state(id).pending
+	var bench: Control = m.find_child("BenchRow", true, false)
+	var link: Button
+	for child in bench.get_children():
+		if child is Button: link = child
+	var lead_ok: bool = link != null and link.text == "Lineage" and link.get_meta("press_act", "") == "lineage" if pending else ro.get_child(0).name == "Glyph"
+	check(ro != null and lead_ok and no_overlap(m.find_child("BenchRow", true, false), tag + " bench row") and no_overlap(m, tag + " mastery") and no_overlap(m.find_child("MasteryHead", true, false), tag + " mastery head"),
+		tag + " the readout and Lineage action stay clear of the bench line")
 	# R177 at a narrow window: the next-unlock line moves from the head to the hover, never lost; at 1080 it stays put
 	var nl: Label = m.find_child("MasteryNext", true, false) if m != null else null
 	var mright := str(ui._mastery_state(id).right)
 	if m != null and bool(m.get_meta("readout_inline", true)):
 		check(nl != null and nl.text == mright and ro.get_parent().name == "BenchRow", tag + " the readout shares the bench line's row; the next-unlock line stays")
 	else:
-		check(res.y != 1080 and nl == null and m.tooltip_text.contains(mright) and ro.get_parent().name == "MasteryHead", tag + " narrow: the readout takes the head, the next-unlock line is on the hover")
+		check((res.y != 1080 or ui._mastery_state(id).pending) and nl == null and m.tooltip_text.contains(mright) and ro.get_parent().name == "MasteryHead", tag + " narrow: the readout takes the head, the next-unlock line is on the hover")
 	# the floor and the fit
 	var low := []
 	for l in page.find_children("*", "Label", true, false):

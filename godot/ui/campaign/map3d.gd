@@ -1477,7 +1477,7 @@ func _set_token_drive(burn: float) -> void:
 		_token_glow.visible = burn > 0.0
 		_token_glow.material_override.set_shader_parameter("gain", 0.6 * burn)
 	if _token_light != null:
-		_token_light.light_energy = 2.4 * burn
+		_token_light.light_energy = lerpf(0.42, 2.4, burn)
 
 func _engine_positions() -> Array:
 	var positions: Array = []
@@ -1877,8 +1877,12 @@ func _draw_overlay() -> void:
 				_icon_hits[id] = icon_box
 			var ghost: bool = not d["nem"] and _ghost_ids().has(id)
 			if ghost:   # issue 4012: where the look-ahead projects his meeting on the way pointed at (hollow: not yet certain)
-				Frames.nem_diamond(overlay, tp + Vector2(0, -20.0 * s), 6.0 * s, false, s)
-				nem_ghost_marks[id] = tp + Vector2(0, -20.0 * s)
+				var centre: Vector2 = tp + Vector2(0, -25.0 * s)
+				Frames.nem_diamond(overlay, centre, 9.0 * s, false, s)
+				nem_ghost_marks[id] = centre
+				var mark_box := Rect2(centre - Vector2.ONE * 11.0 * s, Vector2.ONE * 22.0 * s)
+				_icon_hits[id] = _icon_hits[id].merge(mark_box) if _icon_hits.has(id) else mark_box
+				taken.append(mark_box)
 			if d["nem"]:
 				GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
 				_nem_marks[id] = tp + Vector2(0, -20.0 * s)
@@ -1966,6 +1970,8 @@ func _draw_overlay() -> void:
 	_draw_nem_callout(s, left, sun_rect)
 	if not _flying and not _controls_covered() and _body_hits.has(_hot):
 		var body: Rect2 = _body_hits[_hot]
+		if _icon_hits.has(_hot):
+			body = body.merge(_icon_hits[_hot])
 		var color := GS.TEXT if _hot_by_key else GS.MAP_EMBER
 		if body.position.x >= left and (has_focus() if _hot_by_key else av.has(_hot)):
 			overlay.draw_rect(body.grow(3.0 * s), color, false, max(2.0, 2.0 * s))

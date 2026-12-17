@@ -819,10 +819,15 @@ func _verify_live_battle_close_and_fire() -> void:
 	_click_battle_hex(b, foe_q, foe_r)
 	await _wait_battle_idle(b, 5000)
 	check(b.hud.is_target_pinned(), "Live battle: re-pinned enemy for Esc test")
+	var queued: Array = b.aims.duplicate(true)
 	b._on_key(KEY_ESCAPE)
 	await _wait_battle_idle(b, 5000)
 	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
 		"Live close 2: Esc closes card without committing fire")
+	check(not queued.is_empty() and b.aims == queued and b._aimed(foe_id), "First Esc keeps the shot")
+	b._on_key(KEY_ESCAPE)
+	await _wait_battle_idle(b, 5000)
+	check(b.aims.is_empty() and b.target == "" and b.plan == null, "Second Esc clears the plan")
 
 	# Live close way 3: clicking empty space (both on-board empty hex and off-board empty space).
 	_click_battle_hex(b, foe_q, foe_r)
@@ -832,12 +837,14 @@ func _verify_live_battle_close_and_fire() -> void:
 	await _wait_battle_idle(b, 5000)
 	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
 		"Live close 3a: clicking empty board hex closes card without committing fire")
+	check(b._aimed(foe_id), "An empty hex keeps the planned shot")
 	_click_battle_hex(b, foe_q, foe_r)
 	await _wait_battle_idle(b, 5000)
 	_click_battle_hex(b, 99999, 99999)
 	await _wait_battle_idle(b, 5000)
 	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
 		"Live close 3b: clicking off-board empty space closes card without committing fire")
+	check(b._aimed(foe_id), "Off-board clicks keep the planned shot")
 
 	# Live close way 4 (Artoo PR 3355 catch): two real clicks on an in-range enemy close the card
 	# WITHOUT committing fire, while explicit Fire action still fires the planned volley.

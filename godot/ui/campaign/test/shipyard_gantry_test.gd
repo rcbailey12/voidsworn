@@ -100,7 +100,7 @@ func _run() -> void:
 		"Repair heads the action column and the Mark upgrade follows it")
 	var repair := _button("repair", uid)
 	_hover(repair)
-	check(yard._delta_stats.tooltip_text.split("\n").has("Hull 94 to 135 (+41)") and yard._tracks["hull"]["col"].get_meta("track_state") == "gain",
+	check(yard._delta_stats.tooltip_text.split("\n").has("Hull 94 → 135 (+41)") and yard._tracks["hull"]["col"].get_meta("track_state") == "gain",
 		"repair hover moves the Hull track and its change list says the exact live old, new and delta")
 	check(_snapshot() == before, "opening and hovering the yard leave the run, RNG and UID alone")
 	_expect_preview(yard, "repair", uid)
@@ -264,7 +264,7 @@ func _check_partial_repair(ship: Dictionary) -> void:
 	ui.render()
 	var uid: String = ship["uid"]
 	var repair := _button("repair", uid)
-	check(not repair.disabled and repair.text == "Repair 18 of 20 for 9", "the visible Repair label shows the partial quote")
+	check(not repair.disabled and repair.text == "Repair +18 of 20 hull · 9 cr", "the visible Repair label shows the partial quote")
 	_hover(repair)
 	var rows := _preview_rows(_yard())
 	var mark := _button("upgradeMk", uid)
