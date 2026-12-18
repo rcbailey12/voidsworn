@@ -11,6 +11,7 @@ standing check `skills_mirror_tests.js` fails when the two differ. Edit here, th
 | --- | --- | --- |
 | playtest-and-balance, screenshot-verdict, ship-kit | this repo | rules and balance checks, picture checks, ship builds |
 | independent-audit | this repo (Neon, Nov 22 2026) | pre-merge audit for any Godot FX, rendering, ship import, audio or battle-feel PR (RULEBOOK 3.13) |
+| voidsworn-ui-craft | this repo (Neon, Dec 17 2026, issue 4075; ideas from pbakaus/impeccable, emilkowalski/skills, Leonxlnx/taste-skill and no404.tr, no upstream text) | craft and anti-slop pass for any Godot screen, HUD, modal, button label or UI tween, with the P0 to P3 audit before a UI PR |
 | grill-with-docs, grilling, domain-modeling | mattpocock/skills (MIT) | interview a plan; keep GLOSSARY.md current |
 | wait-what | mattpocock/skills | "say that again, simpler" |
 | improve-codebase-architecture, codebase-design | mattpocock/skills | find deepening refactors (run now and then on godot/ and tools/pc/) |
