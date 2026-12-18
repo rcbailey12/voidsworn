@@ -12,12 +12,22 @@ case "${1:-}" in
     printf 'godot-import-exact-v1-%s-%s-%s\n' "$project" "$recipe" "${engine%% *}"
     ;;
   import)
+    hit=miss
     if [ "${2:-}" = true ]; then
-      tar --force-local -xf "$cache"
-      hit=exact
-    else
-      hit=miss
+      # Issue 4086: an exact archive counts only when tar reads it to the end and it holds godot/.godot/imported. A
+      # truncated, damaged or empty one must not end the job under set -e: wipe what it unpacked (godot/.godot and the
+      # untracked sidecars a pack adds) and import cold, as on a miss. The cache key and namespace stay as they are.
+      if tar --force-local -xf "$cache" && [ -d godot/.godot/imported ]; then
+        hit=exact
+      else
+        echo '::warning::Prepare Godot: the exact import cache would not unpack (truncated, damaged or no godot/.godot/imported), so this run imports cold.'
+        rm -rf godot/.godot
+        git ls-files --others -z -- ':(glob)godot/**/*.import' ':(glob)godot/**/*.uid' | xargs -0 -r rm -f --
+        hit=damaged
+      fi
     fi
+    # Read by the issue 3975 shadow: only an exact restore is a warm baseline.
+    printf 'hit=%s\n' "$hit" >> "${GITHUB_OUTPUT:-/dev/null}"
     # Cache archives never include tracked .import files. Preserve any .gdignore already in the tree.
     set --
     for dir in godot/fx/test godot/portraits/nemesis godot/portraits/alts godot/portraits/sheets; do
@@ -30,6 +40,7 @@ case "${1:-}" in
     start=$(date +%s)
     code=0
     timeout -k 10 600 "$GODOT" --headless --path godot --import > "$RUNNER_TEMP/import.log" 2>&1 || code=$?
+    if [ "$hit" = damaged ]; then hit='damaged (imported cold)'; fi
     printf 'Asset import: cache %s, %s s, exit %s\n' "$hit" "$(($(date +%s) - start))" "$code" |
       tee -a "$GITHUB_STEP_SUMMARY"
     if grep -m 20 -n -E 'ERROR' "$RUNNER_TEMP/import.log"; then exit 1; fi

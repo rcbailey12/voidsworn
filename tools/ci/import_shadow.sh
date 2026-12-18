@@ -3,6 +3,7 @@
 # Prepare Godot is untouched; this script never writes ci-godot-tree or ci-prepared-godot. See import_shadow.js.
 # Needs GODOT (the engine from ci-prepared-godot), RUNNER_TEMP, and for arm runs SHADOW_BASELINE (the root that holds
 # Prepare Godot's own godot/.godot) and SHADOW_CLOCK (the arm's start, before its cache restore).
+# Issue 4086: the arm result JSON carries the explicit verdict fields from import_shadow.js finalize.
 set -eu
 case "${1:-}" in
   keys)
@@ -34,13 +35,15 @@ case "${1:-}" in
       git ls-files --others -z -- ':(glob)godot/**/*.import' ':(glob)godot/**/*.uid' | xargs -0 -r rm -f --
     }
     reset
-    hit=miss
+    hit=miss damaged=false
     if [ -f "$tar" ] && { [ "$flag" = true ] || [ -n "$matched" ]; }; then
-      if tar --force-local -xf "$tar"; then
+      # Issue 4086: a cache counts as restored only when tar reads it to the end and it holds godot/.godot/imported.
+      if tar --force-local -xf "$tar" && [ -d godot/.godot/imported ]; then
         if [ "$flag" = true ]; then hit=exact; else hit=prefix; fi
       else
-        # An evicted, partial or damaged cache degrades to the same cold import Prepare Godot runs.
-        echo "::warning::Shadow $arm: the restored cache would not unpack, so this arm imports cold."
+        # An evicted, truncated, damaged or empty cache degrades to the same cold import Prepare Godot runs.
+        echo "::warning::Shadow $arm: the restored cache would not unpack (truncated, damaged or no godot/.godot/imported), so this arm imports cold."
+        damaged=true
         reset
       fi
     fi
@@ -78,15 +81,15 @@ case "${1:-}" in
       fi
     fi
     total_s=$(($(date +%s) - start))
-    parity=$(node tools/ci/import_shadow.js compare "$SHADOW_BASELINE" .) || parity='{}'
-    case "$parity" in
-      *'"parity":true'*) ;;
-      *) echo "::warning::Shadow $arm: imported bytes differ from Prepare Godot's import (see the shadow summary table)." ;;
-    esac
-    printf '{"label":"%s","arm":"%s","hit":"%s","matched_key":"%s","import_exit":%s,"import":"%s","import_seconds":%s,"total_seconds":%s,"load":"%s","parity":%s}\n' \
-      "$label" "$arm" "$hit" "$matched" "$code" "$import" "$import_s" "$total_s" "$load" "$parity" > "$out.json"
+    # A comparison that cannot run is an incomplete one ({}), never a match.
+    comparison=$(node tools/ci/import_shadow.js compare "$SHADOW_BASELINE" .) || comparison='{}'
+    printf '{"label":"%s","arm":"%s","hit":"%s","damaged_archive":%s,"matched_key":"%s","import_exit":%s,"import":"%s","import_seconds":%s,"total_seconds":%s,"load":"%s","comparison":%s}\n' \
+      "$label" "$arm" "$hit" "$damaged" "$matched" "$code" "$import" "$import_s" "$total_s" "$load" "$comparison" > "$out.json"
     printf 'Shadow %s: cache %s, import %s s (exit %s), total %s s, load_all %s\n' \
       "$arm" "$hit" "$import_s" "$code" "$total_s" "$load"
+    # Adds load_ok, comparison_complete, byte_exact, within_clean_envelope and baseline_agreement, and warns on a difference.
+    node tools/ci/import_shadow.js finalize "$out.json" ||
+      echo "::warning::Shadow $arm: the verdict fields could not be added (see the shadow summary table)."
     # main seeds this arm's cache only from a validated import, in the same layout as prepare_godot.sh pack.
     if [ "${SHADOW_PACK:-0}" = 1 ] && [ "$import" = pass ] && [ "$load" = pass ]; then
       git ls-files --others -z -- ':(glob)godot/**/*.import' ':(glob)godot/**/*.uid' > "$out-sidecars.z"
