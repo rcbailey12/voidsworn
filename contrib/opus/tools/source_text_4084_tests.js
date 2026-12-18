@@ -9,6 +9,8 @@
 // to the matching ")" (so nested parentheses never hide one), whose arguments hold either
 //   a "res://x.gd" string literal, plain or raw (r"..."), even inside another call or a % format   the 40 use this
 //   or the name of a const or var holding one: const SRC := "res://x.gd" ... get_file_as_string(SRC)   none today
+// Comments and strings, triple-quoted ones included, are read by one file-level scanner shared with
+// has_method_4084_tests.js (gdscript_scan.js), so a read or a constant spelled inside a string is not one.
 // It does not follow a path built at run time ("res://fx/" + n + ".gd"), passed through a helper function or looped
 // over from a list.
 // A baselined target that is no longer read fails as stale, so the baseline only shrinks: when a check moves to
@@ -18,6 +20,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { scan, callArgs } = require('./gdscript_scan.js');
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 const SKIP_DIRS = new Set(['.godot', 'gen']);   // the editor cache and built ship files, never in git
@@ -65,77 +68,24 @@ const BASELINE = {
   'godot/world/test/rock_scan_check.gd': ['world/world_rocks.gd'],
 };
 
-// Drop a GDScript comment from one line, leaving "#" inside a string alone.
-function stripComment(line) {
-  let quote = null;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '#') {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
-// The text between the "(" at body[open] and its matching ")", skipping strings; null when it never closes.
-function argsAt(body, open) {
-  let depth = 0;
-  let quote = null;
-  for (let i = open; i < body.length; i++) {
-    const ch = body[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '(') {
-      depth++;
-    } else if (ch === ')' && --depth === 0) {
-      return body.slice(open + 1, i);
-    }
-  }
-  return null;
-}
-
-// The body with every string's contents blanked (same length, newlines kept), so a call is never found inside a string.
-function maskStrings(body) {
-  let out = '';
-  let quote = null;
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i];
-    if (quote) {
-      if (ch === '\\' && i + 1 < body.length) { out += body[i + 1] === '\n' ? ' \n' : '  '; i++; continue; }
-      if (ch === quote) { quote = null; out += ch; continue; }
-      out += ch === '\n' ? '\n' : ' ';
-    } else {
-      if (ch === '"' || ch === "'") quote = ch;
-      out += ch;
-    }
-  }
-  return out;
-}
-
 const GD = String.raw`res://([^"'\s]*\.gd)`;
 const READ = /\b(?:get_file_as_string|get_file_as_bytes|FileAccess\s*\.\s*open)\s*\(/g;
-const IN_ARGS = new RegExp(String.raw`(["'])${GD}\1`, 'g');   // a raw r"..." literal holds the same quoted text
-const NAMED = new RegExp(String.raw`\b(?:const|var)\s+([A-Za-z_][A-Za-z_0-9]*)\s*(?::\s*[A-Za-z_][A-Za-z_0-9]*\s*)?:?=\s*r?(["'])${GD}\2`, 'g');
+const IN_ARGS = new RegExp(String.raw`(["'])${GD}\1`, 'g');   // r"...", &"..." and """...""" hold the same quoted text
+const NAMED = new RegExp(String.raw`\b(?:const|var)\s+([A-Za-z_][A-Za-z_0-9]*)\s*(?::\s*[A-Za-z_][A-Za-z_0-9]*\s*)?:?=\s*r?("""|'''|"|')${GD}\2`, 'g');
 
-// The res:// scripts (without "res://") whose source text one GDScript file reads, sorted and unique.
+// The res:// scripts (without "res://") whose source text one GDScript file reads, sorted and unique. Comments and
+// strings, triple-quoted ones included, are read by one file-level scanner shared with has_method_4084_tests.js.
 function sourceReads(text) {
-  const body = text.replace(/\r\n/g, '\n').split('\n').map(stripComment).join('\n');
-  const named = [...body.matchAll(NAMED)].map(m => ({ name: m[1], target: m[3] }));
+  const views = scan(text);
+  // a const or var declared in code (its first letter survives masking), not one spelled inside a string
+  const named = [...views.code.matchAll(NAMED)].filter(m => views.masked[m.index] === views.code[m.index])
+    .map(m => ({ name: m[1], target: m[3] }));
   const found = new Set();
-  for (const m of maskStrings(body).matchAll(READ)) {
-    const args = argsAt(body, m.index + m[0].length - 1);
+  for (const m of views.masked.matchAll(READ)) {
+    const args = callArgs(views, m.index + m[0].length - 1);
     if (args === null) continue;
-    for (const lit of args.matchAll(IN_ARGS)) found.add(lit[2]);
-    const words = maskStrings(args);
-    for (const { name, target } of named) if (new RegExp(String.raw`\b${name}\b`).test(words)) found.add(target);
+    for (const lit of args.code.matchAll(IN_ARGS)) found.add(lit[2]);
+    for (const { name, target } of named) if (new RegExp(String.raw`\b${name}\b`).test(args.masked)) found.add(target);
   }
   return [...found].sort();
 }
@@ -223,6 +173,28 @@ function report(result) {
   assert.deepEqual(sourceReads('const SRC := "res://fx/fx.gd"\nfunc f():\n\tvar t = FileAccess.get_file_as_string("SRC.txt")'), []);
   // a path constant that is only loaded, not read as text, is fine
   assert.deepEqual(sourceReads('const SRC := "res://fx/fx.gd"\nfunc f():\n\tvar s = load(SRC)'), []);
+
+  // review round 3 (issue 4084): triple-quoted strings are read file-wide, the same way in both lints
+  // (b) a quote of either kind inside a triple-quoted string keeps the rest of the file in step, so the read after it counts
+  assert.deepEqual(sourceReads([
+    'func _init():',
+    '\tvar note := """The 4" gun"""',
+    '\tvar src := FileAccess.get_file_as_string("res://rules/rules.gd")',
+  ].join('\n')), ['rules/rules.gd']);
+  assert.deepEqual(sourceReads([
+    'func _init():',
+    "\tvar tip := '''don't say \"fire\" twice'''",
+    '\tvar hash := """a # here is not a comment"""',
+    '\tvar src := FileAccess.get_file_as_string("res://fx/fx.gd")',
+  ].join('\n')), ['fx/fx.gd']);
+  // (a) a read or a path constant spelled inside a triple-quoted string is not one
+  assert.deepEqual(sourceReads('var DOC := """\nFileAccess.get_file_as_string("res://fx/fx.gd")\n"""'), []);
+  assert.deepEqual(sourceReads('var DOC := """\nconst SRC := "res://fx/fx.gd"\n"""\nfunc f():\n\tvar t = FileAccess.get_file_as_string(SRC)'), []);
+  // a triple-quoted path is still a path, and so is a triple-quoted constant
+  assert.deepEqual(sourceReads('func f():\n\tvar t = FileAccess.get_file_as_string("""res://fx/fx.gd""")'), ['fx/fx.gd']);
+  assert.deepEqual(sourceReads('const SRC := """res://fx/fx.gd"""\nfunc f():\n\tvar t = FileAccess.get_file_as_string(SRC)'), ['fx/fx.gd']);
+  // a plain string left open at the end of its line ends there, so it cannot swallow the next line's read
+  assert.deepEqual(sourceReads('func f():\n\tvar bad := "never closed\n\tvar t = FileAccess.get_file_as_string("res://fx/fx.gd")'), ['fx/fx.gd']);
 
   // a baselined check that starts scraping one more script fails
   const grown = checkReads(new Map([['godot/x/test/old_check.gd', `${old}\n\tvar t := FileAccess.get_file_as_string("res://main/main.gd")`]]), base);

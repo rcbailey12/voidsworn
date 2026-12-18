@@ -2,8 +2,9 @@
 // Issue 4084 (Tech Debt Wave 1B): battle.gd, main.gd and map3d.gd guard about 110 duck-typed calls with
 // X.has_method("m"). When m is renamed or deleted, the guard turns false and the feature goes quiet with no error.
 // This standing lint fails unless every has_method target in those three files names a function that some game script
-// under godot/ defines (`func m(` or `static func m(`, outside comments). Scripts in test/ folders do not count: a function
-// only a test defines would hide a rename in the game.
+// under godot/ defines (`func m(` or `static func m(`, outside comments and strings). Scripts in test/ folders do not
+// count: a function only a test defines would hide a rename in the game. Comments and strings, triple-quoted ones
+// included, are read by one file-level scanner shared with source_text_4084_tests.js (gdscript_scan.js).
 // A call is found with any spacing before its "(" and its argument read to the matching ")", so nested parentheses
 // never hide one. The argument must be one string literal ("m", 'm', &"m", r"m"); anything else fails, since it cannot
 // be checked. Known probes for functions that were never written sit in BASELINE, keyed "file|method", each with its
@@ -13,6 +14,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { scan, callArgs, lineAt } = require('./gdscript_scan.js');
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 const SOURCES = ['godot/scenes/battle/battle.gd', 'godot/main/main.gd', 'godot/ui/campaign/map3d.gd'];
@@ -27,27 +29,9 @@ const BASELINE = {
   'godot/scenes/battle/battle.gd|take_not_ported': '_api_not_ported probes battle_api.gd for take_not_ported(), which never landed; falls back to api.R.not_ported',
 };
 
-// Drop a GDScript comment from one line, leaving "#" inside a string alone.
-function stripComment(line) {
-  let quote = null;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '#') {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-const code = text => text.replace(/\r\n/g, '\n').split('\n').map(stripComment).join('\n');
-
-// Every function name a script defines.
+// Every function name a script defines, outside comments and strings (one file-level scan, gdscript_scan.js).
 function funcDefs(text) {
-  return [...code(text).matchAll(/^[ \t]*(?:static[ \t]+)?func[ \t]+([A-Za-z_][A-Za-z_0-9]*)[ \t]*\(/gm)].map(m => m[1]);
+  return [...scan(text).masked.matchAll(/^[ \t]*(?:static[ \t]+)?func[ \t]+([A-Za-z_][A-Za-z_0-9]*)[ \t]*\(/gm)].map(m => m[1]);
 }
 
 // A script inside a test/ folder: its functions do not count as the game's.
@@ -60,56 +44,19 @@ function gameDefs(scripts) {
   return defs;
 }
 
-// The text between the "(" at body[open] and its matching ")", skipping strings; null when it never closes.
-function argsAt(body, open) {
-  let depth = 0;
-  let quote = null;
-  for (let i = open; i < body.length; i++) {
-    const ch = body[i];
-    if (quote) {
-      if (ch === '\\') i++;
-      else if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '(') {
-      depth++;
-    } else if (ch === ')' && --depth === 0) {
-      return body.slice(open + 1, i);
-    }
-  }
-  return null;
-}
-
-// The body with every string's contents blanked (same length, newlines kept), so a call is never found inside a string.
-function maskStrings(body) {
-  let out = '';
-  let quote = null;
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i];
-    if (quote) {
-      if (ch === '\\' && i + 1 < body.length) { out += body[i + 1] === '\n' ? ' \n' : '  '; i++; continue; }
-      if (ch === quote) { quote = null; out += ch; continue; }
-      out += ch === '\n' ? '\n' : ' ';
-    } else {
-      if (ch === '"' || ch === "'") quote = ch;
-      out += ch;
-    }
-  }
-  return out;
-}
-
 // One string literal naming a method: "m", 'm', &"m" (StringName), r"m" (raw), or their triple-quoted forms.
 const LITERAL = /^&?r?("""|'''|"|')([A-Za-z_][A-Za-z_0-9]*)\1$/;
 
-// Every has_method call in a script: { line, target } with target null when the argument is not a string literal.
+// Every has_method call in a script, outside comments and strings: { line, target } with target null when the argument
+// is not one string literal.
 function hasMethodCalls(text) {
-  const body = code(text);
+  const views = scan(text);
   const calls = [];
-  for (const m of maskStrings(body).matchAll(/\bhas_method\s*\(/g)) {
-    const args = argsAt(body, m.index + m[0].length - 1);
-    const arg = args === null ? '(never closed)' : args.trim();
+  for (const m of views.masked.matchAll(/\bhas_method\s*\(/g)) {
+    const args = callArgs(views, m.index + m[0].length - 1);
+    const arg = args === null ? '(never closed)' : args.code.trim();
     const literal = args === null ? null : LITERAL.exec(arg);
-    calls.push({ line: body.slice(0, m.index).split('\n').length, target: literal ? literal[2] : null, arg });
+    calls.push({ line: lineAt(views.masked, m.index), target: literal ? literal[2] : null, arg });
   }
   return calls;
 }
@@ -228,6 +175,34 @@ function report(result, baseline = {}) {
   assert.deepEqual([...gameDefs(scripts)], ['fire_volley']);
   const masked = checkTargets(main('func f():\n\tif x.has_method("only_in_test"): pass'), gameDefs(scripts));
   assert.deepEqual(masked.unresolved.map(u => u.target), ['only_in_test']);
+}
+{
+  // review round 3 (issue 4084): triple-quoted strings are read file-wide, the same way in both lints
+  // (a) a fake definition inside """...""" or '''...''' is not a function, so it cannot satisfy has_method
+  const doc = 'var DOC := """\nfunc bogus_xyz():\n\tpass\n"""\nvar MORE := \'\'\'\nstatic func bogus_too(a):\n\'\'\'\nfunc real_one():\n\tpass';
+  assert.deepEqual(funcDefs(doc), ['real_one']);
+  const fake = checkTargets(new Map([['godot/main/main.gd', 'func f():\n\tif x.has_method("bogus_xyz"): pass']]), gameDefs(new Map([['godot/fx/doc.gd', doc]])));
+  assert.deepEqual(fake.unresolved.map(u => u.target), ['bogus_xyz']);
+  // (b) a quote of either kind inside a triple-quoted string keeps the rest of the file in step
+  const after = [
+    'func f():',
+    '\tvar note := """The 4" gun\'s arc"""',
+    '\tvar tip := \'\'\'say "fire" twice, don\'t wait\'\'\'',
+    '\tvar hash := """a # inside a string is not a comment"""',
+    '\tif x.has_method("gone_xyz"): pass',
+    '\tvar later := """has_method("not_a_call")"""',
+    '\tif y.has_method(\'fire_volley\'): pass',
+  ].join('\n');
+  const kept = checkTargets(new Map([['godot/main/main.gd', after]]), new Set(['fire_volley']));
+  assert.equal(kept.calls, 2);
+  assert.deepEqual(kept.unresolved.map(u => `${u.line}:${u.target}`), ['5:gone_xyz']);
+  // a plain string left open at the end of its line ends there, so it cannot swallow the next line's call
+  const open = checkTargets(new Map([['godot/main/main.gd', 'func f():\n\tvar bad := "never closed\n\tif x.has_method("gone_xyz"): pass']]), new Set());
+  assert.deepEqual(open.unresolved.map(u => `${u.line}:${u.target}`), ['3:gone_xyz']);
+  // CRLF reads as LF, and the two views stay the same length
+  const views = scan('a := """x\r\ny"""  # c\r\nb()');
+  assert.equal(views.code.length, views.masked.length);
+  assert.equal(views.masked, 'a := """ \n """     \nb()');
 }
 
 // ---------------------------------------------------------------- the real scripts

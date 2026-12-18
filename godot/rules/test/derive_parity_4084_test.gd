@@ -18,12 +18,14 @@
 #      how many FX_CAPS caps the summed effects reach there: 29 of 76 on main 0e1414b25, 11 of them passed so the cap
 #      changes the value. The other 47 are not reached by one copy of everything, so stacked copies are needed to test them
 #   D. 3000 seeded random ships and runs (RandomNumberGenerator seed 4084): up to 4 modules, 3 perks, 6 relics, 8 protocols
+#   R. hand-picked mid-campaign loadouts of four to seven inputs besides the hull, none summing an effect to its FX_CAPS
+#      cap (REGRESSION below)
 #   E. the helpers derive stands on: protocol effects (boon_fx against the BOON_FX table) for every protocol and rarity,
 #      fleetFxList, runFx, coreEatFx, factionOfTpl, wName, nameWeapons, mkWeapon and lockerSpeed
 # Why not every combination: one value per family alone is 52 x 4 x 17 x 14 x 12 x 24 x 24 x 4 x 188 x 8, about 2 x 10^12
 # ships, before sets of modules, perks, relics and protocols. derive() sums each input's effects and caps the sums, so a
 # divergence comes from one input (A), from two inputs meeting (P, B) or from the caps under load (C); D samples deeper
-# mixes. The whole check runs in about 19 s on Ryan's PC and must stay under 45 s (it prints its time by section).
+# mixes and R pins mid-campaign ships where no cap can hide a small delta. The whole check runs in about 19 s on Ryan's PC and must stay under 45 s (it prints its time by section).
 # Equality is strict: the same keys on both sides (a key holding null on one side only is a difference), the same type and
 # the same value, all the way down. The one reviewed exception is INT_FLOAT_ALLOWED below.
 # ALLOWED is the reviewed baseline of intentional divergences, keyed "<input>|<field>" with a reason each. It is empty:
@@ -75,6 +77,27 @@ const INT_FLOAT_ALLOWED := {
 	"fx.torpPct": "e_reload writes torpPct 0 as an int literal below rarity 1.5 in rules.gd boon_fx() (e_war's is a float)",
 	"fx.wallBrace": "i_wall writes wallBrace 1 as an int literal in rules.gd boon_fx()",
 }
+# Section R (review round 3, issue 4084): mid-campaign ships whose effect sums stay under every FX_CAPS cap, so a small
+# delta in a sum cannot hide behind a cap as it can in section C. The first is the review's own: penitent with auspex,
+# the broad perk, the admiral Aspect on the flagship and i_broad at rarity 0. Before it, only section C's everything-at-once
+# row held all five, so a delta keyed to this exact loadout (the review planted aim 20 against 21) went unseen. The rest
+# are one per faction. The run fails if an id here is missing from the tables, or if two or more of a loadout's inputs
+# ever sum an effect to its cap.
+const REGRESSION := [
+	{"tpl": "penitent", "mods": ["auspex"], "perks": ["broad"], "aspect": "admiral", "flag": true, "boons": [["i_broad", 0]]},
+	{"tpl": "harrow", "mk": 2, "mods": ["auspex", "loaders"], "perks": ["gunnery"], "admiral": "vex", "mastery": 1,
+		"boons": [["i_broad", 1], ["a_aim", 0]]},
+	{"tpl": "h_interdictor", "mk": 2, "mods": ["capacitor"], "perks": ["deflector"], "aspect": "storm", "flag": true,
+		"admiral": "vorn", "boons": [["s_cap", 1]]},
+	{"tpl": "c_reaver", "mk": 2, "mods": ["prow"], "perks": ["ironhull"], "aspect": "ram", "flag": true, "admiral": "grax",
+		"relics": ["ram"], "boons": [["r_mom", 0]]},
+	{"tpl": "b_brood", "mods": ["hangar"], "perks": ["wing"], "aspect": "hive", "flag": true, "admiral": "matriarch",
+		"boons": [["h_chitin", 1]], "core": "hunger"},
+	{"tpl": "i_song", "mk": 2, "mods": ["crystal"], "perks": ["lanceadept"], "aspect": "lancer", "flag": true,
+		"admiral": "vaelen", "mastery": 1, "boons": [["a_lance", 0]]},
+	{"tpl": "d_harvester", "mk": 3, "mods": ["regen"], "perks": ["stubborn"], "aspect": "bulwark", "flag": false,
+		"admiral": "nekhet", "relics": ["phylactery"], "boons": [["e_war", 0]]},
+]
 # Section B: each family's value in a row is (hull index + _mix(row, salt)) % family size. The salts were searched so that
 # every pair of values meets; the run counts the pairs again, so a table change that breaks the cover fails loudly (raise
 # the failing family's salt until it passes).
@@ -362,6 +385,15 @@ func _section_b() -> void:
 						return
 
 
+# derive()'s summed effects for a spec with the FX_CAPS caps lifted (rules.gd; both ports cap with the same min())
+func _raw_fx(sp: Dictionary) -> Dictionary:
+	var caps: Dictionary = R.TB.FX_CAPS
+	R.RUN = _run_of(sp); R.TB.FX_CAPS = {}
+	var raw: Dictionary = R.derive(_ship_of(sp))["fx"]
+	R.TB.FX_CAPS = caps
+	return raw
+
+
 func _section_c() -> void:
 	var caps: Dictionary = R.TB.FX_CAPS
 	for hi in L.hulls.size():
@@ -375,9 +407,7 @@ func _section_c() -> void:
 				sp["core"] = L.cores[hi % L.cores.size()]
 				_case("C %s every input r%d aspect %s" % [L.hulls[hi], r, a], sp)
 				# measurement only: the same ship with the caps lifted shows which caps the summed effects reach
-				R.RUN = _run_of(sp); R.TB.FX_CAPS = {}
-				var raw: Dictionary = R.derive(_ship_of(sp))["fx"]
-				R.TB.FX_CAPS = caps
+				var raw := _raw_fx(sp)
 				for k in caps:
 					if raw.has(k) and float(raw[k]) >= float(caps[k]): caps_reached[k] = true
 					if raw.has(k) and float(raw[k]) > float(caps[k]): caps_passed[k] = true
@@ -405,6 +435,40 @@ func _section_d() -> void:
 		for b in _pick_some(rng, L.boons, 8): sp["boons"].append([b, rng.randi_range(0, 3)])
 		if rng.randf() < 0.4: sp["core"] = (L.cores + ["no_row"])[rng.randi_range(0, L.cores.size())]
 		_case("D random %d (%s)" % [n, sp["tpl"]], sp)
+
+
+func _section_r() -> void:
+	var caps: Dictionary = R.TB.FX_CAPS
+	for i in REGRESSION.size():
+		var sp := _spec(REGRESSION[i]["tpl"])
+		for k in REGRESSION[i]: sp[k] = REGRESSION[i][k].duplicate(true) if REGRESSION[i][k] is Array else REGRESSION[i][k]
+		var ids := [["hull", L.hulls, [sp["tpl"]]], ["module", L.mods, sp["mods"]], ["perk", L.perks, sp["perks"]],
+			["Aspect", L.asps, [] if sp["aspect"] == null else [sp["aspect"]]], ["relic", L.relics, sp["relics"]],
+			["admiral", L.adms, [] if sp["admiral"] == "" else [sp["admiral"]]], ["protocol", L.boons, sp["boons"].map(func(b): return b[0])],
+			["core", L.cores, [] if sp["core"] == null else [sp["core"]]]]
+		var missing: Array = []
+		for kind in ids:
+			for id in kind[2]:
+				if not kind[1].has(id): missing.append("%s %s" % [kind[0], id])
+		if not missing.is_empty():
+			failures.append("setup: REGRESSION %d names %s, which the tables do not hold" % [i, ", ".join(missing)])
+		_case("R %d %s" % [i, ", ".join(_inputs(sp))], sp)
+		# With the caps lifted, no effect two or more of these inputs add up to may reach its cap, or a delta there could
+		# hide. A key one input supplies alone is a switch (cmdTier 1 from the admiral Aspect, hive 1 from the hive
+		# Aspect): its value is that input's own, which section A compares, so it may sit at its cap.
+		var raw := _raw_fx(sp)
+		var ins := _inputs(sp).slice(1)   # every input but the hull
+		var alone := {}                   # key -> the largest value one input gives on this hull
+		for inp in ins:
+			var one := sp
+			for other in ins:
+				if other != inp: one = _without(one, other)
+			var r1 := _raw_fx(one)
+			for k in r1: alone[k] = maxf(float(alone.get(k, -INF)), float(r1[k]))
+		for k in caps:
+			if raw.has(k) and float(raw[k]) >= float(caps[k]) and float(raw[k]) > float(alone.get(k, -INF)):
+				failures.append("setup: REGRESSION %d sums %s to its cap (%s of %s), so a delta there could hide; change the loadout" % [
+					i, k, str(raw[k]), str(caps[k])])
 
 
 # ---------------------------------------------------------------- E. the helpers, compared directly
@@ -598,13 +662,14 @@ func _init() -> void:
 	var ms := {}
 	var t := Time.get_ticks_msec()
 	var before := 0
-	for s in ["A", "P", "B", "C", "D"]:
+	for s in ["A", "P", "B", "C", "D", "R"]:
 		match s:
 			"A": _section_a()
 			"P": _section_p()
 			"B": _section_b()
 			"C": _section_c()
 			"D": _section_d()
+			"R": _section_r()
 		counts[s] = cases - before; before = cases
 		ms[s] = Time.get_ticks_msec() - t; t = Time.get_ticks_msec()
 	_section_e()
@@ -615,8 +680,8 @@ func _init() -> void:
 		if not int_float_used.has(k): failures.append("INT_FLOAT_ALLOWED %s is stale: no comparison needed it, so remove it" % k)
 	print("derive parity: %d hulls, %d modules, %d perks, %d Aspects, %d relics, %d admirals, %d protocols x 4 rarities, %d cores" % [
 		L.hulls.size(), L.mods.size(), L.perks.size(), L.asps.size(), L.relics.size(), L.adms.size(), L.boons.size(), L.cores.size()])
-	print("derive parity: cases A %d, P %d, B %d, C %d, D %d (%d in all), %d helper comparisons, self-test %s" % [
-		counts["A"], counts["P"], counts["B"], counts["C"], counts["D"], cases, helper_checks, "PASS" if st.is_empty() else "FAIL"])
+	print("derive parity: cases A %d, P %d, B %d, C %d, D %d, R %d (%d in all), %d helper comparisons, self-test %s" % [
+		counts["A"], counts["P"], counts["B"], counts["C"], counts["D"], counts["R"], cases, helper_checks, "PASS" if st.is_empty() else "FAIL"])
 	print("derive parity: section B met %d of %d value pairs across %d family pairs" % [
 		b_pairs[0], b_pairs[1], B_FAMILIES.size() * (B_FAMILIES.size() - 1) / 2])
 	print("derive parity: section C reaches %d of %d FX_CAPS caps (%d passed, so the cap changes the value): %s" % [
@@ -627,7 +692,7 @@ func _init() -> void:
 		passes.append("%s %d" % [str(k).trim_prefix("fx."), int_float_used[k]]); passes_n += int(int_float_used[k])
 	print("derive parity: %d reviewed int-against-float comparisons passed on %d INT_FLOAT_ALLOWED paths: %s" % [
 		passes_n, int_float_used.size(), ", ".join(passes)])
-	print("derive parity: ms by section: A %d, P %d, B %d, C %d, D %d, E %d" % [ms["A"], ms["P"], ms["B"], ms["C"], ms["D"], ms["E"]])
+	print("derive parity: ms by section: A %d, P %d, B %d, C %d, D %d, R %d, E %d" % [ms["A"], ms["P"], ms["B"], ms["C"], ms["D"], ms["R"], ms["E"]])
 	# setup, self-test, pair cover, reason and stale problems always print; case divergences print their first 40
 	var head := failures.filter(func(x): return str(x).begins_with("setup") or str(x).begins_with("self-test") \
 		or str(x).begins_with("B: ") or str(x).contains(" is stale") or str(x).contains("needs a real reason"))
