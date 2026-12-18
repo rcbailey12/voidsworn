@@ -145,15 +145,18 @@ static func hunter_career(p, notes: Array) -> void:
 # R590 (PR 4080 round 2): keys whose string values are names, never faction ids. The player names the flagship
 # (story.gd rename_flagship, the only text the player types), and the game copies a ship's name whole under these keys:
 # fleet, reserve and battle unit "name"; fallen, loss, xp and wing perk "ship"; reserve "from"; the reward summary's
-# "flagName"; a captured hull's "killedBy"; the boon modal's "ships" list; combat record "ship_name", "attacker_name" and
-# "killer_ship_name"; the career's history "flagship", admiral "flagships", live and chronicle "first_lost"; the end
-# screen's "flagship", "fallen_name" and "best_captain"; the voice's "flagship_name". Captain, admiral, rival and title
-# names ("full_name", "admiral_name", "rival", "title_name") are display text too. A string under one of them is never
-# renamed or counted (checked against every fixture and saved result: none holds a faction id there, Dec 18 2026).
-const TEXT_KEYS := {"name": true, "ship": true, "ships": true, "from": true, "flagName": true, "killedBy": true,
+# "flagName"; a captured hull's "killedBy"; a wreck credit's "by" (the ship that sank it, kept in RUN.reward.wrecks until
+# salvage is settled; the rules' combat events put a unit id, x0<n>, under "by"); the boon modal's "ships" list; combat
+# record "ship_name", "attacker_name" and "killer_ship_name"; the career's history "flagship", admiral "flagships", live and
+# chronicle "first_lost"; the end screen's "flagship", "prior_flagship", "fallen_name" and "best_captain"; the voice's
+# "flagship_name". Captain, admiral, rival and title names ("full_name", "callsign", a defeat summary's "escaped" captains,
+# "admiral_name", "you", "rival", "title_name") are display text too. A string under one of them is never renamed or
+# counted (checked against every fixture and saved result: none holds a faction id there, Dec 18 2026). PR 4080 round 3
+# added "by", "prior_flagship", "callsign", "escaped" and "you" after auditing every key the game copies a name into.
+const TEXT_KEYS := {"name": true, "ship": true, "ships": true, "from": true, "flagName": true, "killedBy": true, "by": true,
 	"ship_name": true, "attacker_name": true, "killer_ship_name": true, "flagship": true, "flagships": true,
-	"flagship_name": true, "first_lost": true, "fallen_name": true, "best_captain": true, "full_name": true,
-	"admiral_name": true, "rival": true, "title_name": true}
+	"flagship_name": true, "prior_flagship": true, "first_lost": true, "fallen_name": true, "best_captain": true,
+	"full_name": true, "callsign": true, "escaped": true, "admiral_name": true, "you": true, "rival": true, "title_name": true}
 
 
 # R590: any container a save holds (META, RUN, SAVED_RUN, a career profile, a text playtest state block). One line per

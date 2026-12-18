@@ -508,7 +508,7 @@ static func resolve_bot_fac(raw: String, facs: Array, seed_val: int) -> Dictiona
 	var g := FactionIds.canon(want)
 	if facs.has(g):
 		return {"fac": g}
-	return {"error": "--bot-fac %s names no faction (use one of %s, an old id such as deathless, or random)" % [raw, ", ".join(PackedStringArray(facs))]}
+	return {"error": "--bot-fac %s names no faction (use one of %s, an old faction id, or random)" % [raw, ", ".join(PackedStringArray(facs))]}
 
 
 func _smart(list: Array):

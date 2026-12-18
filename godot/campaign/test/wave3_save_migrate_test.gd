@@ -53,6 +53,9 @@ func _init() -> void:
 	_player_names_legacy()
 	_player_names_current()
 	_player_names_career()
+	_text_keys_round3()
+	_wreck_credits_current()
+	_wreck_credits_legacy()
 	_backup_once_atomic()
 	_campaign_blocked_backup()
 	_career_blocked_backup()
@@ -563,6 +566,140 @@ func _player_names_career() -> void:
 		and k2.P["chronicle"][0].get("first_lost") == "ithar" and k2.P["live"].get("first_lost") == "hegemony",
 		"names career only: loads as version 3 with every name as written")
 	check(not FileAccess.file_exists(backup2), "names career only: no pre-Wave-3 backup is written")
+
+
+# PR 4080 round 3: every key the audit added to SaveRename.TEXT_KEYS keeps a name that looks like an old faction id, while
+# the faction id beside it still moves and is the only rename counted. A record under "by" (the rules hand a volley its
+# shooter there) is still walked by its own keys, so its faction id moves and its name stays.
+func _text_keys_round3() -> void:
+	var cases := {"by": "corsair", "prior_flagship": "corsair", "callsign": "ithar", "escaped": ["deathless", "Ilse Varro"],
+		"you": "hegemony"}
+	for key in cases:
+		var tree := {"fac": "voidsworn", key: _j(cases[key])}
+		var notes := []
+		SaveRename.faction_tree(tree, notes, "round 3")
+		check(tree["fac"] == "sunward" and _j(tree[key]) == _j(cases[key]) and notes.size() == 1
+			and "1 faction ids renamed" in str(notes[0]),
+			"text key %s: the name stays as written and only the faction id beside it moves (%s, %s)" % [key, str(tree), str(notes)])
+	var vol := {"by": {"id": "x01", "fac": "corsair", "name": "corsair"}, "fac": "corsair"}
+	var vnotes := []
+	SaveRename.faction_tree(vol, vnotes, "volley")
+	check(vol["fac"] == "hullbreakers" and vol["by"]["fac"] == "hullbreakers" and vol["by"]["name"] == "corsair"
+		and vol["by"]["id"] == "x01", "text key by: a unit record under it still moves its faction id and keeps its name (%s)" % str(vol))
+
+
+# PR 4080 round 3 (Astra 6.3 R2): a won battle leaves wreck credits whose "by" names the ship that sank each wreck
+# (campaign.gd finishBattle, RUN.reward.wrecks, shown by the wreck ledger). A current campaign (game ids) whose flagship the
+# player renamed "corsair" wins a stub battle in which the flagship makes every kill, saves on the reward stage and comes back
+# through Continue: every credit still reads "by": "corsair", nothing is reported renamed and no pre-Wave-3 backup is written.
+func _wreck_credits_current() -> void:
+	var c := _campaign()
+	c.newRun("vex", "hullbreakers")
+	var st = Story.new()
+	st.C = c
+	check(st.rename_flagship("corsair") == "corsair", "wreck credits current: the flagship is renamed corsair")
+	st.free()
+	c.mapScreen()
+	var node: Dictionary = c.RUN["map"]["cols"][0][0]
+	node["rw"] = {"k": "cred"}
+	c.act("enterNode", node["id"])
+	check(c.B != null and c.page.get("kind") == "battle", "wreck credits current: the stub battle starts")
+	if c.B == null: return
+	var flag_unit = null
+	for u in c.B["units"]:
+		if u["side"] == "player" and u.get("ship") is Dictionary and u["ship"].get("uid") == c.RUN["flagUid"]: flag_unit = u
+	check(flag_unit != null and flag_unit["name"] == "corsair", "wreck credits current: the flagship fights as corsair")
+	if flag_unit == null: return
+	# stub_resolve("win") picks each killer at random; here the flagship sinks every enemy, so every credit names it.
+	for u in c.B["units"]:
+		if u["side"] == "enemy":
+			u["dead"] = true
+			u["killCause"] = "blast"
+			u["killedBy"] = flag_unit["name"]
+	c.B["round"] = 3
+	c.B["usage"] = {"kind": {}, "ion": 0, "ram": 0, "board": 0, "fire": {}}
+	c.B["over"] = "win"
+	c.ACT_c3continue()
+	var wrecks = c.RUN["reward"].get("wrecks") if c.RUN.get("reward") is Dictionary else null
+	check(wrecks is Array and wrecks.size() >= 2 and wrecks.all(func(w): return w.get("by") == "corsair"),
+		"wreck credits current: the win leaves wreck credits made by corsair (%s)" % str(wrecks))
+	if not (wrecks is Array) or wrecks.is_empty(): return
+	var facs: Array = wrecks.map(func(w): return str(w.get("fac")))
+	check(facs.all(func(f): return FactionIds.canon(f) == f and f != ""), "wreck credits current: the wrecks carry game ids (%s)" % str(facs))
+	c.saveRun()
+	var dir := scratch.path_join("wreck_credits_current")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_campaign.json")
+	_put(path, c.save_text())
+	var cl := _campaign()
+	cl.save_path = path
+	cl.persist_load()
+	check(cl.last_load_renamed.is_empty(), "wreck credits current: the reload reports no faction migration (%s)" % str(cl.last_load_renamed))
+	check(not FileAccess.file_exists(dir.path_join("voidsworn_campaign.pre_wave3.json")), "wreck credits current: no pre-Wave-3 backup is written")
+	# Compared on the credits alone: a load also fills run defaults a save made without a load never had (v, verbUsed).
+	check(cl.SAVED_RUN is Dictionary and _j(cl.SAVED_RUN["reward"]["wrecks"]) == _j(c.SAVED_RUN["reward"]["wrecks"]),
+		"wreck credits current: the wreck credits reload exactly as saved")
+	cl.act("continueRun")
+	var back = cl.W.get("wrecks")
+	check(back is Array and back.size() == wrecks.size() and back.all(func(w): return w.get("by") == "corsair")
+		and back.map(func(w): return str(w.get("fac"))) == facs,
+		"wreck credits current: after Continue every credit still names corsair and keeps its faction (%s)" % str(back))
+
+
+# PR 4080 round 3 (Astra 6.3 R2): an old save waiting on salvage (issue_1125/prize: its flagship x01 sank a hegemony picket,
+# so the credit reads "by": "Relentless Ember"), with a second credit for a Corsair hull the flagship also sank. Named
+# "corsair", the flagship and both credits keep the name, while every real old faction id moves to its game id, the second
+# wreck's own "fac": "corsair" included. The renames reported are exactly those of the same save with the fixture's name,
+# the backup holds the original bytes, and Continue hands the wreck ledger both credits still naming corsair.
+func _wreck_credits_legacy() -> void:
+	var base: Dictionary = JSON.parse_string(_text(FIX + "issue_1125/prize.json"))
+	var wrecks: Array = base["run"]["reward"]["wrecks"]
+	var w1: Dictionary = (wrecks[0] as Dictionary).duplicate(true)
+	w1["fac"] = "corsair"
+	wrecks.append(w1)
+	var named: Dictionary = base.duplicate(true)
+	var flag_uid = named["run"]["flagUid"]
+	var old_name := str(_ship(named["run"], flag_uid).get("name", ""))
+	check(old_name == "Relentless Ember" and wrecks[0].get("by") == old_name and wrecks[0].get("fac") == "hegemony",
+		"wreck credits legacy: the fixture's credit names its flagship as the killer of a hegemony hull")
+	_ship(named["run"], flag_uid)["name"] = "corsair"
+	for w in named["run"]["reward"]["wrecks"]: w["by"] = "corsair"
+	var texts := {"base": JSON.stringify(base), "named": JSON.stringify(named)}
+	var loads := {}
+	for kind in ["base", "named"]:
+		var dir := scratch.path_join("wreck_credits_legacy_" + kind)
+		DirAccess.make_dir_recursive_absolute(dir)
+		var path := dir.path_join("voidsworn_campaign.json")
+		_put(path, texts[kind])
+		var c := _campaign()
+		c.save_path = path
+		c.persist_load()
+		loads[kind] = c
+		check(FileAccess.get_file_as_string(dir.path_join("voidsworn_campaign.pre_wave3.json")) == texts[kind],
+			"wreck credits legacy %s: the backup holds the original file byte for byte" % kind)
+	var cn: Campaign = loads["named"]
+	var r = cn.SAVED_RUN
+	check(r is Dictionary and r.get("fac") == "sunward", "wreck credits legacy: the old save loads and its faction moves to the game id")
+	if not (r is Dictionary): return
+	var ws: Array = r["reward"]["wrecks"]
+	check(ws.size() == 2 and ws.all(func(w): return w.get("by") == "corsair") and _ship(r, flag_uid).get("name") == "corsair",
+		"wreck credits legacy: the flagship and both credits keep the name corsair (%s)" % str(ws.map(func(w): return w.get("by"))))
+	check(ws[0].get("fac") == "meridian" and ws[1].get("fac") == "hullbreakers",
+		"wreck credits legacy: each wreck's own faction id moves (%s)" % str(ws.map(func(w): return w.get("fac"))))
+	var left := []
+	FactionIds.migrate_tree(r, left, "run", SaveRename.TEXT_KEYS)
+	FactionIds.migrate_tree(cn.META, left, "meta", SaveRename.TEXT_KEYS)
+	check(left.is_empty(), "wreck credits legacy: no bare old faction id is left outside the names (%s)" % str(left))
+	check(cn.last_load_renamed == loads["base"].last_load_renamed and not cn.last_load_renamed.is_empty(),
+		"wreck credits legacy: the names are not counted as faction renames (%s, base %s)" % [str(cn.last_load_renamed), str(loads["base"].last_load_renamed)])
+	var back: Dictionary = cn.clone(r)
+	_ship(back, flag_uid)["name"] = old_name
+	for w in back["reward"]["wrecks"]: w["by"] = old_name
+	check(_j(back) == _j(loads["base"].SAVED_RUN), "wreck credits legacy: apart from the names, the run loads exactly as the save without them")
+	cn.act("continueRun")
+	var shown = cn.W.get("wrecks")
+	check(shown is Array and shown.size() == 2 and shown.all(func(w): return w.get("by") == "corsair"),
+		"wreck credits legacy: after Continue the wreck ledger's credits still name corsair (%s)" % str(shown))
 
 
 static func _tmp_left(dir: String) -> Array:
