@@ -1,5 +1,5 @@
 {
-  "sha256": "cac8373e414798624c212704cbddc68b2142e8fc7d5e7dcff8329d357c774cdf",
+  "sha256": "c49ac0f5c67206fe0f1d37aac3fe7c7a61773e88bf79c033e4e0397f37a679dc",
   "source": "repo root",
   "tables": {
     "W": {
@@ -848,7 +848,7 @@
       "anuket:A:2:1": {"k":"silentArchive","n":15},
       "anuket:cap:0": {"k":"outShadow"},
       "anuket:cap:1": {"k":"longCopy"},
-      "khepra:A:0:0": {"k":"platesShadow"},
+      "khepra:A:0:0": {"k":"platesShadow","stacked":["#d:3fe4cccccccccccd","#d:3fe8000000000000","#d:3feb333333333333"],"spread":["#d:3fc3333333333333","#d:3fd0000000000000","#d:3fd6666666666666"]},
       "khepra:A:0:1": {"k":"twiceRestored","n":"#d:3fc3333333333333"},
       "khepra:A:1:1": {"k":"layersShift"},
       "khepra:A:2:0": {"k":"noLayer"},

@@ -1,6 +1,6 @@
 extends Node
 # Hosts the G3 campaign (res://campaign/campaign.gd: the run's rules and screen flow as data, every choice an act()) inside
-# the game: draws its screens (G3's res://ui/campaign/campaign_ui.gd when present, otherwise a plain fallback), plays its
+# the game: draws its screens (G3's res://ui/campaign/campaign_ui.gd), plays its
 # battles in the battle scene (external battle mode), and for --bot-runs makes every choice itself so whole runs play
 # headless, title to end screen. README.md in this folder is the contract.
 
@@ -9,7 +9,6 @@ signal run_over(summary: Dictionary)
 const API := preload("res://rules/battle_api.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const UI_G3 := "res://ui/campaign/campaign_ui.gd"
-const Fallback := preload("res://main/campaign_fallback_ui.gd")
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")   # issue 3102
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: ui_boss when a boss or Hunter fight is entered
@@ -114,10 +113,9 @@ func start(m: Node, o: Dictionary) -> void:
 	if bot:
 		_start_bot()
 		return
-	if ResourceLoader.exists(UI_G3):
-		ui = load(UI_G3).new()
-	else:
-		ui = Fallback.new()
+	# Issue 4084: campaign_ui.gd ships in every build (the export preset keeps every non-test resource), so the old
+	# text fallback screen and its ResourceLoader.exists guard are retired; a missing file now fails loudly here
+	ui = load(UI_G3).new()
 	if "hide_on_battle" in ui:
 		ui.hide_on_battle = true
 	if "ai_level" in ui:

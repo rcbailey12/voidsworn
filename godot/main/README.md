@@ -22,7 +22,7 @@ func bind(campaign) -> void    # draw campaign.page and campaign.modal_d now and
 ```
 
 - The host hides the UI (`visible = false`) while a battle plays.
-- If that file is ever missing, `campaign_fallback_ui.gd` draws each screen as its title, its facts and one button per act.
+- That file ships in every build, so the host loads it directly; the old text fallback screen was retired in issue 4084.
 - The host sets `hide_on_battle = true` on G3's UI when the UI has that property.
 
 ### Bot runs
