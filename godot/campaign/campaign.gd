@@ -50,6 +50,10 @@ var saved_battle = null
 # R589: what the Wave 3 Hunter key rename moved on the last load (SaveRename); empty for any save written since.
 # A round snapshot from an older build is refused by its fingerprint, so only the checkpoint run needs the rename.
 var last_load_renamed: Array = []
+# R589: the pre-Wave-3 backup persist_load could not write, {"save", "bak", "src", "text"}, or {}. While it is pending every
+# write to that save path retries it first and is refused if it still fails, so the original file is never rotated away
+# (SaveRename.pending_backup_ready). A reload of the same path rebuilds it from the file on disk.
+var _pre_wave3_backup: Dictionary = {}
 var battle_restore: Callable = Callable()   # external mode: battle_restore(saved_battle) -> {"B", "run"} or {"error"}
 var saved_in_yard := true   # issue 1175: the save was taken inside a shipyard (Continue reopens it); old saves count as in the yard
 var B = null            # the battle in progress (the stub's, or the rules' B handed back by finish_battle)
@@ -740,6 +744,10 @@ func _persist_save(meta_only: bool, cleared_run: bool) -> void:
 
 func _write_save(data: String, cleared_run: bool) -> void:
 	flush_async_saves()
+	# R589: a pending pre-Wave-3 backup goes to disk first. While it cannot, the save fails and the old file stays as it is.
+	if not SaveRename.pending_backup_ready(_pre_wave3_backup, save_path):
+		_report_write(false)
+		return
 	_report_write(_commit_save(save_path, data, cleared_run))
 
 func _stamp_save(meta_only: bool) -> void:
@@ -892,10 +900,14 @@ func persist_load() -> void:
 	var recovery := {}
 	var data := _read_save(save_path, recovery)
 	_apply_save(data)
+	if _pre_wave3_backup.get("save") == save_path: _pre_wave3_backup = {}   # rebuilt below from the file on disk
 	if not last_load_renamed.is_empty():
 		# R589: the first load of a pre-Wave-3 save keeps a copy of the file it came from, written once and never deleted.
+		# When it cannot be written now it stays pending, and saves to this path retry it first (_write_save).
 		var src := save_path + ".bak" if recovery.get("used_backup", false) else save_path
-		SaveRename.backup_once(SaveRename.backup_path(save_path), FileAccess.get_file_as_string(src))
+		var bak := SaveRename.backup_path(save_path)
+		var text := FileAccess.get_file_as_string(src)
+		if not SaveRename.backup_once(bak, text): _pre_wave3_backup = {"save": save_path, "bak": bak, "src": src, "text": text}
 	if recovery.get("used_backup", false):
 		_toast_backup_recovery(data, FileAccess.get_modified_time(save_path + ".bak"))
 
@@ -3143,6 +3155,10 @@ func save_battle_round(snap: Dictionary) -> bool:
 		saved_battle = round_data
 		last_save_ok = true
 		return true
+	# R589: the round writer rotates the same file, so it waits on a pending pre-Wave-3 backup like _write_save does.
+	if not SaveRename.pending_backup_ready(_pre_wave3_backup, save_path):
+		_report_write(false)
+		return false
 	if _writer == null:
 		_writer = RoundWriter.new()
 		if _writer.thread.start(_write_rounds.bind(_writer)) != OK:

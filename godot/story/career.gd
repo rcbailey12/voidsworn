@@ -21,6 +21,9 @@ var P: Dictionary = {}          # the profile
 var save_path := SAVE_PATH
 var persist := false            # write the file on every change (the game); tests and bot runs keep it in memory
 var new_medals: Array = []      # medal ids earned since the last take_new_medals() (for a toast)
+# R589: the pre-Wave-3 backup load_profile could not write, {"save", "bak", "text"}, or {}. save_profile retries it first
+# and writes nothing while it still fails, so the old profile is never rotated away (SaveRename.pending_backup_ready).
+var _pre_wave3_backup: Dictionary = {}
 
 
 func _init() -> void:
@@ -173,6 +176,7 @@ func last_run_of(fac: String) -> Dictionary:
 
 func load_profile() -> void:
 	P = default_profile()
+	if _pre_wave3_backup.get("save") == save_path: _pre_wave3_backup = {}   # rebuilt below from the file on disk
 	for p in [save_path, save_path + ".bak"]:
 		var text := FileAccess.get_file_as_string(p)
 		var d := _read_profile(text)
@@ -180,7 +184,10 @@ func load_profile() -> void:
 			var renamed := []
 			P = _migrate(d, renamed)
 			# R589: the first load of a pre-Wave-3 profile keeps a copy of the file it came from, written once and never deleted.
-			if persist and not renamed.is_empty(): SaveRename.backup_once(SaveRename.backup_path(save_path), text)
+			# When it cannot be written now it stays pending, and save_profile retries it before writing anything.
+			var bak := SaveRename.backup_path(save_path)
+			if persist and not renamed.is_empty() and not SaveRename.backup_once(bak, text):
+				_pre_wave3_backup = {"save": save_path, "bak": bak, "text": text}
 			return
 
 
@@ -229,6 +236,9 @@ func _migrate(d: Dictionary, renamed: Array = []) -> Dictionary:
 
 func save_profile() -> void:
 	if not persist:
+		return
+	# R589: a pending pre-Wave-3 backup goes to disk first. While it cannot, nothing is written and the old profile stays.
+	if not SaveRename.pending_backup_ready(_pre_wave3_backup, save_path):
 		return
 	var path := ProjectSettings.globalize_path(save_path)
 	var tmp := path + ".tmp"

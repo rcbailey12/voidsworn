@@ -39,6 +39,9 @@ func _init() -> void:
 	_case_fixtures()
 	_career_fixture()
 	_legacy_career()
+	_backup_once_atomic()
+	_campaign_blocked_backup()
+	_career_blocked_backup()
 	_text_playtest_bridge()
 	if failures == 0: print("Wave 3 save migrate: PASS (%d checks)" % checks)
 	else: printerr("Wave 3 save migrate: %d of %d checks failed" % [failures, checks])
@@ -200,8 +203,10 @@ func _old_yard() -> void:
 	check(m is Dictionary and m.has("hunter") and _old_left(m, OLD_KEYS).is_empty(), "old_yard: the migrated run has only the new key")
 
 
-# issues 1449, 1480 and 1628: case files, not saves. Their runs are built fresh; the 1480 expectations keep their frozen
-# nemClock and nemStrike keys, which the Godot twin reads through the same map the shim uses.
+# issues 1449, 1480 and 1628: case files, not saves, so no save load runs on them here. This only checks that the 1449 and
+# 1628 cases hold no Hunter key and that the frozen 1480 expectation keys nemClock and nemStrike are in the run rename map.
+# How each case plays is checked by its own Godot twin (relic_trade_1449.gd, retreat_hunter_1480.gd,
+# event_fight_retreat_1628.gd); retreat_hunter_1480.gd compares RUN.hunterClock and hunterStrike to those frozen keys.
 func _case_fixtures() -> void:
 	for name_ in ["issue_1449/relic_trade", "issue_1628/event_fight_retreat"]:
 		var d: Dictionary = JSON.parse_string(_text(FIX + name_ + ".json"))
@@ -215,7 +220,7 @@ func _case_fixtures() -> void:
 			var ex = case.get("expect", {})
 			if ex is Dictionary and ex.has(k):
 				seen += 1
-				check(SaveRename.HUNTER_RUN.get(k, "") == k.replace("nem", "hunter"), "retreat_nemesis: %s maps to its run key" % k)
+				check(SaveRename.HUNTER_RUN.get(k, "") == k.replace("nem", "hunter"), "retreat_nemesis: the frozen expectation key %s is in the run rename map" % k)
 	check(seen >= 2, "retreat_nemesis: the frozen expectations still name nemClock and nemStrike (%d)" % seen)
 
 
@@ -266,6 +271,151 @@ func _legacy_career() -> void:
 	var notes := []
 	SaveRename.hunter_career(both, notes)
 	check(both["medals"] == {"hunter_slain": {"count": 3}} and notes.size() == 1, "legacy career: both ids present keeps the new one")
+
+
+static func _tmp_left(dir: String) -> Array:
+	return Array(DirAccess.get_files_at(dir)).filter(func(f): return str(f).ends_with(".tmp"))
+
+
+# The pending backup read through get(), so a build without the field fails these checks instead of stopping the run.
+static func _pending(o: Object) -> Dictionary:
+	var p = o.get("_pre_wave3_backup")
+	return p if p is Dictionary else {"missing": "_pre_wave3_backup"}
+
+
+# PR 4072 round 2 (Astra 6.3 R1): backup_once publishes the whole original or nothing, and never replaces a backup on disk.
+func _backup_once_atomic() -> void:
+	var dir := scratch.path_join("backup_once")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_campaign.pre_wave3.json")
+	var tmp := path + ".tmp"
+	var text := "{\"name\": \"Ä ✶ 漢字 é\"}"   # multi-byte UTF-8, so a check that counted characters instead of bytes would fail
+	var bytes := text.to_utf8_buffer()
+	check(bytes.size() > text.length(), "backup_once: the test text is multi-byte")
+	check(not SaveRename.backup_once(path, ""), "backup_once: empty text is refused")
+	check(not FileAccess.file_exists(path) and _tmp_left(dir).is_empty(), "backup_once: a refused write leaves no backup and no .tmp")
+	check(SaveRename.backup_once(path, text), "backup_once: the first write succeeds")
+	check(FileAccess.get_file_as_bytes(path) == bytes, "backup_once: the backup holds the exact UTF-8 bytes")
+	check(_tmp_left(dir).is_empty(), "backup_once: no .tmp is left after publishing")
+	check(SaveRename.backup_once(path, "a newer save") and FileAccess.get_file_as_bytes(path) == bytes,
+		"backup_once: an existing backup counts as written and is never overwritten")
+	_put(path, "")
+	check(SaveRename.backup_once(path, text) and FileAccess.get_file_as_bytes(path) == bytes,
+		"backup_once: an empty file is not a backup and is replaced by the whole original")
+	# A real short write needs a full disk, so the byte check it would trip is driven directly on a truncated staged copy.
+	_put(tmp, text.left(5))
+	check(not SaveRename.staged_matches(tmp, bytes), "backup_once: a short staged copy fails the byte check")
+	check(SaveRename.staged_matches(path, bytes), "backup_once: a whole copy passes the byte check")
+	DirAccess.remove_absolute(tmp)
+	# A folder at the backup path: the rename fails, the .tmp is removed, the folder is left alone.
+	var blocked := dir.path_join("blocked.pre_wave3.json")
+	DirAccess.make_dir_recursive_absolute(blocked)
+	check(not SaveRename.backup_once(blocked, text), "backup_once: a folder at the backup path fails the write")
+	check(DirAccess.dir_exists_absolute(blocked) and _tmp_left(dir).is_empty(), "backup_once: a failed rename leaves no .tmp")
+	# A folder at the .tmp path: the open fails, nothing is published, and the folder (not ours) is not removed.
+	var held := dir.path_join("held.pre_wave3.json")
+	DirAccess.make_dir_recursive_absolute(held + ".tmp")
+	check(not SaveRename.backup_once(held, text), "backup_once: an unwritable .tmp fails the write")
+	check(not FileAccess.file_exists(held) and DirAccess.dir_exists_absolute(held + ".tmp"), "backup_once: a failed open publishes nothing and removes nothing")
+	# The pending retry: another save path is never held back; this one clears once the write succeeds.
+	var pending := {"save": "user://a.json", "bak": dir.path_join("pending.pre_wave3.json"), "text": text}
+	check(SaveRename.pending_backup_ready(pending, "user://b.json") and not pending.is_empty(), "backup_once: a pending backup never holds back another save path")
+	check(SaveRename.pending_backup_ready(pending, "user://a.json") and pending.is_empty(), "backup_once: the retry writes the backup and clears the pending entry")
+	check(FileAccess.get_file_as_bytes(dir.path_join("pending.pre_wave3.json")) == bytes, "backup_once: the retried backup holds the exact bytes")
+
+
+# Astra 6.3 R1, campaign: the backup path is blocked (a folder sits there) during the first load of an old save. The save
+# still loads and migrates; the backup stays pending; every save while it is blocked is refused, so the original file is
+# never rotated away. Once the path is free, the next save writes the backup from the original bytes before it saves.
+func _campaign_blocked_backup() -> void:
+	var name_ := "blocked campaign backup"
+	var text := _text(FIX + "issue_1125/boss_1.json")
+	var dir := scratch.path_join("blocked_campaign")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_campaign.json")
+	var backup := dir.path_join("voidsworn_campaign.pre_wave3.json")
+	_put(path, text)
+	DirAccess.make_dir_recursive_absolute(backup)
+	var c := _campaign()
+	c.save_path = path
+	c.persist_on = true
+	c.persist_load()
+	check(c.SAVED_RUN is Dictionary and c.SAVED_RUN.has("hunter") and _old_left(c.SAVED_RUN, OLD_KEYS).is_empty(), name_ + ": the old save still loads and migrates")
+	check(not c.last_load_renamed.is_empty() and _pending(c).get("text") == text, name_ + ": the backup is kept pending with the original text")
+	for i in 2:
+		c.persist_save()
+		check(not c.last_save_ok, name_ + ": save %d is refused while the backup is blocked" % (i + 1))
+	check(c.toasts.any(func(t): return str(t).contains("could not save")), name_ + ": the player is told the game was not saved")
+	# The battle round writer rotates the same file, so it is refused too.
+	c.RUN = c.clone(c.SAVED_RUN)
+	c.RUN["curNode"] = "blocked"
+	c.B = {}
+	check(not c.save_battle_round({"round": 1, "fp": "fp", "size": 1, "bytes": PackedByteArray([1])}) and c._writer == null,
+		name_ + ": a battle round save is refused too")
+	c.B = null
+	c.RUN = null
+	check(FileAccess.get_file_as_string(path) == text, name_ + ": the original save is untouched")
+	check(not FileAccess.file_exists(path + ".bak"), name_ + ": nothing was rotated into .bak")
+	check(_tmp_left(dir).is_empty(), name_ + ": no .tmp is left while blocked")
+	DirAccess.remove_absolute(backup)
+	c.persist_save()
+	check(c.last_save_ok and _pending(c).is_empty(), name_ + ": the first save after the path is free writes the backup and saves")
+	c.UID += 1   # the second save must differ from the first, or the .bak rotation is skipped and the case passes by accident
+	c.persist_save()
+	check(c.last_save_ok, name_ + ": the second save succeeds")
+	check(FileAccess.get_file_as_bytes(backup) == text.to_utf8_buffer(), name_ + ": the backup holds the exact original bytes")
+	var bak := FileAccess.get_file_as_string(path + ".bak")
+	check(bak != text and not bak.contains("\"nemAssign\""), name_ + ": .bak holds a migrated save, so the backup is the only copy of the original")
+	check(_tmp_left(dir).is_empty(), name_ + ": no .tmp is left")
+	var c2 := _campaign()
+	c2.save_path = path
+	c2.persist_load()
+	check(c2.SAVED_RUN is Dictionary and c2.last_load_renamed.is_empty() and _pending(c2).is_empty(), name_ + ": the migrated save reloads with nothing renamed")
+
+
+# Astra 6.3 R1, career: the same case for the career profile.
+func _career_blocked_backup() -> void:
+	var name_ := "blocked career backup"
+	var dir := scratch.path_join("blocked_career")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_career.json")
+	var backup := dir.path_join("voidsworn_career.pre_wave3.json")
+	var old := Career.default_profile()
+	old["v"] = 1
+	old["medals"] = {"nemesis_slain": {"count": 2, "first": 1795057381, "note": ""}}
+	var text := JSON.stringify(old, " ")
+	_put(path, text)
+	DirAccess.make_dir_recursive_absolute(backup)
+	var k := Career.new()
+	k.persist = true
+	k.save_path = path
+	k.load_profile()
+	check(int(k.P["v"]) == 2 and k.P["medals"].has("hunter_slain") and not k.P["medals"].has("nemesis_slain"), name_ + ": the old profile still loads and migrates")
+	check(_pending(k).get("text") == text, name_ + ": the backup is kept pending with the original text")
+	for i in 2:
+		k.P["totals"]["runs"] = i + 1
+		k.save_profile()
+	check(FileAccess.get_file_as_string(path) == text, name_ + ": two saves while blocked leave the original profile untouched")
+	check(not FileAccess.file_exists(path + ".bak"), name_ + ": nothing was rotated into .bak")
+	check(_tmp_left(dir).is_empty(), name_ + ": no .tmp is left while blocked")
+	DirAccess.remove_absolute(backup)
+	k.P["totals"]["runs"] = 3
+	k.save_profile()
+	check(_pending(k).is_empty() and FileAccess.get_file_as_bytes(backup) == text.to_utf8_buffer(),
+		name_ + ": the first save after the path is free writes the backup from the exact original bytes")
+	k.P["totals"]["runs"] = 4
+	k.save_profile()
+	check(FileAccess.get_file_as_bytes(backup) == text.to_utf8_buffer(), name_ + ": the backup still holds the exact original bytes")
+	var saved = JSON.parse_string(FileAccess.get_file_as_string(path))
+	check(saved is Dictionary and int(saved["totals"]["runs"]) == 4 and saved["medals"].has("hunter_slain"), name_ + ": the migrated profile is saved")
+	var bak = JSON.parse_string(FileAccess.get_file_as_string(path + ".bak"))
+	check(bak is Dictionary and int(bak["totals"]["runs"]) == 3, name_ + ": .bak holds a migrated profile, so the backup is the only copy of the original")
+	check(_tmp_left(dir).is_empty(), name_ + ": no .tmp is left")
+	var k2 := Career.new()
+	k2.persist = true
+	k2.save_path = path
+	k2.load_profile()
+	check(_pending(k2).is_empty() and int(k2.P["totals"]["runs"]) == 4, name_ + ": the migrated profile reloads with nothing pending")
 
 
 # The text playtest bridge: a version 1 state renames its Hunter keys; one with a battle in progress is refused.

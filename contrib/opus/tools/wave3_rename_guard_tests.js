@@ -107,9 +107,16 @@ function bridge() {
   check(/func migrateRun\(r, renamed: Array = \[\]\) -> Variant:\n\tif r is Dictionary: SaveRename\.hunter_run\(r, renamed\)/.test(camp),
     'migrateRun renames the Hunter keys before anything else');
   check(/func migrateMeta\([^)]*\) -> Dictionary:\n\tSaveRename\.hunter_meta\(m, \[\]\)/.test(camp), 'migrateMeta runs the META hook first');
-  check(/SaveRename\.backup_once\(SaveRename\.backup_path\(save_path\)/.test(camp), 'persist_load backs up a renamed save once');
+  check(/var bak := SaveRename\.backup_path\(save_path\)/.test(camp) && /SaveRename\.backup_once\(bak, text\)/.test(camp),
+    'persist_load backs up a renamed save once');
+  // PR 4072 round 2 (Astra 6.3 R1): a backup that failed stays pending, and both campaign writers (_write_save and the
+  // round writer) and the career save wait on it, so a temporary failure can never let the original file rotate away.
+  const gate = /SaveRename\.pending_backup_ready\(_pre_wave3_backup, save_path\)/g;
+  check((camp.match(gate) || []).length === 2, 'campaign saves and round saves wait on a pending pre-Wave-3 backup');
   const career = read('godot/story/career.gd');
   check(/const VERSION := 2\b/.test(career) && /SaveRename\.hunter_career\(d, renamed\)/.test(career), 'career version 2 renames the medal');
+  check(/SaveRename\.backup_once\(bak, text\)/.test(career) && (career.match(gate) || []).length === 1,
+    'career backs up a renamed profile once and its save waits on a pending backup');
   const tp = read('godot/rules/sim/text_playtest.gd');
   check(/const BRIDGE_VERSION := 2\b/.test(tp) && tp.includes('"state file from an older build; start a new playtest"'),
     'text playtest bridge version 2 refuses an old battle state');
