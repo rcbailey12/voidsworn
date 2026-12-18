@@ -92,7 +92,7 @@ if ($test) { $vt = $env:PC_TEST_HELPER_VT } else { $vt = Join-Path (Join-Path $e
 $vt = [IO.Path]::GetFullPath($vt).TrimEnd('\', '/')
 $mirror = Join-Path $vt 'repo-mirror.git'
 $source = 'https://github.com/rcbailey12/voidsworn'
-if ($test) { $source = $env:PC_TEST_SOURCE }
+if ($test -or ($env:PC_RUNNER_TEST -and $env:PC_TEST_SOURCE)) { $source = $env:PC_TEST_SOURCE }
 # Issue 1657 (Ryan, Nov 22 2026): PC results go to the private relay repo, not the main repo. Its own bare mirror (a
 # mirror fetch of one remote prunes every ref the other lacks, so the two cannot share one). A receipt names it as
 # relay/pc-out-<job>: branch pc-out-<job> of voidsworn-relay. Older board/pc-out-* receipts on the main repo still count.
@@ -100,10 +100,10 @@ if ($test) { $source = $env:PC_TEST_SOURCE }
 # relay2/pc-out-<job> (its own mirror, relay2-mirror.git). Every relay/ receipt keeps proving against voidsworn-relay.
 $relayMirror = Join-Path $vt 'relay-mirror.git'
 $relaySource = 'https://github.com/rcbailey12/voidsworn-relay'
-if ($test) { $relaySource = $env:PC_TEST_RELAY_SOURCE }
+if ($test -or ($env:PC_RUNNER_TEST -and $env:PC_TEST_RELAY_SOURCE)) { $relaySource = $env:PC_TEST_RELAY_SOURCE }
 $relay2Mirror = Join-Path $vt 'relay2-mirror.git'
 $relay2Source = 'https://github.com/rcbailey12/voidsworn-relay-2'
-if ($test) { $relay2Source = $env:PC_TEST_RELAY2_SOURCE }
+if ($test -or ($env:PC_RUNNER_TEST -and $env:PC_TEST_RELAY2_SOURCE)) { $relay2Source = $env:PC_TEST_RELAY2_SOURCE }
 $relayPattern = '(?:board|relay2?)/pc-out-[A-Za-z0-9._-]+'
 function Test-PreparedToolsVersionValue([string]$Version) {
   return ([bool]$Version -and $Version -cmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z' -and -not $Version.EndsWith('.') -and -not $Version.Contains('..'))
@@ -463,7 +463,7 @@ function Read-ShipRecord($file, $lastUseHash = '') {
   return $rec
 }
 function Get-LeftoverCap {
-  if ($test -and $env:PC_TEST_LEFTOVER_CAP) { return [long]$env:PC_TEST_LEFTOVER_CAP }
+  if (($test -or $env:PC_RUNNER_TEST) -and $env:PC_TEST_LEFTOVER_CAP) { return [long]$env:PC_TEST_LEFTOVER_CAP }
   return [long]200MB
 }
 function Stop-LeftoverCap($message) {
@@ -3360,10 +3360,20 @@ function Clear-SlotHold($name, $dryRun, $mergeRelease = $false) {
     if ($lease) { $lease.Dispose() }
   }
 }
+function Get-SlotDeletingDirs($dir) {
+  $root = Join-Path $dir 'saved-leftovers'
+  Assert-NoLinks $root
+  if (Test-Path -LiteralPath $root) {
+    if (-not [IO.Directory]::Exists($root)) { throw "saved-leftovers is not a folder: $root" }
+    Get-ChildItem -LiteralPath $root -Force -Filter '.deleting-*' | Where-Object Name -cmatch '\A\.deleting-[0-9a-f]{32}\z'
+  }
+}
 function Clear-RelayedSlotOverflow($name, $dryRun) {
   if ($name -cnotin (Get-AllWarmSlotNames)) { throw 'not a warm slot' }
   $dir = Join-Path $slotsRoot $name
-  if (-not @(Get-SlotOverflowDirs $dir).Count) { return }
+  $overflowDirs = @(Get-SlotOverflowDirs $dir)
+  $deletingDirs = @(Get-SlotDeletingDirs $dir)
+  if (-not $overflowDirs.Count -and -not $deletingDirs.Count) { return }
   Assert-SlotDir $dir
   $lease = $null; $reset = $null
   try {
@@ -3373,7 +3383,22 @@ function Clear-RelayedSlotOverflow($name, $dryRun) {
     if ($blocked) { throw $blocked }
     if (Test-SlotHold $dir) { throw 'the slot is still held' }
     Assert-NoSlotProcess $dir
-    foreach ($archive in (Get-SlotOverflowDirs $dir)) {
+    foreach ($orphan in $deletingDirs) {
+      try {
+        Assert-NoLinks $orphan.FullName
+        if (-not (Test-PlainDir $orphan)) { throw 'not a plain interrupted delete folder' }
+        $blocked = Get-HoldBlockReason $dir
+        if ($blocked) { throw $blocked }
+        if ($dryRun) { Write-Output "would remove interrupted saved-leftovers delete: $($orphan.FullName)"; continue }
+        if (Test-Paused) { throw 'PC pause is active' }
+        $freed = Remove-LinkSafeTree $orphan.FullName
+        Write-Output "removed interrupted saved-leftovers delete: $($orphan.FullName)"
+        if ($freed -gt 0) { Write-Output "relay trim freed bytes: $freed" }
+      } catch {
+        Write-Output "kept interrupted saved-leftovers delete: $($orphan.FullName) ($($_.Exception.Message))"
+      }
+    }
+    foreach ($archive in $overflowDirs) {
       if ($archive.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddHours(-24)) { continue }
       $jobLock = $null; $relayLock = $null
       try {
@@ -3437,31 +3462,360 @@ function Clear-RelayedSlotOverflow($name, $dryRun) {
     if ($lease) { $lease.Dispose() }
   }
 }
-function Get-QuarantineWork($repo) {
-  foreach ($row in (Get-SlotStatusRows $repo)) {
-    $rel = $row.path
-    if ($row.code -in @('??','!!')) {
-      if ($rel.StartsWith('godot/.godot/', [StringComparison]::Ordinal) -and (Test-GeneratedImportFile $rel.Substring(13))) { continue }
-      if ($rel -cmatch '\Agodot/(?:gen|assets/ships)/') {
-        $path = Assert-SlotWritePath $repo $rel
-        $file = Get-Item -LiteralPath $path -Force
-        if ($file -is [IO.FileInfo] -and (Test-SlotRecoveryCopy $file $rel '' $null)) { continue }
+function Invoke-SlotGh([string]$Method, [string]$Endpoint, [switch]$Paginate) {
+  $isTest = $test -or [bool]$env:PC_RUNNER_TEST
+  $exe = 'gh'
+  if ($isTest) {
+    if (-not $env:PC_TEST_GH) { throw 'GitHub lookup unavailable (PC_TEST_GH not set in test mode)' }
+    $exe = $env:PC_TEST_GH
+  }
+  $command = Get-Command $exe -ErrorAction SilentlyContinue
+  if (-not $command -and -not $isTest) {
+    foreach ($install in @(
+      @{ root = $env:ProgramFiles; relative = 'GitHub CLI/gh.exe' },
+      @{ root = $env:LOCALAPPDATA; relative = 'Programs/GitHub CLI/gh.exe' }
+    )) {
+      if (-not $install.root) { continue }
+      $candidate = Join-Path $install.root $install.relative
+      if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        $exe = $candidate
+        $command = Get-Command $exe -ErrorAction SilentlyContinue
+        if ($command) { break }
       }
-      "new: $rel"
+    }
+  }
+  if (-not $command) { throw 'GitHub CLI gh is missing' }
+  if ($command.CommandType -eq 'Application') { $exe = $command.Source }
+  $route = "repos/rcbailey12/voidsworn/$Endpoint"
+  $words = @('api', '--method', $Method, $route)
+  if ($Paginate) { $words += @('--paginate', '--slurp') }
+  $ea = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = 'Continue'
+    $lines = @(& $exe @words 2>&1)
+    $code = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $ea }
+  if ($code -ne 0) {
+    $first = @($lines | ForEach-Object { "$_" } | Where-Object { $_.Trim() }) | Select-Object -First 1
+    if ($first -and $first.Length -gt 120) { $first = $first.Substring(0, 117) + '...' }
+    throw "GitHub API $Method $Endpoint failed (exit $code): $first"
+  }
+  $raw = ($lines | ForEach-Object { "$_" }) -join "`n"
+  try { return (ConvertFrom-Json -InputObject $raw) }
+  catch { throw "invalid JSON from GitHub API $Method $Endpoint" }
+}
+function Get-SlotGhPages([string]$Endpoint) {
+  $rawPages = Invoke-SlotGh 'GET' $Endpoint -Paginate
+  $stack = [Collections.Generic.Stack[object]]::new()
+  $stack.Push($rawPages)
+  $flat = [Collections.Generic.List[object]]::new()
+  while ($stack.Count) {
+    $cur = $stack.Pop()
+    if ($null -eq $cur) { continue }
+    if ($cur -is [Array]) {
+      for ($i = $cur.Length - 1; $i -ge 0; $i--) { $stack.Push($cur[$i]) }
     } else {
-      if ($row.code[0] -ne ' ') { "staged: $rel" }
-      if ($row.code[1] -ne ' ') { "changed: $rel" }
+      $flat.Add($cur)
+    }
+  }
+  foreach ($item in $flat) { $item }
+}
+function Get-StrictIssueFromAttemptPath([string]$AttemptPath) {
+  if ([string]::IsNullOrWhiteSpace($AttemptPath) -or $AttemptPath -match '[\x00-\x1f]' -or $AttemptPath.Contains('..')) { return $null }
+  if (-not [IO.Path]::IsPathRooted($AttemptPath)) { return $null }
+  $parts = @($AttemptPath.Replace('\', '/').TrimEnd('/') -split '/' | Where-Object { $_ })
+  if ($parts.Count -lt 2) { return $null }
+  $leaf = $parts[$parts.Count - 1]
+  $parent = $parts[$parts.Count - 2]
+  if ($leaf -cmatch '\Aissue-([1-9][0-9]*)(?:-[a-z0-9]+)?\z' -and $parent -cmatch '\A(?:board(?:_[b-l])?|work217)\z') {
+    return [int]$Matches[1]
+  }
+  $jobSeg = $null
+  $jobParent = $null
+  if ($leaf -cmatch '\Aout_[A-Za-z0-9_.-]+\z') {
+    if ($parent -cmatch '\Aship_[A-Za-z0-9_-]+\z' -and $parts.Count -ge 3) {
+      $jobSeg = $parts[$parts.Count - 3]
+      if ($parts.Count -ge 4) { $jobParent = $parts[$parts.Count - 4] }
+    } else {
+      $jobSeg = $parent
+      if ($parts.Count -ge 3) { $jobParent = $parts[$parts.Count - 3] }
+    }
+  } elseif ($leaf -cmatch '\A[0-9]{8}_[0-9]{6}\z' -and $parts.Count -ge 3) {
+    $jobSeg = $parent
+    $jobParent = $parts[$parts.Count - 3]
+  }
+  if (-not $jobSeg) { return $null }
+  if ($jobSeg -imatch '\A(?:job|opus)([1-9][0-9]*)(?:[a-z_-][a-z0-9_-]*)?\z') { return [int]$Matches[1] }
+  if ($jobSeg -cmatch '\Aissue-([1-9][0-9]*)(?:-[a-z0-9]+)?\z' -and $jobParent -cmatch '\A(?:board(?:_[b-l])?|work217)\z') {
+    return [int]$Matches[1]
+  }
+  return $null
+}
+function Get-QuarantineVerifiedIssue($archive, $repo) {
+  # Issue 4092 (Root Cause B): extract the owning issue strictly from structured slot quarantine metadata,
+  # never guessing from arbitrary text. Verify sha256.json when present and fail closed on disagreement.
+  if (-not $archive -or -not [IO.Directory]::Exists($archive)) { return $null }
+  $shaPath = Join-Path $archive 'sha256.json'
+  if ([IO.File]::Exists($shaPath)) {
+    Assert-NoLinks $shaPath
+    try { $shaDoc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($shaPath)) }
+    catch { throw 'quarantine sha256.json is unreadable' }
+    if ($null -eq $shaDoc) { throw 'quarantine sha256.json is empty' }
+    foreach ($prop in $shaDoc.PSObject.Properties) {
+      if ($null -eq $prop.Value) { continue }
+      if ($prop.Name -match '[\\/]' -or $prop.Name -in @('.', '..')) { throw "invalid sha256.json entry: $($prop.Name)" }
+      $expected = ([string]$prop.Value).ToLowerInvariant()
+      if ($expected -cnotmatch '\A[0-9a-f]{64}\z') { throw "invalid sha256.json hash for $($prop.Name)" }
+      $entryPath = Join-Path $archive $prop.Name
+      Assert-NoLinks $entryPath
+      $entryItem = Get-Item -LiteralPath $entryPath -Force -ErrorAction SilentlyContinue
+      if ($entryItem -isnot [IO.FileInfo] -or ($entryItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "quarantine metadata missing for sha256.json entry: $($prop.Name)"
+      }
+      if ((Hash $entryItem.FullName) -cne $expected) { throw "quarantine metadata hash mismatch: $($prop.Name)" }
+    }
+  }
+  $issues = [Collections.Generic.HashSet[int]]::new()
+  $pubBranch = ''
+  foreach ($metaName in @('last_use.txt', 'owner.txt')) {
+    $metaPath = Join-Path $archive $metaName
+    if (-not [IO.File]::Exists($metaPath)) { continue }
+    Assert-NoLinks $metaPath
+    foreach ($line in [IO.File]::ReadAllLines($metaPath)) {
+      if ($line -cmatch '\Aattempt ([^\r\n]+)\z') {
+        $n = Get-StrictIssueFromAttemptPath $Matches[1].Trim()
+        if ($null -ne $n) { $null = $issues.Add($n) }
+      }
+    }
+  }
+  $releasedPath = Join-Path $archive 'released_hold.txt'
+  if ([IO.File]::Exists($releasedPath)) {
+    Assert-NoLinks $releasedPath
+    foreach ($line in [IO.File]::ReadAllLines($releasedPath)) {
+      if ($line -cmatch '\Alast use: (.+) [A-Za-z0-9_-]{1,40}\z') {
+        $n = Get-StrictIssueFromAttemptPath $Matches[1].Trim()
+        if ($null -ne $n) { $null = $issues.Add($n) }
+      }
+    }
+  }
+  $ledgerPath = Join-Path $archive 'write_ledger.json'
+  if ([IO.File]::Exists($ledgerPath)) {
+    Assert-NoLinks $ledgerPath
+    try { $ledger = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($ledgerPath)) }
+    catch { throw 'quarantine write_ledger.json is unreadable' }
+    $pub = Get-SlotOptionalField $ledger 'publication'
+    $pubRef = Get-SlotOptionalField $pub 'ref'
+    if ($pubRef -is [string] -and $pubRef -cmatch '\Arefs/heads/((?:codex|neon|opus|work|muse)/issue-([1-9][0-9]*)(?:-[A-Za-z0-9._-]+)?)\z') {
+      $pubBranch = $Matches[1]
+      $null = $issues.Add([int]$Matches[2])
+    }
+  }
+  if ($issues.Count -eq 0) { return $null }
+  if ($issues.Count -gt 1) {
+    $ordered = @($issues | Sort-Object | ForEach-Object { "#$_" })
+    throw "quarantine metadata names conflicting issues ($($ordered -join ', '))"
+  }
+  $single = @($issues)[0]
+  return @{ Issue = $single; PublicationBranch = $pubBranch }
+}
+function Assert-QuarantineIssueClosed([int]$Issue) {
+  $record = Invoke-SlotGh 'GET' "issues/$Issue"
+  if ($null -eq $record -or $record.number -ne $Issue -or $record.pull_request -or $record.state -cnotin @('open', 'closed')) {
+    throw "GitHub could not confirm the state of issue #$Issue"
+  }
+  $labels = @($record.labels | Where-Object { $_ -and $_.name -ceq 'running' })
+  if ($labels.Count) { throw "issue #$Issue is running" }
+  if ($record.state -cne 'closed') { throw "issue #$Issue is open" }
+}
+function Confirm-QuarantineClosedIssueSquashMerge($issueInfo, [string[]]$unconfirmedShas) {
+  $issue = [int]$issueInfo.Issue
+  Assert-QuarantineIssueClosed $issue
+  $mergedPr = $null
+  $mergedAt = ''
+  $events = @(Get-SlotGhPages "issues/$issue/timeline?per_page=100")
+  foreach ($ev in $events) {
+    if ($null -eq $ev -or $ev.event -cne 'cross-referenced') { continue }
+    $src = Get-SlotOptionalField $ev 'source'
+    $srcIssue = Get-SlotOptionalField $src 'issue'
+    $prObj = Get-SlotOptionalField $srcIssue 'pull_request'
+    $prRepo = Get-SlotOptionalField $srcIssue 'repository'
+    $repoName = Get-SlotOptionalField $prRepo 'full_name'
+    $prNum = Get-SlotOptionalField $srcIssue 'number'
+    $mAt = Get-SlotOptionalField $prObj 'merged_at'
+    if ($null -ne $prObj -and -not [string]::IsNullOrWhiteSpace([string]$mAt) -and
+        $repoName -ceq 'rcbailey12/voidsworn' -and "$prNum" -cmatch '\A[1-9][0-9]*\z') {
+      $mergedPr = [int]$prNum
+      $mergedAt = [string]$mAt
+      break
+    }
+  }
+  if ($null -eq $mergedPr -and $issueInfo.PublicationBranch) {
+    $headQuery = [uri]::EscapeDataString("rcbailey12:$($issueInfo.PublicationBranch)")
+    $pulls = @(Get-SlotGhPages "pulls?state=closed&head=$headQuery&per_page=100")
+    foreach ($pr in $pulls) {
+      if ($null -eq $pr) { continue }
+      $mAt = Get-SlotOptionalField $pr 'merged_at'
+      $prHead = Get-SlotOptionalField $pr 'head'
+      $prBase = Get-SlotOptionalField $pr 'base'
+      $baseRepo = Get-SlotOptionalField $prBase 'repo'
+      $baseRepoName = Get-SlotOptionalField $baseRepo 'full_name'
+      if (-not [string]::IsNullOrWhiteSpace([string]$mAt) -and
+          (Get-SlotOptionalField $prHead 'ref') -ceq $issueInfo.PublicationBranch -and
+          $baseRepoName -ceq 'rcbailey12/voidsworn' -and "$($pr.number)" -cmatch '\A[1-9][0-9]*\z') {
+        $mergedPr = [int]$pr.number
+        $mergedAt = [string]$mAt
+        break
+      }
+    }
+  }
+  if ($null -eq $mergedPr) {
+    throw "issue #$issue is closed but no merged PR referencing #$issue was confirmed on GitHub"
+  }
+  return [ordered]@{
+    issue = $issue
+    merged_pr = $mergedPr
+    merged_at = $mergedAt
+    unconfirmed_commits = @($unconfirmedShas)
+  }
+}
+function Read-QuarantineShipRecords($archive) {
+  $rec = @{}
+  if (-not $archive -or -not [IO.Directory]::Exists($archive)) { return $rec }
+  $files = [Collections.Generic.List[string]]::new()
+  foreach ($f in @([IO.DirectoryInfo]::new($archive).EnumerateFiles('*ships_copied.txt'))) {
+    if (-not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $files.Add($f.FullName) }
+  }
+  $lastUse = Get-SlotLastUse $archive
+  if ($lastUse -is [hashtable] -and $lastUse.ContainsKey('attempt') -and $lastUse.ContainsKey('name') -and
+      ($lastUse['attempt'] -is [string]) -and $lastUse['attempt'] -and [IO.Path]::IsPathRooted($lastUse['attempt']) -and
+      ($lastUse['name'] -is [string]) -and $lastUse['name'] -cmatch '\A[A-Za-z0-9_-]{1,40}\z' -and
+      -not (Get-AttemptProblem $lastUse['attempt'])) {
+    $attemptRec = Join-Path $lastUse['attempt'] "$($lastUse['name'])_ships_copied.txt"
+    if ([IO.File]::Exists($attemptRec)) { $files.Add($attemptRec) }
+  }
+  foreach ($path in $files) {
+    try {
+      Assert-NoLinks $path
+      $parsed = Read-ShipRecord $path
+      foreach ($k in $parsed.Keys) { $rec[$k] = $parsed[$k] }
+    } catch { }
+  }
+  return $rec
+}
+function Test-QuarantineLiveBuildGodotMatch($file, [string]$rel, $shipRec) {
+  # Issue 4092 (Root Cause A): exclude files under godot/ (excluding stage7 rollback trees) only when
+  # live build\godot holds a plain file at the same path with identical length and SHA-256.
+  if (-not $rel.StartsWith('godot/', [StringComparison]::Ordinal) -or (Test-Stage7RollbackPath $rel)) { return $false }
+  if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  try {
+    $livePath = Assert-PayloadPath (Join-Path $vt 'build') $rel
+    Assert-NoLinks $livePath
+    $liveItem = Get-Item -LiteralPath $livePath -Force -ErrorAction SilentlyContinue
+    if ($liveItem -isnot [IO.FileInfo] -or ($liveItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    if ($liveItem.Length -ne $file.Length) { return $false }
+    $fileHash = Hash $file.FullName
+    if ((Hash $liveItem.FullName) -cne $fileHash) { return $false }
+    return $true
+  } catch { return $false }
+}
+function Assert-NoReparseDescendants([string]$rootPath) {
+  $stack = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+  $top = Get-Item -LiteralPath $rootPath -Force
+  if ($top -isnot [IO.DirectoryInfo] -or ($top.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "linked quarantine root: $rootPath"
+  }
+  $stack.Push($top)
+  while ($stack.Count) {
+    foreach ($entry in $stack.Pop().EnumerateFileSystemInfos()) {
+      if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked quarantine entry: $($entry.FullName)" }
+      if ($entry -is [IO.DirectoryInfo]) { $stack.Push($entry) }
     }
   }
 }
-function Assert-QuarantinePublished($repo, [switch]$ReadOnly) {
+function Get-QuarantineWork($repo, $archive = $null) {
+  $shipRec = Read-QuarantineShipRecords $archive
+  $proven = @{}
+  $sidecars = [Collections.Generic.List[string]]::new()
+  $out = [Collections.Generic.List[string]]::new()
+  foreach ($row in (Get-SlotStatusRows $repo)) {
+    $rel = $row.path
+    if ($row.code -in @('??','!!')) {
+      if ($rel -cmatch '(?:\A|/)\.godot/(.+)\z' -and (Test-GeneratedImportFile $Matches[1])) { continue }
+      if ($rel.EndsWith('/')) { $out.Add("new: $rel"); continue }
+      if (-not (Test-Stage7RollbackPath $rel) -and $rel -cmatch '\.(?:import|uid)\z') {
+        $sidecars.Add($rel)
+        continue
+      }
+      if ($rel.StartsWith('godot/', [StringComparison]::Ordinal) -and -not (Test-Stage7RollbackPath $rel)) {
+        $path = Assert-SlotWritePath $repo $rel
+        $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if ($file -is [IO.FileInfo] -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+          if (Test-QuarantineLiveBuildGodotMatch $file $rel $shipRec) { $proven[$rel] = $true; continue }
+          if ($rel -cmatch '\Agodot/(?:gen|assets/ships)/' -and (Test-SlotRecoveryCopy $file $rel '' $null)) {
+            $proven[$rel] = $true; continue
+          }
+        }
+      }
+      $out.Add("new: $rel")
+    } else {
+      if ($row.code[0] -ne ' ') { $out.Add("staged: $rel") }
+      if ($row.code[1] -ne ' ') {
+        $matchedBuild = $false
+        if ($row.code[0] -eq ' ' -and $row.code[1] -eq 'M' -and
+            $rel -cmatch '\Agodot/(?:gen|assets/ships)/' -and -not (Test-Stage7RollbackPath $rel)) {
+          $path = Assert-SlotWritePath $repo $rel
+          $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+          if ($file -is [IO.FileInfo] -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+              (Test-QuarantineLiveBuildGodotMatch $file $rel $shipRec)) {
+            $matchedBuild = $true
+          }
+        }
+        if (-not $matchedBuild) { $out.Add("changed: $rel") }
+      }
+    }
+  }
+  if ($sidecars.Count) {
+    $trackedPaths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($tp in @(Run-Git --no-optional-locks -C $repo -c core.quotepath=false ls-files)) {
+      if ($tp) { $null = $trackedPaths.Add($tp) }
+    }
+    foreach ($rel in $sidecars) {
+      $own = $rel -replace '\.(?:import|uid)\z', ''
+      if ($trackedPaths.Contains($own) -or $proven.ContainsKey($own)) { continue }
+      $path = Assert-SlotWritePath $repo $rel
+      $file = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+      if ($file -is [IO.FileInfo] -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+          (Test-QuarantineLiveBuildGodotMatch $file $rel $shipRec)) { continue }
+      $out.Add("new: $rel")
+    }
+  }
+  foreach ($line in $out) { $line }
+}
+function Assert-QuarantineWorkWithinCap($repo, [string[]]$work) {
+  $cap = Get-LeftoverCap
+  $bytes = [long]0
+  foreach ($w in $work) {
+    if ($w.StartsWith('new: ')) {
+      $rel = $w.Substring(5)
+      if ($rel.EndsWith('/') -or $rel.Contains('..')) { throw "a folder of its own (a nested repo?) or odd path: $rel" }
+      $path = Assert-SlotWritePath $repo $rel
+      $f = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+      if ($f -isnot [IO.FileInfo] -or ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "not a plain file: $rel" }
+      $bytes += $f.Length
+    }
+  }
+  if ($bytes -gt $cap) {
+    Stop-LeftoverCap ("new files total {0} bytes, more than the {1} bytes the save may take" -f $bytes, $cap)
+  }
+}
+function Assert-QuarantinePublished($repo, [switch]$ReadOnly, $archive = $null, $at = $null, $latestUtc = $null) {
   if ((Run-Git -C $repo config --get remote.origin.url) -ine $mirror) { throw 'quarantine is not a slot checkout from the shared mirror' }
   foreach ($state in @('MERGE_HEAD','CHERRY_PICK_HEAD','REVERT_HEAD','rebase-apply','rebase-merge','sequencer','BISECT_START','index.lock','worktrees')) {
     if (Test-Path -LiteralPath (Join-Path $repo ".git/$state")) { throw "checkout has Git state: $state" }
   }
   if (@(Run-Git -C $repo ls-files -v | Where-Object { $_ -cmatch '\A(?:[a-z]|S) ' }).Count) { throw 'the checkout has hidden or sparse tracked files' }
   if (@(Run-Git -C $repo ls-files --stage | Where-Object { $_ -match '^160000 ' }).Count) { throw 'the checkout contains a submodule' }
-  $head = Run-Git -C $repo rev-parse HEAD
+  $head = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
   $tips = @(Run-Git -C $repo for-each-ref '--format=%(objectname)' refs/heads refs/stash refs/tags)
   $history = @(Run-Git -C $repo reflog show --all '--format=%H')
   $words = @(PCGitNetworkOptions) + @('ls-remote','--heads','--tags',$source)
@@ -3471,6 +3825,7 @@ function Assert-QuarantinePublished($repo, [switch]$ReadOnly) {
     if ($ref -cmatch '\A([0-9a-f]{40})\trefs/(?:heads/(?!board/pc-out-)|tags/)\S+\z') { $null = $published.Add($Matches[1]) }
   }
   if (-not $published.Count) { throw 'no current GitHub branch tips could be read' }
+  $unconfirmed = [Collections.Generic.List[string]]::new()
   foreach ($sha in (@($head) + $tips + $history | Select-Object -Unique)) {
     if ($published.Contains($sha)) { continue }
     $found = $false
@@ -3479,9 +3834,31 @@ function Assert-QuarantinePublished($repo, [switch]$ReadOnly) {
       foreach ($tip in $contains.Stdout) { if ($published.Contains($tip)) { $found = $true; break } }
     }
     if (-not $found) { $found = Confirm-SlotPullHead $sha -ReadOnly:$ReadOnly }
-    if (-not $found) { throw "checkout commit $sha is not confirmed on GitHub" }
+    if (-not $found) { $unconfirmed.Add($sha) }
   }
-  return $head
+  if (-not $unconfirmed.Count) {
+    return @{ Head = $head; Proof = 'github'; SquashProof = $null }
+  }
+  # Issue 4092 (Root Cause B): fail-closed closed-issue squash-merge proof fallback strictly for
+  # quarantined slot archives older than 48 hours whose verified metadata names one closed issue
+  # with a confirmed merged PR on rcbailey12/voidsworn (and no local stash).
+  if (-not $archive -or $null -eq $at) {
+    throw "checkout commit $($unconfirmed[0]) is not confirmed on GitHub"
+  }
+  $stashes = @(Run-Git -C $repo for-each-ref '--format=%(objectname)' refs/stash)
+  if ($stashes.Count) {
+    throw "checkout commit $($unconfirmed[0]) is not confirmed on GitHub (local stash present)"
+  }
+  $issueInfo = Get-QuarantineVerifiedIssue $archive $repo
+  if ($null -eq $issueInfo) {
+    throw "checkout commit $($unconfirmed[0]) is not confirmed on GitHub"
+  }
+  $ageRef = if ($null -ne $latestUtc) { $latestUtc } else { (Get-Item -LiteralPath $archive -Force).LastWriteTimeUtc }
+  if ($ageRef -gt $at.AddHours(-48)) {
+    throw "checkout commit $($unconfirmed[0]) is not confirmed on GitHub (quarantine is younger than 48 hours for closed-issue squash-merge proof)"
+  }
+  $squashProof = Confirm-QuarantineClosedIssueSquashMerge $issueInfo $unconfirmed.ToArray()
+  return @{ Head = $head; Proof = 'closed_issue_squash_merge'; SquashProof = $squashProof }
 }
 function Get-QuarantineTrackedStamp($repo, $work) {
   # A reverse apply checks the saved hunks. Also prove that no other bytes in those files changed during the save.
@@ -3532,14 +3909,20 @@ function Clear-QuarantinedSlot($name, $id, $mode, $at) {
     Assert-NoCleanupScriptReference $vt @($di,$item) @($dir,$archive) $processes
     Assert-NoProcessUses $di $processes
     $repo = Join-Path $archive 'original_repo'
+    $repoGit = Join-Path $repo '.git'
     if (-not (Test-PlainDir (Get-Item -LiteralPath $repo -Force)) -or
-        -not (Test-PlainDir (Get-Item -LiteralPath (Join-Path $repo '.git') -Force))) { throw 'no plain original slot checkout' }
+        -not (Test-PlainDir (Get-Item -LiteralPath $repoGit -Force))) { throw 'no plain original slot checkout' }
     $evidence = @()
+    $latestUtc = $item.LastWriteTimeUtc
+    $gitPrefix = $repoGit + $sep
     $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
     $pending.Push($item)
     $tally = New-FreeTally
     while ($pending.Count) {
       $folder = $pending.Pop()
+      $inGit = $folder.FullName.Equals($repoGit, [StringComparison]::OrdinalIgnoreCase) -or
+        $folder.FullName.StartsWith($gitPrefix, [StringComparison]::OrdinalIgnoreCase)
+      if (-not $inGit -and $folder.LastWriteTimeUtc -gt $latestUtc) { $latestUtc = $folder.LastWriteTimeUtc }
       foreach ($entry in $folder.EnumerateFileSystemInfos()) {
         if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked quarantine entry: $($entry.FullName)" }
         if ($entry -is [IO.DirectoryInfo]) {
@@ -3548,17 +3931,25 @@ function Clear-QuarantinedSlot($name, $id, $mode, $at) {
           $pending.Push($entry)
         } else {
           if ($entry.Name -eq '.git') { throw 'nested Git worktree in quarantine' }
+          if (-not $inGit -and $entry.LastWriteTimeUtc -gt $latestUtc) { $latestUtc = $entry.LastWriteTimeUtc }
           if ($folder.FullName -eq $archive) { $evidence += $entry }
           Add-FreeTally $tally $entry
         }
       }
     }
     if (-not [IO.File]::Exists((Join-Path $archive 'released_hold.txt'))) { throw 'no released hold receipt' }
-    $head = Assert-QuarantinePublished $repo -ReadOnly:$dry
-    $work = @(Get-QuarantineWork $repo)
+    $pub = Assert-QuarantinePublished $repo -ReadOnly:$dry -archive $archive -at $at -latestUtc $latestUtc
+    $head = $pub.Head
+    $work = @(Get-QuarantineWork $repo $archive)
+    Assert-QuarantineWorkWithinCap $repo $work
     $stats = Complete-FreeTally $tally
+    $proofDry = if ($pub.Proof -ceq 'closed_issue_squash_merge') {
+      "HEAD $head confirmed via closed issue #$($pub.SquashProof.issue) merged PR #$($pub.SquashProof.merged_pr)"
+    } else {
+      "HEAD $head confirmed on GitHub"
+    }
     if ($dry) {
-      Write-Output "would save and verify quarantined slot: $archive ($($stats.Free) bytes would be freed, $($stats.Listed) listed; HEAD $head confirmed on GitHub)"
+      Write-Output "would save and verify quarantined slot: $archive ($($stats.Free) bytes would be freed, $($stats.Listed) listed; $proofDry)"
       return
     }
     $tracked = @(Get-QuarantineTrackedStamp $repo $work)
@@ -3572,20 +3963,48 @@ function Clear-QuarantinedSlot($name, $id, $mode, $at) {
       [IO.File]::Copy($file.FullName, $copy, $false)
       if ((Hash $file.FullName) -cne (Hash $copy)) { throw "quarantine evidence differs: $($file.Name)" }
     }
-    $currentWork = @(Get-QuarantineWork $repo)
+    if ($pub.Proof -ceq 'closed_issue_squash_merge') {
+      $proofRecord = [ordered]@{
+        schema = 'voidsworn-quarantine-squash-proof-v1'
+        issue = $pub.SquashProof.issue
+        merged_pr = $pub.SquashProof.merged_pr
+        merged_at = $pub.SquashProof.merged_at
+        head = $head
+        unconfirmed_commits = $pub.SquashProof.unconfirmed_commits
+        verified_at_utc = $at.ToString('o')
+      }
+      $proofJson = ($proofRecord | ConvertTo-Json -Depth 5) + "`n"
+      $proofFile = Join-Path $records 'squash_merge_proof.json'
+      $utf8NoBom = New-Object Text.UTF8Encoding($false)
+      [IO.File]::WriteAllText($proofFile, $proofJson, $utf8NoBom)
+      if ([IO.File]::ReadAllText($proofFile) -cne $proofJson) { throw 'squash merge proof read-back differs' }
+    }
+    $currentWork = @(Get-QuarantineWork $repo $archive)
     $currentTracked = @(Get-QuarantineTrackedStamp $repo $currentWork)
     if (($currentWork -join "`n") -cne ($work -join "`n") -or ($tracked -join "`n") -cne ($currentTracked -join "`n") -or
-        (Run-Git -C $repo rev-parse HEAD) -cne $head) { throw 'checkout changed during save' }
+        ((Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1) -cne $head) { throw 'checkout changed during save' }
     Confirm-QuarantineSave $repo $dest $work $patches
+    if ($pub.Proof -ceq 'closed_issue_squash_merge') {
+      Assert-QuarantineIssueClosed $pub.SquashProof.issue
+    }
     if ((Get-HoldBlockReason $dir) -or (Test-SlotHold $dir) -or (Get-LiveSlotOwner $dir)) { throw 'slot became active during proof' }
     $processes = Get-CommandLines
     Assert-NoCleanupScriptReference $vt @($di,$item) @($dir,$archive) $processes
     Assert-NoProcessUses $di $processes
     Assert-NoLinks $archive
+    Assert-NoReparseDescendants $archive
+    $deleting = Join-Path (Split-Path -Parent $archive) ('.deleting-' + [guid]::NewGuid().ToString('N'))
+    Assert-NoLinks $deleting
+    [IO.Directory]::Move($archive, $deleting)
     $removing = $true
-    $null = Remove-LinkSafeTree $archive
+    $null = Remove-LinkSafeTree $deleting
     $freed = $stats.Free
-    Write-Output "removed $archive ($freed bytes freed, $($tally.Listed) bytes listed; quarantined slot aged 24 hours, HEAD $head on GitHub; $note)"
+    $proofLive = if ($pub.Proof -ceq 'closed_issue_squash_merge') {
+      "quarantined slot aged 48 hours, HEAD $head confirmed via closed issue #$($pub.SquashProof.issue) merged PR #$($pub.SquashProof.merged_pr)"
+    } else {
+      "quarantined slot aged 24 hours, HEAD $head on GitHub"
+    }
+    Write-Output "removed $archive ($freed bytes freed, $($tally.Listed) bytes listed; $proofLive; $note)"
     Write-Output "slot quarantine freed bytes: $freed"
   } catch {
     # A rejected proof must not fill the disk with another partial save every ten minutes. Once original removal

@@ -772,7 +772,9 @@ function Invoke-SlotLeftoverCleanup($dryRun, $capSeconds) {
   $head = Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1'
   if (-not [IO.File]::Exists($head)) { return }
   foreach ($slot in (Get-DeepChildren (Join-Path $root 'slots') '\Aslot_(?:gpu_[0-9]+|cpu)\z')) {
+    Step-JanitorGpu
     if ($script:clock.Elapsed.TotalSeconds -ge $capSeconds -or (Test-DeepTarget)) { break }
+    if (Cleanup-Paused) { Log 'slot leftovers stopped: PC pause is active'; break }
     if (-not [IO.Directory]::Exists((Join-Path $slot.FullName 'saved-leftovers'))) { continue }
     $exe = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'powershell.exe' } else { 'pwsh' }
     $words = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $head, 'slotleftovertrim', $slot.Name)
@@ -906,6 +908,8 @@ function Get-CleanupPublishedTips($step, [switch]$Relay2) {
   return ,$tips
 }
 function Test-CleanupPublishedCommit($pin, $tips, [string[]]$stores) {
+  # Issue 4092: stays strict for all ordinary active checkouts. Quarantined slot archives older than 48h
+  # use the separate fail-closed closed-issue squash-merge proof path in opus_job_head.ps1 (slotquarantinetrim).
   if ($tips.Contains($pin)) { return $true }
   foreach ($store in $stores) {
     Assert-PlainDirectory (Get-Item -LiteralPath $store -Force)
@@ -995,6 +999,8 @@ function Remove-ProvenOutputFiles($dir, $before) {
   foreach ($path in ($dirs | Sort-Object Length -Descending)) { [IO.Directory]::Delete($path, $false) }
 }
 function Invoke-QuarantinedSlotCleanup($row, $dryRun) {
+  Step-JanitorGpu
+  if (Cleanup-Paused) { throw 'PC pause is active' }
   $head = Join-Path $PSScriptRoot 'jobs/opus_job_head.ps1'
   $exe = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'powershell.exe' } else { 'pwsh' }
   $mode = if ($dryRun) { 'dry' } else { 'live' }
