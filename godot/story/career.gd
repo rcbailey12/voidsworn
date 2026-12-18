@@ -21,9 +21,11 @@ var P: Dictionary = {}          # the profile
 var save_path := SAVE_PATH
 var persist := false            # write the file on every change (the game); tests and bot runs keep it in memory
 var new_medals: Array = []      # medal ids earned since the last take_new_medals() (for a toast)
-# R589: the pre-Wave-3 backup load_profile could not write, {"save", "bak", "text"}, or {}. save_profile retries it first
-# and writes nothing while it still fails, so the old profile is never rotated away (SaveRename.pending_backup_ready).
-var _pre_wave3_backup: Dictionary = {}
+# R589: the pre-Wave-3 backups load_profile could not write, one per profile file (SaveRename.pending_key -> {"save", "bak",
+# "text"}). save_profile retries the one for its file first and writes nothing while it still fails, so the old profile is
+# never rotated away (SaveRename.pending_backup_ready). An entry leaves only once its backup is on disk: a later load of
+# the same file (even one that fails) or of another file never drops it (PR 4072 round 3).
+var _pre_wave3_backups: Dictionary = {}
 
 
 func _init() -> void:
@@ -176,7 +178,10 @@ func last_run_of(fac: String) -> Dictionary:
 
 func load_profile() -> void:
 	P = default_profile()
-	if _pre_wave3_backup.get("save") == save_path: _pre_wave3_backup = {}   # rebuilt below from the file on disk
+	# R589: an original an earlier load kept for this file is retried as it was kept, whatever this load reads (the file may
+	# be gone, unreadable or damaged now); it leaves only once its backup is on disk.
+	var had_pending := SaveRename.has_pending(_pre_wave3_backups, save_path)
+	if had_pending: SaveRename.retry_pending(_pre_wave3_backups, save_path)
 	for p in [save_path, save_path + ".bak"]:
 		var text := FileAccess.get_file_as_string(p)
 		var d := _read_profile(text)
@@ -186,8 +191,8 @@ func load_profile() -> void:
 			# R589: the first load of a pre-Wave-3 profile keeps a copy of the file it came from, written once and never deleted.
 			# When it cannot be written now it stays pending, and save_profile retries it before writing anything.
 			var bak := SaveRename.backup_path(save_path)
-			if persist and not renamed.is_empty() and not SaveRename.backup_once(bak, text):
-				_pre_wave3_backup = {"save": save_path, "bak": bak, "text": text}
+			if persist and not renamed.is_empty() and not had_pending and not SaveRename.backup_once(bak, text):
+				SaveRename.keep_pending(_pre_wave3_backups, save_path, {"save": save_path, "bak": bak, "text": text})
 			return
 
 
@@ -238,7 +243,7 @@ func save_profile() -> void:
 	if not persist:
 		return
 	# R589: a pending pre-Wave-3 backup goes to disk first. While it cannot, nothing is written and the old profile stays.
-	if not SaveRename.pending_backup_ready(_pre_wave3_backup, save_path):
+	if not SaveRename.pending_backup_ready(_pre_wave3_backups, save_path):
 		return
 	var path := ProjectSettings.globalize_path(save_path)
 	var tmp := path + ".tmp"

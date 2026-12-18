@@ -111,7 +111,8 @@ function bridge() {
     'persist_load backs up a renamed save once');
   // PR 4072 round 2 (Astra 6.3 R1): a backup that failed stays pending, and both campaign writers (_write_save and the
   // round writer) and the career save wait on it, so a temporary failure can never let the original file rotate away.
-  const gate = /SaveRename\.pending_backup_ready\(_pre_wave3_backup, save_path\)/g;
+  // Round 3 (Astra 6.3 R2): the pending backups are one dictionary entry per save file (_pre_wave3_backups).
+  const gate = /SaveRename\.pending_backup_ready\(_pre_wave3_backups, save_path\)/g;
   check((camp.match(gate) || []).length === 2, 'campaign saves and round saves wait on a pending pre-Wave-3 backup');
   const career = read('godot/story/career.gd');
   check(/const VERSION := 2\b/.test(career) && /SaveRename\.hunter_career\(d, renamed\)/.test(career), 'career version 2 renames the medal');

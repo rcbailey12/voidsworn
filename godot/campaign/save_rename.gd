@@ -13,7 +13,8 @@ extends RefCounted
 #   d_hunter. reward.rw is not one of the containers below.
 # Every step appends one line per change to `notes`, so callers know whether anything moved (and write a backup once).
 # A backup that cannot be written stays pending, and the caller refuses every save to that file until it is written, so the
-# original is never rotated away (PR 4072 round 2).
+# original is never rotated away (PR 4072 round 2). Pending backups are kept per save file and survive failed reloads, and a
+# backup path that cannot be read is never written over (round 3).
 # Where each container came from (checked against all 30 saved campaign runs, the Hunter scenario file and every old-save
 # fixture, Dec 17 2026): RUN root, RUN.map.cols[][] nodes, RUN.reward.summary and its cfg, RUN.reward.victory.summary,
 # RUN.last_battle_report, RUN.carry.inheritance (the end-of-run debrief), RUN.eventQueue entries and their state.
@@ -138,11 +139,22 @@ static func backup_path(save_path: String) -> String:
 	return save_path.get_basename() + BACKUP_TAG
 
 
-# True when a backup is on disk: a file holding at least one byte. An empty file is not a backup, so backup_once replaces it.
-static func has_backup(path: String) -> bool:
-	if not FileAccess.file_exists(path): return false
+# What sits at a backup path (PR 4072 round 3, Astra 6.3 R2). "present": a file this process can read, holding at least one
+# byte: the backup. "missing", or "empty" (a zero-byte file is not a backup): backup_once may publish there. "blocked" (a
+# folder, or no path at all) and "unreadable" (a file that exists but will not open for reading, such as one another program
+# holds open sharing only delete, on Windows): backup_once never writes there, because the rename would replace a backup
+# nobody could check.
+static func backup_state(path: String) -> String:
+	if path.is_empty() or DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(path)): return "blocked"
+	if not FileAccess.file_exists(path): return "missing"
 	var f := FileAccess.open(path, FileAccess.READ)
-	return f != null and f.get_length() > 0
+	if f == null: return "unreadable"
+	return "empty" if f.get_length() == 0 else "present"
+
+
+# True when a backup is on disk (backup_state "present").
+static func has_backup(path: String) -> bool:
+	return backup_state(path) == "present"
 
 
 # The staged copy reads back as exactly these bytes: a short or damaged write fails here.
@@ -151,11 +163,16 @@ static func staged_matches(path: String, bytes: PackedByteArray) -> bool:
 
 
 # Writes the original text once. True when the backup is on disk, written now or by an earlier load; one already there is
-# never overwritten. The text goes whole to <path>.tmp, is read back byte for byte, then renamed into place, so the backup
-# is either the complete original or absent. On any failure (open, short write, rename, a folder in the way) the .tmp is
-# removed and the result is false: the caller keeps the text and retries it before its next save (pending_backup_ready).
+# never overwritten, and neither is a file that cannot be read or a folder (backup_state). The text goes whole to <path>.tmp,
+# is read back byte for byte, then renamed into place, so the backup is either the complete original or absent. The state is
+# checked again just before the rename, so a backup that appeared or became unreadable meanwhile is not replaced. On any
+# failure the .tmp is removed and the result is false: the caller keeps the text and retries it before its next save.
 static func backup_once(path: String, text: String) -> bool:
-	if has_backup(path): return true
+	var state := backup_state(path)
+	if state == "present": return true
+	if state != "missing" and state != "empty":
+		push_warning("SaveRename: the pre-Wave-3 backup %s is %s, so it is not written" % [path, state])
+		return false
 	if text.is_empty(): return false
 	var bytes := text.to_utf8_buffer()
 	var tmp := path + ".tmp"
@@ -168,24 +185,54 @@ static func backup_once(path: String, text: String) -> bool:
 	ok = ok and f.get_error() == OK and f.get_length() == bytes.size()
 	f.close()
 	ok = ok and staged_matches(tmp, bytes)
-	if ok and not has_backup(path):
-		ok = DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path)) == OK
+	if ok:
+		state = backup_state(path)
+		if state == "missing" or state == "empty":
+			ok = DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path)) == OK
+		else:
+			ok = state == "present"   # written meanwhile: kept. Blocked or unreadable: refused.
 	if FileAccess.file_exists(tmp) and DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp)) != OK:
 		push_warning("SaveRename: could not remove " + tmp)
-	if not ok: push_warning("SaveRename: could not write the pre-Wave-3 backup " + path)
+	if not ok: push_warning("SaveRename: could not write the pre-Wave-3 backup %s (%s)" % [path, state])
 	return ok and has_backup(path)
 
 
-# A backup a load could not write yet, kept by Campaign and Career as {"save", "bak", "text"} (Campaign adds "src", the file
-# to read again if the text came back empty). Call it before every write to `save_path`. True when nothing is pending for
-# that path or the retry has just written the backup (the dict is then cleared). False means the caller must write nothing,
-# so the original file is still on disk for the next try. A pending backup for another path never holds a save back.
+# Campaign and Career keep the backups a load could not write in one dictionary, one entry per save file (PR 4072 round 3):
+# pending_key(save) -> {"save", "bak", "text"} (Campaign adds "src", the file to read again if the text came back empty).
+# An entry leaves only when its backup is on disk. A later load of the same file, failed or not, and a load of another file
+# never drop or replace it, because the file on disk may by then be a fallback, damaged, or gone.
+# The key is the save file's absolute, simplified path (lower case on Windows, whose paths ignore case).
+static func pending_key(save_path: String) -> String:
+	var p := ProjectSettings.globalize_path(save_path).replace("\\", "/").simplify_path()
+	return p.to_lower() if OS.get_name() == "Windows" else p
+
+
+static func has_pending(pending: Dictionary, save_path: String) -> bool:
+	return pending.get(pending_key(save_path)) is Dictionary
+
+
+# Records a backup a load could not write. An entry already pending for the same file is kept: it holds the older original.
+static func keep_pending(pending: Dictionary, save_path: String, entry: Dictionary) -> void:
+	var key := pending_key(save_path)
+	if not has_pending(pending, save_path): pending[key] = entry
+
+
+# Tries the pending backup for `save_path` again. True when nothing is pending for that file or the backup is now on disk
+# (only then is its entry erased). Entries for other files are never touched.
+static func retry_pending(pending: Dictionary, save_path: String) -> bool:
+	var key := pending_key(save_path)
+	var entry = pending.get(key)
+	if not (entry is Dictionary): return true
+	var text := str(entry.get("text", ""))
+	if text.is_empty() and entry.get("src") is String: text = FileAccess.get_file_as_string(entry["src"])
+	if not backup_once(str(entry.get("bak", "")), text): return false
+	pending.erase(key)
+	return true
+
+
+# Call it before every write to `save_path`. False means the caller must write nothing, so the original file is still on disk
+# for the next try. A pending backup for another file never holds a save back.
 static func pending_backup_ready(pending: Dictionary, save_path: String) -> bool:
-	if pending.is_empty() or pending.get("save") != save_path: return true
-	var text := str(pending.get("text", ""))
-	if text.is_empty() and pending.get("src") is String: text = FileAccess.get_file_as_string(pending["src"])
-	if backup_once(str(pending.get("bak", "")), text):
-		pending.clear()
-		return true
-	push_warning("SaveRename: %s was not saved because its pre-Wave-3 backup %s still cannot be written; the original file is kept" % [save_path, str(pending.get("bak", ""))])
+	if retry_pending(pending, save_path): return true
+	push_warning("SaveRename: %s was not saved because its pre-Wave-3 backup %s still cannot be written; the original file is kept" % [save_path, str(pending[pending_key(save_path)].get("bak", ""))])
 	return false

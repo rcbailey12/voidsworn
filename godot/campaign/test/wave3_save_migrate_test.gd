@@ -42,6 +42,10 @@ func _init() -> void:
 	_backup_once_atomic()
 	_campaign_blocked_backup()
 	_career_blocked_backup()
+	_backup_state_classes()
+	_campaign_failed_reload()
+	_campaign_two_pending()
+	_career_failed_reload()
 	_text_playtest_bridge()
 	if failures == 0: print("Wave 3 save migrate: PASS (%d checks)" % checks)
 	else: printerr("Wave 3 save migrate: %d of %d checks failed" % [failures, checks])
@@ -277,10 +281,49 @@ static func _tmp_left(dir: String) -> Array:
 	return Array(DirAccess.get_files_at(dir)).filter(func(f): return str(f).ends_with(".tmp"))
 
 
-# The pending backup read through get(), so a build without the field fails these checks instead of stopping the run.
-static func _pending(o: Object) -> Dictionary:
-	var p = o.get("_pre_wave3_backup")
-	return p if p is Dictionary else {"missing": "_pre_wave3_backup"}
+# The pending backups read through get(), so a build without the field fails these checks instead of stopping the run.
+static func _pending_all(o: Object) -> Dictionary:
+	var p = o.get("_pre_wave3_backups")
+	return p if p is Dictionary else {"missing": {"missing": "_pre_wave3_backups"}}
+
+
+# The pending backup for the object's current save file, or {}.
+static func _pending(o: Object, save := "") -> Dictionary:
+	var all := _pending_all(o)
+	if all.has("missing"): return all["missing"]
+	var e = all.get(SaveRename.pending_key(save if save != "" else str(o.get("save_path"))))
+	return e if e is Dictionary else {}
+
+
+static func _unreadable(path: String) -> bool:
+	return FileAccess.file_exists(path) and FileAccess.open(path, FileAccess.READ) == null
+
+
+# Makes `path` a file this process can see but not open for reading, the case Astra 6.3 R2 found. Windows: a PowerShell child
+# holds it open sharing only delete, as another program can. Elsewhere: mode 000. Returns the child's pid, 0 for mode 000, or
+# -1 when the state could not be made (as root every file reads); callers then fail a check instead of passing blind.
+func _make_unreadable(path: String) -> int:
+	if OS.get_name() == "Windows":
+		var full := ProjectSettings.globalize_path(path).replace("/", "\\").replace("'", "''")
+		var pid := OS.create_process("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+			"$h = [IO.File]::Open('%s', 'Open', 'Read', 'Delete'); Start-Sleep -Seconds 60; $h.Close()" % full])
+		for i in 300:
+			if pid > 0 and _unreadable(path): return pid
+			OS.delay_msec(100)
+		if pid > 0: OS.kill(pid)
+		return -1
+	if FileAccess.set_unix_permissions(path, 0) == OK and _unreadable(path): return 0
+	FileAccess.set_unix_permissions(path, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
+	return -1
+
+
+func _make_readable(path: String, pid: int) -> void:
+	if pid == 0: FileAccess.set_unix_permissions(path, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
+	if pid <= 0: return
+	OS.kill(pid)
+	for i in 300:
+		if not _unreadable(path): return
+		OS.delay_msec(100)
 
 
 # PR 4072 round 2 (Astra 6.3 R1): backup_once publishes the whole original or nothing, and never replaces a backup on disk.
@@ -318,7 +361,10 @@ func _backup_once_atomic() -> void:
 	check(not SaveRename.backup_once(held, text), "backup_once: an unwritable .tmp fails the write")
 	check(not FileAccess.file_exists(held) and DirAccess.dir_exists_absolute(held + ".tmp"), "backup_once: a failed open publishes nothing and removes nothing")
 	# The pending retry: another save path is never held back; this one clears once the write succeeds.
-	var pending := {"save": "user://a.json", "bak": dir.path_join("pending.pre_wave3.json"), "text": text}
+	var pending := {}
+	SaveRename.keep_pending(pending, "user://a.json", {"save": "user://a.json", "bak": dir.path_join("pending.pre_wave3.json"), "text": text})
+	SaveRename.keep_pending(pending, "user://a.json", {"save": "user://a.json", "bak": dir.path_join("pending.pre_wave3.json"), "text": "a later load"})
+	check(pending.size() == 1 and pending.values()[0].get("text") == text, "backup_once: a second record for the same file keeps the first original")
 	check(SaveRename.pending_backup_ready(pending, "user://b.json") and not pending.is_empty(), "backup_once: a pending backup never holds back another save path")
 	check(SaveRename.pending_backup_ready(pending, "user://a.json") and pending.is_empty(), "backup_once: the retry writes the backup and clears the pending entry")
 	check(FileAccess.get_file_as_bytes(dir.path_join("pending.pre_wave3.json")) == bytes, "backup_once: the retried backup holds the exact bytes")
@@ -416,6 +462,158 @@ func _career_blocked_backup() -> void:
 	k2.save_path = path
 	k2.load_profile()
 	check(_pending(k2).is_empty() and int(k2.P["totals"]["runs"]) == 4, name_ + ": the migrated profile reloads with nothing pending")
+
+
+# PR 4072 round 3 (Astra 6.3 R2): backup_state names the five cases, and backup_once never writes over a backup it cannot
+# read. A file that exists but will not open for reading used to count as no backup, so the rename replaced it.
+func _backup_state_classes() -> void:
+	var dir := scratch.path_join("backup_state")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_campaign.pre_wave3.json")
+	check(SaveRename.backup_state(path) == "missing", "backup_state: no file is missing")
+	_put(path, "")
+	check(SaveRename.backup_state(path) == "empty", "backup_state: a zero-byte file is empty")
+	_put(path, "the kept backup")
+	check(SaveRename.backup_state(path) == "present", "backup_state: a readable file with bytes is present")
+	var folder := dir.path_join("folder.pre_wave3.json")
+	DirAccess.make_dir_recursive_absolute(folder)
+	check(SaveRename.backup_state(folder) == "blocked" and SaveRename.backup_state("") == "blocked", "backup_state: a folder, or no path, is blocked")
+	var key := SaveRename.pending_key("user://saves/../voidsworn_campaign.json")
+	check(key == SaveRename.pending_key(ProjectSettings.globalize_path("user://voidsworn_campaign.json")) and not key.contains(".."),
+		"pending_key: user:// and its absolute form, with .. folded, name the same file (%s)" % key)
+	var pid := _make_unreadable(path)
+	check(pid >= 0, "backup_state: the test could make a file that exists but cannot be read (as root on Linux every file reads)")
+	if pid >= 0:
+		check(SaveRename.backup_state(path) == "unreadable" and not SaveRename.has_backup(path), "backup_state: a file that will not open is unreadable")
+		check(not SaveRename.backup_once(path, "a newer original"), "backup_once: an unreadable backup is refused, not replaced")
+		check(_tmp_left(dir).is_empty(), "backup_once: a refused unreadable backup leaves no .tmp")
+		var pending := {}
+		SaveRename.keep_pending(pending, "user://unreadable.json", {"save": "user://unreadable.json", "bak": path, "text": "a newer original"})
+		check(not SaveRename.pending_backup_ready(pending, "user://unreadable.json") and pending.size() == 1,
+			"backup_once: a save waiting on an unreadable backup is refused and the entry kept")
+		_make_readable(path, pid)
+	check(FileAccess.get_file_as_string(path) == "the kept backup", "backup_once: the unreadable backup was never written over")
+
+
+# Astra 6.3 R2, campaign: a reload that cannot read the save (gone, or held open by another program) keeps the pending
+# backup, so the saves after it are still refused and the original file stays until its backup is written.
+func _campaign_failed_reload() -> void:
+	var name_ := "failed campaign reload"
+	var text := _text(FIX + "issue_1125/boss_1.json")
+	var dir := scratch.path_join("failed_reload_campaign")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_campaign.json")
+	var backup := dir.path_join("voidsworn_campaign.pre_wave3.json")
+	_put(path, text)
+	DirAccess.make_dir_recursive_absolute(backup)
+	var c := _campaign()
+	c.save_path = path
+	c.persist_on = true
+	c.persist_load()
+	check(_pending(c).get("text") == text, name_ + ": the first load keeps the backup pending")
+	DirAccess.rename_absolute(path, path + ".away")
+	c.persist_load()
+	DirAccess.rename_absolute(path + ".away", path)
+	check(c.SAVED_RUN == null and _pending(c).get("text") == text, name_ + ": a reload that finds no save keeps the pending backup")
+	var pid := _make_unreadable(path)
+	check(pid >= 0, name_ + ": the test could make the save unreadable for the reload")
+	if pid >= 0:
+		c.persist_load()
+		_make_readable(path, pid)
+		check(_pending(c).get("text") == text, name_ + ": a reload that cannot read the save keeps the pending backup")
+	for i in 2:
+		c.UID += 1
+		c.last_save_ok = true   # so a save that never reached the writer cannot pass as refused
+		c.persist_save()
+		check(not c.last_save_ok, name_ + ": save %d after the failed reload is refused while the backup is blocked" % (i + 1))
+	check(FileAccess.get_file_as_string(path) == text and not FileAccess.file_exists(path + ".bak"), name_ + ": the original save is untouched and nothing rotated")
+	DirAccess.remove_absolute(backup)
+	c.persist_save()
+	check(c.last_save_ok and _pending_all(c).is_empty(), name_ + ": the first save after the path is free writes the backup and saves")
+	check(FileAccess.get_file_as_bytes(backup) == text.to_utf8_buffer(), name_ + ": the backup holds the exact original bytes")
+
+
+# Astra 6.3 R2, campaign: loading two old saves whose backups are both blocked, on one instance, keeps both pending. Freeing
+# one backup lets only that file save; the other stays refused with its original on disk.
+func _campaign_two_pending() -> void:
+	var name_ := "two blocked campaign saves"
+	var files := {}
+	for key in ["a", "b"]:
+		var dir := scratch.path_join("two_pending_" + key)
+		DirAccess.make_dir_recursive_absolute(dir)
+		var text := _text(FIX + ("issue_1125/boss_1.json" if key == "a" else "issue_1125/boss_3.json"))
+		var path := dir.path_join("voidsworn_campaign.json")
+		var backup := dir.path_join("voidsworn_campaign.pre_wave3.json")
+		_put(path, text)
+		DirAccess.make_dir_recursive_absolute(backup)
+		files[key] = {"path": path, "backup": backup, "text": text}
+	check(files["a"]["text"] != files["b"]["text"], name_ + ": the two saves differ")
+	var c := _campaign()
+	c.persist_on = true
+	for key in ["a", "b"]:
+		c.save_path = files[key]["path"]
+		c.persist_load()
+	check(_pending_all(c).size() == 2, name_ + ": both backups are pending (%d)" % _pending_all(c).size())
+	for key in ["a", "b"]:
+		check(_pending(c, files[key]["path"]).get("text") == files[key]["text"], name_ + ": file %s keeps its own original" % key)
+	c.save_path = files["a"]["path"]
+	c.last_save_ok = true
+	c.persist_save()
+	check(not c.last_save_ok and FileAccess.get_file_as_string(files["a"]["path"]) == files["a"]["text"], name_ + ": the first file is still refused")
+	DirAccess.remove_absolute(files["a"]["backup"])
+	c.persist_save()
+	check(c.last_save_ok and FileAccess.get_file_as_bytes(files["a"]["backup"]) == files["a"]["text"].to_utf8_buffer(),
+		name_ + ": freeing the first backup writes its exact original and saves")
+	check(_pending_all(c).size() == 1 and _pending(c, files["b"]["path"]).get("text") == files["b"]["text"], name_ + ": the second stays pending")
+	c.save_path = files["b"]["path"]
+	c.last_save_ok = true
+	c.persist_save()
+	check(not c.last_save_ok and FileAccess.get_file_as_string(files["b"]["path"]) == files["b"]["text"], name_ + ": the second file is still refused and untouched")
+
+
+# Astra 6.3 R2, career: a reload of a damaged profile keeps the pending original (by then the only copy), and a second old
+# profile loaded on the same instance keeps its own entry.
+func _career_failed_reload() -> void:
+	var name_ := "failed career reload"
+	var dir := scratch.path_join("failed_reload_career")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_career.json")
+	var backup := dir.path_join("voidsworn_career.pre_wave3.json")
+	var other := dir.path_join("other_career.json")
+	var texts := []
+	for runs in [5, 7]:
+		var old := Career.default_profile()
+		old["v"] = 1
+		old["totals"]["runs"] = runs
+		old["medals"] = {"nemesis_slain": {"count": 1, "first": 1795057381, "note": ""}}
+		texts.append(JSON.stringify(old, " "))
+	_put(path, texts[0])
+	_put(other, texts[1])
+	DirAccess.make_dir_recursive_absolute(backup)
+	DirAccess.make_dir_recursive_absolute(dir.path_join("other_career.pre_wave3.json"))
+	var k := Career.new()
+	k.persist = true
+	k.save_path = path
+	k.load_profile()
+	check(_pending(k).get("text") == texts[0], name_ + ": the first load keeps the backup pending")
+	_put(path, "{ damaged")
+	k.load_profile()
+	check(_pending(k).get("text") == texts[0], name_ + ": a reload of a damaged profile keeps the pending original")
+	k.save_path = other
+	k.load_profile()
+	check(_pending_all(k).size() == 2 and _pending(k, other).get("text") == texts[1] and _pending(k, path).get("text") == texts[0],
+		name_ + ": a second old profile on the same instance keeps both pending (%d)" % _pending_all(k).size())
+	k.save_path = path
+	for i in 2:
+		k.P["totals"]["runs"] = 10 + i
+		k.save_profile()
+	check(FileAccess.get_file_as_string(path) == "{ damaged" and not FileAccess.file_exists(path + ".bak"),
+		name_ + ": saves after the failed reload write nothing while the backup is blocked")
+	DirAccess.remove_absolute(backup)
+	k.save_profile()
+	check(FileAccess.get_file_as_bytes(backup) == texts[0].to_utf8_buffer(), name_ + ": the backup holds the exact original, kept through the failed reload")
+	check(_pending_all(k).size() == 1 and _pending(k, other).get("text") == texts[1], name_ + ": the other profile stays pending")
+	check(FileAccess.get_file_as_string(other) == texts[1], name_ + ": the other profile is untouched")
 
 
 # The text playtest bridge: a version 1 state renames its Hunter keys; one with a battle in progress is refused.
