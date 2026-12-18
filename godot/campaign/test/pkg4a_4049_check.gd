@@ -216,8 +216,9 @@ func _chorus() -> void:
 
 func _doctrines() -> void:
 	const TUNED := {
-		"razormaw": {"turns": 1.0, "rearPct": 0.05},
-		"mending": {"hullRegenPct": 0.01, "huntPct": 0.08},
+		"razormaw": {"rearPct": 0.15},   # issue 4076: the blanket turn becomes a rear-hit bonus you can feel
+		"mending": {"hullRegen": 2.0, "huntPct": 0.08},   # issue 4076: flat regrowth, so a 46-hull drone regrows too
+		"anuket": {"rearPct": 0.20, "ev": 15.0},   # issue 4076: +5 evasion, so Ostrel's unshielded starters live longer
 		"grax": {"speed": 1.0, "dmgPct": 0.08},
 		"vorn": {"aim": 10.0, "crit": 10.0, "dmgPct": 0.10, "shPct": 0.10},
 		"maren": {"lineEv": 8.0, "lineGuard": 0.12, "dmgPct": 0.10},
@@ -228,7 +229,8 @@ func _doctrines() -> void:
 	}
 	var signatures := {"vorn": "aim", "grax": "dmgPct", "razormaw": "rearPct", "mirelle": "shPct",
 		"ashgrove": "sqHp", "reyes": "guardAura", "mott": "sqIgnite", "matriarch": "feast",
-		"aelith": "ionPlus", "mending": "huntPct", "nekhet": "lineGuard", "thale": "bracePlus", "maren": "lineGuard", "khepra": "riposte"}
+		"aelith": "ionPlus", "mending": "huntPct", "nekhet": "lineGuard", "thale": "bracePlus", "maren": "lineGuard", "khepra": "riposte",
+		"anuket": "ev"}
 	var R = api.R
 	var c0 := _fresh()
 	for mastered in [false, true]:

@@ -8302,7 +8302,7 @@
   ],
   "cmdRound": 2,
   "rounds": 4,
-  "seed": 38204,
+  "seed": 38208,
   "lineage": {
    "id": "anuket",
    "picks": [
@@ -8310,7 +8310,7 @@
    ],
    "capstone": null
   },
-  "note": "Eclipse B1a Formation Loaded from Archive (anuket:B:0:0): two friends close by give +10 evasion"
+  "note": "Eclipse B1a Formation Loaded from Archive (anuket:B:0:0): two friends close by give +10 evasion. Issue 4076: at seed 38204, the fleet routs the enemy in round 2, before two friends close up, once Ostrel has 15 evasion."
  },
  "t7b_ecl_formation_d": {
   "sector": 1,

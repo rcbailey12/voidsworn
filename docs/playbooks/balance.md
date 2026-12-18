@@ -55,16 +55,63 @@ to check the defaults, old saves and map previews.
   132-campaign and 720-trial A/B: Sector 1 losses rose from 15 to 37 and boss timeouts from 1 to 8. The numbers in the
   bullets above soften that stat stack; the progression, rewards and objective fixes are unchanged.
 
-The eight admiral changes in issue 4049 also apply to Mastery I, which replaces the base doctrine. Red Wake
-gains a turn instead of speed and deals 10% more damage on rear hits. Mending Throng regrows 2% carapace and
-deals 10% more damage to wounded prey below half carapace. Nine-Weld keeps his speed with a 5% damage bonus. Vorn adds damage
+The eight admiral changes in issue 4049 also apply to Mastery I, which replaces the base doctrine. Issue 4076
+then changed Red Wake, Mending Throng and Ostrel (see the section below). Red Wake's Mastery I now deals 19% more
+damage on rear hits, with no extra turn. Mending Throng's Mastery I regrows 3 carapace a round and deals 10% more
+damage to wounded prey below half carapace. Ostrel's Mastery I gives 25% on rear hits and 19 evasion. Nine-Weld keeps his speed with a 5% damage bonus. Vorn adds damage
 and shields. Maren gains protection in formation and deals extra weapon damage even after moving. Mott adds
 wing and weapon damage. Brin gains stronger shields, recharge and weapon damage. Seveth gains hull, a stronger
 brace and 24 counterfire damage.
 
 Issue 3765 updated the base bonuses to +5% damage on rear hits for Red Wake, 1% carapace regrowth per round and
 +8% damage to wounded prey for Mending Throng, +8% damage for Nine-Weld (`grax`), 28 counterfire damage, +15% hull
-and +10% ship weapon damage for Seveth (`khepra`), and +25% wing damage and +10% shields for Reyes.
+and +10% ship weapon damage for Seveth (`khepra`), and +25% wing damage and +10% shields for Reyes. Issue 4076
+replaced the Red Wake and Mending Throng regrowth numbers (see below).
+
+## Chorus and Eclipse pass (issue 4076, Dec 18 2026)
+
+Measured on main `77a6ae859` (after the Wave 3.2 renames) with `balance_sim run`, `PAIRSEED=0`, fresh profiles, seeds
+1 to 20 on Standard and Veteran: 40 full campaigns per faction. The starting numbers in the issue (Chorus near 70%,
+Eclipse near 35%) did not reproduce. They predate the issue 4049 difficulty pass. The same seeds give identical
+results on `47c78b0e8`, before the renames, so the renames changed nothing. The targets became parity with the other
+four factions, measured the same way.
+
+| Faction | Overall | Standard | Veteran | Hulls | Mk bought | Mods |
+|---|---|---|---|---|---|---|
+| Crusade | 23% | 35% | 10% | 3.6 | 0.1 | 1.8 |
+| Hullbreakers | 8% | 5% | 10% | 3.7 | 0.1 | 1.4 |
+| Glasswrights | 15% | 25% | 5% | 3.3 | 0.1 | 0.9 |
+| Directorate | 20% | 30% | 10% | 3.3 | 0.0 | 1.3 |
+| Chorus, before | 35% | 40% | 30% | 4.3 | 3.3 | 4.4 |
+| Chorus, after | 33% | 45% | 20% | 4.3 | 2.0 | 3.5 |
+| Eclipse, before | 15% | 20% | 10% | 2.3 | 0.1 | 0.7 |
+| Eclipse, after | 25% | 40% | 10% | 3.5 | 0.1 | 1.8 |
+
+The other four average 16.5% (23.8% Standard, 8.8% Veteran). Every row had 0 timeouts and 0 errors except one
+Glasswrights Veteran timeout on main. Seed 5 ends in a bot concession for the Matriarch (`matriarch`) and Nadir Aurex (`nekhet`) in every arm.
+
+- Eclipse shipyard multiplier 1.10 to 0.80. Eclipse paid 114 to 125 credits per command point for hulls with no
+  shields, the most of any faction. It now pays 83 to 90. Scythe 90, Jackal 180, Harvester 330, Totality 505, variants
+  alike. Eclipse died in Sector 1 holding 400 to 500 unspent credits; it now fields 3.5 hulls, level with the pack.
+  0.85 left one Sector 2 boss timeout on seed 1, so the pass uses 0.80.
+- Chorus shipyard multiplier 0.98 to 1.10 (Drone 50, Spitter 130, Razor 210, Brood 405) and kill biomass 5 per kill up
+  to 30 (was 8 up to 50). The Chorus bought 3.3 Mk upgrades a run while every other faction bought about 0.1.
+- Only the baked shipyard price moves. The class ladder and `val` stay, so prize scrap, ransom, strip value and core
+  cost do not change for any faction capturing these hulls.
+- Red Wake (`razormaw`): +15% damage on rear hits, replacing +1 turn and +5%.
+- Mending Throng (`mending`): 2 flat carapace regrowth a round, replacing 1% (which rounds to 0 on a 46-hull Drone),
+  still +8% damage to wounded prey. `hullRegen` is the flat key the spore relic already uses (cap 30).
+- Ostrel of the Long Copy (`anuket`): evasion +15, was +10, still +20% on rear hits.
+
+Admiral win rates, seeds 1 to 20 (10 campaigns each), before and after: Red Wake 50% to 60%, Mending Throng 40% to
+30%, Ostrel 10% to 10%, Seveth 40% to 50%. In `run` mode the seed picks the admiral (`admirals[(seed-1) % 4]`), so
+Mending Throng and Ostrel always play seeds 3, 7, 11 and so on. These rates mix the doctrine with the seed's
+difficulty. A doctrine question needs a forced-admiral run on the same seeds.
+
+What this pass could not do. The Chorus win rate barely moves with its economy: the cuts above trimmed Mk and mods,
+but wins stayed near a third across four price and biomass arms. Its edge is in-battle regrowth, which enemy Chorus
+share, so a player-only pass cannot reach it. The issue's targets (45% to 55%, with 2 to 3 Mk upgrades a run) assume
+the curve before issue 4049. On main no faction but the Chorus buys Mk upgrades at all.
 
 Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell for both arms. Give each arm a distinct
 `SIM_ARM` label and save its output through the `TRIALS_COMPLETE` line. Run
@@ -150,7 +197,7 @@ The combined tables reproduced all 24 campaigns on seeds 1 and 2 across both dif
 
 The widest faction gap from its own difficulty mean is 2.99 percentage points on each level, calculated from the win
 counts. The tuned shipyard multipliers are 0.70 for Crusade, 0.84 for Hegemony, 1.48 for Hullbreakers, 0.98 for Chorus,
-1.20 for Glasswrights, and 1.10 for Eclipse.
+1.20 for Glasswrights, and 1.10 for Eclipse. Issue 4076 later set Chorus to 1.10 and Eclipse to 0.80.
 
 To split a 240-seed measurement into batches, run the command below for each faction and difficulty with `PAIRSEED`
 offsets 0, 20, 40 through 220. Together the batches cover seeds 1 through 240 and 2,880 full campaigns.
