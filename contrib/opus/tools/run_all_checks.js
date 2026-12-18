@@ -89,6 +89,10 @@ function classifyFindings(run, baseline) {
   if (run.code !== expected || run.signal || run.timedOut || run.error) {
     return { result: 'FAIL', detail: 'FAIL: findings process ended with ' + (run.signal || run.error || run.code) + ', expected exit ' + expected };
   }
+  // Summary and parsed pass counts already agree. UI-5 alone gives no evidence the other gates ran.
+  if (known.includes('UI-5') && !passIds.length) {
+    return { result: 'FAIL', detail: 'FAIL: UI-5 reported without a passing gated finding' };
+  }
   if (known.length) return { result: 'KNOWN', detail: 'KNOWN: ' + known.length + ' listed failure(s): ' + known.join(', ') };
   return { result: 'PASS', detail: 'PASS: all ' + summary.total + ' gated findings tests pass' };
 }

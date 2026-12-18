@@ -49,9 +49,11 @@ failure_excerpt() {
         if (!first_miss) { first_miss = NR; first_text = $0 }
         last_miss = NR; miss_text = $0
       }
-      if (n < 8 && (fail || assertion || miss || /ERROR/)) {
-        first[++n] = NR
-        line[n] = $0
+      if (fail || assertion || miss) {
+        if (n < 8) { first[++n] = NR; line[n] = $0 }
+      } else if (errors < 8 && /ERROR/) {
+        error_num[++errors] = NR
+        error_text[errors] = $0
       }
     }
     END {
@@ -62,6 +64,7 @@ failure_excerpt() {
       keep(last_miss, miss_text)
       if (!last_fail) for (i in tail_num) keep(tail_num[i], tail_text[i])
       for (i = 1; i <= n; i++) keep(first[i], line[i])
+      for (i = 1; i <= errors; i++) keep(error_num[i], error_text[i])
       for (i = 1; i <= NR; i++) if (i in kept) print "    " kept[i]
     }' "$1"
 }

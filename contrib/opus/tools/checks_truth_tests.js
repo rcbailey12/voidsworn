@@ -77,6 +77,7 @@ function findsOutput(passIds, failIds) {
     ['changed symptom', output.replace('rosterPick, ', '')],
     ['extra detail', output.replace(sticky, sticky + ' and another failure')],
     ['missing UI-5', output.replace(sticky, '').replace(summary, '1 tests, 1 pass, 0 fail')],
+    ['no passing gated tests', [sticky, '---', '1 tests, 0 pass, 1 fail'].join('\n')],
     ['missing pass ID', output.replace('UI-6 ', '')],
     ['missing failure ID', output.replace('UI-5 ', '')],
     ['skipped ID reused', output.replace('UI-8', 'UI-5')],

@@ -7,6 +7,7 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
+const { isDoc } = require('../../../tools/ci/docs_only');
 const { buildChecks, standingShards, selectionSkips } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
 const { BROWSER_ROWS, ROW_GROUPS } = require('../../../tools/ci/select_checks');
@@ -360,10 +361,24 @@ async function realGit() {
   const skill = '.agents/skills/fixture/SKILL.md';
   write('candidate/' + skill, '# Markdown fixture\n');
   const sample = ['--sample', write('mode-paths', skill + '\n')];
+  // Inspect the candidate index from a subdirectory, even when the classifier lives in another checkout.
+  const subdir = path.join(cwd, 'tools/ci');
+  fs.mkdirSync(subdir, { recursive: true });
+  const isSkillDoc = () => {
+    const previous = process.cwd();
+    process.chdir(subdir);
+    try { return isDoc(skill); } finally { process.chdir(previous); }
+  };
   git('add', '--chmod=-x', '--', skill);
+  assert.equal(isSkillDoc(), true, 'plain Markdown from a subdirectory');
   assert.equal(runPlan(sample, { cwd }).values.run_game, 'false');
   git('update-index', '--chmod=+x', '--', skill);
+  assert.equal(isSkillDoc(), false, 'executable Markdown from a subdirectory');
   assert.equal(runPlan(sample, { cwd }).values.run_game, 'true', 'executable Markdown cannot waive Godot');
+  // Write a mode directly so Windows does not require privileges to create a real symlink.
+  git('update-index', '--cacheinfo', '120000,' + git('rev-parse', ':' + skill) + ',' + skill);
+  assert.equal(isSkillDoc(), false, 'symlink Markdown from a subdirectory');
+  assert.equal(runPlan(sample, { cwd }).values.run_game, 'true', 'symlink Markdown cannot waive Godot');
   git('rm', '-qf', '--', skill);
   for (const file of policyFiles) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
   // PR 2746's older selector could waive these two rows. Today's policy runs them on any diff.

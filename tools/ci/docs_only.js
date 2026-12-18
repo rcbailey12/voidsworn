@@ -21,8 +21,11 @@ function isDoc(path) {
     // The candidate index sees executable bits and symlinks even on Windows and in the sparse planner.
     // A deleted document (or a sample path) has no entry. Unreadable metadata cannot waive checks.
     try {
+      // Paths are repo-relative. CI runs trusted-main code in the candidate checkout.
+      const git = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true };
+      const topLevel = execFileSync('git', ['rev-parse', '--show-toplevel'], { ...git, cwd: process.cwd() }).trimEnd();
       const entry = execFileSync('git', ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', path],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        { ...git, cwd: topLevel });
       return !entry || /^100644 [a-f0-9]+ 0\t[^\0]+\0$/.test(entry);
     } catch { return false; }
   }

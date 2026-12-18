@@ -310,7 +310,8 @@ function excerpt(kind) {
 }
 const crowded = excerpt('crowded');
 assert.equal(crowded.length, 8);
-assert(crowded.includes('MISS camera 1'));
+assert.deepEqual(crowded.slice(0, 5), [1, 2, 3, 4, 5].map(i => 'MISS camera ' + i),
+  'early incidental errors cannot crowd out specific misses');
 assert.deepEqual(crowded.slice(-3), ['MISS camera 8', 'MISS camera 9', 'PASS final camera']);
 assert.deepEqual(excerpt('timeout'), ['starting slow scene', 'last loaded ship']);
 assert.deepEqual(excerpt('plain'), ['context 3', 'context 4', 'context 5']);

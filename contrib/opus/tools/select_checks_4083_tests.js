@@ -7,7 +7,8 @@ const { checksForShard } = require('../../../tools/ci/select_checks');
 const { makePlan: localPlan } = require('./prepush_check');
 
 // Refs #4083. Compare both planners to the manifest, independently of filename conventions.
-const manifest = fs.readFileSync(path.join(__dirname, '../../../godot/tools/ci/godot_checks.txt'), 'utf8')
+const root = path.resolve(__dirname, '../../..');
+const manifest = fs.readFileSync(path.join(root, 'godot/tools/ci/godot_checks.txt'), 'utf8')
   .split(/\r?\n/).filter(line => line.startsWith('headless|')).map(line => line.split('|'));
 const distributed = manifest.filter(row => !row[2].startsWith('step:')).map(row => row[1]);
 const mainPlan = hostedPlan({ main: true, paths: ['godot/project.godot'], area: false }).outputs;
@@ -22,8 +23,8 @@ assert.equal(full.find(c => c.name === 'round_save_stress').args, '1 8 50 240');
 console.log('PASS full main and local coverage: ' + distributed.length + ' distributed, 8 separate workflow steps');
 
 const dependencies = [
-  ['tools/blender/kits/station/debris.py', 'assets/ships/test/station_look_3986_check.gd'],
-  ['tools/blender/kits/station/production_finish.py', 'assets/ships/test/station_look_3986_check.gd'],
+  ['tools/blender/kits/hegemony_station/debris.py', 'assets/ships/test/station_look_3986_check.gd'],
+  ['tools/blender/kits/hegemony_station/production_finish.py', 'assets/ships/test/station_look_3986_check.gd'],
   ['godot/campaign/data/campaign_tables.json', 'render/test/plan_ghost_2464_check.gd'],
   ['godot/campaign/data/campaign_tables.json', 'fx/test/hit_recipe_check.gd'],
   ['godot/music/music_player.gd', 'ui/test/front_end_test.gd'],
@@ -31,6 +32,8 @@ const dependencies = [
 ];
 function verifyDependencies(rows, extra = []) {
   const paths = [...new Set([...rows.map(([input]) => input), ...extra])];
+  for (const input of paths) assert(fs.existsSync(path.join(root, input)), 'missing input: ' + input);
+  for (const [, script] of rows) assert(fs.existsSync(path.join(root, 'godot', script)), 'missing check: godot/' + script);
   const hosted = hostedPlan({ paths, prHead: 'b'.repeat(40) }).outputs;
   assert(hosted.run_game, paths.join(', '));
   const names = hosted.game_mode === 'full' ? distributed.map(script => path.posix.basename(script, '.gd'))
@@ -42,6 +45,6 @@ function verifyDependencies(rows, extra = []) {
   }
 }
 for (const row of dependencies) verifyDependencies([row]);
-verifyDependencies(dependencies.slice(2), ['docs/notes.md']);
+verifyDependencies(dependencies.slice(2), ['docs/RYANS_BAR.md']);
 verifyDependencies(dependencies, ['tools/pc/jobs/publish_station.ps1']);
 console.log('PASS 6 producer dependencies and 2 mixed edits in hosted and local plans');

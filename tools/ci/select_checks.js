@@ -65,7 +65,7 @@ const a16HashedInputChanged = paths => paths.some(file => A16_HASHED_INPUTS.incl
 const TOOL_DIRS = ['tools/pc/', 'tools/colab/', 'tools/blender/', 'contrib/opus/tools/'];
 // station_look_3986_check builds both paths from KIT outside res://. Route them to
 // its ships group even on a tool-only diff, before deciding whether to waive Godot.
-const STATION_INPUTS = ['tools/blender/kits/station/debris.py', 'tools/blender/kits/station/production_finish.py'];
+const STATION_INPUTS = ['tools/blender/kits/hegemony_station/debris.py', 'tools/blender/kits/hegemony_station/production_finish.py'];
 const GAME_TOOLS = ['tools/blender/vfx/weapon_layers/', 'tools/pc/godot_check_profile.js', ...STATION_INPUTS];
 const docsOrToolsOnly = list => list.every(p => isDoc(p) ||
   (covers(TOOL_DIRS, p) && !covers(GAME_TOOLS, p) && !covers(A16_INPUTS, p)));

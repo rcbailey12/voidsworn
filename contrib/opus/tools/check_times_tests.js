@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseTimes, shardNames, parseLog, build } = require('./check_times');
+const { parseTimes, shardNames, parseLog, readJobLog, build } = require('./check_times');
 
 const list = [
   'headless|fx/test/a_check.gd|-|-|a',
@@ -35,6 +35,23 @@ const colored = [
   '  c_check: \x1b[33mSKIPPED\x1b[0m (8 s)',
 ].join('\r\n');
 assert.deepEqual([...parseLog(colored)], [['a_check', 23]], 'strip ANSI before matching passing checks');
+const titles = '\x1b]0;first title with spaces\x07  a_check: PASS (7 s)\n' +
+  '  b_check: \x1b]2;second title with spaces\x1b\\\x1b[32mPASS (9 s)\x1b[0m';
+assert.deepEqual([...parseLog(titles)], [['a_check', 7], ['b_check', 9]], 'strip OSC through BEL or ST');
+const endpoint = 'repos/example/project/actions/jobs/1/logs';
+const flagged = ['--allow-escape-sequences', endpoint];
+const requests = [];
+assert.equal(readJobLog(endpoint, args => {
+  requests.push(args);
+  if (args.length === 2) throw Object.assign(new Error('gh failed'), { stderr: 'unknown flag: --allow-escape-sequences\n' });
+  return colored;
+}), colored);
+assert.deepEqual(requests, [flagged, [endpoint]], 'older gh retries without the unsupported option');
+assert.equal(readJobLog(endpoint, args => { assert.deepEqual(args, flagged); return titles; }), titles);
+assert.throws(() => readJobLog(endpoint, args => {
+  assert.deepEqual(args, flagged);
+  throw new Error('HTTP 403');
+}), /HTTP 403/, 'other failures must propagate without retry');
 
 const oldTimes = parseTimes('# header\na_check 4\nc_check 7\nc_check 8\nzombie_check 3\n');
 assert.equal(oldTimes.get('c_check'), 8, 'later line wins, as in run_checks.sh');
