@@ -2467,14 +2467,81 @@ function Clear-ClosedJobOutputs($dryRun, $mirror, $limit) {
     }
   }
 }
-function Test-LiveBuildGodot($godotDir) {
+function Read-LiveBuildGodotManifests($godotDir) {
   $dir = Get-Item -LiteralPath $godotDir -Force -ErrorAction SilentlyContinue
-  if ($dir -isnot [IO.DirectoryInfo] -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
-  foreach ($rel in @('assets/ships/manifest.json', 'gen/manifest.json')) {
-    $file = Get-Item -LiteralPath (Join-Path $godotDir $rel) -Force -ErrorAction SilentlyContinue
-    if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  if ($dir -isnot [IO.DirectoryInfo] -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+  $parsed = @{}
+  foreach ($pair in @(@('Asset', 'assets/ships/manifest.json'), @('Gen', 'gen/manifest.json'))) {
+    $file = Get-Item -LiteralPath (Join-Path $godotDir $pair[1]) -Force -ErrorAction SilentlyContinue
+    if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+    try {
+      $obj = ([IO.File]::ReadAllText($file.FullName)) | ConvertFrom-Json -ErrorAction Stop
+      if ($null -eq $obj) { return $null }
+      $parsed[$pair[0]] = $obj
+    } catch { return $null }
   }
-  return $true
+  return $parsed
+}
+function Test-LiveBuildGodot($godotDir) {
+  return ($null -ne (Read-LiveBuildGodotManifests $godotDir))
+}
+function Assert-Stage7RemnantSafeToPrune($godotDir, $dir, $liveManifests) {
+  if ($null -eq $liveManifests) { throw 'live build\godot manifests missing, linked, or unreadable' }
+  $incomingPath = Join-Path $dir.FullName 'incoming'
+  if ([IO.Directory]::Exists($incomingPath)) {
+    $incInfo = Get-Item -LiteralPath $incomingPath -Force
+    Assert-PlainDirectory $incInfo
+    foreach ($child in $incInfo.EnumerateFileSystemInfos()) {
+      throw "stage7 incoming/ still contains staged entries ($($child.Name))"
+    }
+  }
+  $stagedManifest = Join-Path $dir.FullName 'manifest.json'
+  if ((Test-Path -LiteralPath $stagedManifest)) {
+    throw 'stage7 staged manifest.json still present (incomplete install)'
+  }
+  $failedPath = Join-Path $dir.FullName 'failed'
+  if ([IO.Directory]::Exists($failedPath)) {
+    $failInfo = Get-Item -LiteralPath $failedPath -Force
+    Assert-PlainDirectory $failInfo
+    foreach ($child in $failInfo.EnumerateFileSystemInfos()) {
+      throw "stage7 failed/ still contains rollback recovery entries ($($child.Name))"
+    }
+  }
+  $prevPath = Join-Path $dir.FullName 'previous'
+  if ([IO.Directory]::Exists($prevPath)) {
+    $prevInfo = Get-Item -LiteralPath $prevPath -Force
+    Assert-PlainDirectory $prevInfo
+    $prevHulls = @($prevInfo.EnumerateDirectories())
+    $hasPrevScene = [IO.File]::Exists((Join-Path $prevInfo.FullName 'ship.scn'))
+    if ($hasPrevScene -and -not $prevHulls.Count) {
+      throw 'stage7 previous/ship.scn has no matching previous hull folder'
+    }
+    $shipsMap = if ($liveManifests.Asset.PSObject.Properties['ships']) { $liveManifests.Asset.ships } else { $liveManifests.Asset }
+    foreach ($prevHull in $prevHulls) {
+      Assert-PlainDirectory $prevHull
+      $code = $prevHull.Name
+      $liveShipPath = Join-Path $godotDir "assets/ships/$code"
+      $liveShipItem = Get-Item -LiteralPath $liveShipPath -Force -ErrorAction SilentlyContinue
+      if ($liveShipItem -isnot [IO.DirectoryInfo] -or ($liveShipItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "live ship folder missing for previous/$code (recovery copy kept)"
+      }
+      $hasLiveFile = $false
+      foreach ($f in $liveShipItem.EnumerateFiles()) { $hasLiveFile = $true; break }
+      if (-not $hasLiveFile) {
+        throw "live ship folder is empty for previous/$code (recovery copy kept)"
+      }
+      if ($null -eq $shipsMap -or $null -eq $shipsMap.PSObject.Properties[$code]) {
+        throw "live assets/ships/manifest.json missing entry for previous/$code (recovery copy kept)"
+      }
+      if ($hasPrevScene) {
+        $liveScenePath = Join-Path $godotDir "gen/ships/$code.scn"
+        $liveSceneItem = Get-Item -LiteralPath $liveScenePath -Force -ErrorAction SilentlyContinue
+        if ($liveSceneItem -isnot [IO.FileInfo] -or ($liveSceneItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+          throw "live scene gen/ships/$code.scn missing for previous/$code (recovery copy kept)"
+        }
+      }
+    }
+  }
 }
 function Open-ShipInstallLock($godotDir, $dryRun) {
   $lockPath = Join-Path $godotDir '.stage7.lock'
@@ -2528,16 +2595,34 @@ function Close-ShipInstallLock($handle) {
   try { if ($handle.Locked) { $handle.Stream.Unlock(0, 1) } } catch {}
   try { $handle.Stream.Dispose() } catch {}
 }
-function Get-ReplacedHullCode([string]$dirName, [string[]]$ownerHulls) {
-  foreach ($hull in ($ownerHulls | Sort-Object Length -Descending)) {
-    if ($dirName.StartsWith($hull + '_', [StringComparison]::OrdinalIgnoreCase)) {
+function Read-ReplacedOwnerState($repDir) {
+  $ownerHulls = [Collections.Generic.List[string]]::new()
+  $ownerProtected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach ($f in $repDir.EnumerateFiles('*.owner')) {
+    if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      throw "owner marker is a reparse point: $($f.Name)"
+    }
+    $hull = $f.Name.Substring(0, $f.Name.Length - 6)
+    if (-not $hull) { throw "invalid owner marker name: $($f.Name)" }
+    $ownerHulls.Add($hull)
+    $target = Read-DeepFile $f.FullName
+    if (-not $target) { throw "owner marker is empty: $($f.Name)" }
+    $null = $ownerProtected.Add([IO.Path]::GetFullPath($target).TrimEnd('\', '/'))
+  }
+  return @{ Hulls = @($ownerHulls); Protected = $ownerProtected }
+}
+function Get-ReplacedHullCode([string]$dirName, [string[]]$knownHulls) {
+  $stampTail = '\A(?:[1-9][0-9]{2,5}_)?20[0-9]{6}(?:_[0-9]{6})?(?:_[A-Za-z0-9-]+)?\z'
+  foreach ($hull in ($knownHulls | Sort-Object Length -Descending)) {
+    if ($hull -and $dirName.StartsWith($hull + '_', [StringComparison]::OrdinalIgnoreCase)) {
       $rest = $dirName.Substring($hull.Length + 1)
-      if ($rest -cmatch '\A(?:[1-9][0-9]{2,5}_)?20[0-9]{6}(?:_[0-9]{6})?(?:_[A-Za-z0-9-]+)?\z') {
+      if ($rest -cmatch $stampTail) {
         return $hull
       }
     }
   }
-  if ($dirName -cmatch '\A([A-Za-z][A-Za-z0-9_]*?)(?:_[1-9][0-9]{2,5})?_(20[0-9]{6}(?:_[0-9]{6})?(?:_[A-Za-z0-9-]+)?)\z') {
+  # Strict Voidsworn ship/station hull code grammar only (rejects arbitrary names like manual_keep_20260101).
+  if ($dirName -cmatch '\A([A-Z][0-9]{1,2}[a-z]?(?:_[a-z])?(?:_[0-9]{2})?|station_[a-z0-9_]+|(?:voidsworn|corsair|ithar|deathless|hegemony|chorus|sunward|hullbreakers|glasswrights|eclipse|meridian)_[A-Za-z0-9]+|d_[a-z][a-z0-9_]+)(?:_[1-9][0-9]{2,5})?_(20[0-9]{6}(?:_[0-9]{6})?(?:_[A-Za-z0-9-]+)?)\z') {
     return $Matches[1]
   }
   return $null
@@ -2553,11 +2638,13 @@ function Clear-LaneToolsSource($dryRun, $limit) {
     catch { Log "kept lane_tools_source (lane_tools_refresh.lock unavailable: $($_.Exception.Message))"; return }
     $activePrefix = ''
     $curFile = Join-Path $root 'tools_live/current.txt'
-    if ([IO.File]::Exists($curFile)) {
-      try {
-        $ver = Read-DeepFile $curFile
-        if ($ver -cmatch '\A[0-9a-f]{12}\z') { $activePrefix = $ver }
-      } catch {}
+    if ((Test-Path -LiteralPath $curFile) -or [IO.File]::Exists($curFile)) {
+      # Fail closed: if current.txt exists but is locked, linked, or malformed, keep all snapshots.
+      $ver = Read-DeepFile $curFile
+      if ($ver -cnotmatch '\A[0-9a-f]{12}\z') {
+        throw "tools_live/current.txt is invalid: '$ver'"
+      }
+      $activePrefix = $ver
     }
     $snapshots = [Collections.Generic.List[IO.DirectoryInfo]]::new()
     $zips = [Collections.Generic.List[IO.FileInfo]]::new()
@@ -2577,6 +2664,7 @@ function Clear-LaneToolsSource($dryRun, $limit) {
     $processes = Get-CommandLines
     $sortedSnaps = @($snapshots | Sort-Object @{Expression={$_.LastWriteTimeUtc};Descending=$true}, @{Expression={$_.Name};Descending=$true})
     for ($i = 3; $i -lt $sortedSnaps.Count; $i++) {
+      Step-JanitorGpu
       if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
       $dir = $sortedSnaps[$i]
       try {
@@ -2592,7 +2680,10 @@ function Clear-LaneToolsSource($dryRun, $limit) {
         if (-not $dryRun) {
           if (Cleanup-Paused) { Log 'lane_tools_source stopped: PC pause is active'; return }
           Assert-NoLinkedChildren $dir.FullName
-          Remove-CleanupDirectory $dir
+          # Atomic rename out of the trusted <tree>-crlf2 name before deleting so a locked file never leaves a partial snapshot.
+          $quarantine = Join-Path $sourceRoot ('export-' + [guid]::NewGuid().ToString('N'))
+          [IO.Directory]::Move($dir.FullName, $quarantine)
+          Remove-CleanupDirectory (Get-Item -LiteralPath $quarantine -Force)
         }
         Add-WouldFree $stats
         Log "lane_tools_source $(if ($dryRun) { 'would remove' } else { 'removed' }) snapshot $($dir.FullName) ($(Format-CleanupSize $stats); keep newest 3)"
@@ -2600,6 +2691,7 @@ function Clear-LaneToolsSource($dryRun, $limit) {
     }
     $sortedZips = @($zips | Sort-Object @{Expression={$_.LastWriteTimeUtc};Descending=$true}, @{Expression={$_.Name};Descending=$true})
     for ($i = 3; $i -lt $sortedZips.Count; $i++) {
+      Step-JanitorGpu
       if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
       $file = $sortedZips[$i]
       try {
@@ -2619,6 +2711,7 @@ function Clear-LaneToolsSource($dryRun, $limit) {
       } catch { Log "kept lane_tools_source zip $($file.FullName) ($($_.Exception.Message))" }
     }
     foreach ($dir in ($staleStages | Sort-Object LastWriteTimeUtc)) {
+      Step-JanitorGpu
       if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
       try {
         Assert-PlainDirectory $dir
@@ -2643,19 +2736,20 @@ function Clear-LaneToolsSource($dryRun, $limit) {
 function Clear-BuildGodotStage7Remnants($dryRun, $limit) {
   $godotDir = Join-Path $root 'build/godot'
   if (-not [IO.Directory]::Exists($godotDir)) { return }
-  $installLock = $null
   try {
-    if (-not (Test-LiveBuildGodot $godotDir)) {
+    $liveManifests = Read-LiveBuildGodotManifests $godotDir
+    if ($null -eq $liveManifests) {
       Log "kept build\godot stage7 remnants (live build\godot manifests missing or linked)"
       return
     }
-    try { $installLock = Open-ShipInstallLock $godotDir $dryRun }
-    catch { Log "kept build\godot stage7 remnants ($($_.Exception.Message))"; return }
     $dirInfo = Get-Item -LiteralPath $godotDir -Force
     $processes = Get-CommandLines
+    # Measure and pre-check candidates before acquiring .stage7.lock so ship installers are not blocked during scans.
     foreach ($dir in @($dirInfo.EnumerateDirectories('.stage7-replaced-*') | Sort-Object LastWriteTimeUtc)) {
+      Step-JanitorGpu
       if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
       if ($dir.Name -cnotmatch '\A\.stage7-replaced-[A-Za-z0-9_.-]+\z') { continue }
+      $installLock = $null
       try {
         Assert-PlainDirectory $dir
         if (Get-BoardKeepReason $dir.FullName) { Log "kept stage7 remnant $($dir.FullName) (on the Board keep list)"; continue }
@@ -2666,6 +2760,10 @@ function Clear-BuildGodotStage7Remnants($dryRun, $limit) {
           Log "kept stage7 remnant $($dir.FullName) (written within 24 hours)"
           continue
         }
+        Assert-Stage7RemnantSafeToPrune $godotDir $dir $liveManifests
+        $installLock = Open-ShipInstallLock $godotDir $dryRun
+        $liveNow = Read-LiveBuildGodotManifests $godotDir
+        Assert-Stage7RemnantSafeToPrune $godotDir $dir $liveNow
         if (-not $dryRun) {
           if (Cleanup-Paused) { Log 'stage7 remnants stopped: PC pause is active'; return }
           Assert-NoLinkedChildren $dir.FullName
@@ -2674,39 +2772,37 @@ function Clear-BuildGodotStage7Remnants($dryRun, $limit) {
         Add-WouldFree $stats
         Log "stage7 remnant $(if ($dryRun) { 'would remove' } else { 'removed' }): $($dir.FullName) ($(Format-CleanupSize $stats); >24h old)"
       } catch { Log "kept stage7 remnant $($dir.FullName) ($($_.Exception.Message))" }
+      finally { Close-ShipInstallLock $installLock }
     }
   } catch { Log "kept build\godot stage7 remnants ($($_.Exception.Message))" }
-  finally { Close-ShipInstallLock $installLock }
 }
 function Clear-BuildGodotReplaced($dryRun, $limit) {
   $godotDir = Join-Path $root 'build/godot'
   $replacedRoot = Join-Path $godotDir '_replaced'
   if (-not [IO.Directory]::Exists($replacedRoot)) { return }
-  $installLock = $null
   try {
-    if (-not (Test-LiveBuildGodot $godotDir)) {
+    $liveManifests = Read-LiveBuildGodotManifests $godotDir
+    if ($null -eq $liveManifests) {
       Log "kept build\godot\_replaced (live build\godot manifests missing or linked)"
       return
     }
-    try { $installLock = Open-ShipInstallLock $godotDir $dryRun }
-    catch { Log "kept build\godot\_replaced ($($_.Exception.Message))"; return }
     $repDir = Get-Item -LiteralPath $replacedRoot -Force
     Assert-PlainDirectory $repDir
-    $ownerHulls = [Collections.Generic.List[string]]::new()
-    $ownerProtected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($f in $repDir.EnumerateFiles('*.owner')) {
-      if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-      $hull = $f.Name.Substring(0, $f.Name.Length - 6)
-      if ($hull) { $ownerHulls.Add($hull) }
-      try {
-        $target = Read-DeepFile $f.FullName
-        if ($target) { $null = $ownerProtected.Add([IO.Path]::GetFullPath($target).TrimEnd('\', '/')) }
-      } catch {}
+    $ownerState = Read-ReplacedOwnerState $repDir
+    $knownHulls = [Collections.Generic.List[string]]::new()
+    foreach ($h in $ownerState.Hulls) { $knownHulls.Add($h) }
+    $shipsMap = if ($liveManifests.Asset.PSObject.Properties['ships']) { $liveManifests.Asset.ships } else { $liveManifests.Asset }
+    if ($null -ne $shipsMap) {
+      foreach ($p in $shipsMap.PSObject.Properties) {
+        if ($p.Name) { $knownHulls.Add($p.Name) }
+      }
     }
+    # Measure and group outside .stage7.lock so ship installers are not blocked while scanning rollback folders.
     $groups = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($dir in $repDir.EnumerateDirectories()) {
+      Step-JanitorGpu
       if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-      $hullCode = Get-ReplacedHullCode $dir.Name @($ownerHulls)
+      $hullCode = Get-ReplacedHullCode $dir.Name @($knownHulls)
       if (-not $hullCode) {
         Log "kept _replaced folder $($dir.FullName) (unrecognized rollback name)"
         continue
@@ -2725,13 +2821,15 @@ function Clear-BuildGodotReplaced($dryRun, $limit) {
       $ordered = @($groups[$hullKey] | Sort-Object @{Expression={$_.Latest};Descending=$true}, @{Expression={$_.Dir.Name};Descending=$true})
       if ($ordered.Count -le 1) { continue }
       for ($i = 1; $i -lt $ordered.Count; $i++) {
+        Step-JanitorGpu
         if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
         $row = $ordered[$i]
         $dir = $row.Dir
+        $installLock = $null
         try {
           Assert-PlainDirectory $dir
           $normPath = [IO.Path]::GetFullPath($dir.FullName).TrimEnd('\', '/')
-          if ($ownerProtected.Contains($normPath)) {
+          if ($ownerState.Protected.Contains($normPath)) {
             Log "kept _replaced rollback $($dir.FullName) (referenced by owner marker)"
             continue
           }
@@ -2743,6 +2841,14 @@ function Clear-BuildGodotReplaced($dryRun, $limit) {
             Log "kept _replaced rollback $($dir.FullName) (within 7-day retention window)"
             continue
           }
+          # Take .stage7.lock briefly around final fail-closed owner verification and removal.
+          $installLock = Open-ShipInstallLock $godotDir $dryRun
+          if ($null -eq (Read-LiveBuildGodotManifests $godotDir)) { throw 'live build\godot manifests missing or unreadable' }
+          $ownerNow = Read-ReplacedOwnerState $repDir
+          if ($ownerNow.Protected.Contains($normPath)) {
+            Log "kept _replaced rollback $($dir.FullName) (referenced by owner marker)"
+            continue
+          }
           if (-not $dryRun) {
             if (Cleanup-Paused) { Log '_replaced rollback cleanup stopped: PC pause is active'; return }
             Assert-NoLinkedChildren $dir.FullName
@@ -2751,10 +2857,10 @@ function Clear-BuildGodotReplaced($dryRun, $limit) {
           Add-WouldFree $stats
           Log "_replaced rollback $(if ($dryRun) { 'would remove' } else { 'removed' }): $($dir.FullName) ($(Format-CleanupSize $stats); hull $hullKey >7d old, keeping newest $($ordered[0].Dir.Name))"
         } catch { Log "kept _replaced rollback $($dir.FullName) ($($_.Exception.Message))" }
+        finally { Close-ShipInstallLock $installLock }
       }
     }
   } catch { Log "kept build\godot\_replaced ($($_.Exception.Message))" }
-  finally { Close-ShipInstallLock $installLock }
 }
 function Test-SlotLeftoverEmptyOrScratch($dir, $files) {
   if (-not $files.Count) { return 'empty leftover folder >48h old' }
@@ -2774,11 +2880,17 @@ function Assert-SlotLeftoverRelayed($dir, $files, $mirror, $dryRun, [ref]$relayL
   $places = @(Get-AttemptRelayPlaces $dir $dir.Name $mirror | Where-Object { $_.Locator })
   if (-not $places.Count) { throw 'un-relayed outputs (no verified relay receipt)' }
   $place = $places[0]
-  $receiptFile = Get-Item -LiteralPath (Join-Path $dir.FullName $place.Locator) -Force
+  if ($place.Locator -cmatch '[\\/]') { throw "unexpected nested relay receipt path: $($place.Locator)" }
+  $receiptPath = Join-Path $dir.FullName $place.Locator
+  $receiptFile = Get-Item -LiteralPath $receiptPath -Force -ErrorAction Stop
+  if ($receiptFile -isnot [IO.FileInfo] -or ($receiptFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "relay receipt is not a plain file: $($place.Locator)"
+  }
   if ($receiptFile.LastWriteTimeUtc -ge $now.AddHours(-48)) { throw 'relay receipt is not older than 48 hours' }
+  # Exclude ONLY the single validated root receipt file itself; every other file (including source.json or extra notes) must be proven on the relay.
   $payloadFiles = @($files | Where-Object {
     $rel = $_.FullName.Substring($dir.FullName.Length + 1).Replace('\', '/')
-    $rel -cnotin @('relay_receipt.txt', 'relay_found.txt', 'source.json')
+    $rel -cne $place.Locator
   })
   if (-not $payloadFiles.Count) { throw 'relay receipt names no leftover files' }
   if (@($payloadFiles | Where-Object { $_.FullName -match '[\r\n]' }).Count) { throw 'leftover path contains a newline' }
@@ -2807,6 +2919,7 @@ function Clear-SlotBoundedRetention($dryRun, $mirror, $limit) {
   $processes = Get-CommandLines
   # 1. GPU/CPU slot leftovers_* (>48h post-relay-receipt or explicitly empty/stale scratch)
   foreach ($slot in (Get-DeepChildren $slotsRoot '\Aslot_(?:gpu_[0-9]+|cpu)\z')) {
+    Step-JanitorGpu
     if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
     $leftovers = @(Get-DeepChildren $slot.FullName '\Aleftovers_[A-Za-z0-9_-]+\z')
     if (-not $leftovers.Count) { continue }
@@ -2820,6 +2933,7 @@ function Clear-SlotBoundedRetention($dryRun, $mirror, $limit) {
       Assert-NoProcessUses $slot $processes
       Assert-NoCleanupScriptReference $root @($slot) @($slot.FullName) $processes
       foreach ($dir in ($leftovers | Sort-Object LastWriteTimeUtc)) {
+        Step-JanitorGpu
         if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { break }
         $relayLock = $null
         try {
@@ -2864,6 +2978,7 @@ function Clear-SlotBoundedRetention($dryRun, $mirror, $limit) {
       if (-not $dryRun) { $payloadLock = Open-PayloadLock $payloadPool 0 }
       elseif ([IO.File]::Exists($lockPath)) { $payloadLock = [IO.File]::Open($lockPath, 'Open', 'Read', 'None') }
       foreach ($file in @($poolDir.EnumerateFiles() | Sort-Object LastWriteTimeUtc)) {
+        Step-JanitorGpu
         if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { break }
         if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
         if ($file.Name -cnotmatch '\A[0-9a-f]{64}(?:-[0-9]+)?\.bin\z') { continue }
@@ -2887,47 +3002,12 @@ function Clear-SlotBoundedRetention($dryRun, $mirror, $limit) {
     } catch { Log "kept slots\shared_payloads ($($_.Exception.Message))" }
     finally { if ($payloadLock) { $payloadLock.Dispose() } }
   }
-  # 3. Stale idle slots\shared_godot (>7d idle with no active slot lock)
-  $sgPool = Get-SharedImportRoot $root
-  if ([IO.Directory]::Exists($sgPool)) {
-    $sgGate = $null
-    try {
-      $sgDir = Get-Item -LiteralPath $sgPool -Force
-      Assert-PlainDirectory $sgDir
-      Assert-NoActiveSlotLocks $slotsRoot $dryRun
-      $sgLockPath = Assert-PayloadPath $sgPool '.lock'
-      if (-not $dryRun) { $sgGate = Open-PayloadLock $sgPool 0 }
-      elseif ([IO.File]::Exists($sgLockPath)) { $sgGate = [IO.File]::Open($sgLockPath, 'Open', 'Read', 'None') }
-      $queuedPins = Get-QueuedSharedGodotPins $root ''
-      foreach ($dir in @($sgDir.EnumerateDirectories() | Sort-Object LastWriteTimeUtc)) {
-        if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { break }
-        if ($dir.Name -cnotmatch '\A(?:(?:import|render|stage)-([0-9a-f]{40})-[0-9a-f]{32,64}|fleet-(?:[0-9a-f]{64}|stage-[0-9a-f]{32}))\z') { continue }
-        $pin = $Matches[1]
-        if ($pin -and ($queuedPins | Where-Object { $pin.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { continue }
-        try {
-          Assert-PlainDirectory $dir
-          if (Get-BoardKeepReason $dir.FullName) { continue }
-          Assert-NoProcessUses $dir $processes
-          Assert-NoCleanupScriptReference $root @($dir) @($sgPool) $processes
-          $stats = Measure-CleanupDirectory $dir -Snapshot:(-not $dryRun)
-          if ($dir.LastWriteTimeUtc -ge $now.AddDays(-7) -or $stats.Latest -ge $now.AddDays(-7)) { continue }
-          if (-not $dryRun) {
-            if (Cleanup-Paused) { Log 'shared_godot idle cleanup stopped: PC pause is active'; return }
-            Assert-NoActiveSlotLocks $slotsRoot $false
-            Assert-CleanupSnapshot $dir $stats
-            if ($pin -and ((Get-QueuedSharedGodotPins $root '') | Where-Object { $pin.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { continue }
-            Remove-CleanupDirectory $dir $root
-          }
-          Add-WouldFree $stats
-          Log "shared Godot idle $(if ($dryRun) { 'would remove' } else { 'removed' }): $($dir.Name) ($(Format-CleanupSize $stats); >7d idle, no active slot locks)"
-        } catch { Log "kept shared Godot idle $($dir.Name) ($($_.Exception.Message))" }
-      }
-    } catch { Log "kept slots\shared_godot idle ($($_.Exception.Message))" }
-    finally { if ($sgGate) { $sgGate.Dispose() } }
-  }
+  # 3. Unified slots\shared_godot retention runs via Clear-SharedGodotCache (preserving mirror main, all queue/queue_b pins,
+  # active fleet identity, and active slot locks with atomic rename-before-delete).
 }
 function Clear-QueueLogs($dryRun, $limit) {
   $processes = Get-CommandLines
+  $terminalStatuses = @('done', 'failed', 'job_error', 'canceled', 'cancelled', 'stopped', 'timeout', 'timed_out', 'passed', 'completed')
   foreach ($queueName in @('queue', 'queue_b')) {
     $qDir = Join-Path $root $queueName
     $logsDir = Join-Path $qDir 'logs'
@@ -2936,42 +3016,68 @@ function Clear-QueueLogs($dryRun, $limit) {
       $dirInfo = Get-Item -LiteralPath $logsDir -Force
       Assert-PlainDirectory $dirInfo
       $activeBats = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-      foreach ($sub in @('', 'running', 'parallel', 'parked')) {
+      foreach ($sub in @('', 'running', 'parallel', 'parked', 'dispatch', 'prepare')) {
         $checkDir = if ($sub) { Join-Path $qDir $sub } else { $qDir }
         if (-not [IO.Directory]::Exists($checkDir)) { continue }
         $subInfo = Get-Item -LiteralPath $checkDir -Force
         if ($subInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
         foreach ($bat in $subInfo.EnumerateFiles('*.bat')) { $null = $activeBats.Add($bat.Name) }
       }
-      $jobLogs = [Collections.Generic.List[object]]::new()
+      # Group by job stem (<job>.bat) so .bat.log and .bat.status.json count as ONE job pair (keep newest 200 completed pairs).
+      $groups = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
       foreach ($file in $dirInfo.EnumerateFiles()) {
         if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-        if ($file.Name -cmatch '\A(.+\.bat)\.(?:log|status\.json)\z') {
-          $jobLogs.Add([pscustomobject]@{ File = $file; JobBat = $Matches[1] })
+        if ($file.Name -cmatch '\A(.+\.bat)\.(log|status\.json)\z') {
+          $jobBat = $Matches[1]
+          $kind = $Matches[2]
+          if (-not $groups.ContainsKey($jobBat)) {
+            $groups[$jobBat] = [pscustomobject]@{ JobBat = $jobBat; LogFile = $null; StatusFile = $null; Latest = [DateTime]::MinValue }
+          }
+          $g = $groups[$jobBat]
+          if ($kind -ceq 'log') { $g.LogFile = $file } else { $g.StatusFile = $file }
+          if ($file.LastWriteTimeUtc -gt $g.Latest) { $g.Latest = $file.LastWriteTimeUtc }
         }
       }
-      $ordered = @($jobLogs | Sort-Object @{Expression={$_.File.LastWriteTimeUtc};Descending=$true}, @{Expression={$_.File.Name};Descending=$true})
-      for ($i = 200; $i -lt $ordered.Count; $i++) {
-        if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
-        $entry = $ordered[$i]
-        $file = $entry.File
-        if ($file.LastWriteTimeUtc -ge $now.AddDays(-14)) { continue }
-        if ($activeBats.Contains($entry.JobBat)) { continue }
+      $completedPairs = [Collections.Generic.List[object]]::new()
+      foreach ($g in $groups.Values) {
+        if ($activeBats.Contains($g.JobBat)) { continue }
+        if ($null -eq $g.StatusFile) { continue }
         try {
-          $statusPath = Join-Path $logsDir "$($entry.JobBat).status.json"
-          if ([IO.File]::Exists($statusPath)) {
-            $statusObj = (Read-DeepFile $statusPath) | ConvertFrom-Json -ErrorAction Stop
-            if ($statusObj.status -in @('running', 'queued', 'pending', 'starting', 'wip')) { continue }
+          $statusObj = (Read-DeepFile $g.StatusFile.FullName) | ConvertFrom-Json -ErrorAction Stop
+          if ($null -eq $statusObj) { continue }
+          if ($statusObj.PSObject.Properties['parked'] -and $statusObj.parked) { continue }
+          if ($statusObj.PSObject.Properties['target'] -and $statusObj.target -and ([string]$statusObj.target).StartsWith('parked/', [StringComparison]::OrdinalIgnoreCase)) { continue }
+          $st = if ($statusObj.PSObject.Properties['status'] -and $statusObj.status) { ([string]$statusObj.status).Trim().ToLowerInvariant() } else { '' }
+          if ($st -notin $terminalStatuses) { continue }
+          $completedPairs.Add($g)
+        } catch { continue }
+      }
+      $ordered = @($completedPairs | Sort-Object @{Expression={$_.Latest};Descending=$true}, @{Expression={$_.JobBat};Descending=$true})
+      for ($i = 200; $i -lt $ordered.Count; $i++) {
+        Step-JanitorGpu
+        if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
+        $pair = $ordered[$i]
+        if ($pair.Latest -ge $now.AddDays(-14)) { continue }
+        $pairFiles = @()
+        if ($null -ne $pair.LogFile) { $pairFiles += $pair.LogFile }
+        if ($null -ne $pair.StatusFile) { $pairFiles += $pair.StatusFile }
+        if (-not $pairFiles.Count) { continue }
+        try {
+          $totalBytes = 0L
+          foreach ($f in $pairFiles) {
+            if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked queue log file: $($f.Name)" }
+            if (Get-BoardKeepReason $f.FullName) { throw "on the Board keep list: $($f.Name)" }
+            Assert-NoProcessUses $f $processes
+            $totalBytes += [long]$f.Length
           }
-          if (Get-BoardKeepReason $file.FullName) { continue }
-          Assert-NoProcessUses $file $processes
           if (-not $dryRun) {
             if (Cleanup-Paused) { Log 'queue logs cleanup stopped: PC pause is active'; return }
-            [IO.File]::Delete($file.FullName)
+            # Delete .log before .status.json so an interrupted removal keeps the status record.
+            foreach ($f in $pairFiles) { [IO.File]::Delete($f.FullName) }
           }
-          Add-WouldFree @{ FreeBytes = [long]$file.Length }
-          Log "queue log $(if ($dryRun) { 'would remove' } else { 'removed' }): $($file.FullName) ($($file.Length) bytes; completed >14d old, keeping newest 200)"
-        } catch { Log "kept queue log $($file.FullName) ($($_.Exception.Message))" }
+          Add-WouldFree @{ FreeBytes = $totalBytes }
+          Log "queue log pair $(if ($dryRun) { 'would remove' } else { 'removed' }): $($pair.JobBat) ($($pairFiles.Count) file(s), $totalBytes bytes; completed >14d old, keeping newest 200 pairs)"
+        } catch { Log "kept queue log pair $($pair.JobBat) ($($_.Exception.Message))" }
       }
     } catch { Log "kept $queueName\logs ($($_.Exception.Message))" }
   }

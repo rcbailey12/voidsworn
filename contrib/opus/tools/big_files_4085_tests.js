@@ -110,7 +110,61 @@ try {
   assert.equal(r.status, 1, 'staged big file must fail under --include-worktree: ' + r.stdout + r.stderr);
   assert.match(r.stdout, /FAIL big file: docs\/staged_big\.bin/);
 
-  console.log('PASS big_files_4085_tests: HEAD baseline, unallowlisted refusal, ceiling growth refusal, burn-down pass, exempt roots, and worktree check verified');
+  // 3. Blobless partial clone (--filter=blob:none --no-checkout) with remote REMOVED:
+  //    proves zero promisor fetches, <5s completion, and still catches locally committed/materialized big files!
+  const blobSrc = path.join(tmp, 'blob-src');
+  const blobDst = path.join(tmp, 'blob-dst');
+  fs.mkdirSync(blobSrc, { recursive: true });
+  const gitIn = (cwd, ...args) => {
+    const res = run('git', ['-C', cwd, '-c', 'commit.gpgsign=false', ...args], { env: gitEnv });
+    assert.equal(res.status, 0, 'git ' + args.join(' ') + ': ' + res.stdout + res.stderr);
+    return res.stdout.trim();
+  };
+  gitIn(blobSrc, 'init', '-q', '-b', 'main');
+  const putSrc = (rel, buf) => {
+    const full = path.join(blobSrc, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, buf);
+  };
+  putSrc('docs/shots/remote_only.bin', Buffer.alloc(2 * MB + 8192, 9));
+  putSrc('docs/small.md', 'hello\n');
+  putSrc('godot/ship.glb', Buffer.alloc(3 * MB, 8));
+  gitIn(blobSrc, 'add', '.');
+  gitIn(blobSrc, 'commit', '-qm', 'remote base');
+  gitIn(blobSrc, 'config', 'uploadpack.allowFilter', 'true');
+
+  const srcUrl = 'file:///' + blobSrc.replace(/\\/g, '/');
+  const cloneRes = run('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', srcUrl, blobDst], { env: gitEnv });
+  assert.equal(cloneRes.status, 0, cloneRes.stdout + cloneRes.stderr);
+  // Delete the remote completely so ANY promisor fetch would fail immediately!
+  fs.rmSync(blobSrc, { recursive: true, force: true });
+
+  const blobAllow = path.join(tmp, 'blob-allowlist.json');
+  fs.writeFileSync(blobAllow, JSON.stringify({
+    note: 'blobless fixture',
+    limitBytes: 2 * MB,
+    exemptPrefixes: ['godot/', 'assets/'],
+    files: { 'docs/shots/remote_only.bin': 2 * MB + 8192 },
+  }, null, 2) + '\n');
+
+  const t0 = Date.now();
+  const blobPass = run(process.execPath, [BIG_FILES, '--root', blobDst, '--allowlist', blobAllow], { env: gitEnv });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(blobPass.status, 0, 'blobless clone with deleted remote must pass with zero promisor fetches:\n' + blobPass.stdout + blobPass.stderr);
+  assert(elapsedMs < 5000, `blobless scan took ${elapsedMs} ms (must be <5000 ms)`);
+  assert.match(blobPass.stdout, /unmaterialized promisor blobs skipped/, blobPass.stdout);
+
+  // Committing a new local >2 MB unallowlisted file on the blobless clone MUST still fail (without fetching remote blobs).
+  const newBig = path.join(blobDst, 'docs/new_local_big.bin');
+  fs.mkdirSync(path.dirname(newBig), { recursive: true });
+  fs.writeFileSync(newBig, Buffer.alloc(2 * MB + 512, 11));
+  gitIn(blobDst, 'add', 'docs/new_local_big.bin');
+  gitIn(blobDst, 'commit', '-qm', 'add local big file on blobless clone');
+  const blobFail = run(process.execPath, [BIG_FILES, '--root', blobDst, '--allowlist', blobAllow], { env: gitEnv });
+  assert.equal(blobFail.status, 1, 'new local big file on blobless clone must fail:\n' + blobFail.stdout + blobFail.stderr);
+  assert.match(blobFail.stdout, /FAIL big file: docs\/new_local_big\.bin .*unallowlisted/);
+
+  console.log(`PASS big_files_4085_tests: HEAD baseline, unallowlisted refusal, ceiling growth refusal, burn-down pass, exempt roots, worktree check, and zero-promisor blobless clone (${elapsedMs} ms) verified`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

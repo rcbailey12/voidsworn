@@ -86,23 +86,76 @@ function failLine(v) {
   return 'FAIL big file: ' + safePath(v.path) + ' ' + formatMb(v.bytes) + ' MB (' + detail + ')';
 }
 
-function gitIn(cwd, args) {
-  return spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+function gitIn(cwd, args, opts = {}) {
+  const env = { ...process.env, ...(opts.env || {}), GIT_NO_LAZY_FETCH: '1' };
+  return spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+    ...opts,
+    env,
+  });
+}
+
+function resolveLocalBlobSizes(root, oids) {
+  const sizes = new Map();
+  if (!oids.length) return sizes;
+  // GIT_NO_LAZY_FETCH=1 guarantees zero promisor fetches on blobless (filter: blob:none) clones:
+  // locally present blobs return "<oid> blob <size>", unmaterialized remote blobs return "<oid> missing".
+  const r = gitIn(root, ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], {
+    input: oids.join('\n') + '\n',
+  });
+  if (r.status !== 0) {
+    throw new Error('git cat-file --batch-check failed: ' + String(r.stderr || r.error || '').trim().split(/\r?\n/)[0]);
+  }
+  for (const line of String(r.stdout || '').split(/\r?\n/)) {
+    if (!line) continue;
+    const m = /^([0-9a-f]{40})\s+blob\s+(\d+)$/.exec(line);
+    if (m) sizes.set(m[1], Number(m[2]));
+  }
+  return sizes;
 }
 
 function listHeadBlobs(root) {
-  const r = gitIn(root, ['ls-tree', '-r', '-l', '-z', 'HEAD']);
+  // Never pass -l to ls-tree: on blobless clones (filter: blob:none), ls-tree -l triggers
+  // promisor fetches for every unmaterialized blob across the whole repository.
+  const r = gitIn(root, ['ls-tree', '-r', '-z', 'HEAD']);
   if (r.status !== 0) {
     throw new Error('git ls-tree HEAD failed: ' + String(r.stderr || r.error || '').trim().split(/\r?\n/)[0]);
   }
-  const byPath = new Map();
+  let totalTracked = 0;
+  const nonExempt = [];
+  const uniqueOids = new Set();
   for (const rec of r.stdout.split('\0')) {
     if (!rec) continue;
-    const m = /^100\d+\s+blob\s+[0-9a-f]{40}\s+(\d+)\t(.+)$/.exec(rec);
+    const m = /^100\d+\s+blob\s+([0-9a-f]{40})\t(.+)$/.exec(rec);
     if (!m) continue;
-    byPath.set(normalizePath(m[2]), Number(m[1]));
+    totalTracked++;
+    const norm = normalizePath(m[2]);
+    if (isExempt(norm)) continue;
+    nonExempt.push({ path: norm, oid: m[1] });
+    uniqueOids.add(m[1]);
   }
-  return byPath;
+  const oidSizes = resolveLocalBlobSizes(root, Array.from(uniqueOids));
+  const byPath = new Map();
+  let skippedUnmaterialized = 0;
+  for (const item of nonExempt) {
+    if (oidSizes.has(item.oid)) {
+      byPath.set(item.path, oidSizes.get(item.oid));
+      continue;
+    }
+    const abs = path.join(root, item.path);
+    try {
+      const st = fs.lstatSync(abs);
+      if (st.isFile()) {
+        byPath.set(item.path, st.size);
+        continue;
+      }
+    } catch { /* sparse / unmaterialized on disk */ }
+    skippedUnmaterialized++;
+  }
+  return { byPath, totalTracked, skippedUnmaterialized };
 }
 
 function mergeWorkingTreeSizes(root, byPath) {
@@ -114,6 +167,7 @@ function mergeWorkingTreeSizes(root, byPath) {
     if (r.status !== 0) continue;
     for (const rel of r.stdout.split('\0').filter(Boolean)) {
       const norm = normalizePath(rel);
+      if (isExempt(norm)) continue;
       const abs = path.join(root, norm);
       try {
         const st = fs.lstatSync(abs);
@@ -125,16 +179,17 @@ function mergeWorkingTreeSizes(root, byPath) {
 
 function scanTree(root = ROOT, allowlistPath = DEFAULT_ALLOWLIST_PATH, { includeWorktree = false } = {}) {
   const allow = loadAllowlist(allowlistPath);
-  const byPath = listHeadBlobs(root);
+  const { byPath, totalTracked, skippedUnmaterialized } = listHeadBlobs(root);
   if (includeWorktree) mergeWorkingTreeSizes(root, byPath);
   const entries = [];
   for (const [p, bytes] of byPath.entries()) entries.push({ path: p, bytes });
   const big = findBig(entries);
   const violations = findViolations(entries, allow.files, allow.limitBytes);
   return {
-    totalTracked: entries.length,
+    totalTracked,
     trackedBig: big.length,
     allowlistCount: allow.count,
+    skippedUnmaterialized,
     violations,
   };
 }
@@ -176,15 +231,18 @@ function selfTest() {
   if (fl !== 'FAIL big file: docs/shots/new.png 3.00 MB (unallowlisted; limit 2.00 MB)') { bad++; console.log('FAIL failLine: ' + fl); }
 
   let repoChecked = 0;
+  let repoSkipped = 0;
   if (fs.existsSync(DEFAULT_ALLOWLIST_PATH) && gitIn(ROOT, ['rev-parse', '--verify', 'HEAD']).status === 0) {
     const res = scanTree(ROOT, DEFAULT_ALLOWLIST_PATH);
     repoChecked = res.trackedBig;
+    repoSkipped = res.skippedUnmaterialized;
     for (const v of res.violations) { bad++; console.log(failLine(v)); }
   }
 
   const total = cases.length + allowCases.length + 2;
   if (bad) { console.log('FAIL big_files self-test: ' + bad + ' problem(s)'); return 1; }
-  console.log('PASS big_files self-test: ' + total + ' unit cases, HEAD clean (' + repoChecked + ' allowlisted baseline files)');
+  const skipNote = repoSkipped ? ', ' + repoSkipped + ' unmaterialized promisor blobs skipped' : '';
+  console.log('PASS big_files self-test: ' + total + ' unit cases, HEAD clean (' + repoChecked + ' allowlisted baseline files' + skipNote + ')');
   return 0;
 }
 
@@ -209,7 +267,8 @@ function main(argv = process.argv.slice(2)) {
     console.log('FAIL big_files: ' + res.violations.length + ' violation(s) over ' + formatMb(LIMIT_BYTES) + ' MB outside godot/ and assets/');
     return 1;
   }
-  console.log('PASS big_files: 0 unallowlisted or grown files over ' + formatMb(LIMIT_BYTES) + ' MB (' + res.trackedBig + ' baseline allowlisted)');
+  const skipNote = res.skippedUnmaterialized ? ', ' + res.skippedUnmaterialized + ' unmaterialized promisor blobs skipped' : '';
+  console.log('PASS big_files: 0 unallowlisted or grown files over ' + formatMb(LIMIT_BYTES) + ' MB (' + res.trackedBig + ' baseline allowlisted' + skipNote + ')');
   return 0;
 }
 

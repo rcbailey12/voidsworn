@@ -73,7 +73,7 @@
 #   survey                                     read only: every job attempt and ship clone under voidsworn_test with its
 #                                              size and what the rules above would do with it. Deletes nothing.
 # Nothing else is deleted. Test settings (helper_clone's): PC_TEST_HELPER=1, PC_TEST_HELPER_VT, PC_TEST_SOURCE, PC_TEST_REALU.
-param([Parameter(Mandatory)][ValidateSet('disk_guard', 'disk_release', 'live', 'bundle', 'watchdog', 'provenance', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotquarantinetrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport', 'attemptimport')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('disk_guard', 'disk_release', 'live', 'bundle', 'watchdog', 'checkpin', 'provenance', 'checkout', 'tracked', 'shipcheck', 'hashes', 'shiprecord', 'dropcheckouts', 'dropwait', 'dropjobs', 'relayfind', 'dropcache', 'droprepo', 'survey', 'slot', 'slotcompare', 'slothold', 'slotrelease', 'slotcheck', 'slotdropcache', 'slotrehabilitate', 'slotqueuecheck', 'slotqueuesweep', 'slotqueueheal', 'slotqueuefailed', 'slotleftovertrim', 'slotquarantinetrim', 'slotgpuend', 'worldcache', 'slotpayloads', 'slotwrite', 'slotimport', 'attemptimport')][string]$Action,
       [string]$A = '', [string]$B = '', [string]$C = '', [string]$D = '', [string]$Folder = '', [scriptblock]$PrepareSlot,
       [string[]]$Paths, [string[]]$Evidence)
 . (Join-Path (Split-Path -Parent $PSScriptRoot) 'runner_common.ps1') publication-library
@@ -105,6 +105,93 @@ $relay2Mirror = Join-Path $vt 'relay2-mirror.git'
 $relay2Source = 'https://github.com/rcbailey12/voidsworn-relay-2'
 if ($test) { $relay2Source = $env:PC_TEST_RELAY2_SOURCE }
 $relayPattern = '(?:board|relay2?)/pc-out-[A-Za-z0-9._-]+'
+function Test-PreparedToolsVersionValue([string]$Version) {
+  return ([bool]$Version -and $Version -cmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z' -and -not $Version.EndsWith('.') -and -not $Version.Contains('..'))
+}
+function Read-VerifiedToolsLiveBundle([string]$Version) {
+  if (-not $Version) { throw 'PC_PREPARED_TOOLS_VERSION is not set; refusing to drift to tools_live/current.txt' }
+  if (-not (Test-PreparedToolsVersionValue $Version)) { throw "invalid PC_PREPARED_TOOLS_VERSION: $Version" }
+  $live = Join-Path $vt 'tools_live'
+  $verDir = Join-Path $live $Version
+  $pcDir = Join-Path $verDir 'pc'
+  $hashFile = Join-Path $verDir 'hashes.txt'
+  foreach ($p in @($live, $verDir, $pcDir)) {
+    $item = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+    if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "verified tools_live version folder is missing or linked: $p"
+    }
+  }
+  $hfItem = Get-Item -LiteralPath $hashFile -Force -ErrorAction SilentlyContinue
+  if ($hfItem -isnot [IO.FileInfo] -or ($hfItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "tools_live hashes.txt is missing or linked: $hashFile"
+  }
+  $listed = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach ($line in [IO.File]::ReadAllLines($hashFile)) {
+    if (-not $line.Trim()) { continue }
+    if ($line -cnotmatch '\A([0-9a-f]{64})  (\S+)\z') { throw "invalid hashes.txt line in $hashFile" }
+    $listed[$Matches[2].Replace('/', '\')] = $Matches[1]
+  }
+  foreach ($req in @('tmo.bat', 'run_timeout.ps1', 'jobs\opus_job_head.bat', 'jobs\opus_job_head.ps1')) {
+    if (-not $listed.ContainsKey($req)) { throw "hashes.txt in tools_live/$Version does not list $req" }
+  }
+  foreach ($rel in $listed.Keys) {
+    $targetFile = Join-Path $pcDir $rel.Replace('\', $sep)
+    $fItem = Get-Item -LiteralPath $targetFile -Force -ErrorAction SilentlyContinue
+    if ($fItem -isnot [IO.FileInfo] -or ($fItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "hashed tools file missing or linked: $targetFile"
+    }
+    if ((Hash $targetFile) -cne $listed[$rel]) {
+      throw "hashed tools file mismatch in tools_live/$Version`: $rel"
+    }
+  }
+  return @{ Version = $Version; HashesSha = (Hash $hashFile); VerifiedFiles = $listed.Count }
+}
+function Write-WrapperProvenanceFile([string]$ReceiptPath, [string]$GameSha, [string]$Label, [string]$ToolsSource = 'PC_PREPARED_TOOLS_VERSION') {
+  if ($GameSha -cnotmatch '\A[0-9a-f]{40}\z') {
+    throw "provenance stamp requires a 40-hex lowercase game SHA, got: '$GameSha'"
+  }
+  $bundle = Read-VerifiedToolsLiveBundle $env:PC_PREPARED_TOOLS_VERSION
+  $fullReceipt = [IO.Path]::GetFullPath($ReceiptPath)
+  $parentDir = Split-Path -Parent $fullReceipt
+  if (-not [IO.Directory]::Exists($parentDir)) { $null = [IO.Directory]::CreateDirectory($parentDir) }
+  $pItem = Get-Item -LiteralPath $parentDir -Force
+  if ($pItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "provenance receipt folder is linked: $parentDir" }
+  $existingReceipt = Get-Item -LiteralPath $fullReceipt -Force -ErrorAction SilentlyContinue
+  if ($existingReceipt -and ($existingReceipt.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "provenance receipt path is linked: $fullReceipt"
+  }
+  $payload = [ordered]@{
+    schema = 'voidsworn-wrapper-provenance-v1'
+    tools_version = $bundle.Version
+    tools_source = $(if ($ToolsSource) { $ToolsSource } else { 'PC_PREPARED_TOOLS_VERSION' })
+    tools_hashes_sha256 = $bundle.HashesSha
+    verified_files = $bundle.VerifiedFiles
+    game_sha = $GameSha
+    label = $Label
+    drift_policy = 'pinned-no-latest-fallback'
+    stamped_utc = [DateTime]::UtcNow.ToString('o')
+  }
+  $utf8NoBom = New-Object Text.UTF8Encoding($false)
+  [IO.File]::WriteAllText($fullReceipt, (($payload | ConvertTo-Json -Depth 5) + "`n"), $utf8NoBom)
+  return $payload
+}
+function Bind-AttemptProvenanceIfPinned([string]$AttemptDir, [string]$GameSha, [string]$Label) {
+  if ($GameSha -cnotmatch '\A[0-9a-f]{40}\z') { return }
+  $receiptPath = Join-Path $AttemptDir 'tools_provenance.json'
+  if ([IO.File]::Exists($receiptPath)) { return }
+  $ver = $env:PC_PREPARED_TOOLS_VERSION
+  if (-not $ver) {
+    if ($env:OJ_REQUIRE_PREPARED_TOOLS -eq '1') {
+      throw 'PC_PREPARED_TOOLS_VERSION is required to stamp attempt provenance when OJ_REQUIRE_PREPARED_TOOLS=1'
+    }
+    return
+  }
+  if (-not (Test-PreparedToolsVersionValue $ver)) { throw "invalid PC_PREPARED_TOOLS_VERSION: $ver" }
+  $hashFile = Join-Path (Join-Path (Join-Path $vt 'tools_live') $ver) 'hashes.txt'
+  if (-not [IO.File]::Exists($hashFile) -and $env:OJ_REQUIRE_PREPARED_TOOLS -ne '1') { return }
+  $src = if ($env:OJ_TOOLS_SOURCE) { $env:OJ_TOOLS_SOURCE } else { 'PC_PREPARED_TOOLS_VERSION' }
+  $null = Write-WrapperProvenanceFile $receiptPath $GameSha $Label $src
+}
 function Get-RelayRepo($ref) {
   # Which repo and mirror hold a receipt's branch: @{ Mirror; Source; Ref (the branch name in that repo) }.
   if ($ref -like 'relay2/*') { return @{ Mirror = $relay2Mirror; Source = $relay2Source; Ref = $ref.Substring(7); Lock = $relay2Mirror + '.lock'; Second = $true } }
@@ -3620,100 +3707,47 @@ switch ($Action) {
       Write-Output "watchdog $(Hash $path) $path"
     }
   }
+  'checkpin' {
+    $ver = $env:PC_PREPARED_TOOLS_VERSION
+    if (-not (Test-PreparedToolsVersionValue $ver)) {
+      throw "opus_job_head: refused, invalid PC_PREPARED_TOOLS_VERSION"
+    }
+  }
   'provenance' {
-    # Issue 4085: stamp and verify wrapper pin provenance (PC_PREPARED_TOOLS_VERSION + target game SHA)
+    # Issue 4085: stamp and verify wrapper pin provenance (PC_PREPARED_TOOLS_VERSION + target 40-hex game SHA)
     # without ever silently drifting to tools_live\current.txt.
     $mode = $A
     $receiptPath = $B
     if ($mode -notin @('stamp', 'verify', 'init')) { throw "provenance expects stamp, verify or init, got: $mode" }
     if (-not $receiptPath) { throw 'provenance requires a receipt path' }
-    $version = $env:PC_PREPARED_TOOLS_VERSION
-    if (-not $version) { throw 'PC_PREPARED_TOOLS_VERSION is not set; refusing to drift to tools_live/current.txt' }
-    if ($version -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z' -or $version.EndsWith('.') -or $version.Contains('..')) {
-      throw "invalid PC_PREPARED_TOOLS_VERSION: $version"
-    }
-    $live = Join-Path $vt 'tools_live'
-    $verDir = Join-Path $live $version
-    $pcDir = Join-Path $verDir 'pc'
-    $hashFile = Join-Path $verDir 'hashes.txt'
-    foreach ($p in @($live, $verDir, $pcDir)) {
-      $item = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
-      if ($item -isnot [IO.DirectoryInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "verified tools_live version folder is missing or linked: $p"
-      }
-    }
-    $hfItem = Get-Item -LiteralPath $hashFile -Force -ErrorAction SilentlyContinue
-    if ($hfItem -isnot [IO.FileInfo] -or ($hfItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-      throw "tools_live hashes.txt is missing or linked: $hashFile"
-    }
-    $listed = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($line in [IO.File]::ReadAllLines($hashFile)) {
-      if (-not $line.Trim()) { continue }
-      if ($line -cnotmatch '\A([0-9a-f]{64})  (\S+)\z') { throw "invalid hashes.txt line in $hashFile" }
-      $listed[$Matches[2].Replace('/', '\')] = $Matches[1]
-    }
-    foreach ($req in @('tmo.bat', 'run_timeout.ps1', 'jobs\opus_job_head.bat', 'jobs\opus_job_head.ps1')) {
-      if (-not $listed.ContainsKey($req)) { throw "hashes.txt in tools_live/$version does not list $req" }
-    }
-    foreach ($rel in $listed.Keys) {
-      $targetFile = Join-Path $pcDir $rel.Replace('\', $sep)
-      $fItem = Get-Item -LiteralPath $targetFile -Force -ErrorAction SilentlyContinue
-      if ($fItem -isnot [IO.FileInfo] -or ($fItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "hashed tools file missing or linked: $targetFile"
-      }
-      if ((Hash $targetFile) -cne $listed[$rel]) {
-        throw "hashed tools file mismatch in tools_live/$version`: $rel"
-      }
-    }
-    $hashesSha = Hash $hashFile
     $fullReceipt = [IO.Path]::GetFullPath($receiptPath)
-    $parentDir = Split-Path -Parent $fullReceipt
     if ($mode -eq 'verify') {
+      $bundle = Read-VerifiedToolsLiveBundle $env:PC_PREPARED_TOOLS_VERSION
       $rItem = Get-Item -LiteralPath $fullReceipt -Force -ErrorAction SilentlyContinue
       if ($rItem -isnot [IO.FileInfo] -or ($rItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "provenance receipt is missing or linked: $fullReceipt"
       }
       $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($fullReceipt))
       if ($doc.schema -cne 'voidsworn-wrapper-provenance-v1') { throw "unexpected provenance schema: $($doc.schema)" }
-      if ($doc.tools_version -cne $version) {
-        throw "tools_live version drifted: receipt pinned $($doc.tools_version), active PC_PREPARED_TOOLS_VERSION is $version"
+      if ($doc.tools_version -cne $bundle.Version) {
+        throw "tools_live version drifted: receipt pinned $($doc.tools_version), active PC_PREPARED_TOOLS_VERSION is $($bundle.Version)"
       }
-      if ($doc.tools_hashes_sha256 -cne $hashesSha) {
-        throw "tools_live/$version hashes.txt changed since provenance stamp"
+      if ($doc.tools_hashes_sha256 -cne $bundle.HashesSha) {
+        throw "tools_live/$($bundle.Version) hashes.txt changed since provenance stamp"
       }
-      if ($doc.game_sha -and $doc.game_sha -cnotmatch '\A[0-9a-f]{40}\z') {
-        throw "invalid game_sha in provenance receipt: $($doc.game_sha)"
+      # Always require a valid 40-hex lowercase game_sha even when no expected SHA override is passed.
+      if (-not $doc.game_sha -or $doc.game_sha -cnotmatch '\A[0-9a-f]{40}\z') {
+        throw "provenance receipt is missing a valid 40-hex game_sha: '$($doc.game_sha)'"
       }
       if ($C) {
         if ($C -cnotmatch '\A[0-9a-f]{40}\z') { throw "expected game_sha must be 40-hex lowercase, got: $C" }
         if ($doc.game_sha -cne $C) { throw "game_sha mismatch: receipt has $($doc.game_sha), expected $C" }
       }
-      Write-Output "provenance verified: tools_version=$version game_sha=$($doc.game_sha) hashes=$hashesSha"
+      Write-Output "provenance verified: tools_version=$($bundle.Version) game_sha=$($doc.game_sha) hashes=$($bundle.HashesSha)"
     } else {
-      if ($mode -eq 'stamp') {
-        if ($C -cnotmatch '\A[0-9a-f]{40}\z') { throw "provenance stamp requires a 40-hex lowercase game SHA, got: $C" }
-      }
-      if (-not [IO.Directory]::Exists($parentDir)) { $null = [IO.Directory]::CreateDirectory($parentDir) }
-      $pItem = Get-Item -LiteralPath $parentDir -Force
-      if ($pItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "provenance receipt folder is linked: $parentDir" }
-      $existingReceipt = Get-Item -LiteralPath $fullReceipt -Force -ErrorAction SilentlyContinue
-      if ($existingReceipt -and ($existingReceipt.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "provenance receipt path is linked: $fullReceipt"
-      }
-      $payload = [ordered]@{
-        schema = 'voidsworn-wrapper-provenance-v1'
-        tools_version = $version
-        tools_source = $(if ($mode -eq 'init' -and $D) { $D } else { 'PC_PREPARED_TOOLS_VERSION' })
-        tools_hashes_sha256 = $hashesSha
-        verified_files = $listed.Count
-        game_sha = $(if ($mode -eq 'stamp') { $C } else { '' })
-        label = $(if ($mode -eq 'stamp') { $D } else { $C })
-        drift_policy = 'pinned-no-latest-fallback'
-        stamped_utc = [DateTime]::UtcNow.ToString('o')
-      }
-      $utf8NoBom = New-Object Text.UTF8Encoding($false)
-      [IO.File]::WriteAllText($fullReceipt, (($payload | ConvertTo-Json -Depth 5) + "`n"), $utf8NoBom)
-      Write-Output "provenance stamped: tools_version=$version game_sha=$($payload.game_sha) hashes=$hashesSha"
+      $src = if ($mode -eq 'init' -and $env:OJ_TOOLS_SOURCE) { $env:OJ_TOOLS_SOURCE } else { 'PC_PREPARED_TOOLS_VERSION' }
+      $payload = Write-WrapperProvenanceFile $fullReceipt $C $D $src
+      Write-Output "provenance stamped: tools_version=$($payload.tools_version) game_sha=$($payload.game_sha) hashes=$($payload.tools_hashes_sha256)"
     }
   }
   'checkout' {
@@ -3741,6 +3775,7 @@ switch ($Action) {
     $head = (Run-Git -C $repo rev-parse HEAD) | Select-Object -Last 1
     if ($head -ne $C) { throw "checkout $repo is at $head, not the pin $C" }
     [IO.File]::AppendAllText((Join-Path $attempt 'checkouts.txt'), "$B $C`r`n")
+    Bind-AttemptProvenanceIfPinned $attempt $C $B
     Write-Output "checkout $B $C $repo"
     Invoke-DiskProgress after_checkout
   }
@@ -3778,6 +3813,7 @@ switch ($Action) {
       $repo = Join-Path $dir 'repo'
       [IO.File]::WriteAllText((Join-Path $attempt 'slot_repo.txt'), "$repo`r`n")
       [IO.File]::AppendAllText((Join-Path $attempt 'slots.txt'), "$B $C $repo`r`n")
+      Bind-AttemptProvenanceIfPinned $attempt $C $B
       Write-Output "slot checkout $B $C $repo"
       $checkoutRc = 0
     } finally { Write-Output "[$([DateTime]::UtcNow.ToString('o'))] checkout $B end gpu=none exit=$checkoutRc" }

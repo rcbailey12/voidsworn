@@ -327,9 +327,10 @@ try {
     // --- 3a. lane_tools_source ---
     const lts = path.join(pc, 'lane_tools_source');
     const mainGitMarker = put(path.join(lts, 'main.git/HEAD'), 'ref: refs/heads/main\n');
-    put(path.join(pc, 'tools_live/current.txt'), '111111111111\n');
+    const currentTxt = put(path.join(pc, 'tools_live/current.txt'), '111111111111\n');
     const snaps = [
-      ['1'.repeat(40) + '-crlf2', 10], // oldest, BUT matches active tools_live/current.txt -> PROTECTED!
+      ['1'.repeat(40) + '-crlf2', 11], // oldest, BUT matches active tools_live/current.txt -> PROTECTED!
+      ['7'.repeat(40) + '-crlf2', 10], // will be held open by file lock in atomic rename test -> never half-deleted!
       ['2'.repeat(40) + '-crlf2', 9],  // prune
       ['3'.repeat(40) + '-crlf2', 8],  // prune
       ['4'.repeat(40) + '-crlf2', 3],  // newest 3 -> keep
@@ -339,8 +340,11 @@ try {
     for (const [name, d] of snaps) {
       const dir = path.join(lts, name);
       put(path.join(dir, 'pc/tmo.bat'), 'rem ' + name);
+      put(path.join(dir, 'pc/second.txt'), 'second ' + name);
       dateTree(dir, daysAgo(d));
     }
+    const lockedSnapDir = path.join(lts, '7'.repeat(40) + '-crlf2');
+    const lockedSnapFile = path.join(lockedSnapDir, 'pc/tmo.bat');
     const zips = [
       ['export-' + 'a'.repeat(32) + '.zip', 10], // prune
       ['export-' + 'b'.repeat(32) + '.zip', 9],  // prune
@@ -361,14 +365,47 @@ try {
 
     // --- 3b. build/godot/.stage7-replaced-* and build/godot/_replaced ---
     const bg = path.join(pc, 'build/godot');
-    const shipManifest = put(path.join(bg, 'assets/ships/manifest.json'), '{"ships":{}}\n');
-    const genManifest = put(path.join(bg, 'gen/manifest.json'), '{"ships":{}}\n');
+    // Live build/godot has A16_31 installed (folder + manifest + scene), but NOT I15_11 (interrupted install!) or C19_51 scene!
+    const shipManifest = put(path.join(bg, 'assets/ships/manifest.json'), JSON.stringify({
+      ships: { A16_31: { glb: 'A16_31.glb' }, C19_51: { glb: 'C19_51.glb' } },
+    }) + '\n');
+    const genManifest = put(path.join(bg, 'gen/manifest.json'), JSON.stringify({
+      ships: { A16_31: { scene: 'res://gen/ships/A16_31.scn' } },
+    }) + '\n');
+    put(path.join(bg, 'assets/ships/A16_31/A16_31.glb'), 'live-a16');
+    put(path.join(bg, 'gen/ships/A16_31.scn'), 'live-a16-scene');
+    put(path.join(bg, 'assets/ships/C19_51/C19_51.glb'), 'live-c19');
+    // (Intentionally NO live gen/ships/C19_51.scn and NO live assets/ships/I15_11!)
+
+    // Completed Stage 7 swap >24h old (incoming empty, live A16_31 + manifest + scene all exist) -> PRUNE.
     const s7Old = path.join(bg, '.stage7-replaced-old01');
-    const s7Fresh = path.join(bg, '.stage7-replaced-fresh02');
-    put(path.join(s7Old, 'previous/ship.glb'), 'old-swap');
-    put(path.join(s7Fresh, 'previous/ship.glb'), 'fresh-swap');
+    fs.mkdirSync(path.join(s7Old, 'incoming'), { recursive: true });
+    fs.mkdirSync(path.join(s7Old, 'failed'), { recursive: true });
+    put(path.join(s7Old, 'previous/A16_31/A16_31.glb'), 'old-a16-swap');
+    put(path.join(s7Old, 'previous/ship.scn'), 'old-a16-scene');
     dateTree(s7Old, hoursAgo(36));
+
+    // Fresh Stage 7 swap <24h old -> KEEP.
+    const s7Fresh = path.join(bg, '.stage7-replaced-fresh02');
+    put(path.join(s7Fresh, 'previous/A16_31/A16_31.glb'), 'fresh-swap');
     dateTree(s7Fresh, hoursAgo(6));
+
+    // Interrupted Stage 7 #1: incoming/ still has staged files -> KEEP (recovery copy!).
+    const s7HasIncoming = path.join(bg, '.stage7-replaced-inc03');
+    put(path.join(s7HasIncoming, 'incoming/A16_31/A16_31.glb'), 'staged-incoming');
+    put(path.join(s7HasIncoming, 'previous/A16_31/A16_31.glb'), 'prev-a16');
+    dateTree(s7HasIncoming, hoursAgo(72));
+
+    // Interrupted Stage 7 #2: live ship moved to previous/I15_11 and installer died before replacing -> KEEP!
+    const s7MissingLiveShip = path.join(bg, '.stage7-replaced-miss04');
+    put(path.join(s7MissingLiveShip, 'previous/I15_11/I15_11.glb'), 'only-recovery-copy');
+    dateTree(s7MissingLiveShip, hoursAgo(72));
+
+    // Interrupted Stage 7 #3: previous/ship.scn backed up, live gen/ships/C19_51.scn missing -> KEEP!
+    const s7MissingLiveScene = path.join(bg, '.stage7-replaced-scn05');
+    put(path.join(s7MissingLiveScene, 'previous/C19_51/C19_51.glb'), 'prev-c19');
+    put(path.join(s7MissingLiveScene, 'previous/ship.scn'), 'prev-c19-scene');
+    dateTree(s7MissingLiveScene, hoursAgo(72));
 
     const rep = path.join(bg, '_replaced');
     const gdignore = put(path.join(rep, '.gdignore'), '');
@@ -401,11 +438,18 @@ try {
     dateTree(h7New, daysAgo(1));
     dateTree(h7Within7d, daysAgo(4));
 
+    // Unrecognized names including date-stamped manual_keep_20260101 / 20260102 MUST NEVER be grouped or deleted!
     const manualKeep = path.join(rep, 'manual_keep_folder');
+    const manualDate1 = path.join(rep, 'manual_keep_20260101');
+    const manualDate2 = path.join(rep, 'manual_keep_20260102');
     put(path.join(manualKeep, 'note.txt'), 'unrecognized name');
+    put(path.join(manualDate1, 'note.txt'), 'manual backup 1');
+    put(path.join(manualDate2, 'note.txt'), 'manual backup 2');
     dateTree(manualKeep, daysAgo(30));
+    dateTree(manualDate1, daysAgo(30));
+    dateTree(manualDate2, daysAgo(25));
 
-    // --- 3c. GPU slot leftovers_*, shared_payloads, shared_godot >7d ---
+    // --- 3c. GPU slot leftovers_*, shared_payloads, unified shared_godot ---
     const slot1 = path.join(pc, 'slots/slot_gpu_1');
     const slot2 = path.join(pc, 'slots/slot_gpu_2');
     const loRelayed = path.join(slot1, 'leftovers_' + '1'.repeat(32));
@@ -421,6 +465,21 @@ try {
     const loUnrelayed = path.join(slot1, 'leftovers_' + '3'.repeat(32));
     put(path.join(loUnrelayed, 'files/unique_ship.glb'), 'never-relayed');
     dateTree(loUnrelayed, hoursAgo(96));
+
+    // Unrelayed source.json or extra relay_found.txt alongside a valid relay_receipt.txt MUST block deletion!
+    const loExtraSource = path.join(slot1, 'leftovers_' + '6'.repeat(32));
+    put(path.join(loExtraSource, 'leftovers.txt'), 'saved leftover manifest\n');
+    put(path.join(loExtraSource, 'files/output.bin'), 'relayed-slot-payload');
+    put(path.join(loExtraSource, 'source.json'), '{"unique":"unrelayed-metadata"}\n');
+    put(path.join(loExtraSource, 'relay_receipt.txt'), 'relay2/pc-out-slot4085 leaf1\n');
+    dateTree(loExtraSource, hoursAgo(72));
+
+    const loExtraRelayFound = path.join(slot1, 'leftovers_' + '7'.repeat(32));
+    put(path.join(loExtraRelayFound, 'leftovers.txt'), 'saved leftover manifest\n');
+    put(path.join(loExtraRelayFound, 'files/output.bin'), 'relayed-slot-payload');
+    put(path.join(loExtraRelayFound, 'relay_found.txt'), 'unrelayed-extra-file\n');
+    put(path.join(loExtraRelayFound, 'relay_receipt.txt'), 'relay2/pc-out-slot4085 leaf1\n');
+    dateTree(loExtraRelayFound, hoursAgo(72));
 
     const loYoung = path.join(slot1, 'leftovers_' + '4'.repeat(32));
     put(path.join(loYoung, 'leftovers.txt'), 'saved leftover manifest\n');
@@ -445,19 +504,32 @@ try {
     fs.utimesSync(spIndex, hoursAgo(96), hoursAgo(96));
 
     const sgPool = path.join(pc, 'slots/shared_godot');
-    // Main-pinned entries skip the 1-day Clear-SharedGodotCache pass so the 7-day idle pass is tested directly.
-    const sgIdleOld = path.join(sgPool, `import-${mainSha}-${'d'.repeat(64)}`);
-    const sgIdleFresh = path.join(sgPool, `import-${mainSha}-${'e'.repeat(64)}`);
-    // Unpinned fleet cache >1d tests that Clear-SharedGodotCache also respects active .slot-lease locks.
-    const sgUnpinned = path.join(sgPool, 'fleet-' + 'f'.repeat(64));
-    put(path.join(sgIdleOld, 'ready.json'), '{}');
-    put(path.join(sgIdleFresh, 'ready.json'), '{}');
-    put(path.join(sgUnpinned, 'ready.txt'), 'f'.repeat(64));
-    dateTree(sgIdleOld, daysAgo(10));
-    dateTree(sgIdleFresh, daysAgo(3));
-    dateTree(sgUnpinned, daysAgo(3));
+    const parkedPin = '1234567890abcdef1234567890abcdef12345678';
+    const qbRunPin = 'abcdef1234567890abcdef1234567890abcdef12';
+    const unpinnedPin = '9999999999999999999999999999999999999999';
+    put(path.join(pc, 'queue/parked/PARKED_SG.bat'), `rem pin ${parkedPin}\r\n`);
+    put(path.join(pc, 'queue_b/running/QB_RUN_SG.bat'), `rem pin ${qbRunPin}\r\n`);
 
-    // --- 3d. queue/logs ---
+    const sgMainOld = path.join(sgPool, `import-${mainSha}-${'d'.repeat(64)}`);
+    const sgParkedOld = path.join(sgPool, `import-${parkedPin}-${'e'.repeat(64)}`);
+    const sgQbRunOld = path.join(sgPool, `import-${qbRunPin}-${'a'.repeat(64)}`);
+    const sgUnpinnedOld = path.join(sgPool, `import-${unpinnedPin}-${'b'.repeat(64)}`);
+    const sgUnpinnedFleet = path.join(sgPool, 'fleet-' + 'f'.repeat(64));
+    const sgInterruptedDel = path.join(sgPool, '.deleting-' + 'c'.repeat(32));
+    put(path.join(sgMainOld, 'ready.json'), '{}');
+    put(path.join(sgParkedOld, 'ready.json'), '{}');
+    put(path.join(sgQbRunOld, 'ready.json'), '{}');
+    put(path.join(sgUnpinnedOld, 'ready.json'), '{}');
+    put(path.join(sgUnpinnedFleet, 'ready.txt'), 'f'.repeat(64));
+    put(path.join(sgInterruptedDel, 'leftover.bin'), 'interrupted');
+    dateTree(sgMainOld, daysAgo(10));
+    dateTree(sgParkedOld, daysAgo(10));
+    dateTree(sgQbRunOld, daysAgo(10));
+    dateTree(sgUnpinnedOld, daysAgo(10));
+    dateTree(sgUnpinnedFleet, daysAgo(3));
+    dateTree(sgInterruptedDel, daysAgo(2));
+
+    // --- 3d. queue/logs (job-pair counting + explicit terminal status + dispatch/prepare active check) ---
     const qLogs = path.join(pc, 'queue/logs');
     const qRunning = path.join(pc, 'queue/running');
     const standingLogs = ['watcher.log', 'timeouts.log', 'tools_refresh.txt'].map(name => {
@@ -467,26 +539,58 @@ try {
     });
     put(path.join(qRunning, 'ACTIVE_JOB.bat'), '@echo off\r\n');
     const activeJobLog = put(path.join(qLogs, 'ACTIVE_JOB.bat.log'), 'still running');
+    const activeJobStatus = put(path.join(qLogs, 'ACTIVE_JOB.bat.status.json'), JSON.stringify({ status: 'done' }));
     fs.utimesSync(activeJobLog, daysAgo(20), daysAgo(20));
+    fs.utimesSync(activeJobStatus, daysAgo(20), daysAgo(20));
 
-    // 215 old (>14d) completed job logs + 5 recent (2d) completed job logs = 220 completed logs.
-    // Newest 200 (the 5 recent + 195 newest old + activeJobLog if counted in ordered list) stay;
-    // oldest 20 (>14d past newest 200) must be pruned!
-    const oldJobLogs = [];
-    for (let i = 1; i <= 215; i++) {
-      const name = `JOB_OLD_${String(i).padStart(3, '0')}.bat.log`;
-      const p = put(path.join(qLogs, name), 'completed ' + i);
-      const t = new Date(nowMs - (15 * 86400e3) - (216 - i) * 60e3); // i=1 oldest, i=215 newest among old
-      fs.utimesSync(p, t, t);
-      oldJobLogs.push(p);
+    // Active bats in queue/dispatch and queue/prepare MUST protect their logs even with terminal status!
+    put(path.join(pc, 'queue/dispatch/DISPATCH_JOB.bat'), '@echo off\r\n');
+    const dispatchLog = put(path.join(qLogs, 'DISPATCH_JOB.bat.log'), 'dispatched');
+    const dispatchStatus = put(path.join(qLogs, 'DISPATCH_JOB.bat.status.json'), JSON.stringify({ status: 'done' }));
+    fs.utimesSync(dispatchLog, daysAgo(30), daysAgo(30));
+    fs.utimesSync(dispatchStatus, daysAgo(30), daysAgo(30));
+
+    put(path.join(pc, 'queue/prepare/PREPARE_JOB.bat'), '@echo off\r\n');
+    const prepareLog = put(path.join(qLogs, 'PREPARE_JOB.bat.log'), 'preparing');
+    const prepareStatus = put(path.join(qLogs, 'PREPARE_JOB.bat.status.json'), JSON.stringify({ status: 'done' }));
+    fs.utimesSync(prepareLog, daysAgo(30), daysAgo(30));
+    fs.utimesSync(prepareStatus, daysAgo(30), daysAgo(30));
+
+    // Non-terminal / parked / missing / unknown status >14d MUST NEVER be pruned!
+    const parkedLog = put(path.join(qLogs, 'PARKED_ONLY.bat.log'), 'parked');
+    const parkedStatus = put(path.join(qLogs, 'PARKED_ONLY.bat.status.json'), JSON.stringify({ status: 'parked', parked: true }));
+    fs.utimesSync(parkedLog, daysAgo(30), daysAgo(30));
+    fs.utimesSync(parkedStatus, daysAgo(30), daysAgo(30));
+
+    const missingStatusLog = put(path.join(qLogs, 'MISSING_STATUS.bat.log'), 'no status json');
+    fs.utimesSync(missingStatusLog, daysAgo(30), daysAgo(30));
+
+    const unknownStatusLog = put(path.join(qLogs, 'UNKNOWN_STATUS.bat.log'), 'unknown');
+    const unknownStatusFile = put(path.join(qLogs, 'UNKNOWN_STATUS.bat.status.json'), JSON.stringify({ status: 'future_custom_state' }));
+    fs.utimesSync(unknownStatusLog, daysAgo(30), daysAgo(30));
+    fs.utimesSync(unknownStatusFile, daysAgo(30), daysAgo(30));
+
+    // 205 old (>14d) completed job PAIRS (.bat.log + .bat.status.json) + 5 recent (2d) completed PAIRS = 210 completed pairs.
+    // Newest 200 completed pairs (all 400 files: 5 recent + 195 newest old) stay; oldest 10 completed pairs (20 files) are pruned!
+    const oldJobPairs = [];
+    for (let i = 1; i <= 205; i++) {
+      const stem = `JOB_OLD_${String(i).padStart(3, '0')}.bat`;
+      const logP = put(path.join(qLogs, stem + '.log'), 'completed ' + i);
+      const stP = put(path.join(qLogs, stem + '.status.json'), JSON.stringify({ status: i % 2 === 0 ? 'failed' : 'done' }));
+      const t = new Date(nowMs - (15 * 86400e3) - (206 - i) * 60e3); // i=1 oldest, i=205 newest among old
+      fs.utimesSync(logP, t, t);
+      fs.utimesSync(stP, t, t);
+      oldJobPairs.push({ logP, stP });
     }
-    const recentJobLogs = [];
+    const recentJobPairs = [];
     for (let i = 1; i <= 5; i++) {
-      const name = `JOB_NEW_${String(i).padStart(3, '0')}.bat.log`;
-      const p = put(path.join(qLogs, name), 'recent ' + i);
+      const stem = `JOB_NEW_${String(i).padStart(3, '0')}.bat`;
+      const logP = put(path.join(qLogs, stem + '.log'), 'recent ' + i);
+      const stP = put(path.join(qLogs, stem + '.status.json'), JSON.stringify({ status: 'done' }));
       const t = new Date(nowMs - (2 * 86400e3) - (6 - i) * 60e3);
-      fs.utimesSync(p, t, t);
-      recentJobLogs.push(p);
+      fs.utimesSync(logP, t, t);
+      fs.utimesSync(stP, t, t);
+      recentJobPairs.push({ logP, stP });
     }
 
     // --- Negative safety check A: active locks prevent deletion ---
@@ -495,20 +599,30 @@ try {
       withHeldLock(path.join(bg, '.stage7.lock'), 'stage7', () => {
         withHeldLock(path.join(slot1, '.slot-lease'), 'exclusive', () => {
           withHeldLock(path.join(spPool, '.lock'), 'exclusive', () => {
-            const lockedLog = runJanitor(prof, '--low-space', { ...retOpts, PC_TEST_NOW: '2026-12-18T10:00:00Z' });
+            const lockedLog = runJanitor(prof, '--low-space', { ...retOpts, PC_TEST_NOW: '2026-12-18T08:00:00Z' });
             assert(fs.existsSync(path.join(lts, '2'.repeat(40) + '-crlf2')), 'lane_tools_refresh.lock must protect snapshots\n' + lockedLog);
             assert(fs.existsSync(s7Old), '.stage7.lock must protect stage7 remnants\n' + lockedLog);
             assert(fs.existsSync(a16Prune), '.stage7.lock must protect _replaced rollbacks\n' + lockedLog);
             assert(fs.existsSync(loRelayed), '.slot-lease must protect slot leftovers\n' + lockedLog);
             assert(fs.existsSync(spOrphanOld), 'shared_payloads/.lock must protect orphaned payloads\n' + lockedLog);
-            assert(fs.existsSync(sgIdleOld), '.slot-lease must protect >7d idle slots/shared_godot\n' + lockedLog);
-            assert(fs.existsSync(sgUnpinned), '.slot-lease must protect unpinned slots/shared_godot\n' + lockedLog);
+            assert(fs.existsSync(sgUnpinnedOld), '.slot-lease must protect unpinned slots/shared_godot\n' + lockedLog);
+            assert(fs.existsSync(sgUnpinnedFleet), '.slot-lease must protect unpinned fleet slots/shared_godot\n' + lockedLog);
           });
         });
       });
     });
 
-    // --- Negative safety check B: missing live build/godot manifest keeps stage7 & _replaced ---
+    // --- Negative safety check B: fail-closed when tools_live/current.txt or *.owner is locked unreadable ---
+    withHeldLock(currentTxt, 'exclusive', () => {
+      withHeldLock(a16OwnerFile, 'exclusive', () => {
+        const unreadableLog = runJanitor(prof, '--low-space', { ...retOpts, PC_TEST_NOW: '2026-12-18T10:00:00Z' });
+        assert(fs.existsSync(path.join(lts, '2'.repeat(40) + '-crlf2')), 'locked tools_live/current.txt must abort lane_tools_source with 0 deletes\n' + unreadableLog);
+        assert(fs.existsSync(a16Prune), 'locked *.owner must abort _replaced cleanup with 0 deletes\n' + unreadableLog);
+        assert(fs.existsSync(c19Prune), 'locked *.owner must abort ALL _replaced rollbacks with 0 deletes\n' + unreadableLog);
+      });
+    });
+
+    // --- Negative safety check C: missing live build/godot manifest keeps stage7 & _replaced ---
     const movedManifest = path.join(bg, 'gen/manifest.json.tmp');
     fs.renameSync(genManifest, movedManifest);
     const noLiveLog = runJanitor(prof, '--dry-run', retOpts);
@@ -516,12 +630,20 @@ try {
     assert.match(noLiveLog, /kept build\\godot\\_replaced \(live build\\godot manifests missing/, noLiveLog);
     fs.renameSync(movedManifest, genManifest);
 
-    // --- Live unlocked retention pass (2 hours later so hourly allowance permits) ---
-    const liveLog = runJanitor(prof, '--low-space', retOpts);
+    // --- Live unlocked retention pass (holding one file open in lockedSnapDir to prove atomic rename-before-delete!) ---
+    let liveLog = '';
+    withHeldLock(lockedSnapFile, 'exclusive', () => {
+      liveLog = runJanitor(prof, '--low-space', retOpts);
+    });
 
-    // Verify lane_tools_source:
+    // Verify lane_tools_source (incl. atomic rename-before-delete on lockedSnapDir):
     assert(fs.existsSync(mainGitMarker), 'main.git must never be deleted');
     assert(fs.existsSync(path.join(lts, '1'.repeat(40) + '-crlf2')), 'active tools_live snapshot must stay');
+    // lockedSnapDir MUST EITHER remain 100% intact (move refused before any delete) OR be completely absent from trusted name!
+    if (fs.existsSync(lockedSnapDir)) {
+      assert(fs.existsSync(path.join(lockedSnapDir, 'pc/tmo.bat')) && fs.existsSync(path.join(lockedSnapDir, 'pc/second.txt')),
+        'locked snapshot must remain 100% intact if move failed (never half-deleted under trusted <tree>-crlf2 name!)\n' + liveLog);
+    }
     assert(!fs.existsSync(path.join(lts, '2'.repeat(40) + '-crlf2')), 'old snapshot 2 must be pruned\n' + liveLog);
     assert(!fs.existsSync(path.join(lts, '3'.repeat(40) + '-crlf2')), 'old snapshot 3 must be pruned\n' + liveLog);
     for (const k of ['4', '5', '6']) assert(fs.existsSync(path.join(lts, k.repeat(40) + '-crlf2')), 'newest 3 snapshots stay');
@@ -531,9 +653,12 @@ try {
     assert(!fs.existsSync(oldStage), '>24h stale staging dir pruned');
     assert(fs.existsSync(freshStage), '<24h staging dir kept');
 
-    // Verify build/godot/.stage7-replaced-* and _replaced:
-    assert(!fs.existsSync(s7Old), '>24h .stage7-replaced-* pruned\n' + liveLog);
+    // Verify build/godot/.stage7-replaced-* (incl. interrupted-install recovery copies!) and _replaced:
+    assert(!fs.existsSync(s7Old), '>24h completed .stage7-replaced-* pruned\n' + liveLog);
     assert(fs.existsSync(s7Fresh), '<24h .stage7-replaced-* kept');
+    assert(fs.existsSync(s7HasIncoming), 'stage7 remnant with non-empty incoming/ MUST stay\n' + liveLog);
+    assert(fs.existsSync(s7MissingLiveShip), 'stage7 remnant for interrupted install missing live ship folder MUST stay\n' + liveLog);
+    assert(fs.existsSync(s7MissingLiveScene), 'stage7 remnant missing live gen/ships/<CODE>.scn MUST stay\n' + liveLog);
     assert(fs.existsSync(shipManifest) && fs.existsSync(genManifest), 'live manifests untouched');
     assert(fs.existsSync(gdignore) && fs.existsSync(a16OwnerFile), '.gdignore and .owner untouched');
     assert(fs.existsSync(i15Only), 'I15_11_4043_20261217 newest rollback per hull must stay protected');
@@ -544,33 +669,48 @@ try {
     assert(!fs.existsSync(c19Prune), 'C19 older >7d rollback pruned');
     assert(fs.existsSync(h7New) && fs.existsSync(h7Within7d), 'H7 rollbacks <=7d kept');
     assert(fs.existsSync(manualKeep), 'unrecognized _replaced folder kept');
+    assert(fs.existsSync(manualDate1) && fs.existsSync(manualDate2), 'date-stamped manual_keep_20260101/02 MUST stay protected');
 
-    // Verify GPU slot leftovers_*, shared_payloads, shared_godot:
+    // Verify GPU slot leftovers_*, shared_payloads, unified shared_godot:
     assert(!fs.existsSync(loRelayed), '>48h relayed slot leftovers pruned\n' + liveLog);
     assert(!fs.existsSync(loEmpty), '>48h no-work slot leftovers pruned\n' + liveLog);
     assert(fs.existsSync(loUnrelayed), 'un-relayed slot leftovers MUST stay');
+    assert(fs.existsSync(loExtraSource), 'slot leftovers with unrelayed source.json MUST stay\n' + liveLog);
+    assert(fs.existsSync(loExtraRelayFound), 'slot leftovers with unrelayed extra relay_found.txt MUST stay\n' + liveLog);
     assert(fs.existsSync(loYoung), '<48h slot leftovers MUST stay');
     assert(fs.existsSync(loHeldSlot), 'held slot leftovers MUST stay');
     assert(!fs.existsSync(spOrphanOld), 'orphaned nlink==1 >48h shared_payload pruned\n' + liveLog);
     assert(fs.existsSync(spLinkedOld), 'hardlinked nlink==2 shared_payload MUST stay');
     assert(fs.existsSync(spOrphanYoung), '<48h shared_payload MUST stay');
     assert(fs.existsSync(spIndex), 'tracked.tsv index MUST stay');
-    assert(!fs.existsSync(sgIdleOld), '>7d idle shared_godot pruned\n' + liveLog);
-    assert(fs.existsSync(sgIdleFresh), '<7d main-pinned shared_godot MUST stay\n' + liveLog);
-    assert(!fs.existsSync(sgUnpinned), '>1d unpinned fleet shared_godot pruned once slot unlocked\n' + liveLog);
+    assert(fs.existsSync(sgMainOld), 'mirror main pin MUST stay protected in shared_godot even >7d old\n' + liveLog);
+    assert(fs.existsSync(sgParkedOld), 'queue/parked pin MUST stay protected in shared_godot\n' + liveLog);
+    assert(fs.existsSync(sgQbRunOld), 'queue_b/running pin MUST stay protected in shared_godot\n' + liveLog);
+    assert(!fs.existsSync(sgUnpinnedOld), '>1d unpinned shared_godot pruned once slot unlocked\n' + liveLog);
+    assert(!fs.existsSync(sgUnpinnedFleet), '>1d unpinned fleet shared_godot pruned once slot unlocked\n' + liveLog);
+    assert(!fs.existsSync(sgInterruptedDel), 'interrupted .deleting-* shared_godot folder cleaned up\n' + liveLog);
 
-    // Verify queue/logs:
+    // Verify queue/logs (200 completed PAIRS + non-terminal/active/dispatch/prepare protection):
     for (const p of standingLogs) assert(fs.existsSync(p), 'standing system log kept: ' + p);
-    assert(fs.existsSync(activeJobLog), 'active job log kept');
-    for (const p of recentJobLogs) assert(fs.existsSync(p), 'recent <14d job log kept: ' + p);
-    const remainingOld = oldJobLogs.filter(p => fs.existsSync(p));
-    // 221 total per-job logs (5 recent + 215 old + 1 active); newest 200 kept (5 recent + 195 newest old);
-    // remaining 21 are 20 oldest old + 1 active (active is protected, 20 oldest old pruned!).
-    assert.equal(remainingOld.length, 195, `expected 195 remaining old logs (200 newest total minus 5 recent), got ${remainingOld.length}\n${liveLog}`);
-    for (let i = 0; i < 20; i++) assert(!fs.existsSync(oldJobLogs[i]), 'oldest completed log pruned: ' + oldJobLogs[i]);
-    for (let i = 20; i < 215; i++) assert(fs.existsSync(oldJobLogs[i]), 'within newest 200 kept: ' + oldJobLogs[i]);
+    assert(fs.existsSync(activeJobLog) && fs.existsSync(activeJobStatus), 'active job log pair kept');
+    assert(fs.existsSync(dispatchLog) && fs.existsSync(dispatchStatus), 'queue/dispatch job log pair kept');
+    assert(fs.existsSync(prepareLog) && fs.existsSync(prepareStatus), 'queue/prepare job log pair kept');
+    assert(fs.existsSync(parkedLog) && fs.existsSync(parkedStatus), 'parked job log pair kept');
+    assert(fs.existsSync(missingStatusLog), 'missing-status job log kept');
+    assert(fs.existsSync(unknownStatusLog) && fs.existsSync(unknownStatusFile), 'unknown-status job log pair kept');
+    for (const p of recentJobPairs) {
+      assert(fs.existsSync(p.logP) && fs.existsSync(p.stP), 'recent <14d completed job pair kept: ' + p.logP);
+    }
+    const remainingOldPairs = oldJobPairs.filter(p => fs.existsSync(p.logP) && fs.existsSync(p.stP));
+    assert.equal(remainingOldPairs.length, 195, `expected 195 remaining old completed pairs (200 newest pairs minus 5 recent), got ${remainingOldPairs.length}\n${liveLog}`);
+    for (let i = 0; i < 10; i++) {
+      assert(!fs.existsSync(oldJobPairs[i].logP) && !fs.existsSync(oldJobPairs[i].stP), 'oldest completed pair pruned: ' + oldJobPairs[i].logP);
+    }
+    for (let i = 10; i < 205; i++) {
+      assert(fs.existsSync(oldJobPairs[i].logP) && fs.existsSync(oldJobPairs[i].stP), 'within newest 200 completed pairs kept: ' + oldJobPairs[i].logP);
+    }
 
-    console.log('PASS #4085 bounded retention: lane_tools_source, stage7-replaced, _replaced, slot leftovers/shared_payloads/shared_godot, queue/logs, and all lock/safety holds verified');
+    console.log('PASS #4085 bounded retention: lane_tools_source (incl. atomic rename & locked current.txt), stage7-replaced (incl. interrupted recovery), _replaced (incl. manual_keep_20260101 & locked .owner), slot leftovers/shared_payloads/unified shared_godot (incl. main/parked/queue_b), queue/logs (200 completed pairs & terminal status), and all lock/safety holds verified');
   }
 
   // =========================================================================

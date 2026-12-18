@@ -140,7 +140,22 @@ try {
   assert(fs.existsSync(path.join(noCheckoutWt, 'godot/main.gd')), '--no-checkout sparse worktree checks out godot/');
   assert(fs.existsSync(path.join(mainRepo, 'docs/shots/shot.png')), 'mainRepo remains full after --no-checkout sparse sibling');
 
-  console.log('PASS sparse_worktree_4085_tests: linked/standalone/--no-checkout enable, sibling isolation, dirty/protected refusal, sparse_check_inputs index fallback, and clean -Disable restore verified');
+  // 10. Bare-repo linked worktree must refuse safely without setting extensions.worktreeConfig=true or breaking git status!
+  const bareRepo = path.join(tmp, 'bare.git');
+  const bareLinkedWt = path.join(tmp, 'bare-linked-wt');
+  const cloneBare = spawnSync('git', ['clone', '-q', '--bare', mainRepo, bareRepo], { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(cloneBare.status, 0, cloneBare.stdout + cloneBare.stderr);
+  git(bareRepo, 'worktree', 'add', '-q', '-b', 'bare-wt-branch', bareLinkedWt, 'main');
+  r = ps(['-RepoPath', bareLinkedWt]);
+  assert.notEqual(r.status, 0, 'sparse_worktree must refuse bare-repo linked worktree without migrating core.bare');
+  assert.match(r.stdout + r.stderr, /core\.bare=true/);
+  // Confirm git commands in bareLinkedWt STILL work cleanly (exit 0) and extensions.worktreeConfig was NOT set.
+  const wtStatus = spawnSync('git', ['-C', bareLinkedWt, 'status', '--short'], { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(wtStatus.status, 0, 'bare-repo linked worktree must remain unbroken:\n' + wtStatus.stdout + wtStatus.stderr);
+  const wtCfgCheck = spawnSync('git', ['-C', bareLinkedWt, 'config', '--bool', 'extensions.worktreeConfig'], { env, encoding: 'utf8', windowsHide: true });
+  assert.notEqual(wtCfgCheck.stdout.trim(), 'true', 'extensions.worktreeConfig must not be set on unmigrated bare repo');
+
+  console.log('PASS sparse_worktree_4085_tests: linked/standalone/--no-checkout enable, sibling isolation, bare-repo safety refusal, dirty/protected refusal, sparse_check_inputs index fallback, and clean -Disable restore verified');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

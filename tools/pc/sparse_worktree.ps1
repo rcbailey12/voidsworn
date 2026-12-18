@@ -104,6 +104,36 @@ function Test-EmptyNoCheckoutIndex([string]$Top) {
   return (@($ls.Lines | Where-Object { $_.Trim() -ne '' }).Count -eq 0)
 }
 
+function Assert-SafeWorktreeConfig([string]$Top) {
+  $isBare = Invoke-SparseGit $Top @('rev-parse', '--is-bare-repository')
+  if (($isBare.Lines -join '').Trim() -eq 'true') {
+    throw "refused: cannot enable sparse-checkout on a bare repository: $Top"
+  }
+  $already = Invoke-SparseGit $Top @('config', '--bool', 'extensions.worktreeConfig') -AllowNonZero
+  if ($already.Code -eq 0 -and (($already.Lines -join '').Trim() -eq 'true')) {
+    return
+  }
+  $commonRes = Invoke-SparseGit $Top @('rev-parse', '--git-common-dir')
+  $commonRaw = ($commonRes.Lines | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+  if (-not $commonRaw) { throw 'could not resolve git common directory' }
+  $commonDir = if ([IO.Path]::IsPathRooted($commonRaw)) {
+    [IO.Path]::GetFullPath($commonRaw)
+  } else {
+    [IO.Path]::GetFullPath((Join-Path $Top $commonRaw))
+  }
+  $commonCfg = Join-Path $commonDir 'config'
+  if ([IO.File]::Exists($commonCfg)) {
+    $bareCfg = Invoke-SparseGit $Top @('config', '--file', $commonCfg, '--bool', 'core.bare') -AllowNonZero
+    if ($bareCfg.Code -eq 0 -and (($bareCfg.Lines -join '').Trim() -eq 'true')) {
+      throw "refused: shared repository config has core.bare=true ($commonCfg); enabling extensions.worktreeConfig=true without migrating core.bare/core.worktree would break linked worktrees"
+    }
+    $wtCfg = Invoke-SparseGit $Top @('config', '--file', $commonCfg, '--get', 'core.worktree') -AllowNonZero
+    if ($wtCfg.Code -eq 0 -and (($wtCfg.Lines -join '').Trim() -ne '')) {
+      throw "refused: shared repository config has core.worktree set ($commonCfg); enabling extensions.worktreeConfig=true without migrating core.worktree would break linked worktrees"
+    }
+  }
+}
+
 function Assert-CleanExclusions([string]$Top, [string[]]$Dirs, [bool]$EmptyIndex) {
   foreach ($rel in $Dirs) {
     $full = Join-Path $Top ($rel.Replace('/', [IO.Path]::DirectorySeparatorChar))
@@ -157,6 +187,7 @@ if ($Disable) {
 
 $exclusions = @(Normalize-Exclusions $Exclude)
 $patterns = @('/*') + @($exclusions | ForEach-Object { "!/$_/" })
+Assert-SafeWorktreeConfig $top
 $emptyIndex = Test-EmptyNoCheckoutIndex $top
 Assert-CleanExclusions $top $exclusions $emptyIndex
 

@@ -54,10 +54,21 @@ function stripGdComments(line) {
 
 function scanGdTestScript(relPath, content) {
   const problems = [];
-  const lines = String(content || '').split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const code = stripGdComments(lines[i]);
+  const rawLines = String(content || '').split(/\r?\n/);
+  const codeLines = rawLines.map(stripGdComments);
+  const fullCode = codeLines.join('\n');
+
+  // Track variable/const bindings holding a protected player user:// file path.
+  const protectedVars = new Set();
+  for (let i = 0; i < codeLines.length; i++) {
+    const code = codeLines[i];
     if (!code.trim()) continue;
+
+    const varBind = /\b(?:var|const)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]*)?=\s*([^#]+)/.exec(code);
+    if (varBind && PROTECTED_USER_RE.test(varBind[2])) {
+      protectedVars.add(varBind[1]);
+    }
+
     const m = PROTECTED_USER_RE.exec(code);
     if (m) {
       const target = m[0];
@@ -70,11 +81,48 @@ function scanGdTestScript(relPath, content) {
         problems.push(`${relPath}:${i + 1}: hardcoded write to player user:// path ${target}`);
       }
     }
+
+    // Indirect write through a variable bound to a protected user:// path.
+    for (const v of protectedVars) {
+      const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const openRe = new RegExp(`FileAccess\\.open\\s*\\(\\s*${esc}\\s*,\\s*FileAccess\\.(?:WRITE|WRITE_READ|READ_WRITE)\\b`);
+      const saveRe = new RegExp(`\\.(?:save|save_png|save_jpg|save_webp)\\s*\\(\\s*${esc}\\b`);
+      const rmRe = new RegExp(`DirAccess\\.(?:remove_absolute|rename_absolute|copy_absolute)\\s*\\(\\s*${esc}\\b`);
+      if (openRe.test(code) || saveRe.test(code) || rmRe.test(code)) {
+        problems.push(`${relPath}:${i + 1}: indirect write to player user:// path via ${v}`);
+      }
+    }
+
+    // Direct literal user:// capture/scratch writes outside throwaway fixtures.
+    if (/\.(?:save_png|save_jpg|save_webp)\s*\(\s*["']user:\/\/[^"']+["']/i.test(code)) {
+      problems.push(`${relPath}:${i + 1}: direct image save to literal user:// path`);
+    }
+    if (/DirAccess\.make_dir_recursive(?:_absolute)?\s*\(\s*["']user:\/\/[^"']*["']/i.test(code)) {
+      problems.push(`${relPath}:${i + 1}: direct DirAccess.make_dir_recursive on literal user:// path`);
+    }
+
     if (relPath !== 'godot/ui/test/throwaway_profile_check.gd') {
       if (/AppData[\\/]+Roaming[\\/]+Godot[\\/]+app_userdata/i.test(code) ||
           /Godot[\\/]+app_userdata[\\/]+Voidsworn/i.test(code)) {
         problems.push(`${relPath}:${i + 1}: hardcoded real Godot app_userdata path in automated test`);
       }
+    }
+  }
+
+  // Multiline FileAccess.open(...) / save(...) targeting a protected user:// path across line breaks.
+  const multiOpenRe = /FileAccess\.open\s*\(\s*["'](user:\/\/[^"']+)["']\s*,\s*FileAccess\.(?:WRITE|WRITE_READ|READ_WRITE)\b/gis;
+  let mm;
+  while ((mm = multiOpenRe.exec(fullCode)) !== null) {
+    if (PROTECTED_USER_RE.test(mm[1] + '"') && mm[0].includes('\n')) {
+      const lineNo = fullCode.slice(0, mm.index).split('\n').length;
+      problems.push(`${relPath}:${lineNo}: multiline write to player user:// path ${mm[1]}`);
+    }
+  }
+  const multiSaveRe = /\.(?:save|save_png|save_jpg|save_webp)\s*\(\s*["'](user:\/\/[^"']+)["']\s*\)/gis;
+  while ((mm = multiSaveRe.exec(fullCode)) !== null) {
+    if (mm[0].includes('\n') && (PROTECTED_USER_RE.test(mm[1] + '"') || /\.(?:save_png|save_jpg|save_webp)\s*\(/i.test(mm[0]))) {
+      const lineNo = fullCode.slice(0, mm.index).split('\n').length;
+      problems.push(`${relPath}:${lineNo}: multiline save to literal user:// path ${mm[1]}`);
     }
   }
   return problems;
@@ -97,40 +145,130 @@ const INTERACTIVE_PLAYER_ALLOW = new Set([
   'tools/pc/Play_Voidsworn_Safe.bat',
   'tools/pc/run_timeout.ps1',
   'tools/pc/tmo.bat',
+  // Legacy wrappers whose delegated callee/subroutine sets fresh APPDATA before engine launch:
+  'tools/pc/jobs/player_path.bat',
+  'tools/pc/jobs/performance_1780.bat',
 ]);
+
+function stripJsBlockComments(text) {
+  return String(text || '').replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\r\n]/g, ' '));
+}
+
+function stripHelperLineComment(raw, isBat, isPs) {
+  if (isBat) {
+    if (/^\s*@?(?:rem(?:\s|$)|::)/i.test(raw)) return '';
+    return raw;
+  }
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '\\' && !isPs && (inSingle || inDouble)) { i++; continue; }
+    if (ch === '`' && isPs && inDouble) { i++; continue; }
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (isPs && ch === '#' && !inSingle && !inDouble) return raw.slice(0, i);
+    else if (!isPs && ch === '/' && raw[i + 1] === '/' && !inSingle && !inDouble) return raw.slice(0, i);
+  }
+  return raw;
+}
+
+function lineIsolatesAppData(code, recentLines) {
+  if (/set\s+"?APPDATA=[^"\r\n]*(?:profile|temp|tmp|row|out|scratch)/i.test(code)) return true;
+  if (/\$env:APPDATA\s*=\s*(?!\s*$)/i.test(code)) return true;
+  if (/APPDATA\s*:\s*(?:profile|tmp|temp|dir)/i.test(code)) return true;
+  if (/player_path_1119[\\/]run\.ps1/i.test(code)) return true;
+  const window = recentLines.slice(-3).join('\n') + '\n' + code;
+  if (/SetEnvironmentVariable\s*\(/i.test(code) && /['"]APPDATA['"]/.test(window)) return true;
+  return false;
+}
 
 function scanPcHelper(relPath, content) {
   if (PROFILE_SELFTEST_ALLOW.has(relPath) || INTERACTIVE_PLAYER_ALLOW.has(relPath)) return [];
   const problems = [];
-  const lines = String(content || '').split(/\r?\n/);
   const isBat = /\.bat$/i.test(relPath);
-  const fullText = String(content || '');
-  const isolatesAppData =
-    /set\s+"?APPDATA=[^"\r\n]*(?:profile|temp|tmp|row|out|scratch)/i.test(fullText) ||
-    /\$env:APPDATA\s*=/i.test(fullText) ||
-    /SetEnvironmentVariable\s*\([^)]*\)[\s\S]{0,120}/i.test(fullText) && /['"]APPDATA['"]/.test(fullText) ||
-    /APPDATA\s*:\s*(?:profile|tmp|temp|dir)/i.test(fullText) ||
-    /player_path_1119[\\/]run\.ps1/i.test(fullText);
+  const isPs = /\.ps1$/i.test(relPath);
+  const isJs = /\.js$/i.test(relPath);
+  const normalized = isJs ? stripJsBlockComments(content) : String(content || '');
+  const lines = normalized.split(/\r?\n/);
+
+  let topIsolated = false;
+  let scopeIsolated = false;
+  let inFunction = false;
+  let braceDepth = 0;
+  const recentLines = [];
+  const userDataVars = new Set();
 
   for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i];
-    if (isBat && /^\s*@?(?:rem(?:\s|$)|::)/i.test(raw)) continue;
-    if (!isBat && /^\s*(?:#|\/\/)/.test(raw)) continue;
+    const code = stripHelperLineComment(lines[i], isBat, isPs);
+    if (!code.trim()) continue;
 
-    if (/(?:set\s+"?PC_REAL_PROFILE\s*=\s*(?:1|true)\b|\$env:PC_REAL_PROFILE\s*=\s*['"]?(?:1|true)['"]?|PC_REAL_PROFILE\s*:\s*['"](?:1|true)['"])/i.test(raw)) {
-      if (!isolatesAppData) {
-        problems.push(`${relPath}:${i + 1}: enables PC_REAL_PROFILE=1 without isolating APPDATA to a throwaway profile`);
+    // Reset per-function isolation scope at top-level function boundaries in PS/JS.
+    if (!isBat && braceDepth === 0 && /^\s*(?:async\s+)?function\b/i.test(code)) {
+      inFunction = true;
+      scopeIsolated = topIsolated;
+    }
+    const lineInFunction = inFunction;
+
+    if (lineIsolatesAppData(code, recentLines)) {
+      scopeIsolated = true;
+      if (!lineInFunction) topIsolated = true;
+    }
+
+    if (!isBat) {
+      for (const ch of code) {
+        if (ch === '{') braceDepth++;
+        else if (ch === '}' && braceDepth > 0) braceDepth--;
       }
     }
 
-    if (/Godot[\\/]+app_userdata[\\/]+Voidsworn/i.test(raw)) {
-      const writesIt =
-        /(?:WriteAllText|WriteAllBytes|WriteAllLines|Set-Content|Add-Content|Out-File|writeFileSync|appendFileSync|createWriteStream)\b/i.test(raw) ||
-        /(?:^|[^-])>>?\s*["']?[^"'\r\n]*app_userdata[\\/]+Voidsworn/i.test(raw);
+    // Track variables assigned a Godot\app_userdata\Voidsworn path (PowerShell, JS, or batch).
+    if (/Godot[\\/]+app_userdata[\\/]+Voidsworn/i.test(code)) {
+      const psVar = /(\$[A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(code);
+      if (psVar) userDataVars.add(psVar[1]);
+      const jsVar = /\b(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(code);
+      if (jsVar) userDataVars.add(jsVar[1]);
+      const batVar = /\bset\s+"?([A-Za-z_][A-Za-z0-9_]*)=/i.exec(code);
+      if (batVar) userDataVars.add('%' + batVar[1] + '%');
+    }
+
+    // Require APPDATA isolation BEFORE enabling PC_REAL_PROFILE=1 in the current scope.
+    if (/(?:set\s+"?PC_REAL_PROFILE\s*=\s*(?:1|true)\b|\$env:PC_REAL_PROFILE\s*=\s*['"]?(?:1|true)['"]?|PC_REAL_PROFILE\s*:\s*['"](?:1|true)['"])/i.test(code)) {
+      if (!scopeIsolated) {
+        problems.push(`${relPath}:${i + 1}: enables PC_REAL_PROFILE=1 without effective prior APPDATA isolation in scope`);
+      }
+    }
+
+    const hasWriteOp =
+      /(?:WriteAllText|WriteAllBytes|WriteAllLines|Set-Content|Add-Content|Out-File|Copy-Item|Move-Item|Remove-Item|writeFileSync|appendFileSync|createWriteStream|rmSync|unlinkSync)\b/i.test(code);
+
+    // Direct writes into real Godot app_userdata/Voidsworn.
+    if (/Godot[\\/]+app_userdata[\\/]+Voidsworn/i.test(code) && !scopeIsolated) {
+      const writesIt = hasWriteOp ||
+        /(?:^|[^-])>>?\s*["']?[^"'\r\n]*app_userdata[\\/]+Voidsworn/i.test(code);
       if (writesIt) {
         problems.push(`${relPath}:${i + 1}: direct write into real Godot app_userdata/Voidsworn path`);
       }
     }
+
+    // Indirect writes through a variable bound to Godot app_userdata/Voidsworn.
+    if (!scopeIsolated && userDataVars.size > 0) {
+      for (const v of userDataVars) {
+        const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const usesVar = new RegExp(`(?:^|[^A-Za-z0-9_])${esc}(?:$|[^A-Za-z0-9_])`).test(code);
+        const redirectsToVar = new RegExp(`(?:^|[^-])>>?\\s*["']?[^"'\\r\\n]*${esc}`).test(code);
+        if (usesVar && (hasWriteOp || redirectsToVar)) {
+          problems.push(`${relPath}:${i + 1}: indirect write into real Godot app_userdata/Voidsworn via ${v}`);
+        }
+      }
+    }
+
+    if (!isBat && inFunction && braceDepth === 0 && code.includes('}')) {
+      inFunction = false;
+      scopeIsolated = topIsolated;
+    }
+
+    recentLines.push(code);
   }
   return problems;
 }
@@ -155,6 +293,10 @@ function readTracked(rel) {
     ['board_look config save', 'cfg.save("user://board_look.cfg")'],
     ['settings write', 'var f := FileAccess.open("user://settings.json", FileAccess.READ_WRITE)'],
     ['hardcoded real app_userdata', 'var p := "C:/Users/r/AppData/Roaming/Godot/app_userdata/Voidsworn/battle_opts.json"'],
+    ['direct user:// capture png', 'img.save_png("user://capture.png")'],
+    ['direct user:// make_dir_recursive', 'DirAccess.make_dir_recursive("user://scratch_out")'],
+    ['multiline campaign write', 'var f := FileAccess.open(\n  "user://voidsworn_campaign.json",\n  FileAccess.WRITE\n)'],
+    ['variable-bound campaign write', 'var p := "user://voidsworn_campaign.json"\nvar f := FileAccess.open(p, FileAccess.WRITE)'],
   ];
   for (const [label, snippet] of badGd) {
     const errs = scanGdTestScript('godot/rules/test/fake_test.gd', snippet + '\n');
@@ -171,6 +313,12 @@ function readTracked(rel) {
 
   assert(scanPcHelper('tools/pc/jobs/bad_job.bat', '@echo off\r\nset "PC_REAL_PROFILE=1"\r\n').length > 0,
     'PC helper guard must catch un-isolated PC_REAL_PROFILE=1');
+  assert(scanPcHelper('tools/pc/bad_commented.ps1', "# $env:APPDATA = 'C:\\tmp\\prof'\n$env:PC_REAL_PROFILE = '1'\n").length > 0,
+    'PC helper guard must reject commented-out APPDATA isolation');
+  assert(scanPcHelper('tools/pc/bad_other_scope.ps1', "function Other { $env:APPDATA = 'C:\\tmp\\prof' }\nfunction Real { $env:PC_REAL_PROFILE = '1' }\n").length > 0,
+    'PC helper guard must reject APPDATA isolation only inside a different function scope');
+  assert(scanPcHelper('tools/pc/bad_indirect.ps1', "$ud = Join-Path $env:APPDATA 'Godot\\app_userdata\\Voidsworn'\nSet-Content -Path (Join-Path $ud 'battle_opts.json') -Value '{}'\n").length > 0,
+    'PC helper guard must catch indirect PowerShell writes into app_userdata\\Voidsworn');
   assert.deepEqual(
     scanPcHelper('tools/pc/jobs/good_isolated.bat', '@echo off\r\nset "APPDATA=%OUT%\\profile"\r\nset "PC_REAL_PROFILE=1"\r\n'),
     [],
@@ -185,7 +333,7 @@ function readTracked(rel) {
     [],
     'PC helper guard allows read-only hashing of app_userdata\\Voidsworn'
   );
-  console.log('PASS user:// guard self-test: 8 negative fixtures caught, clean throwaway fixtures accepted');
+  console.log('PASS user:// guard self-test: 15 negative fixtures caught (incl. multiline, captures, commented/cross-scope isolation, indirect PS writes), clean throwaway fixtures accepted');
 }
 
 // 2. Live repo scan across all tracked godot/**/test/*.gd and PC helpers.
@@ -288,9 +436,13 @@ function readTracked(rel) {
     assert.match(noPin.stdout + noPin.stderr, /PC_PREPARED_TOOLS_VERSION is not set/);
     assert(!fs.existsSync(receipt), 'failed stamp must not write receipt');
 
-    // Non-40-hex game SHA must fail closed.
+    // Non-40-hex or empty game SHA must fail closed on BOTH stamp and init!
     const badSha = runProv(['stamp', receipt, 'shortsha', 'wave1c'], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(badSha.status, 0, 'stamp with non-40-hex game SHA must fail');
+
+    const emptyInit = runProv(['init', receipt, '', 'job4085'], { PC_PREPARED_TOOLS_VERSION: v1 });
+    assert.notEqual(emptyInit.status, 0, 'init with empty game_sha must fail closed');
+    assert(!fs.existsSync(receipt), 'failed init must not write receipt');
 
     // Valid stamp with pinned v1 succeeds even though current.txt is v2.
     const stamped = runProv(['stamp', receipt, gameSha, 'wave1c'], { PC_PREPARED_TOOLS_VERSION: v1 });
@@ -302,10 +454,27 @@ function readTracked(rel) {
     assert.equal(doc.game_sha, gameSha);
     assert.equal(doc.drift_policy, 'pinned-no-latest-fallback');
 
-    // Verify succeeds with matching v1 and gameSha.
+    // Verify succeeds BOTH with explicit gameSha AND with no override (requiring valid 40-hex game_sha).
     const ok = runProv(['verify', receipt, gameSha], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
     assert.match(ok.stdout, new RegExp(`provenance verified: tools_version=${v1} game_sha=${gameSha}`));
+    const okNoOverride = runProv(['verify', receipt], { PC_PREPARED_TOOLS_VERSION: v1 });
+    assert.equal(okNoOverride.status, 0, okNoOverride.stdout + okNoOverride.stderr);
+
+    // Verify MUST fail on missing or empty game_sha even when no expected SHA override is passed!
+    const emptyShaReceipt = path.join(tmp, 'empty_sha_provenance.json');
+    fs.writeFileSync(emptyShaReceipt, JSON.stringify({ ...doc, game_sha: '' }, null, 2) + '\n');
+    const emptyVerify = runProv(['verify', emptyShaReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
+    assert.notEqual(emptyVerify.status, 0, 'verify without override must reject empty game_sha');
+    assert.match(emptyVerify.stdout + emptyVerify.stderr, /missing a valid 40-hex game_sha/);
+
+    const missingShaDoc = { ...doc };
+    delete missingShaDoc.game_sha;
+    const missingShaReceipt = path.join(tmp, 'missing_sha_provenance.json');
+    fs.writeFileSync(missingShaReceipt, JSON.stringify(missingShaDoc, null, 2) + '\n');
+    const missingVerify = runProv(['verify', missingShaReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
+    assert.notEqual(missingVerify.status, 0, 'verify without override must reject missing game_sha');
+    assert.match(missingVerify.stdout + missingVerify.stderr, /missing a valid 40-hex game_sha/);
 
     // Verify FAILS if PC_PREPARED_TOOLS_VERSION drifted to latest (v2) or is unset.
     const drifted = runProv(['verify', receipt, gameSha], { PC_PREPARED_TOOLS_VERSION: v2 });
@@ -326,17 +495,20 @@ function readTracked(rel) {
     assert.notEqual(tampered.status, 0, 'verify must catch tampered tools_live file');
     assert.match(tampered.stdout + tampered.stderr, /hashed tools file mismatch/);
 
-    // Windows batch wrapper checks: invalid PC_PREPARED_TOOLS_VERSION traversal and OJ_REQUIRE_PREPARED_TOOLS=1.
+    // Windows batch wrapper checks: traversal, command injection (& and quote), and OJ_REQUIRE_PREPARED_TOOLS=1.
     if (process.platform === 'win32') {
       const batV2 = path.join(live, v2, 'pc', 'jobs', 'opus_job_head.bat');
-      const traversal = spawnSync('cmd.exe', ['/d', '/s', '/c', `"call "${batV2}" provenance verify "${receipt}""`], {
-        encoding: 'utf8',
-        windowsHide: true,
-        windowsVerbatimArguments: true,
-        env: { ...process.env, USERPROFILE: tmp, PC_PREPARED_TOOLS_VERSION: '..\\evil' },
-      });
-      assert.equal(traversal.status, 2, traversal.stdout + traversal.stderr);
-      assert.match(traversal.stdout + traversal.stderr, /invalid PC_PREPARED_TOOLS_VERSION/);
+      for (const badVer of ['..\\evil', 'a&echo INJECTED_4085', '"quote']) {
+        const res = spawnSync('cmd.exe', ['/d', '/s', '/c', `"call "${batV2}" provenance verify "${receipt}""`], {
+          encoding: 'utf8',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          env: { ...process.env, USERPROFILE: tmp, PC_PREPARED_TOOLS_VERSION: badVer },
+        });
+        assert.notEqual(res.status, 0, `bad PC_PREPARED_TOOLS_VERSION ${badVer} must fail: ` + res.stdout + res.stderr);
+        assert(!res.stdout.includes('INJECTED_4085'), `cmd injection executed for ${badVer}: ` + res.stdout);
+        assert.match(res.stdout + res.stderr, /invalid PC_PREPARED_TOOLS_VERSION/, `missing refusal for ${badVer}`);
+      }
 
       const reqPin = spawnSync('cmd.exe', ['/d', '/s', '/c', `"call "${batV2}" init job4085 4085 godot"`], {
         encoding: 'utf8',
@@ -348,7 +520,7 @@ function readTracked(rel) {
       assert.match(reqPin.stdout + reqPin.stderr, /PC_PREPARED_TOOLS_VERSION is required/);
     }
 
-    console.log('PASS wrapper provenance: stamp, verify, no-drift policy, game SHA pin, hash tamper detection, and batch guards verified');
+    console.log('PASS wrapper provenance: stamp/init 40-hex game_sha binding, verify (with and without override), no-drift policy, hash tamper detection, and cmd-injection-safe batch guards verified');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
