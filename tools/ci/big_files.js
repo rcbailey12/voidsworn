@@ -3,7 +3,7 @@
 // outside godot/ and assets/ against an explicit reviewed baseline allowlist
 // (tools/ci/big_files_allowlist.json). Newly introduced files over 2 MB or growth beyond a
 // baseline file's recorded ceiling fail with exit code 1.
-// Usage: node tools/ci/big_files.js [--root <dir>] [--allowlist <file>] [--include-worktree]
+// Usage: node tools/ci/big_files.js [--root <dir>] [--allowlist <file>] [--base <ref>] [--include-worktree]
 //        node tools/ci/big_files.js --self-test
 // Node 22+, no dependencies. Run from anywhere: git runs in the repository root.
 const fs = require('fs');
@@ -80,33 +80,48 @@ function warnLine(e) {
 }
 
 function failLine(v) {
-  const detail = v.reason === 'grew'
-    ? 'grew past allowlist ceiling ' + formatMb(v.ceiling) + ' MB'
-    : 'unallowlisted; limit ' + formatMb(v.ceiling) + ' MB';
-  return 'FAIL big file: ' + safePath(v.path) + ' ' + formatMb(v.bytes) + ' MB (' + detail + ')';
+  let detail;
+  if (v.reason === 'grew') {
+    detail = 'grew past allowlist ceiling ' + formatMb(v.ceiling) + ' MB';
+  } else if (v.reason === 'unverified') {
+    detail = 'could not verify size of changed blob';
+  } else {
+    detail = 'unallowlisted; limit ' + formatMb(v.ceiling) + ' MB';
+  }
+  const sizePart = v.reason === 'unverified' ? 'unknown size' : formatMb(v.bytes) + ' MB';
+  return 'FAIL big file: ' + safePath(v.path) + ' ' + sizePart + ' (' + detail + ')';
 }
 
 function gitIn(cwd, args, opts = {}) {
-  const env = { ...process.env, ...(opts.env || {}), GIT_NO_LAZY_FETCH: '1' };
-  return spawnSync('git', args, {
+  const noLazy = opts.allowLazyFetch ? {} : { GIT_NO_LAZY_FETCH: '1' };
+  const env = { ...process.env, ...(opts.env || {}), ...noLazy };
+  if (opts.allowLazyFetch) delete env.GIT_NO_LAZY_FETCH;
+  const spawnOpts = {
     cwd,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
     ...opts,
     env,
-  });
+  };
+  delete spawnOpts.allowLazyFetch;
+  return spawnSync('git', args, spawnOpts);
 }
 
-function resolveLocalBlobSizes(root, oids) {
+function resolveBlobSizes(root, oids, { allowLazyFetch = false } = {}) {
   const sizes = new Map();
   if (!oids.length) return sizes;
-  // GIT_NO_LAZY_FETCH=1 guarantees zero promisor fetches on blobless (filter: blob:none) clones:
-  // locally present blobs return "<oid> blob <size>", unmaterialized remote blobs return "<oid> missing".
+  // Without allowLazyFetch, GIT_NO_LAZY_FETCH=1 guarantees zero promisor fetches on untouched
+  // baseline blobs in blobless clones. With allowLazyFetch=true (used ONLY for the small set of
+  // added/modified non-exempt PR paths), Git fetches only those changed blobs in one batch.
   const r = gitIn(root, ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], {
     input: oids.join('\n') + '\n',
+    allowLazyFetch,
   });
   if (r.status !== 0) {
+    if (allowLazyFetch) {
+      return sizes;
+    }
     throw new Error('git cat-file --batch-check failed: ' + String(r.stderr || r.error || '').trim().split(/\r?\n/)[0]);
   }
   for (const line of String(r.stdout || '').split(/\r?\n/)) {
@@ -117,7 +132,57 @@ function resolveLocalBlobSizes(root, oids) {
   return sizes;
 }
 
-function listHeadBlobs(root) {
+function resolveDiffBase(root, explicitBase = '') {
+  const headRes = gitIn(root, ['rev-parse', '--verify', 'HEAD']);
+  if (headRes.status !== 0) return '';
+  const headSha = headRes.stdout.trim();
+  const tryRef = ref => {
+    if (!ref) return '';
+    const v = gitIn(root, ['rev-parse', '--verify', '--quiet', ref + '^{commit}']);
+    if (v.status !== 0) return '';
+    const sha = v.stdout.trim();
+    if (!sha) return '';
+    const mb = gitIn(root, ['merge-base', sha, headSha]);
+    if (mb.status === 0 && mb.stdout.trim()) return mb.stdout.trim();
+    return sha;
+  };
+  if (explicitBase) {
+    const resolved = tryRef(explicitBase);
+    if (!resolved) throw new Error('Invalid --base ref: ' + explicitBase);
+    return resolved;
+  }
+  const candidates = [];
+  if (process.env.BIG_FILES_BASE) candidates.push(process.env.BIG_FILES_BASE);
+  if (process.env.BASE_SHA) candidates.push(process.env.BASE_SHA);
+  if (process.env.GITHUB_BASE_REF) {
+    candidates.push('origin/' + process.env.GITHUB_BASE_REF, process.env.GITHUB_BASE_REF);
+  }
+  candidates.push('refs/remotes/origin/main', 'refs/heads/main');
+  for (const cand of candidates) {
+    const resolved = tryRef(cand);
+    if (resolved && resolved !== headSha) return resolved;
+  }
+  const p1 = gitIn(root, ['rev-parse', '--verify', '--quiet', 'HEAD^1^{commit}']);
+  if (p1.status === 0 && p1.stdout.trim() && p1.stdout.trim() !== headSha) {
+    return p1.stdout.trim();
+  }
+  return '';
+}
+
+function listChangedNonExempt(root, baseSha) {
+  const changed = new Set();
+  if (!baseSha) return changed;
+  // Pure tree-object diff: triggers zero promisor blob fetches even on --filter=blob:none clones.
+  const r = gitIn(root, ['diff', '--name-only', '-z', '--diff-filter=AMCR', baseSha, 'HEAD']);
+  if (r.status !== 0) return changed;
+  for (const rel of r.stdout.split('\0').filter(Boolean)) {
+    const norm = normalizePath(rel);
+    if (!isExempt(norm)) changed.add(norm);
+  }
+  return changed;
+}
+
+function listHeadBlobs(root, { base = '' } = {}) {
   // Never pass -l to ls-tree: on blobless clones (filter: blob:none), ls-tree -l triggers
   // promisor fetches for every unmaterialized blob across the whole repository.
   const r = gitIn(root, ['ls-tree', '-r', '-z', 'HEAD']);
@@ -137,8 +202,12 @@ function listHeadBlobs(root) {
     nonExempt.push({ path: norm, oid: m[1] });
     uniqueOids.add(m[1]);
   }
-  const oidSizes = resolveLocalBlobSizes(root, Array.from(uniqueOids));
+  const oidSizes = resolveBlobSizes(root, Array.from(uniqueOids), { allowLazyFetch: false });
+  const baseSha = resolveDiffBase(root, base);
+  const changedNonExempt = listChangedNonExempt(root, baseSha);
+
   const byPath = new Map();
+  const unmaterializedChanged = [];
   let skippedUnmaterialized = 0;
   for (const item of nonExempt) {
     if (oidSizes.has(item.oid)) {
@@ -153,9 +222,27 @@ function listHeadBlobs(root) {
         continue;
       }
     } catch { /* sparse / unmaterialized on disk */ }
-    skippedUnmaterialized++;
+    if (changedNonExempt.has(item.path)) {
+      unmaterializedChanged.push(item);
+    } else {
+      skippedUnmaterialized++;
+    }
   }
-  return { byPath, totalTracked, skippedUnmaterialized };
+
+  // Stage B: fetch sizes ONLY for added/modified non-exempt PR blobs missing locally, failing closed if unverified.
+  const unverifiedChanged = [];
+  if (unmaterializedChanged.length) {
+    const changedOids = Array.from(new Set(unmaterializedChanged.map(i => i.oid)));
+    const fetchedSizes = resolveBlobSizes(root, changedOids, { allowLazyFetch: true });
+    for (const item of unmaterializedChanged) {
+      if (fetchedSizes.has(item.oid)) {
+        byPath.set(item.path, fetchedSizes.get(item.oid));
+      } else {
+        unverifiedChanged.push(item.path);
+      }
+    }
+  }
+  return { byPath, totalTracked, skippedUnmaterialized, unverifiedChanged };
 }
 
 function mergeWorkingTreeSizes(root, byPath) {
@@ -177,19 +264,24 @@ function mergeWorkingTreeSizes(root, byPath) {
   }
 }
 
-function scanTree(root = ROOT, allowlistPath = DEFAULT_ALLOWLIST_PATH, { includeWorktree = false } = {}) {
+function scanTree(root = ROOT, allowlistPath = DEFAULT_ALLOWLIST_PATH, { includeWorktree = false, base = '' } = {}) {
   const allow = loadAllowlist(allowlistPath);
-  const { byPath, totalTracked, skippedUnmaterialized } = listHeadBlobs(root);
+  const { byPath, totalTracked, skippedUnmaterialized, unverifiedChanged } = listHeadBlobs(root, { base });
   if (includeWorktree) mergeWorkingTreeSizes(root, byPath);
   const entries = [];
   for (const [p, bytes] of byPath.entries()) entries.push({ path: p, bytes });
   const big = findBig(entries);
   const violations = findViolations(entries, allow.files, allow.limitBytes);
+  for (const p of unverifiedChanged) {
+    violations.push({ path: p, bytes: 0, reason: 'unverified', ceiling: allow.limitBytes });
+  }
+  violations.sort((a, b) => b.bytes - a.bytes || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return {
     totalTracked,
     trackedBig: big.length,
     allowlistCount: allow.count,
     skippedUnmaterialized,
+    unverifiedChangedCount: unverifiedChanged.length,
     violations,
   };
 }
@@ -247,12 +339,13 @@ function selfTest() {
 }
 
 function parseCli(argv) {
-  const opts = { selfTest: false, root: ROOT, allowlist: DEFAULT_ALLOWLIST_PATH, includeWorktree: false };
+  const opts = { selfTest: false, root: ROOT, allowlist: DEFAULT_ALLOWLIST_PATH, includeWorktree: false, base: '' };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--self-test') opts.selfTest = true;
     else if (argv[i] === '--include-worktree') opts.includeWorktree = true;
     else if (argv[i] === '--root' && argv[i + 1]) opts.root = path.resolve(argv[++i]);
     else if (argv[i] === '--allowlist' && argv[i + 1]) opts.allowlist = path.resolve(argv[++i]);
+    else if (argv[i] === '--base' && argv[i + 1]) opts.base = argv[++i];
     else throw new Error('Unknown argument: ' + argv[i]);
   }
   return opts;
@@ -261,7 +354,7 @@ function parseCli(argv) {
 function main(argv = process.argv.slice(2)) {
   const opts = parseCli(argv);
   if (opts.selfTest) return selfTest();
-  const res = scanTree(opts.root, opts.allowlist, { includeWorktree: opts.includeWorktree });
+  const res = scanTree(opts.root, opts.allowlist, { includeWorktree: opts.includeWorktree, base: opts.base });
   for (const v of res.violations) console.log(failLine(v));
   if (res.violations.length) {
     console.log('FAIL big_files: ' + res.violations.length + ' violation(s) over ' + formatMb(LIMIT_BYTES) + ' MB outside godot/ and assets/');

@@ -2525,10 +2525,21 @@ function Assert-Stage7RemnantSafeToPrune($godotDir, $dir, $liveManifests) {
       if ($liveShipItem -isnot [IO.DirectoryInfo] -or ($liveShipItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "live ship folder missing for previous/$code (recovery copy kept)"
       }
-      $hasLiveFile = $false
-      foreach ($f in $liveShipItem.EnumerateFiles()) { $hasLiveFile = $true; break }
-      if (-not $hasLiveFile) {
-        throw "live ship folder is empty for previous/$code (recovery copy kept)"
+      # Require every .glb asset backed up in previous/<CODE> (plus at least one non-empty .glb) to exist live,
+      # so metadata-only remnants (.glb.import + manifest_entry.json) never delete the only real hull .glb.
+      $prevGlbs = @($prevHull.EnumerateFiles('*.glb'))
+      foreach ($prevGlb in $prevGlbs) {
+        $liveGlb = Get-Item -LiteralPath (Join-Path $liveShipPath $prevGlb.Name) -Force -ErrorAction SilentlyContinue
+        if ($liveGlb -isnot [IO.FileInfo] -or ($liveGlb.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $liveGlb.Length -le 0) {
+          throw "live hull asset missing or empty for previous/$code/$($prevGlb.Name) (recovery copy kept)"
+        }
+      }
+      $hasLiveGlb = $false
+      foreach ($f in $liveShipItem.EnumerateFiles('*.glb')) {
+        if (-not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $f.Length -gt 0) { $hasLiveGlb = $true; break }
+      }
+      if (-not $hasLiveGlb) {
+        throw "live ship folder has no non-empty .glb asset for previous/$code (recovery copy kept)"
       }
       if ($null -eq $shipsMap -or $null -eq $shipsMap.PSObject.Properties[$code]) {
         throw "live assets/ships/manifest.json missing entry for previous/$code (recovery copy kept)"
@@ -3038,10 +3049,12 @@ function Clear-QueueLogs($dryRun, $limit) {
           if ($file.LastWriteTimeUtc -gt $g.Latest) { $g.Latest = $file.LastWriteTimeUtc }
         }
       }
+      # Count ONLY complete pairs (both .bat.log AND .bat.status.json with explicit terminal status) toward the
+      # newest 200 completed pairs so status-only/incomplete records can never displace a complete pair.
       $completedPairs = [Collections.Generic.List[object]]::new()
       foreach ($g in $groups.Values) {
         if ($activeBats.Contains($g.JobBat)) { continue }
-        if ($null -eq $g.StatusFile) { continue }
+        if ($null -eq $g.LogFile -or $null -eq $g.StatusFile) { continue }
         try {
           $statusObj = (Read-DeepFile $g.StatusFile.FullName) | ConvertFrom-Json -ErrorAction Stop
           if ($null -eq $statusObj) { continue }

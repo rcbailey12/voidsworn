@@ -10,8 +10,8 @@
 //      - build/godot/_replaced (keep newest 1 per hull e.g. I15_11_4043_20261217, protect .owner)
 //      - GPU slot leftovers_* (>48h post-relay-receipt or empty/no-work, never active/un-relayed)
 //      - orphaned slots/shared_payloads (nlink == 1, >48h)
-//      - stale idle slots/shared_godot (>7d idle, no active slot locks)
-//      - queue/logs (prune completed >14d, keep newest 200, never touch active/standing logs)
+//      - unified slots/shared_godot (24h unpinned/stale-fleet expiry, mirror main/queue/queue_b/active-fleet protected, active slot locks respected, atomic .deleting-* rename)
+//      - queue/logs (prune completed >14d past newest 200 complete pairs, never touch active/parked/missing/unknown/standing logs)
 //   4. neon_idle_threads.js strict branch-safety contract remains intact.
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -365,19 +365,22 @@ try {
 
     // --- 3b. build/godot/.stage7-replaced-* and build/godot/_replaced ---
     const bg = path.join(pc, 'build/godot');
-    // Live build/godot has A16_31 installed (folder + manifest + scene), but NOT I15_11 (interrupted install!) or C19_51 scene!
+    // Live build/godot has A16_31 installed (glb + manifest + scene), B16_23 has ONLY metadata (.glb.import + manifest_entry.json, NO .glb!),
+    // I15_11 is missing completely, and C19_51 has glb but NO gen/ships/C19_51.scn!
     const shipManifest = put(path.join(bg, 'assets/ships/manifest.json'), JSON.stringify({
-      ships: { A16_31: { glb: 'A16_31.glb' }, C19_51: { glb: 'C19_51.glb' } },
+      ships: { A16_31: { glb: 'A16_31.glb' }, B16_23: { glb: 'B16_23.glb' }, C19_51: { glb: 'C19_51.glb' } },
     }) + '\n');
     const genManifest = put(path.join(bg, 'gen/manifest.json'), JSON.stringify({
       ships: { A16_31: { scene: 'res://gen/ships/A16_31.scn' } },
     }) + '\n');
     put(path.join(bg, 'assets/ships/A16_31/A16_31.glb'), 'live-a16');
     put(path.join(bg, 'gen/ships/A16_31.scn'), 'live-a16-scene');
+    put(path.join(bg, 'assets/ships/B16_23/B16_23.glb.import'), 'metadata-only-import');
+    put(path.join(bg, 'assets/ships/B16_23/manifest_entry.json'), '{"code":"B16_23"}');
     put(path.join(bg, 'assets/ships/C19_51/C19_51.glb'), 'live-c19');
-    // (Intentionally NO live gen/ships/C19_51.scn and NO live assets/ships/I15_11!)
+    // (Intentionally NO live B16_23.glb, NO live gen/ships/C19_51.scn, and NO live assets/ships/I15_11!)
 
-    // Completed Stage 7 swap >24h old (incoming empty, live A16_31 + manifest + scene all exist) -> PRUNE.
+    // Completed Stage 7 swap >24h old (incoming empty, live A16_31.glb + manifest + scene all exist) -> PRUNE.
     const s7Old = path.join(bg, '.stage7-replaced-old01');
     fs.mkdirSync(path.join(s7Old, 'incoming'), { recursive: true });
     fs.mkdirSync(path.join(s7Old, 'failed'), { recursive: true });
@@ -406,6 +409,11 @@ try {
     put(path.join(s7MissingLiveScene, 'previous/C19_51/C19_51.glb'), 'prev-c19');
     put(path.join(s7MissingLiveScene, 'previous/ship.scn'), 'prev-c19-scene');
     dateTree(s7MissingLiveScene, hoursAgo(72));
+
+    // Interrupted Stage 7 #4: live B16_23 folder has ONLY .glb.import + manifest_entry.json (NO B16_23.glb!) -> KEEP!
+    const s7MetaOnlyLive = path.join(bg, '.stage7-replaced-meta06');
+    put(path.join(s7MetaOnlyLive, 'previous/B16_23/B16_23.glb'), 'only-real-b16-glb');
+    dateTree(s7MetaOnlyLive, hoursAgo(72));
 
     const rep = path.join(bg, '_replaced');
     const gdignore = put(path.join(rep, '.gdignore'), '');
@@ -570,6 +578,10 @@ try {
     fs.utimesSync(unknownStatusLog, daysAgo(30), daysAgo(30));
     fs.utimesSync(unknownStatusFile, daysAgo(30), daysAgo(30));
 
+    // A newer status-only record (NO .bat.log!) MUST NOT count toward the 200 protected complete pairs!
+    const statusOnlyNew = put(path.join(qLogs, 'STATUS_ONLY_NEW.bat.status.json'), JSON.stringify({ status: 'done' }));
+    fs.utimesSync(statusOnlyNew, daysAgo(1), daysAgo(1));
+
     // 205 old (>14d) completed job PAIRS (.bat.log + .bat.status.json) + 5 recent (2d) completed PAIRS = 210 completed pairs.
     // Newest 200 completed pairs (all 400 files: 5 recent + 195 newest old) stay; oldest 10 completed pairs (20 files) are pruned!
     const oldJobPairs = [];
@@ -659,6 +671,7 @@ try {
     assert(fs.existsSync(s7HasIncoming), 'stage7 remnant with non-empty incoming/ MUST stay\n' + liveLog);
     assert(fs.existsSync(s7MissingLiveShip), 'stage7 remnant for interrupted install missing live ship folder MUST stay\n' + liveLog);
     assert(fs.existsSync(s7MissingLiveScene), 'stage7 remnant missing live gen/ships/<CODE>.scn MUST stay\n' + liveLog);
+    assert(fs.existsSync(s7MetaOnlyLive), 'stage7 remnant where live ship folder has only .glb.import/manifest_entry.json (no .glb) MUST stay\n' + liveLog);
     assert(fs.existsSync(shipManifest) && fs.existsSync(genManifest), 'live manifests untouched');
     assert(fs.existsSync(gdignore) && fs.existsSync(a16OwnerFile), '.gdignore and .owner untouched');
     assert(fs.existsSync(i15Only), 'I15_11_4043_20261217 newest rollback per hull must stay protected');
@@ -698,6 +711,7 @@ try {
     assert(fs.existsSync(parkedLog) && fs.existsSync(parkedStatus), 'parked job log pair kept');
     assert(fs.existsSync(missingStatusLog), 'missing-status job log kept');
     assert(fs.existsSync(unknownStatusLog) && fs.existsSync(unknownStatusFile), 'unknown-status job log pair kept');
+    assert(fs.existsSync(statusOnlyNew), 'status-only record stays untouched without displacing a complete pair');
     for (const p of recentJobPairs) {
       assert(fs.existsSync(p.logP) && fs.existsSync(p.stP), 'recent <14d completed job pair kept: ' + p.logP);
     }

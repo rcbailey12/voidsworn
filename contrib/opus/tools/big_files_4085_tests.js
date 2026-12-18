@@ -164,7 +164,71 @@ try {
   assert.equal(blobFail.status, 1, 'new local big file on blobless clone must fail:\n' + blobFail.stdout + blobFail.stderr);
   assert.match(blobFail.stdout, /FAIL big file: docs\/new_local_big\.bin .*unallowlisted/);
 
-  console.log(`PASS big_files_4085_tests: HEAD baseline, unallowlisted refusal, ceiling growth refusal, burn-down pass, exempt roots, worktree check, and zero-promisor blobless clone (${elapsedMs} ms) verified`);
+  // 4. Sparse-CI bypass regression (matching GitHub Actions filter:blob:none + sparse-checkout excluding docs/shots & hulls_hi):
+  //    PR branch adds a new 3 MiB docs/shots/new-4088.bin ONLY on remote (never checked out on disk), alongside 30 untouched
+  //    remote-only baseline files. big_files.js must catch docs/shots/new-4088.bin in <5s without fetching untouched baseline blobs!
+  const ciRemote = path.join(tmp, 'ci-remote');
+  const ciClone = path.join(tmp, 'ci-sparse-clone');
+  fs.mkdirSync(ciRemote, { recursive: true });
+  gitIn(ciRemote, 'init', '-q', '-b', 'main');
+  const putCi = (rel, buf) => {
+    const full = path.join(ciRemote, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, buf);
+  };
+  for (let i = 0; i < 30; i++) {
+    putCi(`docs/shots/baseline_${String(i).padStart(2, '0')}.png`, `untouched-baseline-${i}`);
+  }
+  putCi('docs/shots/allowed_big.bin', Buffer.alloc(2 * MB + 4096, 12));
+  putCi('hulls_hi/model.glb', Buffer.alloc(3 * MB, 13));
+  putCi('README.md', 'main\n');
+  gitIn(ciRemote, 'add', '.');
+  gitIn(ciRemote, 'commit', '-qm', 'ci main baseline');
+  gitIn(ciRemote, 'checkout', '-q', '-b', 'pr-branch');
+  putCi('docs/shots/new-4088.bin', Buffer.alloc(3 * MB, 14));
+  gitIn(ciRemote, 'add', 'docs/shots/new-4088.bin');
+  gitIn(ciRemote, 'commit', '-qm', 'pr adds unallowlisted 3 MiB sparse-excluded file');
+  gitIn(ciRemote, 'config', 'uploadpack.allowFilter', 'true');
+
+  const ciUrl = 'file:///' + ciRemote.replace(/\\/g, '/');
+  const ciCloneRes = run('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', ciUrl, ciClone], { env: gitEnv });
+  assert.equal(ciCloneRes.status, 0, ciCloneRes.stdout + ciCloneRes.stderr);
+  gitIn(ciClone, 'sparse-checkout', 'init', '--no-cone');
+  gitIn(ciClone, 'sparse-checkout', 'set', '/*', '!/docs/shots/', '!/hulls_hi/');
+  gitIn(ciClone, 'checkout', '-q', 'origin/pr-branch');
+  assert(!fs.existsSync(path.join(ciClone, 'docs/shots/new-4088.bin')), 'docs/shots/new-4088.bin must be sparse-excluded from disk');
+
+  const ciAllow = path.join(tmp, 'ci-allowlist.json');
+  fs.writeFileSync(ciAllow, JSON.stringify({
+    note: 'ci sparse fixture',
+    limitBytes: 2 * MB,
+    exemptPrefixes: ['godot/', 'assets/'],
+    files: {
+      'docs/shots/allowed_big.bin': 2 * MB + 4096,
+      'hulls_hi/model.glb': 3 * MB,
+    },
+  }, null, 2) + '\n');
+
+  const tCi = Date.now();
+  const ciRes = run(process.execPath, [BIG_FILES, '--root', ciClone, '--allowlist', ciAllow], { env: gitEnv });
+  const ciElapsedMs = Date.now() - tCi;
+  assert.equal(ciRes.status, 1, 'sparse-CI clone MUST catch remote-only unallowlisted docs/shots/new-4088.bin:\n' + ciRes.stdout + ciRes.stderr);
+  assert(ciElapsedMs < 5000, `sparse-CI scan took ${ciElapsedMs} ms (must be <5000 ms)`);
+  assert.match(ciRes.stdout, /FAIL big file: docs\/shots\/new-4088\.bin 3\.00 MB \(unallowlisted/);
+
+  // Fail-closed check: if a changed sparse-excluded blob cannot be fetched (remote deleted), MUST exit 1 (unverified)!
+  const ciOffline = path.join(tmp, 'ci-sparse-offline');
+  const ciOffClone = run('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', ciUrl, ciOffline], { env: gitEnv });
+  assert.equal(ciOffClone.status, 0, ciOffClone.stdout + ciOffClone.stderr);
+  gitIn(ciOffline, 'sparse-checkout', 'init', '--no-cone');
+  gitIn(ciOffline, 'sparse-checkout', 'set', '/*', '!/docs/shots/', '!/hulls_hi/');
+  gitIn(ciOffline, 'checkout', '-q', 'origin/pr-branch');
+  fs.rmSync(ciRemote, { recursive: true, force: true });
+  const ciOffRes = run(process.execPath, [BIG_FILES, '--root', ciOffline, '--allowlist', ciAllow], { env: gitEnv });
+  assert.equal(ciOffRes.status, 1, 'unverifiable changed sparse-excluded blob MUST fail closed:\n' + ciOffRes.stdout + ciOffRes.stderr);
+  assert.match(ciOffRes.stdout, /FAIL big file: docs\/shots\/new-4088\.bin unknown size \(could not verify size of changed blob\)/);
+
+  console.log(`PASS big_files_4085_tests: HEAD baseline, refusal, growth, burn-down, exempt roots, worktree check, zero-promisor blobless (${elapsedMs} ms), sparse-CI remote catch (${ciElapsedMs} ms), and offline fail-closed verified`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

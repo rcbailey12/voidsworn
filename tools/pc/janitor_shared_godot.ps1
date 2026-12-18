@@ -1,4 +1,7 @@
-# Only the cache namespace made by the bench and watchdog is eligible. Queue pins keep their seed past the grace period.
+# Only the cache namespace made by the bench and watchdog is eligible.
+# Retention policy (issues 3398, 4085): unpinned import/render/stage and non-current fleet caches expire after 24 hours
+# idle when no active slot lock is held; mirror main, all queue/queue_b pins (root, running, parallel, parked, dispatch,
+# prepare), and the active fleet-* matching live build/godot stay protected indefinitely.
 . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
 
 function Get-QueuedSharedGodotPins($root, $mirror) {
@@ -36,7 +39,11 @@ function Assert-NoActiveSlotLocks($slotsRoot, $dryRun = $false) {
       $lp = Join-Path $slot.FullName $lockName
       if (-not [IO.File]::Exists($lp)) { continue }
       $fs = $null
-      try { $fs = [IO.File]::Open($lp, 'Open', 'ReadWrite', 'None') }
+      try {
+        # Dry runs probe read-only with ReadWrite share so they detect active FileShare.None leases without blocking live slots.
+        if ($dryRun) { $fs = [IO.File]::Open($lp, 'Open', 'Read', 'ReadWrite') }
+        else { $fs = [IO.File]::Open($lp, 'Open', 'ReadWrite', 'None') }
+      }
       catch { throw "active slot lock held on $($slot.Name)/$lockName" }
       finally { if ($fs) { $fs.Dispose() } }
     }

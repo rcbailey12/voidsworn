@@ -58,15 +58,17 @@ function scanGdTestScript(relPath, content) {
   const codeLines = rawLines.map(stripGdComments);
   const fullCode = codeLines.join('\n');
 
-  // Track variable/const bindings holding a protected player user:// file path.
+  // Track variable/const bindings holding protected player user:// paths or any literal user:// path.
   const protectedVars = new Set();
+  const allUserVars = new Set();
   for (let i = 0; i < codeLines.length; i++) {
     const code = codeLines[i];
     if (!code.trim()) continue;
 
     const varBind = /\b(?:var|const)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]*)?=\s*([^#]+)/.exec(code);
-    if (varBind && PROTECTED_USER_RE.test(varBind[2])) {
-      protectedVars.add(varBind[1]);
+    if (varBind) {
+      if (PROTECTED_USER_RE.test(varBind[2])) protectedVars.add(varBind[1]);
+      if (/["']user:\/\/[^"']+["']/i.test(varBind[2])) allUserVars.add(varBind[1]);
     }
 
     const m = PROTECTED_USER_RE.exec(code);
@@ -93,6 +95,15 @@ function scanGdTestScript(relPath, content) {
       }
     }
 
+    // Variable-bound single-arg image save to any literal user:// path (e.g. var p = "user://capture.png"; img.save_png(p)).
+    for (const v of allUserVars) {
+      const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const imgSaveVarRe = new RegExp(`\\.(?:save_png|save_jpg|save_webp)\\s*\\(\\s*${esc}\\s*\\)`);
+      if (imgSaveVarRe.test(code)) {
+        problems.push(`${relPath}:${i + 1}: variable-bound image save to literal user:// path via ${v}`);
+      }
+    }
+
     // Direct literal user:// capture/scratch writes outside throwaway fixtures.
     if (/\.(?:save_png|save_jpg|save_webp)\s*\(\s*["']user:\/\/[^"']+["']/i.test(code)) {
       problems.push(`${relPath}:${i + 1}: direct image save to literal user:// path`);
@@ -109,7 +120,7 @@ function scanGdTestScript(relPath, content) {
     }
   }
 
-  // Multiline FileAccess.open(...) / save(...) targeting a protected user:// path across line breaks.
+  // Multiline FileAccess.open(...) / save(...) / DirAccess.make_dir_recursive(...) across line breaks.
   const multiOpenRe = /FileAccess\.open\s*\(\s*["'](user:\/\/[^"']+)["']\s*,\s*FileAccess\.(?:WRITE|WRITE_READ|READ_WRITE)\b/gis;
   let mm;
   while ((mm = multiOpenRe.exec(fullCode)) !== null) {
@@ -123,6 +134,41 @@ function scanGdTestScript(relPath, content) {
     if (mm[0].includes('\n') && (PROTECTED_USER_RE.test(mm[1] + '"') || /\.(?:save_png|save_jpg|save_webp)\s*\(/i.test(mm[0]))) {
       const lineNo = fullCode.slice(0, mm.index).split('\n').length;
       problems.push(`${relPath}:${lineNo}: multiline save to literal user:// path ${mm[1]}`);
+    }
+  }
+  const multiMkdirRe = /DirAccess\.make_dir_recursive(?:_absolute)?\s*\(\s*["'](user:\/\/[^"']*)["']\s*\)/gis;
+  while ((mm = multiMkdirRe.exec(fullCode)) !== null) {
+    if (mm[0].includes('\n')) {
+      const lineNo = fullCode.slice(0, mm.index).split('\n').length;
+      problems.push(`${relPath}:${lineNo}: multiline DirAccess.make_dir_recursive on literal user:// path ${mm[1]}`);
+    }
+  }
+  // Multiline variable-bound protected writes and variable-bound user:// image saves.
+  for (const v of protectedVars) {
+    const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const multiVarOpen = new RegExp(`FileAccess\\.open\\s*\\(\\s*${esc}\\s*,\\s*FileAccess\\.(?:WRITE|WRITE_READ|READ_WRITE)\\b`, 'gs');
+    while ((mm = multiVarOpen.exec(fullCode)) !== null) {
+      if (mm[0].includes('\n')) {
+        const lineNo = fullCode.slice(0, mm.index).split('\n').length;
+        problems.push(`${relPath}:${lineNo}: multiline indirect write to player user:// path via ${v}`);
+      }
+    }
+    const multiVarSave = new RegExp(`\\.(?:save|save_png|save_jpg|save_webp)\\s*\\(\\s*${esc}\\s*\\)`, 'gs');
+    while ((mm = multiVarSave.exec(fullCode)) !== null) {
+      if (mm[0].includes('\n')) {
+        const lineNo = fullCode.slice(0, mm.index).split('\n').length;
+        problems.push(`${relPath}:${lineNo}: multiline indirect save to player user:// path via ${v}`);
+      }
+    }
+  }
+  for (const v of allUserVars) {
+    const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const multiImgVarSave = new RegExp(`\\.(?:save_png|save_jpg|save_webp)\\s*\\(\\s*${esc}\\s*\\)`, 'gs');
+    while ((mm = multiImgVarSave.exec(fullCode)) !== null) {
+      if (mm[0].includes('\n')) {
+        const lineNo = fullCode.slice(0, mm.index).split('\n').length;
+        problems.push(`${relPath}:${lineNo}: multiline variable-bound image save to literal user:// path via ${v}`);
+      }
     }
   }
   return problems;
@@ -154,6 +200,10 @@ function stripJsBlockComments(text) {
   return String(text || '').replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\r\n]/g, ' '));
 }
 
+function stripPsBlockComments(text) {
+  return String(text || '').replace(/<#[\s\S]*?#>/g, m => m.replace(/[^\r\n]/g, ' '));
+}
+
 function stripHelperLineComment(raw, isBat, isPs) {
   if (isBat) {
     if (/^\s*@?(?:rem(?:\s|$)|::)/i.test(raw)) return '';
@@ -174,12 +224,21 @@ function stripHelperLineComment(raw, isBat, isPs) {
 }
 
 function lineIsolatesAppData(code, recentLines) {
-  if (/set\s+"?APPDATA=[^"\r\n]*(?:profile|temp|tmp|row|out|scratch)/i.test(code)) return true;
-  if (/\$env:APPDATA\s*=\s*(?!\s*$)/i.test(code)) return true;
+  const batSet = /\bset\s+"?APPDATA=([^"\r\n]+)/i.exec(code);
+  if (batSet && /(?:profile|temp|tmp|row|out|scratch)/i.test(batSet[1]) && !/%APPDATA%/i.test(batSet[1])) return true;
+  const psSet = /\$env:APPDATA\s*=\s*(.+)$/i.exec(code);
+  if (psSet) {
+    const rhs = psSet[1].trim();
+    // Reject empty or no-op self-assignments ($env:APPDATA = $env:APPDATA / GetFolderPath('ApplicationData')).
+    if (rhs && !/\$env:APPDATA\b/i.test(rhs) && !/GetFolderPath\s*\(\s*['"]ApplicationData['"]\s*\)/i.test(rhs) &&
+        !/GetEnvironmentVariable\s*\(\s*['"]APPDATA['"]\s*\)/i.test(rhs)) {
+      return true;
+    }
+  }
   if (/APPDATA\s*:\s*(?:profile|tmp|temp|dir)/i.test(code)) return true;
   if (/player_path_1119[\\/]run\.ps1/i.test(code)) return true;
   const window = recentLines.slice(-3).join('\n') + '\n' + code;
-  if (/SetEnvironmentVariable\s*\(/i.test(code) && /['"]APPDATA['"]/.test(window)) return true;
+  if (/SetEnvironmentVariable\s*\(/i.test(code) && /['"]APPDATA['"]/.test(window) && !/\$env:APPDATA\b/i.test(code)) return true;
   return false;
 }
 
@@ -189,7 +248,7 @@ function scanPcHelper(relPath, content) {
   const isBat = /\.bat$/i.test(relPath);
   const isPs = /\.ps1$/i.test(relPath);
   const isJs = /\.js$/i.test(relPath);
-  const normalized = isJs ? stripJsBlockComments(content) : String(content || '');
+  const normalized = isJs ? stripJsBlockComments(content) : (isPs ? stripPsBlockComments(content) : String(content || ''));
   const lines = normalized.split(/\r?\n/);
 
   let topIsolated = false;
@@ -297,6 +356,9 @@ function readTracked(rel) {
     ['direct user:// make_dir_recursive', 'DirAccess.make_dir_recursive("user://scratch_out")'],
     ['multiline campaign write', 'var f := FileAccess.open(\n  "user://voidsworn_campaign.json",\n  FileAccess.WRITE\n)'],
     ['variable-bound campaign write', 'var p := "user://voidsworn_campaign.json"\nvar f := FileAccess.open(p, FileAccess.WRITE)'],
+    ['variable-bound user:// capture png', 'var p := "user://capture.png"\nimg.save_png(p)'],
+    ['multiline DirAccess.make_dir_recursive', 'DirAccess.make_dir_recursive(\n  "user://scratch_out"\n)'],
+    ['multiline variable-bound settings write', 'var cfg_p := "user://settings.json"\nvar f := FileAccess.open(\n  cfg_p,\n  FileAccess.WRITE\n)'],
   ];
   for (const [label, snippet] of badGd) {
     const errs = scanGdTestScript('godot/rules/test/fake_test.gd', snippet + '\n');
@@ -315,6 +377,10 @@ function readTracked(rel) {
     'PC helper guard must catch un-isolated PC_REAL_PROFILE=1');
   assert(scanPcHelper('tools/pc/bad_commented.ps1', "# $env:APPDATA = 'C:\\tmp\\prof'\n$env:PC_REAL_PROFILE = '1'\n").length > 0,
     'PC helper guard must reject commented-out APPDATA isolation');
+  assert(scanPcHelper('tools/pc/bad_block_comment.ps1', "<#\n$env:APPDATA = 'C:\\tmp\\prof'\n#>\n$env:PC_REAL_PROFILE = '1'\n").length > 0,
+    'PC helper guard must reject <# ... #> block-commented APPDATA isolation');
+  assert(scanPcHelper('tools/pc/bad_self_assign.ps1', "$env:APPDATA = $env:APPDATA\n$env:PC_REAL_PROFILE = '1'\n").length > 0,
+    'PC helper guard must reject no-op self-assignment $env:APPDATA = $env:APPDATA');
   assert(scanPcHelper('tools/pc/bad_other_scope.ps1', "function Other { $env:APPDATA = 'C:\\tmp\\prof' }\nfunction Real { $env:PC_REAL_PROFILE = '1' }\n").length > 0,
     'PC helper guard must reject APPDATA isolation only inside a different function scope');
   assert(scanPcHelper('tools/pc/bad_indirect.ps1', "$ud = Join-Path $env:APPDATA 'Godot\\app_userdata\\Voidsworn'\nSet-Content -Path (Join-Path $ud 'battle_opts.json') -Value '{}'\n").length > 0,
@@ -333,7 +399,7 @@ function readTracked(rel) {
     [],
     'PC helper guard allows read-only hashing of app_userdata\\Voidsworn'
   );
-  console.log('PASS user:// guard self-test: 15 negative fixtures caught (incl. multiline, captures, commented/cross-scope isolation, indirect PS writes), clean throwaway fixtures accepted');
+  console.log('PASS user:// guard self-test: 20 negative fixtures caught (incl. var captures, multiline mkdir/settings, PS block comments, self-assign APPDATA, indirect PS writes), clean throwaway fixtures accepted');
 }
 
 // 2. Live repo scan across all tracked godot/**/test/*.gd and PC helpers.
@@ -488,6 +554,93 @@ function readTracked(rel) {
     const wrongSha = runProv(['verify', receipt, otherSha], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(wrongSha.status, 0, 'verify with wrong game SHA must fail');
     assert.match(wrongSha.stdout + wrongSha.stderr, /game_sha mismatch/);
+
+    // Verify FAILS if a checkout binding inside checkouts[] is corrupted.
+    const badBoundDoc = { ...doc, checkouts: [{ role: 'wave1c', game_sha: gameSha }, { role: 'head', game_sha: 'not-a-sha' }] };
+    const badBoundReceipt = path.join(tmp, 'bad_bound_provenance.json');
+    fs.writeFileSync(badBoundReceipt, JSON.stringify(badBoundDoc, null, 2) + '\n');
+    const badBoundVerify = runProv(['verify', badBoundReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
+    assert.notEqual(badBoundVerify.status, 0, 'verify must reject invalid checkout binding inside checkouts[]');
+    assert.match(badBoundVerify.stdout + badBoundVerify.stderr, /invalid checkout binding/);
+
+    // Multi-checkout binding via real checkout action:
+    // 1) control -> commit1, then head -> commit2 in same attempt binds BOTH roles;
+    // 2) re-checking role 'head' with a different SHA FAILS CLOSED instead of silently keeping stale receipt!
+    {
+      const srcRepo = path.join(tmp, 'checkout-src');
+      const mirrorDir = path.join(vt, 'repo-mirror.git');
+      const gEnv = {
+        ...process.env,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: path.join(tmp, 'gitconfig'),
+        GIT_AUTHOR_NAME: 'Fixture',
+        GIT_COMMITTER_NAME: 'Fixture',
+        GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+        GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+      };
+      const gitDo = (args) => {
+        const r = spawnSync('git', args, { env: gEnv, encoding: 'utf8', windowsHide: true });
+        assert.equal(r.status, 0, 'git ' + args.join(' ') + ': ' + r.stdout + r.stderr);
+        return r.stdout.trim();
+      };
+      gitDo(['init', '-q', '-b', 'main', srcRepo]);
+      put(path.join(srcRepo, 'a.txt'), 'v1\n');
+      gitDo(['-C', srcRepo, 'add', '.']);
+      gitDo(['-C', srcRepo, 'commit', '-qm', 'c1']);
+      const sha1 = gitDo(['-C', srcRepo, 'rev-parse', 'HEAD']);
+      put(path.join(srcRepo, 'a.txt'), 'v2\n');
+      gitDo(['-C', srcRepo, 'add', '.']);
+      gitDo(['-C', srcRepo, 'commit', '-qm', 'c2']);
+      const sha2 = gitDo(['-C', srcRepo, 'rev-parse', 'HEAD']);
+      gitDo(['clone', '-q', '--bare', srcRepo, mirrorDir]);
+
+      const attemptDir = path.join(vt, 'job4085_multi', 'out_1');
+      fs.mkdirSync(attemptDir, { recursive: true });
+      const repoPsHead = path.join(ROOT, 'tools/pc/jobs/opus_job_head.ps1');
+      const runHead = (args, extraEnv = {}) => spawnSync(shell, [
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', repoPsHead, ...args,
+      ], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 45000,
+        env: {
+          ...gEnv,
+          USERPROFILE: tmp,
+          PC_TEST_HELPER: '1',
+          PC_TEST_HELPER_VT: vt,
+          PC_TEST_SOURCE: srcRepo,
+          PC_PREPARED_TOOLS_VERSION: v1,
+          ...extraEnv,
+        },
+      });
+
+      const ck1 = runHead(['checkout', attemptDir, 'control', sha1]);
+      assert.equal(ck1.status, 0, ck1.stdout + ck1.stderr);
+      const ck2 = runHead(['checkout', attemptDir, 'head', sha2]);
+      assert.equal(ck2.status, 0, ck2.stdout + ck2.stderr);
+
+      const attReceipt = path.join(attemptDir, 'tools_provenance.json');
+      const attDoc = JSON.parse(fs.readFileSync(attReceipt, 'utf8'));
+      assert.equal(attDoc.game_sha, sha1);
+      assert.equal(attDoc.checkouts.length, 2, JSON.stringify(attDoc));
+      assert.equal(attDoc.checkouts[0].role, 'control');
+      assert.equal(attDoc.checkouts[0].game_sha, sha1);
+      assert.equal(attDoc.checkouts[1].role, 'head');
+      assert.equal(attDoc.checkouts[1].game_sha, sha2);
+
+      // Verify succeeds for overall receipt AND for each role individually, and fails on wrong SHA for a role!
+      assert.equal(runProv(['verify', attReceipt], { PC_PREPARED_TOOLS_VERSION: v1 }).status, 0);
+      assert.equal(runProv(['verify', attReceipt, sha1, 'control'], { PC_PREPARED_TOOLS_VERSION: v1 }).status, 0);
+      assert.equal(runProv(['verify', attReceipt, sha2, 'head'], { PC_PREPARED_TOOLS_VERSION: v1 }).status, 0);
+      const badRole = runProv(['verify', attReceipt, sha1, 'head'], { PC_PREPARED_TOOLS_VERSION: v1 });
+      assert.notEqual(badRole.status, 0, 'verify must fail when role head SHA mismatches');
+
+      // Re-binding role 'head' to a different SHA in the same attempt MUST fail closed!
+      fs.rmSync(path.join(attemptDir, 'head'), { recursive: true, force: true });
+      const conflictCk = runHead(['checkout', attemptDir, 'head', sha1]);
+      assert.notEqual(conflictCk.status, 0, 'conflicting SHA for existing checkout role must fail closed');
+      assert.match(conflictCk.stdout + conflictCk.stderr, /provenance checkout role 'head' mismatch/);
+    }
 
     // Verify FAILS if a hashed tools file is tampered after stamping.
     put(path.join(pcV1, 'tmo.bat'), '@echo off\r\nrem tampered\r\n');
