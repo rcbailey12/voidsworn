@@ -7,8 +7,8 @@ extends SceneTree
 ##   2. Collapse toggle switches to H8-5 micro corners (smaller ship card, tighter weapons list,
 ##      single-row icon-only orders with name + hotkey on hover) and expands back to H8-1;
 ##   3. Settings save & reload persistence (battle_deck_collapsed defaults to false, survives save + reload);
-##   4. H6-B Stage 1 hover readout & Stage 2 pinned target card (called-shot picking, all 4 close paths,
-##      no accidental fire on 2nd click, explicit Fire commits, zero rings on fire);
+##   4. H6-B Stage 1 hover readout & Stage 2 pinned target card (called-shot picking, the X, Esc and empty-space close
+##      paths, the card's Fire button commits (issue 4073), zero rings on fire);
 ##   5. Zero overlaps at 6 vs 6 in both H8-1 and H8-5 states, plus 17 px text floor and 4.5:1 contrast.
 ## Run: godot --headless --path godot --script res://ui/battle/test/h5_h6b_hud_check.gd
 
@@ -721,8 +721,9 @@ func _click_battle_hex(b, q: int, r: int) -> void:
 	b._on_click()
 
 
-func _confirm_during_threat_update(b) -> void:
-	# Issue 3945: finish any real update before holding the worker slot through Confirm.
+func _confirm_during_threat_update(b, via_card := false) -> void:
+	# Issue 3945: finish any real update before holding the worker slot through Confirm. Issue 4073: via_card presses the
+	# pinned card's Fire button (target_card confirm_requested, sent on by hud.gd as the battle's "confirm").
 	if b._threat_tid >= 0:
 		b._threat_reap()
 	var gate := Semaphore.new()
@@ -732,7 +733,12 @@ func _confirm_during_threat_update(b) -> void:
 	b._threat_pending_version = int(b.api.version)
 	b._threat_out = [{}]
 	b._threat_wait(b._threat_tid)
-	b.hud.action.emit("confirm", null)
+	if via_card:
+		var fire_pt: Vector2 = b.hud.target_card.fire_rect.get_center()
+		b.hud.target_card._on_pinned_gui_input(_click_event(fire_pt, true))
+		b.hud.target_card._on_pinned_gui_input(_click_event(fire_pt, false))
+	else:
+		b.hud.action.emit("confirm", null)
 	gate.post()
 	check(b._threat_inputs.size() == 1 and not b.busy and b.batches.is_empty() and b._fire_aim.is_empty(),
 		"Explicit Fire queues behind the threat update without starting playback")
@@ -841,25 +847,25 @@ func _verify_live_battle_close_and_fire() -> void:
 	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
 		"Live close 3b: clicking off-board empty space closes card without committing fire")
 
-	# Live close way 4 (Artoo PR 3355 catch): two real clicks on an in-range enemy close the card
-	# WITHOUT committing fire, while explicit Fire action still fires the planned volley.
+	# Live fire (issue 4073, Ryan's Playtest 4, Dec 17 2026; replaces the Artoo PR 3355 rule that a second click closed the
+	# card): the aimed enemy's pinned card shows its Fire button, and pressing it commits the plan. A second click on the
+	# aimed ship fires too (fire_ux_4073_check.gd), so closing without firing stays on X, Esc and empty space (ways 1 to 3).
 	_click_battle_hex(b, foe_q, foe_r)
 	await _wait_battle_idle(b, 5000)
 	check(b.hud.is_target_pinned() and b._aimed(foe_id) and b.batches.is_empty(),
-		"Live close 4 (click 1): first click on in-range enemy pins card and queues aim")
-	_click_battle_hex(b, foe_q, foe_r)
-	await _wait_battle_idle(b, 5000)
-	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
-		"Live close 4 (click 2): second click on same in-range enemy closes card without firing")
-	check(b._aimed(foe_id), "Live close 4: planned aim stays ready for explicit Fire action")
+		"Live fire (click 1): first click on in-range enemy pins card and queues aim")
+	check(b.hud.target_card.fire_rect.has_area()
+		and b.hud.target_card.items.any(func(it): return str(it.role) == "fire" and str(it.t).contains("FIRE"))
+		and JSON.stringify(b.api.view()) == rules_before,
+		"Live fire: the aimed enemy's pinned card shows its Fire button, and nothing has fired yet")
 
-	# Explicit Fire action commits, and while firing NO circle or ring node is visible anywhere
+	# The card's Fire button commits, and while firing NO circle or ring node is visible anywhere
 	# (target is marked ONLY by its hex highlight and authored angular corner brackets).
 	var saw_firing := false
 	var any_ring_visible_on_fire := false
 	var saw_hex_highlight_on_fire := false
 	var saw_brackets_on_fire := false
-	_confirm_during_threat_update(b)
+	_confirm_during_threat_update(b, true)
 	var deadline := Time.get_ticks_msec() + 30000
 	while Time.get_ticks_msec() < deadline:
 		# The worker can finish a frame before its deferred Confirm starts playback.
@@ -882,7 +888,7 @@ func _verify_live_battle_close_and_fire() -> void:
 				saw_brackets_on_fire = true
 		await process_frame
 	check(saw_firing and JSON.stringify(b.api.view()) != rules_before,
-		"Explicit Fire action commits the volley after card close")
+		"The card's Fire button commits the volley")
 	check(not any_ring_visible_on_fire,
 		"Zero ring or circle nodes (fx_ring / fx_marker) are visible anywhere while firing on an enemy")
 	check(saw_hex_highlight_on_fire,

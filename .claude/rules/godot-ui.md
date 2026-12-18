@@ -45,7 +45,11 @@ shield bars stay cyan". Ids: R3b, plan-02. See docs/playbooks/screens.md for the
 **Replaced by R570 when issue 3350 merges** (KEEL stays in the game until then): enemy detail moves to H6-B: hover any
 ship for a small readout, click to pin the full target card with called-shot picking on its silhouette, and close it with its
 close button, Esc, an empty-space click or a second click on the ship (Ryan, Dec 8 09:05 UTC: "H6b for enemy ship info but
-there should also be a way to click to close"). No circle or ring around the target (09:15 UTC). The bottom deck (your active
+there should also be a way to click to close"). No circle or ring around the target (09:15 UTC). While the pinned ship is
+aimed in your plan, its card ends in a Fire button with the commit's own verb and its Enter keycap, and a second click on
+that ship fires as 9.17a says; on a ship not aimed the second click still closes. The deck's commit names its verb too
+(Move here, Fire 2 guns, Move and fire), never "Confirm plan", and an armed single gun says what to click (Ryan, Dec 17
+2026, Playtest 4, issue 4073). The bottom deck (your active
 ship only) defaults to H8-1 and can collapse to H8-5. Remember the player's choice (issue 3282 run 5, build 3370).
 The playtest hold on both is lifted (Ryan, Dec 13 13:57 UTC, R580); nothing merges without his OK on the pictures. KEEL stays in the game until PR 3379 merges.
 

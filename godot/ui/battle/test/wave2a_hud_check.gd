@@ -232,7 +232,7 @@ func _check_card(h) -> void:
 		"best_hit": 82, "no_shot": "", "verb": "Aim"}, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
 	var segs: Array = tc._hover_segments().map(func(s): return str(s.t))
-	check("Click: Aim" in segs and not segs.any(func(s): return s.contains("Click to pin")), "card: the hover readout names the click's real effect (Click: Aim)")
+	check("Click to aim" in segs and not segs.any(func(s): return s.contains("Click to pin")), "card: the hover readout names the click's real effect (Click to aim)")
 	h.set_hover_ship({"id": "e0", "name": "Hullbreaker Raider", "side": "enemy", "hp": 26.0, "maxHp": 26.0, "shp": 9.0, "shMax": 9.0,
 		"best_hit": 82, "no_shot": ""}, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	check(not tc._hover_segments().any(func(s): return str(s.t).begins_with("Click")), "card: no verb when a click does nothing")
@@ -558,7 +558,7 @@ func _check_grid(h, tag: String) -> void:
 	var conf: Rect2 = by_act.get("confirm", Rect2())
 	var grid: Array = by_act.keys().filter(func(a): return a != "confirm").map(func(a): return by_act[a])
 	check(conf.has_area() and grid.size() == 7 and grid.all(func(r): return Rect2(r).end.y <= conf.position.y),
-		"%s: CONFIRM PLAN is the deck's bottom row, under every order" % tag)
+		"%s: the plan's commit (its own verb, issue 4073) is the deck's bottom row, under every order" % tag)
 	check(by_act.has("undo") and by_act.has("cancel") and is_equal_approx(by_act.undo.position.y, by_act.cancel.position.y)
 		and is_equal_approx(by_act.end.position.y, by_act.next.position.y) and is_equal_approx(by_act.rotl.position.y, by_act.rotr.position.y),
 		"%s: Undo | Clear plan, End ship | Next ship and Turn L | Turn R each share a row" % tag)
@@ -922,7 +922,9 @@ func _check_live_battle() -> void:
 	b._on_click()
 	await _frames(1)
 	var info: Dictionary = b._target_info(foe_id)
-	check(b._hover_ship_info(foe_id).get("verb", "") == "Unpin", "live: once pinned, the verb says Unpin")
+	# Issue 4073: once pinned, a second click fires an aimed ship ("Click again to fire") and unpins one that is not aimed.
+	check(b._hover_ship_info(foe_id).get("verb", "") == ("Fire" if b._aimed(foe_id) else "Unpin"),
+		"live: once pinned, the verb says %s" % ("Fire (Click again to fire)" if b._aimed(foe_id) else "Unpin"))
 	var ret: Dictionary = info.get("returns", {})
 	var sst = b._shot_state(foe_id)
 	var me = b.api.R.stateView(b.api.unit(sid), sst) if sst != null else b.api.unit(sid)

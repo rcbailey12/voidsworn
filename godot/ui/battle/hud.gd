@@ -265,6 +265,7 @@ func _build_target_card() -> void:
 	root.add_child(target_card)
 	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
 	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
+	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", null))   # issue 4073: the card's Fire button
 	target_card.hover_tip.connect(_ledger_tip)
 	target_card.pin_changed.connect(func(on: bool) -> void:
 		ledger.target_pinned = on

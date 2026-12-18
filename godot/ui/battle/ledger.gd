@@ -52,7 +52,10 @@ const BTN_H := 42.0           # labelled order and footer buttons (the art keeps
 const BTN_H_MICRO := 40.0     # H8-5 icon-only orders
 const BTN_GAP := 8.0          # between buttons, both ways
 const SECTION_GAP := 10.0     # between the action row, the order grid and the footer
-const ACTION_H := 46.0        # the action row (Confirm plan, or H8-5's End ship)
+const ACTION_H := 46.0        # the action row (the plan's verb, or H8-5's End ship)
+const ACTION_FS := 28.0       # the action's verb, Big Shoulders
+const ACTION_FS_MIN := 22.0   # issue 4073: a long verb steps down to this before its keycap would go
+const ARMED_H := 60.0         # issue 4073: the armed-gun prompt, two lines in a well
 const CUE_H := 30.0           # issue 3999: a consequence row under Confirm (the warning shape, its words, H8-5's Undo key)
 const BTN_PAD := 12.0         # a button's inner left and right padding
 const PRIMARY_PAD := 16.0     # the primary's left padding clears its ember bar
@@ -403,16 +406,19 @@ func _action() -> Dictionary:
 	var b := _button_data("confirm")
 	if bool(b.get("on", false)):
 		var label := _without_key(str(b.get("text", "")))
+		var short := label
 		var gun := str(target.get("gun", ""))
 		var glyph := "move" if label.begins_with("Move") else "focus"
-		if label.begins_with("Fire") and int(target.get("bearing", 0)) == 1 and gun != "":
+		if label.begins_with("Fire 1 ") and int(target.get("bearing", 0)) == 1 and gun != "":
 			label = "Fire the " + gun
 			glyph = Icons.weapon(str(target.get("kind", "")))
-		# Only an executable plan has both a live confirm and a plan shortcut row (issue 3737: Confirm plan reads distinct).
+		# Only an executable plan has both a live confirm and a plan shortcut row: it is the one filled ember button (issue
+		# 3737). Issue 4073 (Ryan's Playtest 4, Dec 17 2026): it says its own verb (Move here, Fire 2 guns, Move and fire,
+		# Burn and fire ...), never a generic "Confirm plan", so "Fire" is on screen whenever the plan fires.
 		var planned: bool = not str(card.get("keys", "")).is_empty()
 		var hint: String = str(card.get("hint", ""))
-		return {"label": "Confirm plan" if planned else label, "act": "confirm", "glyph": glyph,
-			"planned": planned, "tip": label + "\n" + hint if planned else hint + "\nEsc cancels."}
+		return {"label": label, "short": short, "act": "confirm", "glyph": glyph,
+			"planned": planned, "tip": label + " (Enter)\n" + hint if planned else hint + "\nEsc cancels."}
 	var end_b := _button_data("end")
 	if bool(end_b.get("on", false)):
 		return {"label": _without_key(str(end_b.get("text", "End ship"))), "act": "end", "glyph": "end",
@@ -1283,12 +1289,12 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 
 # ---------------------------------------------------------------- Bottom-Right Lower: Orders Panel (H8-1 & H8-5)
 # Issue 4030 (Ryan Dec 15: visual clarity): one structure on both decks, read top to bottom, the commit last.
-#   H8-1:  [ Teaching tips prompt, only with no plan ]
+#   H8-1:  [ the armed-gun prompt while one gun is armed (issue 4073, plan or not), else the Teaching tips prompt with no plan ]
 #          [ orders in a two-column grid: icon, label, right-aligned keycap; fixed pairs share a row (Turn L / Turn R,
 #            Undo / Clear plan, End ship / Next ship) and a lone order spans both columns, so no cell is ever empty ]
 #          [ the plan's warning line ]
-#          [ CONFIRM PLAN or END SHIP .................. ] [ collapse ]
-#   H8-5:  the same with icon-only orders in one row.
+#          [ the plan's verb (MOVE HERE, FIRE 2 GUNS, MOVE AND FIRE ...) or END SHIP .. Enter ] [ collapse ]
+#   H8-5:  the same with icon-only orders in one row (the armed-gun prompt too; the how-to prompt is H8-1 only).
 # The bottom row is what Enter or Space commits; with a plan open End ship steps into the grid as a quiet order.
 
 func _teach() -> bool:
@@ -1296,7 +1302,25 @@ func _teach() -> bool:
 
 
 func _prompt_row(primary: Dictionary) -> bool:
-	return not deck_collapsed and _teach() and mine_turn() and ask.is_empty() and str(primary.get("act", "")) != "confirm"
+	return not deck_collapsed and _teach() and mine_turn() and ask.is_empty() and str(primary.get("act", "")) != "confirm" \
+		and _armed().is_empty()
+
+
+# Issue 4073 (Ryan's Playtest 4, Dec 17 2026: a weapon row armed one gun with no word on screen): the gun armed from its
+# row or keys 1 to 6 (battle.gd _card_info "armed"), {} when none. Its prompt shows on both decks, with or without
+# Teaching tips and over an open plan, until the gun is aimed.
+func _armed() -> Dictionary:
+	if not mine_turn() or not ask.is_empty():
+		return {}
+	var a = card.get("armed", {})
+	return a if a is Dictionary and str(a.get("name", "")) != "" else {}
+
+
+# The orders panel's top row: the armed-gun prompt, else the Teaching tips how-to, else none.
+func _prompt_h(primary: Dictionary) -> float:
+	if not _armed().is_empty():
+		return px(ARMED_H) + px(SECTION_GAP)
+	return px(ACTION_H) + px(SECTION_GAP) if _prompt_row(primary) else 0.0
 
 
 func _cell_h() -> float:
@@ -1329,9 +1353,7 @@ func _commit_h(primary: Dictionary, iw: float) -> float:
 func _measure_orders_height(panel_w: float, primary: Dictionary, orders: Array[Dictionary]) -> float:
 	var pad := px(PANEL_PAD)
 	var iw := panel_w - pad * 2.0
-	var total := pad * 2.0 + _commit_h(primary, iw)
-	if _prompt_row(primary):
-		total += px(ACTION_H) + px(SECTION_GAP)
+	var total := pad * 2.0 + _commit_h(primary, iw) + _prompt_h(primary)
 	var rows_n := _order_rows(iw, orders).size()
 	if rows_n > 0:
 		total += rows_n * _cell_h() + (rows_n - 1) * px(BTN_GAP) + px(SECTION_GAP)
@@ -1350,7 +1372,11 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 	var iw := r.size.x - pad * 2.0
 	var cur_y := r.position.y + pad
 
-	if _prompt_row(primary):
+	var armed_p := _armed()
+	if not armed_p.is_empty():
+		_armed_row(Rect2(ix, cur_y, iw, px(ARMED_H)), armed_p)
+		cur_y += px(ARMED_H) + px(SECTION_GAP)
+	elif _prompt_row(primary):
 		# Teaching tips only (issue 3370 run 5): a recessed well with the one-line how-to; keycaps teach the rest.
 		var pr := Rect2(ix, cur_y, iw, px(ACTION_H))
 		_panel(pr, "well")
@@ -1385,6 +1411,34 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 	var tcy := toggle_r.position.y + (toggle_r.size.y - px(SHADOW)) * 0.5
 	_glyph("deck_expand" if deck_collapsed else "deck_collapse",
 		Vector2(roundf(toggle_r.get_center().x - px(tog_ic) * 0.5), roundf(tcy - px(tog_ic) * 0.5)), tog_ic, TEXT)
+
+
+# Issue 4073: the armed-gun prompt, a recessed well of two lines. "<Gun> armed" in ember with the gun's own key and "All
+# guns" on the right (a click there, or the key, arms every gun again), then what to do: "Click a red-ringed enemy to aim
+# it". Never "click again": a second click on an aimed enemy fires.
+func _armed_row(r: Rect2, a: Dictionary) -> void:
+	_panel(r, "well")
+	var in_x := r.position.x + px(12)
+	var in_r := r.end.x - px(12)
+	var lh := ceilf(_text_h(f_med, 17))
+	var gap := px(2)
+	var y1 := roundf(r.position.y + (r.size.y - lh * 2.0 - gap) * 0.5)
+	var y2 := y1 + lh + gap
+	_hit(r, "", null, str(a.get("tip", "")))
+	var word := "All guns"
+	var word_w := _width(word, f_med, 17)
+	var key := str(a.get("key", ""))   # "" for a gun past the six hotkeys: All guns stays, with no keycap
+	var shown: String = T3.KEYCAP_TEXT.get(key, key)
+	var cap_w := maxf(px(KEYCAP_H), _width(shown, f_num, 17) + px(KEYCAP_PAD) * 2.0) if key != "" else 0.0
+	var group_w := (cap_w + px(8) if key != "" else 0.0) + word_w
+	_hit(Rect2(in_r - group_w - px(4), r.position.y, group_w + px(8), r.size.y * 0.5 + px(2)), "arm", int(a.get("i", -1)),
+		"All guns%s\nArm every gun again: the next enemy you click is aimed with every gun that bears." % ((" (%s)" % key) if key != "" else ""))
+	_text(in_r - word_w, y1, word, f_med, 17, TEXT, "key_word")
+	if key != "":
+		_keycap(in_r - word_w - px(8), y1 + f_med.get_ascent(int(px(17))), key)
+	var head_room := in_r - group_w - px(ICON_GAP) - in_x
+	_text(in_x, y1, _trim(str(a.get("name", "")) + " armed", f_med, 17, head_room), f_med, 17, EMBER, "armed")
+	_text(in_x, y2, _trim(str(a.get("line", "Click a red-ringed enemy to aim it")), f_body, 17, in_r - in_x), f_body, 17, TEXT2, "armed_hint")
 
 
 # The plan's key row (issue 1589 / 3001 UX07): at the 17 px floor; a short form when the full one does not fit.
@@ -1492,29 +1546,46 @@ func _keycap(x_right: float, baseline: float, key: String, dim := false) -> floa
 func _action_box(r: Rect2, a: Dictionary) -> void:
 	var hi := _hit(r, a.act, null, str(a.tip), true)
 	# Issue 3737: an executable plan is the one filled ember button; any other confirm (or the H8-5 End ship) is the
-	# ember-barred primary in ember ink, so Confirm plan always outranks it.
+	# ember-barred primary in ember ink, so the plan's commit always outranks it.
 	var planned: bool = bool(a.get("planned", false))
 	if str(a.act) == "confirm":
 		marks.append({"k": "action", "r": r, "planned": planned})
 	_panel(r, "ember" if planned else "primary", false, hi)
 	var key := "Enter" if str(a.act) == "confirm" else ("Space" if str(a.act) == "end" else ("Tab" if str(a.act) == "next" else ""))
 	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5
-	var fs := 28.0
+	var fs := ACTION_FS
 	var lab := str(a.label).to_upper()
-	var baseline := _centred_y(cy, f_name, fs, CAP_NAME) + f_name.get_ascent(int(px(fs)))
 	var cap_w := 0.0
 	var left := r.position.x + px(BTN_PAD if planned else PRIMARY_PAD)
 	if key != "":
-		# the keycap only where the whole label still fits beside it (the tip always names the key)
+		# Issue 4073: the action's own verb keeps its keycap. A long verb steps down to ACTION_FS_MIN, then to its short form
+		# ("FIRE 1 GUN" for "FIRE THE <GUN>"); the keycap goes only when even that cannot fit (the tip always names the key).
 		var shown: String = T3.KEYCAP_TEXT.get(key, key)
 		var want_w := maxf(px(KEYCAP_H), _width(shown, f_num, 17) + px(KEYCAP_PAD) * 2.0)
-		if _width(lab, f_name, fs) + want_w + px(ICON_GAP) <= r.end.x - px(BTN_PAD) - left:
+		var room := r.end.x - px(BTN_PAD) - left - want_w - px(ICON_GAP)
+		var fit := _fit_verb(lab, room)
+		if fit.is_empty() and str(a.get("short", "")) != "":
+			fit = _fit_verb(str(a.short).to_upper(), room)
+		if not fit.is_empty():
+			lab = str(fit.t)
+			fs = float(fit.fs)
+			var baseline := _centred_y(cy, f_name, fs, CAP_NAME) + f_name.get_ascent(int(px(fs)))
 			cap_w = _keycap(r.end.x - px(BTN_PAD), roundf(baseline - (px(fs) * CAP_NAME - px(17) * 0.76) * 0.5), key)
 	var right := r.end.x - px(BTN_PAD) - (cap_w + px(ICON_GAP) if cap_w > 0.0 else 0.0)
 	lab = _trim(lab, f_name, fs, right - left)
 	var lw := _width(lab, f_name, fs)
 	var lx := roundf(clampf(r.get_center().x - lw * 0.5, left, maxf(left, right - lw)))
 	_text(lx, _centred_y(cy, f_name, fs, CAP_NAME), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
+
+
+# Issue 4073: the largest action size from ACTION_FS down to ACTION_FS_MIN at which t fits in room, {} when none does.
+func _fit_verb(t: String, room: float) -> Dictionary:
+	var fs := ACTION_FS
+	while fs >= ACTION_FS_MIN:
+		if _width(t, f_name, fs) <= room:
+			return {"t": t, "fs": fs}
+		fs -= 1.0
+	return {}
 
 
 func _collect_orders(primary: Dictionary) -> Array[Dictionary]:

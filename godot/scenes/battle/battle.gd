@@ -103,7 +103,7 @@ const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
 # and no other faction reads a Glasswright exception.
 const TIPS := [
 	["select", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit, and Brace cuts damage instead of firing."],
-	["target", "Firing", "A red hex marks an enemy your ship can hit: click it to aim, then click Fire or press Enter. Keys 1 to 6 arm a single gun, and Esc closes the card."],
+	["target", "Firing", "A red hex marks an enemy your ship can hit: click it to aim, then click it again or press Enter to fire. Keys 1 to 6 arm a single gun, and Esc closes the card."],
 	["fired", "Taking turns", "Sides take turns one ship at a time, and the round ends when every ship has acted. Press Space to end this ship early, or Tab for the next ship."],
 	["move", "Shields and hull", "The blue bar is your shield pool, shared by every side and recharged each round. The pale bar is hull, and hull damage needs repairs."],
 	["threat", "Threat map", "Press R to see where enemy ships and wings can fire next turn. Darker hexes mean more incoming firepower."],
@@ -8589,9 +8589,14 @@ func _on_click() -> void:
 		handed_t = Time.get_ticks_msec() / 1000.0
 		return
 	if not u.is_empty() and u["side"] == "enemy":
-		# H6-B (R570): first click targets & pins the H6-B card; a second click on the same ship closes its card
-		# without committing fire (explicit Fire action or Enter commits).
+		# H6-B (R570): the first click aims at the ship and pins its card. Issue 4073 (Ryan's Playtest 4, Dec 17 2026): a
+		# second click on the pinned ship fires the plan when that ship is aimed (or is the Burn and fire target), as a
+		# second click on a planned hex moves (RULEBOOK 9.17a); on a ship that is not aimed it closes the card. The card's
+		# X, Esc and an empty click close the card and keep the aim.
 		var uid := str(u["id"])
+		if _pinned_uid == uid and _fire_ready(uid):
+			_confirm()
+			return
 		if _pinned_uid == uid:
 			_pinned_uid = ""
 			if inspect == uid:
@@ -8602,7 +8607,7 @@ func _on_click() -> void:
 			return
 		_pinned_uid = uid
 		if _usable(s):
-			if _aimed(uid) or (atk != null and target == uid):
+			if _fire_ready(uid):
 				target = uid
 				inspect = uid
 				sfx.play("ui_click")
@@ -8716,6 +8721,37 @@ func _aimed(tid: String) -> bool:
 		if str(a["tid"]) == tid:
 			return true
 	return false
+
+
+# Issue 4073 (Ryan's Playtest 4, Dec 17 2026): a commit now fires at this ship. It is aimed in the open plan, or it is the
+# Burn and fire target, and the ship that is up can still act.
+func _fire_ready(tid: String) -> bool:
+	return tid != "" and _usable(_sel_unit()) and (_aimed(tid) or (atk != null and target == tid))
+
+
+# Issue 4073: the Target Card's Fire button, {} when a press would not fire at this ship now (a friendly or out-of-range
+# ship, an enemy turn, an event playing, a ram or ability pick open). The commit plays the whole plan (the planned move or
+# turn, then every aimed gun), so the verb counts every planned gun, as the deck's button does (_plan_text "go").
+func _fire_cta(tid: String) -> Dictionary:
+	if api == null or api.phase != "player" or ended or ending or busy or mode != "" or not _fire_ready(tid):
+		return {}
+	var after := "\nEnter, or a second click on the ship, does the same. Fire cannot be taken back."
+	if atk != null and target == tid:
+		return {"verb": "Burn & Fire", "tip": "Burn and fire: %s, then fire on %s.%s" % [_burn_summary(), _name(tid), after]}
+	var u := _sel_unit()
+	var guns := 0
+	var here := 0
+	for a in aims:
+		guns += (a["guns"] as Array).size()
+		if str(a["tid"]) == tid:
+			here += (a["guns"] as Array).size()
+	var moves := plan != null and not (int(plan.cost) == 0 and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) and int(plan.f) == int(u["facing"]))
+	var verb := ("Turn & Fire" if plan.has("rot") else "Move & Fire") if moves else ("Fire" if guns == 1 else "Fire %d guns" % guns)
+	var what := "%d gun%s at %s" % [here, "" if here == 1 else "s", _name(tid)]
+	if guns > here:
+		what += ", %d more at %s" % [guns - here, "the other target" if aims.size() == 2 else "%d other targets" % (aims.size() - 1)]
+	var first := ("the planned %s, then " % ("turn" if plan.has("rot") else "move")) if moves else ""
+	return {"verb": verb, "tip": "%s: %s%s.%s" % [verb.replace(" & Fire", " and fire"), first, what, after]}
 
 
 # Issue 2033: the priority section of the pick on tid ("" when none is called or tid is not aimed)
@@ -9470,7 +9506,7 @@ func _attack_tip(t_id: String) -> String:
 		if burn:
 			action = "Click again or press Enter to burn to the marked hex and fire."
 		elif _aimed(t_id):
-			action = "Aimed. Click again or Enter to play the plan (%d weapon%s here)." % [n, "s" if n > 1 else ""]
+			action = "Aimed. Click it again or press Enter to fire (%d weapon%s here)." % [n, "s" if n > 1 else ""]
 		t += "[color=#ff8a3a]%s[/color]" % action
 	else:
 		var am = _attack_move(t_id) if aims.is_empty() and int(su.get("moveLeft", 0)) > 0 else null
@@ -10135,10 +10171,10 @@ func _plan_text(id: String) -> Dictionary:
 		rows.append("%d more gun%s bear%s %s: click a highlighted enemy to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
-	# Issue 3999 (hybrid, from Arm B): the deck's button reads Confirm plan (issue 3737), so the hint names it.
-	rows.append("[b]Enter or Confirm plan plays it all out.[/b] Backspace steps back, Esc clears the plan.")
 	var turn_only: bool = plan != null and plan.has("rot")
 	var go := ("Turn and fire (Enter)" if turn_only else "Move and fire (Enter)") if moves and guns > 0 else ("Fire %d gun%s (Enter)" % [guns, "" if guns == 1 else "s"] if guns > 0 else ("Turn here (Enter)" if plan != null and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) else "Move here (Enter)"))
+	# Issue 4073: the deck's button names this verb again (issue 3737's Confirm plan label is retired), so the hint does too.
+	rows.append("[b]Enter or %s plays it all out.[/b] Backspace steps back, Esc clears the plan." % go.trim_suffix(" (Enter)"))
 	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
 
 
@@ -10278,9 +10314,20 @@ func _card_info() -> Dictionary:
 	var cue := ""
 	if not nothing and not ending and not braced and ((target != "" and atk != null) or not aims.is_empty()):
 		cue = _plan_cue(ru, float(atk["st"].cost) if atk != null else (float(plan.get("cost", 0)) if plan != null else 0.0))
+	# Issue 4073 (Ryan's Playtest 4, Dec 17 2026): one gun armed (its weapon row, or keys 1 to 6) says what to do next on the
+	# deck, over an open move plan too; it goes once the gun is aimed (an aim drops the armed gun). Its key (and the row)
+	# arms every gun again; a second click on the enemy would fire, so the prompt never says "click again".
+	var armed_info := {}
+	if armed >= 0 and armed < (u["weapons"] as Array).size() and mode == "" and not braced and not nothing and not ending:
+		var gun_n := str(u["weapons"][armed]["name"])
+		var hot := str(armed + 1) if armed < 6 else ""   # keys 1 to 6 arm the first six guns; a later gun has only its row
+		armed_info = {"name": gun_n, "i": armed, "key": hot,
+			"say": "%s armed: click a red-ringed enemy to aim it" % gun_n, "line": "Click a red-ringed enemy to aim it",
+			"tip": "%s armed: click a red-ringed enemy to aim it alone.\n%s to aim with every gun." % [gun_n,
+				("Press %s again, or click its row or All guns," % hot) if hot != "" else "Click its row again, or All guns,"]}
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
 		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "keys": keys, "buttons": btns, "aim": target != "" and plan == null,
-		"cue": cue,
+		"cue": cue, "armed": armed_info,
 		"teach": not tips_off}   # issue 3370 run 5: the deck's how-to prompt and plan key row show only with Teaching tips on
 
 
@@ -11544,9 +11591,10 @@ func _click_verb(uid: String) -> String:
 	var u: Dictionary = VU[uid]
 	var s := _sel_unit()
 	if u["side"] == "enemy":
+		# Issue 4073: a second click on the pinned, aimed ship fires (the hover readout says "Click again to fire").
 		if _pinned_uid == uid:
-			return "Unpin"
-		if not _usable(s) or _aimed(uid) or (atk != null and target == uid):
+			return "Fire" if _fire_ready(uid) else "Unpin"
+		if not _usable(s) or _fire_ready(uid):
 			return "Pin"
 		if not _firing_set(uid).is_empty():
 			return "Aim"
@@ -11769,7 +11817,8 @@ func _target_info(tid_override := "") -> Dictionary:
 		"bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,
 		"gun_index": best_index, "gun": gun, "kind": kind,
 		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": _called_info(tid),
-		"returns": _returns_fire(foe, ru, shot)}
+		"returns": _returns_fire(foe, ru, shot),
+		"fire": _fire_cta(tid)}   # issue 4073: the card's Fire button ({} hides it)
 
 
 # Issue 3999: how one gun does against this target's shield and against its armour, as the H6-B card's shape marks

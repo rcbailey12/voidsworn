@@ -517,9 +517,11 @@ func _battle_scales() -> void:
 			var conf: Array = h.ledger.hits.filter(func(hit): return hit.act == "confirm" and hit.primary)
 			check(not conf.is_empty() and planned_cells.values().all(func(r): return Rect2(r).end.y <= Rect2(conf[0].r).position.y)
 				and is_equal_approx(Rect2(planned_cells.end).position.y, Rect2(planned_cells.next).position.y)
-				and h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN" and it.col == GS.ON_EMBER)
+				and h.ledger.items.any(func(it): return it.t == "FIRE THE OATH LANCE" and it.col == GS.ON_EMBER)
+				and not h.ledger.items.any(func(it): return str(it.t).to_upper() == "CONFIRM PLAN")
 				and h.ledger.items.any(func(it): return it.t == "End ship" and it.col == GS.TEXT2)
-				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Confirm Plan is the bottom row; End ship steps into the grid, quiet")
+				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned),
+				tag + " the filled commit names its verb (FIRE THE OATH LANCE, issue 4073) on the bottom row; End ship steps into the grid, quiet")
 			var words: String = " ".join(h.ledger.items.map(func(it): return it.t))
 			# Issue 3370 run 5: with Teaching tips off the plan's keys are the keycaps on its buttons, each once, and
 			# no key row; Teaching tips on adds the one-line key row back.
@@ -578,10 +580,12 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	h.set_top(1, "Your turn (2 ready)", "", "End ship (Space)", true, false, false)
 	h.set_card(prod_planned)
 	h.ledger.ensure_layout()
-	check(not str(prod_planned.get("keys", "")).is_empty()
+	var prod_go := str(b._plan_text(b.sel)["go"]).trim_suffix(" (Enter)").to_upper()
+	check(not str(prod_planned.get("keys", "")).is_empty() and prod_go.contains("FIRE")
 		and h.ledger.marks.any(func(m): return m.k == "action" and m.planned)
-		and h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN" and it.col == GS.ON_EMBER),
-		"production planned _card_info highlights Confirm Plan")
+		and h.ledger.items.any(func(it): return it.t == prod_go and it.col == GS.ON_EMBER and it.role == "action")
+		and h.ledger.items.any(func(it): return it.role == "key" and it.t == "Enter"),
+		"production planned _card_info fills the commit with its own verb (%s) and its Enter keycap (issue 4073)" % prod_go)
 	b.plan = null
 	b.aims = []
 	b.armed = -1
