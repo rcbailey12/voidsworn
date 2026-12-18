@@ -207,9 +207,11 @@ def _mix(nt, a, b, f):
     return n.outputs['Result']
 
 
-def strands(nt, across, along):
+def strands(nt, across, along, px=None):
     """the fine strands of a pearl ribbon: (strand colour, height 0..1, silver line mask 0..1). A strand wanders a little
-    along the ribbon; neighbours take different pearl tones; a bright silver line runs between every two strands."""
+    along the ribbon; neighbours take different pearl tones; a bright silver line runs between every two strands.
+    px (issue 3926): a socket with gw_across's change per bake texel (bake_footprint), so a line thinner than LINE_MIN_PX
+    texels is drawn that wide and as much lighter (strand_line is the same sum in numpy); None keeps the authored line."""
     L = LOOK['pearl']
     n = L['strands']
     wander = _m(nt, 'MULTIPLY', _m(nt, 'SINE', _m(nt, 'ADD', _m(nt, 'MULTIPLY', along, 19.0), _m(nt, 'MULTIPLY', across, 2.3))), 0.28)
@@ -222,7 +224,15 @@ def strands(nt, across, along):
                _m(nt, 'LESS_THAN', h, 0.45))
     height = _m(nt, 'POWER', _m(nt, 'MAXIMUM', _m(nt, 'SINE', _m(nt, 'MULTIPLY', fr, math.pi)), 0.0), 0.5)
     edge = _m(nt, 'MINIMUM', fr, _m(nt, 'SUBTRACT', 1.0, fr))
-    line = _m(nt, 'SUBTRACT', 1.0, _m(nt, 'MINIMUM', _m(nt, 'DIVIDE', edge, L['line']), 1.0))
+    if px is None:
+        line = _m(nt, 'SUBTRACT', 1.0, _m(nt, 'MINIMUM', _m(nt, 'DIVIDE', edge, L['line']), 1.0))
+    else:
+        # half-width in strands: the authored L['line'], or LINE_MIN_PX texels where that is wider (at most half a strand),
+        # flat-topped with the authored ramp and lightened to keep its silver per unit length (strand_line)
+        hw = _m(nt, 'MINIMUM', _m(nt, 'MAXIMUM', _m(nt, 'MULTIPLY', px, n * 0.5 * LINE_MIN_PX), L['line']), 0.5)
+        amp = _m(nt, 'DIVIDE', L['line'], _m(nt, 'SUBTRACT', _m(nt, 'MULTIPLY', hw, 2.0), L['line']))
+        ramp_ = _m(nt, 'MINIMUM', _m(nt, 'MAXIMUM', _m(nt, 'DIVIDE', _m(nt, 'SUBTRACT', hw, edge), L['line']), 0.0), 1.0)
+        line = _m(nt, 'MULTIPLY', amp, ramp_)
     return col, height, line
 
 
@@ -446,8 +456,21 @@ def tile_swap(nt, tint, cell_colour, glow):
     return out.outputs['Result']
 
 
-def _silver_grid(nt):
-    """Shared Cycles and atlas field. Unmarked glass contributes zero."""
+# The silver lattice on blown glass (identity.apply_ribbons lays its coordinates): diagonal lines u + v and u - v whole, in
+# units of the lattice, u = gw_along_cell with a shallow curl, v = gw_around_cell. Each (from, to) is a smoothstep from 1
+# to 0 over that distance: the lead (metal, no glow) to each side of a line and round a crossing, and the raised crown.
+SILVER_GRID = dict(curl=.021, lead=(.034, .061), junction=(.115, .145), crown=(.0, .069), crown_junction=(.01, .16),
+                   crown_junction_k=.65, mask=(.36, .64))
+
+
+def _silver_grid(nt, px=None):
+    """Shared Cycles and atlas field. Unmarked glass contributes zero.
+    px (issue 3926 round 2): the Vector socket of the bake copy's FOOTPRINT_LATTICE face attribute (bake_footprint: the
+    change per bake texel of the lattice's u and v), so a lattice line thinner than LINE_MIN_PX texels each side is drawn
+    that wide and lightened to keep the panel's cover of lead and crown (GRID_COVER; silver_grid is the same sum in numpy).
+    None keeps the authored lattice."""
+    G = SILVER_GRID
+
     def attr(name):
         a = nt.nodes.new('ShaderNodeAttribute')
         a.attribute_name = name
@@ -466,20 +489,39 @@ def _silver_grid(nt):
 
     u, v = attr('gw_along_cell'), attr('gw_around_cell')
     # A shallow curl has zero displacement at every half-period crossing.
-    u = op('ADD', u, op('MULTIPLY', .021, op('SINE', op('MULTIPLY', u, 12.566370614))))
+    u = op('ADD', u, op('MULTIPLY', G['curl'], op('SINE', op('MULTIPLY', u, 12.566370614))))
     def distance(t):
         return op('ABSOLUTE', op('SUBTRACT', t, op('ROUND', t)))
     a, b = distance(op('ADD', u, v)), distance(op('SUBTRACT', u, v))
+    if px is not None:
+        # the larger change per texel of u + v and u - v, k^2 |du|^2 + 2 k |du.dv| + |dv|^2, at the curl's steepest
+        # stretch of u (k): one width over the whole face, never under LINE_MIN_PX, so GRID_COVER holds there exactly
+        k = 1. + G['curl'] * 12.566370614
+        sep = nt.nodes.new('ShaderNodeSeparateXYZ'); nt.links.new(px, sep.inputs[0])
+        g = op('SQRT', op('ADD', op('ADD', op('MULTIPLY', sep.outputs[0], k * k), op('MULTIPLY', sep.outputs[2], 2. * k)),
+                          sep.outputs[1]))
+        wide = op('MULTIPLY', g, LINE_MIN_PX / G['lead'][1])   # how many times the lead's outer edge must widen
+        s = op('MAXIMUM', op('MINIMUM', wide, GRID_S_MAX), 1.)
+        fade = op('MINIMUM', op('MAXIMUM', op('MULTIPLY', op('SUBTRACT', wide, GRID_S_MAX), 1. / GRID_S_MAX), 0.), 1.)
+        a, b = op('DIVIDE', a, s), op('DIVIDE', b, s)
     edge = op('MINIMUM', a, b)
     rose = op('ADD', a, b)
-    mask = falloff(op('SUBTRACT', 1., attr('gw_lattice')), .36, .64)
-    lead = op('MAXIMUM', falloff(edge, .034, .061), falloff(rose, .115, .145))
-    crown = op('ADD', falloff(edge, .0, .069), op('MULTIPLY', .65, falloff(rose, .01, .16)))
+    mask = falloff(op('SUBTRACT', 1., attr('gw_lattice')), *G['mask'])
+    lead = op('MAXIMUM', falloff(edge, *G['lead']), falloff(rose, *G['junction']))
+    crown = op('ADD', falloff(edge, *G['crown']), op('MULTIPLY', G['crown_junction_k'], falloff(rose, *G['crown_junction'])))
+    if px is not None:
+        def even(x, cover):
+            # lightened by the widened field's cover (alpha s + beta s^2) against the authored one, then past GRID_S_MAX
+            # eased to that authored cover, the lattice's own mean
+            al, be = cover
+            kept = op('MULTIPLY', x, op('DIVIDE', al + be, op('MULTIPLY', s, op('ADD', al, op('MULTIPLY', be, s)))))
+            return op('ADD', kept, op('MULTIPLY', fade, op('SUBTRACT', al + be, kept)))
+        lead, crown = even(lead, GRID_COVER['lead']), even(crown, GRID_COVER['crown'])
     return op('MULTIPLY', mask, lead), op('MULTIPLY', mask, crown)
 
 
-def _lead_finish(nt, col, rough, metal, emission):
-    lead, height = _silver_grid(nt)
+def _lead_finish(nt, col, rough, metal, emission, px=None):
+    lead, height = _silver_grid(nt, px)
     glass = _m(nt, 'SUBTRACT', 1., lead)
     rough = _m(nt, 'ADD', _m(nt, 'MULTIPLY', glass, rough), _m(nt, 'MULTIPLY', .18, lead))
     return (_mix(nt, col, LOOK['silver']['base'], lead), height, rough,
@@ -706,6 +748,260 @@ LAYERS = dict(ao_short=.009, ao_long=.026, edge_radius=.0004, edge_gain=14, bump
 # nominal texels on a crowded atlas, so the extra four keep every ship at a true 8 or more.
 UV_PAD_PX = 12
 AO_FLOOR = 0.4
+# Issue 3926 (found on PR 3845: black specks on the stained glass and rows of dark dots on the dorsal pearl of GL1, GS1,
+# CD5 and GA1 at 4096, in the same places at x4 and x16, absent at 2048). Two painted lines were thinner than one bake
+# texel. The bake averages the shader over each texel's own square, so a line under a texel wide bakes as dark as the
+# share of the texel it covers: dark where it runs inside one texel row, half that where it straddles two. Along a shallow
+# line that alternates every few texels, a row of dots; on the Voronoi network only the junctions and the stretches that
+# lie along the grid survive, black dashes. Measured on the installed GL1 (I11_37): the hull atlas holds 0.22 UV per ship
+# length, about 900 texels per length at 4096, so
+#   the mosaic leading (LOOK mosaic lead 0.045 of a cell each side of the edge, at cells_per_length() 109) is 0.37 texel
+#     each side: the glow goes out on it, so the emission atlas bakes the network as black dashes and junction dots;
+#   the strands' silver line (LOOK pearl line 0.07 of a strand each side, 7 strands across a ribbon about 0.028 lengths
+#     at its widest, tapering to nothing at the tips) is 0.25 texel each side or less: its metal 1.0, cooler silver and
+#     G3s ridge bake as dotted rows along every ribbon.
+# At 2048 both cover half as much of a texel again and fade under the eye, which is why only 4096 showed them.
+# The fix is the line's own filter (line_widen): a line whose half-width is under LINE_MIN_PX texels of its own atlas is
+# drawn LINE_MIN_PX wide and lightened to keep its darkness per unit length, so every box average, mip level and
+# detail_check's 1024 measure keeps the line's mean, and it bakes as one continuous line. On a GL1 panel at 4096
+# (line_filter_selftest.py, a box-filtered bake of Blender's Voronoi): the darkest lead texel goes from 1.00 to 0.42 and
+# the lead's darkness along its own edges from a 0.31 spread (dashes) to 0.06; the strand line's from 0.24 to 0.07,
+# its dots' contrast from 0.196 to 0.038. One texel each side is the narrowest that bakes continuous: at 0.75 the lead
+# still varied 0.13 along its edges; at 1.5 it shaded a third of each cell and softened the 1024 view (detail_check's
+# 7 x 7 local contrast) by 30 percent (1.0: 15 percent, the panel's mean unchanged). bake_footprint() reads the texel of
+# the atlas each zone bakes into; outside a paint_stack bake (the review materials, debris scraps) the authored widths
+# stand, and a line already wider than LINE_MIN_PX texels (a big ship's leading, a wide ribbon) is unchanged.
+LINE_MIN_PX = 1.0
+FOOTPRINT_ACROSS = 'gw_px_across'   # face attribute on the bake copy: gw_across's change per texel of its atlas
+# The leading is a dense network: about 18 percent of a panel lies under it. Widened, its bands overlap at the junctions
+# and fill the smallest cells, so lightening by the widening factor alone would take 11 percent of the lead off GL1's
+# glass at 4096 and 26 percent at 2048. lead_band darkens the band back by the share of the panel it covers (lead_cover),
+# from the distance to the nearest face of Blender's 3D Voronoi (randomness 1) at a point in a cell: P(d < x) =
+# 1 - (1 - x / c)^k with LEAD_CDF (c, k), within 0.002 to a third of a cell (the self-test measures it, and under Blender
+# re-measures it on Cycles' own Voronoi: within 0.005). A plane through the cells shows the same share (the area of a
+# slice is the volume it cuts), so the panel keeps the authored share of lead at any bake size.
+LEAD_CDF = (0.475, 2.75)
+# Round 2 (Astra 6.3 on PR 4071): that Voronoi leading never draws on a current hull. identity.apply_ribbons lays gw_blown 1
+# on every Glasswright core, and open_glass = max(lead, gw_blown), so the glass's leading is the silver lattice
+# (_silver_grid, SILVER_GRID). Measured on the GL1 hull atlas at 4096 (gw_px_lattice on GL1_H_bake): its lead's dark core
+# (0.034 of a lattice unit) is 0.59 texel each side at the median, and the whole line (0.061) under one texel each side on
+# 26 percent of the blown glass: the bow and stern tapers, where the around coordinate crowds (the lines there are about
+# half a texel each side). There the lead's metal 1, silver and no glow bake as black dashes and crossing dots, and the
+# crown's ridge as speckled normals. The lattice takes the same filter: its distance field widens s times, one s per face,
+# so the lead's outer edge is LINE_MIN_PX texels on u + v and u - v at the curl's steepest stretch, and lead and crown are
+# lightened by GRID_COVER: a panel's cover of the widened lattice is alpha s + beta s^2 (the lines grow as s, their
+# crossings as s^2; exact without the curl, within 0.1 percent for the lead and 0.7 percent for the crown with it; the
+# self-test re-measures both). Past GRID_S_MAX the next cell's crossing would meet this one's (0.16 s > 0.5), so the
+# lattice eases to its own mean by twice that, where a cell is under three texels and no line can be drawn.
+FOOTPRINT_LATTICE = 'gw_px_lattice'  # face attribute on the bake copy: |du|^2, |dv|^2, |du.dv| per texel of its atlas
+GRID_COVER = dict(lead=(0.18968, -0.005067), crown=(0.13584, 0.005556))
+GRID_S_MAX = 3.0
+
+
+def grid_widen(px, min_px=None):
+    """how many times the silver lattice's distance field widens (under 1: it already holds) for its footprint px, the
+    (|du|^2, |dv|^2, |du.dv|) per texel bake_footprint stores: the larger change per texel of u + v and u - v at the curl's
+    steepest stretch of u, over the lead's outer edge, times min_px (LINE_MIN_PX)"""
+    import numpy as np
+    min_px = LINE_MIN_PX if min_px is None else min_px
+    guu, gvv, guv = (np.asarray(x, float) for x in px)
+    k = 1.0 + SILVER_GRID['curl'] * 12.566370614
+    return np.sqrt(guu * (k * k) + guv * (2.0 * k) + gvv) * (min_px / SILVER_GRID['lead'][1])
+
+
+def silver_grid(u, v, lattice=1.0, px=None, min_px=None):
+    """numpy twin of _silver_grid: (lead, crown) at lattice coordinates u (gw_along_cell) and v (gw_around_cell), with
+    gw_lattice lattice; px None (the authored lattice) or the (|du|^2, |dv|^2, |du.dv|) per texel bake_footprint stores"""
+    import numpy as np
+    G = SILVER_GRID
+
+    def fall(d, inner, outer):
+        t = np.clip((d - inner) / (outer - inner), 0.0, 1.0)
+        return 1.0 - t * t * (3.0 - 2.0 * t)
+
+    u, v = np.asarray(u, float), np.asarray(v, float)
+    c = u + G['curl'] * np.sin(u * 12.566370614)
+    t1, t2 = c + v, c - v
+    a, b = np.abs(t1 - np.floor(t1 + 0.5)), np.abs(t2 - np.floor(t2 + 0.5))
+    if px is not None:
+        wide = grid_widen(px, min_px)
+        s = np.clip(wide, 1.0, GRID_S_MAX)
+        fade = np.clip((wide - GRID_S_MAX) / GRID_S_MAX, 0.0, 1.0)
+        a, b = a / s, b / s
+    edge, rose = np.minimum(a, b), a + b
+    lead = np.maximum(fall(edge, *G['lead']), fall(rose, *G['junction']))
+    crown = fall(edge, *G['crown']) + G['crown_junction_k'] * fall(rose, *G['crown_junction'])
+    if px is not None:
+        def even(x, cover):
+            al, be = cover
+            kept = x * ((al + be) / (s * (al + be * s)))
+            return kept + fade * ((al + be) - kept)
+        lead, crown = even(lead, GRID_COVER['lead']), even(crown, GRID_COVER['crown'])
+    mask = fall(1.0 - np.asarray(lattice, float), *G['mask'])
+    return mask * lead, mask * crown
+
+
+def line_widen(half_px, min_px=None):
+    """how many times a painted line widens (1 or more) when its half-width is half_px bake texels: under min_px
+    (LINE_MIN_PX) it is drawn min_px wide, and lightened so its darkness per unit length is unchanged.
+    An unknown footprint (half_px 0 or less) keeps the authored width."""
+    min_px = LINE_MIN_PX if min_px is None else min_px
+    if not half_px or half_px <= 0:
+        return 1.0
+    return max(1.0, float(min_px) / float(half_px))
+
+
+def lead_cover(a, b):
+    """the mean darkness a lead band dark to a and clear at b (Voronoi cells from the edge) lays over a panel: the mean of
+    P(d < x) over a..b (LEAD_CDF), so a lead of the same cover reads the same at any distance"""
+    c, k = LEAD_CDF
+
+    def integral(x):            # the integral of P(d < t) for t from 0 to x
+        inside = min(x, c)
+        return inside - c / (k + 1) * (1 - (1 - inside / c) ** (k + 1)) + max(0.0, x - c)
+    return (integral(b) - integral(a)) / (b - a)
+
+
+def lead_band(texel_cells, lead_w=None, min_px=None):
+    """the mosaic leading's MapRange (From Min, From Max, To Min) over the Voronoi distance to edge, for a bake texel
+    texel_cells Voronoi cells across (0: unknown, the authored band). The authored lead is dark to lead_w / 2 each side of
+    the edge and clear at lead_w; widened by line_widen, its darkest point keeps the panel's authored cover (lead_cover)."""
+    w = LOOK['mosaic']['lead'] if lead_w is None else lead_w
+    s = line_widen(w / texel_cells if texel_cells and texel_cells > 0 else 0.0, min_px)
+    if s <= 1.0:
+        return w * 0.5, w, 0.0
+    return w * 0.5 * s, w * s, 1.0 - lead_cover(w * 0.5, w) / lead_cover(w * 0.5 * s, w * s)
+
+
+def strand_line(edge, strand_px=0.0, min_px=None):
+    """numpy twin of the silver line strands() builds: edge the distance (in strands) to the nearest strand boundary,
+    strand_px how many strands one bake texel spans (0: unknown, the authored line, 1 at the boundary falling to 0 at LOOK
+    pearl line w). A line thinner than min_px texels each side is drawn that wide (at most half a strand) with a flat top
+    and the authored w ramp, and lightened to keep its silver per unit length: w / (2 half-width - w)."""
+    import numpy as np
+    w = LOOK['pearl']['line']
+    min_px = LINE_MIN_PX if min_px is None else min_px
+    hw = np.minimum(np.maximum(np.asarray(strand_px, float) * min_px, w), 0.5)
+    return w / (2 * hw - w) * np.clip((hw - np.asarray(edge, float)) / w, 0.0, 1.0)
+
+
+def footprint_arrays(co, uv, tri_verts, tri_loops, res, across_tri=None):
+    """one atlas's bake texel from its mesh arrays: (texel edge length in the mesh's own units, and with across_tri the
+    across value's change per texel in each triangle, else None). co (V, 3) vertex positions, uv (L, 2) atlas UVs per loop,
+    tri_verts and tri_loops (T, 3) each triangle's vertices and loops, res the atlas size in texels, across_tri (T, 3)
+    gw_across at each triangle's corners. A triangle with no UV area owns no texel: it counts for nothing and reads 0."""
+    import numpy as np
+    co = np.asarray(co, float).reshape(-1, 3)
+    tv = np.asarray(tri_verts, np.int64).reshape(-1, 3)
+    p0, p1, p2 = co[tv[:, 0]], co[tv[:, 1]], co[tv[:, 2]]
+    area = 0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1)
+    grad, px_area = _texel_grads(uv, tri_loops, res)
+    ok = px_area > 0
+    texel = float(np.sqrt(area[ok].sum() / px_area.sum())) if px_area.sum() > 0 else 0.0
+    if across_tri is None:
+        return texel, None
+    return texel, np.hypot(*grad(across_tri).T)
+
+
+def _texel_grads(uv, tri_loops, res):
+    """(grad, texel area) of each triangle of an atlas: grad(vals_tri) turns a value at the triangle corners (T, 3) into
+    its change per texel along the atlas's x and y (T, 2), 0 on a triangle with no UV area (which owns no texel)"""
+    import numpy as np
+    uv = np.asarray(uv, float).reshape(-1, 2) * float(res)
+    tl = np.asarray(tri_loops, np.int64).reshape(-1, 3)
+    e1, e2 = uv[tl[:, 1]] - uv[tl[:, 0]], uv[tl[:, 2]] - uv[tl[:, 0]]
+    det = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+    ok = np.abs(det) > 1e-12
+    safe = np.where(ok, det, 1.0)
+
+    def grad(vals_tri):
+        a = np.asarray(vals_tri, float).reshape(-1, 3)
+        d1, d2 = a[:, 1] - a[:, 0], a[:, 2] - a[:, 0]
+        g = np.stack([(d1 * e2[:, 1] - d2 * e1[:, 1]) / safe, (d2 * e1[:, 0] - d1 * e2[:, 0]) / safe], 1)
+        return np.where(ok[:, None], g, 0.0)
+    return grad, 0.5 * np.abs(det) * ok
+
+
+def lattice_arrays(uv, tri_loops, res, along_tri, around_tri):
+    """the silver lattice's footprint in each triangle of an atlas: (T, 3) of |du|^2, |dv|^2 and |du.dv| per texel, u the
+    lattice's gw_along_cell and v its gw_around_cell at the triangle corners (T, 3), uv and res as footprint_arrays"""
+    import numpy as np
+    grad, _ = _texel_grads(uv, tri_loops, res)
+    gu, gv = grad(along_tri), grad(around_tri)
+    return np.stack([(gu * gu).sum(1), (gv * gv).sum(1), np.abs((gu * gv).sum(1))], 1)
+
+
+def bake_footprint(c):
+    """(texel length in the bake copy's own units, the face attribute with gw_across's change per texel or None, the face
+    attribute with the silver lattice's footprint (lattice_arrays) or None) for the atlas this zone material bakes into.
+    paint_stack bakes each atlas from one joined copy, CELL_G_bake, whose masks image CELL_G_masks sits in the zone's node
+    tree (Ctx); anything else (a review material, debris scraps) reads (0.0, None, None) and keeps the authored widths.
+    Measured once per bake copy (bake_copy clears its custom properties)."""
+    try:
+        import bpy
+        import numpy as np
+    except ImportError:
+        return 0.0, None, None
+    masks = next((n.image for n in c.nt.nodes if n.type == 'TEX_IMAGE' and n.image is not None
+                  and n.image.name.endswith('_masks')), None)
+    ob = bpy.data.objects.get(masks.name[:-len('_masks')] + '_bake') if masks is not None else None
+    if ob is None or ob.type != 'MESH' or not ob.data.uv_layers or masks.size[0] < 1:
+        return 0.0, None, None
+    me, res = ob.data, int(masks.size[0])
+    if ob.get('gw_px_res') == res:
+        return (float(ob['gw_px_texel']), FOOTPRINT_ACROSS if FOOTPRINT_ACROSS in me.attributes else None,
+                FOOTPRINT_LATTICE if FOOTPRINT_LATTICE in me.attributes else None)
+    me.calc_loop_triangles()
+    T = len(me.loop_triangles)
+    tv = np.empty(T * 3, np.int64); me.loop_triangles.foreach_get('vertices', tv)
+    tl = np.empty(T * 3, np.int64); me.loop_triangles.foreach_get('loops', tl)
+    tp = np.empty(T, np.int64); me.loop_triangles.foreach_get('polygon_index', tp)
+    co = np.empty(len(me.vertices) * 3, np.float64); me.vertices.foreach_get('co', co)
+    uv = np.empty(len(me.loops) * 2, np.float64); me.uv_layers.active.data.foreach_get('uv', uv)
+
+    def corners(name):          # a float attribute at each triangle's corners, or None
+        src = me.attributes.get(name)
+        if src is None or src.data_type != 'FLOAT' or src.domain not in ('POINT', 'CORNER'):
+            return None
+        vals = np.empty(len(src.data), np.float64); src.data.foreach_get('value', vals)
+        return vals[tv if src.domain == 'POINT' else tl].reshape(-1, 3)
+    texel, g = footprint_arrays(co, uv, tv, tl, res, corners('gw_across'))
+    P = len(me.polygons)
+    _, wt = _texel_grads(uv, tl, 1)                    # each triangle's share of its face's texels
+    den = np.bincount(tp, weights=wt, minlength=P)
+
+    def per_face(vals):
+        num = np.bincount(tp, weights=vals * wt, minlength=P)
+        return np.where(den > 0, num / np.where(den > 0, den, 1.0), 0.0)
+    name = None
+    if g is not None:
+        face = per_face(g)
+        at = me.attributes.get(FOOTPRINT_ACROSS) or me.attributes.new(FOOTPRINT_ACROSS, 'FLOAT', 'FACE')
+        at.data.foreach_set('value', face.astype(np.float32))
+        name = FOOTPRINT_ACROSS
+        strand_px = face[(den > 0) & (face > 0)] * LOOK['pearl']['strands'] * 0.5
+        wide = float((strand_px * LINE_MIN_PX > LOOK['pearl']['line']).mean()) if strand_px.size else 0.0
+        print(f'[3926] {ob.name}: strand line widened on {wide:.0%} of the ribbon faces', flush=True)
+    lattice = None
+    along, around = corners('gw_along_cell'), corners('gw_around_cell')
+    if along is not None and around is not None:
+        tri = lattice_arrays(uv, tl, res, along, around)
+        face = np.stack([per_face(tri[:, i]) for i in range(3)], 1)
+        at = me.attributes.get(FOOTPRINT_LATTICE)
+        if at is not None and (at.domain != 'FACE' or at.data_type != 'FLOAT_VECTOR'):
+            me.attributes.remove(at); at = None
+        at = at or me.attributes.new(FOOTPRINT_LATTICE, 'FLOAT_VECTOR', 'FACE')
+        at.data.foreach_set('vector', face.astype(np.float32).ravel())
+        lattice = FOOTPRINT_LATTICE
+        laid = corners('gw_lattice')
+        on = (den > 0) & (np.bincount(tp, weights=laid.mean(1), minlength=P) > 0) if laid is not None else den > 0
+        wide = grid_widen(face[on].T)
+        share = float((den[on] * (wide > 1)).sum() / den[on].sum()) if on.any() else 0.0
+        print(f'[3926] {ob.name}: silver lattice widened on {share:.0%} of its texels '
+              f'(up to {float(wide.max()) if wide.size else 0.0:.2f} times)', flush=True)
+    ob['gw_px_texel'], ob['gw_px_res'] = texel, res
+    print(f'[3926] {ob.name}: bake texel {texel:.6f} units at {res} px', flush=True)
+    return texel, name, lattice
 # Surface relief heights (issue 1517, Nov 21: the PC's 1415E atlases measured normal relief 0.2 deg against the 3.5 floor)
 # Issue 2440 (Nov 30): the pearl shell is smooth poured nacre. The raised strand ridges (pearl_strand, was a fixed 0.3) and
 # silver lines (silver_line, was 0.3) baked into lumps on the shell at camera 26, and the four-octave ripple (pearl_detail 4,
@@ -817,7 +1113,9 @@ def surface_layers(c, zone, tiles):
     if zone in ('gw_pearl', 'gw_lance'):
         L = LOOK['pearl']
         across, along = _attr(nt, 'gw_across').outputs['Fac'], _attr(nt, 'gw_along').outputs['Fac']
-        col, height, line = strands(nt, across, along)    # the same strands and silver lines as the review material
+        # the same strands and silver lines as the review material, each line at least LINE_MIN_PX texels (issue 3926)
+        px_attr = bake_footprint(c)[1]
+        col, height, line = strands(nt, across, along, px=_attr(nt, px_attr).outputs['Fac'] if px_attr else None)
         # issue 2964 run 13d (Neon r13c: pitted lance barrels): a blown gather's drawn lance (gw_smooth 1) is combed glass,
         # so the silver lines, the poured ripple and the prism etching fade out along it (the canes fuse there, and their
         # lines broke into dark dashes); a mesh without the attribute reads 0 and keeps all three
@@ -933,7 +1231,11 @@ def surface_layers(c, zone, tiles):
         bright.inputs[3].default_value, bright.inputs[4].default_value = (.78, 1.08) if contrast else (L['cell_lo'], L['cell_hi'])
         lead = node(nt, 'ShaderNodeMapRange', clamp=True); nt.links.new(edges.outputs['Distance'], lead.inputs[0])
         lead_w = L['lead'] * (1.15 if contrast else 1.0)
-        lead.inputs[1].default_value = lead_w * 0.5; lead.inputs[2].default_value = lead_w
+        # issue 3926: at least LINE_MIN_PX texels each side of the edge, lightened as much (the To Min), never dashes
+        band = lead_band(bake_footprint(c)[0] * cells_per_length(), lead_w)
+        lead.inputs[1].default_value, lead.inputs[2].default_value, lead.inputs[3].default_value = band
+        if band[2] > 0:
+            print(f'[3926] gw_mosaic lead {lead_w:.4f} cell drawn {band[1]:.4f} wide, darkest {1 - band[2]:.2f}', flush=True)
         # Issue 2964 run 13 (Neon 3037: the Voronoi leading read as cracked gravel): a blown gather's core (gw_blown 1) is
         # molten marbled glass in a cove, with no leading and a third of the per-cell tilt (run 12's jewel glints, Ryan Dec 7);
         # its colour currents come from gw_tint.
@@ -992,7 +1294,10 @@ def surface_layers(c, zone, tiles):
                                                    math_(nt, 'MULTIPLY', math_(nt, 'SUBTRACT', sep.outputs[2], 0.5), glass_spread)))
         if variant == 'G4':
             metal = math_(nt, 'ADD', metal, math_(nt, 'MULTIPLY', open_glass, .52))
-        col, ridge, rough, metal, emission = _lead_finish(nt, col, rough, metal, emission)
+        # issue 3926 round 2: the silver lattice is the blown glass's leading; each of its lines at least LINE_MIN_PX texels
+        grid_px = bake_footprint(c)[2]
+        col, ridge, rough, metal, emission = _lead_finish(nt, col, rough, metal, emission,
+                                                          px=_attr(nt, grid_px).outputs['Vector'] if grid_px else None)
         h = math_(nt, 'ADD', h, math_(nt, 'MULTIPLY', ridge, RELIEF['came']))
         return col, h, rough, metal, emission
     # inside zones (break-up only) and anything unlisted: a dim pearl-grey glass (issue 2409: glass is not metal, was 0.2)
