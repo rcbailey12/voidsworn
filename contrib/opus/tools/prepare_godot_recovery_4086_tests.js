@@ -4,12 +4,18 @@
 // Proven here on a real Git fixture with a fake engine that imports the way Godot does (a source checksum per import),
 // without Godot or the network:
 //   1. the exact cache key and its namespace are unchanged (same derivation and text, godot-import-exact-v1-);
-//   2. a valid archive restores as an exact hit and reimports nothing;
-//   3. a truncated archive (tar stops partway through a member), a corrupt one, one with no godot/.godot/imported and an
-//      evicted one each log a warning, leave no partial godot/.godot or stale untracked sidecar, import cold and pass;
-//   4. tracked .import and .uid files survive the wipe; the temporary .gdignore folders are removed again;
-//   5. a failed import fails the same way after a damaged restore as on a miss, and a recovered run packs a cache that
-//      restores exactly next time; the import step reports exact, miss or damaged for the shadow baseline label.
+//   2. a valid archive carries a sha256 manifest, restores as an exact hit, reimports nothing, and leaves no manifest or
+//      staging folder behind (review round 1: manifest round trip);
+//   3. a truncated archive (tar stops partway through a member), a corrupt one, one with no manifest and an evicted one
+//      each log a warning, leave no partial godot/.godot or stale untracked sidecar, import cold and pass;
+//   4. review round 1: tar alone is not proof. A single flipped bit inside a member (still valid tar), an archive cut at a
+//      512-byte member boundary (GNU tar exits 0), an extra appended file, a foreign archive that would overwrite tracked
+//      .import and .uid files (with or without a manifest), a path outside godot/ and an untracked non-sidecar file are
+//      all refused before anything reaches godot/, and import cold;
+//   5. tracked .import and .uid files survive every case; the temporary .gdignore folders are removed again;
+//   6. a failed import fails the same way after a refused restore as on a miss, and a recovered run packs a cache that
+//      restores exactly next time; the import step reports exact, miss or damaged for the shadow baseline label;
+//   7. the archive and restore subcommands the issue 3975 shadow uses behave the same way.
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -28,6 +34,7 @@ const summaryFile = path.join(tmp, 'summary.md');
 const outputFile = path.join(tmp, 'output.txt');
 const cache = path.join(temp, 'ci-import.tar');
 const TREE = 'c'.repeat(40);
+const MANIFEST = 'godot/.godot/ci_import_manifest.sha256';
 
 const FAKE_GODOT = `'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
@@ -102,7 +109,7 @@ function prepare(args, env = {}) {
   });
   assert.ifError(r.error);
   const reimported = (/import reimported=(\d+)/.exec(fs.readFileSync(fakeLog, 'utf8')) || [])[1];
-  return { status: r.status, out: r.stdout + r.stderr, output: fs.readFileSync(outputFile, 'utf8'),
+  return { status: r.status, stdout: r.stdout, out: r.stdout + r.stderr, output: fs.readFileSync(outputFile, 'utf8'),
     reimported: reimported === undefined ? null : Number(reimported) };
 }
 
@@ -115,9 +122,27 @@ function reset() {
 }
 
 // The same GNU tar the script uses (Git's bash on Windows, never System32 bsdtar).
+function tarRun(cwd, ...args) {
+  return spawnSync(bash, ['-c', 'tar "$@"', 'tar', ...args], { cwd, encoding: 'utf8', timeout: 20000 });
+}
 function gnuTar(cwd, ...args) {
-  const r = spawnSync(bash, ['-c', 'tar "$@"', 'tar', ...args], { cwd, encoding: 'utf8', timeout: 20000 });
+  const r = tarRun(cwd, ...args);
   assert.equal(r.status, 0, r.stdout + r.stderr);
+  return r.stdout;
+}
+
+// The members of a ustar archive: name, header offset, data offset and size.
+function tarMembers(buf) {
+  const members = [];
+  for (let at = 0; at + 512 <= buf.length;) {
+    const header = buf.subarray(at, at + 512);
+    if (header.every(b => b === 0)) break;
+    const field = (from, to) => header.toString('latin1', from, to).replace(/\0.*$/s, '');
+    const size = parseInt(field(124, 136).trim() || '0', 8);
+    members.push({ name: field(0, 100), at, data: at + 512, size });
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return members;
 }
 
 function pack() {
@@ -128,33 +153,50 @@ function pack() {
   return fs.readFileSync(cache);
 }
 
+// An archive built from the given files, with a sha256 manifest made the way prepare_godot.sh makes one (so it matches on
+// this platform) unless manifest is false. Paths outside godot/ are archived but never in the manifest.
+function archiveFrom(name, files, { manifest = true } = {}) {
+  const src = path.join(tmp, name);
+  fs.rmSync(src, { recursive: true, force: true });
+  for (const [rel, data] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(src, rel)), { recursive: true });
+    fs.writeFileSync(path.join(src, rel), data);
+  }
+  const members = Object.keys(files);
+  if (manifest) {
+    const r = spawnSync(bash, ['-c', `find godot -type f ! -path ${MANIFEST} -print0 | LC_ALL=C sort -zu | xargs -0 -r sha256sum -- > ${MANIFEST}`],
+      { cwd: src, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    members.push(MANIFEST);
+  }
+  const file = path.join(tmp, name + '.tar');
+  gnuTar(src, '--force-local', '-cf', slash(file), ...members);
+  return fs.readFileSync(file);
+}
+
 // An archive in the pack layout that stops partway through its last member, after a stale import, a stray file in
 // godot/.godot and a stale untracked .import sidecar have already unpacked.
 function truncatedArchive() {
-  const src = path.join(tmp, 'trunc-src');
-  fs.rmSync(src, { recursive: true, force: true });
-  const put = (rel, data) => { fs.mkdirSync(path.dirname(path.join(src, rel)), { recursive: true }); fs.writeFileSync(path.join(src, rel), data); };
-  put('godot/.godot/imported/ui_a.png.ctex', 'stale bytes from a damaged cache');
-  put('godot/.godot/debris_4086.bin', 'debris');
-  put('godot/ui/a.png.import', 'uid="uid://stale4086"\n');
-  put('godot/.godot/zz_big.bin', Buffer.alloc(64 * 1024, 7));
-  const whole = path.join(tmp, 'trunc-whole.tar');
-  gnuTar(src, '--force-local', '-cf', slash(whole), 'godot/.godot/imported/ui_a.png.ctex', 'godot/.godot/debris_4086.bin',
-    'godot/ui/a.png.import', 'godot/.godot/zz_big.bin');
-  const bytes = fs.readFileSync(whole);
-  return bytes.subarray(0, bytes.length - 40 * 1024);
+  const whole = archiveFrom('trunc-src', {
+    'godot/.godot/imported/ui_a.png.ctex': 'stale bytes from a damaged cache',
+    'godot/.godot/debris_4086.bin': 'debris',
+    'godot/ui/a.png.import': 'uid="uid://stale4086"\n',
+    'godot/.godot/zz_big.bin': Buffer.alloc(64 * 1024, 7),
+  }, { manifest: false });
+  return whole.subarray(0, whole.length - 40 * 1024);
 }
 
-// A whole archive with no godot/.godot/imported: an empty or foreign cache.
-function markerlessArchive() {
-  const src = path.join(tmp, 'empty-src');
-  fs.rmSync(src, { recursive: true, force: true });
-  fs.mkdirSync(path.join(src, 'godot/.godot/editor'), { recursive: true });
-  fs.writeFileSync(path.join(src, 'godot/.godot/debris_4086.bin'), 'debris');
-  const file = path.join(tmp, 'markerless.tar');
-  gnuTar(src, '--force-local', '-cf', slash(file), 'godot/.godot');
-  return fs.readFileSync(file);
-}
+// A whole archive with no godot/.godot/imported and no manifest: an empty or foreign cache.
+const markerlessArchive = () => archiveFrom('empty-src', { 'godot/.godot/editor/x.cfg': 'editor', 'godot/.godot/debris_4086.bin': 'debris' },
+  { manifest: false });
+
+// Review round 1, case (c): a foreign archive that holds import state and new copies of tracked files.
+const foreignFiles = {
+  'godot/.godot/imported/ui_a.png.ctex': 'imported:FOREIGN',
+  'godot/.godot/debris_4086.bin': 'debris',
+  'godot/ui/b.png.import': 'foreign settings that must never land\n',
+  'godot/battle/battle.gd.uid': 'uid://foreign_battle\n',
+};
 
 function keyUnchanged() {
   const r = prepare(['key']);
@@ -185,13 +227,28 @@ function keyUnchanged() {
   console.log('PASS exact key: same derivation, text and godot-import-exact-v1- namespace; restore and save stay exact-key only');
 }
 
+const noStage = label => {
+  for (const leftover of ['ci-import-stage', 'ci-import-stage.sha256', 'ci-import-stage.paths']) {
+    assert.ok(!fs.existsSync(path.join(temp, leftover)), `${label}: no ${leftover} left behind`);
+  }
+};
+
 function coldThenExact() {
   const cold = prepare(['import', 'false']);
   assert.equal(cold.status, 0, cold.out);
   assert.match(cold.out, /Asset import: cache miss, \d+ s, exit 0/);
   assert.equal(cold.output, 'hit=miss\n');
   assert.equal(cold.reimported, 2, 'a.png and b.png import; fx/test stays hidden');
+  const before = fs.readFileSync(path.join(repo, 'godot/.godot/imported/ui_a.png.ctex'));
+  const sidecar = fs.readFileSync(path.join(repo, 'godot/ui/a.png.import'), 'utf8');
   const valid = pack();
+  // Review round 1 (d): the archive lists every payload file in its manifest, one sha256 line each.
+  const names = tarMembers(valid).map(m => m.name);
+  assert.ok(names.includes(MANIFEST), names.join());
+  const lines = fs.readFileSync(path.join(repo, MANIFEST), 'utf8').trim().split('\n');
+  assert.deepEqual(lines.map(l => l.replace(/^[0-9a-f]{64} [ *]/, '')).sort(), names.filter(n => n !== MANIFEST && !n.endsWith('/')).sort(),
+    'one manifest line for every archived file but the manifest itself');
+  assert.ok(lines.every(l => /^[0-9a-f]{64} [ *]godot\//.test(l)), lines.join('\n'));
   reset();
   fs.writeFileSync(cache, valid);
   const exact = prepare(['import', 'true']);
@@ -201,23 +258,59 @@ function coldThenExact() {
   assert.equal(exact.output, 'hit=exact\n');
   assert.equal(exact.reimported, 0, 'an exact restore reimports nothing');
   assert.match(fs.readFileSync(summaryFile, 'utf8'), /Asset import: cache exact/);
-  console.log('PASS valid archive: cold miss imports 2, a packed archive restores as an exact hit and reimports 0');
+  assert.ok(fs.readFileSync(path.join(repo, 'godot/.godot/imported/ui_a.png.ctex')).equals(before), 'restored bytes are the packed bytes');
+  assert.equal(fs.readFileSync(path.join(repo, 'godot/ui/a.png.import'), 'utf8'), sidecar, 'the untracked sidecar is restored');
+  assert.ok(!fs.existsSync(path.join(repo, MANIFEST)), 'the manifest is archive metadata, not import state');
+  noStage('exact restore');
+  console.log('PASS valid archive: cold miss imports 2; the pack carries a complete sha256 manifest and restores as an exact hit, ' +
+    'byte for byte, reimporting 0, with no manifest or staging folder left');
   return valid;
 }
 
 function damaged(valid) {
+  const members = tarMembers(valid);
+  // (a) one flipped bit inside an imported file: still a valid tar archive that unpacks without complaint.
+  const ctex = members.find(m => m.name === 'godot/.godot/imported/ui_a.png.ctex');
+  const bitFlip = Buffer.from(valid);
+  bitFlip[ctex.data + 3] ^= 0x04;
+  // (b) cut at a 512-byte member boundary: GNU tar reads it to the end and exits 0, and godot/.godot/imported is there.
+  const boundary = valid.subarray(0, members[members.length - 1].at);
+  for (const [name, bytes] of [['single bit', bitFlip], ['member boundary', boundary]]) {
+    fs.writeFileSync(path.join(tmp, 'premise.tar'), bytes);
+    const listed = tarRun(tmp, '--force-local', '-tf', slash(path.join(tmp, 'premise.tar')));
+    assert.equal(listed.status, 0, `${name}: GNU tar accepts it (${listed.stderr}), so tar's exit status alone proves nothing`);
+    assert.match(listed.stdout, /^godot\/\.godot\/imported\//m, `${name}: and it holds godot/.godot/imported`);
+  }
+  // An extra file appended to a valid archive, outside its manifest.
+  const appended = path.join(tmp, 'appended.tar');
+  fs.writeFileSync(appended, valid);
+  fs.mkdirSync(path.join(tmp, 'append-src/godot/.godot'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'append-src/godot/.godot/debris_4086.bin'), 'debris');
+  gnuTar(path.join(tmp, 'append-src'), '--force-local', '-rf', slash(appended), 'godot/.godot/debris_4086.bin');
   const cases = [
-    ['truncated', truncatedArchive()],
-    ['corrupt', Buffer.from('not a tar archive at all')],
-    ['no godot/.godot/imported', markerlessArchive()],
-    ['evicted', null],
+    ['truncated', truncatedArchive(), /^tar could not read it to the end$/],
+    ['corrupt', Buffer.from('not a tar archive at all'), /^tar could not read it to the end$/],
+    ['no manifest', markerlessArchive(), /^it has no sha256 manifest/],
+    ['evicted', null, /^no archive on disk$/],
+    ['single bit', bitFlip, /^its files do not match its sha256 manifest/],
+    ['member boundary', boundary, /^its files do not match its sha256 manifest/],
+    ['appended', fs.readFileSync(appended), /^its files do not match its sha256 manifest/],
+    // (c) a foreign archive that would overwrite tracked .import and .uid files, without and with a manifest.
+    ['foreign, no manifest', archiveFrom('foreign-bare', foreignFiles, { manifest: false }), /^it has no sha256 manifest/],
+    ['foreign over tracked files', archiveFrom('foreign-signed', foreignFiles), /^it would overwrite tracked files$/],
+    ['outside godot/', archiveFrom('outside', { 'godot/.godot/imported/ui_a.png.ctex': 'x', 'ci-godot-tree': TREE }),
+      /^its top level is not exactly godot\/$/],
+    ['not a sidecar', archiveFrom('not-sidecar', { 'godot/.godot/imported/ui_a.png.ctex': 'x', 'godot/battle/added.gd': 'extends Node\n' }),
+      /^it holds files outside godot\/\.godot that are not \.import or \.uid sidecars$/],
   ];
-  for (const [name, bytes] of cases) {
+  for (const [name, bytes, why] of cases) {
     reset();
     if (bytes) fs.writeFileSync(cache, bytes); else fs.rmSync(cache, { force: true });
     const r = prepare(['import', 'true']);
     assert.equal(r.status, 0, name + ': ' + r.out);
-    assert.match(r.out, /::warning::Prepare Godot: the exact import cache would not unpack \(truncated, damaged or no godot\/\.godot\/imported\), so this run imports cold\./, name);
+    const warning = /::warning::Prepare Godot: the exact import cache was refused \((.+)\), so this run imports cold\./.exec(r.out);
+    assert.ok(warning, name + ': ' + r.out);
+    assert.match(warning[1], why, name);
     assert.match(r.out, /Asset import: cache damaged \(imported cold\), \d+ s, exit 0/, name);
     assert.equal(r.output, 'hit=damaged\n', name);
     assert.equal(r.reimported, 2, name + ': a genuine cold import of every asset');
@@ -227,8 +320,11 @@ function damaged(valid) {
     assert.match(fs.readFileSync(path.join(repo, 'godot/ui/a.png.import'), 'utf8'), /uid:\/\/fresh/, name + ': no stale sidecar');
     assert.equal(fs.readFileSync(path.join(repo, 'godot/ui/b.png.import'), 'utf8'), 'tracked settings for b\n', name + ': tracked .import kept');
     assert.equal(fs.readFileSync(path.join(repo, 'godot/battle/battle.gd.uid'), 'utf8'), 'uid://tracked_battle\n', name + ': tracked .uid kept');
+    assert.ok(!fs.existsSync(path.join(repo, 'godot/battle/added.gd')), name + ': no untracked file from the archive');
+    assert.ok(!fs.existsSync(path.join(repo, 'ci-godot-tree')), name + ': nothing outside godot/');
     assert.ok(!fs.existsSync(path.join(repo, 'godot/fx/test/.gdignore')), name + ': the temporary .gdignore is removed');
     assert.equal(git('status', '--porcelain', '--untracked-files=no'), '', name + ': no tracked file changed');
+    noStage(name);
   }
   // A recovered run packs a cache that restores exactly next time.
   const recovered = pack();
@@ -239,26 +335,56 @@ function damaged(valid) {
   assert.equal(next.output, 'hit=exact\n');
   assert.equal(next.reimported, 0);
   assert.equal(recovered.length, valid.length, 'the recovered pack has the same layout as a cold one');
-  // A failed import fails the same way after a damaged restore as on a miss: recovery never hides a real failure.
+  // A failed import fails the same way after a refused restore as on a miss: recovery never hides a real failure.
   reset();
   const failMiss = prepare(['import', 'false'], { FAKE_IMPORT_FAIL: '1' });
   reset();
-  fs.writeFileSync(cache, truncatedArchive());
+  fs.writeFileSync(cache, bitFlip);
   const failDamaged = prepare(['import', 'true'], { FAKE_IMPORT_FAIL: '1' });
   for (const run of [failMiss, failDamaged]) {
     assert.notEqual(run.status, 0);
     assert.match(run.out, /ERROR: fake import failure/);
   }
   assert.equal(failDamaged.status, failMiss.status);
-  console.log('PASS damaged archives: truncated, corrupt, marker-less and evicted caches warn, wipe partial state, import cold ' +
-    'and pass; tracked files kept; the recovered pack restores exactly; import failures still fail');
+  console.log(`PASS refused archives (${cases.length} cases): truncated, corrupt, no manifest, evicted, one flipped bit, a ` +
+    'member-boundary cut (GNU tar exits 0), an appended file, foreign archives over tracked .import and .uid files, a path ' +
+    'outside godot/ and a non-sidecar file all warn, touch nothing, import cold and pass; tracked files kept; the recovered ' +
+    'pack restores exactly; import failures still fail');
+}
+
+// The subcommands the issue 3975 shadow calls: archive writes the same layout, restore promotes or refuses with a reason.
+function subcommands() {
+  reset();
+  const cold = prepare(['import', 'false']);
+  assert.equal(cold.status, 0, cold.out);
+  const tar = slash(path.join(temp, 'shadow-winner.tar'));
+  const archived = prepare(['archive', tar]);
+  assert.equal(archived.status, 0, archived.out);
+  assert.ok(tarMembers(fs.readFileSync(tar)).some(m => m.name === MANIFEST));
+  reset();
+  const restored = prepare(['restore', tar]);
+  assert.equal(restored.status, 0, restored.out);
+  assert.equal(restored.stdout, '', 'nothing printed on success');
+  assert.equal(fs.readFileSync(path.join(repo, 'godot/.godot/imported/ui_a.png.ctex'), 'utf8'), 'imported:A1');
+  reset();
+  fs.writeFileSync(tar, archiveFrom('foreign-shadow', foreignFiles));
+  const refused = prepare(['restore', tar]);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, 'it would overwrite tracked files\n');
+  assert.ok(!fs.existsSync(path.join(repo, 'godot/.godot')), 'a refused restore leaves no godot/.godot');
+  assert.equal(git('status', '--porcelain', '--untracked-files=no'), '');
+  noStage('shadow restore');
+  assert.equal(prepare(['restore']).status, 2, 'restore needs an archive path');
+  assert.equal(prepare(['other']).status, 2);
+  console.log('PASS archive and restore subcommands: the shadow packs the same manifest layout and gets the same refusal');
 }
 
 try {
   keyUnchanged();
   const valid = coldThenExact();
   damaged(valid);
-  console.log('PASS prepare_godot_recovery_4086_tests: exact key unchanged, valid restore, damaged-archive cold recovery');
+  subcommands();
+  console.log('PASS prepare_godot_recovery_4086_tests: exact key unchanged, manifest-verified staged restore, refused archives import cold');
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

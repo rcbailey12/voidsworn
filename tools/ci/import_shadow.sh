@@ -3,7 +3,8 @@
 # Prepare Godot is untouched; this script never writes ci-godot-tree or ci-prepared-godot. See import_shadow.js.
 # Needs GODOT (the engine from ci-prepared-godot), RUNNER_TEMP, and for arm runs SHADOW_BASELINE (the root that holds
 # Prepare Godot's own godot/.godot) and SHADOW_CLOCK (the arm's start, before its cache restore).
-# Issue 4086: the arm result JSON carries the explicit verdict fields from import_shadow.js finalize.
+# Issue 4086: the arm result JSON carries the explicit verdict fields from import_shadow.js finalize, and caches are packed
+# and restored through prepare_godot.sh archive and restore (a sha256 manifest, a staged restore, no tracked file).
 set -eu
 case "${1:-}" in
   keys)
@@ -35,14 +36,16 @@ case "${1:-}" in
       git ls-files --others -z -- ':(glob)godot/**/*.import' ':(glob)godot/**/*.uid' | xargs -0 -r rm -f --
     }
     reset
-    hit=miss damaged=false
+    hit=miss damaged=false refused=''
     if [ -f "$tar" ] && { [ "$flag" = true ] || [ -n "$matched" ]; }; then
-      # Issue 4086: a cache counts as restored only when tar reads it to the end and it holds godot/.godot/imported.
-      if tar --force-local -xf "$tar" && [ -d godot/.godot/imported ]; then
+      # Issue 4086: the same staged, manifest-verified restore as Prepare Godot. Nothing reaches godot/ unless the archive
+      # is whole, matches its sha256 manifest, holds only import state and overwrites no tracked file.
+      if refused=$(sh tools/ci/prepare_godot.sh restore "$tar"); then
         if [ "$flag" = true ]; then hit=exact; else hit=prefix; fi
       else
-        # An evicted, truncated, damaged or empty cache degrades to the same cold import Prepare Godot runs.
-        echo "::warning::Shadow $arm: the restored cache would not unpack (truncated, damaged or no godot/.godot/imported), so this arm imports cold."
+        # A truncated, damaged, foreign or pre-manifest cache degrades to the same cold import Prepare Godot runs.
+        refused=$(printf '%s' "$refused" | tr -d '"\\' | tr -c '[:print:]' ' ')
+        echo "::warning::Shadow $arm: the restored cache was refused (${refused:-no reason given}), so this arm imports cold."
         damaged=true
         reset
       fi
@@ -83,8 +86,8 @@ case "${1:-}" in
     total_s=$(($(date +%s) - start))
     # A comparison that cannot run is an incomplete one ({}), never a match.
     comparison=$(node tools/ci/import_shadow.js compare "$SHADOW_BASELINE" .) || comparison='{}'
-    printf '{"label":"%s","arm":"%s","hit":"%s","damaged_archive":%s,"matched_key":"%s","import_exit":%s,"import":"%s","import_seconds":%s,"total_seconds":%s,"load":"%s","comparison":%s}\n' \
-      "$label" "$arm" "$hit" "$damaged" "$matched" "$code" "$import" "$import_s" "$total_s" "$load" "$comparison" > "$out.json"
+    printf '{"label":"%s","arm":"%s","hit":"%s","damaged_archive":%s,"archive_refused":"%s","matched_key":"%s","import_exit":%s,"import":"%s","import_seconds":%s,"total_seconds":%s,"load":"%s","comparison":%s}\n' \
+      "$label" "$arm" "$hit" "$damaged" "$refused" "$matched" "$code" "$import" "$import_s" "$total_s" "$load" "$comparison" > "$out.json"
     printf 'Shadow %s: cache %s, import %s s (exit %s), total %s s, load_all %s\n' \
       "$arm" "$hit" "$import_s" "$code" "$total_s" "$load"
     # Adds load_ok, comparison_complete, byte_exact, within_clean_envelope and baseline_agreement, and warns on a difference.
@@ -92,8 +95,7 @@ case "${1:-}" in
       echo "::warning::Shadow $arm: the verdict fields could not be added (see the shadow summary table)."
     # main seeds this arm's cache only from a validated import, in the same layout as prepare_godot.sh pack.
     if [ "${SHADOW_PACK:-0}" = 1 ] && [ "$import" = pass ] && [ "$load" = pass ]; then
-      git ls-files --others -z -- ':(glob)godot/**/*.import' ':(glob)godot/**/*.uid' > "$out-sidecars.z"
-      tar --force-local -cf "$tar" godot/.godot --null -T "$out-sidecars.z"
+      sh tools/ci/prepare_godot.sh archive "$tar"
     fi
     # Same verdict as Prepare Godot: a failed import or load fails the arm (the step itself is continue-on-error).
     test "$import" = pass

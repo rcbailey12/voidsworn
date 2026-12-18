@@ -8,8 +8,12 @@
 //   3. a miss, an evicted archive or a damaged archive falls back to the cold import with the same exit and verdict;
 //   4. the job stays outside All checks and never writes Prepare Godot's artifact; select_checks.js names both defaults.
 // Issue 4086 adds: load pass with differing bytes never reads "yes"; missing, extra and incomplete comparisons; the
-// clean-control envelope (glb node_ids, a few BC7 blocks, their dest_md5) never hides a stale asset; truncated and
-// marker-less archives fall back to a cold import with no partial godot/.godot debris.
+// clean-control envelope never hides a stale asset; truncated and marker-less archives fall back to a cold import with no
+// partial godot/.godot debris. Review round 1 adds: only structurally proven glb node_ids differences are within the
+// envelope (a "node_ids" bait in mesh bytes is refused); BC7 differences are counted apart as unverified BC7 with block
+// percentages; a stale channel remap (.import [params]) and zeroed BC7 blocks read no; an asset named
+// filesystem_cache_patch.png is compared; within also needs outside_envelope_count 0; caches go through prepare_godot.sh
+// archive and restore, so a pre-manifest archive is refused.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -234,6 +238,8 @@ function missAndExact() {
   const seed = arm('winner', '', '', { SHADOW_PACK: '1' });
   assert.equal(seed.status, 0, seed.out);
   assert.ok(fs.existsSync(tarOf('winner')), 'main packs a validated import for the seed');
+  const seeded = spawnSync(bash, ['-c', 'tar --force-local -tf "$1"', 'tar', tarOf('winner')], { cwd: repo, encoding: 'utf8' }).stdout;
+  assert.match(seeded, /^godot\/\.godot\/ci_import_manifest\.sha256$/m, 'the seed carries its sha256 manifest (prepare_godot.sh archive)');
   const exact = arm('winner', 'true', repoKeys().winner_key);
   assert.equal(exact.status, 0, exact.out);
   assert.equal(exact.json.hit, 'exact');
@@ -243,7 +249,8 @@ function missAndExact() {
   assert.equal(exact.json.comparison.compared, 4, 'two .ctex and two .md5 files; uid_cache.bin and filesystem_cache10 are excluded');
   // finalize wrote the explicit verdict fields beside the raw result.
   for (const [key, want] of [['load_ok', true], ['comparison_complete', true], ['missing_files', 0], ['extra_files', 0],
-    ['byte_diff_count', 0], ['byte_exact', true], ['within_clean_envelope', true], ['baseline_agreement', 'yes'], ['damaged_archive', false]]) {
+    ['byte_diff_count', 0], ['byte_exact', true], ['within_clean_envelope', true], ['baseline_agreement', 'yes'], ['damaged_archive', false],
+    ['archive_refused', '']]) {
     assert.equal(exact.json[key], want, key);
   }
   assert.match(exact.out, /Shadow winner verdict: load_ok true, comparison_complete true, byte_exact true, within_clean_envelope true, baseline_agreement yes/);
@@ -293,7 +300,7 @@ function spoofing() {
   assert.match(lazy.out, /::warning::Shadow winner: imported bytes differ from Prepare Godot's import: 2 byte diffs, 0 missing, 0 extra/);
   assert.ok(lazy.json.comparison.byte_diff_sample.includes('godot/.godot/imported/ui_a.png.ctex'), lazy.json.comparison.byte_diff_sample.join());
   const table = shadow.main(['summary', 'winner'], { RUNNER_TEMP: temp });
-  assert.match(table, /\| Winner \(import-inputs key \+ prefix\) \| prefix \| [0-9]+ \| [0-9]+ \| true \| true \| false \| false \| no \| 2 \/ 2 \/ 0 \/ 0 \|/);
+  assert.match(table, /\| Winner \(import-inputs key \+ prefix\) \| prefix \| [0-9]+ \| [0-9]+ \| true \| true \| false \| false \| 0 \/ 2 \| no \| 2 \/ 2 \/ 0 \/ 0 \|/);
   console.log('PASS stale-PNG spoofing: new key, prefix restore reimports 1 and matches cold, a stale import reads no with load_all passing');
 }
 
@@ -345,7 +352,18 @@ function fallback() {
   gnuTar(empty, '--force-local', '-cf', tarOf('loser'), 'godot/.godot');
   const noMarker = arm('loser', 'true', 'godot-import-headtree-v1-empty');
   noDebris('archive without godot/.godot/imported');
-  for (const run of [cold, evicted, damaged, truncated, noMarker]) {
+  // Review round 1: a whole archive in main's pre-manifest layout (imported files and a sidecar, no sha256 manifest), as
+  // the Loser's cross-recipe prefix line can still find, is refused too, so it never stands in for a verified cache.
+  const old = path.join(tmp, 'old-src');
+  fs.mkdirSync(path.join(old, 'godot/.godot/imported'), { recursive: true });
+  fs.mkdirSync(path.join(old, 'godot/ui'), { recursive: true });
+  fs.writeFileSync(path.join(old, 'godot/.godot/imported/ui_a.png.ctex'), 'stale bytes from an old seed');
+  fs.writeFileSync(path.join(old, 'godot/.godot/debris_4086.bin'), 'debris');
+  fs.writeFileSync(path.join(old, 'godot/ui/a.png.import'), 'uid="uid://stale4086"\n');
+  gnuTar(old, '--force-local', '-cf', tarOf('loser'), 'godot/.godot', 'godot/ui/a.png.import');
+  const preManifest = arm('loser', 'false', 'godot-import-headtree-v1-old-recipe');
+  noDebris('pre-manifest archive');
+  for (const run of [cold, evicted, damaged, truncated, noMarker, preManifest]) {
     assert.equal(run.status, 0, run.out);
     assert.equal(run.json.hit, 'miss');
     assert.equal(run.json.matched_key, '');
@@ -355,11 +373,14 @@ function fallback() {
     assert.equal(run.json.baseline_agreement, 'yes');
   }
   for (const run of [cold, evicted]) assert.equal(run.json.damaged_archive, false);
-  for (const run of [damaged, truncated, noMarker]) {
+  for (const [run, why] of [[damaged, /^tar could not read it to the end$/], [truncated, /^tar could not read it to the end$/],
+    [noMarker, /^it has no sha256 manifest/], [preManifest, /^it has no sha256 manifest/]]) {
     assert.equal(run.json.damaged_archive, true);
-    assert.match(run.out, /::warning::Shadow loser: the restored cache would not unpack \(truncated, damaged or no godot\/\.godot\/imported\), so this arm imports cold\./);
+    assert.match(run.json.archive_refused, why);
+    assert.match(run.out, /::warning::Shadow loser: the restored cache was refused \(.+\), so this arm imports cold\./);
   }
-  assert.match(shadow.main(['summary', 'loser'], { RUNNER_TEMP: temp }), /\| Cheap-Test Loser \(HEAD:godot \+ prefix\) \| miss \(damaged archive\) \|/);
+  assert.match(shadow.main(['summary', 'loser'], { RUNNER_TEMP: temp }),
+    /\| Cheap-Test Loser \(HEAD:godot \+ prefix\) \| miss \(archive refused: it has no sha256 manifest \(packed before issue 4086 or by another tool\)\) \|/);
   // A failed import or load fails the arm the same way on a miss and on a cache hit, like Prepare Godot.
   arm('loser', '', '', { SHADOW_PACK: '1' });
   const seedTar = path.join(tmp, 'loser-seed.tar');
@@ -380,7 +401,8 @@ function fallback() {
   assert.ok(!fs.existsSync(tarOf('loser')), 'a failed arm never packs a seed');
   const usage = spawnSync(bash, ['tools/ci/import_shadow.sh', 'arm', 'other', 'x'], { cwd: repo, encoding: 'utf8' });
   assert.equal(usage.status, 2);
-  console.log('PASS fallback: miss, evicted, damaged, truncated and marker-less archives import cold with no debris; failures match on hit and miss');
+  console.log('PASS fallback: miss, evicted, damaged, truncated, marker-less and pre-manifest archives import cold with no debris; ' +
+    'failures match on hit and miss');
 }
 
 // Issue 4086: a comparison that cannot see both imports is incomplete, never a match and never yes.
@@ -415,17 +437,27 @@ function incomplete() {
 }
 
 // ---- Issue 4086: the clean-control envelope on Godot-named files (no engine needed) ----
+const md5Hex = data => require('node:crypto').createHash('md5').update(data).digest('hex');
 const HEX = c => c.repeat(32);
-function gst2(blocks, seed = 1) {
+// A BPTC_RGBA GST2 texture laid out as Godot writes it: w x h pixels, no mipmaps, one 16-byte BC7 block per 4x4 pixels.
+// Every block starts with a valid mode byte (its low bit set).
+function gst2(w, h, seed = 1) {
   const header = Buffer.alloc(52);
   header.write('GST2', 0, 'latin1');
   header.writeUInt32LE(1, 4);
-  header.writeUInt16LE(blocks * 4, 40);
-  header.writeUInt16LE(4, 42);
-  const data = Buffer.alloc(blocks * 16);
+  header.writeUInt32LE(w, 8);
+  header.writeUInt32LE(h, 12);
+  header.writeUInt16LE(w, 40);
+  header.writeUInt16LE(h, 42);
+  header.writeUInt32LE(0, 44);
+  header.writeUInt32LE(22, 48);
+  const data = Buffer.alloc(Math.ceil(w / 4) * Math.ceil(h / 4) * 16);
   for (let i = 0; i < data.length; i++) data[i] = (i * 31 + seed) & 255;
+  for (let i = 0; i < data.length; i += 16) data[i] |= 1;
   return Buffer.concat([header, data]);
 }
+const block = (k, byte = 5) => 52 + 16 * k + byte;
+// RSCC around a payload, as FileAccessCompressed writes it: header, block sizes, zstd blocks, then "RSCC" again.
 function rscc(payload, blockSize = 64) {
   const frames = [];
   for (let at = 0; at < payload.length; at += blockSize) frames.push(zlib.zstdCompressSync(payload.subarray(at, at + blockSize)));
@@ -435,101 +467,231 @@ function rscc(payload, blockSize = 64) {
   head.writeUInt32LE(blockSize, 8);
   head.writeUInt32LE(payload.length, 12);
   frames.forEach((f, i) => head.writeUInt32LE(f.length, 16 + 4 * i));
-  return Buffer.concat([head, ...frames]);
+  return Buffer.concat([head, ...frames, Buffer.from('RSCC', 'latin1')]);
 }
-function scenePayload(ids, body = 'mesh arrays and materials') {
-  const key = Buffer.concat([Buffer.from([9, 0, 0, 0]), Buffer.from('node_ids\0', 'latin1')]);
-  const value = Buffer.alloc(8 + 4 * ids.length);
-  value.writeUInt32LE(32, 0);
-  value.writeUInt32LE(ids.length, 4);
-  ids.forEach((id, i) => value.writeUInt32LE(id, 8 + 4 * i));
-  return Buffer.concat([Buffer.from('RSRC' + body.repeat(20), 'latin1'), key, value, Buffer.from('conn_count RSRC', 'latin1')]);
+// A Godot 4 binary resource as RSCC carries it (format 6, no leading "RSRC"): one sub-resource holding mesh bytes, then
+// the PackedScene with its _bundled Dictionary. Options break it in the ways sceneNodeIds must refuse.
+const u32 = v => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); return b; };
+const i32 = v => { const b = Buffer.alloc(4); b.writeInt32LE(v); return b; };
+const u64 = v => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v)); return b; };
+const rstr = s => Buffer.concat([u32(Buffer.byteLength(s, 'latin1') + 1), Buffer.from(s + '\0', 'latin1')]);
+const V = {
+  int: n => Buffer.concat([u32(3), i32(n)]),
+  str: s => Buffer.concat([u32(5), rstr(s)]),
+  ints: list => Buffer.concat([u32(32), u32(list.length), ...list.map(i32)]),
+  bytes: b => Buffer.concat([u32(31), u32(b.length), b, Buffer.alloc((4 - (b.length % 4)) % 4)]),
+  names: list => Buffer.concat([u32(34), u32(list.length), ...list.map(rstr)]),
+  dict: entries => Buffer.concat([u32(26), u32(entries.length), ...entries.flatMap(([k, v]) => [V.str(k), v])]),
+};
+function scenePayload(ids, { mesh = Buffer.from('mesh arrays and materials'.repeat(8), 'latin1'), nodeCount = ids.length,
+  extraIds = false, badOffset = false, trailing = null } = {}) {
+  const strings = ['resource_name', 'data', '_bundled'];
+  const header = Buffer.concat([u32(0), u32(0), u32(4), u32(7), u32(6), rstr('PackedScene'), u64(0), u32(3), u64(0x1234),
+    Buffer.alloc(44), u32(strings.length), ...strings.map(rstr), u32(0)]);
+  const sub = Buffer.concat([rstr('ArrayMesh'), u32(1), u32(1), V.bytes(mesh)]);
+  const bundled = [['names', V.names(['Root', 'Mesh'])], ['node_count', V.int(nodeCount)], ['nodes', V.ints([-1, -1, 1, 0])],
+    ['node_ids', V.ints(ids)], ['conn_count', V.int(0)], ['conns', V.ints([])], ['version', V.int(3)]];
+  if (extraIds) bundled.push(['node_ids', V.ints(ids)]);
+  const main = Buffer.concat([rstr('PackedScene'), u32(1), u32(2), V.dict(bundled)]);
+  const paths = ['local://ArrayMesh_a1', 'local://PackedScene_b2'];
+  const tableLength = 4 + paths.reduce((n, p) => n + rstr(p).length + 8, 0);
+  const first = header.length + tableLength;
+  const table = Buffer.concat([u32(2), rstr(paths[0]), u64(first + (badOffset ? 4 : 0)), rstr(paths[1]), u64(first + sub.length)]);
+  return Buffer.concat([header, table, sub, main, Buffer.from('RSRC', 'latin1'), ...(trailing ? [trailing] : [])]);
 }
-const sidecar = (source, dest) => `source_md5="${source}"\ndest_md5="${require('node:crypto').createHash('md5').update(dest).digest('hex')}"\n`;
+// The bait of review round 1: "node_ids" spelled out inside mesh bytes, followed by a colour that changes.
+const bait = colour => Buffer.concat([Buffer.from([9, 0, 0, 0]), Buffer.from('node_ids\0', 'latin1'), u32(32), u32(2), colour,
+  Buffer.from('more mesh data', 'latin1')]);
+const sidecar = (source, dest) => `source_md5="${source}"\ndest_md5="${md5Hex(dest)}"\n`;
+const settings = (out, params) => `[remap]\n\nimporter="texture"\ntype="CompressedTexture2D"\nuid="uid://${Math.random()}"\n` +
+  `path.bptc="res://.godot/imported/${out}"\n\n[deps]\n\nsource_file="res://x"\ndest_files=["res://.godot/imported/${out}"]\n\n` +
+  `[params]\n\n${params}\n`;
+const TEXTURE_PARAMS = 'compress/mode=2\nmipmaps/generate=true\nprocess/channel_remap/red=0\nprocess/channel_remap/green=1';
 
+// Two roots with godot/.godot/imported files and the .import files under godot/; each entry maps a path to
+// { baseline, arm } contents (undefined leaves it out on that side).
 function envelopeRoots(name, entries) {
   const roots = {};
   for (const side of ['baseline', 'arm']) {
     roots[side] = path.join(tmp, 'env-' + name, side);
-    const dir = path.join(roots[side], 'godot/.godot/imported');
-    fs.mkdirSync(dir, { recursive: true });
-    for (const [file, sides] of Object.entries(entries)) if (sides[side] !== undefined) fs.writeFileSync(path.join(dir, file), sides[side]);
+    for (const [rel, sides] of Object.entries(entries)) {
+      if (sides[side] === undefined) continue;
+      fs.mkdirSync(path.dirname(path.join(roots[side], rel)), { recursive: true });
+      fs.writeFileSync(path.join(roots[side], rel), sides[side]);
+    }
   }
   return shadow.compareTrees(roots.baseline, roots.arm);
 }
 
-// One import: its output on both sides and a .md5 sidecar per side (arm source_md5 may differ, as in a stale cache).
-function importPair(stem, type, out, { armSource = HEX('a'), baseSource = HEX('a'), staleSidecar = false } = {}) {
+// One import of res://<res>: its output and .md5 sidecar per side, and its .import file per side. A stale sidecar keeps
+// the baseline's dest_md5; params and importer vary the .import on the arm side.
+function importPair(res, type, out, { armSource = HEX('a'), staleSidecar = false, armParams = TEXTURE_PARAMS, armImporter = 'texture',
+  armImport = true } = {}) {
+  const file = res.slice(res.lastIndexOf('/') + 1);
+  const stem = `${file}-${md5Hex('res://' + res)}`;
+  const output = stem + type;
   return {
-    [`${stem}-${HEX('c')}${type}`]: out,
-    [`${stem}-${HEX('c')}.md5`]: { baseline: sidecar(baseSource, out.baseline), arm: staleSidecar ? sidecar(armSource, out.baseline) : sidecar(armSource, out.arm) },
+    [`godot/.godot/imported/${output}`]: out,
+    [`godot/.godot/imported/${stem}.md5`]: { baseline: sidecar(HEX('a'), out.baseline),
+      arm: staleSidecar ? sidecar(armSource, out.baseline) : sidecar(armSource, out.arm) },
+    [`godot/${res}.import`]: { baseline: settings(output, TEXTURE_PARAMS),
+      arm: armImport ? settings(output, armParams).replace('importer="texture"', `importer="${armImporter}"`) : undefined },
   };
 }
+const verdictOf = r => shadow.armVerdict({ load: 'pass', comparison: r }).baseline_agreement;
 
 function envelope() {
-  const texA = gst2(400);
-  const texB = Buffer.from(texA);
-  texB[52 + 16 * 7] ^= 0xff;                     // one BC7 block of 400 differs (0.25 percent, under the 1 percent limit)
-  // Node before 22.15 has no zstd (the PC's bundled Node 22.11): scenes then stay outside the envelope, never inside.
   const zstd = typeof zlib.zstdCompressSync === 'function';
-  const rsccHeaderOnly = tag => {
-    const b = Buffer.alloc(17);
-    b.write('RSCC', 0, 'latin1');
-    b.writeUInt32LE(2, 4);
-    b.writeUInt32LE(64, 8);
-    b[16] = tag;
-    return b;
-  };
+  // ---- the structural node_ids slot, on raw payloads (runs without zstd too) ----
+  const pa = scenePayload([0x1234, 0x5678]);
+  const slot = shadow.sceneNodeIds(pa);
+  assert.equal(slot.end - slot.start, 8, 'two PackedInt32Array values');
+  assert.equal(pa.readInt32LE(slot.start), 0x1234);
+  assert.equal(shadow.scenePayloadCheck(pa, scenePayload([0x9abc, 0xdef0])), '', 'node_ids values alone may differ');
+  assert.equal(shadow.scenePayloadCheck(pa, scenePayload([0x1234, 0x5678], { mesh: Buffer.from('MESH'.repeat(50)) })),
+    'scene differs outside node_ids');
+  // The review round 1 spoof: "node_ids" inside mesh bytes is data. A byte search would mask the colour after it and pass a
+  // white to cyan change; the walk masks only the real slot, so the change stays visible.
+  const white = Buffer.alloc(8, 0xff);
+  const cyan = Buffer.from([0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff]);
+  const spoofA = scenePayload([1, 2], { mesh: bait(white) });
+  const spoofB = scenePayload([3, 4], { mesh: bait(cyan) });
+  const byteSearch = p => { const b = Buffer.from(p); const at = b.indexOf(Buffer.concat([u32(9), Buffer.from('node_ids\0', 'latin1')])); b.fill(0, at + 21, at + 29); return b; };
+  const spoofSlot = shadow.sceneNodeIds(spoofA).start;
+  assert.ok(!spoofA.subarray(0, spoofSlot).equals(spoofB.subarray(0, spoofSlot)), 'the colour change sits before the real slot');
+  assert.ok(byteSearch(spoofA).subarray(0, spoofSlot).equals(byteSearch(spoofB).subarray(0, spoofSlot)),
+    'the bait does fool a byte search (so this regression has teeth)');
+  assert.ok(spoofSlot > spoofA.indexOf('node_ids'), 'the walk finds the real slot after the bait');
+  assert.equal(shadow.scenePayloadCheck(spoofA, spoofB), 'scene differs outside node_ids');
+  // Layouts the walk refuses: bytes after the end magic, a second node_ids, a count that is not node_count, a wrong offset,
+  // a cut payload.
+  for (const [bad, why] of [[scenePayload([1, 2], { trailing: Buffer.from([0]) }), /does not end with RSRC exactly/],
+    [scenePayload([1, 2], { extraIds: true }), /node_ids is repeated/],
+    [scenePayload([1, 2], { nodeCount: 3 }), /no single node_ids as long as node_count/],
+    [scenePayload([1, 2], { badOffset: true }), /offsets do not match/],
+    [pa.subarray(0, pa.length - 9), /ends early|does not end with RSRC/]]) {
+    assert.throws(() => shadow.sceneNodeIds(bad), why);
+  }
+  // ---- RSCC: the end magic and nothing after it ----
+  assert.throws(() => shadow.rsccPayload(Buffer.from('RSRC0000000000000000')), /not an RSCC resource/);
+  if (zstd) {
+    const wrapped = rscc(pa);
+    assert.ok(shadow.rsccPayload(wrapped).equals(pa));
+    assert.throws(() => shadow.rsccPayload(Buffer.concat([wrapped, Buffer.from([0])])), /trailing bytes/);
+    assert.throws(() => shadow.rsccPayload(wrapped.subarray(0, wrapped.length - 4)), /trailing bytes or no end magic|runs past/);
+  }
+  // Node before 22.15 has no zstd (the PC's bundled Node 22.11): scenes then stay outside the envelope, never inside.
+  const rsccHeaderOnly = tag => Buffer.concat([Buffer.from('RSCC', 'latin1'), u32(2), u32(64), u32(1), Buffer.from([tag])]);
   const sceneA = zstd ? rscc(scenePayload([0x1234, 0x5678])) : rsccHeaderOnly(1);
   const sceneB = zstd ? rscc(scenePayload([0x9abc, 0xdef0])) : rsccHeaderOnly(2);
-  const clean = envelopeRoots('clean', {
-    ...importPair('B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB }),
-    ...importPair('armor_plate.glb', '.scn', { baseline: sceneA, arm: sceneB }),
-    ...importPair('hit.ogg', '.oggvorbisstr', { baseline: 'same audio', arm: 'same audio' }),
-  });
-  assert.equal(clean.byte_exact, false);
-  assert.deepEqual(clean.byte_diff_by_ext, { '.md5': 2, '.bptc.ctex': 1, '.scn': 1 });
-  assert.deepEqual(clean.byte_diff_by_source, { glb: 2, jpg: 2 });
+  // ---- proven: node_ids only ----
+  const glbParams = { armParams: TEXTURE_PARAMS };
+  const scenes = envelopeRoots('scenes', importPair('ships/armor_plate.glb', '.scn', { baseline: sceneA, arm: sceneB }, glbParams));
+  assert.deepEqual(scenes.byte_diff_by_ext, { '.md5': 1, '.scn': 1 });
   if (zstd) {
-    assert.equal(clean.within_clean_envelope, true, clean.outside_envelope_sample.join('; '));
-    assert.equal(shadow.armVerdict({ load: 'pass', comparison: clean }).baseline_agreement, 'within clean envelope');
+    assert.equal(scenes.within_clean_envelope, true, scenes.unexplained_sample.join('; '));
+    assert.equal(scenes.proven_equivalent_count, 2);
+    assert.equal(scenes.outside_envelope_count, 0);
+    assert.equal(verdictOf(scenes), 'within clean envelope');
   } else {
-    assert.equal(clean.within_clean_envelope, false);
-    assert.match(clean.outside_envelope_sample.join(), /zstd unavailable/);
+    assert.equal(scenes.within_clean_envelope, false);
+    assert.match(scenes.unexplained_sample.join(), /zstd unavailable/);
   }
-  // Each of these must stay outside the envelope.
-  const outside = (name, entries, reason) => {
+  // ---- BC7: never proven; counted with block percentages ----
+  const texA = gst2(80, 80);                         // 400 blocks
+  const texB = Buffer.from(texA);
+  texB[block(7)] ^= 0xff;                      // one block of 400 differs
+  const mixed = envelopeRoots('mixed', {
+    ...importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB }),
+    ...importPair('ships/armor_plate.glb', '.scn', { baseline: sceneA, arm: sceneB }, glbParams),
+    ...importPair('audio/hit.ogg', '.oggvorbisstr', { baseline: 'same audio', arm: 'same audio' }),
+  });
+  assert.equal(mixed.byte_exact, false);
+  assert.deepEqual(mixed.byte_diff_by_ext, { '.md5': 2, '.bptc.ctex': 1, '.scn': 1 });
+  assert.deepEqual(mixed.byte_diff_by_source, { glb: 2, jpg: 2 });
+  assert.equal(mixed.within_clean_envelope, false, 'an unverified BC7 difference is never within the envelope');
+  assert.equal(verdictOf(mixed), 'no');
+  assert.equal(mixed.bptc_unverified_count, 2, 'the texture and its .md5');
+  assert.equal(mixed.bptc_unverified_textures, 1);
+  assert.equal(mixed.bptc_blocks_differing, 1);
+  assert.equal(mixed.bptc_blocks_total, 400);
+  assert.equal(mixed.bptc_block_pct, 0.25);
+  assert.equal(mixed.bptc_max_block_pct, 0.25);
+  assert.match(mixed.bptc_unverified_sample[0], /B16_23\.jpg-[0-9a-f]{32}\.bptc\.ctex \(bptc_unverified_diff: 1 of 400 BC7 blocks, 0\.25%\)/);
+  assert.equal(mixed.unexplained_count, zstd ? 0 : 2);
+  assert.equal(mixed.proven_equivalent_count, zstd ? 2 : 0);
+  assert.equal(mixed.outside_envelope_count, mixed.bptc_unverified_count + mixed.unexplained_count);
+  // Many differing blocks (2 percent) are unverified too, never a pass by threshold.
+  const many = Buffer.from(texA);
+  for (let i = 0; i < 8; i++) many[block(i * 40)] ^= 0xff;
+  const manyBlocks = envelopeRoots('many', importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: many }));
+  assert.equal(manyBlocks.bptc_blocks_differing, 8);
+  assert.equal(manyBlocks.bptc_max_block_pct, 2);
+  assert.equal(manyBlocks.unexplained_count, 0);
+  assert.equal(verdictOf(manyBlocks), 'no');
+  // ---- unexplained: each of these is a wrong, stale or damaged import, with its reason ----
+  const unexplained = (name, entries, reason) => {
     const r = envelopeRoots(name, entries);
     assert.equal(r.within_clean_envelope, false, name);
-    assert.equal(shadow.armVerdict({ load: 'pass', comparison: r }).baseline_agreement, 'no', name);
-    assert.ok(r.outside_envelope_sample.some(s => reason.test(s)), name + ': ' + r.outside_envelope_sample.join('; '));
+    assert.equal(verdictOf(r), 'no', name);
+    assert.ok(r.unexplained_count > 0, name + ': counted as unexplained, not as unverified BC7');
+    assert.ok(r.unexplained_sample.some(s => reason.test(s)), name + ': ' + r.unexplained_sample.join('; '));
+    return r;
   };
-  // Stale asset: the arm imported other source bytes, even though only one BC7 block differs.
-  outside('stale-source', importPair('B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB }, { armSource: HEX('b') }), /source_md5 differs/);
-  // The arm's sidecar describes bytes it no longer has (a stale or damaged output under a current .md5).
-  outside('stale-output', importPair('B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB }, { staleSidecar: true }), /dest_md5 does not describe/);
-  const many = Buffer.from(texA);
-  for (let i = 0; i < 8; i++) many[52 + 16 * i * 40] ^= 0xff;    // 8 of 400 blocks (2 percent)
-  outside('many-blocks', importPair('B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: many }), /8 of 400 BC7 blocks differ \(limit 1%\)/);
+  // Review round 1: a stale channel remap changes one block of 4096 (0.024 percent) and red 0.902 to 0.196. The same
+  // source_md5 and current dest_md5 lines, but the .import [params] differ.
+  const big = gst2(256, 256);
+  const remapped = Buffer.from(big);
+  remapped[block(1234)] ^= 0x5a;
+  unexplained('stale-remap', importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: big, arm: remapped },
+    { armParams: TEXTURE_PARAMS.replace('channel_remap/red=0', 'channel_remap/red=1') }), /import params differ/);
+  // Review round 1: 40 contiguous zeroed blocks are damaged data, not encoder noise.
+  const zeroed = Buffer.from(big);
+  zeroed.fill(0, 52 + 16 * 100, 52 + 16 * 140);
+  unexplained('zeroed-blocks', importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: big, arm: zeroed }),
+    /40 of 40 differing BC7 blocks have no valid mode/);
+  unexplained('stale-source', importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB },
+    { armSource: HEX('b') }), /source_md5 differs/);
+  unexplained('stale-output', importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB },
+    { staleSidecar: true }), /dest_md5 does not describe/);
   const header = Buffer.from(texB);
-  header[40] ^= 1;
-  outside('header', importPair('B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: header }), /texture header differs/);
-  outside('class', importPair('icon.webp', '.bptc.ctex', { baseline: texA, arm: texB }), /webp \.bptc\.ctex is not a proven clean-control class/);
-  outside('audio', importPair('hit.ogg', '.oggvorbisstr', { baseline: 'audio one', arm: 'audio two' }), /ogg \.oggvorbisstr is not a proven/);
+  header[16] ^= 1;
+  unexplained('header', importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: header }), /texture header differs/);
+  unexplained('padded', importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: Buffer.concat([texB, Buffer.alloc(16, 1)]) }),
+    /not a whole BPTC_RGBA GST2 mip chain/);
+  unexplained('importer', importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB },
+    { armImporter: 'texture_atlas' }), /importer differs/);
+  unexplained('no-import', importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB },
+    { armImport: false }), /\.import settings not found on the arm side/);
+  const unlisted = importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB });
+  unlisted['godot/ships/previews/B16_23.jpg.import'].arm = unlisted['godot/ships/previews/B16_23.jpg.import'].arm.replace(/dest_files=.*/, 'dest_files=[]');
+  unexplained('unlisted', unlisted, /\.import does not list this output/);
+  unexplained('class', importPair('ui/icon.webp', '.bptc.ctex', { baseline: texA, arm: texB }), /webp \.bptc\.ctex is not a proven clean-control class/);
+  unexplained('audio', importPair('audio/hit.ogg', '.oggvorbisstr', { baseline: 'audio one', arm: 'audio two' }), /ogg \.oggvorbisstr is not a proven/);
   if (zstd) {
-    const moved = rscc(scenePayload([0x9abc, 0xdef0], 'mesh arrays and MATERIALS'));
-    outside('scene-body', importPair('armor_plate.glb', '.scn', { baseline: sceneA, arm: moved }), /scene differs outside node_ids/);
+    const moved = rscc(scenePayload([0x9abc, 0xdef0], { mesh: Buffer.from('mesh arrays and MATERIALS'.repeat(8), 'latin1') }));
+    unexplained('scene-body', importPair('ships/armor_plate.glb', '.scn', { baseline: sceneA, arm: moved }, glbParams), /scene differs outside node_ids/);
+    unexplained('scene-spoof', importPair('ships/armor_plate.glb', '.scn', { baseline: rscc(spoofA), arm: rscc(spoofB) }, glbParams),
+      /scene differs outside node_ids/);
+    unexplained('scene-trailing', importPair('ships/armor_plate.glb', '.scn', { baseline: sceneA, arm: Buffer.concat([sceneB, Buffer.from([7])]) },
+      glbParams), /RSCC has trailing bytes/);
   }
-  // A sidecar that differs beyond dest_md5, and a dest_md5 change over an identical output.
-  const extraLine = importPair('B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB });
-  const md5Name = `B16_23.jpg-${HEX('c')}.md5`;
-  extraLine[md5Name].arm += 'importer_version=2\n';
-  outside('sidecar-extra', extraLine, /\.md5 sidecar differs beyond dest_md5/);
-  outside('sidecar-only', { [`B16_23.jpg-${HEX('c')}.bptc.ctex`]: { baseline: texA, arm: texA },
-    [md5Name]: { baseline: sidecar(HEX('a'), texA), arm: `source_md5="${HEX('a')}"\ndest_md5="${HEX('d')}"\n` } }, /dest_md5 does not describe|output identical/);
-  // Missing and extra files are never within the envelope, whatever the bytes.
+  // Sidecars: more than dest_md5 changed, dest_md5 changed over an identical output, and a repeated dest_md5 line.
+  const stem = `B16_23.jpg-${md5Hex('res://ships/previews/B16_23.jpg')}`;
+  const extraLine = importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB });
+  extraLine[`godot/.godot/imported/${stem}.md5`].arm += 'importer_version=2\n';
+  unexplained('sidecar-extra', extraLine, /\.md5 sidecar differs beyond dest_md5/);
+  const sidecarOnly = importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texA });
+  sidecarOnly[`godot/.godot/imported/${stem}.md5`].arm = `source_md5="${HEX('a')}"\ndest_md5="${HEX('d')}"\n`;
+  unexplained('sidecar-only', sidecarOnly, /dest_md5 does not describe|output identical/);
+  const twice = importPair('ships/previews/B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB });
+  twice[`godot/.godot/imported/${stem}.md5`].arm += `dest_md5="${md5Hex(texA)}"\n`;
+  unexplained('sidecar-twice', twice, /needs exactly one source_md5 and one dest_md5 line/);
+  assert.equal(shadow.parseMd5Sidecar(Buffer.from(`source_md5="${HEX('a')}"\ndest_md5="${HEX('b')}"\ndest_md5="${HEX('b')}"\n`)).dest, null);
+  // ---- structural: missing and extra files are never within the envelope ----
   const structural = envelopeRoots('structural', {
-    [`gone.png-${HEX('c')}.ctex`]: { baseline: 'x' }, [`new.png-${HEX('c')}.ctex`]: { arm: 'y' }, [`same.png-${HEX('c')}.ctex`]: { baseline: 'z', arm: 'z' },
+    [`godot/.godot/imported/gone.png-${HEX('c')}.ctex`]: { baseline: 'x' }, [`godot/.godot/imported/new.png-${HEX('c')}.ctex`]: { arm: 'y' },
+    [`godot/.godot/imported/same.png-${HEX('c')}.ctex`]: { baseline: 'z', arm: 'z' },
   });
   assert.equal(structural.missing_files, 1);
   assert.deepEqual(structural.missing_sample, [`godot/.godot/imported/gone.png-${HEX('c')}.ctex`]);
@@ -538,15 +700,26 @@ function envelope() {
   assert.equal(structural.byte_diff_count, 0);
   assert.equal(structural.byte_exact, false);
   assert.equal(structural.within_clean_envelope, false);
-  assert.equal(shadow.armVerdict({ load: 'pass', comparison: structural }).baseline_agreement, 'no');
-  // Naming and container helpers.
+  assert.equal(verdictOf(structural), 'no');
+  // Review round 1: an asset named filesystem_cache_patch.png imports under imported/ and is compared like any other, so
+  // deleting its outputs is 2 missing files and no, not 0 missing and yes.
+  const patch = `filesystem_cache_patch.png-${md5Hex('res://ui/filesystem_cache_patch.png')}`;
+  const deleted = envelopeRoots('fs-cache-name', {
+    [`godot/.godot/imported/${patch}.ctex`]: { baseline: 'patch texture' }, [`godot/.godot/imported/${patch}.md5`]: { baseline: 'sums' },
+    [`godot/.godot/imported/keep.png-${HEX('c')}.ctex`]: { baseline: 'k', arm: 'k' },
+  });
+  assert.equal(deleted.missing_files, 2);
+  assert.deepEqual(deleted.missing_sample, [`godot/.godot/imported/${patch}.ctex`, `godot/.godot/imported/${patch}.md5`]);
+  assert.equal(verdictOf(deleted), 'no');
+  // Naming helpers.
   assert.deepEqual(shadow.importParts('godot/.godot/imported/B16_23.jpg-ec67469371a56e8078773ef4db4fdac1.bptc.ctex'),
     { base: 'godot/.godot/imported/B16_23.jpg-ec67469371a56e8078773ef4db4fdac1', source: 'jpg', type: '.bptc.ctex' });
   assert.deepEqual(shadow.importParts('godot/.godot/imported/odd_name'), { base: null, source: 'other', type: 'other' });
-  assert.throws(() => shadow.rsccPayload(Buffer.from('RSRC0000000000000000')), /not an RSCC resource/);
-  assert.equal(shadow.BPTC_BLOCK_LIMIT, 0.01);
-  console.log('PASS clean envelope: node_ids and a few BC7 blocks with the same source_md5 pass; stale source, stale output, ' +
-    'too many blocks, header, class, scene body, sidecar, missing and extra stay outside');
+  assert.equal(shadow.bptcBlocks(texA), 400);
+  assert.equal(shadow.bptcBlocks(texA.subarray(0, texA.length - 16)), 0, 'a cut mip chain is not a texture');
+  console.log('PASS clean envelope: structural node_ids only (spoof refused), BC7 counted apart as unverified with block ' +
+    'percentages; stale remap, zeroed blocks, stale source or output, header, importer, params, class, scene body, sidecar, ' +
+    'missing, extra and a filesystem_cache-named asset all read no');
 }
 
 function workflow() {
@@ -573,7 +746,7 @@ function workflow() {
   assert.match(job, /path: \$\{\{ runner\.temp \}\}\/shadow-\$\{\{ matrix\.arm \}\}\.tar\n +key: \$\{\{ steps\.keys\.outputs\.key \}\}\n +restore-keys: \$\{\{ steps\.keys\.outputs\.prefix \}\}\n +- name:/);
   assert.equal((job.match(/restore-keys:/g) || []).length, 1);
   // The baseline row says whether Prepare Godot itself imported cold. Issue 4086: the import step reports the class, so a
-  // damaged exact archive that fell back to a cold import is labeled cold, not as an exact hit.
+  // refused exact archive that fell back to a cold import is labeled cold, not as an exact hit.
   assert.match(engine, /outputs:\n +tree: \$\{\{ steps\.pack\.outputs\.tree \}\}\n(?: +#.*\n)* +cache_hit: \$\{\{ steps\.import\.outputs\.hit == 'exact' \}\}\n +cache_restore: \$\{\{ steps\.import\.outputs\.hit \}\}\n/);
   assert.match(engine, /- name: Import the game's assets once\n +id: import\n +env:\n +CACHE_HIT: \$\{\{ steps\.assets\.outputs\.cache-hit \}\}\n +run: sh tools\/ci\/prepare_godot\.sh import "\$CACHE_HIT"\n/);
   assert.match(job, /BASELINE_CACHE_HIT: \$\{\{ needs\.godot-prepare\.outputs\.cache_hit \}\}\n +BASELINE_RESTORE: \$\{\{ needs\.godot-prepare\.outputs\.cache_restore \}\}\n +run: node tools\/ci\/import_shadow\.js summary "\$SHADOW_ARM"/);
@@ -602,35 +775,50 @@ function workflow() {
 // A comparison result as compareManifests writes it, for the verdict and table fixtures.
 const comparison = (over = {}) => ({ comparison_complete: true, incomplete_reasons: [], compared: 3040, match: 3040,
   byte_diff_count: 0, byte_diff_by_ext: {}, byte_diff_by_source: {}, byte_diff_sample: [], missing_files: 0, missing_sample: [],
-  extra_files: 0, extra_sample: [], byte_exact: true, within_clean_envelope: true, outside_envelope_count: 0,
+  extra_files: 0, extra_sample: [], byte_exact: true, within_clean_envelope: true, proven_equivalent_count: 0,
+  bptc_unverified_count: 0, bptc_unverified_textures: 0, bptc_blocks_differing: 0, bptc_blocks_total: 0, bptc_block_pct: 0,
+  bptc_max_block_pct: 0, bptc_unverified_sample: [], unexplained_count: 0, unexplained_sample: [], outside_envelope_count: 0,
   outside_envelope_sample: [], ...over });
 
 function summary() {
   // The live failure of issue 4086: load_all passed while 414 imported files differed, and the old table printed "yes".
   const live = comparison({ match: 2626, byte_diff_count: 414, byte_diff_by_ext: { '.bptc.ctex': 207, '.md5': 207 },
     byte_diff_sample: ['godot/.godot/imported/B16_23.jpg-ec67469371a56e8078773ef4db4fdac1.bptc.ctex'], byte_exact: false,
-    within_clean_envelope: false, outside_envelope_count: 414,
-    outside_envelope_sample: ['godot/.godot/imported/B16_23.jpg-ec67469371a56e8078773ef4db4fdac1.bptc.ctex (source_md5 differs (different source bytes))'] });
+    within_clean_envelope: false, outside_envelope_count: 414, unexplained_count: 414,
+    unexplained_sample: ['godot/.godot/imported/B16_23.jpg-ec67469371a56e8078773ef4db4fdac1.bptc.ctex (source_md5 differs (different source bytes))'] });
   const table = shadow.summaryTable([
     { label: 'Winner (import-inputs key + prefix)', hit: 'exact', import_seconds: 9, total_seconds: 48, load: 'pass',
       matched_key: 'godot-import-inputs-v1-x', comparison: live },
     { label: 'Cheap-Test Loser (HEAD:godot + prefix)', hit: 'prefix', import_seconds: 8, total_seconds: 46, load: 'pass',
-      comparison: comparison({ match: 3036, byte_diff_count: 4, byte_diff_by_ext: { '.scn': 2, '.md5': 2 }, byte_exact: false }) },
+      comparison: comparison({ match: 3036, byte_diff_count: 4, byte_diff_by_ext: { '.scn': 2, '.md5': 2 }, byte_exact: false,
+        proven_equivalent_count: 4 }) },
+    // The live Linux shape: proven scenes plus BC7 differences that nothing proves, so no, with the BC7 counted apart.
+    { label: 'Cold BC7 pair', hit: 'miss', import_seconds: 245, total_seconds: 278, load: 'pass',
+      comparison: comparison({ match: 2240, byte_diff_count: 800, byte_diff_by_ext: { '.md5': 400, '.bptc.ctex': 264, '.scn': 136 },
+        byte_exact: false, within_clean_envelope: false, proven_equivalent_count: 272, bptc_unverified_count: 528,
+        bptc_unverified_textures: 264, bptc_blocks_differing: 9000, bptc_blocks_total: 4000000, bptc_block_pct: 0.225,
+        bptc_max_block_pct: 2.916, outside_envelope_count: 528,
+        bptc_unverified_sample: ['godot/.godot/imported/B16_23_damage.jpg-21c4f9e692602673206f036b97d2d0df.bptc.ctex (bptc_unverified_diff: 514 of 17629 BC7 blocks, 2.916%)'] }) },
   ]);
-  assert.match(table, /\| Arm \| Cache hit \| Import s \| Total prep s \| load_ok \| Comparison complete \| Byte exact \| Within clean envelope \| Baseline agreement \| Files \(match \/ byte diff \/ missing \/ extra\) \| Byte diffs by type \|/);
-  assert.match(table, /\| Winner \(import-inputs key \+ prefix\) \| exact \| 9 \| 48 \| true \| true \| false \| false \| no \| 2626 \/ 414 \/ 0 \/ 0 \| \.bptc\.ctex 207, \.md5 207 \|/,
+  assert.match(table, /\| Arm \| Cache hit \| Import s \| Total prep s \| load_ok \| Comparison complete \| Byte exact \| Within clean envelope \| Unverified BC7 \/ unexplained \| Baseline agreement \| Files \(match \/ byte diff \/ missing \/ extra\) \| Byte diffs by type \|/);
+  assert.match(table, /\| Winner \(import-inputs key \+ prefix\) \| exact \| 9 \| 48 \| true \| true \| false \| false \| 0 \/ 414 \| no \| 2626 \/ 414 \/ 0 \/ 0 \| \.bptc\.ctex 207, \.md5 207 \|/,
     'load pass with differing bytes is never yes');
-  assert.match(table, /\| Cheap-Test Loser \(HEAD:godot \+ prefix\) \| prefix \| 8 \| 46 \| true \| true \| false \| true \| within clean envelope \| 3036 \/ 4 \/ 0 \/ 0 \| \.scn 2, \.md5 2 \|/,
-    'clean-control variation is labeled within clean envelope, not yes');
+  assert.match(table, /\| Cheap-Test Loser \(HEAD:godot \+ prefix\) \| prefix \| 8 \| 46 \| true \| true \| false \| true \| 0 \/ 0 \| within clean envelope \| 3036 \/ 4 \/ 0 \/ 0 \| \.scn 2, \.md5 2 \|/,
+    'proven node_ids variation is labeled within clean envelope, not yes');
+  assert.match(table, /\| Cold BC7 pair \| miss \| 245 \| 278 \| true \| true \| false \| false \| 528 \/ 0 \| no \| 2240 \/ 800 \/ 0 \/ 0 \|/,
+    'unverified BC7 differences read no, counted apart from unexplained ones');
+  assert.match(table, /Cold BC7 pair unverified BC7: 264 textures, 9000 of 4000000 BC7 blocks differ \(0\.225%\), worst 2\.916%\./);
+  assert.match(table, /Cold BC7 pair unverified BC7 textures, worst first: godot\/\.godot\/imported\/B16_23_damage\.jpg-[0-9a-f]{32}\.bptc\.ctex \(bptc_unverified_diff: 514 of 17629 BC7 blocks, 2\.916%\)/);
   assert.doesNotMatch(table, /\| yes \|/);
-  assert.match(table, /Winner \(import-inputs key \+ prefix\) outside the clean envelope: godot\/\.godot\/imported\/B16_23\.jpg-[0-9a-f]{32}\.bptc\.ctex \(source_md5 differs/);
+  assert.match(table, /Winner \(import-inputs key \+ prefix\) unexplained differences: godot\/\.godot\/imported\/B16_23\.jpg-[0-9a-f]{32}\.bptc\.ctex \(source_md5 differs/);
   assert.match(table, /Winner \(import-inputs key \+ prefix\) first byte diffs: godot\/\.godot\/imported\/B16_23\.jpg/);
-  assert.match(table, /Excluded: uid_cache\.bin, filesystem_cache\*, \.uid sidecars/);
+  assert.match(table, /Compared: every file under godot\/\.godot\/imported, none excluded\. Never compared \(outside imported\/\): godot\/\.godot\/uid_cache\.bin, godot\/\.godot\/editor\/filesystem_cache\*, \.uid sidecars\./);
+  assert.match(table, /Within clean envelope covers only proven differences/);
   assert.match(table, /Baseline agreement is yes only when load_ok is true and the comparison is complete and byte exact/);
   assert.match(table, /\| Prepare Godot \(baseline, exact HEAD:godot key\) \| miss \(cold baseline\) \|/, 'no output means a miss');
   for (const [hit, restore, label] of [['true', 'exact', 'exact hit (not cold; exclude from cold-control count)'],
     ['false', 'miss', 'miss (cold baseline)'], ['', '', 'miss (cold baseline)'],
-    ['false', 'damaged', 'damaged exact archive, imported cold (cold baseline)']]) {
+    ['false', 'damaged', 'exact archive refused, imported cold (cold baseline)']]) {
     assert.equal(shadow.baselineHit(hit, restore), label);
     assert.ok(shadow.summaryTable([], hit, restore).includes('| ' + label + ' |'));
   }
@@ -638,7 +826,19 @@ function summary() {
   const verdict = (load, over) => shadow.armVerdict({ load, comparison: comparison(over) });
   assert.equal(verdict('pass', {}).baseline_agreement, 'yes');
   assert.deepEqual(verdict('pass', {}), { load_ok: true, comparison_complete: true, missing_files: 0, extra_files: 0,
-    byte_diff_count: 0, byte_diff_by_ext: {}, byte_exact: true, within_clean_envelope: true, baseline_agreement: 'yes' });
+    byte_diff_count: 0, byte_diff_by_ext: {}, byte_exact: true, within_clean_envelope: true, bptc_unverified_count: 0,
+    unexplained_count: 0, baseline_agreement: 'yes' });
+  // Review round 1 hardening: within needs outside_envelope_count 0 as well as within_clean_envelope true.
+  for (const over of [{ outside_envelope_count: 1 }, { outside_envelope_count: undefined }, { outside_envelope_count: -1 }]) {
+    const claimed = verdict('pass', { byte_diff_count: 2, byte_exact: false, within_clean_envelope: true, ...over });
+    assert.equal(claimed.within_clean_envelope, false, JSON.stringify(over));
+    assert.equal(claimed.baseline_agreement, 'no', JSON.stringify(over));
+  }
+  const bc7 = verdict('pass', { byte_diff_count: 2, byte_exact: false, within_clean_envelope: false, bptc_unverified_count: 2,
+    outside_envelope_count: 2 });
+  assert.equal(bc7.baseline_agreement, 'no', 'unverified BC7 alone still reads no');
+  assert.equal(bc7.bptc_unverified_count, 2);
+  assert.match(shadow.verdictLines('winner', bc7), /unverified BC7 2, unexplained 0/);
   const mismatch = verdict('pass', { byte_diff_count: 1, byte_exact: true, within_clean_envelope: false });
   assert.equal(mismatch.byte_exact, false, 'byte_exact is recomputed from the counts, never trusted');
   assert.equal(mismatch.baseline_agreement, 'no');
@@ -660,11 +860,15 @@ function summary() {
   assert.throws(() => shadow.main(['summary', 'other'], {}), /winner or loser/);
   const out = shadow.main(['summary'], { RUNNER_TEMP: path.join(tmp, 'empty') });
   assert.equal((out.match(/did not run/g) || []).length, 4, 'a missing arm result shows as did not run');
-  assert.equal((out.match(/\| false \| false \| false \| no \| not compared \| n\/a \|/g) || []).length, 2);
+  assert.equal((out.match(/\| false \| false \| false \| n\/a \| no \| not compared \| n\/a \|/g) || []).length, 2);
   for (const file of ['godot/.godot/uid_cache.bin', 'godot/.godot/editor/filesystem_cache10', 'godot/ui/a.gd.uid']) {
     assert.ok(shadow.excluded(file), file);
   }
-  assert.ok(!shadow.excluded('godot/.godot/imported/a.png-1.ctex'));
+  // Review round 1: the exclusions are anchored to their own paths, never a name under godot/.godot/imported.
+  for (const file of ['godot/.godot/imported/a.png-1.ctex', 'godot/.godot/imported/filesystem_cache_patch.png-' + 'c'.repeat(32) + '.ctex',
+    'godot/.godot/imported/uid_cache.bin', 'godot/.godot/imported/x.uid', 'godot/ui/filesystem_cache_patch.png']) {
+    assert.ok(!shadow.excluded(file), file);
+  }
   console.log('PASS summary table: load pass with differing bytes reads no, envelope and incomplete labeled apart, verdict fields explicit');
 }
 
