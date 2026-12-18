@@ -36,6 +36,7 @@ failure_excerpt() {
     tolower($0) ~ /placeholder hull:/ || /^[[:space:]]*$/ { next }
     {
       fail = $0 ~ /FAIL/
+      if (!first_script && /SCRIPT ERROR/) { first_script = NR; script_text = $0 }
       miss = $0 ~ /^[[:space:]]*MISS([:[:space:]]|$)/
       # Some checks print "FAIL detail" and end with a separate "check: FAIL (count)" summary.
       assertion = tolower($0) ~ /assertion/ || $0 ~ /^[[:space:]]*FAIL([: ]|$)/
@@ -59,6 +60,7 @@ failure_excerpt() {
     END {
       # Reserve useful evidence before filling spare lines with early diagnostics.
       keep(last_fail, fail_text)
+      keep(first_script, script_text)
       keep(last_assert, assert_text)
       keep(first_miss, first_text)
       keep(last_miss, miss_text)

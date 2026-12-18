@@ -289,6 +289,10 @@ case "$DIAGNOSTIC" in
     echo 'PASS final camera'
     echo 'ERROR: placeholder hull: unwanted'
     ;;
+  cascade)
+    echo 'SCRIPT ERROR: invalid call'
+    for i in 1 2 3 4 5 6 7 8 9 10; do echo "FAIL cascade $i"; done
+    ;;
   timeout)
     echo 'starting slow scene'
     echo 'last loaded ship'
@@ -305,6 +309,7 @@ function excerpt(kind) {
   });
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, kind === 'timeout' ? /crowded_fight_2760_check: FAIL \(time limit/ :
+    kind === 'cascade' ? /crowded_fight_2760_check: FAIL \(exit code 1, 1 SCRIPT ERROR line\(s\)\)/ :
     /crowded_fight_2760_check: FAIL \(exit code 1\)/);
   return r.stdout.split(/\r?\n/).filter(line => line.startsWith('    ')).map(line => line.trim());
 }
@@ -313,6 +318,10 @@ assert.equal(crowded.length, 8);
 assert.deepEqual(crowded.slice(0, 5), [1, 2, 3, 4, 5].map(i => 'MISS camera ' + i),
   'early incidental errors cannot crowd out specific misses');
 assert.deepEqual(crowded.slice(-3), ['MISS camera 8', 'MISS camera 9', 'PASS final camera']);
+const cascade = excerpt('cascade');
+assert.equal(cascade.length, 8);
+assert.equal(cascade[0], 'SCRIPT ERROR: invalid call');
+assert.equal(cascade.at(-1), 'FAIL cascade 10');
 assert.deepEqual(excerpt('timeout'), ['starting slow scene', 'last loaded ship']);
 assert.deepEqual(excerpt('plain'), ['context 3', 'context 4', 'context 5']);
 console.log('PASS godot_shard_tests: bounded FAIL and MISS, noisy logs, timeout and fallback tail');

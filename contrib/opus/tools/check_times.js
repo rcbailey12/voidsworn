@@ -44,7 +44,7 @@ function shardNames(listText) {
 // Shard job log text -> Map(name -> seconds) of passing checks.
 function parseLog(text, into = new Map()) {
   // Node can leave part of an OSC title after a space. Remove it through BEL or ST first.
-  const plain = stripVTControlCharacters(text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, ''));
+  const plain = stripVTControlCharacters(text.replace(/\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)/g, ''));
   for (const line of plain.split(/\r?\n/)) {
     const m = /^(?:\S+Z )?  ([A-Za-z0-9_.-]+): PASS \(([0-9]+) s\)\s*$/.exec(line);
     if (m) into.set(m[1], Math.max(into.get(m[1]) || 0, Number(m[2])));
