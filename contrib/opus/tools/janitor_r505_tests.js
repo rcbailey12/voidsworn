@@ -981,8 +981,10 @@ function checkClosedJobs() {
   put(path.join(pc, 'janitor_keep.txt'), path.join(pc, 'job3554_list'));
   put(path.join(pc, 'queue/busy.bat'), 'set "JOB=job3557_busy"');
   for (const file of ['receipts.jsonl', 'manifest.jsonl']) put(path.join(pc, 'job3558_paid', file), '{}');
+  put(path.join(pc, 'job3559_mismatch/relay_receipt.txt'), 'relay2/pc-out-3551 result\n');
   put(path.join(pc, 'job3559_mismatch/log.txt'), 'new');
   put(path.join(saved, 'job3559_mismatch/log.txt'), 'old');
+  put(path.join(pc, 'job3561_count/relay_receipt.txt'), 'relay2/pc-out-3551 result\n');
   put(path.join(saved, 'job3561_count/extra.txt'), 'old');
   const clean = path.join(pc, 'job3564_clean/src');
   const recentJob = path.join(pc, 'opus3565');

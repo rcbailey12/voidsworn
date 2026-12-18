@@ -1631,17 +1631,75 @@ function Assert-ClosedJobIdle($jobHome, $issue) {
   Assert-NoCleanupScriptReference $root @($jobHome) @($jobHome.FullName) $processes
   if (Cleanup-Paused) { throw 'PC pause is active' }
 }
+function Find-VerifiedClosedJobEvidence($board, $jobName, $rel, $srcLength, $srcHash, $excludeDir) {
+  if (-not [IO.Directory]::Exists($board)) { return $null }
+  $boardDir = Get-Item -LiteralPath $board -Force -ErrorAction SilentlyContinue
+  if ($boardDir -isnot [IO.DirectoryInfo] -or ($boardDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+  $excludeNorm = [IO.Path]::GetFullPath($excludeDir).TrimEnd('\', '/')
+  foreach ($saveRoot in $boardDir.EnumerateDirectories()) {
+    if ($saveRoot.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+    if ($saveRoot.Name -cnotmatch '\Akept_saves(?:_[0-9]{4,8})?\z') { continue }
+    $jobDirPath = Join-Path $saveRoot.FullName $jobName
+    if (-not [IO.Directory]::Exists($jobDirPath)) { continue }
+    if ([IO.Path]::GetFullPath($jobDirPath).TrimEnd('\', '/') -ieq $excludeNorm) { continue }
+    $jobDir = Get-Item -LiteralPath $jobDirPath -Force -ErrorAction SilentlyContinue
+    if ($jobDir -isnot [IO.DirectoryInfo] -or ($jobDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    $cur = $jobDirPath
+    $plainChain = $true
+    $parts = $rel -split '[\\/]'
+    for ($i = 0; $i -lt $parts.Count - 1; $i++) {
+      $cur = Join-Path $cur $parts[$i]
+      $sub = Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
+      if ($sub -isnot [IO.DirectoryInfo] -or ($sub.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $plainChain = $false; break }
+    }
+    if (-not $plainChain) { continue }
+    $candidatePath = Join-Path $jobDirPath $rel
+    $candidate = Get-Item -LiteralPath $candidatePath -Force -ErrorAction SilentlyContinue
+    if ($candidate -isnot [IO.FileInfo] -or ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+    if ($candidate.Length -ne $srcLength) { continue }
+    try {
+      if ((Get-FileHash -LiteralPath $candidate.FullName -Algorithm SHA256 -ErrorAction Stop).Hash -ceq $srcHash) {
+        return $candidate.FullName
+      }
+    } catch { continue }
+  }
+  return $null
+}
 function Save-ClosedJobEvidence($jobHome, $inventory, $dryRun) {
   $board = Join-Path $root 'board'
   $day = Join-Path $board "kept_saves_$($now.ToString('yyyyMMdd'))"
   $dest = Join-Path $day $jobHome.Name
   $count = $inventory.Evidence.Count
-  if ($dryRun) { Log "would save $count evidence files to $dest"; return }
+  $toCopy = [Collections.Generic.List[object]]::new()
+  $alreadySaved = 0
+  foreach ($file in $inventory.Evidence) {
+    Assert-PlainDirectory $file.Directory
+    $rel = $file.FullName.Substring($jobHome.FullName.Length + 1)
+    $srcHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+    $existing = Find-VerifiedClosedJobEvidence $board $jobHome.Name $rel $file.Length $srcHash $dest
+    if ($existing) { $alreadySaved++ }
+    else { $toCopy.Add(@{ File = $file; Rel = $rel; Hash = $srcHash }) }
+  }
+  if ($toCopy.Count -eq 0) {
+    if ($count -gt 0) {
+      Log "evidence already saved and verified ($alreadySaved of $count files in existing kept_saves)"
+    }
+    return
+  }
+  if ($dryRun) {
+    if ($alreadySaved -gt 0) {
+      Log "would save $($toCopy.Count) of $count evidence files to $dest ($alreadySaved already verified in kept_saves)"
+    } else {
+      Log "would save $($toCopy.Count) evidence files to $dest"
+    }
+    return
+  }
   foreach ($folder in @($board,$day,$dest)) {
     Assert-PlainDirectory ([IO.Directory]::CreateDirectory($folder))
   }
-  foreach ($file in $inventory.Evidence) {
-    $rel = $file.FullName.Substring($jobHome.FullName.Length + 1)
+  foreach ($entry in $toCopy) {
+    $file = $entry.File
+    $rel = $entry.Rel
     $copy = Join-Path $dest $rel
     $parent = $dest
     $parts = $rel -split '[\\/]'
@@ -1655,13 +1713,31 @@ function Save-ClosedJobEvidence($jobHome, $inventory, $dryRun) {
     $saved = Get-Item -LiteralPath $copy -Force
     if ($saved -isnot [IO.FileInfo] -or ($saved.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $saved.Length -ne $file.Length -or
-        (Get-FileHash -LiteralPath $copy -ErrorAction Stop).Hash -cne (Get-FileHash -LiteralPath $file.FullName -ErrorAction Stop).Hash) {
+        (Get-FileHash -LiteralPath $copy -Algorithm SHA256 -ErrorAction Stop).Hash -cne $entry.Hash) {
       throw "evidence copy mismatch: $rel"
     }
   }
   $copies = @(Read-OutputInventory (Get-Item -LiteralPath $dest -Force))
-  if ($copies.Count -ne $count) { throw "evidence count mismatch at $dest" }
-  Log "saved and verified $count of $count evidence files to $dest"
+  if ($copies.Count -ne $toCopy.Count) { throw "evidence count mismatch at $dest" }
+  if ($alreadySaved -gt 0) {
+    Log "saved and verified $($toCopy.Count) of $count evidence files to $dest ($alreadySaved already verified in kept_saves)"
+  } else {
+    Log "saved and verified $count of $count evidence files to $dest"
+  }
+}
+function Ensure-ClosedJobEvidence($issueDir, $inventory, $issue, $dryRun, $evidenceState) {
+  if ($evidenceState.Saved) { return }
+  Save-ClosedJobEvidence $issueDir $inventory $dryRun
+  if (-not $dryRun) {
+    $again = Read-ClosedJobInventory $issueDir -Locked
+    if ($again.Entries.Count -ne $inventory.Entries.Count) { throw 'inventory changed during save' }
+    foreach ($key in $inventory.Entries.Keys) {
+      if ($inventory.Entries[$key] -cne $again.Entries[$key]) { throw "changed during save: $key" }
+    }
+    if ((Get-BoardRelayIssueState $issue) -cne 'closed') { throw "reopened issue #$issue" }
+    Assert-ClosedJobIdle $issueDir $issue
+  }
+  $evidenceState.Saved = $true
 }
 function Get-ClosedJobBlobHash($store, $blob) {
   # PowerShell 5.1 decodes native command output as text. Hash the Git bytes directly.
@@ -1721,7 +1797,7 @@ function Get-ClosedJobProof($jobHome, $file, $mirror, $dryRun, [ref]$proofLock) 
   if ($rows[0].sha256 -ne (Get-FileHash -LiteralPath $file.FullName -ErrorAction Stop).Hash) { return }
   return @{ ReceiptPin = $pin }
 }
-function Remove-ClosedJobOutput($jobHome, $file, $issue, $mirror, $dryRun) {
+function Remove-ClosedJobOutput($jobHome, $file, $issue, $mirror, $dryRun, $inventory = $null, $evidenceState = $null) {
   $proofLock = $null
   try {
     try { $proof = Get-ClosedJobProof $jobHome $file $mirror $dryRun ([ref]$proofLock) }
@@ -1733,6 +1809,16 @@ function Remove-ClosedJobOutput($jobHome, $file, $issue, $mirror, $dryRun) {
     if (-not $proof.RelayHash) {
       Log "kept: no recovery proof $($file.FullName) ($($file.Length) bytes)"
       return
+    }
+    if ($null -ne $evidenceState -and -not $evidenceState.Saved) {
+      if ($proofLock) { $proofLock.Dispose(); $proofLock = $null }
+      Ensure-ClosedJobEvidence $jobHome $inventory $issue $dryRun $evidenceState
+      try { $proof = Get-ClosedJobProof $jobHome $file $mirror $dryRun ([ref]$proofLock) }
+      catch { $proof = $null }
+      if (-not $proof.RelayHash) {
+        Log "kept: no recovery proof $($file.FullName) ($($file.Length) bytes)"
+        return
+      }
     }
     if (-not $dryRun) { Assert-ClosedJobIdle $jobHome $issue }
     Remove-ProvenClosedJobOutput $file $issue $dryRun $proof
@@ -2297,21 +2383,12 @@ function Clear-ClosedJobOutputs($dryRun, $mirror, $limit) {
       Assert-ClosedJobIdle $issueDir $issue
       $issueLock = Open-CleanupLock (Issue-LockPath $issue $temp) $dryRun
       $lease = Open-CleanupLock (Join-Path $issueDir.FullName '.voidsworn-run-active') $dryRun
-      Save-ClosedJobEvidence $issueDir $inventory $dryRun
-      if (-not $dryRun) {
-        $again = Read-ClosedJobInventory $issueDir -Locked
-        if ($again.Entries.Count -ne $inventory.Entries.Count) { throw 'inventory changed during save' }
-        foreach ($key in $inventory.Entries.Keys) {
-          if ($inventory.Entries[$key] -cne $again.Entries[$key]) { throw "changed during save: $key" }
-        }
-        if ((Get-BoardRelayIssueState $issue) -cne 'closed') { throw "reopened issue #$issue" }
-        Assert-ClosedJobIdle $issueDir $issue
-      }
+      $evidenceState = @{ Saved = $false }
       $script:cleanupKind = 'finished job files'
       foreach ($file in $inventory.Files) {
         if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
         if (Cleanup-Paused) { throw 'PC pause is active' }
-        Remove-ClosedJobOutput $issueDir $file $issue $mirror $dryRun
+        Remove-ClosedJobOutput $issueDir $file $issue $mirror $dryRun $inventory $evidenceState
       }
       $script:cleanupKind = 'finished relay clone'
       foreach ($row in $inventory.Clones) {
@@ -2353,6 +2430,7 @@ function Clear-ClosedJobOutputs($dryRun, $mirror, $limit) {
             throw "$what $pin is not confirmed on GitHub"
           }
           if ($cloneState.Joined.Count) { Assert-BoardRelayJoinedFiles $cloneState.Joined }
+          Ensure-ClosedJobEvidence $issueDir $inventory $issue $dryRun $evidenceState
           $size = Format-CleanupSize $stats
           if (-not $dryRun) {
             if ((Get-BoardRelayIssueState $issue) -cne 'closed') { throw "reopened issue #$issue" }
@@ -2388,6 +2466,528 @@ function Clear-ClosedJobOutputs($dryRun, $mirror, $limit) {
       if ($issueLock) { $issueLock.Dispose() }
     }
   }
+}
+function Test-LiveBuildGodot($godotDir) {
+  $dir = Get-Item -LiteralPath $godotDir -Force -ErrorAction SilentlyContinue
+  if ($dir -isnot [IO.DirectoryInfo] -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  foreach ($rel in @('assets/ships/manifest.json', 'gen/manifest.json')) {
+    $file = Get-Item -LiteralPath (Join-Path $godotDir $rel) -Force -ErrorAction SilentlyContinue
+    if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+  }
+  return $true
+}
+function Open-ShipInstallLock($godotDir, $dryRun) {
+  $lockPath = Join-Path $godotDir '.stage7.lock'
+  $existing = Get-Item -LiteralPath $lockPath -Force -ErrorAction SilentlyContinue
+  if ($existing -and ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw 'ship install lock is a reparse point'
+  }
+  $win = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+  if ($win) {
+    if ($dryRun) {
+      if (-not [IO.File]::Exists($lockPath)) { return $null }
+      $fs = $null
+      try {
+        $fs = [IO.File]::Open($lockPath, 'Open', 'ReadWrite', 'ReadWrite')
+        $fs.Lock(0, 1)
+        $fs.Unlock(0, 1)
+        return $null
+      } catch {
+        throw 'ship install lock (.stage7.lock) is active'
+      } finally { if ($fs) { $fs.Dispose() } }
+    }
+    $fs = $null
+    try {
+      $fs = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+      $fs.Lock(0, 1)
+      return @{ Stream = $fs; Locked = $true }
+    } catch {
+      if ($fs) { $fs.Dispose() }
+      throw 'ship install lock (.stage7.lock) is active'
+    }
+  }
+  if ($dryRun) {
+    if (-not [IO.File]::Exists($lockPath)) { return $null }
+    $fs = $null
+    try {
+      $fs = [IO.File]::Open($lockPath, 'Open', 'ReadWrite', 'None')
+      return $null
+    } catch {
+      throw 'ship install lock (.stage7.lock) is active'
+    } finally { if ($fs) { $fs.Dispose() } }
+  }
+  try {
+    $fs = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+    return @{ Stream = $fs; Locked = $false }
+  } catch {
+    throw 'ship install lock (.stage7.lock) is active'
+  }
+}
+function Close-ShipInstallLock($handle) {
+  if (-not $handle) { return }
+  try { if ($handle.Locked) { $handle.Stream.Unlock(0, 1) } } catch {}
+  try { $handle.Stream.Dispose() } catch {}
+}
+function Get-ReplacedHullCode([string]$dirName, [string[]]$ownerHulls) {
+  foreach ($hull in ($ownerHulls | Sort-Object Length -Descending)) {
+    if ($dirName.StartsWith($hull + '_', [StringComparison]::OrdinalIgnoreCase)) {
+      $rest = $dirName.Substring($hull.Length + 1)
+      if ($rest -cmatch '\A(?:[1-9][0-9]{2,5}_)?20[0-9]{6}(?:_[0-9]{6})?(?:_[A-Za-z0-9-]+)?\z') {
+        return $hull
+      }
+    }
+  }
+  if ($dirName -cmatch '\A([A-Za-z][A-Za-z0-9_]*?)(?:_[1-9][0-9]{2,5})?_(20[0-9]{6}(?:_[0-9]{6})?(?:_[A-Za-z0-9-]+)?)\z') {
+    return $Matches[1]
+  }
+  return $null
+}
+function Clear-LaneToolsSource($dryRun, $limit) {
+  $sourceRoot = Join-Path $root 'lane_tools_source'
+  if (-not [IO.Directory]::Exists($sourceRoot)) { return }
+  $refreshLock = $null
+  try {
+    $srcDir = Get-Item -LiteralPath $sourceRoot -Force
+    Assert-PlainDirectory $srcDir
+    try { $refreshLock = Open-CleanupLock (Join-Path $root 'lane_tools_refresh.lock') $dryRun }
+    catch { Log "kept lane_tools_source (lane_tools_refresh.lock unavailable: $($_.Exception.Message))"; return }
+    $activePrefix = ''
+    $curFile = Join-Path $root 'tools_live/current.txt'
+    if ([IO.File]::Exists($curFile)) {
+      try {
+        $ver = Read-DeepFile $curFile
+        if ($ver -cmatch '\A[0-9a-f]{12}\z') { $activePrefix = $ver }
+      } catch {}
+    }
+    $snapshots = [Collections.Generic.List[IO.DirectoryInfo]]::new()
+    $zips = [Collections.Generic.List[IO.FileInfo]]::new()
+    $staleStages = [Collections.Generic.List[IO.DirectoryInfo]]::new()
+    foreach ($entry in $srcDir.EnumerateFileSystemInfos()) {
+      if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+      if ($entry -is [IO.DirectoryInfo]) {
+        if ($entry.Name -ceq 'main.git') { continue }
+        if ($entry.Name -cmatch '\A[0-9a-f]{40}(?:-crlf2?)?\z') { $snapshots.Add($entry) }
+        elseif ($entry.Name -cmatch '\A(?:export-[0-9a-f]{32}|(?:build(?:_[b-m])?|work217|tools_live)-stage-[0-9a-f]{32})\z') {
+          $staleStages.Add($entry)
+        }
+      } elseif ($entry -is [IO.FileInfo] -and $entry.Name -cmatch '\Aexport-[0-9a-f]{32}\.zip\z') {
+        $zips.Add($entry)
+      }
+    }
+    $processes = Get-CommandLines
+    $sortedSnaps = @($snapshots | Sort-Object @{Expression={$_.LastWriteTimeUtc};Descending=$true}, @{Expression={$_.Name};Descending=$true})
+    for ($i = 3; $i -lt $sortedSnaps.Count; $i++) {
+      if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
+      $dir = $sortedSnaps[$i]
+      try {
+        if ($activePrefix -and $dir.Name.StartsWith($activePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+          Log "kept lane_tools_source snapshot $($dir.Name) (matches active tools_live version $activePrefix)"
+          continue
+        }
+        Assert-PlainDirectory $dir
+        if (Get-BoardKeepReason $dir.FullName) { Log "kept lane_tools_source snapshot $($dir.Name) (on the Board keep list)"; continue }
+        Assert-NoProcessUses $dir $processes
+        Assert-NoCleanupScriptReference $root @($dir) @($sourceRoot) $processes
+        $stats = Measure-CleanupDirectory $dir
+        if (-not $dryRun) {
+          if (Cleanup-Paused) { Log 'lane_tools_source stopped: PC pause is active'; return }
+          Assert-NoLinkedChildren $dir.FullName
+          Remove-CleanupDirectory $dir
+        }
+        Add-WouldFree $stats
+        Log "lane_tools_source $(if ($dryRun) { 'would remove' } else { 'removed' }) snapshot $($dir.FullName) ($(Format-CleanupSize $stats); keep newest 3)"
+      } catch { Log "kept lane_tools_source snapshot $($dir.FullName) ($($_.Exception.Message))" }
+    }
+    $sortedZips = @($zips | Sort-Object @{Expression={$_.LastWriteTimeUtc};Descending=$true}, @{Expression={$_.Name};Descending=$true})
+    for ($i = 3; $i -lt $sortedZips.Count; $i++) {
+      if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
+      $file = $sortedZips[$i]
+      try {
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'linked file' }
+        if (Get-BoardKeepReason $file.FullName) { Log "kept lane_tools_source zip $($file.Name) (on the Board keep list)"; continue }
+        Assert-NoProcessUses $file $processes
+        Assert-NoCleanupScriptReference $root @($file) @($sourceRoot) $processes
+        $tally = New-FreeTally
+        Add-FreeTally $tally $file
+        $stats = @{ FreeTally = $tally; FreeBytes = (Complete-FreeTally $tally).Free }
+        if (-not $dryRun) {
+          if (Cleanup-Paused) { Log 'lane_tools_source stopped: PC pause is active'; return }
+          [IO.File]::Delete($file.FullName)
+        }
+        Add-WouldFree $stats
+        Log "lane_tools_source $(if ($dryRun) { 'would remove' } else { 'removed' }) zip $($file.FullName) ($($file.Length) bytes; keep newest 3)"
+      } catch { Log "kept lane_tools_source zip $($file.FullName) ($($_.Exception.Message))" }
+    }
+    foreach ($dir in ($staleStages | Sort-Object LastWriteTimeUtc)) {
+      if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
+      try {
+        Assert-PlainDirectory $dir
+        if ($dir.LastWriteTimeUtc -ge $now.AddHours(-24)) { continue }
+        if (Get-BoardKeepReason $dir.FullName) { Log "kept lane_tools_source stage $($dir.Name) (on the Board keep list)"; continue }
+        Assert-NoProcessUses $dir $processes
+        Assert-NoCleanupScriptReference $root @($dir) @($sourceRoot) $processes
+        $stats = Measure-CleanupDirectory $dir
+        if ($stats.Latest -ge $now.AddHours(-24)) { continue }
+        if (-not $dryRun) {
+          if (Cleanup-Paused) { Log 'lane_tools_source stopped: PC pause is active'; return }
+          Assert-NoLinkedChildren $dir.FullName
+          Remove-CleanupDirectory $dir
+        }
+        Add-WouldFree $stats
+        Log "lane_tools_source $(if ($dryRun) { 'would remove' } else { 'removed' }) stale stage $($dir.FullName) ($(Format-CleanupSize $stats); >24h old)"
+      } catch { Log "kept lane_tools_source stage $($dir.FullName) ($($_.Exception.Message))" }
+    }
+  } catch { Log "kept lane_tools_source ($($_.Exception.Message))" }
+  finally { if ($refreshLock) { $refreshLock.Dispose() } }
+}
+function Clear-BuildGodotStage7Remnants($dryRun, $limit) {
+  $godotDir = Join-Path $root 'build/godot'
+  if (-not [IO.Directory]::Exists($godotDir)) { return }
+  $installLock = $null
+  try {
+    if (-not (Test-LiveBuildGodot $godotDir)) {
+      Log "kept build\godot stage7 remnants (live build\godot manifests missing or linked)"
+      return
+    }
+    try { $installLock = Open-ShipInstallLock $godotDir $dryRun }
+    catch { Log "kept build\godot stage7 remnants ($($_.Exception.Message))"; return }
+    $dirInfo = Get-Item -LiteralPath $godotDir -Force
+    $processes = Get-CommandLines
+    foreach ($dir in @($dirInfo.EnumerateDirectories('.stage7-replaced-*') | Sort-Object LastWriteTimeUtc)) {
+      if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
+      if ($dir.Name -cnotmatch '\A\.stage7-replaced-[A-Za-z0-9_.-]+\z') { continue }
+      try {
+        Assert-PlainDirectory $dir
+        if (Get-BoardKeepReason $dir.FullName) { Log "kept stage7 remnant $($dir.FullName) (on the Board keep list)"; continue }
+        Assert-NoProcessUses $dir $processes
+        Assert-NoCleanupScriptReference $root @($dir) @($godotDir) $processes
+        $stats = Measure-CleanupDirectory $dir
+        if ($dir.LastWriteTimeUtc -ge $now.AddHours(-24) -or $stats.Latest -ge $now.AddHours(-24)) {
+          Log "kept stage7 remnant $($dir.FullName) (written within 24 hours)"
+          continue
+        }
+        if (-not $dryRun) {
+          if (Cleanup-Paused) { Log 'stage7 remnants stopped: PC pause is active'; return }
+          Assert-NoLinkedChildren $dir.FullName
+          Remove-CleanupDirectory $dir
+        }
+        Add-WouldFree $stats
+        Log "stage7 remnant $(if ($dryRun) { 'would remove' } else { 'removed' }): $($dir.FullName) ($(Format-CleanupSize $stats); >24h old)"
+      } catch { Log "kept stage7 remnant $($dir.FullName) ($($_.Exception.Message))" }
+    }
+  } catch { Log "kept build\godot stage7 remnants ($($_.Exception.Message))" }
+  finally { Close-ShipInstallLock $installLock }
+}
+function Clear-BuildGodotReplaced($dryRun, $limit) {
+  $godotDir = Join-Path $root 'build/godot'
+  $replacedRoot = Join-Path $godotDir '_replaced'
+  if (-not [IO.Directory]::Exists($replacedRoot)) { return }
+  $installLock = $null
+  try {
+    if (-not (Test-LiveBuildGodot $godotDir)) {
+      Log "kept build\godot\_replaced (live build\godot manifests missing or linked)"
+      return
+    }
+    try { $installLock = Open-ShipInstallLock $godotDir $dryRun }
+    catch { Log "kept build\godot\_replaced ($($_.Exception.Message))"; return }
+    $repDir = Get-Item -LiteralPath $replacedRoot -Force
+    Assert-PlainDirectory $repDir
+    $ownerHulls = [Collections.Generic.List[string]]::new()
+    $ownerProtected = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($f in $repDir.EnumerateFiles('*.owner')) {
+      if ($f.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+      $hull = $f.Name.Substring(0, $f.Name.Length - 6)
+      if ($hull) { $ownerHulls.Add($hull) }
+      try {
+        $target = Read-DeepFile $f.FullName
+        if ($target) { $null = $ownerProtected.Add([IO.Path]::GetFullPath($target).TrimEnd('\', '/')) }
+      } catch {}
+    }
+    $groups = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($dir in $repDir.EnumerateDirectories()) {
+      if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+      $hullCode = Get-ReplacedHullCode $dir.Name @($ownerHulls)
+      if (-not $hullCode) {
+        Log "kept _replaced folder $($dir.FullName) (unrecognized rollback name)"
+        continue
+      }
+      if (-not $groups.ContainsKey($hullCode)) { $groups[$hullCode] = [Collections.Generic.List[object]]::new() }
+      $stats = $null
+      $stamp = $dir.LastWriteTimeUtc
+      try {
+        $stats = Measure-CleanupDirectory $dir
+        if ($stats.Latest -gt $stamp) { $stamp = $stats.Latest }
+      } catch { $stats = $null }
+      $groups[$hullCode].Add([pscustomobject]@{ Dir = $dir; Stats = $stats; Latest = $stamp })
+    }
+    $processes = Get-CommandLines
+    foreach ($hullKey in ($groups.Keys | Sort-Object)) {
+      $ordered = @($groups[$hullKey] | Sort-Object @{Expression={$_.Latest};Descending=$true}, @{Expression={$_.Dir.Name};Descending=$true})
+      if ($ordered.Count -le 1) { continue }
+      for ($i = 1; $i -lt $ordered.Count; $i++) {
+        if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
+        $row = $ordered[$i]
+        $dir = $row.Dir
+        try {
+          Assert-PlainDirectory $dir
+          $normPath = [IO.Path]::GetFullPath($dir.FullName).TrimEnd('\', '/')
+          if ($ownerProtected.Contains($normPath)) {
+            Log "kept _replaced rollback $($dir.FullName) (referenced by owner marker)"
+            continue
+          }
+          if (Get-BoardKeepReason $dir.FullName) { Log "kept _replaced rollback $($dir.FullName) (on the Board keep list)"; continue }
+          Assert-NoProcessUses $dir $processes
+          Assert-NoCleanupScriptReference $root @($dir) @($replacedRoot) $processes
+          $stats = if ($null -ne $row.Stats) { $row.Stats } else { Measure-CleanupDirectory $dir }
+          if ($dir.LastWriteTimeUtc -ge $now.AddDays(-7) -or $stats.Latest -ge $now.AddDays(-7)) {
+            Log "kept _replaced rollback $($dir.FullName) (within 7-day retention window)"
+            continue
+          }
+          if (-not $dryRun) {
+            if (Cleanup-Paused) { Log '_replaced rollback cleanup stopped: PC pause is active'; return }
+            Assert-NoLinkedChildren $dir.FullName
+            Remove-CleanupDirectory $dir
+          }
+          Add-WouldFree $stats
+          Log "_replaced rollback $(if ($dryRun) { 'would remove' } else { 'removed' }): $($dir.FullName) ($(Format-CleanupSize $stats); hull $hullKey >7d old, keeping newest $($ordered[0].Dir.Name))"
+        } catch { Log "kept _replaced rollback $($dir.FullName) ($($_.Exception.Message))" }
+      }
+    }
+  } catch { Log "kept build\godot\_replaced ($($_.Exception.Message))" }
+  finally { Close-ShipInstallLock $installLock }
+}
+function Test-SlotLeftoverEmptyOrScratch($dir, $files) {
+  if (-not $files.Count) { return 'empty leftover folder >48h old' }
+  foreach ($file in $files) {
+    $rel = $file.FullName.Substring($dir.FullName.Length + 1).Replace('\', '/')
+    if ($rel -ceq 'leftovers.txt') {
+      $text = Read-DeepFile $file.FullName
+      if ($text -and $text -cne 'slot had no work to save before relay') { return $null }
+      continue
+    }
+    if ($rel -cmatch '(?:\A|/)\.godot/(.+)\z' -and (Test-GeneratedImportFile $Matches[1])) { continue }
+    return $null
+  }
+  return 'no-work or rebuildable-cache leftover >48h old'
+}
+function Assert-SlotLeftoverRelayed($dir, $files, $mirror, $dryRun, [ref]$relayLock) {
+  $places = @(Get-AttemptRelayPlaces $dir $dir.Name $mirror | Where-Object { $_.Locator })
+  if (-not $places.Count) { throw 'un-relayed outputs (no verified relay receipt)' }
+  $place = $places[0]
+  $receiptFile = Get-Item -LiteralPath (Join-Path $dir.FullName $place.Locator) -Force
+  if ($receiptFile.LastWriteTimeUtc -ge $now.AddHours(-48)) { throw 'relay receipt is not older than 48 hours' }
+  $payloadFiles = @($files | Where-Object {
+    $rel = $_.FullName.Substring($dir.FullName.Length + 1).Replace('\', '/')
+    $rel -cnotin @('relay_receipt.txt', 'relay_found.txt', 'source.json')
+  })
+  if (-not $payloadFiles.Count) { throw 'relay receipt names no leftover files' }
+  if (@($payloadFiles | Where-Object { $_.FullName -match '[\r\n]' }).Count) { throw 'leftover path contains a newline' }
+  $store = $place.Mirror
+  if (-not $place.Legacy -and -not (Test-SecondRelayMirror $store) -and -not (Test-Path -LiteralPath (Join-Path $store 'HEAD') -PathType Leaf)) {
+    throw 'relay mirror is not present'
+  }
+  if (-not $dryRun) {
+    if ($place.Legacy) { $relayLock.Value = Open-MirrorWriterLock $store }
+    else { $relayLock.Value = Open-CleanupLock "$store.lock" }
+  }
+  $tree = Get-DirectRelayTree $place.Branch $place.Leaf $store $dryRun -Legacy:([bool]$place.Legacy)
+  $hashes = @(Salvage-Git @('--git-dir', $store, 'hash-object', '--no-filters', '--stdin-paths') @($payloadFiles | ForEach-Object { $_.FullName }))
+  if ($hashes.Count -ne $payloadFiles.Count) { throw 'could not hash all leftover files' }
+  for ($i = 0; $i -lt $payloadFiles.Count; $i++) {
+    $rel = $payloadFiles[$i].FullName.Substring($dir.FullName.Length + 1).Replace('\', '/')
+    if ($tree["$($place.Leaf)/$rel"] -cne $hashes[$i]) {
+      throw "leftover file not proven on relay: $rel"
+    }
+  }
+  return "relayed on pc-out-$($place.Branch)/$($place.Leaf) >48h ago"
+}
+function Clear-SlotBoundedRetention($dryRun, $mirror, $limit) {
+  $slotsRoot = Join-Path $root 'slots'
+  if (-not [IO.Directory]::Exists($slotsRoot)) { return }
+  $processes = Get-CommandLines
+  # 1. GPU/CPU slot leftovers_* (>48h post-relay-receipt or explicitly empty/stale scratch)
+  foreach ($slot in (Get-DeepChildren $slotsRoot '\Aslot_(?:gpu_[0-9]+|cpu)\z')) {
+    if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
+    $leftovers = @(Get-DeepChildren $slot.FullName '\Aleftovers_[A-Za-z0-9_-]+\z')
+    if (-not $leftovers.Count) { continue }
+    $slotLease = $null; $slotReset = $null
+    try {
+      Assert-PlainDirectory $slot
+      if (Get-BoardKeepReason $slot.FullName) { throw 'slot is on the Board keep list' }
+      if ((Test-Path -LiteralPath (Join-Path $slot.FullName 'hold.txt'))) { throw 'slot hold.txt is active' }
+      $slotLease = Open-CleanupLock (Join-Path $slot.FullName '.slot-lease') $dryRun
+      $slotReset = Open-CleanupLock (Join-Path $slot.FullName '.slot-reset') $dryRun
+      Assert-NoProcessUses $slot $processes
+      Assert-NoCleanupScriptReference $root @($slot) @($slot.FullName) $processes
+      foreach ($dir in ($leftovers | Sort-Object LastWriteTimeUtc)) {
+        if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { break }
+        $relayLock = $null
+        try {
+          Assert-PlainDirectory $dir
+          if (Get-BoardKeepReason $dir.FullName) { Log "kept slot leftovers $($dir.FullName) (on the Board keep list)"; continue }
+          $files = @(Read-OutputInventory $dir)
+          $stats = Measure-CleanupDirectory $dir
+          if ($dir.LastWriteTimeUtc -ge $now.AddHours(-48) -or ($files.Count -and $stats.Latest -ge $now.AddHours(-48))) {
+            Log "kept slot leftovers $($dir.FullName) (within 48-hour retention window)"
+            continue
+          }
+          $why = Test-SlotLeftoverEmptyOrScratch $dir $files
+          if (-not $why) {
+            $why = Assert-SlotLeftoverRelayed $dir $files $mirror $dryRun ([ref]$relayLock)
+          }
+          if (-not $dryRun) {
+            if (Cleanup-Paused) { throw 'PC pause is active' }
+            Assert-NoLinkedChildren $dir.FullName
+            Remove-ProvenOutputFiles $dir $files
+          }
+          Add-WouldFree $stats
+          Log "slot leftovers $(if ($dryRun) { 'would remove' } else { 'removed' }): $($dir.FullName) ($(Format-CleanupSize $stats); $why)"
+        } catch { Log "kept slot leftovers $($dir.FullName) ($($_.Exception.Message))" }
+        finally { if ($relayLock) { $relayLock.Dispose() } }
+      }
+    } catch { Log "kept slot leftovers in $($slot.FullName) ($($_.Exception.Message))" }
+    finally {
+      if ($slotReset) { $slotReset.Dispose() }
+      if ($slotLease) { $slotLease.Dispose() }
+    }
+  }
+  # 2. Orphaned slots\shared_payloads files (nlink == 1, >48h old)
+  $payloadPool = Join-Path $slotsRoot 'shared_payloads'
+  if ([IO.Directory]::Exists($payloadPool)) {
+    $payloadLock = $null
+    try {
+      $poolDir = Get-Item -LiteralPath $payloadPool -Force
+      Assert-PlainDirectory $poolDir
+      if (Get-BoardKeepReason $payloadPool) { throw 'on the Board keep list' }
+      Assert-NoProcessUses $poolDir $processes
+      $lockPath = Assert-PayloadPath $payloadPool '.lock'
+      if (-not $dryRun) { $payloadLock = Open-PayloadLock $payloadPool 0 }
+      elseif ([IO.File]::Exists($lockPath)) { $payloadLock = [IO.File]::Open($lockPath, 'Open', 'Read', 'None') }
+      foreach ($file in @($poolDir.EnumerateFiles() | Sort-Object LastWriteTimeUtc)) {
+        if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { break }
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        if ($file.Name -cnotmatch '\A[0-9a-f]{64}(?:-[0-9]+)?\.bin\z') { continue }
+        if ($file.LastWriteTimeUtc -ge $now.AddHours(-48)) { continue }
+        if (Get-BoardKeepReason $file.FullName) { continue }
+        try {
+          $id = Get-FileIdentity $file.FullName
+          if ($null -eq $id) { Log "kept shared payload $($file.Name) (hard link count unavailable)"; continue }
+          if ($id.Links -ne 1) { continue }
+          if (-not $dryRun) {
+            if (Cleanup-Paused) { Log 'shared_payloads cleanup stopped: PC pause is active'; return }
+            $idNow = Get-FileIdentity $file.FullName
+            if ($null -eq $idNow -or $idNow.Links -ne 1) { continue }
+            if ($file.IsReadOnly) { $file.IsReadOnly = $false }
+            [IO.File]::Delete($file.FullName)
+          }
+          Add-WouldFree @{ FreeBytes = [long]$file.Length }
+          Log "shared payload $(if ($dryRun) { 'would remove' } else { 'removed' }): $($file.FullName) ($($file.Length) bytes; orphaned nlink=1, >48h old)"
+        } catch { Log "kept shared payload $($file.FullName) ($($_.Exception.Message))" }
+      }
+    } catch { Log "kept slots\shared_payloads ($($_.Exception.Message))" }
+    finally { if ($payloadLock) { $payloadLock.Dispose() } }
+  }
+  # 3. Stale idle slots\shared_godot (>7d idle with no active slot lock)
+  $sgPool = Get-SharedImportRoot $root
+  if ([IO.Directory]::Exists($sgPool)) {
+    $sgGate = $null
+    try {
+      $sgDir = Get-Item -LiteralPath $sgPool -Force
+      Assert-PlainDirectory $sgDir
+      Assert-NoActiveSlotLocks $slotsRoot $dryRun
+      $sgLockPath = Assert-PayloadPath $sgPool '.lock'
+      if (-not $dryRun) { $sgGate = Open-PayloadLock $sgPool 0 }
+      elseif ([IO.File]::Exists($sgLockPath)) { $sgGate = [IO.File]::Open($sgLockPath, 'Open', 'Read', 'None') }
+      $queuedPins = Get-QueuedSharedGodotPins $root ''
+      foreach ($dir in @($sgDir.EnumerateDirectories() | Sort-Object LastWriteTimeUtc)) {
+        if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { break }
+        if ($dir.Name -cnotmatch '\A(?:(?:import|render|stage)-([0-9a-f]{40})-[0-9a-f]{32,64}|fleet-(?:[0-9a-f]{64}|stage-[0-9a-f]{32}))\z') { continue }
+        $pin = $Matches[1]
+        if ($pin -and ($queuedPins | Where-Object { $pin.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { continue }
+        try {
+          Assert-PlainDirectory $dir
+          if (Get-BoardKeepReason $dir.FullName) { continue }
+          Assert-NoProcessUses $dir $processes
+          Assert-NoCleanupScriptReference $root @($dir) @($sgPool) $processes
+          $stats = Measure-CleanupDirectory $dir -Snapshot:(-not $dryRun)
+          if ($dir.LastWriteTimeUtc -ge $now.AddDays(-7) -or $stats.Latest -ge $now.AddDays(-7)) { continue }
+          if (-not $dryRun) {
+            if (Cleanup-Paused) { Log 'shared_godot idle cleanup stopped: PC pause is active'; return }
+            Assert-NoActiveSlotLocks $slotsRoot $false
+            Assert-CleanupSnapshot $dir $stats
+            if ($pin -and ((Get-QueuedSharedGodotPins $root '') | Where-Object { $pin.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { continue }
+            Remove-CleanupDirectory $dir $root
+          }
+          Add-WouldFree $stats
+          Log "shared Godot idle $(if ($dryRun) { 'would remove' } else { 'removed' }): $($dir.Name) ($(Format-CleanupSize $stats); >7d idle, no active slot locks)"
+        } catch { Log "kept shared Godot idle $($dir.Name) ($($_.Exception.Message))" }
+      }
+    } catch { Log "kept slots\shared_godot idle ($($_.Exception.Message))" }
+    finally { if ($sgGate) { $sgGate.Dispose() } }
+  }
+}
+function Clear-QueueLogs($dryRun, $limit) {
+  $processes = Get-CommandLines
+  foreach ($queueName in @('queue', 'queue_b')) {
+    $qDir = Join-Path $root $queueName
+    $logsDir = Join-Path $qDir 'logs'
+    if (-not [IO.Directory]::Exists($logsDir)) { continue }
+    try {
+      $dirInfo = Get-Item -LiteralPath $logsDir -Force
+      Assert-PlainDirectory $dirInfo
+      $activeBats = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+      foreach ($sub in @('', 'running', 'parallel', 'parked')) {
+        $checkDir = if ($sub) { Join-Path $qDir $sub } else { $qDir }
+        if (-not [IO.Directory]::Exists($checkDir)) { continue }
+        $subInfo = Get-Item -LiteralPath $checkDir -Force
+        if ($subInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        foreach ($bat in $subInfo.EnumerateFiles('*.bat')) { $null = $activeBats.Add($bat.Name) }
+      }
+      $jobLogs = [Collections.Generic.List[object]]::new()
+      foreach ($file in $dirInfo.EnumerateFiles()) {
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        if ($file.Name -cmatch '\A(.+\.bat)\.(?:log|status\.json)\z') {
+          $jobLogs.Add([pscustomobject]@{ File = $file; JobBat = $Matches[1] })
+        }
+      }
+      $ordered = @($jobLogs | Sort-Object @{Expression={$_.File.LastWriteTimeUtc};Descending=$true}, @{Expression={$_.File.Name};Descending=$true})
+      for ($i = 200; $i -lt $ordered.Count; $i++) {
+        if ((Test-DeepTarget) -or $script:clock.Elapsed.TotalSeconds -ge $limit) { return }
+        $entry = $ordered[$i]
+        $file = $entry.File
+        if ($file.LastWriteTimeUtc -ge $now.AddDays(-14)) { continue }
+        if ($activeBats.Contains($entry.JobBat)) { continue }
+        try {
+          $statusPath = Join-Path $logsDir "$($entry.JobBat).status.json"
+          if ([IO.File]::Exists($statusPath)) {
+            $statusObj = (Read-DeepFile $statusPath) | ConvertFrom-Json -ErrorAction Stop
+            if ($statusObj.status -in @('running', 'queued', 'pending', 'starting', 'wip')) { continue }
+          }
+          if (Get-BoardKeepReason $file.FullName) { continue }
+          Assert-NoProcessUses $file $processes
+          if (-not $dryRun) {
+            if (Cleanup-Paused) { Log 'queue logs cleanup stopped: PC pause is active'; return }
+            [IO.File]::Delete($file.FullName)
+          }
+          Add-WouldFree @{ FreeBytes = [long]$file.Length }
+          Log "queue log $(if ($dryRun) { 'would remove' } else { 'removed' }): $($file.FullName) ($($file.Length) bytes; completed >14d old, keeping newest 200)"
+        } catch { Log "kept queue log $($file.FullName) ($($_.Exception.Message))" }
+      }
+    } catch { Log "kept $queueName\logs ($($_.Exception.Message))" }
+  }
+}
+function Invoke-BoundedRetentionCleanup($dryRun, $mirror, $limit) {
+  $script:cleanupKind = 'other existing cleanup'
+  try { Clear-LaneToolsSource $dryRun $limit }
+  catch { Log "lane_tools_source retention skipped ($($_.Exception.Message))" }
+  try { Clear-BuildGodotStage7Remnants $dryRun $limit }
+  catch { Log "build\godot stage7 retention skipped ($($_.Exception.Message))" }
+  try { Clear-BuildGodotReplaced $dryRun $limit }
+  catch { Log "build\godot\_replaced retention skipped ($($_.Exception.Message))" }
+  try { Clear-SlotBoundedRetention $dryRun $mirror $limit }
+  catch { Log "slot bounded retention skipped ($($_.Exception.Message))" }
+  try { Clear-QueueLogs $dryRun $limit }
+  catch { Log "queue logs retention skipped ($($_.Exception.Message))" }
 }
 function Read-DeepFile($path) {
   $file = Get-Item -LiteralPath $path -Force
@@ -3422,6 +4022,9 @@ try {
   Log "time: abandoned ship checkouts done at $([int]$script:clock.Elapsed.TotalSeconds) s"
   Clear-LaneBackups $dryRun $mirror $capSeconds $resumeAt.backup
   Log "time: lane backups done at $([int]$script:clock.Elapsed.TotalSeconds) s"
+  if (-not (Test-DeepTarget)) {
+    Invoke-BoundedRetentionCleanup $dryRun $mirror $capSeconds
+  }
   $script:cleanupKind = 'other existing cleanup'
   $t3WorktreeRoot = Join-Path $env:USERPROFILE '.t3/worktrees/t3_neon'
   if ($test -and $env:PC_TEST_T3_WORKTREE_ROOT) { $t3WorktreeRoot = $env:PC_TEST_T3_WORKTREE_ROOT }

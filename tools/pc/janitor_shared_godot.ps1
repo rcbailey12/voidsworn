@@ -4,8 +4,10 @@
 function Get-QueuedSharedGodotPins($root, $mirror) {
   $pins = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   if ($mirror -and [IO.Directory]::Exists($mirror)) {
-    $main = & git "--git-dir=$mirror" rev-parse --verify --quiet refs/heads/main
-    if ($LASTEXITCODE -ne 0) { throw 'could not verify main in the mirror' }
+    # Issue 4085: call git.exe directly (CommandType Application) so runner_common.ps1's function Git never shadows git.
+    $gitApp = Get-SharedGodotGitExe
+    $main = (& $gitApp "--git-dir=$mirror" rev-parse --verify --quiet refs/heads/main | Select-Object -Last 1)
+    if ($LASTEXITCODE -ne 0 -or $main -cnotmatch '\A[0-9a-f]{40}\z') { throw 'could not verify main in the mirror' }
     $null = $pins.Add($main)
   }
   foreach ($sub in 'queue', 'queue/running', 'queue/parallel') {
@@ -20,11 +22,30 @@ function Get-QueuedSharedGodotPins($root, $mirror) {
   return ,$pins
 }
 
+function Assert-NoActiveSlotLocks($slotsRoot, $dryRun = $false) {
+  if (-not $slotsRoot -or -not [IO.Directory]::Exists($slotsRoot)) { return }
+  $slotsInfo = [IO.DirectoryInfo]::new($slotsRoot)
+  if ($slotsInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked slots root: $slotsRoot" }
+  foreach ($slot in $slotsInfo.EnumerateDirectories()) {
+    if ($slot.Name -cnotmatch '\Aslot_(?:gpu_[0-9]+|cpu)\z') { continue }
+    if ($slot.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked slot: $($slot.FullName)" }
+    foreach ($lockName in @('.slot-lease', '.slot-reset')) {
+      $lp = Join-Path $slot.FullName $lockName
+      if (-not [IO.File]::Exists($lp)) { continue }
+      $fs = $null
+      try { $fs = [IO.File]::Open($lp, 'Open', 'ReadWrite', 'None') }
+      catch { throw "active slot lock held on $($slot.Name)/$lockName" }
+      finally { if ($fs) { $fs.Dispose() } }
+    }
+  }
+}
+
 function Clear-SharedGodotCache($root, $mirror, $now, $dryRun) {
   $gate = $null
   try {
     $pool = Get-SharedImportRoot $root
     if (-not [IO.Directory]::Exists($pool)) { return }
+    Assert-NoActiveSlotLocks (Assert-PayloadPath $root 'slots') $dryRun
     $lockPath = Assert-PayloadPath $pool '.lock'
     if (-not $dryRun) { $gate = Open-PayloadLock $pool 0 }
     elseif ([IO.File]::Exists($lockPath)) { $gate = [IO.File]::Open($lockPath, 'Open', 'Read', 'None') }

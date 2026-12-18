@@ -1,6 +1,13 @@
 # Issue 3255. A completed import is a seed, never a shared writable .godot directory.
 . (Join-Path $PSScriptRoot 'jobs/slot_payloads.ps1')
 
+function Get-SharedGodotGitExe {
+  if (-not $script:sharedGodotGitExe) {
+    $script:sharedGodotGitExe = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+  }
+  return $script:sharedGodotGitExe
+}
+
 function Get-SharedImportRoot($root) {
   $base = Get-Item -LiteralPath $root -Force
   if ($base -isnot [IO.DirectoryInfo] -or ($base.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'PC root is not a plain folder' }
@@ -65,9 +72,10 @@ function Test-SharedExportCheckout($projectFull, $root) {
   }
   $uniquePins = @($pins | Select-Object -Unique)
   if ($uniquePins.Count -ne 1) { return $false }
-  $repoGitDir = & git -C $repo rev-parse --git-dir 2>$null | Select-Object -Last 1
+  $gitApp = Get-SharedGodotGitExe
+  $repoGitDir = & $gitApp -C $repo rev-parse --git-dir 2>$null | Select-Object -Last 1
   if ($LASTEXITCODE -ne 0 -or $repoGitDir -cne '.git') { return $false }
-  $head = & git -C $repo rev-parse HEAD 2>$null | Select-Object -Last 1
+  $head = & $gitApp -C $repo rev-parse HEAD 2>$null | Select-Object -Last 1
   if ($LASTEXITCODE -ne 0 -or $head -cne $uniquePins[0]) { return $false }
   return $true
 }
@@ -168,7 +176,8 @@ function Open-SharedImport($root, $project, $exe, $variant) {
     throw 'shared import needs exact engine and project.godot hashes'
   }
   $compat = Get-SharedGodotHash ($engineHash + $projectHash + $variant)
-  $pin = & git -C $project rev-parse HEAD 2>$null | Select-Object -Last 1
+  $gitApp = Get-SharedGodotGitExe
+  $pin = & $gitApp -C $project rev-parse HEAD 2>$null | Select-Object -Last 1
   if ($LASTEXITCODE -ne 0 -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'shared import needs an exact Git pin' }
   $lock = Open-PayloadLock $pool 7200
   try {
@@ -235,7 +244,8 @@ function Import-SharedGodotSeed($state) {
     $sidecar = Assert-PayloadPath $state.Project $relative
     $optionHash = if ([IO.File]::Exists($sidecar)) { (Get-FileHash -LiteralPath $sidecar).Hash }
     if (-not $optionHash) {
-      & git -C $state.Project check-ignore -q -- $relative
+      $gitApp = Get-SharedGodotGitExe
+      & $gitApp -C $state.Project check-ignore -q -- $relative
       if ($LASTEXITCODE -ne 0) { $state.Skips.missingOptions++; continue }
     }
     $sourceHash = Get-SharedImportSourceHash $state.Project $res $source
@@ -273,7 +283,8 @@ function Save-SharedGodotSeed($state) {
   $out = Assert-PayloadPath $stage 'imported'
   $null = [IO.Directory]::CreateDirectory($out)
   $tracked = @{}
-  foreach ($name in (& git -C $state.Project -c core.quotepath=false ls-files -- '*.import')) { $tracked[$name] = $true }
+  $gitApp = Get-SharedGodotGitExe
+  foreach ($name in (& $gitApp -C $state.Project -c core.quotepath=false ls-files -- '*.import')) { $tracked[$name] = $true }
   if ($LASTEXITCODE -ne 0) { throw 'could not identify tracked import options' }
   $files = @{}
   foreach ($file in [IO.DirectoryInfo]::new($state.Target).EnumerateFiles()) {

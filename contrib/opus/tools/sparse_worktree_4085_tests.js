@@ -1,0 +1,146 @@
+'use strict';
+// Issue 4085 (Wave 1C): tests tools/pc/sparse_worktree.ps1 on isolated standalone and linked
+// Git worktrees, verifying docs/shots and hulls_hi exclusion, sibling worktree isolation,
+// dirty-work refusal, protected-path refusal, clean -Disable restoration, and compatibility
+// with sparse_check_inputs.js.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '../../..');
+const HELPER = path.join(ROOT, 'tools/pc/sparse_worktree.ps1');
+const checkInputs = require('./sparse_check_inputs');
+
+const shell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh';
+const probe = spawnSync(shell, ['-NoProfile', '-Command', 'exit 0'], { encoding: 'utf8', windowsHide: true });
+if (probe.error || probe.status !== 0) {
+  if (process.env.CI) throw new Error(shell + ' is required in CI');
+  console.log('SKIP sparse_worktree_4085_tests: ' + shell + ' unavailable');
+  process.exit(0);
+}
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sparse4085-'));
+try {
+  const mainRepo = path.join(tmp, 'main-repo');
+  const linkedWt = path.join(tmp, 'linked-wt');
+  fs.mkdirSync(mainRepo, { recursive: true });
+  const env = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: path.join(tmp, 'gitconfig'),
+    GIT_AUTHOR_NAME: 'Fixture',
+    GIT_COMMITTER_NAME: 'Fixture',
+    GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+    POWERSHELL_TELEMETRY_OPTOUT: '1',
+  };
+  const git = (cwd, ...args) => {
+    const r = spawnSync('git', ['-C', cwd, '-c', 'commit.gpgsign=false', ...args], { env, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, 'git ' + args.join(' ') + ': ' + r.stdout + r.stderr);
+    return r.stdout.trim();
+  };
+  const ps = (args) => spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HELPER, ...args], {
+    env, encoding: 'utf8', windowsHide: true, timeout: 60000,
+  });
+  const put = (base, rel, data) => {
+    const full = path.join(base, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, data);
+  };
+
+  git(mainRepo, 'init', '-q', '-b', 'main');
+  put(mainRepo, 'AGENTS.md', '# Agents\nSee docs/shots/shot.png and hulls_hi/mesh.glb and godot/main.gd.\n');
+  put(mainRepo, 'godot/main.gd', 'extends Node\n');
+  put(mainRepo, 'tools/pc/tool.ps1', '# tool\n');
+  put(mainRepo, 'docs/notes.md', '# Notes\n');
+  put(mainRepo, 'docs/shots/shot.png', 'png-bytes');
+  put(mainRepo, 'docs/shots/README.md', '# Shots README\n');
+  put(mainRepo, 'hulls_hi/mesh.glb', 'glb-bytes');
+  git(mainRepo, 'add', '.');
+  git(mainRepo, 'commit', '-qm', 'initial fixture');
+  git(mainRepo, 'worktree', 'add', '-q', '-b', 'code-wt', linkedWt);
+
+  // 1. Dry-run previews without modifying the linked worktree.
+  let r = ps(['-RepoPath', linkedWt, '-DryRun']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /dry-run: would enable --no-cone sparse-checkout/);
+  assert(fs.existsSync(path.join(linkedWt, 'docs/shots/shot.png')), 'dry-run must not remove files');
+
+  // 2. Protected path refusal (cannot exclude godot or tools).
+  for (const bad of ['godot', 'tools', 'contrib/opus/tools', '../outside']) {
+    r = ps(['-RepoPath', linkedWt, '-Exclude', bad]);
+    assert.notEqual(r.status, 0, 'must refuse excluding ' + bad);
+  }
+
+  // 3. Dirty-work refusal (untracked file under docs/shots prevents enabling sparse-checkout).
+  put(linkedWt, 'docs/shots/untracked_work.png', 'unsaved');
+  r = ps(['-RepoPath', linkedWt]);
+  assert.notEqual(r.status, 0, 'must refuse enabling when docs/shots has untracked work');
+  assert.match(r.stdout + r.stderr, /uncommitted or untracked files exist under excluded path/);
+  fs.unlinkSync(path.join(linkedWt, 'docs/shots/untracked_work.png'));
+
+  // 4. Enable sparse-checkout on linked worktree: docs/shots and hulls_hi leave disk; mainRepo stays full!
+  r = ps(['-RepoPath', linkedWt]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /sparse-checkout enabled/);
+  assert(!fs.existsSync(path.join(linkedWt, 'docs/shots/shot.png')), 'docs/shots must be omitted from sparse worktree');
+  assert(!fs.existsSync(path.join(linkedWt, 'hulls_hi/mesh.glb')), 'hulls_hi must be omitted from sparse worktree');
+  assert(fs.existsSync(path.join(linkedWt, 'godot/main.gd')), 'godot/ must stay checked out');
+  assert(fs.existsSync(path.join(linkedWt, 'tools/pc/tool.ps1')), 'tools/ must stay checked out');
+  assert(fs.existsSync(path.join(linkedWt, 'docs/notes.md')), 'other docs/ must stay checked out');
+  // Sibling mainRepo must remain completely unaffected.
+  assert(fs.existsSync(path.join(mainRepo, 'docs/shots/shot.png')), 'sibling worktree must stay full');
+  assert(fs.existsSync(path.join(mainRepo, 'hulls_hi/mesh.glb')), 'sibling worktree must stay full');
+
+  // 5. -Status reports enabled, cone=false, and runner-compatible patterns.
+  r = ps(['-RepoPath', linkedWt, '-Status']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^sparse_checkout=enabled$/m);
+  assert.match(r.stdout, /^cone=false$/m);
+  assert.match(r.stdout, /^pattern=\/\*$/m);
+  assert.match(r.stdout, /^pattern=!\/docs\/shots\/$/m);
+  assert.match(r.stdout, /^pattern=!\/hulls_hi\/$/m);
+
+  // 6. sparse_check_inputs.js (used by doc_check_tests.js) still sees excluded paths via the Git index!
+  const sparseInputs = checkInputs(linkedWt);
+  assert.equal(sparseInputs.exists(path.join(linkedWt, 'docs/shots/shot.png')), true, 'index fallback sees omitted shot.png');
+  assert.equal(sparseInputs.exists(path.join(linkedWt, 'hulls_hi/mesh.glb')), true, 'index fallback sees omitted mesh.glb');
+  assert.equal(sparseInputs.read(path.join(linkedWt, 'docs/shots/README.md')), '# Shots README\n', 'index fallback reads omitted README');
+  assert.equal(sparseInputs.exists(path.join(linkedWt, 'docs/shots/nonexistent.png')), false, 'missing path still returns false');
+
+  // 7. -Disable cleanly restores the full checkout.
+  r = ps(['-RepoPath', linkedWt, '-Disable']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /sparse-checkout disabled; full checkout restored/);
+  assert.equal(fs.readFileSync(path.join(linkedWt, 'docs/shots/shot.png'), 'utf8'), 'png-bytes');
+  assert.equal(fs.readFileSync(path.join(linkedWt, 'hulls_hi/mesh.glb'), 'utf8'), 'glb-bytes');
+
+  r = ps(['-RepoPath', linkedWt, '-Status']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^sparse_checkout=disabled$/m);
+
+  // 8. Standalone repo also enables and disables cleanly.
+  r = ps(['-RepoPath', mainRepo]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert(!fs.existsSync(path.join(mainRepo, 'docs/shots/shot.png')));
+  r = ps(['-RepoPath', mainRepo, '-Disable']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert(fs.existsSync(path.join(mainRepo, 'docs/shots/shot.png')));
+
+  // 9. Fresh --no-checkout linked worktree enables sparse-checkout before first checkout.
+  const noCheckoutWt = path.join(tmp, 'nocheckout-wt');
+  git(mainRepo, 'worktree', 'add', '-q', '--no-checkout', '--detach', noCheckoutWt, 'HEAD');
+  r = ps(['-RepoPath', noCheckoutWt]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  git(noCheckoutWt, 'checkout', '-q', 'HEAD');
+  assert(!fs.existsSync(path.join(noCheckoutWt, 'docs/shots/shot.png')), '--no-checkout sparse worktree omits docs/shots');
+  assert(!fs.existsSync(path.join(noCheckoutWt, 'hulls_hi/mesh.glb')), '--no-checkout sparse worktree omits hulls_hi');
+  assert(fs.existsSync(path.join(noCheckoutWt, 'godot/main.gd')), '--no-checkout sparse worktree checks out godot/');
+  assert(fs.existsSync(path.join(mainRepo, 'docs/shots/shot.png')), 'mainRepo remains full after --no-checkout sparse sibling');
+
+  console.log('PASS sparse_worktree_4085_tests: linked/standalone/--no-checkout enable, sibling isolation, dirty/protected refusal, sparse_check_inputs index fallback, and clean -Disable restore verified');
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
+}
