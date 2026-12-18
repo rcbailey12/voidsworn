@@ -534,7 +534,7 @@ func _move(b: Node, u: Dictionary, plan: Dictionary) -> bool:
 		var deadline := _frame() + (30 if headless else 5) * FPS
 		while b.plan != null and b._threat_busy and _frame() < deadline:
 			await get_tree().process_frame
-		if b._threat_busy:
+		if b.plan != null and b._threat_busy:
 			_fail("threat calculation did not finish before the move")
 			return false
 		if not await _clear_tip(b):

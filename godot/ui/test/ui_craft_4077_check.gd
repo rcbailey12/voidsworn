@@ -440,11 +440,36 @@ func _check_cancel(b, label: String) -> void:
 		label + " owns Esc once and End ship keeps Space")
 
 
+func _point_at(point: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input(motion, true)
+
+
+func _click_cancel(b) -> void:
+	var deck = b.hud.ledger
+	deck.ensure_layout()
+	var hits: Array = deck.hits.filter(func(h): return h.act == "cancel")
+	check(hits.size() == 1, "live: one clickable Cancel on the deck")
+	if hits.size() != 1:
+		return
+	var point: Vector2 = hits[0].r.get_center()
+	_point_at(point)
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.pressed = down
+		click.position = point
+		click.global_position = point
+		root.push_input(click, true)
+
+
 func _check_live() -> void:
 	var b = BattleScene.instantiate()
-	b.tips_off = true
 	b.external = true
 	root.add_child(b)
+	b.tips_off = true   # _ready loads the profile. Keep the teaching card clear of the pointer.
 	b.args["scenario"] = "s1"
 	b.args["seed"] = 1001
 	b.start_default()
@@ -474,7 +499,7 @@ func _check_live() -> void:
 	var foe_id := str(foe["id"])
 	b.select(sid, "roster")
 	await _wait_idle(b, 10000)
-	b.cam.t = b._pos(foe_id).lerp(b._pos(sid), 0.5)
+	b.cam.t = b._pos(foe_id)
 	b.cam.r = 120.0
 	b.cam.snap()
 	await _wait_idle(b, 5000)
@@ -485,10 +510,9 @@ func _check_live() -> void:
 	var offers: Dictionary = b._ui(sid)
 	var old_ram = offers.get("ram")
 	offers.ram = {"target": foe_id, "path": [], "dmg": 5, "soak": 1, "recoil": 3, "section": "prow"}
-	b.hover = Vector2i(fq, fr)
-	b._hover_uid = foe_id
-	b._refresh_ui()
-	check(b.hud.target_card.hover_data.get("verb") == "Aim", "live: ordinary hover offers Aim")
+	var card = b.hud.target_card
+	_point_at(b._ship_screen_pos(foe_id))
+	check(card.hover_pill.visible and card.hover_data.get("verb") == "Aim", "live: ordinary hover offers Aim")
 	b._ram_press()
 	check(b.mode == "ram" and b.hud.target_card.hover_data.get("verb") == "Ram" and b._click_verb(sid) == ""
 		and b.hud.ledger._action().get("act") == "confirm", "live: X replaces Aim with Ram under a still pointer")
@@ -496,7 +520,11 @@ func _check_live() -> void:
 	check(b.mode == "ram", "stale card Fire cannot confirm a ram")
 	b._on_key(KEY_ESCAPE)
 	offers.ram = old_ram
-	check(b.mode == "", "live ram: Esc disarms the ram")
+	check(b.mode == "" and card.hover_data.get("verb") == "Aim", "live ram: Esc restores Aim under a still pointer")
+	b.hud.ledger.mouse_entered.emit()
+	b._refresh_ui()
+	check(not card.hover_pill.visible and card.hover_data.is_empty(), "live: refreshing over the deck leaves the last ship's pill hidden")
+	_point_at(b._ship_screen_pos(foe_id))
 
 	# b. Aim, close the card with Esc (the aim stays), and the hover verb says Reopen; the click reopens with no rules change.
 	var rules_before := JSON.stringify(b.api.view())
@@ -521,7 +549,7 @@ func _check_live() -> void:
 	var old_board = offers.get("board", [])
 	offers.board = [{"target": foe_id, "loss": 1, "chance": 75, "kill": 2, "capture": true}]
 	for special in ["board", "nova", "blink"]:
-		b._hover_uid = foe_id
+		_point_at(b._ship_screen_pos(foe_id))
 		if special == "board":
 			b._on_key(KEY_G)
 		else:
@@ -533,18 +561,32 @@ func _check_live() -> void:
 		_check_cancel(b, {"board": "Cancel boarding", "nova": "Cancel shell", "blink": "Cancel jump"}[special])
 		b._on_action("confirm", foe_id)
 		b._on_key(KEY_ENTER)
-		b._on_action("cancel", null)
+		if special == "board":
+			b._on_key(KEY_G)
+			check(b.mode == "" and card.hover_data.get("verb") == "Fire", "live: leaving boarding restores Fire under a still pointer")
+			b._on_key(KEY_G)
+			b.hud.toggle_legend()
+			b._on_key(KEY_ESCAPE)
+			check(not b.hud.legend_open and b.mode == "board", "live: Esc closes the legend before cancelling boarding")
+			b.hud.toggle_legend()
+			_click_cancel(b)
+			check(b.mode == "" and b.hud.legend_open, "live: Cancel boarding leaves the terrain legend open")
+			b._on_key(KEY_ESCAPE)
+			check(not card.hover_pill.visible, "live: cancelling from the deck leaves the pinned ship's pill hidden")
+		else:
+			b._on_action("cancel", null)
 		check(b.mode == "" and b._pinned_uid == foe_id and b._aimed(foe_id) and JSON.stringify(b.api.view()) == rules_before,
 			"live: " + special + " blocks stale Fire and Enter, then Cancel returns to aim")
 	offers.board = old_board
 
 	# c. A picked wing: the hover verbs name the wing's order, the card loses its Fire button, and a stale card press that
 	# names the ship commits nothing. (s1 has no player wing to click, so the pick is set the way _on_click sets it.)
+	_point_at(b._ship_screen_pos(foe_id))
 	b.wing_sel = "wing_fixture"
 	b._refresh_ui()
 	await _frames(1)
 	_check_cancel(b, "Cancel wing")
-	check(str(b._hover_ship_info(foe_id).get("verb", "")) == "Strike" and str(b._hover_ship_info(sid).get("verb", "")) == "Guard",
+	check(card.hover_data.get("verb") == "Strike" and str(b._hover_ship_info(sid).get("verb", "")) == "Guard",
 		"live wing: a picked wing's hover verbs say Strike on the enemy and Guard on your ship")
 	check(not b.hud.target_card.fire_rect.has_area() and (b._fire_cta(foe_id) as Dictionary).is_empty(),
 		"live wing: the pinned card drops its Fire button while the wing waits for an order")
@@ -552,8 +594,21 @@ func _check_live() -> void:
 	await _wait_idle(b, 5000)
 	check(JSON.stringify(b.api.view()) == rules_before and b._aimed(foe_id) and b.batches.is_empty(),
 		"live wing: a card Fire press during the wing prompt commits nothing and keeps the aim")
-	b.wing_sel = ""
+	b.hud.toggle_log()
+	b._on_key(KEY_ESCAPE)
+	check(not b.hud.log_open and b.wing_sel == "wing_fixture", "live: Esc closes the Log before cancelling the wing")
+	b._on_key(KEY_ESCAPE)
+	check(b.wing_sel == "" and card.hover_data.get("verb") == "Fire", "live: Esc restores Fire under a still pointer")
+	b.wing_sel = "wing_fixture"
 	b._refresh_ui()
+	b.hud.toggle_log()
+	_click_cancel(b)
+	check(b.wing_sel == "" and b.hud.log_open and b._pinned_uid == foe_id, "live: Cancel wing leaves the Log and card open")
+	check(not card.hover_pill.visible and card.hover_data.is_empty(), "live: a deck click cannot restore the last hover pill")
+	b._ptr_stale = true
+	b._ptr_refresh()
+	check(not card.hover_pill.visible, "live: a delayed threat result cannot restore the pill over the deck")
+	b._on_key(KEY_ESCAPE)
 	await _frames(1)
 	b._on_action("confirm", "not_the_pinned_ship")
 	await _wait_idle(b, 5000)
@@ -565,7 +620,11 @@ func _check_live() -> void:
 	b._on_action("confirm", foe_id)
 	b._threat_busy = false
 	check(b._threat_inputs.size() == 1, "card Fire waits for the threat calculation")
-	b._on_action("cancel", null)
+	check(b.hud.ledger._button_data("cancel").get("text") == "Close card (Esc)", "live: the deck offers Close card")
+	b.hud.toggle_log()
+	_click_cancel(b)
+	check(b.hud.log_open and not b.hud.is_target_pinned() and b._aimed(foe_id), "live: Close card keeps the Log and aim")
+	b._on_key(KEY_ESCAPE)
 	if not b._threat_inputs.is_empty():
 		b._threat_inputs.pop_front().call()
 	check(b._pinned_uid == "" and b._aimed(foe_id) and JSON.stringify(b.api.view()) == rules_before,

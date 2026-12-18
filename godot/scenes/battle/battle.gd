@@ -7644,7 +7644,7 @@ func _ptr_refresh() -> void:
 		return
 	var was := _ptr_stale
 	_ptr_stale = false
-	if not was or hover.x == 99999:
+	if not was or hover.x == 99999 or get_viewport().gui_get_hovered_control() != null:
 		return
 	_ptr_depth += 1
 	var hu := _unit_at(hover.x, hover.y)
@@ -8007,6 +8007,38 @@ func _on_key(k: int) -> void:
 		if i >= 0 and i < opts.size():
 			_on_action("ask", str(opts[i].get("id", "")))
 		return
+	if k == KEY_ESCAPE:
+		_cancel_step("esc")
+	else:
+		_on_battle_key(k)
+
+
+# Esc handles overlays first. A labelled deck button always acts on the battle directly.
+func _cancel_step(why: String) -> void:
+	if mode != "":
+		mode = ""
+	elif wing_sel != "":
+		wing_sel = ""
+		hud.toast("Wing order cancelled.")
+	elif _close_pin_only():
+		return
+	elif plan != null or target != "" or not aims.is_empty():
+		_cancel(why)
+		return
+	elif why != "esc":
+		return
+	elif armed >= 0:
+		armed = -1
+	elif inspect != "":
+		inspect = ""
+	else:
+		_open_menu()
+		return
+	sfx.play("ui_cancel")
+	_refresh_ui()
+
+
+func _on_battle_key(k: int) -> void:
 	if k in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE] and (busy or api.phase == "enemy"):
 		# B2: Enter or Space hurries the rest of the enemy's turn (presentation only)
 		skip = true
@@ -8025,30 +8057,6 @@ func _on_key(k: int) -> void:
 	match k:
 		KEY_K:
 			_skip_current_camera_kind()
-		KEY_ESCAPE:
-			# F1: Esc drops the newest thing first (an ability or boarding pick, a wing pick, the plan or target, the armed
-			# weapon, the ship you were looking at); the ship that is up stays up. With nothing to drop it opens the menu.
-			if mode != "":
-				mode = ""
-			elif wing_sel != "":
-				wing_sel = ""
-				hud.toast("Wing order cancelled.")
-			elif _close_pin_only():
-				# Issue 4054 A1: Esc is layered. The first press closes only the pinned target card and keeps the plan;
-				# the next press drops the plan.
-				return
-			elif plan != null or target != "" or not aims.is_empty():
-				_cancel("esc")
-				return
-			elif armed >= 0:
-				armed = -1
-			elif inspect != "":
-				inspect = ""
-			else:
-				_open_menu()
-				return
-			sfx.play("ui_cancel")
-			_refresh_ui()
 		KEY_TAB:
 			_next_ship()
 		KEY_ENTER, KEY_KP_ENTER:
@@ -9557,10 +9565,7 @@ func _on_action(name: String, arg) -> void:
 		"confirm":
 			_confirm(arg)
 		"cancel":
-			if mode != "" or wing_sel != "" or _pinned_uid != "":
-				_on_key(KEY_ESCAPE)
-			else:
-				_cancel("button")
+			_cancel_step("button")
 		"pick":
 			var u: Dictionary = VU.get(arg, {})
 			if not u.is_empty() and not u["dead"]:
@@ -10105,6 +10110,10 @@ func _refresh_ui() -> void:
 		rows.append({"id": u["id"], "name": u["name"], "cls": _class_label(u["cls"]), "code": view.code if is_instance_valid(view) else "", "hp": d["hp"], "maxHp": u["maxHp"], "sh": d["sh"], "shMax": u["shMax"], "shp": _z0(u.get("shp")), "status": status, "sel": u["id"] == sel, "done": u["activated"] or u["dead"], "flag": u["flagship"],
 			"new": arrived.has(str(u["id"])) and int(arrived[str(u["id"])]) >= int(V.get("round", 0)) - 1, "danger": 0 if u["dead"] else _danger_at(u)})
 	hud.set_roster(rows)
+	# Rebuilding or unpinning the target card clears its pill. Remember an active readout
+	# before that happens, never just the last hull the pointer crossed.
+	var card = hud.get("target_card")
+	var live_hover: bool = _hover_uid != "" and card != null and card.hover_data.get("id") == _hover_uid
 	hud.set_panel(_panel_info(not mine))
 	hud.set_target(_target_info())
 	if mine and not ended and _pinned_uid != "" and VU.has(_pinned_uid) and not VU[_pinned_uid]["dead"]:
@@ -10128,9 +10137,10 @@ func _refresh_ui() -> void:
 		sv.set_selected(id == sel, EMBER_3D)
 	_overlay()
 	_tutorial()
-	if _hover_uid != "" or mode != "" or hud.tip.visible:
-		var over_card: bool = hud.get("target_card") != null and hud.target_card.is_pointer_over_card()
-		_sync_ship_hover(_hover_uid, _ptr_pos, over_card)
+	# A pin, a plan change or an order can replace the pill while the pointer stays still.
+	if get_viewport().gui_get_hovered_control() == null and (live_hover or mode != "" or hud.tip.visible \
+			or (_hover_uid != "" and (_hover_uid == _pinned_uid or _aimed(_hover_uid)))):
+		_sync_ship_hover(_hover_uid, _ptr_pos, card != null and card.is_pointer_over_card())
 
 
 func _plan_moves(u: Dictionary) -> bool:
