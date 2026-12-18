@@ -470,9 +470,18 @@ function envelope() {
   const texA = gst2(400);
   const texB = Buffer.from(texA);
   texB[52 + 16 * 7] ^= 0xff;                     // one BC7 block of 400 differs (0.25 percent, under the 1 percent limit)
+  // Node before 22.15 has no zstd (the PC's bundled Node 22.11): scenes then stay outside the envelope, never inside.
   const zstd = typeof zlib.zstdCompressSync === 'function';
-  const sceneA = zstd ? rscc(scenePayload([0x1234, 0x5678])) : Buffer.from('RSCC');
-  const sceneB = zstd ? rscc(scenePayload([0x9abc, 0xdef0])) : Buffer.from('RSCC');
+  const rsccHeaderOnly = tag => {
+    const b = Buffer.alloc(17);
+    b.write('RSCC', 0, 'latin1');
+    b.writeUInt32LE(2, 4);
+    b.writeUInt32LE(64, 8);
+    b[16] = tag;
+    return b;
+  };
+  const sceneA = zstd ? rscc(scenePayload([0x1234, 0x5678])) : rsccHeaderOnly(1);
+  const sceneB = zstd ? rscc(scenePayload([0x9abc, 0xdef0])) : rsccHeaderOnly(2);
   const clean = envelopeRoots('clean', {
     ...importPair('B16_23.jpg', '.bptc.ctex', { baseline: texA, arm: texB }),
     ...importPair('armor_plate.glb', '.scn', { baseline: sceneA, arm: sceneB }),
