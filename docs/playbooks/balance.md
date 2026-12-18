@@ -55,16 +55,31 @@ to check the defaults, old saves and map previews.
   132-campaign and 720-trial A/B: Sector 1 losses rose from 15 to 37 and boss timeouts from 1 to 8. The numbers in the
   bullets above soften that stat stack; the progression, rewards and objective fixes are unchanged.
 
-The eight admiral changes in issue 4049 also apply to Mastery I, which replaces the base doctrine. Red Wake
-gains a turn instead of speed and deals 10% more damage on rear hits. Mending Throng regrows 2% carapace and
-deals 10% more damage to wounded prey below half carapace. Nine-Weld keeps his speed with a 5% damage bonus. Vorn adds damage
+The eight admiral changes in issue 4049 also apply to Mastery I, which replaces the base doctrine.
+Nine-Weld keeps his speed with a 5% damage bonus. Vorn adds damage
 and shields. Maren gains protection in formation and deals extra weapon damage even after moving. Mott adds
 wing and weapon damage. Brin gains stronger shields, recharge and weapon damage. Seveth gains hull, a stronger
 brace and 24 counterfire damage.
 
-Issue 3765 updated the base bonuses to +5% damage on rear hits for Red Wake, 1% carapace regrowth per round and
-+8% damage to wounded prey for Mending Throng, +8% damage for Nine-Weld (`grax`), 28 counterfire damage, +15% hull
+Issue 3765 updated the base bonuses to +8% damage for Nine-Weld (`grax`), 28 counterfire damage, +15% hull
 and +10% ship weapon damage for Seveth (`khepra`), and +25% wing damage and +10% shields for Reyes.
+
+Issue 4076 changes two fleets. In both tables, `HULLS.cost` already includes the shop multiplier, rounded to the
+nearest 5. Update the variants too. Keep `val` for prizes and scrap so other factions earn the same rewards.
+
+- Chorus hulls cost 65, 170, 265 and 520 biomass (1.40 times value). Kills still pay 8 biomass each.
+  The cap is 40 per battle, so the first five kills pay in full and a sweep cannot pay for a whole drone.
+  Red Wake deals 16% more damage from behind (20% at Mastery I). The extra turn comes from Thermal rush.
+  Mending Throng regrows one extra point per round, even on a 46 HP bud-drone, and deals 8% more damage
+  to targets below half hull (10% at Mastery I).
+- Eclipse hulls cost 90, 180, 330 and 505 credits (0.80 times value). Restoring a core costs 15% of value
+  before market modifiers. Ostrel (`anuket`) starts with two Flares and three Motes for flanking. Seveth starts
+  with three Flares and one Mote for bracing. Both have three command points free.
+
+To repeat the issue 4076 comparison against `77a6ae859`, use `run 10` with `PERSONA=tactician`, `PAIRSEED=1`
+(seeds 2 to 11), each `PFACTION` and each `AI` difficulty. Count concessions as non-wins. Chorus went from
+8 to 5 Standard wins and 6 to 4 Veteran wins. Eclipse kept 6 Standard wins and went from 1 to 4 Veteran wins.
+Eclipse still had four Veteran runs end in Sector 1, one defeat and three concessions. Neither fleet timed out.
 
 Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell for both arms. Give each arm a distinct
 `SIM_ARM` label and save its output through the `TRIALS_COMPLETE` line. Run

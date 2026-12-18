@@ -214,10 +214,32 @@ func _chorus() -> void:
 	completed += 1
 
 
+func _shipyards() -> void:
+	# Issue 4076. Shop prices are baked into each hull. Protect prize values separately.
+	var c := _fresh("razormaw")
+	for id in ["b_drone", "b_spitter", "b_razor", "b_brood", "d_scythe", "d_jackal", "d_harvester", "d_totality"]:
+		var h = c.HULLS[id]
+		var price = c.jsround(h.val * c.TB.SHOP_DISCOUNT[h.fac] / 5.0) * 5
+		check(h.cost == price and api.R.TB.HULLS[id].cost == price, id + " shop price agrees across both tables")
+		for tpl in c.HULL_VARIANTS:
+			if c.HULL_VARIANTS[tpl].base == id:
+				check(c.HULLS[tpl].cost == price and api.R.TB.HULLS[tpl].cost == price, tpl + " inherits its hull price")
+	check(c.shipValue("b_drone") == 45 and c.HULLS.b_drone.cost == 65, "drone shop increase leaves prizes alone")
+	check(c.TB.BIO_KILL == {"per": 8.0, "cap": 40.0}, "the first five kills pay full biomass")
+	for id in ["anuket", "khepra"]:
+		c = _fresh(id)
+		c.RUN.map.cond = null
+		check(c.fleetCP() == 7 and c.commandCap() == 10, id + " has three command points free at launch")
+		check(c.RUN.fleet.size() == (5 if id == "anuket" else 4), id + " brings the intended escort")
+		check(c.shipValue("d_jackal") == 225 and c.HULLS.d_jackal.cost == 180 and c.coreCost("d_jackal") == 34,
+			"Flare keeps its prize value and costs less to buy or restore")
+	completed += 1
+
+
 func _doctrines() -> void:
 	const TUNED := {
-		"razormaw": {"turns": 1.0, "rearPct": 0.05},
-		"mending": {"hullRegenPct": 0.01, "huntPct": 0.08},
+		"razormaw": {"rearPct": 0.16},
+		"mending": {"hullRegen": 1.0, "huntPct": 0.08},
 		"grax": {"speed": 1.0, "dmgPct": 0.08},
 		"vorn": {"aim": 10.0, "crit": 10.0, "dmgPct": 0.10, "shPct": 0.10},
 		"maren": {"lineEv": 8.0, "lineGuard": 0.12, "dmgPct": 0.10},
@@ -253,6 +275,15 @@ func _doctrines() -> void:
 		R.RUN = c.RUN
 		var ship = c.RUN.fleet[0]
 		check(c.derive(ship).fx[key] == base[key] and R.derive(ship).fx[key] == base[key], id + " base doctrine applied")
+		if id in ["razormaw", "mending"]:
+			var drone = c.RUN.fleet.back()
+			check(drone.tpl == "b_drone" and drone.mk == 1, id + " starts with a Mk I drone")
+			for port in [c, R]:
+				var stats = port.derive(drone)
+				check(stats.turns == c.HULLS.b_drone.tn, id + " keeps the drone's normal turns")
+				if id == "mending":
+					check(stats.hullRegen == c.HULLS.b_drone.regen + 1, "Mending adds one point even on a Mk I drone")
+			check(plus == ({"rearPct": 0.20} if id == "razormaw" else {"hullRegen": 1.0, "huntPct": 0.10}), id + " Mastery I scales damage and keeps flat regrowth")
 		c.RUN.lineage = {"id": id, "capstone": 0, "mastery": 1, "picks": []}
 		check(c.derive(ship).fx[key] == plus[key] and R.derive(ship).fx[key] == plus[key], id + " Mastery I replaces the base value")
 	completed += 1
@@ -338,6 +369,9 @@ func _battle_triggers() -> void:
 	u.hexMoved = 1
 	check(is_equal_approx(R._guard_raw(u), 1.0) and is_equal_approx(steady, R.dmgMult(u, plain, target, false)) and u.fx.dmgPct == 0.10,
 		"Maren keeps 10% weapon damage after moving out of formation and loses the guard")
+	u.fx = doctrines.razormaw.fx
+	var flank = R.dmgMult(u, plain, target, true) - R.dmgMult(u, plain, target, false)
+	check(is_equal_approx(flank, plain.dmg * 0.16), "Red Wake rewards rear hits")
 	u.fx = doctrines.mending.fx
 	var healthy = R.dmgMult(u, gun, target, false)
 	target.hp = floor(target.maxHp / 3)
@@ -464,10 +498,11 @@ func _run() -> void:
 	_aspects()
 	_offers()
 	_chorus()
+	_shipyards()
 	_doctrines()
 	_salvage()
 	_battle_triggers()
 	_hunter()
-	check(completed == 7, "all seven groups completed without script errors")
+	check(completed == 8, "all eight groups completed without script errors")
 	print("pkg4a_4049_check: %s (%d passed, %d failed)" % ["PASS" if failed == 0 else "FAIL", passed, failed])
 	quit(0 if failed == 0 else 1)
