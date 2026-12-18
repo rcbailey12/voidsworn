@@ -275,7 +275,10 @@ func sit_text(cat: String, key: String) -> String:
 	var pool = player_pool(S.get(cat, {}).get(fac, {}), info.get("flags"), key)
 	if pool == null:
 		return ""
-	var picked := _pick_from(pool, "sit:%s:%s:%s" % [cat, FactionIds.stem(fac), FactionIds.stem(key)], key)   # by_enemy keys are factions
+	# R590: by_enemy keys are factions, so both the pool id and the salt use the stem (PR 4080 round 2: a game id salt
+	# changed 476 of the 1,152 seeded openings). Other keys pass through stem() unchanged.
+	var sk := FactionIds.stem(key)
+	var picked := _pick_from(pool, "sit:%s:%s:%s" % [cat, FactionIds.stem(fac), sk], sk)
 	return _fill(picked) if picked != "" else ""
 
 

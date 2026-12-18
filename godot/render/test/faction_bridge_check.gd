@@ -29,6 +29,7 @@ const A4P = preload("res://assets/ships/a4_props.gd")
 const Campaign = preload("res://campaign/campaign.gd")
 const Arc = preload("res://story/arc.gd")
 const Rival = preload("res://story/rival.gd")
+const Voice = preload("res://story/battle_voice.gd")
 
 const GAME := ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]
 const STEM := {"sunward": "voidsworn", "meridian": "hegemony", "hullbreakers": "corsair", "glasswrights": "ithar",
@@ -84,6 +85,30 @@ func _bridge() -> void:
 	check(out == {"glasswrights": ["sunward", "nem_corsair_2", {"f": "eclipse"}], "x": "hegemony_0"} and tree.has("ithar"),
 		"migrate_tree renames whole keys and values in a copy, never a compound id")
 	check(notes.size() == 1 and str(notes[0]).begins_with("t: 3 faction ids renamed"), "one note names the renames (%s)" % str(notes))
+	# PR 4080 round 2: migrate_tree never changes its input, a top-level PackedStringArray included (packed arrays are shared
+	# by reference), nor one nested in a dictionary or an array.
+	var packed := PackedStringArray(["corsair", "chorus", "nem_ithar_4"])
+	var packed_out = FactionIds.migrate_tree(packed)
+	check(packed == PackedStringArray(["corsair", "chorus", "nem_ithar_4"]) and packed_out is PackedStringArray
+		and packed_out == PackedStringArray(["hullbreakers", "chorus", "nem_ithar_4"]),
+		"migrate_tree leaves a caller's top-level PackedStringArray unchanged (%s, %s)" % [str(packed), str(packed_out)])
+	var inner := PackedStringArray(["deathless"])
+	var nest := {"p": inner, "a": [inner]}
+	var nest_out = FactionIds.migrate_tree(nest)
+	check(inner == PackedStringArray(["deathless"]) and nest["p"] == PackedStringArray(["deathless"]) and nest["a"][0] == PackedStringArray(["deathless"])
+		and nest_out["p"] == PackedStringArray(["eclipse"]) and nest_out["a"][0] == PackedStringArray(["eclipse"]),
+		"migrate_tree leaves a PackedStringArray nested in the caller's tree unchanged (%s)" % str(nest))
+	# PR 4080 round 2: text keys (names) stay as written and are not counted; a dictionary under one is still walked.
+	var tk := {"name": true, "flagships": true, "ship": true}
+	var named := {"fac": "corsair", "name": "corsair", "flagships": ["deathless", "Resolve", ["ithar"]], "ship": {"fac": "ithar", "name": "hegemony"}}
+	var tk_notes := []
+	var named_out = FactionIds.migrate_tree(named, tk_notes, "n", tk)
+	check(named_out == {"fac": "hullbreakers", "name": "corsair", "flagships": ["deathless", "Resolve", ["ithar"]], "ship": {"fac": "glasswrights", "name": "hegemony"}}
+		and tk_notes.size() == 1 and str(tk_notes[0]).begins_with("n: 2 faction ids renamed"),
+		"text keys keep names as written, uncounted, and a record under one is still walked (%s, %s)" % [str(named_out), str(tk_notes)])
+	var only_names := []
+	FactionIds.migrate_tree({"name": "voidsworn", "flagships": ["corsair"]}, only_names, "n", tk)
+	check(only_names.is_empty(), "a tree whose only old ids are names reports no rename (%s)" % str(only_names))
 
 
 # 2. Faction looks, the ship look tables and the detail maps.
@@ -258,7 +283,7 @@ func _salts() -> void:
 		check(pick_g == pick_s and spoken_g.has("nem:%s:open" % STEM[g]) and spoken_g == spoken_s, "%s: the rival memory id keeps the stem" % g)
 	# Instance-bound salts, pinned at the source line that builds them.
 	var pins := {
-		"res://story/battle_voice.gd": ["\"sit:%s:%s:%s\" % [cat, FactionIds.stem(fac), FactionIds.stem(key)]",
+		"res://story/battle_voice.gd": ["var sk := FactionIds.stem(key)", "\"sit:%s:%s:%s\" % [cat, FactionIds.stem(fac), sk], sk)",
 			"var sf := FactionIds.stem(fac)", "\"vs|%s|%d\" % [FactionIds.stem(efac), seed_val]"],
 		"res://story/rival.gd": ["\"|vs|\" + FactionIds.stem(pfac) + \"|\""],
 		"res://ui/campaign/map3d.gd": ["str(C.RUN[\"sector\"]) + \"|\" + FactionIds.stem(m.get(\"fac\")) + \"|\"",
@@ -272,3 +297,33 @@ func _salts() -> void:
 		var src := FileAccess.get_file_as_string(path)
 		for line in pins[path]:
 			check(src.contains(line), "%s builds its salt from the stem: %s" % [path.get_file(), line])
+	_voice_openings()
+
+
+# PR 4080 round 2: every seeded battle opening (36 matchups, seeds 1 to 32) picks the line the build before the rename picked.
+# With no run memory a first contact always speaks the by_enemy rivalry line, at pool[_h(pool id|salt|seed) % n], where the
+# pool id and the salt are both built from stems. A salt built from the game id moved 476 of these 1,152 openings.
+func _voice_openings() -> void:
+	var same := 0
+	var game_salt_moves := 0
+	for p in GAME:
+		for e in GAME:
+			for s in range(1, 33):
+				var v = Voice.new()
+				v.setup({"units": []}, {"admiral": "vex", "admiral_name": "Vex", "fac": p, "enemy_fac": e, "enemy_name": "the enemy",
+					"kind": "battle", "seed": s, "run_key": "", "flagship_name": "Resolve"})
+				var pool = Voice.player_pool(v.S.get("by_enemy", {}).get(p, {}), null, e)
+				if not (pool is Array) or (pool as Array).is_empty():
+					check(false, "%s vs %s: situations.json has a by_enemy pool" % [p, e])
+					continue
+				var pid := "sit:by_enemy:%s:%s" % [STEM[p], STEM[e]]
+				var want := "%s: \"%s\"" % ["Vex", v._fill(str(pool[Voice._h("%s|%s|%d" % [pid, STEM[e], s]) % pool.size()]))]
+				var got: Array = v.opening()
+				if not got.is_empty() and str(got[0].get("text", "")) == want:
+					same += 1
+				else:
+					check(false, "%s vs %s seed %d: the opening is the stem-salted pick (%s, got %s)" % [p, e, s, want, str(got)])
+				if Voice._h("%s|%s|%d" % [pid, e, s]) % pool.size() != Voice._h("%s|%s|%d" % [pid, STEM[e], s]) % pool.size():
+					game_salt_moves += 1
+	check(same == 1152, "all 1,152 seeded openings keep their pre-rename line (%d)" % same)
+	check(game_salt_moves > 0, "the check would catch a game id salt (it moves %d openings)" % game_salt_moves)

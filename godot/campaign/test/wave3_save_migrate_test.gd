@@ -15,6 +15,7 @@ const TextPlaytest = preload("res://rules/sim/text_playtest.gd")
 const BattleSnap = preload("res://rules/battle_snapshot.gd")
 const SaveRename = preload("res://campaign/save_rename.gd")
 const FactionIds = preload("res://rules/faction_ids.gd")
+const Story = preload("res://story/story.gd")
 # R590: a compound id that carries a faction stem (portrait ids, arc flags, the rival's memory ids). These keep the stem.
 const COMPOUND := "(?:nem_|arc_|nem:)(?:voidsworn|corsair|ithar|deathless|hegemony)[_:][A-Za-z0-9_:]*"
 # The same ids spelt with a game id: the rename must never make one.
@@ -49,6 +50,9 @@ func _init() -> void:
 	_career_fixture()
 	_legacy_career()
 	_career_factions()
+	_player_names_legacy()
+	_player_names_current()
+	_player_names_career()
 	_backup_once_atomic()
 	_campaign_blocked_backup()
 	_career_blocked_backup()
@@ -418,6 +422,147 @@ func _career_factions() -> void:
 	k2.load_profile()
 	check(_j(k2.P) == _j(k.P), "career v2: a second load changes nothing")
 	check(FileAccess.get_file_as_string(backup) == "first backup kept", "career v2: the backup is never overwritten")
+
+
+static func _ship(run: Dictionary, uid) -> Dictionary:
+	for s in run.get("fleet", []):
+		if s is Dictionary and str(s.get("uid", "")) == str(uid): return s
+	return {}
+
+
+# PR 4080 round 2: a name the player typed is never a faction id. An old campaign save whose flagship the player named
+# "corsair" (and another ship "deathless", and a fallen record naming the flagship) loads with those names as written, and the
+# faction rename it reports is exactly the one the same save without the names reports.
+func _player_names_legacy() -> void:
+	var text := _text(FIX + "issue_1125/boss_1.json")
+	var base: Dictionary = JSON.parse_string(text)
+	var named: Dictionary = base.duplicate(true)
+	var flag_uid = named["run"]["flagUid"]
+	var other: Dictionary = named["run"]["fleet"][1]
+	_ship(named["run"], flag_uid)["name"] = "corsair"
+	other["name"] = "deathless"
+	named["run"]["fallen"].append({"cap": {"full_name": "Ilse Varro", "rank": 1}, "ship": "corsair", "sector": 1})
+	var loads := {}
+	for kind in ["base", "named"]:
+		var dir := scratch.path_join("names_legacy_" + kind)
+		DirAccess.make_dir_recursive_absolute(dir)
+		var path := dir.path_join("voidsworn_campaign.json")
+		_put(path, text if kind == "base" else JSON.stringify(named))
+		var c := _campaign()
+		c.save_path = path
+		c.persist_load()
+		loads[kind] = c
+	var r = loads["named"].SAVED_RUN
+	check(r is Dictionary and r.get("fac") == "sunward", "names legacy: the old save loads and its faction moves to the game id")
+	if not (r is Dictionary): return
+	var fallen: Array = r.get("fallen", [])
+	check(_ship(r, flag_uid).get("name") == "corsair" and _ship(r, other["uid"]).get("name") == "deathless"
+		and not fallen.is_empty() and fallen[fallen.size() - 1].get("ship") == "corsair",
+		"names legacy: the flagship, another ship and the fallen record keep the names the player gave (%s, %s)" % [str(_ship(r, flag_uid).get("name")), str(_ship(r, other["uid"]).get("name"))])
+	check(loads["named"].last_load_renamed == loads["base"].last_load_renamed and not loads["named"].last_load_renamed.is_empty(),
+		"names legacy: the names are not counted as faction renames (%s, base %s)" % [str(loads["named"].last_load_renamed), str(loads["base"].last_load_renamed)])
+	var back: Dictionary = loads["named"].clone(r)
+	_ship(back, flag_uid)["name"] = _ship(base["run"], flag_uid)["name"]
+	_ship(back, other["uid"])["name"] = str(base["run"]["fleet"][1]["name"])
+	(back["fallen"] as Array).pop_back()
+	check(_j(back) == _j(loads["base"].SAVED_RUN), "names legacy: apart from the names, the run loads exactly as the save without them")
+
+
+# PR 4080 round 2: a current campaign (game ids). The player renames the flagship "corsair" through Story.rename_flagship (the
+# name dialog's call); the name reaches a fallen record. Saved and reloaded, the name is kept, nothing is reported renamed and
+# no pre-Wave-3 backup is written.
+func _player_names_current() -> void:
+	var c := _campaign()
+	c.newRun("vex", "hullbreakers")
+	c.saveRun()
+	var plain_text := c.save_text()   # the same run before the rename, to compare against
+	var flag_uid = c.RUN["flagUid"]
+	var first_name := str(_ship(c.RUN, flag_uid).get("name", ""))
+	var st = Story.new()
+	st.C = c
+	check(st.rename_flagship("corsair") == "corsair" and first_name != "corsair", "names current: the flagship is renamed corsair")
+	st.free()
+	c.RUN["fallen"].append({"cap": {"full_name": "Ilse Varro", "rank": 1}, "ship": "corsair", "sector": 1})
+	c.saveRun()
+	var loads := {}
+	for kind in ["plain", "named"]:
+		var dir := scratch.path_join("names_current_" + kind)
+		DirAccess.make_dir_recursive_absolute(dir)
+		var path := dir.path_join("voidsworn_campaign.json")
+		_put(path, plain_text if kind == "plain" else c.save_text())
+		var cl := _campaign()
+		cl.save_path = path
+		cl.persist_load()
+		loads[kind] = cl
+		check(cl.last_load_renamed.is_empty(), "names current %s: the reload reports no faction migration (%s)" % [kind, str(cl.last_load_renamed)])
+		check(not FileAccess.file_exists(dir.path_join("voidsworn_campaign.pre_wave3.json")), "names current %s: no pre-Wave-3 backup is written" % kind)
+	var r = loads["named"].SAVED_RUN
+	check(r is Dictionary and _ship(r, flag_uid).get("name") == "corsair" and r.get("fac") == "hullbreakers",
+		"names current: the reloaded flagship is still named corsair (%s)" % str(_ship(r, flag_uid).get("name") if r is Dictionary else r))
+	if not (r is Dictionary): return
+	check((r["fallen"] as Array).back().get("ship") == "corsair", "names current: the fallen record keeps the name")
+	var back: Dictionary = loads["named"].clone(r)
+	_ship(back, flag_uid)["name"] = first_name
+	(back["fallen"] as Array).pop_back()
+	check(_j(back) == _j(loads["plain"].SAVED_RUN), "names current: apart from the name, the run reloads exactly as before the rename")
+
+
+# PR 4080 round 2: career v2 profiles. History rows (flagship, first_lost), the admiral flagship lists and the chronicle and
+# live first_lost hold flagship names the player typed. They stay as written while the faction ids beside them move; a v2
+# profile whose only old-looking strings are names loads with nothing renamed and writes no backup.
+func _player_names_career() -> void:
+	var old := Career.default_profile()
+	old["v"] = 2
+	old["won_facs"] = ["corsair"]
+	old["history"] = [{"t": 1795057381, "admiral": "grax", "admiral_name": "Grax", "fac": "corsair", "victory": true, "abandoned": false,
+		"sector": 3, "battles": 9, "kills": 20, "lost": 1, "captures": 0, "title": "t_x", "title_name": "Reaver", "flagship": "corsair", "mins": 40}]
+	old["admirals"] = {"grax": {"runs": 1, "wins": 1, "best": 3, "battles": 9, "kills": 20, "lost": 1, "titles": {}, "last_title": "",
+		"flagships": ["corsair", "deathless", "Iron Wake"]}}
+	old["chronicle"] = [{"t": 1795057381, "fac": "deathless", "arc": "x", "admiral": "nekhet", "rival": "Talos", "choices": {}, "won": true,
+		"said": {}, "first_lost": "ithar", "rival_fac": "ithar"}]
+	old["live"] = {"fac": "corsair", "first_lost": "hegemony"}
+	var dir := scratch.path_join("names_career")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_career.json")
+	var backup := dir.path_join("voidsworn_career.pre_wave3.json")
+	var text := JSON.stringify(old, " ", false)
+	_put(path, text)
+	var k := Career.new()
+	k.persist = true
+	k.save_path = path
+	k.load_profile()
+	var h: Dictionary = k.P["history"][0]
+	check(h.get("fac") == "hullbreakers" and h.get("flagship") == "corsair", "names career: the history row's faction moves and its flagship name stays (%s)" % str(h))
+	check(k.P["admirals"]["grax"]["flagships"] == ["corsair", "deathless", "Iron Wake"], "names career: the admiral's flagship list stays as written (%s)" % str(k.P["admirals"]["grax"]["flagships"]))
+	var ch: Dictionary = k.P["chronicle"][0]
+	check(ch.get("fac") == "eclipse" and ch.get("rival_fac") == "glasswrights" and ch.get("first_lost") == "ithar",
+		"names career: the chronicle's factions move and its first loss name stays (%s)" % str(ch))
+	check(k.P["live"].get("fac") == "hullbreakers" and k.P["live"].get("first_lost") == "hegemony", "names career: live first_lost stays (%s)" % str(k.P["live"]))
+	check(k.P["won_facs"] == ["hullbreakers"] and FileAccess.get_file_as_string(backup) == text, "names career: real faction ids still move and back the file up")
+	# Only names look like old ids: nothing to rename, no backup.
+	var dir2 := scratch.path_join("names_career_only")
+	DirAccess.make_dir_recursive_absolute(dir2)
+	var path2 := dir2.path_join("voidsworn_career.json")
+	var backup2 := dir2.path_join("voidsworn_career.pre_wave3.json")
+	var only: Dictionary = old.duplicate(true)
+	only["won_facs"] = ["chorus"]
+	only["history"][0]["fac"] = "chorus"
+	only["chronicle"][0]["fac"] = "chorus"
+	only["chronicle"][0]["rival_fac"] = "chorus"
+	only["live"]["fac"] = "chorus"
+	var text2 := JSON.stringify(only, " ", false)
+	_put(path2, text2)
+	var k2 := Career.new()
+	k2.persist = true
+	k2.save_path = path2
+	var notes := []
+	SaveRename.faction_career(JSON.parse_string(text2), notes)
+	check(notes.is_empty(), "names career only: the rename finds nothing to move (%s)" % str(notes))
+	k2.load_profile()
+	check(int(k2.P["v"]) == 3 and k2.P["history"][0].get("flagship") == "corsair" and k2.P["admirals"]["grax"]["flagships"] == ["corsair", "deathless", "Iron Wake"]
+		and k2.P["chronicle"][0].get("first_lost") == "ithar" and k2.P["live"].get("first_lost") == "hegemony",
+		"names career only: loads as version 3 with every name as written")
+	check(not FileAccess.file_exists(backup2), "names career only: no pre-Wave-3 backup is written")
 
 
 static func _tmp_left(dir: String) -> Array:

@@ -14,7 +14,8 @@ extends RefCounted
 # id and warm cache is exactly what it was before the rename.
 # migrate_tree() renames whole strings only: dictionary keys and string values that equal an old id. Never substrings, so the
 # compound ids nem_corsair_4 and arc_voidsworn_1, the format tag voidsworn-godot-campaign, the store key voidsworn.v1, ship
-# codes and paths stay as written. Key and item order is kept (never re-sorted). This file is not part of
+# codes and paths stay as written. Saves also pass SaveRename.TEXT_KEYS, so a name the player typed (a flagship called
+# "corsair") stays as written. Key and item order is kept (never re-sorted). This file is not part of
 # battle_api.snapshot_fingerprint(): it changes no rules result.
 
 const PATH := "res://rules/data/faction_ids.json"
@@ -63,19 +64,26 @@ static func legacy_map() -> Dictionary:
 
 
 # A deep copy of `v` with every old id renamed (whole dictionary keys and whole string values). One line per call that
-# renamed anything goes to `log`. The tables rewrite and the tests use it; saves use migrate_in_place.
-static func migrate_tree(v, log: Array = [], where := "") -> Variant:
-	var copy = v.duplicate(true) if (v is Dictionary or v is Array) else v
-	return migrate_in_place(copy, log, where)
+# renamed anything goes to `log`. The tables rewrite and the tests use it; saves use migrate_in_place. The caller's `v` is
+# never changed, a top-level PackedStringArray included (packed arrays are shared by reference, PR 4080 round 2).
+static func migrate_tree(v, log: Array = [], where := "", text_keys: Dictionary = {}) -> Variant:
+	var copy = v
+	if v is Dictionary or v is Array: copy = v.duplicate(true)
+	elif v is PackedStringArray: copy = (v as PackedStringArray).duplicate()
+	return migrate_in_place(copy, log, where, text_keys)
 
 
 # The same rename, done inside `v`: dictionaries and arrays keep their identity (other references stay valid) and a
 # dictionary keeps its key order. Returns `v` (or the renamed string). When a dictionary holds both an old key and its new
 # key, the new key's value is kept, the old key is dropped and `log` says so.
-static func migrate_in_place(v, log: Array = [], where := "") -> Variant:
+# `text_keys` (PR 4080 round 2): dictionary keys whose strings are names the player typed or the game wrote as display text
+# (SaveRename.TEXT_KEYS: ship, flagship and captain names), never faction ids. A string under one of them, or a string item
+# of an array under one, is left as written and not counted, so a flagship the player named "corsair" keeps its name and
+# triggers no migration or backup. A dictionary under one (a battle unit's "ship" record) is still walked by its own keys.
+static func migrate_in_place(v, log: Array = [], where := "", text_keys: Dictionary = {}) -> Variant:
 	var counts := {}
 	var notes := []
-	var out = _walk(v, counts, notes)
+	var out = _walk(v, counts, notes, text_keys)
 	var total := 0
 	var parts := PackedStringArray()
 	for old in _to_new:
@@ -90,7 +98,22 @@ static func migrate_in_place(v, log: Array = [], where := "") -> Variant:
 	return out
 
 
-static func _walk(v, counts: Dictionary, notes: Array) -> Variant:
+static func _is_text_key(k, text_keys: Dictionary) -> bool:
+	return not text_keys.is_empty() and (k is String or k is StringName) and text_keys.has(String(k))
+
+
+# A value under a text key: its strings, at any depth of arrays, stay as written; a dictionary inside is walked as usual.
+static func _walk_text(v, counts: Dictionary, notes: Array, text_keys: Dictionary) -> Variant:
+	if v is Dictionary: return _walk(v, counts, notes, text_keys)
+	if v is Array:
+		var a: Array = v
+		for i in a.size():
+			if a[i] is Array or a[i] is Dictionary:
+				a[i] = _walk_text(a[i], counts, notes, text_keys)
+	return v
+
+
+static func _walk(v, counts: Dictionary, notes: Array, text_keys: Dictionary = {}) -> Variant:
 	if v is String:
 		if _to_new.has(v):
 			counts[v] = int(counts.get(v, 0)) + 1
@@ -106,7 +129,7 @@ static func _walk(v, counts: Dictionary, notes: Array) -> Variant:
 		var a: Array = v
 		for i in a.size():
 			if a[i] is String or a[i] is StringName or a[i] is Array or a[i] is Dictionary or a[i] is PackedStringArray:
-				a[i] = _walk(a[i], counts, notes)
+				a[i] = _walk(a[i], counts, notes, text_keys)
 		return a
 	if v is PackedStringArray:
 		var p: PackedStringArray = v
@@ -140,7 +163,10 @@ static func _walk(v, counts: Dictionary, notes: Array) -> Variant:
 			for k in kept: d[k] = kept[k]
 		for k in d:
 			var x = d[k]
+			if _is_text_key(k, text_keys):
+				if x is Array or x is Dictionary: d[k] = _walk_text(x, counts, notes, text_keys)
+				continue
 			if x is String or x is StringName or x is Array or x is Dictionary or x is PackedStringArray:
-				d[k] = _walk(x, counts, notes)
+				d[k] = _walk(x, counts, notes, text_keys)
 		return d
 	return v

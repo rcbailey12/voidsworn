@@ -28,6 +28,7 @@ const BattleScene := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const BL := preload("res://world/board_look.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: --fac takes a game id or an old id
 
 # name, enemy faction, map, shape, biome {rock, planet, station}, seed
 const CASES := [
@@ -110,7 +111,7 @@ func _case(c: Array) -> void:
 		"obj": "rout", "shape": c[3], "map": c[2], "dep": "line", "kind": "battle"}
 	# Issue 232 riders: a warm faction sky for the E17/NB5 weight sheet without editing the case table.
 	if args.has("fac"):
-		sc["fac"] = str(args["fac"])
+		sc["fac"] = FactionIds.canon(str(args["fac"]).strip_edges().to_lower())
 	if c.size() > 6:
 		for k in c[6]:
 			sc[k] = c[6][k]

@@ -24,6 +24,9 @@ const LOOK := preload("res://render/look.gd")
 const FX := preload("res://fx/fx.gd")
 const PICTURE := preload("res://tools/picture_provenance.gd")
 const IDLE_MOTION := preload("res://fx/fx_idle.gd")
+# R590 (PR 4080 round 2): --facs takes game ids or the old ids (the default and OPUS3157_IDLE.bat pass the old ones). SHIPS and
+# the game use game ids; the clip folders and the IDLE3157 fac= field keep the stem idle_3157_report.js reads.
+const FactionIds := preload("res://rules/faction_ids.gd")
 # one capital per faction, the rules' own templates and sizes (rules/data/tables.json HULLS), the installed hulls
 const SHIPS := {
 	"meridian": {"cls": "Battleship", "tpl": "h_dominion", "size": 0.98, "code": "H10_23", "show": "Meridian Directorate"},
@@ -94,9 +97,11 @@ func _run() -> void:
 		board = BOARD.new()
 	battle.board = board
 	var code := 0
-	for fac in facs:
+	for raw in facs:
+		var fac := FactionIds.canon(str(raw).strip_edges())
+		var tag := FactionIds.stem(fac)
 		if not SHIPS.has(fac):
-			printerr("IDLE3157 FAIL unknown faction " + fac)
+			printerr("IDLE3157 FAIL unknown faction " + str(raw))
 			code = 1
 			continue
 		var digests := {}
@@ -104,7 +109,7 @@ func _run() -> void:
 			for c in (cams if drawn else PackedStringArray(["0"])):
 				var r: Dictionary = await _park(fac, mode == "on", float(c), seconds, out)
 				print("IDLE3157 fac=%s code=%s mode=%s cam=%s L=%.2f move=%.3f move_share=%.4f turn_deg=%.2f roll_deg=%.2f pitch_deg=%.2f yaw_deg=%.2f heave=%.3f jets=%d trims=%d trims_asked=%d rcs_hp=%d lamps=%d digest=%s frames=%d errors=%d" % [
-					fac, r.code, mode, c, r.L, r.move, r.move / maxf(r.L, 0.01), r.turn, r.roll, r.pitch, r.yaw, r.heave, r.jets, r.trims,
+					tag, r.code, mode, c, r.L, r.move, r.move / maxf(r.L, 0.01), r.turn, r.roll, r.pitch, r.yaw, r.heave, r.jets, r.trims,
 					r.trims_asked, r.rcs_hp, r.lamps, r.digest, r.frames, r.frame_errors])
 				if int(r.frame_errors) > 0:
 					code = 1
@@ -231,7 +236,7 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 			info["meshes"] = sv.meshes
 		fx.add_ship(u.id, sv, info)
 		fx.set_engine(u.id, BATTLE.ENGINE_IDLE)
-	var dir := "%s/%s_%s_c%d" % [out, fac, "on" if on else "off", int(r_cam)]
+	var dir := "%s/%s_%s_c%d" % [out, FactionIds.stem(fac), "on" if on else "off", int(r_cam)]   # the report reads stem folders
 	if drawn:
 		DirAccess.make_dir_recursive_absolute(dir)
 		cam.a = -PI / 2.0

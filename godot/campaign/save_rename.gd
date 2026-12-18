@@ -142,10 +142,25 @@ static func hunter_career(p, notes: Array) -> void:
 				ids[i] = HUNTER_MEDAL[ids[i]]
 
 
+# R590 (PR 4080 round 2): keys whose string values are names, never faction ids. The player names the flagship
+# (story.gd rename_flagship, the only text the player types), and the game copies a ship's name whole under these keys:
+# fleet, reserve and battle unit "name"; fallen, loss, xp and wing perk "ship"; reserve "from"; the reward summary's
+# "flagName"; a captured hull's "killedBy"; the boon modal's "ships" list; combat record "ship_name", "attacker_name" and
+# "killer_ship_name"; the career's history "flagship", admiral "flagships", live and chronicle "first_lost"; the end
+# screen's "flagship", "fallen_name" and "best_captain"; the voice's "flagship_name". Captain, admiral, rival and title
+# names ("full_name", "admiral_name", "rival", "title_name") are display text too. A string under one of them is never
+# renamed or counted (checked against every fixture and saved result: none holds a faction id there, Dec 18 2026).
+const TEXT_KEYS := {"name": true, "ship": true, "ships": true, "from": true, "flagName": true, "killedBy": true,
+	"ship_name": true, "attacker_name": true, "killer_ship_name": true, "flagship": true, "flagships": true,
+	"flagship_name": true, "first_lost": true, "fallen_name": true, "best_captain": true, "full_name": true,
+	"admiral_name": true, "rival": true, "title_name": true}
+
+
 # R590: any container a save holds (META, RUN, SAVED_RUN, a career profile, a text playtest state block). One line per
-# container that changed goes to `notes`, so the caller backs the original up once (the same backup_once as R589).
+# container that changed goes to `notes`, so the caller backs the original up once (the same backup_once as R589). Names
+# under TEXT_KEYS stay as written and are not counted, so a player-named flagship never triggers a rename or a backup.
 static func faction_tree(v, notes: Array, where: String) -> void:
-	if v is Dictionary or v is Array: FactionIds.migrate_in_place(v, notes, where)   # "<where>: N faction ids renamed (...)"
+	if v is Dictionary or v is Array: FactionIds.migrate_in_place(v, notes, where, TEXT_KEYS)   # "<where>: N faction ids renamed (...)"
 
 
 static func faction_meta(m, notes: Array) -> void:
