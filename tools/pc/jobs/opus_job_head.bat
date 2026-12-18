@@ -44,6 +44,8 @@ rem The tail removes only the job's own pinned checkouts (RULEBOOK 3.3, R326); n
 rem Older wrappers may still choose the head via current.txt. Forward every action to the dispatch pin.
 if not defined PC_PREPARED_TOOLS_VERSION goto oj_command
 if "%OPUS_JOB_HEAD_PREMERGE%"=="1" goto oj_command
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0opus_job_head.ps1" checkpin
+if errorlevel 1 exit /b 2
 set "OJ_PIN_HEAD=%USERPROFILE%\Downloads\voidsworn_test\tools_live\%PC_PREPARED_TOOLS_VERSION%\pc\jobs\opus_job_head.bat"
 if /i "%~f0"=="%OJ_PIN_HEAD%" goto oj_command
 if not exist "%OJ_PIN_HEAD%" (echo opus_job_head: refused, pinned head missing: "%OJ_PIN_HEAD%" & exit /b 2)
@@ -55,6 +57,7 @@ if /i "%~1"=="disk_guard" goto oj_disk_guard
 if /i "%~1"=="checkout" goto oj_checkout
 if /i "%~1"=="ships" goto oj_ships
 if /i "%~1"=="tail" goto oj_tail
+if /i "%~1"=="provenance" goto oj_provenance
 echo opus_job_head: unknown command "%~1"
 exit /b 2
 
@@ -74,6 +77,9 @@ if errorlevel 1 (echo opus_job_head: job name not accepted: "%OJ_JOB%" & exit /b
 rem The head itself must be the installed main copy, so every job runs the same reviewed steps.
 set "OJ_HERE=%~dp0"
 set "OJ_TLV=%PC_PREPARED_TOOLS_VERSION%"
+set "OJ_TOOLS_SOURCE=PC_PREPARED_TOOLS_VERSION"
+if not defined OJ_TLV if "%OJ_REQUIRE_PREPARED_TOOLS%"=="1" (echo opus_job_head: refused, PC_PREPARED_TOOLS_VERSION is required when OJ_REQUIRE_PREPARED_TOOLS=1 & exit /b 2)
+if not defined OJ_TLV set "OJ_TOOLS_SOURCE=current.txt"
 if not defined OJ_TLV if exist "%OJ_VT%\tools_live\current.txt" set /p OJ_TLV=<"%OJ_VT%\tools_live\current.txt"
 if not defined OJ_TLV (echo opus_job_head: refused, no tools_live\current.txt & exit /b 2)
 set "PC_PREPARED_TOOLS_VERSION=%OJ_TLV%"
@@ -126,6 +132,8 @@ call :oj_disk_guard disk_guard setup
 if errorlevel 1 (call "%JW%" end & exit /b 1)
 powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" hashes "%OJ_OUT%\real_options_before.txt" >> "%OJ_ST%" 2>&1
 if errorlevel 1 (call :oj_disk_release & call "%JW%" fail "could not hash Ryan's real options" & call "%JW%" end & exit /b 1)
+if "%OJ_PRE%"=="0" if defined OJ_GAME_SHA powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" provenance init "%OJ_OUT%\tools_provenance.json" "%OJ_GAME_SHA%" "%OJ_JOB%" >> "%OJ_ST%" 2>&1
+if "%OJ_PRE%"=="0" if defined OJ_GAME_SHA if errorlevel 1 (call :oj_disk_release & call "%JW%" fail "could not record verified wrapper provenance" & call "%JW%" end & exit /b 1)
 >> "%OJ_ST%" echo profile: every Godot start gets a throwaway profile from the watchdog
 if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SHARED_WORLD%"=="0" set "VS_WORLD_CACHE="
 if "%OJ_TEMPLATE_DEFAULTS%"=="1" if "%OJ_SLOTS%"=="0" set "VS_WORLD_CACHE="
@@ -299,3 +307,9 @@ if defined OJ_WAIT if errorlevel 1 (>> "%OJ_RELAY_LOG%" echo checkouts: the rela
 if "%JW_ATTEMPT_LEASE_ACTIVE%"=="1" call "%JW%" release-lease
 set "JW_KEEP_ATTEMPT_LEASE="
 exit /b %OJ_RC%
+
+rem ------------------------------------------------------------------ provenance <stamp|verify> ...
+:oj_provenance
+set "OJ_PS=%~dp0opus_job_head.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%OJ_PS%" provenance "%~2" "%~3" "%~4" "%~5"
+exit /b %ERRORLEVEL%

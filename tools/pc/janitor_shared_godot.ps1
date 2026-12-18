@@ -1,14 +1,22 @@
-# Only the cache namespace made by the bench and watchdog is eligible. Queue pins keep their seed past the grace period.
+# Only the cache namespace made by the bench and watchdog is eligible.
+# Retention policy (issues 3398, 4085): unpinned import/render/stage and non-current fleet caches expire after 24 hours
+# idle when no active slot lock is held; mirror main, all queue/queue_b pins (root, running, parallel, parked, dispatch,
+# prepare), and the active fleet-* matching live build/godot stay protected indefinitely.
 . (Join-Path $PSScriptRoot 'shared_godot_import.ps1')
 
 function Get-QueuedSharedGodotPins($root, $mirror) {
   $pins = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
   if ($mirror -and [IO.Directory]::Exists($mirror)) {
-    $main = & git "--git-dir=$mirror" rev-parse --verify --quiet refs/heads/main
-    if ($LASTEXITCODE -ne 0) { throw 'could not verify main in the mirror' }
+    # Issue 4085: call git.exe directly (CommandType Application) so runner_common.ps1's function Git never shadows git.
+    $gitApp = Get-SharedGodotGitExe
+    $main = (& $gitApp "--git-dir=$mirror" rev-parse --verify --quiet refs/heads/main | Select-Object -Last 1)
+    if ($LASTEXITCODE -ne 0 -or $main -cnotmatch '\A[0-9a-f]{40}\z') { throw 'could not verify main in the mirror' }
     $null = $pins.Add($main)
   }
-  foreach ($sub in 'queue', 'queue/running', 'queue/parallel') {
+  foreach ($sub in @(
+      'queue', 'queue/running', 'queue/parallel', 'queue/parked', 'queue/dispatch', 'queue/prepare',
+      'queue_b', 'queue_b/running', 'queue_b/parallel', 'queue_b/parked', 'queue_b/dispatch', 'queue_b/prepare'
+    )) {
     $path = Assert-PayloadPath $root $sub
     if (-not [IO.Directory]::Exists($path)) { continue }
     foreach ($batch in [IO.DirectoryInfo]::new($path).EnumerateFiles('*.bat')) {
@@ -20,17 +28,68 @@ function Get-QueuedSharedGodotPins($root, $mirror) {
   return ,$pins
 }
 
+function Assert-NoActiveSlotLocks($slotsRoot, $dryRun = $false) {
+  if (-not $slotsRoot -or -not [IO.Directory]::Exists($slotsRoot)) { return }
+  $slotsInfo = [IO.DirectoryInfo]::new($slotsRoot)
+  if ($slotsInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked slots root: $slotsRoot" }
+  foreach ($slot in $slotsInfo.EnumerateDirectories()) {
+    if ($slot.Name -cnotmatch '\Aslot_(?:gpu_[0-9]+|cpu)\z') { continue }
+    if ($slot.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "linked slot: $($slot.FullName)" }
+    foreach ($lockName in @('.slot-lease', '.slot-reset')) {
+      $lp = Join-Path $slot.FullName $lockName
+      if (-not [IO.File]::Exists($lp)) { continue }
+      $fs = $null
+      try {
+        # Dry runs probe read-only with ReadWrite share so they detect active FileShare.None leases without blocking live slots.
+        if ($dryRun) { $fs = [IO.File]::Open($lp, 'Open', 'Read', 'ReadWrite') }
+        else { $fs = [IO.File]::Open($lp, 'Open', 'ReadWrite', 'None') }
+      }
+      catch { throw "active slot lock held on $($slot.Name)/$lockName" }
+      finally { if ($fs) { $fs.Dispose() } }
+    }
+  }
+}
+
+function Remove-SharedGodotDirAtomic($dir, $pool, $root) {
+  if ($dir.Name -cmatch '\A\.deleting-[0-9a-f]{32}\z') {
+    Remove-CleanupDirectory $dir $root
+    return
+  }
+  $quarantine = Join-Path $pool ('.deleting-' + [guid]::NewGuid().ToString('N'))
+  [IO.Directory]::Move($dir.FullName, $quarantine)
+  Remove-CleanupDirectory (Get-Item -LiteralPath $quarantine -Force) $root
+}
+
 function Clear-SharedGodotCache($root, $mirror, $now, $dryRun) {
   $gate = $null
   try {
     $pool = Get-SharedImportRoot $root
     if (-not [IO.Directory]::Exists($pool)) { return }
+    Assert-NoActiveSlotLocks (Assert-PayloadPath $root 'slots') $dryRun
     $lockPath = Assert-PayloadPath $pool '.lock'
     if (-not $dryRun) { $gate = Open-PayloadLock $pool 0 }
     elseif ([IO.File]::Exists($lockPath)) { $gate = [IO.File]::Open($lockPath, 'Open', 'Read', 'None') }
     $pins = Get-QueuedSharedGodotPins $root $mirror
     $fleet = Get-SharedFleetIdentity (Assert-PayloadPath $root 'build/godot')
+    $hasGpuStep = [bool](Get-Command Step-JanitorGpu -ErrorAction SilentlyContinue)
     foreach ($dir in [IO.DirectoryInfo]::new($pool).EnumerateDirectories()) {
+      if ($hasGpuStep) { Step-JanitorGpu }
+      if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+      if ($dir.Name -cmatch '\A\.deleting-[0-9a-f]{32}\z') {
+        try {
+          if (Get-BoardKeepReason $dir.FullName) { continue }
+          if (Cleanup-Paused $root) { return }
+          $stats = Measure-CleanupDirectory $dir -Snapshot:(-not $dryRun)
+          if (-not $dryRun) {
+            Assert-NoActiveSlotLocks (Assert-PayloadPath $root 'slots') $false
+            Assert-NoProcessUses $dir (Get-CommandLines)
+            Remove-CleanupDirectory $dir $root
+          }
+          Add-WouldFree $stats
+          Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) interrupted shared Godot delete $($dir.Name): $(Format-CleanupSize $stats)"
+        } catch { Log "kept interrupted shared Godot delete $($dir.Name): $($_.Exception.Message)" }
+        continue
+      }
       if ($dir.Name -cnotmatch '\A(?:(?:import|render|stage)-([0-9a-f]{40})-[0-9a-f]{32,64}|fleet-(?:[0-9a-f]{64}|stage-[0-9a-f]{32}))\z') { continue }
       $pin = $Matches[1]
       if ($dir.LastWriteTimeUtc -gt $now.AddDays(-1)) { continue }
@@ -42,12 +101,15 @@ function Clear-SharedGodotCache($root, $mirror, $now, $dryRun) {
         $stats = Measure-CleanupDirectory $dir -Snapshot:(-not $dryRun)
         if ($stats.Latest -gt $now.AddDays(-1)) { continue }
         if (-not $dryRun) {
+          Assert-NoActiveSlotLocks (Assert-PayloadPath $root 'slots') $false
           Assert-NoProcessUses $dir (Get-CommandLines)
           Assert-CleanupSnapshot $dir $stats
           if ($pin -and ((Get-QueuedSharedGodotPins $root $mirror) | Where-Object { $pin.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })) { continue }
+          $liveFleet = Get-SharedFleetIdentity (Assert-PayloadPath $root 'build/godot')
+          if ($liveFleet -and $dir.Name -ceq "fleet-$liveFleet") { continue }
           $script:boardKeep = Read-JanitorKeepList
           if (Get-BoardKeepReason $dir.FullName) { continue }
-          Remove-CleanupDirectory $dir $root
+          Remove-SharedGodotDirAtomic $dir $pool $root
         }
         Add-WouldFree $stats
         Log "$(if ($dryRun) { 'would remove' } else { 'removed' }) shared Godot cache $($dir.Name): $(Format-CleanupSize $stats)"

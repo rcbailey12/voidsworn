@@ -39,7 +39,8 @@ function Open-SharedRenderDisk($root, $exe, $output, $shape) {
     throw 'render receipt needs a results folder under the PC root outside scratch'
   }
   $pool = Get-SharedImportRoot $root
-  $pin = & git -C $project rev-parse HEAD
+  $gitApp = Get-SharedGodotGitExe
+  $pin = & $gitApp -C $project rev-parse HEAD | Select-Object -Last 1
   if ($LASTEXITCODE -ne 0 -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'render receipt needs an exact pin' }
   $compat = Get-SharedGodotHash ((Get-SharedGodotEngineHash $exe) + $shape)
   $dir = Assert-PayloadPath $pool "render-$pin-$compat"
