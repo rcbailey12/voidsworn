@@ -11,7 +11,7 @@ extends Node
 #   music.set_intensity(x)                            # 0..1, any time in battle (or music.feed(stats) once per activation)
 #   music.victory() / music.defeat()                  # stings; the battle layers fade out under them
 #   music.stop(2.0)
-# Everything is data in music.json (tracks, gains, which faction gets which flavour); tracks live in godot/music/tracks/.
+# music.json and stem_pairs.json select tracks and gains. Audio files live in godot/music/tracks/.
 # Missing files are skipped quietly, so the game runs with no music at all.
 
 signal sting_finished(kind: String)
@@ -54,6 +54,7 @@ var _after_sting := ""
 var _boss := false
 var _stem_pair := false
 var _stem_pairs := {}
+var _title_loop := ""
 var _map_loops := {}
 var _gain_overrides := {}
 var _accents := {}
@@ -74,6 +75,7 @@ func _ready() -> void:
 		var stems = JSON.parse_string(FileAccess.get_file_as_string(STEM_MANIFEST))
 		if stems is Dictionary:
 			_stem_pairs = stems.get("pairs", {})
+			_title_loop = str(stems.get("title_loop", ""))
 			_map_loops = stems.get("map_loops", {})
 			_gain_overrides = stems.get("gain_overrides_db", {})
 			var tracks: Dictionary = man.get("tracks", {})
@@ -200,7 +202,10 @@ func _slot(path: Array) -> String:
 # ---------- title and map ----------
 
 func play_title() -> void:
-	_play_single(_slot(["title"]), "title")
+	var id := _title_loop
+	if id == "" or _stream(id, true) == null:
+		id = _slot(["title"])
+	_play_single(id, "title")
 
 
 func play_map(sector := 1) -> void:
@@ -213,10 +218,13 @@ func play_map(sector := 1) -> void:
 	_play_single(id, "map")
 
 
-# Issue 1217: the faction desk plays the picked faction's own theme (its fac_* track: the intense layer, else the calm
-# layer, else the bed) as one loop, crossfaded like a map change. Unknown factions, or a faction with no track, keep the
-# title music. Leaving the desk calls play_title() or play_map() as usual.
+# The Faction Desk previews the full mix, or the only stem in a single-track entry.
+# Only factions without a pair use fac_* themes. An unavailable preview returns to the title loop.
 func faction_preview_id(fac: String) -> String:
+	var pair = _stem_pairs.get(fac)
+	if pair is Array and not pair.is_empty():
+		var id := str(pair[1] if pair.size() >= 2 else pair[0])
+		return id if not _track(id).is_empty() and _stream(id, true) != null else ""
 	var fl := _flavour(fac)
 	for slot in ["intense", "calm", "bed"]:
 		if fl.has(slot):

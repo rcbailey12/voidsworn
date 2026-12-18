@@ -6,6 +6,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # checking the layer volumes move the right way. Prints MUSIC CHECK PASS or FAIL with the reasons.
 
 const Player := preload("res://music/music_player.gd")
+const TITLE_LOOP := "title_hollow_sun_3525"
 
 var fails: Array = []
 
@@ -61,7 +62,10 @@ func _run() -> void:
 	_ok(absf(AudioServer.get_bus_volume_db(mb) - linear_to_db(pow(0.7, 1.6))) < 0.05 and not AudioServer.is_bus_mute(mb), "master Volume 1.0 leaves the music as tuned")
 	m.call("play_title")
 	_step(m, 4.0)
-	_ok(String(m.call("state")["mode"]) == "title", "title mode")
+	_check_single(m, "title", TITLE_LOOP)
+	var title := m.call("_stream", TITLE_LOOP, true) as AudioStreamOggVorbis
+	_ok(title != null and title.loop_offset == 0.0 and absf(title.get_length() - 73.364) < 1.0 / 48000.0
+		and m.get("_single_db") == 0.0, "Take A loops from zero at its mastered level")
 	m.call("play_map", 1)
 	_step(m, 4.0)
 	var st: Dictionary = m.call("state")
@@ -78,6 +82,16 @@ func _run() -> void:
 	var stem_by_faction := {"": "sunward_stemloop", "voidsworn": "sunward_stemloop",
 		"chorus": "chorus_loop_a", "ithar": "glasswright_combo2", "hegemony": "directorate_2485",
 		"corsair": "hullbreaker_2485", "deathless": "eclipse_2485"}
+	for fac in stem_by_faction:
+		if fac == "":
+			continue
+		var full: String = stem_by_faction[fac] + "_full"
+		_ok(m.call("faction_preview_id", fac) == full, "%s previews %s" % [fac, full])
+		m.call("play_faction_preview", fac)
+		_check_single(m, "preview", full)
+	_ok(m.call("faction_preview_id", "nobody") == "", "unknown faction has no preview")
+	m.call("play_faction_preview", "nobody")
+	_check_single(m, "title", TITLE_LOOP)
 	for fac in ["", "voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
 		m.call("play_battle", "voidsworn", fac)
 		_step(m, 3.0)
@@ -119,7 +133,6 @@ func _run() -> void:
 		var boss_bed: AudioStreamPlayer = m.get("_bed")
 		_ok(boss_bed.stream != null and boss_bed.stream == m.call("_stream", "fac_chorus", true),
 			"Chorus boss keeps the legacy faction bed")
-	_ok(m.call("faction_preview_id", "chorus") == "fac_chorus", "Chorus faction preview keeps its theme")
 	m.call("feed", {"close": 6, "shots": 14, "hull": 0.5, "flagship": 0.4, "mine": 5, "enemy": 6, "boss": true})
 	_step(m, 8.0)
 	_ok(float(m.call("state")["hot_db"]) > -12.0, "boss intense layer up under heavy fire")
@@ -162,6 +175,14 @@ func _run() -> void:
 	m.free()
 	print("MUSIC CHECK ", "PASS" if fails.is_empty() else "FAIL (%d)" % fails.size())
 	quit(0 if fails.is_empty() else 1)
+
+
+func _check_single(m: Node, mode: String, id: String) -> void:
+	var state: Dictionary = m.call("state")
+	var p: AudioStreamPlayer = m.get("_single")
+	_ok(state["mode"] == mode and state["single"] == id and p != null and p.playing
+		and p.stream is AudioStreamOggVorbis and p.stream == m.call("_stream", id, true) and p.stream.loop,
+		"%s loops %s (got %s)" % [mode, id, state["single"]])
 
 
 func _check_pair(m: Node, tracks: Dictionary, stem: String) -> void:
@@ -235,5 +256,17 @@ func _check_2485_missing_files() -> void:
 	_ok((man["map"]["2"] as Array).has(single) and mp is AudioStreamPlayer and (mp as AudioStreamPlayer).playing
 		and (mp as AudioStreamPlayer).stream == f.call("_stream", single, true),
 		"missing map file: sector 2 plays its legacy track (%s)" % single)
+	# Issue 3525: a broken preview returns to the title. Only an absent pair uses the legacy theme.
+	pairs["chorus"] = ["chorus_loop_a_calm"]
+	_ok(f.call("faction_preview_id", "chorus") == "chorus_loop_a_calm", "a single stem previews on its own")
+	pairs["chorus"].append("boss_gone_full")
+	_ok(f.call("faction_preview_id", "chorus") == "", "missing preview file skips the broken pair")
+	f.call("play_faction_preview", "chorus")
+	_check_single(f, "title", TITLE_LOOP)
+	tracks["title_gone"] = gone
+	for id in ["title_gone", ""]:
+		f.set("_title_loop", id)
+		f.call("play_title")
+		_check_single(f, "title", "title_war")
 	f.call("release")
 	f.free()

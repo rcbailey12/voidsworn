@@ -120,6 +120,12 @@
    "loop_from": 0.0,
    "sec": 69.6
   },
+  "title_hollow_sun_3525": {
+   "file": "title_hollow_sun_3525.ogg",
+   "gain_db": 0.0,
+   "loop_from": 0.0,
+   "sec": 73.364
+  },
   "map_s1_2485": {
    "file": "map_s1_2485.ogg",
    "gain_db": -3.1,
@@ -139,6 +145,7 @@
    "sec": 50.909083333333335
   }
  },
+ "title_loop": "title_hollow_sun_3525",
  "map_loops": {
   "1": "map_s1_2485",
   "2": "map_s2_2485",

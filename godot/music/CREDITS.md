@@ -327,3 +327,9 @@ Spring Spring fanfares including `sting_fanfare` were removed). All three come f
 - 48 kHz stereo Vorbis quality 4 with a `-5.0 dB` gain override in `godot/music/stem_pairs.json` (targets -21 LUFS alongside
   the battle and map music, issue 2659). The same ElevenLabs paid self-serve indie game music terms apply. No attribution is
   required.
+
+## Issue 3525 title theme (Dec 17 2026)
+
+Ryan picked Take A, `title_hollow_sun_anthem_t1`, from the ElevenLabs `music_v2` title themes.
+`title_hollow_sun_3525.ogg` is the 73.364 s, 48 kHz stereo Vorbis master with an equal-power loop seam.
+It plays at -21 LUFS with no extra gain. War Theme (ver 2) remains the fallback.
