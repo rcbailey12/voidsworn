@@ -29,10 +29,11 @@ update their decision, or is it just there for the sake of being there?" Name th
   `Kit.cmd_box`). Readouts sit as bare type or in a `Kit.recess` trough, with no rim, chevron or hover change. An order
   that cannot be given now stays in place, muted, with its cooldown where it applies.
 - **One gesture, one meaning, on every screen.** A second click on what you just picked commits it (the planned hex or a
-  picked enemy, 9.17a); a double-click on a map stop flies there (R424); Enter plays the primary; Esc steps back one
-  layer (the pinned card closes before the plan clears, issue 4054). An order's key and its click do the same thing, and
-  the key shows as a keycap pill beside its words (`Kit.keycap`, `Kit.key_hint`). The game is mouse and keyboard only
-  (9.16).
+  picked enemy, 9.17a); a double-click on a map stop flies there (R424); on menus and dialogs Enter presses the focused
+  control (9.16, `front_end_test.gd`), and Enter plays the primary only on a screen that binds it, as battle does for the
+  commit; Esc steps back one layer (the pinned card closes before the plan clears, issue 4054). An order's key and its
+  click do the same thing, and the key shows as a keycap pill beside its words (`Kit.keycap`, `Kit.key_hint`). The game
+  is mouse and keyboard only (9.16).
 
 ## Say less, show more
 
@@ -45,9 +46,10 @@ update their decision, or is it just there for the sake of being there?" Name th
 - **An icon carries meaning a word cannot fit** (an arc glyph, the Brace shield glyph, a section on the silhouette), drawn
   at `Kit.ICON_STROKE`. A heading stands on its type alone.
 - **Copy is plain game words.** A live action panel holds the status line and the action; teaching lives in How to play,
-  Help and hovers. Write short sentences in sentence case, every figure from `godot/rules`. Cut hype and filler
-  (`unleash`, `seamless`, `epic`, `Let's`), exclamation marks, and a second sentence that restates the first. Big
-  Shoulders Display is for names in capitals only, never a sentence (screens.md section 2).
+  Help and hovers. Write short sentences in sentence case, every figure read from its authoritative source
+  (`godot/rules` for game figures, the saved profile for Career totals), never recomputed in the UI. Cut hype and
+  filler (`unleash`, `seamless`, `epic`, `Let's`), exclamation marks, and a second sentence that restates the first.
+  Big Shoulders Display is for names in capitals only, never a sentence (screens.md section 2).
 - **Colour by meaning, through `Kit.colour`.** `act` (ember) marks the next action and what it acts on, with one ember
   primary per screen; `danger` is low hull and losses; `hunter` is the Hunter only; `shield` is shields only; `progress`
   is unlock progress. Everything else is the three text strengths (`text`, `text_quiet`, `text_dim`) on the kit's
@@ -77,8 +79,8 @@ update their decision, or is it just there for the sake of being there?" Name th
 
 ## Pre-PR audit and polish
 
-Run these steps on every UI change, in order. Done when every touched state is graded at both scales, no P0 or P1 is
-open, the checks pass with no `SCRIPT ERROR`, and the pictures you graded are linked in the PR.
+Run these steps on every UI change, in order. Done when every touched state is graded at both scales, no in-scope P0
+or P1 is open, the checks pass with no `SCRIPT ERROR`, and the pictures you graded are linked in the PR.
 
 1. **Decision.** Write the screen's decision in one sentence and rank every finding against it.
 2. **Walk.** Grade every state the change touches (plain, busy, hover, pinned, disabled, damaged, the longest name, the
@@ -92,11 +94,14 @@ open, the checks pass with no `SCRIPT ERROR`, and the pictures you graded are li
      scale or a stray weight; a decorative icon; a noisy secondary label.
    - **P3, polish**: hover and press clarity; a crisp focus ring on every focusable control (`UiF2.focus_box`, built
      into the kit buttons); keycaps on one line; balanced space.
-3. **Fix** every P0 and P1 in this PR. Fix the P2 and P3 items inside your Deliver to and list the rest in the PR body.
+3. **Fix** inside your job's Deliver to only; a read-only brief fixes nothing (RULEBOOK 2.12). Fix every in-scope P0 and
+   P1 in this PR, fix the in-scope P2 and P3 items, and list the rest in the PR body. A P0 or P1 outside your scope goes
+   to the Board as a blocker, not into your diff.
 4. **Checks.** Run the screen's headless check and confirm it covers Normal (1.0) and Larger (1.3) at 1920x1080; add the
-   Larger case where it is missing. Run Godot on a private profile, never Ryan's own (`docs/playbooks/pc.md`;
-   `tools/pc/tmo.bat` for an ad hoc launch), and read the log for `SCRIPT ERROR`: exit code 0 proves nothing
-   (godot-verify). Also run `contrib/opus/tools/ui_spec_tests.js` (the 17 px floor on every size literal).
+   Larger case where it is missing and the check file is inside your Deliver to, or report the gap to the Board. Run
+   Godot on a private profile, never Ryan's own (`docs/playbooks/pc.md`; `tools/pc/tmo.bat` for an ad hoc launch), and
+   read the log for `SCRIPT ERROR`: exit code 0 proves nothing (godot-verify). Also run
+   `contrib/opus/tools/ui_spec_tests.js` (the 17 px floor on every size literal).
 
    | Screen | Check: `godot --headless --path godot --script res://<path>` |
    | --- | --- |
