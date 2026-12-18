@@ -57,10 +57,12 @@ to check the defaults, old saves and map previews.
 
 The eight admiral changes in issue 4049 also apply to Mastery I, which replaces the base doctrine. Issue 4076 later
 reworked Red Wake and Mending Throng at both levels (see "Chorus and Eclipse pass" below).
-Nine-Weld keeps his speed with a 5% damage bonus. Vorn adds damage
+In that earlier issue 4049 pass, Nine-Weld kept his speed with a 5% damage bonus. Vorn adds damage
 and shields. Maren gains protection in formation and deals extra weapon damage even after moving. Mott adds
-wing and weapon damage. Brin gains stronger shields, recharge and weapon damage. Seveth gains hull, a stronger
-brace and 24 counterfire damage.
+wing and weapon damage. Brin gains stronger shields, recharge and weapon damage. Seveth gained hull, a stronger
+brace and 24 counterfire damage. Those Nine-Weld and Seveth figures are the issue 4049 base doctrine values. Issue 3765
+has since raised them (next paragraph), and on main Mastery I gives Nine-Weld a 10% damage bonus and Seveth 35
+counterfire damage.
 
 Issue 3765 updated the base bonuses to +8% damage for Nine-Weld (`grax`), 28 counterfire damage, +15% hull
 and +10% ship weapon damage for Seveth (`khepra`), and +25% wing damage and +10% shields for Reyes.
@@ -76,7 +78,10 @@ rows with the result. Use firing evidence from the arm that received the ability
 Issue 4076 cuts the Chorus economy, lifts the Eclipse economy and early Veteran survival, and reworks two Chorus
 admirals. Both tables carry every number below. `HULLS.cost` already includes the shop multiplier (`SHOP_DISCOUNT`),
 rounded to the nearest 5, so change each variant with its base hull. Keep `val` and the `FAC_PRICE` class ladder, so
-prizes, scrap, ransom, strip value, Cinder Line prices and core cost stay the same for every faction.
+ordinary hull valuations, prize scrap, ransom, strip value and Cinder Line prices stay the same for every faction.
+Eclipse core recovery (`LATE_SHOP.core`) does change: it drops from 20% to 15% of `val`. A Flare (`val` 225) now costs
+34 to restore from its core instead of 45 (before market modifiers), and the resale cap on a regrown Flare drops from
+45 to 34 with it, while its ordinary scrap stays 79.
 
 | Change | Before | After | Why |
 |---|---|---|---|
