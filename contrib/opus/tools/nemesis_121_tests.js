@@ -1,6 +1,6 @@
 // Issue #121 (Nemesis redesign 2): meetings, the run clock, adaptation and lessons per commander, and NEM_VOICE.
 // Proves the #201 check pack for issue 121 (contrib/muse/reviews/nemesis_checks_2026_11/legs/rey_blind.md as amended by synthesis.md
-// section 3) on the live browser code. The Godot twin is proven by the same flows in godot/campaign/test/nem_scenarios.gd (section 15
+// section 3) on the live browser code. The Godot twin is proven by the same flows in godot/campaign/test/hunter_scenarios.gd (section 15
 // onward, compared line by line with node/nem_scenarios.js) and by the per-commander clash fixtures (nemesis_clash_tests.js).
 //   node contrib/opus/tools/nemesis_121_tests.js
 'use strict';

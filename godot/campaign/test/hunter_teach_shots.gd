@@ -1,8 +1,8 @@
 # Issue #24, progression step 7: screenshots for the review.
-#   godot --path godot --resolution 1920x1080 --script res://campaign/test/nemesis_teach_shots.gd -- <out dir>
+#   godot --path godot --resolution 1920x1080 --script res://campaign/test/hunter_teach_shots.gd -- <out dir>
 # Two states, same seed and run each time:
-#   map_certain   sector I map: the assigned hunter named, the once-per-sector meeting called certain, the "Nemesis meeting" tags
-#   debrief_lesson the run-end debrief after losing that meeting: the Nemesis lesson row, recorded against the commander who fought it
+#   map_certain   sector I map: the assigned hunter named, the once-per-sector meeting called certain, the "Hunter meeting" tags
+#   debrief_lesson the run-end debrief after losing that meeting: the Hunter lesson row, recorded against the commander who fought it
 extends SceneTree
 const PG := preload("res://render/placeholder_guard.gd")
 const CampaignScript = preload("res://campaign/campaign.gd")
@@ -14,13 +14,13 @@ var dir := ""
 
 func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
-	dir = a[0] if a.size() > 0 else "user://nemesis_teach_shots"
+	dir = a[0] if a.size() > 0 else "user://hunter_teach_shots"
 	DirAccess.make_dir_recursive_absolute(dir)
 	C = CampaignScript.new()
 	var err = C.load_tables()
 	if err != "":
 		printerr(err); quit(1); return
-	C.save_path = "user://nemesis_teach_shots_save.json"
+	C.save_path = "user://hunter_teach_shots_save.json"
 	ui = UIScript.new(); root.add_child(ui); ui.bind(C)
 	_run()
 
@@ -78,13 +78,13 @@ func _run() -> void:
 	C.picked_faction = "voidsworn"; C.picked_admiral = "vex"
 	C.titleScreen(); C.act("newRunScreen"); C.act("pickFaction", "voidsworn")
 	C.act("startRun"); C.act("pickAspect", C.W["aspOffer"][0]); C.act("closeModal"); await _frames(4)
-	C.RUN["nemAssign"] = ["hegemony", "corsair", "ithar"]; C.RUN["nems"] = {}; C.RUN["nem"] = null
-	C.RUN["nemClock"] = 0; C.RUN["nemStrike"] = false; C.RUN["sector"] = 1; C.nemActive()
+	C.RUN["hunterAssign"] = ["hegemony", "corsair", "ithar"]; C.RUN["hunters"] = {}; C.RUN["hunter"] = null
+	C.RUN["hunterClock"] = 0; C.RUN["hunterStrike"] = false; C.RUN["sector"] = 1; C.hunterActive()
 	C.mapScreen()
 	await _shot("map_certain", "You will meet", true)
 	# lose the meeting: the commander stays the sector's assigned hunter, and the loss teaches one weakness on him
-	C.nemAfterBattle("loss", false, {})
+	C.hunterAfterBattle("loss", false, {})
 	C.endRun(false, false)
 	await _shot("debrief_lesson", "Hunter lesson", false)
-	print("nemesis teach shots done")
+	print("hunter teach shots done")
 	PG.finish(0)

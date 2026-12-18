@@ -414,7 +414,7 @@ func _test_group2_filters_leaks_and_medals() -> void:
 	var med_doc = JSON.parse_string(FileAccess.get_file_as_string("res://story/data/medals.json"))
 	var hs_glyph := ""
 	for m in med_doc["medals"]:
-		if m.get("id") == "nemesis_slain":
+		if m.get("id") == "hunter_slain":
 			hs_glyph = str(m.get("glyph", ""))
 	check(hs_glyph == "H", "Group 2: medals.json Hunter Slain glyph is H (got '%s')" % hs_glyph)
 
@@ -471,7 +471,7 @@ func _inspect(path: String) -> void:
 			var value = raw.substr(1, raw.length() - 2)
 			if line.substr(token.get_end()).strip_edges().begins_with(":"): continue
 			# The developer command line uses raw ids for its flags, state format and tags.
-			if path == "res://rules/sim/text_playtest.gd" and (value.begins_with("  start   --state") or value in ["voidsworn-text-playtest", " [NEMESIS]"]): continue
+			if path == "res://rules/sim/text_playtest.gd" and (value.begins_with("  start   --state") or value == "voidsworn-text-playtest"): continue
 			if _leak(value, sink.search(line.left(token.get_start())) != null):
 				check(false, "%s:%d: %s" % [path, line_no, value.left(100)])
 

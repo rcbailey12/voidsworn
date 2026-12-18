@@ -63,8 +63,8 @@ func _prep_event_node(c: CampaignScript, col: int, ev_id := "") -> Dictionary:
 	n.erase("evId")
 	n.erase("evState")
 	n.erase("evFight")
-	n.erase("nemEvent")
-	n.erase("nemCleared")
+	n.erase("hunterEvent")
+	n.erase("hunterCleared")
 	if ev_id != "":
 		n["evId"] = ev_id
 	c.RUN["pos"] = n["id"]
@@ -79,8 +79,8 @@ func _step_stop(c: CampaignScript, col: int, kind := "event") -> Dictionary:
 	n.erase("evId")
 	n.erase("evState")
 	n.erase("evFight")
-	n.erase("nemEvent")
-	n.erase("nemCleared")
+	n.erase("hunterEvent")
+	n.erase("hunterCleared")
 	c.RUN["pos"] = n["id"]
 	c.RUN["curNode"] = n["id"]
 	c._tick_event_queue("%d:%s" % [int(c.RUN["sector"]), str(n["id"])])
@@ -161,14 +161,14 @@ func _test_chain_1_tender_and_save_reload() -> void:
 		elif branch[1] == "logs":
 			_check(float(cb.RUN["credits"]) == cred0 + 40.0, "Chain 1B logs pays +40 credits + intel")
 
-	# Strip branch on chain_tender_1: immediate relic + nemClock +1, no queue entry
+	# Strip branch on chain_tender_1: immediate relic + hunterClock +1, no queue entry
 	var cs := _fresh_campaign("voidsworn", "vex", 16529)
 	var ns := _prep_event_node(cs, 0, "chain_tender_1")
 	cs.eventScreen(ns)
-	var clk0 := cs.nemClockGet()
+	var clk0 := cs.hunterClockGet()
 	var r0: int = cs.RUN["relics"].size()
 	cs.ACT_eventChoice("1")
-	_check(cs.RUN["relics"].size() == r0 + 1 and cs.nemClockGet() >= clk0 + 1.0 and cs.RUN["eventQueue"].is_empty(),
+	_check(cs.RUN["relics"].size() == r0 + 1 and cs.hunterClockGet() >= clk0 + 1.0 and cs.RUN["eventQueue"].is_empty(),
 		"Chain 1A strip grants relic, advances hunter clock, and ends chain")
 
 
@@ -265,11 +265,11 @@ func _test_chain_3_chart() -> void:
 	# Take at gunpoint + skim branch (with Chorus biomass adaptation)
 	var ch := _fresh_campaign("chorus", "matriarch", 16542)
 	var bio0 := float(ch.RUN["bio"])
-	var clk0 := ch.nemClockGet()
+	var clk0 := ch.hunterClockGet()
 	var cn0 := _prep_event_node(ch, 0, "chain_chart_1")
 	ch.eventScreen(cn0)
 	ch.ACT_eventChoice("1") # take at gunpoint
-	_check(ch.nemClockGet() >= clk0 + 1.0 and ch.RUN["eventQueue"].size() == 1,
+	_check(ch.hunterClockGet() >= clk0 + 1.0 and ch.RUN["eventQueue"].size() == 1,
 		"Chart 1 gunpoint advances hunter clock and queues chain_chart_2")
 	var cn1 := _step_stop(ch, 1, "event")
 	ch.eventScreen(cn1)
@@ -797,16 +797,16 @@ func _test_ui_modal_chips_and_prose() -> void:
 
 		var broker := c._event_for_faction(c._event_by_id("broker"))
 		var buy: Dictionary = broker["o"][0]
-		var nem: Dictionary = c.ensureNemesis()
-		nem["revealed"] = []
-		var revealed_before: Array = nem["revealed"].duplicate(true)
+		var hunter: Dictionary = c.ensureHunter()
+		hunter["revealed"] = []
+		var revealed_before: Array = hunter["revealed"].duplicate(true)
 		var run_before: Dictionary = c.RUN.duplicate(true)
 		var before := c.save_text()
-		_check(c.eventOptOk(buy) and c.nemUnrevealed() != null, fac + " can buy new intel")
-		_check(nem["revealed"] == revealed_before, fac + " broker preview reveals no intel")
+		_check(c.eventOptOk(buy) and c.hunterUnrevealed() != null, fac + " can buy new intel")
+		_check(hunter["revealed"] == revealed_before, fac + " broker preview reveals no intel")
 		_check(c.RUN == run_before, fac + " broker preview leaves the live run unchanged")
 		_check(c.save_text() == before, fac + " broker preview leaves the checkpoint unchanged")
-		nem["revealed"] = nem["weak"].duplicate()
+		hunter["revealed"] = hunter["weak"].duplicate()
 		var funds := c.hullFunds()
 		c.show_event(broker)
 		await process_frame
@@ -815,7 +815,7 @@ func _test_ui_modal_chips_and_prose() -> void:
 		c.ACT_eventChoice("0")
 		_check(not c.eventOptOk(buy) and c.hullFunds() == funds and broker_text.contains("already know")
 			and not broker_text.contains("hunter weakness"), fac + " exhausted broker explains the lock and charges nothing")
-		var mixed := {"r": {"cred": 40, "nemIntel": 1}}
+		var mixed := {"r": {"cred": 40, "hunterIntel": 1}}
 		var chips: Array = ui._event_outcome_chips(mixed)
 		_check(c.eventOptOk(mixed) and chips.size() == 1 and str(chips[0][0]).contains("40"),
 			fac + " exhausted mixed reward keeps only the payment")

@@ -232,8 +232,8 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
     /rv\.add_child\(sc\)[^\n]*rv\.add_child\(_jump_button\(\)\)/.test(fn('_briefing_column')) &&
     !/_jump_button|\["then"\]/.test(fn('_route_row')), 'routes stay in number order, Route details heads the route block, and Jump stays below the list');
   check(/FleetManifest\.new/.test(cui) && /View\.faction_action\(C\)/.test(fleet) && /C\.act\("factionVerb"/.test(fleet) && !/_action_line|faction_action/.test(fn('_briefing_column')), 'the unchanged faction purchase action lives in FL5 Fleet and refits');
-  check(/GS\.sheet_pips/.test(fn('_route_row')) && /GS\.sheet_pips/.test(fn('_nemesis_block')) && !/persona_d/.test(fn('_nemesis_block')), 'danger and hunt use square pips; the trait sentence stays in the Dossier');
-  check(/View\.routes\(C\)/.test(sec) && /View\.nemesis\(C\)/.test(sec) && /View\.nem_dossier\(C\)/.test(sec) && /View\.sector_notes\(C\)/.test(sec) && /View\.fleet_rows\(C\)/.test(sec) && /View\.purse\(C\)/.test(sec), 'the map screen reads routes, the Nemesis, the sector, the fleet and the purse through the view');
+  check(/GS\.sheet_pips/.test(fn('_route_row')) && /GS\.sheet_pips/.test(fn('_hunter_block')) && !/persona_d/.test(fn('_hunter_block')), 'danger and hunt use square pips; the trait sentence stays in the Dossier');
+  check(/View\.routes\(C\)/.test(sec) && /View\.hunter\(C\)/.test(sec) && /View\.hunter_dossier\(C\)/.test(sec) && /View\.sector_notes\(C\)/.test(sec) && /View\.fleet_rows\(C\)/.test(sec) && /View\.purse\(C\)/.test(sec), 'the map screen reads routes, the Nemesis, the sector, the fleet and the purse through the view');
   check(!/\bR\[|C\.RUN\[|C\.RUN\.get\(|\bR\.get\(/.test(sec), 'the map screen reads no save field by name (everything comes through campaign_view.gd)');
   check(/func _dossier\(/.test(sec) && /func _map_key\(/.test(sec) && /func _slide_over\(/.test(sec), 'the Dossier and the Map key are the two slide-overs');
   check(/"Map detail: "/.test(sec) && /"Tips: "/.test(sec) && /Rival raiders/.test(sec) && /in range\[\/b\]/.test(sec), 'Map detail, Tips, rival raiders and cores in range live in the Map key');
@@ -274,16 +274,16 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
 
   // the view: the functions the screens read through, and the spelling half of the read-only rule (the behaviour half is
   // godot/campaign/test/map_readonly_test.gd)
-  for (const fn of ['header', 'purse', 'admiral', 'fleet_rows', 'hold_count', 'aspect', 'routes', 'stop', 'nemesis', 'nem_dossier', 'sector_notes', 'faction_action', 'run_notes']) check(new RegExp('static func ' + fn + '\\(C').test(view), `campaign_view.gd offers ${fn}() (audit pass 1, finding 12)`);
+  for (const fn of ['header', 'purse', 'admiral', 'fleet_rows', 'hold_count', 'aspect', 'routes', 'stop', 'hunter', 'hunter_dossier', 'sector_notes', 'faction_action', 'run_notes']) check(new RegExp('static func ' + fn + '\\(C').test(view), `campaign_view.gd offers ${fn}() (audit pass 1, finding 12)`);
   const code = t => t.replace(/#.*$/gm, '');
   check(!/\bRUN\[[^\]]*\]\s*=|\.RUN\[[^\]]*\]\s*=/.test(view) && !/C\.act\(/.test(view), 'spelling check: campaign_view.gd assigns to no run field and calls no action');
-  // a call that resolves the commander: nemActive, ensureNemesis, and the rules that fall back to nemActive when they are
-  // given no commander (nemNodeIs(n), nemBeh(), nemPanelData(), nemFull(), nemMeetingLine())
-  const resolvers = /C\.(nemActive|ensureNemesis|nemNodeTag|nemBattleCfg|nemReveal|nemClockAdd|nemStrike)\(|C\.(nemBeh|nemPanelData|nemFull|nemMeetingLine)\(\)|C\.nemNodeIs\([^,()]*\)/;
-  check(!resolvers.test(code(view)) && /C\.nemNodeIs\(n, N\)/.test(view) && /C\.nemPanelData\(N\)/.test(view) && /C\.nemWarnLine\(N\)/.test(view), 'spelling check: campaign_view.gd hands the commander it read (C.nemRead) to the campaign rules and calls none that resolves or creates one');
-  check(!resolvers.test(code(m3)) && !resolvers.test(code(mi)) && !resolvers.test(code(sec)) && /View\.nem\(C\)/.test(cui), 'spelling check: the map, its estimate and the map screen call none of them either');
+  // a call that resolves the commander: hunterActive, ensureHunter, and the rules that fall back to hunterActive when they are
+  // given no commander (hunterNodeIs(n), hunterBeh(), hunterPanelData(), hunterFull(), hunterMeetingLine()). R589 renamed them from nem.
+  const resolvers = /C\.(hunterActive|ensureHunter|hunterNodeTag|hunterBattleCfg|hunterReveal|hunterClockAdd|hunterStrike)\(|C\.(hunterBeh|hunterPanelData|hunterFull|hunterMeetingLine)\(\)|C\.hunterNodeIs\([^,()]*\)/;
+  check(!resolvers.test(code(view)) && /C\.hunterNodeIs\(n, N\)/.test(view) && /C\.hunterPanelData\(N\)/.test(view) && /C\.hunterWarnLine\(N\)/.test(view), 'spelling check: campaign_view.gd hands the commander it read (C.hunterRead) to the campaign rules and calls none that resolves or creates one');
+  check(!resolvers.test(code(m3)) && !resolvers.test(code(mi)) && !resolvers.test(code(sec)) && /View\.hunter_read\(C\)/.test(cui), 'spelling check: the map, its estimate and the map screen call none of them either');
   const cgd = read('godot/campaign/campaign.gd');
-  check(/func nemBeh\(N0 = null\)/.test(cgd) && /func nemNodeIs\(n, N0 = null\)/.test(cgd) && /func nemPanelData\(N0 = null\)/.test(cgd) && /var st = nemBeh\(N\)\.get\("strike"\)/.test(cgd), 'campaign.gd lets a reader pass the commander it already read (nemBeh, nemNodeIs, nemPanelData, nemWarnLine)');
+  check(/func hunterBeh\(N0 = null\)/.test(cgd) && /func hunterNodeIs\(n, N0 = null\)/.test(cgd) && /func hunterPanelData\(N0 = null\)/.test(cgd) && /var st = hunterBeh\(N\)\.get\("strike"\)/.test(cgd), 'campaign.gd lets a reader pass the commander it already read (hunterBeh, hunterNodeIs, hunterPanelData, hunterWarnLine)');
   check(/map_readonly_test\.gd/.test(read('godot/campaign/test/run_campaign_checks.sh')) && fs.existsSync(path.join(ROOT, 'godot/campaign/test/map_readonly_test.gd')), 'the behaviour check of the read-only rule (map_readonly_test.gd) runs with the Nemesis scenarios in CI');
   // report first (Board verdict on finding 12): direct save reads left in the campaign UI, counted, not failed
   const direct = ['godot/ui/campaign/campaign_ui.gd', 'godot/ui/campaign/map3d.gd'].map(f => (read(f).match(/\bR\[|\bC\.RUN\[|C\.RUN\.get\(|\bR\.get\(/g) || []).length);
@@ -340,7 +340,7 @@ check(lows.length >= 3 && lows.every(v => v === 0.35), `every hull-low line is 0
   const lineStyle = read('godot/render/line_style.gd');
   check(/HOVER_RING: Color = LS\.ROLE\["hover"\]/.test(board) && /"hover": Color\(1\.0, 0\.541, 0\.227/.test(lineStyle) && !/0\.78, 0\.96, 0\.23/.test(board + sv + bg + lineStyle), 'the hovered hex and the ring under the ship that is up are ember on the 3D board (lime retired, R191)');
   check(!/#c8f53a|#4fc4ff/.test(bg), 'battle.gd writes no lime and no old shield cyan');
-  check(/"say": say/.test(bg) && /"nem": bool\(tu\.get\("nemesis", false\)\)/.test(bg), 'the activation card carries one short sentence and the target says when it is the Nemesis');
+  check(/"say": say/.test(bg) && /"hunter": bool\(tu\.get\("hunter", false\)\)/.test(bg), 'the activation card carries one short sentence and the target says when it is the Nemesis');
   check(/\["Top-down view: %s \(T\)" % \(/.test(bg) && /\["Controls", "keys"\]/.test(bg) && /"grid":/.test(bg), 'view keys live under Menu and Controls');
   check(/func show_ask\(/.test(hud) && /ledger\.ask = a/.test(hud) && /func _prompt\(/.test(led), 'the issue 529 tree prompt is docked to the turn block');
   check(/headless\|ui\/battle\/test\/ledger_readability_test\.gd\|/.test(read('godot/tools/ci/godot_checks.txt')), 'the readability check is listed in godot/tools/ci/godot_checks.txt');

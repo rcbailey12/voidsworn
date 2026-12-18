@@ -464,7 +464,7 @@ touches and the game never reads. A rules or campaign change edits the Godot fil
 `godot --headless --path godot --script res://rules/tools/reseal_tables.gd`). Keep each table and each of its top-level entries
 on separate lines in authored order. If you merge independent table edits with plain Git, reseal once after the merge
 (issue 2380). CI compares every battle, the 30 seeded campaign
-runs and the Hunter scenarios (code prefix `nem_`, R575) byte for byte with the reviewed saved Godot results in the repo, beside the cache on/off safety
+runs and the Hunter scenarios (code prefix `hunter_`, R575 and R589) byte for byte with the reviewed saved Godot results in the repo, beside the cache on/off safety
 net; a pull request that changes them updates the saved results in the same pull request (`godot/rules/test/saved/README.md`,
 `node godot/campaign/test/node/saved_campaign.js update`) and says why each changed battle or run moved. The ship pipeline reads
 weapon lists and hull entries from the Godot rules table (`tools/recipe/gamedata.py`, issue 1667, R422).
@@ -916,15 +916,15 @@ Battle 1's open strip", Board thread card). Id: R366. Job: issue 1393.
 
 
 11.8 **Retreat returns the fleet to the stop it came from; the fight stays on the map, and the 10% hull cost stays.** A
-retreat never completes the node or clears a Nemesis meeting. Why: an independent audit (Nov 21, F-05) found a round-1
-retreat skipped any non-boss fight for 10% hull and could lock out Nemesis-held service stops. This is a Godot rule (3.1).
+retreat never completes the node or clears a Hunter meeting. Why: an independent audit (Nov 21, F-05) found a round-1
+retreat skipped any non-boss fight for 10% hull and could lock out Hunter-held service stops. This is a Godot rule (3.1).
 Set: Ryan (R381, issue 1480).
 
 11.9 **Chorus uses biomass only across the whole campaign (hull work, refits, upgrade tracks, protocol rerolls, events, prizes, and the late market), as credits do for other fleets.** Why:
 Chorus turns its whole purse and payouts into biomass, so credit-only shops starved it (audit F-13, R382, issue 1484) and mixed credit leaks broke Chorus fiction (Ryan, Dec 10, issue 3627). How: Chorus shop and event checks always read and spend `bio` (never falling back to `credits`), all Chorus payouts route to `bio`, non-Chorus steel prize captures and crew ransoms are blocked, and legacy Chorus saves fold any stray `credits` into `bio` once on load.
 
-11.10 **Overrunning the Nemesis flagship, a hunt target or a convoy transport by boarding counts as destroying it** for
-kills, loot and objectives. The hull does not join your fleet. Why: a capture broke Nemesis outcomes and hunt and intercept wins (audit F-01). Set: Ryan
+11.10 **Overrunning the Hunter's flagship, a hunt target or a convoy transport by boarding counts as destroying it** for
+kills, loot and objectives. The hull does not join your fleet. Why: a capture broke Hunter outcomes and hunt and intercept wins (audit F-01). Set: Ryan
 (R383, issue 1479).
 
 11.11 **The Eclipse rival's revived fight is the Sector 3 boss battle**, not an extra fight. Why: audit (issue 1480 item 1);

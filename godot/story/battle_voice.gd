@@ -1,5 +1,5 @@
 extends RefCounted
-# Admiral, enemy flagship, Nemesis, and situational combat lines (R37 + reactive variety upgrade).
+# Admiral, enemy flagship, Hunter, and situational combat lines (R37 + reactive variety upgrade).
 # Presentation only. The campaign owns saved dialogue memory. Voice never touches the rules PRNG.
 
 const Tokens := preload("res://story/tokens.gd")
@@ -12,8 +12,8 @@ var V: Dictionary = {}          # voices.json
 var S: Dictionary = {}          # situations.json (optional; graceful fallback if absent)
 var rival = RivalScript.new()
 
-var info := {}                  # admiral, admiral_name, fac, enemy_fac, enemy_name, kind, obj, shape, cond, sector, seed, run_key, nem, flagship_name
-var units := {}                 # id -> {side, flagship, squadron, nemesis, hp, maxHp, name}
+var info := {}                  # admiral, admiral_name, fac, enemy_fac, enemy_name, kind, obj, shape, cond, sector, seed, run_key, hunter, flagship_name
+var units := {}                 # id -> {side, flagship, squadron, hunter, hp, maxHp, name}
 var said := {}                  # moment -> true (each big moment speaks once per battle)
 var flag_id := ""               # player's flagship unit id
 var player_start_ships := 0     # non-squadron player hulls at battle start
@@ -24,6 +24,7 @@ var sit_spoken := 0             # throttle mid-battle situational reactions (max
 var _mem_override = null        # optional persistent Dictionary (e.g. career.P["live"]["spoken"])
 var _R = null                   # the rules object when set up from rules: live state is read from it after each event
 const LEGION_HP_FALLBACK := 0.35  # rules TB.LEGION_HP, used only when no rules object is bound
+const PICK_SALT := {"hunter": "nemesis"}  # R589 bridge: admiral pool moment -> its pre-Wave-3 pick salt (see adm_text)
 
 
 func _init() -> void:
@@ -111,7 +112,7 @@ func setup_from_rules(R, view: Dictionary) -> void:
 	var run = R.RUN if "RUN" in R else null
 	var B = R.B if "B" in R else null
 	var cfg: Dictionary = B.get("cfg", {}) if B is Dictionary and B.get("cfg") is Dictionary else {}
-	var nem = B.get("nem") if B is Dictionary else null
+	var hunter = B.get("hunter") if B is Dictionary else null
 	var adm := str(run.get("admiral", "")) if run is Dictionary else ""
 	var ADM = R.ADMIRALS if "ADMIRALS" in R else {}
 	var FAC = R.FACTIONS if "FACTIONS" in R else {}
@@ -153,7 +154,7 @@ func setup_from_rules(R, view: Dictionary) -> void:
 		"enemy_fac": str(cfg.get("fac", "")),
 		"seed": int(B.get("seed", cfg.get("seed", 0))) if B is Dictionary and (B.get("seed") != null or cfg.get("seed") != null) else 0,
 		"run_key": rk,
-		"nem": nem if nem is Dictionary else null,
+		"hunter": hunter if hunter is Dictionary else null,
 		"flagship_name": flag_name,
 	})
 	_sync()
@@ -178,7 +179,7 @@ func setup(view: Dictionary, inf: Dictionary) -> void:
 			"side": side,
 			"flagship": is_flag,
 			"squadron": is_sq,
-			"nemesis": bool(u.get("nemesis", false)),
+			"hunter": bool(u.get("hunter", false)),
 			"hp": float(u.get("hp", 0)),
 			"maxHp": maxf(1.0, float(u.get("maxHp", 1))),
 			"name": str(u.get("name", "")),
@@ -211,7 +212,7 @@ func _sync() -> bool:
 		u["side"] = side
 		u["flagship"] = is_flag
 		u["squadron"] = bool(ru.get("isSq", false))
-		u["nemesis"] = bool(ru.get("nemFlag", u.get("nemesis", false)))
+		u["hunter"] = bool(ru.get("hunterFlag", u.get("hunter", false)))
 		u["hp"] = 0.0 if dead else float(ru.get("hp", 0))
 		u["maxHp"] = maxf(1.0, float(ru.get("maxHp", 1)))
 		u["name"] = str(ru.get("name", ""))
@@ -234,8 +235,8 @@ func admiral_name() -> String:
 
 
 func _fill(t: String) -> String:
-	var nem = info.get("nem")
-	var rival_name := Tokens.full_name(nem) if nem is Dictionary else ""
+	var hunter = info.get("hunter")
+	var rival_name := Tokens.full_name(hunter) if hunter is Dictionary else ""
 	var flag_name := str(info.get("flagship_name", ""))
 	if flag_name == "" and t.contains("{flagship}"):
 		return ""   # no real flagship name: skip the line rather than speak an empty slot
@@ -257,7 +258,10 @@ func adm_text(moment: String) -> String:
 	var t = player_pool(A, info.get("flags"), moment)
 	if t == null:
 		return ""
-	var picked := _pick_from(t, "adm:%s:%s" % [adm, moment], moment)
+	# R589: the Hunter moment was named "nemesis" before Wave 3; its pick salt and spoken-memory id keep that word so the
+	# same line plays and an old career's anti-repeat memory still matches.
+	var salt := PICK_SALT.get(moment, moment) as String
+	var picked := _pick_from(t, "adm:%s:%s" % [adm, salt], salt)
 	return _fill(picked) if picked != "" else ""
 
 
@@ -310,9 +314,9 @@ func _ctx() -> Dictionary:
 	}
 
 
-func _nem_text(k: String) -> String:
-	var nem = info.get("nem")
-	if not (nem is Dictionary):
+func _hunter_text(k: String) -> String:
+	var hunter = info.get("hunter")
+	if not (hunter is Dictionary):
 		return ""
 	var bag = _spoken_bag() if (str(info.get("run_key", "")) != "" or _mem_override != null) else null
 	if k == "open":
@@ -322,12 +326,12 @@ func _nem_text(k: String) -> String:
 		if sector >= 3 and _R != null and "RUN" in _R and _R.RUN is Dictionary:
 			if not (_R.RUN.get("storyMemory") is Dictionary): _R.RUN["storyMemory"] = {}
 			ctx["story_memory"] = _R.RUN["storyMemory"]
-		return rival.opening(nem, sector, int(info.get("seed", 0)), ctx, bag)
-	return rival.line(k, nem, int(info.get("seed", 0)), _ctx(), bag)
+		return rival.opening(hunter, sector, int(info.get("seed", 0)), ctx, bag)
+	return rival.line(k, hunter, int(info.get("seed", 0)), _ctx(), bag)
 
 
-func _nem_name() -> String:
-	return Tokens.full_name(info.get("nem"))
+func _hunter_name() -> String:
+	return Tokens.full_name(info.get("hunter"))
 
 
 func _boss_name() -> String:
@@ -341,9 +345,9 @@ func _boss_name() -> String:
 
 func opening() -> Array:
 	var out: Array = []
-	if info.get("nem") is Dictionary:
-		out += _enemy_line(_nem_name(), "nem_hail", _nem_text("open"))
-		out += _adm_line("nemesis")
+	if info.get("hunter") is Dictionary:
+		out += _enemy_line(_hunter_name(), "hunter_hail", _hunter_text("open"))
+		out += _adm_line("hunter")
 	elif str(info.get("kind", "")) == "boss":
 		out += _enemy_line(_boss_name(), "boss_hail", _boss_text("boss_hail"))
 		out += _adm_line("boss")
@@ -392,11 +396,11 @@ func _try_sit_event(key: String) -> Array:
 	return lines
 
 
-func _nem_down_key() -> String:
-	var nem = info.get("nem")
-	var nfac := str(nem.get("fac", "")) if nem is Dictionary else ""
+func _hunter_down_key() -> String:
+	var hunter = info.get("hunter")
+	var nfac := str(hunter.get("fac", "")) if hunter is Dictionary else ""
 	var sec := int(info.get("sector", 1))
-	if nfac == "deathless" and sec >= 3 and not bool(nem.get("revived", false)):
+	if nfac == "deathless" and sec >= 3 and not bool(hunter.get("revived", false)):
 		return "beaten"
 	if nfac == "voidsworn":
 		return "death"
@@ -436,10 +440,10 @@ func on_event(e: Dictionary) -> Array:
 			if u.is_empty() or bool(u.get("squadron", false)):
 				return out
 			u["hp"] = 0.0
-			if u["side"] == "enemy" and (bool(u.get("nemesis", false)) and info.get("nem") is Dictionary):
-				if not said.has("nem_down"):
-					said["nem_down"] = true
-					out += _enemy_line(_nem_name(), "nem_down", _nem_text(_nem_down_key()))
+			if u["side"] == "enemy" and (bool(u.get("hunter", false)) and info.get("hunter") is Dictionary):
+				if not said.has("hunter_down"):
+					said["hunter_down"] = true
+					out += _enemy_line(_hunter_name(), "hunter_down", _hunter_text(_hunter_down_key()))
 					out += _adm_line("kill_flag")
 			elif u["side"] == "enemy" and bool(u.get("flagship", false)):
 				if not said.has("flag_down"):
@@ -450,13 +454,13 @@ func on_event(e: Dictionary) -> Array:
 				player_lost_ships += 1
 				if not said.has("lost"):
 					said["lost"] = true
-					if info.get("nem") is Dictionary:
-						out += _enemy_line(_nem_name(), "nem_kill", _nem_text("kill"))
+					if info.get("hunter") is Dictionary:
+						out += _enemy_line(_hunter_name(), "hunter_kill", _hunter_text("kill"))
 					out += _adm_line("lost")
-		"nem_signature", "nem_act":
-			if info.get("nem") is Dictionary and not said.has("nem_signature"):
-				said["nem_signature"] = true
-				out += _enemy_line(_nem_name(), "nem_signature", _nem_text("signature"))
+		"hunter_signature", "hunter_act":
+			if info.get("hunter") is Dictionary and not said.has("hunter_signature"):
+				said["hunter_signature"] = true
+				out += _enemy_line(_hunter_name(), "hunter_signature", _hunter_text("signature"))
 		"command":
 			if str(e.get("side", "")) == "player" and not said.has("command"):
 				said["command"] = true
@@ -532,10 +536,10 @@ func losses() -> int:
 
 
 func closing(win: bool) -> String:
-	if not win and info.get("nem") is Dictionary:
-		var g := _nem_text("gloat")
+	if not win and info.get("hunter") is Dictionary:
+		var g := _hunter_text("gloat")
 		if g != "":
-			return "%s: \"%s\"" % [_nem_name(), g]
+			return "%s: \"%s\"" % [_hunter_name(), g]
 	var lost := losses()
 	if win and str(info.get("run_key", "")) != "" and not S.is_empty():
 		var alive_n := _player_alive_count()

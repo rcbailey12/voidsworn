@@ -323,7 +323,7 @@ func _rebuild() -> void:
 	move_child(root, root_index)
 	ledger.fleet_page = fleet_page
 	ledger._fleet_id = fleet_id
-	for key in ["set_crest", "set_info", "set_command", "set_top", "set_roster", "set_nemesis", "set_panel", "set_target", "set_legend", "set_chip", "set_phase", "set_card", "set_retreat", "set_playing"]:
+	for key in ["set_crest", "set_info", "set_command", "set_top", "set_roster", "set_hunter", "set_panel", "set_target", "set_legend", "set_chip", "set_phase", "set_card", "set_retreat", "set_playing"]:
 		if _last.has(key):
 			callv(key, _last[key])
 	if not keep_pin.is_empty():
@@ -543,11 +543,11 @@ func _rich(bb: String, size := 17) -> RichTextLabel:
 	return r
 
 
-# --- Nemesis: who leads the enemy, what he adapted to, what you have found out about him
+# --- Hunter: who leads the enemy, what he adapted to, what you have found out about him
 # info: {name, title, ship, flee, tex, adapted: [[name, effect, why]], weak: [[name, effect]], state ("" | fled | destroyed)}
-func set_nemesis(info: Dictionary) -> void:
-	_last["set_nemesis"] = [info]
-	ledger.nem = info
+func set_hunter(info: Dictionary) -> void:
+	_last["set_hunter"] = [info]
+	ledger.hunter = info
 	ledger.mark()
 
 
@@ -980,7 +980,7 @@ func _build_tip() -> void:
 	tip.add_child(tip_text)
 	root.add_child(tip)
 	# the sheet's hover layer: what moved off the sheet (the captain, armour, evasion and turns behind the ship's name; a
-	# gun's damage and cost; the target's shields; the Nemesis; the keys)
+	# gun's damage and cost; the target's shields; the Hunter; the keys)
 	dtip = PanelContainer.new()
 	dtip.add_theme_stylebox_override("panel", _tipbox(16, 12))
 	dtip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1312,7 +1312,7 @@ func set_chip(txt: String) -> void:
 
 
 # ---------------------------------------------------------------- terrain legend (ui3d.js refreshLegend)
-# The closed key shows named swatches for this battlefield under the Nemesis. A click opens the encounter and terrain effects.
+# The closed key shows named swatches for this battlefield under the Hunter. A click opens the encounter and terrain effects.
 
 func _build_legend() -> void:
 	legend = PanelContainer.new()

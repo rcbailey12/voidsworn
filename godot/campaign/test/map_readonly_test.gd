@@ -2,21 +2,21 @@
 #   godot --headless --path godot --script res://campaign/test/map_readonly_test.gd
 #
 # The older check for this (ui_spec_tests.js) read the spelling of campaign_view.gd. This one tests the property itself:
-# opening the map never creates or changes the Nemesis record, the run, the saved run, the profile or the random stream.
-# Runs come from the campaign's own clicks (the start-run clicks of nem_scenarios.gd, the boss advance of nem_read_test.gd,
-# the campaign's own nemClockAdd). The one typed state is the fault in part 3, and it is typed on purpose.
+# opening the map never creates or changes the Hunter record, the run, the saved run, the profile or the random stream.
+# Runs come from the campaign's own clicks (the start-run clicks of hunter_scenarios.gd, the boss advance of hunter_read_test.gd,
+# the campaign's own hunterClockAdd). The one typed state is the fault in part 3, and it is typed on purpose.
 #
 #   1. Views. On a real run at the map, every campaign_view.gd function the map screen calls and the danger estimate of
 #      map_intel.gd leave the run, the save, the profile, the commander registry and the random stream exactly as they were.
 #   2. The screen. The real campaign_ui.gd builds the map page with the 3D map, picks every route, points at every stop
 #      (the tip card), opens the Dossier and the Map key. Same result.
 #   3. Teeth. The sector's commander record and the cached alias are taken away: the state in which the campaign's own
-#      nemActive builds a commander. Parts 1 and 2 run again; the record must still be missing and the stream unmoved.
-#      Then nemActive is called on that state and does build the record, which shows the test would catch a reader that
-#      called it (the map did, through nemNodeIs, before this change).
+#      hunterActive builds a commander. Parts 1 and 2 run again; the record must still be missing and the stream unmoved.
+#      Then hunterActive is called on that state and does build the record, which shows the test would catch a reader that
+#      called it (the map did, through hunterNodeIs, before this change).
 #   4. Asking with the commander already read gives what the campaign's own resolving calls give on the same runs:
-#      nem_node_is against nemNodeIs() for every stop, nem_warn against nemWarnLine, nem_panel against nemPanelData(),
-#      nem_beh against nemBeh(), in sectors 1 and 2 and with the clock one step from full.
+#      hunter_node_is against hunterNodeIs() for every stop, hunter_warn against hunterWarnLine, hunter_panel against hunterPanelData(),
+#      hunter_beh against hunterBeh(), in sectors 1 and 2 and with the clock one step from full.
 extends SceneTree
 const BattleAPI = preload("res://rules/battle_api.gd")
 const JSM = BattleAPI.JSM
@@ -196,11 +196,11 @@ func encounter_curve() -> void:
 # every read the map screen makes through the view and the estimate
 func read_views() -> void:
 	View.header(C); View.sector_notes(C); View.purse(C); View.admiral(C); View.fleet_rows(C); View.hold_count(C)
-	View.promotion_waiting(C); View.aspect(C); View.routes(C); View.here_name(C); View.nemesis(C); View.nem_dossier(C)
-	View.faction_action(C); View.run_notes(C); View.nem(C)
+	View.promotion_waiting(C); View.aspect(C); View.routes(C); View.here_name(C); View.hunter(C); View.hunter_dossier(C)
+	View.faction_action(C); View.run_notes(C); View.hunter_read(C)
 	var intel = Intel.new(C)
 	for n in all_nodes():
-		View.stop(C, n); View.stop_name(C, n); View.nem_node_is(C, n); intel.danger(n)
+		View.stop(C, n); View.stop_name(C, n); View.hunter_node_is(C, n); intel.danger(n)
 		intel.routes_through(str(n["id"]))
 	intel.fleet_condition(); intel.all_paths()
 
@@ -282,14 +282,14 @@ func read_fleets() -> void:
 
 
 func parity(tag: String) -> void:
-	var N = C.nemRead()
+	var N = C.hunterRead()
 	var same_nodes := true
 	for n in all_nodes():
-		if View.nem_node_is(C, n) != C.nemNodeIs(n): same_nodes = false
-	check(same_nodes, tag + ": nem_node_is equals the campaign's nemNodeIs for every stop")
-	check(View.nem_warn(C, N) == C.nemWarnLine(N), tag + ": nem_warn equals the campaign's nemWarnLine (\"" + View.nem_warn(C, N) + "\")")
-	check(JSON.stringify(View.nem_panel(C, N)) == JSON.stringify(C.nemPanelData()), tag + ": nem_panel equals the campaign's nemPanelData")
-	check(JSON.stringify(View.nem_beh(C, N)) == JSON.stringify(C.nemBeh()), tag + ": nem_beh equals the campaign's nemBeh")
+		if View.hunter_node_is(C, n) != C.hunterNodeIs(n): same_nodes = false
+	check(same_nodes, tag + ": hunter_node_is equals the campaign's hunterNodeIs for every stop")
+	check(View.hunter_warn(C, N) == C.hunterWarnLine(N), tag + ": hunter_warn equals the campaign's hunterWarnLine (\"" + View.hunter_warn(C, N) + "\")")
+	check(JSON.stringify(View.hunter_panel(C, N)) == JSON.stringify(C.hunterPanelData()), tag + ": hunter_panel equals the campaign's hunterPanelData")
+	check(JSON.stringify(View.hunter_beh(C, N)) == JSON.stringify(C.hunterBeh()), tag + ": hunter_beh equals the campaign's hunterBeh")
 
 
 func _initialize() -> void:
@@ -303,7 +303,7 @@ func _run() -> void:
 	C.fixed_clock = true
 	fresh(101)
 	check(C.page.get("kind") == "map" and C.modal_d == null, "a real run stands on the map (seed 101)")
-	check(C.nemRead() is Dictionary, "the campaign resolved this sector's commander when it built the map page")
+	check(C.hunterRead() is Dictionary, "the campaign resolved this sector's commander when it built the map page")
 
 	# 1. the views
 	var s0 := snap()
@@ -335,10 +335,10 @@ func _run() -> void:
 
 	# the clock one step from full, by the campaign's own function (the warning line then has words)
 	var guard := 0
-	while C.nemClockGet() + float(C.or_(View.nem_beh(C, C.nemRead()).get("clock"), 1)) < float(C.NEM_CLOCK) and guard < 20:
-		C.nemClockAdd(1); guard += 1
-	if not C.jt(C.RUN.get("nemStrike")):
-		check(View.nem_warn(C, C.nemRead()) != "", "the clock is one step from full: the warning line has words")
+	while C.hunterClockGet() + float(C.or_(View.hunter_beh(C, C.hunterRead()).get("clock"), 1)) < float(C.HUNTER_CLOCK) and guard < 20:
+		C.hunterClockAdd(1); guard += 1
+	if not C.jt(C.RUN.get("hunterStrike")):
+		check(View.hunter_warn(C, C.hunterRead()) != "", "the clock is one step from full: the warning line has words")
 		var s2 := snap()
 		read_views(); await read_screen()
 		check(snap() == s2, "clock nearly full: the views and the screen changed nothing")
@@ -359,15 +359,15 @@ func _run() -> void:
 	parity("sector 2")
 
 	# 3. teeth: no record and no cached alias for this sector's commander
-	var fac = C.nemAssignSlot()
-	C.RUN["nems"].erase(fac); C.RUN["nem"] = null
-	check(C.nemRead() == null, "fault set: the sector's commander record and the cached alias are gone (" + str(fac) + ")")
+	var fac = C.hunterAssignSlot()
+	C.RUN["hunters"].erase(fac); C.RUN["hunter"] = null
+	check(C.hunterRead() == null, "fault set: the sector's commander record and the cached alias are gone (" + str(fac) + ")")
 	var s4 := snap()
 	read_views(); await read_screen()
-	check(not C.RUN["nems"].has(fac) and C.RUN.get("nem") == null, "with no record: the views and the screen did not build a commander")
+	check(not C.RUN["hunters"].has(fac) and C.RUN.get("hunter") == null, "with no record: the views and the screen did not build a commander")
 	check(snap() == s4, "with no record: the views and the screen changed nothing, the random stream included")
-	C.nemActive()
-	check(C.RUN["nems"].has(fac) and snap() != s4, "the campaign's own nemActive does build the record on that state: a reader that called it would fail the two rows above")
+	C.hunterActive()
+	check(C.RUN["hunters"].has(fac) and snap() != s4, "the campaign's own hunterActive does build the record on that state: a reader that called it would fail the two rows above")
 
 	check(fleet_coverage.has("battle") and fleet_coverage.has("elite") and fleet_coverage.has("boss") and fleet_coverage.has("rival"), "fleet checks covered ordinary, elite, capital and rival encounters")
 	var seen_regions := {}

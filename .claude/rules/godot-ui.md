@@ -14,7 +14,7 @@ Settings, admiral desk, campaign map, shipyard, debrief, between-fight cards, mo
 battle HUD) uses `godot/ui/theme/t3_kit.gd`: real depth, 60-degree chamfered frames, recessed wells and one button and control
 language. That language is the ST-3 formatting Ryan liked, built as ST-4 (#3892): recessed slide switches, ticked sliders,
 chamfered value boxes with thin chevrons, keycap pills for key hints, and one ember-edged primary action. One accent (ember
-#ff8a3a) marks the next action, and NEM red is for the Hunter only (internal constant `NEM`, R575). Utility screens stay quick
+#ff8a3a) marks the next action, and Hunter red is for the Hunter only (internal constant `HUNTER`, R575 and R589). Utility screens stay quick
 and familiar, and bespoke craft goes to the identity screens (screens.md, Tier 3 check 5). Why: "Make sure that style of UI
 carries through across all UI, not just those screens." (R585, Dec 13 2026); built UI needs "real depth" and is "never flat"
 (R570, Dec 7 22:09 UTC); "We still need one specific UI for the game that is consistent." (R141); "Retire lime" (R191).

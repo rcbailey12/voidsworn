@@ -13,12 +13,12 @@ Owner: the story and career stream (travel sprint, R37). Folders: `godot/story/`
 |---|---|
 | `story.gd` | The layer itself (a Node). Watches the campaign, records battles and runs, gives lines for text boxes, renames the flagship, opens the screens. |
 | `career.gd` | The career profile: records per admiral, totals, medals, titles, run history. Pure logic, no nodes. |
-| `battle_voice.gd` | Admiral, enemy flagship and Nemesis lines in battle, driven by the rules' event stream. |
-| `rival.gd` | The Nemesis's voice (R42): picks his lines by faction, personality, scars and how you beat him; his beat 1 calling card; his beat 3 hail by the run's lean. |
+| `battle_voice.gd` | Admiral, enemy flagship and Hunter lines in battle, driven by the rules' event stream. |
+| `rival.gd` | The Hunter's voice (R42): picks his lines by faction, personality, scars and how you beat him; his beat 1 calling card; his beat 3 hail by the run's lean. |
 | `tokens.gd` | Story tokens (`{rival}`, `{he}` `{him}` `{his}`, `{rival_deed}`, `{first_lost}` ...) with plain fallbacks. |
 | `arc.gd` | The arc engine: beat data, variant pick, conditional lines, event-shaped cards, endings. Arc files come after approval. |
 | `data/voices.json` | 24 admirals x 11 moments, and enemy sector flagship lines per faction. |
-| `data/rival_lines.json` | The Nemesis's pools per faction: hail, rematch, final, beaten, death, gloat, kill, signature, scars, memory (7 ways you beat him), 6 personalities, calling cards, beat 3 hails. |
+| `data/rival_lines.json` | The Hunter's pools per faction: hail, rematch, final, beaten, death, gloat, kill, signature, scars, memory (7 ways you beat him), 6 personalities, calling cards, beat 3 hails. |
 | `data/titles.json` | 12 titles earned from how you fight, plus a fallback, each worded per faction, with the rules in plain words. |
 | `data/medals.json` | 12 medals. |
 | `data/arcs.json` | What finishing each arc pays: medal, arc title, flagship paint, and the hull unlock id. |
@@ -74,7 +74,7 @@ if voice != null:
 
 Lines go to the existing battle log, with existing colour classes (`"s"` gilt for your admiral, `"e"` red for the enemy). The voice also works in quick battles: `load("res://story/battle_voice.gd").new()` needs no campaign.
 
-What it says, once per battle each: the opening (your admiral; against a sector flagship, its hail first; against the Nemesis, his hail first, his final line in sector III), your flagship below 40% hull, your first ship lost, your Command, the enemy flagship destroyed (its last words, then your admiral), and on the end card your admiral's win or loss line (or the Nemesis's gloat if he beat you).
+What it says, once per battle each: the opening (your admiral; against a sector flagship, its hail first; against the Hunter, his hail first, his final line in sector III), your flagship below 40% hull, your first ship lost, your Command, the enemy flagship destroyed (its last words, then your admiral), and on the end card your admiral's win or loss line (or the Hunter's gloat if he beat you).
 
 ### 3. Campaign screens (G3, `godot/ui/campaign/campaign_ui.gd`)
 
@@ -113,7 +113,7 @@ Per run, at the end screen: the title earned, the run's line in the history, the
 
 **Titles** (`data/titles.json`, rules in plain words in each row): brawler (rams and boardings), prize taker (captures), lancer (lance and null share; the rules id is still `gauss`), torpedoer, carrier, broadside (port and starboard share), gunline (battery share), marksman (aimed shots), anvil (braces), unscarred (battles with no loss), butcher (kills per battle), tactician (abilities per battle). A run needs 3 battles. The strongest score wins; otherwise the fallback (the Steadfast).
 
-**Medals** (`data/medals.json`): First Blood, Flagship Breaker, Lightning Strike, Last Stand, Unbroken, Prize Master, Nemesis Slain, Victor, Against the Odds, Centurion, Long Service, Six Banners.
+**Medals** (`data/medals.json`): First Blood, Flagship Breaker, Lightning Strike, Last Stand, Unbroken, Prize Master, Hunter Slain, Victor, Against the Odds, Centurion, Long Service, Six Banners.
 
 ## Story arcs
 
@@ -121,9 +121,9 @@ The plumbing is built and tested (`arc.gd`, `tokens.gd`, `rival.gd`). Issue 1990
 
 - `story.arc_beat(n)` returns the card for beat 1, 2 or 3 of the run's faction as an event-shaped dictionary, `{id, t, b, o:[{k, l, s, r, fl, need?}], outs, skim, skim_first, charge, variant, arc: true}`: the same shape as `EVENTS` in data.js, so the existing event screen can draw it and the existing `applyOutcome` and `eventFlags` apply it (each option's story flag rides in `fl`, so `RUN.flags` remembers it). `outs[k]` is the one-sentence result to show after the click. `skim_first` says to open on the short card.
 - After the campaign applies the choice: `story.arc_chose(card, key)` (marks the variant seen, keeps the choice for the Chronicle). After beat 3's fight: `story.arc_end(won)` (Chronicle, medal, title, paint, unlock id).
-- Outcome keys used by the outlines: `cred`, `cost`, `relic`, `payRelic`, `xp`, `dmgAll`, `dmgOne`, `dmgBig`, `ship` in the beat 1 and 2 arc files and `shipRaw` in `STORY_BEAT3` (each +`vet`), `mod`, `payMod`, `payXp`, `nemIntel`, `nemClock`, `ambush`, and the next-battle modifiers `power` (flagship +25% damage) and `dmgPctUp` (fleet +10% damage). No story choice heals hull (issue 4049 Package 2A): beat 1 opens on a fresh fleet and beats 2 and 3 land right after the 40% sector entry repair, so a heal usually paid nothing; those choices pay a run reward instead. Counters written for the rival's memory: `mercy`, `greed`, `loud`.
+- Outcome keys used by the outlines: `cred`, `cost`, `relic`, `payRelic`, `xp`, `dmgAll`, `dmgOne`, `dmgBig`, `ship` in the beat 1 and 2 arc files and `shipRaw` in `STORY_BEAT3` (each +`vet`), `mod`, `payMod`, `payXp`, `hunterIntel`, `hunterClock`, `ambush`, and the next-battle modifiers `power` (flagship +25% damage) and `dmgPctUp` (fleet +10% damage). No story choice heals hull (issue 4049 Package 2A): beat 1 opens on a fresh fleet and beats 2 and 3 land right after the 40% sector entry repair, so a heal usually paid nothing; those choices pay a run reward instead. Counters written for the rival's memory: `mercy`, `greed`, `loud`.
 - **The hook (G3, built):** `campaign.gd` `_arc_after` shows `story.arc_beat(1)` when the sector I intro closes and `arc_beat(2)` when the sector II card closes, through the event screen; sector III opens beat 3 from the `beat3` action. Only a host that sets `arc_source` (`campaign_ui.gd`, also in the in-game bot mode, which picks their choices like any event) shows cards; the sims and the saved campaign results run without it and never see beats 1 and 2.
-- **Stream B's Nemesis (R42, now in data.js):** the story reads `RUN.nem.persona` (stream B's eight ids, four per faction; `test/check_personas.py` checks the pools match `NEM_FAC`), `beat` (how you beat him; `broad` maps to battery, `ion` to lance, `evaded` to evasive), `epithet` (part of his full name), `scars` and `beaten`. Still asked: a gender field on `RUN.nem` (`g`: `m`, `f` or `n`; until then `tokens.gd` guesses from feminine names in the pools, and a Chorus rival is `it`); `beaten`, `scars`, `persona`, `beat` and `epithet` carried into the battle's `B.nem`; and an event `{t: "nem_signature"}` when his faction behaviour fires, so the battle voice can speak it.
+- **Stream B's Hunter (R42, now in data.js):** the story reads `RUN.hunter.persona` (stream B's eight ids, four per faction; `test/check_personas.py` checks the pools match the frozen data.js `NEM_FAC`), `beat` (how you beat him; `broad` maps to battery, `ion` to lance, `evaded` to evasive), `epithet` (part of his full name), `scars` and `beaten`. Still asked: a gender field on `RUN.hunter` (`g`: `m`, `f` or `n`; until then `tokens.gd` guesses from feminine names in the pools, and a Chorus rival is `it`); `beaten`, `scars`, `persona`, `beat` and `epithet` carried into the battle's `B.hunter`; and an event `{t: "hunter_signature"}` when his faction behaviour fires, so the battle voice can speak it.
 - **Arc end rule:** close the arc on his sector III fight; if he is restored (Eclipse, rules field `revive`), on the second fight. If he flees or withdraws, the win still finishes the arc, with the escape line from outlines.md.
 
 ## Checks
@@ -133,4 +133,4 @@ godot --headless --path godot --script res://story/test/story_test.gd [-- runs]
 python3 godot/story/test/check_outlines.py
 ```
 
-`story_test.gd`: data complete (24 admirals x 11 moments, faction and Nemesis lines, titles worded for all six factions, no em dashes); 14 hand-made runs earn the expected titles; career records, medals, save, load and backup fallback; the battle voice on scripted events and on a real rules battle played by the game's AI; whole campaign runs with the story attached, recorded, and the campaign state identical with and without it.
+`story_test.gd`: data complete (24 admirals x 11 moments, faction and Hunter lines, titles worded for all six factions, no em dashes); 14 hand-made runs earn the expected titles; career records, medals, save, load and backup fallback; the battle voice on scripted events and on a real rules battle played by the game's AI; whole campaign runs with the story attached, recorded, and the campaign state identical with and without it.

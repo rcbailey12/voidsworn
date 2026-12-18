@@ -506,12 +506,12 @@ func _test_balance_tweaks_and_polish() -> void:
 	check(float(c.RUN["credits"]) == cr0 + 100.0, "Sunward Beat 1 sell awards +100 credits")
 	st.free()
 
-	# 4b. Distress Beacon Pass wide / Drift past in the cold cools nemClock by -1
+	# 4b. Distress Beacon Pass wide / Drift past in the cold cools hunterClock by -1
 	var beacon := _event_by_id(c, "beacon")
-	c.RUN["nemClock"] = 2.0
+	c.RUN["hunterClock"] = 2.0
 	c.show_event(c._event_for_faction(beacon))
 	c.act("eventChoice", "3")
-	check(float(c.RUN["nemClock"]) == 1.0, "Standard beacon Pass wide cools nemClock by -1 (2 -> 1)")
+	check(float(c.RUN["hunterClock"]) == 1.0, "Standard beacon Pass wide cools hunterClock by -1 (2 -> 1)")
 	var b_lines: Array = c.modal_d["data"]["lines"] if c.modal_d != null else []
 	check(b_lines.any(func(l): return str(l).contains("-1")), "Standard beacon Pass wide result reports -1 clock")
 
@@ -519,18 +519,18 @@ func _test_balance_tweaks_and_polish() -> void:
 	cc.newRun("matriarch", "chorus")
 	cc.RUN["bio"] = 50.0
 	cc.RUN["credits"] = 0.0
-	cc.RUN["nemClock"] = 2.0
+	cc.RUN["hunterClock"] = 2.0
 	cc.show_event(cc._event_for_faction(beacon))
 	cc.act("eventChoice", "3")
-	check(float(cc.RUN["nemClock"]) == 1.0 and float(cc.RUN["credits"]) == 0.0,
-		"Chorus beacon Drift past in the cold cools nemClock by -1 and leaves credits at 0")
+	check(float(cc.RUN["hunterClock"]) == 1.0 and float(cc.RUN["credits"]) == 0.0,
+		"Chorus beacon Drift past in the cold cools hunterClock by -1 and leaves credits at 0")
 	var cb_lines: Array = cc.modal_d["data"]["lines"] if cc.modal_d != null else []
 	check(cb_lines.any(func(l): return str(l).contains("-1")), "Chorus beacon result reports -1 clock")
 
-	# 4c. Nemesis epithet bucket lengths + dynamic refs
-	var vs_nem: Dictionary = c.NEM_FAC["voidsworn"]
-	check(vs_nem["scars"].size() == 6 and vs_nem["scarBy"]["fled"].size() == 1 and vs_nem["scarBy"]["burn"].size() == 3 and vs_nem["scarBy"]["wound"].size() == 2,
-		"Sunward NEM_FAC scarBy matches main bucket lengths (fled=1, burn=3, wound=2)")
+	# 4c. Hunter epithet bucket lengths + dynamic refs
+	var vs_hunter: Dictionary = c.HUNTER_FAC["voidsworn"]
+	check(vs_hunter["scars"].size() == 6 and vs_hunter["scarBy"]["fled"].size() == 1 and vs_hunter["scarBy"]["burn"].size() == 3 and vs_hunter["scarBy"]["wound"].size() == 2,
+		"Sunward HUNTER_FAC scarBy matches main bucket lengths (fled=1, burn=3, wound=2)")
 	var vs_cbs: Array = c.TB.STORY_BEAT3["voidsworn"]["callbacks"]
 	var sold_cb := vs_cbs.filter(func(x): return x.get("if") == "flag:vs_sold")
 	check(sold_cb.size() == 1 and str(sold_cb[0]["t"]).contains("{rival}"),
@@ -544,11 +544,11 @@ func _test_balance_tweaks_and_polish() -> void:
 	ch_c.newRun("matriarch", "chorus")
 	ch_c.RUN["sector"] = 2.0
 	ch_c.RUN["flags"]["ch_smell"] = 1
-	ch_c.ensureNemesis()["g"] = "f"
+	ch_c.ensureHunter()["g"] = "f"
 	var ch_b2: Dictionary = ch_st.arc_beat(2)
 	var hunt_opts: Array = ch_b2.get("o", []).filter(func(o): return o.get("k") == "hunt")
 	check(hunt_opts.size() == 1 and str(hunt_opts[0]["l"]).contains("her mine-laying pickets") and str(ch_b2.get("outs", {}).get("hunt", "")).contains("her pickets"),
-		"Chorus Beat 2 hunt expands {his} dynamically for female Nemesis")
+		"Chorus Beat 2 hunt expands {his} dynamically for female Hunter")
 	ch_st.free()
 
 

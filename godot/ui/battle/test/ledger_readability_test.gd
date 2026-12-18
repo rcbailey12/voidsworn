@@ -1,7 +1,7 @@
 extends SceneTree
 # KEEL's readability checks at 1080, 1440, and in a narrow window.
 #   - nothing the player reads is smaller than 17 px at 1080; Big Shoulders for names and headings, never under 28 px;
-#   - three text strengths (TEXT, TEXT2, TEXT3), TEXT3 for joining words and paused orders; ember the accent, NEM the Nemesis only,
+#   - three text strengths (TEXT, TEXT2, TEXT3), TEXT3 for joining words and paused orders; ember the accent, HUNTER the Hunter only,
 #     Glacier for shield readouts only (R210), nothing lime;
 #   - every word at 4.5 to 1 or better over the brightest and the darkest board: the brightest board is taken as pure
 #     white and the darkest as black, under the sheet's own veils at their weakest point beneath each word (ledger.gd
@@ -52,7 +52,7 @@ func _init() -> void:
 	_run.call_deferred()
 
 
-# ---------------------------------------------------------------- the moments (the step 1 moment: seed 7, the Nemesis demo)
+# ---------------------------------------------------------------- the moments (the step 1 moment: seed 7, the Hunter demo)
 
 func weapons(odds := true) -> Array:
 	return [
@@ -94,7 +94,7 @@ func rows(n := 3, long := false) -> Array:
 
 
 func target(name := "Fleet Marshal Petra Valk") -> Dictionary:
-	return {"name": name, "flag": true, "nem": true, "hp": 120, "maxHp": 120, "sh": [20, 20, 20, 20], "shMax": 80, "shp": 46,
+	return {"name": name, "flag": true, "hunter": true, "hp": 120, "maxHp": 120, "sh": [20, 20, 20, 20], "shMax": 80, "shp": 46,
 		"exp_hull": 9, "exp_shields": 7, "bearing": 1, "gun": "Oath lance", "kind": "lance", "hit": 92, "gun_index": 2,
 		"line": "The bearing gun: about 16 damage: 7 to shields, 9 to hull."}
 
@@ -107,7 +107,7 @@ func card_fire() -> Dictionary:
 			{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true}, {"text": "End ship (Space)", "act": "end", "on": true, "big": true}], "aim": true}
 
 
-func nem() -> Dictionary:
+func hunter() -> Dictionary:
 	return {"name": "Fleet Marshal Petra Valk", "ship": "Dominion", "flee": "flees below 25% hull", "adapted": [["Layered screens", "Shields +10%.", "you leaned on lances"]], "weak": [], "state": ""}
 
 
@@ -115,7 +115,7 @@ func feed(h, m: Dictionary) -> void:
 	h.set_info({"foe_name": "Meridian Directorate", "foe_ships": 2, "heat": 3, "heat_tip": "Heat 3 of 9."})
 	h.set_command("Fire for effect", bool(m.get("cmd", true)))
 	h.set_top(1, m.get("turn", "Your turn (3 ready)"), "Objective: break their fleet", "End ship (Space)", true, false, false)
-	h.set_nemesis(nem())
+	h.set_hunter(hunter())
 	h.set_roster(m.get("rows", rows()))
 	h.set_panel(m.get("ship", ship()))
 	h.set_target(m.get("target", target()))
@@ -143,7 +143,7 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 	var out := 0
 	var used := {}
 	var allowed := {GS.TEXT.to_html(false): "TEXT", GS.TEXT2.to_html(false): "TEXT2", GS.TEXT3.to_html(false): "TEXT3", GS.MAP_EMBER.to_html(false): "EMBER",
-		GS.ON_EMBER.to_html(false): "ON_EMBER", GS.NEM.to_html(false): "NEM", GS.GLACIER.to_html(false): "GLACIER", GS.HULL_LOW.to_html(false): "DMG"}
+		GS.ON_EMBER.to_html(false): "ON_EMBER", GS.HUNTER.to_html(false): "HUNTER", GS.GLACIER.to_html(false): "GLACIER", GS.HULL_LOW.to_html(false): "DMG"}
 	var screen := Rect2(Vector2.ZERO, vs)
 	for i in items.size():
 		var it: Dictionary = items[i]
@@ -165,8 +165,8 @@ func measure(h, label: String, need_strengths := false) -> Dictionary:
 			check(false, "%s: TEXT3 only for joining words and paused orders ('%s', role %s)" % [label, it["t"], it["role"]])
 		if nm == "GLACIER" and str(it["role"]) != "shield":
 			check(false, "%s: Glacier only for shield readouts ('%s')" % [label, it["t"]])
-		if nm == "NEM" and not ("Hunter" == str(it["t"]) or str(h.ledger.target.get("name", "")).to_upper().begins_with(str(it["t"]).trim_suffix("..."))):
-			check(false, "%s: NEM only for the Hunter ('%s')" % [label, it["t"]])
+		if nm == "HUNTER" and not ("Hunter" == str(it["t"]) or str(h.ledger.target.get("name", "")).to_upper().begins_with(str(it["t"]).trim_suffix("..."))):
+			check(false, "%s: HUNTER only for the Hunter ('%s')" % [label, it["t"]])
 		var r: Rect2 = L.item_rect(it)
 		if not screen.encloses(r):
 			out += 1
@@ -261,7 +261,7 @@ func plate_contrast(tag: String) -> void:
 	for entry in [
 		["active ship name (ember)", GS.MAP_EMBER],
 		["ship name (TEXT)", GS.TEXT],
-		["Hunter name (NEM)", GS.NEM],
+		["Hunter name (HUNTER)", GS.HUNTER],
 		["intact section (TEXT2)", GS.TEXT2],
 		["damaged section (LOW)", ShipPlate.LOW],
 		["lost section (LOST)", ShipPlate.LOST],

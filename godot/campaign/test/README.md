@@ -7,7 +7,7 @@ Node runs the root JS game files (`data.js`, `core.js`, `battle.js`, `campaign_m
 
 ## Other campaign checks
 
-- `run_nem_scenarios.sh`: the Nemesis scenarios (Deathless comeback, Corsair loot and towed ship, Ithar honed, Chorus feeding and gloat, beat-teaching, weaknesses found in battle, pronouns, every faction's warning line) in the JS game and in Godot, compared record by record.
+- `run_nem_scenarios.sh`: the Hunter scenarios (Deathless comeback, Corsair loot and towed ship, Ithar honed, Chorus feeding and gloat, beat-teaching, weaknesses found in battle, pronouns, every faction's warning line) in the JS game and in Godot, compared record by record.
 - `arc_hook_test.gd`: the story arc hook (off, on with no arc file, on with a test card).
 - `save_test.gd`: atomic saves, the backup, a damaged save loading the backup.
 

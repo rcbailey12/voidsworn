@@ -38,7 +38,7 @@ func _init() -> void:
 		printerr(err); quit(2); return
 	R = api.R
 	var cases := [
-		["1: overrunning the Nemesis flagship destroys it", c_nem],
+		["1: overrunning the Hunter flagship destroys it", c_hunter],
 		["1: overrunning a hunt target ends the fight as its kill does", c_hunt],
 		["1: overrunning a convoy transport counts as a transport destroyed", c_convoy],
 		["1: an ordinary hull is still captured (guard)", c_plain],
@@ -58,8 +58,8 @@ func _init() -> void:
 	print("Issue 1479 rules tests (rules.gd): ", ok, " ok, ", bad, " FAIL")
 	quit(1 if bad > 0 else 0)
 
-func c_nem() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var t = E[0]; t["nemFlag"] = true
+func c_hunter() -> Array:
+	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var t = E[0]; t["hunterFlag"] = true
 	board(P[0], t)
 	return [R.jt(t.get("dead")) and t["side"] == "enemy" and not R.jt(t.get("captured")) and t.get("killCause") == "dark", "dead " + str(t.get("dead")) + ", side " + str(t["side"]) + ", captured " + str(t.get("captured"))]
 func c_hunt() -> Array:

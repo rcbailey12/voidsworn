@@ -18,7 +18,7 @@
         "Big armored brick dead ahead. Good, we've got enough iron on our flanks to crack it.",
         "There's their command ship. Don't scatter. Walk every flank gun down its mid-hull together."
       ],
-      "nemesis": [
+      "hunter": [
         "There you are, {rival}. Chalked your hull code on my bulkhead back home. Today I scrub it off.",
         "So that's {rival}. Every gunner in this fleet has your ship's profile pinned up by now."
       ],
@@ -70,7 +70,7 @@
         "Heavy forward armor means bare rear radiators. Swing wide and put a salvo straight into the engines.",
         "Big command hull, slow pivot. Herd it into a turn and punish the aft plating."
       ],
-      "nemesis": [
+      "hunter": [
         "Pulled three jumps of telemetry on you, {rival}. You favor the same turn under pressure.",
         "Finally pinned you down, {rival}. No blind jump gates left to hide behind today."
       ],
@@ -122,7 +122,7 @@
         "Look at that slow command hull. Wide blind spots, so my bombers are going to love this.",
         "Heavy flagship ahead! Fighters, chew up its escort screen so bombers get a clean run."
       ],
-      "nemesis": [
+      "hunter": [
         "Heads up on flight channel, {rival} just jumped in. Every pilot here's been waiting for this.",
         "There's {rival}'s flagship! Stay nimble, kids, the briefing says they hunt wings first."
       ],
@@ -174,7 +174,7 @@
         "Well, that's a stubborn piece of iron. Good thing we've got all afternoon to chew it.",
         "Big command ship dead ahead. Lean on its shields until something cracks."
       ],
-      "nemesis": [
+      "hunter": [
         "So you're the one hunting us, {rival}? Dump your magazines into our screens and see what's left after.",
         "First look at you, {rival}. Hope you brought heavier guns than the rumors say."
       ],
@@ -226,7 +226,7 @@
         "The opposing flagship holds their command net. Concentrate synchronized fire on its emitters immediately.",
         "High-tonnage command vessel identified. Collapse its shields in a single coordinated salvo."
       ],
-      "nemesis": [
+      "hunter": [
         "Priority contact confirmed as {rival}. Update the Registry dossier and establish a clean firing arc.",
         "{rival} has entered range. Apply the tactical revisions from this morning's dossier."
       ],
@@ -278,7 +278,7 @@
         "Every heavy vessel carries a thermal blind spot along its radiators. I have tagged theirs.",
         "Command hull telemetry locked. Strip its shields with ion fire and isolate the reactor."
       ],
-      "nemesis": [
+      "hunter": [
         "{rival} favors predictable approach curves under stress. Pre-calculate the turn and fire ahead.",
         "Telemetry matches the dossier on {rival}. Their flank drift is exactly as reported."
       ],
@@ -330,7 +330,7 @@
         "That command ship is worth more than its entire escort screen. Mark its shield emitters.",
         "Heavy flagship on scopes. Strike group, strip its flanks before it settles into formation."
       ],
-      "nemesis": [
+      "hunter": [
         "{rival} at last. My wing leaders studied every report on them and want the first pass.",
         "{rival} is on the plot. Keep wings dispersed until we read their flak coverage."
       ],
@@ -382,7 +382,7 @@
         "They brought a heavy capital hull. Good, it means they cannot outrun our guns.",
         "Massive flagship ahead. Match armor against armor and push straight in."
       ],
-      "nemesis": [
+      "hunter": [
         "{rival} wants to test our armor thickness. Let them empty their magazines trying.",
         "{rival} is here. Keep the heavy bows pointed directly at their command ship."
       ],
@@ -434,7 +434,7 @@
         "Look at the mass on that flagship! Think how many trophy plates we're prying off it!",
         "Huge command hull ahead! Leave the escorts for later. I want the big wreck!"
       ],
-      "nemesis": [
+      "hunter": [
         "Hey, {rival}! Tracked your sloppy ion wake two jumps out! Hold still for a hull breach!",
         "So you're the famous {rival}? Good, I needed fresh alloy for my bow!"
       ],
@@ -486,7 +486,7 @@
         "Proud heavy flagship pointing every big gun forward while its rear bulkheads sit bare.",
         "All that armor on the prow, and bare plate over the engines. Hit the engines."
       ],
-      "nemesis": [
+      "hunter": [
         "Been riding your ion wake for three jumps, {rival}. Your reactors are running sloppy.",
         "Didn't check behind you before jumping in, did you, {rival}?"
       ],
@@ -538,7 +538,7 @@
         "Big flagship, huh? Seen bigger, stripped bigger, watched half of them pop on magazine hits.",
         "Shiny command ship ahead. Bet its welds pop loud once our bombers get close."
       ],
-      "nemesis": [
+      "hunter": [
         "Oh, it's {rival}. Killed the last fool who chased me, and you're even noisier on comms.",
         "Heard you've been asking after me, {rival}. Wait till you see the fresh junk I bolted on."
       ],
@@ -590,7 +590,7 @@
         "Look at the trim on that flagship! Don't core its reactor before I get those armor bands!",
         "Prime armor on that command hull. Crack the bridge and keep the bow plates whole."
       ],
-      "nemesis": [
+      "hunter": [
         "{rival}, that bow plate is mine. Cleared a weld bay for it already.",
         "So you're {rival}? Good, I can see two emitters on your hull I want."
       ],
@@ -642,7 +642,7 @@
         "That huge shell hums with heat. Our young will peel it layer by layer.",
         "Heat behind thick bulkheads. Rush the seams. Split the armor."
       ],
-      "nemesis": [
+      "hunter": [
         "We taste your drive-burn, {rival}. You scorched our growth cradles. Feed the next clutch.",
         "We taste your heat, {rival}. We hatched thicker shells for those guns."
       ],
@@ -694,7 +694,7 @@
         "Too big to turn in time. Slip behind it. Bite through the tail.",
         "Thick shell. Bright heat. Tear the stern before its guns swing around."
       ],
-      "nemesis": [
+      "hunter": [
         "We taste your heat, {rival}. Your way out is already closing.",
         "We know how fast your drives burn, {rival}. Not fast enough now."
       ],
@@ -746,7 +746,7 @@
         "Cold bolted metal never heals. Soften each seam on their flagship.",
         "A dead shell held by welds. Wear it down. Keep knitting warm."
       ],
-      "nemesis": [
+      "hunter": [
         "You cut through our kin, {rival}. Our scars grew around your guns.",
         "The same sharp metal, {rival}? Our scars know its heat. They'll seal."
       ],
@@ -790,7 +790,7 @@
         ],
         "start": ["Hunger tastes their firing arcs. Strip the hulls bare.", "Coat their bows in acid. Drink the heat."],
         "boss": ["A bright core behind thick bulkheads. Coat the seams until it vents heat."],
-        "nemesis": ["Hunger tastes your heat, {rival}. You crossed our hunting ground."],
+        "hunter": ["Hunger tastes your heat, {rival}. You crossed our hunting ground."],
         "lost": ["A cluster went cold. Hunger surges harder."],
         "win": ["The hulls melted. We took the heat.", "A full melt. Gather the warm metals."],
         "loss": ["Too much burned away. Hunger sleeps in the cold."]
@@ -811,7 +811,7 @@
         "A bright core behind thick bulkheads. Coat the seams until it vents heat.",
         "Memory knows that flagship's shape. Hunger wants to melt its bridge."
       ],
-      "nemesis": [
+      "hunter": [
         "Memory tastes your heat, {rival}. You crossed our hunting ground. Hunger will melt you.",
         "Your drives ring loud on our trace, {rival}. Open the acid sacs."
       ],
@@ -863,7 +863,7 @@
         "Massive flagship built to trade blows in place. My starlings will carve its emitters apart.",
         "Heavy command hull, sluggish turrets. Swarm its flanks before it settles its arc."
       ],
-      "nemesis": [
+      "hunter": [
         "Outer mirror-beacons flashed your jump signature an hour ago, {rival}. My wings are ready for you.",
         "{rival} at last. Keep our flight lanes high and deny them a clean flak lock."
       ],
@@ -915,7 +915,7 @@
         "All that heavy armor just means slower turns. Lock every lance on one dorsal joint.",
         "Thick command hull ahead. Patient, concentrated beams will shear straight to its reactor."
       ],
-      "nemesis": [
+      "hunter": [
         "Your guns cracked Glasswright lenses on the way here, {rival}. Hold still while we measure the return cut.",
         "{rival} enters focal range. Every mirror in this fleet is tuned for your hull."
       ],
@@ -967,7 +967,7 @@
         "Look at that proud flagship aiming at our decoy shimmer while we sit behind its engines.",
         "Massive guns pointing straight at empty light. Slip past its nose and cut its tail."
       ],
-      "nemesis": [
+      "hunter": [
         "Chasing mirror-flashes across the sector, {rival}? Look behind your escorts.",
         "Careful which silhouette you lock onto, {rival}."
       ],
@@ -1019,7 +1019,7 @@
         "Their flagship puts out terrifying raw fire. Cycle wards before any pool runs dry.",
         "Heavy command hull ahead. Protect our fragile escorts while we whittle its shields down."
       ],
-      "nemesis": [
+      "hunter": [
         "You've taken enough lives in these lanes, {rival}. You won't touch a single ship here.",
         "{rival} at last. Every shield emitter in my line is ready for you."
       ],
@@ -1071,7 +1071,7 @@
         "Their flagship runs hot enough to warm a world. Strip its plates and clear the lane.",
         "A heavy command vessel blocking the siphon lane. Dismantle it methodically."
       ],
-      "nemesis": [
+      "hunter": [
         "You keep stepping between us and a living sun, {rival}. You don't know real cold.",
         "Still trying to stop the Homecoming, {rival}? A single fleet won't halt four millennia of work."
       ],
@@ -1123,7 +1123,7 @@
         "Thick hull, well built. I have watched heavier ships shear apart two bodies ago.",
         "Impressive command armor. Let's see how it holds against synchronized corona arcs."
       ],
-      "nemesis": [
+      "hunter": [
         "Still trying to shut down the siphons, {rival}? Your worlds can't outlast our arcs.",
         "{rival} enters range. My third frame has studied every report of how you fight."
       ],
@@ -1175,7 +1175,7 @@
         "Loud, brightly lit command vessel. Fold past its screen and strike the rear bulkheads.",
         "Heavy flagship watching only its nose. Slide into its blind arc quietly."
       ],
-      "nemesis": [
+      "hunter": [
         "You're sweeping the wrong sector quadrant, {rival}. We're already behind your line.",
         "Still broadcasting active pings into the dark, {rival}? Thank you."
       ],
@@ -1227,7 +1227,7 @@
         "Impressive fortress ship. Let's see whether its armor outlasts our spare frames.",
         "Heavy command hull ahead. Trade blows calmly until their plates fail first."
       ],
-      "nemesis": [
+      "hunter": [
         "I have endured two restorations across four millennia, {rival}. Your fleet cannot outlast us.",
         "So you're {rival}? Our bow plates were thickened for ships like yours."
       ],

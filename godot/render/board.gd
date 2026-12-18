@@ -117,7 +117,7 @@ void fragment() {
 		c = mix(LS_MOVE_RIM, LS_MOVE_RIM_HOT, hot);
 	}
 	if (band > 0.5) {
-		// #271 reach hatching, in the threat colour (bone, issue 271 step 2: not red, which is the Nemesis alarm, and not
+		// #271 reach hatching, in the threat colour (bone, issue 271 step 2: not red, which is the Hunter alarm, and not
 		// lavender or purple, an AI tell on Ryan's list, R174): how many enemies can bring guns on this hex next turn,
 		// carried by the pattern as well as the colour (ui_spec.md 5.2): sparse lines for 1, closer for 2, crossed for 3+.
 		// Drawn in board space so the lines run on across hexes.
@@ -721,7 +721,7 @@ const REACH_EDGE: Color = LS.ROLE["move_edge"]
 # the hovered hex's outline: the battle screen's ember (#ff8a3a; issue 271 step 2, lime retired by R191)
 const HOVER_RING: Color = LS.ROLE["hover"]
 const TARGET_RING: Color = LS.ROLE["target"]
-# the threat map (R) and the reach hatching: bone, the sheet's TEXT (#f0eade) as a wash on the board. Red is the Nemesis
+# the threat map (R) and the reach hatching: bone, the sheet's TEXT (#f0eade) as a wash on the board. Red is the Hunter
 # alarm's alone, lavender and purple are on Ryan's AI-tell list (R174), blue is the reach, ember the next action.
 const THREAT: Color = LS.ROLE["threat"]
 

@@ -42,7 +42,7 @@ Hosted proof needs a parity failure with campaign skipped and evidence still upl
 
 | Retired standing row | What stays covered and what no longer gates |
 | --- | --- |
-| `nem_assign_enum` | `nem_assign_enum_check.gd` ports the exact quick gate through 3,000 Godot campaign starts. The browser's optional `--full` distribution and return-rate study was never a standing gate and remains historical. |
+| `nem_assign_enum` | `hunter_assign_enum_check.gd` (named `nem_assign_enum_check.gd` before R589) ports the exact quick gate through 3,000 Godot campaign starts. The browser's optional `--full` distribution and return-rate study was never a standing gate and remains historical. |
 | `save_fuzz` | Godot's save and recovery checks cover targeted corruption, repair, round trips and checkpoint recovery. The browser's seeded mutation sweep of arbitrary `localStorage` bytes, broad bad-ID cases across every saved collection and non-finite-credit fuzz are not ported wholesale. |
 | `softlock_sweep` | Godot `sector_routes_test.gd`, game/campaign checks and bot battle still exercise live maps and battle setup. The full browser seed grids for deterministic sector regeneration, graph/column and encounter guarantees, connected terrain, legal deployment, finite hulls and living-fleet count are no longer gated as a sweep. |
 | `fleet_invariants` | Saved battles and `ai_level_fleet_check.gd` exercise actual Godot fleets. The faction/sector/column/kind/archetype grid for determinism, roster/boss order, no Eclipse launch hulls, CP and size bounds, and seed diversity is not ported. |

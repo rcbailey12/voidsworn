@@ -1,7 +1,7 @@
 // Issue #24, progression step 7: finish the Nemesis teaching loop.
 // Proves the step's own test: a lost meeting still teaches one weakness on the run debrief, recorded against the
 // commander who fought it, and the sector map names the meeting with the sector's assigned hunter as certain, not a chance.
-// The Godot twin is proven by the same fixtures in godot/campaign/test/nemesis_teach_test.gd (run with this file's
+// The Godot twin is proven by the same fixtures in godot/campaign/test/hunter_teach_test.gd (run with this file's
 // optional fixture argument) plus campaign parity.
 //   node contrib/opus/tools/nemesis_teach_tests.js [fixtures.json]
 'use strict';

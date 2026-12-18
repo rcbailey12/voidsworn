@@ -135,7 +135,7 @@ const MEANING := {
 	&"shield": UiF2.SHIELD_GLACIER, # shields and nothing else (RULEBOOK 9.5)
 	&"hull": UiF2.HULL_FILL,        # hull
 	&"danger": UiF2.HULL_LOW,       # low hull, losses, the scar on a hull bar
-	&"nemesis": UiF2.ALERT_NEM,     # the Nemesis and nothing else
+	&"hunter": UiF2.ALERT_HUNTER,     # the Hunter and nothing else
 	&"text": UiF2.TEXT_PRIMARY,
 	&"text_quiet": UiF2.TEXT_SECONDARY,
 	&"text_dim": UiF2.TEXT_MUTED,
@@ -976,7 +976,7 @@ static func draw_legend_mark(ci: CanvasItem, centre: Vector2, r: float, kind: St
 #   draw_mark(ci, centre, level, k)             a shape-coded effect: O full, triangle reduced, X mostly stopped. The
 #                                               shape carries the meaning and colour only repeats it.
 #   draw_warn(ci, centre, k)                    the warning shape: a solid danger triangle with an ink stroke and dot.
-#                                               EMBER, HULL_LOW and NEM sit within 25 degrees of hue, so a warning never
+#                                               EMBER, HULL_LOW and HUNTER sit within 25 degrees of hue, so a warning never
 #                                               leans on colour alone (the three-seat Wave 2 rule).
 #   draw_hatch(ci, rect, col, k)                45 degree stripes anchored to the screen, clipped to a rect.
 #   draw_pin(ci, x, top, bottom, k)             a forecast endpoint: an ivory tick with an ink halo and two short caps.

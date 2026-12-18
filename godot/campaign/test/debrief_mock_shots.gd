@@ -7,8 +7,8 @@
 # Shots: today_top, today_bottom (the shipped end page, scrolled to the top and the bottom), mock_top, mock_bottom (the
 # spec's layout for the same run), mock_first_top (the same run as a first-ever loss: kicker and teaching block).
 # The run: Sunward Crusade, Admiral Roderic Vex, lost in sector II after 6 battles (one elite, one sector flagship), the
-# Nemesis met and beaten once (no heir since issue 4049 Package 2A). Rows whose per-run data is not recorded yet (the
-# Nemesis lesson log, #24 and #122) show the spec's line shapes filled from the run's own Nemesis.
+# Hunter met and beaten once (no heir since issue 4049 Package 2A). Rows whose per-run data is not recorded yet (the
+# Hunter lesson log, #24 and #122) show the spec's line shapes filled from the run's own Hunter.
 extends SceneTree
 const PG := preload("res://render/placeholder_guard.gd")
 const CampaignScript = preload("res://campaign/campaign.gd")
@@ -89,9 +89,9 @@ func _run() -> void:
 		fl[i]["car"] = {"dealt": [612, 344, 188, 90, 40][i % 5], "kills": [7, 4, 2, 1, 0][i % 5], "battles": 6}
 	for i in range(1, fl.size()): fl[i]["hp"] = 0   # one hull limps home
 	R["fallen"] = C._migrate_fallen([{"name": "Captain Ilse Marrow"}, {"name": "Commander Tobin Reyes"}, {"name": "Lieutenant Aster Vale"}], R["fac"], "mock")
-	var N = C.nemActive(); N["met"] = 1; N["beaten"] = 1   # this run's hunter (#120 commander registry)
+	var N = C.hunterActive(); N["met"] = 1; N["beaten"] = 1   # this run's hunter (#120 commander registry)
 	if N["weak"].size() > 0 and not N["revealed"].has(N["weak"][0]): N["revealed"].append(N["weak"][0])
-	var nem = {"full": C.nemFull(), "weak": str(C.NEM_WEAK[N["weak"][0]]["n"]) if N["weak"].size() > 0 else "", "fac": str(N["fac"])}
+	var hunter = {"full": C.hunterFull(), "weak": str(C.HUNTER_WEAK[N["weak"][0]]["n"]) if N["weak"].size() > 0 else "", "fac": str(N["fac"])}
 	var patrons = C.PATRONS.keys()
 	R["coreSync"] = {patrons[0]: 9.0}; C.META["favour"][patrons[0]] = 13.0   # a core that ticked across Synced this run
 	C.endRun(false)
@@ -100,10 +100,10 @@ func _run() -> void:
 	await _scroll(ui.page_box, false); await _shot("today_top")
 	await _scroll(ui.page_box, true); await _shot("today_bottom")
 	layer = CanvasLayer.new(); layer.layer = 50; root.add_child(layer)
-	_show(_mock(d, nem, false))
+	_show(_mock(d, hunter, false))
 	await _scroll(layer, false); await _shot("mock_top")
 	await _scroll(layer, true); await _shot("mock_bottom")
-	_show(_mock(d, nem, true))
+	_show(_mock(d, hunter, true))
 	await _scroll(layer, false); await _shot("mock_first_top")
 	print("debrief mock shots done")
 	PG.finish(0)
@@ -133,7 +133,7 @@ func _bar(f: float) -> Control:
 	var fg = ColorRect.new(); fg.color = GS.TEXT; fg.anchor_bottom = 1.0; fg.anchor_right = clamp(f, 0.0, 1.0); bg.add_child(fg)
 	return bg
 
-func _mock(d: Dictionary, nem: Dictionary, first: bool) -> Control:
+func _mock(d: Dictionary, hunter: Dictionary, first: bool) -> Control:
 	var R = d["run"]; var s = R["stats"]; var cy = R["carry"]; var rc = cy["inheritance"]; var flown = rc["flown"]
 	var GILT = GS.TEXT; var BONE = UIScript.BONE; var BONE2 = UIScript.BONE2; var BONE3 = UIScript.BONE3; var BLOOD = UIScript.BLOOD
 	var cc = CenterContainer.new(); cc.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -186,9 +186,9 @@ func _mock(d: Dictionary, nem: Dictionary, first: bool) -> Control:
 		if row["tierUp"]: r3.add_child(ui.lbl(str(P["n"]) + ": crossed into " + str(C.FAVOUR_TIERS[row["tier"]]["n"]) + " this run at " + C.numstr(row["total"]) + " protocols.", 17, col))
 		if row["next"] != null: r3.add_child(ui.lbl(str(P["n"]) + ": " + C.numstr(row["total"]) + " of " + C.numstr(row["next"]) + " to " + str(C.FAVOUR_TIERS[int(row["tier"]) + 1]["n"]) + ".", 15, BONE3))
 	iv.add_child(r3); iv.add_child(_rule())
-	# row 4: Nemesis lesson
-	var r4 = ui.vbox(4); _row_head(r4, "Nemesis lesson")
-	r4.add_child(ui.rich("You broke " + ui.c("[b]" + ui.esc(nem["full"]) + "[/b]", BLOOD) + ". Weakness found: " + ui.c(ui.esc(nem["weak"]), GILT) + ".", 17))
+	# row 4: Hunter lesson
+	var r4 = ui.vbox(4); _row_head(r4, "Hunter lesson")
+	r4.add_child(ui.rich("You broke " + ui.c("[b]" + ui.esc(hunter["full"]) + "[/b]", BLOOD) + ". Weakness found: " + ui.c(ui.esc(hunter["weak"]), GILT) + ".", 17))
 	iv.add_child(r4); iv.add_child(_rule())
 	# row 5: story payoff
 	var r5 = ui.vbox(4); _row_head(r5, "The record")

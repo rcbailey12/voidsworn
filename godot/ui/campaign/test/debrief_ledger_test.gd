@@ -464,7 +464,7 @@ func run() -> void:
 			await create_timer(0.8).timeout; await capture("portrait_hover")
 			Input.warp_mouse(Vector2(10, 400)); await frames()
 		if shots != "" and state == "first_loss":
-			for entry in [[KEY_S, "core_sync"], [KEY_L, "nemesis"], [KEY_R, "record"], [KEY_B, "receipt"]]:
+			for entry in [[KEY_S, "core_sync"], [KEY_L, "hunter"], [KEY_R, "record"], [KEY_B, "receipt"]]:
 				key(entry[0]); await frames(); await capture(entry[1]); key(KEY_ESCAPE); await frames()
 		if shots != "":
 			check(ui.debrief.ship_portrait == null or ui.debrief.ship_portrait.installed, state + ": capture uses installed model")

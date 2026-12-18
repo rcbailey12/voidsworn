@@ -27,8 +27,10 @@ const MapIntelScript = preload("res://ui/campaign/map_intel.gd")
 const PreviewOp = preload("res://campaign/preview_op.gd")
 const ThreatPreview = preload("res://rules/threat_preview.gd")
 const StoryScript = preload("res://story/story.gd")
+const SaveRename = preload("res://campaign/save_rename.gd")   # R589: the Wave 3 Hunter key rename for old bridge states
 
-const BRIDGE_VERSION := 1
+const BRIDGE_VERSION := 2   # 2: R589 (Wave 3) renamed the Hunter keys; a version 1 state loads through _wave3_rename
+const OLD_BATTLE_STATE := "state file from an older build; start a new playtest"
 const MAX_ENEMY_STEPS := 160
 const MAX_AUTO_ADVANCE := 24
 const MAX_AUTO_BATTLE_STEPS := 900
@@ -105,8 +107,8 @@ func _print_usage() -> void:
 
 # Issue 4049 Package 3A: a retreat moves the Hunter's clock at his own rate (read only).
 func _retreat_clock_note() -> String:
-	if not (C.nemRead() is Dictionary): return ""
-	var step := float(C.nemClockProjection(1)["delta"])
+	if not (C.hunterRead() is Dictionary): return ""
+	var step := float(C.hunterClockProjection(1)["delta"])
 	return (" | Hunter clock +" + C.numstr(step)) if step > 0.0 else ""
 
 
@@ -649,6 +651,12 @@ func _load_state(state_path: String) -> String:
 		return "Snapshot root has invalid shape."
 
 	var cs: Dictionary = root["campaign"]
+	var ver = parsed.get("version", root.get("v", 1))
+	if not (ver is int or ver is float) or int(ver) < 2:
+		# R589: a battle in progress holds the rules' own Hunter keys on every unit; it is refused, never half renamed.
+		if root.get("battle") is Dictionary or cs.get("B") != null: return OLD_BATTLE_STATE
+		_wave3_rename(cs)
+		_meta["version"] = BRIDGE_VERSION
 	C.META = cs["META"]
 	C.RUN = cs["RUN"]
 	C.SAVED_RUN = cs["SAVED_RUN"]
@@ -731,6 +739,21 @@ func _load_state(state_path: String) -> String:
 	else:
 		api = null
 	return ""
+
+
+# R589: a bridge state written before Wave 3 names the Hunter with nem keys. Rename them as a campaign save loads them
+# (godot/campaign/save_rename.gd): exact keys in the containers a state holds, nothing else.
+static func _wave3_rename(cs: Dictionary) -> Array:
+	var notes := []
+	SaveRename.hunter_meta(cs.get("META"), notes)
+	SaveRename.hunter_run(cs.get("RUN"), notes)
+	SaveRename.hunter_run(cs.get("SAVED_RUN"), notes)
+	if cs.get("W") is Dictionary: SaveRename.hunter_cfg(cs["W"].get("rewardCfg"), notes)
+	SaveRename.hunter_cfg(cs.get("pending_battle"), notes)
+	SaveRename.hunter_event(cs.get("cur_event"), notes)
+	for view in [cs.get("page"), cs.get("modal_d")]:
+		if view is Dictionary: SaveRename.hunter_view(view.get("data"), notes)
+	return notes
 
 
 func _append_jsonl(log_path: String, rec: Dictionary) -> String:
@@ -1664,7 +1687,7 @@ func _strike_sig(st: Dictionary, fid: String, called: String) -> String:
 
 func _enemy_priority(e: Dictionary, active_u: Dictionary) -> float:
 	var sc := 0.0
-	if bool(e.get("flagship", false)) or bool(e.get("nemesis", false)):
+	if bool(e.get("flagship", false)) or bool(e.get("hunter", false)):
 		sc += 25.0
 	if bool(e.get("squadron", false)):
 		sc -= 20.0
@@ -2316,17 +2339,17 @@ func _build_page_frame(pg: Dictionary) -> Dictionary:
 			var reg_n := str(C.REGIONS.get(reg_id, {}).get("n", reg_id))
 			var cond_s := ("%s (%s)" % [str(cond["n"]), str(cond["d"])]) if cond is Dictionary else "None"
 			body.append("Region: %s | Sector Condition: %s" % [reg_n, cond_s])
-			var nem = C.nemRead()
-			if C.jt(nem):
-				var warn: String = str(C.nemWarnLine(nem))
-				var clk_s := "Clock %s/%d" % [C.numstr(C.nemClockGet()), int(C.NEM_CLOCK)]
-				var extra: String = (" | " + warn) if warn != "" else ((" | " + str(C.nemStrikeLine(nem))) if C.jt(C.RUN.get("nemStrike")) else "")
+			var hunter = C.hunterRead()
+			if C.jt(hunter):
+				var warn: String = str(C.hunterWarnLine(hunter))
+				var clk_s := "Clock %s/%d" % [C.numstr(C.hunterClockGet()), int(C.HUNTER_CLOCK)]
+				var extra: String = (" | " + warn) if warn != "" else ((" | " + str(C.hunterStrikeLine(hunter))) if C.jt(C.RUN.get("hunterStrike")) else "")
 				var weak_names := []
-				for wk in nem.get("revealed", []):
-					weak_names.append(BattleAPIScript.nem_entry_name(C.NEM_WEAK, wk, nem["fac"]))
+				for wk in hunter.get("revealed", []):
+					weak_names.append(BattleAPIScript.hunter_entry_name(C.HUNTER_WEAK, wk, hunter["fac"]))
 				var weak_s := (" | Known weaknesses: " + ", ".join(PackedStringArray(weak_names))) if not weak_names.is_empty() else ""
-				body.append("Hunter: %s (%s) | %s%s%s" % [C.nemFull(nem), _faction_name(str(nem["fac"])), clk_s, weak_s, extra])
-				for a in nem.get("adapt", []): body.append(View.hunter_counter(C, nem, a))
+				body.append("Hunter: %s (%s) | %s%s%s" % [C.hunterFull(hunter), _faction_name(str(hunter["fac"])), clk_s, weak_s, extra])
+				for a in hunter.get("adapt", []): body.append(View.hunter_counter(C, hunter, a))
 
 			var avail: Array = d.get("avail", C.availableNodes())
 			for nid in avail:
@@ -2521,18 +2544,18 @@ func _execute_campaign_option(opt: Dictionary) -> String:
 
 func _format_map_node_option(n: Dictionary, intel) -> String:
 	var t := str(n["type"])
-	var is_nem := bool(C.nemNodeIs(n))
+	var is_hunter := bool(C.hunterNodeIs(n))
 	var nname := "Growth Cradle" if (C._is_chorus() and t == "shipyard") else str(C.NODE_INFO.get(t, {}).get("n", t.capitalize()))
 	var bits := []
-	if is_nem:
-		var nem = C.nemRead()
-		bits.append("HUNTER MEETING: %s (%s)" % [C.nemFull(nem), _faction_name(str(nem["fac"]))])
-	if t in ["battle", "elite", "boss"] or is_nem:
+	if is_hunter:
+		var hunter = C.hunterRead()
+		bits.append("HUNTER MEETING: %s (%s)" % [C.hunterFull(hunter), _faction_name(str(hunter["fac"]))])
+	if t in ["battle", "elite", "boss"] or is_hunter:
 		var dg: Dictionary = intel.danger(n)
 		if not dg.is_empty():
 			bits.append("Danger: %s" % str(dg["band"]))
 		var ef: String = str(C.nodeFaction(n))
-		if not is_nem:
+		if not is_hunter:
 			bits.append(_faction_name(ef))
 		if C.jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 			bits.append("Obj: %s" % str(C.ENCOUNTERS[n["enc"]]["n"]))
@@ -2553,10 +2576,10 @@ func _format_map_node_option(n: Dictionary, intel) -> String:
 				"mod": bits.append("Reward: Refit")
 				"cred": bits.append("Reward: Bonus %s" % C.hullWord())
 				"repair": bits.append("Reward: 25% repair")
-		var offer := View.salvage_offer_line(View.stop(C, n)) if t == "elite" or is_nem else ""   # issue 4049 Package 3A
+		var offer := View.salvage_offer_line(View.stop(C, n)) if t == "elite" or is_hunter else ""   # issue 4049 Package 3A
 		if offer != "":
 			bits.append(offer)
-		elif t == "elite" or is_nem:
+		elif t == "elite" or is_hunter:
 			bits.append("+Relic")
 	else:
 		bits.append(str(C.NODE_INFO.get(t, {}).get("d", "")))
@@ -2732,7 +2755,7 @@ func _print_battle_board(frame: Dictionary) -> void:
 			continue
 		var dist_s := ("dist %dh" % int(api.R.hdist(focus_u, u))) if focus_u != null else ""
 		var act_s := "DONE" if bool(u["activated"]) else "READY"
-		var role_s := " [BOSS]" if bool(u["flagship"]) and str(cfg.get("kind", "")) == "boss" else (" [NEMESIS]" if bool(u.get("nemesis", false)) else (" [FLAG]" if bool(u["flagship"]) else ""))
+		var role_s := " [BOSS]" if bool(u["flagship"]) and str(cfg.get("kind", "")) == "boss" else (" [HUNTER]" if bool(u.get("hunter", false)) else (" [FLAG]" if bool(u["flagship"]) else ""))
 		var status_s := _unit_status_tags(u)
 		var w_s := _unit_weapons_compact(u)
 		var aim_s := str(aim_map.get(str(u["id"]), ""))
@@ -3007,7 +3030,7 @@ func _battle_objective_line(obj, v: Dictionary) -> String:
 		_:
 			var cur_cp: float = float(api.R.sideCP("enemy")) + float(api.R.riserCP("enemy"))
 			var rout_at := float(api.R.B.get("cp0", {}).get("enemy", 0.0)) * 0.35
-			if api.R.jt(api.R.B.get("nemNoRout")):
+			if api.R.jt(api.R.B.get("hunterNoRout")):
 				return "%s | Enemy fights to last hull (enemy CP left: %d)" % [base, int(round(cur_cp))]
 			return "%s | Break enemy fleet (enemy CP %d, routs at <= %d)" % [base, int(round(cur_cp)), int(floor(rout_at))]
 
@@ -3137,9 +3160,9 @@ func _event_outcome_summary(o: Dictionary) -> String:
 	if C.jt(r.get("modId")) and C.MODULES.has(r["modId"]): chips.append("Refit: " + str(C.modName(r["modId"])))
 	if C.jt(r.get("relic")): chips.append("+1 Salvage relic")
 	if C.jt(r.get("ship")) or C.jt(r.get("shipRaw")): chips.append("+1 Ship")
-	if C.jt(r.get("nemIntel")) or C.jt(r.get("weak")): chips.append("Reveal Hunter weakness")
-	if C.jt(r.get("nemClock")):
-		var clk_f := float(r["nemClock"])
+	if C.jt(r.get("hunterIntel")) or C.jt(r.get("weak")): chips.append("Reveal Hunter weakness")
+	if C.jt(r.get("hunterClock")):
+		var clk_f := float(r["hunterClock"])
 		chips.append("Hunter clock %s%s" % ["+" if clk_f > 0.0 else "", C.numstr(clk_f)])
 	if C.jt(r.get("clock")):
 		var clk_f := float(r["clock"])

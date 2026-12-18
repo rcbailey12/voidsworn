@@ -305,12 +305,12 @@ func _run() -> void:
 	var aim_cost := int(api.R.calledAim())
 	var crit_bonus := int(api.R.calledCrit())
 	var e0_hover := {
-		"id": e0_id, "name": str(e0_v["name"]), "side": "enemy", "nem": false,
+		"id": e0_id, "name": str(e0_v["name"]), "side": "enemy", "hunter": false,
 		"hp": float(e0_v["hp"]), "maxHp": float(e0_v["maxHp"]), "shp": float(e0_v["shp"]), "shMax": float(e0_v["shMax"]),
 		"best_hit": 54, "no_shot": "",
 	}
 	var e0_card := {
-		"id": e0_id, "name": str(e0_v["name"]), "side": "enemy", "cls": str(e0_v["cls"]), "code": "C13s_23", "nem": false,
+		"id": e0_id, "name": str(e0_v["name"]), "side": "enemy", "cls": str(e0_v["cls"]), "code": "C13s_23", "hunter": false,
 		"hp": float(e0_v["hp"]), "maxHp": float(e0_v["maxHp"]), "sh": e0_v["sh"], "shp": float(e0_v["shp"]), "shMax": float(e0_v["shMax"]),
 		"arm": int(round(float(e0_ru["armor"]) * 100.0)), "ev": int(e0_ru["ev"]), "sections": e0_secs,
 		"damage_summary": "ENG BROKEN",
@@ -329,7 +329,7 @@ func _run() -> void:
 		"los_blocked": false, "los_text": "", "line": "Both bearing guns: about 25 damage: 7 to shields, 18 to hull.",
 	}
 	var e1_card := {
-		"id": e1_id, "name": str(e1_v["name"]), "side": "enemy", "cls": str(e1_v["cls"]), "code": "C14s_23", "nem": false,
+		"id": e1_id, "name": str(e1_v["name"]), "side": "enemy", "cls": str(e1_v["cls"]), "code": "C14s_23", "hunter": false,
 		"hp": float(e1_v["hp"]), "maxHp": float(e1_v["maxHp"]), "sh": e1_v["sh"], "shp": float(e1_v["shp"]), "shMax": float(e1_v["shMax"]),
 		"arm": int(round(float(e1_ru["armor"]) * 100.0)), "ev": int(e1_ru["ev"]), "sections": e1_secs,
 		"damage_summary": "",
@@ -488,7 +488,7 @@ func _run() -> void:
 
 	# 6. Full 6 vs 6 no-overlap check with pinned card + hover readout + all 12 ship plates active!
 	h.click_ship(e0_card, Vector2(1180, 420))
-	h.set_hover_ship({"id": str(players[1]["id"]), "name": str(players[1]["name"]), "side": "player", "nem": false,
+	h.set_hover_ship({"id": str(players[1]["id"]), "name": str(players[1]["name"]), "side": "player", "hunter": false,
 		"hp": float(players[1]["hp"]), "maxHp": float(players[1]["maxHp"]), "shp": float(players[1]["shp"]), "shMax": float(players[1]["shMax"]),
 		"best_hit": -1, "no_shot": ""}, Vector2(720, 380))
 	h.ledger.ensure_layout()
@@ -512,7 +512,7 @@ func _run() -> void:
 		var pu: Dictionary = by_id[str(players[i]["id"])]
 		var p_at := Vector2(540 + (i % 3) * 140, 260 + floori(float(i) / 3.0) * 180)
 		h.plates_root.set_ship(str(pu["id"]), p_at, {
-			"name": str(pu["name"]), "friend": true, "nemesis": false, "up": i == 0,
+			"name": str(pu["name"]), "friend": true, "hunter": false, "up": i == 0,
 			"shield": float(pu["shp"]), "shield_max": float(pu["shMax"]),
 			"hull_fraction": float(pu["hp"]) / maxf(1.0, float(pu["maxHp"])),
 			"sections": ShipSections.read(pu), "disabled": false, "crippled": false, "spent": false, "generator_lost": false,
@@ -520,7 +520,7 @@ func _run() -> void:
 		var eu: Dictionary = by_id[str(enemies[i]["id"])]
 		var e_at := Vector2(1060 + (i % 3) * 160, 250 + floori(float(i) / 3.0) * 190)
 		h.plates_root.set_ship(str(eu["id"]), e_at, {
-			"name": str(eu["name"]), "friend": false, "nemesis": false, "up": false,
+			"name": str(eu["name"]), "friend": false, "hunter": false, "up": false,
 			"shield": float(eu["shp"]), "shield_max": float(eu["shMax"]),
 			"hull_fraction": float(eu["hp"]) / maxf(1.0, float(eu["maxHp"])),
 			"sections": ShipSections.read(eu), "disabled": false, "crippled": false, "spent": false, "generator_lost": false,

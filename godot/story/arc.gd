@@ -14,7 +14,7 @@ extends RefCounted
 #   flag:<name>    the run has that flag (RUN.flags, written by earlier choices)
 #   lost           a ship has been lost this run
 #   prior_loss     the last run with this faction was lost   prior_win   the last run with this faction was won
-#   beaten         the Nemesis has been beaten before          scarred     the Nemesis carries scars
+#   beaten         the Hunter has been beaten before          scarred     the Hunter carries scars
 # Options: r is the event outcome (the campaign's applyOutcome keys), fl the counters it adds, flag a story flag it sets
 # (written as an fl counter, so the existing eventFlags stores it in RUN.flags), need a blue requirement (the event
 # system's need), if a condition that hides the option entirely, out the one-sentence result shown after the click.
@@ -65,7 +65,7 @@ static func _atom(a: String, ctx: Dictionary) -> bool:
 		t = t.substr(1)
 	var v := false
 	var flags: Dictionary = ctx.get("flags", {}) if ctx.get("flags") is Dictionary else {}
-	var nem = ctx.get("nem")
+	var hunter = ctx.get("hunter")
 	if t.begins_with("flag:"):
 		v = flags.has(t.substr(5)) and flags[t.substr(5)] != null
 	elif t == "lost":
@@ -75,9 +75,9 @@ static func _atom(a: String, ctx: Dictionary) -> bool:
 	elif t == "prior_win":
 		v = bool(ctx.get("prior_win", false))
 	elif t == "beaten":
-		v = nem is Dictionary and int(nem.get("beaten", 0)) > 0
+		v = hunter is Dictionary and int(hunter.get("beaten", 0)) > 0
 	elif t == "scarred":
-		v = nem is Dictionary and int(nem.get("scars", 0)) > 0
+		v = hunter is Dictionary and int(hunter.get("scars", 0)) > 0
 	return v != neg
 
 
@@ -121,16 +121,16 @@ static func pick_variant(versions: Dictionary, seen: Dictionary, beat_id_prefix:
 # ---------------------------------------------------------------- rendering
 
 func _rival_line(kind: String, ctx: Dictionary) -> String:
-	var nem = ctx.get("nem")
-	if not (nem is Dictionary) or kind == "":
+	var hunter = ctx.get("hunter")
+	if not (hunter is Dictionary) or kind == "":
 		return ""
 	var seed := int(ctx.get("seed", 0))
 	var t := ""
 	if kind == "final":
-		t = rival.final_hail(nem, ctx.get("flags", {}), seed, ctx)
+		t = rival.final_hail(hunter, ctx.get("flags", {}), seed, ctx)
 	else:
-		t = rival.opening(nem, 1, seed, ctx)
-	return "%s: \"%s\"" % [Tokens.full_name(nem), t] if t != "" else ""
+		t = rival.opening(hunter, 1, seed, ctx)
+	return "%s: \"%s\"" % [Tokens.full_name(hunter), t] if t != "" else ""
 
 
 func render(beat_no: int, ctx: Dictionary) -> Dictionary:
@@ -142,7 +142,7 @@ func render(beat_no: int, ctx: Dictionary) -> Dictionary:
 	if not vers.has(v): v = pick_variant(vers, ctx.get("seen", {}), prefix, int(ctx.get("seed", 0)))
 	var beat: Dictionary = vers[v]
 	var c := ctx.duplicate()
-	c["rival_deed"] = rival.deed(ctx.get("nem"), int(ctx.get("seed", 0))) if ctx.get("nem") is Dictionary else ""
+	c["rival_deed"] = rival.deed(ctx.get("hunter"), int(ctx.get("seed", 0))) if ctx.get("hunter") is Dictionary else ""
 	c["rival_line"] = _rival_line(str(beat.get("rival_line", "")), ctx)
 	var text: Array = beat.get("text", []).duplicate()
 	if beat_no == 1:

@@ -191,10 +191,10 @@ func choose(c, label: String, i: int) -> void:
 
 # issue 2351: the changed beat 2 payouts, checked against the run before the choice (clock 1, every ship at half hull)
 func payout_b2(c, label: String, b: String, was: Dictionary) -> void:
-	var up: float = float(c.or_(c.nemBeh().get("clock"), 1))   # a Nemesis persona can speed the clock up, never down
+	var up: float = float(c.or_(c.hunterBeh().get("clock"), 1))   # a Hunter persona can speed the clock up, never down
 	var clock_up: float = c.jsround((1.0 + up) * 2) / 2.0
 	var cred: float = float(c.RUN["credits"]) - float(was["cred"])
-	var clock: float = float(c.RUN["nemClock"])
+	var clock: float = float(c.RUN["hunterClock"])
 	match b:
 		"dd_broke":
 			check(c.RUN["fleet"].size() == int(was["n"]) + 1 and str(c.HULLS[c.RUN["fleet"][-1]["tpl"]]["n"]) == "Eclipse mote", label + ": broke adds one Eclipse mote")
@@ -248,7 +248,7 @@ func route(fac: String, a: String, b: String, needs_b: String) -> void:
 	if j < 0: st.free(); return
 	check(c.eventOptOk(c.cur_event["o"][j]), label + ": " + b + " can be taken")
 	# issue 2351 (Neon on PR 2360): each rebalanced beat 2 choice pays exactly what Ryan picked
-	c.RUN["nemClock"] = 1.0   # room for a step either way
+	c.RUN["hunterClock"] = 1.0   # room for a step either way
 	for sh in c.RUN["fleet"]: sh["hp"] = float(c.jsround(float(c.derive(sh)["maxHp"]) * 0.5))
 	var was := {"cred": float(c.RUN["credits"]), "clock": 1.0, "n": c.RUN["fleet"].size(),
 		"hp": c.RUN["fleet"].map(func(sh): return float(sh["hp"])), "xp": c.RUN["fleet"].map(func(sh): return float(sh["cap"]["xp"]))}

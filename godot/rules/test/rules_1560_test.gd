@@ -71,7 +71,7 @@ func _init() -> void:
 		["R466: Mirror Aside keeps the used and unused dive states distinct", c_r466_mirror_aside],
 		["R466: squadron routes straighten and avoid allied ships", c_r466_squadron],
 		["18 (Godot): the volley preview never reads a miss as a routed hit", c_18_preview_route],
-		["18 (Godot): the torpedo preview adds a Nemesis torpedo weakness", c_18_preview_nem],
+		["18 (Godot): the torpedo preview adds a Hunter torpedo weakness", c_18_preview_hunter],
 	]
 	var ok := 0; var bad := 0
 	for c in cases:
@@ -430,13 +430,13 @@ func c_18_preview_route() -> Array:
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; t["facing"] = 3
 	var a = _preview_shield(t, 9.0); var b = _preview_shield(t, 9.4)
 	return [absf(a - b) < 1e-6, "shield with a 9 pool " + str(a) + ", with 9.4 " + str(b)]
-func c_18_preview_nem() -> Array:
+func c_18_preview_hunter() -> Array:
 	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; t["facing"] = 3
 	var w = wpn("torp", "F"); u["weapons"] = [w]
 	var p0 = R.previewVolley(u, [0], t)
 	if not p0.has(0): return [false, "no preview"]
 	var plain = float(p0[0]["hit"])
-	t["nem"] = true; B["nem"] = {"weak": ["torp"], "fac": "hegemony"}
+	t["hunter"] = true; B["hunter"] = {"weak": ["torp"], "fac": "hegemony"}
 	var weak = float(R.previewVolley(u, [0], t)[0]["hit"])
 	return [near(weak, minf(95.0, plain + 15.0)), "hit " + str(plain) + " plain, " + str(weak) + " with the weakness"]

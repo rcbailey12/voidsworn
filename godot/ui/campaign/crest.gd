@@ -1,5 +1,5 @@
 extends RefCounted
-# The faction crest texture for the campaign screens (campaign_ui.gd's Nemesis block). faction_texture(id) returns the
+# The faction crest texture for the campaign screens (campaign_ui.gd's Hunter block). faction_texture(id) returns the
 # shared faction logo: Portraits.faction_crest(id), else res://portraits/crests/faction_<id>.svg, else null (the caller
 # then falls back to the faction's first admiral crest). Those six SVGs are Ryan's locked set (Dec 14 2026, issue 3939),
 # the same art the Admiral Desk tabs, load screen, shipyard and career screen show:

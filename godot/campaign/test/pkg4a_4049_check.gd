@@ -347,14 +347,14 @@ func _battle_triggers() -> void:
 	R.landVolley(target, target.weapons[0], u, {"quad": 0, "shBefore": 0, "shots": [true], "called": null,
 		"res": {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}})
 	check(target.hp == prior - 28, "Khepra returns fire while braced")
-	R.B.nem = {"weak": ["slow", "ion", "flank"], "revealed": ["flank", "slow"], "fac": "corsair"}
-	R.nemTrip("ion")
-	R.nemTrip("ion")
-	check(R.B.nemFound == ["ion"] and not R.B.has("nemExploited"), "repeat discoveries cannot pay a known weakness")
-	R.nemTrip("slow")
-	check(not R.B.has("nemExploited"), "automatic round count cannot earn a bonus")
-	R.nemTrip("flank")
-	check(R.B.get("nemExploited") == "flank", "battle records the known weakness used")
+	R.B.hunter = {"weak": ["slow", "ion", "flank"], "revealed": ["flank", "slow"], "fac": "corsair"}
+	R.hunterTrip("ion")
+	R.hunterTrip("ion")
+	check(R.B.hunterFound == ["ion"] and not R.B.has("hunterExploited"), "repeat discoveries cannot pay a known weakness")
+	R.hunterTrip("slow")
+	check(not R.B.has("hunterExploited"), "automatic round count cannot earn a bonus")
+	R.hunterTrip("flank")
+	check(R.B.get("hunterExploited") == "flank", "battle records the known weakness used")
 	api.new_battle_scenario({"seed": 9, "admiral": "ashgrove", "fac_player": "voidsworn", "fleet": ["reliquary"],
 		"fac": "hegemony", "enemies": ["h_dominion"], "obj": "rout", "shape": "open", "map": "open",
 		"dep": "line", "kind": "battle", "sector": 1})
@@ -384,18 +384,18 @@ func _hunter() -> void:
 	var fallback := {"fac": "chorus", "g": "n", "adaptSeen": {"armor": [], "pd": ["battery"]}}
 	for counter_id in ["armor", "pd"]:
 		check("Adapted from its own way of war." in View.hunter_counter(c, fallback, counter_id), "a fallback counter credits the Hunter without inventing a tactic")
-	c.RUN.merge({"nemAssign": ["corsair", "hegemony", "corsair"], "nems": {"corsair": c.newNemesis("corsair")}, "nem": null}, true)
-	var prev = c.nemActive()
+	c.RUN.merge({"hunterAssign": ["corsair", "hegemony", "corsair"], "hunters": {"corsair": c.newHunter("corsair")}, "hunter": null}, true)
+	var prev = c.hunterActive()
 	prev.seen = {"ion": 10}
 	c._advance_sector()
 	var lesson := " ".join(View.hunter_lesson(c, c.modal_d.data))
-	check("Learned from your fleet: your ion fire" in lesson and c.nemAdaptName("shields", "corsair") in lesson and c.nemAdaptDesc("shields", "corsair") in lesson, "transition explains the observed tactic and its counter")
+	check("Learned from your fleet: your ion fire" in lesson and c.hunterAdaptName("shields", "corsair") in lesson and c.hunterAdaptDesc("shields", "corsair") in lesson, "transition explains the observed tactic and its counter")
 	var returning := _fresh()
 	returning.load_save_text(c.save_text())
 	returning.RUN = returning.SAVED_RUN
-	var counter := View.hunter_counter(returning, returning.RUN.nems.corsair, "shields")
+	var counter := View.hunter_counter(returning, returning.RUN.hunters.corsair, "shields")
 	check("Learned from your fleet: your ion fire" in counter and not "lances" in counter, "Dossier retains only the observed tactic after Continue")
-	c.RUN.nemAssign[2] = "hegemony"
+	c.RUN.hunterAssign[2] = "hegemony"
 	check(View.hunter_lesson(c, c.modal_d.data).is_empty(), "an outgoing Hunter who cannot return promises no next encounter")
 	c.RUN.patrons = ["iron", "rook", "star"]
 	c.RUN.aspect = "ram"
@@ -410,13 +410,13 @@ func _hunter() -> void:
 		c.META.favour = {"iron": 12, "storm": 3, "star": 1}
 		var n = c.findNode("4-0")
 		n.rw = {"k": "boon", "p": "storm"}
-		var hunter = c.nemActive()
+		var hunter = c.hunterActive()
 		hunter.weak = ["flank"]
 		hunter.revealed = ["flank"]
 		c.RUN.curNode = n.id; c.RUN.pos = n.id
 		c._enter_battle_node(n)
-		check(c.B.cfg.has("nemesis"), "fixture starts a Hunter fight")
-		if exploited: c.B.nemExploited = "flank"
+		check(c.B.cfg.has("hunter"), "fixture starts a Hunter fight")
+		if exploited: c.B.hunterExploited = "flank"
 		c.finishBattle("win")
 		check(c.RUN.reward.get("bonusBoon") == ("iron" if exploited else null), "only a known weakness used during victory earns the best Core")
 		if not exploited: continue
@@ -454,7 +454,7 @@ func _hunter() -> void:
 	c.RUN.map = c.genSector(3)
 	var boss = c.RUN.map.cols[-1][0]
 	c.RUN.curNode = boss.id
-	c.rewardFlow({"cfg": {"kind": "boss", "node": boss.id, "nemesis": c.nemBattleCfg()}, "nemExploited": "flank", "kills": 1, "rounds": 4})
+	c.rewardFlow({"cfg": {"kind": "boss", "node": boss.id, "hunter": c.hunterBattleCfg()}, "hunterExploited": "flank", "kills": 1, "rounds": 4})
 	check(c.modal_d.data.get("finale") == true and not c.RUN.reward.has("bonusBoon") and c.saneRun(c.SAVED_RUN), "final battle goes straight to the single victory payout")
 	completed += 1
 

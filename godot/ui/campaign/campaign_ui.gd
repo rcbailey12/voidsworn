@@ -35,7 +35,7 @@ const BONE3 := GS.TEXT3
 const VERD := GS.VERD
 const BLOOD := GS.BLOOD
 const EMBER := GS.EMBER
-const ALERT := GS.NEM
+const ALERT := GS.HUNTER
 const HULL := GS.HULL
 const HULL_LOW := GS.HULL_LOW
 const FRIEND := GS.FRIEND
@@ -270,7 +270,7 @@ func sec_head(t: String, right: String = "", right_col: Color = BONE3) -> Contro
 	h.add_child(lbl(t.to_upper(), 17, BONE, GS.medium(), false))
 	if right != "": h.add_child(spacer()); h.add_child(lbl(right, 17, right_col, GS.medium(), false))
 	return h
-# A small square tag (UP, NEMESIS, ELITE, LOCKED): filled for a state, outlined for a side or a kind
+# A small square tag (UP, HUNTER, ELITE, LOCKED): filled for a state, outlined for a side or a kind
 func tagl(t: String, col: Color, filled: bool = false, size: float = 17) -> Label:
 	var l = lbl(t.to_upper(), size, INK if filled else col, GS.medium(), false)
 	l.add_theme_stylebox_override("normal", GS.tag(k, col, filled)); l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1788,8 +1788,8 @@ func _aspect_card(id: String, w: float, accent: Color) -> Control:
 # ---------------- the sector map: the Briefing layout (Ryan's pick, Nov 10 2026, FINDINGS R165) ----------------
 # The first spec (archived) is docs/archive/briefs/campaign_map_briefing.md; the live look is contrib/opus/briefs/campaign_rail_orders_sheet.md; the first picture is contrib/opus/ui_map_design/map_option_C_briefing.jpg.
 # Left: one flat column, 480 wide (the sector, the routes you can take as numbered rows, the ember action, the
-# Nemesis in a few lines, the fleet). Right: the real 3D chart with plain words on it (map3d.gd). Two colours on top of the
-# pale text: ember is the next action and the next jumps, NEM red is the Nemesis. Everything else the old screen said is one
+# Hunter in a few lines, the fleet). Right: the real 3D chart with plain words on it (map3d.gd). Two colours on top of the
+# pale text: ember is the next action and the next jumps, HUNTER red is the Hunter. Everything else the old screen said is one
 # hover or one click away: the map's hover tip, the Map key and the Dossier (the two slide-overs below).
 # Every fact comes through campaign_view.gd, which only reads; every size is on the mockup's ladder (13, 14, 15, 18, 20, 22,
 # 28 to 30, 40) and every gap on an 8 px grid, at the 1080 design height.
@@ -1993,12 +1993,12 @@ func set_fleet_hidden(on: bool) -> void:
 func _show_pick_now() -> void:   # rebuild the column at once (Hide fleet is a shutter, not a fade)
 	if is_instance_valid(_rail_host): _rebuild_rail()
 
-func _nem_matters(N: Dictionary) -> bool:
+func _hunter_matters(N: Dictionary) -> bool:
 	if N.is_empty() or N["dead"]: return false
-	return N["strike"] or _routes.any(func(r): return r.get("nemesis", false))
+	return N["strike"] or _routes.any(func(r): return r.get("hunter", false))
 
 func _briefing_column() -> Control:
-	var H = View.header(C); var S = View.sector_notes(C); var N = View.nemesis(C); var fleet = View.fleet_rows(C)
+	var H = View.header(C); var S = View.sector_notes(C); var N = View.hunter(C); var fleet = View.fleet_rows(C)
 	_look_cache.clear(); _look_ui = {}
 	var cw = COL_W - COL_PAD * 2.0
 	var col = MarginContainer.new(); col.name = "OrdersSheet"; col.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2078,8 +2078,8 @@ func _briefing_column() -> Control:
 	# open map between the fleet and the routes
 	var open = Control.new(); open.name = "OpenMap"; open.size_flags_vertical = Control.SIZE_EXPAND_FILL; open.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	open.custom_minimum_size.y = px(12); v.add_child(open)
-	if _nem_matters(N):
-		v.add_child(_nemesis_block(N, cw)[0]); v.add_child(gap(10))
+	if _hunter_matters(N):
+		v.add_child(_hunter_block(N, cw)[0]); v.add_child(gap(10))
 	# the route list, anchored lower left
 	var rh = row0(8); rh.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var next_l = _plain("NEXT JUMP", "Campaign map", "label", Frames.ASH, GS.sheet_medium(), "label")
@@ -2173,7 +2173,7 @@ func _objective_line(r: Dictionary) -> String:
 # map's own danger estimate (map_intel.gd).
 func route_fight_line(r: Dictionary) -> String:
 	var dg: Dictionary = r.get("danger", {})
-	if r.get("nemesis", false):
+	if r.get("hunter", false):
 		var t = "Hunter fight, then the stop" if r["kind"] in ["shipyard", "drydock", "event"] else "Hunter meeting"
 		return t + ((" · " + str(dg["band"])) if not dg.is_empty() else "")
 	if not r["fight"]: return str(r["kind_word"]) + " · No fight"
@@ -2209,13 +2209,13 @@ func _route_row(r: Dictionary) -> Control:
 	var title = _plain(str(r["name"]).to_upper(), "Campaign map", "title", GS.TEXT, GS.sheet_name(), "heading")
 	title.autowrap_mode = TextServer.AUTOWRAP_OFF; title.clip_text = true; title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL; name_row.add_child(title)
-	if r.get("nemesis", false):   # the Hunter's small red diamond, the same mark the map puts over his stop
+	if r.get("hunter", false):   # the Hunter's small red diamond, the same mark the map puts over his stop
 		var dm = Control.new(); dm.name = "HunterMark"; dm.custom_minimum_size = Vector2(px(14), px(14)); dm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		dm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		dm.draw.connect(func(): GS.diamond(dm, dm.size * 0.5, px(6), GS.NEM)); name_row.add_child(dm)
+		dm.draw.connect(func(): GS.diamond(dm, dm.size * 0.5, px(6), GS.HUNTER)); name_row.add_child(dm)
 	tv.add_child(name_row)
 	var fl_row = row0(10)
-	var fl = _plain(route_fight_line(r), "Campaign map", "warning" if r.get("nemesis", false) else "fight", GS.NEM if r.get("nemesis", false) else GS.TEXT2)
+	var fl = _plain(route_fight_line(r), "Campaign map", "warning" if r.get("hunter", false) else "fight", GS.HUNTER if r.get("hunter", false) else GS.TEXT2)
 	fl.autowrap_mode = TextServer.AUTOWRAP_OFF; fl.clip_text = true; fl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	fl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; fl_row.add_child(fl)
 	var dg: Dictionary = r.get("danger", {})
@@ -2297,7 +2297,7 @@ func _lookahead_strip() -> Control:
 		var rm := Frames.mark(k); var rwds := _look_word("", GS.TEXT)
 		rep.add_child(rm); rep.add_child(rwds); route.add_child(rep)
 		_look_ui["repair"] = rep; _look_ui["repair_mark"] = rm; _look_ui["repair_words"] = rwds
-	var N = View.nemesis(C)
+	var N = View.hunter(C)
 	if not N.is_empty() and not N["dead"] and not _look_ui.has("hunt"): v.add_child(_look_hunt_line())   # else it is in his strip
 	_update_lookahead()
 	return v
@@ -2351,9 +2351,9 @@ func _update_lookahead() -> void:
 		var P: Dictionary = _look_ui["hunt_parts"]; var hunt: Control = _look_ui["hunt"]
 		var nk := &""; var word := ""; var col: Color = GS.TEXT2
 		if not L.is_empty():
-			if L["nem_here"]: nk = &"nem"; word = "Hunter here"; col = GS.NEM
-			elif L["arms"]: nk = &"nem_hollow" if L["nem_ahead"] else &""; word = "Strike armed"; col = GS.NEM
-			elif L["nem_ahead"]: nk = &"nem_hollow"; word = "Hunter in %d jump%s" % [int(L["nem_jumps"]), "" if int(L["nem_jumps"]) == 1 else "s"]; col = GS.NEM
+			if L["hunter_here"]: nk = &"hunter"; word = "Hunter here"; col = GS.HUNTER
+			elif L["arms"]: nk = &"hunter_hollow" if L["hunter_ahead"] else &""; word = "Strike armed"; col = GS.HUNTER
+			elif L["hunter_ahead"]: nk = &"hunter_hollow"; word = "Hunter in %d jump%s" % [int(L["hunter_jumps"]), "" if int(L["hunter_jumps"]) == 1 else "s"]; col = GS.HUNTER
 			elif not L["hunting"]: word = "Met this sector"
 			else: word = "No meeting ahead"
 		Frames.set_mark(P["mark"], nk)
@@ -2368,9 +2368,9 @@ func _update_lookahead() -> void:
 		if not L.is_empty():
 			tip.append("Hunt clock %s of %s now, %s after %s." % [C.numstr(now), C.numstr(float(L["clock_max"])), C.numstr(after), here])
 			if L["arms"]: tip.append("This jump fills the clock and arms his strike: your next fight is his.")
-			if L["nem_here"]: tip.append("The Hunter meets you at %s (filled diamond: certain now)." % here)
-			elif L["nem_ahead"]: tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (hollow diamond)." % [_stop_name(str(L["nem_node_id"])), int(L["nem_jumps"])])
-		var NN = View.nemesis(C)
+			if L["hunter_here"]: tip.append("The Hunter meets you at %s (filled diamond: certain now)." % here)
+			elif L["hunter_ahead"]: tip.append("The Hunter meets you at %s, jump %d on the safest way, if you win on (hollow diamond)." % [_stop_name(str(L["hunter_node_id"])), int(L["hunter_jumps"])])
+		var NN = View.hunter(C)
 		if not NN.is_empty() and NN["strike"]: tip.append("Strike incoming: his fleet is coming, and your next fight is his.")
 		tip.append(CampaignTips.CLOCK_MORE)
 		hunt.tooltip_text = _wrap_words(" ".join(PackedStringArray(tip)))
@@ -2566,21 +2566,21 @@ func _jump() -> void:
 	if _overlay != "": _close_overlay()   # issue 1559 item 25: Jump on the rail works with a slide-over open
 	if map3d != null and map3d.visible and not map3d.backdrop: map3d.fly_to(picked)   # the fleet flies the route, then the campaign enters the stop
 	else: C.act("enterNode", picked)
-# The Nemesis block: [control, its height at 1080]
-# Issue 3809: the Hunter in the column only when he matters (_nem_matters): one compact recessed strip with his red bar,
+# The Hunter block: [control, its height at 1080]
+# Issue 3809: the Hunter in the column only when he matters (_hunter_matters): one compact recessed strip with his red bar,
 # his name, the hunt clock and the Dossier.
-func _nemesis_block(N: Dictionary, cw: float) -> Array:
+func _hunter_block(N: Dictionary, cw: float) -> Array:
 	var p = PanelContainer.new(); p.name = "HunterStrip"; p.mouse_filter = Control.MOUSE_FILTER_STOP
 	p.add_theme_stylebox_override("panel", Frames.well(k, 14, 8)); Frames.bevel(p, k, true)
 	var h = row0(12); p.add_child(h)
-	var bar = ColorRect.new(); bar.color = GS.NEM; bar.custom_minimum_size = Vector2(px(3), 0); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(bar)
+	var bar = ColorRect.new(); bar.color = GS.HUNTER; bar.custom_minimum_size = Vector2(px(3), 0); bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(bar)
 	var tv = vbox(0); tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tv.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(tv)
-	var hd = row0(8); hd.add_child(_sheet_words("Hunter", 17, GS.NEM, true))
+	var hd = row0(8); hd.add_child(_sheet_words("Hunter", 17, GS.HUNTER, true))
 	var nm = _sheet_words(str(N["full"]), 17, GS.TEXT, true); nm.autowrap_mode = TextServer.AUTOWRAP_OFF; nm.clip_text = true
 	nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; hd.add_child(nm)
 	# issue 4012: the clock's pips sit in the header row; the clock row is the look-ahead's Hunter line (the clock now,
 	# after the jump pointed at or picked, and full; Strike incoming and the clock's rules are its hover, R177)
-	var pips = GS.sheet_pips(k, float(N["clock"]), GS.NEM, 10); pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var pips = GS.sheet_pips(k, float(N["clock"]), GS.HUNTER, 10); pips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	pips.tooltip_text = "Hunt clock %s of %s" % [C.numstr(N["clock"]), C.numstr(N["clock_max"])]; pips.mouse_filter = Control.MOUSE_FILTER_PASS
 	hd.add_child(pips)
 	hd.add_child(tbtn("Dossier", 17, 24, func(): _open_overlay("dossier"))); tv.add_child(hd)
@@ -2704,13 +2704,13 @@ func _over_text(bb: String, size: float = 17, col: Color = GS.TEXT2) -> RichText
 func _over_scroll(v: VBoxContainer) -> ScrollContainer:
 	var sc = ScrollContainer.new(); sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(v); return sc
-# The Dossier: everything the old long Nemesis block said (strengths, the patient or cruel text, the clock, the meeting rule,
-# comeback, weaknesses, adaptations, lessons, earlier hunters), unchanged in wording, from View.nem_dossier.
+# The Dossier: everything the old long Hunter block said (strengths, the patient or cruel text, the clock, the meeting rule,
+# comeback, weaknesses, adaptations, lessons, earlier hunters), unchanged in wording, from View.hunter_dossier.
 func _dossier() -> Control:
-	var N = View.nemesis(C); var v = VBoxContainer.new(); v.add_theme_constant_override("separation", 0)
-	if N.is_empty(): v.add_child(_over_head("Hunter", GS.NEM, "No hunter")); return v
-	v.add_child(_over_head("Hunter", GS.NEM, N["full"])); v.add_child(gap(16))
-	var top = row0(20); var tex = nem_portrait()
+	var N = View.hunter(C); var v = VBoxContainer.new(); v.add_theme_constant_override("separation", 0)
+	if N.is_empty(): v.add_child(_over_head("Hunter", GS.HUNTER, "No hunter")); return v
+	v.add_child(_over_head("Hunter", GS.HUNTER, N["full"])); v.add_child(gap(16))
+	var top = row0(20); var tex = hunter_portrait()
 	if tex != null:
 		var tr = TextureRect.new(); tr.texture = tex; tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		tr.custom_minimum_size = Vector2(px(120), px(120)); tr.size_flags_vertical = Control.SIZE_SHRINK_BEGIN; top.add_child(tr)
@@ -2719,11 +2719,11 @@ func _dossier() -> Control:
 	if N["persona_n"] != "": tv.add_child(para(N["persona_n"] + ": " + N["persona_d"], 17, 24, GS.TEXT2, OVER_W - COL_PAD * 2.0 - (140.0 if tex != null else 0.0), 3)[0])
 	if not N["dead"]:
 		tv.add_child(gap(8)); var cl = row0(10)
-		cl.add_child(tl("Hunt clock", 17, 24, GS.TEXT2)); cl.add_child(GS.pips(k, float(N["clock"]), GS.NEM, 16.0, 6.0, 3.0, int(N["clock_max"])))
+		cl.add_child(tl("Hunt clock", 17, 24, GS.TEXT2)); cl.add_child(GS.pips(k, float(N["clock"]), GS.HUNTER, 16.0, 6.0, 3.0, int(N["clock_max"])))
 		cl.add_child(_baseline_row([[C.numstr(N["clock"]), font_num, 17, GS.TEXT], [0], ["/" + C.numstr(N["clock_max"]), font_num, 17, GS.TEXT2]], 24)); tv.add_child(cl)
 	v.add_child(top); v.add_child(gap(24)); v.add_child(GS.rule(k)); v.add_child(gap(16))
 	var body = VBoxContainer.new(); body.add_theme_constant_override("separation", px(12))
-	for ln in View.nem_dossier(C):
+	for ln in View.hunter_dossier(C):
 		match ln[0]:
 			"head": body.add_child(gap(4)); body.add_child(tl(str(ln[1]), 17, 24, GS.TEXT2, GS.sheet_medium()))
 			"warn": body.add_child(_over_text(esc(ln[1]), 17, GS.TEXT))
@@ -2753,11 +2753,11 @@ func _map_key() -> Control:
 	body.add_child(_key_mark("marker", "Your next jumps, numbered as in the route list. The filled ivory one is picked."))
 	body.add_child(_key_mark("ember", "A route you can fly now."))
 	body.add_child(_key_mark("pale", "Every other route. Fainter: cut off. Flown routes are hidden."))
-	body.add_child(_key_mark("nem", "The Hunter meets you at this stop. Point at it for his callout."))
-	body.add_child(_key_mark("nem_hollow", "Hollow: where he meets you on the way you point at, if you win on."))
-	var NK = View.nemesis(C)
+	body.add_child(_key_mark("hunter", "The Hunter meets you at this stop. Point at it for his callout."))
+	body.add_child(_key_mark("hunter_hollow", "Hollow: where he meets you on the way you point at, if you win on."))
+	var NK = View.hunter(C)
 	if not NK.is_empty():   # issue 3809: the column shows the Hunter only when he matters; his Dossier is always here
-		var nrow = row0(12); nrow.add_child(tl("Hunter: " + str(NK["full"]), 17, 28, GS.NEM, GS.sheet_medium(), true))
+		var nrow = row0(12); nrow.add_child(tl("Hunter: " + str(NK["full"]), 17, 28, GS.HUNTER, GS.sheet_medium(), true))
 		nrow.add_child(tbtn("Dossier", 17, 28, func(): _open_overlay("dossier"))); body.add_child(nrow)
 	body.add_child(_over_text("Stops further on are smaller and darker. Point at any stop for its card: what it is, its danger, its reward and the route on from it.", 17))
 	head.call("Stops")
@@ -2838,21 +2838,21 @@ func _key_mark(kind: String, text: String) -> Control:   # one row of the key: t
 		if kind == "marker": Frames.marker(m, ctr, k, "1", font_num_b, true)
 		elif kind == "ember": m.draw_line(Vector2(0, ctr.y), Vector2(m.size.x, ctr.y), GS.MAP_EMBER, max(2.0, px(2.5)), false)
 		elif kind == "pale": m.draw_line(Vector2(0, ctr.y), Vector2(m.size.x, ctr.y), Color(GS.TEXT, GS.PALE), max(1.0, px(1)), false)
-		elif kind == "nem_hollow": Frames.nem_diamond(m, ctr, px(9), false, k)   # issue 4054 B5: as the map draws it
-		else: GS.diamond(m, ctr, px(5), GS.NEM))
+		elif kind == "hunter_hollow": Frames.hunter_diamond(m, ctr, px(9), false, k)   # issue 4054 B5: as the map draws it
+		else: GS.diamond(m, ctr, px(5), GS.HUNTER))
 	h.add_child(m)
 	var p = para(text, 17, 24, GS.TEXT2, OVER_W - COL_PAD * 2.0 - 56.0, 2); p[0].size_flags_vertical = Control.SIZE_SHRINK_CENTER; h.add_child(p[0])
 	return h
 func _reward_label(rw) -> String: return View.reward_label(C, rw)
-# The Nemesis face (godot/portraits, R42): his stored portrait id (nem_<faction>_<1..6>) with one overlay per scar he carries, framed red-black.
+# The Hunter face (godot/portraits, R42): his stored portrait id (nem_<faction>_<1..6>) with one overlay per scar he carries, framed red-black.
 # The run stores how each scar was made (scarKinds: fled, big, cut, flay, melt, dark, blast, tidal); this maps them onto the portrait set's
 # overlays his faction can take (burn for blasts and melts, the faction's own kinds for the rest). Presentation only, no random draws.
-# He is read through the view (C.nemRead): drawing his face never resolves or creates him.
+# He is read through the view (C.hunterRead): drawing his face never resolves or creates him.
 const SCAR_BURN := ["big", "melt", "blast", "fled"]
-var _nem_key := ""
-var _nem_tex: Texture2D = null
-func nem_portrait() -> Texture2D:
-	var N = View.nem(C) if C != null and C.RUN != null else null
+var _hunter_key := ""
+var _hunter_tex: Texture2D = null
+func hunter_portrait() -> Texture2D:
+	var N = View.hunter_read(C) if C != null and C.RUN != null else null
 	if not C.jt(N) or not ResourceLoader.exists("res://portraits/portraits.gd"): return null
 	var idx = 1
 	var pid = str(N.get("portrait", ""))
@@ -2875,11 +2875,11 @@ func nem_portrait() -> Texture2D:
 		else:
 			scars.append(own[j % own.size()]); j += 1
 	var key = str(N["fac"]) + ":" + str(idx) + ":" + ",".join(PackedStringArray(scars))
-	if key != _nem_key:
-		_nem_key = key; _nem_tex = Pt.nemesis(str(N["fac"]), idx, scars)
-		if _nem_tex == null: _nem_tex = Crest.faction_texture(str(N["fac"]))   # the portraits helper's faction crest
-		if _nem_tex == null: _nem_tex = _fac_crest(Pt, str(N["fac"]))   # pools held back (Ithar, Deathless until the new looks are signed off): his faction's crest
-	return _nem_tex
+	if key != _hunter_key:
+		_hunter_key = key; _hunter_tex = Pt.hunter(str(N["fac"]), idx, scars)
+		if _hunter_tex == null: _hunter_tex = Crest.faction_texture(str(N["fac"]))   # the portraits helper's faction crest
+		if _hunter_tex == null: _hunter_tex = _fac_crest(Pt, str(N["fac"]))   # pools held back (Ithar, Deathless until the new looks are signed off): his faction's crest
+	return _hunter_tex
 func _fac_crest(Pt, fac: String) -> Texture2D:   # the crest of the first admiral of a faction (there are no faction crests of their own)
 	for id in C.ADMIRALS:
 		if str(C.ADMIRALS[id].get("fac", "")) == fac:
@@ -3348,34 +3348,34 @@ func _end_afford(R: Dictionary) -> Array:
 	var target: Dictionary = goal if not goal.is_empty() else (all[0] if not all.is_empty() else {})
 	return [fresh[0] if not fresh.is_empty() else target, fresh.size(), not fresh.is_empty(), goal, affordable]
 
-func _end_nem_name(entry: Dictionary) -> String:
+func _end_hunter_name(entry: Dictionary) -> String:
 	var title = str(entry.get("title", "")); var name = str(entry.get("name", "")).trim_prefix(title + " ")
 	return name + (", " + title if title != "" else "")
 
-func _end_nem(v: VBoxContainer, R: Dictionary) -> void:
-	var nz = R["carry"]["inheritance"].get("nem", {})
+func _end_hunter(v: VBoxContainer, R: Dictionary) -> void:
+	var nz = R["carry"]["inheritance"].get("hunter", {})
 	var lessons = nz.get("lessons", [])
 	var shown = false
 	if lessons.is_empty() and int(nz.get("met", 0)) > 0:
 		v.add_child(lbl("No weakness was taught this run.", 18, GS.TEXT2)); shown = true
 	for l in lessons:
-		var nw = C.BattleAPI.nem_entry(C.NEM_WEAK, l.get("w"), l.get("fac"))
+		var nw = C.BattleAPI.hunter_entry(C.HUNTER_WEAK, l.get("w"), l.get("fac"))
 		var lead = " beat you and taught you a weakness: " if l.get("taught", true) else ". Weakness found: "
-		v.add_child(rich("Hunter lesson: " + ("you broke " if not l.get("taught", true) else "") + c(esc(_end_nem_name(l)), GS.NEM) + lead + esc(nw["n"] if nw != null else "the hunter's tactics") + ".", 18)); shown = true
+		v.add_child(rich("Hunter lesson: " + ("you broke " if not l.get("taught", true) else "") + c(esc(_end_hunter_name(l)), GS.HUNTER) + lead + esc(nw["n"] if nw != null else "the hunter's tactics") + ".", 18)); shown = true
 		if str(l.get("text", "")) != "": v.add_child(lbl(str(l["text"]), 17, GS.TEXT2))
-	for N in R.get("nems", {}).values():
+	for N in R.get("hunters", {}).values():
 		if not N is Dictionary: continue
 		var met = float(N.get("met", 0)) > 0 or float(N.get("beaten", 0)) > 0 or float(N.get("scars", 0)) > 0
 		if not met: continue
-		var who = c(esc(_end_nem_name(N)), GS.NEM)
+		var who = c(esc(_end_hunter_name(N)), GS.HUNTER)
 		for w in N.get("revealed", []):
 			if lessons.any(func(l): return l.get("fac") == N.get("fac") and l.get("w") == w): continue
-			var entry = C.BattleAPI.nem_entry(C.NEM_WEAK, w, N.get("fac"))
+			var entry = C.BattleAPI.hunter_entry(C.HUNTER_WEAK, w, N.get("fac"))
 			if entry != null: v.add_child(rich("Hunter lesson: you broke " + who + ". Weakness found: " + esc(entry["n"]) + ".", 18)); shown = true
 		for ad in N.get("adapt", []):
-			v.add_child(rich("Hunter lesson: " + who + " adapted. " + esc(C.nemAdaptName(ad, N["fac"])) + ": " + esc(C.nemAdaptWhyLine(ad, N)) + ".", 18)); shown = true
+			v.add_child(rich("Hunter lesson: " + who + " adapted. " + esc(C.hunterAdaptName(ad, N["fac"])) + ": " + esc(C.hunterAdaptWhyLine(ad, N)) + ".", 18)); shown = true
 		if float(N.get("loot", 0)) > 0:
-			v.add_child(rich("Raided: " + c(esc(N["name"]), GS.NEM) + "'s Hullbreakers took " + C.numstr(N["loot"]) + " " + C.hullWord() + " this run. One raider line crossed.", 18)); shown = true
+			v.add_child(rich("Raided: " + c(esc(N["name"]), GS.HUNTER) + "'s Hullbreakers took " + C.numstr(N["loot"]) + " " + C.hullWord() + " this run. One raider line crossed.", 18)); shown = true
 		if N.get("dead", false): v.add_child(rich("Hunter lesson: " + who + " is destroyed. Everything you learned fighting them carries forward.", 18)); shown = true
 	if not shown: v.add_child(lbl("No Hunter meeting this run." if int(nz.get("met", 0)) == 0 else "No weakness was taught this run.", 18, GS.TEXT2))
 
@@ -3529,7 +3529,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 			var nm = []
 			for f in R["fallen"]: nm.append(f["cap"]["full_name"])
 			v.add_child(lbl("Captains lost this run: " + ", ".join(PackedStringArray(nm)) + ".", 18, GS.TEXT2))
-	if section == "nemesis": _end_nem(v, R)
+	if section == "hunter": _end_hunter(v, R)
 	if section == "record":
 		var ending: String = C.runEnding(R, victory, bool(d["abandoned"]))
 		if ending != "": Kit.append_text(v, ending, "Run debrief", "ending", k)
@@ -3870,7 +3870,7 @@ func _modal(md: Dictionary) -> void:
 				if C.intelPurchaseBlocked(o.get("r")):
 					detail = C.INTEL_EXHAUSTED
 				else:
-					if effect is Dictionary and C.jt(effect.get("nemIntel")) and C.nemUnrevealed() == null:
+					if effect is Dictionary and C.jt(effect.get("hunterIntel")) and C.hunterUnrevealed() == null:
 						detail = _exhausted_intel_detail(o)
 					if cost > C.hullFunds():
 						detail += " (not enough " + C.hullWord() + ")"
@@ -4110,8 +4110,8 @@ func _modal(md: Dictionary) -> void:
 		"retreat":
 			# R381: a retreat goes back to the last stop and the fight stays on the map (this used to say the stop counts as cleared)
 			var retreat_clock := ""   # issue 4049 Package 3A: a retreat feeds the Hunter at his own clock rate (read only)
-			if C.nemRead() is Dictionary:
-				var rclk := float(C.nemClockProjection(1)["delta"])
+			if C.hunterRead() is Dictionary:
+				var rclk := float(C.hunterClockProjection(1)["delta"])
 				if rclk > 0.0: retreat_clock = " The Hunter's clock moves +" + C.numstr(rclk) + "."
 			h2.call("Retreat?"); p.call("The fleet jumps clear, back to the last stop. Every surviving ship takes 10% hull strain. The fight stays on the map." + retreat_clock)
 			v.add_child(foot([abtn("Stay and fight", "c3retreatNo", "", false, false, acts), fin("Jump out", "c3retreatYes", "", acts)]))
@@ -4228,7 +4228,7 @@ func _comms_accent(speaker: String, default_fac: String) -> Color:
 	if sp == "Hunger": return BLOOD
 	if sp == "Memory": return GS.FAC_CHORUS
 	if C != null and C.RUN != null:
-		var N = C.nemRead()
+		var N = C.hunterRead()
 		if N is Dictionary:
 			var nm := str(N.get("name", "")).strip_edges()
 			if nm != "" and sp.contains(nm):
@@ -4375,9 +4375,9 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 				out.append(["No command points", EMBER, EMBER])
 				out.append(["+40 " + cur, VERD, VERD])
 		if C.jt(r.get("wingPerk")) and C.wingPerkTarget() != null: out.append(["Wing veteran perk", VERD, VERD])
-		if C.jt(r.get("nemIntel")) and C.nemUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD])
-		if C.jt(r.get("nemClock")):
-			var projected: Dictionary = C.nemClockProjection(r["nemClock"])
+		if C.jt(r.get("hunterIntel")) and C.hunterUnrevealed() != null: out.append(["Hunter weakness", VERD, VERD])
+		if C.jt(r.get("hunterClock")):
+			var projected: Dictionary = C.hunterClockProjection(r["hunterClock"])
 			var clk := float(projected["delta"])
 			if clk > 0.0: out.append(["Hunter clock +" + C.numstr(clk), BLOOD, BLOOD])
 			elif clk < 0.0: out.append(["Hunter clock " + C.numstr(clk), VERD, VERD])
@@ -4418,7 +4418,7 @@ func _event_outcome_chips(o: Dictionary) -> Array:
 	if (fl is Dictionary and C.jt(fl.get("ch_hunger"))) or str(o.get("flag", "")) == "ch_hunger":
 		out.append(["Silences Memory", BLOOD, BLOOD])
 	if out.is_empty() and r is Dictionary:
-		if C.jt(r.get("nemIntel")) and C.nemUnrevealed() == null:
+		if C.jt(r.get("hunterIntel")) and C.hunterUnrevealed() == null:
 			out.append(["No new intel", UiF2.STEEL_LIGHT, BONE2])
 		elif C.jt(r.get("wingPerk")) and C.wingPerkTarget() == null:
 			out.append(["No eligible carrier", UiF2.STEEL_LIGHT, BONE2])

@@ -37,7 +37,7 @@ const EMBER := GS.MAP_EMBER
 const TEXT := GS.TEXT
 const TEXT2 := GS.TEXT2
 const TEXT3 := GS.TEXT3
-const NEM := GS.NEM
+const HUNTER := GS.HUNTER
 const GLACIER := GS.GLACIER
 const DMG := GS.HULL_LOW
 const QUAD_WORDS := ["Prow", "Starboard", "Rear", "Port"]
@@ -605,8 +605,8 @@ func _hover_segments() -> Array[Dictionary]:
 	if hover_data.is_empty():
 		return segs
 	var nm := str(hover_data.get("name", "")).to_upper()
-	var is_nem := bool(hover_data.get("nem", false))
-	segs.append({"t": nm, "f": f_med, "fs": 17.0, "col": NEM if is_nem else TEXT})
+	var is_hunter := bool(hover_data.get("hunter", false))
+	segs.append({"t": nm, "f": f_med, "fs": 17.0, "col": HUNTER if is_hunter else TEXT})
 	var hp := float(hover_data.get("hp", 0))
 	var mx := maxf(1.0, float(hover_data.get("maxHp", 1)))
 	var hull_col := DMG if hp / mx < 0.35 else TEXT
@@ -1020,7 +1020,7 @@ func _layout_pinned_card() -> void:
 	var name_fs := 30.0
 	while name_fs > 26.0 and _width(nm, f_name, name_fs) > name_w:
 		name_fs -= 1.0
-	var name_col := NEM if bool(pinned_data.get("nem", false)) else TEXT
+	var name_col := HUNTER if bool(pinned_data.get("hunter", false)) else TEXT
 	_add_item(pad, y, _trim(nm, f_name, name_fs, name_w), f_name, name_fs, name_col, "name")
 	hits.append({"r": Rect2(pad, y, name_w, px(38)), "act": "", "arg": null, "tip": _header_tip()})
 

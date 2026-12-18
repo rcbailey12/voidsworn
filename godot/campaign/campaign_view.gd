@@ -7,15 +7,15 @@ extends RefCounted
 # a view never changes a run, a save or parity. When a save field is renamed or reshaped, only this file has to follow it;
 # the screens that read through it do not.
 #
-# The Nemesis (Muse's check of PR 349, condition 1): every Nemesis fact here starts from C.nemRead() (issue 364, PR 399), the
-# campaign's read with no side effect, and the commander it returns is handed to the campaign's own rules (nemNodeIs,
-# nemBeh, nemWarnLine, nemPanelData, nemFull, nemMeetingLine), which resolve nothing when they are given one. This file
-# never calls one of them without a commander, and never calls nemActive or ensureNemesis: those resolve the commander
-# first (nemActive migrates an old save and builds a missing record). The rules stay in campaign.gd; nothing is restated
+# The Hunter (Muse's check of PR 349, condition 1): every Hunter fact here starts from C.hunterRead() (issue 364, PR 399), the
+# campaign's read with no side effect, and the commander it returns is handed to the campaign's own rules (hunterNodeIs,
+# hunterBeh, hunterWarnLine, hunterPanelData, hunterFull, hunterMeetingLine), which resolve nothing when they are given one. This file
+# never calls one of them without a commander, and never calls hunterActive or ensureHunter: those resolve the commander
+# first (hunterActive migrates an old save and builds a missing record). The rules stay in campaign.gd; nothing is restated
 # here. godot/campaign/test/map_readonly_test.gd proves the property itself: opening the map, the Dossier and the Map key
-# never creates or changes the Nemesis record, the run, the save or the random stream, even when the record is missing.
+# never creates or changes the Hunter record, the run, the save or the random stream, even when the record is missing.
 #
-# The campaign map's Briefing layout (FINDINGS R165) reads: header, sector_notes, routes, stop_tip, nemesis, nem_dossier,
+# The campaign map's Briefing layout (FINDINGS R165) reads: header, sector_notes, routes, stop_tip, hunter, hunter_dossier,
 # purse, fleet_rows, faction_action and run_notes. Other readers move with their own screen groups.
 
 const Rules := preload("res://rules/rules.gd")
@@ -115,27 +115,27 @@ static func aspect(C) -> Dictionary:
 	return {"ship": str(fs["name"]) if fs != null else "", "n": str(C.ASPECTS[R["aspect"]]["n"]), "d": str(C.ASPECTS[R["aspect"]]["d"])}
 
 
-# ---------------------------------------------------------------- the Nemesis, read only
+# ---------------------------------------------------------------- the Hunter, read only
 
-# the commander the run is fighting now, or null (C.nemRead: no migration, no creation, no cache write)
-static func nem(C) -> Variant:
-	return C.nemRead() if C.RUN != null else null
-
-
-# is this stop his meeting? campaign.gd nemNodeIs, asked of the commander already read (never without one)
-static func nem_node_is(C, n) -> bool:
-	var N = nem(C)
-	return C.nemNodeIs(n, N) if _jt(N) and n != null else false
+# the commander the run is fighting now, or null (C.hunterRead: no migration, no creation, no cache write)
+static func hunter_read(C) -> Variant:
+	return C.hunterRead() if C.RUN != null else null
 
 
-# his faction's behaviour table (campaign.gd nemBeh for a commander already read)
-static func nem_beh(C, N) -> Dictionary:
-	return C.nemBeh(N) if _jt(N) else {}
+# is this stop his meeting? campaign.gd hunterNodeIs, asked of the commander already read (never without one)
+static func hunter_node_is(C, n) -> bool:
+	var N = hunter_read(C)
+	return C.hunterNodeIs(n, N) if _jt(N) and n != null else false
 
 
-# what the next win does when it fills his clock (campaign.gd nemWarnLine); "" when it does not, or with no commander
-static func nem_warn(C, N) -> String:
-	return str(C.nemWarnLine(N)) if _jt(N) else ""
+# his faction's behaviour table (campaign.gd hunterBeh for a commander already read)
+static func hunter_beh(C, N) -> Dictionary:
+	return C.hunterBeh(N) if _jt(N) else {}
+
+
+# what the next win does when it fills his clock (campaign.gd hunterWarnLine); "" when it does not, or with no commander
+static func hunter_warn(C, N) -> String:
+	return str(C.hunterWarnLine(N)) if _jt(N) else ""
 
 
 # Keep the outgoing Hunter's lesson with that commander, even if someone else
@@ -143,17 +143,17 @@ static func nem_warn(C, N) -> String:
 static func hunter_lesson(C, d: Dictionary) -> Array:
 	var a = d.get("adapt")
 	var fac = d.get("adaptFac")
-	if a == null or fac == null or not C.nemCanReturn(fac): return []
-	var title := "%s adapted: %s" % [d.get("adaptWho", ""), C.nemAdaptName(a, fac)]
+	if a == null or fac == null or not C.hunterCanReturn(fac): return []
+	var title := "%s adapted: %s" % [d.get("adaptWho", ""), C.hunterAdaptName(a, fac)]
 	var reason := _lesson_reason(str(d.get("adaptWhy", "")))
-	return [title, (reason + " " if reason != "" else "") + str(C.nemAdaptDesc(a, fac))]
+	return [title, (reason + " " if reason != "" else "") + str(C.hunterAdaptDesc(a, fac))]
 
 
 static func hunter_counter(C, N: Dictionary, a, rich := false) -> String:
-	var title: String = C.nemAdaptName(a, N["fac"])
+	var title: String = C.hunterAdaptName(a, N["fac"])
 	if rich: title = "[b]" + title + "[/b]"
-	var why := _lesson_reason(C.nemAdaptWhyLine(a, N))
-	return (title + " " + str(C.nemAdaptDesc(a, N["fac"])) + " " + why).strip_edges()
+	var why := _lesson_reason(C.hunterAdaptWhyLine(a, N))
+	return (title + " " + str(C.hunterAdaptDesc(a, N["fac"])) + " " + why).strip_edges()
 
 
 static func _lesson_reason(why: String) -> String:
@@ -163,99 +163,99 @@ static func _lesson_reason(why: String) -> String:
 	return "Learned from your fleet: " + why + "."
 
 
-# The Nemesis block of the briefing column: who hunts you this sector, in a name and two or three lines. {} when the run has
+# The Hunter block of the briefing column: who hunts you this sector, in a name and two or three lines. {} when the run has
 # no commander. status is the one line that changes: dead, his strike is coming, met this sector, or the warning that the
 # next win fills his clock ("" when there is nothing to say).
-static func nemesis(C) -> Dictionary:
-	var N = nem(C)
+static func hunter(C) -> Dictionary:
+	var N = hunter_read(C)
 	if not _jt(N): return {}
 	var R = C.RUN
 	var F = C.FACTIONS.get(N.get("fac"), {})
-	var P = C.NEM_PERSONA.get(N.get("persona")) if N.get("persona") != null else null
+	var P = C.HUNTER_PERSONA.get(N.get("persona")) if N.get("persona") != null else null
 	var dead := _jt(N.get("dead"))
 	var met := float(C.z0(N.get("met"))) >= float(R["sector"])
-	var strike := _jt(R.get("nemStrike"))
+	var strike := _jt(R.get("hunterStrike"))
 	var status := ""
-	if dead: status = str(C.nemFull(N)) + " is dead."
-	elif strike: status = str(C.nemStrikeLine(N))
+	if dead: status = str(C.hunterFull(N)) + " is dead."
+	elif strike: status = str(C.hunterStrikeLine(N))
 	elif met: status = "Met this sector."
-	else: status = nem_warn(C, N)
+	else: status = hunter_warn(C, N)
 	return {
 		"fac": str(N.get("fac", "")), "fac_name": str(F.get("n", "")),
-		"full": str(C.nemFull(N)), "dead": dead, "met": met, "strike": strike,
+		"full": str(C.hunterFull(N)), "dead": dead, "met": met, "strike": strike,
 		"scars": int(float(C.z0(N.get("scars")))),
 		"persona_n": str(P["n"]) if P != null else "", "persona_d": str(P["d"]) if P != null else "",
-		"clock": C.nemClockGet(), "clock_max": float(C.NEM_CLOCK),
+		"clock": C.hunterClockGet(), "clock_max": float(C.HUNTER_CLOCK),
 		"status": status,
 	}
 
 
-# The Dossier: everything the old long Nemesis block said, as lines of [kind, text] in the old order and wording. kind is
+# The Dossier: everything the old long Hunter block said, as lines of [kind, text] in the old order and wording. kind is
 # "text", "warn" (what the next win will do), "head" (a caps head) or "name" (an earlier hunter's name line).
-# His return, his lessons and the earlier hunters come from campaign.gd nemPanelData (nem_panel).
-static func nem_dossier(C) -> Array:
+# His return, his lessons and the earlier hunters come from campaign.gd hunterPanelData (hunter_panel).
+static func hunter_dossier(C) -> Array:
 	var out: Array = []
-	var N = nem(C)
+	var N = hunter_read(C)
 	if not _jt(N): return out
 	var R = C.RUN
-	var beh := nem_beh(C, N)
-	var D = nem_panel(C, N)
+	var beh := hunter_beh(C, N)
+	var D = hunter_panel(C, N)
 	if _jt(N.get("dead")):
-		out.append(["text", str(C.nemFull(N)) + " is dead."])
-		_nem_earlier(out, D); return out
+		out.append(["text", str(C.hunterFull(N)) + " is dead."])
+		_hunter_earlier(out, D); return out
 	if N.get("traits") is Array and N["traits"].size() > 0:
 		var ts: Array = []
 		for t in N["traits"]:
-			var entry = C.BattleAPI.nem_entry(C.NEM_TRAITS, t, N["fac"])
+			var entry = C.BattleAPI.hunter_entry(C.HUNTER_TRAITS, t, N["fac"])
 			if entry is Dictionary: ts.append("[b]" + str(entry["n"]) + "[/b] (" + str(entry["d"]).trim_suffix(".") + ")")
 		if not ts.is_empty(): out.append(["text", "Strengths: " + ", ".join(PackedStringArray(ts))])
 	if beh.get("strike") == "raid" and C._is_chorus():
 		out.append(["text", "At full clock, raiders steal 25% of our biomass. Below 30 biomass, they can tow a non-flagship bio-ship under 25% carapace if we have at least three. Kill the commander to recover it all. Each escape adds a raider."])
-	elif beh.get("d") != null: out.append(["text", str(C.nemSay(str(beh["d"]), N))])
-	var warn := nem_warn(C, N)
+	elif beh.get("d") != null: out.append(["text", str(C.hunterSay(str(beh["d"]), N))])
+	var warn := hunter_warn(C, N)
 	if warn != "": out.append(["warn", warn])
-	var ck: float = C.nemClockGet()
+	var ck: float = C.hunterClockGet()
 	var met := float(C.z0(N.get("met"))) >= float(R["sector"])
-	var tail := (" " + str(C.nemStrikeLine(N))) if _jt(R.get("nemStrike")) else (" (met this sector)" if met else "")
-	out.append(["text", "Hunting you: " + str(C.numstr(ck)) + "/" + str(C.numstr(C.NEM_CLOCK)) + tail])
-	out.append(["text", str(C.nemMeetingLine(N))])
+	var tail := (" " + str(C.hunterStrikeLine(N))) if _jt(R.get("hunterStrike")) else (" (met this sector)" if met else "")
+	out.append(["text", "Hunting you: " + str(C.numstr(ck)) + "/" + str(C.numstr(C.HUNTER_CLOCK)) + tail])
+	out.append(["text", str(C.hunterMeetingLine(N))])
 	if _jt(beh.get("feeds")):
 		var fd := int(float(C.z0(N.get("fed"))))
-		out.append(["text", "Fed: " + str(fd) + " of 8" + str(C.nemSay(" (his fleet has " + str(mini(32, 4 * fd)) + "% more hull, and every ship you lose feeds him)", N))])
+		out.append(["text", "Fed: " + str(fd) + " of 8" + str(C.hunterSay(" (his fleet has " + str(mini(32, 4 * fd)) + "% more hull, and every ship you lose feeds him)", N))])
 	if beh.get("strike") == "raid":
 		var rc := int(float(C.z0(N.get("riches"))))
-		out.append(["text", "Riches: " + str(rc) + str(C.nemSay(" (" + ("no extra ships yet" if rc == 0 else str(rc) + " extra ship" + ("s" if rc > 1 else "") + " in his fleet") + ", each escape or ship he tows adds one)", N))])
+		out.append(["text", "Riches: " + str(rc) + str(C.hunterSay(" (" + ("no extra ships yet" if rc == 0 else str(rc) + " extra ship" + ("s" if rc > 1 else "") + " in his fleet") + ", each escape or ship he tows adds one)", N))])
 	if _jt(N.get("loot")) or _jt(N.get("held")):
 		var hs: Array = []
 		if _jt(N.get("loot")): hs.append(str(C.numstr(N["loot"])) + " of your " + C.hullWord())
 		if _jt(N.get("held")): hs.append("the " + str(N["held"]["name"]))
-		out.append(["text", str(C.nemPr(N)["He"]) + " holds " + " and ".join(PackedStringArray(hs)) + ": it all comes back when " + str(C.nemPr(N)["he"]) + " dies."])
+		out.append(["text", str(C.hunterPr(N)["He"]) + " holds " + " and ".join(PackedStringArray(hs)) + ": it all comes back when " + str(C.hunterPr(N)["he"]) + " dies."])
 	if beh.get("strike") == "duel" and _jt(N.get("honed")):
 		var hn := mini(3, int(float(N["honed"])))
-		out.append(["text", "Honed: " + str(hn) + " of 3" + str(C.nemSay(" (his few ships aim " + str(3 * hn) + " better and carry " + str(10 * hn) + "% stronger shields)", N))])
+		out.append(["text", "Honed: " + str(hn) + " of 3" + str(C.hunterSay(" (his few ships aim " + str(3 * hn) + " better and carry " + str(10 * hn) + "% stronger shields)", N))])
 	if _jt(beh.get("revive")):
-		out.append(["text", "Comeback: " + ("spent, the next kill is final" if _jt(N.get("revived")) else str(C.nemSay("in sector III his flagship rises once more after it falls. Before that he withdraws like any rival", N)))])
+		out.append(["text", "Comeback: " + ("spent, the next kill is final" if _jt(N.get("revived")) else str(C.hunterSay("in sector III his flagship rises once more after it falls. Before that he withdraws like any rival", N)))])
 	var ws: Array = []; var unknown := 0
 	for w in N["weak"]:
 		if N["revealed"].has(w):
-			var entry = C.BattleAPI.nem_entry(C.NEM_WEAK, w, N["fac"])
+			var entry = C.BattleAPI.hunter_entry(C.HUNTER_WEAK, w, N["fac"])
 			ws.append(("[b]" + str(entry["n"]) + "[/b] (" + str(entry["d"]).trim_suffix(".") + ")") if entry is Dictionary else ("[b]" + str(w) + "[/b]"))
 		else: unknown += 1
-	if unknown > 0: ws.append(("%d unknown" % unknown if ws.size() > 0 or unknown > 1 else "unknown") + " (win against %s to learn %s)" % [C.nemPr(N)["him"], "one" if unknown > 1 else "it"])
+	if unknown > 0: ws.append(("%d unknown" % unknown if ws.size() > 0 or unknown > 1 else "unknown") + " (win against %s to learn %s)" % [C.hunterPr(N)["him"], "one" if unknown > 1 else "it"])
 	out.append(["text", "Weaknesses: " + ", ".join(PackedStringArray(ws))])
 	if N["adapt"].size() > 0:
 		var ad: Array = []
 		for a in N["adapt"]: ad.append(hunter_counter(C, N, a, true))
 		out.append(["text", "Adapted: " + " ".join(PackedStringArray(ad))])
 	if _jt(N.get("last_beat")):
-		out.append(["text", str(C.nemPr(N)["He"]) + " remembers losing to your " + str(C.NEM_BEAT_WORD.get(N["last_beat"], N["last_beat"])) + "."])
+		out.append(["text", str(C.hunterPr(N)["He"]) + " remembers losing to your " + str(C.HUNTER_BEAT_WORD.get(N["last_beat"], N["last_beat"])) + "."])
 	if str(D.get("back", "")) != "": out.append(["text", str(D["back"])])
 	if D.get("lessons") is Array and D["lessons"].size() > 0: out.append(["text", "Lessons: " + " ".join(PackedStringArray(D["lessons"]))])
-	_nem_earlier(out, D)
+	_hunter_earlier(out, D)
 	return out
 
 
-static func _nem_earlier(out: Array, D: Dictionary) -> void:
+static func _hunter_earlier(out: Array, D: Dictionary) -> void:
 	if not (D.get("earlier") is Array) or D["earlier"].is_empty(): return
 	out.append(["head", "Earlier hunters"])
 	for E in D["earlier"]:
@@ -264,11 +264,11 @@ static func _nem_earlier(out: Array, D: Dictionary) -> void:
 		if E.get("lessons") is Array and E["lessons"].size() > 0: out.append(["text", "Lessons: " + " ".join(PackedStringArray(E["lessons"]))])
 
 
-# his return, his lessons and the commanders of the sectors passed: campaign.gd nemPanelData for a commander already read
+# his return, his lessons and the commanders of the sectors passed: campaign.gd hunterPanelData for a commander already read
 # (the campaign decides what is shown, #122; this only asks without resolving anyone)
-static func nem_panel(C, N) -> Dictionary:
+static func hunter_panel(C, N) -> Dictionary:
 	if not _jt(N): return {}
-	var D = C.nemPanelData(N)
+	var D = C.hunterPanelData(N)
 	return D if D is Dictionary else {}
 
 
@@ -340,18 +340,18 @@ static func _shape_name(C, shape: String) -> String:
 #   kind: the stop's type; kind_word: "Fight", "Elite fight", "Flagship fight", "Event", "Shipyard", ...
 #   what: one line, what it is and against whom ("Fight against a Glasswrights sliver flight", "Event: anything can happen")
 #   fight: whether there is a fight; reward: the reward in words ("" when none); note: the one-line note of a stop with no fight
-#   objective, arch, arch_d, mod, mod_d, shape, place: the old card's long words; nemesis: the Nemesis meets you here
+#   objective, arch, arch_d, mod, mod_d, shape, place: the old card's long words; hunter: the Hunter meets you here
 static func stop(C, n) -> Dictionary:
 	if n == null or C.RUN == null: return {}
 	var t := str(n["type"])
 	var done := _jt(n.get("done"))
-	var nem_here := not done and nem_node_is(C, n)   # issue 1175: an unmet Nemesis holds every column 4 stop, rest stops too
-	var fight := t in ["battle", "elite", "boss"] or nem_here
+	var hunter_here := not done and hunter_node_is(C, n)   # issue 1175: an unmet Hunter holds every column 4 stop, rest stops too
+	var fight := t in ["battle", "elite", "boss"] or hunter_here
 	var is_ch: bool = C.RUN != null and str(C.RUN.get("fac", "")) == "chorus"
 	var kw: String = CHORUS_STOPS[t] if is_ch and CHORUS_STOPS.has(t) else str(KIND_WORD.get(t, t))
 	var row := {"id": str(n["id"]), "kind": t, "kind_word": kw, "name": stop_name(C, n), "fight": fight, "done": done,
 		"fac": "", "fac_name": "", "rival": false, "what": "", "note": "", "objective": "", "arch": "", "arch_d": "", "mod": "", "mod_d": "",
-		"shape": "", "place": "", "reward": "", "reward_min": false, "nemesis": false}
+		"shape": "", "place": "", "reward": "", "reward_min": false, "hunter": false}
 	if not fight:
 		if is_ch and t == "shipyard":
 			row["note"] = "grow, regrow, evolve"
@@ -367,7 +367,7 @@ static func stop(C, n) -> Dictionary:
 	var fac = C.nodeFaction(n) if t != "boss" else C.RUN["map"]["fac"]
 	row["fac"] = str(fac); row["fac_name"] = str(C.FACTIONS[fac]["n"]) if C.FACTIONS.has(fac) else ""
 	row["rival"] = t == "battle" and str(fac) != str(C.RUN["map"]["fac"])
-	row["nemesis"] = nem_here
+	row["hunter"] = hunter_here
 	if t == "boss":
 		# issue 1175: the flagship fight's objective and board are rolled with the map, so the stop says them before you commit
 		if _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
@@ -377,7 +377,7 @@ static func stop(C, n) -> Dictionary:
 		else:
 			row["objective"] = "The sector's command ship and its escort. Beat it to end the sector."
 	elif not (t in ["battle", "elite"]):
-		row["objective"] = str(C.nemSay("You fight him here, then use the stop.", nem(C)))
+		row["objective"] = str(C.hunterSay("You fight him here, then use the stop.", hunter_read(C)))
 	elif _jt(n.get("enc")) and C.ENCOUNTERS.has(n["enc"]):
 		row["objective"] = str(C.ENCOUNTERS[n["enc"]]["d"])
 		if n["enc"] == "break": row["objective"] += " Getting ships out pays a clean extraction bonus. Pursuers enter from the rear in rounds 3 and 5."
@@ -395,15 +395,15 @@ static func stop(C, n) -> Dictionary:
 		if _jt(n.get("shape")) and n["shape"] != "open" and C.SHAPES.has(n["shape"]): row["shape"] = _shape_name(C, n["shape"])
 	if _jt(n.get("map")) and C.MAP_NAME.has(n["map"]): row["place"] = str(C.MAP_NAME[n["map"]])
 	var who := fac_in_sentence(C, fac)
-	if row["nemesis"]:
-		row["what"] = "Hunter meeting: an elite fight with " + str(C.nemPr(nem(C))["his"]) + " fleet"
-		row["what_tip"] = "Elite fight against " + str(C.nemFull(nem(C))) + "'s fleet"   # the tip says "The Nemesis meets you here" on its own red line
+	if row["hunter"]:
+		row["what"] = "Hunter meeting: an elite fight with " + str(C.hunterPr(hunter_read(C))["his"]) + " fleet"
+		row["what_tip"] = "Elite fight against " + str(C.hunterFull(hunter_read(C))) + "'s fleet"   # the tip says "The Hunter meets you here" on its own red line
 	elif row["arch"] != "":
 		var adj := str(row["fac_name"]).trim_prefix("The ")
 		row["what"] = row["kind_word"] + " against " + _article(adj) + " " + adj + " " + str(row["arch"]).to_lower()
 	else:
 		row["what"] = row["kind_word"] + " against " + who
-	if row["rival"] and not row["nemesis"]: row["what"] += " (rival raiders)"
+	if row["rival"] and not row["hunter"]: row["what"] += " (rival raiders)"
 	if t == "boss" and row["shape"] != "": row["what"] += ", board: " + str(row["shape"])   # issue 1175
 	var rw = n.get("rw")
 	if rw is Dictionary and not done:
@@ -412,9 +412,9 @@ static func stop(C, n) -> Dictionary:
 		if t != "boss" or C.RUN["sector"] < 3:
 			var hint := core_hint(C, rw)
 			if hint != "": row["core_hint"] = hint
-	if nem_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
-	if (t == "elite" or (nem_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
-	if (t == "elite" or nem_here) and not done:   # issue 4049 Package 3A: the elite's salvage pair, rolled with the map, or the one his fight here pays
+	if hunter_here and not (t in ["battle", "elite", "boss"]): row["reward"] = "A core's signal (rare or better)"; row["reward_min"] = true   # his elite fight pays rewardFlow's fallback: a random core's protocol, rare or better
+	if (t == "elite" or (hunter_here and not (t in ["battle", "boss"]))) and not done: row["reward"] = (str(row["reward"]) + " and salvage") if row["reward"] != "" else "Salvage"
+	if (t == "elite" or hunter_here) and not done:   # issue 4049 Package 3A: the elite's salvage pair, rolled with the map, or the one his fight here pays
 		var names: Array = []
 		for r in C.eliteRelicOffer(n): names.append(str(C.relicName(r)))
 		if not names.is_empty(): row["salvage_offer"] = names

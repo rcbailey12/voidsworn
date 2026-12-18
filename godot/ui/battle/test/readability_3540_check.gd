@@ -68,7 +68,7 @@ func _run() -> void:
 		var plate := Plate.new()
 		root.add_child(plate)
 		var data := {"name": "Destroyer 1", "friend": false, "disabled": false, "crippled": false, "spent": false,
-			"shield": 28.0, "shield_max": 28.0, "generator_lost": false, "nemesis": false, "hull_fraction": 1.0,
+			"shield": 28.0, "shield_max": 28.0, "generator_lost": false, "hunter": false, "hull_fraction": 1.0,
 			"up": false, "sections": [], "odds": 68}
 		plate.present(data, false, 170.0, k)
 		var need_h := plate._row_h(plate._num, 17) + plate._px(2)

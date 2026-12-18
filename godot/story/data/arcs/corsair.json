@@ -25,7 +25,7 @@
             "out": "The charge ships inside a stolen hull plate, and Rattlehold posts steep odds on your survival.",
             "r": {
               "cred": 40,
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "cs_rigged",
             "fl": {
@@ -98,7 +98,7 @@
             "out": "Old belt rivals. The broker forces your flag captain into the pit to clear the pack's blood-debt.",
             "r": {
               "cost": 30,
-              "nemIntel": 1,
+              "hunterIntel": 1,
               "payXp": 15
             },
             "flag": "cs_mott",
@@ -114,7 +114,7 @@
             "s": "No rival bids against you. The boast carries wide and draws your hunter closer.",
             "out": "You drop one scorched rivet on the table, and every rival warlord remembers an urgent hull repair.",
             "r": {
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "cs_feared",
             "fl": {

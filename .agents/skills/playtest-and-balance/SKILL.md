@@ -14,8 +14,8 @@ The root browser rules are frozen history.
 2. `GODOT=godot sh godot/rules/test/run_parity.sh`: every battle against the saved Godot results. An intended change fails
    by battle name; read `changed-battles.txt`, then update the saved results in the same pull request
    (`godot/rules/test/saved/README.md`) and say why each battle moved.
-3. `GODOT=godot sh godot/campaign/test/run_campaign_checks.sh 1 30`: the 30 seeded campaign runs and the Nemesis
-   scenarios against their saved results; after a reviewed change, `node godot/campaign/test/node/saved_campaign.js update 1 30`.
+3. `GODOT=godot sh godot/campaign/test/run_campaign_checks.sh 1 30`: the 30 seeded campaign runs and the Hunter
+   scenarios (`hunter_scenarios.gd`, saved as `hunter.txt.br`) against their saved results; after a reviewed change, `node godot/campaign/test/node/saved_campaign.js update 1 30`.
    When saved outcomes move, include a nonempty `Rules change:` line and explain each changed battle or run (12.4).
 4. After editing `godot/rules/data/tables.json` or `godot/campaign/data/campaign_tables.json`, reseal their checksums:
    `godot --headless --path godot --script res://rules/tools/reseal_tables.gd`.

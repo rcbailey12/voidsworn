@@ -1,10 +1,10 @@
 extends SceneTree
-# Issue 1911 (C27, Board pick Option A): a campaign Nemesis battle opens with ONE Nemesis hail in the battle log, not two.
-# The story voice (godot/story/data/rival_lines.json) owns the hail; the rules hail (NEM_VOICE through cfg.nemesis.line)
-# stays in B.log, so the saved rules hashes hold, and is kept off the screen. The opening reads in order: "<Nemesis>
+# Issue 1911 (C27, Board pick Option A): a campaign Hunter battle opens with ONE Hunter hail in the battle log, not two.
+# The story voice (godot/story/data/rival_lines.json) owns the hail; the rules hail (HUNTER_VOICE through cfg.hunter.line)
+# stays in B.log, so the saved rules hashes hold, and is kept off the screen. The opening reads in order: "<Hunter>
 # commands this fleet", the one hail, the admiral's reply, then the contact lines. A second part feeds the merge an
 # opening with no story hail: the rules hail then still shows, with the voice lines after it.
-#   godot --headless --path godot --script res://scenes/battle/test/nemesis_hail_check.gd
+#   godot --headless --path godot --script res://scenes/battle/test/hunter_hail_check.gd
 
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const API := preload("res://rules/battle_api.gd")
@@ -20,7 +20,7 @@ var failures := 0
 
 
 func _init() -> void:
-	GUARD.arm(self, "nemesis_hail_check")
+	GUARD.arm(self, "hunter_hail_check")
 	_run.call_deferred()
 
 
@@ -47,7 +47,7 @@ func _run() -> void:
 		_check(false, error)
 		quit(1)
 		return
-	# a real campaign run and its Sector 1 Nemesis, set up the way the game does it (external battle mode)
+	# a real campaign run and its Sector 1 Hunter, set up the way the game does it (external battle mode)
 	var C = CampaignScript.new()
 	error = C.load_tables()
 	if error != "":
@@ -62,15 +62,15 @@ func _run() -> void:
 	C.battle_setup = func(run, cfg):
 		api.new_battle(run, cfg)
 		return api.R.B
-	var nem: Dictionary = C.nemBattleCfg()
-	C.battleScreen({"kind": "elite", "fac": nem["fac"], "nemesis": nem, "node": null, "col": 1})
-	_check(api.R.B != null and api.R.B.get("nem") is Dictionary and api.halted == "", "the campaign starts a Nemesis battle (halt: %s)" % api.halted)
+	var hunter: Dictionary = C.hunterBattleCfg()
+	C.battleScreen({"kind": "elite", "fac": hunter["fac"], "hunter": hunter, "node": null, "col": 1})
+	_check(api.R.B != null and api.R.B.get("hunter") is Dictionary and api.halted == "", "the campaign starts a Hunter battle (halt: %s)" % api.halted)
 	if api.R.B == null:
 		quit(1)
 		return
 	var rules_log: Array = api.R.B["log"].map(func(e): return str(e["m"]))
 	var intro_at := _index(rules_log, func(m): return m.contains(" commands this fleet: your Hunter."))
-	_check(intro_at >= 0, "the rules log the Nemesis intro")
+	_check(intro_at >= 0, "the rules log the Hunter intro")
 	var flag_name: String = rules_log[intro_at].substr(0, rules_log[intro_at].find(" commands this fleet")) if intro_at >= 0 else "?"
 	var hail_prefix := flag_name + ": \""
 	var rules_hail := _index(rules_log, func(m): return m.begins_with(hail_prefix))
@@ -102,14 +102,14 @@ func _run() -> void:
 	var i_contact := _index(shown, func(l): return l.begins_with("Contact: "))
 	var opening_slice: Array = shown.slice(0, i_adm) if i_adm >= 0 else shown
 	var opening_hails := opening_slice.filter(func(l): return str(l).begins_with(hail_prefix))
-	var sig_count := 1 if (battle.voice != null and battle.voice.said.has("nem_signature")) else 0
+	var sig_count := 1 if (battle.voice != null and battle.voice.said.has("hunter_signature")) else 0
 	var hails := shown.filter(func(l): return str(l).begins_with(hail_prefix))
 	_check(opening_hails.size() == 1 and hails.size() == 1 + sig_count,
-		"exactly one Nemesis opening hail in the battle log (%d opening, %d signature)" % [opening_hails.size(), sig_count])
+		"exactly one Hunter opening hail in the battle log (%d opening, %d signature)" % [opening_hails.size(), sig_count])
 	_check(not shown.has(rules_hail_text), "the rules hail is not shown when the story voice gives its own")
 	var text: String = battle.hud.log_text.get_parsed_text()
-	_check(text.count(hail_prefix) == 1 + sig_count and not text.contains(rules_hail_text), "hud.log_text holds one Nemesis hail too")
-	_check(i_intro >= 0 and i_hail == i_intro + 1, "the hail follows the Nemesis intro (intro %d, hail %d)" % [i_intro, i_hail])
+	_check(text.count(hail_prefix) == 1 + sig_count and not text.contains(rules_hail_text), "hud.log_text holds one Hunter hail too")
+	_check(i_intro >= 0 and i_hail == i_intro + 1, "the hail follows the Hunter intro (intro %d, hail %d)" % [i_intro, i_hail])
 	_check(i_adm == i_hail + 1, "the admiral's reply follows the hail (hail %d, admiral %d)" % [i_hail, i_adm])
 	_check(i_contact > i_adm, "the contact lines come after the exchange (admiral %d, contact %d)" % [i_adm, i_contact])
 	_check(i_hail >= 0 and cues.has(shown[i_hail]) and i_adm >= 0 and cues.has(shown[i_adm]),
@@ -119,23 +119,23 @@ func _run() -> void:
 	# no story hail (an opening with only the admiral's line): the rules hail stays on screen and the voice follows it
 	var b2 := Playback.new()
 	b2.batches = [{"events": [
-		{"t": "log", "text": "X commands this fleet: your Hunter.", "kind": "e", "nem": "intro"},
-		{"t": "log", "text": "X: \"rules hail\"", "kind": "e", "nem": "hail"},
+		{"t": "log", "text": "X commands this fleet: your Hunter.", "kind": "e", "hunter": "intro"},
+		{"t": "log", "text": "X: \"rules hail\"", "kind": "e", "hunter": "hail"},
 		{"t": "log", "text": "Contact: Y.", "kind": "s"}], "view": {}}]
-	var merged: bool = b2._merge_nemesis_opening([{"text": "Admiral Z: \"reply\"", "kind": "s", "who": "admiral", "moment": "nemesis"}])
+	var merged: bool = b2._merge_hunter_opening([{"text": "Admiral Z: \"reply\"", "kind": "s", "who": "admiral", "moment": "hunter"}])
 	var texts: Array = b2.batches[0]["events"].map(func(e): return e["text"])
 	_check(merged and texts == ["X commands this fleet: your Hunter.", "X: \"rules hail\"", "Admiral Z: \"reply\"", "Contact: Y."],
 		"with no story hail the rules hail shows and the reply follows it: %s" % [texts])
-	# a battle with no Nemesis lines in its opening batch is left to the old path
+	# a battle with no Hunter lines in its opening batch is left to the old path
 	var b3 := Playback.new()
 	b3.batches = [{"events": [{"t": "log", "text": "Contact: Y.", "kind": "s"}], "view": {}}]
-	_check(not b3._merge_nemesis_opening([{"text": "Admiral Z: \"go\"", "kind": "s", "moment": "start"}]) and b3.batches[0]["events"].size() == 1,
-		"a battle without a Nemesis keeps its opening lines as before")
+	_check(not b3._merge_hunter_opening([{"text": "Admiral Z: \"go\"", "kind": "s", "moment": "start"}]) and b3.batches[0]["events"].size() == 1,
+		"a battle without a Hunter keeps its opening lines as before")
 	b2.free()
 	b3.free()
 
 	if failures == 0:
-		print("PASS: nemesis_hail_check (one Nemesis opening hail, intro, hail, reply, contact in order)")
+		print("PASS: hunter_hail_check (one Hunter opening hail, intro, hail, reply, contact in order)")
 	else:
-		printerr("FAIL: nemesis_hail_check: %d failed" % failures)
+		printerr("FAIL: hunter_hail_check: %d failed" % failures)
 	quit(0 if failures == 0 else 1)

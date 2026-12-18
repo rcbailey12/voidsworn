@@ -320,19 +320,19 @@ func _setup_debrief_run(fac: String, admiral: String, victory := false) -> void:
 	var patrons: Array = c.PATRONS.keys()
 	R["coreSync"] = {patrons[0]: 9.0}
 	c.META["favour"][patrons[0]] = 13.0
-	var active_nem = c.nemActive()
-	if active_nem is Dictionary and not active_nem.is_empty():
-		active_nem["met"] = 2
-		active_nem["scars"] = 1
-		active_nem["loot"] = 45
-		var weak_keys: Array = active_nem.get("weak", [])
+	var active_hunter = c.hunterActive()
+	if active_hunter is Dictionary and not active_hunter.is_empty():
+		active_hunter["met"] = 2
+		active_hunter["scars"] = 1
+		active_hunter["loot"] = 45
+		var weak_keys: Array = active_hunter.get("weak", [])
 		if not weak_keys.is_empty():
-			c.nemLessonAdd(active_nem, str(weak_keys[0]), true)
+			c.hunterLessonAdd(active_hunter, str(weak_keys[0]), true)
 			if weak_keys.size() > 1:
-				active_nem["revealed"] = [str(weak_keys[1])]
-		var adapt_keys: Array = c.NEM_ADAPT.keys()
+				active_hunter["revealed"] = [str(weak_keys[1])]
+		var adapt_keys: Array = c.HUNTER_ADAPT.keys()
 		if not adapt_keys.is_empty():
-			active_nem["adapt"] = [str(adapt_keys[0])]
+			active_hunter["adapt"] = [str(adapt_keys[0])]
 	c.endRun(victory, false)
 
 
@@ -418,9 +418,9 @@ func _audit_debrief() -> void:
 
 			_audit_tree(L, tag, ui.k, true)
 
-			# Verify detail overlays (including Nemesis) fit viewport with zero text overlaps at Larger.
+			# Verify detail overlays (including Hunter) fit viewport with zero text overlaps at Larger.
 			if is_equal_approx(scale, 1.3):
-				for detail_key in ["record", "renown", "lineage", "cores", "nemesis", "fleet", "losses"]:
+				for detail_key in ["record", "renown", "lineage", "cores", "hunter", "fleet", "losses"]:
 					L.open_detail(detail_key)
 					await settle(3)
 					var ov: Control = L.overlay
@@ -433,11 +433,11 @@ func _audit_debrief() -> void:
 							check(root.get_visible_rect().grow(2.0).encloses(pr),
 								tag + " detail " + detail_key + ": panel fits viewport (%s vs %s)" % [str(pr), str(root.get_visible_rect())])
 						_audit_tree(ov, tag + " detail " + detail_key, ui.k, true)
-						if detail_key == "nemesis":
-							var nem_text := ""
+						if detail_key == "hunter":
+							var hunter_text := ""
 							for rt in ov.find_children("*", "RichTextLabel", true, false):
-								nem_text += (rt as RichTextLabel).get_parsed_text() + "\n"
-							check(nem_text.contains("Hunter lesson:"), tag + " detail nemesis: renders live Hunter lesson records")
+								hunter_text += (rt as RichTextLabel).get_parsed_text() + "\n"
+							check(hunter_text.contains("Hunter lesson:"), tag + " detail hunter: renders live Hunter lesson records")
 					L.close_detail()
 					await settle(2)
 

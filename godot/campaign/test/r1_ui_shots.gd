@@ -66,7 +66,7 @@ func _run() -> void:
 	print("r1 ui shots done")
 	PG.finish(0)
 
-# the map's loading cover (main/load_screen.gd), as in nem_panel_shots.gd; a software renderer can take minutes
+# the map's loading cover (main/load_screen.gd), as in hunter_panel_shots.gd; a software renderer can take minutes
 func _covered(n: Node) -> bool:
 	if n.get_script() != null and str(n.get_script().resource_path).ends_with("load_screen.gd"): return true
 	for ch in n.get_children():

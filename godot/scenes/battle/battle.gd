@@ -737,7 +737,7 @@ func start_default() -> void:
 	if ai_level in ["standard", "veteran"]:
 		sc["ai"] = ai_level
 	# #271 HUD captures (docs/shots/ui_redesign/build/CAPTURES.md): --fleet-size N repeats the default trio to N ships (the
-	# 20-ship fleet list); --ui-demo adds a Nemesis (Hegemony, built like test scenario s38 with current names) and Heat 3 (Hunted, Vengeful
+	# 20-ship fleet list); --ui-demo adds a Hunter (Hegemony, built like test scenario s38 with current names) and Heat 3 (Hunted, Vengeful
 	# flagships), so every block of the shell has real rules state to show
 	if args.has("fleet-size"):
 		var base_f: Array = sc["fleet"]
@@ -755,7 +755,7 @@ func start_default() -> void:
 			sc["dep"] = "ambush"
 	if args.has("ui-demo"):
 		sc["fac"] = "hegemony"
-		sc["nemesis"] = {"name": "Petra Valk", "title": "Fleet Marshal", "fac": "hegemony", "weak": ["anchor", "flank"], "adapt": ["formation", "pd"], "scars": 0,
+		sc["hunter"] = {"name": "Petra Valk", "title": "Fleet Marshal", "fac": "hegemony", "weak": ["anchor", "flank"], "adapt": ["formation", "pd"], "scars": 0,
 			"persona": "methodical", "traits": ["artillery", "gunnery"], "g": "f", "revealed": ["flank"]}
 		sc["heat"] = ["h_hunted", "h_flag"]
 	# the game's own sector 1 fleet generation when the rules have it, else a fixed sector 1 group
@@ -1133,7 +1133,7 @@ func _begin(a) -> void:
 			sfx.terrain_bed("evt_nebula_bed")
 	_refresh_ui()
 	_legend()
-	# story hook (story stream, godot/story/README.md): admiral, enemy flagship and Nemesis lines in the battle log
+	# story hook (story stream, godot/story/README.md): admiral, enemy flagship and Hunter lines in the battle log
 	voice = null
 	var opening_hail := ""
 	if not bot and not showcase and ResourceLoader.exists("res://story/battle_voice.gd"):
@@ -1143,7 +1143,7 @@ func _begin(a) -> void:
 		else:
 			voice.setup_from_rules(api.R, V)  # until the story layer reads battle_api.gd (setup_from_api)
 		var opening_lines: Array = voice.opening()
-		if not _merge_nemesis_opening(opening_lines):
+		if not _merge_hunter_opening(opening_lines):
 			for l in opening_lines:
 				hud.add_log(l["text"], l["kind"])
 				recording_cue.emit("voice", l["text"])
@@ -1610,7 +1610,7 @@ func _index_view() -> void:
 		var plate_name: String = u["name"]
 		var parts := ShipSections.read(u)
 		_plate_state[u["id"]] = {"name": plate_name, "friend": friend, "sections": parts,
-			"nemesis": not friend and bool(u.get("nemesis", false)),
+			"hunter": not friend and bool(u.get("hunter", false)),
 			"shield_max": float(u["shMax"]),
 			"generator_lost": parts.size() == 3 and parts[1]["lost"] and u["shieldOff"]}
 
@@ -2350,11 +2350,11 @@ func _register_fx_ship(u: Dictionary, sv: ShipView, analysis := {}, rest_ready :
 		_set_rest_band(u, sv)
 	if gfx != null and gfx.has_method("add_ship"):
 		var info := {"faction": str(u["fac"]), "cls": str(u["cls"]), "size": float(u["size"]), "squadron": bool(u["squadron"]), "flagship": bool(u["flagship"]), "code": sv.code}
-		if bool(u.get("nemesis", false)) and api != null and api.R != null and api.R.B is Dictionary:
-			var nem = api.R.B.get("nem")
-			if nem is Dictionary:
-				var kinds = nem.get("scarKinds")
-				info["nemesis_scars"] = kinds if kinds is Array and not kinds.is_empty() else ["blast", "blast", "blast"].slice(0, clampi(int(nem.get("scars", 0)), 0, 3))
+		if bool(u.get("hunter", false)) and api != null and api.R != null and api.R.B is Dictionary:
+			var hunter = api.R.B.get("hunter")
+			if hunter is Dictionary:
+				var kinds = hunter.get("scarKinds")
+				info["hunter_scars"] = kinds if kinds is Array and not kinds.is_empty() else ["blast", "blast", "blast"].slice(0, clampi(int(hunter.get("scars", 0)), 0, 3))
 		if title_backdrop:
 			info["shielded"] = false   # issue 1434 (item 10): the backdrop never takes a hit, so it builds no shield skin
 		if not sv.a4:
@@ -3100,7 +3100,7 @@ func _play_batch(bt: Dictionary) -> void:
 	if last_death >= 0:
 		death_group_ends[last_death] = true
 	# F1: reinforcements are ships that appear in the next view without a launch (the rules' mid-battle event, R42's
-	# Nemesis reinforcements): they get a banner, a camera nudge and a pulse when their round begins
+	# Hunter reinforcements): they get a banner, a camera nudge and a pulse when their round begins
 	var arrivals: Array = []
 	if not VU.is_empty() and not showcase:
 		for u in (bt["view"] as Dictionary).get("units", []):
@@ -3405,11 +3405,11 @@ func _voice_event(e: Dictionary) -> void:
 		recording_cue.emit("voice", l["text"])
 
 
-# C27 (issue 1911, Board pick Option A): one Nemesis opening hail. The story voice (rival_lines.json) owns it, so its lines
-# take the rules hail's place in the opening batch: "<Nemesis> commands this fleet", the story hail, the admiral's reply,
+# C27 (issue 1911, Board pick Option A): one Hunter opening hail. The story voice (rival_lines.json) owns it, so its lines
+# take the rules hail's place in the opening batch: "<Hunter> commands this fleet", the story hail, the admiral's reply,
 # then the contact lines. The rules hail stays in B.log (the saved hashes hold) and is only kept off the screen. With no
-# story hail the rules hail still shows and the voice lines follow it. False when the opening batch has no Nemesis lines.
-func _merge_nemesis_opening(lines: Array) -> bool:
+# story hail the rules hail still shows and the voice lines follow it. False when the opening batch has no Hunter lines.
+func _merge_hunter_opening(lines: Array) -> bool:
 	if lines.is_empty() or batches.is_empty():
 		return false
 	var evs: Array = batches[0].get("events", [])
@@ -3418,13 +3418,13 @@ func _merge_nemesis_opening(lines: Array) -> bool:
 	for i in evs.size():
 		var e = evs[i]
 		if e is Dictionary and e.get("t") == "log":
-			if e.get("nem") == "intro" and intro < 0:
+			if e.get("hunter") == "intro" and intro < 0:
 				intro = i
-			elif e.get("nem") == "hail" and hail < 0:
+			elif e.get("hunter") == "hail" and hail < 0:
 				hail = i
 	if intro < 0 and hail < 0:
 		return false
-	var story_hail := lines.any(func(l): return str(l.get("moment", "")) == "nem_hail")
+	var story_hail := lines.any(func(l): return str(l.get("moment", "")) == "hunter_hail")
 	var at := intro + 1
 	if hail >= 0:
 		if story_hail:
@@ -3705,7 +3705,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				_float(e["target"], "Captured", Color("#ffb23e"), -30)
 			elif res == "overrun":
 				_log("%s's boarders overrun %s, but the last of its crew hold the bridge." % [_name(e["unit"]), _name(e["target"])], who)
-			elif res == "scuttle":   # R383 (issue 1479): the Nemesis flagship, a hunt target or a convoy transport is destroyed, never captured
+			elif res == "scuttle":   # R383 (issue 1479): the Hunter flagship, a hunt target or a convoy transport is destroyed, never captured
 				_log("Boarding parties from %s overrun %s and scuttle it." % [_name(e["unit"]), _name(e["target"])], who)
 			else:
 				_log("%s boards %s: %d defenders killed, %d boarders lost." % [_name(e["unit"]), _name(e["target"]), int(e["kill"]), int(e["loss"])], who)
@@ -3807,10 +3807,10 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		_:
 			# Issue 359: an event kind with no branch above is logged once per kind instead of being dropped silently, so a
 			# new rules event the screen does not draw shows up in the log and fails GitHub's bot battle check.
-			# nem_signature is read by the story voice above and draws nothing here, so it is not reported.
+			# hunter_signature is read by the story voice above and draws nothing here, so it is not reported.
 			var kind := str(e["t"])
 			var seen: Dictionary = get_meta("unknown_events", {})
-			if kind != "nem_signature" and not seen.has(kind):
+			if kind != "hunter_signature" and not seen.has(kind):
 				seen[kind] = true
 				set_meta("unknown_events", seen)
 				push_warning("battle: unknown event kind \"%s\" (no branch in battle.gd _play_event)" % kind)
@@ -6162,7 +6162,7 @@ func _end_flow() -> void:
 	var cause := _end_cause_line()
 	if cause != "":
 		body = cause + "\n" + body
-	if voice != null and not withdrawal:   # story hook: your admiral's last word (or the Nemesis's gloat) on the end card
+	if voice != null and not withdrawal:   # story hook: your admiral's last word (or the Hunter's gloat) on the end card
 		# issue 4042 (audit 3878): the voice hears the same loss count the card prints, so "0 of yours lost" never sits
 		# under a line mourning the dead
 		if "end_lost" in voice:
@@ -7310,7 +7310,7 @@ func _threat_fills() -> Dictionary:
 	for k in _threat_cache:
 		var f := float(_threat_cache[k]) / mx
 		if f > 0.0:
-			# issue 271 step 2: bone (Board.THREAT), not red (the Nemesis alarm's alone) and not lavender (R174's list)
+			# issue 271 step 2: bone (Board.THREAT), not red (the Hunter alarm's alone) and not lavender (R174's list)
 			out[k] = Color(Board.THREAT, 0.05 + 0.27 * f)
 	return out
 
@@ -10054,7 +10054,7 @@ func _refresh_ui() -> void:
 	_sync_arrival()
 	hud.set_info(_battle_info())
 	hud.set_top(int(V["round"]), turn, _objective(), end_text, mine and not busy, user_speed < 1.0, threat_on, _objective_rule())
-	hud.set_nemesis(_nem_info())
+	hud.set_hunter(_hunter_info())
 	hud.set_retreat(can_retreat and not ended, not (mine and not busy))
 	var rows: Array = []
 	for u in V["units"]:
@@ -10757,20 +10757,20 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 				tr.append("Wing honors: " + ", ".join(parts) + "." + prog)
 			elif ru.get("ship") is Dictionary and wnext > 0:
 				tr.append("Wing honors: %d/%d wing kills to first honor." % [wxp, wnext])
-		if _jt(ru.get("nem")) and _jt(ru.get("nemFlag")):
+		if _jt(ru.get("hunter")) and _jt(ru.get("hunterFlag")):
 			# Issue 364: ask the campaign for the current commander instead of trusting the battle's copy, when a campaign is here.
 			var host = get_parent().get("campaign") if get_parent() != null else null
 			var CN = host.get("C") if host != null and is_instance_valid(host) else null
-			var nem_now = CN.nemRead() if (CN != null and CN.has_method("nemRead")) else null
-			if not _jt(nem_now):
-				nem_now = Bs.get("nem")   # no campaign run (showcase or quick battle): the battle's own copy is the only source
-			if _jt(nem_now):
+			var hunter_now = CN.hunterRead() if (CN != null and CN.has_method("hunterRead")) else null
+			if not _jt(hunter_now):
+				hunter_now = Bs.get("hunter")   # no campaign run (showcase or quick battle): the battle's own copy is the only source
+			if _jt(hunter_now):
 				tr.append("[color=#ff8a72]Your Hunter commands from this ship.[/color]")
 				var kn: Array = []
-				var weak: Array = nem_now["weak"] if nem_now.get("weak") is Array else []
-				for w in (nem_now.get("revealed") if nem_now.get("revealed") is Array else []):
+				var weak: Array = hunter_now["weak"] if hunter_now.get("weak") is Array else []
+				for w in (hunter_now.get("revealed") if hunter_now.get("revealed") is Array else []):
 					if w in weak:
-						var NW = API.nem_entry(TBL.get("NEM_WEAK", {}), str(w), nem_now.get("fac"))
+						var NW = API.hunter_entry(TBL.get("HUNTER_WEAK", {}), str(w), hunter_now.get("fac"))
 						if NW == null: NW = {}
 						kn.append("%s (%s)" % [str(NW.get("n", w)), str(NW.get("d", "")).trim_suffix(".")])
 				if not kn.is_empty():
@@ -11357,7 +11357,7 @@ func _fire_preview_at(id: String, wi: int, tid: String, st: Dictionary) -> Dicti
 
 var _crests := {}
 var _info_last := {}
-var _nem_last := {}
+var _hunter_last := {}
 
 
 func _fac_crest(fac: String) -> Texture2D:
@@ -11369,7 +11369,7 @@ func _fac_crest(fac: String) -> Texture2D:
 
 
 # the top bar: the enemy's faction (its plain name), its ships, the run's Heat level. Issue 3977: the ledger never drew a
-# faction crest from this info, so it no longer carries one (_fac_crest still feeds the Nemesis block's "tex")
+# faction crest from this info, so it no longer carries one (_fac_crest still feeds the Hunter block's "tex")
 func _battle_info() -> Dictionary:
 	if api == null or not _api_join():
 		return _info_last
@@ -11395,18 +11395,18 @@ func _battle_info() -> Dictionary:
 	return _info_last
 
 
-# the Nemesis block: who leads the enemy, aboard what, when he runs, what he adapted to and the weaknesses you found
-func _nem_info() -> Dictionary:
+# the Hunter block: who leads the enemy, aboard what, when he runs, what he adapted to and the weaknesses you found
+func _hunter_info() -> Dictionary:
 	if api == null or not _api_join():
-		return _nem_last
+		return _hunter_last
 	var Bs = api.R.B
-	var N = Bs.get("nem") if Bs is Dictionary else null
+	var N = Bs.get("hunter") if Bs is Dictionary else null
 	if not N is Dictionary:
-		_nem_last = {}
-		return _nem_last
+		_hunter_last = {}
+		return _hunter_last
 	var fl = null
 	for u in Bs["units"]:
-		if _jt(u.get("nemFlag")):
+		if _jt(u.get("hunterFlag")):
 			fl = u
 			break
 	var ship := ""
@@ -11419,13 +11419,13 @@ func _nem_info() -> Dictionary:
 		if _jt(fl.get("dead")):
 			state = "fled" if _jt(fl.get("fled")) else "destroyed"
 	var flee := ""
-	var Rf = Bs.get("nemFlee")
+	var Rf = Bs.get("hunterFlee")
 	if Rf is Dictionary and _jt(Rf.get("hull")):
 		flee = "flees below %d%% hull%s" % [int(round(float(Rf["hull"]) * 100.0)), " with shields down" if _jt(Rf.get("shields")) else ""]
 	var ad: Array = []
-	var FA = TBL.get("NEM_ADAPT_FAC", {}).get(str(N.get("fac", "")), {})
+	var FA = TBL.get("HUNTER_ADAPT_FAC", {}).get(str(N.get("fac", "")), {})
 	for a in (N.get("adapt") if N.get("adapt") is Array else []):
-		var A = TBL.get("NEM_ADAPT", {}).get(str(a))
+		var A = TBL.get("HUNTER_ADAPT", {}).get(str(a))
 		var an := ""
 		if A is Dictionary:
 			an = str(FA.get(str(a), A.get("n", a))) if FA is Dictionary else str(A.get("n", a))
@@ -11438,12 +11438,12 @@ func _nem_info() -> Dictionary:
 	var weak: Array = N["weak"] if N.get("weak") is Array else []
 	for w in (N.get("revealed") if N.get("revealed") is Array else []):
 		if w in weak:
-			var W = API.nem_entry(TBL.get("NEM_WEAK", {}), str(w), N.get("fac"))
+			var W = API.hunter_entry(TBL.get("HUNTER_WEAK", {}), str(w), N.get("fac"))
 			if W is Dictionary:
 				wk.append([str(W.get("n", w)), str(W.get("d", ""))])
-	_nem_last = {"name": ("%s %s" % [str(N.get("title", "")), str(N.get("name", ""))]).strip_edges(), "ship": ship, "flee": flee,
+	_hunter_last = {"name": ("%s %s" % [str(N.get("title", "")), str(N.get("name", ""))]).strip_edges(), "ship": ship, "flee": flee,
 		"adapted": ad, "weak": wk, "state": state, "tex": _fac_crest(str(N.get("fac", "")))}
-	return _nem_last
+	return _hunter_last
 
 
 func _hud_unpin_target() -> void:
@@ -11525,7 +11525,7 @@ func _hover_ship_info(uid: String) -> Dictionary:
 		"id": uid,
 		"name": str(u["name"]),
 		"side": str(u["side"]),
-		"nem": bool(u.get("nemesis", false)),
+		"hunter": bool(u.get("hunter", false)),
 		"hp": float(d["hp"]),
 		"maxHp": float(u["maxHp"]),
 		"shp": float(d.get("shp", _z0(u.get("shp")))),
@@ -11597,7 +11597,7 @@ func _ship_card_info(uid: String) -> Dictionary:
 		"cls": _class_label(u["cls"]),
 		"code": view.code if is_instance_valid(view) else "",
 		"flag": u["flagship"],
-		"nem": false,
+		"hunter": false,
 		"hp": float(d["hp"]),
 		"maxHp": float(u["maxHp"]),
 		"sh": d["sh"],
@@ -11760,7 +11760,7 @@ func _target_info(tid_override := "") -> Dictionary:
 			line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
 	var parts: Array[Dictionary] = _plate_state[tid]["sections"] if _plate_state.has(tid) else ShipSections.read(tu)
 	return {"id": tid, "side": "enemy", "cls": _class_label(tu["cls"]), "code": view.code if is_instance_valid(view) else "",
-		"name": str(tu["name"]), "flag": tu["flagship"], "nem": bool(tu.get("nemesis", false)),
+		"name": str(tu["name"]), "flag": tu["flagship"], "hunter": bool(tu.get("hunter", false)),
 		"hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
 		"arm": int(round(float(foe.get("armor", 0)) * 100.0)), "ev": int(_z0(foe.get("ev"))), "sections": parts,
 		"damage_summary": _section_damage_summary(parts),

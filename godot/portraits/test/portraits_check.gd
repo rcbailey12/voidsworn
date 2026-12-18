@@ -2,7 +2,7 @@ extends SceneTree
 const GUARD = preload("res://tools/ci/check_guard.gd")
 # Headless check of the portrait lookup:
 #   godot --headless --path godot --script res://portraits/test/portraits_check.gd
-# Every admiral gets a face (painting or crest), painted admirals get their painting, every Nemesis in index.json composes
+# Every admiral gets a face (painting or crest), painted admirals get their painting, every Hunter in index.json composes
 # with each scar kind its faction can take, and Eclipse faces change with restoration level while other
 # factions ignore it. Prints PORTRAITS CHECK PASS or FAIL.
 
@@ -40,20 +40,20 @@ func _init() -> void:
 	print("  admirals %d, painted %d" % [crests.size(), painted])
 	_run4_check(picks, crests)
 	var sc = JSON.parse_string(FileAccess.get_file_as_string("res://portraits/nemesis/scars/scars.json"))
-	var nem := 0
+	var hunter := 0
 	for fac in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
-		for id in Portraits.nemesis_ids(fac):
+		for id in Portraits.hunter_ids(fac):
 			var n := int(String(id).get_slice("_", 2))
-			nem += 1
-			_ok(Portraits.nemesis(fac, n, []) != null, "no Nemesis portrait for " + id)
+			hunter += 1
+			_ok(Portraits.hunter(fac, n, []) != null, "no Hunter portrait for " + id)
 			var kinds: Array = []
 			for k in sc["kinds"]:
 				if fac in sc["kinds"][k]:
 					kinds.append(k)
 			for k in kinds:
-				_ok(Portraits.nemesis(fac, n, [k]) != null, "%s with scar %s" % [id, k])
-			_ok(Portraits.nemesis(fac, n, kinds) != null, "%s with all scars" % id)
-	print("  Nemesis portraits %d" % nem)
+				_ok(Portraits.hunter(fac, n, [k]) != null, "%s with scar %s" % [id, k])
+			_ok(Portraits.hunter(fac, n, kinds) != null, "%s with all scars" % id)
+	print("  Hunter portraits %d" % hunter)
 	_restoration_check()
 	Portraits.clear_static()
 	print("PORTRAITS CHECK ", "PASS" if fails.is_empty() else "FAIL (%d)" % fails.size())

@@ -281,7 +281,7 @@ class ScoringRead extends Rules:
 
 	# Mirror aiUnit's pose comparisons without running any of its actions.
 	func _firing_pose(u: Dictionary, ready: Array, aim) -> Dictionary:
-		var prof: Dictionary = nemProf(u, FACTION_AI.get(u["fac"], FACTION_AI["voidsworn"]))
+		var prof: Dictionary = hunterProf(u, FACTION_AI.get(u["fac"], FACTION_AI["voidsworn"]))
 		var hp_fraction: float = u["hp"] / maxf(1.0, u["maxHp"])
 		var hurt := hp_fraction < 0.3 or (hp_fraction <= 0.45 and jt(u.get("aiHurt")))
 		var k := 1.0 if hurt else clampf((0.6 - hp_fraction) / 0.3, 0.0, 1.0)
@@ -340,7 +340,7 @@ class ScoringRead extends Rules:
 			if offense <= 0.0 and not is_same(u, B.get("mapTrialQuarry")):
 				candidate -= maxf(0.0, fieldDist(field, pose, distance) - min_range) * 4.0
 			candidate -= state["cost"] * 0.05
-			candidate -= syncPull(u, pose) * (2.0 if vet else 1.2) * (2.0 if jt(u.get("nem")) and jt(B.get("nemLine")) else 1.0)
+			candidate -= syncPull(u, pose) * (2.0 if vet else 1.2) * (2.0 if jt(u.get("hunter")) and jt(B.get("hunterLine")) else 1.0)
 			if objective != null:
 				candidate += _objective_position(u, pose, hulls, objective)
 			var well = B.get("well")
@@ -444,7 +444,7 @@ class ScoringRead extends Rules:
 			var score: float = (minf(hull, t["hp"]) + shield) * (0.6 if jt(t.get("isSq")) else 1.1)
 			if hull >= t["hp"]:
 				score += 25.0 + t["maxHp"] * 0.15
-			score += (10.0 if is_same(t, aim) else 0.0) + (1.0 - t["hp"] / t["maxHp"]) * 15.0 + _nemesis_bonus(u, t)
+			score += (10.0 if is_same(t, aim) else 0.0) + (1.0 - t["hp"] / t["maxHp"]) * 15.0 + _hunter_bonus(u, t)
 			if is_same(last, t):
 				last_score = score
 			if score > primary_score:
@@ -489,11 +489,11 @@ class ScoringRead extends Rules:
 				return _rank(rows, primary["id"], reason)
 		return _rank(rows)
 
-	func _nemesis_bonus(u: Dictionary, t: Dictionary) -> float:
-		if not jt(u.get("nem")):
+	func _hunter_bonus(u: Dictionary, t: Dictionary) -> float:
+		if not jt(u.get("hunter")):
 			return 0.0
-		var persona = g(B.get("nemPersona"), "ai")
-		var faction = B.get("nemAi")
+		var persona = g(B.get("hunterPersona"), "ai")
+		var faction = B.get("hunterAi")
 		var bonus := 0.0
 		if jt(g(persona, "focusWeak")) or jt(g(faction, "focusWeak")):
 			bonus += 20.0 * (1.0 - float(t["hp"]) / t["maxHp"])
@@ -502,15 +502,15 @@ class ScoringRead extends Rules:
 		if jt(g(persona, "rear")) and not jt(t.get("isSq")):
 			var quad := shieldQuad(t, u)
 			bonus += (10.0 if quad == 2 else (4.0 if quad == 1 or quad == 3 else 0.0)) * persona["rear"]
-		if jt(g(faction, "hunt")) and jt(u.get("nemFlag")) and is_same(t, _duel_target()):
+		if jt(g(faction, "hunt")) and jt(u.get("hunterFlag")) and is_same(t, _duel_target()):
 			bonus += 30.0
 		return bonus
 
-	# nemDuelTarget would change B.nemDuel and can log a retarget.
+	# hunterDuelTarget would change B.hunterDuel and can log a retarget.
 	func _duel_target() -> Variant:
-		if not jt(B.get("nemChallenge")):
+		if not jt(B.get("hunterChallenge")):
 			return null
-		var previous = units.get(B.get("nemDuel"))
+		var previous = units.get(B.get("hunterDuel"))
 		if previous != null and previous["side"] == "player" and not jt(previous.get("dead")):
 			return previous
 		var best: Variant = null

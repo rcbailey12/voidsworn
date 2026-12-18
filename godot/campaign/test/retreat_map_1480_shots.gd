@@ -40,6 +40,6 @@ class Driver extends Scene:
 		for e in C.RUN["map"]["edges"]:
 			if str(e[0]) != str(C.RUN["pos"]): continue
 			var n = C.findNode(e[1])
-			if n != null and n["type"] == "battle" and not C.nemNodeIs(n) and not n.get("done", false): return n
+			if n != null and n["type"] == "battle" and not C.hunterNodeIs(n) and not n.get("done", false): return n
 		return null
 func _initialize(): root.add_child.call_deferred(Driver.new())

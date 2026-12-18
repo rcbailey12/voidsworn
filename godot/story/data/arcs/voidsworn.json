@@ -25,7 +25,7 @@
             "out": "The wardens seal Seren's glowing fragment in a lead quench-box aboard your flagship and load a crate of vault salvage beside it.",
             "r": {
               "relic": 1,
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "vs_hand"
           },
@@ -72,7 +72,7 @@
             "out": "The jump tables finish downloading right as the frozen bastion's last battery dies.",
             "r": {
               "cred": 50,
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "vs_code",
             "fl": {
@@ -99,7 +99,7 @@
             "out": "The core surge blasts clean route data across the sector and blinds {rival}'s trackers before Seren's shard splits cold.",
             "r": {
               "payRelic": 1,
-              "nemClock": -2,
+              "hunterClock": -2,
               "xp": 15
             },
             "flag": "vs_rang",
@@ -118,7 +118,7 @@
             "r": {
               "cost": 40,
               "xp": 15,
-              "nemClock": -1
+              "hunterClock": -1
             },
             "flag": "vs_pilgrims",
             "if": "flag:vs_sold",

@@ -452,31 +452,31 @@ func _test_veteran_screen() -> void:
 # The Hunter's own jump-out and anchor break wait for the screen too.
 func _test_hunter_screen() -> void:
 	var c := _campaign(4060)
-	var hunter: Dictionary = c.nemBattleCfg()
+	var hunter: Dictionary = c.hunterBattleCfg()
 	hunter["fac"] = "hegemony"; hunter["weak"] = ["anchor"]; hunter["traits"] = []
-	var battle = _campaign_fight(c, "hunt", ["h_dominion", "h_interdictor", "h_picket", "h_picket", "h_picket"], "elite", {"nemesis": hunter})
+	var battle = _campaign_fight(c, "hunt", ["h_dominion", "h_interdictor", "h_picket", "h_picket", "h_picket"], "elite", {"hunter": hunter})
 	var quarry = null
 	for u in battle.B["units"]:
-		if u["side"] == "enemy" and battle.jt(u.get("nemFlag")): quarry = u
+		if u["side"] == "enemy" and battle.jt(u.get("hunterFlag")): quarry = u
 	check(quarry != null and battle.jt(quarry.get("flagship")), "item 1: the Hunter flagship is the Hunt quarry")
 	if quarry == null: return
 	var n0: int = battle.caps("enemy").size()
 	quarry["hp"] = 1
-	battle.nemBreak()
-	check(not battle.jt(battle.B.get("nemBroken")) and battle.caps("enemy").size() == n0, "item 1: the anchor breaks no round 1 escort that holds")
-	battle.B["round"] = 2; battle.nemBreak()
-	check(battle.jt(battle.B.get("nemBroken")) and battle.caps("enemy").size() < n0, "item 1: the anchor breaks the escort in round 2")
+	battle.hunterBreak()
+	check(not battle.jt(battle.B.get("hunterBroken")) and battle.caps("enemy").size() == n0, "item 1: the anchor breaks no round 1 escort that holds")
+	battle.B["round"] = 2; battle.hunterBreak()
+	check(battle.jt(battle.B.get("hunterBroken")) and battle.caps("enemy").size() < n0, "item 1: the anchor breaks the escort in round 2")
 	var c2 := _campaign(4061)
-	var h2: Dictionary = c2.nemBattleCfg()
+	var h2: Dictionary = c2.hunterBattleCfg()
 	h2["fac"] = "hegemony"; h2["traits"] = []
-	var b2 = _campaign_fight(c2, "hunt", ["h_dominion", "h_interdictor", "h_picket", "h_picket", "h_picket"], "elite", {"nemesis": h2})
-	b2.B["nemFlee"] = {"hull": 0.9}
+	var b2 = _campaign_fight(c2, "hunt", ["h_dominion", "h_interdictor", "h_picket", "h_picket", "h_picket"], "elite", {"hunter": h2})
+	b2.B["hunterFlee"] = {"hull": 0.9}
 	for u in b2.B["units"]:
-		if u["side"] == "enemy" and b2.jt(u.get("nemFlag")): u["hp"] = 1
-	b2.nemFleeCheck()
-	check(not b2.jt(b2.B.get("nemFled")), "item 1: the Hunter does not jump out in round 1 while his screen holds")
-	b2.B["round"] = 2; b2.nemFleeCheck()
-	check(b2.jt(b2.B.get("nemFled")), "item 1: the Hunter can jump in round 2")
+		if u["side"] == "enemy" and b2.jt(u.get("hunterFlag")): u["hp"] = 1
+	b2.hunterFleeCheck()
+	check(not b2.jt(b2.B.get("hunterFled")), "item 1: the Hunter does not jump out in round 1 while his screen holds")
+	b2.B["round"] = 2; b2.hunterFleeCheck()
+	check(b2.jt(b2.B.get("hunterFled")), "item 1: the Hunter can jump in round 2")
 
 
 # ---------------------------------------------------------------- 2. elites
@@ -665,15 +665,15 @@ func _test_hunter_salvage() -> void:
 	c.mapScreen()
 	check(c.RUN["map"].get("pkg3aSeed") != null, "item 2: the map keeps its salvage seed")
 	var n = c.findNode("4-0")
-	var N = c.nemRead()
-	check(n != null and not (n["type"] in ["elite", "boss"]) and c.jt(N) and c.nemNodeIs(n, N) and c.battle_node_kind(n, true) == "elite",
+	var N = c.hunterRead()
+	check(n != null and not (n["type"] in ["elite", "boss"]) and c.jt(N) and c.hunterNodeIs(n, N) and c.battle_node_kind(n, true) == "elite",
 		"item 2: seed 1 stop 4-0 is a %s the Hunter holds: an elite fight" % (str(n["type"]) if n != null else "missing stop"))
 	if n == null or not c.jt(N): return
 	var rng0 := c.rng.rng_s
 	var pair: Array = c.eliteRelicOffer(n)
 	var row := View.stop(c, n)
 	check(pair.size() == 2 and pair[0] != pair[1] and c.rng.rng_s == rng0 and not n.has("relicOffer"), "item 2: his stop offers two pieces, read without a campaign draw or a write (%s)" % str(pair))
-	check(row.get("nemesis") == true and row.get("salvage_offer", []) == _names(c, pair) and View.salvage_offer_line(row) != "", "item 2: the stop card, route row and Hunter callout name them (%s)" % View.salvage_offer_line(row))
+	check(row.get("hunter") == true and row.get("salvage_offer", []) == _names(c, pair) and View.salvage_offer_line(row) != "", "item 2: the stop card, route row and Hunter callout name them (%s)" % View.salvage_offer_line(row))
 	var elite_pieces := {}
 	for e in _elites(c):
 		for r in c.eliteRelicOffer(e): elite_pieces[r] = true
@@ -682,18 +682,18 @@ func _test_hunter_salvage() -> void:
 	check(again.eliteRelicOffer(again.findNode("4-0")) == pair, "item 2: the same seed shows the same pair on his stop")
 	c._enter_battle_node(n)
 	var cfg = c.B["cfg"] if c.B != null else {}
-	check(n.get("relicOffer") == pair and cfg.get("kind") == "elite" and c.jt(cfg.get("nemesis")), "item 2: entering his stop locks the pair for an elite Hunter fight")
+	check(n.get("relicOffer") == pair and cfg.get("kind") == "elite" and c.jt(cfg.get("hunter")), "item 2: entering his stop locks the pair for an elite Hunter fight")
 	c.RUN["pos"] = n["id"]; c.RUN["curNode"] = n["id"]
 	c.rewardFlow({"cfg": cfg, "kills": 3, "rounds": 4, "lost": [], "xp": [], "wrecks": []})
 	check(c.W["relicChoice"] == pair and c.RUN["reward"]["relics"] == pair, "item 2: his win pays the pair the map showed (%s)" % str(c.W["relicChoice"]))
 	# a full clock moves him onto any battle stop: that stop shows and pays its own pair the same way
 	var m := _campaign(1); m.mapScreen()
-	m.RUN["nemStrike"] = true
+	m.RUN["hunterStrike"] = true
 	var bn = null
 	for x in _all_nodes(m):
 		if x["type"] == "battle" and int(x["col"]) < 4 and int(x["col"]) > 0: bn = x; break
-	var mN = m.nemRead()
-	check(bn != null and m.nemNodeIs(bn, mN) and m.battle_node_kind(bn, true) == "elite", "item 2: with his clock full, battle stop %s is his" % (str(bn["id"]) if bn != null else "none"))
+	var mN = m.hunterRead()
+	check(bn != null and m.hunterNodeIs(bn, mN) and m.battle_node_kind(bn, true) == "elite", "item 2: with his clock full, battle stop %s is his" % (str(bn["id"]) if bn != null else "none"))
 	if bn == null: return
 	var mrng := m.rng.rng_s
 	var mp: Array = m.eliteRelicOffer(bn)
@@ -1175,9 +1175,9 @@ func _test_win_patch() -> void:
 
 func _test_retreat_window() -> void:
 	var c := _stub_fight(4052)
-	check(c.jt(c.nemActive()), "item 4: a Hunter is active in Sector 1")
-	var before := c.nemClockGet()
-	var proj: Dictionary = c.nemClockProjection(1)
+	check(c.jt(c.hunterActive()), "item 4: a Hunter is active in Sector 1")
+	var before := c.hunterClockGet()
+	var proj: Dictionary = c.hunterClockProjection(1)
 	c.toasts.clear()
 	c.act("c3retreat")
 	check(c.modal_d != null and c.modal_d["kind"] == "retreat", "item 4: the retreat question opens")
@@ -1190,7 +1190,7 @@ func _test_retreat_window() -> void:
 	var clock_line := "The Hunter's clock moves +" + c.numstr(proj["delta"]) + "."
 	check(float(proj["delta"]) > 0.0 and body.contains(clock_line), "item 4: the retreat question gives the exact clock step (%s)" % clock_line)
 	c.act("c3retreatYes")
-	var after := c.nemClockGet()
+	var after := c.hunterClockGet()
 	check(after == float(proj["value"]) and after > before and c.toasts.any(func(t): return str(t).contains("clock") or str(t).contains("trail")),
 		"item 4: a retreat moves the Hunter clock %s to %s and says so" % [str(before), str(after)])
 
@@ -1199,41 +1199,41 @@ func _test_retreat_clock() -> void:
 	# the same through a real fight's finish, a Hunter meeting included; strain first, then the clock
 	for meeting in [false, true]:
 		var c := _campaign(4049)
-		c.ensureNemesis()
-		var proj: Dictionary = c.nemClockProjection(1)
-		var start := c.nemClockGet()
-		var battle = _campaign_fight(c, "rout", ["h_dominion", "h_interdictor", "h_picket"], "elite", {"nemesis": c.nemBattleCfg()} if meeting else {})
+		c.ensureHunter()
+		var proj: Dictionary = c.hunterClockProjection(1)
+		var start := c.hunterClockGet()
+		var battle = _campaign_fight(c, "rout", ["h_dominion", "h_interdictor", "h_picket"], "elite", {"hunter": c.hunterBattleCfg()} if meeting else {})
 		var p = battle.caps("player")[0]
 		var hp0 = p["hp"]
 		c.finish_battle("retreat", battle.B)
 		check(p["ship"]["hp"] == hp0 - JSM.jsround(float(p["maxHp"]) * 0.1), "item 4: the retreat's 10% strain is unchanged")
-		check(c.nemClockGet() == float(proj["value"]) and c.nemClockGet() > start, "item 4: a retreat steps the clock, Hunter meeting %s" % str(meeting))
+		check(c.hunterClockGet() == float(proj["value"]) and c.hunterClockGet() > start, "item 4: a retreat steps the clock, Hunter meeting %s" % str(meeting))
 	# an Eclipse tithe set off by the retreat's clock step lands after the strain, so neither is lost
 	var t := _campaign(4049)
-	t.nemMigrate()
-	t.RUN["nemAssign"][0] = "deathless"
-	t.nemActive()
-	t.RUN["nemClock"] = t.NEM_CLOCK - 0.5
+	t.hunterMigrate()
+	t.RUN["hunterAssign"][0] = "deathless"
+	t.hunterActive()
+	t.RUN["hunterClock"] = t.HUNTER_CLOCK - 0.5
 	var tb = _campaign_fight(t, "rout", ["h_dominion", "h_picket"])
 	var ship = tb.caps("player")[0]
 	var want = ship["hp"] - JSM.jsround(float(ship["maxHp"]) * 0.1) - JSM.jsround(float(ship["maxHp"]) * 0.06)
 	t.finish_battle("retreat", tb.B)
-	check(t.jt(t.RUN.get("nemStrike")) and ship["ship"]["hp"] == want, "item 4: the Eclipse tithe lands after the strain (%s, want %s)" % [str(ship["ship"]["hp"]), str(want)])
+	check(t.jt(t.RUN.get("hunterStrike")) and ship["ship"]["hp"] == want, "item 4: the Eclipse tithe lands after the strain (%s, want %s)" % [str(ship["ship"]["hp"]), str(want)])
 	# Astra R1 note: a save whose assignment has no registry entry reads no Hunter in the retreat window (+0); the retreat then
-	# moves no clock, though nemLearn makes the commander during the same finish. The next retreat reads and moves him again.
+	# moves no clock, though hunterLearn makes the commander during the same finish. The next retreat reads and moves him again.
 	var mal := _campaign(4049)
-	mal.ensureNemesis()
-	mal.RUN["nems"].erase(mal.nemAssignSlot()); mal.RUN["nem"] = null
-	var mproj: Dictionary = mal.nemClockProjection(1)
-	var m0 := mal.nemClockGet()
+	mal.ensureHunter()
+	mal.RUN["hunters"].erase(mal.hunterAssignSlot()); mal.RUN["hunter"] = null
+	var mproj: Dictionary = mal.hunterClockProjection(1)
+	var m0 := mal.hunterClockGet()
 	var mb = _campaign_fight(mal, "rout", ["h_dominion", "h_picket"])
 	mal.finish_battle("retreat", mb.B)
-	check(float(mproj["delta"]) == 0.0 and mal.nemClockGet() == m0 + float(mproj["delta"]), "item 4: on a save missing its Hunter, the retreat window's step (+%s) is the step taken (%s to %s)" % [str(mproj["delta"]), str(m0), str(mal.nemClockGet())])
-	var mproj2: Dictionary = mal.nemClockProjection(1)
+	check(float(mproj["delta"]) == 0.0 and mal.hunterClockGet() == m0 + float(mproj["delta"]), "item 4: on a save missing its Hunter, the retreat window's step (+%s) is the step taken (%s to %s)" % [str(mproj["delta"]), str(m0), str(mal.hunterClockGet())])
+	var mproj2: Dictionary = mal.hunterClockProjection(1)
 	var mb2 = _campaign_fight(mal, "rout", ["h_dominion", "h_picket"])
-	var m1 := mal.nemClockGet()
+	var m1 := mal.hunterClockGet()
 	mal.finish_battle("retreat", mb2.B)
-	check(mal.nemRead() is Dictionary and float(mproj2["delta"]) > 0.0 and mal.nemClockGet() == float(mproj2["value"]) and mal.nemClockGet() > m1, "item 4: once he is read again, the next retreat steps the clock as shown (+%s)" % str(mproj2["delta"]))
+	check(mal.hunterRead() is Dictionary and float(mproj2["delta"]) > 0.0 and mal.hunterClockGet() == float(mproj2["value"]) and mal.hunterClockGet() > m1, "item 4: once he is read again, the next retreat steps the clock as shown (+%s)" % str(mproj2["delta"]))
 	_test_forced_retreat_clock()
 
 
@@ -1244,16 +1244,16 @@ func _test_forced_retreat_clock() -> void:
 	for obj in ["hold", "break"]:
 		var tag := "Relay" if obj == "hold" else "Breakthrough"
 		var c := _campaign(4049)
-		c.ensureNemesis()
-		var proj: Dictionary = c.nemClockProjection(1)
-		var start := c.nemClockGet()
+		c.ensureHunter()
+		var proj: Dictionary = c.hunterClockProjection(1)
+		var start := c.hunterClockGet()
 		var battle = _campaign_fight(c, obj, ["h_dominion", "h_interdictor", "h_picket"])
 		battle.B["withdraw"] = true
 		check(API.settled_result("loss", battle.B) == "retreat", "item 4: %s, the rules' loss with ships still out settles as a retreat" % tag)
 		c.finish_battle("loss", battle.B)
 		check(str(battle.B.get("campaignResult")) == "retreat", "item 4: %s, the campaign books the withdrawal as a retreat (%s)" % [tag, str(battle.B.get("campaignResult"))])
-		check(float(proj["delta"]) > 0.0 and c.nemClockGet() == float(proj["value"]) and c.nemClockGet() > start,
-			"item 4: %s, the forced withdrawal steps the Hunter clock +%s (%s to %s)" % [tag, str(proj["delta"]), str(start), str(c.nemClockGet())])
+		check(float(proj["delta"]) > 0.0 and c.hunterClockGet() == float(proj["value"]) and c.hunterClockGet() > start,
+			"item 4: %s, the forced withdrawal steps the Hunter clock +%s (%s to %s)" % [tag, str(proj["delta"]), str(start), str(c.hunterClockGet())])
 
 
 # ---------------------------------------------------------------- 5. the sims and the text playtest

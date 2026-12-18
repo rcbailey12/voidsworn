@@ -111,12 +111,12 @@ static func draw_callout(ci: CanvasItem, anchor: Vector2, at: Vector2, lines: Ar
 	var r := Rect2(at, callout_size(lines, k))
 	var near := Vector2(clampf(anchor.x, r.position.x, r.end.x), clampf(anchor.y, r.position.y, r.end.y))
 	ci.draw_line(anchor, near, Color(GS.HALO, 0.9), float(GS.px(4, k)))
-	ci.draw_line(anchor, near, GS.NEM, float(GS.px(2, k)))
+	ci.draw_line(anchor, near, GS.HUNTER, float(GS.px(2, k)))
 	ci.draw_rect(Rect2(r.position + Vector2(0, GS.px(4, k)), r.size), Color(0, 0, 0, 0.45))
 	ci.draw_rect(r, Color(T3.colour(&"face"), 0.96))
 	ci.draw_rect(r, T3.colour(&"edge"), false, 1.0)
 	ci.draw_line(r.position + Vector2(1, 1.5), Vector2(r.end.x - 1, r.position.y + 1.5), Color(T3.colour(&"edge_lit"), 0.5), 1.0)
-	ci.draw_rect(Rect2(r.position + Vector2(pad * 0.6, pad * 0.6), Vector2(GS.px(3, k), r.size.y - pad * 1.2)), GS.NEM)
+	ci.draw_rect(Rect2(r.position + Vector2(pad * 0.6, pad * 0.6), Vector2(GS.px(3, k), r.size.y - pad * 1.2)), GS.HUNTER)
 	var y := r.position.y + pad * 0.6
 	for ln in lines:
 		var f: Font = ln[1]; var fs := GS.px(ln[2], k)
@@ -143,18 +143,18 @@ static func leave(c: Control, k: float) -> Tween:
 # ---------------------------------------------------------------- Wave 2C (issue 4012): before you jump
 # The map's consequence marks, drawn in the locked Wave 2 grammar (t3_kit.gd): the warning triangle, the O mark, the
 # delta triangle and the Wave 2 stroke. Shape carries every meaning; colour only repeats it.
-#   nem_diamond(ci, centre, r, filled, k)   the Hunter's diamond. Filled: he meets you there (certain now, as the map has
+#   hunter_diamond(ci, centre, r, filled, k)   the Hunter's diamond. Filled: he meets you there (certain now, as the map has
 #                                           always drawn it). Hollow: where the look-ahead projects the meeting on the
 #                                           way you point at. An ink halo keeps the outline readable on a bright sky.
 #   mark(k, kind)                           a 17 px glyph box (the text floor) for a rail line: &"warn", &"full",
-#                                           &"up" (the clock moves up: a worse change), &"arrow", &"nem", &"nem_hollow"
+#                                           &"up" (the clock moves up: a worse change), &"arrow", &"hunter", &"hunter_hollow"
 #                                           or &"" (empty, keeps its room). Change it with set_mark.
-const MARK_KINDS := [&"", &"warn", &"full", &"up", &"arrow", &"nem", &"nem_hollow"]
+const MARK_KINDS := [&"", &"warn", &"full", &"up", &"arrow", &"hunter", &"hunter_hollow"]
 
 
-static func nem_diamond(ci: CanvasItem, centre: Vector2, r: float, filled: bool, k: float) -> void:
+static func hunter_diamond(ci: CanvasItem, centre: Vector2, r: float, filled: bool, k: float) -> void:
 	# Issue 4054 B5: a crisp, fully dark outline under the hollow (projected) diamond, so it reads over lanes and glow.
-	T3.draw_diamond(ci, centre, r, GS.NEM, k, filled, 0.0 if filled else maxf(3.0, 3.0 * k))
+	T3.draw_diamond(ci, centre, r, GS.HUNTER, k, filled, 0.0 if filled else maxf(3.0, 3.0 * k))
 
 
 static func mark(k: float, kind: StringName = &"") -> Control:
@@ -174,8 +174,8 @@ static func _draw_mark(c: Control, k: float) -> void:
 	elif kind == &"full": T3.draw_mark(c, ctr, T3.MARK_FULL, k)
 	elif kind == &"up": T3.draw_delta(c, ctr, true, false, k)
 	elif kind == &"arrow": T3.draw_chevron(c, ctr, k)
-	elif kind == &"nem": nem_diamond(c, ctr, T3.MARK_SIZE * k * 0.32, true, k)
-	elif kind == &"nem_hollow": nem_diamond(c, ctr, T3.MARK_SIZE * k * 0.42, false, k)   # issue 4054 B5: larger, within its 17 px box
+	elif kind == &"hunter": hunter_diamond(c, ctr, T3.MARK_SIZE * k * 0.32, true, k)
+	elif kind == &"hunter_hollow": hunter_diamond(c, ctr, T3.MARK_SIZE * k * 0.42, false, k)   # issue 4054 B5: larger, within its 17 px box
 
 
 static func set_mark(c: Control, kind: StringName) -> void:

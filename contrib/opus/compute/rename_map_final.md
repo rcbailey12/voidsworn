@@ -14,7 +14,7 @@ The names here are the live display values from [the Godot campaign tables](../.
 | K-1 Kharon, the Unbent | K-1 Kovar, the Unbent | `PATRONS.iron.n` | G3 | Short name Kovar. |
 | H-3 Crucible, "the Hunger Below" | H-3 Calyx, "the Hunger Below" | `PATRONS.hunger.n` | G3 | Short name Calyx. |
 | Oath-Captain Malek Draven | Oath-Captain Torben Hark | `ADMIRALS.malek.n` | G3 | The admiral id stays `malek`. |
-| Maren | Annika | `NEM_FAC.hegemony.pre` and `.fem` | G3 | Maren is kept as the surname of the playable Line Admiral Oskar Maren. |
+| Maren | Annika | `HUNTER_FAC.hegemony.pre` and `.fem` (`NEM_FAC` before R589) | G3 | Maren is kept as the surname of the playable Line Admiral Oskar Maren. |
 | Dead star | Dead star | `SHAPES.deadstar` | G3 | Generic board label. The sector III name is Hollow Sun. |
 
 ### Factions, admirals and Dec 12 space-first terminology (R575)
@@ -25,7 +25,14 @@ The names here are the live display values from [the Godot campaign tables](../.
 - `chorus`, The Chorus. The Matriarch of Nine Throats, Red Wake (`razormaw`, command Thermal rush), Mending Throng (command Regrowth surge), Voice of the Dark (`voice`, doctrine Acid cloud). Hulls: Chorus bud-drone, Chorus spitter, Chorus bladeback, Chorus carrier pod, The Ninefold Maw; weapon: Caustic filaments; Hunter title: `Bio-Mind`; zero oceanic/sea/mold words (`Sealed Vents` replaces `Sealed Gills`).
 - `ithar`, The Glasswrights. Tamsa of the Clear Aperture, Saro of Long Focus, Vell of the Third Mirror, Brin of the Fourth Lens.
 - `deathless`, Eclipse. Nadir Aurex, Ninth Frame (`nekhet`, doctrine Continuity of record, command Deploy spare frames; ability Spare frame link), Umbra Vessane, Third-Housed, Ostrel of the Long Copy, Seveth, Twice-Restored. Variant: Archive guard frame (`d_jackal_h`).
-- Global player-facing terms (R575): **Hunter** replaces Nemesis (internal keys `NEM`/`nem_` stay); **Port flank** and **Starboard flank** replace broadsides (legacy counter keys stay readable); **picket corvettes**, **fleets**, **Meridian bomber**, **Born pilot**, and **killing hit** replace remaining maritime/naval holdouts.
+- Global player-facing terms (R575): **Hunter** replaces Nemesis (internal keys renamed too, R589 below); **Port flank** and **Starboard flank** replace broadsides (legacy counter keys stay readable); **picket corvettes**, **fleets**, **Meridian bomber**, **Born pilot**, and **killing hit** replace remaining maritime/naval holdouts.
+- Hunter internal keys (R589, Dec 17 2026, Wave 3 A1): the code keys `nem`, `nems`, `nemAssign`, `nemClock`, `nemStrike`,
+  `nemEscapes`, the map node keys `nemEvent` and `nemCleared`, the event effects `nemIntel` and `nemClock`, the battle cfg
+  key `nemesis`, the medal `nemesis_slain` and the `NEM_*` tables and `NEM` colour are now `hunter`, `hunters`,
+  `hunterAssign`, `hunterClock`, `hunterStrike`, `hunterEscapes`, `hunterEvent`, `hunterCleared`, `hunterIntel`, `hunter`,
+  `hunter_slain`, `HUNTER_*` and `HUNTER`. Old saves load through `godot/campaign/save_rename.gd`. Kept: portrait asset ids
+  `nem_<fac>_<n>`, `godot/portraits/nemesis/`, the portrait index section `"nemesis"`, the rival's saved memory ids
+  `nem:<fac>:<moment>`, telemetry history, the frozen browser files and the old-save fixtures.
 
 The six cores are K-1 Kovar, the Unbent (`iron`), V-2 Vyre, the Storm Queen (`storm`), H-3 Calyx, "the Hunger Below" (`hunger`), A-4 Astra, the Silent Star (`star`), R-5 Rook, the Breaker (`rook`), and S-6 Seren, the Last Flame (`ember`).
 

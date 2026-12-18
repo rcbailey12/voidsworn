@@ -589,7 +589,7 @@ func _run() -> void:
 		check(merc_ok_txt.contains("-80 CREDITS") and merc_ok_txt.contains("+1 VETERAN SHIP") and not merc_ok_txt.contains("RETURNED"),
 			"Merc 2-CP ship with 2 CP free shows -80 CREDITS and +1 VETERAN SHIP")
 
-	# Eclipse Beat 2 (ship without cost, plus nemClock +1)
+	# Eclipse Beat 2 (ship without cost, plus hunterClock +1)
 	c.META = c.defaultMeta()
 	c.META["admirals"]["nekhet"] = true
 	c.rng.rnd_seed(3649)
@@ -753,7 +753,7 @@ func _run() -> void:
 						and is_equal_approx(float(sh_max["hp"]), float(c.derive(sh_max)["maxHp"])),
 						"%s %s: upgradeOne at Mk III execution keeps Mk III/I unchanged and fully heals damaged ship" % [u_fac, u_sz[0]])
 
-	# Exhausted free Nemesis intel (Rival Defector): shows explicit No new intel chip and truthful exhausted prose.
+	# Exhausted free Hunter intel (Rival Defector): shows explicit No new intel chip and truthful exhausted prose.
 	var defector_ev: Dictionary = {}
 	for ev in c.EVENTS:
 		if str(ev.get("id", "")) == "defector":
@@ -767,7 +767,7 @@ func _run() -> void:
 		c.META = c.defaultMeta()
 		c.rng.rnd_seed(3649)
 		c.newRun("vex", "voidsworn")
-		while c.nemReveal() != null:
+		while c.hunterReveal() != null:
 			pass
 		c.show_event(c._event_for_faction(defector_ev))
 		await settle()
@@ -777,7 +777,7 @@ func _run() -> void:
 			"exhausted Rival Defector shows NO NEW INTEL chip and exhausted detail text")
 		check(not def_txt.contains("HUNTER WEAKNESS"),
 			"exhausted Rival Defector does not promise a Hunter weakness chip")
-	# Mixed-effect exhausted Nemesis intel (Chorus Sabotage): removes false intel promise while keeping carapace damage warning.
+	# Mixed-effect exhausted Hunter intel (Chorus Sabotage): removes false intel promise while keeping carapace damage warning.
 	var saboteur_ev: Dictionary = {}
 	for ev in c.EVENTS:
 		if str(ev.get("id", "")) == "saboteur":
@@ -789,7 +789,7 @@ func _run() -> void:
 		c.META["admirals"]["matriarch"] = true
 		c.rng.rnd_seed(3649)
 		c.newRun("matriarch", "chorus")
-		while c.nemReveal() != null:
+		while c.hunterReveal() != null:
 			pass
 		c.show_event(c._event_for_faction(saboteur_ev))
 		await settle()

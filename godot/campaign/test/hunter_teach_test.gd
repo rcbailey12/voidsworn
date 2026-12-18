@@ -1,7 +1,7 @@
-# Issue #24, progression step 7: the Godot twin of the Nemesis teaching loop.
-# godot --headless --path godot --script res://campaign/test/nemesis_teach_test.gd -- <fixtures.json>
+# Issue #24, progression step 7: the Godot twin of the Hunter teaching loop.
+# godot --headless --path godot --script res://campaign/test/hunter_teach_test.gd -- <fixtures.json>
 # Saved from contrib/opus/tools/nemesis_teach_tests.js at the R405 cutover.
-# Replay the saved baseline with -- res://campaign/test/nemesis_teach_cases.json.
+# Replay the saved baseline with -- res://campaign/test/hunter_teach_cases.json.
 extends SceneTree
 const CampaignScript = preload("res://campaign/campaign.gd")
 const JSM = preload("res://rules/jsm.gd")
@@ -27,20 +27,20 @@ func _init() -> void:
 		var name := str(fixture["name"])
 		var run = fixture["run"].duplicate(true)
 		c.RUN = run
-		check(JSM.canon(c.nemDebrief(run)) == JSM.canon(fixture["expected"]), name + ": debrief data")
-		var N = run["nems"][fixture["who"]]
-		check(c.nemMeetingLine(N) == str(fixture["line"]), name + ": meeting line")
+		check(JSM.canon(c.hunterDebrief(run)) == JSM.canon(fixture["expected"]), name + ": debrief data")
+		var N = run["hunters"][fixture["who"]]
+		check(c.hunterMeetingLine(N) == str(fixture["line"]), name + ": meeting line")
 		# the end page carries the same lesson row through endRun
 		c.META = c.migrateMeta(c.defaultMeta()); c.SAVED_RUN = null; c.RUN = fixture["run"].duplicate(true)
 		c.endRun(false, false)
 		check(c.page["kind"] == "end", name + ": end screen")
-		var got = c.page["data"]["run"]["carry"]["inheritance"]["nem"]
+		var got = c.page["data"]["run"]["carry"]["inheritance"]["hunter"]
 		check(JSM.canon(got) == JSM.canon(fixture["expected"]), name + ": end-page lesson row")
 	# the taught flag itself, and an old save's lesson reading as taught
 	c.RUN = {"sector": 1}
 	var N = {"lessons": [], "fac": "hegemony", "title": "T", "name": "N", "persona": "x"}
-	check(c.nemLessonAdd(N, "ion", true) != "" and N["lessons"][0]["taught"] == true, "new lesson records taught")
+	check(c.hunterLessonAdd(N, "ion", true) != "" and N["lessons"][0]["taught"] == true, "new lesson records taught")
 	var old = {"lessons": [{"w": "ion", "t": "old", "sector": 1}], "fac": "hegemony", "title": "T", "name": "N", "persona": "x"}
-	check(c.nemDebrief({"nems": {"hegemony": old}})["lessons"][0]["taught"] == true, "old save lesson reads as taught")
-	print("PASS: %d Nemesis teaching fixtures match the saved debrief and map line." % fixtures.size() if failures == 0 else "FAIL: %d checks" % failures)
+	check(c.hunterDebrief({"hunters": {"hegemony": old}})["lessons"][0]["taught"] == true, "old save lesson reads as taught")
+	print("PASS: %d Hunter teaching fixtures match the saved debrief and map line." % fixtures.size() if failures == 0 else "FAIL: %d checks" % failures)
 	quit(0 if failures == 0 else 1)

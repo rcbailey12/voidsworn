@@ -12,7 +12,7 @@ const UI_G3 := "res://ui/campaign/campaign_ui.gd"
 const Fallback := preload("res://main/campaign_fallback_ui.gd")
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")   # issue 3102
-const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: ui_boss when a boss or Nemesis fight is entered
+const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: ui_boss when a boss or Hunter fight is entered
 
 # the G3 parity bot's weights (campaign/test/parity_campaign.gd), minus the stub battle buttons: real battles decide fights
 const STAY := {"closeModal": 1, "buyHull": 1, "buyMod": 1, "repair": 1, "repairAll": 1, "upgradeMk": 1, "sellShip": 1, "sellConfirm": 1, "yardFleet": 1, "equip": 1, "unequip": 1, "promote": 1,
@@ -364,11 +364,11 @@ func _on_battle() -> void:
 	_play_battle.call_deferred()
 
 
-# A sector flagship, the finale or a Nemesis battle (issue 1448): the fights that open on the boss chord.
+# A sector flagship, the finale or a Hunter battle (issue 1448): the fights that open on the boss chord.
 static func is_boss_fight(cfg) -> bool:
 	if not (cfg is Dictionary):
 		return false
-	var nm = cfg.get("nemesis")
+	var nm = cfg.get("hunter")
 	return str(cfg.get("kind", "")) == "boss" or (nm is Dictionary and not nm.is_empty())
 
 

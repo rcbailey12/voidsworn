@@ -27,7 +27,7 @@ func _run() -> void:
 	root.add_child(ui)
 	ui.C = c
 	_mastery(c, ui)
-	_nemesis(c, ui)
+	_hunter(c, ui)
 	_selection(c, ui)
 	_repairs_and_joins(c, ui)
 	_battle_tips(c)
@@ -81,30 +81,30 @@ func _mastery(c: Campaign, ui: UI) -> void:
 	perk["d"] = old
 
 
-func _nemesis(c: Campaign, ui: UI) -> void:
+func _hunter(c: Campaign, ui: UI) -> void:
 	for fixture in [[1, ["corsair", "hegemony", "corsair"], true, "third-sector return"],
 			[1, ["corsair", "hegemony", "ithar"], false, "no return"],
 			[2, ["hegemony", "corsair", "ithar"], false, "last sector, different hunter"],
 			[1, ["corsair", null, null], true, "legacy assignment carries forward"]]:
 		_new_run(c, "voidsworn")
-		c.RUN.merge({"sector": fixture[0], "nemAssign": fixture[1],
-			"nems": {"corsair": c.newNemesis("corsair")}, "nem": null}, true)
-		var outgoing: Dictionary = c.nemActive()
+		c.RUN.merge({"sector": fixture[0], "hunterAssign": fixture[1],
+			"hunters": {"corsair": c.newHunter("corsair")}, "hunter": null}, true)
+		var outgoing: Dictionary = c.hunterActive()
 		outgoing["met"] = fixture[0]
 		outgoing["seen"] = {"ion": 10}
 		c._advance_sector()
 		ui._modal(c.modal_d)
 		var text := _text(ui.modal_box)
 		_check(("ADAPTED TO YOU" in text) == fixture[2] and outgoing["adapt"].has("shields"),
-			"Nemesis " + fixture[3] + ": banner follows the remaining assignments; adaptation still happens")
+			"Hunter " + fixture[3] + ": banner follows the remaining assignments; adaptation still happens")
 		for child in ui.modal_box.get_children(): child.free()
 	_new_run(c, "voidsworn")
-	var n: Dictionary = c.nemActive()
+	var n: Dictionary = c.hunterActive()
 	n["weak"] = ["slow"]; n["revealed"] = []; n["traits"] = ["zeal"]
 	for pair in [["f", "her"], ["n", "it"], ["m", "him"]]:
 		n["g"] = pair[0]
-		var lines := str(View.nem_dossier(c))
-		_check("win against %s to learn it" % pair[1] in lines and "Close assault" in lines, "Dossier renders the current Nemesis pronouns and trait name: " + pair[0])
+		var lines := str(View.hunter_dossier(c))
+		_check("win against %s to learn it" % pair[1] in lines and "Close assault" in lines, "Dossier renders the current Hunter pronouns and trait name: " + pair[0])
 
 
 func _selection(c: Campaign, ui: UI) -> void:

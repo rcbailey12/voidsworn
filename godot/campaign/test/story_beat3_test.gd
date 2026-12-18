@@ -146,7 +146,7 @@ func legacy_reward_checks(c, ui) -> void:
 		var funds2 = float(c.RUN[purse2]); c.act("storyCore")
 		check(float(c.RUN[purse2]) == funds2 + 60 and c.RUN["reward"] == null and not c.resumeReward(), "exhausted pool pays once")
 		if pair[0] == "chorus": check(float(c.RUN["credits"]) == 0.0, "chorus exhausted pool pays 0 credits")
-	for extra in [{"kind": "battle"}, {"kind": "elite"}, {"kind": "boss"}, {"kind": "elite", "eventRelic": true}, {"kind": "battle", "nemesis": {"fac": "hegemony", "name": "Test", "title": "Admiral", "traits": [], "weak": [], "revealed": [], "adapt": []}}]:
+	for extra in [{"kind": "battle"}, {"kind": "elite"}, {"kind": "boss"}, {"kind": "elite", "eventRelic": true}, {"kind": "battle", "hunter": {"fac": "hegemony", "name": "Test", "title": "Admiral", "traits": [], "weak": [], "revealed": [], "adapt": []}}]:
 		choose(c, "voidsworn", 0); real_battle(c, api, extra)
 		check(c.B["cfg"]["storyMods"]["power"] and c.RUN["storyNext"] == null, "any battle kind consumes the reward")
 	for result in ["win", "loss", "retreat"]:

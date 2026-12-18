@@ -10,7 +10,7 @@
       "A": {"id": "a", "title": "One A", "rival_line": "", "skim": "Skim for {rival}.",
         "text": ["Opening A.", "{rival} did this. {rival_deed}", "{He} waits for {him}self."],
         "options": [
-          {"k": "keep", "l": "Keep it", "s": "{He} notices.", "out": "Kept from {rival_short}.", "r": {"relic": 1, "nemClock": 1}, "flag": "fx_keep"},
+          {"k": "keep", "l": "Keep it", "s": "{He} notices.", "out": "Kept from {rival_short}.", "r": {"relic": 1, "hunterClock": 1}, "flag": "fx_keep"},
           {"k": "sell", "l": "Sell it", "s": "+60 credits.", "out": "Sold.", "r": {"cred": 60}, "flag": "fx_sell", "fl": {"greed": 1}}]},
       "B": {"id": "b", "title": "One B", "rival_line": "", "skim": "Skim B.",
         "text": ["Opening B.", "{rival} did this. {rival_deed}"],

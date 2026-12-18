@@ -1,7 +1,7 @@
 extends SceneTree
 # Issue 3809: in-game pictures of the campaign map D2 build for Ryan, beside the D2 concepts.
 #   godot --path godot --rendering-driver vulkan --script res://ui/campaign/test/map_d2_shots.gd -- <out dir> <W>x<H>
-# Saves map_d2_r2_<W>x<H>_{normal,fleet_hidden,nemesis}.png, each tagged "map D2 r2, in game" with the provenance strip as
+# Saves map_d2_r2_<W>x<H>_{normal,fleet_hidden,hunter}.png, each tagged "map D2 r2, in game" with the provenance strip as
 # a footer (a cloud software render is stamped "cloud direction check").
 # Same seeded run as campaign_map_d2_3809_check.gd. Uses its own scratch prefs file, never the player's map prefs.
 # PC real-hull capture: tools/pc/jobs/map3809_d2_shots.bat (both sizes, own clone, deletes nothing).
@@ -56,20 +56,20 @@ func _run() -> void:
 	await _frames(20)
 	await _shot("fleet_hidden")
 	ui.set_fleet_hidden(false)
-	c.ensureNemesis()["met"] = 0; c.RUN["nemStrike"] = false
+	c.ensureHunter()["met"] = 0; c.RUN["hunterStrike"] = false
 	ui.map3d.sync(); ui._rebuild_rail()
 	await _frames(20)
-	var chart = ui.map3d; var nem_id := ""
+	var chart = ui.map3d; var hunter_id := ""
 	for id in chart._nodes:
-		if chart._nodes[id]["nem"] and not chart.cam.is_position_behind(chart._nodes[id]["pos"]): nem_id = id; break
-	if nem_id == "": fails.append("nemesis: no Hunter stop in view on the seeded run")
+		if chart._nodes[id]["hunter"] and not chart.cam.is_position_behind(chart._nodes[id]["pos"]): hunter_id = id; break
+	if hunter_id == "": fails.append("hunter: no Hunter stop in view on the seeded run")
 	else:
 		chart.set_process_input(false)
-		chart._set_hot(nem_id)
+		chart._set_hot(hunter_id)
 		chart.overlay.queue_redraw()
 		await _frames(20)
-		if not chart.nem_callout_rect.has_area(): fails.append("nemesis: the Hunter callout did not draw")
-		else: await _shot("nemesis")
+		if not chart.hunter_callout_rect.has_area(): fails.append("hunter: the Hunter callout did not draw")
+		else: await _shot("hunter")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(UI.prefs_path))
 	for msg in fails: print("FAIL ", msg)
 	print("MAP_D2_SHOTS %s %dx%d" % ["FAILED" if fails.size() else "PASS", res.x, res.y])

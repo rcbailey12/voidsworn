@@ -42,7 +42,7 @@ const GS = preload("res://ui/theme/glass_shell.gd")
 const Kit = preload("res://ui/theme/orders_kit.gd")   # issue 1448: the map's clicks use the same ui cues as the buttons   # Lime Tactical pieces for the map words (issue #344)
 const ModalFocus = preload("res://ui/theme/modal_focus.gd")
 const Frames = preload("res://ui/campaign/map_frames.gd")   # issue 3809: ivory markers and the Hunter callout
-const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Nemesis, read only
+const View = preload("res://campaign/campaign_view.gd")   # the stop's words and the Hunter, read only
 const COL_W := 540.0          # the briefing column over the left of the chart (campaign_ui.gd)
 const NO_REPAIR := "No repair before boss"   # issue 4012: the hurt-fleet warning's words, with the kit's warning shape
 const BACKDROP_K := 0.7       # the backdrop's strength (issue 4030: lifted from 0.5 so the nebula and stars read; the core stays black)
@@ -103,7 +103,7 @@ var _hot := ""
 var _routes: Array = []       # routes through the hovered node (map_intel.routes_through)
 var _look := {}               # issue 4012: the hovered stop's look-ahead (map_intel.lookahead), next jumps included
 var _hot_by_row := false      # the hovered stop came from its route row on the rail (two-way row and map hover)
-var nem_ghost_marks := {}     # id -> where the hollow diamond (a projected Hunter meeting) was drawn last frame
+var hunter_ghost_marks := {}     # id -> where the hollow diamond (a projected Hunter meeting) was drawn last frame
 var warn_marks := {}          # id -> where the No repair before boss warning was drawn last frame
 var _danger := {}             # id -> danger dict (cached per refresh)
 var _focus := 0
@@ -1297,7 +1297,7 @@ func _add_node(n: Dictionary) -> void:
 	if t == "battle" and C.RUN.get("foes") != null:
 		var f = C.nodeFaction(n)
 		if f != C.RUN["map"]["fac"] and C.FACTIONS.has(f): rival = f
-	d.merge({"obj": obj, "mats": mats, "top": top, "rival": rival, "ring_r": big, "tier": -1, "sc": 1.0, "nem": false})
+	d.merge({"obj": obj, "mats": mats, "top": top, "rival": rival, "ring_r": big, "tier": -1, "sc": 1.0, "hunter": false})
 	# Refresh can replace a single stop. Keep its rotating parts with that stop.
 	var spinners := []
 	for part in [["body/spin", 0.08], ["moon", 0.22], ["spin", 0.3], ["spin2", 0.8]]:
@@ -1517,7 +1517,7 @@ func _refresh() -> void:
 		# your stop and the next jumps keep full models; stops further on are smaller and darker; behind you or cut off, dimmer still
 		_set_tier(d, 0 if (current or av.has(id)) else (2 if (done or bypassed) else 1))
 		if not done: _danger[id] = intel.danger(n)
-		d["nem"] = not done and View.nem_node_is(C, n)   # issue 1175: rest and event stops in column 4 too
+		d["hunter"] = not done and View.hunter_node_is(C, n)   # issue 1175: rest and event stops in column 4 too
 		if not done or current: _kb_order.append(id)
 	_kb_order.sort_custom(func(a, b):
 		var na = _nodes[a]["n"]; var nb = _nodes[b]["n"]
@@ -1820,15 +1820,15 @@ func _sync_sky_direction() -> void:
 		sys.sky_direction(cam, env)
 # The words on the map (the Briefing build). Plain text with a dark halo, no strip or tag behind it (GS.halo_text; the
 # campaign map exception to ui_style.md 3). Current and next stops keep their captions. Every other stop has a type glyph;
-# a Nemesis meeting adds its red diamond above it. The tip card shows on hover or keyboard focus (_update_card).
+# a Hunter meeting adds its red diamond above it. The tip card shows on hover or keyboard focus (_update_card).
 func _draw_overlay() -> void:
 	_caption_hits.clear()
 	_icon_hits.clear()
 	_body_hits.clear()
-	_nem_marks.clear()
-	nem_ghost_marks.clear()
+	_hunter_marks.clear()
+	hunter_ghost_marks.clear()
 	warn_marks.clear()
-	nem_callout_rect = Rect2()
+	hunter_callout_rect = Rect2()
 	_exit_gate_marker_drawn = false
 	_exit_gate_marker_pos = Vector2.ZERO
 	var C = _C()
@@ -1839,7 +1839,7 @@ func _draw_overlay() -> void:
 	var taken: Array = []   # icons, star, models and captions all share the same exclusion list
 	var sun_rect := _sun_rect()
 	taken.append(sun_rect); _words.append(sun_rect)
-	for id in _nodes:   # type glyphs over each model; the Nemesis stays above its glyph
+	for id in _nodes:   # type glyphs over each model; the Hunter stays above its glyph
 		var d = _nodes[id]
 		if cam.is_position_behind(d["pos"]): continue
 		var tp = _screen(d["pos"] + Vector3(0, (float(d["top"]) + 0.6) * float(d["sc"]), 0))
@@ -1872,17 +1872,17 @@ func _draw_overlay() -> void:
 				var icon_box = Rect2(tp - Vector2.ONE * icon_half, Vector2.ONE * icon_half * 2.0)
 				taken.append(icon_box); _words.append(icon_box)
 				_icon_hits[id] = icon_box
-			var ghost: bool = not d["nem"] and _ghost_ids().has(id)
+			var ghost: bool = not d["hunter"] and _ghost_ids().has(id)
 			if ghost:   # issue 4012: where the look-ahead projects his meeting on the way pointed at (hollow: not yet certain)
-				# Issue 4054 B5: about 1.5 times the old 6 px, over a crisp dark outline (Frames.nem_diamond).
-				Frames.nem_diamond(overlay, tp + Vector2(0, -20.0 * s), GHOST_DIAMOND_R * s, false, s)
-				nem_ghost_marks[id] = tp + Vector2(0, -20.0 * s)
+				# Issue 4054 B5: about 1.5 times the old 6 px, over a crisp dark outline (Frames.hunter_diamond).
+				Frames.hunter_diamond(overlay, tp + Vector2(0, -20.0 * s), GHOST_DIAMOND_R * s, false, s)
+				hunter_ghost_marks[id] = tp + Vector2(0, -20.0 * s)
 				# The larger mark keeps captions and other words off it (from arm B).
 				var ghost_half := (GHOST_DIAMOND_R + 2.0) * s
 				taken.append(Rect2(tp + Vector2(0, -20.0 * s) - Vector2.ONE * ghost_half, Vector2.ONE * ghost_half * 2.0))
-			if d["nem"]:
-				GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.NEM)
-				_nem_marks[id] = tp + Vector2(0, -20.0 * s)
+			if d["hunter"]:
+				GS.diamond(overlay, tp + Vector2(0, -20.0 * s), 5.0 * s, GS.HUNTER)
+				_hunter_marks[id] = tp + Vector2(0, -20.0 * s)
 				if not _icon_hits.has(id) or not _icon_hits[id].has_point(tp + Vector2(0, -20.0 * s)):   # the diamond itself opens the callout too
 					var dbox = Rect2(tp + Vector2(-9.0, -29.0) * s, Vector2(18.0, 18.0) * s)
 					_icon_hits[id] = _icon_hits[id].merge(dbox) if _icon_hits.has(id) else dbox
@@ -1964,32 +1964,32 @@ func _draw_overlay() -> void:
 		var t2 = "In flight. Click or press Space to skip."; var fr = _free_rect()
 		var w3 = _text_width(f14, int(17 * s), t2)
 		GS.halo_text(overlay, f14, Vector2(fr.get_center().x - w3 * 0.5, fr.end.y + 40.0 * s), t2, int(17 * s), GS.TEXT2, s)
-	_draw_nem_callout(s, left, sun_rect)
+	_draw_hunter_callout(s, left, sun_rect)
 	if not _flying and not _controls_covered() and _body_hits.has(_hot):
 		var body: Rect2 = _body_hits[_hot]
 		var color := GS.TEXT if _hot_by_key else GS.MAP_EMBER
 		if body.position.x >= left and (has_focus() if _hot_by_key else av.has(_hot)):
 			overlay.draw_rect(hover_frame(_hot, s).grow(3.0 * s), color, false, max(2.0, 2.0 * s))
 
-# Issue 3809 (D2 nem): the Hunter's callout. It shows only while the pointer (or the arrow keys) rests on a stop he holds,
-# never changes the picked jump, and keeps off the column, the sun and the words already drawn. nem_callout_rect is where
+# Issue 3809 (D2 hunter): the Hunter's callout. It shows only while the pointer (or the arrow keys) rests on a stop he holds,
+# never changes the picked jump, and keeps off the column, the sun and the words already drawn. hunter_callout_rect is where
 # it was drawn last frame (empty when hidden), for the tip card and the headless check.
-var _nem_marks := {}
-var nem_callout_rect := Rect2()
-func _nem_callout_on() -> bool:   # the one Hunter popover is up: the stop's tip card stays away (Neon r1, one popup)
-	if _flying or _hot == "" or not _nem_marks.has(_hot) or _controls_covered(): return false
-	var N = View.nemesis(_C())
+var _hunter_marks := {}
+var hunter_callout_rect := Rect2()
+func _hunter_callout_on() -> bool:   # the one Hunter popover is up: the stop's tip card stays away (Neon r1, one popup)
+	if _flying or _hot == "" or not _hunter_marks.has(_hot) or _controls_covered(): return false
+	var N = View.hunter(_C())
 	return not N.is_empty() and not N["dead"]
-func _draw_nem_callout(s: float, left: float, sun_rect: Rect2) -> void:
-	if not _nem_callout_on(): return
-	var C = _C(); var N = View.nemesis(C)
+func _draw_hunter_callout(s: float, left: float, sun_rect: Rect2) -> void:
+	if not _hunter_callout_on(): return
+	var C = _C(); var N = View.hunter(C)
 	var S = View.stop(C, _nodes[_hot]["n"])
 	var what = "Hunter fight, then use the stop" if S["kind"] in ["shipyard", "drydock", "event"] else "Elite fight here"
-	var lines = [["HUNTER", GS.sheet_medium(), 19, GS.NEM], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
+	var lines = [["HUNTER", GS.sheet_medium(), 19, GS.HUNTER], [str(N["full"]), GS.sheet_medium(), 19, GS.TEXT], [what, GS.sheet_body(), 17, GS.TEXT2]]
 	if S.has("core_hint"): lines.append([S["core_hint"], GS.sheet_body(), 17, GS.TEXT2])
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: his elite stop's previewed salvage pair
 	if offer != "": lines.append([offer, GS.sheet_body(), 17, GS.TEXT])
-	var anchor: Vector2 = _nem_marks[_hot]
+	var anchor: Vector2 = _hunter_marks[_hot]
 	var sz = Frames.callout_size(lines, s); var off = 28.0 * s
 	var cands = [anchor + Vector2(off, -off - sz.y), anchor + Vector2(-off - sz.x, -off - sz.y), anchor + Vector2(off, off), anchor + Vector2(-off - sz.x, off)]
 	var at: Vector2 = cands[0]; var best = INF
@@ -2000,8 +2000,8 @@ func _draw_nem_callout(s: float, left: float, sun_rect: Rect2) -> void:
 		for w in _words:
 			var ov = r.intersection(w); cost += ov.size.x * ov.size.y * 0.01
 		if cost < best: best = cost; at = cands[ci]
-	nem_callout_rect = Frames.draw_callout(overlay, anchor, at.round(), lines, s)
-	_words.append(nem_callout_rect)
+	hunter_callout_rect = Frames.draw_callout(overlay, anchor, at.round(), lines, s)
+	_words.append(hunter_callout_rect)
 
 # Issue 4054 A5: the hover and focus frame takes in the stop's model, its type icon and any Hunter diamond above it, so
 # the orange box never slices the marker. hover_frame_rect keeps the last frame drawn for the headless check.
@@ -2010,7 +2010,7 @@ var hover_frame_rect := Rect2()
 func hover_frame(id: String, s: float) -> Rect2:
 	var r: Rect2 = _body_hits.get(id, Rect2())
 	if _icon_hits.has(id): r = r.merge(_icon_hits[id])
-	for marks in [_nem_marks, nem_ghost_marks]:
+	for marks in [_hunter_marks, hunter_ghost_marks]:
 		if marks.has(id):
 			var half := (GHOST_DIAMOND_R + 3.0) * s
 			r = r.merge(Rect2(marks[id] - Vector2(half, half), Vector2(half, half) * 2.0))
@@ -2073,7 +2073,7 @@ var _icon_hits := {}
 var _body_hits := {}
 # The tip card previews an unpicked stop on hover, or a distant stop when the arrow keys reach it:
 # the name, what it is and against whom, the danger as
-# four pips and a word (or the stop's one-line note), a modifier or an unusual board, the reward, the Nemesis line in red
+# four pips and a word (or the stop's one-line note), a modifier or an unusual board, the reward, the Hunter line in red
 # where true, and the safest and the richest way on from it to the flagship (the old hover card's route planner).
 func _update_card() -> void:
 	var C = _C()
@@ -2081,7 +2081,7 @@ func _update_card() -> void:
 		card.visible = false; return
 	if _avail().has(_hot) and (_hot_by_key or _hot_by_row or _hot == str(ui.picked)):
 		card.visible = false; return
-	if _nem_callout_on():
+	if _hunter_callout_on():
 		card.visible = false; return
 	var ck = _hot + "|" + str(_routes.size()) + "|" + str(_danger.get(_hot, {}).get("ratio", 0)) + "|" + str(ui.k)
 	if ck != _card_key:   # the words only change with the stop, its routes or its danger
@@ -2127,7 +2127,7 @@ func _fill_card(n: Dictionary) -> void:
 	if S.has("core_hint"): add.call(S["core_hint"], GS.TEXT)
 	var offer := View.salvage_offer_line(S)   # issue 4049 Package 3A: the elite's previewed salvage pair
 	if offer != "" and not done: add.call(offer, GS.TEXT)
-	if S["nemesis"]: add.call("The Hunter meets you here", GS.NEM)
+	if S["hunter"]: add.call("The Hunter meets you here", GS.HUNTER)
 	if cut_off: add.call("Cut off: no route leads here now", GS.TEXT2)
 	if not _routes.is_empty() and not done and not cut_off:
 		var fc = intel.fleet_condition()
@@ -2177,7 +2177,7 @@ func _ghost_ids() -> Dictionary:
 	var out := {}
 	if _look.is_empty() or _flying: return out
 	for r in _look.get("routes", []):
-		var nid := str(r.get("nem", {}).get("nem_node_id", ""))
+		var nid := str(r.get("hunter", {}).get("hunter_node_id", ""))
 		if nid != "": out[nid] = true
 	return out
 

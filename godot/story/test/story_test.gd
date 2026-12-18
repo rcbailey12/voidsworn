@@ -17,7 +17,7 @@ const CampaignScript = preload("res://campaign/campaign.gd")
 const API = preload("res://rules/battle_api.gd")
 
 var fails := 0
-var MOMENTS := ["pick", "sector", "start", "boss", "nemesis", "kill_flag", "lost", "flag_hurt", "command", "win", "loss"]
+var MOMENTS := ["pick", "sector", "start", "boss", "hunter", "kill_flag", "lost", "flag_hurt", "command", "win", "loss"]
 
 
 func ok(cond: bool, what: String) -> void:
@@ -180,11 +180,11 @@ func t_lore_text(situations: Dictionary, rivals: Dictionary, factions: Array) ->
 		var hulls: String = tables["FACTIONS"]["ithar"]["blurb"].to_lower()
 		ok(hulls.contains("pearl") and hulls.contains("glass") and not hulls.contains("faceted crystal"),
 			"lore: %s describes Glasswright hulls as pearl and glass" % path.get_file())
-		var names: Dictionary = tables["NEM_FAC"]["hegemony"]
+		var names: Dictionary = tables["HUNTER_FAC"]["hegemony"]
 		var retired_name: bool = (names["pre"] + names["post"] + names["fem"]).has("Maren")
 		ok(not retired_name, "lore: %s leaves Maren out of the Directorate Hunter pool" % path.get_file())
 		for part in ["pre", "post"]:
-			var pool: Array = tables["NEM_FAC"]["chorus"][part]
+			var pool: Array = tables["HUNTER_FAC"]["chorus"][part]
 			ok(pool.size() == 10 and pool.all(func(word): return pool.count(word) == 1),
 				"lore: %s has ten unique Chorus hunter names in %s" % [path.get_file(), part])
 
@@ -338,7 +338,7 @@ func t_voice() -> void:
 	var v = Voice.new()
 	var view := {"units": [{"id": "a", "side": "player", "flagship": true, "hp": 100, "maxHp": 100, "name": "Cold Watch"}, {"id": "b", "side": "player", "hp": 50, "maxHp": 50, "name": "Vigil"},
 		{"id": "x", "side": "enemy", "flagship": true, "hp": 200, "maxHp": 200, "name": "Dominion Prime"}, {"id": "y", "side": "enemy", "hp": 40, "maxHp": 40, "name": "Picket"}]}
-	v.setup(view, {"admiral": "vex", "admiral_name": "Admiral Roderic Vex", "fac": "voidsworn", "kind": "boss", "enemy_fac": "hegemony", "sector": 1, "seed": 3, "nem": null})
+	v.setup(view, {"admiral": "vex", "admiral_name": "Admiral Roderic Vex", "fac": "voidsworn", "kind": "boss", "enemy_fac": "hegemony", "sector": 1, "seed": 3, "hunter": null})
 	var op: Array = v.opening()
 	ok(op.size() == 2 and str(op[0]["text"]).begins_with("Dominion Prime:") and str(op[1]["text"]).begins_with("Admiral Roderic Vex:"), "voice: boss opening is the enemy hail then your admiral")
 	var lines: Array = []
@@ -363,12 +363,12 @@ func t_voice() -> void:
 	for bi in 4:
 		var bv = Voice.new()
 		bv.bind_memory(mem)
-		bv.setup(view, {"admiral": "vex", "admiral_name": "Admiral Roderic Vex", "fac": "voidsworn", "kind": "battle", "enemy_fac": "", "sector": 1, "seed": 100 + bi, "run_key": "test_bag", "nem": null})
+		bv.setup(view, {"admiral": "vex", "admiral_name": "Admiral Roderic Vex", "fac": "voidsworn", "kind": "battle", "enemy_fac": "", "sector": 1, "seed": 100 + bi, "run_key": "test_bag", "hunter": null})
 		bag_seen[bv.adm_text("start")] = true
 	ok(bag_seen.size() == 4, "voice: anti-repeat shuffle bag cycles all 4 start lines before repeating (got %d)" % bag_seen.size())
 	var vn = Voice.new()
 	vn.setup(view, {"admiral": "kassar", "admiral_name": "First Admiral Ilsa Kassar", "fac": "hegemony", "kind": "elite", "enemy_fac": "deathless", "sector": 3, "seed": 1,
-		"nem": {"name": "Halvane", "title": "High Nadir", "epithet": "of the Late Copy", "fac": "deathless"}})
+		"hunter": {"name": "Halvane", "title": "High Nadir", "epithet": "of the Late Copy", "fac": "deathless"}})
 	var op2: Array = vn.opening()
 	var RL = JSON.parse_string(_read("res://story/data/rival_lines.json"))
 	var said_final := false
@@ -376,13 +376,13 @@ func t_voice() -> void:
 		said_final = said_final or str(op2[0]["text"]).contains(str(l))
 	ok(op2.size() == 2 and said_final and str(op2[1]["text"]).contains("High Nadir Halvane of the Late Copy"), "voice: Hunter opening in sector III uses his final line and his full name with epithet")
 	ok(vn.closing(false).begins_with("High Nadir Halvane of the Late Copy:"), "voice: Hunter gloats on a loss")
-	# variety: the same moment across many generated Nemeses and seeds
+	# variety: the same moment across many generated Hunters and seeds
 	var R = load("res://story/rival.gd").new()
 	var seen := {}
 	for i in 60:
-		var nem := {"name": "Name%d" % i, "title": "Warlord", "fac": "corsair", "persona": ["cunning", "greedy", "proud", "cruel"][i % 4], "beaten": 0, "scars": 0}
-		seen[R.opening(nem, 1, i)] = true
-	ok(seen.size() >= 6, "rival: first-meeting hails vary across Nemeses (%d different lines from 60)" % seen.size())
+		var hunter := {"name": "Name%d" % i, "title": "Warlord", "fac": "corsair", "persona": ["cunning", "greedy", "proud", "cruel"][i % 4], "beaten": 0, "scars": 0}
+		seen[R.opening(hunter, 1, i)] = true
+	ok(seen.size() >= 6, "rival: first-meeting hails vary across Hunters (%d different lines from 60)" % seen.size())
 	var again := {"name": "Krag Tooth", "title": "Warlord", "fac": "corsair", "beaten": 1, "scars": 2, "adapt": ["armor"]}
 	var kinds := {}
 	for sd in 40:
@@ -394,11 +394,11 @@ func t_voice() -> void:
 		else:
 			kinds["again"] = true
 	ok(kinds.size() == 3, "rival: a later meeting mixes memory (rammed him last time), scar ({scars} filled: twice) and rematch lines %s" % str(kinds.keys()))
-	ok(R.memory_key({"seen": {"torp": 3, "lance": 9}}) == "lance" and R.memory_key({"beat": "board"}) == "board" and R.memory_key({"beat": "broad"}) == "battery" and R.memory_key({"beat": "evaded"}) == "evasive", "rival: memory key from stream B's nem.beat (broad to battery, evaded to evasive) or from seen counts")
+	ok(R.memory_key({"seen": {"torp": 3, "lance": 9}}) == "lance" and R.memory_key({"beat": "board"}) == "board" and R.memory_key({"beat": "broad"}) == "battery" and R.memory_key({"beat": "evaded"}) == "evasive", "rival: memory key from stream B's hunter.beat (broad to battery, evaded to evasive) or from seen counts")
 	var vs = Voice.new()
-	vs.setup(view, {"admiral": "grax", "admiral_name": "First Claw Dorrin Nine-Weld", "kind": "elite", "enemy_fac": "ithar", "sector": 2, "seed": 4, "nem": {"name": "Korek", "title": "Lens-keeper", "fac": "ithar"}})
-	var sl: Array = vs.on_event({"t": "nem_signature"})
-	sl += vs.on_event({"t": "nem_signature"})
+	vs.setup(view, {"admiral": "grax", "admiral_name": "First Claw Dorrin Nine-Weld", "kind": "elite", "enemy_fac": "ithar", "sector": 2, "seed": 4, "hunter": {"name": "Korek", "title": "Lens-keeper", "fac": "ithar"}})
+	var sl: Array = vs.on_event({"t": "hunter_signature"})
+	sl += vs.on_event({"t": "hunter_signature"})
 	ok(sl.size() == 1 and str(sl[0]["text"]).begins_with("Lens-keeper Korek:"), "voice: his faction signature speaks once")
 	# a real rules battle, both sides on the game's AI, every event through the voice
 	var api = API.new()
@@ -491,15 +491,15 @@ func t_arc() -> void:
 	var she := {"name": "Petra Lindqvist", "title": "Rear admiral", "fac": "hegemony", "persona": "methodical", "scars": 2}
 	var it := {"name": "Hollow Gut", "title": "Spawn-mother", "fac": "chorus"}
 	var he := {"name": "Grul Hook", "title": "Warlord", "fac": "corsair", "g": "m"}
-	ok(T.fill("{He} lost {his} fleet; {he} blames {him}self. Scarred {scars}.", {"nem": she}) == "She lost her fleet; she blames herself. Scarred twice.", "tokens: she/her from the name pool")
-	ok(T.fill("{He} ate {his} fill.", {"nem": it}) == "It ate its fill.", "tokens: a Chorus rival is it")
-	ok(T.fill("{rival} meets {best_captain} near {first_lost}.", {"nem": he}) == "Warlord Grul Hook meets your senior captain near a ship of the line.", "tokens: missing run facts fall back to plain words")
+	ok(T.fill("{He} lost {his} fleet; {he} blames {him}self. Scarred {scars}.", {"hunter": she}) == "She lost her fleet; she blames herself. Scarred twice.", "tokens: she/her from the name pool")
+	ok(T.fill("{He} ate {his} fill.", {"hunter": it}) == "It ate its fill.", "tokens: a Chorus rival is it")
+	ok(T.fill("{rival} meets {best_captain} near {first_lost}.", {"hunter": he}) == "Warlord Grul Hook meets your senior captain near a ship of the line.", "tokens: missing run facts fall back to plain words")
 	var a = load("res://story/arc.gd").new()
 	ok(a.load_arc("voidsworn", "res://story/test/fixture_arc.json"), "arc: fixture loads")
-	var ctx := {"nem": she, "flags": {}, "seed": 3, "seen": {"arc_voidsworn_1B": 1}, "first_lost": "", "arcs_finished": 0}
+	var ctx := {"hunter": she, "flags": {}, "seed": 3, "seen": {"arc_voidsworn_1B": 1}, "first_lost": "", "arcs_finished": 0}
 	var b1: Dictionary = a.render(1, ctx)
 	var RL_arc = JSON.parse_string(_read("res://story/data/rival_lines.json"))
-	var exp_deed: String = T.fill(str(RL_arc["hegemony"]["deed"]["methodical"]), {"nem": she})
+	var exp_deed: String = T.fill(str(RL_arc["hegemony"]["deed"]["methodical"]), {"hunter": she})
 	ok(str(b1["b"]).contains("Rear admiral Petra Lindqvist did this. " + exp_deed) and str(b1["b"]).contains("herself"), "arc: beat 1 fills the deed by faction and personality, with pronouns")
 	ok(b1["o"][0]["fl"].get("fx_keep") == 1 and b1["o"][1]["fl"].get("greed") == 1 and b1["o"][1]["fl"].get("fx_sell") == 1, "arc: an option's story flag rides in fl (the event system stores it)")
 	var seen := {"arc_voidsworn_1A": 2, "arc_voidsworn_1B": 0}
@@ -518,10 +518,10 @@ func t_arc() -> void:
 	ctx["flags"] = {"fx_sell": 1, "greed": 2}
 	ks = a.render(2, ctx)["o"].map(func(o): return o["k"])
 	ok(ks.has("hidden"), "arc: an option shows when its condition holds")
-	ctx["nem"] = {"name": "Petra Lindqvist", "title": "Rear admiral", "fac": "hegemony"}
+	ctx["hunter"] = {"name": "Petra Lindqvist", "title": "Rear admiral", "fac": "hegemony"}
 	var b3: Dictionary = a.render(3, ctx)
 	ok(str(b3["b"]).contains("Even the Registry considers your record excessive"), "arc: beat 3 hail follows the run's lean (ruthless)")
-	ctx["nem"] = {"name": "Grul Hook", "title": "Warlord", "fac": "corsair", "beaten": 1}
+	ctx["hunter"] = {"name": "Grul Hook", "title": "Warlord", "fac": "corsair", "beaten": 1}
 	ok(str(a.render(3, ctx)["b"]).contains("come add another trophy to my bow"), "arc: beat 3 hail when he remembers you")
 	ok(a.cond("flag:fx_keep|flag:fx_sell", {"flags": {"fx_sell": 1}}) and not a.cond("flag:fx_keep|flag:zz", {"flags": {"fx_sell": 1}}) and a.cond("!flag:zz&flag:fx_sell|flag:q", {"flags": {"fx_sell": 1}}), "arc: conditions with & and |")
 	ok(a.ending(true, ctx) == "WIN. WIN-SELL" and a.ending(false, {"flags": {"fx_keep": 1}}) == "LOSS. LOSS-KEEP", "arc: endings follow the choices")

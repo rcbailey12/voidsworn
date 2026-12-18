@@ -1,5 +1,5 @@
-# Issue #122: fixed screenshots of the Nemesis panel on the map, for the before and after sets (check 122-7).
-#   godot --path godot --resolution 1920x1080 --script res://campaign/test/nem_panel_shots.gd -- <out dir>
+# Issue #122: fixed screenshots of the Hunter panel on the map, for the before and after sets (check 122-7).
+#   godot --path godot --resolution 1920x1080 --script res://campaign/test/hunter_panel_shots.gd -- <out dir>
 # Same profile, seed and steps every time; it only calls campaign functions that exist before and after #122, so the same file
 # takes the pre-build set (on the #121 branch) and the post-build set (on the #122 branch).
 # The run: the Sunward Crusade with a forced assignment Glasswrights, Chorus, Glasswrights (the SP1 hunter returns at SP3).
@@ -7,7 +7,7 @@
 #   p2_rotated       sector II after a real sector advance: he fled in sector I (scar, epithet); the Chorus commander fed on 3 losses
 #                    and won its meeting (a lesson)
 #   p3_return        sector III after a real sector advance: the Glasswright commander back, scarred; the Chorus commander earlier
-# Each state saves the full screen (<name>.png) and the side panel cropped (<name>_panel.png), scrolled so the Nemesis head is on top.
+# Each state saves the full screen (<name>.png) and the side panel cropped (<name>_panel.png), scrolled so the Hunter head is on top.
 extends SceneTree
 const PG := preload("res://render/placeholder_guard.gd")
 const CampaignScript = preload("res://campaign/campaign.gd")
@@ -19,13 +19,13 @@ var dir := ""
 
 func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
-	dir = a[0] if a.size() > 0 else "user://nem_panel_shots"
+	dir = a[0] if a.size() > 0 else "user://hunter_panel_shots"
 	DirAccess.make_dir_recursive_absolute(dir)
 	C = CampaignScript.new()
 	var err = C.load_tables()
 	if err != "":
 		printerr(err); quit(1); return
-	C.save_path = "user://nem_panel_shots_save.json"
+	C.save_path = "user://hunter_panel_shots_save.json"
 	ui = UIScript.new(); root.add_child(ui); ui.bind(C)
 	_run()
 
@@ -91,15 +91,15 @@ func _run() -> void:
 	C.picked_faction = "voidsworn"; C.picked_admiral = "vex"
 	C.titleScreen(); C.act("newRunScreen"); C.act("pickFaction", "voidsworn")
 	C.act("startRun"); C.act("pickAspect", C.W["aspOffer"][0]); C.act("closeModal"); await _frames(4)
-	C.RUN["nemAssign"] = ["ithar", "chorus", "ithar"]; C.RUN["nems"] = {}; C.RUN["nem"] = null
-	C.RUN["nemClock"] = 0; C.RUN["nemStrike"] = false; C.nemActive()
-	C.nemClockAdd(1)
+	C.RUN["hunterAssign"] = ["ithar", "chorus", "ithar"]; C.RUN["hunters"] = {}; C.RUN["hunter"] = null
+	C.RUN["hunterClock"] = 0; C.RUN["hunterStrike"] = false; C.hunterActive()
+	C.hunterClockAdd(1)
 	await _shot("p1_first_sector")
-	C.nemAfterBattle("win", false, {"fled": true, "beat": "torp"})   # he flees: a scar, an epithet, honed
+	C.hunterAfterBattle("win", false, {"fled": true, "beat": "torp"})   # he flees: a scar, an epithet, honed
 	await _advance()
-	C.nemFeedLosses(3); C.nemAfterBattle("loss", false, {})   # the Chorus feeds, then wins its meeting: a lesson on it
+	C.hunterFeedLosses(3); C.hunterAfterBattle("loss", false, {})   # the Chorus feeds, then wins its meeting: a lesson on it
 	await _shot("p2_rotated")
 	await _advance()
 	await _shot("p3_return")
-	print("nem panel shots done")
+	print("hunter panel shots done")
 	PG.finish(0)

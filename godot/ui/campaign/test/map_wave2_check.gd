@@ -1,6 +1,6 @@
 extends SceneTree
 # Issue 4012 (Tier 3 UI Wave 2C, campaign map D2 Option B) headless check, on the real campaign UI and 3D map at 1920x1080:
-# P  map_intel.gd's look-ahead matches campaign.gd's own rules (nemNodeIs, nemClockProjection and the meeting reset) stop by
+# P  map_intel.gd's look-ahead matches campaign.gd's own rules (hunterNodeIs, hunterClockProjection and the meeting reset) stop by
 #    stop: the meeting stop, the stop that arms the strike and the hunt clock, with no meeting ahead, a jump that fills the
 #    clock, and a strike already armed; repair_before_boss matches the route planner;
 # H  a route row pointed at or focused lights its stop, its lane (wider) and its ways on (brighter) on the map and mutes the
@@ -12,7 +12,7 @@ extends SceneTree
 #    rail, beside the stop on the map and in the stop's tip card;
 # R  R177: the trimmed sentences are off the cards and the screen and live on the hovers (tooltip_text, MOUSE_FILTER_PASS);
 # I  RULEBOOK 9.9: pointing at, focusing and leaving every stop and row changes no save byte, random number, uid or the
-#    unresolved Nemesis;
+#    unresolved Hunter;
 # S  17 px floor, 4.5:1 and no overlaps at 90, 100, 110, 120 and 130 percent UI scale at 1080p.
 #   godot --headless --path godot --script res://ui/campaign/test/map_wave2_check.gd
 const GUARD := preload("res://tools/ci/check_guard.gd")
@@ -89,24 +89,24 @@ func _run() -> void:
 
 # ---------------------------------------------------------------- set up
 func _hunter(clock: float, strike: bool, met := 0.0) -> void:
-	var N = c.ensureNemesis()   # test set-up only: the screens never call this (ui_spec_tests.js)
+	var N = c.ensureHunter()   # test set-up only: the screens never call this (ui_spec_tests.js)
 	N["met"] = met; N["dead"] = false
-	c.RUN["nemClock"] = clock; c.RUN["nemStrike"] = strike
+	c.RUN["hunterClock"] = clock; c.RUN["hunterStrike"] = strike
 
 
 func _mult() -> float:
-	return float(c.or_(c.nemBeh(c.nemRead()).get("clock"), 1))
+	return float(c.or_(c.hunterBeh(c.hunterRead()).get("clock"), 1))
 
 
 func _find_ghost() -> String:
-	_hunter(float(c.NEM_CLOCK) - _mult(), false)
+	_hunter(float(c.HUNTER_CLOCK) - _mult(), false)
 	var c4 := int(c.RUN["map"]["cols"].size() - 3)
 	for id in c.availableNodes():
 		var n = c.findNode(id)
 		if not (n["type"] in ["battle", "elite"]) or int(n["col"]) >= c4: continue
 		var L: Dictionary = intel.lookahead(str(id))
-		if L.is_empty() or not L["arms"] or not L["nem_ahead"]: continue
-		var m = c.findNode(L["nem_node_id"])
+		if L.is_empty() or not L["arms"] or not L["hunter_ahead"]: continue
+		var m = c.findNode(L["hunter_node_id"])
 		if int(m["col"]) < c4: return str(id)
 	return ""
 
@@ -135,67 +135,67 @@ func _refresh() -> void:
 
 
 # ---------------------------------------------------------------- P: parity with campaign.gd
-# The reference walk: campaign.gd's own functions on the live run, with the meeting reset nemAfterBattle makes, then
+# The reference walk: campaign.gd's own functions on the live run, with the meeting reset hunterAfterBattle makes, then
 # everything put back. (Set-up code: the map itself never writes; section I proves that.)
 func _rules_walk(path: Array) -> Dictionary:
-	var N = c.nemRead()
-	var keep := [c.RUN["nemClock"], c.RUN["nemStrike"], N["met"]]
-	var out := {"nem": "", "armed": "", "clocks": []}
+	var N = c.hunterRead()
+	var keep := [c.RUN["hunterClock"], c.RUN["hunterStrike"], N["met"]]
+	var out := {"hunter": "", "armed": "", "clocks": []}
 	for id in path:
 		var n = c.findNode(id)
-		if c.nemNodeIs(n, N):
-			if out["nem"] == "": out["nem"] = str(id)
-			N["met"] = c.RUN["sector"]; c.RUN["nemStrike"] = false; c.RUN["nemClock"] = 0
+		if c.hunterNodeIs(n, N):
+			if out["hunter"] == "": out["hunter"] = str(id)
+			N["met"] = c.RUN["sector"]; c.RUN["hunterStrike"] = false; c.RUN["hunterClock"] = 0
 		elif n["type"] in ["battle", "elite"]:
-			var p: Dictionary = c.nemClockProjection(1, N)
-			c.RUN["nemClock"] = p["value"]
+			var p: Dictionary = c.hunterClockProjection(1, N)
+			c.RUN["hunterClock"] = p["value"]
 			if p["strike"]:
-				c.RUN["nemStrike"] = true
+				c.RUN["hunterStrike"] = true
 				if out["armed"] == "": out["armed"] = str(id)
-		out["clocks"].append(c.nemClockGet())
+		out["clocks"].append(c.hunterClockGet())
 		if n["type"] == "boss": break
-	c.RUN["nemClock"] = keep[0]; c.RUN["nemStrike"] = keep[1]; N["met"] = keep[2]
+	c.RUN["hunterClock"] = keep[0]; c.RUN["hunterStrike"] = keep[1]; N["met"] = keep[2]
 	return out
 
 
 func _parity() -> void:
-	var cmax := float(c.NEM_CLOCK)
+	var cmax := float(c.HUNTER_CLOCK)
 	var seen := {"plain": 0, "arms": 0, "here": 0, "ahead": 0, "ways": 0}
 	for sc in [["no meeting yet", 0.0, false], ["one win from full", cmax - _mult(), false], ["strike armed", 1.0, true]]:
 		_hunter(sc[1], sc[2])
-		var N = c.nemRead()
+		var N = c.hunterRead()
 		for id in c.availableNodes():
 			id = str(id)
 			var n = c.findNode(id)
 			var L: Dictionary = intel.lookahead(id)
 			if L.is_empty():
 				_check(false, "P %s: %s has a look-ahead" % [sc[0], id]); continue
-			var here: bool = c.nemNodeIs(n, N)
-			_check(L["nem_here"] == here, "P %s: %s nem_here matches nemNodeIs (%s)" % [sc[0], id, str(here)])
-			_check(is_equal_approx(float(L["clock_now"]), c.nemClockGet()) and is_equal_approx(float(L["clock_max"]), cmax), "P %s: %s clock now and full read the run" % [sc[0], id])
+			var here: bool = c.hunterNodeIs(n, N)
+			_check(L["hunter_here"] == here, "P %s: %s hunter_here matches hunterNodeIs (%s)" % [sc[0], id, str(here)])
+			_check(is_equal_approx(float(L["clock_now"]), c.hunterClockGet()) and is_equal_approx(float(L["clock_max"]), cmax), "P %s: %s clock now and full read the run" % [sc[0], id])
 			if here:
 				seen["here"] += 1
 				_check(is_zero_approx(float(L["clock_after"])) and not L["arms"], "P %s: %s a meeting resets the clock" % [sc[0], id])
 			elif n["type"] in ["battle", "elite"]:
-				var proj: Dictionary = c.nemClockProjection(1, N)
+				var proj: Dictionary = c.hunterClockProjection(1, N)
 				_check(is_equal_approx(float(L["clock_after"]), float(proj["value"])) and L["arms"] == proj["strike"],
-					"P %s: %s clock_after %s and arms %s match nemClockProjection (%s, %s)" % [sc[0], id, str(L["clock_after"]), str(L["arms"]), str(proj["value"]), str(proj["strike"])])
+					"P %s: %s clock_after %s and arms %s match hunterClockProjection (%s, %s)" % [sc[0], id, str(L["clock_after"]), str(L["arms"]), str(proj["value"]), str(proj["strike"])])
 				seen["arms" if L["arms"] else "plain"] += 1
 			else:
 				_check(is_equal_approx(float(L["clock_after"]), float(L["clock_now"])) and not L["arms"], "P %s: %s a stop with no fight leaves the clock" % [sc[0], id])
 			for way in L["routes"]:
 				seen["ways"] += 1
 				var ref := _rules_walk(way["path"])
-				var walk: Dictionary = way["nem"]
+				var walk: Dictionary = way["hunter"]
 				var clocks: Array = walk["steps"].map(func(s): return float(s["clock"]))
-				_check(walk["nem_node_id"] == ref["nem"] and walk["armed_id"] == ref["armed"] and clocks == ref["clocks"],
-					"P %s: %s %s way: meeting %s, armed %s, clocks %s match the rules (%s, %s, %s)" % [sc[0], id, way["name"], walk["nem_node_id"], walk["armed_id"], str(clocks), ref["nem"], ref["armed"], str(ref["clocks"])])
+				_check(walk["hunter_node_id"] == ref["hunter"] and walk["armed_id"] == ref["armed"] and clocks == ref["clocks"],
+					"P %s: %s %s way: meeting %s, armed %s, clocks %s match the rules (%s, %s, %s)" % [sc[0], id, way["name"], walk["hunter_node_id"], walk["armed_id"], str(clocks), ref["hunter"], ref["armed"], str(ref["clocks"])])
 				var repair := false
 				for sid in way["path"]:
 					var s = c.findNode(sid)
 					if s["type"] != "boss" and intel.is_repair(s): repair = true
 				_check(repair == bool(way["st"]["repair_before_boss"]), "P %s: %s %s way repair_before_boss matches its stops" % [sc[0], id, way["name"]])
-			if L["nem_ahead"]: seen["ahead"] += 1
+			if L["hunter_ahead"]: seen["ahead"] += 1
 			_check(L["repair_before_boss"] == L["routes"].any(func(w): return bool(w["st"]["repair_before_boss"])), "P %s: %s repair_before_boss is any way's" % [sc[0], id])
 	_check(seen["plain"] > 0 and seen["arms"] > 0 and seen["here"] > 0 and seen["ahead"] > 0 and seen["ways"] > 0,
 		"P the three scenarios cover a plain fight, an arming jump, a meeting here and one ahead %s" % str(seen))
@@ -293,38 +293,38 @@ func _hunt_parts() -> Dictionary:
 
 func _diamonds() -> void:
 	var chart = ui.map3d
-	_hunter(float(c.NEM_CLOCK) - _mult(), false)
+	_hunter(float(c.HUNTER_CLOCK) - _mult(), false)
 	await _refresh()
 	var L: Dictionary = intel.lookahead(ghost_id)
 	var b := _row(ghost_id)
-	_check(b != null and L["arms"] and L["nem_ahead"], "N the arming jump %s has its row" % ghost_id)
+	_check(b != null and L["arms"] and L["hunter_ahead"], "N the arming jump %s has its row" % ghost_id)
 	if b == null: return
 	b.mouse_entered.emit()
 	await _frames(2)
 	chart.overlay.queue_redraw()
 	await _frames(2)
-	var nid := str(L["nem_node_id"])
-	_check(chart.nem_ghost_marks.has(nid) and not chart._nem_marks.has(nid), "N a hollow diamond marks the projected meeting at %s, not a filled one" % nid)
-	_check(not chart._nem_marks.is_empty() and chart._nem_marks.keys().all(func(x): return chart._nodes[x]["nem"]), "N the filled diamonds stay on the stops he holds now")
+	var nid := str(L["hunter_node_id"])
+	_check(chart.hunter_ghost_marks.has(nid) and not chart._hunter_marks.has(nid), "N a hollow diamond marks the projected meeting at %s, not a filled one" % nid)
+	_check(not chart._hunter_marks.is_empty() and chart._hunter_marks.keys().all(func(x): return chart._nodes[x]["hunter"]), "N the filled diamonds stay on the stops he holds now")
 	var P := _hunt_parts()
 	_check(not P.is_empty(), "N the rail has the Hunter line")
 	if not P.is_empty():
-		_check(P["now"].text == c.numstr(L["clock_now"]) and P["after"].text == c.numstr(L["clock_after"]) and P["max"].text == "/ " + c.numstr(c.NEM_CLOCK),
+		_check(P["now"].text == c.numstr(L["clock_now"]) and P["after"].text == c.numstr(L["clock_after"]) and P["max"].text == "/ " + c.numstr(c.HUNTER_CLOCK),
 			"N the hunt clock reads now %s, after %s, full %s" % [P["now"].text, P["after"].text, P["max"].text])
-		_check(P["up"].get_meta("mark") == &"up" and P["warn"].get_meta("mark") == &"warn" and P["mark"].get_meta("mark") == &"nem_hollow",
+		_check(P["up"].get_meta("mark") == &"up" and P["warn"].get_meta("mark") == &"warn" and P["mark"].get_meta("mark") == &"hunter_hollow",
 			"N a jump that fills the clock shows the kit's delta, its warning and the hollow diamond")
 		_check(P["word"].text == "Strike armed" and ui._look_ui["hunt"].get_meta("arms") == true, "N its words: Strike armed")
 	b.mouse_exited.emit()
 	await _frames(2)
 	chart.overlay.queue_redraw()
 	await _frames(2)
-	_check(chart.nem_ghost_marks.is_empty(), "N no hollow diamond once nothing is pointed at")
+	_check(chart.hunter_ghost_marks.is_empty(), "N no hollow diamond once nothing is pointed at")
 	# a strike already armed: the next fight is his, the filled diamond, Hunter here
 	_hunter(1.0, true)
 	await _refresh()
 	var fight := ""
 	for r in ui._routes:
-		if r["fight"] and r.get("nemesis", false): fight = str(r["id"]); break
+		if r["fight"] and r.get("hunter", false): fight = str(r["id"]); break
 	_check(fight != "", "N with the strike armed a next fight is his")
 	if fight != "":
 		_row(fight).mouse_entered.emit()
@@ -332,7 +332,7 @@ func _diamonds() -> void:
 		chart.overlay.queue_redraw()
 		await _frames(2)
 		P = _hunt_parts()
-		_check(P["mark"].get_meta("mark") == &"nem" and P["word"].text == "Hunter here" and chart._nem_marks.has(fight) and not chart.nem_ghost_marks.has(fight),
+		_check(P["mark"].get_meta("mark") == &"hunter" and P["word"].text == "Hunter here" and chart._hunter_marks.has(fight) and not chart.hunter_ghost_marks.has(fight),
 			"N a meeting here is the filled diamond and Hunter here")
 		_check(P["after"].text == "0" and P["up"].get_meta("mark") == &"", "N the meeting resets the clock: no rising delta")
 		_row(fight).mouse_exited.emit()
@@ -342,7 +342,7 @@ func _diamonds() -> void:
 	await _refresh()
 	for r in ui._routes:
 		var L2: Dictionary = intel.lookahead(str(r["id"]))
-		if not r["fight"] or L2["nem_here"] or L2["arms"]: continue
+		if not r["fight"] or L2["hunter_here"] or L2["arms"]: continue
 		_row(str(r["id"])).mouse_entered.emit()
 		await _frames(2)
 		P = _hunt_parts()
@@ -354,13 +354,13 @@ func _diamonds() -> void:
 
 # ---------------------------------------------------------------- I: RULEBOOK 9.9
 func _snapshot() -> String:
-	return c.save_text() + "|" + str(c.rng.rng_s) + "|" + str(c.UID) + "|" + JSON.stringify([c.RUN.get("nem"), c.RUN.get("nems"),
-		c.RUN.get("nemClock"), c.RUN.get("nemStrike")]) + "|" + str(ui.picked)
+	return c.save_text() + "|" + str(c.rng.rng_s) + "|" + str(c.UID) + "|" + JSON.stringify([c.RUN.get("hunter"), c.RUN.get("hunters"),
+		c.RUN.get("hunterClock"), c.RUN.get("hunterStrike")]) + "|" + str(ui.picked)
 
 
 func _invariance() -> void:
 	var chart = ui.map3d
-	for sc in [[0.0, false], [float(c.NEM_CLOCK) - _mult(), false], [1.0, true]]:
+	for sc in [[0.0, false], [float(c.HUNTER_CLOCK) - _mult(), false], [1.0, true]]:
 		_hunter(sc[0], sc[1])
 		await _refresh()
 		var before := _snapshot()
@@ -375,7 +375,7 @@ func _invariance() -> void:
 			b.mouse_entered.emit(); b.focus_entered.emit()
 			await process_frame
 			b.mouse_exited.emit(); b.focus_exited.emit()
-		_check(n > 3 and _snapshot() == before, "I hovering, focusing and leaving every stop (%d) and row changes no save, random number, uid or Nemesis (clock %s, strike %s)" % [n, str(sc[0]), str(sc[1])])
+		_check(n > 3 and _snapshot() == before, "I hovering, focusing and leaving every stop (%d) and row changes no save, random number, uid or Hunter (clock %s, strike %s)" % [n, str(sc[0]), str(sc[1])])
 	_hunter(0.0, false)
 	await _refresh()
 
@@ -507,7 +507,7 @@ static func _overlaps(rects: Array) -> int:
 func _scales() -> void:
 	for s in c.RUN["fleet"]: s["hp"] = floor(float(c.derive(s)["maxHp"]) * 0.3)   # the repair mark on the Ahead line
 	# the busiest Hunter line (the arming jump, its delta and warning), then the busiest column (his strip is in it)
-	for state in [["arming", float(c.NEM_CLOCK) - _mult(), false], ["strike", 1.0, true]]:
+	for state in [["arming", float(c.HUNTER_CLOCK) - _mult(), false], ["strike", 1.0, true]]:
 		_hunter(state[1], state[2])
 		for scale: float in SCALES:
 			await _scale_pass(scale, str(state[0]))

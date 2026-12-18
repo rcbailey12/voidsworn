@@ -295,7 +295,7 @@ func db1_case(tag: String, records: Array) -> void:
 		var mail: Node = L.get_node_or_null("Killmail")
 		check(mail != null, tag + ": the chip opens the loss record")
 		if mail != null: mail.free()
-	for which in ["cores", "nemesis", "record", "renown", "lineage", "fleet", "losses"]:
+	for which in ["cores", "hunter", "record", "renown", "lineage", "fleet", "losses"]:
 		L.open_detail(which); await frames(2); L.close_detail()
 	await frames()
 	check(state() == before, tag + ": hovering, opening the record and every DB1 link writes nothing (save, RNG, UID)")

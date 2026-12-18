@@ -94,7 +94,7 @@ func _map_save(path: String, seed: int, fac: String, want: String, ambush: bool)
 			C.RUN["pos"] = n["id"]
 			for id in C.availableNodes():
 				var m = C.findNode(id)
-				if target == "" and m != null and m["type"] == want and not C.nemNodeIs(m): target = id
+				if target == "" and m != null and m["type"] == want and not C.hunterNodeIs(m): target = id
 			if target != "": n["done"] = true
 	if target == "": return ""
 	C.RUN["curNode"] = null; C.RUN["ambush"] = ambush

@@ -100,8 +100,8 @@ const EXTRA_CHECKS = {
   1: ['projectile_contact_check', 'flash_verdict_check'],
   2: ['hud_overlap_check', 'ship_state_plates_check', 'menu_modal_check', 'battle_overlay_walk_2463_check',
     'skill_target_picker_test', 'forecast_1444_test', 'onboarding_test', 'aaa_ui_data_test'],
-  3: ['campaign_music_1482_check', 'title_continue_test', 'nemesis_hail_check'],
-  4: ['runtime_imports_check', 'campaign_music_1482_check', 'nemesis_hail_check', 'volley_voice_check'],
+  3: ['campaign_music_1482_check', 'title_continue_test', 'hunter_hail_check'],
+  4: ['runtime_imports_check', 'campaign_music_1482_check', 'hunter_hail_check', 'volley_voice_check'],
   5: ['runtime_imports_check', 'aaa_ui_data_test'],
 };
 
@@ -239,12 +239,12 @@ function replay(ref, makePlan) {
 // one that is not listed here).
 const RULES_ENTRY_SCRIPTS = [
   'rules/test/parity_main.gd', 'rules/test/thread_test.gd', 'rules/test/safety/ruled_numbers_test.gd',
-  'rules/tools/reseal_tables.gd', 'campaign/test/parity_campaign.gd', 'campaign/test/nem_scenarios.gd',
+  'rules/tools/reseal_tables.gd', 'campaign/test/parity_campaign.gd', 'campaign/test/hunter_scenarios.gd',
   'campaign/test/tree_handoff_test.gd',
 ];
 // The campaign checks also run two read checks that load the campaign UI and the battle script, so they reach most of
 // the game. When the rules jobs are skipped, the core game shard must run these two. In full mode that is shard 1.
-const WIDE_READ_CHECKS = ['campaign/test/nem_read_test.gd', 'campaign/test/map_readonly_test.gd'];
+const WIDE_READ_CHECKS = ['campaign/test/hunter_read_test.gd', 'campaign/test/map_readonly_test.gd'];
 // Every file the entry scripts load or read, directly or through what they load (the test above walks the res://
 // references and fails on any file outside this list). The two table files sit inside the first two folders.
 const RULES_INPUTS = [

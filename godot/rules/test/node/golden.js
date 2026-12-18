@@ -169,7 +169,7 @@ async function runScenario(S){
   const rec=[]; let turn=0; TM={acts:[],rounds:{}}; SNAPMS=0;
   HOOK=(kind,u)=>{ if(B) rec.push(snap(turn++,kind+(u?' '+u.id:''))); };
   const cfg={kind:S.kind,fac:S.fac,col:S.col==null?3:S.col,seed:S.seed,obj:S.obj,shape:S.shape,map:S.map,dep:S.dep,enemies:S.enemies?S.enemies.map(tpl=>({tpl})):undefined};
-  if(S.arch) cfg.arch=S.arch; if(S.mod) cfg.mod=S.mod; if(S.nemesis) cfg.nemesis=JSON.parse(JSON.stringify(S.nemesis)); if(S.verb) cfg.verb=S.verb; if(S.noStar) cfg.noStar=true;
+  if(S.arch) cfg.arch=S.arch; if(S.mod) cfg.mod=S.mod; if(S.hunter||S.nemesis) cfg.nemesis=JSON.parse(JSON.stringify(S.hunter||S.nemesis)); /* R589: Godot scenarios say hunter; the frozen browser twin reads cfg.nemesis */ if(S.verb) cfg.verb=S.verb; if(S.noStar) cfg.noStar=true;
   if(S.treeChoices) cfg.treeChoices=JSON.parse(JSON.stringify(S.treeChoices));
   if(S.cmdRound!=null) cfg.cmdRound=S.cmdRound;
   for(const key of ['treeMay','treeRoles','treeRoleChange']) if(S[key]!=null) cfg[key]=JSON.parse(JSON.stringify(S[key])); if(S.cmdAfterMove) cfg.cmdAfterMove=true; // issue 529: prompt answers and timing for a fixture

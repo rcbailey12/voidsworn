@@ -77,7 +77,7 @@ func _run() -> void:
 	feed(h, ship_panel(""), {"name": "Resolve of the Reach", "tag": "UP", "steps": [], "say": "", "buttons": [{"text": "End ship (Space)", "act": "end", "on": true, "big": true}]})
 	# a ship plate where the hover tip opens, as in Neon's shot5
 	var data := {"name": "Resolve of the Reach", "friend": true, "disabled": false, "crippled": false, "spent": false, "shield": 32.0,
-		"shield_max": 32.0, "generator_lost": false, "nemesis": false, "hull_fraction": 1.0, "up": true, "sections": []}
+		"shield_max": 32.0, "generator_lost": false, "hunter": false, "hull_fraction": 1.0, "up": true, "sections": []}
 	var at := Vector2(1150, 560)
 	h.plates_root.set_ship("p0", at + Vector2(140, 150), data, false, 40.0, h.k, 3)
 	var plate: Control = h.plates_root.plates["p0"]
