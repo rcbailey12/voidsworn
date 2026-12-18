@@ -52,6 +52,24 @@ function stripGdComments(line) {
   return line;
 }
 
+// Pre-existing tracked Godot tests that create a private non-save user:// scratch dir under
+// throwaway test profiles via DirAccess.make_dir_recursive_absolute(var). Never exempts save/options
+// writes, image saves, or hardcoded app_userdata paths; new tests must use OS.get_temp_dir() or args.
+const LEGACY_USER_SCRATCH_DIR_ALLOW = new Set([
+  'godot/campaign/test/map_readonly_test.gd',
+  'godot/fx/test/battle_deaths_2336_check.gd',
+  'godot/fx/test/glasswright_weapon_check.gd',
+  'godot/fx/test/quit_retired_2336_check.gd',
+  'godot/fx/test/shield_cache_check.gd',
+  'godot/main/test/exit_after_leave_3107_check.gd',
+  'godot/render/test/hull_age_check.gd',
+  'godot/render/test/shadow_floor_probe.gd',
+  'godot/story/test/career_shots.gd',
+  'godot/ui/campaign/test/campaign_map_3633_check.gd',
+  'godot/ui/campaign/test/campaign_map_polish_3614_check.gd',
+  'godot/ui/campaign/test/map_token_hull_faction_3755_check.gd',
+]);
+
 function scanGdTestScript(relPath, content) {
   const problems = [];
   const rawLines = String(content || '').split(/\r?\n/);
@@ -95,16 +113,18 @@ function scanGdTestScript(relPath, content) {
       }
     }
 
-    // Variable-bound image save (1st arg is user:// var, optional quality/flags) and DirAccess.make_dir_recursive(var).
+    // Variable-bound image save (1st arg is user:// var, optional quality/flags) and DirAccess.make_dir*(var).
     for (const v of allUserVars) {
       const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const imgSaveVarRe = new RegExp(`\\.(?:save_png|save_jpg|save_webp|save_exr)\\s*\\(\\s*${esc}\\s*(?:,|\\))`);
       if (imgSaveVarRe.test(code)) {
         problems.push(`${relPath}:${i + 1}: variable-bound image save to literal user:// path via ${v}`);
       }
-      const mkdirVarRe = new RegExp(`DirAccess\\.make_dir_recursive\\s*\\(\\s*${esc}\\s*\\)`);
-      if (mkdirVarRe.test(code)) {
-        problems.push(`${relPath}:${i + 1}: variable-bound DirAccess.make_dir_recursive on literal user:// path via ${v}`);
+      if (!LEGACY_USER_SCRATCH_DIR_ALLOW.has(relPath)) {
+        const mkdirVarRe = new RegExp(`DirAccess\\.make_dir(?:_recursive)?(?:_absolute)?\\s*\\(\\s*${esc}\\s*\\)`);
+        if (mkdirVarRe.test(code)) {
+          problems.push(`${relPath}:${i + 1}: variable-bound DirAccess.make_dir on literal user:// path via ${v}`);
+        }
       }
     }
 
@@ -112,8 +132,8 @@ function scanGdTestScript(relPath, content) {
     if (/\.(?:save_png|save_jpg|save_webp|save_exr)\s*\(\s*["']user:\/\/[^"']+["']\s*(?:,|\))/i.test(code)) {
       problems.push(`${relPath}:${i + 1}: direct image save to literal user:// path`);
     }
-    if (/DirAccess\.make_dir_recursive(?:_absolute)?\s*\(\s*["']user:\/\/[^"']*["']/i.test(code)) {
-      problems.push(`${relPath}:${i + 1}: direct DirAccess.make_dir_recursive on literal user:// path`);
+    if (/DirAccess\.make_dir(?:_recursive)?(?:_absolute)?\s*\(\s*["']user:\/\/[^"']*["']/i.test(code)) {
+      problems.push(`${relPath}:${i + 1}: direct DirAccess.make_dir on literal user:// path`);
     }
 
     if (relPath !== 'godot/ui/test/throwaway_profile_check.gd') {
@@ -140,11 +160,11 @@ function scanGdTestScript(relPath, content) {
       problems.push(`${relPath}:${lineNo}: multiline save to literal user:// path ${mm[1]}`);
     }
   }
-  const multiMkdirRe = /DirAccess\.make_dir_recursive(?:_absolute)?\s*\(\s*["'](user:\/\/[^"']*)["']\s*\)/gis;
+  const multiMkdirRe = /DirAccess\.make_dir(?:_recursive)?(?:_absolute)?\s*\(\s*["'](user:\/\/[^"']*)["']\s*\)/gis;
   while ((mm = multiMkdirRe.exec(fullCode)) !== null) {
     if (mm[0].includes('\n')) {
       const lineNo = fullCode.slice(0, mm.index).split('\n').length;
-      problems.push(`${relPath}:${lineNo}: multiline DirAccess.make_dir_recursive on literal user:// path ${mm[1]}`);
+      problems.push(`${relPath}:${lineNo}: multiline DirAccess.make_dir on literal user:// path ${mm[1]}`);
     }
   }
   // Multiline variable-bound protected writes and variable-bound user:// image saves / mkdir.
@@ -174,11 +194,13 @@ function scanGdTestScript(relPath, content) {
         problems.push(`${relPath}:${lineNo}: multiline variable-bound image save to literal user:// path via ${v}`);
       }
     }
-    const multiMkdirVar = new RegExp(`DirAccess\\.make_dir_recursive\\s*\\(\\s*${esc}\\s*\\)`, 'gs');
-    while ((mm = multiMkdirVar.exec(fullCode)) !== null) {
-      if (mm[0].includes('\n')) {
-        const lineNo = fullCode.slice(0, mm.index).split('\n').length;
-        problems.push(`${relPath}:${lineNo}: multiline variable-bound DirAccess.make_dir_recursive on literal user:// path via ${v}`);
+    if (!LEGACY_USER_SCRATCH_DIR_ALLOW.has(relPath)) {
+      const multiMkdirVar = new RegExp(`DirAccess\\.make_dir(?:_recursive)?(?:_absolute)?\\s*\\(\\s*${esc}\\s*\\)`, 'gs');
+      while ((mm = multiMkdirVar.exec(fullCode)) !== null) {
+        if (mm[0].includes('\n')) {
+          const lineNo = fullCode.slice(0, mm.index).split('\n').length;
+          problems.push(`${relPath}:${lineNo}: multiline variable-bound DirAccess.make_dir on literal user:// path via ${v}`);
+        }
       }
     }
   }
@@ -407,6 +429,10 @@ function readTracked(rel) {
     ['direct user:// save_webp with options', 'img.save_webp("user://capture.webp", true, 0.8)'],
     ['variable-bound user:// save_exr', 'var p := "user://frame.exr"\nimg.save_exr(p, false)'],
     ['variable-bound DirAccess.make_dir_recursive', 'var d := "user://scratch"\nDirAccess.make_dir_recursive(d)'],
+    ['variable-bound DirAccess.make_dir_recursive_absolute', 'var d := "user://scratch"\nDirAccess.make_dir_recursive_absolute(d)'],
+    ['multiline variable-bound DirAccess.make_dir_recursive_absolute', 'var d := "user://scratch"\nDirAccess.make_dir_recursive_absolute(\n  d\n)'],
+    ['variable-bound DirAccess.make_dir_absolute', 'var d := "user://scratch"\nDirAccess.make_dir_absolute(d)'],
+    ['direct user:// make_dir_absolute', 'DirAccess.make_dir_absolute("user://scratch_out")'],
     ['multiline DirAccess.make_dir_recursive', 'DirAccess.make_dir_recursive(\n  "user://scratch_out"\n)'],
     ['multiline variable-bound settings write', 'var cfg_p := "user://settings.json"\nvar f := FileAccess.open(\n  cfg_p,\n  FileAccess.WRITE\n)'],
   ];
@@ -453,7 +479,7 @@ function readTracked(rel) {
     [],
     'PC helper guard allows read-only hashing of app_userdata\\Voidsworn'
   );
-  console.log('PASS user:// guard self-test: 26 negative fixtures caught (incl. var mkdir, save_jpg/webp/exr, alias APPDATA restore, New-Item, PS block comments), clean throwaway fixtures accepted');
+  console.log('PASS user:// guard self-test: 30 negative fixtures caught (incl. var mkdir/absolute, save_jpg/webp/exr, alias APPDATA restore, New-Item, PS block comments), clean throwaway fixtures accepted');
 }
 
 // 2. Live repo scan across all tracked godot/**/test/*.gd and PC helpers.
@@ -550,10 +576,24 @@ function readTracked(rel) {
       },
     });
 
+    // PowerShell 7 on Linux wraps long error lines with ANSI escapes and '|' gutters.
+    const normPs = (r) => String((r.stdout || '') + '\n' + (r.stderr || ''))
+      .replace(/\x1b\[[0-9;]*m/g, '')
+      .replace(/\s*\|\s*/g, ' ')
+      .replace(/\s+/g, ' ');
+    assert.match(
+      normPs({
+        stdout: '',
+        stderr: '\x1b[31;1m | \x1b[31;1mprovenance receipt primary game_sha (aaaaaaaa)\n\x1b[31;1m | \x1b[31;1mdisagrees with first checkout binding (bbbbbbbb)\x1b[0m',
+      }),
+      /primary game_sha .* disagrees with first checkout binding/,
+      'normPs must unfold pwsh 7 ANSI + gutter wrapped lines'
+    );
+
     // Missing PC_PREPARED_TOOLS_VERSION must fail closed and NEVER drift to current.txt (v2).
     const noPin = runProv(['stamp', receipt, gameSha, 'wave1c']);
     assert.notEqual(noPin.status, 0, 'stamp without PC_PREPARED_TOOLS_VERSION must fail');
-    assert.match(noPin.stdout + noPin.stderr, /PC_PREPARED_TOOLS_VERSION is not set/);
+    assert.match(normPs(noPin), /PC_PREPARED_TOOLS_VERSION is not set/);
     assert(!fs.existsSync(receipt), 'failed stamp must not write receipt');
 
     // Non-40-hex or empty game SHA must fail closed on BOTH stamp and init!
@@ -567,7 +607,7 @@ function readTracked(rel) {
     // Valid stamp with pinned v1 succeeds even though current.txt is v2.
     const stamped = runProv(['stamp', receipt, gameSha, 'wave1c'], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.equal(stamped.status, 0, stamped.stdout + stamped.stderr);
-    assert.match(stamped.stdout, new RegExp(`provenance stamped: tools_version=${v1} game_sha=${gameSha}`));
+    assert.match(normPs(stamped), new RegExp(`provenance stamped: tools_version=${v1} game_sha=${gameSha}`));
     const doc = JSON.parse(fs.readFileSync(receipt, 'utf8'));
     assert.equal(doc.schema, 'voidsworn-wrapper-provenance-v1');
     assert.equal(doc.tools_version, v1);
@@ -577,7 +617,7 @@ function readTracked(rel) {
     // Verify succeeds BOTH with explicit gameSha AND with no override (requiring valid 40-hex game_sha).
     const ok = runProv(['verify', receipt, gameSha], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-    assert.match(ok.stdout, new RegExp(`provenance verified: tools_version=${v1} game_sha=${gameSha}`));
+    assert.match(normPs(ok), new RegExp(`provenance verified: tools_version=${v1} game_sha=${gameSha}`));
     const okNoOverride = runProv(['verify', receipt], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.equal(okNoOverride.status, 0, okNoOverride.stdout + okNoOverride.stderr);
 
@@ -586,7 +626,7 @@ function readTracked(rel) {
     fs.writeFileSync(emptyShaReceipt, JSON.stringify({ ...doc, game_sha: '' }, null, 2) + '\n');
     const emptyVerify = runProv(['verify', emptyShaReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(emptyVerify.status, 0, 'verify without override must reject empty game_sha');
-    assert.match(emptyVerify.stdout + emptyVerify.stderr, /missing a valid 40-hex game_sha/);
+    assert.match(normPs(emptyVerify), /missing a valid 40-hex game_sha/);
 
     const missingShaDoc = { ...doc };
     delete missingShaDoc.game_sha;
@@ -594,12 +634,12 @@ function readTracked(rel) {
     fs.writeFileSync(missingShaReceipt, JSON.stringify(missingShaDoc, null, 2) + '\n');
     const missingVerify = runProv(['verify', missingShaReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(missingVerify.status, 0, 'verify without override must reject missing game_sha');
-    assert.match(missingVerify.stdout + missingVerify.stderr, /missing a valid 40-hex game_sha/);
+    assert.match(normPs(missingVerify), /missing a valid 40-hex game_sha/);
 
     // Verify FAILS if PC_PREPARED_TOOLS_VERSION drifted to latest (v2) or is unset.
     const drifted = runProv(['verify', receipt, gameSha], { PC_PREPARED_TOOLS_VERSION: v2 });
     assert.notEqual(drifted.status, 0, 'verify must fail on tools version drift');
-    assert.match(drifted.stdout + drifted.stderr, /tools_live version drifted/);
+    assert.match(normPs(drifted), /tools_live version drifted/);
 
     const unsetVerify = runProv(['verify', receipt, gameSha]);
     assert.notEqual(unsetVerify.status, 0, 'verify without PC_PREPARED_TOOLS_VERSION must fail');
@@ -607,7 +647,7 @@ function readTracked(rel) {
     // Verify FAILS if game SHA mismatches.
     const wrongSha = runProv(['verify', receipt, otherSha], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(wrongSha.status, 0, 'verify with wrong game SHA must fail');
-    assert.match(wrongSha.stdout + wrongSha.stderr, /game_sha mismatch/);
+    assert.match(normPs(wrongSha), /game_sha mismatch/);
 
     // Verify FAILS if a checkout binding inside checkouts[] is corrupted, duplicated, or contradicts primary game_sha.
     const badBoundDoc = { ...doc, checkouts: [{ role: 'wave1c', game_sha: gameSha }, { role: 'head', game_sha: 'not-a-sha' }] };
@@ -615,21 +655,21 @@ function readTracked(rel) {
     fs.writeFileSync(badBoundReceipt, JSON.stringify(badBoundDoc, null, 2) + '\n');
     const badBoundVerify = runProv(['verify', badBoundReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(badBoundVerify.status, 0, 'verify must reject invalid checkout binding inside checkouts[]');
-    assert.match(badBoundVerify.stdout + badBoundVerify.stderr, /invalid checkout binding/);
+    assert.match(normPs(badBoundVerify), /invalid checkout binding/);
 
     const dupRoleDoc = { ...doc, checkouts: [{ role: 'head', game_sha: gameSha }, { role: 'head', game_sha: otherSha }] };
     const dupRoleReceipt = path.join(tmp, 'dup_role_provenance.json');
     fs.writeFileSync(dupRoleReceipt, JSON.stringify(dupRoleDoc, null, 2) + '\n');
     const dupRoleVerify = runProv(['verify', dupRoleReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(dupRoleVerify.status, 0, 'verify must reject duplicate conflicting checkout roles');
-    assert.match(dupRoleVerify.stdout + dupRoleVerify.stderr, /duplicate checkout role/);
+    assert.match(normPs(dupRoleVerify), /duplicate checkout role/);
 
     const contraDoc = { ...doc, game_sha: gameSha, checkouts: [{ role: 'wave1c', game_sha: otherSha }] };
     const contraReceipt = path.join(tmp, 'contra_provenance.json');
     fs.writeFileSync(contraReceipt, JSON.stringify(contraDoc, null, 2) + '\n');
     const contraVerify = runProv(['verify', contraReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(contraVerify.status, 0, 'verify must reject primary game_sha contradicting first checkout entry');
-    assert.match(contraVerify.stdout + contraVerify.stderr, /primary game_sha .* disagrees with first checkout binding/);
+    assert.match(normPs(contraVerify), /primary game_sha .* disagrees with first checkout binding/);
 
     // Multi-checkout binding via real checkout action:
     // 1) control -> commit1, then head -> commit2 in same attempt binds BOTH roles;
@@ -696,22 +736,28 @@ function readTracked(rel) {
       assert.equal(attDoc.checkouts[1].role, 'head');
       assert.equal(attDoc.checkouts[1].game_sha, sha2);
 
-      // Verify succeeds for overall receipt AND for each role individually, and fails on wrong SHA for a role!
+      // Verify succeeds for overall receipt AND for each role individually (including uppercase hex normalization), and fails on wrong SHA for a role!
       assert.equal(runProv(['verify', attReceipt], { PC_PREPARED_TOOLS_VERSION: v1 }).status, 0);
       assert.equal(runProv(['verify', attReceipt, sha1, 'control'], { PC_PREPARED_TOOLS_VERSION: v1 }).status, 0);
-      assert.equal(runProv(['verify', attReceipt, sha2, 'head'], { PC_PREPARED_TOOLS_VERSION: v1 }).status, 0);
+      assert.equal(runProv(['verify', attReceipt, sha2.toUpperCase(), 'head'], { PC_PREPARED_TOOLS_VERSION: v1 }).status, 0);
       const badRole = runProv(['verify', attReceipt, sha1, 'head'], { PC_PREPARED_TOOLS_VERSION: v1 });
       assert.notEqual(badRole.status, 0, 'verify must fail when role head SHA mismatches');
 
-      // Re-binding role 'head' to a different SHA in the same attempt MUST fail in preflight BEFORE mutating checkout or checkouts.txt!
+      // Re-binding role 'head' to a different SHA (lowercase OR uppercase) in the same attempt MUST fail in preflight BEFORE mutating checkout or checkouts.txt!
       const checkoutsFile = path.join(attemptDir, 'checkouts.txt');
       const checkoutsBefore = fs.readFileSync(checkoutsFile, 'utf8');
       fs.rmSync(path.join(attemptDir, 'head'), { recursive: true, force: true });
       const conflictCk = runHead(['checkout', attemptDir, 'head', sha1]);
       assert.notEqual(conflictCk.status, 0, 'conflicting SHA for existing checkout role must fail closed');
-      assert.match(conflictCk.stdout + conflictCk.stderr, /provenance checkout role 'head' mismatch/);
+      assert.match(normPs(conflictCk), /provenance checkout role 'head' mismatch/);
       assert(!fs.existsSync(path.join(attemptDir, 'head')), 'rejected checkout preflight must NOT create checkout folder');
       assert.equal(fs.readFileSync(checkoutsFile, 'utf8'), checkoutsBefore, 'rejected checkout preflight must NOT mutate checkouts.txt');
+
+      const upperConflictCk = runHead(['checkout', attemptDir, 'head', sha1.toUpperCase()]);
+      assert.notEqual(upperConflictCk.status, 0, 'uppercase conflicting SHA must NOT bypass preflight');
+      assert.match(normPs(upperConflictCk), /provenance checkout role 'head' mismatch/);
+      assert(!fs.existsSync(path.join(attemptDir, 'head')), 'uppercase rejected checkout preflight must NOT create checkout folder');
+      assert.equal(fs.readFileSync(checkoutsFile, 'utf8'), checkoutsBefore, 'uppercase rejected checkout preflight must NOT mutate checkouts.txt');
 
       // Shared strict validation in preflight also rejects duplicate roles or primary-SHA contradiction before checkout!
       const badAttDir = path.join(vt, 'job4085_bad_receipt', 'out_1');
@@ -723,6 +769,7 @@ function readTracked(rel) {
       }, null, 2) + '\n');
       const contraCk = runHead(['checkout', badAttDir, 'head', sha2]);
       assert.notEqual(contraCk.status, 0, 'preflight must reject receipt whose primary game_sha contradicts first checkout');
+      assert.match(normPs(contraCk), /primary game_sha .* disagrees with first checkout binding/);
       assert(!fs.existsSync(path.join(badAttDir, 'head')), 'preflight rejection must not create checkout folder');
       assert(!fs.existsSync(path.join(badAttDir, 'checkouts.txt')), 'preflight rejection must not write checkouts.txt');
     }
@@ -731,7 +778,7 @@ function readTracked(rel) {
     put(path.join(pcV1, 'tmo.bat'), '@echo off\r\nrem tampered\r\n');
     const tampered = runProv(['verify', receipt, gameSha], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(tampered.status, 0, 'verify must catch tampered tools_live file');
-    assert.match(tampered.stdout + tampered.stderr, /hashed tools file mismatch/);
+    assert.match(normPs(tampered), /hashed tools file mismatch/);
 
     // Windows batch wrapper checks: traversal, command injection (& and quote), and OJ_REQUIRE_PREPARED_TOOLS=1.
     if (process.platform === 'win32') {
@@ -745,7 +792,7 @@ function readTracked(rel) {
         });
         assert.notEqual(res.status, 0, `bad PC_PREPARED_TOOLS_VERSION ${badVer} must fail: ` + res.stdout + res.stderr);
         assert(!res.stdout.includes('INJECTED_4085'), `cmd injection executed for ${badVer}: ` + res.stdout);
-        assert.match(res.stdout + res.stderr, /invalid PC_PREPARED_TOOLS_VERSION/, `missing refusal for ${badVer}`);
+        assert.match(normPs(res), /invalid PC_PREPARED_TOOLS_VERSION/, `missing refusal for ${badVer}`);
       }
 
       const reqPin = spawnSync('cmd.exe', ['/d', '/s', '/c', `"call "${batV2}" init job4085 4085 godot"`], {
@@ -755,7 +802,7 @@ function readTracked(rel) {
         env: { ...process.env, USERPROFILE: tmp, PC_PREPARED_TOOLS_VERSION: '', OJ_REQUIRE_PREPARED_TOOLS: '1' },
       });
       assert.equal(reqPin.status, 2, reqPin.stdout + reqPin.stderr);
-      assert.match(reqPin.stdout + reqPin.stderr, /PC_PREPARED_TOOLS_VERSION is required/);
+      assert.match(normPs(reqPin), /PC_PREPARED_TOOLS_VERSION is required/);
     }
 
     console.log('PASS wrapper provenance: stamp/init 40-hex game_sha binding, verify (with and without override), no-drift policy, hash tamper detection, and cmd-injection-safe batch guards verified');

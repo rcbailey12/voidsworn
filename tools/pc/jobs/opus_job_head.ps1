@@ -146,9 +146,14 @@ function Read-VerifiedToolsLiveBundle([string]$Version) {
   }
   return @{ Version = $Version; HashesSha = (Hash $hashFile); VerifiedFiles = $listed.Count }
 }
+function Normalize-Hex40Sha([string]$Sha) {
+  if ($null -eq $Sha) { return '' }
+  return $Sha.Trim().ToLowerInvariant()
+}
 function Write-WrapperProvenanceFile([string]$ReceiptPath, [string]$GameSha, [string]$Label, [string]$ToolsSource = 'PC_PREPARED_TOOLS_VERSION') {
+  $GameSha = Normalize-Hex40Sha $GameSha
   if ($GameSha -cnotmatch '\A[0-9a-f]{40}\z') {
-    throw "provenance stamp requires a 40-hex lowercase game SHA, got: '$GameSha'"
+    throw "provenance stamp requires a 40-hex game SHA, got: '$GameSha'"
   }
   $bundle = Read-VerifiedToolsLiveBundle $env:PC_PREPARED_TOOLS_VERSION
   $fullReceipt = [IO.Path]::GetFullPath($ReceiptPath)
@@ -223,6 +228,7 @@ function Read-VerifiedWrapperProvenanceReceipt([string]$ReceiptPath, $Bundle) {
   return @{ Doc = $doc; Entries = $entries }
 }
 function Resolve-AttemptProvenancePlan([string]$AttemptDir, [string]$GameSha, [string]$Label) {
+  $GameSha = Normalize-Hex40Sha $GameSha
   if ($GameSha -cnotmatch '\A[0-9a-f]{40}\z') { return $null }
   $receiptPath = Join-Path $AttemptDir 'tools_provenance.json'
   $requirePin = ($env:OJ_REQUIRE_PREPARED_TOOLS -eq '1')
@@ -271,12 +277,12 @@ function Bind-AttemptProvenanceIfPinned([string]$AttemptDir, [string]$GameSha, [
   }
   $src = if ($env:OJ_TOOLS_SOURCE) { $env:OJ_TOOLS_SOURCE } else { 'PC_PREPARED_TOOLS_VERSION' }
   if ($plan.Mode -eq 'create') {
-    $null = Write-WrapperProvenanceFile $plan.ReceiptPath $GameSha $Label $src
+    $null = Write-WrapperProvenanceFile $plan.ReceiptPath $plan.GameSha $Label $src
     return
   }
   $doc = $plan.Verified.Doc
   $entries = $plan.Verified.Entries
-  $entries.Add([ordered]@{ role = $plan.Role; game_sha = $GameSha })
+  $entries.Add([ordered]@{ role = $plan.Role; game_sha = $plan.GameSha })
   $updated = [ordered]@{
     schema = 'voidsworn-wrapper-provenance-v1'
     tools_version = $plan.Bundle.Version
@@ -3827,13 +3833,14 @@ switch ($Action) {
       $doc = $verified.Doc
       $boundCheckouts = @($verified.Entries)
       if ($C) {
-        if ($C -cnotmatch '\A[0-9a-f]{40}\z') { throw "expected game_sha must be 40-hex lowercase, got: $C" }
+        $expectedSha = Normalize-Hex40Sha $C
+        if ($expectedSha -cnotmatch '\A[0-9a-f]{40}\z') { throw "expected game_sha must be 40-hex, got: $C" }
         if ($D) {
           $matched = @($boundCheckouts | Where-Object { $_.role -ieq $D })
           if (-not $matched.Count) { throw "provenance receipt has no checkout binding for role '$D'" }
-          if ($matched[0].game_sha -cne $C) { throw "game_sha mismatch for role '$D': receipt has $($matched[0].game_sha), expected $C" }
-        } elseif ($doc.game_sha -cne $C) {
-          throw "game_sha mismatch: receipt has $($doc.game_sha), expected $C"
+          if ($matched[0].game_sha -cne $expectedSha) { throw "game_sha mismatch for role '$D': receipt has $($matched[0].game_sha), expected $expectedSha" }
+        } elseif ($doc.game_sha -cne $expectedSha) {
+          throw "game_sha mismatch: receipt has $($doc.game_sha), expected $expectedSha"
         }
       }
       Write-Output "provenance verified: tools_version=$($bundle.Version) game_sha=$($doc.game_sha) checkouts=$($boundCheckouts.Count) hashes=$($bundle.HashesSha)"
@@ -3844,7 +3851,8 @@ switch ($Action) {
     }
   }
   'checkout' {
-    if ($C -notmatch '\A[0-9a-f]{40}\z') { throw "a pin must be a full 40-character commit, got: $C" }
+    $C = Normalize-Hex40Sha $C
+    if ($C -cnotmatch '\A[0-9a-f]{40}\z') { throw "a pin must be a full 40-character commit, got: $C" }
     if ($B -notmatch '\A[A-Za-z0-9_-]{1,40}\z') { throw "checkout name not accepted: $B" }
     $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
@@ -3880,7 +3888,10 @@ switch ($Action) {
     # appends "<name> <pin> <repo>" to <attempt>\slots.txt. No checkouts.txt line: nothing per attempt to remove later.
     if ($PrepareSlot) {
       if ($B -cne 'codex' -or $C) { throw 'only a Codex slot can prepare its own pin' }
-    } elseif ($C -notmatch '\A[0-9a-f]{40}\z') { throw "a pin must be a full 40-character commit, got: $C" }
+    } else {
+      $C = Normalize-Hex40Sha $C
+      if ($C -cnotmatch '\A[0-9a-f]{40}\z') { throw "a pin must be a full 40-character commit, got: $C" }
+    }
     if ($B -notmatch '\A[A-Za-z0-9_-]{1,40}\z') { throw "checkout name not accepted: $B" }
     $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
