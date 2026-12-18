@@ -5,8 +5,9 @@ const GSRes := preload("res://ui/theme/glass_shell.gd")   # issue 1518: _importe
 const Weight := preload("res://fx/weapon_weight.gd")
 const WeaponMix := preload("res://audio/weapon_mix.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cues.json and ENGINE_RATES keep the old faction ids (stems)
-# The game plays the recordings in clips/ through cues.json. Keep legacy synth lists empty, including
-# on variants: otherwise a sound requested during prefetch can play a retired take.
+# The game plays the recordings in clips/ through cues.json. The code-synthesized takes (audio/synth/ and its
+# render_synth.js) are retired (RULEBOOK 8.5a, issue 4084): nothing here reads a cue's legacy "synth" list, and the
+# guard checks (gate3_check, wave_hi_mix_check, audio_check) keep those lists empty.
 # Panning comes from the ship's place on screen (3D players heard from the camera).
 
 const BUSES := {"weapons": 0.8, "impacts": 0.8, "explosions": 1.0, "ui": 1.0, "ambient": 0.25, "engines": 0.8}
@@ -31,7 +32,10 @@ const EXPLOSION_CUES := ["boom_s", "boom_m", "boom_l", "bass_drop"]
 
 var cues := {}
 var clips := {}            # clip key -> [AudioStream]
-var synth := {}            # cue -> [AudioStream]
+# Issue 4084: the synth takes are retired, so this is one shared, read-only empty table. It stays only because two guard
+# checks (wave_hi_mix_check, battle_sfx_cache_check) read it to prove no synth take can load; drop it with those reads.
+const NO_SYNTH := {}
+var synth: Dictionary = NO_SYNTH
 var last := {}             # cue -> time of last start
 var active: Array = []     # [{name, players, end, pri}]
 var by_cue := {}
@@ -64,8 +68,8 @@ var legacy := false
 # Issue 1217: main.gd's front-end sound node loads only the cues whose names start with this ("ui_"), and only their
 # clips, so the title and setup screens get their sounds without loading the battle's.
 var only := ""
-# Issue 1434 (W4): the title's decorative battle sets this before the node enters the tree. A silent node loads no cues,
-# clips or synth takes, never creates or writes an AudioServer bus (the shared sfx bus belongs to the title's UI sound and
+# Issue 1434 (W4): the title's decorative battle sets this before the node enters the tree. A silent node loads no cues
+# or clips, never creates or writes an AudioServer bus (the shared sfx bus belongs to the title's UI sound and
 # the real battle), and plays nothing. Before this the showcase loaded the whole bank (about 435 ms) and pushed the
 # shared bus from -21.42 to -5.25 dB at a 0.25 volume setting for a frame.
 var silent := false
@@ -82,19 +86,19 @@ var _quiet_until := 0.0
 # the late tail layers and the small death pitch variation are left out.
 const PASS_BY_CUE := {
 	"g": 0.17, "pri": 0, "max": 2, "gap": 0.12, "defer": 0.0, "bus": "weapons",
-	"salvo": null, "duck": 0.0, "spj": 0.08, "synth": [],
+	"salvo": null, "duck": 0.0, "spj": 0.08,
 	# Issue 1752 Gate 2: the mastered pass-by (evt_pass_by_slug), level-matched to the old whoosh
 	"layers": [{"s": "evt_pass_by_slug", "d": 0.0, "g": 1.322, "r": 1.0, "pj": null}],
 }
 const ACID_SIZZLE := {
 	"g": 0.14, "pri": 0, "max": 2, "gap": 0.45, "defer": 0.0, "bus": "impacts",
-	"salvo": null, "duck": 0.0, "spj": 0.08, "synth": [],
+	"salvo": null, "duck": 0.0, "spj": 0.08,
 	# Issue 3147 run 6: Ryan's pick (acid blend C, Dec 8 2026), level-matched to the old lasSear layer.
 	"layers": [{"s": "acid_sizzle_j1", "d": 0.0, "g": 0.625, "r": 1.0, "pj": 0.08}],
 }
 const SHIELD_SPUTTER := {
 	"g": 0.21, "pri": 1, "max": 2, "gap": 0.12, "defer": 0.0, "bus": "impacts",
-	"salvo": null, "duck": 0.0, "spj": 0.07, "synth": [],
+	"salvo": null, "duck": 0.0, "spj": 0.07,
 	# Issue 3147 run 4: Ryan's pick (shield_sputter r4 t2), level-matched to the old arc and patterShield pair.
 	"layers": [{"s": "shield_sputter_j1", "d": 0.0, "g": 0.688, "r": 1.0, "pj": 0.05}],
 }
@@ -124,7 +128,6 @@ func _ready() -> void:
 			_late = late
 	cues = catalog[0]
 	clips = catalog[1]
-	synth = catalog[2]
 	set_volume(vol)
 
 
@@ -133,7 +136,6 @@ static func _load_catalog(prefix: String, late: Array) -> Array:
 	_read_data()
 	var catalog_cues := _cue_data.duplicate()
 	var catalog_clips := {}
-	var catalog_synth := {}
 	var want := {}
 	if prefix != "":
 		for k in _cue_data:
@@ -156,14 +158,8 @@ static func _load_catalog(prefix: String, late: Array) -> Array:
 		var a := _load_takes("res://audio/clips/", _clip_index[k], "clips", k, late)
 		if not a.is_empty():
 			catalog_clips[k] = a
-	for k in catalog_cues:
-		var cue: Dictionary = catalog_cues[k]
-		catalog_synth[k] = _load_takes("res://audio/synth/", cue["synth"], "synth", k, late)
-		for variant in cue.get("variants", {}):
-			var vk: String = k + ":" + variant
-			catalog_synth[vk] = _load_takes("res://audio/synth/", cue["variants"][variant].get("synth", []), "synth", vk, late)
 	print("[sfx] %d cues, %d clip sets, loaded in %d ms" % [catalog_cues.size(), catalog_clips.size(), Time.get_ticks_msec() - t0])
-	return [catalog_cues, catalog_clips, catalog_synth]
+	return [catalog_cues, catalog_clips]
 
 
 # issue 2161 (Artoo on PR 2010): cues.json and clips/index.json are parsed once, by whichever of prefetch() and
@@ -220,14 +216,6 @@ static func prefetch() -> void:
 	for k in _clip_index:
 		for f in _clip_index[k]:
 			paths.append("res://audio/clips/" + str(f))
-	for k in _cue_data:
-		if not (_cue_data[k] is Dictionary):
-			continue
-		for f in _cue_data[k].get("synth", []):
-			paths.append("res://audio/synth/" + str(f))
-		for variant in _cue_data[k].get("variants", {}):
-			for f in _cue_data[k]["variants"][variant].get("synth", []):
-				paths.append("res://audio/synth/" + str(f))
 	for p in paths:
 		if _pending.has(p) or ResourceLoader.has_cached(p) or not GSRes._imported_ok(p):
 			continue
@@ -245,7 +233,7 @@ static func prefetch_ready() -> bool:
 
 # Artoo on PR 1445: a clip still being read on a worker when this sound starts is never waited for. It joins its set
 # once the read is done (_process looks each frame); until then that set plays the takes it has, or stays quiet.
-var _late: Array = []   # [path, "clips" or "synth", key]
+var _late: Array = []   # [path, "clips", key]: every late take joins a clip set (issue 4084 retired the synth sets)
 
 
 func _collect_late() -> void:
@@ -258,10 +246,9 @@ func _collect_late() -> void:
 		var s := _load(p)   # read by now: collected at once
 		if s == null:
 			continue
-		var d: Dictionary = clips if e[1] == "clips" else synth
-		if not d.has(e[2]):
-			d[e[2]] = []
-		(d[e[2]] as Array).append(s)
+		if not clips.has(e[2]):
+			clips[e[2]] = []
+		(clips[e[2]] as Array).append(s)
 	var changed := keep.size() != _late.size()
 	_late = keep
 	if changed and not _late_beds.is_empty():
@@ -495,8 +482,6 @@ func _layers(name: String, cue: Dictionary, variant := "", take := -1) -> Array:
 		if bool(vd.get("replace", false)):
 			return vl
 	var out: Array = []
-	var sampled := false
-	var sl = null
 	var base := name.split(":")[0]
 	for L in cue["layers"]:
 		if L.has("s"):
@@ -518,22 +503,6 @@ func _layers(name: String, cue: Dictionary, variant := "", take := -1) -> Array:
 			if L.has("end_rate"):
 				layer["end_rate"] = L["end_rate"]
 			out.append(layer)
-			sampled = true
-		elif L.has("syn"):
-			sl = L
-	if not sampled or sl != null:
-		var layer := {"g": float(sl["g"]) if sampled else 1.0, "r": 1.0, "d": 0.0, "pj": 0.0 if legacy else float(cue["pj"])}
-		if take >= 0:
-			var files: Array = cue.get("synth", [])
-			if not files.is_empty():
-				if not _take_layer(files, "res://audio/synth/", take, layer):
-					return []
-				out.append(layer)
-		else:
-			var sy: Array = synth.get(name, [])
-			if not sy.is_empty():
-				layer["st"] = _pick(sy, name)
-				out.append(layer)
 	out.append_array(vl)
 	return out
 

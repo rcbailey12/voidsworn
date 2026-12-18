@@ -10,7 +10,7 @@ extends RefCounted
 # (HD1). The ceiling only binds above 2376 lines, the floor below 648.
 # The player's UI scale (R2) multiplies the window law. The Settings screen offers it (issue 546, ui_spec.md 4.4);
 # main.gd copies settings["ui_scale"] here when settings are applied, and a missing key reads as 1.0.
-# Users: hud.gd (s), title.gd (s), campaign_ui.gd (px, which map3d.gd's labels read), campaign_fallback_ui.gd,
+# Users: hud.gd (s), title.gd (s), campaign_ui.gd (px, which map3d.gd's labels read),
 # career_screen.gd, rename_dialog.gd, load_screen.gd. A new screen calls k_for(), never its own clamp.
 
 const DESIGN_HEIGHT := 1080.0

@@ -122,6 +122,7 @@ headless|rules/test/arrival_preview_test.gd|-|-|issue 1289: the rules name the r
 headless|rules/test/totality_1423_check.gd|-|-|issue 1423: Eclipse Totality loadout, FS-2 price ladder, shipyard unlock and generated enemy fleets
 headless|rules/test/safety/ruled_numbers_test.gd|-|-|issue 979: 15 independent rules values with FINDINGS references, no browser fixtures; also run by the rules safety net
 headless|rules/test/effect_caps_test.gd|-|res://rules/test/effect_caps_cases.json|effect cap sums and derives match the saved cases
+headless|rules/test/derive_parity_4084_test.gd|-|-|issue 4084: rules.gd and campaign.gd derive() agree over every hull against every Mark, module, perk, Aspect, relic, admiral and Mastery, protocol at each rarity and eaten core, rotated and saturated combinations, 3000 seeded ships and the shared helpers, with a reviewed ALLOWED baseline (empty) and a planted-divergence self-test
 headless|rules/test/map_trial_test.gd|-|-|issues 1050 and 1160: compare every map-trial encounter with saved results and the approved fleet pin
 headless|rules/test/shield_pool_test.gd|-|res://rules/test/shield_pool_cases.json|R246 shield pool (issue 371): replay saved results for every shielded hull and for scripted hits and turns
 headless|rules/test/ion_pulse_ai_test.gd|-|-|issue 1447: when the enemy AI fires the ion pulse (real pools, after moving, log count); twin of contrib/opus/tools/ion_pulse_ai_tests.js

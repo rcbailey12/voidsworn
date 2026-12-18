@@ -699,16 +699,17 @@ func _run() -> void:
 		prev = pick
 	_ok(repeats == 0, "a cue never plays the same take twice in a row (RULEBOOK 8.4)")
 	print("AUDIO FAMILIES " + ", ".join(CUE_FAMILIES.keys().map(func(f): return "%s=%d" % [f, CUE_FAMILIES[f].size()])))
+	# Issue 4084: the retired synth folder stays deleted, so no code-made take can come back through a cue list
+	_ok(not DirAccess.dir_exists_absolute("res://audio/synth"), "the retired audio/synth folder stays deleted")
 	for name in s.cues:
 		var c: Dictionary = s.cues[name]
 		_ok(AudioServer.get_bus_index(c.bus) >= 0, name + " bus exists")
 		_ok(not s._layers(name, c).is_empty(), name + " has playable layers")
-		for f in c.synth:
-			_ok(FileAccess.file_exists("res://audio/synth/" + f), name + " synth exists: " + f)
+		# Issue 4084 (RULEBOOK 8.5a): the code-synthesized takes are retired, so no cue or variant may list one
+		_ok((c.get("synth", []) as Array).is_empty(), name + " lists no retired synth take")
 		for variant in c.get("variants", {}):
 			var vc: Dictionary = c.variants[variant]
-			for f in vc.get("synth", []):
-				_ok(FileAccess.file_exists("res://audio/synth/" + f), name + " variant synth exists")
+			_ok((vc.get("synth", []) as Array).is_empty(), name + " " + variant + " lists no retired synth take")
 			if bool(vc.get("replace", false)):
 				# issue 1238: a replace variant is the faction's whole sound, none of the base cue's clips under it
 				var base_clips := {}
