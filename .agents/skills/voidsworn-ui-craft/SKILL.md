@@ -1,0 +1,123 @@
+---
+name: voidsworn-ui-craft
+description: Game-UI craft and anti-slop pass for Voidsworn's Godot screens. Use when building or reviewing a screen, HUD, modal, button label or UI tween, and before opening a UI pull request.
+---
+
+# Voidsworn UI craft
+
+The craft lens on top of the Tier 3 kit (`godot/ui/theme/t3_kit.gd`, preloaded as `Kit`). The rules it serves win over
+it: RULEBOOK section 9 (`.claude/rules/godot-ui.md`), `docs/playbooks/screens.md` and `docs/RYANS_BAR.md` line 15. It
+polishes inside a picked design: a new layout, frame or look goes to Ryan as two or three options first (9.10).
+
+**The decision test** (Ryan, issue 4030): "Does the information presented give the user a meaningful ability to change or
+update their decision, or is it just there for the sake of being there?" Name the screen's decision in one sentence
+(screens.md step 1) and hold every element to it. What fails the test is **slop**: the machine-made look Ryan named in
+9.2 and screens.md section 1 (too many colours and glows, everything in a box, uneven type and spacing).
+
+## Verbs and affordance
+
+- **The label is the verb.** A button names what the press does to what, in the game's own figures: `Fire 3 guns`,
+  `Move and fire`, `Repair +165 hull · 83 cr`, `Buy & fit on <ship>`, a price button that names the purse paying. The
+  label follows the plan as it changes. A dialog's buttons repeat the verbs its head offers (`Strip wreck`, `Keep in
+  hold`), so the choice reads from the buttons alone. screens.md's `Kit.go` (Confirm plan) names the commit button's role;
+  its words can still say what the commit plays. Relabel only screens inside your job's Deliver to.
+- **The primary sits where the eye already is**: at the foot of the card or deck that holds the decision (issue 4030 put
+  the plan's commit at the bottom of the orders deck), and Back left, primary right on start pages and action bars
+  (9.15). One primary per screen: `Kit.primary`, or `Kit.go` for the filled go action; every other order is `Kit.button`.
+- **A control looks pressable; a readout never does.** Every control wears kit command art with its hover, pressed, focus
+  and disabled states (`Kit.button`, `primary`, `go`, `value`, `wire_pick`, `key_hint`; a drawn control uses
+  `Kit.cmd_box`). Readouts sit as bare type or in a `Kit.recess` trough, with no rim, chevron or hover change. An order
+  that cannot be given now stays in place, muted, with its cooldown where it applies.
+- **One gesture, one meaning, on every screen.** A second click on what you just picked commits it (the planned hex or a
+  picked enemy, 9.17a); a double-click on a map stop flies there (R424); on menus and dialogs Enter presses the focused
+  control (9.16, `front_end_test.gd`), and Enter plays the primary only on a screen that binds it, as battle does for the
+  commit; Esc steps back one layer (the pinned card closes before the plan clears, issue 4054). An order's key and its
+  click do the same thing, and the key shows as a keycap pill beside its words (`Kit.keycap`, `Kit.key_hint`). The game
+  is mouse and keyboard only (9.16).
+
+## Say less, show more
+
+- **One fact, one place.** When a picture already carries a state, the words and figures that repeat it go: issue 4030
+  hid the weapon strip while the target card is pinned, and moved raw armour and evasion to hover because hit % and
+  damage already bake them in. The rest is one hover or key away, and the PR lists every moved item and its route (9.3).
+- **Type and space carry structure; a frame marks a control.** Strip bordered boxes first and bring a frame back only
+  where a discrete control needs one (Tier 3 check 4). Frames sit one deep: a card never holds a card. Depth comes from
+  the kit's baked bevels and recessed wells (R570, "never flat"), so a screen adds no shadows, glows or borders of its own.
+- **An icon carries meaning a word cannot fit** (an arc glyph, the Brace shield glyph, a section on the silhouette), drawn
+  at `Kit.ICON_STROKE`. A heading stands on its type alone.
+- **Copy is plain game words.** A live action panel holds the status line and the action; teaching lives in How to play,
+  Help and hovers. Write short sentences in sentence case, every figure read from its authoritative source
+  (`godot/rules` for game figures, the saved profile for Career totals), never recomputed in the UI. Cut hype and
+  filler (`unleash`, `seamless`, `epic`, `Let's`), exclamation marks, and a second sentence that restates the first.
+  Big Shoulders Display is for names in capitals only, never a sentence (screens.md section 2).
+- **Colour by meaning, through `Kit.colour`.** `act` (ember) marks the next action and what it acts on, with one ember
+  primary per screen; `danger` is low hull and losses; `hunter` is the Hunter only; `shield` is shields only; `progress`
+  is unlock progress. Everything else is the three text strengths (`text`, `text_quiet`, `text_dim`) on the kit's
+  gunmetal. In battle, faction colour stays off names, plates, bars and panels (9.6).
+- **Edges line up at every scale.** Equal outer margins, one left edge per column, figures right-aligned in the figure
+  face (`GS.num()`, Azeret Mono), sizes from the screen's one type scale, nothing read under 17 px or 4.5 to 1 (9.4). At
+  Normal (1.0) and Larger (1.3) UI scale on 1920x1080 nothing clips, overflows the window, overlaps or ends in dots: a
+  label wraps inside its container and never widens it (`orders_kit.gd` `wrap_safe`), a name in a narrow tile steps down
+  a size before it breaks mid-word (`fit_words`), and a layout fits 831 design px tall (9.15).
+
+## Motion: a mechanical detent
+
+- **Use the kit's motion, one call each**: `Kit.enter`, `Kit.leave`, `Kit.wire_press`, `Kit.readout`, `Kit.scar_bar`,
+  `Kit.calibrate`. Timings live in the kit's motion table (the top of `t3_kit.gd`), never in a screen, and every call is
+  instant under Reduce Motion (Tier 3 check 1, 9.8). A screen that needs new motion adds it to the kit and to
+  `godot/ui/theme/test/t3_kit_check.gd` in the same PR.
+- **The feel the table holds** (judge any motion by it): an enter drops into a detent in about 0.125 s, ease in to the
+  stop and ease out on a 1 px settle, with one 0.18 s ember scan; a leave is a 0.09 s shutter, ease in so it snaps shut,
+  quicker than the enter; a press holds its recessed well for 0.07 s so a quick tap still reads. Hover, press and focus
+  change on the input's own frame through the theme states. The node is opaque and takes input from its first frame.
+- **Every tween is interruptible.** Keep its handle (a member, or a meta key as `t3_kit.gd` `_kill` does) and kill the
+  old tween before starting the next on that node, so a fast second click or hover restarts cleanly from where it is.
+- **A tween dies with its node.** Create it from the node it animates (`node.create_tween()` binds it there); a tween made
+  from the tree gets `.bind_node(node)`. A freed node then leaves no running tween and no warning.
+- **Motion answers an input or a state change, then stops.** A resting screen is still: no idle bob, pulse or loop, no
+  soft slide or fade (Tier 3 check 1), and nothing that holds input until it finishes.
+
+## Pre-PR audit and polish
+
+Run these steps on every UI change, in order. Done when every touched state is graded at both scales, no in-scope P0
+or P1 is open, the checks pass with no `SCRIPT ERROR`, and the pictures you graded are linked in the PR.
+
+1. **Decision.** Write the screen's decision in one sentence and rank every finding against it.
+2. **Walk.** Grade every state the change touches (plain, busy, hover, pinned, disabled, damaged, the longest name, the
+   largest fleet) at Normal and Larger:
+   - **P0, blocking**: the next action hidden, unlabelled or unreachable; an order whose key and click differ; clipping,
+     overflow, dots, or an overlap of panels, tips or the picked target; text under 17 px or 4.5 to 1; a readout that
+     looks pressable or a control that looks inert; motion that runs under Reduce Motion or holds input.
+   - **P1, high**: a vague verb; one fact in two places; ember off the next action, or two primaries; a colour outside
+     its meaning; a frame inside a frame; a transition that fights a second click or keeps the player waiting.
+   - **P2, medium**: uneven margins or edges; figures not right-aligned in the figure face; a size off the screen's
+     scale or a stray weight; a decorative icon; a noisy secondary label.
+   - **P3, polish**: hover and press clarity; a crisp focus ring on every focusable control (`UiF2.focus_box`, built
+     into the kit buttons); keycaps on one line; balanced space.
+3. **Fix** inside your job's Deliver to only; a read-only brief fixes nothing (RULEBOOK 2.12). Fix every in-scope P0 and
+   P1 in this PR, fix the in-scope P2 and P3 items, and list the rest in the PR body. A P0 or P1 outside your scope goes
+   to the Board as a blocker, not into your diff.
+4. **Checks.** Run the screen's headless check and confirm it covers Normal (1.0) and Larger (1.3) at 1920x1080; add the
+   Larger case where it is missing and the check file is inside your Deliver to, or report the gap to the Board. Run
+   Godot on a private profile, never Ryan's own (`docs/playbooks/pc.md`; `tools/pc/tmo.bat` for an ad hoc launch), and
+   read the log for `SCRIPT ERROR`: exit code 0 proves nothing (godot-verify). Also run
+   `contrib/opus/tools/ui_spec_tests.js` (the 17 px floor on every size literal).
+
+   | Screen | Check: `godot --headless --path godot --script res://<path>` |
+   | --- | --- |
+   | Title, Settings, start pages | `ui/test/front_end_test.gd` |
+   | Battle HUD | `ui/battle/test/h5_h6b_hud_check.gd`, `wave2a_hud_check.gd`, `ledger_readability_test.gd` |
+   | Admiral desk | `ui/campaign/test/desk_ad4_3891_check.gd`, `desk_wave2_check.gd` |
+   | Campaign map | `ui/campaign/test/map_wave2_check.gd`, `campaign_map_d2_3809_check.gd` |
+   | Shipyard | `ui/campaign/test/shipyard_wave2_check.gd` |
+   | Debrief, Progression, Lineage, Career, Help | `ui/campaign/test/debrief_ledger_test.gd`, `ui_overflow_3005_check.gd` |
+   | Event modals | `ui/campaign/test/event_modal_readability_3597_test.gd` |
+   | The kit, and craft across screens | `ui/theme/test/t3_kit_check.gd`, `ui/test/ui_craft_4054_check.gd` |
+
+5. **Pictures.** Capture before and after of every touched state at 1080 (screens.md step 6 adds 1440) with the screen's
+   shots script (`front_end_shots.gd`, `map_d2_shots.gd`, a check's `--shots DIR`) or the look bench. Quick captures wait
+   for green checks on the pushed head (RULEBOOK 3.12, the screenshot-verdict skill). Open every frame at full size and
+   grade it with the step 2 list: a headless pass alone never clears a UI change.
+6. **PR body.** The decision sentence, what each P level found and fixed, every moved item with its route (9.3), the
+   checks run with their scales, the pictures (one per item with its code name, no taller than 720 px, plus full-size
+   crops, R556), and a PASS or FAIL line for each `docs/RYANS_BAR.md` item that applies (line 15 on every screen).
