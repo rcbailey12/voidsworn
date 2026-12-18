@@ -1,11 +1,14 @@
 'use strict';
 // Issue 4084 (Tech Debt Wave 1B): battle.gd, main.gd and map3d.gd guard about 110 duck-typed calls with
 // X.has_method("m"). When m is renamed or deleted, the guard turns false and the feature goes quiet with no error.
-// This standing lint fails unless every has_method target in those three files names a function that some script under
-// godot/ defines (`func m(` or `static func m(`, outside comments).
-// Known probes for functions that were never written sit in BASELINE, keyed "file|method", each with its reason. A new
-// unresolved target fails, a has_method with a non-literal argument fails (it cannot be checked), and a BASELINE entry
-// whose function now exists fails as stale, so the list only shrinks.
+// This standing lint fails unless every has_method target in those three files names a function that some game script
+// under godot/ defines (`func m(` or `static func m(`, outside comments). Scripts in test/ folders do not count: a function
+// only a test defines would hide a rename in the game.
+// A call is found with any spacing before its "(" and its argument read to the matching ")", so nested parentheses
+// never hide one. The argument must be one string literal ("m", 'm', &"m", r"m"); anything else fails, since it cannot
+// be checked. Known probes for functions that were never written sit in BASELINE, keyed "file|method", each with its
+// reason. A new unresolved target fails, and a BASELINE entry whose function now exists fails as stale, so the list only
+// shrinks.
 //   node contrib/opus/tools/has_method_4084_tests.js
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -47,13 +50,66 @@ function funcDefs(text) {
   return [...code(text).matchAll(/^[ \t]*(?:static[ \t]+)?func[ \t]+([A-Za-z_][A-Za-z_0-9]*)[ \t]*\(/gm)].map(m => m[1]);
 }
 
+// A script inside a test/ folder: its functions do not count as the game's.
+const isTestScript = rel => rel.split('/').some(part => part === 'test' || part === 'tests');
+
+// scripts: Map(repo-relative path -> text). The function names the game scripts define.
+function gameDefs(scripts) {
+  const defs = new Set();
+  for (const [rel, text] of scripts) if (!isTestScript(rel)) for (const name of funcDefs(text)) defs.add(name);
+  return defs;
+}
+
+// The text between the "(" at body[open] and its matching ")", skipping strings; null when it never closes.
+function argsAt(body, open) {
+  let depth = 0;
+  let quote = null;
+  for (let i = open; i < body.length; i++) {
+    const ch = body[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '(') {
+      depth++;
+    } else if (ch === ')' && --depth === 0) {
+      return body.slice(open + 1, i);
+    }
+  }
+  return null;
+}
+
+// The body with every string's contents blanked (same length, newlines kept), so a call is never found inside a string.
+function maskStrings(body) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (quote) {
+      if (ch === '\\' && i + 1 < body.length) { out += body[i + 1] === '\n' ? ' \n' : '  '; i++; continue; }
+      if (ch === quote) { quote = null; out += ch; continue; }
+      out += ch === '\n' ? '\n' : ' ';
+    } else {
+      if (ch === '"' || ch === "'") quote = ch;
+      out += ch;
+    }
+  }
+  return out;
+}
+
+// One string literal naming a method: "m", 'm', &"m" (StringName), r"m" (raw), or their triple-quoted forms.
+const LITERAL = /^&?r?("""|'''|"|')([A-Za-z_][A-Za-z_0-9]*)\1$/;
+
 // Every has_method call in a script: { line, target } with target null when the argument is not a string literal.
 function hasMethodCalls(text) {
   const body = code(text);
   const calls = [];
-  for (const m of body.matchAll(/\bhas_method\(\s*([^()]*?)\s*\)/g)) {
-    const literal = /^&?(["'])([A-Za-z_][A-Za-z_0-9]*)\1$/.exec(m[1]);
-    calls.push({ line: body.slice(0, m.index).split('\n').length, target: literal ? literal[2] : null, arg: m[1] });
+  for (const m of maskStrings(body).matchAll(/\bhas_method\s*\(/g)) {
+    const args = argsAt(body, m.index + m[0].length - 1);
+    const arg = args === null ? '(never closed)' : args.trim();
+    const literal = args === null ? null : LITERAL.exec(arg);
+    calls.push({ line: body.slice(0, m.index).split('\n').length, target: literal ? literal[2] : null, arg });
   }
   return calls;
 }
@@ -83,8 +139,8 @@ function checkTargets(sources, defs, baseline = {}) {
 function report(result, baseline = {}) {
   const lines = [];
   for (const u of result.unresolved) {
-    lines.push(`FAIL ${u.file}:${u.line} has_method("${u.target}") names no function in godot/ (renamed or deleted?); ` +
-      'fix the name, or add a reviewed BASELINE entry with its reason');
+    lines.push(`FAIL ${u.file}:${u.line} has_method("${u.target}") names no function in a game script under godot/ ` +
+      '(renamed, deleted or defined only in a test?); fix the name, or add a reviewed BASELINE entry with its reason');
   }
   for (const n of result.nonLiteral) {
     lines.push(`FAIL ${n.file}:${n.line} has_method(${n.arg}) is not a string literal, so this lint cannot check it`);
@@ -143,6 +199,36 @@ function report(result, baseline = {}) {
   assert.deepEqual(landed.stale, ['godot/scenes/battle/battle.gd|tables']);
   assert.match(report(landed, base)[0], /BASELINE "godot\/scenes\/battle\/battle\.gd\|tables" is stale/);
 }
+{
+  // review round 1 (issue 4084): spacing before "(", raw literals and nested parentheses must not slip past
+  const main = text => new Map([['godot/main/main.gd', text]]);
+  const defs = new Set(['fire_volley']);
+  const spaced = checkTargets(main('func f():\n\tif foo.has_method ("does_not_exist_xyz"): pass\n\tif foo.has_method\t(\n\t\t"fire_volley"\n\t): pass'), defs);
+  assert.deepEqual(spaced.unresolved.map(u => `${u.line}:${u.target}`), ['2:does_not_exist_xyz']);
+  assert.equal(spaced.calls, 2);
+  const raw = checkTargets(main("func f():\n\tif a.has_method(r\"fire_volley\"): pass\n\tif b.has_method(r'gone_xyz'): pass\n\tif c.has_method(&'fire_volley'): pass"), defs);
+  assert.deepEqual(raw.unresolved.map(u => `${u.line}:${u.target}`), ['3:gone_xyz']);
+  assert.equal(raw.nonLiteral.length, 0);
+  const nested = checkTargets(main('func f():\n\tif self.has_method(get_name()): pass\n\tif x.has_method(("fire_volley")): pass\n\tif y.has_method(str("a", ("b"))): pass'), defs);
+  assert.deepEqual(nested.nonLiteral.map(n => `${n.line}:${n.arg}`), ['2:get_name()', '3:("fire_volley")', '4:str("a", ("b"))']);
+  assert.match(report(nested)[0], /has_method\(get_name\(\)\) is not a string literal/);
+  const open = checkTargets(main('func f():\n\tif x.has_method("fire_volley"'), defs);
+  assert.deepEqual(open.nonLiteral.map(n => n.arg), ['(never closed)']);
+  // a call spelled inside a string is not a call, and a ")" inside the argument's string does not end it early
+  const quoted = checkTargets(main('func f():\n\tprint("x.has_method(\\"ghost\\") is how")\n\tif x.has_method("fire_volley") and y.has_method(str(")", "z")): pass'), defs);
+  assert.equal(quoted.calls, 2);
+  assert.deepEqual(quoted.unresolved, []);
+  assert.deepEqual(quoted.nonLiteral.map(n => n.arg), ['str(")", "z")']);
+  // a function only a test script defines does not count as the game's
+  const scripts = new Map([
+    ['godot/fx/fx.gd', 'func fire_volley():\n\tpass'],
+    ['godot/fx/test/fx_check.gd', 'func only_in_test():\n\tpass'],
+    ['godot/rules/tests/x.gd', 'func also_test():\n\tpass'],
+  ]);
+  assert.deepEqual([...gameDefs(scripts)], ['fire_volley']);
+  const masked = checkTargets(main('func f():\n\tif x.has_method("only_in_test"): pass'), gameDefs(scripts));
+  assert.deepEqual(masked.unresolved.map(u => u.target), ['only_in_test']);
+}
 
 // ---------------------------------------------------------------- the real scripts
 function walk(dir, out = []) {
@@ -158,9 +244,10 @@ for (const [key, why] of Object.entries(BASELINE)) {
   assert.ok(SOURCES.includes(key.split('|')[0]), `BASELINE "${key}" names a file this lint does not scan`);
   assert.ok(typeof why === 'string' && why.trim().length >= 20, `BASELINE "${key}" needs a real reason`);
 }
-const defs = new Set();
-const scripts = walk(path.join(ROOT, 'godot'));
-for (const file of scripts) for (const name of funcDefs(fs.readFileSync(file, 'utf8'))) defs.add(name);
+const scripts = new Map(walk(path.join(ROOT, 'godot')).map(file =>
+  [path.relative(ROOT, file).split(path.sep).join('/'), fs.readFileSync(file, 'utf8')]));
+const defs = gameDefs(scripts);
+const testScripts = [...scripts.keys()].filter(isTestScript).length;
 const sources = new Map(SOURCES.map(rel => [rel, fs.readFileSync(path.join(ROOT, rel), 'utf8')]));
 const result = checkTargets(sources, defs, BASELINE);
 assert.ok(result.calls > 50, `expected the three files to hold their has_method guards (found ${result.calls})`);
@@ -170,7 +257,8 @@ if (failures.length) {
   process.exitCode = 1;
 } else {
   console.log(`PASS has_method_4084: ${result.calls} has_method calls (${result.targets} targets) in ${SOURCES.length} files ` +
-    `resolve against ${defs.size} functions in ${scripts.length} scripts; ${result.baselined} reviewed probes baselined`);
+    `resolve against ${defs.size} functions in ${scripts.size - testScripts} game scripts (${testScripts} test scripts ` +
+    `not counted); ${result.baselined} reviewed probes baselined`);
 }
 
-module.exports = { checkTargets, funcDefs, hasMethodCalls };
+module.exports = { checkTargets, funcDefs, gameDefs, hasMethodCalls };

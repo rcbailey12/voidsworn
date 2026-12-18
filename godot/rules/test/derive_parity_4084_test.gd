@@ -1,27 +1,39 @@
 # Issue 4084 (Tech Debt Wave 1B): derive() parity sweep. rules.gd (the battle) and campaign.gd (the run) each keep their
 # own derive(): a ship's hull, shields, armour, speed, guns and summed effects from its hull, Mark, modules, captain perks,
-# the flagship Aspect, relics, the admiral (and capstone Mastery I), protocols (boons) at each rarity and an eaten core.
+# the flagship Aspect, relics, the admiral (and capstone Mastery), protocols (boons) at each rarity and an eaten core.
 # Wave 3 plans to merge them into one rules/derive.gd; this check is the ground truth for that merge.
 #   godot --headless --path godot --script res://rules/test/derive_parity_4084_test.gd
-# It compares C.derive and R.derive field by field on the same run and ship, over:
-#   A. every hull against every single input: Mark 1 to 3 and a missing Mark; each module; each perk; each Aspect on the
+# It compares C.derive and R.derive field by field on the same run and ship. Its coverage is deterministic:
+#   A. one input at a time, on every hull: Mark 1 to 3 and a missing Mark; each module; each perk; each Aspect on the
 #      flagship and on another ship; each relic; each admiral at Mastery 0, I and III; each protocol at each rarity; each
-#      eaten core and a core with no CORE_EAT_FX row
-#   B. every hull x protocol x rarity, each with two modules, two perks, an Aspect, two relics, an admiral and Mastery
-#      level, a Mark, a second protocol and an eaten core rotated through their lists
-#   C. every hull x rarity x Aspect with every module, perk, relic and protocol at once (every FX_CAPS cap binds)
-#   D. 3000 seeded random ships and runs (RandomNumberGenerator seed 4084)
+#      eaten core and a core with no CORE_EAT_FX row. So every hull meets every module, perk, Aspect, protocol x rarity, ...
+#   P. pairs inside the families a ship or run holds more than one of: every pair of modules, of perks and of relics on
+#      every hull (136 + 91 + 276 pairs on 52 hulls), and every pair of two different protocols at any two rarities (17296
+#      pairs, the hull turning with the pair)
+#   B. pairwise: one row per hull x protocol x rarity (52 x 188), each also carrying a Mark, module, perk, Aspect (on or
+#      off the flagship), relic, admiral, Mastery level and eaten core, spread so that any two values from any two of those
+#      ten families meet in at least one row (45 family pairs, 40242 value pairs today). The run counts the pairs that met
+#      and fails if one is missing. Each row adds a second module, perk, relic and protocol for depth.
+#   C. every hull x rarity x Aspect with every module, perk, relic and protocol at once, one copy of each; the run reports
+#      how many FX_CAPS caps the summed effects reach there: 29 of 76 on main 0e1414b25, 11 of them passed so the cap
+#      changes the value. The other 47 are not reached by one copy of everything, so stacked copies are needed to test them
+#   D. 3000 seeded random ships and runs (RandomNumberGenerator seed 4084): up to 4 modules, 3 perks, 6 relics, 8 protocols
 #   E. the helpers derive stands on: protocol effects (boon_fx against the BOON_FX table) for every protocol and rarity,
 #      fleetFxList, runFx, coreEatFx, factionOfTpl, wName, nameWeapons, mkWeapon and lockerSpeed
-# Equality is JSM.canon, the form the saved battle and campaign records hash, so 2 and 2.0 are equal; the run prints, for
-# information only, which fields and fx keys differ only as int against float (rules.gd keeps ints that campaign.gd makes floats).
+# Why not every combination: one value per family alone is 52 x 4 x 17 x 14 x 12 x 24 x 24 x 4 x 188 x 8, about 2 x 10^12
+# ships, before sets of modules, perks, relics and protocols. derive() sums each input's effects and caps the sums, so a
+# divergence comes from one input (A), from two inputs meeting (P, B) or from the caps under load (C); D samples deeper
+# mixes. The whole check runs in about 19 s on Ryan's PC and must stay under 45 s (it prints its time by section).
+# Equality is strict: the same keys on both sides (a key holding null on one side only is a difference), the same type and
+# the same value, all the way down. The one reviewed exception is INT_FLOAT_ALLOWED below.
 # ALLOWED is the reviewed baseline of intentional divergences, keyed "<input>|<field>" with a reason each. It is empty:
 # the sweep found no divergence on main 0e1414b25. A divergence it does not cover fails, an entry that no case needs
 # fails as stale, and a case whose divergence an entry covers must agree again once that input is taken out, so an entry
-# can never hide a second, unreviewed difference. A self-test plants a divergence first and fails the run if the sweep
-# misses it.
+# can never hide a second, unreviewed difference. A hull cannot be taken out of a case, so a hull:<id> entry is checked
+# against the bare hull instead: the field must differ there too, along the same paths. A self-test plants divergences
+# first and fails the run if the sweep misses one.
 extends SceneTree
-@warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "unused_variable", "return_value_discarded")
+@warning_ignore_start("inference_on_variant", "untyped_declaration", "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "unused_variable", "return_value_discarded", "integer_division")
 const RulesScript = preload("res://rules/rules.gd")
 const CampaignScript = preload("res://campaign/campaign.gd")
 const JSM = preload("res://rules/jsm.gd")
@@ -31,41 +43,120 @@ const RANDOM_CASES := 3000
 # aspect:<id> (on the flagship), aspect_off:<id>, relic:<id>, adm:<id>:m<0 to 3>, boon:<id>:<rarity>, core:<id>;
 # a helper row's input is its label, helper:<name>:<argument>. Fields are derive()'s keys (maxHp, shMax, fx, weapons, ...).
 const ALLOWED := {}
+# Reviewed int against float: rules.gd boon_fx() writes these protocol effects as GDScript int literals; campaign.gd reads
+# the same protocols from campaign_tables.json BOON_FX (JSON numbers are floats) and its sumFx casts to float. A key some
+# float source also feeds (a module, another protocol) sums to a float in both, so the gap shows only where these protocols
+# are its sole source. Here, and only here, an int in rules.gd against a float of the same value in campaign.gd passes;
+# the other direction, another value or any other path fails. Paths are "fx.<key>", in derive()'s fx and in every helper
+# that returns effects. An entry no case needs fails as stale.
+const INT_FLOAT_ALLOWED := {
+	"fx.bastion": "d_bastion writes bastion 1 as an int literal in rules.gd boon_fx()",
+	"fx.broodTithe": "h_brood writes broodTithe 1 as an int literal in rules.gd boon_fx()",
+	"fx.chainBoom": "L_ember writes chainBoom 40 as an int literal in rules.gd boon_fx() (e_chain's jsround is a float)",
+	"fx.chainFire": "e_chain writes chainFire 1 or 0 as an int literal in rules.gd boon_fx()",
+	"fx.critSys": "a_crit writes critSys 1 as an int literal in rules.gd boon_fx()",
+	"fx.endless": "L_hunger writes endless 1 as an int literal in rules.gd boon_fx()",
+	"fx.ev": "r_burn writes ev 10, 6 or 0 as an int literal in rules.gd boon_fx() (s_ev's jsround is a float)",
+	"fx.fireDmg": "d_inferno writes fireDmg 4 as an int literal in rules.gd boon_fx() (e_kindle's jsround is a float)",
+	"fx.fireLong": "d_inferno writes fireLong 1 as an int literal in rules.gd boon_fx()",
+	"fx.hangar": "h_hatch and L_hunger write hangar 1 and 2 as int literals in rules.gd boon_fx()",
+	"fx.ionLance": "d_ionlance writes ionLance 1 as an int literal in rules.gd boon_fx()",
+	"fx.lanceRange": "a_long writes lanceRange 1 or 0 as an int literal in rules.gd boon_fx()",
+	"fx.lanceSure": "L_star writes lanceSure 1 as an int literal in rules.gd boon_fx()",
+	"fx.lastStand": "L_iron writes lastStand 1 as an int literal in rules.gd boon_fx()",
+	"fx.lineEv": "i_line writes lineEv 5 or 0 as an int literal in rules.gd boon_fx()",
+	"fx.momCrit": "d_hunter writes momCrit 25 as an int literal in rules.gd boon_fx()",
+	"fx.pyre": "e_hunt writes pyre 1 as an int literal in rules.gd boon_fx()",
+	"fx.ramGuard": "d_jugg and L_rook write ramGuard 1 as an int literal in rules.gd boon_fx() (r_prow's 0.5 is a float)",
+	"fx.spareWings": "h_hatch writes spareWings 2, 1 or 0 as an int literal in rules.gd boon_fx()",
+	"fx.speed": "r_burn writes speed 2 or 1 as an int literal in rules.gd boon_fx()",
+	"fx.stormRegen": "L_storm writes stormRegen 1 as an int literal in rules.gd boon_fx() (s_regen's is a float)",
+	"fx.torpCd": "e_reload writes torpCd 1 as an int literal in rules.gd boon_fx()",
+	"fx.torpPct": "e_reload writes torpPct 0 as an int literal below rarity 1.5 in rules.gd boon_fx() (e_war's is a float)",
+	"fx.wallBrace": "i_wall writes wallBrace 1 as an int literal in rules.gd boon_fx()",
+}
+# Section B: each family's value in a row is (hull index + _mix(row, salt)) % family size. The salts were searched so that
+# every pair of values meets; the run counts the pairs again, so a table change that breaks the cover fails loudly (raise
+# the failing family's salt until it passes).
+const B_FAMILIES := ["hull", "boon", "mk", "mod", "perk", "aspect", "relic", "adm", "mastery", "core"]
+const B_SALTS := {"mk": 1, "mod": 2, "perk": 3, "aspect": 4, "relic": 5, "adm": 6, "mastery": 7, "core": 8,
+	"mod2": 9, "perk2": 10, "relic2": 11, "boon2": 12}
 
 var R
 var C
 var allowed: Dictionary = ALLOWED.duplicate()
 var used := {}            # allowlist key -> cases it explained
+var int_float_used := {}  # INT_FLOAT_ALLOWED path -> comparisons it passed
 var failures: Array = []  # unexplained divergences, as printable lines
 var cases := 0
-var typed := {}           # field -> [count, first hull, rules type, campaign type]: int against float (information only)
-var track_typed := false  # the typing report reads section A only; B to D compare values alone
 var helper_checks := 0
+var b_pairs := [0, 0]     # section B: value pairs met, value pairs needed
+var caps_reached := {}    # section C: FX_CAPS keys the summed effects reach (measurement only)
+var caps_passed := {}     # section C: FX_CAPS keys the summed effects pass, so the cap changes the value
 var L := {}               # sorted id lists: hulls, mods, perks, asps, relics, adms, boons, cores
 
 
-func _canon(v) -> String:
-	return JSM.canon(v, "", {}, true)
+func _show(v) -> String:
+	return JSM.canon(v, "", {}, true).substr(0, 80)
 
 
-# canon that keeps int and float apart, for the information-only typing report
-func _typed(v) -> String:
-	match typeof(v):
-		TYPE_INT: return "i" + str(v)
-		TYPE_FLOAT: return "f" + JSM.num(v)
-		TYPE_ARRAY:
-			var parts := PackedStringArray()
-			for x in v: parts.append(_typed(x))
-			return "[" + ",".join(parts) + "]"
-		TYPE_DICTIONARY:
-			var ks: Array = []
-			for k in v:
-				if v[k] != null: ks.append(str(k))
-			ks.sort()
-			var parts := PackedStringArray()
-			for k in ks: parts.append(k + ":" + _typed(v[k]))
-			return "{" + ",".join(parts) + "}"
-	return _canon(v)
+# 32-bit integer mix for section B. Every product stays under 2^53, so it gives the same numbers on every platform and
+# in the Node search that chose the salts (_init checks three known values).
+static func _mix(j: int, salt: int) -> int:
+	var h := ((j * 64 + salt) * 2654435761) % 4294967296
+	h = h ^ (h >> 16)
+	h = (h * 40503) % 4294967296
+	return h ^ (h >> 13)
+
+
+# ---------------------------------------------------------------- strict comparison (rules.gd value first)
+# Records path -> what differs: a key only one side has (even when it holds null), a different length, a different type
+# (an int against an equal float passes only on an INT_FLOAT_ALLOWED path, rules.gd int and campaign.gd float) or a
+# different value.
+func _strict(path: String, a, b, found: Dictionary) -> void:
+	var ta := typeof(a); var tb := typeof(b)
+	if ta == TYPE_DICTIONARY and tb == TYPE_DICTIONARY:
+		for k in a:
+			if b.has(k): _strict(path + "." + str(k), a[k], b[k], found)
+			else: found[path + "." + str(k)] = "only rules.gd has the key (%s)" % _show(a[k])
+		for k in b:
+			if not a.has(k): found[path + "." + str(k)] = "only campaign.gd has the key (%s)" % _show(b[k])
+		return
+	if ta == TYPE_ARRAY and tb == TYPE_ARRAY:
+		if a.size() != b.size():
+			found[path] = "%d entries against %d" % [a.size(), b.size()]
+			return
+		for i in a.size(): _strict("%s[%d]" % [path, i], a[i], b[i], found)
+		return
+	if ta != tb:
+		if ta == TYPE_INT and tb == TYPE_FLOAT and float(a) == b and INT_FLOAT_ALLOWED.has(path):
+			int_float_used[path] = int(int_float_used.get(path, 0)) + 1
+			return
+		found[path] = "%s %s against %s %s" % [type_string(ta), _show(a), type_string(tb), _show(b)]
+		return
+	if a != b: found[path] = "%s against %s" % [_show(a), _show(b)]
+
+
+func _say(found: Dictionary, paths: Array) -> String:
+	var parts := PackedStringArray()
+	for p in paths.slice(0, 3): parts.append("%s: %s" % [p, found[p]])
+	return "; ".join(parts) + (" (and %d more)" % (paths.size() - 3) if paths.size() > 3 else "")
+
+
+# field -> [detail, sorted paths] for every top-level field the two results do not share strictly
+func _compare(a: Dictionary, b: Dictionary) -> Dictionary:
+	var out := {}
+	var keys := {}
+	for k in a: keys[k] = true
+	for k in b: keys[k] = true
+	for k in keys:
+		var found := {}
+		if a.has(k) and b.has(k): _strict(str(k), a[k], b[k], found)
+		else: found[str(k)] = "only %s has the field" % ("rules.gd" if a.has(k) else "campaign.gd")
+		if not found.is_empty():
+			var paths: Array = found.keys(); paths.sort()
+			out[k] = [_say(found, paths), paths]
+	return out
 
 
 # ---------------------------------------------------------------- one case: a spec of inputs, turned into a run and a ship
@@ -101,12 +192,14 @@ func _inputs(sp: Dictionary) -> Array:
 	return o
 
 
-# the spec with one input taken out (a hull stays: there is no ship without one)
+# The spec with one input taken out. A hull is never passed here: there is no ship without one, so _judge checks a
+# hull:<id> entry against the bare hull instead.
 func _without(sp: Dictionary, input: String) -> Dictionary:
 	var o := sp.duplicate(true)
 	var kind := input.split(":")[0]
 	var id := input.split(":")[1] if input.contains(":") else ""
 	match kind:
+		"hull": push_error("derive parity: _without cannot take a hull out (%s)" % input)
 		"mk": o["mk"] = 1
 		"mod": o["mods"].erase(id)
 		"perk": o["perks"].erase(id)
@@ -118,51 +211,15 @@ func _without(sp: Dictionary, input: String) -> Dictionary:
 	return o
 
 
-# field -> [rules canon, campaign canon, detail] for every field the two derives disagree on
 func _diff(sp: Dictionary) -> Dictionary:
 	R.RUN = _run_of(sp); C.RUN = _run_of(sp)
-	var a: Dictionary = R.derive(_ship_of(sp))
-	var b: Dictionary = C.derive(_ship_of(sp))
-	var out := {}
-	var keys := {}
-	for k in a: keys[k] = true
-	for k in b: keys[k] = true
-	for k in keys:
-		var ca := _canon(a.get(k)); var cb := _canon(b.get(k))
-		if ca != cb:
-			out[k] = [ca, cb, _detail(k, a.get(k), b.get(k))]
-		elif track_typed:
-			_note_typed(str(k), a.get(k), b.get(k), sp)
-	return out
+	return _compare(R.derive(_ship_of(sp)), C.derive(_ship_of(sp)))
 
 
-# information only: which fields (and which fx keys) hold an int on one side and a float of the same value on the other
-func _note_typed(field: String, a, b, sp: Dictionary) -> void:
-	if a is Dictionary and b is Dictionary:
-		for k in a:
-			if b.has(k) and _typed(a[k]) != _typed(b[k]): _note_typed(field + "." + str(k), a[k], b[k], sp)
-		return
-	if _typed(a) == _typed(b): return
-	if not typed.has(field): typed[field] = [0, sp["tpl"], typeof(a), typeof(b)]
-	typed[field][0] += 1
-
-
-func _detail(field: String, a, b) -> String:
-	if a is Dictionary and b is Dictionary:
-		var ks := {}
-		for k in a: ks[k] = true
-		for k in b: ks[k] = true
-		var d: Array = []
-		for k in ks:
-			if _canon(a.get(k)) != _canon(b.get(k)): d.append(str(k))
-		d.sort()
-		return field + "." + ",".join(d)
-	if a is Array and b is Array:
-		var d: Array = []
-		for i in maxi(a.size(), b.size()):
-			if _canon(a[i] if i < a.size() else null) != _canon(b[i] if i < b.size() else null): d.append(str(i))
-		return field + "[" + ",".join(d) + "]"
-	return field
+func _subset(paths: Array, of: Array) -> bool:
+	for p in paths:
+		if not of.has(p): return false
+	return true
 
 
 # Compare one case. Each divergent field must be covered by an ALLOWED entry for one of the case's inputs, and the case
@@ -172,24 +229,36 @@ func _judge(label: String, sp: Dictionary) -> Array:
 	var diffs := _diff(sp)
 	if diffs.is_empty(): return []
 	var bad: Array = []
-	var cover := {}
+	var cover := {}   # covering input -> the fields its entries cover
 	var ins := _inputs(sp)
 	for field in diffs:
 		var hit := ""
 		for input in ins:
-			if allowed.has(input + "|" + field): hit = input + "|" + field; break
+			if allowed.has(input + "|" + field): hit = input; break
 		if hit == "":
 			var named := ", ".join(ins.slice(0, 12)) + (", ..." if ins.size() > 12 else "")
-			bad.append("%s [inputs %s]: %s differs (%s)  rules=%s  campaign=%s" % [label, named, field, diffs[field][2], diffs[field][0].substr(0, 200), diffs[field][1].substr(0, 200)])
+			bad.append("%s [inputs %s]: %s differs: %s" % [label, named, field, diffs[field][0]])
 		else:
-			cover[hit.split("|")[0]] = true
-			used[hit] = int(used.get(hit, 0)) + 1
-	if bad.is_empty() and not cover.is_empty():
-		var clean := sp
-		for input in cover: clean = _without(clean, input)
-		var rest := _diff(clean)
-		for field in rest:
-			bad.append("%s: %s still differs with %s taken out (%s), so an ALLOWED entry is hiding another difference" % [label, field, ", ".join(cover.keys()), rest[field][2]])
+			if not cover.has(hit): cover[hit] = []
+			cover[hit].append(field)
+			used[hit + "|" + field] = int(used.get(hit + "|" + field, 0)) + 1
+	if not bad.is_empty() or cover.is_empty(): return bad
+	var clean := sp
+	var hull_fields := {}
+	for input in cover:
+		if str(input).begins_with("hull:"):
+			for f in cover[input]: hull_fields[f] = true
+		else:
+			clean = _without(clean, input)
+	var bare := _diff(_spec(sp["tpl"])) if not hull_fields.is_empty() else {}
+	for field in hull_fields:
+		if not bare.has(field):
+			bad.append("%s: ALLOWED hull:%s|%s covers a difference the bare hull does not make" % [label, sp["tpl"], field])
+	var rest := _diff(clean)
+	for field in rest:
+		if hull_fields.has(field) and bare.has(field) and _subset(rest[field][1], bare[field][1]): continue
+		bad.append("%s: %s still differs with %s taken out (%s), so an ALLOWED entry is hiding another difference" % [
+			label, field, ", ".join(cover.keys()), rest[field][0]])
 	return bad
 
 
@@ -222,32 +291,79 @@ func _section_a() -> void:
 			var sp := _spec(h); sp["core"] = c; _case("A %s core %s" % [h, c], sp)
 
 
-func _two(list: Array, i: int, j: int) -> Array:
-	var a = list[i % list.size()]; var b = list[j % list.size()]
-	return [a] if a == b else [a, b]
+func _section_p() -> void:
+	for h in L.hulls:
+		for fam in [["mods", L.mods], ["perks", L.perks], ["relics", L.relics]]:
+			var list: Array = fam[1]
+			for x in list.size():
+				for y in range(x + 1, list.size()):
+					var sp := _spec(h); sp[fam[0]] = [list[x], list[y]]
+					_case("P %s %s %s %s" % [h, fam[0], list[x], list[y]], sp)
+	var nbr: int = L.boons.size() * 4
+	var k := 0
+	for x in nbr:
+		for y in range(x + 1, nbr):
+			if x / 4 == y / 4: continue   # one protocol twice is not a run
+			var sp := _spec(L.hulls[k % L.hulls.size()]); k += 1
+			sp["boons"] = [[L.boons[x / 4], x % 4], [L.boons[y / 4], y % 4]]
+			_case("P %s protocols %s r%d %s r%d" % [sp["tpl"], L.boons[x / 4], x % 4, L.boons[y / 4], y % 4], sp)
 
 
 func _section_b() -> void:
-	var nb: int = L.boons.size()
-	var core_cycle: Array = L.cores + [null]
-	for hi in L.hulls.size():
-		for bi in nb:
-			for r in 4:
-				var i := bi * 4 + r
-				var sp := _spec(L.hulls[hi])
-				sp["mk"] = [1, 2, 3][(i + hi) % 3]
-				sp["mods"] = _two(L.mods, i + hi, i * 7 + 3 + hi)
-				sp["perks"] = _two(L.perks, i * 5 + hi, i * 3 + 1)
-				sp["aspect"] = L.asps[(i + hi) % L.asps.size()]; sp["flag"] = i % 2 == 0
-				sp["relics"] = _two(L.relics, i * 11 + hi, i * 13 + 5)
-				sp["admiral"] = L.adms[(i + hi * 5) % L.adms.size()]; sp["mastery"] = [0, 1, 3][i % 3]
-				var b2: String = L.boons[(bi * 17 + 7 + r) % nb]
-				sp["boons"] = [[L.boons[bi], r]] if b2 == L.boons[bi] else [[L.boons[bi], r], [b2, (r + 1) % 4]]
-				sp["core"] = core_cycle[(i + hi) % core_cycle.size()]
-				_case("B %s boon %s r%d" % [L.hulls[hi], L.boons[bi], r], sp)
+	var asp_flag: Array = []
+	for a in L.asps:
+		asp_flag.append([a, true]); asp_flag.append([a, false])
+	var vals := {"hull": L.hulls, "boon": range(L.boons.size() * 4), "mk": [null, 1, 2, 3], "mod": L.mods, "perk": L.perks,
+		"aspect": asp_flag, "relic": L.relics, "adm": L.adms, "mastery": [0, 1, 2, 3], "core": L.cores + [null, "no_row"]}
+	var n := {}
+	for f in vals: n[f] = vals[f].size()
+	var nf := B_FAMILIES.size()
+	var met := {}
+	var v := []; v.resize(nf)
+	for hi in n["hull"]:
+		for j in n["boon"]:
+			v[0] = hi; v[1] = j
+			for x in range(2, nf): v[x] = (hi + _mix(j, B_SALTS[B_FAMILIES[x]])) % n[B_FAMILIES[x]]
+			for x in nf:
+				for y in range(x + 1, nf): met[((x * 16 + y) * 256 + v[x]) * 256 + v[y]] = true
+			var boon: String = L.boons[int(j) / 4]; var r: int = int(j) % 4
+			var sp := _spec(L.hulls[hi])
+			sp["mk"] = vals["mk"][v[2]]
+			sp["mods"] = [L.mods[v[3]]]
+			sp["perks"] = [L.perks[v[4]]]
+			sp["aspect"] = asp_flag[v[5]][0]; sp["flag"] = asp_flag[v[5]][1]
+			sp["relics"] = [L.relics[v[6]]]
+			sp["admiral"] = L.adms[v[7]]; sp["mastery"] = vals["mastery"][v[8]]
+			sp["core"] = vals["core"][v[9]]
+			sp["boons"] = [[boon, r]]
+			# a second module, perk, relic and protocol, for depth (not part of the pair count)
+			var m2: String = L.mods[(hi + _mix(j, B_SALTS["mod2"])) % n["mod"]]
+			if not sp["mods"].has(m2): sp["mods"].append(m2)
+			var p2: String = L.perks[(hi + _mix(j, B_SALTS["perk2"])) % n["perk"]]
+			if not sp["perks"].has(p2): sp["perks"].append(p2)
+			var r2: String = L.relics[(hi + _mix(j, B_SALTS["relic2"])) % n["relic"]]
+			if not sp["relics"].has(r2): sp["relics"].append(r2)
+			var b2: String = L.boons[_mix(j, B_SALTS["boon2"]) % L.boons.size()]
+			if b2 != boon: sp["boons"].append([b2, (r + 1) % 4])
+			_case("B %s boon %s r%d" % [L.hulls[hi], boon, r], sp)
+	var need := 0
+	for x in nf:
+		for y in range(x + 1, nf): need += int(n[B_FAMILIES[x]]) * int(n[B_FAMILIES[y]])
+	b_pairs = [met.size(), need]
+	if met.size() == need: return
+	for x in nf:
+		for y in range(x + 1, nf):
+			for a in n[B_FAMILIES[x]]:
+				for b in n[B_FAMILIES[y]]:
+					if not met.has(((x * 16 + y) * 256 + a) * 256 + b):
+						failures.append("B: %d of %d value pairs met; first missing: %s %s with %s %s (raise B_SALTS for %s)" % [
+							met.size(), need, B_FAMILIES[x], str(vals[B_FAMILIES[x]][a]), B_FAMILIES[y], str(vals[B_FAMILIES[y]][b]),
+							B_FAMILIES[y]])
+						return
 
 
 func _section_c() -> void:
+	var caps: Dictionary = R.TB.FX_CAPS
 	for hi in L.hulls.size():
 		for r in 4:
 			for a in L.asps:
@@ -258,6 +374,13 @@ func _section_c() -> void:
 				sp["boons"] = L.boons.map(func(b): return [b, r])
 				sp["core"] = L.cores[hi % L.cores.size()]
 				_case("C %s every input r%d aspect %s" % [L.hulls[hi], r, a], sp)
+				# measurement only: the same ship with the caps lifted shows which caps the summed effects reach
+				R.RUN = _run_of(sp); R.TB.FX_CAPS = {}
+				var raw: Dictionary = R.derive(_ship_of(sp))["fx"]
+				R.TB.FX_CAPS = caps
+				for k in caps:
+					if raw.has(k) and float(raw[k]) >= float(caps[k]): caps_reached[k] = true
+					if raw.has(k) and float(raw[k]) > float(caps[k]): caps_passed[k] = true
 
 
 func _pick_some(rng: RandomNumberGenerator, list: Array, most: int) -> Array:
@@ -285,21 +408,31 @@ func _section_d() -> void:
 
 
 # ---------------------------------------------------------------- E. the helpers, compared directly
-func _helper(label: String, field: String, a, b) -> void:
+# root names the compared value in paths: "fx" for an effects dictionary (so INT_FLOAT_ALLOWED applies), "fx[]" for a
+# list of effects dictionaries, else the field
+func _helper(label: String, field: String, a, b, root := "") -> void:
 	helper_checks += 1
-	var ca := _canon(a); var cb := _canon(b)
-	if ca == cb: return
+	var found := {}
+	if root == "fx[]":
+		if not (a is Array and b is Array): found[field] = "%s against %s" % [type_string(typeof(a)), type_string(typeof(b))]
+		elif a.size() != b.size(): found[field] = "%d entries against %d" % [a.size(), b.size()]
+		else:
+			for i in a.size(): _strict("fx", a[i], b[i], found)
+	else:
+		_strict(root if root != "" else field, a, b, found)
+	if found.is_empty(): return
 	var key := label + "|" + field
 	if allowed.has(key):
 		used[key] = int(used.get(key, 0)) + 1
 		return
-	failures.append("%s: %s differs  rules=%s  campaign=%s" % [label, field, ca.substr(0, 200), cb.substr(0, 200)])
+	var paths: Array = found.keys(); paths.sort()
+	failures.append("%s: %s differs: %s" % [label, field, _say(found, paths)])
 
 
 func _section_e() -> void:
 	for b in L.boons:
 		for r in 4:
-			_helper("helper:boon_fx:%s:%d" % [b, r], "fx", R.boon_fx(b, float(R.RARITY[r]["m"])), C.BOON_FX[b][r])
+			_helper("helper:boon_fx:%s:%d" % [b, r], "fx", R.boon_fx(b, float(R.RARITY[r]["m"])), C.BOON_FX[b][r], "fx")
 	var runs := [_spec(L.hulls[0])]
 	for rl in L.relics:
 		var sp := _spec(L.hulls[0]); sp["relics"] = [rl]; runs.append(sp)
@@ -313,17 +446,17 @@ func _section_e() -> void:
 	for sp in runs:
 		R.RUN = _run_of(sp); C.RUN = _run_of(sp); R._runfx = null
 		var label := "helper:run:" + ",".join(_inputs(sp))
-		_helper(label, "fleetFxList", R.fleetFxList(), C.fleetFxList())
-		_helper(label, "runFx", R.runFx(), C.runFx())
+		_helper(label, "fleetFxList", R.fleetFxList(), C.fleetFxList(), "fx[]")
+		_helper(label, "runFx", R.runFx(), C.runFx(), "fx")
 	R.RUN = null; C.RUN = null; R._runfx = null
-	_helper("helper:runFx:no_run", "runFx", R.runFx(), C.runFx())
-	_helper("helper:fleetFxList:no_run", "fleetFxList", R.fleetFxList(), C.fleetFxList())
+	_helper("helper:runFx:no_run", "runFx", R.runFx(), C.runFx(), "fx")
+	_helper("helper:fleetFxList:no_run", "fleetFxList", R.fleetFxList(), C.fleetFxList(), "fx[]")
 	for h in L.hulls:
 		_helper("helper:factionOfTpl:" + h, "faction", R.factionOfTpl(h), C.factionOfTpl(h))
 		for c in L.cores + ["no_row", null]:
 			var sp := _spec(h); sp["core"] = c
 			R.RUN = _run_of(sp); C.RUN = _run_of(sp)
-			_helper("helper:coreEatFx:%s:%s" % [h, str(c)], "fx", R.coreEatFx(_ship_of(sp)), C.coreEatFx(_ship_of(sp)))
+			_helper("helper:coreEatFx:%s:%s" % [h, str(c)], "fx", R.coreEatFx(_ship_of(sp)), C.coreEatFx(_ship_of(sp)), "fx")
 	R.RUN = null; C.RUN = null
 	_helper("helper:factionOfTpl:unknown_hull", "faction", R.factionOfTpl("no_such_hull"), C.factionOfTpl("no_such_hull"))
 	var weapons: Array = R.WPN.keys(); weapons.sort()
@@ -347,14 +480,47 @@ func _section_e() -> void:
 			_helper("helper:lockerSpeed:%s:%s" % [str(sp), str(slow.size())], "speed", R.lockerSpeed(sp, slow), C.lockerSpeed(sp, slow))
 
 
-# ---------------------------------------------------------------- self-test: the sweep must catch a planted divergence
+# ---------------------------------------------------------------- self-test: the sweep must catch planted divergences
 func _self_test() -> Array:
 	var bad: Array = []
+	# the strict comparison itself: a null-valued key on one side only, an int where a float belongs, the reviewed
+	# int-float direction only, and an int against a float of another value
+	if not _compare({"fx": {"aim": 10.0}}, {"fx": {"aim": 10.0, "ghost": null}}).has("fx"):
+		bad.append("self-test: a planted null-valued fx key on one side only was not reported")
+	if not _compare({"maxHp": 100.0}, {"maxHp": 100.0, "extra": null}).has("extra"):
+		bad.append("self-test: a planted null-valued field on one side only was not reported")
+	if not _compare({"maxHp": 100}, {"maxHp": 100.0}).has("maxHp"):
+		bad.append("self-test: an int against an equal float outside INT_FLOAT_ALLOWED was not reported")
+	if not _compare({"fx": {"bastion": 1}}, {"fx": {"bastion": 1.0}}).is_empty():
+		bad.append("self-test: a reviewed INT_FLOAT_ALLOWED path (rules.gd int, campaign.gd float) was reported")
+	if not _compare({"fx": {"bastion": 1.0}}, {"fx": {"bastion": 1}}).has("fx"):
+		bad.append("self-test: an INT_FLOAT_ALLOWED path in the other direction (rules.gd float, campaign.gd int) passed")
+	if not _compare({"fx": {"bastion": 2}}, {"fx": {"bastion": 1.0}}).has("fx"):
+		bad.append("self-test: an int against a float of another value passed")
+	if not _compare({"weapons": [{"dmg": 4.0}]}, {"weapons": [{"dmg": 4.0}, {"dmg": 4.0}]}).has("weapons"):
+		bad.append("self-test: lists of different length passed")
 	var saved_fx = C.BOON_FX
 	var saved_mods = C.MODULES
+	var saved_rmods = R.MODULES
 	var h: String = L.hulls[0]
 	var mod: String = L.mods[0]
 	var boon := "e_spread" if C.BOON_FX.has("e_spread") else str(L.boons[0])
+	# a planted int conversion through derive(): one module effect becomes an int in rules.gd alone
+	var int_key := ""
+	for k in saved_rmods[mod]["fx"]:
+		var x = saved_rmods[mod]["fx"][k]
+		if typeof(x) == TYPE_FLOAT and x == floor(x) and not INT_FLOAT_ALLOWED.has("fx." + str(k)): int_key = str(k); break
+	if int_key == "":
+		bad.append("self-test: module %s has no whole-number effect to plant an int on" % mod)
+	else:
+		var planted_r: Dictionary = saved_rmods.duplicate(true)
+		planted_r[mod]["fx"][int_key] = int(planted_r[mod]["fx"][int_key])
+		R.MODULES = planted_r
+		var isp := _spec(h); isp["mods"] = [mod]
+		var got := _judge("self-test", isp)
+		if not got.any(func(x): return str(x).contains("fx." + int_key + ": int ")):
+			bad.append("self-test: a planted int for module %s %s in rules.gd was not reported (%s)" % [mod, int_key, str(got)])
+		R.MODULES = saved_rmods
 	var planted: Dictionary = saved_fx.duplicate(true)
 	planted[boon][1] = {"spread": 0.0123}   # a one-copy table edit, like TREE_FX["khepra:A:0:0"]
 	C.BOON_FX = planted
@@ -386,12 +552,20 @@ func _self_test() -> Array:
 		bad.append("self-test: an ALLOWED entry hid an unreviewed module effect difference (%s)" % str(hidden))
 	allowed.erase("boon:%s:1|fx" % boon)
 	used.erase("boon:%s:1|fx" % boon)
+	# a hull:<id> entry cannot cover a difference the bare hull does not make (here the planted module effect)
 	C.BOON_FX = saved_fx
+	allowed["hull:%s|fx" % h] = "self-test"
+	var hsp := _spec(h); hsp["mods"] = [mod]
+	var hull_hid := _judge("self-test", hsp)
+	if not hull_hid.any(func(x): return str(x).contains("covers a difference the bare hull does not make")):
+		bad.append("self-test: a hull entry covered a module difference (%s)" % str(hull_hid))
+	allowed.erase("hull:%s|fx" % h)
+	used.erase("hull:%s|fx" % h)
 	C.MODULES = saved_mods
 	sp = _spec(h); sp["boons"] = [[boon, 1]]; sp["mods"] = [mod]
 	if not _judge("self-test", sp).is_empty(): bad.append("self-test: the restored tables still differ")
 	cases = 0
-	typed.clear()
+	int_float_used.clear()
 	return bad
 
 
@@ -412,37 +586,58 @@ func _init() -> void:
 		"relics": _sorted(R.RELICS), "adms": _sorted(R.ADMIRALS), "boons": _sorted(R.TB.BOONS), "cores": _sorted(R.TB.CORE_EAT_FX)}
 	for k in L:
 		if L[k].is_empty(): failures.append("setup: no %s to sweep" % k)
+	if _mix(0, 1) != 2128905969 or _mix(5, 7) != 1621426605 or _mix(187, 300) != 2415558465:
+		failures.append("setup: _mix gives different numbers here, so section B's pair cover is not the one searched")
 	for k in ALLOWED:
 		if str(ALLOWED[k]).strip_edges().length() < 20: failures.append("ALLOWED %s needs a real reason" % k)
+	for k in INT_FLOAT_ALLOWED:
+		if str(INT_FLOAT_ALLOWED[k]).strip_edges().length() < 20: failures.append("INT_FLOAT_ALLOWED %s needs a real reason" % k)
 	var st := _self_test()
 	failures.append_array(st)
 	var counts := {}
-	track_typed = true
-	_section_a(); counts["A"] = cases
-	track_typed = false
-	_section_b(); counts["B"] = cases - counts["A"]
-	_section_c(); counts["C"] = cases - counts["A"] - counts["B"]
-	_section_d(); counts["D"] = cases - counts["A"] - counts["B"] - counts["C"]
+	var ms := {}
+	var t := Time.get_ticks_msec()
+	var before := 0
+	for s in ["A", "P", "B", "C", "D"]:
+		match s:
+			"A": _section_a()
+			"P": _section_p()
+			"B": _section_b()
+			"C": _section_c()
+			"D": _section_d()
+		counts[s] = cases - before; before = cases
+		ms[s] = Time.get_ticks_msec() - t; t = Time.get_ticks_msec()
 	_section_e()
+	ms["E"] = Time.get_ticks_msec() - t
 	for k in ALLOWED:
 		if not used.has(k): failures.append("ALLOWED %s is stale: no case needed it, so remove it" % k)
+	for k in INT_FLOAT_ALLOWED:
+		if not int_float_used.has(k): failures.append("INT_FLOAT_ALLOWED %s is stale: no comparison needed it, so remove it" % k)
 	print("derive parity: %d hulls, %d modules, %d perks, %d Aspects, %d relics, %d admirals, %d protocols x 4 rarities, %d cores" % [
 		L.hulls.size(), L.mods.size(), L.perks.size(), L.asps.size(), L.relics.size(), L.adms.size(), L.boons.size(), L.cores.size()])
-	print("derive parity: cases A %d, B %d, C %d, D %d (%d in all), %d helper comparisons, self-test %s" % [
-		counts["A"], counts["B"], counts["C"], counts["D"], cases, helper_checks, "PASS" if st.is_empty() else "FAIL"])
-	var by_types := {}   # "rules type|campaign type" -> ["field count", ...]
-	for k in _sorted(typed):
-		var pair := "%s|%s" % [type_string(typed[k][2]), type_string(typed[k][3])]
-		if not by_types.has(pair): by_types[pair] = []
-		by_types[pair].append("%s %d" % [k, typed[k][0]])
-	for pair in _sorted(by_types):
-		print("derive parity: information: %d fields are %s in rules.gd and %s in campaign.gd at the same value (section A cases): %s" % [
-			by_types[pair].size(), pair.split("|")[0], pair.split("|")[1], ", ".join(by_types[pair])])
-	for line in failures.slice(0, 40): printerr("FAIL: ", line)
-	if failures.size() > 40: printerr("FAIL: ... and %d more" % (failures.size() - 40))
+	print("derive parity: cases A %d, P %d, B %d, C %d, D %d (%d in all), %d helper comparisons, self-test %s" % [
+		counts["A"], counts["P"], counts["B"], counts["C"], counts["D"], cases, helper_checks, "PASS" if st.is_empty() else "FAIL"])
+	print("derive parity: section B met %d of %d value pairs across %d family pairs" % [
+		b_pairs[0], b_pairs[1], B_FAMILIES.size() * (B_FAMILIES.size() - 1) / 2])
+	print("derive parity: section C reaches %d of %d FX_CAPS caps (%d passed, so the cap changes the value): %s" % [
+		caps_reached.size(), R.TB.FX_CAPS.size(), caps_passed.size(), ", ".join(_sorted(caps_reached))])
+	var passes := PackedStringArray()
+	var passes_n := 0
+	for k in _sorted(int_float_used):
+		passes.append("%s %d" % [str(k).trim_prefix("fx."), int_float_used[k]]); passes_n += int(int_float_used[k])
+	print("derive parity: %d reviewed int-against-float comparisons passed on %d INT_FLOAT_ALLOWED paths: %s" % [
+		passes_n, int_float_used.size(), ", ".join(passes)])
+	print("derive parity: ms by section: A %d, P %d, B %d, C %d, D %d, E %d" % [ms["A"], ms["P"], ms["B"], ms["C"], ms["D"], ms["E"]])
+	# setup, self-test, pair cover, reason and stale problems always print; case divergences print their first 40
+	var head := failures.filter(func(x): return str(x).begins_with("setup") or str(x).begins_with("self-test") \
+		or str(x).begins_with("B: ") or str(x).contains(" is stale") or str(x).contains("needs a real reason"))
+	var rest := failures.filter(func(x): return not head.has(x))
+	for line in head: printerr("FAIL: ", line)
+	for line in rest.slice(0, 40): printerr("FAIL: ", line)
+	if rest.size() > 40: printerr("FAIL: ... and %d more" % (rest.size() - 40))
 	var allowed_n := 0
 	for k in used: allowed_n += int(used[k])
-	print("CI_CHECK_REPORT: derive parity: %d cases and %d helper comparisons, %d divergences, %d covered by %d ALLOWED entries" % [
-		cases, helper_checks, failures.size(), allowed_n, ALLOWED.size()])
+	print("CI_CHECK_REPORT: derive parity: %d cases and %d helper comparisons, strict (keys, types, values), %d divergences, %d covered by %d ALLOWED entries, %d int-float passes on %d reviewed paths, B pairs %d/%d" % [
+		cases, helper_checks, failures.size(), allowed_n, ALLOWED.size(), passes_n, INT_FLOAT_ALLOWED.size(), b_pairs[0], b_pairs[1]])
 	print("derive parity: %s in %d ms" % ["PASS" if failures.is_empty() else "FAIL (%d)" % failures.size(), Time.get_ticks_msec() - t0])
 	quit(1 if not failures.is_empty() else 0)

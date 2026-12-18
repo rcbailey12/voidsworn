@@ -165,6 +165,17 @@ func _init() -> void:
 	GUARD.arm(self, "audio_check")  # issue 632: a SCRIPT ERROR or a stuck run ends the check, never waits
 	call_deferred("_run")
 
+# Issue 4084: every file left under a retired folder, at any depth, except the ignored .import and .uid sidecars an
+# upgraded checkout keeps after git removes the takes. A missing folder holds nothing.
+func _retired_files(dir_path: String) -> Array:
+	var left: Array = []
+	var d := DirAccess.open(dir_path)
+	if d == null: return left
+	for f in d.get_files():
+		if not (f.get_extension().to_lower() in ["import", "uid"]): left.append(dir_path.path_join(f))
+	for sub in d.get_directories(): left.append_array(_retired_files(dir_path.path_join(sub)))
+	return left
+
 func _ok(c: bool, message: String) -> void:
 	if not c:
 		fails.append(message)
@@ -699,8 +710,10 @@ func _run() -> void:
 		prev = pick
 	_ok(repeats == 0, "a cue never plays the same take twice in a row (RULEBOOK 8.4)")
 	print("AUDIO FAMILIES " + ", ".join(CUE_FAMILIES.keys().map(func(f): return "%s=%d" % [f, CUE_FAMILIES[f].size()])))
-	# Issue 4084: the retired synth folder stays deleted, so no code-made take can come back through a cue list
-	_ok(not DirAccess.dir_exists_absolute("res://audio/synth"), "the retired audio/synth folder stays deleted")
+	# Issue 4084: the retired synth takes stay deleted, so no code-made take can come back through a cue list. An upgraded
+	# checkout may keep the folder: git removes the tracked takes but leaves their ignored .import sidecars behind.
+	var synth_left := _retired_files("res://audio/synth")
+	_ok(synth_left.is_empty(), "no retired audio/synth take is left (%s)" % ", ".join(synth_left.slice(0, 5)))
 	for name in s.cues:
 		var c: Dictionary = s.cues[name]
 		_ok(AudioServer.get_bus_index(c.bus) >= 0, name + " bus exists")

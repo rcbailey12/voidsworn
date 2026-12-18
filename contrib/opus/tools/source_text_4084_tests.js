@@ -4,11 +4,13 @@
 // and fails on a harmless rename or reformat; a behavioural check (load the script, run it, look at what it does) is
 // what belongs there.
 // This standing lint keeps those 40 as a reviewed baseline and fails when any script under godot/ reads a .gd file's
-// text that the baseline does not list: a new file, or a new target in a listed file. It sees three forms:
-//   FileAccess.get_file_as_string("res://x.gd")        the 40 baselined checks use this one
-//   FileAccess.open("res://x.gd", ...)                 none today
-//   const SRC := "res://x.gd" ... get_file_as_string(SRC) or FileAccess.open(SRC  none today
-// It does not follow a path built at run time, passed through a helper function or looped over from a list.
+// text that the baseline does not list: a new file, or a new target in a listed file. A read is a call to
+// get_file_as_string, get_file_as_bytes or FileAccess.open, found with any spacing before its "(" and its arguments read
+// to the matching ")" (so nested parentheses never hide one), whose arguments hold either
+//   a "res://x.gd" string literal, plain or raw (r"..."), even inside another call or a % format   the 40 use this
+//   or the name of a const or var holding one: const SRC := "res://x.gd" ... get_file_as_string(SRC)   none today
+// It does not follow a path built at run time ("res://fx/" + n + ".gd"), passed through a helper function or looped
+// over from a list.
 // A baselined target that is no longer read fails as stale, so the baseline only shrinks: when a check moves to
 // behaviour, delete its line here in the same pull request. A new entry needs a reviewer's agreement that a behavioural
 // check cannot do the job.
@@ -80,18 +82,60 @@ function stripComment(line) {
   return line;
 }
 
+// The text between the "(" at body[open] and its matching ")", skipping strings; null when it never closes.
+function argsAt(body, open) {
+  let depth = 0;
+  let quote = null;
+  for (let i = open; i < body.length; i++) {
+    const ch = body[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '(') {
+      depth++;
+    } else if (ch === ')' && --depth === 0) {
+      return body.slice(open + 1, i);
+    }
+  }
+  return null;
+}
+
+// The body with every string's contents blanked (same length, newlines kept), so a call is never found inside a string.
+function maskStrings(body) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (quote) {
+      if (ch === '\\' && i + 1 < body.length) { out += body[i + 1] === '\n' ? ' \n' : '  '; i++; continue; }
+      if (ch === quote) { quote = null; out += ch; continue; }
+      out += ch === '\n' ? '\n' : ' ';
+    } else {
+      if (ch === '"' || ch === "'") quote = ch;
+      out += ch;
+    }
+  }
+  return out;
+}
+
 const GD = String.raw`res://([^"'\s]*\.gd)`;
-const LITERAL = new RegExp(String.raw`\b(?:get_file_as_string|FileAccess\.open)\(\s*(["'])${GD}\1`, 'g');
-const NAMED = new RegExp(String.raw`\b(?:const|var)\s+([A-Za-z_][A-Za-z_0-9]*)\s*(?::\s*[A-Za-z_][A-Za-z_0-9]*\s*)?:?=\s*(["'])${GD}\2`, 'g');
+const READ = /\b(?:get_file_as_string|get_file_as_bytes|FileAccess\s*\.\s*open)\s*\(/g;
+const IN_ARGS = new RegExp(String.raw`(["'])${GD}\1`, 'g');   // a raw r"..." literal holds the same quoted text
+const NAMED = new RegExp(String.raw`\b(?:const|var)\s+([A-Za-z_][A-Za-z_0-9]*)\s*(?::\s*[A-Za-z_][A-Za-z_0-9]*\s*)?:?=\s*r?(["'])${GD}\2`, 'g');
 
 // The res:// scripts (without "res://") whose source text one GDScript file reads, sorted and unique.
 function sourceReads(text) {
   const body = text.replace(/\r\n/g, '\n').split('\n').map(stripComment).join('\n');
+  const named = [...body.matchAll(NAMED)].map(m => ({ name: m[1], target: m[3] }));
   const found = new Set();
-  for (const m of body.matchAll(LITERAL)) found.add(m[2]);
-  for (const m of body.matchAll(NAMED)) {
-    const use = new RegExp(String.raw`\b(?:get_file_as_string|FileAccess\.open)\(\s*${m[1]}\b`);
-    if (use.test(body)) found.add(m[3]);
+  for (const m of maskStrings(body).matchAll(READ)) {
+    const args = argsAt(body, m.index + m[0].length - 1);
+    if (args === null) continue;
+    for (const lit of args.matchAll(IN_ARGS)) found.add(lit[2]);
+    const words = maskStrings(args);
+    for (const { name, target } of named) if (new RegExp(String.raw`\b${name}\b`).test(words)) found.add(target);
   }
   return [...found].sort();
 }
@@ -155,6 +199,28 @@ function report(result) {
     assert.deepEqual(result.added, [{ file: 'godot/x/test/new_check.gd', target: 'fx/fx.gd', newFile: true }], form);
     assert.match(report(result)[0], /new_check\.gd reads the source text of res:\/\/fx\/fx\.gd \(a new source-text check\)/);
   }
+  // review round 1 (issue 4084): spacing before "(", raw literals and nested parentheses must not slip past
+  const bypasses = [
+    '\tvar t := FileAccess.get_file_as_string ("res://fx/fx.gd")',
+    '\tvar t := FileAccess.get_file_as_string\t(\n\t\t"res://fx/fx.gd"\n\t)',
+    '\tvar f := FileAccess . open ("res://fx/fx.gd", FileAccess.READ)',
+    '\tvar t := FileAccess.get_file_as_string(r"res://fx/fx.gd")',
+    "\tvar t := FileAccess.get_file_as_string(r'res://fx/fx.gd')",
+    '\tvar t := FileAccess.get_file_as_string(str("res://fx/fx.gd"))',
+    '\tvar t := FileAccess.get_file_as_string((("res://fx/fx.gd")))',
+    '\tvar t := FileAccess.get_file_as_string(String(("res://fx/%s.gd" % "fx").replace("%", "")))',
+    '\tconst SRC := r"res://fx/fx.gd"\n\tvar t = FileAccess.get_file_as_string ((SRC))',
+    '\tvar t := FileAccess.get_file_as_bytes("res://fx/fx.gd").get_string_from_utf8()',
+  ];
+  for (const form of bypasses) {
+    const got = sourceReads(`func _init():\n${form}`);
+    assert.ok(got.length === 1 && got[0].startsWith('fx/'), `${form} -> ${JSON.stringify(got)}`);
+    const result = checkReads(new Map([['godot/x/test/old_check.gd', old], ['godot/x/test/new_check.gd', `func _init():\n${form}`]]), base);
+    assert.equal(result.added.length, 1, form);
+  }
+  // a read spelled inside a string is not a read, and a name inside a string argument is not the constant
+  assert.deepEqual(sourceReads('func f():\n\tprint("FileAccess.get_file_as_string(\\"res://fx/fx.gd\\")")'), []);
+  assert.deepEqual(sourceReads('const SRC := "res://fx/fx.gd"\nfunc f():\n\tvar t = FileAccess.get_file_as_string("SRC.txt")'), []);
   // a path constant that is only loaded, not read as text, is fine
   assert.deepEqual(sourceReads('const SRC := "res://fx/fx.gd"\nfunc f():\n\tvar s = load(SRC)'), []);
 
