@@ -211,8 +211,10 @@ jobs:
       MERGED_TREE: ${{ needs.changes.outputs.merged_tree }}
     outputs:
       tree: ${{ steps.pack.outputs.tree }}
-      # Read only by the issue 3975 shadow, to label its baseline as a cold miss or an exact hit.
-      cache_hit: ${{ steps.assets.outputs.cache-hit }}
+      # Read only by the issue 3975 shadow, to label its baseline as a cold miss or an exact hit. Issue 4086: taken from
+      # the import step, so a damaged exact archive that fell back to a cold import counts as a cold baseline.
+      cache_hit: ${{ steps.import.outputs.hit == 'exact' }}
+      cache_restore: ${{ steps.import.outputs.hit }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -250,6 +252,7 @@ jobs:
           path: ${{ runner.temp }}/ci-import.tar
           key: ${{ steps.asset-key.outputs.key }}
       - name: Import the game's assets once
+        id: import
         env:
           CACHE_HIT: ${{ steps.assets.outputs.cache-hit }}
         run: sh tools/ci/prepare_godot.sh import "$CACHE_HIT"
@@ -751,6 +754,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           BASELINE_CACHE_HIT: ${{ needs.godot-prepare.outputs.cache_hit }}
+          BASELINE_RESTORE: ${{ needs.godot-prepare.outputs.cache_restore }}
         run: node tools/ci/import_shadow.js summary "$SHADOW_ARM"
   # One mark for eligible runs. An absent or failed plan never excuses a job.
   all-checks:
