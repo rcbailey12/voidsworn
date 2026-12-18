@@ -47,12 +47,12 @@
   [
     "c_map",
     "The sector map",
-    "This is the sector map. Pick a stop on a connected lane and work toward the boss at the end. Stops are fights, events, rest stops, and shipyards. There is at least one elite fight on a route you can choose: harder enemies, better rewards. You cannot visit every stop, so choose."
+    "Press a route's number to pick it, then Enter to jump. Point at a route or a stop to see the way on."
   ],
   [
     "c_clock",
-    "The Nemesis clock",
-    "Winning fights and some choices fill the Nemesis clock. A full clock can bring your one meeting for this sector forward. It does not add another meeting."
+    "The Hunter clock",
+    "Each win ticks the Hunter clock. A hollow diamond marks where he meets you on the way you point at."
   ],
   [
     "c_reward",

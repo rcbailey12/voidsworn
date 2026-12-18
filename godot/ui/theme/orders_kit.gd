@@ -656,12 +656,7 @@ static func drawer(parent: Control, k: float, w: float, slide := true, reduce_mo
 	load("res://ui/theme/modal_focus.gd").attach(p)
 	if slide:
 		play(OPEN_CUE)
-	if slide and not reduce_motion:
-		p.offset_left = 0
-		p.offset_right = w
-		var tw := p.create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tw.tween_property(p, "offset_left", -w, 0.22)
-		tw.tween_property(p, "offset_right", 0.0, 0.22)
+		load("res://ui/theme/t3_kit.gd").enter_drawer(p, k, reduce_motion)
 	return p
 
 

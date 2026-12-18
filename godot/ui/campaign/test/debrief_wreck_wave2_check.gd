@@ -172,8 +172,12 @@ func badge_checks() -> void:
 	var badge: Array = lines.filter(func(l): return l.text == want)
 	check(badge.size() == 1 and str(badge[0].tooltip_text).contains(str(C.HULLS[C.altFleetPlan("vex", "sunward").fleet[0]].n)),
 		"badges: \"%s\" is one line and its hover carries the fleet's hulls" % want)
-	check(lines.all(func(l): return l.autowrap_mode == TextServer.AUTOWRAP_OFF and not str(l.text).contains(". ")),
-		"badges: every NEW THIS RUN line is a single line with no sentences: " + str(lines.map(func(l): return l.text)))
+	check(lines.all(func(l):
+		var font: Font = l.get_theme_font("font")
+		var width := font.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, l.get_theme_font_size("font_size")).x
+		return not str(l.text).contains(". ") and not l.clip_text and l.text_overrun_behavior == TextServer.OVERRUN_NO_TRIMMING \
+			and (l.get_line_count() == 1 if width <= l.size.x else l.get_line_count() > 1)),
+		"badges: each award stays a title, wrapping only when needed without truncation: " + str(lines.map(func(l): return l.text)))
 
 
 func db1_states() -> void:

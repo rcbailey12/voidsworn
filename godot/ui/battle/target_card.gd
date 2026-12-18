@@ -158,12 +158,16 @@ func px(v: float) -> float:
 	return roundf(v * k)
 
 
+func _fpx(fs: float) -> int:
+	return Ledger.font_px(fs, k)   # issue 4077: the deck's one rounding rule for font sizes
+
+
 func _width(s: String, f: Font, fs: float) -> float:
-	return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, int(px(fs))).x
+	return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, _fpx(fs)).x
 
 
 func _text_h(f: Font, fs: float) -> float:
-	return f.get_height(int(px(fs)))
+	return f.get_height(_fpx(fs))
 
 
 func _trim(s: String, f: Font, fs: float, w: float) -> String:
@@ -299,7 +303,7 @@ func _sync_visibility() -> void:
 	if hover_pill != null:
 		var hid := str(hover_data.get("id", ""))
 		hover_pill.visible = not hover_data.is_empty() and not _pointer_over_card \
-			and (hid == "" or hid != pinned_id or hover_data.get("verb") == "Fire")
+			and (hid == "" or hid != pinned_id or hover_data.get("verb") in ORDER_VERBS)
 
 
 func _rebuild_layout() -> void:
@@ -615,12 +619,16 @@ func _draw_leader(card_r: Rect2, anchor: Vector2, ship_box: Rect2, col: Color) -
 
 # ---------------------------------------------------------------- Stage 1: Hover Readout
 
+const ORDER_VERBS := ["Fire", "Ram", "Board", "Strike", "Guard"]
+
+
 func _hover_segments() -> Array[Dictionary]:
 	var segs: Array[Dictionary] = []
 	if hover_data.is_empty():
 		return segs
-	var phrase := click_phrase(str(hover_data.get("verb", "")))
-	if hover_data.get("verb") == "Fire":
+	var verb := str(hover_data.get("verb", ""))
+	var phrase := click_phrase(verb)
+	if verb in ORDER_VERBS:
 		segs.append({"t": phrase, "f": f_med, "fs": 17.0, "col": EMBER})
 		return segs
 	var nm := str(hover_data.get("name", "")).to_upper()
@@ -641,7 +649,7 @@ func _hover_segments() -> Array[Dictionary]:
 		elif str(hover_data.get("no_shot", "")) != "":
 			segs.append({"t": str(hover_data.get("no_shot", "")), "f": f_med, "fs": 17.0, "col": TEXT2})
 	if phrase != "":
-		segs.append({"t": phrase, "f": f_body, "fs": 17.0, "col": TEXT2})
+		segs.append({"t": phrase, "f": f_med if verb == "Reopen" else f_body, "fs": 17.0, "col": EMBER if verb == "Reopen" else TEXT2})
 	return segs
 
 
@@ -678,12 +686,12 @@ func _draw_hover_pill() -> void:
 	var cy := r.size.y * 0.5
 	for i in segs.size():
 		if i > 0:
-			var sy := roundf(cy - _text_h(f_body, 17.0) * 0.5) + f_body.get_ascent(int(px(17.0)))
-			hover_pill.draw_string(f_body, Vector2(x, sy), sep, HORIZONTAL_ALIGNMENT_LEFT, -1, int(px(17.0)), TEXT3)
+			var sy := roundf(cy - _text_h(f_body, 17.0) * 0.5) + f_body.get_ascent(_fpx(17.0))
+			hover_pill.draw_string(f_body, Vector2(x, sy), sep, HORIZONTAL_ALIGNMENT_LEFT, -1, _fpx(17.0), TEXT3)
 			x += sep_w
 		var sg := segs[i]
 		var f: Font = sg.f
-		var fs := int(px(float(sg.fs)))
+		var fs := _fpx(float(sg.fs))
 		var y := roundf(cy - f.get_height(fs) * 0.5) + f.get_ascent(fs)
 		hover_pill.draw_string(f, Vector2(x, y), sg.t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, sg.col)
 		x += _width(sg.t, f, float(sg.fs))
@@ -695,7 +703,7 @@ func _add_item(x: float, y: float, s: String, f: Font, fs: float, col: Color, ro
 		bg := H5.DECK_BASE, plate := false) -> float:
 	if s == "":
 		return 0.0
-	var n := int(px(fs))
+	var n := _fpx(fs)
 	var w := _width(s, f, fs)
 	var face := "BigShoulders" if f == f_name else ("AzeretMono" if f == f_num else "Barlow")
 	items.append({"t": s, "x": x, "y": y, "w": w, "h": _text_h(f, fs), "asc": f.get_ascent(n), "size": fs,
@@ -1347,15 +1355,16 @@ func _layout_fire(verb_raw: String, tip: String) -> void:
 	var cap_w := maxf(px(Ledger.KEYCAP_H), key_tw + px(Ledger.KEYCAP_PAD) * 2.0)
 	var left := r.position.x + px(Ledger.BTN_PAD)
 	var right := r.end.x - px(Ledger.BTN_PAD)
-	var room := right - cap_w - px(Ledger.ICON_GAP) - left
+	# Issue 4077: the room ends a gap short of the keycap's drawn (rounded) left edge, as on the deck
+	var room := roundf(right - cap_w) - px(Ledger.ICON_GAP) - left
 	var fit := Ledger.fit_action(verb_raw.to_upper(), room, f_name, k)
 	var fs := float(fit.fs)
 	var verb := _trim(fit.t, f_name, fs, room)
 	var lw := _width(verb, f_name, fs)
 	var cy := r.position.y + (r.size.y - px(Ledger.SHADOW)) * 0.5
-	var asc := f_name.get_ascent(int(px(fs)))
+	var asc := f_name.get_ascent(_fpx(fs))
 	var ly := roundf(cy + px(fs) * Ledger.CAP_NAME * 0.5 - asc)
-	var lx := roundf(clampf(r.get_center().x - lw * 0.5, left, maxf(left, left + room - lw)))
+	var lx := clampf(roundf(r.get_center().x - lw * 0.5), left, maxf(left, floorf(left + room - lw)))
 	_add_item(lx, ly, verb, f_name, fs, GS.ON_EMBER, "fire", EMBER)
 	# the keycap: its face centres on the key's capitals, the key's baseline on the verb's optical line
 	var baseline := roundf(cy + px(17) * 0.38)
@@ -1363,7 +1372,7 @@ func _layout_fire(verb_raw: String, tip: String) -> void:
 	var face_h := cap_h - px(3)
 	var cap_mid := baseline - px(17) * 0.38
 	fire_key_rect = Rect2(roundf(right - cap_w), roundf(cap_mid - face_h * 0.5), roundf(cap_w), cap_h)
-	var k_asc := f_num.get_ascent(int(px(17)))
+	var k_asc := f_num.get_ascent(_fpx(17))
 	_add_item(roundf(fire_key_rect.get_center().x - key_tw * 0.5), baseline - k_asc, key_txt, f_num, 17.0, TEXT2, "fire_key")
 	hits.append({"r": r, "act": "fire", "arg": null, "tip": tip if tip != "" else verb_raw + " (Enter)"})
 
@@ -1442,7 +1451,7 @@ func _draw_pinned_card() -> void:
 	# Section label and HP inset plates (strictly inside hull outline when needed) + all text items.
 	for it in items:
 		var p := Vector2(float(it.x), float(it.y) + float(it.asc))
-		var fs := int(px(float(it.size)))
+		var fs := _fpx(float(it.size))
 		if str(it.role) in ["section", "section_hp"] and bool(it.get("plate", false)):
 			var bg_r := Rect2(float(it.x) - px(3), float(it.y) - px(1), float(it.w) + px(6), float(it.h) + px(2))
 			if paper_doll_hull_rect.has_area():

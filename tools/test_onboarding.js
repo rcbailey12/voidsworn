@@ -11,7 +11,7 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), 'voidsworn-onboarding-'));
 const user = path.join(out, 'profile');
 fs.mkdirSync(user);
 const parityOut = path.join(out, 'rules');
-const env = { ...process.env, APPDATA: user, XDG_DATA_HOME: user, GODOT: path.resolve(godot),
+const env = { ...process.env, APPDATA: user, LOCALAPPDATA: user, XDG_DATA_HOME: user, GODOT: path.resolve(godot),
   RUNNER_TEMP: out, PARITY_RUN_ROOT: parityOut };
 env.NODE_OPTIONS = ((env.NODE_OPTIONS || '') + ' --preserve-symlinks --preserve-symlinks-main').trim();
 delete env.RULES_TWIN;

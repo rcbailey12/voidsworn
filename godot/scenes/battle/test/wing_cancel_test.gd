@@ -129,12 +129,14 @@ func _run() -> void:
 	b._on_key(KEY_ESCAPE)
 	check(b.wing_sel == "", "Escape clears the armed wing")
 
-	# 4. the action card's Cancel button, the path _cancel serves
+	# 4. Cancel wing matches Esc. The underlying plan has its own Cancel.
 	b.wing_sel = "w1"
 	b.plan = {"cost": 1}
 	b._on_action("cancel", null)
-	check(b.plan == null, "the Cancel button drops the planned move")
+	check(b.plan != null, "Cancel wing keeps the underlying move")
 	check(b.wing_sel == "", "the Cancel button clears the armed wing")
+	b._on_action("cancel", null)
+	check(b.plan == null, "the next Cancel drops the planned move")
 
 	# 5. the battle has ended, and _end_flow is waiting before it shows the end card.
 	p1["weapons"] = [{}]

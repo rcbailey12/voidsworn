@@ -73,7 +73,13 @@ static func arc(code: String) -> String:
 static func silhouette(id: String) -> Texture2D:
 	if not _silhouettes.has(id):
 		var path := DIR + "ships/" + id + ".png"
-		_silhouettes[id] = load(path) if ResourceLoader.exists(path, "Texture2D") else null
+		var tex: Texture2D = load(path) if ResourceLoader.exists(path, "Texture2D") else null
+		# Loose source art is available before the first editor import, as for the kit frames.
+		if tex == null and FileAccess.file_exists(path):
+			var image := Image.load_from_file(ProjectSettings.globalize_path(path))
+			if image != null and not image.is_empty():
+				tex = ImageTexture.create_from_image(image)
+		_silhouettes[id] = tex
 	return _silhouettes[id]
 
 

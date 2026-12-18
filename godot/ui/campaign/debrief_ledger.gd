@@ -98,10 +98,8 @@ func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink :=
 		hint.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		hint.set_meta("link_text", words)
 		var w := hint.get_node("Hint/Words") as Label
-		w.add_theme_font_size_override("font_size", _font_px(18))   # before the tree, so _fit_hint measures this size
+		w.add_theme_font_size_override("font_size", _font_px(18))
 		w.add_theme_color_override("font_color", TXT2)
-		hint.custom_minimum_size.y = px(28)   # the 26 px keycap plus a hairline each side: a link row, not a control row
-		_fit_hint(hint)
 		parent.add_child(hint)
 		if record_ink:
 			ink.append({"node": w, "size": 18, "color": TXT2, "text": words})
@@ -124,13 +122,6 @@ func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink :=
 	if record_ink:
 		ink.append({"node": b, "size": 18, "color": TXT2, "text": b.text})
 	return b
-
-# T3.key_hint sizes itself before it is in the tree, where its words measure narrower than they draw (the keycap then
-# runs into the next hint). Size it again from its row once the theme applies. A kit fix is reported to the Board.
-func _fit_hint(hint: Button) -> void:
-	hint.ready.connect(func() -> void:
-		var row := hint.get_node("Hint") as Control
-		hint.custom_minimum_size.x = maxf(hint.custom_minimum_size.x, row.get_combined_minimum_size().x), CONNECT_ONE_SHOT)
 
 # An exit is a kit command button.
 func _exit_in(parent: Control, t: String, cb: Callable) -> Button:
@@ -745,7 +736,7 @@ func _build_loss_spotlight(parent: Control) -> HBoxContainer:
 	spot.set_meta("faces", 1 + faces)
 	return spot
 
-# Issue 4030: each unlock is one line ("Torben Hark · Alternate fleet unlocked"); what it grants (the hull list, the
+# Issue 4030: each unlock is one title ("Torben Hark · Alternate fleet unlocked"); what it grants (the hull list, the
 # command, the perk's effect) is that line's hover.
 func _build_distinctions(parent: VBoxContainer) -> void:
 	var story = ui._story()
@@ -771,8 +762,7 @@ func _build_distinctions(parent: VBoxContainer) -> void:
 	parent.add_child(awards)
 	_heading_in(awards, "New this run", 28)
 	for badge: Array in badges:
-		var l := _words_in(awards, badge[0], 17, TXT2, null, false)   # DB1's 17 detail size
-		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var l := _words_in(awards, badge[0], 17, TXT2)   # DB1's 17 detail size
 		l.size_flags_horizontal = SIZE_EXPAND_FILL
 		hover(l, badge[1] if badge[1].begins_with(badge[0]) else badge[0] + "\n" + badge[1])
 
@@ -931,6 +921,7 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	portrait.custom_minimum_size = Vector2.ONE * px(104)
 	portrait.size_flags_vertical = SIZE_SHRINK_BEGIN
 	row.add_child(portrait)
+	portrait.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	hover(portrait, "View admiral line A.\n+" + C.numstr(snappedf(float(R["carry"]["mxGain"]), 0.1)) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
@@ -953,22 +944,22 @@ func _build_bench(parent: VBoxContainer) -> void:
 			var card := PanelContainer.new()
 			card.name = "Bench_" + id
 			card.set_meta("id", id)
-			card.add_theme_stylebox_override("panel", T3.cmd_box("cmd", "normal", k))
+			# Issue 4077: read-only bench cards sit in the kit's recess trough, never raised clickable button art.
+			T3.recess(card, k)
+			var rbox := card.get_theme_stylebox("panel")
+			if rbox is StyleBoxTexture:
+				rbox.content_margin_left = px(10)
+				rbox.content_margin_right = px(10)
+				rbox.content_margin_top = px(10)
+				rbox.content_margin_bottom = px(8)
 			card.size_flags_horizontal = SIZE_EXPAND_FILL
 			card.size_flags_vertical = SIZE_FILL
 			card.custom_minimum_size.y = px(252)
 			card_row.add_child(card)
 			cards.append(card)
-			var pad := MarginContainer.new()
-			pad.mouse_filter = MOUSE_FILTER_IGNORE
-			for side in ["left", "right"]:
-				pad.add_theme_constant_override("margin_" + side, px(10))
-			pad.add_theme_constant_override("margin_top", px(13))   # clear of the kit box's lit top rim
-			pad.add_theme_constant_override("margin_bottom", px(8))
-			card.add_child(pad)
 			var cv := _vbox(3.0)
 			cv.mouse_filter = MOUSE_FILTER_IGNORE
-			pad.add_child(cv)
+			card.add_child(cv)
 			var share := _words_in(cv, "%d%% XP" % int(round(C.BENCH_SHARE * 100.0)), 17, TXT2, null, false)
 			share.name = "BenchShare"
 			share.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1077,6 +1068,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 		ship_portrait.size_flags_vertical = SIZE_EXPAND_FILL
 		port_wrap.add_child(ship_portrait)
 		ship_portrait.setup(C, flagship)
+		ship_portrait.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		hover(ship_portrait, _fleet_tip())
 		ship_portrait.gui_input.connect(func(e):
 			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("fleet"))
@@ -1153,7 +1145,6 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 	col.size_flags_vertical = SIZE_EXPAND_FILL
 	panel.add_child(col)
 	var close := T3.key_hint("Esc", "Close", k, close_detail)
-	_fit_hint(close)
 	close.size_flags_horizontal = SIZE_SHRINK_BEGIN
 	col.add_child(close)
 	var titles := {"cores": "Core sync", "hunter": "Hunter lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}

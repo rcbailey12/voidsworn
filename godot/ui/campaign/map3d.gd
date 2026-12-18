@@ -1697,10 +1697,12 @@ func _process(delta: float) -> void:
 
 
 func _live_frame(delta: float) -> void:   # everything the map animates, only while it shows
-	_t += delta
 	var rm := _reduce_motion()
 	if rm and _arrival_tween != null: _settle_arrival()
-	if not rm:
+	if rm:
+		_wake_samples.clear()
+	else:
+		_t += delta
 		_sun_t += delta
 		_sync_map_shader_time()
 	# the frame is fitted again when the fleet leaves the sector's edge (the waiting fleet no longer has to be in it)
@@ -1709,18 +1711,21 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 		var snap = not _fit_key.begins_with(fk0)   # a new sector or window: no easing
 		_fit_key = fk; _fit(fr)
 		if snap or _fit_dist_now <= 0.0: _fit_target_now = _fit_target; _fit_dist_now = _fit_dist
-	var fe = 1.0 - exp(-delta * 2.5)
+	var fe = 1.0 if rm else 1.0 - exp(-delta * 2.5)
 	_fit_target_now = _fit_target_now.lerp(_fit_target, fe); _fit_dist_now = lerpf(_fit_dist_now, _fit_dist, fe)
 	_pan_keyboard(delta)
-	if _flying: _advance_flight(delta)
+	if _flying:
+		if rm: _finish_flight()
+		else: _advance_flight(delta)
 	# the player's zoom and pan ease in; the arrival and jump moves layer on top
-	var ke = 1.0 - exp(-delta * 7.0)
+	var ke = 1.0 if rm else 1.0 - exp(-delta * 7.0)
 	_uz = lerp(_uz, _uz_t, ke); _pan = _pan.lerp(_pan_t, ke)
 	var dist = _fit_dist_now * _cam_zoom * _uz
 	var drift := Vector3.ZERO if rm else Vector3(sin(_t * 0.05), sin(_t * 0.037) * 0.4, cos(_t * 0.043) * 0.7)
 	var base_t = _fit_target_now + _pan
 	var target = base_t.lerp(_cam_focus, clamp((1.0 - _cam_zoom) / 0.4, 0.0, 1.0)) if _cam_focus != Vector3.ZERO else base_t
-	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + Vector3(_pointer_offset.x * 1.4, -_pointer_offset.y * 0.9, 0) * _uz
+	var parallax := Vector3.ZERO if rm else Vector3(_pointer_offset.x * 1.4, -_pointer_offset.y * 0.9, 0)
+	cam.position = target + CAM_DIR * dist + drift * _cam_zoom * _uz + parallax * _uz
 	cam.look_at(target, Vector3.UP)
 	if _debris != null and not rm: _debris.rotate_y(delta * 0.012)
 	if _jump_gate_inner != null and is_instance_valid(_jump_gate_inner) and not rm:
@@ -1731,16 +1736,17 @@ func _live_frame(delta: float) -> void:   # everything the map animates, only wh
 		dr[0].rotation.y = -a + (PI if dr[3] < 0 else 0.0)
 	if props != null:
 		props.update_blinkers(_t, _reduce_flashing())
-	var sync_k = 0.7 + 0.5 * sin(_t * 2.4)   # the Hegemony lights keep one beat
+	var sync_k = 0.7 if _reduce_flashing() else 0.7 + 0.5 * sin(_t * 2.4)
 	for sl in _sync_lights:
 		if is_instance_valid(sl[0]): sl[0].light_energy = sl[1] * sync_k
 	for id in _nodes:
 		var o = _nodes[id]["obj"]
 		for sp in _nodes[id]["spinners"]:
-			sp[0].rotate_y(delta * sp[1])
+			if not rm: sp[0].rotate_y(delta * sp[1])
 		var ts: float = TIER_SCALE[clampi(int(_nodes[id]["tier"]), 0, 2)]   # a stop eases to its tier's size when you jump
 		if absf(float(_nodes[id]["sc"]) - ts) > 0.001:
-			_nodes[id]["sc"] = lerpf(float(_nodes[id]["sc"]), ts, 1.0 - exp(-delta * 6.0)); o.scale = Vector3.ONE * float(_nodes[id]["sc"])
+			_nodes[id]["sc"] = ts if rm else lerpf(float(_nodes[id]["sc"]), ts, 1.0 - exp(-delta * 6.0))
+			o.scale = Vector3.ONE * float(_nodes[id]["sc"])
 	for pt in _patrols:
 		var a = pt[4] + _t * pt[3]
 		var p = pt[1] + Vector3(cos(a) * pt[2], sin(_t * 0.7 + pt[4]) * 0.3, sin(a) * pt[2] * 0.6)

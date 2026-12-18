@@ -265,7 +265,7 @@ func _build_target_card() -> void:
 	root.add_child(target_card)
 	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
 	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
-	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", null))
+	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", target_card.pinned_id))
 	target_card.hover_tip.connect(_ledger_tip)
 	target_card.pin_changed.connect(func(on: bool) -> void:
 		ledger.target_pinned = on
@@ -621,12 +621,13 @@ func keys_text(classic_mode: Variant = null) -> String:
 	return "\n".join([
 		"[b][color=#ff8a3a]Planning[/color][/b]",
 		"Click a blue hex to move the ghost. Click an enemy to aim.",
-		"Click the aimed enemy again or choose [b]Fire[/b]. Close with X, [b]Esc[/b] or empty space.",
+		"Click again or choose [b]Fire[/b]. The close button, [b]Esc[/b] or empty space closes the card.",
+		"Click the aimed enemy to reopen its card. Click again or press [b]Enter[/b] to fire.",
 		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
 		"[b]B[/b] brace    [b]H[/b] ship ability    [b]X[/b] ram    [b]G[/b] board",
 		"[b]Enter[/b] plays the plan. Clicking the planned hex again also works.",
 		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
-		"[b]Esc[/b] clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
+		"[b]Esc[/b] close card, then clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
 		"",
 		"[b][color=#ff8a3a]Camera[/color][/b]",
 		"[b]WASD[/b] or left-drag pan    Right-drag orbit    Wheel zoom",
@@ -660,7 +661,7 @@ func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> v
 		return
 	var hid := str(info.get("id", ""))
 	if info.is_empty() or bool(_last.get("letterbox", false)) or ledger.playing \
-			or (hid != "" and hid == target_card.pinned_id and info.get("verb") != "Fire") \
+			or (hid != "" and hid == target_card.pinned_id and info.get("verb") not in TargetCard.ORDER_VERBS) \
 			or target_card.is_pointer_over_card():
 		target_card.clear_hover()
 		return
@@ -710,7 +711,7 @@ func click_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> bool:
 	var uid := str(info.get("id", ""))
 	if uid != "" and uid == target_card.pinned_id:
 		if target_card.fire_rect.has_area():
-			action.emit("confirm", null)
+			action.emit("confirm", uid)
 			return target_card.is_pinned()
 		unpin_target()
 		return false
@@ -950,6 +951,8 @@ func banner(text: String, col := BONE, dur := 0.9) -> void:
 	banner_lbl.add_theme_color_override("font_color", S_EMBER if c == S_EMBER else S_TEXT)
 	_banner_t = 0.0
 	_banner_dur = dur
+	if comms_still:
+		banner_lbl.modulate.a = 1.0
 
 
 func toast(text: String) -> void:
@@ -959,7 +962,7 @@ func toast(text: String) -> void:
 		toast_lbl.modulate.a = 0.0
 	elif root != null:
 		# issue 1559 item 29: placed now, so a new toast never draws one frame at the old toast's spot
-		toast_lbl.modulate.a = maxf(toast_lbl.modulate.a, 0.01)
+		toast_lbl.modulate.a = 1.0 if comms_still else maxf(toast_lbl.modulate.a, 0.01)
 		_layout()
 
 
@@ -2108,16 +2111,18 @@ func _process(dt: float) -> void:
 	if _banner_dur > 0.0:
 		_banner_t += dt
 		var a := 1.0
-		if _banner_t < 0.18:
+		if comms_still:
+			a = 1.0 if _banner_t <= _banner_dur else 0.0
+		elif _banner_t < 0.18:
 			a = _banner_t / 0.18
 		elif _banner_t > _banner_dur:
 			a = maxf(0.0, 1.0 - (_banner_t - _banner_dur) / 0.3)
 		banner_lbl.modulate.a = a
-		if _banner_t > _banner_dur + 0.3:
+		if _banner_t > _banner_dur + (0.0 if comms_still else 0.3):
 			_banner_dur = 0.0
 	if _toast_t > 0.0:
 		_toast_t -= dt
-		toast_lbl.modulate.a = clampf(_toast_t / 0.4, 0.0, 1.0)
+		toast_lbl.modulate.a = (1.0 if _toast_t > 0.0 else 0.0) if comms_still else clampf(_toast_t / 0.4, 0.0, 1.0)
 	if root != null:
 		_layout()
 

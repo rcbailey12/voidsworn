@@ -257,6 +257,7 @@ func _run() -> void:
 
 	var cases := [
 		["1080p", Vector2i(1920, 1080), 1.0],
+		["1080p_larger", Vector2i(1920, 1080), 1.3],
 		["720p", Vector2i(1280, 720), 1.0],
 		["1024x768_larger", Vector2i(1024, 768), 1.3],
 	]
