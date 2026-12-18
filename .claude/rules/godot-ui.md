@@ -43,9 +43,13 @@ the board, replacing the E1 Ledger rail. **Glacier #92b8e8 is for shield readout
 space keep faction colours.** Set: Ryan, Nov 11 (R210: "Glacier pale blue", "Yes, that's right"). Replaces R3's "interface
 shield bars stay cyan". Ids: R3b, plan-02. See docs/playbooks/screens.md for the layout.
 **Replaced by R570 when issue 3350 merges** (KEEL stays in the game until then): enemy detail moves to H6-B: hover any
-ship for a small readout, click to pin the full target card with called-shot picking on its silhouette, and close it with its
-close button, Esc, an empty-space click or a second click on the ship (Ryan, Dec 8 09:05 UTC: "H6b for enemy ship info but
-there should also be a way to click to close"). No circle or ring around the target (09:15 UTC). The bottom deck (your active
+ship for a small readout and click to pin the full target card with optional called shots on its silhouette. X, Esc or a
+click on empty space closes the card and keeps the plan (Ryan, Dec 8 09:05 UTC: "H6b for enemy ship info but there should
+also be a way to click to close"). No circle or ring around the target (09:15 UTC).
+While a pinned enemy is aimed, its card ends in a Fire button. Clicking that ship again commits the whole plan (9.17a).
+Clicking an aimed ship with its card closed reopens it. A second click on an enemy with no shot planned closes its card.
+The card and deck name the same action with an Enter keycap. Both deck sizes show an armed gun's name, how to aim it
+and an All guns control (Ryan, Dec 17 2026, Playtest 4, issue 4073). The bottom deck (your active
 ship only) defaults to H8-1 and can collapse to H8-5. Remember the player's choice (issue 3282 run 5, build 3370).
 The playtest hold on both is lifted (Ryan, Dec 13 13:57 UTC, R580); nothing merges without his OK on the pictures. KEEL stays in the game until PR 3379 merges.
 
@@ -103,8 +107,9 @@ an ability, leaves by an exit edge, or ends its activation). Why: a misclick in 
 
 9.17a **A player ship's turn is planned on its ghost, then committed, and plays out as one event.** Clicking a blue hex moves
 the ghost there, Q and E turn it, and clicking an enemy aims every free gun that bears from the ghost (a second enemy takes
-the guns still free). Nothing reaches the rules until the commit (Enter, or a second click on the hex or a target); then the
-move and every planned volley go as one command and play as one event, with the guns turning onto the first target while
+the guns still free). Commit with Enter, the deck button, the target card's Fire button, or a second click on the planned
+hex or an aimed ship with its card open. Only then do the move and every planned volley reach the rules as one command.
+They play as one event, with the guns turning onto the first target while
 the hull brakes (issue 1581). Backspace takes back the plan's last step; with no plan open it still undoes a move already
 made (9.17). A turn in place commits through the rules' own rotate (so a skill's free turn or a free pivot is spent
 there, at the commit), a move through the rules' move. A shot the move made impossible is dropped with a message, never silently. Each ship plays out right after its

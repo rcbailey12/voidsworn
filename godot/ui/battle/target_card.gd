@@ -1,6 +1,6 @@
 extends Control
 ## H6-B floating target info layer (R570, issue 3350):
-## Stage 1: compact pointer-transparent hover readout beside any hovered ship (hull, shield, best hit %, Click to pin).
+## Stage 1: compact pointer-transparent hover readout beside any hovered ship (hull, shield, best hit %, click action).
 ## Stage 2: pinned full target card beside one ship with top-down real-silhouette paper-doll,
 ## latest section damage, clickable PROW/MID/ENG called-shot aiming, and a visible Close button.
 ## Issue 3999 (Wave 2A, Option B): the SH and HULL meters under the silhouette carry the volley forecast (hatched loss,
@@ -20,13 +20,19 @@ extends Control
 ## prints its own HP, and "HULL now/max > after" sits in the frame's bottom edge: no stat bars or called-shot row below.
 ## The crit badge sits flush on the called section's bracket. Only the guns that can fire get a row (their idle mates'
 ## reasons are the volley tip) and a trait is an icon by the gun's name, its words the icon's tip.
+## Issue 4073 (Ryan's Playtest 4, Dec 17 2026: no way to fire from the card without calling a shot): while this ship is
+## aimed in your plan, the card ends in the deck's filled ember go button with the commit's own verb and its Enter keycap
+## (FIRE THE OATH LANCE, FIRE 2 GUNS, MOVE AND FIRE). A press fires the whole plan, as Enter does. With no section
+## called, one quiet line in the frame's bottom band says the whole hull is already the aim, so a called shot reads as optional.
 
 signal close_requested(ship_id: String)
 signal called_selected(section_id: String)
 signal hover_tip(bb: String, at: Vector2)
 signal pin_changed(on: bool)   # issue 4030: the deck makes room while a card is pinned
+signal confirm_requested()     # issue 4073: the Fire button commits the plan (hud.gd sends the battle's "confirm")
 
 const GS := preload("res://ui/theme/glass_shell.gd")
+const Ledger := preload("res://ui/battle/ledger.gd")
 const H5 := preload("res://ui/theme/h5_theme.gd")
 const Sections := preload("res://ui/battle/ship_section_state.gd")
 const Brand := preload("res://ui/battle/brand.gd")
@@ -78,6 +84,9 @@ var _doll_rect := Rect2()         # issue 4030 R3: the silhouette's band inside 
 var crit_badge := Rect2()         # issue 4030 R3: the called shot's crit badge on its section bracket, card local
 var crit_stem := PackedVector2Array()   # issue 4030 R3: bracket extension line when a slim hull moves the crit badge off its edge
 var trait_icons: Array[Dictionary] = []   # issue 4030 R3: {"r": Rect2, "kind": "shield_pierce" | "armor_pierce"}
+var fire_rect := Rect2()          # issue 4073: the Fire button, card local (Rect2() when hidden)
+var fire_key_rect := Rect2()      # issue 4073: its Enter keycap
+var call_cue_rect := Rect2()      # issue 4073: the quiet "whole hull" line while no section is called
 # Issue 3999: what _draw_pinned_card paints beyond text, kept for tests: the meters (issue 4030 R3: {"key", "meaning",
 # "pill", "now", "after", "word"}, plus "arrow" with a volley and "curve" for the shield), the warning shapes (centres) and
 # the forecast.
@@ -91,6 +100,8 @@ const WELL_SH_BAND := 46.0   # design px: issue 4030 R3, the frame's top band fo
 const WELL_DOLL := 112.0      # design px: the silhouette's band in the frame
 const PILL_PAD := 8.0         # design px: a stat pill's and the crit badge's side room
 const SHIELD_STEPS := 40      # points along the shield curve
+# Issue 4073: the called-shot cue, longest first (_layout_pinned_card keeps the first that fits beside the HULL pill).
+const CALL_CUES := ["Hull aimed · called shot optional", "Called shot optional"]
 const SURE_HIT := 100        # a hit chance that makes an outcome certain; the rules cap every hit at HIT_CAP 95 today, so in play BREAKS waits on a rules-certain hit
 # Issue 3999 (hybrid, from Arm B): the planned spot on screen (hud.wave_ghost_box), Rect2() when none. The card and the
 # hover readout keep off it with the target ship's priority, so the plan you are making and the ship you are reading both
@@ -239,6 +250,9 @@ func unpin() -> void:
 	forecast = {}
 	close_rect = Rect2()
 	crit_badge = Rect2()
+	fire_rect = Rect2()
+	fire_key_rect = Rect2()
+	call_cue_rect = Rect2()
 	section_rects.clear()
 	paper_doll_hull_rect = Rect2()
 	leader_from = Vector2.ZERO
@@ -284,7 +298,8 @@ func _sync_visibility() -> void:
 		pinned_card.visible = is_pinned()
 	if hover_pill != null:
 		var hid := str(hover_data.get("id", ""))
-		hover_pill.visible = not hover_data.is_empty() and not _pointer_over_card and (hid == "" or hid != pinned_id)
+		hover_pill.visible = not hover_data.is_empty() and not _pointer_over_card \
+			and (hid == "" or hid != pinned_id or hover_data.get("verb") == "Fire")
 
 
 func _rebuild_layout() -> void:
@@ -604,6 +619,10 @@ func _hover_segments() -> Array[Dictionary]:
 	var segs: Array[Dictionary] = []
 	if hover_data.is_empty():
 		return segs
+	var phrase := click_phrase(str(hover_data.get("verb", "")))
+	if hover_data.get("verb") == "Fire":
+		segs.append({"t": phrase, "f": f_med, "fs": 17.0, "col": EMBER})
+		return segs
 	var nm := str(hover_data.get("name", "")).to_upper()
 	var is_hunter := bool(hover_data.get("hunter", false))
 	segs.append({"t": nm, "f": f_med, "fs": 17.0, "col": HUNTER if is_hunter else TEXT})
@@ -621,10 +640,18 @@ func _hover_segments() -> Array[Dictionary]:
 			segs.append({"t": "BEST %d%%" % best_hit, "f": f_num, "fs": 17.0, "col": EMBER})
 		elif str(hover_data.get("no_shot", "")) != "":
 			segs.append({"t": str(hover_data.get("no_shot", "")), "f": f_med, "fs": 17.0, "col": TEXT2})
-	# Issue 3999: the click's real effect now (battle.gd _click_verb: Aim, Pin or Unpin), never a fixed promise.
-	if str(hover_data.get("verb", "")) != "":
-		segs.append({"t": "Click: " + str(hover_data.verb), "f": f_body, "fs": 17.0, "col": TEXT2})
+	if phrase != "":
+		segs.append({"t": phrase, "f": f_body, "fs": 17.0, "col": TEXT2})
 	return segs
+
+
+# Issue 4073: a click verb (battle.gd _click_verb) as the readout's words.
+static func click_phrase(verb: String) -> String:
+	if verb == "":
+		return ""
+	if verb == "Fire":
+		return "Click again to fire"
+	return "Click to " + verb.to_lower()
 
 
 func _measure_hover_pill() -> Vector2:
@@ -996,6 +1023,9 @@ func _layout_pinned_card() -> void:
 	close_rect = Rect2()
 	crit_badge = Rect2()
 	crit_stem = PackedVector2Array()
+	fire_rect = Rect2()
+	fire_key_rect = Rect2()
+	call_cue_rect = Rect2()
 	paper_doll_hull_rect = Rect2()
 	_los_bar_rect = Rect2()
 	if pinned_data.is_empty():
@@ -1009,7 +1039,7 @@ func _layout_pinned_card() -> void:
 	var close_sz := px(32)
 	close_rect = Rect2(w - pad - close_sz, y + px(2), close_sz, close_sz)
 	hits.append({"r": close_rect, "act": "close", "arg": pinned_id,
-		"tip": "Close target card (X, Esc, click empty space, or click ship again)"})
+		"tip": "Close the card (X, Esc or a click on empty space). Any aim stays in the plan."})
 
 	var stats_right := close_rect.position.x - px(26)
 	var hp := float(pinned_data.get("hp", 0))
@@ -1046,7 +1076,7 @@ func _layout_pinned_card() -> void:
 	var called_map := {}
 	for co in called.get("secs", []):
 		called_map[str(co.get("id", ""))] = co
-	var can_call := not called.is_empty() and bool(pinned_data.get("can_call", true))
+	var can_call := is_enemy and not called.is_empty() and bool(pinned_data.get("can_call", true))
 
 	var code := str(pinned_data.get("code", ""))
 	var dlay := _compute_doll_layout(_doll_rect, code)
@@ -1136,7 +1166,28 @@ func _layout_pinned_card() -> void:
 		var tip := _section_tip(zk, sinfo, called, ok)
 		hits.append({"r": zr, "act": "called" if clickable else "", "arg": zk, "tip": tip})
 
-	_layout_stat_pill("hull", Vector2(_well_rect.position.x + px(8), hull_y), false, hp, mx, sh_max)
+	var hull_pill := _layout_stat_pill("hull", Vector2(_well_rect.position.x + px(8), hull_y), false, hp, mx, sh_max)
+
+	# Issue 4073 (Ryan's Playtest 4: "fire without calling a shot"): aimed with no section called, one quiet line at the
+	# frame's bottom right says the whole hull is already the aim, so PROW | MID | ENG read as an option, never a step
+	# before Fire. The longest form that fits beside the HULL pill; else a short line under the frame.
+	var cue_below := ""
+	if can_call and picked_sec == "":
+		var cue_tip := "Hull hits can land anywhere on the ship. Called shots are optional.\nClick PROW, MID or ENG to aim hull hits there (-%d%% aim, +%d%% crit)." % [
+			int(called.get("aim", 0)), int(called.get("crit", 0))]
+		var cue_right := _well_rect.end.x - px(10)
+		var cue_room := cue_right - (hull_pill.end.x + px(16))
+		var placed := false
+		for cue: String in CALL_CUES:
+			var cw := _width(cue, f_body, 17.0)
+			if cw <= cue_room:
+				call_cue_rect = Rect2(roundf(cue_right - cw), hull_y, ceilf(cw), pill_h)
+				_add_item(call_cue_rect.position.x, hull_y + roundf((pill_h - _text_h(f_body, 17.0)) * 0.5), cue, f_body, 17.0, TEXT2, "call_cue")
+				hits.append({"r": call_cue_rect, "act": "", "arg": null, "tip": cue_tip})
+				placed = true
+				break
+		if not placed:
+			cue_below = cue_tip
 
 	# Issue 4030 R3 (Ryan: never a stray "+15% crit" in the corner): the called shot's crit bonus is one compact badge flush
 	# on the orange bracket of the section it picks; the aim cost and the rest are its tip.
@@ -1157,6 +1208,12 @@ func _layout_pinned_card() -> void:
 				called_label, int(called.get("crit", 0)), int(called.get("aim", 0))]})
 
 	y = _well_rect.end.y + px(8)
+	if cue_below != "":
+		var full: String = _trim(CALL_CUES[0], f_body, 17.0, inner_w)
+		call_cue_rect = Rect2(pad, y, ceilf(_width(full, f_body, 17.0)), ceilf(_text_h(f_body, 17.0)))
+		_add_item(pad, y, full, f_body, 17.0, TEXT2, "call_cue")
+		hits.append({"r": call_cue_rect, "act": "", "arg": null, "tip": cue_below})
+		y += ceilf(_text_h(f_body, 17.0)) + px(4)
 
 	var burn_line := str(pinned_data.get("burn_line", ""))
 	if burn_line != "":
@@ -1268,9 +1325,47 @@ func _layout_pinned_card() -> void:
 		hits.append({"r": _los_bar_rect, "act": "", "arg": null, "tip": warn_msg + ("\n" + "\n".join(idle) if not idle.is_empty() else "")})
 		y = _los_bar_rect.end.y + px(4)
 
+	# --- Issue 4073: the Fire button, only while this ship is aimed in your plan on your turn (battle.gd _fire_cta). The
+	# deck's filled ember go button and Enter keycap, so the card and the deck commit the same way.
+	var fire: Dictionary = pinned_data.get("fire", {})
+	if is_enemy and str(fire.get("verb", "")) != "":
+		y += px(10)
+		fire_rect = Rect2(pad, y, inner_w, px(Ledger.ACTION_H))
+		_layout_fire(str(fire.verb), str(fire.get("tip", "")))
+		y = fire_rect.end.y
+
 	# Issue 3370 run 5 (Ryan Dec 13: "the over explaining via text. Esc and x to close"): no close-how-to footer. The X
-	# button shows how to close; its tip names Esc, empty space and a second click.
+	# button shows how to close; its tip names Esc and empty space.
 	pinned_card.size = Vector2(w, ceilf(y + pad))
+
+
+# Issue 4073: match the deck's optical centring and keep Enter clear of the action.
+func _layout_fire(verb_raw: String, tip: String) -> void:
+	var r := fire_rect
+	var key_txt: String = T3.KEYCAP_TEXT.get("Enter", "Enter")
+	var key_tw := _width(key_txt, f_num, 17.0)
+	var cap_w := maxf(px(Ledger.KEYCAP_H), key_tw + px(Ledger.KEYCAP_PAD) * 2.0)
+	var left := r.position.x + px(Ledger.BTN_PAD)
+	var right := r.end.x - px(Ledger.BTN_PAD)
+	var room := right - cap_w - px(Ledger.ICON_GAP) - left
+	var fit := Ledger.fit_action(verb_raw.to_upper(), room, f_name, k)
+	var fs := float(fit.fs)
+	var verb := _trim(fit.t, f_name, fs, room)
+	var lw := _width(verb, f_name, fs)
+	var cy := r.position.y + (r.size.y - px(Ledger.SHADOW)) * 0.5
+	var asc := f_name.get_ascent(int(px(fs)))
+	var ly := roundf(cy + px(fs) * Ledger.CAP_NAME * 0.5 - asc)
+	var lx := roundf(clampf(r.get_center().x - lw * 0.5, left, maxf(left, left + room - lw)))
+	_add_item(lx, ly, verb, f_name, fs, GS.ON_EMBER, "fire", EMBER)
+	# the keycap: its face centres on the key's capitals, the key's baseline on the verb's optical line
+	var baseline := roundf(cy + px(17) * 0.38)
+	var cap_h := px(Ledger.KEYCAP_H)
+	var face_h := cap_h - px(3)
+	var cap_mid := baseline - px(17) * 0.38
+	fire_key_rect = Rect2(roundf(right - cap_w), roundf(cap_mid - face_h * 0.5), roundf(cap_w), cap_h)
+	var k_asc := f_num.get_ascent(int(px(17)))
+	_add_item(roundf(fire_key_rect.get_center().x - key_tw * 0.5), baseline - k_asc, key_txt, f_num, 17.0, TEXT2, "fire_key")
+	hits.append({"r": r, "act": "fire", "arg": null, "tip": tip if tip != "" else verb_raw + " (Enter)"})
 
 
 # Issue 4030 R2: a thin rule between the card's blocks (state, guns, outcome), with even room above and below.
@@ -1289,15 +1384,15 @@ func _draw_pinned_card() -> void:
 	var inner_w := r.size.x - pad * 2.0
 
 	# Visible Close button: the Tier 3 kit's ST-3 command button (issue 3370 run 5) + X icon on its face.
-	var close_hovered := _hover_hit >= 0 and _hover_hit < hits.size() and str(hits[_hover_hit].act) == "close"
-	var close_state := "pressed" if _pressed_act == "close" else ("hover" if close_hovered else "normal")
+	var hovered := str(hits[_hover_hit].act) if _hover_hit >= 0 and _hover_hit < hits.size() else ""
+	var close_state := "pressed" if _pressed_act == "close" else ("hover" if hovered == "close" else "normal")
 	pinned_card.draw_style_box(T3.cmd_box("cmd", close_state, k), close_rect)
 	var close_tex := H5.icon_tex("close")
 	if close_tex != null:
 		var ic := px(16)
 		var face_c := Vector2(close_rect.get_center().x, close_rect.position.y + (close_rect.size.y - px(2)) * 0.5)
 		var ic_r := Rect2((face_c - Vector2(ic, ic) * 0.5).round(), Vector2(ic, ic))
-		pinned_card.draw_texture_rect(close_tex, ic_r, false, EMBER if close_hovered else TEXT)
+		pinned_card.draw_texture_rect(close_tex, ic_r, false, EMBER if hovered == "close" else TEXT)
 
 	# Issue 4030 R3: the one ship frame. Silhouette and section damage, the shield curve over it, then the SH and HULL
 	# pills and the crit badge on top.
@@ -1337,6 +1432,12 @@ func _draw_pinned_card() -> void:
 		if warn_ic != null:
 			var ws := px(18)
 			pinned_card.draw_texture_rect(warn_ic, Rect2(_los_bar_rect.position.x + px(8), _los_bar_rect.position.y + roundf((_los_bar_rect.size.y - ws) * 0.5), ws, ws), false, TEXT)
+
+	# Issue 4073: the Fire button, the deck's filled ember go button, with its Enter keycap.
+	if fire_rect.has_area():
+		var state := "pressed" if _pressed_act == "fire" else ("hover" if hovered == "fire" else "normal")
+		pinned_card.draw_style_box(T3.cmd_box("ember", state, k), fire_rect)
+		pinned_card.draw_style_box(T3.keycap_box(k), fire_key_rect)
 
 	# Section label and HP inset plates (strictly inside hull outline when needed) + all text items.
 	for it in items:
@@ -1504,6 +1605,8 @@ func _on_pinned_gui_input(ev: InputEvent) -> void:
 					close_requested.emit(closed_id)
 				elif act == "called":
 					called_selected.emit(str(h.get("arg", "")))
+				elif act == "fire":
+					confirm_requested.emit()   # issue 4073: the battle commits the plan, as Enter does
 		else:
 			_pressed_act = ""
 			pinned_card.queue_redraw()
@@ -1551,6 +1654,8 @@ func _section_tip(zk: String, sinfo: Dictionary, called: Dictionary, ok: bool) -
 		hp_line = " (%d / %d hull)" % [int(sinfo["hp"]), int(sinfo["max"])]
 	if called.is_empty() or not ok:
 		return "%s%s." % [nice, hp_line]
+	if called.get("sec") == zk:
+		return "%s%s. Click %s again to aim at the hull." % [nice, hp_line, zk.to_upper()]
 	return "%s%s: click to aim hull hits here (-%d%% aim, +%d%% crit)." % [nice, hp_line, int(called.get("aim", 0)), int(called.get("crit", 0))]
 
 
