@@ -22,7 +22,7 @@
 #   B5  the quiet link cue; the parked fleet's rim light; the larger hollow Hunter diamond;
 #   B6  the refit's one-line effect; the tow's previewed hull is the ship the confirmed salvage awards, with and without
 #       an Iron hull reserve captain;
-#       uniform radio squares; the ember CONFIRM SALVAGE with Enter strictly inside it;
+#       uniform radio squares; the ember confirm (named for the pick, issue 4077) with Enter strictly inside it;
 #   B7  desk words (no "before rounding", no orphaned "+25%."), the bench copy, Evolution available, the Glasswright
 #       side-profile silhouettes.
 #   Polish: the Chorus shipyard head fits 1280x1024; the bench funds sit on one baseline under a thin divider.
@@ -765,10 +765,10 @@ func _debrief_and_wreck() -> void:
 		wl.choose("tow")
 		await frames(2)
 		# B1/B6 (review): the confirm is the solid ember primary with display caps, and the Enter keycap sits strictly inside it
-		check(wl.confirm.text == "CONFIRM SALVAGE" and wl.confirm.get_meta("t3_style", &"") == &"command"
+		check(wl.confirm.text == "TOW IT HOME" and wl.confirm.get_meta("t3_style", &"") == &"command"
 			and wl.confirm.get_theme_color("font_color").is_equal_approx(Color("#100c08"))
 			and wl.confirm.get_theme_stylebox("normal") == (wl.confirm.get_meta("t3_boxes", {}) as Dictionary).get("normal"),
-			"B1/B6: the confirm is the ember primary 'CONFIRM SALVAGE' (%s)" % wl.confirm.text)
+			"B1/B6: the confirm is the ember primary naming the tow, TOW IT HOME (issue 4077) (%s)" % wl.confirm.text)
 		var enter: Control = wl.confirm.find_child("EnterKeycap", true, false)
 		check(enter != null and wl.confirm.get_global_rect().encloses(enter.get_global_rect()),
 			"B1/B6: the Enter keycap sits strictly inside the confirm (%s in %s)" % [str(enter.get_global_rect()) if enter != null else "none", str(wl.confirm.get_global_rect())])

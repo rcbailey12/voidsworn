@@ -1,18 +1,18 @@
 extends Node
 # Drives the regular title, campaign controls and battle input handlers. The rules API is read-only here.
 const ShipView = preload("res://render/ship_view.gd")
+const PictureProvenance = preload("res://tools/picture_provenance.gd")
 const PlaceholderGuard = preload("res://render/placeholder_guard.gd")
 const HullAge = preload("res://render/hull_age.gd")
 # Issue 1457: "stops" is each seed's planned route. When a planned stop is not an offered battle the recorder logs
 # "route_drift" with the whole offer and takes the best offered battle instead; --player-path-strict fails there.
-# Seed 10's 2-2 became an event stop on Nov 20 main, so seed 10 now drifts to 2-1 (a flagship battle against the Navy).
-# Seed 121 is kept as a diagnostic, not an acceptance route (Artoo on issue 1457: a changed test route must not hide a
-# campaign regression): its only Battle 3 is a relay hold against a Hullbreaker hulk-carrier and two raiders, which the
-# scripted player still loses on Nov 21 main. Seed 31 is the Hullbreakers acceptance route; it plays its planned stops.
+# Keep the old plans for diagnostics. Seed 10 drifted, 121 lost its third battle and 31 now meets a shipyard at 1-0.
+# Playtest 5, issue 4077. Only 578 is the Hullbreakers acceptance run (rout, relay with reinforcement, defend).
 const Routes := {
-	10: {"sector_enemy": "meridian", "stops": ["0-0", "1-3", "2-2"]},
-	31: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"]},
+	10: {"sector_enemy": "meridian", "stops": ["0-0", "1-3", "2-2"], "diagnostic": true},
+	31: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"], "diagnostic": true},
 	121: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"], "diagnostic": true},
+	578: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"]},
 }
 const BATTLE_TYPES := ["battle", "elite"]
 const REWARD_ORDER := ["add", "tow", "mod", "cred", "ransom"]
@@ -56,6 +56,9 @@ static func prepare_profile() -> String:
 func start(game: Node) -> void:
 	main = game
 	headless = DisplayServer.get_name() == "headless"
+	if headless:
+		# The dummy display starts at 64x64 even with --resolution.
+		get_window().size = Vector2i(1920, 1080)
 	var seed := int(main.args.get("player-path-seed", 0))
 	if not Routes.has(seed):
 		_fail("unknown seed, expected one of %s" % str(Routes.keys()))
@@ -67,10 +70,17 @@ func start(game: Node) -> void:
 		_fail("could not open the recording log")
 		return
 	var build_info = JSON.parse_string(FileAccess.get_file_as_string("res://build_info.json")) if FileAccess.file_exists("res://build_info.json") else null
-	if not headless and (not build_info is Dictionary or str(build_info.get("commit", "")).is_empty() or \
-			bool(build_info.get("source_dirty", false)) or not str(build_info.get("source_diff_sha256", "")).is_empty()):
-		_fail("the installed recorder needs a build exported from a clean commit")
-		return
+	if not headless:
+		# The export stamp contains commit and UTC date. Use the same validated archive context as the
+		# checkpoint images. Keep any explicit source flags so a dirty or malformed stamp still fails.
+		var source := PictureProvenance._build_context()
+		if source.is_empty() or not build_info is Dictionary or build_info.get("commit") != source.source_commit:
+			_fail("the installed recorder needs a pinned export")
+			return
+		build_info.merge({"source_dirty": source.source_dirty, "source_diff_sha256": source.source_diff_sha256})
+		if not build_info.source_dirty is bool or build_info.source_dirty or build_info.source_diff_sha256 != "":
+			_fail("the installed recorder needs a build exported from a clean commit")
+			return
 	main.show_title()
 	await _pause(1.5)
 	if not headless and get_viewport().get_texture().get_size() != Vector2(1920, 1080):
@@ -237,6 +247,14 @@ func _campaign_step(host: Node) -> bool:
 		_fail("no supported player choice on %s: %s" % [page, str(on)])
 		return false
 	_event("campaign_choice", {"page": page, "action": choice[0], "choice": choice[1]})
+	# The launch and salvage buttons acquire their action tags only after the player picks a row.
+	if choice[0] == "pickAspect":
+		if not _press(ui, "PickRefit_" + str(choice[1]), true):
+			return false
+	elif choice[0] == "takeSalvage" and is_instance_valid(ui._wreck_ledger):
+		var pick := str(choice[1]).split(":")
+		ui._wreck_ledger.select(int(pick[0]))
+		ui._wreck_ledger.choose(pick[1])
 	await _pause(1.0)
 	# Issue 1448: press the button a player would, so the recording carries its cue; the action itself is the fallback.
 	if not press_act(host, str(choice[0]), str(choice[1])):
@@ -445,7 +463,8 @@ func _orders(b: Node) -> void:
 	var plan := {}
 	if not moved.has(label) and not foes.is_empty() and int(u.get("moveLeft", 0)) > 0:
 		plan = _move_plan(b, u, foes, rally)
-	if not rally.is_empty() and not plan.is_empty() and _distance(u, rally) > 1 and _distance(plan, rally) <= 1:
+	# Firing can end movement. Close on the relay first, even when the ring takes two moves to reach.
+	if not rally.is_empty() and not plan.is_empty() and _contest_relay(b.V["units"], plan, rally):
 		moved[label] = true
 		if await _move(b, u, plan) or main.quitting:
 			return
@@ -486,6 +505,21 @@ func _orders(b: Node) -> void:
 	await _pause(0.2)
 
 
+# Reach the ring if possible. If we already hold it alone, take an available shot before closing further.
+static func _contest_relay(units: Array, plan: Dictionary, rally: Dictionary) -> bool:
+	if _distance(plan, rally) <= 1:
+		return true
+	var guarded := false
+	for ship in units:
+		if ship.dead or ship.get("squadron", false) or _distance(ship, rally) > 1:
+			continue
+		if ship.side == "enemy":
+			return true
+		if ship.side == "player":
+			guarded = true
+	return not guarded
+
+
 func _move(b: Node, u: Dictionary, plan: Dictionary) -> bool:
 	# Issue 1457: the first round's plan can be dropped while the preview shows (seed 121, Battle 3: the cruiser braced
 	# in place in round 1). Plan the same hex once more before giving up, as a player clicks again.
@@ -495,6 +529,14 @@ func _move(b: Node, u: Dictionary, plan: Dictionary) -> bool:
 			return false
 		_event("move_preview", {"hex": [plan.q, plan.r], "ship": u["name"], "round": b.V["round"]})
 		await _pause(0.55)
+		# Danger can start computing after the click. A live plan is still valid while
+		# the worker owns the rules. Clicking the hex again would confirm it early.
+		var deadline := _frame() + (30 if headless else 5) * FPS
+		while b.plan != null and b._threat_busy and _frame() < deadline:
+			await get_tree().process_frame
+		if b.plan != null and b._threat_busy:
+			_fail("threat calculation did not finish before the move")
+			return false
 		if not await _clear_tip(b):
 			return false
 		if b.plan == null or not b._can_act():
@@ -539,7 +581,11 @@ func _attack_move(b: Node, foes: Array) -> bool:
 func _target(b: Node, foes: Array, rally: Dictionary) -> Dictionary:
 	var best := {}
 	var rank := -INF
+	var contesting := false
 	for e in foes:
+		var on_ring := not rally.is_empty() and _distance(e, rally) <= 1
+		if contesting and not on_ring:
+			continue
 		var guns: Array = b._firing_set(e["id"])
 		if guns.is_empty():
 			continue
@@ -548,9 +594,8 @@ func _target(b: Node, foes: Array, rally: Dictionary) -> Dictionary:
 			var odds: Dictionary = b._fire_preview(b.sel, wi, e["id"])
 			damage += float(odds.get("hull", 0.0)) + 0.4 * float(odds.get("shield", 0.0))
 		var score := damage + 6.0 * guns.size() - 0.12 * float(e["hp"])
-		if not rally.is_empty() and _distance(e, rally) <= 1:
-			score += 70.0
-		if score > rank:
+		if (on_ring and not contesting) or score > rank:
+			contesting = on_ring
 			best = e
 			rank = score
 	return best
@@ -563,6 +608,8 @@ func _move_plan(b: Node, u: Dictionary, foes: Array, rally: Dictionary) -> Dicti
 	# shuffled behind an asteroid wall for 14 rounds while the relay was lost.
 	var to_foe := _path_field(b, foes)
 	var to_rally := _path_field(b, [rally]) if not rally.is_empty() else {}
+	var start_steps := float(to_rally.get(_key(u), INF))
+	var steps := start_steps
 	for st in b.reach_map.values():
 		if (int(st.q) == int(u.q) and int(st.r) == int(u.r)) or not b._unit_at(int(st.q), int(st.r)).is_empty():
 			continue
@@ -572,10 +619,13 @@ func _move_plan(b: Node, u: Dictionary, foes: Array, rally: Dictionary) -> Dicti
 				nearest = minf(nearest, _distance(st, e))
 		var score := float(st.get("guns", 0)) * 8.0 - nearest * 6.0 - float(st.cost) * 0.15 - 5.0 * int(b._danger_at(st))
 		if not rally.is_empty():
-			var d := float(to_rally.get(_key(st), _distance(st, rally)))
-			if _distance(u, rally) <= 1:
+			# The centre and its neighbours count equally. Use guns and danger to break ties.
+			var d := maxf(1.0, float(to_rally.get(_key(st), INF)))
+			if d >= start_steps or d > steps:
 				continue
-			score -= 45.0 * maxf(0.0, d - 1.0)
+			if d < steps:
+				steps = d
+				rank = -INF
 		if score > rank:
 			best = st
 			rank = score

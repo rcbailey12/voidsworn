@@ -452,6 +452,19 @@ func _check_scales() -> void:
 			var bits: Array = [t["value"], t["mark"]].filter(func(c): return c.is_visible_in_tree()).map(func(c): return c.get_global_rect())
 			check(_overlaps(bits) == 0, tag + ": a stat chip's figure and delta shape do not overlap")
 		_unhover(buy)
+		await _frames()
+		var weapon: Control = yard._row_by_weapon[0]
+		weapon.grab_focus()
+		await _frames()
+		check(weapon.has_focus() and yard._hover_row == weapon and yard._hover_card.visible and yard._hover_weapon_idx == 0,
+			tag + ": keyboard focus opens the weapon forecast and lights its arc")
+		var tile: Control = yard._inspector.find_children("*", "Control", true, false).filter(func(n): return n.has_meta("yard_stat_tile"))[0]
+		tile.grab_focus()
+		await _frames()
+		check(tile.has_focus() and yard._hover_row == tile and yard._hover_card.visible and yard._hover_weapon_idx == -1,
+			tag + ": the same card follows focus to a stat tile")
+		tile.release_focus()
+		check(not yard._hover_card.visible, tag + ": leaving the inspector closes its card")
 	await _resize(Vector2i(1920, 1080), 1.0)
 
 

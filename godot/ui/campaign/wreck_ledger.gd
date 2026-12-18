@@ -118,6 +118,17 @@ func handle_key(e: InputEventKey) -> bool:
 	return false
 
 
+# Issue 4077: the commit's words for a pick, from the choice row's own title (pick_words).
+func confirm_words(kind: String) -> String:
+	if kind == "mod":
+		return "KEEP IN HOLD"
+	return pick_words(kind).to_upper() if kind != "" else "CHOOSE SALVAGE"   # disabled: the summary says why
+
+
+func pick_words(kind: String) -> String:
+	return "Digest for biomass" if (kind == "cred" and C._is_chorus()) else str(PICK_WORDS.get(kind, ""))
+
+
 func summary() -> String:
 	var w: Dictionary = wrecks[selected]; var y: Dictionary = w["yield"]
 	match pick:
@@ -244,7 +255,9 @@ func _draw_detail() -> void:
 	confirm = Button.new()
 	confirm.name = "ConfirmSalvage"
 	# Issue 4054 B1/B6: the kit's solid ember commit in display caps, as the debrief's CONFIRM PRIORITY (issue 4030 R3 words).
-	confirm.text = "KEEP IN HOLD · CONFIRM" if pick == "mod" else "CONFIRM SALVAGE"
+	# Issue 4077 (the label is the verb): it names the picked salvage, as its choice row does (KEEP IN HOLD for a refit, whose
+	# Fit on buttons above fit it straight onto a ship), never a bare CONFIRM SALVAGE.
+	confirm.text = confirm_words(pick)
 	confirm.disabled = pick == ""
 	T3.go(confirm, ui.k, UiF2.CTA_SIZE)
 	Kit.wire_sound(confirm, ui.cue_role("takeSalvage", "primary"))
@@ -302,7 +315,7 @@ func _option(kind: String, w: Dictionary, y: Dictionary) -> Control:
 	row.add_child(_radio(on))
 	var words := ui.vbox(3) as VBoxContainer
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var pick_title: String = "Digest for biomass" if (kind == "cred" and C._is_chorus()) else PICK_WORDS[kind]
+	var pick_title: String = pick_words(kind)
 	words.add_child(ui.lbl(pick_title, 18, ui.BONE, ui.font_semi, false))
 	var value := ""
 	match kind:

@@ -152,7 +152,39 @@ func _run() -> void:
 	var orders: ScrollContainer = ui._rail_host.find_child("OrdersScroll", true, false)
 	_check(orders != null and orders.get_child(0).get_combined_minimum_size().y <= orders.size.y + 1.0, "D1 every route row fits with ten ships")
 	await _hunter()
+	_accessibility()
+	ui.queue_free()
+	await _frames()
+	UiScale.set_player(1.3)
+	await _new_ui()
+	await _covered("10 ships, Larger")
+	_rows()
+	orders = ui._rail_host.find_child("OrdersScroll", true, false)
+	_check(orders != null and orders.get_child(0).get_combined_minimum_size().y <= orders.size.y + 1.0, "D1 every route row fits with ten ships at Larger")
+	_accessibility()
+	UiScale.set_player(1.0)
 	_finish()
+
+
+func _accessibility() -> void:
+	var chart = ui.map3d
+	var light := OmniLight3D.new()
+	chart._sync_lights.append([light, 2.0])
+	chart.set_accessibility(false, true)
+	chart._live_frame(0.2)
+	_check(is_equal_approx(light.light_energy, 1.4), "Reduce Flashing alone holds synchronized lights steady")
+	chart._sync_lights.pop_back()
+	light.free()
+	chart.set_accessibility(true, true)
+	chart._wake_samples.append({"time": chart._t})
+	chart._uz_t = 1.1
+	chart._live_frame(0.1)
+	var position: Vector3 = chart.cam.position
+	var clock: float = chart._t
+	chart._pointer_offset = Vector2(0.5, -0.5)
+	chart._live_frame(0.5)
+	_check(chart.cam.position.is_equal_approx(position) and chart._t == clock, "Reduce Motion stops pointer drift and idle orbits")
+	_check(chart._wake_samples.is_empty() and is_equal_approx(chart._uz, chart._uz_t), "Reduce Motion clears the wake and snaps zoom")
 
 
 func _rows() -> void:

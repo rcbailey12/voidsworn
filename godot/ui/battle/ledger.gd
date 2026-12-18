@@ -180,6 +180,16 @@ func px(v: float) -> float:
 	return roundf(v * k)
 
 
+# Issue 4077: one rounding rule turns a design font size into pixels for every measure and every draw on the deck and the
+# target card (fit_action, _width, _text, draw_string), so a label measured to fit is drawn at that same size.
+static func font_px(fs: float, scale_k: float) -> int:
+	return T3.px(fs, scale_k)
+
+
+func _fpx(fs: float) -> int:
+	return font_px(fs, k)
+
+
 static var _tag_re: RegEx = null   # not GPU: compiled text patterns, built once
 static var _key_re: RegEx = null   # not GPU: a compiled text pattern
 
@@ -191,11 +201,11 @@ static func plain(bb: String) -> String:
 
 
 func _width(s: String, f: Font, fs: float) -> float:
-	return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, int(px(fs))).x
+	return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, _fpx(fs)).x
 
 
 func _text_h(f: Font, fs: float) -> float:
-	return f.get_height(int(px(fs)))
+	return f.get_height(_fpx(fs))
 
 
 func _trim(s: String, f: Font, fs: float, w: float) -> String:
@@ -268,7 +278,7 @@ static func _figure_clause(c: String) -> bool:
 func _text(x: float, y: float, s: String, f: Font, fs: float, col: Color, role := "", edge := false, backing := false) -> float:
 	if s == "":
 		return 0.0
-	var n := int(px(fs))
+	var n := _fpx(fs)
 	var w := _width(s, f, fs)
 	var face := "BigShoulders" if f == f_name else ("AzeretMono" if f == f_num else "Barlow")
 	items.append({"t": s, "x": x, "y": y, "w": w, "h": _text_h(f, fs), "asc": f.get_ascent(n), "size": fs,
@@ -415,6 +425,11 @@ func _action() -> Dictionary:
 		var hint: String = str(card.get("hint", ""))
 		return {"label": label, "act": "confirm", "glyph": glyph,
 			"planned": planned, "tip": label + " (Enter)\n" + hint if planned else hint + "\nEsc cancels."}
+	# While a targeting mode owns the click, do not replace Fire with End ship under the pointer.
+	var cancel := _button_data("cancel")
+	if bool(cancel.get("on", false)) and bool(cancel.get("primary", false)):
+		return {"label": _without_key(str(cancel.text)), "act": "cancel", "glyph": "cancel",
+			"tip": str(cancel.get("tip", "Esc cancels."))}
 	var end_b := _button_data("end")
 	if bool(end_b.get("on", false)):
 		return {"label": _without_key(str(end_b.get("text", "End ship"))), "act": "end", "glyph": "end",
@@ -717,7 +732,7 @@ func _prompt(x: float, y0: float, w: float) -> void:
 		_panel(b, "btn", false, hi)
 		var bcy := y + (b.size.y - px(SHADOW)) * 0.5
 		var by := _centred_y(bcy, f_med, 18, CAP_MED)
-		_keycap(ix + px(BTN_PAD) + px(KEYCAP_H), by + f_med.get_ascent(int(px(18))), str(i))
+		_keycap(ix + px(BTN_PAD) + px(KEYCAP_H), by + f_med.get_ascent(_fpx(18)), str(i))
 		_text(ix + px(BTN_PAD) + px(KEYCAP_H) + px(ICON_GAP), by, _trim(str(o.get("n", "")), f_med, 18, iw - px(BTN_PAD) * 2.0 - px(KEYCAP_H) - px(ICON_GAP)), f_med, 18, TEXT)
 		y += px(BTN_H) + px(BTN_GAP)
 	var bounds := Rect2(x, y0, w, ceilf(y - y0 + px(8)))
@@ -1442,7 +1457,7 @@ func _armed_row(r: Rect2, a: Dictionary) -> void:
 		"All guns%s\nAim with every free gun that bears on the next target." % ((" (%s)" % key) if key != "" else ""))
 	_text(in_r - word_w, y1, word, f_med, 17, TEXT, "key_word")
 	if key != "":
-		_keycap(in_r - word_w - px(8), y1 + f_med.get_ascent(int(px(17))), key)
+		_keycap(in_r - word_w - px(8), y1 + f_med.get_ascent(_fpx(17)), key)
 	var head_room := in_r - group_w - px(ICON_GAP) - in_x
 	var gun := _trim(str(a.name), f_med, 17, head_room - _width(" armed", f_med, 17))
 	_text(in_x, y1, gun + " armed", f_med, 17, EMBER, "armed")
@@ -1501,7 +1516,7 @@ func _cue_row(r: Rect2, cr: Dictionary) -> void:
 		var word_w := _width("Undo", f_med, 17)
 		var ty := roundf(cy - _text_h(f_med, 17) * 0.5)
 		_text(r.end.x - word_w, ty, "Undo", f_med, 17, TEXT, "key_word")
-		_keycap(r.end.x - word_w - px(8), ty + f_med.get_ascent(int(px(17))), "Backspace")
+		_keycap(r.end.x - word_w - px(8), ty + f_med.get_ascent(_fpx(17)), "Backspace")
 
 
 ## Kept as a public helper for truth_pass_test.gd (which exercises the Command hover region directly).
@@ -1530,7 +1545,7 @@ func _paint_orders_grid(r: Rect2, orders: Array[Dictionary]) -> void:
 
 # The y of a word's top so its capitals sit optically centred at cy (a face's middle, above the art's drop shadow).
 func _centred_y(cy: float, f: Font, fs: float, cap: float) -> float:
-	return roundf(cy + px(fs) * cap * 0.5 - f.get_ascent(int(px(fs))))
+	return roundf(cy + px(fs) * cap * 0.5 - f.get_ascent(_fpx(fs)))
 
 
 func _keycap_width(key: String) -> float:
@@ -1550,7 +1565,7 @@ func _keycap(x_right: float, baseline: float, key: String, dim := false) -> floa
 	var face_h := cap_h - px(3)
 	var cap_r := Rect2(roundf(x_right - cap_w), roundf(cap_mid - face_h * 0.5), roundf(cap_w), cap_h)
 	_panel(cap_r, "keycap_dim" if dim else "keycap")
-	var asc := f_num.get_ascent(int(px(17)))
+	var asc := f_num.get_ascent(_fpx(17))
 	_text(roundf(cap_r.get_center().x - tw * 0.5), baseline - asc, shown, f_num, 17, TEXT3 if dim else TEXT2, "join" if dim else "key")
 	return cap_w
 
@@ -1563,30 +1578,32 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	if str(a.act) == "confirm":
 		marks.append({"k": "action", "r": r, "planned": planned})
 	_panel(r, "ember" if planned else "primary", false, hi)
-	var key := "Enter" if str(a.act) == "confirm" else ("Space" if str(a.act) == "end" else ("Tab" if str(a.act) == "next" else ""))
+	var key: String = {"confirm": "Enter", "end": "Space", "next": "Tab", "cancel": "Esc"}.get(a.act, "")
 	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5
 	var fs := ACTION_FS
 	var lab := str(a.label).to_upper()
-	var cap_w := 0.0
 	var left := r.position.x + px(BTN_PAD if planned else PRIMARY_PAD)
+	# Issue 4077: the label's room ends a gap short of the keycap's drawn (rounded) left edge, and the label's own x is
+	# snapped inside that room, so at no scale do the two meet or clip by a pixel.
+	var right := r.end.x - px(BTN_PAD)
 	if key != "":
-		var room := r.end.x - px(BTN_PAD) - left - _keycap_width(key) - px(ICON_GAP)
-		var fit := fit_action(lab, room, f_name, k)
+		right = roundf(right - _keycap_width(key)) - px(ICON_GAP)
+		var fit := fit_action(lab, right - left, f_name, k)
 		lab = fit.t
 		fs = fit.fs
-		cap_w = _keycap(r.end.x - px(BTN_PAD), roundf(cy + px(17) * 0.38), key)
-	var right := r.end.x - px(BTN_PAD) - (cap_w + px(ICON_GAP) if cap_w > 0.0 else 0.0)
+		_keycap(r.end.x - px(BTN_PAD), roundf(cy + px(17) * 0.38), key)
 	lab = _trim(lab, f_name, fs, right - left)
 	var lw := _width(lab, f_name, fs)
-	var lx := roundf(clampf(r.get_center().x - lw * 0.5, left, maxf(left, right - lw)))
+	var lx := clampf(roundf(r.get_center().x - lw * 0.5), left, maxf(left, floorf(right - lw)))
 	_text(lx, _centred_y(cy, f_name, fs, CAP_NAME), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
 
 
 # Issue 4073: both buttons reserve the keycap first. Keep the weapon name down to 22 px
 # before using a short label. The full name stays in the tip.
+# Issue 4077: it measures at the size the label is drawn (font_px) and in whole pixels, so a fit never clips by one.
 static func fit_action(label: String, room: float, font: Font, scale_k: float) -> Dictionary:
 	for fs in range(int(ACTION_FS), int(ACTION_FS_MIN) - 1, -1):
-		if font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(fs * scale_k)).x <= room:
+		if ceilf(font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_px(fs, scale_k)).x) <= floorf(room):
 			return {"t": label, "fs": float(fs)}
 	if label.begins_with("FIRE THE "):
 		return {"t": "FIRE 1 GUN", "fs": ACTION_FS}
@@ -1646,6 +1663,8 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			"tip": tip, "active": bool(cmd.get("active", false)), "cooldown": 0, "key": "C",
 		}
 	for id in ["undo", "cancel"]:
+		if id == primary.get("act", ""):
+			continue
 		var b := _button_data(id)
 		if bool(b.get("on", false)):
 			var raw := str(b.text)
@@ -1712,7 +1731,7 @@ func _order_button(r: Rect2, o: Dictionary, icon_only: bool) -> void:
 	_glyph(str(o.glyph), Vector2(left, roundf(cy - px(ic_sz) * 0.5)), ic_sz, col)
 	var tx := left + px(ic_sz) + px(ICON_GAP)
 	var ty := _centred_y(cy, f_med, 18, CAP_MED)
-	var baseline := ty + f_med.get_ascent(int(px(18)))
+	var baseline := ty + f_med.get_ascent(_fpx(18))
 	var right := r.end.x - px(8)
 	var key := str(o.get("key", "")) if cooldown <= 0 else ""
 	if key != "":
@@ -2038,8 +2057,8 @@ func _draw() -> void:
 			var bg_r := Rect2(it.x - px(4), it.y - px(1), it.w + px(8), it.h + px(2))
 			draw_style_box(H5.section_plate_box(), bg_r)
 		if bool(it.edge):
-			draw_string_outline(it.f, p, it.t, HORIZONTAL_ALIGNMENT_LEFT, -1, int(px(it.size)), int(maxf(2.0, px(3))), Brand.KEEL_TEXT_EDGE)
-		draw_string(it.f, p, it.t, HORIZONTAL_ALIGNMENT_LEFT, -1, int(px(it.size)), it.col)
+			draw_string_outline(it.f, p, it.t, HORIZONTAL_ALIGNMENT_LEFT, -1, _fpx(it.size), int(maxf(2.0, px(3))), Brand.KEEL_TEXT_EDGE)
+		draw_string(it.f, p, it.t, HORIZONTAL_ALIGNMENT_LEFT, -1, _fpx(it.size), it.col)
 
 
 func _hovered_has_panel() -> bool:
