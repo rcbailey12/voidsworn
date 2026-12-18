@@ -224,6 +224,7 @@ func _doctrines() -> void:
 		"mott": {"hangar": 1.0, "sqIgnite": 0.25, "sqPct": 0.20, "dmgPct": 0.05},
 		"mirelle": {"shPct": 0.20, "regenPct": 0.25, "dmgPct": 0.10},
 		"khepra": {"bracePlus": 0.15, "riposte": 28.0, "hpPct": 0.15, "dmgPct": 0.10},
+		"reyes": {"hangar": 1.0, "guardAura": 0.12, "sqPct": 0.25, "shPct": 0.10},
 	}
 	var signatures := {"vorn": "aim", "grax": "dmgPct", "razormaw": "rearPct", "mirelle": "shPct",
 		"ashgrove": "sqHp", "reyes": "guardAura", "mott": "sqIgnite", "matriarch": "feast",
