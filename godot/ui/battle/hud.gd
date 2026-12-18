@@ -265,7 +265,9 @@ func _build_target_card() -> void:
 	root.add_child(target_card)
 	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
 	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
-	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", null))
+	# Artoo on PR 4079 (issue 4077): the card's Fire names its ship, so battle.gd commits only while that ship is still pinned
+	# and aimed (a wing order or a closed card in between drops the press). The deck and Enter send no ship.
+	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", target_card.pinned_id))
 	target_card.hover_tip.connect(_ledger_tip)
 	target_card.pin_changed.connect(func(on: bool) -> void:
 		ledger.target_pinned = on
@@ -710,7 +712,7 @@ func click_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> bool:
 	var uid := str(info.get("id", ""))
 	if uid != "" and uid == target_card.pinned_id:
 		if target_card.fire_rect.has_area():
-			action.emit("confirm", null)
+			action.emit("confirm", uid)
 			return target_card.is_pinned()
 		unpin_target()
 		return false

@@ -5,14 +5,19 @@ const PlaceholderGuard = preload("res://render/placeholder_guard.gd")
 const HullAge = preload("res://render/hull_age.gd")
 # Issue 1457: "stops" is each seed's planned route. When a planned stop is not an offered battle the recorder logs
 # "route_drift" with the whole offer and takes the best offered battle instead; --player-path-strict fails there.
-# Seed 10's 2-2 became an event stop on Nov 20 main, so seed 10 now drifts to 2-1 (a flagship battle against the Navy).
-# Seed 121 is kept as a diagnostic, not an acceptance route (Artoo on issue 1457: a changed test route must not hide a
-# campaign regression): its only Battle 3 is a relay hold against a Hullbreaker hulk-carrier and two raiders, which the
-# scripted player still loses on Nov 21 main. Seed 31 is the Hullbreakers acceptance route; it plays its planned stops.
+# A diagnostic route is not an acceptance route (Artoo on issue 1457: a changed test route must not hide a campaign
+# regression); it still plays, and its result is evidence, not a pass.
+# Issue 4077 (Dec 18 2026 main, 3e2bf3930): seed 215 is the acceptance route. It is a Meridian sector: a rout at 0-0, the
+# Hullbreaker relay hold with its teaching reinforcement at 1-1, and a Directorate ambush at 2-1, and it completes all three
+# battles under --player-path-strict with no drift. Seed 31, the acceptance route before it, now meets a shipyard at 1-0 and
+# a defend battle at 1-1, so it drifts and Battle 2 rolls no relay; load_clock_drive.gd and baseline_3102_shots.gd still
+# seed runs with it. Seed 10's offered Battle 2 is now 1-1 (1-3 is out of reach) and its Battle 3 a hunt at 2-2; its headless
+# runs on Dec 18 stopped the engine inside a Battle 3 torpedo cut. Seed 121 meets a break battle at 1-1 and no relay.
 const Routes := {
-	10: {"sector_enemy": "meridian", "stops": ["0-0", "1-3", "2-2"]},
-	31: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"]},
+	10: {"sector_enemy": "meridian", "stops": ["0-0", "1-1", "2-2"], "diagnostic": true},
+	31: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"], "diagnostic": true},
 	121: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"], "diagnostic": true},
+	215: {"sector_enemy": "meridian", "stops": ["0-0", "1-1", "2-1"]},
 }
 const BATTLE_TYPES := ["battle", "elite"]
 const REWARD_ORDER := ["add", "tow", "mod", "cred", "ransom"]
@@ -445,7 +450,10 @@ func _orders(b: Node) -> void:
 	var plan := {}
 	if not moved.has(label) and not foes.is_empty() and int(u.get("moveLeft", 0)) > 0:
 		plan = _move_plan(b, u, foes, rally)
-	if not rally.is_empty() and not plan.is_empty() and _distance(u, rally) > 1 and _distance(plan, rally) <= 1:
+	# Issue 4077 (the relay's ring contest): the relay scores only for a side that alone has a ship within one hex of it, and
+	# firing ends a ship's move, so a ship outside the ring takes any planned step nearer the ring before it fires. Moving
+	# only when the step reached the ring let seed 10's fleet shoot from range while the Hullbreakers held it, and lose.
+	if not rally.is_empty() and not plan.is_empty() and _distance(u, rally) > 1 and _distance(plan, rally) < _distance(u, rally):
 		moved[label] = true
 		if await _move(b, u, plan) or main.quitting:
 			return

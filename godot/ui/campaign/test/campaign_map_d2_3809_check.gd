@@ -151,6 +151,18 @@ func _run() -> void:
 	await _covered("10 ships")
 	var orders: ScrollContainer = ui._rail_host.find_child("OrdersScroll", true, false)
 	_check(orders != null and orders.get_child(0).get_combined_minimum_size().y <= orders.size.y + 1.0, "D1 every route row fits with ten ships")
+	# Issue 4077: the same D1 pass at Larger (1.3), the second scale the UI craft pass grades every screen at
+	UiScale.set_player(1.3)
+	ui._rescale()
+	ui.render()
+	await _frames(8)
+	await _covered("10 ships at Larger 1.3")
+	orders = ui._rail_host.find_child("OrdersScroll", true, false)
+	_check(orders != null and orders.get_child(0).get_combined_minimum_size().y <= orders.size.y + 1.0, "D1 every route row fits with ten ships at Larger 1.3")
+	UiScale.set_player(1.0)
+	ui._rescale()
+	ui.render()
+	await _frames(6)
 	await _hunter()
 	_finish()
 

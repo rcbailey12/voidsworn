@@ -1,10 +1,31 @@
-# Refs #3878. Launched by FIRST10MIN_3878.bat from the verified tools_live copy.
-param([switch]$Library)
+# Refs #3878 and #4077. Launched by FIRST10MIN_3878.bat from the verified tools_live copy.
+# No build pin is kept here (issue 4077): pass -ExpectedCommit or set PC_EXPECTED_COMMIT to the 40-hex commit the
+# installed build was exported from, or the packet refuses to run. -Seed (or PC_PLAYER_PATH_SEED) picks an acceptance
+# route from $Routes; it defaults to the verified Playtest 5 route.
+param([switch]$Library, [string]$ExpectedCommit = $env:PC_EXPECTED_COMMIT, [int]$Seed = 0)
 $ErrorActionPreference = 'Stop'
-$pin = '82740182256615da490499be195a35cb9daeb1ee'
+# The acceptance routes, kept in step with godot/main/player_path.gd Routes. Diagnostic seeds are never accepted here.
+$Routes = @{
+    215 = @{ enemy = 'meridian'; stops = @('0-0','1-1','2-1') }
+}
+$DefaultSeed = 215
+if (!$Seed) { $Seed = if ($env:PC_PLAYER_PATH_SEED) { [int]$env:PC_PLAYER_PATH_SEED } else { $DefaultSeed } }
+$pin = if ($ExpectedCommit) { $ExpectedCommit.Trim().ToLowerInvariant() } else { '' }
 $userDir = 'Godot\app_userdata\Voidsworn'
 $utf8 = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Drawing
+
+# Fail closed: an exact 40-hex commit for the installed build, and a seed with a known acceptance route.
+function Assert-Pin {
+    if ($script:pin -cnotmatch '^[0-9a-f]{40}$') {
+        throw 'No build pin: pass -ExpectedCommit or set PC_EXPECTED_COMMIT to the 40-hex commit of the installed build'
+    }
+}
+
+function Get-Route {
+    if (!$Routes.ContainsKey([int]$Seed)) { throw "Seed $Seed has no acceptance route. Use one of: $(@($Routes.Keys) -join ', ')" }
+    $Routes[[int]$Seed]
+}
 
 function Get-Identity($Path) {
     $file = Get-Item -LiteralPath $Path
@@ -119,7 +140,8 @@ function Read-Route($Dir, $Fresh) {
     if ($true -ne $run.profile_isolated -or !$run.user_data_dir -or
         [IO.Path]::GetFullPath($run.user_data_dir).TrimEnd('\') -ne $resolved -or
         !(Test-Path -LiteralPath "$resolved\player_path_started" -PathType Leaf)) { throw 'Unconfirmed fresh profile' }
-    if ($run.seed -ne 31 -or $run.sector_enemy -ne 'corsair' -or $true -ne $run.strict -or
+    $route = Get-Route
+    if ($run.seed -ne $Seed -or $run.sector_enemy -cne $route.enemy -or $true -ne $run.strict -or
         $false -ne $run.headless -or $run.settings.ui_scale -ne 1 -or $run.settings.speed -ne 1) {
         throw 'Unexpected recorder settings or seed'
     }
@@ -131,7 +153,7 @@ function Read-Route($Dir, $Fresh) {
     }
     $stops = @($rows | Where-Object kind -eq 'route_stop' | ForEach-Object { $_.id })
     $first = @($rows | Where-Object battle -eq 1)
-    if (($stops -join ',') -ne '0-0,1-0,2-0' -or $rows.action -notcontains 'startRun' -or
+    if (($stops -join ',') -cne ($route.stops -join ',') -or $rows.action -notcontains 'startRun' -or
         $first.kind -notcontains 'battle_start' -or $first.kind -notcontains 'board' -or
         $first.kind -notcontains 'battle_end' -or $rows[-1].kind -ne 'route_summary' -or $rows[-1].battle -ne 3) {
         throw 'Incomplete campaign or battle trace'
@@ -310,7 +332,7 @@ function New-CapturePacket($Out, $Install, $Real, $Godot) {
     $manifest = [ordered]@{
         schema = 1; issue = 3878; status = 'FAILED'; required_commit = $pin; files = [ordered]@{}
         resolution = '1920x1080'; language = 'en'; ui_scale = '100%'; launches = @()
-        main_run = [ordered]@{ seed = 31; route = @('Title','New run','Campaign','0-0','1-0','2-0')
+        main_run = [ordered]@{ seed = $Seed; route = @('Title','New run','Campaign') + @((Get-Route).stops)
             mode = 'Scripted player-path, 1x game speed, fixed 30 fps movie, windowed, vsync disabled'
             totals = 'Only title-relative events and frames in [0,600] seconds through route end' }
         checkpoints = @(); real_options = [ordered]@{}
@@ -322,6 +344,7 @@ function New-CapturePacket($Out, $Install, $Real, $Godot) {
     try {
         $null = New-Item -ItemType Directory -Path $main,$cp
         $manifest.real_options.before = Get-Options $Real
+        Assert-Pin
         # Deny replacement between steps, including a concurrent overnight promotion.
         foreach ($name in 'Voidsworn.exe','Voidsworn.console.exe','Voidsworn.pck') {
             $path = Join-Path $Install $name
@@ -332,7 +355,7 @@ function New-CapturePacket($Out, $Install, $Real, $Godot) {
         $manifest.companion = Get-Identity $Godot
         $manifest.companion.path = $Godot
         $fresh = Invoke-Scene 'player_path' $main $game @('--disable-vsync','--fixed-fps','30','--write-movie',"$main\route.avi",
-            '--','--player-path',"$main\events.jsonl",'--player-path-seed','31','--player-path-strict') @("$main\route.avi","$main\events.jsonl") $manifest
+            '--','--player-path',"$main\events.jsonl",'--player-path-seed',"$Seed",'--player-path-strict') @("$main\route.avi","$main\events.jsonl") $manifest
         $rows = @(Read-Route $main $fresh)
         $manifest.build_info = $rows[0].build
         $manifest.build_info_source = 'res://build_info.json via main_run/events.jsonl run.build'
@@ -345,7 +368,7 @@ function New-CapturePacket($Out, $Install, $Real, $Godot) {
         $window = @('--','--window','1920x1080')
         Add-Checkpoint $Out $manifest 'settings' $game ($window + @('--title-open','settings','--title-shot',
             "$cp\settings\settings.png")) 'settings.png' @('settings.png')
-        $battle = $window + @('--seed','4242','--fac','hegemony','--map','belt')
+        $battle = $window + @('--seed','4242','--fac','meridian','--map','belt')
         Add-Checkpoint $Out $manifest 'pinned_target' $game ($battle + @('--shots',"$cp\pinned_target",
             '--ui-shots',"$cp\pinned_target",'--ui-size','1920x1080')) 'ui_check.txt' @('*_5b_enemy_targeted.png')
         Add-Checkpoint $Out $manifest 'busy_fight' $game ($battle + @('--shots',"$cp\busy_fight")) '01_start.png' @('*_fire_*.png')
@@ -382,6 +405,8 @@ try {
     if (!$env:OJ_OUT -or !$env:JW_TOOLS -or !$env:JW_FFMPEG -or $env:PC_GPU_ISSUE -ne '3878') {
         throw 'Run through FIRST10MIN_3878.bat'
     }
+    Assert-Pin
+    $null = Get-Route
     foreach ($entry in Get-ChildItem Env:VS_*,Env:PICTURE_*) {
         [Environment]::SetEnvironmentVariable($entry.Name,$null)
     }

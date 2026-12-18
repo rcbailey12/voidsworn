@@ -8551,6 +8551,9 @@ func _on_click() -> void:
 		if api.has_method("wing_order"):
 			wing_sel = u["id"]
 			hud.toast("Wing selected. Click an enemy ship to strike it, or one of your ships to guard it.")
+			# Artoo on PR 4079 (issue 4077): a pinned card's Fire button and the hover verbs follow the wing prompt at once,
+			# so the card cannot spend the ship's planned volley while the game asks for a wing order (_fire_ready).
+			_refresh_ui()
 		return
 	if not u.is_empty() and u["side"] == "player":
 		if u["id"] == sel:
@@ -8721,6 +8724,18 @@ func _aimed(tid: String) -> bool:
 func _fire_ready(tid: String) -> bool:
 	return tid != "" and mode == "" and wing_sel == "" and _can_act() \
 		and (_aimed(tid) or (atk != null and target == tid)) and _usable(_sel_unit())
+
+
+# Artoo on PR 4079 (issue 4077): the card's Fire commits only while its ship is still the pinned one and confirming would
+# fire at it, so a wing prompt or a closed card in between drops the press. During a threat update it waits in the same
+# queue as Enter (issue 3945) and is checked again when it plays.
+func _card_fire(tid: String) -> void:
+	if _queue_threat_input(_card_fire.bind(tid)):
+		return
+	if tid == _pinned_uid and _fire_ready(tid):
+		_confirm()
+	else:
+		_refresh_ui()
 
 
 func _fire_cta(tid: String) -> Dictionary:
@@ -9538,7 +9553,12 @@ func _on_action(name: String, arg) -> void:
 		"next":
 			_next_ship("next_button")
 		"confirm":
-			_confirm()
+			# Artoo on PR 4079 (issue 4077): the target card's Fire names its ship (_card_fire). The deck and Enter send no
+			# ship and commit as before.
+			if arg == null:
+				_confirm()
+			else:
+				_card_fire(str(arg))
 		"cancel":
 			_cancel("button")
 		"pick":
@@ -10114,8 +10134,14 @@ func _refresh_ui() -> void:
 		if mine and not busy and not ended and sel != "" and hud.get("target_card") != null \
 				and (_hover_uid == _pinned_uid or not hud.target_card.hover_data.is_empty()):
 			_hud_set_hover_ship(_hover_ship_info(_hover_uid), _ship_screen_pos(_hover_uid), _ship_keepout_box(_hover_uid))
-	elif hud.tip.visible and DisplayServer.get_name() != "headless":
-		hud.show_tip(_tip(), get_viewport().get_mouse_position())
+	else:
+		# Issue 4077: an armed ram (X with the pointer still), a boarding pick or an ability aim changes what a click on the
+		# hovered ship does, so its readout and click verb go at once, as a pointer move drops them (_on_hover); the mode's
+		# own forecast tip (_ram_forecast, _board_tip) says what the click does instead.
+		if mode != "":
+			_hud_clear_hover_ship()
+		if (hud.tip.visible or (mode != "" and _hover_uid != "")) and DisplayServer.get_name() != "headless":
+			hud.show_tip(_tip(), get_viewport().get_mouse_position())
 
 
 func _plan_moves(u: Dictionary) -> bool:
@@ -11579,14 +11605,21 @@ func _hover_ship_info(uid: String) -> Dictionary:
 # Issue 3999 (R177): what a click on this ship does now, in one word or two, from the same branches as _on_click: the
 # hover readout says it. "" when a click does nothing.
 func _click_verb(uid: String) -> String:
-	if not VU.has(uid) or api == null or api.phase != "player" or ended or ending or busy or mode != "" or wing_sel != "":
+	if not VU.has(uid) or api == null or api.phase != "player" or ended or ending or busy or mode != "":
 		return ""
 	var u: Dictionary = VU[uid]
+	if wing_sel != "":
+		# Issue 4077: a picked wing's next click orders it (_on_click): an enemy to strike, one of your ships to guard.
+		if uid == wing_sel or bool(u.get("squadron", false)):
+			return ""
+		return "Strike" if u["side"] == "enemy" else ("Guard" if u["side"] == "player" else "")
 	var s := _sel_unit()
 	if u["side"] == "enemy":
 		if _pinned_uid == uid:
 			return "Fire" if _fire_ready(uid) else "Unpin"
-		if not _usable(s) or _fire_ready(uid):
+		if _fire_ready(uid):
+			return "Reopen"   # issue 4077: an aimed ship whose card was closed; the click reopens it, the next one fires
+		if not _usable(s):
 			return "Pin"
 		if not _firing_set(uid).is_empty():
 			return "Aim"

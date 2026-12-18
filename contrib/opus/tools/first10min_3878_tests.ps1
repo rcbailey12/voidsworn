@@ -1,7 +1,10 @@
 # Windows PowerShell 5.1. Only a temporary fake install, CPU-generated movie and fake game launches.
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\..\..\..\tools\pc\first10min_3878.ps1" -Library
+# Issue 4077: the pin comes from -ExpectedCommit (or PC_EXPECTED_COMMIT), trimmed and lower-cased; none is kept in the script.
+. "$PSScriptRoot\..\..\..\tools\pc\first10min_3878.ps1" -Library -ExpectedCommit ' 0123456789ABCDEF0123456789abcdef01234567 '
 function Assert-That($Passed, $Why) { if (!$Passed) { throw "FAIL $Why" } }
+Assert-That ($pin -ceq '0123456789abcdef0123456789abcdef01234567' -and $Seed -eq $DefaultSeed -and $Routes.ContainsKey($Seed)) 'pin and default seed'
+$route = $Routes[$Seed]
 function Assert-Rejected([scriptblock]$Action, $Pattern) {
     try { & $Action } catch {
         if ($_.Exception.Message -notmatch $Pattern) { throw }
@@ -71,7 +74,7 @@ function Invoke-WrappedGame($Step, $Exe, $Arguments, $Expected, $Dir) {
     switch ($Step) {
         'player_path' {
             Assert-That ($Arguments -contains '--player-path' -and $Arguments -contains '--player-path-strict' -and
-                $Arguments -contains '--write-movie' -and $Arguments -contains '31') 'recorder route'
+                $Arguments -contains '--write-movie' -and $Arguments -contains "$Seed") 'recorder route'
             if ($case -ne 'missingMovie') { Copy-Item -LiteralPath "$root\fake.avi" -Destination "$Dir\route.avi" }
             $data = "$env:APPDATA\$userDir"
             $null = New-Item -ItemType Directory -Path $data
@@ -80,17 +83,17 @@ function Invoke-WrappedGame($Step, $Exe, $Arguments, $Expected, $Dir) {
             $commit = if ($case -eq 'wrongBuild') { 'f'*40 } else { $pin }
             $finish = if ($case -eq 'shortMovie') { 230 } else { 70 }
             $rows = @(
-                @{ kind='run'; frame=45; seed=31; strict=$true; sector_enemy='corsair'; headless=$false
+                @{ kind='run'; frame=45; seed=$Seed; strict=$true; sector_enemy=$route.enemy; headless=$false
                     manifest_sha256=('a'*64); profile_isolated=$true; user_data_dir=$data
                     build=@{commit=$commit}; settings=@{ui_scale=1.0; speed=1.0} }
                 @{ kind='campaign_choice'; frame=46; action='startRun' }
-                @{ kind='route_stop'; frame=47; id='0-0' }
+                @{ kind='route_stop'; frame=47; id=$route.stops[0] }
                 @{ kind='battle_start'; frame=50; battle=1 }
                 @{ kind='board'; frame=53; battle=1 }
                 @{ kind='target_preview'; frame=55; battle=1 }
                 @{ kind='battle_end'; frame=60; battle=1 }
-                @{ kind='route_stop'; frame=61; id='1-0' }
-                @{ kind='route_stop'; frame=62; id='2-0' }
+                @{ kind='route_stop'; frame=61; id=$route.stops[1] }
+                @{ kind='route_stop'; frame=62; id=$route.stops[2] }
                 @{ kind='route_summary'; frame=$finish; battle=3 }
             )
             $rows | ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content -LiteralPath "$Dir\events.jsonl" -Encoding Ascii
@@ -175,6 +178,17 @@ try {
         Assert-That ($failed.status -eq 'FAILED' -and $failed.real_options.after -and $env:APPDATA -eq $callerData) "fail closed: $case"
     }
     Assert-That (!$failed.real_options.unchanged) 'changed options recorded'
+    # Issue 4077: no pin, or a seed without an acceptance route, fails closed before any game launch.
+    $keptPin = $pin
+    $pin = ''
+    try {
+        Assert-Rejected { New-CapturePacket "$root\noPin" $install $real $engine } 'No build pin'
+    } finally { $pin = $keptPin }
+    $failed = Get-Content -LiteralPath "$root\noPin\capture_manifest.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-That ($failed.status -eq 'FAILED' -and !@($failed.launches).Count -and $failed.real_options.unchanged) 'fail closed: noPin'
+    $keptSeed = $Seed
+    $Seed = 31
+    try { Assert-Rejected { Get-Route } 'no acceptance route' } finally { $Seed = $keptSeed }
     'PASS #3878 isolated movie, trace, profile, export, options, source and checkpoint fixtures'
 } finally {
     $env:TEMP = $oldTemp

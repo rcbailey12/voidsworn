@@ -348,8 +348,8 @@ func _check_card(h) -> void:
 		tc._on_pinned_gui_input(press)
 		press.pressed = false
 		tc._on_pinned_gui_input(press)
-		check(seen.size() == 2 and "fire" in seen and ["confirm", null] in seen,
-			"card k=%.1f: one press requests Fire and routes exactly one confirm through the HUD" % kk)
+		check(seen.size() == 2 and "fire" in seen and ["confirm", "e0"] in seen,
+			"card k=%.1f: one press requests Fire and routes exactly one confirm, naming its ship, through the HUD" % kk)
 		var pills: Array = tc.meters.map(func(m): return Rect2(m.pill))
 		var pills_ok: bool = pills.all(func(p): return tc._well_rect.encloses(p)) and _overlaps(pills) == 0
 		var icons: Array = tc.trait_icons.map(func(t): return Rect2(t.r))
