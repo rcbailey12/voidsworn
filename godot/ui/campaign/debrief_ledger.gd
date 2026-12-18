@@ -125,12 +125,13 @@ func _link_in(parent: Control, t: String, cb: Callable, tip := "", record_ink :=
 		ink.append({"node": b, "size": 18, "color": TXT2, "text": b.text})
 	return b
 
-# T3.key_hint sizes itself before it is in the tree, where its words measure narrower than they draw (the keycap then
-# runs into the next hint). Size it again from its row once the theme applies. A kit fix is reported to the Board.
+# T3.key_hint now resizes from its row on ready and minimum_size_changed; keep helper as an explicit sync hook if needed.
 func _fit_hint(hint: Button) -> void:
-	hint.ready.connect(func() -> void:
-		var row := hint.get_node("Hint") as Control
-		hint.custom_minimum_size.x = maxf(hint.custom_minimum_size.x, row.get_combined_minimum_size().x), CONNECT_ONE_SHOT)
+	if not is_instance_valid(hint):
+		return
+	var row := hint.get_node_or_null("Hint") as Control
+	if row != null:
+		hint.custom_minimum_size.x = maxf(hint.custom_minimum_size.x, row.get_combined_minimum_size().x)
 
 # An exit is a kit command button.
 func _exit_in(parent: Control, t: String, cb: Callable) -> Button:
@@ -931,6 +932,7 @@ func _build_admiral(parent: VBoxContainer) -> void:
 	portrait.custom_minimum_size = Vector2.ONE * px(104)
 	portrait.size_flags_vertical = SIZE_SHRINK_BEGIN
 	row.add_child(portrait)
+	portrait.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	hover(portrait, "View admiral line A.\n+" + C.numstr(snappedf(float(R["carry"]["mxGain"]), 0.1)) + " XP this run.\nRecorded skills: " + ", ".join(PackedStringArray(line["chosen"])))
 	portrait.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("lineage"))
@@ -953,22 +955,22 @@ func _build_bench(parent: VBoxContainer) -> void:
 			var card := PanelContainer.new()
 			card.name = "Bench_" + id
 			card.set_meta("id", id)
-			card.add_theme_stylebox_override("panel", T3.cmd_box("cmd", "normal", k))
+			# Issue 4077: read-only bench cards sit in the kit's recess trough, never raised clickable button art.
+			T3.recess(card, k)
+			var rbox := card.get_theme_stylebox("panel")
+			if rbox is StyleBoxTexture:
+				rbox.content_margin_left = px(10)
+				rbox.content_margin_right = px(10)
+				rbox.content_margin_top = px(10)
+				rbox.content_margin_bottom = px(8)
 			card.size_flags_horizontal = SIZE_EXPAND_FILL
 			card.size_flags_vertical = SIZE_FILL
 			card.custom_minimum_size.y = px(252)
 			card_row.add_child(card)
 			cards.append(card)
-			var pad := MarginContainer.new()
-			pad.mouse_filter = MOUSE_FILTER_IGNORE
-			for side in ["left", "right"]:
-				pad.add_theme_constant_override("margin_" + side, px(10))
-			pad.add_theme_constant_override("margin_top", px(13))   # clear of the kit box's lit top rim
-			pad.add_theme_constant_override("margin_bottom", px(8))
-			card.add_child(pad)
 			var cv := _vbox(3.0)
 			cv.mouse_filter = MOUSE_FILTER_IGNORE
-			pad.add_child(cv)
+			card.add_child(cv)
 			var share := _words_in(cv, "%d%% XP" % int(round(C.BENCH_SHARE * 100.0)), 17, TXT2, null, false)
 			share.name = "BenchShare"
 			share.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1077,6 +1079,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 		ship_portrait.size_flags_vertical = SIZE_EXPAND_FILL
 		port_wrap.add_child(ship_portrait)
 		ship_portrait.setup(C, flagship)
+		ship_portrait.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		hover(ship_portrait, _fleet_tip())
 		ship_portrait.gui_input.connect(func(e):
 			if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: open_detail("fleet"))

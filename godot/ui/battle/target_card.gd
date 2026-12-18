@@ -619,8 +619,9 @@ func _hover_segments() -> Array[Dictionary]:
 	var segs: Array[Dictionary] = []
 	if hover_data.is_empty():
 		return segs
-	var phrase := click_phrase(str(hover_data.get("verb", "")))
-	if hover_data.get("verb") == "Fire":
+	var verb := str(hover_data.get("verb", ""))
+	var phrase := click_phrase(verb)
+	if verb == "Fire":
 		segs.append({"t": phrase, "f": f_med, "fs": 17.0, "col": EMBER})
 		return segs
 	var nm := str(hover_data.get("name", "")).to_upper()
@@ -641,7 +642,8 @@ func _hover_segments() -> Array[Dictionary]:
 		elif str(hover_data.get("no_shot", "")) != "":
 			segs.append({"t": str(hover_data.get("no_shot", "")), "f": f_med, "fs": 17.0, "col": TEXT2})
 	if phrase != "":
-		segs.append({"t": phrase, "f": f_body, "fs": 17.0, "col": TEXT2})
+		var hot_verb := verb in ["Reopen", "Ram", "Board", "Strike", "Guard"]
+		segs.append({"t": phrase, "f": f_med if hot_verb else f_body, "fs": 17.0, "col": EMBER if hot_verb else TEXT2})
 	return segs
 
 

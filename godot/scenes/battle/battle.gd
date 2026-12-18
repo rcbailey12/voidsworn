@@ -11576,17 +11576,37 @@ func _hover_ship_info(uid: String) -> Dictionary:
 	}
 
 
-# Issue 3999 (R177): what a click on this ship does now, in one word or two, from the same branches as _on_click: the
-# hover readout says it. "" when a click does nothing.
+# Issue 3999 (R177) / 4077: what a click on this ship does now, in one word or two, from the same branches as _on_click:
+# the hover readout says it. "" when a click does nothing.
 func _click_verb(uid: String) -> String:
-	if not VU.has(uid) or api == null or api.phase != "player" or ended or ending or busy or mode != "" or wing_sel != "":
+	if not VU.has(uid) or api == null or api.phase != "player" or ended or ending or busy:
 		return ""
 	var u: Dictionary = VU[uid]
 	var s := _sel_unit()
+	if mode in ["nova", "blink"]:
+		return ""
+	if mode == "ram":
+		var rm = _ui(sel).get("ram") if _usable(s) else null
+		if rm is Dictionary and str(rm.get("target", "")) == uid:
+			return "Ram"
+		# Any other click cancels ram mode and acts as a normal click (_on_click lines 8522-8528).
+	elif mode == "board":
+		if not _usable(s) or u["side"] != "enemy":
+			return ""
+		var offered := (_ui(sel).get("board", []) as Array).any(func(row): return str(row.get("target", "")) == uid)
+		return "Board" if offered else ""
+	elif mode != "":
+		return ""
+	if wing_sel != "":
+		if uid == wing_sel or (u["side"] == "player" and bool(u.get("squadron", false))):
+			return ""
+		return "Strike" if u["side"] == "enemy" else "Guard"
 	if u["side"] == "enemy":
 		if _pinned_uid == uid:
 			return "Fire" if _fire_ready(uid) else "Unpin"
-		if not _usable(s) or _fire_ready(uid):
+		if _fire_ready(uid):
+			return "Reopen"
+		if not _usable(s):
 			return "Pin"
 		if not _firing_set(uid).is_empty():
 			return "Aim"

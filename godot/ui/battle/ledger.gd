@@ -180,6 +180,12 @@ func px(v: float) -> float:
 	return roundf(v * k)
 
 
+# Issue 4077: one shared integer font-size rounding helper so fit_action() measurement and draw_string() never disagree
+# by 1 px at half-integer scales.
+static func font_px(fs: float, scale_k: float) -> int:
+	return int(roundf(fs * scale_k))
+
+
 static var _tag_re: RegEx = null   # not GPU: compiled text patterns, built once
 static var _key_re: RegEx = null   # not GPU: a compiled text pattern
 
@@ -1582,11 +1588,11 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	_text(lx, _centred_y(cy, f_name, fs, CAP_NAME), lab, f_name, fs, GS.ON_EMBER if planned else EMBER, "action")
 
 
-# Issue 4073: both buttons reserve the keycap first. Keep the weapon name down to 22 px
-# before using a short label. The full name stays in the tip.
+# Issue 4073 / 4077: both buttons reserve the keycap first. Keep the weapon name down to 22 px
+# before using a short label. Measure with the exact draw font size (font_px) so labels never clip by 1 px.
 static func fit_action(label: String, room: float, font: Font, scale_k: float) -> Dictionary:
 	for fs in range(int(ACTION_FS), int(ACTION_FS_MIN) - 1, -1):
-		if font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(fs * scale_k)).x <= room:
+		if font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_px(float(fs), scale_k)).x <= room:
 			return {"t": label, "fs": float(fs)}
 	if label.begins_with("FIRE THE "):
 		return {"t": "FIRE 1 GUN", "fs": ACTION_FS}

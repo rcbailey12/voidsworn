@@ -11,6 +11,9 @@ function Assert-Rejected([scriptblock]$Action, $Pattern) {
 }
 
 $oldTemp = $env:TEMP
+$oldExpectedCommit = $env:PC_EXPECTED_COMMIT
+$oldSeed = $env:PC_PLAYER_PATH_SEED
+$pin = '3e2bf393001d6e8ee81c3940594e4c453cc79ee3'
 $root = Join-Path $oldTemp ('fixture-3878-' + [guid]::NewGuid().ToString('N'))
 $install = "$root\mock install"
 $real = "$root\mock player"
@@ -22,6 +25,8 @@ $oldPause = $env:PC_CLEANUP_PAUSE_FILE
 $callerData = $env:APPDATA
 $null = New-Item -ItemType Directory -Path $root,$install,$real
 $env:TEMP = $root
+$env:PC_EXPECTED_COMMIT = $pin
+$env:PC_PLAYER_PATH_SEED = ''
 $env:PC_RUNNER_TEST = '1'
 $env:PC_CLEANUP_PAUSE_FILE = "$root\pause.txt"
 
@@ -71,18 +76,21 @@ function Invoke-WrappedGame($Step, $Exe, $Arguments, $Expected, $Dir) {
     switch ($Step) {
         'player_path' {
             Assert-That ($Arguments -contains '--player-path' -and $Arguments -contains '--player-path-strict' -and
-                $Arguments -contains '--write-movie' -and $Arguments -contains '31') 'recorder route'
+                $Arguments -contains '--write-movie' -and $Arguments -contains [string]$DefaultAcceptanceSeed) 'recorder route'
             if ($case -ne 'missingMovie') { Copy-Item -LiteralPath "$root\fake.avi" -Destination "$Dir\route.avi" }
             $data = "$env:APPDATA\$userDir"
             $null = New-Item -ItemType Directory -Path $data
             'started' | Set-Content -LiteralPath "$data\player_path_started"
             if ($case -eq 'wrongProfile') { $data = $real }
             $commit = if ($case -eq 'wrongBuild') { 'f'*40 } else { $pin }
+            $dirty = ($case -eq 'dirtyBuild')
+            $diffSha = if ($case -eq 'diffBuild') { 'b'*64 } else { '' }
+            $enemy = if ($case -eq 'staleEnemy') { 'corsair' } else { 'hullbreakers' }
             $finish = if ($case -eq 'shortMovie') { 230 } else { 70 }
             $rows = @(
-                @{ kind='run'; frame=45; seed=31; strict=$true; sector_enemy='corsair'; headless=$false
+                @{ kind='run'; frame=45; seed=$DefaultAcceptanceSeed; diagnostic=$false; strict=$true; sector_enemy=$enemy; headless=$false
                     manifest_sha256=('a'*64); profile_isolated=$true; user_data_dir=$data
-                    build=@{commit=$commit}; settings=@{ui_scale=1.0; speed=1.0} }
+                    build=@{commit=$commit; source_dirty=$dirty; source_diff_sha256=$diffSha}; settings=@{ui_scale=1.0; speed=1.0} }
                 @{ kind='campaign_choice'; frame=46; action='startRun' }
                 @{ kind='route_stop'; frame=47; id='0-0' }
                 @{ kind='battle_start'; frame=50; battle=1 }
@@ -140,11 +148,39 @@ try {
     foreach ($file in "$install\Voidsworn.exe","$install\Voidsworn.console.exe","$install\Voidsworn.pck",$engine) {
         [IO.File]::WriteAllText($file,[IO.Path]::GetFileName($file))
     }
+    Assert-That ($DefaultAcceptanceSeed -eq 578) 'default acceptance seed is 578'
+    Assert-That ((Resolve-ExpectedCommit ($pin.ToUpperInvariant())) -ceq $pin) 'uppercase commit pin normalized'
+    Assert-Rejected { Resolve-ExpectedCommit 'not-a-sha' } 'Invalid expected commit pin'
+    $env:PC_EXPECTED_COMMIT = ''
+    Assert-Rejected { Resolve-ExpectedCommit '' -Required } 'Missing expected commit pin'
+    Assert-Rejected { Resolve-Route 999999 } 'Unknown player-path seed'
+    $cliKeys = 'OJ_OUT','JW_TOOLS','JW_FFMPEG','PC_GPU_ISSUE','PC_EXPECTED_COMMIT'
+    $savedCli = @{}
+    foreach ($k in $cliKeys) { $savedCli[$k] = [Environment]::GetEnvironmentVariable($k) }
+    try {
+        $env:OJ_OUT = "$root\cli_out"
+        $env:JW_TOOLS = $root
+        $env:JW_FFMPEG = 'ffmpeg.exe'
+        $env:PC_GPU_ISSUE = '3878'
+        $env:PC_EXPECTED_COMMIT = ''
+        $cliOut = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot\..\..\..\tools\pc\first10min_3878.ps1" 2>&1 | Out-String
+        Assert-That ($LASTEXITCODE -ne 0 -and $cliOut -match 'Missing expected commit pin') 'non-library mode fails closed without commit pin'
+    } finally {
+        foreach ($k in $cliKeys) { [Environment]::SetEnvironmentVariable($k, $savedCli[$k]) }
+    }
+    $env:PC_EXPECTED_COMMIT = ''
+    $case = 'explicitPin'
+    New-CapturePacket "$root\$case" $install $real $engine $pin 578
+    $mp = Get-Content -LiteralPath "$root\$case\capture_manifest.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-That ($mp.status -eq 'PASS' -and $mp.required_commit -ceq $pin -and $mp.main_run.seed -eq 578) 'explicit commit pin and seed parameter'
+    $env:PC_EXPECTED_COMMIT = $pin
+
     $case = 'good'
     $out = "$root\$case"
     New-CapturePacket $out $install $real $engine
     $m = Get-Content -LiteralPath "$out\capture_manifest.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-    Assert-That ($m.status -eq 'PASS' -and $m.build_info.commit -ceq $pin -and $m.schema -eq 1 -and
+    Assert-That ($m.status -eq 'PASS' -and $m.required_commit -ceq $pin -and $m.build_info.commit -ceq $pin -and
+        $m.main_run.seed -eq 578 -and $m.main_run.sector_enemy -ceq 'hullbreakers' -and $m.schema -eq 1 -and
         $m.profile_isolated -and $m.ui_scale -eq '100%' -and $m.language -eq 'en' -and $m.resolution -eq '1920x1080') 'manifest'
     foreach ($name in 'Voidsworn.exe','Voidsworn.console.exe','Voidsworn.pck') {
         Assert-That ($m.files.$name.bytes -eq $name.Length -and $m.files.$name.sha256 -eq (Get-FileHash -LiteralPath "$install\$name").Hash) "identity $name"
@@ -166,7 +202,8 @@ try {
         Assert-That ($a.path.StartsWith('main_run/') -and $a.source -in 'input trace','recording','still' -and
             (Test-Path -LiteralPath "$out\$($a.path)")) 'main evidence'
     }
-    $faults = [ordered]@{ wrongProfile='Unconfirmed'; wrongBuild='embedded'; missingMovie='missing output'
+    $faults = [ordered]@{ wrongProfile='Unconfirmed'; wrongBuild='embedded'; dirtyBuild='embedded'; diffBuild='embedded'
+        staleEnemy='Unexpected recorder settings'; missingMovie='missing output'
         shortMovie='does not exist|cannot find|Cannot rename'; wrongStamp='provenance'; missingFire='Missing busy_fight'
         missingTooltip='Missing shipyard'; changedOptions='options changed' }
     foreach ($case in $faults.Keys) {
@@ -178,6 +215,8 @@ try {
     'PASS #3878 isolated movie, trace, profile, export, options, source and checkpoint fixtures'
 } finally {
     $env:TEMP = $oldTemp
+    $env:PC_EXPECTED_COMMIT = $oldExpectedCommit
+    $env:PC_PLAYER_PATH_SEED = $oldSeed
     $env:JW_FFMPEG = $oldEncoder
     $env:PICTURE_SOURCE_REPO = $oldRepo
     $env:PC_RUNNER_TEST = $oldTest

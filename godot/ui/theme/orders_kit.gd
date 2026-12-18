@@ -656,12 +656,24 @@ static func drawer(parent: Control, k: float, w: float, slide := true, reduce_mo
 	load("res://ui/theme/modal_focus.gd").attach(p)
 	if slide:
 		play(OPEN_CUE)
-	if slide and not reduce_motion:
-		p.offset_left = 0
-		p.offset_right = w
-		var tw := p.create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tw.tween_property(p, "offset_left", -w, 0.22)
-		tw.tween_property(p, "offset_right", 0.0, 0.22)
+		if reduce_motion:
+			p.set_meta("t3_state", &"entered")
+		else:
+			# Issue 4077: drawers use the Tier 3 mechanical detent lock-in instead of a legacy soft slide.
+			var drawer_ref := weakref(p)
+			var t3 = load("res://ui/theme/t3_kit.gd")
+			var arm := func() -> void:
+				var panel := drawer_ref.get_ref() as Control
+				if panel == null or panel.is_queued_for_deletion() or not panel.is_inside_tree():
+					return
+				panel.get_tree().process_frame.connect(func() -> void:
+					var live := drawer_ref.get_ref() as Control
+					if live != null and not live.is_queued_for_deletion() and live.is_inside_tree():
+						t3.enter(live, k, reduce_motion), CONNECT_ONE_SHOT)
+			if p.is_inside_tree():
+				arm.call()
+			else:
+				p.ready.connect(arm, CONNECT_ONE_SHOT)
 	return p
 
 

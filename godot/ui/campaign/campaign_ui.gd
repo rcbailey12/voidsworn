@@ -495,7 +495,12 @@ func _toast(msg: String) -> void:   # a strip with a calm VERD bar (ui_style.md 
 	p.add_theme_stylebox_override("panel", sb); p.add_child(lbl(msg, 18, BONE)); p.custom_minimum_size.x = px(min(900, 260 + msg.length() * 7))
 	toast_box.add_child(p)
 	while toast_box.get_child_count() > 3: var o = toast_box.get_child(0); toast_box.remove_child(o); o.queue_free()
-	var tw = create_tween(); tw.tween_interval(clamp(msg.length() * 0.06, 2.2, 9.0)); tw.tween_property(p, "modulate:a", 0.0, 0.4); tw.tween_callback(p.queue_free)
+	# Issue 4077: bind dismissal to the toast node itself and use Tier 3 shutter leave (instant under Reduce Motion).
+	var tw = p.create_tween()
+	tw.tween_interval(clamp(msg.length() * 0.06, 2.2, 9.0))
+	tw.tween_callback(func():
+		if is_instance_valid(p):
+			Frames.T3.leave(p, k, _reduce_motion(), true))
 # ---------------- render ----------------
 func render() -> void:
 	_route_click_id = ""
@@ -1551,12 +1556,27 @@ func _desk_drawer(host: Control) -> void:
 	var first = not host.has_meta("drawer_seen") and not _drawer_shown
 	var dr = Kit.drawer(host, k, minf(float(px(560)), vs.x - px(24)), first, _reduce_motion())
 	dr.name = "RunOptionsDrawer"
+	var frame := Frames.T3.frame_box(Frames.T3.UTILITY, k)
+	frame.content_margin_left = px(36)
+	frame.content_margin_top = px(28)
+	frame.content_margin_right = px(40)
+	frame.content_margin_bottom = px(24)
+	dr.add_theme_stylebox_override("panel", frame)
+	dr.set_meta("t3_style", Frames.T3.UTILITY)
 	_drawer_shown = true
 	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", px(14)); dr.add_child(v)
 	var dsc = ScrollContainer.new(); dsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; dsc.size_flags_vertical = Control.SIZE_EXPAND_FILL; v.add_child(dsc)
 	_page_scroll = dsc
 	var ro = _run_options(); ro.size_flags_horizontal = Control.SIZE_EXPAND_FILL; dsc.add_child(ro)
-	v.add_child(Kit.action_bar(k, [], Kit.button("Done", k, "cta", func(): close_run_options(false))))
+	v.add_child(Frames.T3.tick_divider(k, Frames.T3.UTILITY))
+	var back_hint := Frames.T3.key_hint("Esc", "Back", k, func(): close_run_options(), "back")
+	var done_btn := Button.new()
+	done_btn.text = "Done"
+	Frames.T3.primary(done_btn, k, 19)
+	done_btn.custom_minimum_size.x = px(104)
+	Kit.wire_sound(done_btn, "primary")
+	done_btn.pressed.connect(func(): close_run_options(false))
+	v.add_child(Kit.action_bar(k, [back_hint], done_btn))
 var _drawer_shown := false
 func close_run_options(play_cancel := true) -> void:
 	if not desk_opts_open: return
@@ -2676,7 +2696,12 @@ func _slide_over(body: Control, left_at: float) -> Control:
 	shade.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: _close_overlay())
 	host.add_child(shade)
-	var p = PanelContainer.new(); UiF2.style_panel(p, UiF2.VAR_MODAL, k, 0, 0); p.mouse_filter = Control.MOUSE_FILTER_STOP
+	var p = PanelContainer.new()
+	var frame := Frames.T3.frame_box(Frames.T3.UTILITY, k)
+	frame.content_margin_left = 0; frame.content_margin_right = 0; frame.content_margin_top = 0; frame.content_margin_bottom = 0
+	p.add_theme_stylebox_override("panel", frame)
+	p.set_meta("t3_style", Frames.T3.UTILITY)
+	p.mouse_filter = Control.MOUSE_FILTER_STOP
 	p.anchor_bottom = 1.0
 	var available := get_viewport().get_visible_rect().size.x
 	var drawer_width := minf(px(OVER_W), available)
@@ -2689,6 +2714,19 @@ func _slide_over(body: Control, left_at: float) -> Control:
 	m.add_child(body); p.add_child(m); host.add_child(p)
 	p.mouse_force_pass_scroll_events = false
 	ModalFocus.attach(p)
+	var rm := _reduce_motion()
+	if rm:
+		p.set_meta("t3_state", &"entered")
+	else:
+		var panel_ref := weakref(p)
+		p.ready.connect(func():
+			var panel := panel_ref.get_ref() as Control
+			if panel == null or panel.is_queued_for_deletion() or not panel.is_inside_tree():
+				return
+			panel.get_tree().process_frame.connect(func():
+				var live := panel_ref.get_ref() as Control
+				if live != null and not live.is_queued_for_deletion() and live.is_inside_tree():
+					Frames.T3.enter(live, k, false), CONNECT_ONE_SHOT), CONNECT_ONE_SHOT)
 	return host
 func _over_head(kicker: String, kicker_col: Color, title: String) -> Control:
 	var v = VBoxContainer.new(); v.add_theme_constant_override("separation", 0)
@@ -3171,17 +3209,17 @@ const HELP := [
 	["", "Between runs, check Progression on the title screen: spend renown to unlock hull variants and permanent legacy upgrades, level up admirals to open branch skills and Command evolutions, and raise sync with Lattice cores so they offer rarer protocols (and eventually a starting gift). Finishing your first run unlocks Threat modifiers for extra difficulty and renown."],
 	["Your turn", "Each ship moves, turns, and then fires its ready weapons once per round. Only Glasswright ships can move after firing. Forward hexes cost 1 movement, while turning 60° costs 1 movement and uses a turn charge (capital ships only turn once per round, so plan headings early). Press Q or E to turn the ghost in place. The turn happens when you commit."],
 	["", "Attitude thrusters keep your formation flexible: ships can sideslip diagonally or reverse one hex without rotating (2 movement each, or a slow hull's entire move). Ships can also pass above or below asteroids, wrecks, and enemy hulls for +1 movement, though they cannot end their move on an occupied hex. Each faction bends one thruster rule (check the flight readout)."],
-	["", "Click an enemy outside current weapon range to plot the cleanest burn into firing range (the ghost shows the stop). Press Enter to burn and fire on arrival; clicking it again closes its card without firing."],
+	["", "Click an enemy outside current weapon range to plot the cleanest burn into firing range (the ghost shows the stop). Click the aimed enemy again, choose Fire, or press Enter to fire; X, Esc, or empty space closes its card keeping the aim. Click a closed aimed enemy to reopen its card before firing."],
 	["", "Keep moving. Stationary ships take +10 enemy aim, while moving 3+ hexes grants -5 to be hit. Port and starboard flank batteries hit 10% harder after moving 2+ hexes (45% harder for Sunward Crusade)."],
 	["Firing arcs", "Weapons only fire inside their mounted arc: fore guns cover a 120° front cone, port and starboard flank mounts cover 120° to each side, and turrets track 360°. Colored hex overlays show weapon reach (amber fore, teal flanks). Click a target to aim every bearing weapon at it (from the ghost when a move is planned), or press 1 to 6 first to aim one gun alone. Nothing fires until you commit."],
-	["Priority sections", "After you aim at an enemy, pick Any, Weapons, Midship or Engines. Calling a section sends hull damage there and makes critical hull hits damage its system. The odds show the trade: -10 to hit, +15 crit. Veteran enemies call Engines on runners and Weapons on your hardest-hitting ship."],
+	["Priority sections", "Your guns aim at the whole hull by default; called shots are optional. On the target card, pick PROW, MID, or ENG to send hull damage there and damage that system on critical hits (click it again to clear). The card shows the aim and crit trade. Veteran enemies call Engines on runners and Weapons on your hardest-hitting ship."],
 	["Shields and flanking", "Each shielded ship shares one shield pool across four quadrants (fore catches the highest share, aft the least). Repeated hits on one side route extra power at a drain penalty, and once the pool empties, shields drop everywhere at once. Shields recharge at the start of your turn. Aft hits halve armor and boost crit odds. Lances and bombers pierce shields, ion cannons strip pools fast, and null cannons cut through both shields and armor."],
 	["Different fights", "Every battle stop shows its objective on the star map. Engagement and Ambush end when one fleet breaks. Hold the station defends an ally through round 6. Hunt destroys a fleeing flagship before round 6 ends. Intercept stops escaping transports. Breakthrough gets half your fleet onto the far jump edge. Relay holds the central beacon unopposed for 3 rounds. Decapitation breaks the enemy fleet by killing its flagship."],
 	["", "Some battles shift mid-fight with jump-in reinforcements or a solar flare that knocks shields offline for a round. You always receive one full round of warning."],
 	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Boarding an adjacent enemy can capture it outright, while enemy boarders can cripple your systems without stealing your ships. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
 	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Refit."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
-	["Keys", "Plan each ship's turn on its ghost: click a blue hex to move it, Q/E to turn it, click enemies to aim. Enter (or a second click on the planned hex) plays the plan; a second click on a pinned enemy closes its card without firing. Space ends the ship (in Classic mode it ends the whole turn). Tab next ship, Backspace take back the plan's last step (with no plan, the last move, until the ship fires), 1 to 6 aim one weapon, B brace, V firing arcs, Esc clears the plan. On campaign screens: Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog, 1 to 9 pick a dialog's choices."]]
+	["Keys", "Plan each ship's turn on its ghost: click a blue hex to move it, Q/E to turn it, and click enemies to aim. With an aimed target card open, click the enemy again, choose Fire, or press Enter to play the plan. Close a target card with X, Esc, or empty space while keeping the aim. Click a closed aimed enemy to reopen its card, then click again or press Enter to fire. A second Esc clears the plan. Space ends the ship (in Classic mode it ends the whole turn), Tab picks the next ship, and Backspace steps back. Press 1 to 6 to arm one gun, C Command, B brace, H ability, X ram, G board, R threat map, V firing arcs, and L full log. On campaign screens: Tab and arrow keys move focus, Enter confirms, Esc closes a dialog, and 1 to 9 pick choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
 var _help_topic := "The run"
 
@@ -3257,7 +3295,7 @@ func _select_help(topic: String) -> void:
 
 func _help_keys(v: VBoxContainer) -> void:
 	for group in [
-		["Battle", [["Turn the ghost", "Q / E"], ["Play the plan", "Enter"], ["End the ship (Classic: end the turn)", "Space"], ["Take back the last step", "Backspace"]]],
+		["Battle", [["Aim / reopen closed card / fire", "Click enemy"], ["Turn the ghost", "Q / E"], ["Play the plan", "Enter"], ["Close card, then clear plan", "Esc"], ["End the ship (Classic: end the turn)", "Space"], ["Take back the last step", "Backspace"], ["Arm one weapon", "1 to 6"], ["Command / Brace / Ability", "C / B / H"], ["Ram / Board", "X / G"]]],
 		["Campaign", [["Move focus", "Tab / arrows"], ["Confirm", "Enter"], ["Close a dialog", "Esc"], ["Pick a dialog choice", "1 to 9"]]],
 		["Map", [["Pick a route", "1 to 9"], ["Jump", "Enter / Space"], ["Skip flight", "Space / click"], ["Zoom", "Scroll"], ["Pan", "WASD / right drag"], ["Reset view", "Home"]]],
 		["Fleet", [["Faction action", "C"], ["Refit hold", "H"], ["Done", "Enter"], ["Back", "Esc"]]],
@@ -3696,7 +3734,7 @@ func _modal(md: Dictionary) -> void:
 	match md["kind"]:
 		"lineagePick":
 			h2.call("Record " + str(d["n"]) + "?"); p.call(d["d"]); p.call("The other skill at this tier locks until you pay to reset this line.", BONE3)
-			v.add_child(foot([abtn("Back", "closeModal", "", false, false, acts), fin("Confirm choice", "confirmLineage", d["key"], acts)]))
+			v.add_child(foot([abtn("Back", "closeModal", "", false, false, acts), fin("Record skill", "confirmLineage", d["key"], acts)]))
 		"lineageRespec":
 			h2.call("Reset " + str(C.ADMIRALS[d["id"]]["n"]) + "?"); p.call("Spend " + C.numstr(d["cost"]) + " renown to clear every branch pick and the capstone. Keep all XP and trunk perks.")
 			v.add_child(foot([abtn("Back", "closeModal", "", false, false, acts), fin("Reset for " + C.numstr(d["cost"]) + " renown", "confirmRespec", d["id"], acts)]))
@@ -4028,7 +4066,8 @@ func _modal(md: Dictionary) -> void:
 			if not is_ch:
 				var ransom := Kit.disclosure(v, "Ransom details", screen, k)
 				Kit.append_text(ransom, "Owners pay less for each ship you sell back to them.", screen, "ransom", k)
-			v.add_child(foot([fin("Confirm", "prizeConfirm", "", acts)]))
+			var prize_verb := "Confirm prize" if n == 1 else "Confirm prizes"
+			v.add_child(foot([fin(prize_verb, "prizeConfirm", "", acts)]))
 		"mod":
 			h2.call("Recovered refits"); p.call("Choose one refit. Fit it now or keep it in the hold.")
 			for m in d["opts"]:

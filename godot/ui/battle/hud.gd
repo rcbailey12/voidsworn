@@ -621,12 +621,13 @@ func keys_text(classic_mode: Variant = null) -> String:
 	return "\n".join([
 		"[b][color=#ff8a3a]Planning[/color][/b]",
 		"Click a blue hex to move the ghost. Click an enemy to aim.",
-		"Click the aimed enemy again or choose [b]Fire[/b]. Close with X, [b]Esc[/b] or empty space.",
+		"Click an aimed enemy again, choose [b]Fire[/b] or press [b]Enter[/b] to fire.",
+		"Close the card with X, [b]Esc[/b] or empty space; click a closed aimed enemy to reopen it.",
 		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
 		"[b]B[/b] brace    [b]H[/b] ship ability    [b]X[/b] ram    [b]G[/b] board",
 		"[b]Enter[/b] plays the plan. Clicking the planned hex again also works.",
 		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
-		"[b]Esc[/b] clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
+		"[b]Esc[/b] close card, then clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
 		"",
 		"[b][color=#ff8a3a]Camera[/color][/b]",
 		"[b]WASD[/b] or left-drag pan    Right-drag orbit    Wheel zoom",
@@ -2108,16 +2109,18 @@ func _process(dt: float) -> void:
 	if _banner_dur > 0.0:
 		_banner_t += dt
 		var a := 1.0
-		if _banner_t < 0.18:
+		if comms_still:
+			a = 1.0 if _banner_t <= _banner_dur else 0.0
+		elif _banner_t < 0.18:
 			a = _banner_t / 0.18
 		elif _banner_t > _banner_dur:
 			a = maxf(0.0, 1.0 - (_banner_t - _banner_dur) / 0.3)
 		banner_lbl.modulate.a = a
-		if _banner_t > _banner_dur + 0.3:
+		if _banner_t > _banner_dur + (0.0 if comms_still else 0.3):
 			_banner_dur = 0.0
 	if _toast_t > 0.0:
 		_toast_t -= dt
-		toast_lbl.modulate.a = clampf(_toast_t / 0.4, 0.0, 1.0)
+		toast_lbl.modulate.a = (1.0 if _toast_t > 0.0 else 0.0) if comms_still else clampf(_toast_t / 0.4, 0.0, 1.0)
 	if root != null:
 		_layout()
 

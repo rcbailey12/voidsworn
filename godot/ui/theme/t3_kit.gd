@@ -436,14 +436,18 @@ static func enter(node: Control, k := 1.0, rm = null) -> Tween:
 		_clear_scan(node)
 		node.set_meta("t3_state", &"entered")
 		node.remove_meta("t3_motion"))
-	# the scan starts with the drop: a separate tween so it crosses the node in one sweep
-	var stw := node.create_tween()
+	# the scan starts with the drop: bound to scan so interrupting enter or freeing scan never touches a freed node
+	var stw := scan.create_tween()
 	scan.set_meta("t3_scan_tween", stw)
 	scan.position.y = 0.0
 	stw.tween_method(func(y: float) -> void:
+		if not is_instance_valid(scan):
+			return
 		scan.position.y = y
 		scan.queue_redraw(), 0.0, node.size.y, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
-	stw.tween_callback(func() -> void: _clear_scan(node))
+	stw.tween_callback(func() -> void:
+		if is_instance_valid(node):
+			_clear_scan(node))
 	return tw
 
 
@@ -504,6 +508,7 @@ static func _clear_scan(node: Node) -> void:
 	if node.has_meta("t3_scan"):
 		var s = node.get_meta("t3_scan")
 		if is_instance_valid(s):
+			_kill(s, "t3_scan_tween")
 			s.queue_free()
 		node.remove_meta("t3_scan")
 
@@ -719,7 +724,11 @@ static func value(b: Button, k := 1.0, size_px := 18.0) -> Button:
 	chev.offset_top = -px(cs.y * 0.5 + 1.0, k)   # the face's centre sits 1 px over the box's (the drop shadow below)
 	chev.offset_bottom = chev.offset_top + px(cs.y, k)
 	b.set_meta("t3_role", &"value")
-	b.draw.connect(func() -> void: chev.visible = not b.disabled)
+	if not b.has_meta("t3_value_wired"):
+		b.set_meta("t3_value_wired", true)
+		b.draw.connect(func() -> void:
+			if is_instance_valid(chev):
+				chev.visible = not b.disabled)
 	_kit_text().wire_sound(b, "quiet")
 	return b
 
@@ -754,7 +763,15 @@ static func key_hint(key: String, words: String, k := 1.0, cb := Callable(), rol
 	row.add_child(l)
 	b.add_child(row)
 	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	b.custom_minimum_size = Vector2(row.get_combined_minimum_size().x, maxf(row.get_combined_minimum_size().y, px(CONTROL_H, k)))
+	var min_h := float(px(CONTROL_H, k))
+	var sync_min := func() -> void:
+		if not is_instance_valid(b) or not is_instance_valid(row):
+			return
+		var need := row.get_combined_minimum_size()
+		b.custom_minimum_size = Vector2(need.x, maxf(need.y, min_h))
+	sync_min.call()
+	b.ready.connect(sync_min)
+	row.minimum_size_changed.connect(sync_min)
 	var lit := func(on: bool) -> void:
 		l.add_theme_color_override("font_color", UiF2.TEXT_BRIGHT if on else colour(&"text_quiet"))
 	b.mouse_entered.connect(lit.bind(true))

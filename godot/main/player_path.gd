@@ -9,10 +9,14 @@ const HullAge = preload("res://render/hull_age.gd")
 # Seed 121 is kept as a diagnostic, not an acceptance route (Artoo on issue 1457: a changed test route must not hide a
 # campaign regression): its only Battle 3 is a relay hold against a Hullbreaker hulk-carrier and two raiders, which the
 # scripted player still loses on Nov 21 main. Seed 31 is the Hullbreakers acceptance route; it plays its planned stops.
+# Seed 31's 1-0 and 2-0 became shipyards on Playtest 5 main (Dec 2026), so seed 31 now drifts after Battle 1.
+# Seed 578 is the Playtest 5 Hullbreakers acceptance route: 0-0 (rout), 1-0 (relay hold + reinforcement), 2-0 (defend).
+const DEFAULT_ACCEPTANCE_SEED := 578
 const Routes := {
-	10: {"sector_enemy": "meridian", "stops": ["0-0", "1-3", "2-2"]},
-	31: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"]},
+	10: {"sector_enemy": "meridian", "stops": ["0-0", "1-3", "2-2"], "diagnostic": true},
+	31: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"], "diagnostic": true},
 	121: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"], "diagnostic": true},
+	578: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"]},
 }
 const BATTLE_TYPES := ["battle", "elite"]
 const REWARD_ORDER := ["add", "tow", "mod", "cred", "ransom"]
@@ -445,10 +449,17 @@ func _orders(b: Node) -> void:
 	var plan := {}
 	if not moved.has(label) and not foes.is_empty() and int(u.get("moveLeft", 0)) > 0:
 		plan = _move_plan(b, u, foes, rally)
-	if not rally.is_empty() and not plan.is_empty() and _distance(u, rally) > 1 and _distance(plan, rally) <= 1:
-		moved[label] = true
-		if await _move(b, u, plan) or main.quitting:
-			return
+	if not rally.is_empty() and not plan.is_empty() and _distance(u, rally) > 1:
+		var p_dist := _distance(plan, rally)
+		var u_dist := _distance(u, rally)
+		var friends_on_ring: int = b.V["units"].filter(func(f): return f["side"] == "player" and not f["dead"] and not f.get("squadron", false) and _distance(f, rally) <= 1).size()
+		var foes_on_ring: int = foes.filter(func(e): return _distance(e, rally) <= 1).size()
+		# Issue 4077: in a relay hold, close into or toward the ring before firing while uncontested or contested by foes,
+		# so ships do not spend their activation firing from afar and surrendering the relay.
+		if p_dist <= 1 or (p_dist < u_dist and (friends_on_ring == 0 or foes_on_ring > 0)):
+			moved[label] = true
+			if await _move(b, u, plan) or main.quitting:
+				return
 	var target: Dictionary = _target(b, foes, rally)
 	if not target.is_empty():
 		if b.api.can_command() and int(b.V["round"]) >= 2:
@@ -576,6 +587,8 @@ func _move_plan(b: Node, u: Dictionary, foes: Array, rally: Dictionary) -> Dicti
 			if _distance(u, rally) <= 1:
 				continue
 			score -= 45.0 * maxf(0.0, d - 1.0)
+			if d <= 1.0:
+				score += 20.0
 		if score > rank:
 			best = st
 			rank = score
