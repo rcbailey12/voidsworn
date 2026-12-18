@@ -30,30 +30,44 @@ scratch() {
 
 failure_excerpt() {
   awk '
-    tolower($0) ~ /placeholder hull:/ { next }
+    function keep(num, text) {
+      if (num && !(num in kept) && count < 8) { kept[num] = text; count++ }
+    }
+    tolower($0) ~ /placeholder hull:/ || /^[[:space:]]*$/ { next }
     {
       fail = $0 ~ /FAIL/
+      if (!first_script && /SCRIPT ERROR/) { first_script = NR; script_text = $0 }
+      miss = $0 ~ /^[[:space:]]*MISS([:[:space:]]|$)/
       # Some checks print "FAIL detail" and end with a separate "check: FAIL (count)" summary.
       assertion = tolower($0) ~ /assertion/ || $0 ~ /^[[:space:]]*FAIL([: ]|$)/
+      if (!fail && !miss && !assertion && /leaked|still in use/) next
+      slot = ++seen % 3
+      tail_num[slot] = NR
+      tail_text[slot] = $0
       if (fail) { last_fail = NR; fail_text = $0 }
       if (assertion) { last_assert = NR; assert_text = $0 }
-      if (n < 8 && (fail || assertion || ($0 ~ /ERROR/ && $0 !~ /leaked|still in use/))) {
-        first[++n] = NR
-        line[n] = $0
+      if (miss) {
+        if (!first_miss) { first_miss = NR; first_text = $0 }
+        last_miss = NR; miss_text = $0
+      }
+      if (fail || assertion || miss) {
+        if (n < 8) { first[++n] = NR; line[n] = $0 }
+      } else if (errors < 8 && /ERROR/) {
+        error_num[++errors] = NR
+        error_text[errors] = $0
       }
     }
     END {
-      # Keep the useful tail even when the first eight diagnostics fill up.
-      late_fail = last_fail > first[n]
-      late_assert = last_assert > first[n] && last_assert != last_fail
-      extra = n + late_fail + late_assert - 8
-      for (i = n; extra > 0 && i > 0; i--) {
-        if (first[i] != last_fail && first[i] != last_assert) { delete line[i]; extra-- }
-      }
-      for (i = 1; i <= n; i++) if (i in line) print "    " line[i]
-      if (late_assert && last_assert < last_fail) print "    " assert_text
-      if (late_fail) print "    " fail_text
-      if (late_assert && last_assert > last_fail) print "    " assert_text
+      # Reserve useful evidence before filling spare lines with early diagnostics.
+      keep(last_fail, fail_text)
+      keep(first_script, script_text)
+      keep(last_assert, assert_text)
+      keep(first_miss, first_text)
+      keep(last_miss, miss_text)
+      if (!last_fail) for (i in tail_num) keep(tail_num[i], tail_text[i])
+      for (i = 1; i <= n; i++) keep(first[i], line[i])
+      for (i = 1; i <= errors; i++) keep(error_num[i], error_text[i])
+      for (i = 1; i <= NR; i++) if (i in kept) print "    " kept[i]
     }' "$1"
 }
 

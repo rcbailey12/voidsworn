@@ -63,7 +63,10 @@ const a16HashedInputChanged = paths => paths.some(file => A16_HASHED_INPUTS.incl
 // keep their existing plan. Godot reads the layer recipes and uses the PC profile
 // helper in campaign tests. ci_plan_tests also checks the runner's fixture tools.
 const TOOL_DIRS = ['tools/pc/', 'tools/colab/', 'tools/blender/', 'contrib/opus/tools/'];
-const GAME_TOOLS = ['tools/blender/vfx/weapon_layers/', 'tools/pc/godot_check_profile.js'];
+// station_look_3986_check builds both paths from KIT outside res://. Route them to
+// its ships group even on a tool-only diff, before deciding whether to waive Godot.
+const STATION_INPUTS = ['tools/blender/kits/hegemony_station/debris.py', 'tools/blender/kits/hegemony_station/production_finish.py'];
+const GAME_TOOLS = ['tools/blender/vfx/weapon_layers/', 'tools/pc/godot_check_profile.js', ...STATION_INPUTS];
 const docsOrToolsOnly = list => list.every(p => isDoc(p) ||
   (covers(TOOL_DIRS, p) && !covers(GAME_TOOLS, p) && !covers(A16_INPUTS, p)));
 
@@ -83,7 +86,7 @@ const isCore = file => file.startsWith('godot/') && (
 // Numbers are stable for CI, but only have these names in area mode. A path can select more than one area.
 const GAME_GROUPS = [
   { shard: 1, name: 'battle/fx', inputs: ['godot/fx/', 'godot/render/', 'godot/world/', 'godot/scenes/battle/',
-    'godot/assets/ships/', 'godot/assets/luts/', 'godot/ui/battle/', 'godot/rules/'] },
+    'godot/assets/ships/', 'godot/assets/luts/', 'godot/ui/battle/', 'godot/rules/', ...STATION_INPUTS] },
   { shard: 2, name: 'ui', inputs: ['godot/ui/', 'godot/main/', 'godot/scenes/campaign/'] },
   { shard: 3, name: 'campaign', inputs: ['godot/campaign/', 'godot/story/', 'godot/scenes/campaign/',
     'godot/ui/campaign/', 'godot/ui/career/'] },
@@ -96,7 +99,7 @@ const checkList = dir => path.join(dir, 'tools/ci/godot_checks.txt');
 const CHECK_LIST = checkList(GODOT_DIR);
 const readGodotSource = (script, dir = GODOT_DIR) => fs.readFileSync(path.join(dir, script), 'utf8');
 
-// Cross-area coverage not explained by a literal preload or extends in the test script.
+// Cross-area coverage not explained by literal links in the test script.
 const EXTRA_CHECKS = {
   1: ['projectile_contact_check', 'flash_verdict_check'],
   2: ['hud_overlap_check', 'ship_state_plates_check', 'menu_modal_check', 'battle_overlay_walk_2463_check',
@@ -137,10 +140,15 @@ function gamePlan(list, enabled, balance = true) {
 }
 
 // Read literal GDScript links, including nested-class extends. Skip comments and unrelated strings.
+const INPUT_TOKENS = new RegExp([
+  /#[^\r\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''/,
+  /(?:\bextends[ \t]+|\b(?:preload|load|FileAccess\.(?:get_\w+|file_exists|open(?:_\w+)?))\s*\(\s*)(["'])([^"'\r\n]+)\1/,
+  /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/,
+].map(pattern => pattern.source).join('|'), 'g');
+
 function scriptInputs(script, source) {
-  const tokens = /#[^\r\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|(?:\bextends[ \t]+|\bpreload\s*\(\s*)(["'])([^"'\r\n]+)\1|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/g;
   const inputs = [];
-  for (const [, , ref] of source.matchAll(tokens)) {
+  for (const [, , ref] of source.matchAll(INPUT_TOKENS)) {
     if (!ref) continue;
     const file = ref.startsWith('res://') ? path.posix.normalize(ref.slice(6))
       : ref.includes('://') ? '' : path.posix.join(path.posix.dirname(script), ref);
@@ -187,14 +195,14 @@ const checksForShard = (shard, dir = GODOT_DIR) =>
 // Local runs target changed game areas. Keep the battle/fx group intact here:
 // spreading its work over five hosted runners is a scheduling decision.
 function localGameChecks(paths, dir = GODOT_DIR) {
-  const game = paths.filter(file => file.startsWith('godot/'));
+  const game = paths.filter(file => file.startsWith('godot/') || covers(GAME_TOOLS, file) || covers(A16_INPUTS, file));
   if (!game.length) return [];
   const plan = gamePlan(game, true, false);
   const list = fs.readFileSync(checkList(dir), 'utf8');
   const names = plan.gameMode === 'area' && new Set(plan.gameShards.flatMap(shard =>
     groupChecks(list, shard, script => readGodotSource(script, dir))));
-  return [...headlessRows(list)].filter(({ name, script }) =>
-    /\/test\/.*_(?:check|test)\.gd$/.test(script) && (!names || names.has(name)));
+  // The manifest owns eligibility. Probes, stress runs and smoke checks have no naming convention.
+  return [...headlessRows(list)].filter(({ name }) => !names || names.has(name));
 }
 
 function replay(ref, makePlan) {
@@ -490,17 +498,23 @@ function selfTest() {
   const battleTests = 'scenes/battle/test/';
   const fixture = ['fx/test/effect.gd', 'ui/test/menu.gd', 'campaign/test/map.gd', 'audio/test/sound.gd',
     'portraits/test/campaign_face_check.gd', `${battleTests}volley_voice_check.gd`, `${battleTests}hit_timing_check.gd`,
+    'fx/test/audio_read.gd', 'fx/test/audio_load.gd', 'fx/test/audio_bytes.gd',
     `${battleTests}audio_preload_check.gd`, 'tools/test/shared.gd']
     .map(script => `headless|${script}|-|-|test`).concat(WIDE_READ_CHECKS.map(script => `headless|${script}|step:fixture|-|test`)).join('\n');
   const sources = new Map([
     [`${battleTests}hit_timing_check.gd`, 'class RecSfx extends "res://audio/sfx.gd":\n\tpass'],
     [`${battleTests}audio_preload_check.gd`, "const CUES = preload('../../../audio/cues.gd')"],
-    ['fx/test/effect.gd', '# preload("res://audio/sfx.gd")\nconst TEXT = \'extends "res://audio/sfx.gd"\''],
+    ['fx/test/audio_read.gd', 'FileAccess.open("res://audio/cues.json", FileAccess.READ)'],
+    ['fx/test/audio_load.gd', "load ( '../../audio/sfx.gd' )"],
+    ['fx/test/audio_bytes.gd', 'FileAccess.get_file_as_bytes("res://audio/cue.wav")'],
+    ['fx/test/effect.gd', '# preload("res://audio/sfx.gd")\nconst TEXT = \'extends "res://audio/sfx.gd"\'\n' +
+      '# load("res://audio/sfx.gd")\nconst NOTE = \'FileAccess.get_file_as_string("res://audio/cues.json")\''],
   ]);
   const readFixture = script => sources.get(script) ?? '';
   const audio = select(['godot/audio/sfx.gd'], true);
   const audioRuns = audio.gameShards.flatMap(shard => groupChecks(fixture, shard, readFixture));
-  const wantAudio = ['sound', 'volley_voice_check', 'hit_timing_check', 'audio_preload_check', 'shared'];
+  const wantAudio = ['sound', 'volley_voice_check', 'hit_timing_check', 'audio_read', 'audio_load', 'audio_bytes',
+    'audio_preload_check', 'shared'];
   if (audio.gameMode !== 'area' || audio.gameShards.join() !== '4' || audio.gameCoreShard !== 4 || audio.rules ||
       audioRuns.join() !== wantAudio.join()) {
     bad++;

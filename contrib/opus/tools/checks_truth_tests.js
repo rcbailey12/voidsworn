@@ -60,6 +60,39 @@ function findsOutput(passIds, failIds) {
   check('parsed lines that disagree with the summary is FAIL', mismatch.result === 'FAIL', mismatch.result + ' / ' + mismatch.detail);
 }
 
+// Refs #4083. Reproduce the browser runner's output, including its out-of-gate notices.
+{
+  const sticky = 'FAIL UI-5 cancel paths clear the sticky wing selection: wingSel survives selectUnit, rosterPick, ' +
+    'Escape through the full cancelAction chain: with a wing selected, switching ships or cancelling leaves the wing ' +
+    'order armed, so the next board tap assigns a wing order the player no longer means to give';
+  const summary = '2 tests, 1 pass, 1 fail';
+  const output = ['SKIP UI-8 optional (out of the gate)', 'PASS UI-6 hint line', sticky, '---', summary].join('\r\n');
+  const classify = (text, code = 1) => classifyFindings({ output: text, code }, { knownFindingsFailures: ['UI-5'] });
+  check('only the historical UI-5 sticky wing failure is KNOWN', classify(output).result === 'KNOWN');
+  for (const [label, text, code] of [
+    ['exit zero', output, 0], ['abnormal exit', output, 2], ['signal exit', output, null],
+    ['thrown exception', output.replace(/wingSel survives[^\r\n]+/, 'threw: TypeError')],
+    ['exception after results', output + '\nError: fixture died'],
+    ['fixture failure', output.replace(/wingSel survives[^\r\n]+/, 'scenario did not construct')],
+    ['changed symptom', output.replace('rosterPick, ', '')],
+    ['extra detail', output.replace(sticky, sticky + ' and another failure')],
+    ['missing UI-5', output.replace(sticky, '').replace(summary, '1 tests, 1 pass, 0 fail')],
+    ['no passing gated tests', [sticky, '---', '1 tests, 0 pass, 1 fail'].join('\n')],
+    ['missing pass ID', output.replace('UI-6 ', '')],
+    ['missing failure ID', output.replace('UI-5 ', '')],
+    ['skipped ID reused', output.replace('UI-8', 'UI-5')],
+    ['duplicate across pass and fail', output.replace('UI-6', 'UI-5')],
+    ['duplicate failures', output.replace('PASS UI-6 hint line', sticky).replace(summary, '2 tests, 0 pass, 2 fail')],
+    ['duplicate passes', output.replace('PASS UI-6', 'PASS UI-6\nPASS UI-6').replace(summary, '3 tests, 2 pass, 1 fail')],
+    ['missing summary', output.replace(summary, '')], ['duplicate summary', output + '\n' + summary],
+    ['invalid total', output.replace('2 tests', '3 tests')], ['bad counts', output.replace('1 pass, 1 fail', '0 pass, 2 fail')],
+    ['trailing summary text', output + ' extra'],
+  ]) {
+    const result = classify(text, code);
+    check('UI-5 rejects ' + label, result.result === 'FAIL', result.detail);
+  }
+}
+
 // Pack: ceiling holds at the pin and a FAIL line fails even with exit 0.
 {
   const atCeiling = classifyPack({ code: 0, output: 'SUMMARY: 0 FAIL, 14 CHECK\n' }, baseline);

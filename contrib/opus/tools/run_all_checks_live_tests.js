@@ -45,7 +45,7 @@ for (const c of require(runner).buildChecks()) {
   const file = path.join(root, c.file);
   if (fs.existsSync(file)) continue;
   if (c.kind === 'findings') {
-    write(file, "console.log('FAIL DEMO-1 planted finding\\n1 tests, 0 pass, 1 fail');\n");
+    write(file, "console.log('FAIL DEMO-1 planted finding\\n1 tests, 0 pass, 1 fail');\nprocess.exitCode = 1;\n");
     continue;
   }
   write(file, 'console.log(' + JSON.stringify([

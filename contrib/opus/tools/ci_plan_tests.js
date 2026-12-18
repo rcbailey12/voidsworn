@@ -7,6 +7,7 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
+const { isDoc } = require('../../../tools/ci/docs_only');
 const { buildChecks, standingShards, selectionSkips } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
 const { BROWSER_ROWS, ROW_GROUPS } = require('../../../tools/ci/select_checks');
@@ -95,6 +96,21 @@ function samples() {
 function toolPlans() {
   const plan = (paths, options) => makePlan({ paths, prHead: 'b'.repeat(40), prepare: true, ...options }).outputs;
   const checks = buildChecks();
+  const skills4078 = ['.agents', '.claude'].flatMap(root =>
+    [root + '/skills/README.md', root + '/skills/voidsworn-ui-craft/SKILL.md']);
+  for (const paths of [skills4078, skills4078.slice(0, 2), skills4078.slice(2)]) {
+    const pr = plan(paths);
+    assert(pr.run_standing && !pr.run_game && !pr.run_godot_prepare && !pr.run_parity && !pr.run_rules_safety);
+    assert.equal(plan(paths, { main: true }).run_game, false);
+    const skips = selectionSkips(checks, pr.skip_rows);
+    for (const row of ['skills_mirror_tests', 'seat_facts_tests']) {
+      assert(checks.some(c => c.name === row) && !skips.has(row), row + ' must run for ' + paths);
+    }
+  }
+  for (const code of ['.agents/skills/tool.js', '.claude/skills/setup.bat', '.claude/settings.json', 'godot/ui/hud.gd']) {
+    assert(plan([...skills4078, code]).run_game, code);
+  }
+  console.log('PASS #4078 and each skills tree keep mirror and seat checks, mixed code still runs Godot');
   const seconds = require('../../../tools/ci/standing_seconds.json');
   for (const { name, file } of checks) {
     assert.ok(!plan([file]).skip_rows.split(',').includes(name), file + ' must run its own test');
@@ -342,6 +358,28 @@ async function realGit() {
     return git('rev-parse', 'HEAD');
   };
   git('init', '-q', '-b', 'main');
+  const skill = '.agents/skills/fixture/SKILL.md';
+  write('candidate/' + skill, '# Markdown fixture\n');
+  const sample = ['--sample', write('mode-paths', skill + '\n')];
+  // Inspect the candidate index from a subdirectory, even when the classifier lives in another checkout.
+  const subdir = path.join(cwd, 'tools/ci');
+  fs.mkdirSync(subdir, { recursive: true });
+  const isSkillDoc = () => {
+    const previous = process.cwd();
+    process.chdir(subdir);
+    try { return isDoc(skill); } finally { process.chdir(previous); }
+  };
+  git('add', '--chmod=-x', '--', skill);
+  assert.equal(isSkillDoc(), true, 'plain Markdown from a subdirectory');
+  assert.equal(runPlan(sample, { cwd }).values.run_game, 'false');
+  git('update-index', '--chmod=+x', '--', skill);
+  assert.equal(isSkillDoc(), false, 'executable Markdown from a subdirectory');
+  assert.equal(runPlan(sample, { cwd }).values.run_game, 'true', 'executable Markdown cannot waive Godot');
+  // Write a mode directly so Windows does not require privileges to create a real symlink.
+  git('update-index', '--cacheinfo', '120000,' + git('rev-parse', ':' + skill) + ',' + skill);
+  assert.equal(isSkillDoc(), false, 'symlink Markdown from a subdirectory');
+  assert.equal(runPlan(sample, { cwd }).values.run_game, 'true', 'symlink Markdown cannot waive Godot');
+  git('rm', '-qf', '--', skill);
   for (const file of policyFiles) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
   // PR 2746's older selector could waive these two rows. Today's policy runs them on any diff.
   const changedPolicy = ['memory_lint_tests', 'doc_check_tests'].map(row => 'contrib/opus/tools/' + row + '.js');

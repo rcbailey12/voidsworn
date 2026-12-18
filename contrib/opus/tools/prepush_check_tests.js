@@ -13,7 +13,7 @@ function verifyPlan(files, shards) {
   const plan = makePlan(files);
   const skips = new Set(select(files, true).skipRows);
   assert.deepEqual(plan.node, buildChecks().map(c => c.name).filter(name => !skips.has(name)));
-  const names = shards.flatMap(shard => checksForShard(shard)).filter(name => /_(check|test)$/.test(name));
+  const names = shards.flatMap(shard => checksForShard(shard));
   assert.deepEqual(plan.godot.map(c => c.name).sort(), [...new Set(names)].sort());
   return plan;
 }

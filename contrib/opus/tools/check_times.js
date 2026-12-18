@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { stripVTControlCharacters } = require('node:util');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const LIST = path.join(ROOT, 'godot/tools/ci/godot_checks.txt');
@@ -42,7 +43,9 @@ function shardNames(listText) {
 
 // Shard job log text -> Map(name -> seconds) of passing checks.
 function parseLog(text, into = new Map()) {
-  for (const line of text.split(/\r?\n/)) {
+  // Node can leave part of an OSC title after a space. Remove it through BEL or ST first.
+  const plain = stripVTControlCharacters(text.replace(/\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)/g, ''));
+  for (const line of plain.split(/\r?\n/)) {
     const m = /^(?:\S+Z )?  ([A-Za-z0-9_.-]+): PASS \(([0-9]+) s\)\s*$/.exec(line);
     if (m) into.set(m[1], Math.max(into.get(m[1]) || 0, Number(m[2])));
   }
@@ -67,7 +70,17 @@ function build({ listText, oldTimes, measured, runs, date }) {
   return { text: head.join('\n') + '\n' + rows.map(r => r + '\n').join(''), kept, count: rows.length };
 }
 
-const gh = args => execFileSync('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+const gh = args => execFileSync('gh', ['api', ...args], { encoding: 'utf8', stdio: 'pipe', maxBuffer: 64 * 1024 * 1024 });
+
+// gh 2.104 rejects even piped logs with ANSI. Older versions accept them without this flag.
+function readJobLog(endpoint, request = gh) {
+  try {
+    return request(['--allow-escape-sequences', endpoint]);
+  } catch (error) {
+    if (!/unknown flag: --allow-escape-sequences\b/.test(error.stderr || error.message)) throw error;
+    return request([endpoint]);
+  }
+}
 
 // A run counts only when every shard of its full set ran green (docs-only pushes skip the game shards).
 function shardJobs(run) {
@@ -92,12 +105,15 @@ function measure(runs) {
   for (const run of runs) {
     const jobs = shardJobs(run);
     if (!jobs.length) throw new Error(`run ${run} does not have every "Godot game checks (i of n)" job green`);
-    for (const job of jobs) parseLog(gh([`repos/${REPO}/actions/jobs/${job.id}/logs`]), measured);
+    for (const job of jobs) {
+      const endpoint = `repos/${REPO}/actions/jobs/${job.id}/logs`;
+      parseLog(readJobLog(endpoint), measured);
+    }
   }
   return measured;
 }
 
-module.exports = { parseTimes, shardNames, parseLog, build };
+module.exports = { parseTimes, shardNames, parseLog, readJobLog, build };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);

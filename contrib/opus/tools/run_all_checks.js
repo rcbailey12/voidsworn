@@ -35,36 +35,64 @@ function verdictLine(output) {
   return '';
 }
 
+// Issue 387: only this frozen browser symptom is known. The Godot wing check is live.
+const STICKY_WING = 'FAIL UI-5 cancel paths clear the sticky wing selection: wingSel survives selectUnit, rosterPick, ' +
+  'Escape through the full cancelAction chain: with a wing selected, switching ships or cancelling leaves the wing ' +
+  'order armed, so the next board tap assigns a wing order the player no longer means to give';
+
 function parseFindings(output) {
   const passIds = [], failIds = [];
+  const seen = new Set();
   let summary = null;
   for (const raw of String(output || '').split(/\r?\n/)) {
     const line = raw.trim();
-    let m = /^PASS\s+(\S+)(?:\s|$)/.exec(line);
-    if (m) { passIds.push(m[1]); continue; }
-    m = /^FAIL\s+(\S+)(?:\s|$)/.exec(line);
-    if (m) { failIds.push(m[1]); continue; }
-    m = /^(\d+)\s+tests,\s+(\d+)\s+pass,\s+(\d+)\s+fail/.exec(line);
-    if (m) summary = { total: +m[1], pass: +m[2], fail: +m[3] };
+    if (!line || line === '---' ||
+        line === 'Failing tests pin defects that are still unfixed at this pin; see the ledger README.' ||
+        line === 'All pinned findings are fixed at this pin.') continue;
+    const row = /^(PASS|FAIL|SKIP)\s+([A-Z][A-Z0-9]*-\d+[a-zA-Z]?)(?:\s|$)/.exec(line);
+    if (row && !summary) {
+      if (seen.has(row[2])) return { error: 'duplicate finding ID: ' + row[2] };
+      seen.add(row[2]);
+      if (/\bthrew:/i.test(line)) return { error: 'finding threw an exception: ' + row[2] };
+      if (row[1] === 'SKIP') {
+        if (!line.endsWith(' (out of the gate)')) return { error: 'unexpected skip: ' + row[2] };
+        continue;
+      }
+      if (row[1] === 'FAIL' && row[2] === 'UI-5' && line !== STICKY_WING) return { error: 'UI-5 symptom changed' };
+      (row[1] === 'PASS' ? passIds : failIds).push(row[2]);
+      continue;
+    }
+    const m = /^(\d+) tests, (\d+) pass, (\d+) fail$/.exec(line);
+    if (!m || summary) return { error: 'unexpected findings output: ' + line.slice(0, 160) };
+    summary = { total: +m[1], pass: +m[2], fail: +m[3] };
   }
   return { passIds, failIds, summary };
 }
 
 function classifyFindings(run, baseline) {
-  const { passIds, failIds, summary } = parseFindings(run.output);
+  const { passIds, failIds, summary, error } = parseFindings(run.output);
+  if (error) return { result: 'FAIL', detail: 'FAIL: ' + error };
   if (!summary) return { result: 'FAIL', detail: 'FAIL: missing findings summary' };
-  if (passIds.length !== summary.pass || failIds.length !== summary.fail) {
-    return { result: 'FAIL', detail: 'FAIL: parsed ' + passIds.length + ' pass / ' + failIds.length + ' fail lines, summary says ' + summary.pass + ' / ' + summary.fail };
+  if (!summary.total || summary.total !== summary.pass + summary.fail ||
+      passIds.length !== summary.pass || failIds.length !== summary.fail) {
+    return { result: 'FAIL', detail: 'FAIL: parsed ' + passIds.length + ' pass / ' + failIds.length + ' fail lines, summary says ' + summary.pass + ' / ' + summary.fail + ' of ' + summary.total };
   }
   const listed = new Set(baseline.knownFindingsFailures || []);
   const known = failIds.filter(id => listed.has(id));
   const unexpected = failIds.filter(id => !listed.has(id));
   const listedPasses = passIds.filter(id => listed.has(id));
-  const seen = new Set([...passIds, ...failIds]);
-  const listedMissing = [...listed].filter(id => !seen.has(id));
+  const listedMissing = [...listed].filter(id => !passIds.includes(id) && !failIds.includes(id));
   if (listedPasses.length) return { result: 'FAIL', detail: 'FAIL: listed id(s) now pass, take them off the list: ' + listedPasses.join(', ') };
   if (unexpected.length) return { result: 'FAIL', detail: 'FAIL: ' + unexpected.length + ' new failure(s): ' + unexpected.join(', ') };
   if (listedMissing.length) return { result: 'FAIL', detail: 'FAIL: listed id(s) no longer run: ' + listedMissing.join(', ') };
+  const expected = summary.fail ? 1 : 0;
+  if (run.code !== expected || run.signal || run.timedOut || run.error) {
+    return { result: 'FAIL', detail: 'FAIL: findings process ended with ' + (run.signal || run.error || run.code) + ', expected exit ' + expected };
+  }
+  // Summary and parsed pass counts already agree. UI-5 alone gives no evidence the other gates ran.
+  if (known.includes('UI-5') && !passIds.length) {
+    return { result: 'FAIL', detail: 'FAIL: UI-5 reported without a passing gated finding' };
+  }
   if (known.length) return { result: 'KNOWN', detail: 'KNOWN: ' + known.length + ' listed failure(s): ' + known.join(', ') };
   return { result: 'PASS', detail: 'PASS: all ' + summary.total + ' gated findings tests pass' };
 }
@@ -442,10 +470,10 @@ async function execute(c, baseline) {
       return row;
     }
     let verdict;
-    if (run.code === 0 && skipLines(run.output).length) verdict = classifyGeneric(run);
+    if (c.kind === 'findings') verdict = classifyFindings(run, baseline);
+    else if (run.code === 0 && skipLines(run.output).length) verdict = classifyGeneric(run);
     else if (c.kind === 'naming') verdict = classifyNaming(run, baseline);
     else if (c.kind === 'pack') verdict = classifyPack(run, baseline);
-    else if (c.kind === 'findings') verdict = classifyFindings(run, baseline);
     else verdict = classifyGeneric(run);
     // Issue 1530: the auto-discovered job head test can pass its static checks while skipping PowerShell.
     // GitHub's Ubuntu runner includes pwsh. Require the live suite's final verdict in CI.
