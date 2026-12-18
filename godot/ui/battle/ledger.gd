@@ -177,7 +177,7 @@ func mark() -> void:
 
 
 func px(v: float) -> float:
-	return roundf(v * k)
+	return T3.px(v, k)
 
 
 static var _tag_re: RegEx = null   # not GPU: compiled text patterns, built once
@@ -415,6 +415,11 @@ func _action() -> Dictionary:
 		var hint: String = str(card.get("hint", ""))
 		return {"label": label, "act": "confirm", "glyph": glyph,
 			"planned": planned, "tip": label + " (Enter)\n" + hint if planned else hint + "\nEsc cancels."}
+	# While a targeting mode owns the click, do not replace Fire with End ship under the pointer.
+	var cancel := _button_data("cancel")
+	if bool(cancel.get("on", false)) and bool(cancel.get("primary", false)):
+		return {"label": _without_key(str(cancel.text)), "act": "cancel", "glyph": "cancel",
+			"tip": str(cancel.get("tip", "Esc cancels."))}
 	var end_b := _button_data("end")
 	if bool(end_b.get("on", false)):
 		return {"label": _without_key(str(end_b.get("text", "End ship"))), "act": "end", "glyph": "end",
@@ -1563,7 +1568,7 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	if str(a.act) == "confirm":
 		marks.append({"k": "action", "r": r, "planned": planned})
 	_panel(r, "ember" if planned else "primary", false, hi)
-	var key := "Enter" if str(a.act) == "confirm" else ("Space" if str(a.act) == "end" else ("Tab" if str(a.act) == "next" else ""))
+	var key: String = {"confirm": "Enter", "end": "Space", "next": "Tab", "cancel": "Esc"}.get(a.act, "")
 	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5
 	var fs := ACTION_FS
 	var lab := str(a.label).to_upper()
@@ -1586,7 +1591,7 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 # before using a short label. The full name stays in the tip.
 static func fit_action(label: String, room: float, font: Font, scale_k: float) -> Dictionary:
 	for fs in range(int(ACTION_FS), int(ACTION_FS_MIN) - 1, -1):
-		if font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, roundi(fs * scale_k)).x <= room:
+		if font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, T3.px(fs, scale_k)).x <= room:
 			return {"t": label, "fs": float(fs)}
 	if label.begins_with("FIRE THE "):
 		return {"t": "FIRE 1 GUN", "fs": ACTION_FS}
@@ -1646,6 +1651,8 @@ func _collect_orders(primary: Dictionary) -> Array[Dictionary]:
 			"tip": tip, "active": bool(cmd.get("active", false)), "cooldown": 0, "key": "C",
 		}
 	for id in ["undo", "cancel"]:
+		if id == primary.get("act", ""):
+			continue
 		var b := _button_data(id)
 		if bool(b.get("on", false)):
 			var raw := str(b.text)

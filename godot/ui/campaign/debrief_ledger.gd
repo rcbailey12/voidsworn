@@ -771,8 +771,7 @@ func _build_distinctions(parent: VBoxContainer) -> void:
 	parent.add_child(awards)
 	_heading_in(awards, "New this run", 28)
 	for badge: Array in badges:
-		var l := _words_in(awards, badge[0], 17, TXT2, null, false)   # DB1's 17 detail size
-		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		var l := _words_in(awards, badge[0], 17, TXT2)   # DB1's 17 detail size
 		l.size_flags_horizontal = SIZE_EXPAND_FILL
 		hover(l, badge[1] if badge[1].begins_with(badge[0]) else badge[0] + "\n" + badge[1])
 

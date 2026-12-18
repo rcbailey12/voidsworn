@@ -282,6 +282,8 @@ static func well_boxes(style: StringName, k: float) -> Dictionary:
 # all five states, primary() the ember-barred main action (one per screen), go() the filled ember go action, and
 # keycap() makes a separate key pill for a hint such as "Esc  Back". Text sizes never go under the 17 px floor.
 static func button(b: Button, k := 1.0, kind := "cmd", size_px := 18.0) -> Button:
+	_kill(b, "t3_press_tween")
+	b.set_meta("t3_press_hold", false)
 	var boxes := {
 		"normal": art_box(_cmd_name(kind, "normal"), k),
 		"hover": art_box(_cmd_name(kind, "hover"), k),
@@ -368,6 +370,8 @@ static func shared_box(name: String, k: float) -> StyleBoxTexture:
 
 # An order well (identity) or a plain key (utility) with the recessed press. Sound and hover cues stay the orders kit's.
 static func wire_press(b: Button, style: StringName = IDENTITY, k := 1.0, size_px := 18.0) -> Button:
+	_kill(b, "t3_press_tween")
+	b.set_meta("t3_press_hold", false)
 	var boxes := well_boxes(style, k)
 	for st in ["normal", "hover", "pressed", "disabled", "hover_pressed", "focus"]:
 		b.add_theme_stylebox_override(st, boxes[st])
@@ -391,11 +395,14 @@ static func wire_press(b: Button, style: StringName = IDENTITY, k := 1.0, size_p
 
 # The press detent: after a click the deeper pressed well stays for PRESS_HOLD, then the button returns to its state.
 static func press_hold(b: Button, rm = null) -> void:
+	_kill(b, "t3_press_tween")
 	if reduce_motion_for(b, rm) or not b.has_meta("t3_boxes") or not b.is_inside_tree():
+		if b.get_meta("t3_press_hold", false) and b.has_meta("t3_boxes"):
+			for st in ["normal", "hover"]:
+				b.add_theme_stylebox_override(st, b.get_meta("t3_boxes")[st])
 		b.set_meta("t3_press_hold", false)
 		return
 	var boxes: Dictionary = b.get_meta("t3_boxes")
-	_kill(b, "t3_press_tween")
 	b.add_theme_stylebox_override("normal", boxes["pressed"])
 	b.add_theme_stylebox_override("hover", boxes["pressed"])
 	b.set_meta("t3_press_hold", true)
@@ -437,13 +444,12 @@ static func enter(node: Control, k := 1.0, rm = null) -> Tween:
 		node.set_meta("t3_state", &"entered")
 		node.remove_meta("t3_motion"))
 	# the scan starts with the drop: a separate tween so it crosses the node in one sweep
-	var stw := node.create_tween()
+	var stw := scan.create_tween()
 	scan.set_meta("t3_scan_tween", stw)
 	scan.position.y = 0.0
 	stw.tween_method(func(y: float) -> void:
 		scan.position.y = y
 		scan.queue_redraw(), 0.0, node.size.y, SCAN_TIME).set_trans(Tween.TRANS_LINEAR)
-	stw.tween_callback(func() -> void: _clear_scan(node))
 	return tw
 
 
@@ -504,6 +510,8 @@ static func _clear_scan(node: Node) -> void:
 	if node.has_meta("t3_scan"):
 		var s = node.get_meta("t3_scan")
 		if is_instance_valid(s):
+			_kill(s, "t3_scan_tween")
+			s.hide()
 			s.queue_free()
 		node.remove_meta("t3_scan")
 

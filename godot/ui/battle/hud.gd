@@ -265,7 +265,7 @@ func _build_target_card() -> void:
 	root.add_child(target_card)
 	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
 	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
-	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", null))
+	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", target_card.pinned_id))
 	target_card.hover_tip.connect(_ledger_tip)
 	target_card.pin_changed.connect(func(on: bool) -> void:
 		ledger.target_pinned = on
@@ -621,7 +621,8 @@ func keys_text(classic_mode: Variant = null) -> String:
 	return "\n".join([
 		"[b][color=#ff8a3a]Planning[/color][/b]",
 		"Click a blue hex to move the ghost. Click an enemy to aim.",
-		"Click the aimed enemy again or choose [b]Fire[/b]. Close with X, [b]Esc[/b] or empty space.",
+		"Click again or choose [b]Fire[/b]. The close button, [b]Esc[/b] or empty space closes the card.",
+		"Click the aimed enemy to reopen its card. Click again or press [b]Enter[/b] to fire.",
 		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
 		"[b]B[/b] brace    [b]H[/b] ship ability    [b]X[/b] ram    [b]G[/b] board",
 		"[b]Enter[/b] plays the plan. Clicking the planned hex again also works.",
@@ -710,7 +711,7 @@ func click_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> bool:
 	var uid := str(info.get("id", ""))
 	if uid != "" and uid == target_card.pinned_id:
 		if target_card.fire_rect.has_area():
-			action.emit("confirm", null)
+			action.emit("confirm", uid)
 			return target_card.is_pinned()
 		unpin_target()
 		return false

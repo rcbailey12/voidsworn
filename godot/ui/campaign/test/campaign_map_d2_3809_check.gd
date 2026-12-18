@@ -152,6 +152,21 @@ func _run() -> void:
 	var orders: ScrollContainer = ui._rail_host.find_child("OrdersScroll", true, false)
 	_check(orders != null and orders.get_child(0).get_combined_minimum_size().y <= orders.size.y + 1.0, "D1 every route row fits with ten ships")
 	await _hunter()
+	ui.queue_free()
+	await _frames()
+	UiScale.set_player(1.3)
+	await _new_ui()
+	await _covered("10 ships, Larger")
+	_rows()
+	var chart = ui.map3d
+	chart.set_accessibility(true, true)
+	chart._live_frame(0.1)
+	var position: Vector3 = chart.cam.position
+	var clock: float = chart._t
+	chart._pointer_offset = Vector2(0.5, -0.5)
+	chart._live_frame(0.5)
+	_check(chart.cam.position.is_equal_approx(position) and chart._t == clock, "Reduce Motion stops pointer drift and idle orbits")
+	UiScale.set_player(1.0)
 	_finish()
 
 

@@ -155,7 +155,7 @@ func _ensure_fonts() -> void:
 
 
 func px(v: float) -> float:
-	return roundf(v * k)
+	return T3.px(v, k)
 
 
 func _width(s: String, f: Font, fs: float) -> float:
@@ -299,7 +299,7 @@ func _sync_visibility() -> void:
 	if hover_pill != null:
 		var hid := str(hover_data.get("id", ""))
 		hover_pill.visible = not hover_data.is_empty() and not _pointer_over_card \
-			and (hid == "" or hid != pinned_id or hover_data.get("verb") == "Fire")
+			and (hid == "" or hid != pinned_id or hover_data.get("verb") in ["Fire", "Strike", "Guard"])
 
 
 func _rebuild_layout() -> void:
@@ -620,7 +620,7 @@ func _hover_segments() -> Array[Dictionary]:
 	if hover_data.is_empty():
 		return segs
 	var phrase := click_phrase(str(hover_data.get("verb", "")))
-	if hover_data.get("verb") == "Fire":
+	if hover_data.get("verb") in ["Fire", "Strike", "Guard"]:
 		segs.append({"t": phrase, "f": f_med, "fs": 17.0, "col": EMBER})
 		return segs
 	var nm := str(hover_data.get("name", "")).to_upper()

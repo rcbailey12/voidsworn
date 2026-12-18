@@ -743,13 +743,11 @@ func _build_inspector() -> void:
 	# 1. Ship Title & Class/Mark/Faction subtitle
 	var head_block := _column(2)
 	var ship_name := Kit.role_label(str(selected["name"]).to_upper(), "Shipyard summary", "name", k, SYTheme.TEXT, Kit.head_font(), "display")
-	ship_name.autowrap_mode = TextServer.AUTOWRAP_OFF
-	ship_name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	ship_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	head_block.add_child(ship_name)
 	var sub_text := "%s · Mark %s · %s" % [str(t["n"]), C.roman(selected["mk"]), SYTheme.faction_display_name(C, fac)]
 	var sub_lbl := Kit.role_label(sub_text, "Shipyard summary", "stats", k, SYTheme.TEXT2)
-	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	head_block.add_child(sub_lbl)
 	_inspector.add_child(head_block)
 
@@ -906,8 +904,7 @@ func _build_captain_and_tiles(parent: VBoxContainer, cap: Dictionary, t: Diction
 	cap_row.add_child(cs)
 	var full_cap := "%s %s" % [C.rankName(cap), str(cap["full_name"])]
 	var cap_lbl := Kit.role_label("· " + full_cap, "Shipyard summary", "captain", k, SYTheme.TEXT2)
-	cap_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	cap_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	cap_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cap_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
 	cap_row.add_child(cap_lbl)
 	right.add_child(cap_row)
@@ -966,9 +963,7 @@ func _stat_tile(caption: String, value: String, tip: String) -> Control:
 	p.set_meta("yard_stat_tile", caption)
 	# Issue 4054 B3: the yard's own hover card replaces the engine tooltip (StatTileBox returns none), placed below the row.
 	p.set_meta("tile_tip", tip)
-	p.mouse_entered.connect(_show_tile_hover.bind(p, caption))
-	p.mouse_exited.connect(_hide_weapon_hover.bind(p))
-	p.tree_exiting.connect(_hide_weapon_hover.bind(p))
+	_wire_inspection(p, _show_tile_hover.bind(p, caption))
 	var v := _column(1)
 	v.mouse_filter = MOUSE_FILTER_IGNORE
 	p.add_child(v)
@@ -1158,11 +1153,9 @@ func _build_armament_rows(parent: VBoxContainer, d: Dictionary) -> void:
 		_row_by_weapon[i] = row_wrap
 		# issue 4000: the row its cone names (or the pointer) lights wears the kit's steel brackets, never a ring (R570)
 		row_wrap.draw.connect(func():
-			if (row_wrap.has_meta("lit") and row_wrap.get_meta("lit")):
+			if not row_wrap.has_focus() and row_wrap.get_meta("lit", false):
 				T3.draw_brackets(row_wrap, Rect2(Vector2.ZERO, row_wrap.size), T3.colour(&"edge_lit"), k, 10.0))
-		row_wrap.mouse_entered.connect(_show_weapon_hover.bind(row_wrap, info, i))
-		row_wrap.mouse_exited.connect(_hide_weapon_hover.bind(row_wrap))
-		row_wrap.tree_exiting.connect(_hide_weapon_hover.bind(row_wrap))
+		_wire_inspection(row_wrap, _show_weapon_hover.bind(row_wrap, info, i))
 		row_wrap.gui_input.connect(func(ev: InputEvent):
 			if ev is InputEventMouseButton:
 				_hide_weapon_hover(row_wrap))
@@ -1813,6 +1806,24 @@ func _build_hover_card() -> void:
 	add_child(_hover_card)
 
 
+# Tab exposes the same details as pointing. The inspector already scrolls to its focused child.
+func _wire_inspection(row: Control, reveal: Callable) -> void:
+	row.focus_mode = FOCUS_ALL
+	var ring := GS.focus_ring(k)
+	row.draw.connect(func():
+		if row.has_focus(): row.draw_style_box(ring, Rect2(Vector2.ZERO, row.size)))
+	row.mouse_entered.connect(reveal)
+	row.mouse_exited.connect(func():
+		if not row.has_focus(): _hide_weapon_hover(row))
+	row.focus_entered.connect(func():
+		row.queue_redraw()
+		reveal.call())
+	row.focus_exited.connect(func():
+		row.queue_redraw()
+		_hide_weapon_hover(row))
+	row.tree_exiting.connect(_hide_weapon_hover.bind(row))
+
+
 func _show_weapon_hover(row: Control, info: Dictionary, weapon_idx: int) -> void:
 	if not is_instance_valid(_hover_card) or not is_instance_valid(_hover_label) or C.modal_d != null:
 		return
@@ -1887,7 +1898,7 @@ func _process(_delta: float) -> void:
 	if not is_instance_valid(_hover_row) or not _hover_row.is_visible_in_tree() or C.modal_d != null:
 		_hide_weapon_hover()
 		return
-	if _hover_by_pointer and not _hover_row.get_global_rect().grow(3.0).has_point(get_global_mouse_position()):
+	if _hover_by_pointer and not _hover_row.has_focus() and not _hover_row.get_global_rect().grow(3.0).has_point(get_global_mouse_position()):
 		_hide_weapon_hover()
 		return
 	_position_hover_card()

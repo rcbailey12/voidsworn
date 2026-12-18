@@ -495,7 +495,9 @@ func _toast(msg: String) -> void:   # a strip with a calm VERD bar (ui_style.md 
 	p.add_theme_stylebox_override("panel", sb); p.add_child(lbl(msg, 18, BONE)); p.custom_minimum_size.x = px(min(900, 260 + msg.length() * 7))
 	toast_box.add_child(p)
 	while toast_box.get_child_count() > 3: var o = toast_box.get_child(0); toast_box.remove_child(o); o.queue_free()
-	var tw = create_tween(); tw.tween_interval(clamp(msg.length() * 0.06, 2.2, 9.0)); tw.tween_property(p, "modulate:a", 0.0, 0.4); tw.tween_callback(p.queue_free)
+	var tw := p.create_tween()
+	tw.tween_interval(clamp(msg.length() * 0.06, 2.2, 9.0))
+	tw.tween_callback(func(): T3.leave(p, k, null, true))
 # ---------------- render ----------------
 func render() -> void:
 	_route_click_id = ""
@@ -647,7 +649,8 @@ func _focus_first(keep_key := "", sc: ScrollContainer = null, point := Vector2.I
 					if t is Button and t.has_meta("t3_picked") and t.get_meta("t3_picked") and not t.disabled:
 						t.grab_focus(_focus_hidden)
 						return
-			kept.grab_focus(_focus_hidden)
+			if kept == null: kept = _first_button(page_box)
+			if kept != null: kept.grab_focus(_focus_hidden)
 			return
 	# How to play: after a topic switch, and when nothing else keeps focus, the active topic's tab takes it, so only one tab
 	# looks picked (issue 1454 run 1b)
@@ -3171,7 +3174,7 @@ const HELP := [
 	["", "Between runs, check Progression on the title screen: spend renown to unlock hull variants and permanent legacy upgrades, level up admirals to open branch skills and Command evolutions, and raise sync with Lattice cores so they offer rarer protocols (and eventually a starting gift). Finishing your first run unlocks Threat modifiers for extra difficulty and renown."],
 	["Your turn", "Each ship moves, turns, and then fires its ready weapons once per round. Only Glasswright ships can move after firing. Forward hexes cost 1 movement, while turning 60° costs 1 movement and uses a turn charge (capital ships only turn once per round, so plan headings early). Press Q or E to turn the ghost in place. The turn happens when you commit."],
 	["", "Attitude thrusters keep your formation flexible: ships can sideslip diagonally or reverse one hex without rotating (2 movement each, or a slow hull's entire move). Ships can also pass above or below asteroids, wrecks, and enemy hulls for +1 movement, though they cannot end their move on an occupied hex. Each faction bends one thruster rule (check the flight readout)."],
-	["", "Click an enemy outside current weapon range to plot the cleanest burn into firing range (the ghost shows the stop). Press Enter to burn and fire on arrival; clicking it again closes its card without firing."],
+	["", "Click an enemy beyond weapon range to plan a burn into range. The ghost shows the stop. Click the aimed enemy again with its card open, choose Burn and fire or press Enter to play the plan."],
 	["", "Keep moving. Stationary ships take +10 enemy aim, while moving 3+ hexes grants -5 to be hit. Port and starboard flank batteries hit 10% harder after moving 2+ hexes (45% harder for Sunward Crusade)."],
 	["Firing arcs", "Weapons only fire inside their mounted arc: fore guns cover a 120° front cone, port and starboard flank mounts cover 120° to each side, and turrets track 360°. Colored hex overlays show weapon reach (amber fore, teal flanks). Click a target to aim every bearing weapon at it (from the ghost when a move is planned), or press 1 to 6 first to aim one gun alone. Nothing fires until you commit."],
 	["Priority sections", "After you aim at an enemy, pick Any, Weapons, Midship or Engines. Calling a section sends hull damage there and makes critical hull hits damage its system. The odds show the trade: -10 to hit, +15 crit. Veteran enemies call Engines on runners and Weapons on your hardest-hitting ship."],
@@ -3181,7 +3184,9 @@ const HELP := [
 	["Brace, abilities and Command", "Brace skips firing to cut incoming hull damage by 40% until your next turn. Ramming requires a clear straight line ahead and deals heavier damage with longer run-ups (capped at 40% of a healthy hull without protocols). Boarding an adjacent enemy can capture it outright, while enemy boarders can cripple your systems without stealing your ships. Carriers start with squadrons already launched, replace one lost wing per round from spares, and let you order wings directly to Strike or Guard. Once per battle, trigger your admiral's Command. Holding it until round 3 raises it to full power, and losing a ship adds one tier."],
 	["Cores, protocols and your flagship", "Four of the six Lattice cores are in range each run. Winning battles carrying a core's signal lets you pick one of three run-long protocols (Common, Rare, or Epic). Mixing protocols from two cores unlocks Linked protocols, and every run opens by choosing a flagship Refit."],
 	["Between battles", "Hull damage persists between battles. Dock at shipyards to repair, buy hulls, fit modules, or upgrade ship Marks. Captains earn XP and pick perks on promotion, while Salvage grants permanent fleet-wide bonuses for the run."],
-	["Keys", "Plan each ship's turn on its ghost: click a blue hex to move it, Q/E to turn it, click enemies to aim. Enter (or a second click on the planned hex) plays the plan; a second click on a pinned enemy closes its card without firing. Space ends the ship (in Classic mode it ends the whole turn). Tab next ship, Backspace take back the plan's last step (with no plan, the last move, until the ship fires), 1 to 6 aim one weapon, B brace, V firing arcs, Esc clears the plan. On campaign screens: Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog, 1 to 9 pick a dialog's choices."]]
+	["Keys", "Click a blue hex to plan a move, Q/E to turn, or an enemy to aim. Click the planned hex again to move or the aimed enemy again to fire. Esc closes the card first, then clears the plan. Click the aimed enemy to reopen its card, then click again to fire. Enter plays the whole plan even with the card closed."],
+	["", "Space ends the ship (the whole turn in Classic). Tab picks the next ship, 1 to 6 arm one gun, B braces and V shows firing arcs. Backspace undoes the last step or, with no plan, the last move before firing."],
+	["", "On campaign screens, Tab and the arrow keys move between buttons, Enter presses, Esc closes a dialog and 1 to 9 pick its choices."]]
 # How to play: an index of the sections on the left (a link scrolls to its section), the text in one readable column.
 var _help_topic := "The run"
 

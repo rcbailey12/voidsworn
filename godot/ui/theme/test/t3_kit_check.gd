@@ -55,8 +55,10 @@ func _run() -> void:
 	_check_desk_pieces()
 	await _check_gauge()
 	await _check_frames(1.0, Vector2(1920, 1080))
+	await _check_frames(1.3, Vector2(1920, 1080))
 	await _check_frames(2.0, Vector2(3840, 2160))
 	await _check_controls(1.0)
+	await _check_controls(1.3)
 	await _check_controls(2.0)
 	print("t3_kit_check: %s (%d failures)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(1 if fails > 0 else 0)
@@ -199,6 +201,10 @@ func _check_enter() -> void:
 	check(p.position.y < home.y, "enter starts above its place (detent drop)")
 	check(p.modulate.a == 1.0, "enter never fades (alpha 1 on the first frame)")
 	check(p.has_meta("t3_scan") and is_instance_valid(p.get_meta("t3_scan")), "enter draws the ember scan rule")
+	var old: Node2D = p.get_meta("t3_scan")
+	var sweep: Tween = old.get_meta("t3_scan_tween")
+	Kit.enter(p, 1.0, false)
+	check(not old.visible and not sweep.is_valid() and p.get_meta("t3_scan") != old, "a quick re-entry retires only the old sweep")
 	await _wait(0.07)
 	var scan = p.get_meta("t3_scan") if p.has_meta("t3_scan") else null
 	check(scan != null and scan.position.y > 0.0 and scan.position.y < p.size.y, "the scan rule is crossing the node mid-enter")
@@ -312,6 +318,7 @@ func _check_press() -> void:
 		check(b.get_meta("t3_press_hold", false) and b.get_theme_stylebox("normal") == boxes["pressed"], "%s well: a click holds the recessed press" % style)
 		await _wait(Kit.PRESS_HOLD + 0.1)
 		check(not b.get_meta("t3_press_hold", true) and b.get_theme_stylebox("normal") == boxes["normal"], "%s well: the press returns" % style)
+		b.pressed.emit()
 		Kit.force_reduce_motion = true
 		b.pressed.emit()
 		check(not b.get_meta("t3_press_hold", true) and b.get_theme_stylebox("normal") == boxes["normal"], "Reduce Motion: %s well press is instant" % style)
@@ -424,7 +431,7 @@ func _check_frames(k: float, vs: Vector2) -> void:
 	else:
 		var w1: float = get_meta("w1", 0.0)
 		var w2: float = (built[0][0] as Control).size.x
-		check(w1 > 0.0 and absf(w2 / w1 - 2.0) < 0.12, "the identity frame at 4K is twice its 1080 size (%.0f vs %.0f)" % [w2, w1])
+		check(w1 > 0.0 and absf(w2 / w1 - k) < 0.12, "the identity frame scales at %.2fx (%.0f vs %.0f)" % [k, w2, w1])
 	screen.queue_free()
 	await process_frame
 

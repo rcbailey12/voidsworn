@@ -1,7 +1,25 @@
 # Refs #3878. Launched by FIRST10MIN_3878.bat from the verified tools_live copy.
-param([switch]$Library)
+param(
+    [switch]$Library,
+    [string]$ExpectedCommit = $env:PC_EXPECTED_COMMIT,
+    [ValidateRange(1,2147483647)][int]$Seed = 578
+)
 $ErrorActionPreference = 'Stop'
-$pin = '82740182256615da490499be195a35cb9daeb1ee'
+$pin = $ExpectedCommit
+
+function Assert-CommitPin {
+    if ($pin -cnotmatch '\A[0-9a-f]{40}\z') {
+        throw 'Supply the full lowercase Git commit with -ExpectedCommit or PC_EXPECTED_COMMIT'
+    }
+}
+
+function Test-CleanSource($Source, $Commit) {
+    return ($Commit -is [string] -and $Commit -ceq $pin -and
+        $Source.source_dirty -is [bool] -and !$Source.source_dirty -and
+        $Source.source_diff_sha256 -is [string] -and $Source.source_diff_sha256 -ceq '')
+}
+
+if (!$Library -or $pin) { Assert-CommitPin }
 $userDir = 'Godot\app_userdata\Voidsworn'
 $utf8 = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Drawing
@@ -109,18 +127,20 @@ function Invoke-Scene($Step, $Dir, $Exe, $Flags, $Expected, $Manifest) {
 }
 
 function Read-Route($Dir, $Fresh) {
+    Assert-CommitPin
     $rows = @(Get-Content -LiteralPath "$Dir\events.jsonl" -Encoding UTF8 | ForEach-Object { $_ | ConvertFrom-Json })
     $run = $rows[0]
-    if ($run.kind -ne 'run' -or $run.build.commit -cne $pin -or $run.build.source_dirty -or
-        $run.build.source_diff_sha256 -or $run.manifest_sha256 -cnotmatch '^[a-f0-9]{64}$') {
+    if ($run.kind -ne 'run' -or !(Test-CleanSource $run.build $run.build.commit) -or
+        $run.manifest_sha256 -isnot [string] -or $run.manifest_sha256 -cnotmatch '\A[a-f0-9]{64}\z') {
         throw 'Missing or wrong embedded build_info.json or ship manifest'
     }
     $resolved = Join-Path $Fresh $userDir
-    if ($true -ne $run.profile_isolated -or !$run.user_data_dir -or
+    if ($run.profile_isolated -isnot [bool] -or !$run.profile_isolated -or !$run.user_data_dir -or
         [IO.Path]::GetFullPath($run.user_data_dir).TrimEnd('\') -ne $resolved -or
         !(Test-Path -LiteralPath "$resolved\player_path_started" -PathType Leaf)) { throw 'Unconfirmed fresh profile' }
-    if ($run.seed -ne 31 -or $run.sector_enemy -ne 'corsair' -or $true -ne $run.strict -or
-        $false -ne $run.headless -or $run.settings.ui_scale -ne 1 -or $run.settings.speed -ne 1) {
+    if ($run.seed -ne $Seed -or $run.sector_enemy -cne 'hullbreakers' -or
+        $run.strict -isnot [bool] -or !$run.strict -or $run.headless -isnot [bool] -or
+        $run.headless -or $run.settings.ui_scale -ne 1 -or $run.settings.speed -ne 1) {
         throw 'Unexpected recorder settings or seed'
     }
     $previous = -1
@@ -130,11 +150,18 @@ function Read-Route($Dir, $Fresh) {
         $previous = $row.frame
     }
     $stops = @($rows | Where-Object kind -eq 'route_stop' | ForEach-Object { $_.id })
-    $first = @($rows | Where-Object battle -eq 1)
+    $summary = $rows[-1]
     if (($stops -join ',') -ne '0-0,1-0,2-0' -or $rows.action -notcontains 'startRun' -or
-        $first.kind -notcontains 'battle_start' -or $first.kind -notcontains 'board' -or
-        $first.kind -notcontains 'battle_end' -or $rows[-1].kind -ne 'route_summary' -or $rows[-1].battle -ne 3) {
-        throw 'Incomplete campaign or battle trace'
+        $summary.kind -ne 'route_summary' -or $summary.battle -ne 3 -or
+        $summary.drift -isnot [array] -or $summary.drift.Count -ne 0 -or
+        ($summary.planned -join ',') -ne ($stops -join ',')) { throw 'Incomplete campaign trace or route drift' }
+    foreach ($number in 1..3) {
+        $steps = @($rows | Where-Object { $_.battle -eq $number -and $_.kind -in 'battle_start','board','end_card','battle_end' })
+        if (($steps.kind -join ',') -ne 'battle_start,board,end_card,battle_end' -or
+            $steps[0].node -ne $stops[$number-1] -or $steps[2].result -ne 'win' -or
+            $steps[2].errors -isnot [array] -or $steps[2].errors.Count -ne 0) {
+            throw "Incomplete or unsuccessful battle $number"
+        }
     }
     $rows
 }
@@ -291,7 +318,7 @@ function Add-Checkpoint($Out, $Manifest, $Name, $Exe, $Flags, $Required, $Patter
             Assert-Size $path ($isYard -or $Name -eq 'pinned_target')
             $a = Get-Artifact $Out $path 'still' $build $false
             $stamp = Get-Content -LiteralPath "$path.provenance.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($stamp.source_commit -cne $pin -or $stamp.source_dirty -or $stamp.source_diff_sha256 -or
+            if (!(Test-CleanSource $stamp $stamp.source_commit) -or
                 $stamp.image_sha256 -cne $a.sha256 -or $stamp.picture_name -cne $image.Name) {
                 throw "Wrong checkpoint provenance: $path"
             }
@@ -303,6 +330,7 @@ function Add-Checkpoint($Out, $Manifest, $Name, $Exe, $Flags, $Required, $Patter
 }
 
 function New-CapturePacket($Out, $Install, $Real, $Godot) {
+    Assert-CommitPin
     $game = Join-Path $Install 'Voidsworn.exe'
     $pack = Join-Path $Install 'Voidsworn.pck'
     $main = "$Out\main_run"
@@ -310,7 +338,7 @@ function New-CapturePacket($Out, $Install, $Real, $Godot) {
     $manifest = [ordered]@{
         schema = 1; issue = 3878; status = 'FAILED'; required_commit = $pin; files = [ordered]@{}
         resolution = '1920x1080'; language = 'en'; ui_scale = '100%'; launches = @()
-        main_run = [ordered]@{ seed = 31; route = @('Title','New run','Campaign','0-0','1-0','2-0')
+        main_run = [ordered]@{ seed = $Seed; route = @('Title','New run','Campaign','0-0','1-0','2-0')
             mode = 'Scripted player-path, 1x game speed, fixed 30 fps movie, windowed, vsync disabled'
             totals = 'Only title-relative events and frames in [0,600] seconds through route end' }
         checkpoints = @(); real_options = [ordered]@{}
@@ -332,7 +360,7 @@ function New-CapturePacket($Out, $Install, $Real, $Godot) {
         $manifest.companion = Get-Identity $Godot
         $manifest.companion.path = $Godot
         $fresh = Invoke-Scene 'player_path' $main $game @('--disable-vsync','--fixed-fps','30','--write-movie',"$main\route.avi",
-            '--','--player-path',"$main\events.jsonl",'--player-path-seed','31','--player-path-strict') @("$main\route.avi","$main\events.jsonl") $manifest
+            '--','--player-path',"$main\events.jsonl",'--player-path-seed',"$Seed",'--player-path-strict') @("$main\route.avi","$main\events.jsonl") $manifest
         $rows = @(Read-Route $main $fresh)
         $manifest.build_info = $rows[0].build
         $manifest.build_info_source = 'res://build_info.json via main_run/events.jsonl run.build'
@@ -345,7 +373,7 @@ function New-CapturePacket($Out, $Install, $Real, $Godot) {
         $window = @('--','--window','1920x1080')
         Add-Checkpoint $Out $manifest 'settings' $game ($window + @('--title-open','settings','--title-shot',
             "$cp\settings\settings.png")) 'settings.png' @('settings.png')
-        $battle = $window + @('--seed','4242','--fac','hegemony','--map','belt')
+        $battle = $window + @('--seed','4242','--fac','meridian','--map','belt')
         Add-Checkpoint $Out $manifest 'pinned_target' $game ($battle + @('--shots',"$cp\pinned_target",
             '--ui-shots',"$cp\pinned_target",'--ui-size','1920x1080')) 'ui_check.txt' @('*_5b_enemy_targeted.png')
         Add-Checkpoint $Out $manifest 'busy_fight' $game ($battle + @('--shots',"$cp\busy_fight")) '01_start.png' @('*_fire_*.png')

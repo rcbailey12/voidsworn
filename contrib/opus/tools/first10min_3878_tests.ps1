@@ -1,6 +1,6 @@
 # Windows PowerShell 5.1. Only a temporary fake install, CPU-generated movie and fake game launches.
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\..\..\..\tools\pc\first10min_3878.ps1" -Library
+$recorder = "$PSScriptRoot\..\..\..\tools\pc\first10min_3878.ps1"
 function Assert-That($Passed, $Why) { if (!$Passed) { throw "FAIL $Why" } }
 function Assert-Rejected([scriptblock]$Action, $Pattern) {
     try { & $Action } catch {
@@ -9,6 +9,21 @@ function Assert-Rejected([scriptblock]$Action, $Pattern) {
     }
     throw "Accepted invalid fixture: $Pattern"
 }
+
+# Fail before touching an install, profile or output folder.
+$oldCommit = $env:PC_EXPECTED_COMMIT
+try {
+    $env:PC_EXPECTED_COMMIT = ''
+    Assert-Rejected { & $recorder } 'ExpectedCommit'
+    Assert-Rejected { & $recorder -Library -ExpectedCommit 'abcdef' } 'ExpectedCommit'
+    . $recorder -Library
+    Assert-Rejected { Assert-CommitPin } 'ExpectedCommit'
+    $env:PC_EXPECTED_COMMIT = 'a'*40
+    . $recorder -Library -Seed 31
+    Assert-That ($pin -ceq ('a'*40) -and $Seed -eq 31) 'environment pin and explicit seed'
+    . $recorder -Library -ExpectedCommit ('b'*40)
+    Assert-That ($pin -ceq ('b'*40) -and $Seed -eq 578) 'explicit pin wins and default is the acceptance seed'
+} finally { $env:PC_EXPECTED_COMMIT = $oldCommit }
 
 $oldTemp = $env:TEMP
 $root = Join-Path $oldTemp ('fixture-3878-' + [guid]::NewGuid().ToString('N'))
@@ -29,7 +44,7 @@ function Write-MockPicture($Path) {
     Copy-Item -LiteralPath "$root\picture.png" -Destination $Path
     $hash = (Get-FileHash -LiteralPath $Path).Hash.ToLowerInvariant()
     if ($case -eq 'wrongStamp') { $hash = '0' * 64 }
-    @{ image_sha256=$hash; source_commit=$pin; picture_name=[IO.Path]::GetFileName($Path); source_dirty=$false } |
+    @{ image_sha256=$hash; source_commit=$pin; picture_name=[IO.Path]::GetFileName($Path); source_dirty=$false; source_diff_sha256='' } |
         ConvertTo-Json | Set-Content -LiteralPath "$Path.provenance.json" -Encoding Ascii
 }
 
@@ -71,7 +86,7 @@ function Invoke-WrappedGame($Step, $Exe, $Arguments, $Expected, $Dir) {
     switch ($Step) {
         'player_path' {
             Assert-That ($Arguments -contains '--player-path' -and $Arguments -contains '--player-path-strict' -and
-                $Arguments -contains '--write-movie' -and $Arguments -contains '31') 'recorder route'
+                $Arguments -contains '--write-movie' -and $Arguments -contains "$Seed") 'recorder route'
             if ($case -ne 'missingMovie') { Copy-Item -LiteralPath "$root\fake.avi" -Destination "$Dir\route.avi" }
             $data = "$env:APPDATA\$userDir"
             $null = New-Item -ItemType Directory -Path $data
@@ -80,19 +95,37 @@ function Invoke-WrappedGame($Step, $Exe, $Arguments, $Expected, $Dir) {
             $commit = if ($case -eq 'wrongBuild') { 'f'*40 } else { $pin }
             $finish = if ($case -eq 'shortMovie') { 230 } else { 70 }
             $rows = @(
-                @{ kind='run'; frame=45; seed=31; strict=$true; sector_enemy='corsair'; headless=$false
+                @{ kind='run'; frame=45; seed=$Seed; strict=$true; sector_enemy='hullbreakers'; headless=$false
                     manifest_sha256=('a'*64); profile_isolated=$true; user_data_dir=$data
-                    build=@{commit=$commit}; settings=@{ui_scale=1.0; speed=1.0} }
+                    build=@{commit=$commit; source_dirty=$false; source_diff_sha256=''}; settings=@{ui_scale=1.0; speed=1.0} }
                 @{ kind='campaign_choice'; frame=46; action='startRun' }
                 @{ kind='route_stop'; frame=47; id='0-0' }
-                @{ kind='battle_start'; frame=50; battle=1 }
+                @{ kind='battle_start'; frame=50; battle=1; node='0-0' }
                 @{ kind='board'; frame=53; battle=1 }
                 @{ kind='target_preview'; frame=55; battle=1 }
+                @{ kind='end_card'; frame=59; battle=1; result='win'; errors=@() }
                 @{ kind='battle_end'; frame=60; battle=1 }
                 @{ kind='route_stop'; frame=61; id='1-0' }
-                @{ kind='route_stop'; frame=62; id='2-0' }
-                @{ kind='route_summary'; frame=$finish; battle=3 }
+                @{ kind='battle_start'; frame=61; battle=2; node='1-0' }
+                @{ kind='board'; frame=62; battle=2 }
+                @{ kind='end_card'; frame=63; battle=2; result='win'; errors=@() }
+                @{ kind='battle_end'; frame=64; battle=2 }
+                @{ kind='route_stop'; frame=65; id='2-0' }
+                @{ kind='battle_start'; frame=66; battle=3; node='2-0' }
+                @{ kind='board'; frame=67; battle=3 }
+                @{ kind='end_card'; frame=68; battle=3; result='win'; errors=@() }
+                @{ kind='battle_end'; frame=69; battle=3 }
+                @{ kind='route_summary'; frame=$finish; battle=3; planned=@('0-0','1-0','2-0'); drift=@() }
             )
+            switch ($case) {
+                'missingSource' { $rows[0].build = @{commit=$pin} }
+                'dirty' { $rows[0].build.source_dirty = $true }
+                'diff' { $rows[0].build.source_diff_sha256 = 'd'*64 }
+                'badManifest' { $rows[0].manifest_sha256 = 'z'*64 }
+                'wrongSeed' { $rows[0].seed = $Seed + 1 }
+                'drift' { $rows[-1].drift = @('1-1') }
+                'lostRelay' { ($rows | Where-Object { $_.battle -eq 2 -and $_.kind -eq 'end_card' }).result = 'loss' }
+            }
             $rows | ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content -LiteralPath "$Dir\events.jsonl" -Encoding Ascii
             if ($case -eq 'changedOptions') { 'changed' | Set-Content -LiteralPath "$real\board_look.cfg" }
         }
@@ -144,7 +177,7 @@ try {
     $out = "$root\$case"
     New-CapturePacket $out $install $real $engine
     $m = Get-Content -LiteralPath "$out\capture_manifest.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-    Assert-That ($m.status -eq 'PASS' -and $m.build_info.commit -ceq $pin -and $m.schema -eq 1 -and
+    Assert-That ($m.status -eq 'PASS' -and $m.build_info.commit -ceq $pin -and $m.schema -eq 1 -and $m.main_run.seed -eq $Seed -and
         $m.profile_isolated -and $m.ui_scale -eq '100%' -and $m.language -eq 'en' -and $m.resolution -eq '1920x1080') 'manifest'
     foreach ($name in 'Voidsworn.exe','Voidsworn.console.exe','Voidsworn.pck') {
         Assert-That ($m.files.$name.bytes -eq $name.Length -and $m.files.$name.sha256 -eq (Get-FileHash -LiteralPath "$install\$name").Hash) "identity $name"
@@ -167,6 +200,8 @@ try {
             (Test-Path -LiteralPath "$out\$($a.path)")) 'main evidence'
     }
     $faults = [ordered]@{ wrongProfile='Unconfirmed'; wrongBuild='embedded'; missingMovie='missing output'
+        missingSource='embedded'; dirty='embedded'; diff='embedded'; badManifest='embedded'
+        wrongSeed='settings or seed'; drift='route drift'; lostRelay='unsuccessful battle 2'
         shortMovie='does not exist|cannot find|Cannot rename'; wrongStamp='provenance'; missingFire='Missing busy_fight'
         missingTooltip='Missing shipyard'; changedOptions='options changed' }
     foreach ($case in $faults.Keys) {

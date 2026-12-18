@@ -668,6 +668,46 @@ func _check_live() -> void:
 	check(b._hover_ship_info(foe_id).get("verb", "") == "Fire" and TargetCard.click_phrase("Fire") == "Click again to fire",
 		"live fire: once aimed and pinned the click verb is Fire (Click again to fire)")
 	check(JSON.stringify(b.api.view()) == rules_before and b.batches.is_empty(), "live fire: aiming changed no rules state (RULEBOOK 9.17a)")
+	b._hover_uid = foe_id
+	b._on_key(KEY_ESCAPE)
+	await _wait_idle(b, 5000)
+	check(TargetCard.click_phrase(b.hud.target_card.hover_data.get("verb", "")) == "Click to reopen",
+		"live fire: Esc offers to reopen the aimed card without moving the pointer")
+	b._confirm(foe_id)
+	_click_hex(b, fq, fr)
+	await _wait_idle(b, 5000)
+	check(b._pinned_uid == foe_id and b._aimed(foe_id) and JSON.stringify(b.api.view()) == rules_before,
+		"live fire: a stale card press and reopening do not spend the aim")
+	# Inject only UI offers, never issue a ram or a boarding order.
+	var offers: Dictionary = b._ui(sid)
+	var saved := offers.duplicate()
+	offers.ram = {"target": foe_id}
+	offers.board = [{"target": foe_id}]
+	for special in ["ram", "board", "blink", "nova"]:
+		b.mode = special
+		var verb: String = special.capitalize() if special in ["ram", "board"] else ""
+		check(b._click_verb(foe_id) == verb and b._click_verb(sid).is_empty(), special + " never offers an ordinary shot")
+	b.mode = ""
+	offers.clear()
+	offers.merge(saved)
+	# Exercise the actual click path with a wing in the published view.
+	var wing: Dictionary = b.VU[str(rules.caps("player")[1].id)]
+	var was_wing: bool = wing.squadron
+	wing.squadron = true
+	_click_hex(b, wing.q, wing.r)
+	await _frames(2)
+	b.hud.ledger.ensure_layout()
+	check(b.wing_sel == wing.id and b._click_verb(foe_id) == "Strike" and b._click_verb(sid) == "Guard"
+		and not b.hud.target_card.fire_rect.has_area() and b.hud.ledger._action().get("label") == "Cancel wing",
+		"wing selection retires both Fire controls and labels the wing orders")
+	b.hud.target_card.confirm_requested.emit()
+	b._on_key(KEY_ENTER)
+	wing.squadron = was_wing
+	b._on_key(KEY_ESCAPE)
+	await _wait_idle(b, 5000)
+	check(b._fire_ready(foe_id) and b.hud.target_card.fire_rect.has_area() and JSON.stringify(b.api.view()) == rules_before,
+		"wing orders cannot commit a stale shot and Esc restores the aim")
+	b._hover_uid = ""
 	var aimed_guns: Array = []
 	for a in b.aims:
 		aimed_guns.append_array(a["guns"])

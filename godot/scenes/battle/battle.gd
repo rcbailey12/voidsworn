@@ -7673,7 +7673,7 @@ func _click_replay() -> void:
 		return
 	if str(q["sel"]) != sel or str(q["mode"]) != mode or str(q["plan_k"]) != plan_k or str(q["target"]) != target:
 		return
-	if str(q.get("pinned", "")) != _pinned_uid or str(q.get("inspect", "")) != inspect:
+	if str(q.get("pinned", "")) != _pinned_uid or str(q.get("inspect", "")) != inspect or str(q.get("wing", "")) != wing_sel:
 		return
 	if int(q["aim_count"]) != aims.size() or not _can_act():
 		return
@@ -7727,6 +7727,7 @@ func _ram_press() -> void:
 	if not rm is Dictionary:
 		return
 	mode = "ram"
+	wing_sel = ""
 	_plan_clear()
 	plog.note("arms ram")
 	_refresh_ui()
@@ -7762,7 +7763,7 @@ func _ram_forecast(id: String, short := false) -> String:
 		t += "\n[color=#ff4a4a][b]Warning: the recoil will destroy your own ship (hull %s).[/b][/color]" % Campaign.hull_text(su["hp"])
 	t += " The ship stops there for the round."
 	if not short:
-		t += "\n[b]Press X again, click the target or press Enter to ram.[/b] Esc cancels. A ram can't be taken back."
+		t += "\n[b]Click the target to ram, press X again or press Enter.[/b] Esc cancels. A ram can't be taken back."
 	return t
 
 
@@ -8098,9 +8099,7 @@ func _on_key(k: int) -> void:
 		KEY_X:
 			_ram_press()
 		KEY_G:
-			if sel != "" and _can_act():
-				mode = "" if mode == "board" else "board"
-				_refresh_ui()
+			_toggle_board()
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
 			_arm(k - KEY_1, true)
 
@@ -8114,6 +8113,17 @@ func _ability_key() -> void:
 	if int(_z0(u.get("abCd"))) > 0 or not bool(_ui(sel).get("ability", {}).get("useful", false)):
 		return
 	_on_action("ability", null)
+
+
+func _toggle_board() -> void:
+	if sel == "" or not _can_act():
+		return
+	if mode != "board" and _ui(sel).get("board", []).is_empty():
+		hud.toast(BOARD_OUT_OF_REACH)
+		return
+	wing_sel = ""
+	mode = "" if mode == "board" else "board"
+	_refresh_ui()
 
 
 func _arm(i: int, from_hotkey := false) -> void:
@@ -8446,7 +8456,7 @@ func _on_hover(p: Vector2) -> void:
 				if uid_changed and target == "":
 					hud.set_panel(_panel_info())
 					hud.set_target(_target_info())
-				if hid != _pinned_uid or _fire_ready(hid):
+				if hid != _pinned_uid or _fire_ready(hid) or wing_sel != "":
 					var need_hover: bool = uid_changed or hex_changed or not is_instance_valid(hud) or hud.get("target_card") == null \
 						or hud.target_card.hover_data.is_empty() or str(hud.target_card.hover_data.get("id", "")) != hid
 					if need_hover:
@@ -8484,7 +8494,7 @@ func _on_click() -> void:
 			_click_q = {
 				"hex": hover, "gen": _gen, "v": int(api.version), "sel": sel, "mode": mode,
 				"plan_k": plan_k, "target": target, "pinned": _pinned_uid, "inspect": inspect,
-				"aim_count": aims.size(),
+				"aim_count": aims.size(), "wing": wing_sel,
 			}
 			_threat_inputs.append(_click_replay)
 		return
@@ -8550,6 +8560,7 @@ func _on_click() -> void:
 	if not u.is_empty() and u["side"] == "player" and u.get("squadron", false):
 		if api.has_method("wing_order"):
 			wing_sel = u["id"]
+			_refresh_ui()   # retire both Fire buttons before the next input
 			hud.toast("Wing selected. Click an enemy ship to strike it, or one of your ships to guard it.")
 		return
 	if not u.is_empty() and u["side"] == "player":
@@ -8852,8 +8863,13 @@ func _cancel(why: String) -> void:
 
 
 # F1: commit what is planned, once: the move, the attack-move, or the fire on the target
-func _confirm() -> void:
-	if _queue_threat_input(_confirm):
+func _confirm(card_id = null) -> void:
+	# A card press belongs to that pin, even if a threat calculation delayed the input.
+	if wing_sel != "" or mode not in ["", "ram"]:
+		return
+	if _queue_threat_input(_confirm.bind(card_id)):
+		return
+	if card_id != null and (card_id != _pinned_uid or not _fire_ready(card_id)):
 		return
 	if not _can_act() or not _usable(_sel_unit()) or not _api_join():
 		return
@@ -9254,6 +9270,11 @@ func _tip() -> String:
 	# issue 1444: an armed ram, a boarding pick or a nova aim shows its own forecast first
 	if mode == "nova" and _usable(s):
 		return _nova_tip(hover.x, hover.y)
+	if mode == "blink" and _usable(s):
+		for h in _ability_hexes():
+			if Vector2i(h.q, h.r) == hover:
+				return "Click to jump here. Esc cancels."
+		return "Pick an open jump hex. Esc cancels."
 	var rm0 = _ui(sel).get("ram") if mode == "ram" else null
 	if rm0 is Dictionary and _usable(s) and not u.is_empty() and str(u["id"]) == str(rm0["target"]):
 		return _ram_forecast(sel)
@@ -9538,9 +9559,12 @@ func _on_action(name: String, arg) -> void:
 		"next":
 			_next_ship("next_button")
 		"confirm":
-			_confirm()
+			_confirm(arg)
 		"cancel":
-			_cancel("button")
+			if mode != "" or wing_sel != "":
+				_on_key(KEY_ESCAPE)
+			else:
+				_cancel("button")
 		"pick":
 			var u: Dictionary = VU.get(arg, {})
 			if not u.is_empty() and not u["dead"]:
@@ -9574,6 +9598,7 @@ func _on_action(name: String, arg) -> void:
 				var id := sel
 				var ab := str(_sel_unit().get("ab", ""))
 				if ab in ["nova", "blink"]:
+					wing_sel = ""
 					mode = "" if mode == ab else ab
 					hud.toast({"nova": "Click a hex 3 to 9 ahead for the spinal shell.", "blink": "Click an open hex within 3 to jump to."}[ab])
 					_refresh_ui()
@@ -9583,8 +9608,7 @@ func _on_action(name: String, arg) -> void:
 		"ram":
 			_ram_press()
 		"board":
-			mode = "" if mode == "board" else "board"
-			_refresh_ui()
+			_toggle_board()
 		"rotl":
 			_rotate(-1)
 		"rotr":
@@ -10112,10 +10136,12 @@ func _refresh_ui() -> void:
 	if _hover_uid != "" and mode == "":
 		hud.show_tip("", Vector2.ZERO)
 		if mine and not busy and not ended and sel != "" and hud.get("target_card") != null \
-				and (_hover_uid == _pinned_uid or not hud.target_card.hover_data.is_empty()):
+				and (_hover_uid == _pinned_uid or _fire_ready(_hover_uid) or not hud.target_card.hover_data.is_empty()):
 			_hud_set_hover_ship(_hover_ship_info(_hover_uid), _ship_screen_pos(_hover_uid), _ship_keepout_box(_hover_uid))
-	elif hud.tip.visible and DisplayServer.get_name() != "headless":
-		hud.show_tip(_tip(), get_viewport().get_mouse_position())
+	elif mode != "" or hud.tip.visible:
+		_hud_clear_hover_ship()
+		if DisplayServer.get_name() != "headless":
+			hud.show_tip(_tip(), get_viewport().get_mouse_position())
 
 
 func _plan_moves(u: Dictionary) -> bool:
@@ -10243,6 +10269,11 @@ func _card_info() -> Dictionary:
 	elif braced:
 		hint = "Braced: hull damage −40% until its next turn. End the ship (Space)."
 		say = "Braced: hull damage -40% until its next turn."
+	elif wing_sel != "" or mode in ["nova", "blink"]:
+		say = "Choose a ship to strike or guard." if wing_sel != "" else ("Pick a blast centre." if mode == "nova" else "Pick a jump hex.")
+		hint = say + " Esc cancels."
+		var cancel_label := "Cancel wing" if wing_sel != "" else ("Cancel shell" if mode == "nova" else "Cancel jump")
+		btns.append({"text": cancel_label + " (Esc)", "act": "cancel", "on": true, "primary": true, "tip": hint})
 	elif mode == "ram" and ui.get("ram") is Dictionary:
 		# issue 1444: the armed ram's forecast; nothing happens until the second press
 		hint = _ram_forecast(id)
@@ -10258,7 +10289,7 @@ func _card_info() -> Dictionary:
 			rows.append(_board_odds_text(id, b))
 		hint = "[color=#ffc04d]Board:[/color] click a gold-ringed enemy to send the boarders. Esc cancels.\n" + "\n".join(rows)
 		say = "Board: click a gold-ringed enemy."
-		btns.append({"text": "Cancel (Esc)", "act": "cancel", "on": true})
+		btns.append({"text": "Cancel boarding (Esc)", "act": "cancel", "on": true, "primary": true, "tip": hint})
 	elif target != "" and atk != null:
 		say = "In reach after a " + _burn_summary() + "."
 		hint = say + " Uses %d movement. The ghost marks the stop. [b]Press Enter to burn and fire.[/b] Esc closes the card first, then cancels." % int(atk["st"].cost)
@@ -10300,7 +10331,7 @@ func _card_info() -> Dictionary:
 	var more := pend - (0 if u["active"] else 1)
 	btns.append({"text": "Next ship (Tab)", "act": "next", "on": not u["active"] and more > 0, "big": true,
 		"tip": "Switch to another ready ship. Once a ship has moved or fired it stays up until it ends."})
-	btns.append({"text": "End ship (Space)", "act": "end", "on": true, "big": true, "primary": plan == null and target == "",
+	btns.append({"text": "End ship (Space)", "act": "end", "on": true, "big": true, "primary": mode == "" and wing_sel == "" and plan == null and target == "",
 		"tip": "This ship is done for the round%s; the enemy moves one of theirs." % ("" if u["active"] else " (it holds position)")})
 	if not plan_steps.is_empty():
 		btns.append({"text": "Step back (Backspace)", "act": "undo", "on": true,
@@ -10310,7 +10341,7 @@ func _card_info() -> Dictionary:
 			"tip": "Take back the last move or turn. Allowed until the ship fires, rams, boards or uses an ability."})
 	# Issue 3999: the consequence cue beside Confirm, only when the plan fires (an aim, or Burn and fire).
 	var cue := ""
-	if not nothing and not ending and not braced and ((target != "" and atk != null) or not aims.is_empty()):
+	if mode == "" and wing_sel == "" and not nothing and not ending and not braced and ((target != "" and atk != null) or not aims.is_empty()):
 		cue = _plan_cue(ru, float(atk["st"].cost) if atk != null else (float(plan.get("cost", 0)) if plan != null else 0.0))
 	var armed_info := {}
 	if armed >= 0 and armed < u["weapons"].size() and id == sel and mode == "" and wing_sel == "" and not (braced or nothing or ending):
@@ -11579,22 +11610,38 @@ func _hover_ship_info(uid: String) -> Dictionary:
 # Issue 3999 (R177): what a click on this ship does now, in one word or two, from the same branches as _on_click: the
 # hover readout says it. "" when a click does nothing.
 func _click_verb(uid: String) -> String:
-	if not VU.has(uid) or api == null or api.phase != "player" or ended or ending or busy or mode != "" or wing_sel != "":
+	if not VU.has(uid) or not _can_act():
 		return ""
 	var u: Dictionary = VU[uid]
 	var s := _sel_unit()
+	# Ram, boarding and hex abilities use _tip's forecast instead of the ordinary ship readout.
+	if mode == "ram":
+		var ram = _ui(sel).get("ram")
+		return "Ram" if ram is Dictionary and str(ram.target) == uid else ""
+	if mode == "board":
+		return "Board" if _ui(sel).get("board", []).any(func(row): return str(row.target) == uid) else ""
+	if mode != "":
+		return ""
+	if wing_sel != "":
+		if u["side"] == "enemy":
+			return "Strike"
+		return "Guard" if not u.get("squadron", false) else ""
 	if u["side"] == "enemy":
 		if _pinned_uid == uid:
 			return "Fire" if _fire_ready(uid) else "Unpin"
-		if not _usable(s) or _fire_ready(uid):
+		if _fire_ready(uid):
+			return "Reopen"
+		if not _usable(s):
 			return "Pin"
 		if not _firing_set(uid).is_empty():
 			return "Aim"
 		if aims.is_empty() and int(s.get("moveLeft", 0)) > 0 and _attack_move(uid) != null:
 			return "Burn and aim"
 		return "Pin"
-	if u["side"] != "player" or bool(u.get("squadron", false)):
+	if u["side"] != "player":
 		return ""
+	if bool(u.get("squadron", false)):
+		return "Select wing" if api.has_method("wing_order") else ""
 	if uid == sel:
 		if plan != null and plan_k == board.key(int(u["q"]), int(u["r"])):
 			return "Confirm"
