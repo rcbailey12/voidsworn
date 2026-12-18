@@ -31,7 +31,7 @@ const KEY_DIR := Vector3(-0.45, -0.70, -0.55)
 const KEY_COL := Color(1.0, 0.96, 0.90)
 const FILL_DIR := Vector3(0.6, -0.2, 0.75)
 const FILL_COL := Color(0.55, 0.65, 0.85)
-const ORDER := ["hegemony", "voidsworn", "corsair", "chorus", "ithar", "deathless", "craft", "obj"]
+const ORDER := ["meridian", "sunward", "hullbreakers", "chorus", "glasswrights", "eclipse", "craft", "obj"]
 
 var out := ""
 var facs: Array = []
@@ -154,7 +154,7 @@ func _len_of(fac: String, cls: String) -> float:
 
 
 func _spawn(code: String, fac: String, cls: String, pos: Vector3, facing := 0, tpl := "") -> Node3D:
-	var f2 := fac if FLOOK.has(fac) else "hegemony"
+	var f2 := fac if FLOOK.has(fac) else "meridian"
 	var L := _len_of(fac, cls)
 	var sv = ShipView.new()
 	add_child(sv)

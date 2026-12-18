@@ -159,7 +159,8 @@ function a16Inputs() {
   const files = execFileSync(python, ['-B', hashScript, '--files'], { cwd: root, encoding: 'utf8' }).trim().split(/\r?\n/);
   const a16Plan = (file, options) => makePlan({ paths: [file], prHead: 'b'.repeat(40), ...options }).outputs;
   const runA16 = (file, options) => a16Plan(file, options).run_a16;
-  for (const file of [...files, dir + 'nested/new.glb.gz', 'godot/fx/fx_death.gd', 'godot/rules/data/tables.json']) {
+  for (const file of [...files, dir + 'nested/new.glb.gz', 'godot/fx/fx_death.gd', 'godot/rules/data/tables.json',
+    'godot/rules/data/faction_ids.json']) {
     assert.equal(runA16(file), true, file);
     assert.equal(a16Plan(file).run_game, true, file);
   }

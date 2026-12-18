@@ -9,11 +9,11 @@ extends SceneTree
 
 const W := preload("res://fx/fx_weapons.gd")
 const BODIES := [
-	["voidsworn", "torp"],
-	["corsair", "rockets"],
-	["hegemony", "torp"],
+	["sunward", "torp"],
+	["hullbreakers", "rockets"],
+	["meridian", "torp"],
 	["chorus", "torp"],
-	["deathless", "torp"],
+	["eclipse", "torp"],
 ]
 
 var fails := 0
@@ -267,7 +267,7 @@ func _init() -> void:
 	_check_overlapping_boxes()
 	# The Acid Thorn shares the frame and hull finish, but has no ignition cycle.
 	for f in BODIES + [["chorus", "bolt"]]:
-		var path := W.MUNITIONS_DIR + "%s_%s.glb" % f
+		var path := W.munition_path(f[0], f[1])   # R590: the file keeps the old stem
 		_ok(FileAccess.file_exists(path), "%s exists" % path)
 		var body: Node3D = W._build_munition(W._load_munition(path, f[0]))
 		_ok(body != null, "%s %s body loads" % f)
@@ -305,7 +305,7 @@ func _init() -> void:
 		_ok(surfaces > 0 and finished == surfaces, "%s %s: %d of %d surfaces take the hull finish" % [f[0], f[1], finished, surfaces])
 		if f[0] == "chorus":
 			_check_chorus_nonmetal(body, "%s %s" % f)
-		elif f[0] == "deathless":
+		elif f[0] == "eclipse":
 			_check_eclipse_violet_only(body)
 		body.free()
 	print("Munition island checks: %d ms" % contact_ms)
@@ -339,9 +339,9 @@ func _init() -> void:
 					kit_prims += 1
 		_ok(casing == 0 and kit_prims == 0, "%s %s has no code casing beside it and zero PrimitiveMesh inside kit_body" % f)
 		shot_body.free()
-	var old: Node3D = W._projectile_body(fx, "torp", 1.0, Color(1, 0.5, 0.2), "ithar")
+	var old: Node3D = W._projectile_body(fx, "torp", 1.0, Color(1, 0.5, 0.2), "glasswrights")
 	_ok(old.find_child("kit_body", true, false) == null and fx.dstate.has("weapon_torp_casing"), "a faction with no body keeps the code casing")
-	var star: Node3D = W._projectile_body(fx, "star", 1.0, Color(1, 0.5, 0.2), "ithar")
+	var star: Node3D = W._projectile_body(fx, "star", 1.0, Color(1, 0.5, 0.2), "glasswrights")
 	_ok(star.find_child("kit_body", true, false) == null, "the Glasswright star torpedo stays an effect")
 	for n in [old, star]:
 		n.free()
@@ -371,7 +371,7 @@ func _init() -> void:
 				if mt != null and not rows.any(func(r): return r[0] == m and int(r[1]) == i):
 					markers += 1
 		var cached_markers := 0
-		for part in W._load_munition(W.MUNITIONS_DIR + "%s_%s.glb" % f, f[0]):
+		for part in W._load_munition(W.munition_path(f[0], f[1]), f[0]):
 			for i in (part["mats"] as Array).size():
 				var cm := part["mats"][i] as BaseMaterial3D
 				if cm != null and cm.emission_enabled and part["dark"][i] == null:
@@ -403,7 +403,7 @@ func _init() -> void:
 		f2.set_script(load("res://fx/fx.gd"))
 		get_root().add_child(f2)
 		await process_frame
-		var shot: Node3D = W._projectile_body(f2, "rockets", 1.0, Color(1, 0.5, 0.2), "corsair")
+		var shot: Node3D = W._projectile_body(f2, "rockets", 1.0, Color(1, 0.5, 0.2), "hullbreakers")
 		_ok(shot.find_child("kit_body", true, false) != null, "lifecycle %d: a Hullbreaker rocket flies the kit body" % (life + 1))
 		shot.free()
 		f2.release()

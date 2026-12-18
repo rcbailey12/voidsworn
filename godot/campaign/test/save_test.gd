@@ -22,7 +22,7 @@ func _init() -> void:
 	var D = CampaignScript.new(); D.load_tables(); D.save_path = C.save_path; D.persist_on = true; D.persist_load()
 	if int(D.META.get("renown", -1)) != 22: fails += 1; printerr("FAIL: a damaged save loads the backup (got %s)" % str(D.META.get("renown")))
 	C.persist_on = false
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN.pos = C.RUN.map.cols[1][0].id
 	C.saveRun()
 	var good := str(C.save_text())
@@ -112,7 +112,7 @@ func _finale_checks() -> int:
 	c.persist_on = true
 	c.save_path = "user://finale_3733.json"
 	for sector in [1, 2, 3]:
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		c.RUN.sector = sector
 		var boss: Dictionary = c.RUN.map.cols.back()[0]
 		c.RUN.pos = boss.id
@@ -161,7 +161,7 @@ func _finale_checks() -> int:
 		var expected_ren := 27 + 40
 		var expected_xp := 15 + 12
 		var bench_ok := true
-		for id in resumed.benchAdmirals("voidsworn", "vex"): bench_ok = bench_ok and is_equal_approx(resumed.masteryXP(id), expected_xp * resumed.BENCH_SHARE)
+		for id in resumed.benchAdmirals("sunward", "vex"): bench_ok = bench_ok and is_equal_approx(resumed.masteryXP(id), expected_xp * resumed.BENCH_SHARE)
 		if resumed.META.renown != expected_ren or resumed.masteryXP("vex") != expected_xp or not bench_ok:
 			fails += 1; printerr("FAIL: incorrect victory payout " + str(choice))
 		var paid: Dictionary = resumed.META.duplicate(true)
@@ -185,7 +185,7 @@ func _finale_checks() -> int:
 	# Blocker 1: Sector 3 flagship finishBattle skips captain XP and promotions (and rank-up audio signal).
 	var b3 = CampaignScript.new()
 	b3.load_tables()
-	b3.newRun("vex", "voidsworn")
+	b3.newRun("vex", "sunward")
 	b3.RUN.sector = 3
 	var b3_boss: Dictionary = b3.RUN.map.cols.back()[0]
 	b3.RUN.pos = b3_boss.id
@@ -216,10 +216,10 @@ func _finale_checks() -> int:
 	var st1 = StoryScript.new()
 	st1.career.save_path = arc_career_path
 	st1.attach(arc_c, true)
-	arc_c.newRun("vex", "voidsworn")
+	arc_c.newRun("vex", "sunward")
 	arc_c.RUN.sector = 3
 	arc_c.RUN.flags["arc_voidsworn_3"] = true
-	arc_c.arcComplete("voidsworn")
+	arc_c.arcComplete("sunward")
 	var expected_run_id: String = arc_c._run_identity(arc_c.RUN)
 	var aboss: Dictionary = arc_c.RUN.map.cols.back()[0]
 	arc_c.RUN.pos = aboss.id
@@ -231,7 +231,7 @@ func _finale_checks() -> int:
 	arc_c.save_path = arc_save_path.path_join("unwritable/save.json")
 	arc_c.act("rewardNext", arc_c.VICTORY_REWARD_ID)
 	if not arc_c.save_failure_open() or not FileAccess.file_exists(arc_career_path) \
-			or st1.career.P["chronicle"].size() != 1 or int(st1.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
+			or st1.career.P["chronicle"].size() != 1 or int(st1.career.P["arc_rewards"].get("sunward", {}).get("count", 0)) != 1:
 		fails += 1; printerr("FAIL: failed victory save fixture did not persist arc once on Career")
 	st1.free()
 	var arc_c2 = CampaignScript.new()
@@ -245,7 +245,7 @@ func _finale_checks() -> int:
 	if st2.career.P["chronicle"].size() != 1 \
 			or str(st2.career.P["chronicle"][0].get("run_key", "")) != expected_run_id \
 			or not (st2.career.P.get("arc_runs") is Dictionary and st2.career.P["arc_runs"].has(expected_run_id)) \
-			or int(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
+			or int(st2.career.P["arc_rewards"].get("sunward", {}).get("count", 0)) != 1:
 		fails += 1; printerr("FAIL: reloaded Career profile missing persisted arc entry before retry")
 	arc_c2.load_save_text(arc_ckpt)
 	arc_c2.act("continueRun")
@@ -253,8 +253,8 @@ func _finale_checks() -> int:
 	if arc_c2.page.kind != "end" or st2.career.P["chronicle"].size() != 1 \
 			or str(st2.career.P["chronicle"][0].get("run_key", "")) != expected_run_id \
 			or not (st2.career.P.get("arc_runs") is Dictionary and st2.career.P["arc_runs"].has(expected_run_id)) \
-			or int(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0)) != 1:
+			or int(st2.career.P["arc_rewards"].get("sunward", {}).get("count", 0)) != 1:
 		fails += 1; printerr("FAIL: replaying pending victory after failed save duplicated Chronicle or arc rewards (chron=%d count=%s)" % [
-			st2.career.P["chronicle"].size(), str(st2.career.P["arc_rewards"].get("voidsworn", {}).get("count", 0))])
+			st2.career.P["chronicle"].size(), str(st2.career.P["arc_rewards"].get("sunward", {}).get("count", 0))])
 	st2.free()
 	return fails

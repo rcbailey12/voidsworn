@@ -94,7 +94,7 @@ func c_keys() -> Array:
 	return [true, ""]
 
 func c_swap() -> Array:
-	fresh("vex", "voidsworn", ["penitent"], "hegemony", ["h_picket"])
+	fresh("vex", "sunward", ["penitent"], "meridian", ["h_picket"])
 	if R.riderOf(R.commandFor("player")) != "vex": return [false, "own Command rider is " + R.riderOf(R.commandFor("player"))]
 	R.RUN["cmdOverride"] = R.ADMIRALS["thale"]["cmd"].duplicate(true)   # a saved run keeps a copy, not the table entry
 	var k = R.riderOf(R.commandFor("player"))
@@ -106,7 +106,7 @@ func c_swap() -> Array:
 	return [true, ""]
 
 func c_vex() -> Array:
-	fresh("vex", "voidsworn", ["penitent"], "hegemony", ["h_picket"])
+	fresh("vex", "sunward", ["penitent"], "meridian", ["h_picket"])
 	var u = P[0]; var t = E[0]; var wP = wpn("battery", "P"); var wF = wpn("lance", "F")
 	volley(true); B["rider"] = null; var off = R.dmgMult(u, wP, t, false)
 	rider("vex"); var on = R.dmgMult(u, wP, t, false); var fOn = R.dmgMult(u, wF, t, false)
@@ -120,7 +120,7 @@ func c_vex() -> Array:
 	return [true, ""]
 
 func c_kassar() -> Array:
-	fresh("kassar", "hegemony", ["h_picket"], "voidsworn", ["penitent"])
+	fresh("kassar", "meridian", ["h_picket"], "sunward", ["penitent"])
 	var u = P[0]; var t = E[0]; t["ev"] = 200; t["hp"] = 9999; t["maxHp"] = 9999
 	var w = wpn("hbattery", "F"); u["weapons"] = [w]
 	rider("kassar"); volley(true); R.events.clear()
@@ -135,7 +135,7 @@ func c_kassar() -> Array:
 	return [true, ""]
 
 func c_voice() -> Array:
-	fresh("voice", "chorus", ["b_razor"], "voidsworn", ["penitent"])
+	fresh("voice", "chorus", ["b_razor"], "sunward", ["penitent"])
 	var u = P[0]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999; t["armor"] = 0.3
 	var w = wpn("bioplasma", "F"); u["weapons"] = [w]; w["acc"] = 500
 	var a0 = R.hitArmor(u, w, t)
@@ -151,7 +151,7 @@ func c_voice() -> Array:
 	return [true, ""]
 
 func c_vaelen() -> Array:
-	fresh("vaelen", "ithar", ["i_lancer" if R.HULLS.has("i_lancer") else "penitent"], "voidsworn", ["penitent"])
+	fresh("vaelen", "glasswrights", ["i_lancer" if R.HULLS.has("i_lancer") else "penitent"], "sunward", ["penitent"])
 	var u = P[0]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999
 	var w = wpn("lance", "F"); u["weapons"] = [w]; w["acc"] = 500
 	for k in t["sec"].keys(): t["sec"][k]["hp"] = t["sec"][k]["max"]
@@ -165,7 +165,7 @@ func c_vaelen() -> Array:
 	return [true, ""]
 
 func c_sekhmar() -> Array:
-	fresh("sekhmar", "deathless", ["penitent"], "hegemony", ["h_picket"])
+	fresh("sekhmar", "eclipse", ["penitent"], "meridian", ["h_picket"])
 	var u = P[0]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999
 	var w = wpn("lance", "F"); u["weapons"] = [w]; w["acc"] = 500
 	var tw = t["weapons"][0]
@@ -178,7 +178,7 @@ func c_sekhmar() -> Array:
 	return [true, ""]
 
 func c_malek() -> Array:
-	fresh("malek", "voidsworn", ["harrow"], "hegemony", ["h_picket", "h_picket"])
+	fresh("malek", "sunward", ["harrow"], "meridian", ["h_picket", "h_picket"])
 	var u = P[0]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999; var d = E[1]; d["q"] = 11; d["r"] = 7
 	t["weapons"] = []; d["intercepts"] = 2
 	var w = wpn("htorp", "F"); w["acc"] = 500; u["weapons"] = [w]
@@ -188,7 +188,7 @@ func c_malek() -> Array:
 	return [true, ""]
 
 func c_vorn() -> Array:
-	fresh("vorn", "hegemony", ["h_picket"], "voidsworn", ["penitent"])
+	fresh("vorn", "meridian", ["h_picket"], "sunward", ["penitent"])
 	var u = P[0]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999; t["ev"] = 30
 	var w = wpn("hbattery", "F"); u["weapons"] = [w]; var acc = w["acc"]; w["acc"] = acc - 40
 	var h0 = R._hitChance_raw(u, w, t)
@@ -200,14 +200,14 @@ func c_vorn() -> Array:
 	return [true, ""]
 
 func rear_setup(adm: String, pfac: String) -> Array:
-	fresh(adm, pfac, ["penitent"], "hegemony", ["h_picket"])
+	fresh(adm, pfac, ["penitent"], "meridian", ["h_picket"])
 	var u = P[0]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999
 	t["facing"] = 0   # facing away from the shooter: a stern hit
 	var w = wpn("lance", "F"); u["weapons"] = [w]; w["acc"] = 500
 	return [u, t]
 
 func c_sable() -> Array:
-	var ut = rear_setup("sable", "corsair"); var u = ut[0]; var t = ut[1]
+	var ut = rear_setup("sable", "hullbreakers"); var u = ut[0]; var t = ut[1]
 	if R.shieldQuad(t, u) != 2: return [false, "setup is not a stern hit"]
 	rider("sable"); R.fireWeapon(u, 0, t)
 	var e1 = u["evBuff"]; u["weapons"][0]["fired"] = false; R.fireWeapon(u, 0, t)
@@ -215,7 +215,7 @@ func c_sable() -> Array:
 	return [true, ""]
 
 func c_anuket() -> Array:
-	var ut = rear_setup("anuket", "deathless"); var u = ut[0]; var t = ut[1]
+	var ut = rear_setup("anuket", "eclipse"); var u = ut[0]; var t = ut[1]
 	rider("anuket")
 	if R.riderCrit(u) != 0.0: return [false, "crit before the hit"]
 	R.fireWeapon(u, 0, t)
@@ -225,11 +225,11 @@ func c_anuket() -> Array:
 	return [true, ""]
 
 func carrier_fleet(adm: String, pfac: String, hull: String) -> void:
-	fresh(adm, pfac, [hull], "voidsworn", ["penitent"])
+	fresh(adm, pfac, [hull], "sunward", ["penitent"])
 	E[0]["q"] = 14; E[0]["hp"] = 9999; E[0]["maxHp"] = 9999
 
 func c_ashgrove() -> Array:
-	carrier_fleet("ashgrove", "voidsworn", "reliquary")
+	carrier_fleet("ashgrove", "sunward", "reliquary")
 	var old = R.makeWing(P[0], R.launchHexes(P[0])[0], R.wingKind(P[0]))
 	R.events.clear()
 	R.useCommand("player")
@@ -242,7 +242,7 @@ func c_ashgrove() -> Array:
 	return [true, ""]
 
 func c_reyes() -> Array:
-	fresh("reyes", "hegemony", ["h_vanguard"], "voidsworn", ["penitent", "penitent"])
+	fresh("reyes", "meridian", ["h_vanguard"], "sunward", ["penitent", "penitent"])
 	var c = P[0]; var a = E[0]; var b = E[1]
 	a["q"] = 11; a["r"] = 6; b["q"] = 11; b["r"] = 8
 	a["hp"] = a["maxHp"]; b["hp"] = b["maxHp"] - 1; b["armor"] = 0.5   # b has less hull left, but is armored and nowhere near a kill
@@ -257,7 +257,7 @@ func c_reyes() -> Array:
 	return [true, ""]
 
 func c_mott() -> Array:
-	carrier_fleet("mott", "corsair", "c_hulk")
+	carrier_fleet("mott", "hullbreakers", "c_hulk")
 	var sq = R.makeWing(P[0], R.launchHexes(P[0])[0], R.wingKind(P[0]))
 	rider("mott")
 	if R.riderCrit(sq) != 0.0: return [false, "a wing from before the Command gained crit"]
@@ -276,7 +276,7 @@ func c_matriarch() -> Array:
 	return [true, ""]
 
 func c_aelith() -> Array:
-	carrier_fleet("aelith", "ithar", "i_carrier")
+	carrier_fleet("aelith", "glasswrights", "i_carrier")
 	var c = P[0]; var t = E[0]; t["weapons"] = [wpn("flak", "T")]; t["intercepts"] = 2
 	var sq = R.makeWing(c, R.launchHexes(c)[0], R.wingKind(c)); sq["q"] = t["q"] - 1; sq["r"] = t["r"]; sq["hp"] = 999
 	rider("aelith"); R.fireWeapon(sq, 0, t)
@@ -286,7 +286,7 @@ func c_aelith() -> Array:
 	return [true, ""]
 
 func c_thale() -> Array:
-	fresh("thale", "voidsworn", ["penitent", "penitent"], "hegemony", ["h_picket"])
+	fresh("thale", "sunward", ["penitent", "penitent"], "meridian", ["h_picket"])
 	for u in P: u["hp"] = u["maxHp"] - 40
 	R.useCommand("player")
 	for u in P:
@@ -294,7 +294,7 @@ func c_thale() -> Array:
 	return [true, ""]
 
 func c_maren() -> Array:
-	fresh("maren", "hegemony", ["h_picket", "h_picket", "h_picket"], "voidsworn", ["penitent"])
+	fresh("maren", "meridian", ["h_picket", "h_picket", "h_picket"], "sunward", ["penitent"])
 	var f = P[0]; var a = P[1]; var far = P[2]
 	f["pflag"] = true; a["pflag"] = false; far["pflag"] = false
 	f["q"] = 8; f["r"] = 6; a["q"] = 8; a["r"] = 7; far["q"] = 8; far["r"] = 12
@@ -304,7 +304,7 @@ func c_maren() -> Array:
 	return [true, ""]
 
 func c_mirelle() -> Array:
-	fresh("mirelle", "ithar", ["i_carrier"], "voidsworn", ["penitent"])
+	fresh("mirelle", "glasswrights", ["i_carrier"], "sunward", ["penitent"])
 	var u = P[0]
 	if not (u["shMax"] > 0): return [false, "setup ship has no shields"]
 	R.useCommand("player")
@@ -313,7 +313,7 @@ func c_mirelle() -> Array:
 	return [true, ""]
 
 func c_khepra() -> Array:
-	fresh("khepra", "deathless", ["penitent", "penitent"], "hegemony", ["h_picket"])
+	fresh("khepra", "eclipse", ["penitent", "penitent"], "meridian", ["h_picket"])
 	var still = P[0]; var moved = P[1]
 	for u in P: u["hp"] = u["maxHp"] - 40
 	R.useCommand("player")
@@ -324,7 +324,7 @@ func c_khepra() -> Array:
 	return [true, ""]
 
 func c_vesh() -> Array:
-	fresh("vesh", "corsair", ["c_hulk"], "voidsworn", ["penitent"])
+	fresh("vesh", "hullbreakers", ["c_hulk"], "sunward", ["penitent"])
 	var u = P[0]; u["sec"]["mid"]["hp"] = 0; u["sec"]["mid"]["broken"] = true
 	u["sec"]["prow"]["hp"] = int(u["sec"]["prow"]["max"] * 0.5)
 	R.useCommand("player")
@@ -332,7 +332,7 @@ func c_vesh() -> Array:
 	return [true, ""]
 
 func c_mending() -> Array:
-	fresh("mending", "chorus", ["b_razor", "b_razor"], "voidsworn", ["penitent"])
+	fresh("mending", "chorus", ["b_razor", "b_razor"], "sunward", ["penitent"])
 	var a = P[0]; var b = P[1]; a["hp"] = a["maxHp"] - 2; b["hp"] = int(b["maxHp"] * 0.5)
 	var w = wpn("bioplasma", "F")
 	var t = E[0]; var m0 = R.dmgMult(b, w, t, false)
@@ -342,7 +342,7 @@ func c_mending() -> Array:
 	return [true, ""]
 
 func c_nekhet() -> Array:
-	fresh("nekhet", "deathless", ["penitent", "penitent"], "hegemony", ["h_picket"])
+	fresh("nekhet", "eclipse", ["penitent", "penitent"], "meridian", ["h_picket"])
 	var hurt = P[0]; var whole = P[1]; hurt["hp"] = hurt["maxHp"] - 40
 	var w = E[0]["weapons"][0]
 	var a0 = R.hitArmor(E[0], w, hurt); var b0 = R.hitArmor(E[0], w, whole)
@@ -352,7 +352,7 @@ func c_nekhet() -> Array:
 	return [true, ""]
 
 func c_grax() -> Array:
-	fresh("grax", "corsair", ["c_hulk"], "voidsworn", ["penitent"])
+	fresh("grax", "hullbreakers", ["c_hulk"], "sunward", ["penitent"])
 	var u = P[0]; var t = E[0]
 	var r0 = R.ramEstimate(u, t)["recoil"]
 	rider("grax"); var r1 = R.ramEstimate(u, t)["recoil"]
@@ -360,7 +360,7 @@ func c_grax() -> Array:
 	return [true, ""]
 
 func c_razormaw() -> Array:
-	fresh("razormaw", "chorus", ["b_razor", "b_razor"], "voidsworn", ["penitent"])
+	fresh("razormaw", "chorus", ["b_razor", "b_razor"], "sunward", ["penitent"])
 	var a = P[0]; var b = P[1]; var t = E[0]
 	a["q"] = 10; a["r"] = 6; t["q"] = 11; t["r"] = 6; b["q"] = 4; b["r"] = 12; t["hp"] = t["maxHp"] - 10
 	var ma = a["mp"]; var mb = b["mp"]
@@ -370,7 +370,7 @@ func c_razormaw() -> Array:
 	return [true, ""]
 
 func c_thorne() -> Array:
-	fresh("thorne", "ithar", ["i_carrier"], "voidsworn", ["penitent"])
+	fresh("thorne", "glasswrights", ["i_carrier"], "sunward", ["penitent"])
 	var u = P[0]
 	R.useCommand("player")
 	var mp0 = u["mp"]; var t0 = u["turnsLeft"]
@@ -385,7 +385,7 @@ func c_thorne() -> Array:
 	return [true, ""]
 
 func c_thorne_keeps_tree() -> Array:
-	fresh("thorne", "ithar", ["i_carrier"], "voidsworn", ["penitent"], {"id": "thorne", "picks": [], "capstone": 0})
+	fresh("thorne", "glasswrights", ["i_carrier"], "sunward", ["penitent"], {"id": "thorne", "picks": [], "capstone": 0})
 	var u = P[0]
 	R.useCommand("player")
 	# The first enemy shot triggers the Fleet Is Elsewhere capstone.
@@ -399,7 +399,7 @@ func c_thorne_keeps_tree() -> Array:
 
 
 func c_enemy() -> Array:
-	fresh("vex", "voidsworn", ["penitent"], "hegemony", ["h_picket"])
+	fresh("vex", "sunward", ["penitent"], "meridian", ["h_picket"])
 	R.runCommand("enemy", R.ADMIRALS["thale"]["cmd"], 1)
 	if B.get("rider") != null: return [false, "an enemy Command set a rider"]
 	return [true, ""]

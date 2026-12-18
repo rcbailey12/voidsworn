@@ -3,7 +3,10 @@ extends RefCounted
 ## sits under the original attack. Only that body is shortened or extended.
 
 const Weight := preload("res://fx/weapon_weight.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
 const BODY_SET := "boom_small_metal"
+# R590: these two tables keep the old faction ids (stems), like the cue names and variants they pair with; body_set looks a
+# game id up through FactionIds.stem().
 const BODY_BY_FACTION := {"chorus": "weapon_body_organic_waveh", "ithar": "weapon_body_crystal_waveh",
 	"deathless": "weapon_body_obsidian_waveh"}
 const BODY_FACTION_BY_CUE := {"hit_wet": "chorus", "hit_glass": "ithar", "hit_obsidian": "deathless",
@@ -66,7 +69,7 @@ static func body_set(cue: String, variant: String, faction: String) -> String:
 		faction = variant.get_slice(".", 0)
 	elif kind in ["hit", "block", "break"] and variant != "" and not variant.contains("."):
 		faction = variant
-	return BODY_BY_FACTION.get(faction, BODY_SET)
+	return BODY_BY_FACTION.get(FactionIds.stem(faction), BODY_SET)
 
 
 static func body_sets(cue: String, variant: String) -> Array:

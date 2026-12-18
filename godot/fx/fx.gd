@@ -900,10 +900,10 @@ func _mat(code: String, prio := 0, defines := "", label := "") -> ShaderMaterial
 	m.render_priority = prio
 	var eclipse_uniforms := not code.contains("#ifdef NULL_LANCE") or defines.contains("NULL_LANCE")
 	if eclipse_uniforms and code.contains("uniform vec3 eclipse_sheath"):
-		var shade: Color = faction_info("deathless")["weapon_sheath"]
+		var shade: Color = faction_info("eclipse")["weapon_sheath"]
 		m.set_shader_parameter("eclipse_sheath", Vector3(shade.r, shade.g, shade.b))
 	if eclipse_uniforms and code.contains("uniform vec3 eclipse_core"):
-		var core: Color = faction_info("deathless")["weapon_core"]
+		var core: Color = faction_info("eclipse")["weapon_core"]
 		m.set_shader_parameter("eclipse_core", Vector3(core.r, core.g, core.b))
 	# Shared materials reuse the same imported masks, including attached
 	# engine batches. No textures are created per shot.
@@ -1350,7 +1350,7 @@ func spark(p: Vector3, t: float, life: float, faction: String, intensity: float,
 		vel: Vector3, drag := 0.0, wpx := 0.0, lpx := 0.0, role := SparkRole.HULL, tint := Color.TRANSPARENT) -> void:
 	if closed or not p.is_finite() or not vel.is_finite() or life <= 0.0 or intensity <= 0.0:
 		return
-	if role == SparkRole.DEATH and faction == "ithar": return
+	if role == SparkRole.DEATH and faction == "glasswrights": return
 	if not director.keep("spark", p): return   # issue 3063: background sparks thin under load
 	var data := spark_particle(p, t, life, faction, intensity, shutter, width * unit, vel, drag, wpx, lpx, role, 0.0, tint)
 	if not data.is_empty():
@@ -3283,8 +3283,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		spr(at + Vector3(cos(k * 2.39996), sin(k * 2.39996), 0.0), T, 0.5, c, 0.02, 0.5, 0.5, k)
 	for k in [0, 3, 4, 5, 6, WEAP.BOLT_SHELL, WEAP.BOLT_ENERGY, WEAP.BOLT_CRYSTAL, WEAP.BOLT_SCRAP]:
 		flight_streak(at, T, 0.5, c, 0.02, 1.0, 0.1, k, Vector3(1, 0, 0))
-	spark(at, T, 0.5, "voidsworn", 0.02, 0.06, 0.1, Vector3.RIGHT)
-	spark(at, T, 0.5, "ithar", 0.02, 0.06, 0.1, Vector3.RIGHT)
+	spark(at, T, 0.5, "sunward", 0.02, 0.06, 0.1, Vector3.RIGHT)
+	spark(at, T, 0.5, "glasswrights", 0.02, 0.06, 0.1, Vector3.RIGHT)
 	for k in [0, 1, 2, 3, 4, SH.RING_HARMONIC]:
 		ring(at, Vector3.UP, T, 0.5, c, 0.02, 0.5, 1.0, k)
 	# issue 2419 r4: a layer that is on draws one faint particle in its own pool, so its pipeline is built under the cover
@@ -3305,7 +3305,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			if fb != null:
 				fb.emit(at, T, 0.5, 0.02 * unit, 0.0, 0.01, 0.0, Vector3.UP, Vector3.ZERO, Color.WHITE, 0.01, 0.0)
 		if gas_batch != null and gas_batch.ok:
-			gas_batch.emit("voidsworn", at, Vector3.UP, T, 1.0, 0.5, 0.02, Vector3.ZERO, 0.01, 0.2, false)
+			gas_batch.emit("sunward", at, Vector3.UP, T, 1.0, 0.5, 0.02, Vector3.ZERO, 0.01, 0.2, false)
 	rng.state = rng_keep   # issue 3977: the warm draws above leave fx.rng as they found it
 	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
@@ -3427,7 +3427,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		mi.position = Vector3((i % 4 - 1.5) * 2.5, (i / 4 - 1.0) * 2.5, 0) * unit
 		tmp.add_child(mi)
 	# Use the same indexed strip and material setup as the live thrusters, not the box vertex format.
-	var jet := SHIP_VIEW.build_rcs_jet("voidsworn", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
+	var jet := SHIP_VIEW.build_rcs_jet("sunward", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
 	tmp.add_child(jet)
 	# Warm the boarding and tick current shader in its indexed tube format, not the primitive box format.
 	var conduit := EVENT_PATHS.TUBE.make(self, PackedVector3Array([Vector3.LEFT, Vector3.RIGHT]),

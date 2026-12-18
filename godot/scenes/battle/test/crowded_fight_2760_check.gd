@@ -32,7 +32,7 @@ func _broken(why: String) -> void:
 func _arrange(api: API) -> Variant:
 	api.new_battle_scenario({"seed": SEED, "sector": 1, "admiral": "ashgrove",
 		"fleet": ["ascendant", "reliquary", "penitent", "harrow", "warden", "warden"],
-		"fac": "corsair", "enemies": ["c_reaver", "c_marauder", "c_raider", "c_raider", "c_raider", "c_raider"],
+		"fac": "hullbreakers", "enemies": ["c_reaver", "c_marauder", "c_raider", "c_raider", "c_raider", "c_raider"],
 		"kind": "battle", "obj": "rout", "shape": "open", "map": "open", "dep": "line"})
 	if api.phase != "player":
 		return "scenario started in phase %s" % api.phase

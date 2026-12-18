@@ -1,0 +1,10 @@
+{
+  "_about": "R590 (issue 4070, Wave 3 Sub-PR 3.2): Godot code, tables, saves and tests use the new faction ids; asset files and asset-pipeline data keep the old ids (stems). godot/rules/faction_ids.gd, tools/recipe/gamedata.py and the Node checks read this one map. chorus is the same in both.",
+  "legacy_to_new": {
+    "voidsworn": "sunward",
+    "corsair": "hullbreakers",
+    "ithar": "glasswrights",
+    "deathless": "eclipse",
+    "hegemony": "meridian"
+  }
+}

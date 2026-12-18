@@ -31,7 +31,7 @@ func _check(ok: bool, msg: String) -> void:
 
 func _live_jet(view: SV) -> MeshInstance3D:
 	# The emitter skips allocations in headless, so attach the same live jet and its regular puff entry.
-	var jet := SV.build_rcs_jet("voidsworn", Vector3.RIGHT, 2.0, 0.4, 1.1, 0.8, 0.5)
+	var jet := SV.build_rcs_jet("sunward", Vector3.RIGHT, 2.0, 0.4, 1.1, 0.8, 0.5)
 	jet.top_level = true
 	view.add_child(jet)
 	view.puffs.append({"n": jet, "rcs": true, "t": 0.0, "life": 0.35,
@@ -94,7 +94,7 @@ func _run() -> void:
 		"SH.RCS_JET shares jet_kind per material and puts per-puff state in instance uniforms")
 
 	# 2. Faction palettes come from faction_looks.json, share one material per jet_kind, and preserve approved faction looks
-	var expected_kind := {"voidsworn": 0, "hegemony": 0, "corsair": 0, "ithar": 1, "chorus": 2, "deathless": 3}
+	var expected_kind := {"sunward": 0, "meridian": 0, "hullbreakers": 0, "glasswrights": 1, "chorus": 2, "eclipse": 3}
 	var washes := {}
 	var kind_mats := {}
 	for fac in expected_kind:
@@ -130,23 +130,23 @@ func _run() -> void:
 	_check(distinct_mats.size() == 4, "all 4 RCS jet kinds have their own distinct shared ShaderMaterial (%d)" % distinct_mats.size())
 
 	# Faction look invariants
-	var ithar_pal: Dictionary = TP.palette("ithar")
+	var ithar_pal: Dictionary = TP.palette("glasswrights")
 	_check(str(ithar_pal["style"]) == "glint" and int(ithar_pal["kind"]) == 1,
 		"Glasswrights keep non-mechanical prismatic flare (no white cold gas)")
-	_check((ithar_pal["wash"] as Color).is_equal_approx(FLOOK.engine("ithar")),
+	_check((ithar_pal["wash"] as Color).is_equal_approx(FLOOK.engine("glasswrights")),
 		"Glasswright wash reads the stored engine colour (pearl silver, issue 3904) from faction_looks.json")
 	var chorus_pal: Dictionary = TP.palette("chorus")
 	_check(str(chorus_pal["style"]) == "pulse" and int(chorus_pal["kind"]) == 2 and int(TP.of("chorus")["sparks"]) == 0,
 		"Chorus keeps organic pulse with no metal sparks")
 	_check((chorus_pal["wash"] as Color).is_equal_approx(FLOOK.engine("chorus")),
 		"Chorus wash reads organic engine colour from faction_looks.json")
-	var ec_pal: Dictionary = TP.palette("deathless")
+	var ec_pal: Dictionary = TP.palette("eclipse")
 	var ec_c: Color = ec_pal["core"]
 	var ec_w: Color = ec_pal["wash"]
 	_check(ec_c.b > ec_c.r and ec_c.r > ec_c.g and ec_w.b > ec_w.r and ec_w.r > ec_w.g,
 		"Eclipse RCS palette stays strictly violet (no green, no orange)")
-	_check(not (washes["voidsworn"] as Color).is_equal_approx(washes["hegemony"] as Color)
-		and not (washes["hegemony"] as Color).is_equal_approx(washes["corsair"] as Color),
+	_check(not (washes["sunward"] as Color).is_equal_approx(washes["meridian"] as Color)
+		and not (washes["meridian"] as Color).is_equal_approx(washes["hullbreakers"] as Color),
 		"Mechanical gas factions get distinct faction-tinted washes")
 
 	# 3. Anchored stepping and expiry in ShipView._puffs_step
@@ -155,14 +155,14 @@ func _run() -> void:
 	var sv := SV.new()
 	world.add_child(sv)
 	sv.set_process(false)
-	sv.fac = "hegemony"
-	sv.tp = TP.of("hegemony")
+	sv.fac = "meridian"
+	sv.tp = TP.of("meridian")
 	sv.hull = Node3D.new()
 	sv.add_child(sv.hull)
 	var local_at := Vector3(4.0, 0.2, 1.5)
 	var local_dir := Vector3(0.0, 0.0, 1.0)
-	var jet := SV.build_rcs_jet("hegemony", local_dir, 2.5, 0.5, 1.4, 0.9, 0.1)
-	var jet_b := SV.build_rcs_jet("voidsworn", Vector3(1.0, 0.0, 0.0), 2.0, 0.4, 1.1, 0.8, 0.5)
+	var jet := SV.build_rcs_jet("meridian", local_dir, 2.5, 0.5, 1.4, 0.9, 0.1)
+	var jet_b := SV.build_rcs_jet("sunward", Vector3(1.0, 0.0, 0.0), 2.0, 0.4, 1.1, 0.8, 0.5)
 	_check(jet.material_override == jet_b.material_override,
 		"simultaneous puffs of the same jet_kind share one ShaderMaterial")
 	jet.top_level = true

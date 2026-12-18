@@ -3,9 +3,9 @@ extends "res://rules/sim/balance_sim.gd"
 
 const GUARD = preload("res://tools/ci/check_guard.gd")
 const CASES := [
-	{"faction": "deathless", "kind": "battle", "ability": "phase", "rewards": false},
+	{"faction": "eclipse", "kind": "battle", "ability": "phase", "rewards": false},
 	{"faction": "chorus", "kind": "battle", "ability": "frenzy", "rewards": true},
-	{"faction": "deathless", "kind": "boss", "ability": "phase", "rewards": false},
+	{"faction": "eclipse", "kind": "boss", "ability": "phase", "rewards": false},
 ]
 
 var expected: Dictionary
@@ -135,7 +135,7 @@ func _ability_fixtures() -> bool:
 				_fail("%s did not use %s on %s" % [tpl, ab, side])
 				return false
 	battle.matrix = false
-	_new_run("vex", "voidsworn", 1, 0, 9)
+	_new_run("vex", "sunward", 1, 0, 9)
 	build = {"mastery": 3, "lineage": {"id": "vex", "capstone": 0, "picks": []}}
 	if not _apply_build() or battle.capMastery() != 3:
 		_fail("SIM_BUILD mastery did not reach the battle capstone")

@@ -107,7 +107,7 @@ func _map_save_failure(c) -> void:
 func _reward_recovery() -> void:
 	var c = Campaign.new()
 	assert(c.load_tables() == "")
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.mapScreen()
 	c.RUN["reward"] = {"kind": "battle", "rw": {"k": "mod"}, "stage": "victory",
 		"wrecks": [null, {"name": "Derelict", "yield": {"cred": 19, "mod": "prow"}}], "relics": [], "prizes": []}
@@ -222,7 +222,7 @@ func _run() -> void:
 		"backup recovery cannot resurrect the abandoned checkpoint or lose its earnings")
 
 	var broken = campaign(path)
-	broken.newRun("vex", "voidsworn")
+	broken.newRun("vex", "sunward")
 	var entry: Dictionary = JSON.parse_string(broken.save_text())
 	entry["meta"]["renown"] = 37
 	entry["run"]["fleet"] = []

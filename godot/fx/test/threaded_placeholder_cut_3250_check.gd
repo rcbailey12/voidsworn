@@ -25,11 +25,11 @@ const DEBRIS := preload("res://world/hull_debris.gd")
 const VIEW := preload("res://render/ship_view.gd")
 
 const HULLS := [
-	["V16_37", "voidsworn", "Cruiser"],
-	["V15_37", "voidsworn", "Destroyer"],
-	["V14_23", "voidsworn", "Frigate"],
-	["C16s_23", "corsair", "Carrier"],
-	["C13s_23", "corsair", "Frigate"],
+	["V16_37", "sunward", "Cruiser"],
+	["V15_37", "sunward", "Destroyer"],
+	["V14_23", "sunward", "Frigate"],
+	["C16s_23", "hullbreakers", "Carrier"],
+	["C13s_23", "hullbreakers", "Frigate"],
 ]
 const CONCURRENT_WAVES := 10
 const DEBRIS_ROUNDS := 10

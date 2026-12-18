@@ -14,7 +14,7 @@ class Driver extends Scene:
 		get_window().mode = Window.MODE_WINDOWED; get_window().size = Vector2i(1920, 1080); get_window().position = Vector2i.ZERO
 		await _frames(15)
 		C.UID = 1; C.RUN = null; C.B = null; C.SAVED_RUN = null; C.META = C.defaultMeta()
-		C.picked_admiral = "vex"; C.picked_faction = "voidsworn"; C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}; C.ended = false
+		C.picked_admiral = "vex"; C.picked_faction = "sunward"; C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}; C.ended = false
 		C.rng.rnd_seed(1480); C.titleScreen(); C.act("newRunScreen"); C.act("startRun")
 		if C.page.get("kind") == "aspect": C.act("pickAspect", C.W["aspOffer"][0])
 		C.act("closeModal"); _ro_seen = {"fleet": true, "retreat": true}

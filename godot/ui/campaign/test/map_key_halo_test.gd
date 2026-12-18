@@ -62,7 +62,7 @@ func _run() -> void:
 	C.RUN = null
 	C.B = null
 	C.picked_admiral = "vex"
-	C.picked_faction = "voidsworn"
+	C.picked_faction = "sunward"
 	C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}
 	C.titleScreen()
 	C.act("newRunScreen")

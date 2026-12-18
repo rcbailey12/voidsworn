@@ -36,7 +36,7 @@ func _check(ok: bool, message: String) -> void:
 	else: failures += 1; printerr("FAIL  ", message)
 
 func fresh() -> void:
-	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "voidsworn", "fleet": ["penitent", "penitent"], "fac": "hegemony",
+	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "sunward", "fleet": ["penitent", "penitent"], "fac": "meridian",
 		"enemies": ["h_picket", "h_picket", "h_picket"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	R.B["terrain"] = {}; R.B["log"] = []; R._tc = {}
 	P = []; E = []

@@ -89,7 +89,7 @@ func _run() -> void:
 	c.teaching_tips = false
 	for seed_value in range(1, 40):
 		c.rng.rnd_seed(seed_value)
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		c.ACT_enterNode(c.availableNodes()[0])
 		if c.availableNodes().size() >= 2: break
 	for i in 10: c.RUN["fleet"].append(c.newShip("penitent"))

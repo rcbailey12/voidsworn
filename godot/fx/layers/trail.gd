@@ -35,7 +35,7 @@ static func sample(fx, shot: Dictionary, at: Vector3, dir: Vector3, time: float)
 		return
 	var lk := String(shot.get("lk", ""))
 	var pfac := String(shot.get("faction", ""))
-	if lk == "torp" and pfac in ["chorus", "deathless", "hegemony"]:
+	if lk == "torp" and pfac in ["chorus", "eclipse", "meridian"]:
 		return
 	if lk in ["torp", "rockets"]:
 		var t0 := float(shot.get("t0", 0.0))

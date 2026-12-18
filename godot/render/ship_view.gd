@@ -7,6 +7,7 @@ extends Node3D
 const EMBER: Color = LINE_STYLE.ROLE["select"]   # issue 2464: the "select" line style role
 const HT := preload("res://render/hull_table.gd")
 const FLOOK := preload("res://fx/faction_look.gd")   # issue 1205: the one source for faction colours
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: seeds and asset keys use the old faction ids (stems)
 const ATTACH := preload("res://fx/fx_hull.gd")
 const CRAFT := preload("res://render/squadron_craft.gd")
 const WING := preload("res://render/squadron_wing.gd")
@@ -47,7 +48,7 @@ var _guard_mix := 0.0
 var _guard_world_offset := Vector3.ZERO
 var _guard_local_offset := Vector3.ZERO
 var L := 10.0
-var fac := "hegemony"
+var fac := "meridian"
 var code := ""
 var ring: MeshInstance3D
 var engines: Array = []
@@ -280,9 +281,9 @@ static func is_kit_res(path: String) -> bool:
 
 
 static func hull_path(unit: Dictionary, use_hi := true) -> String:
-	var fac := str(unit.get("fac", "hegemony"))
+	var fac := str(unit.get("fac", "meridian"))
 	if not FLOOK.has(fac):
-		fac = "hegemony"
+		fac = "meridian"
 	var cls := str(unit.get("cls", "Frigate")) if unit.get("cls") != null else "Frigate"
 	if cls == "Squadron" or bool(unit.get("squadron", false)):
 		return ""
@@ -304,9 +305,9 @@ static func wing_res(unit: Dictionary) -> String:
 	var cls := str(unit.get("cls", "Frigate")) if unit.get("cls") != null else "Frigate"
 	if not (cls == "Squadron" or bool(unit.get("squadron", false))):
 		return ""
-	var fac := str(unit.get("fac", "hegemony"))
+	var fac := str(unit.get("fac", "meridian"))
 	if not FLOOK.has(fac):
-		fac = "hegemony"
+		fac = "meridian"
 	return WING.model_res(fac, CRAFT.kind_for(unit))
 
 
@@ -333,11 +334,11 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_roo
 	var t0 := Time.get_ticks_usec()
 	stage_us = {}
 	u = unit
-	fac = str(u.get("fac", "hegemony"))
+	fac = str(u.get("fac", "meridian"))
 	if not FLOOK.has(fac):
-		fac = "hegemony"
+		fac = "meridian"
 	tp = THRUST.of(fac)
-	_jet_rng.seed = hash("jet|" + str(u.get("id", fac)))
+	_jet_rng.seed = hash("jet|" + str(u.get("id", FactionIds.stem(fac))))
 	var cls := str(u.get("cls", "Frigate")) if u.get("cls") != null else "Frigate"
 	L = HT.drawn(HT.CLS_LEN.get(cls, 10.0))
 	code = HT.code_for(fac, cls)
@@ -353,7 +354,7 @@ func setup_begin(unit: Dictionary, world_pos: Vector3, use_hi := true, defer_roo
 	var squad := cls == "Squadron" or battle_wing
 	if squad:
 		squad_kind = CRAFT.kind_for(u)
-		code = fac + "|" + squad_kind
+		code = FactionIds.stem(fac) + "|" + squad_kind   # R590: a compound id (asset and cache keys), so it keeps the stem
 		L = HT.craft_length()
 		var wing_id := str(u.get("id", "wing"))
 		bob_seed = float(posmod(hash(wing_id), 10000)) / 1000.0
@@ -521,7 +522,7 @@ func setup_end() -> void:
 	_fit()
 	var t2 := Time.get_ticks_usec()
 	stage_us["fit"] = t2 - t1
-	if fac == "deathless":
+	if fac == "eclipse":
 		_remember_live_hull()
 	_engines()
 	_ring()
@@ -646,7 +647,7 @@ func _fit() -> void:
 		first = false
 	# The fixed Iris replaces a projecting lance. Keep the original fitted
 	# envelope so the refit does not rescale the hull and every other socket.
-	if a4 and fac == "ithar":
+	if a4 and fac == "glasswrights":
 		for child in hull.find_children("*", "Node3D", true, false):
 			var asset := child as Node3D
 			var extra: Dictionary = asset.get_meta("extras", {})
@@ -1145,7 +1146,7 @@ func set_fallback_drive(burn: float) -> void:
 	var level := lerpf(PILOT_GLOW, 1.0, b)
 	# Issue 3140: hulls with authored hp_eng* bells hide detached floating fallback stern dots and instead light the
 	# faction-matched recessed throat glows seated inside the real bells; legacy/box meshes without hp_eng keep PILOT_GLOW.
-	var parked_sunward := fac == "voidsworn" and b <= 0.01
+	var parked_sunward := fac == "sunward" and b <= 0.01
 	var has_authored_bells := not nozzle_glows.is_empty()
 	for e: Sprite3D in engines:
 		var hide_dot := fx_engines or dead or parked_sunward or has_authored_bells
@@ -1409,7 +1410,7 @@ func revive() -> void:
 		m.transparency = 0.0
 		m.visible = true
 	for e in engines:
-		(e as Sprite3D).visible = not fx_engines and not (fac == "voidsworn" and not nozzle_glows.is_empty())
+		(e as Sprite3D).visible = not fx_engines and not (fac == "sunward" and not nozzle_glows.is_empty())
 	for raw_g in nozzle_glows:
 		if is_instance_valid(raw_g):
 			var g := raw_g as Sprite3D
@@ -3556,7 +3557,7 @@ func jet_bore_origins(aim: Vector3, out: Vector3, dir := Vector3.ZERO) -> Array[
 	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
 	var emit_dir := want_dir
 	var origins: Array[Vector3] = []
-	if fac == "voidsworn":
+	if fac == "sunward":
 		emit_dir = sunward_rcs_emit_dir(hit, want_dir, allow_fallback)
 		if emit_dir == Vector3.ZERO:
 			return []
@@ -3685,7 +3686,7 @@ static func rcs_bore_origins(fac_id: String, hit: Dictionary, out_local: Vector3
 				all_finite = false
 				break
 		if all_finite and not origins.is_empty():
-			if fid == "deathless" and origins.size() > 1:
+			if fid == "eclipse" and origins.size() > 1:
 				var cen := Vector3.ZERO
 				for o in origins:
 					cen += o
@@ -3701,7 +3702,7 @@ static func rcs_bore_origins(fac_id: String, hit: Dictionary, out_local: Vector3
 	var base_p: Vector3 = hit.get("p", Vector3.ZERO) as Vector3
 	if not base_p.is_finite():
 		return []
-	if fid == "voidsworn":
+	if fid == "sunward":
 		var offsets := sunward_rcs_bore_offsets(out_local, hull_len)
 		var fallback: Array[Vector3] = []
 		for off in offsets:
@@ -3713,7 +3714,7 @@ static func rcs_bore_origins(fac_id: String, hit: Dictionary, out_local: Vector3
 
 static func sunward_rcs_bore_origins(hit: Dictionary, out_local: Vector3, hull_len: float,
 		allow_legacy_fallback := true) -> Array[Vector3]:
-	return rcs_bore_origins("voidsworn", hit, out_local, hull_len, allow_legacy_fallback)
+	return rcs_bore_origins("sunward", hit, out_local, hull_len, allow_legacy_fallback)
 
 
 # Issue 3140: paired physical RCS bore {p, d} resolver across all 6 factions. Preserves per-bore modeled splayed axes
@@ -3729,7 +3730,7 @@ static func rcs_bore_samples(fac_id: String, hit: Dictionary, out_local: Vector3
 		return []
 	var fid := fac_id.to_lower()
 	var raw_mdirs: Variant = hit.get("mouth_dirs")
-	var use_per_bore := (fid != "deathless") and (raw_mdirs is Array) and (raw_mdirs as Array).size() == origins.size()
+	var use_per_bore := (fid != "eclipse") and (raw_mdirs is Array) and (raw_mdirs as Array).size() == origins.size()
 	var samples: Array[Dictionary] = []
 	for bi in origins.size():
 		var bd := base_d
@@ -3768,7 +3769,7 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 		life = 0.16 * float(prof.get("life", 1.0))
 	var authored_gas := 0.0
 	var bore_count := 1
-	if fid == "voidsworn":
+	if fid == "sunward":
 		# Compact high-pressure single-bore compressed-gas jet; Sunward blocks emit two real jets at physical twin bore origins.
 		jet_len = minf(jet_len, maxf(hull_len * 0.125, 1.15))
 		w_root = jet_len * 0.14
@@ -3776,7 +3777,7 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 		alpha = minf(0.74 * k + esc * 0.10, 0.90)
 		authored_gas = 1.0
 		bore_count = bore_count_override if bore_count_override > 0 else 2
-	elif fid == "hegemony":
+	elif fid == "meridian":
 		# Meridian Directorate: crisp precision twin-port compressed-gas clusters from modeled rectangular ports.
 		jet_len = minf(jet_len, maxf(hull_len * 0.135, 1.25))
 		w_root = jet_len * 0.14
@@ -3784,7 +3785,7 @@ static func rcs_jet_spec(fac_id: String, hull_len: float, strength: float, activ
 		alpha = minf(0.76 * k + esc * 0.10, 0.92)
 		authored_gas = 1.0
 		bore_count = bore_count_override if bore_count_override > 0 else 2
-	elif fid == "corsair":
+	elif fid == "hullbreakers":
 		# Ashfall Hullbreakers: coarse industrial 4-port splayed mini-bell clusters with punchier width.
 		bore_count = bore_count_override if bore_count_override > 0 else 4
 		var w_scale := 0.78 if bore_count >= 4 else 1.0
@@ -3852,7 +3853,7 @@ func _puff(aim: Vector3, dir: Vector3, k := 1.0, out := Vector3.ZERO) -> void:
 	var a = _attach_hull()
 	var allow_fallback: bool = (a == null) or not bool(a.rcs_mouths_authored)
 	var emit_dir := dir.normalized() if dir.length() > 1e-5 else Vector3(0.0, 0.0, 1.0)
-	if fac == "voidsworn" or hit.has("mouths") or hit.has("mouth_dir") or not allow_fallback:
+	if fac == "sunward" or hit.has("mouths") or hit.has("mouth_dir") or not allow_fallback:
 		emit_dir = rcs_emit_dir(hit, emit_dir, allow_fallback)
 		if emit_dir == Vector3.ZERO:
 			return

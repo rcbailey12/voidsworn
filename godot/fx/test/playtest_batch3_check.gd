@@ -34,11 +34,11 @@ func _run() -> void:
 	mesh.mesh = am
 	mesh.material_override = StandardMaterial3D.new()
 	body.add_child(mesh)
-	fx.add_ship("test", body, {"faction": "hegemony", "cls": "Cruiser", "size": 0.8, "meshes": [mesh]})
+	fx.add_ship("test", body, {"faction": "meridian", "cls": "Cruiser", "size": 0.8, "meshes": [mesh]})
 	var ship = fx.ship("test")
 	# This test exercises live damage and exhaust, without scheduling death cuts.
 	fx._later.clear()
-	for faction in ["hegemony", "corsair", "chorus", "ithar", "deathless"]:
+	for faction in ["meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
 		for hp in [90.0, 70.0, 50.0, 30.0, 10.0]:
 			for weapon in ["lance", "ion", "macro", "plasma", "flak", "spine", "gauss", "torp", "rockets", "ram", "board"]:
 				var marks := BREACH.marks_for(ship.hull, weapon, 4, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 73.0, faction, 1.6, 1.0 - hp / 100.0)

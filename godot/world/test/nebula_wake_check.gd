@@ -23,7 +23,7 @@ func check(ok: bool, why: String) -> void:
 func _living(quality: String, wake: bool):
 	var api = API.new()
 	check(api.load_rules() == "", "rules load")
-	api.new_battle_scenario({"seed": 4103, "sector": 1, "admiral": "vex", "fleet": ["warden"], "fac": "ithar", "obj": "rout",
+	api.new_battle_scenario({"seed": 4103, "sector": 1, "admiral": "vex", "fleet": ["warden"], "fac": "glasswrights", "obj": "rout",
 		"shape": "open", "map": "storm", "dep": "line", "kind": "battle"}, 4103)
 	api.R.B.terrain = api.R.genTerrain("storm", "open", {"cond": {"terr": "neb"}})
 	api.R.B.map = api.R.TERRAIN_META.duplicate(true)

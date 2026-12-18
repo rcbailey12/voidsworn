@@ -157,7 +157,7 @@ func _check_hulk_and_tell(fx: FX) -> void:
 	fx.now = born + 30.0
 	fx.step(0.0)
 	var middle: float = vent_mat.get_shader_parameter("density")
-	var smoke_share := PLUME.LOOK.smoke("voidsworn")
+	var smoke_share := PLUME.LOOK.smoke("sunward")
 	_check(middle < PLUME.HULK_DENSITY * smoke_share and middle > PLUME.HULK_WISP_DENSITY * smoke_share,
 		"R458: the settled hulk is still thinning at 30 seconds")
 	fx.now = born + 59.95

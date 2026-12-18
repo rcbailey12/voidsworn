@@ -97,7 +97,7 @@ func _box_ship(fx, world: Node3D, id: String, cls: String, joints := []) -> Vari
 		holder.set_meta("voidsworn_destruct", {"version": 1, "seams": seams, "interior_materials": [], "machines": []})
 	mi.mesh = box
 	holder.add_child(mi)
-	fx.add_ship(id, holder, {"faction": "voidsworn", "cls": cls, "size": 1.0, "cut_on_arrival": false})
+	fx.add_ship(id, holder, {"faction": "sunward", "cls": cls, "size": 1.0, "cut_on_arrival": false})
 	return fx.ship(id)
 
 
@@ -273,7 +273,7 @@ func _kill(story: bool, quality: String) -> Dictionary:
 	fx.manual = true
 	fx.setup({"quality": quality, "camera": null, "shake": 0.0, "death_story": "strain" if story else "off"})
 	check(fx.death_story == story, "the switch reads %s" % story)
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	var s = fx.ship("a16")
 	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	var t_wait := Time.get_ticks_msec()

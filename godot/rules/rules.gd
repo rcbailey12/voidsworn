@@ -89,7 +89,7 @@ func pp(u) -> String: return "p" if u["side"] == "player" else "e"
 # Eclipse has no green anywhere (Ryan, Nov 21; issue 1641): battle.js eclCol. Eclipse violet is the sRGB form of
 # fx/faction_looks.json deathless.weapon (linear 0.72, 0.55, 1.0); every other faction keeps the green.
 const ECL_VIOLET := "#ddc4ff"
-func eclCol(u) -> String: return ECL_VIOLET if u != null and String(u.get("fac", "")) == "deathless" else "#7dff9b"
+func eclCol(u) -> String: return ECL_VIOLET if u != null and String(u.get("fac", "")) == "eclipse" else "#7dff9b"
 # issue 1649 (R404): Fold skip. The next weapon attack on a folded ship misses outright, rolled first so the dice stay in step.
 func foldMiss(t, shots: Array) -> bool:
 	if t == null or not jt(t.get("fold")) or jt(t.get("dead")): return false
@@ -473,7 +473,7 @@ func hexLine(a, b) -> Array:
 		i += 1
 	return out
 func capName(fac) -> String:
-	var C = CAPTAINS.get(fac) if CAPTAINS.has(fac) else CAPTAINS["voidsworn"]
+	var C = CAPTAINS.get(fac) if CAPTAINS.has(fac) else CAPTAINS["sunward"]
 	var used = {}
 	if RUN != null and RUN.get("fleet") != null:
 		for s in RUN["fleet"]:
@@ -492,20 +492,20 @@ func factionOfTpl(tpl) -> String:
 	for f in FACTIONS.keys():
 		var F2 = FACTIONS[f]
 		if (F2.get("roster") if F2.get("roster") != null else []).has(tpl) or F2.get("boss") == tpl: return f
-	return "voidsworn"
+	return "sunward"
 func shipName(fac) -> String:
 	var used = {}
 	if RUN != null:
 		for s in RUN["fleet"]: used[s["name"]] = true
 	var base: Array
-	if not jt(fac) or fac == "voidsworn": base = SHIP_NAMES
+	if not jt(fac) or fac == "sunward": base = SHIP_NAMES
 	else: base = (FNAMES.get(fac) if FNAMES.has(fac) else []) + (MORE_SHIP_NAMES.get(fac) if MORE_SHIP_NAMES.has(fac) else [])   # FNAMES: the browser's ui3d.js table, exported
 	var pool = []
 	for n in (base if base.size() > 0 else SHIP_NAMES):
 		if not used.has(n): pool.append(n)
 	return pick(pool if pool.size() > 0 else SHIP_NAMES)
 func newCaptain(vet, fac, ship: Dictionary) -> Dictionary:
-	var faction := str(fac) if jt(fac) else "voidsworn"
+	var faction := str(fac) if jt(fac) else "sunward"
 	var name := capName(fac)
 	var c := CaptainData.make("captain:" + str(ship["uid"]), faction, name, RANK_XP[CaptainData.VET_RANK] if jt(vet) else 0, CaptainData.VET_RANK if jt(vet) else 0)
 	if jt(vet):
@@ -807,7 +807,7 @@ func rollBattleEvent(cfg, force = null): # campaign3d.js rolls this after startB
 	if not jt(force) and rnd() > 0.45: return null
 	return {"k": force if (jt(force) and BEVENTS.has(force)) else pick(_sorted_keys(BEVENTS)), "warnR": 2, "r": ri(3, 4)}
 func cheapHull(fac) -> Variant:
-	var F = FACTIONS[fac] if FACTIONS.has(fac) else FACTIONS["voidsworn"]
+	var F = FACTIONS[fac] if FACTIONS.has(fac) else FACTIONS["sunward"]
 	var l = []
 	for id in F["roster"]:
 		if HULLS.has(id) and not jt(HULLS[id].get("boss")) and HULLS[id].get("ab") != "launch": l.append(id)
@@ -858,7 +858,7 @@ func eventTick() -> void:
 		if h == null:
 			logm("The reinforcements could not find a clear lane and turn back.", "x"); return
 		if side == "enemy" and jt(B.get("hunter")): hunterSig("reinforce")   # R42: a Hegemony Hunter's reinforcements
-		var fac = B["cfg"]["fac"] if side == "enemy" else (RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "voidsworn")
+		var fac = B["cfg"]["fac"] if side == "enemy" else (RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "sunward")
 		var s = B["sector"] if jt(B.get("sector")) else 1
 		var u = makeUnit(side, cheapHull(fac), {"scale": (1.0 + 0.12 * (s - 1)) if side == "enemy" else 1, "dmg": (1.0 + 0.08 * (s - 1)) if side == "enemy" else 1, "fac": fac})
 		u["q"] = h.q; u["r"] = h.r; u["facing"] = 0 if side == "player" else 3; u["reinf"] = true
@@ -1641,7 +1641,7 @@ func makeUnit(side, tpl, opts: Dictionary = {}) -> Dictionary:
 			"aim": 6 if jt(opts.get("elite")) else 0, "crit": 5 if jt(opts.get("elite")) else 0, "dmg": opts["dmg"] if jt(opts.get("dmg")) else 1, "fx": fx, "hangar": z0(t.get("hangar")),
 			"hullRegen": JSM.jsround(float(z0(t.get("regen"))) * sc), "weapons": nameWeapons(t.get("fac"), ws)}
 	var ship = opts.get("ship")
-	var ufac: String = t["fac"] if jt(t.get("fac")) else (opts["fac"] if jt(opts.get("fac")) else "voidsworn")
+	var ufac: String = t["fac"] if jt(t.get("fac")) else (opts["fac"] if jt(opts.get("fac")) else "sunward")
 	var u = {"id": "" if jt(opts.get("preview")) else new_id(), "side": side, "tpl": tpl, "t": t, "name": ship["name"] if jt(ship) else (opts["name"] if jt(opts.get("name")) else t["n"]), "cls": t.get("cls"),
 		"fac": ufac, "size": t["size"], "q": 0, "r": 0, "facing": 0 if side == "player" else 3,
 		"hp": min(ship["hp"], s["maxHp"]) if jt(ship) else s["maxHp"], "maxHp": s["maxHp"], "shMax": s["shMax"], "regen": s["regen"],
@@ -1981,7 +1981,7 @@ func effArch(arch, fac):
 	return enemy_archetype(arch, fac, FACTIONS, HULLS)
 
 static func enemy_archetype(arch, fac, factions: Dictionary, hulls: Dictionary) -> Variant:
-	if arch == "swarm" and fac == "ithar": return "heavy"
+	if arch == "swarm" and fac == "glasswrights": return "heavy"
 	if arch == "carrier":
 		var F = factions.get(fac); var any = false
 		if F != null:
@@ -2121,7 +2121,7 @@ func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked
 			break
 		var wts = []
 		for x in opts:
-			if arch == "heavy" or fac == "ithar": wts.append(JSM.pow(x.cp, 1.6))
+			if arch == "heavy" or fac == "glasswrights": wts.append(JSM.pow(x.cp, 1.6))
 			else: wts.append((1.1 if x.cp == 1 else min(2.0, budget / (x.cp * 2.0)) + 0.35) * (RAMP.light[s] if (x.cp <= 2 and arch != "swarm") else 1.0))
 		var tot = 0.0
 		for w in wts: tot += w
@@ -2132,7 +2132,7 @@ func genEnemyFleet(fac, s, col, kind, arch, mod, teaching: bool = false, blocked
 				ch = opts[i]; break
 		list.append({"tpl": ch.id}); budget -= ch.cp
 	# Raised CP prices must still leave a contact on a low-budget encounter.
-	if list.is_empty() and fac == "ithar": list.append({"tpl": "i_wisp"})
+	if list.is_empty() and fac == "glasswrights": list.append({"tpl": "i_wisp"})
 	return list
 
 func escortsBreak() -> void:
@@ -2765,7 +2765,7 @@ func undoMove(u) -> bool:
 	emit({"t": "undo", "unit": u["id"], "q": int(u["q"]), "r": int(u["r"]), "f": int(u["facing"]), "active": B.get("activeUnit") != null})
 	hook("undo", u); return true
 # ======================= B3 faction identity, travelling torpedoes, B4 Hunter, verbs, wing doctrines, v54 doctrines =======================
-func canFade(u) -> bool: return u["fac"] == "ithar"
+func canFade(u) -> bool: return u["fac"] == "glasswrights"
 func treeFullFade(u) -> bool: return treeSkill("splitThree") != null and u != null and u["side"] == "player" and not jt(u.get("isSq")) and not jt(u.get("dead")) and cmdActive(u["side"], "surge")   # Vell T2b
 func postFireMp(u): return min(u["mp"], z0(u.get("postMp"))) if jt(u.get("postFire")) else u["mp"]
 func fstat(fac, k, n = null) -> void: # telemetry counters in B.fstat (never read by rules, but part of the battle state)
@@ -2779,7 +2779,7 @@ func setupFactionRules() -> void:
 	for side in ["player", "enemy"]:
 		var heg = []
 		for u in B["units"]:
-			if u["side"] == side and not jt(u.get("isSq")) and not jt(u.get("transport")) and u["fac"] == "hegemony" and not jt(u.get("ripped")): heg.append(u)   # R78 Q9: a captured hull with its links ripped out answers no Registry net
+			if u["side"] == side and not jt(u.get("isSq")) and not jt(u.get("transport")) and u["fac"] == "meridian" and not jt(u.get("ripped")): heg.append(u)   # R78 Q9: a captured hull with its links ripped out answers no Registry net
 		if heg.size() > 0:
 			var a = null
 			for u in heg:
@@ -2797,7 +2797,7 @@ func setupFactionRules() -> void:
 			a["anchor"] = true
 		var dl = 0
 		for u in B["units"]:
-			if u["side"] == side and not jt(u.get("isSq")) and u["fac"] == "deathless" and not jt(u.get("ripped")) and jt(u.get("t")) and jt(u["t"].get("reanimate")): dl += 1
+			if u["side"] == side and not jt(u.get("isSq")) and u["fac"] == "eclipse" and not jt(u.get("ripped")) and jt(u.get("t")) and jt(u["t"].get("reanimate")): dl += 1
 		B["legion"][side]["max"] = 2 if dl >= 6 else (1 if dl >= 1 else 0)
 	if B.get("tree") != null and B["tree"].size() > 0 and (treeSkill("wideNet") != null or treeSkill("livingRelay") != null):
 		var sr = B["syncR"].duplicate() if B.get("syncR") is Dictionary else {}
@@ -2818,7 +2818,7 @@ func syncAnchor(side):
 func syncR(side): return B["syncR"][side] if (B != null and B.get("syncR") != null and jt(B["syncR"].get(side))) else TB.SYNC_R
 func syncDmg(side): return B["syncDmg"][side] if (B != null and B.get("syncDmg") != null and jt(B["syncDmg"].get(side))) else TB.SYNC_DMG
 func inSync(u) -> bool:
-	if u == null or jt(u.get("isSq")) or u.get("fac") != "hegemony" or jt(u.get("dead")) or jt(u.get("ripped")): return false
+	if u == null or jt(u.get("isSq")) or u.get("fac") != "meridian" or jt(u.get("dead")) or jt(u.get("ripped")): return false
 	if u["side"] == "player" and B["round"] == 1 and jt(B.get("cfg", {}).get("storyMods", {}).get("syncDown")): return false
 	var a = syncAnchor(u["side"])
 	if a != null and hdist(u, a) <= syncR(u["side"]): return true
@@ -2830,7 +2830,7 @@ func inSync(u) -> bool:
 func m3Relay(a) -> Variant:
 	var best = null; var bd = -1
 	for x in B["units"]:
-		if x["side"] != "player" or is_same(x, a) or jt(x.get("dead")) or jt(x.get("isSq")) or x.get("fac") != "hegemony" or jt(x.get("ripped")): continue
+		if x["side"] != "player" or is_same(x, a) or jt(x.get("dead")) or jt(x.get("isSq")) or x.get("fac") != "meridian" or jt(x.get("ripped")): continue
 		var d = hdist(x, a)
 		if d <= syncR("player") and d > bd: bd = d; best = x
 	return best
@@ -2854,7 +2854,7 @@ func syncLose(t) -> void:
 	if it != null and t["side"] == "player" and B.get("tr") != null and not jt(B["tr"].get("ironTempoUsed")):
 		var cands = []
 		for u in alive("player"):
-			if not is_same(u, t) and not jt(u.get("isSq")) and not jt(u.get("dead")) and not jt(u.get("ripped")) and u["fac"] == "hegemony": cands.append(u)
+			if not is_same(u, t) and not jt(u.get("isSq")) and not jt(u.get("dead")) and not jt(u.get("ripped")) and u["fac"] == "meridian": cands.append(u)
 		JSM.ssort(cands, func(a, b):
 			var d = b["maxHp"] - a["maxHp"]
 			if d != 0: return d
@@ -2863,22 +2863,22 @@ func syncLose(t) -> void:
 			B["tr"]["ironTempoUsed"] = 1; t["anchor"] = false; cands[0]["anchor"] = true; treeFx(cands[0], "ironTempo", "the line finds a new hub"); return
 	B["syncLost"][t["side"]] = true; t["anchor"] = false
 	for u in B["units"]:
-		if u["side"] == t["side"] and not jt(u.get("dead")) and not jt(u.get("isSq")) and u["fac"] == "hegemony":
+		if u["side"] == t["side"] and not jt(u.get("dead")) and not jt(u.get("isSq")) and u["fac"] == "meridian":
 			logm(String(t["name"]) + " is lost: the " + ("fleet" if t["side"] == "player" else "enemy line") + " loses its synchronized fire.", pe(t)); break
 func syncPull(u, v) -> float:
-	if u == null or jt(u.get("isSq")) or u.get("fac") != "hegemony" or jt(u.get("anchor")): return 0.0
+	if u == null or jt(u.get("isSq")) or u.get("fac") != "meridian" or jt(u.get("anchor")): return 0.0
 	var a = syncAnchor(u["side"])
 	if a == null: return 0.0
 	return max(0, hdist(v, a) - syncR(u["side"]))
 func ithChargeTurn(u) -> void:
-	if u["fac"] != "ithar" or not (u["shMax"] > 0) or jt(u.get("isSq")): return
+	if u["fac"] != "glasswrights" or not (u["shMax"] > 0) or jt(u.get("isSq")): return
 	var hit = u["shHit"] if u.get("shHit") != null else [0, 0, 0, 0]
 	u["shHit"] = [0, 0, 0, 0]
 	if z0(u["st"].get("shieldOff")) > 0 or jt(u.get("regenLock")) or hit.any(func(n): return jt(n)): return
 	var add: float = u["shMax"] - float(z0(u.get("shp")))
 	if add > 0:
 		u["shp"] = u["shMax"]
-		fstat("ithar", "charge", add)
+		fstat("glasswrights", "charge", add)
 		syncShields(u)
 func chorusFeed(t, by) -> void:
 	if B == null or t == null or jt(t.get("isSq")): return
@@ -2912,7 +2912,7 @@ func chorusBiteEst(u, t, hull) -> float:
 	if u != null and t != null and u["fac"] == "chorus" and not jt(u.get("isSq")) and hdist(u, t) <= 2: return JSM.jsround(hull * TB.CHORUS_BITE)
 	return 0.0
 func legionCan(t) -> bool:
-	if B == null or B.get("legion") == null or jt(t.get("isSq")) or t.get("fac") != "deathless" or jt(t.get("ripped")) or not jt(t.get("t")) or not jt(t["t"].get("reanimate")) or jt(t.get("reanimated")) or jt(t.get("pyre")) or jt(t.get("boss")) or jt(t.get("pflag")) or jt(t.get("flagship")) or jt(t.get("transport")): return false
+	if B == null or B.get("legion") == null or jt(t.get("isSq")) or t.get("fac") != "eclipse" or jt(t.get("ripped")) or not jt(t.get("t")) or not jt(t["t"].get("reanimate")) or jt(t.get("reanimated")) or jt(t.get("pyre")) or jt(t.get("boss")) or jt(t.get("pflag")) or jt(t.get("flagship")) or jt(t.get("transport")): return false
 	var L = B["legion"].get(t["side"])
 	return L != null and L["used"] < L["max"]
 func legionRiseHex(u):
@@ -2936,7 +2936,7 @@ func legionRise(u, quiet = false) -> bool:
 	if jt(u.get("sec")):
 		for k in u["sec"].keys():
 			repairSection(u, k, TB.LEGION_HP); u["sec"][k]["hp"] = max(1, JSM.jsround(u["sec"][k]["max"] * TB.LEGION_HP))
-	u["risen"] = B["round"]; fstat("deathless", "revive")
+	u["risen"] = B["round"]; fstat("eclipse", "revive")
 	emit({"t": "risen", "unit": u["id"], "q": int(u["q"]), "r": int(u["r"])})
 	if not quiet:
 		logm(String(u["name"]) + " reassembles from its wreck with " + ns(u["hp"]) + " hull. It cannot fire this round.", pp(u)); flt(u, "Reassembled", eclCol(u), -30)
@@ -3010,7 +3010,7 @@ func applyHunter(N) -> void: # battle.js applyHunter (R42 and R49: traits, facti
 		var sct = B["sector"] if jt(B.get("sector")) else 1
 		var x = makeUnit("enemy", cheapHull(fl["fac"]), {"scale": 1.0 + 0.12 * (sct - 1), "dmg": 1.0 + 0.08 * (sct - 1), "fac": fl["fac"]})
 		x["q"] = hx.q; x["r"] = hx.r; x["facing"] = 3; B["units"].append(x); es.append(x)
-	if fl["fac"] == "hegemony":
+	if fl["fac"] == "meridian":
 		for u in es: u["anchor"] = false
 		fl["anchor"] = true
 	if jt(beh.get("line")): # R42 Hegemony artillery line
@@ -3298,7 +3298,7 @@ func screenTorps(t, shots: Array, res, mult = null) -> void:
 		res["pd"] = z0(res.get("pd")) + shot; flt(t, ns(shot) + " torpedo" + ("es" if shot > 1 else "") + " shot down by wings", "#bfe3ff", 30)
 func braceCover(u) -> Array:
 	var wall = jt(g(u.get("fx"), "wallBrace"))
-	if u["fac"] != "voidsworn" and not wall: return []
+	if u["fac"] != "sunward" and not wall: return []
 	var near = []
 	for x in B["units"]:
 		if not jt(x.get("dead")) and not is_same(x, u) and x["side"] == u["side"] and not jt(x.get("isSq")) and hdist(x, u) == 1 and (wall or x["facing"] == u["facing"]): near.append(x)
@@ -4049,7 +4049,7 @@ func _spend_shield(t, quad: int, damage: float) -> void:
 func shieldDrained(t, before, quad = 0, mark: int = -1) -> void:   # mark: skip when this unit's break was already sent since it (a section loss inside applyHit)
 	if t == null or jt(t.get("isSq")) or not (float(z0(t.get("shMax"))) > 0): return
 	var p := float(z0(t.get("shp")))
-	if p < float(before) and t.get("fac") == "ithar":
+	if p < float(before) and t.get("fac") == "glasswrights":
 		_mark_shield_strike(t, int(quad) if quad != null else 0)
 	if p > 0 and p < 1: t["shp"] = 0; syncShields(t)   # the site already synced; only a clamp changes the sides
 	if float(before) > 0 and float(t["shp"]) <= 0 and not jt(t.get("dead")) and not (mark >= 0 and _shDownSince(t["id"], mark)):
@@ -4076,7 +4076,7 @@ func _combat_source(att, w: Dictionary, hazard := "") -> Dictionary:
 
 func _combat_hull(t: Dictionary, damage: float, origin: Dictionary) -> Dictionary:
 	var hull := clampf(damage, 0.0, maxf(0.0, float(t["hp"])))
-	if hull > 0 and t.get("fac") == "ithar" and not jt(t.get("isSq")):
+	if hull > 0 and t.get("fac") == "glasswrights" and not jt(t.get("isSq")):
 		_mark_shield_strike(t, 0)
 	t["hp"] = t["hp"] - damage
 	return CombatRecords.hit(B, origin, t, 0.0, hull)
@@ -4113,7 +4113,7 @@ func applyHit(att, w, t, dmg: float, quad: int, combat_origin: Dictionary = {}) 
 	var locks_regen := false
 	if not jt(t.get("isSq")):
 		_mark_shield_strike(t, quad)
-		if jt(w.get("ion")) and att != null and att.get("fac") == "hegemony" and t["shMax"] > 0:
+		if jt(w.get("ion")) and att != null and att.get("fac") == "meridian" and t["shMax"] > 0:
 			t["regenLock"] = 1   # v54 doctrine (decided): Hegemony ion stops the pool's regen for a turn
 			locks_regen = true
 	var shieldable: float = dmg * (1.0 - pierce); var through: float = dmg - shieldable
@@ -5003,7 +5003,7 @@ func ramUnit(u) -> bool:
 		shield_applied = maxf(0.0, shR - float(t["shp"]))
 		ramEv["sh"] = t["sh"].duplicate()   # the scene's shield readout after the ram (played after this step returns)
 		shieldDrained(t, shR, qd)
-	if t["fac"] == "ithar" and e.dmg > 0: _mark_shield_strike(t, qd)
+	if t["fac"] == "glasswrights" and e.dmg > 0: _mark_shield_strike(t, qd)
 	var ram := {"id": "ram", "n": "Ram"}
 	var ram_hit := CombatRecords.hit(B, _combat_source(u, ram), t, shield_applied, clampf(e.dmg, 0.0, maxf(0.0, float(t["hp"]))))
 	t["hp"] = t["hp"] - e.dmg; u["dealt"] = u["dealt"] + e.dmg; damageSection(t, e.sec, e.dmg, u)
@@ -5194,7 +5194,7 @@ func killUnit(t, by, defer_tail: bool = false, fatal: Dictionary = {}, pd_craft 
 	if t["side"] == "player" and not jt(t.get("isSq")) and jt(runFx().get("revive")) and not jt(B.get("reviveUsed")):
 		B["reviveUsed"] = true; t["hp"] = JSM.jsround(t["maxHp"] * 0.25); flt(t, "Restarts", "#7dff9b", -30); logm("Second ignition. " + String(t["name"]) + " restarts at 25% hull.", "s"); return
 	var legion = legionCan(t)
-	if not legion and jt(t.get("reanimate")) and not jt(t.get("reanimated")) and not jt(t.get("pyre")) and not (t.get("fac") == "deathless" and jt(t.get("t")) and jt(t["t"].get("reanimate"))) and rnd() < 0.35:
+	if not legion and jt(t.get("reanimate")) and not jt(t.get("reanimated")) and not jt(t.get("pyre")) and not (t.get("fac") == "eclipse" and jt(t.get("t")) and jt(t["t"].get("reanimate"))) and rnd() < 0.35:
 		t["reanimated"] = true; t["hp"] = JSM.jsround(t["maxHp"] * 0.3); flt(t, "Rebuilding", eclCol(t), -30); logm(String(t["name"]) + " reassembles itself from the wreckage.", "e"); return
 	if t != null and by != null and not jt(t.get("killedBy")):
 		if jt(by.get("isSq")):
@@ -5797,11 +5797,11 @@ func cmdDesc(c, tier, fac) -> String:
 		"barrage": return "Every ship fires a free extra volley right now at the best target in range" + ((", with +" + pct.call(v) + " damage") if jt(v) else "") + ". Its normal shots this round still happen."
 		"hunt":
 			var damage := "Every ship deals +%s damage for the rest of this round." % pct.call(v)
-			if fac == "deathless": return damage + " Any ships carrying torpedoes reload them at once."
-			if fac == "hegemony": return damage
+			if fac == "eclipse": return damage + " Any ships carrying torpedoes reload them at once."
+			if fac == "meridian": return damage
 			return "Torpedoes reload at once and every ship deals +%s damage for the rest of this round." % pct.call(v)
 		"scramble": return "Every " + car + " launches " + ("two extra wings" if tier >= 2 else "an extra wing") + " right now if there is room nearby, even past its hangar limit. Then every " + sq + " you have makes a bonus attack immediately, with +" + pct.call(v) + " damage."
-		"iron": return ("Your ships take " + pct.call(v + 0.1) + " less hull damage for the rest of this round.") if (fac == "chorus" or fac == "deathless") else ("All shields refill and your ships take " + pct.call(v) + " less hull damage for the rest of this round.")
+		"iron": return ("Your ships take " + pct.call(v + 0.1) + " less hull damage for the rest of this round.") if (fac == "chorus" or fac == "eclipse") else ("All shields refill and your ships take " + pct.call(v) + " less hull damage for the rest of this round.")
 		"restore": return "Every ship repairs " + pct.call(v) + " of its hull right now."
 		"surge": return "Every ship gains +" + ns(v) + " movement and " + ("+2 turns" if tier >= 2 else "+1 turn") + " this round, and enemy fire loses 20 accuracy against you."
 	return String(c.get("d")) if jt(c.get("d")) else ""
@@ -7058,7 +7058,7 @@ func useCommand(side) -> bool:
 		for xS in alive(side):
 			if jt(xS.get("pflag")): flt(xS, "Second call", "#f0b35a", -40); break
 	if jt(B.get("usage")) and side == "player": B["usage"]["cmd"] = B["usage"]["cmd"] + 1
-	logm("Admiral's Command" + ((" at power " + ns(tier + 1) + " of 3") if jt(tier) else "") + ": " + String(c["n"]) + ". " + cmdDesc(c, tier, RUN["fac"] if (RUN != null and jt(RUN.get("fac"))) else "voidsworn"), "p" if side == "player" else "e")
+	logm("Admiral's Command" + ((" at power " + ns(tier + 1) + " of 3") if jt(tier) else "") + ": " + String(c["n"]) + ". " + cmdDesc(c, tier, RUN["fac"] if (RUN != null and jt(RUN.get("fac"))) else "sunward"), "p" if side == "player" else "e")
 	if rk != "": logm("Rider: " + riderLine(c), "p")   # issue 1651
 	emit({"t": "command", "side": side, "id": c["id"], "tier": tier, "unit": null})
 	var ok = runCommand(side, c, tier); hook("command " + side); return ok
@@ -9344,7 +9344,7 @@ func aiUnit(u) -> void:
 			if not is_same(x, u) and not is_same(x, flE) and not jt(x.get("transport")): escO.append(x)
 		for x in escO:
 			if hdist(x, flE) <= 3: escIn += 1
-	var prof = hunterProf(u, FACTION_AI[u["fac"]] if jt(FACTION_AI.get(u["fac"])) else FACTION_AI["voidsworn"])
+	var prof = hunterProf(u, FACTION_AI[u["fac"]] if jt(FACTION_AI.get(u["fac"])) else FACTION_AI["sunward"])
 	var tw: float = 0.0
 	# Issue 4049 Package 3A: in rounds 1 and 2 a boss presses forward (less weight on threat, a pull toward your fleet)
 	var pkg3a_push: bool = jt(u.get("boss")) and int(B["round"]) <= 2

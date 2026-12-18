@@ -57,8 +57,8 @@ assert.ok(batch.events.every(e => !('escapes' in e) && !('compound' in e)), 'run
 
 const text = report({ battles: [], events: batch.events, campaignEvents: batch.events.length });
 assert.ok(text.includes('## Run telemetry (progression step 11)'));
-assert.ok(text.includes('| vaelen | ithar | 3 | 3 | 0 | 8.00 | 11.33 |'), 'the report prints median XP per run per line');
-assert.ok(text.includes('| aelith | ithar | 3 | 0 | 3 | 2.00 | 2.83 |'));
+assert.ok(text.includes('| vaelen | glasswrights | 3 | 3 | 0 | 8.00 | 11.33 |'), 'the report prints median XP per run per line');
+assert.ok(text.includes('| aelith | glasswrights | 3 | 0 | 3 | 2.00 | 2.83 |'));
 assert.ok(text.includes('These are read from the #122 counters; this report keeps no Nemesis counter of its own.'));
 
 // #122 owns the Nemesis counters; the report reads them from run_end and does not rebuild them

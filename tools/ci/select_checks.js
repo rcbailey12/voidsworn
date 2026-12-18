@@ -51,6 +51,7 @@ const A16_INPUTS = [
   'godot/fx/',
   'godot/render/hull_table.gd',
   'godot/rules/data/tables.json',
+  'godot/rules/data/faction_ids.json',   // R590: gamedata.py maps the tables' faction ids back to asset stems
   'godot/tools/ci/craft_glb.gd',
   'godot/tools/ci/check_guard.gd',
   'godot/tools/ci/world_root.gd',
@@ -331,7 +332,7 @@ const ROW_GROUPS = [
   opusGroup('CI fixtures', ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests', 'auto_pr_body_tests',
     'run_all_checks_live_tests', 'prepush_check_tests'], ['contrib/opus/tools/', 'tools/pc/', 'godot/tools/ci/', ...A16_HASHED_INPUTS,
     'tools/recipe/sheet_fixture_hash.py', 'godot/fx/test/fixtures/', 'godot/rules/data/tables.json',
-    'docs/ci/', 'contrib/opus/workflows/', 'contrib/codex/workflows/', 'contrib/codex/issue-2179/', '.claude/hooks/',
+    'godot/rules/data/faction_ids.json', 'docs/ci/', 'contrib/opus/workflows/', 'contrib/codex/workflows/', 'contrib/codex/issue-2179/', '.claude/hooks/',
     '.gitattributes']),
   opusGroup('ship manifests', ['build_manifest_tests'], ['docs/ship_pipeline/build_sheets/',
     'docs/ship_pipeline/part_libraries/', 'tools/blender/', 'contrib/opus/tools/fixtures/build_manifest_mismatch/',

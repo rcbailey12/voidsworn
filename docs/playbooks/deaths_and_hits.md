@@ -352,7 +352,8 @@ surfaces and the hit contacts (Ryan, Dec 3 17:27 and 17:29 UTC). Hit and death j
 Faction deaths (R367, Ryan, Nov 20 2026, "Full faction deaths"; issue 1399): every metal faction gets its own colours and break
 as written above, replacing the shared orange fire; Glasswrights and Eclipse first, then Sunward Crusade, Hegemony and the
 Hullbreakers. A faction's death lives in faction_looks.json ("death": style, fire, fire_mid, prism, smoke, spark, light,
-rim), the same file its ships, engines, shields and damage read, and applies to every hull of that faction, old and new,
+rim; keyed by the faction stem such as `deathless`, R590, which faction_look.gd maps from the game id), the same file its
+ships, engines, shields and damage read, and applies to every hull of that faction, old and new,
 player and enemy, on top of the shared timing and the one-crack strained death above. A faction without a "death" entry
 keeps the shared orange fire. The Chorus rupture is the separate material recipe above. Built (issue 1399, round 1):
 - Glasswrights (shatter): the death's fire pictures keep their baked shape and take white light with a rainbow edge; no

@@ -39,7 +39,7 @@ func _check(ok: bool, msg: String) -> void:
 		print("  ok: " + msg)
 
 
-func _fresh_campaign(fac := "voidsworn", admiral := "vex", seed := 1652) -> CampaignScript:
+func _fresh_campaign(fac := "sunward", admiral := "vex", seed := 1652) -> CampaignScript:
 	var c := CampaignScript.new()
 	var err := c.load_tables()
 	_check(err == "", "campaign load_tables cleanly: " + err)
@@ -97,7 +97,7 @@ func _has_digit(s: String) -> bool:
 
 func _test_chain_1_tender_and_save_reload() -> void:
 	# Escort branch -> afterStops: 2 -> mid-chain save/reload -> arrives on stop 2 -> test all 3 payouts
-	var c := _fresh_campaign("voidsworn", "vex", 16521)
+	var c := _fresh_campaign("sunward", "vex", 16521)
 	var hp_before := 0.0
 	for sh in c.RUN["fleet"]:
 		hp_before += float(sh["hp"])
@@ -143,7 +143,7 @@ func _test_chain_1_tender_and_save_reload() -> void:
 	# Test all 3 payout branches of chain_tender_2
 	var base_snap: Dictionary = c2.RUN.duplicate(true)
 	for branch in [[0, "note"], [1, "crate"], [2, "logs"]]:
-		var cb := _fresh_campaign("voidsworn", "vex", 16522 + int(branch[0]))
+		var cb := _fresh_campaign("sunward", "vex", 16522 + int(branch[0]))
 		cb.RUN = base_snap.duplicate(true)
 		for sh in cb.RUN["fleet"]:
 			sh["hp"] = maxf(1.0, float(sh["hp"]) - 20.0)
@@ -162,7 +162,7 @@ func _test_chain_1_tender_and_save_reload() -> void:
 			_check(float(cb.RUN["credits"]) == cred0 + 40.0, "Chain 1B logs pays +40 credits + intel")
 
 	# Strip branch on chain_tender_1: immediate relic + hunterClock +1, no queue entry
-	var cs := _fresh_campaign("voidsworn", "vex", 16529)
+	var cs := _fresh_campaign("sunward", "vex", 16529)
 	var ns := _prep_event_node(cs, 0, "chain_tender_1")
 	cs.eventScreen(ns)
 	var clk0 := cs.hunterClockGet()
@@ -174,7 +174,7 @@ func _test_chain_1_tender_and_save_reload() -> void:
 
 func _test_chain_2_factor() -> void:
 	# Branch A: Small note (60 now -> 75 repayment + refit)
-	var cs := _fresh_campaign("voidsworn", "vex", 16531)
+	var cs := _fresh_campaign("sunward", "vex", 16531)
 	var cred0 := float(cs.RUN["credits"])
 	var n0 := _prep_event_node(cs, 0, "chain_factor_1")
 	cs.eventScreen(n0)
@@ -194,7 +194,7 @@ func _test_chain_2_factor() -> void:
 		"Factor 2 small-draw pay deducts 75 and grants 1 refit")
 
 	# Branch B: Large note (120 now -> 150 repayment OR blockade fight -> win -> chain_factor_3)
-	var cl := _fresh_campaign("voidsworn", "vex", 16532)
+	var cl := _fresh_campaign("sunward", "vex", 16532)
 	var lcred0 := float(cl.RUN["credits"])
 	var ln0 := _prep_event_node(cl, 0, "chain_factor_1")
 	cl.eventScreen(ln0)
@@ -207,7 +207,7 @@ func _test_chain_2_factor() -> void:
 
 	# Run the blockade: retreat must NOT enqueue chain_factor_3; winning MUST enqueue chain_factor_3
 	cl.ACT_eventChoice("2") # run blockade
-	_check(cl.page["kind"] == "battle" and cl.page["data"]["cfg"]["fac"] == "hegemony"
+	_check(cl.page["kind"] == "battle" and cl.page["data"]["cfg"]["fac"] == "meridian"
 		and cl.page["data"]["cfg"]["eventRelic"] == true,
 		"Factor 2 blockade starts elite hegemony battle")
 	cl.finishBattle("retreat")
@@ -234,7 +234,7 @@ func _test_chain_2_factor() -> void:
 		"Factor 3 broker deal grants +35 credits and +1 refit")
 
 	# Test Factor 2 salvage payoff branch (needs 1 relic)
-	var cr := _fresh_campaign("voidsworn", "vex", 16533)
+	var cr := _fresh_campaign("sunward", "vex", 16533)
 	cr.addRelic("compass")
 	var nr := _prep_event_node(cr, 2, "chain_factor_2")
 	cr.eventScreen(nr)
@@ -244,7 +244,7 @@ func _test_chain_2_factor() -> void:
 
 func _test_chain_3_chart() -> void:
 	# Buy path -> 1 stop -> push (elite fight with +80 winCred) & skim (+65, +15 XP)
-	var c := _fresh_campaign("voidsworn", "vex", 16541)
+	var c := _fresh_campaign("sunward", "vex", 16541)
 	var cred0 := float(c.RUN["credits"])
 	var n0 := _prep_event_node(c, 0, "chain_chart_1")
 	c.eventScreen(n0)
@@ -304,7 +304,7 @@ func _test_chain_4_vault() -> void:
 	var silent_cfg := {}
 	var alert_cfg := {}
 	for silenced in [true, false]:
-		var c := _fresh_campaign("voidsworn", "vex", 16550)
+		var c := _fresh_campaign("sunward", "vex", 16550)
 		var n0 := _prep_event_node(c, 0, "chain_vault_1")
 		c.eventScreen(n0)
 		c.ACT_eventChoice("0") # lock vector
@@ -351,10 +351,10 @@ func _test_chain_4_vault() -> void:
 	# and higher total enemy CP on alert vs silenced for the same seed.
 	var r := RulesScript.new()
 	r.load_tables("res://rules/data/tables.json")
-	var eclipse_boss_tpl := str(r.FACTIONS["deathless"]["boss"])
+	var eclipse_boss_tpl := str(r.FACTIONS["eclipse"]["boss"])
 	var cp_by_mode := {}
 	for pair in [["silenced", silent_cfg], ["alert", alert_cfg]]:
-		r.RUN = {"fac": "voidsworn", "admiral": "vex", "sector": 2, "fleet": [
+		r.RUN = {"fac": "sunward", "admiral": "vex", "sector": 2, "fleet": [
 			{"uid": "p1", "tpl": "penitent", "name": "Flag", "mk": 1, "mods": [], "hp": 135, "cap": {"name": "A", "full_name": "A", "rank": 0, "xp": 0, "perks": []}},
 			{"uid": "p2", "tpl": "harrow", "name": "Escort", "mk": 1, "mods": [], "hp": 85, "cap": {"name": "B", "full_name": "B", "rank": 0, "xp": 0, "perks": []}},
 		], "relics": [], "boons": [], "heat": [], "flags": {}}
@@ -381,7 +381,7 @@ func _test_chain_4_vault() -> void:
 
 func _test_due_followup_on_non_event_stops() -> void:
 	# 1. Due 1-stop follow-up fires immediately on a BATTLE node, then opens the underlying battle cleanly.
-	var cb := _fresh_campaign("voidsworn", "vex", 16581)
+	var cb := _fresh_campaign("sunward", "vex", 16581)
 	cb.RUN["credits"] = 200.0
 	var b0: Dictionary = cb.RUN["map"]["cols"][0][0]
 	b0["type"] = "event"
@@ -411,7 +411,7 @@ func _test_due_followup_on_non_event_stops() -> void:
 
 	# 2. Due follow-up on a SHIPYARD node: mid-follow-up save/reload, mid-event_result save/reload,
 	#    and combat follow-up (Vault 3) on a second SHIPYARD node with retreat + win + yard preservation.
-	var cs := _fresh_campaign("voidsworn", "vex", 16582)
+	var cs := _fresh_campaign("sunward", "vex", 16582)
 	var s0: Dictionary = cs.RUN["map"]["cols"][0][0]
 	s0["type"] = "event"
 	s0["evId"] = "chain_vault_1"
@@ -468,7 +468,7 @@ func _test_due_followup_on_non_event_stops() -> void:
 		"Combat follow-up on shipyard starts boss-grade Vault battle with queuedFollowup=true and kind=elite")
 	var stub_has_boss := false
 	for u in cs_re2.B["units"]:
-		if u["side"] == "enemy" and str(u["tpl"]) == str(cs_re2.FACTIONS["deathless"]["boss"]):
+		if u["side"] == "enemy" and str(u["tpl"]) == str(cs_re2.FACTIONS["eclipse"]["boss"]):
 			stub_has_boss = true
 	_check(stub_has_boss, "Campaign stub Vault battle spawns Eclipse boss hull")
 	# Retreat and re-enter: must return straight to the Vault fight (cannot dodge)
@@ -490,7 +490,7 @@ func _test_due_followup_on_non_event_stops() -> void:
 	_check(cs_re2.jt(cs_re2.findNode(s2_id).get("done")), "Underlying shipyard completes after leaveYard")
 
 	# 3. Due 1-stop follow-up on a BOSS node fires BEFORE the sector boss, then opens the boss battle.
-	var cboss := _fresh_campaign("voidsworn", "vex", 16583)
+	var cboss := _fresh_campaign("sunward", "vex", 16583)
 	var cols: Array = cboss.RUN["map"]["cols"]
 	var penult: Dictionary = cols[cols.size() - 2][0]
 	var boss_n: Dictionary = cols[cols.size() - 1][0]
@@ -512,7 +512,7 @@ func _test_retreat_followup_sibling_node() -> void:
 	# Codex Run 2 blocker regression: retreating from a queued follow-up fight, saving/reloading,
 	# and picking a SIBLING outgoing node must fire the unresolved follow-up immediately on the sibling
 	# (never stranding it on the abandoned node or letting the player dodge mandatory encounters).
-	var c := _fresh_campaign("voidsworn", "vex", 16590)
+	var c := _fresh_campaign("sunward", "vex", 16590)
 	var col0_nodes: Array = c.RUN["map"]["cols"][0]
 	var col1_nodes: Array = c.RUN["map"]["cols"][1]
 	# Ensure col 0 node 0 is done and connects to at least 2 distinct sibling nodes in col 1.
@@ -545,7 +545,7 @@ func _test_retreat_followup_sibling_node() -> void:
 		"Factor collection follow-up fires on non-event node sib_a")
 	c.ACT_eventChoice("2") # refuse payment (run blockade) -> mandatory Directorate collection fight
 	_check(c.page["kind"] == "battle" and c.jt(c.page["data"]["cfg"].get("queuedFollowup"))
-		and str(c.page["data"]["cfg"].get("fac", "")) == "hegemony",
+		and str(c.page["data"]["cfg"].get("fac", "")) == "meridian",
 		"Refusing Factor collection launches mandatory Directorate fight on sib_a")
 	c.finishBattle("retreat")
 	_check(str(c.RUN.get("pos", "")) == str(from_n["id"]) and c.RUN.get("curNode") == null,
@@ -573,7 +573,7 @@ func _test_retreat_followup_sibling_node() -> void:
 	# Enter SIBLING node sib_b (NOT sib_a!)
 	c_rel.ACT_enterNode(sib_b["id"])
 	_check(c_rel.page["kind"] == "battle" and c_rel.jt(c_rel.page["data"]["cfg"].get("queuedFollowup"))
-		and str(c_rel.page["data"]["cfg"].get("fac", "")) == "hegemony"
+		and str(c_rel.page["data"]["cfg"].get("fac", "")) == "meridian"
 		and str(c_rel.page["data"]["cfg"].get("node", "")) == str(sib_b["id"]),
 		"Picking sibling stop sib_b fires the unresolved mandatory Factor fight immediately")
 	c_rel.ACT_battle("win")
@@ -589,7 +589,7 @@ func _test_retreat_followup_sibling_node() -> void:
 	_check(c_rel.jt(c_rel.findNode(sib_b["id"]).get("done")), "Leaving sibling shipyard marks sib_b done")
 
 	# B. Queued follow-up fight on a pure EVENT node -> retreat -> save/reload -> pick SIBLING EVENT node.
-	var ce := _fresh_campaign("voidsworn", "vex", 16591)
+	var ce := _fresh_campaign("sunward", "vex", 16591)
 	var e_from: Dictionary = ce.RUN["map"]["cols"][0][0]
 	var ev_a: Dictionary = ce.RUN["map"]["cols"][1][0]
 	var ev_b: Dictionary = ce.RUN["map"]["cols"][1][1]
@@ -649,7 +649,7 @@ func _test_retreat_followup_sibling_node() -> void:
 	# C. Codex Run 3 finding: visited base-event sibling A (cached Moon fight after retreat) +
 	#    mandatory queued retry from sibling B -> save/reload -> returning to visited sibling A
 	#    must run the mandatory retry FIRST and resume sibling A's cached base fight afterward.
-	var cv := _fresh_campaign("voidsworn", "vex", 16592)
+	var cv := _fresh_campaign("sunward", "vex", 16592)
 	var v_from: Dictionary = cv.RUN["map"]["cols"][0][0]
 	var vis_a: Dictionary = cv.RUN["map"]["cols"][1][0]
 	var vis_b: Dictionary = cv.RUN["map"]["cols"][1][1]
@@ -685,7 +685,7 @@ func _test_retreat_followup_sibling_node() -> void:
 	_check(cv.cur_event != null and cv.cur_event["id"] == "chain_factor_2",
 		"Mandatory Factor follow-up opens on sibling B")
 	cv.ACT_eventChoice("2") # run blockade -> mandatory hegemony fight
-	_check(cv.page["kind"] == "battle" and str(cv.page["data"]["cfg"].get("fac", "")) == "hegemony",
+	_check(cv.page["kind"] == "battle" and str(cv.page["data"]["cfg"].get("fac", "")) == "meridian",
 		"Factor collection starts Directorate fight on sibling B")
 	cv.finishBattle("retreat")
 	_check(cv.findNode(vis_b["id"]).get("evId") == null
@@ -702,7 +702,7 @@ func _test_retreat_followup_sibling_node() -> void:
 	cv_rel.ACT_continueRun()
 	cv_rel.ACT_enterNode(vis_a["id"])
 	_check(cv_rel.page["kind"] == "battle"
-		and str(cv_rel.page["data"]["cfg"].get("fac", "")) == "hegemony"
+		and str(cv_rel.page["data"]["cfg"].get("fac", "")) == "meridian"
 		and cv_rel.jt(cv_rel.page["data"]["cfg"].get("queuedFollowup")),
 		"Returning to visited base-event sibling A fires mandatory Factor retry FIRST")
 
@@ -717,7 +717,7 @@ func _test_retreat_followup_sibling_node() -> void:
 	# Re-enter visited sibling A, win Factor retry -> cached Moon Chorus fight resumes intact
 	cv_rel.ACT_enterNode(vis_a["id"])
 	_check(cv_rel.page["kind"] == "battle"
-		and str(cv_rel.page["data"]["cfg"].get("fac", "")) == "hegemony"
+		and str(cv_rel.page["data"]["cfg"].get("fac", "")) == "meridian"
 		and cv_rel.jt(cv_rel.page["data"]["cfg"].get("queuedFollowup")),
 		"Re-entering visited sibling A still fires mandatory Factor retry first")
 	cv_rel.ACT_battle("win")
@@ -734,7 +734,7 @@ func _test_retreat_followup_sibling_node() -> void:
 
 
 func _test_legacy_save_compat() -> void:
-	var c := _fresh_campaign("voidsworn", "vex", 16560)
+	var c := _fresh_campaign("sunward", "vex", 16560)
 	c.saveRun()
 	var raw_str := c.save_text()
 	var parsed: Dictionary = JSON.parse_string(raw_str)
@@ -785,7 +785,7 @@ func _test_ui_modal_chips_and_prose() -> void:
 	ui.use_3d_map = false
 	host.add_child(ui)
 
-	for pair in [["voidsworn", "vex"], ["chorus", "matriarch"]]:
+	for pair in [["sunward", "vex"], ["chorus", "matriarch"]]:
 		var fac: String = pair[0]
 		var adm: String = pair[1]
 		var c := _fresh_campaign(fac, adm, 16570)

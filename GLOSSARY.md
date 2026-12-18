@@ -6,17 +6,22 @@ and their reasons live in `docs/RULEBOOK.md`, decisions in `contrib/opus/FINDING
 ## The game
 
 - **Embers of the Hollow Sun**: the game. The repo is still named voidsworn.
-- **Faction id**: the fixed code name of a faction, used in code and saves. It never changes.
+- **Faction id** (game id): the code name of a faction in Godot code, both rules tables, saves and tests. Since R590 it
+  matches the display name.
+- **Faction stem**: the old faction id that asset files and asset-pipeline data keep (ship codes, `faction_looks.json`,
+  `cues.json`, the ship manifest, portrait and wreck folders, `tools/blender/kits/`, `user://voidsworn_*`). Code maps a
+  game id to its stem with `FactionIds.stem()` and back with `FactionIds.canon()` (`godot/rules/faction_ids.gd`); old saves
+  migrate through `godot/campaign/save_rename.gd`.
 - **Display name**: what the player reads. It may change (contrib/opus/compute/rename_map_final.md).
 
-| Faction id | Display name |
-| --- | --- |
-| `voidsworn` | Sunward Crusade |
-| `corsair` | Ashfall Hullbreakers |
-| `ithar` | the Glasswrights |
-| `deathless` | Eclipse |
-| `chorus` | the Chorus |
-| `hegemony` | Meridian Directorate |
+| Faction id | Stem | Display name |
+| --- | --- | --- |
+| `sunward` | `voidsworn` | Sunward Crusade |
+| `hullbreakers` | `corsair` | Ashfall Hullbreakers |
+| `glasswrights` | `ithar` | the Glasswrights |
+| `eclipse` | `deathless` | Eclipse |
+| `chorus` | `chorus` | the Chorus |
+| `meridian` | `hegemony` | Meridian Directorate |
 
 - **Rules**: the Godot battle and campaign logic (`godot/rules`, `godot/campaign`) and their table files. The only rules
   source since R405.

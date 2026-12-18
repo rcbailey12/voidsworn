@@ -4,7 +4,7 @@ extends SceneTree
 
 const API = preload("res://rules/battle_api.gd")
 const JSM = preload("res://rules/jsm.gd")
-const BATTLE := {"seed": 7, "fac": "hegemony", "enemies": ["h_dominion"],
+const BATTLE := {"seed": 7, "fac": "meridian", "enemies": ["h_dominion"],
 	"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1}
 
 var api := API.new()
@@ -97,7 +97,7 @@ func test_teeth() -> void:
 
 
 func knife_damage(kind: String, equipped: bool) -> Array:
-	fresh("corsair", "sable", ["c_reaver"], [], 0 if equipped else null)
+	fresh("hullbreakers", "sable", ["c_reaver"], [], 0 if equipped else null)
 	var ship: Dictionary = rules.caps("player")[0]
 	var target: Dictionary = rules.caps("enemy")[0]
 	place(ship, 8, 8)
@@ -145,7 +145,7 @@ func test_many_mouths() -> void:
 
 
 func mott_extra(capstone) -> Array:
-	fresh("corsair", "mott", ["c_hulk", "c_reaver"], ["A:0:0"], capstone)
+	fresh("hullbreakers", "mott", ["c_hulk", "c_reaver"], ["A:0:0"], capstone)
 	var carrier: Dictionary = rules.treeChoice("carrier")
 	place(carrier, 8, 8)
 	place(rules.caps("enemy")[0], 18, 14)
@@ -172,7 +172,7 @@ func torpedo_pd(ship: Dictionary, target: Dictionary, seed: int) -> int:
 
 
 func oath_trial(mastery: int) -> Array:
-	fresh("voidsworn", "ashgrove", ["reliquary", "penitent", "penitent"], [], 1, mastery)
+	fresh("sunward", "ashgrove", ["reliquary", "penitent", "penitent"], [], 1, mastery)
 	var ships: Array = rules.caps("player")
 	var enemy: Dictionary = rules.caps("enemy")[0]
 	place(ships[0], 8, 8)

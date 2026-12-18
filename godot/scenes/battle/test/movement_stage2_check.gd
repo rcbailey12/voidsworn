@@ -64,7 +64,7 @@ func _bands() -> void:
 func _view(world: Node3D, cls: String, band: float, origin: Vector3) -> Node3D:
 	var sv := SV.new()
 	world.add_child(sv)
-	sv.setup({"id": "s_" + cls, "fac": "hegemony", "cls": cls, "code": "H9_23", "facing": 1}, origin)
+	sv.setup({"id": "s_" + cls, "fac": "meridian", "cls": cls, "code": "H9_23", "facing": 1}, origin)
 	sv.set_marker(true)
 	sv.set_band(band)
 	return sv
@@ -117,8 +117,8 @@ func _drop(world: Node3D) -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "shake": 0.0})
-	fx.add_ship("hi", sv, {"faction": "hegemony", "cls": "Cruiser", "meshes": sv.meshes})
-	fx.add_ship("lo", low, {"faction": "hegemony", "cls": "Destroyer", "meshes": low.meshes})
+	fx.add_ship("hi", sv, {"faction": "meridian", "cls": "Cruiser", "meshes": sv.meshes})
+	fx.add_ship("lo", low, {"faction": "meridian", "cls": "Destroyer", "meshes": low.meshes})
 	var a = fx.ship("hi")
 	var b = fx.ship("lo")
 	check(absf(a.to_world(a.hull.c).y - 3.0) < 0.4, "the effects' hull centre follows the band up (%.2f)" % a.to_world(a.hull.c).y)
@@ -164,10 +164,10 @@ func _drop(world: Node3D) -> void:
 	# the band is set in the shared registration every view path calls (opening roster, reinforcement, revive)
 	var fresh := SV.new()
 	world.add_child(fresh)
-	fresh.setup({"id": "fresh", "fac": "hegemony", "cls": "Cruiser", "code": "H9_23", "facing": 0}, Vector3(60, 0, 0))
-	battle._register_fx_ship({"id": "fresh", "fac": "hegemony", "cls": "Cruiser", "size": 2, "squadron": false, "flagship": false}, fresh)
+	fresh.setup({"id": "fresh", "fac": "meridian", "cls": "Cruiser", "code": "H9_23", "facing": 0}, Vector3(60, 0, 0))
+	battle._register_fx_ship({"id": "fresh", "fac": "meridian", "cls": "Cruiser", "size": 2, "squadron": false, "flagship": false}, fresh)
 	check(fresh.band_y == 0.0, "shared registration keeps a clear cruiser on the plane (%.2f)" % fresh.band_y)
-	battle._register_fx_ship({"id": "fresh", "fac": "hegemony", "cls": "Cruiser", "size": 2, "squadron": false, "flagship": false}, fresh)
+	battle._register_fx_ship({"id": "fresh", "fac": "meridian", "cls": "Cruiser", "size": 2, "squadron": false, "flagship": false}, fresh)
 	check(is_equal_approx(fresh.hull.position.y - fresh.hull_lift, fresh.band_y) or absf(fresh.hull_base.y - fresh.band_y) < 0.01, "registering twice keeps the same height")
 	battle.free()
 	fx.remove_ship("hi")
@@ -180,7 +180,7 @@ func _guard_orbit(world: Node3D) -> void:
 	var wing := SV.new()
 	world.add_child(wing)
 	var hex := Vector3(31, 0, 20)
-	var u := {"id": "guard_fixture", "fac": "hegemony", "cls": "Squadron", "squadron": true}
+	var u := {"id": "guard_fixture", "fac": "meridian", "cls": "Squadron", "squadron": true}
 	wing.setup(u, hex)
 	wing.set_band(ALT.height(u))
 	wing.set_hot(true)   # issue 3067: the drop-line shows only while hovered, so the check below hovers the wing
@@ -270,7 +270,7 @@ func _dive(world: Node3D) -> void:
 	var from := Vector3(0, ALT.WING, 0)
 	var to := Vector3(60, -2.0, 8)
 	fx.dstate["craft_runs"] = []
-	FXW._strafe(fx, "fighter", from, to, fx.now, Color.WHITE, {"engine": Color.ORANGE}, 1.0, 1.0, 1, "hegemony")
+	FXW._strafe(fx, "fighter", from, to, fx.now, Color.WHITE, {"engine": Color.ORANGE}, 1.0, 1.0, 1, "meridian")
 	var runs: Array = fx.dstate.get("craft_runs", [])
 	check(runs.size() == 3, "an attack pass flies three craft")
 	if runs.is_empty():
@@ -316,7 +316,7 @@ func _dive(world: Node3D) -> void:
 			(rr["node"] as Node).queue_free()
 	fx.dstate["craft_runs"] = []
 	# a level pass (wing and target at the same height) keeps a shallow run
-	FXW._strafe(fx, "fighter", Vector3(0, 0, 0), Vector3(60, 0, 0), fx.now, Color.WHITE, {"engine": Color.ORANGE}, 1.0, 1.0, 1, "hegemony")
+	FXW._strafe(fx, "fighter", Vector3(0, 0, 0), Vector3(60, 0, 0), fx.now, Color.WHITE, {"engine": Color.ORANGE}, 1.0, 1.0, 1, "meridian")
 	var lr: Dictionary = fx.dstate["craft_runs"][0]
 	var drop_lvl: float = FXW._dive_pos(lr["a"], lr["b"], lr["dive"], 0.0).y - FXW._dive_pos(lr["a"], lr["b"], lr["dive"], float(lr["dive"]["pi"])).y
 	check(drop_lvl < 3.0, "a level pass stays shallow (%.1f)" % drop_lvl)
@@ -327,7 +327,7 @@ func _dive(world: Node3D) -> void:
 	var fac := {"engine": Color(1.0, 0.6, 0.3)}
 	for ends in [[Vector3(0, 4.5, 0), Vector3(70, -2.4, 10)], [Vector3(0, -2.4, 0), Vector3(70, 4.5, -10)]]:
 		fx.dstate["proj"] = []
-		FXW._launch(fx, "torp", ends[0], Vector3.UP, ends[1], 1.0, 3.0, Color.WHITE, fac, 1.0, 0, false, null, null, 1.0, "hegemony")
+		FXW._launch(fx, "torp", ends[0], Vector3.UP, ends[1], 1.0, 3.0, Color.WHITE, fac, 1.0, 0, false, null, null, 1.0, "meridian")
 		for pr in fx.dstate["proj"]:
 			var top := maxf((pr["a"] as Vector3).y, (pr["c"] as Vector3).y) + 0.05
 			var peak := -INF
@@ -362,13 +362,13 @@ func _fable(world: Node3D) -> void:
 	fx.setup({"quality": "low", "shake": 0.0})
 	var shooter := SV.new()
 	world.add_child(shooter)
-	shooter.setup({"id": "shooter", "fac": "hegemony", "cls": "Cruiser", "code": "H9_23", "facing": 1}, Vector3.ZERO)
+	shooter.setup({"id": "shooter", "fac": "meridian", "cls": "Cruiser", "code": "H9_23", "facing": 1}, Vector3.ZERO)
 	shooter.set_band(ALT.WING)
 	var tgt := SV.new()
 	world.add_child(tgt)
-	tgt.setup({"id": "tgt", "fac": "corsair", "cls": "Battleship", "code": "H9_23", "facing": 4}, Vector3(70, 0, 10))
-	fx.add_ship("shooter", shooter, {"faction": "hegemony", "cls": "Cruiser", "meshes": shooter.meshes})
-	fx.add_ship("tgt", tgt, {"faction": "corsair", "cls": "Battleship", "meshes": tgt.meshes})
+	tgt.setup({"id": "tgt", "fac": "hullbreakers", "cls": "Battleship", "code": "H9_23", "facing": 4}, Vector3(70, 0, 10))
+	fx.add_ship("shooter", shooter, {"faction": "meridian", "cls": "Cruiser", "meshes": shooter.meshes})
+	fx.add_ship("tgt", tgt, {"faction": "hullbreakers", "cls": "Battleship", "meshes": tgt.meshes})
 	var T = fx.ship("tgt")
 	var ty: float = T.to_world(T.hull.c).y
 	for hit in [false, true]:
@@ -383,7 +383,7 @@ func _fable(world: Node3D) -> void:
 	for calm in [false, true]:
 		fx.reduce_motion = calm
 		fx.dstate["craft_runs"] = []
-		FXW._strafe(fx, "fighter", Vector3(0, ALT.WING, 0), Vector3(60, -2.0, 8), fx.now, Color.WHITE, {"engine": Color.ORANGE}, 1.0, 1.0, 1, "hegemony")
+		FXW._strafe(fx, "fighter", Vector3(0, ALT.WING, 0), Vector3(60, -2.0, 8), fx.now, Color.WHITE, {"engine": Color.ORANGE}, 1.0, 1.0, 1, "meridian")
 		var rc: Dictionary = fx.dstate["craft_runs"][0]
 		steep[calm] = _steepest(rc)
 		check(bool(rc["dive"].get("calm", false)) == calm, "the pass knows Reduce motion is %s" % ("on" if calm else "off"))
@@ -395,7 +395,7 @@ func _fable(world: Node3D) -> void:
 	# a wing draws a drop-line and the pointer on it picks the wing's hex, through the real ray pick
 	var wing := SV.new()
 	world.add_child(wing)
-	wing.setup({"id": "w1", "fac": "hegemony", "cls": "Squadron", "squadron": true, "facing": 0}, Vector3(30, 0, 0))
+	wing.setup({"id": "w1", "fac": "meridian", "cls": "Squadron", "squadron": true, "facing": 0}, Vector3(30, 0, 0))
 	wing.set_marker(true)
 	wing.set_band(ALT.height({"id": "w1", "cls": "Squadron", "squadron": true}))
 	check(wing.drop != null and not wing.drop.visible, "a wing at rest draws no drop-line (issue 3067)")
@@ -461,14 +461,14 @@ func _steepest(r: Dictionary) -> float:
 func _personalities() -> void:
 	var styles := {}
 	var igns := {}
-	for f in ["voidsworn", "hegemony", "corsair", "ithar", "chorus", "deathless"]:
+	for f in ["sunward", "meridian", "hullbreakers", "glasswrights", "chorus", "eclipse"]:
 		check(TP.TABLE.has(f), f + " has a thrust personality")
 		var p := TP.of(f)
 		styles[f] = p["style"]
 		igns[f] = float(p["ign"])
-	check(styles["chorus"] == "pulse" and styles["deathless"] == "ripple" and styles["ithar"] == "glint", "Chorus, Eclipse and the Glasswrights throw no gas")
-	check(igns["voidsworn"] > igns["hegemony"] and igns["hegemony"] > igns["deathless"] and igns["corsair"] < igns["hegemony"], "Sunward spools slowest, Hullbreakers kick, Eclipse is all but instant")
-	check(int(TP.of("corsair")["sparks"]) > 0 and int(TP.of("hegemony")["sparks"]) == 0, "only the Hullbreakers throw grit")
+	check(styles["chorus"] == "pulse" and styles["eclipse"] == "ripple" and styles["glasswrights"] == "glint", "Chorus, Eclipse and the Glasswrights throw no gas")
+	check(igns["sunward"] > igns["meridian"] and igns["meridian"] > igns["eclipse"] and igns["hullbreakers"] < igns["meridian"], "Sunward spools slowest, Hullbreakers kick, Eclipse is all but instant")
+	check(int(TP.of("hullbreakers")["sparks"]) > 0 and int(TP.of("meridian")["sparks"]) == 0, "only the Hullbreakers throw grit")
 	var sig := {}
 	for f in TP.TABLE:
 		var p := TP.of(f)
@@ -478,14 +478,14 @@ func _personalities() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
 	var beats := {}
-	for f in ["voidsworn", "hegemony", "deathless"]:
+	for f in ["sunward", "meridian", "eclipse"]:
 		var sv := SV.new()
 		world.add_child(sv)
 		sv.setup({"id": "ign_" + f, "fac": f, "cls": "Cruiser", "code": "H9_23", "facing": 0}, Vector3.ZERO)
 		sv.set_process(false)
 		sv.play_glide([{"kind": "run", "p": Vector3(17.3, 0, 0)}, {"kind": "run", "p": Vector3(34.6, 0, 0)}], 0.5, {"mass": 0.6})
 		beats[f] = float(sv.gl_ign_u)
-	check(beats["voidsworn"] > beats["hegemony"] and beats["hegemony"] > beats["deathless"], "a flown move's ignition beat follows the faction (%s)" % str(beats))
+	check(beats["sunward"] > beats["meridian"] and beats["meridian"] > beats["eclipse"], "a flown move's ignition beat follows the faction (%s)" % str(beats))
 	world.queue_free()
 
 

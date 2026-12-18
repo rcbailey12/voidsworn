@@ -95,22 +95,22 @@ func _advance(fx: RecordFX, target: float) -> void:
 
 func _bolts() -> void:
 	var rows := [
-		["battery", "hbattery", "voidsworn", WEAP.BOLT_SHELL, true],
-		["battery", "autocannon", "hegemony", WEAP.BOLT_SHELL, true],
-		["battery", "turret", "corsair", WEAP.BOLT_SCRAP, true],
-		["battery", "scatter", "corsair", WEAP.BOLT_SCRAP, true],
-		["battery", "turret", "voidsworn", WEAP.BOLT_ENERGY, true],
-		["battery", "shard", "ithar", WEAP.BOLT_CRYSTAL, true],
-		["battery", "laser", "hegemony", WEAP.BOLT_PLASMA, false],
-		["battery", "turbo", "deathless", WEAP.BOLT_PLASMA, false],
-		["flak", "flak", "corsair", WEAP.BOLT_SHELL, true],
-		["flak", "flak", "hegemony", WEAP.BOLT_ENERGY, true],
-		["flak", "flak", "ithar", WEAP.BOLT_CRYSTAL, true],
-		["flak", "gsentry", "deathless", WEAP.BOLT_ENERGY, true],
+		["battery", "hbattery", "sunward", WEAP.BOLT_SHELL, true],
+		["battery", "autocannon", "meridian", WEAP.BOLT_SHELL, true],
+		["battery", "turret", "hullbreakers", WEAP.BOLT_SCRAP, true],
+		["battery", "scatter", "hullbreakers", WEAP.BOLT_SCRAP, true],
+		["battery", "turret", "sunward", WEAP.BOLT_ENERGY, true],
+		["battery", "shard", "glasswrights", WEAP.BOLT_CRYSTAL, true],
+		["battery", "laser", "meridian", WEAP.BOLT_PLASMA, false],
+		["battery", "turbo", "eclipse", WEAP.BOLT_PLASMA, false],
+		["flak", "flak", "hullbreakers", WEAP.BOLT_SHELL, true],
+		["flak", "flak", "meridian", WEAP.BOLT_ENERGY, true],
+		["flak", "flak", "glasswrights", WEAP.BOLT_CRYSTAL, true],
+		["flak", "gsentry", "eclipse", WEAP.BOLT_ENERGY, true],
 		["flak", "spores", "chorus", WEAP.BOLT_BIO, false],
 		["bio", "bioplasma", "chorus", WEAP.BOLT_BIO, false],
-		["sq", "guns", "voidsworn", WEAP.BOLT_SHELL, true],
-		["sq", "bombs", "voidsworn", WEAP.BOLT_BOMB, false],
+		["sq", "guns", "sunward", WEAP.BOLT_SHELL, true],
+		["sq", "bombs", "sunward", WEAP.BOLT_BOMB, false],
 		["sq", "sporeb", "chorus", WEAP.BOLT_BIO, false],
 	]
 	for row in rows:
@@ -133,7 +133,7 @@ func _bolts() -> void:
 
 func _plasma_palette() -> void:
 	# R46 applies to both weapons, even for factions whose own energy is orange or violet.
-	for faction in ["voidsworn", "deathless"]:
+	for faction in ["sunward", "eclipse"]:
 		for weapon in ["laser", "turbo"]:
 			var fx := _fx()
 			var res := _volley(fx, "battery", weapon, faction)
@@ -154,9 +154,9 @@ func _plasma_palette() -> void:
 
 
 func _muzzles() -> void:
-	for row in [["battery", "turret", "voidsworn", WEAP.MUZZLE_ENERGY], ["battery", "shard", "ithar", WEAP.MUZZLE_CRYSTAL],
-			["battery", "turbo", "deathless", WEAP.MUZZLE_ENERGY], ["battery", "autocannon", "corsair", WEAP.MUZZLE_BALLISTIC],
-			["flak", "flak", "corsair", WEAP.MUZZLE_BALLISTIC], ["bio", "bioplasma", "chorus", WEAP.MUZZLE_BIO]]:
+	for row in [["battery", "turret", "sunward", WEAP.MUZZLE_ENERGY], ["battery", "shard", "glasswrights", WEAP.MUZZLE_CRYSTAL],
+			["battery", "turbo", "eclipse", WEAP.MUZZLE_ENERGY], ["battery", "autocannon", "hullbreakers", WEAP.MUZZLE_BALLISTIC],
+			["flak", "flak", "hullbreakers", WEAP.MUZZLE_BALLISTIC], ["bio", "bioplasma", "chorus", WEAP.MUZZLE_BIO]]:
 		var fx := _fx(true)
 		var res := _volley(fx, row[0], row[1], row[2], false, 108.0)
 		var fire: float = fx.now + float(res["fires"][0])
@@ -177,8 +177,8 @@ func _muzzles() -> void:
 func _muzzle_budget() -> void:
 	# issue 2194: the light-gun core is bright on purpose, but its pulse must not book a flash. Before this, each
 	# autocannon and flak pulse sat at 4.2, over FLASH_I 4.0, and crowded out the impact and death flashes.
-	for row in [["battery", "autocannon", "corsair"], ["battery", "autocannon", "hegemony"],
-			["flak", "flak", "corsair"], ["flak", "flak", "hegemony"], ["flak", "flak", "ithar"]]:
+	for row in [["battery", "autocannon", "hullbreakers"], ["battery", "autocannon", "meridian"],
+			["flak", "flak", "hullbreakers"], ["flak", "flak", "meridian"], ["flak", "flak", "glasswrights"]]:
 		var fx := _fx()
 		var before: int = fx.flash_log.size()
 		var res := _volley(fx, row[0], row[1], row[2], false, 108.0)
@@ -189,8 +189,8 @@ func _muzzle_budget() -> void:
 
 func _ordnance() -> void:
 	var saved := WEAP._old_casing
-	for variant in [["startorp", "ithar", false], ["htorp", "corsair", false], ["torp", "voidsworn", false], ["torp", "voidsworn", true],
-			["htorp", "corsair", true]]:
+	for variant in [["startorp", "glasswrights", false], ["htorp", "hullbreakers", false], ["torp", "sunward", false], ["torp", "sunward", true],
+			["htorp", "hullbreakers", true]]:
 		var fx := _fx()
 		WEAP._old_casing = variant[2]
 		_volley(fx, "torp", variant[0], variant[1])
@@ -223,7 +223,7 @@ func _ordnance() -> void:
 		_advance(fx, float(p["t1"]) + 0.55)
 		_check(fx.dstate["proj"].is_empty() and fx.dstate.get("ptrails", []).is_empty(), "%s clears its flight layers" % variant[0])
 		fx.free()
-	for variant in [["torp", "voidsworn"], ["htorp", "corsair"], ["startorp", "ithar"]]:
+	for variant in [["torp", "sunward"], ["htorp", "hullbreakers"], ["startorp", "glasswrights"]]:
 		var fx := _fx()
 		_volley(fx, "torp", variant[0], variant[1], true)
 		var p: Dictionary = fx.dstate["proj"][0]
@@ -241,9 +241,9 @@ func _ordnance() -> void:
 # force (R493) and the ignition sizes from that, not from whatever was noted last or the fallback.
 func _round_weight() -> void:
 	var fx := _fx()
-	_volley(fx, "torp", "torp", "voidsworn")
-	_volley(fx, "torp", "htorp", "corsair")
-	_volley(fx, "battery", "autocannon", "hegemony")   # a light gun fires last in the same frame
+	_volley(fx, "torp", "torp", "sunward")
+	_volley(fx, "torp", "htorp", "hullbreakers")
+	_volley(fx, "battery", "autocannon", "meridian")   # a light gun fires last in the same frame
 	var rounds: Array = fx.dstate.get("proj", [])
 	_check(rounds.size() >= 2 and float(rounds[0].get("force", -1.0)) == WW.fire("torp")
 		and float(rounds[1].get("force", -1.0)) == WW.fire("htorp"), "each round records its own weapon force")
@@ -260,7 +260,7 @@ func _round_weight() -> void:
 # bigger than the same ram at the same damage that does not kill; the ram's own force is the explicit heavy RAM_FORCE.
 func _ram_kill() -> void:
 	var fx := _fx()
-	_volley(fx, "torp", "ram", "corsair")
+	_volley(fx, "torp", "ram", "hullbreakers")
 	_check(is_equal_approx(WEAP.noted_force(fx), WEAP.RAM_FORCE), "a ram notes the explicit heavy ram force")
 	var hit := {"shield": 0, "hull": 12, "section": "mid", "crit": false}
 	var killing := hit.duplicate()
@@ -324,8 +324,8 @@ func _bound_combat(node: MeshInstance3D, asset_id: String, unbind := false) -> S
 
 func _wave_two() -> void:
 	var fault := "--wave2-unbound" in OS.get_cmdline_user_args()
-	for row in [["torp", "voidsworn", "lw_trail_exhaust_torp"], ["htorp", "corsair", "lw_trail_exhaust_rockets"],
-			["startorp", "ithar", "lw_trail_wake_star"]]:
+	for row in [["torp", "sunward", "lw_trail_exhaust_torp"], ["htorp", "hullbreakers", "lw_trail_exhaust_rockets"],
+			["startorp", "glasswrights", "lw_trail_wake_star"]]:
 		var fx := _fx(true)
 		_volley(fx, "torp", row[0], row[1])
 		var shot: Dictionary = fx.dstate["proj"][0]
@@ -354,7 +354,7 @@ func _wave_two() -> void:
 				and is_equal_approx(float(core.get_shader_parameter("born")), float(glints.get_shader_parameter("born")))
 				and is_equal_approx(float(core.get_shader_parameter("extent")), extent)
 				and is_equal_approx(float(glints.get_shader_parameter("extent")), extent), "star body loops in phase at the carried weight")
-			var seam: Color = FLOOK.of("ithar")["star_seam_glass"]
+			var seam: Color = FLOOK.of("glasswrights")["star_seam_glass"]
 			_check(core != null and core.get_shader_parameter("seam_glass") == Vector3(seam.r, seam.g, seam.b)
 				and float(core.get_shader_parameter("min_pixels")) >= 34.0
 				and (core.get_shader_parameter("pic_shape") as Vector2).aspect() < 0.7, "star uses seam-glass and a pointed body with a pixel floor")
@@ -389,7 +389,7 @@ func _wave_two() -> void:
 func _star_impact(capped: bool) -> void:
 	var fx := _fx()
 	var t: float = fx.now
-	WEAP._big_hit(fx, null, {"p": Vector3.ZERO, "n": Vector3.LEFT}, t, 1.0, FLOOK.weapon("ithar"), true, "star", true)
+	WEAP._big_hit(fx, null, {"p": Vector3.ZERO, "n": Vector3.LEFT}, t, 1.0, FLOOK.weapon("glasswrights"), true, "star", true)
 	_advance(fx, t + 1.0 / 30.0)
 	var flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
 	var mat := flash.material_override as ShaderMaterial if flash != null else null
@@ -412,7 +412,7 @@ func _ordnance_impact_ladder() -> void:
 		var force := 18.0
 		var damage := {"hull": 30.0}
 		WEAP.note_force(fx, force)
-		WEAP._big_hit(fx, null, {"p": Vector3.ZERO, "n": Vector3.LEFT}, at, 1.0, FLOOK.weapon("ithar"),
+		WEAP._big_hit(fx, null, {"p": Vector3.ZERO, "n": Vector3.LEFT}, at, 1.0, FLOOK.weapon("glasswrights"),
 			star, look, true, damage)
 		_advance(fx, at + 1.0 / 30.0)
 		var flash_kind: String = PILOT.event(PILOT.HIT)["maps"]["flash"]["kind"]

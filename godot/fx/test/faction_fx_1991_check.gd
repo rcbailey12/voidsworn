@@ -88,9 +88,9 @@ func _check_fire(fx: FX, s) -> void:
 	if emitter.has("mat"):
 		var core: Vector3 = emitter.mat.get_shader_parameter("colour_core")
 		_check(core.is_equal_approx(_rgb(s._plume_glow())), s.faction + " breach plume matches its damage profile")
-		if s.faction == "hegemony":
+		if s.faction == "meridian":
 			_check(core.z > core.y and core.y > core.x, "Directorate breach is blue, not amber")
-		elif s.faction == "ithar":
+		elif s.faction == "glasswrights":
 			_check(emitter.mat.get_shader_parameter("core_power") == 0.0, "Glasswright breach has no thermal core")
 
 
@@ -129,14 +129,14 @@ func _check_directorate_hits(fx: FX, s) -> void:
 
 
 func _check_thrusters(world: Node3D, fx: FX) -> void:
-	for faction in ["voidsworn", "corsair"]:
+	for faction in ["sunward", "hullbreakers"]:
 		var s = _ship(world, fx, faction, "Cruiser")
 		s.wounds_v2 = false
 		s._eng_sputter = true
 		s._build_engines(fx)
-		_check(s.sick_nozzle >= 0 and s.eng_soot == (faction == "corsair"),
+		_check(s.sick_nozzle >= 0 and s.eng_soot == (faction == "hullbreakers"),
 			faction + " keeps its own exhaust when a legacy drive sputters")
-	var glass = fx.ship("ithar")
+	var glass = fx.ship("glasswrights")
 	fx.pools["spr"].flush()
 	glass._rv.x = 0.07
 	glass._rcs(fx)
@@ -163,11 +163,11 @@ func _check_chorus_tidal_and_boarding(fx: FX) -> void:
 	fx.pools["stk"].flush()
 	fx.spr_kinds.clear()
 	fx.ship("chorus").root.position = Vector3(0, 0, 36)
-	_check(fx.board("chorus", "ithar") > 0.0, "Chorus boards the Glasswright hull")
+	_check(fx.board("chorus", "glasswrights") > 0.0, "Chorus boards the Glasswright hull")
 	var hatch := _particles(fx, "smk")
 	_check(hatch.size() == 1 and hatch[0].w == 20 and Vector3(hatch[0].x, hatch[0].y, hatch[0].z).is_equal_approx(_rgb(bile)),
 		"the Chorus attacker hatch releases a bile spore puff, not a fireball or vent gas")
-	var glass_glow: Color = fx.ship("ithar").fac.damage_glow
+	var glass_glow: Color = fx.ship("glasswrights").fac.damage_glow
 	var glints := 0
 	for row in _particles(fx, "spr"):
 		if row.w == 16 and Vector3(row.x, row.y, row.z).is_equal_approx(_rgb(glass_glow * 0.55)):
@@ -236,14 +236,14 @@ func _run() -> void:
 	fx.setup({"quality": "high"})
 	fx.compat = false
 	fx.spr_kinds = {}
-	for faction in ["deathless", "ithar", "chorus", "hegemony"]:
+	for faction in ["eclipse", "glasswrights", "chorus", "meridian"]:
 		_check_fire(fx, _ship(world, fx, faction, "Cruiser"))
-	var glass: Color = fx.ship("ithar").fac.damage_glow
+	var glass: Color = fx.ship("glasswrights").fac.damage_glow
 	var bile: Color = fx.ship("chorus").fac.damage_glow
 	_check(glass.b >= glass.g and glass.g >= glass.r, "Glasswright damage light is stored white light")
 	_check(bile.g > bile.r and bile.r > bile.b, "Chorus damage light is bile green")
 	_check(SH.SPRITE.contains("k == 26 ? vCol.rgb") and SH.SPRITE.contains("mix(vCol.rgb, vec3(1.0), 0.5) * pow(heat"), "faction flame keeps its palette through the hot core")
-	var eclipse = fx.ship("deathless")
+	var eclipse = fx.ship("eclipse")
 	var violet: Color = eclipse.fac.damage_glow
 	_check(violet.b > violet.r and violet.r > violet.g, "Eclipse damage light is violet")
 	_check(not eclipse._trails.is_empty(), "Eclipse has an engine trail")
@@ -251,7 +251,7 @@ func _run() -> void:
 		var mat: ShaderMaterial = trail.mi.material_override
 		_check(mat.get_shader_parameter("trail_ember").is_equal_approx(_rgb(violet)), "Eclipse trail embers use its damage glow")
 	_check(SH.TRAIL.contains("col += trail_ember * spow") and SH.TRAIL.contains("st == 3 ? vec3(1.0)"), "ship trail keeps the palette and a neutral core")
-	_check(FX.spark_colour("deathless", FX.SparkRole.ENGINE).is_equal_approx(eclipse.fac.accent), "Eclipse drive sparks keep their white-gold accent")
+	_check(FX.spark_colour("eclipse", FX.SparkRole.ENGINE).is_equal_approx(eclipse.fac.accent), "Eclipse drive sparks keep their white-gold accent")
 	DEATH.BEATS._implode(fx, eclipse, Vector3.ZERO, fx.now)
 	var implosions := fx.get_children().filter(func(node): return node.get_meta("death_core_beat", 0.0) == 0.14)
 	var implosion := (implosions[0] as MeshInstance3D).material_override as ShaderMaterial if implosions.size() == 1 else null
@@ -279,8 +279,8 @@ func _run() -> void:
 	_check_thrusters(world, fx)
 	_check_chorus_tidal_and_boarding(fx)
 	# The Sunward pilot uses a dedicated seam mesh. Check overlay teardown on a hull that still uses the overlay.
-	_check_death_overlays(fx, fx.ship("corsair"))
-	_check_directorate_hits(fx, fx.ship("hegemony"))
+	_check_death_overlays(fx, fx.ship("hullbreakers"))
+	_check_directorate_hits(fx, fx.ship("meridian"))
 	_check_wreck(world)
 	world.free()
 	FX.clear_static()

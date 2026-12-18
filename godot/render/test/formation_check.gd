@@ -159,7 +159,7 @@ func _run() -> void:
 			for count in [3, 4, 6]:
 				var wing := make_wing(fac, kind, 3.84, count, 2.731)
 				exercise(wing, "%s|%s count %d" % [fac, kind, count])
-		if fac != "deathless": # Eclipse has no squadron to park in battle.
+		if fac != "eclipse": # Eclipse has no squadron to park in battle.
 			for kind in (["spore"] if fac == "chorus" else ["fighter", "bomber"]):
 				exercise_parked(fac, kind)
 	# Read the accepted sheets' own measurements instead of copying their sizes.
@@ -170,7 +170,7 @@ func _run() -> void:
 		if not FileAccess.file_exists(path): continue
 		var sheet: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path))
 		var dimensions := Vector3(sheet.model_length, sheet.height_side, maxf(sheet.beam_top, sheet.beam_bow)) / float(sheet.length_from_game)
-		var wing := make_wing("voidsworn", "fighter", 3.84, 4, 0.0)
+		var wing := make_wing("sunward", "fighter", 3.84, 4, 0.0)
 		replace_meshes(wing, dimensions)
 		check(is_equal_approx(wing.rests[1].z, 0.95 * wing.length), code + ": original lateral formation retained")
 		exercise(wing, code)
@@ -178,13 +178,13 @@ func _run() -> void:
 	# off-centre and breathing hulls, at different sizes and formation counts.
 	for size in [2.0, 3.84, 6.0]:
 		for shape in [Vector3(1, 0.18, 1.25), Vector3(2.4, 0.2, 0.4), Vector3(1, 1.6, 0.3), Vector3(1, 0.2, 3.0)]:
-			var wing := make_wing("corsair", "bomber", size, 8, 5.19)
+			var wing := make_wing("hullbreakers", "bomber", size, 8, 5.19)
 			replace_meshes(wing, shape, Vector3(0.13, 0.07, -0.11))
 			exercise(wing, "mesh %s size %.2f" % [shape, size])
 	var spores := make_wing("chorus", "spore", 3.84, 6, -3.12)
 	replace_meshes(spores, Vector3(1.1, 0.4, 1.4))
 	exercise(spores, "wide breathing spores")
-	var single := make_wing("hegemony", "fighter", 3.84, 1, 0.0)
+	var single := make_wing("meridian", "fighter", 3.84, 1, 0.0)
 	check(single.rests == [Vector3.ZERO], "a single craft stays at the anchor")
 	exercise(single, "single craft")
 	# PC evidence can supply the unchanged sheet GLBs exported by the capture

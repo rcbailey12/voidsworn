@@ -143,7 +143,7 @@ func _test_full_e2e_flow() -> void:
 	# 1. Start at faction/admiral setup screen (zero-meta fresh profile)
 	var r := _run_cli([
 		"start", "--state", st, "--seed", "42",
-		"--faction", "voidsworn", "--admiral", "vex",
+		"--faction", "sunward", "--admiral", "vex",
 		"--difficulty", "standard", "--persona", "tactical-e2e", "--setup"
 	])
 	if r["screen"] != "admiral":
@@ -307,7 +307,7 @@ func _test_multi_round_and_auto_battle_and_errors() -> void:
 	# Direct start (non-voidsworn faction, veteran difficulty, auto cost-0 admiral grax)
 	var r := _run_cli([
 		"start", "--state", st, "--seed", "7",
-		"--faction", "corsair", "--difficulty", "veteran", "--persona", "corsair-vet"
+		"--faction", "hullbreakers", "--difficulty", "veteran", "--persona", "corsair-vet"
 	])
 	if r["screen"] != "aspect" or not r["text"].contains("Ashfall Hullbreakers"):
 		_fail("Direct start for corsair did not land on Ashfall Hullbreakers aspect screen: " + str(r["screen"]))

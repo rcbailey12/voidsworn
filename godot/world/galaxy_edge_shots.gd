@@ -94,7 +94,7 @@ func _run() -> void:
 		return
 	var deadstar := region == "deadstar"
 	var sc := {"seed": 3120, "sector": 2, "admiral": "vex", "fleet": ["penitent", "harrow", "warden"],
-		"enemies": ["h_picket", "h_dominion"], "fac": "hegemony", "obj": "rout",
+		"enemies": ["h_picket", "h_dominion"], "fac": "meridian", "obj": "rout",
 		"shape": "deadstar" if deadstar else "open", "map": "open", "dep": "line", "kind": "battle"}
 	api.new_battle_scenario(sc, 3120)
 	var biome: Dictionary = BOARDS[region].duplicate()

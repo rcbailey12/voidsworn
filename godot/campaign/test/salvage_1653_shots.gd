@@ -42,7 +42,7 @@ func _run() -> void:
 	await _frames(4)
 	C.rng.rnd_seed(1653)
 	C.META = C.migrateMeta(C.defaultMeta())
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["reward"] = {"kind": "boss", "rw": {"k": "boon"}, "stage": "relic", "relics": [], "wrecks": [], "prizes": [], "boonOffer": null, "modOffer": null}
 	C.W["rewardCfg"] = {"kind": "boss"}
 	C.W["relicChoice"] = ["mirror", "lastlight", "beacon"]

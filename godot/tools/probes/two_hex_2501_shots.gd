@@ -154,7 +154,7 @@ func _run() -> void:
 	if target:
 		b.args["scenario"] = "s2"
 	else:
-		b.args = {"fleet": "ascendant,harrow,warden", "fac": "hegemony", "map": "open"}
+		b.args = {"fleet": "ascendant,harrow,warden", "fac": "meridian", "map": "open"}
 	b.args["seed"] = int(_arg("seed", "2501"))
 	b.softlock_s = 3600.0   # a software renderer warms its shaders for minutes; the watchdog is for the game, not this probe
 	root.add_child(b)

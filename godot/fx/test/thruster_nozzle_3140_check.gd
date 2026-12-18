@@ -11,6 +11,7 @@ const SV := preload("res://render/ship_view.gd")
 const TP := preload("res://fx/thrust_profile.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const PODIUM := preload("res://ui/campaign/flagship_podium.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: look_moments.json row ids keep the old stems
 
 var failures := 0
 var checks := 0
@@ -108,7 +109,7 @@ func _build_fixture_ship(world: Node3D, fx: FX, sid: String, faction: String, hu
 			rcs.set_meta("extras", {"kind": "rcs", "side": "P" if sgn < 0.0 else "S"})
 			hull_root.add_child(rcs)
 	fx.add_ship(sid, body, {"faction": faction, "cls": "Cruiser" if hull_len < 18.0 else "Battleship",
-		"size": 1.0, "meshes": [mi], "shielded": faction in ["voidsworn", "hegemony", "corsair", "ithar"],
+		"size": 1.0, "meshes": [mi], "shielded": faction in ["sunward", "meridian", "hullbreakers", "glasswrights"],
 		"cut_on_arrival": false})
 	return {"body": body, "ship": fx.ships[sid]}
 
@@ -121,7 +122,7 @@ func _check_nozzle_metadata_contract(world: Node3D, fx: FX) -> void:
 		{"pos": Vector3(-0.5, 0.0, 0.08), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
 			"width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.0275}},
 	]
-	var rec_sun := _build_fixture_ship(world, fx, "v16_explicit", "voidsworn", 14.5, sun_specs)
+	var rec_sun := _build_fixture_ship(world, fx, "v16_explicit", "sunward", 14.5, sun_specs)
 	var s_sun = rec_sun["ship"]
 	_check(s_sun.hull.nozzles_from_kit and s_sun.hull.nozzles.size() == 2,
 		"_kit_nozzles parses explicit Sunward hp_eng_* metadata")
@@ -139,7 +140,7 @@ func _check_nozzle_metadata_contract(world: Node3D, fx: FX) -> void:
 	var legacy_specs := [
 		{"pos": Vector3(-0.5, 0.0, 0.0), "extras": {"kind": "engine", "radius": 0.06}},
 	]
-	var rec_leg := _build_fixture_ship(world, fx, "v17_legacy_glb", "voidsworn", 21.0, legacy_specs)
+	var rec_leg := _build_fixture_ship(world, fx, "v17_legacy_glb", "sunward", 21.0, legacy_specs)
 	var nz_leg: Dictionary = rec_leg["ship"].hull.nozzles[0]
 	var r_leg: float = 0.06 * 21.0
 	_check(String(nz_leg["shape"]) == "circle"
@@ -154,7 +155,7 @@ func _check_nozzle_metadata_contract(world: Node3D, fx: FX) -> void:
 	var rect_specs := [
 		{"pos": Vector3(-0.5, 0.0, 0.0), "extras": {"kind": "engine", "radius": 0.04, "aperture": [0.09, 0.03]}},
 	]
-	var rec_rect := _build_fixture_ship(world, fx, "h9_aperture", "hegemony", 14.5, rect_specs)
+	var rec_rect := _build_fixture_ship(world, fx, "h9_aperture", "meridian", 14.5, rect_specs)
 	var nz_rect: Dictionary = rec_rect["ship"].hull.nozzles[0]
 	_check(String(nz_rect["shape"]) == "rect"
 		and is_equal_approx(float(nz_rect["width"]), 0.09 * 14.5)
@@ -168,7 +169,7 @@ func _check_nozzle_metadata_contract(world: Node3D, fx: FX) -> void:
 		{"pos": Vector3(-0.5, 0.0, -0.05), "extras": {"kind": "engine", "radius": 0.05, "shape": null, "recess": null, "inner_r": null}},
 		{"pos": Vector3(-0.5, 0.0, 0.05), "extras": {"kind": "engine", "radius": 0.05, "shape": "null", "aperture": [0.08, 0.03]}},
 	]
-	var rec_null := _build_fixture_ship(world, fx, "null_shape_guard", "voidsworn", 14.5, null_specs)
+	var rec_null := _build_fixture_ship(world, fx, "null_shape_guard", "sunward", 14.5, null_specs)
 	var nzs_null: Array = rec_null["ship"].hull.nozzles
 	_check(nzs_null.size() == 2 and String(nzs_null[0]["shape"]) == "circle" and String(nzs_null[1]["shape"]) == "rect"
 		and float(nzs_null[0]["recess"]) > 0.0 and float(nzs_null[0]["inner_r"]) > 0.0,
@@ -199,7 +200,7 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		{"pos": Vector3(-0.5, 0.0, 0.09), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
 			"width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.0275}},
 	]
-	var rec := _build_fixture_ship(world, fx, "v16_pilot", "voidsworn", 14.5, specs)
+	var rec := _build_fixture_ship(world, fx, "v16_pilot", "sunward", 14.5, specs)
 	var s = rec["ship"]
 
 	# Layout invariants: recessed inside the bell, zero r*5.0 corona, bounded inside bell diameter.
@@ -277,8 +278,8 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		and is_zero_approx(bore_offs[0].dot(Vector3(0, 0, 1))) and is_zero_approx(bore_offs[1].dot(Vector3(0, 0, 1))),
 		"Sunward RCS computes two real physical bore origins spaced along the hull tangent (sep=%.3f)"
 		% bore_offs[0].distance_to(bore_offs[1]))
-	var move_spec := SV.rcs_jet_spec("voidsworn", 14.5, 1.0, true, 0.5, 0.0, true, 1.0)
-	var move_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), float(move_spec["len"]),
+	var move_spec := SV.rcs_jet_spec("sunward", 14.5, 1.0, true, 0.5, 0.0, true, 1.0)
+	var move_jet := SV.build_rcs_jet("sunward", Vector3(0, 0, 1), float(move_spec["len"]),
 		float(move_spec["w_root"]), float(move_spec["w_tip"]), float(move_spec["alpha"]), 0.25)
 	var move_mat := move_jet.material_override as ShaderMaterial
 	_check(is_equal_approx(float(move_jet.get_instance_shader_parameter("authored_gas")), 1.0)
@@ -351,13 +352,13 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	var sv_turn := SV.new()
 	world.add_child(sv_turn)
 	sv_turn.set_process(false)
-	sv_turn.setup({"id": "v16_turn", "fac": "voidsworn", "cls": "Cruiser", "facing": 0}, Vector3.ZERO)
+	sv_turn.setup({"id": "v16_turn", "fac": "sunward", "cls": "Cruiser", "facing": 0}, Vector3.ZERO)
 	SV._manifest = prev_manifest
 	sv_turn.fx_clock = fx
 	var yaw0: float = sv_turn.rotation.y
 	var live_nozzle: Vector3 = sv_turn._jet_analysed_point(Vector3(sv_turn.L * 0.4, 0.2, sv_turn.half_w), Vector3(0, 0, 1))
 	var rcs_counts: Dictionary = sv_turn.attach.attach_counts.get("rcs", {}) if sv_turn.attach != null else {}
-	var live_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.6, 0.35, 0.58, 0.75, 0.2)
+	var live_jet := SV.build_rcs_jet("sunward", Vector3(0, 0, 1), 1.6, 0.35, 0.58, 0.75, 0.2)
 	live_jet.top_level = true
 	sv_turn.add_child(live_jet)
 	sv_turn.puffs.append({"n": live_jet, "rcs": true, "t": 0.0, "life": 0.6, "style": "gas",
@@ -380,14 +381,14 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	sv_turn.free()
 
 	# Sunward 2-frame death flare preservation (Artoo catch / death_retirement_check) + dead/gone recoil jet cleanup (Gemini catch).
-	var dead_rec := _build_fixture_ship(world, fx, "v16_death_flare", "voidsworn", 14.5, specs)
+	var dead_rec := _build_fixture_ship(world, fx, "v16_death_flare", "sunward", 14.5, specs)
 	var ds = dead_rec["ship"]
 	var dead_body := dead_rec["body"] as Node3D
 	fx.set_engine("v16_death_flare", 1.6)
 	for _i in 10:
 		dead_body.position.x += 0.5
 		fx.step(0.05)
-	var flare_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.3, 0.5, 0.8, 0.3)
+	var flare_jet := SV.build_rcs_jet("sunward", Vector3(0, 0, 1), 1.4, 0.3, 0.5, 0.8, 0.3)
 	dead_body.add_child(flare_jet)
 	ds._recoil_jets.append({"n": flare_jet, "p": Vector3.ZERO, "d": Vector3(0, 0, 1), "t": 0.0, "life": 0.5})
 	fx.death("v16_death_flare", "dark")
@@ -403,7 +404,7 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 		"Sunward shuts both throat and plume gates to 0.0 cleanly once the 2-frame death flare expires (throat=%.2f, rib=%.2f)"
 		% [ds._eng_gate_written, ds._eng_rib_gate_written])
 	# Also guard _step_recoil_jets when gone and root is removed from tree.
-	var gone_jet := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.3, 0.5, 0.8, 0.4)
+	var gone_jet := SV.build_rcs_jet("sunward", Vector3(0, 0, 1), 1.4, 0.3, 0.5, 0.8, 0.4)
 	world.add_child(gone_jet)
 	ds.dead = false
 	ds.gone = true
@@ -416,11 +417,11 @@ func _check_sunward_parked_and_cruise(world: Node3D, fx: FX) -> void:
 	dead_body.free()
 	# Codex Blocker #1: parent recoil jets under the ACTUAL root, free root (freeing child jets with it),
 	# then run both _step_recoil_jets and ship teardown (fx.remove_ship) without freed-object cast crashes.
-	var free_rec := _build_fixture_ship(world, fx, "v16_freed_child_jet", "voidsworn", 14.5, specs)
+	var free_rec := _build_fixture_ship(world, fx, "v16_freed_child_jet", "sunward", 14.5, specs)
 	var fs = free_rec["ship"]
 	var free_body := free_rec["body"] as Node3D
-	var child_jet_step := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.2, 0.4, 0.8, 0.5)
-	var child_jet_td := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.2, 0.4, 0.8, 0.6)
+	var child_jet_step := SV.build_rcs_jet("sunward", Vector3(0, 0, 1), 1.4, 0.2, 0.4, 0.8, 0.5)
+	var child_jet_td := SV.build_rcs_jet("sunward", Vector3(0, 0, 1), 1.4, 0.2, 0.4, 0.8, 0.6)
 	free_body.add_child(child_jet_step)
 	free_body.add_child(child_jet_td)
 	fs._recoil_jets.append({"n": child_jet_step, "p": Vector3.ZERO, "d": Vector3(0, 0, 1), "t": 0.0, "life": 0.5})
@@ -443,7 +444,7 @@ func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
 	var sv := SV.new()
 	world.add_child(sv)
 	sv.set_process(false)
-	sv.fac = "voidsworn"
+	sv.fac = "sunward"
 	sv.L = 14.5
 	sv.hull_pivot = Node3D.new()
 	sv.add_child(sv.hull_pivot)
@@ -495,8 +496,8 @@ func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
 
 	# Phase 2 rollout (Issue 3140): all 5 remaining factions use recessed throat_mode + parked zero-tail gating +
 	# backwards-compatible legacy radius-only GLB inference.
-	var want_styles := {"hegemony": 1, "corsair": 2, "chorus": 3, "ithar": 4, "deathless": 5}
-	for fac in ["hegemony", "corsair", "ithar", "chorus", "deathless"]:
+	var want_styles := {"meridian": 1, "hullbreakers": 2, "chorus": 3, "glasswrights": 4, "eclipse": 5}
+	for fac in ["meridian", "hullbreakers", "glasswrights", "chorus", "eclipse"]:
 		var rec := _build_fixture_ship(world, fx, "reg_" + fac, fac, 14.5,
 			[{"pos": Vector3(-0.5, 0.0, 0.0), "extras": {"kind": "engine", "radius": 0.05}}])
 		var sh = rec["ship"]
@@ -519,7 +520,7 @@ func _check_podium_and_non_sunward(world: Node3D, fx: FX) -> void:
 		var rib_cruise := float(sh._eng_rib_mat.get_shader_parameter("gate"))
 		var rcs_mi := SV.build_rcs_jet(fac, Vector3(0, 0, 1), 2.0, 0.4, 1.0, 0.8, 0.5)
 		var ag := float(rcs_mi.get_instance_shader_parameter("authored_gas"))
-		var want_ag := 1.0 if (fac == "hegemony" or fac == "corsair") else 0.0
+		var want_ag := 1.0 if (fac == "meridian" or fac == "hullbreakers") else 0.0
 		var lay_ok: bool = sh._nozzle_layout.size() == 1 and not bool(sh._nozzle_layout[0].get("has_corona", true))
 		var t_dot: float = ((sh._nozzle_layout[0]["throat_p"] as Vector3) - (sh._nozzle_layout[0]["p"] as Vector3)).dot(sh._nozzle_layout[0]["d"] as Vector3) if lay_ok else 1.0
 		_check(is_equal_approx(tm_val, 1.0) and ts_val == int(want_styles[fac])
@@ -625,7 +626,7 @@ func _check_drive_burn_3904(world: Node3D, fx: FX) -> void:
 		{"pos": Vector3(-0.5, 0.0, -0.09), "extras": {"kind": "engine", "radius": 0.055, "shape": "circle",
 			"width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.0275}},
 	]
-	var rec := _build_fixture_ship(world, fx, "v16_3904", "voidsworn", 14.5, specs)
+	var rec := _build_fixture_ship(world, fx, "v16_3904", "sunward", 14.5, specs)
 	var s = rec["ship"]
 	var lay: Dictionary = s._nozzle_layout[0]
 	var nd: Vector3 = lay["d"]
@@ -648,8 +649,8 @@ func _check_drive_burn_3904(world: Node3D, fx: FX) -> void:
 	var stern_ok := true
 	for id in ["t3904_V16_37_stern_parked", "t3904_V16_37_stern_cruise", "t3904_V17_37_stern_parked", "t3904_V17_37_stern_cruise"]:
 		stern_ok = stern_ok and ids.has(id) and float((ids[id] as Dictionary).get("cam_az", 0.0)) > 30.0
-	for fac in ["hegemony", "corsair", "chorus", "ithar", "deathless"]:
-		stern_ok = stern_ok and ids.has("t3904_%s_cruise" % fac) and ids.has("t3904_%s_stern_cruise" % fac)
+	for fac in ["meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
+		stern_ok = stern_ok and ids.has("t3904_%s_cruise" % FactionIds.stem(fac)) and ids.has("t3904_%s_stern_cruise" % FactionIds.stem(fac))
 	var bench_src := FileAccess.get_file_as_string("res://bench/look_bench.gd")
 	_check(stern_ok and bench_src.contains("cam.a = -PI / 2.0 - _cam_az"),
 		"look_moments.json has the shot9 stern rows for V16_37 and V17_37 and one cruise ship per other faction")
@@ -711,7 +712,7 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	world.add_child(sv)
 	sv.set_process(false)
 	sv.campaign_map = true
-	sv.setup({"id": "v16_mouths", "fac": "voidsworn", "cls": "Cruiser", "facing": 0}, Vector3(2.0, 0.0, -3.0))
+	sv.setup({"id": "v16_mouths", "fac": "sunward", "cls": "Cruiser", "facing": 0}, Vector3(2.0, 0.0, -3.0))
 	SV._manifest = prev_manifest
 	var hp_rcs_1 := sv.hull.find_child("hp_rcs_1", true, false) as Node3D
 	var hp_rcs_0 := sv.hull.find_child("hp_rcs_0", true, false) as Node3D
@@ -780,7 +781,7 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	var mesh_list: Array = []
 	for m in sv.meshes:
 		mesh_list.append(m)
-	fx.add_ship("v16_mouths_fx", sv, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0,
+	fx.add_ship("v16_mouths_fx", sv, {"faction": "sunward", "cls": "Cruiser", "size": 1.0,
 		"meshes": mesh_list, "cut_on_arrival": false})
 	var fs = fx.ships["v16_mouths_fx"]
 	var hit_stbd: Dictionary = fs.hull.jet(Vector3(sv.L * 0.4, 0.2, sv.half_w), fs.hull.c, Vector3(0, 0, 1), Vector3(0, 0, 1))
@@ -859,7 +860,7 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	var sv_bow := SV.new()
 	world.add_child(sv_bow)
 	sv_bow.set_process(false)
-	sv_bow.setup({"id": "v17_bow_only", "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+	sv_bow.setup({"id": "v17_bow_only", "fac": "sunward", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
 	SV._manifest = prev_manifest2
 	# Run both positive and negative couple turns plus lateral/aft pushes on the 2-bow-only fresh export.
 	sv_bow._couple_puffs(1.0, 1.0)
@@ -878,7 +879,7 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	var bow_meshes: Array = []
 	for m in sv_bow.meshes:
 		bow_meshes.append(m)
-	fx.add_ship("v17_bow_only_fx", sv_bow, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+	fx.add_ship("v17_bow_only_fx", sv_bow, {"faction": "sunward", "cls": "Battleship", "size": 1.0,
 		"meshes": bow_meshes, "cut_on_arrival": false})
 	var fs_bow = fx.ships["v17_bow_only_fx"]
 	# Drive yaw + slide recoil that requests aft corners as well as bow corners.
@@ -929,7 +930,7 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	var sv_nd := SV.new()
 	world.add_child(sv_nd)
 	sv_nd.set_process(false)
-	sv_nd.setup({"id": "v17_mouths_no_dir", "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+	sv_nd.setup({"id": "v17_mouths_no_dir", "fac": "sunward", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
 	SV._manifest = prev_manifest3
 	var mouths_only_hit := {"p": Vector3(0.32, 0.02, 0.175), "mouths": [Vector3(0.306, 0.02, 0.210), Vector3(0.334, 0.02, 0.210)], "src": "hp"}
 	var zero_mdir_hit := {"p": Vector3(0.32, 0.02, 0.175), "mouths": [Vector3(0.306, 0.02, 0.210), Vector3(0.334, 0.02, 0.210)], "mouth_dir": Vector3.ZERO, "src": "hp"}
@@ -953,7 +954,7 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 	var nd_meshes: Array = []
 	for m in sv_nd.meshes:
 		nd_meshes.append(m)
-	fx.add_ship("v17_nd_fx", sv_nd, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+	fx.add_ship("v17_nd_fx", sv_nd, {"faction": "sunward", "cls": "Battleship", "size": 1.0,
 		"meshes": nd_meshes, "cut_on_arrival": false})
 	var fs_nd = fx.ships["v17_nd_fx"]
 	var nd_rec_direct: bool = fs_nd._emit_sunward_recoil_rcs(fx, mouths_only_hit, Vector3(0, 0, 1), Vector3.ZERO, Vector3(0, 0, 1), 0.85)
@@ -1008,7 +1009,7 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 		var sv_bad := SV.new()
 		world.add_child(sv_bad)
 		sv_bad.set_process(false)
-		sv_bad.setup({"id": "v17_bad_" + cname, "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+		sv_bad.setup({"id": "v17_bad_" + cname, "fac": "sunward", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
 		SV._manifest = prev_manifest_b
 		var bad_attach = sv_bad._attach_hull()
 		var bad_hit: Dictionary = bad_attach.jet(Vector3(sv_bad.L * 0.4, 0.2, sv_bad.half_w), bad_attach.core, Vector3(0, 0, 1), Vector3(0, 0, 1)) if bad_attach != null else {"err": true}
@@ -1022,7 +1023,7 @@ func _check_exported_rcs_mouths_and_bob_lock(world: Node3D, fx: FX) -> void:
 		for m in sv_bad.meshes:
 			bad_meshes.append(m)
 		var fx_id := "v17_bad_fx_" + cname
-		fx.add_ship(fx_id, sv_bad, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+		fx.add_ship(fx_id, sv_bad, {"faction": "sunward", "cls": "Battleship", "size": 1.0,
 			"meshes": bad_meshes, "cut_on_arrival": false})
 		var fs_bad = fx.ships[fx_id]
 		fs_bad._rv = Vector3(0.0, 0.12, 0.0)
@@ -1196,7 +1197,7 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 		var sv_g := SV.new()
 		world.add_child(sv_g)
 		sv_g.set_process(false)
-		sv_g.setup({"id": "v17_glb_" + cname, "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+		sv_g.setup({"id": "v17_glb_" + cname, "fac": "sunward", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
 		SV._manifest = prev_manifest
 		if cname == "extreme_scale_45deg":
 			sv_g.rotation.y = PI * 0.25
@@ -1213,7 +1214,7 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 		for m in sv_g.meshes:
 			g_meshes.append(m)
 		var fx_id := "v17_glb_fx_" + cname
-		fx.add_ship(fx_id, sv_g, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+		fx.add_ship(fx_id, sv_g, {"faction": "sunward", "cls": "Battleship", "size": 1.0,
 			"meshes": g_meshes, "cut_on_arrival": false})
 		var fs_g = fx.ships[fx_id]
 		for spin_v in [Vector3(0.0, 0.12, 0.0), Vector3(0.0, -0.12, 0.0)]:
@@ -1270,7 +1271,7 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 	var sv_mix := SV.new()
 	world.add_child(sv_mix)
 	sv_mix.set_process(false)
-	sv_mix.setup({"id": "v17_yaw45_mix", "fac": "voidsworn", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
+	sv_mix.setup({"id": "v17_yaw45_mix", "fac": "sunward", "cls": "Battleship", "facing": 0}, Vector3.ZERO)
 	SV._manifest = prev_m_mix
 	sv_mix.rotation.y = PI * 0.25
 	var mix_attach = sv_mix._attach_hull()
@@ -1306,11 +1307,11 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 		"45 deg yaw world-overflow skips overflowing port movement RCS (jet_count=%d, emit=%d, 0 fallback) while keeping valid starboard jets finite (jet_count=%d, emit=%d)"
 		% [after_port_jets, after_port_emit, sv_mix.jet_count, sv_mix.puff_emitted_count])
 	# Per-frame _puffs_step guard: overflowing live puff retires cleanly without writing INF; valid live puff stays finite.
-	var bad_puff_mi := SV.build_rcs_jet("voidsworn", Vector3(0, 0, -1), 1.4, 0.2, 0.4, 0.7, 0.1)
+	var bad_puff_mi := SV.build_rcs_jet("sunward", Vector3(0, 0, -1), 1.4, 0.2, 0.4, 0.7, 0.1)
 	bad_puff_mi.top_level = true
 	sv_mix.add_child(bad_puff_mi)
 	bad_puff_mi.global_position = Vector3.ZERO
-	var ok_puff_mi := SV.build_rcs_jet("voidsworn", Vector3(0, 0, 1), 1.4, 0.2, 0.4, 0.7, 0.4)
+	var ok_puff_mi := SV.build_rcs_jet("sunward", Vector3(0, 0, 1), 1.4, 0.2, 0.4, 0.7, 0.4)
 	ok_puff_mi.top_level = true
 	sv_mix.add_child(ok_puff_mi)
 	ok_puff_mi.global_position = Vector3.ZERO
@@ -1324,7 +1325,7 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 	var mix_meshes: Array = []
 	for m in sv_mix.meshes:
 		mix_meshes.append(m)
-	fx.add_ship("v17_yaw45_mix_fx", sv_mix, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0,
+	fx.add_ship("v17_yaw45_mix_fx", sv_mix, {"faction": "sunward", "cls": "Battleship", "size": 1.0,
 		"meshes": mix_meshes, "cut_on_arrival": false})
 	var fs_mix = fx.ships["v17_yaw45_mix_fx"]
 	var bad_rec_hit := {"p": port_pt["p"], "n": Vector3(0, 0, -1), "f": port_pt["f"], "src": "hp",
@@ -1337,7 +1338,7 @@ func _check_actual_glb_rcs_regressions(world: Node3D, fx: FX) -> void:
 	var ok_rec_ok: bool = fs_mix._emit_sunward_recoil_rcs(fx, ok_rec_hit, Vector3(0, 0, 1), Vector3.ZERO, Vector3(0, 0, 1), 0.85)
 	var rec_valid_finite: bool = fs_mix._recoil_jets.size() == 2 and (fs_mix._recoil_jets[0]["n"] as Node3D).global_position.is_finite() and (fs_mix._recoil_jets[1]["n"] as Node3D).global_position.is_finite()
 	# Also verify _step_recoil_jets retires an overflowing live recoil jet without writing INF while keeping the 2 valid ones.
-	var bad_rec_mi := SV.build_rcs_jet("voidsworn", Vector3(0, 0, -1), 1.4, 0.2, 0.4, 0.7, 0.2)
+	var bad_rec_mi := SV.build_rcs_jet("sunward", Vector3(0, 0, -1), 1.4, 0.2, 0.4, 0.7, 0.2)
 	bad_rec_mi.top_level = true
 	sv_mix.add_child(bad_rec_mi)
 	bad_rec_mi.global_position = Vector3.ZERO
@@ -1361,12 +1362,12 @@ func _is_strict_violet(c: Color) -> bool:
 func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	# 1. All 6 factions' canon throat styles, shapes, and aspect propagation.
 	var faction_specs := [
-		{"fac": "voidsworn", "shape": "circle", "style": 0, "w": 0.10, "h": 0.10, "aspect": 1.0, "recess": 0.024, "inner_r": 0.025, "bores": 2, "ag": 1.0},
-		{"fac": "hegemony", "shape": "rect", "style": 1, "w": 0.11, "h": 0.05, "aspect": 2.2, "recess": 0.032, "inner_r": 0.022, "bores": 2, "ag": 1.0},
-		{"fac": "corsair", "shape": "circle", "style": 2, "w": 0.10, "h": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.028, "bores": 4, "ag": 1.0},
+		{"fac": "sunward", "shape": "circle", "style": 0, "w": 0.10, "h": 0.10, "aspect": 1.0, "recess": 0.024, "inner_r": 0.025, "bores": 2, "ag": 1.0},
+		{"fac": "meridian", "shape": "rect", "style": 1, "w": 0.11, "h": 0.05, "aspect": 2.2, "recess": 0.032, "inner_r": 0.022, "bores": 2, "ag": 1.0},
+		{"fac": "hullbreakers", "shape": "circle", "style": 2, "w": 0.10, "h": 0.10, "aspect": 1.0, "recess": 0.026, "inner_r": 0.028, "bores": 4, "ag": 1.0},
 		{"fac": "chorus", "shape": "vent", "style": 3, "w": 0.09, "h": 0.09, "aspect": 1.0, "recess": 0.024, "inner_r": 0.022, "bores": 1, "ag": 0.0},
-		{"fac": "ithar", "shape": "optic", "style": 4, "w": 0.086, "h": 0.088, "aspect": 0.977273, "recess": 0.016, "inner_r": 0.022, "bores": 1, "ag": 0.0},
-		{"fac": "deathless", "shape": "ring", "style": 5, "w": 0.10, "h": 0.10, "aspect": 1.0, "recess": 0.020, "inner_r": 0.030, "bores": 1, "ag": 0.0},
+		{"fac": "glasswrights", "shape": "optic", "style": 4, "w": 0.086, "h": 0.088, "aspect": 0.977273, "recess": 0.016, "inner_r": 0.022, "bores": 1, "ag": 0.0},
+		{"fac": "eclipse", "shape": "ring", "style": 5, "w": 0.10, "h": 0.10, "aspect": 1.0, "recess": 0.020, "inner_r": 0.030, "bores": 1, "ag": 0.0},
 	]
 	var seen_styles := {}
 	for fspec in faction_specs:
@@ -1427,7 +1428,7 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 			and not parked_mod.is_equal_approx(burn_mod),
 			"%s ShipView recessed nozzle_glow sits inside hp_eng (dot=%.3f), hides fallback dots, and ramps parked->burn"
 			% [fid, g_recess])
-		if fid == "deathless":
+		if fid == "eclipse":
 			_check(_is_strict_violet(parked_mod) and _is_strict_violet(burn_mod),
 				"Eclipse ShipView recessed nozzle_glow stays strictly violet (R372) parked=%s burn=%s" % [str(parked_mod), str(burn_mod)])
 		sv.free()
@@ -1436,7 +1437,7 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	_check(seen_styles.size() == 6, "All 6 factions have distinct recessed throat_style values (got %d)" % seen_styles.size())
 
 	# 2. Invalid/non-finite nozzle extras guard in fx_hull._kit_nozzles.
-	var bad_rec := _build_fixture_ship(world, fx, "bad_shape_guard", "hegemony", 14.5, [{
+	var bad_rec := _build_fixture_ship(world, fx, "bad_shape_guard", "meridian", 14.5, [{
 		"pos": Vector3(-0.5, 0.0, 0.0),
 		"extras": {"kind": "engine", "radius": 0.05, "shape": "hex_prism", "width": INF, "height": -2.0, "recess": NAN, "inner_r": INF},
 	}])
@@ -1450,19 +1451,19 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	(bad_rec["body"] as Node).free()
 
 	# 3. Eclipse R372 strict violet-only guard (never orange or green) across throat, plume, RCS, and actual emitted drive embers.
-	var ec_tp := TP.throat_palette("deathless")
+	var ec_tp := TP.throat_palette("eclipse")
 	var ec_throat_ok := true
 	for ck in ["deep", "mid", "hot", "burn", "base", "parked_col", "burn_col"]:
 		if not _is_strict_violet(ec_tp[ck] as Color):
 			ec_throat_ok = false
-	var ec_plume := FX_SHIP.plume_palette("deathless", FLOOK.of("deathless"))
-	var ec_rcs := TP.palette("deathless")
+	var ec_plume := FX_SHIP.plume_palette("eclipse", FLOOK.of("eclipse"))
+	var ec_rcs := TP.palette("eclipse")
 	_check(ec_throat_ok
 		and _is_strict_violet(ec_plume["core"] as Color) and _is_strict_violet(ec_plume["wash"] as Color)
 		and _is_strict_violet(ec_rcs["core"] as Color) and _is_strict_violet(ec_rcs["wash"] as Color),
 		"Eclipse R372 violet-only guard holds across throat_palette, plume_palette, and RCS palette (zero orange/green)")
 	# Blocker #2 regression: verify actual GPU vertex colors emitted for Eclipse looping drive embers and cough/stern sparks are strictly violet (never gold accent).
-	var ec_rec := _build_fixture_ship(world, fx, "eclipse_ember_r372", "deathless", 18.0, [{
+	var ec_rec := _build_fixture_ship(world, fx, "eclipse_ember_r372", "eclipse", 18.0, [{
 		"pos": Vector3(-0.5, 0.0, 0.0),
 		"extras": {"kind": "engine", "radius": 0.05, "shape": "ring", "width": 0.10, "height": 0.10, "aspect": 1.0, "recess": 0.02, "inner_r": 0.03},
 	}])
@@ -1539,13 +1540,13 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 		"Chorus keeps organic bio-vent profile (metal=0.0, shape=vent, pulse, 0 sparks, bioluminescent amber-lime throat)")
 
 	# 5. Meridian (cool blue-white/cyan rect), Hullbreakers (hot-orange + soot), Glasswrights (warm gold / cyan optic) palettes.
-	var mer_tp := TP.throat_palette("hegemony")
+	var mer_tp := TP.throat_palette("meridian")
 	var mer_mid: Color = mer_tp["mid"]
 	var mer_hot: Color = mer_tp["hot"]
-	var cor_tp := TP.throat_palette("corsair")
+	var cor_tp := TP.throat_palette("hullbreakers")
 	var cor_mid: Color = cor_tp["mid"]
 	var cor_hot: Color = cor_tp["hot"]
-	var gw_tp := TP.throat_palette("ithar")
+	var gw_tp := TP.throat_palette("glasswrights")
 	var gw_mid: Color = gw_tp["mid"]
 	var gw_hot: Color = gw_tp["hot"]
 	_check(str(mer_tp["shape"]) == "rect" and mer_mid.b > mer_mid.r and mer_hot.b >= mer_hot.g and mer_hot.g > mer_hot.r
@@ -1560,13 +1561,13 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 	var ch_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(2.0, 0.0, 1.62)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
 	var e_hit := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(1.8, 0.0, 1.65), Vector3(2.0, 0.0, 1.65), Vector3(2.2, 0.0, 1.65)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
 	var e_bad := {"p": Vector3(2.0, 0.0, 1.5), "mouths": [Vector3(1.8, 0.0, 1.65), Vector3(INF, 0.0, 1.65), Vector3(2.2, 0.0, 1.65)], "mouth_dir": Vector3(0.0, 0.0, 1.0)}
-	var m_orig := SV.rcs_bore_origins("hegemony", m_hit, Vector3(0, 0, 1), 14.5, false)
-	var c_orig := SV.rcs_bore_origins("corsair", c_hit, Vector3(0, 0, 1), 14.5, false)
-	var i_orig := SV.rcs_bore_origins("ithar", i_hit, Vector3(0, 0, 1), 14.5, false)
+	var m_orig := SV.rcs_bore_origins("meridian", m_hit, Vector3(0, 0, 1), 14.5, false)
+	var c_orig := SV.rcs_bore_origins("hullbreakers", c_hit, Vector3(0, 0, 1), 14.5, false)
+	var i_orig := SV.rcs_bore_origins("glasswrights", i_hit, Vector3(0, 0, 1), 14.5, false)
 	var ch_orig := SV.rcs_bore_origins("chorus", ch_hit, Vector3(0, 0, 1), 14.5, false)
-	var e_orig := SV.rcs_bore_origins("deathless", e_hit, Vector3(0, 0, 1), 14.5, false)
-	var e_bad_orig := SV.rcs_bore_origins("deathless", e_bad, Vector3(0, 0, 1), 14.5, false)
-	var legacy_mer := SV.rcs_bore_origins("hegemony", {"p": Vector3(2.0, 0.0, 1.5)}, Vector3(0, 0, 1), 14.5, true)
+	var e_orig := SV.rcs_bore_origins("eclipse", e_hit, Vector3(0, 0, 1), 14.5, false)
+	var e_bad_orig := SV.rcs_bore_origins("eclipse", e_bad, Vector3(0, 0, 1), 14.5, false)
+	var legacy_mer := SV.rcs_bore_origins("meridian", {"p": Vector3(2.0, 0.0, 1.5)}, Vector3(0, 0, 1), 14.5, true)
 	_check(m_orig.size() == 2 and c_orig.size() == 4 and i_orig.size() == 1 and ch_orig.size() == 1
 		and e_orig.size() == 1 and e_orig[0].is_equal_approx(Vector3(2.0, 0.0, 1.65))
 		and e_bad_orig.is_empty() and legacy_mer.size() == 1 and legacy_mer[0].is_equal_approx(Vector3(2.0, 0.0, 1.5)),
@@ -1624,9 +1625,9 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 		var pod0_dirs: Array = pod0.get("mouth_dirs", [])
 		var pod0_p: Vector3 = pod0.get("p", Vector3.ZERO) as Vector3
 		var sv_a16 := SV.new()
-		sv_a16.fac = "corsair"
+		sv_a16.fac = "hullbreakers"
 		sv_a16.L = 26.0
-		sv_a16.tp = TP.of("corsair")
+		sv_a16.tp = TP.of("hullbreakers")
 		sv_a16.hull_pivot = Node3D.new()
 		sv_a16.add_child(sv_a16.hull_pivot)
 		sv_a16.hull = Node3D.new()
@@ -1652,7 +1653,7 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 		var puff_follow_ok := mov_ok
 		if puff_follow_ok:
 			for bi in 4:
-				var mi := SV.build_rcs_jet("corsair", mov_wdirs[bi] as Vector3, 2.0, 0.3, 0.6, 0.7, 0.1 * float(bi))
+				var mi := SV.build_rcs_jet("hullbreakers", mov_wdirs[bi] as Vector3, 2.0, 0.3, 0.6, 0.7, 0.1 * float(bi))
 				mi.top_level = true
 				sv_a16.add_child(mi)
 				sv_a16.puffs.append({"n": mi, "rcs": true, "t": 0.0, "life": 0.5, "style": "gas",
@@ -1674,10 +1675,10 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 
 		# Recoil path + _step_recoil_jets follow rotation on the real imported A16 hull.
 		a16_root.rotation.y = deg_to_rad(25.0)
-		fx.add_ship("a16_splay_recoil", a16_root, {"faction": "corsair", "cls": "Battle-barge", "meshes": a16_meshes, "shielded": false})
+		fx.add_ship("a16_splay_recoil", a16_root, {"faction": "hullbreakers", "cls": "Battle-barge", "meshes": a16_meshes, "shielded": false})
 		var a16_sh = fx.ship("a16_splay_recoil")
 		var hit0: Dictionary = a16_sh.hull.jet(pod0_p, a16_sh.hull.c, pod0_dir, pod0_dir)
-		var rec_emitted: bool = a16_sh._emit_recoil_rcs(fx, "corsair", hit0, pod0_dir, a16_sh.to_world(hit0["p"]), a16_sh.dir_world(pod0_dir), 0.85)
+		var rec_emitted: bool = a16_sh._emit_recoil_rcs(fx, "hullbreakers", hit0, pod0_dir, a16_sh.to_world(hit0["p"]), a16_sh.dir_world(pod0_dir), 0.85)
 		var rec_dirs: Array = a16_sh.last_recoil_rcs.get("bore_dirs", [])
 		var rec_wdirs: Array = a16_sh.last_recoil_rcs.get("bore_world_dirs", [])
 		var rec_basis: Basis = a16_sh.xf().basis
@@ -1706,7 +1707,7 @@ func _check_six_faction_rollout(world: Node3D, fx: FX) -> void:
 					rec_follow_ok = false
 					break
 		# Also verify malformed/zero per-bore mouth_dirs entry falls back cleanly to pod normal without NaN/INF.
-		var fallback_samples := SV.rcs_bore_samples("corsair", {
+		var fallback_samples := SV.rcs_bore_samples("hullbreakers", {
 			"p": Vector3(2.0, 0.0, 1.5),
 			"mouths": [Vector3(1.9, 0.1, 1.6), Vector3(2.1, -0.1, 1.6)],
 			"mouth_dir": Vector3(0.0, 0.0, 1.0),

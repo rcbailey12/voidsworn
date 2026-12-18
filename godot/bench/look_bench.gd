@@ -48,6 +48,7 @@ extends Node
 # bench/scene_gate.tscn --still.
 
 const FX := preload("res://fx/fx.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const LSPLIT := preload("res://fx/fx_layers.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
@@ -180,6 +181,7 @@ func _run() -> void:
 		get_tree().quit(2)
 		return
 	cfg = parsed
+	_canon_rows(cfg.get("rows", []))
 	var only := str(args.get("only", "")).split(",", false)
 	if not only.is_empty():
 		var known := {}
@@ -480,7 +482,7 @@ func _world(biome: Dictionary, terrain: Dictionary, units: Array, map := {}) -> 
 		wld = load(WORLD_PATH).new()
 		world.add_child(wld)
 		wld.build({"map": map, "terrain": terrain, "units": units, "round": 1},
-			{"biome": biome, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7,
+			{"biome": biome, "fac": "sunward", "hex_world": _hex, "camera": cam, "environment": env, "quality": str(args.get("env-quality", "max")), "seed": 7,
 			"key_light": _bench_key()})   # issue 3062: the board's landmark aims the key, fill and rim, as in the battle
 		if args.has("battle-grade"):
 			LOOK.battle_grade(env, "deadstar" if bool(wld.setting["deadstar"]) else str(wld.setting["region"]))
@@ -697,6 +699,20 @@ func _rupture_pixels(visible: Image, crop: Vector2i, cell: Vector2i) -> Dictiona
 
 # ---------------------------------------------------------------- fleet: all 36 hulls at the battle camera
 
+# R590: the bench recipes (bench/look_moments*.json) and the ship manifest keep the old faction stems as frozen data; the
+# bench maps them to game ids as it reads them, so AI_HULLS keys and ShipView units see the ids the game uses.
+static func _canon_rows(rows: Array) -> void:
+	for row in rows:
+		if not (row is Dictionary):
+			continue
+		for k in ["att", "tgt", "near"]:
+			var pair = row.get(k)
+			if pair is Array and not (pair as Array).is_empty():
+				pair[0] = FactionIds.canon(pair[0])
+		if row.has("station_faction"):
+			row["station_faction"] = FactionIds.canon(row["station_faction"])
+
+
 func _build_inputs(code_arg := "build-codes") -> Array[Dictionary]:
 	var codes := str(args.get(code_arg, "")).split(",", false)
 	var source := str(args.get("build-ships", ""))
@@ -714,7 +730,7 @@ func _build_inputs(code_arg := "build-codes") -> Array[Dictionary]:
 			failed = "build needs a unique ship code with a matching export, gen cache and local asset manifest row: " + code
 			return []
 		seen[code] = true
-		inputs.append({"code": code, "faction": row["faction"], "cls": row["cls"], "glb_sha256": sha,
+		inputs.append({"code": code, "faction": FactionIds.canon(row["faction"]), "cls": row["cls"], "glb_sha256": sha,
 			"resource": manifest["ships"][code]["res"]})
 	return inputs
 
@@ -821,7 +837,7 @@ func _fleet_part(inputs: Array[Dictionary]) -> void:
 					_placeholder("fleet did not draw the checked export for " + str(fc[1]))
 					return
 			elif parts[0] in ["craft", "obj"]:
-				sv = _ship("A", "hegemony", "Frigate", Vector3.ZERO, 0, String(fc[1]))
+				sv = _ship("A", "meridian", "Frigate", Vector3.ZERO, 0, String(fc[1]))
 			else:
 				sv = _ship("A", parts[0], parts[1], Vector3.ZERO, 0)
 			if sv == null:
@@ -857,7 +873,7 @@ func _moments_part(only: PackedStringArray) -> void:
 	report["parts"]["moments"] = {"region": str(wld.setting.get("region", "")), "start_frame": Engine.get_process_frames()}
 	# warm the effect shaders once (fx.warmup), off the measured moments
 	_clear()
-	A = _ship("A", "voidsworn", "Frigate", Vector3(-34, 0, 0), 0)
+	A = _ship("A", "sunward", "Frigate", Vector3(-34, 0, 0), 0)
 	if A == null:
 		return
 	_cam(Vector3.ZERO, 170.0)
@@ -1109,12 +1125,12 @@ func _build_d(row: Dictionary, event: String) -> void:
 			if shared:
 				fx.rift_in("T", 1.0, 0.0, true)
 			else:
-				_build_d_pop(p, FX.FLOOK.engine("deathless"), 16.0, 0.8)
+				_build_d_pop(p, FX.FLOOK.engine("eclipse"), 16.0, 0.8)
 		"blink":
 			if shared:
 				fx.fold("T", 1.0, func bench_blink() -> void: T.position = dest)
 			else:
-				var c := FX.FLOOK.engine("ithar")
+				var c := FX.FLOOK.engine("glasswrights")
 				# The explicit-hex ability moved the view before the separate blink event on the old branch.
 				fx.ability("T", "blink")
 				T.position = dest
@@ -1270,8 +1286,8 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 	await _step()
 	seed(2070)
 	fx.rng.seed = 11
-	var att: Array = row.get("att", ["voidsworn", "Cruiser"])
-	var tgt: Array = row.get("tgt", ["deathless", "Cruiser"])
+	var att: Array = row.get("att", ["sunward", "Cruiser"])
+	var tgt: Array = row.get("tgt", ["eclipse", "Cruiser"])
 	var aat: Array = row.get("att_at", [-34, 0])
 	var att_code := str(row.get("att_code", ""))
 	var preview := str(args.get("preview-attacker", "")) if bool(row.get("flank_sac_track", false)) else ""
@@ -2122,7 +2138,7 @@ func _props_part() -> void:
 		var board := _prop_board(terrain, st[2], st[3], [], str(st[5]))
 		var sh: Vector2i = st[4]
 		var sp := _hex(sh.x, sh.y)
-		var sv = _ship("A", "hegemony", "Cruiser", sp, 3)
+		var sv = _ship("A", "meridian", "Cruiser", sp, 3)
 		if sv == null:
 			return
 		# the station the item is about must be the path's own: T2 after; before, O1_37 off the big cluster

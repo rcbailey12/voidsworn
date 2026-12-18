@@ -47,7 +47,7 @@ func _run() -> void:
 	world.add_child(att)
 	world.add_child(tgt)
 	fx.add_ship("chorus_0", att, {"faction": "chorus", "cls": "Destroyer", "size": 1.0})
-	fx.add_ship("hegemony_0", tgt, {"faction": "hegemony", "cls": "Destroyer", "size": 1.0})
+	fx.add_ship("hegemony_0", tgt, {"faction": "meridian", "cls": "Destroyer", "size": 1.0})
 	for i in 30:
 		fx.step(1.0 / 60.0)
 	fx.volley("chorus_0", "bio", "hegemony_0", {"weapon_id": "tendril", "shots": [true, false],

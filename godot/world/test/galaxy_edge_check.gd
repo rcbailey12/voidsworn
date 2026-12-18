@@ -148,7 +148,7 @@ func _check_battle_plate_bindings() -> void:
 		var env := Environment.new()
 		var w = WORLD.new()
 		root.add_child(w)
-		await w.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "voidsworn", "seed": sd,
+		await w.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": sd,
 			"hex_world": hw, "environment": env, "quality": "high"})
 		var mat: ShaderMaterial = w._sky_mat
 		var gtex: Texture2D = mat.get_shader_parameter("gal_tex") as Texture2D if mat != null else null
@@ -178,7 +178,7 @@ func _check_battle_plate_bindings() -> void:
 		var env_r := Environment.new()
 		var w_r = WORLD.new()
 		root.add_child(w_r)
-		await w_r.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "voidsworn", "seed": replay_sd,
+		await w_r.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": replay_sd,
 			"hex_world": hw, "environment": env_r, "quality": "high"})
 		var gtex_r: Texture2D = w_r._sky_mat.get_shader_parameter("gal_tex") as Texture2D if w_r._sky_mat != null else null
 		_check(gtex_r != null and gtex_r.resource_path == replay_lit,
@@ -197,7 +197,7 @@ func _check_battle_plate_bindings() -> void:
 			var env_q := Environment.new()
 			var w_q = WORLD.new()
 			root.add_child(w_q)
-			await w_q.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "voidsworn", "seed": replay_sd,
+			await w_q.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": replay_sd,
 				"hex_world": hw, "environment": env_q, "quality": q_name})
 			var qtex: Texture2D = w_q._sky_mat.get_shader_parameter("gal_tex") as Texture2D if w_q._sky_mat != null else null
 			var qpath := qtex.resource_path if qtex != null else "<null>"
@@ -228,9 +228,9 @@ func _check_battle_plate_bindings() -> void:
 func _check_shipyard_bay_fixed_sky() -> void:
 	# Shipyard Bay (build_bay_sky) must keep its original fixed _sky_seed == 0 and p1_galaxy plate across sectors.
 	var bay_runs := [
-		{"sector": 1, "map": {"fac": "voidsworn", "biome": {"rock": "ice", "planet": 2}, "cols": []}},
-		{"sector": 2, "map": {"fac": "hegemony", "biome": {"rock": "stone", "planet": 4}, "cols": []}},
-		{"sector": 3, "map": {"fac": "corsair", "biome": {"rock": "carbon", "planet": 6}, "cols": []}},
+		{"sector": 1, "map": {"fac": "sunward", "biome": {"rock": "ice", "planet": 2}, "cols": []}},
+		{"sector": 2, "map": {"fac": "meridian", "biome": {"rock": "stone", "planet": 4}, "cols": []}},
+		{"sector": 3, "map": {"fac": "hullbreakers", "biome": {"rock": "carbon", "planet": 6}, "cols": []}},
 	]
 	for run_dict: Dictionary in bay_runs:
 		var env_bay := Environment.new()
@@ -254,7 +254,7 @@ func _check_campaign_map_plate_bindings() -> void:
 	var base_run := {
 		"sector": 1,
 		"map": {
-			"fac": "hegemony",
+			"fac": "meridian",
 			"region": "frontier",
 			"biome": {"rock": "stone", "planet": 4},
 			"cols": [[{"type": "shipyard"}], [{"type": "battle"}]],
@@ -358,7 +358,7 @@ func _check_campaign_map_plate_bindings() -> void:
 	var s2_world_run := {
 		"sector": 2,
 		"map": {
-			"fac": "hegemony",
+			"fac": "meridian",
 			"region": "world",
 			"biome": {"rock": "stone", "planet": 3},
 			"cols": [[{"type": "shipyard"}], [{"type": "battle"}]],

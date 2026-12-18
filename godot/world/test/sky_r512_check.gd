@@ -201,8 +201,8 @@ func _check_banding_1502() -> void:
 	# 1b. Evaluate real BAKE_BODY panorama math for nebula_storm and deep_storm into RGBA8 (base) vs RGBAH (fix),
 	# plus real SKY sun halo composited over the baked panorama.
 	var settings_cases := [
-		["nebula_storm", {"rock": "ice", "planet": 2}, "voidsworn", 1502],
-		["deep_storm", {"rock": "carbon", "planet": 6}, "deathless", 1503],
+		["nebula_storm", {"rock": "ice", "planet": 2}, "sunward", 1502],
+		["deep_storm", {"rock": "carbon", "planet": 6}, "eclipse", 1503],
 	]
 	for sc in settings_cases:
 		var cname: String = sc[0]
@@ -274,7 +274,7 @@ func _check_banding_1502() -> void:
 	# base (RGBA8 panorama + float32 acos(dot)) vs candidate (RGBAH panorama + safe_ang()), strict 1% parity.
 	var sun := LOOK.sun_direction(LOOK.sky_sun_direction())
 	var stang := sun.cross(Vector3.UP).normalized()
-	var st_sun: Dictionary = SKY.setting({"rock": "ice", "planet": 2}, "voidsworn", "storm", false, 1502)
+	var st_sun: Dictionary = SKY.setting({"rock": "ice", "planet": 2}, "sunward", "storm", false, 1502)
 	var bs_sun: Dictionary = SKY.bake_view(st_sun)
 	var lamps_sun: Array = SKY.lamps(bs_sun)
 	var halo_img8 := Image.create(120, 2, false, Image.FORMAT_RGBA8)
@@ -476,7 +476,7 @@ func _check_shaders_and_assets() -> void:
 	var mworld = WORLD.new()
 	map_root.add_child(mworld)
 	mworld.quality = "high"
-	mworld.setting = SKY.setting({"rock": "stone", "planet": 4}, "deathless", "open", false, 303)
+	mworld.setting = SKY.setting({"rock": "stone", "planet": 4}, "eclipse", "open", false, 303)
 	mworld._make_sky(menv, false)
 	var msys = MAP_SYS.new()
 	msys.rng = RandomNumberGenerator.new()
@@ -579,7 +579,7 @@ func _check_world_preview() -> void:
 	var old_hdr := OS.get_environment("VS_SKY_HDR_BAKE")
 	OS.unset_environment("VS_STAR_FLOOR")
 	OS.unset_environment("VS_SKY_HDR_BAKE")
-	await w.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "voidsworn", "seed": 2662,
+	await w.build(view, {"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "seed": 2662,
 		"hex_world": hw, "environment": env, "quality": "max"})
 	var mat: ShaderMaterial = w._sky_mat
 	_check(mat != null, "world.build created sky material")
@@ -754,7 +754,7 @@ func _check_seeded_dome() -> void:
 	root.add_child(camera)
 	var hs_radius := HS.sky_support_radius(3, HS.MAX_SIZE_SCALE)
 	for sd in range(2500, 2800):
-		var setting := SKY.setting({"rock": "stone", "planet": sd % 8}, "deathless", "storm", false, sd)
+		var setting := SKY.setting({"rock": "stone", "planet": sd % 8}, "eclipse", "storm", false, sd)
 		var turn := Basis(Vector3.UP, setting["yaw"])
 		var planet := turn * SKY._dir_from_az_el(-27.0 if sd % 2 == 0 else 27.0, -11.0)
 		var p := SKY.place_landmarks(sd, setting, setting["yaw"], planet, 0.18)
@@ -807,7 +807,7 @@ func _check_capture_seed_poses(api, fixture: LayoutBattle) -> void:
 		if pick[0] not in seeds:
 			seeds.append(pick[0])
 	for seed: int in seeds:
-		api.new_battle_scenario(SHOTS._preview_scenario(seed, "deathless",
+		api.new_battle_scenario(SHOTS._preview_scenario(seed, "eclipse",
 			["d_harvester", "d_jackal", "d_scythe"], "storm"), seed)
 		var view: Dictionary = api.view()
 		fixture.board = _layout_board(view)
@@ -827,8 +827,8 @@ func _check_capture_seed_poses(api, fixture: LayoutBattle) -> void:
 				found_flagship = true
 		focus /= maxf(1.0, float(view["units"].size()))
 		var biome := {"rock": "stone", "planet": 4}
-		var setting := SKY.setting(biome, "deathless", "storm", false, 0)
-		var yaw: float = SKY.setting(biome, "deathless", "storm", false, seed)["yaw"]
+		var setting := SKY.setting(biome, "eclipse", "storm", false, 0)
+		var yaw: float = SKY.setting(biome, "eclipse", "storm", false, seed)["yaw"]
 		var planet := WORLD._planet_framing(setting, Basis(Vector3.UP, yaw), RandomNumberGenerator.new())
 		var planet_dir: Vector3 = planet["dir"]
 		var planet_ang: float = planet["angle"]
@@ -886,7 +886,7 @@ func _check_seeded_hud() -> void:
 	_check(load_error.is_empty(), "layout fixture loads the real battle rules")
 	if not load_error.is_empty():
 		return
-	api.new_battle_scenario(SHOTS._preview_scenario(2662, "deathless",
+	api.new_battle_scenario(SHOTS._preview_scenario(2662, "eclipse",
 		["d_harvester", "d_jackal", "d_scythe"], "storm"), 2662)
 	var fixture := LayoutBattle.new()
 	fixture.board = _layout_board(api.view())
@@ -920,7 +920,7 @@ func _check_seeded_hud() -> void:
 			and (safe["area"] as Rect2).end.y <= fixture.hud.ledger.sheet_r.position.y,
 			"%dp uses real terrain key, open log, and orders/button shelf rects" % size.y)
 		for sd in range(2500, 2800):
-			var setting := SKY.setting({"rock": "stone", "planet": 4}, "deathless", "storm", false, sd)
+			var setting := SKY.setting({"rock": "stone", "planet": 4}, "eclipse", "storm", false, sd)
 			var planet := Basis(Vector3.UP, setting["yaw"]) * SKY._dir_from_az_el(-27.0 if sd % 2 == 0 else 27.0, -11.0)
 			fixture.world = {"_planet_pos": planet * WORLD.DIST, "_planet_R": WORLD.DIST * sin(0.14)}
 			var dome := SKY.place_landmarks(sd, setting, setting["yaw"], planet, 0.14)

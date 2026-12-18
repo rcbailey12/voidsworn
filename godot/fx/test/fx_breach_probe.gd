@@ -44,7 +44,7 @@ func _run() -> void:
 	key.look_at_from_position(Vector3.ZERO, Vector3(-0.45, -0.7, -0.55))
 	var sv: Node3D = SV.new()
 	world.add_child(sv)
-	var pf := _env("PROBE_FAC", "corsair")
+	var pf := _env("PROBE_FAC", "hullbreakers")
 	var pc := _env("PROBE_CLS", "Battle-barge")
 	sv.setup({"id": "C", "fac": pf, "cls": pc, "facing": 0}, Vector3.ZERO)
 	if PG.stop_if_any():

@@ -38,9 +38,9 @@ func _init() -> void:
 		check(JSM.canon(got) == JSM.canon(fixture["expected"]), name + ": end-page lesson row")
 	# the taught flag itself, and an old save's lesson reading as taught
 	c.RUN = {"sector": 1}
-	var N = {"lessons": [], "fac": "hegemony", "title": "T", "name": "N", "persona": "x"}
+	var N = {"lessons": [], "fac": "meridian", "title": "T", "name": "N", "persona": "x"}
 	check(c.hunterLessonAdd(N, "ion", true) != "" and N["lessons"][0]["taught"] == true, "new lesson records taught")
-	var old = {"lessons": [{"w": "ion", "t": "old", "sector": 1}], "fac": "hegemony", "title": "T", "name": "N", "persona": "x"}
-	check(c.hunterDebrief({"hunters": {"hegemony": old}})["lessons"][0]["taught"] == true, "old save lesson reads as taught")
+	var old = {"lessons": [{"w": "ion", "t": "old", "sector": 1}], "fac": "meridian", "title": "T", "name": "N", "persona": "x"}
+	check(c.hunterDebrief({"hunters": {"meridian": old}})["lessons"][0]["taught"] == true, "old save lesson reads as taught")
 	print("PASS: %d Hunter teaching fixtures match the saved debrief and map line." % fixtures.size() if failures == 0 else "FAIL: %d checks" % failures)
 	quit(0 if failures == 0 else 1)

@@ -34,7 +34,7 @@ func _run() -> void:
 	C.fixed_clock = true
 
 	# 1. selling the flagship hands the flagship to a ship still in the fleet
-	_start("vex", "voidsworn", 1384)
+	_start("vex", "sunward", 1384)
 	C.RUN["aspect"] = C.ASPECTS.keys()[0]
 	var f = C.flagshipOf()
 	C.ACT_sellConfirm(str(f["uid"]))
@@ -42,7 +42,7 @@ func _run() -> void:
 	check(nf != null and not is_same(nf, f), "selling the flagship hands the flagship on (flagUid " + str(C.RUN.get("flagUid")) + ")")
 
 	# 2. a regrown Eclipse ship never decommissions for more than its regrow cost
-	_start("nekhet", "deathless", 1385)
+	_start("nekhet", "eclipse", 1385)
 	var tpl = C.RUN["fleet"][C.RUN["fleet"].size() - 1]["tpl"]
 	C.RUN["cores"] = [tpl]; C.RUN["credits"] = 2000.0; C.RUN["cpCap"] = 99.0
 	var cost = C.coreCost(tpl)
@@ -62,10 +62,10 @@ func _run() -> void:
 
 	# 3. the Daybreak dreadnought carries the Crusade shop discount, its ladder value stays
 	var asc = C.HULLS["ascendant"]
-	check(float(asc["val"]) == 520.0 and float(asc["cost"]) == C.jsround(520.0 * float(C.TB.SHOP_DISCOUNT["voidsworn"]) / 5.0) * 5.0, "ascendant costs " + str(asc.get("cost")) + " (value " + str(asc.get("val")) + ")")
+	check(float(asc["val"]) == 520.0 and float(asc["cost"]) == C.jsround(520.0 * float(C.TB.SHOP_DISCOUNT["sunward"]) / 5.0) * 5.0, "ascendant costs " + str(asc.get("cost")) + " (value " + str(asc.get("val")) + ")")
 
 	# 4. a captured Eclipse frigate costs what a Warden costs in a Crusade shop
-	_start("vex", "voidsworn", 1386)
+	_start("vex", "sunward", 1386)
 	check(C.capturedHullPrice(C.HULLS["d_scythe"]) == float(C.HULLS["warden"]["cost"]), "a captured mote costs " + str(C.capturedHullPrice(C.HULLS["d_scythe"])) + ", a Warden " + str(C.HULLS["warden"]["cost"]))
 
 	# 5. Sector 3: an eaten core is remapped to another patron in the beat 3 core reward and in boonStep

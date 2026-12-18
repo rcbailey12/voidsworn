@@ -8,7 +8,7 @@ const LAYERS := preload("res://fx/fx_layers.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const SV := preload("res://render/ship_view.gd")
 const Weight := preload("res://fx/weapon_weight.gd")
-const MATERIAL_CUES := {"ithar": "hit_glass", "chorus": "hit_wet", "deathless": "hit_obsidian"}
+const MATERIAL_CUES := {"glasswrights": "hit_glass", "chorus": "hit_wet", "eclipse": "hit_obsidian"}
 
 var failures := 0
 
@@ -51,7 +51,7 @@ func _check(ok: bool, message: String) -> void:
 
 
 func _run() -> void:
-	for faction in ["ithar", "chorus", "deathless"]:
+	for faction in ["glasswrights", "chorus", "eclipse"]:
 		await _check_faction(faction)
 	print("standalone_hit_check: %d failures" % failures)
 	quit(1 if failures else 0)

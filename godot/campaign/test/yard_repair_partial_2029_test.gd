@@ -16,8 +16,8 @@ func _yard() -> Variant:
 	C.rng.rnd_seed(2029); C.META = C.defaultMeta()
 	var adm = null
 	for id in C.ADMIRALS.keys():
-		if C.ADMIRALS[id].get("fac") == "voidsworn" and adm == null: adm = id
-	C.newRun(adm, "voidsworn", {})
+		if C.ADMIRALS[id].get("fac") == "sunward" and adm == null: adm = id
+	C.newRun(adm, "sunward", {})
 	C.RUN["sector"] = 2; C.RUN["map"] = C.genSector(2); C.RUN["pos"] = null; C.RUN["credits"] = 5000
 	C.RUN["map"]["cond"] = null  # Test the base price without a sector surcharge.
 	if C.RUN.get("aspect") == null: C.RUN["aspect"] = C.ASPECTS.keys()[0]

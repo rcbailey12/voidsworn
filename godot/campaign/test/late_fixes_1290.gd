@@ -52,7 +52,7 @@ func _run() -> void:
 	ui.use_3d_map = false
 
 	# 1. The late market never offers the ledger or the logbook, at any yard column or battle count
-	_start("vex", "voidsworn", 1290)
+	_start("vex", "sunward", 1290)
 	ui.map3d.intel = MapIntel.new(campaign)
 	campaign.RUN["sector"] = 3
 	for col in range(8):
@@ -86,7 +86,7 @@ func _run() -> void:
 	print("PASS: an older save's yard never sells the ledger, keeps its history, and still sells the martyr")
 
 	# 2. Eclipse: a regrown ship decommissions for 0 until it has fought
-	_start("nekhet", "deathless", 1291)
+	_start("nekhet", "eclipse", 1291)
 	var tpl = campaign.RUN["fleet"][campaign.RUN["fleet"].size() - 1]["tpl"]
 	campaign.RUN["cores"] = [tpl]; campaign.RUN["credits"] = 600.0; campaign.RUN["cpCap"] = 99.0
 	_yard(1)

@@ -18,7 +18,7 @@ const PILOT := preload("res://fx/layers/pilot.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 
 const KEY := "meridian_death"
-const FACTION := "hegemony"
+const FACTION := "meridian"
 const GAP_SHARE := 0.32      # the split discharge's half length, as a share of the hull's beam (inside the beam)
 const LIFT_SHARE := 0.04     # the split cards sit on the deck over the cut, this share of the beam toward the camera
 const POP_SHARE := 0.055     # a chain or wreck pop's half length, as a share of the hull's length (beat 1)

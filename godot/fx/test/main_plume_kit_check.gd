@@ -53,7 +53,7 @@ func _run() -> void:
 	var styles := {}
 	var cores := {}
 	var washes := {}
-	for fac in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
+	for fac in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
 		var body := Node3D.new()
 		world.add_child(body)
 		var mi := MeshInstance3D.new()
@@ -92,13 +92,13 @@ func _run() -> void:
 		_check(burn_gate > idle_gate * 3.0 and burn_lenk > idle_lenk + 0.4 and burn_tk > idle_tk * 2.5,
 			"%s keeps stage-2 throttle response across gate, lenk and throttle_k (idle %.2f/%.2f/%.2f -> burn %.2f/%.2f/%.2f)"
 			% [fac, idle_gate, idle_lenk, idle_tk, burn_gate, burn_lenk, burn_tk])
-		if fac == "voidsworn":
+		if fac == "sunward":
 			# Issue 3140: parked Sunward hulls hold a recessed coal-bed throat glow with zero external tail ribbon.
 			_check(is_zero_approx(idle_gate) and is_zero_approx(idle_lenk) and is_zero_approx(idle_tk),
 				"Sunward parked state suppresses external plume ribbon completely (%.2f/%.2f/%.2f)" % [idle_gate, idle_lenk, idle_tk])
 			_check(pw.x > pw.y and pw.y > pw.z,
 				"Sunward plume wash stays warm ember-orange/red with zero frost-white washout (%s)" % str(pw))
-		if fac == "deathless":
+		if fac == "eclipse":
 			_check_sick_drive(fx, s)
 
 		fx.remove_ship("plume_" + fac)
@@ -109,8 +109,8 @@ func _run() -> void:
 	for fac in styles:
 		seen_styles[styles[fac]] = true
 	_check(seen_styles.size() == 6, "all 6 factions carry distinct plume styles (%s)" % str(styles))
-	var ec_core: Vector3 = cores["deathless"]
-	var ec_wash: Vector3 = washes["deathless"]
+	var ec_core: Vector3 = cores["eclipse"]
+	var ec_wash: Vector3 = washes["eclipse"]
 	_check(ec_core.z > ec_core.x and ec_core.x > ec_core.y and ec_wash.z > ec_wash.x and ec_wash.x > ec_wash.y,
 		"Eclipse plume core and outer wash stay strictly violet (no green, no orange)")
 

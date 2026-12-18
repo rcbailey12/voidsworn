@@ -34,12 +34,12 @@ const LOOM := preload("res://assets/fx/parting_loom.png")
 # under fx/atlases/weapons), tinted with the faction's own death colour from faction_looks.json, or the Chorus ichor and
 # Meridian busbar bakes. No pooled sprite, ribbon or analytic spark streak is drawn here: code only places, points, sizes and
 # times the pieces. piece() logs each one in fx.dstate["death_pieces"] for fx/test/death_authored_3887_check.gd.
-const THREAD_KIND := {"voidsworn": "lw_impact_threads_macro", "corsair": "lw_impact_threads_rockets",
-	"hegemony": "lw_impact_threads_gauss", "ithar": "lw_impact_glints", "deathless": "lw_impact_threads_lance", "chorus": ""}
+const THREAD_KIND := {"sunward": "lw_impact_threads_macro", "hullbreakers": "lw_impact_threads_rockets",
+	"meridian": "lw_impact_threads_gauss", "glasswrights": "lw_impact_glints", "eclipse": "lw_impact_threads_lance", "chorus": ""}
 # A late arc that stays on one torn face: a branching tree crawling over the bulkhead from a real site (shield.py's trees,
 # the Glasswright star tree; the Chorus gets curled lance threads, a wet nerve twitch rather than lightning).
-const ARC_KIND := {"voidsworn": "lw_shield_arc_shell", "corsair": "lw_shield_arc_torp", "hegemony": "lw_shield_arc_gauss",
-	"ithar": "lw_shield_arc_star", "deathless": "lw_shield_arc_gauss", "chorus": "lw_impact_threads_lance"}
+const ARC_KIND := {"sunward": "lw_shield_arc_shell", "hullbreakers": "lw_shield_arc_torp", "meridian": "lw_shield_arc_gauss",
+	"glasswrights": "lw_shield_arc_star", "eclipse": "lw_shield_arc_gauss", "chorus": "lw_impact_threads_lance"}
 const EMBER_KIND := "lw_impact_embers"           # soft cooling points drifting out on curved paths
 const POP_KIND := "lw_muzzle_pop"                # a tight white-hot pop: a blink, a flash fleck
 const GLOW_KIND := "lw_muzzle_heat"              # a soft heat glow disc that cools and shrinks: a held light
@@ -314,7 +314,7 @@ static func loom(fx, a: Vector3, b: Vector3, at: float, life: float, col: Color,
 static func sparks(fx, s, role: String, p: Vector3, axis: Vector3, at: float, reach: float, life: float, power := 1.6,
 		vel := Vector3.ZERO, src = null, extra := {}, parent: Node3D = null) -> bool:
 	var tint: Color = fx.spark_colour(s.faction, fx.SparkRole.DEATH)
-	if tint.a <= 0.0 or s.faction == "ithar": return false   # glass throws no death sparks (fx.spark's own rule)
+	if tint.a <= 0.0 or s.faction == "glasswrights": return false   # glass throws no death sparks (fx.spark's own rule)
 	return piece(fx, src, role, str(THREAD_KIND.get(s.faction, "lw_impact_threads_macro")), p, axis, at,
 		maxf(reach, 1e-3) / REACH_SHARE, life, tint, power, vel, 1.0, extra, parent)
 
@@ -433,7 +433,7 @@ static func arc_jump(fx, s, na: Node3D, nb: Node3D, a: Vector3, b: Vector3) -> A
 	var W: float = s.hull.W
 	var kind := str(ARC_KIND.get(s.faction, "lw_shield_arc_shell"))
 	var extra := {"mode": mode, "gap": d, "cap": cap, "anchored": true, "a": a, "b": b}
-	if mode == "cross_gap" and s.faction == "hegemony" and MERIDIAN.ready():
+	if mode == "cross_gap" and s.faction == "meridian" and MERIDIAN.ready():
 		var pic := MERIDIAN.arc(fx, s, a, b)
 		if pic != null: MERIDIAN.pin(fx, pic, na, a, nb, b, cap)
 		var row := {"role": "arc_jump", "kind": "meridian_arc", "at": fx.now, "p": (a + b) * 0.5, "axis": (b - a).normalized(),
@@ -495,9 +495,9 @@ static func on_death(fx, s, cause: String, T: float, cut_at: float) -> void:
 		elif a == ARCH_ROLL:
 			for j in 5:
 				fx.later(T + 0.08 + j * 0.11, _roll_vent.bind(fx, s))
-	if s.death_big and s.faction == "ithar":
+	if s.death_big and s.faction == "glasswrights":
 		note(s, "web")   # fx_death shades the cracks directly on the glass's baked pane seams
-	if s.death_big and s.faction == "hegemony":
+	if s.death_big and s.faction == "meridian":
 		_blackout(s, T + maxf(cut_at - 0.05, 0.0))   # all dark a few frames before the pieces part
 
 
@@ -785,15 +785,15 @@ static func on_break(fx, s, wreck: Dictionary, cause: String, center: Vector3, x
 		spawn_shreds(fx, s, center, (xf.basis * (sh[1] as Vector3)).normalized() * L * 0.35, 5 if s.death_big else 2)
 	if s.death_big:
 		match s.faction:
-			"voidsworn": _embers(fx, s, nodes, T)
-			"corsair": _tether(fx, s, wreck, nodes, T)
-			"ithar":
+			"sunward": _embers(fx, s, nodes, T)
+			"hullbreakers": _tether(fx, s, wreck, nodes, T)
+			"glasswrights":
 				# Issue 2814: no shafts across empty space. Keep the old draws so the rest of the death stays seeded.
 				# Each of the four shafts drew two direction values and, only with flash off, one ribbon seed.
 				var shaft_draws := 8 if preload("res://fx/fx_layers.gd").on("flash") else 12
 				for j in shaft_draws:
 					fx.rng.randf()
-			"deathless": _implode(fx, s, center, T)
+			"eclipse": _implode(fx, s, center, T)
 			"chorus": _twitch(fx, s, nodes, T)
 		if s.faction != "chorus":
 			_afterlife(fx, s, nodes, T)
@@ -820,7 +820,7 @@ static func roll_end(fx, s, p: Vector3, inherited: Vector3) -> void:
 	if fx.flash_at(p, fx.now, L * 0.45, 40.0, 0.10):
 		fx.light(p, fx.now, 0.10, 2.5, col, 1)
 		# the hot fleck is an authored pop (was a pooled fleck sprite); the Glasswrights keep none
-		if s.faction != "ithar":
+		if s.faction != "glasswrights":
 			piece(fx, s, "roll_end_fleck", POP_KIND, p, Vector3.UP, fx.now, L * 0.2, 0.12, col.lerp(Color.WHITE, 0.5), 2.0,
 				Vector3.ZERO, 0.0)
 		fx.rng.randf()
@@ -1135,7 +1135,7 @@ static func _twitch(fx, s, nodes: Array, T: float) -> void:
 # it near its floor, under every split-time beat.
 static func _afterlife(fx, s, nodes: Array, T: float) -> void:
 	var n := 2 + posmod(hash(str(s.id)) >> 3, 2)
-	var ember: bool = s.faction not in ["ithar", "chorus"]
+	var ember: bool = s.faction not in ["glasswrights", "chorus"]
 	for j in n:
 		if nodes.is_empty():
 			break
@@ -1164,23 +1164,23 @@ static func _mini_pop(fx, s, p: Vector3, T: float) -> void:
 	var L: float = s.hull.L
 	note(s, "mini_" + str(s.faction))
 	match s.faction:
-		"hegemony":
+		"meridian":
 			# issue 3887: two authored arc trees crackle out of the pop (were two code zig-zag ribbons)
 			for j in 2:
-				piece(fx, s, "mini_arc", str(ARC_KIND["hegemony"]), p, fx.rdir(), T + j * 0.06, L * 0.4 / TREE_SHARE, 0.18,
+				piece(fx, s, "mini_arc", str(ARC_KIND["meridian"]), p, fx.rdir(), T + j * 0.06, L * 0.4 / TREE_SHARE, 0.18,
 					LOOK.core(s.faction), 1.4, Vector3.ZERO, 1.0)
 				burn(fx, 1)
-		"ithar":
+		"glasswrights":
 			burn(fx, 10 * 2)   # glass throws no death sparks (fx.spark's own rule): the old streaks drew nothing but rolled
 		"chorus":
 			# issue 3887: the authored Chorus rupture burst (was a pooled mist sprite)
 			DEATH_VFX.emit_chorus_rupture(fx, s, p, Vector3.UP, T, L * 0.3, 0.9)
 			burn(fx, 1)
-		"voidsworn":
+		"sunward":
 			# issue 3887: one rising authored ember spray (was a single analytic streak)
 			piece(fx, s, "mini_ember", EMBER_KIND, p, Vector3.UP, T, L * 0.2, 0.4,
 				fx.spark_colour(s.faction, fx.SparkRole.DEATH), 1.3, Vector3.ZERO, 1.0)
-		"corsair":
+		"hullbreakers":
 			spawn_shreds(fx, s, p, Vector3.ZERO, 1)
-		"deathless":
+		"eclipse":
 			_implode(fx, s, p, T - 0.25)

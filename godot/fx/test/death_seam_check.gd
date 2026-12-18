@@ -27,6 +27,7 @@ const DEATH := preload("res://fx/fx_death.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const LABELS := preload("res://fx/fx_destruct_labels.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590
 const FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
 const V2_FIXTURE := "res://fx/test/fixtures/destruct_v2_fixture.glb.gz"  # destruct_v2_selftest.py --godot-fixture
 const INSTALLED := "res://assets/ships/C19_51/C19_51.glb"
@@ -85,7 +86,8 @@ func _live_a16_extract() -> Dictionary:
 	var hangar: Variant = ship.get("hangar", 0)
 	var weapons: Variant = ship.get("w")
 	if not (cls is String and fac is String and (hangar is int or hangar is float) and weapons is Array): return {}
-	return {"cls": cls, "fac": fac, "hangar": hangar, "weapons": weapons}
+	# R590: the record keeps the asset stem, as tools/recipe/gamedata.py ship_attr(..., "fac") gives it to the build.
+	return {"cls": cls, "fac": FactionIds.stem(fac), "hangar": hangar, "weapons": weapons}
 
 
 # The fixture was exported from the A16 sheet as it stood. Check the live hull extract, the recorded input hash
@@ -205,7 +207,7 @@ func _run() -> void:
 	# _breakup_joints): with one authored joint in the breakup window the check added a plain joint of its own and failed
 	# E13 and S9O on a cut the game never makes. The A16 fixture, and a glb whose id the tables do not know, keep the
 	# Battle-barge.
-	var info := {"faction": "corsair", "cls": "Battle-barge", "size": 1.22}
+	var info := {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22}
 	var hulls: Dictionary = (JSON.parse_string(FileAccess.get_file_as_string(RULE_TABLES)) as Dictionary).get("tables", {}).get("HULLS", {})
 	if hulls.has(gs):
 		info = {"faction": str(hulls[gs]["fac"]), "cls": str(hulls[gs]["cls"]), "size": 1.22}
@@ -424,7 +426,7 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 
-func _label_ship(fx, world: Node3D, id: String, at: Vector3, none_open := false, cls := "Cruiser", faction := "deathless"):
+func _label_ship(fx, world: Node3D, id: String, at: Vector3, none_open := false, cls := "Cruiser", faction := "eclipse"):
 	var scene := _load_ship(V2_FIXTURE)
 	if scene == null:
 		return null
@@ -452,7 +454,7 @@ func _v1_ship(fx, world: Node3D) -> void:
 	holder.add_child(mi)
 	holder.set_meta("voidsworn_destruct", {"version": 1, "seams": [
 		{"p": [-4, 0, 0], "n": [1, 0, 0]}, {"p": [4, 0, 0], "n": [1, 0, 0]}]})
-	fx.add_ship("legacy", holder, {"faction": "corsair", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
+	fx.add_ship("legacy", holder, {"faction": "hullbreakers", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
 
 
 func _label_battle(soft: bool) -> void:
@@ -464,7 +466,7 @@ func _label_battle(soft: bool) -> void:
 	fx.setup({"quality": "low" if soft else "high", "camera": null, "shake": 0.0, "reduce_flashing": soft})
 	# Exercise both moving vents on a faction that actually vents. The other label
 	# ship stays Eclipse, whose shared smoke amount is zero.
-	var wounded = _label_ship(fx, world, "wounded", Vector3.ZERO, false, "Destroyer" if soft else "Cruiser", "corsair")
+	var wounded = _label_ship(fx, world, "wounded", Vector3.ZERO, false, "Destroyer" if soft else "Cruiser", "hullbreakers")
 	var other = _label_ship(fx, world, "other", Vector3(0, 0, -40), soft)
 	_v1_ship(fx, world)
 	check(wounded != null and other != null, "v2 stage 7 fixture imports")
@@ -673,7 +675,7 @@ func _label_timing(path: String, count: int) -> void:
 		var holder := ROOT.hold(world, model)
 		holder.position.z = i * 40.0
 		var id := "d21_%d" % i
-		fx.add_ship(id, holder, {"faction": "deathless", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
+		fx.add_ship(id, holder, {"faction": "eclipse", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
 		var s = fx.ship(id)
 		check(not s.hull.destruct_v2.is_empty() and not s.hull.destruct_faces.is_empty(), "D21_23 timing must take the label path")
 		ships.append(s)

@@ -5,11 +5,11 @@ const WORLD_ROOT := preload("res://tools/ci/world_root.gd")
 const TOLERANCE := 0.012
 # These are the six exterior pilots named in ship_exteriors_plan.md (2569), not arbitrary ships of each faction.
 const PILOTS := {
-	"V16_37": ["voidsworn", "Cruiser"],
-	"H10_23": ["hegemony", "Battleship"],
-	"C14s_23": ["corsair", "Destroyer"],
-	"I15_11": ["ithar", "Cruiser"],
-	"D21_23": ["deathless", "Cruiser"],
+	"V16_37": ["sunward", "Cruiser"],
+	"H10_23": ["meridian", "Battleship"],
+	"C14s_23": ["hullbreakers", "Destroyer"],
+	"I15_11": ["glasswrights", "Cruiser"],
+	"D21_23": ["eclipse", "Cruiser"],
 	"B20_11": ["chorus", "Destroyer"],
 }
 

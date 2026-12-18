@@ -1,6 +1,6 @@
 {
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
-  "fac": "deathless",
+  "fac": "eclipse",
   "arc": "The Homecoming",
   "charge": "Recover the scattered Lattice cores and ignite Ardent's successor at the dead system's heart.",
   "prior_loss": "The Archive logs your prior attempt without a failure code. That silence is rare.",

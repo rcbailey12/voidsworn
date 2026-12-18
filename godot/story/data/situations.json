@@ -1,16 +1,16 @@
 {
   "_about": "Situational and event-reactive admiral lines keyed by player faction. Used by godot/story/battle_voice.gd and godot/story/story.gd to tie dialogue to the enemy faction, objective, live combat events, sector condition, and battle margin. All lines <= 22 words, US English, no em or en dashes.",
   "by_enemy": {
-    "voidsworn": {
-      "voidsworn": [
+    "sunward": {
+      "sunward": [
         "Vesper transponders gone rogue on our own lane. Hail them once, then clear the path.",
         "Another Crusade splinter cutting off our fuel run. Keep your shots clean and end it quick."
       ],
-      "hegemony": [
+      "meridian": [
         "Meridian warships on a frontier lane. Remember who froze Vesper's fuel quotas and open fire!",
         "Directorate column ahead, flying neat and arrogant. Show those clerks what iron bulkheads can take!"
       ],
-      "corsair": [
+      "hullbreakers": [
         "Hullbreaker raiders prowling the lane! Watch your flanks and don't give them a clean boarding run!",
         "Ashfall vultures eyeing our hulls. Burn their engines before they can get hooks near us!"
       ],
@@ -18,25 +18,25 @@
         "Bio-hull contacts on thermal! Keep your distance and watch out for acid clouds drifting off their flanks!",
         "The Chorus is crawling across this lane. Don't let those things chew through our escorts!"
       ],
-      "ithar": [
+      "glasswrights": [
         "Glasswright mirrors glinting off the dust. Stay out of their long beam lanes and crack their hulls up close!",
         "The Glasswrights would rather watch Vesper freeze than share one core. Push inside their range!"
       ],
-      "deathless": [
+      "eclipse": [
         "Eclipse frames ahead, the bastards draining our sky! Break their frames and leave nothing to rebuild!",
         "Cold alloy and dead voices on the scopes. Keep hammering their wrecks so they don't get back up!"
       ]
     },
-    "hegemony": {
-      "voidsworn": [
+    "meridian": {
+      "sunward": [
         "Vesper militia operating outside their assigned corridor. Disarm their escort line and secure the lane.",
         "Sunward Crusade hulls confirmed on scopes. Expect aggressive forward burns and poor flanking discipline."
       ],
-      "hegemony": [
+      "meridian": [
         "Rogue Meridian transponders detected. Verify command codes, then neutralize the unauthorized detachment.",
         "Unlisted Directorate hulls blocking a Registry lane. Suspend courtesy protocols and clear the grid."
       ],
-      "corsair": [
+      "hullbreakers": [
         "Class-Four Ashfall raiders inbound. Maintain tight point-defense overlap and punish any closing prows.",
         "Hullbreaker salvage packs ahead. Do not break formation. Their crews rely on isolated targets."
       ],
@@ -44,25 +44,25 @@
         "Quarantined bio-constructs verified across the lane. Apply sustained thermal fire and seal exterior vents.",
         "Chorus organisms entering weapons range. Engage at stand-off distance to avoid corrosive boarding pods."
       ],
-      "ithar": [
+      "glasswrights": [
         "Unregistered Glasswright vessels blocking the vector. Disrupt their optical alignment before they concentrate beams.",
         "Starwright remnant craft on scope. Expect high precision at long range and minimal hull redundancy."
       ],
-      "deathless": [
+      "eclipse": [
         "Priority-One Eclipse hulls confirmed. Track disabled wrecks closely and suppress all automated spare frames.",
         "Hostile Eclipse column blocking the approach. Break their primary command node to disrupt backup relays."
       ]
     },
-    "corsair": {
-      "voidsworn": [
+    "hullbreakers": {
+      "sunward": [
         "Crusade iron ahead! Cheap plating, sure, but their fuel cells burn clean and fetch top coin!",
         "Look at those Sunward tubs marching straight at us! Strip their dorsal guns before they even turn!"
       ],
-      "hegemony": [
+      "meridian": [
         "Shiny Meridian cruisers! Don't slag the bridge, pack, Directorate trim pays double at Rattlehold!",
         "Directorate patrols think neat lines stop a claw! Crack that lead hull and grab the emitters!"
       ],
-      "corsair": [
+      "hullbreakers": [
         "Rival Ashfall pack poaching our hunting lane! Rip their bows open and take their haul too!",
         "Another warlord thinks they own this debris belt. Teach them whose hull-mark runs this sector!"
       ],
@@ -70,25 +70,25 @@
         "Ugh, Chorus meat-ships. Barely any good metal on them, just acid and teeth. Blast them from range!",
         "Bio-ships ahead, and not a single clean bolt to salvage. Burn them quick so we can move on!"
       ],
-      "ithar": [
+      "glasswrights": [
         "Glasswright mirrors! Careful with the rockets, one intact optical lens buys three whole frigates!",
         "Fancy optical hulls trying to snipe us from across the board. Rush inside their glare and crack them!"
       ],
-      "deathless": [
+      "eclipse": [
         "Eclipse hulls! Self-healing alloy and null coils worth a fortune, just keep smashing the wrecks!",
         "Violet-black ghosts drifting in our lane! Break them twice if they try to stand back up!"
       ]
     },
     "chorus": {
-      "voidsworn": [
+      "sunward": [
         "Frontier reactors run hot and loud. Rush their line. Crack the alloy.",
         "Loud iron hulls. Full fuel bays. Hunger wants the heat before it fades."
       ],
-      "hegemony": [
+      "meridian": [
         "Polished plates in tight rows. Break one link. Swallow the escorts behind it.",
         "Cold steel. Sharp orders. Melt their line. Strip the thick cores."
       ],
-      "corsair": [
+      "hullbreakers": [
         "Patchwork shells rush our acid. Clumsy prey feeds us well.",
         "Loud raiders in stolen plate. Crack their bows. Drink the hot drives."
       ],
@@ -97,27 +97,27 @@
         "Foreign carapace on our heat trail. One bio-fleet survives here. Tear them open."
       ],
       "hunger": {
-        "ithar": ["Thin glass around hot metal. Hunger tastes prey.", "Glasswright mirrors ahead. Close before their beams burn."]
+        "glasswrights": ["Thin glass around hot metal. Hunger tastes prey.", "Glasswright mirrors ahead. Close before their beams burn."]
       },
-      "ithar": [
+      "glasswrights": [
         "Our makers' kin shine behind thin glass. Memory knows the lenses. Hunger tastes prey.",
         "Glasswright mirrors ahead. Old reflex wakes in our bio-fleet. Close before their beams burn."
       ],
-      "deathless": [
+      "eclipse": [
         "Violet-black shells. We were grown to crack them four millennia ago. Their cold signal wakes every spore.",
         "Eclipse frames ahead. Old war-code burns through our bio-fleet. Tear their spare frames apart!"
       ]
     },
-    "ithar": {
-      "voidsworn": [
+    "glasswrights": {
+      "sunward": [
         "Impatient frontier crews marching toward ruins they cannot govern. Trim their engines and turn them back.",
         "Sunward iron blocking the lane. Their armor is thick, yet their optics are nearly blind at long range."
       ],
-      "hegemony": [
+      "meridian": [
         "Meridian clerks trying to claim Ardent's graveyard by statute. Show them how fragile neat columns are.",
         "Directorate hulls crossing an old Lattice lane. Break their sensor sync and dismantle the lead column."
       ],
-      "corsair": [
+      "hullbreakers": [
         "Ashfall looters who would shatter three-century glass for thruster scrap. Keep them outside boarding range.",
         "Crude welded prows charging through the dust. Shear their drives cleanly before they close."
       ],
@@ -125,25 +125,25 @@
         "Our dead cousins' living weapon, still hunting four millennia later. Burn their bio-ships cleanly before they spread.",
         "Chorus bio-hulls drifting across the lane. Never let them touch pearl plating. Focus beams at range."
       ],
-      "ithar": [
+      "glasswrights": [
         "Rival Glasswrights reaching for cores we agreed to seal. Watch their arcs. They know our prism tricks.",
         "Kindred mirrors turned against us. Keep your angles tighter than theirs and end this cleanly."
       ],
-      "deathless": [
+      "eclipse": [
         "Our estranged kin, still trying to steal another star to replace the one they killed. Stop them here.",
         "Eclipse frames ahead. They burned Ardent to fuel their archives. Shatter every hull before the swarms rebuild!"
       ]
     },
-    "deathless": {
-      "voidsworn": [
+    "eclipse": {
+      "sunward": [
         "Warm frontier crews fighting to save forty cold worlds while blocking a new sun. Clear them aside.",
         "Sunward Crusade ships ahead. Brief lives make for reckless charges. Hold steady and let them break."
       ],
-      "hegemony": [
+      "meridian": [
         "Short-lived Directorate clerks patrolling Starwright ruins. Dismantle their column and continue the approach.",
         "Directorate transponders claiming jurisdiction over our dead star. Erase their grid and advance."
       ],
-      "corsair": [
+      "hullbreakers": [
         "Metal scavengers gnawing on hulls older than their language. Sweep them out of our vector.",
         "Ashfall raiders mistaking Archive craft for salvage. Show them what self-restoring hulls can endure."
       ],
@@ -151,18 +151,18 @@
         "The Fleshwrights' old war-beasts still prowling the rim. Keep spare frames clear of their acid and burn them.",
         "Chorus tissue detected. The Fleshwrights grew them to destroy us after Ardent fell. Purge the cluster."
       ],
-      "ithar": [
+      "glasswrights": [
         "Our Glasswright siblings, still guarding ashes instead of building dawn. Break their mirror line and press on.",
         "Kindred optics locking onto our bows. They chose mourning over Homecoming. Shatter their lenses."
       ],
-      "deathless": [
+      "eclipse": [
         "A drifted Archive branch out of sync with the Homecoming. Overwrite their frames and reclaim the cores.",
         "Rogue Eclipse hulls blocking our corridor. Expect identical restore cycles. Sever their command link first."
       ]
     }
   },
   "by_objective": {
-    "voidsworn": {
+    "sunward": {
       "ambush": [
         "Contacts on both flanks, it's an ambush! Pick one wing, punch straight through it, and don't get boxed!",
         "They jumped us from two sides! Pivot the escorts fast and roll one claw before the other closes!"
@@ -192,7 +192,7 @@
         "Ignore the small picket corvettes! Crack their flagship and watch the whole column break!"
       ]
     },
-    "hegemony": {
+    "meridian": {
       "ambush": [
         "Hostile pincer confirmed on dual bearings. Collapse one enemy group immediately to prevent crossfire.",
         "Our column has entered an ambush pocket. Consolidate shields and eliminate the weaker flank first."
@@ -222,7 +222,7 @@
         "Neutralizing the enemy flagship will terminate local resistance. Assign full fleet focus to the lead hull."
       ]
     },
-    "corsair": {
+    "hullbreakers": {
       "ambush": [
         "They tried to box us in! Smash the closer flank right in the teeth and take both hauls!",
         "Contacts front and back! Pick the softer flank, rip straight through, and turn their trap inside out!"
@@ -282,7 +282,7 @@
         "One hot core holds their line. Crack the flagship. Watch the rest flee."
       ]
     },
-    "ithar": {
+    "glasswrights": {
       "ambush": [
         "Dual contacts closing from opposing arcs. Collapse the nearer group quickly before they bracket our mirrors.",
         "An ambush pocket. Pivot smoothly, blind one flanking wing, and refuse to fight on two fronts."
@@ -312,7 +312,7 @@
         "One precise strike on their command hull ends this cleanly. Direct all mirrors to their leader."
       ]
     },
-    "deathless": {
+    "eclipse": {
       "ambush": [
         "Hostile wings closing from two vectors. Concentrate fire on the closer group before their arcs intersect.",
         "A double envelopment. Maintain calm spacing, dismantle one pincer immediately, and rotate."
@@ -344,7 +344,7 @@
     }
   },
   "outcome": {
-    "voidsworn": {
+    "sunward": {
       "win_clean": [
         "Not a single ship lost, and every crew still breathing! That's how Vesper flies!",
         "Clean sweep, zero empty bunks on the roster. Refuel and push down the lane!"
@@ -362,7 +362,7 @@
         "Down to our last ship, still flying, still firing. Tell Vesper we refused to go down!"
       ]
     },
-    "hegemony": {
+    "meridian": {
       "win_clean": [
         "Engagement concluded with zero friendly hull losses. Exemplary discipline across the column.",
         "Flawless execution. Log zero casualties and resume transit on schedule."
@@ -380,7 +380,7 @@
         "All escorts lost, command vessel still operational. The lane remains under Directorate control."
       ]
     },
-    "corsair": {
+    "hullbreakers": {
       "win_clean": [
         "Not a scratch worth crying over, and look at all those drifting wrecks! Best haul all week!",
         "Zero ships lost and a whole field of free plate! Somebody break out the welding torches!"
@@ -416,7 +416,7 @@
         "Nearly burned away. One core still beats. Feed until the bio-fleet returns."
       ]
     },
-    "ithar": {
+    "glasswrights": {
       "win_clean": [
         "Every hull intact, every mirror clear. That is how craft answers brute force.",
         "Zero losses and clean optical discipline throughout. Recover our wings and continue."
@@ -434,7 +434,7 @@
         "Our escorts are gone, yet the lane is clear. Hold steady until we reach a safe berth."
       ]
     },
-    "deathless": {
+    "eclipse": {
       "win_clean": [
         "Zero chassis lost and minimal repair draw. Efficient progress toward the Hollow Sun.",
         "Not a single restoration required. The column remains whole and on timetable."
@@ -454,7 +454,7 @@
     }
   },
   "events": {
-    "voidsworn": {
+    "sunward": {
       "capture": [
         "Breach teams took their bridge! Cut their transponder and weld our colors onto that hull!",
         "Prize secured! Keep a guard squad on their engineering deck and turn their guns around!"
@@ -492,7 +492,7 @@
         "The dead star's pulling hard on our thrusters. Use the gravity assist and keep clear of the tear zone!"
       ]
     },
-    "hegemony": {
+    "meridian": {
       "capture": [
         "Hostile vessel seized intact. Transfer prize crew authorization and integrate it into the grid.",
         "Boarding detachment reports bridge control. Secure their reactor and redirect their batteries."
@@ -530,7 +530,7 @@
         "Local stellar mass is distorting maneuver plots. Keep all units clear of the tidal crush ring."
       ]
     },
-    "corsair": {
+    "hullbreakers": {
       "capture": [
         "She's ours now! Toss their officers in the brig and turn their shiny guns on their friends!",
         "Clean capture! That's a whole fresh hull without even paying the shipyard!"
@@ -606,7 +606,7 @@
         "Ardent's corpse stirs the drift. Take the slingshot. Don't feed the well."
       ]
     },
-    "ithar": {
+    "glasswrights": {
       "capture": [
         "Boarders have secured their command core. Turn that vessel's arcs cleanly against its former line.",
         "An intact capture. Seal their internal corridors and bring their batteries into our firing net."
@@ -644,7 +644,7 @@
         "Mind the gravity well ahead. Ride its momentum without letting the tidal shear crack our hulls."
       ]
     },
-    "deathless": {
+    "eclipse": {
       "capture": [
         "Hostile command deck secured. Archive their tactical keys and fold the vessel into our column.",
         "Prize captured intact. Redirect its mounts against its former companions."
@@ -684,21 +684,21 @@
     }
   },
   "by_cond": {
-    "voidsworn": {
+    "sunward": {
       "ion": "Ion season's chewing up the long-range scopes. Keep escorts tight and double-check every firing track.",
       "dark": "Dark sector ahead, barely any beacon traffic left. Stay close to the flagship and watch the shadows.",
       "wreck": "Whole sector's choked with old battle scrap. Good cover if you fly smart, bad news if you rush.",
       "war": "This sector's already burning. Expect extra patrols jumping in mid-fight, friend and foe alike.",
       "scarce": "Thin supply lines through here. Watch your repair budget and don't throw hulls away cheap."
     },
-    "hegemony": {
+    "meridian": {
       "ion": "Elevated ion interference reported across this sector. Anticipate reduced sensor fidelity and shield flicker.",
       "dark": "Local relay coverage is offline throughout this sector. Maintain tight column spacing and active scans.",
       "wreck": "Dense salvage fields occupy most transit lanes here. Account for debris cover when plotting firing corridors.",
       "war": "Active conflict zone confirmed. Expect third-party or garrison reinforcements to enter engagements without warning.",
       "scarce": "Sector logistics are severely constrained. Conserve hull integrity and minimize repair expenditure."
     },
-    "corsair": {
+    "hullbreakers": {
       "ion": "Ion storms scrambling the scopes! Good weather for sneaking up close before anyone sees our prows!",
       "dark": "Dead relays and pitch-black lanes! My favorite hunting weather, just don't miss the ambush!",
       "wreck": "Look at all that drifting scrap across this whole sector! Like walking into an open vault!",
@@ -712,14 +712,14 @@
       "war": "Fleets bleed here. More hulls will jump toward the heat. More food.",
       "scarce": "Few depots in these dry lanes. Feed our regrowth with every fight."
     },
-    "ithar": {
+    "glasswrights": {
       "ion": "Heavy ion drift across the sector. Calibrate every prism for ion static before we engage.",
       "dark": "Few beacons still burn along these lanes. Keep our inlays dimmed until we choose the firing angle.",
       "wreck": "Old war debris crowds these orbits. Read the reflections carefully before committing our ships.",
       "war": "Contested space ahead. Expect reinforcements to drop into ongoing clashes with little warning.",
       "scarce": "Sparse depots along this crossing. Preserve every hull. Replacements will not come easily here."
     },
-    "deathless": {
+    "eclipse": {
       "ion": "Ion storms sweep this corridor. Our sunshade plates ignore the static. Keep targeting clocks synchronized.",
       "dark": "Unlit sector ahead, quiet as the long centuries. Proceed on inertial plots and hold formation.",
       "wreck": "Shattered hulks drift across every lane here. Remnants of earlier wars. Steer clear and use their shadow.",

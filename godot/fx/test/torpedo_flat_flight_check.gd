@@ -38,17 +38,17 @@ func _check_mode(mode: String) -> void:
 	fx.setup({"quality": "high", "shake": 0.0})
 	var fac := {"engine": Color(1.0, 0.6, 0.3)}
 	var cases := [
-		["torp", Vector3.UP, "deck tube", "voidsworn", true],
-		["torp", Vector3(0.3, 0.9, 0.2).normalized(), "tilted deck tube", "voidsworn", true],
-		["torp", Vector3(1, 0, 0), "bow tube", "voidsworn", true],
-		["torp", Vector3(0, 0, 1), "side tube", "voidsworn", true],
-		["torp", Vector3(1, 0, 0), "hullbreaker bow tube", "corsair", true],
-		["torp", Vector3(1, 0, 0), "glasswright bow tube", "ithar", true],
-		["torp", Vector3(1, 0, 0), "directorate bow tube", "hegemony", false],
+		["torp", Vector3.UP, "deck tube", "sunward", true],
+		["torp", Vector3(0.3, 0.9, 0.2).normalized(), "tilted deck tube", "sunward", true],
+		["torp", Vector3(1, 0, 0), "bow tube", "sunward", true],
+		["torp", Vector3(0, 0, 1), "side tube", "sunward", true],
+		["torp", Vector3(1, 0, 0), "hullbreaker bow tube", "hullbreakers", true],
+		["torp", Vector3(1, 0, 0), "glasswright bow tube", "glasswrights", true],
+		["torp", Vector3(1, 0, 0), "directorate bow tube", "meridian", false],
 		["torp", Vector3(1, 0, 0), "chorus bow tube", "chorus", false],
-		["torp", Vector3(1, 0, 0), "eclipse bow tube", "deathless", false],
-		["rockets", Vector3.UP, "deck rack", "corsair", true],
-		["star", Vector3.UP, "star", "ithar", true],
+		["torp", Vector3(1, 0, 0), "eclipse bow tube", "eclipse", false],
+		["rockets", Vector3.UP, "deck rack", "hullbreakers", true],
+		["star", Vector3.UP, "star", "glasswrights", true],
 	]
 	var checked := 0
 	var accented := {}

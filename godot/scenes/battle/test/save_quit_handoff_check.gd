@@ -46,7 +46,7 @@ func _init() -> void:
 func _run(write_ok: bool) -> void:
 	var tag := "write ok" if write_ok else "write fails"
 	var C = _fresh()
-	C.rng.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "voidsworn", {})
+	C.rng.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "sunward", {})
 	var node = C.RUN["map"]["cols"][0][0]
 	for n in C.RUN["map"]["cols"][0]:
 		if n["type"] == "battle": node = n
@@ -128,7 +128,7 @@ func _run_banner_save_quit() -> void:
 	_rmdir(dir); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
 	var path := dir.path_join("campaign.json")
 	var C = _fresh(); C.persist_on = true; C.save_path = path
-	C.rng.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "voidsworn", {})
+	C.rng.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "sunward", {})
 	var node = C.RUN["map"]["cols"][0][0]
 	for n in C.RUN["map"]["cols"][0]:
 		if n["type"] == "battle": node = n
@@ -176,7 +176,7 @@ func _run_async_failure_hud_warning() -> void:
 	_rmdir(dir); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
 	var path := dir.path_join("campaign.json")
 	var C = _fresh(); C.persist_on = true; C.save_path = path
-	C.rng.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "voidsworn", {})
+	C.rng.rnd_seed(11); C.META = C.defaultMeta(); C.newRun("vex", "sunward", {})
 	var node = C.RUN["map"]["cols"][0][0]
 	for n in C.RUN["map"]["cols"][0]:
 		if n["type"] == "battle": node = n

@@ -141,11 +141,11 @@ func run() -> void:
 	CampaignUI.UiScale.set_player(1.0); ui._rescale(); ui._dirty = true; await frames()
 	# the enter: instant under Reduce Motion; once per new pick otherwise; a redraw never replays it
 	prefs.settings.reduce_motion = true
-	C.act("pickFaction", "voidsworn"); await frames(4)
+	C.act("pickFaction", "sunward"); await frames(4)
 	var d: Control = ui.page_box.find_child("AdmiralDossier", true, false)
 	check(d != null and d.get_meta("t3_state", &"") == &"entered" and not d.has_meta("t3_motion"), "Reduce Motion: the dossier is simply there")
 	prefs.settings.reduce_motion = false
-	C.act("pickFaction", "hegemony"); await frames(2)
+	C.act("pickFaction", "meridian"); await frames(2)
 	d = ui.page_box.find_child("AdmiralDossier", true, false)
 	check(d != null and d.get_meta("t3_state", &"") in [&"entering", &"entered"] and d.has_meta("t3_state"), "a new pick locks the dossier in (%s)" % str(d.get_meta("t3_state", &"") if d != null else "none"))
 	await frames(30)

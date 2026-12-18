@@ -4,7 +4,8 @@ extends RefCounted
 # (planets with atmospheres and moons, stations, asteroid fields, nebula pockets, wreck fields). Presentation only:
 # its randomness is the map's own generator, never the rules' PRNG.
 #
-# Faction looks follow the approved lore (lore_bible_r8.md, R59): colours and visuals only; ids never change.
+# Faction looks follow the approved lore (lore_bible_r8.md, R59): colours and visuals only. Faction ids are the game ids
+# (R590); FLOOK maps them to the stems faction_looks.json keeps.
 
 const SH := preload("res://ui/campaign/map3d_shaders.gd")
 const ShaderKeep := preload("res://render/shader_keep.gd")
@@ -95,7 +96,7 @@ func sky_direction(cam: Camera3D, env: Environment) -> void:
 	mat.set_shader_parameter("map_sun_dir", dir)
 
 # Map halo animation only: 0 plain, 1 synchronized pulse, 2 rainbow edges, 3 corona.
-const HALO_STYLE := {"hegemony": 1, "ithar": 2, "deathless": 3}
+const HALO_STYLE := {"meridian": 1, "glasswrights": 2, "eclipse": 3}
 # planet palettes: [kind, a, b, atmosphere]
 const PLANETS := [
 	[0, Color(0.55, 0.42, 0.3), Color(0.24, 0.16, 0.11), Color(1.0, 0.62, 0.38)],
@@ -274,7 +275,7 @@ func glow(parent: Node3D, col: Color, size: float, at: Vector3 = Vector3.ZERO, p
 
 # ---------------------------------------------------------------- sky and parallax layers
 func sky(env: Environment, fac: String, seed_v: int) -> void:
-	var t: Array = FLOOK.of(fac if FLOOK.has(fac) else "hegemony")["nebula"]
+	var t: Array = FLOOK.of(fac if FLOOK.has(fac) else "meridian")["nebula"]
 	var m = mat("SKY", {"c1": t[0], "c2": t[1], "c3": t[2], "seed": float(seed_v % 97) * 1.37, "q": q})
 	var s = Sky.new(); s.sky_material = m; s.radiance_size = Sky.RADIANCE_SIZE_128 if q > 0.5 else Sky.RADIANCE_SIZE_64; s.process_mode = Sky.PROCESS_MODE_QUALITY
 	env.sky = s; env.background_mode = Environment.BG_SKY
@@ -448,7 +449,7 @@ func belt(parent: Node3D, theta: float, r: float, node_pos: Vector3, kind: int) 
 		scatter(parent, lib[(k + kind) % lib.size()], mat("ROCK", {"tint": tints[kind % 3], "metal": 0.1 if kind != 1 else 0.5}), items)
 
 static func wreck_metal(fac: String, metal: float) -> float:
-	return 0.0 if fac in ["chorus", "ithar"] else metal
+	return 0.0 if fac in ["chorus", "glasswrights"] else metal
 
 # Share the same authored kit between the hull's torn edges and the loose pieces around it.
 static func wreck_meshes(fac: String, kit_override = null) -> Array:

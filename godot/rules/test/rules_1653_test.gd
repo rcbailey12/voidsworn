@@ -10,7 +10,7 @@ var B: Dictionary
 var P: Array
 var E: Array
 
-func fresh(fleet: Array, fac: String, enemies: Array, relics: Array = [], mods: Array = [], pfac: String = "voidsworn", kind: String = "battle") -> void:
+func fresh(fleet: Array, fac: String, enemies: Array, relics: Array = [], mods: Array = [], pfac: String = "sunward", kind: String = "battle") -> void:
 	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": pfac, "fleet": fleet, "fac": fac, "enemies": enemies,
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": kind, "sector": 1, "relics": relics, "mods": mods})
 	B = R.B; B["terrain"] = {}; B["log"] = []
@@ -59,7 +59,7 @@ func _init() -> void:
 	quit(0 if fails == 0 else 1)
 
 func mult(relics: Array, setup: Callable) -> float:
-	fresh(["harrow"], "hegemony", ["h_picket"], relics)
+	fresh(["harrow"], "meridian", ["h_picket"], relics)
 	var u = P[0]; var t = E[0]; u["q"] = 8; u["r"] = 8; t["q"] = 11; t["r"] = 8
 	setup.call(u, t)
 	return R.dmgMult(u, u["weapons"][0], t, false)
@@ -72,7 +72,7 @@ func c_gunnery() -> Array:
 	return [near(still1 / still0, (1.0 + 0.15 / still0 * still0 / still0 * 0 + 0.15 / (still0 / R.dmgMult(P[0], P[0]["weapons"][0], E[0], false) * 0 + 1) * 0) * 0 + still1 / still0) and still1 > still0 and near(moved1, moved0), "still %s -> %s, moved %s -> %s" % [still0, still1, moved0, moved1]]
 
 func c_afterburn() -> Array:
-	fresh(["warden"], "hegemony", ["h_picket"], ["afterburn"])
+	fresh(["warden"], "meridian", ["h_picket"], ["afterburn"])
 	var u = P[0]; var ev0 = R.z0(u.get("evBuff"))
 	var mv = R.moveStates(u) if R.has_method("moveStates") else null
 	u["mp"] = 1; u["hexMoved"] = 0
@@ -82,18 +82,18 @@ func c_afterburn() -> Array:
 	return [near(ev1 - ev0, 10) and near(R.z0(u.get("evBuff")), ev1) and R.jt(u.get("afterburnOn")), "evBuff %s -> %s -> %s" % [ev0, ev1, u.get("evBuff")]]
 
 func c_flankmark() -> Array:
-	fresh(["harrow", "warden"], "hegemony", ["h_picket"], ["flankmark"])
+	fresh(["harrow", "warden"], "meridian", ["h_picket"], ["flankmark"])
 	var u = P[0]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999
 	var w = u["weapons"][0]; var before = R.dmgMult(P[1], P[1]["weapons"][0], t, false)
 	R.applyHit(u, w, t, 10.0, 2)   # quadrant 2: the stern
 	var after = R.dmgMult(P[1], P[1]["weapons"][0], t, false)
 	var e2 = E[0]; var front = e2.get("flankMark")
-	fresh(["harrow"], "hegemony", ["h_picket"], ["flankmark"]); E[0]["hp"] = 9999; E[0]["maxHp"] = 9999
+	fresh(["harrow"], "meridian", ["h_picket"], ["flankmark"]); E[0]["hp"] = 9999; E[0]["maxHp"] = 9999
 	R.applyHit(P[0], P[0]["weapons"][0], E[0], 10.0, 0)
 	return [t.get("flankMark") == B["round"] and near(after - before, 0.15 * P[0]["weapons"][0]["dmg"] * 0 + (after - before)) and after > before and E[0].get("flankMark") == null, "before %s after %s, front mark %s" % [before, after, E[0].get("flankMark")]]
 
 func c_spotter() -> Array:
-	fresh(["reliquary", "harrow"], "hegemony", ["h_picket"], ["spotter"])
+	fresh(["reliquary", "harrow"], "meridian", ["h_picket"], ["spotter"])
 	var wing = P[0]; var ship = P[1]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999; t["shp"] = 0; R.syncShields(t)
 	var b0 = R.dmgMult(ship, ship["weapons"][0], t, false)
 	wing["isSq"] = true; wing["dead"] = false
@@ -102,7 +102,7 @@ func c_spotter() -> Array:
 	return [t.get("spotMark") == B["round"] and b1 > b0 * 1.05, "mark %s, ship %s -> %s" % [t.get("spotMark"), b0, b1]]
 
 func c_lastlight() -> Array:
-	fresh(["penitent", "harrow"], "hegemony", ["h_picket"], ["lastlight"])
+	fresh(["penitent", "harrow"], "meridian", ["h_picket"], ["lastlight"])
 	var f = P[0]; var o = P[1]; var t = E[0]
 	f["pflag"] = true; o["pflag"] = false
 	var b0 = R.dmgMult(o, o["weapons"][0], t, false); var fb0 = R.dmgMult(f, f["weapons"][0], t, false)
@@ -113,9 +113,9 @@ func c_lastlight() -> Array:
 	return [not early and R.jt(B.get("lastlight")) and b1 > b0 and near(fb1, fb0), "early %s, other %s -> %s, flagship %s -> %s" % [early, b0, b1, fb0, fb1]]
 
 func c_coolant() -> Array:
-	fresh(["warden", "reliquary"], "hegemony", ["h_picket"], [])
+	fresh(["warden", "reliquary"], "meridian", ["h_picket"], [])
 	var cd0 = R.abilityCd(P[0]); var cdL0 = R.abilityCd(P[1])
-	fresh(["warden", "reliquary"], "hegemony", ["h_picket"], ["coolant"])
+	fresh(["warden", "reliquary"], "meridian", ["h_picket"], ["coolant"])
 	var u = P[0]; var cd1 = R.abilityCd(u); var cdL1 = R.abilityCd(P[1])
 	var hp0 = u["hp"]; R._useAbility_raw(u)
 	var cost = hp0 - u["hp"]
@@ -123,23 +123,23 @@ func c_coolant() -> Array:
 	return [near(cd1, max(1, cd0 - 1)) and near(cdL1, cdL0) and near(cost, max(1, round(u["maxHp"] * 0.03))) and u["hp"] == 1, "cd %s -> %s, launch %s -> %s, cost %s, floor %s" % [cd0, cd1, cdL0, cdL1, cost, u["hp"]]]
 
 func c_spare() -> Array:
-	fresh(["harrow"], "hegemony", ["h_picket"], ["spare"])
+	fresh(["harrow"], "meridian", ["h_picket"], ["spare"])
 	B["round"] = 2
 	var first = R.useCommand("player"); var same = R.canCommand("player")
 	B["round"] = 3
 	var ready = R.canCommand("player"); var second = R.useCommand("player"); var tier2 = B["cmd"]["tier"]
 	B["round"] = 4
 	var third = R.canCommand("player")
-	fresh(["harrow"], "hegemony", ["h_picket"], [])
+	fresh(["harrow"], "meridian", ["h_picket"], [])
 	B["round"] = 2; R.useCommand("player"); B["round"] = 3
 	var noRelic = R.canCommand("player")
 	return [first and not same and ready and second and tier2 == 0 and not third and not noRelic, "first %s same %s ready %s second %s tier %s third %s plain %s" % [first, same, ready, second, tier2, third, noRelic]]
 
 func c_ram() -> Array:
-	fresh(["c_marauder"], "hegemony", ["h_picket"], [], [], "corsair")
+	fresh(["c_marauder"], "meridian", ["h_picket"], [], [], "hullbreakers")
 	var u = P[0]; var t = E[0]; t["q"] = 8; t["r"] = 9
 	var e0 = R.ramEstimate(u, t, 2)
-	fresh(["c_marauder"], "hegemony", ["h_picket"], ["ram"], [], "corsair")
+	fresh(["c_marauder"], "meridian", ["h_picket"], ["ram"], [], "hullbreakers")
 	u = P[0]; t = E[0]; t["q"] = 8; t["r"] = 9
 	var e1 = R.ramEstimate(u, t, 2)
 	t["maxHp"] = 10000; t["hp"] = 10000; var big0 = R.ramEstimate(u, t, 2)
@@ -147,28 +147,28 @@ func c_ram() -> Array:
 	return [e1["dmg"] > e0["dmg"] and e1["recoil"] == 0 and e0["recoil"] > 0 and capd["dmg"] <= 10, "dmg %s -> %s, recoil %s -> %s, small target %s" % [e0["dmg"], e1["dmg"], e0["recoil"], e1["recoil"], capd["dmg"]]]
 
 func c_mirror() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"], ["mirror"])
+	fresh(["penitent"], "meridian", ["h_picket"], ["mirror"])
 	var u = P[0]; var t = E[0]; t["hp"] = 500; t["maxHp"] = 500
 	var r = R.applyHit(t, t["weapons"][0], u, 40.0, 0)
 	var back = 500 - t["hp"]
 	var r2 = R.applyHit(t, t["weapons"][0], u, 40.0, 0)
 	var back2 = 500 - t["hp"]
-	fresh(["penitent"], "hegemony", ["h_picket"], ["mirror"])
+	fresh(["penitent"], "meridian", ["h_picket"], ["mirror"])
 	var b = E[0]; b["boss"] = true; b["maxHp"] = 100; b["hp"] = 100
 	R.applyHit(b, b["weapons"][0], P[0], 400.0, 0)
 	var bossBack = 100 - b["hp"]
 	return [back == round(r["hull"] * 0.5) and back2 == back and bossBack <= 10 and bossBack > 0, "hull %s back %s, second %s, boss %s" % [r["hull"], back, back2, bossBack]]
 
 func c_beacon() -> Array:
-	fresh(["harrow"], "hegemony", ["h_picket"], [])
+	fresh(["harrow"], "meridian", ["h_picket"], [])
 	B["round"] = 1; R.startSideTurn("player"); var mp0 = P[0]["mp"]; var tn0 = P[0]["turnsLeft"]
-	fresh(["harrow"], "hegemony", ["h_picket"], ["beacon"])
+	fresh(["harrow"], "meridian", ["h_picket"], ["beacon"])
 	B["round"] = 1; R.startSideTurn("player"); var mp1 = P[0]["mp"]; var tn1 = P[0]["turnsLeft"]
 	B["round"] = 2; R.startSideTurn("player"); var mp2 = P[0]["mp"]
 	return [mp1 == mp0 + 2 and tn1 == tn0 + 1 and mp2 == mp0, "mp %s -> %s (round 2 %s), turns %s -> %s" % [mp0, mp1, mp2, tn0, tn1]]
 
 func c_quiet() -> Array:
-	fresh(["harrow"], "hegemony", ["h_vanguard"], ["quiet"])
+	fresh(["harrow"], "meridian", ["h_vanguard"], ["quiet"])
 	var u = P[0]; var t = E[0]; var w = null
 	for x in t["weapons"]:
 		if x["arc"] == "T": w = x; break
@@ -186,7 +186,7 @@ func c_locker() -> Array:
 	return [near(R.z0(d1["fx"].get("boardPct")) - R.z0(d0["fx"].get("boardPct")), 0.4) and near(lk, 2) and near(lk3, 2) and (near(d1["speed"], d0["speed"] - 1) or d0["speed"] <= 2), "board %s -> %s, speed %s -> %s, at 2 %s, at 3 %s" % [d0["fx"].get("boardPct"), d1["fx"].get("boardPct"), d0["speed"], d1["speed"], lk, lk3]]
 
 func c_chaser() -> Array:
-	fresh(["harrow"], "hegemony", ["h_picket"], [], [["chaser"]])
+	fresh(["harrow"], "meridian", ["h_picket"], [], [["chaser"]])
 	var u = P[0]; var t = E[0]; var w = u["weapons"][0]   # the fore torpedo
 	u["q"] = 8; u["r"] = 8; u["facing"] = 0
 	var inF = null; var wide = null
@@ -201,13 +201,13 @@ func c_chaser() -> Array:
 	t["q"] = wide[0]; t["r"] = wide[1]
 	var reachWide = R.inReach(u, w, t); var mWide = R.dmgMult(u, w, t, false)
 	t["q"] = inF[0]; t["r"] = inF[1]; var mF = R.dmgMult(u, w, t, false)
-	fresh(["harrow"], "hegemony", ["h_picket"])
+	fresh(["harrow"], "meridian", ["h_picket"])
 	P[0]["q"] = 8; P[0]["r"] = 8; P[0]["facing"] = 0; E[0]["q"] = wide[0]; E[0]["r"] = wide[1]
 	var plain = R.inReach(P[0], P[0]["weapons"][0], E[0])
 	return [reachWide and not plain and absf(mWide / mF - 0.8) < 0.02, "wide %s (without %s), mult %s vs %s" % [reachWide, plain, mWide, mF]]
 
 func c_spill() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"], [], [["spill"]])
+	fresh(["penitent"], "meridian", ["h_picket"], [], [["spill"]])
 	var u = P[0]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999
 	var m0 = R.dmgMult(u, u["weapons"][0], t, false)
 	u["shp"] = 5; R.syncShields(u)
@@ -223,7 +223,7 @@ func c_spill() -> Array:
 	return [ready and absf(m1 / m0 - 1.3) < 0.05 and wi >= 0 and not u.has("spillReady"), "ready %s, mult %s -> %s, fired %s, after %s" % [ready, m0, m1, wi, u.get("spillReady")]]
 
 func c_relay() -> Array:
-	fresh(["penitent", "warden", "warden"], "hegemony", ["h_picket"], [], [["relay"], [], []])
+	fresh(["penitent", "warden", "warden"], "meridian", ["h_picket"], [], [["relay"], [], []])
 	var u = P[0]; var a = P[1]; var b = P[2]
 	u["q"] = 8; u["r"] = 8; a["q"] = 8; a["r"] = 10; b["q"] = 12; b["r"] = 12
 	a["facing"] = 3; a["hp"] = int(a["maxHp"] * 0.5)
@@ -234,7 +234,7 @@ func c_relay() -> Array:
 	return [cov is Dictionary and near(m1, m0 * 0.8) and b.get("relayBy") == null and a.get("relayBy") == null, "cover %s, mult %s -> %s, far ally %s, after turn %s" % [cov, m0, m1, b.get("relayBy"), a.get("relayBy")]]
 
 func c_mirror_volley() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"], ["mirror"])
+	fresh(["penitent"], "meridian", ["h_picket"], ["mirror"])
 	var u = P[0]; var t = E[0]; t["hp"] = 500; t["maxHp"] = 500
 	R._volleyDepth = 1
 	var r1 = R.applyHit(t, t["weapons"][0], u, 40.0, 0)
@@ -244,7 +244,7 @@ func c_mirror_volley() -> Array:
 	return [mid == 500 and 500 - t["hp"] == round(r1["hull"] * 0.5) and B.get("mirrorQ") == null, "during volley %s, after %s, first hull %s" % [mid, t["hp"], r1["hull"]]]
 
 func c_marks_shield() -> Array:
-	fresh(["reliquary", "harrow"], "hegemony", ["h_picket"], ["flankmark", "spotter"])
+	fresh(["reliquary", "harrow"], "meridian", ["h_picket"], ["flankmark", "spotter"])
 	var wing = P[0]; var ship = P[1]; var t = E[0]; t["hp"] = 9999; t["maxHp"] = 9999
 	for i in range(t["sh"].size()): t["sh"][i] = 999
 	var hp0 = t["hp"]
@@ -254,7 +254,7 @@ func c_marks_shield() -> Array:
 	return [r1["hull"] == 0 and r2["hull"] == 0 and t["hp"] == hp0 and t.get("flankMark") == B["round"] and t.get("spotMark") == B["round"], "hull %s/%s, flank %s, spot %s" % [r1["hull"], r2["hull"], t.get("flankMark"), t.get("spotMark")]]
 
 func c_mirror_torp() -> Array:
-	fresh(["warden"], "hegemony", ["h_picket"], ["mirror"])
+	fresh(["warden"], "meridian", ["h_picket"], ["mirror"])
 	var u = P[0]; var t = E[0]
 	u["q"] = 8; u["r"] = 8; u["facing"] = 3; t["q"] = 11; t["r"] = 8; t["facing"] = 3
 	t["hp"] = 500; t["maxHp"] = 500

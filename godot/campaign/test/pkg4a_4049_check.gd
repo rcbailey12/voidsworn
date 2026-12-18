@@ -265,7 +265,7 @@ func _salvage() -> void:
 	var founder := _fresh()
 	founder.META.unlocked.founder = true
 	founder.rng.rnd_seed(21)
-	founder.newRun("vex", "voidsworn", {}, false)
+	founder.newRun("vex", "sunward", {}, false)
 	check(founder.RUN.relics == ["ram"], "a Sunward founder can draw the Iron Ram Charter before ships are added")
 	founder.RUN.fleet = []
 	founder.RUN.relics = []
@@ -287,8 +287,8 @@ func _salvage() -> void:
 
 
 func _battle_triggers() -> void:
-	api.new_battle_scenario({"seed": 7, "admiral": "thale", "fac_player": "voidsworn", "fleet": ["penitent", "harrow"],
-		"fac": "hegemony", "enemies": ["h_dominion"], "obj": "rout", "shape": "open", "map": "open",
+	api.new_battle_scenario({"seed": 7, "admiral": "thale", "fac_player": "sunward", "fleet": ["penitent", "harrow"],
+		"fac": "meridian", "enemies": ["h_dominion"], "obj": "rout", "shape": "open", "map": "open",
 		"dep": "line", "kind": "battle", "sector": 1, "relics": ["compass", "lattice", "armourweave", "coils"]})
 	var R = api.R
 	var ships: Array = R.B.units.filter(func(u): return u.side == "player")
@@ -347,7 +347,7 @@ func _battle_triggers() -> void:
 	R.landVolley(target, target.weapons[0], u, {"quad": 0, "shBefore": 0, "shots": [true], "called": null,
 		"res": {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}})
 	check(target.hp == prior - 28, "Khepra returns fire while braced")
-	R.B.hunter = {"weak": ["slow", "ion", "flank"], "revealed": ["flank", "slow"], "fac": "corsair"}
+	R.B.hunter = {"weak": ["slow", "ion", "flank"], "revealed": ["flank", "slow"], "fac": "hullbreakers"}
 	R.hunterTrip("ion")
 	R.hunterTrip("ion")
 	check(R.B.hunterFound == ["ion"] and not R.B.has("hunterExploited"), "repeat discoveries cannot pay a known weakness")
@@ -355,8 +355,8 @@ func _battle_triggers() -> void:
 	check(not R.B.has("hunterExploited"), "automatic round count cannot earn a bonus")
 	R.hunterTrip("flank")
 	check(R.B.get("hunterExploited") == "flank", "battle records the known weakness used")
-	api.new_battle_scenario({"seed": 9, "admiral": "ashgrove", "fac_player": "voidsworn", "fleet": ["reliquary"],
-		"fac": "hegemony", "enemies": ["h_dominion"], "obj": "rout", "shape": "open", "map": "open",
+	api.new_battle_scenario({"seed": 9, "admiral": "ashgrove", "fac_player": "sunward", "fleet": ["reliquary"],
+		"fac": "meridian", "enemies": ["h_dominion"], "obj": "rout", "shape": "open", "map": "open",
 		"dep": "line", "kind": "battle", "sector": 1})
 	var carrier = R.B.units.filter(func(ship): return ship.side == "player" and not ship.get("isSq"))[0]
 	var wing = R.B.units.filter(func(ship): return ship.side == "player" and ship.get("isSq"))[0]
@@ -384,18 +384,18 @@ func _hunter() -> void:
 	var fallback := {"fac": "chorus", "g": "n", "adaptSeen": {"armor": [], "pd": ["battery"]}}
 	for counter_id in ["armor", "pd"]:
 		check("Adapted from its own way of war." in View.hunter_counter(c, fallback, counter_id), "a fallback counter credits the Hunter without inventing a tactic")
-	c.RUN.merge({"hunterAssign": ["corsair", "hegemony", "corsair"], "hunters": {"corsair": c.newHunter("corsair")}, "hunter": null}, true)
+	c.RUN.merge({"hunterAssign": ["hullbreakers", "meridian", "hullbreakers"], "hunters": {"hullbreakers": c.newHunter("hullbreakers")}, "hunter": null}, true)
 	var prev = c.hunterActive()
 	prev.seen = {"ion": 10}
 	c._advance_sector()
 	var lesson := " ".join(View.hunter_lesson(c, c.modal_d.data))
-	check("Learned from your fleet: your ion fire" in lesson and c.hunterAdaptName("shields", "corsair") in lesson and c.hunterAdaptDesc("shields", "corsair") in lesson, "transition explains the observed tactic and its counter")
+	check("Learned from your fleet: your ion fire" in lesson and c.hunterAdaptName("shields", "hullbreakers") in lesson and c.hunterAdaptDesc("shields", "hullbreakers") in lesson, "transition explains the observed tactic and its counter")
 	var returning := _fresh()
 	returning.load_save_text(c.save_text())
 	returning.RUN = returning.SAVED_RUN
-	var counter := View.hunter_counter(returning, returning.RUN.hunters.corsair, "shields")
+	var counter := View.hunter_counter(returning, returning.RUN.hunters.hullbreakers, "shields")
 	check("Learned from your fleet: your ion fire" in counter and not "lances" in counter, "Dossier retains only the observed tactic after Continue")
-	c.RUN.hunterAssign[2] = "hegemony"
+	c.RUN.hunterAssign[2] = "meridian"
 	check(View.hunter_lesson(c, c.modal_d.data).is_empty(), "an outgoing Hunter who cannot return promises no next encounter")
 	c.RUN.patrons = ["iron", "rook", "star"]
 	c.RUN.aspect = "ram"

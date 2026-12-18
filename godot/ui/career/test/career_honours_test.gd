@@ -27,8 +27,8 @@ static func profile(fourth := false) -> Dictionary:
 			"battles": 3 if vex else 9, "kills": 15 if vex else 45, "lost": 0 if vex else 1,
 			"titles": {title: 1}, "last_title": title,
 			"flagships": [{"vex": "Wrath of Vesper", "kassar": "Order Forty-One", "grax": "Rust Bucket"}[id]]}
-	p.arc_rewards.hegemony = {"title": "Holder of the Anchorage", "admirals": ["kassar"]}
-	p.paint_on.hegemony = true
+	p.arc_rewards.meridian = {"title": "Holder of the Anchorage", "admirals": ["kassar"]}
+	p.paint_on.meridian = true
 	if fourth:
 		p.admirals.aelith = {"runs": 1, "wins": 0, "best": 2, "battles": 6, "kills": 30, "lost": 1, "titles": {}, "flagships": ["Glasswing"]}
 	return p
@@ -206,7 +206,7 @@ func _run() -> void:
 		s.ADM.vex.n = "Admiral Roderic Vex"
 		s.ADM = s.ADM.duplicate()
 		for id in s.ADM.keys():
-			if s.admiral_fac(id) not in ["voidsworn", "hegemony", "corsair"]:
+			if s.admiral_fac(id) not in ["sunward", "meridian", "hullbreakers"]:
 				s.ADM.erase(id)
 		s.career.P = profile()
 		var reference = s.open_career()

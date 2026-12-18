@@ -48,7 +48,7 @@ func _run() -> void:
 		bm.subdivide_depth = 8
 		mi.mesh = bm
 		ship.add_child(mi)
-		fx.add_ship(str(i), ship, {"faction": "corsair", "cls": "Cruiser" if i % 2 == 0 else "Frigate", "size": 0.8 if i % 2 == 0 else 0.55, "meshes": [mi]})
+		fx.add_ship(str(i), ship, {"faction": "hullbreakers", "cls": "Cruiser" if i % 2 == 0 else "Frigate", "size": 0.8 if i % 2 == 0 else 0.55, "meshes": [mi]})
 	await fx.warmup(cam)
 	if PG.stop_if_any():
 		return

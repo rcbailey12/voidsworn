@@ -9,7 +9,7 @@ extends SceneTree
 const API := preload("res://rules/battle_api.gd")
 const Battle := preload("res://scenes/battle/battle.gd")
 const SNAP := preload("res://rules/battle_snapshot.gd")
-const FIXTURE := {"seed": 2501, "fac": "hegemony", "enemies": ["h_boss", "h_picket"],
+const FIXTURE := {"seed": 2501, "fac": "meridian", "enemies": ["h_boss", "h_picket"],
 	"kind": "boss", "obj": "rout", "shape": "open", "map": "open", "dep": "line", "sector": 1}
 const TOP := ["ascendant", "h_boss", "c_boss", "b_boss", "i_boss", "d_boss"]
 var api := API.new()
@@ -168,7 +168,7 @@ func _pivot_swap() -> void:
 
 func _start(fleet: Array, extra: Dictionary = {}) -> void:
 	var sc := FIXTURE.duplicate()
-	sc.merge({"fac_player": "voidsworn", "admiral": "vex", "fleet": fleet})
+	sc.merge({"fac_player": "sunward", "admiral": "vex", "fleet": fleet})
 	sc.merge(extra, true)
 	api.new_battle_scenario(sc)
 

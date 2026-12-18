@@ -218,7 +218,7 @@ func _make_campaign(sector: int) -> RefCounted:
 	c.fixed_clock = true
 	c.teaching_tips = false
 	c.rng.rnd_seed(3114 + sector * 17)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.RUN["sector"] = sector
 	c.RUN["map"]["biome"] = {"rock": "stone", "planet": sector}   # Pin distinct sector biomes independent of map width rolls.
 	c.mapScreen()
@@ -234,7 +234,7 @@ func _battle_world_for(run: Dictionary, sector: int, quality_mode: String) -> No
 	await bw.build(view, {
 		"sector_setting": World.sector_setting(run),
 		"sky_stage": sector,
-		"fac": str(run["map"].get("fac", "voidsworn")),
+		"fac": str(run["map"].get("fac", "sunward")),
 		"seed": 3114 + sector,
 		"hex_world": hw,
 		"environment": benv,
@@ -561,7 +561,7 @@ func _check_live_sectors(svc: MockRendererBake) -> void:
 				s1_to_s3_gal, float(s1["gal_aspect"]), float(s3["gal_aspect"])])
 
 	# Standard rollout (Sector I boneyard vs Sector II world vs Sector III frontier) + per-seed variation.
-	var rollout_setting := SKY.setting({"rock": "stone", "planet": 3}, "hegemony", "open", false, 0)
+	var rollout_setting := SKY.setting({"rock": "stone", "planet": 3}, "meridian", "open", false, 0)
 	var rollout_b_up: Vector3 = (rollout_setting["band_n"] as Vector3).normalized()
 	var r1 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 1, "boneyard", 101, rollout_setting, Map3D.CAM_DIR, 36.0)
 	var r2 := SKY.campaign_map_sky_composition(int(rollout_setting["seed"]), 2, "world", 202, rollout_setting, Map3D.CAM_DIR, 36.0)
@@ -751,7 +751,7 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 	# 4. gl_compatibility renderer fallback: RGBA8 bake key parity between map and battle, zero duplicate bakes.
 	OS.unset_environment("VS_SKY_HDR_BAKE")
 	svc.renderer = "gl_compatibility"
-	var run_compat := {"sector": 3, "map": {"fac": "deathless", "biome": {"rock": "carbon", "planet": 6}, "cols": []}}
+	var run_compat := {"sector": 3, "map": {"fac": "eclipse", "biome": {"rock": "carbon", "planet": 6}, "cols": []}}
 	var env_c := Environment.new()
 	var map_w = World.new()
 	root.add_child(map_w)
@@ -771,7 +771,7 @@ func _check_modes_and_compatibility(svc: MockRendererBake) -> void:
 
 	# 5. Deep space region keeps neb_gain = 0.0, gas_detail_k = 0.0 and map_cohesion = 0.0 while sharing the sector bake cache key.
 	svc.renderer = "forward_plus"
-	var run_deep := {"sector": 2, "map": {"fac": "ithar", "region": "deep", "biome": {"rock": "ice", "planet": 4}, "cols": []}}
+	var run_deep := {"sector": 2, "map": {"fac": "glasswrights", "region": "deep", "biome": {"rock": "ice", "planet": 4}, "cols": []}}
 	var env_d := Environment.new()
 	var map_wd = World.new()
 	root.add_child(map_wd)

@@ -360,7 +360,7 @@ func _run() -> void:
 	# issue 1651 (Artoo on PR 1876): Thorne's rider makes every turn in place free this round, so a two-step Q/E plan at one
 	# movement point with no shot at the middle heading is allowed; the same plan without the rider is refused
 	ru["treeFreeTurn"] = 0
-	ru["fac"] = keep["fac"] if keep["fac"] != "chorus" else "voidsworn"
+	ru["fac"] = keep["fac"] if keep["fac"] != "chorus" else "sunward"
 	ru["mp"] = 1
 	ru["turnsLeft"] = 1
 	var rf_keep = ru.get("riderFace")

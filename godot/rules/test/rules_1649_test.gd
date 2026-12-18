@@ -41,7 +41,7 @@ func _init() -> void:
 	quit(0 if fails == 0 else 1)
 
 func c_fold_ends() -> Array:
-	fresh(["d_scythe"], "deathless", "anuket", "hegemony", ["h_picket"])
+	fresh(["d_scythe"], "eclipse", "anuket", "meridian", ["h_picket"])
 	var u = P[0]; u["fold"] = true
 	R.startSideTurn("enemy")   # the other side's turn keeps it
 	var kept = R.jt(u.get("fold"))
@@ -49,14 +49,14 @@ func c_fold_ends() -> Array:
 	return [kept and not R.jt(u.get("fold")), "kept through the enemy turn %s, after own next turn %s" % [kept, u.get("fold")]]
 
 func c_fold_once() -> Array:
-	fresh(["d_scythe"], "deathless", "anuket", "hegemony", ["h_picket"])
+	fresh(["d_scythe"], "eclipse", "anuket", "meridian", ["h_picket"])
 	var u = P[0]; u["fold"] = true
 	var s1 = [true, true, true]; var m1 = R.foldMiss(u, s1)
 	var s2 = [true, true]; var m2 = R.foldMiss(u, s2)
 	return [m1 and s1 == [false, false, false] and not m2 and s2 == [true, true], "first %s %s, second %s %s" % [m1, s1, m2, s2]]
 
 func c_frenzy_ends() -> Array:
-	fresh(["b_razor"], "chorus", "razormaw", "hegemony", ["h_picket"])
+	fresh(["b_razor"], "chorus", "razormaw", "meridian", ["h_picket"])
 	var u = P[0]; var t = E[0]; var w = u["weapons"][0]
 	var m0 = R.dmgMult(u, w, t, false)
 	u["frenzy"] = true
@@ -68,7 +68,7 @@ func c_frenzy_ends() -> Array:
 	return [m1 > m0 and kept and not R.jt(u.get("frenzy")) and absf(m2 - m0) < 1e-9, "dmg %s -> %s -> %s" % [m0, m1, m2]]
 
 func c_shared_cap() -> Array:
-	fresh(["b_razor"], "chorus", "razormaw", "hegemony", ["h_picket"])
+	fresh(["b_razor"], "chorus", "razormaw", "meridian", ["h_picket"])
 	var u = P[0]; u["maxHp"] = 1000; u["hp"] = 100; u["frenzy"] = true
 	var cap = R.JSM.jsround(1000 * float(R.TB.FEED_CAP))
 	var fed = R.chorusRegrow(u, 80, "Feeds")              # ordinary feeding first
@@ -78,7 +78,7 @@ func c_shared_cap() -> Array:
 	return [total == cap and fed == 80 and fr == cap - 80 and fr2 == 0, "cap %s, feed %s, frenzy %s, total %s, again %s" % [cap, fed, fr, total, fr2]]
 
 func c_fold_enemy() -> Array:
-	fresh(["h_picket"], "hegemony", "vex", "deathless", ["d_scythe"])
+	fresh(["h_picket"], "meridian", "vex", "eclipse", ["d_scythe"])
 	var e = E[0]; e["fold"] = true   # folded on the enemy turn, the last turn of the round
 	var r0 = B["round"]
 	B["round"] = r0 + 1; R.startSideTurn("player")   # the next round opens with the player's turn

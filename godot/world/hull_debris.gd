@@ -3,6 +3,7 @@ extends RefCounted
 # materials, seal every torn edge with the same caps used by death wrecks.
 const DEATH := preload("res://fx/fx_death.gd")
 const CACHE := DEATH.CUT_CACHE
+const FactionIds := preload("res://rules/faction_ids.gd")
 # The shared cache fingerprints both this script and the death cutter.
 const ROUTE := "hull_debris_v4"
 const LIMIT := 6
@@ -193,7 +194,7 @@ static func _cut_one(source: Dictionary, abort: DEATH.CutAbort, reuse: bool, out
 			var row := DEATH._key_surf(sd)
 			row["mat"] = inputs.size()
 			inputs.append(row)
-		key = CACHE.key_for({"route": ROUTE, "faction": faction, "surfs": inputs})
+		key = CACHE.key_for({"route": ROUTE, "faction": FactionIds.stem(faction), "surfs": inputs})   # R590: stem key
 	var pieces := []
 	if not key.is_empty():
 		_lock.lock()
@@ -262,7 +263,7 @@ static func build_mesh(chunk: Dictionary) -> ArrayMesh:
 	# materials on these chunks, never the source ship or a live death effect.
 	var faction := String(chunk.get("faction", ""))
 	chunk["organic"] = faction == "chorus"
-	chunk["cap_kind"] = DEATH.CAP_FLESH if faction == "chorus" else (DEATH.CAP_GLASS if faction == "ithar" else DEATH.CAP_METAL)
+	chunk["cap_kind"] = DEATH.CAP_FLESH if faction == "chorus" else (DEATH.CAP_GLASS if faction == "glasswrights" else DEATH.CAP_METAL)
 	var mesh := DEATH._piece_mesh(chunk, true)
 	for si in mesh.get_surface_count():
 		var mat := mesh.surface_get_material(si) as ShaderMaterial

@@ -204,7 +204,8 @@ function a16Steps() {
   // Copy the real hashed inputs, fixture and record, then make kit.py stale by text only: the #2972 and #3046 case.
   const cwd = path.join(tmp, 'a16');
   const files = execFileSync(python, ['-B', hashScript, '--files'], { cwd: root, encoding: 'utf8' }).trim().split(/\r?\n/);
-  for (const file of [hashScript, ...files, 'godot/rules/data/tables.json', fixtureDir + 'C19_51_unbaked.sheet.txt',
+  // R590: gamedata.py reads the faction id map beside the tables.
+  for (const file of [hashScript, ...files, 'godot/rules/data/tables.json', 'godot/rules/data/faction_ids.json', fixtureDir + 'C19_51_unbaked.sheet.txt',
     fixtureDir + 'C19_51_unbaked.glb.gz']) {
     write(path.join(cwd, file), fs.readFileSync(path.join(root, file)));
   }

@@ -150,7 +150,7 @@ func _capture_flagship_c37() -> void:
 	await _wait(0.3)
 	var host = main.campaign
 	if host != null and host.ui != null:
-		host.C.act("pickFaction", "voidsworn")
+		host.C.act("pickFaction", "sunward")
 		host.C.act("startRun")
 		await _wait(0.8)
 		var podium = host.ui.podium
@@ -232,7 +232,7 @@ func _run() -> void:
 				await _wait(0.8)
 				await _shot("F3_desk_" + str(f) + "_a2", "%s, UI scale Normal, %s, %s picked" % [res, str(host.C.FACTIONS[f]["n"]), str(host.C.ADMIRALS[mine[1]]["n"])])
 				host.C.act("pickAdmiral", str(mine[0]))
-		host.C.act("pickFaction", "voidsworn")
+		host.C.act("pickFaction", "sunward")
 		if "desk_opts_open" in host.ui:
 			host.ui.desk_opts_open = true; host.ui._dirty = true
 			await _wait(0.8)
@@ -266,14 +266,14 @@ func _run() -> void:
 		UiScale.set_player(1.0)
 		root.get_viewport().size_changed.emit()
 		await _wait(1.0)
-		for f in ["voidsworn", "hegemony", "chorus", "ithar"]:
+		for f in ["sunward", "meridian", "chorus", "glasswrights"]:
 			host.C.act("pickFaction", f); host.C.act("startRun"); await _wait(2.5)
 			await _shot("F4_flagship_" + f, "%s, UI scale Normal, %s flagship" % [res, str(host.C.FACTIONS[f]["n"])])
-			if f == "voidsworn":
+			if f == "sunward":
 				host.ui.aspect_pick = str(host.C.W["aspOffer"][0]); host.ui._dirty = true; await _wait(1.0)
 				await _shot("F4_flagship_picked", "%s, UI scale Normal, an aspect picked, Launch ready" % res)
 			host.C.act("backToSetup"); await _wait(0.5)
-		host.C.act("pickFaction", "voidsworn"); await _wait(0.3)
+		host.C.act("pickFaction", "sunward"); await _wait(0.3)
 	# phase 5: Progression (each tab), Lineage and Help (never the title act: it hands back to main and ends the campaign)
 	if host != null and "ui" in host and host.ui != null:
 		host.C.act("legacy"); await _wait(0.8)
@@ -291,7 +291,7 @@ func _run() -> void:
 		# issue 1454 REF-1: the rules reference topic, then the Sunward groups opened and scrolled to the guns
 		host.ui._select_help("Rules reference"); await _wait(0.8)
 		await _shot("REF1_rules_top", "%s, UI scale Normal, How to play: Rules reference (live tables)" % res)
-		var sun := str(host.C.FACTIONS["voidsworn"]["n"])
+		var sun := str(host.C.FACTIONS["sunward"]["n"])
 		var first: Button = null
 		for b in host.ui.page_box.find_children("*", "Button", true, false):
 			if str(b.get_meta("disclosure", "")) == sun:

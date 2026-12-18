@@ -35,6 +35,7 @@ func _live_cpu_end(start_us: int, action: String, actor = "") -> void:
 
 const API := preload("res://rules/battle_api.gd")
 const JSM := preload("res://rules/jsm.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: old faction ids still accepted on the command line
 const Campaign := preload("res://campaign/campaign.gd")
 const Board := preload("res://render/board.gd")
 const BL := preload("res://world/board_look.gd")
@@ -77,7 +78,7 @@ const SEC_NAME := {"prow": "fore", "mid": "core", "eng": "engines"}
 const CommsKind := preload("res://ui/battle/comms_banner.gd").Kind
 const CommsFaces := preload("res://ui/captain_face.gd")
 const CommsPortraits := preload("res://portraits/portraits.gd")
-const MOVE_PER := {"voidsworn": 1.25, "hegemony": 0.75, "corsair": 0.85, "chorus": 1.1, "ithar": 1.0, "deathless": 0.6}
+const MOVE_PER := {"sunward": 1.25, "meridian": 0.75, "hullbreakers": 0.85, "chorus": 1.1, "glasswrights": 1.0, "eclipse": 0.6}
 # F2 move pace (R64, Nov 1: about twice as slow, one ship at a time): ms per hex for an escort and for a battleship or
 # bigger (in between by size; the faction factor above enters as its square root), the build-and-bleed allowance, the cap
 # on one move, the weight of a 60 degree turn in hexes (escort, battleship), strike craft against a hull their size
@@ -726,11 +727,11 @@ func start_default() -> void:
 		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var fac := str(args.get("fac", ["hegemony", "corsair"][rng.randi() % 2]))
-	var groups := {"hegemony": [["h_interdictor", "h_picket", "h_picket"], ["h_interdictor", "h_picket", "h_picket", "h_picket"], ["h_interdictor", "h_interdictor", "h_picket"]],
-		"corsair": [["c_marauder", "c_raider", "c_raider"], ["c_reaver", "c_reaver", "c_raider"], ["c_reaver", "c_raider", "c_raider", "c_raider"]]}
+	var fac := FactionIds.canon(args.get("fac", ["meridian", "hullbreakers"][rng.randi() % 2]))
+	var groups := {"meridian": [["h_interdictor", "h_picket", "h_picket"], ["h_interdictor", "h_picket", "h_picket", "h_picket"], ["h_interdictor", "h_interdictor", "h_picket"]],
+		"hullbreakers": [["c_marauder", "c_raider", "c_raider"], ["c_reaver", "c_reaver", "c_raider"], ["c_reaver", "c_raider", "c_raider", "c_raider"]]}
 	var maps := ["open", "belt", "station", "planet", "storm", "graveyard"]
-	var g: Array = groups.get(fac, groups["hegemony"])[rng.randi() % 3]
+	var g: Array = groups.get(fac, groups["meridian"])[rng.randi() % 3]
 	var sc := {"seed": seed, "sector": 1, "admiral": "vex", "fleet": ["penitent", "harrow", "warden"], "fac": fac,
 		"obj": "rout", "shape": "open", "map": str(args.get("map", maps[rng.randi() % maps.size()])), "dep": "line", "kind": "battle", "undo": true}
 	# The enemy fleet is rolled during scenario setup, before _begin applies the scene settings.
@@ -754,8 +755,8 @@ func start_default() -> void:
 		if sc["obj"] == "ambush":
 			sc["dep"] = "ambush"
 	if args.has("ui-demo"):
-		sc["fac"] = "hegemony"
-		sc["hunter"] = {"name": "Petra Valk", "title": "Fleet Marshal", "fac": "hegemony", "weak": ["anchor", "flank"], "adapt": ["formation", "pd"], "scars": 0,
+		sc["fac"] = "meridian"
+		sc["hunter"] = {"name": "Petra Valk", "title": "Fleet Marshal", "fac": "meridian", "weak": ["anchor", "flank"], "adapt": ["formation", "pd"], "scars": 0,
 			"persona": "methodical", "traits": ["artillery", "gunnery"], "g": "f", "revealed": ["flank"]}
 		sc["heat"] = ["h_hunted", "h_flag"]
 	# the game's own sector 1 fleet generation when the rules have it, else a fixed sector 1 group
@@ -1166,7 +1167,7 @@ func _begin(a) -> void:
 		return
 	var live_us := _live_cpu_start()
 	if music != null:
-		var pf := "voidsworn"
+		var pf := "sunward"
 		for u in V["units"]:
 			if u["side"] == "player":
 				pf = str(u["fac"])
@@ -1589,14 +1590,14 @@ func _enemy_fac_of(v: Dictionary) -> String:
 	for u in v.get("units", []):
 		if u["side"] == "enemy":
 			return str(u["fac"])
-	return "hegemony"
+	return "meridian"
 
 
 func _enemy_fac() -> String:
 	for u in V.get("units", []):
 		if u["side"] == "enemy":
 			return str(u["fac"])
-	return "hegemony"
+	return "meridian"
 
 
 func _index_view() -> void:
@@ -2177,7 +2178,7 @@ func _make_views_sliced(gen: int) -> bool:
 			# station-keeping puffs during pull_back or hull_debris never compile a surface pipeline.
 			var temp_rcs: MeshInstance3D = null
 			if wants_drop and not warm_model and not look_shader_sigs.has(&"fx_rcs_jet"):
-				temp_rcs = ShipView.build_rcs_jet("voidsworn", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
+				temp_rcs = ShipView.build_rcs_jet("sunward", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
 				temp_rcs.name = "fx_rcs_warm"
 				look_shader_sigs[&"fx_rcs_jet"] = true
 				ok = await _ls_yield(gen, true)
@@ -3483,7 +3484,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			# a squadron appears beside its carrier: draw it now (the view after the batch fills in the rest)
 			if not views.has(e["unit"]):
 				var par: Dictionary = VU.get(e.get("parent"), {})
-				var wu := {"id": e["unit"], "side": par.get("side", "enemy"), "fac": par.get("fac", "hegemony"), "cls": "Squadron", "tpl": str(e.get("kind", "fighter")),
+				var wu := {"id": e["unit"], "side": par.get("side", "enemy"), "fac": par.get("fac", "meridian"), "cls": "Squadron", "tpl": str(e.get("kind", "fighter")),
 					"q": int(e["q"]), "r": int(e["r"]), "facing": int(par.get("facing", 0)), "hp": 1, "maxHp": 1, "sh": [0, 0, 0, 0], "shMax": 0, "size": 0.2, "squadron": true, "flagship": false, "name": ""}
 				_make_view(wu)
 				if gfx != null and gfx.has_method("launch") and e.get("parent") != null:
@@ -3513,7 +3514,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if at >= 0.0:
 					await _await_fx(at)
 				else:
-					var c := FLOOK.engine(str(VU.get(id, {}).get("fac", "ithar")))
+					var c := FLOOK.engine(str(VU.get(id, {}).get("fac", "glasswrights")))
 					_flash(sv.visual_position() + Vector3(0, 2, 0), 18.0, c, 0.5)
 					await wait(250.0)
 					if _stale(gen):
@@ -3636,7 +3637,7 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				if gfx != null:
 					gfx.ability(id, ab)
 				else:
-					_flash(_pos(id) + Vector3(0, 2, 0), 18.0, FLOOK.engine(str(VU.get(id, {}).get("fac", "hegemony"))), 0.5)
+					_flash(_pos(id) + Vector3(0, 2, 0), 18.0, FLOOK.engine(str(VU.get(id, {}).get("fac", "meridian"))), 0.5)
 			await wait(300.0)
 		"order":
 			var O = TBL.get("ORDERS", {}).get(str(e["order"]), {})
@@ -3927,7 +3928,7 @@ func _reassemble(e: Dictionary, batch_view: Dictionary) -> void:
 		sfx.play("phase", {"pos": pos, "rate": 0.75})
 		sfx.play("arrive_jump", {"pos": pos, "delay": 0.18, "gain": 0.85})
 	if gfx == null or gfx.rift_in(id, speed, 0.0, true) < 0.0:
-		_flash(sv.visual_position() + Vector3(0, 2, 0), 16.0, FLOOK.engine(str(ru.get("fac", "deathless"))), 0.8)
+		_flash(sv.visual_position() + Vector3(0, 2, 0), 16.0, FLOOK.engine(str(ru.get("fac", "eclipse"))), 0.8)
 
 
 # the battle log: the rules' own log lines (G1 log events, word for word as the game); the scene's own lines are kept
@@ -4585,7 +4586,7 @@ func _wfam(u: Dictionary, w: Dictionary) -> String:
 		return "sq"
 	match WEAPON_FX.look_of(k, wid, faction):
 		"macro":
-			if faction == "voidsworn":
+			if faction == "sunward":
 				return "shell"
 		"junk":
 			return "tracer"
@@ -4601,7 +4602,7 @@ func _wfam(u: Dictionary, w: Dictionary) -> String:
 		return "rail"
 	if k == "bio":
 		return "spine" if wid == "bioplasma" or (faction == "chorus" and wid == "tendril") else "glob"
-	return {"voidsworn": "las", "hegemony": "plasma", "corsair": "tracer", "chorus": "spine", "ithar": "needle", "deathless": "rail"}.get(faction, "shell")
+	return {"sunward": "las", "meridian": "plasma", "hullbreakers": "tracer", "chorus": "spine", "glasswrights": "needle", "eclipse": "rail"}.get(faction, "shell")
 
 
 # Keep the existing cut-in eligibility and skip rules. The moment picks the camera pose separately.
@@ -4772,7 +4773,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		if _stale(gen):
 			return
 	var u: Dictionary = VU.get(a_id, {})
-	var fac := str(u.get("fac", "hegemony"))
+	var fac := str(u.get("fac", "meridian"))
 	var fam := _wfam(u, e)
 	var wid := str(e.get("weapon_id", ""))   # issue 1752: the weapon's own recorded sound (a faction.weapon_id cue variant)
 	var shots: Array = e["shots"]
@@ -4803,7 +4804,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	var col: Color = FLOOK.weapon(fac)
 	var tsv = views.get(t_id)
 	var L: float = tsv.L if tsv != null else 10.0
-	var shield_col: Color = FLOOK.shield(str(VU.get(t_id, {}).get("fac", "hegemony")))
+	var shield_col: Color = FLOOK.shield(str(VU.get(t_id, {}).get("fac", "meridian")))
 	var total := 0.0
 	var fx_start := -1.0
 	var short_at := 0.0
@@ -5525,7 +5526,7 @@ func _standalone_hit_impact(h: Dictionary, breaking: bool) -> void:
 	if sv == null:
 		return
 	var p: Vector3 = sv.visual_position()
-	var fac := str(VU.get(t_id, {}).get("fac", "hegemony"))
+	var fac := str(VU.get(t_id, {}).get("fac", "meridian"))
 	var hull_hit := float(h["hull"]) > 0.0 or bool(h.get("killed", false))
 	if gfx != null and gfx.has_method("standalone_hit"):
 		var from := _pos(h.get("unit")) if is_instance_valid(views.get(h.get("unit"))) else Vector3.INF
@@ -5948,7 +5949,7 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 
 
 func _death_can_rise(id: String, unit: Dictionary, batch_view: Dictionary) -> bool:
-	if unit.get("fac") != "deathless":
+	if unit.get("fac") != "eclipse":
 		return false
 	# VU still holds the preceding view while a batch plays. Only the batch's view may know this kill scheduled a rise.
 	for row in batch_view.get("units", []):
@@ -10396,7 +10397,7 @@ func _brace_tip(u: Dictionary) -> String:
 	var tip := str(TBL.get("ORDERS", {}).get("brace", {}).get("d", ""))
 	if _jt(u.get("fx", {}).get("wallBrace")):
 		return tip + " Shield Wall covers every adjacent allied ship, even if it faces a different way."
-	if u["fac"] == "voidsworn":
+	if u["fac"] == "sunward":
 		return tip + " Also covers the most damaged adjacent ally facing the same way."
 	return tip
 
@@ -10721,7 +10722,7 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 	var cap = u.get("captain")
 	if cap is Dictionary:
 		info["captain_data"] = cap
-		var ranks: Array = TBL.get("CAPTAINS", {}).get(str(cap.get("fac", "voidsworn")), TBL.get("CAPTAINS", {}).get("voidsworn", {})).get("ranks", [])
+		var ranks: Array = TBL.get("CAPTAINS", {}).get(str(cap.get("fac", "sunward")), TBL.get("CAPTAINS", {}).get("sunward", {})).get("ranks", [])
 		var rk := str(ranks[clampi(int(_z0(cap.get("rank"))), 0, ranks.size() - 1)]) if not ranks.is_empty() else ""
 		var line := "%s %s" % [rk, str(cap.get("full_name", ""))]
 		info["cap_name"] = line.strip_edges()
@@ -10759,7 +10760,7 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 		tr.append("[color=#ff8a72]The enemy fleet is focusing its fire on this ship.[/color]")
 	if not _jt(ru.get("isSq")):
 		var fac := str(ru.get("fac", ""))
-		if fac == "hegemony":
+		if fac == "meridian":
 			if _jt(ru.get("ripped")):
 				tr.append("Links ripped out: it answers no Directorate net, no synchronized fire.")
 			else:
@@ -10767,11 +10768,11 @@ func _panel_sheet(u: Dictionary, ru, info: Dictionary) -> void:
 				var sr := int(TBL.get("SYNC_R", 3))
 				if not (ru["side"] == "player" and Bs["round"] == 1 and _jt(Bs.get("cfg", {}).get("storyMods", {}).get("syncDown"))):
 					tr.append("Synchronized fire lost: the flagship is gone." if not _jt(anc) else ("Sync hub: Directorate ships within %d hexes fire as one." % sr if _jt(ru.get("anchor")) else ("In sync with the flagship." if R.inSync(ru) else "Out of sync: more than %d hexes from the flagship." % sr)))
-		if fac == "ithar" and float(u["shMax"]) > 0.0:
+		if fac == "glasswrights" and float(u["shMax"]) > 0.0:
 			tr.append("Prism charge: an untouched pool snaps back to full, while a pool struck since its last turn recharges twice.")
 		if fac == "chorus":
 			tr.append("Feeds on kills nearby (up to %d%% hull a round)." % int(round(float(TBL.get("FEED_CAP", 0.0)) * 100.0)))
-		if fac == "deathless" and _jt(T.get("reanimate")):
+		if fac == "eclipse" and _jt(T.get("reanimate")):
 			if _jt(ru.get("ripped")):
 				tr.append("Links ripped out: the Archive does not answer, no restore.")
 			else:

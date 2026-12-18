@@ -108,13 +108,13 @@ func _run_mode(split_val: String) -> void:
 	fx.spr_kinds = {}
 
 	# 1. Staged hits and contact pops across factions (hull + shield + crit).
-	var att = _ship(world, fx, "att", "voidsworn", "Cruiser", Vector3(-60, 0, 0))
+	var att = _ship(world, fx, "att", "sunward", "Cruiser", Vector3(-60, 0, 0))
 	var expected_hit := {
-		"voidsworn": "lw_core_sunward_heavy_hit",
-		"hegemony": "lw_core_sunward_heavy_hit",
-		"corsair": "core_hullbreaker",
-		"deathless": "core_eclipse",
-		"ithar": "lw_core_glasswright_death",
+		"sunward": "lw_core_sunward_heavy_hit",
+		"meridian": "lw_core_sunward_heavy_hit",
+		"hullbreakers": "core_hullbreaker",
+		"eclipse": "core_eclipse",
+		"glasswrights": "lw_core_glasswright_death",
 	}
 	for fac in expected_hit:
 		var tgt = _ship(world, fx, "hit_" + fac, fac, "Cruiser", Vector3(0, 0, 0))
@@ -124,7 +124,7 @@ func _run_mode(split_val: String) -> void:
 			fx.now, tgt.fac.damage_glow, Vector3.DOWN, {"shield": 25.0, "hull": 0.0}, 1.0, 0.0, false, LAYERS.mod("impact"))
 		fx.step(0.03)
 		await process_frame
-		if fac != "ithar":
+		if fac != "glasswrights":
 			_verify_core_node(_live_core(fx), "%s hit %s" % [tag, fac], expected_hit[fac])
 		else:
 			CORE.hit_body(fx, tgt, Vector3.ZERO, Vector3.UP, fx.now, 0.4, 80.0, false, 3.8, tgt.fac.damage_glow, false)
@@ -135,11 +135,11 @@ func _run_mode(split_val: String) -> void:
 
 	# 2. Stage 2 RTX 5080 death cores across factions, wing death, and station fall.
 	var death_cases := [
-		["hegemony", "cruiser", "death_meridian_arc_blast"],
-		["corsair", "cruiser", "death_hullbreaker_core"],
-		["deathless", "cruiser", "death_eclipse_void"],
-		["ithar", "cruiser", "death_glasswright_shatter"],
-		["voidsworn", "wing", "death_sunward_core"],
+		["meridian", "cruiser", "death_meridian_arc_blast"],
+		["hullbreakers", "cruiser", "death_hullbreaker_core"],
+		["eclipse", "cruiser", "death_eclipse_void"],
+		["glasswrights", "cruiser", "death_glasswright_shatter"],
+		["sunward", "wing", "death_sunward_core"],
 	]
 	for row in death_cases:
 		var fac: String = row[0]
@@ -158,7 +158,7 @@ func _run_mode(split_val: String) -> void:
 		await _advance(fx, 0.8)
 
 	# 2b. Glasswright full death (DEATH_LIFE) draws Stage 2 death_glasswright_shatter with normal map.
-	var glass_s = _ship(world, fx, "die_ithar_full", "ithar", "Cruiser")
+	var glass_s = _ship(world, fx, "die_ithar_full", "glasswrights", "Cruiser")
 	CORE.death_body(fx, glass_s, Vector3.ZERO, Vector3.UP, fx.now, "cruiser", false, glass_s.xf(), 1.0, CORE.DEATH_LIFE)
 	var gcard := _live_core(fx)
 	_check(gcard != null, "%s Glasswright full death spawns Stage 2 death_glasswright_shatter" % tag)
@@ -175,10 +175,10 @@ func _run_mode(split_val: String) -> void:
 	# 3. Station fall uses Stage 2 death_hullbreaker_core (corsair) or death_sunward_core (others) in warm FLAME mode,
 	#    while a non-station shipless capital blast keeps its faction Stage 2 death atlas.
 	var non_station_caps := {
-		"corsair": "death_hullbreaker_core",
-		"deathless": "death_eclipse_void",
-		"ithar": "death_glasswright_shatter",
-		"hegemony": "death_meridian_arc_blast",
+		"hullbreakers": "death_hullbreaker_core",
+		"eclipse": "death_eclipse_void",
+		"glasswrights": "death_glasswright_shatter",
+		"meridian": "death_meridian_arc_blast",
 	}
 	for fac in non_station_caps:
 		CORE.death_body(fx, null, Vector3.ZERO, Vector3.UP, fx.now, "capital", false, null, 1.0, 0.40, fac)
@@ -188,7 +188,7 @@ func _run_mode(split_val: String) -> void:
 			"%s shipless non-station capital %s does not mark station_fall" % [tag, fac])
 		await _advance(fx, 0.8)
 
-	for st_fac in ["corsair", "deathless", "ithar"]:
+	for st_fac in ["hullbreakers", "eclipse", "glasswrights"]:
 		var station := MeshInstance3D.new()
 		var sbox := BoxMesh.new()
 		sbox.size = Vector3(30, 12, 30)
@@ -200,7 +200,7 @@ func _run_mode(split_val: String) -> void:
 		fx.station_fall(station, st_fac)
 		fx.step(0.05)
 		await process_frame
-		var want_st := "death_hullbreaker_core" if st_fac == "corsair" else "death_sunward_core"
+		var want_st := "death_hullbreaker_core" if st_fac == "hullbreakers" else "death_sunward_core"
 		var st_card := _live_core(fx)
 		_verify_core_node(st_card, "%s station_fall %s" % [tag, st_fac], want_st)
 		var st_mat := st_card.material_override as ShaderMaterial if st_card != null else null

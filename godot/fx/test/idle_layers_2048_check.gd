@@ -8,7 +8,7 @@ const FX := preload("res://fx/fx.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 
-const FACS := ["hegemony", "voidsworn", "corsair", "ithar", "deathless", "chorus"]
+const FACS := ["meridian", "sunward", "hullbreakers", "glasswrights", "eclipse", "chorus"]
 var failures := 0
 
 
@@ -106,7 +106,7 @@ func _run() -> void:
 		var st := IDLE.stats(rows)
 		_check(st["max_i"] < FX.FLASH_I and st["min_life"] >= IDLE.MIN_LIFE and st["starts_per_s"] <= IDLE.MAX_STARTS_PER_S,
 			"%s: layered idle stays within comfort bounds (I=%.2f life=%.2f starts=%.2f)" % [fac, st["max_i"], st["min_life"], st["starts_per_s"]])
-		if fac == "deathless":
+		if fac == "eclipse":
 			for r in rows:
 				var c: Color = r["col"]
 				_check(c.b >= c.r and c.r > c.g, "Eclipse layered idle stays all violet (no orange or green)")
@@ -117,7 +117,7 @@ func _run() -> void:
 	_check(styles_seen.size() == 6, "all 6 factions map to 6 distinct IDLE_MOTION styles")
 
 	# 4. Reduce motion stops the Directorate strobe chase: 1 steady mast lamp (2 quads).
-	var h = fx.ship("idle_hegemony")
+	var h = fx.ship("idle_meridian")
 	h.root.calm = true
 	fx.step(0.05)
 	_check((h._idle["rows"] as Array).size() == 1 and int(h._idle["particles"]) == 2 and bool((h._idle["rows"] as Array)[0]["still"]),

@@ -3145,7 +3145,7 @@ static func marks_for(hull, look: String, w: int, p: Vector3, n: Vector3, dir: V
 		if e.kind == K_CRATER and section_damage < 0.8 and e.R > hull.L * CRATER_MAX_L:
 			var k: float = hull.L * CRATER_MAX_L / e.R
 			e.R *= k; e.depth *= k; e.ov *= k; e.inf2 *= k * k; e.tess *= k; e.treach *= k
-		e.wound_kind = {"chorus": 1, "ithar": 2, "deathless": 3}.get(faction, 0)
+		e.wound_kind = {"chorus": 1, "glasswrights": 2, "eclipse": 3}.get(faction, 0)
 		e.v2 = v2k
 		if faction == "chorus" and e.kind == K_HOLE:
 			e.bend = 0.35; e.w = e.R * 0.22; e.buckle = 0.035
@@ -3349,7 +3349,7 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 			e.w = r * 0.22
 	var L: float = hull.L if hull != null else r * 20.0
 	e.th = minf(maxf(Dt * 0.14, L * 0.008), r * 0.24) if Dt < 1e8 else r * 0.24
-	if faction == "voidsworn" and absf(bend) > 0.05:
+	if faction == "sunward" and absf(bend) > 0.05:
 		# Issue 2966 r12 + polish: refine Sunward plating around breaches so peeled armor rolls smoothly as thick
 		# bent forged plate rather than 1 to 2 coarse angular triangles.
 		e.tess = r * 0.13

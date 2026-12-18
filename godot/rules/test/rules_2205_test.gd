@@ -55,7 +55,7 @@ func check(ok: bool, label: String) -> void:
 
 
 func setup(admiral: String, fac: String, fleet: Array, picks: Array = [], capstone = null,
-		enemies: Array = ["h_picket", "h_vanguard"], foe := "hegemony") -> void:
+		enemies: Array = ["h_picket", "h_vanguard"], foe := "meridian") -> void:
 	api.new_battle_scenario({"seed": 7, "fac": foe, "enemies": enemies, "fac_player": fac,
 		"fleet": fleet, "admiral": admiral, "lineage": {"id": admiral, "picks": picks, "capstone": capstone},
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1, "undo": true})
@@ -82,7 +82,7 @@ func api_move_to(u: Dictionary, q: int, y: int) -> bool:
 
 
 func _offers() -> void:
-	c.newRun("aelith", "ithar", {})
+	c.newRun("aelith", "glasswrights", {})
 	var good := true
 	for seed in range(32):
 		c.seed_rng(seed)
@@ -95,7 +95,7 @@ func _offers() -> void:
 	c.META.mastery["aelith"] = c.masteryThresholds("aelith")[-1]
 	for seed in range(16):
 		c.seed_rng(seed)
-		c.newRun("aelith", "ithar", {})
+		c.newRun("aelith", "glasswrights", {})
 		var flag: Dictionary = c.flagshipOf()
 		for perk in flag.cap.perks:
 			if perk == "stubborn" or (perk == "rapid" and c.HULLS[flag.tpl].ab == "launch"): good = false
@@ -118,7 +118,7 @@ func _offers() -> void:
 
 
 func _warlord() -> void:
-	setup("grax", "corsair", ["c_marauder"], [], 1)
+	setup("grax", "hullbreakers", ["c_marauder"], [], 1)
 	var p: Dictionary = r.caps("player")[0]
 	var e: Array = r.caps("enemy")
 	at(p, 8, 8)
@@ -138,7 +138,7 @@ func _warlord() -> void:
 
 
 func _wall() -> void:
-	setup("maren", "hegemony", ["h_picket"], ["A:1:0"])
+	setup("maren", "meridian", ["h_picket"], ["A:1:0"])
 	var p: Dictionary = r.caps("player")[0]
 	var e: Dictionary = r.caps("enemy")[0]
 	r.useCommand("player")
@@ -149,7 +149,7 @@ func _wall() -> void:
 	var hit := r.applyHit(e, w, p, 50.0, 0)
 	check(intact and r.jt(r.B.tr.bellUsed) and hit.hull == 0, "W3 a shield-only hit does not spend the Chime")
 
-	setup("khepra", "deathless", ["d_jackal", "d_jackal"], ["A:0:0"])
+	setup("khepra", "eclipse", ["d_jackal", "d_jackal"], ["A:0:0"])
 	var fleet := r.caps("player")
 	r.useCommand("player")
 	r.B.treePlate = {"id": fleet[0].id, "r": r.B.round}
@@ -162,7 +162,7 @@ func _wall() -> void:
 
 
 func _breach() -> void:
-	setup("vorn", "hegemony", ["h_picket"], ["A:2:1"])
+	setup("vorn", "meridian", ["h_picket"], ["A:2:1"])
 	var p: Dictionary = r.caps("player")[0]
 	var e: Dictionary = r.caps("enemy")[0]
 	e.sec = null
@@ -180,7 +180,7 @@ func _breach() -> void:
 
 
 func _post_fire() -> void:
-	setup("vex", "voidsworn", ["warden"])
+	setup("vex", "sunward", ["warden"])
 	var p: Dictionary = r.caps("player")[0]
 	var ok := true
 	for ab in ["evasive", "overburn", "phase"]:
@@ -192,7 +192,7 @@ func _post_fire() -> void:
 
 
 func _orders() -> void:
-	setup("vex", "voidsworn", ["warden"])
+	setup("vex", "sunward", ["warden"])
 	var p: Dictionary = r.caps("player")[0]
 	at(p, 8, 8)
 	var moved := move_to(p, 9, 8)
@@ -209,7 +209,7 @@ func _orders() -> void:
 
 
 func _ledger() -> void:
-	setup("vex", "voidsworn", ["penitent", "warden"], ["C:0:0"])
+	setup("vex", "sunward", ["penitent", "warden"], ["C:0:0"])
 	var p := r.caps("player")
 	var e: Array = r.caps("enemy")
 	at(p[0], 8, 8); at(p[1], 8, 9)
@@ -226,8 +226,8 @@ func _ledger() -> void:
 
 func _bonus_salvo() -> void:
 	for row in [["voice", "chorus", "b_drone", [], 0, "voice:cap:0"],
-			["vorn", "hegemony", "h_picket", [], 1, "vorn:cap:1"],
-			["vesh", "corsair", "c_hulk", ["A:1:1"], null, "vesh:A:1:1"]]:
+			["vorn", "meridian", "h_picket", [], 1, "vorn:cap:1"],
+			["vesh", "hullbreakers", "c_hulk", ["A:1:1"], null, "vesh:A:1:1"]]:
 		setup(row[0], row[1], [row[2]], row[3], row[4])
 		var p: Dictionary = r.caps("player")[0]
 		var e: Dictionary = r.caps("enemy")[0]
@@ -241,7 +241,7 @@ func _bonus_salvo() -> void:
 
 
 func _bot_defense() -> void:
-	setup("vex", "voidsworn", ["warden"])
+	setup("vex", "sunward", ["warden"])
 	var p: Dictionary = r.caps("player")[0]
 	var e: Dictionary = r.caps("enemy")[0]
 	at(p, 8, 8); at(e, 10, 8, 3)
@@ -254,7 +254,7 @@ func _bot_defense() -> void:
 
 
 func _symmetry() -> void:
-	setup("ashgrove", "voidsworn", ["reliquary"], [], null, ["reliquary"], "voidsworn")
+	setup("ashgrove", "sunward", ["reliquary"], [], null, ["reliquary"], "sunward")
 	var p: Array = r.caps("player")
 	var e: Array = r.caps("enemy")
 	var pcar: Dictionary = p[0]; var ecar: Dictionary = e[0]
@@ -271,7 +271,7 @@ func _symmetry() -> void:
 
 
 func _h5() -> void:
-	setup("vex", "voidsworn", ["warden"], [], null, ["warden"], "voidsworn")
+	setup("vex", "sunward", ["warden"], [], null, ["warden"], "sunward")
 	var p: Dictionary = r.caps("player")[0]
 	var e: Dictionary = r.caps("enemy")[0]
 	at(p, 8, 8); at(e, 20, 8, 3)
@@ -297,7 +297,7 @@ func _h5() -> void:
 func _shields() -> void:
 	var sim := SimBattle.new()
 	check(sim._shield_total({"shp": 12, "sh": [10, 8, 5, 8]}) == 12.0, "H3 sim telemetry reads the shield pool")
-	setup("mirelle", "ithar", ["i_carrier", "i_wisp"], ["A:0:0"])
+	setup("mirelle", "glasswrights", ["i_carrier", "i_wisp"], ["A:0:0"])
 	var p := r.caps("player")
 	p[0].shMax = 20.0; p[1].shMax = 20.1
 	p[0].shp = p[0].shMax; p[1].shp = p[1].shMax
@@ -331,7 +331,7 @@ func _empty_rounds() -> void:
 	setup("matriarch", "chorus", ["b_brood"], ["B:0:1"])
 	check(r.treeHas("broodReserve") and api.phase == "player" and api._pendingP().size() == 1,
 		"Reserve leaves a lone Chorus carrier deployable")
-	setup("nekhet", "deathless", ["d_jackal"], [], null, ["h_picket", "h_picket"])
+	setup("nekhet", "eclipse", ["d_jackal"], [], null, ["h_picket", "h_picket"])
 	var ship: Dictionary = r.caps("player")[0]
 	ship.pflag = false
 	ship.hp = 1
@@ -359,7 +359,7 @@ func _empty_rounds() -> void:
 				and api.unit(ship.id).risen == 3, "Both enemies act once and the wreck returns (restore %s)" % restored)
 	api.round_saves = false
 	for kind in ["battle", "boss"]:
-		setup("vex", "voidsworn", ["warden"])
+		setup("vex", "sunward", ["warden"])
 		r.caps("player")[0].treeOff = 1
 		r.B.cfg.kind = kind
 		r.B.campaign = true
@@ -372,7 +372,7 @@ func _empty_rounds() -> void:
 			and r.B.round <= API.MAX_EMPTY_ROUNDS + 1,
 			"A permanently missing deployment settles cleanly as %s for %s" % [want_result, kind])
 	# Classic mode: a captured ship becoming the sole survivor must reset activated on the next round.
-	api.new_battle_scenario({"seed": 7, "fac": "hegemony", "enemies": ["h_picket", "h_picket"], "fac_player": "voidsworn",
+	api.new_battle_scenario({"seed": 7, "fac": "meridian", "enemies": ["h_picket", "h_picket"], "fac_player": "sunward",
 		"fleet": ["warden"], "admiral": "vex", "lineage": {"id": "vex", "picks": [], "capstone": null},
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1, "undo": true, "alt": false})
 	r.B.terrain.clear()
@@ -396,7 +396,7 @@ func _empty_rounds() -> void:
 func _escapes() -> void:
 	for escorts in [0, 1]:
 		for objective in ["hunt", "intercept"]:
-			setup("vex", "voidsworn", ["warden"])
+			setup("vex", "sunward", ["warden"])
 			var enemies := r.caps("enemy")
 			enemies[1].dead = escorts == 0
 			var target: Dictionary = enemies[0]
@@ -415,13 +415,13 @@ func _escapes() -> void:
 
 
 func _threats() -> void:
-	setup("vex", "voidsworn", ["warden"], [], null, ["warden"], "voidsworn")
+	setup("vex", "sunward", ["warden"], [], null, ["warden"], "sunward")
 	var warden: Dictionary = r.caps("enemy")[0]
 	warden.weapons[0].off = 2
 	var threat := api.threat_both(warden.id)
 	check(warden.weapons[1].k == "flak" and r.weaponReady(warden.weapons[1]) and threat.dmg.is_empty()
 		and threat.n.is_empty() and threat.attackers.is_empty(), "A Warden with only flak threatens no capital")
-	setup("vex", "voidsworn", ["warden"], [], null, ["reliquary"], "voidsworn")
+	setup("vex", "sunward", ["warden"], [], null, ["reliquary"], "sunward")
 	var carrier: Dictionary = r.caps("enemy")[0]
 	var wing: Dictionary = r.squadronsOf(carrier)[0]
 	at(carrier, 7, 8)
@@ -434,7 +434,7 @@ func _threats() -> void:
 
 
 func _planned_aim() -> void:
-	setup("maren", "hegemony", ["h_picket", "h_picket", "h_picket"], ["B:0:0"])
+	setup("maren", "meridian", ["h_picket", "h_picket", "h_picket"], ["B:0:0"])
 	var fleet := r.caps("player")
 	var ship: Dictionary = fleet[0]
 	var target: Dictionary = r.caps("enemy")[0]
@@ -458,7 +458,7 @@ func _planned_aim() -> void:
 		"Formation needs two other hulls and a preview spends no dice")
 	check(api.move(ship.id, move) and planned.hit == api.preview_fire(ship.id, 0, target.id).hit,
 		"Formation odds survive committing the move")
-	setup("sable", "corsair", ["c_reaver"])
+	setup("sable", "hullbreakers", ["c_reaver"])
 	ship = r.caps("player")[0]
 	target = r.caps("enemy")[0]
 	at(ship, 8, 8)
@@ -474,7 +474,7 @@ func _planned_aim() -> void:
 	var shots := api.take_events().filter(func(e): return e.t == "fire" and e.unit == ship.id)
 	check(shots.size() == 1 and shots[0].hc == forecast.hit, "Sable preview equals live hit odds")
 	# Grax Pack Closes: a lone ship moving 1 hex during Surge must not count its own original hex as an adjacent ally.
-	setup("grax", "corsair", ["c_reaver"], ["A:1:0"])
+	setup("grax", "hullbreakers", ["c_reaver"], ["A:1:0"])
 	ship = r.caps("player")[0]
 	target = r.caps("enemy")[0]
 	at(ship, 8, 8)
@@ -512,7 +512,7 @@ func _planned_aim() -> void:
 
 func _breakthrough() -> void:
 	for action in ["ram", "command", "fatal ram"]:
-		setup("vex", "voidsworn", ["penitent"])
+		setup("vex", "sunward", ["penitent"])
 		var ship: Dictionary = r.caps("player")[0]
 		at(ship, 8, 8)
 		at(r.caps("enemy")[0], 10, 8, 3)
@@ -532,7 +532,7 @@ func _breakthrough() -> void:
 
 
 func _board_activation() -> void:
-	setup("vex", "voidsworn", ["warden", "warden"])
+	setup("vex", "sunward", ["warden", "warden"])
 	var fleet := r.caps("player")
 	var target: Dictionary = r.caps("enemy")[0]
 	at(fleet[0], 7, 8)
@@ -546,7 +546,7 @@ func _board_activation() -> void:
 
 
 func _reassembly_credit() -> void:
-	setup("vex", "voidsworn", ["warden", "harrow"], [], null, ["d_jackal"], "deathless")
+	setup("vex", "sunward", ["warden", "harrow"], [], null, ["d_jackal"], "eclipse")
 	var fleet := r.caps("player")
 	var wreck: Dictionary = r.caps("enemy")[0]
 	r.B.legion.enemy.max = 1
@@ -561,7 +561,7 @@ func _reassembly_credit() -> void:
 				"Reassembly reverses provisional credit and clears attribution")
 	check(wreck.killedBy == fleet[1].name and fleet[1].kills == 1 and not r.B.combat_events[0].is_killing_blow
 		and r.B.combat_events[1].is_killing_blow, "Only the second attacker owns the final kill")
-	c.newRun("vex", "voidsworn", {})
+	c.newRun("vex", "sunward", {})
 	c.RUN.fleet = r.RUN.fleet
 	c.B = r.B
 	c.finishBattle("win")
@@ -571,7 +571,7 @@ func _reassembly_credit() -> void:
 			"Report, career and captain XP agree for attacker %d" % i)
 
 	# Fire can retain an origin in the report, but queueDeath passes no attacker.
-	setup("vex", "voidsworn", ["warden"], [], null, ["d_jackal"], "deathless")
+	setup("vex", "sunward", ["warden"], [], null, ["d_jackal"], "eclipse")
 	var attacker: Dictionary = r.caps("player")[0]
 	wreck = r.caps("enemy")[0]
 	r.B.legion.enemy.max = 1
@@ -583,7 +583,7 @@ func _reassembly_credit() -> void:
 	r.legionTurn("enemy")
 	check(not wreck.dead and attacker.kills == 1 and r.B.ship_rollups[attacker.id].kills == 0,
 		"Undoing a burn-out cannot take an unrelated unit kill")
-	setup("vex", "voidsworn", ["warden"], [], null, ["d_jackal"], "deathless")
+	setup("vex", "sunward", ["warden"], [], null, ["d_jackal"], "eclipse")
 	attacker = r.caps("player")[0]
 	wreck = r.caps("enemy")[0]
 	r.B.legion.enemy.max = 1
@@ -593,7 +593,7 @@ func _reassembly_credit() -> void:
 	check(not wreck.dead and attacker.kills == 0, "A kill without a fatal hit also reverses on reassembly")
 
 	# Wing kills roll up to the carrier in the report and to the wing on the board.
-	setup("ashgrove", "voidsworn", ["reliquary"], [], null, ["d_jackal"], "deathless")
+	setup("ashgrove", "sunward", ["reliquary"], [], null, ["d_jackal"], "eclipse")
 	var carrier: Dictionary = r.caps("player")[0]
 	var wing: Dictionary = r.squadronsOf(carrier)[0]
 	wreck = r.caps("enemy")[0]
@@ -607,7 +607,7 @@ func _reassembly_credit() -> void:
 		"Reassembly removes the wing's kill and preserves its carrier's other kills")
 
 	# Surviving a lethal hit via Last Stand, then dying to a status tick and reassembling must not subtract an existing kill.
-	setup("vex", "voidsworn", ["warden"], [], null, ["d_jackal"], "deathless")
+	setup("vex", "sunward", ["warden"], [], null, ["d_jackal"], "eclipse")
 	attacker = r.caps("player")[0]
 	wreck = r.caps("enemy")[0]
 	r.B.legion.enemy.max = 1

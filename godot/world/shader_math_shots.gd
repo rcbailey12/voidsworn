@@ -61,7 +61,7 @@ func _run() -> void:
 	var baker = BAKER.service(self)
 
 	# ---- the sky: the setting the world_shots planet battle uses (hegemony, open map, seed 4105)
-	var st: Dictionary = SKY.setting({"rock": "stone", "planet": 3}, "hegemony", "open", false, 4105)
+	var st: Dictionary = SKY.setting({"rock": "stone", "planet": 3}, "meridian", "open", false, 4105)
 	var bs: Dictionary = SKY.bake_view(st)
 	var lamps: Array = SKY.lamps(bs)
 	var size := Vector2i(1024, 512) if small else Vector2i(4096, 2048)

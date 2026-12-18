@@ -114,7 +114,7 @@ func _run() -> void:
 				_check(ok and c.RUN["pos"] == prev["id"] and c.availableNodes().has(stop["id"]) == bool(ex["avail"]), name + ": it can be taken again from where the fleet stands")
 			"eclipse_boss":
 				c.RUN["sector"] = 3
-				var N = c.ensureHunter(); N["fac"] = "deathless"; N["revived"] = bool(cs["revived"]); N["dead"] = false; N["met"] = 2 if bool(cs["revived"]) else 3
+				var N = c.ensureHunter(); N["fac"] = "eclipse"; N["revived"] = bool(cs["revived"]); N["dead"] = false; N["met"] = 2 if bool(cs["revived"]) else 3
 				var boss = null
 				for col in c.RUN["map"]["cols"]:
 					for x in col:
@@ -126,12 +126,12 @@ func _run() -> void:
 					c.RUN["curNode"] = boss["id"]
 					c._enter_battle_node(boss)
 					var cfg = c.B.get("cfg") if c.B is Dictionary else null
-					_check(cfg is Dictionary and cfg.get("kind") == "boss" and cfg.get("hunter") is Dictionary and cfg["hunter"].get("fac") == "deathless", name + ": entering it starts the boss battle with his Hunter settings (%s)" % str(cfg.get("kind") if cfg is Dictionary else cfg))
+					_check(cfg is Dictionary and cfg.get("kind") == "boss" and cfg.get("hunter") is Dictionary and cfg["hunter"].get("fac") == "eclipse", name + ": entering it starts the boss battle with his Hunter settings (%s)" % str(cfg.get("kind") if cfg is Dictionary else cfg))
 					c.battle_mode = ""
 			"eclipse_wait":
 				# the revive put met back a sector: no late fight, strike or full clock may take the meeting before the boss
 				c.RUN["sector"] = 3; c.B = null
-				var Nw = c.ensureHunter(); Nw["fac"] = "deathless"; Nw["revived"] = true; Nw["dead"] = false; Nw["met"] = 2; c.RUN["hunterStrike"] = false; c.RUN["hunterClock"] = 0
+				var Nw = c.ensureHunter(); Nw["fac"] = "eclipse"; Nw["revived"] = true; Nw["dead"] = false; Nw["met"] = 2; c.RUN["hunterStrike"] = false; c.RUN["hunterClock"] = 0
 				var cw4 = c.RUN["map"]["cols"].size() - 3
 				var late = null; var early = null; var bossw = null
 				for col in c.RUN["map"]["cols"]:

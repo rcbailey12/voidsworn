@@ -26,6 +26,7 @@ const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const STORM_TICK_LIFE := 0.45
 
 const HD := preload("res://world/hull_debris.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -2563,9 +2564,11 @@ void fragment() {
 const WRECK_NAMES := ["hull_fragment", "broken_frame", "truss", "hull_section", "engine_bell", "weapon_sponson"]
 const WRECK_DIR := "res://world/wreckage/"
 # Issue 1362: faction-authentic torn ship-kit scraps across all 6 factions (tools/blender/vfx/build_debris_scraps_1362.py).
-const FACTION_SCRAP_FACTIONS := ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]
+# R590: these lists hold game ids; the scrap folders under world/wreckage/ keep the old stems, so only the path join
+# below maps a faction to its stem. Every entry accepts either form.
+const FACTION_SCRAP_FACTIONS := ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]
 const FACTION_SCRAP_PIECES := ["armor_plate", "rib_frame", "conduit_module"]
-const FACTION_SCRAP_FALLBACK := ["voidsworn", "corsair"]
+const FACTION_SCRAP_FALLBACK := ["sunward", "hullbreakers"]
 static var _wreck_mesh_cache: Array = []
 static var _wreck_kit_strict_cache: Array = []
 static var _faction_wreck_cache: Dictionary = {}
@@ -2637,28 +2640,32 @@ static func wreck_tumble_angle(custom: Color, scale_v: float, time_s: float, cap
 	return time_s * eff_rate + custom.a * 6.2831
 
 
+static func _scrap_id(faction) -> String:
+	return FactionIds.canon(str(faction).strip_edges().to_lower())
+
+
 static func is_valid_scrap_faction(faction: String) -> bool:
-	return FACTION_SCRAP_FACTIONS.has(faction.strip_edges().to_lower())
+	return FACTION_SCRAP_FACTIONS.has(_scrap_id(faction))
 
 
 static func faction_wreck_paths(faction: String) -> Array[String]:
-	var fac := faction.strip_edges().to_lower()
+	var fac := _scrap_id(faction)
 	var out: Array[String] = []
 	if not is_valid_scrap_faction(fac):
 		return out
 	for piece in FACTION_SCRAP_PIECES:
-		out.append(WRECK_DIR.path_join(fac).path_join(String(piece) + ".glb"))
+		out.append(WRECK_DIR.path_join(FactionIds.stem(fac)).path_join(String(piece) + ".glb"))
 	return out
 
 
 static func faction_wreck_pieces(faction: String) -> Array:
-	var fac := faction.strip_edges().to_lower()
+	var fac := _scrap_id(faction)
 	if not is_valid_scrap_faction(fac):
 		return []
 	if not _faction_wreck_cache.has(fac):
 		var loaded: Array = []
 		for piece in FACTION_SCRAP_PIECES:
-			var path := WRECK_DIR.path_join(fac).path_join(String(piece) + ".glb")
+			var path := WRECK_DIR.path_join(FactionIds.stem(fac)).path_join(String(piece) + ".glb")
 			var mesh := _load_wreck_glb_mesh(path)
 			if mesh != null:
 				loaded.append({"faction": fac, "name": String(piece), "path": path, "mesh": mesh})
@@ -2670,7 +2677,7 @@ static func faction_wreck_entries(factions: Array) -> Array:
 	var out: Array = []
 	var seen := {}
 	for raw in factions:
-		var fac := String(raw).strip_edges().to_lower()
+		var fac := _scrap_id(raw)
 		if seen.has(fac) or not is_valid_scrap_faction(fac):
 			continue
 		seen[fac] = true
@@ -2680,7 +2687,7 @@ static func faction_wreck_entries(factions: Array) -> Array:
 
 # Issue 1362: THE one shared faction resolver across world.gd, world_living.gd, blocker_visuals.gd, and board.gd.
 # Accepts an Array, a String, or an Object exposing battle_factions()/_battle_factions(). Never reads sky theme
-# opts["fac"]; empty or unknown rosters resolve deterministically to FACTION_SCRAP_FALLBACK (voidsworn + corsair).
+# opts["fac"]; empty or unknown rosters resolve deterministically to FACTION_SCRAP_FALLBACK (sunward + hullbreakers).
 static func resolve_debris_factions(source, _seed_v: int = 7) -> Array[String]:
 	var out: Array[String] = []
 	var seen := {}
@@ -2700,7 +2707,7 @@ static func resolve_debris_factions(source, _seed_v: int = 7) -> Array[String]:
 			if bf2 is Array:
 				raw_list = bf2
 	for raw in raw_list:
-		var fac := String(raw).strip_edges().to_lower()
+		var fac := _scrap_id(raw)
 		if is_valid_scrap_faction(fac) and not seen.has(fac):
 			seen[fac] = true
 			out.append(fac)
@@ -2769,7 +2776,7 @@ static func add_debris_rocks(batch, pieces: Array, mat: Material) -> void:
 
 
 # Issue 2459 (RC6) + 1362: THE one source of default wreck pieces for debris terrain. Loads the 6 default
-# authored kit-sourced scraps (FACTION_SCRAP_FALLBACK: voidsworn + corsair, 6 meshes matching WRECK_NAMES.size())
+# authored kit-sourced scraps (FACTION_SCRAP_FALLBACK: sunward + hullbreakers, 6 meshes matching WRECK_NAMES.size())
 # so empty/unknown rosters across world_living.gd, blocker_visuals.gd, and board.gd all share one authored source,
 # falling back to _load_wreck_kit(WRECK_DIR) only when the faction kit GLBs are absent.
 static func wreck_pieces() -> Array:

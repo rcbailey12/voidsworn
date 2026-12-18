@@ -162,7 +162,7 @@ func _run() -> void:
 	_boundary_triangle()
 	_naive_remap()
 	_cut_blocks()
-	for spec in [[true, "ithar"], [false, "ithar"], [true, "voidsworn"]]:
+	for spec in [[true, "glasswrights"], [false, "glasswrights"], [true, "sunward"]]:
 		await _case(bool(spec[0]), str(spec[1]))
 	_two_ships()
 	_evicted()
@@ -215,7 +215,7 @@ func _publication_budget() -> void:
 	for i in 3:
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		surfaces.append({"mat": StandardMaterial3D.new(), "arrays": arrays})
-	var pc := {"surfs": surfaces, "scorch": [Vector4.ZERO], "faction": "ithar"}
+	var pc := {"surfs": surfaces, "scorch": [Vector4.ZERO], "faction": "glasswrights"}
 	var job := {"meshes": [], "out": [pc], "prepared_meshes": [mesh]}
 	_ok(DEATH._cut_wall_open(late, null, job), "publication grace covers the joined base while it is painted")
 	# Partitioned main-thread upload without prepared_meshes must keep grace after cut_work handoff.
@@ -249,7 +249,7 @@ func _publication_budget() -> void:
 
 	fx.death_story = true
 	var room := {"mat": StandardMaterial3D.new(), "arrays": arrays, "interior": true}
-	var cabin := {"surfs": [room], "faction": "voidsworn"}
+	var cabin := {"surfs": [room], "faction": "sunward"}
 	var shared: Material = DEATH._wreck_room(fx, room, cabin)
 	var wreck := DEATH._piece_mesh(cabin, false, fx)
 	var private_room := wreck.surface_get_material(0) as ShaderMaterial
@@ -393,7 +393,7 @@ func _surface_bounds() -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, far)
 	mesh.surface_set_material(1, StandardMaterial3D.new())
 	var pose := Transform3D(Basis(Vector3.UP, 0.47), Vector3(1, 2, 3))
-	var made := CANON.synthetic_ship(world, 0, false, true, "ithar", null, "bounds", Vector3.ZERO, mesh, 0.0, pose)
+	var made := CANON.synthetic_ship(world, 0, false, true, "glasswrights", null, "bounds", Vector3.ZERO, mesh, 0.0, pose)
 	var s = made[1]
 	s._orig = BREACH.gather(s)
 	var xf: Transform3D = s._orig[0]["xf"]
@@ -544,7 +544,7 @@ func _cut_blocks() -> void:
 		"mat": StandardMaterial3D.new(), "interior": true}
 	var plan := {"L": 3.0, "n_main": 2, "n_frag": 0, "bite": {}, "chips": {}, "breaks": [
 		{"at": Vector3.ZERO, "n": Vector3.RIGHT, "side": Vector3.BACK, "k": 0.0, "zk": 0.0, "waves": []}]}
-	var job := {"L": 3.0, "faction": "ithar"}
+	var job := {"L": 3.0, "faction": "glasswrights"}
 	var seeds := PackedVector3Array([Vector3.LEFT, Vector3.RIGHT])
 	for authored in [false, true]:
 		job["authored"] = authored
@@ -647,7 +647,7 @@ func _parts_null_safety() -> void:
 	PROXY.lanes_override = 0
 	PROXY.serial = false
 	PROXY.clear_session()
-	var made_a: Array = CANON.synthetic_ship(world, 192, true, true, "ithar", null, "PN_A")
+	var made_a: Array = CANON.synthetic_ship(world, 192, true, true, "glasswrights", null, "PN_A")
 	var fx_a = made_a[0]
 	var s_a = made_a[1]
 	var L_a: float = s_a.hull.L
@@ -681,7 +681,7 @@ func _parts_null_safety() -> void:
 	PROXY.serial = false
 	PROXY.clear_session()
 	# 264 segments (~58k tris) with wide non-refining marks keeps cand >= 3 * SLICE (nch >= 3) without a 20k refine stall.
-	var made_b: Array = CANON.synthetic_ship(world, 264, false, true, "ithar", null, "PN_B")
+	var made_b: Array = CANON.synthetic_ship(world, 264, false, true, "glasswrights", null, "PN_B")
 	var fx_b = made_b[0]
 	var s_b = made_b[1]
 	var L_b: float = s_b.hull.L
@@ -784,7 +784,7 @@ func _proxy_undecided_not_counted() -> void:
 		"proxy_undecided: _refine with all-(-1) pre reports proxy_assigned=0 (got %d)" % int(rf_undec.get("proxy_assigned", -1)))
 	# Direct _cut_surface check with all-(-1) undecided plan must keep work.proxy_surfaces_cut == 0.
 	var sd := {"arrays": arr, "xf": Transform3D.IDENTITY, "mat": StandardMaterial3D.new(), "interior": false, "fmt": am.surface_get_format(0)}
-	var job_u := {"L": 24.0, "faction": "ithar", "authored": false, "organic": false, "seeds": seeds, "plan": undecided_plan}
+	var job_u := {"L": 24.0, "faction": "glasswrights", "authored": false, "organic": false, "seeds": seeds, "plan": undecided_plan}
 	var work_u := DEATH.CutWork.new()
 	var pieces_u: Array = DEATH._blank_pieces(job_u, undecided_plan, 2, 2)
 	DEATH._cut_surface(job_u, sd, pieces_u, 2, undecided_plan, [], seeds, null, work_u)
@@ -792,7 +792,7 @@ func _proxy_undecided_not_counted() -> void:
 		"proxy_undecided: _cut_surface with all-(-1) pre leaves proxy_surfaces_cut=0 (got %d)" % work_u.proxy_surfaces_cut)
 	# Positive check: removing the all-encompassing mach box lets decided leaves produce pre[t] >= 0 -> proxy_surfaces_cut == 1.
 	var decided_plan := {"L": 24.0, "n_main": 2, "n_frag": 0, "breaks": [br], "bite": {}, "chips": {}}
-	var job_d := {"L": 24.0, "faction": "ithar", "authored": false, "organic": false, "seeds": seeds, "plan": decided_plan}
+	var job_d := {"L": 24.0, "faction": "glasswrights", "authored": false, "organic": false, "seeds": seeds, "plan": decided_plan}
 	var work_d := DEATH.CutWork.new()
 	var pieces_d: Array = DEATH._blank_pieces(job_d, decided_plan, 2, 2)
 	DEATH._cut_surface(job_d, sd, pieces_d, 2, decided_plan, [], seeds, null, work_d)
@@ -870,7 +870,7 @@ func _sunward_liner_with_proxy() -> void:
 	PROXY.clear_session()
 	for is_authored: bool in [true, false]:
 		var tag := "authored" if is_authored else "plain"
-		var made := CANON.synthetic_ship(world, 0, false, is_authored, "voidsworn", null, "liner", Vector3.ZERO, mesh)
+		var made := CANON.synthetic_ship(world, 0, false, is_authored, "sunward", null, "liner", Vector3.ZERO, mesh)
 		var fx = made[0]
 		var s = made[1]
 		s._orig = BREACH.gather(s)   # allow an empty first rebuild, before any hit
@@ -943,8 +943,8 @@ func _sunward_liner_with_proxy() -> void:
 # Round 2: two ships sharing one dense mesh collide on simultaneous cold stand-in build (_building mutex contention).
 func _concurrent_cold_rebuilds() -> void:
 	# Round 1: two distinct dense hulls cold-rebuilding simultaneously on two OS threads (165 segs = ~22.8k tris >= MIN_TRIS)
-	var m1: Array = CANON.synthetic_ship(world, 165, false, true, "ithar", null, "C1")
-	var m2: Array = CANON.synthetic_ship(world, 165, false, true, "voidsworn", null, "C2")
+	var m1: Array = CANON.synthetic_ship(world, 165, false, true, "glasswrights", null, "C1")
+	var m2: Array = CANON.synthetic_ship(world, 165, false, true, "sunward", null, "C2")
 	var s1 = m1[1]
 	var s2 = m2[1]
 	var e1: Array = CANON.ents(m1[0], s1)
@@ -1022,7 +1022,7 @@ func _concurrent_cold_rebuilds() -> void:
 
 	# Round 2: two ships sharing one dense mesh collide on cold stand-in build (_building lock deduplicates build)
 	var shared_mesh: Mesh = (m1[2] as MeshInstance3D).mesh
-	var m3: Array = CANON.synthetic_ship(world, 165, false, true, "ithar", null, "C3", Vector3(240.0, 0.0, 120.0), shared_mesh, 1.3)
+	var m3: Array = CANON.synthetic_ship(world, 165, false, true, "glasswrights", null, "C3", Vector3(240.0, 0.0, 120.0), shared_mesh, 1.3)
 	var s3 = m3[1]
 	var e3: Array = CANON.ents(m3[0], s3)
 	PROXY.enabled_override = 0
@@ -1079,9 +1079,9 @@ func _two_ships() -> void:
 	PROXY.lanes_override = -1
 	PROXY.serial = false
 	var local := Transform3D(Basis(Vector3(0.2, 1, 0).normalized(), 0.37), Vector3(0.31, 0.07, -0.13))
-	var a: Array = CANON.synthetic_ship(world, 192, true, true, "ithar", null, "P", Vector3.ZERO, null, 0.0, local)
+	var a: Array = CANON.synthetic_ship(world, 192, true, true, "glasswrights", null, "P", Vector3.ZERO, null, 0.0, local)
 	var mesh: Mesh = (a[2] as MeshInstance3D).mesh
-	var b: Array = CANON.synthetic_ship(world, 192, true, true, "ithar", null, "P", Vector3(731.7, -12.3, 419.9), mesh, 2.2, local)
+	var b: Array = CANON.synthetic_ship(world, 192, true, true, "glasswrights", null, "P", Vector3(731.7, -12.3, 419.9), mesh, 2.2, local)
 	PROXY.enabled_override = 1
 	PROXY.clear_session()
 	var ents_a: Array = CANON.ents(a[0], a[1])
@@ -1104,7 +1104,7 @@ func _two_ships() -> void:
 	b[0].queue_free()
 
 
-func _case(authored: bool, faction := "ithar") -> void:
+func _case(authored: bool, faction := "glasswrights") -> void:
 	var tag := "%s/%s" % [faction, "authored" if authored else "plain"]
 	var made: Array = CANON.synthetic_ship(world, 192, true, authored, faction)
 	var fx = made[0]
@@ -1134,10 +1134,10 @@ func _case(authored: bool, faction := "ithar") -> void:
 			var job: Dictionary = s.get_meta("cut_job", {})
 			_ok(not cut.is_empty() and s.cut_matches_damage(job) and is_same(job["surfs"][0]["arrays"], res["surfs"][0]),
 				"%s/%s: death uses the applied wound surface and current damage revision" % [tag, mode])
-			if faction == "voidsworn":
+			if faction == "sunward":
 				_ok(not job.get("open_wounds", []).is_empty(), "%s/%s: live wounds reached the cut" % [tag, mode])
 			pieces[mode] = CANON.death_canon(cut, L)
-			if faction == "ithar" and authored and mode == "on":
+			if faction == "glasswrights" and authored and mode == "on":
 				_cap_regression(cut, L)
 				_late_cancel(s._dmg_job, job)
 	_ok(canon["off"].has("inside_lip") and canon["off"].has("skin") and canon["off"].has("inside"),

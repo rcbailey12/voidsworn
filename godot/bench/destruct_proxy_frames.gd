@@ -181,7 +181,7 @@ func _setup(gen: String, codes: Array) -> bool:
 		var code := str(codes[k])
 		if gen == "synthetic":
 			# cloud smoke: two dense synthetic hulls of different sizes (codes are their segment counts)
-			var made: Array = CANON.synthetic_ship(world, int(code), true, true, "ithar", fx, "S%d" % k, Vector3((k - (codes.size() - 1) * 0.5) * 30.0, 0, 0))
+			var made: Array = CANON.synthetic_ship(world, int(code), true, true, "glasswrights", fx, "S%d" % k, Vector3((k - (codes.size() - 1) * 0.5) * 30.0, 0, 0))
 			ships.append(["S%d" % k, "synthetic_" + code, made[1]])
 			span = maxf(span, absf((k - (codes.size() - 1) * 0.5) * 30.0) + made[1].hull.L * 0.6)
 			fx.sync_ship("S%d" % k, _state(100, 100, 100))
@@ -340,7 +340,7 @@ func _death_phase(e: Array) -> Dictionary:
 	for ent in dmg_ents:
 		if ent != null and ent.has_method("has_cut") and bool(ent.has_cut()):
 			open_wounds += 1
-	var require_open_wounds: bool = str(s.faction) == "voidsworn" and bool(s.hull.authored)
+	var require_open_wounds: bool = str(s.faction) == "sunward" and bool(s.hull.authored)
 	if require_open_wounds and open_wounds <= 0:
 		printerr("FRAMES FAIL death %s had 0 live pre-death cut breach wounds (open_wounds empty)" % code)
 	fx.discard_ship_cut(s)

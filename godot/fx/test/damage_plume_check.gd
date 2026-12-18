@@ -10,7 +10,7 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
 const VIEW := preload("res://render/ship_view.gd")
-const FACTIONS := ["voidsworn", "corsair", "hegemony", "deathless", "chorus", "ithar"]
+const FACTIONS := ["sunward", "hullbreakers", "meridian", "eclipse", "chorus", "glasswrights"]
 
 var failures := 0
 var world: Node3D
@@ -85,7 +85,7 @@ func _check_wounds(faction: String) -> void:
 	_check(dent.form == PLUME.Form.DENT and m.get_shader_parameter("core_power") == 0.0, "stage 2 has a sheath, no flame")
 	var glow: Color = s.fac.damage_glow
 	var accent: Color = RUPTURE.light_colour(s.fac.interior)
-	var core_tint := accent if faction in ["hegemony", "deathless", "chorus"] else glow
+	var core_tint := accent if faction in ["meridian", "eclipse", "chorus"] else glow
 	for st in [3, 4]:
 		s.stage = [0, st, 0]
 		s._refresh_damage_emitters(fx)
@@ -95,10 +95,10 @@ func _check_wounds(faction: String) -> void:
 		var sheath: Vector3 = m.get_shader_parameter("colour_sheath")
 		var power: float = m.get_shader_parameter("core_power")
 		_check(core.is_equal_approx(Vector3(core_tint.r, core_tint.g, core_tint.b)), faction + " uses its existing wound colour")
-		_check(power == 0.0 if faction in ["ithar", "deathless"] else power > 0.0, faction + " only has its permitted core")
-		_check(faction != "ithar" or sheath.x > 0.20 and sheath.z >= sheath.x, "glass sheath is pale, not soot")
-		_check(faction != "deathless" or (core.z > core.x and sheath.z > sheath.x), "Eclipse core and sheath stay violet")
-		_check(faction != "hegemony" or (core.z > core.y and core.y > core.x and sheath.z > sheath.x),
+		_check(power == 0.0 if faction in ["glasswrights", "eclipse"] else power > 0.0, faction + " only has its permitted core")
+		_check(faction != "glasswrights" or sheath.x > 0.20 and sheath.z >= sheath.x, "glass sheath is pale, not soot")
+		_check(faction != "eclipse" or (core.z > core.x and sheath.z > sheath.x), "Eclipse core and sheath stay violet")
+		_check(faction != "meridian" or (core.z > core.y and core.y > core.x and sheath.z > sheath.x),
 			"Meridian wounds use cold blue ionisation and vapour, not gold fire or soot")
 		_check(faction != "chorus" or (core.x > core.y and sheath.x > sheath.y and sheath.y > sheath.z and power < 0.6),
 			"Chorus keeps ochre wound gas and a faint organic pulse")
@@ -121,7 +121,7 @@ func _check_wounds(faction: String) -> void:
 	_check(e.form == PLUME.Form.WISP and e.source == mount, "wisp starts at its own hard point")
 	var wisp_sheath: Vector3 = wisp.get_shader_parameter("colour_sheath")
 	_check(faction != "chorus" or (wisp_sheath.x > wisp_sheath.y and wisp_sheath.y > wisp_sheath.z), "Chorus mount wisp stays ochre")
-	_check(faction != "hegemony" or (wisp_sheath.z > wisp_sheath.y and wisp_sheath.y > wisp_sheath.x), "Meridian mount wisp stays cold blue")
+	_check(faction != "meridian" or (wisp_sheath.z > wisp_sheath.y and wisp_sheath.y > wisp_sheath.x), "Meridian mount wisp stays cold blue")
 	await process_frame
 	fx.step(0.1)
 	var lamp: OmniLight3D = fx._lpool[0]
@@ -254,10 +254,10 @@ func _check_crits(faction: String, calm: bool) -> void:
 
 func _check_ordnance(weapon: String) -> void:
 	_setup()
-	var target = _ship("voidsworn")
+	var target = _ship("sunward")
 	var point := Vector3(0, 2.5, 0)
 	var at: float = fx.now + 0.05
-	WEAP._impact(fx, WEAP.look_of("torp", weapon, "ithar"), 3, target,
+	WEAP._impact(fx, WEAP.look_of("torp", weapon, "glasswrights"), 3, target,
 		{"p": point, "n": Vector3.UP}, at, Color.WHITE, Vector3.DOWN, {"hull": 18.0}, 1.0, 0.0, weapon != "torp")
 	fx.step(0.14)
 	var cards := world.find_children("*", "MeshInstance3D", true, false)
@@ -286,7 +286,7 @@ func _check_ordnance(weapon: String) -> void:
 func _check_pool_reuse() -> void:
 	_setup()
 	var p := Vector3(1.0, 0.0, 2.0)
-	var split = PLUME.puff(fx, "voidsworn", p, Vector3.UP, fx.now, 1.2, 0.5, 1.0)
+	var split = PLUME.puff(fx, "sunward", p, Vector3.UP, fx.now, 1.2, 0.5, 1.0)
 	_check(split != null, "pool reuse: the split puff draws")
 	if split != null:
 		var sm := split.material_override as ShaderMaterial
@@ -294,7 +294,7 @@ func _check_pool_reuse() -> void:
 		sm.set_shader_parameter("loop_tip", PILOT.SPLIT_GAS_TIP)
 		sm.set_shader_parameter("loop_tip_end", PILOT.SPLIT_GAS_TIP_END)
 		fx.free_picture(weakref(split), int(split.get_meta("pic_gen")))
-		var vent = PLUME.puff(fx, "voidsworn", p, Vector3.UP, fx.now, 1.2, 0.5, 1.0)
+		var vent = PLUME.puff(fx, "sunward", p, Vector3.UP, fx.now, 1.2, 0.5, 1.0)
 		_check(vent == split, "pool reuse: the vent takes the split puff's pooled card")
 		if vent != null:
 			var vm := vent.material_override as ShaderMaterial
@@ -321,9 +321,9 @@ func _run() -> void:
 		await _check_wounds(faction)
 	await _check_wing()
 	await _check_pool_reuse()
-	for faction in ["hegemony", "deathless", "chorus", "ithar"]:
+	for faction in ["meridian", "eclipse", "chorus", "glasswrights"]:
 		await _check_hulk(faction)
-	for faction in ["deathless", "chorus", "ithar"]:
+	for faction in ["eclipse", "chorus", "glasswrights"]:
 		for calm in [false, true]:
 			await _check_crits(faction, calm)
 	var saved_layers := OS.get_environment("VS_LAYER_SPLIT")

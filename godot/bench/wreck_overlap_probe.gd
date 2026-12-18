@@ -22,7 +22,7 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"death_story": args[2] if args.size() > 2 else "strain", "quality": args[3] if args.size() > 3 else "low", "camera": null, "shake": 0.0})
-	fx.add_ship("p", holder, {"faction": "voidsworn", "cls": "Cruiser", "size": 0.8})
+	fx.add_ship("p", holder, {"faction": "sunward", "cls": "Cruiser", "size": 0.8})
 	var s = fx.ship("p")
 	fx.death("p", "big")
 	var until := Time.get_ticks_msec() + 20000

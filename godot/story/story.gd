@@ -49,10 +49,10 @@ func _init() -> void:
 		var T: Dictionary = j.get("tables", {}) if j is Dictionary else {}
 		for id in T.get("ADMIRALS", {}):
 			var a: Dictionary = T["ADMIRALS"][id]
-			ADM[id] = {"n": str(a.get("n", id)), "fac": str(a.get("fac", "voidsworn")), "doc": str(a.get("doc", ""))}
+			ADM[id] = {"n": str(a.get("n", id)), "fac": str(a.get("fac", "sunward")), "doc": str(a.get("doc", ""))}
 		for id in T.get("FACTIONS", {}):
 			FAC[id] = {"n": str(T["FACTIONS"][id].get("n", id)), "glow": str(T["FACTIONS"][id].get("glow", "#d0a64b"))}
-		FACS = T.get("RUN_FACTIONS", ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"])
+		FACS = T.get("RUN_FACTIONS", ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"])
 
 
 # The career screen from anywhere (the title screen has no campaign): Story.open_standalone(parent).
@@ -137,7 +137,7 @@ func admiral_name(id: String) -> String:
 
 
 func admiral_fac(id: String) -> String:
-	return str(ADM.get(id, {}).get("fac", "voidsworn"))
+	return str(ADM.get(id, {}).get("fac", "sunward"))
 
 
 func _fill(t: String, run) -> String:

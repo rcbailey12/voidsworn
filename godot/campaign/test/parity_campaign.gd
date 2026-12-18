@@ -66,12 +66,12 @@ func choose(list: Array):
 
 func reset_transients() -> void:
 	C.RUN = null; C.B = null; C.W = {}; C.cur_event = null; C.yard_node = null; C.promote_after = Callable()
-	C.picked_admiral = "vex"; C.picked_faction = C.or_(C.META["opts"].get("lastFac"), "voidsworn"); C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}; C.prog_tab = "variants"
+	C.picked_admiral = "vex"; C.picked_faction = C.or_(C.META["opts"].get("lastFac"), "sunward"); C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}; C.prog_tab = "variants"
 func do_reload() -> void:   # the page closing and reopening: only the save survives (the game's own save text and loader)
 	var data = C.save_text()
 	reset_transients()
 	C.load_save_text(data)
-	C.picked_faction = C.or_(C.META["opts"].get("lastFac"), "voidsworn")
+	C.picked_faction = C.or_(C.META["opts"].get("lastFac"), "sunward")
 	C.titleScreen()
 func seed_meta(seed: int) -> void:
 	var M = C.META; var k = seed % 4

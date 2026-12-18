@@ -229,7 +229,7 @@ class Shell extends Node:
 
 class PreviewTitle extends Title:
 	func _save_summary() -> Dictionary:
-		var run := {"fac": "hegemony", "sector": 3.0, "map": {"fac": "hegemony"}, "fleet": [{"uid": "s1"}, {"uid": "s2"}, {"uid": "s3"}]}
+		var run := {"fac": "meridian", "sector": 3.0, "map": {"fac": "meridian"}, "fleet": [{"uid": "s1"}, {"uid": "s2"}, {"uid": "s3"}]}
 		return {"has_run": true, "brokenRun": false, "playtest": true,
 			"preview": _run_preview(run, Campaign.TABLES_PATH)}
 
@@ -339,7 +339,7 @@ func _loading(errors: Array) -> void:
 	plain.free()
 	var chart := Chart.new()
 	root.add_child(chart)
-	chart.campaign.RUN = {"sector": 2, "fac": "hegemony", "map": {"region": "nebula"}}
+	chart.campaign.RUN = {"sector": 2, "fac": "meridian", "map": {"region": "nebula"}}
 	chart.campaign.REGIONS = {"nebula": {"n": "Ion nebula"}}
 	var cover := Loading.new()
 	chart.add_child(cover)

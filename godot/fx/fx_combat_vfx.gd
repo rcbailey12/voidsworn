@@ -651,7 +651,7 @@ static func energy_impact(fx, target, p: Vector3, n: Vector3, at: float, k: floa
 static func heavy_muzzle(fx, p: Vector3, dir: Vector3, at: float, col: Color, k: float, w: int, src = null) -> bool:
 	var scale: float = [0.0, 0.72, 0.94, 1.15][clampi(w, 1, 3)]
 	var faction := String(src.faction) if src != null else ""
-	var op := 0.78 if faction == "voidsworn" else 0.94
+	var op := 0.78 if faction == "sunward" else 0.94
 	var size := 1.85 * scale * k
 	return draw(fx, "wpn_muzzle_flash_heavy", p + dir * 0.06 * k, dir, at + 0.008, size, 0.24, col, 1.35,
 		dir * 1.0 * k * fx.unit, op, 14.0, null, true)

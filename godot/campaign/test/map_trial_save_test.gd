@@ -62,7 +62,7 @@ func _run() -> void:
 	ui.C = restored
 	check_map_status(ui, "on")
 
-	var cfg := {"kind": "battle", "fac": "hegemony", "col": 1, "seed": 7, "obj": "hunt", "shape": "open", "map": "belt",
+	var cfg := {"kind": "battle", "fac": "meridian", "col": 1, "seed": 7, "obj": "hunt", "shape": "open", "map": "belt",
 		"enemies": [{"tpl": "h_picket"}, {"tpl": "h_dominion"}]}
 	restored.battle_mode = "external"
 	restored.battle_setup = func(run, battle_cfg):

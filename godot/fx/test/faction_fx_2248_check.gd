@@ -14,7 +14,7 @@ const ROOT := preload("res://tools/ci/world_root.gd")
 const A16_FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"
 
 # The cold face pigments on main at 061f6268. The seam's heat is a separate input.
-const MAIN_CAP := {"deathless": Vector3(0.16, 0.12, 0.21), "corsair": Vector3(0.35, 0.105, 0.065)}
+const MAIN_CAP := {"eclipse": Vector3(0.16, 0.12, 0.21), "hullbreakers": Vector3(0.35, 0.105, 0.065)}
 const LUMA := Vector3(0.2126, 0.7152, 0.0722)
 
 var failures := 0
@@ -84,7 +84,7 @@ func _sprite_count(pool_name: String, kind: int, colour: Color) -> int:
 
 func _check_split_vent() -> void:
 	_setup()
-	var ship = _ship("ithar", "Frigate")
+	var ship = _ship("glasswrights", "Frigate")
 	fx.reduce_flashing = true # No ignition to mask the opaque grey cone on main.
 	fx.spr_kinds = {}
 	DEATH._split_vent(fx, ship, ship.hull.c, Vector3.UP)
@@ -96,7 +96,7 @@ func _check_split_vent() -> void:
 
 func _check_bay() -> void:
 	_setup()
-	var ship = _ship("ithar", "Carrier")
+	var ship = _ship("glasswrights", "Carrier")
 	fx.spr_kinds = {}
 	SPECIAL.bay(fx, ship, Vector3.ZERO, Vector3.UP, Vector3.RIGHT, fx.now)
 	_check(_sprite_count("spr", 16, ship.fac.damage_glow) == 2 and not fx.spr_kinds.has(27),
@@ -115,10 +115,10 @@ func _matches_wing(node: MeshInstance3D, ship) -> bool:
 		"chorus":
 			sheath = glow * 0.17
 			power *= 0.42
-		"hegemony":
+		"meridian":
 			sheath = glow * 0.18
 			power *= 0.38
-		"deathless":
+		"eclipse":
 			sheath = glow * 0.095
 			power *= 0.35
 	return glow.is_equal_approx(mat.get_shader_parameter("colour_core")) \
@@ -184,13 +184,13 @@ func _barge() -> Node3D:
 	if hull == null:
 		return null
 	var holder := ROOT.hold(world, hull)
-	fx.add_ship("T", holder, {"faction": "corsair", "cls": "Battle-barge", "code": "C19_51", "shielded": false})
+	fx.add_ship("T", holder, {"faction": "hullbreakers", "cls": "Battle-barge", "code": "C19_51", "shielded": false})
 	return holder
 
 
 func _check_cap(faction: String) -> void:
 	_setup()
-	var is_barge := faction == "corsair"
+	var is_barge := faction == "hullbreakers"
 	if is_barge:
 		var holder := _barge()
 		if holder == null:
@@ -251,7 +251,7 @@ func _check_cap(faction: String) -> void:
 func _run() -> void:
 	_check_split_vent()
 	_check_bay()
-	for faction in ["chorus", "hegemony", "deathless"]:
+	for faction in ["chorus", "meridian", "eclipse"]:
 		_check_hulk(faction)
 		_check_wing(faction)
 	_check_api()

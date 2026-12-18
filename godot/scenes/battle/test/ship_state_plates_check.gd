@@ -41,7 +41,7 @@ func _run() -> void:
 		quit(1)
 		return
 	api.new_battle_scenario({"seed": replay["seed"], "sector": 1, "admiral": "vex",
-		"fleet": ["penitent", "warden"], "fac": "corsair", "enemies": ["c_reaver", "c_raider"],
+		"fleet": ["penitent", "warden"], "fac": "hullbreakers", "enemies": ["c_reaver", "c_raider"],
 		"col": 1, "kind": "battle", "obj": "hold", "shape": "open", "map": "open", "dep": "line"})
 	# Only the formation is restored. The recording does not serialize fields like weapon
 	# damage or section HP, so the ship templates and later loss checks use the live rules.
@@ -282,7 +282,7 @@ func _check_playback(b, vs: Vector2) -> void:
 			target = id
 			break
 	var unit: Dictionary = b.api.unit(target)
-	unit["fac"] = "deathless"
+	unit["fac"] = "eclipse"
 	unit["hp"] = unit["maxHp"]
 	unit["shMax"] = 100.0
 	unit["shp"] = unit["shMax"]

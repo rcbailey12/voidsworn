@@ -59,7 +59,8 @@ What that means for every sound:
   `contrib/opus/tools/sound/master_keepers.py`) are wired by `contrib/opus/tools/sound/wire_gate2.py` from
   `contrib/opus/sound/wiring_gate2.json`. A weapon's own sound is a `"faction.weapon_id"` variant on the cue the battle
   plays for it (bare `weapon_id` for strike craft); `sfx.gd` `weapon_variant` picks it, and a weapon without one keeps the
-  base cue. Levels match today's mix: a group's energy mean for guns and hits, the cue's own level for charges, shields,
+  base cue. Cue variants name the faction by its stem (`ithar.lance`, `craft.corsair`), not its game id (R590): `sfx.gd`
+  maps a unit's faction with `FactionIds.stem()` before it looks one up, so new cues keep the stem too. Levels match today's mix: a group's energy mean for guns and hits, the cue's own level for charges, shields,
   deaths and menus. Sounds still waiting on a new game hook are listed under `next_hooks` in the wiring file.
   Check: audio_check.gd (every wired variant sits on the cue its weapon really plays).
 

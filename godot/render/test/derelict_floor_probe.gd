@@ -25,9 +25,9 @@ const LM_KEY := Vector3(0.976, 0.130, 0.175)
 const LM_FILL := Vector3(-0.619, 0.204, -0.759)
 # Stand-ins for the live paint (linear luma about 0.03, R425's Hullbreaker 0.027) on metal, as the hulks' glb paint is.
 const PAINT := {
-	"corsair": Color(0.36, 0.12, 0.10),
-	"voidsworn": Color(0.22, 0.21, 0.20),
-	"hegemony": Color(0.50, 0.55, 0.60),
+	"hullbreakers": Color(0.36, 0.12, 0.10),
+	"sunward": Color(0.22, 0.21, 0.20),
+	"meridian": Color(0.50, 0.55, 0.60),
 }
 
 var vp: SubViewport

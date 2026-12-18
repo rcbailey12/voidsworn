@@ -65,7 +65,7 @@ func _ship(fx: Effects, id: String, at: Vector3) -> void:
 	ship.mesh = box
 	ship.position = at
 	fx.get_parent().add_child(ship)
-	fx.add_ship(id, ship, {"faction": "voidsworn", "cls": "Dreadnought", "size": 1.18, "meshes": [ship]})
+	fx.add_ship(id, ship, {"faction": "sunward", "cls": "Dreadnought", "size": 1.18, "meshes": [ship]})
 
 
 func _check_shake(fx: Effects, started: float, label: String) -> void:
@@ -116,8 +116,8 @@ func _run() -> void:
 	ship.set_meta("cut_task", cut)
 	var cold_cap := DEATH.cold_cut_wall
 	DEATH.cold_cut_wall = 30.0
-	battle.VU["gun"] = {"name": "Gun", "fac": "voidsworn", "side": "player"}
-	battle.VU["late"] = {"name": "Late", "fac": "voidsworn", "side": "enemy"}
+	battle.VU["gun"] = {"name": "Gun", "fac": "sunward", "side": "player"}
+	battle.VU["late"] = {"name": "Late", "fac": "sunward", "side": "enemy"}
 	battle._play_fire({"unit": "gun", "target": "late", "kind": "battery", "weapon_id": "battery",
 		"weapon": null, "shots": [false, false, false], "quad": 0, "name": "Macro battery"}, [])
 	_check(fx.booked_end > fx.now + 0.2, "the volley booked a real shot sequence")

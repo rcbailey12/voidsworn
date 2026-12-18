@@ -72,7 +72,7 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0})
-	fx.add_ship("glass", body, {"faction": "ithar", "cls": "Cruiser", "size": 0.8, "meshes": [mi], "shielded": false})
+	fx.add_ship("glass", body, {"faction": "glasswrights", "cls": "Cruiser", "size": 0.8, "meshes": [mi], "shielded": false})
 	fx._later.clear()
 	var s = fx.ship("glass")
 	for i in 3:

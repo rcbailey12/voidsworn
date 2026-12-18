@@ -21,7 +21,7 @@ func start_run(fac: String, prior_runs: float) -> void:
 func battle_with(fleet: Array) -> void:
 	R.RUN = {"sector": 1, "fleet": fleet, "map": {"biome": "", "cond": null}, "admiral": "vex", "flagUid": null,
 		"aspect": null, "boons": [], "relics": [], "heat": [], "lineage": null, "mastery": 0, "hunter": null}
-	R.startBattle({"kind": "battle", "fac": "corsair", "col": 3, "enemies": [{"tpl": "c_raider"}], "seed": 11})
+	R.startBattle({"kind": "battle", "fac": "hullbreakers", "col": 3, "enemies": [{"tpl": "c_raider"}], "seed": 11})
 
 func _initialize() -> void:
 	C = CampaignScript.new(); var err = C.load_tables()
@@ -31,12 +31,12 @@ func _initialize() -> void:
 	if err != "": printerr(err); quit(1); return
 
 	# the run gate: closed before run 3, closed for other factions, open for the Crusade from run 3
-	start_run("voidsworn", 1)   # newRun pushes it to 2
+	start_run("sunward", 1)   # newRun pushes it to 2
 	check(not C.cinderOpen(), "run 2 is too early")
 	check(C.shipyardStock({"id": "y1", "type": "shipyard"})["cap"].is_empty(), "no captured stock at run 2")
-	start_run("hegemony", 4)
+	start_run("meridian", 4)
 	check(not C.cinderOpen(), "the Hegemony never gets Cinder Line stock")
-	start_run("voidsworn", 2)   # newRun pushes it to 3
+	start_run("sunward", 2)   # newRun pushes it to 3
 	check(C.cinderOpen(), "run 3 opens the Cinder Line stock")
 	var st = C.shipyardStock({"id": "y3", "type": "shipyard"})
 	check(st["cap"].size() == 2 and st["cap"].all(func(h): return C.CINDER_PRIZES.has(h)), "a Crusade yard stocks two captured Hegemony or Eclipse hulls")
@@ -45,7 +45,7 @@ func _initialize() -> void:
 	var warden = C.HULLS["warden"]; var mote = C.HULLS["d_scythe"]; var picket = C.HULLS["h_picket"]
 	check(C.capturedHullPrice(mote) == warden["cost"], "the mote costs what a Warden costs in the shop (issue 1384: the issue 1354 Crusade discount applies to captured hulls too)")
 	check(mote["cost"] > warden["cost"], "the table price really carries the Eclipse premium, so the check means something")
-	check(C.capturedHullPrice(picket) == C.jsround(float(picket["val"]) * float(C.TB.SHOP_DISCOUNT["voidsworn"]) / 5.0) * 5.0, "a captured picket sells at the Hegemony 1.0 ladder price, then the Crusade shop discount (issue 1384)")
+	check(C.capturedHullPrice(picket) == C.jsround(float(picket["val"]) * float(C.TB.SHOP_DISCOUNT["sunward"]) / 5.0) * 5.0, "a captured picket sells at the Hegemony 1.0 ladder price, then the Crusade shop discount (issue 1384)")
 
 	# buying: charged the captured price, links ripped out, normal hulls unaffected
 	C.RUN["credits"] = 1000.0
@@ -81,7 +81,7 @@ func _initialize() -> void:
 	check(R.B["legion"]["player"]["max"] == 1, "an ordinary captured mote would still count")
 
 	# the prize screen: before run 3 the Crusade cannot keep a Hegemony or Eclipse prize (strip and ransom only)
-	start_run("voidsworn", 1)
+	start_run("sunward", 1)
 	C.RUN["cpCap"] = 10.0; C.RUN["fleet"] = []
 	var early = {"tpl": "h_picket", "name": "HNS Early", "cp": 1, "hpf": 0.7, "wk": ["laser"], "ab": null, "regen": 0, "sh": 10}
 	var rows = C.prizePlan({"prizes": [early], "prizeSel": null})
@@ -91,7 +91,7 @@ func _initialize() -> void:
 	check(rows[0]["k"] != "add", "a saved Add pick falls back to strip or ransom before run 3")
 
 	# from run 3 the Add path is back, and a kept Hegemony or Eclipse prize joins with its links ripped out
-	start_run("voidsworn", 2)
+	start_run("sunward", 2)
 	C.RUN["cpCap"] = 10.0; C.RUN["fleet"] = []
 	var keep = {"tpl": "h_interdictor", "name": "HNS Kept", "cp": 2, "hpf": 0.6, "wk": ["battery"], "ab": null, "regen": 0, "sh": 12}
 	C.W["rw"] = {}
@@ -114,7 +114,7 @@ func _initialize() -> void:
 	check(kept2 != null and not C.jt(kept2.get("ripped")), "a Corsair prize is kept without ripping")
 
 	# the captured yard draw waits for the class unlocks like normal stock
-	start_run("voidsworn", 2)
+	start_run("sunward", 2)
 	C.META["unlocked"] = {}
 	var pool = C.cinderPool()
 	check(not pool.has("h_dominion"), "the captured battleship waits for u_battleship")
@@ -126,7 +126,7 @@ func _initialize() -> void:
 	check(st2["cap"].size() == 2 and st2["cap"].all(func(h): return pool.has(h)), "the yard stock draws from the unlocked pool")
 
 	# a save and load round trip of a ripped hull
-	start_run("voidsworn", 2)
+	start_run("sunward", 2)
 	C.RUN["credits"] = 1000.0
 	C.shipyardScreen({"id": "y7", "type": "shipyard", "stock": {"hulls": [], "mods": [], "sold": [], "cap": ["d_scythe"]}})
 	C.ACT_buyHull("d_scythe")

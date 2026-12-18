@@ -22,7 +22,7 @@ func _initialize() -> void:
 
 func _offer_rarity() -> void:
 	c.seed_rng(3730)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.RUN.patrons = ["iron", "rook"]
 	c.RUN.boons = [{"id": "i_plate", "r": 0}]
 	c.META.favour = {"iron": 100}
@@ -65,7 +65,7 @@ func _run() -> void:
 		ui.use_3d_map = false
 	var fixtures = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
 	for f in fixtures:
-		c.META = c.migrateMeta(f["meta"].duplicate(true)); c.SAVED_RUN = null; c.newRun("vex", "voidsworn"); c.toasts.clear()
+		c.META = c.migrateMeta(f["meta"].duplicate(true)); c.SAVED_RUN = null; c.newRun("vex", "sunward"); c.toasts.clear()
 		var notices = []
 		for i in range(f["picks"].size()):
 			var o = f["picks"][i]; var b = c.BOONS[o["id"]]; var p = b.get("p", b.get("duo", [""])[0])

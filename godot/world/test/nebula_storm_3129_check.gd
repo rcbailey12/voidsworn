@@ -316,7 +316,7 @@ func _check_landmark_and_fog_alignment() -> void:
 		return Vector3(q * 17.320508 + r * 8.660254, 0.0, r * 15.0)
 	var api := API.new()
 	_check(api.load_rules() == "", "rules load for deadstar landmark check")
-	api.new_battle_scenario({"seed": SEED, "sector": 2, "admiral": "vex", "fleet": ["warden"], "fac": "voidsworn",
+	api.new_battle_scenario({"seed": SEED, "sector": 2, "admiral": "vex", "fleet": ["warden"], "fac": "sunward",
 		"kind": "fight", "obj": "rout", "shape": "deadstar", "map": "open", "dep": "line"}, SEED)
 	var terrain: Dictionary = api.R.B["terrain"]
 	terrain.clear()
@@ -327,7 +327,7 @@ func _check_landmark_and_fog_alignment() -> void:
 	var w = WORLD.new()
 	parent.add_child(w)
 	BL.set_look("cine", false)
-	await w.build(api.view(), {"hex_world": hw, "quality": "max", "seed": SEED, "environment": env, "key_light": key, "fac": "voidsworn"})
+	await w.build(api.view(), {"hex_world": hw, "quality": "max", "seed": SEED, "environment": env, "key_light": key, "fac": "sunward"})
 	var lm: Dictionary = w.landmark_info()
 	var kd: Vector3 = lm.get("key_dir", Vector3.ZERO)
 	var sc: Color = lm.get("sun_col", Color.WHITE)

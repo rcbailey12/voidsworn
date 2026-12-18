@@ -11,7 +11,7 @@ var failures := 0
 var fx
 var world: Node3D
 class StandIn extends Node3D:
-	var fac := "hegemony"
+	var fac := "meridian"
 	var meshes: Array = []
 func _init() -> void:
 	GUARD.arm(self, "playtest_batch1_check")  # issue 632: a SCRIPT ERROR or a stuck run ends the check, never waits
@@ -52,7 +52,7 @@ func _run() -> void:
 	world = Node3D.new(); root.add_child(world)
 	fx = FX.new(); world.add_child(fx); fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0})
-	var s = ship("small_hit", "hegemony", Vector3(-22, 0, 0))
+	var s = ship("small_hit", "meridian", Vector3(-22, 0, 0))
 	s.sync(fx, state(90.0, 25.0))
 	check(s.stage[1] == 0, "90 percent midsection is intact despite low overall HP")
 	s.add_mark(fx, "torp", 4, Vector3(0, 2.25, 0), Vector3.UP, Vector3.DOWN)
@@ -67,12 +67,12 @@ func _run() -> void:
 	s.sync(fx, state(90.0)); flush(s)
 	check(s.stage[1] == 0 and not s._marks.is_empty(), "repair restores the section and keeps survivor scars")
 	s.sync(fx, state(90.0)); s.add_mark(fx, "torp", 4, Vector3(0, 2.25, 0), Vector3.UP, Vector3.DOWN); flush(s)
-	var wounded = ship("heavy_hit", "hegemony", Vector3(12, 0, 0))
+	var wounded = ship("heavy_hit", "meridian", Vector3(12, 0, 0))
 	wounded.sync(fx, state(15.0)); flush(wounded)
 	var organic = ship("organic", "chorus", Vector3(12, 0, -22))
 	organic.sync(fx, state(15.0)); flush(organic)
 	check(organic._dmg_job.organic, "Chorus geometry job uses membranes")
-	var crystal = ship("crystal", "ithar", Vector3(-22, 0, -22))
+	var crystal = ship("crystal", "glasswrights", Vector3(-22, 0, -22))
 	crystal.sync(fx, state(15.0)); flush(crystal)
 	# Loaded, mirrored source scenes retain texture coordinates and their own paint.
 	var sources := HD.gather([s.root, organic.root])

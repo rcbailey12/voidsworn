@@ -17,6 +17,7 @@ extends RefCounted
 const NOISE := preload("res://world/world_shaders.gd")
 const HS := preload("res://world/sky/hollow_sun_shader.gd")
 const LOOK := preload("res://render/look.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the setting seed hashes the old faction id (stem)
 
 # Regions of the campaign (rules REGION_BIOME): rock kinds and planet indices each region rolls from. A biome is matched
 # to the region that explains it best; a quick battle's random biome lands somewhere sensible.
@@ -109,7 +110,7 @@ static func stop_mood(s0: Dictionary, stop: Dictionary, map_kind: String) -> Dic
 	s["cover"] = minf(float(s["cover"]), 1.0)
 	if m.has("c3"): s["c3"] = (s["c3"] as Vector3) * float(m["c3"])
 	if m.has("mix"):
-		var rv: Array = FLOOK.of(str(stop["fac"])).get("nebula", FLOOK.of("voidsworn")["nebula"])
+		var rv: Array = FLOOK.of(str(stop["fac"])).get("nebula", FLOOK.of("sunward")["nebula"])
 		s["c1"] = (s["c1"] as Vector3).lerp((rv[1] as Vector3) * 1.3, float(m["mix"]))
 		s["c3"] = (s["c3"] as Vector3).lerp(rv[2] as Vector3, float(m["mix3"]))
 		var t: Vector3 = rv[1]
@@ -179,11 +180,11 @@ static func region_for(biome: Dictionary) -> String:
 static func setting(biome: Dictionary, fac: String, map_kind: String, deadstar: bool, battle_seed: int) -> Dictionary:
 	var region := "deadstar" if deadstar else region_for(biome)
 	var R: Dictionary = REGION[region]
-	var key := "%s|%s|%s|%s" % [str(biome.get("rock", "")), str(biome.get("planet", "")), fac, region]
+	var key := "%s|%s|%s|%s" % [str(biome.get("rock", "")), str(biome.get("planet", "")), FactionIds.stem(fac), region]
 	var sseed := absi(hash(key)) % 100000
 	var rng := RandomNumberGenerator.new()
 	rng.seed = sseed
-	var neb: Array = FLOOK.of(fac).get("nebula", FLOOK.of("voidsworn")["nebula"])
+	var neb: Array = FLOOK.of(fac).get("nebula", FLOOK.of("sunward")["nebula"])
 	var tint: Vector3 = R["tint"]
 	# the gas: the faction's three colours, pulled toward the region's light; a cold second colour for depth
 	var c1: Vector3 = (neb[1] as Vector3) * tint

@@ -117,9 +117,9 @@ func _run() -> void:
 	var fleet := {}
 	var ships := {}
 	var setups := [
-		["pilot", "deathless", "Cruiser", Vector3.ZERO, 0],
-		["escort_a", "voidsworn", "Cruiser", Vector3(-25, 0, -7), 2],
-		["escort_b", "hegemony", "Cruiser", Vector3(25, 0, 8), 4],
+		["pilot", "eclipse", "Cruiser", Vector3.ZERO, 0],
+		["escort_a", "sunward", "Cruiser", Vector3(-25, 0, -7), 2],
+		["escort_b", "meridian", "Cruiser", Vector3(25, 0, 8), 4],
 	]
 	for setup: Array in setups:
 		var ship = fixture._ship(setup[0], setup[1], setup[2], setup[3], setup[4])

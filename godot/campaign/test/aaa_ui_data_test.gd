@@ -17,7 +17,7 @@ func check(ok: bool, label: String) -> void:
 		printerr("FAIL: " + label)
 
 
-func fresh(admiral := "vex", faction := "voidsworn") -> Campaign:
+func fresh(admiral := "vex", faction := "sunward") -> Campaign:
 	var c := Campaign.new()
 	check(c.load_tables() == "", "load campaign tables")
 	c.fixed_clock = true
@@ -50,9 +50,9 @@ func captains() -> void:
 	var c := fresh()
 	var sh: Dictionary = c.RUN["fleet"][0]
 	var perk: String = c.PERKS.keys()[0]
-	sh["cap"] = {"name": "Legacy Captain", "xp": 17, "rank": 1, "perks": [perk], "fac": "voidsworn"}
+	sh["cap"] = {"name": "Legacy Captain", "xp": 17, "rank": 1, "perks": [perk], "fac": "sunward"}
 	c.RUN["reserve"] = [{"from": "Old Hull", "cap": {"name": "Reserve Captain", "xp": 9}}]
-	c.RUN["fallen"] = [{"ship": "First Hull", "name": "Fallen Captain", "rank": 2, "fac": "voidsworn"}]
+	c.RUN["fallen"] = [{"ship": "First Hull", "name": "Fallen Captain", "rank": 2, "fac": "sunward"}]
 	c.META["fallen"] = c.RUN["fallen"].duplicate(true)
 	c.saveRun()
 	var other := fresh()
@@ -76,11 +76,11 @@ func captains() -> void:
 	check(story.arc_context()["fallen_name"] == "Fallen Captain", "story still reads a legacy fallen row")
 	story.free()
 	var used := {}
-	var faces := Portraits.captain_pool("voidsworn")
+	var faces := Portraits.captain_pool("sunward")
 	for i in range(faces.size() + 1):
-		var new_cap := CaptainData.make("captain:test:%d" % i, "voidsworn", "Test")
+		var new_cap := CaptainData.make("captain:test:%d" % i, "sunward", "Test")
 		CaptainData.assign_portrait(new_cap, used)
-		check(CaptainData.CALLSIGNS["voidsworn"].has(new_cap["callsign"]), "callsign comes from the captain's faction")
+		check(CaptainData.CALLSIGNS["sunward"].has(new_cap["callsign"]), "callsign comes from the captain's faction")
 		if i < faces.size():
 			check(faces.has(new_cap["portrait_id"]) and Portraits.captain_face(new_cap["portrait_id"]) != null, "assigned indexed face loads without repeating")
 		else:
@@ -155,7 +155,7 @@ func shipyard() -> void:
 		check(c.RUN["inventory"] == [module], "blocked refit does not take the module")
 		break
 	check(named_block, "the yard fixture has a named refit block to test")
-	var reserve: Dictionary = c.newCaptain(false, "voidsworn", "reserve-test")
+	var reserve: Dictionary = c.newCaptain(false, "sunward", "reserve-test")
 	reserve["perks"] = [c.PERKS.keys()[0]]
 	var reserve_id: String = reserve["captain_id"]
 	c.RUN["reserve"] = [{"cap": reserve}]
@@ -180,7 +180,7 @@ func combat() -> void:
 	var api := API.new()
 	check(api.load_rules() == "", "load battle rules")
 	api.new_battle(c.RUN, {"campaign": true, "seed": 2078, "kind": "battle", "obj": "rout",
-		"col": 2, "map": "storm", "shape": "open", "arena": "strip", "fac": "hegemony",
+		"col": 2, "map": "storm", "shape": "open", "arena": "strip", "fac": "meridian",
 		"enemies": [{"tpl": "h_picket"}, {"tpl": "h_picket"}, {"tpl": "h_picket"}]})
 	var r = api.R
 	var b: Dictionary = r.B
@@ -246,12 +246,12 @@ func combat() -> void:
 
 
 func legion_cycle(side: String, dies_again: bool) -> void:
-	var c := fresh("nekhet", "deathless") if side == "player" else fresh()
+	var c := fresh("nekhet", "eclipse") if side == "player" else fresh()
 	var api := API.new()
 	check(api.load_rules() == "", "load rules for Eclipse reassembly")
 	var tpl := "h_picket" if side == "player" else "d_jackal"
 	api.new_battle(c.RUN, {"campaign": true, "seed": 2078, "kind": "battle", "obj": "rout",
-		"col": 2, "map": "plain", "shape": "open", "arena": "strip", "fac": "hegemony" if side == "player" else "deathless",
+		"col": 2, "map": "plain", "shape": "open", "arena": "strip", "fac": "meridian" if side == "player" else "eclipse",
 		"enemies": [{"tpl": tpl}, {"tpl": tpl}, {"tpl": tpl}]})
 	var r = api.R
 	var b: Dictionary = r.B
@@ -294,7 +294,7 @@ func burn_stays() -> void:
 	var api := API.new()
 	check(api.load_rules() == "", "load rules for The Burn Stays")
 	api.new_battle_scenario({"seed": 31719, "admiral": "voice", "fac_player": "chorus",
-		"fleet": ["b_spitter"], "enemies": ["h_dominion"], "fac": "hegemony", "obj": "rout",
+		"fleet": ["b_spitter"], "enemies": ["h_dominion"], "fac": "meridian", "obj": "rout",
 		"shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 		"lineage": {"id": "voice", "picks": ["voice:A:1:0"], "capstone": null}})
 	var r = api.R
@@ -324,7 +324,7 @@ func coolant() -> void:
 	c.RUN["relics"].append("coolant")
 	var api := API.new()
 	check(api.load_rules() == "", "load rules for coolant burn")
-	api.new_battle(c.RUN, {"campaign": true, "seed": 2078, "kind": "battle", "col": 2, "map": "plain", "fac": "hegemony"})
+	api.new_battle(c.RUN, {"campaign": true, "seed": 2078, "kind": "battle", "col": 2, "map": "plain", "fac": "meridian"})
 	var r = api.R
 	var u: Dictionary = r.caps("player")[0]
 	u["hp"] = 2.0
@@ -344,7 +344,7 @@ func earned_xp() -> void:
 	check(api.load_rules() == "", "load rules for XP settlement")
 	c.battle_mode = "external"
 	api.new_battle(c.RUN, {"campaign": true, "seed": 25, "kind": "battle", "obj": "rout",
-		"col": 2, "map": "belt", "shape": "open", "arena": "strip", "fac": "corsair"})
+		"col": 2, "map": "belt", "shape": "open", "arena": "strip", "fac": "hullbreakers"})
 	var unit: Dictionary = api.R.caps("player")[0]
 	var before: float = unit["ship"]["cap"]["xp"]
 	c.finish_battle("win", api.R.B)

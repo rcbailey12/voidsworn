@@ -41,7 +41,7 @@ func fixture(code: String) -> Dictionary:
 func spawn(tpl: String, cls: String, override := "") -> Node3D:
 	var sv := SV.new()
 	root.add_child(sv)
-	var unit := {"id": "variant-readback", "tpl": tpl, "fac": "deathless", "cls": cls, "facing": 0}
+	var unit := {"id": "variant-readback", "tpl": tpl, "fac": "eclipse", "cls": cls, "facing": 0}
 	if override != "":
 		unit["code"] = override
 	sv.setup(unit, Vector3.ZERO)
@@ -104,7 +104,7 @@ func _run() -> void:
 	if not real_assets:
 		# R229 / issue 726: A17's approved claw-tip length survives the real ShipView fit.
 		man["ships"]["C15s_23"] = fixture("C15s_23")
-		var unit := {"id": "A17-scale", "fac": "corsair", "cls": "Cruiser", "facing": 0}
+		var unit := {"id": "A17-scale", "fac": "hullbreakers", "cls": "Cruiser", "facing": 0}
 		var sv := SV.new()
 		root.add_child(sv)
 		sv.setup(unit, Vector3.ZERO)

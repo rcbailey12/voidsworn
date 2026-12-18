@@ -229,8 +229,8 @@ class TimedBattle extends "res://scenes/battle/battle.gd":
 			_blink_failed("could not load rules")
 			return
 		# No bot, deployment screen or other attacks: measure the first Blink on a live Sliver.
-		a.new_battle_scenario({"seed": 7, "sector": 1, "admiral": "aelith", "fac_player": "ithar",
-			"fleet": ["i_wisp"], "fac": "corsair", "enemies": ["c_raider"],
+		a.new_battle_scenario({"seed": 7, "sector": 1, "admiral": "aelith", "fac_player": "glasswrights",
+			"fleet": ["i_wisp"], "fac": "hullbreakers", "enemies": ["c_raider"],
 			"obj": "ambush", "shape": "open", "dep": "ambush", "kind": "battle", "map": "open"})
 		begin_with(a)
 		var deadline := Time.get_ticks_msec() + 180000
@@ -241,7 +241,7 @@ class TimedBattle extends "res://scenes/battle/battle.gd":
 			await get_tree().process_frame
 		var id := ""
 		for u in V.get("units", []):
-			if u["side"] == "player" and u["fac"] == "ithar" and a.unit(str(u["id"])).get("ab") == "blink":
+			if u["side"] == "player" and u["fac"] == "glasswrights" and a.unit(str(u["id"])).get("ab") == "blink":
 				id = str(u["id"])
 				break
 		var view: ShipView = views.get(id)

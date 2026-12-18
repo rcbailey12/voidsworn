@@ -60,7 +60,7 @@ func _advance(seconds: float) -> void:
 
 
 func _motion() -> void:
-	var s := _ship("motion", "hegemony")
+	var s := _ship("motion", "meridian")
 	var view: VIEW = s.root
 	view.rotation.y = 0.72
 	var marker := view.marker.global_transform
@@ -81,7 +81,7 @@ func _motion() -> void:
 	_advance(4.0)
 	_check(absf(view.hull_pivot.rotation.x - s.list_target) < 0.002 and view.hull_pivot.position.length() < 0.02,
 		"hull recovers to its crippled list and returns to station")
-	var heavy := _ship("heavy", "hegemony")
+	var heavy := _ship("heavy", "meridian")
 	heavy.weight = 3
 	heavy.hit_react(fx, 3.0, Vector3(2, 0, 4), Vector3.FORWARD)
 	var full_slide: float = 3.0 * heavy.hull.L * 0.0095 / SHIP.REACT_MASS[3]
@@ -98,7 +98,7 @@ func _motion() -> void:
 
 
 func _jets() -> void:
-	for faction in ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]:
+	for faction in ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]:
 		var s := _ship("jets_" + faction, faction)
 		s._rv.x = 0.07
 		var sprites: int = fx.pools["spr"].emitted + fx.pools["smk"].emitted
@@ -110,14 +110,14 @@ func _jets() -> void:
 		s._rcs(fx)
 		var added: int = fx.pools["spr"].emitted + fx.pools["smk"].emitted - sprites
 		var ring_count: int = fx.pools["rng"].emitted - rings
-		if faction == "voidsworn":
+		if faction == "sunward":
 			# Issue 3140: Sunward recoil RCS routes through paired physical twin-bore SH.RCS_JET emitters (2 pods x 2 bores = 4 jets, zero legacy round sprites).
 			_check(added == 0 and ring_count == 0 and s.recoil_rcs_count == 2 and s._recoil_jets.size() == 4,
 				"voidsworn uses its own correction effect (paired physical twin-bore RCS_JET)")
 		else:
-			var jets := 0 if faction in ["deathless", "chorus"] else (2 if faction == "ithar" else 4)
-			_check(added == jets and ring_count == (2 if faction == "deathless" else 0), faction + " uses its own correction effect")
-		if faction in ["ithar", "chorus"]:
+			var jets := 0 if faction in ["eclipse", "chorus"] else (2 if faction == "glasswrights" else 4)
+			_check(added == jets and ring_count == (2 if faction == "eclipse" else 0), faction + " uses its own correction effect")
+		if faction in ["glasswrights", "chorus"]:
 			var gas := false
 			for data in [[glow, glow_start], [smoke, smoke_start]]:
 				var pool: POOLS.Pool = data[0]
@@ -134,10 +134,10 @@ func _impact(s: SHIP, look: String, weight: int, shield: float, hull: float, cri
 
 
 func _power() -> void:
-	var shield := _ship("absorbed", "hegemony", Vector3.ZERO, true)
-	var hull := _ship("damaged", "hegemony")
-	var ion := _ship("ion", "hegemony", Vector3.ZERO, true)
-	var lance := _ship("lance", "hegemony", Vector3.ZERO, true)
+	var shield := _ship("absorbed", "meridian", Vector3.ZERO, true)
+	var hull := _ship("damaged", "meridian")
+	var ion := _ship("ion", "meridian", Vector3.ZERO, true)
+	var lance := _ship("lance", "meridian", Vector3.ZERO, true)
 	var shell_before: Material = hull.meshes[0].get_active_material(0)
 	var pauses := fx._pauses.size()
 	_impact(shield, "torp", 3, 20, 0)
@@ -146,17 +146,17 @@ func _power() -> void:
 		and shield._power_dip == 0.0, "absorbed torpedo has no hit pause, jets, stutter or brownout")
 	_impact(hull, "torp", 3, 0, 20)
 	_check(not hull._marks.is_empty(), "a damaging hit still leaves a permanent mark")
-	var zero := _ship("zero_damage", "hegemony")
+	var zero := _ship("zero_damage", "meridian")
 	_impact(zero, "torp", 3, 0, 0)
 	_check(zero._marks.is_empty(), "a zero-damage hull contact leaves no permanent mark")
-	var no_mesh := _ship("shield_without_mesh", "hegemony")
+	var no_mesh := _ship("shield_without_mesh", "meridian")
 	_impact(no_mesh, "torp", 3, 20, 0)
 	_check(no_mesh._marks.is_empty(), "a shield-only damage event leaves no mark even without a shield mesh")
 	_impact(zero, "spine", 3, 0, 0)
 	_check(not zero.has_meta("acid_spots"), "a zero-damage bio contact leaves no acid spot")
 	_impact(no_mesh, "spine", 3, 20, 0)
 	_check(not no_mesh.has_meta("acid_spots"), "a shield-only bio contact leaves no acid spot even without a shield mesh")
-	var acid_hull := _ship("acid_hull", "hegemony")
+	var acid_hull := _ship("acid_hull", "meridian")
 	_impact(acid_hull, "spine", 3, 0, 3)
 	var acid_spots: Array = acid_hull.get_meta("acid_spots", [])
 	_check(acid_spots.size() == 1, "a damaging bio hit still records its acid spot")
@@ -168,12 +168,12 @@ func _power() -> void:
 	_check(ion._stutter_until < fx.now and ion._power_dip == 0.0, "a shield-absorbed ion is quiet: no stutter, no brownout")
 	_impact(lance, "lance", 3, 3, 0)
 	_check(lance._stutter_until < fx.now and lance._power_dip == 0.0, "a shield-absorbed lance is quiet")
-	var crit_s := _ship("crit_shield", "hegemony", Vector3.ZERO, true)
+	var crit_s := _ship("crit_shield", "meridian", Vector3.ZERO, true)
 	_impact(crit_s, "macro", 3, 3, 0, true)
 	_check(crit_s._stutter_until < fx.now and crit_s._power_dip == 0.0, "a shield-absorbed crit is quiet")
-	var ion_h := _ship("ion_hull", "hegemony", Vector3.ZERO, true)
+	var ion_h := _ship("ion_hull", "meridian", Vector3.ZERO, true)
 	_impact(ion_h, "ion", 2, 0, 3)
-	var lance_h := _ship("lance_hull", "hegemony", Vector3.ZERO, true)
+	var lance_h := _ship("lance_hull", "meridian", Vector3.ZERO, true)
 	_impact(lance_h, "lance", 3, 0, 3)
 	_check(ion_h._stutter_until > fx.now and ion_h._power_dip >= 0.40, "an ion that reaches the hull stutters and browns out")
 	_check(lance_h._stutter_until > fx.now and lance_h._power_dip >= 0.40, "a lance on the hull browns out")
@@ -181,7 +181,7 @@ func _power() -> void:
 	_check(shield._stutter_until > fx.now, "a shield break also stutters the engine")
 	# Neon on PR 1699 item c: one brownout path. A fresh hull gets its damage surfaces (no painted copies), the dip rides
 	# on fx_flick, and fx_power keeps the wear's steady value.
-	var bright := _ship("paint", "voidsworn", Vector3.ZERO, true)
+	var bright := _ship("paint", "sunward", Vector3.ZERO, true)
 	_check(bright._damage_surfaces.is_empty(), "a fresh hull has no damage surfaces before its first felt hit")
 	_impact(bright, "ion", 2, 0, 3)
 	_check(not bright._damage_surfaces.is_empty() and bright.meshes[0].get_active_material(0) is ShaderMaterial,
@@ -217,7 +217,7 @@ func _flick_range(s) -> Vector2:
 # own dip (hit_power), never a second crawl dip multiplied on top; on a fresh hull and on a wounded one,
 # whose ordinary wound flicker keeps running.
 func _ion_hull(tag: String, wounded: bool) -> void:
-	var s := _ship("ion_hull_" + tag, "hegemony")
+	var s := _ship("ion_hull_" + tag, "meridian")
 	s.wound_log_on = true
 	if wounded:
 		fx.sync_ship(s.id, {"hp": 40.0, "maxHp": 100.0, "burning": false, "sh": [0, 0, 0, 0],
@@ -238,8 +238,8 @@ func _ion_hull(tag: String, wounded: bool) -> void:
 
 
 func _recoil() -> void:
-	var shooter := _ship("shooter", "corsair")
-	var target := _ship("recoil_target", "hegemony", Vector3(100, 0, 0))
+	var shooter := _ship("shooter", "hullbreakers")
+	var target := _ship("recoil_target", "meridian", Vector3(100, 0, 0))
 	var turret := Node3D.new()
 	turret.name = "turret_0"
 	turret.position.y = 5.0
@@ -268,7 +268,7 @@ func _recoil() -> void:
 	_check(barrel.position.is_zero_approx() and is_equal_approx(muzzle.position.z, -2.0), "barrel and muzzle return to battery")
 	# Neon on PR 1699: a light turreted gun (autocannon, not in SHOOTER_RECOIL) kicks too, with a shorter stroke, and a
 	# turret whose barrel mesh has its own name still moves (the mesh fallback)
-	var light_s := _ship("light_shooter", "hegemony", Vector3(0, 0, -60))
+	var light_s := _ship("light_shooter", "meridian", Vector3(0, 0, -60))
 	var lt := Node3D.new()
 	lt.name = "turret_0"
 	lt.position.y = 5.0
@@ -301,7 +301,7 @@ func _last_stk() -> PackedFloat32Array:
 
 
 func _miss() -> void:
-	var s := _ship("graze", "hegemony", Vector3(0, 0, 140), true)
+	var s := _ship("graze", "meridian", Vector3(0, 0, 140), true)
 	var centre := s.to_world(s.hull.shield_centre())
 	var rim := s.shield_point(centre + Vector3.RIGHT * 200.0)
 	var point: Vector3 = rim["p"]

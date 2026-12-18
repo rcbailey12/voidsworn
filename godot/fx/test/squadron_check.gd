@@ -43,7 +43,7 @@ func _run() -> void:
 		check(kind == expected, "%s uses its faction's first wing, on either side" % tpl)
 		carriers += 1
 	check(carriers > 5, "all launch hull entries covered")
-	check(api.R.FACTIONS.deathless.sq == null, "Eclipse has no craft")
+	check(api.R.FACTIONS.eclipse.sq == null, "Eclipse has no craft")
 	var builder := CRAFT.new()
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -54,7 +54,7 @@ func _run() -> void:
 	for j in blade_arrays[Mesh.ARRAY_VERTEX].size():
 		check(blade_arrays[Mesh.ARRAY_NORMAL][j].dot(blade_arrays[Mesh.ARRAY_VERTEX][j]) > 0.0, "faceted normals face outward")
 	for faction in api.R.FACTIONS:
-		if faction == "deathless": continue
+		if faction == "eclipse": continue
 		for kind in ["fighter", "bomber", "spore"]:
 			var unit := {"id": faction + kind, "fac": faction, "tpl": kind, "cls": "Squadron", "facing": 0}
 			var sv := SV.new()
@@ -148,7 +148,7 @@ func _run() -> void:
 			sv.queue_free()
 			await process_frame
 	check(CRAFT.kind_for({"fac": "chorus"}) == "spore", "missing tpl cannot turn Chorus into fighters")
-	check(CRAFT.kind_for({"fac": "corsair"}) == "bomber", "missing tpl respects faction default")
+	check(CRAFT.kind_for({"fac": "hullbreakers"}) == "bomber", "missing tpl respects faction default")
 	print("SQUADRON_CHECK %d checks, %d failures; %d carrier hulls" % [checks, failures, carriers])
 	fx.release()
 	world.queue_free()

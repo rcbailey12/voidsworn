@@ -47,7 +47,7 @@ func _run() -> void:
 	box.size = Vector3(16.0, 3.0, 6.0)
 	mi.mesh = box
 	body.add_child(mi)
-	fx.add_ship("cruiser", body, {"meshes": [mi], "shielded": false, "faction": "hegemony"})
+	fx.add_ship("cruiser", body, {"meshes": [mi], "shielded": false, "faction": "meridian"})
 	var ship = fx.ships["cruiser"]
 	ship._eng_cur = 1.6
 	ship.engine_level = 1.6

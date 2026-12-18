@@ -190,15 +190,15 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"camera": cam, "quality": quality, "reduce_flashing": calm, "shake": 0.0, "seed": 3563, "director": false})
-	var att = _box_ship(world, fx, "att_" + mode_label, "voidsworn", Vector3(-36.0, 0.0, 0.0), false)
-	var tgt = _box_ship(world, fx, "tgt_" + mode_label, "voidsworn", Vector3(12.0, 0.0, 0.0), false)
-	var tgt_sh = _box_ship(world, fx, "sh_" + mode_label, "hegemony", Vector3(12.0, 0.0, 24.0), true)
+	var att = _box_ship(world, fx, "att_" + mode_label, "sunward", Vector3(-36.0, 0.0, 0.0), false)
+	var tgt = _box_ship(world, fx, "tgt_" + mode_label, "sunward", Vector3(12.0, 0.0, 0.0), false)
+	var tgt_sh = _box_ship(world, fx, "sh_" + mode_label, "meridian", Vector3(12.0, 0.0, 24.0), true)
 	var faction_targets := {
-		"voidsworn": tgt,
-		"hegemony": _box_ship(world, fx, "heg_" + mode_label, "hegemony", Vector3(12.0, 0.0, -24.0), false),
-		"corsair": _box_ship(world, fx, "cor_" + mode_label, "corsair", Vector3(12.0, 0.0, -48.0), false),
-		"ithar": _box_ship(world, fx, "ith_" + mode_label, "ithar", Vector3(12.0, 0.0, 48.0), false),
-		"deathless": _box_ship(world, fx, "dth_" + mode_label, "deathless", Vector3(12.0, 0.0, 72.0), false),
+		"sunward": tgt,
+		"meridian": _box_ship(world, fx, "heg_" + mode_label, "meridian", Vector3(12.0, 0.0, -24.0), false),
+		"hullbreakers": _box_ship(world, fx, "cor_" + mode_label, "hullbreakers", Vector3(12.0, 0.0, -48.0), false),
+		"glasswrights": _box_ship(world, fx, "ith_" + mode_label, "glasswrights", Vector3(12.0, 0.0, 48.0), false),
+		"eclipse": _box_ship(world, fx, "dth_" + mode_label, "eclipse", Vector3(12.0, 0.0, 72.0), false),
 		"chorus": _box_ship(world, fx, "chr_" + mode_label, "chorus", Vector3(12.0, 0.0, -72.0), false),
 	}
 
@@ -346,9 +346,9 @@ func _check_event_counts_for_mode(mode_label: String, quality: String, calm: boo
 
 	# I. Faction hull material gating: metallic hulls get wpn_impact_kinetic_core + heavy_hit_breach_plume;
 	# Glasswright (ithar), Eclipse (deathless), and Chorus (chorus) spawn 0 orange metal kinetic/breach bakes.
-	for fac in ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]:
+	for fac in ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]:
 		var fship = faction_targets[fac]
-		var is_metal: bool = fac in ["voidsworn", "hegemony", "corsair"]
+		var is_metal: bool = fac in ["sunward", "meridian", "hullbreakers"]
 		var want_fac := want_canon if is_metal else 0
 		var r_fac_macro: Dictionary = run_event.call(func() -> void:
 			var tg_f := {"p": fship.root.global_position + Vector3(-4.0, 0.5, 0.0), "n": Vector3.LEFT}
@@ -410,10 +410,10 @@ func _run() -> void:
 		and m1.get_shader_parameter("normal_atlas") == m2.get_shader_parameter("normal_atlas"),
 		"lazy _cached_tex reuses identical Texture2D instances across material builds")
 
-	var att_sun = _box_ship(world, fx, "att_sun", "voidsworn", Vector3(-42.0, 0.0, 0.0), false)
-	var att_cor = _box_ship(world, fx, "att_cor", "corsair", Vector3(-42.0, 0.0, 26.0), false)
-	var tgt_hull = _box_ship(world, fx, "tgt_hull", "voidsworn", Vector3(14.0, 0.0, 0.0), false)
-	var tgt_shield = _box_ship(world, fx, "tgt_shield", "hegemony", Vector3(14.0, 0.0, 26.0), true)
+	var att_sun = _box_ship(world, fx, "att_sun", "sunward", Vector3(-42.0, 0.0, 0.0), false)
+	var att_cor = _box_ship(world, fx, "att_cor", "hullbreakers", Vector3(-42.0, 0.0, 26.0), false)
+	var tgt_hull = _box_ship(world, fx, "tgt_hull", "sunward", Vector3(14.0, 0.0, 0.0), false)
+	var tgt_shield = _box_ship(world, fx, "tgt_shield", "meridian", Vector3(14.0, 0.0, 26.0), true)
 
 	var seen := {}
 

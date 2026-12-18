@@ -41,7 +41,7 @@ func _run() -> void:
 	c = Campaign.new(); c.load_tables(); c.persist_on = false; c.fixed_clock = true; c.teaching_tips = false
 	for seed_value in range(1, 40):
 		c.rng.rnd_seed(seed_value)
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		c.ACT_enterNode(c.availableNodes()[0])
 		if c.availableNodes().size() >= 2: break
 	c.mapScreen()

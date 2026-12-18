@@ -61,7 +61,7 @@ func _run() -> void:
 		mesh.mesh = box
 		body.add_child(mesh)
 		if unit.id == attacker.id: body.position = Vector3(-32, 4, 1)
-		fx.add_ship(unit.id, body, {"faction": "deathless" if unit.id == attacker.id else "hegemony",
+		fx.add_ship(unit.id, body, {"faction": "eclipse" if unit.id == attacker.id else "meridian",
 			"meshes": [mesh], "shielded": unit.id == target.id})
 	var s: SHIP = fx.ship(target.id)
 	target.st.acid = 2
@@ -184,7 +184,7 @@ func _run() -> void:
 	s.shield_hit(fx, Vector3.RIGHT, fx.now, 1.0, 5.0, 0.5, 0.0)
 	check(s._hitw[s._hit_i].w == 0.0, "an empty pool leaves the collapse unstrained")
 	_check_bio_palettes(fx.ship(attacker.id), s, world, box)
-	_check_contact_mist_window(_add_test_hull("mist_target", "corsair", Vector3(8, 4, -14), world, box))
+	_check_contact_mist_window(_add_test_hull("mist_target", "hullbreakers", Vector3(8, 4, -14), world, box))
 	_check_armor_share(api, attacker, target)
 	world.free()
 	print("status_fx_check: %d failures" % failures)
@@ -227,7 +227,7 @@ func _add_test_hull(id: String, faction: String, at: Vector3, world: Node3D, box
 func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh) -> void:
 	_add_test_hull("chorus", "chorus", Vector3(-70, 4, 1), world, box)
 	var targets: Array[SHIP] = [eclipse, control]
-	for faction in ["chorus", "voidsworn", "corsair", "ithar"]:
+	for faction in ["chorus", "sunward", "hullbreakers", "glasswrights"]:
 		targets.append(_add_test_hull(faction + "_target", faction, Vector3(8, 4, targets.size() * 14), world, box))
 	fx.quality = "max" # Low skips the impact fume.
 	var violet: Color = eclipse.fac.damage_glow
@@ -237,7 +237,7 @@ func _check_bio_palettes(eclipse: SHIP, control: SHIP, world: Node3D, box: Mesh)
 	for ship in targets:
 		var expected := ship.acid_colour()
 		var flash: Color = expected.lerp(Color.WHITE, 0.60) if ship == eclipse else expected
-		var allow_vapour: bool = ship.faction not in ["ithar", "chorus"]
+		var allow_vapour: bool = ship.faction not in ["glasswrights", "chorus"]
 		var flash_rgb := Vector3(flash.r, flash.g, flash.b)
 		if ship != eclipse:
 			var no_lime := expected.g < 0.14 and expected.r < 0.14 and expected.b < 0.14
@@ -389,10 +389,10 @@ func _check_mist_submission(ship: SHIP, expected: Vector3) -> void:
 	# Emit through the status path and inspect the submitted particles before the frame flush.
 	ship._emit_acid(fx)
 	var mist := ship._acid_mist
-	if ship.faction in ["ithar", "chorus"]:
+	if ship.faction in ["glasswrights", "chorus"]:
 		check(mist == null, "no acid status vapour on " + ship.faction)
 		return
-	var eclipse: bool = ship.faction == "deathless"
+	var eclipse: bool = ship.faction == "eclipse"
 	var expected_count := 1 if eclipse else 2
 	check(mist != null and mist.n_pending == expected_count, "status mist produces its local puffs on " + ship.faction)
 	if mist == null: return

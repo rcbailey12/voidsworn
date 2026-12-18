@@ -52,7 +52,7 @@ func _run() -> void:
 				board.build(api)
 				var world := WORLD.new()
 				root.add_child(world)
-				world.build(view, {"seed": seed, "fac": "hegemony", "quality": "low", "hex_world": board.hex_world,
+				world.build(view, {"seed": seed, "fac": "meridian", "quality": "low", "hex_world": board.hex_world,
 					"biome": {"rock": ["stone", "iron", "carbon", "ice", "crystal"][cases % 5]}})
 				var before := var_to_str(api.R.B)
 				var rng_before: int = api.R.rng.rng_u32()

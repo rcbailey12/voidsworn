@@ -26,7 +26,7 @@ func _campaign():
 		printerr(err); return null
 	c.fixed_clock = true
 	c.rng.rnd_seed(11)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	return c
 
 # A real first win with every captain one XP short of a rank, and no perk left in the table.

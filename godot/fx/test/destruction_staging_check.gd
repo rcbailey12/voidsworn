@@ -31,7 +31,7 @@ func _ship(world: Node3D, fx, cls: String, size: float, flagship := false, sid :
 	mat.emission = Color(0.2, 0.4, 0.8)
 	mi.material_override = mat
 	r.add_child(mi)
-	fx.add_ship(sid, r, {"faction": "voidsworn", "cls": cls, "size": size, "flagship": flagship, "meshes": [mi]})
+	fx.add_ship(sid, r, {"faction": "sunward", "cls": cls, "size": size, "flagship": flagship, "meshes": [mi]})
 	return fx.ship(sid)
 
 # Issue 484 (owner, Nov 11: "straight lines and even halves"): a big death's wreck is blown apart, not sliced. Fails

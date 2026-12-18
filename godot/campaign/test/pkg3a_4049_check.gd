@@ -62,7 +62,7 @@ func _fresh(seed_val := 4049) -> Campaign:
 
 func _campaign(seed_val: int) -> Campaign:
 	var c := _fresh(seed_val)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	return c
 
 
@@ -72,12 +72,12 @@ func _battle(S: Dictionary) -> API:
 	if err != "": check(false, "rules load (%s)" % err)
 	var R = api.R
 	R.UID = 1; R.rng.rnd_seed(int(S.get("seed", 7))); R.AI_LEVEL = str(S.get("ai", "veteran"))
-	var run := {"admiral": "vex", "fac": "voidsworn", "credits": 0, "cpCap": 40, "sector": int(S["sector"]), "relics": [], "inventory": [],
+	var run := {"admiral": "vex", "fac": "sunward", "credits": 0, "cpCap": 40, "sector": int(S["sector"]), "relics": [], "inventory": [],
 		"fleet": [], "boons": [], "patrons": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}, "fallen": []}
 	R.RUN = run
 	for t in S.get("fleet", FLEET): run["fleet"].append(R.newShip(t, false))
 	run["flagUid"] = run["fleet"][0]["uid"]
-	var cfg := {"kind": S.get("kind", "battle"), "fac": S.get("fac", "hegemony"), "col": S.get("col", 3), "seed": int(S.get("seed", 7)), "obj": S["obj"],
+	var cfg := {"kind": S.get("kind", "battle"), "fac": S.get("fac", "meridian"), "col": S.get("col", 3), "seed": int(S.get("seed", 7)), "obj": S["obj"],
 		"shape": "open", "map": "belt", "dep": "line"}
 	if S.has("alt"): cfg["alt"] = S["alt"]
 	cfg["enemies"] = S.get("enemies", ESCORTED).map(func(t): return {"tpl": t})
@@ -157,7 +157,7 @@ func _campaign_fight(c: Campaign, obj: String, enemies: Array, kind := "battle",
 	var battle = _sim_battle()
 	battle.RUN = c.RUN
 	battle.AI_LEVEL = "standard"
-	var cfg := {"seed": 7, "kind": kind, "fac": "hegemony", "obj": obj, "col": 3, "map": "belt", "shape": "open", "arena": "strip", "dep": "line",
+	var cfg := {"seed": 7, "kind": kind, "fac": "meridian", "obj": obj, "col": 3, "map": "belt", "shape": "open", "arena": "strip", "dep": "line",
 		"enemies": enemies.map(func(id): return {"tpl": id})}
 	cfg.merge(extra, true)
 	battle.startBattle(cfg)
@@ -334,7 +334,7 @@ func _test_decapitation() -> void:
 	var reinf := _battle({"sector": 2, "obj": "hunt", "enemies": ["h_dominion", "h_picket", "h_picket", "h_picket"]})
 	var rp = reinf.R.caps("enemy").filter(func(u): return u["tpl"] == "h_picket")
 	for i in 3:
-		var nu = reinf.R.makeUnit("enemy", "h_picket", {"fac": "hegemony"})
+		var nu = reinf.R.makeUnit("enemy", "h_picket", {"fac": "meridian"})
 		nu["q"] = rp[0]["q"]; nu["r"] = rp[0]["r"] + 3 + i; nu["reinf"] = true
 		reinf.R.B["units"].append(nu)
 	_kill(reinf.R, rp[0]); _kill(reinf.R, rp[1])
@@ -453,7 +453,7 @@ func _test_veteran_screen() -> void:
 func _test_hunter_screen() -> void:
 	var c := _campaign(4060)
 	var hunter: Dictionary = c.hunterBattleCfg()
-	hunter["fac"] = "hegemony"; hunter["weak"] = ["anchor"]; hunter["traits"] = []
+	hunter["fac"] = "meridian"; hunter["weak"] = ["anchor"]; hunter["traits"] = []
 	var battle = _campaign_fight(c, "hunt", ["h_dominion", "h_interdictor", "h_picket", "h_picket", "h_picket"], "elite", {"hunter": hunter})
 	var quarry = null
 	for u in battle.B["units"]:
@@ -468,7 +468,7 @@ func _test_hunter_screen() -> void:
 	check(battle.jt(battle.B.get("hunterBroken")) and battle.caps("enemy").size() < n0, "item 1: the anchor breaks the escort in round 2")
 	var c2 := _campaign(4061)
 	var h2: Dictionary = c2.hunterBattleCfg()
-	h2["fac"] = "hegemony"; h2["traits"] = []
+	h2["fac"] = "meridian"; h2["traits"] = []
 	var b2 = _campaign_fight(c2, "hunt", ["h_dominion", "h_interdictor", "h_picket", "h_picket", "h_picket"], "elite", {"hunter": h2})
 	b2.B["hunterFlee"] = {"hull": 0.9}
 	for u in b2.B["units"]:
@@ -894,7 +894,7 @@ func _test_relay() -> void:
 # A Glasswright on the relay ring keeps the point after its volley: no fade away.
 func _test_relay_after_fire() -> void:
 	for ai in ["standard", "veteran"]:
-		var api := _battle({"ai": ai, "sector": 2, "obj": "hold", "seed": 13, "fac": "ithar", "enemies": ["i_wisp", "i_wisp"]})
+		var api := _battle({"ai": ai, "sector": 2, "obj": "hold", "seed": 13, "fac": "glasswrights", "enemies": ["i_wisp", "i_wisp"]})
 		var R = api.R; var o = R.B["obj"]
 		R.B["terrain"].clear()
 		var g = R.caps("enemy")[0]
@@ -919,7 +919,7 @@ func _test_relay_after_fire() -> void:
 
 # The real AI at both levels against a lone braced holder: both capitals reach the ring and the relay is not lost 3-0.
 func _test_relay_levels() -> void:
-	for case in [["standard", "h_interdictor", "hegemony"], ["veteran", "h_interdictor", "hegemony"], ["veteran", "i_wisp", "ithar"]]:
+	for case in [["standard", "h_interdictor", "meridian"], ["veteran", "h_interdictor", "meridian"], ["veteran", "i_wisp", "glasswrights"]]:
 		var api := _battle({"sector": 1, "obj": "hold", "seed": 7, "ai": case[0], "fac": case[2], "enemies": [case[1], case[1]]})
 		var R = api.R; var o = R.B["obj"]
 		R.B["terrain"].clear()
@@ -1006,7 +1006,7 @@ func _test_breakthrough() -> void:
 		for extracted in [false, true]:
 			var c := _fresh(4050)
 			if chorus: c.newRun("mending", "chorus")
-			else: c.newRun("vex", "voidsworn")
+			else: c.newRun("vex", "sunward")
 			var node: Dictionary = c.RUN["map"]["cols"][0][0]
 			node["rw"] = {"k": "cred"}
 			c.RUN["pos"] = node["id"]; c.RUN["curNode"] = node["id"]
@@ -1057,7 +1057,7 @@ func _test_bosses() -> void:
 		var R = on.R
 		var bn = R.caps("enemy").filter(func(u): return u["boss"])[0]
 		var fit := clampf(float(R.playerStrength()) / float([0, 6, 9, 12][s]), 0.55, 1.0)
-		var scale: float = (1.0 + 0.12 * (s - 1)) * R.BOSS_SCALE[s] * fit * R.BOSS_FAC.get("hegemony", 1.0) * hull[s]
+		var scale: float = (1.0 + 0.12 * (s - 1)) * R.BOSS_SCALE[s] * fit * R.BOSS_FAC.get("meridian", 1.0) * hull[s]
 		var expected = R.makeUnit("enemy", "h_boss", {"scale": scale})
 		var damage: float = (1.0 + 0.08 * (s - 1)) * R.BOSS_DMG[s] * dmg[s]
 		check(bn["maxHp"] == expected["maxHp"] and bn["shMax"] == expected["shMax"] and is_equal_approx(bn["dmg"], damage),
@@ -1211,7 +1211,7 @@ func _test_retreat_clock() -> void:
 	# an Eclipse tithe set off by the retreat's clock step lands after the strain, so neither is lost
 	var t := _campaign(4049)
 	t.hunterMigrate()
-	t.RUN["hunterAssign"][0] = "deathless"
+	t.RUN["hunterAssign"][0] = "eclipse"
 	t.hunterActive()
 	t.RUN["hunterClock"] = t.HUNTER_CLOCK - 0.5
 	var tb = _campaign_fight(t, "rout", ["h_dominion", "h_picket"])
@@ -1275,7 +1275,7 @@ func _test_sims() -> void:
 		var battle = _sim_battle()
 		var pilot := LaunchProbe.new(c, battle, SimRun.Bot.new(battle))
 		pilot.balance_pack = setting[0]
-		var row := pilot.new_record("voidsworn", "standard", "vex", 4049, "smoke")
+		var row := pilot.new_record("sunward", "standard", "vex", 4049, "smoke")
 		pilot.play(row)
 		var label := "driver %s, BALANCE_PACK %s" % [setting[0] if setting[0] != "" else "unset", setting[1] if setting[1] != "" else "unset"]
 		if "pga3" in setting or "typo" in setting:
@@ -1293,12 +1293,12 @@ func _test_sims() -> void:
 		var battle = _sim_battle()
 		battle.rng.rnd_seed(9)
 		battle.AI_LEVEL = "standard"
-		var run := {"admiral": "vex", "fac": "voidsworn", "credits": 0, "cpCap": 40, "sector": 2, "relics": [], "inventory": [], "fleet": [],
+		var run := {"admiral": "vex", "fac": "sunward", "credits": 0, "cpCap": 40, "sector": 2, "relics": [], "inventory": [], "fleet": [],
 			"boons": [], "patrons": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}, "fallen": []}
 		battle.RUN = run
 		for t in FLEET: run["fleet"].append(battle.newShip(t, false))
 		run["flagUid"] = run["fleet"][0]["uid"]
-		battle.startBattle({"seed": 99, "kind": "elite", "fac": "hegemony", "col": 4, "obj": obj, "dep": "line"})
+		battle.startBattle({"seed": 99, "kind": "elite", "fac": "meridian", "col": 4, "obj": obj, "dep": "line"})
 		battle.fight(SimRun.Bot.new(battle), true)
 		check(battle.not_ported == "" and str(battle.B.get("over")) in ["win", "loss", "false"], "item 0: a sim %s fight ends cleanly (%s, round %s)" % [obj, str(battle.B.get("over")), str(battle.B.get("round"))])
 	# balance_sim.gd stops on a typo before it plays

@@ -3,7 +3,8 @@ extends RefCounted
 const PreviewOp = preload("res://campaign/preview_op.gd")
 const CombatRecords = preload("res://rules/combat_records.gd")
 const CaptainData = preload("res://rules/captain_data.gd")
-const SaveRename = preload("res://campaign/save_rename.gd")   # R589: the Wave 3 Hunter key rename for old saves
+const SaveRename = preload("res://campaign/save_rename.gd")   # R589, R590: the Wave 3 Hunter key and faction id renames for old saves
+const FactionIds = preload("res://rules/faction_ids.gd")   # R590: game ids here; portrait and arc ids keep the old stems
 const HullAvailability = preload("res://rules/hull_availability.gd")
 # Voidsworn campaign (G3): the rules of a run and its screen flow, a GDScript port of the browser game's core.js (run parts),
 # campaign_run.js, campaign_meta.js and campaign3d.js (the root game files). Same names, same order, same maths as the JS.
@@ -72,7 +73,7 @@ var arc_chose_cb = null  # Callable(card, key) (story.arc_chose), after the camp
 var arc_end_cb = null    # Callable(won) (story.arc_end), at the end of a run whose beat 3 was played
 var yard_node = null
 var picked_admiral := "vex"
-var picked_faction := "voidsworn"
+var picked_faction := "sunward"
 var run_opt := {"alt": false, "cmdAlt": false, "heat": []}
 var map_trial_choice := false
 var prog_tab := "variants"
@@ -248,13 +249,13 @@ func factionGate(fac, tpl) -> Variant:
 # R78 Q9 (issue 41): from run 3 the Crusade's Cinder Line yards sell captured Hegemony and Eclipse hulls, links ripped
 # out, at Crusade prices. A 'ripped' ship loses the Hegemony sync and Eclipse Archive restore in battle (rules.gd).
 func cinderOpen() -> bool:
-	return RUN != null and RUN.get("fac") == "voidsworn" and META != null and META.get("stats") != null and int(z0(META["stats"].get("runs"))) >= int(z0(CINDER_FIRST_RUN))
+	return RUN != null and RUN.get("fac") == "sunward" and META != null and META.get("stats") != null and int(z0(META["stats"].get("runs"))) >= int(z0(CINDER_FIRST_RUN))
 # the price of a captured hull at the Cinder Line yards: the Crusade's own ladder (base cost before the owner's faction
 # pricing, times the Crusade class price), then the yard price multiplier, like any other hull for sale there.
 func capturedHullPrice(t: Dictionary) -> float:
 	var base = float(t["cost0"]) if t.get("cost0") != null else (float(t["val"]) if t.get("val") != null else float(t["cost"]))   # issue 1354: val is the price before the shop discount
-	var ladder = (TB.FAC_PRICE["voidsworn"].get(t.get("cls")) if jt(TB.FAC_PRICE.get("voidsworn")) else null)
-	var disc = float(TB.SHOP_DISCOUNT["voidsworn"])   # issue 1384: the Crusade's own hulls carry the shop discount, so a captured hull does too
+	var ladder = (TB.FAC_PRICE["sunward"].get(t.get("cls")) if jt(TB.FAC_PRICE.get("sunward")) else null)
+	var disc = float(TB.SHOP_DISCOUNT["sunward"])   # issue 1384: the Crusade's own hulls carry the shop discount, so a captured hull does too
 	return jsround(jsround(jsround(base * (float(ladder) if ladder != null else 1.0) / 5.0) * 5.0 * disc / 5.0) * 5.0 * priceMult())
 # R78 Q9 (Board call, Nov 15): the captured draw is gated by the same class unlocks as normal stock (legacyHullOn, so
 # the playtest switch keeps working), so a captured battleship waits for u_battleship like the Cathedral.
@@ -324,8 +325,10 @@ func _migrate_package_2a_meta(m: Dictionary) -> void:
 # The browser's mastery and favour back-fill of old run logs (backfilled, wonFix41) is not carried: a Godot profile never had a
 # browser log (R33: old saves are not migrated). The loss back-fill is carried: a Godot profile saved before the Heat gate still
 # has its run log, and Heat must open on the next load.
-func migrateMeta(m: Dictionary, log: Array = []) -> Dictionary:
-	SaveRename.hunter_meta(m, [])   # R589: the Wave 3 key rename runs first (META holds no Hunter key today)
+# R590: `renamed` collects one line per container whose old faction ids moved (persist_load backs the save up once).
+func migrateMeta(m: Dictionary, log: Array = [], renamed: Array = []) -> Dictionary:
+	SaveRename.faction_meta(m, renamed)   # R590 first: unlocked, heatBest, stats.wonFacs, fallen captains, opts, telemetry
+	SaveRename.hunter_meta(m, renamed)   # R589: the Wave 3 key rename (META holds no Hunter key today)
 	var d = defaultMeta()
 	for k in d.keys():
 		if k != "v" and m.get(k) == null: m[k] = d[k]
@@ -346,13 +349,15 @@ func migrateMeta(m: Dictionary, log: Array = []) -> Dictionary:
 	for k in ["mastery", "favour", "variants", "heatBest"]: m[k] = or_(m.get(k), {})
 	if not jt(m.get("backfilled")): m["backfilled"] = 1
 	if not jt(m.get("wonFix41")): m["wonFix41"] = 1
-	m["fallen"] = _migrate_fallen(m["fallen"], "voidsworn", "hall")
+	m["fallen"] = _migrate_fallen(m["fallen"], "sunward", "hall")
 	_migrate_package_2a_meta(m)
 	return m
-# R589: `renamed` collects one line per Hunter key the Wave 3 rename moved (persist_load backs the old save up once when any did).
+# R589, R590: `renamed` collects one line per Hunter key, and per container of old faction ids, the Wave 3 renames moved
+# (persist_load backs the old save up once when any did).
 func migrateRun(r, renamed: Array = []) -> Variant:
-	if r is Dictionary: SaveRename.hunter_run(r, renamed)   # first: the defaults below would add an empty "hunter" beside an old "nem"
-	if r != null and not jt(r.get("fac")): r["fac"] = "voidsworn"
+	if r is Dictionary: SaveRename.faction_run(r, renamed)   # R590 first: repairRunIds below would reset an old fac it cannot find
+	if r is Dictionary: SaveRename.hunter_run(r, renamed)   # R589: the defaults below would add an empty "hunter" beside an old "nem"
+	if r != null and not jt(r.get("fac")): r["fac"] = "sunward"
 	if r != null and (not jt(r.get("v")) or float(r["v"]) < 2):
 		r["v"] = 2; r["stats"] = or_(r.get("stats"), {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}); r["fallen"] = or_(r.get("fallen"), [])
 	r = normalizeRun(r)
@@ -368,7 +373,7 @@ func _migrate_ledger(run: Dictionary) -> void:
 		run["cpCap"] = float(run["cpCap"]) - 1
 		run["ledgerBaseCap"] = true
 func runDefaults() -> Dictionary:
-	return {"fac": "voidsworn", "foes": null, "admiral": "vex", "credits": 0, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
+	return {"fac": "sunward", "foes": null, "admiral": "vex", "credits": 0, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
 		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": 0, "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "patrons": [],
 		"aspect": null, "flagUid": null, "heat": [], "mastery": 0, "ransoms": 0, "altFleet": false, "cmdOverride": null, "giftBoon": null, "reserve": [], "seenEvents": [],
 		"eventQueue": [], "regionsUsed": [], "condsUsed": [], "curNode": null, "reinf": 0, "flags": {}, "hunter": null, "verbUsed": 0, "verbNext": null, "boonRerolls": 0,
@@ -443,11 +448,11 @@ func _migrate_report(summary: Dictionary, r: Dictionary) -> void:
 func repairRunIds(r) -> Variant:
 	if not (r is Dictionary) or jt(r.get("none")): return r
 	var rep = []
-	if not FACTIONS.has(r["fac"]): rep.append("faction " + str(r["fac"])); r["fac"] = "voidsworn"
+	if not FACTIONS.has(r["fac"]): rep.append("faction " + str(r["fac"])); r["fac"] = "sunward"
 	if not ADMIRALS.has(r["admiral"]):
 		var a = "vex"
 		for k in ADMIRALS.keys():
-			if or_(ADMIRALS[k].get("fac"), "voidsworn") == r["fac"]: a = k; break
+			if or_(ADMIRALS[k].get("fac"), "sunward") == r["fac"]: a = k; break
 		rep.append("admiral " + str(r["admiral"]).substr(0, 40)); r["admiral"] = a
 	if r.get("foes") != null and not (r["foes"] is Array): r["foes"] = null
 	if r.get("foes") is Array:
@@ -804,7 +809,8 @@ static func _run_identity(r) -> String:
 	var fac = r.get("fac")
 	var admiral = r.get("admiral")
 	if t0 == null and fac == null and admiral == null: return ""
-	return str(t0) + "|" + str(fac) + "|" + str(admiral)
+	# R590: the faction part is the stem, so an identity saved before Wave 3.2 (META.lastVictoryReward) still matches its run
+	return str(t0) + "|" + (FactionIds.stem(fac) if fac != null else "<null>") + "|" + str(admiral)
 static func _same_save(primary: Dictionary, backup) -> bool:
 	if not (backup is Dictionary): return false
 	var b_run = backup.get("run")
@@ -868,7 +874,7 @@ func _apply_save(o: Dictionary) -> void:
 	if o.get("meta") is Dictionary:
 		var m = defaultMeta()
 		for k in o["meta"].keys(): m[k] = o["meta"][k]
-		META = migrateMeta(m, tel_log)
+		META = migrateMeta(m, tel_log, last_load_renamed)
 	var r = o.get("run")
 	SAVED_RUN = migrateRun(r, last_load_renamed) if _has_run(r) else null
 	# Recovery can pair an intact checkpoint with the backup's already-paid profile.
@@ -926,7 +932,7 @@ func _toast_backup_recovery(data: Dictionary, fallback_time := 0) -> void:
 
 # ======================= core.js: run state =======================
 func capName(fac) -> String:
-	var C = CAPTAINS.get(fac) if CAPTAINS.has(fac) else CAPTAINS["voidsworn"]
+	var C = CAPTAINS.get(fac) if CAPTAINS.has(fac) else CAPTAINS["sunward"]
 	var used = {}
 	if RUN != null and RUN.get("fleet") != null:
 		for s in RUN["fleet"]: used[String(s["cap"]["full_name"]).split(" ")[0]] = true
@@ -939,8 +945,8 @@ func capName(fac) -> String:
 		if not used.has(n.split(" ")[0]): break
 	return n
 func rankName(c) -> String:
-	var fac = c.get("fac") if c is Dictionary and jt(c.get("fac")) else "voidsworn"
-	var R = (CAPTAINS.get(fac) if CAPTAINS.has(fac) else CAPTAINS["voidsworn"])["ranks"]
+	var fac = c.get("fac") if c is Dictionary and jt(c.get("fac")) else "sunward"
+	var R = (CAPTAINS.get(fac) if CAPTAINS.has(fac) else CAPTAINS["sunward"])["ranks"]
 	var rk = int(z0(c.get("rank"))) if c is Dictionary else 0
 	return R[max(0, min(R.size() - 1, rk))]
 func factionOfTpl(tpl) -> String:
@@ -949,20 +955,20 @@ func factionOfTpl(tpl) -> String:
 	for f in FACTIONS.keys():
 		var F2 = FACTIONS[f]
 		if or_(F2.get("roster"), []).has(tpl) or F2.get("boss") == tpl: return f
-	return "voidsworn"
+	return "sunward"
 func shipName(fac) -> String:
 	var used = {}
 	if RUN != null:
 		for s in RUN["fleet"]: used[s["name"]] = true
 	var base: Array
-	if not jt(fac) or fac == "voidsworn": base = SHIP_NAMES
+	if not jt(fac) or fac == "sunward": base = SHIP_NAMES
 	else: base = or_(FNAMES.get(fac), []) + or_(MORE_SHIP_NAMES.get(fac), [])
 	var pool = []
 	for n in (base if base.size() > 0 else SHIP_NAMES):
 		if not used.has(n): pool.append(n)
 	return pick(pool if pool.size() > 0 else SHIP_NAMES)
 func newCaptain(vet, fac, uid: String, ship: Dictionary = {}) -> Dictionary:
-	var faction := str(fac) if jt(fac) else "voidsworn"
+	var faction := str(fac) if jt(fac) else "sunward"
 	var name := capName(fac)
 	var perks: Array = []
 	# Issue 4049 Package 2A: a veteran starts at Captain (rank 2) with that rank's behavior perk.
@@ -1369,7 +1375,7 @@ func modulePool() -> Array:
 	return ok if ok.size() >= 3 else all
 func randomModule() -> Variant: return pick(modulePool())
 func modName(m) -> String:
-	var f = RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "voidsworn"
+	var f = RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "sunward"
 	if MOD_NAMES.has(f) and jt(MOD_NAMES[f].get(m)): return MOD_NAMES[f][m]
 	return MODULES[m]["n"]
 # issue 1653: the effect line, then the flavour line when the salvage has one (the card footer)
@@ -1383,11 +1389,11 @@ func relicDesc(r) -> String:
 	return d
 func relicText(r) -> String: return relicDesc(r) + (("\n" + str(RELICS[r]["fl"])) if jt(RELICS[r].get("fl")) else "")
 func relicName(r) -> String:
-	var f = RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "voidsworn"
+	var f = RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "sunward"
 	if RELIC_NAMES.has(f) and jt(RELIC_NAMES[f].get(r)): return RELIC_NAMES[f][r]
 	return RELICS[r]["n"]
 func runWord(fac = null) -> String:
-	var f = fac if jt(fac) else (RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "voidsworn")
+	var f = fac if jt(fac) else (RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "sunward")
 	return or_(RUN_WORD.get(f), "run")
 func _is_late_sector3() -> bool:
 	if RUN == null or int(z0(RUN.get("sector"))) < 3 or not (RUN.get("map") is Dictionary): return false
@@ -1573,7 +1579,7 @@ func _pkg3a_stop_seed(n: Dictionary) -> int:
 	for b in str(n.get("id", "")).to_utf8_buffer(): h = JSM.imul(h ^ b, 0x01000193)
 	return h
 func equivHull(tpl, fac) -> Variant:
-	if not jt(fac) or fac == "voidsworn" or HULLS[tpl].get("fac") == fac: return tpl
+	if not jt(fac) or fac == "sunward" or HULLS[tpl].get("fac") == fac: return tpl
 	var T = HULLS[tpl]; var ros = []
 	for h in (FACTIONS[fac].get("roster") if FACTIONS.has(fac) and FACTIONS[fac].get("roster") != null else []):
 		if HULLS.has(h) and not jt(HULLS[h].get("boss")): ros.append(h)
@@ -1593,8 +1599,8 @@ func nodeFaction(n) -> String:
 	var main = RUN["map"]["fac"]
 	if n["type"] in ["battle", "elite"]:
 		var lesson := node_teaching_battle(n, n["type"])
-		if lesson == 1: return "hegemony"
-		if lesson == 2: return "corsair"
+		if lesson == 1: return "meridian"
+		if lesson == 2: return "hullbreakers"
 	if not jt(RUN.get("foes")) or n["type"] != "battle": return main
 	var h = 0
 	for ch in (String(n["id"]) + numstr(RUN["sector"])): h = (h * 31 + ch.unicode_at(0)) & 0xFFFFFFFF
@@ -1609,7 +1615,7 @@ func rollBattleEvent(cfg, force) -> Variant:
 	var k = force if (jt(force) and BEVENTS.has(force)) else pick(BEVENTS.keys())
 	return {"k": k, "warnR": 2, "r": ri(3, 4)}
 func cheapHull(fac) -> Variant:
-	var F = FACTIONS.get(fac) if FACTIONS.has(fac) else FACTIONS["voidsworn"]
+	var F = FACTIONS.get(fac) if FACTIONS.has(fac) else FACTIONS["sunward"]
 	var l = []
 	for id in F["roster"]:
 		if HULLS.has(id) and not jt(HULLS[id].get("boss")) and HULLS[id].get("ab") != "launch": l.append(id)
@@ -2213,8 +2219,8 @@ func altFleetPlan(admiralId, fac) -> Dictionary:
 		if _sum(o) == total and o.filter(func(t): return _car(t)).size() >= need and _key(o) != _key(base): return {"fleet": o, "mod": null}
 	return {"fleet": base, "mod": "hangar" if (need > 0 and MODULES.has("hangar")) else null}
 func altCommand(admiralId) -> Variant:
-	var a = ADMIRALS[admiralId]; var fac = or_(a.get("fac"), "voidsworn")
-	var ids = ADMIRALS.keys().filter(func(k): return or_(ADMIRALS[k].get("fac"), "voidsworn") == fac)
+	var a = ADMIRALS[admiralId]; var fac = or_(a.get("fac"), "sunward")
+	var ids = ADMIRALS.keys().filter(func(k): return or_(ADMIRALS[k].get("fac"), "sunward") == fac)
 	var i = ids.find(admiralId)
 	for k in range(1, ids.size()):
 		var c = ADMIRALS[ids[(i + k) % ids.size()]].get("cmd")
@@ -2228,7 +2234,7 @@ func newRun(admiralId, fac, opt = {}, checkpoint := true) -> void:
 	if not admiralOwned(admiralId): RUN = null; return
 	var adm = ADMIRALS[admiralId]
 	_aspect_setup.clear()
-	fac = fac if RUN_FACTIONS.has(fac) else "voidsworn"
+	fac = fac if RUN_FACTIONS.has(fac) else "sunward"
 	var foes = shuffle(RUN_FACTIONS.filter(func(f): return f != fac))
 	RUN = {"fac": fac, "foes": foes, "admiral": admiralId, "credits": 120, "cpCap": 10, "sector": 1, "relics": [], "inventory": [], "fleet": [], "pos": null,
 		"stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0, "lost": 0}, "t0": now_ms(), "fallen": [], "timeline": [], "ambush": false, "over": false, "boons": [], "eventQueue": [], "eatenCore": null, "eatCoreSeen": false}
@@ -2571,7 +2577,7 @@ func ACT_newRunScreen() -> void:
 func _mine() -> Array:
 	var out = []
 	for id in ADMIRALS.keys():
-		if or_(ADMIRALS[id].get("fac"), "voidsworn") == picked_faction: out.append(id)
+		if or_(ADMIRALS[id].get("fac"), "sunward") == picked_faction: out.append(id)
 	return out
 # R1 (PROG-6): an admiral is yours when bought or when it costs nothing (each faction's first admiral); only yours can be picked or launched
 func admiralOwned(id) -> bool:
@@ -2705,7 +2711,7 @@ func introModal() -> void:
 	var acts = []; A(acts, "closeModal")
 	show_modal("intro", {"fac": RUN["map"]["fac"], "cond": sectorCond()}, acts)
 func favFirst() -> Array:
-	var lf = or_(META["opts"].get("lastFac"), "voidsworn"); var out = [lf]
+	var lf = or_(META["opts"].get("lastFac"), "sunward"); var out = [lf]
 	for f in RUN_FACTIONS:
 		if f != lf: out.append(f)
 	return out
@@ -2726,7 +2732,7 @@ func legacyScreen() -> void:
 	if prog_tab == "mastery":
 		for f in favFirst():
 			for id in ADMIRALS.keys():
-				if or_(ADMIRALS[id].get("fac"), "voidsworn") == f and LINEAGE_TREES.has(id): A(acts, "lineage", id)
+				if or_(ADMIRALS[id].get("fac"), "sunward") == f and LINEAGE_TREES.has(id): A(acts, "lineage", id)
 	A(acts, "title")
 	show_page("legacy", {"tab": prog_tab}, acts)
 func lineageScreen(id) -> void:
@@ -2761,7 +2767,7 @@ func runRenownOf(run) -> float:   # issue 3786: the debrief reads a finished run
 func facProgress(fac: String) -> float:
 	var total = 0.0
 	for id in ADMIRALS.keys():
-		if or_(ADMIRALS[id].get("fac"), "voidsworn") == fac: total += masteryXP(id)
+		if or_(ADMIRALS[id].get("fac"), "sunward") == fac: total += masteryXP(id)
 	return total
 func nextFacPick() -> Variant:
 	var won = or_(META["stats"].get("wonFacs"), [])
@@ -2775,7 +2781,7 @@ func nextFacPick() -> Variant:
 	return best
 # The faction's other admirals, who take the flat bench share of a run's mastery XP (issue 4049 Package 2A).
 func benchAdmirals(fac, flown) -> Array:
-	return ADMIRALS.keys().filter(func(id): return or_(ADMIRALS[id].get("fac"), "voidsworn") == fac and id != flown)
+	return ADMIRALS.keys().filter(func(id): return or_(ADMIRALS[id].get("fac"), "sunward") == fac and id != flown)
 func masteryCredit(id, xp) -> Dictionary:
 	var cap = masteryXPCap(id); var old = masteryXP(id); var total = old + xp
 	META["mastery"][id] = max(old, min(cap, total))   # a reset evolution keeps its earned XP even when the cap drops back
@@ -3088,8 +3094,8 @@ func _enter_battle_node(n: Dictionary) -> void:
 		if fa != null and ARCHETYPES.has(fa): nc["arch"] = fa
 		battleScreen(nc); return
 	if n["type"] == "battle" and kind == "elite":
-		fac = RUN["map"]["fac"] if RUN["fac"] == "hegemony" else "hegemony"; RUN["ambush"] = false
-		var ambush_who: String = str({"voidsworn": "A Sunward Crusade ambush", "hegemony": "A Meridian Directorate ambush", "corsair": "An Ashfall Hullbreaker ambush", "chorus": "A Chorus ambush bio-fleet", "ithar": "A Glasswright ambush wing", "deathless": "An Eclipse ambush wing"}.get(fac, "An enemy ambush"))
+		fac = RUN["map"]["fac"] if RUN["fac"] == "meridian" else "meridian"; RUN["ambush"] = false
+		var ambush_who: String = str({"sunward": "A Sunward Crusade ambush", "meridian": "A Meridian Directorate ambush", "hullbreakers": "An Ashfall Hullbreaker ambush", "chorus": "A Chorus ambush bio-fleet", "glasswrights": "A Glasswright ambush wing", "eclipse": "An Eclipse ambush wing"}.get(fac, "An enemy ambush"))
 		toast(ambush_who + " has tracked your fleet down.")
 	battleScreen({"kind": kind, "fac": fac, "col": n["col"], "node": n["id"]})
 
@@ -3362,7 +3368,7 @@ func shipyardStock(n: Dictionary) -> Dictionary:
 		var e = equivHull(h, RUN["fac"])
 		if not own.has(e): own.append(e)
 	# The standard hulls skip the four-point Prism when mapped by command cost.
-	if RUN["fac"] == "ithar" and not own.has("i_song"): own.append("i_song")
+	if RUN["fac"] == "glasswrights" and not own.has("i_song"): own.append("i_song")
 	hulls = own
 	var pickH = ssort(shuffle(hulls.duplicate()).slice(0, 3), func(a, b): return float(or_(HULLS[a].get("cp"), 1)) - float(or_(HULLS[b].get("cp"), 1)))
 	# Stock the second pod after the normal draw. The purchase still needs free command points.
@@ -3800,7 +3806,7 @@ func needText(nd) -> String:
 	if jt(nd.get("cred")): p.append(numstr(nd["cred"]) + " " + hullWord())
 	if jt(nd.get("vet")):
 		var fac = RUN["fac"]
-		var ranks = CAPTAINS[fac]["ranks"] if fac in ["chorus", "deathless"] else RANKS
+		var ranks = CAPTAINS[fac]["ranks"] if fac in ["chorus", "eclipse"] else RANKS
 		p.append("a " + str(ranks[int(nd["vet"])]) + " or better")
 	if jt(nd.get("flag")): p.append("an earlier choice")
 	if jt(nd.get("intel")): p.append(numstr(nd["intel"]) + " Hunter weakness" + ("es" if float(nd["intel"]) > 1 else "") + " known")
@@ -3962,7 +3968,7 @@ func newHunter(fac0 = null) -> Dictionary:
 	var F = HUNTER_FAC[fac]; var beh = F["beh"]
 	var name = hunterName(fac)
 	var title = pick(F["titles"]); var persona = pick(F["personas"]); var traits = shuffle(F["traits"].duplicate()).slice(0, 2)
-	var portrait = "nem_" + str(fac) + "_" + numstr(1 + floor(rnd() * 6))
+	var portrait = "nem_" + FactionIds.stem(fac) + "_" + numstr(1 + floor(rnd() * 6))   # R590: portrait ids keep the stem
 	var clash = {"slow": "swift", "board": "boarders", "ion": "shielded"}   # no strength and weakness that cancel out
 	var kit := fleetKit()
 	var weakPool = HUNTER_WEAK.keys().filter(func(k): return not (k == "anchor" and (jt(beh.get("noFlee")) or jt(beh.get("revive")))) and not (clash.has(k) and traits.has(clash[k])))   # zealots and the Deathless never break
@@ -4094,7 +4100,7 @@ func hunterGender(fac, name: String) -> String:
 	var F = HUNTER_FAC.get(fac, {}) if fac != null else {}
 	if jt(F.get("g")): return str(F["g"])
 	# Saves from before the name pool changed may still need a pronoun for Maren.
-	if fac == "hegemony" and name.get_slice(" ", 0) == "Maren": return "f"
+	if fac == "meridian" and name.get_slice(" ", 0) == "Maren": return "f"
 	for p in or_(F.get("fem"), []):
 		if name.begins_with(str(p)): return "f"
 	return "m"
@@ -4336,7 +4342,7 @@ func hunterAdaptLine(N, a) -> String:
 # R85 Q3, G2: a lost meeting records the lesson it taught on the commander met (N.lessons: {w, t, sector}), with the HUNTER_VOICE lesson
 # text for the weakness taught; when the file is already complete it teaches his faction's strike instead, once. No table: the weakness's own words.
 func hunterLessonText(N, w) -> String:
-	if N is Dictionary and N.get("fac") == "corsair" and w == "strike" and _is_chorus():
+	if N is Dictionary and N.get("fac") == "hullbreakers" and w == "strike" and _is_chorus():
 		return "At full clock, raiders take 25% of our biomass or tow a crippled bio-ship if reserves run low. Kill their commander to reclaim the loss."
 	var V = HUNTER_VOICE.get(N.get("fac")) if jt(N) else null
 	if V is Dictionary and V.get("lessons") is Dictionary and jt(V["lessons"].get(w)): return hunterSay(V["lessons"][w], N)
@@ -4753,7 +4759,7 @@ func applyOutcome(r) -> Array:
 		_add_currency(float(r["cred"])); out.append("+" + numstr(r["cred"]) + " " + hullWord() + ".")
 	if jt(r.get("xp")):
 		for s in RUN["fleet"]: addXp(s, r["xp"])
-		if RUN["fac"] in ["chorus", "deathless"]:
+		if RUN["fac"] in ["chorus", "eclipse"]:
 			out.append("+" + numstr(r["xp"]) + (" experience per bio-ship." if _is_chorus() else " experience per ship."))
 		else:
 			out.append("Every captain gains " + numstr(r["xp"]) + " experience.")
@@ -4964,7 +4970,7 @@ func _arc_choice(o, i: int) -> void:   # an arc card's choice: its outcome and f
 func _arc_played(beat: int) -> bool:
 	if RUN == null or not (RUN.get("flags") is Dictionary): return false
 	if beat == 3 and RUN["flags"].has(TB.STORY_BEAT3[RUN["fac"]]["id"]): return true
-	var pre = "arc_" + str(RUN["fac"]) + "_" + str(beat)
+	var pre = "arc_" + FactionIds.stem(RUN["fac"]) + "_" + str(beat)   # R590: saved arc flags keep the stem (story/arc.gd)
 	for k in RUN["flags"].keys():
 		if str(k).begins_with(pre): return true
 	return false
@@ -5153,11 +5159,11 @@ func factionWinEcon(credits: float, summary: Dictionary) -> Dictionary:
 		if RUN["relics"].has("ledger2"): killBio = jsround(killBio * (1.0 + float(z0(RELICS["ledger2"]["run"].get("credPct")))))   # issue 1653: the Ledger's 10% also cuts kill biomass
 		out["bio"] = credits + killBio; RUN["bio"] = float(z0(RUN.get("bio"))) + out["bio"]
 	else: RUN["credits"] = float(RUN["credits"]) + credits
-	if RUN["fac"] == "ithar" and lost.size() > 0:
+	if RUN["fac"] == "glasswrights" and lost.size() > 0:
 		var CU = TB["CULLET"]; var sum = 0.0
 		for l in lost: sum += float(or_(CU.get(HULLS[l["tpl"]].get("cls")), 20))
 		out["cullet"] = min(float(CU["cap"]), sum); RUN["credits"] = float(RUN["credits"]) + out["cullet"]
-	if RUN["fac"] == "deathless" and lost.size() > 0:
+	if RUN["fac"] == "eclipse" and lost.size() > 0:
 		var best = null
 		for l in lost:
 			if jt(HULLS[l["tpl"]].get("boss")): continue
@@ -5395,7 +5401,7 @@ func salvageYield(w: Dictionary) -> Dictionary:
 	var intact = multiplier == 1.0
 	var m = pickM[0] if (intact and pickM.size() > 0) else null
 	var cred = jsround((10.0 + 9.0 * float(w["cp"])) * multiplier)
-	var tow = RUN != null and RUN["fac"] == "corsair" and float(w["cp"]) <= 2 and intact and w.get("cause") != "dark" and HULLS.has(w.get("tpl")) and factionGate(RUN["fac"], w["tpl"]) == null and fleetCP() + float(or_(HULLS[w["tpl"]].get("cp"), 1)) <= commandCap()
+	var tow = RUN != null and RUN["fac"] == "hullbreakers" and float(w["cp"]) <= 2 and intact and w.get("cause") != "dark" and HULLS.has(w.get("tpl")) and factionGate(RUN["fac"], w["tpl"]) == null and fleetCP() + float(or_(HULLS[w["tpl"]].get("cp"), 1)) <= commandCap()
 	return {"mod": m, "cred": cred, "tow": tow}
 func prizeRansom(p: Dictionary, n) -> float:
 	return jsround(shipValue(p["tpl"]) * 0.55 * (0.6 + 0.4 * float(or_(p.get("hpf"), 1))) * max(0.4, pow(0.85, float(z0(n)))) * priceMult())   # R1 (ECO-4): capture money passes through the same price multiplier as the shop
@@ -5413,7 +5419,7 @@ func prizePlan(R: Dictionary) -> Array:
 	for i in range(R["prizes"].size()):
 		var p = R["prizes"][i]; var o = prizeOffer(p, nR); var c = float(or_(p.get("cp"), 1)); var gate = factionGate(RUN["fac"], p["tpl"])
 		var hf = HULLS[p["tpl"]]["fac"] if HULLS.has(p["tpl"]) else null
-		var rip = RUN["fac"] == "voidsworn" and (hf == "hegemony" or hf == "deathless")
+		var rip = RUN["fac"] == "sunward" and (hf == "meridian" or hf == "eclipse")
 		var cinder = rip and not cinderOpen()   # R78 Q9: before run 3 the Crusade cannot keep a Hegemony or Eclipse prize
 		var room = cp + c <= commandCap() and gate == null and not cinder   # B3: a prize your faction cannot field can only be stripped or ransomed
 		var sv = float(o["strip"]["cred"]) + (jsround(float(MODULES[o["strip"]["mod"]]["cost"]) * 0.5) if jt(o["strip"]["mod"]) else 0.0)
@@ -5809,7 +5815,7 @@ func teachingBattle(cfg: Dictionary) -> Dictionary:
 	if not seen.has(key): seen.append(key)
 	cfg = cfg.duplicate(); cfg["runBattle"] = n; cfg["teachingGate"] = true
 	if float(RUN["sector"]) != 1.0 or n > 2 or cfg.get("kind") == "boss" or str(cfg.get("fightGrade", "")) == "boss": return cfg
-	cfg["teachingBattle"] = n; cfg["fac"] = "hegemony" if n == 1 else "corsair"
+	cfg["teachingBattle"] = n; cfg["fac"] = "meridian" if n == 1 else "hullbreakers"
 	if n == 1 or n == 2: cfg.merge({"shape": "open", "arena": "strip", "dep": "line", "edgeFeature": true}, true)   # R366 (issue 1393): Battle 2 gets Battle 1's open strip; Corsairs and reinforcements stay
 	if n == 1: cfg["dep"] = "close_line"   # R436 (issue 1403): put shooting within reach in Battle 1
 	return cfg
@@ -5833,7 +5839,7 @@ func battleScreen(cfg: Dictionary) -> void:
 			rng.rnd_seed((int(cfg["seed"]) ^ 0x5bd1e995) & 0xFFFFFFFF)
 	if RUN["fleet"].size() <= 1 and float(z0(RUN.get("reinf"))) < float(RUN["sector"]):
 		RUN["reinf"] = RUN["sector"]; var sh = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh)
-		var r_line: String = str({"chorus": "The spores stayed warm. They grew a fresh " + ship_bare(str(sh["name"])) + ".", "deathless": "An automated reserve berth dispatches " + ship_with_article(str(sh["name"])) + " to reinforce you.", "corsair": "A straggling raider from the outer belt joins your pack: " + ship_with_article(str(sh["name"])) + ".", "ithar": "A distant picket answers your distress pulse: " + ship_with_article(str(sh["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh["name"])) + " to reinforce you."))
+		var r_line: String = str({"chorus": "The spores stayed warm. They grew a fresh " + ship_bare(str(sh["name"])) + ".", "eclipse": "An automated reserve berth dispatches " + ship_with_article(str(sh["name"])) + " to reinforce you.", "hullbreakers": "A straggling raider from the outer belt joins your pack: " + ship_with_article(str(sh["name"])) + ".", "glasswrights": "A distant picket answers your distress pulse: " + ship_with_article(str(sh["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh["name"])) + " to reinforce you."))
 		toast(r_line); tel("reinforced", {})
 	var nd = findNode(cfg["node"]) if jt(cfg.get("node")) else null
 	var is_qf := jt(cfg.get("queuedFollowup"))
@@ -6052,7 +6058,7 @@ func finishBattle(result: String) -> void:
 			summary["prizes"].append({"tpl": u["tpl"], "name": u["name"], "hpf": clampv(float(u["hp"]) / max(1.0, float(u["maxHp"])), 0.05, 1), "fac": u.get("fac"), "wk": _kinds(u["weapons"]),
 				"ab": u.get("ab") if jt(u.get("ab")) else null, "regen": jt(u.get("hullRegen")) or (jt(u.get("regen")) and not jt(u.get("shMax"))), "sh": z0(u.get("shMax")), "cp": or_(H.get("cp"), 1)})
 	# v54 doctrine: a Corsair capture pays a bonus refit and 20 credits on top of the normal rewards, for one prize per battle
-	if loot and RUN["fac"] == "corsair" and summary["prizes"].size() > 0:
+	if loot and RUN["fac"] == "hullbreakers" and summary["prizes"].size() > 0:
 		var p0 = summary["prizes"][0].duplicate(); p0["cause"] = "board"
 		var y0 = salvageYield(p0); var m0 = y0["mod"] if jt(y0.get("mod")) else randomModule()
 		RUN["inventory"].append(m0); RUN["credits"] = float(RUN["credits"]) + 20; summary["corsairBonus"] = m0
@@ -6070,7 +6076,7 @@ func finishBattle(result: String) -> void:
 			wr.append(w)
 		summary["wrecks"] = wr
 	if summary.get("escaped") != null:
-		var esc_tail: String = {"chorus": " survived in a warm, detached spore-node. It bonds to your next bio-ship.", "deathless": " streamed its backup clear before hull loss and awaits a fresh frame."}.get(str(RUN["fac"]), " escaped in a life pod and will take command of your next hull.")
+		var esc_tail: String = {"chorus": " survived in a warm, detached spore-node. It bonds to your next bio-ship.", "eclipse": " streamed its backup clear before hull loss and awaits a fresh frame."}.get(str(RUN["fac"]), " escaped in a life pod and will take command of your next hull.")
 		toast(" and ".join(PackedStringArray(summary["escaped"])) + esc_tail)
 	if B.has("combat_events") or battle_mode == "external":
 		summary["ship_rollups"] = CombatRecords.rollups(B)
@@ -6093,7 +6099,7 @@ func finishBattle(result: String) -> void:
 	fleet_results.emit(not summary["lost"].is_empty(), summary["xp"].any(func(entry): return entry["up"]))
 	if result == "win" and RUN["fleet"].size() == 0:
 		var sh2 = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh2); ensureFlagship()
-		var p_line: String = str({"chorus": "Warm spores grew a fresh " + ship_bare(str(sh2["name"])) + ". It leads the bio-fleet.", "deathless": "An automated reserve berth dispatches " + ship_with_article(str(sh2["name"])) + " to hold the uplink.", "corsair": "A straggling raider from the outer belt joins your pack to carry the flag: " + ship_with_article(str(sh2["name"])) + ".", "ithar": "A distant picket answers your distress pulse to carry the standard: " + ship_with_article(str(sh2["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh2["name"])) + " to carry the flag."))
+		var p_line: String = str({"chorus": "Warm spores grew a fresh " + ship_bare(str(sh2["name"])) + ". It leads the bio-fleet.", "eclipse": "An automated reserve berth dispatches " + ship_with_article(str(sh2["name"])) + " to hold the uplink.", "hullbreakers": "A straggling raider from the outer belt joins your pack to carry the flag: " + ship_with_article(str(sh2["name"])) + ".", "glasswrights": "A distant picket answers your distress pulse to carry the standard: " + ship_with_article(str(sh2["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh2["name"])) + " to carry the flag."))
 		toast("The last ships traded themselves for the win. " + p_line); tel("reinforced", {"why": "pyrrhic"})
 	if result == "loss" or RUN["fleet"].size() == 0:
 		endRun(false)
@@ -6125,7 +6131,7 @@ func stub_start(cfg: Dictionary) -> void:
 		var ws = []
 		for w in d["weapons"]: ws.append({"k": w["k"]})
 		B["units"].append({"id": "s" + str(n), "side": "player", "ship": ship, "tpl": ship["tpl"], "t": HULLS[ship["tpl"]], "name": ship["name"], "fac": RUN["fac"], "hp": ship["hp"], "maxHp": d["maxHp"], "dealt": 0, "kills": 0, "dead": false, "weapons": ws})
-	var F = FACTIONS[cfg["fac"]] if FACTIONS.has(cfg.get("fac")) else FACTIONS["hegemony"]
+	var F = FACTIONS[cfg["fac"]] if FACTIONS.has(cfg.get("fac")) else FACTIONS["meridian"]
 	var ros = F["roster"].filter(func(h): return HULLS.has(h) and not jt(HULLS[h].get("boss")))
 	var list = []
 	var boss_grade: bool = cfg["kind"] == "boss" or str(cfg.get("fightGrade", "")) == "boss"

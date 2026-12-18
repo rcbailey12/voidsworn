@@ -35,7 +35,7 @@ static func _fire(fx, ship, p: Vector3, n: Vector3, k: float) -> void:
 	mat.set_shader_parameter("min_pixels", 31.0)
 	mat.set_shader_parameter("fac_fire", hot)
 	mat.set_shader_parameter("fac_mid", col)
-	var sooty: bool = ship.faction in ["voidsworn", "corsair"]
+	var sooty: bool = ship.faction in ["sunward", "hullbreakers"]
 	mat.set_shader_parameter("fac_smoke", 0.12 if sooty else 0.0)
 	mat.set_shader_parameter("calm_intensity", 1.2)
 	if sooty:
@@ -118,7 +118,7 @@ static func _storm(fx, ship, sample: Dictionary) -> void:
 		n = shield.n
 		local = inv * p
 		ship.shield_hit(fx, shield.local, t, 0.55, 14.0, STORM_LIFE, 1.0)
-	var colour: Color = ship.fac.damage_glow if ship.faction == "deathless" else STORM_COLOUR
+	var colour: Color = ship.fac.damage_glow if ship.faction == "eclipse" else STORM_COLOUR
 	var core := colour.lerp(Color.WHITE, 0.61)
 	var k: float = ship.scale_k()
 	var path := PackedVector3Array([cloud])

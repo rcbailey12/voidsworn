@@ -28,20 +28,20 @@ const DRAW_K := 1.5              # issue 4030: hulls, lines, the foe and shields
 const INSET := Vector2(14, 13)   # design px kept clear inside the drawing area (room for the larger flank hulls)
 
 const MOVES := {
-	"voidsworn": "Lance convergence",
-	"corsair": "Ram and board",
-	"ithar": "Fire and glide",
-	"deathless": "Rise from the wreck",
+	"sunward": "Lance convergence",
+	"hullbreakers": "Ram and board",
+	"glasswrights": "Fire and glide",
+	"eclipse": "Rise from the wreck",
 	"chorus": "Flank and swarm",
-	"hegemony": "Shield wall",
+	"meridian": "Shield wall",
 }
 const TIPS := {
-	"voidsworn": "Move, then turn the whole line on one target. The flagship's bow lance and both broadsides converge, and side guns hit harder after moving at least 2 hexes.",
-	"corsair": "Close the gap fast and fight hull to hull. A short, hard run puts the raiders in boarding range, where rocket salvos and boarding crews do the work.",
-	"ithar": "Shoot from range, then slip away before the reply. A ship that is not struck since its last turn refills its shields.",
-	"deathless": "A broken hull comes back. A fallen ship reassembles from its wreck next round at 35% hull (never the flagship), and fold drives pass through ships and rocks.",
+	"sunward": "Move, then turn the whole line on one target. The flagship's bow lance and both broadsides converge, and side guns hit harder after moving at least 2 hexes.",
+	"hullbreakers": "Close the gap fast and fight hull to hull. A short, hard run puts the raiders in boarding range, where rocket salvos and boarding crews do the work.",
+	"glasswrights": "Shoot from range, then slip away before the reply. A ship that is not struck since its last turn refills its shields.",
+	"eclipse": "A broken hull comes back. A fallen ship reassembles from its wreck next round at 35% hull (never the flagship), and fold drives pass through ships and rocks.",
 	"chorus": "The bio-fleet swings round the flank while the swarm strikes from the front. Every kill lets the killer and nearby ships regrow.",
-	"hegemony": "Hold the formation. Ships within 3 hexes of the command ship overlap their shields and fire together on the target another synced ship hit.",
+	"meridian": "Hold the formation. Ships within 3 hexes of the command ship overlap their shields and fire together on the target another synced ship hit.",
 }
 
 var fac := ""
@@ -131,7 +131,7 @@ func shape_sig() -> String:
 static func _scene(f: String) -> Array:
 	var foe := {kind = "foe", c = FOE}
 	match f:
-		"voidsworn":   # the line moves up, then the bow lance and both broadsides converge on one target
+		"sunward":   # the line moves up, then the bow lance and both broadsides converge on one target
 			return [
 				{kind = "vec", a = Vector2(0.03, 0.5), b = Vector2(0.17, 0.5), col = "move", at = 0.0, to = 0.3},
 				{kind = "fire", a = Vector2(0.35, 0.5), b = Vector2(0.8, 0.5), at = 0.3, to = 1.0},
@@ -143,7 +143,7 @@ static func _scene(f: String) -> Array:
 				foe,
 				{kind = "hit", c = Vector2(0.8, 0.5), at = 0.95},
 			]
-		"corsair":   # a short hard run into contact, then the boarders go across
+		"hullbreakers":   # a short hard run into contact, then the boarders go across
 			return [
 				{kind = "ghost", c = Vector2(0.12, 0.5), dir = Vector2.RIGHT},
 				{kind = "vec", a = Vector2(0.18, 0.5), b = Vector2(0.6, 0.5), col = "move", at = 0.0, to = 0.6},
@@ -151,7 +151,7 @@ static func _scene(f: String) -> Array:
 				foe,
 				{kind = "brackets", c = Vector2(0.79, 0.5), r = Vector2(0.34, 0.62), at = 0.7},
 			]
-		"ithar":   # fire, then glide clear; a ship not struck since its turn refills its shield
+		"glasswrights":   # fire, then glide clear; a ship not struck since its turn refills its shield
 			return [
 				{kind = "ghost", c = Vector2(0.5, 0.5), dir = Vector2.RIGHT, at = 0.45},
 				{kind = "fire", a = Vector2(0.58, 0.5), b = Vector2(0.8, 0.5), at = 0.0, to = 0.4},
@@ -162,7 +162,7 @@ static func _scene(f: String) -> Array:
 				{kind = "hit", c = Vector2(0.8, 0.5), at = 0.4},
 				{kind = "shield", c = Vector2(0.16, 0.8), at = 0.95},
 			]
-		"deathless":   # a broken hull rises from its wreck and fires again
+		"eclipse":   # a broken hull rises from its wreck and fires again
 			return [
 				{kind = "wreck", c = Vector2(0.36, 0.78)},
 				{kind = "vec", a = Vector2(0.38, 0.62), b = Vector2(0.4, 0.36), col = "move", bow = 0.45, at = 0.0, to = 0.7},
@@ -183,7 +183,7 @@ static func _scene(f: String) -> Array:
 				foe,
 				{kind = "hit", c = Vector2(0.8, 0.52), at = 1.0},
 			]
-		"hegemony":   # the formation holds, shields overlapping, and fires together on one target
+		"meridian":   # the formation holds, shields overlapping, and fires together on one target
 			return [
 				{kind = "vec", a = Vector2(0.22, 0.18), b = Vector2(0.22, 0.82), col = "edge", dashed = true, head = false, at = 0.0, to = 0.3},
 				{kind = "fire", a = Vector2(0.34, 0.18), b = Vector2(0.8, 0.46), at = 0.4, to = 1.0},

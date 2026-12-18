@@ -9,7 +9,7 @@ func _run() -> void:
 	_setup("2499 r1", "wing_2499")
 	# The opposing carrier makes the Hearth launch a fighter as well as a bomber in the opening deployment.
 	var scenario := {"sector": 1, "admiral": "vex", "fleet": ["reliquary", "warden"],
-		"fac": "hegemony", "enemies": ["h_vanguard", "h_picket"],
+		"fac": "meridian", "enemies": ["h_vanguard", "h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle"}
 	if await _start_fixture(scenario, 2499):
 		await _strip()

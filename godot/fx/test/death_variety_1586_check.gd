@@ -48,8 +48,8 @@ func _has(beats: Array, b: String) -> bool:
 func _run() -> void:
 	# 1. faction beats
 	var res := {}
-	for fac in ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]:
-		if fac != "ithar":
+	for fac in ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]:
+		if fac != "glasswrights":
 			res[fac] = await _kill(fac, "Cruiser", 1.0, "blast", 12.0)
 			continue
 		for radius in [170.0, 60.0, 26.0]:
@@ -59,19 +59,19 @@ func _run() -> void:
 			check(glass.tell_ribs == 0, "ithar c%d: no pre-break ribbons (%d)" % [radius, glass.tell_ribs])
 			if radius == 170.0:
 				res[fac] = glass
-	check(_has(res["voidsworn"]["beats"], "embers"), "voidsworn: ember ticks on the hot seams")
-	check(_has(res["hegemony"]["beats"], "blackout"), "hegemony: blackout")
-	check(res["hegemony"]["lit_before"] and res["hegemony"]["dark_after"] and int(res["hegemony"]["power_mats"]) >= 2, "hegemony: every light on through the tell, all %d surfaces off on one frame (%s, %s)" % [int(res["hegemony"]["power_mats"]), res["hegemony"]["lit_before"], res["hegemony"]["dark_after"]])
-	check(_has(res["corsair"]["beats"], "tether") and _has(res["corsair"]["beats"], "tether_snap"), "corsair: the tether holds, then snaps")
-	check(_count(res["corsair"]["beats"], "cookoff") == 2, "corsair: two late cook-offs (%d)" % _count(res["corsair"]["beats"], "cookoff"))
-	check(res["hegemony"]["strain_runs"], "hegemony: the plating strain keeps its clock through the blackout tell (Neon on PR 1666)")
-	check(_has(res["ithar"]["beats"], "web"), "ithar: fracture web in the tell")
-	check(res["voidsworn"]["pane_webs"] == 0, "voidsworn: no Glasswright web")
-	check(_has(res["deathless"]["beats"], "implode"), "deathless: the core snaps inward")
+	check(_has(res["sunward"]["beats"], "embers"), "voidsworn: ember ticks on the hot seams")
+	check(_has(res["meridian"]["beats"], "blackout"), "hegemony: blackout")
+	check(res["meridian"]["lit_before"] and res["meridian"]["dark_after"] and int(res["meridian"]["power_mats"]) >= 2, "hegemony: every light on through the tell, all %d surfaces off on one frame (%s, %s)" % [int(res["meridian"]["power_mats"]), res["meridian"]["lit_before"], res["meridian"]["dark_after"]])
+	check(_has(res["hullbreakers"]["beats"], "tether") and _has(res["hullbreakers"]["beats"], "tether_snap"), "corsair: the tether holds, then snaps")
+	check(_count(res["hullbreakers"]["beats"], "cookoff") == 2, "corsair: two late cook-offs (%d)" % _count(res["hullbreakers"]["beats"], "cookoff"))
+	check(res["meridian"]["strain_runs"], "hegemony: the plating strain keeps its clock through the blackout tell (Neon on PR 1666)")
+	check(_has(res["glasswrights"]["beats"], "web"), "ithar: fracture web in the tell")
+	check(res["sunward"]["pane_webs"] == 0, "voidsworn: no Glasswright web")
+	check(_has(res["eclipse"]["beats"], "implode"), "deathless: the core snaps inward")
 	check(_count(res["chorus"]["beats"], "twitch") >= 1 and _count(res["chorus"]["beats"], "twitch_step") >= 16, "chorus: two or three eased twitches really turn the pieces (%d steps)" % _count(res["chorus"]["beats"], "twitch_step"))
-	check(int(res["ithar"]["smoke"]) == 0, "ithar: no smoke or vapour from the beats (clean collapse; %d)" % int(res["ithar"]["smoke"]))
+	check(int(res["glasswrights"]["smoke"]) == 0, "ithar: no smoke or vapour from the beats (clean collapse; %d)" % int(res["glasswrights"]["smoke"]))
 	for fac in res:
-		check(bool(res[fac]["dimmed"]) == (fac == "deathless"), "%s: scene dim only for Eclipse (%s)" % [fac, res[fac]["dimmed"]])
+		check(bool(res[fac]["dimmed"]) == (fac == "eclipse"), "%s: scene dim only for Eclipse (%s)" % [fac, res[fac]["dimmed"]])
 		if fac != "chorus":
 			var planned := 0
 			for b in res[fac]["beats"]:
@@ -79,17 +79,17 @@ func _run() -> void:
 			var fired := _count(res[fac]["beats"], "after") - 1
 			check(planned >= 2 and planned <= 3 and fired == planned, "%s: %d quiet afterlife pops within 10 s of the break (%d fired)" % [fac, planned, fired])
 	# 2. kill causes
-	var fl := await _kill("voidsworn", "Cruiser", 1.0, "flay", 4.0, true)
+	var fl := await _kill("sunward", "Cruiser", 1.0, "flay", 4.0, true)
 	check(_has(fl["beats"], "flay") and _count(fl["beats"], "flay_jets_") == 1 and fl["jets"] >= 3, "flay: %d gas jets along the shot" % fl["jets"])
 	check(_has(fl["beats"], "shreds_5"), "flay: extra shreds at the break")
-	var rm := await _kill("hegemony", "Cruiser", 1.0, "ram", 4.0, true)
+	var rm := await _kill("meridian", "Cruiser", 1.0, "ram", 4.0, true)
 	check(_has(rm["beats"], "ram") and absf(float(rm["spin"])) == 1.0, "ram: crush sparks and an off-centre spin (%s)" % str(rm["spin"]))
-	var td := await _kill("corsair", "Cruiser", 1.0, "tidal", 3.0, false, Vector3(200, 0, 0))
+	var td := await _kill("hullbreakers", "Cruiser", 1.0, "tidal", 3.0, false, Vector3(200, 0, 0))
 	check(_has(td["beats"], "tidal"), "tidal: the sunward flare with a star on the board")
-	var dk := await _kill("voidsworn", "Cruiser", 1.0, "dark", 8.0)
+	var dk := await _kill("sunward", "Cruiser", 1.0, "dark", 8.0)
 	check(_has(dk["beats"], "burnout") and _has(dk["beats"], "corridors") and _count(dk["beats"], "beacon") >= 4, "dark: corridor lights stutter out and the beacon blinks (%d)" % _count(dk["beats"], "beacon"))
 	check(dk["hulk"], "dark: a cold hulk")
-	var bd := await _kill("hegemony", "Cruiser", 1.0, "board", 4.0)
+	var bd := await _kill("meridian", "Cruiser", 1.0, "board", 4.0)
 	check(bd["hulk"] and _has(bd["beats"], "board") and _count(bd["beats"], "airlock") >= 2, "board: a dark hulk venting through its airlocks (%d)" % _count(bd["beats"], "airlock"))
 	check(not _has(bd["beats"], "blackout"), "board: no breaking blast beats")
 	# Chorus (Codex on PR 1666): a ram or the star's pull adds its cue to the rupture; a scuttle leaves a dead hulk
@@ -100,28 +100,28 @@ func _run() -> void:
 	var cb := await _kill("chorus", "Cruiser", 1.0, "board", 4.0)
 	check(cb["hulk"] and _has(cb["beats"], "board"), "chorus board: a dead hulk venting, no rupture (%s)" % str(cb["beats"]))
 	# the rammer's own recoil death puts the crush at its prow
-	var rp := await _kill("hegemony", "Cruiser", 1.0, "ram", 2.0, true, Vector3.INF, "k", false, false, -1, true)
+	var rp := await _kill("meridian", "Cruiser", 1.0, "ram", 2.0, true, Vector3.INF, "k", false, false, -1, true)
 	check(_has(rp["beats"], "ram_prow"), "ram recoil: the rammer's crush is at its prow (%s)" % str(rp["beats"]))
 	# Glasswright flay: no vapour from the jets
-	var gf := await _kill("ithar", "Cruiser", 1.0, "flay", 4.0, true)
+	var gf := await _kill("glasswrights", "Cruiser", 1.0, "flay", 4.0, true)
 	check(_has(gf["beats"], "flay") and int(gf["smoke"]) == 0, "ithar flay: no vapour (%d smoke)" % int(gf["smoke"]))
 	# acid melt (R398, Neon on PR 1666): no faction beat, archetype, smoke or vapour on top of the melt
-	for fac in ["corsair", "voidsworn", "hegemony", "ithar"]:
+	for fac in ["hullbreakers", "sunward", "meridian", "glasswrights"]:
 		var ml := await _kill(fac, "Cruiser", 1.0, "melt", 12.0)
 		check(ml["beats"] == ["melt"], "melt %s: only the melt's own look (%s)" % [fac, str(ml["beats"])])
 		check(int(ml["smoke"]) == 0, "melt %s: no gas cards from the beats (%d)" % [fac, int(ml["smoke"])])
 		check(ml["overlay_on"] and ml["overlay_off"], "melt %s: acid overlays attach to both hull meshes, then detach at the split" % fac)
-	var ms := await _kill("corsair", "Destroyer", 0.6, "melt", 2.0, false, Vector3.INF, "m1")
+	var ms := await _kill("hullbreakers", "Destroyer", 0.6, "melt", 2.0, false, Vector3.INF, "m1")
 	check(ms["beats"] == ["melt"], "melt small: no archetype (%s)" % str(ms["beats"]))
 	# Reduced Flashing: a burnout's corridor lights hold and fade once, no stutter
-	var dr := await _kill("voidsworn", "Cruiser", 1.0, "dark", 3.0, false, Vector3.INF, "k", false, true)
+	var dr := await _kill("sunward", "Cruiser", 1.0, "dark", 3.0, false, Vector3.INF, "k", false, true)
 	check(_has(dr["beats"], "corridors") and int(dr["corridor_sprites"]) <= 6 + _count(dr["beats"], "beacon"), "dark, Reduced Flashing: one steady light per corridor point (%d glows, %d beacon pulses)" % [int(dr["corridor_sprites"]), _count(dr["beats"], "beacon")])
 	# the roll dies without the big fireball: its own spark end, no smoke body
-	var rl := await _kill("corsair", "Destroyer", 0.6, "blast", 2.0, false, Vector3.INF, "r1", false, false, 2)
+	var rl := await _kill("hullbreakers", "Destroyer", 0.6, "blast", 2.0, false, Vector3.INF, "r1", false, false, 2)
 	check(_has(rl["beats"], "arch_roll") and _has(rl["beats"], "roll_end"), "roll: the small spark end (%s)" % str(rl["beats"]))
 	check(int(rl["smoke"]) <= 5, "roll: no smoke body or fireball (%d gas cards, flank vents only)" % int(rl["smoke"]))
 	# the torch keeps its exhaust trail through the flare
-	var tc := await _kill("hegemony", "Destroyer", 0.6, "blast", 0.5, false, Vector3.INF, "t1", false, false, 0)
+	var tc := await _kill("meridian", "Destroyer", 0.6, "blast", 0.5, false, Vector3.INF, "t1", false, false, 0)
 	check(_has(tc["beats"], "arch_torch") and int(tc["trail_pts"]) >= 3, "torch: the drive trail keeps drawing through the flare (%d new points after the kill)" % int(tc["trail_pts"]))
 	# 3. small hulls
 	var seen := {}
@@ -138,19 +138,19 @@ func _run() -> void:
 	fx0.queue_free()
 	var arch_seen := {}
 	for i in 8:
-		var sm := await _kill(["voidsworn", "hegemony", "corsair", "ithar", "deathless"][i % 5], "Destroyer", 0.6, "blast", 2.0, false, Vector3.INF, "d%d" % i)
+		var sm := await _kill(["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse"][i % 5], "Destroyer", 0.6, "blast", 2.0, false, Vector3.INF, "d%d" % i)
 		for b in sm["beats"]:
 			if String(b).begins_with("arch_"): arch_seen[b] = true
 		check(_count(sm["beats"], "arch_") == 1, "small %s: one archetype (%s)" % [sm["fac"], str(sm["beats"])])
 	check(arch_seen.size() >= 2, "small hulls die more than one way (%s)" % str(arch_seen.keys()))
 	# 4. strike craft
-	var wg := await _kill("hegemony", "Squadron", 0.3, "blast", 1.0, true, Vector3.INF, "wing", true)
+	var wg := await _kill("meridian", "Squadron", 0.3, "blast", 1.0, true, Vector3.INF, "wing", true)
 	check(_has(wg["beats"], "corkscrew") and wg.smoke > 0 and wg.puff, "strike craft: a blast leaves a corkscrew and a puff")
-	var acid := await _kill("hegemony", "Squadron", 0.3, "melt", 1.0, true, Vector3.INF, "wing", true)
+	var acid := await _kill("meridian", "Squadron", 0.3, "melt", 1.0, true, Vector3.INF, "wing", true)
 	check(acid.melting and acid.smoke == 0 and not acid.puff, "acid-killed metal wing: melt, %d gas cards, delayed puff %s" % [acid.smoke, acid.puff])
-	for fac in ["ithar", "chorus"]:
+	for fac in ["glasswrights", "chorus"]:
 		var wing := await _kill(fac, "Squadron", 0.3, "blast", 1.0, true, Vector3.INF, "wing", true)
-		if fac == "ithar":
+		if fac == "glasswrights":
 			check(wing.shard_profiles.size() == 2 and wing.shard_profiles.all(func(profile): return profile >= FRAGMENTS.GLASS), "Glasswright wing sheds two glass shards")
 		else:
 			check(wing.shard_profiles.is_empty() and wing.scutes == 2, "Chorus wing sheds two scutes from its own skin")
@@ -208,7 +208,7 @@ func _debris_check() -> void:
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
 	fx.spr_kinds = {}
-	for fac: String in ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]:
+	for fac: String in ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]:
 		var holder := Node3D.new()
 		world.add_child(holder)
 		var mi := MeshInstance3D.new()
@@ -218,7 +218,7 @@ func _debris_check() -> void:
 		holder.add_child(mi)
 		fx.add_ship("db_" + fac, holder, {"faction": fac, "cls": "Cruiser", "size": 1.0})
 		var s = fx.ship("db_" + fac)
-		if fac == "voidsworn":
+		if fac == "sunward":
 			var r1 := RandomNumberGenerator.new(); r1.seed = 7
 			var r2 := RandomNumberGenerator.new(); r2.seed = 7
 			var nb: int = DEATH.seeds_for(s, "big", r1).size()
@@ -235,8 +235,8 @@ func _debris_check() -> void:
 			var fragment: PackedFloat32Array = pool.particles.back()
 			var profile := int(fragment[18])
 			var heat: float = fragment[3]
-			check((profile >= FRAGMENTS.GLASS) == (fac == "ithar"), "%s: glass only uses the glass shard profile" % fac)
-			var want_heat := launch_heat if fac in ["voidsworn", "corsair"] else 0.0
+			check((profile >= FRAGMENTS.GLASS) == (fac == "glasswrights"), "%s: glass only uses the glass shard profile" % fac)
+			var want_heat := launch_heat if fac in ["sunward", "hullbreakers"] else 0.0
 			check(is_equal_approx(heat, want_heat), "%s: shard heat %.2f (want %.2f)" % [fac, heat, want_heat])
 		else:
 			check(_scute_count(fx) == scutes + 1, "%s: a live-painted scute in place of a plate" % fac)
@@ -246,7 +246,7 @@ func _debris_check() -> void:
 		BEATS._ram(fx, s, fx.now)
 		if fac == "chorus":
 			check(sparks.emitted == spark_before, "Chorus ram throws wet flecks, no sparks")
-		elif fac == "ithar":
+		elif fac == "glasswrights":
 			check(sparks.emitted == spark_before, "Glasswright ram death does not throw free glints")
 		else:
 			# issue 3887 (RULEBOOK 6.9a): the crush throws authored thread sprays in the death tint, no analytic streaks

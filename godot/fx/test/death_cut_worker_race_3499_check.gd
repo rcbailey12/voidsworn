@@ -177,7 +177,7 @@ func _pool_threads() -> int:
 
 
 func _test_cold_faction_look(n_threads: int) -> void:
-	var factions := ["voidsworn", "ithar", "chorus", "corsair", "deathless", "hegemony"]
+	var factions := ["sunward", "glasswrights", "chorus", "hullbreakers", "eclipse", "meridian"]
 	for _r in 8:
 		LOOK.reload()
 		var ready_sem := Semaphore.new()
@@ -319,9 +319,9 @@ func _make_cut_job(faction: String, cap_kind: int, authored: bool) -> Dictionary
 		"ragged": true,
 		"warp": [],
 		"sites": false,
-		"seam_tell": faction == "voidsworn",
+		"seam_tell": faction == "sunward",
 	}
-	if faction == "voidsworn":
+	if faction == "sunward":
 		job["wreck_skin"] = 0.2
 		# Make density beat the default trim scale even with the box's six-face UV atlas.
 		job["cut_texel_maps"] = Vector2(4096.0, 128.0)
@@ -352,11 +352,11 @@ func _drain_helpers() -> int:
 func _test_parallel_cut_batches(n_threads: int) -> void:
 	DEATH._init_dirs()
 	var specs := [
-		["voidsworn", DEATH.CAP_METAL, true],
-		["voidsworn", DEATH.CAP_METAL, true],
-		["ithar", DEATH.CAP_GLASS, true],
+		["sunward", DEATH.CAP_METAL, true],
+		["sunward", DEATH.CAP_METAL, true],
+		["glasswrights", DEATH.CAP_GLASS, true],
 		["chorus", DEATH.CAP_FLESH, true],
-		["corsair", DEATH.CAP_METAL, false],
+		["hullbreakers", DEATH.CAP_METAL, false],
 	]
 	var serial_counts: Array[Array] = []
 	DEATH.cut_serial = false
@@ -406,7 +406,7 @@ func _test_parallel_cut_batches(n_threads: int) -> void:
 				var pc: Dictionary = pieces[p]
 				_check(int(pc["n"]) == int(expected[p][0]), "parallel %s piece %d vertex count matches serial" % [specs[i][0], p])
 				_check(pc.has("cap") == bool(expected[p][1]), "parallel %s piece %d cap presence matches serial" % [specs[i][0], p])
-				if specs[i][0] == "voidsworn":
+				if specs[i][0] == "sunward":
 					var scale := float(pc.get("cut_uv_scale", 0.0))
 					var sites: PackedVector3Array = pc.get("sec_sites", PackedVector3Array())
 					_check(scale > DEATH._section_texel_scale(16.0) and is_equal_approx(scale, float(expected[p][2])), "parallel Sunward texel scale uses hull density and matches serial")

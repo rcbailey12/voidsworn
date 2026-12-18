@@ -53,7 +53,7 @@ static func _surface(open_plates: bool) -> Dictionary:
 
 
 static func _job(open_plates: bool, seeds: PackedVector3Array) -> Dictionary:
-	return {"seeds": seeds, "surfs": [_surface(open_plates)], "organic": false, "faction": "corsair", "L": 16.0}
+	return {"seeds": seeds, "surfs": [_surface(open_plates)], "organic": false, "faction": "hullbreakers", "L": 16.0}
 
 
 static func _count(pieces: Array) -> Dictionary:

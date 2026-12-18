@@ -88,10 +88,10 @@ func _run() -> void:
 	C.playtest_default = true
 	C.META = C.migrateMeta(C.defaultMeta())
 	C.META["opts"]["playtestAll"] = true   # R69 stays on, as in the shipped game
-	C.picked_faction = "voidsworn"; C.picked_admiral = "vex"
-	C.titleScreen(); C.act("newRunScreen"); C.act("pickFaction", "voidsworn")
+	C.picked_faction = "sunward"; C.picked_admiral = "vex"
+	C.titleScreen(); C.act("newRunScreen"); C.act("pickFaction", "sunward")
 	C.act("startRun"); C.act("pickAspect", C.W["aspOffer"][0]); C.act("closeModal"); await _frames(4)
-	C.RUN["hunterAssign"] = ["ithar", "chorus", "ithar"]; C.RUN["hunters"] = {}; C.RUN["hunter"] = null
+	C.RUN["hunterAssign"] = ["glasswrights", "chorus", "glasswrights"]; C.RUN["hunters"] = {}; C.RUN["hunter"] = null
 	C.RUN["hunterClock"] = 0; C.RUN["hunterStrike"] = false; C.hunterActive()
 	C.hunterClockAdd(1)
 	await _shot("p1_first_sector")

@@ -7,6 +7,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 
 const Player := preload("res://music/music_player.gd")
 const TITLE_LOOP := "title_hollow_sun_3525"
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590
 
 var fails: Array = []
 
@@ -79,9 +80,12 @@ func _run() -> void:
 		var ms := m.call("_stream", String(loops[sector]), true) as AudioStreamOggVorbis
 		var msec := float(tracks.get(String(loops[sector]), {}).get("sec", 0.0))
 		_ok(ms != null and ms.loop and absf(ms.get_length() - msec) < 1.0 / 48000.0, String(loops[sector]) + " loops on its exact bar grid")
-	var stem_by_faction := {"": "sunward_stemloop", "voidsworn": "sunward_stemloop",
-		"chorus": "chorus_loop_a", "ithar": "glasswright_combo2", "hegemony": "directorate_2485",
-		"corsair": "hullbreaker_2485", "deathless": "eclipse_2485"}
+	var stem_by_faction := {"": "sunward_stemloop", "sunward": "sunward_stemloop",
+		"chorus": "chorus_loop_a", "glasswrights": "glasswright_combo2", "meridian": "directorate_2485",
+		"hullbreakers": "hullbreaker_2485", "eclipse": "eclipse_2485"}
+	# R590: an old faction id (an old save, a bench row) still picks the same music as its game id
+	for old in FactionIds.legacy_map():
+		stem_by_faction[old] = stem_by_faction[FactionIds.canon(old)]
 	for fac in stem_by_faction:
 		if fac == "":
 			continue
@@ -92,8 +96,8 @@ func _run() -> void:
 	_ok(m.call("faction_preview_id", "nobody") == "", "unknown faction has no preview")
 	m.call("play_faction_preview", "nobody")
 	_check_single(m, "title", TITLE_LOOP)
-	for fac in ["", "voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
-		m.call("play_battle", "voidsworn", fac)
+	for fac in ["", "sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse", "hegemony", "ithar"]:
+		m.call("play_battle", "voidsworn" if fac == "ithar" else "sunward", fac)
 		_step(m, 3.0)
 		var a: Dictionary = m.call("state")
 		_ok(float(a["calm_db"]) > -20.0, "calm layer audible at battle start (%s): %.1f dB" % [fac, a["calm_db"]])
@@ -121,7 +125,7 @@ func _run() -> void:
 	var boss_id := String(man.get("battle", {}).get("boss", ""))
 	var boss_pair: Array = (m.get("_stem_pairs") as Dictionary).get("boss", [])
 	_ok(boss_pair == ["boss_2485_calm", "boss_2485_full"], "the picked boss pair is wired")
-	m.call("play_battle", "voidsworn", "chorus", true)
+	m.call("play_battle", "sunward", "chorus", true)
 	_step(m, 3.0)
 	if boss_pair.size() == 2:
 		_check_pair(m, tracks, String(boss_pair[0]).trim_suffix("_calm"))   # issue 2485: the boss pair is the whole score
@@ -154,7 +158,7 @@ func _run() -> void:
 	_ok(not sting.playing and sting.stream == null, "quick exit to title stops the victory outro")
 	m.call("defeat")
 	_ok(sting.playing and sting.stream != null, "defeat outro plays while the result is open")
-	m.call("play_battle", "voidsworn", "corsair")
+	m.call("play_battle", "sunward", "hullbreakers")
 	_ok(not sting.playing and sting.stream == null, "new battle stops the defeat outro")
 	m.call("victory")
 	m.call("stop")
@@ -209,7 +213,7 @@ func _check_2485(m: Node) -> void:
 	var test_pairs := pairs.duplicate()
 	test_pairs["boss"] = ["chorus_loop_a_calm", "chorus_loop_a_full"]
 	m.set("_stem_pairs", test_pairs)
-	m.call("play_battle", "voidsworn", "hegemony", true)
+	m.call("play_battle", "sunward", "meridian", true)
 	_step(m, 3.0)
 	_ok(bool(m.get("_stem_pair")), "boss fight plays the boss pair when one is wired")
 	var calm: AudioStreamPlayer = m.get("_calm")
@@ -241,7 +245,7 @@ func _check_2485_missing_files() -> void:
 	var pairs: Dictionary = f.get("_stem_pairs")
 	pairs["boss"] = [String(pairs["boss"][0]), "boss_gone_full"]
 	(f.get("_map_loops") as Dictionary)["2"] = "map_gone"
-	f.call("play_battle", "voidsworn", "chorus", true)
+	f.call("play_battle", "sunward", "chorus", true)
 	_step(f, 3.0)
 	var hot: AudioStreamPlayer = f.get("_hot")
 	var bed: AudioStreamPlayer = f.get("_bed")

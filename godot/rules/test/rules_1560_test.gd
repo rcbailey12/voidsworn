@@ -12,7 +12,7 @@ var B: Dictionary
 var P: Array
 var E: Array
 
-func fresh(fleet: Array, fac: String, enemies: Array, pfac: String = "voidsworn") -> void:
+func fresh(fleet: Array, fac: String, enemies: Array, pfac: String = "sunward") -> void:
 	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": pfac, "fleet": fleet, "fac": fac, "enemies": enemies,
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	B = R.B; B["terrain"] = {}; B["log"] = []
@@ -83,32 +83,32 @@ func _init() -> void:
 
 # ---------- R396 ----------
 func c_r396_turn() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	u["mp"] = 4; u["turnsLeft"] = 2; u["postFire"] = true; u["postMp"] = 0
 	return [R.canRotate(u) == false, "canRotate " + str(R.canRotate(u))]
 func c_r396_fade() -> Array:
-	fresh(["i_blade"], "hegemony", ["h_picket"], "ithar"); var u = P[0]
+	fresh(["i_blade"], "meridian", ["h_picket"], "glasswrights"); var u = P[0]
 	u["mp"] = 4; u["turnsLeft"] = 2; u["postFire"] = true; u["postMp"] = 2; u["pivotUsed"] = true
 	R.rotateUnit(u, 1); R.rotateUnit(u, 1)
 	return [R.z0(u.get("postMp")) == 0 and R.postFireMp(u) == 0, "postMp " + str(u.get("postMp")) + ", postFireMp " + str(R.postFireMp(u))]
 func c_r396_token() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	u["mp"] = 4; u["turnsLeft"] = 2; u["postFire"] = true; u["postMp"] = 0; u["treeFreeTurn"] = 1; var f0 = int(u["facing"])
 	var can: bool = R.canRotate(u); R.rotateUnit(u, 1)
 	var ok: bool = can and int(u["facing"]) != f0 and R.z0(u.get("treeFreeTurn")) == 0 and R.z0(u.get("postMp")) == 0 and int(u["mp"]) == 4 and R.canRotate(u) == false
 	return [ok, "canRotate " + str(can) + ", facing " + str(f0) + " to " + str(u["facing"]) + ", token " + str(u.get("treeFreeTurn")) + ", postMp " + str(u.get("postMp")) + ", mp " + str(u["mp"])]
 func c_r396_ram() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; u["mp"] = 4
 	var before: bool = R.ramInfo(u) != null; u["postFire"] = true; u["postMp"] = 0; var after = R.ramInfo(u)
 	return [before and after == null, "ram before firing " + str(before) + ", after " + str(after != null)]
 # ---------- group A ----------
 func c_1() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var t = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var t = P[0]
 	t["shMax"] = 0; t["ironCarry"] = 0.95; var m = R.cmdTaken(t)
 	return [near(m, 0.05), "cmdTaken " + str(m)]
 func c_2() -> Array:
-	fresh(["penitent"], "deathless", ["d_harvester"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "eclipse", ["d_harvester"]); var u = P[0]; var t = E[0]
 	for x in E: x["weapons"] = []
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; t["facing"] = 0; t["hp"] = 9999; t["maxHp"] = 9999
 	u["weapons"] = [wpn("torp", "F")]; B["tree"] = [{"k": "cutTurn", "key": "t1560:cutTurn"}]; u["treeFreeTurn"] = 0
@@ -117,47 +117,47 @@ func c_2() -> Array:
 		u["weapons"][0]["fired"] = false; u["weapons"][0]["cdLeft"] = 0; u["postFire"] = false; R.fireWeapon(u, 0, t); i += 1
 	return [R.z0(u.get("treeFreeTurn")) == 1, "treeFreeTurn on the real ship " + str(u.get("treeFreeTurn"))]
 func c_3() -> Array:
-	fresh(["penitent"], "deathless", ["d_harvester", "d_jackal", "d_scythe"])
+	fresh(["penitent"], "eclipse", ["d_harvester", "d_jackal", "d_scythe"])
 	B["cfg"]["kind"] = "boss"; var boss = E[0]; boss["boss"] = true; boss["hp"] = floor(boss["maxHp"] * 0.4)
 	var wreck = E[1]; wreck["dead"] = true; wreck["riseAt"] = B["round"]; wreck["fled"] = false
 	R.escortsBreak(); var risen: Array = R.legionTurn("enemy")
 	return [R.jt(wreck.get("dead")) and wreck.get("riseAt") == null and risen.size() == 0, "wreck dead " + str(wreck.get("dead")) + ", riseAt " + str(wreck.get("riseAt")) + ", risen " + str(risen.size())]
 func c_5() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"])
+	fresh(["penitent"], "meridian", ["h_picket"])
 	B["syncR"] = {"player": 8}; R.applyVerb("drill")
 	return [near(R.syncR("player"), 8) and float(R.syncDmg("player")) >= 0.2, "syncR " + str(R.syncR("player")) + ", syncDmg " + str(R.syncDmg("player"))]
 func c_6() -> Array:
-	fresh(["penitent", "harrow"], "hegemony", ["h_picket"])
+	fresh(["penitent", "harrow"], "meridian", ["h_picket"])
 	B["round"] = 1; P[1]["dead"] = true; P[1]["exited"] = true; P[1]["fled"] = true
 	return [near(R.cmdTier(), 0), "cmdTier " + str(R.cmdTier())]
 # ---------- group B ----------
 func c_7() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; t["q"] = 7; t["r"] = 5; var flak = wpn("flak", "T")
 	var v = R.evalOffense(u, [flak], [t]); var vv = R.evalOffenseVet(u, [flak], [t], null)
 	return [near(v, 0) and near(vv, 0), "evalOffense " + str(v) + ", evalOffenseVet " + str(vv)]
 func c_8() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var c = P[0]; var w = E[1]
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var c = P[0]; var w = E[1]
 	w["isSq"] = true; w["parent"] = c["id"]; c["stance"] = "screen"
 	var n: int = R.squadronsOf(c).size(); var st = R.wingStance(w)
 	return [n == 0 and str(st) == "strike", "wings counted " + str(n) + ", wing stance " + str(st)]
 func c_9() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 7; t["r"] = 5; t["facing"] = 3; t["shp"] = 0; R.syncShields(t); t["armor"] = 0.4; t["shredded"] = 0
 	var w = wpn("gauss", "F"); w["armorPierce"] = 0.5; w["pierce"] = 0
 	var e = R.expectedVs(u, w, t); var want = e.raw * (1 - 0.2) * R.braceMul(t) * R.cmdTaken(t) * R.guardMul(t)
 	return [absf(e.hull - want) < 1e-6, "hull " + str(e.hull) + ", want " + str(want)]
 func c_10() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	u["q"] = 6; u["r"] = 6; var fx = u["fx"].duplicate(); fx["lineGuard"] = 0.3; u["fx"] = fx
 	var v = R.stateView(u, {"q": 7, "r": 6, "f": 0}); var m = R.guardMul(v)
 	return [near(m, 1), "guardMul " + str(m)]
 func c_11() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var t = P[0]; var sh = R.aiShooters()
+	fresh(["penitent"], "meridian", ["h_picket"]); var t = P[0]; var sh = R.aiShooters()
 	t["sh"] = [0, 0, 0, 0]; var a = R.aiFocusVal(t, sh); t["sh"] = [999, 999, 999, 999]; var b = R.aiFocusVal(t, sh)
 	return [near(a, b), "with no side catches " + str(a) + ", with 999 each " + str(b)]
 func c_12() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var p = P[0]; B["alt"] = true
+	fresh(["penitent"], "meridian", ["h_picket"]); var p = P[0]; B["alt"] = true
 	var w = null
 	for x in p["weapons"]:
 		if x["k"] != "flak": w = x; break
@@ -166,7 +166,7 @@ func c_12() -> Array:
 	return [a == false and b == false, "activated " + str(a) + ", cooling " + str(b)]
 # ---------- group C ----------
 func c_13() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var u = P[0]
 	u["q"] = 8; u["r"] = 8; u["facing"] = 0; u["mp"] = 4; u["turnsLeft"] = 2; E[0]["q"] = 9; E[0]["r"] = 8; E[1]["q"] = 9; E[1]["r"] = 9
 	B["tree"] = [{"k": "mirrorAside", "key": "t1560:mirrorAside"}]; B["cmd"] = {"id": "surge", "side": "player", "round": B["round"], "tier": 0}
 	var two := 0
@@ -177,13 +177,13 @@ func c_13() -> Array:
 		if n >= 2: two += 1
 	return [two == 0, "states that dive twice for free " + str(two)]
 func c_15() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 4; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; u["mp"] = 4; u["postFire"] = true; u["postMp"] = 0
 	var v = R.dup(u); v["q"] = 5; v["r"] = 5; v["mp"] = 3
 	var r = R.ramInfo(v)
 	return [r == null, "ram from the moved copy " + str(r != null)]
 func c_16() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var u = P[0]; var t = E[0]; var far = E[1]
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var u = P[0]; var t = E[0]; var far = E[1]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; far["q"] = 8; far["r"] = 12; var hp0 = far["hp"]
 	var w = wpn("doom", "F"); u["weapons"] = [w]
 	B["tree"] = [{"k": "arcsWarm", "key": "t1560:arcsWarm", "n": 0.25}]; B["volleyMul"] = {"side": "player", "m": 1}
@@ -191,7 +191,7 @@ func c_16() -> Array:
 	R.landVolley(u, w, t, {"quad": R.shieldQuad(t, u), "shBefore": R.z0(t.get("shp")), "shots": [true], "called": null, "res": res})
 	return [far["hp"] == hp0, "ship 7 hexes away lost " + str(hp0 - far["hp"])]
 func c_16_attrib() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var u = P[0]; var t = E[0]; var nb = E[1]
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var u = P[0]; var t = E[0]; var nb = E[1]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; nb["q"] = 9; nb["r"] = 5
 	var th0 = float(t["hp"]); var n0 = float(nb["hp"]) + float(R.z0(nb.get("shp")))
 	var w = wpn("doom", "F"); u["weapons"] = [w]
@@ -201,29 +201,29 @@ func c_16_attrib() -> Array:
 	var nLost = n0 - float(nb["hp"]) - float(R.z0(nb.get("shp")))
 	return [int(R.hdist(t, nb)) == 1 and nLost > 0 and near(res.hull, th0 - float(t["hp"])), "target lost " + str(th0 - float(t["hp"])) + ", res.hull " + str(res.hull) + ", neighbour lost " + str(nLost)]
 func c_17() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	u["moved"] = true; R.startSideTurn("player")
 	return [u["moved"] == false and not R.canOrder(u, "full"), "moved " + str(u["moved"]) + ", full " + str(R.canOrder(u, "full"))]
 func c_18_garrison() -> Array:
-	fresh(["penitent", "harrow"], "hegemony", ["h_picket"])
+	fresh(["penitent", "harrow"], "meridian", ["h_picket"])
 	P[0]["dead"] = true; P[1]["reinf"] = true
 	return [R.survivorsP() == 0, "survivors " + str(R.survivorsP())]
 func c_18_pivot() -> Array:
-	fresh(["b_spitter"], "hegemony", ["h_picket"], "chorus"); var u = P[0]
+	fresh(["b_spitter"], "meridian", ["h_picket"], "chorus"); var u = P[0]
 	u["mp"] = 0; u["turnsLeft"] = 1; u["pivotUsed"] = false; u["postFire"] = false
 	var turned := 0
 	for s in R.computeReach(u).states:
 		if int(s.q) == int(u["q"]) and int(s.r) == int(u["r"]) and int(s.f) != int(u["facing"]): turned += 1
 	return [turned > 0, "turned states " + str(turned)]
 func c_18_move() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	api.phase = "player"; u["mp"] = 4; u["activated"] = false
 	var q0 = u["q"]; var r0 = u["r"]
 	var st = {"q": q0 + 9, "r": r0, "f": 0, "t": 0, "cost": 1, "path": [{"q": q0 + 9, "r": r0, "f": 0}]}
 	var moved = api.move(u["id"], st)
 	return [moved == false and u["q"] == q0, "move accepted " + str(moved) + ", now at q " + str(u["q"])]
 func c_18_stale_path() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	api.phase = "player"; u["mp"] = 4; u["activated"] = false
 	var real = null
 	for s in R.computeReach(u, true).states:
@@ -233,7 +233,7 @@ func c_18_stale_path() -> Array:
 	var moved = api.move(u["id"], st)
 	return [moved and int(u["q"]) == int(real.q) and int(u["r"]) == int(real.r) and int(u["mp"]) == 3, "moved " + str(moved) + ", at " + str(u["q"]) + "," + str(u["r"]) + ", mp " + str(u["mp"])]
 func c_18_stale_cost() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	api.phase = "player"; u["mp"] = 4; u["activated"] = false
 	var real = null
 	for s in api.reach(u.id):
@@ -247,7 +247,7 @@ func _r466_state(u: Dictionary, q: int, r: int, turns := 0) -> Dictionary:
 		if st.q == q and st.r == r and st.f == u["facing"] and st.t == turns: return st
 	return {}
 func c_r466_raider() -> Array:
-	fresh(["c_raider"], "hegemony", ["h_picket"], "corsair")
+	fresh(["c_raider"], "meridian", ["h_picket"], "hullbreakers")
 	var u: Dictionary = P[0]; u["mp"] = 6
 	var start_q := int(u.q); var start_r := int(u.r)
 	var st := _r466_state(u, start_q + 4, start_r + 2)
@@ -259,7 +259,7 @@ func c_r466_raider() -> Array:
 	if ok: ok = slips[0] > 0 and slips[1] < 5 and slips[1] - slips[0] > 1
 	return [ok, "slips at steps " + str(slips) + ", cost " + str(st.cost)]
 func c_r466_ally() -> Array:
-	fresh(["warden", "cathedral"], "hegemony", ["h_picket"])
+	fresh(["warden", "cathedral"], "meridian", ["h_picket"])
 	var u: Dictionary = P[0]; var ally: Dictionary = P[1]
 	u["mp"] = 3; u["activated"] = false; api.phase = "player"
 	var q := int(u.q); var r := int(u.r); var id := str(u.id)
@@ -282,7 +282,7 @@ func c_r466_ally() -> Array:
 	ok = ok and moved and played and u.q == q + 1 and u.r == r + 1 and u.facing == 0 and u.mp == 0
 	return [ok, "first hex " + str(preview.path[0]) + ", played preview " + str(played)]
 func c_r466_ally_pivot() -> Array:
-	fresh(["h_picket", "h_dominion"], "hegemony", ["h_picket"], "hegemony")
+	fresh(["h_picket", "h_dominion"], "meridian", ["h_picket"], "meridian")
 	var u: Dictionary = P[0]; var ally: Dictionary = P[1]
 	var q := int(u.q); var r := int(u.r)
 	u["mp"] = 6; u["turnsLeft"] = 2
@@ -310,7 +310,7 @@ func _r466_picket() -> Dictionary:
 func c_r466_bend_angle() -> Array:
 	# Vorn: both detours cross the ally (9,8). The other cost-5 route
 	# travels (8,9), (8,8), pivots, then reverses through (9,8), (10,8).
-	fresh(["h_picket", "h_dominion"], "hegemony", ["h_picket"], "hegemony")
+	fresh(["h_picket", "h_dominion"], "meridian", ["h_picket"], "meridian")
 	var u := _r466_picket()
 	P[1].q = 9; P[1].r = 8
 	E[0].q = 9; E[0].r = 9
@@ -321,7 +321,7 @@ func c_r466_bend_angle() -> Array:
 func c_r466_move_count() -> Array:
 	# Sable: the straight two-hex slip crosses an ally. Flying the cost-5
 	# three-hex curve must not grant the third hex of evasion.
-	fresh(["h_picket", "h_dominion"], "hegemony", ["h_picket"], "hegemony")
+	fresh(["h_picket", "h_dominion"], "meridian", ["h_picket"], "meridian")
 	var u := _r466_picket()
 	P[1].q = 9; P[1].r = 9
 	var st := _r466_picket_state(u)
@@ -337,7 +337,7 @@ func c_r466_move_count() -> Array:
 	ok = ok and moved and flew and viewed == 2 and u.hexMoved == 2 and u.mp == 0 and u.facing == 3
 	return [ok, "flown %s, counted %s in preview and %s on commit" % [travel, viewed, u.hexMoved]]
 func c_r466_scars() -> Array:
-	fresh(["c_raider"], "hegemony", ["h_picket"], "corsair")
+	fresh(["c_raider"], "meridian", ["h_picket"], "hullbreakers")
 	var u: Dictionary = P[0]; u["mp"] = 2
 	E[0]["q"] = u.q + 2; E[0]["r"] = u.r - 1
 	B["tree"] = [{"k": "allScars", "key": "t2334:allScars"}]
@@ -350,7 +350,7 @@ func c_r466_scars() -> Array:
 	var ok: bool = passed.has([]) and passed.has([E[0].id]) and not bonus.is_empty() and bonus.cost == 3
 	return [ok, "passed-enemy sets " + str(passed) + ", the bonus reaches three hexes " + str(not bonus.is_empty())]
 func c_r466_standard_forward() -> Array:
-	fresh(["h_picket", "h_dominion", "h_picket"], "hegemony", ["h_picket"], "hegemony")
+	fresh(["h_picket", "h_dominion", "h_picket"], "meridian", ["h_picket"], "meridian")
 	var u := _r466_picket()
 	var flag: Dictionary = P[1]; u.pflag = false; flag.pflag = true
 	flag.q = 10; flag.r = 10
@@ -367,7 +367,7 @@ func c_r466_standard_forward() -> Array:
 
 	# The original equal-cost route leaves the radius. A route that stays
 	# within and skips the ally must not switch on the lineage effect.
-	fresh(["h_picket", "h_dominion", "h_picket"], "hegemony", ["h_picket"], "hegemony")
+	fresh(["h_picket", "h_dominion", "h_picket"], "meridian", ["h_picket"], "meridian")
 	u = P[0]; u.q = 10; u.r = 8; u.mp = 5; u.turnsLeft = 0; u.pflag = false; u.activated = false
 	flag = P[1]; flag.q = 6; flag.r = 9; flag.pflag = true
 	P[2].q = 10; P[2].r = 10
@@ -380,7 +380,7 @@ func c_r466_standard_forward() -> Array:
 	ok = outside.cost == open.cost and not R.treePathTowardFlag(u, outside) and api.move(u.id, outside)
 	return [ok and not R.jt(B.tr.logged.get("t2334:standardForward")), "inside %s, outside %s" % [open.path, outside.path]]
 func c_r466_mirror_aside() -> Array:
-	fresh(["h_picket", "h_dominion"], "hegemony", ["h_picket"], "hegemony")
+	fresh(["h_picket", "h_dominion"], "meridian", ["h_picket"], "meridian")
 	var u: Dictionary = P[0]; u.mp = 3; u.turnsLeft = 0
 	P[1].q = u.q; P[1].r = u.r + 1
 	E[0].q = u.q + 1; E[0].r = u.r
@@ -398,7 +398,7 @@ func c_r466_mirror_aside() -> Array:
 	api.phase = "player"; u.activated = false
 	return [ok and api.move(u.id, used) and R.jt(u.get("treeDiveUsed")), "used %s, unused %s" % [used.path, unused.path]]
 func c_r466_squadron() -> Array:
-	fresh(["h_vanguard", "h_picket"], "hegemony", ["h_picket"], "hegemony")
+	fresh(["h_vanguard", "h_picket"], "meridian", ["h_picket"], "meridian")
 	P[0].r = 11; P[1].r = 12
 	var wing: Dictionary = R.makeWing(P[0], {"q": 8, "r": 6}, R.wingKind(P[0]))
 	wing.mp = 6; wing.facing = 0
@@ -426,17 +426,17 @@ func _preview_shield(t, pool: float) -> float:
 	var out = R.previewVolley(u, [0], t)
 	return float(out[0]["shield"]) if out.has(0) else -1.0
 func c_18_preview_route() -> Array:
-	fresh(["penitent"], "hegemony", ["h_dominion"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_dominion"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; t["facing"] = 3
 	var a = _preview_shield(t, 9.0); var b = _preview_shield(t, 9.4)
 	return [absf(a - b) < 1e-6, "shield with a 9 pool " + str(a) + ", with 9.4 " + str(b)]
 func c_18_preview_hunter() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 8; t["r"] = 5; t["facing"] = 3
 	var w = wpn("torp", "F"); u["weapons"] = [w]
 	var p0 = R.previewVolley(u, [0], t)
 	if not p0.has(0): return [false, "no preview"]
 	var plain = float(p0[0]["hit"])
-	t["hunter"] = true; B["hunter"] = {"weak": ["torp"], "fac": "hegemony"}
+	t["hunter"] = true; B["hunter"] = {"weak": ["torp"], "fac": "meridian"}
 	var weak = float(R.previewVolley(u, [0], t)[0]["hit"])
 	return [near(weak, minf(95.0, plain + 15.0)), "hit " + str(plain) + " plain, " + str(weak) + " with the weakness"]

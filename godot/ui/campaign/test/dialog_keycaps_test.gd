@@ -111,7 +111,7 @@ func _run() -> void:
 	c.playtest_default = true
 	c.persist_on = false
 	c.rng.rnd_seed(1075)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.RUN["fleet"] = []
 	for row in [["penitent", "Oath"], ["harrow", "Spark"], ["reliquary", "Hearth"]]:
 		var ship: Dictionary = c.newShip(row[0])
@@ -183,7 +183,7 @@ func _run() -> void:
 	_ok(ui._overlay == "" and str(c.RUN.get("pos", "")) == picked, "item 25: Jump with the Dossier open shuts it and goes to the pick (pos %s)" % str(c.RUN.get("pos", "")))
 	# Mixed fleet Protocol benefit counts: a ship whose captain already has Last Stand does not gain L_iron again.
 	if c.RUN["fleet"].size() < 2:
-		c.RUN["fleet"].append(c.newShip(c.cheapHull("voidsworn")))
+		c.RUN["fleet"].append(c.newShip(c.cheapHull("sunward")))
 	var f0: Dictionary = c.RUN["fleet"][0]
 	var f1: Dictionary = c.RUN["fleet"][1]
 	f0["cap"]["perks"] = ["laststand"]

@@ -107,7 +107,7 @@ func _view(c: Array, calm := false):
 	var sv = SV.new()
 	sv.set_process(false)
 	root.add_child(sv)
-	sv.u = {"id": "t", "fac": "voidsworn", "cls": c[0]}
+	sv.u = {"id": "t", "fac": "sunward", "cls": c[0]}
 	sv.calm = calm
 	sv.L = float(c[2]) * 1.6
 	sv.half_w = sv.L * 0.12

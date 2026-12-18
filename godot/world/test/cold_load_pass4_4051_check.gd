@@ -397,7 +397,7 @@ func _test_item1_parallel_debris_and_cache() -> void:
 	_check(DEATH._lanes_in_use == 0, "1A: zero cut lanes leaked after parallel unplanned cut (helper_work=%s)" % [helper_work])
 
 	# 1B: HD.cut parallel parity + early per-faction board-debris start + teardown
-	var source := {"faction": "ithar", "surfs": cut_surfs, "placeholder": true}
+	var source := {"faction": "glasswrights", "surfs": cut_surfs, "placeholder": true}
 	var cuts := []
 	for mode in ["0", "1"]:
 		OS.set_environment("VS_COLD_LOAD4", mode)
@@ -408,8 +408,8 @@ func _test_item1_parallel_debris_and_cache() -> void:
 		and var_to_bytes(cuts[0]) == var_to_bytes(cuts[1]), "1A: A/B exact dense debris, mirrored winding and first 64 edge sites")
 	var root_node := Node3D.new()
 	root.add_child(root_node)
-	var ship_a := _make_fake_ship(root_node, "voidsworn", "V_TEST_4051", _make_box_mesh(Vector3(14.0, 3.0, 4.5), 6, 4, 4, true))
-	var ship_b := _make_fake_ship(root_node, "hegemony", "H_TEST_4051", _make_box_mesh(Vector3(12.0, 2.6, 4.0), 5, 4, 4, false))
+	var ship_a := _make_fake_ship(root_node, "sunward", "V_TEST_4051", _make_box_mesh(Vector3(14.0, 3.0, 4.5), 6, 4, 4, true))
+	var ship_b := _make_fake_ship(root_node, "meridian", "H_TEST_4051", _make_box_mesh(Vector3(12.0, 2.6, 4.0), 5, 4, 4, false))
 
 	var prev_cache_dir := CACHE.directory
 	var prev_file_lim := CACHE.file_limit
@@ -585,7 +585,7 @@ func _saturated_batches() -> void:
 			"name": "probe", "id": "test", "blocked": []}],
 		"muzzles": [{"tur": 0, "lp": Vector3.RIGHT, "lf": Vector3.RIGHT, "ex": {}}]}
 	var sources := []
-	for faction in ["ithar", "chorus"]:
+	for faction in ["glasswrights", "chorus"]:
 		sources.append({"faction": faction, "placeholder": true,
 			"surfs": [{"arrays": arrays, "xf": xf, "mat": 0, "fmt": 0}]})
 	FX.drain_retired()
@@ -852,7 +852,7 @@ func _test_item3_terrain_rocks_and_hulk_prefetch() -> void:
 		probe.add_child(probe.props)
 		probe.WI = {"seed": 4051}
 		probe.VW = {"terrain": {"0,0": "rock", "1,0": "hulk", "2,0": "debris", "3,0": "hulk", "4,0": "hulk"},
-			"map": {"holes": []}, "units": [{"id": "i1", "fac": "ithar"}]}
+			"map": {"holes": []}, "units": [{"id": "i1", "fac": "glasswrights"}]}
 		requests.append(probe._terrain_files_from(mock_man, {"3,0": true}, {}, false))
 		probe._terrain(false, {"3,0": true})
 		var poses := []
@@ -879,7 +879,7 @@ func _test_item3_terrain_rocks_and_hulk_prefetch() -> void:
 		"terrain": terrain,
 		"units": [
 			{"id": "c1", "fac": "chorus"},
-			{"id": "i1", "fac": "ithar"},
+			{"id": "i1", "fac": "glasswrights"},
 		],
 		"map": {"holes": []},
 	}
@@ -910,22 +910,22 @@ func _test_item3_terrain_rocks_and_hulk_prefetch() -> void:
 	var hole_cells := [[3, 3], [4, 3]]
 	b.VW = {
 		"terrain": {"3,3": "hulk", "4,3": "hulk"},
-		"units": [{"id": "i1", "fac": "ithar"}],
+		"units": [{"id": "i1", "fac": "glasswrights"}],
 		"map": {"holes": [{"kind": "hulk", "cells": hole_cells}]},
 	}
-	var hole_code := BV.hole_hulk_code(hole_cells, b.hex_world, b.WI, ["ithar"])
+	var hole_code := BV.hole_hulk_code(hole_cells, b.hex_world, b.WI, ["glasswrights"])
 	var files_hole: Array = b._terrain_files_from(mock_man, {}, {}, false)
 	_check(files_hole == ["res://mock/%s.scn" % hole_code], "3: hulk-hole-only board skips open-hulk prefetch and fetches exact hole hulk (%s)" % hole_code)
 
 	b.VW = {
 		"terrain": {},
-		"units": [{"id": "i1", "fac": "ithar"}],
+		"units": [{"id": "i1", "fac": "glasswrights"}],
 		"map": {"holes": []},
 	}
 	var sw := {"i1": [Vector2i(1, 1)]}
 	var sw_rng := RandomNumberGenerator.new()
 	sw_rng.seed = hash("wreck|i1|1,1")
-	var sw_code := A4P.pick_hulk(sw_rng.randi(), ["ithar"], "ithar")
+	var sw_code := A4P.pick_hulk(sw_rng.randi(), ["glasswrights"], "glasswrights")
 	var files_sw: Array = b._terrain_files_from(mock_man, {"1,1": true}, sw, false)
 	_check(files_sw == ["res://mock/%s.scn" % sw_code], "3: saved_wrecks prefetches exact faction wreck hulk (%s)" % sw_code)
 
@@ -996,7 +996,7 @@ func _test_item4_shared_readback_and_warm_debris() -> void:
 			reads["count"] = int(reads["count"]) + 1
 		return SHIP.read_surface_arrays(fx, ship, m, si, true)
 
-	var fake_ship := _make_fake_ship(holder, "voidsworn", "V_READ_4051", mesh_comp)
+	var fake_ship := _make_fake_ship(holder, "sunward", "V_READ_4051", mesh_comp)
 	var a_ship: Array = reader2.call(mesh_comp, 0)
 	var v_before := (a_ship[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 	var faces_cached := HULL.faces_of(fake_ship, fake_ship.meshes, null, {}, reader2)
@@ -1013,7 +1013,7 @@ func _test_item4_shared_readback_and_warm_debris() -> void:
 	_check((a_ship[Mesh.ARRAY_VERTEX] as PackedVector3Array) == v_before, "4A: faces_of snapping never mutates shared cached vertex arrays")
 	_check(not hd_srcs.is_empty(), "4A: hull_debris.gather succeeded through shared array_reader")
 
-	var fake_plain := _make_fake_ship(holder, "hegemony", "H_READ_4051", mesh_plain)
+	var fake_plain := _make_fake_ship(holder, "meridian", "H_READ_4051", mesh_plain)
 	var faces_plain_cached := HULL.faces_of(fake_plain, fake_plain.meshes, null, {}, reader2)
 	var faces_plain_direct := HULL.faces_of(fake_plain, fake_plain.meshes)
 	_check(faces_plain_cached == faces_plain_direct, "4A: cached faces_of matches Mesh.get_faces() bit-for-bit on uncompressed mesh")
@@ -1033,7 +1033,7 @@ func _test_item4_shared_readback_and_warm_debris() -> void:
 	var fake_world := FakeWorld.new()
 	holder.add_child(fake_world)
 	holder.add_to_group("battle_loading")
-	var chunk_ship := _make_fake_ship(holder, "voidsworn", "V_WARM_4051", _make_box_mesh(Vector3(10.0, 2.5, 3.5), 4, 3, 3, false))
+	var chunk_ship := _make_fake_ship(holder, "sunward", "V_WARM_4051", _make_box_mesh(Vector3(10.0, 2.5, 3.5), 4, 3, 3, false))
 	var warm_chunks := HD.cut(HD.gather([chunk_ship]))
 	_check(not warm_chunks.is_empty(), "4B: prepared debris chunks for persistent warm check")
 

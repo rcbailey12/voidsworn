@@ -149,7 +149,7 @@ func _cold_albedo(img: Image, fac := "", metal_edge := false) -> bool:
 			var c := img.get_pixel(x, y)
 			if metal_edge and maxi(c.r8, maxi(c.g8, c.b8)) > 128:
 				return false
-			if fac == "corsair" and c.r8 >= 80 and c.g8 < c.r8 * 0.68 and c.b8 < c.r8 * 0.68:
+			if fac == "hullbreakers" and c.r8 >= 80 and c.g8 < c.r8 * 0.68 and c.b8 < c.r8 * 0.68:
 				return false
 			if c.r8 >= 200 and c.g8 < c.r8 * 0.75 and c.b8 < c.r8 * 0.40:
 				return false
@@ -340,15 +340,15 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 		if raw_b < 0:
 			return {"ok": false, "why": "%s invalid ORM image" % mname}
 		max_raw_blue = maxi(max_raw_blue, raw_b)
-		var metal_edge := fac not in ["chorus", "ithar"] and mname.ends_with("_edge")
-		if metal_edge or fac == "deathless":
+		var metal_edge := fac not in ["chorus", "glasswrights"] and mname.ends_with("_edge")
+		if metal_edge or fac == "eclipse":
 			var orm: Image = img_decoded[orm_src]
 			var factor := float(pbr.get("roughnessFactor", 1.0))
 			for y in orm.get_height():
 				for x in orm.get_width():
 					if orm.get_pixel(x, y).g * factor < 0.62:
 						return {"ok": false, "why": "%s glossy cut at (%d,%d)" % [mname, x, y]}
-		if fac == "chorus" or fac == "ithar":
+		if fac == "chorus" or fac == "glasswrights":
 			if mf > 0.0001:
 				return {"ok": false, "why": "%s %s metallicFactor=%.4f (expected 0.0)" % [fac, mname, mf]}
 			if raw_b != 0:
@@ -363,7 +363,7 @@ func _audit_glb_binary(path: String, fac: String) -> Dictionary:
 		var bc_src := int(textures[bc_idx].get("source", -1))
 		if bc_src < 0 or bc_src >= img_decoded.size() or not _cold_albedo(img_decoded[bc_src], fac, metal_edge):
 			return {"ok": false, "why": "%s invalid, hot or pale cut albedo" % mname}
-		if fac == "deathless":
+		if fac == "eclipse":
 			var why_bc := _check_eclipse_per_texel_albedo(img_decoded[bc_src])
 			if why_bc != "":
 				return {"ok": false, "why": "%s: %s" % [mname, why_bc]}
@@ -405,7 +405,7 @@ func _check_hull_chunks() -> void:
 		var cap := mesh.surface_get_material(1) as ShaderMaterial
 		_check(_has_cold_finish(skin) and _has_cold_finish(cap),
 			"%s field skin and cap both force the final emission to zero" % fac)
-		var kind := LIVING.DEATH.CAP_FLESH if fac == "chorus" else (LIVING.DEATH.CAP_GLASS if fac == "ithar" else LIVING.DEATH.CAP_METAL)
+		var kind := LIVING.DEATH.CAP_FLESH if fac == "chorus" else (LIVING.DEATH.CAP_GLASS if fac == "glasswrights" else LIVING.DEATH.CAP_METAL)
 		_check(skin.get_shader_parameter("fx_power") == 0.0 and skin.get_shader_parameter("interior_light") == Vector3.ZERO
 			and cap.get_shader_parameter("heat") == 0.0 and cap.get_shader_parameter("interior_light") == Vector3.ZERO
 			and cap.get_shader_parameter("cap_kind") == kind, "%s hull insert has a cold skin and faction cut face" % fac)
@@ -421,7 +421,7 @@ func _check_missing_hulks() -> void:
 	var parent := Node3D.new()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1362
-	for fac in ["chorus", "ithar"]:
+	for fac in ["chorus", "glasswrights"]:
 		var kit := LIVING.faction_wreck_pieces(fac)
 		var cluster := BV.hulk_fallback(parent, Vector3.ZERO, rng, fac)
 		var parts := cluster.get_children()
@@ -454,9 +454,9 @@ func _check_assets_and_materials() -> void:
 	lava.set_pixel(1, 1, Color(1.0, 0.34, 0.02))
 	_check(not _cold_albedo(lava), "a single painted lava texel fails the albedo check")
 	lava.set_pixel(1, 1, Color8(132, 60, 43))
-	_check(not _cold_albedo(lava, "corsair"), "saturated rust below the general orange limit fails on Ashfall")
+	_check(not _cold_albedo(lava, "hullbreakers"), "saturated rust below the general orange limit fails on Ashfall")
 	lava.set_pixel(1, 1, Color8(168, 176, 184))
-	_check(not _cold_albedo(lava, "hegemony", true), "pale exposed metal fails on a torn edge")
+	_check(not _cold_albedo(lava, "meridian", true), "pale exposed metal fails on a torn edge")
 	# Self-test: prove welded cross-surface topology audit catches open + >2-face non-manifold edges.
 	var probe := ArrayMesh.new()
 	var s0 := []
@@ -511,7 +511,7 @@ func _check_assets_and_materials() -> void:
 	for fac in LIVING.FACTION_SCRAP_FACTIONS:
 		var paths := LIVING.faction_wreck_paths(fac)
 		_check(paths.size() == LIVING.FACTION_SCRAP_PIECES.size(), "%s exposes %d scrap paths" % [fac, LIVING.FACTION_SCRAP_PIECES.size()])
-		var rows: Array = man_factions.get(fac, [])
+		var rows: Array = man_factions.get(WORLD.FactionIds.stem(fac), [])   # R590: the scrap manifest keeps the old stems
 		_check(rows.size() == LIVING.FACTION_SCRAP_PIECES.size(), "%s manifest has %d provenance entries" % [fac, LIVING.FACTION_SCRAP_PIECES.size()])
 		for row in rows:
 			var rname := "%s/%s" % [fac, str(row.get("name", ""))]
@@ -527,7 +527,7 @@ func _check_assets_and_materials() -> void:
 			kit_ok = kit_ok and "variants.build" in kbuilders and "paint_stack.zone_material" in kbuilders
 			kit_ok = kit_ok and not objects.is_empty() and row.get("cut_bounds", []).size() == 6
 			kit_ok = kit_ok and int(row.get("cut_faces", 0)) > 0 and int(row.get("projecting_ribs", 0)) >= 3
-			if fac == "ithar" and row.name != "conduit_module":
+			if fac == "glasswrights" and row.name != "conduit_module":
 				kit_ok = kit_ok and "ithar_GL1_mosaic_core" in objects and "H.gw_pearl" in szones
 				kit_ok = kit_ok and objects.any(func(o): return str(o).begins_with("gw_mullions_"))
 			_check(kit_ok, "%s provenance cites real kit files, builders, and stack zones (%s)" % [rname, ",".join(kbuilders)])
@@ -535,7 +535,7 @@ func _check_assets_and_materials() -> void:
 				"%s manifest records watertight 2-manifold geometry (open=%d, non_manifold=%d)" % [rname, int(row.get("open_edges", -1)), int(row.get("non_manifold_edges", -1))])
 			var count := int(row.get("triangles", -1))
 			_check(count >= MIN_TRIS and count <= MAX_TRIS, "%s manifest triangle count in range (%d)" % [rname, count])
-			if fac == "chorus" or fac == "ithar":
+			if fac == "chorus" or fac == "glasswrights":
 				_check(float(row.get("max_metallic_factor", 1.0)) <= 0.0001 and int(row.get("raw_orm_blue_max", 255)) == 0,
 					"%s manifest records metallicFactor=0.0 AND raw_orm_blue_max=0" % rname)
 
@@ -577,7 +577,7 @@ func _check_assets_and_materials() -> void:
 					continue
 				_check(mat.normal_enabled and mat.normal_texture != null, "%s surface %d binds lossless normal map" % [label, si])
 				_check(mat.roughness_texture != null, "%s surface %d binds ORM roughness texture" % [label, si])
-				if fac == "chorus" or fac == "ithar":
+				if fac == "chorus" or fac == "glasswrights":
 					non_metal_slots += 1
 					var orm_tex: Texture2D = mat.roughness_texture if mat.roughness_texture != null else mat.metallic_texture
 					var orm_img := orm_tex.get_image() if orm_tex != null else null
@@ -586,7 +586,7 @@ func _check_assets_and_materials() -> void:
 					_check(raw_b == 0, "%s surface %d raw ORM blue channel == 0 in every texel (max=%d)" % [label, si, raw_b])
 					var alb := _image_mean_rgb(mat.albedo_texture)
 					_check(alb.x > 0.04 or alb.y > 0.04 or alb.z > 0.04, "%s surface %d has zero matte-black soot crush (mean=%s)" % [label, si, str(alb)])
-				elif fac == "deathless":
+				elif fac == "eclipse":
 					var alb_img := mat.albedo_texture.get_image() if mat.albedo_texture != null else null
 					var why_a := _check_eclipse_per_texel_albedo(alb_img)
 					_check(why_a == "", "%s surface %d albedo strictly violet-only per texel (%s)" % [label, si, "ok" if why_a == "" else why_a])
@@ -620,32 +620,32 @@ func _build_debris_world(units: Array, opts_extra: Dictionary, seed_v: int) -> W
 
 func _check_faction_matching_and_resolver() -> void:
 	# 1. Shared resolver consistency across Array / String / null / unknown inputs
-	_check(LIVING.resolve_debris_factions([]) == ["voidsworn", "corsair"], "resolve_debris_factions([]) -> voidsworn/corsair")
-	_check(LIVING.resolve_debris_factions(["bogus", ""]) == ["voidsworn", "corsair"], "resolve_debris_factions(unknown) -> voidsworn/corsair")
-	_check(LIVING.resolve_debris_factions(null) == ["voidsworn", "corsair"], "resolve_debris_factions(null) -> voidsworn/corsair")
-	_check(LIVING.resolve_debris_factions(["ithar", "chorus", "ithar"]) == ["ithar", "chorus"], "resolve_debris_factions deduplicates participating factions")
+	_check(LIVING.resolve_debris_factions([]) == ["sunward", "hullbreakers"], "resolve_debris_factions([]) -> voidsworn/corsair")
+	_check(LIVING.resolve_debris_factions(["bogus", ""]) == ["sunward", "hullbreakers"], "resolve_debris_factions(unknown) -> voidsworn/corsair")
+	_check(LIVING.resolve_debris_factions(null) == ["sunward", "hullbreakers"], "resolve_debris_factions(null) -> voidsworn/corsair")
+	_check(LIVING.resolve_debris_factions(["glasswrights", "chorus", "glasswrights"]) == ["glasswrights", "chorus"], "resolve_debris_factions deduplicates participating factions")
 
 	# 2. Sky opts["fac"] isolation (e.g. look_bench passing sky fac with position-only units)
-	for sky_fac in ["voidsworn", "ithar", "chorus"]:
+	for sky_fac in ["sunward", "glasswrights", "chorus"]:
 		var w_sky := await _build_debris_world([{"q": 0, "r": 0}], {"fac": sky_fac}, 13628)
 		_check(w_sky.battle_factions().is_empty(),
 			"sky opts['fac']='%s' with position-only units does not hijack battle_factions() (got %s)" % [sky_fac, str(w_sky.battle_factions())])
 		var res_sky := LIVING.resolve_debris_factions(w_sky, 13628)
-		_check(res_sky == ["voidsworn", "corsair"],
+		_check(res_sky == ["sunward", "hullbreakers"],
 			"sky opts['fac']='%s' with position-only units falls back to voidsworn/corsair (got %s)" % [sky_fac, str(res_sky)])
 		var seen_sky := {}
 		for child in w_sky._living.get_children():
 			if child is MultiMeshInstance3D and child.name.begins_with("WreckScrap_"):
 				seen_sky[String(child.get_meta("wreck_faction", ""))] = true
-		_check(seen_sky.size() == 2 and seen_sky.has("voidsworn") and seen_sky.has("corsair"),
+		_check(seen_sky.size() == 2 and seen_sky.has("sunward") and seen_sky.has("hullbreakers"),
 			"sky-only '%s' build spawns deterministic two-faction voidsworn+corsair scraps (%s)" % [sky_fac, str(seen_sky.keys())])
 		w_sky.free()
 
 	# 3. Participating battle factions across all 6 factions (3 matchups) + GPU shader tumble checks
 	var matchups := [
-		["voidsworn", "chorus", 13621],
-		["deathless", "ithar", 13622],
-		["hegemony", "corsair", 13623],
+		["sunward", "chorus", 13621],
+		["eclipse", "glasswrights", 13622],
+		["meridian", "hullbreakers", 13623],
 	]
 	var debris_hexes := [_hw(-1, 0), _hw(1, 0), _hw(0, 1)]
 
@@ -658,7 +658,7 @@ func _check_faction_matching_and_resolver() -> void:
 			{"id": "e1", "side": "enemy", "fac": e_fac, "q": 3, "r": 0},
 		]
 		# Deliberately set sky opts["fac"] to a DIFFERENT faction to prove sky selection never leaks in
-		var w := await _build_debris_world(units, {"fac": "hegemony" if p_fac != "hegemony" and e_fac != "hegemony" else "voidsworn"}, seed_v)
+		var w := await _build_debris_world(units, {"fac": "meridian" if p_fac != "meridian" and e_fac != "meridian" else "sunward"}, seed_v)
 		var expected := [p_fac, e_fac]
 		_check(w.battle_factions() == expected, "world.battle_factions() records %s vs %s (got %s)" % [p_fac, e_fac, str(w.battle_factions())])
 		var living = w._living
@@ -772,7 +772,7 @@ func _check_faction_matching_and_resolver() -> void:
 		"terrain": {},
 		"units": [
 			{"id": "p1", "side": "player", "fac": "chorus", "q": -4, "r": 0},
-			{"id": "e1", "side": "enemy", "fac": "deathless", "q": 4, "r": 0},
+			{"id": "e1", "side": "enemy", "fac": "eclipse", "q": 4, "r": 0},
 		],
 		"map": {"holes": [{"kind": "hulk", "cells": hole_cells}]},
 	}
@@ -786,7 +786,7 @@ func _check_faction_matching_and_resolver() -> void:
 		hole_meshes.append_array(hd.find_children("*", "MeshInstance3D", true, false))
 	var hole_ok := not hole_debris.is_empty() and not hole_meshes.is_empty() and hole_meshes.all(func(mi: MeshInstance3D):
 		var wf := String(mi.get_meta("wreck_faction", ""))
-		return (wf == "chorus" or wf == "deathless") and mi.material_override == null and not (mi.mesh is PrimitiveMesh))
+		return (wf == "chorus" or wf == "eclipse") and mi.material_override == null and not (mi.mesh is PrimitiveMesh))
 	_check(hole_ok, "real multi-hex void hole (BOARD -> BV.build) spawns authored chorus/deathless scraps (%d hexes, %d pieces)" % [hole_debris.size(), hole_meshes.size()])
 	board_hole.free()
 
@@ -808,7 +808,7 @@ func _check_faction_matching_and_resolver() -> void:
 		empty_hole_meshes.append_array(hd.find_children("*", "MeshInstance3D", true, false))
 	var empty_hole_ok := not empty_hole_meshes.is_empty() and empty_hole_meshes.all(func(mi: MeshInstance3D):
 		var wf := String(mi.get_meta("wreck_faction", ""))
-		return (wf == "voidsworn" or wf == "corsair") and mi.material_override == null)
+		return (wf == "sunward" or wf == "hullbreakers") and mi.material_override == null)
 	_check(empty_hole_ok, "real multi-hex void hole with empty roster uses unified voidsworn/corsair authored scraps (%d pieces)" % empty_hole_meshes.size())
 	board_empty_hole.free()
 
@@ -818,8 +818,8 @@ func _check_faction_matching_and_resolver() -> void:
 		"hexes": hexes,
 		"terrain": {"-2,0": "hulk"},
 		"units": [
-			{"id": "u_ithar", "side": "player", "fac": "ithar", "q": -3, "r": 0},
-			{"id": "u_heg", "side": "enemy", "fac": "hegemony", "q": 3, "r": 0},
+			{"id": "u_ithar", "side": "player", "fac": "glasswrights", "q": -3, "r": 0},
+			{"id": "u_heg", "side": "enemy", "fac": "meridian", "q": 3, "r": 0},
 		],
 		"map": {},
 	}
@@ -839,7 +839,7 @@ func _check_faction_matching_and_resolver() -> void:
 	board_w.add_wreck("u_ithar", -1, 1)
 	var added_unit: Array = board_w.props.get_children().slice(before_unit).filter(func(n): return n.has_meta("wreck_bit"))
 	_check(added_unit.size() == 2 and added_unit.all(func(n: MeshInstance3D):
-		return String(n.get_meta("wreck_faction", "")) == "ithar" and n.material_override == null),
+		return String(n.get_meta("wreck_faction", "")) == "glasswrights" and n.material_override == null),
 		"real board.add_wreck(unit_id='u_ithar') spawns authored ithar scraps (%d bits)" % added_unit.size())
 
 	var before_battle: int = board_w.props.get_child_count()
@@ -847,7 +847,7 @@ func _check_faction_matching_and_resolver() -> void:
 	var added_battle: Array = board_w.props.get_children().slice(before_battle).filter(func(n): return n.has_meta("wreck_bit"))
 	_check(added_battle.size() == 2 and added_battle.all(func(n: MeshInstance3D):
 		var wf := String(n.get_meta("wreck_faction", ""))
-		return (wf == "ithar" or wf == "hegemony") and n.material_override == null),
+		return (wf == "glasswrights" or wf == "meridian") and n.material_override == null),
 		"real board.add_wreck(unknown id) spawns battle-matched ithar/hegemony scraps (%d bits)" % added_battle.size())
 	board_w.free()
 
@@ -863,7 +863,7 @@ func _check_faction_matching_and_resolver() -> void:
 	var added_fb: Array = board_empty_w.props.get_children().slice(before_fb).filter(func(n): return n.has_meta("wreck_bit"))
 	_check(added_fb.size() == 2 and added_fb.all(func(n: MeshInstance3D):
 		var wf := String(n.get_meta("wreck_faction", ""))
-		return (wf == "voidsworn" or wf == "corsair") and n.material_override == null),
+		return (wf == "sunward" or wf == "hullbreakers") and n.material_override == null),
 		"real board.add_wreck() on empty roster uses unified voidsworn/corsair authored scraps (%d bits)" % added_fb.size())
 	board_empty_w.free()
 
@@ -883,10 +883,10 @@ func _check_zero_cpu_tumble_and_leaks() -> void:
 
 	# 2. Repeated battle build/free cycles (#3055 battle reuse): verify RenderingServer & node counts do not leak
 	var cycle_matchups := [
-		["voidsworn", "corsair", 2001],
-		["chorus", "ithar", 2002],
-		["deathless", "hegemony", 2003],
-		["voidsworn", "chorus", 2004],
+		["sunward", "hullbreakers", 2001],
+		["chorus", "glasswrights", 2002],
+		["eclipse", "meridian", 2003],
+		["sunward", "chorus", 2004],
 	]
 	var children_after_2 := 0
 	var nodes_after_2 := 0

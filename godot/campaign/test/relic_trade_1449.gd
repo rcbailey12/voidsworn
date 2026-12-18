@@ -86,7 +86,7 @@ func _run() -> void:
 		if not await _page(gave, "", ""): return
 		print("PASS: " + name)
 
-	campaign.newRun("vex", "voidsworn")
+	campaign.newRun("vex", "sunward")
 	campaign.RUN.relics = ["ledger2"]
 	var funds = campaign.hullFunds()
 	_open("auction")
@@ -97,7 +97,7 @@ func _run() -> void:
 	# 2. The shipyard's Full specs drawer: same lines as the fleet sheet, closed until asked, on shop, captured and regrown hulls
 	campaign.seed_rng(1450)
 	campaign.META["admirals"]["vex"] = true
-	campaign.newRun("vex", "voidsworn")
+	campaign.newRun("vex", "sunward")
 	ui.map3d.intel = MapIntel.new(campaign)
 	campaign.RUN["credits"] = 900.0
 	var n = campaign.RUN["map"]["cols"][0][0]
@@ -128,7 +128,7 @@ func _run() -> void:
 
 	# 2b. A wounded reserve captain with a stat perk (Artoo on PR 1458): buying installs them (newShip), so the preview shows
 	# their perks too, names them, and never takes them from the reserve
-	var vet = Campaign.CaptainData.make("captain:test:reserve", "voidsworn", "Reserve Tester", 30, 1, ["helm"])
+	var vet = Campaign.CaptainData.make("captain:test:reserve", "sunward", "Reserve Tester", 30, 1, ["helm"])
 	campaign.RUN["reserve"] = [{"cap": vet.duplicate(true)}]
 	var bare = campaign.derive(FleetManifest.preview_ship(campaign, h, false, 1))   # nth past the reserve: a fresh lieutenant
 	var pv = FleetManifest.preview_ship(campaign, h)

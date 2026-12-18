@@ -1,11 +1,12 @@
 extends Control
 # A faction crest or a medal. Any screen can use it:
-#   var c = load("res://ui/career/crest.gd").new(); c.fac = "ithar"; c.custom_minimum_size = Vector2(64, 64)
+#   var c = load("res://ui/career/crest.gd").new(); c.fac = "glasswrights"; c.custom_minimum_size = Vector2(64, 64)
 # Faction mode (fac set): draws the shared faction logo, Portraits.faction_crest(fac), the same six SVGs the Admiral Desk,
 # battle HUD, load screen and shipyard show (Ryan's locked set, issue 3939). dim = true mutes it (not earned yet).
 # Medal mode: set glyph (one character) and col instead of fac; drawn as a ringed medal. dim = true draws it greyed.
 
 const Portraits := preload("res://portraits/portraits.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: crest files keep the old faction ids (stems)
 const DIM_TINT := Color(0.55, 0.56, 0.58, 0.55)
 
 var fac := ""
@@ -27,7 +28,7 @@ static func logo(f: String) -> Texture2D:
 	var t: Texture2D = Portraits.faction_crest(f)
 	if t != null:
 		return t
-	var p := "res://portraits/crests/faction_%s.svg" % f
+	var p := "res://portraits/crests/faction_%s.svg" % FactionIds.stem(f)
 	if ResourceLoader.exists(p):
 		var r = load(p)
 		if r is Texture2D:

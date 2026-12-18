@@ -91,10 +91,10 @@ func _run() -> void:
 	fx.setup({"quality": "low"})
 	fx.defer_initial_cuts = true
 	battle.gfx = fx
-	var wing := _ship(battle, "wing", "hegemony", true)
-	var scout := _ship(battle, "scout", "hegemony")
-	var anchor := _ship(battle, "anchor", "hegemony")
-	var eclipse := _ship(battle, "eclipse", "deathless")
+	var wing := _ship(battle, "wing", "meridian", true)
+	var scout := _ship(battle, "scout", "meridian")
+	var anchor := _ship(battle, "anchor", "meridian")
+	var eclipse := _ship(battle, "eclipse", "eclipse")
 	battle.wrecked["anchor"] = Vector2i.ZERO
 	battle.V = {"units": battle.VU.values()}
 	battle._index_view()
@@ -188,7 +188,7 @@ func _retired_mesh_checks(fx: FX) -> void:
 		parts.append(part)
 	var prepared: Dictionary = await FX_SHIP.begin_hull_analysis(fx, holder, "prepared", false, parts)
 	RETIRE.detach(parts[0])
-	fx.add_ship("prepared", holder, {"faction": "deathless", "cls": "Frigate", "hull_analysis": prepared})
+	fx.add_ship("prepared", holder, {"faction": "eclipse", "cls": "Frigate", "hull_analysis": prepared})
 	var ship = fx.ship("prepared")
 	_check(ship.meshes == [parts[1]] and not ship.hull.bvh_ranges.is_empty()
 		and ship.hull.bvh_ranges.all(func(row): return row["mi"] == parts[1]),

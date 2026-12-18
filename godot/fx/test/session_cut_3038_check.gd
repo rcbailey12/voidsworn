@@ -12,8 +12,8 @@ const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const ROOT := preload("res://tools/ci/world_root.gd")
 const HULLS := [
-	["t560", "res://render/test/fixtures/T560_fx/T560_fx.glb", "corsair", "Cruiser", 1.0],
-	["h7a", "res://../contrib/codex/picket_astra_1122/export/hegemony_H7A.glb", "hegemony", "Frigate", 0.6],
+	["t560", "res://render/test/fixtures/T560_fx/T560_fx.glb", "hullbreakers", "Cruiser", 1.0],
+	["h7a", "res://../contrib/codex/picket_astra_1122/export/hegemony_H7A.glb", "meridian", "Frigate", 0.6],
 ]
 var failures := 0
 

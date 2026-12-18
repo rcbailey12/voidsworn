@@ -6,6 +6,7 @@ const Bot = preload("res://rules/sim/sim_bot.gd")
 const Campaign = preload("res://campaign/campaign.gd")
 const Rewards = preload("res://rules/sim/sim_rewards.gd")
 const SimRun = preload("res://rules/sim/sim_run.gd")
+const FactionIds = preload("res://rules/faction_ids.gd")   # R590: PFACTION, FROWS and FCOLS accept the old faction ids too
 const Personas = preload("res://rules/sim/sim_personas.gd")
 const JSM = preload("res://rules/jsm.gd")
 const CAMPAIGN_FLEETS := {
@@ -119,7 +120,7 @@ func _fail(message: String) -> void:
 
 
 func _full_runs(count: int, ai: String, seed_base: int) -> void:
-	var selected := OS.get_environment("PFACTION")
+	var selected := FactionIds.canon(OS.get_environment("PFACTION"))
 	if not selected.is_empty() and selected not in campaign.RUN_FACTIONS:
 		_fail("Unknown PFACTION faction: " + selected)
 		return
@@ -148,7 +149,7 @@ func _run_grid(factions: Array, levels: Array, count: int, seed_base: int, pilot
 	var engine_errors := 0
 	for faction in factions:
 		var admirals: Array = campaign.ADMIRALS.keys().filter(func(id):
-			return campaign.ADMIRALS[id].get("fac", "voidsworn") == faction)
+			return campaign.ADMIRALS[id].get("fac", "sunward") == faction)
 		if admirals.is_empty():
 			_fail("No admirals for " + faction)
 			return engine_errors
@@ -268,7 +269,7 @@ func _campaign_cells() -> Array:
 
 
 func _campaign(count: int, carry_rewards: bool) -> void:
-	var selected := OS.get_environment("PFACTION")
+	var selected := FactionIds.canon(OS.get_environment("PFACTION"))
 	if not selected.is_empty() and selected not in campaign.RUN_FACTIONS:
 		_fail("Unknown PFACTION faction: " + selected)
 		return
@@ -437,9 +438,9 @@ func _print_campaign(player_faction: String, cell: Array, count: float, totals: 
 func _fmatrix(count: int) -> void:
 	var factions: Array = campaign.RUN_FACTIONS
 	var rows := OS.get_environment("FROWS")
-	var player_factions: Array = Array(rows.split(",")) if not rows.is_empty() else factions
+	var player_factions: Array = Array(rows.split(",")).map(func(f): return FactionIds.canon(f)) if not rows.is_empty() else factions
 	var cols := OS.get_environment("FCOLS")
-	var enemy_factions: Array = Array(cols.split(",")) if not cols.is_empty() else factions
+	var enemy_factions: Array = Array(cols.split(",")).map(func(f): return FactionIds.canon(f)) if not cols.is_empty() else factions
 	var budget_text := OS.get_environment("CPT")
 	if not budget_text.is_empty() and (not budget_text.is_valid_int() or int(budget_text) <= 0):
 		_fail("CPT must be a positive integer.")
@@ -461,7 +462,7 @@ func _fmatrix(count: int) -> void:
 		var row := {}
 		result[player] = row
 		exchanges[player] = {}
-		var admirals: Array = battle.ADMIRALS.keys().filter(func(id): return battle.ADMIRALS[id].get("fac", "voidsworn") == player)
+		var admirals: Array = battle.ADMIRALS.keys().filter(func(id): return battle.ADMIRALS[id].get("fac", "sunward") == player)
 		for enemy in enemy_factions:
 			var wins := 0
 			var damage := Vector2.ZERO

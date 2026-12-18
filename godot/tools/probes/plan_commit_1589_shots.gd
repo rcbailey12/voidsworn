@@ -295,7 +295,7 @@ func _run() -> void:
 	b = scene.instantiate()
 	var glass := OS.get_cmdline_user_args().has("--glass")
 	if glass:
-		b.args = {"fleet": "i_blade,i_song,i_wisp", "admiral": "aelith", "fac": "hegemony", "map": "open"}
+		b.args = {"fleet": "i_blade,i_song,i_wisp", "admiral": "aelith", "fac": "meridian", "map": "open"}
 	else:
 		b.args["scenario"] = "s1"
 	b.args["seed"] = int(_arg("seed", "1001"))

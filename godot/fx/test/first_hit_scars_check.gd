@@ -91,7 +91,7 @@ func _run() -> void:
 	fx.setup({"quality": "high", "shake": 0.0})
 
 	# 1. first hit size, against the same hit on a broken section
-	for faction in ["voidsworn", "ithar", "chorus"]:
+	for faction in ["sunward", "glasswrights", "chorus"]:
 		var row: Array = _ship("first_" + faction, faction, Vector3(0, 0, 0))
 		var s = row[0]
 		s.sync(fx, _state(100.0))
@@ -123,7 +123,7 @@ func _run() -> void:
 		s.root.get_parent().queue_free()
 
 	# 2. the cap keeps heavy and new marks (stage 0: two marks a section)
-	var row2: Array = _ship("cap", "hegemony", Vector3(40, 0, 0))
+	var row2: Array = _ship("cap", "meridian", Vector3(40, 0, 0))
 	var c = row2[0]
 	c.sync(fx, _state(100.0))
 	c.add_mark(fx, "auto", 1, Vector3(-2, 2.5, 2), Vector3.UP, Vector3.DOWN)
@@ -161,7 +161,7 @@ func _run() -> void:
 	fx.quality = "high"
 
 	# 3. bombs
-	var bm: Array = BREACH.marks_for(c.hull, "bombs", 2, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 2.0, "hegemony", 1.0, 0.0)
+	var bm: Array = BREACH.marks_for(c.hull, "bombs", 2, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 2.0, "meridian", 1.0, 0.0)
 	check(not bm.is_empty(), "a bomber run leaves a mark")
 
 	# 4. turret meshes stay out of the static rebuild
@@ -202,7 +202,7 @@ func _run() -> void:
 			check(d2 >= fr + Rh - 1e-3, "a sampled stage 4 anchor in the turret's section is clear of the turret (%.2f)" % d2)
 
 	# 7b. two seats side by side (Artoo, PR 1245): a move out of one footprint must not land in the other
-	var row3: Array = _ship("pair", "voidsworn", Vector3(0, 0, 40))
+	var row3: Array = _ship("pair", "sunward", Vector3(0, 0, 40))
 	var pr = row3[0]
 	var t2 := Node3D.new()
 	t2.name = "turret_2"

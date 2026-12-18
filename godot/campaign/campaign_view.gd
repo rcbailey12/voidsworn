@@ -386,7 +386,7 @@ static func stop(C, n) -> Dictionary:
 			var a = C.effArch(n["arch"], fac)
 			if a != null and C.ARCHETYPES.has(a):
 				var names = C.ARCHETYPES[a]["names"]
-				row["arch"] = str(names.get(fac, names.get("hegemony", "")))
+				row["arch"] = str(names.get(fac, names.get("meridian", "")))
 				row["arch_d"] = str(C.ARCHETYPES[a]["d"])
 		if _jt(n.get("mod")) and C.NODE_MODS.has(n["mod"]):
 			row["mod"] = str(C.NODE_MODS[n["mod"]]["n"])

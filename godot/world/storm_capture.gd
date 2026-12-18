@@ -16,7 +16,7 @@ func _scale_captures(center: Vector3, living) -> void:
 		seen[cls] = true
 		fleet.append(tpl)
 	api.new_battle_scenario({"seed": 4207, "sector": 3, "admiral": "vex", "fleet": fleet,
-		"enemies": ["c_raider"], "fac": "corsair", "obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle"}, 4207)
+		"enemies": ["c_raider"], "fac": "hullbreakers", "obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle"}, 4207)
 	for view in _views(): view.visible = false
 	var rows: Array = []
 	seen.clear()

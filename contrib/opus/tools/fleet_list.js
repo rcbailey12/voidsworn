@@ -20,6 +20,7 @@ const ROOT = path.resolve(__dirname, '../../..');
 const FLEET = 'docs/ship_pipeline/fleet.json';
 const PAGE = 'docs/ship_pipeline/FLEET.md';
 const HULL_TABLE = 'godot/render/hull_table.gd';
+const FACTION_IDS = 'godot/rules/data/faction_ids.json';
 const MANIFEST = 'godot/assets/ships/manifest.json';
 const RECIPES = 'tools/recipe/ships';
 const SHEETS = 'docs/ship_pipeline/build_sheets';
@@ -28,13 +29,26 @@ const FACTION_NAMES = { voidsworn: 'Sunward Crusade', hegemony: 'Meridian Direct
   chorus: 'The Chorus', ithar: 'The Glasswrights', deathless: 'Eclipse', craft: 'Strike craft (old shared hulls)',
   obj: 'Objectives' };
 
+// R590: hull_table.gd keys AI_HULLS by game id (sunward, meridian, ...); fleet.json, FLEET.md and the briefs' pick keys
+// are asset-pipeline data and keep the old stems (voidsworn, hegemony, ...). Slot keys are read back to the stem here.
+let toStem = null;
+function slotKey(key) {
+  if (!toStem) {
+    toStem = {};
+    const map = JSON.parse(fs.readFileSync(path.join(ROOT, FACTION_IDS), 'utf8')).legacy_to_new || {};
+    for (const [old, now] of Object.entries(map)) toStem[now] = old;
+  }
+  const at = String(key).indexOf('|');
+  return at < 0 ? key : (toStem[key.slice(0, at)] || key.slice(0, at)) + key.slice(at);
+}
+
 function readHullTable(text) {
   const block = text.match(/const AI_HULLS\s*:=\s*\{([\s\S]*?)\n\}/);
   if (!block) throw new Error(HULL_TABLE + ': AI_HULLS not found');
   const slots = {};
   const re = /"([^"|]+\|[^"]+)"\s*:\s*"([^"]+)"/g;
   let m;
-  while ((m = re.exec(block[1]))) slots[m[1]] = m[2];
+  while ((m = re.exec(block[1]))) slots[slotKey(m[1])] = m[2];
   return slots;
 }
 
@@ -117,9 +131,11 @@ function pickLine(row) {
   return 'Approved pick: none recorded for ' + row.ship + (row.note ? '. ' + row.note : '');
 }
 
-// A brief asks by slot key ("ithar|Cruiser"), by hull code, or by an 'other' key ("ithar|fighter").
+// A brief asks by slot key ("ithar|Cruiser", or by game id "glasswrights|Cruiser"), by hull code, or by an 'other' key
+// ("ithar|fighter").
 function findPick(data, want) {
-  return data.rows.concat(data.other).find(r => want && (r.slot === want || r.hull === want)) || null;
+  const key = want ? slotKey(want) : want;
+  return data.rows.concat(data.other).find(r => want && (r.slot === want || r.slot === key || r.hull === want)) || null;
 }
 
 function lookOf(r) {

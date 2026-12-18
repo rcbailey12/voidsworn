@@ -15,6 +15,7 @@ extends Control
 const Intel := preload("res://ui/campaign/map_intel.gd")
 const System := preload("res://ui/campaign/map3d_system.gd")
 const ShaderKeep := preload("res://render/shader_keep.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the sector seed hashes the old faction id (stem)
 const Props := preload("res://ui/campaign/map3d_props.gd")
 const World := preload("res://world/world.gd")
 const Loading := preload("res://main/load_screen.gd")
@@ -293,7 +294,7 @@ func sync() -> void:
 	if ui.get("map_quality") != null and str(ui.map_quality) != quality:
 		quality = str(ui.map_quality); _sig = ""
 	var m = C.RUN["map"]
-	var sig = str(C.RUN["sector"]) + "|" + str(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + quality
+	var sig = str(C.RUN["sector"]) + "|" + FactionIds.stem(m.get("fac")) + "|" + str(m["edges"].hash()) + "|" + str(m.get("region")) + "|" + quality
 	if sig != _sig:
 		if not loading: _load_sector(sig)
 		return
@@ -407,14 +408,14 @@ func _build(sig: String) -> void:
 	_cancel_arrival_tween()
 	_flying = false; _flight_id = ""; _wake_samples.clear()
 	_apply_quality()
-	var C = _C(); var m = C.RUN["map"]; var fac = m.get("fac", "hegemony")
+	var C = _C(); var m = C.RUN["map"]; var fac = m.get("fac", "meridian")
 	if root3 != null: root3.queue_free()
 	root3 = Node3D.new(); vp.add_child(root3)
 	_nodes.clear(); _lanes.clear(); _patrols.clear(); _sync_lights.clear()
 	_wreck_assets.clear(); _lane_samples.clear(); _text_widths.clear()
 	_jump_gate = null; _jump_gate_inner = null
 	_exit_gate_boss_id = ""; _exit_gate_marker_pos = Vector2.ZERO; _exit_gate_marker_drawn = false
-	var base_sig = str(C.RUN["sector"]) + "|" + str(fac) + "|" + str(m["edges"].hash())   # preserve each stop's existing seed
+	var base_sig = str(C.RUN["sector"]) + "|" + FactionIds.stem(fac) + "|" + str(m["edges"].hash())   # preserve each stop's existing seed (R590: stem)
 	_base_sig = base_sig; _rng.seed = hash(base_sig)
 	sys = System.new(); sys.rng = _rng; sys.q = 1.0 if quality != "low" else 0.0; sys.backdrop_k = BACKDROP_K
 	sys.set_sector(int(C.RUN["sector"]))
@@ -505,11 +506,11 @@ func _region_point(t: float, side: float = 1.0, gap: float = 12.0) -> Vector3:
 
 func _wreck_scorch_tint(fac: String) -> Color:
 	match fac:
-		"hegemony": return Color(0.24, 0.25, 0.27)
-		"corsair": return Color(0.26, 0.20, 0.16)
-		"voidsworn": return Color(0.25, 0.21, 0.17)
-		"deathless": return Color(0.20, 0.19, 0.24)
-		"ithar": return Color(0.22, 0.24, 0.27)
+		"meridian": return Color(0.24, 0.25, 0.27)
+		"hullbreakers": return Color(0.26, 0.20, 0.16)
+		"sunward": return Color(0.25, 0.21, 0.17)
+		"eclipse": return Color(0.20, 0.19, 0.24)
+		"glasswrights": return Color(0.22, 0.24, 0.27)
 		_: return Color(0.23, 0.21, 0.19)
 
 func _dead_hull_shader(split: bool) -> Shader:
@@ -585,7 +586,7 @@ func _cam_perp_dist(a: Vector3, b: Vector3) -> float:
 
 func _boneyard_wreck_specs(sector_fac: String) -> Array:
 	var fac_pool: Array[String] = []
-	for cand in [sector_fac, "corsair", "hegemony", "voidsworn", "deathless", "ithar", "chorus"]:
+	for cand in [sector_fac, "hullbreakers", "meridian", "sunward", "eclipse", "glasswrights", "chorus"]:
 		var f := str(cand)
 		if f != "" and not fac_pool.has(f) and _resolve_wreck_class(f, 0) != "":
 			fac_pool.append(f)
@@ -687,7 +688,7 @@ func _place_boneyard_wreck(spec: Dictionary, placed: Array, sun_r: float) -> Dic
 					return {"ok": true, "pos": p}
 	return {}
 
-func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String = "hegemony", cls: String = "Battleship", opts: Dictionary = {}) -> Node3D:
+func _dead_hull(parent: Node3D, length: float, split: bool = false, fac: String = "meridian", cls: String = "Battleship", opts: Dictionary = {}) -> Node3D:
 	var asset := _wreck_asset(fac, cls)
 	if asset == null:
 		var resolved := _resolve_wreck_class(fac, 0)
@@ -912,7 +913,7 @@ func _build_region() -> void:
 		"boneyard":
 			# Nine distinct, well-separated battle wrecks across opposing fleets and authored classes.
 			# Every wreck enforces strict 3D and screen-plane clearance from other wrecks, stops and the Hollow Sun.
-			var sector_fac := str(_C().RUN["map"].get("fac", "hegemony"))
+			var sector_fac := str(_C().RUN["map"].get("fac", "meridian"))
 			var sun_r: float = float(sys.sun_core_radius(SUN_R)) * float(sys.approach["disc_outer"])
 			var specs := _boneyard_wreck_specs(sector_fac)
 			var placed: Array = []
@@ -1094,7 +1095,7 @@ func _build_region() -> void:
 			var drift := Node3D.new(); drift.name = "FrontierDrift"; region_scenery.add_child(drift)
 			props.frontier_drift(drift, drift_anchors, 96 if quality != "low" else 36, 3633)
 			# At most one weathered derelict anchor tucked asymmetrically in the lee of Hero Monolith B (never a row).
-			var fr_fac := str(_C().RUN["map"].get("fac", "corsair"))
+			var fr_fac := str(_C().RUN["map"].get("fac", "hullbreakers"))
 			var fr_cls := _resolve_wreck_class(fr_fac, 2)
 			if fr_cls != "":
 				var derelict_anchor := Node3D.new(); derelict_anchor.name = "FrontierDerelict"; region_scenery.add_child(derelict_anchor)

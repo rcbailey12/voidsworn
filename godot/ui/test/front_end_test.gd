@@ -17,6 +17,7 @@ const SYTheme := preload("res://ui/theme/shipyard_theme.gd")
 const Portraits := preload("res://portraits/portraits.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Choice := preload("res://ui/campaign/choice_button.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: music.json and stem_pairs.json keep the old stems
 const MapChart := preload("res://ui/campaign/map3d.gd")
 const RowHover := preload("res://ui/campaign/row_hover.gd")
 const Podium := preload("res://ui/campaign/flagship_podium.gd")
@@ -120,7 +121,7 @@ class PodiumCampaign extends RefCounted:
 	var HULLS := {"c37_check_hull": {"cls": "Cruiser"}}
 
 	func factionOfTpl(_tpl: String) -> String:
-		return "voidsworn"
+		return "sunward"
 
 
 func _projected_hull_bounds(camera: Camera3D, view: ShipView, yaw: float) -> Rect2:
@@ -502,7 +503,7 @@ func map_pref_checks() -> void:
 
 func campaign_checks(snd: FakeSound) -> void:
 	map_pref_checks()
-	for id in ["voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony"]:
+	for id in ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]:
 		var texture := Portraits.faction_crest(id)
 		check(texture != null and texture.get_size() == Vector2(512, 512), "%s crest loads at 512x512" % id)
 	var C = Campaign.new(); var err = C.load_tables()
@@ -535,7 +536,7 @@ func campaign_checks(snd: FakeSound) -> void:
 		var labels: Array[Node] = button.find_children("*", "Label", true, false)
 		var crests: Array[Node] = button.find_children("*", "TextureRect", true, false)
 		if labels.size() != 1 or crests.size() > 1: continue   # at Larger the six tabs drop their crests together (issue 3891)
-		if labels[0].text != C.FACTIONS["voidsworn"]["n"]: continue
+		if labels[0].text != C.FACTIONS["sunward"]["n"]: continue
 		crest_tab = button; crest_label = labels[0]; crest = crests[0] if crests.size() == 1 else null
 		break
 	if crest_tab != null: crest_tab.grab_focus()
@@ -664,7 +665,7 @@ func campaign_checks(snd: FakeSound) -> void:
 	check(was_a == "aspect" and str(C.page["kind"]) == "admiral" and C.RUN == null and C.SAVED_RUN == null and float(C.META["stats"]["runs"]) == runs0
 		and str(C.picked_admiral) == adm0 and str(C.picked_faction) == fac0,
 		"Esc on the flagship page goes Back to the desk: the unplayed run, its save and its count are gone, the picks kept")
-	C.act("pickFaction", "corsair"); C.act("pickFaction", fac0); await frames()
+	C.act("pickFaction", "hullbreakers"); C.act("pickFaction", fac0); await frames()
 	C.act("startRun"); await frames(3)
 	check(roll.call() == roll1 and float(C.META["stats"]["runs"]) == runs0 + 1.0,
 		"Back then Launch is no reroll: same patrons, founder relic, foes, map and aspect offer, and the run counted once")
@@ -952,7 +953,7 @@ func showcase_checks() -> void:
 	var facs: Array = M.showcase_factions()
 	var seen := {}
 	for i in facs.size(): seen[M.next_showcase_fac()] = true
-	check(facs.size() == 5 and not facs.has("voidsworn") and seen.size() == 5, "the title battle cycles the enemy through the five other factions with built ships (%s)" % str(facs))
+	check(facs.size() == 5 and not facs.has("sunward") and seen.size() == 5, "the title battle cycles the enemy through the five other factions with built ships (%s)" % str(facs))
 
 
 func music_checks() -> void:
@@ -960,11 +961,14 @@ func music_checks() -> void:
 		return
 	var mp = load("res://music/music_player.gd").new()
 	root.add_child(mp)
-	for f in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
-		var pair: Array = mp._stem_pairs.get(f, [])
+	for f in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
+		var stem := FactionIds.stem(f)
+		var pair: Array = mp._stem_pairs.get(stem, [])
 		var id: String = mp.faction_preview_id(f)
-		check(pair.size() == 2 and id == pair[1], "%s previews its full mix (%s)" % [f, id])
-		mp._stem_pairs.erase(f)
-		check(mp.faction_preview_id(f) == "fac_" + f, "%s keeps its legacy preview without a pair" % f)
+		check(pair.size() == 2 and id == pair[1] and mp.faction_preview_id(stem) == id,
+			"%s previews its full mix (%s), by game id and by old id %s" % [f, id, stem])
+		mp._stem_pairs.erase(stem)
+		check(mp.faction_preview_id(f) == "fac_" + stem and mp.faction_preview_id(stem) == "fac_" + stem,
+			"%s keeps its legacy preview without a pair, by game id and by old id" % f)
 	check(mp.faction_preview_id("nobody") == "", "an unknown faction has no preview (the title music stays)")
 	mp.queue_free()

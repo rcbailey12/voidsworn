@@ -14,7 +14,7 @@ var cam: Camera3D
 func _init() -> void:
 	process_frame.connect(_run, CONNECT_ONE_SHOT)
 
-func _ship(id: String, cls: String, pos: Vector3, faction := "voidsworn") -> Node3D:
+func _ship(id: String, cls: String, pos: Vector3, faction := "sunward") -> Node3D:
 	var sv := SV.new()
 	world.add_child(sv)
 	var size := 0.55 if cls == "Frigate" else (0.8 if cls == "Cruiser" else 1.0)
@@ -65,7 +65,7 @@ func _run() -> void:
 	elif OS.get_environment("DEATH_STILLS") == "1":
 		await _interiors()
 	else:
-		for spec in [["voidsworn", "Cruiser"], ["voidsworn", "Battleship"], ["voidsworn", "Frigate"], ["chorus", "Frigate"]]:
+		for spec in [["sunward", "Cruiser"], ["sunward", "Battleship"], ["sunward", "Frigate"], ["chorus", "Frigate"]]:
 			var cls: String = spec[1]
 			if not OS.get_environment("DEATH_CLASS").is_empty() and cls != OS.get_environment("DEATH_CLASS"): continue
 			if not OS.get_environment("DEATH_FACTION").is_empty() and spec[0] != OS.get_environment("DEATH_FACTION"): continue
@@ -98,7 +98,7 @@ func _run() -> void:
 	PG.finish(0)
 
 func _interiors() -> void:
-	for faction in ["voidsworn", "hegemony", "corsair", "deathless", "ithar", "chorus"]:
+	for faction in ["sunward", "meridian", "hullbreakers", "eclipse", "glasswrights", "chorus"]:
 		var sv := _ship("C", "Cruiser" if faction != "chorus" else "Frigate", Vector3.ZERO, faction)
 		if PG.stop_if_any():
 			return

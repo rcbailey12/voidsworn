@@ -94,7 +94,7 @@ func _run() -> void:
 		return
 	var fx = _fx(world)
 	fx.defer_initial_cuts = true
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	var s = fx.ship("a16")
 	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	check(s.hull.authored, "A16's seams reach the hull reader")
@@ -152,7 +152,7 @@ func _run() -> void:
 	DEATH.session_cut_off = controlled
 	fx = _fx(world, ColdFX.new() if controlled else FX.new())
 	fx.defer_initial_cuts = false
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	s = fx.ship("a16")
 	for i in 6:
 		await _frame(fx)
@@ -212,7 +212,7 @@ func _run() -> void:
 	#    so the kill camera and the turn, which wait for the core flash, are never held longer than that
 	ship = _load_ship(world)
 	fx = _fx(world)
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22, "cut_on_arrival": false})
+	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22, "cut_on_arrival": false})
 	s = fx.ship("a16")
 	fx.step(0.3)
 	check(not s.has_meta("cut_job") and not s.has_meta("cut_task"), "a scripted survivor skips its arrival cut")

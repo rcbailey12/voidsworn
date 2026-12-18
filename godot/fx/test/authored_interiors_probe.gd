@@ -70,9 +70,9 @@ func _run() -> void:
 		SV.manifest()["ships"]["C15s_23"] = {"res": installed}
 		var sv = SV.new()
 		world.add_child(sv)
-		sv.setup({"id": "C", "fac": "corsair", "cls": "Cruiser", "facing": 0, "hp": 100, "maxHp": 100, "size": 0.8}, Vector3.ZERO, true)
+		sv.setup({"id": "C", "fac": "hullbreakers", "cls": "Cruiser", "facing": 0, "hp": 100, "maxHp": 100, "size": 0.8}, Vector3.ZERO, true)
 		sv.set_process(false)
-		fx.add_ship("C", sv, {"faction": "corsair", "cls": "Cruiser", "size": 0.8, "code": sv.code})
+		fx.add_ship("C", sv, {"faction": "hullbreakers", "cls": "Cruiser", "size": 0.8, "code": sv.code})
 		var s = fx.ship("C")
 		if not ROOT.at_game_size(s, ROOT.game_length(sv.code, "Cruiser")): print("PROBE WARN %s: %s" % [tag, ROOT.size_note(s, ROOT.game_length(sv.code, "Cruiser"))])
 		print("INSTALLED %s code=%s authored=%s seams=%s" % [tag, sv.code, s.hull.authored, s.hull.seams])

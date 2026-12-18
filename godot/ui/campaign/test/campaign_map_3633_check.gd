@@ -125,7 +125,7 @@ func _make_campaign(sector: int, region: String, seed_v: int, sector_fac: String
 	c.fixed_clock = true
 	c.teaching_tips = false
 	c.rng.rnd_seed(seed_v)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	if sector > 1:
 		c.RUN["sector"] = sector
 		c.RUN["map"] = c.genSector(sector)
@@ -309,7 +309,7 @@ func _check_grave_materials(landmark: Node3D, sector_fac: String) -> void:
 			var split: bool = wreck["split"]
 			if fac == sector_fac:
 				shapes.append(split)
-			var nonmetal := fac in ["chorus", "ithar"]
+			var nonmetal := fac in ["chorus", "glasswrights"]
 			var kit := LIVING.faction_wreck_entries([fac]).map(func(entry): return entry["mesh"])
 			if kit.is_empty():
 				kit = LIVING.wreck_pieces_strict()
@@ -455,7 +455,7 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 
 	# 2. Live boneyard on Sectors 1 and 2: cold wrecks and warm directional Hollow Sun rim parameters.
 	for sector: int in [1, 2]:
-		var sector_fac := "chorus" if sector == 1 else "ithar"
+		var sector_fac := "chorus" if sector == 1 else "glasswrights"
 		var built := await _open_map(sector, "boneyard", "high", 3633 + sector * 31, sector_fac)
 		_check(not built.is_empty() and bool(built["loaded"]), "Boneyard Sector %d loads cleanly" % sector)
 		if built.is_empty():
@@ -522,11 +522,11 @@ func _check_boneyard_warm_rim(fx: Dictionary) -> void:
 		await process_frame
 
 	# 3. Bare missing-manifest boneyard + frontier region rebuilds keep PG.count == 0 cleanly.
-	var bare_ctx := await _open_map(1, "boneyard", "high", 3633, "hegemony")
+	var bare_ctx := await _open_map(1, "boneyard", "high", 3633, "meridian")
 	if not bare_ctx.is_empty():
 		var bare_chart: Control = bare_ctx["chart"]
 		var bare_ui: CanvasLayer = bare_ctx["ui"]
-		_check_grave_materials(bare_chart.region_scenery.get_node("Landmark"), "hegemony")
+		_check_grave_materials(bare_chart.region_scenery.get_node("Landmark"), "meridian")
 		var pg_before: int = PG.count
 		_use_manifest(str(fx["missing_manifest"]))
 		for reg_name in ["boneyard", "frontier"]:
@@ -547,7 +547,7 @@ func _check_frontier_breakup() -> void:
 	for cfg in [{"sector": 1, "quality": "high", "seed": 3633}, {"sector": 1, "quality": "low", "seed": 3633}, {"sector": 2, "quality": "high", "seed": 3699}]:
 		var sector: int = int(cfg["sector"])
 		var quality: String = str(cfg["quality"])
-		var built := await _open_map(sector, "frontier", quality, int(cfg["seed"]), "corsair")
+		var built := await _open_map(sector, "frontier", quality, int(cfg["seed"]), "hullbreakers")
 		_check(not built.is_empty() and bool(built["loaded"]), "Frontier S%d (%s) loads cleanly" % [sector, quality])
 		if built.is_empty():
 			continue
@@ -770,15 +770,15 @@ func _check_routes(chart: Map3D, system: CountingSystem) -> void:
 
 
 func _check_hulls(chart: Map3D) -> void:
-	var code := chart._code_for("hegemony", "Cruiser")
+	var code := chart._code_for("meridian", "Cruiser")
 	var saved := ShipView.manifest()
 	var path := "user://missing_3648_%d.res" % Time.get_ticks_usec()
 	ShipView._manifest = {"hulls": {code: {"res": path}}}
-	_check(not chart._wreck_hull_authored("hegemony", "Cruiser"), "reject missing candidate")
+	_check(not chart._wreck_hull_authored("meridian", "Cruiser"), "reject missing candidate")
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
 	mesh.take_over_path(path)
-	_check(not chart._wreck_hull_authored("hegemony", "Cruiser"), "negative result cached within sector")
+	_check(not chart._wreck_hull_authored("meridian", "Cruiser"), "negative result cached within sector")
 	var fixture: Dictionary = ShipView._manifest
 	ShipView._manifest = saved
 	chart._lane_samples["stale"] = {}
@@ -790,11 +790,11 @@ func _check_hulls(chart: Map3D) -> void:
 	_check(loaded and not chart._lane_samples.has("stale") and not chart._text_widths.has("stale"),
 		"production quality rebuild drops route and caption caches")
 	ShipView._manifest = fixture
-	_check(chart._wreck_asset("hegemony", "Cruiser") == mesh, "next generation resolves the mesh")
+	_check(chart._wreck_asset("meridian", "Cruiser") == mesh, "next generation resolves the mesh")
 	var primitive := BoxMesh.new()
 	primitive.take_over_path(path + ".res")
 	ShipView._manifest.hulls[code].res = primitive.resource_path
-	_check(not chart._wreck_hull_authored("hegemony", "Cruiser"), "new path revalidated and primitive rejected")
+	_check(not chart._wreck_hull_authored("meridian", "Cruiser"), "new path revalidated and primitive rejected")
 	ShipView._manifest = saved
 
 
@@ -827,9 +827,9 @@ func _check_gantry(chart: Map3D, system: System) -> void:
 # Installed V16_37, H9_23, C15s_23, B21_11, D21_23 and I15_11 AABBs fitted
 # to the map's 5.2 length, rounded outwards. Values are full height and beam.
 const CRUISER_YZ := {
-	"voidsworn": Vector2(1.29, 1.59), "hegemony": Vector2(1.22, 1.50),
-	"corsair": Vector2(1.86, 2.36), "chorus": Vector2(2.64, 2.75),
-	"deathless": Vector2(0.99, 3.02), "ithar": Vector2(0.99, 2.28),
+	"sunward": Vector2(1.29, 1.59), "meridian": Vector2(1.22, 1.50),
+	"hullbreakers": Vector2(1.86, 2.36), "chorus": Vector2(2.64, 2.75),
+	"eclipse": Vector2(0.99, 3.02), "glasswrights": Vector2(0.99, 2.28),
 }
 
 
@@ -950,9 +950,9 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 	var expected_state := system.rng.state
 	var footprint: AABB = chart._parts(reference)["aabb"]
 	reference.free()
-	var families := {"voidsworn": "industrial", "hegemony": "industrial", "corsair": "industrial",
-		"chorus": "chorus", "ithar": "glasswright", "deathless": "eclipse"}
-	var frames := {"chorus": "chorus_cradle_rib", "ithar": "glass_kiln_arch", "deathless": "eclipse_monolith_pillar"}
+	var families := {"sunward": "industrial", "meridian": "industrial", "hullbreakers": "industrial",
+		"chorus": "chorus", "glasswrights": "glasswright", "eclipse": "eclipse"}
+	var frames := {"chorus": "chorus_cradle_rib", "glasswrights": "glass_kiln_arch", "eclipse": "eclipse_monolith_pillar"}
 	var lamp_colors := {}
 	var layouts := {}
 	var frames_by_color := {}
@@ -991,7 +991,7 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 				_check(bounds.is_equal_approx(footprint), tag + " unchanged stop pick bounds " + str(bounds))
 			if industrial:
 				layouts[str(layout)] = true
-				var signature := {"voidsworn": "bay_control_tower", "hegemony": "bay_walkway_panel", "corsair": "bay_welder_gantry"}
+				var signature := {"sunward": "bay_control_tower", "meridian": "bay_walkway_panel", "hullbreakers": "bay_welder_gantry"}
 				_check(layout.has(signature[fac]) and layout.get("bay_floodlight") == 4
 					and layout.get("bay_mooring_pylon") == 4, tag + " industrial fittings")
 				for key: String in ["bay_beacon_amber", "bay_keel_rail"]:
@@ -1024,7 +1024,7 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 					if mesh is PrimitiveMesh: clean = false
 					for i in mesh.get_surface_count():
 						var mat := mesh.surface_get_material(i) as BaseMaterial3D
-						if mat == null or (fac != "deathless" and mat.metallic != 0.0): clean = false
+						if mat == null or (fac != "eclipse" and mat.metallic != 0.0): clean = false
 				_check(clean, tag + " nonmetal growth and crystal, no steel trusses")
 				if fac == "chorus":
 					_check(layout.get("chorus_cradle_rib") == 6 and layout.has("chorus_spore_lantern")
@@ -1034,12 +1034,12 @@ func _check_shipyards(chart: Map3D, system: System) -> void:
 					props.update_blinkers(0.98, true)
 					_check(peak > props.growth[0].emission_energy_multiplier, tag + " gentle growth respects reduced flashing")
 				else:
-					var guide := "glass_filament_tether_batch" if fac == "ithar" else "eclipse_tether_emitter_batch"
+					var guide := "glass_filament_tether_batch" if fac == "glasswrights" else "eclipse_tether_emitter_batch"
 					var beam := yard.get_node_or_null(guide) as MultiMeshInstance3D
 					_check_tethers(yard, beam, frames[fac], tag)
 					if beam != null:
 						var mat := beam.multimesh.mesh.surface_get_material(0) as BaseMaterial3D
-						_check(mat.emission_enabled and (mat.emission.r > mat.emission.b if fac == "ithar" else mat.emission.b > mat.emission.r),
+						_check(mat.emission_enabled and (mat.emission.r > mat.emission.b if fac == "glasswrights" else mat.emission.b > mat.emission.r),
 							tag + " gold kiln guides or violet containment")
 			parent.free()
 	var missing_batches := {}

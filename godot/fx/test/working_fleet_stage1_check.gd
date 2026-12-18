@@ -155,7 +155,7 @@ func _damage(s) -> void:
 			s.root.calm = still
 			s._idle_step(fx)
 			var rows: Array = s._idle.get("rows", [])
-			_check(rows.size() == (1 if still and s.faction == "hegemony" else patched.size()), "motion setting")
+			_check(rows.size() == (1 if still and s.faction == "meridian" else patched.size()), "motion setting")
 			var stats := IDLE.stats(rows)
 			_check(stats.min_life >= 0.5 and stats.starts_per_s <= 2.0 and stats.max_i <= (1.81 if soft else 3.0), "comfort switches")
 	_check(fx.rng.state == before, "lamp rebuild RNG")
@@ -181,7 +181,7 @@ func _check_pulses(s, expected: int, soft: bool, still: bool) -> void:
 		_check(life >= 0.5 and tint[3] < FX.FLASH_I, "recovery comfort limits")
 		_check((life > 1.0) == soft and (tint[3] < 1.0) == soft, "reduce flashing softens recovery")
 		_check((size[0] == size[1]) == still, "reduce motion holds recovery size")
-		if s.faction == "deathless":
+		if s.faction == "eclipse":
 			_check(tint[2] > tint[0] and tint[0] > tint[1], "violet only")
 		if s.faction == "chorus":
 			_check(tint[1] > tint[0] and tint[0] > tint[2], "organic pulse")
@@ -267,7 +267,7 @@ func _campaign() -> Dictionary:
 	c.rng.rnd_seed(103)
 	c.META = c.defaultMeta()
 	c.picked_admiral = "vex"
-	c.picked_faction = "voidsworn"
+	c.picked_faction = "sunward"
 	c.run_opt = {"alt": false, "cmdAlt": false, "heat": []}
 	c.titleScreen()
 	c.act("newRunScreen")
@@ -284,7 +284,7 @@ func _campaign() -> Dictionary:
 func _arrival(cfg: Dictionary, rival: bool, count: int) -> Array:
 	fx.rng.seed = 4004
 	fx.sound().cues.clear()
-	var s = _ship("voidsworn", cfg, rival)
+	var s = _ship("sunward", cfg, rival)
 	var trace := [fx.rng.state]
 	var wf: Dictionary = s.working_fleet_state()
 	_check(wf.hunter_scars == count and s.damage_revision == mini(count, 1), "scar count and single revision")
@@ -340,7 +340,7 @@ func _run() -> void:
 	_check(arrival[0] == baseline[0] and arrival[0] == _arrival(cfg, false, 0)[0], "registration RNG")
 	_check(arrival[0] == _arrival({"scars": 0}, true, 0)[0], "clean rival RNG")
 	_check(arrival[0] == _arrival({"scars": 8, "scarKinds": []}, true, 3)[0], "fallback RNG")
-	for faction in ["voidsworn", "hegemony", "corsair", "ithar", "chorus", "deathless"]:
+	for faction in ["sunward", "meridian", "hullbreakers", "glasswrights", "chorus", "eclipse"]:
 		var legacy := _cycle(faction, false)
 		for soft in [false, true]:
 			for still in [false, true]:

@@ -407,7 +407,7 @@ func _add(id: String, node: StandIn, cls: String) -> Object:
 	for c in node.get_children():
 		if c is MeshInstance3D:
 			meshes.append(c)
-	fx.add_ship(id, node, {"faction": "deathless", "cls": cls, "size": 0.8, "meshes": meshes, "shielded": false})
+	fx.add_ship(id, node, {"faction": "eclipse", "cls": cls, "size": 0.8, "meshes": meshes, "shielded": false})
 	return fx.ship(id)
 
 
@@ -535,8 +535,8 @@ func _real_hulls(only: Array) -> int:
 		if not built and not FileAccess.file_exists(glb):
 			if installed.has(code) or not only.is_empty(): missing.append(code)
 			continue
-		var fc: Array = by_code.get(code, ["hegemony", "Cruiser"])
-		var fac := str(fc[0]) if FLOOK.has(str(fc[0])) else "hegemony"
+		var fc: Array = by_code.get(code, ["meridian", "Cruiser"])
+		var fac := str(fc[0]) if FLOOK.has(str(fc[0])) else "meridian"
 		var cls := str(fc[1]) if FLOOK.has(str(fc[0])) else "Cruiser"
 		var root3: Node3D
 		var want: float = ROOT.game_length(code, cls)   # ShipView's own length for this hull (HULL_LEN, else its class)

@@ -361,8 +361,8 @@ func _label(parent: Node, text: String, pos: Vector2, px: int, col: Color, width
 
 
 func _fac_name(f: String) -> String:
-	return {"voidsworn": "Sunward Crusade", "corsair": "Ashfall Hullbreakers", "ithar": "the Glasswrights",
-		"hegemony": "Meridian Directorate", "chorus": "the Chorus", "deathless": "Eclipse"}.get(f, f)
+	return {"sunward": "Sunward Crusade", "hullbreakers": "Ashfall Hullbreakers", "glasswrights": "the Glasswrights",
+		"meridian": "Meridian Directorate", "chorus": "the Chorus", "eclipse": "Eclipse"}.get(f, f)
 
 
 # ---------------------------------------------------------------- the cost pass

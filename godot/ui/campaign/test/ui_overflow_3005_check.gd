@@ -350,7 +350,7 @@ func _audit_debrief() -> void:
 			root.size = res
 			UiScale.set_player(scale)
 			ui._rescale()
-			_setup_debrief_run("hegemony", "kassar", false)
+			_setup_debrief_run("meridian", "kassar", false)
 			ui.render()
 			await settle()
 			var L = ui.debrief
@@ -473,17 +473,17 @@ func _audit_progression_lineage_help() -> void:
 	c.META["stats"]["wins"] = 420
 	c.META["stats"]["losses"] = 820
 	c.META["stats"]["best"] = 3
-	c.META["stats"]["wonFacs"] = ["voidsworn", "hegemony", "corsair"]
-	c.META["heatBest"] = {"voidsworn": 6, "hegemony": 4, "corsair": 3}
+	c.META["stats"]["wonFacs"] = ["sunward", "meridian", "hullbreakers"]
+	c.META["heatBest"] = {"sunward": 6, "meridian": 4, "hullbreakers": 3}
 	for id in c.ADMIRALS:
 		c.META["mastery"][id] = 340
 		c.META["admirals"][id] = true
 	c.META["fallen"] = c._migrate_fallen([
-		{"name": "Commander Alexandros Vance-Keller", "ship": "Sunward Martyr of the Ninth Pyre", "fac": "voidsworn", "rank": 3, "sector": 3,
+		{"name": "Commander Alexandros Vance-Keller", "ship": "Sunward Martyr of the Ninth Pyre", "fac": "sunward", "rank": 3, "sector": 3,
 			"loss": {"battle": 9, "round": 6, "killer_ship_name": "Meridian Directorate Dreadnought", "weapon_name": "Heavy sear flank battery"}},
-		{"name": "Sub-Marshal Talia Orlova", "ship": "Ashfall Hullbreaker Claimship", "fac": "corsair", "rank": 2, "sector": 2,
+		{"name": "Sub-Marshal Talia Orlova", "ship": "Ashfall Hullbreaker Claimship", "fac": "hullbreakers", "rank": 2, "sector": 2,
 			"loss": {"battle": 4, "round": 3, "hazard_name": "Hollow Sun tidal flare"}},
-	], "voidsworn", "test")
+	], "sunward", "test")
 
 	for res in RESOLUTIONS:
 		for scale in SCALES:
@@ -573,16 +573,16 @@ func _audit_career() -> void:
 			"flagships": ["Sunward Martyr of the Ninth Pyre", "Meridian Sovereign Anchor", "Ashfall Breaker"],
 		}
 	p.history = [{
-		"fac": "hegemony", "admiral": "kassar", "admiral_name": "First Admiral Ilsa Kassar",
+		"fac": "meridian", "admiral": "kassar", "admiral_name": "First Admiral Ilsa Kassar",
 		"title_name": "The Unbroken Line", "victory": true, "sector": 3, "battles": 11,
 		"kills": 64, "lost": 2, "captures": 3, "flagship": "Sunward Martyr of the Ninth Pyre", "mins": 68, "t": 1700000000,
 	}]
 	p.chronicle = [{
-		"fac": "hegemony", "won": true, "rival": "Warlord Dorrin", "rival_fac": "Ashfall Hullbreakers",
+		"fac": "meridian", "won": true, "rival": "Warlord Dorrin", "rival_fac": "Ashfall Hullbreakers",
 		"said": {"b1": "Held the line at Meridian Gate.", "b2": "Refused the salvage tribute."},
 		"first_lost": "Daybreak-class dreadnought",
 	}]
-	p.arc_rewards = {"hegemony": {"title": "Holder of the Meridian Anchorage", "admirals": ["kassar"], "unlock": "h_interdictor_e"}}
+	p.arc_rewards = {"meridian": {"title": "Holder of the Meridian Anchorage", "admirals": ["kassar"], "unlock": "h_interdictor_e"}}
 	story.career.P = p
 
 	for res in RESOLUTIONS:
@@ -615,11 +615,11 @@ func _audit_career() -> void:
 
 func _audit_shipyard() -> void:
 	for fac_cfg in [
-		{"fac": "voidsworn", "adm": "malek", "hulls": ["ascendant", "cathedral", "vs_harrow_t"], "cap": ["c_hulk"], "mods": ["prow", "crystal", "damcon"]},
-		{"fac": "hegemony", "adm": "kassar", "hulls": ["h_dread", "h_battleship", "h_interdictor_e"], "cap": [], "mods": ["locker", "spill", "regen"]},
-		{"fac": "corsair", "adm": "grax", "hulls": ["c_hulk", "c_barge"], "cap": [], "mods": ["prow", "locker"]},
+		{"fac": "sunward", "adm": "malek", "hulls": ["ascendant", "cathedral", "vs_harrow_t"], "cap": ["c_hulk"], "mods": ["prow", "crystal", "damcon"]},
+		{"fac": "meridian", "adm": "kassar", "hulls": ["h_dread", "h_battleship", "h_interdictor_e"], "cap": [], "mods": ["locker", "spill", "regen"]},
+		{"fac": "hullbreakers", "adm": "grax", "hulls": ["c_hulk", "c_barge"], "cap": [], "mods": ["prow", "locker"]},
 		{"fac": "chorus", "adm": "matriarch", "hulls": ["b_razor_e", "b_brood"], "cap": [], "mods": ["prow", "damcon"]},
-		{"fac": "deathless", "adm": "vessane", "hulls": ["d_dread", "d_jackal_h"], "cap": [], "mods": ["prow", "crystal"]},
+		{"fac": "eclipse", "adm": "vessane", "hulls": ["d_dread", "d_jackal_h"], "cap": [], "mods": ["prow", "crystal"]},
 	]:
 		var fac: String = fac_cfg["fac"]
 		var adm: String = fac_cfg["adm"]
@@ -648,7 +648,7 @@ func _audit_shipyard() -> void:
 		var valid_cap: Array = fac_cfg["cap"].filter(func(h): return c.HULLS.has(h))
 		var valid_mods: Array = fac_cfg["mods"].filter(func(m): return c.MODULES.has(m))
 		var stop := {"id": "SY-3005", "type": "shipyard", "stock": {"hulls": valid_hulls, "cap": valid_cap, "mods": valid_mods, "sold": []}}
-		if fac == "deathless":
+		if fac == "eclipse":
 			c.RUN["cores"] = ["d_jackal_h"]
 		c.shipyardScreen(stop)
 

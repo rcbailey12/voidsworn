@@ -439,6 +439,13 @@ test('SQ-1 spore wing is not a bomber reskin', () => {
 function godotTables() {
   return JSON.parse(require('fs').readFileSync(path.join(repoDir, 'godot/campaign/data/campaign_tables.json'), 'utf8')).tables;
 }
+// R590 (issue 4070): the Godot tables name factions by game id (sunward, meridian, ...); the frozen JS twin (G, GC) keeps the
+// old ids. A row that reads the Godot tables with an old id maps it here, through godot/rules/data/faction_ids.json.
+let _facIds = null;
+function gameFac(fac) {
+  if (!_facIds) _facIds = JSON.parse(require('fs').readFileSync(path.join(repoDir, 'godot/rules/data/faction_ids.json'), 'utf8')).legacy_to_new || {};
+  return _facIds[fac] || fac;
+}
 
 // Issue 1505 (issue 385: the game is correct). Today's shapes: a module's effect lives under fx (and it has a shop cost), a relic's
 // effect lives under run, and the two tables are read by separate paths (inventory against MODULES, relics against RELICS). So a key
@@ -599,7 +606,7 @@ test('EVT-1 a defector flag records which option wrote it', () => {
   if (!sab) return 'saboteur event not found in EVENTS';
   const gate = (sab.o.map(o => o.need).find(n => n && n.flag === 'defector')) || null;
   if (!gate || !Array.isArray(gate.flagK)) return 'the saboteur intel gate carries no flagK: it no longer names the defector choices that open it';
-  const verb = T.FAC_VERBS.hegemony;
+  const verb = T.FAC_VERBS[gameFac('hegemony')];
   if (!verb || verb.free !== 'defector' || !Array.isArray(verb.freeK)) return 'the Hegemony verb carries no freeK: it no longer names the choices that open it';
   const wrote = (k) => { run.flags = {}; GC.eventFlags(def, def.o.find(o => o.k === k), 0); return [GC.needMet(gate), GC.verbFree(verb)]; };
   const [ransomNeed, ransomVerb] = wrote('ransom');
@@ -786,7 +793,7 @@ test('NEM-6B a never-flee rival flagship kill before sector 3 is a withdrawal, n
   const T = godotTables();
   const parts = [];
   // R589 (issue 4069): the Godot table is HUNTER_FAC since Wave 3 (NEM_FAC before); the frozen JS twin keeps NEM_FAC.
-  const beh = (fac) => (((T.HUNTER_FAC ?? T.NEM_FAC)[fac] || {}).beh) || {};
+  const beh = (fac) => (((T.HUNTER_FAC ?? T.NEM_FAC)[gameFac(fac)] || {}).beh) || {};
   const neverFlees = (fac) => !!(beh(fac).noFlee || beh(fac).revive);
   // the wording, read from campaign.gd: the flagship-kill branch before the last sector
   const gd = require('fs').readFileSync(path.join(repoDir, 'godot/campaign/campaign.gd'), 'utf8');

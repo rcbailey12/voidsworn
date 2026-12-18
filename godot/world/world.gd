@@ -18,6 +18,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 
 const WS := preload("res://world/world_shaders.gd")
 const SKY := preload("res://world/world_sky.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: sky seeds and keys hash the old faction ids (stems)
 const HS_SKY := preload("res://world/sky/hollow_sun_shader.gd")
 const PL := preload("res://world/world_planet.gd")
 const WR := preload("res://world/world_rocks.gd")
@@ -67,7 +68,7 @@ var _under_mat: ShaderMaterial = null
 var _under_mi: MeshInstance3D = null
 var _terr_pts := {"neb": [], "storm": [], "debris": []}   # board positions of those hexes (the living look builds on them)
 var _rock_kind := "stone"
-var _fac := "voidsworn"
+var _fac := "sunward"
 var _battle_factions: Array[String] = []   # issue 1362: participating battle factions for faction-matched debris scraps
 var _debris_ships: Array = []
 var _living = null              # world_living.gd: B's gas, storm, debris and well (built the first time a look needs it)
@@ -124,10 +125,10 @@ static func sector_setting(run: Dictionary) -> Dictionary:
 	var map: Dictionary = run["map"] if run.get("map") is Dictionary else {}
 	var biome: Dictionary = map["biome"] if map.get("biome") is Dictionary else {}
 	# issue 1272: the sector's anchor planet is its biome's look or that look's remix, keyed by the sector's own map
-	var key := "%s|%s" % [str(run.get("sector", "")), str(map.get("fac", ""))]
+	var key := "%s|%s" % [str(run.get("sector", "")), FactionIds.stem(map.get("fac", ""))]   # hashed by planet_variant
 	for col in map.get("cols", []):
 		for n in col: key += str(n.get("type", "")).left(2)
-	return SKY.planet_variant(SKY.setting(biome, str(map.get("fac", "voidsworn")), "open", false, 0), key)
+	return SKY.planet_variant(SKY.setting(biome, str(map.get("fac", "sunward")), "open", false, 0), key)
 
 
 static func sky_stage(value: Variant) -> int:
@@ -214,7 +215,7 @@ static func _collect_battle_factions(view: Dictionary, opts: Dictionary) -> Arra
 	var out: Array[String] = []
 	var seen := {}
 	var add_fac := func(raw: Variant) -> void:
-		var f := String(raw).strip_edges().to_lower()
+		var f := FactionIds.canon(String(raw).strip_edges().to_lower())
 		if LIV.is_valid_scrap_faction(f) and not seen.has(f):
 			seen[f] = true
 			out.append(f)
@@ -282,10 +283,10 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		quality = "low"
 	var biome: Dictionary = opts.get("biome", {}) if opts.get("biome") is Dictionary else {}
-	var fac := String(opts.get("fac", "voidsworn"))
+	var fac := String(opts.get("fac", "sunward"))
 	_battle_factions = _collect_battle_factions(view, opts)
 	var hw: Callable = opts["hex_world"]
-	var bseed := int(opts.get("seed", hash(str(view.get("round", 0)) + fac)))
+	var bseed := int(opts.get("seed", hash(str(view.get("round", 0)) + FactionIds.stem(fac))))
 	_sky_seed = bseed
 	_sky_key = opts.get("key_light") as DirectionalLight3D
 	_sky_preview_cfg = opts.get("sky_preview", {}).duplicate(true) if opts.get("sky_preview") is Dictionary else {}
@@ -597,7 +598,7 @@ func build_gallery(env: Environment, cam: Camera3D, opts: Dictionary) -> void:
 	_lo = Vector3(-120, 0, -70)
 	_hi = Vector3(120, 0, 70)
 	_center = Vector3.ZERO
-	setting = SKY.setting({"rock": "carbon", "planet": 5}, "corsair", "open", true, 7)
+	setting = SKY.setting({"rock": "carbon", "planet": 5}, "hullbreakers", "open", true, 7)
 	_baker = BAKER.service(get_tree())
 	_make_sky(env)
 	disc_tilt = -24.0
@@ -616,7 +617,7 @@ func build_gallery(env: Environment, cam: Camera3D, opts: Dictionary) -> void:
 ## Menu backdrop: the same dead star and per-pixel stars as battle, without a sector sky bake or board.
 func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: float) -> void:
 	quality = "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "high"
-	setting = SKY.setting({}, "voidsworn", "open", true, 7)
+	setting = SKY.setting({}, "sunward", "open", true, 7)
 	_make_sky(env, false)
 	dead_star(center, scale_factor)
 
@@ -626,7 +627,7 @@ func build_hollow_sun_backdrop(env: Environment, center: Vector3, scale_factor: 
 ## star: its lens quad, sized for a wide battle view, hung into the narrow bay from off screen and smeared the gantry.
 func build_bay_sky(env: Environment, run: Dictionary, sun_dir: Vector3, viewport_height: float) -> void:
 	quality = "low" if RenderingServer.get_current_rendering_method() == "gl_compatibility" else "high"
-	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "voidsworn", "open", false, 7)
+	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "sunward", "open", false, 7)
 	setting["deadstar"] = false
 	_yaw = 0.0
 	_baker = BAKER.service(get_tree())
@@ -645,7 +646,7 @@ func build_campaign_map_sky(env: Environment, run: Dictionary, opts: Dictionary 
 	quality = bake_q
 	var req_q := String(opts.get("quality", quality))
 	var shader_q := "low" if (quality == "low" or req_q.to_lower() == "low") else ("medium" if req_q.to_lower() == "medium" else quality)
-	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "voidsworn", "open", false, 7)
+	setting = sector_setting(run) if run.get("map") is Dictionary else SKY.setting({}, "sunward", "open", false, 7)
 	setting["deadstar"] = false
 	_yaw = 0.0
 	_sky_seed = int(setting["seed"])

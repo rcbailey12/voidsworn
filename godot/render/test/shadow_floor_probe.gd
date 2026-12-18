@@ -35,8 +35,8 @@ const VIEWS := [Vector3(4, 13, 20), Vector3(-10, 13, -14), Vector3(6.2, 2.4, 7.0
 const AIMS := [Vector3(0, 0, 2), Vector3(0, 0, 2), Vector3(7.0, 0, 2.2),   # view 2 (run 2): into the Corsair nozzle bell
 	Vector3(0, 0, -40), Vector3(0, 0, -40), Vector3(-4, 0, 40), Vector3(-4, 0, 40),   # r3: O1_37 both quarters, C14s_23 stern
 	BALL]
-const REAL := [["O1_37 real mesh + baked AO (hulls_hi)", "O1_37", "hegemony", Vector3(0, 0, -40), 14.0],
-	["C14s_23 real mesh + baked AO (hulls_hi)", "C14s_23", "corsair", Vector3(0, 0, 40), 10.0]]
+const REAL := [["O1_37 real mesh + baked AO (hulls_hi)", "O1_37", "meridian", Vector3(0, 0, -40), 14.0],
+	["C14s_23 real mesh + baked AO (hulls_hi)", "C14s_23", "hullbreakers", Vector3(0, 0, 40), 10.0]]
 
 var out := "user://shadow_floor_probe"
 var key: DirectionalLight3D
@@ -127,14 +127,14 @@ func _build() -> void:
 	st[3].add_child(mi)
 	st[1].append(mi)
 	# Meridian slab with a square turret well (four walls and a floor around a hole)
-	var h := _part("H10 Meridian turret well", Vector3(0.5, 0, 0), "hegemony", Color(0.62, 0.64, 0.66), 0.5, 0.45)
+	var h := _part("H10 Meridian turret well", Vector3(0.5, 0, 0), "meridian", Color(0.62, 0.64, 0.66), 0.5, 0.45)
 	_box(h[3], Vector3(5, 0.5, 4), Vector3(0, -0.6, 0), h[2], h[1])              # floor of the well
 	_box(h[3], Vector3(1.6, 1.0, 4), Vector3(-1.7, 0.15, 0), h[2], h[1])
 	_box(h[3], Vector3(1.6, 1.0, 4), Vector3(1.7, 0.15, 0), h[2], h[1])
 	_box(h[3], Vector3(1.8, 1.0, 1.3), Vector3(0, 0.15, -1.35), h[2], h[1])
 	_box(h[3], Vector3(1.8, 1.0, 1.3), Vector3(0, 0.15, 1.35), h[2], h[1])
 	# Corsair stern: a block with three deep slots and a nozzle box
-	var c := _part("C14s Corsair stern slots", Vector3(7.0, 0, 0), "corsair", Color(0.36, 0.22, 0.16), 0.55, 0.6)
+	var c := _part("C14s Corsair stern slots", Vector3(7.0, 0, 0), "hullbreakers", Color(0.36, 0.22, 0.16), 0.55, 0.6)
 	_box(c[3], Vector3(4, 2, 0.6), Vector3(0, 0, -1.7), c[2], c[1])
 	for i in 4:
 		_box(c[3], Vector3(0.55, 2, 3.0), Vector3(-1.72 + i * 1.147, 0, 0), c[2], c[1])
@@ -151,14 +151,14 @@ func _build() -> void:
 	bell.mesh = cyl
 	bell.rotation = Vector3(-PI / 2, 0, 0)
 	bell.position = Vector3(0, 0.0, 2.2)
-	var nb := _part("C14s nozzle bell (inside)", Vector3(7.0, 0, 0), "corsair", Color(0.30, 0.28, 0.27), 0.85, 0.45)
+	var nb := _part("C14s nozzle bell (inside)", Vector3(7.0, 0, 0), "hullbreakers", Color(0.30, 0.28, 0.27), 0.85, 0.45)
 	if nb[2] is BaseMaterial3D:
 		(nb[2] as BaseMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED   # the inside of the open cone faces away
 	bell.material_override = nb[2]
 	nb[3].add_child(bell)
 	nb[1].append(bell)
 	# Glasswright pearl: a capsule lying along x, half of it turned away from the key
-	var g := _part("I15 Glasswright pearl", Vector3(0.5, 0.2, 5.5), "ithar", Color(0.88, 0.88, 0.9), 0.3, 0.35)
+	var g := _part("I15 Glasswright pearl", Vector3(0.5, 0.2, 5.5), "glasswrights", Color(0.88, 0.88, 0.9), 0.3, 0.35)
 	var gm := MeshInstance3D.new()
 	var cm := CapsuleMesh.new()
 	cm.radius = 1.4
@@ -171,7 +171,7 @@ func _build() -> void:
 	g[3].add_child(gm)
 	g[1].append(gm)
 	# issue 3020 r5: the shadowed metal ball and the block that shades it (the block is not measured)
-	var mb := _part("metal ball in cast shadow (sky floor, every direction)", BALL, "corsair", Color(0.30, 0.28, 0.27), 0.85, 0.45)
+	var mb := _part("metal ball in cast shadow (sky floor, every direction)", BALL, "hullbreakers", Color(0.30, 0.28, 0.27), 0.85, 0.45)
 	var bmi := MeshInstance3D.new()
 	var bsm := SphereMesh.new()
 	bsm.radius = 1.2

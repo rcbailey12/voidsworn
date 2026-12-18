@@ -262,8 +262,8 @@ func _rockets() -> void:
 	var t := _box("hegemony_1", Vector3(40, 0, 0), 24.0)
 	world.add_child(a)
 	world.add_child(t)
-	fx.add_ship("corsair_0", a, {"faction": "corsair", "cls": "Cruiser", "size": 0.8})
-	fx.add_ship("hegemony_1", t, {"faction": "hegemony", "cls": "Cruiser", "size": 1.2})
+	fx.add_ship("corsair_0", a, {"faction": "hullbreakers", "cls": "Cruiser", "size": 0.8})
+	fx.add_ship("hegemony_1", t, {"faction": "meridian", "cls": "Cruiser", "size": 1.2})
 	for i in 30:
 		fx.step(1.0 / 60.0)
 	var before: int = (fx.dstate.get("proj", []) as Array).size()

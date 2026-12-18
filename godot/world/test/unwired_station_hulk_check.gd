@@ -97,7 +97,8 @@ func _hulk_table() -> void:
 			missing.append(fac)
 	for fac in A4P.HULKS:
 		for code in A4P.HULKS[fac]:
-			if not rows.has(code) or str(rows[code].get("faction", "")) != fac:
+			# R590: A4P.HULKS is keyed by game id; the manifest keeps the old stems
+			if not rows.has(code) or str(rows[code].get("faction", "")) != LIVING.FactionIds.stem(fac):
 				wrong.append(code)
 	_report(missing.is_empty(), "A4P.HULKS names a hulk for every rules faction (missing: %s)" % str(missing))
 	_report(wrong.is_empty(), "every hulk code is a manifest ship of its faction (wrong: %s)" % str(wrong))
@@ -177,26 +178,26 @@ func _fallback_map(ships: Dictionary) -> void:
 	# keeps the fixture in memory and exercises the real old-mesh fallback.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 157
-	var code := A4P.pick_hulk(rng.randi(), [], "corsair")
+	var code := A4P.pick_hulk(rng.randi(), [], "hullbreakers")
 	var legacy_mesh := BoxMesh.new()
 	legacy_mesh.take_over_path("res://gen/hulls/%s.res" % code)
 	var installed = ships[code]
 	ships.erase(code)
 	var board := _board({}, [], {}, 2)
 	rng.seed = 157
-	board._hulk(board.hex_world(0, 0), rng, "corsair")
+	board._hulk(board.hex_world(0, 0), rng, "hullbreakers")
 	var nodes: Array = board.props.get_children().filter(func(n): return n.has_meta("wreck_fallback_faction"))
 	_report(nodes.size() == 1, "the board uses a legacy fallback when the prebuilt wreck is absent")
 	if nodes.size() == 1:
 		var material := (nodes[0] as MeshInstance3D).get_active_material(0) as BaseMaterial3D
-		_report(material != null and material.albedo_color.is_equal_approx(FRAGMENTS.fallback_paint("corsair")),
+		_report(material != null and material.albedo_color.is_equal_approx(FRAGMENTS.fallback_paint("hullbreakers")),
 			"an unpainted map hulk uses the selected faction palette")
 	var painted := BoxMesh.new()
 	var source := StandardMaterial3D.new()
 	source.albedo_color = Color(0.21, 0.31, 0.41)
 	source.emission_enabled = true
 	painted.material = source
-	var preserved := BOARD._fallback_hulk(painted, "corsair")
+	var preserved := BOARD._fallback_hulk(painted, "hullbreakers")
 	var cold := preserved.get_active_material(0) as BaseMaterial3D
 	_report(cold.albedo_color == source.albedo_color and not cold.emission_enabled and source.emission_enabled,
 		"the fallback retains authored paint and goes cold without changing the source")
@@ -252,7 +253,7 @@ func _finishes() -> void:
 			elif y > band.y + 1e-3:
 				bright = "luma %.3f from %s over the %.3f ceiling" % [y, str(c), band.y]
 			var g := d.albedo_color
-			if fac == "deathless" and g.g > g.r * 1.15 and g.g > g.b * 1.15:
+			if fac == "eclipse" and g.g > g.r * 1.15 and g.g > g.b * 1.15:
 				worst = "green %s" % str(g)
 			if g.is_equal_approx(SOOT):
 				worst = "the old shared soot"

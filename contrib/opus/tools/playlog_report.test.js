@@ -39,7 +39,7 @@ try {
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(cli.stdout, fs.readFileSync(out, 'utf8'));
   const text = cli.stdout;
-  for (const expected of ['Battles played: 1.', '| corsair | rout | win | 2 | 2.00 |',
+  for (const expected of ['Battles played: 1.', '| hullbreakers | rout | win | 2 | 2.00 |',
     'Average think time: 6.00s. Median: 6.00s.', '2/4 (50.00%)', 'Cancels: 4;',
     'average per battle with activation details: 4.00', 'round 1: 4.25s; round 2: 6.50s',
     '9.00 (until close)', '| pass | space_pass |', 'Scout: 3 cancels',
@@ -49,7 +49,7 @@ try {
   const fallback = load(path.join(temp, 'missing'), campaignFile, true);
   assert.equal(fallback.battles.length, 1);
   assert.equal(fallback.battles[0].log.enemy_s['1'], 4.25);
-  assert.ok(report(fallback).includes('| corsair | rout | win | 2 | 2.00 |'));
+  assert.ok(report(fallback).includes('| hullbreakers | rout | win | 2 | 2.00 |'));
   const empty = report({ battles: [] });
   assert.ok(empty.includes('Battles played: 0.'));
   assert.ok(!empty.includes('NaN'));

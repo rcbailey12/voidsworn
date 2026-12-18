@@ -22,22 +22,22 @@ const DEFAULT := {"style": "gas", "tint": Color(0.85, 0.88, 0.95), "ign": 1.0, "
 
 const TABLE := {
 	# Sunward Crusade: heavy industrial inertia, clear spool-up lag, compact twin-bore compressed-gas puffs, radiator pulse
-	"voidsworn": {"style": "gas", "tint": Color(0.96, 0.92, 0.86), "ign": 1.6, "size": 0.72, "life": 0.72, "spread": 3.4,
+	"sunward": {"style": "gas", "tint": Color(0.96, 0.92, 0.86), "ign": 1.6, "size": 0.72, "life": 0.72, "spread": 3.4,
 		"speed": 1.15, "drive_pulse": 0.18},
 	# Meridian Directorate: crisp blue-white, computer-timed, tidy and short; no wasted rattle
-	"hegemony": {"style": "gas", "tint": Color(0.78, 0.9, 1.0), "ign": 0.75, "size": 0.85, "life": 0.6, "spread": 3.0,
+	"meridian": {"style": "gas", "tint": Color(0.78, 0.9, 1.0), "ign": 0.75, "size": 0.85, "life": 0.6, "spread": 3.0,
 		"speed": 1.25},
 	# Ashfall Hullbreakers: a hot amber overburn kick off the line, rough punchy counter-blasts with sparks and grit
-	"corsair": {"style": "gas", "tint": Color(1.0, 0.62, 0.32), "ign": 0.6, "size": 1.25, "life": 0.9, "spread": 7.0,
+	"hullbreakers": {"style": "gas", "tint": Color(1.0, 0.62, 0.32), "ign": 0.6, "size": 1.25, "life": 0.9, "spread": 7.0,
 		"speed": 1.35, "sparks": 3, "jitter": 0.35},
 	# The Glasswrights: hardly any gas; a prismatic light shimmer along the vanes as the hull trims
-	"ithar": {"style": "glint", "tint": Color(1.0, 0.86, 0.53), "ign": 0.9, "size": 0.9, "life": 1.4, "spread": 0.0,
+	"glasswrights": {"style": "glint", "tint": Color(1.0, 0.86, 0.53), "ign": 0.9, "size": 0.9, "life": 1.4, "spread": 0.0,
 		"speed": 0.0},
 	# The Chorus: bioluminescent vent surges with an organic pulse cadence instead of mechanical jets
 	"chorus": {"style": "pulse", "tint": Color(0.72, 0.95, 0.3), "ign": 1.2, "size": 1.3, "life": 2.2, "spread": 1.6,
 		"speed": 0.15},
 	# Eclipse: cold violet-black null ripples round the drive rings, no flame or gas; silent, dead-level precision
-	"deathless": {"style": "ripple", "tint": Color(0.57, 0.38, 0.96), "ign": 0.5, "size": 1.3, "life": 2.0, "spread": 3.2,
+	"eclipse": {"style": "ripple", "tint": Color(0.57, 0.38, 0.96), "ign": 0.5, "size": 1.3, "life": 2.0, "spread": 3.2,
 		"speed": 0.0},
 }
 
@@ -74,11 +74,11 @@ static func palette(faction: String) -> Dictionary:
 			# Mechanical gas factions: hot core + faction-tinted conical wash from faction_looks.json.
 			var core: Color = eng.lerp(Color.WHITE, 0.62)
 			var wash: Color = eng.lerp(Color.WHITE, 0.28)
-			if fid == "voidsworn" and acc is Color:
+			if fid == "sunward" and acc is Color:
 				# Issue 3140: Sunward twin-bore RCS uses a brief cream-white throat kick + dissipating warm industrial steam.
 				core = eng.lerp(Color(1.0, 0.95, 0.86), 0.78)
 				wash = (acc as Color).lerp(Color(0.84, 0.76, 0.66), 0.65)
-			elif fid == "corsair" and acc is Color:
+			elif fid == "hullbreakers" and acc is Color:
 				core = eng.lerp(Color(1.0, 0.92, 0.78), 0.5)
 				wash = eng.lerp(acc as Color, 0.25)
 			return {"core": core, "wash": wash, "kind": 0, "style": style}
@@ -91,7 +91,7 @@ static func palette(faction: String) -> Dictionary:
 #        5 Eclipse dark monolithic shade + strictly violet-only corona ring (R372: never orange, never green).
 static func throat_palette(faction: String) -> Dictionary:
 	match faction.to_lower():
-		"hegemony":
+		"meridian":
 			return {
 				"style": 1, "shape": "rect",
 				"deep": Color(0.08, 0.24, 0.48),
@@ -102,7 +102,7 @@ static func throat_palette(faction: String) -> Dictionary:
 				"parked_col": Color(0.42, 0.78, 1.0, 0.72),
 				"burn_col": Color(0.84, 0.96, 1.0, 0.96),
 			}
-		"corsair":
+		"hullbreakers":
 			return {
 				"style": 2, "shape": "circle",
 				"deep": Color(0.36, 0.07, 0.01),
@@ -124,7 +124,7 @@ static func throat_palette(faction: String) -> Dictionary:
 				"parked_col": Color(0.74, 0.84, 0.22, 0.70),
 				"burn_col": Color(0.90, 0.98, 0.48, 0.94),
 			}
-		"ithar":
+		"glasswrights":
 			# Issue 3904 (Ryan, Dec 13: "glasswrights should be white or silver"): a pearl-silver optic throat, not violet.
 			return {
 				"style": 4, "shape": "optic",
@@ -136,7 +136,7 @@ static func throat_palette(faction: String) -> Dictionary:
 				"parked_col": Color(0.84, 0.88, 0.94, 0.72),
 				"burn_col": Color(0.94, 0.97, 1.0, 0.96),
 			}
-		"deathless":
+		"eclipse":
 			return {
 				"style": 5, "shape": "ring",
 				"deep": Color(0.26, 0.10, 0.58),

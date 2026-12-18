@@ -183,7 +183,7 @@ func _check_default_and_env_override() -> void:
 	var env_hdr := Environment.new()
 	var w_hdr = WORLD.new()
 	root.add_child(w_hdr)
-	await w_hdr.build(view, {"biome": {"rock": "ice", "planet": 2}, "fac": "voidsworn", "seed": 1502,
+	await w_hdr.build(view, {"biome": {"rock": "ice", "planet": 2}, "fac": "sunward", "seed": 1502,
 		"hex_world": hw, "environment": env_hdr, "quality": "max", "sky_stage": 1})
 	var inp_hdr: Dictionary = w_hdr._sky_bake_inputs(w_hdr._sky_lamps)
 	var base_key: String = BAKE.cache_key(inp_hdr["key"], inp_hdr["code"], inp_hdr["params"], inp_hdr["size"])
@@ -205,7 +205,7 @@ func _check_default_and_env_override() -> void:
 	var env_8 := Environment.new()
 	var w_8 = WORLD.new()
 	root.add_child(w_8)
-	await w_8.build(view, {"biome": {"rock": "ice", "planet": 2}, "fac": "voidsworn", "seed": 1502,
+	await w_8.build(view, {"biome": {"rock": "ice", "planet": 2}, "fac": "sunward", "seed": 1502,
 		"hex_world": hw, "environment": env_8, "quality": "max", "sky_stage": 1})
 	_check(not w_8._sky_hdr_enabled(), "VS_SKY_HDR_BAKE=0 forces RGBA8 control arm cleanly")
 	_check(w_8.sky_bake_key == base_key and w_8.sky_bake_key != w_hdr.sky_bake_key,
@@ -219,7 +219,7 @@ func _check_default_and_env_override() -> void:
 		var env_s := Environment.new()
 		var ws = WORLD.new()
 		root.add_child(ws)
-		await ws.build(view, {"biome": {"rock": "ice", "planet": 2}, "fac": "voidsworn", "seed": 1502,
+		await ws.build(view, {"biome": {"rock": "ice", "planet": 2}, "fac": "sunward", "seed": 1502,
 			"hex_world": hw, "environment": env_s, "quality": "max", "sky_stage": stage})
 		var mat: ShaderMaterial = ws._sky_mat
 		var ang := float(mat.get_shader_parameter("hs_ang"))
@@ -234,7 +234,7 @@ func _check_default_and_env_override() -> void:
 		var env_bay := Environment.new()
 		var wb = WORLD.new()
 		root.add_child(wb)
-		wb.build_bay_sky(env_bay, {"sector": stage, "map": {"fac": "voidsworn", "biome": {"rock": "ice", "planet": 2}, "cols": []}},
+		wb.build_bay_sky(env_bay, {"sector": stage, "map": {"fac": "sunward", "biome": {"rock": "ice", "planet": 2}, "cols": []}},
 			Vector3(0.3, 0.1, -0.95).normalized(), 1080.0)
 		var bmat: ShaderMaterial = wb._sky_mat
 		_check(bmat != null and int(bmat.get_shader_parameter("hs_stage")) == stage
@@ -268,7 +268,7 @@ func _check_worker_compat_recovery_and_lru(folder: String) -> void:
 	svc.name = "WorldBakes"
 	root.add_child(svc)
 	var code := SKY.bake_code()
-	var st := SKY.setting({"rock": "ice", "planet": 2}, "voidsworn", "storm", false, 1502)
+	var st := SKY.setting({"rock": "ice", "planet": 2}, "sunward", "storm", false, 1502)
 	var bs := SKY.bake_view(st)
 	var params := {"seed": float(int(bs["seed"]) % 997) * 0.37, "c1": bs["c1"], "c2": bs["c2"], "c3": bs["c3"],
 		"neb": float(bs["neb"]), "cover": float(bs["cover"]), "dust": float(bs["dust"]), "band": float(bs["band"]),
@@ -354,8 +354,8 @@ func _check_banding_and_smoothness() -> void:
 	_check(SKY.SKY.contains("render_mode use_debanding;"), "sky shader enables render_mode use_debanding")
 	_check(SKY.SKY.contains("safe_ang(EYEDIR, normalize(sun_dir))") and not SKY.SKY.contains("acos(clamp(dot("),
 		"sky shader uses safe_ang() instead of quantized acos(dot)")
-	for sc in [["nebula_storm", {"rock": "ice", "planet": 2}, "voidsworn", 1502],
-			["deep_storm", {"rock": "carbon", "planet": 6}, "deathless", 1503]]:
+	for sc in [["nebula_storm", {"rock": "ice", "planet": 2}, "sunward", 1502],
+			["deep_storm", {"rock": "carbon", "planet": 6}, "eclipse", 1503]]:
 		var cname: String = sc[0]
 		var st := SKY.setting(sc[1], String(sc[2]), "storm", false, int(sc[3]))
 		var bs := SKY.bake_view(st)

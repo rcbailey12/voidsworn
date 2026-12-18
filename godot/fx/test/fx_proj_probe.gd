@@ -48,8 +48,8 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high"})
-	fx.add_ship("A", a, {"faction": OS.get_environment("PFAC") if OS.get_environment("PFAC") != "" else "corsair", "size": 1.3})
-	fx.add_ship("B", b, {"faction": "voidsworn", "size": 1.3})
+	fx.add_ship("A", a, {"faction": OS.get_environment("PFAC") if OS.get_environment("PFAC") != "" else "hullbreakers", "size": 1.3})
+	fx.add_ship("B", b, {"faction": "sunward", "size": 1.3})
 	if PG.stop_if_any():
 		return
 	var r: Dictionary = fx.volley("A", "torp", "B", {"weapon_id": "torp", "shots": [true, true], "hits": [{"shield": 5, "hull": 0}, {"shield": 5, "hull": 0}], "pd": 1})

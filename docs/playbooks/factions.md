@@ -14,6 +14,10 @@ picked; the section "The concept redo" at the end gives three directions per fac
 
 Ryan, Nov 10 2026 (R164), on hard points: "It should vary by size of ship, faction, etc. We want things to be on theme."
 
+Each heading names the faction's game id, then its stem (R590). Godot code, the rules tables and saves use the game id; the
+kit folders (`tools/blender/kits/<stem>/`), build sheets, ship codes, `faction_looks.json` keys and other asset files keep the
+stem, and code maps between them with `godot/rules/faction_ids.gd`.
+
 ## Rules for every faction
 
 - Space ships, not sea ships (owner, Oct 22 and Oct 24). No keels or keel fins, raked stems, porthole rows, lattice masts,
@@ -57,7 +61,7 @@ class and faction (issue 363), never from a constant.
 
 ---
 
-## Sunward Crusade (`voidsworn`)
+## Sunward Crusade (`sunward`, stem `voidsworn`)
 
 **In one line:** a black iron blade with burning spires.
 
@@ -86,7 +90,7 @@ class and faction (issue 363), never from a constant.
   spire cluster, redraw the hull as a blade. V14_23 has wheel-like pods and red light: ember orange, and pods become radiator
   blocks.
 
-## Meridian Directorate (`hegemony`)
+## Meridian Directorate (`meridian`, stem `hegemony`)
 
 **In one line:** a pale wedge with a line of blue light.
 
@@ -110,7 +114,7 @@ class and faction (issue 363), never from a constant.
   tiers); H4_11 is a sea battleship with a mast tower. Keep the wedge and the blue lines; flatten the superstructure into one
   low fin and turret rows.
 
-## Ashfall Hullbreakers (`corsair`)
+## Ashfall Hullbreakers (`hullbreakers`, stem `corsair`)
 
 **In one line:** a lopsided brick of rust and stolen plate that runs dark.
 
@@ -161,7 +165,7 @@ class and faction (issue 363), never from a constant.
   shows them plainly). The masts become listening dishes and antenna clusters, the cranes become boarding claws and grapple
   arms, portholes go, and the keel fin becomes a ventral scoop or goes.
 
-## The Glasswrights (`ithar`)
+## The Glasswrights (`glasswrights`, stem `ithar`)
 
 Ryan, Nov 10: "I like the idea-ish but it comes off looking as almost insect like. I think we go with a different idea but in a
 similar vane." So the paired wing and petal vanes go. What stays is the idea underneath: a people of optical engineers whose
@@ -216,7 +220,7 @@ ships catch, store and release light.
   stored light spills out. One fewer breach anchor than the base count; each large optic is its own break piece.
 - **Never:** paired wings or petals, cloth-like sails, masts and rigging, anything insect-like, rust, smoke, flame.
 
-## Eclipse (`deathless`)
+## Eclipse (`eclipse`, stem `deathless`)
 
 Ryan, Nov 10: "Shapes are the biggest issue. They look like just giant spinning tops, at least capital ships." His colour
 line that day ("I like the green glow but it should be on brand with eclipse") kept a green corona on the hulls. **Superseded

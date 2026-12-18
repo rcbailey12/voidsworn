@@ -686,11 +686,11 @@ func _run_wounded_kills_pass(glb_path: String, out_dir: String, is_default_fixtu
 	var ids := ["wk_cross_joint", "wk_off_joint", "wk_deferred"]
 
 	# 1A. Sunward Cruiser: open wound straddling forward joint 0, killed with lance cut along joint 0.
-	var s_cross = _spawn_v2_ship(fx, world, glb_path, ids[0], Vector3(-36.0, 0.0, 0.0), "voidsworn", "Cruiser")
+	var s_cross = _spawn_v2_ship(fx, world, glb_path, ids[0], Vector3(-36.0, 0.0, 0.0), "sunward", "Cruiser")
 	# 1B. Ashfall Hullbreakers Cruiser: open wound on forward hull (segment 1), killed along aft joint 1.
-	var s_off = _spawn_v2_ship(fx, world, glb_path, ids[1], Vector3(0.0, 0.0, 0.0), "corsair", "Cruiser")
+	var s_off = _spawn_v2_ship(fx, world, glb_path, ids[1], Vector3(0.0, 0.0, 0.0), "hullbreakers", "Cruiser")
 	# 1C. Glasswright Cruiser: wound rebuild still pending when death fires (hull drifts/rolls during tell).
-	var s_def = _spawn_v2_ship(fx, world, glb_path, ids[2], Vector3(36.0, 0.0, 0.0), "ithar", "Cruiser")
+	var s_def = _spawn_v2_ship(fx, world, glb_path, ids[2], Vector3(36.0, 0.0, 0.0), "glasswrights", "Cruiser")
 
 	if s_cross == null or s_off == null or s_def == null:
 		await _teardown_battle(battle, ids)
@@ -820,14 +820,14 @@ func _run_coexistence_and_combos_pass(glb_path: String, out_dir: String, is_defa
 	var world: Node3D = battle["world"]
 	var fx = battle["fx"]
 
-	var s_both = _spawn_v2_ship(fx, world, glb_path, "v2_voidsworn_both", Vector3(-60.0, 0.0, -25.0), "voidsworn", "Cruiser")
-	var s_fwd = _spawn_v2_ship(fx, world, glb_path, "v2_hegemony_fwd", Vector3(-20.0, 0.0, -25.0), "hegemony", "Cruiser")
-	var s_aft = _spawn_v2_ship(fx, world, glb_path, "v2_corsair_aft", Vector3(20.0, 0.0, -25.0), "corsair", "Cruiser")
-	var s_none = _spawn_v2_ship(fx, world, glb_path, "v2_deathless_none", Vector3(60.0, 0.0, -25.0), "deathless", "Cruiser", [[]])
-	var s_glass = _spawn_v2_ship(fx, world, glb_path, "v2_ithar_both", Vector3(-40.0, 0.0, 25.0), "ithar", "Cruiser")
+	var s_both = _spawn_v2_ship(fx, world, glb_path, "v2_voidsworn_both", Vector3(-60.0, 0.0, -25.0), "sunward", "Cruiser")
+	var s_fwd = _spawn_v2_ship(fx, world, glb_path, "v2_hegemony_fwd", Vector3(-20.0, 0.0, -25.0), "meridian", "Cruiser")
+	var s_aft = _spawn_v2_ship(fx, world, glb_path, "v2_corsair_aft", Vector3(20.0, 0.0, -25.0), "hullbreakers", "Cruiser")
+	var s_none = _spawn_v2_ship(fx, world, glb_path, "v2_deathless_none", Vector3(60.0, 0.0, -25.0), "eclipse", "Cruiser", [[]])
+	var s_glass = _spawn_v2_ship(fx, world, glb_path, "v2_ithar_both", Vector3(-40.0, 0.0, 25.0), "glasswrights", "Cruiser")
 	var s_chorus = _spawn_v2_ship(fx, world, glb_path, "v2_chorus_rupture", Vector3(0.0, 0.0, 25.0), "chorus", "Cruiser")
-	var s_v1_auth = _spawn_v1_authored_ship(fx, world, "v1_authored_corsair", Vector3(40.0, 0.0, 25.0), "corsair", "Cruiser", true)
-	var s_v1_plain = _spawn_v1_legacy_ship(fx, world, "v1_legacy_hegemony", Vector3(80.0, 0.0, 25.0), "hegemony", "Cruiser")
+	var s_v1_auth = _spawn_v1_authored_ship(fx, world, "v1_authored_corsair", Vector3(40.0, 0.0, 25.0), "hullbreakers", "Cruiser", true)
+	var s_v1_plain = _spawn_v1_legacy_ship(fx, world, "v1_legacy_hegemony", Vector3(80.0, 0.0, 25.0), "meridian", "Cruiser")
 
 	var all_ships := [s_both, s_fwd, s_aft, s_none, s_glass, s_chorus, s_v1_auth, s_v1_plain]
 	var all_ids := [
@@ -975,9 +975,9 @@ func _run_overlap_pass(glb_path: String, out_dir: String, is_default_fixture: bo
 	var fx = battle["fx"]
 	var ids := ["ov_v2_a", "ov_v2_b", "ov_v1_c"]
 
-	var sa = _spawn_v2_ship(fx, world, glb_path, ids[0], Vector3(-30.0, 0.0, 0.0), "voidsworn", "Cruiser")
-	var sb = _spawn_v2_ship(fx, world, glb_path, ids[1], Vector3(0.0, 0.0, 0.0), "deathless", "Destroyer")
-	var sc = _spawn_v1_authored_ship(fx, world, ids[2], Vector3(30.0, 0.0, 0.0), "hegemony", "Cruiser", false)
+	var sa = _spawn_v2_ship(fx, world, glb_path, ids[0], Vector3(-30.0, 0.0, 0.0), "sunward", "Cruiser")
+	var sb = _spawn_v2_ship(fx, world, glb_path, ids[1], Vector3(0.0, 0.0, 0.0), "eclipse", "Destroyer")
+	var sc = _spawn_v1_authored_ship(fx, world, ids[2], Vector3(30.0, 0.0, 0.0), "meridian", "Cruiser", false)
 	if sa == null or sb == null or sc == null:
 		await _teardown_battle(battle, ids)
 		return

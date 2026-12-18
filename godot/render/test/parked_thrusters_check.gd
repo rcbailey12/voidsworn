@@ -10,7 +10,7 @@ const MAX_BATTLE_PUFFS := 6  # at most three pairs in 30 seconds
 const HULL_FIXTURE := "res://render/test/fixtures/parked_thrusters_hull.tscn"
 
 class CampaignProbe extends RefCounted:
-	var RUN := {"fac": "hegemony", "fleet": [{"uid": "lead", "tpl": "lead"}, {"uid": "escort", "tpl": "escort"}]}
+	var RUN := {"fac": "meridian", "fleet": [{"uid": "lead", "tpl": "lead"}, {"uid": "escort", "tpl": "escort"}]}
 	var HULLS := {"lead": {"cls": "Cruiser", "cp": 4}, "escort": {"cls": "Frigate", "cp": 2}}
 	func flagshipOf() -> Dictionary: return RUN["fleet"][0]
 	func factionOfTpl(_tpl) -> String: return RUN["fac"]   # issue 3755: the map asks each hull for its own faction
@@ -149,7 +149,7 @@ func _run() -> void:
 	SHIP._manifest["ships"]["V16_37"] = {"res": SUNWARD_FIXTURE}
 	SHIP._manifest["ships"]["V14_23"] = {"res": SUNWARD_FIXTURE}
 	var sun_chart := MapProbe.new()
-	sun_chart.campaign.RUN["fac"] = "voidsworn"
+	sun_chart.campaign.RUN["fac"] = "sunward"
 	root.add_child(sun_chart)
 	sun_chart.root3 = Node3D.new()
 	sun_chart.add_child(sun_chart.root3)
@@ -210,6 +210,6 @@ func _battle_ship(phase: float):
 	var ship := SHIP.new()
 	root.add_child(ship)
 	ship.set_process(false)
-	ship.setup({"fac": "hegemony", "cls": "Cruiser", "facing": 0}, Vector3.ZERO)
+	ship.setup({"fac": "meridian", "cls": "Cruiser", "facing": 0}, Vector3.ZERO)
 	ship.bob_seed = phase
 	return ship

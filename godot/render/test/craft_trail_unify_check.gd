@@ -39,8 +39,8 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0})
 
-	for row in [["voidsworn", "fighter", 0.0, WING.TRAIL_LIFE], ["hegemony", "fighter", 0.0, WING.TRAIL_LIFE],
-			["corsair", "bomber", 0.0, WING.TRAIL_LIFE], ["ithar", "fighter", 2.0, WING.TRAIL_LIFE],
+	for row in [["sunward", "fighter", 0.0, WING.TRAIL_LIFE], ["meridian", "fighter", 0.0, WING.TRAIL_LIFE],
+			["hullbreakers", "bomber", 0.0, WING.TRAIL_LIFE], ["glasswrights", "fighter", 2.0, WING.TRAIL_LIFE],
 			["chorus", "spore", 1.0, WING.TRAIL_LIFE_CHORUS]]:
 		var fac: String = row[0]
 		var kind: String = row[1]

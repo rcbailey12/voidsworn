@@ -50,7 +50,7 @@ func loss_case(kills: int, level: float, top_up: float, tag: String) -> void:
 	C.rng.rnd_seed(3786)
 	C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false; C.META["renown"] = 20
 	C.tel_log.clear(); C.RUN = null; C.SAVED_RUN = null
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	var R = C.RUN
 	ui._end_live_run = R; ui._end_last_flagship = C.flagshipOf().duplicate(true)
 	R["sector"] = 1

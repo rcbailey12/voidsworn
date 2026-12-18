@@ -135,7 +135,7 @@ func _run() -> void:
 	fx.reduce_flashing = false
 	settle(1.0)
 	var x := 0.0
-	for faction in ["voidsworn", "ithar", "chorus", "deathless"]:
+	for faction in ["sunward", "glasswrights", "chorus", "eclipse"]:
 		var s = _ship("w_" + faction, faction, Vector3(x, 0, 0))
 		x += 60.0
 		s.sync(fx, _state(100, 100, 100))
@@ -312,17 +312,17 @@ func _run() -> void:
 		settle(1.0)
 
 	# a view rebuilt already hurt (Continue): no blowout
-	var rb = _ship("rebuilt", "hegemony", Vector3(0, 0, 80))
+	var rb = _ship("rebuilt", "meridian", Vector3(0, 0, 80))
 	rb.sync(fx, _state(30, 10, 30))
 	flush(rb)
 	check(_log(rb, "blowout") == 0, "a view rebuilt already hurt does not vent")
 	# Artoo on PR 1631: a fresh ship whose first sync is healthy and whose very next hit crosses a threshold does vent
-	var fr = _ship("fresh", "hegemony", Vector3(60, 0, 80))
+	var fr = _ship("fresh", "meridian", Vector3(60, 0, 80))
 	fr.sync(fx, _state(100, 100, 100))
 	fr.sync(fx, _state(100, 30, 100))
 	flush(fr)
 	check(_log(fr, "blowout") == 1, "a real threshold hit right after arrival still vents")
-	var quiet = _ship("quiet", "hegemony", Vector3(120, 0, 80))
+	var quiet = _ship("quiet", "meridian", Vector3(120, 0, 80))
 	quiet.wound_log_on = false
 	quiet.sync(fx, _state(100, 100, 100))
 	quiet.sync(fx, _state(100, 10, 100))
@@ -331,7 +331,7 @@ func _run() -> void:
 	# Fable audit Nov 22, finding 1: a hull that dies during a hit brownout, or while a wounded hull flickers, starts its
 	# death at full light (the death reuses the hull mesh, fx_flick included)
 	for row in [["die_dipped", false], ["die_flicker", true]]:
-		var d = _ship(row[0], "hegemony", Vector3(180, 0, 80 + (60 if row[1] else 0)))
+		var d = _ship(row[0], "meridian", Vector3(180, 0, 80 + (60 if row[1] else 0)))
 		d.sync(fx, _state(100, 100, 100))
 		settle(0.5)
 		if row[1]:

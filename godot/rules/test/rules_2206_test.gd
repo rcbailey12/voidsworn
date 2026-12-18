@@ -4,7 +4,7 @@ extends SceneTree
 
 const API := preload("res://rules/battle_api.gd")
 const Campaign := preload("res://campaign/campaign.gd")
-const FIXTURE := {"seed": 2206, "fac": "hegemony", "enemies": ["h_picket"],
+const FIXTURE := {"seed": 2206, "fac": "meridian", "enemies": ["h_picket"],
 	"kind": "battle", "obj": "rout", "shape": "open", "map": "open", "dep": "line", "sector": 1}
 var api := API.new()
 var rules
@@ -41,7 +41,7 @@ func _start(faction: String, admiral: String, fleet: Array, extra: Dictionary = 
 
 
 func _shields() -> void:
-	_start("ithar", "vaelen", ["i_song"])
+	_start("glasswrights", "vaelen", ["i_song"])
 	var ship: Dictionary = rules.caps("player")[0]
 	var foe: Dictionary = rules.caps("enemy")[0]
 	var weapon: Dictionary = rules.mkWeapon("laser", "F", {})
@@ -69,7 +69,7 @@ func _shields() -> void:
 
 
 func _fade() -> void:
-	_start("ithar", "vaelen", ["i_wisp"])
+	_start("glasswrights", "vaelen", ["i_wisp"])
 	var ship: Dictionary = rules.caps("player")[0]
 	var foe: Dictionary = rules.caps("enemy")[0]
 	rules.B.terrain = {}
@@ -105,23 +105,23 @@ func _fade() -> void:
 
 
 func _enemy_budget() -> void:
-	_start("voidsworn", "vex", ["warden"], {"enemies": null, "col": 6, "sector": 3, "arch": "swarm", "encounterCurve": 1})
+	_start("sunward", "vex", ["warden"], {"enemies": null, "col": 6, "sector": 3, "arch": "swarm", "encounterCurve": 1})
 	var unblocked: float = rules.enemy_budget(3, 6, "battle", null)
 	var small_count: int = rules.caps("enemy").size()
 	var large: Array = []
 	large.resize(7)
 	large.fill("warden")
-	_start("voidsworn", "vex", large, {"enemies": null, "col": 6, "sector": 3, "arch": "swarm", "encounterCurve": 1})
+	_start("sunward", "vex", large, {"enemies": null, "col": 6, "sector": 3, "arch": "swarm", "encounterCurve": 1})
 	var enemy: Array = rules.caps("enemy")
 	_check(unblocked == rules.enemy_budget(3, 6, "battle", null), "C2 V1 budget stays independent of player fleet size")
 	_check(enemy.size() == 13 and enemy.size() <= small_count and enemy.any(func(u): return u.elite),
 		"C2 generated roster fills the existing cap and spends blocked CP on elites")
-	_start("voidsworn", "vex", ["warden"])
+	_start("sunward", "vex", ["warden"])
 	_check(not rules.caps("enemy")[0].elite, "C2 explicit rosters are not upgraded with generated-fleet CP")
 
 
 func _boon() -> void:
-	_start("voidsworn", "vex", ["warden"], {"boons": [{"id": "r_slip", "r": 2}]})
+	_start("sunward", "vex", ["warden"], {"boons": [{"id": "r_slip", "r": 2}]})
 	var ship: Dictionary = rules.caps("player")[0]
 	var foe: Dictionary = rules.caps("enemy")[0]
 	ship.merge({"q": 9, "r": 9, "facing": 0}, true)
@@ -139,7 +139,7 @@ func _boon() -> void:
 		"reward": {"boonOffer": [retired, existing]}})
 	_check(run.boons == [existing] and run.giftBoon == null and run.reward.boonOffer == [existing],
 		"C3 continuing an old save drops the retired boon from its inventory, gift and pending offer only")
-	_check(error == "" and campaign.effArch("swarm", "ithar") == "heavy", "H4 the campaign previews the real Glasswright formation")
+	_check(error == "" and campaign.effArch("swarm", "glasswrights") == "heavy", "H4 the campaign previews the real Glasswright formation")
 
 
 func _deploy() -> void:
@@ -191,10 +191,10 @@ func _deploy() -> void:
 func _roster() -> void:
 	_check(rules.HULLS.i_wisp.cp == 2 and rules.HULLS.i_wisp_l.cp == 2 and rules.HULLS.i_blade.cp == 3,
 		"H4 Glasswright light hulls cost elite-tier CP, including the Wisp variant")
-	_check(rules.effArch("swarm", "ithar") == "heavy" and rules.effArch("swarm", "chorus") == "swarm",
+	_check(rules.effArch("swarm", "glasswrights") == "heavy" and rules.effArch("swarm", "chorus") == "swarm",
 		"H4 the Glasswrights do not use the swarm roster filter")
 	rules.rng.rnd_seed(2206)
-	var fleet: Array = rules.genEnemyFleet("ithar", 2, 4, "battle", "swarm", null)
+	var fleet: Array = rules.genEnemyFleet("glasswrights", 2, 4, "battle", "swarm", null)
 	rules.rng.rnd_seed(2206)
 	var swarm: Array = rules.genEnemyFleet("chorus", 2, 4, "battle", "swarm", null)
 	_check(not fleet.is_empty() and rules.HULLS[fleet[0].tpl].cp >= 4 and fleet.size() < swarm.size(),

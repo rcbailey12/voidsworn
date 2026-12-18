@@ -64,7 +64,7 @@ func _stage() -> Dictionary:
 func _scenario(seed: int, shape: String, map: String) -> Dictionary:
 	var api = API.new()
 	check(api.load_rules() == "", "rules load")
-	api.new_battle_scenario({"seed": seed, "sector": 2, "admiral": "vex", "fleet": ["warden"], "fac": "ithar",
+	api.new_battle_scenario({"seed": seed, "sector": 2, "admiral": "vex", "fleet": ["warden"], "fac": "glasswrights",
 		"kind": "fight", "obj": "rout", "shape": shape, "map": map, "dep": "line"}, seed)
 	return api.view()
 
@@ -73,7 +73,7 @@ func _build(st: Dictionary, view: Dictionary, seed: int):
 	var w = WORLD.new()
 	(st["parent"] as Node3D).add_child(w)
 	w.build(view, {"hex_world": _hw, "quality": "max", "seed": seed, "environment": st["env"], "key_light": st["key"],
-		"fac": "ithar"})
+		"fac": "glasswrights"})
 	return w
 
 

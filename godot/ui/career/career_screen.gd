@@ -395,7 +395,7 @@ func _unserved_admiral(id: String) -> Control:
 	row.name = "Unserved_" + id
 	row.set_meta("admiral", id)
 	row.add_theme_constant_override("separation", px(12))
-	if story.admiral_fac(id) == "voidsworn":
+	if story.admiral_fac(id) == "sunward":
 		var crest := TextureRect.new()
 		crest.name = "Crest"
 		crest.texture = Portraits.crest(id)
@@ -543,7 +543,7 @@ func _titles() -> void:
 	var TD: Dictionary = story.career.titles_data
 	body.add_child(Kit.role_label("The strongest fighting style earns a title after %d or more battles." % int(TD.get("min_battles", 3)), "Career", "lead", k, BONE2))
 	var history: Array = _P().get("history", [])
-	var faction := str(history.back().get("fac", "voidsworn")) if not history.is_empty() else "voidsworn"
+	var faction := str(history.back().get("fac", "sunward")) if not history.is_empty() else "sunward"
 	if story.C != null and story.C.RUN is Dictionary: faction = str(story.C.RUN.get("fac", faction))
 	var earned := {}
 	for id in _P().get("admirals", {}):
@@ -560,7 +560,7 @@ func _titles() -> void:
 		var v := VBoxContainer.new()
 		v.add_theme_constant_override("separation", px(2))
 		var aliases: Dictionary = t.get("n", {})
-		v.add_child(Kit.role_label(str(aliases.get(faction, aliases.get("voidsworn", ""))), "Career", "alias", k, GILT if cnt > 0 else BONE2, semi))
+		v.add_child(Kit.role_label(str(aliases.get(faction, aliases.get("sunward", ""))), "Career", "alias", k, GILT if cnt > 0 else BONE2, semi))
 		Kit.append_text(v, str(t.get("rule", "")), "Career", "rule", k)
 		if cnt > 0: v.add_child(Kit.role_label("Earned %d time%s" % [cnt, "" if cnt == 1 else "s"], "Career", "count", k, BONE2))
 		var names := Kit.disclosure(v, "Faction titles", "Career", k)

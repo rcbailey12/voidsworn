@@ -260,8 +260,8 @@ func _run() -> void:
 		_check(shot <= float(b.lands[0]["now"]) + 0.001, "D: the shot cue plays before its hit lands (%.3f vs %.3f)" % [shot, float(b.lands[0]["now"])])
 		_check(shot >= float(r["t0"]) + 0.26 * 0.75, "D: the shot cue waits for the effect's fire time on the slowed clock (%.3f after start)" % (shot - float(r["t0"])))
 	# E: the combined case (null lance cues, hit pause, a miss before the hits, a glass critical, then an ion lock)
-	b.VU[a]["fac"] = "deathless"
-	b.VU[t]["fac"] = "ithar"
+	b.VU[a]["fac"] = "eclipse"
+	b.VU[t]["fac"] = "glasswrights"
 	rec.heard.clear()
 	rec.lances.clear()
 	b.gfx._pause_depth = 0.25
@@ -314,7 +314,7 @@ func _run() -> void:
 			"E: the critical tail waits %.2f effect seconds under hit pause (heard %.3f)" % [rec.CRIT_BEAT, gap])
 		print("critical audio trace (effect seconds): glass=%.3f heavy=%.3f gap=%.3f" % [glass[1], heavy[0], gap])
 	# the ion lock: an ion lance shield hit locks the target's regen when it lands
-	b.VU[a]["fac"] = "hegemony"
+	b.VU[a]["fac"] = "meridian"
 	b.disp[t]["regenLock"] = false
 	b.gfx._pause_depth = 0.25
 	b.gfx._pause_until = float(b.gfx.now) + 1000.0

@@ -10,9 +10,9 @@ const HullAge = preload("res://render/hull_age.gd")
 # campaign regression): its only Battle 3 is a relay hold against a Hullbreaker hulk-carrier and two raiders, which the
 # scripted player still loses on Nov 21 main. Seed 31 is the Hullbreakers acceptance route; it plays its planned stops.
 const Routes := {
-	10: {"sector_enemy": "hegemony", "stops": ["0-0", "1-3", "2-2"]},
-	31: {"sector_enemy": "corsair", "stops": ["0-0", "1-0", "2-0"]},
-	121: {"sector_enemy": "corsair", "stops": ["0-0", "1-0", "2-0"], "diagnostic": true},
+	10: {"sector_enemy": "meridian", "stops": ["0-0", "1-3", "2-2"]},
+	31: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"]},
+	121: {"sector_enemy": "hullbreakers", "stops": ["0-0", "1-0", "2-0"], "diagnostic": true},
 }
 const BATTLE_TYPES := ["battle", "elite"]
 const REWARD_ORDER := ["add", "tow", "mod", "cred", "ransom"]

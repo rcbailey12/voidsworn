@@ -64,7 +64,7 @@ func _initialize() -> void:
 	if not error.is_empty():
 		_fail(error)
 		return
-	OS.set_environment("PFACTION", "voidsworn")
+	OS.set_environment("PFACTION", "sunward")
 	OS.set_environment("SIM_ARM", "smoke")
 	var control := _sample("", false)
 	if failed: return

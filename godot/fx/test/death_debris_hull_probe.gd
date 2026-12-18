@@ -6,7 +6,7 @@ extends "res://fx/test/death_debris_hull_check.gd"
 ## godot --headless --path godot --script res://fx/test/death_debris_hull_probe.gd [-- <installed godot/gen folder>]
 
 const SV := preload("res://render/ship_view.gd")
-const SLICE := [["V16_37", "voidsworn", "Cruiser"], ["I15_11", "ithar", "Cruiser"]]
+const SLICE := [["V16_37", "sunward", "Cruiser"], ["I15_11", "glasswrights", "Cruiser"]]
 
 
 func guard_name() -> String:

@@ -285,7 +285,7 @@ func _play(calm: bool, soft: bool) -> void:
 	var error := api.load_rules()
 	if not _check(error == "", error):
 		return
-	api.new_battle_scenario({"seed": SEED, "sector": 1, "admiral": "vex", "fac": "hegemony", "kind": "battle",
+	api.new_battle_scenario({"seed": SEED, "sector": 1, "admiral": "vex", "fac": "meridian", "kind": "battle",
 		"shape": "open", "map": "open", "arena": "strip", "dep": "line", "obj": "rout", "alt": false, "noStar": true,
 		"fleet": ["warden", "harrow", "cathedral", "ascendant", "warden", "harrow"],
 		"enemies": ["cathedral", "cathedral", "h_boss", "h_interdictor", "h_picket", "h_interdictor"]})

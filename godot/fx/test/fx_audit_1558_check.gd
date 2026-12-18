@@ -37,7 +37,7 @@ func _fx() -> Node:
 	return fx
 
 
-func _ship(fx, id: String, faction := "voidsworn") -> Node3D:
+func _ship(fx, id: String, faction := "sunward") -> Node3D:
 	var target := Node3D.new()
 	root.add_child(target)
 	var mi := MeshInstance3D.new()
@@ -229,7 +229,7 @@ func _kit_trail() -> void:
 func _craft_trail() -> void:
 	var wing = WING.new()
 	root.add_child(wing)
-	wing.setup("hegemony", "fighter", 1.0, 2, 0.0)
+	wing.setup("meridian", "fighter", 1.0, 2, 0.0)
 	wing.set_process(false)
 	var tr: Dictionary = wing.trails[0]
 	var last := []
@@ -297,8 +297,8 @@ func _per_hit() -> void:
 
 func _munitions() -> void:
 	var fx = _fx()
-	var t1 := _ship(fx, "sunward", "voidsworn")
-	var t2 := _ship(fx, "hullbreaker", "corsair")
+	var t1 := _ship(fx, "sunward", "sunward")
+	var t2 := _ship(fx, "hullbreaker", "hullbreakers")
 	var tmp := Node3D.new()
 	fx.add_child(tmp)
 	var t0 := Time.get_ticks_usec()
@@ -310,14 +310,14 @@ func _munitions() -> void:
 		if (c as MeshInstance3D).mesh == WEAP.kit_trail_strip(fx): strips += 1
 	_check(strips == 1, "1528: the warm-up holds one kit trail strip in its own vertex format (structure only; the PC timing run proves the draw)")
 	t0 = Time.get_ticks_usec()
-	var r: Node3D = WEAP._projectile_body(fx, "torp", 1.0, Color(1, 0.6, 0.3), "voidsworn")
+	var r: Node3D = WEAP._projectile_body(fx, "torp", 1.0, Color(1, 0.6, 0.3), "sunward")
 	var first_ms := (Time.get_ticks_usec() - t0) / 1000.0
 	_check(r.has_meta("kit"), "1528: the first round after warm-up is the kit body")
 	print("     first kit round after warm-up: %.2f ms (warm-up took %.1f ms)" % [first_ms, warm_ms])
 	r.free()
 	# a battle with no kit-body faction warms nothing and does not fail
 	var fx2 = _fx()
-	var t3 := _ship(fx2, "glass", "ithar")
+	var t3 := _ship(fx2, "glass", "glasswrights")
 	var tmp2 := Node3D.new()
 	fx2.add_child(tmp2)
 	_check(WEAP.warm_munitions(fx2, tmp2) == 0, "1528: a fleet with no kit bodies warms only the trail")

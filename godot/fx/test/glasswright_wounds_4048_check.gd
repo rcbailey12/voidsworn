@@ -150,7 +150,7 @@ func _check_mouth() -> void:
 	var any_came := 0
 	var bad_seeds: Array[int] = []
 	for sd in range(1, 257):
-		var e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, float(sd), "ithar")
+		var e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, float(sd), "glasswrights")
 		if e.facets <= 2:
 			bad_seeds.append(sd)
 			continue
@@ -242,7 +242,7 @@ func _check_mouth() -> void:
 		curved_seeds.append(sd)
 	curved_seeds.append(519)
 	for sd in curved_seeds:
-		var ce = BREACH.place_hole(curved, Vector3(0, 0, 0), Vector3.UP, 1.0, float(sd), "ithar")
+		var ce = BREACH.place_hole(curved, Vector3(0, 0, 0), Vector3.UP, 1.0, float(sd), "glasswrights")
 		if ce.facets <= 2:
 			curved_ok = false
 			continue
@@ -281,7 +281,7 @@ func _check_mouth() -> void:
 		% [curved_tested, curved_seeds.size(), curved_protrusions, curved_bad_tris, curved_bad_nrm, curved_bad_seam])
 
 	# 4. Verify thin-chip backing strips keep 0.25 (distinct from GLASS_CAME 0.45) and stay between outer & inner faces of a curved 2R shell (thickness 0.30).
-	var thin_e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 17.0, "ithar")
+	var thin_e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 17.0, "glasswrights")
 	thin_e.thin_shear = true
 	var thin_pt := BREACH.Part.new()
 	var tr := RandomNumberGenerator.new()
@@ -291,7 +291,7 @@ func _check_mouth() -> void:
 	var thin_no_came := true
 	for col in thin_pt.col:
 		thin_no_came = thin_no_came and is_equal_approx(col.b, 0.25) and not (col.b > 0.42 and col.b < 0.48)
-	var cthin = BREACH.place_hole(curved, Vector3(0, 0, 0), Vector3.UP, 1.0, 17.0, "ithar")
+	var cthin = BREACH.place_hole(curved, Vector3(0, 0, 0), Vector3.UP, 1.0, 17.0, "glasswrights")
 	cthin.thin_shear = true
 	cthin.th = 0.3
 	cthin.cut = 0.3
@@ -412,8 +412,8 @@ func _check_double_wall() -> void:
 	var lip_bad_wind := 0
 	var deep := true
 	for sd in seeds:
-		var e = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, float(sd), "ithar")
-		e.set_meta("faction", "ithar")
+		var e = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, float(sd), "glasswrights")
+		e.set_meta("faction", "glasswrights")
 		if not e.has_cut() or e.thin_shear or e.facets <= 2:
 			continue
 		holes += 1
@@ -499,8 +499,8 @@ func _check_double_wall() -> void:
 		"outer cut edges keep a PART_LIP pane (%d total, fewest %d per hole) recessed along -n (%d off-axis), none hung from the inner wall (%d) or proud (%d), with nonzero area (%d), finite unit normals (%d) and opposite winding (%d)"
 		% [lip_total, lip_min, lip_bad_axis, lip_inner, lip_proud, lip_bad_area, lip_bad_nrm, lip_bad_wind])
 	# Vertical cut edge strictly parallel to E.n with outward-smoothed normals must be skipped (zero collapsed lip quads).
-	var ev = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, 7.0, "ithar")
-	ev.set_meta("faction", "ithar")
+	var ev = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, 7.0, "glasswrights")
+	ev.set_meta("faction", "glasswrights")
 	ev.buckle = 0.0
 	ev.tess = 0.0
 	var va := []
@@ -525,7 +525,7 @@ func _check_double_wall() -> void:
 	var v_edge_tris: int = vpt.pos.size() / 3 - v_dpt.pos.size() / 3
 	_check(v_edge_tris == 0, "vertical cut edge parallel to E.n emits 0 collapsed PART_LIP triangles (%d)" % v_edge_tris)
 	# Zero regression for the metal factions: the same shell still gets their PART_SKIN backing.
-	for fac in ["hegemony", "voidsworn"]:
+	for fac in ["meridian", "sunward"]:
 		var em = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, 7.0, fac)
 		em.set_meta("faction", fac)
 		var mres: Dictionary = BREACH.compute(job_of.call(em))
@@ -591,7 +591,7 @@ func _check_shaders() -> void:
 	var int_sh := Shader.new()
 	int_sh.code = SH.INTERIOR
 	_check(int_sh.get_shader_uniform_list().any(func(u): return u["name"] == "wound_v2"), "INTERIOR shader parses cleanly")
-	var ithar_int: Dictionary = LOOK.of("ithar")["interior"]
+	var ithar_int: Dictionary = LOOK.of("glasswrights")["interior"]
 	var wall_max := float(ithar_int["wall_max"])
 	# R3 (Order 18B): gw_in_socket multiplies the frame role in the interior bake (interior_trim.py); the socket stays a
 	# recess under a quarter of every warm role, so sockets read deep and dimensional, never a lit bronze plate (R2's
@@ -784,8 +784,8 @@ func _check_plume() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "death_story": "on", "shake": 0.0})
-	var glass = _ship("ithar")
-	var sun = _ship("voidsworn")
+	var glass = _ship("glasswrights")
+	var sun = _ship("sunward")
 	for form in [PLUME.Form.WOUND, PLUME.Form.VENT, PLUME.Form.DENT]:
 		var g := PLUME.build(fx, world, Vector3.ZERO, Vector3.UP, 4.0, form, glass.fac, 0.0, "g%d" % form, glass._plume_glow(), glass._plume_profile())
 		var v := PLUME.build(fx, world, Vector3.ZERO, Vector3.UP, 4.0, form, sun.fac, 0.0, "v%d" % form, sun._plume_glow(), sun._plume_profile())

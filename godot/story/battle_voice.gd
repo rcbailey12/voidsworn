@@ -4,6 +4,9 @@ extends RefCounted
 
 const Tokens := preload("res://story/tokens.gd")
 const RivalScript := preload("res://story/rival.gd")
+# R590: voices.json keeps the old faction ids, and every pool id (saved in career live.spoken, and part of each pick salt) is
+# built from the stems, so the same lines play and old anti-repeat memory stays valid. situations.json uses game ids.
+const FactionIds := preload("res://rules/faction_ids.gd")
 
 # Run-scoped anti-repeat memory across battles in the same run (keyed by run_key -> pool_id -> Array[int]).
 static var _run_memory := {}
@@ -272,7 +275,10 @@ func sit_text(cat: String, key: String) -> String:
 	var pool = player_pool(S.get(cat, {}).get(fac, {}), info.get("flags"), key)
 	if pool == null:
 		return ""
-	var picked := _pick_from(pool, "sit:%s:%s:%s" % [cat, fac, key], key)
+	# R590: by_enemy keys are factions, so both the pool id and the salt use the stem (PR 4080 round 2: a game id salt
+	# changed 476 of the 1,152 seeded openings). Other keys pass through stem() unchanged.
+	var sk := FactionIds.stem(key)
+	var picked := _pick_from(pool, "sit:%s:%s:%s" % [cat, FactionIds.stem(fac), sk], sk)
 	return _fill(picked) if picked != "" else ""
 
 
@@ -297,7 +303,7 @@ func _enemy_line(who: String, moment: String, text: String) -> Array:
 
 
 func _boss_text(key: String) -> String:
-	var efac := str(info.get("enemy_fac", ""))
+	var efac := FactionIds.stem(info.get("enemy_fac", ""))   # voices.json and the pool id use the stem
 	var fd: Dictionary = V.get("factions", {}).get(efac, {})
 	var pool = fd.get(key + "_pool", null)
 	if pool is Array and not pool.is_empty():
@@ -366,20 +372,21 @@ func _situational_opening() -> Array:
 	var efac := str(info.get("enemy_fac", ""))
 	var seed_val := int(info.get("seed", 0))
 	# 1. Hollow Sun gravity well: always comment the first time we enter a deadstar arena this run
-	if shape == "deadstar" and _has_unseen(S.get("events", {}).get(fac, {}).get("deadstar"), "sit:events:%s:deadstar" % fac):
+	var sf := FactionIds.stem(fac)   # pool ids and salts are built from stems
+	if shape == "deadstar" and _has_unseen(S.get("events", {}).get(fac, {}).get("deadstar"), "sit:events:%s:deadstar" % sf):
 		return _sit_line("events", "deadstar", "start")
 	# 2. Special objective (non-rout): prioritize objective briefing while variants remain unseen
 	if obj != "" and obj != "rout":
 		var obj_pool = S.get("by_objective", {}).get(fac, {}).get(obj)
-		if obj_pool != null and (_has_unseen(obj_pool, "sit:by_objective:%s:%s" % [fac, obj]) or _h("obj|%d" % seed_val) % 3 != 0):
+		if obj_pool != null and (_has_unseen(obj_pool, "sit:by_objective:%s:%s" % [sf, obj]) or _h("obj|%d" % seed_val) % 3 != 0):
 			return _sit_line("by_objective", obj, "start")
 	# 3. Faction matchup: favor rivalry line on first contact with a faction, then blend 50/50 with admiral's start pool
 	if efac != "":
 		var ef_pool = S.get("by_enemy", {}).get(fac, {}).get(efac)
-		var ef_id := "sit:by_enemy:%s:%s" % [fac, efac]
+		var ef_id := "sit:by_enemy:%s:%s" % [sf, FactionIds.stem(efac)]
 		var bag := _spoken_bag()
 		var first_vs: bool = bag.get(ef_id, []).is_empty()
-		if ef_pool != null and (first_vs or (_has_unseen(ef_pool, ef_id) and _h("vs|%s|%d" % [efac, seed_val]) % 2 == 0)):
+		if ef_pool != null and (first_vs or (_has_unseen(ef_pool, ef_id) and _h("vs|%s|%d" % [FactionIds.stem(efac), seed_val]) % 2 == 0)):
 			return _sit_line("by_enemy", efac, "start")
 	return []
 
@@ -400,9 +407,9 @@ func _hunter_down_key() -> String:
 	var hunter = info.get("hunter")
 	var nfac := str(hunter.get("fac", "")) if hunter is Dictionary else ""
 	var sec := int(info.get("sector", 1))
-	if nfac == "deathless" and sec >= 3 and not bool(hunter.get("revived", false)):
+	if nfac == "eclipse" and sec >= 3 and not bool(hunter.get("revived", false)):
 		return "beaten"
-	if nfac == "voidsworn":
+	if nfac == "sunward":
 		return "death"
 	return "death" if sec >= 3 else "beaten"
 

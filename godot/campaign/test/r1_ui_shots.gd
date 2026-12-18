@@ -46,12 +46,12 @@ func _run() -> void:
 	if C.has_method("set_playtest_all"):   # Ryan's Nov 1 playtest switch: first with it on (the game's default), then off for the progression shots
 		C.set_playtest_all(true)
 		C.titleScreen(); await _shot("t1_title_playtest_on")
-		C.act("newRunScreen"); C.act("pickFaction", "hegemony"); await _shot("a0_admiral_hegemony_playtest_on")
+		C.act("newRunScreen"); C.act("pickFaction", "meridian"); await _shot("a0_admiral_hegemony_playtest_on")
 		C.act("title"); C.set_playtest_all(false); C.titleScreen(); await _shot("t2_title_playtest_off")
-	C.titleScreen(); C.act("newRunScreen"); C.act("pickFaction", "hegemony"); await _shot("a1_admiral_hegemony")
-	C.act("pickFaction", "voidsworn"); await _shot("a2_admiral_crusade")
+	C.titleScreen(); C.act("newRunScreen"); C.act("pickFaction", "meridian"); await _shot("a1_admiral_hegemony")
+	C.act("pickFaction", "sunward"); await _shot("a2_admiral_crusade")
 	C.act("title"); C.act("legacy"); C.act("progTab", "legacy"); await _shot("b1_progression_legacy")
-	C.act("progTab", "variants"); C.act("title"); C.act("newRunScreen"); C.act("pickFaction", "voidsworn")
+	C.act("progTab", "variants"); C.act("title"); C.act("newRunScreen"); C.act("pickFaction", "sunward")
 	C.act("startRun"); C.act("pickAspect", C.W["aspOffer"][0]); C.act("closeModal"); await _frames(4)
 	var yard = {"id": "r1y", "type": "shipyard", "col": 3, "row": 0}
 	# issue 3763: the run start draws the map under the "Preparing the sector" cover (load_screen.gd); shoot the shipyard

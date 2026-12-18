@@ -20,7 +20,7 @@
 extends RefCounted
 
 const BOOK := preload("res://fx/layers/book.gd")
-const NO_FLAME := ["ithar", "deathless", "chorus"]   # no flame and no smoke on these (the look rules)
+const NO_FLAME := ["glasswrights", "eclipse", "chorus"]   # no flame and no smoke on these (the look rules)
 
 static var _weap = null
 

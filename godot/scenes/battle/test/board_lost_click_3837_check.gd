@@ -42,7 +42,7 @@ func click(kill: String) -> String:
 	var api := API.new()
 	var error := api.load_rules()
 	if error != "": return error
-	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "corsair", "fleet": ["c_reaver", "c_reaver"], "fac": "hegemony",
+	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "hullbreakers", "fleet": ["c_reaver", "c_reaver"], "fac": "meridian",
 		"enemies": ["h_picket", "h_picket"], "obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	var R = api.R
 	R.B["terrain"] = {}

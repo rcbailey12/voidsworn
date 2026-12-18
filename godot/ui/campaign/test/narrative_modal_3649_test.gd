@@ -135,7 +135,7 @@ func _run() -> void:
 		c.META = c.defaultMeta()
 		c.META["admirals"]["vex"] = true
 		c.rng.rnd_seed(3649)
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		c.RUN["map"]["cond"] = "scarce"
 		c.introModal()
 		await settle()
@@ -308,7 +308,7 @@ func _run() -> void:
 			c.META = c.defaultMeta()
 			c.META["admirals"]["vex"] = true
 			c.rng.rnd_seed(3649)
-			c.newRun("vex", "voidsworn")
+			c.newRun("vex", "sunward")
 			c.show_event(c._event_for_faction(derelict_ev))
 			await settle()
 			_check_geometry(ui, "derelict_vs " + d_sz[0])
@@ -334,7 +334,7 @@ func _run() -> void:
 	UiScale.set_player(1.0)
 	await settle()
 	c.META["admirals"]["vex"] = true
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.modal_d = null
 	var n2 = c.RUN["map"]["cols"][0][0]
 	n2["type"] = "shipyard"; n2.erase("stock")
@@ -361,17 +361,17 @@ func _run() -> void:
 				return sd
 		return -1
 
-	var seed_vs_normal: int = find_sector2_seed.call("voidsworn", "vex", false)
-	var seed_vs_scarce: int = find_sector2_seed.call("voidsworn", "vex", true)
+	var seed_vs_normal: int = find_sector2_seed.call("sunward", "vex", false)
+	var seed_vs_scarce: int = find_sector2_seed.call("sunward", "vex", true)
 	var seed_ch_scarce: int = find_sector2_seed.call("chorus", "matriarch", true)
 	check(seed_vs_normal > 0 and seed_vs_scarce > 0 and seed_ch_scarce > 0,
 		"Found deterministic seeds for normal (%d), Scarcity (%d), and Chorus Scarcity (%d) Sector II transitions" % [seed_vs_normal, seed_vs_scarce, seed_ch_scarce])
 
 	var transit_cases := [
-		["vs_normal", "voidsworn", "vex", seed_vs_normal, [], "TRANSIT REPAIRS +40%", "TRANSIT REPAIRS +30%"],
-		["vs_scarce", "voidsworn", "vex", seed_vs_scarce, [], "TRANSIT REPAIRS +30%", "TRANSIT REPAIRS +40%"],
-		["vs_normal_heat", "voidsworn", "vex", seed_vs_normal, ["h_repair"], "TRANSIT REPAIRS +20%", "TRANSIT REPAIRS +40%"],
-		["vs_scarce_heat", "voidsworn", "vex", seed_vs_scarce, ["h_repair"], "TRANSIT REPAIRS +15%", "TRANSIT REPAIRS +40%"],
+		["vs_normal", "sunward", "vex", seed_vs_normal, [], "TRANSIT REPAIRS +40%", "TRANSIT REPAIRS +30%"],
+		["vs_scarce", "sunward", "vex", seed_vs_scarce, [], "TRANSIT REPAIRS +30%", "TRANSIT REPAIRS +40%"],
+		["vs_normal_heat", "sunward", "vex", seed_vs_normal, ["h_repair"], "TRANSIT REPAIRS +20%", "TRANSIT REPAIRS +40%"],
+		["vs_scarce_heat", "sunward", "vex", seed_vs_scarce, ["h_repair"], "TRANSIT REPAIRS +15%", "TRANSIT REPAIRS +40%"],
 		["ch_scarce", "chorus", "matriarch", seed_ch_scarce, [], "REGROWTH +30%", "REGROWTH +40%"],
 		["ch_scarce_heat", "chorus", "matriarch", seed_ch_scarce, ["h_repair"], "REGROWTH +15%", "REGROWTH +40%"],
 	]
@@ -427,7 +427,7 @@ func _run() -> void:
 	c.META = c.defaultMeta()
 	c.META["admirals"]["vex"] = true
 	c.rng.rnd_seed(3649)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.RUN["map"]["cond"] = null
 	c.RUN["heat"] = []
 	c.RUN["fleet"][0]["hp"] = 10.0
@@ -435,7 +435,7 @@ func _run() -> void:
 	var pre_hp: float = float(c.RUN["fleet"][0]["hp"])
 	var pre_cred: float = float(c.RUN["credits"])
 	var pre_cap: float = float(c.RUN["cpCap"])
-	var preview_strip := ui._sector_conditions_strip("hegemony", c.FACTIONS["hegemony"], c.SECTOR_CONDS["scarce"], false, false)
+	var preview_strip := ui._sector_conditions_strip("meridian", c.FACTIONS["meridian"], c.SECTOR_CONDS["scarce"], false, false)
 	host.add_child(preview_strip)
 	await settle()
 	var prev_txt := _all_text(preview_strip)
@@ -472,7 +472,7 @@ func _run() -> void:
 			c.META = c.defaultMeta()
 			c.META["admirals"]["nekhet"] = true
 			c.rng.rnd_seed(3649)
-			c.newRun("nekhet", "deathless")
+			c.newRun("nekhet", "eclipse")
 			c.RUN["cpCap"] = c.fleetCP() + 1.0
 			var pre_n_below: int = c.RUN["fleet"].size()
 			var pre_c_below: float = float(c.RUN["credits"])
@@ -492,7 +492,7 @@ func _run() -> void:
 			c.META = c.defaultMeta()
 			c.META["admirals"]["nekhet"] = true
 			c.rng.rnd_seed(3649)
-			c.newRun("nekhet", "deathless")
+			c.newRun("nekhet", "eclipse")
 			c.RUN["cpCap"] = c.fleetCP()
 			var pre_n_cap: int = c.RUN["fleet"].size()
 			var pre_c_cap: float = float(c.RUN["credits"])
@@ -516,7 +516,7 @@ func _run() -> void:
 		c.META = c.defaultMeta()
 		c.META["admirals"]["nekhet"] = true
 		c.rng.rnd_seed(3649)
-		c.newRun("nekhet", "deathless")
+		c.newRun("nekhet", "eclipse")
 		c.RUN["sector"] = 3.0
 		c.RUN["flags"] = {"dd_lawful": 1}
 		c.RUN["cpCap"] = c.fleetCP() + (0.0 if at_cap else 1.0)
@@ -567,7 +567,7 @@ func _run() -> void:
 		c.META = c.defaultMeta()
 		c.META["admirals"]["vex"] = true
 		c.rng.rnd_seed(3649)
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		c.RUN["credits"] = 200.0
 		# 1 CP free cannot fit 2-CP harrow destroyer
 		c.RUN["cpCap"] = c.fleetCP() + 1.0
@@ -593,7 +593,7 @@ func _run() -> void:
 	c.META = c.defaultMeta()
 	c.META["admirals"]["nekhet"] = true
 	c.rng.rnd_seed(3649)
-	c.newRun("nekhet", "deathless")
+	c.newRun("nekhet", "eclipse")
 	c.RUN["flags"] = {"dd_patient": 1}
 	c.RUN["cpCap"] = c.fleetCP()
 	c.show_event(story.arc_beat(2))
@@ -613,7 +613,7 @@ func _run() -> void:
 	check(not astropath_ev.is_empty(), "campaign_tables.json includes astropath event")
 	if not astropath_ev.is_empty():
 		for rel_case in [
-			["voidsworn", "vex", "credits", "+80 CREDITS"],
+			["sunward", "vex", "credits", "+80 CREDITS"],
 			["chorus", "matriarch", "bio", "+80 BIOMASS"],
 		]:
 			var r_fac: String = rel_case[0]
@@ -657,7 +657,7 @@ func _run() -> void:
 			c.META = c.defaultMeta()
 			c.META["admirals"]["kassar"] = true
 			c.rng.rnd_seed(3649)
-			c.newRun("kassar", "hegemony")
+			c.newRun("kassar", "meridian")
 			c.RUN["sector"] = 3.0
 			c.RUN["flags"] = {"hg_orders": 1}
 			c.RUN["credits"] = 200.0
@@ -696,7 +696,7 @@ func _run() -> void:
 			UiScale.set_player(u_sz[2])
 			await settle()
 			for u_case in [
-				["voidsworn", "vex", "MK UPGRADE + REPAIR", "FULL REPAIR (MK III)"],
+				["sunward", "vex", "MK UPGRADE + REPAIR", "FULL REPAIR (MK III)"],
 				["chorus", "matriarch", "MK UPGRADE + REGROWTH", "FULL REGROWTH (MK III)"],
 			]:
 				var u_fac: String = u_case[0]
@@ -766,7 +766,7 @@ func _run() -> void:
 		await settle()
 		c.META = c.defaultMeta()
 		c.rng.rnd_seed(3649)
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		while c.hunterReveal() != null:
 			pass
 		c.show_event(c._event_for_faction(defector_ev))

@@ -151,10 +151,10 @@ func _init() -> void:
 	r2.MOVE_BASE["over"] = 4.0
 	var s2: Array = RR.sections(r2)
 	var lance_row: Array = []
-	for x in _rows(_section(s2, "Weapons"), str(r2.FACTIONS["voidsworn"]["n"])):
-		if str(x[0]) == str(r2.wName("voidsworn", "lance")): lance_row = x
+	for x in _rows(_section(s2, "Weapons"), str(r2.FACTIONS["sunward"]["n"])):
+		if str(x[0]) == str(r2.wName("sunward", "lance")): lance_row = x
 	var vigil_row: Array = []
-	for x in _rows(_section(s2, "Ships"), str(r2.FACTIONS["voidsworn"]["n"])):
+	for x in _rows(_section(s2, "Ships"), str(r2.FACTIONS["sunward"]["n"])):
 		if str(x[0]) == str(r2.HULLS["penitent"]["n"]): vigil_row = x
 	var crit_row := false
 	for row in _section(s2, "To hit")["rows"]:
@@ -184,7 +184,7 @@ func _init() -> void:
 	_check(repeats.is_empty(), "no detail sentence repeats inside a section or group (%s)" % [repeats])
 	var sun_lead := ""
 	for g in weapons["groups"]:
-		if str(g["title"]) == str(r.FACTIONS["voidsworn"]["n"]): sun_lead = str(g.get("lead", ""))
+		if str(g["title"]) == str(r.FACTIONS["sunward"]["n"]): sun_lead = str(g.get("lead", ""))
 	_check(sun_lead.contains(str(r.TB.WTRAITS["las"]["d"])), "a shared gun trait is stated once in the faction lead (%s)" % sun_lead)
 	# 3. the Controls, inside the Help caps
 	var box := VBoxContainer.new()

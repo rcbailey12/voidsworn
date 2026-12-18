@@ -15,9 +15,9 @@ const HT := preload("res://render/hull_table.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const IDLE := preload("res://fx/fx_idle.gd")
 const PP := preload("res://tools/picture_provenance.gd")
-const FACS := ["hegemony", "voidsworn", "corsair", "ithar", "deathless", "chorus"]
-const SHOW := {"hegemony": "Meridian Directorate (Navy)", "voidsworn": "Sunward Crusade", "corsair": "Ashfall Hullbreakers",
-	"ithar": "Glasswrights", "deathless": "Eclipse", "chorus": "Chorus"}
+const FACS := ["meridian", "sunward", "hullbreakers", "glasswrights", "eclipse", "chorus"]
+const SHOW := {"meridian": "Meridian Directorate (Navy)", "sunward": "Sunward Crusade", "hullbreakers": "Ashfall Hullbreakers",
+	"glasswrights": "Glasswrights", "eclipse": "Eclipse", "chorus": "Chorus"}
 const STEP := 1.0 / 60.0
 const WARMUP_FRAMES := 90
 const TIMED_FRAMES := 240

@@ -27,11 +27,11 @@ func buttons(n: Node, meta: String, value) -> Array:
 func press_slot(slot: int) -> void:
 	var bs = buttons(page().workspace, "slot", slot); check(bs.size() == 1, "selected slot reachable")
 	if not bs.is_empty(): bs[0].pressed.emit()
-func fixture(fac := "voidsworn", count := 12) -> void:
+func fixture(fac := "sunward", count := 12) -> void:
 	C.RUN = null; C.META = C.migrateMeta(C.defaultMeta()); C.SAVED_RUN = null; C.modal_d = null
 	var adm = "vex"
 	for id in C.ADMIRALS:
-		if C.ADMIRALS[id].get("fac", "voidsworn") == fac: adm = str(id); break
+		if C.ADMIRALS[id].get("fac", "sunward") == fac: adm = str(id); break
 	C.rng.rnd_seed(868); C.newRun(adm, fac)
 	C.modal_d = null; C.RUN["fleet"] = []; C.RUN["inventory"] = ["prow"]; C.RUN["credits"] = 500
 	var names = ["Wrath of Vesper", "Vigilant Ash", "Cold Fury", "Oath Flame", "Resolve of the Reach", "Cinder Vow", "Burning Spire", "Unyielding Oath", "Last Light", "Dawn's Promise", "Silent Ember", "Ashen Wake"]
@@ -105,7 +105,7 @@ func capture_states() -> void:
 	DisplayServer.window_set_size(Vector2i(3840, 2160)); root.size = Vector2i(3840, 2160); await frames()
 	fixture(); await frames(); await capture("2160")
 	DisplayServer.window_set_size(Vector2i(1920, 1080)); root.size = Vector2i(1920, 1080); await frames()
-	fixture("voidsworn", 20); await frames(); page().manifest_scroll.scroll_vertical = 100000
+	fixture("sunward", 20); await frames(); page().manifest_scroll.scroll_vertical = 100000
 	page().select_ship(C.RUN["fleet"][-1]["uid"]); await frames(); await capture("busy")
 
 func run() -> void:
@@ -221,9 +221,9 @@ func run() -> void:
 		check(page().rows.size() == 20, "all ships remain reachable for " + fac)
 		page().manifest_scroll.scroll_vertical = 100000; page().select_ship(C.RUN["fleet"][-1]["uid"]); await frames()
 		check(text(page().detail).contains(C.RUN["fleet"][-1]["name"].to_upper()), "last ship's full name remains reachable")
-		if fac == "voidsworn": await capture("busy")
+		if fac == "sunward": await capture("busy")
 	for scale in [0.8, 1.4]:
-		UI.UiScale.player = scale; ui._rescale(); fixture("ithar", 20); await frames(); readability("player scale " + str(scale))
+		UI.UiScale.player = scale; ui._rescale(); fixture("glasswrights", 20); await frames(); readability("player scale " + str(scale))
 		var change = page().find_children("*", "Button", true, false).filter(func(b): return b.text.begins_with("Change"))
 		var manifest_edge: float = (72 + page().manifest_w) * page().k
 		var change_edge: float = change[0].get_global_rect().end.x if change.size() == 1 else -1
@@ -237,7 +237,7 @@ func run() -> void:
 		for scale in [0.9, 1.0, 1.1, 1.2, 1.3]:
 			UI.UiScale.set_player(scale)
 			ui._rescale()
-			fixture("voidsworn", 3)
+			fixture("sunward", 3)
 			await frames()
 			var p = page()
 			var usable: float = p.manifest_w + p.middle_w + p.sheet_w
@@ -252,7 +252,7 @@ func run() -> void:
 		# Longest faction action title ("Shake down the lanes") must not overflow price or cross the separator at 130%.
 		UI.UiScale.set_player(1.3)
 		ui._rescale()
-		fixture("corsair", 3)
+		fixture("hullbreakers", 3)
 		await frames()
 		var cp = page()
 		var fa_titles: Array = cp.find_children("*", "Label", true, false).filter(func(l): return l.has_meta("fa_title"))
@@ -269,7 +269,7 @@ func run() -> void:
 			check(t_r.end.x <= p_r.position.x + 1.0 and t_r.end.y <= r_r.position.y + 1.0
 				and p_r.end.y <= r_r.position.y + 1.0 and t_lbl.get_visible_line_count() >= t_lbl.get_line_count(),
 				"corsair Shake down the lanes heading stays clear of price and separator at %s 130%% (title=%s price=%s rule=%s)" % [size, t_r, p_r, r_r])
-		fixture("corsair", 0)
+		fixture("hullbreakers", 0)
 		await frames()
 		var ep = page()
 		var e_rules: Array = ep.find_children("*", "ColorRect", true, false).filter(func(r): return r.has_meta("fa_rule"))
@@ -277,6 +277,6 @@ func run() -> void:
 		check(e_rules.size() == 1 and e_lbls.size() == 1 and e_lbls[0].get_global_rect().position.y >= e_rules[0].get_global_rect().end.y,
 			"empty corsair fleet label stays below the separator at %s 130%%" % [size])
 	UI.UiScale.player = 1.0; ui._rescale()
-	fixture("voidsworn", 0); await frames(); check(text(page()).contains("No ships"), "empty fleet stays usable")
+	fixture("sunward", 0); await frames(); check(text(page()).contains("No ships"), "empty fleet stays usable")
 	print("FL5: " + ("PASS" if failures == 0 else "FAIL " + str(failures)))
 	ui.queue_free(); await frames(); preload("res://render/ship_view.gd").clear_static(); quit(0 if failures == 0 else 1)

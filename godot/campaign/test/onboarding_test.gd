@@ -55,7 +55,7 @@ func _check_first_battle_gap() -> void:
 		c.META = c.defaultMeta()
 		c.rng.rnd_seed(seed)
 		c.set_teaching_tips(true)
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		c.ACT_enterNode(c.RUN.map.cols[0][0].id)
 		var started: bool = c.B != null and api.halted == "" and c.B.cfg.get("teachingBattle") == 1
 		check(started, "C16 seed %d starts the first teaching battle" % seed)
@@ -186,21 +186,21 @@ func _run() -> void:
 	var c = Campaign.new(); check(c.load_tables() == "", "campaign tables load")
 	# Ordinary callers, bots and parity never opt in, even on a fresh profile.
 	c.META = c.defaultMeta()
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	check(not c.RUN.has("teachingGate"), "default campaign leaves teaching gate off")
 	var normal := {"node": "a", "kind": "battle", "fac": "chorus"}
 	check(c.teachingBattle(normal) == normal and not c.RUN.has("teachingBattles"), "gate off leaves config and run history unchanged")
 	for runs in [0, 1, 2, 3]:
 		for tips_on in [false, true]:
 			c.RUN = null; c.SAVED_RUN = null; c.META = c.defaultMeta(); c.META.stats.runs = runs
-			c.set_teaching_tips(tips_on); c.newRun("vex", "voidsworn")
+			c.set_teaching_tips(tips_on); c.newRun("vex", "sunward")
 			check((c.RUN.get("teachingGate") == true) == (tips_on and runs < 2), "gate before launch: tips %s, prior runs %d" % [tips_on, runs])
 			c.set_teaching_tips(tips_on)
 			check((c.RUN.get("teachingGate") == true) == (tips_on and runs < 2), "active run excluded from limit: tips %s, prior runs %d" % [tips_on, runs])
 	c.RUN = null; c.SAVED_RUN = {"over": false}; c.META = c.defaultMeta(); c.META.stats.runs = 2
 	c.set_teaching_tips(true)
 	check(c.META.stats.finishedRuns == 1, "old profile migration excludes its saved unfinished run")
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	check(c.RUN.get("teachingGate") == true and c.META.stats.finishedRuns == 1, "launching or replacing a run does not count as finishing it")
 	var generated_shape = c.RUN.map.cols[0][0].teachingShape
 	c.set_teaching_tips(false)
@@ -208,16 +208,16 @@ func _run() -> void:
 	c.set_teaching_tips(true)
 	c.endRun(false)
 	check(c.META.stats.finishedRuns == 2, "a loss counts as a finished run")
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	check(c.RUN.get("teachingGate") != true, "two finished runs disable teaching despite more launches")
 	c.RUN = {"sector": 1, "map": {"fac": "chorus"}, "teachingGate": true}
-	check(c.nodeFaction({"id": "a", "type": "battle"}) == "hegemony", "map preview names the first teaching enemy")
+	check(c.nodeFaction({"id": "a", "type": "battle"}) == "meridian", "map preview names the first teaching enemy")
 	var first = c.teachingBattle({"node": "a", "kind": "battle", "fac": "chorus"})
 	var retry = c.teachingBattle({"node": "a", "kind": "battle", "fac": "chorus"})
 	var second = c.teachingBattle({"node": "b", "kind": "battle", "fac": "chorus"})
-	check(c.nodeFaction({"id": "b", "type": "battle"}) == "corsair", "map preview names the second teaching enemy")
+	check(c.nodeFaction({"id": "b", "type": "battle"}) == "hullbreakers", "map preview names the second teaching enemy")
 	check(second.get("shape") == "open" and second.get("arena") == "strip" and second.get("dep") == "line" and second.get("edgeFeature") == true, "R366: Battle 2 opens on Battle 1's open strip")
-	check(first.fac == "hegemony" and first.edgeFeature and retry.teachingBattle == 1 and second.fac == "corsair", "campaign pins first two unique fights and preserves reload identity")
+	check(first.fac == "meridian" and first.edgeFeature and retry.teachingBattle == 1 and second.fac == "hullbreakers", "campaign pins first two unique fights and preserves reload identity")
 	var event = c.rollBattleEvent(second, "flare")
 	check(c.rollBattleEvent(first, "reinf_ally") == null and event.k == "reinf_enemy" and event.warnR == 2, "first fight suppresses arrivals, second schedules an enemy arrival with a Round 2 warning")
 	check(not c.teachingBattle({"node": "c", "kind": "elite", "fac": "chorus"}).has("teachingBattle"), "later fights keep their generated faction")
@@ -248,7 +248,7 @@ func _run() -> void:
 	check(c.tel_log.any(func(e): return e.ev == "teaching_tip" and e.k == "dismiss"), "campaign card events reach existing telemetry")
 	t.queue_free(); await process_frame
 	Teaching.save_opts({"tipsOff": false, "tips": {"c_tree": true}})
-	c.META = c.defaultMeta(); c.newRun("vex", "voidsworn")
+	c.META = c.defaultMeta(); c.newRun("vex", "sunward")
 	root.size = Vector2i(1920, 1080)
 	var ui := CampaignUI.new(); root.add_child(ui); ui.bind(c); ui.set_process(false); ui.use_3d_map = false
 	var node: Dictionary = c.RUN.map.cols[0][0]

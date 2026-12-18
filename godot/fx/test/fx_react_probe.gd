@@ -13,7 +13,7 @@ const PG := preload("res://render/placeholder_guard.gd")
 
 const SHOTS := [["lance", "lance", "lance"], ["laser", "battery", "plasma"], ["hbattery", "battery", "macro"],
 	["gauss", "gauss", "gauss"], ["torp", "torp", "torp"], ["ram", "torp", "ram"]]
-const SHIPS := [["F", "voidsworn", "Frigate", 0.55], ["K", "hegemony", "Super-dreadnought", 1.3]]
+const SHIPS := [["F", "sunward", "Frigate", 0.55], ["K", "meridian", "Super-dreadnought", 1.3]]
 
 
 func _init() -> void:
@@ -65,8 +65,8 @@ func _run() -> void:
 		# the shooter, off to starboard
 		var a: Node3D = SV.new()
 		world.add_child(a)
-		a.setup({"id": "A" + sd[0], "fac": "voidsworn", "cls": "Cruiser", "facing": 3}, Vector3(0, 0, i * 120.0 + 60.0))
-		fx.add_ship("A" + sd[0], a, {"faction": "voidsworn", "cls": "Cruiser", "size": 0.8, "meshes": a.meshes})
+		a.setup({"id": "A" + sd[0], "fac": "sunward", "cls": "Cruiser", "facing": 3}, Vector3(0, 0, i * 120.0 + 60.0))
+		fx.add_ship("A" + sd[0], a, {"faction": "sunward", "cls": "Cruiser", "size": 0.8, "meshes": a.meshes})
 		a.visible = false
 	if PG.stop_if_any():
 		return

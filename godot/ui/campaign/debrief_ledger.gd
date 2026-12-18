@@ -246,7 +246,7 @@ func _outcome() -> String:
 
 func _first_loss() -> String:
 	if d["victory"] or d["abandoned"] or int(C.META["stats"].get("losses", 0)) != 1: return ""
-	return "FIRST EXPEDITION LOST. THE LESSONS STAY." if R["fac"] == "voidsworn" else "FIRST RUN COMPLETE. KNOWLEDGE CARRIES FORWARD."
+	return "FIRST EXPEDITION LOST. THE LESSONS STAY." if R["fac"] == "sunward" else "FIRST RUN COMPLETE. KNOWLEDGE CARRIES FORWARD."
 
 func _figures() -> Array:
 	var s: Dictionary = R["stats"]

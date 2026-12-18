@@ -95,7 +95,7 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"death_story": "off", "quality": "low", "camera": null, "shake": 0.0})
 	var pilot := not args.is_empty() and args[0].get_file().get_basename() == "V16_37"
-	fx.add_ship("authored", holder, {"faction": "voidsworn" if pilot else "corsair", "cls": "Cruiser", "size": 0.8})
+	fx.add_ship("authored", holder, {"faction": "sunward" if pilot else "hullbreakers", "cls": "Cruiser", "size": 0.8})
 	var s = fx.ship("authored")
 	check(ROOT.at_game_size(s, ROOT.held_length(s.root)), ROOT.size_note(s, ROOT.held_length(s.root)))
 	check(s.hull.authored, "GLB extras reached hull reader")

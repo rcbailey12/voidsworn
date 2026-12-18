@@ -4,6 +4,7 @@ signal battle_accent(kind: String)
 const GSRes := preload("res://ui/theme/glass_shell.gd")   # issue 1518: _imported_ok from the light kit, not the battle HUD
 const Weight := preload("res://fx/weapon_weight.gd")
 const WeaponMix := preload("res://audio/weapon_mix.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cues.json and ENGINE_RATES keep the old faction ids (stems)
 # The game plays the recordings in clips/ through cues.json. Keep legacy synth lists empty, including
 # on variants: otherwise a sound requested during prefetch can play a retired take.
 # Panning comes from the ship's place on screen (3D players heard from the camera).
@@ -677,7 +678,10 @@ func play(name: String, o := {}) -> void:
 	if silent or not on or not cues.has(name):
 		return
 	var cue: Dictionary = cues[name]
-	var variant := str(o.get("variant", ""))
+	var variant := FactionIds.stem(o.get("variant", ""))
+	if o.has("variant") and variant != str(o["variant"]):   # R590: a game faction id names its cue variant by the stem
+		o = o.duplicate()
+		o["variant"] = variant
 	# a faction variant may set its own voice length (its clips differ from the base cue's)
 	if variant != "" and not o.has("duration") and cue.get("variants", {}).get(variant, {}).has("duration"):
 		o = o.duplicate()
@@ -1087,6 +1091,7 @@ func move_engine(tag: String, anchor: Callable, fac: String, size: float, jets_o
 		play("puff", {"pos": pos, "gain": gain})
 		return
 	var variants: Dictionary = cues.get("engine", {}).get("variants", {})
+	fac = FactionIds.stem(fac)   # R590: engine variants (craft.<stem>, <stem>) and ENGINE_RATES are keyed by the stem
 	var craft := "craft." + fac
 	var variant := craft if squadron and variants.has(craft) else fac
 	if not variants.has(variant):
@@ -1098,8 +1103,9 @@ func move_engine(tag: String, anchor: Callable, fac: String, size: float, jets_o
 # (or the bare weapon_id for strike craft any faction flies). No such variant: the cue's base sound, as before.
 func weapon_variant(name: String, fac: String, wid: String) -> String:
 	var vs: Dictionary = cues.get(name, {}).get("variants", {})
-	if vs.has(fac + "." + wid):
-		return fac + "." + wid
+	var stem := FactionIds.stem(fac)   # R590: cue variants keep the old faction ids
+	if vs.has(stem + "." + wid):
+		return stem + "." + wid
 	if wid != "" and vs.has(wid):
 		return wid
 	return ""
@@ -1188,7 +1194,7 @@ func _charged(shot: String, charge: String, pos, fire_at: float, sched: Callable
 
 
 func lance(ion: bool, fac: String, pos = null, fire_at := -1.0, sched := Callable(), fires := [], wid := "") -> void:
-	var shot := "lance_dark" if fac == "deathless" else "lance_choir" if fac == "ithar" else "lance_ion" if ion else "lance"
+	var shot := "lance_dark" if fac == "eclipse" else "lance_choir" if fac == "glasswrights" else "lance_ion" if ion else "lance"
 	_charged(shot, "lance_charge", pos, fire_at, sched, fac, wid, fires)
 
 
@@ -1205,7 +1211,7 @@ func gauss_charge(pos, fire_at: float, sched := Callable()) -> void:
 
 
 func torp(fac: String, pos = null, fire_at := -1.0, sched := Callable(), wid := "", fires := []) -> void:
-	var m := {"corsair": "torp_rocket", "chorus": "torp_sac", "ithar": "torp_star", "voidsworn": "torp_heavy"}
+	var m := {"hullbreakers": "torp_rocket", "chorus": "torp_sac", "glasswrights": "torp_star", "sunward": "torp_heavy"}
 	_charged(m.get(fac, "torp"), "torp_charge", pos, fire_at, sched, fac, wid if wid != "" else "torp", fires)
 
 
@@ -1231,7 +1237,7 @@ const HIT_BY_WEAPON := {
 	"las": "hit_las", "lance": "hit_las", "plasma": "hit_plasma",
 	"rail": "hit_rail", "gauss": "hit_rail", "ion": "hit_ion",
 }
-const HIT_BY_TARGET := {"chorus": "hit_wet", "ithar": "hit_glass", "deathless": "hit_obsidian"}
+const HIT_BY_TARGET := {"chorus": "hit_wet", "glasswrights": "hit_glass", "eclipse": "hit_obsidian"}
 const CRIT_BEAT := 0.12   # fx_weapons.gd CRIT_BEAT, the same beat (issue 1518: not preloaded, so the title loads no effects script; prefetch_wait_check holds the two equal)
 
 
@@ -1250,7 +1256,7 @@ func impact_cue(fam: String, target_fac: String, tier := Weight.Severity.SOLID, 
 func armor_glance(fam: String, target_fac: String, pos, sched: Callable, shooter := "", wid := "") -> void:
 	var force := Weight.hit(Weight.fire(wid), Weight.Severity.GRAZE)
 	var glance: Dictionary = cues.get("hit_glance", {})
-	var route: Dictionary = glance.get("variants", {}).get(target_fac, glance)
+	var route: Dictionary = glance.get("variants", {}).get(FactionIds.stem(target_fac), glance)
 	var layers: Array = route.get("layers", [])
 	if not layers.is_empty() and clips.has(layers[0].get("s", "")):
 		play("hit_glance", {"pos": pos, "gain": 0.5, "variant": target_fac, "weight": force, "body_fac": target_fac})

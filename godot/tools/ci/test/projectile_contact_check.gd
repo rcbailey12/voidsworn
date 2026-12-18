@@ -12,28 +12,28 @@ const EPS := 0.002
 # kind, weapon id, faction, moving pool layers, solid bodies. Main (Build B, PR 2133) draws plasma, the plasma cannon and
 # each prism needle as one bolt sprite or streak, so those counts are one layer per round.
 const CASES := {
-	"macro": ["battery", "battery", "voidsworn", 1, 0],
-	"auto": ["battery", "autocannon", "corsair", 4, 0],
-	"junk": ["battery", "turret", "corsair", 1, 0],
-	"las": ["battery", "turret", "hegemony", 1, 0],
-	"plasma_cannon": ["battery", "laser", "hegemony", 1, 0],
-	"plasma": ["battery", "turbo", "voidsworn", 1, 0],
-	"scatter": ["battery", "scatter", "corsair", 6, 0],
-	"prism": ["battery", "shard", "ithar", 3, 0],
-	"torp": ["torp", "torp", "voidsworn", 0, 1],
-	"rockets": ["torp", "htorp", "corsair", 0, 4],
-	"star": ["torp", "startorp", "ithar", 0, 1],
-	"flak": ["flak", "flak", "voidsworn", 3, 0],
-	"pflak": ["flak", "flak", "hegemony", 4, 0],
+	"macro": ["battery", "battery", "sunward", 1, 0],
+	"auto": ["battery", "autocannon", "hullbreakers", 4, 0],
+	"junk": ["battery", "turret", "hullbreakers", 1, 0],
+	"las": ["battery", "turret", "meridian", 1, 0],
+	"plasma_cannon": ["battery", "laser", "meridian", 1, 0],
+	"plasma": ["battery", "turbo", "sunward", 1, 0],
+	"scatter": ["battery", "scatter", "hullbreakers", 6, 0],
+	"prism": ["battery", "shard", "glasswrights", 3, 0],
+	"torp": ["torp", "torp", "sunward", 0, 1],
+	"rockets": ["torp", "htorp", "hullbreakers", 0, 4],
+	"star": ["torp", "startorp", "glasswrights", 0, 1],
+	"flak": ["flak", "flak", "sunward", 3, 0],
+	"pflak": ["flak", "flak", "meridian", 4, 0],
 	"spores": ["flak", "flak", "chorus", 4, 0],
-	"mflak": ["flak", "flak", "ithar", 4, 0],
-	"gflak": ["flak", "flak", "deathless", 4, 0],
-	"gsentry": ["flak", "gsentry", "deathless", 2, 0],
+	"mflak": ["flak", "flak", "glasswrights", 4, 0],
+	"gflak": ["flak", "flak", "eclipse", 4, 0],
+	"gsentry": ["flak", "gsentry", "eclipse", 2, 0],
 	"spine": ["bio", "bioplasma", "chorus", 1, 0],
 	"tendril": ["bio", "tendril", "chorus", 0, 1],
-	"gauss": ["gauss", "gauss", "deathless", 1, 0],
-	"guns": ["sq", "guns", "hegemony", 9, 0],
-	"bombs": ["sq", "bombs", "voidsworn", 3, 0],
+	"gauss": ["gauss", "gauss", "eclipse", 1, 0],
+	"guns": ["sq", "guns", "meridian", 9, 0],
+	"bombs": ["sq", "bombs", "sunward", 3, 0],
 	"sporeb": ["sq", "sporeb", "chorus", 3, 0],
 }
 
@@ -97,7 +97,7 @@ func _target(world: Node3D, fx: Node3D, id: String, shielded: bool):
 	box.size = Vector3(14, 3, 4.2)
 	mesh.mesh = box
 	model.add_child(mesh)
-	fx.add_ship(id, ship_root, {"faction": "hegemony", "cls": "Cruiser", "size": 1.0, "shielded": shielded})
+	fx.add_ship(id, ship_root, {"faction": "meridian", "cls": "Cruiser", "size": 1.0, "shielded": shielded})
 	return fx.ship(id)
 
 

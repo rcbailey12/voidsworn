@@ -225,9 +225,9 @@ func _init() -> void:
 
 func _run() -> void:
 	_rmdir(DIR); DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
-	_case("battle", 11, "voidsworn", "battle")
-	_case("elite", 14, "corsair", "elite")   # seed 12 until R414 (option C): the new enemy fleet changed the opening, so the fight no longer reached round 2
-	_case("ambush", 13, "ithar", "battle", true)
+	_case("battle", 11, "sunward", "battle")
+	_case("elite", 14, "hullbreakers", "elite")   # seed 12 until R414 (option C): the new enemy fleet changed the opening, so the fight no longer reached round 2
+	_case("ambush", 13, "glasswrights", "battle", true)
 	var ev := false
 	for s in range(20, 60):   # an event that offers a fight reaching round 2
 		var path := DIR.path_join("probe.json")
@@ -245,7 +245,7 @@ func _run() -> void:
 	if not ev: _check(false, "event: no event with a fight reaching round 2 in seeds 20 to 59")
 	# fallbacks: the map checkpoint stays usable
 	var path := DIR.path_join("other_rules.json")
-	var target := _map_save(path, 16, "deathless", "battle", false)
+	var target := _map_save(path, 16, "eclipse", "battle", false)
 	var C = _cold(path); C.act("enterNode", target); _play_to(C, 2)
 	C.save_battle_round(api.take_round_snapshot()); C.leave_battle_saved()
 	var txt := FileAccess.get_file_as_string(path)
@@ -257,7 +257,7 @@ func _run() -> void:
 		"other rules: Continue opens the map checkpoint, the stop can be entered again (page %s)" % str(D.page.get("kind")))
 	_check_recovery_messages(path, txt)
 	path = DIR.path_join("never_written.json")
-	target = _map_save(path, 15, "hegemony", "battle", false)
+	target = _map_save(path, 15, "meridian", "battle", false)
 	C = _cold(path); C.act("enterNode", target); _play_to(C, 2)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path + ".tmp"))
 	_check(C.save_battle_round(api.take_round_snapshot()) and C.durable_round(true) == 0 and not C.last_save_ok, "failed write: reported on drain")

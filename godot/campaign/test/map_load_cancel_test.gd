@@ -41,16 +41,16 @@ func _run() -> void:
 	ui.root.add_child(map)
 	map.hide()
 
-	var admiral: String = campaign.TB.STORY_BEAT3["voidsworn"]["spotlights"].keys()[0]
+	var admiral: String = campaign.TB.STORY_BEAT3["sunward"]["spotlights"].keys()[0]
 	campaign.META["admirals"][admiral] = true
-	campaign.newRun(admiral, "voidsworn")
+	campaign.newRun(admiral, "sunward")
 	map.sync()
 	_check(map.loading and _covers(map) == 1, "early load starts under a cover")
 	campaign.titleScreen()
 	await _frames()
 	_check(not map.loading and _covers(map) == 0 and map.builds == 0, "ending the run before the first frame clears the cover without building")
 
-	campaign.newRun(admiral, "voidsworn")
+	campaign.newRun(admiral, "sunward")
 	var same_run = campaign.RUN
 	map.pause_bake = true
 	map.sync()

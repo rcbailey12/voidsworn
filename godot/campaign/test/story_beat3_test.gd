@@ -51,7 +51,7 @@ func real_battle(c, api, extra := {}) -> Dictionary:
 	c.battle_setup = func(run, cfg):
 		api.new_battle(run, cfg)
 		return api.R.B
-	var cfg = {"kind": "battle", "fac": "hegemony", "col": 1, "seed": 110, "obj": "rout", "shape": "open", "map": "belt", "enemies": [{"tpl": "h_picket"}]}
+	var cfg = {"kind": "battle", "fac": "meridian", "col": 1, "seed": 110, "obj": "rout", "shape": "open", "map": "belt", "enemies": [{"tpl": "h_picket"}]}
 	cfg.merge(extra, true); c.battleScreen(cfg)
 	return c.B
 
@@ -85,7 +85,7 @@ func reward_checks(c, ui) -> void:
 func legacy_reward_checks(c, ui) -> void:
 	var api = BattleAPI.new()
 	check(api.load_rules() == "", "battle rules load")
-	for row in [["voidsworn", 0, 1.25, "+25%"], ["chorus", 0, 0.9, "-10%"], ["chorus", 1, 1.1, "+10%"]]:
+	for row in [["sunward", 0, 1.25, "+25%"], ["chorus", 0, 0.9, "-10%"], ["chorus", 1, 1.1, "+10%"]]:
 		choose(c, row[0], row[1]); await settle()
 		check(text_of(ui).contains(row[3]), str(row[0]) + " numeric outcome")
 		var pending = c.clone(c.RUN["storyNext"])
@@ -96,7 +96,7 @@ func legacy_reward_checks(c, ui) -> void:
 		check(c.RUN.get("storyNext") == null and c.SAVED_RUN.get("storyNext") == pending, "battle entry spends the live modifier and keeps the retry checkpoint")
 		check(" ".join(PackedStringArray(r.storyModifierLines())).contains(row[3]), "battle modifier visible")
 		for u in b["units"]:
-			var wanted = row[2] if u["side"] == "player" and (row[0] != "voidsworn" or c.jt(u.get("pflag"))) else 1.0
+			var wanted = row[2] if u["side"] == "player" and (row[0] != "sunward" or c.jt(u.get("pflag"))) else 1.0
 			check(r.storyDamageMult(u) == wanted, "only intended ships receive damage modifier")
 			if u["weapons"].is_empty(): continue
 			var t = b["units"].filter(func(t): return t["side"] != u["side"])[0]
@@ -104,12 +104,12 @@ func legacy_reward_checks(c, ui) -> void:
 			var mods = b["cfg"]["storyMods"]; b["cfg"].erase("storyMods")
 			var base = r.dmgMult(u, u["weapons"][0], t, false); b["cfg"]["storyMods"] = mods
 			check(actual == base * wanted, "exact weapon damage multiplier")
-		check(r.storyDamageMult({"side": "player", "isSq": true}) == (1.0 if row[0] == "voidsworn" else row[2]), "later wings share fleet damage only")
-		await battle_shot(api, ui, str(row[0]) + ("_power_battle" if row[0] == "voidsworn" else "_damage_down_battle" if row[1] == 0 else "_damage_up_battle"))
+		check(r.storyDamageMult({"side": "player", "isSq": true}) == (1.0 if row[0] == "sunward" else row[2]), "later wings share fleet damage only")
+		await battle_shot(api, ui, str(row[0]) + ("_power_battle" if row[0] == "sunward" else "_damage_down_battle" if row[1] == 0 else "_damage_up_battle"))
 		c.finish_battle("retreat", c.B)
 		c.RUN = c.clone(c.SAVED_RUN); real_battle(c, api)
 		check(api.R.storyDamageMult(c.B["units"][0]) == 1.0, "following battle is normal")
-	choose(c, "hegemony", 0)
+	choose(c, "meridian", 0)
 	var b = real_battle(c, api); var r = api.R
 	var ships = b["units"].filter(func(u): return u["side"] == "player" and not c.jt(u.get("isSq")))
 	var target = b["units"].filter(func(u): return u["side"] == "enemy")[0]
@@ -121,7 +121,7 @@ func legacy_reward_checks(c, ui) -> void:
 	await battle_shot(api, ui, "hegemony_sync_off_battle")
 	b["round"] = 2; r.syncMarkShot(ships[0], target)
 	check(r.inSync(ships[0]) and r.syncOn(ships[1], target), "round 2 sync works normally")
-	for pair in [["corsair", "rook"], ["chorus", "hunger"]]:
+	for pair in [["hullbreakers", "rook"], ["chorus", "hunger"]]:
 		for take in [true]:   # issue 4049 Package 2A cut the decline, so the core offer is always a pick
 			choose(c, pair[0], 0)
 			var purse: String = c.hullKey()
@@ -146,11 +146,11 @@ func legacy_reward_checks(c, ui) -> void:
 		var funds2 = float(c.RUN[purse2]); c.act("storyCore")
 		check(float(c.RUN[purse2]) == funds2 + 60 and c.RUN["reward"] == null and not c.resumeReward(), "exhausted pool pays once")
 		if pair[0] == "chorus": check(float(c.RUN["credits"]) == 0.0, "chorus exhausted pool pays 0 credits")
-	for extra in [{"kind": "battle"}, {"kind": "elite"}, {"kind": "boss"}, {"kind": "elite", "eventRelic": true}, {"kind": "battle", "hunter": {"fac": "hegemony", "name": "Test", "title": "Admiral", "traits": [], "weak": [], "revealed": [], "adapt": []}}]:
-		choose(c, "voidsworn", 0); real_battle(c, api, extra)
+	for extra in [{"kind": "battle"}, {"kind": "elite"}, {"kind": "boss"}, {"kind": "elite", "eventRelic": true}, {"kind": "battle", "hunter": {"fac": "meridian", "name": "Test", "title": "Admiral", "traits": [], "weak": [], "revealed": [], "adapt": []}}]:
+		choose(c, "sunward", 0); real_battle(c, api, extra)
 		check(c.B["cfg"]["storyMods"]["power"] and c.RUN["storyNext"] == null, "any battle kind consumes the reward")
 	for result in ["win", "loss", "retreat"]:
-		choose(c, "voidsworn", 0); real_battle(c, api)
+		choose(c, "sunward", 0); real_battle(c, api)
 		var run = c.RUN; c.finish_battle(result, c.B)
 		check(run["storyNext"] == null, result + " does not restore the modifier")
 
@@ -205,17 +205,17 @@ func _initialize() -> void:
 			await settle()
 			check(text_of(ui).contains(card["outs"][card["o"][i]["k"]]), str(fac) + " result text renders")
 			if i == 0: await shot(str(fac) + "_result")
-			c.rewardFlow({"cfg": {"kind": "battle", "fac": "hegemony"}, "kills": 2, "rounds": 4, "lost": [], "xp": []})
+			c.rewardFlow({"cfg": {"kind": "battle", "fac": "meridian"}, "kills": 2, "rounds": 4, "lost": [], "xp": []})
 			await settle()
 			check(text_of(ui).contains(row["debrief"]), str(fac) + " battle debrief renders")
 			if i == 0: await shot(str(fac) + "_battle_debrief")
-			if fac == "voidsworn" and i == 0:
+			if fac == "sunward" and i == 0:
 				ui.render(); await settle()
 				check(text_of(ui).count(row["debrief"]) == 1, "redrawing keeps the line on the same victory")
 				c.load_save_text(c.save_text()); c.act("continueRun")
 				check(c.RUN.get("beat3DebriefSeen", false), "first victory records the debrief in the run save")
 				c.afterBattle()
-				c.rewardFlow({"cfg": {"kind": "battle", "fac": "hegemony"}, "kills": 1, "rounds": 3, "lost": [], "xp": []})
+				c.rewardFlow({"cfg": {"kind": "battle", "fac": "meridian"}, "kills": 1, "rounds": 3, "lost": [], "xp": []})
 				await settle()
 				check(not text_of(ui).contains(row["debrief"]), "next victory after Continue does not repeat the debrief")
 		for won in [false, true]:
@@ -229,15 +229,15 @@ func _initialize() -> void:
 			check(is_instance_valid(ui.debrief.overlay), str(fac) + " The record opens after " + str(won))
 			check(all_text(ui.debrief.overlay).contains(row["learning"]), str(fac) + " learning renders in The record after " + str(won))
 			ui.debrief.close_detail(); await settle()
-	var sunward: Dictionary = c.TB.STORY_BEAT3["voidsworn"]
+	var sunward: Dictionary = c.TB.STORY_BEAT3["sunward"]
 	for sector in [1, 2, 3]:
-		c.newRun("vex", "voidsworn"); c.RUN["sector"] = sector
+		c.newRun("vex", "sunward"); c.RUN["sector"] = sector
 		c.saveRun(); c.load_save_text(c.save_text()); c.act("continueRun"); c.endRun(false)
 		await settle()
 		ui.debrief.open_detail("record"); await settle()
 		check(not all_text(ui.debrief.overlay).contains(sunward["learning"]), "Sector %d loss after Continue has no payoff without a choice" % sector)
 		ui.debrief.close_detail(); await settle()
-	choose(c, "voidsworn", 1)
+	choose(c, "sunward", 1)
 	c.tel("battle_end", {"result": "win"}); c.saveRun()
 	c.load_save_text(c.save_text()); c.act("continueRun")
 	check(c.beat3Debrief() == "", "a legacy Sector III win in the saved log prevents a repeat")

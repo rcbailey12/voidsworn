@@ -5,11 +5,11 @@ extends "res://world/stop_sky_shots.gd"
 # godot --path godot --resolution 1280x720 --script res://world/stop_sky_timing.gd -- --stop-kind plain|boss|salvage|rival [--no-stop]
 # Run each kind in its own process with an empty profile (APPDATA) so the disk bake cache starts empty every time.
 var no_stop := false   # --no-stop: the same stop's scene and fleet with no mood, the baseline for that stop
-const RUN := {"sector": 2, "map": {"fac": "hegemony", "region": "frontier", "biome": {"rock": "stone", "planet": 4},
+const RUN := {"sector": 2, "map": {"fac": "meridian", "region": "frontier", "biome": {"rock": "stone", "planet": 4},
 	"cols": [[{"type": "battle"}], [{"type": "elite"}, {"type": "event"}], [{"type": "boss"}]]}}
 
 func _load(kind: String) -> Array:
-	var fac := "corsair" if kind == "rival" else "hegemony"
+	var fac := "hullbreakers" if kind == "rival" else "meridian"
 	var enemies := ["c_raider", "c_raider", "c_raider"] if kind == "rival" else ["h_picket", "h_dominion", "h_picket"]
 	var sc := {"seed": 1272, "sector": 2, "admiral": "vex", "fleet": ["penitent", "harrow", "warden", "warden"],
 		"enemies": enemies, "fac": fac, "obj": "rout", "shape": "open", "map": "graveyard" if kind == "salvage" else "storm",
@@ -141,7 +141,7 @@ func _measure_case(b, label: String, cam_r: float, focus: Vector3, hero_dir: Vec
 func _part_timing() -> void:
 	# Diagnostic preview A/B timing and same-seed RGBA8 vs RGBA16F bake/load/VRAM measurements.
 	# This is NOT the RULEBOOK 3.9 / #207 binding gate (which runs separately via bench/scene_gate.tscn).
-	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "deathless",
+	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "eclipse",
 		["d_harvester", "d_jackal", "d_scythe"], "storm", quality)
 	if b == null:
 		quit(1)

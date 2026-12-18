@@ -35,7 +35,7 @@ static func card(fx, node: Node3D, kind: String, layer: int, shape: Vector2, opa
 	var mat: ShaderMaterial = FXW._weapon_gas_material(fx, kind)
 	mat.shader = FXW._weapon_body_shader(fx)
 	mat.set_shader_parameter("star_piece", float(layer))
-	var seam: Color = LOOK.of("ithar")["star_seam_glass"]
+	var seam: Color = LOOK.of("glasswrights")["star_seam_glass"]
 	mat.set_shader_parameter("seam_glass", Vector3(seam.r, seam.g, seam.b))
 	mat.set_shader_parameter("min_pixels", CARD_PX)
 	mat.set_shader_parameter("pic_shape", shape)

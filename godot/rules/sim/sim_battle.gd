@@ -4,7 +4,7 @@ extends "res://rules/rules.gd"
 const Bot = preload("res://rules/sim/sim_bot.gd")
 const MAX_ROUNDS := 30
 const MAX_ACTIVATION_PAIRS := 40
-const MOVE_PER := {"voidsworn": 1.25, "hegemony": 0.75, "corsair": 0.85, "chorus": 1.1, "ithar": 1.0, "deathless": 0.6}
+const MOVE_PER := {"sunward": 1.25, "meridian": 0.75, "hullbreakers": 0.85, "chorus": 1.1, "glasswrights": 1.0, "eclipse": 0.6}
 const SHIP_LENGTH := {"Frigate": 6.5, "Destroyer": 9.5, "Cruiser": 14.5, "Carrier": 16.5, "Battleship": 21, "Dreadnought": 27, "Super-dreadnought": 31, "Transport": 11, "Battle-barge": 26}
 
 var timed := false
@@ -41,12 +41,12 @@ func start_campaign(run: Dictionary, cfg: Dictionary) -> Dictionary:
 	B.campaign = true
 	var hunter = setup.get("hunter")
 	var force = null
-	if jt(hunter) and hunter.fac == "hegemony":
+	if jt(hunter) and hunter.fac == "meridian":
 		force = "reinf_enemy"
 	elif cfg.get("event_war", false) and setup.kind != "boss":
 		force = "reinf_enemy" if rnd() < 0.6 else "reinf_ally"
 	B.event = rollBattleEvent(setup, force)
-	if jt(hunter) and hunter.fac == "hegemony":
+	if jt(hunter) and hunter.fac == "meridian":
 		B.event.r = 3
 	hook("start")
 	B.alt = true

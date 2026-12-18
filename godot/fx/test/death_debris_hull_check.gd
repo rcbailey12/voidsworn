@@ -15,8 +15,8 @@ const RUPTURE := preload("res://fx/layers/rupture.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 
 # The two slice ships first (V16_37 Sunward attacker, I15_11 Glasswright target), then the other plate factions.
-const FIXTURES := [["V16_37", "voidsworn"], ["I15_11", "ithar"], ["C15s_23", "corsair"], ["H10_23", "hegemony"],
-	["D21_23", "deathless"]]
+const FIXTURES := [["V16_37", "sunward"], ["I15_11", "glasswrights"], ["C15s_23", "hullbreakers"], ["H10_23", "meridian"],
+	["D21_23", "eclipse"]]
 const STEP := 1.0 / 60.0
 
 var failures := 0
@@ -43,7 +43,7 @@ func plan() -> Array:
 	var cases := []
 	for mode in ["all", ""]:
 		for row in rows():
-			if mode == "" and not row[1] in ["voidsworn", "ithar", "corsair"]: continue
+			if mode == "" and not row[1] in ["sunward", "glasswrights", "hullbreakers"]: continue
 			cases.append([row, mode, "high"])
 	cases.append([rows()[0], "all", "low"])
 	return cases

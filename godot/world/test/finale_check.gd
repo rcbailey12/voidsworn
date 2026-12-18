@@ -17,7 +17,7 @@ func _run() -> void:
 	var api = API.new()
 	check(api.load_rules() == "", "rules load")
 	api.new_battle_scenario({"seed": 4110, "sector": 3, "admiral": "vex", "fleet": ["warden"],
-		"fac": "deathless", "kind": "boss", "obj": "rout", "shape": "deadstar", "map": "open", "dep": "line"}, 4110)
+		"fac": "eclipse", "kind": "boss", "obj": "rout", "shape": "deadstar", "map": "open", "dep": "line"}, 4110)
 	var battle = BATTLE.new()
 	battle.api = api
 	check(not battle._api_battle_finale(), "ordinary sector 3 boss must stay dark")

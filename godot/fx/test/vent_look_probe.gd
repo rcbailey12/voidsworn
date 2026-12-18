@@ -99,7 +99,7 @@ func _run() -> void:
 		var terrain := {"0,-4": "rock", "-5,3": "rock", "4,3": "debris", "-1,5": "rock"}
 		var units := [{"q": -3, "r": -2}, {"q": 3, "r": 2}]
 		wld.build({"map": {}, "terrain": terrain, "units": units, "round": 1},
-			{"biome": {"rock": "stone"}, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env,
+			{"biome": {"rock": "stone"}, "fac": "sunward", "hex_world": _hex, "camera": cam, "environment": env,
 			"quality": "max", "seed": 7})
 	fx = FX.new()
 	world.add_child(fx)
@@ -151,8 +151,8 @@ func _ship_reset() -> void:
 	for n in world.get_children():
 		if n is Node3D and String(n.name).begins_with("ship_"):
 			n.queue_free()
-	A = _ship("A", "voidsworn", "Frigate", Vector3(-12, 0, 0), 0, false)
-	T = _ship("T", "deathless", "Cruiser", Vector3(18, 0, 0), 3, false)
+	A = _ship("A", "sunward", "Frigate", Vector3(-12, 0, 0), 0, false)
+	T = _ship("T", "eclipse", "Cruiser", Vector3(18, 0, 0), 3, false)
 
 
 func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, flag: bool) -> Node3D:

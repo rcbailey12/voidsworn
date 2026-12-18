@@ -67,10 +67,10 @@ func _run() -> void:
 	fx.setup({"camera": cam, "quality": "high", "shake": 0.0})
 
 	var factions := [
-		["voidsworn", 0, "res://fx/atlases/shields/shield_sunward_surface.png"],
-		["hegemony", 1, "res://fx/atlases/shields/shield_meridian_surface.png"],
-		["corsair", 2, "res://fx/atlases/shields/shield_hullbreaker_surface.png"],
-		["ithar", 3, "res://fx/atlases/shields/shield_glasswright_surface.png"],
+		["sunward", 0, "res://fx/atlases/shields/shield_sunward_surface.png"],
+		["meridian", 1, "res://fx/atlases/shields/shield_meridian_surface.png"],
+		["hullbreakers", 2, "res://fx/atlases/shields/shield_hullbreaker_surface.png"],
+		["glasswrights", 3, "res://fx/atlases/shields/shield_glasswright_surface.png"],
 	]
 	for entry in factions:
 		var fac: String = entry[0]
@@ -141,16 +141,16 @@ func _run() -> void:
 		_check(seen_books.has("lw_shield_arc_torp") and seen_books.has("lw_shield_arc_shell"), fac + " draws authored shield arc flipbooks")
 		_check(seen_books.has("lw_shield_break_ring") and seen_books.has("lw_muzzle_pop"), fac + " draws authored shield break ring and flash flipbooks")
 		_check(seen_additive.has("lw_shield_break_ring") and seen_additive.has("lw_muzzle_pop"), fac + " shades shield break ring and flash with blend_add (no blend_mix smoke disc)")
-		if fac == "hegemony":
+		if fac == "meridian":
 			_check(seen_combat.has("shield_break_shatter") and seen_combat_add.has("shield_break_shatter") and not seen_books.has("lw_shield_break_hex"),
 				"hegemony draws canonical additive Stage 2 shield_break_shatter on break (no duplicate lw_shield_break_hex)")
-		if fac == "ithar":
+		if fac == "glasswrights":
 			_check(seen_books.has("lw_impact_glints"), "ithar draws authored prism glint flipbook on break")
 		_check(seen_contact_tint, fac + " keeps exact shield contact tint on authored shield arcs")
 
 	# 3. Verify fitted control mode also binds authored Blender atlases
 	OS.set_environment("VS_SHIELD_LOOK", "fitted")
-	var old_ship = _box_ship(world, fx, "s_fitted", "hegemony", Vector3(60, 0, 0))
+	var old_ship = _box_ship(world, fx, "s_fitted", "meridian", Vector3(60, 0, 0))
 	var old_surf := old_ship._shield_mat.get_shader_parameter("shield_surface") as Texture2D
 	_check(old_surf != null and old_surf.resource_path == "res://fx/atlases/shields/shield_meridian_surface.png",
 		"VS_SHIELD_LOOK=fitted binds authored Blender shield atlas")

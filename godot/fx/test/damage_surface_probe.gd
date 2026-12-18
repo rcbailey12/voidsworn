@@ -7,8 +7,8 @@ const PG := preload("res://render/placeholder_guard.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const WOUNDS_P99_LIMIT_MS := 12.5
 const PROFILE_FLAT := "shader_type spatial; render_mode cull_disabled, fog_disabled; void fragment() { ALBEDO = vec3(0.06); }"
-const CASES := [["hegemony", "Cruiser", 0.8], ["deathless", "Battleship", 1.0],
-	["chorus", "Cruiser", 0.8], ["ithar", "Cruiser", 0.8], ["voidsworn", "Cruiser", 0.8]]
+const CASES := [["meridian", "Cruiser", 0.8], ["eclipse", "Battleship", 1.0],
+	["chorus", "Cruiser", 0.8], ["glasswrights", "Cruiser", 0.8], ["sunward", "Cruiser", 0.8]]
 var vp: SubViewport
 var world: Node3D
 var cam: Camera3D
@@ -73,7 +73,7 @@ func _ship(sid: String, c: Array, pos: Vector3):
 	world.add_child(sv)
 	# No Eclipse battleship asset entry exists. Use the real D22 at that scale.
 	var info := {"id": sid, "fac": c[0], "cls": c[1], "facing": 0}
-	if c[0] == "deathless" and c[1] == "Battleship": info["code"] = "D22_23"
+	if c[0] == "eclipse" and c[1] == "Battleship": info["code"] = "D22_23"
 	sv.setup(info, pos)
 	if not sv.a4:
 		push_error("Real A4 hull missing: " + sid)
@@ -85,7 +85,7 @@ func _ship(sid: String, c: Array, pos: Vector3):
 	for i in 3:
 		var h = s.hull
 		var x: float = h.c.x + (i - 1) * h.L * 0.28
-		var z: float = h.c.z + (h.W * 0.22 if c[0] == "deathless" else 0.0)
+		var z: float = h.c.z + (h.W * 0.22 if c[0] == "eclipse" else 0.0)
 		var hit: Dictionary = h.ray(Vector3(x, h.c.y + h.H * 3, z), Vector3.DOWN)
 		if not hit.is_empty():
 			s._anchors["a%d" % i] = {"p": hit.p, "n": hit.n, "t": {}}
@@ -149,7 +149,7 @@ func _fleet() -> bool:
 		var c: Array = CASES[i % CASES.size()].duplicate()
 		if i < 10: c = [c[0], "Frigate", 0.55]
 		elif i < 16: c = [c[0], "Cruiser", 0.8]
-		else: c = [c[0], "Battleship" if c[0] in ["hegemony", "deathless"] else "Carrier", 1.0]
+		else: c = [c[0], "Battleship" if c[0] in ["meridian", "eclipse"] else "Carrier", 1.0]
 		ships.append(_ship(str(i), c, Vector3((i % 5 - 2) * 29, 0, (i / 5 - 1.5) * 24)))
 	cam.look_at_from_position(Vector3(0, 115, 125), Vector3.ZERO)
 	var results := {}

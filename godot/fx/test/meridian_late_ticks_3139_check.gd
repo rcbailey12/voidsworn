@@ -72,7 +72,7 @@ func _run_controlled_gap(label: String, gap_mult: float) -> Dictionary:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
-	fx.add_ship("m", holder, {"faction": "hegemony", "cls": "Cruiser", "size": 1.0})
+	fx.add_ship("m", holder, {"faction": "meridian", "cls": "Cruiser", "size": 1.0})
 	var s = fx.ship("m")
 	var W: float = float(s.hull.W)
 	var H: float = float(s.hull.box.size.y)
@@ -194,7 +194,7 @@ func _check_fork_tightness() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
-	fx.add_ship("mf", holder, {"faction": "hegemony", "cls": "Cruiser", "size": 1.0})
+	fx.add_ship("mf", holder, {"faction": "meridian", "cls": "Cruiser", "size": 1.0})
 	var s = fx.ship("mf")
 	var W: float = float(s.hull.W)
 	var a := Vector3(-0.4 * W, 0.5, -1.0)
@@ -253,7 +253,7 @@ func _run_live_cruiser_death() -> void:
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
 	fx.dstate["physics_on"] = true
-	fx.add_ship("live", holder, {"faction": "hegemony", "cls": "Cruiser", "size": 1.0})
+	fx.add_ship("live", holder, {"faction": "meridian", "cls": "Cruiser", "size": 1.0})
 	var s = fx.ship("live")
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 60000:

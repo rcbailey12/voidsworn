@@ -79,12 +79,12 @@ const TIER := {"Frigate": "small (frigate)", "Destroyer": "frigate tier (destroy
 	"Super-dreadnought": "capital", "Bio-titan": "capital", "Ark": "capital", "Tomb-ark": "capital", "Squadron": "strike craft"}
 # each faction's own weapon looks (fx/gallery/gallery.gd reel): [kind, weapon_id]
 const LOOKS := {
-	"voidsworn": [["battery", "hbattery"], ["battery", "turret"], ["lance", "lance"], ["torp", "torp"]],
-	"hegemony": [["battery", "hturbo"], ["lance", "ion"], ["battery", "autocannon"], ["flak", "flak"]],
-	"corsair": [["battery", "scatter"], ["torp", "torp"], ["flak", "flak"]],
+	"sunward": [["battery", "hbattery"], ["battery", "turret"], ["lance", "lance"], ["torp", "torp"]],
+	"meridian": [["battery", "hturbo"], ["lance", "ion"], ["battery", "autocannon"], ["flak", "flak"]],
+	"hullbreakers": [["battery", "scatter"], ["torp", "torp"], ["flak", "flak"]],
 	"chorus": [["bio", "bioplasma"], ["bio", "tendril"], ["flak", "spores"]],
-	"ithar": [["battery", "shard"], ["lance", "pulsar"], ["torp", "startorp"]],
-	"deathless": [["gauss", "gauss"], ["lance", "doom"], ["flak", "gsentry"]],
+	"glasswrights": [["battery", "shard"], ["lance", "pulsar"], ["torp", "startorp"]],
+	"eclipse": [["gauss", "gauss"], ["lance", "doom"], ["flak", "gsentry"]],
 }
 const VOLLEY_EVERY := 0.35
 
@@ -205,7 +205,7 @@ func _volley() -> void:
 		return
 	var att: String = att_list[rng.randi() % att_list.size()]
 	var tgt: String = tgt_list[rng.randi() % tgt_list.size()]
-	var looks: Array = LOOKS.get(fac_of.get(att, "hegemony"), LOOKS["hegemony"])
+	var looks: Array = LOOKS.get(fac_of.get(att, "meridian"), LOOKS["meridian"])
 	var lk: Array = looks[rng.randi() % looks.size()]
 	var shield := rng.randf() < 0.35
 	var n := 1 + rng.randi() % 3
@@ -729,7 +729,7 @@ func _build(mode: String, seed: int) -> bool:
 		b.args["nofx"] = true
 	b.args["nebula_wake"] = str(_timing_nebula_wake or mode.begins_with("wake_"))
 	var sc := {"seed": seed, "sector": 3, "admiral": "vex", "fleet": FLEET.duplicate(), "enemies": ENEMIES.duplicate(),
-		"fac": "corsair", "obj": "rout", "shape": "open", "map": str(args.get("map", "storm")), "dep": "line", "kind": "battle"}
+		"fac": "hullbreakers", "obj": "rout", "shape": "open", "map": str(args.get("map", "storm")), "dep": "line", "kind": "battle"}
 	var api = API.new()
 	var e: String = api.load_rules()
 	if e != "":

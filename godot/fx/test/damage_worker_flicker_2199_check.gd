@@ -55,7 +55,7 @@ func _ship(fx: FX, id: String, multiple_surfaces := false) -> MeshInstance3D:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mi.mesh = mesh
 	body.add_child(mi)
-	fx.add_ship(id, body, {"faction": "voidsworn", "cls": "Cruiser", "meshes": [mi], "shielded": false})
+	fx.add_ship(id, body, {"faction": "sunward", "cls": "Cruiser", "meshes": [mi], "shielded": false})
 	return mi
 
 

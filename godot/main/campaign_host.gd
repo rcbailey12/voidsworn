@@ -13,6 +13,7 @@ const Fallback := preload("res://main/campaign_fallback_ui.gd")
 const Teaching := preload("res://ui/campaign/campaign_tips.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")   # issue 3102
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1448: ui_boss when a boss or Hunter fight is entered
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: --bot-fac takes a game id or an old id
 
 # the G3 parity bot's weights (campaign/test/parity_campaign.gd), minus the stub battle buttons: real battles decide fights
 const STAY := {"closeModal": 1, "buyHull": 1, "buyMod": 1, "repair": 1, "repairAll": 1, "upgradeMk": 1, "sellShip": 1, "sellConfirm": 1, "yardFleet": 1, "equip": 1, "unequip": 1, "promote": 1,
@@ -490,18 +491,41 @@ func _hull_cost(x) -> float:
 	return float(h.get("cost", 0)) if h is Dictionary else 0.0
 
 
-var bot_fac := ""            # --bot-fac <faction|random>: the player faction for bot runs (default: the game's first, the Sunward Crusade, id voidsworn)
+var bot_fac := ""            # --bot-fac <faction|random>: the player faction for bot runs (default: the game's first, the Sunward Crusade, id sunward)
+var bot_fac_error := ""      # set when --bot-fac names no faction the admiral screen offers: the bot run stops with it
+
+
+# --bot-fac on the admiral screen (R590, PR 4080 round 2). `facs` are the pickFaction buttons (game ids). An old id
+# (deathless) and its game id (eclipse) name the same faction; "random" picks one by `seed_val`, so a run can be
+# replayed. Returns {"fac": <game id>} or {"error": <why>} for an id no button offers, never a silent fallback to the
+# first faction.
+static func resolve_bot_fac(raw: String, facs: Array, seed_val: int) -> Dictionary:
+	var want := raw.strip_edges().to_lower()
+	if facs.is_empty():
+		return {"error": "--bot-fac %s: the admiral screen offers no faction" % raw}
+	if want == "random":
+		return {"fac": str(facs[absi(seed_val) % facs.size()])}
+	var g := FactionIds.canon(want)
+	if facs.has(g):
+		return {"fac": g}
+	return {"error": "--bot-fac %s names no faction (use one of %s, an old faction id, or random)" % [raw, ", ".join(PackedStringArray(facs))]}
 
 
 func _smart(list: Array):
 	var on: Array = list.filter(func(x): return int(x[2]) == 1 and x[0] != "battle" and x[0] != "c3retreat")
 	var kind := str(C.page.get("kind", "")) if C.modal_d == null else str(C.modal_d.get("kind", "modal"))
 	if kind == "admiral" and main.args.has("bot-fac"):
+		if bot_fac_error != "":
+			return null
 		if bot_fac == "":
 			var facs: Array = on.filter(func(x): return x[0] == "pickFaction").map(func(x): return str(x[1]))
-			bot_fac = str(main.args["bot-fac"])
-			if bot_fac == "random" and not facs.is_empty():
-				bot_fac = facs[absi(int(main.args.get("seed", randi()))) % facs.size()]  # follows --seed, so a run can be replayed
+			var res := resolve_bot_fac(str(main.args["bot-fac"]), facs, int(main.args.get("seed", randi())))   # random follows --seed
+			if res.has("error"):
+				bot_fac_error = str(res["error"])
+				errors.append(bot_fac_error)
+				printerr(bot_fac_error)
+				return null   # the bot loop stops on it: an unknown faction never plays as Sunward
+			bot_fac = str(res["fac"])
 		if str(C.picked_faction) != bot_fac:
 			for x in on:
 				if x[0] == "pickFaction" and str(x[1]) == bot_fac:
@@ -615,7 +639,8 @@ func _bot_loop() -> void:
 		if a != null:
 			acts_n[a[0]] = int(acts_n.get(a[0], 0)) + 1
 		if a == null:
-			errors.append("stuck on page %s (modal %s) with no button to press" % [str(C.page.get("kind")), str(C.modal_d.get("kind") if C.modal_d != null else "none")])
+			if bot_fac_error == "":   # an unknown --bot-fac already says why the run stopped
+				errors.append("stuck on page %s (modal %s) with no button to press" % [str(C.page.get("kind")), str(C.modal_d.get("kind") if C.modal_d != null else "none")])
 			break
 		streak = streak + 1 if STAY.has(a[0]) else 0
 		C.act(a[0], a[1])

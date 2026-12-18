@@ -37,7 +37,7 @@ func _run() -> void:
 	if not err.is_empty(): printerr(err); quit(1); return
 	C.fixed_clock = true
 	C.seed_rng(3352)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["credits"] = 900
 	C.modal_d = null
 	check(not C.HULLS.has(MISSING), "fixture: %s is not a hull" % MISSING)

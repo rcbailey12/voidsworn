@@ -51,7 +51,7 @@ func _run() -> void:
 
 func _measure_synthetic(segs: int) -> void:
 	var t_m := Time.get_ticks_msec()
-	var made: Array = CANON.synthetic_ship(world, segs, _env("PROBE_PLATES", "0") == "1", _env("PROBE_AUTHORED", "1") == "1", _env("PROBE_FAC", "ithar"))
+	var made: Array = CANON.synthetic_ship(world, segs, _env("PROBE_PLATES", "0") == "1", _env("PROBE_AUTHORED", "1") == "1", _env("PROBE_FAC", "glasswrights"))
 	print("PROXY synthetic segs=%d tris=%d built in %d ms" % [segs, made[1].hull.tri_count, Time.get_ticks_msec() - t_m])
 	await _measure(made[0], made[1], "synthetic")
 

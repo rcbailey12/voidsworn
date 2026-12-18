@@ -86,9 +86,9 @@ func _run_stop_mode() -> void:
 	root.size = Vector2i(1280, 720)
 	root.content_scale_size = Vector2i(1280, 720)
 	BL.set_look("cine", false)
-	var run := {"sector": 2, "map": {"fac": "hegemony", "region": "frontier", "biome": {"rock": "stone", "planet": 4},
+	var run := {"sector": 2, "map": {"fac": "meridian", "region": "frontier", "biome": {"rock": "stone", "planet": 4},
 		"cols": [[{"type": "battle"}], [{"type": "elite"}, {"type": "event"}], [{"type": "boss"}]]}}
-	var fac := "corsair" if stop == "rival" else "hegemony"
+	var fac := "hullbreakers" if stop == "rival" else "meridian"
 	var enemies := ["c_raider", "c_raider", "c_raider"] if stop == "rival" else ["h_picket", "h_dominion", "h_picket"]
 	var sc := {"seed": 1272, "sector": 2, "admiral": "vex", "fleet": ["penitent", "harrow", "warden", "warden"],
 		"enemies": enemies, "fac": fac, "obj": "rout", "shape": "open", "map": "graveyard" if stop == "salvage" else "storm",
@@ -419,7 +419,7 @@ func _part_player_1080() -> void:
 	root.size = res
 	root.content_scale_size = res
 	for is_deadstar: bool in ([false, true] if headless else [false]):
-		var scenario := _preview_scenario(2662, "deathless", ["d_harvester", "d_jackal", "d_scythe"], "storm")
+		var scenario := _preview_scenario(2662, "eclipse", ["d_harvester", "d_jackal", "d_scythe"], "storm")
 		scenario["sector"] = 3 if is_deadstar else 1
 		scenario["shape"] = "deadstar" if is_deadstar else "open"
 		var b = BATTLE.instantiate()
@@ -485,7 +485,7 @@ func _part_player_1080() -> void:
 func _part_heroes_4k() -> void:
 	# 4K native 1:1 hero crops: HS1..HS3, P1 2048/1024/512 A/B, ST-B before/after + pinpoint count,
 	# gas detail before/after, motion t0/t10, Reduce Motion, Reduce Flashing, Low quality, and 3-frame orbit strip.
-	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "deathless",
+	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "eclipse",
 		["d_harvester", "d_jackal", "d_scythe"], "storm", quality)
 	if b == null:
 		quit(1)
@@ -1112,7 +1112,7 @@ func _require_preview_hero(b, cam_r: float, focus: Vector3, dir: Vector3, radius
 func _part_battle_1080() -> void:
 	# Full in-battle cohesion at 1920x1080: legacy control, three Sun stages,
 	# ship transit, hull reflections, and isolated radiance proof.
-	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "deathless",
+	var b = await _spawn_battle(2662, {"rock": "stone", "planet": 4}, "eclipse",
 		["d_harvester", "d_jackal", "d_scythe"], "storm", quality, true)
 	if b == null:
 		quit(1)
@@ -1228,7 +1228,7 @@ func _part_spread_1080(context := false) -> void:
 	var layouts: Array = []
 	var full_frames: Array = []
 	for battle_seed: int in SPREAD_SEEDS:
-		var b = await _spawn_battle(battle_seed, {"rock": "stone", "planet": 4}, "deathless",
+		var b = await _spawn_battle(battle_seed, {"rock": "stone", "planet": 4}, "eclipse",
 			["d_harvester", "d_jackal", "d_scythe"], "storm", quality)
 		if b == null:
 			_capture_failed = true
@@ -1320,7 +1320,7 @@ func _capture_seeded_sizes() -> void:
 	for pick: Array in SEEDED_SIZE_SHOTS:
 		var seed: int = pick[0]
 		var radius: float = pick[1]
-		var b = await _spawn_battle(seed, {"rock": "stone", "planet": 4}, "deathless",
+		var b = await _spawn_battle(seed, {"rock": "stone", "planet": 4}, "eclipse",
 			["d_harvester", "d_jackal", "d_scythe"], "storm", quality)
 		if b == null:
 			_capture_failed = true
@@ -1359,8 +1359,8 @@ func _part_banding() -> void:
 	# Folded issue #1502 banding A/B verification on real GPU bakes:
 	# compares same-seed RGBA8 (half_float=false) vs RGBA16F (half_float=true) on nebula_storm and deep_storm.
 	var views := [
-		["nebula_storm", {"rock": "ice", "planet": 2}, "voidsworn", 1502],
-		["deep_storm", {"rock": "carbon", "planet": 6}, "deathless", 1503],
+		["nebula_storm", {"rock": "ice", "planet": 2}, "sunward", 1502],
+		["deep_storm", {"rock": "carbon", "planet": 6}, "eclipse", 1503],
 	]
 	var report := {"renderer": RenderingServer.get_current_rendering_method(), "views": {}}
 	for vcfg in views:
@@ -1483,7 +1483,7 @@ func _part_map_podium() -> void:
 	var mworld := WORLD.new()
 	map_root.add_child(mworld)
 	mworld.quality = "high"
-	mworld.setting = SKY.setting({"rock": "stone", "planet": 4}, "deathless", "open", false, 303)
+	mworld.setting = SKY.setting({"rock": "stone", "planet": 4}, "eclipse", "open", false, 303)
 	mworld._make_sky(env, false)
 	var msys := MAP_SYS.new()
 	msys.rng = RandomNumberGenerator.new()

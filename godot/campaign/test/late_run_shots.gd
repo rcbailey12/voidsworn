@@ -41,7 +41,7 @@ func _run() -> void:
 	var err: String = campaign.load_tables()
 	if err != "": _fail(err); return
 	campaign.fixed_clock = true
-	_start("vex", "voidsworn", 1178)
+	_start("vex", "sunward", 1178)
 	ui = CampaignUI.new()
 	root.add_child(ui)
 	ui.C = campaign
@@ -65,7 +65,7 @@ func _run() -> void:
 	if not await _page("shipyard", "B1178_chorus_biomass", "Biomass"): return
 
 	# 3. Eclipse recovered cores
-	_start("nekhet", "deathless", 1180)
+	_start("nekhet", "eclipse", 1180)
 	var core_tpl = campaign.RUN["fleet"][campaign.RUN["fleet"].size() - 1]["tpl"]
 	campaign.RUN["cores"] = [core_tpl]; campaign.RUN["credits"] = 240.0
 	_yard(1)
@@ -73,7 +73,7 @@ func _run() -> void:
 	if not await _page("shipyard", "E1178_eclipse_cores", "Recovered mind-stamps"): return
 
 	# 4. Glasswright victory with cullet from a lost ship
-	_start("aelith", "ithar", 1181)
+	_start("aelith", "glasswrights", 1181)
 	campaign.mapScreen()
 	campaign.act("enterNode", campaign.availableNodes()[0])
 	var lost = null

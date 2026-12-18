@@ -332,9 +332,9 @@ static func _atlas_kind(faction: String, mode: float, death: bool, tier: String,
 		return DEATH_VFX.asset_for_faction(faction, station, "core")
 	if mode == GLASS:
 		return "glasswright"
-	if faction == "deathless":
+	if faction == "eclipse":
 		return "core_eclipse"
-	if faction == "corsair":
+	if faction == "hullbreakers":
 		return "core_hullbreaker"
 	return "sunward_hit"
 
@@ -608,7 +608,7 @@ static func hit_body(fx, src, centre: Vector3, n: Vector3, at: float, duration: 
 			mi.set_meta("death_vfx_asset", atlas_kind)
 			mi.set_meta("death_vfx_stage", 2)
 			mi.set_meta("death_vfx_role", "station_fall" if station else "death_core")
-			if faction == "hegemony" and not station:
+			if faction == "meridian" and not station:
 				mi.set_meta("meridian_layer", "arc_blast")
 	var m := mi.material_override as ShaderMaterial
 	m.set_shader_parameter("afterglow", clampf(cooling, 0.0, 1.0))

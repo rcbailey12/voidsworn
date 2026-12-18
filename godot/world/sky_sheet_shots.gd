@@ -58,7 +58,7 @@ func _run() -> void:
 		quit(1)
 		return
 	var sc := {"seed": 1268, "sector": 2, "admiral": "vex", "fleet": ["penitent", "harrow", "warden", "warden"],
-		"enemies": ["h_picket", "h_dominion", "h_picket"], "fac": "hegemony", "obj": "rout",
+		"enemies": ["h_picket", "h_dominion", "h_picket"], "fac": "meridian", "obj": "rout",
 		"shape": "open", "map": "storm", "dep": "line", "kind": "battle"}
 	# Test scenarios have no sector. Generate the dark sector's nebula alongside the map's storm.
 	var neb := []
@@ -112,11 +112,11 @@ func _run() -> void:
 		occupied[api.R.hkey(h["q"], h["r"])] = true
 	if mood != "plain":
 		var biome: Dictionary = api.R.B["biome"]
-		var st: Dictionary = SKY.setting(biome, "hegemony", "open", false, 0)
+		var st: Dictionary = SKY.setting(biome, "meridian", "open", false, 0)
 		var k := mood_strength
 		if mood == "rival":
 			# a rival faction's stop: some of its own nebula colours (Ashfall Hullbreakers here) in the sky
-			var rv: Array = preload("res://fx/faction_look.gd").of("corsair")["nebula"]
+			var rv: Array = preload("res://fx/faction_look.gd").of("hullbreakers")["nebula"]
 			st["c1"] = (st["c1"] as Vector3).lerp(rv[1] * Vector3(1.3, 1.3, 1.3), 0.45 * k)
 			st["c3"] = (st["c3"] as Vector3).lerp(rv[2], 0.4 * k)
 		elif mood == "boss":

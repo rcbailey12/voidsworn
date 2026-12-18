@@ -10,9 +10,13 @@ extends RefCounted
 # Run input (record_run_end): the campaign's run dictionary at its end screen (fac, admiral, sector, stats, fleet, flagUid,
 # heat, t0) and whether it was a victory.
 
-const SaveRename = preload("res://campaign/save_rename.gd")   # R589: the Wave 3 medal id rename for old profiles
+const SaveRename = preload("res://campaign/save_rename.gd")   # R589, R590: the Wave 3 medal id and faction id renames for old profiles
 const SAVE_PATH := "user://voidsworn_career.json"
-const VERSION := 2   # 2: R589 (Wave 3) renamed the medal nemesis_slain to hunter_slain (SaveRename.hunter_career)
+# 2: R589 (Wave 3) renamed the medal nemesis_slain to hunter_slain (SaveRename.hunter_career).
+# 3: R590 (Wave 3.2) renamed the old faction ids to the game ids (SaveRename.faction_career): won_facs, history and chronicle
+#    fac and rival_fac, live.fac, arc_rewards and paint_on keys. arc_seen and live.spoken hold compound ids built from the
+#    stems (arc_voidsworn_1, sit:by_enemy:voidsworn:corsair), which stay valid unchanged.
+const VERSION := 3
 const HISTORY_MAX := 40
 
 var titles_data: Dictionary = {}
@@ -227,6 +231,7 @@ static func valid_history_row(row: Variant) -> bool:
 
 
 func _migrate(d: Dictionary, renamed: Array = []) -> Dictionary:
+	if float(d.get("v", 0)) < 3: SaveRename.faction_career(d, renamed)
 	if float(d.get("v", 0)) < 2: SaveRename.hunter_career(d, renamed)
 	var base := default_profile()
 	for k in base.keys():

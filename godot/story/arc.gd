@@ -1,7 +1,7 @@
 extends RefCounted
 # Faction arc engine. Beats 1 and 2 play from these files (issue 1990); beat 3 and the ending come from campaign_tables.json.
 #
-# An arc file (res://story/data/arcs/<faction>.json) holds:
+# An arc file (res://story/data/arcs/<faction>.json, named by the game id since R590) holds:
 #   {fac, arc, charge, prior_loss, prior_win,
 #    beats: {"1": {"A": beat, "B": beat}, "2": {...}, "3": {...}},
 #    win: [segment, ...], loss: [segment, ...]}
@@ -24,6 +24,7 @@ extends RefCounted
 
 const Tokens := preload("res://story/tokens.gd")
 const Rival := preload("res://story/rival.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the files use game ids; saved arc ids keep the stem
 const MAX_COND := 2
 const SKIM_AFTER := 2      # finished arcs of this faction before cards open on their skim version
 
@@ -32,7 +33,7 @@ var rival = Rival.new()
 
 
 func load_arc(fac: String, path: String = "") -> bool:
-	var p := path if path != "" else "res://story/data/arcs/%s.json" % fac
+	var p := path if path != "" else "res://story/data/arcs/%s.json" % FactionIds.canon(fac)
 	var f := FileAccess.open(p, FileAccess.READ)
 	if f == null:
 		return false
@@ -137,7 +138,8 @@ func render(beat_no: int, ctx: Dictionary) -> Dictionary:
 	var vers: Dictionary = A.get("beats", {}).get(str(beat_no), {})
 	if vers.is_empty():
 		return {}
-	var prefix := "arc_%s_%d" % [str(A.get("fac", "")), beat_no]
+	# R590: saved beat ids (RUN.flags, seenEvents, eventQueue, career arc_seen) keep the stem: arc_voidsworn_1 stays valid
+	var prefix := "arc_%s_%d" % [FactionIds.stem(A.get("fac", "")), beat_no]
 	var v := str(ctx.get("variant", ""))
 	if not vers.has(v): v = pick_variant(vers, ctx.get("seen", {}), prefix, int(ctx.get("seed", 0)))
 	var beat: Dictionary = vers[v]

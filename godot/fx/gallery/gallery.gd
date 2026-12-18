@@ -25,12 +25,12 @@ const PG := preload("res://render/placeholder_guard.gd")
 const WORLD_PATH := "res://world/world.gd"
 
 const FLAGS := [
-	{"id": "V", "fac": "voidsworn", "cls": "Dreadnought", "pos": Vector3(-46, 0, 30)},
-	{"id": "H", "fac": "hegemony", "cls": "Super-dreadnought", "pos": Vector3(0, 0, 30)},
-	{"id": "C", "fac": "corsair", "cls": "Battle-barge", "pos": Vector3(46, 0, 30)},
+	{"id": "V", "fac": "sunward", "cls": "Dreadnought", "pos": Vector3(-46, 0, 30)},
+	{"id": "H", "fac": "meridian", "cls": "Super-dreadnought", "pos": Vector3(0, 0, 30)},
+	{"id": "C", "fac": "hullbreakers", "cls": "Battle-barge", "pos": Vector3(46, 0, 30)},
 	{"id": "B", "fac": "chorus", "cls": "Bio-titan", "pos": Vector3(-46, 0, -30)},
-	{"id": "I", "fac": "ithar", "cls": "Ark", "pos": Vector3(0, 0, -30)},
-	{"id": "D", "fac": "deathless", "cls": "Tomb-ark", "pos": Vector3(46, 0, -30)},
+	{"id": "I", "fac": "glasswrights", "cls": "Ark", "pos": Vector3(0, 0, -30)},
+	{"id": "D", "fac": "eclipse", "cls": "Tomb-ark", "pos": Vector3(46, 0, -30)},
 ]
 const REEL_LEN := 26.0
 
@@ -240,7 +240,7 @@ func _fleet_ship(i: int) -> Dictionary:
 	var sizes := {"Frigate": 0.55, "Destroyer": 0.7, "Cruiser": 0.85, "Battleship": 1.0, "Carrier": 0.95}
 	var side := i % 2
 	var k := i / 2
-	var facs := ["voidsworn", "hegemony", "corsair"] if side == 0 else ["chorus", "ithar", "deathless"]
+	var facs := ["sunward", "meridian", "hullbreakers"] if side == 0 else ["chorus", "glasswrights", "eclipse"]
 	var cls: String = classes[i % classes.size()]
 	var x := -120.0 + k * 36.0
 	var z := (70.0 + (k % 2) * 24.0) * (1.0 if side == 0 else -1.0)

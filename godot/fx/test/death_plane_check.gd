@@ -88,9 +88,9 @@ func _lifetime_ship(battle: BattleFixture, id: String) -> MeshInstance3D:
 	if sv.has_method("_remember_live_hull"):
 		sv.call("_remember_live_hull")
 	battle.views[id] = sv
-	battle.VU[id] = {"id": id, "fac": "deathless", "cls": "Cruiser", "size": 0.76, "name": id, "side": "enemy",
+	battle.VU[id] = {"id": id, "fac": "eclipse", "cls": "Cruiser", "size": 0.76, "name": id, "side": "enemy",
 		"hp": 35.0, "maxHp": 100.0, "sh": [0.0, 0.0, 0.0, 0.0], "squadron": false, "flagship": false}
-	battle.gfx.add_ship(id, sv, {"faction": "deathless", "cls": "Cruiser", "size": 0.76, "meshes": sv.meshes})
+	battle.gfx.add_ship(id, sv, {"faction": "eclipse", "cls": "Cruiser", "size": 0.76, "meshes": sv.meshes})
 	return mesh
 
 func _exit_with_cut() -> void:
@@ -181,7 +181,7 @@ func _risen_takes_wreck() -> void:
 
 func _rise_then_tidal_tick() -> void:
 	var before := failures
-	rules_api.new_battle_scenario({"seed": 7, "admiral": "vex", "fleet": ["warden"], "fac": "deathless", "enemies": ["d_jackal"],
+	rules_api.new_battle_scenario({"seed": 7, "admiral": "vex", "fleet": ["warden"], "fac": "eclipse", "enemies": ["d_jackal"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	var rules = rules_api.R
 	var ship: Dictionary = rules.alive("enemy")[0]
@@ -330,9 +330,9 @@ func _run() -> void:
 	await _jump_retires_ship()
 	await _fallback_retires_view()
 	for quality in ["high", "low"]:
-		for spec in [["voidsworn", "Cruiser", 0.8, "blast"], ["voidsworn", "Frigate", 0.55, "big"],
-			["voidsworn", "Squadron", 0.1, "big"], ["chorus", "Bio-titan", 1.25, "big"],
-			["chorus", "Frigate", 0.55, "blast"], ["voidsworn", "Cruiser", 0.8, "dark"]]:
+		for spec in [["sunward", "Cruiser", 0.8, "blast"], ["sunward", "Frigate", 0.55, "big"],
+			["sunward", "Squadron", 0.1, "big"], ["chorus", "Bio-titan", 1.25, "big"],
+			["chorus", "Frigate", 0.55, "blast"], ["sunward", "Cruiser", 0.8, "dark"]]:
 			var world := Node3D.new()
 			root.add_child(world)
 			var sv := SV.new()

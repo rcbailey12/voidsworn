@@ -461,7 +461,7 @@ func _run() -> void:
 		and code.contains("float m = side * (1.0 - smoothstep(spread * 0.5, spread, d));"), "the mirrored struck-side mask matches the shader")
 	_check(code.contains("float heat = mix(1.0, 1.8, weak);"), "a weak shield's ripple runs hotter")
 	_check(code.contains("hint_depth_texture") and code.contains("#ifndef CAGE_LOW"), "the depth edge has a cheaper fallback")
-	var shielded := ["voidsworn", "hegemony", "corsair", "ithar"]
+	var shielded := ["sunward", "meridian", "hullbreakers", "glasswrights"]
 	var wpx := 2.0 * 170.0 * tan(deg_to_rad(22.5)) / 1080.0
 	for i in shielded.size():
 		var fac: String = shielded[i]
@@ -513,7 +513,7 @@ func _run() -> void:
 
 	# 4. The control: the old fitted shell and its shader, by the dev flag.
 	OS.set_environment("VS_SHIELD_LOOK", "fitted")
-	var old = _box_ship(world, fx, "cg_control", "hegemony", Vector3(0, 0, 60))
+	var old = _box_ship(world, fx, "cg_control", "meridian", Vector3(0, 0, 60))
 	_check(old != null and not old._cage and (old._shield_mat.shader.code as String).contains("glow_all"),
 		"VS_SHIELD_LOOK=fitted brings back the old shell and shader for the control row")
 	OS.set_environment("VS_SHIELD_LOOK", "")

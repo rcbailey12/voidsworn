@@ -228,8 +228,8 @@ func _boom(b: Dictionary, part_name: String, a: Vector3, tip: Vector3, thickness
 
 func _industrial_berth(yard: Node3D, b: Dictionary, end: float, preset: Dictionary) -> void:
 	var variant: String = preset["variant"]
-	var naval := variant == "hegemony"
-	var salvage := variant == "corsair"
+	var naval := variant == "meridian"
+	var salvage := variant == "hullbreakers"
 	var top := 3.0 if naval else 3.35
 	var rear := -1.65
 	var amber: Color = preset.get("beacon_amber", Color("#ffac39"))
@@ -242,7 +242,7 @@ func _industrial_berth(yard: Node3D, b: Dictionary, end: float, preset: Dictiona
 		_span(b, "bay_orbital_brace", Vector3(x, 0.24, rear), Vector3(x, 0.24, 1.42), 0.29, 3)
 		var aft := Vector3(x, top, rear)
 		var fore := Vector3(x, top, 1.32)
-		if variant == "voidsworn":
+		if variant == "sunward":
 			Podium._bay_batch_add(b, "bay_control_tower", Vector3(x, 1.92, rear), Vector3(1, 0.94, 1))
 			# A pitched clerestory on the far side and two free-standing flying ribs.
 			_span(b, "bay_truss_unit", aft, Vector3(0, 4.08, rear), 0.29, 3)
@@ -272,7 +272,7 @@ func _industrial_berth(yard: Node3D, b: Dictionary, end: float, preset: Dictiona
 			var target := Vector3(0, 1.8, 0)
 			Podium._bay_batch_add(b, "bay_floodlight", lamp, Vector3.ONE, Basis.looking_at(target - lamp))
 			spot(yard, lamp, target, preset["spot_color"], 3.2, 7.0)
-		var beacon := Vector3(x, 4.12, rear) if variant == "voidsworn" else aft + Vector3.UP * 0.26
+		var beacon := Vector3(x, 4.12, rear) if variant == "sunward" else aft + Vector3.UP * 0.26
 		Podium._bay_batch_add(b, "bay_beacon_red", beacon)
 		light(yard, beacon, red, 0.42, true)
 	if salvage:
@@ -284,7 +284,7 @@ func _industrial_berth(yard: Node3D, b: Dictionary, end: float, preset: Dictiona
 	_span(b, "bay_orbital_brace", Vector3(-end, top, rear), Vector3(end, top, rear), 0.26, sections)
 	for x: float in [-end, 0.0, end]:
 		var p := Vector3(x, top + 0.2, 1.32)
-		if x == 0.0: p = Vector3(0, 4.31 if variant == "voidsworn" else top + 0.2, rear)
+		if x == 0.0: p = Vector3(0, 4.31 if variant == "sunward" else top + 0.2, rear)
 		Podium._bay_batch_add(b, "bay_beacon_amber", p)
 		light(yard, p, amber, 0.38, true)
 
@@ -403,10 +403,10 @@ func _finish_bay(yard: Node3D, kind: String, variant: String) -> void:
 				# Preserve the baked plate textures and wear. Lift dark facets for
 				# the map's low ambient light and distinguish the three foundries.
 				match variant:
-					"corsair": Podium._tint_linear_albedo(mat, Color(1.55, 0.62, 0.29))
-					"hegemony": Podium._tint_linear_albedo(mat, Color(1.36, 1.56, 1.76))
-					"voidsworn": Podium._tint_linear_albedo(mat, Color(1.23, 1.04, 0.81))
-					"deathless":
+					"hullbreakers": Podium._tint_linear_albedo(mat, Color(1.55, 0.62, 0.29))
+					"meridian": Podium._tint_linear_albedo(mat, Color(1.36, 1.56, 1.76))
+					"sunward": Podium._tint_linear_albedo(mat, Color(1.23, 1.04, 0.81))
+					"eclipse":
 						mat.metallic = minf(mat.metallic, 0.54)
 						Podium._tint_linear_albedo(mat, Color(1.65, 1.58, 2.0))
 					"chorus": Podium._tint_linear_albedo(mat, Color(1.68, 1.63, 1.25))
@@ -442,11 +442,11 @@ func gantry(parent: Node3D, L: float, H: float, W: float, base: Color, accent: C
 		light(root, Vector3(sx * (L * 0.5 + 0.45), H + 0.6, -W * 0.5), preset.get("beacon_red", Color(1.0, 0.3, 0.25)), 0.4, true)
 	part(root, box(L * 0.5, 0.5, 0.55), hull_mat(base, accent, 1.6, 0.3, 0.35), Vector3(0, H * 0.55, W * 0.5 + 0.35))
 	# Sunward's broad plates, Meridian's even slats and Ashfall's staggered patches.
-	var variant := str(preset.get("variant", "voidsworn"))
-	var panels := 5 if variant == "hegemony" else 3
+	var variant := str(preset.get("variant", "sunward"))
+	var panels := 5 if variant == "meridian" else 3
 	for i in panels:
 		var px := L * (-0.3 + 0.6 * i / panels)
-		var offset := W * (0.12 if i % 2 == 0 else -0.12) if variant == "corsair" else 0.0
+		var offset := W * (0.12 if i % 2 == 0 else -0.12) if variant == "hullbreakers" else 0.0
 		part(root, box(L * 0.48 / panels, 0.06, W * 0.8), pm, Vector3(px, H + 0.05, offset))
 	# a crane trolley on the top rails with its hoist
 	var cx = sys.rng.randf_range(-L * 0.3, L * 0.3)

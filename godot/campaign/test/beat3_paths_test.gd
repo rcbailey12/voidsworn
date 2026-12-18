@@ -10,6 +10,7 @@ extends SceneTree
 # every path from the real beat 1 and 2 cards (godot/story/data/arcs/<fac>.json) through act(), and the salvage pick is checked.
 # Run: godot --headless --path godot --script res://campaign/test/beat3_paths_test.gd
 const Campaign = preload("res://campaign/campaign.gd")
+const FactionIds = preload("res://rules/faction_ids.gd")   # R590: arc event ids keep the faction stem
 var fails := 0
 
 func check(ok: bool, message: String) -> void:
@@ -19,31 +20,31 @@ func check(ok: bool, message: String) -> void:
 
 # Beat 1 flags, beat 2 flags with the beat 1 flag a blue beat 2 option needs ("" for none), from outlines.md.
 const PATHS := {
-	"voidsworn": {"b1": ["vs_hand", "vs_sold"], "b2": [["vs_code", ""], ["vs_strike", ""], ["vs_rang", "vs_hand"], ["vs_pilgrims", "vs_sold"]]},
-	"hegemony": {"b1": ["hg_offbook", "hg_orders"], "b2": [["hg_broke", ""], ["hg_left", ""], ["hg_broke", "hg_offbook"], ["hg_split", "hg_orders"]]},
-	"corsair": {"b1": ["cs_rigged", "cs_party"], "b2": [["cs_stole", ""], ["cs_paid", ""], ["cs_mott", "cs_party"], ["cs_feared", "cs_rigged"]]},
+	"sunward": {"b1": ["vs_hand", "vs_sold"], "b2": [["vs_code", ""], ["vs_strike", ""], ["vs_rang", "vs_hand"], ["vs_pilgrims", "vs_sold"]]},
+	"meridian": {"b1": ["hg_offbook", "hg_orders"], "b2": [["hg_broke", ""], ["hg_left", ""], ["hg_broke", "hg_offbook"], ["hg_split", "hg_orders"]]},
+	"hullbreakers": {"b1": ["cs_rigged", "cs_party"], "b2": [["cs_stole", ""], ["cs_paid", ""], ["cs_mott", "cs_party"], ["cs_feared", "cs_rigged"]]},
 	"chorus": {"b1": ["ch_ate", "ch_smell"], "b2": [["ch_dove", ""], ["ch_spawn", ""], ["ch_hunted", "ch_smell"], ["ch_hunger", "ch_ate"]]},
-	"ithar": {"b1": ["it_song", "it_mercy"], "b2": [["it_lament", ""], ["it_dark", ""], ["it_spent", "it_song"], ["it_path", "it_mercy"]]},
-	"deathless": {"b1": ["dd_writ", "dd_patient"], "b2": [["dd_broke", ""], ["dd_lawful", ""], ["dd_flaw", "dd_patient"]]},
+	"glasswrights": {"b1": ["it_song", "it_mercy"], "b2": [["it_lament", ""], ["it_dark", ""], ["it_spent", "it_song"], ["it_path", "it_mercy"]]},
+	"eclipse": {"b1": ["dd_writ", "dd_patient"], "b2": [["dd_broke", ""], ["dd_lawful", ""], ["dd_flaw", "dd_patient"]]},
 }
 
 # The beat 3 choices outlines.md allows after beat 1 flag a and beat 2 flag b ("" when that beat did not play).
 # Each entry is [key, state]: "open", "blue" (needs an earlier choice, met) or "locked" (shown, closed by an earlier choice).
 func expected(fac: String, a: String, b: String) -> Array:
 	match fac:
-		"voidsworn":
+		"sunward":
 			var o := []
 			if a == "vs_hand" and b != "vs_rang": o.append(["vs_lit_saint", "blue"])   # needs the shard intact
 			o.append(["vs_lit_reactor", "open"])
 			if a == "vs_sold": o.append(["vs_bought", "blue"])
 			if a != "vs_sold" and (a != "vs_hand" or b == "vs_rang"): o.append(["vs_clean", "open"])   # fallback: no shard, no sale
 			return o
-		"hegemony":
+		"meridian":
 			var o := [["hg_names", "open"], ["hg_duty", "open"]]
 			if b == "hg_broke": o.append(["hg_lt", "blue"])
 			if a == "hg_orders" and b != "hg_split": o.append(["hg_support", "blue"])   # bonus unspent
 			return o
-		"corsair":
+		"hullbreakers":
 			var o := [["cs_double", "open"], ["cs_through", "open"]]
 			if a == "cs_party": o.append(["cs_mottspeech", "blue"])
 			return o
@@ -52,12 +53,12 @@ func expected(fac: String, a: String, b: String) -> Array:
 			if b == "ch_spawn": o.append(["ch_end_spawn", "blue"])
 			if b == "ch_hunger": o.append(["ch_end_gorge", "blue"])   # issue 2351: the Hunger path gets its own tradeoff
 			return o
-		"ithar":
+		"glasswrights":
 			var o := [["it_end_archive", "open"], ["it_end_fleet", "open"]]
 			if a == "it_song" and b != "it_spent": o.append(["it_end_buoy", "blue"])
 			if a == "it_mercy": o.append(["it_end_mercy", "blue"])
 			return o
-		"deathless":
+		"eclipse":
 			var o := [["dd_erase", "open"], ["dd_summons", "open"]]
 			if b == "dd_lawful": o.append(["dd_guard", "blue"])
 			return o
@@ -78,7 +79,7 @@ func start(c, fac: String, flags: Array) -> void:
 	c.RUN["credits"] = 300.0
 	c.RUN["relics"] = [c.RELICS.keys()[0]]   # stands in for the ember shard the Crusade beat 1 gives
 	for i in range(flags.size()):   # the way an arc card writes its story flag (arc.gd: flag -> fl counter -> eventFlags)
-		c.eventFlags({"id": "arc_" + fac + "_" + str(i + 1) + "a"}, {"k": "a", "fl": {flags[i]: 1}}, 0)
+		c.eventFlags({"id": "arc_" + FactionIds.stem(fac) + "_" + str(i + 1) + "a"}, {"k": "a", "fl": {flags[i]: 1}}, 0)
 	c.mapScreen()
 
 func walk(c, fac: String, a: String, b: String) -> void:
@@ -121,7 +122,7 @@ func walk(c, fac: String, a: String, b: String) -> void:
 		var silenced: bool = flags.has("ch_hunger")
 		check(body.contains("Memory: \"") != silenced, label + ": Memory speaks only while it lives")
 		check(body.contains("Two throats") != silenced, label + ": the two-throat choice only while Memory lives")
-	if fac == "hegemony":
+	if fac == "meridian":
 		var names: Dictionary = card["o"][0]
 		check(str(names["s"]).contains("M-14") == (a == "hg_offbook"), label + ": the M-14 list is read only with the black box")
 	# every offered choice can be taken on this path
@@ -164,7 +165,7 @@ func walk(c, fac: String, a: String, b: String) -> void:
 			if p.has("win") and c.beat3Cond(p.get("if"), c.RUN):
 				expect = str(p["win"]); break
 		check(c.runEnding(c.RUN, true) == expect, label + ": " + str(o["k"]) + " win ending follows the path")
-		if fac == "voidsworn" and str(o["k"]) == "vs_bought":
+		if fac == "sunward" and str(o["k"]) == "vs_bought":
 			check(c.runEnding(c.RUN, true) == str(ending_row["win"]), label + ": buying back your standing restores the plain win ending")
 
 # Artoo audit on PR 2020: the beat 1 and 2 flags must come from cards the game plays, not from this test. route() plays one
@@ -223,10 +224,10 @@ func route(fac: String, a: String, b: String, needs_b: String) -> void:
 	var id: String = c.TB.STORY_BEAT3[fac]["spotlights"].keys()[0]
 	c.META["admirals"][id] = true
 	c.newRun(id, fac); c.RUN["credits"] = 300.0
-	if fac == "deathless": c.RUN["inventory"].append(c.MODULES.keys()[0])   # the spare refit the checksum flaw spends
+	if fac == "eclipse": c.RUN["inventory"].append(c.MODULES.keys()[0])   # the spare refit the checksum flaw spends
 	c.introModal()
 	c.act("closeModal")
-	var ok1: bool = c.modal_d != null and c.modal_d["kind"] == "event" and c.cur_event is Dictionary and str(c.cur_event.get("id", "")).begins_with("arc_%s_1" % fac)
+	var ok1: bool = c.modal_d != null and c.modal_d["kind"] == "event" and c.cur_event is Dictionary and str(c.cur_event.get("id", "")).begins_with("arc_%s_1" % FactionIds.stem(fac))
 	check(ok1, label + ": the beat 1 card opens after the sector I intro")
 	if not ok1: st.free(); return
 	choose(c, label + " beat 1", pick_opt(c, label + " beat 1", a, ""))
@@ -234,7 +235,7 @@ func route(fac: String, a: String, b: String, needs_b: String) -> void:
 	c._advance_sector()
 	check(c.modal_d != null and c.modal_d["kind"] == "sector" and int(c.RUN["sector"]) == 2, label + ": sector II opens")
 	c.act("closeModal")
-	var ok2: bool = c.modal_d != null and c.modal_d["kind"] == "event" and str(c.cur_event.get("id", "")).begins_with("arc_%s_2" % fac)
+	var ok2: bool = c.modal_d != null and c.modal_d["kind"] == "event" and str(c.cur_event.get("id", "")).begins_with("arc_%s_2" % FactionIds.stem(fac))
 	check(ok2, label + ": the beat 2 card opens after the sector change")
 	if not ok2: st.free(); return
 	var blues := []
@@ -283,20 +284,20 @@ func _initialize() -> void:
 				if pair[1] != "" and pair[1] != a: continue   # that beat 2 option was not offered after a
 				walk(c, fac, a, pair[0]); paths += 1
 	# a locked or blue option stays shut when the requirement is not met by resources (credits, the shard spent)
-	start(c, "voidsworn", ["vs_hand"]); c.RUN["relics"] = []
+	start(c, "sunward", ["vs_hand"]); c.RUN["relics"] = []
 	var card: Dictionary = c.beat3Card()
 	check(card["o"].size() == 2 and not c.eventOptOk(card["o"][0]) and c.eventOptOk(card["o"][1]), "voidsworn: a spent shard leaves its choice shown but closed")
-	start(c, "voidsworn", ["vs_sold"]); c.RUN["credits"] = 10.0
+	start(c, "sunward", ["vs_sold"]); c.RUN["credits"] = 10.0
 	check(c.showBeat3(), "voidsworn: decision opens with 10 credits")
 	card = c.cur_event
 	check(str(card["o"][1]["k"]) == "vs_bought" and not c.eventOptOk(card["o"][1]), "voidsworn: buying back standing needs 60 credits")
 	c.act("eventChoice", "1")
-	check(c.RUN["flags"].get(c.TB.STORY_BEAT3["voidsworn"]["id"]) == null, "voidsworn: a closed choice cannot be taken")
+	check(c.RUN["flags"].get(c.TB.STORY_BEAT3["sunward"]["id"]) == null, "voidsworn: a closed choice cannot be taken")
 	# Artoo audit on PR 2020: with two or more pieces of salvage the player picks which one the beat 3 choice spends,
 	# and that pick is the piece spent (not the last one held). Each slot is tried so a default cannot pass by luck.
 	var rk: Array = c.RELICS.keys()
 	for slot in range(3):
-		start(c, "voidsworn", ["vs_hand"]); c.RUN["relics"] = [rk[0], rk[1], rk[2]]
+		start(c, "sunward", ["vs_hand"]); c.RUN["relics"] = [rk[0], rk[1], rk[2]]
 		check(c.showBeat3(), "voidsworn relic pick: decision opens")
 		check(str(c.cur_event["o"][0]["k"]) == "vs_lit_saint", "voidsworn relic pick: the shard choice is first")
 		c.act("eventChoice", "0")

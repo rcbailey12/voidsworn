@@ -52,21 +52,21 @@ func check(ok: bool, why: String) -> void:
 
 
 func _run() -> void:
-	var plain_look: Dictionary = (LOOK.of("corsair") as Dictionary).duplicate()
+	var plain_look: Dictionary = (LOOK.of("hullbreakers") as Dictionary).duplicate()
 	plain_look.erase("death")
 	LOOK.table()["test_plain"] = plain_look
 	var today := await _kill("test_plain")
-	var glass := await _kill("ithar")
-	var ecl := await _kill("deathless")
-	var sun := await _kill("voidsworn")
-	var heg := await _kill("hegemony")
-	var ash := await _kill("corsair")
+	var glass := await _kill("glasswrights")
+	var ecl := await _kill("eclipse")
+	var sun := await _kill("sunward")
+	var heg := await _kill("meridian")
+	var ash := await _kill("hullbreakers")
 	var flesh := await _kill("chorus")
 	# Artoo on 1399: a cold cut that finishes well after the nominal split (held 1.5 s here) must still get its arcs
-	var heg_cold := await _kill("hegemony", true)
+	var heg_cold := await _kill("meridian", true)
 	# A pilot fireball whose flash the budget refuses still draws, but stays calm.
 	# Stage 2 caps the Sunward core at max_extent, so view close enough for its disc to cross flash_limit_px2().
-	var busy := await _kill("voidsworn", false, true, "Cruiser", 40.0) if LAYERS.on("core") else {}
+	var busy := await _kill("sunward", false, true, "Cruiser", 40.0) if LAYERS.on("core") else {}
 	LOOK.reload()
 	if LAYERS.on("core"):
 		var free_bright: bool = (sun["split_core_seen"] as Array).any(func(c): return c[0] > 1.0 and c[1] == 0.0)
@@ -80,12 +80,12 @@ func _run() -> void:
 	check(today.get("ember") == null or (today["ember"] as Vector3).is_equal_approx(Vector3(1.0, 0.36, 0.07)), "plain: its tear keeps today's ember (%s)" % str(today.get("ember")))
 	# every styled faction
 	for r in [glass, ecl, sun, heg, ash]:
-		if r["fac"] == "voidsworn":
+		if r["fac"] == "sunward":
 			check((r["core_seen"] as Array).size() > 0, "Sunward death reuses the weapon fireball")
 		else:
 			check(r["pics"] > 0 and r["styled"] == r["pics"], "%s: all %d death pictures take its own fire (%d styled)" % [r["fac"], r["pics"], r["styled"]])
 		check(r["heat"] == "styled", "%s: torn faces glow its own colour (%s)" % [r["fac"], r["heat"]])
-		if r["fac"] != "ithar":
+		if r["fac"] != "glasswrights":
 			check(r.get("ember") is Vector3, "%s: its tear glows its own colour (%s)" % [r["fac"], str(r.get("ember"))])
 	# Glasswrights
 	check(glass["prism"], "ithar: stored light uses the faceted, non-flame mode")
@@ -111,7 +111,7 @@ func _run() -> void:
 	for r in venting:
 		check(r["split_gas_tail"] and float(r["split_gas_late_core"]) <= 0.001,
 			"%s cruiser: the vent keeps its gas after the initial heat is gone" % r["fac"])
-	for fac in ["voidsworn", "corsair", "hegemony", "deathless", "ithar"]:
+	for fac in ["sunward", "hullbreakers", "meridian", "eclipse", "glasswrights"]:
 		var fr := await _kill(fac, false, false, "Frigate", 170.0)
 		check(int(fr["rings"]) == 0 and int(fr["death_front_rings"]) == 0,
 			"%s frigate (cam 170): no death front ring spawned (%d rings, %d DEATH_FRONT)" % [fac, fr["rings"], fr["death_front_rings"]])
@@ -125,7 +125,7 @@ func _run() -> void:
 		else:
 			check(int(fr["split_gas"]) == 0, "%s frigate: no smoke at the break" % fac)
 	# Unforced frigate row (Codex / Board review on PR 2671): natural small-hull archetype selection without forcing ARCH_POP.
-	var fr_nat := await _kill("voidsworn", false, false, "Frigate", 170.0, false, "fr_unforced_0")
+	var fr_nat := await _kill("sunward", false, false, "Frigate", 170.0, false, "fr_unforced_0")
 	check(not bool(fr_nat["arch_forced"]) and int(fr_nat["arch"]) in [BEATS.ARCH_TORCH, BEATS.ARCH_SNAP, BEATS.ARCH_POP],
 		"unforced frigate: uses natural breaking-core archetype (%d)" % int(fr_nat["arch"]))
 	check(int(fr_nat["rings"]) == 0 and int(fr_nat["death_front_rings"]) == 0,
@@ -299,7 +299,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				if is_instance_valid(tell):
 					res["ember"] = (tell.material_override as ShaderMaterial).get_shader_parameter("pigment")
 			for mm in s.meshes:
-				if fac == "ithar" and is_instance_valid(mm):
+				if fac == "glasswrights" and is_instance_valid(mm):
 					var m := (mm as MeshInstance3D).get_active_material(0) as ShaderMaterial
 					var span: Variant = m.get_shader_parameter("glass_web_span") if m != null else null
 					if span is Vector2 and span.y > 0.0: res["pane_web"] = true
@@ -434,7 +434,7 @@ func _kill(fac: String, cold := false, saturate := false, cls := "Cruiser", cam_
 				if layer == "arc" and split_seen and not (s.get_meta("death_ticks", []) as Array).is_empty():
 					res["merid_late_arc_bolts"] = int(res.get("merid_late_arc_bolts", 0)) + 1
 				continue
-			if shared and fac == "hegemony" and m.get_shader_parameter("mode") == SHARED_CORE.GUTTER:
+			if shared and fac == "meridian" and m.get_shader_parameter("mode") == SHARED_CORE.GUTTER:
 				res["gutter"] = int(res.get("gutter", 0)) + 1
 			if gas:
 				res["smoke"] += 1
@@ -535,7 +535,7 @@ func _wreck_caps(metal: Array, glass: Dictionary, flesh: Dictionary) -> void:
 	check(glass.get("cap_kind") == DEATH.CAP_GLASS and glass["seam_hot"] and glass["seam_cold"] and not glass["seam_overrun"],
 		"ithar: stored light fades without a metal rim. No free glint sprites.")
 	var pearl: Vector3 = glass.get("cap_albedo", Vector3.ZERO)
-	var glass_inside: Dictionary = LOOK.of("ithar")["interior"]
+	var glass_inside: Dictionary = LOOK.of("glasswrights")["interior"]
 	# RULEBOOK 0.4 (R555, R556): how pale the pearl is is a look number, a sheet warning; the role-table match is the
 	# fail. Issue 4048 R3 (Ryan, Order 18B) dimmed the glass role so Glasswright wounds sit inside the hull's own values.
 	if pearl[pearl.min_axis_index()] < 0.26:

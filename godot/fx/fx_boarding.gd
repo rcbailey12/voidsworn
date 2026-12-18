@@ -4,11 +4,11 @@ extends RefCounted
 const PATHS := preload("res://fx/fx_event_paths.gd")
 const TUBE := preload("res://render/fx_conduit.gd")
 const SKINS := {
-	"voidsworn": {"look": "assault", "lines": 3, "width": 0.31, "lift": 0.21, "style": 0},
-	"hegemony": {"look": "precision", "lines": 3, "width": 0.23, "lift": 0.095, "style": 0},
-	"corsair": {"look": "salvage", "lines": 3, "width": 0.43, "lift": 0.16, "style": 0},
-	"deathless": {"look": "phase", "lines": 2, "width": 0.44, "lift": 0.065, "style": 1},
-	"ithar": {"look": "prism", "lines": 3, "width": 0.37, "lift": 0.14, "style": 2},
+	"sunward": {"look": "assault", "lines": 3, "width": 0.31, "lift": 0.21, "style": 0},
+	"meridian": {"look": "precision", "lines": 3, "width": 0.23, "lift": 0.095, "style": 0},
+	"hullbreakers": {"look": "salvage", "lines": 3, "width": 0.43, "lift": 0.16, "style": 0},
+	"eclipse": {"look": "phase", "lines": 2, "width": 0.44, "lift": 0.065, "style": 1},
+	"glasswrights": {"look": "prism", "lines": 3, "width": 0.37, "lift": 0.14, "style": 2},
 	"chorus": {"look": "umbilical", "lines": 2, "width": 0.68, "lift": 0.19, "style": 3},
 }
 const PODS := {
@@ -19,7 +19,7 @@ const PODS := {
 
 
 static func skin(ship) -> Dictionary:
-	var recipe: Dictionary = SKINS.get(ship.faction, SKINS["voidsworn"])
+	var recipe: Dictionary = SKINS.get(ship.faction, SKINS["sunward"])
 	var tint: Color = ship.fac.weapon
 	var core := tint.lerp(Color.WHITE, 0.55)
 	match recipe.look:
@@ -83,7 +83,7 @@ static func breach(fx, target, hit: Dictionary, t: float, recipe: Dictionary) ->
 	var p: Vector3 = target.to_world(hit.p)
 	var n: Vector3 = target.dir_world(hit.n)
 	var k: float = target.scale_k()
-	var own_glow: bool = target.faction in ["ithar", "chorus", "deathless", "hegemony"]
+	var own_glow: bool = target.faction in ["glasswrights", "chorus", "eclipse", "meridian"]
 	var tint: Color = target.fac.damage_glow if own_glow else recipe.tint
 	var core: Color = tint.lerp(Color.WHITE, 0.55) if own_glow else recipe.core
 	var organic: bool = recipe.look == "umbilical" or target.faction == "chorus"
@@ -103,7 +103,7 @@ static func breach(fx, target, hit: Dictionary, t: float, recipe: Dictionary) ->
 	fx.event_paths.add(fx, "board_cutter", path, radii, tint, core, recipe.style, 3.5, t, t + 0.63, first, first)
 	fx.ring(p + n * 0.17, n, t, 0.55, tint, 1.25, 1.0 * k, 3.4 * k, 2, 0.0, 0.0, 42.0)
 	fx.sprx(26.0, p + n * 0.40, t, 0.39, core, 2.25, 0.85 * k, 1.65 * k, 18)
-	var glass: bool = target.faction == "ithar"
+	var glass: bool = target.faction == "glasswrights"
 	var vent_kind := 16 if glass else (20 if organic else 7)
 	var vent_col := tint * 0.55 if glass else tint.lerp(Color(0.21, 0.22, 0.27), 0.45)
 	for i in 10:

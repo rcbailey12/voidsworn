@@ -6,6 +6,7 @@ extends SceneTree
 const MANIFEST := "res://assets/ships/manifest.json"
 const OUTPUT := "res://ui/battle/icons/ships"
 const GS := preload("res://ui/theme/glass_shell.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the manifest keeps the old stems
 
 var view: SubViewport
 var camera: Camera3D
@@ -150,8 +151,8 @@ func _review_sheet(proof: Array[Dictionary], dir: String) -> bool:
 
 
 class Sheet extends Node2D:
-	const FACTIONS := {"voidsworn": "Sunward Crusade", "corsair": "Ashfall Hullbreakers", "ithar": "Glasswrights",
-		"deathless": "Eclipse", "chorus": "Chorus", "hegemony": "Meridian Directorate"}
+	const FACTIONS := {"sunward": "Sunward Crusade", "hullbreakers": "Ashfall Hullbreakers", "glasswrights": "Glasswrights",
+		"eclipse": "Eclipse", "chorus": "Chorus", "meridian": "Meridian Directorate"}
 	var entries: Array[Dictionary] = []
 
 	func _draw() -> void:
@@ -165,4 +166,4 @@ class Sheet extends Node2D:
 			var fit := native * minf(162.0 / native.x, 42.0 / native.y)
 			draw_texture_rect(tex, Rect2(cell + Vector2(0, (42 - fit.y) * 0.5), fit), false, GS.TEXT)
 			draw_string(GS.num(), cell + Vector2(0, 61), str(e.code), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, GS.TEXT)
-			draw_string(GS.sheet_body(), cell + Vector2(0, 79), str(FACTIONS.get(e.faction, e.faction)), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, GS.TEXT2)
+			draw_string(GS.sheet_body(), cell + Vector2(0, 79), str(FACTIONS.get(FactionIds.canon(e.faction), e.faction)), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, GS.TEXT2)

@@ -17,7 +17,7 @@ func _cls(C, h: String) -> String:   # "The Unsetting" stays one article
 
 func _run() -> void:
 	var C = Campaign.new(); C.load_tables(); C.fixed_clock = true
-	C.RUN = {"fac": "voidsworn", "fleet": [], "inventory": []}
+	C.RUN = {"fac": "sunward", "fleet": [], "inventory": []}
 	var mismatch := 0; var empty := 0; var stale := 0; var dash := 0; var shown := 0
 	for h in C.HULLS.keys():
 		for m in C.MODULES.keys():

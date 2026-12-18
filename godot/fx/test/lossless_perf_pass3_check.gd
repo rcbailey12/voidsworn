@@ -15,15 +15,15 @@ const STATIC_CACHES := preload("res://render/static_caches.gd")
 const SWITCH := "VS_LOSSLESS_PERF3"
 
 const FACTION_WEAPONS := {
-	"voidsworn": [
+	"sunward": [
 		["battery", "autocannon"], ["battery", "battery"], ["battery", "hbattery"],
 		["battery", "turret"], ["flak", "flak"], ["lance", "lance"], ["torp", "torp"], ["torp", "ram"],
 	],
-	"corsair": [
+	"hullbreakers": [
 		["battery", "autocannon"], ["battery", "turret"], ["battery", "scatter"],
 		["flak", "flak"], ["torp", "torp"], ["torp", "htorp"], ["torp", "ram"],
 	],
-	"hegemony": [
+	"meridian": [
 		["battery", "laser"], ["battery", "turbo"], ["battery", "hturbo"],
 		["flak", "flak"], ["lance", "ion"], ["torp", "torp"], ["torp", "ram"],
 	],
@@ -31,11 +31,11 @@ const FACTION_WEAPONS := {
 		["bio", "bioplasma"], ["bio", "tendril"], ["flak", "spores"],
 		["sq", "sporeb"], ["torp", "torp"], ["torp", "ram"],
 	],
-	"ithar": [
+	"glasswrights": [
 		["battery", "shard"], ["battery", "turret"], ["flak", "flak"],
 		["lance", "pulsar"], ["torp", "startorp"], ["torp", "ram"],
 	],
-	"deathless": [
+	"eclipse": [
 		["gauss", "gauss"], ["gauss", "nlance"], ["lance", "doom"],
 		["flak", "flak"], ["flak", "gsentry"], ["torp", "torp"], ["torp", "ram"],
 	],
@@ -251,16 +251,16 @@ func _check_empty_delta_and_revert() -> int:
 	_check(empty_paths.size() == full_count, "empty-roster fx warm_paths returns all %d lw_* atlases (got %d)" % [full_count, empty_paths.size()])
 
 	# A look bench may have ships but no loadout. Exercise both absent and empty metadata.
-	var v0 = _make_box_ship(world, fx, "v0", "voidsworn", Vector3(-25.0, 0.0, 0.0), true)
-	_make_box_ship(world, fx, "c0", "corsair", Vector3(25.0, 0.0, 0.0), true)
+	var v0 = _make_box_ship(world, fx, "v0", "sunward", Vector3(-25.0, 0.0, 0.0), true)
+	_make_box_ship(world, fx, "c0", "hullbreakers", Vector3(25.0, 0.0, 0.0), true)
 	v0.remove_meta("warm_weapons")
 	var bench := {"ships": fx.ships, "dstate": {}}
 	BOOK.warm_request(bench)
 	BOOK.warm_collect(bench)
 	_check(BOOK.warm_paths(fx) == full_paths and _lw_cached_paths(bench).size() == full_count,
 		"look_bench ships without weapons warm all %d atlases" % full_count)
-	var gauss := [["voidsworn", "gauss", "gauss"]]
-	var arrival := BOOK.warm_paths(fx, ["ithar"])
+	var gauss := [["sunward", "gauss", "gauss"]]
+	var arrival := BOOK.warm_paths(fx, ["glasswrights"])
 	var refit := BOOK.warm_paths(fx, [], gauss)
 	_check(arrival.size() < full_count and refit.size() < full_count
 		and BOOK.DIR + "lw_body_core_star/lw_body_core_star_color.png" in arrival
@@ -268,7 +268,7 @@ func _check_empty_delta_and_revert() -> int:
 		"explicit faction and loadout each scope warm-up without roster weapon metadata")
 
 	# Just one known loadout scopes the whole roster. Battle 2 adds ithar, then Battle 3 adds a Gauss refit.
-	v0.set_meta("warm_weapons", [["voidsworn", "battery", "battery"]])
+	v0.set_meta("warm_weapons", [["sunward", "battery", "battery"]])
 	HULL.reset_late()
 	await fx.warmup(cam, 0)
 	var b1_lw := _lw_cached_paths(fx)
@@ -276,7 +276,7 @@ func _check_empty_delta_and_revert() -> int:
 		and not _has_kind_cached(fx, "lw_muzzle_release_star") and not _has_kind_cached(fx, "lw_muzzle_coil_gauss"),
 		"Battle 1 voidsworn+corsair skips ithar star and deathless gauss atlases (%d/%d)" % [b1_lw.size(), full_count])
 
-	await fx.warmup_delta(cam, {"factions": ["ithar"]}, 0)
+	await fx.warmup_delta(cam, {"factions": ["glasswrights"]}, 0)
 	_check(_has_kind_cached(fx, "lw_body_core_star") and _has_kind_cached(fx, "lw_body_glints_star")
 		and _has_kind_cached(fx, "lw_trail_wake_star") and _has_kind_cached(fx, "lw_muzzle_release_star")
 		and _has_kind_cached(fx, "lw_impact_fracture_star") and _has_kind_cached(fx, "lw_shield_arc_star")
@@ -356,8 +356,8 @@ func _check_dense_hull_hits() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0, "seed": 4041, "director": false})
-	var atk = _make_box_ship(world, fx, "atk", "deathless", Vector3(0.0, 0.0, -45.0), false, true)
-	var tgt = _make_box_ship(world, fx, "tgt", "ithar", Vector3.ZERO, true, true)
+	var atk = _make_box_ship(world, fx, "atk", "eclipse", Vector3(0.0, 0.0, -45.0), false, true)
+	var tgt = _make_box_ship(world, fx, "tgt", "glasswrights", Vector3.ZERO, true, true)
 	var hit := {"shield": 0.0, "hull": 12.0, "section": "mid", "crit": false}
 
 	OS.unset_environment(SWITCH)
@@ -486,7 +486,7 @@ func _check_debris_band_y() -> void:
 	var ship := VIEW.new()
 	root.add_child(ship)
 	ship.set_process(false)
-	ship.fac = "corsair"
+	ship.fac = "hullbreakers"
 	ship.hull_source = "ships"
 	ship.hull_pivot = Node3D.new()
 	ship.add_child(ship.hull_pivot)
@@ -560,7 +560,7 @@ func _run() -> void:
 	OS.unset_environment(SWITCH)
 	_check_recipe_coverage()
 	var full_count := await _check_empty_delta_and_revert()
-	for pair in [["voidsworn", "corsair", 48], ["hegemony", "chorus", 45], ["ithar", "deathless", 75]]:
+	for pair in [["sunward", "hullbreakers", 48], ["meridian", "chorus", 45], ["glasswrights", "eclipse", 75]]:
 		await _check_two_faction_pair(pair, full_count)
 	_check_dense_hull_hits()
 	_check_debris_band_y()

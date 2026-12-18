@@ -1,6 +1,6 @@
 {
   "_about": "What finishing a faction arc awards (Ryan, Oct 26: cosmetic reward plus gameplay unlock). Ids (medal, paint, unlock_variant) stay unchanged for save compatibility. Text updated to space-first US English and aligned with STORY_BEAT3.",
-  "voidsworn": {
+  "sunward": {
     "arc": "The Oath at the Hollow Sun",
     "medal": {
       "id": "arc_voidsworn",
@@ -21,7 +21,7 @@
     "unlock_variant": "vs_penitent_l",
     "unlock_name": "Vigil lancer"
   },
-  "hegemony": {
+  "meridian": {
     "arc": "Registry Order 41",
     "medal": {
       "id": "arc_hegemony",
@@ -42,7 +42,7 @@
     "unlock_variant": "h_interdictor_e",
     "unlock_name": "Cordon escort column"
   },
-  "corsair": {
+  "hullbreakers": {
     "arc": "Rook's Trail",
     "medal": {
       "id": "arc_corsair",
@@ -84,7 +84,7 @@
     "unlock_variant": "b_razor_e",
     "unlock_name": "Star-gorged bladeback"
   },
-  "ithar": {
+  "glasswrights": {
     "arc": "The Last Lens",
     "medal": {
       "id": "arc_ithar",
@@ -105,7 +105,7 @@
     "unlock_variant": "i_carrier_a",
     "unlock_name": "Ringing aperture"
   },
-  "deathless": {
+  "eclipse": {
     "arc": "The Homecoming",
     "medal": {
       "id": "arc_deathless",

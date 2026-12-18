@@ -60,11 +60,11 @@ func _run() -> void:
 		var sv: Node3D = SV.new()
 		sv.name = "S%d" % n
 		w.add_child(sv)
-		sv.setup({"id": sv.name, "code": code, "fac": "voidsworn", "cls": "Cruiser", "facing": 0, "hp": 100, "maxHp": 100}, Vector3.ZERO, true)
+		sv.setup({"id": sv.name, "code": code, "fac": "sunward", "cls": "Cruiser", "facing": 0, "hp": 100, "maxHp": 100}, Vector3.ZERO, true)
 		if PG.stop_if_any():
 			return
 		var hp := sv.find_children("hp_eng*", "Node3D", true, false).size()
-		fx.add_ship(sv.name, sv, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0, "meshes": sv.meshes, "shielded": false})
+		fx.add_ship(sv.name, sv, {"faction": "sunward", "cls": "Cruiser", "size": 1.0, "meshes": sv.meshes, "shielded": false})
 		var s = fx.ships[sv.name]
 		fx.set_engine(sv.name, 1.6)
 		var ps: Array = []

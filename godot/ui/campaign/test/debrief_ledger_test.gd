@@ -20,7 +20,7 @@ func _initialize() -> void: run.call_deferred()
 func frames(n := 4) -> void:
 	for i in n: await process_frame
 
-func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
+func fixture(state: String, fac := "sunward", admiral := "vex") -> void:
 	C.rng.rnd_seed(805)
 	C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false
 	C.META["renown"] = 34; C.META["stats"]["losses"] = 0 if state == "first_loss" else 2
@@ -56,13 +56,13 @@ func fixture(state: String, fac := "voidsworn", admiral := "vex") -> void:
 			C.META = C.migrateMeta(C.defaultMeta())
 			C.META.opts.playtestAll = false
 			C.tel_log.clear()
-			C.newRun("vex", "voidsworn")
+			C.newRun("vex", "sunward")
 			R = C.RUN
 		var api := preload("res://rules/battle_api.gd").new()
 		check(api.load_rules() == "", "battle rules loaded")
 		api.new_battle(R, {"campaign": true, "node": R["map"]["cols"][0][0]["id"], "seed": 2082, "kind": "battle",
 			"obj": "rout", "col": 1, "map": "belt", "shape": "open", "arena": "strip",
-			"fac": "hegemony", "enemies": [{"tpl": "h_picket"}]})
+			"fac": "meridian", "enemies": [{"tpl": "h_picket"}]})
 		for ship in api.R.caps("player"):
 			ship["hp"] = 1.0
 			api.R.B["well"] = {"q": ship["q"], "r": ship["r"]}
@@ -300,11 +300,11 @@ func _progression_checks() -> void:
 	for entry in [["NextMastery", 2, 6], ["NextUnlock", 8, goal.cost]]:
 		var bar = ui.debrief.find_child(entry[0], true, false)
 		check(bar != null and bar.get_meta("value") == entry[1] and bar.get_meta("total") == entry[2], "first loss progress " + str(entry[0]))
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN.last_battle_report = run_data.last_battle_report
 	C.endRun(false, true)
 	check(C.META.renown == 8 and C.masteryXP("vex") == 2, "abandon cannot claim participation even with a report")
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.endRun(false)
 	check(C.META.renown == 8 and C.masteryXP("vex") == 2, "unplayed loss earns no floor")
 
@@ -326,13 +326,13 @@ func _progression_checks() -> void:
 	ui.use_3d_map = false
 	root.add_child(ui)
 	ui.bind(C)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.tel("run_start")
 	C.RUN.sector = 3
 	C.RUN.stats.battles = 4
 	C.RUN.flags.arc_voidsworn_3 = true
 	C.show_page("battle", {}, [])
-	C.arcComplete("voidsworn")
+	C.arcComplete("sunward")
 	C.RUN.fleet[0].cap.pending = 1
 	C.rewardFlow({"cfg": {"kind": "boss"}, "kills": 1, "rounds": 3, "lost": [], "xp": [], "wrecks": [{}], "prizes": [{}]})
 	for scale_val in [0.9, 1.0, 1.15, 1.3]:
@@ -347,7 +347,7 @@ func _progression_checks() -> void:
 			check(label.size.y >= label.get_combined_minimum_size().y - 1 and label.size.x > 0, "reward label fits " + label.text)
 	key(KEY_1)   # issue 4049 Package 2A: the one victory payoff is the only choice
 	await frames()
-	var hull: Dictionary = C.HULL_VARIANTS[C.ARC_VARIANT.voidsworn]
+	var hull: Dictionary = C.HULL_VARIANTS[C.ARC_VARIANT.sunward]
 	var command: Dictionary = C.altCommand("vex")
 	# Issue 4030: each award is one line on the ledger; what it grants is that line's hover.
 	var awards := all_text(ui.debrief)
@@ -355,7 +355,7 @@ func _progression_checks() -> void:
 	for phrase in [str(C.VICTORY_REWARDS[C.VICTORY_REWARD_ID].n), "Medal: Oath Kept", "Title: the Steadfast", "Breaker of the Siphon", hull.n]:
 		check(awards.contains(phrase), "award on the ledger: " + str(phrase))
 	for phrase in ["Burn out the siphon relay", "Balanced fleet doctrine", hull.d, C.MASTERY_PERKS[1].d,
-			C.MASTERY_PERKS[2].d, command.n, ui._cmd_text(command, "voidsworn")]:
+			C.MASTERY_PERKS[2].d, command.n, ui._cmd_text(command, "sunward")]:
 		check(award_tips.contains(phrase) and not awards.contains(phrase), "award detail on hover, not the ledger: " + str(phrase))
 	var locked: String = C.ADMIRALS.keys().filter(func(id): return not C.admiralOwned(id))[0]
 	ui._campaign_action("buyAdmiral", locked)
@@ -409,7 +409,7 @@ func _progression_checks() -> void:
 		UiScale.set_player(scale_val)
 		await frames(8)
 		readability("earned rewards %s" % scale_val)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.tel("run_start")
 	C.endRun(false)
 	await frames()
@@ -574,7 +574,7 @@ func run() -> void:
 	ui._campaign_action("title"); await frames(); check(C.page["kind"] == "end", "rewards return to ledger")
 	# Issue 4049 Package 2A: the bench is read only, there is no heir pick and no confirm step, so the exits work at once
 	check(ui.debrief.exits.all(func(b): return not b.disabled), "exits are live as soon as the debrief opens")
-	var bench_ids: Array = C.benchAdmirals("voidsworn", "vex")
+	var bench_ids: Array = C.benchAdmirals("sunward", "vex")
 	check(ui.debrief.cards.size() == bench_ids.size() and ui.debrief.cards.all(func(card): return card is PanelContainer and not (card is Button)),
 		"one read-only card per benched admiral (%d cards, %d benched)" % [ui.debrief.cards.size(), bench_ids.size()])
 	var share_lbl = ui.debrief.find_child("BenchShare", true, false)
@@ -620,7 +620,7 @@ func run() -> void:
 		for fac in C.RUN_FACTIONS:
 			var adm = ""
 			for id in C.ADMIRALS:
-				if C.ADMIRALS[id].get("fac", "voidsworn") == fac and (adm == "" or str(C.ADMIRALS[id]["n"]).length() > str(C.ADMIRALS[adm]["n"]).length()): adm = id
+				if C.ADMIRALS[id].get("fac", "sunward") == fac and (adm == "" or str(C.ADMIRALS[id]["n"]).length() > str(C.ADMIRALS[adm]["n"]).length()): adm = id
 			for state in ["win", "loss", "rim_loss"]:   # 2732: each full faction ending is one action away, in The record.
 				fixture(state, fac, adm); await frames(); readability(str(sz) + " " + fac + " " + state)
 				var ending: String = C.runEnding({"fac": fac, "sector": 2 if state == "loss" else 3}, state == "win")
@@ -640,10 +640,10 @@ func run() -> void:
 							if atom.begins_with("flag:"): set_flags[atom.trim_prefix("flag:")] = true
 						check(C.runEnding({"fac": fac, "flags": set_flags}, state == "win") == alt, fac + " " + state + " path ending is chosen by its flag")
 	# Artoo on PR 2355: the Sunward sale ending must give way once the beat 3 buyback (the choice key, as the card saves it) was taken.
-	var owed: String = str(C.TB.STORY_BEAT3["voidsworn"]["id"])
-	var base_win: String = str(C.TB["RUN_ENDING"]["voidsworn"]["win"])
-	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1}}, true) != base_win, "voidsworn: a sold shard without buyback gets the sale ending")
-	check(C.runEnding({"fac": "voidsworn", "flags": {"vs_sold": 1, owed: "vs_bought"}}, true) == base_win, "voidsworn: buying back your standing at beat 3 restores the plain win")
+	var owed: String = str(C.TB.STORY_BEAT3["sunward"]["id"])
+	var base_win: String = str(C.TB["RUN_ENDING"]["sunward"]["win"])
+	check(C.runEnding({"fac": "sunward", "flags": {"vs_sold": 1}}, true) != base_win, "voidsworn: a sold shard without buyback gets the sale ending")
+	check(C.runEnding({"fac": "sunward", "flags": {"vs_sold": 1, owed: "vs_bought"}}, true) == base_win, "voidsworn: buying back your standing at beat 3 restores the plain win")
 	if shots == "":
 		await save_failure_checks()
 		await _progression_checks()

@@ -129,7 +129,7 @@ static func sparks(fx, W, p: Vector3, n: Vector3, axis: Vector3, T: float, k: fl
 	# a heavier hit's threads cool longer (up to 1.3 times, the shared spark rule)
 	var life: float = lerpf(W.SPARK_LIFE.x, W.SPARK_LIFE.y, 0.6) * clampf(0.85 + 0.15 * scale, 0.85, 1.3)
 	# Sunward runs white under the hot head (2419 notes): held down so the ember gold shows
-	var power: float = 1.8 * clampf(scale, 0.8, 1.25) * (0.72 if faction == "voidsworn" else 1.0) * (0.7 if fx.reduce_flashing else 1.0)
+	var power: float = 1.8 * clampf(scale, 0.8, 1.25) * (0.72 if faction == "sunward" else 1.0) * (0.7 if fx.reduce_flashing else 1.0)
 	var d := _out(n, axis)
 	# a heavier hit throws more: one spray a ten points (up to three), each turned a little and a beat later
 	var sprays: int = 1 if fx.quality == "low" else clampi(ceili(n_pts / 10.0), 1, 3)
@@ -192,7 +192,7 @@ static func embers(fx, W, p: Vector3, n: Vector3, T: float, k: float, count: int
 	var st: int = fx.rng.state
 	var n_pts: int = W._amount(fx, int(ceil(count * 1.5)))
 	var r := _rng(p, T, 0xe2436)
-	var power := 1.4 * (0.75 if faction == "voidsworn" else 1.0)
+	var power := 1.4 * (0.75 if faction == "sunward" else 1.0)
 	var life: float = lerpf(W.EMBER_LIFE.x, W.EMBER_LIFE.y, 0.5) * 0.6
 	var s: float = 1.2 * k * _weight(fx, fam) * clampf(sqrt(float(n_pts) / 9.0), 0.7, 1.4)
 	_draw(fx, "lw_impact_embers", p, n, T, s, life, tint, power, Vector3.ZERO, 1.0, 1.0, 3.0)
@@ -267,12 +267,12 @@ static func bounce_sparks(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: floa
 	var speed: float = (14.0 if heavy(lk) else 9.5) * k * fx.unit
 	var chip_size: float = clampf((0.18 if heavy(lk) else 0.13) * k * _weight(fx, W.family_of(lk)), 0.10, 0.27) * fx.unit
 	var rim: Color = col
-	if faction == "deathless":
-		rim = LOOK.core("deathless")
+	if faction == "eclipse":
+		rim = LOOK.core("eclipse")
 	elif bio:
 		rim = LOOK.ichor("chorus")
 	elif glass:
-		rim = LOOK.core("ithar")
+		rim = LOOK.core("glasswrights")
 	elif response.get("hot_plate", false):
 		rim = Color(1.0, 0.58, 0.18)
 	var piece := {"faction": faction, "dstyle": {"rim": rim}, "surface_origin": true}
@@ -321,8 +321,8 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		fx.rng.state = st
 		return
 	var glow: Color = Color(1.0, 0.62, 0.26) if response.get("hot_plate", false) else Tg.fac.damage_glow
-	if lk == "nlance" and Tg.faction != "deathless":
-		glow = LOOK.core("deathless")
+	if lk == "nlance" and Tg.faction != "eclipse":
+		glow = LOOK.core("eclipse")
 	# Issue 3130: extend baked weapon layers to light/energy/prism/plasma/beam weapons sized by BOOK.size (R493).
 	# Metal hulls never emit baked line-thread sparks (use molten embers + 3D bouncing slag via #3064 instead).
 	if fx.quality != "low" and (light_covered(lk) or lk in ["plasma", "ion", "pulsar"]):
@@ -330,7 +330,7 @@ static func contact(fx, W, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		var glass: bool = SP.is_glass(Tg.faction) or lk in ["prism", "pulsar", "needle"]
 		var metal_hull: bool = W._metal_hit(Tg.faction)
 		var kind := "lw_impact_glints" if glass else ("lw_impact_embers" if metal_hull else ("lw_impact_threads_lance" if fam in ["energy", "lance"] else "lw_impact_threads_macro"))
-		var tint: Color = glow if Tg.faction == "deathless" else (col if lk in ["las", "prism", "plasma", "plasma_cannon", "ion", "pulsar", "needle"] else glow)
+		var tint: Color = glow if Tg.faction == "eclipse" else (col if lk in ["las", "prism", "plasma", "plasma_cannon", "ion", "pulsar", "needle"] else glow)
 		_draw(fx, kind, p + n * 0.12 * k, skip, T + 0.01, (0.95 if light_covered(lk) else 1.25) * k * wk,
 			0.34 if light_covered(lk) else 0.44, tint, 1.35 * calm, Vector3.ZERO, 1.0, 1.0, 4.0, Tg)
 	# 1. Stage 2 kinetic_impact already draws wpn_impact_kinetic_core on macro/gauss entry contact; skip duplicate "impact" alias.

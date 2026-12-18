@@ -161,7 +161,7 @@ func _run() -> void:
 	c.META = c.defaultMeta()
 	c.META["admirals"]["vex"] = true
 	c.set_teaching_tips(false)
-	c.newRun("vex", "voidsworn", {}, false)
+	c.newRun("vex", "sunward", {}, false)
 	if c.RUN == null:
 		fail("Could not start the seeded campaign.")
 		return

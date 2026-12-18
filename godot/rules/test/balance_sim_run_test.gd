@@ -25,7 +25,7 @@ class RunLog extends Logger:
 func _initialize() -> void:
 	for option in ["CAP", "BOTCMD", "BOTBRACE", "SIM_BUILD", "SEED"]:
 		OS.unset_environment(option)
-	OS.set_environment("PFACTION", "voidsworn")
+	OS.set_environment("PFACTION", "sunward")
 	OS.set_environment("AI", "standard")
 	OS.set_environment("PAIRSEED", str(PAIR_SEED))
 	OS.set_environment("SIM_ARM", "run_smoke")
@@ -42,7 +42,7 @@ func _initialize() -> void:
 	var boss_fights := 0
 	for i in range(log.records.size()):
 		var row: Dictionary = log.records[i]
-		if row.faction != "voidsworn" or row.difficulty != "standard" or row.arm != "run_smoke" \
+		if row.faction != "sunward" or row.difficulty != "standard" or row.arm != "run_smoke" \
 				or row.seed != PAIR_SEED + i + 1 or row.terminal_reason == "engine_error":
 			_fail("Unexpected campaign run record: " + str(row))
 			return

@@ -520,7 +520,7 @@ static func death_cloud(fx, D, s, p: Vector3, out_w: Vector3, inherited: Vector3
 	var organic: bool = s.faction == "chorus"
 	if organic:
 		return
-	var hot: bool = s.faction in ["voidsworn", "corsair"]
+	var hot: bool = s.faction in ["sunward", "hullbreakers"]
 	var paint := FRAGMENTS.fallback_paint(s.faction)
 	if glass:
 		# whole panes shear off too: three more of the big pooled plates (dressed as glass by dress_plate)
@@ -589,9 +589,9 @@ static func shed(fx, faction: String, p: Vector3, t: float, life: float, vel: Ve
 	FRAGMENTS.with_interior(finish, faction)
 	var paint: Color = finish.get("tint", FRAGMENTS.fallback_paint(faction))
 	var r := _rng(p + vel * 0.01, t)
-	var warm: bool = faction in ["voidsworn", "corsair"]
+	var warm: bool = faction in ["sunward", "hullbreakers"]
 	_emit(fx, r, p, t, life, vel, size / maxf(fx.unit, 0.001), heat if warm else 0.0, spin, drag,
-		paint, _profile(r, faction == "ithar", false), false, finish)
+		paint, _profile(r, faction == "glasswrights", false), false, finish)
 
 
 # One material per hull finish (colour, ORM and normal map) and faction, shared by all body plates of that hull. The UV
@@ -618,7 +618,7 @@ static func dress_plate(fx, mesh: MeshInstance3D, piece: Dictionary, rim: Color)
 	mesh.set_instance_shader_parameter("chart_u", Vector4(uv.x, uv.y, u.x, u.y))
 	mesh.set_instance_shader_parameter("chart_v", v)
 	mesh.set_instance_shader_parameter("skin_finish", Vector4(factors.x, factors.y, factors.z, float(skin.get("normal_scale", 0.0))))
-	mesh.set_instance_shader_parameter("glass", 1.0 if faction == "ithar" else 0.0)
+	mesh.set_instance_shader_parameter("glass", 1.0 if faction == "glasswrights" else 0.0)
 
 
 # The plate material for one hull finish: its own maps and micro-detail outside, the hull's own authored inside on the

@@ -5,8 +5,8 @@ const FX := preload("res://fx/fx.gd")
 const STATUS := preload("res://fx/fx_status_tick.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
-const FACTIONS := {"voidsworn": "assault", "hegemony": "precision", "corsair": "salvage",
-	"deathless": "phase", "ithar": "prism", "chorus": "umbilical"}
+const FACTIONS := {"sunward": "assault", "meridian": "precision", "hullbreakers": "salvage",
+	"eclipse": "phase", "glasswrights": "prism", "chorus": "umbilical"}
 
 var fails := 0
 var fx: FX
@@ -57,7 +57,7 @@ func _statuses() -> void:
 	for faction in FACTIONS:
 		_reset()
 		var ship = _ship("T", faction)
-		var sooty: bool = faction in ["voidsworn", "corsair"]
+		var sooty: bool = faction in ["sunward", "hullbreakers"]
 		fx.tick("T", "fire")
 		var flame := fx.get_node_or_null("fx_tick_flame") as MeshInstance3D
 		_check(flame != null, "%s: the fire tick takes a baked picture" % faction)
@@ -72,9 +72,9 @@ func _statuses() -> void:
 				"%s: fire takes its faction colour" % faction)
 			_check((float(m.get_shader_parameter("fac_smoke")) > 0.0) == sooty,
 				"%s: baked plume keeps only its allowed soot" % faction)
-			_check(float(m.get_shader_parameter("fac_prism")) == (1.0 if faction == "ithar" else 0.0),
+			_check(float(m.get_shader_parameter("fac_prism")) == (1.0 if faction == "glasswrights" else 0.0),
 				"%s: only the Glasswright plume has a prismatic edge" % faction)
-			if faction == "ithar":
+			if faction == "glasswrights":
 				var fragment := m.shader.code.get_slice("void fragment()", 1)
 				var legacy := fragment.get_slice("#ifndef ROUTE_BAKED", 1).get_slice("#endif", 0)
 				_check(not m.shader.code.contains("#define ROUTE_BAKED") and legacy.contains("if (fac_prism > 0.0)")
@@ -84,7 +84,7 @@ func _statuses() -> void:
 			"%s: the plume has faction-appropriate smoke, colour-locked embers and light" % faction)
 
 	_reset()
-	var ship = _ship("T", "deathless")
+	var ship = _ship("T", "eclipse")
 	ship.set_meta("acid_spots", [[Vector3(0, 2, 0), 0.0, Vector3.UP]])
 	var rings: int = fx.pools.rng.emitted
 	fx.tick("T", "acid")
@@ -108,15 +108,15 @@ func _statuses() -> void:
 			"tidal stream pulls from the well-facing plating toward the actual well")
 	fx.step(0.90)
 	_check(fx.event_paths.live.is_empty(), "the tidal stream clears on the effect clock")
-	for faction in ["ithar", "deathless", "hegemony"]:
+	for faction in ["glasswrights", "eclipse", "meridian"]:
 		_reset()
 		ship = _ship("T", faction)
 		fx.well = Vector3(60, -4, 30)
 		fx.tick("T", "tidal")
 		var sparks: int = fx.pools.stk.n_pending
-		_check(_rows("tidal_stream").size() == 3 and sparks == (0 if faction == "ithar" else 20),
+		_check(_rows("tidal_stream").size() == 3 and sparks == (0 if faction == "glasswrights" else 20),
 			"M2: %s keeps its tidal streams without adding forbidden metal sparks" % faction)
-		if faction == "deathless":
+		if faction == "eclipse":
 			var pool: POOLS.Pool = fx.pools.stk
 			var colour: Color = ship.fac.damage_glow
 			var tint := Vector3(colour.r, colour.g, colour.b)
@@ -128,8 +128,8 @@ func _statuses() -> void:
 
 
 func _storm() -> void:
-	for spec in [["hegemony", 30.0, 60.0], ["hegemony", null, null], ["hegemony", 0.0, 60.0],
-		["deathless", 0.0, 0.0], ["chorus", 0.0, 0.0]]:
+	for spec in [["meridian", 30.0, 60.0], ["meridian", null, null], ["meridian", 0.0, 60.0],
+		["eclipse", 0.0, 0.0], ["chorus", 0.0, 0.0]]:
 		var unsynced: bool = spec[1] == null
 		var live_shield: bool = unsynced or float(spec[1]) > 0.0
 		_reset(not live_shield)
@@ -165,20 +165,20 @@ func _boarding() -> void:
 	for faction in FACTIONS:
 		_reset()
 		var attacker = _ship("A", faction, Vector3(-8, 0, 20))
-		var target = _ship("T", "hegemony")
-		var pace := 0.55 if faction == "corsair" else 1.0
+		var target = _ship("T", "meridian")
+		var pace := 0.55 if faction == "hullbreakers" else 1.0
 		var hold := fx.board_hold_ms() / 1000.0 * pace
 		fx.board("A", "T", "", pace)
 		var look: String = FACTIONS[faction]
 		var ways := _rows("board_" + look)
 		var cuts := _rows("board_cutter")
-		_check(ways.size() == (2 if faction in ["deathless", "chorus"] else 3) and cuts.size() == 1,
+		_check(ways.size() == (2 if faction in ["eclipse", "chorus"] else 3) and cuts.size() == 1,
 			"%s boards with its own crossing and local cutter" % faction)
 		if ways.is_empty() or cuts.is_empty():
 			continue
 		var row := ways[0]
 		var mat := row.node.material_override as ShaderMaterial
-		if faction == "voidsworn":
+		if faction == "sunward":
 			var shader := mat.shader.code
 			_check(shader.contains("global uniform float fx_gain;") and shader.contains("global uniform float fx_px;")
 				and shader.get_slice("void vertex()", 1).contains("floor_r = px_world(pixels, -centre.z, PROJECTION_MATRIX)")
@@ -186,16 +186,16 @@ func _boarding() -> void:
 				"H2: the live conduit uses shared FX gain and the shared pixel floor")
 			_check(fx.spr_kinds.has(7), "H4: boarding still vents grey smoke from a metal hull")
 		var tint: Color = mat.get_shader_parameter("tint")
-		var pods: bool = faction in ["voidsworn", "hegemony", "corsair"]
+		var pods: bool = faction in ["sunward", "meridian", "hullbreakers"]
 		_check(is_instance_valid(row.pod) == pods, "%s has the right boarding carrier" % faction)
 		_check(row.start == 0.0 and row.end == hold and cuts[0].start > row.start,
 			"the cutter starts after launch and the crossing ends on the paced hold")
 		_check((cuts[0].node.material_override as ShaderMaterial).get_shader_parameter("tint") == target.fac.damage_glow,
 			"the boarding crossing keeps its recipe while the Directorate cutter contact stays cool")
-		if faction == "deathless":
+		if faction == "eclipse":
 			_check(tint.b > tint.r and tint.r > tint.g and fx.pools.stk.emitted == 0,
 				"Eclipse boarding uses violet without warm target sparks")
-		if faction == "ithar":
+		if faction == "glasswrights":
 			_check(tint.b > 0.9 and tint.r > 0.9 and float(mat.get_shader_parameter("pattern")) == 2.0,
 				"Glasswright phase lock keeps a pale core and a prismatic sleeve")
 		if faction == "chorus":
@@ -214,10 +214,10 @@ func _boarding() -> void:
 		_check(_rows("board_" + look).is_empty(), "the crossing is gone once the battle can resume")
 		fx.release()
 		_check(fx.event_paths.live.is_empty(), "release clears all outstanding event paths")
-	for faction in ["voidsworn", "ithar", "chorus"]:
+	for faction in ["sunward", "glasswrights", "chorus"]:
 		_reset()
 		_ship("A", faction, Vector3(-8, 0, 20))
-		_ship("T", "ithar")
+		_ship("T", "glasswrights")
 		fx.board("A", "T")
 		_check(_rows("board_cutter").size() == 1 and not fx.spr_kinds.has(7),
 			"H4: the %s party cuts a Glasswright hull without grey vent smoke" % faction)

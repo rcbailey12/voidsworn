@@ -16,10 +16,12 @@ extends RefCounted
 #   accent                     a second effect colour; when set, a corona round each engine core (four factions set one)
 #   shield_edge                an edge colour or "rainbow" for the shield bubble's rim (none in use yet)
 #   rift_shape                 contour family for the shared warp, pulse and launch kit
-# Ids never change; display names live in the story tables, not here.
+# R590: the file keeps the old faction ids (stems): Blender kits, bakes and the look bench read and hash it. Callers pass game
+# ids (or stems); of() and has() look them up through FactionIds.stem(). Display names live in the story tables, not here.
 
+const FactionIds = preload("res://rules/faction_ids.gd")
 const PATH := "res://fx/faction_looks.json"
-const FALLBACK := "voidsworn"
+const FALLBACK := "voidsworn"   # a stem, like every key in the file
 
 static var _cache: Dictionary = {}
 static var _warned_factions := {}
@@ -70,7 +72,7 @@ static func table() -> Dictionary:
 
 static func of(faction: String) -> Dictionary:
 	var t := table()
-	var id := faction.to_lower()
+	var id := FactionIds.stem(faction.to_lower())
 	if t.has(id):
 		return t[id]
 	var warn := false
@@ -94,7 +96,7 @@ static func reload() -> void:
 # Issue 1205 (R333): the one source for faction effect colours outside fx/. hull_table's old FAC3D table (windows,
 # engines, bolts, beams, shields) is gone; battle fallbacks, ShipView's guessed engine glows and the test benches read here.
 static func has(faction: String) -> bool:
-	return table().has(faction.to_lower())
+	return table().has(FactionIds.stem(faction.to_lower()))
 
 
 static func _pick(faction: String, key: String, alt: String) -> Color:

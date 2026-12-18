@@ -46,7 +46,7 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0})
-	for faction in ["hegemony", "voidsworn", "corsair", "chorus", "ithar", "deathless"]:
+	for faction in ["meridian", "sunward", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
 		var s = _ship(faction, faction, 0.8)
 		var patch = BREACH.surface(Vector3(0, 2.5, 0), Vector3.UP, 1.5, 66, BREACH.S_PATCH)
 		var supported := BREACH.Part.new()
@@ -71,7 +71,7 @@ func _run() -> void:
 		for e in s._damage_emitters:
 			if e.kind == "fire":
 				check((e.source - s._anchor(e.sec, "a").p).dot(s._anchor(e.sec, "a").n) < 0.0, "stage 4 source seated inside")
-			if faction == "ithar": check(e.mat.get_shader_parameter("core_power") == 0.0, "crystal hulls never use flame")
+			if faction == "glasswrights": check(e.mat.get_shader_parameter("core_power") == 0.0, "crystal hulls never use flame")
 		s.add_mark(fx, "torp", 4, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN)
 		flush(s)
 		var builds_before: int = s.mark_ms.size()
@@ -97,7 +97,7 @@ func _run() -> void:
 		fx.remove_ship(faction)
 		s.root.queue_free()
 	for weight in [1, 2, 3, 4]:
-		var s = _ship("cap%d" % weight, "hegemony", [0.0, 0.55, 0.8, 1.0, 1.3][weight])
+		var s = _ship("cap%d" % weight, "meridian", [0.0, 0.55, 0.8, 1.0, 1.3][weight])
 		# Issue 359: pinned to the shipped caps in fx_ship.gd damage_caps (fire, smoke plus vent per ship). The R80 research
 		# synthesis asked for 1, 2 and 3 fires; the code ships 4, 8 and 12. The Board rules which is right (see the PR).
 		var caps := Vector2i(4, 8) if weight <= 1 else (Vector2i(8, 12) if weight == 2 else Vector2i(12, 16))
@@ -114,7 +114,7 @@ func _run() -> void:
 			s.sync(fx, {"hp": 100, "maxHp": 100, "burning": false})
 			flush(s)
 			fx.step(0.81)
-	var wing = _ship("wing", "hegemony", 0.2, true)
+	var wing = _ship("wing", "meridian", 0.2, true)
 	wing.sync(fx, {"hp": 49, "maxHp": 100})
 	fx.step(0.2)
 	check(wing.stage == [0, 0, 0] and wing._orig.is_empty(), "squadrons retain clean surfaces")

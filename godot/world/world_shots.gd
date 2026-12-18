@@ -28,21 +28,22 @@ const BattleScene := preload("res://scenes/battle/battle.tscn")
 const API := preload("res://rules/battle_api.gd")
 const PG := preload("res://render/placeholder_guard.gd")
 const BL := preload("res://world/board_look.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: --fac takes a game id or an old id
 
 # name, enemy faction, map, shape, biome {rock, planet, station}, seed
 const CASES := [
-	["frontier_belt", "corsair", "belt", "open", {"rock": "stone", "planet": 0, "station": "rig"}, 4101],
-	["frontier_station", "hegemony", "station", "open", {"rock": "iron", "planet": 4, "station": "rig"}, 4102],
-	["nebula_storm", "ithar", "storm", "open", {"rock": "ice", "planet": 7, "station": "ring"}, 4103],
+	["frontier_belt", "hullbreakers", "belt", "open", {"rock": "stone", "planet": 0, "station": "rig"}, 4101],
+	["frontier_station", "meridian", "station", "open", {"rock": "iron", "planet": 4, "station": "rig"}, 4102],
+	["nebula_storm", "glasswrights", "storm", "open", {"rock": "ice", "planet": 7, "station": "ring"}, 4103],
 	["nebula_crystal_belt", "chorus", "belt", "open", {"rock": "crystal", "planet": 2, "station": "spire"}, 4104],
-	["world_planet", "hegemony", "planet", "open", {"rock": "stone", "planet": 3, "station": "ring"}, 4105],
-	["world_belt_ice", "voidsworn", "belt", "open", {"rock": "ice", "planet": 1, "station": "ring"}, 4106],
-	["boneyard_graveyard", "deathless", "graveyard", "dense", {"rock": "carbon", "planet": 5, "station": "spire"}, 4107],
-	["deep_storm", "deathless", "storm", "open", {"rock": "carbon", "planet": 6, "station": "spire"}, 4108],
-	["open_iron", "corsair", "open", "open", {"rock": "iron", "planet": 0, "station": "rig"}, 4109],
-	["deadstar", "ithar", "storm", "deadstar", {"rock": "ice", "planet": 7, "station": "ring"}, 4110],
+	["world_planet", "meridian", "planet", "open", {"rock": "stone", "planet": 3, "station": "ring"}, 4105],
+	["world_belt_ice", "sunward", "belt", "open", {"rock": "ice", "planet": 1, "station": "ring"}, 4106],
+	["boneyard_graveyard", "eclipse", "graveyard", "dense", {"rock": "carbon", "planet": 5, "station": "spire"}, 4107],
+	["deep_storm", "eclipse", "storm", "open", {"rock": "carbon", "planet": 6, "station": "spire"}, 4108],
+	["open_iron", "hullbreakers", "open", "open", {"rock": "iron", "planet": 0, "station": "rig"}, 4109],
+	["deadstar", "glasswrights", "storm", "deadstar", {"rock": "ice", "planet": 7, "station": "ring"}, 4110],
 	# the brief's frame-rate bar: 20 ships (ten a side) on a belt map, the heaviest rock count; its bench is the 1% low
-	["bench20_belt", "hegemony", "belt", "open", {"rock": "stone", "planet": 0, "station": "rig"}, 4120,
+	["bench20_belt", "meridian", "belt", "open", {"rock": "stone", "planet": 0, "station": "rig"}, 4120,
 		{"sector": 3, "fleet": ["penitent", "penitent", "harrow", "harrow", "harrow", "warden", "warden", "warden", "warden", "warden"],
 		"enemies": ["h_boss", "h_interdictor", "h_interdictor", "h_interdictor", "h_picket", "h_picket", "h_picket", "h_picket", "h_picket", "h_picket"]}],
 ]
@@ -110,7 +111,7 @@ func _case(c: Array) -> void:
 		"obj": "rout", "shape": c[3], "map": c[2], "dep": "line", "kind": "battle"}
 	# Issue 232 riders: a warm faction sky for the E17/NB5 weight sheet without editing the case table.
 	if args.has("fac"):
-		sc["fac"] = str(args["fac"])
+		sc["fac"] = FactionIds.canon(str(args["fac"]).strip_edges().to_lower())
 	if c.size() > 6:
 		for k in c[6]:
 			sc[k] = c[6][k]

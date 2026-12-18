@@ -85,7 +85,7 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
 	fx.defer_initial_cuts = true
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	var s = fx.ship("a16")
 	# Artoo on PR 1596: the reach moved onto the cut's worker, so time the cut's start-to-ready too (wall clock, from the
 	# submit to the pieces handed over, frames included) and the worker's hull-and-reach step inside it
@@ -190,7 +190,7 @@ func _run() -> void:
 	check(worst_gap <= 0.001, "the worker reach matches the face read (worst gap %.4f%%)" % (worst_gap * 100.0))
 	# _tell's material copies, on a fresh copy of the ship's meshes
 	var ship2 := _load_ship(world)
-	fx.add_ship("b16", ship2, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("b16", ship2, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	var s2 = fx.ship("b16")
 	var base: ShaderMaterial = fx.dstate["tear_mat"] if fx.dstate.has("tear_mat") else ShaderMaterial.new()
 	var t1 := Time.get_ticks_usec()

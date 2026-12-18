@@ -117,10 +117,10 @@ func _run() -> void:
 		and not b.hull.box.has_point(in_hull * (whiff["p"] as Vector3)),
 		"a point-blank miss still exits past a supporting hull face")
 	_check(a.hull.calls == 0 and b.hull.calls == 0, "routine salvo, miss and attributed PD need zero triangle rays")
-	a.faction = "ithar"
+	a.faction = "glasswrights"
 	fx.volley(a.id, "battery", b.id, {"weapon_id": "turret", "shots": [true], "hits": [hit]})
 	_check(b.hull.calls == 0, "the light needle turret is not a hero ray")
-	a.faction = "voidsworn"
+	a.faction = "sunward"
 	_shields(b, Vector3.RIGHT)
 	var ring = _ship("ring", Vector3(60, 0, 0), true, true)
 	_shields(ring, Vector3.UP)
@@ -196,7 +196,7 @@ func _ring_hull(ship) -> void:
 
 
 func _guided(a, b) -> void:
-	a.faction = "corsair"
+	a.faction = "hullbreakers"
 	# Deliberately stage one distant tube and one near tube. Without the
 	# arrival clamp the second shot overtakes the shot breaking the shield.
 	a.hull.test_muzzles = [
@@ -248,7 +248,7 @@ func _hero_flash(weapon: String) -> void:
 	effects.manual = true
 	world.add_child(effects)
 	effects.setup({"quality": "low"})
-	var faction := "ithar" if weapon == "startorp" else "corsair"
+	var faction := "glasswrights" if weapon == "startorp" else "hullbreakers"
 	var result := effects.volley_at(Vector3(-34, 0, 0), "torp", Vector3.ZERO,
 		{"faction": faction, "weapon_id": weapon, "shots": [true]})
 	var at := float(result["impacts"][0])
@@ -287,9 +287,9 @@ func _hero_flash(weapon: String) -> void:
 	if flash != null and body != null:
 		var fm := flash.material_override as ShaderMaterial
 		var bm := body.material_override as ShaderMaterial
-		var px: float = float(WEAP.LADDER_PX["torp"]) * (0.65 if faction == "corsair" else 1.0)
+		var px: float = float(WEAP.LADDER_PX["torp"]) * (0.65 if faction == "hullbreakers" else 1.0)
 		_check(is_equal_approx(float(fm.get_shader_parameter("min_pixels")), px)
-			and is_equal_approx(float(bm.get_shader_parameter("min_pixels")), px * (0.72 if faction == "ithar" else 0.86))
+			and is_equal_approx(float(bm.get_shader_parameter("min_pixels")), px * (0.72 if faction == "glasswrights" else 0.86))
 			and is_equal_approx(float(fm.get_shader_parameter("soft_flash")), 0.0 if hero else 1.0)
 			and is_equal_approx(float(bm.get_shader_parameter("intensity")), 3.8 if hero else 1.0),
 			"%s keeps its staged flash and body dimensions and the booked brightness" % weapon)
@@ -297,8 +297,8 @@ func _hero_flash(weapon: String) -> void:
 
 
 func _projectiles() -> void:
-	var a := WEAP._projectile_body(fx, "star", 1.0, Color.RED, "ithar")
-	var b := WEAP._projectile_body(fx, "star", 1.0, Color.BLUE, "ithar")
+	var a := WEAP._projectile_body(fx, "star", 1.0, Color.RED, "glasswrights")
+	var b := WEAP._projectile_body(fx, "star", 1.0, Color.BLUE, "glasswrights")
 	_check(a != b and a.get_meta("motor") != b.get_meta("motor"), "simultaneous projectiles have independent bodies and materials")
 	a.rotate_y(0.8)
 	a.position = Vector3.ONE
@@ -310,8 +310,8 @@ func _projectiles() -> void:
 	WEAP.recycle_projectile(fx, a)
 	_check(not a.visible and not first.has("mesh"), "retired shot hides and relinquishes its body")
 	fx.now = 0.1
-	var c := WEAP._projectile_body(fx, "star", 2.0, Color.GREEN, "ithar")
-	var d := WEAP._projectile_body(fx, "star", 1.0, Color.WHITE, "ithar")
+	var c := WEAP._projectile_body(fx, "star", 2.0, Color.GREEN, "glasswrights")
+	var d := WEAP._projectile_body(fx, "star", 1.0, Color.WHITE, "glasswrights")
 	_check(d != c, "recycling twice cannot lend one body to two shots")
 	var motor: ShaderMaterial = c.get_meta("motor")
 	_check(a == c and not c.visible and c.position == Vector3.ZERO and c.rotation.is_zero_approx()
@@ -459,7 +459,7 @@ func _fixture_ship(effects: FX, id: String, at: Vector3, mesh: ArrayMesh, ring: 
 	var task: int = prepared["geometry"]["tid"]
 	while task >= 0 and not WorkerThreadPool.is_task_completed(task):
 		await process_frame
-	effects.add_ship(id, view, {"faction": "deathless" if ring else "corsair", "cls": "Cruiser" if ring else "Battle-barge",
+	effects.add_ship(id, view, {"faction": "eclipse" if ring else "hullbreakers", "cls": "Cruiser" if ring else "Battle-barge",
 		"size": 1.1, "shielded": false, "cut_on_arrival": not ring, "hull_analysis": prepared})
 	return effects.ship(id)
 

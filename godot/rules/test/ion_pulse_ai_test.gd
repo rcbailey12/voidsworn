@@ -20,7 +20,7 @@ func _init() -> void:
 	for c in doc.cases:
 		var fleet := []
 		for t in c.targets: fleet.append(t.tpl)
-		api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "voidsworn", "fleet": fleet, "fac": "hegemony", "enemies": ["h_interdictor"],
+		api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "sunward", "fleet": fleet, "fac": "meridian", "enemies": ["h_interdictor"],
 			"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
 		R.B["terrain"] = {}
 		var cordon = null; var ps := []

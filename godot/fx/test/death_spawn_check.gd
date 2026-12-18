@@ -45,7 +45,7 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"camera": cam, "quality": "max", "shake": 0.0})
 	fx.check_radius = true
-	var ship: Node3D = _ship("T", "deathless", "Cruiser")
+	var ship: Node3D = _ship("T", "eclipse", "Cruiser")
 	if PG.stop_if_any():
 		return
 	# Let the staggered cut precompute finish before the death, as a battle does.

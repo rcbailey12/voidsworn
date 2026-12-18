@@ -93,7 +93,7 @@ func _warm() -> void:
 			_check(cut > 0, "F5: every munition kit is named <faction>_<look>.glb (%s)" % f)
 			if cut <= 0:
 				continue
-			roster[base.substr(0, cut)] = true
+			roster[WEAP.FactionIds.canon(base.substr(0, cut))] = true   # R590: ships carry game ids; files keep stems
 			expected.append(base)
 	var listed := WEAP.munition_kits()
 	var listed_n := 0

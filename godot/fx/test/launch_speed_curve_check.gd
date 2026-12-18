@@ -60,7 +60,7 @@ func _check_mode(mode: String) -> void:
 		var rhythm := RandomNumberGenerator.new()
 		rhythm.seed = 3112
 		fx.dstate["proj"] = []
-		FXW._launch(fx, lk, from, c[1], to, tf, ti, Color.WHITE, {"engine": Color(1.0, 0.6, 0.3)}, 1.0, 0, false, null, rhythm, 1.0, "hegemony")
+		FXW._launch(fx, lk, from, c[1], to, tf, ti, Color.WHITE, {"engine": Color(1.0, 0.6, 0.3)}, 1.0, 0, false, null, rhythm, 1.0, "meridian")
 		var rounds: Array = (fx.dstate["proj"] as Array).duplicate()
 		check(not rounds.is_empty(), "%s %s: nothing launched" % [lk, c[4]])
 		var tracks := []

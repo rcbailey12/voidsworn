@@ -33,9 +33,9 @@ const IDLE := preload("res://fx/fx_idle.gd")
 const WORLD_SCRIPT := preload("res://world/world.gd")
 
 const VALID_GROUPS := ["shield", "vent", "terrain", "idle"]
-const SHIELD_FACS := ["voidsworn", "hegemony", "corsair", "ithar"]
-const VENT_FACS := ["voidsworn", "hegemony", "corsair", "ithar", "deathless"]
-const ALL_FACS := ["hegemony", "voidsworn", "corsair", "ithar", "deathless", "chorus"]
+const SHIELD_FACS := ["sunward", "meridian", "hullbreakers", "glasswrights"]
+const VENT_FACS := ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse"]
+const ALL_FACS := ["meridian", "sunward", "hullbreakers", "glasswrights", "eclipse", "chorus"]
 const CAMS := [170, 26]
 const HEX_S := 10.0
 const HEX_W := 17.320508
@@ -363,7 +363,7 @@ func _capture_terrain(dir: String) -> void:
 		wld.set_meta("probe_temp", true)
 		world.add_child(wld)
 		wld.build({"map": {"deadstar": {"q": 0, "r": 0}}, "terrain": {}, "units": [], "round": 1},
-			{"biome": {"rock": "stone"}, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": "max", "seed": 2048})
+			{"biome": {"rock": "stone"}, "fac": "sunward", "hex_world": _hex, "camera": cam, "environment": env, "quality": "max", "seed": 2048})
 		_aim(Vector3(16.0 if r == 26 else 0.0, 6.0 if r == 26 else 0.0, 0.0), r)
 		await _step_to(0.6)
 		var code := "TERR_INFALL_c%d" % r
@@ -409,7 +409,7 @@ func _capture_terrain(dir: String) -> void:
 		world.add_child(wld)
 		var terr := {"0,0": "debris", "1,0": "debris", "-1,0": "debris", "0,1": "debris", "0,-1": "debris"}
 		wld.build({"map": {"kind": "graveyard"}, "terrain": terr, "units": [], "round": 1},
-			{"biome": {"rock": "stone"}, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env, "quality": "max", "seed": 2048})
+			{"biome": {"rock": "stone"}, "fac": "sunward", "hex_world": _hex, "camera": cam, "environment": env, "quality": "max", "seed": 2048})
 		_aim(Vector3.ZERO, r)
 		await _step_to(0.5)
 		var code := "TERR_DUST_c%d" % r

@@ -63,7 +63,7 @@ func _ready() -> void:
 				L = HT.station_length(HT.STATION_BIG_HEXES)
 			var sv = ShipView.new()
 			rn.add_child(sv)
-			var f2: String = fac if FLOOK.has(fac) else "hegemony"
+			var f2: String = fac if FLOOK.has(fac) else "meridian"
 			sv.setup({"id": e[0], "fac": f2, "cls": cls, "facing": 0, "code": e[0], "L": L}, Vector3(x + L * 0.5, 0, 0), true)
 			sv.set_process(false)
 			var lbl := Label3D.new()

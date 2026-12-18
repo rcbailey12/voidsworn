@@ -408,7 +408,7 @@ func run() -> void:
 		"each unpicked tile's hover names what it changes; the pick's has no diff")
 	# the beat: plays once, then holds still
 	prefs.settings.reduce_motion = false
-	C.act("pickFaction", "deathless"); await frames(2)
+	C.act("pickFaction", "eclipse"); await frames(2)
 	var d = ui.page_box.find_child("DeskDiagram", true, false)
 	var mid: float = d.beat
 	check(d.is_processing() and mid < 1.0, "motion on: the beat plays (at %.2f)" % mid)
@@ -425,7 +425,7 @@ func run() -> void:
 	var vp0 := root.find_children("*", "SubViewport", true, false).size()   # the UI's own (not the desk's) stay as they are
 	var orphans0 := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	ui.desk_podium_live = true
-	C.act("pickFaction", "hegemony"); await frames(4)
+	C.act("pickFaction", "meridian"); await frames(4)
 	var cell: Control = ui.page_box.find_child("FlagshipPreview", true, false)
 	var pod: Control = cell.find_child("DeskPodium", true, false) if cell != null else null
 	var fleet: Control = ui.page_box.find_child("StartingFleet", true, false)
@@ -444,7 +444,7 @@ func run() -> void:
 		"the thumbnail's Hollow Sun is calmed to %.1f, core black (%d stars, loud: %s)" % [ui.DESK_SUN_K, stars.size(), str(loud_sun)])
 	ui._dirty = true; await frames(4)
 	check(is_instance_valid(pod) and ui.page_box.find_child("DeskPodium", true, false) == pod, "a redraw with the same flagship keeps the same podium")
-	C.act("pickFaction", "corsair"); await frames(6)
+	C.act("pickFaction", "hullbreakers"); await frames(6)
 	check(not is_instance_valid(pod) and root.find_children("*", "SubViewport", true, false).size() == vp0 + 1, "a new flagship frees the old podium")
 	pod = ui.page_box.find_child("DeskPodium", true, false)
 	var back: Array = C.page["acts"].filter(func(x): return x[0] == "title")

@@ -109,7 +109,7 @@ func _check_paint_prime_pacing() -> void:
 	var rooms := MeshInstance3D.new()
 	rooms.mesh = _box_mesh([{"name": "room", "mat": room}])
 	var sv := SHIP_VIEW.new()
-	sv.fac = "ithar"
+	sv.fac = "glasswrights"
 	for mi in [skin, turret, rooms]:
 		sv.add_child(mi)
 		sv.meshes.append(mi)
@@ -246,7 +246,7 @@ func _check_two_hex_sliced(mesh: ArrayMesh) -> void:
 	var sv := SHIP_VIEW.new()
 	sv.pre_inst = kit  # Use the same handoff as the battle's worker-made kit.
 	var stern := Vector3(14.0, 0.0, 32.0)
-	var unit := {"id": "sliced_two_hex", "code": "sliced_two_hex", "fac": "corsair",
+	var unit := {"id": "sliced_two_hex", "code": "sliced_two_hex", "fac": "hullbreakers",
 		"cls": "Battle-barge", "two_hex": true, "facing": 1}
 	sv.setup_begin(unit, stern, true, true)
 	SHIP_VIEW._manifest = original_manifest
@@ -389,10 +389,10 @@ func _run() -> void:
 	# 1. LOOK.hull sets disable_fog = true up front so NebulaHulls never mutates warmed materials.
 	var src_pearl := StandardMaterial3D.new()
 	src_pearl.resource_name = "I15_11_hull"
-	var look_pearl := LOOK.hull(src_pearl, "ithar", true) as BaseMaterial3D
+	var look_pearl := LOOK.hull(src_pearl, "glasswrights", true) as BaseMaterial3D
 	_check(look_pearl != null and look_pearl.disable_fog, "LOOK.hull sets disable_fog = true for ithar")
 	var src_eclipse := StandardMaterial3D.new()
-	var look_eclipse := LOOK.hull(src_eclipse, "deathless", true) as BaseMaterial3D
+	var look_eclipse := LOOK.hull(src_eclipse, "eclipse", true) as BaseMaterial3D
 	_check(look_eclipse != null and look_eclipse.disable_fog, "LOOK.hull sets disable_fog = true for deathless")
 	var fitted := LOOK.fitted(look_pearl, 2.0) as BaseMaterial3D
 	_check(fitted != null and fitted.disable_fog, "LOOK.fitted preserves disable_fog = true")
@@ -501,7 +501,7 @@ func _run() -> void:
 
 	# 2b3. RCS cone-jet mesh/material can be warmed by StageIn._triangle before first ship attach,
 	# and later faction puffs create zero new shaders.
-	var rcs_warm := SHIP_VIEW.build_rcs_jet("voidsworn", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
+	var rcs_warm := SHIP_VIEW.build_rcs_jet("sunward", Vector3.RIGHT, 1.0, 0.2, 0.5, 0.01, 0.5)
 	var rcs_am := rcs_warm.mesh as ArrayMesh
 	var rcs_fmt := rcs_am.surface_get_format(0) if rcs_am != null and rcs_am.get_surface_count() > 0 else 0
 	var rcs_tri := STAGE_IN._triangle(rcs_fmt, 0)
@@ -512,7 +512,7 @@ func _run() -> void:
 	var rcs_watch_was := SKEEP.watch
 	SKEEP.watch = true
 	SKEEP.made.clear()
-	var rcs_live := SHIP_VIEW.build_rcs_jet("deathless", Vector3.LEFT, 2.0, 0.3, 0.9, 0.7, 0.3)
+	var rcs_live := SHIP_VIEW.build_rcs_jet("eclipse", Vector3.LEFT, 2.0, 0.3, 0.9, 0.7, 0.3)
 	var rcs_shaders := SKEEP.made.duplicate()
 	SKEEP.made.clear()
 	SKEEP.watch = rcs_watch_was
@@ -524,7 +524,7 @@ func _run() -> void:
 	# 2c. Capital with preferred height 0 warms real drop-line/dot shaders before attach,
 	# drops temporary nodes so an unlifted capital stays drop == null, and creates zero new
 	# shaders when clearance lifts the capital after attach.
-	var cap_u := {"id": "cap_2466", "cls": "Battleship", "fac": "ithar"}
+	var cap_u := {"id": "cap_2466", "cls": "Battleship", "fac": "glasswrights"}
 	_check(is_zero_approx(ALT_BAND.height(cap_u)), "capital preferred altitude is 0 (below DROP_MIN)")
 	var drop_sv := SHIP_VIEW.new()
 	drop_sv.process_mode = Node.PROCESS_MODE_DISABLED
@@ -618,7 +618,7 @@ func _run() -> void:
 	var m_c := StandardMaterial3D.new()
 	m_c.ao_enabled = true
 	var sv := SHIP_VIEW.new()
-	sv.fac = "ithar"
+	sv.fac = "glasswrights"
 	var mi := MeshInstance3D.new()
 	mi.mesh = _box_mesh([
 		{"name": "s0", "mat": m_a1},
@@ -787,7 +787,7 @@ func _run() -> void:
 
 	var glide_sv := GlideProbe.new()
 	glide_sv.process_mode = Node.PROCESS_MODE_DISABLED
-	glide_sv.fac = "ithar"
+	glide_sv.fac = "glasswrights"
 	glide_sv.L = 22.0
 	glide_sv.half_w = 5.0
 	glide_sv.half_h = 3.0
@@ -826,7 +826,7 @@ func _run() -> void:
 	# and on a ram approach with a non-target blocker straddling the impact leg (Artoo comment 7347461706).
 	var big_sv := SHIP_VIEW.new()
 	big_sv.process_mode = Node.PROCESS_MODE_DISABLED
-	big_sv.fac = "voidsworn"
+	big_sv.fac = "sunward"
 	big_sv.L = 34.0
 	big_sv.half_w = 7.0
 	big_sv.half_h = 4.0
@@ -922,7 +922,7 @@ func _run() -> void:
 	# 5. HullDebris.gather_sliced matches HullDebris.gather and yields at checkpoint.
 	var ship_a := SHIP_VIEW.new()
 	ship_a.process_mode = Node.PROCESS_MODE_DISABLED
-	ship_a.fac = "ithar"
+	ship_a.fac = "glasswrights"
 	var mesh_a := MeshInstance3D.new()
 	mesh_a.mesh = _box_mesh([{"name": "a0", "mat": ext_mat}, {"name": "a1", "mat": ext_mat}])
 	ship_a.add_child(mesh_a)
@@ -987,7 +987,7 @@ func _run() -> void:
 		"trace_written": true,
 		"station": true,
 		"outlier": true,
-		"enemy_fac": "deathless",
+		"enemy_fac": "eclipse",
 		"warm_rows": 14,
 		"outlier_rows": 9,
 		"ship_warm_frames": 14,

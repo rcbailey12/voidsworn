@@ -77,7 +77,7 @@ func _campaign(sector := 1):
 	assert(c.load_tables() == "")
 	c.rng.rnd_seed(1091)
 	c.fixed_clock = true
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	if sector > 1:
 		c.RUN["sector"] = sector
 		c.RUN["map"] = c.genSector(sector)
@@ -172,7 +172,7 @@ func _breakthrough() -> void:
 	story.career = career
 	story.attach(c, false)
 	var api = _external(c)
-	c.battleScreen({"kind": "battle", "obj": "break", "fac": "hegemony", "col": 1, "seed": 1091, "map": "belt", "shape": "open", "node": id})
+	c.battleScreen({"kind": "battle", "obj": "break", "fac": "meridian", "col": 1, "seed": 1091, "map": "belt", "shape": "open", "node": id})
 	var r = api.R
 	var ships: Array = r.caps("player")
 	var escaped = ships[0]
@@ -274,7 +274,7 @@ func _prize_reload() -> void:
 	c.RUN["curNode"] = id
 	c.RUN["pos"] = id
 	var api = _external(c)
-	c.battleScreen({"kind": "elite", "obj": "rout", "fac": "hegemony", "col": 1, "node": id,
+	c.battleScreen({"kind": "elite", "obj": "rout", "fac": "meridian", "col": 1, "node": id,
 		"seed": 1091, "map": "belt", "shape": "open", "enemies": [{"tpl": "h_picket"}, {"tpl": "h_picket"}]})
 	var r = api.R
 	var foes: Array = r.caps("enemy")

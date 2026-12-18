@@ -15,6 +15,7 @@ const BATTLE_SCENE := "res://scenes/battle/battle.tscn"
 const BATTLE_SCRIPT := "res://scenes/battle/battle.gd"
 const HOST_SCRIPT := "res://main/campaign_host.gd"
 const Sfx := preload("res://audio/sfx.gd")   # light: its sound prefetch at launch
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the ship manifest keeps the old stems
 const Title := preload("res://main/title.gd")
 const OrdersKit := preload("res://ui/theme/orders_kit.gd")
 const CAMPAIGN_SCRIPT := "res://campaign/campaign.gd"
@@ -845,12 +846,13 @@ static func showcase_factions() -> Array:
 		for id in m["ships"]:
 			var e = m["ships"][id]
 			var f := str(e.get("faction", "")) if e is Dictionary else ""
-			if f != "" and f != "voidsworn" and not out.has(f):
+			if f != "" and FactionIds.canon(f) != "sunward" and not out.has(f):
 				out.append(f)
 		if not out.is_empty():
 			break
 	out.sort()
-	return out if not out.is_empty() else ["hegemony", "corsair"]
+	# R590: the manifest names factions by their old stems (sorted and filtered as stems above); the battle takes game ids
+	return out.map(func(f): return FactionIds.canon(f)) if not out.is_empty() else ["meridian", "hullbreakers"]
 
 
 static func next_showcase_fac() -> String:

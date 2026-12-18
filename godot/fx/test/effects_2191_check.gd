@@ -58,7 +58,7 @@ func _run() -> void:
 func _bench_child() -> void:
 	var dir := OS.get_user_data_dir().path_join("effects_2191_%d" % Time.get_ticks_usec())
 	DirAccess.make_dir_recursive_absolute(dir)
-	var row := {"group": "2191", "att": ["voidsworn", "Cruiser"], "tgt": ["deathless", "Cruiser"], "focus": "target",
+	var row := {"group": "2191", "att": ["sunward", "Cruiser"], "tgt": ["eclipse", "Cruiser"], "focus": "target",
 		"do": "volley", "kind": "battery", "weapon": "hbattery", "on": "hull", "key": 0}
 	var clip := row.duplicate(true)
 	clip.merge({"id": "headless_clip", "label": "clip row", "clip": true, "windows": [["impact", -0.05, 6]],

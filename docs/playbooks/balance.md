@@ -4,7 +4,8 @@ The headless Godot balance simulator measures single battles, reward carry, fact
 [Simulator guide](../../godot/rules/sim/README.md)
 
 Use `campaign` or `campaignrewards` to measure a player ability. Set `PFACTION` to the faction id you want to field,
-such as `deathless` for Eclipse or `chorus` for the Chorus. Leave it unset for a row per faction in each cell.
+such as `eclipse` for Eclipse or `chorus` for the Chorus (an old id such as `deathless` still works, R590). Leave it unset
+for a row per faction in each cell.
 Set `ONLY_BOSS=1` for the boss cells and the elite comparison.
 
 **Default difficulty and objectives (issue 4049, tuned Package 3A).** Campaigns, isolated battles and text

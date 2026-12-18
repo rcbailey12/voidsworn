@@ -234,7 +234,7 @@ func _fleet_bars_scaled() -> void:
 	var campaign := Campaign.new()
 	check(campaign.load_tables().is_empty(), "A6 fixture: campaign tables load")
 	campaign.persist_on = false
-	campaign.RUN = {"fac": "voidsworn"}
+	campaign.RUN = {"fac": "sunward"}
 	var ui := CampaignUI.new()
 	ui.C = campaign
 	ui.font_num = GS.num()
@@ -527,7 +527,7 @@ func _shipyard_and_manifest() -> void:
 	C.fixed_clock = true
 	C.persist_on = false
 	C.seed_rng(4054)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["credits"] = 800
 	C.RUN["cpCap"] = 12
 	C.RUN["inventory"] = ["prow"]
@@ -617,7 +617,7 @@ func _map_and_desk() -> void:
 	C.fixed_clock = true
 	C.persist_on = false
 	C.seed_rng(4054)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["fleet"][0]["hp"] = 120.0
 	C.RUN["fleet"].append(C.newShip("warden"))
 	C.RUN["fleet"][1]["hp"] = 40.0
@@ -636,7 +636,7 @@ func _map_and_desk() -> void:
 	C.META["stats"]["runs"] = 2
 	C.META["mastery"]["vex"] = float(C.masteryThresholds("vex").back()) + 10.0
 	C.act("newRunScreen")
-	C.act("pickFaction", "voidsworn")
+	C.act("pickFaction", "sunward")
 	C.act("pickAdmiral", "vex")
 	ui.render()
 	await frames(4)
@@ -669,7 +669,7 @@ func _debrief_and_wreck() -> void:
 	var report := Debrief.new()
 	report.C = C
 	report.d = {"victory": false, "abandoned": false}
-	report.R = {"stats": {"lost": 0}, "sector": 2, "fac": "voidsworn"}
+	report.R = {"stats": {"lost": 0}, "sector": 2, "fac": "sunward"}
 	check(report._headline() == "Run over", "A11: a defeat with no ship lost never says the fleet was lost (%s)" % report._headline())
 	report.R["stats"]["lost"] = 2
 	check(report._headline() == "The fleet is lost", "A11: a defeat with losses still says so")
@@ -677,10 +677,10 @@ func _debrief_and_wreck() -> void:
 	C.META = C.migrateMeta(C.defaultMeta())
 	C.META["renown"] = 40
 	C.META["mastery"]["vex"] = 12.25
-	var bench: Array = C.benchAdmirals("voidsworn", "vex")
+	var bench: Array = C.benchAdmirals("sunward", "vex")
 	for i in bench.size():
 		C.META["mastery"][bench[i]] = 3.25 + i * 1.25
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["stats"] = {"battles": 4, "elites": 1, "bosses": 0, "kills": 12, "lost": 0}
 	C.tel("battle_end", {"kind": "battle", "result": "win", "lost": 0})
 	C.endRun(false)
@@ -722,8 +722,8 @@ func _debrief_and_wreck() -> void:
 	root.size = Vector2i(1920, 1080)
 	await frames(2)
 	# the wreck ledger: a 9 CP cap, five 1 CP ships and a 2 CP tow
-	C.newRun("vex", "voidsworn")
-	C.RUN["fac"] = "corsair"
+	C.newRun("vex", "sunward")
+	C.RUN["fac"] = "hullbreakers"
 	C.RUN["credits"] = 300
 	C.RUN["inventory"] = []
 	var ship := C.newShip("c_raider")
@@ -733,7 +733,7 @@ func _debrief_and_wreck() -> void:
 	C.ensureFlagship()
 	var tow_tpl := ""
 	for id in C.HULLS:
-		if C.HULLS[id].get("fac") == "corsair" and int(C.HULLS[id].get("cp", 0)) == 2 and C.factionGate("corsair", id) == null:
+		if C.HULLS[id].get("fac") == "hullbreakers" and int(C.HULLS[id].get("cp", 0)) == 2 and C.factionGate("hullbreakers", id) == null:
 			tow_tpl = id
 			break
 	if tow_tpl == "": tow_tpl = "c_raider"
@@ -741,7 +741,7 @@ func _debrief_and_wreck() -> void:
 	node["rw"] = {"k": "cred"}
 	C.RUN["pos"] = node["id"]; C.RUN["curNode"] = node["id"]
 	C.rewardFlow({"cfg": {"kind": "battle", "node": node["id"]}, "kills": 2, "rounds": 4, "lost": [], "xp": [],
-		"wrecks": [{"name": "Cinder Tooth", "tpl": tow_tpl, "fac": "corsair", "cp": C.HULLS[tow_tpl]["cp"], "cause": "blast", "wk": ["battery"]}]})
+		"wrecks": [{"name": "Cinder Tooth", "tpl": tow_tpl, "fac": "hullbreakers", "cp": C.HULLS[tow_tpl]["cp"], "cause": "blast", "wk": ["battery"]}]})
 	await frames(6)
 	var wl = ui.modal_box.find_child("WreckLedger", true, false) if is_instance_valid(ui.modal_box) else null
 	check(wl != null, "B6 fixture: the wreck ledger opens")
@@ -783,10 +783,10 @@ func _debrief_and_wreck() -> void:
 		var plain := await _tow_and_read(C, wl, "Cinder Tooth", "no reserve captain")
 		# The same tow with an Iron hull captain waiting in the reserve: she takes command, and her perk raises the full hull.
 		if plain.y > 0.0:
-			C.RUN["reserve"] = [{"cap": CaptainData.make("iron_4054", "corsair", "Mara Vell", 0, 1, ["ironhull"])}]
+			C.RUN["reserve"] = [{"cap": CaptainData.make("iron_4054", "hullbreakers", "Mara Vell", 0, 1, ["ironhull"])}]
 			C.RUN["cpCap"] = 12
 			C.rewardFlow({"cfg": {"kind": "battle", "node": node["id"]}, "kills": 1, "rounds": 3, "lost": [], "xp": [],
-				"wrecks": [{"name": "Ash Tooth", "tpl": tow_tpl, "fac": "corsair", "cp": C.HULLS[tow_tpl]["cp"], "cause": "blast", "wk": ["battery"]}]})
+				"wrecks": [{"name": "Ash Tooth", "tpl": tow_tpl, "fac": "hullbreakers", "cp": C.HULLS[tow_tpl]["cp"], "cause": "blast", "wk": ["battery"]}]})
 			await frames(6)
 			var wl2 = ui.modal_box.find_child("WreckLedger", true, false) if is_instance_valid(ui.modal_box) else null
 			check(wl2 != null, "B6 fixture: a second wreck ledger opens for the Iron hull case")

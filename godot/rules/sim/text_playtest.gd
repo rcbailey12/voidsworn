@@ -29,7 +29,10 @@ const ThreatPreview = preload("res://rules/threat_preview.gd")
 const StoryScript = preload("res://story/story.gd")
 const SaveRename = preload("res://campaign/save_rename.gd")   # R589: the Wave 3 Hunter key rename for old bridge states
 
-const BRIDGE_VERSION := 2   # 2: R589 (Wave 3) renamed the Hunter keys; a version 1 state loads through _wave3_rename
+const FactionIds = preload("res://rules/faction_ids.gd")   # R590: old faction ids in states and on the command line
+# 2: R589 (Wave 3) renamed the Hunter keys; a version 1 state loads through _wave3_rename.
+# 3: R590 (Wave 3.2) renamed the faction ids; a version 1 or 2 state loads through _wave3_factions.
+const BRIDGE_VERSION := 3
 const OLD_BATTLE_STATE := "state file from an older build; start a new playtest"
 const MAX_ENEMY_STEPS := 160
 const MAX_AUTO_ADVANCE := 24
@@ -200,10 +203,10 @@ func _on_battle_setup(run: Dictionary, cfg: Dictionary) -> Dictionary:
 func _default_admiral_for(fac: String) -> String:
 	for id in C.ADMIRALS.keys():
 		var a: Dictionary = C.ADMIRALS[id]
-		if str(a.get("fac", "voidsworn")) == fac and float(C.z0(a.get("cost"))) <= 0.0:
+		if str(a.get("fac", "sunward")) == fac and float(C.z0(a.get("cost"))) <= 0.0:
 			return str(id)
 	for id in C.ADMIRALS.keys():
-		if str(C.ADMIRALS[id].get("fac", "voidsworn")) == fac:
+		if str(C.ADMIRALS[id].get("fac", "sunward")) == fac:
 			return str(id)
 	return "vex"
 
@@ -227,7 +230,7 @@ func _cmd_start(args: Dictionary) -> int:
 		printerr("Campaign init failed: " + err)
 		return 1
 
-	var fac := str(args.get("faction", "voidsworn")).strip_edges().to_lower()
+	var fac := FactionIds.canon(str(args.get("faction", "sunward")).strip_edges().to_lower())   # R590: old ids still accepted
 	if not C.RUN_FACTIONS.has(fac):
 		printerr("Unknown --faction '%s'. Valid: %s" % [fac, ", ".join(PackedStringArray(C.RUN_FACTIONS))])
 		return 1
@@ -652,10 +655,13 @@ func _load_state(state_path: String) -> String:
 
 	var cs: Dictionary = root["campaign"]
 	var ver = parsed.get("version", root.get("v", 1))
-	if not (ver is int or ver is float) or int(ver) < 2:
-		# R589: a battle in progress holds the rules' own Hunter keys on every unit; it is refused, never half renamed.
+	var known := ver is int or ver is float
+	if not known or int(ver) < BRIDGE_VERSION:
+		# R589, R590: a battle in progress holds the rules' own Hunter keys and faction ids on every unit; it is refused,
+		# never half renamed.
 		if root.get("battle") is Dictionary or cs.get("B") != null: return OLD_BATTLE_STATE
-		_wave3_rename(cs)
+		if not known or int(ver) < 2: _wave3_rename(cs)
+		_wave3_factions(cs, _meta)
 		_meta["version"] = BRIDGE_VERSION
 	C.META = cs["META"]
 	C.RUN = cs["RUN"]
@@ -753,6 +759,16 @@ static func _wave3_rename(cs: Dictionary) -> Array:
 	SaveRename.hunter_event(cs.get("cur_event"), notes)
 	for view in [cs.get("page"), cs.get("modal_d")]:
 		if view is Dictionary: SaveRename.hunter_view(view.get("data"), notes)
+	return notes
+
+
+# R590: a bridge state written before Wave 3.2 names factions by their old ids. The whole campaign block is renamed as a
+# campaign save is (whole strings only, godot/rules/faction_ids.gd: compound ids keep their stems), and so is the meta's
+# faction.
+static func _wave3_factions(cs: Dictionary, meta: Dictionary) -> Array:
+	var notes := []
+	SaveRename.faction_tree(cs, notes, "state")
+	if meta.has("faction"): meta["faction"] = FactionIds.canon(meta["faction"])
 	return notes
 
 
@@ -1459,7 +1475,7 @@ func _build_battle_options() -> Dictionary:
 		var b_extra := ""
 		if cur_threat > 0.0:
 			b_extra = " | cuts ~%d threat to ~%d" % [int(round(cur_threat)), int(round(cur_threat * b_mul))]
-		if str(active_u["fac"]) == "voidsworn":
+		if str(active_u["fac"]) == "sunward":
 			b_extra += ", covers adjacent allies"
 		if api.R.jt(u_raw.get("fx", {}).get("bastion")) and float(active_u["shMax"]) > 0.0:
 			b_extra += ", refills shields"
