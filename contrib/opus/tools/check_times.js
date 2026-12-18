@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { stripVTControlCharacters } = require('node:util');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const LIST = path.join(ROOT, 'godot/tools/ci/godot_checks.txt');
@@ -42,7 +43,7 @@ function shardNames(listText) {
 
 // Shard job log text -> Map(name -> seconds) of passing checks.
 function parseLog(text, into = new Map()) {
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of stripVTControlCharacters(text).split(/\r?\n/)) {
     const m = /^(?:\S+Z )?  ([A-Za-z0-9_.-]+): PASS \(([0-9]+) s\)\s*$/.exec(line);
     if (m) into.set(m[1], Math.max(into.get(m[1]) || 0, Number(m[2])));
   }
@@ -92,7 +93,11 @@ function measure(runs) {
   for (const run of runs) {
     const jobs = shardJobs(run);
     if (!jobs.length) throw new Error(`run ${run} does not have every "Godot game checks (i of n)" job green`);
-    for (const job of jobs) parseLog(gh([`repos/${REPO}/actions/jobs/${job.id}/logs`]), measured);
+    // gh 2.104 rejects even piped logs with ANSI. Opt in only for this captured response.
+    for (const job of jobs) {
+      const endpoint = `repos/${REPO}/actions/jobs/${job.id}/logs`;
+      parseLog(gh(['--allow-escape-sequences', endpoint]), measured);
+    }
   }
   return measured;
 }

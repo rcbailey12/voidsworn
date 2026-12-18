@@ -28,6 +28,13 @@ const measured = parseLog(log);
 assert.equal(measured.get('a_check'), 25, 'largest passing time wins');
 assert.equal(measured.get('b_check'), 0);
 assert.ok(!measured.has('c_check') && !measured.has('list'), 'failures and the list line are not times');
+const colored = [
+  '\x1b[2K2026-12-06T21:00:59.0065109Z   \x1b[36ma_check\x1b[0m: \x1b[32mPASS (18 s)\x1b[0m',
+  '  a_check: PASS (\x1b[1m23\x1b[0m s)',
+  '  b_check: \x1b[31mFAIL\x1b[0m (9 s)',
+  '  c_check: \x1b[33mSKIPPED\x1b[0m (8 s)',
+].join('\r\n');
+assert.deepEqual([...parseLog(colored)], [['a_check', 23]], 'strip ANSI before matching passing checks');
 
 const oldTimes = parseTimes('# header\na_check 4\nc_check 7\nc_check 8\nzombie_check 3\n');
 assert.equal(oldTimes.get('c_check'), 8, 'later line wins, as in run_checks.sh');

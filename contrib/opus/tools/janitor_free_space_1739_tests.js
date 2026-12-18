@@ -9,8 +9,36 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { stripVTControlCharacters } = require('node:util');
 const pc = path.resolve(__dirname, '../../../tools/pc');
 const ps = process.env.PC_TEST_POWERSHELL || (process.platform === 'win32' ? 'powershell.exe' : 'pwsh');
+const complete = 'JANITOR_1739_COMPLETE';
+
+function checkedOutput(r, elapsed, probe) {
+  const lines = (r.stdout || '').trim().split(/\r?\n/);
+  if (r.status !== 0 || r.signal || r.error || lines.pop() !== complete || !lines.length) {
+    const stderr = stripVTControlCharacters(r.stderr || '').split(/\r?\n/)
+      .map(line => /authorization|password|token|secret|gh[pousr]_|github_pat_/i.test(line) ? '[redacted]' : line)
+      .join(' ').replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim().slice(-1000);
+    throw new Error(probe + ' did not complete (exit=' + r.status + ', signal=' + (r.signal || 'none') +
+      ', elapsed=' + elapsed + 'ms, stdout=' + (r.stdout || '').length + ' chars, error=' + (r.error?.code || 'none') +
+      ', stderr=' + (stderr || '[empty]') + ')');
+  }
+  return lines.join('\n');
+}
+
+function runProbe(script, env = {}) {
+  const start = Date.now();
+  const r = spawnSync(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], {
+    encoding: 'utf8', windowsHide: true, env: { ...process.env, ...env, POWERSHELL_TELEMETRY_OPTOUT: '1' } });
+  return checkedOutput(r, Date.now() - start, path.basename(script));
+}
+
+assert.throws(() => checkedOutput({ status: 0, stdout: '', stderr: '\x1b[31mstopped\x1b[0m\nTOKEN=fake' }, 42, 'probe'),
+  /exit=0, signal=none, elapsed=42ms, stdout=0 chars, error=none, stderr=stopped \[redacted\]\)$/);
+assert.throws(() => checkedOutput({ status: null, signal: 'SIGTERM' }, 5, 'probe'), /signal=SIGTERM.*stderr=\[empty\]/);
+assert.throws(() => checkedOutput({ status: 0, stdout: 'bytes 9000\n' }, 5, 'probe'), /did not complete/);
+
 if (spawnSync(ps, ['-NoProfile', '-Command', 'exit 0']).error) {
   if (process.env.CI) throw new Error(ps + ' is required in CI');
   console.log('SKIP janitor_free_space_1739_tests: no ' + ps + ' here (CI runs it)');
@@ -56,6 +84,7 @@ foreach ($name in @('candidate-a', 'candidate-b')) {
   Add-WouldFree $row
 }
 Write-Output "union $($script:wouldFreeBytes + (Complete-FreeTally $script:plannedFreeTally).Free)"
+Write-Output '${complete}'
 `);
   // As root (the cloud runner here) the folder really gets another owner, so the real owner check runs too.
   let mock = '1';
@@ -63,20 +92,18 @@ Write-Output "union $($script:wouldFreeBytes + (Complete-FreeTally $script:plann
     fs.chownSync(path.join(dir, 'foreign'), 4321, 4321);
     mock = '0';
   }
-  const r = spawnSync(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], {
-    encoding: 'utf8', windowsHide: true, env: { ...process.env, FIX_PC: pc, FIX_DIR: dir, FIX_MOCK: mock, POWERSHELL_TELEMETRY_OPTOUT: '1' } });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  const got = Object.fromEntries(r.stdout.trim().split(/\r?\n/).map(l => [l.slice(0, l.indexOf(' ')), l.slice(l.indexOf(' ') + 1)]));
-  assert.equal(got.bytes, '9000', 'every listed byte outside the other account\'s folder: ' + r.stdout);
-  assert.equal(got.free, '4000', 'the lone file plus the inside pair once; the shared link frees nothing: ' + r.stdout);
-  assert.equal(got.shared, '2000', r.stdout);
-  assert.equal(got.unchecked, '0', r.stdout);
-  assert.equal(got.cannot, 'foreign', 'the other account\'s folder is listed as cannot remove: ' + r.stdout);
-  assert.equal(got.size, '4000 bytes would be freed, 9000 listed, 2000 in hard links shared outside it', r.stdout);
-  assert.match(got.strict, /folder another account owns: .*foreign/, 'a checkout measure refuses it: ' + r.stdout);
-  assert.equal(got['candidate-a'], '0', r.stdout);
-  assert.equal(got['candidate-b'], '0', r.stdout);
-  assert.equal(got.union, '65536', 'the closing total counts the file once: ' + r.stdout);
+  const stdout = runProbe(script, { FIX_PC: pc, FIX_DIR: dir, FIX_MOCK: mock });
+  const got = Object.fromEntries(stdout.split('\n').map(l => [l.slice(0, l.indexOf(' ')), l.slice(l.indexOf(' ') + 1)]));
+  assert.equal(got.bytes, '9000', 'every listed byte outside the other account\'s folder: ' + stdout);
+  assert.equal(got.free, '4000', 'the lone file plus the inside pair once; the shared link frees nothing: ' + stdout);
+  assert.equal(got.shared, '2000', stdout);
+  assert.equal(got.unchecked, '0', stdout);
+  assert.equal(got.cannot, 'foreign', 'the other account\'s folder is listed as cannot remove: ' + stdout);
+  assert.equal(got.size, '4000 bytes would be freed, 9000 listed, 2000 in hard links shared outside it', stdout);
+  assert.match(got.strict, /folder another account owns: .*foreign/, 'a checkout measure refuses it: ' + stdout);
+  assert.equal(got['candidate-a'], '0', stdout);
+  assert.equal(got['candidate-b'], '0', stdout);
+  assert.equal(got.union, '65536', 'the closing total counts the file once: ' + stdout);
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
@@ -89,14 +116,15 @@ Write-Output "union $($script:wouldFreeBytes + (Complete-FreeTally $script:plann
   const probe = path.join(os.tmpdir(), 'free1739-layout-' + process.pid + '.ps1');
   fs.writeFileSync(probe, "Add-Type -TypeDefinition @'\nusing System.Runtime.InteropServices;\npublic static class LayoutProbe1739 {\n" + struct[0] +
     "\n}\n'@ -WarningAction SilentlyContinue\n$t = [LayoutProbe1739+Info]\n" +
-    "Write-Output \"$([Runtime.InteropServices.Marshal]::SizeOf((New-Object LayoutProbe1739+Info))) $([Runtime.InteropServices.Marshal]::OffsetOf($t, 'links')) $([Runtime.InteropServices.Marshal]::OffsetOf($t, 'volume'))\"\n");
-  const l = spawnSync(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', probe], { encoding: 'utf8', windowsHide: true, env: { ...process.env, POWERSHELL_TELEMETRY_OPTOUT: '1' } });
-  fs.rmSync(probe, { force: true });
-  assert.equal(l.status, 0, l.stdout + l.stderr);
+    "Write-Output \"$([Runtime.InteropServices.Marshal]::SizeOf((New-Object LayoutProbe1739+Info))) $([Runtime.InteropServices.Marshal]::OffsetOf($t, 'links')) $([Runtime.InteropServices.Marshal]::OffsetOf($t, 'volume'))\"\n" +
+    "Write-Output '" + complete + "'\n");
+  let stdout;
+  try { stdout = runProbe(probe); }
+  finally { fs.rmSync(probe, { force: true }); }
   // Windows PowerShell 5.1 prints "The generated type defines no public methods or properties" for this struct-only
   // probe class (FREESPACE_1812_PROOF, Nov 23); the warning is muted and only the last line is read.
-  const lastLine = l.stdout.trim().split(/\r?\n/).pop().trim();
-  assert.equal(lastLine, '52 40 28', 'BY_HANDLE_FILE_INFORMATION is 52 bytes, volume at 28, links at 40: ' + l.stdout);
+  const lastLine = stdout.split('\n').pop().trim();
+  assert.equal(lastLine, '52 40 28', 'BY_HANDLE_FILE_INFORMATION is 52 bytes, volume at 28, links at 40: ' + stdout);
 }
 // The janitor closes with the honest total, and the helper head's sizes use the same helpers.
 const janitor = fs.readFileSync(path.join(pc, 'janitor.ps1'), 'utf8');

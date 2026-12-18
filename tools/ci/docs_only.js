@@ -5,15 +5,27 @@
 // Self-test: node tools/ci/docs_only.js --self-test
 // Kept narrow on purpose: when in doubt a path counts as code and every check runs.
 //   Docs: a .md file or a picture, video or PDF, at the repo root or under docs/ or contrib/.
+//   Only Markdown qualifies in the two skills trees. Their mirror and seat checks still run.
 //   Code: everything else, including every file under godot/ (godot/story/outlines.md is read by a test), any .json
 //   (docs/ship_pipeline/build_sheets/*/checks.json is read by formation_check.gd), .js under contrib/ (the Godot checks run
 //   contrib/opus/tools and contrib/codex scripts) and anything in .github/.
 const fs = require('fs');
+const { execFileSync } = require('node:child_process');
 
 const DOC_EXT = /\.(?:md|png|jpe?g|webp|gif|mp4|webm|pdf)$/i;
 
 function isDoc(path) {
   if (!DOC_EXT.test(path)) return false;
+  if (/^\.(?:agents|claude)\/skills\//.test(path)) {
+    if (!path.endsWith('.md') || path.includes('\\') || path.split('/').some(p => !p || p === '.' || p === '..')) return false;
+    // The candidate index sees executable bits and symlinks even on Windows and in the sparse planner.
+    // A deleted document (or a sample path) has no entry. Unreadable metadata cannot waive checks.
+    try {
+      const entry = execFileSync('git', ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', path],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      return !entry || /^100644 [a-f0-9]+ 0\t[^\0]+\0$/.test(entry);
+    } catch { return false; }
+  }
   return !path.includes('/') || path.startsWith('docs/') || path.startsWith('contrib/');
 }
 
@@ -27,7 +39,16 @@ function classify(paths) {
 }
 
 function selfTest() {
+  const skills4078 = ['.agents', '.claude'].flatMap(root =>
+    [root + '/skills/README.md', root + '/skills/voidsworn-ui-craft/SKILL.md']);
   const cases = [
+    [skills4078, true],
+    [['.agents/skills/ship-kit/references/plan.md'], true],
+    [['.claude/skills/ship-kit/SKILL.md'], true],
+    ...['.agents/skills/ship-kit/tool.ps1', '.claude/skills/ship-kit/SKILL.md.js',
+      '.agents/skills/ship-kit/a.png', '.claude/skills/agents/openai.yaml', '.claude/rules/x.md',
+      '.claude/hooks/guard.test.cjs', '.agents/other.md', '.claude/skills/../hooks/readme.md',
+      'godot/ui/test/front_end_test.gd'].map(file => [[...skills4078, file], false]),
     [['contrib/muse/reviews/x/PACK.md', 'docs/shots/a.jpg', 'HANDOFF.md'], true],
     [[], false],
     [['godot/story/outlines.md'], false],

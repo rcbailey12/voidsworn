@@ -95,6 +95,21 @@ function samples() {
 function toolPlans() {
   const plan = (paths, options) => makePlan({ paths, prHead: 'b'.repeat(40), prepare: true, ...options }).outputs;
   const checks = buildChecks();
+  const skills4078 = ['.agents', '.claude'].flatMap(root =>
+    [root + '/skills/README.md', root + '/skills/voidsworn-ui-craft/SKILL.md']);
+  for (const paths of [skills4078, skills4078.slice(0, 2), skills4078.slice(2)]) {
+    const pr = plan(paths);
+    assert(pr.run_standing && !pr.run_game && !pr.run_godot_prepare && !pr.run_parity && !pr.run_rules_safety);
+    assert.equal(plan(paths, { main: true }).run_game, false);
+    const skips = selectionSkips(checks, pr.skip_rows);
+    for (const row of ['skills_mirror_tests', 'seat_facts_tests']) {
+      assert(checks.some(c => c.name === row) && !skips.has(row), row + ' must run for ' + paths);
+    }
+  }
+  for (const code of ['.agents/skills/tool.js', '.claude/skills/setup.bat', '.claude/settings.json', 'godot/ui/hud.gd']) {
+    assert(plan([...skills4078, code]).run_game, code);
+  }
+  console.log('PASS #4078 and each skills tree keep mirror and seat checks, mixed code still runs Godot');
   const seconds = require('../../../tools/ci/standing_seconds.json');
   for (const { name, file } of checks) {
     assert.ok(!plan([file]).skip_rows.split(',').includes(name), file + ' must run its own test');
@@ -342,6 +357,14 @@ async function realGit() {
     return git('rev-parse', 'HEAD');
   };
   git('init', '-q', '-b', 'main');
+  const skill = '.agents/skills/fixture/SKILL.md';
+  write('candidate/' + skill, '# Markdown fixture\n');
+  const sample = ['--sample', write('mode-paths', skill + '\n')];
+  git('add', '--chmod=-x', '--', skill);
+  assert.equal(runPlan(sample, { cwd }).values.run_game, 'false');
+  git('update-index', '--chmod=+x', '--', skill);
+  assert.equal(runPlan(sample, { cwd }).values.run_game, 'true', 'executable Markdown cannot waive Godot');
+  git('rm', '-qf', '--', skill);
   for (const file of policyFiles) write('candidate/' + file, fs.readFileSync(path.join(root, file)));
   // PR 2746's older selector could waive these two rows. Today's policy runs them on any diff.
   const changedPolicy = ['memory_lint_tests', 'doc_check_tests'].map(row => 'contrib/opus/tools/' + row + '.js');

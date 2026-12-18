@@ -28,7 +28,7 @@ const DOC_FILES = ['AGENTS.md', 'CLAUDE.md', 'HANDOFF.md', 'GLOSSARY.md', RULEBO
 const DOC_DIRS = ['.claude/rules', 'docs/playbooks', 'docs/plans', '.agents/skills'];
 const TEMPLATE = '.github/ISSUE_TEMPLATE/job.md';
 const WORKFLOWS = { autoPr: '.github/workflows/auto_pr.yml', checks: '.github/workflows/checks.yml' };
-const inputGlobs = [...DOC_FILES, ...DOC_DIRS.map(dir => dir + '/'), FACTS, TEMPLATE, ...Object.values(WORKFLOWS),
+const inputGlobs = [...DOC_FILES, ...DOC_DIRS.map(dir => dir + '/'), '.claude/skills/', FACTS, TEMPLATE, ...Object.values(WORKFLOWS),
   FINDINGS, RULINGS + '/', LATEST + '/', 'contrib/opus/tools/board_logs.js',
   'tools/pc/codex_issue.bat', 'contrib/opus/tools/seat_facts_tests.js'];
 
@@ -208,6 +208,22 @@ function checkPolicy(root, facts) {
       fails.push('G ' + at + ' says ' + actual + ' for ' + key + ', but ' + FACTS + ' says ' + expected);
     }
   };
+  // Refs #4083. Require both claims, including the strict "below" boundaries.
+  // janitor_r505_tests --issue-3395 exercises the watcher at 41, 42, 249 and 250 GiB.
+  const diskSection = (readIf(root, RULEBOOK) || '').split(/^3\.3 /m)[1]?.split(/^3\.(?:3a|4) /m)[0] || '';
+  const watcher = /watcher starts cleanup below (\d+) GiB free and aims for (\d+) GiB free/.exec(diskSection);
+  const cooldown = /cooldown drops from 60 to 10 minutes only below (\d+) GiB \(the (\d+) GiB job floor plus the (\d+) GiB warm-slot budget\)/.exec(diskSection);
+  const at = RULEBOOK + ' 3.3';
+  if (!watcher || !cooldown) fails.push('G ' + at + ' must state the watcher trigger, cleanup target and urgent cooldown floor');
+  if (watcher) {
+    same(at, 'disk.watchCleanGb', watcher[1], facts.disk.watchCleanGb);
+    same(at, 'disk.targetGb', watcher[2], facts.disk.targetGb);
+  }
+  if (cooldown) {
+    same(at, 'disk.floorGb + gpu.warmSlotGiB', cooldown[1], facts.disk.floorGb + facts.gpu.warmSlotGiB);
+    same(at, 'disk.floorGb', cooldown[2], facts.disk.floorGb);
+    same(at, 'gpu.warmSlotGiB', cooldown[3], facts.gpu.warmSlotGiB);
+  }
   const patterns = [
     ['ramFloorGb', /(\d+)\s*Gi?B (?:of )?(?:free (?:physical )?RAM|of RAM free)\b|\b(?:free RAM is under|(?:free )?RAM floor (?:is|of))\s*(\d+)\s*Gi?B\b/gi, facts.ramFloorGb, Number],
     ['disk.floorGb', /\b(?:below (?:the )?|over (?:the )?|default )?(\d+)\s*GB (?:job|disk) floor\b/gi, facts.disk.floorGb, Number],
@@ -278,8 +294,8 @@ function fixture(bad, opts = {}) {
   if (bad) latest['contrib/opus/loop/2026-11-31T1200Z.md'] = 'LATEST (invalid date)\n';
   return plant({
     [FACTS]: JSON.stringify({
-      ramFloorGb: 7, disk: { floorGb: 50, targetGb: 200 },
-      gpu: { warmSlots: ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3'], directWaitSeconds: 80, agentWaitSeconds: 120, jobWaitSeconds: 600 },
+      ramFloorGb: 7, disk: { floorGb: 50, watchCleanGb: 150, targetGb: 200 },
+      gpu: { warmSlotGiB: 12, warmSlots: ['slot_gpu_1', 'slot_gpu_2', 'slot_gpu_3'], directWaitSeconds: 80, agentWaitSeconds: 120, jobWaitSeconds: 600 },
       lanes: { ids: 'ABCD', codeOnly: 'CD', waitForSolo: 'CD' },
       codexDefaultModel: 'gpt-6.3-astra', codexEffort: ['high', 'xhigh'],
       review: { codexAndDeepSeekCode: 'Board (Opus)', visualAudioFx: 'Neon', boardCode: 'Codex Astra',
@@ -299,7 +315,10 @@ function fixture(bad, opts = {}) {
     'tools/pc/work/README.md': bad ? 'Codex defaults to gpt-6.2-sol.' : 'Codex defaults to gpt-6.3-astra.',
     [RULEBOOK]: '2.4 **Board.** Agents deliver on `codex/`' + (bad ? '' : ', `neon/`') + ' branches.\n2.5 next\n'
       + (bad ? '2.7 Codex runs GPT 6.1 Sol today. One Codex job per lane (nine lanes).\nCodex gpt-6.3-sol and Astra 6.2.\n' : '2.7 Codex runs GPT 6.3 Astra. Ryan: "we usually use Sol 6.1". Was four lanes.\n')
-      + 'A temporary rule. Expires: ' + (bad ? '2026-11-24' : '2026-11-25') + '\n',
+      + 'A temporary rule. Expires: ' + (bad ? '2026-11-24' : '2026-11-25') + '\n'
+      + '3.3 Disk defaults\nBy default, the watcher starts cleanup below ' + (bad ? 62 : 150) + ' GiB free and aims for '
+      + (bad ? 150 : 200) + ' GiB free.\nThe cooldown drops from 60 to 10 minutes only below '
+      + (bad ? 150 : 62) + ' GiB (the 50 GiB job floor plus the 12 GiB warm-slot budget).\n',
     'GLOSSARY.md': bad ? '- **Lane**: a queue (lane C and E are code only).\n' : '- **Lane**: a queue (lanes C to D are code only).\n',
     'HANDOFF.md': '## 0. Start here\n' + (bad ? '- **Neon: paused** until Nov 20.\n' : '- **Neon: on.**\n')
       + '## 1. Older\n- **Old: paused** until Nov 1.\n',
@@ -346,6 +365,9 @@ if (require.main === module) {
     ['E catches a replacement with an unmarked target', /^E contrib\/opus\/findings\/R302\.md:1 R302 is overridden by R538/],
     ['G catches a GPU RAM floor mismatch', /^G docs\/playbooks\/pc\.md:1 says 8 for ramFloorGb/],
     ['G catches a GPU warm slot count mismatch', /^G docs\/playbooks\/pc\.md:2 says 4 for gpu\.warmSlots/],
+    ['G catches a stale watcher trigger', /^G docs\/RULEBOOK\.md 3\.3 says 62 for disk\.watchCleanGb/],
+    ['G catches a stale cleanup target', /^G docs\/RULEBOOK\.md 3\.3 says 150 for disk\.targetGb/],
+    ['G catches a stale urgent floor', /^G docs\/RULEBOOK\.md 3\.3 says 150 for disk\.floorGb \+ gpu\.warmSlotGiB/],
   ]) {
     const fired = bad.some(f => expected.test(f));
     console.log((fired ? 'PASS' : 'FAIL') + ' fixture check ' + label);
