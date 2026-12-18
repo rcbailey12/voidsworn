@@ -400,11 +400,16 @@ func run(battle) -> void:
 		b.hover = Vector2i(int(b.VU[tgt]["q"]), int(b.VU[tgt]["r"]))
 		b._on_click()
 		await _idle()
-		_note(b.hud.is_target_pinned() and not b.hud.tip.visible and not b.hud.target_card.hover_pill.visible,
-			"3_enemy_clicked: %s (%s)" % [b._name(tgt), "in reach, H6-B card pinned" if b.target == tgt else ("attack-move preview" if b.atk != null else "out of reach, pinned")])
+		var card = b.hud.target_card
+		_note(b.hud.is_target_pinned() and not b.hud.tip.visible and card.fire_rect.has_area() == b._fire_ready(tgt)
+			and (not card.hover_pill.visible or card.hover_data.get("verb") == "Fire"),
+			"3_enemy_clicked: %s (%s)" % [b._name(tgt), "attack-move preview" if b.atk != null else ("in reach, H6-B card pinned" if b.target == tgt else "out of reach, pinned")])
 		await _shot("3_enemy_clicked")
 		b._on_key(KEY_ESCAPE)
 		await _idle()
+		if b.target != "":
+			b._on_key(KEY_ESCAPE)   # Clear the aim too so the next move cannot fire it.
+			await _idle()
 	# 4. an onboarding tip card and the terrain legend opened (both show in real play; screenshot jobs turn tips off)
 	b.hud.show_tip("", Vector2.ZERO)
 	b._hud_clear_hover_ship()
@@ -452,7 +457,7 @@ func run(battle) -> void:
 		await get_tree().create_timer(0.5).timeout
 		_check_fire_tips("after move")
 	# 5b. Prove in-range per-gun hit % bars, damaged enemy sections, called-shot reticle + AIM/CRIT chips,
-	# and all four close methods (including second-click-closes-without-firing on an in-range ship).
+	# and all three ways to close an aimed card without firing.
 	var t2 := _stage_in_range_damaged_enemy()
 	await _idle()
 	if t2 != "" and b.sel != "" and not b._firing_set(t2).is_empty():
@@ -484,27 +489,19 @@ func run(battle) -> void:
 		var called_now := str((b.hud.target_card.pinned_data.get("called", {}) as Dictionary).get("sec", ""))
 		_note(called_now == "mid", "5c_pinned_called_shot: MID called shot active on %s" % b._name(t2))
 		await _shot("5c_pinned_called_shot")
-		# Close 4: second click on the same in-range ship closes card WITHOUT committing fire.
+		# Close with X. Clicking this ship again while pinned would fire the called shot.
+		_click_card_point(b.hud.target_card.close_rect.get_center())
+		await _idle()
+		_note(not b.hud.is_target_pinned() and b._aim_sec(t2) == "mid" and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+			"5d_close_x: closing with X keeps the called shot on %s without firing" % b._name(t2))
+		await _shot("5d_close_x")
 		b.hover = Vector2i(t2_q, t2_r)
 		b._on_click()
 		await _idle()
-		_note(not b.hud.is_target_pinned() and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
-			"5d_close_second_click: second click on in-range %s closes card without firing" % b._name(t2))
-		await _shot("5d_close_second_click")
-		# Close 1: visible X button closes card.
-		b.hover = Vector2i(t2_q, t2_r)
-		b._on_click()
-		await _idle()
-		var x_pt: Vector2 = b.hud.target_card.close_rect.get_center()
-		_click_card_point(x_pt)
-		await _idle()
-		_note(not b.hud.is_target_pinned() and JSON.stringify(b.api.view()) == rules_before,
-			"5e_close_x: visible X button closes card without firing")
-		await _shot("5e_close_x")
+		_note(b.hud.is_target_pinned() and b.hud.target_card.fire_rect.has_area() and b._aim_sec(t2) == "mid"
+			and JSON.stringify(b.api.view()) == rules_before, "5e_reopen_aim: the called shot reopens with Fire ready")
+		await _shot("5e_reopen_aim")
 		# Close 2: Esc closes card.
-		b.hover = Vector2i(t2_q, t2_r)
-		b._on_click()
-		await _idle()
 		var aims_before: int = b.aims.size()
 		b._on_key(KEY_ESCAPE)
 		await _idle()

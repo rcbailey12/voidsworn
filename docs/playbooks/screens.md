@@ -77,8 +77,15 @@ Ryan chose H8-1 with a button to collapse it to H8-5. Remember that choice (issu
 never holds the playtest. The fleet rail stays on the left. Enemy detail in 3350 uses H6-B. Hovering a ship
 shows a small readout next to it (hull, shield, your best hit %). Clicking pins
 the full target card beside it (paper-doll with latest damage, armour and evasion chips, your hit % per weapon, called shot
-by clicking a section on the silhouette; no circle or ring round the target). The pinned card closes with its own close button, Esc, a click on empty space or a
-second click on the same ship; one card at a time. Every number comes from godot/rules.
+by clicking a section on the silhouette, no circle or ring round the target). One card at a time. Every number comes from godot/rules.
+
+In planning (issue 4073, Ryan's Playtest 4, Dec 17 2026), the hover readout changes from "Click to aim" to "Click again to fire".
+An aimed card ends in the deck's filled ember button and Enter keycap. Both buttons name the whole plan, including every
+gun in a split volley. "Hull aimed · called shot optional" sits beside HULL until a section is called.
+X, Esc or a click on empty space closes the card and keeps the aim. Clicking the aimed ship reopens the card.
+A second click on an enemy with no shot planned only closes its card.
+Both deck sizes show the armed weapon and how to aim it, even over a move plan with Teaching tips off. Click All guns
+or the same weapon row to reset. The first six rows also have number keys.
 
 ### The battle screen before issue 3350 (KEEL, issue 1021)
 
@@ -130,11 +137,12 @@ The ship's turn is a plan on screen until the player commits it. Code: `battle.g
 - The ghost is the see-through hull with a bright outline (an inverted shell, `GHOST_EDGE`); picked enemies wear the lock
   ring; the card lists the move, each pick with its expected damage from the ghost, and the free guns left.
 - Moving or turning the ghost keeps the picks whose guns still bear and says which fell away.
-- Commit (Enter, the card's button, or a second click on the planned hex or a picked enemy): one `_cmd` sends `api.move`
+- Commit with Enter, the deck button, the target card's Fire button, or a second click on the planned hex or an aimed
+  enemy whose card is open. One `_cmd` sends `api.move`
   (or `api.rotate` for a turn in place) and then each pick's `api.fire`, so the batch plays move then fire as one event, and issue 1581's look-ahead turns the
   guns while the hull brakes. A pick the move made impossible is dropped with a toast.
-- Backspace pops one step; with no plan open it is the rules' undo of a played move (9.17). Esc clears the whole plan. Any
-  rules command clears the plan.
+- Backspace pops one step. With no plan open it is the rules' undo of a played move (9.17). Esc closes the card first,
+  then clears the whole plan. Any rules command clears the plan.
 - While a plan is open the card's status line says what the plan does, ahead of the ship's flags (they move to its tip),
   and its keys ("Enter plays · Backspace undoes · Esc clears") get their own row under the action button, so no odds
   height pushes them off the sheet (Artoo on PR 1643): Ryan wants every action clearly understood (Nov 22). Enemies a click would aim at wear the red ring; the target block shows each gun's hit chance from the ghost.
@@ -153,7 +161,7 @@ The ship's turn is a plan on screen until the player commits it. Code: `battle.g
   (yours) or a two-hex broken outline (enemy); the selection ring, plan ghost and its ring sit on the footprint centre. Either
   hex picks or targets it (`_unit_at` reads the view's `foot`); a target's red ring covers both hexes. Q/E on a ship whose
   bow has no room shows "No room to turn" (`_turns_ok` reads `turnRoom`). Blue reach hexes mark where the stern can end.
-- Check: `godot/scenes/battle/test/plan_commit_check.gd`.
+- Check with `godot/scenes/battle/test/plan_commit_check.gd` and `godot/ui/battle/test/fire_ux_4073_check.gd`.
 
 ### The after-run screen (DB1, issue 805)
 
@@ -278,7 +286,7 @@ and `Kit.calibrate(ring)`. Motifs: `Kit.frame(panel, style, k)` (60-degree hex c
 accessibility and raw hit % tables; `Kit.IDENTITY` for the active ship deck, the pinned target card, the shipyard arc
 bench and the sector jump map. Buttons use the ST-3 command button Ryan picked (Dec 13, issue 3370 run 5): on a `Button`,
 `Kit.button(b, k)` for any order or command, `Kit.primary(b, k)` for the one main action on a screen (the ember bar on its
-left edge, ST-3 "Done"), `Kit.go(b, k)` only for a filled go action (Confirm plan), and `Kit.keycap("Esc", k)` for a key as
+left edge, ST-3 "Done"), `Kit.go(b, k)` only for a filled go action (the battle plan's commit, such as Move and fire), and `Kit.keycap("Esc", k)` for a key as
 its own small pill beside its label, never letters jammed against a button edge; a custom-drawn control (the battle deck)
 draws the same art with `Kit.cmd_box(kind, state, k)` and `Kit.keycap_box(k)`. Give every label real inner padding (the
 boxes carry it) so no word or icon touches an edge. Settings controls (issue 3892, ST-4, R585) come from the same kit, on

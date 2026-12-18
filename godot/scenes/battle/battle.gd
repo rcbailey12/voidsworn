@@ -103,7 +103,7 @@ const NO_READY_GUN_IN_RANGE := "No ready gun can reach it."
 # and no other faction reads a Glasswright exception.
 const TIPS := [
 	["select", "Moving and facing", "Click a blue hex to plan your move, Q or E to turn, and Enter to confirm. Moving 3 or more hexes makes you harder to hit, and Brace cuts damage instead of firing."],
-	["target", "Firing", "A red hex marks an enemy your ship can hit: click it to aim, then click Fire or press Enter. Keys 1 to 6 arm a single gun, and Esc closes the card."],
+	["target", "Firing", "Click an enemy on a red hex to aim, then click it again, use Fire or press Enter. Keys 1 to 6 arm a single gun, and Esc closes the card."],
 	["fired", "Taking turns", "Sides take turns one ship at a time, and the round ends when every ship has acted. Press Space to end this ship early, or Tab for the next ship."],
 	["move", "Shields and hull", "The blue bar is your shield pool, shared by every side and recharged each round. The pale bar is hull, and hull damage needs repairs."],
 	["threat", "Threat map", "Press R to see where enemy ships and wings can fire next turn. Darker hexes mean more incoming firepower."],
@@ -248,7 +248,7 @@ var softlock_s := 60.0
 # ---- F1 activation layer (UI only; the rules are untouched): the ship that is up, a rehearsed move, a target
 var plan = null               # a rehearsed move: the reach state the ghost shows; nothing goes to the rules until it is confirmed
 var plan_k := ""              # its hex
-var target := ""              # the enemy the ship that is up has targeted: the odds show; Enter or Fire commits; a second click closes its card (H6-B)
+var target := ""              # the aimed enemy. Fire, Enter or a second click with its card open commits the plan.
 var _pinned_uid := ""         # H6-B (R570): the one ship whose floating target card is pinned beside it
 var atk = null                # a rehearsed attack-move on that target: {st, n, of} (the target is out of reach from here)
 # Issue 1589 (Ryan, Nov 22 2026): the whole turn is planned on the ghost, then one commit plays it as one event. aims are the
@@ -7653,7 +7653,7 @@ func _ptr_refresh() -> void:
 		if target == "":
 			hud.set_panel(_panel_info())
 			hud.set_target(_target_info())
-		if not over_card and mode == "" and hid != "" and hid != _pinned_uid:
+		if not over_card and mode == "" and hid != "":
 			_hud_set_hover_ship(_hover_ship_info(hid), _ship_screen_pos(hid), _ship_keepout_box(hid))
 		else:
 			_hud_clear_hover_ship()
@@ -8445,7 +8445,7 @@ func _on_hover(p: Vector2) -> void:
 				if uid_changed and target == "":
 					hud.set_panel(_panel_info())
 					hud.set_target(_target_info())
-				if hid != _pinned_uid:
+				if hid != _pinned_uid or _fire_ready(hid):
 					var need_hover: bool = uid_changed or hex_changed or not is_instance_valid(hud) or hud.get("target_card") == null \
 						or hud.target_card.hover_data.is_empty() or str(hud.target_card.hover_data.get("id", "")) != hid
 					if need_hover:
@@ -8589,26 +8589,23 @@ func _on_click() -> void:
 		handed_t = Time.get_ticks_msec() / 1000.0
 		return
 	if not u.is_empty() and u["side"] == "enemy":
-		# H6-B (R570): first click targets & pins the H6-B card; a second click on the same ship closes its card
-		# without committing fire (explicit Fire action or Enter commits).
+		# Show the odds before committing. Reopening a closed card leaves the whole plan intact.
 		var uid := str(u["id"])
 		if _pinned_uid == uid:
-			_pinned_uid = ""
-			if inspect == uid:
-				inspect = ""
-			_hud_unpin_target()
-			sfx.play("ui_cancel")
-			_refresh_ui()
+			if _fire_ready(uid):
+				_confirm()
+			else:
+				_close_pin_only()
 			return
 		_pinned_uid = uid
+		if _fire_ready(uid):
+			target = uid
+			inspect = uid
+			sfx.play("ui_click")
+			_refresh_ui()
+			return
 		if _usable(s):
-			if _aimed(uid) or (atk != null and target == uid):
-				target = uid
-				inspect = uid
-				sfx.play("ui_click")
-				_refresh_ui()
-			else:
-				_target(uid)
+			_target(uid)
 			return
 		inspect = uid
 		plog.note("inspects")
@@ -8716,6 +8713,29 @@ func _aimed(tid: String) -> bool:
 		if str(a["tid"]) == tid:
 			return true
 	return false
+
+
+# Issue 4073: the card, click and hover all ask whether confirming would fire at this ship.
+# A closed card must be reopened before the ship itself can commit the plan.
+func _fire_ready(tid: String) -> bool:
+	return tid != "" and mode == "" and wing_sel == "" and _can_act() \
+		and (_aimed(tid) or (atk != null and target == tid)) and _usable(_sel_unit())
+
+
+func _fire_cta(tid: String) -> Dictionary:
+	if not _fire_ready(tid):
+		return {}
+	var verb := _plan_verb()
+	var detail := ""
+	if atk != null:
+		detail = _burn_summary() + " at " + _name(tid) + ".\n"
+	elif aims.size() > 1:
+		var picks := PackedStringArray()
+		for a in aims:
+			var count: int = a["guns"].size()
+			picks.append("%d gun%s at %s" % [count, "" if count == 1 else "s", _name(a["tid"])])
+		detail = ", ".join(picks) + ".\n"
+	return {"verb": verb, "tip": verb + " (Enter)\n" + detail + "Clicking the ship again also plays the whole plan. Fire cannot be undone."}
 
 
 # Issue 2033: the priority section of the pick on tid ("" when none is called or tid is not aimed)
@@ -8857,7 +8877,7 @@ func _confirm() -> void:
 	if st != null and st.has("rot"):
 		rot = int(st["rot"])   # a turn in place: the rules' rotate, once per step, as Q/E always did
 		st = null
-	elif st != null and int(st.cost) == 0 and int(st.q) == int(_sel_unit()["q"]) and int(st.r) == int(_sel_unit()["r"]) and int(st.f) == int(_sel_unit()["facing"]):
+	elif st != null and not _plan_moves(_sel_unit()):
 		st = null   # the ghost is where the ship already sits: nothing to move
 	var picks: Array = aims.duplicate(true)
 	if st == null and rot == 0 and picks.is_empty():
@@ -9467,10 +9487,8 @@ func _attack_tip(t_id: String) -> String:
 	t += "\n" + rows
 	if n > 0:
 		var action: String = "Click to aim (nothing fires yet)."
-		if burn:
-			action = "Click again or press Enter to burn to the marked hex and fire."
-		elif _aimed(t_id):
-			action = "Aimed. Click again or Enter to play the plan (%d weapon%s here)." % [n, "s" if n > 1 else ""]
+		if _fire_ready(t_id):
+			action = "Click again to fire or press Enter." if _pinned_uid == t_id else "Click to reopen the card or press Enter to fire."
 		t += "[color=#ff8a3a]%s[/color]" % action
 	else:
 		var am = _attack_move(t_id) if aims.is_empty() and int(su.get("moveLeft", 0)) > 0 else null
@@ -10092,23 +10110,42 @@ func _refresh_ui() -> void:
 	# F1: a click changes what the hovered thing means (targeted, planned): refresh its tip without waiting for the mouse
 	if _hover_uid != "" and mode == "":
 		hud.show_tip("", Vector2.ZERO)
-		if mine and not busy and not ended and sel != "" and _hover_uid != _pinned_uid \
-				and is_instance_valid(hud) and hud.get("target_card") != null and not hud.target_card.hover_data.is_empty():
+		if mine and not busy and not ended and sel != "" and hud.get("target_card") != null \
+				and (_hover_uid == _pinned_uid or not hud.target_card.hover_data.is_empty()):
 			_hud_set_hover_ship(_hover_ship_info(_hover_uid), _ship_screen_pos(_hover_uid), _ship_keepout_box(_hover_uid))
 	elif hud.tip.visible and DisplayServer.get_name() != "headless":
 		hud.show_tip(_tip(), get_viewport().get_mouse_position())
 
 
-# F1: the activation card. Which ship is up, its three steps (move, fire, end) with what is left of each, one plain
-# sentence on what to do next (never "done" while something is left: the same test as the automatic end), and the buttons.
+func _plan_moves(u: Dictionary) -> bool:
+	return plan != null and not (int(plan.cost) == 0 and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) and int(plan.f) == int(u["facing"]))
+
+
+# Both buttons commit the whole plan. The last target's bearing count can be just one part of a split volley.
+func _plan_verb() -> String:
+	if mode == "ram":
+		return "Ram"
+	if atk != null and target != "":
+		return "Burn and fire"
+	var u := _sel_unit()
+	if _plan_moves(u) or aims.is_empty():
+		var turn := plan != null and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"])
+		return ("Turn" if turn else "Move") + (" here" if aims.is_empty() else " and fire")
+	var guns := 0
+	for a in aims:
+		guns += a["guns"].size()
+	if guns == 1:
+		return "Fire the " + str(u["weapons"][aims[0]["guns"][0]]["name"])
+	return "Fire %d guns" % guns
+
+
 # Issue 1589: the card's words for the open plan: the move, each pick with its expected damage from the ghost, what is still
 # free, and the button that commits it all.
 func _plan_text(id: String) -> Dictionary:
 	var rows := PackedStringArray()
 	var says := PackedStringArray()
 	var u := _sel_unit()
-	var moves := plan != null and not (int(plan.cost) == 0 and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) and int(plan.f) == int(u["facing"]))
-	if moves:
+	if _plan_moves(u):
 		var tn := int(plan.get("t", 0))
 		var turns := (", %d turn%s" % [tn, "" if tn == 1 else "s"]) if tn > 0 else ""
 		if int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]):
@@ -10117,10 +10154,8 @@ func _plan_text(id: String) -> Dictionary:
 		else:
 			rows.append("[color=#7fc4ff]Move:[/color] %d movement%s. The ghost shows where it ends and which way it faces (Q/E turn it)." % [int(plan.cost), turns])
 			says.append("Move %d%s." % [int(plan.cost), turns])
-	var guns := 0
 	for a in aims:
 		var set: Array = a["guns"]
-		guns += set.size()
 		var volley := _volley_preview(id, set, str(a["tid"]), plan, str(a.get("sec", "")))
 		var sh := 0.0
 		var hl := 0.0
@@ -10135,10 +10170,8 @@ func _plan_text(id: String) -> Dictionary:
 		rows.append("%d more gun%s bear%s %s: click a highlighted enemy to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
-	# Issue 3999 (hybrid, from Arm B): the deck's button reads Confirm plan (issue 3737), so the hint names it.
-	rows.append("[b]Enter or Confirm plan plays it all out.[/b] Backspace steps back, Esc clears the plan.")
-	var turn_only: bool = plan != null and plan.has("rot")
-	var go := ("Turn and fire (Enter)" if turn_only else "Move and fire (Enter)") if moves and guns > 0 else ("Fire %d gun%s (Enter)" % [guns, "" if guns == 1 else "s"] if guns > 0 else ("Turn here (Enter)" if plan != null and int(plan.q) == int(u["q"]) and int(plan.r) == int(u["r"]) else "Move here (Enter)"))
+	rows.append("[b]Enter plays the whole plan.[/b] Backspace steps back, Esc closes the card first, then clears the plan.")
+	var go := _plan_verb() + " (Enter)"
 	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
 
 
@@ -10216,7 +10249,7 @@ func _card_info() -> Dictionary:
 		say = "Ram %s: about %d hull to it, %d recoil to you." % [_name(rm["target"]), int(rm["dmg"]), int(rm["recoil"])]
 		if float(rm["recoil"]) >= float(u["hp"]):
 			say += " The recoil will destroy your ship."
-		btns.append({"text": "Ram (Enter)", "act": "confirm", "on": true, "primary": true})
+		btns.append({"text": _plan_verb() + " (Enter)", "act": "confirm", "on": true, "primary": true})
 		btns.append({"text": "Cancel (Esc)", "act": "cancel", "on": true})
 	elif mode == "board" and not (ui.get("board", []) as Array).is_empty():
 		var rows := PackedStringArray()
@@ -10227,8 +10260,8 @@ func _card_info() -> Dictionary:
 		btns.append({"text": "Cancel (Esc)", "act": "cancel", "on": true})
 	elif target != "" and atk != null:
 		say = "In reach after a " + _burn_summary() + "."
-		hint = say + " Uses %d movement. The ghost marks the stop. [b]Click again or press Enter to go.[/b] Esc cancels." % int(atk["st"].cost)
-		btns.append({"text": "Burn and fire (Enter)", "act": "confirm", "on": true, "primary": true})
+		hint = say + " Uses %d movement. The ghost marks the stop. [b]Press Enter to burn and fire.[/b] Esc closes the card first, then cancels." % int(atk["st"].cost)
+		btns.append({"text": _plan_verb() + " (Enter)", "act": "confirm", "on": true, "primary": true})
 		btns.append({"text": "Cancel (Esc)", "act": "cancel", "on": true})
 		keys = "Enter goes · Backspace undoes · Esc cancels"
 	elif plan != null or not aims.is_empty():
@@ -10278,9 +10311,12 @@ func _card_info() -> Dictionary:
 	var cue := ""
 	if not nothing and not ending and not braced and ((target != "" and atk != null) or not aims.is_empty()):
 		cue = _plan_cue(ru, float(atk["st"].cost) if atk != null else (float(plan.get("cost", 0)) if plan != null else 0.0))
+	var armed_info := {}
+	if armed >= 0 and armed < u["weapons"].size() and id == sel and mode == "" and wing_sel == "" and not (braced or nothing or ending):
+		armed_info = {"name": str(u["weapons"][armed]["name"]), "i": armed}
 	return {"name": str(u["name"]), "cls": _class_label(u["cls"]), "flag": u["flagship"], "tag": "ACTING" if u["active"] else "UP",
 		"more": ("%d more ready" % more) if more > 0 else "last ship this round", "steps": steps, "hint": hint, "say": say, "keys": keys, "buttons": btns, "aim": target != "" and plan == null,
-		"cue": cue,
+		"cue": cue, "armed": armed_info,
 		"teach": not tips_off}   # issue 3370 run 5: the deck's how-to prompt and plan key row show only with Teaching tips on
 
 
@@ -11499,6 +11535,9 @@ func _ship_screen_pos(uid: String) -> Vector2:
 func _hover_ship_info(uid: String) -> Dictionary:
 	if uid == "" or not VU.has(uid) or VU[uid]["dead"] or not _api_join():
 		return {}
+	if uid == _pinned_uid:
+		# The open card already shows the odds. Only the second-click hint belongs over the ship.
+		return {"id": uid, "verb": _click_verb(uid)}
 	var u: Dictionary = VU[uid]
 	var d: Dictionary = disp.get(uid, {"hp": u["hp"], "sh": u["sh"], "shp": _z0(u.get("shp"))})
 	var best_hit := -1
@@ -11537,16 +11576,16 @@ func _hover_ship_info(uid: String) -> Dictionary:
 
 
 # Issue 3999 (R177): what a click on this ship does now, in one word or two, from the same branches as _on_click: the
-# hover readout says it instead of a fixed "Click to pin". "" when a click does nothing.
+# hover readout says it. "" when a click does nothing.
 func _click_verb(uid: String) -> String:
-	if not VU.has(uid) or api == null or api.phase != "player" or ended or ending or busy:   # a click while the threat map computes is kept and replayed
+	if not VU.has(uid) or api == null or api.phase != "player" or ended or ending or busy or mode != "" or wing_sel != "":
 		return ""
 	var u: Dictionary = VU[uid]
 	var s := _sel_unit()
 	if u["side"] == "enemy":
 		if _pinned_uid == uid:
-			return "Unpin"
-		if not _usable(s) or _aimed(uid) or (atk != null and target == uid):
+			return "Fire" if _fire_ready(uid) else "Unpin"
+		if not _usable(s) or _fire_ready(uid):
 			return "Pin"
 		if not _firing_set(uid).is_empty():
 			return "Aim"
@@ -11759,13 +11798,15 @@ func _target_info(tid_override := "") -> Dictionary:
 			line = "%s%s: about %d damage" % [who, " from the planned hex" if plan != null else "", total]
 			line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
 	var parts: Array[Dictionary] = _plate_state[tid]["sections"] if _plate_state.has(tid) else ShipSections.read(tu)
+	var fire := _fire_cta(tid)
 	return {"id": tid, "side": "enemy", "cls": _class_label(tu["cls"]), "code": view.code if is_instance_valid(view) else "",
 		"name": str(tu["name"]), "flag": tu["flagship"], "hunter": bool(tu.get("hunter", false)),
 		"hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
 		"arm": int(round(float(foe.get("armor", 0)) * 100.0)), "ev": int(_z0(foe.get("ev"))), "sections": parts,
 		"damage_summary": _section_damage_summary(parts),
 		"defenses": _target_defenses(foe), "exp_hull": hull, "exp_shields": shields, "line": line, "burn_line": burn_line,
-		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds, "can_call": _aimed(tid) and _can_act(),
+		"los_blocked": los_blocked, "los_text": los_text, "weapon_odds": weapon_odds,
+		"fire": fire, "can_call": not fire.is_empty() and atk == null,
 		"bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,
 		"gun_index": best_index, "gun": gun, "kind": kind,
 		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": _called_info(tid),

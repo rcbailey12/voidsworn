@@ -7,7 +7,7 @@
   [
     "target",
     "Firing",
-    "A red hex marks an enemy your ship can hit: click it to aim, then click Fire or press Enter. Keys 1 to 6 arm a single gun, and Esc closes the card."
+    "Click an enemy on a red hex to aim, then click it again, use Fire or press Enter. Keys 1 to 6 arm a single gun, and Esc closes the card."
   ],
   [
     "fired",

@@ -69,6 +69,11 @@ func _click_then_enter(ship: String) -> void:
 				_click_hex(st.q, st.r)
 				_click_unit(tid)
 				_check(b.plan_k == key and b.target == "" and b.aims.is_empty(), "the refused shot keeps the ghost on its planned hex")
+				_check(b._pinned_uid == tid and not b.hud.target_card.fire_rect.has_area() and b._click_verb(tid) == "Unpin",
+					"an inspected enemy out of reach offers no Fire button")
+				_click_unit(tid)
+				_check(b._pinned_uid == "" and not b.hud.is_target_pinned() and b.batches.is_empty() and b.plan_k == key,
+					"a second click on the un-aimed enemy unpins without committing even the move")
 				b.hold = true
 				b._on_key(KEY_ENTER)
 				var events: Array = b.batches[0]["events"] if b.batches.size() == 1 else []
@@ -107,6 +112,12 @@ func _burn_hotkey() -> void:
 	# Six hexes ahead of the destroyer, its torpedo can fire from here and its battery needs to move.
 	var tid := await _last_enemy(6)
 	_check(b._firing_set(tid) == [0], "the torpedo alone can fire from the destroyer's hex")
+	_click_unit(tid)
+	var single := "Fire the " + str(b.VU[b.sel].weapons[0].name)
+	_check(b.hud.ledger._action().label == single and b.hud.target_card.pinned_data.fire.verb == single,
+		"with one gun in reach, both actions name the torpedo")
+	b._on_key(KEY_ESCAPE)
+	b._on_key(KEY_ESCAPE)
 	b._on_key(KEY_2)
 	_click_unit(tid)
 	var planned: bool = b.atk != null and b.atk.weapons == [1] and b.target == tid and b.plan_steps.size() == 1
@@ -114,6 +125,9 @@ func _burn_hotkey() -> void:
 	if not planned:
 		return
 	var attack: Dictionary = b.atk.duplicate(true)
+	_check(b.hud.target_card.fire_rect.has_area() and b._click_verb(tid) == "Fire"
+		and b.hud.ledger._action().label == "Burn and fire" and b.hud.target_card.pinned_data.fire.verb == "Burn and fire",
+		"Burn and fire has matching deck and card actions even without a called shot")
 	b._on_key(KEY_1)
 	_check(b.atk == attack and b.target == tid and b.aims.is_empty() and b.plan_steps.size() == 1,
 		"a weapon hotkey preserves the Burn and fire stop, target and shot")
@@ -121,6 +135,16 @@ func _burn_hotkey() -> void:
 	b._on_key(KEY_BACKSPACE)
 	_check(b.plan_steps.is_empty() and b.atk == null and b.target == "" and b.aims.is_empty() and b.armed == 1,
 		"one Backspace undoes only the Burn and fire step")
+	_check(not b.hud.target_card.fire_rect.has_area(), "undoing the aim removes the Fire button")
+	b._on_key(KEY_ESCAPE)
+	_click_unit(tid)
+	b.hold = true
+	_click_unit(tid)
+	var events: Array = b.batches[0].events if b.batches.size() == 1 else []
+	_check(events.any(func(e): return e.t == "move") and events.any(func(e): return e.t == "fire" and e.target == tid),
+		"clicking the pinned Burn and fire target commits the move and shot once")
+	b.hold = false
+	await _wait_idle(30000)
 
 
 func _called_volley() -> void:
@@ -141,6 +165,10 @@ func _called_volley() -> void:
 	var still := {"q": shooter.q, "r": shooter.r, "f": shooter.facing}
 	var plain_gun: float = b._fire_preview(b.sel, wi, tid).hit
 	_check(plain > 15 and b._aim_sec(tid) == "", "a planned volley starts on Any")
+	var count: int = b.aims[0].guns.size()
+	_check(count > 1 and b.hud.ledger._action().label == "Fire %d guns" % count
+		and b.hud.target_card.pinned_data.fire.verb == "Fire %d guns" % count,
+		"both actions count the guns aimed at the hull")
 	b.hud.action.emit("called", "eng")
 	_check(b._aim_sec(tid) == "eng" and b._target_info().hit == plain - 10 and _rules() == before,
 		"Engines changes the preview without changing the battle")
@@ -483,8 +511,11 @@ func _run() -> void:
 	L.size = keep_size
 	L.layout()
 	b.hold = true
-	b._confirm()
-	_check(b.batches.size() == 1, "the commit makes one batch (%d)" % b.batches.size())
+	_check(b._pinned_uid == picks[-1] and b._click_verb(picks[-1]) == "Fire" and b.hud.ledger._action().label == "Move and fire"
+		and b.hud.target_card.pinned_data.fire.verb == "Move and fire",
+		"the last pinned enemy offers to fire the whole split volley")
+	_click_unit(picks[-1])
+	_check(b.batches.size() == 1, "the second click on the pinned target makes one batch (%d)" % b.batches.size())
 	var kinds: Array = []
 	var hit_ids := {}
 	if b.batches.size() >= 1:
