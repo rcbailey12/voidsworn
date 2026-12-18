@@ -81,13 +81,16 @@ function lineXPSummary(events) {
 // Job 7 step 11 reads Nemesis rates from the #122 counters in run_end; it keeps no Nemesis counter of its own.
 // Escape rate: share of finished runs with at least one escape. Compounding rate: share of compounding counter
 // entries above zero at run end (the Chorus fed counter today).
+// R589 (issue 4069): Godot writes the record as run_end "hunter"; saves from before Wave 3 keep "nem". Read either.
+const hunterRecord = e => (e.hunter && typeof e.hunter === 'object') ? e.hunter : (e.nem && typeof e.nem === 'object') ? e.nem : null;
 function nemesisRates(events) {
-  const rows = (events || []).filter(e => e && e.ev === 'run_end' && e.nem && typeof e.nem === 'object');
+  const rows = (events || []).filter(e => e && e.ev === 'run_end' && hunterRecord(e));
   let escapes = 0, escapeRuns = 0, compoundRuns = 0, compoundActive = 0, compoundTotal = 0;
   for (const e of rows) {
-    const esc = number(e.nem.escapes) ? e.nem.escapes : 0;
+    const h = hunterRecord(e);
+    const esc = number(h.escapes) ? h.escapes : 0;
     escapes += esc; if (esc > 0) escapeRuns++;
-    const comp = e.nem.compound && typeof e.nem.compound === 'object' ? e.nem.compound : {};
+    const comp = h.compound && typeof h.compound === 'object' ? h.compound : {};
     for (const fac of Object.keys(comp)) {
       const n = number(comp[fac]) ? comp[fac] : 0;
       compoundRuns++; compoundTotal += n; if (n > 0) compoundActive++;

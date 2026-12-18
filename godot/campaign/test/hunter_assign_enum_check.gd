@@ -6,7 +6,7 @@ const SEEDS := 500
 
 
 func _initialize() -> void:
-	GUARD.arm(self, "nem_assign_enum_check")
+	GUARD.arm(self, "hunter_assign_enum_check")
 	_run.call_deferred()
 
 
@@ -27,7 +27,7 @@ func _run() -> void:
 			c.META = c.defaultMeta()
 			c.newRun("vex", fac, {}, false)
 			var run = c.RUN
-			var a = run.get("nemAssign") if run is Dictionary else null
+			var a = run.get("hunterAssign") if run is Dictionary else null
 			if not a is Array or a.size() != 3 or a[0] == a[1] or a[1] == a[2] or a.any(func(h): return h == fac or h not in run["foes"]):
 				printerr("FAIL: hunter assignment for %s seed %d: %s" % [fac, seed, str(a)])
 				quit(1)
@@ -37,5 +37,5 @@ func _run() -> void:
 		printerr("FAIL: the six player factions did not all run")
 		quit(1)
 		return
-	print("PASS: exact Nemesis assignment constraints across %d Godot runs" % runs)
+	print("PASS: exact Hunter assignment constraints across %d Godot runs" % runs)
 	quit(0)

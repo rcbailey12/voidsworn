@@ -5,7 +5,7 @@ const repo = 'test/game', branch = 'codex/issue-2341', sha = '1'.repeat(40);
 const pull = { number: 7, state: 'open', base: { ref: 'main', repo: { full_name: repo } }, head: { ref: branch, sha, repo: { full_name: repo } } };
 const paths = ['godot/rules/test/saved/results.json'];
 assert.equal(savedResultsChanged(['godot/rules/test/saved/records/t1.jsonl.br']), true);
-assert.equal(savedResultsChanged(['godot/campaign/test/saved/nem.txt.br']), true);
+assert.equal(savedResultsChanged(['godot/campaign/test/saved/hunter.txt.br']), true);
 assert.equal(savedResultsChanged(['godot/campaign/test/saved/results.json']), true);
 assert.equal(savedResultsChanged(['godot/rules/test/saved/diff_vs_main.js', 'godot/campaign/test/saved/changes_2205.txt']), false);
 assert.equal(hasRulesChange('````text\n```\nRules change: copied example\n````\n<!-- Rules change: hidden -->\nRules change: \t'), false);

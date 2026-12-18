@@ -43,13 +43,13 @@ func _run() -> void:
 
 	campaign.mapScreen()
 	campaign.act("enterNode", campaign.availableNodes()[0])
-	# Stage a weakness found during the Nemesis fight so the capture checks the victory label.
-	var nem := campaign.nemBattleCfg()
-	var hidden: Array = nem["weak"].filter(func(key): return not nem["revealed"].has(key))
+	# Stage a weakness found during the Hunter fight so the capture checks the victory label.
+	var hunter := campaign.hunterBattleCfg()
+	var hidden: Array = hunter["weak"].filter(func(key): return not hunter["revealed"].has(key))
 	if hidden.size() < 2:
-		_fail("the seeded Nemesis needs two hidden weaknesses"); return
-	campaign.B["cfg"]["nemesis"] = nem
-	campaign.B["nemFound"] = [hidden.back()]
+		_fail("the seeded Hunter needs two hidden weaknesses"); return
+	campaign.B["cfg"]["hunter"] = hunter
+	campaign.B["hunterFound"] = [hidden.back()]
 	campaign.act("battle", "win")
 	if campaign.modal_d["kind"] == "prize": campaign.act("prizeConfirm")
 	if not await _card("victory", "V1177_victory"): return

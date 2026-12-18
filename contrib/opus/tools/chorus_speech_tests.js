@@ -51,12 +51,12 @@ for (const group of ['by_enemy', 'by_objective', 'outcome', 'events', 'by_cond']
 pool('rival_lines.chorus', story('rival_lines').chorus);
 add('arcs.chorus.medal.d', story('arcs').chorus.medal.d);
 
-const nem = t.NEM_VOICE.chorus;
+const nem = t.HUNTER_VOICE.chorus;   // R589: the table was NEM_VOICE
 for (const [key, value] of Object.entries(nem)) {
   // Lessons are neutral tactical advice about the Chorus, not spoken by it.
-  if (key !== 'lessons') pool('NEM_VOICE.chorus.' + key, value);
+  if (key !== 'lessons') pool('HUNTER_VOICE.chorus.' + key, value);
 }
-for (const key of Object.keys(t.NEM_LINES.gloat)) {
+for (const key of Object.keys(t.HUNTER_LINES.gloat)) {
   assert(Object.hasOwn(nem.gloat, key), 'Missing Chorus gloat: ' + key);
 }
 

@@ -96,7 +96,7 @@ func _draw() -> void:
 		if cw + _px(50) < w:
 			name_w -= cw + _px(8)
 			_word(count, _num, 17, Vector2(x + w - cw, y), cw + 1, GS.GLACIER)
-	var name_color := GS.MAP_EMBER if is_up else (GS.NEM if state["nemesis"] else GS.TEXT)
+	var name_color := GS.MAP_EMBER if is_up else (GS.HUNTER if state["hunter"] else GS.TEXT)
 	_word(state["name"], _medium, 19, Vector2(x, y), name_w, name_color)
 	y += _row_h(_medium, 19) + _px(2)
 	var shield := Rect2(x, y, w, _px(4))

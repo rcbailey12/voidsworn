@@ -192,26 +192,26 @@ func check_cards(c: CampaignScript, cards: Dictionary) -> void:
 			check(drawn_id == qid, "%s queued event %s did not surface when due (got %s)" % [faction, qid, drawn_id])
 			check_card(c, cards[qid], qcard)
 
-	check(CampaignScript.BattleAPI.nem_entry(c.NEM_TRAITS, "boarders", "chorus")["n"] == "Breach pods",
+	check(CampaignScript.BattleAPI.hunter_entry(c.HUNTER_TRAITS, "boarders", "chorus")["n"] == "Breach pods",
 		"Chorus boarders retain their key and use the biological name")
-	check(CampaignScript.BattleAPI.nem_entry(c.NEM_WEAK, "flank", "chorus")["n"] == "Thin aft hide",
+	check(CampaignScript.BattleAPI.hunter_entry(c.HUNTER_WEAK, "flank", "chorus")["n"] == "Thin aft hide",
 		"Chorus flank retains its key and uses the biological name")
-	check(CampaignScript.BattleAPI.nem_entry(c.NEM_WEAK, "flank", "corsair")["n"] == "Thin stern plating",
+	check(CampaignScript.BattleAPI.hunter_entry(c.HUNTER_WEAK, "flank", "corsair")["n"] == "Thin stern plating",
 		"Other factions still use the base weakness name")
 
 func state(c: CampaignScript) -> Dictionary:
 	var run: Dictionary = c.RUN
 	var s := {"credits": run["credits"], "xp": 0, "relics": run["relics"].size(),
 		"refits": run["inventory"].size(), "ships": run["fleet"].size(), "hull": 0,
-		"marks": 0, "wing_perks": 0, "intel": 0, "clock": run["nemClock"]}
+		"marks": 0, "wing_perks": 0, "intel": 0, "clock": run["hunterClock"]}
 	for ship in run["fleet"]:
 		s["xp"] += ship["cap"]["xp"]
 		s["refits"] += ship["mods"].size()
 		s["hull"] += ship["hp"]
 		s["marks"] += ship["mk"]
 		s["wing_perks"] += ship.get("wingVet", {}).get("perks", []).size()
-	for nem in run["nems"].values():
-		s["intel"] += nem["revealed"].size()
+	for hunter in run["hunters"].values():
+		s["intel"] += hunter["revealed"].size()
 	return s
 
 func add_delta(row: Dictionary, before: Dictionary, after: Dictionary) -> void:

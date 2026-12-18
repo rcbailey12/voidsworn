@@ -631,7 +631,7 @@ func _run() -> void:
 	await battle._play_event({"t": "order", "order": "brace", "unit": "e"})
 	await battle._play_event({"t": "board", "unit": "p", "target": "e", "result": "repel", "kill": 0, "loss": 0})
 	await battle._play_event({"t": "board", "unit": "e", "target": "p", "result": "repel", "kill": 0, "loss": 0})
-	await battle._play_event({"t": "adaptation", "source": "nemesis"})
+	await battle._play_event({"t": "adaptation", "source": "hunter"})
 	await battle._play_event({"t": "adaptation", "source": "carrier_report"})
 	await create_timer(0.3).timeout
 	_ok(heard.count("brace_lock") == 2, "brace dispatches for both sides")
@@ -1189,16 +1189,16 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 		for b in scr.find_children("Close", "Button", true, false): close_role = str(b.get_meta("kit_sound", ""))
 	_ok(scr != null and _pressables(scr).size() > 0 and cu.is_empty() and close_role == "back", "1448 Career: every tab and button plays a ui cue, Close plays back (%s, close %s)" % [str(cu), close_role])
 	S.free()
-	# 4. ui_boss when a boss or Nemesis fight is entered, not for an ordinary fight
+	# 4. ui_boss when a boss or Hunter fight is entered, not for an ordinary fight
 	var hostc := QuietHost.new()
 	root.add_child(hostc)
 	hostc.C = Campaign.new()
 	var boss_heard := []
-	for cfg in [{"kind": "boss"}, {"kind": "elite", "nemesis": {"name": "x"}}, {"kind": "battle"}]:
+	for cfg in [{"kind": "boss"}, {"kind": "elite", "hunter": {"name": "x"}}, {"kind": "battle"}]:
 		ear.heard.clear(); hostc.in_battle = false; hostc.C.pending_battle = cfg
 		hostc._on_battle()
 		boss_heard.append(ear.heard.has("ui_boss"))
-	_ok(boss_heard == [true, true, false], "1448 ui_boss plays on entering a boss or Nemesis fight, not an ordinary one (%s)" % str(boss_heard))
+	_ok(boss_heard == [true, true, false], "1448 ui_boss plays on entering a boss or Hunter fight, not an ordinary one (%s)" % str(boss_heard))
 	hostc.free()
 	# 5. one end sound: the music fanfare, or the synth sting only when the music cannot play
 	var b := QuietBattle.new()

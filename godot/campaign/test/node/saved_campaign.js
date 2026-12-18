@@ -2,9 +2,9 @@
 // reviewed results in the repo (godot/campaign/test/saved/), not against a fresh JS run.
 //   GODOT=... node godot/campaign/test/node/saved_campaign.js check  [first_seed last_seed]   (default 1 30)
 //   GODOT=... node godot/campaign/test/node/saved_campaign.js update [first_seed last_seed]   (after a reviewed change)
-//   SAVED_CAMPAIGN_NEW_NEMESIS=1 ... update    only when Nemesis scenarios were added or removed on purpose (else the saved
+//   SAVED_CAMPAIGN_NEW_HUNTER=1 ... update     only when Hunter scenarios were added or removed on purpose (else the saved
 //                                             scenario list must match line for line)
-// It plays the seeded bot runs (parity_campaign.gd) and the Nemesis scenarios (nem_scenarios.gd) in Godot and compares the
+// It plays the seeded bot runs (parity_campaign.gd) and the Hunter scenarios (hunter_scenarios.gd) in Godot and compares the
 // exact bytes with the saved copies. A changed run names its first changed step and field (compare_campaign.js), so a
 // pull request that changes campaign rules shows what moved; update rewrites the saved copies for that same pull request.
 'use strict';
@@ -32,7 +32,7 @@ const godot = (args, log) => {
 };
 // Codex review of PR 1669: a short or broken run must never pass or become the saved result. A seeded run is whole when every
 // line is a record numbered in order from 0, opens with start, reaches startRun, resolves at least one battle (win, loss or
-// partial), and ends with a single end record. Nemesis lines are "<scenario words> <JSON>".
+// partial), and ends with a single end record. Hunter lines are "<scenario words> <JSON>".
 function problem(name, bytes) {
   const lines = bytes.toString('utf8').replace(/\n$/, '').split('\n');
   if (name.startsWith('c')) {
@@ -48,19 +48,21 @@ function problem(name, bytes) {
     if (!rows.some(r => r.act === 'battle' && ['win', 'loss', 'partial'].includes(r.arg))) return 'the run resolves no battle';
     return null;
   }
-  if (!lines.length || !lines[0]) return 'no Nemesis scenario lines';
+  if (!lines.length || !lines[0]) return 'no Hunter scenario lines';
   for (let j = 0; j < lines.length; j++) {
-    if (nemLabel(lines[j]) === null) return `Nemesis line ${j + 1} is not "<scenario> <JSON>"`;
+    if (hunterLabel(lines[j]) === null) return `Hunter line ${j + 1} is not "<scenario> <JSON>"`;
   }
   return null;
 }
-// The scenario label of a Nemesis line: every word before its JSON value (e.g. "g corsair"), the shortest such prefix.
-const nemLabel = l => {
+// The scenario label of a Hunter line: every word before its JSON value (e.g. "g corsair"), the shortest such prefix.
+const hunterLabel = l => {
   const w = l.split(' ');
   for (let k = 1; k < w.length; k++) { try { JSON.parse(w.slice(k).join(' ')); return w.slice(0, k).join(' '); } catch { /* next */ } }
   return null;
 };
-const nemTags = b => b.toString('utf8').replace(/\n$/, '').split('\n').map(nemLabel);
+const hunterTags = b => b.toString('utf8').replace(/\n$/, '').split('\n').map(hunterLabel);
+// R589 (issue 4069): the env name was SAVED_CAMPAIGN_NEW_NEMESIS before Wave 3; both are accepted.
+const NEW_HUNTER = process.env.SAVED_CAMPAIGN_NEW_HUNTER || process.env.SAVED_CAMPAIGN_NEW_NEMESIS;
 if (process.env.SAVED_CAMPAIGN_SELFTEST) {
   // node saved_campaign.js with SAVED_CAMPAIGN_SELFTEST=1: every saved archive passes; a truncated or reordered run fails.
   const m = JSON.parse(fs.readFileSync(path.join(HOME, 'results.json'), 'utf8'));
@@ -78,7 +80,7 @@ if (process.env.SAVED_CAMPAIGN_SELFTEST) {
     'not JSON': [...c2.slice(0, -1), 'oops', c2.at(-1)],
   };
   for (const [k, v] of Object.entries(cases)) if (!problem('c2.jsonl', Buffer.from(v.join('\n') + '\n'))) { console.log('FAIL selftest: accepted ' + k); process.exit(1); }
-  if (!problem('nem.txt', Buffer.from('a1 not json\n'))) { console.log('FAIL selftest: accepted a broken Nemesis line'); process.exit(1); }
+  if (!problem('hunter.txt', Buffer.from('a1 not json\n'))) { console.log('FAIL selftest: accepted a broken Hunter line'); process.exit(1); }
   console.log(`PASS saved_campaign selftest: ${n} saved files are whole; ${Object.keys(cases).length + 1} broken shapes refused`);
   process.exit(0);
 }
@@ -87,9 +89,9 @@ const fail = m => { fails++; console.log('  FAIL ' + m); };
 console.log(`Campaign check (Godot only, against the saved results): seeds ${a} to ${z}; run folder ${out}`);
 const g1 = godot(['res://campaign/test/parity_campaign.gd', '--', out, ...seeds.map(String)], 'campaign_godot.log');
 if (!g1.ok) fail(`Godot campaign runs exited ${g1.status}${g1.errs.length ? ': ' + g1.errs.join(' | ') : ''} (see ${out}/campaign_godot.log)`);
-const g2 = godot(['res://campaign/test/nem_scenarios.gd', '--', path.join(out, 'nem.txt')], 'nem_godot.log');
-if (!g2.ok) fail(`Godot Nemesis scenarios exited ${g2.status}${g2.errs.length ? ': ' + g2.errs.join(' | ') : ''} (see ${out}/nem_godot.log)`);
-const items = [...seeds.map(s => `c${s}.jsonl`), 'nem.txt'];
+const g2 = godot(['res://campaign/test/hunter_scenarios.gd', '--', path.join(out, 'hunter.txt')], 'hunter_godot.log');
+if (!g2.ok) fail(`Godot Hunter scenarios exited ${g2.status}${g2.errs.length ? ': ' + g2.errs.join(' | ') : ''} (see ${out}/hunter_godot.log)`);
+const items = [...seeds.map(s => `c${s}.jsonl`), 'hunter.txt'];
 const manifestPath = path.join(HOME, 'results.json');
 const manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : { version: 1, compression: 'brotli-5-window24', files: {} };
 let changed = 0; const writes = [];
@@ -101,12 +103,12 @@ for (const name of items) {
   if (broken) { fail(`${name}: Godot wrote a broken result: ${broken} (see ${file})`); continue; }
   if (mode === 'update') {
     if (!g1.ok || !g2.ok) continue;
-    // Artoo on PR 1669 (3ca8bd98): a parseable subset must not replace the Nemesis baseline. The reviewed saved file is the
-    // expected list of scenario lines, in order; adding or removing scenarios on purpose needs SAVED_CAMPAIGN_NEW_NEMESIS=1.
-    if (name === 'nem.txt' && entry && !process.env.SAVED_CAMPAIGN_NEW_NEMESIS) {
-      const was = nemTags(zlib.brotliDecompressSync(fs.readFileSync(path.join(HOME, entry.archive)))), now = nemTags(bytes);
+    // Artoo on PR 1669 (3ca8bd98): a parseable subset must not replace the Hunter baseline. The reviewed saved file is the
+    // expected list of scenario lines, in order; adding or removing scenarios on purpose needs SAVED_CAMPAIGN_NEW_HUNTER=1.
+    if (name === 'hunter.txt' && entry && !NEW_HUNTER) {
+      const was = hunterTags(zlib.brotliDecompressSync(fs.readFileSync(path.join(HOME, entry.archive)))), now = hunterTags(bytes);
       const k = Array.from({ length: Math.max(was.length, now.length) }, (_, j) => j).find(j => was[j] !== now[j]);
-      if (k !== undefined) { fail(`nem.txt: the scenario lines differ from the saved list at line ${k + 1} (saved ${was[k] || 'none'}, now ${now[k] || 'none'}; ${was.length} saved, ${now.length} now). Set SAVED_CAMPAIGN_NEW_NEMESIS=1 only when scenarios were added or removed on purpose.`); continue; }
+      if (k !== undefined) { fail(`hunter.txt: the scenario lines differ from the saved list at line ${k + 1} (saved ${was[k] || 'none'}, now ${now[k] || 'none'}; ${was.length} saved, ${now.length} now). Set SAVED_CAMPAIGN_NEW_HUNTER=1 only when scenarios were added or removed on purpose.`); continue; }
     }
     if (!entry || entry.sha256 !== sha(bytes)) { writes.push([path.join(HOME, name + '.br'), bytes]); changed++; }
     manifest.files[name] = { sha256: sha(bytes), bytes: bytes.length, archive: name + '.br' };
@@ -135,5 +137,5 @@ if (mode === 'update') {
   process.exit(0);
 }
 console.log(fails ? `FAIL: ${fails} campaign check(s) differ (${changed} changed). If the change is intended, run: node godot/campaign/test/node/saved_campaign.js update ${a} ${z}`
-  : `PASS: all ${seeds.length} seeded runs and the Nemesis scenarios match the saved results.`);
+  : `PASS: all ${seeds.length} seeded runs and the Hunter scenarios match the saved results.`);
 process.exit(fails ? 1 : 0);

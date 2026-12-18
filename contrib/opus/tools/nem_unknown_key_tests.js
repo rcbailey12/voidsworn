@@ -1,6 +1,6 @@
 // Issue 1182, browser side: a save from an older build can name a Nemesis trait or weakness the tables no longer have.
 // Every nemEntry caller shows the raw key or skips it, never reads .n or .d of undefined. Twin of
-// godot/campaign/test/nem_unknown_key_test.gd (same fixture, same lines).
+// godot/campaign/test/hunter_unknown_key_test.gd (same fixture, same lines).
 //   node contrib/opus/tools/nem_unknown_key_tests.js
 'use strict';
 const path = require('path');

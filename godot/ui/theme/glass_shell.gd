@@ -24,7 +24,7 @@ const GILT2 := Color("#6f8a1c")
 const GILT_HOVER := Color("#d9ff5c")
 const VERD := Color("#59d6a8")
 const BLOOD := Color("#ff8a72")
-const ALERT := Color("#ff4433")        # reserved red: the Nemesis and danger, nothing else
+const ALERT := Color("#ff4433")        # reserved red: the Hunter and danger, nothing else
 const EMBER := Color("#ffb23e")
 const SHIELD := Color("#4fc4ff")
 const HULL := Color("#ffad3b")
@@ -45,7 +45,7 @@ const FOE_TEXT := Color("#e2d2ff")     # FOE family: text on the enemy chip
 const BLUE := Color("#62a8ff")         # B4 blue event options (an option your fleet qualifies for)
 const SHADE := Color(0.035, 0.047, 0.035, 0.80)  # the dim layer behind a dialog: INK-toned, the scene only hints through
 # the campaign map's Briefing layout (FINDINGS R165, docs/archive/briefs/campaign_map_briefing.md): one flat column and plain
-# words on the chart. Two colours on top of the sage text: lime for the next action and the next jumps, ALERT for the Nemesis.
+# words on the chart. Two colours on top of the sage text: lime for the next action and the next jumps, ALERT for the Hunter.
 const COLUMN := Color("#0b0e0b")       # the flat briefing column and the map's one box (the hover tip)
 const HAIR := Color("#1c241c")         # the column's quiet edge and the rules inside it
 const ROW_LIT := Color("#161c16")      # the picked route row: a slightly lighter fill
@@ -69,7 +69,7 @@ const MAP_EMBER := Color("#ff8a3a")
 const TEXT := Color("#f0eade")
 const TEXT2 := Color("#c4beb0")
 const TEXT3 := Color("#969084")
-const NEM := Color("#ff6050")
+const HUNTER := Color("#ff6050")
 const ON_EMBER := Color("#100c08")
 const SHEET_HAIR := Color("#48443c")
 const LINE := Color(TEXT2, 0.12)       # row separators and quiet edges
@@ -258,7 +258,7 @@ static func _heavy(key: String, spacing_px: int) -> Font:
 	return _variant(key, _font_file("BigShouldersDisplay-VF.ttf"), spacing_px, 800)
 
 
-# section heads and tags ("1 MOVE", "FLEET", "UP", "NEMESIS"): Big Shoulders Display in caps, tracked 0.18 em at 13
+# section heads and tags ("1 MOVE", "FLEET", "UP", "HUNTER"): Big Shoulders Display in caps, tracked 0.18 em at 13
 static func caps(k: float) -> Font:
 	var sp := maxi(1, int(round(13.0 * 0.18 * k)))
 	return _heavy("caps%d" % sp, sp)
@@ -329,7 +329,7 @@ static func strip(k: float, accent: Color, border := Color(0, 0, 0, 0)) -> Style
 	return s
 
 
-# a small solid tag ("UP", "NEMESIS", "ENEMY", "LOW"): filled or outlined, square
+# a small solid tag ("UP", "HUNTER", "ENEMY", "LOW"): filled or outlined, square
 static func tag(k: float, col: Color, filled := true) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = col if filled else Color(WELL, WELL_A)
@@ -697,7 +697,7 @@ static func marker(ci: CanvasItem, center: Vector2, k: float, label: String, f: 
 	ci.draw_string(f, Vector2(center.x - w * 0.5, base), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ON_EMBER if picked else MAP_EMBER)
 
 
-# a small filled diamond: the Nemesis mark (ALERT) over a stop, beside a route row
+# a small filled diamond: the Hunter mark (ALERT) over a stop, beside a route row
 static func diamond(ci: CanvasItem, center: Vector2, r: float, col: Color) -> void:
 	ci.draw_colored_polygon(PackedVector2Array([center + Vector2(0, -r), center + Vector2(r, 0), center + Vector2(0, r), center + Vector2(-r, 0)]), col)
 

@@ -1,7 +1,7 @@
 # Issue 1175: pictures of the map's orders rail, with no ship drawn (so a checkout without godot/gen can take them):
-#   N1175_nemesis_col4  the fleet one jump before column 4: a shipyard there carries the Nemesis meeting
+#   N1175_nemesis_col4  the fleet one jump before column 4: a shipyard there carries the Hunter meeting
 #   N1175_boss_stop     the fleet at the rest stop: the flagship stop says its objective and board before the jump
-#   godot --path godot --resolution 1920x1080 --script res://campaign/test/nem_col4_shots.gd -- <out dir>
+#   godot --path godot --resolution 1920x1080 --script res://campaign/test/hunter_col4_shots.gd -- <out dir>
 extends SceneTree
 const CampaignScript = preload("res://campaign/campaign.gd")
 const CampaignUI = preload("res://ui/campaign/campaign_ui.gd")
@@ -14,7 +14,7 @@ func _initialize() -> void: _run.call_deferred()
 
 func _run() -> void:
 	var a := OS.get_cmdline_user_args()
-	dir = a[0] if a.size() > 0 else "user://nem_col4_shots"
+	dir = a[0] if a.size() > 0 else "user://hunter_col4_shots"
 	DirAccess.make_dir_recursive_absolute(dir)
 	var C = CampaignScript.new(); C.load_tables(); C.fixed_clock = true; C.persist_on = false
 	C.rng.rnd_seed(1175)
@@ -27,13 +27,13 @@ func _run() -> void:
 	var from = cols[cols.size() - 4][0]
 	if not C.RUN["map"]["edges"].any(func(e): return e[0] == from["id"] and e[1] == yard["id"]): C.RUN["map"]["edges"].append([from["id"], yard["id"]])
 	C.RUN["pos"] = from["id"]; from["done"] = true
-	C.ensureNemesis()["met"] = 0; C.RUN["nemStrike"] = false
+	C.ensureHunter()["met"] = 0; C.RUN["hunterStrike"] = false
 	C.mapScreen(); ui.picked = str(yard["id"])
 	await _shot(ui, "N1175_nemesis_col4", "rev 2, in-game rail (cloud, no ships drawn)")
 	# shot 2: the rest stop before the flagship
 	var rest = cols[cols.size() - 2][0]
 	C.RUN["pos"] = rest["id"]; rest["done"] = true
-	C.nemActive()["met"] = C.RUN["sector"]
+	C.hunterActive()["met"] = C.RUN["sector"]
 	C.mapScreen(); ui.picked = str(cols[cols.size() - 1][0]["id"])
 	await _shot(ui, "N1175_boss_stop", "rev 2, in-game rail (cloud, no ships drawn)")
 	quit(0)

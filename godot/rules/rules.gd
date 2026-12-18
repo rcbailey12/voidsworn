@@ -59,15 +59,15 @@ func logShow(m: String, c = null) -> void:
 	if B != null: emit({"t": "log", "text": m, "kind": c})
 
 # The battle log (battle.js log(m, c)): B.log gets {m, c} exactly as the game writes it (hashed by the parity test), and a log event.
-# nem tags the log event only (never B.log, so the saved hashes hold): "intro" or "hail" for the Nemesis opening lines,
+# hunter tags the log event only (never B.log, so the saved hashes hold): "intro" or "hail" for the Hunter opening lines,
 # so the battle screen can show one opening hail when the story voice gives its own (C27, issue 1911).
-func logm(m: String, c = null, nem = null, display_text := "") -> void:
+func logm(m: String, c = null, hunter = null, display_text := "") -> void:
 	if B == null or B.get("log") == null: return
 	var e = {"m": m}
 	if c != null: e["c"] = c
 	B["log"].append(e)
 	var ev = {"t": "log", "text": m if display_text.is_empty() else display_text, "kind": c}
-	if nem != null: ev["nem"] = nem
+	if hunter != null: ev["hunter"] = hunter
 	emit(ev)
 
 
@@ -857,7 +857,7 @@ func eventTick() -> void:
 		var side = "enemy" if e["k"] == "reinf_enemy" else "player"; var h = edgeHex(side)
 		if h == null:
 			logm("The reinforcements could not find a clear lane and turn back.", "x"); return
-		if side == "enemy" and jt(B.get("nem")): nemSig("reinforce")   # R42: a Hegemony Nemesis's reinforcements
+		if side == "enemy" and jt(B.get("hunter")): hunterSig("reinforce")   # R42: a Hegemony Hunter's reinforcements
 		var fac = B["cfg"]["fac"] if side == "enemy" else (RUN["fac"] if RUN != null and jt(RUN.get("fac")) else "voidsworn")
 		var s = B["sector"] if jt(B.get("sector")) else 1
 		var u = makeUnit(side, cheapHull(fac), {"scale": (1.0 + 0.12 * (s - 1)) if side == "enemy" else 1, "dmg": (1.0 + 0.08 * (s - 1)) if side == "enemy" else 1, "fac": fac})
@@ -1812,16 +1812,16 @@ func startBattle(cfg: Dictionary, pick_skills := false) -> void:
 				blocked.cp -= price
 				elite = true
 		B["units"].append(makeUnit("enemy", e["tpl"], {"scale": scale, "dmg": dmg, "elite": elite, "fac": cfg["fac"]}))
-	# issue 1480 (R384): a Nemesis in a boss fight (the revived Eclipse rival's last fight) comes in on his own flagship, his faction's biggest hull, beside the boss
-	if cfg.get("kind") == "boss" and jt(cfg.get("nemesis")) and FACTIONS.has(cfg["nemesis"].get("fac")):
-		var nf = cfg["nemesis"]["fac"]; var nros = []
+	# issue 1480 (R384): a Hunter in a boss fight (the revived Eclipse rival's last fight) comes in on his own flagship, his faction's biggest hull, beside the boss
+	if cfg.get("kind") == "boss" and jt(cfg.get("hunter")) and FACTIONS.has(cfg["hunter"].get("fac")):
+		var nf = cfg["hunter"]["fac"]; var nros = []
 		for id in FACTIONS[nf]["roster"]:
 			if HULLS.has(id) and not jt(HULLS[id].get("boss")) and HULLS[id].get("ab") != "launch": nros.append(id)
 		JSM.ssort(nros, func(a, b):
 			var d = (HULLS[b]["cp"] if jt(HULLS[b].get("cp")) else 1) - (HULLS[a]["cp"] if jt(HULLS[a].get("cp")) else 1)
 			return d if d != 0 else HULLS[b]["hp"] - HULLS[a]["hp"])
 		if nros.size() > 0:
-			var nu = makeUnit("enemy", nros[0], {"scale": sc, "dmg": dm, "elite": true, "fac": nf}); nu["nemJoin"] = true; B["units"].append(nu)
+			var nu = makeUnit("enemy", nros[0], {"scale": sc, "dmg": dm, "elite": true, "fac": nf}); nu["hunterJoin"] = true; B["units"].append(nu)
 	if heatOn("h_undying"):
 		for u in B["units"]:
 			if u["side"] == "enemy" and not jt(u.get("isSq")) and not jt(u["t"].get("boss")): u["reanimate"] = true
@@ -1928,7 +1928,7 @@ func _finishBattleSetup(enemy_count: int) -> void:
 	B["usage"] = {"fire": {}, "aim": 0, "ab": {}, "ord": {}, "cmd": 0, "moves": 0, "cant": {}}
 	setupObjective(cfg.get("obj"))
 	setupFactionRules()
-	if jt(cfg.get("nemesis")): applyNemesis(cfg["nemesis"])
+	if jt(cfg.get("hunter")): applyHunter(cfg["hunter"])
 	_pkg3aGuardFlagship()   # issue 4049 Package 3A: after the Hunter's own changes to his fleet
 	if jt(cfg.get("verb")): applyVerb(cfg["verb"])
 	if jt(B.get("adapt")) or jt(B.get("adaptWings")):
@@ -2167,10 +2167,10 @@ func startSideTurn(side) -> int:
 		eventTick(); objectiveTick(deaths)
 	if side == "enemy":
 		aiRefreshFocus(); bossCmdTick()
-	escortsBreak(); nemBreak()
-	if side == "enemy":   # R42: a Corsair or Ithar Nemesis withdraws from a lost fight; a slow one shows it from round 2
-		nemFleeCheck()
-		if B["round"] >= 2 and jt(B.get("nem")): nemTrip("slow")
+	escortsBreak(); hunterBreak()
+	if side == "enemy":   # R42: a Corsair or Ithar Hunter withdraws from a lost fight; a slow one shows it from round 2
+		hunterFleeCheck()
+		if B["round"] >= 2 and jt(B.get("hunter")): hunterTrip("slow")
 	if side == "enemy":
 		for u in B["units"]:
 			if u["side"] == "enemy" and not jt(u.get("dead")) and not jt(u.get("isSq")): aiStance(u)
@@ -2764,7 +2764,7 @@ func undoMove(u) -> bool:
 	if e.free and UNDO.stack.size() == 0 and B.get("activeUnit") != null and is_same(B["activeUnit"], u): B["activeUnit"] = null   # the first move undone: the ship has done nothing, so another may go first
 	emit({"t": "undo", "unit": u["id"], "q": int(u["q"]), "r": int(u["r"]), "f": int(u["facing"]), "active": B.get("activeUnit") != null})
 	hook("undo", u); return true
-# ======================= B3 faction identity, travelling torpedoes, B4 Nemesis, verbs, wing doctrines, v54 doctrines =======================
+# ======================= B3 faction identity, travelling torpedoes, B4 Hunter, verbs, wing doctrines, v54 doctrines =======================
 func canFade(u) -> bool: return u["fac"] == "ithar"
 func treeFullFade(u) -> bool: return treeSkill("splitThree") != null and u != null and u["side"] == "player" and not jt(u.get("isSq")) and not jt(u.get("dead")) and cmdActive(u["side"], "surge")   # Vell T2b
 func postFireMp(u): return min(u["mp"], z0(u.get("postMp"))) if jt(u.get("postFire")) else u["mp"]
@@ -2953,28 +2953,28 @@ func legionTurn(side) -> Array:
 func torpSalvo(w, u) -> bool: return w != null and w.get("k") == "torp" and not (u != null and jt(u.get("isSq")))   # R364: torpedoes fire now
 func torpGhost(u, sure) -> Dictionary:
 	var gh = u.duplicate(false); gh["sureUsed"] = sure; gh["ghost"] = true; return gh
-static func nem_entry(table: Dictionary, key, fac) -> Variant:
+static func hunter_entry(table: Dictionary, key, fac) -> Variant:
 	var entry = table.get(key)
 	return entry.get("v", {}).get(fac, entry) if entry != null else null
 # Issue 1182: a save from an older build can hold a trait or weakness key the table no longer has; show the raw key, never crash.
-static func nem_entry_name(table: Dictionary, key, fac) -> String:
-	var entry = nem_entry(table, key, fac)
+static func hunter_entry_name(table: Dictionary, key, fac) -> String:
+	var entry = hunter_entry(table, key, fac)
 	return str(entry.get("n", key)) if entry is Dictionary else str(key)
 
-func nemWeak(k) -> bool: return B != null and B.get("nem") != null and B["nem"].get("weak") != null and B["nem"]["weak"].has(k)
-func applyNemesis(N) -> void: # battle.js applyNemesis (R42 and R49: traits, faction behaviour, duel fleet, honed, riches, artillery line, memory lines)
-	B["nem"] = N; var es = []
+func hunterWeak(k) -> bool: return B != null and B.get("hunter") != null and B["hunter"].get("weak") != null and B["hunter"]["weak"].has(k)
+func applyHunter(N) -> void: # battle.js applyHunter (R42 and R49: traits, faction behaviour, duel fleet, honed, riches, artillery line, memory lines)
+	B["hunter"] = N; var es = []
 	for u in B["units"]:
 		if u["side"] == "enemy" and not jt(u.get("isSq")) and not jt(u.get("transport")): es.append(u)
 	if es.size() == 0: return
-	var NF = TB.NEM_FAC.get(N.get("fac")) if TB.NEM_FAC.get(N.get("fac")) != null else {"beh": {}}
+	var NF = TB.HUNTER_FAC.get(N.get("fac")) if TB.HUNTER_FAC.get(N.get("fac")) != null else {"beh": {}}
 	var beh = NF["beh"] if jt(NF.get("beh")) else {}
 	var tr = N["traits"] if N.get("traits") != null else []
 	var ad = N["adapt"] if N.get("adapt") != null else []
 	var srt = es.duplicate(); JSM.ssort(srt, func(a, b): return _byCpHp(a, b)); var fl = srt[0]
 	for u in es:   # issue 1480: in a boss fight he flies the flagship he came in on
-		if jt(u.get("nemJoin")): fl = u; break
-	fl["nemFlag"] = true; fl["elite"] = true; fl["name"] = String(N["title"]) + " " + String(N["name"]); fl["dmg"] = fl["dmg"] * (1.0 + 0.1 * z0(N.get("scars")))
+		if jt(u.get("hunterJoin")): fl = u; break
+	fl["hunterFlag"] = true; fl["elite"] = true; fl["name"] = String(N["title"]) + " " + String(N["name"]); fl["dmg"] = fl["dmg"] * (1.0 + 0.1 * z0(N.get("scars")))
 	if beh.get("strike") == "duel" and es.size() > 4: # R42 duelist (Ithar): at most four hulls
 		var rest = []
 		for u in es:
@@ -3020,10 +3020,10 @@ func applyNemesis(N) -> void: # battle.js applyNemesis (R42 and R49: traits, fac
 				if w["k"] != "flak" and w["k"] != "sq": w["opt"] = w["opt"] + 1
 	var fed: float = min(0.32, 0.04 * z0(N.get("fed")))
 	for u in es:
-		u["nem"] = true
-		if nemWeak("board"):
+		u["hunter"] = true
+		if hunterWeak("board"):
 			u["crewMax"] = max(4, JSM.jsround(u["crewMax"] * 0.7)); u["crew"] = min(u["crew"], u["crewMax"])
-		if nemWeak("slow"): u["speed"] = max(1, u["speed"] - 1)
+		if hunterWeak("slow"): u["speed"] = max(1, u["speed"] - 1)
 		for a in ad:
 			if a == "shields" and u["shMax"] > 0:
 				u["shMax"] = JSM.jsround(u["shMax"] * 1.2); u["shp"] = u["shMax"]; syncShields(u)
@@ -3069,21 +3069,21 @@ func applyNemesis(N) -> void: # battle.js applyNemesis (R42 and R49: traits, fac
 			if not _has_flak(u): nf.append(u)
 		for u in nf.slice(0, 2):
 			var w = nameWeapons(u["fac"], [mkWeapon(pd, "T", u["fx"] if jt(u.get("fx")) else {})])[0]; w["fired"] = false; w["cdLeft"] = 0; w["off"] = 0; u["weapons"].append(w)
-	B["nemFlee"] = beh["flee"] if jt(beh.get("flee")) else null; B["nemAi"] = beh["ai"] if jt(beh.get("ai")) else null; B["nemLine"] = jt(beh.get("line"))
-	B["nemNoRout"] = jt(beh.get("noFlee")) or jt(beh.get("revive")); B["nemChallenge"] = beh.get("strike") == "challenge"
-	B["nemPersona"] = TB.NEM_PERSONA.get(N.get("persona")) if N.get("persona") != null else null
+	B["hunterFlee"] = beh["flee"] if jt(beh.get("flee")) else null; B["hunterAi"] = beh["ai"] if jt(beh.get("ai")) else null; B["hunterLine"] = jt(beh.get("line"))
+	B["hunterNoRout"] = jt(beh.get("noFlee")) or jt(beh.get("revive")); B["hunterChallenge"] = beh.get("strike") == "challenge"
+	B["hunterPersona"] = TB.HUNTER_PERSONA.get(N.get("persona")) if N.get("persona") != null else null
 	if B.get("cp0") != null: B["cp0"]["enemy"] = sideCP("enemy")
 	var an = []
-	for a in ad: an.append(nemAdaptName(a, N.get("fac")).to_lower())
-	if ad.size() > 0: emit({"t": "adaptation", "source": "nemesis"})
+	for a in ad: an.append(hunterAdaptName(a, N.get("fac")).to_lower())
+	if ad.size() > 0: emit({"t": "adaptation", "source": "hunter"})
 	var pron = "It" if N.get("g") == "n" else ("She" if N.get("g") == "f" else "He")
 	logm(String(fl["name"]) + " commands this fleet: your Hunter." + ((" " + pron + " has adapted: " + ", ".join(an) + ".") if ad.size() > 0 else ""), "e", "intro")
-	var L = TB.NEM_LINES
+	var L = TB.HUNTER_LINES
 	var bw = null
-	if jt(N.get("last_beat")): bw = TB.NEM_BEAT_WORD.get(N["last_beat"]) if jt(TB.NEM_BEAT_WORD.get(N["last_beat"])) else N["last_beat"]
-	var cnt = TB.NEM_BEAT_COUNTER.get(N["last_beat"]) if N.get("last_beat") != null else null
+	if jt(N.get("last_beat")): bw = TB.HUNTER_BEAT_WORD.get(N["last_beat"]) if jt(TB.HUNTER_BEAT_WORD.get(N["last_beat"])) else N["last_beat"]
+	var cnt = TB.HUNTER_BEAT_COUNTER.get(N["last_beat"]) if N.get("last_beat") != null else null
 	var line = null
-	if N.get("line") is String: line = N["line"]   # #121: the campaign's own NEM_VOICE line (cfg.nemesis.line) when it sends one
+	if N.get("line") is String: line = N["line"]   # #121: the campaign's own HUNTER_VOICE line (cfg.hunter.line) when it sends one
 	elif jt(N.get("gloat")) and jt(L.get("gloat")): line = L["gloat"].get(N["gloat"])
 	elif jt(N.get("met")) and jt(bw):
 		var tpl = L["again"] if ad.has(cnt) else (L["remember"] if jt(L.get("remember")) else L["again"])
@@ -3091,26 +3091,26 @@ func applyNemesis(N) -> void: # battle.js applyNemesis (R42 and R49: traits, fac
 		line = (ts.substr(0, bi) + String(bw) + ts.substr(bi + 6)) if bi >= 0 else ts
 	else: line = L["meet"].get(N.get("persona")) if (N.get("persona") != null and jt(L["meet"].get(N["persona"]))) else ""
 	if jt(line): logm(String(fl["name"]) + ": \"" + String(line) + "\"", "e", "hail")
-	if jt(B.get("nemChallenge")): nemSig("challenge")
-	if beh.get("strike") == "duel": nemSig("duel")
-	if jt(beh.get("line")): nemSig("line")
-	if jt(B.get("nemChallenge")):
-		var d = nemDuelTarget()
+	if jt(B.get("hunterChallenge")): hunterSig("challenge")
+	if beh.get("strike") == "duel": hunterSig("duel")
+	if jt(beh.get("line")): hunterSig("line")
+	if jt(B.get("hunterChallenge")):
+		var d = hunterDuelTarget()
 		if d != null: logm(String(fl["name"]) + " challenges " + ("your flagship" if jt(d.get("pflag")) else String(d["name"])) + " to single combat and comes for it: the two ships deal 20% more damage to each other.", "e")
-# campaign_run.js nemAdaptName: the counter's name in the Nemesis's own faction words (the browser loads it beside battle.js)
-func nemAdaptName(a, fac) -> String:
-	var T = TB.NEM_ADAPT_FAC.get(fac) if (fac != null and TB.NEM_ADAPT_FAC.get(fac) != null) else {}
+# campaign_run.js hunterAdaptName: the counter's name in the Hunter's own faction words (the browser loads it beside battle.js)
+func hunterAdaptName(a, fac) -> String:
+	var T = TB.HUNTER_ADAPT_FAC.get(fac) if (fac != null and TB.HUNTER_ADAPT_FAC.get(fac) != null) else {}
 	if T.get("special") != null and js_eq(T["special"].get("id"), a): return String(T["special"]["n"])
 	if a is String and a != "special" and jt(T.get(a)): return String(T[a])
-	if a is String and TB.NEM_ADAPT.get(a) != null and jt(TB.NEM_ADAPT[a].get("n")): return String(TB.NEM_ADAPT[a]["n"])
+	if a is String and TB.HUNTER_ADAPT.get(a) != null and jt(TB.HUNTER_ADAPT[a].get("n")): return String(TB.HUNTER_ADAPT[a]["n"])
 	return tv(a)
 # R49 Voidsworn challenge: his flagship seeks your flagship, or your strongest ship once it is gone
-func nemDuelTarget() -> Variant:
-	if B == null or not jt(B.get("nemChallenge")): return null
+func hunterDuelTarget() -> Variant:
+	if B == null or not jt(B.get("hunterChallenge")): return null
 	var d = null
-	if B.get("nemDuel") != null:
+	if B.get("hunterDuel") != null:
 		for u in B["units"]:
-			if u["id"] == B["nemDuel"] and not jt(u.get("dead")) and u["side"] == "player": d = u; break
+			if u["id"] == B["hunterDuel"] and not jt(u.get("dead")) and u["side"] == "player": d = u; break
 	if d == null:
 		for u in B["units"]:
 			if jt(u.get("pflag")) and not jt(u.get("dead")) and u["side"] == "player": d = u; break
@@ -3123,81 +3123,81 @@ func nemDuelTarget() -> Variant:
 				return dd if dd != 0.0 else (-1 if String(a["id"]) < String(b["id"]) else 1))
 			if c.size() > 0: d = c[0]
 		if d != null:
-			var first = B.get("nemDuel") == null; B["nemDuel"] = d["id"]
+			var first = B.get("hunterDuel") == null; B["hunterDuel"] = d["id"]
 			if not first:
 				var f = null
 				for u in B["units"]:
-					if jt(u.get("nemFlag")) and not jt(u.get("dead")): f = u; break
+					if jt(u.get("hunterFlag")) and not jt(u.get("dead")): f = u; break
 				if f != null: logm(String(f["name"]) + " turns to " + String(d["name"]) + ": the duel goes on.", "e")
 	return d
-# R42: a Corsair or Ithar Nemesis withdraws from a lost fight (checked at each enemy turn start)
-func nemFleeCheck() -> void:
-	if B == null or B.get("nem") == null or not jt(B.get("nemFlee")) or jt(B.get("nemFled")) or jt(B.get("over")): return
+# R42: a Corsair or Ithar Hunter withdraws from a lost fight (checked at each enemy turn start)
+func hunterFleeCheck() -> void:
+	if B == null or B.get("hunter") == null or not jt(B.get("hunterFlee")) or jt(B.get("hunterFled")) or jt(B.get("over")): return
 	if _pkg3aScreenHolds(): return   # issue 4049 Package 3A: no round 1 jump-out while his starting escort holds
 	var f = null
 	for u in B["units"]:
-		if jt(u.get("nemFlag")) and not jt(u.get("dead")) and u["side"] == "enemy": f = u; break
+		if jt(u.get("hunterFlag")) and not jt(u.get("dead")) and u["side"] == "enemy": f = u; break
 	if f == null: return
-	var Rf = B["nemFlee"]
+	var Rf = B["hunterFlee"]
 	var low = f["hp"] <= f["maxHp"] * z0(Rf.get("hull")) and (not jt(Rf.get("shields")) or not (f["shMax"] > 0) or float(z0(f.get("shp"))) <= 0.5)
 	if not low: return
-	B["nemFled"] = true; nemSig("flee_battle")
+	B["hunterFled"] = true; hunterSig("flee_battle")
 	for e in alive("enemy"):
 		if jt(e.get("isSq")) or jt(e.get("transport")): continue
 		e["dead"] = true; e["fled"] = true; emit({"t": "fled", "unit": e["id"]})
 	logm(String(f["name"]) + " breaks off and jumps clear with the surviving hulls. Expect another encounter.", "s"); checkEnd()
 # R42 personality and faction weights for his ships in the AI's move scoring
-func nemProf(u, prof) -> Dictionary:
-	var P = B.get("nemPersona") if B != null else null; var F = B.get("nemAi") if B != null else null
-	if u == null or not jt(u.get("nem")) or ((P == null or not jt(P.get("ai"))) and not jt(F)): return prof
+func hunterProf(u, prof) -> Dictionary:
+	var P = B.get("hunterPersona") if B != null else null; var F = B.get("hunterAi") if B != null else null
+	if u == null or not jt(u.get("hunter")) or ((P == null or not jt(P.get("ai"))) and not jt(F)): return prof
 	var a = P["ai"] if (P != null and jt(P.get("ai"))) else {}; var o = prof.duplicate()
 	if jt(a.get("tw")): o["tw"] = prof["tw"] * a["tw"]
 	if a.get("range") != null: o["range"] = a["range"]
-	if jt(a.get("flagFront")) and jt(u.get("nemFlag")): o["tw"] = prof["tw"] * 0.6
+	if jt(a.get("flagFront")) and jt(u.get("hunterFlag")): o["tw"] = prof["tw"] * 0.6
 	if jt(a.get("rear")): o["rear"] = a["rear"]
 	if jt(F):
 		if F.get("range") != null: o["range"] = max(z0(o.get("range")), F["range"])
-		if jt(F.get("charge")) and jt(u.get("nemFlag")): o["tw"] = o["tw"] * 0.7
+		if jt(F.get("charge")) and jt(u.get("hunterFlag")): o["tw"] = o["tw"] * 0.7
 	return o
-func nemTargetBonus(u, t) -> float:
-	var P = B.get("nemPersona") if B != null else null; var F = B.get("nemAi") if B != null else null
-	if u == null or not jt(u.get("nem")) or t == null: return 0.0
+func hunterTargetBonus(u, t) -> float:
+	var P = B.get("hunterPersona") if B != null else null; var F = B.get("hunterAi") if B != null else null
+	if u == null or not jt(u.get("hunter")) or t == null: return 0.0
 	var a = P["ai"] if (P != null and jt(P.get("ai"))) else {}; var v = 0.0
 	if jt(a.get("focusWeak")) or (jt(F) and jt(F.get("focusWeak"))): v += 20.0 * (1.0 - float(t["hp"]) / t["maxHp"])
 	if jt(a.get("focusFlag")) and jt(t.get("pflag")): v += 25.0
 	if jt(a.get("rear")) and not jt(t.get("isSq")):
 		var qd = shieldQuad(t, u); v += (10.0 if qd == 2 else (4.0 if qd == 1 or qd == 3 else 0.0)) * a["rear"]
-	if jt(F) and jt(F.get("hunt")) and jt(u.get("nemFlag")) and is_same(t, nemDuelTarget()): v += 30.0
+	if jt(F) and jt(F.get("hunt")) and jt(u.get("hunterFlag")) and is_same(t, hunterDuelTarget()): v += 30.0
 	return v
 # R42 signatures: his faction behaviour firing (the campaign records them from the event)
-func nemSig(kind: String) -> void:
-	if B == null or B.get("nem") == null: return
-	if B.get("nemSigs") == null: B["nemSigs"] = []
-	B["nemSigs"].append({"kind": kind, "r": B["round"]})
-	emit({"t": "nem_signature", "kind": kind})
+func hunterSig(kind: String) -> void:
+	if B == null or B.get("hunter") == null: return
+	if B.get("hunterSigs") == null: B["hunterSigs"] = []
+	B["hunterSigs"].append({"kind": kind, "r": B["round"]})
+	emit({"t": "hunter_signature", "kind": kind})
 # R42 weaknesses found by triggering them: logged once, known for the rest of the run (no random draws)
-func nemTrip(k: String) -> void:
-	if B == null or B.get("nem") == null or not nemWeak(k): return
-	if B.get("nemFound") == null: B["nemFound"] = []
-	var rev = B["nem"].get("revealed") if B["nem"].get("revealed") != null else []
-	if B["nemFound"].has(k): return
+func hunterTrip(k: String) -> void:
+	if B == null or B.get("hunter") == null or not hunterWeak(k): return
+	if B.get("hunterFound") == null: B["hunterFound"] = []
+	var rev = B["hunter"].get("revealed") if B["hunter"].get("revealed") != null else []
+	if B["hunterFound"].has(k): return
 	# Only a known weakness can pay. Slow triggers automatically as rounds pass.
 	if rev.has(k):
-		if k != "slow" and not B.has("nemExploited"): B["nemExploited"] = k
+		if k != "slow" and not B.has("hunterExploited"): B["hunterExploited"] = k
 		return
-	B["nemFound"].append(k)
-	if B["nem"].get("revealed") == null: B["nem"]["revealed"] = []
-	B["nem"]["revealed"].append(k)
-	var entry = nem_entry(TB.NEM_WEAK, k, B["nem"].get("fac"))
+	B["hunterFound"].append(k)
+	if B["hunter"].get("revealed") == null: B["hunter"]["revealed"] = []
+	B["hunter"]["revealed"].append(k)
+	var entry = hunter_entry(TB.HUNTER_WEAK, k, B["hunter"].get("fac"))
 	logm(("Weakness found: " + str(entry["n"]) + ". " + str(entry["d"])) if entry is Dictionary else ("Weakness found: " + str(k) + "."), "s")
-func nemBreak() -> void:
-	if B == null or B.get("nem") == null or jt(B.get("nemBroken")) or not nemWeak("anchor"): return
+func hunterBreak() -> void:
+	if B == null or B.get("hunter") == null or jt(B.get("hunterBroken")) or not hunterWeak("anchor"): return
 	if _pkg3aScreenHolds(): return   # issue 4049 Package 3A: the anchor breaks no round 1 escort that still holds
 	var f = null
 	for u in B["units"]:
-		if jt(u.get("nemFlag")) and not jt(u.get("dead")) and u["side"] == "enemy": f = u; break
+		if jt(u.get("hunterFlag")) and not jt(u.get("dead")) and u["side"] == "enemy": f = u; break
 	if f == null or f["hp"] > f["maxHp"] * 0.6: return
-	B["nemBroken"] = true; nemTrip("anchor"); var esc = []
+	B["hunterBroken"] = true; hunterTrip("anchor"); var esc = []
 	for u in alive("enemy"):
 		if not is_same(u, f) and not jt(u.get("isSq")) and not jt(u.get("transport")): esc.append(u)
 	for e in esc:
@@ -3205,7 +3205,7 @@ func nemBreak() -> void:
 	fleeRisers(f)
 	logm(String(f["name"]) + "'s flagship is burning. " + ("The escorts lose formation and break off." if esc.size() > 0 else ""), "s")
 	if esc.size() > 0: checkEnd()
-func ionVs(att, w, t) -> float: return ionOf(att, w) * (1.5 if (t != null and jt(t.get("nem")) and nemWeak("ion") and (jt(w.get("ion")) or w.get("k") == "lance")) else 1.0)
+func ionVs(att, w, t) -> float: return ionOf(att, w) * (1.5 if (t != null and jt(t.get("hunter")) and hunterWeak("ion") and (jt(w.get("ion")) or w.get("k") == "lance")) else 1.0)
 func applyVerb(id) -> void:
 	var P = []
 	for u in B["units"]:
@@ -3407,7 +3407,7 @@ func torpImpact(S, wi, wGun, live, keep, b0) -> bool:
 	var res = {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}
 	var called = S.get("called")
 	if called != null and not calledOk(t, called): called = null   # another gun may already have broken the section
-	var hc = clamp_(hitChance(gh, w, t) + (10 if jt(S.get("first")) else 0) + (15 if (jt(t.get("nem")) and nemWeak("torp")) else 0) - (calledAim() if called != null else 0.0), HIT_FLOOR, HIT_CAP); var shots = []   # issue 2033: a called shot's aim cost
+	var hc = clamp_(hitChance(gh, w, t) + (10 if jt(S.get("first")) else 0) + (15 if (jt(t.get("hunter")) and hunterWeak("torp")) else 0) - (calledAim() if called != null else 0.0), HIT_FLOOR, HIT_CAP); var shots = []   # issue 2033: a called shot's aim cost
 	for i in range(int(w["shots"])): shots.append(rnd() * 100.0 < hc)
 	var im = 0.5 if jt(S.get("dark")) else 1.0   # Sable T1b: torpedoes fired in the dark are intercepted at half the usual chance
 	if S["side"] == "player" and riderOn("malek"): riderFxOnce(t, "Point defense blind")   # issue 1651 Malek rider: no point defense or screening wings this round
@@ -3578,7 +3578,7 @@ func _hitChance_raw(u, w, t) -> float:
 	if jt(t.get("fx")) and jt(t["fx"].get("burnEv")) and z0(t.get("hexMoved")) >= 3: c -= t["fx"]["burnEv"]
 	c += motionHit(t)
 	if syncOn(u, t): c += TB.SYNC_AIM
-	if jt(u.get("nem")) and nemWeak("brawl") and d <= 2: c -= 10
+	if jt(u.get("hunter")) and hunterWeak("brawl") and d <= 2: c -= 10
 	if jt(t.get("isSq")) and wingStance(t) == "hunt": c += 10
 	if jt(t.get("fx")) and jt(t["fx"].get("lineEv")) and B != null:
 		for x in B["units"]:
@@ -3676,7 +3676,7 @@ func hitWhy(u, w, t, shown: float = -1.0) -> Array:
 	var mh := motionHit(t)
 	add.call("Target has not moved" if mh > 0 else "Target moving fast", mh)
 	if syncOn(u, t): add.call("Synchronized fire", float(TB.SYNC_AIM))
-	if jt(u.get("nem")) and nemWeak("brawl") and d <= 2: add.call("Hunter weak at close range", -10.0)
+	if jt(u.get("hunter")) and hunterWeak("brawl") and d <= 2: add.call("Hunter weak at close range", -10.0)
 	if jt(t.get("isSq")) and wingStance(t) == "hunt": add.call("Wing on the hunt", 10.0)
 	if B != null and B.get("mark") != null and B["mark"].get(u["side"]) != null and B["mark"][u["side"]]["r"] == B["round"] and B["mark"][u["side"]]["id"] == t.get("id"): add.call("Marked", float(B["mark"][u["side"]].get("aim", 10.0)))
 	# Artoo on PR 3132: every part shows as a whole number, so the parts are rounded here and any gap the rounding leaves
@@ -3857,9 +3857,9 @@ func dmgMult(u, w, t, rear, first_rear := true) -> float:
 	if rrB != null and rear and u["side"] == "player" and cmdActive(u["side"], "hunt"): m += treeAddVal(u, "rearPct", rrB["n"])   # Malek T2b
 	var kbB = treeSkill("knifeBack")
 	if kbB != null and rear and u["side"] == "player" and not jt(u.get("isSq")) and cmdActive(u["side"], "hunt"): m += treeAddVal(u, "rearPct", kbB["n"])   # Sable T1a
-	if rear and jt(t.get("nem")) and nemWeak("flank"): m += 0.25
-	if B != null and jt(B.get("nemChallenge")) and ((jt(u.get("nemFlag")) and js_eq(t.get("id"), B.get("nemDuel"))) or (js_eq(u.get("id"), B.get("nemDuel")) and jt(t.get("nemFlag")))): m += 0.2   # R42 Voidsworn Nemesis: the flagship duel
-	if jt(u.get("nem")) and B != null and B.get("nem") != null and (B["nem"]["traits"] if B["nem"].get("traits") != null else []).has("zeal") and hdist(u, t) == 1: m += 0.12   # R42 trait: zealots up close
+	if rear and jt(t.get("hunter")) and hunterWeak("flank"): m += 0.25
+	if B != null and jt(B.get("hunterChallenge")) and ((jt(u.get("hunterFlag")) and js_eq(t.get("id"), B.get("hunterDuel"))) or (js_eq(u.get("id"), B.get("hunterDuel")) and jt(t.get("hunterFlag")))): m += 0.2   # R42 Voidsworn Hunter: the flagship duel
+	if jt(u.get("hunter")) and B != null and B.get("hunter") != null and (B["hunter"]["traits"] if B["hunter"].get("traits") != null else []).has("zeal") and hdist(u, t) == 1: m += 0.12   # R42 trait: zealots up close
 	if jt(u.get("isSq")) and not jt(t.get("isSq")):
 		if wingStance(u) == "hunt" and t["hp"] < t["maxHp"] / 2.0: m += 0.2
 		var par = null
@@ -3987,7 +3987,7 @@ func previewVolley(u: Dictionary, guns: Array, t: Dictionary, called = null, pri
 		var torp := torpSalvo(w, u)
 		var scale := 1.0
 		if torp:   # issue 1560: the same torpedo aim and warhead bonuses as torpSalvoOf and torpImpact
-			var extra := (10.0 if torp_true else 0.0) + (15.0 if (jt(t.get("nem")) and nemWeak("torp")) else 0.0) - callAim
+			var extra := (10.0 if torp_true else 0.0) + (15.0 if (jt(t.get("hunter")) and hunterWeak("torp")) else 0.0) - callAim
 			if extra != 0.0: shot["hit"] = clampf(float(shot["hit"]) + extra, 5.0, 95.0)
 			scale = float(TB.TORP_WARHEAD)
 			if prey_bonus > 0.0: scale *= 1.0 + prey_bonus
@@ -4879,12 +4879,12 @@ func _landVolley_raw(u, w, t, o) -> bool: # the shots of one weapon land (direct
 		if capM3("rollWings") and jt(t.get("sec")):   # issue 1650 Running Deck Fires: the fire spreads to the next section
 			var secRW = SEC_OF_QUAD[int(o["quad"])]; var nxRW = "mid" if secRW != "mid" else "eng"
 			if t["sec"].get(nxRW) != null and not jt(t["sec"][nxRW].get("broken")): damageSection(t, nxRW, t["st"]["fireDmg"], u); m3Fx(u, "rollWings", "the fire spreads to the next section")
-	if res.hits > 0 and jt(B.get("nem")):   # R42: weaknesses found by triggering them
-		if jt(t.get("nem")) and u["side"] == "player":
-			if quad == 2: nemTrip("flank")
-			if (jt(w.get("ion")) or w.get("k") == "lance") and res.shield > 0: nemTrip("ion")
-			if jt(o.get("torp")): nemTrip("torp")
-		if jt(u.get("nem")) and t["side"] == "player" and not jt(u.get("isSq")) and hdist(u, t) <= 2: nemTrip("brawl")
+	if res.hits > 0 and jt(B.get("hunter")):   # R42: weaknesses found by triggering them
+		if jt(t.get("hunter")) and u["side"] == "player":
+			if quad == 2: hunterTrip("flank")
+			if (jt(w.get("ion")) or w.get("k") == "lance") and res.shield > 0: hunterTrip("ion")
+			if jt(o.get("torp")): hunterTrip("torp")
+		if jt(u.get("hunter")) and t["side"] == "player" and not jt(u.get("isSq")) and hdist(u, t) <= 2: hunterTrip("brawl")
 	if res.shield > 0:
 		flt(t, "−" + ns(res.shield) + " shield", "#62ccff", -18)
 		if t["shMax"] > 0 and float(z0(t.get("shp"))) <= 0.5 and shBefore > 0.5:
@@ -5088,7 +5088,7 @@ func boardOdds(u, t) -> Dictionary:
 # R383 (issue 1479): the enemy ships a boarding never captures; overrunning one destroys it (kills, loot and objectives
 # read it as destroyed, and the hull never joins your fleet). Twin: battle.js boardScuttles.
 func boardScuttles(t) -> bool:
-	return t != null and t["side"] == "enemy" and not jt(t.get("captured")) and (jt(t.get("nemFlag")) or jt(t.get("flagship")) or jt(t.get("transport")))
+	return t != null and t["side"] == "enemy" and not jt(t.get("captured")) and (jt(t.get("hunterFlag")) or jt(t.get("flagship")) or jt(t.get("transport")))
 func boardUnit(u, t) -> bool:
 	if not JSM.has_same(boardTargets(u), t): return false
 	undoSpend()
@@ -5108,7 +5108,7 @@ func boardUnit(u, t) -> bool:
 		# stays spent (action, weapons, warlordBoard); say why there was no boarding instead of going quiet.
 		if same.call(): boardLost(u, t)
 		return false
-	if jt(t.get("nem")) and u["side"] == "player": nemTrip("board")   # R42: his thin crews show once you board
+	if jt(t.get("hunter")) and u["side"] == "player": hunterTrip("board")   # R42: his thin crews show once you board
 	if treeRailBonus(u) > 0.0: treeFx(u, "railBoarding", "through the airlock")   # Grax T1b
 	var a = _boardStrength(u) * (0.75 + rnd() * 0.5)
 	var d = t["crew"] * (BOARD_MULT[t["fac"]] if jt(BOARD_MULT.get(t["fac"])) else 1.0) * (2.25 if jt(t.get("repel")) else 1.5) * (0.75 + rnd() * 0.5)
@@ -5119,7 +5119,7 @@ func boardUnit(u, t) -> bool:
 	emit({"t": "board", "unit": u["id"], "target": t["id"], "result": outcome, "kill": kill, "loss": loss})
 	if u["side"] == "player" and jt(u.get("pflag")) and capM3("warlordRun") and u["hp"] < u["maxHp"]:   # issue 1650 Blood on the Rail
 		var hW = min(u["maxHp"] - u["hp"], JSM.jsround(u["maxHp"] * 0.1)); u["hp"] = u["hp"] + hW; treeMarkRepair(u); flt(u, "+" + ns(hW) + " hull", "#e8c66a", -36); m3Fx(u, "warlordRun", "the boarding repairs the flagship")
-	if scuttle:   # R383 (issue 1479): overrunning the Nemesis flagship, a hunt or flagship target or a convoy transport destroys it
+	if scuttle:   # R383 (issue 1479): overrunning the Hunter flagship, a hunt or flagship target or a convoy transport destroys it
 		flt(t, "Scuttled", "#f0b35a", -30)
 		logm("Boarding parties from " + String(u["name"]) + " overrun " + String(t["name"]) + " and scuttle it.", pp(u))
 		var scuttle_hit := _combat_hull(t, float(t["hp"]), _combat_source(u, {"id": "board", "n": "Boarding"}))
@@ -5383,7 +5383,7 @@ func _pkg3aGuardFlagship() -> void:
 	for u in caps("enemy"):
 		if jt(u.get("transport")): continue
 		if jt(u.get("flagship")): quarry = u
-		elif not jt(u.get("nemFlag")):
+		elif not jt(u.get("hunterFlag")):
 			var ucp := float(u["t"]["cp"]) if jt(u["t"].get("cp")) else 1.0
 			screen[str(u["id"])] = ucp; cp += ucp
 	if quarry == null or jt(quarry.get("boss")): return
@@ -5755,7 +5755,7 @@ func checkEndRules() -> void:
 		if B["obj"]["escore"] >= 3:
 			_set_battle_end("loss", "relay_lost"); B["withdraw"] = true; logm("The enemy secures the relay. Your fleet is forced to withdraw.", "e"); return
 	if not jt(B.get("cp0")) or (o != null and (o.type == "intercept" or o.type == "hunt")): return
-	if sideCP("enemy") + riserCP("enemy") <= B["cp0"]["enemy"] * 0.35 and not jt(B.get("nemNoRout")):   # issue 1479: a wreck rising next round still counts toward the rout line   # R42: a Voidsworn or Deathless Nemesis fights to the last hull
+	if sideCP("enemy") + riserCP("enemy") <= B["cp0"]["enemy"] * 0.35 and not jt(B.get("hunterNoRout")):   # issue 1479: a wreck rising next round still counts toward the rout line   # R42: a Voidsworn or Deathless Hunter fights to the last hull
 		_set_battle_end("win", "rout"); B["routed"] = true; logm("The enemy fleet breaks and flees.", "s")
 
 # ======================= orders, commands, abilities =======================
@@ -8705,7 +8705,7 @@ func aiGunLive(p, w) -> bool:
 func aiStormCost(v) -> float:
 	var sm := float(z0(v.get("shMax")))   # priced like shield damage in the threat models (0.2 a point), and only the shield the ship still has
 	return min(10.0, float(z0(v.get("shp")))) * 0.2 if not jt(v.get("isSq")) and sm > 0 and _foot_has_terrain(v, "storm") else 0.0
-# issue 1160 (Cunning Nemesis, rear flag): a hex behind a ship (or on its flank) that a ready gun reaches from there; the best one counts
+# issue 1160 (Cunning Hunter, rear flag): a hex behind a ship (or on its flank) that a ready gun reaches from there; the best one counts
 func aiRearScore(v, ready: Array, foes: Array) -> float:
 	var best := 0.0
 	for f in foes:
@@ -8885,7 +8885,7 @@ func aiPickPrimary(u, ws: Array, focus) -> Variant: # with target hysteresis: ke
 			if not canFire(u, w, t): continue
 			var e = expectedVs(u, w, t); sh += e.shield * 0.3; hull += e.hull
 		if sh == 0.0 and hull == 0.0: continue
-		var val: float = (min(hull, t["hp"]) + sh) * (0.6 if jt(t.get("isSq")) else 1.1) + ((25.0 + t["maxHp"] * 0.15) if hull >= t["hp"] else 0.0) + (10.0 if (focus != null and is_same(t, focus)) else 0.0) + (1.0 - float(t["hp"]) / t["maxHp"]) * 15.0 + nemTargetBonus(u, t)
+		var val: float = (min(hull, t["hp"]) + sh) * (0.6 if jt(t.get("isSq")) else 1.1) + ((25.0 + t["maxHp"] * 0.15) if hull >= t["hp"] else 0.0) + (10.0 if (focus != null and is_same(t, focus)) else 0.0) + (1.0 - float(t["hp"]) / t["maxHp"]) * 15.0 + hunterTargetBonus(u, t)
 		if last != null and is_same(t, last): lastV = val
 		if val > pv: pv = val; primary = t
 	if last != null and lastV > 0 and lastV >= pv * TB.AI_STICK: primary = last
@@ -9344,7 +9344,7 @@ func aiUnit(u) -> void:
 			if not is_same(x, u) and not is_same(x, flE) and not jt(x.get("transport")): escO.append(x)
 		for x in escO:
 			if hdist(x, flE) <= 3: escIn += 1
-	var prof = nemProf(u, FACTION_AI[u["fac"]] if jt(FACTION_AI.get(u["fac"])) else FACTION_AI["voidsworn"])
+	var prof = hunterProf(u, FACTION_AI[u["fac"]] if jt(FACTION_AI.get(u["fac"])) else FACTION_AI["voidsworn"])
 	var tw: float = 0.0
 	# Issue 4049 Package 3A: in rounds 1 and 2 a boss presses forward (less weight on threat, a pull toward your fleet)
 	var pkg3a_push: bool = jt(u.get("boss")) and int(B["round"]) <= 2
@@ -9355,7 +9355,7 @@ func aiUnit(u) -> void:
 	var score_ram := jt(RAM_FAC.get(u["fac"]))
 	var rear_w: float = float(z0(prof.get("rear")))
 	var formation_weight := 2.0 if vet else 1.2
-	var nem_formation_weight := 2.0 if jt(u.get("nem")) and jt(B.get("nemLine")) else 1.0
+	var hunter_formation_weight := 2.0 if jt(u.get("hunter")) and jt(B.get("hunterLine")) else 1.0
 	var threat_guns: Array[AiThreatSource] = []
 	if vet: threat_guns = _ai_threat_guns(foes, u)
 	var threat_cells := {}
@@ -9399,7 +9399,7 @@ func aiUnit(u) -> void:
 			score -= max(0, startDist - nd if unloaded else nd - minR) * 4.0
 			if pkg3a_push and not unloaded: score -= nd * 1.5
 		score -= s.cost * 0.05
-		score -= syncPull(u, candidate) * formation_weight * nem_formation_weight
+		score -= syncPull(u, candidate) * formation_weight * hunter_formation_weight
 		score += aiObjScore(u, candidate); score += aiWellScore(u, candidate)
 		if score > bestScore:
 			bestScore = score; best = s

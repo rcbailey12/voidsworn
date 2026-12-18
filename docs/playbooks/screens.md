@@ -20,7 +20,7 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
 
 - **One accent, the ember (#ff8a3a, glass_shell.gd MAP_EMBER).** It marks the next action and what it acts on: the action
   box, the odds, "Your turn", the ship that is up (its name on the board and its ring), the hovered hex. Nothing else is
-  orange. NEM (#ff6050) is the Hunter only (internal constant `NEM`, R575). **Glacier (#92b8e8, GLACIER) is shield readouts only** (R210); the shields drawn
+  orange. HUNTER (#ff6050) is the Hunter only (internal constant `HUNTER`, named `NEM` before R589). **Glacier (#92b8e8, GLACIER) is shield readouts only** (R210); the shields drawn
   around ships in space keep their faction colours. A damaged hull figure takes the game's damage colour (HULL_LOW).
 - **Three text strengths**: TEXT for what the player must read, TEXT2 for supporting sentences, TEXT3 for joining words only
   ("Hull", "Target", "Heat", "Dossier"), never a sentence.
@@ -61,7 +61,7 @@ merges; then the battle screen follows "The battle screen (H5 with H6-B)" below.
   godot/tools/front_end_sheet.gd; on the PC, tools/pc/jobs/frontend_ui_check.bat runs all three at 1080p and 4K. An open
   drawer on a page (Run options) holds keyboard and controller focus (campaign_ui.gd _trap_focus) and closing it gives the
   focus back to the button that opened it (issue 1261).
-- Palette and faces come from godot/ui/theme/glass_shell.gd (MAP_EMBER, TEXT, TEXT2, TEXT3, NEM, GLACIER, sheet_name,
+- Palette and faces come from godot/ui/theme/glass_shell.gd (MAP_EMBER, TEXT, TEXT2, TEXT3, HUNTER, GLACIER, sheet_name,
   sheet_body, sheet_medium, num). A screen adds what is missing to the theme, never loose numbers of its own.
 
 ### The battle screen (H5 with H6-B, issue 3350, R570)

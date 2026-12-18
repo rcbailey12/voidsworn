@@ -25,7 +25,7 @@
             "out": "The black box arrives in a supply crate, taped beside fourteen handwritten names.",
             "r": {
               "mod": 1,
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "hg_offbook"
           },
@@ -70,7 +70,7 @@
             "r": {
               "ship": "h_picket",
               "vet": 1,
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "hg_broke",
             "fl": {
@@ -85,7 +85,7 @@
             "out": "The picket's transponder cuts out at 0340. Your flag captain signs the log without looking up.",
             "r": {
               "cred": 80,
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "hg_left",
             "fl": {

@@ -14,7 +14,7 @@ const TXT := UiF2.TEXT_PRIMARY     # T3 meaning "text"
 const TXT2 := UiF2.TEXT_SECONDARY  # T3 meaning "text_quiet"
 const TXT3 := UiF2.TEXT_MUTED      # T3 meaning "text_dim"
 const LINK_KEYS := ["S", "L", "R", "P", "B", "V", "A", "F", "Esc"]
-const KEYS := {KEY_S: "cores", KEY_L: "nemesis", KEY_R: "record", KEY_P: "spend", KEY_B: "renown", KEY_V: "hulls", KEY_A: "lineage", KEY_F: "fleet"}
+const KEYS := {KEY_S: "cores", KEY_L: "hunter", KEY_R: "record", KEY_P: "spend", KEY_B: "renown", KEY_V: "hulls", KEY_A: "lineage", KEY_F: "fleet"}
 var ui
 var C
 var d: Dictionary
@@ -405,7 +405,7 @@ func _build_compact() -> void:
 	_mid_w = width - 48.0
 	_build_loss_spotlight(body)
 	var recap = ui.flow(10)
-	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet F", "fleet"], ["Core sync S", "cores"], ["Hunter lesson L", "nemesis"]]:
+	for entry in [["Run timeline / Ship losses", "losses"], ["Full fleet F", "fleet"], ["Core sync S", "cores"], ["Hunter lesson L", "hunter"]]:
 		_link_in(recap, entry[0], open_detail.bind(entry[1]))
 	body.add_child(recap)
 	_compact_words(body, "NEXT RUN", "heading", TXT, GS.sheet_name(), "heading")
@@ -1122,7 +1122,7 @@ func _build_fleet(parent: VBoxContainer, two_col: bool) -> void:
 	records.name = "DetailKeys"
 	block.add_child(records)
 	for entry in [["Full receipt B", "renown"], ["The record R", "record"], ["View hull rewards V", "hulls"], ["View admiral line A", "lineage"],
-			["Core sync S", "cores"], ["Hunter lesson L", "nemesis"], ["Full fleet F", "fleet"]]:
+			["Core sync S", "cores"], ["Hunter lesson L", "hunter"], ["Full fleet F", "fleet"]]:
 		_link_in(records, entry[0], open_detail.bind(entry[1]))
 
 func open_detail(which: String, battle_losses: Array = []) -> void:
@@ -1156,7 +1156,7 @@ func open_detail(which: String, battle_losses: Array = []) -> void:
 	_fit_hint(close)
 	close.size_flags_horizontal = SIZE_SHRINK_BEGIN
 	col.add_child(close)
-	var titles := {"cores": "Core sync", "nemesis": "Hunter lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}
+	var titles := {"cores": "Core sync", "hunter": "Hunter lesson", "record": "The record", "renown": "What it bought", "lineage": "Admiral line", "fleet": "The fleet", "admirals": "Admiral rewards", "losses": "Run timeline / Ship losses"}
 	var title = ui.lbl(str(titles.get(which, which)).to_upper(), 32, TXT, GS.sheet_name()); col.add_child(title)
 	var sc := ScrollContainer.new(); sc.size_flags_vertical = SIZE_EXPAND_FILL; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; col.add_child(sc)
 	sc.follow_focus = true

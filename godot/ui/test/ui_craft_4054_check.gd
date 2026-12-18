@@ -301,9 +301,9 @@ func _live_battle() -> void:
 		b._rules_float(eid, "Engines destroyed", "#f0b35a", -36.0)
 		var flt: Dictionary = b.floats[-1]
 		var col: Color = (flt["lbl"] as Label).get_theme_color("font_color")
-		# The label's final font colour itself, against the literal foe ring violet: not ivory (HUD.FOE through col_of), not NEM.
+		# The label's final font colour itself, against the literal foe ring violet: not ivory (HUD.FOE through col_of), not HUNTER.
 		check(col.is_equal_approx(Color("#a06bff")) and not col.is_equal_approx(Color("#f0eade"))
-			and not col.is_equal_approx(GS.NEM) and bool(flt.get("under", false)),
+			and not col.is_equal_approx(GS.HUNTER) and bool(flt.get("under", false)),
 			"A7: an enemy section-loss float renders in the foe ring violet #a06bff (R575) and pins under the plate (%s)" % col.to_html(false))
 		# A8: live markers against the real pinned card
 		b._hud_pin_target(b._ship_card_info(eid), Vector2(960, 540), Rect2(940, 520, 40, 40))

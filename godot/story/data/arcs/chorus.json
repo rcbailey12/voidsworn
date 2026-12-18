@@ -34,7 +34,7 @@
             "s": "We slip past the hunter's scent. Memory grows sharper.",
             "out": "We taste the hot drive trail. We slip onto the wake.",
             "r": {
-              "nemClock": -1
+              "hunterClock": -1
             },
             "flag": "ch_smell"
           }
@@ -68,7 +68,7 @@
             "out": "We drop through the blasts. Acid vats dissolve steel and buds alike.",
             "r": {
               "cred": 60,
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "ch_dove",
             "fl": {
@@ -93,7 +93,7 @@
             "out": "We burst from the sulfur plumes behind {his} pickets. We taste weak seams.",
             "r": {
               "dmgAll": 0.08,
-              "nemIntel": 1
+              "hunterIntel": 1
             },
             "flag": "ch_hunted",
             "if": "flag:ch_smell",

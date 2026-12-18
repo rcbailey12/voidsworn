@@ -151,7 +151,7 @@ func _run() -> void:
 	await _covered("10 ships")
 	var orders: ScrollContainer = ui._rail_host.find_child("OrdersScroll", true, false)
 	_check(orders != null and orders.get_child(0).get_combined_minimum_size().y <= orders.size.y + 1.0, "D1 every route row fits with ten ships")
-	await _nemesis()
+	await _hunter()
 	_finish()
 
 
@@ -174,29 +174,29 @@ func _labels(n: Node, out: Array) -> void:
 	for ch in n.get_children(): _labels(ch, out)
 
 
-func _nemesis() -> void:
+func _hunter() -> void:
 	var chart = ui.map3d
-	c.ensureNemesis()["met"] = 0
-	c.RUN["nemStrike"] = false
+	c.ensureHunter()["met"] = 0
+	c.RUN["hunterStrike"] = false
 	chart.sync()
 	ui._rebuild_rail()
 	await _frames(6)
-	var nem_id := ""; var plain_id := ""
+	var hunter_id := ""; var plain_id := ""
 	for id in chart._nodes:
 		if chart.cam.is_position_behind(chart._nodes[id]["pos"]): continue
-		if chart._nodes[id]["nem"] and nem_id == "": nem_id = id
-		elif not chart._nodes[id]["nem"] and id != str(c.RUN.get("pos")) and plain_id == "": plain_id = id
-	_check(nem_id != "", "D4 the seeded run has a stop the Hunter holds")
-	if nem_id == "": return
+		if chart._nodes[id]["hunter"] and hunter_id == "": hunter_id = id
+		elif not chart._nodes[id]["hunter"] and id != str(c.RUN.get("pos")) and plain_id == "": plain_id = id
+	_check(hunter_id != "", "D4 the seeded run has a stop the Hunter holds")
+	if hunter_id == "": return
 	var picked_before := str(ui.picked)
 	chart._set_hot(plain_id)
 	chart.overlay.queue_redraw()
 	await _frames(4)
-	_check(not chart.nem_callout_rect.has_area(), "D4 no Hunter callout over a stop he does not hold")
-	chart._set_hot(nem_id)
+	_check(not chart.hunter_callout_rect.has_area(), "D4 no Hunter callout over a stop he does not hold")
+	chart._set_hot(hunter_id)
 	chart.overlay.queue_redraw()
 	await _frames(4)
-	var r: Rect2 = chart.nem_callout_rect
+	var r: Rect2 = chart.hunter_callout_rect
 	_check(r.has_area(), "D4 the Hunter callout shows over his stop")
 	_check(str(ui.picked) == picked_before, "D4 hovering his stop leaves the picked jump alone")
 	chart._update_card()
@@ -206,9 +206,9 @@ func _nemesis() -> void:
 	chart._set_hot("")
 	chart.overlay.queue_redraw()
 	await _frames(4)
-	_check(not chart.nem_callout_rect.has_area(), "D4 the callout goes when the pointer leaves")
+	_check(not chart.hunter_callout_rect.has_area(), "D4 the callout goes when the pointer leaves")
 	# D5: the strip follows whether a next jump meets him
-	var meets: bool = ui._routes.any(func(rr): return rr.get("nemesis", false))
+	var meets: bool = ui._routes.any(func(rr): return rr.get("hunter", false))
 	var strip = ui._rail_host.find_child("HunterStrip", true, false)
 	_check((strip != null) == meets, "D5 the Hunter strip shows only when a next jump meets him (meets=%s)" % str(meets))
 	var key = ui._map_key()

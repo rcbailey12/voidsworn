@@ -3,9 +3,9 @@ extends RefCounted
 # it reads the campaign state and never draws from the rules' random numbers.
 #
 # Danger estimates the strength of the enemy fleet against yours. The rules supply the command-point budget.
-# The map accounts for unit scaling and the Nemesis without rolling a roster.
+# The map accounts for unit scaling and the Hunter without rolling a roster.
 
-const View = preload("res://campaign/campaign_view.gd")   # the Nemesis is read through the view (C.nemRead): an estimate never resolves or creates him
+const View = preload("res://campaign/campaign_view.gd")   # the Hunter is read through the view (C.hunterRead): an estimate never resolves or creates him
 const BattleAPI = preload("res://rules/battle_api.gd")
 # The bands are words, shown with one to four pips (the Briefing build, FINDINGS R165): two channels, neither of them a colour
 # (ui_spec.md 5.2). The band colours left with the tags that wore them. The cut points are unchanged (U-D re-rules them).
@@ -20,15 +20,15 @@ func fleet_power() -> float:
 	return BattleAPI.RulesScript.fleet_power_for(C.RUN, C.HULLS, C.RARITY, C.derive)
 
 func _meeting(n: Dictionary) -> bool:
-	return not C.jt(n.get("done")) and View.nem_node_is(C, n)
+	return not C.jt(n.get("done")) and View.hunter_node_is(C, n)
 
 func danger(n: Dictionary) -> Dictionary:
 	return _danger(n, _meeting(n))
 
-func _danger(n: Dictionary, nem: bool) -> Dictionary:
+func _danger(n: Dictionary, hunter: bool) -> Dictionary:
 	var t = n["type"]
-	if not (t in ["battle", "elite", "boss"]) and not nem: return {}   # issue 1175: he can hold a rest or event stop in column 4
-	var R = C.TB["RAMP"]; var s = int(C.RUN["sector"]); var kind = C.battle_node_kind(n, nem)
+	if not (t in ["battle", "elite", "boss"]) and not hunter: return {}   # issue 1175: he can hold a rest or event stop in column 4
+	var R = C.TB["RAMP"]; var s = int(C.RUN["sector"]); var kind = C.battle_node_kind(n, hunter)
 	var P = fleet_power()
 	var mod = n.get("mod") if kind != "boss" else null
 	var teaching := BattleAPI.RulesScript.is_teaching_encounter(C.node_teaching_battle(n, kind))
@@ -50,16 +50,16 @@ func _danger(n: Dictionary, nem: bool) -> Dictionary:
 		if eh != 1.0: threat *= eh
 	if mod == "veteran": threat *= 1.08; why.append(["veteran crews", 1.08])
 	if C.heatOn("h_elite"): threat *= 1.08; why.append(["Threat: Veteran escorts", 1.08])
-	if nem: threat = _nem_threat(threat, tough, why)
+	if hunter: threat = _hunter_threat(threat, tough, why)
 	var ratio = threat / max(0.5, P)
 	for i in BANDS.size():
 		var b = BANDS[i]
 		if ratio < b[0]: return {"ratio": ratio, "band": b[1], "level": i + 1, "budget": budget, "threat": threat, "power": P, "why": why}
 	return {}
-# The Nemesis's own growth (battle.js applyNemesis): damage per scar, each adaptation, his strength traits, the Chorus feeding on your
+# The Hunter's own growth (battle.js applyHunter): damage per scar, each adaptation, his strength traits, the Chorus feeding on your
 # losses (hull), Corsair riches (one cheap hull each) and the Ithar duel fleet (fewer ships, all elite: about even).
-func _nem_threat(threat: float, tough: float, why: Array) -> float:
-	var N = View.nem(C); var t = threat
+func _hunter_threat(threat: float, tough: float, why: Array) -> float:
+	var N = View.hunter_read(C); var t = threat
 	if not C.jt(N): return t
 	var sc = float(C.z0(N.get("scars")))
 	if sc > 0: t *= 1.0 + 0.1 * sc; why.append(["his scars", 1.0 + 0.1 * sc])
@@ -74,7 +74,7 @@ func _nem_threat(threat: float, tough: float, why: Array) -> float:
 	if fed > 0: t *= 1.0 + fed; why.append(["fed on your losses", 1.0 + fed])
 	var hn = min(3.0, float(C.z0(N.get("honed"))))
 	if hn > 0: t *= 1.0 + 0.06 * hn; why.append(["honed", 1.0 + 0.06 * hn])
-	var raid = View.nem_beh(C, N).get("strike") == "raid"   # R49: only a raider brings extra ships
+	var raid = View.hunter_beh(C, N).get("strike") == "raid"   # R49: only a raider brings extra ships
 	var rich = (float(C.z0(N.get("riches"))) if raid else 0.0) + (1.0 if N["adapt"].has("riches") else 0.0)
 	if rich > 0:
 		var add = rich * 1.2 * tough   # a cheap hull is about 1.2 command points, at this sector's toughness
@@ -112,18 +112,18 @@ func _walk(p: Array, out: Array) -> void:
 func is_repair(n: Dictionary) -> bool: return n["type"] in ["shipyard", "drydock"] or (n.get("rw") is Dictionary and n["rw"].get("k") == "repair")
 func path_stats(p: Array) -> Dictionary:
 	var by = _by_id()
-	var N = View.nem(C)
+	var N = View.hunter_read(C)
 	var sector := float(C.RUN["sector"])
-	var hunter_live: bool = bool(C.jt(N)) and not bool(C.jt(N.get("dead"))) and float(N["met"]) < sector and not bool(C.nemBossOnly(N))
+	var hunter_live: bool = bool(C.jt(N)) and not bool(C.jt(N.get("dead"))) and float(N["met"]) < sector and not bool(C.hunterBossOnly(N))
 	var hunter_met: bool = not hunter_live
-	var clock: float = float(C.nemClockGet())
-	var strike: bool = bool(C.jt(C.RUN.get("nemStrike")))
-	var clock_mult := float(C.or_(View.nem_beh(C, N).get("clock"), 1)) if hunter_live else 1.0
+	var clock: float = float(C.hunterClockGet())
+	var strike: bool = bool(C.jt(C.RUN.get("hunterStrike")))
+	var clock_mult := float(C.or_(View.hunter_beh(C, N).get("clock"), 1)) if hunter_live else 1.0
 	var c4 := float(C.RUN["map"]["cols"].size() - 3)
 	var st = {"fights": 0, "elites": 0, "repairs": 0, "shops": 0, "events": 0, "boons": 0, "refits": 0, "credits": 0, "relics": 0, "danger": 0.0, "worst": 0, "worst_name": "None", "running": [], "repair_before_boss": false}
 	for id in p:
 		var n = by[id]; var t = n["type"]
-		# Project the hunter clock and pending strike along this route (campaign.gd nemNodeIs / nemClockProjection).
+		# Project the hunter clock and pending strike along this route (campaign.gd hunterNodeIs / hunterClockProjection).
 		var meeting := false
 		if not hunter_met and not C.jt(n.get("done")) and t != "boss":
 			var col := float(n["col"])
@@ -136,8 +136,8 @@ func path_stats(p: Array) -> Dictionary:
 				hunter_met = true
 				strike = false
 			elif not hunter_met and not C.jt(n.get("done")):
-				clock = float(C.clampv(C.jsround((clock + clock_mult) * 2.0) / 2.0, 0, C.NEM_CLOCK))
-				if clock >= float(C.NEM_CLOCK):
+				clock = float(C.clampv(C.jsround((clock + clock_mult) * 2.0) / 2.0, 0, C.HUNTER_CLOCK))
+				if clock >= float(C.HUNTER_CLOCK):
 					strike = true
 			st["fights"] += 1
 			if t == "elite" or meeting: st["elites"] += 1; st["relics"] += 1
@@ -183,7 +183,7 @@ func fleet_condition() -> Dictionary:
 # ---------------- the before-you-jump look-ahead (issue 4012, Wave 2C) ----------------
 # For one stop you could jump to (or any stop still ahead): the safest and the richest way on, where the Hunter meets you,
 # what the hunt clock reads after the jump, and whether a hurt fleet passes a repair stop before the flagship. Pure
-# presentation (RULEBOOK 9.9): it reads the run and the Nemesis through the view (C.nemRead), never resolves or creates
+# presentation (RULEBOOK 9.9): it reads the run and the Hunter through the view (C.hunterRead), never resolves or creates
 # him, never draws a random number and never writes a field.
 
 # every stop reachable from id, id included
@@ -196,24 +196,24 @@ func descendants(id: String) -> Dictionary:
 		pending.append_array(_next(str(x)))
 	return out
 
-# The Hunter along a path, stop by stop, by campaign.gd's own rules: nemNodeIs decides a meeting, a won fight steps the
-# clock as nemClockAdd(1) does (nemClockProjection: his faction's pace, rounded to halves, capped at NEM_CLOCK, a full clock
-# arms the strike while he is unmet this sector), and a meeting resets the clock and the strike (nemAfterBattle). It assumes
+# The Hunter along a path, stop by stop, by campaign.gd's own rules: hunterNodeIs decides a meeting, a won fight steps the
+# clock as hunterClockAdd(1) does (hunterClockProjection: his faction's pace, rounded to halves, capped at HUNTER_CLOCK, a full clock
+# arms the strike while he is unmet this sector), and a meeting resets the clock and the strike (hunterAfterBattle). It assumes
 # every fight is won and does not guess a meeting's result; events that move the clock are not projected. The walk ends at
 # the sector flagship.
-func nem_walk(path: Array) -> Dictionary:
+func hunter_walk(path: Array) -> Dictionary:
 	var by = _by_id()
-	var N = View.nem(C)
+	var N = View.hunter_read(C)
 	var sector := float(C.RUN["sector"])
 	var alive: bool = bool(C.jt(N)) and not bool(C.jt(N.get("dead")))
 	var met: float = float(N["met"]) if alive else sector
-	var boss_only: bool = alive and bool(C.nemBossOnly(N))
-	var mult: float = float(C.or_(View.nem_beh(C, N).get("clock"), 1)) if alive else 1.0
-	var cmax := float(C.NEM_CLOCK)
-	var clock: float = float(C.nemClockGet())
-	var strike: bool = bool(C.jt(C.RUN.get("nemStrike")))
+	var boss_only: bool = alive and bool(C.hunterBossOnly(N))
+	var mult: float = float(C.or_(View.hunter_beh(C, N).get("clock"), 1)) if alive else 1.0
+	var cmax := float(C.HUNTER_CLOCK)
+	var clock: float = float(C.hunterClockGet())
+	var strike: bool = bool(C.jt(C.RUN.get("hunterStrike")))
 	var c4 := float(C.RUN["map"]["cols"].size() - 3)
-	var out := {"steps": [], "nem_node_id": "", "armed_id": "", "clock_now": clock, "clock_max": cmax, "alive": alive,
+	var out := {"steps": [], "hunter_node_id": "", "armed_id": "", "clock_now": clock, "clock_max": cmax, "alive": alive,
 		"hunting": alive and met < sector}
 	for id in path:
 		if not by.has(id): break
@@ -227,7 +227,7 @@ func nem_walk(path: Array) -> Dictionary:
 					if t != "battle" and t != "elite": meeting = float(n["col"]) == c4
 					else: meeting = strike or float(n["col"]) >= c4
 			if meeting:
-				if out["nem_node_id"] == "": out["nem_node_id"] = id
+				if out["hunter_node_id"] == "": out["hunter_node_id"] = id
 				met = sector; strike = false; clock = 0.0
 			elif alive and t in ["battle", "elite"]:
 				var value := float(C.clampv(C.jsround((clock + mult) * 2.0) / 2.0, 0, cmax))
@@ -241,12 +241,12 @@ func nem_walk(path: Array) -> Dictionary:
 	return out
 
 # Everything the map and the route rail show for one stop before you commit. {} when no way on passes it.
-#   routes        routes_through(id): Safest first, Richest when it differs; each also carries its "nem" walk
-#   clock_now / clock_after / clock_max    the hunt clock now and after this stop (won), out of NEM_CLOCK
+#   routes        routes_through(id): Safest first, Richest when it differs; each also carries its "hunter" walk
+#   clock_now / clock_after / clock_max    the hunt clock now and after this stop (won), out of HUNTER_CLOCK
 #   arms          this stop fills the clock and arms his strike (your next fight is his)
-#   nem_here      the Hunter meets you at this very stop (the map's filled diamond)
-#   nem_node_id   where he meets you on the safest way on ("" when he does not); nem_ahead: that is further on
-#   nem_jumps     how many jumps from now to the meeting (this stop is jump 1 when it is a next jump)
+#   hunter_here      the Hunter meets you at this very stop (the map's filled diamond)
+#   hunter_node_id   where he meets you on the safest way on ("" when he does not); hunter_ahead: that is further on
+#   hunter_jumps     how many jumps from now to the meeting (this stop is jump 1 when it is a next jump)
 #   repair_before_boss   a way on from here passes a repair stop before the flagship
 #   hurt / warn_repair   the fleet is hurt, and no way on has a repair stop before the flagship
 #   lanes         "a>b" for every lane of the shown ways (from your position); keep: every stop still reachable after it
@@ -265,18 +265,18 @@ func lookahead(id: String) -> Dictionary:
 			repair = true
 			break
 	for r in routes:
-		r["nem"] = nem_walk(r["path"])
+		r["hunter"] = hunter_walk(r["path"])
 		var p: Array = ([pos] + r["path"]) if pos != null else r["path"]
 		for i in range(p.size() - 1): lanes[str(p[i]) + ">" + str(p[i + 1])] = true
-	var walk: Dictionary = routes[0]["nem"]
+	var walk: Dictionary = routes[0]["hunter"]
 	var at: int = (routes[0]["path"] as Array).find(id)
 	var step: Dictionary = walk["steps"][at] if at >= 0 and at < walk["steps"].size() else {}
-	var nem_id := str(walk["nem_node_id"])
-	var nem_at: int = (routes[0]["path"] as Array).find(nem_id) if nem_id != "" else -1
+	var hunter_id := str(walk["hunter_node_id"])
+	var hunter_at: int = (routes[0]["path"] as Array).find(hunter_id) if hunter_id != "" else -1
 	var fc := fleet_condition()
 	return {"id": id, "routes": routes, "clock_now": float(walk["clock_now"]), "clock_max": float(walk["clock_max"]),
 		"clock_after": float(step.get("clock", walk["clock_now"])), "arms": bool(step.get("armed", false)),
-		"nem_here": bool(step.get("meeting", false)), "nem_node_id": nem_id, "nem_ahead": nem_id != "" and nem_id != id and nem_at > at,
-		"nem_jumps": nem_at + 1 if nem_at >= 0 else 0, "hunting": bool(walk["hunting"]), "alive": bool(walk["alive"]),
+		"hunter_here": bool(step.get("meeting", false)), "hunter_node_id": hunter_id, "hunter_ahead": hunter_id != "" and hunter_id != id and hunter_at > at,
+		"hunter_jumps": hunter_at + 1 if hunter_at >= 0 else 0, "hunting": bool(walk["hunting"]), "alive": bool(walk["alive"]),
 		"repair_before_boss": repair, "hurt": bool(fc["hurt"]), "warn_repair": bool(fc["hurt"]) and not repair,
 		"fleet": fc, "lanes": lanes, "keep": keep}

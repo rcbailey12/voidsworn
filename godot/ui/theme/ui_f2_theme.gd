@@ -63,7 +63,7 @@ const EMBER_DISABLED := Color("#5e4c3e")
 const HULL_FILL := Color("#e8e4dc")
 const HULL_LOW := Color("#ff5530")
 const SHIELD_GLACIER := Color("#92b8e8")
-const ALERT_NEM := Color("#ff6050")
+const ALERT_HUNTER := Color("#ff6050")
 const BAR_TRACK := Color("#1a1e24")
 
 # High-contrast inks (all >= 4.5:1 WCAG contrast on dark obsidian and trough surfaces)

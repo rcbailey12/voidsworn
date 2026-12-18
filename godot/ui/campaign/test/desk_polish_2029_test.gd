@@ -183,7 +183,7 @@ func run() -> void:
 			C.RUN["pos"] = n["id"]
 			for id in C.availableNodes():
 				var m = C.findNode(id)
-				if target == "" and m != null and m["type"] == "shipyard" and not C.nemNodeIs(m): target = id
+				if target == "" and m != null and m["type"] == "shipyard" and not C.hunterNodeIs(m): target = id
 			if target != "": n["done"] = true
 	C.RUN["curNode"] = null
 	C.mapScreen(); await frames()

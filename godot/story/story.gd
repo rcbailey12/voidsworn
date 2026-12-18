@@ -145,9 +145,9 @@ func _fill(t: String, run) -> String:
 	var rival := ""
 	if run is Dictionary:
 		flag = Career.flagship_name(run)
-		var nem = C.nemRead(run) if C != null else run.get("nem")
-		if nem is Dictionary:
-			rival = preload("res://story/tokens.gd").full_name(nem)
+		var hunter = C.hunterRead(run) if C != null else run.get("hunter")
+		if hunter is Dictionary:
+			rival = preload("res://story/tokens.gd").full_name(hunter)
 	var flag_out := flag if flag != "" else "the flagship"
 	var out := t.replace("{flagship}", flag_out).replace("{rival}", rival if rival != "" else "the enemy commander").replace("{enemy}", "the enemy")
 	if flag_out.begins_with("The ") or flag_out.begins_with("MDV "):
@@ -155,7 +155,7 @@ func _fill(t: String, run) -> String:
 	return out
 
 
-# The admiral's raw line for a moment (pick, sector, start, boss, nemesis, kill_flag, lost, flag_hurt, command, win, loss).
+# The admiral's raw line for a moment (pick, sector, start, boss, hunter, kill_flag, lost, flag_hurt, command, win, loss).
 func line(admiral_id: String, moment: String, run = null, seed := 0) -> String:
 	var lines: Dictionary = V.get("admirals", {}).get(admiral_id, {})
 	var t = Voice.player_pool(lines, run.get("flags") if run is Dictionary else null, moment)
@@ -313,7 +313,7 @@ func arc_context(run = null) -> Dictionary:
 				fallen = str(cap.get("full_name", f.get("name", "")))
 				break
 	var last: Dictionary = career.last_run_of(fac)
-	return {"nem": C.nemRead(run) if C != null else run.get("nem"), "flags": run.get("flags", {}) if run.get("flags") is Dictionary else {}, "seed": int(float(run.get("t0", 0))) % 100000,
+	return {"hunter": C.hunterRead(run) if C != null else run.get("hunter"), "flags": run.get("flags", {}) if run.get("flags") is Dictionary else {}, "seed": int(float(run.get("t0", 0))) % 100000,
 		"first_lost": first_lost, "best_captain": best, "fallen_name": fallen, "flagship": Career.flagship_name(run), "you": admiral_name(str(run.get("admiral", ""))),
 		"prior_flagship": str(last.get("flagship", "")) if not bool(last.get("victory", true)) else "",
 		"prior_loss": not last.is_empty() and not bool(last.get("victory", false)), "prior_win": bool(last.get("victory", false)),
@@ -350,11 +350,11 @@ func arc_end(won: bool, choices: Dictionary = {}) -> Dictionary:
 	if C == null or not (C.RUN is Dictionary):
 		return {}
 	var run: Dictionary = C.RUN
-	var nem = C.nemRead(run)
-	var rival: String = preload("res://story/tokens.gd").full_name(nem)
+	var hunter = C.hunterRead(run)
+	var rival: String = preload("res://story/tokens.gd").full_name(hunter)
 	if choices.is_empty() and str(career.P.get("live", {}).get("key", "")) == career.run_key(run):
 		choices = career.P["live"].get("arc_choices", {}).duplicate()
-	var rfac := str(FAC.get(str(nem.get("fac", "")), {}).get("n", "")) if nem is Dictionary else ""
+	var rfac := str(FAC.get(str(hunter.get("fac", "")), {}).get("n", "")) if hunter is Dictionary else ""
 	var run_id: String = C._run_identity(run) if C != null and C.has_method("_run_identity") else Career.run_key(run)
 	var row: Dictionary = career.record_arc_end(str(run.get("fac", "")), str(run.get("admiral", "")), rival, choices, won, rfac, run_id)
 	for id in career.take_new_medals():

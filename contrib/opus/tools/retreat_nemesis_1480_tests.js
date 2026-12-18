@@ -1,7 +1,7 @@
 // Issue 1480 (R381, R384; RULEBOOK 11.8 and 11.11), browser twin: a retreat sends the fleet back to the stop it came from with
 // the fight kept, a retreat is not the Nemesis meeting, a Nemesis-held service stop survives a retreat, and the revived
 // Eclipse rival's last fight is the Sector 3 boss battle. Fixture: godot/campaign/test/fixtures/issue_1480/retreat_nemesis.json
-// (the Godot twin reads the same file in godot/campaign/test/retreat_nemesis_1480.gd). Run from the repo root.
+// (the Godot twin reads the same file in godot/campaign/test/retreat_hunter_1480.gd). Run from the repo root.
 global.window = {}; global.performance = { now: () => Date.now() };
 const STORE = {}; global.localStorage = { getItem: k => (k in STORE ? STORE[k] : null), setItem: (k, v) => { STORE[k] = String(v); }, removeItem: k => { delete STORE[k]; } };
 const el = tag => ({ tag, style: {}, dataset: {}, children: [], innerHTML: '', classList: { add() {}, remove() {}, contains() { return false; }, toggle() {} },

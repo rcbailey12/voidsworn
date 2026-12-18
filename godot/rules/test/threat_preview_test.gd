@@ -18,7 +18,7 @@ func _initialize() -> void:
 			_compare_activation(level, alt, "hull")
 	_compare_activation("standard", true, "taunt")
 	_compare_activation("veteran", true, "focus")
-	_compare_activation("veteran", true, "nemesis")
+	_compare_activation("veteran", true, "hunter")
 	_compare_activation("veteran", true, "break")
 	_compare_activation("standard", true, "moving")
 	_compare_activation("standard", true, "drain")
@@ -87,8 +87,8 @@ func _compare_activation(level: String, alt: bool, kind: String) -> void:
 		return
 	if kind == "reinforcement":
 		_check(actor == reinforcement["id"], label + ": expected the reinforcement to act")
-	if kind == "nemesis":
-		_check(subject.R.B["nemDuel"] == target, label + ": the real activation did not retarget its duel")
+	if kind == "hunter":
+		_check(subject.R.B["hunterDuel"] == target, label + ": the real activation did not retarget its duel")
 	if kind == "break":
 		_check(subject.R.B["obj"].has("c0"), label + ": the real AI did not set the objective edge")
 	_check(not preview.is_empty() and preview.keys()[0] == actor, label + ": first scheduled unit differs (%s vs %s)" % [preview.keys(), actor])
@@ -172,12 +172,12 @@ func _fixture(level: String, alt: bool, kind: String, start_enemy := true) -> AP
 		player[1]["fx"]["taunt"] = 4
 	if kind == "focus":
 		battle["aiFocus"] = player[1]
-	if kind == "nemesis":
-		battle["nemDuel"] = "departed"
-		battle["nemChallenge"] = true
-		battle["nemAi"] = {"hunt": true}
-		enemy[0]["nem"] = true
-		enemy[0]["nemFlag"] = true
+	if kind == "hunter":
+		battle["hunterDuel"] = "departed"
+		battle["hunterChallenge"] = true
+		battle["hunterAi"] = {"hunt": true}
+		enemy[0]["hunter"] = true
+		enemy[0]["hunterFlag"] = true
 	if kind == "moving":
 		_put(enemy[0], 2, 5)
 	if kind == "drain":

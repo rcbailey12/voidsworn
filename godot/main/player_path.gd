@@ -265,7 +265,7 @@ func _offered(c, on: Array) -> Array:
 		if on.any(func(a): return a[0] == "enterNode" and a[1] == n["id"]):
 			var t := str(n.get("type", ""))
 			rows.append({"id": n["id"], "type": t, "enc": str(n.get("enc", "")),
-				"fac": str(c.nodeFaction(n)) if t in BATTLE_TYPES else "", "nemesis": bool(c.nemNodeIs(n))})
+				"fac": str(c.nodeFaction(n)) if t in BATTLE_TYPES else "", "hunter": bool(c.hunterNodeIs(n))})
 	return rows
 
 
@@ -290,7 +290,7 @@ func _map_ready(ui) -> bool:
 
 func _pick_stop(c, offered: Array, planned: String) -> String:
 	var fits := func(n: Dictionary) -> bool:
-		return n.type in BATTLE_TYPES and not n.nemesis and (battle_number < 2 or n.fac == route.sector_enemy)
+		return n.type in BATTLE_TYPES and not n.hunter and (battle_number < 2 or n.fac == route.sector_enemy)
 	for n in offered:
 		if n.id == planned and fits.call(n):
 			return planned
@@ -307,7 +307,7 @@ func _pick_stop(c, offered: Array, planned: String) -> String:
 	if best == "":
 		# No battle fits from here: pass through a stop as a player would (a repair stop first) and plan again after it.
 		for n in offered:
-			if not n.type in BATTLE_TYPES and not n.nemesis and (best == "" or n.type == "drydock"):
+			if not n.type in BATTLE_TYPES and not n.hunter and (best == "" or n.type == "drydock"):
 				best = n.id
 	return best
 

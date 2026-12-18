@@ -785,18 +785,19 @@ test('NEM-6B a never-flee rival flagship kill before sector 3 is a withdrawal, n
   const bad = needGC(); if (bad) return bad;
   const T = godotTables();
   const parts = [];
-  const beh = (fac) => ((T.NEM_FAC[fac] || {}).beh) || {};
+  // R589 (issue 4069): the Godot table is HUNTER_FAC since Wave 3 (NEM_FAC before); the frozen JS twin keeps NEM_FAC.
+  const beh = (fac) => (((T.HUNTER_FAC ?? T.NEM_FAC)[fac] || {}).beh) || {};
   const neverFlees = (fac) => !!(beh(fac).noFlee || beh(fac).revive);
   // the wording, read from campaign.gd: the flagship-kill branch before the last sector
   const gd = require('fs').readFileSync(path.join(repoDir, 'godot/campaign/campaign.gd'), 'utf8');
   const branch = /\n\t\telif flagDead:[^\n]*\n([^\n]*)\n/.exec(gd);
-  if (!branch) return 'nemAfterBattle in campaign.gd has no flagship-kill branch before the last sector (elif flagDead:)';
+  if (!branch) return 'hunterAfterBattle in campaign.gd has no flagship-kill branch before the last sector (elif flagDead:)';
   const word = /"(and he withdraws)" if \((.*?)\) else "(but he escapes)"/.exec(branch[1]);
   if (!word) return 'the flagship-kill line in campaign.gd no longer picks "and he withdraws" or "but he escapes" by the rival';
   const keys = [...word[2].matchAll(/beh\.get\("(\w+)"\)/g)].map(m => m[1]);
   for (const fac of ['voidsworn', 'deathless', 'corsair', 'ithar', 'chorus', 'hegemony']) {
     const saysWithdraws = keys.some(k => beh(fac)[k]);
-    if (neverFlees(fac) !== ['voidsworn', 'deathless'].includes(fac)) parts.push(fac + ' has the wrong never-flee marks in NEM_FAC (noFlee or revive)');
+    if (neverFlees(fac) !== ['voidsworn', 'deathless'].includes(fac)) parts.push(fac + ' has the wrong never-flee marks in HUNTER_FAC (noFlee or revive)');
     if (neverFlees(fac) && !saysWithdraws) parts.push(fac + ' never flees yet campaign.gd still gives him the "he escapes" line');
     if (!neverFlees(fac) && saysWithdraws) parts.push(fac + ' can flee, so a flagship kill keeps the escape line in campaign.gd');
   }

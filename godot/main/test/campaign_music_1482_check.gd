@@ -2,7 +2,7 @@ extends SceneTree
 # Issue 1482 (independent game audit Nov 21, F-12 part 2): the campaign's music follows the sector, not only the page kind.
 #   a run resumed during post-boss rewards (the map page, old sector) gets the new sector's map track when the sector
 #   moves on, though the page kind stays "map";
-#   a Nemesis fight at a service stop comes back to the stop's page with the map track, not silence;
+#   a Hunter fight at a service stop comes back to the stop's page with the map track, not silence;
 #   the title page plays the title music, and the battle briefing keeps whatever plays.
 # The real campaign_host.gd page handler and battle return, with a stub campaign, main and music player.
 
@@ -76,7 +76,7 @@ func _run() -> void:
 	h._on_changed()
 	_check(mus.calls == ["map:1", "map:2"], "resumed in post-boss rewards: the new sector's map track plays (calls %s)" % str(mus.calls))
 
-	# a Nemesis fight at a service stop: the stop's page before and after the battle
+	# a Hunter fight at a service stop: the stop's page before and after the battle
 	hm = _host()
 	h = hm[0]
 	mus = hm[1].music
@@ -86,7 +86,7 @@ func _run() -> void:
 	h.api_now = Api.new()
 	await h._play_battle()
 	_check(mus.calls == ["map:2", "map:2"] and hm[1].calls_in_battle == ["battle"],
-		"after a Nemesis fight at a service stop the stop plays its map track again (calls %s)" % str(mus.calls))
+		"after a Hunter fight at a service stop the stop plays its map track again (calls %s)" % str(mus.calls))
 
 	# the title, and the battle briefing keeping the map track
 	hm = _host()

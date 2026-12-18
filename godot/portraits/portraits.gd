@@ -43,7 +43,7 @@ static func captain_pool(fac: String) -> Array:
 static func captain_face(id: String) -> Texture2D:
 	if id.is_empty(): return null
 	var entry: Dictionary = _index().get("nemesis", {}).get(id, {})
-	# The unframed source is a portrait, not the red-framed Nemesis card or scar overlay.
+	# The unframed source is a portrait, not the red-framed Hunter card or scar overlay.
 	if not entry.is_empty(): return _tex("res://portraits/" + str(entry["pick"]))
 	return face(id)
 
@@ -138,12 +138,12 @@ static func _tex(p: String) -> Texture2D:
 	return t
 
 
-# ---------- Nemesis (R42) ----------
-# Portraits.nemesis("corsair", 3, ["burn", "eye"]) -> the Nemesis nem_corsair_3 with those scars and the red-black frame.
+# ---------- Hunter (R42) ----------
+# Portraits.hunter("corsair", 3, ["burn", "eye"]) -> the Hunter nem_corsair_3 with those scars and the red-black frame.
 # Scar kinds (scars.json says which faction can take which): burn (all), cyber, eye (human factions), carapace (Chorus),
 # porcelain (Ithar), machine (Deathless). The first scar uses a painted (baked) version when one exists; the rest are
-# overlays placed at the portrait's face anchor. Stream B stores the Nemesis as nem_<faction>_<1..6> plus its scar list.
-static func nemesis(fac: String, n: int, scars: Array = []) -> Texture2D:
+# overlays placed at the portrait's face anchor. Stream B stores the Hunter as nem_<faction>_<1..6> plus its scar list.
+static func hunter(fac: String, n: int, scars: Array = []) -> Texture2D:
 	var id := "nem_%s_%d" % [fac, n]
 	var key := id + ":" + ",".join(PackedStringArray(scars))
 	if _cache.has(key):
@@ -166,7 +166,7 @@ static func nemesis(fac: String, n: int, scars: Array = []) -> Texture2D:
 	var place: Dictionary = _scars().get("place", {})
 	var patches = e.get("patch", {})
 	for k in rest:
-		# a later scar: the scarred region cut from this Nemesis's own painted scar of that kind (feathered), when present
+		# a later scar: the scarred region cut from this Hunter's own painted scar of that kind (feathered), when present
 		if patches is Dictionary and patches.has(k):
 			var pe: Dictionary = patches[k]
 			var pi := _img("res://portraits/" + String(pe.get("file", "")))
@@ -199,7 +199,7 @@ static func nemesis(fac: String, n: int, scars: Array = []) -> Texture2D:
 	return t
 
 
-static func nemesis_ids(fac: String) -> Array:
+static func hunter_ids(fac: String) -> Array:
 	var out: Array = []
 	for id in _index().get("nemesis", {}):
 		if String(id).begins_with("nem_%s_" % fac):

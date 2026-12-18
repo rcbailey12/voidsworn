@@ -195,7 +195,7 @@ func _bot(runs: int) -> void:
 # The driver prefers stops of a kind it has not pictured yet, so one seeded run shows every page. Files (<dir>/<name>.png):
 #   01_map (the campaign map as the player sees it), 01b_map_hover, 01c_side_panel (crop), 02_intro, 03_map_elite_card,
 #   04_map_boss_card, 05_battle_retreat, 06_reward_victory, 07_reward_<boon|mod|relic|prize|salvage>, 08_shipyard,
-#   09_fleet, 10_event, 11_event_result, 12_drydock, 13_promote, 14_sector (with the Nemesis adaptation when one is told),
+#   09_fleet, 10_event, 11_event_result, 12_drydock, 13_promote, 14_sector (with the Hunter adaptation when one is told),
 #   15_map_sector2. reached.txt lists what was reached, and what was not (a page this seed's run never offers).
 var _ro_dir := ""
 var _ro_seen := {}
@@ -310,7 +310,7 @@ func _rollout(dir: String) -> void:
 #   02_map_three_routes   the map mid-run with three next jumps (the first route picked, as the screen opens)
 #   02b_route_two_picked  the second route picked (its row, its marker and the button follow)
 #   03_far_stop_hover     a stop further on, hovered: the one tip card
-#   03b_nemesis_stop_hover  a stop where the Nemesis meets you, hovered (when this run has one in view)
+#   03b_nemesis_stop_hover  a stop where the Hunter meets you, hovered (when this run has one in view)
 #   04_dossier            the Dossier open
 #   05_map_key            the Map key open
 #   06_damaged_fleet      the map later in the run, with the fleet hurt
@@ -345,18 +345,18 @@ func _briefing(dir: String) -> void:
 		ui.pick_route(str(ui._routes[1]["id"])); await _frames(3)
 		await _ro_shot("02b_route_two_picked")
 		ui.pick_route(str(ui._routes[0]["id"])); await _frames(2)
-		var m = ui.map3d; var far = ""; var nem = ""
+		var m = ui.map3d; var far = ""; var hunter = ""
 		var ids = m._kb_order.filter(func(id): return not C.page["data"]["avail"].has(id) and C.RUN.get("pos") != id and m._reachable.has(id))
-		for id in ids:   # a fight two or three jumps on, as the mockup's hovered stop; and one where the Nemesis meets you
+		for id in ids:   # a fight two or three jumps on, as the mockup's hovered stop; and one where the Hunter meets you
 			var n = m._nodes[id]["n"]
-			if far == "" and n["type"] == "battle" and not m._nodes[id]["nem"] and float(n["col"]) >= float(C.findNode(C.RUN["pos"])["col"]) + 2: far = id
-			if nem == "" and m._nodes[id]["nem"]: nem = id
+			if far == "" and n["type"] == "battle" and not m._nodes[id]["hunter"] and float(n["col"]) >= float(C.findNode(C.RUN["pos"])["col"]) + 2: far = id
+			if hunter == "" and m._nodes[id]["hunter"]: hunter = id
 		if far == "" and ids.size() > 0: far = ids[0]
 		if far != "":
 			await _br_hover(far); await _ro_shot("03_far_stop_hover")
 		else: missing.append("03_far_stop_hover")
-		if nem != "":
-			await _br_hover(nem); await _ro_shot("03b_nemesis_stop_hover")
+		if hunter != "":
+			await _br_hover(hunter); await _ro_shot("03b_nemesis_stop_hover")
 		else: missing.append("03b_nemesis_stop_hover")
 		m._set_hot("")
 		ui._open_overlay("dossier"); await _frames(4); await _ro_shot("04_dossier")

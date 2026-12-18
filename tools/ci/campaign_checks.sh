@@ -8,7 +8,7 @@ case "${1:-}" in
     ;;
   reads)
     bad=0
-    for check in nem_read_test:'Nemesis read: PASS' map_readonly_test:'Map read-only: PASS'; do
+    for check in hunter_read_test:'Hunter read: PASS' map_readonly_test:'Map read-only: PASS'; do
       name=${check%%:*}; pass=${check#*:}
       if sh godot/tools/ci/check_godot_log.sh 300 "$RUNNER_TEMP/$name.log" "^$pass" "res://campaign/test/$name.gd"; then
         printf '%s\n' "$pass" >> "$GITHUB_STEP_SUMMARY"

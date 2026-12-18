@@ -232,7 +232,7 @@ var _idle: Dictionary = {}
 var _idle_lamps: Array = []      # issue 3157: the hull's lamp fixtures, {p, n} in the hull frame (IDLE.lamp_points)
 var _idle_lamps_read := false
 var working_fleet := IDLE.working_fleet_enabled()
-var _nemesis_scars: Array = []   # permanent, separate from the bounded, repairable hit history
+var _hunter_scars: Array = []   # permanent, separate from the bounded, repairable hit history
 var _lamp_sections := [0, 0, 0]
 var _lamp_bits := 0              # packed once on sync, no scanning the mounts in update()
 var _idle_key := -1              # two comfort bits followed by two bits per section
@@ -407,7 +407,7 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 		# R233: Eclipse kits have no running lights. Keep explicit stand-in fixtures for the shader bench.
 		if faction in IDLE.LAMPLESS and (root is SHIP_VIEW or info.has("code")):
 			idle_on = false
-		var kinds = info.get("nemesis_scars")
+		var kinds = info.get("hunter_scars")
 		if kinds is Array and not kinds.is_empty() and not meshes.is_empty():
 			_seed_campaign_scars(fx, kinds)
 	if idle_on:
@@ -3280,8 +3280,8 @@ func _seed_campaign_scars(fx, kinds: Array) -> void:
 		scar.t0 = fx.now - 60.0
 		scar.heat = 0.0
 		scar.wound_kind = int(fac.get("wound_kind", 0))
-		_nemesis_scars.append(scar)
-	if not _nemesis_scars.is_empty():
+		_hunter_scars.append(scar)
+	if not _hunter_scars.is_empty():
 		_dmg_request(fx)
 
 
@@ -3295,7 +3295,7 @@ func _dmg_request(fx) -> void:
 	var ents: Array = []
 	for i in 3:
 		ents.append_array(_ents[i])
-	ents.append_array(_nemesis_scars)
+	ents.append_array(_hunter_scars)
 	ents.append_array(visible_marks(fx))
 	ents = BREACH.cap_holes(ents)
 	if fx.compat:
@@ -4252,7 +4252,7 @@ func working_fleet_state() -> Dictionary:
 	mounts.sort()
 	return {"enabled": working_fleet, "lamp_sections": _lamp_sections.duplicate(), "jammed_turrets": turrets,
 		"dead_mounts": mounts, "eng_tier": eng_tier, "gen_down": gen_down, "repaired_sections": repaired,
-		"nemesis_scars": _nemesis_scars.size()}
+		"hunter_scars": _hunter_scars.size()}
 
 
 # Issue 1752: a damage sound through the battle's sound node (fx.sound(), as the missed-shot pass-by), if there is one.

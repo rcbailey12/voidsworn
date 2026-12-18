@@ -216,7 +216,7 @@ func _tip_off_plates(h, tag: String) -> void:
 	var free_rect: Rect2 = h.tip.get_global_rect()
 	# Put a plate right where the tip just opened, then hover again at the same point.
 	var data := {"name": "Resolve of the Reach", "friend": true, "disabled": false, "crippled": false, "spent": false,
-		"shield": 20.0, "shield_max": 40.0, "generator_lost": false, "nemesis": false, "hull_fraction": 1.0, "up": false, "sections": []}
+		"shield": 20.0, "shield_max": 40.0, "generator_lost": false, "hunter": false, "hull_fraction": 1.0, "up": false, "sections": []}
 	h.plates_root.set_ship("p9", free_rect.get_center(), data, false, 40.0, h.k, 1)
 	var plate: Control = h.plates_root.plates["p9"]
 	plate.show()

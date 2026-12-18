@@ -53,11 +53,11 @@ static func settled_result(raw: String, battle: Dictionary) -> String:
 		return "retreat"
 	return raw
 
-static func nem_entry(table: Dictionary, key, fac) -> Variant:
-	return RulesScript.nem_entry(table, key, fac)
+static func hunter_entry(table: Dictionary, key, fac) -> Variant:
+	return RulesScript.hunter_entry(table, key, fac)
 
-static func nem_entry_name(table: Dictionary, key, fac) -> String:
-	return RulesScript.nem_entry_name(table, key, fac)
+static func hunter_entry_name(table: Dictionary, key, fac) -> String:
+	return RulesScript.hunter_entry_name(table, key, fac)
 
 func battle_result() -> String:
 	_mutex.lock()
@@ -150,7 +150,7 @@ func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 	var cfg := {"kind": S.kind, "fac": S.fac, "col": 3 if S.get("col") == null else S.col, "seed": seed, "obj": S.obj, "shape": S.shape, "map": S.map, "dep": S.dep}
 	if R.jt(S.get("arch")): cfg["arch"] = S.arch
 	if R.jt(S.get("mod")): cfg["mod"] = S.mod
-	if S.get("nemesis") != null: cfg["nemesis"] = S.nemesis.duplicate(true)
+	if S.get("hunter") != null: cfg["hunter"] = S.hunter.duplicate(true)
 	if R.jt(S.get("verb")): cfg["verb"] = S.verb
 	if R.jt(S.get("noStar")): cfg["noStar"] = true   # R1: campaign sector 1 never fields the dead star
 	for key in ["teachingGate", "teachingBattle", "edgeFeature", "arena", "storyMods", "finale"]:
@@ -190,7 +190,7 @@ func _clean_cfg(cfg: Dictionary) -> Dictionary:
 	for k in ["enemies"]:
 		if c.has(k) and c[k] != null and not (c[k] is Array):
 			cfg_errors.append("battle config %s must be an Array, got %s: dropped" % [k, type_string(typeof(c[k]))]); c.erase(k)
-	for k in ["nemesis"]:
+	for k in ["hunter"]:
 		if c.has(k) and c[k] != null and not (c[k] is Dictionary):
 			cfg_errors.append("battle config %s must be a Dictionary, got %s: dropped" % [k, type_string(typeof(c[k]))]); c.erase(k)
 	if not (c.get("fac") is String and R.FACTIONS.has(c["fac"])):
@@ -323,12 +323,12 @@ func _i_view() -> Dictionary:
 			"activated": R.jt(u.get("activated")), "active": B.get("activeUnit") != null and is_same(B["activeUnit"], u), "braced": R.jt(u.get("braced")), "mp": u["mp"], "turnsLeft": u["turnsLeft"],
 			"ab": u.get("ab"), "abCd": u["abCd"], "abReady": R.canAbility(u) if not R.jt(u.get("dead")) else false, "burning": R.z0(u["st"].get("fire")) > 0, "engHit": R.z0(u["st"].get("engine")) > 0, "shieldOff": R.z0(u["st"].get("shieldOff")) > 0, "flagship": R.jt(u.get("flagship")) or R.jt(u.get("boss")), "weapons": ws,
 			"role": R.treeRole(u), "canRole": R.treeCanChangeRole(u), "moveLeft": R.postFireMp(u), "fired": R.jt(u.get("postFire")), "stance": (u.get("stance") if R.jt(u.get("stance")) else "strike") if (u.get("ab") == "launch" or R.jt(R.g(u.get("fx"), "hive"))) else null, "canStance": R.canStance(u),
-			"anchor": R.jt(u.get("anchor")), "inSync": R.inSync(u), "rising": u.get("riseAt"), "nemesis": R.jt(u.get("nemFlag")), "covered": u.get("coverBy"),
+			"anchor": R.jt(u.get("anchor")), "inSync": R.inSync(u), "rising": u.get("riseAt"), "hunter": R.jt(u.get("hunterFlag")), "covered": u.get("coverBy"),
 			"undo": phase == "player" and u["side"] == "player" and R.canUndo(u)})   # issue 1450: this ship's last move or turn can be taken back
 	return {"ask": B["treeAsk"].duplicate(true) if B.get("treeAsk") is Dictionary else null, "skill_target": R.skillTargetView(), "round": int(B["round"]), "side": B["side"], "phase": phase, "over": B["over"] if R.jt(B.get("over")) else null, "terrain": B["terrain"].duplicate(), "map": B["map"].duplicate(true),
 		"obj": B["obj"].duplicate(true) if B.get("obj") != null else null, "units": us, "focus": B["aiFocus"]["id"] if B.get("aiFocus") != null else null, "arena": B["arena"], "cut": R.CUT.keys() if R.CUT != null else [], "hexes": _hexes, "zones": _zones(), "halt": halted if halted != "" else null,
 		"enemy_cp": R.sideCP("enemy") + R.riserCP("enemy"), "enemy_start_cp": R.z0(R.g(B.get("cp0"), "enemy")),
-		"no_rout": R.jt(B.get("nemNoRout")),
+		"no_rout": R.jt(B.get("hunterNoRout")),
 		"endCause": R.end_cause if R.jt(B.get("over")) else ""}
 func _zones() -> Dictionary: # battle.js objZone: "exit" (breakthrough: jump clear here), "texit" (intercept: transports escape here), "guard" (defend: the ring 2 hexes out)
 	var o := {}

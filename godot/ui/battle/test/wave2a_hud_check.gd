@@ -194,7 +194,7 @@ func _secs() -> Array:
 func _card(returns := true, sure := false) -> Dictionary:
 	var hit_a := 100 if sure else 82
 	var hit_b := 100 if sure else 68
-	var d := {"id": "e0", "name": "Hullbreaker Raider", "side": "enemy", "cls": "Raider", "code": "C13s_23", "nem": false,
+	var d := {"id": "e0", "name": "Hullbreaker Raider", "side": "enemy", "cls": "Raider", "code": "C13s_23", "hunter": false,
 		"hp": 26.0, "maxHp": 26.0, "sh": [9, 4, 2, 4], "shp": 9.0, "shMax": 9.0, "arm": 20, "ev": 10, "sections": _secs(),
 		"damage_summary": "", "called": {}, "quad": 0, "routed": [],
 		"weapon_odds": [

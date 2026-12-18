@@ -1,7 +1,7 @@
 // Issue #122 (Nemesis redesign 3): telemetry (signatures per commander, the run escape counter, the Chorus compounding counter),
 // the Nemesis panel (the current sector's hunter, a return with scars and lessons, earlier hunters still readable) and the tests.
 // Proves the #201 check pack for issue 122 (contrib/muse/reviews/nemesis_checks_2026_11/legs/rey_blind.md as amended by synthesis.md
-// section 3) on the live browser code. The Godot twin is proven by the same flows in godot/campaign/test/nem_scenarios.gd (sections
+// section 3) on the live browser code. The Godot twin is proven by the same flows in godot/campaign/test/hunter_scenarios.gd (sections
 // 25 to 31, compared line by line with node/nem_scenarios.js); the panel data both UIs draw is in those records too.
 //   node contrib/opus/tools/nemesis_122_tests.js
 'use strict';
@@ -124,8 +124,8 @@ check('the panel data has no earlier hunters in sector 1, and a migrated single-
   const N = R.nems.ithar; R.nems = {}; R.nemAssign = undefined; R.sector = 2; R.nem = N; delete R.nemEscapes; T.nemActive(); const D2 = T.nemPanelData();
   return D1.earlier.length === 0 && D1.back === '' && D2.fac === 'ithar' && D2.earlier.length === 0 && D2.back === '' && !priorOf(T.nemPanel()); });
 // 122-6: the promised scenario blocks exist in both copies (the Godot output is checked against its saved results, issue 1654)
-check('122-6 the once-per-sector and telemetry scenario blocks exist in nem_scenarios.js and nem_scenarios.gd', () => {
-  const js = fs.readFileSync(path.join(ROOT, 'godot/campaign/test/node/nem_scenarios.js'), 'utf8'), gd = fs.readFileSync(path.join(ROOT, 'godot/campaign/test/nem_scenarios.gd'), 'utf8');
+check('122-6 the once-per-sector and telemetry scenario blocks exist in nem_scenarios.js and hunter_scenarios.gd', () => {
+  const js = fs.readFileSync(path.join(ROOT, 'godot/campaign/test/node/nem_scenarios.js'), 'utf8'), gd = fs.readFileSync(path.join(ROOT, 'godot/campaign/test/hunter_scenarios.gd'), 'utf8');   // R589: Godot names it hunter
   const marks = ['(121-1, 121-2)', '(122-1)', '(122-2)', '(122-3)', '(122-9)', '(122-4, 122-5)'];
   const miss = marks.filter(m => !js.includes(m) || !gd.includes(m)); if (miss.length) throw new Error('missing ' + miss.join(', ')); return gd.includes('func run_122()'); });
 // saves
@@ -147,17 +147,18 @@ check('run_end carries the run Nemesis record (assignment, escapes, compounding 
   const R = forced(['chorus', 'ithar', 'hegemony']); T.nemFeedLosses(2); T.nemAfterBattle('win', false, {}); R.sector = 2; T.nemActive(); T.nemAfterBattle('win', false, { fled: true });
   const S = T.nemTelSummary(); const src = fs.readFileSync(path.join(ROOT, 'campaign_meta.js'), 'utf8'), gd = fs.readFileSync(path.join(ROOT, 'godot/campaign/campaign.gd'), 'utf8');
   return JSON.stringify(S) === JSON.stringify({ assign: ['chorus', 'ithar', 'hegemony'], escapes: 1, compound: { chorus: 2 } })
-    && /tel\('run_end',\{[^\n]*nem:typeof nemTelSummary==='function'\?nemTelSummary\(\):null/.test(src) && /tel\("run_end", \{[^\n]*"nem": nemTelSummary\(\)/.test(gd); });
+    && /tel\('run_end',\{[^\n]*nem:typeof nemTelSummary==='function'\?nemTelSummary\(\):null/.test(src) && /tel\("run_end", \{[^\n]*"hunter": hunterTelSummary\(\)/.test(gd); });   // R589: the Godot field is hunter
 // the drawing is separate from the logic (R137: the panel's look will be redone)
-// issue #344 (the Briefing layout): the long Nemesis block is the Dossier; campaign_view.gd nem_dossier builds its lines and
-// asks C.nemPanelData(N) with the commander it read (C.nemRead), so drawing never resolves one. The screen only draws lines.
-check('the Godot Dossier draws the return, lessons and earlier hunters from C.nemPanelData and does not rebuild them', () => {
+// issue #344 (the Briefing layout): the long Nemesis block is the Dossier; campaign_view.gd hunter_dossier builds its lines and
+// asks C.hunterPanelData(N) with the commander it read (C.hunterRead), so drawing never resolves one. The screen only draws lines.
+// R589 (issue 4069): the Godot names moved from nem to hunter; the frozen browser names above stay.
+check('the Godot Dossier draws the return, lessons and earlier hunters from C.hunterPanelData and does not rebuild them', () => {
   const view = fs.readFileSync(path.join(ROOT, 'godot/campaign/campaign_view.gd'), 'utf8'), ui = fs.readFileSync(path.join(ROOT, 'godot/ui/campaign/campaign_ui.gd'), 'utf8');
-  const i = view.indexOf('static func nem_dossier('), j = view.indexOf('\n# -', view.indexOf('static func nem_panel('));
+  const i = view.indexOf('static func hunter_dossier('), j = view.indexOf('\n# -', view.indexOf('static func hunter_panel('));
   const body = view.slice(i, j); const k = ui.indexOf('func _dossier('), l = ui.indexOf('\nfunc _bb_safe(');
   const draw = ui.slice(k, l);
-  return i > 0 && j > i && k > 0 && l > k && body.includes('C.nemPanelData(N)') && draw.includes('View.nem_dossier(C)')
-    && !/nemAssign|\.lessons\b|\["lessons"\]\[/.test((body + draw).replace(/D\["lessons"\]|E\["lessons"\]|E\.get\("lessons"\)|D\.get\("lessons"\)/g, '')); });
+  return i > 0 && j > i && k > 0 && l > k && body.includes('C.hunterPanelData(N)') && draw.includes('View.hunter_dossier(C)')
+    && !/hunterAssign|\.lessons\b|\["lessons"\]\[/.test((body + draw).replace(/D\["lessons"\]|E\["lessons"\]|E\.get\("lessons"\)|D\.get\("lessons"\)/g, '')); });
 
 (async () => {
   for (const [name, fn] of tests) { try { const r = await fn(); if (r === true) pass++; else { fail++; console.log('FAIL  ' + name + ': returned ' + r); } } catch (e) { fail++; console.log('FAIL  ' + name + ': ' + (e && e.stack || e)); } }

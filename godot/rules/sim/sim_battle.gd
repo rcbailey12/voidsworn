@@ -39,14 +39,14 @@ func start_campaign(run: Dictionary, cfg: Dictionary) -> Dictionary:
 	setup.erase("event_war")
 	startBattle(setup)
 	B.campaign = true
-	var nemesis = setup.get("nemesis")
+	var hunter = setup.get("hunter")
 	var force = null
-	if jt(nemesis) and nemesis.fac == "hegemony":
+	if jt(hunter) and hunter.fac == "hegemony":
 		force = "reinf_enemy"
 	elif cfg.get("event_war", false) and setup.kind != "boss":
 		force = "reinf_enemy" if rnd() < 0.6 else "reinf_ally"
 	B.event = rollBattleEvent(setup, force)
-	if jt(nemesis) and nemesis.fac == "hegemony":
+	if jt(hunter) and hunter.fac == "hegemony":
 		B.event.r = 3
 	hook("start")
 	B.alt = true

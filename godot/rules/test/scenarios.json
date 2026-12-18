@@ -965,7 +965,7 @@
   "rounds": 12,
   "bot": "full",
   "map": "open",
-  "note": "The Nemesis (stream B step 2): a Hegemony elite fleet with weaknesses flank and anchor (escorts flee under 60%), adaptations armor and point defense, one scar; torpedoes, lances and the boons Spread Pattern, Marked for Death, Shield Wall, Chain Lightning, and One Clean Line",
+  "note": "The Hunter (stream B step 2): a Hegemony elite fleet with weaknesses flank and anchor (escorts flee under 60%), adaptations armor and point defense, one scar; torpedoes, lances and the boons Spread Pattern, Marked for Death, Shield Wall, Chain Lightning, and One Clean Line",
   "seed": 29029,
   "sector": 2,
   "admiral": "vex",
@@ -984,7 +984,7 @@
    "h_picket",
    "h_picket"
   ],
-  "nemesis": {
+  "hunter": {
    "name": "Varro",
    "title": "Admiral",
    "fac": "hegemony",
@@ -1041,7 +1041,7 @@
   "rounds": 12,
   "bot": "full",
   "map": "open",
-  "note": "The Nemesis with the other weaknesses (ion, torp, board, slow, brawl) and adaptations (shields, evasion, aim) on a Chorus fleet; Ashgrove carriers with wing stances (strike, screen, hunt), Brood Tithe, The Endless Swarm, screening wings against torpedoes",
+  "note": "The Hunter with the other weaknesses (ion, torp, board, slow, brawl) and adaptations (shields, evasion, aim) on a Chorus fleet; Ashgrove carriers with wing stances (strike, screen, hunt), Brood Tithe, The Endless Swarm, screening wings against torpedoes",
   "seed": 30030,
   "sector": 3,
   "admiral": "ashgrove",
@@ -1060,7 +1060,7 @@
    "b_spitter",
    "b_drone"
   ],
-  "nemesis": {
+  "hunter": {
    "name": "Skrell",
    "title": "Hive-lord",
    "fac": "chorus",
@@ -1193,7 +1193,7 @@
  },
  "s35": {
   "encounterCurve": 1,
-  "note": "Nemesis R42/R49, Corsair (stream B step 4): raid faction riches (two escapes plus the riches special bring extra ships at the edge), greedy persona (+25 on your flagship), boarders and rockets traits, the 'remember' memory line; he withdraws when his flagship drops under 35% hull (nemFleeCheck, flee_battle signature); flank and brawl weaknesses found by triggering them",
+  "note": "Hunter R42/R49, Corsair (stream B step 4): raid faction riches (two escapes plus the riches special bring extra ships at the edge), greedy persona (+25 on your flagship), boarders and rockets traits, the 'remember' memory line; he withdraws when his flagship drops under 35% hull (hunterFleeCheck, flee_battle signature); flank and brawl weaknesses found by triggering them",
   "obj": "rout",
   "shape": "open",
   "dep": "line",
@@ -1212,7 +1212,7 @@
    "warden"
   ],
   "fac": "corsair",
-  "nemesis": {
+  "hunter": {
    "name": "KragTooth",
    "title": "Reaver-king",
    "fac": "corsair",
@@ -1238,7 +1238,7 @@
  },
  "s36": {
   "encounterCurve": 1,
-  "note": "Nemesis R42/R49, Ithar: the duel fleet (four hulls at most, all elite), honed 2 (aim +6, shields x1.2), riches ignored for a non-raid faction, shielded and artillery traits, veil special, faction AI (keep range 3, pick off the weakest), duel signature; withdraws once every flagship shield is down and hull under 60%; ion and torp weaknesses found",
+  "note": "Hunter R42/R49, Ithar: the duel fleet (four hulls at most, all elite), honed 2 (aim +6, shields x1.2), riches ignored for a non-raid faction, shielded and artillery traits, veil special, faction AI (keep range 3, pick off the weakest), duel signature; withdraws once every flagship shield is down and hull under 60%; ion and torp weaknesses found",
   "obj": "rout",
   "shape": "open",
   "dep": "line",
@@ -1258,7 +1258,7 @@
    "warden"
   ],
   "fac": "ithar",
-  "nemesis": {
+  "hunter": {
    "name": "Aelwyn",
    "title": "Seraph",
    "fac": "ithar",
@@ -1283,7 +1283,7 @@
  },
  "s37": {
   "encounterCurve": 1,
-  "note": "Nemesis R42/R49, Voidsworn: the challenge (nemDuelTarget: your flagship, then your biggest ship once it falls, logged), +20% damage both ways in the duel, his flagship hunts it (+30 target bonus) and charges (tw x.7), zeal trait (+12% at 1 hex) and zeal special, veterans, never routs; slow weakness found at round 2",
+  "note": "Hunter R42/R49, Voidsworn: the challenge (hunterDuelTarget: your flagship, then your biggest ship once it falls, logged), +20% damage both ways in the duel, his flagship hunts it (+30 target bonus) and charges (tw x.7), zeal trait (+12% at 1 hex) and zeal special, veterans, never routs; slow weakness found at round 2",
   "obj": "rout",
   "shape": "open",
   "dep": "line",
@@ -1301,7 +1301,7 @@
    "warden"
   ],
   "fac": "voidsworn",
-  "nemesis": {
+  "hunter": {
    "name": "Varrow",
    "title": "Lord Censor",
    "fac": "voidsworn",
@@ -1326,7 +1326,7 @@
  },
  "s38": {
   "encounterCurve": 1,
-  "note": "Nemesis R42/R49, Hegemony: artillery line (escorts' guns opt +1, syncPull x2), formation special (enemy sync radius 4), artillery and gunnery traits, the gloat line, campaign reinforcements (reinforce signature), line signature; anchor and flank weaknesses found",
+  "note": "Hunter R42/R49, Hegemony: artillery line (escorts' guns opt +1, syncPull x2), formation special (enemy sync radius 4), artillery and gunnery traits, the gloat line, campaign reinforcements (reinforce signature), line signature; anchor and flank weaknesses found",
   "obj": "rout",
   "shape": "open",
   "dep": "line",
@@ -1347,7 +1347,7 @@
   "fac": "hegemony",
   "campaign": true,
   "event_force": "reinf_enemy",
-  "nemesis": {
+  "hunter": {
    "name": "Ilsa Valk",
    "title": "Grand Admiral",
    "fac": "hegemony",
@@ -1371,7 +1371,7 @@
  },
  "s39": {
   "encounterCurve": 1,
-  "note": "Nemesis R42/R49, Deathless: undying trait and legion special (two more returns), regrowth trait, never routs (revive faction), cruel persona (finishes crippled ships), the 'again' line when his adaptation counters what beat him (lance and shields; here armor and legion, so 'remember'); slow weakness found",
+  "note": "Hunter R42/R49, Deathless: undying trait and legion special (two more returns), regrowth trait, never routs (revive faction), cruel persona (finishes crippled ships), the 'again' line when his adaptation counters what beat him (lance and shields; here armor and legion, so 'remember'); slow weakness found",
   "obj": "rout",
   "shape": "open",
   "dep": "line",
@@ -1391,7 +1391,7 @@
    "warden"
   ],
   "fac": "deathless",
-  "nemesis": {
+  "hunter": {
    "name": "Aldric",
    "title": "Ash-king",
    "fac": "deathless",
@@ -1416,7 +1416,7 @@
  },
  "s40": {
   "encounterCurve": 1,
-  "note": "Nemesis R42/R49, Chorus: fed 3 (hull x1.12 incl. sections), hunger special (+3 regen), brood (one more wing and spare) and swift traits, ravenous persona, 'It' pronoun in the log; board weakness found",
+  "note": "Hunter R42/R49, Chorus: fed 3 (hull x1.12 incl. sections), hunger special (+3 regen), brood (one more wing and spare) and swift traits, ravenous persona, 'It' pronoun in the log; board weakness found",
   "obj": "rout",
   "shape": "open",
   "dep": "line",
@@ -1434,7 +1434,7 @@
    "warden"
   ],
   "fac": "chorus",
-  "nemesis": {
+  "hunter": {
    "name": "Hollow Maw",
    "title": "Spawn-mother",
    "fac": "chorus",
@@ -9246,7 +9246,7 @@
  },
  "s1480": {
   "encounterCurve": 1,
-  "note": "Issue 1480 (R384): the revived Eclipse rival joins the Sector 3 boss battle. A generated Hegemony flagship fleet plus his own flagship, the Eclipse faction's biggest hull, which carries his Nemesis flag; the boss stays the boss",
+  "note": "Issue 1480 (R384): the revived Eclipse rival joins the Sector 3 boss battle. A generated Hegemony flagship fleet plus his own flagship, the Eclipse faction's biggest hull, which carries his Hunter flag; the boss stays the boss",
   "seed": 1480148,
   "sector": 3,
   "admiral": "vex",
@@ -9265,7 +9265,7 @@
   "dep": "line",
   "rounds": 12,
   "bot": "full",
-  "nemesis": {
+  "hunter": {
    "name": "Sorrow",
    "title": "Pale Regent",
    "fac": "deathless",

@@ -173,15 +173,15 @@ func receipts() -> void:
 			check(receipt.size() == 1 and receipt[0] in expected, "zero damage receipt " + field)
 			check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "one HP floor " + field)
 			check("up to" in str(ui._event_outcome_chips({"r": r})), "damage preview " + field)
-		c.nemMigrate()
-		c.RUN.nemAssign[0] = "deathless"
-		check(c.nemStrike() == "The hunt takes its toll. " + fleet_loss, "zero toll receipt")
+		c.hunterMigrate()
+		c.RUN.hunterAssign[0] = "deathless"
+		check(c.hunterStrike() == "The hunt takes its toll. " + fleet_loss, "zero toll receipt")
 		check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "tithe respects floor")
 		c.RUN.fleet[0].hp = 2
-		check(c.nemStrike() == "The hunt takes its toll. " + fleet_loss.replace("loses 0", "loses 1"), "capped toll receipt")
+		check(c.hunterStrike() == "The hunt takes its toll. " + fleet_loss.replace("loses 0", "loses 1"), "capped toll receipt")
 		check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "tithe takes one HP")
 		for ship in c.RUN.fleet: ship.hp = c.derive(ship).maxHp
-		check(c.nemStrike() == "The hunt wears on your fleet: every ship loses 6% of its hull.", "full tithe receipt")
+		check(c.hunterStrike() == "The hunt wears on your fleet: every ship loses 6% of its hull.", "full tithe receipt")
 		for ship in c.RUN.fleet:
 			var max_hp = c.derive(ship).maxHp
 			check(ship.hp == max_hp - c.jsround(max_hp * 0.06), "full tithe damage")
@@ -201,18 +201,18 @@ func receipts() -> void:
 
 func projections() -> void:
 	var c = start()
-	c.nemMigrate()
-	c.RUN.nemAssign[0] = "deathless"
-	c.nemActive()
+	c.hunterMigrate()
+	c.RUN.hunterAssign[0] = "deathless"
+	c.hunterActive()
 	var before := JSON.stringify(c.RUN)
 	var seed = c.rng.rng_s
-	check("unchanged" in str(ui._event_outcome_chips({"r": {"nemClock": -1}})), "clock floor")
-	check("+0.5" in str(ui._event_outcome_chips({"r": {"nemClock": 1}})), "Eclipse clock")
+	check("unchanged" in str(ui._event_outcome_chips({"r": {"hunterClock": -1}})), "clock floor")
+	check("+0.5" in str(ui._event_outcome_chips({"r": {"hunterClock": 1}})), "Eclipse clock")
 	check(before == JSON.stringify(c.RUN) and seed == c.rng.rng_s, "preview leaves run and RNG alone")
-	c.RUN.nemClock = c.NEM_CLOCK - 0.5
-	var projection = c.nemClockProjection(2)
-	c.nemClockAdd(2)
-	check(projection.delta == 0.5 and projection.strike and c.RUN.nemStrike and projection.value == c.RUN.nemClock, "capped strike matches settlement")
+	c.RUN.hunterClock = c.HUNTER_CLOCK - 0.5
+	var projection = c.hunterClockProjection(2)
+	c.hunterClockAdd(2)
+	check(projection.delta == 0.5 and projection.strike and c.RUN.hunterStrike and projection.value == c.RUN.hunterClock, "capped strike matches settlement")
 	var large = c.newShip("b_brood")
 	var small = c.newShip("reliquary")
 	c.RUN.fleet = [small, large]
@@ -228,13 +228,13 @@ func chorus() -> void:
 	var c = start("chorus")
 	c.RUN.admiral = "voice"
 	c.RUN.map.cond = "scarce"
-	c.nemMigrate()
-	c.RUN.nemAssign[0] = "corsair"
-	c.nemActive()
+	c.hunterMigrate()
+	c.RUN.hunterAssign[0] = "corsair"
+	c.hunterActive()
 	var cards := Tips.cards_for(true)
 	check(cards.map(func(t): return t[0]) == Tips.CARDS.map(func(t): return t[0]), "same tip IDs")
 	check("credits" not in str(cards) and "Growth Cradle" in str(cards) and "biomass" in str(cards), "biomass tips")
-	check("biomass" in str(View.nem_dossier(c)) and "Growth Cradle" in View.sector_notes(c).cond_d, "raid and Scarcity")
+	check("biomass" in str(View.hunter_dossier(c)) and "Growth Cradle" in View.sector_notes(c).cond_d, "raid and Scarcity")
 	var ev := event(c, "reactor")
 	check(c.eventChoiceIndices(ev) == [0, 1, 3], "hide foreign option without renumbering")
 	c.RUN.bio = 100
@@ -246,7 +246,7 @@ func chorus() -> void:
 	check("Hunger" in story.line("voice", "sector", c.RUN, 2) and "Memory" not in event(c, "derelict").b, "Hunger takes over")
 	var voice := Voice.new()
 	voice.setup_from_rules(c, {})
-	for moment in ["start", "boss", "nemesis", "lost", "win", "loss"]:
+	for moment in ["start", "boss", "hunter", "lost", "win", "loss"]:
 		for i in 8:
 			var line := voice.adm_text(moment)
 			check(not line.is_empty() and "Memory" not in line, "silenced in " + moment)
@@ -269,26 +269,26 @@ func endings() -> void:
 	c.act("closeModal")
 	c.RUN.sector = 3
 	c.RUN.flags = {"mercy": 2}
-	c.nemMigrate()
-	c.RUN.nemAssign[2] = "deathless"
-	var nem = c.nemActive()
-	c.B = {"nem": nem, "units": [], "cfg": {"kind": "nemesis"}}
+	c.hunterMigrate()
+	c.RUN.hunterAssign[2] = "deathless"
+	var hunter = c.hunterActive()
+	c.B = {"hunter": hunter, "units": [], "cfg": {"kind": "hunter"}}
 	var voice := Voice.new()
 	voice.setup_from_rules(c, {})
-	check(voice._nem_text("open") == voice.rival.D.deathless.final_by.mercy, "first hail reads actual mercy")
-	nem.revived = true
-	nem.scars = 1
+	check(voice._hunter_text("open") == voice.rival.D.deathless.final_by.mercy, "first hail reads actual mercy")
+	hunter.revived = true
+	hunter.scars = 1
 	c.B = null
 	c.saveRun()
 	var saved: String = c.save_text()
 	Voice._run_memory.clear()
 	c = start("voidsworn", saved)
-	nem = c.nemActive()
-	check(c.nemBossOnly(nem), "revived Eclipse returns at the boss")
-	c.B = {"nem": nem, "units": [], "cfg": {"kind": "boss"}}
+	hunter = c.hunterActive()
+	check(c.hunterBossOnly(hunter), "revived Eclipse returns at the boss")
+	c.B = {"hunter": hunter, "units": [], "cfg": {"kind": "boss"}}
 	voice = Voice.new()
 	voice.setup_from_rules(c, {})
-	check(voice._nem_text("open") in voice.rival.D.deathless.final, "restart keeps ordinary final pool")
+	check(voice._hunter_text("open") in voice.rival.D.deathless.final, "restart keeps ordinary final pool")
 
 func _init() -> void:
 	checkpoints()

@@ -23,7 +23,7 @@ const EMBER := GS.MAP_EMBER
 const TEXT := GS.TEXT
 const TEXT2 := GS.TEXT2
 const TEXT3 := GS.TEXT3
-const NEM := GS.NEM
+const HUNTER := GS.HUNTER
 const GLACIER := GS.GLACIER
 const DMG := GS.HULL_LOW
 
@@ -72,7 +72,7 @@ const ORDER_ROWS := [["brace", "ability"], ["rotl", "rotr"], ["command", "ram", 
 var k := 1.0
 var top := {}
 var info := {}
-var nem := {}
+var hunter := {}
 var rows: Array = []
 var ship := {}
 var ship_doll_hull_rect := Rect2()   # issue 3370 run 4: the H8-1 ship card's hull outline (section labels sit inside it)
@@ -124,7 +124,7 @@ var f_num: Font
 func reset_encounter() -> void:
 	top = {}
 	info = {}
-	nem = {}
+	hunter = {}
 	rows = []
 	ship = {}
 	playing = false
@@ -357,8 +357,8 @@ func enemy_turn() -> bool:
 	return kind == "enemy" or (kind == "" and top.get("turn", "") == "Enemy turn")
 
 
-func _is_nem(nm: String) -> bool:
-	return nm != "" and str(nem.get("name", "")).ends_with(nm)
+func _is_hunter(nm: String) -> bool:
+	return nm != "" and str(hunter.get("name", "")).ends_with(nm)
 
 
 func _button_data(id: String) -> Dictionary:
@@ -744,7 +744,7 @@ func _top_right(r: Rect2) -> Rect2:
 		_text(ret_r.position.x + px(BTN_PAD), word_y, "Retreat", f_med, 18, TEXT3 if disabled else TEXT, "join" if disabled else "")
 		left_edge = ret_r.position.x - px(10)
 
-	var has_wide_content := faction != "" or not nem.is_empty()
+	var has_wide_content := faction != "" or not hunter.is_empty()
 	if faction != "":
 		var n := int(info.get("foe_ships", 0))
 		var header_txt := faction.to_upper()
@@ -780,16 +780,16 @@ func _top_right(r: Rect2) -> Rect2:
 			_hit(Rect2(xr - hw - px(4), y - px(2), hw + px(8), px(25)), "", null, str(info.get("heat_tip", "Threat: the run's difficulty level, up to 9.")))
 			y += ceilf(_text_h(f_body, 17)) + px(4)
 
-	if not nem.is_empty():
+	if not hunter.is_empty():
 		var dw := _right(xr, y, "Hover for details", f_body, 17, TEXT3, "join") + px(10)
 		var nw := _width("Hunter", f_med, 18) + px(8)
-		var nm := str(nem.get("name", ""))
-		if str(nem.get("state", "")) != "":
-			nm += " (%s)" % str(nem.state)
+		var nm := str(hunter.get("name", ""))
+		if str(hunter.get("state", "")) != "":
+			nm += " (%s)" % str(hunter.state)
 		var avail := maxf(px(60), r.size.x - pad * 2.0 - dw - nw)
 		var used := _right(xr - dw, y, _trim(nm, f_med, 18, avail), f_med, 18, TEXT)
-		_right(xr - dw - used - px(8), y, "Hunter", f_med, 18, NEM)
-		_hit(Rect2(xr - dw - used - nw, y - px(2), dw + used + nw + px(4), px(26)), "", null, _nem_tip())
+		_right(xr - dw - used - px(8), y, "Hunter", f_med, 18, HUNTER)
+		_hit(Rect2(xr - dw - used - nw, y - px(2), dw + used + nw + px(4), px(26)), "", null, _hunter_tip())
 		y += ceilf(_text_h(f_med, 18)) + px(4)
 
 	var content_r := _fit_corner(Rect2(r.position, Vector2(r.size.x, y - r.position.y)), first_word)
@@ -810,15 +810,15 @@ func _fit_corner(r: Rect2, first_word: int) -> Rect2:
 	return Rect2(left, r.position.y, maxf(0.0, right - left), r.size.y)
 
 
-func _nem_tip() -> String:
-	var s := "[b]%s[/b]" % str(nem.get("name", ""))
-	if str(nem.get("ship", "")) != "":
-		s += "\nAboard the %s." % str(nem.ship)
-	if str(nem.get("flee", "")) != "":
-		s += " " + str(nem.flee)
-	for a in nem.get("adapted", []):
+func _hunter_tip() -> String:
+	var s := "[b]%s[/b]" % str(hunter.get("name", ""))
+	if str(hunter.get("ship", "")) != "":
+		s += "\nAboard the %s." % str(hunter.ship)
+	if str(hunter.get("flee", "")) != "":
+		s += " " + str(hunter.flee)
+	for a in hunter.get("adapted", []):
 		s += "\nAdapted: %s%s" % [str(a[1]).trim_suffix("."), (" (%s)." % str(a[2])) if str(a[2]) != "" else "."]
-	var weak: Array = nem.get("weak", [])
+	var weak: Array = hunter.get("weak", [])
 	if weak.is_empty():
 		s += "\nWeakness: not found yet."
 	for w in weak:
@@ -973,7 +973,7 @@ func _ship_card(r: Rect2) -> void:
 	right_cursor -= hp_w + px(8)
 
 	var name_w := maxf(px(72), right_cursor - x)
-	_name(Rect2(x, y, name_w, head_h), nm, 28, NEM if _is_nem(nm) else TEXT)
+	_name(Rect2(x, y, name_w, head_h), nm, 28, HUNTER if _is_hunter(nm) else TEXT)
 
 	# Bottom bar strip: Glacier shield bar left | MOVE label + authored pips right.
 	var strip_h := px(22)

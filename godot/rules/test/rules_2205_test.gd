@@ -109,10 +109,10 @@ func _offers() -> void:
 	var fit := true
 	for seed in range(24):
 		c.seed_rng(seed)
-		var nem: Dictionary = c.newNemesis("chorus")
-		fit = fit and not nem.weak.has("ion") and not nem.weak.has("torp")
-		nem.seen = {"torp": 100, "lance": 100}
-		var adapt = c.nemAdapt(true, nem)
+		var hunter: Dictionary = c.newHunter("chorus")
+		fit = fit and not hunter.weak.has("ion") and not hunter.weak.has("torp")
+		hunter.seen = {"torp": 100, "lance": 100}
+		var adapt = c.hunterAdapt(true, hunter)
 		fit = fit and adapt not in ["pd", "shields"]
 	check(fit, "W6 the rival does not learn counters for missing weapons or shields")
 

@@ -25,7 +25,7 @@
             "out": "Pursuit orders stream to every hull. Behind you, the restored keeper wakes missing eight years of memory.",
             "r": {
               "xp": 20,
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "dd_writ",
             "fl": {
@@ -72,7 +72,7 @@
             "out": "The awakened mote crew spots its own originals three hexes over and cuts open comms.",
             "r": {
               "ship": "d_scythe",
-              "nemClock": 1
+              "hunterClock": 1
             },
             "flag": "dd_broke"
           },
@@ -93,8 +93,8 @@
             "out": "Six hijacked arrays lock the lane at once, scattering {rival}'s vanguard as you leave the yard dark.",
             "r": {
               "payMod": 1,
-              "nemIntel": 1,
-              "nemClock": -1
+              "hunterIntel": 1,
+              "hunterClock": -1
             },
             "flag": "dd_flaw",
             "if": "flag:dd_patient",

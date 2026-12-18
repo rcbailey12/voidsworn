@@ -6,12 +6,13 @@ extends RefCounted
 # Pure logic, no nodes: story.gd feeds it battles and run ends; tests feed it dictionaries (godot/story/test/).
 #
 # Battle input (record_battle): the rules' B after a campaign battle (fields the rules already keep: cfg, units with side,
-# dead, fled, isSq, flagship, nemFlag, captured; usage with kind, fire, aim, ram, board, cap, ord, ab, cmd), plus the run.
+# dead, fled, isSq, flagship, hunterFlag, captured; usage with kind, fire, aim, ram, board, cap, ord, ab, cmd), plus the run.
 # Run input (record_run_end): the campaign's run dictionary at its end screen (fac, admiral, sector, stats, fleet, flagUid,
 # heat, t0) and whether it was a victory.
 
+const SaveRename = preload("res://campaign/save_rename.gd")   # R589: the Wave 3 medal id rename for old profiles
 const SAVE_PATH := "user://voidsworn_career.json"
-const VERSION := 1
+const VERSION := 2   # 2: R589 (Wave 3) renamed the medal nemesis_slain to hunter_slain (SaveRename.hunter_career)
 const HISTORY_MAX := 40
 
 var titles_data: Dictionary = {}
@@ -20,6 +21,11 @@ var P: Dictionary = {}          # the profile
 var save_path := SAVE_PATH
 var persist := false            # write the file on every change (the game); tests and bot runs keep it in memory
 var new_medals: Array = []      # medal ids earned since the last take_new_medals() (for a toast)
+# R589: the pre-Wave-3 backups load_profile could not write, one per profile file (SaveRename.pending_key -> {"save", "bak",
+# "text"}). save_profile retries the one for its file first and writes nothing while it still fails, so the old profile is
+# never rotated away (SaveRename.pending_backup_ready). An entry leaves only once its backup is on disk: a later load of
+# the same file (even one that fails) or of another file never drops it (PR 4072 round 3).
+var _pre_wave3_backups: Dictionary = {}
 
 
 func _init() -> void:
@@ -63,7 +69,7 @@ func all_medals() -> Array:
 	return out
 
 
-# A faction arc's ending (beat 3 fought). won: the Nemesis's last fight was won, which finishes the arc and pays its
+# A faction arc's ending (beat 3 fought). won: the Hunter's last fight was won, which finishes the arc and pays its
 # rewards: the arc medal, the arc title, the flagship paint (switched on), and the unlock id stream B's rules read.
 # choices: {beat: option key}, kept for the Chronicle. Returns the Chronicle row.
 func record_arc_end(fac: String, admiral: String, rival: String, choices: Dictionary, won: bool, rival_fac: String = "", run_id: String = "") -> Dictionary:
@@ -172,10 +178,21 @@ func last_run_of(fac: String) -> Dictionary:
 
 func load_profile() -> void:
 	P = default_profile()
+	# R589: an original an earlier load kept for this file is retried as it was kept, whatever this load reads (the file may
+	# be gone, unreadable or damaged now); it leaves only once its backup is on disk.
+	var had_pending := SaveRename.has_pending(_pre_wave3_backups, save_path)
+	if had_pending: SaveRename.retry_pending(_pre_wave3_backups, save_path)
 	for p in [save_path, save_path + ".bak"]:
-		var d := _read_profile(FileAccess.get_file_as_string(p))
+		var text := FileAccess.get_file_as_string(p)
+		var d := _read_profile(text)
 		if not d.is_empty():
-			P = _migrate(d)
+			var renamed := []
+			P = _migrate(d, renamed)
+			# R589: the first load of a pre-Wave-3 profile keeps a copy of the file it came from, written once and never deleted.
+			# When it cannot be written now it stays pending, and save_profile retries it before writing anything.
+			var bak := SaveRename.backup_path(save_path)
+			if persist and not renamed.is_empty() and not had_pending and not SaveRename.backup_once(bak, text):
+				SaveRename.keep_pending(_pre_wave3_backups, save_path, {"save": save_path, "bak": bak, "text": text})
 			return
 
 
@@ -209,7 +226,8 @@ static func valid_history_row(row: Variant) -> bool:
 	return not row.has("victory") or row["victory"] is bool
 
 
-func _migrate(d: Dictionary) -> Dictionary:
+func _migrate(d: Dictionary, renamed: Array = []) -> Dictionary:
+	if float(d.get("v", 0)) < 2: SaveRename.hunter_career(d, renamed)
 	var base := default_profile()
 	for k in base.keys():
 		if d.get(k) == null or typeof(d[k]) != typeof(base[k]):
@@ -223,6 +241,9 @@ func _migrate(d: Dictionary) -> Dictionary:
 
 func save_profile() -> void:
 	if not persist:
+		return
+	# R589: a pending pre-Wave-3 backup goes to disk first. While it cannot, nothing is written and the old profile stays.
+	if not SaveRename.pending_backup_ready(_pre_wave3_backups, save_path):
 		return
 	var path := ProjectSettings.globalize_path(save_path)
 	var tmp := path + ".tmp"
@@ -322,7 +343,7 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 	var kills := 0
 	var alive := 0
 	var flag_kill := false
-	var nem_kill := false
+	var hunter_kill := false
 	for u in B.get("units", []):
 		if not (u is Dictionary) or _t(u.get("isSq")):
 			continue
@@ -339,8 +360,8 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 			kills += 1
 			if _t(u.get("boss")):
 				flag_kill = true
-			if _t(u.get("nemFlag")):
-				nem_kill = true
+			if _t(u.get("hunterFlag")):
+				hunter_kill = true
 	var us: Dictionary = B.get("usage", {}) if B.get("usage") is Dictionary else {}
 	_addmap(L["kind"], us.get("kind"))
 	_addmap(L["fire"], us.get("fire"))
@@ -378,15 +399,15 @@ func record_battle(run: Dictionary, B: Dictionary, result: String) -> Dictionary
 			award("last_stand")
 		# issue 1480: only the kill that ends him (the campaign has settled the fight by now); the Eclipse rival's first
 		# Sector 3 kill only makes him reassemble for one last fight
-		var nem_dead: bool = run.get("nem") is Dictionary and _t(run["nem"].get("dead"))
-		if nem_kill and int(run.get("sector", 1)) >= 3 and nem_dead:
-			award("nemesis_slain")
+		var hunter_dead: bool = run.get("hunter") is Dictionary and _t(run["hunter"].get("dead"))
+		if hunter_kill and int(run.get("sector", 1)) >= 3 and hunter_dead:
+			award("hunter_slain")
 	if int(L["captures"]) >= 3 and not P["medals"].has("prize_master"):
 		award("prize_master")
 	if float(T["kills"]) >= 100 and not P["medals"].has("centurion"):
 		award("centurion")
 	save_profile()
-	return {"kills": kills, "lost": lost, "alive": alive, "result": result, "flag_kill": flag_kill, "nem_kill": nem_kill}
+	return {"kills": kills, "lost": lost, "alive": alive, "result": result, "flag_kill": flag_kill, "hunter_kill": hunter_kill}
 
 
 static func _t(x) -> bool:

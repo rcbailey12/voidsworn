@@ -46,7 +46,7 @@ func _map_save(path: String, seed: int, want: String) -> Array:
 			C.RUN["pos"] = n["id"]
 			for id in C.availableNodes():
 				var m = C.findNode(id)
-				if target == "" and m != null and m["type"] == want and not C.nemNodeIs(m): target = id
+				if target == "" and m != null and m["type"] == want and not C.hunterNodeIs(m): target = id
 			if target != "": n["done"] = true
 	C.RUN["curNode"] = null
 	C.mapScreen(); C.saveRun()

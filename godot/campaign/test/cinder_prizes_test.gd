@@ -20,7 +20,7 @@ func start_run(fac: String, prior_runs: float) -> void:
 
 func battle_with(fleet: Array) -> void:
 	R.RUN = {"sector": 1, "fleet": fleet, "map": {"biome": "", "cond": null}, "admiral": "vex", "flagUid": null,
-		"aspect": null, "boons": [], "relics": [], "heat": [], "lineage": null, "mastery": 0, "nem": null}
+		"aspect": null, "boons": [], "relics": [], "heat": [], "lineage": null, "mastery": 0, "hunter": null}
 	R.startBattle({"kind": "battle", "fac": "corsair", "col": 3, "enemies": [{"tpl": "c_raider"}], "seed": 11})
 
 func _initialize() -> void:

@@ -638,7 +638,7 @@ function godotWiring() {
     '    mkdir -p godot/.godot/imported && touch godot/.godot/imported/asset.ctex godot/asset.png.import godot/fx/test/fx_fixture.gd.uid || exit 23 ;;\n' +
     '  *load_all.gd*) echo "load all: 2 scripts, 1 scenes, 0 failed" ;;\n' +
     '  *tree_handoff_test.gd*) echo "PASS: real campaign picks reach the battle for all six factions" ;;\n' +
-    '  *nem_read_test.gd*) echo "Nemesis read: PASS" ;;\n' +
+    '  *hunter_read_test.gd*) echo "Hunter read: PASS" ;;\n' +
     '  *map_readonly_test.gd*) echo "Map read-only: PASS" ;;\n' +
     'esac\n[ "${DIRTY:-0}" = 0 ] || echo "SCRIPT ERROR: fixture with exit zero"\nexit 0\n');
   fs.chmodSync(fakeGodot, 0o755);

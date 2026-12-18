@@ -40,7 +40,7 @@ func _point(parent: Node3D, label: String, pos: Vector3) -> Node3D:
 	return n
 
 
-func _ship(faction: String, nem := {}, rival := false):
+func _ship(faction: String, hunter := {}, rival := false):
 	var body := VIEW.new()
 	root.add_child(body)
 	body.set_process(false)
@@ -59,9 +59,9 @@ func _ship(faction: String, nem := {}, rival := false):
 	var turret := _point(body, "turret_1", Vector3(9, 2.5, 0))
 	_point(turret, "hp_w0_lance_F_0", Vector3(0, 0.65, -1.4))
 	_point(body, "hp_w1_torp_P_0", Vector3(0, 0, -4.05))
-	battle.api = {"R": {"B": {"nem": nem}}}
+	battle.api = {"R": {"B": {"hunter": hunter}}}
 	battle._register_fx_ship({"id": "fixture", "fac": faction, "cls": "Battleship", "size": 1.0,
-		"squadron": false, "flagship": true, "nemesis": rival}, body)
+		"squadron": false, "flagship": true, "hunter": rival}, body)
 	var s = fx.ship("fixture")
 	s.wound_log_on = true
 	return s
@@ -272,12 +272,12 @@ func _campaign() -> Dictionary:
 	c.titleScreen()
 	c.act("newRunScreen")
 	c.act("startRun")
-	var nem = c.ensureNemesis()
-	nem.scars = 4
-	nem.scarKinds = ["fled", "melt", "blast", "ion"]
+	var hunter = c.ensureHunter()
+	hunter.scars = 4
+	hunter.scarKinds = ["fled", "melt", "blast", "ion"]
 	c.battle_mode = "external"
-	var cfg: Dictionary = c.nemBattleCfg()
-	_check(cfg.get("scarKinds") == nem.scarKinds and not is_same(cfg.get("scarKinds"), nem.scarKinds), "detached scar history")
+	var cfg: Dictionary = c.hunterBattleCfg()
+	_check(cfg.get("scarKinds") == hunter.scarKinds and not is_same(cfg.get("scarKinds"), hunter.scarKinds), "detached scar history")
 	return cfg
 
 
@@ -287,12 +287,12 @@ func _arrival(cfg: Dictionary, rival: bool, count: int) -> Array:
 	var s = _ship("voidsworn", cfg, rival)
 	var trace := [fx.rng.state]
 	var wf: Dictionary = s.working_fleet_state()
-	_check(wf.nemesis_scars == count and s.damage_revision == mini(count, 1), "scar count and single revision")
+	_check(wf.hunter_scars == count and s.damage_revision == mini(count, 1), "scar count and single revision")
 	_check(wf.repaired_sections.is_empty() and wf.lamp_sections == [IDLE.Lamp.HEALTHY, IDLE.Lamp.HEALTHY, IDLE.Lamp.HEALTHY] and s._scar_stage == [0, 0, 0],
 		"scarred healthy arrival stays separate from live repair state")
 	_check(s.stage == [0, 0, 0] and fx.sound().cues.is_empty() and fx.flash_log.is_empty(), "cold arrival")
 	var marks := []
-	for e in s._nemesis_scars:
+	for e in s._hunter_scars:
 		_check(e.heat == 0.0 and e.t0 < fx.now and not e.has_cut(), "cold surface")
 		_check(s.hull.section_of(e.c.x) == e.sec and s._dmg_job.ents.has(e), "on correct plating")
 		marks.append([e.sec, e.style, e.c, e.seed_v])
@@ -309,7 +309,7 @@ func _arrival(cfg: Dictionary, rival: bool, count: int) -> Array:
 		s.set_stages(fx, [0, 2, 0])
 		s.flush_damage(fx)
 		s.set_stages(fx, [0, 0, 0])
-		for e in s._nemesis_scars:
+		for e in s._hunter_scars:
 			_check(s._dmg_job.ents.has(e), "history survives repairs")
 	_remove(s)
 	return [trace, marks]
