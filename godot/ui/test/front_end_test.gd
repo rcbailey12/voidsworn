@@ -960,11 +960,11 @@ func music_checks() -> void:
 		return
 	var mp = load("res://music/music_player.gd").new()
 	root.add_child(mp)
-	var got := {}
 	for f in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
-		got[f] = mp.faction_preview_id(f)
-	var ok := true
-	for f in got: if got[f] != "fac_" + f: ok = false
-	check(ok, "the faction preview plays each faction's own track (%s)" % str(got))
+		var pair: Array = mp._stem_pairs.get(f, [])
+		var id: String = mp.faction_preview_id(f)
+		check(pair.size() == 2 and id == pair[1], "%s previews its full mix (%s)" % [f, id])
+		mp._stem_pairs.erase(f)
+		check(mp.faction_preview_id(f) == "fac_" + f, "%s keeps its legacy preview without a pair" % f)
 	check(mp.faction_preview_id("nobody") == "", "an unknown faction has no preview (the title music stays)")
 	mp.queue_free()
