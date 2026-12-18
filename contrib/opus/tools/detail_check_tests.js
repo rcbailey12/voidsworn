@@ -9,7 +9,10 @@ const candidates = process.env.PYTHON
   ? [[process.env.PYTHON, []]]
   : (process.platform === 'win32' ? [['python', []], ['py', ['-3']], ['python3', []]] : [['python3', []], ['python', []]]);
 for (const [py, pre] of candidates) {
-  const r = spawnSync(py, [...pre, script], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+  // offer_sheet asks Git for the manifest at the fixture's invented commit (40 e's).
+  // It must fall back to the fixture's own base_manifest.json without asking a promisor.
+  const r = spawnSync(py, [...pre, script], { cwd: ROOT, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } });
   if (r.error && r.error.code === 'ENOENT') continue;
   if (r.status !== 0 && !r.stdout && /not found|not recognized/i.test(r.stderr || '')) continue;
   process.stdout.write((r.stdout || '') + (r.stderr || ''));

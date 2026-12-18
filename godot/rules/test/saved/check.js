@@ -22,8 +22,10 @@ function check(root, { names, saved = R.HOME, scenarios = R.SCENARIOS, print = c
         const rows = R.records(bytes), entry = m.battles[name];
         if (!entry) { changed++; fail('battle ' + name, ['new battle; no saved result']); continue; }
         const before = R.unpack(saved, entry);
-        if (entry.records !== R.records(before).length) throw Error('saved record count differs from manifest');
-        if (R.sha(bytes) !== entry.sha256) { changed++; fail('battle ' + name, R.battleDiff(before, bytes)); }
+        // unpack verified the saved length and checksum. Identical bytes share the validated turns above.
+        const same = bytes.equals(before);
+        if (entry.records !== (same ? rows : R.records(before)).length) throw Error('saved record count differs from manifest');
+        if (!same) { changed++; fail('battle ' + name, R.battleDiff(before, bytes)); }
         else if (entry.scenario_sha256 !== R.sha(R.stable(s[name]))) fail('battle ' + name, ['scenario changed but result is identical; update its saved input hash']);
         if (!rows.length) throw Error('no records');
       } catch (e) { fail('battle ' + name, [e.message]); }

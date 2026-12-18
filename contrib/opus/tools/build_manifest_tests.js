@@ -283,18 +283,23 @@ function standing() {
 
   // 1. every real sheet with a manifest
   const dirs = fs.existsSync(SHEETS) ? fs.readdirSync(SHEETS, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) : [];
-  const skipped = inputs.skipped(SHEETS).map(file => /^docs\/ship_pipeline\/build_sheets\/([^/]+)\/manifest\.json$/.exec(file))
+  const omitted = inputs.skipped(SHEETS);
+  const skipped = omitted.map(file => /^docs\/ship_pipeline\/build_sheets\/([^/]+)\/manifest\.json$/.exec(file))
     .filter(Boolean).map(match => match[1]);
   const ships = [...new Set([...dirs.filter(name => fs.existsSync(path.join(SHEETS, name, 'manifest.json'))), ...skipped])].sort();
   if (!ships.length) errors.push('no build sheet has a manifest.json');
+  const files = ships.flatMap(name => ['manifest.json', 'feature_table.md'].map(f => path.join(SHEETS, name, f)));
+  const available = files.filter(file => fs.existsSync(file) || omitted.includes(rel(file)));
+  const texts = require('./sparse_inputs_4091_tests').readInputs(ROOT, inputs, available, omitted);
+  const sheets = { exists: file => texts.has(file), read: file => texts.get(file) };
   for (const s of ships) {
     const dir = path.join(SHEETS, s);
-    const r = checkDir(dir, inputs);
+    const r = checkDir(dir, sheets);
     if (r.fails.length) {
       for (const f of r.fails) out('FAIL ' + s + ' ' + f.code + ': ' + f.msg);
       errors.push(s + ': ' + r.fails.length + ' problem(s)');
     } else {
-      const man = JSON.parse(inputs.read(path.join(dir, 'manifest.json')));
+      const man = JSON.parse(sheets.read(path.join(dir, 'manifest.json')));
       const routes = {};
       for (const p of man.parts) routes[p.route] = (routes[p.route] || 0) + 1;
       out('PASS ' + s + ': ' + man.parts.length + ' parts (' + Object.entries(routes).map(([k, v]) => v + ' ' + k).join(', ') +
@@ -321,9 +326,9 @@ function standing() {
 
   // 3. single-fault copies of the real A16 manifest: each refused for its own reason
   const a16 = path.join(SHEETS, 'corsair_A16');
-  if (inputs.exists(path.join(a16, 'manifest.json'))) {
-    const md = inputs.read(path.join(a16, 'feature_table.md'));
-    const base = () => JSON.parse(inputs.read(path.join(a16, 'manifest.json')));
+  if (sheets.exists(path.join(a16, 'manifest.json')) && sheets.exists(path.join(a16, 'feature_table.md'))) {
+    const md = sheets.read(path.join(a16, 'feature_table.md'));
+    const base = () => JSON.parse(sheets.read(path.join(a16, 'manifest.json')));
     const cases = [
       ['a kit part marked hand-built', 'ROUTE', m => { m.parts.find(p => p.id === 'T2').route = 'hand-built'; }],
       ['a mass marked kit', 'ROUTE', m => { m.masses[0].route = 'kit'; }],
