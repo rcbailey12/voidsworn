@@ -265,6 +265,7 @@ func _build_target_card() -> void:
 	root.add_child(target_card)
 	target_card.close_requested.connect(func(id: String) -> void: action.emit("close_target", id))
 	target_card.called_selected.connect(func(sec: String) -> void: action.emit("called", sec))
+	target_card.confirm_requested.connect(func() -> void: action.emit("confirm", null))
 	target_card.hover_tip.connect(_ledger_tip)
 	target_card.pin_changed.connect(func(on: bool) -> void:
 		ledger.target_pinned = on
@@ -619,11 +620,11 @@ func keys_text(classic_mode: Variant = null) -> String:
 	var space_action: String = "end turn" if is_classic else "end ship"
 	return "\n".join([
 		"[b][color=#ff8a3a]Planning[/color][/b]",
-		"Click a blue hex to move the ghost. Click an enemy to pin its card and aim.",
-		"Close the card with X, [b]Esc[/b], empty space, or that ship again.",
+		"Click a blue hex to move the ghost. Click an enemy to aim.",
+		"Click the aimed enemy again or choose [b]Fire[/b]. Close with X, [b]Esc[/b] or empty space.",
 		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
 		"[b]B[/b] brace    [b]H[/b] ship ability    [b]X[/b] ram    [b]G[/b] board",
-		"[b]Enter[/b] confirm plan, or click the planned hex again.",
+		"[b]Enter[/b] plays the plan. Clicking the planned hex again also works.",
 		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
 		"[b]Esc[/b] clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
 		"",
@@ -659,7 +660,7 @@ func set_hover_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> v
 		return
 	var hid := str(info.get("id", ""))
 	if info.is_empty() or bool(_last.get("letterbox", false)) or ledger.playing \
-			or (target_card.is_pinned() and hid != "" and hid == target_card.pinned_id) \
+			or (hid != "" and hid == target_card.pinned_id and info.get("verb") != "Fire") \
 			or target_card.is_pointer_over_card():
 		target_card.clear_hover()
 		return
@@ -702,12 +703,15 @@ func is_target_pinned() -> bool:
 
 
 ## H6-B ship click toggle: clicking a new ship pins its card (replacing any previous card);
-## clicking the same ship again closes it.
+## clicking it again commits an aimed volley or closes an inspection.
 func click_ship(info: Dictionary, anchor: Vector2, ship_box := Rect2()) -> bool:
 	if target_card == null:
 		return false
 	var uid := str(info.get("id", ""))
 	if uid != "" and uid == target_card.pinned_id:
+		if target_card.fire_rect.has_area():
+			action.emit("confirm", null)
+			return target_card.is_pinned()
 		unpin_target()
 		return false
 	pin_target(info, anchor, ship_box)

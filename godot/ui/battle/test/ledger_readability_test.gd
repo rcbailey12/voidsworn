@@ -103,7 +103,7 @@ func card_fire() -> Dictionary:
 	return {"name": "Unyielding Oath", "cls": "Vigil-class cruiser", "flag": true, "tag": "UP", "more": "2 more ready",
 		"steps": [{"n": 1, "label": "Move", "detail": "0 of 4 left", "st": "done"}, {"n": 2, "label": "Fire", "detail": "3 of 3 guns ready", "st": "now"}, {"n": 3, "label": "End ship", "detail": "Space", "st": "todo"}],
 		"hint": "[color=#ff8a6a]Target: Fleet Marshal Petra Valk.[/color] 1 gun bears from here. [b]Click it again or press Enter to fire.[/b] Esc cancels.", "say": "",
-		"buttons": [{"text": "Fire 1 weapon (Enter)", "act": "confirm", "on": true, "primary": true}, {"text": "Cancel (Esc)", "act": "cancel", "on": true},
+		"buttons": [{"text": "Fire the Oath lance (Enter)", "act": "confirm", "on": true, "primary": true}, {"text": "Cancel (Esc)", "act": "cancel", "on": true},
 			{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true}, {"text": "End ship (Space)", "act": "end", "on": true, "big": true}], "aim": true}
 
 
@@ -517,9 +517,9 @@ func _battle_scales() -> void:
 			var conf: Array = h.ledger.hits.filter(func(hit): return hit.act == "confirm" and hit.primary)
 			check(not conf.is_empty() and planned_cells.values().all(func(r): return Rect2(r).end.y <= Rect2(conf[0].r).position.y)
 				and is_equal_approx(Rect2(planned_cells.end).position.y, Rect2(planned_cells.next).position.y)
-				and h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN" and it.col == GS.ON_EMBER)
+				and h.ledger.items.any(func(it): return it.t == "FIRE THE OATH LANCE" and it.col == GS.ON_EMBER)
 				and h.ledger.items.any(func(it): return it.t == "End ship" and it.col == GS.TEXT2)
-				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Confirm Plan is the bottom row; End ship steps into the grid, quiet")
+				and h.ledger.marks.any(func(m): return m.k == "action" and m.planned), tag + " filled Fire names the gun on the bottom row; End ship steps into the grid, quiet")
 			var words: String = " ".join(h.ledger.items.map(func(it): return it.t))
 			# Issue 3370 run 5: with Teaching tips off the plan's keys are the keycaps on its buttons, each once, and
 			# no key row; Teaching tips on adds the one-line key row back.
@@ -580,8 +580,8 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	h.ledger.ensure_layout()
 	check(not str(prod_planned.get("keys", "")).is_empty()
 		and h.ledger.marks.any(func(m): return m.k == "action" and m.planned)
-		and h.ledger.items.any(func(it): return it.t == "CONFIRM PLAN" and it.col == GS.ON_EMBER),
-		"production planned _card_info highlights Confirm Plan")
+		and h.ledger.items.any(func(it): return it.t == "MOVE AND FIRE" and it.col == GS.ON_EMBER),
+		"production planned _card_info highlights Move and fire")
 	b.plan = null
 	b.aims = []
 	b.armed = -1
@@ -590,7 +590,7 @@ func _production_modes_and_overflow(b: Battle) -> void:
 	h.ledger.ensure_layout()
 	check(not prod_unplanned.is_empty() and str(prod_unplanned.get("keys", "")).is_empty()
 		and not acts(h).has("confirm") and acts(h).has("end"),
-		"production unplanned _card_info keeps End ship ready with Confirm Plan off")
+		"production unplanned _card_info keeps End ship ready with no plan action")
 	# Blocker 2: mode-aware Space shortcut wording in Alternating vs Classic Controls and ship details.
 	b._open_controls()
 	await process_frame

@@ -52,7 +52,7 @@ const BTN_H := 42.0           # labelled order and footer buttons (the art keeps
 const BTN_H_MICRO := 40.0     # H8-5 icon-only orders
 const BTN_GAP := 8.0          # between buttons, both ways
 const SECTION_GAP := 10.0     # between the action row, the order grid and the footer
-const ACTION_H := 46.0        # the action row (Confirm plan, or H8-5's End ship)
+const ACTION_H := 46.0        # the action row (the plan's verb, or End ship)
 const CUE_H := 30.0           # issue 3999: a consequence row under Confirm (the warning shape, its words, H8-5's Undo key)
 const BTN_PAD := 12.0         # a button's inner left and right padding
 const PRIMARY_PAD := 16.0     # the primary's left padding clears its ember bar
@@ -403,15 +403,13 @@ func _action() -> Dictionary:
 	var b := _button_data("confirm")
 	if bool(b.get("on", false)):
 		var label := _without_key(str(b.get("text", "")))
-		var gun := str(target.get("gun", ""))
 		var glyph := "move" if label.begins_with("Move") else "focus"
-		if label.begins_with("Fire") and int(target.get("bearing", 0)) == 1 and gun != "":
-			label = "Fire the " + gun
+		if label.begins_with("Fire the "):
 			glyph = Icons.weapon(str(target.get("kind", "")))
-		# Only an executable plan has both a live confirm and a plan shortcut row (issue 3737: Confirm plan reads distinct).
+		# The plan shortcut row selects the filled ember style. Keep the action the battle actually planned.
 		var planned: bool = not str(card.get("keys", "")).is_empty()
 		var hint: String = str(card.get("hint", ""))
-		return {"label": "Confirm plan" if planned else label, "act": "confirm", "glyph": glyph,
+		return {"label": label, "act": "confirm", "glyph": glyph,
 			"planned": planned, "tip": label + "\n" + hint if planned else hint + "\nEsc cancels."}
 	var end_b := _button_data("end")
 	if bool(end_b.get("on", false)):
@@ -1283,11 +1281,11 @@ func _weapons_panel(r: Rect2, weapons: Array) -> void:
 
 # ---------------------------------------------------------------- Bottom-Right Lower: Orders Panel (H8-1 & H8-5)
 # Issue 4030 (Ryan Dec 15: visual clarity): one structure on both decks, read top to bottom, the commit last.
-#   H8-1:  [ Teaching tips prompt, only with no plan ]
+#   H8-1:  [ Armed gun, or a teaching prompt with no plan ]
 #          [ orders in a two-column grid: icon, label, right-aligned keycap; fixed pairs share a row (Turn L / Turn R,
 #            Undo / Clear plan, End ship / Next ship) and a lone order spans both columns, so no cell is ever empty ]
 #          [ the plan's warning line ]
-#          [ CONFIRM PLAN or END SHIP .................. ] [ collapse ]
+#          [ plan action or END SHIP ................... ] [ collapse ]
 #   H8-5:  the same with icon-only orders in one row.
 # The bottom row is what Enter or Space commits; with a plan open End ship steps into the grid as a quiet order.
 
@@ -1295,8 +1293,19 @@ func _teach() -> bool:
 	return bool(card.get("teach", false))
 
 
-func _prompt_row(primary: Dictionary) -> bool:
-	return not deck_collapsed and _teach() and mine_turn() and ask.is_empty() and str(primary.get("act", "")) != "confirm"
+func _prompt_rows(primary: Dictionary) -> PackedStringArray:
+	if not mine_turn() or not ask.is_empty():
+		return []
+	var armed: PackedStringArray = card.get("armed_prompt", PackedStringArray())
+	if not armed.is_empty():
+		return armed
+	if not deck_collapsed and _teach() and str(primary.get("act", "")) != "confirm":
+		return ["Click a hex to move, an enemy to aim"]
+	return []
+
+
+func _prompt_height(rows: PackedStringArray) -> float:
+	return maxf(px(ACTION_H), rows.size() * ceilf(_text_h(f_body, 17)) + px(12))
 
 
 func _cell_h() -> float:
@@ -1330,8 +1339,9 @@ func _measure_orders_height(panel_w: float, primary: Dictionary, orders: Array[D
 	var pad := px(PANEL_PAD)
 	var iw := panel_w - pad * 2.0
 	var total := pad * 2.0 + _commit_h(primary, iw)
-	if _prompt_row(primary):
-		total += px(ACTION_H) + px(SECTION_GAP)
+	var prompt := _prompt_rows(primary)
+	if not prompt.is_empty():
+		total += _prompt_height(prompt) + px(SECTION_GAP)
 	var rows_n := _order_rows(iw, orders).size()
 	if rows_n > 0:
 		total += rows_n * _cell_h() + (rows_n - 1) * px(BTN_GAP) + px(SECTION_GAP)
@@ -1350,14 +1360,17 @@ func _orders_panel(r: Rect2, primary: Dictionary, orders: Array[Dictionary]) -> 
 	var iw := r.size.x - pad * 2.0
 	var cur_y := r.position.y + pad
 
-	if _prompt_row(primary):
-		# Teaching tips only (issue 3370 run 5): a recessed well with the one-line how-to; keycaps teach the rest.
-		var pr := Rect2(ix, cur_y, iw, px(ACTION_H))
+	var prompt := _prompt_rows(primary)
+	if not prompt.is_empty():
+		var pr := Rect2(ix, cur_y, iw, _prompt_height(prompt))
 		_panel(pr, "well")
-		var sl := _trim("Click a hex to move, an enemy to aim", f_body, 17, iw - px(24))
-		_text(roundf(pr.get_center().x - _width(sl, f_body, 17) * 0.5), roundf(pr.get_center().y - _text_h(f_body, 17) * 0.5),
-			sl, f_body, 17, TEXT2, "action_hint")
-		cur_y += px(ACTION_H) + px(SECTION_GAP)
+		var line_h := ceilf(_text_h(f_body, 17))
+		var y := roundf(pr.get_center().y - prompt.size() * line_h * 0.5)
+		for line in prompt:
+			var sl := _trim(line, f_body, 17, iw - px(24))
+			_text(roundf(pr.get_center().x - _width(sl, f_body, 17) * 0.5), y, sl, f_body, 17, TEXT2, "action_hint")
+			y += line_h
+		cur_y = pr.end.y + px(SECTION_GAP)
 
 	var commit_y := r.end.y - pad - _commit_h(primary, iw)
 	if not orders.is_empty():
@@ -1492,7 +1505,7 @@ func _keycap(x_right: float, baseline: float, key: String, dim := false) -> floa
 func _action_box(r: Rect2, a: Dictionary) -> void:
 	var hi := _hit(r, a.act, null, str(a.tip), true)
 	# Issue 3737: an executable plan is the one filled ember button; any other confirm (or the H8-5 End ship) is the
-	# ember-barred primary in ember ink, so Confirm plan always outranks it.
+	# ember-barred primary in ember ink, so the planned action always outranks it.
 	var planned: bool = bool(a.get("planned", false))
 	if str(a.act) == "confirm":
 		marks.append({"k": "action", "r": r, "planned": planned})
@@ -1501,15 +1514,15 @@ func _action_box(r: Rect2, a: Dictionary) -> void:
 	var cy := r.position.y + (r.size.y - px(SHADOW)) * 0.5
 	var fs := 28.0
 	var lab := str(a.label).to_upper()
-	var baseline := _centred_y(cy, f_name, fs, CAP_NAME) + f_name.get_ascent(int(px(fs)))
 	var cap_w := 0.0
 	var left := r.position.x + px(BTN_PAD if planned else PRIMARY_PAD)
 	if key != "":
-		# the keycap only where the whole label still fits beside it (the tip always names the key)
+		# Fit the full gun name beside Enter, including on the compact deck.
 		var shown: String = T3.KEYCAP_TEXT.get(key, key)
 		var want_w := maxf(px(KEYCAP_H), _width(shown, f_num, 17) + px(KEYCAP_PAD) * 2.0)
-		if _width(lab, f_name, fs) + want_w + px(ICON_GAP) <= r.end.x - px(BTN_PAD) - left:
-			cap_w = _keycap(r.end.x - px(BTN_PAD), roundf(baseline - (px(fs) * CAP_NAME - px(17) * 0.76) * 0.5), key)
+		while fs > 17.0 and _width(lab, f_name, fs) + want_w + px(ICON_GAP) > r.end.x - px(BTN_PAD) - left:
+			fs -= 1.0
+		cap_w = _keycap(r.end.x - px(BTN_PAD), roundf(cy + px(17) * 0.38), key)
 	var right := r.end.x - px(BTN_PAD) - (cap_w + px(ICON_GAP) if cap_w > 0.0 else 0.0)
 	lab = _trim(lab, f_name, fs, right - left)
 	var lw := _width(lab, f_name, fs)

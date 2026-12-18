@@ -379,11 +379,11 @@ func _run() -> void:
 
 	check(h.target_card.close_rect.size.x >= 28.0 and h.target_card.close_rect.size.y >= 28.0, "Pinned card has a visible >= 28x28 close button")
 	# Issue 3370 run 5 (Ryan Dec 13: "the over explaining via text. Esc and x to close"): the X button is the visible close
-	# path; no how-to footer on the card (its tip still names Esc, empty space and a second click).
+	# path. The tip still names Esc and empty space.
 	check(not h.target_card.items.any(func(it): return str(it.get("role", "")) == "close_hint" or str(it.get("t", "")).begins_with("Close:")),
 		"Pinned card prints no close how-to footer (the X button shows how to close)")
-	check(h.target_card.hits.any(func(hit): return str(hit.get("act", "")) == "close" and str(hit.get("tip", "")).contains("Esc")),
-		"Pinned card's X button tip names Esc, empty space and a second click")
+	check(h.target_card.hits.any(func(hit): return hit.act == "close" and "Esc" in hit.tip and "empty space" in hit.tip and "ship again" not in hit.tip),
+		"Pinned card's X button tip names the two other safe ways to close")
 	var tc_src := FileAccess.get_file_as_string("res://ui/battle/target_card.gd")
 	check(not tc_src.contains("shield_ring") and not tc_src.contains("draw_circle") and not tc_src.contains("draw_arc"),
 		"H6-B target card draws no circle or ring shield halo around the target")
@@ -480,11 +480,11 @@ func _run() -> void:
 	check(not h.over_ui(empty_spot) and h.handle_empty_click(empty_spot) and not h.is_target_pinned(),
 		"Close way 3: clicking empty space closes the pinned card")
 
-	# Way 4: Clicking the same ship again.
-	h.click_ship(e0_card, Vector2(1050, 420))
-	check(h.is_target_pinned(), "Re-pinned enemy 0 for same-ship click close check")
-	check(not h.click_ship(e0_card, Vector2(1050, 420)) and not h.is_target_pinned() and not h.target_card.pinned_card.visible,
-		"Close way 4: clicking the same ship again closes the pinned card")
+	# Way 4: Clicking an inspected enemy again.
+	h.click_ship(e1_card, Vector2(1050, 420))
+	check(h.is_target_pinned(), "Pinned out-of-range enemy for same-ship click close check")
+	check(not h.click_ship(e1_card, Vector2(1050, 420)) and not h.is_target_pinned() and not h.target_card.pinned_card.visible,
+		"Close way 4: clicking an un-aimed ship again closes the pinned card")
 
 	# 6. Full 6 vs 6 no-overlap check with pinned card + hover readout + all 12 ship plates active!
 	h.click_ship(e0_card, Vector2(1180, 420))
@@ -732,7 +732,9 @@ func _confirm_during_threat_update(b) -> void:
 	b._threat_pending_version = int(b.api.version)
 	b._threat_out = [{}]
 	b._threat_wait(b._threat_tid)
-	b.hud.action.emit("confirm", null)
+	var fire: Rect2 = b.hud.target_card.fire_rect
+	b.hud.target_card._on_pinned_gui_input(_click_event(fire.get_center(), true))
+	b.hud.target_card._on_pinned_gui_input(_click_event(fire.get_center(), false))
 	gate.post()
 	check(b._threat_inputs.size() == 1 and not b.busy and b.batches.is_empty() and b._fire_aim.is_empty(),
 		"Explicit Fire queues behind the threat update without starting playback")
@@ -841,17 +843,16 @@ func _verify_live_battle_close_and_fire() -> void:
 	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
 		"Live close 3b: clicking off-board empty space closes card without committing fire")
 
-	# Live close way 4 (Artoo PR 3355 catch): two real clicks on an in-range enemy close the card
-	# WITHOUT committing fire, while explicit Fire action still fires the planned volley.
+	# Issue 4073: after closing, show the odds again before committing. Use the card itself to fire.
 	_click_battle_hex(b, foe_q, foe_r)
 	await _wait_battle_idle(b, 5000)
-	check(b.hud.is_target_pinned() and b._aimed(foe_id) and b.batches.is_empty(),
-		"Live close 4 (click 1): first click on in-range enemy pins card and queues aim")
-	_click_battle_hex(b, foe_q, foe_r)
-	await _wait_battle_idle(b, 5000)
-	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
-		"Live close 4 (click 2): second click on same in-range enemy closes card without firing")
-	check(b._aimed(foe_id), "Live close 4: planned aim stays ready for explicit Fire action")
+	check(b.hud.is_target_pinned() and b._aimed(foe_id) and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
+		"Live: reopening an aimed card shows the odds again without firing")
+	check(b.hud.target_card.fire_rect.has_area() and b._aim_sec(foe_id) == "" and b._click_verb(foe_id) == "Fire",
+		"Live: the pinned hull shot offers Fire without choosing a section")
+	b._on_hover(b._ship_screen_pos(foe_id))
+	check(b.hud.target_card.hover_pill.visible and b.hud.target_card._hover_segments().any(func(s): return s.t == "Click again to fire"),
+		"Live: the hover readout explains the second click over the pinned ship")
 
 	# Explicit Fire action commits, and while firing NO circle or ring node is visible anywhere
 	# (target is marked ONLY by its hex highlight and authored angular corner brackets).
@@ -882,7 +883,7 @@ func _verify_live_battle_close_and_fire() -> void:
 				saw_brackets_on_fire = true
 		await process_frame
 	check(saw_firing and JSON.stringify(b.api.view()) != rules_before,
-		"Explicit Fire action commits the volley after card close")
+		"Clicking Fire on the reopened card commits the volley")
 	check(not any_ring_visible_on_fire,
 		"Zero ring or circle nodes (fx_ring / fx_marker) are visible anywhere while firing on an enemy")
 	check(saw_hex_highlight_on_fire,
@@ -939,7 +940,7 @@ func _verify_live_battle_close_and_fire() -> void:
 			b.hud.k, str(quit_btn.get_global_rect()) if quit_btn != null else "null", str(m_scroll.get_global_rect()) if m_scroll != null else "null"])
 	b.hud.hide_menu()
 	root.size = Vector2i(1920, 1080)
-	await process_frame
+	await _wait_battle_idle(b, 5000)
 
 	b._retire()
 	await process_frame

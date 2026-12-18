@@ -1,6 +1,6 @@
 extends Control
 ## H6-B floating target info layer (R570, issue 3350):
-## Stage 1: compact pointer-transparent hover readout beside any hovered ship (hull, shield, best hit %, Click to pin).
+## Stage 1: compact pointer-transparent hover readout beside any hovered ship (hull, shield, best hit %, click action).
 ## Stage 2: pinned full target card beside one ship with top-down real-silhouette paper-doll,
 ## latest section damage, clickable PROW/MID/ENG called-shot aiming, and a visible Close button.
 ## Issue 3999 (Wave 2A, Option B): the SH and HULL meters under the silhouette carry the volley forecast (hatched loss,
@@ -23,6 +23,7 @@ extends Control
 
 signal close_requested(ship_id: String)
 signal called_selected(section_id: String)
+signal confirm_requested
 signal hover_tip(bb: String, at: Vector2)
 signal pin_changed(on: bool)   # issue 4030: the deck makes room while a card is pinned
 
@@ -65,6 +66,8 @@ var f_num: Font
 var items: Array[Dictionary] = []
 var hits: Array[Dictionary] = []
 var close_rect := Rect2()
+var fire_rect := Rect2()
+var _enter_rect := Rect2()
 var section_rects := {}         # "prow" | "mid" | "eng" -> Rect2 in pinned_card local coords
 var paper_doll_hull_rect := Rect2()
 var leader_from := Vector2.ZERO
@@ -238,6 +241,8 @@ func unpin() -> void:
 	trait_icons.clear()
 	forecast = {}
 	close_rect = Rect2()
+	fire_rect = Rect2()
+	_enter_rect = Rect2()
 	crit_badge = Rect2()
 	section_rects.clear()
 	paper_doll_hull_rect = Rect2()
@@ -284,7 +289,8 @@ func _sync_visibility() -> void:
 		pinned_card.visible = is_pinned()
 	if hover_pill != null:
 		var hid := str(hover_data.get("id", ""))
-		hover_pill.visible = not hover_data.is_empty() and not _pointer_over_card and (hid == "" or hid != pinned_id)
+		hover_pill.visible = not hover_data.is_empty() and not _pointer_over_card \
+			and (hid == "" or hid != pinned_id or hover_data.get("verb") == "Fire")
 
 
 func _rebuild_layout() -> void:
@@ -604,6 +610,10 @@ func _hover_segments() -> Array[Dictionary]:
 	var segs: Array[Dictionary] = []
 	if hover_data.is_empty():
 		return segs
+	var verb := str(hover_data.get("verb", ""))
+	if verb == "Fire":
+		segs.append({"t": "Click again to fire", "f": f_med, "fs": 17.0, "col": EMBER})
+		return segs
 	var nm := str(hover_data.get("name", "")).to_upper()
 	var is_hunter := bool(hover_data.get("hunter", false))
 	segs.append({"t": nm, "f": f_med, "fs": 17.0, "col": HUNTER if is_hunter else TEXT})
@@ -621,9 +631,8 @@ func _hover_segments() -> Array[Dictionary]:
 			segs.append({"t": "BEST %d%%" % best_hit, "f": f_num, "fs": 17.0, "col": EMBER})
 		elif str(hover_data.get("no_shot", "")) != "":
 			segs.append({"t": str(hover_data.get("no_shot", "")), "f": f_med, "fs": 17.0, "col": TEXT2})
-	# Issue 3999: the click's real effect now (battle.gd _click_verb: Aim, Pin or Unpin), never a fixed promise.
-	if str(hover_data.get("verb", "")) != "":
-		segs.append({"t": "Click: " + str(hover_data.verb), "f": f_body, "fs": 17.0, "col": TEXT2})
+	if verb != "":
+		segs.append({"t": "Click to " + verb.to_lower(), "f": f_body, "fs": 17.0, "col": TEXT2})
 	return segs
 
 
@@ -994,6 +1003,8 @@ func _layout_pinned_card() -> void:
 	rules.clear()
 	trait_icons.clear()
 	close_rect = Rect2()
+	fire_rect = Rect2()
+	_enter_rect = Rect2()
 	crit_badge = Rect2()
 	crit_stem = PackedVector2Array()
 	paper_doll_hull_rect = Rect2()
@@ -1009,7 +1020,7 @@ func _layout_pinned_card() -> void:
 	var close_sz := px(32)
 	close_rect = Rect2(w - pad - close_sz, y + px(2), close_sz, close_sz)
 	hits.append({"r": close_rect, "act": "close", "arg": pinned_id,
-		"tip": "Close target card (X, Esc, click empty space, or click ship again)"})
+		"tip": "Close target card (Esc or click empty space). Your plan stays."})
 
 	var stats_right := close_rect.position.x - px(26)
 	var hp := float(pinned_data.get("hp", 0))
@@ -1268,9 +1279,38 @@ func _layout_pinned_card() -> void:
 		hits.append({"r": _los_bar_rect, "act": "", "arg": null, "tip": warn_msg + ("\n" + "\n".join(idle) if not idle.is_empty() else "")})
 		y = _los_bar_rect.end.y + px(4)
 
-	# Issue 3370 run 5 (Ryan Dec 13: "the over explaining via text. Esc and x to close"): no close-how-to footer. The X
-	# button shows how to close; its tip names Esc, empty space and a second click.
+	var fire_label := str(pinned_data.get("fire_label", ""))
+	if is_enemy and fire_label != "":
+		y += px(8)
+		if can_call:
+			# Keep the same line height when toggling so the sections and Fire stay under the pointer.
+			var cue := "Aimed at hull · Click a section for an optional called shot" if picked_sec == "" \
+				else "Click %s again to aim at the hull" % picked_sec.to_upper()
+			_add_item(roundf((w - _width(cue, f_body, 17)) * 0.5), y, cue, f_body, 17, TEXT2, "aim_hint")
+			y += ceilf(_text_h(f_body, 17)) + px(8)
+		_layout_fire(Rect2(pad, y, inner_w, px(46)), fire_label)
+		y = fire_rect.end.y
 	pinned_card.size = Vector2(w, ceilf(y + pad))
+
+
+# The deck's filled Tier 3 action and right-aligned Enter keycap. Only the battle decides what a press does.
+func _layout_fire(r: Rect2, label: String) -> void:
+	fire_rect = r
+	hits.append({"r": r, "act": "confirm", "arg": null, "tip": label + " (Enter)\nPlay the whole plan."})
+	var cy := r.position.y + (r.size.y - px(2)) * 0.5
+	var key_w := _width("Enter", f_num, 17)
+	var cap_w := key_w + 2.0 * px(6)
+	_enter_rect = Rect2(r.end.x - px(12) - cap_w, roundf(cy - (px(26) - px(3)) * 0.5), cap_w, px(26))
+	_add_item(roundf(_enter_rect.get_center().x - key_w * 0.5), roundf(cy + px(17) * 0.38) - f_num.get_ascent(int(px(17))),
+		"Enter", f_num, 17, TEXT2, "key")
+	var text := label.to_upper()
+	var right := _enter_rect.position.x - px(10)
+	var fs := 28.0
+	while fs > 17.0 and _width(text, f_name, fs) > right - r.position.x - px(12):
+		fs -= 1.0
+	var tw := _width(text, f_name, fs)
+	var x := roundf(minf(r.get_center().x - tw * 0.5, right - tw))
+	_add_item(x, roundf(cy + px(fs) * 0.39 - f_name.get_ascent(int(px(fs)))), text, f_name, fs, GS.ON_EMBER, "action", EMBER)
 
 
 # Issue 4030 R2: a thin rule between the card's blocks (state, guns, outcome), with even room above and below.
@@ -1289,15 +1329,19 @@ func _draw_pinned_card() -> void:
 	var inner_w := r.size.x - pad * 2.0
 
 	# Visible Close button: the Tier 3 kit's ST-3 command button (issue 3370 run 5) + X icon on its face.
-	var close_hovered := _hover_hit >= 0 and _hover_hit < hits.size() and str(hits[_hover_hit].act) == "close"
-	var close_state := "pressed" if _pressed_act == "close" else ("hover" if close_hovered else "normal")
+	var hovered := str(hits[_hover_hit].act) if _hover_hit >= 0 and _hover_hit < hits.size() else ""
+	var close_state := "pressed" if _pressed_act == "close" else ("hover" if hovered == "close" else "normal")
 	pinned_card.draw_style_box(T3.cmd_box("cmd", close_state, k), close_rect)
 	var close_tex := H5.icon_tex("close")
 	if close_tex != null:
 		var ic := px(16)
 		var face_c := Vector2(close_rect.get_center().x, close_rect.position.y + (close_rect.size.y - px(2)) * 0.5)
 		var ic_r := Rect2((face_c - Vector2(ic, ic) * 0.5).round(), Vector2(ic, ic))
-		pinned_card.draw_texture_rect(close_tex, ic_r, false, EMBER if close_hovered else TEXT)
+		pinned_card.draw_texture_rect(close_tex, ic_r, false, EMBER if hovered == "close" else TEXT)
+	if fire_rect.has_area():
+		var state := "pressed" if _pressed_act == "confirm" else ("hover" if hovered == "confirm" else "normal")
+		pinned_card.draw_style_box(T3.cmd_box("ember", state, k), fire_rect)
+		pinned_card.draw_style_box(T3.keycap_box(k), _enter_rect)
 
 	# Issue 4030 R3: the one ship frame. Silhouette and section damage, the shield curve over it, then the SH and HULL
 	# pills and the crit badge on top.
@@ -1504,6 +1548,8 @@ func _on_pinned_gui_input(ev: InputEvent) -> void:
 					close_requested.emit(closed_id)
 				elif act == "called":
 					called_selected.emit(str(h.get("arg", "")))
+				elif act == "confirm":
+					confirm_requested.emit()
 		else:
 			_pressed_act = ""
 			pinned_card.queue_redraw()

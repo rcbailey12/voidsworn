@@ -213,6 +213,14 @@ func _card(returns := true, sure := false) -> Dictionary:
 	return d
 
 
+func _aimed_card() -> Dictionary:
+	var d := _card()
+	d["fire_label"] = "Fire 2 guns"
+	d["can_call"] = true
+	d["called"] = {"sec": "", "crit": 15, "aim": 10, "secs": [{"id": "prow", "ok": true}, {"id": "mid", "ok": true}, {"id": "eng", "ok": true}]}
+	return d
+
+
 func _text_rects(items: Array) -> Array:
 	return items.map(func(it): return Rect2(float(it.x), float(it.y), float(it.w), float(it.h)))
 
@@ -232,7 +240,7 @@ func _check_card(h) -> void:
 		"best_hit": 82, "no_shot": "", "verb": "Aim"}, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
 	var segs: Array = tc._hover_segments().map(func(s): return str(s.t))
-	check("Click: Aim" in segs and not segs.any(func(s): return s.contains("Click to pin")), "card: the hover readout names the click's real effect (Click: Aim)")
+	check("Click to aim" in segs and not segs.any(func(s): return s.contains("Click to pin")), "card: the hover readout says Click to aim")
 	h.set_hover_ship({"id": "e0", "name": "Hullbreaker Raider", "side": "enemy", "hp": 26.0, "maxHp": 26.0, "shp": 9.0, "shMax": 9.0,
 		"best_hit": 82, "no_shot": ""}, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	check(not tc._hover_segments().any(func(s): return str(s.t).begins_with("Click")), "card: no verb when a click does nothing")
@@ -248,6 +256,8 @@ func _check_card(h) -> void:
 	h.ledger.ensure_layout()
 	var words: Array = tc.items.map(func(it): return str(it.t))
 	var joined := " | ".join(words)
+	check(not tc.fire_rect.has_area() and not tc.hits.any(func(hit): return hit.act == "confirm"),
+		"card: inspecting a ship with guns in range offers no Fire action until aimed")
 	check(tc.meters.size() == 2 and tc.meters.all(func(m): return float(m.after) >= 0.0), "card: SH and HULL pills both carry the volley's forecast")
 	check("SH" in words and "HULL" in words and "9 / 9" in words and "26 / 26" in words, "card: each pill names itself and its figure once (a / b, issue 4054 B1)")
 	# Issue 4030 R3 (Option 1B): one ship frame holds both pills and the shield curve; no stat bars sit below it.
@@ -302,7 +312,7 @@ func _check_card(h) -> void:
 		"card: every moved explanation is in a hover tip")
 	for kk in [0.9, 1.0, 1.3]:
 		tc.set_scale_k(kk)
-		tc.set_pinned_ship(_card(), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+		tc.set_pinned_ship(_aimed_card(), Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 		await _frames(1)
 		var rects := _text_rects(tc.items)
 		var min_fs := 999.0
@@ -318,8 +328,28 @@ func _check_card(h) -> void:
 		var all := rects.duplicate()
 		all.append_array(shapes)
 		var card_r := Rect2(Vector2.ZERO, tc.pinned_card.size)
-		check(_overlaps(all) == 0 and shapes.all(func(r): return card_r.encloses(r)),
+		check(_overlaps(all) == 0 and all.all(func(r): return card_r.encloses(r)),
 			"card k=%.1f: zero overlaps between words and the warning shape, all inside the card (%d)" % [kk, _overlaps(all)])
+		var fire: Rect2 = tc.fire_rect
+		var face: Array = tc.items.filter(func(it): return it.role in ["action", "key"])
+		check(fire.has_area() and card_r.encloses(fire) and face.size() == 2 and face.any(func(it): return it.t == "FIRE 2 GUNS")
+			and face.any(func(it): return it.t == "Enter") and _text_rects(face).all(func(r): return fire.encloses(r))
+			and tc.items.any(func(it): return it.role == "aim_hint" and "Aimed at hull" in it.t and "optional" in it.t)
+			and tc.hits.filter(func(hit): return hit.act == "called").size() == 3
+			and not tc.hits.any(func(hit): return hit.act != "confirm" and fire.intersects(hit.r)),
+			"card k=%.1f: Fire, Enter and the optional hull cue fit clear of all three section buttons" % kk)
+		var seen := []
+		tc.confirm_requested.connect(func(): seen.append("fire"), CONNECT_ONE_SHOT)
+		h.action.connect(func(act, arg): seen.append([act, arg]), CONNECT_ONE_SHOT)
+		var press := InputEventMouseButton.new()
+		press.button_index = MOUSE_BUTTON_LEFT
+		press.position = fire.get_center()
+		press.pressed = true
+		tc._on_pinned_gui_input(press)
+		press.pressed = false
+		tc._on_pinned_gui_input(press)
+		check(seen.size() == 2 and "fire" in seen and ["confirm", null] in seen,
+			"card k=%.1f: one press requests Fire and routes exactly one confirm through the HUD" % kk)
 		var pills: Array = tc.meters.map(func(m): return Rect2(m.pill))
 		var pills_ok: bool = pills.all(func(p): return tc._well_rect.encloses(p)) and _overlaps(pills) == 0
 		var icons: Array = tc.trait_icons.map(func(t): return Rect2(t.r))
@@ -344,9 +374,11 @@ func _check_card(h) -> void:
 		"card: with no volley shown the pills show now only and no trait icons")
 	var friend := _card(false)
 	friend["side"] = "player"
+	friend["fire_label"] = "Fire 2 guns"
 	tc.set_pinned_ship(friend, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
 	var fsecs: Array = tc.items.filter(func(it): return str(it.role) == "section")
+	check(not tc.fire_rect.has_area(), "card: a friendly pin never offers Fire")
 	fsecs.sort_custom(func(a, b): return float(a.x) < float(b.x))
 	check(fsecs.map(func(it): return str(it.t)) == ["PROW", "MID", "ENG"],
 		"card: friendly pinned card also orients bow-left PROW | MID | ENG (%s)" % str(fsecs.map(func(it): return str(it.t))))
@@ -358,9 +390,12 @@ func _check_card(h) -> void:
 		{"label": "ENG", "fraction": 0.0, "lost": true, "hp": 0, "max": 30, "loss": "Engines lost."}]
 	aimed["called"] = {"sec": "mid", "crit": 15, "aim": 10, "secs": [{"id": "prow", "ok": true}, {"id": "mid", "ok": true}, {"id": "eng", "ok": false}]}
 	aimed["can_call"] = true
+	aimed["fire_label"] = "Fire 2 guns"
 	tc.set_pinned_ship(aimed, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
 	var hp_items: Array = tc.items.filter(func(it): return str(it.role) == "section_hp")
+	check(tc.fire_rect.has_area() and tc.items.any(func(it): return it.role == "aim_hint" and "Click MID again" in it.t),
+		"card: calling MID keeps Fire available and explains how to return to the hull")
 	hp_items.sort_custom(func(a, b): return float(a.x) < float(b.x))
 	check(hp_items.map(func(it): return str(it.t)) == ["35", "30/54", "0"],
 		"card R3: each slice prints its own HP, hp/max on the called section (%s)" % str(hp_items.map(func(it): return str(it.t))))
@@ -486,7 +521,8 @@ func _check_deck(h) -> void:
 			check(items.any(func(it): return str(it.role) == "cue" and str(it.t) == full) and h.ledger.marks.any(func(m): return m.k == "warn"),
 				"%s: the cue beside Confirm shows the warning shape and \"%s\"" % [tag, full])
 			check(words.any(func(t): return str(t).begins_with("Move 3 hexes")), "%s: the one-line plan summary survives" % tag)
-			check(h.ledger.hits.any(func(x): return x.act == "confirm") and "Enter" in words, "%s: Confirm keeps its Enter keycap" % tag)
+			check(h.ledger.hits.any(func(x): return x.act == "confirm") and "MOVE AND FIRE" in words and "Enter" in words,
+				"%s: Move and fire keeps its Enter keycap" % tag)
 			if not collapsed:
 				_check_grid(h, tag)
 			else:
@@ -512,6 +548,33 @@ func _check_deck(h) -> void:
 			items = _deck_items(h)
 			check(not items.any(func(it): return str(it.role) == "cue") and (not collapsed or items.any(func(it): return str(it.t) == "Bksp")),
 				"%s: a move-only plan shows no fire cue%s" % [tag, " but keeps the Bksp key" if collapsed else ""])
+			var c := _plan_card("")
+			for label in ["Move here", "Turn here", "Fire 2 guns", "Fire the Heavy sear flank battery", "Turn and fire", "Burn and fire", "Ram"]:
+				c.buttons[0].text = label + " (Enter)"
+				h.set_card(c.duplicate(true))
+				items = _deck_items(h)
+				check(items.any(func(it): return it.role == "action" and it.t == label.to_upper())
+					and items.any(func(it): return it.role == "key" and it.t == "Enter") and _overlaps(_text_rects(items)) == 0,
+					"%s: %s and Enter fit together without overlap" % [tag, label])
+			c.buttons[0].text = "Move here (Enter)"
+			c["armed_prompt"] = PackedStringArray(["Heavy sear flank battery armed", "Click an enemy to aim · 6 for all guns"])
+			h.set_card(c)
+			items = _deck_items(h)
+			var prompt: Array = items.filter(func(it): return it.role == "action_hint")
+			check(PackedStringArray(prompt.map(func(it): return it.t)) == c.armed_prompt and _overlaps(_text_rects(items)) == 0
+				and _text_rects(prompt).all(func(r): return h.ledger.orders_r.encloses(r) and not h.ledger.weapons_r.intersects(r)),
+				"%s: the armed gun and aim prompt fit above the open plan and clear of every weapon" % tag)
+			c.buttons[0].text = "Move and fire (Enter)"
+			c.cue = full
+			h.set_card(c)
+			var shot := _aimed_card()
+			shot.fire_label = "Move and fire"
+			h.pin_target(shot, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
+			var pinned: Rect2 = h.target_card.pinned_rect()
+			var hints := _text_rects(_deck_items(h).filter(func(it): return it.role == "action_hint"))
+			check(Rect2(Vector2.ZERO, Vector2(root.size)).encloses(pinned) and hints.size() == 2 and not _hits_any(pinned, hints)
+				and not pinned.intersects(h.ledger.orders_r), "%s: the aimed card and armed prompt clear one another on screen" % tag)
+			h.unpin_target()
 	UiScale.set_player(1.0)
 	h._rebuild()
 	h.set_deck_collapsed(false)
@@ -558,7 +621,7 @@ func _check_grid(h, tag: String) -> void:
 	var conf: Rect2 = by_act.get("confirm", Rect2())
 	var grid: Array = by_act.keys().filter(func(a): return a != "confirm").map(func(a): return by_act[a])
 	check(conf.has_area() and grid.size() == 7 and grid.all(func(r): return Rect2(r).end.y <= conf.position.y),
-		"%s: CONFIRM PLAN is the deck's bottom row, under every order" % tag)
+		"%s: Move and fire is the deck's bottom row, under every order" % tag)
 	check(by_act.has("undo") and by_act.has("cancel") and is_equal_approx(by_act.undo.position.y, by_act.cancel.position.y)
 		and is_equal_approx(by_act.end.position.y, by_act.next.position.y) and is_equal_approx(by_act.rotl.position.y, by_act.rotr.position.y),
 		"%s: Undo | Clear plan, End ship | Next ship and Turn L | Turn R each share a row" % tag)
@@ -637,7 +700,7 @@ func _check_overlap_scales(h) -> void:
 			h.set_deck_collapsed(collapsed)
 			_feed(h, Battle.plan_cue(false))
 			h.set_wave_marks({})
-			h.pin_target(_card(), ship_at, ship_box)
+			h.pin_target(_aimed_card(), ship_at, ship_box)
 			h.set_hover_ship(hov, hov_at, hov_box)
 			await _frames(1)
 			h.update_target_card_anchors(ship_at, hov_at, ship_box, hov_box)
@@ -912,6 +975,13 @@ func _check_live_battle() -> void:
 	b.arcs_on = arcs_was
 	b._overlay()
 	check(b.plan == plan_before and b.armed == armed_before and b.aims.is_empty(), "live: a weapon-row hover changes no plan, aim or armed gun")
+	b.hud.action.emit("arm", gun)
+	var prompt: Array = _deck_items(b.hud).filter(func(it): return it.role == "action_hint").map(func(it): return it.t)
+	check(b.armed == gun and b.plan == plan_before and prompt == [str(gw.name) + " armed", "Click an enemy to aim · %d for all guns" % (gun + 1)],
+		"live: arming a row over a move shows the gun, aim instruction and reset key even with tips off")
+	b._on_key(KEY_1 + gun)
+	check(b.armed == -1 and not _deck_items(b.hud).any(func(it): return it.role == "action_hint"),
+		"live: the same gun's number restores all guns and clears the prompt")
 
 	# verbs, returns, marks and the cue
 	var hov: Dictionary = b._hover_ship_info(foe_id)
@@ -922,7 +992,9 @@ func _check_live_battle() -> void:
 	b._on_click()
 	await _frames(1)
 	var info: Dictionary = b._target_info(foe_id)
-	check(b._hover_ship_info(foe_id).get("verb", "") == "Unpin", "live: once pinned, the verb says Unpin")
+	var aimed_now: bool = b._aimed(foe_id) or (b.atk != null and b.target == foe_id)
+	check(b._click_verb(foe_id) == ("Fire" if aimed_now else "Unpin") and b.hud.target_card.fire_rect.has_area() == aimed_now,
+		"live: the second click and the Fire button agree on whether a shot is planned")
 	var ret: Dictionary = info.get("returns", {})
 	var sst = b._shot_state(foe_id)
 	var me = b.api.R.stateView(b.api.unit(sid), sst) if sst != null else b.api.unit(sid)
