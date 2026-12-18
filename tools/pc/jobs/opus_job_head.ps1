@@ -182,8 +182,48 @@ function Write-WrapperProvenanceFile([string]$ReceiptPath, [string]$GameSha, [st
   [IO.File]::WriteAllText($fullReceipt, (($payload | ConvertTo-Json -Depth 5) + "`n"), $utf8NoBom)
   return $payload
 }
-function Bind-AttemptProvenanceIfPinned([string]$AttemptDir, [string]$GameSha, [string]$Label) {
-  if ($GameSha -cnotmatch '\A[0-9a-f]{40}\z') { return }
+function Read-VerifiedWrapperProvenanceReceipt([string]$ReceiptPath, $Bundle) {
+  $fullReceipt = [IO.Path]::GetFullPath($ReceiptPath)
+  $rItem = Get-Item -LiteralPath $fullReceipt -Force -ErrorAction SilentlyContinue
+  if ($rItem -isnot [IO.FileInfo] -or ($rItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "provenance receipt is missing or linked: $fullReceipt"
+  }
+  $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($fullReceipt))
+  if ($doc.schema -cne 'voidsworn-wrapper-provenance-v1') { throw "unexpected provenance schema: $($doc.schema)" }
+  if ($doc.tools_version -cne $Bundle.Version) {
+    throw "tools_live version drifted: receipt pinned $($doc.tools_version), active PC_PREPARED_TOOLS_VERSION is $($Bundle.Version)"
+  }
+  if ($doc.tools_hashes_sha256 -cne $Bundle.HashesSha) {
+    throw "tools_live/$($Bundle.Version) hashes.txt changed since provenance stamp"
+  }
+  if (-not $doc.game_sha -or $doc.game_sha -cnotmatch '\A[0-9a-f]{40}\z') {
+    throw "provenance receipt is missing a valid 40-hex game_sha: '$($doc.game_sha)'"
+  }
+  $entries = [Collections.Generic.List[object]]::new()
+  $seenRoles = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  if ($doc.PSObject.Properties['checkouts'] -and $null -ne $doc.checkouts) {
+    $raw = @($doc.checkouts)
+    if (-not $raw.Count) { throw 'provenance receipt checkouts list is empty' }
+    foreach ($entry in $raw) {
+      if (-not $entry.role -or -not $entry.game_sha -or $entry.game_sha -cnotmatch '\A[0-9a-f]{40}\z') {
+        throw "provenance receipt has invalid checkout binding for role '$($entry.role)': '$($entry.game_sha)'"
+      }
+      if (-not $seenRoles.Add([string]$entry.role)) {
+        throw "provenance receipt has duplicate checkout role '$($entry.role)'"
+      }
+      $entries.Add([ordered]@{ role = [string]$entry.role; game_sha = [string]$entry.game_sha })
+    }
+    if ($entries[0].game_sha -cne $doc.game_sha) {
+      throw "provenance receipt primary game_sha ($($doc.game_sha)) disagrees with first checkout binding ($($entries[0].game_sha))"
+    }
+  } else {
+    $firstRole = if ($doc.PSObject.Properties['label'] -and $doc.label) { [string]$doc.label } else { 'default' }
+    $entries.Add([ordered]@{ role = $firstRole; game_sha = [string]$doc.game_sha })
+  }
+  return @{ Doc = $doc; Entries = $entries }
+}
+function Resolve-AttemptProvenancePlan([string]$AttemptDir, [string]$GameSha, [string]$Label) {
+  if ($GameSha -cnotmatch '\A[0-9a-f]{40}\z') { return $null }
   $receiptPath = Join-Path $AttemptDir 'tools_provenance.json'
   $requirePin = ($env:OJ_REQUIRE_PREPARED_TOOLS -eq '1')
   $ver = $env:PC_PREPARED_TOOLS_VERSION
@@ -191,76 +231,66 @@ function Bind-AttemptProvenanceIfPinned([string]$AttemptDir, [string]$GameSha, [
     if ($requirePin) {
       throw 'PC_PREPARED_TOOLS_VERSION is required to stamp attempt provenance when OJ_REQUIRE_PREPARED_TOOLS=1'
     }
-    return
+    return $null
   }
   if (-not (Test-PreparedToolsVersionValue $ver)) { throw "invalid PC_PREPARED_TOOLS_VERSION: $ver" }
   $verDir = Join-Path (Join-Path $vt 'tools_live') $ver
   $pcDir = Join-Path $verDir 'pc'
   $hashFile = Join-Path $verDir 'hashes.txt'
   if (-not $requirePin -and (-not [IO.File]::Exists($hashFile) -or -not [IO.Directory]::Exists($pcDir))) {
-    if ([IO.File]::Exists($hashFile) -and -not [IO.Directory]::Exists($pcDir)) {
-      Write-Output "provenance: skipped implicit stamp for tools_live/$ver (no pc/ bundle; OJ_REQUIRE_PREPARED_TOOLS not set)"
-    }
-    return
+    $note = if ([IO.File]::Exists($hashFile) -and -not [IO.Directory]::Exists($pcDir)) {
+      "provenance: skipped implicit stamp for tools_live/$ver (no pc/ bundle; OJ_REQUIRE_PREPARED_TOOLS not set)"
+    } else { '' }
+    return @{ Mode = 'skip'; Note = $note }
   }
-  $src = if ($env:OJ_TOOLS_SOURCE) { $env:OJ_TOOLS_SOURCE } else { 'PC_PREPARED_TOOLS_VERSION' }
-  if (-not [IO.File]::Exists($receiptPath)) {
-    $null = Write-WrapperProvenanceFile $receiptPath $GameSha $Label $src
-    return
-  }
-  # Receipt already exists: validate it against the active bundle and bind/check this checkout role!
   $bundle = Read-VerifiedToolsLiveBundle $ver
-  $rItem = Get-Item -LiteralPath $receiptPath -Force -ErrorAction Stop
-  if ($rItem -isnot [IO.FileInfo] -or ($rItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    throw "provenance receipt is linked or invalid: $receiptPath"
-  }
-  $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($receiptPath))
-  if ($doc.schema -cne 'voidsworn-wrapper-provenance-v1') { throw "unexpected provenance schema: $($doc.schema)" }
-  if ($doc.tools_version -cne $bundle.Version) {
-    throw "tools_live version drifted during attempt: receipt pinned $($doc.tools_version), active PC_PREPARED_TOOLS_VERSION is $($bundle.Version)"
-  }
-  if ($doc.tools_hashes_sha256 -cne $bundle.HashesSha) {
-    throw "tools_live/$($bundle.Version) hashes.txt changed during attempt"
-  }
-  if (-not $doc.game_sha -or $doc.game_sha -cnotmatch '\A[0-9a-f]{40}\z') {
-    throw "existing provenance receipt has invalid game_sha: '$($doc.game_sha)'"
-  }
   $roleName = if ($Label) { $Label } else { 'default' }
-  $entries = [Collections.Generic.List[object]]::new()
-  if ($doc.PSObject.Properties['checkouts'] -and $null -ne $doc.checkouts) {
-    foreach ($entry in @($doc.checkouts)) {
-      if (-not $entry.role -or -not $entry.game_sha -or $entry.game_sha -cnotmatch '\A[0-9a-f]{40}\z') {
-        throw "existing provenance receipt has invalid checkout binding"
-      }
-      $entries.Add([ordered]@{ role = [string]$entry.role; game_sha = [string]$entry.game_sha })
-    }
-  } else {
-    $firstRole = if ($doc.PSObject.Properties['label'] -and $doc.label) { [string]$doc.label } else { 'default' }
-    $entries.Add([ordered]@{ role = $firstRole; game_sha = [string]$doc.game_sha })
+  if (-not [IO.File]::Exists($receiptPath)) {
+    return @{ Mode = 'create'; ReceiptPath = $receiptPath; Bundle = $bundle; Role = $roleName; GameSha = $GameSha; Label = $Label }
   }
-  foreach ($entry in $entries) {
+  $verified = Read-VerifiedWrapperProvenanceReceipt $receiptPath $bundle
+  foreach ($entry in $verified.Entries) {
     if ($entry.role -ieq $roleName) {
       if ($entry.game_sha -cne $GameSha) {
         throw "provenance checkout role '$roleName' mismatch: receipt already bound $($entry.game_sha), refusing $GameSha"
       }
-      return
+      return @{ Mode = 'match'; ReceiptPath = $receiptPath; Bundle = $bundle; Role = $roleName; GameSha = $GameSha; Verified = $verified }
     }
   }
-  $entries.Add([ordered]@{ role = $roleName; game_sha = $GameSha })
+  return @{ Mode = 'append'; ReceiptPath = $receiptPath; Bundle = $bundle; Role = $roleName; GameSha = $GameSha; Label = $Label; Verified = $verified }
+}
+function Assert-AttemptProvenanceReady([string]$AttemptDir, [string]$GameSha, [string]$Label) {
+  $null = Resolve-AttemptProvenancePlan $AttemptDir $GameSha $Label
+}
+function Bind-AttemptProvenanceIfPinned([string]$AttemptDir, [string]$GameSha, [string]$Label) {
+  $plan = Resolve-AttemptProvenancePlan $AttemptDir $GameSha $Label
+  if ($null -eq $plan -or $plan.Mode -eq 'match') { return }
+  if ($plan.Mode -eq 'skip') {
+    if ($plan.Note) { Write-Output $plan.Note }
+    return
+  }
+  $src = if ($env:OJ_TOOLS_SOURCE) { $env:OJ_TOOLS_SOURCE } else { 'PC_PREPARED_TOOLS_VERSION' }
+  if ($plan.Mode -eq 'create') {
+    $null = Write-WrapperProvenanceFile $plan.ReceiptPath $GameSha $Label $src
+    return
+  }
+  $doc = $plan.Verified.Doc
+  $entries = $plan.Verified.Entries
+  $entries.Add([ordered]@{ role = $plan.Role; game_sha = $GameSha })
   $updated = [ordered]@{
     schema = 'voidsworn-wrapper-provenance-v1'
-    tools_version = $bundle.Version
+    tools_version = $plan.Bundle.Version
     tools_source = $(if ($doc.PSObject.Properties['tools_source'] -and $doc.tools_source) { [string]$doc.tools_source } else { $src })
-    tools_hashes_sha256 = $bundle.HashesSha
-    verified_files = $bundle.VerifiedFiles
+    tools_hashes_sha256 = $plan.Bundle.HashesSha
+    verified_files = $plan.Bundle.VerifiedFiles
     game_sha = [string]$doc.game_sha
-    label = $(if ($doc.PSObject.Properties['label'] -and $doc.label) { [string]$doc.label } else { $roleName })
+    label = $(if ($doc.PSObject.Properties['label'] -and $doc.label) { [string]$doc.label } else { $plan.Role })
     checkouts = @($entries)
     drift_policy = 'pinned-no-latest-fallback'
     stamped_utc = $(if ($doc.PSObject.Properties['stamped_utc'] -and $doc.stamped_utc) { [string]$doc.stamped_utc } else { [DateTime]::UtcNow.ToString('o') })
   }
   $utf8NoBom = New-Object Text.UTF8Encoding($false)
-  [IO.File]::WriteAllText($receiptPath, (($updated | ConvertTo-Json -Depth 5) + "`n"), $utf8NoBom)
+  [IO.File]::WriteAllText($plan.ReceiptPath, (($updated | ConvertTo-Json -Depth 5) + "`n"), $utf8NoBom)
 }
 function Get-RelayRepo($ref) {
   # Which repo and mirror hold a receipt's branch: @{ Mirror; Source; Ref (the branch name in that repo) }.
@@ -3793,35 +3823,9 @@ switch ($Action) {
     $fullReceipt = [IO.Path]::GetFullPath($receiptPath)
     if ($mode -eq 'verify') {
       $bundle = Read-VerifiedToolsLiveBundle $env:PC_PREPARED_TOOLS_VERSION
-      $rItem = Get-Item -LiteralPath $fullReceipt -Force -ErrorAction SilentlyContinue
-      if ($rItem -isnot [IO.FileInfo] -or ($rItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "provenance receipt is missing or linked: $fullReceipt"
-      }
-      $doc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($fullReceipt))
-      if ($doc.schema -cne 'voidsworn-wrapper-provenance-v1') { throw "unexpected provenance schema: $($doc.schema)" }
-      if ($doc.tools_version -cne $bundle.Version) {
-        throw "tools_live version drifted: receipt pinned $($doc.tools_version), active PC_PREPARED_TOOLS_VERSION is $($bundle.Version)"
-      }
-      if ($doc.tools_hashes_sha256 -cne $bundle.HashesSha) {
-        throw "tools_live/$($bundle.Version) hashes.txt changed since provenance stamp"
-      }
-      # Always require a valid 40-hex lowercase game_sha even when no expected SHA override is passed.
-      if (-not $doc.game_sha -or $doc.game_sha -cnotmatch '\A[0-9a-f]{40}\z') {
-        throw "provenance receipt is missing a valid 40-hex game_sha: '$($doc.game_sha)'"
-      }
-      $boundCheckouts = @()
-      if ($doc.PSObject.Properties['checkouts'] -and $null -ne $doc.checkouts) {
-        $boundCheckouts = @($doc.checkouts)
-        if (-not $boundCheckouts.Count) { throw 'provenance receipt checkouts list is empty' }
-        foreach ($entry in $boundCheckouts) {
-          if (-not $entry.role -or -not $entry.game_sha -or $entry.game_sha -cnotmatch '\A[0-9a-f]{40}\z') {
-            throw "provenance receipt has invalid checkout binding for role '$($entry.role)': '$($entry.game_sha)'"
-          }
-        }
-        if ($boundCheckouts[0].game_sha -cne $doc.game_sha) {
-          throw "provenance receipt primary game_sha ($($doc.game_sha)) disagrees with first checkout binding ($($boundCheckouts[0].game_sha))"
-        }
-      }
+      $verified = Read-VerifiedWrapperProvenanceReceipt $fullReceipt $bundle
+      $doc = $verified.Doc
+      $boundCheckouts = @($verified.Entries)
       if ($C) {
         if ($C -cnotmatch '\A[0-9a-f]{40}\z') { throw "expected game_sha must be 40-hex lowercase, got: $C" }
         if ($D) {
@@ -3846,6 +3850,8 @@ switch ($Action) {
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
     $repo = Join-Path $attempt $B
     if (Test-Path -LiteralPath $repo) { throw "checkout $repo already exists; every attempt gets a new folder" }
+    # Preflight existing provenance receipt before mutating the mirror, checkout folder, or checkouts.txt.
+    Assert-AttemptProvenanceReady $attempt $C $B
     # Issue 3180: borrow the mirror's objects (objects\info\alternates) instead of hard-linking its packs. A `clone
     # --local` checkout shared its packs only until the nightly mirror repack replaced them; after that every checkout
     # held its own full copy of the history (26.6 GB each, 53 GB for TRIM3065R2's two). Under the same lock the mirror
@@ -3879,6 +3885,7 @@ switch ($Action) {
     $attempt = [IO.Path]::GetFullPath($A).TrimEnd('\', '/')
     if (-not $attempt.StartsWith($vt + $sep, [StringComparison]::OrdinalIgnoreCase)) { throw "attempt folder must be under $vt" }
     if (-not (Test-Path -LiteralPath $attempt -PathType Container)) { throw "no attempt folder $attempt" }
+    if ($C -cmatch '\A[0-9a-f]{40}\z') { Assert-AttemptProvenanceReady $attempt $C $B }
     $checkoutRc = 1
     Write-Output "[$([DateTime]::UtcNow.ToString('o'))] checkout $B start gpu=none"
     try {

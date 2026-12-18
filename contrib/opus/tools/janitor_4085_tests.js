@@ -260,15 +260,20 @@ try {
       baseEnv(prof, { FIX_TOOLS: TOOLS, FIX_PC: pc, FIX_MIRROR: mirror, FIX_MAIN: mainPin }));
     assert.match(probeOut, /PINS_OK=1/, probeOut);
 
-    // End-to-end janitor test: unpinned >24h shared_godot cache is now freed when repo-mirror.git exists!
+    // End-to-end janitor test: unpinned >24h shared_godot cache is freed while <24h unpinned and main-pinned stay!
     const oldPin = 'b'.repeat(40);
+    const freshPin = 'd'.repeat(40);
     const compat = 'c'.repeat(64);
     const staleImport = path.join(pc, 'slots/shared_godot', `import-${oldPin}-${compat}`);
+    const freshUnpinned = path.join(pc, 'slots/shared_godot', `import-${freshPin}-${compat}`);
     const mainImport = path.join(pc, 'slots/shared_godot', `import-${mainPin}-${compat}`);
     put(path.join(staleImport, 'ready.json'), '{}');
+    put(path.join(freshUnpinned, 'ready.json'), '{}');
     put(path.join(mainImport, 'ready.json'), '{}');
     const twoDaysAgo = new Date('2026-12-16T12:00:00Z');
+    const sixHoursAgo = new Date('2026-12-18T06:00:00Z');
     dateTree(staleImport, twoDaysAgo);
+    dateTree(freshUnpinned, sixHoursAgo);
     dateTree(mainImport, twoDaysAgo);
     const log = runJanitor(prof, '--low-space', {
       PC_TEST_NOW: '2026-12-18T12:00:00Z',
@@ -278,14 +283,15 @@ try {
       PC_TEST_RELAY2_SOURCE: source,
     });
     assert(!fs.existsSync(staleImport), 'unpinned >24h shared_godot cache must be removed\n' + log);
-    assert(fs.existsSync(mainImport), 'main-pinned <7d shared_godot cache must stay\n' + log);
+    assert(fs.existsSync(freshUnpinned), 'fresh <24h unpinned shared_godot cache must stay\n' + log);
+    assert(fs.existsSync(mainImport), 'main-pinned >24h shared_godot cache must stay\n' + log);
     assert(!log.includes('could not verify main in the mirror'), log);
     console.log('PASS #4085 Order 27 fix: Get-QueuedSharedGodotPins resolves main inside cleanup-library scope and unblocks shared_godot eviction');
   }
 
   // =========================================================================
   // 3. Bounded retention: lane_tools_source, build/godot (.stage7-replaced-* & _replaced),
-  //    slots (leftovers_*, shared_payloads, shared_godot >7d), queue/logs
+  //    slots (leftovers_*, shared_payloads, unified 24h unpinned shared_godot), queue/logs
   // =========================================================================
   {
     const prof = path.join(fixture, 'ret');

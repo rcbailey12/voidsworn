@@ -76,7 +76,7 @@ function scanGdTestScript(relPath, content) {
       const target = m[0];
       const isDirectWrite =
         /FileAccess\.open\s*\([^)]*(?:WRITE|WRITE_READ|READ_WRITE)/.test(code) ||
-        /\.(?:save|save_png|save_jpg|save_webp|store_string|store_buffer)\s*\(/.test(code) ||
+        /\.(?:save|save_png|save_jpg|save_webp|save_exr|store_string|store_buffer)\s*\(/.test(code) ||
         /DirAccess\.(?:remove_absolute|rename_absolute|copy_absolute)\s*\(/.test(code) ||
         /\b(?:save_path|prefs_path|cfg_path|options_path)\s*=\s*["']user:\/\//i.test(code);
       if (isDirectWrite) {
@@ -88,24 +88,28 @@ function scanGdTestScript(relPath, content) {
     for (const v of protectedVars) {
       const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const openRe = new RegExp(`FileAccess\\.open\\s*\\(\\s*${esc}\\s*,\\s*FileAccess\\.(?:WRITE|WRITE_READ|READ_WRITE)\\b`);
-      const saveRe = new RegExp(`\\.(?:save|save_png|save_jpg|save_webp)\\s*\\(\\s*${esc}\\b`);
+      const saveRe = new RegExp(`\\.(?:save|save_png|save_jpg|save_webp|save_exr)\\s*\\(\\s*${esc}\\b`);
       const rmRe = new RegExp(`DirAccess\\.(?:remove_absolute|rename_absolute|copy_absolute)\\s*\\(\\s*${esc}\\b`);
       if (openRe.test(code) || saveRe.test(code) || rmRe.test(code)) {
         problems.push(`${relPath}:${i + 1}: indirect write to player user:// path via ${v}`);
       }
     }
 
-    // Variable-bound single-arg image save to any literal user:// path (e.g. var p = "user://capture.png"; img.save_png(p)).
+    // Variable-bound image save (1st arg is user:// var, optional quality/flags) and DirAccess.make_dir_recursive(var).
     for (const v of allUserVars) {
       const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const imgSaveVarRe = new RegExp(`\\.(?:save_png|save_jpg|save_webp)\\s*\\(\\s*${esc}\\s*\\)`);
+      const imgSaveVarRe = new RegExp(`\\.(?:save_png|save_jpg|save_webp|save_exr)\\s*\\(\\s*${esc}\\s*(?:,|\\))`);
       if (imgSaveVarRe.test(code)) {
         problems.push(`${relPath}:${i + 1}: variable-bound image save to literal user:// path via ${v}`);
+      }
+      const mkdirVarRe = new RegExp(`DirAccess\\.make_dir_recursive\\s*\\(\\s*${esc}\\s*\\)`);
+      if (mkdirVarRe.test(code)) {
+        problems.push(`${relPath}:${i + 1}: variable-bound DirAccess.make_dir_recursive on literal user:// path via ${v}`);
       }
     }
 
     // Direct literal user:// capture/scratch writes outside throwaway fixtures.
-    if (/\.(?:save_png|save_jpg|save_webp)\s*\(\s*["']user:\/\/[^"']+["']/i.test(code)) {
+    if (/\.(?:save_png|save_jpg|save_webp|save_exr)\s*\(\s*["']user:\/\/[^"']+["']\s*(?:,|\))/i.test(code)) {
       problems.push(`${relPath}:${i + 1}: direct image save to literal user:// path`);
     }
     if (/DirAccess\.make_dir_recursive(?:_absolute)?\s*\(\s*["']user:\/\/[^"']*["']/i.test(code)) {
@@ -129,9 +133,9 @@ function scanGdTestScript(relPath, content) {
       problems.push(`${relPath}:${lineNo}: multiline write to player user:// path ${mm[1]}`);
     }
   }
-  const multiSaveRe = /\.(?:save|save_png|save_jpg|save_webp)\s*\(\s*["'](user:\/\/[^"']+)["']\s*\)/gis;
+  const multiSaveRe = /\.(?:save|save_png|save_jpg|save_webp|save_exr)\s*\(\s*["'](user:\/\/[^"']+)["']\s*(?:,|\))/gis;
   while ((mm = multiSaveRe.exec(fullCode)) !== null) {
-    if (mm[0].includes('\n') && (PROTECTED_USER_RE.test(mm[1] + '"') || /\.(?:save_png|save_jpg|save_webp)\s*\(/i.test(mm[0]))) {
+    if (mm[0].includes('\n') && (PROTECTED_USER_RE.test(mm[1] + '"') || /\.(?:save_png|save_jpg|save_webp|save_exr)\s*\(/i.test(mm[0]))) {
       const lineNo = fullCode.slice(0, mm.index).split('\n').length;
       problems.push(`${relPath}:${lineNo}: multiline save to literal user:// path ${mm[1]}`);
     }
@@ -143,7 +147,7 @@ function scanGdTestScript(relPath, content) {
       problems.push(`${relPath}:${lineNo}: multiline DirAccess.make_dir_recursive on literal user:// path ${mm[1]}`);
     }
   }
-  // Multiline variable-bound protected writes and variable-bound user:// image saves.
+  // Multiline variable-bound protected writes and variable-bound user:// image saves / mkdir.
   for (const v of protectedVars) {
     const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const multiVarOpen = new RegExp(`FileAccess\\.open\\s*\\(\\s*${esc}\\s*,\\s*FileAccess\\.(?:WRITE|WRITE_READ|READ_WRITE)\\b`, 'gs');
@@ -153,7 +157,7 @@ function scanGdTestScript(relPath, content) {
         problems.push(`${relPath}:${lineNo}: multiline indirect write to player user:// path via ${v}`);
       }
     }
-    const multiVarSave = new RegExp(`\\.(?:save|save_png|save_jpg|save_webp)\\s*\\(\\s*${esc}\\s*\\)`, 'gs');
+    const multiVarSave = new RegExp(`\\.(?:save|save_png|save_jpg|save_webp|save_exr)\\s*\\(\\s*${esc}\\s*(?:,|\\))`, 'gs');
     while ((mm = multiVarSave.exec(fullCode)) !== null) {
       if (mm[0].includes('\n')) {
         const lineNo = fullCode.slice(0, mm.index).split('\n').length;
@@ -163,11 +167,18 @@ function scanGdTestScript(relPath, content) {
   }
   for (const v of allUserVars) {
     const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const multiImgVarSave = new RegExp(`\\.(?:save_png|save_jpg|save_webp)\\s*\\(\\s*${esc}\\s*\\)`, 'gs');
+    const multiImgVarSave = new RegExp(`\\.(?:save_png|save_jpg|save_webp|save_exr)\\s*\\(\\s*${esc}\\s*(?:,|\\))`, 'gs');
     while ((mm = multiImgVarSave.exec(fullCode)) !== null) {
       if (mm[0].includes('\n')) {
         const lineNo = fullCode.slice(0, mm.index).split('\n').length;
         problems.push(`${relPath}:${lineNo}: multiline variable-bound image save to literal user:// path via ${v}`);
+      }
+    }
+    const multiMkdirVar = new RegExp(`DirAccess\\.make_dir_recursive\\s*\\(\\s*${esc}\\s*\\)`, 'gs');
+    while ((mm = multiMkdirVar.exec(fullCode)) !== null) {
+      if (mm[0].includes('\n')) {
+        const lineNo = fullCode.slice(0, mm.index).split('\n').length;
+        problems.push(`${relPath}:${lineNo}: multiline variable-bound DirAccess.make_dir_recursive on literal user:// path via ${v}`);
       }
     }
   }
@@ -223,23 +234,39 @@ function stripHelperLineComment(raw, isBat, isPs) {
   return raw;
 }
 
-function lineIsolatesAppData(code, recentLines) {
+function rhsRestoresRealAppData(rhs, realAppDataAliases) {
+  if (/\$env:APPDATA\b/i.test(rhs) || /%APPDATA%/i.test(rhs) ||
+      /GetFolderPath\s*\(\s*['"]ApplicationData['"]\s*\)/i.test(rhs) ||
+      /GetEnvironmentVariable\s*\(\s*['"]APPDATA['"]\s*\)/i.test(rhs)) {
+    return true;
+  }
+  for (const alias of realAppDataAliases) {
+    const esc = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(?:^|[^A-Za-z0-9_])${esc}(?:$|[^A-Za-z0-9_])`, 'i').test(rhs)) return true;
+  }
+  return false;
+}
+
+function classifyAppDataAssignment(code, recentLines, realAppDataAliases) {
   const batSet = /\bset\s+"?APPDATA=([^"\r\n]+)/i.exec(code);
-  if (batSet && /(?:profile|temp|tmp|row|out|scratch)/i.test(batSet[1]) && !/%APPDATA%/i.test(batSet[1])) return true;
+  if (batSet) {
+    if (rhsRestoresRealAppData(batSet[1], realAppDataAliases)) return 'restore';
+    if (/(?:profile|temp|tmp|row|out|scratch)/i.test(batSet[1])) return 'isolate';
+  }
   const psSet = /\$env:APPDATA\s*=\s*(.+)$/i.exec(code);
   if (psSet) {
     const rhs = psSet[1].trim();
-    // Reject empty or no-op self-assignments ($env:APPDATA = $env:APPDATA / GetFolderPath('ApplicationData')).
-    if (rhs && !/\$env:APPDATA\b/i.test(rhs) && !/GetFolderPath\s*\(\s*['"]ApplicationData['"]\s*\)/i.test(rhs) &&
-        !/GetEnvironmentVariable\s*\(\s*['"]APPDATA['"]\s*\)/i.test(rhs)) {
-      return true;
-    }
+    if (!rhs || rhsRestoresRealAppData(rhs, realAppDataAliases)) return 'restore';
+    return 'isolate';
   }
-  if (/APPDATA\s*:\s*(?:profile|tmp|temp|dir)/i.test(code)) return true;
-  if (/player_path_1119[\\/]run\.ps1/i.test(code)) return true;
+  if (/APPDATA\s*:\s*(?:profile|tmp|temp|dir)/i.test(code)) return 'isolate';
+  if (/player_path_1119[\\/]run\.ps1/i.test(code)) return 'isolate';
   const window = recentLines.slice(-3).join('\n') + '\n' + code;
-  if (/SetEnvironmentVariable\s*\(/i.test(code) && /['"]APPDATA['"]/.test(window) && !/\$env:APPDATA\b/i.test(code)) return true;
-  return false;
+  if (/SetEnvironmentVariable\s*\(/i.test(code) && /['"]APPDATA['"]/.test(window)) {
+    if (rhsRestoresRealAppData(code, realAppDataAliases)) return 'restore';
+    return 'isolate';
+  }
+  return '';
 }
 
 function scanPcHelper(relPath, content) {
@@ -257,6 +284,7 @@ function scanPcHelper(relPath, content) {
   let braceDepth = 0;
   const recentLines = [];
   const userDataVars = new Set();
+  const realAppDataAliases = new Set();
 
   for (let i = 0; i < lines.length; i++) {
     const code = stripHelperLineComment(lines[i], isBat, isPs);
@@ -269,9 +297,27 @@ function scanPcHelper(relPath, content) {
     }
     const lineInFunction = inFunction;
 
-    if (lineIsolatesAppData(code, recentLines)) {
+    // Track variables saving the real APPDATA value BEFORE it is isolated (e.g. $orig = $env:APPDATA).
+    if (!scopeIsolated) {
+      const psAlias = /(\$[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(code);
+      if (psAlias && psAlias[1].toLowerCase() !== '$env:appdata' &&
+          rhsRestoresRealAppData(psAlias[2], realAppDataAliases)) {
+        realAppDataAliases.add(psAlias[1]);
+      }
+      const batAlias = /\bset\s+"?([A-Za-z_][A-Za-z0-9_]*)=([^"\r\n]+)/i.exec(code);
+      if (batAlias && batAlias[1].toLowerCase() !== 'appdata' &&
+          rhsRestoresRealAppData(batAlias[2], realAppDataAliases)) {
+        realAppDataAliases.add('%' + batAlias[1] + '%');
+      }
+    }
+
+    const appDataAction = classifyAppDataAssignment(code, recentLines, realAppDataAliases);
+    if (appDataAction === 'isolate') {
       scopeIsolated = true;
       if (!lineInFunction) topIsolated = true;
+    } else if (appDataAction === 'restore') {
+      scopeIsolated = false;
+      if (!lineInFunction) topIsolated = false;
     }
 
     if (!isBat) {
@@ -299,7 +345,7 @@ function scanPcHelper(relPath, content) {
     }
 
     const hasWriteOp =
-      /(?:WriteAllText|WriteAllBytes|WriteAllLines|Set-Content|Add-Content|Out-File|Copy-Item|Move-Item|Remove-Item|writeFileSync|appendFileSync|createWriteStream|rmSync|unlinkSync)\b/i.test(code);
+      /(?:WriteAllText|WriteAllBytes|WriteAllLines|Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item|CreateDirectory|writeFileSync|appendFileSync|createWriteStream|rmSync|unlinkSync)\b/i.test(code);
 
     // Direct writes into real Godot app_userdata/Voidsworn.
     if (/Godot[\\/]+app_userdata[\\/]+Voidsworn/i.test(code) && !scopeIsolated) {
@@ -357,6 +403,10 @@ function readTracked(rel) {
     ['multiline campaign write', 'var f := FileAccess.open(\n  "user://voidsworn_campaign.json",\n  FileAccess.WRITE\n)'],
     ['variable-bound campaign write', 'var p := "user://voidsworn_campaign.json"\nvar f := FileAccess.open(p, FileAccess.WRITE)'],
     ['variable-bound user:// capture png', 'var p := "user://capture.png"\nimg.save_png(p)'],
+    ['variable-bound user:// save_jpg with quality', 'var p := "user://capture.jpg"\nimg.save_jpg(p, 0.9)'],
+    ['direct user:// save_webp with options', 'img.save_webp("user://capture.webp", true, 0.8)'],
+    ['variable-bound user:// save_exr', 'var p := "user://frame.exr"\nimg.save_exr(p, false)'],
+    ['variable-bound DirAccess.make_dir_recursive', 'var d := "user://scratch"\nDirAccess.make_dir_recursive(d)'],
     ['multiline DirAccess.make_dir_recursive', 'DirAccess.make_dir_recursive(\n  "user://scratch_out"\n)'],
     ['multiline variable-bound settings write', 'var cfg_p := "user://settings.json"\nvar f := FileAccess.open(\n  cfg_p,\n  FileAccess.WRITE\n)'],
   ];
@@ -381,6 +431,10 @@ function readTracked(rel) {
     'PC helper guard must reject <# ... #> block-commented APPDATA isolation');
   assert(scanPcHelper('tools/pc/bad_self_assign.ps1', "$env:APPDATA = $env:APPDATA\n$env:PC_REAL_PROFILE = '1'\n").length > 0,
     'PC helper guard must reject no-op self-assignment $env:APPDATA = $env:APPDATA');
+  assert(scanPcHelper('tools/pc/bad_alias_restore.ps1', "$orig = $env:APPDATA\n$env:APPDATA = 'C:\\tmp\\prof'\n$env:APPDATA = $orig\n$env:PC_REAL_PROFILE = '1'\n").length > 0,
+    'PC helper guard must reject restoring real APPDATA via an alias before PC_REAL_PROFILE=1');
+  assert(scanPcHelper('tools/pc/bad_new_item.ps1', "New-Item -ItemType File -Path (Join-Path $env:APPDATA 'Godot\\app_userdata\\Voidsworn\\bad.txt') -Force\n").length > 0,
+    'PC helper guard must catch PowerShell New-Item writing directly under real app_userdata');
   assert(scanPcHelper('tools/pc/bad_other_scope.ps1', "function Other { $env:APPDATA = 'C:\\tmp\\prof' }\nfunction Real { $env:PC_REAL_PROFILE = '1' }\n").length > 0,
     'PC helper guard must reject APPDATA isolation only inside a different function scope');
   assert(scanPcHelper('tools/pc/bad_indirect.ps1', "$ud = Join-Path $env:APPDATA 'Godot\\app_userdata\\Voidsworn'\nSet-Content -Path (Join-Path $ud 'battle_opts.json') -Value '{}'\n").length > 0,
@@ -399,7 +453,7 @@ function readTracked(rel) {
     [],
     'PC helper guard allows read-only hashing of app_userdata\\Voidsworn'
   );
-  console.log('PASS user:// guard self-test: 20 negative fixtures caught (incl. var captures, multiline mkdir/settings, PS block comments, self-assign APPDATA, indirect PS writes), clean throwaway fixtures accepted');
+  console.log('PASS user:// guard self-test: 26 negative fixtures caught (incl. var mkdir, save_jpg/webp/exr, alias APPDATA restore, New-Item, PS block comments), clean throwaway fixtures accepted');
 }
 
 // 2. Live repo scan across all tracked godot/**/test/*.gd and PC helpers.
@@ -555,13 +609,27 @@ function readTracked(rel) {
     assert.notEqual(wrongSha.status, 0, 'verify with wrong game SHA must fail');
     assert.match(wrongSha.stdout + wrongSha.stderr, /game_sha mismatch/);
 
-    // Verify FAILS if a checkout binding inside checkouts[] is corrupted.
+    // Verify FAILS if a checkout binding inside checkouts[] is corrupted, duplicated, or contradicts primary game_sha.
     const badBoundDoc = { ...doc, checkouts: [{ role: 'wave1c', game_sha: gameSha }, { role: 'head', game_sha: 'not-a-sha' }] };
     const badBoundReceipt = path.join(tmp, 'bad_bound_provenance.json');
     fs.writeFileSync(badBoundReceipt, JSON.stringify(badBoundDoc, null, 2) + '\n');
     const badBoundVerify = runProv(['verify', badBoundReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
     assert.notEqual(badBoundVerify.status, 0, 'verify must reject invalid checkout binding inside checkouts[]');
     assert.match(badBoundVerify.stdout + badBoundVerify.stderr, /invalid checkout binding/);
+
+    const dupRoleDoc = { ...doc, checkouts: [{ role: 'head', game_sha: gameSha }, { role: 'head', game_sha: otherSha }] };
+    const dupRoleReceipt = path.join(tmp, 'dup_role_provenance.json');
+    fs.writeFileSync(dupRoleReceipt, JSON.stringify(dupRoleDoc, null, 2) + '\n');
+    const dupRoleVerify = runProv(['verify', dupRoleReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
+    assert.notEqual(dupRoleVerify.status, 0, 'verify must reject duplicate conflicting checkout roles');
+    assert.match(dupRoleVerify.stdout + dupRoleVerify.stderr, /duplicate checkout role/);
+
+    const contraDoc = { ...doc, game_sha: gameSha, checkouts: [{ role: 'wave1c', game_sha: otherSha }] };
+    const contraReceipt = path.join(tmp, 'contra_provenance.json');
+    fs.writeFileSync(contraReceipt, JSON.stringify(contraDoc, null, 2) + '\n');
+    const contraVerify = runProv(['verify', contraReceipt], { PC_PREPARED_TOOLS_VERSION: v1 });
+    assert.notEqual(contraVerify.status, 0, 'verify must reject primary game_sha contradicting first checkout entry');
+    assert.match(contraVerify.stdout + contraVerify.stderr, /primary game_sha .* disagrees with first checkout binding/);
 
     // Multi-checkout binding via real checkout action:
     // 1) control -> commit1, then head -> commit2 in same attempt binds BOTH roles;
@@ -635,11 +703,28 @@ function readTracked(rel) {
       const badRole = runProv(['verify', attReceipt, sha1, 'head'], { PC_PREPARED_TOOLS_VERSION: v1 });
       assert.notEqual(badRole.status, 0, 'verify must fail when role head SHA mismatches');
 
-      // Re-binding role 'head' to a different SHA in the same attempt MUST fail closed!
+      // Re-binding role 'head' to a different SHA in the same attempt MUST fail in preflight BEFORE mutating checkout or checkouts.txt!
+      const checkoutsFile = path.join(attemptDir, 'checkouts.txt');
+      const checkoutsBefore = fs.readFileSync(checkoutsFile, 'utf8');
       fs.rmSync(path.join(attemptDir, 'head'), { recursive: true, force: true });
       const conflictCk = runHead(['checkout', attemptDir, 'head', sha1]);
       assert.notEqual(conflictCk.status, 0, 'conflicting SHA for existing checkout role must fail closed');
       assert.match(conflictCk.stdout + conflictCk.stderr, /provenance checkout role 'head' mismatch/);
+      assert(!fs.existsSync(path.join(attemptDir, 'head')), 'rejected checkout preflight must NOT create checkout folder');
+      assert.equal(fs.readFileSync(checkoutsFile, 'utf8'), checkoutsBefore, 'rejected checkout preflight must NOT mutate checkouts.txt');
+
+      // Shared strict validation in preflight also rejects duplicate roles or primary-SHA contradiction before checkout!
+      const badAttDir = path.join(vt, 'job4085_bad_receipt', 'out_1');
+      fs.mkdirSync(badAttDir, { recursive: true });
+      fs.writeFileSync(path.join(badAttDir, 'tools_provenance.json'), JSON.stringify({
+        ...attDoc,
+        game_sha: sha1,
+        checkouts: [{ role: 'control', game_sha: sha2 }],
+      }, null, 2) + '\n');
+      const contraCk = runHead(['checkout', badAttDir, 'head', sha2]);
+      assert.notEqual(contraCk.status, 0, 'preflight must reject receipt whose primary game_sha contradicts first checkout');
+      assert(!fs.existsSync(path.join(badAttDir, 'head')), 'preflight rejection must not create checkout folder');
+      assert(!fs.existsSync(path.join(badAttDir, 'checkouts.txt')), 'preflight rejection must not write checkouts.txt');
     }
 
     // Verify FAILS if a hashed tools file is tampered after stamping.

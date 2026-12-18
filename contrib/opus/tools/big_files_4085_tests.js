@@ -180,14 +180,37 @@ try {
     putCi(`docs/shots/baseline_${String(i).padStart(2, '0')}.png`, `untouched-baseline-${i}`);
   }
   putCi('docs/shots/allowed_big.bin', Buffer.alloc(2 * MB + 4096, 12));
+  putCi('docs/shots/to_delete.png', 'will-be-deleted-in-pr');
   putCi('hulls_hi/model.glb', Buffer.alloc(3 * MB, 13));
   putCi('README.md', 'main\n');
   gitIn(ciRemote, 'add', '.');
+  // Also commit a symlink (mode 120000) under docs/shots/link_replaced.bin via update-index
+  // (works cleanly on Windows without requiring Developer Mode symlink privilege!).
+  const hashRes = run('git', ['-C', ciRemote, 'hash-object', '-w', '--stdin'], {
+    env: gitEnv,
+    input: 'docs/shots/allowed_big.bin',
+  });
+  assert.equal(hashRes.status, 0, hashRes.stderr);
+  gitIn(ciRemote, 'update-index', '--add', '--cacheinfo', `120000,${hashRes.stdout.trim()},docs/shots/link_replaced.bin`);
   gitIn(ciRemote, 'commit', '-qm', 'ci main baseline');
+
+  // PR branch A: deletes docs/shots/to_delete.png AND adds 2 sparse-excluded files (small + 3 MiB)!
+  // Without --no-renames, Git rename detection (-M) fails exit 128 under GIT_NO_LAZY_FETCH=1,
+  // and having >1 unmaterialized changed OID exercises single-batch promisor prefetch!
   gitIn(ciRemote, 'checkout', '-q', '-b', 'pr-branch');
+  gitIn(ciRemote, 'rm', '-q', 'docs/shots/to_delete.png');
+  putCi('docs/shots/new-4088-small.txt', 'small-sparse-file\n');
   putCi('docs/shots/new-4088.bin', Buffer.alloc(3 * MB, 14));
-  gitIn(ciRemote, 'add', 'docs/shots/new-4088.bin');
-  gitIn(ciRemote, 'commit', '-qm', 'pr adds unallowlisted 3 MiB sparse-excluded file');
+  gitIn(ciRemote, 'add', 'docs/shots/new-4088-small.txt', 'docs/shots/new-4088.bin');
+  gitIn(ciRemote, 'commit', '-qm', 'pr deletes a file and adds unallowlisted 3 MiB sparse-excluded file');
+
+  // PR branch B: replaces symlink docs/shots/link_replaced.bin (mode 120000) with a 3 MiB regular file (type change T)!
+  gitIn(ciRemote, 'checkout', '-q', '-b', 'pr-typechange', 'main');
+  gitIn(ciRemote, 'rm', '-q', '--cached', 'docs/shots/link_replaced.bin');
+  putCi('docs/shots/link_replaced.bin', Buffer.alloc(3 * MB, 15));
+  gitIn(ciRemote, 'add', 'docs/shots/link_replaced.bin');
+  gitIn(ciRemote, 'commit', '-qm', 'pr replaces symlink with 3 MiB regular file');
+
   gitIn(ciRemote, 'config', 'uploadpack.allowFilter', 'true');
 
   const ciUrl = 'file:///' + ciRemote.replace(/\\/g, '/');
@@ -212,11 +235,22 @@ try {
   const tCi = Date.now();
   const ciRes = run(process.execPath, [BIG_FILES, '--root', ciClone, '--allowlist', ciAllow], { env: gitEnv });
   const ciElapsedMs = Date.now() - tCi;
-  assert.equal(ciRes.status, 1, 'sparse-CI clone MUST catch remote-only unallowlisted docs/shots/new-4088.bin:\n' + ciRes.stdout + ciRes.stderr);
+  assert.equal(ciRes.status, 1, 'sparse-CI clone MUST catch delete+add unallowlisted docs/shots/new-4088.bin:\n' + ciRes.stdout + ciRes.stderr);
   assert(ciElapsedMs < 5000, `sparse-CI scan took ${ciElapsedMs} ms (must be <5000 ms)`);
   assert.match(ciRes.stdout, /FAIL big file: docs\/shots\/new-4088\.bin 3\.00 MB \(unallowlisted/);
 
-  // Fail-closed check: if a changed sparse-excluded blob cannot be fetched (remote deleted), MUST exit 1 (unverified)!
+  // Type-change regression: symlink (120000) -> 3 MiB regular file (100644) under sparse-excluded docs/shots/ MUST fail exit 1!
+  const ciTypeClone = path.join(tmp, 'ci-sparse-typechange');
+  const ciTypeCloneRes = run('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', ciUrl, ciTypeClone], { env: gitEnv });
+  assert.equal(ciTypeCloneRes.status, 0, ciTypeCloneRes.stdout + ciTypeCloneRes.stderr);
+  gitIn(ciTypeClone, 'sparse-checkout', 'init', '--no-cone');
+  gitIn(ciTypeClone, 'sparse-checkout', 'set', '/*', '!/docs/shots/', '!/hulls_hi/');
+  gitIn(ciTypeClone, 'checkout', '-q', 'origin/pr-typechange');
+  const ciTypeRes = run(process.execPath, [BIG_FILES, '--root', ciTypeClone, '--allowlist', ciAllow], { env: gitEnv });
+  assert.equal(ciTypeRes.status, 1, 'symlink-to-regular 3 MiB replacement MUST fail:\n' + ciTypeRes.stdout + ciTypeRes.stderr);
+  assert.match(ciTypeRes.stdout, /FAIL big file: docs\/shots\/link_replaced\.bin 3\.00 MB \(unallowlisted/);
+
+  // Fail-closed check: if a changed sparse-excluded blob cannot be fetched (remote deleted) in delete+add PR, MUST exit 1!
   const ciOffline = path.join(tmp, 'ci-sparse-offline');
   const ciOffClone = run('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', ciUrl, ciOffline], { env: gitEnv });
   assert.equal(ciOffClone.status, 0, ciOffClone.stdout + ciOffClone.stderr);
@@ -225,10 +259,19 @@ try {
   gitIn(ciOffline, 'checkout', '-q', 'origin/pr-branch');
   fs.rmSync(ciRemote, { recursive: true, force: true });
   const ciOffRes = run(process.execPath, [BIG_FILES, '--root', ciOffline, '--allowlist', ciAllow], { env: gitEnv });
-  assert.equal(ciOffRes.status, 1, 'unverifiable changed sparse-excluded blob MUST fail closed:\n' + ciOffRes.stdout + ciOffRes.stderr);
+  assert.equal(ciOffRes.status, 1, 'unverifiable delete+add sparse-excluded blob MUST fail closed:\n' + ciOffRes.stdout + ciOffRes.stderr);
   assert.match(ciOffRes.stdout, /FAIL big file: docs\/shots\/new-4088\.bin unknown size \(could not verify size of changed blob\)/);
 
-  console.log(`PASS big_files_4085_tests: HEAD baseline, refusal, growth, burn-down, exempt roots, worktree check, zero-promisor blobless (${elapsedMs} ms), sparse-CI remote catch (${ciElapsedMs} ms), and offline fail-closed verified`);
+  // Fail-closed check: shallow detached blobless clone with unmaterialized blobs and NO resolvable base MUST exit 1!
+  gitIn(ciOffline, 'update-ref', '-d', 'refs/remotes/origin/main');
+  gitIn(ciOffline, 'update-ref', '-d', 'refs/remotes/origin/HEAD');
+  gitIn(ciOffline, 'checkout', '--orphan', 'detached-no-parent');
+  gitIn(ciOffline, 'commit', '-qm', 'orphan root with unmaterialized promisor blobs');
+  const noBaseRes = run(process.execPath, [BIG_FILES, '--root', ciOffline, '--allowlist', ciAllow], { env: gitEnv });
+  assert.equal(noBaseRes.status, 1, 'blobless clone with unmaterialized blobs and no resolvable base MUST fail closed:\n' + noBaseRes.stdout + noBaseRes.stderr);
+  assert.match(noBaseRes.stdout + noBaseRes.stderr, /no diff base/);
+
+  console.log(`PASS big_files_4085_tests: HEAD baseline, refusal, growth, burn-down, exempt roots, worktree check, zero-promisor blobless (${elapsedMs} ms), sparse-CI delete+add (${ciElapsedMs} ms), symlink-to-regular type-change, offline fail-closed, and missing-base fail-closed verified`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

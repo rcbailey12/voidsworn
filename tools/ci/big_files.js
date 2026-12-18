@@ -108,12 +108,42 @@ function gitIn(cwd, args, opts = {}) {
   return spawnSync('git', args, spawnOpts);
 }
 
+function findPromisorRemote(root) {
+  const r = gitIn(root, ['config', '--get-regexp', '^remote\\..*\\.promisor$']);
+  if (r.status === 0 && r.stdout) {
+    for (const line of r.stdout.split(/\r?\n/)) {
+      const m = /^remote\.(.+)\.promisor\s+true$/i.exec(line.trim());
+      if (m) return m[1];
+    }
+  }
+  const legacy = gitIn(root, ['config', '--get', 'extensions.partialclone']);
+  if (legacy.status === 0 && legacy.stdout.trim()) return legacy.stdout.trim();
+  return '';
+}
+
+function prefetchPromisorBlobs(root, oids) {
+  if (oids.length <= 1) return;
+  const remote = findPromisorRemote(root);
+  if (!remote) return;
+  for (let i = 0; i < oids.length; i += 200) {
+    const chunk = oids.slice(i, i + 200);
+    gitIn(root, [
+      '-c', 'fetch.negotiationAlgorithm=noop',
+      'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-auto-maintenance',
+      remote, ...chunk,
+    ], { allowLazyFetch: true });
+  }
+}
+
 function resolveBlobSizes(root, oids, { allowLazyFetch = false } = {}) {
   const sizes = new Map();
   if (!oids.length) return sizes;
   // Without allowLazyFetch, GIT_NO_LAZY_FETCH=1 guarantees zero promisor fetches on untouched
   // baseline blobs in blobless clones. With allowLazyFetch=true (used ONLY for the small set of
-  // added/modified non-exempt PR paths), Git fetches only those changed blobs in one batch.
+  // added/modified non-exempt PR paths), batch-fetch >1 missing OIDs in one round-trip first.
+  if (allowLazyFetch && oids.length > 1) {
+    prefetchPromisorBlobs(root, oids);
+  }
   const r = gitIn(root, ['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], {
     input: oids.join('\n') + '\n',
     allowLazyFetch,
@@ -134,7 +164,7 @@ function resolveBlobSizes(root, oids, { allowLazyFetch = false } = {}) {
 
 function resolveDiffBase(root, explicitBase = '') {
   const headRes = gitIn(root, ['rev-parse', '--verify', 'HEAD']);
-  if (headRes.status !== 0) return '';
+  if (headRes.status !== 0) return { baseSha: '', isRootAtMain: false };
   const headSha = headRes.stdout.trim();
   const tryRef = ref => {
     if (!ref) return '';
@@ -149,7 +179,7 @@ function resolveDiffBase(root, explicitBase = '') {
   if (explicitBase) {
     const resolved = tryRef(explicitBase);
     if (!resolved) throw new Error('Invalid --base ref: ' + explicitBase);
-    return resolved;
+    return { baseSha: resolved, isRootAtMain: false };
   }
   const candidates = [];
   if (process.env.BIG_FILES_BASE) candidates.push(process.env.BIG_FILES_BASE);
@@ -158,23 +188,29 @@ function resolveDiffBase(root, explicitBase = '') {
     candidates.push('origin/' + process.env.GITHUB_BASE_REF, process.env.GITHUB_BASE_REF);
   }
   candidates.push('refs/remotes/origin/main', 'refs/heads/main');
+  let sawHeadAtMain = false;
   for (const cand of candidates) {
     const resolved = tryRef(cand);
-    if (resolved && resolved !== headSha) return resolved;
+    if (resolved && resolved !== headSha) return { baseSha: resolved, isRootAtMain: false };
+    if (resolved && resolved === headSha) sawHeadAtMain = true;
   }
   const p1 = gitIn(root, ['rev-parse', '--verify', '--quiet', 'HEAD^1^{commit}']);
   if (p1.status === 0 && p1.stdout.trim() && p1.stdout.trim() !== headSha) {
-    return p1.stdout.trim();
+    return { baseSha: p1.stdout.trim(), isRootAtMain: false };
   }
-  return '';
+  return { baseSha: '', isRootAtMain: sawHeadAtMain };
 }
 
 function listChangedNonExempt(root, baseSha) {
   const changed = new Set();
   if (!baseSha) return changed;
-  // Pure tree-object diff: triggers zero promisor blob fetches even on --filter=blob:none clones.
-  const r = gitIn(root, ['diff', '--name-only', '-z', '--diff-filter=AMCR', baseSha, 'HEAD']);
-  if (r.status !== 0) return changed;
+  // --no-renames prevents Git rename detection (-M) from fetching deleted blobs under GIT_NO_LAZY_FETCH=1;
+  // --diff-filter=AMT catches adds (including renames-as-add), modifies, and symlink-to-regular type changes.
+  const r = gitIn(root, ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=AMT', baseSha, 'HEAD']);
+  if (r.status !== 0) {
+    throw new Error('git diff failed while checking changed files against ' + baseSha + ': ' +
+      String(r.stderr || r.error || '').trim().split(/\r?\n/)[0]);
+  }
   for (const rel of r.stdout.split('\0').filter(Boolean)) {
     const norm = normalizePath(rel);
     if (!isExempt(norm)) changed.add(norm);
@@ -203,7 +239,7 @@ function listHeadBlobs(root, { base = '' } = {}) {
     uniqueOids.add(m[1]);
   }
   const oidSizes = resolveBlobSizes(root, Array.from(uniqueOids), { allowLazyFetch: false });
-  const baseSha = resolveDiffBase(root, base);
+  const { baseSha, isRootAtMain } = resolveDiffBase(root, base);
   const changedNonExempt = listChangedNonExempt(root, baseSha);
 
   const byPath = new Map();
@@ -229,7 +265,12 @@ function listHeadBlobs(root, { base = '' } = {}) {
     }
   }
 
-  // Stage B: fetch sizes ONLY for added/modified non-exempt PR blobs missing locally, failing closed if unverified.
+  // Fail closed if unmaterialized promisor blobs exist and no diff base could be resolved (unless HEAD is literally the root main commit).
+  if (skippedUnmaterialized > 0 && !baseSha && !isRootAtMain) {
+    throw new Error('cannot verify ' + skippedUnmaterialized + ' unmaterialized promisor blob(s): no diff base (origin/main, main, or HEAD^1) could be resolved; pass --base <ref>');
+  }
+
+  // Stage B: fetch sizes ONLY for added/modified/type-changed non-exempt PR blobs missing locally, failing closed if unverified.
   const unverifiedChanged = [];
   if (unmaterializedChanged.length) {
     const changedOids = Array.from(new Set(unmaterializedChanged.map(i => i.oid)));
@@ -247,11 +288,14 @@ function listHeadBlobs(root, { base = '' } = {}) {
 
 function mergeWorkingTreeSizes(root, byPath) {
   for (const diffArgs of [
-    ['diff', '--cached', '--name-only', '-z', '--diff-filter=AM', 'HEAD'],
-    ['diff', '--name-only', '-z', '--diff-filter=AM', 'HEAD'],
+    ['diff', '--no-renames', '--cached', '--name-only', '-z', '--diff-filter=AMT', 'HEAD'],
+    ['diff', '--no-renames', '--name-only', '-z', '--diff-filter=AMT', 'HEAD'],
   ]) {
     const r = gitIn(root, diffArgs);
-    if (r.status !== 0) continue;
+    if (r.status !== 0) {
+      throw new Error('git ' + diffArgs.slice(0, 3).join(' ') + ' failed: ' +
+        String(r.stderr || r.error || '').trim().split(/\r?\n/)[0]);
+    }
     for (const rel of r.stdout.split('\0').filter(Boolean)) {
       const norm = normalizePath(rel);
       if (isExempt(norm)) continue;
