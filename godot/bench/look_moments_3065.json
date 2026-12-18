@@ -1,0 +1,223 @@
+{
+ "about": "Issue 3065: the trim + mask pilot. V16_37 (Sunward Vigil) and I15_11 (Glasswright Prism) at rest, under one hull hit and in a blast death, cameras 170 and 26. The head side draws the pilot side copies (voidsworn-relay pc-in-3065r1) swapped into its own checkout; the control side draws the installed ships on main. Same rows file and seeds on both sides.",
+ "cameras": [
+  170,
+  26
+ ],
+ "cell": [
+  960,
+  540
+ ],
+ "crop": {
+  "170": [
+   960,
+   540
+  ],
+  "26": [
+   1920,
+   1080
+  ]
+ },
+ "rows": [
+  {
+   "id": "t3065_V16_37_rest",
+   "group": "3065 trim pilot",
+   "label": "V16_37 Sunward Vigil at rest",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "do": "idle",
+   "focus": "target",
+   "strict": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "t3065_V16_37_hit",
+   "group": "3065 trim pilot",
+   "label": "V16_37 Sunward Vigil, one shard shot on the hull, -0.05 / +0.35 / +1.2 s",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "shard",
+   "on": "hull",
+   "shield_left": 0,
+   "shots": 1,
+   "focus": "target",
+   "strict": true,
+   "windows": [
+    [
+     "impact",
+     -0.05,
+     1
+    ],
+    [
+     "impact",
+     0.35,
+     1
+    ],
+    [
+     "impact",
+     1.2,
+     1
+    ]
+   ],
+   "key": 1
+  },
+  {
+   "id": "t3065_V16_37_death",
+   "group": "3065 trim pilot",
+   "label": "V16_37 Sunward Vigil death by blast, +0.6 / +1.2 / +2.0 s",
+   "att": [
+    "ithar",
+    "Cruiser"
+   ],
+   "tgt": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "expect_code": "V16_37",
+   "do": "death",
+   "cause": "blast",
+   "strict": true,
+   "windows": [
+    [
+     "event",
+     0.6,
+     1
+    ],
+    [
+     "event",
+     1.2,
+     1
+    ],
+    [
+     "event",
+     2.0,
+     1
+    ]
+   ],
+   "key": 1
+  },
+  {
+   "id": "t3065_I15_11_rest",
+   "group": "3065 trim pilot",
+   "label": "I15_11 Glasswright Prism at rest",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "do": "idle",
+   "focus": "target",
+   "strict": true,
+   "windows": [
+    [
+     "event",
+     0.0,
+     1
+    ]
+   ],
+   "key": 0
+  },
+  {
+   "id": "t3065_I15_11_hit",
+   "group": "3065 trim pilot",
+   "label": "I15_11 Glasswright Prism, one hbattery shot on the hull, -0.05 / +0.35 / +1.2 s",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "do": "volley",
+   "kind": "battery",
+   "weapon": "hbattery",
+   "on": "hull",
+   "shield_left": 0,
+   "shots": 1,
+   "focus": "target",
+   "strict": true,
+   "windows": [
+    [
+     "impact",
+     -0.05,
+     1
+    ],
+    [
+     "impact",
+     0.35,
+     1
+    ],
+    [
+     "impact",
+     1.2,
+     1
+    ]
+   ],
+   "key": 1
+  },
+  {
+   "id": "t3065_I15_11_death",
+   "group": "3065 trim pilot",
+   "label": "I15_11 Glasswright Prism death by blast, +0.6 / +1.2 / +2.0 s",
+   "att": [
+    "voidsworn",
+    "Cruiser"
+   ],
+   "tgt": [
+    "ithar",
+    "Cruiser"
+   ],
+   "expect_code": "I15_11",
+   "do": "death",
+   "cause": "blast",
+   "strict": true,
+   "windows": [
+    [
+     "event",
+     0.6,
+     1
+    ],
+    [
+     "event",
+     1.2,
+     1
+    ],
+    [
+     "event",
+     2.0,
+     1
+    ]
+   ],
+   "key": 1
+  }
+ ]
+}

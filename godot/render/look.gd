@@ -1042,6 +1042,7 @@ static func _is_sunward_open_bay_interior(m: BaseMaterial3D, faction: String) ->
 
 
 static func hull(mat: Material, faction: String, copy := false) -> Material:
+	if mat != null and mat.has_meta("extras") and load("res://render/trim_mask_material.gd").usable(mat): return load("res://render/trim_mask_material.gd").material(mat, faction, read_of(faction))   # issue 3065: the trim + mask pilot surfaces (only V16_37 and I15_11 pilot exports carry the mark)
 	var m := mat as BaseMaterial3D
 	if m == null:
 		return mat
