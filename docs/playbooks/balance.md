@@ -55,15 +55,14 @@ to check the defaults, old saves and map previews.
   132-campaign and 720-trial A/B: Sector 1 losses rose from 15 to 37 and boss timeouts from 1 to 8. The numbers in the
   bullets above soften that stat stack; the progression, rewards and objective fixes are unchanged.
 
-The eight admiral changes in issue 4049 also apply to Mastery I, which replaces the base doctrine. Red Wake
-gains a turn instead of speed and deals 10% more damage on rear hits. Mending Throng regrows 2% carapace and
-deals 10% more damage to wounded prey below half carapace. Nine-Weld keeps his speed with a 5% damage bonus. Vorn adds damage
+The eight admiral changes in issue 4049 also apply to Mastery I, which replaces the base doctrine. Issue 4076 later
+reworked Red Wake and Mending Throng at both levels (see "Chorus and Eclipse pass" below).
+Nine-Weld keeps his speed with a 5% damage bonus. Vorn adds damage
 and shields. Maren gains protection in formation and deals extra weapon damage even after moving. Mott adds
 wing and weapon damage. Brin gains stronger shields, recharge and weapon damage. Seveth gains hull, a stronger
 brace and 24 counterfire damage.
 
-Issue 3765 updated the base bonuses to +5% damage on rear hits for Red Wake, 1% carapace regrowth per round and
-+8% damage to wounded prey for Mending Throng, +8% damage for Nine-Weld (`grax`), 28 counterfire damage, +15% hull
+Issue 3765 updated the base bonuses to +8% damage for Nine-Weld (`grax`), 28 counterfire damage, +15% hull
 and +10% ship weapon damage for Seveth (`khepra`), and +25% wing damage and +10% shields for Reyes.
 
 Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell for both arms. Give each arm a distinct
@@ -71,6 +70,50 @@ Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell fo
 `node godot/rules/sim/compare_trials.js <control-log> <treatment-log>` to check both trial counts and matching keys
 before printing paired deltas. Report the ability id, the seeds where it fired, and the counts from those `TRIAL`
 rows with the result. Use firing evidence from the arm that received the ability change.
+
+## Chorus and Eclipse pass (issue 4076, Dec 18 2026)
+
+Issue 4076 cuts the Chorus economy, lifts the Eclipse economy and early Veteran survival, and reworks two Chorus
+admirals. Both tables carry every number below. `HULLS.cost` already includes the shop multiplier (`SHOP_DISCOUNT`),
+rounded to the nearest 5, so change each variant with its base hull. Keep `val` and the `FAC_PRICE` class ladder, so
+prizes, scrap, ransom, strip value, Cinder Line prices and core cost stay the same for every faction.
+
+| Change | Before | After | Why |
+|---|---|---|---|
+| Chorus shop multiplier | 0.98: hulls 45, 120, 185, 365 | 1.40: hulls 65, 170, 265, 520 | Chorus bought about 19 hulls and 7 Mk upgrades a run |
+| Chorus kill biomass (`BIO_KILL`) | 8 a kill, cap 50 | 8 a kill, cap 40 | five kills pay in full; a sweep no longer buys a whole drone |
+| Red Wake (`razormaw`) | +1 turn, +5% rear hits; Mastery I +1 turn, +7% | +16% rear hits; Mastery I +20% | the blanket turn multiplied across every cheap drone |
+| Mending Throng (`mending`) | 1% regrowth, +8% to wounded prey; Mastery I 2%, +10% | +1 flat regrowth, +8%; Mastery I +1, +10% | 1% rounds to 0 on a 46 HP Mk I bud-drone |
+| Eclipse shop multiplier | 1.10: hulls 120, 250, 455, 695 | 0.80: hulls 90, 180, 330, 505 | unshielded hulls cost the most per command point |
+| Eclipse core restore (`LATE_SHOP.core`) | 20% of value | 15% of value | cheaper recovery after early losses, before market modifiers |
+| Ostrel (`anuket`) start | 2 Flares, 2 Motes (6 CP) | 2 Flares, 3 Motes (7 CP) | a fifth hull for flanking, three command points still free |
+| Seveth (`khepra`) start | 2 Flares, 2 Motes (6 CP) | 3 Flares, 1 Mote (7 CP) | more hull to brace, three command points still free |
+
+Red Wake's command, Thermal rush, still grants +1 turn for its round. The flat `hullRegen` key is the one the spore
+relic already uses, inside its effect cap of 30. Persona sims (`PERSONA=turtle` or `capital`) count `hullRegen` as a
+defensive pick, like `hullRegenPct` (`godot/rules/sim/sim_personas.gd`).
+
+Measured with `balance_sim run 11`, `PERSONA=tactician`, `PAIRSEED=0` (seeds 1 to 11), one cell for each `PFACTION`
+and each `AI` difficulty, fresh profiles, against main `77a6ae859`. Each row is 20 full campaigns, 10 on Standard and
+10 on Veteran. Concessions count as non-wins. The sim is deterministic: the same seed on the same tables gives the
+same record.
+
+| Fleet, seeds | Wins | Standard | Veteran | Hulls bought | Mk bought | Run timeouts |
+|---|---|---|---|---|---|---|
+| Chorus 2 to 11, before | 14 (70%) | 8 | 6 | 18.8 | 7.0 | 0 |
+| Chorus 2 to 11, after | 9 (45%) | 5 | 4 | 10.0 | 3.0 | 0 |
+| Eclipse 2 to 11, before | 7 (35%) | 6 | 1 | 6.7 | 0.4 | 0 |
+| Eclipse 2 to 11, after | 10 (50%) | 6 | 4 | 7.0 | 2.4 | 0 |
+| Chorus 1 to 10, before | 13 (65%) | 8 | 5 | 18.8 | 7.4 | 0 |
+| Chorus 1 to 10, after | 9 (45%) | 5 | 4 | 9.8 | 3.1 | 0 |
+| Eclipse 1 to 10, before | 7 (35%) | 6 | 1 | 6.6 | 0.5 | 1 |
+| Eclipse 1 to 10, after | 9 (45%) | 6 | 3 | 7.0 | 2.3 | 0 |
+
+Eclipse still ended four Veteran runs in Sector 1 on seeds 2 to 11 (one defeat, three concessions), so its early
+Veteran game is the next lever if it needs one. In `run` mode the seed picks the admiral
+(`admirals[posmod(seed - 1, n)]`), so a per-admiral rate mixes the doctrine with that seed's map. A doctrine question
+needs a forced-admiral run on the same seeds. The issue's all-faction check (120 campaigns, six fleets) is a separate,
+larger run.
 
 ## Hit chance (R560)
 
@@ -150,7 +193,7 @@ The combined tables reproduced all 24 campaigns on seeds 1 and 2 across both dif
 
 The widest faction gap from its own difficulty mean is 2.99 percentage points on each level, calculated from the win
 counts. The tuned shipyard multipliers are 0.70 for Crusade, 0.84 for Hegemony, 1.48 for Hullbreakers, 0.98 for Chorus,
-1.20 for Glasswrights, and 1.10 for Eclipse.
+1.20 for Glasswrights, and 1.10 for Eclipse. Issue 4076 later set Chorus to 1.40 and Eclipse to 0.80.
 
 To split a 240-seed measurement into batches, run the command below for each faction and difficulty with `PAIRSEED`
 offsets 0, 20, 40 through 220. Together the batches cover seeds 1 through 240 and 2,880 full campaigns.

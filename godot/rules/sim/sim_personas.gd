@@ -107,7 +107,7 @@ func build_bonus(fx) -> float:
 			if ["lancePct", "range", "ev", "turns", "aim", "speed"].any(func(k): return fx.has(k)):
 				return 25
 		"turtle", "capital":
-			if ["hpPct", "shPct", "armor", "regenPct", "hullRegenPct", "relayCover"].any(func(k): return fx.has(k)):
+			if ["hpPct", "shPct", "armor", "regenPct", "hullRegen", "hullRegenPct", "relayCover"].any(func(k): return fx.has(k)):
 				return 20
 		"swarm":
 			if ["wingPct", "hangar", "wingHp", "wingDmg", "hive"].any(func(k): return fx.has(k)):
