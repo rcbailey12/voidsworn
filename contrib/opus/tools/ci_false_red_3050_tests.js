@@ -76,25 +76,38 @@ function notes() {
   console.log('PASS notes: the "Carries #N on purpose" line and runner base parsing');
 }
 
-// A blobless clone with the real history, the same layout CI gives the planner: a candidate and a trusted main.
+// Keep the real commits and both planner roots. Only the two sides' shared edits
+// and the checks.yml mutation need file contents. No historical checkout is needed.
 function replayClone() {
   const origin = process.env.CI_3050_ORIGIN || execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim();
   const cwd = path.join(tmp, 'replay');
   const git = (...args) => execFileSync('git', ['-c', 'user.name=CI Fixture', '-c', 'user.email=ci@example.invalid',
     '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120000 }).trim();
-  // A network hiccup must not turn into the false red this issue removes: try the fetch three times.
+  const pins = [PIN_2975, HEAD_2975, OLD_CUT, PIN_NOW];
+  const fetch = (...args) => git('-c', 'fetch.negotiationAlgorithm=noop', 'fetch', '-q', '--no-tags',
+    '--filter=blob:none', '--no-write-fetch-head', '--recurse-submodules=no', ...args);
+  fs.mkdirSync(cwd);
+  git('init', '-q');
+  git('remote', 'add', 'origin', origin);
+  git('config', 'remote.origin.promisor', 'true');
+  git('config', 'remote.origin.partialclonefilter', 'blob:none');
+  // The longest audit range is 31 commits. Fetch its trees once, then batch the exact merge inputs.
   for (let attempt = 1; ; attempt++) {
     try {
-      fs.rmSync(cwd, { recursive: true, force: true });
-      execFileSync('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', '--depth=1', origin, cwd], { timeout: 120000 });
-      git('fetch', '-q', '--no-tags', '--filter=blob:none', '--unshallow', 'origin', PIN_2975, HEAD_2975, OLD_CUT, PIN_NOW);
+      fetch('--depth=40', 'origin', ...pins);
+      const blobs = new Set(pins.flatMap(sha => git('ls-tree', '--format=%(objectname)', sha, '--',
+        'docs/playbooks/ships.md', 'tools/blender/kits/eclipse/stack.py', '.github/workflows/checks.yml').split(/\r?\n/)));
+      fetch('origin', ...blobs);
       break;
     } catch (error) {
       if (attempt === 3) throw error;
       console.log('fetch attempt ' + attempt + ' failed, retrying: ' + String(error.message).split('\n')[0]);
     }
   }
-  git('sparse-checkout', 'set', 'tools/ci');
+  assert.equal(git('merge-base', PIN_2975, HEAD_2975), OLD_CUT);
+  // checkPlan fetches the trusted pin for each case. Serve those exact pins locally.
+  git('remote', 'set-url', 'origin', '.');
+  git('config', 'uploadpack.allowFilter', 'true');
   return { cwd, git };
 }
 
@@ -105,7 +118,7 @@ async function replays() {
     if (fs.existsSync(trusted)) git('worktree', 'remove', '--force', trusted);
     git('worktree', 'add', '-q', '--no-checkout', '--detach', trusted, sha);
   };
-  const candidate = sha => git('checkout', '-q', '--detach', sha);
+  const candidate = sha => git('update-ref', '--no-deref', 'HEAD', sha);
   const prAt = (branch, sha, body = '') => ({ number: 1, state: 'open', body, base: { repo: { full_name: repo }, ref: 'main' },
     head: { repo: { full_name: repo }, ref: branch, sha } });
   const env = (branch, sha, event = 'push') => ({ GITHUB_REF: 'refs/heads/' + branch, GITHUB_REF_NAME: branch, GITHUB_SHA: sha,
@@ -151,12 +164,14 @@ async function replays() {
     candidate(fresh);
     assert.equal((await plan(fresh)).outputs.pr_head_sha, fresh, 'a branch from current main passes');
     const index = path.join(tmp, 'edit.index');
-    const gitIndex = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_INDEX_FILE: index } }).trim();
+    const gitIndex = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8',
+      env: { ...process.env, GIT_INDEX_FILE: index, GIT_NO_LAZY_FETCH: '1' } }).trim();
     gitIndex('read-tree', OLD_CUT);
     const edited = git('show', OLD_CUT + ':.github/workflows/checks.yml') + '\n# a branch that edits its own checks.yml\n';
     const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, input: edited, encoding: 'utf8' }).trim();
     gitIndex('update-index', '--cacheinfo', '100644,' + blob + ',.github/workflows/checks.yml');
-    const ownEdit = commitOn(OLD_CUT, gitIndex('write-tree'));
+    // All unchanged entries came from OLD_CUT. Normal write-tree would fetch the entire historical tree to verify them.
+    const ownEdit = commitOn(OLD_CUT, gitIndex('write-tree', '--missing-ok'));
     candidate(ownEdit);
     assert.equal((await plan(ownEdit)).outputs.pr_head_sha, ownEdit, 'a branch that edits checks.yml itself passes');
     console.log('PASS take main first: a branch from current main and a branch that edits checks.yml itself both pass');

@@ -81,6 +81,13 @@ function handoffSection0(text) {
 }
 
 const skipped = inputs.skipped(ROOT);
+// Index metadata already gives us the omitted files and their parent directories.
+// Keep the Board's explicit commit lookup when it is checking a particular tip.
+const omitted = new Set();
+for (const file of skipped) {
+  for (let p = file; p !== '.' && !omitted.has(p); p = path.posix.dirname(p)) omitted.add(p);
+}
+const exists = process.env.VS_BOARD_TIP ? inputs.exists : file => fs.existsSync(file) || omitted.has(rel(file));
 const ROOT_NAMES = new Set([...fs.readdirSync(ROOT), ...skipped.map(file => file.split('/')[0])]);
 const paths = new Set();
 
@@ -107,7 +114,7 @@ for (const entry of ENTRY_FILES) {
       const first = token.split('/')[0];
       // Only root-relative repo paths. A relative path like render/ship_view.gd
       // (relative to godot/) is resolved below, not skipped when it exists.
-      if (!ROOT_NAMES.has(first) && !inputs.exists(path.join(ROOT, 'godot', token))) continue;
+      if (!ROOT_NAMES.has(first) && !exists(path.join(ROOT, 'godot', token))) continue;
       paths.add(token);
     }
   }
@@ -117,9 +124,9 @@ let checkedPaths = 0;
 for (const token of [...paths].sort()) {
   const clean = token.replace(/\/$/, '');
   if (GENERATED.has(clean) || NOT_YET_WRITTEN.has(clean)) continue;
-  if (inputs.exists(path.join(ROOT, token))) { checkedPaths++; continue; }
+  if (exists(path.join(ROOT, token))) { checkedPaths++; continue; }
   // A path written relative to the Godot product folder, as the skills often do.
-  if (!token.startsWith('godot/') && inputs.exists(path.join(ROOT, 'godot', token))) { checkedPaths++; continue; }
+  if (!token.startsWith('godot/') && exists(path.join(ROOT, 'godot', token))) { checkedPaths++; continue; }
   fail('a path named in an entry document does not exist: ' + token);
 }
 // Guard against a regex that stops matching and passes silently.
@@ -189,7 +196,7 @@ const COUNT_PATTERNS = [
 const skippedReadmes = skipped.filter(file => /^readme\.md$/i.test(path.basename(file))).map(file => path.join(ROOT, file));
 const readmes = [...new Set([...walkReadmes(ROOT, []), ...skippedReadmes])].filter(f => !datedSnapshot(rel(f)));
 if (readmes.length === 0) fail('the README scan found no files; check datedSnapshot and walkReadmes');
-const readmeTexts = inputs.readMany(readmes, skipped);
+const readmeTexts = require('./sparse_inputs_4091_tests').readInputs(ROOT, inputs, readmes, skipped);
 
 for (const full of readmes) {
   const name = rel(full);
@@ -375,7 +382,7 @@ function runStartupUnitySelfTest() {
 }
 
 const unityFixtureCount = runStartupUnitySelfTest();
-for (const err of checkStartupUnity(ROOT, inputs.exists)) fail(err);
+for (const err of checkStartupUnity(ROOT, exists)) fail(err);
 
 // ---------- verdict ----------
 

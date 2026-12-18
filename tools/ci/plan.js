@@ -100,7 +100,10 @@ function makePlan({ paths = [], branchPaths = paths, main = false, pin = '', prH
     // An unreadable branch diff (branchPaths null) is unknown, not 'nothing changed': a stale record must fail (Artoo, PR 2993).
     require_fresh_a16: a16 && !main && (branchPaths === null || a16HashedInputChanged(branchPaths)),
     run_campaign_reads: game && !rules,
-    game_mode: game ? selection.gameMode : 'none',
+    // The workflow passes GAME_MODE and the current matrix number to each isolated runner.
+    // Carry its peers too, so every runner partitions the same union from the prepared tree.
+    game_mode: !game ? 'none' : selection.gameMode === 'area' && selection.gameShards.length > 1
+      ? 'area:' + selection.gameShards.join(',') : selection.gameMode,
     game_shards: JSON.stringify(game ? selection.gameShards : []),
     game_core_shard: game ? selection.gameCoreShard : 0,
     game_shard_count: GAME_SHARD_COUNT,
@@ -253,14 +256,48 @@ function verify(results, env, pin) {
   return ['Pinned main ' + plan.main_sha, ...lines, 'PASS'];
 }
 
+function balanceAreas(groups, seconds) {
+  // checksForShard rejects duplicate manifest names. Within this one tree each name
+  // identifies exactly one (script, setup, args) row. run_checks.sh reads that row unchanged.
+  const names = [...new Set(groups.flat())];
+  const cost = name => seconds.get(name) ?? 10;
+  const loads = groups.map(() => 0);
+  const batches = groups.map(() => []);
+  // Stable ties follow area and manifest order. Start the longest checks first.
+  for (const name of names.sort((a, b) => cost(b) - cost(a))) {
+    const i = loads.indexOf(Math.min(...loads));
+    batches[i].push(name);
+    loads[i] += cost(name);
+  }
+  // No name arguments would accidentally run the entire manifest.
+  if (batches.some(batch => !batch.length)) throw new Error('Empty Godot area shard.');
+  return batches;
+}
+
+function gameChecks(mode, shard, count, dir) {
+  if (mode === 'full') return [];
+  if (mode === 'area') return checksForShard(shard, dir);
+  if (!/^area:[1-9]\d*(?:,[1-9]\d*)+$/.test(mode)) throw new Error('Invalid Godot shard plan.');
+  const areas = mode.slice(5).split(',').map(Number);
+  if (!areas.includes(shard) || areas.some((n, i) => n > count || (i && n <= areas[i - 1]))) {
+    throw new Error('Invalid Godot area selection.');
+  }
+  const seconds = new Map();
+  for (const line of fs.readFileSync(path.join(dir, 'tools/ci/godot_check_times.txt'), 'utf8').split(/\r?\n/)) {
+    const row = /^(\S+) (\d+)$/.exec(line);
+    if (row) seconds.set(row[1], Number(row[2]));
+  }
+  return balanceAreas(areas.map(i => checksForShard(i, dir)), seconds)[areas.indexOf(shard)];
+}
+
 function runGame(env) {
   const { GAME_MODE: mode, GAME_SHARD: shard, GAME_SHARD_COUNT: count } = env;
-  if (!['full', 'area'].includes(mode) || !/^[1-9]\d*$/.test(shard) || !/^[1-9]\d*$/.test(count) || Number(shard) > Number(count)) {
+  if (!/^[1-9]\d*$/.test(shard) || !/^[1-9]\d*$/.test(count) || Number(shard) > Number(count)) {
     throw new Error('Invalid Godot shard plan.');
   }
-  const names = mode === 'area' ? checksForShard(Number(shard), path.resolve('godot')) : [];
+  const names = gameChecks(mode, Number(shard), Number(count), path.resolve('godot'));
   const child = spawnSync('sh', ['godot/tools/ci/run_checks.sh', ...names], {
-    env: { ...env, SHARD: mode === 'area' ? '1/1' : `${shard}/${count}` }, stdio: 'inherit',
+    env: { ...env, SHARD: mode === 'full' ? `${shard}/${count}` : '1/1' }, stdio: 'inherit',
   });
   if (child.error) throw child.error;
   return child.status ?? 1;
@@ -283,4 +320,4 @@ if (require.main === module) cli(process.argv.slice(2), process.env).catch(error
   process.exitCode = 1;
 });
 
-module.exports = { JOBS, BRANCH_WORKFLOWS, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };
+module.exports = { JOBS, BRANCH_WORKFLOWS, balanceAreas, gameChecks, checkPlan, carriedBases, makePlan, routes, stackedHolds, verify, workflowLag };

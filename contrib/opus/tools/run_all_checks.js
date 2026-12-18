@@ -271,7 +271,7 @@ function buildChecks(files = fs.readdirSync(__dirname), { noGodot = false } = {}
   add(OPUS + 'wired_check.js', ['--list', '8'], 'normal', 300, false, true); // #2180 (Duet W2): report row only, built-but-off features; without --strict it never fails a check
   add(OPUS + 'checkpack/checks.js', [], 'pack', 300, false, true);
   add('.claude/hooks/guard.test.cjs', [], 'normal', 300, false, true);
-  add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #1491 (audit GH-01): self-test row; the warnings print below the table and never fail
+  add('tools/ci/big_files.js', ['--self-test'], 'normal', 300, false, true); // #4085: the self-test enforces the tracked file size allowlist.
   add(OPUS + 'pc_ephemeral_lint.js', ['--self-test'], 'normal', 300, false, true); // #3399: self-test row; warning-only lint prints below the table and never fails
   add(OPUS + 'job_bat_lint.js', [], 'normal', 300, false, true); // #3513: pre-queue static and PS 5.1 lint over tracked PC job bats and sibling .ps1 helpers
   add(OPUS + 'vfx_bake_quality_lint.js', [], 'normal', 300, true, true); // #3563: anti-stub VFX atlas and manifest lint with SHA-256 burn-down allowlist
@@ -309,10 +309,8 @@ function selectionSkips(checks, list, planRows) {
   return skips;
 }
 
-// GitHub jobs 151045550619 and 151045550631 (main ca8c524a, Dec 13 2026, last green full suite), final tables in
-// seconds; refresh from a green main full run when a shard's rows drift (the PR #3689 table had relay_push_tests at
-// 193 s against 509 s measured, which put five heavy pwsh rows on one shard). Use one second for
-// new or previously skipped rows until they have a measured time.
+// Issue 4091: median recorded seconds from four green full-main runs, with green PR results for newer rows.
+// Use one second for new or previously skipped rows until they have a measured time.
 // Assign the longest remaining row to the lighter runner. Equal times keep table
 // order, equal loads favor shard 1, and waived rows stay in the log at zero cost.
 function standingShards(checks, skips, seconds = require('../../../tools/ci/standing_seconds.json')) {
@@ -584,13 +582,6 @@ async function main() {
   for (const r of report) console.log(`${r.check} | ${r.result} | ${r.seconds.toFixed(2)} | ${r.detail}`);
   const skipped = report.filter(r => r.result === 'SKIP').map(r => r.check);
   if (skipped.length) console.log('\nSKIP: ' + skipped.join(', '));
-  // Issue 1491 (audit GH-01): big files added outside godot/ and assets/ are a warning, never a failure.
-  if (report.some(r => r.check === 'big_files' && r.result === 'PASS')) {
-    const big = spawnSync(process.execPath, [path.join(ROOT, 'tools/ci/big_files.js')], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
-    const lines = ascii(big.stdout || '').split(/\r?\n/).filter(l => /^(WARN|SKIP) /.test(l));
-    console.log('\nbig files (warning only):' + (lines.length ? '' : ' none over 2 MB outside godot/ and assets/'));
-    for (const l of lines) console.log(l);
-  }
   // Issue 3396: media added or grown outside allowed roots warns without failing the run.
   const mediaRow = report.find(r => r.check === 'repo_media_warn' && r.result === 'PASS');
   if (mediaRow) {

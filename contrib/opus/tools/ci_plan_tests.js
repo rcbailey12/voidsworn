@@ -6,11 +6,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
-const { JOBS, checkPlan, makePlan, verify } = require('../../../tools/ci/plan');
+const { JOBS, checkPlan, gameChecks, makePlan, verify } = require('../../../tools/ci/plan');
 const { isDoc } = require('../../../tools/ci/docs_only');
 const { buildChecks, standingShards, selectionSkips } = require('./run_all_checks');
 const { prepareTexts, runBlock } = require('./workflow_patch_fixture');
-const { BROWSER_ROWS, ROW_GROUPS } = require('../../../tools/ci/select_checks');
+const { BROWSER_ROWS, ROW_GROUPS, checksForShard } = require('../../../tools/ci/select_checks');
 
 const root = path.resolve(__dirname, '../../..');
 const planFile = path.join(root, 'tools/ci/plan.js');
@@ -161,8 +161,11 @@ function toolPlans() {
   }
   for (const file of ['HANDOFF.md', 'contrib/neon/reviews/look.md']) {
     const skipped = selectionSkips(checks, plan([file]).skip_rows);
-    const cost = checks.reduce((sum, c) => sum + (skipped.has(c.name) ? 0 : seconds[c.name] || 1), 0);
-    assert.ok(cost < 200, file + ' recorded standing seconds: ' + cost);
+    // The two jobs run in parallel. Count all rows, including the newly timed PC fixtures, on their actual runner.
+    const loads = standingShards(checks, skipped, seconds).map(shard =>
+      shard.reduce((sum, c) => sum + (skipped.has(c.name) ? 0 : seconds[c.name] || 1), 0));
+    assert.ok(Math.max(...loads) < 200, file + ' recorded standing seconds by runner: ' + loads);
+    assert.ok(Math.abs(loads[0] - loads[1]) <= 1, file + ' unbalanced runners: ' + loads);
     for (const row of checks.filter(c => c.gate)) assert.ok(!skipped.has(row.name), row.name);
   }
   const scars = plan(['godot/portraits/nemesis/scars/scars.json']).skip_rows.split(',');
@@ -661,6 +664,60 @@ cp.execFileSync = (command, ...args) => command === 'gh' ? ${JSON.stringify(JSON
   console.log('PASS real Git: main push docs skip, failed comparison fallback, pinned branch merge, late/stale PR, saved note, conflict and verdict');
 }
 
+function areaUnions() {
+  const dir = path.join(root, 'godot');
+  const list = name => fs.readFileSync(path.join(dir, 'tools/ci', name), 'utf8').split(/\r?\n/);
+  const calls = new Map();
+  for (const line of list('godot_checks.txt')) {
+    const [kind, script, setup, args] = line.split('|');
+    if (kind !== 'headless' || setup.startsWith('step:')) continue;
+    const name = path.posix.basename(script, '.gd');
+    assert(!calls.has(name), 'ambiguous invocation: ' + name);
+    calls.set(name, JSON.stringify([script, setup, args]));
+  }
+  const invocation = name => {
+    assert(calls.has(name), 'unknown check or separate workflow step: ' + name);
+    return calls.get(name);
+  };
+  const times = new Map(list('godot_check_times.txt').map(line => line.split(' ')));
+  const cost = name => Number(times.get(name) ?? 10);
+  const music = ['godot/music/CREDITS.md', 'godot/music/README.md', 'godot/music/music_player.gd',
+    'godot/music/stem_pairs.json', 'godot/music/test/music_check.gd', 'godot/music/tracks/title_hollow_sun_3525.ogg',
+    'godot/ui/test/front_end_test.gd'];
+  const map = ['godot/ui/campaign/map3d.gd'];
+  for (const [label, paths, areas, audited] of [
+    ['#4074', music, [2, 4], 18],
+    ['campaign map', map, [2, 3], 88],
+    ['four areas', [...music, ...map, 'godot/portraits/portrait.gd'], [2, 3, 4, 5], 0],
+  ]) {
+    const plan = makePlan({ paths, prHead: 'b'.repeat(40) }).outputs;
+    assert.deepEqual(JSON.parse(plan.game_shards), areas);
+    assert.equal(plan.game_core_shard, areas[0]);
+    assert.equal(plan.run_campaign_reads, !plan.run_parity);
+    const oldBatches = areas.map(i => checksForShard(i, dir).map(invocation));
+    const before = oldBatches.flat();
+    const batches = areas.map(i => gameChecks(plan.game_mode, i, plan.game_shard_count, dir));
+    const after = batches.flat().map(invocation);
+    assert.deepEqual(after.sort(), [...new Set(before)].sort(), label + ' exact invocation coverage');
+    // The audit measured 18 and 88. Later dependency coverage can add further overlaps.
+    if (areas.length === 2) {
+      const overlap = oldBatches[0].filter(call => oldBatches[1].includes(call));
+      assert.equal(before.length - after.length, overlap.length, label);
+      assert(overlap.length >= audited, label);
+    }
+    const loads = batches.map(batch => batch.reduce((sum, name) => sum + cost(name), 0));
+    assert(Math.max(...loads) - Math.min(...loads) <= Math.max(...batches.flat().map(cost)), label);
+    console.log('PASS ' + label + ': ' + before.length + ' calls -> ' + after.length + ' unique, ' +
+      (before.length - after.length) + ' duplicates removed, loads ' + loads.join('/'));
+  }
+  for (const mode of ['area:2,2', 'area:3,2', 'area:2,6', 'area:3,4', 'area:2,']) {
+    assert.throws(() => gameChecks(mode, 2, 5, dir), /Invalid Godot/);
+  }
+  const workflow = prepareTexts().get('checks.yml');
+  assert.match(workflow, /Bot battle from a real campaign start[^\n]*\n +if: .*matrix.shard == fromJSON\(needs.changes.outputs.game_core_shard\)/);
+  assert.match(workflow, /Campaign read checks [^\n]*\n +if: .*run_campaign_reads == 'true' && matrix.shard == fromJSON\(needs.changes.outputs.game_core_shard\)/);
+}
+
 function godotWiring() {
   const prefix = 'game/';
   for (const file of policyFiles) write('game-plan/' + file, fs.readFileSync(path.join(root, file)));
@@ -748,6 +805,7 @@ function godotWiring() {
 (async () => {
   try {
     samples();
+    areaUnions();
     toolPlans();
     standingCoverage();
     a16Inputs();
