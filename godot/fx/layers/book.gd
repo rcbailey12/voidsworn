@@ -82,18 +82,18 @@ const KNOWN_ACTIVE_KINDS := {
 
 # Canonical weapon looks each faction's fleet (and reinforcements) can fire (rules/data/tables.json + fx_weapons.look_of).
 const FACTION_LOOKS := {
-	"voidsworn": ["macro", "las", "flak", "lance", "torp"],
-	"corsair": ["auto", "junk", "scatter", "flak", "rockets"],
-	"hegemony": ["plasma_cannon", "plasma", "pflak", "ion", "torp"],
+	"sunward": ["macro", "las", "flak", "lance", "torp"],
+	"hullbreakers": ["auto", "junk", "scatter", "flak", "rockets"],
+	"meridian": ["plasma_cannon", "plasma", "pflak", "ion", "torp"],
 	"chorus": ["spine", "tendril", "spores", "sporeb", "torp"],
-	"ithar": ["prism", "needle", "mflak", "pulsar", "star"],
-	"deathless": ["gauss", "nlance", "doom", "gflak", "gsentry", "torp"],
+	"glasswrights": ["prism", "needle", "mflak", "pulsar", "star"],
+	"eclipse": ["gauss", "nlance", "doom", "gflak", "gsentry", "torp"],
 }
-const SHIELDED_FACTIONS := ["voidsworn", "corsair", "hegemony", "ithar"]
+const SHIELDED_FACTIONS := ["sunward", "hullbreakers", "meridian", "glasswrights"]
 
 
 static func _add_faction(factions: Dictionary, looks: Dictionary, raw: String) -> bool:
-	var fac := raw if FACTION_LOOKS.has(raw) else "voidsworn"
+	var fac := raw if FACTION_LOOKS.has(raw) else "sunward"
 	factions[fac] = true
 	for lk in FACTION_LOOKS[fac]:
 		looks[lk] = true
@@ -108,7 +108,7 @@ static func _add_loadout(factions: Dictionary, looks: Dictionary, loadout: Varia
 			continue
 		var wf := str(w[0])
 		if not wf.is_empty():
-			factions[wf if FACTION_LOOKS.has(wf) else "voidsworn"] = true
+			factions[wf if FACTION_LOOKS.has(wf) else "sunward"] = true
 		var lk: String = FXW.look_of(str(w[1]), str(w[2]), wf)
 		if not lk.is_empty():
 			looks[lk] = true
@@ -121,12 +121,12 @@ static func _wanted_kinds(factions: Dictionary, looks: Dictionary, has_shield: b
 		"lw_muzzle_ring": true,
 		"lw_impact_embers": true,
 	}
-	var has_voidsworn := factions.has("voidsworn")
-	var has_corsair := factions.has("corsair")
-	var has_hegemony := factions.has("hegemony")
+	var has_voidsworn := factions.has("sunward")
+	var has_corsair := factions.has("hullbreakers")
+	var has_hegemony := factions.has("meridian")
 	var has_chorus := factions.has("chorus")
-	var has_ithar := factions.has("ithar")
-	var has_deathless := factions.has("deathless")
+	var has_ithar := factions.has("glasswrights")
+	var has_deathless := factions.has("eclipse")
 	var has_metal := has_voidsworn or has_corsair or has_hegemony
 	var has_non_chorus := has_metal or has_ithar or has_deathless
 

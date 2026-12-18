@@ -78,7 +78,7 @@ func _dry_run() -> void:
 		get_tree().quit(1)
 		return
 	var config := {"seed": 4207, "sector": 3, "admiral": "vex", "fleet": FLEET.duplicate(),
-		"enemies": ENEMIES.duplicate(), "fac": "corsair", "obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle"}
+		"enemies": ENEMIES.duplicate(), "fac": "hullbreakers", "obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle"}
 	api.new_battle_scenario(config, 4207)
 	if map_case == "nebula": _nebula_terrain(api)
 	var patches := _patch_metadata(api)
@@ -118,7 +118,7 @@ func _geometry_check(api) -> Array:
 		for tier in ["max", "high", "low"]:
 			var world = load("res://world/world.gd").new()
 			world.quality = tier
-			world._fac = "corsair"
+			world._fac = "hullbreakers"
 			var gas := LIVING.new()
 			gas.W = world
 			gas.gas_route = candidate
@@ -291,7 +291,7 @@ func _scale_captures(center: Vector3, living) -> void:
 		seen[cls] = true
 		fleet.append(tpl)
 	api.new_battle_scenario({"seed": 4207, "sector": 3, "admiral": "vex", "fleet": fleet,
-		"enemies": ["c_raider"], "fac": "corsair", "obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle"}, 4207)
+		"enemies": ["c_raider"], "fac": "hullbreakers", "obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle"}, 4207)
 	for view in _views(): view.visible = false
 	var rows: Array = []
 	seen.clear()

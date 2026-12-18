@@ -6,7 +6,7 @@ const PG := preload("res://render/placeholder_guard.gd")
 const HullAge := preload("res://render/hull_age.gd")
 const HT := preload("res://render/hull_table.gd")
 const WING := preload("res://render/squadron_wing.gd")
-const CASES := [["voidsworn", "Sunward Crusade", "bomber", "Carrier"], ["hegemony", "Meridian Directorate", "fighter", "Battleship"], ["corsair", "Ashfall Hullbreakers", "bomber", "Carrier"], ["chorus", "The Chorus", "spore", "Carrier"], ["ithar", "The Glasswrights", "fighter", "Carrier"], ["deathless", "Eclipse", "", "Tomb-ark"]]
+const CASES := [["sunward", "Sunward Crusade", "bomber", "Carrier"], ["meridian", "Meridian Directorate", "fighter", "Battleship"], ["hullbreakers", "Ashfall Hullbreakers", "bomber", "Carrier"], ["chorus", "The Chorus", "spore", "Carrier"], ["glasswrights", "The Glasswrights", "fighter", "Carrier"], ["eclipse", "Eclipse", "", "Tomb-ark"]]
 var vp: SubViewport
 var world: Node3D
 var cam: Camera3D
@@ -146,7 +146,7 @@ func _capture(c: Array) -> void:
 	fx._later.clear()
 	fx.step(0.1)
 	var hull_tag := _hull_tag(carrier)
-	if fac == "deathless":
+	if fac == "eclipse":
 		detail.text = "No squadron craft: FACTIONS.sq = null; no Eclipse hull has a hangar | " + hull_tag
 		for zoom in ["close", "battle"]:
 			var target := Vector3(24, 0, 5)
@@ -176,7 +176,7 @@ func _capture(c: Array) -> void:
 	cam.look_at_from_position(Vector3(5, 0, 0) + Vector3(0.0, 0.557, 0.831) * 100.0, Vector3(5, 0, 0))
 	await _still(fac + "_c100")
 	# Both adaptive roles get a close capture for the factions that can use them.
-	if fac in ["voidsworn", "hegemony", "ithar", "corsair"]:
+	if fac in ["sunward", "meridian", "glasswrights", "hullbreakers"]:
 		var alt: String = "fighter" if c[2] == "bomber" else "bomber"
 		var extra = _view(fac, "Squadron", alt, wing.position)
 		wing.visible = false
@@ -238,7 +238,7 @@ func _timing() -> void:
 			fx.add_ship("t_%s_carrier" % fac, carrier, {"faction": fac, "cls": c[3], "meshes": carrier.meshes, "shielded": false})
 			nodes.append(carrier)
 			var roles: Array = [c[2]]
-			if fac in ["voidsworn", "hegemony", "ithar", "corsair"]:
+			if fac in ["sunward", "meridian", "glasswrights", "hullbreakers"]:
 				roles.append("fighter" if c[2] == "bomber" else "bomber")
 			else:
 				roles.append(c[2])

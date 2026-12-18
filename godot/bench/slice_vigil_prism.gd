@@ -220,7 +220,7 @@ func scenario(with_crowd: bool) -> Dictionary:
 	if with_crowd:
 		fleet.append_array(CROWD_PLAYER)
 		enemies.append_array(CROWD_ENEMY)
-	return {"seed": SLICE_SEED, "sector": 3, "admiral": "vex", "fleet": fleet, "enemies": enemies, "fac": "ithar",
+	return {"seed": SLICE_SEED, "sector": 3, "admiral": "vex", "fleet": fleet, "enemies": enemies, "fac": "glasswrights",
 		"obj": "rout", "shape": "deadstar", "map": "open", "dep": "line", "kind": "battle"}
 
 

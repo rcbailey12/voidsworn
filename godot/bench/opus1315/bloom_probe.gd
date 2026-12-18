@@ -45,8 +45,8 @@ func _run() -> void:
 		return
 	line = "BLOOM_PROBE scene %s sha256 %s built from glb stamp %s" % [scn, FileAccess.get_sha256(scn), stamp]
 	print(line); rep.store_line(line)
-	var L := _len_of("ithar", "Ark")
-	var sv := _spawn("I8_37", "ithar", "Ark", Vector3.ZERO)
+	var L := _len_of("glasswrights", "Ark")
+	var sv := _spawn("I8_37", "glasswrights", "Ark", Vector3.ZERO)
 	if PG.stop_if_any() or not sv.a4:
 		line = "BLOOM_PROBE FAILED: CD5 did not load as its authored scene (placeholder or fallback hull)"
 		print(line); rep.store_line(line); rep.close()

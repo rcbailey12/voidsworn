@@ -136,7 +136,7 @@ func _i_new_battle_scenario(sc, seed_override: int = -1) -> void:
 	R.AI_LEVEL = S.get("ai") if S.get("ai") != null else "veteran"
 	var boons := []
 	for x in S.get("boons", []): boons.append(x.duplicate())
-	var run := {"admiral": S.admiral, "fac": S.get("fac_player") if S.get("fac_player") != null else "voidsworn", "credits": 0, "cpCap": 40, "sector": int(S.sector), "relics": S.get("relics", []).duplicate(), "inventory": [], "fleet": [], "boons": boons, "patrons": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}, "fallen": []}
+	var run := {"admiral": S.admiral, "fac": S.get("fac_player") if S.get("fac_player") != null else "sunward", "credits": 0, "cpCap": 40, "sector": int(S.sector), "relics": S.get("relics", []).duplicate(), "inventory": [], "fleet": [], "boons": boons, "patrons": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}, "fallen": []}
 	if S.has("encounterCurve"): run["encounterCurve"] = S["encounterCurve"]
 	if R.jt(S.get("aspect")): run["aspect"] = S.aspect
 	if S.get("heat") != null: run["heat"] = S.heat.duplicate()
@@ -596,7 +596,7 @@ func command_info() -> Dictionary:
 	if R != null and R.B != null:
 		var cmd = R.commandFor("player")
 		if cmd != null:
-			var fac = R.RUN.get("fac", "voidsworn") if R.RUN != null else "voidsworn"
+			var fac = R.RUN.get("fac", "sunward") if R.RUN != null else "sunward"
 			var used_first: bool = R.jt(R.B.get("cmdUsed"))
 			var has_spare: bool = R.rfx("spare") > 0 and not R.jt(R.B.get("spareUsed"))
 			var reserve_ready: bool = R.spareReady()
@@ -908,7 +908,7 @@ func arrival_previews() -> Array:
 	if e is Dictionary and e.get("k") in ["reinf_enemy", "reinf_ally"] and not R.jt(e.get("done")):
 		var side := "enemy" if e["k"] == "reinf_enemy" else "player"
 		var run = R.RUN if R.RUN is Dictionary else {}
-		var fac = B.get("cfg", {}).get("fac") if side == "enemy" else (run["fac"] if R.jt(run.get("fac")) else "voidsworn")
+		var fac = B.get("cfg", {}).get("fac") if side == "enemy" else (run["fac"] if R.jt(run.get("fac")) else "sunward")
 		var tpl = R.cheapHull(fac)
 		var t: Dictionary = R.HULLS.get(tpl, {})
 		if not t.is_empty():

@@ -56,7 +56,7 @@ func _initialize() -> void:
 	for seed in range(1, runs + 1):
 		C.rng.rnd_seed(seed)
 		C.META = C.defaultMeta()
-		C.newRun("vex", "voidsworn")
+		C.newRun("vex", "sunward")
 		var today := {}
 		var vistas := {}
 		for sector in [1, 2, 3]:
@@ -111,10 +111,10 @@ func _initialize() -> void:
 	check(_sky_key(plain_s) == _sky_key(any_s) and float(plain_s["frame_scale"]) == 1.0 and float(plain_s["frame_az"]) == 0.0, "no stop, no change")
 	# a saved run reads ids back as floats: the stop, and so its framing, must not move
 	var a1 := FakeApi.new()
-	a1.R.B = {"cfg": {"kind": "battle", "fac": "hegemony", "node": 3}}
+	a1.R.B = {"cfg": {"kind": "battle", "fac": "meridian", "node": 3}}
 	var a2 := FakeApi.new()
-	a2.R.B = {"cfg": {"kind": "battle", "fac": "hegemony", "node": 3.0}}
-	check(MAIN.stop_of(a1, {"sector": 2, "map": {"fac": "hegemony"}}) == MAIN.stop_of(a2, {"sector": 2.0, "map": {"fac": "hegemony"}}), "stop survives save and load")
+	a2.R.B = {"cfg": {"kind": "battle", "fac": "meridian", "node": 3.0}}
+	check(MAIN.stop_of(a1, {"sector": 2, "map": {"fac": "meridian"}}) == MAIN.stop_of(a2, {"sector": 2.0, "map": {"fac": "meridian"}}), "stop survives save and load")
 	print("STOP_SKY campaigns %d | backdrop vistas per campaign: today %.1f, now %.1f | planet looks seen %d of %d | stops plain %d rival %d boss %d salvage %d" % [
 		runs, float(today_total) / runs, float(new_total) / runs, looks.size(), SKY.PLANETS.size() + SKY.PLANETS_ALT.size(),
 		moods["plain"], moods["rival"], moods["boss"], moods["salvage"]])

@@ -50,7 +50,7 @@ func _count(key: String) -> int:
 
 
 func _nova() -> void:
-	var source := _fixture("nova", "voidsworn", Vector3(-34.0, 0.0, 0.0))
+	var source := _fixture("nova", "sunward", Vector3(-34.0, 0.0, 0.0))
 	var target := Vector3(34.0, 2.0, 0.0)
 	var signatures: Array = []
 	_check(fx.nova_look.is_empty(), "neither bench option is selected by default")
@@ -90,7 +90,7 @@ func _nova() -> void:
 func _warp() -> void:
 	var old := Vector3(20.0, 0.0, 0.0)
 	var next := Vector3(35.0, 0.0, 10.0)
-	var view := _fixture("warp", "ithar", old)
+	var view := _fixture("warp", "glasswrights", old)
 	var hull := view.get_node("hull_pivot") as Node3D
 	var t: float = fx.now
 	var at := fx.rift_in("warp", 1.0, 0.10)
@@ -142,7 +142,7 @@ func _warp() -> void:
 		"normal movement after Blink still builds a trail and triggers the damaged nozzle cough")
 	next = view.position
 
-	var risen := _fixture("risen", "deathless", old)
+	var risen := _fixture("risen", "eclipse", old)
 	var rp := risen.get_node("hull_pivot") as Node3D
 	at = fx.rift_in("risen", 1.0, 0.0, true)
 	_check(not rp.visible, "Risen shares the arrival kit")
@@ -162,7 +162,7 @@ func _warp() -> void:
 	_step_to(gone + 0.001)
 	_check(not (hull.get_child(0) as MeshInstance3D).visible and fx.ship("warp") == null, "warp-out hides and retires the hull only when the wake is left behind")
 
-	var cancelled := _fixture("cancelled", "voidsworn", old)
+	var cancelled := _fixture("cancelled", "sunward", old)
 	at = fx.fold("cancelled", 1.0, func unexpected() -> void: transfers += 100)
 	fx.remove_ship("cancelled")
 	_step_to(at + 0.001)

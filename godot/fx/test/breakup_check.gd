@@ -59,7 +59,7 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 
-func _ship(fx, world: Node3D, id: String, joints: Array, machines := [], faction := "corsair") -> Variant:
+func _ship(fx, world: Node3D, id: String, joints: Array, machines := [], faction := "hullbreakers") -> Variant:
 	var holder := Node3D.new()
 	world.add_child(holder)
 	var mi := MeshInstance3D.new()
@@ -131,7 +131,7 @@ func _opening_blast(quality: String, cold := false) -> void:
 	var fx = _fx(world, quality)
 	fx.kill_slowmo = true
 	fx.defer_initial_cuts = cold
-	var s = _ship(fx, world, "blast", [-4.0, 4.0], [], "voidsworn")
+	var s = _ship(fx, world, "blast", [-4.0, 4.0], [], "sunward")
 	s.set_meta("breakup_force", "three")
 	fx.anchor_wreck("blast", Vector3.ZERO, 12.0)
 	var tag := quality + (" cold cut" if cold else " ready cut")
@@ -550,7 +550,7 @@ func _middle_glued() -> void:
 
 # Audit B1: a small hull and a Chorus hull with two authored joints still break once (their own pop and rupture)
 func _one_crack_hulls() -> void:
-	for spec in [["Frigate", "corsair"], ["Destroyer", "hegemony"], ["Cruiser", "chorus"]]:
+	for spec in [["Frigate", "hullbreakers"], ["Destroyer", "meridian"], ["Cruiser", "chorus"]]:
 		var world := Node3D.new()
 		root.add_child(world)
 		var fx = _fx(world, "low")

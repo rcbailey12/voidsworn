@@ -193,7 +193,7 @@ func _run() -> void:
 	c.rng.rnd_seed(4242)
 	var M = c.META
 	M["renown"] = 100; M["admirals"] = {"vex": true}; M["unlocked"] = {"chest1": true}
-	c.titleScreen(); c.act("newRunScreen"); c.act("pickFaction", "voidsworn")
+	c.titleScreen(); c.act("newRunScreen"); c.act("pickFaction", "sunward")
 	c.act("startRun"); c.act("pickAspect", c.W["aspOffer"][0]); c.act("closeModal")
 	await settle()
 	var yard_node := {"id": "r1y", "type": "shipyard", "col": 3, "row": 0}

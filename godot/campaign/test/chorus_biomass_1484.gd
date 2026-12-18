@@ -76,7 +76,7 @@ func _run() -> void:
 	for k in KINDS: check(g.has(k) and not g[k]["ok"], "Chorus with short biomass cannot buy the " + k)
 	check(float(R["credits"]) == 20.0 and float(R["bio"]) == 20.0, "a short Chorus purse is untouched")
 
-	R = _start("vex", "voidsworn", 0.0, 5000.0); g = _buy_all()
+	R = _start("vex", "sunward", 0.0, 5000.0); g = _buy_all()
 	for k in KINDS: check(g.has(k) and g[k]["ok"], "Crusade with credits buys the " + k)
 	check(float(R["credits"]) == 5000.0 - _sum(g), "Crusade credits pay the whole bill (" + str(R["credits"]) + ")")
 

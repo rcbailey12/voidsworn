@@ -28,7 +28,7 @@ func _ship_reset() -> void:
 	for n in world.get_children():
 		if n is Node3D and String(n.name).begins_with("ship_"):
 			n.queue_free()
-	A = _ship("A", _env("FIRE_FAC", "corsair"), _env("FIRE_CLS", "Cruiser"), Vector3(0, 0, 0), 0, false)
+	A = _ship("A", _env("FIRE_FAC", "hullbreakers"), _env("FIRE_CLS", "Cruiser"), Vector3(0, 0, 0), 0, false)
 	# which world side is the attacker's port: ask the ship itself (a port weapon hard point), so the target is never
 	# placed on a guess
 	var slot := int(_env("FIRE_SLOT", "0"))
@@ -37,7 +37,7 @@ func _ship_reset() -> void:
 	for h in hps:
 		z += ((h as Node3D).global_position - A.global_position).z
 	side = 1.0 if z >= 0.0 else -1.0
-	T = _ship("T", _env("FIRE_TFAC", "hegemony"), _env("FIRE_TCLS", "Destroyer"), Vector3(2, 0, side * 30.0), 3, false)
+	T = _ship("T", _env("FIRE_TFAC", "meridian"), _env("FIRE_TCLS", "Destroyer"), Vector3(2, 0, side * 30.0), 3, false)
 	_report(slot, hps)
 
 

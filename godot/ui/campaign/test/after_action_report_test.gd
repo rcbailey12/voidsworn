@@ -87,12 +87,12 @@ func _battle(faction: String, admiral: String) -> API:
 	c.battle_setup = func(run: Dictionary, cfg: Dictionary) -> Dictionary:
 		api.new_battle(run, cfg)
 		return api.R.B
-	if faction == "deathless":
+	if faction == "eclipse":
 		c.RUN["fleet"].append(c.newShip("d_scythe"))
 	var stop: Dictionary = c.RUN["map"]["cols"][0][0]
 	stop["rw"] = {"k": "repair"}
 	c.battleScreen({"node": stop["id"], "seed": 2082, "kind": "battle", "obj": "rout", "col": 1, "map": "belt",
-		"shape": "open", "arena": "strip", "fac": "hegemony",
+		"shape": "open", "arena": "strip", "fac": "meridian",
 		"enemies": [{"tpl": "h_picket"}, {"tpl": "h_interdictor"}, {"tpl": "h_vanguard"}]})
 	# Do not leave a closure retaining the rules after settlement.
 	c.battle_setup = Callable()
@@ -159,7 +159,7 @@ func _verify_killmail(card: Node, record: Dictionary) -> void:
 
 
 func _victory() -> void:
-	var api := _battle("voidsworn", "vex")
+	var api := _battle("sunward", "vex")
 	var players: Array = api.R.caps("player")
 	var enemies: Array = api.R.caps("enemy")
 	if players.size() < 2 or enemies.size() != 3:
@@ -297,7 +297,7 @@ func _victory() -> void:
 
 
 func _eclipse() -> void:
-	var api := _battle("deathless", "nekhet")
+	var api := _battle("eclipse", "nekhet")
 	var victim: Dictionary = api.R.caps("player").back()
 	var enemies: Array = api.R.caps("enemy")
 	check(api.R.legionCan(victim), "Eclipse test uses a reassembly-capable hull")
@@ -323,7 +323,7 @@ func _eclipse() -> void:
 
 
 func _defeat() -> void:
-	var api := _battle("voidsworn", "vex")
+	var api := _battle("sunward", "vex")
 	for ship in api.R.caps("player"):
 		ship["hp"] = 1.0
 		api.R.B["well"] = {"q": ship["q"], "r": ship["r"]}

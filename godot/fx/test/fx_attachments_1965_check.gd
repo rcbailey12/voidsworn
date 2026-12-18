@@ -54,7 +54,7 @@ func _check_attachments(fx: FX, world: Node3D) -> void:
 	var door := _box(pivot, "door_1", Vector3.ONE, Vector3(0, 0, -3))
 	var moving := [turret, lobe, door]
 	var originals := moving.map(func(part: MeshInstance3D) -> Material: return part.material_override)
-	fx.add_ship("attachments", view, {"faction": "voidsworn", "meshes": moving + [skin]})
+	fx.add_ship("attachments", view, {"faction": "sunward", "meshes": moving + [skin]})
 	var ship := fx.ship("attachments")
 	ship.ensure_damage_surfaces(fx)
 	_check(skin.get_surface_override_material(0) is ShaderMaterial, "static plating gets the early damage material")
@@ -86,7 +86,7 @@ func _check_attachments(fx: FX, world: Node3D) -> void:
 func _check_late_debris(fx: FX, world: Node3D) -> void:
 	var view := _pivot(world, "death_fixture")
 	_box(view, "plating", Vector3(20, 4, 6), Vector3.ZERO)
-	fx.add_ship("eclipse", view, {"faction": "deathless", "cls": "Cruiser", "size": 1.0})
+	fx.add_ship("eclipse", view, {"faction": "eclipse", "cls": "Cruiser", "size": 1.0})
 	var ship := fx.ship("eclipse")
 	var rgb: Array = ship.fac["death"]["rim"]
 	var expected := Color(rgb[0], rgb[1], rgb[2])

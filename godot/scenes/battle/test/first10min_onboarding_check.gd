@@ -113,7 +113,7 @@ func _battle(fac: String) -> Quiet:
 	b.tips_off = false
 	b.V = {"round": 2, "obj": {"type": "rout"}, "units": [
 		{"id": "p1", "side": "player", "fac": fac, "dead": false, "squadron": false, "activated": false, "active": false},
-		{"id": "e1", "side": "enemy", "fac": "hegemony", "dead": false, "active": false}]}
+		{"id": "e1", "side": "enemy", "fac": "meridian", "dead": false, "active": false}]}
 	b.VU = {"p1": b.V.units[0], "e1": b.V.units[1]}
 	b.sel = "p1"
 	b.tip_handed = true
@@ -134,7 +134,7 @@ func _check_tips() -> void:
 		check(not body.contains(String.chr(0x2014)) and not body.contains(String.chr(0x2013)), "1: no dashes in '%s'" % body.left(40))
 		check(not body.contains("Glasswright"), "1: no card names a faction exception: '%s'" % body.left(40))
 	check(sentences(Battle.TIP_SELECT_NO_BRACE) <= 2, "1: the no-Brace move card is at most two sentences")
-	var sun := _battle("voidsworn")
+	var sun := _battle("sunward")
 	var select: Array = Battle.TIPS[0]
 	check(select[0] == "select", "1: Moving and facing is the first card")
 	var body: String = sun._tip_body(select)
@@ -144,18 +144,18 @@ func _check_tips() -> void:
 	sun._tutorial()
 	check(sun.hud.last == "select" and sun.hud.last_body == body, "1: the shown card carries the tailored text")
 	_free(sun)
-	var glass := _battle("ithar")
+	var glass := _battle("glasswrights")
 	var gbody: String = glass._tip_body(select)
 	check(gbody == Battle.TIP_SELECT_NO_BRACE and not gbody.contains("Brace"), "1: a Glasswright run never reads about Brace")
 	_free(glass)
-	var other := _battle("ithar")
+	var other := _battle("glasswrights")
 	check(other._tip_body(Battle.TIPS[1]) == Battle.TIPS[1][2], "1: other cards are not rewritten by faction")
 	_free(other)
 
 
 func _check_command() -> void:
 	# Battle 2, every earlier card done: Command is taught the first time it is ready.
-	var b := _battle("voidsworn")
+	var b := _battle("sunward")
 	b.tips = {"select": true, "target": true, "fired": true, "move": true, "threat": true, "close": true, "objective": true}
 	b.api.n = 2
 	b.api.command = true
@@ -165,7 +165,7 @@ func _check_command() -> void:
 	check(sentences(b.hud.last_body) <= 2 and not b.hud.last_body.contains("orange"), "2: the Command card is two plain sentences")
 	_free(b)
 	# Battle 2: the player gives Command before its card ever shows. Battle 3 must not teach it after the fact.
-	var b2 := _battle("voidsworn")
+	var b2 := _battle("sunward")
 	b2.tips = {"select": true, "target": true, "fired": true, "move": true, "threat": true, "close": true, "objective": true}
 	b2._tip_completed({"t": "command", "side": "enemy", "id": "x", "tier": 1, "unit": "e1"})
 	check(not b2.tips.has("resolve"), "2: an enemy Command does not retire the player's Command card")
@@ -173,7 +173,7 @@ func _check_command() -> void:
 	check(b2.tips.has("resolve"), "2: giving Command retires its card in the saved tips")
 	var saved: Dictionary = b2.tips.duplicate()
 	_free(b2)
-	var b3 := _battle("voidsworn")
+	var b3 := _battle("sunward")
 	b3.tips = saved
 	b3.api.n = 3
 	b3.api.command = true
@@ -183,7 +183,7 @@ func _check_command() -> void:
 	check(b3.hud.last != "resolve" and b3.tip_pending != "resolve", "2: a later battle never teaches a Command already used")
 	_free(b3)
 	# Giving Command while its card is on screen takes the card down too, and a spent Command never stays pending.
-	var b4 := _battle("voidsworn")
+	var b4 := _battle("sunward")
 	b4.tips = {"select": true, "target": true, "fired": true, "move": true, "threat": true, "close": true, "objective": true}
 	b4.api.n = 2
 	b4.api.command = true
@@ -193,7 +193,7 @@ func _check_command() -> void:
 	b4._tip_completed({"t": "command", "side": "player", "id": "x", "tier": 0, "unit": null})
 	check(b4.tip_current == "" and b4.hud.tipcard == null and b4.tips.has("resolve"), "2: giving Command dismisses its card on screen and retires it")
 	_free(b4)
-	var b5 := _battle("voidsworn")
+	var b5 := _battle("sunward")
 	b5.tips = {"select": true, "target": true, "fired": true, "move": true, "threat": true, "close": true, "objective": true}
 	b5.api.n = 2
 	b5.api.command = false
@@ -203,7 +203,7 @@ func _check_command() -> void:
 	check(b5.tip_pending != "resolve" and b5.hud.last != "resolve", "2: a Command no longer ready drops its waiting card")
 	_free(b5)
 	# The Command card names the real button when the admiral's Command has its own name.
-	var b6 := _battle("voidsworn")
+	var b6 := _battle("sunward")
 	b6.api = LabelAPI.new()
 	var rbody: String = b6._tip_body(Battle.TIPS[Battle.TIPS.size() - 1])
 	check(Battle.TIPS[Battle.TIPS.size() - 1][0] == "resolve" and rbody.contains("Fire for effect [C]") and sentences(rbody) <= 2 and not rbody.contains("stronger each round"),
@@ -217,7 +217,7 @@ func _check_command() -> void:
 
 
 func _check_rout() -> void:
-	var b := _battle("voidsworn")
+	var b := _battle("sunward")
 	b.V["obj"] = {"type": "hold", "hex": {"q": 0, "r": 0}, "score": 1, "escore": 0}
 	b.V["endCause"] = "rout"
 	var hold: String = b._end_cause_line()
@@ -256,7 +256,7 @@ func _voice(seed: int, run_key: String) -> VOICE:
 		{"id": "p1", "side": "player", "flagship": true, "hp": 10, "maxHp": 100, "name": "Ardent"},
 		{"id": "p2", "side": "player", "hp": 50, "maxHp": 50, "name": "Vigil"},
 		{"id": "e1", "side": "enemy", "hp": 0, "maxHp": 60, "name": "Foe"}]}
-	v.setup(view, {"admiral": "vex", "fac": "voidsworn", "seed": seed, "run_key": run_key})
+	v.setup(view, {"admiral": "vex", "fac": "sunward", "seed": seed, "run_key": run_key})
 	v.rounds_seen = 6
 	return v
 
@@ -265,7 +265,7 @@ func _check_voice() -> void:
 	check(VOICE.mourns("Good shooting, everyone. Stand down to watch condition, get welders moving, and check casualties."), "4: Vex's casualty line counts as mourning")
 	check(VOICE.mourns("Ugly win, half our bulkheads venting smoke. Patch the leaks and write down who didn't make it."), "4: the bloody outcome line counts as mourning")
 	check(not VOICE.mourns("Lane's clear. Cycle down the radiators and pull any intact parts off those wrecks."), "4: a plain win line is clean")
-	var bloody: Array = VOICE.new().S["outcome"]["voidsworn"]["win_bloody"]
+	var bloody: Array = VOICE.new().S["outcome"]["sunward"]["win_bloody"]
 	var bad := 0
 	var said_clean := 0
 	for seed in 120:
@@ -293,7 +293,7 @@ func _check_voice() -> void:
 	# nor the #3878 casualty wording. (mourns() is the admiral-pool filter; win_clean lines such as Kassar's "zero
 	# casualties" rightly celebrate no losses, so this sweep checks the pools and phrases, not that filter.)
 	var sit: Dictionary = VOICE.new().S
-	var facs := {"voidsworn": "vex", "hegemony": "kassar", "corsair": "grax", "chorus": "matriarch", "ithar": "aelith", "deathless": "khepra"}
+	var facs := {"sunward": "vex", "meridian": "kassar", "hullbreakers": "grax", "chorus": "matriarch", "glasswrights": "aelith", "eclipse": "khepra"}
 	var bad_fac: Array = []
 	var last_stand_all := {}
 	for fac in facs:
@@ -321,7 +321,7 @@ func _check_voice() -> void:
 	ve.setup({"units": [
 		{"id": "p1", "side": "player", "flagship": true, "hp": 80, "maxHp": 100, "name": "Cold Watch"},
 		{"id": "p2", "side": "player", "hp": 50, "maxHp": 50, "name": "Vigil"}]},
-		{"admiral": "vex", "fac": "voidsworn", "seed": 7, "run_key": "break_zero"})
+		{"admiral": "vex", "fac": "sunward", "seed": 7, "run_key": "break_zero"})
 	ve.rounds_seen = 5
 	ve.on_event({"t": "fled", "unit": "p2", "why": "exit"})
 	ve.end_lost = 0

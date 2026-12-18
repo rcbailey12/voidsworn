@@ -18,7 +18,7 @@ class FakeShip extends RefCounted:
 	var id := "dead"
 	var root := Node3D.new()
 	var death_big := true
-	var faction := "hegemony"
+	var faction := "meridian"
 	var death_tier := "capital"
 	var flagship := false
 
@@ -130,8 +130,8 @@ func _run() -> void:
 	_ok(hi - lo <= 0.06, "death cue pitch variation stays small (spread %.3f)" % (hi - lo))
 
 	# (4) the lance and the torpedo charge briefly before the shot.
-	await _charge_check("lance_charge", "lance", func(): s.lance(false, "hegemony"))
-	await _charge_check("torp_charge", "torp", func(): s.torp("hegemony"))
+	await _charge_check("lance_charge", "lance", func(): s.lance(false, "meridian"))
+	await _charge_check("torp_charge", "torp", func(): s.torp("meridian"))
 
 	# (1) and (2): the real observer on a capital death.
 	var fx := FakeFX.new()
@@ -217,7 +217,7 @@ func _run() -> void:
 	quit(0 if fails.is_empty() else 1)
 
 func _hit_tier_audio() -> void:
-	for fac in ["hegemony", "chorus", "ithar", "deathless"]:
+	for fac in ["meridian", "chorus", "glasswrights", "eclipse"]:
 		s.stop_all()
 		s.last.clear()
 		heard.clear()
@@ -230,7 +230,7 @@ func _hit_tier_audio() -> void:
 		await create_timer(0.03).timeout
 		_ok(heard.has("hit_glance") and is_equal_approx(float(heard_gain.get("hit_glance", 0.0)), 0.5),
 			"%s starts the recorded glance at half gain" % fac)
-		_ok(not heard.has("hit_heavy") and heard.has("patter_hull") == (fac == "hegemony"),
+		_ok(not heard.has("hit_heavy") and heard.has("patter_hull") == (fac == "meridian"),
 			"%s glance has no heavy tail, with skip only on metal" % fac)
 
 	var fx := FX.new()
@@ -244,7 +244,7 @@ func _hit_tier_audio() -> void:
 	mesh.size = Vector3(12, 3, 4)
 	mi.mesh = mesh
 	body.add_child(mi)
-	fx.add_ship("T", body, {"faction": "voidsworn", "cls": "Cruiser", "meshes": [mi], "size": 1.0})
+	fx.add_ship("T", body, {"faction": "sunward", "cls": "Cruiser", "meshes": [mi], "size": 1.0})
 	fx.dstate["hit_logging"] = true
 	for hit in [{"hull": 0, "shield": 8}, {"hull": 0, "shield": 0, "armorFraction": 0.6},
 			{"hull": 9, "shield": 0, "armorFraction": 0.6}]:

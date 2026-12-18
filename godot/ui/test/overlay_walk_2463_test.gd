@@ -255,7 +255,7 @@ func _walk_career() -> void:
 func _walk_debrief() -> void:
 	_bind()
 	await frames()
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.endRun(false, true)
 	await frames(8)
 	check(str(C.page.get("kind", "")) == "end" and is_instance_valid(ui.debrief), "D: the run debrief is up")

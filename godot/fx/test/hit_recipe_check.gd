@@ -44,7 +44,7 @@ func _check(ok: bool, message: String) -> void:
 		print("  ok  ", message)
 
 
-func _ship(world: Node3D, fx, id: String, cls: String, size: float, at: Vector3, faction := "deathless", length := 12.0) -> void:
+func _ship(world: Node3D, fx, id: String, cls: String, size: float, at: Vector3, faction := "eclipse", length := 12.0) -> void:
 	var r := Node3D.new()
 	world.add_child(r)
 	r.position = at
@@ -74,7 +74,7 @@ func _midflight_calm_check() -> void:
 		var p := Vector3.ZERO
 		# Schedule at the same future times used by the volley helpers, then change the setting before either appears.
 		WEAP._staged_hit(fx, null, p, 0.30, true)
-		_ship(world, fx, "metal", "Cruiser", 1.0, Vector3.ZERO, "voidsworn")
+		_ship(world, fx, "metal", "Cruiser", 1.0, Vector3.ZERO, "sunward")
 		WEAP._staged_hit(fx, fx.ship("metal"), p + Vector3.RIGHT * 35.0, 0.30, false)
 		WEAP._burst(fx, p + Vector3.LEFT * 75.0, Vector3.UP, 0.25, 2.6, "flash", 0.18, Color.WHITE, 4.5, 28.0)
 		fx.light(p, 0.30, 0.42, 7.9, Color.WHITE)
@@ -155,11 +155,11 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	_ladder()
 	await _class_ladder()
-	var looks := [["battery", "turret", "voidsworn"], ["battery", "hbattery", "voidsworn"], ["lance", "lance", "voidsworn"],
-		["torp", "torp", "voidsworn"], ["bio", "bioplasma", "chorus"], ["gauss", "gauss", "deathless"], ["lance", "ion", "hegemony"],
-		["battery", "hturbo", "hegemony"], ["battery", "shard", "ithar"], ["torp", "htorp", "corsair"], ["torp", "startorp", "ithar"],
-		["lance", "doom", "deathless"], ["battery", "autocannon", "hegemony"], ["battery", "scatter", "corsair"],
-		["battery", "turret", "ithar"], ["lance", "pulsar", "ithar"], ["flak", "flak", "voidsworn"]]
+	var looks := [["battery", "turret", "sunward"], ["battery", "hbattery", "sunward"], ["lance", "lance", "sunward"],
+		["torp", "torp", "sunward"], ["bio", "bioplasma", "chorus"], ["gauss", "gauss", "eclipse"], ["lance", "ion", "meridian"],
+		["battery", "hturbo", "meridian"], ["battery", "shard", "glasswrights"], ["torp", "htorp", "hullbreakers"], ["torp", "startorp", "glasswrights"],
+		["lance", "doom", "eclipse"], ["battery", "autocannon", "meridian"], ["battery", "scatter", "hullbreakers"],
+		["battery", "turret", "glasswrights"], ["lance", "pulsar", "glasswrights"], ["flak", "flak", "sunward"]]
 	var seen := {}
 	for calm in [false, true]:
 		var wf: Array = _world(calm)
@@ -168,7 +168,7 @@ func _run() -> void:
 		var x := -60.0
 		for lk in looks:
 			_ship(world, fx, "A" + str(lk[1]) + str(lk[2]), "Cruiser", 1.0, Vector3(x, 0, 30), str(lk[2]))
-			_ship(world, fx, "T" + str(lk[1]) + str(lk[2]), "Cruiser", 1.0, Vector3(x, 0, -30), "hegemony")
+			_ship(world, fx, "T" + str(lk[1]) + str(lk[2]), "Cruiser", 1.0, Vector3(x, 0, -30), "meridian")
 			x += 15.0
 		await _advance(fx, 0.8)
 		for lk in looks:
@@ -181,7 +181,7 @@ func _run() -> void:
 			var log: Array = fx.dstate["hit_log"]
 			if calm:
 				continue
-			seen["needle" if lk[1] == "turret" and lk[2] == "ithar" else str(lk[1])] = log.duplicate()
+			seen["needle" if lk[1] == "turret" and lk[2] == "glasswrights" else str(lk[1])] = log.duplicate()
 			_matter(str(lk[1]), log, fx, t0)
 		if calm:
 			_check(fx.flash_log.is_empty() and fx.flash_area_log.is_empty(), "reduce flashing: the new hits count and book no flash")
@@ -189,7 +189,7 @@ func _run() -> void:
 			# 5. light on neighbours: the torpedo's light reaches about two hexes (hexes are 17.3 across)
 			var reach := 0.0
 			fx.dstate["hit_logging"] = false
-			fx.volley("Atorpvoidsworn", "torp", "Ttorpvoidsworn", {"weapon_id": "torp", "shots": [true], "hits": [{"shield": 0, "hull": 9, "section": "mid", "crit": false}]})
+			fx.volley("Atorpsunward", "torp", "Ttorpsunward", {"weapon_id": "torp", "shots": [true], "hits": [{"shield": 0, "hull": 9, "section": "mid", "crit": false}]})
 			for i in 240:
 				fx.step(1.0 / 60.0)
 				for e in fx._lev:
@@ -219,7 +219,7 @@ func _run() -> void:
 
 # R466: keep the input, hull and gun fixed while switching between shield, glance and penetration.
 func _impact_tiers() -> void:
-	var sh := FLOOK.shield("corsair").lerp(Color.WHITE, 0.85)
+	var sh := FLOOK.shield("hullbreakers").lerp(Color.WHITE, 0.85)
 	var big_r := 0.0
 	var small_r := 0.0
 	for hit in [{"shield": 12, "hull": 0, "armorFraction": 0.0},
@@ -232,8 +232,8 @@ func _impact_tiers() -> void:
 		var wf := _world(false)
 		var world: Node3D = wf[0]
 		var fx: FX = wf[1]
-		_ship(world, fx, "A", "Cruiser", 1.0, Vector3(0, 0, 30), "voidsworn")
-		_ship(world, fx, "T", "Cruiser", 1.0, Vector3.ZERO, "corsair")
+		_ship(world, fx, "A", "Cruiser", 1.0, Vector3(0, 0, 30), "sunward")
+		_ship(world, fx, "T", "Cruiser", 1.0, Vector3.ZERO, "hullbreakers")
 		var target = fx.ship("T")
 		fx.dstate["hit_logging"] = true
 		fx.dstate["hit_log"] = []
@@ -277,9 +277,9 @@ func _impact_tiers() -> void:
 			_check(glints == 1, "one glint starts 0.11 s before the unchanged macro fire time at the fixed muzzle")
 			_check(contrast and rim.x > rim.z and mat.get_shader_parameter("contact_col").is_equal_approx(Vector3(sh.r, sh.g, sh.b) * 2.2),
 				"Hullbreaker shield keeps its red field with a near-white contact and crackle")
-			_check(SH.shield_contact_color("hegemony", FLOOK.shield("hegemony")) == Color.WHITE,
+			_check(SH.shield_contact_color("meridian", FLOOK.shield("meridian")) == Color.WHITE,
 				"Directorate shield contact is crisp white")
-			var violet := SH.shield_contact_color("deathless", FLOOK.shield("deathless"))
+			var violet := SH.shield_contact_color("eclipse", FLOOK.shield("eclipse"))
 			_check(violet.b > violet.r and violet.r > violet.g, "Eclipse contact is violet-white, never amber or blue-white")
 		await _advance(fx, float(r.impacts[0]) + 0.24)
 		var log: Array = fx.dstate["hit_log"]
@@ -319,11 +319,11 @@ func _impact_tiers() -> void:
 
 
 func _status_afterbeats() -> void:
-	for row in [["plasma", "voidsworn", Color(0.35, 0.65, 1.0)], ["ion", "corsair", Color(0.45, 0.65, 1.0)],
-			["prism", "voidsworn", Color(0.8, 0.9, 1.0)], ["prism", "ithar", Color(0.8, 0.9, 1.0)],
-			["spine", "voidsworn", Color(0.09, 0.08, 0.06)], ["spine", "chorus", Color(0.09, 0.105, 0.04)],
+	for row in [["plasma", "sunward", Color(0.35, 0.65, 1.0)], ["ion", "hullbreakers", Color(0.45, 0.65, 1.0)],
+			["prism", "sunward", Color(0.8, 0.9, 1.0)], ["prism", "glasswrights", Color(0.8, 0.9, 1.0)],
+			["spine", "sunward", Color(0.09, 0.08, 0.06)], ["spine", "chorus", Color(0.09, 0.105, 0.04)],
 			["tendril", "chorus", Color(0.09, 0.105, 0.04)],
-			["tendril", "ithar", Color(0.09, 0.08, 0.06)]]:
+			["tendril", "glasswrights", Color(0.09, 0.08, 0.06)]]:
 		var wf := _world(false)
 		var world: Node3D = wf[0]
 		var fx: FX = wf[1]
@@ -343,7 +343,7 @@ func _status_afterbeats() -> void:
 			_check(vents.is_empty() and target.has_meta("acid_spots"), "%s marks Chorus hide without the legacy vent" % row[0])
 		else:
 			_check(vents.size() == 1 and vents[0].tint.is_equal_approx(row[2]), "%s afterbeat keeps its damage colour on %s" % [row[0], row[1]])
-		if row[1] in ["ithar", "chorus"]:
+		if row[1] in ["glasswrights", "chorus"]:
 			_check(not fx.dstate.get("heat_pools", {}).has("T") and not log.any(func(e): return e.what == "gas")
 				and not fx.spr_kinds.has(20) and not fx.spr_kinds.has(27),
 				"%s afterbeat has no gas cone or soot" % row[1])
@@ -359,7 +359,7 @@ func response_debris(target) -> String:
 # Run each contact recipe on the same box with four different hull materials.
 func _substance_hits() -> void:
 	for look in ["macro", "torp", "rockets", "gauss", "lance", "plasma", "crit"]:
-		for faction in ["voidsworn", "ithar", "chorus", "deathless"]:
+		for faction in ["sunward", "glasswrights", "chorus", "eclipse"]:
 			var wf := _world(false)
 			var world: Node3D = wf[0]
 			var fx: FX = wf[1]
@@ -382,14 +382,14 @@ func _substance_hits() -> void:
 			var lamp: Color = fx._lev[-1][4] if not fx._lev.is_empty() else Color.BLACK
 			var first_flash := fx.get_node_or_null("fx_staged_flash") as MeshInstance3D
 			var first_flash_look := _flash_look(first_flash)
-			if look in ["torp", "rockets"] or (look == "gauss" and faction == "voidsworn") or (look == "lance" and faction != "deathless"):
+			if look in ["torp", "rockets"] or (look == "gauss" and faction == "sunward") or (look == "lance" and faction != "eclipse"):
 				# Check gas, exit spray and crawl ejecta after their own clock beats.
 				fx.now += 0.25 if look == "lance" else 0.09
 				fx._run_later()
 			var label := "%s on %s" % [look, faction]
 			var plate: FRAGMENTS.Pool = fx.pools["plate"]
 			var kinds: Dictionary = fx.spr_kinds
-			if faction == "ithar":
+			if faction == "glasswrights":
 				# issue 2436 run 2: with the impact layer on, glass throws the baked crystal slivers, not plate pieces
 				var shards: bool = _lw_has(fx, "lw_impact_shards") and not _lw_has(fx, "lw_impact_debris") \
 					if _lw_debris() else _glass_shards(plate)
@@ -403,7 +403,7 @@ func _substance_hits() -> void:
 				_check(plate.emitted == 0 and kinds.has(15) and kinds.has(20) and not kinds.has(27) and not kinds.has(19)
 					and maxf(lamp.r, lamp.g) < 0.55 and minf(lamp.r, lamp.g) > lamp.b,
 					label + ": bile, mist and muted olive to amber light")
-			elif faction == "deathless":
+			elif faction == "eclipse":
 				var glow: Color = target.fac.damage_glow
 				_check(lamp.is_equal_approx(glow) and not kinds.has(27) and not kinds.has(19) and _eclipse_ejecta(fx, glow),
 					label + ": impact sparks and embers take the Eclipse damage glow with no soot")
@@ -444,15 +444,15 @@ func _substance_hits() -> void:
 						and fire_mat.get_shader_parameter("mid_col") == Vector3(glow.r, glow.g, glow.b)
 						and float(fire_mat.get_shader_parameter("lifetime")) <= 0.23,
 						label + ": layered ordnance ignites the shared fire briefly")
-			elif faction == "ithar" or faction == "chorus" or faction == "deathless":
+			elif faction == "glasswrights" or faction == "chorus" or faction == "eclipse":
 				var flash_look := first_flash_look if not first_flash_look.is_empty() else _flash_look(flash)
 				var tint := Vector3(lamp.r, lamp.g, lamp.b)
-				var prism := 1.0 if faction == "ithar" else 0.0
+				var prism := 1.0 if faction == "glasswrights" else 0.0
 				_check(not flash_look.is_empty() and flash_look[0] == 1.0 and flash_look[1] == 1.0
 					and flash_look[2] == prism and (flash_look[3] as Vector3).is_equal_approx(tint),
 					label + ": flash renders with the same material tint as its light")
 			if not layered_ordnance:
-				var expect_body: bool = faction in ["voidsworn", "deathless"] and look in ["macro", "torp", "rockets", "plasma"]
+				var expect_body: bool = faction in ["sunward", "eclipse"] and look in ["macro", "torp", "rockets", "plasma"]
 				_check((body != null) == expect_body, label + ": correct staged fire body")
 			fx.release()
 			world.queue_free()
@@ -571,8 +571,8 @@ func _class_ladder() -> void:
 		var length: float = test[2]
 		var band: String = test[3]
 		var at := Vector3(float(i) * 45.0, 0, -30)
-		_ship(world, fx, id + "_gun", cls, 1.0, at + Vector3.BACK * 60.0, "voidsworn", length)
-		_ship(world, fx, id, cls, 1.0, at, "voidsworn", length)
+		_ship(world, fx, id + "_gun", cls, 1.0, at + Vector3.BACK * 60.0, "sunward", length)
+		_ship(world, fx, id, cls, 1.0, at, "sunward", length)
 		fx.dstate["hit_log"] = []
 		var shot := fx.volley(id + "_gun", "battery", id, opts)
 		fx.now += float(shot.impacts[0]) + 0.001
@@ -676,7 +676,7 @@ func _torpedo_gas_check() -> void:
 		var wf := _world(false, quality)
 		var world: Node3D = wf[0]
 		var fx: FX = wf[1]
-		_ship(world, fx, "T", "Cruiser", 1.0, Vector3.ZERO, "hegemony")
+		_ship(world, fx, "T", "Cruiser", 1.0, Vector3.ZERO, "meridian")
 		fx.dstate["hit_logging"] = true
 		WEAP._impact(fx, "torp", 3, fx.ship("T"), {"p": Vector3(0, 1.5, 0), "n": Vector3.UP},
 			fx.now + 0.05, Color.WHITE, Vector3.DOWN, {"hull": 9.0}, 1.0, 0.0)
@@ -719,7 +719,7 @@ func _lance_kill() -> void:
 	var wf: Array = _world(false)
 	var world: Node3D = wf[0]
 	var fx = wf[1]
-	_ship(world, fx, "T", "Cruiser", 0.4, Vector3.ZERO, "voidsworn")
+	_ship(world, fx, "T", "Cruiser", 0.4, Vector3.ZERO, "sunward")
 	var s = fx.ship("T")
 	if not s.death_big:
 		_check(false, "the lance kill check needs a big hull")
@@ -792,8 +792,8 @@ func _shield_torp_check() -> void:
 	var wf: Array = _world(false)
 	var world: Node3D = wf[0]
 	var fx = wf[1]
-	_ship(world, fx, "A", "Cruiser", 1.0, Vector3(0, 0, 30), "voidsworn")
-	_ship(world, fx, "T", "Cruiser", 1.0, Vector3(0, 0, -30), "hegemony")
+	_ship(world, fx, "A", "Cruiser", 1.0, Vector3(0, 0, 30), "sunward")
+	_ship(world, fx, "T", "Cruiser", 1.0, Vector3(0, 0, -30), "meridian")
 	await _advance(fx, 0.8)
 	var Tg = fx.ship("T")
 	_check(Tg.shielded and Tg._shield_mat != null, "the Hegemony box ship has its shield up")

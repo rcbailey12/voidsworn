@@ -41,11 +41,11 @@ const ROOT := preload("res://tools/ci/world_root.gd")
 const SCRATCH_PREFIX := "user://death_cuts_check_3990"
 const SEED := 3990
 const HULLS := [
-	["t560", "res://render/test/fixtures/T560_fx/T560_fx.glb", "corsair", "Cruiser", 1.0],
-	["h7a", "res://../contrib/codex/picket_astra_1122/export/hegemony_H7A.glb", "hegemony", "Frigate", 0.6],
+	["t560", "res://render/test/fixtures/T560_fx/T560_fx.glb", "hullbreakers", "Cruiser", 1.0],
+	["h7a", "res://../contrib/codex/picket_astra_1122/export/hegemony_H7A.glb", "meridian", "Frigate", 0.6],
 ]
-const NEW_HULL := ["dv2", "res://fx/test/fixtures/destruct_v2_fixture.glb.gz", "voidsworn", "Destroyer", 0.8]
-const CAPITAL := ["c19", "res://fx/test/fixtures/C19_51_unbaked.glb.gz", "corsair", "Battle-barge", 1.22]
+const NEW_HULL := ["dv2", "res://fx/test/fixtures/destruct_v2_fixture.glb.gz", "sunward", "Destroyer", 0.8]
+const CAPITAL := ["c19", "res://fx/test/fixtures/C19_51_unbaked.glb.gz", "hullbreakers", "Battle-barge", 1.22]
 # The stage's guns (fx.gd add_ship keeps them as warm_weapons): battery reads as macro, slug_round.glb; the refit's turbo
 # reads as plasma, plasma_orb.glb (fx_weapons.gd LOOK_BY_ID, w2_round_file).
 const GUNS := [{"kind": "battery", "id": "battery"}]
@@ -357,8 +357,8 @@ func _disk_parts() -> void:
 		% [CACHE.count("cold"), CACHE.count("writes")])
 	_check(CACHE.entries().size() == 2, "two entries in the folder (%d)" % CACHE.entries().size())
 	var first_store := _store_bytes()
-	var keys := {"corsair": _disk_key("corsair"), "hegemony": _disk_key("hegemony")}
-	_check(FileAccess.file_exists(CACHE.path_for(keys["corsair"])) and FileAccess.file_exists(CACHE.path_for(keys["hegemony"])),
+	var keys := {"hullbreakers": _disk_key("hullbreakers"), "meridian": _disk_key("meridian")}
+	_check(FileAccess.file_exists(CACHE.path_for(keys["hullbreakers"])) and FileAccess.file_exists(CACHE.path_for(keys["meridian"])),
 		"each hull's entry is named by its SHA-256 key")
 	DEATH.clear_static()   # a fresh launch: nothing in the session store
 	var hits0 := CACHE.count("hits")
@@ -416,7 +416,7 @@ func _disk_parts() -> void:
 	CACHE.directory = scratch
 
 	# 2. bad entries miss; the next battle rebuilds them
-	var hpath := CACHE.path_for(keys["hegemony"])
+	var hpath := CACHE.path_for(keys["meridian"])
 	var good := FileAccess.get_file_as_bytes(hpath)
 	var payload_bytes := good.slice(32)
 	var cases := {}
@@ -429,21 +429,21 @@ func _disk_parts() -> void:
 	bad_sum[3] = bad_sum[3] ^ 0xff
 	cases["a checksum mismatch"] = bad_sum
 	var data = bytes_to_var(payload_bytes)
-	cases["an entry of another version"] = _signed(keys["hegemony"], ["0", data[1], data[2]])
-	cases["an entry made for another key"] = _signed(keys["hegemony"], [data[0], keys["corsair"], data[2]])
-	cases["a payload of the wrong type"] = _signed(keys["hegemony"], [data[0], data[1], "junk"])
+	cases["an entry of another version"] = _signed(keys["meridian"], ["0", data[1], data[2]])
+	cases["an entry made for another key"] = _signed(keys["meridian"], [data[0], keys["hullbreakers"], data[2]])
+	cases["a payload of the wrong type"] = _signed(keys["meridian"], [data[0], data[1], "junk"])
 	var bad_mat: Dictionary = (data[2] as Dictionary).duplicate(true)
 	bad_mat["pieces"][0]["surfs"][0]["mat"] = int(bad_mat["mat_count"]) + 4
-	cases["a material index past the list"] = _signed(keys["hegemony"], [data[0], data[1], bad_mat])
+	cases["a material index past the list"] = _signed(keys["meridian"], [data[0], data[1], bad_mat])
 	var bad_arrays: Dictionary = (data[2] as Dictionary).duplicate(true)
 	bad_arrays["pieces"][0]["surfs"][0]["arrays"] = [PackedVector3Array()]
-	cases["a surface with no triangle arrays"] = _signed(keys["hegemony"], [data[0], data[1], bad_arrays])
+	cases["a surface with no triangle arrays"] = _signed(keys["meridian"], [data[0], data[1], bad_arrays])
 	# The deep checks (Arm B): each payload is signed with a good checksum, so only the shape can reject it.
 	var nan_point: Dictionary = (data[2] as Dictionary).duplicate(true)
 	var nan_verts: PackedVector3Array = nan_point["pieces"][0]["surfs"][0]["arrays"][Mesh.ARRAY_VERTEX]
 	nan_verts[nan_verts.size() / 2] = Vector3(NAN, 0.0, 0.0)
 	nan_point["pieces"][0]["surfs"][0]["arrays"][Mesh.ARRAY_VERTEX] = nan_verts
-	cases["a NaN point"] = _signed(keys["hegemony"], [data[0], data[1], nan_point])
+	cases["a NaN point"] = _signed(keys["meridian"], [data[0], data[1], nan_point])
 	var at := _surface_with(data[2], Mesh.ARRAY_INDEX)
 	_check(not at.is_empty(), "the stored cut has an indexed surface to spoil")
 	if not at.is_empty():
@@ -452,32 +452,32 @@ func _disk_parts() -> void:
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 		indices[indices.size() - 1] = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 		arrays[Mesh.ARRAY_INDEX] = indices
-		cases["a triangle index past the vertex list"] = _signed(keys["hegemony"], [data[0], data[1], far_index])
+		cases["a triangle index past the vertex list"] = _signed(keys["meridian"], [data[0], data[1], far_index])
 		var neg_index: Dictionary = (data[2] as Dictionary).duplicate(true)
 		var neg_arrays: Array = neg_index["pieces"][at[0]]["surfs"][at[1]]["arrays"]
 		var neg: PackedInt32Array = neg_arrays[Mesh.ARRAY_INDEX]
 		neg[0] = -1
 		neg_arrays[Mesh.ARRAY_INDEX] = neg
-		cases["a negative triangle index"] = _signed(keys["hegemony"], [data[0], data[1], neg_index])
+		cases["a negative triangle index"] = _signed(keys["meridian"], [data[0], data[1], neg_index])
 	var short_uv: Dictionary = (data[2] as Dictionary).duplicate(true)
 	var uv_arrays: Array = short_uv["pieces"][0]["surfs"][0]["arrays"]
 	var uv_count := (uv_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() - 1
 	var uv := PackedVector2Array()
 	uv.resize(uv_count)
 	uv_arrays[Mesh.ARRAY_TEX_UV] = uv
-	cases["a UV list one short"] = _signed(keys["hegemony"], [data[0], data[1], short_uv])
+	cases["a UV list one short"] = _signed(keys["meridian"], [data[0], data[1], short_uv])
 	var short_tan: Dictionary = (data[2] as Dictionary).duplicate(true)
 	var tan_arrays: Array = short_tan["pieces"][0]["surfs"][0]["arrays"]
 	var tangents := PackedFloat32Array()
 	tangents.resize(4 * (tan_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() - 1)
 	tan_arrays[Mesh.ARRAY_TANGENT] = tangents
-	cases["a tangent list of the wrong length"] = _signed(keys["hegemony"], [data[0], data[1], short_tan])
+	cases["a tangent list of the wrong length"] = _signed(keys["meridian"], [data[0], data[1], short_tan])
 	var bad_cen: Dictionary = (data[2] as Dictionary).duplicate(true)
 	bad_cen["pieces"][0]["cen"] = Vector3(INF, 0.0, 0.0)
-	cases["a piece centre at infinity"] = _signed(keys["hegemony"], [data[0], data[1], bad_cen])
+	cases["a piece centre at infinity"] = _signed(keys["meridian"], [data[0], data[1], bad_cen])
 	# Astra R1: the complete piece layout. Every field the cut always writes is required (the breakup reads "n" unguarded);
 	# each is dropped in turn from a validly signed entry.
-	var hk: String = keys["hegemony"]
+	var hk: String = keys["meridian"]
 	for field: String in CACHE.PIECE_REQUIRED:
 		cases["a piece with no \"%s\"" % field] = _spoiled(hk, data, func(p: Dictionary) -> void: p["pieces"][0].erase(field))
 	for field: String in CACHE.SURF_REQUIRED:
@@ -591,15 +591,15 @@ func _disk_parts() -> void:
 	for name: String in controls:
 		_rewrite(hpath, controls[name])
 		var rejects := CACHE.count("rejects")
-		_check(not CACHE.read(keys["hegemony"]).is_empty() and CACHE.count("rejects") == rejects, "%s reads (the control)" % name)
+		_check(not CACHE.read(keys["meridian"]).is_empty() and CACHE.count("rejects") == rejects, "%s reads (the control)" % name)
 	for name: String in cases:
 		_rewrite(hpath, cases[name])
 		var rejects := CACHE.count("rejects")
-		_check(CACHE.read(keys["hegemony"]).is_empty() and CACHE.count("rejects") == rejects + 1, "%s misses" % name)
+		_check(CACHE.read(keys["meridian"]).is_empty() and CACHE.count("rejects") == rejects + 1, "%s misses" % name)
 	_rewrite(hpath, good)
-	_check(not CACHE.read(keys["hegemony"]).is_empty(), "the untouched entry reads back")
+	_check(not CACHE.read(keys["meridian"]).is_empty(), "the untouched entry reads back")
 	CACHE.file_limit = 1024
-	_check(CACHE.read(keys["hegemony"]).is_empty(), "an entry over the per-file cap is not read")
+	_check(CACHE.read(keys["meridian"]).is_empty(), "an entry over the per-file cap is not read")
 	CACHE.file_limit = CACHE.MAX_BYTES
 	# a corrupt entry in a real load: that hull cuts cold again, the other reads, the entry is rewritten whole
 	_rewrite(hpath, flipped)
@@ -608,7 +608,7 @@ func _disk_parts() -> void:
 	var hits1 := CACHE.count("hits")
 	var rebuilt: Array = await _prep(["s1", "s2"])
 	_check(CACHE.count("cold") == cold0 + 1 and CACHE.count("hits") == hits1 + 1, "a corrupt entry: that hull cuts again, the other reads")
-	var reread := CACHE.read(keys["hegemony"])
+	var reread := CACHE.read(keys["meridian"])
 	_check(not reread.is_empty() and _canon(reread["pieces"], []) == _canon(data[2]["pieces"], []),
 		"the rebuilt entry reads back with the same pieces as the first")
 	_check(rebuilt[1]["s2"] == cold[1]["s2"] and rebuilt[0] == cold[0], "the rebuilt cut installs the same pieces, fx.rng the same")
@@ -624,7 +624,7 @@ func _disk_parts() -> void:
 		"a piece with no \"n\" in a real load: rejected, that hull cuts live, the other reads")
 	_check(relive[1]["s2"] == cold[1]["s2"] and relive[2]["s2"] == false and relive[0] == cold[0],
 		"the live cut installs the cold cut's pieces, says it was cut, fx.rng the same")
-	var rewritten := CACHE.read(keys["hegemony"])
+	var rewritten := CACHE.read(keys["meridian"])
 	_check(not rewritten.is_empty() and (rewritten["pieces"] as Array).all(func(pc: Dictionary) -> bool: return pc.has("n")),
 		"the entry is rewritten whole, every piece with its \"n\"")
 	# a bumped VERSION: every key changes, so both miss and the new entries sit beside the old ones until the cap
@@ -675,7 +675,7 @@ func _disk_parts() -> void:
 
 	# 3b. the gate on one cut, and an input that is not plain data
 	var work := DEATH.CutWork.new()
-	work.inputs = {"seeds": PackedVector3Array([Vector3.ONE]), "surfs": [], "faction": "corsair", "L": 1.0}
+	work.inputs = {"seeds": PackedVector3Array([Vector3.ONE]), "surfs": [], "faction": "hullbreakers", "L": 1.0}
 	work.cover_cut = true
 	work.disk_ok = true   # precompute's pristine gate
 	work.skip_lods()
@@ -699,11 +699,11 @@ func _disk_parts() -> void:
 	work.inputs["open_wounds"] = [RefCounted.new()]
 	_check(DEATH._disk_key(work).is_empty() and CACHE.count("unkeyed") == unkeyed + 1, "an input holding an Object is never keyed")
 	var live := DEATH.CutWork.new()
-	live.inputs = {"seeds": PackedVector3Array(), "surfs": [], "faction": "corsair", "L": 1.0}
+	live.inputs = {"seeds": PackedVector3Array(), "surfs": [], "faction": "hullbreakers", "L": 1.0}
 	live.cover_cut = true
 	live.disk_ok = true
 	_check(DEATH._disk_key(live).is_empty(), "a cut that keeps its LODs never touches the disk")
-	_check(CACHE.pack(keys["corsair"], {"pieces": [{"surfs": [{"mat": RefCounted.new()}]}]}).is_empty(),
+	_check(CACHE.pack(keys["hullbreakers"], {"pieces": [{"surfs": [{"mat": RefCounted.new()}]}]}).is_empty(),
 		"a payload holding an Object is never packed")
 	# a real cover cut that is not pristine: damage already rebuilt on the hull, or a speculative refresh. Arm B's gate:
 	# it never reads, writes or counts on the disk, and its job says it was cut

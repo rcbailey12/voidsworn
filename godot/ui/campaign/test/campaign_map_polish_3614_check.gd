@@ -28,7 +28,7 @@ const PG := preload("res://render/placeholder_guard.gd")
 const LIVING := preload("res://world/world_living.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
-const ALL_FACTIONS := ["voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony"]
+const ALL_FACTIONS := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 const FIXTURE_DIR := "user://polish_3614_fixture"
 
 var _fails := 0
@@ -154,7 +154,7 @@ func _make_campaign(sector: int, region: String, seed_v: int, sector_fac: String
 	c.fixed_clock = true
 	c.teaching_tips = false
 	c.rng.rnd_seed(seed_v)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	if sector > 1:
 		c.RUN["sector"] = sector
 		c.RUN["map"] = c.genSector(sector)
@@ -355,7 +355,7 @@ func _run() -> void:
 
 	# 0. Missing-asset skip path (no ship manifest AND broken manifest target): zero placeholder hull errors, zero BoxMesh.
 	_use_manifest(str(fx["manifest"]))
-	var skip_ctx := await _open_map(1, "boneyard", "high", 314, "hegemony")
+	var skip_ctx := await _open_map(1, "boneyard", "high", 314, "meridian")
 	if not skip_ctx.is_empty():
 		var skip_chart: Control = skip_ctx["chart"]
 		var skip_ui: CanvasLayer = skip_ctx["ui"]
@@ -386,8 +386,8 @@ func _run() -> void:
 		# Broken manifest entry pointing to a nonexistent .scn also skips cleanly with zero placeholder guard increments.
 		var pg_before_broken: int = PG.count
 		_use_manifest(str(fx["broken_manifest"]))
-		var broken_authored: bool = skip_chart._wreck_hull_authored("hegemony", "Battleship")
-		var broken_body = skip_chart._dead_hull(test_parent, 7.0, false, "hegemony", "Battleship")
+		var broken_authored: bool = skip_chart._wreck_hull_authored("meridian", "Battleship")
+		var broken_body = skip_chart._dead_hull(test_parent, 7.0, false, "meridian", "Battleship")
 		_check(not broken_authored and broken_body == null and test_parent.get_child_count() == 0 and PG.count == pg_before_broken,
 			"Broken manifest target (.scn missing on disk) rejects placeholder, returns null and keeps PG.count=%d" % PG.count)
 		# Existing-on-disk unimported GLB (FileAccess.file_exists==true, ResourceLoader.exists("PackedScene")==false)
@@ -395,9 +395,9 @@ func _run() -> void:
 		var pg_before_unimp: int = PG.count
 		var glb_exists_on_disk: bool = FileAccess.file_exists(str(fx["unimported_glb"]))
 		_use_manifest(str(fx["unimported_manifest"]))
-		var unimp_authored: bool = skip_chart._wreck_hull_authored("hegemony", "Battleship")
-		var unimp_specs: Array = skip_chart._boneyard_wreck_specs("hegemony")
-		var unimp_body = skip_chart._dead_hull(test_parent, 7.0, true, "hegemony", "Battleship")
+		var unimp_authored: bool = skip_chart._wreck_hull_authored("meridian", "Battleship")
+		var unimp_specs: Array = skip_chart._boneyard_wreck_specs("meridian")
+		var unimp_body = skip_chart._dead_hull(test_parent, 7.0, true, "meridian", "Battleship")
 		_check(glb_exists_on_disk and not unimp_authored and unimp_specs.is_empty() and unimp_body == null
 			and test_parent.get_child_count() == 0 and PG.count == pg_before_unimp,
 			"Existing unimported GLB target skips before ShipView with 0 BoxMesh and unchanged PG.count=%d" % PG.count)
@@ -631,7 +631,7 @@ func _run() -> void:
 		min_pair_3d_margin, min_pair_perp_margin, min_node_xz_margin, min_sun_3d_margin, ", ".join(cut_offsets)])
 
 	# 2b. All 6 sector factions: zero unauthored placeholders + missing-kit _dead_hull clean skip + placement exhaustion skip.
-	var fac_smoke := await _open_map(1, "boneyard", "high", 515, "corsair")
+	var fac_smoke := await _open_map(1, "boneyard", "high", 515, "hullbreakers")
 	if not fac_smoke.is_empty():
 		var c_f: RefCounted = fac_smoke["C"]
 		var ui_f: CanvasLayer = fac_smoke["ui"]
@@ -672,8 +672,8 @@ func _run() -> void:
 		# Direct _dead_hull guard on unauthored pairs (corsair|Battleship, deathless|Battleship) + missing-kit tear skip.
 		var guard_holder := Node3D.new()
 		chart_f.region_scenery.add_child(guard_holder)
-		var g1 = chart_f._dead_hull(guard_holder, 7.0, false, "corsair", "Battleship")
-		var g2 = chart_f._dead_hull(guard_holder, 7.0, true, "deathless", "Battleship", {"wreck_kit": []})
+		var g1 = chart_f._dead_hull(guard_holder, 7.0, false, "hullbreakers", "Battleship")
+		var g2 = chart_f._dead_hull(guard_holder, 7.0, true, "eclipse", "Battleship", {"wreck_kit": []})
 		var m1: Dictionary = g1.get_meta("wreck") if g1 != null else {}
 		var m2: Dictionary = g2.get_meta("wreck") if g2 != null else {}
 		_check(g1 != null and g2 != null
@@ -686,7 +686,7 @@ func _run() -> void:
 		guard_holder.queue_free()
 
 		# Placement exhaustion skip: impossible sun clearance and impossible blocking wreck return {} instead of overlapping fallback.
-		var sample_specs: Array = chart_f._boneyard_wreck_specs("hegemony")
+		var sample_specs: Array = chart_f._boneyard_wreck_specs("meridian")
 		var ex_sun: Dictionary = chart_f._place_boneyard_wreck(sample_specs[0], [], 5000.0)
 		var ex_crowd: Dictionary = chart_f._place_boneyard_wreck(sample_specs[0], [{"pos": Vector3.ZERO, "radius": 5000.0}], 10.0)
 		_check(ex_sun.is_empty() and ex_crowd.is_empty(),

@@ -12,12 +12,12 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const ChoiceScript := preload("res://ui/campaign/choice_button.gd")
 
 const B1_FLAGS := {
-	"voidsworn": ["vs_hand", "vs_sold"],
-	"hegemony": ["hg_offbook", "hg_orders"],
-	"corsair": ["cs_rigged", "cs_party"],
+	"sunward": ["vs_hand", "vs_sold"],
+	"meridian": ["hg_offbook", "hg_orders"],
+	"hullbreakers": ["cs_rigged", "cs_party"],
 	"chorus": ["ch_ate", "ch_smell"],
-	"ithar": ["it_song", "it_mercy"],
-	"deathless": ["dd_writ", "dd_patient"],
+	"glasswrights": ["it_song", "it_mercy"],
+	"eclipse": ["dd_writ", "dd_patient"],
 }
 
 var fails := 0
@@ -205,7 +205,7 @@ func _run() -> void:
 		check(str(b1.get("charge", "")) != "", fac + " beat 1 carries charge directive")
 		check(str(b1.get("b", "")).contains("\n\n"), fac + " beat 1 separates beats with paragraph breaks")
 		var b1_words := str(b1.get("b", "")).split(" ", false).size()
-		var b1_cap := 85 if fac == "voidsworn" else 95
+		var b1_cap := 85 if fac == "sunward" else 95
 		check(b1_words <= b1_cap, "%s beat 1 prose is crisp (%d words <= %d)" % [fac, b1_words, b1_cap])
 		c.show_event(b1)
 		await settle()
@@ -269,7 +269,7 @@ func _run() -> void:
 		c.META = c.defaultMeta()
 		c.META["admirals"]["vex"] = true
 		c.rng.rnd_seed(3597)
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		c.RUN["credits"] = 200.0
 		c.RUN["relics"] = [c.RELICS.keys()[0], c.RELICS.keys()[1]]
 		c.RUN["inventory"] = [c.MODULES.keys()[0]]

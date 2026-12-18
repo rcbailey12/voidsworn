@@ -32,9 +32,9 @@ const THRUST := preload("res://fx/thrust_profile.gd")
 const FOOT := "res://render/test/fixtures/hull_footprints.json"
 # Use the same 0.01-unit tolerance as scale_check's manifest length check. Measure the fitted length in board units.
 const FIT_TOL := 0.01
-const FACS := ["hegemony", "voidsworn", "corsair", "chorus", "ithar", "deathless"]
-const FLAGSHIP := {"hegemony": "Super-dreadnought", "voidsworn": "Dreadnought", "corsair": "Battle-barge",
-	"chorus": "Bio-titan", "ithar": "Ark", "deathless": "Tomb-ark"}
+const FACS := ["meridian", "sunward", "hullbreakers", "chorus", "glasswrights", "eclipse"]
+const FLAGSHIP := {"meridian": "Super-dreadnought", "sunward": "Dreadnought", "hullbreakers": "Battle-barge",
+	"chorus": "Bio-titan", "glasswrights": "Ark", "eclipse": "Tomb-ark"}
 const NB := [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]]
 
 var battle
@@ -545,7 +545,7 @@ func _fitted_wrecks() -> void:
 # The fx debris collider sits under hull_pivot (fx.gd add_ship); a rest twist and slide must move it exactly as it moves
 # the drawn hull, so debris strikes the hull where it is drawn.
 func _collider() -> void:
-	var sv := _ship("hegemony", "Super-dreadnought", 0, 0, 0)
+	var sv := _ship("meridian", "Super-dreadnought", 0, 0, 0)
 	sv.calm = true
 	sv.set_rest(0.0, Vector3.ZERO)
 	sv._apply_rest_now()

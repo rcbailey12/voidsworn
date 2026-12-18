@@ -42,8 +42,8 @@ func _miss(kind: String, weapon_id: String, extra := {}) -> Array:
 	fx.manual = true
 	fx.setup({"quality": "high"})
 	fx.rng.seed = 3123
-	_ship(fx, "A", Vector3(-60, 0, 0), "voidsworn")
-	_ship(fx, "T", Vector3(0, 0, 0), "hegemony")
+	_ship(fx, "A", Vector3(-60, 0, 0), "sunward")
+	_ship(fx, "T", Vector3(0, 0, 0), "meridian")
 	var opts := {"weapon_id": weapon_id, "shots": [false, false], "hits": []}
 	opts.merge(extra, true)
 	fx.spr_kinds = {}

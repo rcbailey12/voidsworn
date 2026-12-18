@@ -43,7 +43,7 @@ func _init() -> void:
 
 func _route_intel(c) -> int:
 	c.seed_rng(3730)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	var intel = preload("res://ui/campaign/map_intel.gd").new(c)
 	var cols = c.RUN.map.cols
 	var stop = cols[4][0]
@@ -66,8 +66,8 @@ func _route_intel(c) -> int:
 		printerr("FAIL: met hunter still counted"); return 1
 	# Projecting the hunter clock along the route arms strike early so a column-4 rest stop is not counted as an extra fight.
 	c.seed_rng(14)
-	c.newRun("vex", "voidsworn")
-	c.RUN["hunterAssign"] = ["hegemony", "corsair", "ithar"]
+	c.newRun("vex", "sunward")
+	c.RUN["hunterAssign"] = ["meridian", "hullbreakers", "glasswrights"]
 	c.RUN["hunters"] = {}
 	c.hunterActive()
 	var cols2 = c.RUN["map"]["cols"]
@@ -87,10 +87,10 @@ func _route_intel(c) -> int:
 	return 0
 
 func _raid_recovery(c) -> int:
-	for later in ["ithar", "corsair"]:
-		c.newRun("vex", "voidsworn")
+	for later in ["glasswrights", "hullbreakers"]:
+		c.newRun("vex", "sunward")
 		c.hunterActive()
-		c.RUN.hunterAssign = ["ithar", "corsair", later]
+		c.RUN.hunterAssign = ["glasswrights", "hullbreakers", later]
 		c.RUN.sector = 2
 		var raider = c.hunterActive()
 		var credits = c.RUN.credits
@@ -101,7 +101,7 @@ func _raid_recovery(c) -> int:
 		if c.RUN.credits >= credits or c.RUN.fleet.has(ship):
 			printerr("FAIL: retreat returned raid spoils"); return 1
 		c.hunterAfterBattle("win", true)
-		if later == "corsair":
+		if later == "hullbreakers":
 			if c.RUN.credits >= credits or c.RUN.fleet.has(ship):
 				printerr("FAIL: raid settled before final encounter"); return 1
 			c.RUN.sector = 3
@@ -135,7 +135,7 @@ func _play_rest_meetings() -> int:
 	for kind in ["shipyard", "drydock", "event"]:
 		var C = CampaignScript.new(); C.load_tables(); C.fixed_clock = true
 		C.rng.rnd_seed(1175)
-		C.newRun("vex", "voidsworn")
+		C.newRun("vex", "sunward")
 		var cols: Array = C.RUN["map"]["cols"]; var c4: Array = cols[cols.size() - 3]
 		var n = c4[0]; n["type"] = kind
 		for k in ["enc", "shape", "arch", "mod", "rw", "seed"]: n.erase(k)
@@ -180,7 +180,7 @@ func _play_rest_meetings() -> int:
 	# the flagship fight uses the objective and board its stop showed
 	var D = CampaignScript.new(); D.load_tables(); D.fixed_clock = true
 	D.rng.rnd_seed(11751)
-	D.newRun("vex", "voidsworn")
+	D.newRun("vex", "sunward")
 	var dc: Array = D.RUN["map"]["cols"]; var boss = dc[dc.size() - 1][0]
 	boss["enc"] = "ambush"; boss["shape"] = "hourglass"
 	var prev = D.RUN["map"]["edges"].filter(func(e): return e[1] == boss["id"])[0][0]
@@ -215,7 +215,7 @@ func _reload_meetings() -> int:
 	var bad := 0
 	for legacy in [false, true]:
 		var C = _fresh(); C.rng.rnd_seed(11752)
-		C.newRun("vex", "voidsworn")
+		C.newRun("vex", "sunward")
 		var cols: Array = C.RUN["map"]["cols"]; var n = cols[cols.size() - 3][0]; n["type"] = "shipyard"
 		for k in ["enc", "shape", "arch", "mod", "rw", "seed"]: n.erase(k)
 		var from = cols[cols.size() - 4][0]

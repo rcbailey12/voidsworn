@@ -22,6 +22,7 @@ const MAPS := {"sunward_death": ["flash", "core", "sparks"],
 const SUNWARD_PLATES := 12
 const CHANNELS := {"atlas": "color", "motion": "flow", "thickness": "thickness"}
 const LUMA := Vector3(0.2126, 0.7152, 0.0722)
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: ship ids seed the cuts, so they keep the old stems
 const PILOT_SOOT_PER_WARM := 2.5  # Issue 2908 run 7: soot pixels per warm flame pixel, at most
 
 var fails := 0
@@ -517,7 +518,7 @@ func _metal_core_palettes(root: Node) -> void:
 	fx.manual = true
 	world.add_child(fx)
 	fx.setup({"quality": "high"})
-	for faction in ["corsair", "hegemony"]:
+	for faction in ["hullbreakers", "meridian"]:
 		var s = _ship(world, fx, "hit_fixture", faction)
 		CORE.hit_body(fx, s, Vector3.ZERO, Vector3.UP, fx.now, 0.46, 50.0, false, 3.8, s.fac.damage_glow, false)
 		var m := (fx.get_node("fx_staged_body") as MeshInstance3D).material_override as ShaderMaterial
@@ -526,7 +527,7 @@ func _metal_core_palettes(root: Node) -> void:
 		if ramp != null:
 			var mid := ramp.gradient.sample(0.54)
 			_check(mid.is_equal_approx(LOOK.core(faction) * 0.92)
-				and (mid.r > mid.b * 2.0 if faction == "corsair" else mid.b > mid.r * 1.4),
+				and (mid.r > mid.b * 2.0 if faction == "hullbreakers" else mid.b > mid.r * 1.4),
 				faction + " fallback hit retains its own fire colour")
 		fx.step(0.60)
 	world.free()
@@ -538,7 +539,7 @@ func _scrap_paint(node: Node3D, path: String) -> void:
 	if path in PILOT.GLASS_RIBS and not node.has_meta("pilot_piece_fallback"):
 		var inside := node.get_meta("pilot_interior", null) as ShaderMaterial
 		_check(actual != null and inside != null and actual.mesh.get_surface_count() > 0
-			and inside.get_shader_parameter("interior_roles") == RUPTURE.section_roles(RUPTURE.interior_of("ithar"))
+			and inside.get_shader_parameter("interior_roles") == RUPTURE.section_roles(RUPTURE.interior_of("glasswrights"))
 			and (src == null or HULL_INTERIOR.interior_material(src)),
 			path + " uses the shared glass interior, never the exterior paint patch")
 		if actual != null:
@@ -581,11 +582,11 @@ func _scrap_paint(node: Node3D, path: String) -> void:
 
 
 func _cut_finishes() -> void:
-	var metal := DEATH._slag_material({"faction": "voidsworn"})
-	var glass := DEATH._slag_material({"faction": "ithar", "cap_kind": DEATH.CAP_GLASS})
+	var metal := DEATH._slag_material({"faction": "sunward"})
+	var glass := DEATH._slag_material({"faction": "glasswrights", "cap_kind": DEATH.CAP_GLASS})
 	_check(not metal.shader.code.contains("sunward_cut") and glass.shader == metal.shader,
 		"pilot wreck cuts use the shared slag shader without a separate Sunward finish")
-	_check(glass.get_shader_parameter("cap_albedo") == DEATH._cap_albedo("ithar", "glass", Vector3.ONE * 0.32),
+	_check(glass.get_shader_parameter("cap_albedo") == DEATH._cap_albedo("glasswrights", "glass", Vector3.ONE * 0.32),
 		"Glasswright uses the shared glass role from the interior look")
 
 
@@ -597,16 +598,16 @@ func _fallback_finishes(root: Node) -> void:
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0})
 	var pool = fx.pools["plate"]
-	for faction: String in ["voidsworn", "ithar", "corsair"]:
-		var s = _ship(world, fx, "fallback_" + faction, faction, StandardMaterial3D.new())
+	for faction: String in ["sunward", "glasswrights", "hullbreakers"]:
+		var s = _ship(world, fx, "fallback_" + FactionIds.stem(faction), faction, StandardMaterial3D.new())
 		var before: int = pool.particles.size()
 		var plates: int = fx.dstate["debris"].size()
 		LAYERS.mod("debris").death_cloud(fx, DEATH, s, Vector3(0, 1.5, 0), Vector3.RIGHT, Vector3.ZERO, false)
-		if faction == "ithar":
+		if faction == "glasswrights":
 			_check(pool.particles.size() == before and fx.dstate["debris"].size() - plates <= DEATH.PILOT_PLATES and _hull_plates(fx, 999),
 				"Glasswright never adds a generic shard cloud, only a few panes in its own finish")
 			continue
-		if faction == "voidsworn":
+		if faction == "sunward":
 			_check(pool.particles.size() == before and fx.dstate["debris"].size() == plates + 1,
 				"Sunward with no prepared paint throws one shared physical fallback, not a cloud")
 			if fx.dstate["debris"].size() > plates:
@@ -620,7 +621,7 @@ func _fallback_finishes(root: Node) -> void:
 		for row in pool.particles.slice(before):
 			_check(int(row[FRAGMENTS.INTERIOR_ROW]) == RUPTURE.INTERIOR_FACTIONS.find(faction), faction + " fragment carries its victim interior")
 	# Like the simultaneous-death fixture, this hull uses Godot's default surface material.
-	var plain = _ship(world, fx, "fallback_unpainted", "voidsworn")
+	var plain = _ship(world, fx, "fallback_unpainted", "sunward")
 	var plates: int = fx.dstate["debris"].size()
 	LAYERS.mod("debris").death_cloud(fx, DEATH, plain, Vector3(0, 1.5, 0), Vector3.RIGHT, Vector3.ZERO, false)
 	_check(fx.dstate["debris"].size() == plates + 1, "a hull without an assigned material still throws a rigid plate")
@@ -641,7 +642,7 @@ func _scrap_prep_fallback(root: Node) -> void:
 	fx.setup({"quality": "high", "unit": 1.0})
 	var paint := StandardMaterial3D.new()
 	paint.albedo_color = Color(0.21, 0.44, 0.17)
-	var ship = _ship(world, fx, "new_sunward_hull", "voidsworn", paint)
+	var ship = _ship(world, fx, "new_sunward_hull", "sunward", paint)
 	var spec := PILOT._scrap_specs(PILOT.SUNWARD)
 	_check(PILOT.death_key(ship) == PILOT.SUNWARD, "a different Sunward hull code still keys by drumbeat")
 	_check(not PILOT.prepare_scrap(fx, ship, PILOT.SUNWARD, 0) and not ship.has_meta("pilot_scrap_paint"),
@@ -805,7 +806,7 @@ func _default_atlas_fallback(root: Node) -> void:
 	fx.manual = true
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
-	var s = _ship(world, fx, "V16_37", "voidsworn")
+	var s = _ship(world, fx, "V16_37", "sunward")
 	var p := Vector3(0.0, 1.5, 0.0)
 	var frame: Transform3D = s.xf()
 	var hit_maps: Dictionary = PILOT.event(PILOT.HIT)["maps"]
@@ -852,7 +853,7 @@ func _hit_surface_fallback(root: Node, has_mesh: bool) -> void:
 	fx.manual = true
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
-	var s = _ship(world, fx, "hit_surface_fallback", "voidsworn")
+	var s = _ship(world, fx, "hit_surface_fallback", "sunward")
 	s.root.position = Vector3(8.0, 2.0, -12.0)
 	var lp := Vector3(0.0, 1.5, 0.0)
 	var label := "probe miss" if has_mesh else "no mesh"
@@ -883,7 +884,7 @@ func _hit_survives_shield_break_kill(root: Node) -> void:
 	fx.manual = true
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
-	var s = _ship(world, fx, "dying_hit", "voidsworn")
+	var s = _ship(world, fx, "dying_hit", "sunward")
 	var p := Vector3(0.0, 1.5, 0.0)
 	var at: float = fx.now
 	WEAP._impact(fx, "macro", 3, s, {"p": p, "n": Vector3.UP, "lp": p, "ln": Vector3.UP, "through": {}, "breaking": true},
@@ -909,7 +910,7 @@ func _hit_survives_target_removal(root: Node, before_impact: bool) -> void:
 	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
 	fx.check_radius = true
 	fx.surface_origins = []
-	var s = _ship(world, fx, "removed_hit", "voidsworn")
+	var s = _ship(world, fx, "removed_hit", "sunward")
 	var hull_root: Node3D = s.root
 	hull_root.transform = Transform3D(Basis(Vector3.FORWARD, 0.3), Vector3(8.0, 2.0, -12.0))
 	var lp := Vector3(0.5, 1.5, 0.0)
@@ -983,7 +984,7 @@ func _paint_hold_cap(root: Node, faction: String, prebuilt: bool, allow_upload :
 	fx.manual = true
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0})
-	var s = _ship(world, fx, "slow_" + faction, faction, StandardMaterial3D.new())
+	var s = _ship(world, fx, "slow_" + FactionIds.stem(faction), faction, StandardMaterial3D.new())
 	DEATH.precompute(fx, s)
 	if s.has_meta("cut_task"):
 		fx.join_death_cut(s.get_meta("cut_task"), Time.get_ticks_msec() + 2000)
@@ -1017,7 +1018,7 @@ func _late_cut_upload(root: Node) -> void:
 	fx.manual = true
 	world.add_child(fx)
 	fx.setup({"quality": "low", "unit": 1.0})
-	var s = _ship(world, fx, "late_upload", "voidsworn", StandardMaterial3D.new())
+	var s = _ship(world, fx, "late_upload", "sunward", StandardMaterial3D.new())
 	DEATH.precompute(fx, s)
 	fx.death(s.id, "big")
 	var job: Dictionary = s.get_meta("cut_job", {})
@@ -1070,7 +1071,7 @@ func _surface_sequence(root: Node, code: String, faction: String) -> void:
 	var limit: float = s.hull.L * 0.001
 	var negative := _distance_to_hull(faces, detached)
 	_check(negative > limit, faction + " off-hull origin on the same incoming ray must fail")
-	if faction == "voidsworn":
+	if faction == "sunward":
 		var before: int = fx.pools["rib"].emitted
 		WEAP._impact(fx, "macro", 3, s, {"p": s.to_world(detached), "n": Vector3.UP}, fx.now, Color.WHITE,
 			Vector3.DOWN, {"hull": 30.0, "crit": true}, 1.0, 0.15)
@@ -1089,7 +1090,7 @@ func _surface_sequence(root: Node, code: String, faction: String) -> void:
 		counts[entry[1]] = counts.get(entry[1], 0) + 1
 		_check(d <= limit, "%s %s misses hull by %.4f (limit %.4f)" % [faction, entry[1], d, limit])
 	var expected := ["death flash", "death fireball", "death vent", "death debris"]
-	if faction == "voidsworn": expected.append_array(["hit flash", "hit fireball", "hit puff", "hit debris", "hit vent"])
+	if faction == "sunward": expected.append_array(["hit flash", "hit fireball", "hit puff", "hit debris", "hit vent"])
 	for kind in expected: _check(counts.has(kind), "%s logs the %s origin" % [faction, kind])
 	print("PILOT_SURFACE %s origins=%d max=%.5f margin=%.5f negative=%.5f %s" % [faction, fx.surface_origins.size(), far, limit, negative, counts])
 	world.free()
@@ -1119,7 +1120,7 @@ func _ordnance_surface(root: Node, look: String, detach: bool, glance := false) 
 	fx.surface_origins = []
 	fx.dstate["hit_logging"] = true
 	# Glass ricochets throw physical shards instead of the metal target's spark motes.
-	var s = _ship(world, fx, look, "ithar" if glance else "voidsworn", StandardMaterial3D.new(),
+	var s = _ship(world, fx, look, "glasswrights" if glance else "sunward", StandardMaterial3D.new(),
 		Transform3D(Basis(Vector3.FORWARD, 0.24), Vector3(2, 3, -1)))
 	var faces: PackedVector3Array = s.hull.tm.get_faces()
 	var ray: Dictionary = s.hull.ray(s.hull.c + Vector3.UP * s.hull.L, Vector3.DOWN)
@@ -1231,7 +1232,7 @@ func _ordnance_shield(root: Node, look: String) -> void:
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0, "reduce_flashing": true})
 	fx.surface_origins = []
-	var s = _ship(world, fx, look, "voidsworn")
+	var s = _ship(world, fx, look, "sunward")
 	var from := Vector3.UP * 30.0
 	var hd := {"shield": 10.0, "hull": 0.0, "section": "mid"}
 	var tg := WEAP._target(fx, s, s.to_world(s.hull.c), from, true, hd, -1, 1.0, {}, null, {}, true, true)
@@ -1280,12 +1281,12 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 	world.add_child(fx)
 	fx.setup({"quality": "high", "unit": 1.0})
 	var img := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.4, 0.25, 0.17) if faction == "voidsworn" else Color(0.12, 0.56, 0.76))
-	img.fill_rect(Rect2i(4, 0, 4, 8), Color(0.22, 0.14, 0.09) if faction == "voidsworn" else Color(0.48, 0.14, 0.57))
+	img.fill(Color(0.4, 0.25, 0.17) if faction == "sunward" else Color(0.12, 0.56, 0.76))
+	img.fill_rect(Rect2i(4, 0, 4, 8), Color(0.22, 0.14, 0.09) if faction == "sunward" else Color(0.48, 0.14, 0.57))
 	var texture := ImageTexture.create_from_image(img)
 	var paint := StandardMaterial3D.new()
 	paint.albedo_texture = texture
-	if faction == "ithar":
+	if faction == "glasswrights":
 		paint.emission_enabled = true
 		paint.emission_texture = texture
 		paint.emission_energy_multiplier = 2.0
@@ -1293,13 +1294,13 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 		paint.clearcoat = 0.6
 		paint.clearcoat_roughness = 0.08
 	var pose := Transform3D(Basis(Vector3.UP, 0.09), Vector3(0.2, 0.0, 0.0))
-	var s = _ship(world, fx, "swap_" + faction, faction, paint, pose)
+	var s = _ship(world, fx, "swap_" + FactionIds.stem(faction), faction, paint, pose)
 	var probes: Array[GlintProbe] = []
-	if faction == "ithar": probes = _watch_glints(fx)
+	if faction == "glasswrights": probes = _watch_glints(fx)
 	var last_hit := pose * Vector3(-3.0, 1.5, 0.8)
 	var kill_contact := pose * Vector3(3.0, 1.5, -0.8)
 	var live: MeshInstance3D = s.meshes[0]
-	if faction == "ithar":
+	if faction == "glasswrights":
 		DEATH.precompute(fx, s)
 		if s.has_meta("cut_task"):
 			fx.join_death_cut(s.get_meta("cut_task"), Time.get_ticks_msec() + 2000)
@@ -1311,12 +1312,12 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 		s.set_meta("last_hit", [last_hit, Vector3.DOWN, fx.now])
 		s.set_meta("death_kill", {"contact": Vector3.INF})
 		_check(DEATH._glass_tell_origin(fx, s) == last_hit, "Glasswright uses a fresh hit when the kill contact is invalid")
-	fx.death(s.id, "big", {"contact": kill_contact} if faction == "ithar" else {})
+	fx.death(s.id, "big", {"contact": kill_contact} if faction == "glasswrights" else {})
 	# A different live material value from the template makes resetting the paint at the swap a real test failure.
 	var powered := live.get_active_material(0) as ShaderMaterial
 	if powered != null:
 		powered.set_shader_parameter("hull_albedo", Color(0.68, 0.78, 0.83))
-		powered.set_shader_parameter("fx_weather", 0.25 if faction == "voidsworn" else 0.0)
+		powered.set_shader_parameter("fx_weather", 0.25 if faction == "sunward" else 0.0)
 	if s.has_meta("cut_task"):
 		fx.join_death_cut(s.get_meta("cut_task"), Time.get_ticks_msec() + 2000)
 	var before: ShaderMaterial
@@ -1367,7 +1368,7 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 		var intact := _luma(live.mesh.surface_get_arrays(0), before, img)
 		var wreck := Vector2.ZERO
 		var glass_faces := 0
-		if faction == "ithar":
+		if faction == "glasswrights":
 			var span: Variant = before.get_shader_parameter("glass_web_span")
 			var uniforms := before.shader.get_shader_uniform_list()
 			_check(uniforms.any(func(u): return str(u["name"]) == "glass_web_span") and
@@ -1383,9 +1384,9 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 		for geo: ArrayMesh in job["meshes"]:
 			for si in geo.get_surface_count():
 				var finish := geo.surface_get_material(si) as ShaderMaterial
-				if faction == "ithar" and finish != null and finish.get_shader_parameter("cap_kind") == DEATH.CAP_GLASS:
+				if faction == "glasswrights" and finish != null and finish.get_shader_parameter("cap_kind") == DEATH.CAP_GLASS:
 					glass_faces += 1
-					_check(finish.get_shader_parameter("cap_albedo") == DEATH._cap_albedo("ithar", "glass", Vector3.ONE * 0.32),
+					_check(finish.get_shader_parameter("cap_albedo") == DEATH._cap_albedo("glasswrights", "glass", Vector3.ONE * 0.32),
 						"Glasswright uses the shared glass cut colour")
 				if finish == null or not finish.shader.code.contains("uniform vec4 hull_albedo"): continue
 				# Issue 2966 r8b: Sunward's painted wreck uses the live shader's wreck copy (the same code plus the back-face
@@ -1400,23 +1401,23 @@ func _swap(root: Node, faction: String, miss_scrap := false) -> void:
 					faction + " keeps original part-space detail on the moved vertices")
 				_check(finish.get_shader_parameter("hull_color") == texture, faction + " retains the living hull's albedo texture")
 				_check(finish.get_shader_parameter("fx_weather") == before.get_shader_parameter("fx_weather"), faction + " retains wear")
-				_check((finish.get_shader_parameter("death_glass_pigment") == true) == (faction == "ithar"),
+				_check((finish.get_shader_parameter("death_glass_pigment") == true) == (faction == "glasswrights"),
 					faction + " only Glasswright keeps unpowered pane pigment")
-				if faction == "ithar":
+				if faction == "glasswrights":
 					_check(finish.get_shader_parameter("hull_emission") == texture
 						and is_equal_approx(float(finish.get_shader_parameter("hull_coat")), 0.6),
 						"Glasswright keeps the pane dye mask and clearcoat on the cut surface")
 					_check(finish.get_shader_parameter("glass_web_span") == Vector2.ZERO,
 						"Glasswright keeps pane cracks off the released pieces")
 				wreck += _luma(geo.surface_get_arrays(si), finish, img)
-		if faction == "ithar":
+		if faction == "glasswrights":
 			_check(glass_faces > 0, "Glasswright fracture exposes tinted cut faces")
 		var intact_mean := intact.x / maxf(intact.y, 0.001)
 		var wreck_mean := wreck.x / maxf(wreck.y, 0.001)
 		var delta := absf(wreck_mean / maxf(intact_mean, 0.001) - 1.0)
 		_check(intact_mean > 0.01 and wreck.y > 0.0 and delta <= 0.10, faction + " wreck luma is within 10% of the previous frame")
 		print("PILOT_SWAP %s mean linear paint luma %.4f -> %.4f (%.2f%%)" % [faction, intact_mean, wreck_mean, delta * 100.0])
-	if faction == "voidsworn":
+	if faction == "sunward":
 		_check(saw_seams and not s.has_meta("death_tell_mesh"), "Sunward shows the shared cut edges before release and clears the tell on swap")
 	else:
 		var plan: Dictionary = job.get("plan", {})
@@ -1692,20 +1693,20 @@ func run(root: Node, unbound: bool) -> int:
 	OS.set_environment("VS_LAYER_SPLIT", "all,scorch")   # issue 3123: "all" leaves scorch out
 	LAYERS.reset()
 	_blast_scale()
-	_death(root, PILOT.SUNWARD, "V16_37", "voidsworn")
-	_death(root, PILOT.GLASS, "I15_11", "ithar")
+	_death(root, PILOT.SUNWARD, "V16_37", "sunward")
+	_death(root, PILOT.GLASS, "I15_11", "glasswrights")
 	_metal_core_palettes(root)
 	_cut_finishes()
 	_fallback_finishes(root)
 	_scrap_prep_fallback(root)
-	_hit(root, "all", {"hull": 30.0}, "voidsworn", true)
-	_hit(root, "all", {"hull": 30.0, "crit": true}, "voidsworn", true)
-	_hit(root, "all", {"hull": 30.0}, "hegemony", false, "plasma")
-	_hit(root, "all", {"hull": 30.0}, "corsair", false, "gauss")
-	_hit(root, "all", {"hull": 2.0}, "voidsworn", false)
-	_hit(root, "all", {"hull": 30.0}, "ithar", false)
-	_hit(root, "all", {"hull": 30.0, "fatal": true}, "voidsworn", false)
-	_hit(root, "off", {"hull": 30.0}, "voidsworn", true)
+	_hit(root, "all", {"hull": 30.0}, "sunward", true)
+	_hit(root, "all", {"hull": 30.0, "crit": true}, "sunward", true)
+	_hit(root, "all", {"hull": 30.0}, "meridian", false, "plasma")
+	_hit(root, "all", {"hull": 30.0}, "hullbreakers", false, "gauss")
+	_hit(root, "all", {"hull": 2.0}, "sunward", false)
+	_hit(root, "all", {"hull": 30.0}, "glasswrights", false)
+	_hit(root, "all", {"hull": 30.0, "fatal": true}, "sunward", false)
+	_hit(root, "off", {"hull": 30.0}, "sunward", true)
 	_hit_surface_fallback(root, false)
 	_hit_surface_fallback(root, true)
 	_hit_survives_shield_break_kill(root)
@@ -1713,24 +1714,24 @@ func run(root: Node, unbound: bool) -> int:
 	OS.set_environment("VS_LAYER_SPLIT", "all,scorch")   # issue 3123: "all" leaves scorch out
 	LAYERS.reset()
 	await _hit_survives_target_removal(root, false)
-	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "torp")
-	_hit(root, "off", {"hull": 30.0}, "voidsworn", false, "star")
+	_hit(root, "off", {"hull": 30.0}, "sunward", false, "torp")
+	_hit(root, "off", {"hull": 30.0}, "sunward", false, "star")
 	_missing_hit_droplets(root)
 	_default_atlas_fallback(root)
-	_swap(root, "voidsworn")
-	_swap(root, "ithar")
-	_swap(root, "ithar", true)
-	_paint_hold_cap(root, "voidsworn", false)
-	_paint_hold_cap(root, "ithar", true)
-	_paint_hold_cap(root, "voidsworn", false, false)
+	_swap(root, "sunward")
+	_swap(root, "glasswrights")
+	_swap(root, "glasswrights", true)
+	_paint_hold_cap(root, "sunward", false)
+	_paint_hold_cap(root, "glasswrights", true)
+	_paint_hold_cap(root, "sunward", false, false)
 	_late_cut_upload(root)
-	_surface_sequence(root, "V16_37", "voidsworn")
-	_surface_sequence(root, "I15_11", "ithar")
+	_surface_sequence(root, "V16_37", "sunward")
+	_surface_sequence(root, "I15_11", "glasswrights")
 	if "--pilot-installed" in OS.get_cmdline_user_args():
-		_installed_paint(root, "V16_37", "voidsworn", SUNWARD_PLATES)
-		_installed_paint(root, "V17_37", "voidsworn", SUNWARD_PLATES)
-		_installed_paint(root, "V18_51", "voidsworn", SUNWARD_PLATES)
-		_installed_paint(root, "I15_11", "ithar", 21)
+		_installed_paint(root, "V16_37", "sunward", SUNWARD_PLATES)
+		_installed_paint(root, "V17_37", "sunward", SUNWARD_PLATES)
+		_installed_paint(root, "V18_51", "sunward", SUNWARD_PLATES)
+		_installed_paint(root, "I15_11", "glasswrights", 21)
 	OS.set_environment("VS_LAYER_SPLIT", "all,scorch")   # issue 3123: "all" leaves scorch out
 	LAYERS.reset()
 	for look in ["torp", "rockets"]:

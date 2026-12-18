@@ -33,7 +33,7 @@ func _run() -> void:
 		box.subdivide_width = 23; box.subdivide_height = 3; box.subdivide_depth = 5
 		mi.mesh = box
 		r.add_child(mi)
-		fx.add_ship("T", r, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0, "meshes": [mi]})
+		fx.add_ship("T", r, {"faction": "sunward", "cls": "Battleship", "size": 1.0, "meshes": [mi]})
 		var s = fx.ship("T")
 		for i in 120:
 			fx.step(1.0/60.0)

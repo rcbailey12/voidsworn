@@ -25,12 +25,12 @@ func _init() -> void:
 
 	# a real run: faction scope and the flat quarter
 	c.META["admirals"]["vaelen"] = true
-	c.newRun("vaelen", "ithar"); c.RUN["stats"]["battles"] = 8; c.endRun(false)
+	c.newRun("vaelen", "glasswrights"); c.RUN["stats"]["battles"] = 8; c.endRun(false)
 	check(c.masteryXP("vaelen") == 8 and c.masteryXP("aelith") == 2 and c.masteryXP("vex") == 0, "quarter rate and faction scope")
 	check(not c.META.has("heirs") and not c.META.has("shadowPool"), "a profile carries no heir and no shadow pool")
 	c.act("nameHeir", "aelith")
 	check(not c.META.has("heirs"), "the retired heir action does nothing")
-	c.newRun("vaelen", "ithar"); c.RUN["stats"]["battles"] = 8; c.endRun(true)
+	c.newRun("vaelen", "glasswrights"); c.RUN["stats"]["battles"] = 8; c.endRun(true)
 	var won: float = c.masteryXP("vaelen") - 8.0
 	check(won > 8.0 and is_equal_approx(c.masteryXP("aelith"), 2.0 + won * c.BENCH_SHARE), "a victory pays every benched admiral the same quarter of the flown earning")
 	var before = c.META.duplicate(true); c.endRun(true)
@@ -43,12 +43,12 @@ func _init() -> void:
 
 	# the award itself, case by case (bench order follows ADMIRALS: aelith, thorne, mirelle for the Glasswrights)
 	var cases := [
-		{"name": "fractional", "mastery": {}, "flown": "vaelen", "fac": "ithar", "xp": 1.0, "gain": 1.0, "over": 0.0, "bench": {"aelith": 0.25, "thorne": 0.25, "mirelle": 0.25}},
-		{"name": "active cap", "mastery": {"vaelen": cap - 1.0}, "flown": "vaelen", "fac": "ithar", "xp": 8.0, "gain": 1.0, "over": 7.0, "bench": {"aelith": 2.0, "thorne": 2.0, "mirelle": 2.0}},
-		{"name": "bench cap", "mastery": {"aelith": cap - 1.0}, "flown": "vaelen", "fac": "ithar", "xp": 8.0, "gain": 8.0, "over": 0.0, "bench": {"aelith": 1.0, "thorne": 2.0, "mirelle": 2.0}},
-		{"name": "all capped", "mastery": {"vaelen": cap - 1.0, "aelith": cap, "thorne": cap, "mirelle": cap}, "flown": "vaelen", "fac": "ithar", "xp": 8.0, "gain": 1.0, "over": 7.0, "bench": {"aelith": 0.0, "thorne": 0.0, "mirelle": 0.0}},
-		{"name": "old excess", "mastery": {"vaelen": cap + 85.0}, "flown": "vaelen", "fac": "ithar", "xp": 8.0, "gain": 0.0, "over": 8.0, "bench": {"aelith": 2.0, "thorne": 2.0, "mirelle": 2.0}},
-		{"name": "flown bonus", "mastery": {"vex": 49.0, "malek": 49.0}, "flown": "vex", "fac": "voidsworn", "xp": 8.0, "bonus": 4, "gain": 12.0, "over": 0.0, "bench": {"malek": 3.0, "ashgrove": 3.0, "thale": 3.0}},
+		{"name": "fractional", "mastery": {}, "flown": "vaelen", "fac": "glasswrights", "xp": 1.0, "gain": 1.0, "over": 0.0, "bench": {"aelith": 0.25, "thorne": 0.25, "mirelle": 0.25}},
+		{"name": "active cap", "mastery": {"vaelen": cap - 1.0}, "flown": "vaelen", "fac": "glasswrights", "xp": 8.0, "gain": 1.0, "over": 7.0, "bench": {"aelith": 2.0, "thorne": 2.0, "mirelle": 2.0}},
+		{"name": "bench cap", "mastery": {"aelith": cap - 1.0}, "flown": "vaelen", "fac": "glasswrights", "xp": 8.0, "gain": 8.0, "over": 0.0, "bench": {"aelith": 1.0, "thorne": 2.0, "mirelle": 2.0}},
+		{"name": "all capped", "mastery": {"vaelen": cap - 1.0, "aelith": cap, "thorne": cap, "mirelle": cap}, "flown": "vaelen", "fac": "glasswrights", "xp": 8.0, "gain": 1.0, "over": 7.0, "bench": {"aelith": 0.0, "thorne": 0.0, "mirelle": 0.0}},
+		{"name": "old excess", "mastery": {"vaelen": cap + 85.0}, "flown": "vaelen", "fac": "glasswrights", "xp": 8.0, "gain": 0.0, "over": 8.0, "bench": {"aelith": 2.0, "thorne": 2.0, "mirelle": 2.0}},
+		{"name": "flown bonus", "mastery": {"vex": 49.0, "malek": 49.0}, "flown": "vex", "fac": "sunward", "xp": 8.0, "bonus": 4, "gain": 12.0, "over": 0.0, "bench": {"malek": 3.0, "ashgrove": 3.0, "thale": 3.0}},
 	]
 	for f in cases:
 		var m = c.defaultMeta(); m["mastery"] = f["mastery"].duplicate()
@@ -66,7 +66,7 @@ func _init() -> void:
 		check(not c.META.has("shadowPool"), f["name"] + ": no pool after reopening")
 
 	# An old profile shares the bank once, then retires the pool and heir pick.
-	var old = c.defaultMeta(); old["heirs"] = {"ithar": "aelith"}; old["shadowPool"] = {"ithar": 20}; old["mastery"] = {"aelith": 10.0}
+	var old = c.defaultMeta(); old["heirs"] = {"glasswrights": "aelith"}; old["shadowPool"] = {"glasswrights": 20}; old["mastery"] = {"aelith": 10.0}
 	c.META = c.migrateMeta(old)
 	check(not c.META.has("heirs") and not c.META.has("shadowPool") and c.masteryXP("aelith") == 15.0, "old profiles share the bank with all four admirals")
 	c.META = c.migrateMeta(c.META)

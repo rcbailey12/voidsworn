@@ -42,7 +42,7 @@ func _run() -> void:
 	if not err.is_empty(): printerr(err); quit(1); return
 	C.fixed_clock = true
 	C.seed_rng(2080)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["credits"] = 650
 	C.RUN["cpCap"] = 40
 	C.RUN["inventory"] = ["prow"]
@@ -1800,7 +1800,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 	# distinct faction lighting/palette mood, >= 0.20 swept clearance on all 4 GLBs, uncropped beacons,
 	# and zero orphan nodes across repeated live faction switching.
 	var expected := {
-		"voidsworn": {
+		"sunward": {
 			"kit": "industrial",
 			"families": [
 				"bay_truss_unit", "bay_truss_joint", "bay_keel_rail", "bay_walkway_panel",
@@ -1812,7 +1812,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 			"forbidden": ["chorus_", "eclipse_", "glass_", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
 			"beacon_prefixes": ["bay_beacon_amber", "bay_beacon_red"],
 		},
-		"hegemony": {
+		"meridian": {
 			"kit": "industrial",
 			"families": [
 				"bay_truss_unit", "bay_truss_joint", "bay_keel_rail", "bay_walkway_panel",
@@ -1824,7 +1824,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 			"forbidden": ["chorus_", "eclipse_", "glass_", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
 			"beacon_prefixes": ["bay_beacon_amber", "bay_beacon_red"],
 		},
-		"corsair": {
+		"hullbreakers": {
 			"kit": "industrial",
 			"families": [
 				"bay_truss_unit", "bay_truss_joint", "bay_keel_rail", "bay_walkway_panel",
@@ -1846,7 +1846,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 			"forbidden": ["bay_truss", "bay_walkway", "bay_keel_rail", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
 			"beacon_prefixes": ["chorus_spore_lantern"],
 		},
-		"deathless": {
+		"eclipse": {
 			"kit": "eclipse",
 			"families": [
 				"eclipse_phase_arc", "eclipse_overhead_ring", "eclipse_spine_bar", "eclipse_anchor_node",
@@ -1856,7 +1856,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 			"forbidden": ["bay_truss", "bay_walkway", "bay_keel_rail", "bay_turntable", "bay_pedestal", "bay_crane_hook"],
 			"beacon_prefixes": ["eclipse_phase_beacon"],
 		},
-		"ithar": {
+		"glasswrights": {
 			"kit": "glasswright",
 			"families": [
 				"glass_kiln_arch", "glass_overhead_vault", "glass_prism_rib", "glass_lens_node",
@@ -1874,7 +1874,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 	var industrial_beacon_cols := {}
 	var checked_clearance_kits := {"industrial": true}
 	var void_box := AABB(Vector3(-1.0, -1.65, -1.0), Vector3(2.0, 0.95, 2.0))
-	for fac: String in ["voidsworn", "hegemony", "corsair", "chorus", "deathless", "ithar"]:
+	for fac: String in ["sunward", "meridian", "hullbreakers", "chorus", "eclipse", "glasswrights"]:
 		var spec: Dictionary = expected[fac]
 		var want_kit: String = spec["kit"]
 		check(Podium.bay_kit_id_for(fac) == want_kit, "%s maps to kit %s" % [fac, want_kit])
@@ -1950,7 +1950,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 			for k in families:
 				if nm.begins_with(k):
 					seen[k] = true
-			if fac == "ithar" and (mmi.layers & Podium.Look.RIM_SOFT_LAYER) != 0:
+			if fac == "glasswrights" and (mmi.layers & Podium.Look.RIM_SOFT_LAYER) != 0:
 				bad_rim_layer += 1
 			if bay_node != null and mmi.get_parent() == bay_node:
 				var mesh_aabb := mm.mesh.get_aabb()
@@ -2001,29 +2001,29 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 			_check_bay_swept_clearance_and_corners(stage, want_kit, false)
 
 	check(industrial_beacon_cols.size() == 3
-		and industrial_beacon_cols["voidsworn"] != industrial_beacon_cols["hegemony"]
-		and industrial_beacon_cols["voidsworn"] != industrial_beacon_cols["corsair"]
-		and industrial_beacon_cols["hegemony"] != industrial_beacon_cols["corsair"],
+		and industrial_beacon_cols["sunward"] != industrial_beacon_cols["meridian"]
+		and industrial_beacon_cols["sunward"] != industrial_beacon_cols["hullbreakers"]
+		and industrial_beacon_cols["meridian"] != industrial_beacon_cols["hullbreakers"],
 		"industrial factions apply distinct beacon palettes (%s)" % str(industrial_beacon_cols))
 
 	# Verify Artoo Blocker #1 (bay belongs to C.RUN["fac"] when active; falls back to ship faction only when C.RUN == null)
 	# and Artoo Note #2 (exact triangle-vs-cylinder clearance across all 6 factions' real XL dreadnought HullTable bounds).
 	var fac_small_templates := {
-		"voidsworn": "warden",
-		"hegemony": "h_picket",
-		"corsair": "c_raider",
+		"sunward": "warden",
+		"meridian": "h_picket",
+		"hullbreakers": "c_raider",
 		"chorus": "b_drone",
-		"deathless": "d_scythe",
-		"ithar": "i_wisp",
+		"eclipse": "d_scythe",
+		"glasswrights": "i_wisp",
 	}
 	var faction_dreadnoughts := [
-		{"fac": "voidsworn", "tpl": "ascendant", "dims": Vector3(27.00, 5.50, 7.14)},
-		{"fac": "hegemony", "tpl": "h_boss", "dims": Vector3(31.20, 4.49, 12.76)},
-		{"fac": "hegemony", "tpl": "h_boss", "dims": Vector3(34.641, 4.958548, 14.14508), "pivot_center": Vector3(-0.000002, 0.0, 0.0), "tag": "hegemony_XL_H4_11_exact"},
-		{"fac": "corsair", "tpl": "c_boss", "dims": Vector3(26.14, 9.39, 9.80)},
+		{"fac": "sunward", "tpl": "ascendant", "dims": Vector3(27.00, 5.50, 7.14)},
+		{"fac": "meridian", "tpl": "h_boss", "dims": Vector3(31.20, 4.49, 12.76)},
+		{"fac": "meridian", "tpl": "h_boss", "dims": Vector3(34.641, 4.958548, 14.14508), "pivot_center": Vector3(-0.000002, 0.0, 0.0), "tag": "hegemony_XL_H4_11_exact"},
+		{"fac": "hullbreakers", "tpl": "c_boss", "dims": Vector3(26.14, 9.39, 9.80)},
 		{"fac": "chorus", "tpl": "b_boss", "dims": Vector3(28.47, 8.48, 7.20)},
-		{"fac": "deathless", "tpl": "d_boss", "dims": Vector3(28.07, 6.44, 11.08)},
-		{"fac": "ithar", "tpl": "i_boss", "dims": Vector3(25.99, 6.99, 8.47)},
+		{"fac": "eclipse", "tpl": "d_boss", "dims": Vector3(28.07, 6.44, 11.08)},
+		{"fac": "glasswrights", "tpl": "i_boss", "dims": Vector3(25.99, 6.99, 8.47)},
 	]
 	var probe_manifest := ShipView.manifest()
 	var added_codes: Array[String] = []
@@ -2047,12 +2047,12 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 			ensure_fixture.call(HullTable.code_for(fac, cls), Vector3(10.0, 2.0, 3.0))
 
 	var saved_run = campaign.RUN
-	var saved_run_fac := str(campaign.RUN.get("fac", "voidsworn")) if campaign.RUN is Dictionary else "voidsworn"
+	var saved_run_fac := str(campaign.RUN.get("fac", "sunward")) if campaign.RUN is Dictionary else "sunward"
 	# 1. Active run lock: captured foreign prize hulls keep the player's C.RUN["fac"] bay while swapping the ship model.
-	for run_fac: String in ["voidsworn", "ithar"]:
+	for run_fac: String in ["sunward", "glasswrights"]:
 		campaign.RUN["fac"] = run_fac
 		var want_kit: String = expected[run_fac]["kit"]
-		for prize_fac: String in ["deathless", "hegemony"]:
+		for prize_fac: String in ["eclipse", "meridian"]:
 			var prize_tpl: String = fac_small_templates[prize_fac]
 			var prize_cls := str(campaign.HULLS[prize_tpl].get("cls", "Frigate"))
 			var prize_code := HullTable.code_for(prize_fac, prize_cls)
@@ -2128,7 +2128,7 @@ func _check_all_faction_bays(stage: Podium, campaign) -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(fp))
 
 	# Switch back to voidsworn and verify zero leaked orphan nodes
-	stage.set_bay_faction("voidsworn")
+	stage.set_bay_faction("sunward")
 	stage._frame()
 	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	check(orphans_after <= orphans_before,
@@ -2139,15 +2139,15 @@ func _check_real_installed_xl_hulls() -> void:
 	# Codex PR #3651 Run 2: fail-closed check against real installed XL hulls on disk.
 	# Never overwrites ShipView.manifest() with BoxMesh stand-ins; fails closed naming every missing hull.
 	var xl_specs := [
-		{"fac": "voidsworn", "tpl": "ascendant", "code": "V1b_r_23"},
-		{"fac": "hegemony", "tpl": "h_boss", "code": "H4_11"},
-		{"fac": "corsair", "tpl": "c_boss", "code": "C19_51"},
+		{"fac": "sunward", "tpl": "ascendant", "code": "V1b_r_23"},
+		{"fac": "meridian", "tpl": "h_boss", "code": "H4_11"},
+		{"fac": "hullbreakers", "tpl": "c_boss", "code": "C19_51"},
 		{"fac": "chorus", "tpl": "b_boss", "code": "B16_23"},
-		{"fac": "deathless", "tpl": "d_boss", "code": "D22_23"},
-		{"fac": "ithar", "tpl": "i_boss", "code": "I8_37"},
+		{"fac": "eclipse", "tpl": "d_boss", "code": "D22_23"},
+		{"fac": "glasswrights", "tpl": "i_boss", "code": "I8_37"},
 	]
 	var live_manifest := ShipView.manifest()
-	var saved_run_fac := str(C.RUN.get("fac", "voidsworn")) if C.RUN is Dictionary else "voidsworn"
+	var saved_run_fac := str(C.RUN.get("fac", "sunward")) if C.RUN is Dictionary else "sunward"
 	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	var missing_hulls: Array[String] = []
 	for spec: Dictionary in xl_specs:

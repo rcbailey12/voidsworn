@@ -93,7 +93,7 @@ func check_card(c: CampaignScript, base: Dictionary, card: Dictionary) -> void:
 	var id: String = base["id"]
 	var faction: String = c.RUN["fac"]
 	var context := "%s/%s" % [faction, id]
-	var scan_copy := faction in ["chorus", "deathless"]
+	var scan_copy := faction in ["chorus", "eclipse"]
 	var variant: Dictionary = base.get("v", {}).get(faction, {})
 	check(card["t"] == variant.get("t", base["t"]) and card["b"] == variant.get("b", base["b"])
 		and card["o"] == variant.get("o", base["o"]), context + " showed the wrong faction copy")
@@ -196,7 +196,7 @@ func check_cards(c: CampaignScript, cards: Dictionary) -> void:
 		"Chorus boarders retain their key and use the biological name")
 	check(CampaignScript.BattleAPI.hunter_entry(c.HUNTER_WEAK, "flank", "chorus")["n"] == "Thin aft hide",
 		"Chorus flank retains its key and uses the biological name")
-	check(CampaignScript.BattleAPI.hunter_entry(c.HUNTER_WEAK, "flank", "corsair")["n"] == "Thin stern plating",
+	check(CampaignScript.BattleAPI.hunter_entry(c.HUNTER_WEAK, "flank", "hullbreakers")["n"] == "Thin stern plating",
 		"Other factions still use the base weakness name")
 
 func state(c: CampaignScript) -> Dictionary:
@@ -242,7 +242,7 @@ func play(faction: String, seed: int, rows: Dictionary, total: Dictionary) -> vo
 		var acts := c.screen_acts().filter(func(a): return a[2] == 1)
 		if c.modal_d != null and c.modal_d["kind"] == "event" and not c.cur_event.get("arc", false):
 			event_id = c.cur_event["id"]
-			if faction in ["chorus", "deathless"]:
+			if faction in ["chorus", "eclipse"]:
 				var base: Dictionary = c.EVENTS.filter(func(e): return e["id"] == event_id)[0]
 				check(c.modal_d["data"]["ev"] == c._event_for_faction(base),
 					"%s/%s did not show its faction card" % [faction, event_id])
@@ -261,7 +261,7 @@ func play(faction: String, seed: int, rows: Dictionary, total: Dictionary) -> vo
 				check(c.page["data"]["cfg"].get("eventRelic", false), "%s lost its event battle route" % event_id)
 			elif c.modal_d == null or c.modal_d["kind"] != "event_result":
 				check(false, "%s lost its event result route" % event_id)
-			elif faction in ["chorus", "deathless"]:
+			elif faction in ["chorus", "eclipse"]:
 				for line in c.modal_d["data"]["lines"]:
 					check_copy(line, "%s/%s result" % [faction, event_id])
 		else:

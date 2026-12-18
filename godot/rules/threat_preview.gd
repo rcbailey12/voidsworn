@@ -281,7 +281,7 @@ class ScoringRead extends Rules:
 
 	# Mirror aiUnit's pose comparisons without running any of its actions.
 	func _firing_pose(u: Dictionary, ready: Array, aim) -> Dictionary:
-		var prof: Dictionary = hunterProf(u, FACTION_AI.get(u["fac"], FACTION_AI["voidsworn"]))
+		var prof: Dictionary = hunterProf(u, FACTION_AI.get(u["fac"], FACTION_AI["sunward"]))
 		var hp_fraction: float = u["hp"] / maxf(1.0, u["maxHp"])
 		var hurt := hp_fraction < 0.3 or (hp_fraction <= 0.45 and jt(u.get("aiHurt")))
 		var k := 1.0 if hurt else clampf((0.6 - hp_fraction) / 0.3, 0.0, 1.0)

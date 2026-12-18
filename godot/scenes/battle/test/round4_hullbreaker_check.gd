@@ -12,7 +12,7 @@ class Replay extends "res://scenes/battle/battle.gd":
 	var salvos := {}
 
 	func _args() -> void:
-		args = {"bot": true, "fac": "corsair", "obj": "ambush", "map": "open",
+		args = {"bot": true, "fac": "hullbreakers", "obj": "ambush", "map": "open",
 			"seed": 31, "movement": "brisk", "no-tips": true, "noworld": true}
 
 	func _bot_step() -> void:

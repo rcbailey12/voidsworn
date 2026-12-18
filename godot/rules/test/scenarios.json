@@ -9,7 +9,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -33,7 +33,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_boss",
    "h_interdictor",
@@ -56,7 +56,7 @@
    "warden",
    "warden"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_reaver",
@@ -86,7 +86,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -124,7 +124,7 @@
    "warden",
    "warden"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_marauder",
@@ -163,7 +163,7 @@
    "warden",
    "warden"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_hulk",
    "c_marauder",
@@ -192,7 +192,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "arch": "carrier",
   "col": 4,
   "map": "station",
@@ -215,7 +215,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "ithar",
+  "fac": "glasswrights",
   "enemies": [
    "i_carrier",
    "i_blade",
@@ -307,7 +307,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "arch": "heavy",
   "mod": "bounty",
   "col": 3,
@@ -468,7 +468,7 @@
   "sector": 2,
   "obj": "defend",
   "map": "station",
-  "fac": "hegemony",
+  "fac": "meridian",
   "fleet": [
    "penitent",
    "harrow",
@@ -495,7 +495,7 @@
   "sector": 2,
   "obj": "hunt",
   "map": "belt",
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "fleet": [
    "penitent",
    "harrow",
@@ -548,7 +548,7 @@
   "sector": 2,
   "obj": "break",
   "map": "open",
-  "fac": "ithar",
+  "fac": "glasswrights",
   "fleet": [
    "penitent",
    "harrow",
@@ -576,7 +576,7 @@
   "sector": 2,
   "obj": "hold",
   "map": "graveyard",
-  "fac": "deathless",
+  "fac": "eclipse",
   "ai": "standard",
   "fleet": [
    "penitent",
@@ -603,7 +603,7 @@
   "sector": 3,
   "obj": "hold",
   "map": "planet",
-  "fac": "hegemony",
+  "fac": "meridian",
   "fleet": [
    "cathedral",
    "reliquary",
@@ -630,7 +630,7 @@
   "sector": 1,
   "obj": "ambush",
   "map": "belt",
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "fleet": [
    "harrow",
    "warden",
@@ -655,7 +655,7 @@
   "sector": 2,
   "obj": "flagship",
   "map": "station",
-  "fac": "hegemony",
+  "fac": "meridian",
   "fleet": [
    "penitent",
    "harrow",
@@ -681,7 +681,7 @@
   "sector": 3,
   "obj": "rout",
   "map": "storm",
-  "fac": "deathless",
+  "fac": "eclipse",
   "fleet": [
    "cathedral",
    "penitent",
@@ -709,7 +709,7 @@
   "sector": 1,
   "obj": "rout",
   "map": "open",
-  "fac": "hegemony",
+  "fac": "meridian",
   "col": 0,
   "fleet": [
    "harrow",
@@ -728,7 +728,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_interdictor",
@@ -755,7 +755,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_reaver",
@@ -788,7 +788,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion",
    "h_vanguard",
@@ -824,7 +824,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "kind": "boss",
   "obj": "rout",
   "shape": "open",
@@ -841,7 +841,7 @@
   "seed": 25025,
   "sector": 2,
   "admiral": "mott",
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "fleet": [
    "c_hulk",
    "c_hulk",
@@ -849,7 +849,7 @@
    "c_reaver",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "arch": "carrier",
   "col": 5,
   "kind": "battle",
@@ -876,7 +876,7 @@
   "seed": 26026,
   "sector": 2,
   "admiral": "kassar",
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "fleet": [
    "h_vanguard",
    "h_interdictor",
@@ -884,7 +884,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion",
    "h_interdictor",
@@ -906,7 +906,7 @@
   "seed": 27027,
   "sector": 2,
   "admiral": "aelith",
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "fleet": [
    "i_carrier",
    "i_song",
@@ -936,7 +936,7 @@
   "seed": 28028,
   "sector": 3,
   "admiral": "nekhet",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "fleet": [
    "d_harvester",
    "d_jackal",
@@ -945,7 +945,7 @@
    "d_scythe",
    "d_scythe"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester",
    "d_harvester",
@@ -976,7 +976,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_interdictor",
@@ -987,7 +987,7 @@
   "hunter": {
    "name": "Varro",
    "title": "Admiral",
-   "fac": "hegemony",
+   "fac": "meridian",
    "weak": [
     "flank",
     "anchor"
@@ -1116,7 +1116,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_interdictor",
@@ -1137,7 +1137,7 @@
   "sector": 1,
   "obj": "rout",
   "map": "open",
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "fleet": [
    "warden",
    "warden",
@@ -1162,7 +1162,7 @@
   "sector": 2,
   "obj": "rout",
   "map": "belt",
-  "fac": "ithar",
+  "fac": "glasswrights",
   "fleet": [
    "cathedral",
    "penitent",
@@ -1211,11 +1211,11 @@
    "harrow",
    "warden"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "hunter": {
    "name": "KragTooth",
    "title": "Reaver-king",
-   "fac": "corsair",
+   "fac": "hullbreakers",
    "weak": [
     "flank",
     "brawl"
@@ -1257,11 +1257,11 @@
    "harrow",
    "warden"
   ],
-  "fac": "ithar",
+  "fac": "glasswrights",
   "hunter": {
    "name": "Aelwyn",
    "title": "Seraph",
-   "fac": "ithar",
+   "fac": "glasswrights",
    "weak": [
     "ion",
     "torp"
@@ -1300,11 +1300,11 @@
    "harrow",
    "warden"
   ],
-  "fac": "voidsworn",
+  "fac": "sunward",
   "hunter": {
    "name": "Varrow",
    "title": "Lord Censor",
-   "fac": "voidsworn",
+   "fac": "sunward",
    "weak": [
     "board",
     "slow"
@@ -1344,13 +1344,13 @@
    "harrow",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "campaign": true,
   "event_force": "reinf_enemy",
   "hunter": {
    "name": "Ilsa Valk",
    "title": "Grand Admiral",
-   "fac": "hegemony",
+   "fac": "meridian",
    "weak": [
     "anchor",
     "flank"
@@ -1390,11 +1390,11 @@
    "harrow",
    "warden"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "hunter": {
    "name": "Aldric",
    "title": "Ash-king",
-   "fac": "deathless",
+   "fac": "eclipse",
    "weak": [
     "slow",
     "ion"
@@ -1476,7 +1476,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "alt": {
    "mode": "alternating",
    "from": "settings"
@@ -1495,7 +1495,7 @@
   "seed": 42042,
   "sector": 1,
   "admiral": "reyes",
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "col": 2,
   "fleet": [
    "h_vanguard",
@@ -1503,7 +1503,7 @@
    "h_picket",
    "h_dominion"
   ],
-  "fac": "corsair"
+  "fac": "hullbreakers"
  },
  "s43": {
   "encounterCurve": 1,
@@ -1525,7 +1525,7 @@
    "b_drone",
    "b_drone"
   ],
-  "fac": "ithar"
+  "fac": "glasswrights"
  },
  "s44": {
   "obj": "rout",
@@ -1539,13 +1539,13 @@
   "map": "belt",
   "seed": 44044,
   "admiral": "grax",
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "fleet": [
    "c_marauder_g",
    "c_reaver",
    "c_raider"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_jackal_h",
    "d_jackal",
@@ -1570,7 +1570,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "ithar",
+  "fac": "glasswrights",
   "enemies": [
    "i_carrier_a",
    "i_blade",
@@ -1594,7 +1594,7 @@
    "cathedral",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor_e",
    "h_vanguard",
@@ -1614,7 +1614,7 @@
   "sector": 1,
   "obj": "rout",
   "map": "open",
-  "fac": "hegemony",
+  "fac": "meridian",
   "col": 0,
   "fleet": [
    "harrow",
@@ -1633,7 +1633,7 @@
   "seed": 48048,
   "sector": 2,
   "admiral": "sable",
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "fleet": [
    "c_reaver",
    "c_reaver",
@@ -1662,7 +1662,7 @@
   "sector": 1,
   "obj": "rout",
   "map": "open",
-  "fac": "hegemony",
+  "fac": "meridian",
   "col": 0,
   "fleet": [
    "harrow",
@@ -1688,7 +1688,7 @@
   "sector": 1,
   "obj": "rout",
   "map": "open",
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "col": 0,
   "fleet": [
    "harrow",
@@ -1709,7 +1709,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -1721,7 +1721,7 @@
   "dep": "line",
   "kind": "battle",
   "rounds": 12,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "storyMods": {
    "power": true
   }
@@ -1736,7 +1736,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -1748,7 +1748,7 @@
   "dep": "line",
   "kind": "battle",
   "rounds": 12,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "storyMods": {
    "syncDown": true
   }
@@ -1763,7 +1763,7 @@
    "b_spitter",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -1790,7 +1790,7 @@
    "b_spitter",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -1812,13 +1812,13 @@
   "seed": 13455,
   "sector": 2,
   "admiral": "aelith",
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "fleet": [
    "i_carrier",
    "i_song",
    "i_blade"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_interdictor",
@@ -1839,13 +1839,13 @@
   "seed": 13455,
   "sector": 2,
   "admiral": "aelith",
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "fleet": [
    "i_carrier",
    "i_song",
    "i_blade"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_interdictor",
@@ -1866,14 +1866,14 @@
   "seed": 5717,
   "sector": 1,
   "admiral": "vex",
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "fleet": [
    "penitent",
    "harrow",
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -1891,7 +1891,7 @@
  },
  "t_casttwice": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -1906,7 +1906,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -1925,7 +1925,7 @@
  },
  "t_flakskip": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -1940,7 +1940,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -1961,7 +1961,7 @@
  },
  "t_lensaloft": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -1976,7 +1976,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -1993,7 +1993,7 @@
  },
  "t_longfocus": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2009,7 +2009,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester",
    "d_scythe_s"
@@ -2025,7 +2025,7 @@
  },
  "t_recordedangle": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2041,7 +2041,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester",
    "d_scythe_s"
@@ -2058,7 +2058,7 @@
  },
  "t_burnflaw": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2074,7 +2074,7 @@
    "i_song",
    "i_blade"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -2091,7 +2091,7 @@
  },
  "t_longlight": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2106,7 +2106,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -2123,7 +2123,7 @@
  },
  "t_flawforever": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2139,7 +2139,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester",
    "d_scythe_s"
@@ -2157,7 +2157,7 @@
  },
  "t_twoimages": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2172,7 +2172,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -2187,7 +2187,7 @@
  },
  "t_angles": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2203,7 +2203,7 @@
    "i_wisp",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -2218,7 +2218,7 @@
  },
  "t_refraction": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2233,7 +2233,7 @@
    "i_wisp",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -2250,7 +2250,7 @@
  },
  "t_mirrorturns": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2265,7 +2265,7 @@
    "i_wisp",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -2282,7 +2282,7 @@
  },
  "t_falsehulls": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2297,7 +2297,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -2314,7 +2314,7 @@
  },
  "t_rechargelit": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2329,7 +2329,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -2345,7 +2345,7 @@
  },
  "t_glasscorrected": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2360,7 +2360,7 @@
    "i_wisp",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "h_boss"
   ],
@@ -2377,7 +2377,7 @@
  },
  "t_hardlight": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2392,7 +2392,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -2409,7 +2409,7 @@
  },
  "t_wardglass": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2424,7 +2424,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -2441,7 +2441,7 @@
  },
  "t_deployread": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2456,7 +2456,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -2470,7 +2470,7 @@
  },
  "t_castcorrected": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2485,7 +2485,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -2499,7 +2499,7 @@
  },
  "t_flagshiplens": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2514,7 +2514,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -2529,7 +2529,7 @@
  },
  "t_firstlight": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2544,7 +2544,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -2559,7 +2559,7 @@
  },
  "t_heldaccount": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2573,7 +2573,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -2590,7 +2590,7 @@
  },
  "t_namedledger": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2604,7 +2604,7 @@
    "penitent",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -2620,7 +2620,7 @@
  },
  "t_inheritedaim": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -2633,7 +2633,7 @@
   "fleet": [
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -2649,7 +2649,7 @@
  },
  "t_everygun": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -2663,7 +2663,7 @@
    "penitent",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -2679,7 +2679,7 @@
  },
  "t_sworndeploy": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2693,7 +2693,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket"
   ],
@@ -2708,7 +2708,7 @@
  },
  "t_debtsreserve": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2722,7 +2722,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket"
   ],
@@ -2737,7 +2737,7 @@
  },
  "t_flagshipLedger": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2751,7 +2751,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -2766,7 +2766,7 @@
  },
  "t_standardreroll": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2779,7 +2779,7 @@
   "fleet": [
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket",
@@ -2796,7 +2796,7 @@
  },
  "t_preyname": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2810,7 +2810,7 @@
    "harrow",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -2826,7 +2826,7 @@
  },
  "t_salvotwohands": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2840,7 +2840,7 @@
    "harrow",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -2856,7 +2856,7 @@
  },
  "t_debthunts": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2869,7 +2869,7 @@
   "fleet": [
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -2886,7 +2886,7 @@
  },
  "t_twosalvos": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2900,7 +2900,7 @@
    "harrow",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -2916,7 +2916,7 @@
  },
  "t_namedprey": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2930,7 +2930,7 @@
    "harrow",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -2944,7 +2944,7 @@
  },
  "t_escortname": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2958,7 +2958,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -2974,7 +2974,7 @@
  },
  "t_firstwave": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -2988,7 +2988,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -3004,7 +3004,7 @@
  },
  "t_wingreserve": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3018,7 +3018,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -3034,7 +3034,7 @@
  },
  "t_generation": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3048,7 +3048,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -3064,7 +3064,7 @@
  },
  "t_wingsdebt": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3078,7 +3078,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -3094,7 +3094,7 @@
  },
  "t_rollwings": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3108,7 +3108,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -3122,7 +3122,7 @@
  },
  "t_oathwings": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3136,7 +3136,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_reaver",
@@ -3152,7 +3152,7 @@
  },
  "t_holdcounted": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3166,7 +3166,7 @@
    "cathedral",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -3182,7 +3182,7 @@
  },
  "t_oathstillness": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3196,7 +3196,7 @@
    "cathedral",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -3212,7 +3212,7 @@
  },
  "t_unpaid": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3227,7 +3227,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_vanguard"
@@ -3245,7 +3245,7 @@
  },
  "t_wallanswers": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3259,7 +3259,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -3275,7 +3275,7 @@
  },
  "t_irontestament": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3289,7 +3289,7 @@
    "cathedral",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -3303,8 +3303,8 @@
  },
  "t_ecl_restoreninth": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3336,8 +3336,8 @@
  },
  "t_ecl_restoredbeyond": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3369,8 +3369,8 @@
  },
  "t_ecl_copiescontribute": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3403,8 +3403,8 @@
  },
  "t_ecl_tenthframe": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3434,8 +3434,8 @@
  },
  "t_ecl_earliercopy": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3465,8 +3465,8 @@
  },
  "t_ecl_arcswarm": {
   "sector": 1,
-  "fac": "corsair",
-  "fac_player": "deathless",
+  "fac": "hullbreakers",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3501,8 +3501,8 @@
  },
  "t_ecl_noonchoice": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3534,8 +3534,8 @@
  },
  "t_ecl_copyfires": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3568,8 +3568,8 @@
  },
  "t_ecl_coronashadow": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "storm",
@@ -3601,8 +3601,8 @@
  },
  "t_ecl_everyframe": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3634,8 +3634,8 @@
  },
  "t_ecl_noonrepeat": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3665,8 +3665,8 @@
  },
  "t_ecl_onesuncopy": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3696,8 +3696,8 @@
  },
  "t_ecl_copiedbehind": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3729,8 +3729,8 @@
  },
  "t_ecl_unseenarchive": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3762,8 +3762,8 @@
  },
  "t_ecl_uncopiedtarget": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3795,8 +3795,8 @@
  },
  "t_ecl_iterationkill": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3828,8 +3828,8 @@
  },
  "t_ecl_silentarchive": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3861,8 +3861,8 @@
  },
  "t_ecl_outshadow": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3892,8 +3892,8 @@
  },
  "t_ecl_longcopy": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -3923,8 +3923,8 @@
  },
  "t_ecl_platesshadow": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3956,8 +3956,8 @@
  },
  "t_ecl_twicerestored": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -3989,8 +3989,8 @@
  },
  "t_ecl_layersshift": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -4023,8 +4023,8 @@
  },
  "t_ecl_nolayer": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -4056,8 +4056,8 @@
  },
  "t_ecl_stillness": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -4090,8 +4090,8 @@
  },
  "t_ecl_tenthousand": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -4122,8 +4122,8 @@
  },
  "t_ecl_restoredfleet": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -4153,8 +4153,8 @@
  },
  "t_ecl_iterationswap": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -4190,8 +4190,8 @@
  },
  "t_ecl_flagshipindex": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -4222,8 +4222,8 @@
  },
  "t_ecl_framezero": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -4268,7 +4268,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -4301,7 +4301,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -4331,7 +4331,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -4361,7 +4361,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4391,7 +4391,7 @@
    "b_razor",
    "b_razor"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4421,7 +4421,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4455,7 +4455,7 @@
    "b_razor",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion",
    "h_picket"
@@ -4489,7 +4489,7 @@
    "b_drone",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion",
    "h_picket"
@@ -4521,7 +4521,7 @@
    "b_drone",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -4551,7 +4551,7 @@
    "b_spitter",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4579,7 +4579,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4612,7 +4612,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -4643,7 +4643,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -4674,7 +4674,7 @@
    "b_drone",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4703,7 +4703,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -4732,7 +4732,7 @@
    "b_drone",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4761,7 +4761,7 @@
    "b_spitter",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -4791,7 +4791,7 @@
   "fleet": [
    "b_brood"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4821,7 +4821,7 @@
    "b_spitter",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4852,7 +4852,7 @@
    "b_spitter",
    "b_razor"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -4885,7 +4885,7 @@
    "b_spitter",
    "b_spitter"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_boss"
   ],
@@ -4915,7 +4915,7 @@
    "b_spitter",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4943,7 +4943,7 @@
    "b_spitter",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -4974,7 +4974,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -5003,7 +5003,7 @@
    "b_razor",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -5033,7 +5033,7 @@
    "b_razor",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket"
   ],
@@ -5048,7 +5048,7 @@
  },
  "t_hb_runbigger": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5063,7 +5063,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5081,7 +5081,7 @@
  },
  "t_hb_railboarding": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5096,7 +5096,7 @@
    "c_raider",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5114,7 +5114,7 @@
  },
  "t_hb_packcloses": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5129,7 +5129,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5147,7 +5147,7 @@
  },
  "t_hb_rushrail": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5162,7 +5162,7 @@
    "c_raider",
    "c_marauder"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5181,7 +5181,7 @@
  },
  "t_hb_allscars": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5196,7 +5196,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5214,7 +5214,7 @@
  },
  "t_hb_mawopens": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5229,7 +5229,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -5247,7 +5247,7 @@
  },
  "t_hb_burncarry": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5262,7 +5262,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5278,7 +5278,7 @@
  },
  "t_hb_warlordrun": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5293,7 +5293,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5309,7 +5309,7 @@
  },
  "t_hb_knifeback": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5324,7 +5324,7 @@
    "c_reaver",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5342,7 +5342,7 @@
  },
  "t_hb_darktorps": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5357,7 +5357,7 @@
    "c_reaver",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5375,7 +5375,7 @@
  },
  "t_hb_cutturn": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5390,7 +5390,7 @@
    "c_reaver",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5408,7 +5408,7 @@
  },
  "t_hb_secondknife": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5423,7 +5423,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5440,7 +5440,7 @@
  },
  "t_hb_smilecut": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5455,7 +5455,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5473,7 +5473,7 @@
  },
  "t_hb_everyknife": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -5489,7 +5489,7 @@
    "c_raider",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -5506,7 +5506,7 @@
  },
  "t_hb_darkknives": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5521,7 +5521,7 @@
    "c_reaver",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5536,7 +5536,7 @@
  },
  "t_hb_cutfeeds": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5551,7 +5551,7 @@
    "c_reaver",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5566,7 +5566,7 @@
  },
  "t_hb_patchedwing": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5580,7 +5580,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -5597,7 +5597,7 @@
  },
  "t_hb_hulkmore": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5611,7 +5611,7 @@
    "c_hulk",
    "c_marauder"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -5628,7 +5628,7 @@
  },
  "t_hb_retasked": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5642,7 +5642,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -5660,7 +5660,7 @@
  },
  "t_hb_wreckline": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5674,7 +5674,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -5691,7 +5691,7 @@
  },
  "t_hb_wholeyard": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5705,7 +5705,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -5722,7 +5722,7 @@
  },
  "t_hb_screaming": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5736,7 +5736,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5753,7 +5753,7 @@
  },
  "t_hb_swarmscrap": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5767,7 +5767,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -5782,7 +5782,7 @@
  },
  "t_hb_privatewing": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5796,7 +5796,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -5811,7 +5811,7 @@
  },
  "t_hb_weldmatters": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5825,7 +5825,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5842,7 +5842,7 @@
  },
  "t_hb_patchguns": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5857,7 +5857,7 @@
    "c_reaver",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5874,7 +5874,7 @@
  },
  "t_hb_scrapfront": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5888,7 +5888,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5905,7 +5905,7 @@
  },
  "t_hb_weldedfight": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5919,7 +5919,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5936,7 +5936,7 @@
  },
  "t_hb_doublebolted": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5950,7 +5950,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5967,7 +5967,7 @@
  },
  "t_hb_packbites": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -5981,7 +5981,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -5998,7 +5998,7 @@
  },
  "t_hb_weldedwhole": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6012,7 +6012,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -6027,7 +6027,7 @@
  },
  "t_hb_nothingbroken": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6041,7 +6041,7 @@
    "c_raider",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -6056,7 +6056,7 @@
  },
  "t_hb_preyscent": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6071,7 +6071,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -6089,7 +6089,7 @@
  },
  "t_hb_loosepack": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -6102,7 +6102,7 @@
   "fleet": [
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -6120,7 +6120,7 @@
  },
  "t_hb_firstscar": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6135,7 +6135,7 @@
    "c_marauder",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -6152,7 +6152,7 @@
  },
  "t_hb_trophystandard": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6165,7 +6165,7 @@
   "fleet": [
    "c_marauder"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket"
   ],
@@ -6182,7 +6182,7 @@
  },
  "t_heg_widenet": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6198,7 +6198,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6217,7 +6217,7 @@
  },
  "t_heg_secondvolley": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6232,7 +6232,7 @@
    "h_dominion",
    "h_vanguard"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_boss"
   ],
@@ -6250,7 +6250,7 @@
  },
  "t_heg_sharedsolution": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6266,7 +6266,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6285,7 +6285,7 @@
  },
  "t_heg_colddrill": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6301,7 +6301,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6320,7 +6320,7 @@
  },
  "t_heg_rollingfire": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6336,7 +6336,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6355,7 +6355,7 @@
  },
  "t_heg_irontempo": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6370,7 +6370,7 @@
    "h_dominion",
    "h_interdictor"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_dominion",
    "h_vanguard",
@@ -6389,7 +6389,7 @@
  },
  "t_heg_livingrelay": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6405,7 +6405,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6422,7 +6422,7 @@
  },
  "t_heg_onevoice": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6438,7 +6438,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6455,7 +6455,7 @@
  },
  "t_heg_formation": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6471,7 +6471,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6490,7 +6490,7 @@
  },
  "t_heg_drill": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6506,7 +6506,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6525,7 +6525,7 @@
  },
  "t_heg_beacon": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6541,7 +6541,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6560,7 +6560,7 @@
  },
  "t_heg_stdforward": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6576,7 +6576,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6595,7 +6595,7 @@
  },
  "t_heg_filedtriplicate": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6611,7 +6611,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6630,7 +6630,7 @@
  },
  "t_heg_strikebook": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6646,7 +6646,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6665,7 +6665,7 @@
  },
  "t_heg_crossfire": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6681,7 +6681,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6700,7 +6700,7 @@
  },
  "t_heg_filedbefore": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6716,7 +6716,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_dominion",
    "h_picket"
@@ -6740,7 +6740,7 @@
  },
  "t_heg_totalinterdiction": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6756,7 +6756,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_boss"
   ],
@@ -6773,7 +6773,7 @@
  },
  "t_heg_sevenbreach": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6789,7 +6789,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_boss"
   ],
@@ -6812,7 +6812,7 @@
  },
  "t_heg_permanentfile": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6828,7 +6828,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6845,7 +6845,7 @@
  },
  "t_heg_oneorder": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6861,7 +6861,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6878,7 +6878,7 @@
  },
  "t_heg_cruisers": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6893,7 +6893,7 @@
    "h_dominion",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6912,7 +6912,7 @@
  },
  "t_heg_launchorder": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6927,7 +6927,7 @@
    "h_dominion",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6946,7 +6946,7 @@
  },
  "t_heg_secondwave": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6961,7 +6961,7 @@
    "h_dominion",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -6980,7 +6980,7 @@
  },
  "t_heg_rehearsed": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -6995,7 +6995,7 @@
    "h_vanguard",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -7014,7 +7014,7 @@
  },
  "t_heg_fullgroup": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7027,7 +7027,7 @@
   "fleet": [
    "h_vanguard"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_boss"
   ],
@@ -7044,7 +7044,7 @@
  },
  "t_heg_escorts": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7059,7 +7059,7 @@
    "h_dominion",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -7078,7 +7078,7 @@
  },
  "t_heg_onetarget": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7093,7 +7093,7 @@
    "h_dominion",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -7110,7 +7110,7 @@
  },
  "t_heg_standinggroup": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7125,7 +7125,7 @@
    "h_dominion",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -7142,7 +7142,7 @@
  },
  "t_heg_columnstraight": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7158,7 +7158,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -7177,7 +7177,7 @@
  },
  "t_heg_overflow": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7193,7 +7193,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -7212,7 +7212,7 @@
  },
  "t_heg_bell": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7228,7 +7228,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -7247,7 +7247,7 @@
  },
  "t_heg_rotation": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7264,7 +7264,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -7283,7 +7283,7 @@
  },
  "t_heg_columnendures": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7299,7 +7299,7 @@
    "h_vanguard",
    "h_interdictor"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -7318,7 +7318,7 @@
  },
  "t_heg_filedarmor": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7334,7 +7334,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -7353,7 +7353,7 @@
  },
  "t_heg_standardcovers": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7369,7 +7369,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -7386,7 +7386,7 @@
  },
  "t_heg_flagshipstandard": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -7402,7 +7402,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -7419,7 +7419,7 @@
  },
  "t7a_flightpaths": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7432,7 +7432,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -7453,7 +7453,7 @@
  },
  "t7a_replay": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7466,7 +7466,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -7487,7 +7487,7 @@
  },
  "t7a_starlings": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7500,7 +7500,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -7521,7 +7521,7 @@
  },
  "t7a_flightcast": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7534,7 +7534,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -7553,7 +7553,7 @@
  },
  "t7a_forgeahead": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7566,7 +7566,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -7585,7 +7585,7 @@
  },
  "t7a_onelens": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7599,7 +7599,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester",
    "d_scythe_s"
@@ -7617,7 +7617,7 @@
  },
  "t7a_lighttogether": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7631,7 +7631,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -7648,7 +7648,7 @@
  },
  "t7a_sunlens": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7662,7 +7662,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester",
    "d_scythe_s"
@@ -7678,7 +7678,7 @@
  },
  "t7a_mirroraside": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7691,7 +7691,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -7708,7 +7708,7 @@
  },
  "t7a_splitthree": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7721,7 +7721,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -7738,7 +7738,7 @@
  },
  "t7a_fleetelsewhere": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7751,7 +7751,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -7766,7 +7766,7 @@
  },
  "t7a_weakside": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7779,7 +7779,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -7796,7 +7796,7 @@
  },
  "t7a_prismsface": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7809,7 +7809,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -7826,7 +7826,7 @@
  },
  "t7a_lensrotates": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7839,7 +7839,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -7856,7 +7856,7 @@
  },
  "t7a_facetlit": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7869,7 +7869,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -7884,7 +7884,7 @@
  },
  "t7a_ledgerarcs": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7897,7 +7897,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -7915,7 +7915,7 @@
  },
  "t7a_debtdue": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7928,7 +7928,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -7946,7 +7946,7 @@
  },
  "t7a_grandledger": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7959,7 +7959,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -7975,7 +7975,7 @@
  },
  "t7a_lastaccount": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -7988,7 +7988,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -8004,7 +8004,7 @@
  },
  "t7a_torpfirst": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -8017,7 +8017,7 @@
    "harrow",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -8034,7 +8034,7 @@
  },
  "t7a_rearreckoning": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -8047,7 +8047,7 @@
    "harrow",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -8064,7 +8064,7 @@
  },
  "t7a_salvoend": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -8077,7 +8077,7 @@
    "harrow",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_picket"
@@ -8093,7 +8093,7 @@
  },
  "t7a_accountsplits": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -8106,7 +8106,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -8124,7 +8124,7 @@
  },
  "t7a_screensshift": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -8137,7 +8137,7 @@
    "cathedral",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -8154,7 +8154,7 @@
  },
  "t7a_wallearly": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -8167,7 +8167,7 @@
    "cathedral",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -8184,7 +8184,7 @@
  },
  "t7a_wallmoves": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -8197,7 +8197,7 @@
    "cathedral",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -8218,7 +8218,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "nekhet",
   "fleet": [
    "d_harvester",
@@ -8226,7 +8226,7 @@
    "d_jackal",
    "d_scythe"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -8252,7 +8252,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "sekhmar",
   "fleet": [
    "d_harvester",
@@ -8260,7 +8260,7 @@
    "d_jackal",
    "d_scythe"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -8286,7 +8286,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "anuket",
   "fleet": [
    "d_harvester",
@@ -8294,7 +8294,7 @@
    "d_jackal",
    "d_scythe"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -8320,7 +8320,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "khepra",
   "fleet": [
    "d_harvester",
@@ -8328,7 +8328,7 @@
    "d_jackal",
    "d_scythe"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -8354,14 +8354,14 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "anuket",
   "fleet": [
    "d_harvester",
    "d_jackal",
    "d_scythe"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -8387,14 +8387,14 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "khepra",
   "fleet": [
    "d_harvester",
    "d_jackal",
    "d_scythe"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_interdictor",
@@ -8420,14 +8420,14 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "nekhet",
   "fleet": [
    "d_harvester",
    "d_jackal",
    "d_scythe"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -8453,14 +8453,14 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "nekhet",
   "fleet": [
    "d_harvester",
    "d_jackal",
    "d_scythe"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -8486,7 +8486,7 @@
   "dep": "line",
   "kind": "boss",
   "bot": "full",
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "admiral": "vex",
   "fleet": [
    "ascendant",
@@ -8495,7 +8495,7 @@
    "reliquary",
    "harrow"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss",
    "d_totality",
@@ -8516,7 +8516,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "nekhet",
   "fleet": [
    "d_harvester",
@@ -8555,7 +8555,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -8586,7 +8586,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -8615,7 +8615,7 @@
    "b_razor",
    "b_razor"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -8646,7 +8646,7 @@
    "b_drone",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion",
    "h_dominion"
@@ -8678,7 +8678,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion",
    "h_interdictor"
@@ -8709,7 +8709,7 @@
    "b_spitter",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_interdictor"
@@ -8734,14 +8734,14 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "admiral": "sekhmar",
   "fleet": [
    "d_harvester",
    "d_jackal",
    "d_jackal"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -8772,7 +8772,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -8802,7 +8802,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion",
    "h_picket"
@@ -8836,7 +8836,7 @@
    "b_razor",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -8871,7 +8871,7 @@
    "b_spitter",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion",
    "h_picket"
@@ -8906,7 +8906,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -8939,7 +8939,7 @@
    "b_drone",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket",
@@ -8974,7 +8974,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket",
@@ -9002,12 +9002,12 @@
   "kind": "battle",
   "bot": "full",
   "admiral": "vex",
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "fleet": [
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -9043,7 +9043,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -9074,7 +9074,7 @@
   "kind": "battle",
   "rounds": 12,
   "bot": "full",
-  "fac": "hegemony",
+  "fac": "meridian",
   "fleet": [
    "penitent",
    "harrow",
@@ -9101,7 +9101,7 @@
   "kind": "battle",
   "rounds": 12,
   "bot": "full",
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "fleet": [
    "penitent",
    "harrow",
@@ -9126,7 +9126,7 @@
   "rounds": 8,
   "bot": "full",
   "edgeFeature": true,
-  "fac": "hegemony",
+  "fac": "meridian",
   "fleet": [
    "harrow",
    "warden",
@@ -9148,7 +9148,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -9172,7 +9172,7 @@
    "b_spitter",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -9201,7 +9201,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_interdictor",
@@ -9223,14 +9223,14 @@
   "seed": 14470,
   "sector": 2,
   "admiral": "vex",
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "fleet": [
    "penitent",
    "warden",
    "warden",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -9257,7 +9257,7 @@
    "harrow",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "kind": "boss",
   "obj": "rout",
   "shape": "open",
@@ -9268,7 +9268,7 @@
   "hunter": {
    "name": "Sorrow",
    "title": "Pale Regent",
-   "fac": "deathless",
+   "fac": "eclipse",
    "weak": [
     "flank"
    ],
@@ -9280,7 +9280,7 @@
  },
  "r1653_gunnery": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9301,7 +9301,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9311,7 +9311,7 @@
  },
  "r1653_afterburn": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9332,7 +9332,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9342,7 +9342,7 @@
  },
  "r1653_flankmark": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9363,7 +9363,7 @@
   ],
   "seed": 165303,
   "note": "Issue 1653: Stern-Sight Beacon (flankmark): rear-arc hits mark the target for +15% fleet damage this round.",
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9373,7 +9373,7 @@
  },
  "r1653_spotter": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9394,7 +9394,7 @@
   ],
   "seed": 165304,
   "note": "Issue 1653: Forward Spotter Pods (spotter): an enemy hit by a wing takes +10% damage from your ships this round.",
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9404,7 +9404,7 @@
  },
  "r1653_lastlight": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9431,7 +9431,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony"
+  "fac": "meridian"
  },
  "r1653_coolant": {
   "sector": 1,
@@ -9455,7 +9455,7 @@
   ],
   "seed": 165306,
   "note": "Issue 1653: Cracked Coolant Manifold (coolant): active cooldowns 1 shorter, each active use costs 3% hull.",
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9465,7 +9465,7 @@
  },
  "r1653_spare": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9486,7 +9486,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9497,7 +9497,7 @@
  "r1653_ram": {
   "require_player_ram": true,
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9517,7 +9517,7 @@
   ],
   "seed": 165308,
   "note": "Issue 1653: Iron Ram Charter (ram): rams deal +50% damage, cap 50% of the target, no recoil.",
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9527,7 +9527,7 @@
  },
  "r1653_mirror": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "station",
@@ -9553,11 +9553,11 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony"
+  "fac": "meridian"
  },
  "r1653_beacon": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9578,7 +9578,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9588,7 +9588,7 @@
  },
  "r1653_quiet": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9609,7 +9609,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9619,7 +9619,7 @@
  },
  "r1653_locker": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9645,7 +9645,7 @@
   ],
   "seed": 165312,
   "note": "Issue 1653: Heavy Breach Lockers (locker refit): boarding +40%, speed -1 (never below 2).",
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9655,7 +9655,7 @@
  },
  "r1653_chaser": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9685,7 +9685,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_vanguard",
@@ -9695,7 +9695,7 @@
  },
  "r1653_spill": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9721,7 +9721,7 @@
     "spill"
    ]
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_reaver",
@@ -9733,7 +9733,7 @@
  },
  "r1653_relay": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9770,7 +9770,7 @@
    "warden",
    "warden"
   ],
-  "fac": "hegemony"
+  "fac": "meridian"
  },
  "s1649_fold": {
   "obj": "rout",
@@ -9784,14 +9784,14 @@
   "seed": 1649001,
   "sector": 2,
   "admiral": "anuket",
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "fleet": [
    "d_jackal",
    "d_scythe",
    "d_scythe",
    "d_jackal"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_jackal",
    "d_scythe",
@@ -9826,7 +9826,7 @@
  },
  "t7a_flightcast_m3": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9839,7 +9839,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -9859,7 +9859,7 @@
  },
  "t7a_forgeahead_m3": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9872,7 +9872,7 @@
    "i_carrier",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_boss"
   ],
@@ -9892,8 +9892,8 @@
  },
  "t_ecl_outshadow_m3": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9924,8 +9924,8 @@
  },
  "t_ecl_longcopy_m3": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -9956,7 +9956,7 @@
  },
  "t_rollwings_m3": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9970,7 +9970,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -9985,7 +9985,7 @@
  },
  "t_oathwings_m3": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -9999,7 +9999,7 @@
    "reliquary",
    "penitent"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_reaver",
@@ -10016,7 +10016,7 @@
  },
  "t_hb_burncarry_m3": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10031,7 +10031,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -10048,7 +10048,7 @@
  },
  "t_hb_warlordrun_m3": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10063,7 +10063,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -10080,7 +10080,7 @@
  },
  "t_heg_livingrelay_m3": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10100,7 +10100,7 @@
    "h_interdictor",
    "h_vanguard"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -10120,7 +10120,7 @@
  },
  "t_heg_onevoice_m3": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10136,7 +10136,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -10154,8 +10154,8 @@
  },
  "t_ecl_tenthousand_m3": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10187,8 +10187,8 @@
  },
  "t_ecl_restoredfleet_m3": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10219,7 +10219,7 @@
  },
  "t7a_salvoend_m3": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10232,7 +10232,7 @@
    "harrow",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_picket",
@@ -10252,7 +10252,7 @@
  },
  "t_namedprey_m3": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10266,7 +10266,7 @@
    "harrow",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard"
   ],
@@ -10281,7 +10281,7 @@
  },
  "t_heg_standardcovers_m3": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10297,7 +10297,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -10315,7 +10315,7 @@
  },
  "t_heg_flagshipstandard_m3": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10331,7 +10331,7 @@
    "h_picket",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -10361,7 +10361,7 @@
    "b_brood",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket"
@@ -10392,7 +10392,7 @@
    "b_drone",
    "b_drone"
   ],
-  "fac": "ithar",
+  "fac": "glasswrights",
   "enemies": [
    "i_wisp",
    "i_wisp",
@@ -10432,7 +10432,7 @@
    "b_razor",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -10462,7 +10462,7 @@
    "b_drone",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -10477,7 +10477,7 @@
  },
  "t_wardglass_m3": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10492,7 +10492,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -10510,7 +10510,7 @@
  },
  "t7a_facetlit_m3": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10523,7 +10523,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_scythe_s"
   ],
@@ -10539,7 +10539,7 @@
  },
  "t_hb_swarmscrap_m3": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10553,7 +10553,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -10569,7 +10569,7 @@
  },
  "t_hb_privatewing_m3": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10583,7 +10583,7 @@
    "c_hulk",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_interdictor",
@@ -10601,8 +10601,8 @@
  },
  "t_ecl_tenthframe_m3": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10633,8 +10633,8 @@
  },
  "t_ecl_earliercopy_m3": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10680,7 +10680,7 @@
    "b_drone",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -10713,7 +10713,7 @@
    "b_drone",
    "b_drone"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion",
    "h_picket",
@@ -10730,7 +10730,7 @@
  },
  "t_heg_onetarget_m3": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10745,7 +10745,7 @@
    "h_dominion",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -10763,7 +10763,7 @@
  },
  "t_heg_standinggroup_m3": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10778,7 +10778,7 @@
    "h_dominion",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_raider",
    "c_raider",
@@ -10798,7 +10798,7 @@
  },
  "t_hb_darkknives_m3": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10813,7 +10813,7 @@
    "c_reaver",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -10829,7 +10829,7 @@
  },
  "t_hb_cutfeeds_m3": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10844,7 +10844,7 @@
    "c_reaver",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -10860,8 +10860,8 @@
  },
  "t_ecl_noonrepeat_m3": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10892,8 +10892,8 @@
  },
  "t_ecl_onesuncopy_m3": {
   "sector": 1,
-  "fac": "hegemony",
-  "fac_player": "deathless",
+  "fac": "meridian",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -10924,7 +10924,7 @@
  },
  "t_irontestament_m3": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10938,7 +10938,7 @@
    "cathedral",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -10953,7 +10953,7 @@
  },
  "t7a_wallmoves_m3": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10966,7 +10966,7 @@
    "cathedral",
    "penitent"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor"
   ],
@@ -10982,7 +10982,7 @@
  },
  "t7a_fleetelsewhere_m3": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -10995,7 +10995,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester"
   ],
@@ -11011,7 +11011,7 @@
  },
  "t_falsehulls_m3": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11026,7 +11026,7 @@
    "i_song",
    "i_wisp"
   ],
-  "fac": "voidsworn",
+  "fac": "sunward",
   "enemies": [
    "harrow",
    "harrow",
@@ -11046,7 +11046,7 @@
  },
  "t7a_sunlens_m3": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11060,7 +11060,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester",
    "d_scythe_s"
@@ -11077,7 +11077,7 @@
  },
  "t_flawforever_m3": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11093,7 +11093,7 @@
    "i_song",
    "i_song"
   ],
-  "fac": "deathless",
+  "fac": "eclipse",
   "enemies": [
    "d_harvester",
    "d_scythe_s"
@@ -11112,7 +11112,7 @@
  },
  "t_hb_weldedwhole_m3": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -11126,7 +11126,7 @@
    "c_reaver",
    "c_reaver"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -11142,7 +11142,7 @@
  },
  "t_hb_nothingbroken_m3": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -11156,7 +11156,7 @@
    "c_raider",
    "c_raider"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -11172,7 +11172,7 @@
  },
  "t7a_grandledger_m3": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11185,7 +11185,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket"
@@ -11202,7 +11202,7 @@
  },
  "t7a_lastaccount_m3": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11215,7 +11215,7 @@
    "penitent",
    "harrow"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_picket",
    "h_picket",
@@ -11249,7 +11249,7 @@
    "b_spitter",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -11278,7 +11278,7 @@
    "b_spitter",
    "b_spitter"
   ],
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_dominion"
   ],
@@ -11296,7 +11296,7 @@
  },
  "t_heg_permanentfile_m3": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -11312,7 +11312,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_hulk",
    "c_marauder",
@@ -11331,7 +11331,7 @@
  },
  "t_heg_oneorder_m3": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "compact",
   "map": "open",
@@ -11347,7 +11347,7 @@
    "h_interdictor",
    "h_picket"
   ],
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_hulk",
    "c_marauder",
@@ -11366,7 +11366,7 @@
  },
  "r1651_vex": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11382,7 +11382,7 @@
    "warden"
   ],
   "seed": 165105000,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -11392,7 +11392,7 @@
  },
  "r1651_malek": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11409,7 +11409,7 @@
    "warden"
   ],
   "seed": 165100103,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -11419,7 +11419,7 @@
  },
  "r1651_ashgrove": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11436,7 +11436,7 @@
    "warden"
   ],
   "seed": 165105201,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -11446,7 +11446,7 @@
  },
  "r1651_thale": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11462,7 +11462,7 @@
    "warden"
   ],
   "seed": 165100304,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -11472,7 +11472,7 @@
  },
  "r1651_kassar": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11487,7 +11487,7 @@
    "h_picket"
   ],
   "seed": 165105400,
-  "fac": "voidsworn",
+  "fac": "sunward",
   "enemies": [
    "penitent",
    "harrow",
@@ -11497,7 +11497,7 @@
  },
  "r1651_vorn": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11514,7 +11514,7 @@
    "h_picket"
   ],
   "seed": 165100500,
-  "fac": "voidsworn",
+  "fac": "sunward",
   "enemies": [
    "penitent",
    "harrow",
@@ -11524,7 +11524,7 @@
  },
  "r1651_reyes": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11540,7 +11540,7 @@
    "h_picket"
   ],
   "seed": 165100605,
-  "fac": "voidsworn",
+  "fac": "sunward",
   "enemies": [
    "penitent",
    "harrow",
@@ -11550,7 +11550,7 @@
  },
  "r1651_maren": {
   "sector": 1,
-  "fac_player": "hegemony",
+  "fac_player": "meridian",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11565,7 +11565,7 @@
    "h_picket"
   ],
   "seed": 165105716,
-  "fac": "voidsworn",
+  "fac": "sunward",
   "enemies": [
    "penitent",
    "harrow",
@@ -11575,7 +11575,7 @@
  },
  "r1651_grax": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11591,7 +11591,7 @@
    "c_reaver"
   ],
   "seed": 165105826,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_picket",
@@ -11601,7 +11601,7 @@
  },
  "r1651_sable": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11618,7 +11618,7 @@
    "c_raider"
   ],
   "seed": 165100900,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_picket",
@@ -11628,7 +11628,7 @@
  },
  "r1651_mott": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11643,7 +11643,7 @@
    "c_reaver"
   ],
   "seed": 165106001,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_picket",
@@ -11653,7 +11653,7 @@
  },
  "r1651_vesh": {
   "sector": 1,
-  "fac_player": "corsair",
+  "fac_player": "hullbreakers",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11668,7 +11668,7 @@
    "c_reaver"
   ],
   "seed": 165106100,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_vanguard",
    "h_picket",
@@ -11694,7 +11694,7 @@
    "b_drone"
   ],
   "seed": 165101220,
-  "fac": "voidsworn",
+  "fac": "sunward",
   "enemies": [
    "penitent",
    "warden",
@@ -11720,7 +11720,7 @@
    "b_drone"
   ],
   "seed": 165101308,
-  "fac": "voidsworn",
+  "fac": "sunward",
   "enemies": [
    "penitent",
    "warden",
@@ -11745,7 +11745,7 @@
    "b_drone"
   ],
   "seed": 165101401,
-  "fac": "voidsworn",
+  "fac": "sunward",
   "enemies": [
    "penitent",
    "warden",
@@ -11771,7 +11771,7 @@
    "b_drone"
   ],
   "seed": 165101503,
-  "fac": "voidsworn",
+  "fac": "sunward",
   "enemies": [
    "penitent",
    "warden",
@@ -11781,7 +11781,7 @@
  },
  "r1651_aelith": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11796,7 +11796,7 @@
    "i_wisp"
   ],
   "seed": 165101600,
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_reaver",
@@ -11806,7 +11806,7 @@
  },
  "r1651_vaelen": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11821,7 +11821,7 @@
    "i_blade"
   ],
   "seed": 165106701,
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_reaver",
@@ -11831,7 +11831,7 @@
  },
  "r1651_thorne": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11848,7 +11848,7 @@
    "i_wisp"
   ],
   "seed": 165106802,
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_reaver",
@@ -11858,7 +11858,7 @@
  },
  "r1651_mirelle": {
   "sector": 1,
-  "fac_player": "ithar",
+  "fac_player": "glasswrights",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11874,7 +11874,7 @@
    "i_wisp"
   ],
   "seed": 165101900,
-  "fac": "corsair",
+  "fac": "hullbreakers",
   "enemies": [
    "c_marauder",
    "c_reaver",
@@ -11884,7 +11884,7 @@
  },
  "r1651_nekhet": {
   "sector": 1,
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11899,7 +11899,7 @@
    "d_jackal"
   ],
   "seed": 165107000,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -11909,7 +11909,7 @@
  },
  "r1651_sekhmar": {
   "sector": 1,
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11925,7 +11925,7 @@
    "d_scythe"
   ],
   "seed": 165102102,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -11935,7 +11935,7 @@
  },
  "r1651_anuket": {
   "sector": 1,
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11952,7 +11952,7 @@
    "d_scythe"
   ],
   "seed": 165102214,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -11962,7 +11962,7 @@
  },
  "r1651_khepra": {
   "sector": 1,
-  "fac_player": "deathless",
+  "fac_player": "eclipse",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -11978,7 +11978,7 @@
    "d_jackal"
   ],
   "seed": 165107300,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",
@@ -11988,7 +11988,7 @@
  },
  "r1651_cmdoverride": {
   "sector": 1,
-  "fac_player": "voidsworn",
+  "fac_player": "sunward",
   "obj": "rout",
   "shape": "open",
   "map": "open",
@@ -12004,7 +12004,7 @@
    "warden"
   ],
   "seed": 165110003,
-  "fac": "hegemony",
+  "fac": "meridian",
   "enemies": [
    "h_interdictor",
    "h_picket",

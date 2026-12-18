@@ -76,7 +76,7 @@ func _run() -> void:
 	bad.new_battle_scenario("s1")
 	check(bad.phase == "halted" and "rules tables are broken" in bad.halted and "checksum" in bad.halted,
 		"a battle after a failed table load halts with the reason (%s)" % bad.halted.left(80))
-	bad.new_battle({}, {"fac": "voidsworn"})
+	bad.new_battle({}, {"fac": "sunward"})
 	check(bad.phase == "halted" and "checksum" in bad.halted, "a campaign battle after a failed table load halts too")
 	check(bad.restore_round(PackedByteArray(), 0, "") != "" and bad.phase == "halted", "a round restore after a failed table load halts too")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(bad_path))

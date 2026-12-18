@@ -13,12 +13,12 @@ const BattleAPI := preload("res://rules/battle_api.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 
 const TEST_HULLS := [
-	{"fac": "voidsworn", "tpl": "cathedral", "expect_overlap": true, "expect_armor": "30%"},
-	{"fac": "voidsworn", "tpl": "ascendant", "expect_overlap": false, "expect_two_hex": true},
-	{"fac": "corsair", "tpl": "c_marauder", "expect_overlap": true},
-	{"fac": "hegemony", "tpl": "h_dominion", "expect_overlap": true},
-	{"fac": "ithar", "tpl": "i_song", "expect_overlap": false},
-	{"fac": "deathless", "tpl": "d_harvester", "expect_overlap": false},
+	{"fac": "sunward", "tpl": "cathedral", "expect_overlap": true, "expect_armor": "30%"},
+	{"fac": "sunward", "tpl": "ascendant", "expect_overlap": false, "expect_two_hex": true},
+	{"fac": "hullbreakers", "tpl": "c_marauder", "expect_overlap": true},
+	{"fac": "meridian", "tpl": "h_dominion", "expect_overlap": true},
+	{"fac": "glasswrights", "tpl": "i_song", "expect_overlap": false},
+	{"fac": "eclipse", "tpl": "d_harvester", "expect_overlap": false},
 	{"fac": "chorus", "tpl": "b_razor", "expect_overlap": false},
 ]
 
@@ -54,7 +54,7 @@ func _run() -> void:
 
 	C.fixed_clock = true
 	C.seed_rng(3352)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["credits"] = 212
 	C.RUN["cpCap"] = 40
 	C.RUN["inventory"] = ["prow"]

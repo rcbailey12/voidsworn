@@ -453,7 +453,7 @@ static func enabled() -> bool:
 	return SWITCH.on("core") and SWITCH.on("debris") and SWITCH.on("scorch")
 
 
-const INTERIOR_FACTIONS := ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
+const INTERIOR_FACTIONS := ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]
 const RUPTURE_ROLES := ["tissue", "tissue_edge", "chitin", "ichor"]
 
 

@@ -71,7 +71,7 @@ func _init() -> void:
 func _start_text(s: int) -> Dictionary:
 	var C = _fresh()
 	C.rng.rnd_seed(s * 7919); C.META = C.defaultMeta()
-	var facs := ["voidsworn", "corsair", "ithar", "deathless", "chorus", "hegemony"]
+	var facs := ["sunward", "hullbreakers", "glasswrights", "eclipse", "chorus", "meridian"]
 	var fac: String = facs[s % facs.size()]
 	var adm = null
 	for id in C.ADMIRALS.keys():

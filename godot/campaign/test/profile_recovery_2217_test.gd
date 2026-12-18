@@ -42,7 +42,7 @@ func drop_meta(path: String) -> void:
 func run_save(path: String, battles: int) -> Dictionary:
 	var c = campaign(path)
 	c.META["renown"] = 42
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.SAVED_RUN["stats"]["battles"] = battles
 	c.persist_save()
 	return read_json(path)
@@ -63,7 +63,7 @@ func _init() -> void:
 	var a = campaign(same_run_path)
 	a.META["renown"] = 271
 	a.META["stats"]["wins"] = 3
-	a.newRun("vex", "voidsworn")
+	a.newRun("vex", "sunward")
 	a.SAVED_RUN["stats"]["battles"] = 1
 	a.persist_save()
 	drop_meta(same_run_path)
@@ -80,7 +80,7 @@ func _init() -> void:
 	b.META["renown"] = 314
 	b.META["stats"]["wins"] = 5
 	b.persist_save(true)
-	b.newRun("vex", "voidsworn")
+	b.newRun("vex", "sunward")
 	drop_meta(profile_path)
 	var second = campaign(profile_path)
 	second.persist_load()
@@ -93,7 +93,7 @@ func _init() -> void:
 	var diff_path := "user://profile_recovery_2217_diff_%s.json" % tag
 	var c = campaign(diff_path)
 	c.META["renown"] = 271
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.persist_save()
 	var good := read_json(diff_path)
 	var primary := good.duplicate(true)
@@ -115,7 +115,7 @@ func _init() -> void:
 	var bad_string_path := "user://profile_recovery_2217_badstring_%s.json" % tag
 	var d = campaign(bad_string_path)
 	d.META["renown"] = 12
-	d.newRun("vex", "voidsworn")
+	d.newRun("vex", "sunward")
 	d.SAVED_RUN["stats"]["battles"] = 2
 	d.persist_save()
 	var good4 := read_json(bad_string_path)
@@ -139,7 +139,7 @@ func _init() -> void:
 	var bad_dict_path := "user://profile_recovery_2217_baddict_%s.json" % tag
 	var e = campaign(bad_dict_path)
 	e.META["renown"] = 21
-	e.newRun("vex", "voidsworn")
+	e.newRun("vex", "sunward")
 	e.SAVED_RUN["stats"]["battles"] = 5
 	e.persist_save()
 	var good5 := read_json(bad_dict_path)
@@ -166,7 +166,7 @@ func _init() -> void:
 	primary6["meta"] = "corrupt"
 	var backup6 := profile_only("user://profile_recovery_2217_foreign_src_%s.json" % tag, 777)
 	backup6["run"]["t0"] = 12345.0
-	backup6["run"]["fac"] = "corsair"
+	backup6["run"]["fac"] = "hullbreakers"
 	backup6["run"]["admiral"] = "other"
 	write_json(foreign_path, primary6)
 	write_json(foreign_path + ".bak", backup6)
@@ -198,7 +198,7 @@ func _init() -> void:
 	var h = campaign(same_bad_path)
 	h.META["renown"] = 88
 	h.META["stats"]["wins"] = 6
-	h.newRun("vex", "voidsworn")
+	h.newRun("vex", "sunward")
 	h.SAVED_RUN["stats"]["battles"] = 6
 	h.persist_save()
 	var good8 := read_json(same_bad_path)
@@ -217,7 +217,7 @@ func _init() -> void:
 	# to both copies.
 	var broken_path := "user://profile_recovery_2217_brokenbak_%s.json" % tag
 	var k = campaign(broken_path)
-	k.newRun("vex", "voidsworn")
+	k.newRun("vex", "sunward")
 	var entry9: Dictionary = JSON.parse_string(k.save_text())
 	entry9["meta"]["renown"] = 53
 	entry9["meta"]["stats"]["wins"] = 8
@@ -250,7 +250,7 @@ func _init() -> void:
 	var fail_path := "user://profile_recovery_2217_writefail_%s.json" % tag
 	var m = campaign(fail_path)
 	m.META["renown"] = 271
-	m.newRun("vex", "voidsworn")
+	m.newRun("vex", "sunward")
 	m.SAVED_RUN["stats"]["battles"] = 1
 	m.persist_save()
 	m.SAVED_RUN["stats"]["battles"] = 2

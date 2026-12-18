@@ -8,7 +8,7 @@ const FLOW_RANGE_UV := 0.125
 
 const ASSETS := {
 	"death_sunward_core": {
-		"faction": "voidsworn",
+		"faction": "sunward",
 		"channels": ["color", "flow", "thickness"],
 		"has_normal": false,
 		"organic": false,
@@ -22,7 +22,7 @@ const ASSETS := {
 		"hero_frame": 5,
 	},
 	"death_hullbreaker_core": {
-		"faction": "corsair",
+		"faction": "hullbreakers",
 		"channels": ["color", "flow", "thickness"],
 		"has_normal": false,
 		"organic": false,
@@ -36,7 +36,7 @@ const ASSETS := {
 		"hero_frame": 5,
 	},
 	"death_eclipse_void": {
-		"faction": "deathless",
+		"faction": "eclipse",
 		"channels": ["color", "flow", "thickness", "normal"],
 		"has_normal": true,
 		"organic": false,
@@ -50,7 +50,7 @@ const ASSETS := {
 		"hero_frame": 9,
 	},
 	"death_glasswright_shatter": {
-		"faction": "ithar",
+		"faction": "glasswrights",
 		"channels": ["color", "flow", "thickness", "normal"],
 		"has_normal": true,
 		"organic": false,
@@ -92,7 +92,7 @@ const ASSETS := {
 		"hero_frame": 5,
 	},
 	"death_meridian_arc_blast": {
-		"faction": "hegemony",
+		"faction": "meridian",
 		"channels": ["color", "flow", "thickness"],
 		"has_normal": false,
 		"organic": false,
@@ -125,19 +125,19 @@ static func spec(name: String) -> Dictionary:
 
 static func asset_for_faction(faction: String, station := false, slot := "core") -> String:
 	if station:
-		return "death_hullbreaker_core" if faction == "corsair" else "death_sunward_core"
+		return "death_hullbreaker_core" if faction == "hullbreakers" else "death_sunward_core"
 	if faction == "chorus":
 		return "death_chorus_ichor" if slot == "ichor" else "death_chorus_rupture"
 	match faction:
-		"voidsworn":
+		"sunward":
 			return "death_sunward_core"
-		"corsair":
+		"hullbreakers":
 			return "death_hullbreaker_core"
-		"deathless":
+		"eclipse":
 			return "death_eclipse_void"
-		"ithar":
+		"glasswrights":
 			return "death_glasswright_shatter"
-		"hegemony":
+		"meridian":
 			return "death_meridian_arc_blast"
 	return "death_sunward_core"
 
@@ -377,7 +377,7 @@ static func emit_sunward_seam_blast(fx, src, p: Vector3, n: Vector3, at: float, 
 		mi.set_meta("death_core_beat", beat)
 		var m := mi.material_override as ShaderMaterial
 		if m != null:
-			var tint: Color = load("res://fx/faction_look.gd").core("voidsworn")
+			var tint: Color = load("res://fx/faction_look.gd").core("sunward")
 			m.set_shader_parameter("mode", float(core_mod.FLAME))
 			m.set_shader_parameter("mid_col", Vector3(tint.r, tint.g, tint.b))
 			m.set_shader_parameter("afterglow", clampf(cooling, 0.0, 1.0))
@@ -414,7 +414,7 @@ static func emit_meridian_blast(fx, src, p: Vector3, along: Vector3, at: float, 
 		mi.set_meta("meridian_layer", "arc_blast")
 		var m := mi.material_override as ShaderMaterial
 		if m != null:
-			var tint: Color = load("res://fx/faction_look.gd").core("hegemony")
+			var tint: Color = load("res://fx/faction_look.gd").core("meridian")
 			m.set_shader_parameter("mode", float(core_mod.GUTTER))
 			m.set_shader_parameter("mid_col", Vector3(tint.r, tint.g, tint.b))
 	return mi

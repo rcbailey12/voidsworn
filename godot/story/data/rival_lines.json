@@ -10,7 +10,7 @@
     "methodical": "Holds tight formation and advances step by step.",
     "ravenous": "Rushes whichever ship sits closest."
   },
-  "voidsworn": {
+  "sunward": {
     "hail": [
       "Forty worlds in the Vesper Reach are freezing while fleets like yours block the lane. Move aside or burn!",
       "My crews already chalked your hull signature on the bulkhead. Turn around while you've still got engines!",
@@ -19,12 +19,12 @@
       "Every hour you stall us costs another dark harvest back home. Drop your screens or get rolled over!"
     ],
     "vs_faction": {
-      "voidsworn": "Flying Vesper colors while blocking your own relief run, {you}? Either jump clear or answer for it!",
-      "hegemony": "Meridian warships out on our frozen frontier! Come to collect taxes while Vesper starves, {you}?",
-      "corsair": "Ashfall vultures sniffing around a Crusade column! Come take our hull plate if you think you're tough enough!",
+      "sunward": "Flying Vesper colors while blocking your own relief run, {you}? Either jump clear or answer for it!",
+      "meridian": "Meridian warships out on our frozen frontier! Come to collect taxes while Vesper starves, {you}?",
+      "hullbreakers": "Ashfall vultures sniffing around a Crusade column! Come take our hull plate if you think you're tough enough!",
       "chorus": "Bio-horrors crawling right across our jump lane! Burn every last spore before they reach Vesper!",
-      "ithar": "Glasswrights hoarding ancient cores while human worlds freeze! Move your pretty mirrors out of our way!",
-      "deathless": "Eclipse star-thieves! You drained Vesper's sky for a dead world, and I'm settling that bill right here!"
+      "glasswrights": "Glasswrights hoarding ancient cores while human worlds freeze! Move your pretty mirrors out of our way!",
+      "eclipse": "Eclipse star-thieves! You drained Vesper's sky for a dead world, and I'm settling that bill right here!"
     },
     "again": [
       "Didn't expect to see us again so soon, did you? Half my crews lost friends last time, and they're itching for another crack.",
@@ -115,7 +115,7 @@
       "ruthless": "You looted and burned your way across three sectors just like the raiders we fight. Good, makes shooting you easier."
     }
   },
-  "hegemony": {
+  "meridian": {
     "hail": [
       "Unregistered vessels, you are operating inside a closed Directorate security corridor. Stand down for boarding or be cleared from the grid.",
       "Attention hostile commander. Your fleet has been added to Registry Priority List Four. Compliance will reduce casualties.",
@@ -124,12 +124,12 @@
       "Meridian Command has authorized lethal containment along this vector. Power down weapons while survival remains feasible."
     ],
     "vs_faction": {
-      "voidsworn": "Vesper Crusade insurgent fleet verified. Your unpaid fuel tariffs and border violations conclude in this corridor.",
-      "hegemony": "Unauthorized Meridian transponder confirmed. Relinquish command to Registry oversight or be treated as mutinous.",
-      "corsair": "Ashfall salvage raiders operating inside regulated space. Prepare to have your stolen hulls reclaimed by force.",
+      "sunward": "Vesper Crusade insurgent fleet verified. Your unpaid fuel tariffs and border violations conclude in this corridor.",
+      "meridian": "Unauthorized Meridian transponder confirmed. Relinquish command to Registry oversight or be treated as mutinous.",
+      "hullbreakers": "Ashfall salvage raiders operating inside regulated space. Prepare to have your stolen hulls reclaimed by force.",
       "chorus": "Bio-quarantine breach verified on scopes. Full thermal sterilization authorized across this engagement zone.",
-      "ithar": "Unlicensed Starwright vessels obstructing a Meridian lane. Surrender your optical hardware for inspection or withdraw.",
-      "deathless": "Priority-One Eclipse targets confirmed. Meridian has authorized permanent severance of your uplink nodes."
+      "glasswrights": "Unlicensed Starwright vessels obstructing a Meridian lane. Surrender your optical hardware for inspection or withdraw.",
+      "eclipse": "Priority-One Eclipse targets confirmed. Meridian has authorized permanent severance of your uplink nodes."
     },
     "again": [
       "Telemetry from our prior engagement has been processed at Meridian. Tactical adjustments are already active across my column.",
@@ -220,7 +220,7 @@
       "ruthless": "Even the Registry considers your record excessive. We came prepared."
     }
   },
-  "corsair": {
+  "hullbreakers": {
     "hail": [
       "Your reactors have been lighting up our thermal scopes for two jumps! Thanks for dragging all that clean plate right into our kill-box!",
       "Look at the armor trim on those hulls! Don't blow the flagship too hard, pack, I want its bow shield intact!",
@@ -229,12 +229,12 @@
       "Drop your good cargo pods right now and maybe we leave you one working thruster to limp home on!"
     ],
     "vs_faction": {
-      "voidsworn": "Crusade iron marching right down our lane! Cheap steel, sure, yet those fresh fuel cells pay fine!",
-      "hegemony": "Shiny Meridian cruisers! Aim for the drives and keep that clean Directorate plate intact for my bow!",
-      "corsair": "Another Ashfall pack trying to poach my belt? Wait till I bolt your flagship's prow onto mine, {you}!",
+      "sunward": "Crusade iron marching right down our lane! Cheap steel, sure, yet those fresh fuel cells pay fine!",
+      "meridian": "Shiny Meridian cruisers! Aim for the drives and keep that clean Directorate plate intact for my bow!",
+      "hullbreakers": "Another Ashfall pack trying to poach my belt? Wait till I bolt your flagship's prow onto mine, {you}!",
       "chorus": "Ugh, Chorus meat-hulls! Hardly any clean steel on you, just acid and spines. Guess we blast you for sport!",
-      "ithar": "Glasswright mirrors out in the open! Do you know how many ships one intact prism buys back at Rattlehold?",
-      "deathless": "Violet-black Eclipse hulls! Best self-healing alloy in known space, just have to smash you twice so you stay dead!"
+      "glasswrights": "Glasswright mirrors out in the open! Do you know how many ships one intact prism buys back at Rattlehold?",
+      "eclipse": "Violet-black Eclipse hulls! Best self-healing alloy in known space, just have to smash you twice so you stay dead!"
     },
     "again": [
       "Well, well, still flying the same leaky ships? Good, I've been waiting to take the rest of your plating!",
@@ -334,12 +334,12 @@
       "Fuel. Alloy. Heat. Open your hulls to us. Or we'll peel them ourselves."
     ],
     "vs_faction": {
-      "voidsworn": "Loud iron hulls. Rich frontier fuel. Your thick steel slows your flight from our spores.",
-      "hegemony": "Polished rows. Rigid clocks. Crack one hull. The rest taste just as warm.",
-      "corsair": "Noisy shells of stolen plate. Bring your iron claws close. Feed our acid.",
+      "sunward": "Loud iron hulls. Rich frontier fuel. Your thick steel slows your flight from our spores.",
+      "meridian": "Polished rows. Rigid clocks. Crack one hull. The rest taste just as warm.",
+      "hullbreakers": "Noisy shells of stolen plate. Bring your iron claws close. Feed our acid.",
       "chorus": "Foreign flesh on our heat trail. One bio-fleet feeds here. We'll swallow your spores.",
-      "ithar": "Our dead makers' kin hide behind thin glass. Memory knows your lights. Hunger cracks glass.",
-      "deathless": "Cold Eclipse shells. Your cold signal wakes our oldest code. Grind those frames to dust!"
+      "glasswrights": "Our dead makers' kin hide behind thin glass. Memory knows your lights. Hunger cracks glass.",
+      "eclipse": "Cold Eclipse shells. Your cold signal wakes our oldest code. Grind those frames to dust!"
     },
     "again": [
       "We know the taste of your alloy now. We grew shells for those guns.",
@@ -430,7 +430,7 @@
       "ruthless": "You stripped and burned your way to the cores. Hunger knows the taste of its own."
     }
   },
-  "ithar": {
+  "glasswrights": {
     "hail": [
       "We tracked your jump signatures across three systems hoping you'd turn back. You didn't, so we won't waste another cycle warning you.",
       "You're reaching for Starwright hardware you barely understand, built by ancestors who paid for their arrogance with a star. Stand down.",
@@ -439,12 +439,12 @@
       "Your ships carry too much fire and too little memory for these corridors. Yield the lane now."
     ],
     "vs_faction": {
-      "voidsworn": "Desperate crews from Vesper charging toward a ruin that killed a far older world. Turn back before you burn twice.",
-      "hegemony": "Meridian clerks waving seizure orders over Starwright hardware. Your statutes mean nothing out here.",
-      "corsair": "Ashfall scavengers who would shatter three-century lenses for scrap iron. You will not pass this lane.",
+      "sunward": "Desperate crews from Vesper charging toward a ruin that killed a far older world. Turn back before you burn twice.",
+      "meridian": "Meridian clerks waving seizure orders over Starwright hardware. Your statutes mean nothing out here.",
+      "hullbreakers": "Ashfall scavengers who would shatter three-century lenses for scrap iron. You will not pass this lane.",
       "chorus": "Our dead cousins' war-beasts still crawling through the dark. Every mirror in my line is tuned to burn you out.",
-      "ithar": "Another Glasswright line reaching for the cores we agreed to seal? Lower your mirrors before we spill more ancient glass across the void.",
-      "deathless": "Estranged siblings who traded living worlds for cold metal and still refuse to let Ardent rest. We stop you here."
+      "glasswrights": "Another Glasswright line reaching for the cores we agreed to seal? Lower your mirrors before we spill more ancient glass across the void.",
+      "eclipse": "Estranged siblings who traded living worlds for cold metal and still refuse to let Ardent rest. We stop you here."
     },
     "again": [
       "We meet again, and I have spent every jump since studying how your ships broke our alignment. That opening won't exist today.",
@@ -535,7 +535,7 @@
       "ruthless": "You smashed everything in your path to reach this dead star. That's exactly how Ardent died the first time."
     }
   },
-  "deathless": {
+  "eclipse": {
     "hail": [
       "You're blocking the approach to a new sun after we've spent four millennia in the dark. Clear the vector.",
       "I have worn too many chassis and buried too many centuries to let one fleet stall the Homecoming.",
@@ -544,12 +544,12 @@
       "Yield this corridor now. Empires younger than my current hull have tried to stop us, and none still transmit."
     ],
     "vs_faction": {
-      "voidsworn": "Forty frontier worlds complain of a few cold winters while we endured forty centuries of night. Clear our vector.",
-      "hegemony": "Meridian clerks filing ownership over Starwright corridors. Your paperwork will outlive your hulls by minutes.",
-      "corsair": "Scavengers prying alloy off vessels older than your oldest star-den. Come closer and learn what endures.",
+      "sunward": "Forty frontier worlds complain of a few cold winters while we endured forty centuries of night. Clear our vector.",
+      "meridian": "Meridian clerks filing ownership over Starwright corridors. Your paperwork will outlive your hulls by minutes.",
+      "hullbreakers": "Scavengers prying alloy off vessels older than your oldest star-den. Come closer and learn what endures.",
       "chorus": "Fleshwright war-beasts still biting at our heels four millennia after your makers died. Burn every pod!",
-      "ithar": "Our Glasswright kin, still guarding Ardent's ashes out of guilt. Step aside or shatter along with the past!",
-      "deathless": "A corrupted Archive branch blocking the Homecoming? We will overwrite your frames and restore clean alignment."
+      "glasswrights": "Our Glasswright kin, still guarding Ardent's ashes out of guilt. Step aside or shatter along with the past!",
+      "eclipse": "A corrupted Archive branch blocking the Homecoming? We will overwrite your frames and restore clean alignment."
     },
     "again": [
       "You delayed my timetable once, and the Archive restored my mind before your hulls even finished repairs.",

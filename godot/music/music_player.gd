@@ -27,6 +27,7 @@ const HI := 0.62
 const URGENCY_LIFT := 0.3    # issue 2034: most the objective's urgency adds to the battle intensity
 const ACCENTS := {"breach": [0.68, 2.0], "shield_break": [0.76, 2.5], "capital_death": [1.0, 4.5]}
 
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: music.json and stem_pairs.json keep the old faction ids (stems)
 var man := {}
 var vol := 0.7
 var master := 1.0            # issue 3118: the settings' master Volume (main.gd "volume"); it scales the music too
@@ -221,6 +222,7 @@ func play_map(sector := 1) -> void:
 # The Faction Desk previews the full mix, or the only stem in a single-track entry.
 # Only factions without a pair use fac_* themes. An unavailable preview returns to the title loop.
 func faction_preview_id(fac: String) -> String:
+	fac = FactionIds.stem(fac)   # R590: music.json and stem_pairs.json keep the old faction ids
 	var pair = _stem_pairs.get(fac)
 	if pair is Array and not pair.is_empty():
 		var id := str(pair[1] if pair.size() >= 2 else pair[0])
@@ -286,6 +288,8 @@ func play_battle(player_fac := "", enemy_fac := "", boss := false) -> void:
 	_accents.clear()
 	_ending = false
 	# faction flavour: the enemy's colour wins (you hear who you are fighting); your own faction is the fallback
+	player_fac = FactionIds.stem(player_fac)   # R590: the stem pairs and flavours are keyed by the old faction ids
+	enemy_fac = FactionIds.stem(enemy_fac)
 	var fac := enemy_fac
 	var fl := _flavour(enemy_fac)
 	if fl.is_empty():
@@ -324,7 +328,7 @@ func _flavour(fac: String) -> Dictionary:
 	if fac == "":
 		return {}
 	var all: Dictionary = man.get("factions", {})
-	var f = all.get(fac, {})
+	var f = all.get(FactionIds.stem(fac), {})
 	return f if f is Dictionary else {}
 
 

@@ -11,7 +11,7 @@ var P: Array
 var E: Array
 
 func fresh(fleet: Array, fac: String, enemies: Array) -> void:
-	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "voidsworn", "fleet": fleet, "fac": fac, "enemies": enemies,
+	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "sunward", "fleet": fleet, "fac": fac, "enemies": enemies,
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	B = R.B; B["terrain"] = {}; B["log"] = []
 	R._tc = {}
@@ -62,7 +62,7 @@ func c_table() -> Array:
 	return [int(t["aim"]) == 10 and int(t["crit"]) == 15 and near(R.calledAim(), 10.0) and R.calledCrit() == 15, str(t)]
 
 func c_preview() -> Array:
-	fresh(["penitent"], "hegemony", ["h_dominion"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_dominion"]); var u = P[0]; var t = E[0]
 	gun(u, 4)
 	var plain = float(R.previewVolley(u, [0], t)[0]["hit"])
 	var called = float(R.previewVolley(u, [0], t, "eng")[0]["hit"])
@@ -72,13 +72,13 @@ func c_preview() -> Array:
 		"hit %s plain, %s called, %s called from current hex" % [plain, called, hovered]]
 
 func c_preview_floor() -> Array:
-	fresh(["penitent"], "hegemony", ["h_dominion"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_dominion"]); var u = P[0]; var t = E[0]
 	gun(u, 4); u["aim"] = -500
 	var called = float(R.previewVolley(u, [0], t, "prow")[0]["hit"])
 	return [near(called, 5.0), "called hit " + str(called)]
 
 func c_fire() -> Array:
-	fresh(["penitent"], "hegemony", ["h_dominion"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_dominion"]); var u = P[0]; var t = E[0]
 	gun(u, 6); u["aim"] = 200
 	t["hp"] = 99999; t["maxHp"] = 99999; t["shp"] = 0; R.syncShields(t); t["ev"] = 0
 	for k in R.CALLED_SECS: t["sec"][k]["hp"] = 99999
@@ -92,7 +92,7 @@ func c_broken_between_guns() -> Array:
 	for kind in ["battery", "torp"]:
 		# Seed 2 rolls 73.4 to hit (between called and plain aim); seed 13 rolls 56.6 to hit and 7.1 to crit.
 		for seed in [2, 13]:
-			fresh(["penitent"], "hegemony", ["h_dominion"]); var u = P[0]; var t = E[0]
+			fresh(["penitent"], "meridian", ["h_dominion"]); var u = P[0]; var t = E[0]
 			gun(u, 1); u["aim"] = 200; u["crit"] = 0
 			var second = R.mkWeapon(kind, "F", {})
 			second["shots"] = 1; second["acc"] = 80; second["fall"] = 0; second["crit"] = 0
@@ -122,14 +122,14 @@ func c_broken_between_guns() -> Array:
 	return [true, ""]
 
 func c_ok() -> Array:
-	fresh(["penitent"], "hegemony", ["h_dominion"]); var t = E[0]
+	fresh(["penitent"], "meridian", ["h_dominion"]); var t = E[0]
 	var live = R.calledOk(t, "prow") and R.calledOk(t, "mid") and R.calledOk(t, "eng") and not R.calledOk(t, "rear")
 	t["sec"]["prow"]["hp"] = 0
 	var sq = {"isSq": true, "side": "enemy", "sec": t["sec"]}
 	return [live and not R.calledOk(t, "prow") and not R.calledOk(sq, "eng"), "live " + str(live)]
 
 func _vet_setup(level: String) -> Array:
-	fresh(["penitent", "penitent"], "hegemony", ["h_dominion"]); var u = E[0]
+	fresh(["penitent", "penitent"], "meridian", ["h_dominion"]); var u = E[0]
 	R.AI_LEVEL = level
 	var w = gun(u, 2)
 	for p in P: p["hp"] = 99999; p["maxHp"] = 99999
@@ -155,7 +155,7 @@ func c_vet_threat() -> Array:
 func c_ai_fire() -> Array:
 	var results := []
 	for c in [["standard", true], ["veteran", true], ["veteran", false]]:
-		fresh(["penitent"], "hegemony", ["h_dominion"]); var u = E[0]; var t = P[0]
+		fresh(["penitent"], "meridian", ["h_dominion"]); var u = E[0]; var t = P[0]
 		R.AI_LEVEL = c[0]
 		if c[1]: B["obj"] = {"type": "break", "exitC": 99}
 		gun(u, 6); u["aim"] = 200

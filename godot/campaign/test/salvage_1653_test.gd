@@ -14,7 +14,7 @@ func check(value, message: String) -> void:
 
 func admiral_for(fac: String) -> String:
 	for k in C.ADMIRALS:
-		if C.or_(C.ADMIRALS[k].get("fac"), "voidsworn") == fac: return k
+		if C.or_(C.ADMIRALS[k].get("fac"), "sunward") == fac: return k
 	return "vex"
 
 func start(fac: String) -> void:
@@ -46,18 +46,18 @@ func _initialize() -> void:
 		var fac = str(t.get("fac", ""))
 		var s = ship(tpl)
 		if C.canFitModule(s, "relay"):
-			relay_n += 1; check(fac != "ithar", "relay never fits a Glasswright hull (%s)" % tpl)
+			relay_n += 1; check(fac != "glasswrights", "relay never fits a Glasswright hull (%s)" % tpl)
 		if C.canFitModule(s, "spill"):
-			spill_n += 1; check(fac != "chorus" and fac != "deathless", "spill never fits a shieldless Chorus or Eclipse hull (%s)" % tpl)
+			spill_n += 1; check(fac != "chorus" and fac != "eclipse", "spill never fits a shieldless Chorus or Eclipse hull (%s)" % tpl)
 			check(float(C.z0(t.get("sh"))) > 0, "spill only on shielded hulls (%s)" % tpl)
 		if C.canFitModule(s, "chaser"): chaser_n += 1
 		if C.canFitModule(s, "locker"): locker_n += 1
 	check(relay_n > 0 and spill_n > 0 and chaser_n > 0 and locker_n > 0, "each refit fits some hull: relay %d, spill %d, chaser %d, locker %d" % [relay_n, spill_n, chaser_n, locker_n])
 
 	# relic offer gates
-	start("ithar")
+	start("glasswrights")
 	check(not C.relicUseful("ram") or C.RUN["fleet"].any(func(x): return C.HULLS[x["tpl"]].get("ab") == "overburn"), "no ram charter for a Glasswright fleet that cannot ram")
-	start("voidsworn")
+	start("sunward")
 	C.RUN["fleet"] = [C.RUN["fleet"][0]]
 	check(not C.relicUseful("lastlight"), "no last light for a one ship fleet")
 	var launch_tpl := ""; var plain_tpl := ""
@@ -73,7 +73,7 @@ func _initialize() -> void:
 	check(C.relicUseful("lastlight"), "last light offered to a two ship fleet")
 
 	# ledger2 raises the Command cap by one
-	start("voidsworn")
+	start("sunward")
 	var cap0 = float(C.RUN["cpCap"]); C.addRelic("ledger2")
 	check(C.commandCap() == cap0 + 1 and C.RUN.cpCap == cap0, "Ledger gives one temporary command point")
 	var old = C.RUN.duplicate(true)

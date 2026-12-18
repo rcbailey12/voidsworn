@@ -29,7 +29,7 @@ func _run() -> void:
 	fx.setup({"quality": "low", "camera": null, "shake": 0.0})
 	fx.defer_initial_cuts = true
 	var kit = KIT.new()
-	kit.prepare(world, fx, [{"id": "arrival_warm_0", "side": "enemy", "tpl": "h_picket", "fac": "hegemony", "cls": "Frigate",
+	kit.prepare(world, fx, [{"id": "arrival_warm_0", "side": "enemy", "tpl": "h_picket", "fac": "meridian", "cls": "Frigate",
 		"size": 1.0, "facing": 3, "squadron": false, "flagship": false, "hp": 10, "maxHp": 10}], Vector3.ZERO)
 	check(kit.views.size() == 1, "one preview expected, got %d" % kit.views.size())
 	var sv = kit.views[0]["sv"] if kit.views.size() == 1 else null

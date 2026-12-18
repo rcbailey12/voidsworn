@@ -64,7 +64,7 @@ func _run() -> void:
 	intel = Map3D.Intel.new(c)
 	for seed_value in range(1, 80):
 		c.rng.rnd_seed(seed_value)
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		c.ACT_enterNode(c.availableNodes()[0])
 		if c.availableNodes().size() < 2: continue
 		_hunter(0.0, false)

@@ -6,7 +6,7 @@ const Kit := preload("res://ui/theme/orders_kit.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const Portraits := preload("res://portraits/portraits.gd")
-const FACTION_IDS := ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
+const FACTION_IDS := ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]
 
 # Optional before add_child. The live map already has both values.
 var destination := ""

@@ -84,7 +84,7 @@ func _ship(path: String) -> void:
 		body.add_child(view)
 		view.set_process(false)
 		view.a4 = true
-		view.fac = "ithar"
+		view.fac = "glasswrights"
 		view.L = 17.3
 		view.code = code
 		view._collect(view.hull)
@@ -97,7 +97,7 @@ func _ship(path: String) -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "shake": 0.0})
-	fx.add_ship("A", body, {"faction": "ithar", "cls": "Cruiser", "code": code})
+	fx.add_ship("A", body, {"faction": "glasswrights", "cls": "Cruiser", "code": code})
 	var ship = fx.ship("A")
 	var h = ship.hull
 	var fixed: Array = h.points["gun"].filter(func(p: Dictionary) -> bool: return not p.has("tur"))
@@ -302,13 +302,13 @@ func _strike_run(asset: Node3D, fx) -> void:
 	if file == null:
 		_require(false, "write the private Starling manifest")
 		return
-	file.store_string(JSON.stringify({"ships": {"ithar_GV2": {"cls": "Squadron", "faction": "ithar", "wing_role": "fighter"}}}))
+	file.store_string(JSON.stringify({"ships": {"ithar_GV2": {"cls": "Squadron", "faction": "glasswrights", "wing_role": "fighter"}}}))
 	file.close()
 	var old_dir := WING.ship_cache_dir
 	var old_manifest := WING.ship_manifest_path
 	WING.ship_cache_dir = folder
 	WING.ship_manifest_path = manifest_path
-	WEAPONS._craft_run(fx, "ithar", "fighter", Vector3.ZERO, Vector3(30, 0, 0), 0.0, 2.0, 1.6, {}, Vector3(20, 0, 20))
+	WEAPONS._craft_run(fx, "glasswrights", "fighter", Vector3.ZERO, Vector3(30, 0, 0), 0.0, 2.0, 1.6, {}, Vector3(20, 0, 20))
 	WING.ship_cache_dir = old_dir
 	WING.ship_manifest_path = old_manifest
 	var run: Dictionary = fx.dstate["craft_runs"][0]

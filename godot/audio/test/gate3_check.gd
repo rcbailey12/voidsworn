@@ -5,6 +5,7 @@ const Sfx := preload("res://audio/sfx.gd")
 const Weight := preload("res://fx/weapon_weight.gd")
 const Mix := preload("res://audio/weapon_mix.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cues.json and BODY_BY_FACTION keep the old stems
 const ROOT_WIRING := "../contrib/opus/sound/wiring_gate3.json"
 const WAVE_H_WIRING := "../contrib/opus/sound/wiring_waveh_live.json"
 var failures := 0
@@ -161,12 +162,12 @@ func _wave_h(s: Sfx, index: Dictionary) -> void:
 			_check(not s.by_cue.get(name, []).is_empty(), name + ":" + v + " starts")
 			s.stop_all()
 	_check(taken.size() == 91, "all 91 approved recordings, including the fourth re-roll and both shield reassignments")
-	_check(_has_layer(s.cues.chunk_cool.variants.get("deathless", {}), "chunk_cool_eclipse_waveh")
-		and _has_layer(s.cues.death_powerdown.variants.get("corsair", {}), "death_powerdown_hullbreaker_waveh"),
+	_check(_has_layer(s.cues.chunk_cool.variants.get(FactionIds.stem("eclipse"), {}), "chunk_cool_eclipse_waveh")
+		and _has_layer(s.cues.death_powerdown.variants.get(FactionIds.stem("hullbreakers"), {}), "death_powerdown_hullbreaker_waveh"),
 		"the Eclipse wreck and Hullbreaker reactor use their approved replacement sets")
 	_check(not _has_layer(s.cues.shield_break, "shieldShimmer") and not _has_layer(s.cues.shield_break, "debris")
 		and _has_layer(s.cues.shield_break.variants.ithar, "shd_break_prismatic"), "only the base shield break loses old layers")
-	_check(not s.cues.shield.variants.has("chorus") and not s.cues.shield.variants.has("deathless"),
+	_check(not s.cues.shield.variants.has("chorus") and not s.cues.shield.variants.has("eclipse"),
 		"reused shield recordings do not grant Chorus or Eclipse shield routes")
 	s.ambient_start()
 	s.ambient_start()
@@ -184,9 +185,9 @@ func _wave_h(s: Sfx, index: Dictionary) -> void:
 
 func _wave_h_engines(s: Sfx) -> void:
 	var pos := func() -> Vector3: return Vector3.ZERO
-	for fact in ["voidsworn", "hegemony", "corsair", "ithar", "chorus", "deathless"]:
+	for fact in ["sunward", "meridian", "hullbreakers", "glasswrights", "chorus", "eclipse"]:
 		for craft in [true, false]:
-			var variant: String = ("craft." if craft else "") + fact
+			var variant: String = ("craft." if craft else "") + FactionIds.stem(fact)
 			var key: String = s.cues.engine.variants[variant].layers[0].s
 			var tag := "wave_h_" + variant
 			s.move_engine(tag, pos, fact, 0.34 if craft else 0.6, false, craft)
@@ -198,28 +199,28 @@ func _wave_h_engines(s: Sfx) -> void:
 				_check(false, variant + " starts an engine voice")
 			s.stop_tag(tag)
 			_check(s.by_cue.get("engine", []).is_empty(), variant + " stops on its tag")
-	s.move_engine("wave_h_jets", pos, "ithar", 0.34, true, true)
+	s.move_engine("wave_h_jets", pos, "glasswrights", 0.34, true, true)
 	_check(not s.by_cue.get("puff", []).is_empty() and s.by_cue.get("engine", []).is_empty(), "craft jets still play only a puff")
 	s.stop_all()
 
 
 func _wave_h_bodies(s: Sfx) -> void:
 	var now := func(_delay: float, callback: Callable) -> void: callback.call()
-	for row in [["chorus", "gun_spine", "tendril", "spine"], ["ithar", "gun_needle", "shard", "needle"],
-			["deathless", "gun_rail", "nlance", "rail"]]:
+	for row in [["chorus", "gun_spine", "tendril", "spine"], ["glasswrights", "gun_needle", "shard", "needle"],
+			["eclipse", "gun_rail", "nlance", "rail"]]:
 		var faction: String = row[0]
-		var key := str(Mix.BODY_BY_FACTION[faction])
-		if faction == "ithar":
+		var key := str(Mix.BODY_BY_FACTION[FactionIds.stem(faction)])
+		if faction == "glasswrights":
 			# Prism Lance's fire profile has a body, unlike the light Shard.
 			s.lance(false, faction, Vector3.ZERO, 0.0, now, [], "pulsar")
 			_check(_voice_has_set(s, "lance_choir", key), faction + " fire uses crystal rather than metal")
 		else:
 			s.gun("battery", false, row[3], Vector3.ZERO, 0.0, faction, row[2])
 			_check(_voice_has_set(s, row[1], key), faction + " fire uses its own body rather than metal")
-		s.impact("shell", faction, Vector3.ZERO, Weight.Severity.HEAVY, now, "voidsworn", "lance")
+		s.impact("shell", faction, Vector3.ZERO, Weight.Severity.HEAVY, now, "sunward", "lance")
 		_check(_voice_has_set(s, str(Sfx.HIT_BY_TARGET[faction]), key), faction + " hit uses the struck faction, not the shooter")
 		s.stop_all()
-	s.shield(Vector3.ZERO, false, "ithar", Weight.fire("lance"))
+	s.shield(Vector3.ZERO, false, "glasswrights", Weight.fire("lance"))
 	_check(_voice_has_set(s, "shield", Mix.BODY_BY_FACTION.ithar), "Glasswright shield uses its crystal body")
 	s.stop_all()
 

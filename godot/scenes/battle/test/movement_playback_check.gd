@@ -32,7 +32,7 @@ func _check(ok: bool, why: String) -> void:
 
 
 func _unit(id: String, cls: String, q: int, r: int, facing: int, size: float) -> Dictionary:
-	return {"id": id, "fac": "voidsworn", "cls": cls, "q": q, "r": r, "facing": facing,
+	return {"id": id, "fac": "sunward", "cls": cls, "q": q, "r": r, "facing": facing,
 		"size": size, "side": "player", "dead": false, "squadron": cls == "Squadron"}
 
 
@@ -418,7 +418,7 @@ func _pinch_flight() -> void:
 		terrain["%d,%d" % [c[0], c[1]]] = "rock"
 	battle.V = {"terrain": terrain}
 	var u := _unit("pinch_sd", "Super-dreadnought", 0, 0, 0, 0.9)
-	u.fac = "hegemony"
+	u.fac = "meridian"
 	var sv: SV = _ship(u)
 	var path := [{"q": 1, "r": 0, "f": 0}, {"q": 2, "r": 0, "f": 0}, {"q": 3, "r": 0, "f": 0}]
 	var preview: Dictionary = battle._preview_flight(u, path, false)
@@ -499,8 +499,8 @@ func _pinch_two_hex() -> void:
 	# the rules check, on a scenario board shifted to (10, 8) (the geometry does not depend on where it stands)
 	var api = load("res://rules/battle_api.gd").new()
 	api.load_rules()
-	api.new_battle_scenario({"seed": 2501, "fac": "hegemony", "enemies": ["h_boss"], "kind": "boss", "obj": "rout", "shape": "open",
-		"map": "open", "dep": "line", "sector": 1, "fac_player": "voidsworn", "admiral": "vex", "fleet": ["harrow"]})
+	api.new_battle_scenario({"seed": 2501, "fac": "meridian", "enemies": ["h_boss"], "kind": "boss", "obj": "rout", "shape": "open",
+		"map": "open", "dep": "line", "sector": 1, "fac_player": "sunward", "admiral": "vex", "fleet": ["harrow"]})
 	var R = api.R
 	var boss = null
 	for x in R.B["units"]:
@@ -523,7 +523,7 @@ func _pinch_two_hex() -> void:
 		terrain["%d,%d" % [c[0], c[1]]] = "rock"
 	battle.V = {"terrain": terrain}
 	var u := _unit("pinch_sd2", "Super-dreadnought", 0, 0, 0, 0.9)
-	u.fac = "hegemony"
+	u.fac = "meridian"
 	u["two_hex"] = true
 	var sv: SV = _ship(u)
 	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
@@ -618,7 +618,7 @@ func _pinch_two_hex() -> void:
 # flight's obstacle list must hold a hull two hexes off that the bow can reach.
 func _two_hex_pivot_obstacles() -> void:
 	var u := _unit("pivot_sd", "Super-dreadnought", 0, 0, 0, 0.9)
-	u.fac = "hegemony"
+	u.fac = "meridian"
 	u["two_hex"] = true
 	var sv: SV = _ship(u)
 	sv.foot_shift = Vector3(HT.HEX_ACROSS * 0.5, 0.0, 0.0)
@@ -676,7 +676,7 @@ func _two_hex_fan_reach() -> void:
 			if not checks_hexes and enemy:
 				continue   # the s9 case is the player's own fan (no board clip)
 			var u := _unit("fan_sd", "Super-dreadnought", int(c[0]), int(c[1]), int(c[6]), 0.9)
-			u.fac = "hegemony"
+			u.fac = "meridian"
 			u["two_hex"] = true
 			u["weapons"] = [{"arc": "F", "ready": true, "kind": "ion", "range": int(c[2]), "cd": 0, "off": 0},
 				{"arc": "S", "ready": true, "kind": "gun", "range": int(c[2]), "cd": 0, "off": 0}]
@@ -1118,8 +1118,8 @@ func _wing_and_camera() -> void:
 func _route_ranking_time() -> void:
 	var api := BATTLE.API.new()
 	_check(api.load_rules().is_empty(), "load rules for selection timing")
-	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "corsair", "fleet": ["c_raider"],
-		"fac": "hegemony", "enemies": ["h_picket"], "obj": "rout", "shape": "open", "map": "open",
+	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": "hullbreakers", "fleet": ["c_raider"],
+		"fac": "meridian", "enemies": ["h_picket"], "obj": "rout", "shape": "open", "map": "open",
 		"dep": "line", "kind": "battle", "sector": 1})
 	var raider: Dictionary
 	for unit in api.R.B.units:

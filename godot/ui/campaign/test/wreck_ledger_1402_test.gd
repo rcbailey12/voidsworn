@@ -50,7 +50,7 @@ func setup() -> bool:
 	root.add_child(ui)
 	ui.bind(C)
 	C.rng.rnd_seed(1402)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	var ship = C.newShip("penitent")
 	ship["name"] = "Bright Censure"
 	C.RUN["fleet"] = [ship]
@@ -62,7 +62,7 @@ func setup() -> bool:
 
 func directorate(cls: String) -> String:
 	for id in C.HULLS:
-		if C.HULLS[id].get("fac") == "hegemony" and str(C.HULLS[id].get("cls")) == cls and C.factionGate("hegemony", id) == null:
+		if C.HULLS[id].get("fac") == "meridian" and str(C.HULLS[id].get("cls")) == cls and C.factionGate("meridian", id) == null:
 			return id
 	return ""
 
@@ -78,7 +78,7 @@ func wrecks(count: int) -> Array:
 	for row in rows.slice(0, count):
 		var tpl := directorate(row["cls"])
 		var w: Dictionary = row.duplicate()
-		w["tpl"] = tpl; w["fac"] = "hegemony"; w["cp"] = C.HULLS[tpl]["cp"] if tpl != "" else 2; w["by"] = "Bright Censure"
+		w["tpl"] = tpl; w["fac"] = "meridian"; w["cp"] = C.HULLS[tpl]["cp"] if tpl != "" else 2; w["by"] = "Bright Censure"
 		out.append(w)
 	return out
 
@@ -116,7 +116,7 @@ func run() -> void:
 	if not setup(): quit(1); return
 	for cls in ["Destroyer", "Frigate", "Cruiser", "Battleship"]:
 		check(directorate(cls) != "", "the fixture has a Directorate " + cls)
-	check(HT.code_for("hegemony", "Battleship") == "H10_23", "the Dominion battleship is hull H10_23 (FLEET.md)")
+	check(HT.code_for("meridian", "Battleship") == "H10_23", "the Dominion battleship is hull H10_23 (FLEET.md)")
 	victory(4)
 	var before := JSON.stringify(C.RUN)
 	await frames()
@@ -280,9 +280,9 @@ func real_input_check() -> void:
 
 func blocked_tow_check() -> void:
 	if not setup(): failures += 1; return
-	C.RUN["fac"] = "corsair"
+	C.RUN["fac"] = "hullbreakers"
 	var towable: Array = C.HULLS.keys().filter(func(id):
-		return C.HULLS[id].get("fac") == "corsair" and float(C.HULLS[id]["cp"]) <= 2 and C.factionGate("corsair", id) == null)
+		return C.HULLS[id].get("fac") == "hullbreakers" and float(C.HULLS[id]["cp"]) <= 2 and C.factionGate("hullbreakers", id) == null)
 	check(not towable.is_empty(), "the fixture has a towable Hullbreaker hull")
 	if towable.is_empty(): return
 	var hull: String = towable[0]

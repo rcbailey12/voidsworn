@@ -19,12 +19,12 @@ The names here are the live display values from [the Godot campaign tables](../.
 
 ### Factions, admirals and Dec 12 space-first terminology (R575)
 
-- `voidsworn`, Sunward Crusade. Admiral Roderic Vex, Oath-Captain Torben Hark, Commodore Sera Ashgrove, High Admiral Oryn Thale.
-- `hegemony`, Meridian Directorate. First Admiral Ilsa Kassar, Commodore Dace Vorn, Fleet Marshal Corin Reyes, Line Admiral Oskar Maren.
-- `corsair`, Ashfall Hullbreakers. First Claw Dorrin Nine-Weld (`grax`, command Stake the claim), Sable the Smiling Knife, Old Mott, Vesh the Collector. Flagship: **The First Claim** (`Claimship`, cls `Battle-barge`); carrier: Hullbreaker recovery tender; weapons: Yard turret, Breaker rocket pod; Hunter title `Wreck-Boss` (`First Claw` belongs to Dorrin Nine-Weld).
+- `sunward` (stem `voidsworn`), Sunward Crusade. Admiral Roderic Vex, Oath-Captain Torben Hark, Commodore Sera Ashgrove, High Admiral Oryn Thale.
+- `meridian` (stem `hegemony`), Meridian Directorate. First Admiral Ilsa Kassar, Commodore Dace Vorn, Fleet Marshal Corin Reyes, Line Admiral Oskar Maren.
+- `hullbreakers` (stem `corsair`), Ashfall Hullbreakers. First Claw Dorrin Nine-Weld (`grax`, command Stake the claim), Sable the Smiling Knife, Old Mott, Vesh the Collector. Flagship: **The First Claim** (`Claimship`, cls `Battle-barge`); carrier: Hullbreaker recovery tender; weapons: Yard turret, Breaker rocket pod; Hunter title `Wreck-Boss` (`First Claw` belongs to Dorrin Nine-Weld).
 - `chorus`, The Chorus. The Matriarch of Nine Throats, Red Wake (`razormaw`, command Thermal rush), Mending Throng (command Regrowth surge), Voice of the Dark (`voice`, doctrine Acid cloud). Hulls: Chorus bud-drone, Chorus spitter, Chorus bladeback, Chorus carrier pod, The Ninefold Maw; weapon: Caustic filaments; Hunter title: `Bio-Mind`; zero oceanic/sea/mold words (`Sealed Vents` replaces `Sealed Gills`).
-- `ithar`, The Glasswrights. Tamsa of the Clear Aperture, Saro of Long Focus, Vell of the Third Mirror, Brin of the Fourth Lens.
-- `deathless`, Eclipse. Nadir Aurex, Ninth Frame (`nekhet`, doctrine Continuity of record, command Deploy spare frames; ability Spare frame link), Umbra Vessane, Third-Housed, Ostrel of the Long Copy, Seveth, Twice-Restored. Variant: Archive guard frame (`d_jackal_h`).
+- `glasswrights` (stem `ithar`), The Glasswrights. Tamsa of the Clear Aperture, Saro of Long Focus, Vell of the Third Mirror, Brin of the Fourth Lens.
+- `eclipse` (stem `deathless`), Eclipse. Nadir Aurex, Ninth Frame (`nekhet`, doctrine Continuity of record, command Deploy spare frames; ability Spare frame link), Umbra Vessane, Third-Housed, Ostrel of the Long Copy, Seveth, Twice-Restored. Variant: Archive guard frame (`d_jackal_h`).
 - Global player-facing terms (R575): **Hunter** replaces Nemesis (internal keys renamed too, R589 below); **Port flank** and **Starboard flank** replace broadsides (legacy counter keys stay readable); **picket corvettes**, **fleets**, **Meridian bomber**, **Born pilot**, and **killing hit** replace remaining maritime/naval holdouts.
 - Hunter internal keys (R589, Dec 17 2026, Wave 3 A1): the code keys `nem`, `nems`, `nemAssign`, `nemClock`, `nemStrike`,
   `nemEscapes`, the map node keys `nemEvent` and `nemCleared`, the event effects `nemIntel` and `nemClock`, the battle cfg
@@ -33,12 +33,19 @@ The names here are the live display values from [the Godot campaign tables](../.
   `hunter_slain`, `HUNTER_*` and `HUNTER`. Old saves load through `godot/campaign/save_rename.gd`. Kept: portrait asset ids
   `nem_<fac>_<n>`, `godot/portraits/nemesis/`, the portrait index section `"nemesis"`, the rival's saved memory ids
   `nem:<fac>:<moment>`, telemetry history, the frozen browser files and the old-save fixtures.
+- Faction ids (R590, Dec 17 2026, Wave 3 A1 and A2): Godot code, both rules tables, saves and tests name the factions
+  `sunward`, `hullbreakers`, `glasswrights`, `eclipse`, `meridian` and `chorus`. The old ids live on as stems in asset files
+  and asset-pipeline data: ship codes, the ship manifest, `faction_looks.json`, `cues.json`, `music.json`, `stem_pairs.json`,
+  `voices.json`, portrait and wreck folders, munition body files, `tools/blender/kits/`, `user://voidsworn_*`, the format tags
+  and store keys. Code reaches a stem only through `godot/rules/faction_ids.gd`, and seeds, salts and saved compound ids
+  (`nem_<stem>_<n>`, `arc_<stem>_<n>`, `nem:<stem>:<moment>`) stay on the stem. Old saves migrate through
+  `godot/campaign/save_rename.gd`. The table rows below keep the ids of the browser rollout they record.
 
 The six cores are K-1 Kovar, the Unbent (`iron`), V-2 Vyre, the Storm Queen (`storm`), H-3 Calyx, "the Hunger Below" (`hunger`), A-4 Astra, the Silent Star (`star`), R-5 Rook, the Breaker (`rook`), and S-6 Seren, the Last Flame (`ember`).
 
 ## Rules for whoever applies a row
 
-- **Ids never change.** Faction ids (`voidsworn`, `corsair`, `ithar`, `deathless`, `chorus`, `hegemony`), hull, weapon, admiral, patron, boon, event, trait, style and file ids, save keys (`boons`, `patrons`, `favour`, `giftBoon`, `boonOffer` ...), action names (`takeBoon` ...), telemetry names, CSS classes (`.gothic`, `.boon`, `.sigil`) and `user://voidsworn_*` save paths all stay. Only text a player can read changes.
+- **Ids never change, except the faction ids (R590 above).** Hull, weapon, admiral, patron, boon, event, trait, style and file ids, save keys (`boons`, `patrons`, `favour`, `giftBoon`, `boonOffer` ...), action names (`takeBoon` ...), telemetry names, CSS classes (`.gothic`, `.boon`, `.sigil`) and `user://voidsworn_*` save paths all stay. Only text a player can read changes.
 - **Ship class (`cls`) is a key, not just a label.** `ships3d.js`, `godot/render/hull_table.gd`, the fx probes and `FLIP_CLASSES` look hulls up by `cls` (`Battle-barge`, `Bio-titan`, `Ark`, `Tomb-ark`). So `cls` values stay, and the new class names show through a display map (row 4.0). Vetoable call V3.
 - **Who applies:** Owner column. B = stream B (data.js and the browser JS files), G1 = godot/rules (code and tests), G2 = godot/main, godot/scenes, brand.gd, project and export settings, G3 = godot/ui/campaign, godot/campaign (and godot/ui/career if ever needed), L = godot/story and tokens.gd, P = portraits (tools/portraits, godot/portraits). A Godot owner also mirrors any row whose text reaches Godot through the re-exported tables; those rows show only the JS file in Where.
 - **Where a Godot file copies a JS line**, the same row lists both; apply the same New text in both so the two games say the same thing.

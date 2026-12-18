@@ -78,7 +78,7 @@ func _run() -> void:
 	var rerr := api.load_rules()
 	_check(rerr == "", "rules loaded (%s)" % rerr)
 	api.new_battle_scenario({"seed": 1000, "sector": 1, "admiral": "vex", "fleet": ["penitent", "warden"],
-		"fac": "corsair", "obj": "hold", "shape": "open", "map": "station", "dep": "line", "kind": "battle", "undo": true}, 1000)
+		"fac": "hullbreakers", "obj": "hold", "shape": "open", "map": "station", "dep": "line", "kind": "battle", "undo": true}, 1000)
 	var b := BattleScene.instantiate() as Node3D
 	b.external = true
 	b.bot = true
@@ -111,7 +111,7 @@ func _run() -> void:
 		var api_st := API.new()
 		api_st.load_rules()
 		api_st.new_battle_scenario({"seed": 60599732, "sector": 2, "admiral": "vex", "fleet": ["penitent", "warden"],
-			"fac": "corsair", "obj": "ambush", "shape": "open", "map": "station", "dep": "line", "kind": "boss", "undo": true}, 60599732)
+			"fac": "hullbreakers", "obj": "ambush", "shape": "open", "map": "station", "dep": "line", "kind": "boss", "undo": true}, 60599732)
 		var bs := BattleScene.instantiate() as Node3D
 		bs.external = true
 		bs.bot = true
@@ -141,7 +141,7 @@ func _run() -> void:
 	var core := Marker3D.new()
 	core.name = "hp_core"
 	holder.add_child(core)
-	fx_bot.add_ship("bot-1", holder, {"faction": "corsair", "cls": "Cruiser", "shielded": false, "cut_on_arrival": false})
+	fx_bot.add_ship("bot-1", holder, {"faction": "hullbreakers", "cls": "Cruiser", "shielded": false, "cut_on_arrival": false})
 	var ship = fx_bot.ship("bot-1")
 	DEATH.precompute(fx_bot, ship, "blast", false, null, false)
 	var cut = ship.get_meta("cut_work", null)
@@ -166,7 +166,7 @@ func _run() -> void:
 	var core2 := Marker3D.new()
 	core2.name = "hp_core"
 	holder2.add_child(core2)
-	fx_live.add_ship("live-1", holder2, {"faction": "corsair", "cls": "Cruiser", "shielded": false, "cut_on_arrival": false})
+	fx_live.add_ship("live-1", holder2, {"faction": "hullbreakers", "cls": "Cruiser", "shielded": false, "cut_on_arrival": false})
 	var ship2 = fx_live.ship("live-1")
 	DEATH.precompute(fx_live, ship2, "blast", false, null, false)
 	var cut2 = ship2.get_meta("cut_work", null)

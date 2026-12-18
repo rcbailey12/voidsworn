@@ -2,6 +2,7 @@ extends RefCounted
 # Refs #2533. The reviewed layer packs are shared by the staged death and impact paths.
 
 const SWITCH := preload("res://fx/fx_layers.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
 const SH := preload("res://fx/fx_shaders.gd")
 const PLUME := preload("res://fx/fx_damage_plume.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
@@ -246,6 +247,11 @@ static func event(key: String) -> Dictionary:
 		var doc: Variant = JSON.parse_string(file.get_as_text()) if file != null else null
 		if doc is Dictionary and doc.get("events") is Dictionary:
 			_events = doc["events"]
+			# R590: the registry (an fx/atlases bake manifest) names factions by their old stems; units carry game ids
+			for k in _events:
+				var row = _events[k]
+				if row is Dictionary and row.has("faction"):
+					row["faction"] = FactionIds.canon(row["faction"])
 	var row: Variant = _events.get(key)
 	return row if row is Dictionary else {}
 
@@ -262,7 +268,7 @@ static func death_key(src) -> String:
 
 
 static func heavy_hit(lk: String, faction: String, hd: Dictionary) -> bool:
-	return lk == "macro" and faction == "voidsworn" and float(hd.get("hull", 0.0)) > 0.0 \
+	return lk == "macro" and faction == "sunward" and float(hd.get("hull", 0.0)) > 0.0 \
 		and WEIGHT.severity(hd, false, bool(hd.get("fatal", false))) == WEIGHT.Severity.HEAVY
 
 
@@ -1046,7 +1052,7 @@ static func _scrap_data(fx, baked: Mesh, source, spec: Dictionary, card_length: 
 	if spec["rib"]:
 		var inside: Material = fx.wreck_interior(prep["interior_source"], source.faction, l)
 		return {"mesh": baked, "surface": prep["interior_source"], "skin": inside, "uv": PackedVector2Array(), "interior": inside, "depth": depth}
-	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "ithar" else 0.0
+	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "glasswrights" else 0.0
 	var pending: Dictionary = prep.get_or_add("chart", {})
 	var mesh := _painted_mesh(baked, patch, texel_scale, pending, deadline)
 	if not pending.is_empty():
@@ -1059,7 +1065,7 @@ static func _scrap_data(fx, baked: Mesh, source, spec: Dictionary, card_length: 
 	var back: ShaderMaterial = load("res://fx/layers/debris.gd").backing_material(fx, source, source.faction)
 	return {"mesh": mesh, "surface": patch["material"], "skin": _cold_shell(patch["material"]), "uv": patch["uv"],
 		"interior": back, "depth": depth, "inner_density": float(FRAGMENTS.inner_finish(source).get("density", 0.0)),
-		"glass": source.faction == "ithar"}
+		"glass": source.faction == "glasswrights"}
 
 
 static func _mount_scrap(data: Dictionary) -> MeshInstance3D:

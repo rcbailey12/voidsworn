@@ -28,9 +28,9 @@ func check(ok: bool, why: String) -> void:
 
 
 func _run() -> void:
-	await _no_lost_triangles("Frigate", "deathless", false)
+	await _no_lost_triangles("Frigate", "eclipse", false)
 	await _no_lost_triangles("Cruiser", "chorus", false)
-	await _no_lost_triangles("Cruiser", "corsair", true)
+	await _no_lost_triangles("Cruiser", "hullbreakers", true)
 	_tapered_section_kit()
 	_glass_authored_faces()
 	await _lance_joint()
@@ -238,7 +238,7 @@ func _lance_joint() -> void:
 	var fx = _fx(world)
 	check(fx.death_story, "the strained death is on by default")
 	# joints at -5 and +6; the core sits near the middle, so the core's joint is -5 and the beam's joint (hit at +7) is +6
-	var s = _ship(fx, world, "l", "Cruiser", "corsair", [-5.0, 6.0])
+	var s = _ship(fx, world, "l", "Cruiser", "hullbreakers", [-5.0, 6.0])
 	s.hull.core = Vector3(-2.0, 0.0, 0.0)
 	s.set_meta("lance_line", [Vector3(7.0, 0.0, 0.0), Vector3(0.0, 0.0, -1.0)])
 	var r := RandomNumberGenerator.new()

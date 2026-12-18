@@ -101,7 +101,7 @@ func _sim(c: Campaign) -> SimRun:
 
 func _directorate(c: Campaign, cls: String) -> String:
 	for id in c.HULLS:
-		if c.HULLS[id].get("fac") == "hegemony" and str(c.HULLS[id].get("cls")) == cls and c.factionGate("hegemony", id) == null:
+		if c.HULLS[id].get("fac") == "meridian" and str(c.HULLS[id].get("cls")) == cls and c.factionGate("meridian", id) == null:
 			return id
 	return ""
 
@@ -129,7 +129,7 @@ func _live(c: Campaign, act: String) -> Array:
 func _test_mk_merge() -> void:
 	var c := _fresh()
 	check(is_equal_approx(API.RulesScript.MK_STEP, 0.2) and is_equal_approx(c.MK_STEP, 0.2), "item 1: one Mark step of 20%, owned by the rules")
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	var s: Dictionary = c.RUN["fleet"][0].duplicate(true)
 	s["mk"] = 1; var d1 = c.derive(s)
 	s["mk"] = 2; var d2 = c.derive(s)
@@ -182,7 +182,7 @@ func _test_captain_perks() -> void:
 	var due := []
 	for r in range(5): due.append(c.perksDueAt(r))
 	check(due == [0, 0, 1, 1, 2], "item 2: perks due by rank %s" % str(due))
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	var s: Dictionary = c.RUN["fleet"][0]
 	s["cap"]["rank"] = 0.0; s["cap"]["xp"] = 0.0; s["cap"]["pending"] = 0.0
 	var seen := []
@@ -203,7 +203,7 @@ func _test_captain_perks() -> void:
 	# Veteran officers: every starting captain at rank 2 with one perk
 	var v := _fresh()
 	v.META["unlocked"]["vets"] = true
-	v.newRun("vex", "voidsworn")
+	v.newRun("vex", "sunward")
 	check(v.RUN["fleet"].all(func(sh): return int(sh["cap"]["rank"]) == 2 and float(sh["cap"]["xp"]) == float(v.RANK_XP[2]) and sh["cap"]["perks"].size() == 1),
 		"item 2: Veteran officers start every captain at rank 2 with one perk")
 	check(v.RUN["fleet"].all(func(sh): return sh["cap"]["perks"].all(func(p): return not v.PERKS[p].get("retired", false))), "item 2: a veteran's perk is a behavior perk")
@@ -212,14 +212,14 @@ func _test_captain_perks() -> void:
 		var f := _fresh()
 		f.META["unlocked"]["vets"] = vets
 		f.META["mastery"]["vex"] = float(f.LINEAGE_XP[4])
-		f.newRun("vex", "voidsworn")
+		f.newRun("vex", "sunward")
 		var flag = f.flagshipOf()
 		var rank := 4 if vets else 2
 		check(flag != null and float(flag["mk"]) >= 2.0 and int(flag["cap"]["rank"]) == rank and flag["cap"]["perks"].size() == f.perksDueAt(rank),
 			"item 2: Flag captain (vets %s) starts at Mk II, rank %d with %d perks" % [str(vets), rank, f.perksDueAt(rank)])
 	# promotions resolve together: a crew drill that takes the whole fleet over rank 2 opens one card
 	var p := _fresh()
-	p.newRun("vex", "voidsworn")
+	p.newRun("vex", "sunward")
 	for sh in p.RUN["fleet"]:
 		sh["cap"]["rank"] = 1.0; sh["cap"]["xp"] = float(p.RANK_XP[2]) - 1.0; sh["cap"]["pending"] = 0.0
 	_enter_stop(p, "drydock")
@@ -245,7 +245,7 @@ func _resolve_batch(c: Campaign, source: String) -> void:
 func _test_promotion_routes() -> void:
 	for source in ["map", "fleet", "shipyard", "battle", "event"]:
 		var c := _fresh()
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		for sh in c.RUN.fleet:
 			c.addXp(sh, c.RANK_XP[2] - (1 if source == "event" else 0))
 			sh.cap.offer = ["gunnery", "stubborn"]
@@ -270,7 +270,7 @@ func _test_boon_and_salvage() -> void:
 	var c := _fresh()
 	for name in ["ACT_boonDecline", "boonDeclineCred"]:
 		check(not c.has_method(name), "item 3: %s is gone" % name)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.RUN["patrons"] = ["star", "storm", "iron", "ember"]
 	c.mapScreen()
 	c.RUN["credits"] = 999
@@ -284,10 +284,10 @@ func _test_boon_and_salvage() -> void:
 	check(float(c.RUN["credits"]) == credits and c.modal_d != null and c.modal_d["kind"] == "boon", "item 3: the retired decline action pays nothing and closes nothing")
 	# cash-only wrecks: the best scrap is collected into the victory receipt, no salvage stage
 	var s := _fresh(1402)
-	s.newRun("vex", "voidsworn")
+	s.newRun("vex", "sunward")
 	s.mapScreen()
 	var before := float(s.RUN["credits"])
-	_victory(s, [{"name": "Meridian picket", "tpl": _directorate(s, "Frigate"), "fac": "hegemony", "cp": 1, "cause": "melt", "by": "test"}])
+	_victory(s, [{"name": "Meridian picket", "tpl": _directorate(s, "Frigate"), "fac": "meridian", "cp": 1, "cause": "melt", "by": "test"}])
 	var rw = s.RUN.get("reward")
 	var line := str(rw["victory"].get("salvage", "")) if rw is Dictionary and rw.get("victory") is Dictionary else ""
 	check(rw is Dictionary and rw.get("stage") != "salvage" and s.W.get("wrecks", []).is_empty() and line.begins_with("Salvage: the Meridian picket"),
@@ -297,22 +297,22 @@ func _test_boon_and_salvage() -> void:
 		and not s.salvageIsCashOnly([{"yield": {"cred": 10, "tow": true}}]) and not s.salvageIsCashOnly([]), "item 3: only cash or biomass yields count as cash-only")
 	# a wreck with a refit keeps the whole salvage choice
 	var m := _fresh(1402)
-	m.newRun("vex", "voidsworn")
+	m.newRun("vex", "sunward")
 	m.mapScreen()
 	var tpl := _directorate(m, "Destroyer")
-	_victory(m, [{"name": "Cordon destroyer", "tpl": tpl, "fac": "hegemony", "cp": m.HULLS[tpl]["cp"], "cause": "blast", "wk": ["lance"], "by": "test"}])
+	_victory(m, [{"name": "Cordon destroyer", "tpl": tpl, "fac": "meridian", "cp": m.HULLS[tpl]["cp"], "cause": "blast", "wk": ["lance"], "by": "test"}])
 	var mw: Array = m.W.get("wrecks", [])
 	check(not mw.is_empty() and m.screen_acts().any(func(a): return a[0] == "takeSalvage" and str(a[1]).ends_with(":mod")), "item 3: a refit wreck keeps the full salvage choice")
 	_check_ledger(m, "refit")
 	var t := _fresh(1403)
-	t.newRun("grax", "corsair")
+	t.newRun("grax", "hullbreakers")
 	t.mapScreen()
 	t.RUN.cpCap = t.fleetCP() + 4
-	var tow = t.HULLS.keys().filter(func(id): return t.HULLS[id].get("fac") == "corsair" and float(t.HULLS[id].cp) <= 2 and t.factionGate("corsair", id) == null)[0]
+	var tow = t.HULLS.keys().filter(func(id): return t.HULLS[id].get("fac") == "hullbreakers" and float(t.HULLS[id].cp) <= 2 and t.factionGate("hullbreakers", id) == null)[0]
 	_victory(t, [{"name": "Stern", "tpl": tow, "cp": 1, "cause": "melt"}, {"name": "Crown", "tpl": tow, "cp": t.HULLS[tow].cp, "cause": "blast"}])
 	check(_live(t, "takeSalvage").has("1:tow") and t.W.wrecks.size() == 2 and not t.RUN.reward.victory.has("salvage"), "item 3: a tow keeps the whole choice including cash wrecks")
 	_check_ledger(t, "tow")
-	for fac in ["voidsworn", "chorus"]:
+	for fac in ["sunward", "chorus"]:
 		var a := _fresh(1404)
 		a.newRun("matriarch" if fac == "chorus" else "vex", fac)
 		a.mapScreen()
@@ -338,7 +338,7 @@ func _check_ledger(c: Campaign, kind: String) -> void:
 
 func _test_relic_trade() -> void:
 	var c := _fresh()
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.RUN.relics = ["martyr", "coils", "lattice"]
 	# At low health the shrine's full repair is the best event choice.
 	for s in c.RUN.fleet: s.hp = 1
@@ -356,7 +356,7 @@ func _test_repair_stop() -> void:
 	var c := _fresh()
 	check(not campaign_tables["NODE_INFO"].has("field") and not campaign_tables["SERVICE_STOPS"].has("field"), "item 4: no field stop in the node tables")
 	_no_old_names(str(campaign_tables["NODE_INFO"]["drydock"]), "the repair stop's map text")
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	for sh in c.RUN["fleet"]: sh["hp"] = floor(float(c.derive(sh)["maxHp"]) / 2.0)
 	var n := _enter_stop(c, "drydock")
 	var live := _live(c, "repairStop")
@@ -372,7 +372,7 @@ func _test_repair_stop() -> void:
 	check(d.findNode(n["id"])["type"] == "drydock" and d.modal_d != null and d.modal_d["kind"] == "repair_stop", "item 4: an old field stop loads as the repair stop")
 	# at full hull the drill is the live order, and it means something
 	var f := _fresh(4051)
-	f.newRun("vex", "voidsworn")
+	f.newRun("vex", "sunward")
 	_enter_stop(f, "drydock")
 	var flive := _live(f, "repairStop")
 	check(f.modal_d != null and f.modal_d["data"].get("full", false) and flive == ["overfeed", "stipend", "drill"], "item 4: three full-hull choices %s" % str(flive))
@@ -396,7 +396,7 @@ func _test_repair_stop() -> void:
 				if r is Dictionary and (r.has("power") or r.has("dmgPctUp")): shifted += 1
 	check(sb3_ok and shifted >= 10, "item 4: no Sector III story choice heals; %d choices carry a next-battle modifier" % shifted)
 	check(rules_tables["STORY_BEAT3"] == campaign_tables["STORY_BEAT3"], "item 4: both tables carry the same Sector III story choices")
-	for fac in ["chorus", "deathless", "hegemony", "voidsworn", "corsair", "ithar"]:
+	for fac in ["chorus", "eclipse", "meridian", "sunward", "hullbreakers", "glasswrights"]:
 		var path := "res://story/data/arcs/%s.json" % fac
 		check(FileAccess.file_exists(path), "item 4: the %s story arc exists" % fac)
 		var text := FileAccess.get_file_as_string(path)
@@ -404,7 +404,7 @@ func _test_repair_stop() -> void:
 
 
 func _test_dock_orders() -> void:
-	for fac in ["voidsworn", "chorus"]:
+	for fac in ["sunward", "chorus"]:
 		var c := _fresh()
 		var chorus: bool = fac == "chorus"
 		c.newRun("matriarch" if chorus else "vex", fac)
@@ -428,7 +428,7 @@ func _test_dock_orders() -> void:
 
 	for case in [["turtle", false, "service"], ["gambler", false, "stipend"], ["turtle", true, "overfeed"], ["baseline", true, "drill"], ["gambler", true, "stipend"]]:
 		var c := _fresh()
-		c.newRun("vex", "voidsworn")
+		c.newRun("vex", "sunward")
 		if not case[1]: c.RUN.fleet[0].hp -= 20
 		var node := _enter_stop(c, "drydock")
 		var sim := _sim(c)
@@ -440,7 +440,7 @@ func _test_dock_orders() -> void:
 
 func _test_overfeed() -> void:
 	var c := _fresh()
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.RUN.storyNext = {"power": true}
 	_enter_stop(c, "drydock")
 	c.act("repairStop", "overfeed")
@@ -451,7 +451,7 @@ func _test_overfeed() -> void:
 	c.battle_setup = func(run, cfg):
 		api.new_battle(run, cfg)
 		return api.R.B
-	var cfg := {"kind": "battle", "fac": "hegemony", "col": 1, "seed": 4049, "obj": "rout", "shape": "open", "map": "belt", "enemies": [{"tpl": "h_picket"}]}
+	var cfg := {"kind": "battle", "fac": "meridian", "col": 1, "seed": 4049, "obj": "rout", "shape": "open", "map": "belt", "enemies": [{"tpl": "h_picket"}]}
 	c.battleScreen(cfg)
 	var r = api.R
 	var ships = r.B.units.filter(func(u): return u.side == "player" and not u.get("isSq"))
@@ -506,13 +506,13 @@ func _test_mastery_bar() -> void:
 	check(c.masteryLevel("vaelen") == c.CAPSTONE_LEVEL, "item 5: without a capstone the bar waits at level 8")
 	check(is_equal_approx(c.BENCH_SHARE, 0.25), "item 5: a flat 25% bench share")
 	c.META = c.migrateMeta(c.defaultMeta())
-	var award: Dictionary = c.awardLineageXP("vex", "voidsworn", 20.0)
-	check(is_equal_approx(float(award["mxGain"]), 20.0) and award["shadow"].size() == c.benchAdmirals("voidsworn", "vex").size()
+	var award: Dictionary = c.awardLineageXP("vex", "sunward", 20.0)
+	check(is_equal_approx(float(award["mxGain"]), 20.0) and award["shadow"].size() == c.benchAdmirals("sunward", "vex").size()
 		and award["shadow"].all(func(r): return is_equal_approx(float(r["xp"]), 5.0) and is_equal_approx(float(r["rate"]), 0.25)),
 		"item 5: the flown admiral takes 20 XP and every benched admiral 5")
 	check(not c.has_method("ACT_nameHeir") and not c.has_method("nameHeir") and not c.has_method("shadowAdmirals"), "item 5: no heir pick")
 	var old := c.defaultMeta()
-	old["heirs"] = {"voidsworn": "malek"}; old["shadowPool"] = {"voidsworn": 30}; old["mastery"] = {"malek": 12.0}
+	old["heirs"] = {"sunward": "malek"}; old["shadowPool"] = {"sunward": 30}; old["mastery"] = {"malek": 12.0}
 	check(c.saneMeta(old.duplicate(true)), "item 5: an old profile with heirs and a shadow pool still passes the profile check")
 	var m: Dictionary = c.migrateMeta(old)
 	check(not m.has("heirs") and not m.has("shadowPool") and m.mastery.malek == 19.5 and m.mastery.vex == 7.5 and m.mastery.size() == 4, "item 5: old bank splits evenly including the old heir")
@@ -521,18 +521,18 @@ func _test_mastery_bar() -> void:
 	var capped := c.defaultMeta()
 	capped.mastery = {"malek": 164, "vex": 165, "ashgrove": 165, "thale": 165}
 	capped.lineage = {"vex": {"picks": ["A:0:0", "B:0:0", "C:0:0"], "capstone": 0}}
-	capped.shadowPool = {"voidsworn": 20}
+	capped.shadowPool = {"sunward": 20}
 	c.migrateMeta(capped)
 	check(capped.mastery.malek == 165 and capped.mastery.vex == 184 and capped.mastery.thale == 165, "item 5: use the incoming profile's capstone and redistribute capped shares")
 	var high := c.defaultMeta()
 	high.mastery = {"vex": 300}
-	high.shadowPool = {"voidsworn": 1000}
+	high.shadowPool = {"sunward": 1000}
 	c.migrateMeta(high)
 	check(high.mastery.vex == 300 and high.mastery.malek == 165, "item 5: respect mastery caps and preserve pre-existing above-cap XP")
 	check(c.VICTORY_REWARDS.size() == 1 and c.VICTORY_REWARDS.has(c.VICTORY_REWARD_ID), "item 5: one combined finale payoff")
 	_no_old_names(str(c.VICTORY_REWARDS) + Ledger.BENCH_RULE, "the finale payoff and the bench rule")
 	var win := _fresh()
-	win.newRun("vex", "voidsworn")
+	win.newRun("vex", "sunward")
 	win.RUN.sector = 3
 	var boss = win.RUN.map.cols.back()[0]
 	win.RUN.pos = boss.id
@@ -552,22 +552,22 @@ func _test_legacy() -> void:
 	check(c.LEGACY.has("cmd1") and c.LEGACY.has("cmd2"), "item 6: Command authority I and II stay")
 	check(rules_tables["LEGACY"] == campaign_tables["LEGACY"], "item 6: both tables share the Legacy list")
 	_no_old_names(str(c.LEGACY["chest1"]) + str(c.LEGACY["vets"]) + str(c.MASTERY_PERKS[4]), "the War chest, Veteran officers and Flag captain text")
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	var base := float(c.RUN["credits"])
 	var w := _fresh()
 	w.META["unlocked"]["chest1"] = true
-	w.newRun("vex", "voidsworn")
+	w.newRun("vex", "sunward")
 	check(float(w.RUN["credits"]) == base + 150.0, "item 6: the War chest adds 150 starting credits")
 	var wc := _fresh()
 	wc.META["unlocked"]["chest1"] = true
 	wc.newRun("matriarch", "chorus")
 	check(float(wc.RUN.get("bio", 0.0)) == base + 150.0 and float(wc.RUN["credits"]) == 0.0, "item 6: a Chorus War chest is biomass")
 	var cm := _fresh()
-	cm.newRun("vex", "voidsworn")
+	cm.newRun("vex", "sunward")
 	var cap0 := float(cm.RUN["cpCap"])
 	var cm2 := _fresh()
 	cm2.META["unlocked"]["cmd1"] = true; cm2.META["unlocked"]["cmd2"] = true
-	cm2.newRun("vex", "voidsworn")
+	cm2.newRun("vex", "sunward")
 	check(float(cm2.RUN["cpCap"]) == cap0 + 4.0, "item 6: Command authority I and II still add 2 command points each")
 	var old := c.defaultMeta()
 	old["renown"] = 10

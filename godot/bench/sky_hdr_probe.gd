@@ -5,8 +5,8 @@ extends RefCounted
 
 const BAKER := preload("res://world/world_bake.gd")
 const CASES := [
-	{"name": "nebula_storm", "biome": {"rock": "ice", "planet": 2}, "fac": "voidsworn", "seed": 1502},
-	{"name": "deep_storm", "biome": {"rock": "carbon", "planet": 6}, "fac": "deathless", "seed": 1503},
+	{"name": "nebula_storm", "biome": {"rock": "ice", "planet": 2}, "fac": "sunward", "seed": 1502},
+	{"name": "deep_storm", "biome": {"rock": "carbon", "planet": 6}, "fac": "eclipse", "seed": 1503},
 ]
 const ARMS := [
 	{"arm": "rgba8", "env": "0", "expect_hdr": false},

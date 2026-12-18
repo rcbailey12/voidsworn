@@ -255,7 +255,7 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 				if faction == "chorus" and vfx_asset == "death_chorus_ichor":
 					chorus_vents[int(mi.get_meta("death_vfx_vent_index", -1))] = true
 
-				if faction == "voidsworn":
+				if faction == "sunward":
 					var role := str(mi.get_meta("death_vfx_role", ""))
 					var sidx := int(mi.get_meta("death_vfx_seam_index", -1))
 					if role in ["seam_break_blast", "seam_snap_blast"]:
@@ -291,26 +291,26 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 				continue
 
 			# Detect forbidden duplicate legacy stub draws.
-			if faction == "voidsworn":
+			if faction == "sunward":
 				if pilot_kind in ["lw_core_sunward_heavy_hit", "lw_flash_sunward_heavy_hit", "lw_smoke_sunward_heavy_hit"]:
 					seen_ids[key] = true
 					legacy_draws.append("voidsworn:" + pilot_kind)
 				if split_time >= 0.0 and fx.now > split_time + 0.65 and pic_kind == "gas":
 					seen_ids[key] = true
 					sunward_hazy_secondaries += 1
-			elif faction == "corsair":
+			elif faction == "hullbreakers":
 				if mat != null and CORE.is_core_mat(mat):
 					var atex := mat.get_shader_parameter("atlas") as Texture2D
 					if atex != null and atex.resource_path.contains("cores/core_hullbreaker"):
 						seen_ids[key] = true
 						legacy_draws.append("corsair:cores/core_hullbreaker")
-			elif faction == "deathless":
+			elif faction == "eclipse":
 				if mat != null and CORE.is_core_mat(mat):
 					var atex := mat.get_shader_parameter("atlas") as Texture2D
 					if atex != null and atex.resource_path.contains("cores/core_eclipse"):
 						seen_ids[key] = true
 						legacy_draws.append("deathless:cores/core_eclipse")
-			elif faction == "ithar":
+			elif faction == "glasswrights":
 				if pilot_kind in ["lw_core_glasswright_death", "lw_flash_glasswright_death"]:
 					seen_ids[key] = true
 					legacy_draws.append("ithar:" + pilot_kind)
@@ -327,7 +327,7 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 				if pic_kind == "gas":
 					seen_ids[key] = true
 					chorus_gas_count += 1
-			elif faction == "hegemony":
+			elif faction == "meridian":
 				if pilot_kind in ["lw_flash_meridian_death", "lw_pop_meridian_death", "lw_smoke_meridian_death"]:
 					seen_ids[key] = true
 					legacy_draws.append("hegemony:" + pilot_kind)
@@ -375,8 +375,8 @@ func _verify_flash_budget_saturation() -> void:
 	fx.step(1.0)
 	await process_frame
 
-	var s_sun = _make_ship(fx, world, "budget_sunward", "voidsworn")
-	var s_mer = _make_ship(fx, world, "budget_meridian", "hegemony")
+	var s_sun = _make_ship(fx, world, "budget_sunward", "sunward")
+	var s_mer = _make_ship(fx, world, "budget_meridian", "meridian")
 	var tl := DEATH.DeathTimeline.new(true, 2, "cruiser", "blast")
 
 	# 1. Sunward _sunward_extra_seam_blast with all 3 flash slots filled -> soft card + unbooked soft light.
@@ -518,7 +518,7 @@ func _verify_meridian_split_single_booking() -> void:
 	fx_hi.step(1.0)
 	await process_frame
 
-	var s_hi = _make_ship(fx_hi, world_hi, "meridian_book_hi", "hegemony")
+	var s_hi = _make_ship(fx_hi, world_hi, "meridian_book_hi", "meridian")
 	fx_hi._flashes.clear()
 	fx_hi.flash_cands.clear()
 	fx_hi.flash_area_log.clear()
@@ -582,7 +582,7 @@ func _verify_meridian_split_single_booking() -> void:
 	fx_lo.step(1.0)
 	await process_frame
 
-	var s_lo = _make_ship(fx_lo, world_lo, "meridian_book_lo", "hegemony")
+	var s_lo = _make_ship(fx_lo, world_lo, "meridian_book_lo", "meridian")
 	fx_lo._flashes.clear()
 	fx_lo.flash_cands.clear()
 	fx_lo.flash_area_log.clear()
@@ -650,20 +650,20 @@ func _verify_flash_window_overlap_accounting() -> void:
 		var card: MeshInstance3D = null
 		var t0: float = fx.now
 		if case_name == "meridian_tell":
-			var s_m = _make_ship(fx, world, "ov_" + case_name, "hegemony")
+			var s_m = _make_ship(fx, world, "ov_" + case_name, "meridian")
 			MERIDIAN.tell_beat(fx, s_m, probe_p, Vector3.UP, s_m.xf(), 2)
 			for ch in fx.get_children():
 				if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "meridian_pop":
 					card = ch as MeshInstance3D
 		elif case_name == "meridian_split":
-			var s_ms = _make_ship(fx, world, "ov_" + case_name, "hegemony")
+			var s_ms = _make_ship(fx, world, "ov_" + case_name, "meridian")
 			DEATH._core_flash(fx, probe_p, 8.0, 70.0, Color(0.4, 0.8, 1.0),
 				null, Vector3.ZERO, s_ms, "cruiser", s_ms.xf(), null, Vector3.UP, Vector3.ZERO)
 			for ch in fx.get_children():
 				if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "meridian_split":
 					card = ch as MeshInstance3D
 		elif case_name == "sunward_break":
-			var s_sb = _make_ship(fx, world, "ov_" + case_name, "voidsworn")
+			var s_sb = _make_ship(fx, world, "ov_" + case_name, "sunward")
 			var tl := DEATH.DeathTimeline.new(true, 2, "cruiser", "blast")
 			var piece_nd := Node3D.new()
 			piece_nd.set_meta("piece_i", 1)
@@ -676,7 +676,7 @@ func _verify_flash_window_overlap_accounting() -> void:
 				if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "seam_break_blast":
 					card = ch as MeshInstance3D
 		elif case_name == "sunward_snap":
-			var s_ss = _make_ship(fx, world, "ov_" + case_name, "voidsworn")
+			var s_ss = _make_ship(fx, world, "ov_" + case_name, "sunward")
 			var parent_nd := Node3D.new()
 			parent_nd.set_meta("piece_i", 1)
 			parent_nd.set_meta("piece_cen", Vector3.ZERO)
@@ -767,8 +767,8 @@ func _verify_behind_camera_no_slot_spend() -> void:
 	fx.step(1.0)
 	await process_frame
 
-	var s_sun = _make_ship(fx, world, "behind_sunward", "voidsworn")
-	var s_mer = _make_ship(fx, world, "behind_meridian", "hegemony")
+	var s_sun = _make_ship(fx, world, "behind_sunward", "sunward")
+	var s_mer = _make_ship(fx, world, "behind_meridian", "meridian")
 	var behind_p := Vector3(0.0, 0.0, 60.0)
 	s_sun.root.global_position = behind_p
 	s_mer.root.global_position = behind_p
@@ -845,7 +845,7 @@ func _verify_sunward_primary_split_area_gate() -> void:
 	fx.step(1.0)
 	await process_frame
 
-	var s_sun = _make_ship(fx, world, "sunward_area_gate", "voidsworn")
+	var s_sun = _make_ship(fx, world, "sunward_area_gate", "sunward")
 	var probe_p := Vector3(0.0, 1.5, 0.0)
 	var limit_px2: float = fx.flash_limit_px2()
 	var vh: float = fx._flash_vh()
@@ -993,7 +993,7 @@ func _verify_labelled_non_adjacent_seams() -> void:
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0})
 	fx.dstate["physics_on"] = false
-	var s = _make_ship(fx, world, "labelled_sunward", "voidsworn")
+	var s = _make_ship(fx, world, "labelled_sunward", "sunward")
 	var L := float(s.hull.L)
 
 	# 3-piece wreck: piece 0 at x=-6, piece 1 at x=0, piece 2 at x=+6.
@@ -1116,7 +1116,7 @@ func _verify_stations() -> void:
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0})
 
-	for row in [["voidsworn", "death_sunward_core"], ["corsair", "death_hullbreaker_core"]]:
+	for row in [["sunward", "death_sunward_core"], ["hullbreakers", "death_hullbreaker_core"]]:
 		var fac: String = row[0]
 		var want: String = row[1]
 		var station := MeshInstance3D.new()
@@ -1164,15 +1164,15 @@ func _run() -> void:
 
 	# 1. All 6 factions under default high quality.
 	var expected_by_faction := {
-		"voidsworn": ["death_sunward_core"],
-		"corsair": ["death_hullbreaker_core"],
-		"deathless": ["death_eclipse_void"],
-		"ithar": ["death_glasswright_shatter"],
+		"sunward": ["death_sunward_core"],
+		"hullbreakers": ["death_hullbreaker_core"],
+		"eclipse": ["death_eclipse_void"],
+		"glasswrights": ["death_glasswright_shatter"],
 		"chorus": ["death_chorus_rupture", "death_chorus_ichor"],
-		"hegemony": ["death_meridian_arc_blast"],
+		"meridian": ["death_meridian_arc_blast"],
 	}
 	for fac in expected_by_faction:
-		var res := await _run_faction_death(fac, "high", false, "three" if fac == "voidsworn" else "")
+		var res := await _run_faction_death(fac, "high", false, "three" if fac == "sunward" else "")
 		var vfx: Dictionary = res["vfx_assets"]
 		for want_asset in expected_by_faction[fac]:
 			_check(int(vfx.get(want_asset, 0)) >= 1,
@@ -1185,7 +1185,7 @@ func _run() -> void:
 			_check((res["chorus_vents"] as Dictionary).size() >= 2 and int(res["chorus_gas_count"]) == 0,
 				"chorus high: twin-vent frozen bile spray fires both vents (%d) with zero gas cards (%d)" % [
 					(res["chorus_vents"] as Dictionary).size(), int(res["chorus_gas_count"])])
-		if fac == "voidsworn":
+		if fac == "sunward":
 			var bseams: Dictionary = res["sunward_break_seams"]
 			_check(bseams.has(0) and bseams.has(1),
 				"voidsworn multi-seam (three): break blasts anchored on EVERY active seam (seams=%s)" % str(bseams.keys()))
@@ -1195,7 +1195,7 @@ func _run() -> void:
 					int(res["sunward_secondary_count"]), int(res["sunward_off_seam_count"]), int(res["sunward_hazy_secondaries"])])
 
 	# 2. Sunward late breakup: seam 0 opens at split, seam 1 opens at late snap (both get seam-anchored blasts!).
-	var sun_late := await _run_faction_death("voidsworn", "high", false, "late", [-4.0, 4.0], 4.5)
+	var sun_late := await _run_faction_death("sunward", "high", false, "late", [-4.0, 4.0], 4.5)
 	var late_seams: Dictionary = sun_late["sunward_break_seams"]
 	_check(late_seams.has(0) and late_seams.has(1),
 		"voidsworn multi-seam (late): both initial seam and late snap seam receive seam-anchored blasts (%s)" % str(late_seams.keys()))
@@ -1225,7 +1225,7 @@ func _run() -> void:
 
 	# 9. Quality == "low" and reduce_flashing == true across all 6 factions.
 	for fac in expected_by_faction:
-		var low_res := await _run_faction_death(fac, "low", false, "three" if fac == "voidsworn" else "", [-4.0, 4.0], 3.2)
+		var low_res := await _run_faction_death(fac, "low", false, "three" if fac == "sunward" else "", [-4.0, 4.0], 3.2)
 		var low_vfx: Dictionary = low_res["vfx_assets"]
 		for want_asset in expected_by_faction[fac]:
 			_check(int(low_vfx.get(want_asset, 0)) >= 1,
@@ -1235,11 +1235,11 @@ func _run() -> void:
 		if fac == "chorus":
 			_check((low_res["chorus_vents"] as Dictionary).size() == 1,
 				"chorus quality=low: caps twin-vent ichor to 1 lightweight vent (%d)" % (low_res["chorus_vents"] as Dictionary).size())
-		if fac == "voidsworn":
+		if fac == "sunward":
 			_check(int(low_res["sunward_secondary_count"]) <= 2,
 				"voidsworn quality=low: caps late secondaries <= 2 (%d)" % int(low_res["sunward_secondary_count"]))
 
-		var calm_res := await _run_faction_death(fac, "high", true, "three" if fac == "voidsworn" else "", [-4.0, 4.0], 3.2)
+		var calm_res := await _run_faction_death(fac, "high", true, "three" if fac == "sunward" else "", [-4.0, 4.0], 3.2)
 		var calm_vfx: Dictionary = calm_res["vfx_assets"]
 		for want_asset in expected_by_faction[fac]:
 			_check(int(calm_vfx.get(want_asset, 0)) >= 1,

@@ -48,7 +48,7 @@ func _run() -> void:
 	if not err.is_empty(): printerr(err); quit(1); return
 	C.fixed_clock = true
 	C.seed_rng(3786)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["credits"] = 900
 	C.modal_d = null
 	ui = CampaignUI.new()
@@ -62,9 +62,9 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	UiScale.set_player(1.0)
 	ui._rescale()
-	var own: String = str(C.CAPTAINS["voidsworn"]["ranks"][0]).to_lower()
-	var shade: String = str(C.CAPTAINS["deathless"]["ranks"][0]).to_lower()
-	check(C.factionOfTpl("d_scythe") == "deathless" and own != shade, "fixture: d_scythe is an Eclipse hull with its own rank 0 (%s vs %s)" % [shade, own])
+	var own: String = str(C.CAPTAINS["sunward"]["ranks"][0]).to_lower()
+	var shade: String = str(C.CAPTAINS["eclipse"]["ranks"][0]).to_lower()
+	check(C.factionOfTpl("d_scythe") == "eclipse" and own != shade, "fixture: d_scythe is an Eclipse hull with its own rank 0 (%s vs %s)" % [shade, own])
 	var t := await _open({"hulls": [], "mods": [], "sold": [], "cap": ["d_scythe"]})
 	check(t.contains("come with a fresh %s." % shade), "a yard selling only a captured Eclipse hull names the Eclipse rank 0: " + t)
 	t = await _open({"hulls": ["warden"], "mods": [], "sold": [], "cap": ["d_scythe"]})

@@ -50,7 +50,7 @@ func _run() -> void:
 	_check(actual != null, "Quick Battle built a battle through Main")
 	if actual != null:
 		var sc := battle.battle_cfg.duplicate(true)
-		_check(int(sc["seed"]) == 1001 and sc["fac"] == "hegemony" and sc["map"] == "open",
+		_check(int(sc["seed"]) == 1001 and sc["fac"] == "meridian" and sc["map"] == "open",
 			"the fixed Quick Battle is seeded (run with -- --seed 1001 --fac hegemony --map open)")
 		var expected := {}
 		for level in ["standard", "veteran"]:

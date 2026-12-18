@@ -198,9 +198,9 @@ func _shots(b: Node, name: String, focus: Vector3) -> void:
 # breach (a ship under half its hull), the first death and four seconds after it (wreck smoke); then back to the title.
 # The bat runs it with the stage on and with VS_BATTLE_STAGE=0 for the before and after pairs.
 const COMBAT_FIGHTS := [
-	{"tag": "A", "seed": 1001, "fac": "corsair", "map": "storm", "obj": "ambush", "sky_stage": 1},
-	{"tag": "B", "seed": 2002, "fac": "hegemony", "map": "planet", "obj": "ambush", "sky_stage": 3},
-	{"tag": "A", "seed": 1001, "fac": "corsair", "map": "storm", "obj": "ambush", "sky_stage": 1}]
+	{"tag": "A", "seed": 1001, "fac": "hullbreakers", "map": "storm", "obj": "ambush", "sky_stage": 1},
+	{"tag": "B", "seed": 2002, "fac": "meridian", "map": "planet", "obj": "ambush", "sky_stage": 3},
+	{"tag": "A", "seed": 1001, "fac": "hullbreakers", "map": "storm", "obj": "ambush", "sky_stage": 1}]
 const FIGHT_TIMEOUT_S := 360.0
 
 

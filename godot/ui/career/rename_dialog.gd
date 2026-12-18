@@ -122,12 +122,12 @@ func _build(name_text: String) -> void:
 	h.add_child(t)
 	v.add_child(h)
 	var _rename_sub := {
-		"voidsworn": "This hull leads the push toward the Hollow Sun. Your crews are chalking its name along the flank plating before jump.",
-		"hegemony": "Your command vessel leads every synchronized volley this campaign. Confirm its official Directorate designation before departure.",
-		"corsair": "Every pack in the belt will know this flagship by its transponder and bow plate. Stamp the name you want them cursing.",
+		"sunward": "This hull leads the push toward the Hollow Sun. Your crews are chalking its name along the flank plating before jump.",
+		"meridian": "Your command vessel leads every synchronized volley this campaign. Confirm its official Directorate designation before departure.",
+		"hullbreakers": "Every pack in the belt will know this flagship by its transponder and bow plate. Stamp the name you want them cursing.",
 		"chorus": "This lead bio-ship carries our heat through the dark. Give Memory its name.",
-		"ithar": "Your flagship carries your family's optical standard toward Ardent. Confirm the name etched into its forward crystal spine.",
-		"deathless": "This chassis leads the Homecoming and holds your command uplink. Register its vessel name in the Archive."
+		"glasswrights": "Your flagship carries your family's optical standard toward Ardent. Confirm the name etched into its forward crystal spine.",
+		"eclipse": "This chassis leads the Homecoming and holds your command uplink. Register its vessel name in the Archive."
 	}
 	v.add_child(Kit.role_label(_rename_sub.get(crest.fac, "This hull carries your Command into every battle this run. Confirm its flagship name before jump."), "Modals", "rename prompt", k, BONE2, regular, "hint"))
 	edit = LineEdit.new()

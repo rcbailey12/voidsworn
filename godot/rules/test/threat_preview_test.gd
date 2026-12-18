@@ -125,7 +125,7 @@ func _fixture(level: String, alt: bool, kind: String, start_enemy := true) -> AP
 		return null
 	api.new_battle_scenario({
 		"seed": 1859, "sector": 1, "admiral": "vex", "fleet": ["warden", "warden"],
-		"kind": "battle", "fac": "hegemony", "enemies": ["h_picket", "h_picket"],
+		"kind": "battle", "fac": "meridian", "enemies": ["h_picket", "h_picket"],
 		"obj": "break" if kind == "break" else "rout", "shape": "open", "map": "belt", "arena": "strip", "dep": "line",
 		"ai": level, "alt": alt, "campaign": true, "event_force": "reinf_enemy",
 	})

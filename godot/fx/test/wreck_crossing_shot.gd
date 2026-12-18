@@ -38,7 +38,7 @@ func _box_ship(fx, world: Node3D, id: String, at: Vector3) -> Node3D:
 	bm.subdivide_depth = 6
 	mi.mesh = bm
 	ship.add_child(mi)
-	fx.add_ship(id, ship, {"faction": "corsair", "cls": "Frigate", "size": 0.55, "meshes": [mi]})
+	fx.add_ship(id, ship, {"faction": "hullbreakers", "cls": "Frigate", "size": 0.55, "meshes": [mi]})
 	return ship
 
 

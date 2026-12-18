@@ -1,5 +1,6 @@
 extends RefCounted
 const A4P := preload("res://assets/ships/a4_props.gd")   # the large station size (issue 2471: one place for sizes)
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590
 # What the renderer needs to know about the game's hulls, taken from ships3d.js: which mesh each faction and class uses
 # (AI_HULLS), how long each class is on the board (CLS_LEN), and the hull finish the A2 test
 # used (base colour, metal, roughness per faction). The hex is HEX_S = 10 (corner radius), as in the game.
@@ -7,12 +8,12 @@ const A4P := preload("res://assets/ships/a4_props.gd")   # the large station siz
 const HEX_S := 10.0
 
 const AI_HULLS := {
-	"hegemony|Frigate": "H7_23", "hegemony|Destroyer": "H8_23", "hegemony|Cruiser": "H9_23", "hegemony|Battleship": "H10_23", "hegemony|Super-dreadnought": "H4_11",
-	"voidsworn|Frigate": "V14_23", "voidsworn|Destroyer": "V15_37", "voidsworn|Cruiser": "V16_37", "voidsworn|Battleship": "V17_37", "voidsworn|Dreadnought": "V1b_r_23", "voidsworn|Carrier": "V18_51",
-	"corsair|Frigate": "C13s_23", "corsair|Destroyer": "C14s_23", "corsair|Cruiser": "C15s_23", "corsair|Carrier": "C16s_23", "corsair|Battle-barge": "C19_51",
+	"meridian|Frigate": "H7_23", "meridian|Destroyer": "H8_23", "meridian|Cruiser": "H9_23", "meridian|Battleship": "H10_23", "meridian|Super-dreadnought": "H4_11",
+	"sunward|Frigate": "V14_23", "sunward|Destroyer": "V15_37", "sunward|Cruiser": "V16_37", "sunward|Battleship": "V17_37", "sunward|Dreadnought": "V1b_r_23", "sunward|Carrier": "V18_51",
+	"hullbreakers|Frigate": "C13s_23", "hullbreakers|Destroyer": "C14s_23", "hullbreakers|Cruiser": "C15s_23", "hullbreakers|Carrier": "C16s_23", "hullbreakers|Battle-barge": "C19_51",
 	"chorus|Frigate": "B19_11", "chorus|Destroyer": "B20_11", "chorus|Cruiser": "B21_11", "chorus|Carrier": "B22_11", "chorus|Bio-titan": "B16_23",
-	"ithar|Frigate": "I14_23", "ithar|Destroyer": "I11_37", "ithar|Cruiser": "I15_11", "ithar|Carrier": "I16_11", "ithar|Ark": "I8_37",
-	"deathless|Frigate": "D9_23", "deathless|Destroyer": "D20_23", "deathless|Cruiser": "D21_23", "deathless|Tomb-ark": "D22_23",
+	"glasswrights|Frigate": "I14_23", "glasswrights|Destroyer": "I11_37", "glasswrights|Cruiser": "I15_11", "glasswrights|Carrier": "I16_11", "glasswrights|Ark": "I8_37",
+	"eclipse|Frigate": "D9_23", "eclipse|Destroyer": "D20_23", "eclipse|Cruiser": "D21_23", "eclipse|Tomb-ark": "D22_23",
 	"craft|fighter": "S1_51", "craft|bomber": "S2_23", "craft|spore": "B23_51",
 	"obj|station": "O1_37", "obj|transport": "O2_37", "obj|beacon": "O3_11",
 }
@@ -175,7 +176,7 @@ const FLOOK := preload("res://fx/faction_look.gd")
 # Keep the fallback builder's finish tuple and cache key format.
 static func finish(fac: String) -> Array:
 	# World objects and generic craft use the same neutral finish as before.
-	var entry := FLOOK.hull_finish(fac if FLOOK.has(fac) else "hegemony")
+	var entry := FLOOK.hull_finish(fac if FLOOK.has(fac) else "meridian")
 	return [entry["base"], entry["metallic"], entry["roughness"]]
 
 # What a cached plain fallback hull was baked with, so a changed finish refreshes only the affected fallback hulls
@@ -191,8 +192,9 @@ const ROCK_SET := {"stone": "RST", "carbon": "RCA", "iron": "RCA", "crystal": "R
 const ROCK_TINT := {"RST": Color(.34, .31, .28), "RCA": Color(.27, .255, .245), "RCR": Color(.25, .27, .28), "RIC": Color(.34, .4, .47)}
 
 
+# R590: AI_HULLS is keyed by game id; a bench row or asset manifest may still name the faction by its old stem.
 static func code_for(fac: String, cls: String) -> String:
-	return AI_HULLS.get(fac + "|" + cls, "")
+	return AI_HULLS.get(FactionIds.canon(fac) + "|" + cls, "")
 
 
 static func srgb(hex: String) -> Color:

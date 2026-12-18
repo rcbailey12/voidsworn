@@ -185,9 +185,9 @@ func _run() -> void:
 		quit(1)
 		return
 	campaign.seed_rng(2081)
-	campaign.newRun("vex", "voidsworn")
+	campaign.newRun("vex", "sunward")
 	api.new_battle(campaign.RUN, {"campaign": true, "seed": 2081, "kind": "battle", "obj": "rout", "col": 2,
-		"map": "open", "shape": "open", "arena": "strip", "fac": "hegemony",
+		"map": "open", "shape": "open", "arena": "strip", "fac": "meridian",
 		"enemies": [{"tpl": "h_picket"}, {"tpl": "h_picket"}]})
 	if api.phase != "player":
 		_check(false, "test battle must be in the player phase")

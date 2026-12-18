@@ -42,7 +42,7 @@ func _ship(fx, weight: int) -> Node3D:
 	box.size = Vector3(12, 2, 3)
 	mi.mesh = box
 	target.add_child(mi)
-	fx.add_ship("hull", target, {"meshes": [mi], "shielded": false, "faction": "hegemony"})
+	fx.add_ship("hull", target, {"meshes": [mi], "shielded": false, "faction": "meridian"})
 	fx.ships["hull"].weight = weight
 	return target
 

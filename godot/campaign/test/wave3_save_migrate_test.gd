@@ -3,6 +3,9 @@ extends SceneTree
 # (godot/campaign/save_rename.gd). Each one must load, end with no old Hunter key, keep its Hunter registry and portrait ids
 # exactly, write its pre-Wave-3 backup once, and change nothing on a second load. The text playtest bridge renames a version 1
 # state and refuses one with a battle in progress.
+# R590 (issue 4070, Wave 3 Sub-PR 3.2): the same fixtures also name factions by the old ids (voidsworn, corsair, ithar,
+# deathless, hegemony). Each one must end with no bare old faction id, keep its compound ids (nem_<stem>_<n>, arc_<stem>_<n>)
+# exactly, write its backup once and reload unchanged; a version 2 career and a version 2 text playtest state move to 3.
 # Run: godot --headless --path godot --script res://campaign/test/wave3_save_migrate_test.gd
 @warning_ignore_start("unsafe_method_access", "unsafe_property_access", "unsafe_call_argument", "return_value_discarded")
 
@@ -11,6 +14,11 @@ const Career = preload("res://story/career.gd")
 const TextPlaytest = preload("res://rules/sim/text_playtest.gd")
 const BattleSnap = preload("res://rules/battle_snapshot.gd")
 const SaveRename = preload("res://campaign/save_rename.gd")
+const FactionIds = preload("res://rules/faction_ids.gd")
+# R590: a compound id that carries a faction stem (portrait ids, arc flags, the rival's memory ids). These keep the stem.
+const COMPOUND := "(?:nem_|arc_|nem:)(?:voidsworn|corsair|ithar|deathless|hegemony)[_:][A-Za-z0-9_:]*"
+# The same ids spelt with a game id: the rename must never make one.
+const COMPOUND_NEW := "(?:nem_|arc_|nem:)(?:sunward|hullbreakers|glasswrights|eclipse|meridian)[_:]"
 const FIX := "res://campaign/test/fixtures/"
 const SAVES := ["issue_1125/boss_1", "issue_1125/boss_3", "issue_1125/prize", "issue_1125/story_boss"]
 const OLD_KEYS := ["nem", "nems", "nemAssign", "nemClock", "nemStrike", "nemEscapes"]
@@ -34,11 +42,13 @@ func _init() -> void:
 	DirAccess.make_dir_recursive_absolute(scratch)
 	for name_ in SAVES: _campaign_save(name_)
 	_heat_inline_save()
+	_old_profile_save()
 	_every_container()
 	_old_yard()
 	_case_fixtures()
 	_career_fixture()
 	_legacy_career()
+	_career_factions()
 	_backup_once_atomic()
 	_campaign_blocked_backup()
 	_career_blocked_backup()
@@ -80,6 +90,38 @@ static func _old_left(d: Dictionary, keys: Array) -> Array:
 	return keys.filter(func(k): return d.has(k))
 
 
+# R590: the bare old faction ids left anywhere in a tree, as whole keys or whole values (one note per kind of rename;
+# compound ids such as nem_ithar_4 do not count).
+static func _old_facs(v) -> Array:
+	var notes := []
+	FactionIds.migrate_tree(v, notes, "left")
+	return notes
+
+
+static func _compound(text: String) -> int:
+	return RegEx.create_from_string(COMPOUND).search_all(text).size()
+
+
+# True when every compound id in `before` is still in `after` as often, and `after` spells none with a game id. A load may
+# add new ones (a captain's portrait id, made from the stem), so the counts need not match.
+static func _compounds_kept(before: String, after: String) -> bool:
+	for m in RegEx.create_from_string(COMPOUND).search_all(before):
+		if after.count(m.get_string()) < before.count(m.get_string()):
+			return false
+	return RegEx.create_from_string(COMPOUND_NEW).search(after) == null
+
+
+# The rename run backwards (game id to stem), to write a tree as a build before Sub-PR 3.2 did.
+static func _to_old(v) -> Variant:
+	if v is String: return FactionIds.stem(v)
+	if v is Array: return (v as Array).map(func(x): return _to_old(x))
+	if v is Dictionary:
+		var out := {}
+		for k in v: out[_to_old(k) if k is String else k] = _to_old(v[k])
+		return out
+	return v
+
+
 # The four issue 1125 saves: full campaign files from before Wave 3, each with a live Hunter registry.
 func _campaign_save(name_: String) -> void:
 	var text := _text(FIX + name_ + ".json")
@@ -101,18 +143,25 @@ func _campaign_save(name_: String) -> void:
 	for k in OLD_KEYS:
 		if old_run.has(k):
 			var nk: String = SaveRename.HUNTER_RUN[k]
-			check(r.get(nk) == old_run[k], "%s: run.%s carries run.%s unchanged" % [name_, nk, k])
+			check(r.get(nk) == FactionIds.migrate_tree(old_run[k]), "%s: run.%s carries run.%s, faction ids renamed" % [name_, nk, k])
 	check(c.last_load_renamed.size() >= _old_left(old_run, OLD_KEYS).size(), name_ + ": the load lists every moved key")
 	var after := JSON.stringify(r)
 	check(after.count(PORTRAIT_ID) == JSON.stringify(old_run).count(PORTRAIT_ID) and after.count(PORTRAIT_ID) > 0,
 		name_ + ": the portrait id " + PORTRAIT_ID + " is kept as written")
 	check(not after.contains("\"nem\"") and not after.contains("\"nemAssign\""), name_ + ": no old key anywhere in the loaded run")
 	check(FileAccess.get_file_as_string(backup) == text, name_ + ": the first load writes the pre-Wave-3 backup from the original file")
+	# R590: every bare old faction id moves to its game id; compound ids keep their stems.
+	check(not _old_facs(old_run).is_empty(), name_ + ": the fixture names factions by the old ids")
+	check(_old_facs(r).is_empty() and _old_facs(c.META).is_empty(),
+		name_ + ": no bare old faction id is left in the run or profile (%s)" % str(_old_facs(r) + _old_facs(c.META)))
+	check(_compound(JSON.stringify(old_run)) > 0 and _compounds_kept(JSON.stringify(old_run), after),
+		name_ + ": compound ids (nem_<stem>_<n>, arc_<stem>_<n>) are kept as written (%d before, %d after)" % [_compound(JSON.stringify(old_run)), _compound(after)])
+	check(c.last_load_renamed.any(func(n): return "faction ids renamed" in str(n)), name_ + ": the load lists the faction rename")
 
 	# Playable: the Hunter registry resolves exactly as the old save described it.
 	c.RUN = c.migrateRun(c.clone(c.SAVED_RUN))
 	var N = c.hunterActive()
-	check(N is Dictionary and str(N.get("fac", "")) == str(old_run["nem"].get("fac", "")),
+	check(N is Dictionary and str(N.get("fac", "")) == FactionIds.canon(old_run["nem"].get("fac", "")),
 		name_ + ": the active Hunter is the saved one (%s)" % str(N.get("fac", "") if N is Dictionary else N))
 	check(c.hunterRead() is Dictionary, name_ + ": the Hunter panel can read the migrated run")
 
@@ -135,7 +184,9 @@ func _campaign_save(name_: String) -> void:
 	var notes := []
 	SaveRename.hunter_run(c3.SAVED_RUN, notes)
 	SaveRename.hunter_meta(c3.META, notes)
-	check(notes.is_empty(), name_ + ": the rename is idempotent")
+	SaveRename.faction_run(c3.SAVED_RUN, notes)
+	SaveRename.faction_meta(c3.META, notes)
+	check(notes.is_empty(), name_ + ": the rename is idempotent (%s)" % str(notes))
 
 
 # The inline save in heat_test.gd: a profile-only save whose telemetry must stay as written.
@@ -149,18 +200,60 @@ func _heat_inline_save() -> void:
 	check(c.META["stats"].get("losses") == 2 and c.heatUnlocked(), "heat_test save: the pre-gate profile still back-fills its losses")
 	check(c.SAVED_RUN == null and c.last_load_renamed.is_empty(), "heat_test save: a profile-only save has nothing to rename")
 	check(c.tel_log[0].has("nem") and not c.tel_log[0].has("hunter"), "heat_test save: telemetry history keeps its old field names")
+	check(c.tel_log[0]["nem"]["fac"] == "ithar", "heat_test save: telemetry history keeps its old faction ids as written (R590)")
+
+
+# R590: a profile-only save from before Sub-PR 3.2 whose profile names factions by the old ids. It loads exactly as the same
+# profile written with game ids, writes its backup once, and a second load or a save written since changes nothing.
+func _old_profile_save() -> void:
+	var ref := _campaign()
+	var meta: Dictionary = ref.defaultMeta()
+	meta["unlocked"] = {"sunward": true, "glasswrights": true}
+	meta["stats"]["wonFacs"] = ["eclipse", "chorus", "meridian"]
+	meta["opts"] = {"lastFac": "hullbreakers"}
+	var saved_new := {"format": "voidsworn-godot-campaign", "v": 1, "uid": 1, "meta": meta, "run": {"none": true}, "tel": []}
+	var saved_old: Dictionary = _to_old(saved_new)
+	check(saved_old["format"] == "voidsworn-godot-campaign" and saved_old["meta"]["stats"]["wonFacs"] == ["deathless", "chorus", "hegemony"],
+		"old profile: the fixture is written with the old ids and the format tag is kept")
+	var dir := scratch.path_join("old_profile")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_campaign.json")
+	var backup := dir.path_join("voidsworn_campaign.pre_wave3.json")
+	var text := JSON.stringify(saved_old)
+	_put(path, text)
+	var c := _campaign()
+	c.save_path = path
+	c.persist_load()
+	var want := _campaign()
+	want.load_save_text(JSON.stringify(saved_new))
+	check(_j(c.META) == _j(want.META), "old profile: loads exactly as the same profile written with game ids")
+	check(_old_facs(c.META).is_empty(), "old profile: no bare old faction id is left (%s)" % str(_old_facs(c.META)))
+	check(c.last_load_renamed.any(func(n): return str(n).begins_with("meta: ") and "faction ids renamed" in str(n)),
+		"old profile: the load lists the META faction rename (%s)" % str(c.last_load_renamed))
+	check(FileAccess.get_file_as_string(backup) == text, "old profile: the faction rename writes the pre-Wave-3 backup from the original file")
+	_put(backup, "first backup kept")
+	var c2 := _campaign()
+	c2.save_path = path
+	c2.persist_load()
+	check(_j(c2.META) == _j(c.META), "old profile: a second load of the old file gives the same profile")
+	check(FileAccess.get_file_as_string(backup) == "first backup kept", "old profile: the backup is never overwritten")
+	_put(path, c.save_text())
+	var c3 := _campaign()
+	c3.save_path = path
+	c3.persist_load()
+	check(c3.last_load_renamed.is_empty() and _j(c3.META) == _j(c.META), "old profile: a save written since loads with nothing renamed")
 
 
 # Every container the shim names, in one run: renamed in place and in order; reward.rw.hunter (the boon flag) untouched.
 func _every_container() -> void:
-	var r := {"fac": "ithar", "nem": {"fac": "corsair", "portrait": "nem_corsair_2"}, "nems": {"corsair": {"fac": "corsair"}},
-		"nemAssign": ["corsair"], "nemClock": 2, "nemStrike": true, "nemEscapes": 1, "sector": 2,
+	var r := {"fac": "glasswrights", "nem": {"fac": "hullbreakers", "portrait": "nem_corsair_2"}, "nems": {"hullbreakers": {"fac": "hullbreakers"}},
+		"nemAssign": ["hullbreakers"], "nemClock": 2, "nemStrike": true, "nemEscapes": 1, "sector": 2,
 		"map": {"cols": [[{"id": "a", "nemEvent": true, "type": "battle"}], [{"id": "b", "nemCleared": true}]]},
 		"reward": {"rw": {"hunter": true, "cred": 10},
-			"summary": {"nem": {"fac": "corsair"}, "nemExploited": ["lance"], "nemFound": 1, "nemWarn": "x", "nemFeed": [], "cfg": {"nemesis": {"fac": "corsair"}, "kind": "battle"}},
+			"summary": {"nem": {"fac": "hullbreakers"}, "nemExploited": ["lance"], "nemFound": 1, "nemWarn": "x", "nemFeed": [], "cfg": {"nemesis": {"fac": "hullbreakers"}, "kind": "battle"}},
 			"victory": {"summary": {"nemesis": true}}},
-		"last_battle_report": {"nem": {"fac": "corsair"}, "kills": 2},
-		"carry": {"inheritance": {"nem": {"fac": "corsair"}, "ships": []}},
+		"last_battle_report": {"nem": {"fac": "hullbreakers"}, "kills": 2},
+		"carry": {"inheritance": {"nem": {"fac": "hullbreakers"}, "ships": []}},
 		"eventQueue": [{"evId": "broker", "nemIntel": 1, "state": {"nemClock": -1, "step": 1}}]}
 	var notes := []
 	SaveRename.hunter_run(r, notes)
@@ -184,7 +277,7 @@ func _every_container() -> void:
 	SaveRename.hunter_run(both, both_notes)
 	check(both == {"hunter": {"fac": "new"}} and both_notes.size() == 1 and "both present" in str(both_notes[0]),
 		"containers: when both keys are present the new one is kept and the clash is noted")
-	var cfg := {"nemesis": {"fac": "corsair"}}
+	var cfg := {"nemesis": {"fac": "hullbreakers"}}
 	SaveRename.hunter_cfg(cfg, [])
 	check(cfg.has("hunter"), "containers: a battle cfg")
 	var ev := {"id": "broker", "o": [{"r": {"cost": 60, "nemIntel": 1}}, {"r": {"nemClock": -1}}]}
@@ -205,6 +298,8 @@ func _old_yard() -> void:
 	var c := _campaign()
 	var m = c.migrateRun(d["run"].duplicate(true))
 	check(m is Dictionary and m.has("hunter") and _old_left(m, OLD_KEYS).is_empty(), "old_yard: the migrated run has only the new key")
+	check(m is Dictionary and _old_facs(m).is_empty() and str(m.get("fac", "")) == FactionIds.canon(d["run"].get("fac", "sunward")),
+		"old_yard: the migrated run names its faction by game id (%s)" % str(m.get("fac", "") if m is Dictionary else m))
 
 
 # issues 1449, 1480 and 1628: case files, not saves, so no save load runs on them here. This only checks that the 1449 and
@@ -226,9 +321,22 @@ func _case_fixtures() -> void:
 				seen += 1
 				check(SaveRename.HUNTER_RUN.get(k, "") == k.replace("nem", "hunter"), "retreat_nemesis: the frozen expectation key %s is in the run rename map" % k)
 	check(seen >= 2, "retreat_nemesis: the frozen expectations still name nemClock and nemStrike (%d)" % seen)
+	# R590: each case file and the event distribution baseline name factions by old ids; the shim renames each whole id
+	# and leaves compound ids alone.
+	for name_ in ["issue_1449/relic_trade", "issue_1480/retreat_nemesis", "issue_1628/event_fight_retreat", "event_distribution_a3b9f555"]:
+		var d: Dictionary = JSON.parse_string(_text(FIX + name_ + ".json"))
+		var before := JSON.stringify(d)
+		check(not _old_facs(d).is_empty(), name_ + ": the case file names a faction by an old id")
+		var fnotes := []
+		SaveRename.faction_tree(d, fnotes, name_)
+		check(_old_facs(d).is_empty() and not fnotes.is_empty(), name_ + ": every old faction id moves to its game id")
+		check(_compound(JSON.stringify(d)) == _compound(before) and _compounds_kept(before, JSON.stringify(d)), name_ + ": compound ids are kept")
+		var again := []
+		SaveRename.faction_tree(d, again, name_)
+		check(again.is_empty(), name_ + ": a second pass changes nothing")
 
 
-# issue 1125 career: a version 1 profile with no Hunter medal. It loads, goes to version 2 and writes no backup.
+# issue 1125 career: a version 1 profile with no Hunter medal and no faction id. It loads, goes to version 3 and writes no backup.
 func _career_fixture() -> void:
 	var path := scratch.path_join("career_fixture.json")
 	var text := _text(FIX + "issue_1125/career.json")
@@ -237,7 +345,7 @@ func _career_fixture() -> void:
 	k.persist = true
 	k.save_path = path
 	k.load_profile()
-	check(int(k.P["v"]) == 2 and k.P["medals"].has("first_blood"), "career fixture: loads as version 2 with its medals")
+	check(int(k.P["v"]) == 3 and k.P["medals"].has("first_blood"), "career fixture: loads as version 3 with its medals")
 	check(not FileAccess.file_exists(scratch.path_join("career_fixture.pre_wave3.json")), "career fixture: nothing renamed, no backup")
 
 
@@ -256,7 +364,7 @@ func _legacy_career() -> void:
 	k.persist = true
 	k.save_path = path
 	k.load_profile()
-	check(int(k.P["v"]) == 2, "legacy career: loads as version 2")
+	check(int(k.P["v"]) == 3, "legacy career: loads as version 3")
 	check(k.P["medals"].keys() == ["first_blood", "hunter_slain"] and k.P["medals"]["hunter_slain"] == JSON.parse_string(JSON.stringify(medal)),
 		"legacy career: nemesis_slain becomes hunter_slain with its count and date (%s)" % str(k.P["medals"].keys()))
 	check(k.P["live"]["new_medals"] == ["hunter_slain", "first_blood"], "legacy career: the run's new-medal list follows")
@@ -275,6 +383,41 @@ func _legacy_career() -> void:
 	var notes := []
 	SaveRename.hunter_career(both, notes)
 	check(both["medals"] == {"hunter_slain": {"count": 3}} and notes.size() == 1, "legacy career: both ids present keeps the new one")
+
+
+# R590: a version 2 career (written by Sub-PR 3.1) names factions by the old ids. It loads as version 3 with the game ids,
+# keeps its medals, writes the backup once, and a second load changes nothing.
+func _career_factions() -> void:
+	var dir := scratch.path_join("career_v2")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("voidsworn_career.json")
+	var backup := dir.path_join("voidsworn_career.pre_wave3.json")
+	var old := Career.default_profile()
+	old["v"] = 2
+	old["medals"] = {"hunter_slain": {"count": 1, "first": 1795057381, "note": ""}}
+	old["won_facs"] = ["voidsworn", "ithar", "chorus"]
+	old["arc_rewards"] = {"hegemony": {"title": "Holder of the Anchorage", "admirals": ["kassar"]}}
+	old["paint_on"] = {"hegemony": true, "corsair": false}
+	var text := JSON.stringify(old, " ", false)   # unsorted, so the key order on disk is the order written here
+	_put(path, text)
+	var k := Career.new()
+	k.persist = true
+	k.save_path = path
+	k.load_profile()
+	check(int(k.P["v"]) == 3, "career v2: loads as version 3")
+	check(k.P["won_facs"] == ["sunward", "glasswrights", "chorus"], "career v2: won factions move to game ids in order (%s)" % str(k.P["won_facs"]))
+	check(k.P["arc_rewards"].keys() == ["meridian"] and k.P["paint_on"].keys() == ["meridian", "hullbreakers"],
+		"career v2: arc rewards and paint keys move to game ids in order (%s, %s)" % [str(k.P["arc_rewards"].keys()), str(k.P["paint_on"])])
+	check(k.P["medals"].has("hunter_slain") and _old_facs(k.P).is_empty(), "career v2: medals kept and no bare old faction id left")
+	check(FileAccess.get_file_as_string(backup) == text, "career v2: the first load writes the pre-Wave-3 backup")
+	k.save_profile()
+	_put(backup, "first backup kept")
+	var k2 := Career.new()
+	k2.persist = true
+	k2.save_path = path
+	k2.load_profile()
+	check(_j(k2.P) == _j(k.P), "career v2: a second load changes nothing")
+	check(FileAccess.get_file_as_string(backup) == "first backup kept", "career v2: the backup is never overwritten")
 
 
 static func _tmp_left(dir: String) -> Array:
@@ -436,7 +579,7 @@ func _career_blocked_backup() -> void:
 	k.persist = true
 	k.save_path = path
 	k.load_profile()
-	check(int(k.P["v"]) == 2 and k.P["medals"].has("hunter_slain") and not k.P["medals"].has("nemesis_slain"), name_ + ": the old profile still loads and migrates")
+	check(int(k.P["v"]) == 3 and k.P["medals"].has("hunter_slain") and not k.P["medals"].has("nemesis_slain"), name_ + ": the old profile still loads and migrates")
 	check(_pending(k).get("text") == text, name_ + ": the backup is kept pending with the original text")
 	for i in 2:
 		k.P["totals"]["runs"] = i + 1
@@ -653,6 +796,31 @@ func _text_playtest_bridge() -> void:
 	var refused := _cli(["show", "--state", state])
 	check(refused["code"] != 0 and str(refused["text"]).contains(TextPlaytest.OLD_BATTLE_STATE),
 		"bridge: a version 1 state in a battle is refused with one plain line (%s)" % str(refused["text"]).left(300))
+
+	# R590: a version 2 state (Sub-PR 3.1) names factions by the old ids. Renamed, it matches the new build's state.
+	root.erase("battle")
+	root["campaign"] = want.duplicate(true)
+	var old_cs: Dictionary = _to_old(want)
+	check(not _old_facs(old_cs).is_empty(), "bridge v2: the old-build state names factions by the old ids")
+	var meta2 := {"faction": FactionIds.stem(str(env["meta"].get("faction", "sunward")))}
+	var fnotes: Array = TextPlaytest._wave3_factions(old_cs, meta2)
+	check(not fnotes.is_empty() and old_cs == want, "bridge v2: renamed, the state matches the new build's")
+	check(meta2["faction"] == FactionIds.canon(meta2["faction"]) and not FactionIds.is_legacy(meta2["faction"]), "bridge v2: the meta faction is a game id")
+	root["campaign"] = _to_old(want)
+	root["v"] = 2
+	env["version"] = 2
+	env["meta"]["version"] = 2
+	if env["meta"].has("faction"): env["meta"]["faction"] = FactionIds.stem(str(env["meta"]["faction"]))
+	_pack(env, root)
+	_put(state, JSON.stringify(env))
+	var shown2 := _cli(["show", "--state", state])
+	check(shown2["code"] == 0 and not str(shown2["text"]).contains("SCRIPT ERROR"), "bridge v2: a version 2 state with no battle loads (%s)" % str(shown2["text"]).left(300))
+	root["battle"] = {"B": {}}
+	_pack(env, root)
+	_put(state, JSON.stringify(env))
+	var refused2 := _cli(["show", "--state", state])
+	check(refused2["code"] != 0 and str(refused2["text"]).contains(TextPlaytest.OLD_BATTLE_STATE),
+		"bridge v2: a version 2 state in a battle is refused with one plain line (%s)" % str(refused2["text"]).left(300))
 
 
 func _unpack(env: Dictionary) -> Dictionary:

@@ -32,7 +32,7 @@ func check(ok: bool, what: String) -> void:
 
 func fresh(seed: int) -> void:
 	C.UID = 1; C.rng.rnd_seed(seed); C.META = C.defaultMeta(); C.META["backfilled"] = 1; C.META["wonFix41"] = 1; C.SAVED_RUN = null; C.RUN = null; C.B = null; C.tel_log = []
-	C.picked_admiral = "vex"; C.picked_faction = "voidsworn"; C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}
+	C.picked_admiral = "vex"; C.picked_faction = "sunward"; C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}
 	C.titleScreen(); C.act("newRunScreen"); C.act("startRun")
 
 
@@ -40,8 +40,8 @@ func _init() -> void:
 	C = CampaignScript.new()
 	var err = C.load_tables()
 	if err != "": printerr(err); quit(1); return
-	check(C.hunterGender("hegemony", "Maren Bauer") == "f", "a legacy Directorate rival keeps her pronoun")
-	check(C.hunterGender("hegemony", "Annika Bauer") == "f", "the new Directorate name has the same pronoun")
+	check(C.hunterGender("meridian", "Maren Bauer") == "f", "a legacy Directorate rival keeps her pronoun")
+	check(C.hunterGender("meridian", "Annika Bauer") == "f", "the new Directorate name has the same pronoun")
 	C.fixed_clock = true
 	fresh(101)
 	C.act("pickAspect", C.W["aspOffer"][0]); C.act("closeModal")

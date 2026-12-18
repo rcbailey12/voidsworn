@@ -18,6 +18,7 @@ const JSM := preload("res://rules/jsm.gd")
 const PlayerPath := preload("res://main/player_path.gd")
 const ShipView := preload("res://render/ship_view.gd")
 const Board := preload("res://render/board.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cues.json keys its variants by the old stems
 # RULEBOOK 8.4 and the sound playbook: count cues by family, never by one exact table total. Each family below lists the
 # takes it has now and is a floor: adding a cue to a family passes, removing one fails. A new cue id with no family fails.
 const CUE_FAMILIES := {
@@ -152,7 +153,7 @@ class FakeShip extends RefCounted:
 	var id := "test"
 	var root := Node3D.new()
 	var death_big := true
-	var faction := "ithar"
+	var faction := "glasswrights"
 
 class FakeFX extends Node:
 	var now := 0.0
@@ -187,10 +188,10 @@ func _wired_1752(s) -> void:
 					_ok(s.clips.has(L["s"]), "%s:%s layer %s has its clips" % [cue, v, L["s"]])
 			if not str(v).contains("."):
 				continue
-			var fac := str(v).split(".")[0]
+			var fac := FactionIds.canon(str(v).split(".")[0])   # R590: a variant key names the stem; the tables use game ids
 			var wid := str(v).split(".")[1]
 			if cue == "engine" and fac == "craft":
-				_ok(tables["FAC_WPOOL"].has(wid), "%s is a craft engine for a real faction" % v)
+				_ok(tables["FAC_WPOOL"].has(FactionIds.canon(wid)), "%s is a craft engine for a real faction" % v)
 				continue
 			_ok(W.has(wid) and (tables["FAC_WPOOL"][fac] as Array).has(wid), "%s:%s is a real %s weapon" % [cue, v, fac])
 			if not W.has(wid):
@@ -198,13 +199,13 @@ func _wired_1752(s) -> void:
 			var fam: String = b._wfam({"fac": fac, "squadron": str(W[wid]["k"]) == "sq"}, {"kind": W[wid]["k"], "weapon_id": wid})
 			var want := ""
 			if cue == "hit_acid":
-				want = s.impact_cue(fam, "hegemony", Weight.Severity.SOLID, fac)
+				want = s.impact_cue(fam, "meridian", Weight.Severity.SOLID, fac)
 			elif fam in ["lance", "ion"]:
-				want = "lance_dark" if fac == "deathless" else "lance_choir" if fac == "ithar" else "lance_ion" if fam == "ion" else "lance"
+				want = "lance_dark" if fac == "eclipse" else "lance_choir" if fac == "glasswrights" else "lance_ion" if fam == "ion" else "lance"
 				if cue == "lance_charge":
 					want = "lance_charge"
 			elif fam == "torp":
-				want = {"corsair": "torp_rocket", "chorus": "torp_sac", "ithar": "torp_star", "voidsworn": "torp_heavy"}.get(fac, "torp")
+				want = {"hullbreakers": "torp_rocket", "chorus": "torp_sac", "glasswrights": "torp_star", "sunward": "torp_heavy"}.get(fac, "torp")
 				if cue == "torp_charge":
 					want = "torp_charge"
 			elif fam == "sq":
@@ -226,9 +227,9 @@ func _wired_1752(s) -> void:
 		_ok(lead <= 0.35 + 0.001, "lance_charge:%s leads by %.2f s, inside the 0.35 s corona" % [v, lead])
 		_ok(float(vd.get("duration", 9.0)) <= lead + 0.06, "lance_charge:%s fades out by its beam" % v)
 	_ok(wired >= 30, "issue 1752: the recorded weapon sounds are wired (%d)" % wired)
-	_ok(s.weapon_variant("gun_sq", "hegemony", "guns") == "guns", "any faction's interceptor guns use the craft sound")
-	_ok(s.weapon_variant("gun_shell", "voidsworn", "battery") == "voidsworn.battery", "the Wave A battery uses its own variant")
-	_ok(s.weapon_variant("gun_shell", "voidsworn", "unrecorded") == "", "a weapon with no recorded sound keeps the base cue")
+	_ok(s.weapon_variant("gun_sq", "meridian", "guns") == "guns", "any faction's interceptor guns use the craft sound")
+	_ok(s.weapon_variant("gun_shell", "sunward", "battery") == "voidsworn.battery", "the Wave A battery uses its own variant")
+	_ok(s.weapon_variant("gun_shell", "sunward", "unrecorded") == "", "a weapon with no recorded sound keeps the base cue")
 
 
 # Issue 2327: the mastered takes resolve as single layers, and the real volley plays them on the effect clock.
@@ -251,7 +252,7 @@ func _acid_thorns(s: Sfx) -> void:
 	b.bot = true
 	b.sfx = s
 	b.VU = {"p": {"fac": "chorus", "side": "player", "name": "Spitter"},
-		"e": {"fac": "hegemony", "side": "enemy", "name": "Target"}}
+		"e": {"fac": "meridian", "side": "enemy", "name": "Target"}}
 	root.add_child(b)
 	var effects := FX.new()
 	b.add_child(effects)
@@ -320,7 +321,7 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 	var roster := {}
 	for tpl in api.R.HULLS:
 		var hull: Dictionary = api.R.HULLS[tpl]
-		var fac := str(hull.get("fac", "voidsworn"))
+		var fac := str(hull.get("fac", "sunward"))
 		roster[fac + "/" + str(hull.cls)] = hull
 	for fac in api.R.FACTIONS:
 		roster[fac + "/Squadron"] = api.R.HULLS.fighter
@@ -383,7 +384,7 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 	s.stop_all()
 	var wing := Node3D.new()
 	root.add_child(wing)
-	s.move_engine("wing_one", wing.get_position, "voidsworn", 0.34, false, true)
+	s.move_engine("wing_one", wing.get_position, "sunward", 0.34, false, true)
 	s.move_engine("wing_two", wing.get_position, "chorus", 0.34, false, true)
 	_ok((s.by_cue.get("engine", []) as Array).size() == 2, "two wings starting together both get a loop")
 	s.stop_tag("wing_one", false)
@@ -393,7 +394,7 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 		s.move_engine("a", wing.get_position, fac, 0.34, false, true)
 		s.move_engine("b", wing.get_position, fac, 0.34, false, true)
 		var pair: Array = s.by_cue.get("engine", [])
-		var set: String = s.cues.engine.variants["craft." + fac].layers[0].s
+		var set: String = s.cues.engine.variants["craft." + FactionIds.stem(fac)].layers[0].s
 		var takes: Array = s.clips[set]
 		var loops: Array = takes.map(func(st): return s._loop_copies.get(st))
 		_ok(pair.size() == 2 and pair.all(func(v): return v.players[0].stream in loops)
@@ -408,7 +409,7 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 	s.stop_all()
 	# Fill the same pool used by real volleys, with the engine already running.
 	# Then start a second drive during saturation to cover both directions.
-	s.move_engine("pre_salvo", wing.get_position, "voidsworn", 0.34, false)
+	s.move_engine("pre_salvo", wing.get_position, "sunward", 0.34, false)
 	var first: Dictionary = s.by_cue.engine[0]
 	for name in s.cues:
 		if name != "engine":
@@ -438,7 +439,7 @@ func _move_audio_2465(s: Sfx, api: API) -> void:
 		s.set_effects_volume(1.0)
 		_ok(not AudioServer.is_bus_mute(battle_bus), "Effects restores engines via the parent bus")
 	for i in 24:
-		s.move_engine("cap_%d" % i, wing.get_position, "voidsworn", 0.34, false)
+		s.move_engine("cap_%d" % i, wing.get_position, "sunward", 0.34, false)
 	_ok((s.by_cue.get("engine", []) as Array).size() == 24, "engine overlap stops at its own 24-voice cap")
 	wing.free()
 	await _frames(2)
@@ -496,8 +497,8 @@ func _weapon_mix_2465(s: Sfx) -> void:
 	var sample := func(n: String, o: Dictionary) -> void: seen[n] = o.get("weight", 0.0)
 	s.cue_started.connect(sample)
 	var now := func(_t: float, f: Callable) -> void: f.call()
-	s.lance(false, "deathless", null, 0.0, now, [], "doom")
-	s.lance(false, "voidsworn", null, 0.0, now, [], "lance")
+	s.lance(false, "eclipse", null, 0.0, now, [], "doom")
+	s.lance(false, "sunward", null, 0.0, now, [], "lance")
 	_ok(seen.get("lance_dark") == Weight.fire("doom") and seen.get("lance") == Weight.fire("lance"),
 		"weapon fire passes its own rules weight")
 	var b := QuietBattle.new()
@@ -506,7 +507,7 @@ func _weapon_mix_2465(s: Sfx) -> void:
 	var fatal := b._sound_hit_tier({"hit_stamp": 43, "hull": 1})
 	_ok(fatal == Weight.Severity.KILL, "the stamped fatal shot uses kill weight")
 	b.free()
-	s.impact("lance", "deathless", null, fatal, now, "voidsworn", "lance")
+	s.impact("lance", "eclipse", null, fatal, now, "sunward", "lance")
 	var killing_force := Weight.hit(Weight.fire("lance"), Weight.Severity.KILL)
 	_ok(seen.get("hit_obsidian") == killing_force,
 		"a fatal contact keeps the target material at the killing shot's weight")
@@ -539,7 +540,7 @@ func _audio_exits(restart: bool) -> void:
 	sound.ambient_start()
 	sound.terrain_bed("evt_gravity_well")
 	sound.terrain_bed("evt_nebula_bed")
-	sound.move_engine("drive", func(): return Vector3.ZERO, "hegemony", 0.8, false)
+	sound.move_engine("drive", func(): return Vector3.ZERO, "meridian", 0.8, false)
 	sound.play("boom_m", {"delay": 0.1})
 	sound.sting(false, sting_owner)
 	var fx_fired := [false]
@@ -582,7 +583,7 @@ func _surge_and_null_sfx_checks(s: Sfx) -> void:
 	sv.add_child(sv.ring)
 	b.board.add_child(sv)
 	b.views["p"] = sv
-	b.VU["p"] = {"id": "p", "fac": "hegemony", "side": "player", "name": "player", "hp": 30, "maxHp": 30, "sh": [0, 0, 0, 0], "shp": 0, "q": 0, "r": 0, "facing": 0}
+	b.VU["p"] = {"id": "p", "fac": "meridian", "side": "player", "name": "player", "hp": 30, "maxHp": 30, "sh": [0, 0, 0, 0], "shp": 0, "q": 0, "r": 0, "facing": 0}
 	# Zero-to-full Shield Surge: batch recovery plays shd_raise once, without stacking charge.
 	b.disp["p"] = {"hp": 30.0, "sh": [0, 0, 0, 0], "shp": 0.0}
 	s.stop_all()
@@ -606,7 +607,7 @@ func _surge_and_null_sfx_checks(s: Sfx) -> void:
 	b.TBL = {"LEGION_HP": 0.5}
 	await b._play_event({"t": "ability", "unit": "p", "ab": "overburn"})
 	await b._play_event({"t": "ability", "unit": "p", "ab": "surge"})
-	b._reassemble({"unit": "p", "q": 0, "r": 0}, {"units": [{"id": "p", "fac": "deathless", "hp": 15, "maxHp": 30, "sh": [0, 0, 0, 0], "q": 0, "r": 0, "facing": 0}]})
+	b._reassemble({"unit": "p", "q": 0, "r": 0}, {"units": [{"id": "p", "fac": "eclipse", "hp": 15, "maxHp": 30, "sh": [0, 0, 0, 0], "q": 0, "r": 0, "facing": 0}]})
 	b._on_action("restart", "")
 	_ok(b.restarted, "null-SFX fixture survives ability, Eclipse reassembly and Fight Again restart")
 	b.free()
@@ -625,7 +626,7 @@ func _run() -> void:
 	s.cue_started.connect(func(n, _o): heard.append(n))
 	var battle := QuietBattle.new()
 	battle.sfx = s
-	battle.VU = {"p": {"fac": "chorus", "side": "player", "name": "player"}, "e": {"fac": "hegemony", "side": "enemy", "name": "enemy"}}
+	battle.VU = {"p": {"fac": "chorus", "side": "player", "name": "player"}, "e": {"fac": "meridian", "side": "enemy", "name": "enemy"}}
 	# Use the real branches, with the visual methods stubbed for headless testing.
 	await battle._play_event({"t": "order", "order": "brace", "unit": "p"})
 	await battle._play_event({"t": "order", "order": "brace", "unit": "e"})
@@ -730,27 +731,27 @@ func _run() -> void:
 				_ok(s.clips.has(l.s), name + " clip exists: " + l.s)
 	# issue 1238 (F5.4): Chorus and Glasswright deaths have their own sound at every step, with no steel layer
 	var steel := ["scrape", "hullHitBig", "crackSettle", "wreckSettle", "heavyPlate", "debris", "boomBig", "ionCharge", "boom_medium_metal", "boom_pop_metal"]
-	for fac in ["chorus", "ithar"]:
+	for fac in ["chorus", "glasswrights"]:
 		for cue in ["death_powerdown", "death_vent", "death_run", "death_crack", "hulk_vent", "boom_l", "boom_m", "boom_s", "pop", "chunk_cool", "death_tail", "wreck", "hit_heavy"]:
-			var v: Dictionary = s.cues[cue].get("variants", {}).get(fac, {})
+			var v: Dictionary = s.cues[cue].get("variants", {}).get(FactionIds.stem(fac), {})
 			_ok(bool(v.get("replace", false)), cue + " has a " + fac + " sound of its own")
 			for l in v.get("layers", []):
 				_ok(not steel.has(l.s), cue + " " + fac + " has no steel layer: " + l.s)
-	_ok(s.impact_cue("las", "hegemony") == "hit_las", "a las hit plays hit_las, not hit")
-	_ok(s.impact_cue("lance", "hegemony") == "hit_las", "a lance hit plays hit_las")
-	_ok(s.impact_cue("plasma", "hegemony") == "hit_plasma", "a plasma hit plays hit_plasma")
-	_ok(s.impact_cue("rail", "hegemony") == "hit_rail", "a rail hit plays hit_rail")
-	_ok(s.impact_cue("gauss", "hegemony") == "hit_rail", "a gauss hit plays hit_rail")
-	_ok(s.impact_cue("ion", "hegemony") == "hit_ion", "an ion hit plays hit_ion")
-	_ok(s.impact_cue("shell", "hegemony") == "hit", "a shell hit keeps hit")
+	_ok(s.impact_cue("las", "meridian") == "hit_las", "a las hit plays hit_las, not hit")
+	_ok(s.impact_cue("lance", "meridian") == "hit_las", "a lance hit plays hit_las")
+	_ok(s.impact_cue("plasma", "meridian") == "hit_plasma", "a plasma hit plays hit_plasma")
+	_ok(s.impact_cue("rail", "meridian") == "hit_rail", "a rail hit plays hit_rail")
+	_ok(s.impact_cue("gauss", "meridian") == "hit_rail", "a gauss hit plays hit_rail")
+	_ok(s.impact_cue("ion", "meridian") == "hit_ion", "an ion hit plays hit_ion")
+	_ok(s.impact_cue("shell", "meridian") == "hit", "a shell hit keeps hit")
 	_ok(s.impact_cue("las", "chorus") == "hit_wet", "a hit on Chorus plays hit_wet")
-	_ok(s.impact_cue("las", "ithar") == "hit_glass", "a hit on Glasswright plays hit_glass")
-	_ok(s.impact_cue("las", "hegemony", Weight.Severity.HEAVY) == "hit_heavy", "a critical keeps hit_heavy")
-	_ok(s.impact_cue("las", "hegemony", Weight.Severity.SOLID, "chorus") == "hit_acid", "a Chorus shot on a metal hull plays hit_acid (issue 1752)")
-	_ok(s.impact_cue("las", "hegemony", Weight.Severity.KILL, "chorus") == "hit_heavy", "a Chorus kill uses hit_heavy")
-	for tf in ["chorus", "ithar", "deathless"]:
+	_ok(s.impact_cue("las", "glasswrights") == "hit_glass", "a hit on Glasswright plays hit_glass")
+	_ok(s.impact_cue("las", "meridian", Weight.Severity.HEAVY) == "hit_heavy", "a critical keeps hit_heavy")
+	_ok(s.impact_cue("las", "meridian", Weight.Severity.SOLID, "chorus") == "hit_acid", "a Chorus shot on a metal hull plays hit_acid (issue 1752)")
+	_ok(s.impact_cue("las", "meridian", Weight.Severity.KILL, "chorus") == "hit_heavy", "a Chorus kill uses hit_heavy")
+	for tf in ["chorus", "glasswrights", "eclipse"]:
 		_ok(s.impact_cue("las", tf, Weight.Severity.SOLID, "chorus") == str(s.HIT_BY_TARGET[tf]), "a Chorus shot on " + tf + " keeps its material cue")
-	_ok(s.impact_cue("las", "deathless") == "hit_obsidian", "a hit on Eclipse plays hit_obsidian (issue 1752)")
+	_ok(s.impact_cue("las", "eclipse") == "hit_obsidian", "a hit on Eclipse plays hit_obsidian (issue 1752)")
 	_wired_1752(s)
 	var mi := AudioServer.get_bus_index("music")
 	var si := AudioServer.get_bus_index("sfx")
@@ -882,9 +883,9 @@ func _issue_2659(s: Node, m: Node) -> void:
 	var fx_clock := func(at: float, callback: Callable) -> void: pending.append([at, callback])
 	heard.clear()
 	var fires := [0.34, 0.52]
-	s.lance(false, "ithar", null, fires[0], fx_clock, fires, "pulsar")
-	s.torp("corsair", null, fires[0], fx_clock, "htorp", fires)
-	s.gun("battery", false, "las", null, fires[1], "voidsworn", "autocannon", fx_clock)
+	s.lance(false, "glasswrights", null, fires[0], fx_clock, fires, "pulsar")
+	s.torp("hullbreakers", null, fires[0], fx_clock, "htorp", fires)
+	s.gun("battery", false, "las", null, fires[1], "sunward", "autocannon", fx_clock)
 	_ok(heard.is_empty() and pending.size() == 7, "2659: charges, both of each heavy muzzle, and the gun wait for the FX clock")
 	if pending.size() == 7:
 		_ok([pending[1][0], pending[2][0], pending[4][0], pending[5][0], pending[6][0]] ==
@@ -893,7 +894,7 @@ func _issue_2659(s: Node, m: Node) -> void:
 		cue[1].call()
 	_ok(heard.count("lance_charge") == 1 and heard.count("lance_choir") == 2 and heard.count("torp_charge") == 1
 		and heard.count("torp_rocket") == 2 and heard.count("gun_las") == 1, "2659: both heavy shots actually play even when the clock flushes them close together")
-	m.play_battle("voidsworn", "ithar")
+	m.play_battle("sunward", "glasswrights")
 	s.set_on(false)
 	s.play("dmg_breach_vent")
 	_ok(m._intensity_target() == 0.68, "2659: a breach lifts the score even with SFX disabled")
@@ -1088,8 +1089,8 @@ func _issue_1448(sfx_node: Node, real_music: Node) -> void:
 	C.rng.rnd_seed(868)
 	var adm := ""
 	for id in C.ADMIRALS:
-		if str(C.ADMIRALS[id].get("fac", "")) == "voidsworn": adm = str(id); break
-	C.newRun(adm, "voidsworn"); C.modal_d = null
+		if str(C.ADMIRALS[id].get("fac", "")) == "sunward": adm = str(id); break
+	C.newRun(adm, "sunward"); C.modal_d = null
 	var screens := {}
 	C.mapScreen(); await _frames(4)
 	screens["map"] = [_pressables(ui).size(), _unwired(ui)]

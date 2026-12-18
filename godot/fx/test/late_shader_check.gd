@@ -124,7 +124,7 @@ func _check_damage_warmup(fx, world: Node3D) -> void:
 	hull.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
 	part.mesh = hull
 	body.add_child(part)
-	warm.add_ship("room", body, {"faction": "hegemony", "cls": "Cruiser", "meshes": [part], "cut_on_arrival": false, "shielded": false})
+	warm.add_ship("room", body, {"faction": "meridian", "cls": "Cruiser", "meshes": [part], "cut_on_arrival": false, "shielded": false})
 	warm.ship("room").hull.authored = true
 	await warm.warmup(cam, 0)
 	check(HULL.late_watch, "the warm-up enables the late watch")

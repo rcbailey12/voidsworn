@@ -64,20 +64,20 @@ func _warmup() -> void:
 	for path: String in paths:
 		only_zero = only_zero and path.contains("/rebake/s0/") and paths[path] is Texture2D
 	_check(only_zero, "all seven gameplay routes loaded seed zero only")
-	_warm(fx, ["voidsworn", "corsair", "corsair"], ["voidsworn", "corsair"])
-	_warm(fx, ["hegemony", "chorus"], ["hegemony", "chorus", "voidsworn"], true)
-	_warm(fx, ["ithar", "deathless"], ["ithar", "deathless", "voidsworn"], true)
+	_warm(fx, ["sunward", "hullbreakers", "hullbreakers"], ["sunward", "hullbreakers"])
+	_warm(fx, ["meridian", "chorus"], ["meridian", "chorus", "sunward"], true)
+	_warm(fx, ["glasswrights", "eclipse"], ["glasswrights", "eclipse", "sunward"], true)
 	await fx.warmup_delta(cam, {"factions": ["chorus"]}, 0)
-	_check_maps(fx, ["ithar", "deathless", "voidsworn", "chorus"], "kept stage with both Chorus cards")
-	_warm(fx, ["corsair"], ["corsair"])
-	await fx.warmup_delta(cam, {"factions": ["ithar"]}, 0)
-	_check_maps(fx, ["corsair", "ithar", "voidsworn"], "kept stage with Glasswright ship and station")
-	_warm(fx, ["unknown"], ["voidsworn"])
+	_check_maps(fx, ["glasswrights", "eclipse", "sunward", "chorus"], "kept stage with both Chorus cards")
+	_warm(fx, ["hullbreakers"], ["hullbreakers"])
+	await fx.warmup_delta(cam, {"factions": ["glasswrights"]}, 0)
+	_check_maps(fx, ["hullbreakers", "glasswrights", "sunward"], "kept stage with Glasswright ship and station")
+	_warm(fx, ["unknown"], ["sunward"])
 	_warm(fx, [], [])
 	_check(VFX.warm_mats(null).is_empty(), "texture preload needs no FX owner")
 	_check(fx.late_shader_count() == 0, "switching factions used the warmed shader")
 	OS.set_environment(SWITCH, "0")
-	_warm(fx, ["corsair"], [])
+	_warm(fx, ["hullbreakers"], [])
 	fx.release(false)
 	world.free()
 	FX.clear_static()
@@ -115,7 +115,7 @@ func _animated_pose() -> void:
 	var ship := VIEW.new()
 	root.add_child(ship)
 	ship.set_process(false)
-	ship.fac = "corsair"
+	ship.fac = "hullbreakers"
 	ship.hull_source = "ships"
 	ship.hull_pivot = Node3D.new()
 	ship.add_child(ship.hull_pivot)

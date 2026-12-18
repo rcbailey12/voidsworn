@@ -57,7 +57,7 @@ func _run() -> void:
 	C.playtest_default = true
 	C.META = C.migrateMeta(C.defaultMeta())
 	C.META["opts"]["playtestAll"] = true   # R69 stays on, as in the shipped game
-	C.picked_faction = "voidsworn"; C.picked_admiral = "vex"
+	C.picked_faction = "sunward"; C.picked_admiral = "vex"
 	C.titleScreen(); C.act("newRunScreen")
 	await _frames(4); _scroll_to("Lose a run to unlock Heat")
 	await _shot("heat_01_fresh_no_heat")

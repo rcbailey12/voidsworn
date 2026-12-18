@@ -9,6 +9,7 @@ extends RefCounted
 #   _hulk():     var n := A4P.hulk(code)     if n: n.transform = Transform3D(Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6))).scaled(Vector3.ONE * 11.0), c); props.add_child(n); return
 # with const A4P := preload("res://assets/ships/a4_props.gd"). A4 files are true chirality (+Z starboard): no mirrored scale.
 
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: visual seeds hash the old faction ids (stems)
 const LARGE_STATION_SIZE := 46.0
 const BEACON_CODE := "O3_11"
 
@@ -427,14 +428,14 @@ static func station(size: float, debris_clearance := 0.0, kind := "", with_debri
 # T2_debris_neutral_<zone> (glTF extras station_look = neutral), and a Run 3 field still on disk under a neutral T2 keeps
 # the damper (the neutral profile would lift its pale cream 2.6 times).
 const NEUTRAL_LOOK := "station"
-const LEGACY_LOOK := "hegemony"
+const LEGACY_LOOK := "meridian"
 const LEGACY_FAMILIES := ["hgrey", "hpanel", "hmetal", "htrim", "dark"]   # production_finish.py COUPONS
 const PAINTED_PREFIX := "T2_painted_"
 const NEUTRAL_DEBRIS_PREFIX := "T2_debris_neutral_"
 const DEBRIS_NAME := "station_T2_debris"
 
 
-# "station" when `root` (its debris child left out) or, with `debris`, the debris field itself is neutral; else "hegemony"
+# "station" when `root` (its debris child left out) or, with `debris`, the debris field itself is neutral; else "meridian"
 static func station_look(root: Node, debris := false) -> String:
 	if root == null:
 		return LEGACY_LOOK
@@ -604,7 +605,7 @@ static func beacon(length: float) -> Node3D:
 		for i in mi.mesh.get_surface_count():
 			var source: Material = mi.get_active_material(i)
 			if source != null and not painted.has(source):
-				painted[source] = look.hull(source, "hegemony", true)
+				painted[source] = look.hull(source, "meridian", true)
 			if source != null:
 				mi.set_surface_override_material(i, painted[source])
 		var xf := Transform3D.IDENTITY
@@ -627,12 +628,12 @@ static func beacon(length: float) -> Node3D:
 # Issue 1767 (R419): the derelict hulls a map's hulk hexes draw from, one or two per faction, all six factions (before
 # this only the Directorate, Crusade, Hullbreakers and Eclipse ever appeared). Destroyers and cruisers, true chirality.
 const HULKS := {
-	"hegemony": ["H8_23"],
-	"voidsworn": ["V15_37"],
-	"corsair": ["C14s_23"],
-	"deathless": ["D20_23"],
+	"meridian": ["H8_23"],
+	"sunward": ["V15_37"],
+	"hullbreakers": ["C14s_23"],
+	"eclipse": ["D20_23"],
 	"chorus": ["B20_11", "B21_11"],
-	"ithar": ["I11_37", "I15_11"],
+	"glasswrights": ["I11_37", "I15_11"],
 }
 const HULK_LOCAL_PCT := 70   # percent of hulks drawn from the factions in the battle, the rest from any faction
 
@@ -761,12 +762,12 @@ const DEAD_GLASS_SPEC := 0.6   # Glasswright dead glass: its sheen times this, g
 # The burn comes from the faction's own wound profile (fx/faction_looks.json "wound": scorch_col, wreck_soot; PR 1755,
 # issue 1741), the one home for how a faction's hull scorches. Until that block is on main these are its values.
 const WOUND_FALLBACK := {
-	"voidsworn": {"scorch_col": [0.1, 0.08, 0.07], "wreck_soot": 0.55},
-	"hegemony": {"scorch_col": [0.16, 0.18, 0.22], "wreck_soot": 0.25},
-	"corsair": {"scorch_col": [0.09, 0.06, 0.045], "wreck_soot": 0.7},
+	"sunward": {"scorch_col": [0.1, 0.08, 0.07], "wreck_soot": 0.55},
+	"meridian": {"scorch_col": [0.16, 0.18, 0.22], "wreck_soot": 0.25},
+	"hullbreakers": {"scorch_col": [0.09, 0.06, 0.045], "wreck_soot": 0.7},
 	"chorus": {"scorch_col": [0.2, 0.13, 0.07], "wreck_soot": 0.0},
-	"ithar": {"scorch_col": [0.8, 0.86, 0.95], "wreck_soot": 0.0},
-	"deathless": {"scorch_col": [0.1, 0.07, 0.14], "wreck_soot": 0.15},
+	"glasswrights": {"scorch_col": [0.8, 0.86, 0.95], "wreck_soot": 0.0},
+	"eclipse": {"scorch_col": [0.1, 0.07, 0.14], "wreck_soot": 0.15},
 }
 static var _tex_mean := {}   # not GPU: albedo texture resource path or id -> its mean colour
 
@@ -774,7 +775,7 @@ static var _tex_mean := {}   # not GPU: albedo texture resource path or id -> it
 static func wound_of(fac: String) -> Dictionary:
 	var w = load("res://fx/faction_look.gd").of(fac).get("wound", {}) if fac != "" else {}
 	if not (w is Dictionary) or not (w as Dictionary).has("wreck_soot"):
-		w = WOUND_FALLBACK.get(fac, WOUND_FALLBACK["voidsworn"])
+		w = WOUND_FALLBACK.get(fac, WOUND_FALLBACK["sunward"])
 	return w
 
 
@@ -869,7 +870,7 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 	var sc: Array = w.get("scorch_col", [0.1, 0.1, 0.1])
 	var c := src.albedo_color
 	var mean := texture_mean(src)
-	if fac == "deathless":
+	if fac == "eclipse":
 		# Ryan, Nov 22 2026 (Astra's cleanup, item 4): an Eclipse hulk is dark obsidian, violet-black and glossy, never a
 		# dimmed paint that reads brown; the tint is solved so paint times tint lands on OBSIDIAN, then held in the band
 		var t := Color(minf(1.0, OBSIDIAN.r / maxf(mean.r, 0.02)), minf(1.0, OBSIDIAN.g / maxf(mean.g, 0.02)),
@@ -911,7 +912,7 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 		# silver gleam on it at the battle camera (the same Wave 0 finding; its roughness map is kept)
 		b.metallic = src.metallic * DEAD_METAL_KEEP
 		b.metallic_specular = minf(src.metallic_specular, DEAD_SPECULAR)
-	elif fac == "ithar":
+	elif fac == "glasswrights":
 		# dead glass keeps its clarity and gloss (roughness untouched) but its lights are out, so its glints soften
 		b.metallic_specular = src.metallic_specular * DEAD_GLASS_SPEC
 	if soot > 0.0:
@@ -956,7 +957,7 @@ static func burn_texture(fac: String, soot: float, sc: Array, min_mul := 0.0) ->
 	nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	nz.frequency = BURN_FREQ
 	nz.fractal_octaves = 4
-	nz.seed = hash(fac) & 0xffff
+	nz.seed = hash(FactionIds.stem(fac)) & 0xffff   # R590: the stem keeps each faction's scorch pattern
 	var t := NoiseTexture2D.new()
 	t.width = 256
 	t.height = 256

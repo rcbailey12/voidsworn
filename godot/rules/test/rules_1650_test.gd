@@ -56,7 +56,7 @@ func _init() -> void:
 
 # Malek capstone 0 at Mastery III: the follow-up torpedo of the salvo round strikes a ship from behind at full damage
 func salvo_run(mastery: int) -> Array:
-	fresh(["harrow"], "voidsworn", "hegemony", ["h_picket", "h_picket"], "malek", 0, mastery, "salvoEnd")
+	fresh(["harrow"], "sunward", "meridian", ["h_picket", "h_picket"], "malek", 0, mastery, "salvoEnd")
 	var u = P[0]; var t = E[0]; var t2 = E[1]
 	u["q"] = 8; u["r"] = 8; u["facing"] = 0
 	t["q"] = 11; t["r"] = 8; t["hp"] = 9999; t["maxHp"] = 9999
@@ -80,7 +80,7 @@ func c_salvo_ctl() -> Array:
 
 # Matriarch capstone 1 at Mastery III: the chained strike that kills again chains a second time
 func nostop_run(mastery: int) -> Array:
-	fresh(["b_brood", "b_brood"], "chorus", "hegemony", ["h_picket", "h_picket", "h_picket", "h_dominion", "h_dominion"], "matriarch", 1, mastery, "broodNoStop")
+	fresh(["b_brood", "b_brood"], "chorus", "meridian", ["h_picket", "h_picket", "h_picket", "h_dominion", "h_dominion"], "matriarch", 1, mastery, "broodNoStop")
 	P[1]["q"] = 2; P[1]["r"] = 2   # a real ship stays, so the battle is not lost
 	var s = P[0]; s["isSq"] = true; s["extra"] = 1; s["q"] = 8; s["r"] = 8; s["facing"] = 0
 	s["weapons"] = [wpn("autocannon", "T")]; s["weapons"][0]["dmg"] = 999; s["weapons"][0]["shots"] = 1; s["weapons"][0]["acc"] = 999
@@ -107,7 +107,7 @@ func c_nostop_ctl() -> Array:
 
 # Razormaw capstone 1 at Mastery III: +15% damage against the named prey from an adjacent ship, in the frenzy round
 func c_prey() -> Array:
-	fresh(["b_razor"], "chorus", "hegemony", ["h_dominion"], "razormaw", 1, 3, "preyEveryMouth")
+	fresh(["b_razor"], "chorus", "meridian", ["h_dominion"], "razormaw", 1, 3, "preyEveryMouth")
 	var u = P[0]; var t = E[0]
 	u["q"] = 8; u["r"] = 8; u["facing"] = 0; t["q"] = 9; t["r"] = 8
 	var w = u["weapons"][0]

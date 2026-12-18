@@ -19,6 +19,13 @@ extends RefCounted
 # fixture, Dec 17 2026): RUN root, RUN.map.cols[][] nodes, RUN.reward.summary and its cfg, RUN.reward.victory.summary,
 # RUN.last_battle_report, RUN.carry.inheritance (the end-of-run debrief), RUN.eventQueue entries and their state.
 # META holds no Hunter key. The campaign save's round snapshot ("battle") is refused by its fingerprint anyway.
+# R590 (issue 4070, Wave 3 Sub-PR 3.2): saves written before Sub-PR 3.2 name factions by their old ids (voidsworn, corsair,
+# ithar, deathless, hegemony). faction_meta, faction_run, faction_career and faction_tree rename them to the game ids
+# (godot/rules/faction_ids.gd). Unlike the Hunter step this walks the whole container, because a faction id sits in many
+# places (fac, map.fac, foes, node fac, the hunters registry keys, captains, event needs and fights, unlocked, heatBest,
+# won_facs, arc_rewards, paint_on, telemetry). It renames whole strings only, never inside one: compound ids keep their stem
+# (arc_voidsworn_1 flags and seen events, nem_corsair_4 portrait ids, nem:<stem>:<moment> and sit:<cat>:<stem>:<key> spoken
+# memory), and so do the format tags, uid and ship codes. Key order and container identity are kept; idempotent.
 
 const HUNTER_RUN := {"nem": "hunter", "nems": "hunters", "nemAssign": "hunterAssign", "nemClock": "hunterClock",
 	"nemStrike": "hunterStrike", "nemEscapes": "hunterEscapes"}
@@ -29,6 +36,7 @@ const HUNTER_EFFECT := {"nemIntel": "hunterIntel", "nemClock": "hunterClock"}
 const HUNTER_CFG := {"nemesis": "hunter"}
 const HUNTER_MEDAL := {"nemesis_slain": "hunter_slain"}
 const BACKUP_TAG := ".pre_wave3.json"
+const FactionIds = preload("res://rules/faction_ids.gd")
 
 
 # Renames the keys of `d` named in `map`, in place and in order. Returns how many keys moved.
@@ -132,6 +140,24 @@ static func hunter_career(p, notes: Array) -> void:
 			if ids[i] is String and HUNTER_MEDAL.has(ids[i]):
 				notes.append("career new medal: %s -> %s" % [ids[i], HUNTER_MEDAL[ids[i]]])
 				ids[i] = HUNTER_MEDAL[ids[i]]
+
+
+# R590: any container a save holds (META, RUN, SAVED_RUN, a career profile, a text playtest state block). One line per
+# container that changed goes to `notes`, so the caller backs the original up once (the same backup_once as R589).
+static func faction_tree(v, notes: Array, where: String) -> void:
+	if v is Dictionary or v is Array: FactionIds.migrate_in_place(v, notes, where)   # "<where>: N faction ids renamed (...)"
+
+
+static func faction_meta(m, notes: Array) -> void:
+	faction_tree(m, notes, "meta")
+
+
+static func faction_run(r, notes: Array) -> void:
+	faction_tree(r, notes, "run")
+
+
+static func faction_career(p, notes: Array) -> void:
+	faction_tree(p, notes, "career")
 
 
 # user://voidsworn_campaign.json -> user://voidsworn_campaign.pre_wave3.json (keeps the old voidsworn_ prefix).

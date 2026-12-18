@@ -62,7 +62,7 @@ func _profile(xp: float) -> void:
 	C.META = C.migrateMeta(C.defaultMeta())
 	C.META["mastery"]["vaelen"] = xp
 	C.META["lineage"] = {"vaelen": {"picks": ["A:0:0", "B:0:0", "C:0:0"], "capstone": 0, "respecs": 0}}
-	C.picked_faction = "ithar"; C.picked_admiral = "vaelen"
+	C.picked_faction = "glasswrights"; C.picked_admiral = "vaelen"
 
 func _run() -> void:
 	await _frames(4)

@@ -48,6 +48,10 @@ const FX_GAIN := {"aces": 0.5556, "agx": 0.75}
 # Dark-hull fix per faction: [rim amount, rim tint, albedo lift], from the faction look data (fx/faction_looks.json,
 # field hull_fix), so a repaint is a data edit
 const FLOOK := preload("res://fx/faction_look.gd")
+# R590: every faction-keyed table in this file (DETAIL_FACTIONS, SSR_HULLS, READ, V2 read, emit and pbr, the tune file)
+# keeps the old stems, because tools/blender/build_sheets/battle_view.py and the detail map files read them. Each entry
+# that takes a faction maps it to its stem first, so game ids and stems both work.
+const FactionIds := preload("res://rules/faction_ids.gd")
 
 # Issue 362: per faction hull numbers at the battle camera (tuning values judged by eye on the fleet sheet, RULEBOOK 0.4;
 # measured in docs/shots/look_bench/readability/README.md). Where a faction is here, these replace its hull_fix:
@@ -612,6 +616,7 @@ static func landmark_rig(key: DirectionalLight3D, ctx: Dictionary) -> Dictionary
 
 # Issue 1777: the faction's native Godot material channels (V2 "pbr").
 static func _pbr_channels(m: BaseMaterial3D, faction: String, authored := false) -> void:
+	faction = FactionIds.stem(faction)
 	var p: Dictionary = (v2_of("pbr") as Dictionary).get(faction, {})
 	var coat := float(p.get("authored_coat", p.get("coat", 0.0))) if authored else float(p.get("coat", 0.0))
 	var coat_rough := float(p.get("coat_rough", 0.3))
@@ -669,6 +674,7 @@ static func v2_of(key: String):
 
 # The faction's grain, normal and blend share, or [] when the faction has none.
 static func detail_maps(faction: String) -> Array:
+	faction = FactionIds.stem(faction)
 	if not faction in DETAIL_FACTIONS:
 		return []
 	if MM_TRIAL.enabled():
@@ -755,6 +761,7 @@ static func detail_fit(m: Material, k: float) -> void:
 
 
 static func read_of(faction: String) -> Dictionary:
+	faction = FactionIds.stem(faction)
 	var r: Dictionary = (READ.get(faction, {}) as Dictionary).duplicate()
 	var t: Dictionary = tune.get("read", {})
 	if t.has(faction):
@@ -884,8 +891,11 @@ static func battle_ssr(env: Environment, quality: String, units: Array) -> void:
 static func ssr_candidate(quality: String, units: Array) -> bool:
 	if quality != "max":
 		return false
+	var hulls: Array = []
+	for f in ssr_hulls():
+		hulls.append(FactionIds.stem(f))   # R590: the list and the tune may name stems or game ids
 	for unit in units:
-		if unit.get("fac") in ssr_hulls() and not (unit.get("squadron", false) or unit.get("dead", false) or unit.get("fled", false)):
+		if FactionIds.stem(unit.get("fac", "")) in hulls and not (unit.get("squadron", false) or unit.get("dead", false) or unit.get("fled", false)):
 			return true
 	return false
 
@@ -1026,7 +1036,7 @@ static func _v2_read(m: BaseMaterial3D, response: Array) -> void:
 # and smoked glass finish. Preserve that authored finish untouched while leaving p3_glow (engines/spires/bores),
 # non-glow hull materials, and all other five factions unchanged.
 static func _is_sunward_window(m: BaseMaterial3D, faction: String, ex: Dictionary) -> bool:
-	if faction != "voidsworn":
+	if FactionIds.stem(faction) != "voidsworn":
 		return false
 	var nm := m.resource_name
 	if nm == "p3_glow_hull" or nm.begins_with("p3_glow_hull.") or nm == "p3_sun_window" or nm.begins_with("p3_sun_window."):
@@ -1038,10 +1048,11 @@ static func _is_sunward_window(m: BaseMaterial3D, faction: String, ex: Dictionar
 # (baseColorFactor = 2x role albedo against a 0.5-mean detail map). Without this guard, LOOK.hull applied both
 # READ.lift (1.45) and V2.read[0] (1.43) = 2.07x and left them on the full exterior rim light, reading pale light-gray.
 static func _is_sunward_open_bay_interior(m: BaseMaterial3D, faction: String) -> bool:
-	return faction == "voidsworn" and bool(m.get_meta("fx_open_bay_trim", false))
+	return FactionIds.stem(faction) == "voidsworn" and bool(m.get_meta("fx_open_bay_trim", false))
 
 
 static func hull(mat: Material, faction: String, copy := false) -> Material:
+	faction = FactionIds.stem(faction)
 	var m := mat as BaseMaterial3D
 	if m == null:
 		return mat
@@ -1051,8 +1062,9 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	# R82 and issue 2466: volumetric fog never shades hulls. Set disable_fog here so
 	# staged hulls warm their final shader key instead of NebulaHulls mutating it on attach.
 	m.disable_fog = true
-	# the rim light (look_rim.gd) finds hull surfaces by this mark; death pieces and damaged hulls carry it on
-	m.set_meta("look_hull", faction)
+	# the rim light (look_rim.gd) finds hull surfaces by this mark; death pieces and damaged hulls carry it on.
+	# R590: the mark names the faction by its game id; the look tables below are read by stem.
+	m.set_meta("look_hull", FactionIds.canon(faction))
 	# issue 601: a surface the paint stack painted says so in its glTF extras; it takes the soft rim light (RIM soft)
 	var extras = m.get_meta("extras", {})
 	var ex: Dictionary = extras if extras is Dictionary else {}

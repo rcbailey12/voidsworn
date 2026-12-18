@@ -14,7 +14,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 const FX := preload("res://fx/fx.gd")
 const SHIP := preload("res://fx/fx_ship.gd")
 const HULL := preload("res://fx/fx_hull.gd")
-const FACTIONS := ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
+const FACTIONS := ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]
 var failures := 0
 var fx
 var world: Node3D
@@ -78,7 +78,7 @@ func _ship(sid: String, faction: String, pos: Vector3, v2: bool, unowned := fals
 	for k in 3:
 		var e := _point(body, "hp_eng_%d" % k, Vector3(-12.05, 0, (k - 1) * 2.5), 90.0)
 		e.set_meta("radius", 0.7)
-	var shielded: bool = faction in ["voidsworn", "hegemony", "corsair", "ithar"]
+	var shielded: bool = faction in ["sunward", "meridian", "hullbreakers", "glasswrights"]
 	fx.add_ship(sid, body, {"faction": faction, "cls": "Cruiser", "size": 0.8, "meshes": meshes, "shielded": shielded})
 	fx._later.clear()
 	var s = fx.ship(sid)
@@ -215,19 +215,19 @@ func _run() -> void:
 		cs = s.capability_state()
 		check(cs.eng_tier == 1 and cs.sick >= 0 and cs.dead_nozzles.is_empty() and absf(s._sick_len - 0.65) < 1e-6,
 			"%s: an engine hit gutters one nozzle at 65%% (%s)" % [faction, str(cs)])
-		soot_ok = soot_ok and s.eng_soot == (faction == "corsair")
+		soot_ok = soot_ok and s.eng_soot == (faction == "hullbreakers")
 		s.sync(fx, _unit(30, 100, 100, [0, 0, 0], true))
 		flush(s)
 		cs = s.capability_state()
 		check(cs.eng_tier == 2 and cs.sick >= 0 and cs.dead_nozzles.size() == 1 and not cs.dead_nozzles.has(cs.sick),
 			"%s: engine stage 3 darkens one nozzle and gutters another (%s)" % [faction, str(cs)])
-		soot_ok = soot_ok and s.eng_soot == (faction == "corsair")
+		soot_ok = soot_ok and s.eng_soot == (faction == "hullbreakers")
 		s.sync(fx, _unit(0, 100, 100, [0, 0, 0], true, false, true))
 		flush(s)
 		cs = s.capability_state()
 		check(cs.eng_tier == 3 and cs.dead_nozzles.size() == 2 and not cs.dead_nozzles.has(cs.sick) and absf(s._sick_len - SHIP.SICK_LEN_CRIPPLED) < 1e-6,
 			"%s: engines crippled: all but one bell dark, the last at 35%% (%s)" % [faction, str(cs)])
-		soot_ok = soot_ok and s.eng_soot == (faction == "corsair")
+		soot_ok = soot_ok and s.eng_soot == (faction == "hullbreakers")
 		check(_nodes(s, "fx_damage_bell") >= 1 and _caps_ok(s), "%s: the dark bells smoke inside the caps (%d)" % [faction, _nodes(s, "fx_damage_bell")])
 		settle(1.0)
 		var ss0 := _log(s, "stern_spark")
@@ -241,11 +241,11 @@ func _run() -> void:
 		var dead_lv := 0.0
 		for ti in s._trails.size():
 			var st_t := int(s._trails[ti]["style"])
-			style_ok = style_ok and (st_t != 1 or faction == "corsair")
+			style_ok = style_ok and (st_t != 1 or faction == "hullbreakers")
 			if s.dead_nozzles.has(ti):
 				for hp in (s._trails[ti]["hist"] as Array).slice(0, 8):
 					dead_lv = maxf(dead_lv, float(hp[2]))
-		check(soot_ok and style_ok, "%s: %s" % [faction, "only the Hullbreakers cough soot" if faction == "corsair" else "no soot from a damaged drive, plume or trail"])
+		check(soot_ok and style_ok, "%s: %s" % [faction, "only the Hullbreakers cough soot" if faction == "hullbreakers" else "no soot from a damaged drive, plume or trail"])
 		check(dead_lv == 0.0, "%s: a dark bell lays no fresh trail" % faction)
 		s.sync(fx, _unit(100, 100, 100))
 		flush(s)
@@ -296,7 +296,7 @@ func _run() -> void:
 		check(_nodes(s, "fx_damage_") <= base_nodes, "%s: no damage emitters left after every repair (%d, was %d)" % [faction, _nodes(s, "fx_damage_"), base_nodes])
 
 	# issue 1752: a ship that arrives already wounded is seeded quietly; a section newly reaching stage 4 breaches once
-	var w = _ship("c_snd", "hegemony", Vector3(x, 0, 120), true)
+	var w = _ship("c_snd", "meridian", Vector3(x, 0, 120), true)
 	w.sync(fx, _unit(0, 100, 100, [0, 2, 0], true, true, true))
 	flush(w)
 	check(_snd(w, "dmg_turret_knockout") + _snd(w, "dmg_engine_fail") + _snd(w, "dmg_shield_burnout") + _snd(w, "dmg_breach_vent") == 0,
@@ -308,13 +308,13 @@ func _run() -> void:
 	w.sync(fx, _unit(0, 0, 100, [0, 2, 0], true, true, true))
 	flush(w)
 	check(_snd(w, "dmg_breach_vent") == 1, "a held breach never sounds again")
-	var gq = _ship("c_snd_g", "ithar", Vector3(x, 0, 180), true)
+	var gq = _ship("c_snd_g", "glasswrights", Vector3(x, 0, 180), true)
 	gq.sync(fx, _unit(100, 100, 100))
 	flush(gq)
 	gq.sync(fx, _unit(100, 0, 100))
 	flush(gq)
 	check(_snd(gq, "dmg_breach_vent") == 1 and _snd(gq, "dmg_breach_shear") == 0, "a Glasswright breach vents with no metal shear")
-	var wo = _ship("c_snd_off", "hegemony", Vector3(x, 0, 240), false)
+	var wo = _ship("c_snd_off", "meridian", Vector3(x, 0, 240), false)
 	wo.sync(fx, _unit(100, 100, 100))
 	flush(wo)
 	wo.sync(fx, _unit(0, 0, 100, [0, 2, 0], true, true, true))
@@ -322,7 +322,7 @@ func _run() -> void:
 	check(wo.wound_log.filter(func(e): return e[0] == "sound").is_empty(), "flag off: no damage sounds")
 
 	# 5. flag off: main's behaviour
-	var o = _ship("c_off", "ithar", Vector3(x, 0, 0), false)
+	var o = _ship("c_off", "glasswrights", Vector3(x, 0, 0), false)
 	o.sync(fx, _unit(100, 100, 100, [0, 2, 0]))
 	flush(o)
 	check(o.capability_state().off.is_empty() and o.jammed_turrets().is_empty(), "flag off: a knocked-out slot jams nothing (main)")
@@ -334,7 +334,7 @@ func _run() -> void:
 	check(o.eng_tier == 0 and o.dead_nozzles.is_empty() and o.sick_nozzle >= 0, "flag off: stage 3 engines keep main's single sick nozzle")
 	check(not o.gen_down, "flag off: no generator crackle")
 	# 6. Artoo on PR 1749: a knocked-out slot with no authored point never jams a turret another (live) slot owns
-	var f = _ship("c_fb", "voidsworn", Vector3(x + 60.0, 0, 0), true)
+	var f = _ship("c_fb", "sunward", Vector3(x + 60.0, 0, 0), true)
 	f._anchors["sc12"] = {"p": Vector3(8, 2.5, 2.0), "n": Vector3.UP, "t": {}}
 	f.sync(fx, _unit(100, 100, 100, [0, 0, 0, 2]))
 	flush(f)
@@ -345,7 +345,7 @@ func _run() -> void:
 	flush(f)
 	check(f.capability_state().mounts.is_empty(), "repaired, the fallback smoke goes")
 	# an old hull's unowned prow turret may stand in for the slot
-	var g = _ship("c_fb2", "voidsworn", Vector3(x + 120.0, 0, 0), true, true)
+	var g = _ship("c_fb2", "sunward", Vector3(x + 120.0, 0, 0), true, true)
 	g.sync(fx, _unit(100, 100, 100, [0, 0, 0, 2]))
 	flush(g)
 	var gs: Dictionary = g.capability_state()

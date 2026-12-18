@@ -17,18 +17,18 @@ func _init() -> void:
 	if error != "": printerr(error); quit(1); return
 	c.fixed_clock = true
 	c.META["admirals"]["vaelen"] = true
-	c.picked_faction = "ithar"; c.picked_admiral = "vaelen"
+	c.picked_faction = "glasswrights"; c.picked_admiral = "vaelen"
 
 	c.admiralScreen()
 	check(not c.heatUnlocked() and not has_act(c, "optHeat"), "a fresh profile sees no Heat control")
 
-	c.newRun("vaelen", "ithar"); c.RUN["stats"]["battles"] = 0; c.endRun(false)
+	c.newRun("vaelen", "glasswrights"); c.RUN["stats"]["battles"] = 0; c.endRun(false)
 	check(c.META["stats"]["losses"] == 1, "a lost run is recorded")
 	check(c.heatUnlocked(), "one loss opens Heat")
 	c.admiralScreen()
 	check(has_act(c, "optHeat"), "one loss shows the Heat control")
 
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.newRun("vaelen", "ithar"); c.endRun(false, true)
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.newRun("vaelen", "glasswrights"); c.endRun(false, true)
 	check(float(c.z0(c.META["stats"].get("losses"))) == 0 and not c.heatUnlocked(), "an abandoned run is not a recorded loss")
 
 	c.META = c.defaultMeta()
@@ -53,10 +53,10 @@ func _init() -> void:
 	check(c.META["stats"].get("losses") == 2 and c.heatUnlocked(), "a saved pre-gate profile back-fills from its saved run log on load")
 
 	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["stats"]["losses"] = 1
-	c.newRun("vaelen", "ithar", {"heat": ["h_hunted"]})
+	c.newRun("vaelen", "glasswrights", {"heat": ["h_hunted"]})
 	c.endRun(false, true)
 	check(c.masteryXP("vaelen") == 0 and not c.META.has("shadowPool"), "standing down pays no Threat bonus")
-	c.newRun("vaelen", "ithar", {"heat": ["h_hunted"]})
+	c.newRun("vaelen", "glasswrights", {"heat": ["h_hunted"]})
 	check(c.heatLevel(c.RUN["heat"]) == 2, "h_hunted is two Heat points")
 	c.RUN["stats"]["battles"] = 0; c.endRun(false)
 	check(c.masteryXP("vaelen") == 4, "the flown line gets 2 XP per Heat point")
@@ -65,13 +65,13 @@ func _init() -> void:
 	check(c.META["stats"]["losses"] == 2, "the paid run also records its loss")
 
 	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.META["stats"]["losses"] = 1; c.META["mastery"]["vaelen"] = float(c.LINEAGE_XP[8]) - 1.0
-	c.newRun("vaelen", "ithar", {"heat": ["h_flag"]}); c.RUN["stats"]["battles"] = 0; c.endRun(false)
+	c.newRun("vaelen", "glasswrights", {"heat": ["h_flag"]}); c.RUN["stats"]["battles"] = 0; c.endRun(false)
 	check(c.masteryXP("vaelen") == float(c.LINEAGE_XP[8]), "Heat XP respects the line cap")
 
 	c.META = c.migrateMeta(c.defaultMeta()); c.META["stats"]["wins"] = 1
 	check(c.heatUnlocked(), "an older winner keeps Heat open")
 
-	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.picked_faction = "ithar"; c.picked_admiral = "vaelen"; c.run_opt["heat"] = ["h_flag"]
+	c.META = c.migrateMeta(c.defaultMeta()); c.META["admirals"]["vaelen"] = true; c.picked_faction = "glasswrights"; c.picked_admiral = "vaelen"; c.run_opt["heat"] = ["h_flag"]
 	c.ACT_startRun()
 	check(c.RUN["heat"].is_empty(), "a fresh profile cannot launch with Heat")
 	c.META["stats"]["losses"] = 1; c.ACT_startRun()

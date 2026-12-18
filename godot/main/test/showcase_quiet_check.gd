@@ -225,7 +225,7 @@ func _run() -> void:
 	lmi.mesh = lmesh
 	lv.add_child(lmi)
 	lv.meshes = [lmi]
-	lv.fac = "voidsworn"
+	lv.fac = "sunward"
 	var calls := 0
 	var done := false
 	while not done and calls < 20:

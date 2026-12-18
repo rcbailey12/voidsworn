@@ -24,9 +24,9 @@ const CELL := Vector2i(384, 216)
 const FPS := 30
 
 const CASES := [
-	["frigate", "corsair", "Frigate", "blast"],
-	["cruiser", "voidsworn", "Cruiser", "big"],
-	["capital", "hegemony", "Super-dreadnought", "cut"],
+	["frigate", "hullbreakers", "Frigate", "blast"],
+	["cruiser", "sunward", "Cruiser", "big"],
+	["capital", "meridian", "Super-dreadnought", "cut"],
 ]
 
 var vp: SubViewport
@@ -85,7 +85,7 @@ func _run() -> void:
 		var terrain := {"0,-4": "rock", "-5,3": "rock", "4,3": "debris", "-1,5": "rock"}
 		var units := [{"q": -3, "r": -2}, {"q": 3, "r": 2}]
 		wld.build({"map": {}, "terrain": terrain, "units": units, "round": 1},
-			{"biome": {"rock": "stone"}, "fac": "voidsworn", "hex_world": _hex, "camera": cam, "environment": env,
+			{"biome": {"rock": "stone"}, "fac": "sunward", "hex_world": _hex, "camera": cam, "environment": env,
 			"quality": "max", "seed": 7})
 	fx = FX.new()
 	world.add_child(fx)

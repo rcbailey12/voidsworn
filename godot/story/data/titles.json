@@ -5,12 +5,12 @@
     "id": "steadfast",
     "rule": "Balanced fleet doctrine across the run.",
     "n": {
-      "voidsworn": "the Steadfast",
-      "hegemony": "the Regular",
-      "corsair": "the Scarred",
+      "sunward": "the Steadfast",
+      "meridian": "the Regular",
+      "hullbreakers": "the Scarred",
       "chorus": "the Patient Hunger",
-      "ithar": "the Wanderer",
-      "deathless": "the Enduring"
+      "glasswrights": "the Wanderer",
+      "eclipse": "the Enduring"
     }
   },
   "titles": [
@@ -20,12 +20,12 @@
       "need": 4,
       "rule": "4 or more rams and boarding actions in the run.",
       "n": {
-        "voidsworn": "the Breacher",
-        "hegemony": "the Siege-Breaker",
-        "corsair": "the Hull-Ripper",
+        "sunward": "the Breacher",
+        "meridian": "the Siege-Breaker",
+        "hullbreakers": "the Hull-Ripper",
         "chorus": "the Shell-Cracker",
-        "ithar": "the Shattering Edge",
-        "deathless": "the Cold Fist"
+        "glasswrights": "the Shattering Edge",
+        "eclipse": "the Cold Fist"
       }
     },
     {
@@ -34,12 +34,12 @@
       "need": 2,
       "rule": "2 or more enemy ships captured by boarding in the run.",
       "n": {
-        "voidsworn": "the Reclaimer",
-        "hegemony": "the Seizure Specialist",
-        "corsair": "the Prize-Taker",
+        "sunward": "the Reclaimer",
+        "meridian": "the Seizure Specialist",
+        "hullbreakers": "the Prize-Taker",
         "chorus": "the Graft-Mind",
-        "ithar": "the Gatherer",
-        "deathless": "the Archivist of Crews"
+        "glasswrights": "the Gatherer",
+        "eclipse": "the Archivist of Crews"
       }
     },
     {
@@ -48,12 +48,12 @@
       "need": 0.35,
       "rule": "Lances and null guns make up 35% or more of shots fired.",
       "n": {
-        "voidsworn": "the Sun-Lance",
-        "hegemony": "the Beam Officer",
-        "corsair": "the Long Shot",
+        "sunward": "the Sun-Lance",
+        "meridian": "the Beam Officer",
+        "hullbreakers": "the Long Shot",
         "chorus": "the Far-Spore",
-        "ithar": "the Clear Focus",
-        "deathless": "the Corona"
+        "glasswrights": "the Clear Focus",
+        "eclipse": "the Corona"
       }
     },
     {
@@ -62,12 +62,12 @@
       "need": 0.25,
       "rule": "Torpedoes or rockets make up 25% or more of shots fired.",
       "n": {
-        "voidsworn": "the Cinder-Bringer",
-        "hegemony": "the Salvo Marshal",
-        "corsair": "the Fuse",
+        "sunward": "the Cinder-Bringer",
+        "meridian": "the Salvo Marshal",
+        "hullbreakers": "the Fuse",
         "chorus": "the Spore-Hurler",
-        "ithar": "the Falling Star",
-        "deathless": "the Blackout"
+        "glasswrights": "the Falling Star",
+        "eclipse": "the Blackout"
       }
     },
     {
@@ -76,12 +76,12 @@
       "need": 0.35,
       "rule": "Squadron strikes make up 35% or more of fleet attacks.",
       "n": {
-        "voidsworn": "the Wing-Leader",
-        "hegemony": "the Strike Marshal",
-        "corsair": "the Pack-Boss",
+        "sunward": "the Wing-Leader",
+        "meridian": "the Strike Marshal",
+        "hullbreakers": "the Pack-Boss",
         "chorus": "the Bio-Mind",
-        "ithar": "the Starling-Keeper",
-        "deathless": "the Drone-Master"
+        "glasswrights": "the Starling-Keeper",
+        "eclipse": "the Drone-Master"
       }
     },
     {
@@ -90,12 +90,12 @@
       "need": 0.55,
       "rule": "Port and starboard flank weapons make up 55% or more of shots fired.",
       "n": {
-        "voidsworn": "the Flank-Breaker",
-        "hegemony": "the Flank Commander",
-        "corsair": "the Side-Ripper",
+        "sunward": "the Flank-Breaker",
+        "meridian": "the Flank Commander",
+        "hullbreakers": "the Side-Ripper",
         "chorus": "the Flanking Bloom",
-        "ithar": "the Turning Vane",
-        "deathless": "the Wall of Arcs"
+        "glasswrights": "the Turning Vane",
+        "eclipse": "the Wall of Arcs"
       }
     },
     {
@@ -104,12 +104,12 @@
       "need": 0.55,
       "rule": "Batteries make up 55% or more of shots fired.",
       "n": {
-        "voidsworn": "the Gunline",
-        "hegemony": "the Battery Master",
-        "corsair": "the Scrap-Storm",
+        "sunward": "the Gunline",
+        "meridian": "the Battery Master",
+        "hullbreakers": "the Scrap-Storm",
         "chorus": "the Acid Cloud",
-        "ithar": "the Bright Rain",
-        "deathless": "the Steady Fire"
+        "glasswrights": "the Bright Rain",
+        "eclipse": "the Steady Fire"
       }
     },
     {
@@ -118,12 +118,12 @@
       "need": 8,
       "rule": "8 or more targeted section shots in the run.",
       "n": {
-        "voidsworn": "the Surgeon",
-        "hegemony": "the Exact",
-        "corsair": "the Gut-Shot",
+        "sunward": "the Surgeon",
+        "meridian": "the Exact",
+        "hullbreakers": "the Gut-Shot",
         "chorus": "the Seeker",
-        "ithar": "the Needle",
-        "deathless": "the Calibrated"
+        "glasswrights": "the Needle",
+        "eclipse": "the Calibrated"
       }
     },
     {
@@ -132,12 +132,12 @@
       "need": 6,
       "rule": "6 or more Brace orders in the run.",
       "n": {
-        "voidsworn": "the Anvil",
-        "hegemony": "the Bulwark",
-        "corsair": "the Thick-Plate",
+        "sunward": "the Anvil",
+        "meridian": "the Bulwark",
+        "hullbreakers": "the Thick-Plate",
         "chorus": "the Hard Chitin",
-        "ithar": "the Ward",
-        "deathless": "the Unmoving"
+        "glasswrights": "the Ward",
+        "eclipse": "the Unmoving"
       }
     },
     {
@@ -146,12 +146,12 @@
       "need": 6,
       "rule": "6 or more battles won without losing a ship.",
       "n": {
-        "voidsworn": "the Unscarred",
-        "hegemony": "the Zero-Loss",
-        "corsair": "the Untouched",
+        "sunward": "the Unscarred",
+        "meridian": "the Zero-Loss",
+        "hullbreakers": "the Untouched",
         "chorus": "the Unbroken Bio-fleet",
-        "ithar": "the Flawless",
-        "deathless": "the Intact"
+        "glasswrights": "the Flawless",
+        "eclipse": "the Intact"
       }
     },
     {
@@ -160,12 +160,12 @@
       "need": 4.5,
       "rule": "4.5 or more enemy ships destroyed per battle.",
       "n": {
-        "voidsworn": "the Ember",
-        "hegemony": "the Clearer",
-        "corsair": "the Wrecker",
+        "sunward": "the Ember",
+        "meridian": "the Clearer",
+        "hullbreakers": "the Wrecker",
         "chorus": "the Gorge-Mind",
-        "ithar": "the Shear",
-        "deathless": "the Long Night"
+        "glasswrights": "the Shear",
+        "eclipse": "the Long Night"
       }
     },
     {
@@ -174,12 +174,12 @@
       "need": 2.5,
       "rule": "2.5 or more ship abilities used per battle.",
       "n": {
-        "voidsworn": "the Shrewd",
-        "hegemony": "the Tactician",
-        "corsair": "the Trickster",
+        "sunward": "the Shrewd",
+        "meridian": "the Tactician",
+        "hullbreakers": "the Trickster",
         "chorus": "the Shifting Bio-fleet",
-        "ithar": "the Mirage",
-        "deathless": "the Architect"
+        "glasswrights": "the Mirage",
+        "eclipse": "the Architect"
       }
     }
   ]

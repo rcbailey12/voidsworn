@@ -58,13 +58,13 @@ func _run() -> void:
 	check(baker._jobs.is_empty(), "joined job is released")
 	check(image == await baker.bake("test", CODE, params, size, 2), "memory image is shared")
 	check(Baker.texture(image) == Baker.texture(image), "GPU texture is shared")
-	var run := {"map": {"fac": "hegemony", "biome": {"rock": "stone", "planet": 0}}}
+	var run := {"map": {"fac": "meridian", "biome": {"rock": "stone", "planet": 0}}}
 	var sector := World.sector_setting(run)
 	for seed in [1, 9001]:
 		var world := World.new()
 		root.add_child(world)
 		world.build({"terrain": {}, "units": [], "map": {"deadstar": {"q": 0, "r": 0}} if seed == 9001 else {}},
-			{"hex_world": func(q, r): return Vector3(q * 10, 0, r * 10), "fac": "corsair", "seed": seed, "sector_setting": sector})
+			{"hex_world": func(q, r): return Vector3(q * 10, 0, r * 10), "fac": "hullbreakers", "seed": seed, "sector_setting": sector})
 		# Issue 1272: a dead star retains the sector palette but restores the base planet.
 		var expected_planet = World.SKY.PLANETS[sector.get("planet_base_i", sector.planet_i)] if seed == 9001 else sector.planet
 		check(world.setting.planet == expected_planet, "sector planet variant and dead-star base planet")

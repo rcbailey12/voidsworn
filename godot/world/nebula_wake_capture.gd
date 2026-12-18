@@ -91,7 +91,7 @@ func _battle(tier: String, wake: bool) -> bool:
 	b.args["shots"] = true
 	b.tips_off = true
 	Engine.max_fps = 0
-	var sc := {"seed": 4103, "sector": 1, "admiral": "vex", "fleet": ["ascendant", "harrow", "warden", "warden"], "fac": "ithar",
+	var sc := {"seed": 4103, "sector": 1, "admiral": "vex", "fleet": ["ascendant", "harrow", "warden", "warden"], "fac": "glasswrights",
 		"obj": "rout", "shape": "open", "map": "storm", "dep": "line", "kind": "battle"}
 	var api = API.new()
 	if api.load_rules() != "":

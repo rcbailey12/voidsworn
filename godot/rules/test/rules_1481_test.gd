@@ -11,7 +11,7 @@ var B: Dictionary
 var P: Array
 var E: Array
 
-func fresh(fleet: Array, fac: String, enemies: Array, pfac: String = "voidsworn") -> void:
+func fresh(fleet: Array, fac: String, enemies: Array, pfac: String = "sunward") -> void:
 	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": pfac, "fleet": fleet, "fac": fac, "enemies": enemies,
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	B = R.B; B["terrain"] = {}; B["log"] = []
@@ -67,30 +67,30 @@ func _init() -> void:
 	quit(1 if bad > 0 else 0)
 
 func c_storm() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	B["terrain"][R.hkey(u["q"], u["r"])] = "storm"; R._tc = {}
 	u["st"]["shieldOff"] = 1   # no regen this tick
 	u["shp"] = 6; R.syncShields(u); R.events.clear()
 	R.startSideTurn("player")
 	return [float(u["shp"]) == 0.0 and evs("shield_down", u["id"]).size() == 1, "shp " + str(u["shp"]) + ", breaks " + str(evs("shield_down", u["id"]).size())]
 func c_storm_clamp() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	B["terrain"][R.hkey(u["q"], u["r"])] = "storm"; R._tc = {}
 	u["st"]["shieldOff"] = 1   # no regen this tick, so the storm alone sets the pool
 	u["shp"] = 10.5; R.syncShields(u); R.events.clear()
 	R.startSideTurn("player")
 	return [float(u["shp"]) == 0.0 and evs("shield_down", u["id"]).size() == 1, "shp " + str(u["shp"]) + ", breaks " + str(evs("shield_down", u["id"]).size())]
 func c_flare() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]
 	B["event"] = {"k": "flare", "r": B["round"], "done": true}; R.events.clear()
 	R.startSideTurn("player")
 	return [float(u["shp"]) == 0.0 and evs("shield_down", u["id"]).size() == 1, "shp " + str(u["shp"]) + ", breaks " + str(evs("shield_down", u["id"]).size())]
 func c_mid() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var u = P[0]; R.events.clear()
+	fresh(["penitent"], "meridian", ["h_picket"]); var u = P[0]; R.events.clear()
 	R.damageSection(u, "mid", 99999, E[0])
 	return [float(u["shp"]) == 0.0 and evs("shield_down", u["id"]).size() == 1, "shp " + str(u["shp"]) + ", breaks " + str(evs("shield_down", u["id"]).size())]
 func c_mid_volley() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var a = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var a = P[0]; var t = E[0]
 	a["q"] = 5; a["r"] = 5; a["facing"] = 0; t["q"] = 7; t["r"] = 5; t["facing"] = 0   # a hits t from behind... any side works
 	t["sec"]["mid"]["hp"] = 1; t["shp"] = 2; R.syncShields(t); t["hp"] = 99999; t["maxHp"] = 99999; t["ev"] = 0
 	var w = R.mkWeapon("battery", "F", {}); w["fired"] = false; w["cdLeft"] = 0; w["off"] = 0; w["shots"] = 6
@@ -102,19 +102,19 @@ func c_mid_volley() -> Array:
 	var n := evs("shield_down", t["id"]).size()
 	return [n == 1 and float(t["shp"]) == 0.0, "breaks " + str(n) + ", shp " + str(t["shp"]) + ", mid hp " + str(t["sec"]["mid"]["hp"])]
 func c_ionpulse() -> Array:
-	fresh(["penitent"], "hegemony", ["h_interdictor"]); var u = E[0]; var t = P[0]
+	fresh(["penitent"], "meridian", ["h_interdictor"]); var u = E[0]; var t = P[0]
 	u["q"] = 10; u["r"] = 6; t["shp"] = 1; R.syncShields(t); u["abCd"] = 0; R.events.clear()
 	var ok: bool = R.useAbility(u, null)
 	return [ok and float(t["shp"]) == 0.0 and evs("shield_down", t["id"]).size() == 1, "used " + str(ok) + ", shp " + str(t["shp"]) + ", breaks " + str(evs("shield_down", t["id"]).size())]
 func c_nova() -> Array:
-	fresh(["ascendant"], "hegemony", ["h_picket"]); var u = P[0]; var t = E[0]
+	fresh(["ascendant"], "meridian", ["h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 10; t["r"] = 5; t["shp"] = 2; R.syncShields(t); t["hp"] = 99999; t["maxHp"] = 99999
 	u["abCd"] = 0; R.events.clear()
 	var ok: bool = R.useAbility(u, {"hex": {"q": 10, "r": 5}})
 	return [ok and float(t["shp"]) == 0.0 and evs("shield_down", t["id"]).size() == 1, "used " + str(ok) + ", shp " + str(t["shp"]) + ", breaks " + str(evs("shield_down", t["id"]).size())]
 
 func _ram_setup(shp: float, routed: bool) -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var u = P[0]; var t = E[0]
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; u["mp"] = 4; u["turnsLeft"] = 2; t["q"] = 8; t["r"] = 5; t["facing"] = 3
 	t["hp"] = 99999; t["maxHp"] = 99999
 	t["shp"] = shp; t["route"] = [0, 0, 0, 0]
@@ -135,7 +135,7 @@ func c_ram_break() -> Array:
 	var zero: bool = sh is Array and (sh as Array).size() == 4 and (sh as Array).all(func(x): return float(x) == 0.0)
 	return [float(t["shp"]) == 0.0 and evs("shield_down", t["id"]).size() == 1 and zero, "shp " + str(t["shp"]) + ", breaks " + str(evs("shield_down", t["id"]).size()) + ", ram readout " + str(sh)]
 func c_riposte() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket"]); var a = E[0]; var t = P[0]
+	fresh(["penitent"], "meridian", ["h_picket"]); var a = E[0]; var t = P[0]
 	a["q"] = 7; a["r"] = 5; a["facing"] = 3; t["q"] = 5; t["r"] = 5; t["braced"] = true; fx_set(t, "riposte", 18)
 	var w = R.mkWeapon("battery", "F", {}); w["fired"] = false; w["cdLeft"] = 0; w["off"] = 0
 	var res = {"shield": 0, "hull": 0, "crits": 0, "hits": 0, "misses": 0, "sys": null}
@@ -157,7 +157,7 @@ func c_ram_splash() -> Array:
 		if e.get("t") == "hit" and str(e.get("target")) == str(x["id"]): hits.append(e)
 	return [hits.size() == 1 and int(hits[0]["hull"]) > 0, "hits on the neighbour " + str(hits)]
 func c_chain() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var by = P[0]; var t = E[0]; var x = E[1]
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var by = P[0]; var t = E[0]; var x = E[1]
 	t["q"] = 10; t["r"] = 5; x["q"] = 11; x["r"] = 5; x["hp"] = 99999; x["maxHp"] = 99999; fx_set(by, "chainBoom", 20); R.events.clear()
 	t["hp"] = 0; R.killUnit(t, by)
 	var hits := []
@@ -165,7 +165,7 @@ func c_chain() -> Array:
 		if e.get("t") == "hit" and str(e.get("target")) == str(x["id"]): hits.append(e)
 	return [hits.size() == 1 and int(hits[0]["hull"]) == 20, "hits on the neighbour " + str(hits)]
 func c_blink_bad() -> Array:
-	fresh(["i_blade"], "hegemony", ["h_picket"], "ithar"); var u = P[0]; u["abCd"] = 0
+	fresh(["i_blade"], "meridian", ["h_picket"], "glasswrights"); var u = P[0]; u["abCd"] = 0
 	B["usage"] = {"ab": {}}; R.UNDO = {"spent": false, "stack": [1]}; R.events.clear()
 	var q0 = u["q"]; var r0 = u["r"]
 	var ok: bool = R.useAbility(u, {"hex": {"q": int(q0) + 9, "r": int(r0)}})
@@ -175,19 +175,19 @@ func c_blink_bad() -> Array:
 	R.UNDO = null
 	return [not ok and counted == 0 and ability_ev == 0 and not spent and u["q"] == q0, "used " + str(ok) + ", counted " + str(counted) + ", ability events " + str(ability_ev) + ", undo spent " + str(spent)]
 func c_blink_good() -> Array:
-	fresh(["i_blade"], "hegemony", ["h_picket"], "ithar"); var u = P[0]; u["abCd"] = 0; B["usage"] = {"ab": {}}
+	fresh(["i_blade"], "meridian", ["h_picket"], "glasswrights"); var u = P[0]; u["abCd"] = 0; B["usage"] = {"ab": {}}
 	var h = R.blinkHexes(u)[0]
 	var ok: bool = R.useAbility(u, {"hex": {"q": h.q, "r": h.r}})
 	return [ok and u["q"] == h.q and u["r"] == h.r and R.z0(B["usage"]["ab"].get("blink")) == 1 and evs("blink", u["id"]).size() == 1, "used " + str(ok) + " at " + str(u["q"]) + "," + str(u["r"])]
 func c_nova_bad() -> Array:
-	fresh(["ascendant"], "hegemony", ["h_picket"]); var u = P[0]; u["abCd"] = 0; B["usage"] = {"ab": {}}; R.events.clear()
+	fresh(["ascendant"], "meridian", ["h_picket"]); var u = P[0]; u["abCd"] = 0; B["usage"] = {"ab": {}}; R.events.clear()
 	var ok: bool = R.useAbility(u, null)
 	var counted = R.z0(B["usage"]["ab"].get("nova"))
 	return [not ok and counted == 0 and evs("ability", u["id"]).size() == 0 and float(u["abCd"]) == 0.0, "used " + str(ok) + ", counted " + str(counted)]
 # review of PR 1595 (OpenAI, finding 1): the direct spend leaves shield, the hull share destroys the mid section, and the
 # section loss empties the pool. One break, not a second one from shieldDrained with the old pool.
 func c_nova_section() -> Array:
-	fresh(["ascendant"], "hegemony", ["h_picket"]); var u = P[0]; var t = E[0]
+	fresh(["ascendant"], "meridian", ["h_picket"]); var u = P[0]; var t = E[0]
 	u["q"] = 5; u["r"] = 5; u["facing"] = 0; t["q"] = 10; t["r"] = 5; t["hp"] = 99999; t["maxHp"] = 99999
 	t["shp"] = float(t["shMax"]); R.syncShields(t); t["sec"]["mid"]["hp"] = 1; t["_calledSec"] = "mid"
 	u["abCd"] = 0; R.events.clear()
@@ -196,7 +196,7 @@ func c_nova_section() -> Array:
 	return [ok and bool(t["sec"]["mid"].get("broken")) and float(t["shp"]) == 0.0 and n == 1, "used " + str(ok) + ", mid broken " + str(t["sec"]["mid"].get("broken")) + ", shp " + str(t["shp"]) + ", breaks " + str(n)]
 # finding 3: only a hex novaTargets offers (forward arc, range 3 to 9); a refused aim counts nothing and keeps the cooldown
 func c_nova_aims() -> Array:
-	fresh(["ascendant"], "hegemony", ["h_picket"]); var u = P[0]
+	fresh(["ascendant"], "meridian", ["h_picket"]); var u = P[0]
 	u["q"] = 8; u["r"] = 6; u["facing"] = 0; B["usage"] = {"ab": {}}
 	var bad := [{"hex": {"q": 3, "r": 6}}, {"hex": {"q": 9, "r": 6}}, {"hex": {"q": 10.5, "r": 6}}, {"hex": {"q": "11", "r": 6}}, {"hex": {"q": 11}}, {"q": 11, "r": 6}]
 	var legal = R.novaTargets(u)

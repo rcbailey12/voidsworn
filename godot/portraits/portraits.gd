@@ -9,6 +9,7 @@ extends RefCounted
 # Admiral ids are data.js ADMIRALS keys (vex, kassar, grax, matriarch, aelith, nekhet, ...).
 # index.json lists the picked painting per admiral and the kept alternates (alts/) Ryan can swap in by editing "pick".
 
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: portrait ids, crests, frames and index.json keep the old faction ids (stems)
 const INDEX := "res://portraits/index.json"
 static var _idx := {}
 static var _cache := {}
@@ -30,11 +31,12 @@ static func has_painting(id: String) -> bool:
 # One picked face per subject. Alternate pictures of the same face are not new captains.
 static func captain_pool(fac: String) -> Array:
 	var pool := []
+	var stem := FactionIds.stem(fac)   # R590: index.json names factions by their stems
 	for id in _index().get("painted", {}):
-		if _index()["painted"][id].get("faction") == fac and has_painting(id): pool.append(id)
+		if _index()["painted"][id].get("faction") == stem and has_painting(id): pool.append(id)
 	for id in _index().get("nemesis", {}):
 		var entry: Dictionary = _index()["nemesis"][id]
-		if id.begins_with("nem_" + fac + "_") and _exists("res://portraits/" + str(entry["pick"])):
+		if id.begins_with("nem_" + stem + "_") and _exists("res://portraits/" + str(entry["pick"])):
 			pool.append(id)
 	pool.sort()
 	return pool
@@ -111,9 +113,10 @@ static func crest(id: String) -> Texture2D:
 	return _tex("res://portraits/crests/" + id + ".svg")
 
 
-# Faction crest (lore bible round 8, section x.8): id is the faction id (voidsworn, hegemony, corsair, chorus, ithar, deathless).
+# Faction crest (lore bible round 8, section x.8): id is a faction id, either form; the file is named by its stem
+# (faction_voidsworn, faction_hegemony, faction_corsair, faction_chorus, faction_ithar, faction_deathless).
 static func faction_crest(id: String) -> Texture2D:
-	return _tex("res://portraits/crests/faction_" + id + ".svg")
+	return _tex("res://portraits/crests/faction_" + FactionIds.stem(id) + ".svg")
 
 
 static func _exists(p: String) -> bool:
@@ -139,11 +142,13 @@ static func _tex(p: String) -> Texture2D:
 
 
 # ---------- Hunter (R42) ----------
-# Portraits.hunter("corsair", 3, ["burn", "eye"]) -> the Hunter nem_corsair_3 with those scars and the red-black frame.
+# Portraits.hunter("hullbreakers", 3, ["burn", "eye"]) -> the Hunter nem_corsair_3 with those scars and the red-black frame
+# (R590: portrait ids and frames keep the faction's stem, so fac may be either form).
 # Scar kinds (scars.json says which faction can take which): burn (all), cyber, eye (human factions), carapace (Chorus),
 # porcelain (Ithar), machine (Deathless). The first scar uses a painted (baked) version when one exists; the rest are
 # overlays placed at the portrait's face anchor. Stream B stores the Hunter as nem_<faction>_<1..6> plus its scar list.
 static func hunter(fac: String, n: int, scars: Array = []) -> Texture2D:
+	fac = FactionIds.stem(fac)
 	var id := "nem_%s_%d" % [fac, n]
 	var key := id + ":" + ",".join(PackedStringArray(scars))
 	if _cache.has(key):
@@ -201,6 +206,7 @@ static func hunter(fac: String, n: int, scars: Array = []) -> Texture2D:
 
 static func hunter_ids(fac: String) -> Array:
 	var out: Array = []
+	fac = FactionIds.stem(fac)
 	for id in _index().get("nemesis", {}):
 		if String(id).begins_with("nem_%s_" % fac):
 			out.append(id)
@@ -218,13 +224,13 @@ static func _scars() -> Dictionary:
 
 
 # ---------- Restoration frames (R78 Q17, issue 43) ----------
-# Eclipse admirals (faction id deathless) level by restoration, so their portrait frame changes with
+# Eclipse admirals (faction id eclipse) level by restoration, so their portrait frame changes with
 # mastery level: dark plates stack in the four corners, white-gold ring pieces light one per level
 # around the frame, and the visor slit at the bottom widens and brightens. Capstone mastery (the
 # lineage cap, up to 3 more levels) draws a thin outer hairline in brighter gold. Other factions
 # ignore the level arguments and get the plain face. Marks are drawn once per (level, capstone,
 # size) and cached; the base portrait is never edited.
-const RESTORE_FAC := "deathless"
+const RESTORE_FAC := "eclipse"
 const RESTORE_MAX_LEVEL := 8
 
 static var _rfac := {}
@@ -236,7 +242,7 @@ static func _restore_faction(id: String) -> String:
 		if d is Dictionary:
 			for k in d:
 				if d[k] is Dictionary:
-					_rfac[k] = str(d[k].get("faction", ""))
+					_rfac[k] = FactionIds.canon(d[k].get("faction", ""))   # crests/index.json keeps stems; RESTORE_FAC is a game id
 	return str(_rfac.get(id, ""))
 
 

@@ -37,7 +37,7 @@ func _damage_emitters(world: Node3D, fx) -> void:
 	box.size = Vector3(24, 5, 8)
 	part.mesh = box
 	body.add_child(part)
-	fx.add_ship("damage", body, {"faction": "voidsworn", "cls": "Cruiser", "size": 0.8, "meshes": [part], "shielded": false})
+	fx.add_ship("damage", body, {"faction": "sunward", "cls": "Cruiser", "size": 0.8, "meshes": [part], "shielded": false})
 	var ship = fx.ship("damage")
 	# Seed the same anchor cache used when the hull lookup cannot find a point in a section.
 	ship._anchors["a0"] = {}
@@ -122,7 +122,7 @@ func _add_flak_escort(world: Node3D, fx, id: String, at: Vector3) -> void:
 	var core := Marker3D.new()
 	core.name = "hp_core"
 	body.add_child(core)
-	fx.add_ship(id, body, {"faction": "voidsworn", "cls": "Frigate", "meshes": [part], "shielded": false})
+	fx.add_ship(id, body, {"faction": "sunward", "cls": "Frigate", "meshes": [part], "shielded": false})
 
 
 func _indexed_intercepts() -> void:

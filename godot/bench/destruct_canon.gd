@@ -19,9 +19,9 @@ const DEATH := preload("res://fx/fx_death.gd")
 const SV := preload("res://render/ship_view.gd")
 const FX := preload("res://fx/fx.gd")
 
-const REAL := {"I15_11": ["ithar", "Cruiser"], "V16_37": ["voidsworn", "Cruiser"], "B21_11": ["chorus", "Cruiser"],
-	"H10_23": ["hegemony", "Battleship"], "C15s_23": ["corsair", "Cruiser"], "D21_23": ["deathless", "Cruiser"],
-	"I8_37": ["ithar", "Ark"], "B22_11": ["chorus", "Carrier"]}
+const REAL := {"I15_11": ["glasswrights", "Cruiser"], "V16_37": ["sunward", "Cruiser"], "B21_11": ["chorus", "Cruiser"],
+	"H10_23": ["meridian", "Battleship"], "C15s_23": ["hullbreakers", "Cruiser"], "D21_23": ["eclipse", "Cruiser"],
+	"I8_37": ["glasswrights", "Ark"], "B22_11": ["chorus", "Carrier"]}
 const LOOKS := [["torp", 3], ["macro", 3], ["lance", 3], ["plasma", 2], ["flak", 2]]
 
 
@@ -69,7 +69,7 @@ static func dense_mesh(segs: int, plates := false) -> ArrayMesh:
 # fx_in: add the ship to this running fx (id at pos) instead of a fresh manual one.
 # mesh_in: share this mesh (two ships of one hull); yaw turns the ship about its up axis; local: the mesh's own place in
 # the ship.
-static func synthetic_ship(world: Node3D, segs: int, plates: bool, authored: bool, faction := "ithar", fx_in = null, id := "P",
+static func synthetic_ship(world: Node3D, segs: int, plates: bool, authored: bool, faction := "glasswrights", fx_in = null, id := "P",
 		pos := Vector3.ZERO, mesh_in: Mesh = null, yaw := 0.0, local := Transform3D()) -> Array:
 	var body := Node3D.new()
 	world.add_child(body)
@@ -179,7 +179,7 @@ static func matches_damage(s, inputs: Dictionary) -> bool:
 	if not s.cut_matches_damage(inputs) or not s._dmg_job.has("out"):
 		return false
 	var wounds: Array = s._dmg_job.get("ents", []).filter(func(e): return e.has_cut())
-	if s.faction == "voidsworn" and inputs.get("open_wounds", []) != wounds:
+	if s.faction == "sunward" and inputs.get("open_wounds", []) != wounds:
 		return false
 	if inputs.has("labels") and inputs["labels"].get("wounds", []) != wounds:
 		return false

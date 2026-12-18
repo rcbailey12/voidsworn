@@ -41,7 +41,7 @@ func _init() -> void:
 	_run4_check(picks, crests)
 	var sc = JSON.parse_string(FileAccess.get_file_as_string("res://portraits/nemesis/scars/scars.json"))
 	var hunter := 0
-	for fac in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
+	for fac in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
 		for id in Portraits.hunter_ids(fac):
 			var n := int(String(id).get_slice("_", 2))
 			hunter += 1

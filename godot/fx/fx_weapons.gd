@@ -23,6 +23,7 @@ extends RefCounted
 #   sq:      guns, bombs, sporeb: craft on a strafing run
 
 const POOLS := preload("res://fx/fx_pool.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: munition body files keep the old stems
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const PILOT := preload("res://fx/layers/pilot.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2419: the layer-split experiment switch (off by default)
@@ -183,13 +184,13 @@ static func look_of(kind: String, wid: String, faction: String) -> String:
 	if fallback:
 		lk = DEFAULT_LOOK.get(kind, "macro")
 	if lk == "las":
-		lk = {"ithar": "needle", "corsair": "junk"}.get(faction, lk)
-	if lk == "auto" and faction == "voidsworn":
+		lk = {"glasswrights": "needle", "hullbreakers": "junk"}.get(faction, lk)
+	if lk == "auto" and faction == "sunward":
 		lk = "las"
-	if kind == "torp" and wid == "torp" and faction == "corsair":
+	if kind == "torp" and wid == "torp" and faction == "hullbreakers":
 		lk = "rockets"
 	if lk == "flak":
-		lk = {"hegemony": "pflak", "chorus": "spores", "ithar": "mflak", "deathless": "gflak"}.get(faction, "flak")
+		lk = {"meridian": "pflak", "chorus": "spores", "glasswrights": "mflak", "eclipse": "gflak"}.get(faction, "flak")
 	if fallback and (not wid.is_empty() or not DEFAULT_LOOK.has(kind)):
 		var key := [kind, wid]
 		if not _warned_looks.has(key):
@@ -272,7 +273,7 @@ static func volley(fx, aid: String, kind: String, tid: String, opts: Dictionary)
 		var shots: Array = opts.get("shots", [])
 		var skipped := shots.size()
 		if skipped == 0:
-			var faction: String = A.faction if A != null else String(opts.get("faction", "voidsworn"))
+			var faction: String = A.faction if A != null else String(opts.get("faction", "sunward"))
 			skipped = default_shots(look_of(kind, String(opts.get("weapon_id", "")), faction))
 		return {"impacts": [], "fires": [], "done": 0.0, "skipped": skipped}
 	var from_c: Vector3 = A.to_world(A.hull.c)
@@ -327,7 +328,7 @@ static func noted_force(fx) -> float:
 static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opts: Dictionary) -> Dictionary:
 	var wid = String(opts.get("weapon_id", ""))
 	var hero_torp: bool = wid in ["htorp", "startorp"]   # ordinary Hullbreaker torps share the rockets look
-	var faction: String = A.faction if A != null else String(opts.get("faction", "voidsworn"))
+	var faction: String = A.faction if A != null else String(opts.get("faction", "sunward"))
 	var fac: Dictionary = fx.faction_info(faction)
 	var lk = look_of(kind, wid, faction)
 	# Needle turrets use the lance impact look, but are routine light guns.
@@ -628,7 +629,7 @@ static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Diction
 
 # One shot: fire, travel, impact. Returns [first impact, end, fire, body arrival] on the effect clock.
 static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Vector3, mn: Vector3, tg: Dictionary, T0: float,
-		col: Color, fac: Dictionary, A, Tg, hd: Dictionary, ka: float, kt: float, faction := "voidsworn",
+		col: Color, fac: Dictionary, A, Tg, hd: Dictionary, ka: float, kt: float, faction := "sunward",
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, hero_torp := false, last_guided_hit := -INF,
 		mouth_forward := Vector3.ZERO, launch_seat := Vector3.INF, iris_width := 0.0, muzzle_r := 0.0) -> Array:
 	if rhythm == null:
@@ -682,7 +683,7 @@ static func _shot(fx, lk: String, kind: String, w: int, i: int, n: int, from: Ve
 				# Four short tracers in a tight line give the autocannon its chatter.
 				_muzzle(fx, from, dir, tb, col, bk, 14.0 * size * float(pulse["size"]), MUZZLE_BALLISTIC, A, false, w, mn)
 				fx.flight_streak(shot[0], tb, shot[2], col, 9.0 * power * float(pulse["power"]), 4.0 * bk, 0.24 * bk, BOLT_SHELL, shot[3], 0.0, 0.0, 3.6 * size * float(pulse["size"]), 18.0 * size * float(pulse["size"]), ti if contact else 0.0)
-				if faction == "corsair":
+				if faction == "hullbreakers":
 					_burst(fx, from + dir * 0.22 * ka, dir, tb + 0.02, 1.5 * ka, "cool", 0.35, col, 0.5, 0.0, dir * 1.4, 0.4)
 			fx.light(from + (mn + dir * 0.4).normalized() * 1.1 * ka, tf, 0.28, 5.8, col, 1, 20.0)
 		"junk":
@@ -1506,7 +1507,7 @@ static func _muzzle_blast(fx, p: Vector3, dir: Vector3, t: float, col: Color, k:
 	if _old_look(fx):
 		_vent(fx, p + dir * k, dir, t + 0.025, 3.6 * k, 0.35, col, 0.8, dir * 4.0 * k, 0.55, 1.0, w, src)
 	else:
-		var dry_muzzle := _spark_faction(src) in ["ithar", "deathless", "chorus"]
+		var dry_muzzle := _spark_faction(src) in ["glasswrights", "eclipse", "chorus"]
 		var director = fx.get("director")
 		if dry_muzzle or fx.quality == "low":
 			fx.record_spawn(src, p, true)
@@ -1606,7 +1607,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 	var trail_layer = LAYERS.mod("trail") if not old else null
 	# Issue 1988: non-combustion faction torpedoes keep their faction kit trail ribbon and spaced faction wake
 	# instead of the combustion wpn_trail_exhaust_plume baked wake.
-	var wake: String = trail_layer.kind_for(lk) if trail_layer != null and not (lk == "torp" and faction in ["chorus", "deathless", "hegemony"]) else ""
+	var wake: String = trail_layer.kind_for(lk) if trail_layer != null and not (lk == "torp" and faction in ["chorus", "eclipse", "meridian"]) else ""
 	for j in n:
 		var shot: Dictionary = burst[j]
 		var t0 = tf + float(shot["phase"]) * 0.07
@@ -1660,7 +1661,7 @@ static func _launch(fx, lk: String, from: Vector3, mn: Vector3, to: Vector3, tf:
 		# Issue 1988 (R372): Eclipse torpedoes stay strictly violet with zero orange style-3 sparkle while preserving
 		# _kit_trail_start's direct trail_style contract for trail_kit_isolation_check.
 		var trail_fac := fac
-		if faction == "deathless" and lk == "torp":
+		if faction == "eclipse" and lk == "torp":
 			trail_fac = fac.duplicate()
 			trail_fac["trail"] = 0
 		var p = {"lk": lk, "t0": t0, "t1": stop, "a": e0, "b": mid, "c": end, "col": col, "eng": eng * float(shot["power"]), "k": body_scale, "k_raw": rk,
@@ -1811,11 +1812,11 @@ static func _torp_hatch_fx(fx, p: Vector3, n: Vector3, d: Vector3, tl: float, k:
 		fx.spr(p + n * 0.3 * k, tl, 0.45, Color(0.62, 0.84, 0.18), 0.70, 0.75 * k, 1.9 * k, 20, d * 2.0 * k, 0.45)
 		_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.70, 0.86, 0.20), 1.4, 6.0)
 		return Color(0.66, 0.88, 0.18)
-	if faction == "deathless":
+	if faction == "eclipse":
 		_vent(fx, p + n * 0.3 * k, n, tl, 1.8 * k, 0.42, Color(0.32, 0.16, 0.56), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src, false, false)
 		_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.72, 0.50, 1.0), 1.4, 6.0)
 		return Color(0.68, 0.44, 1.0)
-	if faction == "hegemony":
+	if faction == "meridian":
 		_vent(fx, p + n * 0.3 * k, n, tl, 1.9 * k, 0.45, Color(0.55, 0.78, 1.0), 0.5, d * 2.0 * k, 0.45, 1.0, 1, src, false, false)
 		_burst(fx, p, n, tl, 0.6 * k, "flash", 0.08, Color(0.78, 0.92, 1.0), 1.4, 6.0)
 		return Color(0.68, 0.88, 1.0)
@@ -1828,10 +1829,10 @@ static func _torp_ignite_fx(fx, nozzle: Vector3, d: Vector3, t0: float, k: float
 	if faction == "chorus":
 		fx.spr(nozzle - d * 0.4 * k, t0 + 0.02, 0.42, Color(0.66, 0.92, 0.16), 0.72, 0.7 * k, 1.8 * k, 20, -d * 3.0 * k, 0.45)
 		return true
-	if faction == "deathless":
+	if faction == "eclipse":
 		_burst(fx, nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.3 * k, "cool", 0.38, Color(0.38, 0.18, 0.68), 0.55, 0.0, -d * 3.0 * k, 0.35)
 		return true
-	if faction == "hegemony":
+	if faction == "meridian":
 		_burst(fx, nozzle - d * 0.4 * k, -d, t0 + 0.02, 1.3 * k, "cool", 0.38, Color(0.48, 0.76, 1.0), 0.55, 0.0, -d * 3.0 * k, 0.35)
 		return true
 	return false
@@ -1957,12 +1958,22 @@ static func _casing(fx, rocket: bool) -> ArrayMesh:
 const MUNITIONS_DIR := "res://fx/munition_bodies/"
 
 
+# R590: a munition body file is named by the faction's old stem ("voidsworn_torp.glb"); a game id or a stem both find it.
+static func munition_path(faction: String, lk: String) -> String:
+	return MUNITIONS_DIR + "%s_%s.glb" % [FactionIds.stem(faction), lk]
+
+
+# The loaded body's slot in fx.dstate, named like its file so a game id and a stem share one load.
+static func munition_key(faction: String, lk: String) -> String:
+	return "munition_%s_%s" % [FactionIds.stem(faction), lk]
+
+
 static func _kit_body(fx, lk: String, faction: String) -> Node3D:
 	if faction.is_empty() or lk == "star" or _old_casing:   # the code casing, for before shots
 		return null
-	var key := "munition_%s_%s" % [faction, lk]
+	var key := munition_key(faction, lk)
 	if not fx.dstate.has(key):
-		fx.dstate[key] = _load_munition(MUNITIONS_DIR + "%s_%s.glb" % [faction, lk], faction)
+		fx.dstate[key] = _load_munition(munition_path(faction, lk), faction)
 	return _build_munition(fx.dstate[key])
 
 
@@ -2082,9 +2093,9 @@ static func _projectile_body(fx, lk: String, k: float, eng: Color, faction := ""
 		return node
 	var tint := Vector3(eng.r, eng.g, eng.b)
 	var core_col := Vector3(0.94, 0.87, 0.72)
-	if faction == "deathless":
+	if faction == "eclipse":
 		core_col = Vector3(0.92, 0.82, 1.0)
-	elif faction == "hegemony":
+	elif faction == "meridian":
 		core_col = Vector3(0.84, 0.94, 1.0)
 	elif faction == "chorus":
 		core_col = Vector3(0.84, 0.96, 0.56)
@@ -2203,7 +2214,7 @@ static func _make_projectile_body(fx, lk: String, faction: String, key: String) 
 		corona.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		corona.extra_cull_margin = 5.0
 		var solar := _fresh(fx, "star_corona_mat", func() -> ShaderMaterial: return fx.mat(SH.ORDNANCE_CORONA, 1, "", "star corona"))
-		var palette := FLOOK.weapon(faction if not faction.is_empty() else "ithar")
+		var palette := FLOOK.weapon(faction if not faction.is_empty() else "glasswrights")
 		solar.set_shader_parameter("tint", Vector3(palette.r, palette.g, palette.b))
 		corona.material_override = solar
 		node.set_meta("corona_mat", solar)
@@ -2251,10 +2262,10 @@ static func warm_projectile_stock(fx, only := {}) -> void:   # only: as warm_mun
 	var looks := munition_kits()
 	for faction: String in factions:
 		var kinds: Array = looks.get(faction, []).duplicate() if not _old_casing else []
-		if faction == "ithar" and not kinds.has("star"):
+		if faction == "glasswrights" and not kinds.has("star"):
 			kinds.append("star")
 		for lk: String in kinds:
-			if lk != "star" and (fx.dstate.get("munition_%s_%s" % [faction, lk], []) as Array).is_empty():
+			if lk != "star" and (fx.dstate.get(munition_key(faction, lk), []) as Array).is_empty():
 				continue
 			_warm_projectile_stock(fx, lk, faction, 4 if lk == "rockets" else 1)
 			if fx.warmup_batch > 0:
@@ -2434,7 +2445,7 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 			at = _projectile_pose(p, e).origin
 		if lk == "rockets":
 			var tail: Vector3 = at - d * (0.72 * k * fx.unit)
-			var smoke := Color(0.30, 0.27, 0.25) if p.get("faction", "") == "corsair" else Color(0.31, 0.33, 0.36)
+			var smoke := Color(0.30, 0.27, 0.25) if p.get("faction", "") == "hullbreakers" else Color(0.31, 0.33, 0.36)
 			var smoke_vel: Vector3 = -d * (2.5 * k * fx.unit)
 			if p.has("axis"):
 				# Keep the whole smoke quad (half its 4.0 k end size) on the approach side of the contact.
@@ -2466,7 +2477,7 @@ static func _projectile_exhaust(fx, p: Dictionary, dir: Vector3) -> int:
 		else:
 			_burst(fx, puff, -d, tt+0.04, 1.7 * size, "cool", 0.22,
 				eng, 0.5, 0.0, drift, 0.12)
-		if lk == "torp" and fx.quality != "low" and not (pfac in ["chorus", "deathless", "hegemony", "ithar"]):
+		if lk == "torp" and fx.quality != "low" and not (pfac in ["chorus", "eclipse", "meridian", "glasswrights"]):
 			var t0_tp := float(p.get("t0", 0.0))
 			if tt >= t0_tp + 0.23 - 1e-4 and (not p.has("combat_wake_last") or tt - float(p["combat_wake_last"]) >= 0.25 - 1e-4):
 				p["combat_wake_last"] = tt
@@ -2499,11 +2510,11 @@ static func _combat_torp_exhaust(fx, p: Dictionary, dir: Vector3) -> void:
 	var pfac := String(p.get("faction", ""))
 	if pfac == "chorus":
 		fx.spr(tail, fx.now, 0.30, Color(0.66, 0.92, 0.16), 0.68, 0.7 * k, 1.7 * k, 20, -dir * (2.0 * k), 0.30)
-	elif pfac == "deathless":
+	elif pfac == "eclipse":
 		_burst(fx, tail, -dir, fx.now, 1.3 * k, "cool", 0.24, Color(0.45, 0.22, 0.78), 0.48, 0.0, -dir * (2.0 * k), 0.18)
-	elif pfac == "hegemony":
+	elif pfac == "meridian":
 		_burst(fx, tail, -dir, fx.now, 1.3 * k, "cool", 0.24, Color(0.50, 0.78, 1.0), 0.48, 0.0, -dir * (2.0 * k), 0.18)
-	elif pfac != "ithar":
+	elif pfac != "glasswrights":
 		COMBAT_VFX.trail_exhaust(fx, tail, -dir, fx.now, k, p["eng"], "torp", false)
 
 
@@ -2754,7 +2765,7 @@ static func _shot_down(fx, p: Dictionary) -> void:
 	var k: float = p["k"]
 	var d: Vector3 = ((p["c"] as Vector3) - (p["a"] as Vector3)).normalized()
 	var pfac := str(p.get("faction", FLOOK.FALLBACK))
-	var down_col := Color(0.70, 0.86, 0.20) if pfac == "chorus" else (Color(0.72, 0.50, 1.0) if pfac == "deathless" else PD_TRACER)
+	var down_col := Color(0.70, 0.86, 0.20) if pfac == "chorus" else (Color(0.72, 0.50, 1.0) if pfac == "eclipse" else PD_TRACER)
 	_burst(fx, pp, -d, now, 0.9 * k, "flash", 0.10, down_col, 4.2, 11.0)
 	fx.ring(pp, -d if d.length_squared() > 0.01 else Vector3.UP, now, 0.23, down_col, 0.8, 0.4 * k, 3.6 * k, 3, 0.0, 0.0, 22.0)
 	# Small sparks off the intercepted round, in the round's faction colour (Chorus is organic: spore mist, zero metal sparks).
@@ -2767,7 +2778,7 @@ static func _shot_down(fx, p: Dictionary) -> void:
 		if pfac == "chorus":
 			fx.spr(pp + off, tj + 0.02, 0.65, Color(0.55, 0.72, 0.16), 0.65, 0.55 * k, 1.5 * k, 20, Vector3.ZERO, 0.5)
 		else:
-			var smoke_col := Color(0.18, 0.10, 0.30) if pfac == "deathless" else Color(0.16, 0.15, 0.14)
+			var smoke_col := Color(0.18, 0.10, 0.30) if pfac == "eclipse" else Color(0.16, 0.15, 0.14)
 			_burst(fx, pp + off, Vector3.UP, tj + 0.02, 1.1 * k, "cool", 0.9, smoke_col, 0.5, 0.0, Vector3.ZERO, 0.6)
 	# the round goes dead. Drive out, it tumbles on along its path, slowing, trailing grey smoke
 	var node = p["mesh"]
@@ -2811,7 +2822,7 @@ static func _shot_down_step(fx, p: Dictionary, now: float, dt: float) -> bool:
 		if pfac == "chorus":
 			fx.spr(n3.global_position, now, 0.55, Color(0.55, 0.72, 0.16), 0.55 * fade, 0.45 * float(p["k"]), 1.2 * float(p["k"]), 20, Vector3(0, 0.4 * fx.unit, 0), 0.45)
 		else:
-			var tcol := Color(0.24, 0.12, 0.42) if pfac == "deathless" else (Color(0.32, 0.48, 0.68) if pfac == "hegemony" else Color(0.22, 0.21, 0.2))
+			var tcol := Color(0.24, 0.12, 0.42) if pfac == "eclipse" else (Color(0.32, 0.48, 0.68) if pfac == "meridian" else Color(0.22, 0.21, 0.2))
 			_burst(fx, n3.global_position, Vector3.UP, now, 0.7 * float(p["k"]), "cool", 0.8, tcol, 0.5, 0.0, Vector3(0, 0.4 * fx.unit, 0), 0.45 * fade)
 	return true
 
@@ -2962,7 +2973,7 @@ static func _flak(fx, lk: String, from: Vector3, dir: Vector3, to: Vector3, tf: 
 # fly_to: where the run flies over (a miss passes beside the hull, tg["pass"]); to: where the craft aim. A miss's
 # aim point runs on past the hull and, from wing height, ends below the plane, so the dive never bottoms out on it
 # (Fable review of PR 1874, finding 1).
-static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: Color, fac: Dictionary, ka: float, kt: float, i: int, faction := "voidsworn", rhythm: RandomNumberGenerator = null, spread := 1.0, fly_to: Variant = null, contact := false, hull_delay := 0.0) -> float:
+static func _strafe(fx, lk: String, from: Vector3, to: Vector3, t0: float, col: Color, fac: Dictionary, ka: float, kt: float, i: int, faction := "sunward", rhythm: RandomNumberGenerator = null, spread := 1.0, fly_to: Variant = null, contact := false, hull_delay := 0.0) -> float:
 	var aim: Vector3 = to
 	if fly_to is Vector3:
 		to = fly_to
@@ -3076,7 +3087,7 @@ static func _craft_run(fx, faction: String, kind: String, from: Vector3, to: Vec
 	node.visible = false
 	var runs: Array = fx.dstate.get("craft_runs", [])
 	var run := {"node": node, "a": from, "b": to, "t0": t0, "life": maxf(life, 0.05), "dive": dive}
-	if focus is Vector3 and faction == "ithar" and kind == "fighter" and not node.craft.is_empty():
+	if focus is Vector3 and faction == "glasswrights" and kind == "fighter" and not node.craft.is_empty():
 		var body := node.craft[0] as Node3D
 		var mount := HULL.new()
 		mount._read_turrets(body)
@@ -3183,7 +3194,7 @@ static func _wing_trail_update(fx, wing) -> void:
 				material.set_shader_parameter("width_k", 0.048 if wing.faction == "chorus" else 0.026)
 				material.set_shader_parameter("alpha_k", 0.22 if wing.faction == "chorus" else 0.56)
 				material.set_shader_parameter("life", wing.trail_life)
-				material.set_shader_parameter("trail_style", 1.0 if wing.faction == "chorus" else (2.0 if wing.faction == "ithar" else 0.0))
+				material.set_shader_parameter("trail_style", 1.0 if wing.faction == "chorus" else (2.0 if wing.faction == "glasswrights" else 0.0))
 				trail.node.material_override = material
 				trail["mat"] = material
 			materials.append(material)
@@ -3212,7 +3223,8 @@ static func _wing_trail_update(fx, wing) -> void:
 # Issue 2200 (Duet FX and battle perf audit F5): the Chorus Acid Thorn bolt is one of these kit bodies too (a built bone
 # thorn, fx_acid_thorn.gd), so it belongs in the warm list; without it the first Chorus volley read and built it in the
 # fight. Every look under fx/munition_bodies/ is named here, and the issue 2200 check proves the list covers the folder.
-# Issue 2200: the munition kits in fx/munition_bodies, read from the folder: {faction: [look, ...]} from "<faction>_<look>.glb".
+# Issue 2200: the munition kits in fx/munition_bodies, read from the folder: {faction: [look, ...]} from "<stem>_<look>.glb",
+# keyed by game id (R590).
 # An exported build lists the .glb.import files instead of the .glb, so both name shapes count once.
 static func munition_kits() -> Dictionary:
 	var out := {}
@@ -3227,7 +3239,7 @@ static func munition_kits() -> Dictionary:
 		var cut := base.find("_")
 		if cut <= 0:
 			continue
-		var faction := base.substr(0, cut)
+		var faction := FactionIds.canon(base.substr(0, cut))   # R590: keyed by game id; the file keeps the stem
 		var look := base.substr(cut + 1)
 		if not out.has(faction):
 			out[faction] = []
@@ -3246,9 +3258,9 @@ static func warm_munitions(fx, parent: Node3D, only := {}) -> int:
 	# Issue 2200: every kit in the folder, not a fixed list of looks, so a new kit is warmed as soon as it is added.
 	var looks := munition_kits()
 	for faction in factions:
-		for lk in looks.get(faction, []):
-			var path: String = MUNITIONS_DIR + "%s_%s.glb" % [faction, lk]
-			var key := "munition_%s_%s" % [faction, lk]
+		for lk in looks.get(FactionIds.canon(faction), []):
+			var path: String = munition_path(faction, lk)
+			var key := munition_key(faction, lk)
 			if not fx.dstate.has(key):
 				fx.dstate[key] = _load_munition(path, faction)
 			var parts: Array = fx.dstate[key]
@@ -3288,7 +3300,7 @@ static func warm_craft_trail(fx, parent: Node3D) -> void:
 	# Warm the real ImmediateMesh format, not a box with different attributes.
 	var wing := WING.new()
 	parent.add_child(wing)
-	wing.setup("hegemony", "fighter", 1.0, 1, 0.0)
+	wing.setup("meridian", "fighter", 1.0, 1, 0.0)
 	wing.set_process(false)
 	wing.step(0.04)
 	wing.step(0.04)
@@ -3300,7 +3312,7 @@ static func warm_craft_trail(fx, parent: Node3D) -> void:
 # The weapon sets the size, timing and direction. The target sets what comes off the hull (R412).
 const IMPACT_RESPONSE := {
 	"metal": {"fire_body": true, "gas_kind": 7, "debris": "plate", "hot_plate": true},
-	"hegemony": {"fire_body": true, "gas_kind": 7, "debris": "plate", "faction_glow": true},
+	"meridian": {"fire_body": true, "gas_kind": 7, "debris": "plate", "faction_glow": true},
 	"glass": {"fire_body": false, "gas_kind": 0, "debris": "glass", "faction_glow": true, "prism": 1.0},
 	"bio": {"fire_body": false, "gas_kind": 20, "debris": "drop"},
 	"obsidian": {"fire_body": true, "gas_kind": 0, "debris": "plate", "faction_glow": true},
@@ -3348,7 +3360,7 @@ static func _metal_motes(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k:
 
 
 static func _response_for(faction: String) -> Dictionary:
-	var response: Dictionary = IMPACT_RESPONSE[faction if faction == "hegemony" else HULL.target_substance(faction)]
+	var response: Dictionary = IMPACT_RESPONSE[faction if faction == "meridian" else HULL.target_substance(faction)]
 	if faction == "chorus":
 		return response.merged({"faction": faction, "tint": FLOOK.ichor(faction), "mist": FLOOK.scorch(faction)})
 	return response.merged({"faction": faction})
@@ -3461,7 +3473,7 @@ static func _throw_sparks(fx, p: Vector3, n: Vector3, axis: Vector3, T: float, k
 	var shield := fam == "shield"
 	var scale := _spark_size(k)
 	if not shield and _metal_hit(faction):
-		var tint: Color = fx.faction_info(faction).damage_glow if faction == "hegemony" else Color.TRANSPARENT
+		var tint: Color = fx.faction_info(faction).damage_glow if faction == "meridian" else Color.TRANSPARENT
 		_metal_motes(fx, p, n, axis, T, k, _amount(fx, int(ceil(count * 1.5 * scale))), speed, fam, 7, tint)
 		return
 	var role: int = fx.SparkRole.SHIELD if shield else fx.SparkRole.HULL
@@ -3910,7 +3922,7 @@ static func _impact_at(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col
 		if organic.is_empty() and not Tg.squadron and Tg.weight > 0 and not explosive:
 			var vent_col: Color = Tg.acid_colour() if bio else _penetration_tint(Tg, wound_look, col)
 			_penetration_vent(fx, Tg, tg, T + HIT_VENT_DELAY, k * Tg.hit_mark_growth(dealt) * (1.25 if heavy_pen else 1.0), vent_col,
-				bio or Tg.faction == "ithar")
+				bio or Tg.faction == "glasswrights")
 	var matter_k: float = k * sqrt(float(tg.get("gk", 1.0)))
 	if heavy_pen and hull_present and T >= float(fx.dstate.get("pen_stop_at", -INF)) + PEN_STOP_GAP:
 		fx.dstate["pen_stop_at"] = T   # one stop per volley's worth of shells, never a stutter
@@ -4059,7 +4071,7 @@ static func _ricochet(fx, target, p: Vector3, n: Vector3, dir: Vector3, T: float
 
 
 static func _penetration_tint(target, look: String, weapon: Color) -> Color:
-	if target.faction == "deathless":
+	if target.faction == "eclipse":
 		return target.fac.damage_glow
 	match look:
 		"plasma": return SH.PLASMA_DAMAGE
@@ -4218,7 +4230,7 @@ static func _impact_old(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, co
 
 
 static func _shield_contact_color(target) -> Color:
-	var faction: String = target.faction if target != null else "hegemony"
+	var faction: String = target.faction if target != null else "meridian"
 	return SH.shield_contact_color(faction, FLOOK.shield(faction))
 
 
@@ -4517,7 +4529,7 @@ static func _ion_crawl(fx, Tg, tg: Dictionary, T: float, col: Color, k: float) -
 # The short splat gives way to the local acid mark, never to molten metal (R398).
 static func _bio_splat(fx, Tg, tg: Dictionary, T: float, k: float, lash: bool, w := 2) -> void:
 	var p: Vector3 = tg["p"]; var n: Vector3 = tg["n"]
-	var eclipse: bool = Tg != null and Tg.faction == "deathless"
+	var eclipse: bool = Tg != null and Tg.faction == "eclipse"
 	var col: Color = Tg.acid_colour() if Tg != null else Color(0.1, 0.1, 0.1)
 	var flash_col: Color = col.lerp(Color.WHITE, 0.60) if eclipse else col
 	var drop := col * 0.25 if eclipse else col
@@ -4925,7 +4937,7 @@ static func _shield_graze(fx, Tg, from: Vector3, dir: Vector3, at: float, k: flo
 	var p: Vector3 = rim["p"]
 	if closest.distance_to(p) <= maxf(0.35, minf(radii.y, radii.z) * 0.25):
 		# A close miss only catches the edge. One small authored Blender glint/arc, with no shield reaction.
-		var kind := "lw_impact_glints" if Tg.faction == "ithar" else "lw_shield_arc_gauss"
+		var kind := "lw_impact_glints" if Tg.faction == "glasswrights" else "lw_shield_arc_gauss"
 		load("res://fx/layers/shield.gd").draw_emissive(fx, kind, p, dir, at, 1.1 * k, 0.22,
 			_shield_contact_color(Tg), 1.5, dir * 1.5, 0.85, 1.0, 4.0, Tg)
 
@@ -4997,13 +5009,13 @@ static func w2_round_file(lk: String, faction: String) -> String:
 	# Light weapons (las, auto) stay in W2's crisp high-velocity layered streak style for weapon size/type variety.
 	match lk:
 		"macro":
-			if faction == "voidsworn":
+			if faction == "sunward":
 				return "sunward_shell.glb"
-			if faction == "deathless":
+			if faction == "eclipse":
 				return "eclipse_slug.glb"
 			return "slug_round.glb"
 		"gauss":
-			return "eclipse_slug.glb" if faction == "deathless" else "slug_round.glb"
+			return "eclipse_slug.glb" if faction == "eclipse" else "slug_round.glb"
 		"junk", "scatter":
 			return "ashfall_shard.glb"
 		"spine":
@@ -5123,7 +5135,7 @@ static func _spawn_w2_beam_tube(fx, beam: Dictionary, t: float, life: float, col
 	var style := _w2_beam_style(kind)
 	var sheath := Color(col.r * 0.14, col.g * 0.10, col.b * 0.16)
 	if kind == SH.RIB_NULL_LANCE:
-		sheath = fx.faction_info("deathless")["weapon_sheath"]
+		sheath = fx.faction_info("eclipse")["weapon_sheath"]
 	var seed_val := float(posmod(hash(Vector4(from.x, from.y, from.z, t)), 4096)) / 4096.0
 	var mat := mi.material_override as ShaderMaterial
 	mat.set_shader_parameter("tint", Vector3(col.r, col.g, col.b))

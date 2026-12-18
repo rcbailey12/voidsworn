@@ -28,8 +28,8 @@ func _run() -> void:
 		quit(1)
 		return
 	# Native Glasswright fade leaves movement after firing, so hatching stays visible.
-	api.new_battle_scenario({"seed": 1001, "sector": 1, "admiral": "aelith", "fac_player": "ithar",
-		"fleet": ["i_blade", "i_wisp", "i_wisp"], "fac": "hegemony", "enemies": ["h_interdictor", "h_picket", "h_picket"],
+	api.new_battle_scenario({"seed": 1001, "sector": 1, "admiral": "aelith", "fac_player": "glasswrights",
+		"fleet": ["i_blade", "i_wisp", "i_wisp"], "fac": "meridian", "enemies": ["h_interdictor", "h_picket", "h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle"})
 	var shot: Dictionary = api.R.alive("player")[1]
 	var foe: Dictionary = api.R.alive("enemy")[0]

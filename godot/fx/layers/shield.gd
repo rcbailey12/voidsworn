@@ -204,7 +204,7 @@ static func break_sparks(fx, p: Vector3, n: Vector3, T: float, k: float, faction
 	var tint: Color = fx.spark_colour(faction, fx.SparkRole.SHIELD)
 	if tint.a <= 0.0:
 		tint = fallback_col
-	var glass := faction == "ithar"
+	var glass := faction == "glasswrights"
 	var kind := "lw_impact_glints" if glass else ("lw_impact_threads_torp" if torp else "lw_impact_threads_macro")
 	var sprays := 1 if fx.quality == "low" else (2 if torp or count >= 12 else 1)
 	var life := 0.46 if glass else (0.42 if torp else 0.34)

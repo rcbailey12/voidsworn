@@ -38,7 +38,7 @@ func _run() -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
 	mesh.surface_set_material(0, StandardMaterial3D.new())
 	mi.mesh = mesh
-	fx.add_ship("box", body, {"faction": "ithar", "cls": "Frigate", "size": 0.8, "meshes": [mi]})
+	fx.add_ship("box", body, {"faction": "glasswrights", "cls": "Frigate", "size": 0.8, "meshes": [mi]})
 	var ship = fx.ship("box")
 	Death.precompute(fx, ship)
 	while not Death.finish_precompute(fx, ship):

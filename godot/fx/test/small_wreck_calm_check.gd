@@ -75,7 +75,7 @@ func _kill(cls: String, story: String) -> Dictionary:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0, "death_story": story})
-	fx.add_ship("k", holder, {"faction": "hegemony", "cls": cls, "size": 1.0})
+	fx.add_ship("k", holder, {"faction": "meridian", "cls": cls, "size": 1.0})
 	var s = fx.ship("k")
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 60000:

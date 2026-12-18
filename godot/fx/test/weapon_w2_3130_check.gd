@@ -156,7 +156,7 @@ func _check_layer_objects() -> void:
 		var fx: FX = st["fx"]
 		for row in [["lance", "lance"], ["battery", "hbattery"]]:
 			fx.volley_at(Vector3(-45, 0, 0), row[0], Vector3(45, 0, 0),
-				{"weapon_id": row[1], "faction": "voidsworn", "shots": [true]})
+				{"weapon_id": row[1], "faction": "sunward", "shots": [true]})
 		var seen := {}
 		for i in 30:
 			fx.step(0.02)
@@ -185,9 +185,9 @@ func _check_moving_beam() -> void:
 		var hit: bool = scenario[1]
 		var st := _make_stage(false, "max", false)
 		var fx: FX = st["fx"]
-		var a = _add_armed_ship(st["world"], fx, "A", "voidsworn" if lance else "ithar", Vector3(-30, 0, 0), [
+		var a = _add_armed_ship(st["world"], fx, "A", "sunward" if lance else "glasswrights", Vector3(-30, 0, 0), [
 			{"name": "hp_w2_lance_F_0" if lance else "hp_w0_pulsar_F_0", "pos": Vector3(8, 0, -1), "rot_y": -PI * 0.5, "r": 0.036}])
-		var b = _add_ship(st["world"], fx, "B", "hegemony", Vector3(30, 0, 0), false)
+		var b = _add_ship(st["world"], fx, "B", "meridian", Vector3(30, 0, 0), false)
 		var res := fx.volley("A", "lance", "B", {"weapon_id": "lance" if lance else "pulsar", "shots": [hit],
 			"hits": [{"shield": 0, "hull": 4, "section": "mid"}] if hit else []})
 		var fire := float(res["fires"][0])
@@ -339,7 +339,7 @@ func _check_glb_assets_and_constraints() -> void:
 
 	# Verify #1943/#1988 torpedo kit discovery is completely untouched by rounds/ subfolder.
 	var kits := WEAP.munition_kits()
-	_check(kits.get("voidsworn", []).has("torp") and kits.get("corsair", []).has("rockets") and not kits.has("rounds"),
+	_check(kits.get("sunward", []).has("torp") and kits.get("hullbreakers", []).has("rockets") and not kits.has("rounds"),
 		"munition_kits() preserves torpedo kits cleanly without picking up rounds/ bodies")
 
 
@@ -420,11 +420,11 @@ func _check_volumetric_beams_and_shimmer() -> void:
 	var fx: FX = st["fx"]
 	var world: Node3D = st["world"]
 	var cases := [
-		["lance", "voidsworn", "lance", SH.RIB_LANCE, true],
-		["lance", "hegemony", "ion", SH.RIB_ION, true],
-		["lance", "ithar", "pulsar", SH.RIB_PULSAR, false],
-		["battery", "ithar", "turret", SH.RIB_NEEDLE, false],
-		["lance", "deathless", "nlance", SH.RIB_NULL_LANCE, true],
+		["lance", "sunward", "lance", SH.RIB_LANCE, true],
+		["lance", "meridian", "ion", SH.RIB_ION, true],
+		["lance", "glasswrights", "pulsar", SH.RIB_PULSAR, false],
+		["battery", "glasswrights", "turret", SH.RIB_NEEDLE, false],
+		["lance", "eclipse", "nlance", SH.RIB_NULL_LANCE, true],
 	]
 	for c in cases:
 		var from := Vector3(-28, 0, 0)
@@ -439,7 +439,7 @@ func _check_volumetric_beams_and_shimmer() -> void:
 			var mat := mi.material_override as ShaderMaterial
 			var tex := mat.get_shader_parameter("w2_flow") as Texture2D
 			_check(tex != null and tex.resource_path.ends_with("w2_weapon_flow.png"), "%s/%s beam tube binds w2_weapon_flow.png" % [c[1], c[2]])
-			if c[1] == "deathless":
+			if c[1] == "eclipse":
 				var tt: Vector3 = mat.get_shader_parameter("tint")
 				var st_col: Vector3 = mat.get_shader_parameter("sheath_tint")
 				_check(_is_violet(Color(tt.x, tt.y, tt.z)) and _is_violet(Color(st_col.x, st_col.y, st_col.z)),
@@ -464,15 +464,15 @@ func _check_volumetric_beams_and_shimmer() -> void:
 
 	# Verify barrel heat shimmer on heavy macro/lance/plasma and fx_calm disables petals & barrel shimmer.
 	var dst_before: int = fx.pools["dst"].emitted
-	fx.volley_at(Vector3(-24, 0, 0), "battery", Vector3(24, 0, 0), {"weapon_id": "hbattery", "faction": "voidsworn", "shots": [true]})
-	fx.volley_at(Vector3(-24, 0, 0), "battery", Vector3(24, 0, 0), {"weapon_id": "turbo", "faction": "hegemony", "shots": [true]})
+	fx.volley_at(Vector3(-24, 0, 0), "battery", Vector3(24, 0, 0), {"weapon_id": "hbattery", "faction": "sunward", "shots": [true]})
+	fx.volley_at(Vector3(-24, 0, 0), "battery", Vector3(24, 0, 0), {"weapon_id": "turbo", "faction": "meridian", "shots": [true]})
 	_check(fx.pools["dst"].emitted > dst_before, "heavy macro and plasma emit barrel heat shimmer distortion")
 	await _free_stage(st)
 
 	var st_calm := _make_stage(true, "max", false)
 	var fxc: FX = st_calm["fx"]
 	var d0: int = fxc.pools["dst"].emitted
-	var rc := fxc.volley_at(Vector3(-24, 0, 0), "battery", Vector3(24, 0, 0), {"weapon_id": "hbattery", "faction": "voidsworn", "shots": [true]})
+	var rc := fxc.volley_at(Vector3(-24, 0, 0), "battery", Vector3(24, 0, 0), {"weapon_id": "hbattery", "faction": "sunward", "shots": [true]})
 	fxc.now = float(rc["fires"][0]) + 0.02
 	fxc.step(0.016)
 	_check(fxc.pools["dst"].emitted == d0 and (fxc.dstate.get("w2_petals", []) as Array).is_empty(),
@@ -484,16 +484,16 @@ func _check_mesh_rounds_and_light_variety() -> void:
 	var st := _make_stage(false, "max", false)
 	var fx: FX = st["fx"]
 	var expected := [
-		["battery", "hbattery", "voidsworn", "sunward_shell.glb"],
-		["battery", "hbattery", "hegemony", "slug_round.glb"],
-		["battery", "hbattery", "deathless", "eclipse_slug.glb"],
-		["lance", "gauss", "deathless", "eclipse_slug.glb"],
-		["battery", "turret", "corsair", "ashfall_shard.glb"],
-		["battery", "scatter", "corsair", "ashfall_shard.glb"],
+		["battery", "hbattery", "sunward", "sunward_shell.glb"],
+		["battery", "hbattery", "meridian", "slug_round.glb"],
+		["battery", "hbattery", "eclipse", "eclipse_slug.glb"],
+		["lance", "gauss", "eclipse", "eclipse_slug.glb"],
+		["battery", "turret", "hullbreakers", "ashfall_shard.glb"],
+		["battery", "scatter", "hullbreakers", "ashfall_shard.glb"],
 		["bio", "bioplasma", "chorus", "chorus_glob.glb"],
-		["battery", "shard", "ithar", "ithar_prism_dart.glb"],
-		["battery", "turbo", "hegemony", "plasma_orb.glb"],
-		["battery", "laser", "voidsworn", "plasma_orb.glb"],
+		["battery", "shard", "glasswrights", "ithar_prism_dart.glb"],
+		["battery", "turbo", "meridian", "plasma_orb.glb"],
+		["battery", "laser", "sunward", "plasma_orb.glb"],
 	]
 	for row in expected:
 		fx.dstate["w2_rounds"] = []
@@ -513,7 +513,7 @@ func _check_mesh_rounds_and_light_variety() -> void:
 		_check((fx.dstate.get("w2_rounds", []) as Array).is_empty(), "%s %s 3D round recycles after contact" % [row[2], row[1]])
 
 	# Light weapons (las, auto) stay in W2 crisp layered streak style without heavy shell meshes; las adds ionized wake.
-	for light_row in [["battery", "turret", "voidsworn"], ["battery", "autocannon", "hegemony"]]:
+	for light_row in [["battery", "turret", "sunward"], ["battery", "autocannon", "meridian"]]:
 		fx.dstate["w2_rounds"] = []
 		var rib_before: int = fx.pools["rib"].emitted
 		var flash_before: int = fx.flash_log.size()
@@ -540,9 +540,9 @@ func _check_light_bounce_sparks_director_and_shield() -> void:
 	var st := _make_stage(false, "max", true)
 	var fx: FX = st["fx"]
 	var world: Node3D = st["world"]
-	var a = _add_ship(world, fx, "A", "voidsworn", Vector3(-30, 0, 0), false)
-	var t_metal = _add_ship(world, fx, "TM", "hegemony", Vector3(26, 0, 0), false)
-	var t_shield = _add_ship(world, fx, "TS", "hegemony", Vector3(26, 0, 26), true)
+	var a = _add_ship(world, fx, "A", "sunward", Vector3(-30, 0, 0), false)
+	var t_metal = _add_ship(world, fx, "TM", "meridian", Vector3(26, 0, 0), false)
+	var t_shield = _add_ship(world, fx, "TS", "meridian", Vector3(26, 0, 26), true)
 	var t_bio = _add_ship(world, fx, "TB", "chorus", Vector3(26, 0, -26), false)
 
 	# 1. Muzzle-to-hull light bounce: offset outside barrel along mn + dir * 0.4 with reach >= 18 u.
@@ -616,8 +616,8 @@ func _check_warmup_zero_late_shaders() -> void:
 	var fx: FX = st["fx"]
 	var cam: Camera3D = st["cam"]
 	var world: Node3D = st["world"]
-	_add_ship(world, fx, "W1", "voidsworn", Vector3(-28, 0, 0), false)
-	_add_ship(world, fx, "W2", "deathless", Vector3(28, 0, 0), false)
+	_add_ship(world, fx, "W1", "sunward", Vector3(-28, 0, 0), false)
+	_add_ship(world, fx, "W2", "eclipse", Vector3(28, 0, 0), false)
 	await fx.warmup(cam, 0)
 	var trail_warm := false
 	for draw in fx.get_node("fx_warmup").find_children("*", "MeshInstance3D", true, false):
@@ -698,29 +698,29 @@ func _check_systemic_w2_visual_invariants() -> void:
 	var world: Node3D = st["world"]
 
 	# Build multi-hardpoint ships representative of all 6 factions (with realistic GLB bore radii in world units).
-	var sun = _add_armed_ship(world, fx, "sys_sun", "voidsworn", Vector3(-40, 0, 0), [
+	var sun = _add_armed_ship(world, fx, "sys_sun", "sunward", Vector3(-40, 0, 0), [
 		{"name": "hp_w0_battery_P_0", "pos": Vector3(2.0, 0.0, -2.5), "r": 0.045},
 		{"name": "hp_w1_battery_S_0", "pos": Vector3(2.0, 0.0, 2.5), "rot_y": PI, "r": 0.045},
 		{"name": "hp_w2_lance_F_0", "pos": Vector3(8.0, -0.3, 0.0), "rot_y": -PI * 0.5, "r": 0.258},
 	], true)
-	var ecl = _add_armed_ship(world, fx, "sys_ecl", "deathless", Vector3(-40, 0, 30), [
+	var ecl = _add_armed_ship(world, fx, "sys_ecl", "eclipse", Vector3(-40, 0, 30), [
 		{"name": "hp_w0_gauss_T_0", "pos": Vector3(0.15, 0.6, -2.0), "turret": "turret_1", "turret_pos": Vector3(3.8, 0.8, 0.0), "r": 0.047},
 		{"name": "hp_w1_gauss_T_0", "pos": Vector3(0.15, 0.6, -2.0), "turret": "turret_2", "turret_pos": Vector3(-1.5, 0.8, 0.0), "r": 0.047},
 		{"name": "hp_w2_doom_F_0", "pos": Vector3(7.4, 0.2, 0.0), "rot_y": -PI * 0.5, "r": 0.322},
 		{"name": "hp_w3_gsentry_T_0", "pos": Vector3(0.08, 0.9, -1.2), "turret": "turret_0", "turret_pos": Vector3(-5.5, 1.1, 0.0), "r": 0.033},
 	], false)
-	var mer = _add_armed_ship(world, fx, "sys_mer", "hegemony", Vector3(25, 0, 0), [
+	var mer = _add_armed_ship(world, fx, "sys_mer", "meridian", Vector3(25, 0, 0), [
 		{"name": "hp_w0_turbo_T_0", "pos": Vector3(-4.0, 1.3, 0.0), "rot_y": -PI * 0.5, "r": 0.310},
 		{"name": "hp_w1_turbo_T_0", "pos": Vector3(4.2, 0.8, 0.0), "rot_y": -PI * 0.5, "r": 0.310},
 		{"name": "hp_w2_ion_F_0", "pos": Vector3(6.8, 0.5, 0.0), "rot_y": -PI * 0.5, "r": 0.310},
 	], true)
-	var cor = _add_armed_ship(world, fx, "sys_cor", "corsair", Vector3(25, 0, 30), [
+	var cor = _add_armed_ship(world, fx, "sys_cor", "hullbreakers", Vector3(25, 0, 30), [
 		{"name": "hp_w0_scatter_P_0", "pos": Vector3(1.5, 0.2, -2.5), "r": 0.052},
 		{"name": "hp_w1_scatter_S_0", "pos": Vector3(1.5, 0.2, 2.5), "rot_y": PI, "r": 0.052},
 		{"name": "hp_w2_torp_F_0", "pos": Vector3(2.3, 2.0, 0.0), "rot_y": -PI * 0.5, "r": 0.142},
 		{"name": "hp_w3_flak_T_0", "pos": Vector3(-5.0, 2.1, 0.0), "rot_y": -PI * 0.5, "r": 0.054},
 	], true)
-	var ith = _add_armed_ship(world, fx, "sys_ith", "ithar", Vector3(-40, 0, -30), [
+	var ith = _add_armed_ship(world, fx, "sys_ith", "glasswrights", Vector3(-40, 0, -30), [
 		{"name": "hp_w0_pulsar_F_0", "pos": Vector3(8.0, 0.0, -2.0), "rot_y": -PI * 0.5, "r": 0.036},
 		{"name": "hp_w1_pulsar_F_0", "pos": Vector3(8.0, 0.0, 2.0), "rot_y": -PI * 0.5, "r": 0.036},
 		{"name": "hp_w2_turret_T_0", "pos": Vector3(2.5, 1.5, 0.0), "rot_y": -PI * 0.5, "r": 0.062},
@@ -729,8 +729,8 @@ func _check_systemic_w2_visual_invariants() -> void:
 		{"name": "hp_w1_bioplasma_F_0", "pos": Vector3(7.5, -0.3, -1.4), "rot_y": -PI * 0.5, "r": 0.685},
 		{"name": "hp_w1_bioplasma_F_1", "pos": Vector3(7.5, -0.3, 1.4), "rot_y": -PI * 0.5, "r": 0.685},
 	], false)
-	var broad_tgt = _add_ship(world, fx, "sys_broad", "hegemony", Vector3(-40, 0, -60), true)
-	var fwd_tgt = _add_ship(world, fx, "sys_fwd", "hegemony", Vector3(90, 0, 0), true)
+	var broad_tgt = _add_ship(world, fx, "sys_broad", "meridian", Vector3(-40, 0, -60), true)
+	var fwd_tgt = _add_ship(world, fx, "sys_fwd", "meridian", Vector3(90, 0, 0), true)
 
 	# --- Invariant 1 & 4: Exact hardpoint origins + barrel-proportional beam sheaths across all 6 factions
 	var origin_beam_cases := [
@@ -802,17 +802,17 @@ func _check_systemic_w2_visual_invariants() -> void:
 	# --- Invariant 2: Conformal shield-surface anchoring across ALL weapon kinds & ALL 4 shielded factions
 	var shield_targets := [sun, mer, cor, ith]
 	var shield_weapons := [
-		["battery", "turret", "voidsworn"],
-		["lance", "lance", "voidsworn"],
-		["lance", "ion", "hegemony"],
-		["lance", "gauss", "deathless"],
-		["battery", "hbattery", "voidsworn"],
-		["battery", "autocannon", "hegemony"],
-		["battery", "turbo", "hegemony"],
-		["battery", "shard", "ithar"],
-		["torp", "torp", "voidsworn"],
-		["torp", "htorp", "corsair"],
-		["torp", "startorp", "ithar"],
+		["battery", "turret", "sunward"],
+		["lance", "lance", "sunward"],
+		["lance", "ion", "meridian"],
+		["lance", "gauss", "eclipse"],
+		["battery", "hbattery", "sunward"],
+		["battery", "autocannon", "meridian"],
+		["battery", "turbo", "meridian"],
+		["battery", "shard", "glasswrights"],
+		["torp", "torp", "sunward"],
+		["torp", "htorp", "hullbreakers"],
+		["torp", "startorp", "glasswrights"],
 	]
 	var checked_ripples := 0
 	var checked_breaks := 0
@@ -988,7 +988,7 @@ func _check_systemic_w2_visual_invariants() -> void:
 	low_cannon.mesh = lam
 	low_cannon.position = Vector3(7.0, -0.6, 0.0)
 	prow_body.add_child(low_cannon)
-	fx.add_ship("sys_prow", prow_body, {"faction": "voidsworn", "cls": "Cruiser", "size": 0.9,
+	fx.add_ship("sys_prow", prow_body, {"faction": "sunward", "cls": "Cruiser", "size": 0.9,
 		"meshes": [upper_hull, low_cannon], "shielded": false})
 	var prow_ship = fx.ship("sys_prow")
 	_check(prow_ship.hull.bow.x >= 9.0,

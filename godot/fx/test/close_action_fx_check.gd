@@ -106,9 +106,9 @@ func _run() -> void:
 		mi.mesh = bm
 		sv.add_child(mi)
 		sv.position = Vector3(0, 0, i * 14.0)
-		fx.add_ship(id, sv, {"faction": "voidsworn" if i == 0 else "hegemony", "cls": "Cruiser", "size": 0.8, "meshes": [mi]})
+		fx.add_ship(id, sv, {"faction": "sunward" if i == 0 else "meridian", "cls": "Cruiser", "size": 0.8, "meshes": [mi]})
 		battle.views[id] = sv
-		battle.VU[id] = {"name": "Ship " + id, "side": "player" if i == 0 else "enemy", "size": 0.8, "flagship": i == 0, "fac": "voidsworn" if i == 0 else "hegemony"}
+		battle.VU[id] = {"name": "Ship " + id, "side": "player" if i == 0 else "enemy", "size": 0.8, "flagship": i == 0, "fac": "sunward" if i == 0 else "meridian"}
 		battle.disp[id] = {"hp": 40.0}
 
 	print("-- ram")

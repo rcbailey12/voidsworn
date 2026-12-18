@@ -71,7 +71,7 @@ func _production() -> void:
 	holder.add_child(mi)
 	var seams := [{"p": [-4.0, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}, {"p": [4.0, 0.0, 0.0], "n": [1.0, 0.0, 0.0]}]
 	holder.set_meta("voidsworn_destruct", {"version": 1, "seams": seams, "interior_materials": [], "machines": []})
-	fx.add_ship("p", holder, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0})
+	fx.add_ship("p", holder, {"faction": "sunward", "cls": "Cruiser", "size": 1.0})
 	var s = fx.ship("p")
 	s.set_meta("last_hit", [Vector3(5.0, 1.5, 0.0), Vector3.DOWN, 0.0])
 	var r := RandomNumberGenerator.new()

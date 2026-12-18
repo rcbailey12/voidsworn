@@ -58,7 +58,7 @@ func _run() -> void:
 	fx.setup({"quality": "high", "shake": 0.0})
 
 	# Spawn torpedo and rocket kit trails (including style 3) and confirm use_strip_taper stays off.
-	for row in [["torp", "voidsworn", 0], ["rockets", "corsair", 1], ["torp", "deathless", 3]]:
+	for row in [["torp", "sunward", 0], ["rockets", "hullbreakers", 1], ["torp", "eclipse", 3]]:
 		var body := Node3D.new()
 		world.add_child(body)
 		var p := {"k": 1.0, "lk": row[0], "faction": row[1], "eng": Color(0.8, 0.5, 1.0), "seed": 0.25, "mesh": body}
@@ -86,7 +86,7 @@ func _run() -> void:
 	box.size = Vector3(14.0, 2.5, 4.5)
 	ship_mi.mesh = box
 	ship_body.add_child(ship_mi)
-	fx.add_ship("eng_ship", ship_body, {"meshes": [ship_mi], "shielded": false, "faction": "deathless"})
+	fx.add_ship("eng_ship", ship_body, {"meshes": [ship_mi], "shielded": false, "faction": "eclipse"})
 	var ship = fx.ships["eng_ship"]
 	ship._eng_cur = 1.6
 	ship.engine_level = 1.6

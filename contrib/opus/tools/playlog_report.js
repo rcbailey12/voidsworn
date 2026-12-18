@@ -7,6 +7,17 @@ const number = x => typeof x === 'number' && Number.isFinite(x);
 const fmt = (x, digits = 2) => number(x) ? x.toFixed(digits) : 'not logged';
 const safe = x => String(x ?? 'not logged').replace(/[^\x20-\x7e]/g, '?').replace(/\|/g, '\\|');
 const auto = a => ['nothing_left', 'rules'].includes(a.end);
+// R590 (issue 4070): logs from before Wave 3.2 name factions by the old ids (voidsworn, corsair, ...); newer logs use the
+// game ids. Both read as the game id, so one faction never splits into two rows.
+let facIds = null;
+const canonFac = fac => {
+  if (typeof fac !== 'string') return fac;
+  if (!facIds) {
+    try { facIds = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../godot/rules/data/faction_ids.json'), 'utf8')).legacy_to_new || {}; }
+    catch { facIds = {}; }
+  }
+  return facIds[fac] || fac;
+};
 const limitations = [
   'Faction means enemy faction. Player faction is not in battle files.',
   'Screen contents, remaining actions at end, and failed fire attempts with no target in arc are not logged.',
@@ -44,7 +55,7 @@ function load(folder, campaignFile, explicitCampaign = false) {
       if (e.ev === 'battle_start') start = e;
       if (e.ev === 'battle_play') {
         battles.push({ source: 'campaign battle_play t=' + e.t, log: { ...e,
-          battle: { enemy: start?.fac, obj: typeof start?.obj === 'object' ? start.obj?.type : start?.obj } } });
+          battle: { enemy: canonFac(start?.fac), obj: typeof start?.obj === 'object' ? start.obj?.type : start?.obj } } });
         start = null;
       }
       if (e.ev === 'battle_end') start = null;
@@ -67,10 +78,10 @@ function lineXPSummary(events) {
       if (!line || typeof line.id !== 'string') continue;
       const xp = number(line.xp) ? line.xp : 0;
       let row = rows.get(line.id);
-      if (!row) { row = { id: line.id, fac: typeof e.fac === 'string' ? e.fac : '', runs: 0, flown: 0, shadow: 0, total: 0, values: [] }; rows.set(line.id, row); }
+      if (!row) { row = { id: line.id, fac: typeof e.fac === 'string' ? canonFac(e.fac) : '', runs: 0, flown: 0, shadow: 0, total: 0, values: [] }; rows.set(line.id, row); }
       row.runs++; row.total += xp; row.values.push(xp);
       if (line.id === e.admiral) row.flown++; else row.shadow++;
-      if (!row.fac && typeof e.fac === 'string') row.fac = e.fac;
+      if (!row.fac && typeof e.fac === 'string') row.fac = canonFac(e.fac);
     }
   }
   const lines = [...rows.values()].map(r => ({ id: r.id, fac: r.fac, runs: r.runs, flown: r.flown, shadow: r.shadow,
@@ -123,7 +134,7 @@ function report({ battles, warnings = [], campaignEvents = 0, campaignTips = [],
   const thinks = [], hesitations = [];
   let activations = 0, automatic = 0, cancels = 0, covered = 0;
   battles.forEach(({ source, log: b }, i) => {
-    out.push(`| ${i + 1}: ${safe(source)} | ${safe(b.battle?.enemy)} | ${safe(b.battle?.obj)} | ${safe(b.result)} | ${safe(b.rounds)} | ${fmt(number(b.secs) ? b.secs / 60 : null)} |`);
+    out.push(`| ${i + 1}: ${safe(source)} | ${safe(canonFac(b.battle?.enemy))} | ${safe(b.battle?.obj)} | ${safe(b.result)} | ${safe(b.rounds)} | ${fmt(number(b.secs) ? b.secs / 60 : null)} |`);
   });
   battles.forEach(({ source, log: b }, i) => {
     out.push('', `## Battle ${i + 1}: ${safe(source)}`, '');

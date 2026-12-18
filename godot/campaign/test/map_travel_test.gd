@@ -8,7 +8,7 @@ class LayoutSystem extends System:
 	func sky_direction(_cam: Camera3D, _env: Environment) -> void: pass
 
 class CampaignProbe extends RefCounted:
-	var RUN = {"pos": "a", "fac": "voidsworn", "map": {"cols": [[{"id": "a"}]], "edges": [
+	var RUN = {"pos": "a", "fac": "sunward", "map": {"cols": [[{"id": "a"}]], "edges": [
 		["a", "b"], ["a", "c"], ["b", "d"], ["c", "e"], ["d", "f"], ["e", "f"]]}}
 	var page = {"kind": "map", "data": {"avail": ["b", "c"]}}
 	var modal_d = null

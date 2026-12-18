@@ -53,7 +53,7 @@ func _run() -> void:
 		quit(1)
 		return
 	var sc := {"seed": 4110, "sector": 3, "admiral": "vex", "fleet": ["penitent", "harrow", "warden", "warden"],
-		"enemies": ["d_boss", "d_harvester", "d_jackal", "d_scythe"], "fac": "deathless", "obj": "rout",
+		"enemies": ["d_boss", "d_harvester", "d_jackal", "d_scythe"], "fac": "eclipse", "obj": "rout",
 		"shape": "deadstar", "map": "graveyard", "dep": "line", "kind": "boss"}
 	api.new_battle_scenario(sc, 4110)
 	api.R.B["biome"] = {"rock": "carbon", "planet": 5, "station": "spire"}

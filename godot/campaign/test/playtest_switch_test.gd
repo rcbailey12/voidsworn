@@ -20,12 +20,12 @@ func _initialize() -> void:
 	C.seed_rng(3730)
 	C.META.renown = 1000
 	C.META.admirals.thorne = true
-	C.newRun("thorne", "ithar")
+	C.newRun("thorne", "glasswrights")
 	var cap = C.commandCap()
 	if cap != C.fleetCP() + 3: bad.append("Thorne starts with the fleet floor")
 	C.RUN = null; C.SAVED_RUN = null
 	C.ACT_buyLegacy("cmd1")
-	C.newRun("thorne", "ithar")
+	C.newRun("thorne", "glasswrights")
 	if C.commandCap() != cap + 2: bad.append("Command Authority I must add both points above Thorne's floor")
 	C.RUN = null; C.SAVED_RUN = null
 	for unlock in C.PLAYTEST_HULLS: C.META.unlocked[unlock] = true

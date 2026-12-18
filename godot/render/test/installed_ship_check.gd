@@ -72,7 +72,7 @@ func _run() -> void:
 	var sv = SV.new()
 	root.add_child(sv)
 	if role.is_empty():
-		sv.setup({"id": "readback", "fac": "corsair", "cls": "Battle-barge", "facing": 0, "code": code}, Vector3.ZERO)
+		sv.setup({"id": "readback", "fac": "hullbreakers", "cls": "Battle-barge", "facing": 0, "code": code}, Vector3.ZERO)
 		check(bool(sv.a4), "ShipView did not load %s from the ship cache (it drew another hull)" % code)
 	else:
 		WING.ship_manifest_path = source_manifest_path

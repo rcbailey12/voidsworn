@@ -5,7 +5,7 @@
 # 3541 audit verified by hand that no text uses it as the Sunward faction's name. Headless:
 #   godot --headless --path godot --script res://ui/test/faction_name_check.gd
 # Scans the game's shipped text: every one-line string literal in the GDScript outside test, bench and gallery folders
-# (comments, ids such as "hegemony" and shader code are not text), every string VALUE (never a key) in the rules, campaign
+# (comments, ids such as "meridian" and shader code are not text), every string VALUE (never a key) in the rules, campaign
 # and story data tables, and the text properties in scenes. A hit is a literal with a retired name, or a lower-case
 # retired name inside a sentence (it has a space and is not a path). Also holds the tables' display names in both
 # table copies and asserts no data value starts with "Placeholder:" (issue 3541: unfinished text must fail here,
@@ -15,12 +15,12 @@ const SKIP_DIRS := ["test", "bench", "gallery", "gen", ".godot", "addons"]
 const JSON_ROOTS := ["res://rules/data", "res://campaign/data", "res://story/data"]
 const RETIRED := ["Hegemony", "Deathless", "Ithar", "Corsair"]
 const DISPLAY := {
-	"voidsworn": "Sunward Crusade",
-	"hegemony": "Meridian Directorate",
-	"corsair": "Ashfall Hullbreakers",
+	"sunward": "Sunward Crusade",
+	"meridian": "Meridian Directorate",
+	"hullbreakers": "Ashfall Hullbreakers",
 	"chorus": "The Chorus",
-	"ithar": "The Glasswrights",
-	"deathless": "Eclipse",
+	"glasswrights": "The Glasswrights",
+	"eclipse": "Eclipse",
 }
 var fails := 0
 var scanned := 0
@@ -99,8 +99,8 @@ func _strings(v, out: Array) -> void:   # values only, never keys
 
 func _run() -> void:
 	# the scanner itself
-	_check(says_hegemony("Hegemony Navy") and says_hegemony("the hegemony fleet") and not says_hegemony("hegemony") and not says_hegemony("res://fx/hegemony_a.tres"), "the rule: names and sentences hit, ids and paths do not")
-	_check(says_retired("the Deathless fleet") and says_retired("an Ithar lens") and says_retired("Corsair raiders") and not says_retired("deathless") and not says_retired("res://story/data/arcs/ithar.json"), "the retired set: every retired name hits the same way")
+	_check(says_hegemony("Hegemony Navy") and says_hegemony("the hegemony fleet") and not says_hegemony("meridian") and not says_hegemony("res://fx/hegemony_a.tres"), "the rule: names and sentences hit, ids and paths do not")
+	_check(says_retired("the Deathless fleet") and says_retired("an Ithar lens") and says_retired("Corsair raiders") and not says_retired("eclipse") and not says_retired("res://story/data/arcs/ithar.json"), "the retired set: every retired name hits the same way")
 	var lit := literals("var a = \"keep\" # \"Hegemony in a comment\"\nvar b = 'Hegemony Navy'\nvar c = \"\"\"\nHegemony in a block\n\"\"\"\n")
 	_check(lit == ["keep", "Hegemony Navy"], "the literal reader skips comments and blocks (%s)" % str(lit))
 	# the tables' display names, as the rename map says, in both copies

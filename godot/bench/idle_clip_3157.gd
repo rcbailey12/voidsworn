@@ -26,11 +26,11 @@ const PICTURE := preload("res://tools/picture_provenance.gd")
 const IDLE_MOTION := preload("res://fx/fx_idle.gd")
 # one capital per faction, the rules' own templates and sizes (rules/data/tables.json HULLS), the installed hulls
 const SHIPS := {
-	"hegemony": {"cls": "Battleship", "tpl": "h_dominion", "size": 0.98, "code": "H10_23", "show": "Meridian Directorate"},
-	"voidsworn": {"cls": "Battleship", "tpl": "cathedral", "size": 0.95, "code": "V17_37", "show": "Sunward Crusade"},
-	"corsair": {"cls": "Carrier", "tpl": "c_hulk", "size": 0.86, "code": "C16s_23", "show": "Ashfall Hullbreakers"},
-	"ithar": {"cls": "Carrier", "tpl": "i_carrier", "size": 0.84, "code": "I16_11", "show": "Glasswrights"},
-	"deathless": {"cls": "Tomb-ark", "tpl": "d_boss", "size": 1.3, "code": "D22_23", "show": "Eclipse"},
+	"meridian": {"cls": "Battleship", "tpl": "h_dominion", "size": 0.98, "code": "H10_23", "show": "Meridian Directorate"},
+	"sunward": {"cls": "Battleship", "tpl": "cathedral", "size": 0.95, "code": "V17_37", "show": "Sunward Crusade"},
+	"hullbreakers": {"cls": "Carrier", "tpl": "c_hulk", "size": 0.86, "code": "C16s_23", "show": "Ashfall Hullbreakers"},
+	"glasswrights": {"cls": "Carrier", "tpl": "i_carrier", "size": 0.84, "code": "I16_11", "show": "Glasswrights"},
+	"eclipse": {"cls": "Tomb-ark", "tpl": "d_boss", "size": 1.3, "code": "D22_23", "show": "Eclipse"},
 	"chorus": {"cls": "Carrier", "tpl": "b_brood", "size": 0.9, "code": "B22_11", "show": "Chorus"},
 }
 const DEFAULT_FACS := "hegemony,voidsworn,corsair,ithar,deathless,chorus"
@@ -178,7 +178,7 @@ func _setup_view() -> void:
 		wld.name = "World"
 		world.add_child(wld)
 		wld.build({"map": {}, "terrain": {}, "units": [{"q": -3, "r": -2}, {"q": 3, "r": 2}], "round": 1},
-			{"biome": {"rock": "stone", "planet": 4}, "fac": "corsair", "hex_world": board.hex_world, "camera": cam,
+			{"biome": {"rock": "stone", "planet": 4}, "fac": "hullbreakers", "hex_world": board.hex_world, "camera": cam,
 			"environment": env, "quality": str(args.get("quality", "max")), "seed": 7, "key_light": key, "sky_stage": 1})
 		var t0 := Time.get_ticks_msec()
 		await process_frame
@@ -336,7 +336,7 @@ func _park(fac: String, on: bool, r_cam: float, seconds: float, out: String) -> 
 # battle's own plan adapter, so its RCS ring jets (fx_shaders RCS_JET kind 3) show in an ordinary move.
 func _control(r_cam: float, out: String) -> Dictionary:
 	OS.set_environment("VS_IDLE_MOTION", "0")
-	var u := {"id": "c3157", "fac": "deathless", "cls": CONTROL.cls, "tpl": CONTROL.tpl, "code": CONTROL.code, "facing": 0,
+	var u := {"id": "c3157", "fac": "eclipse", "cls": CONTROL.cls, "tpl": CONTROL.tpl, "code": CONTROL.code, "facing": 0,
 		"size": CONTROL.size, "q": 0, "r": 0, "side": "player", "hp": 100, "maxHp": 100, "squadron": false}
 	seed(3157)
 	var sv = SV.new()

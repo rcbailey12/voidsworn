@@ -80,7 +80,7 @@ func _ship(battle: Node3D, fx: MeasuredFx, i: int, mesh: ArrayMesh, cls: String)
 	core.name = "hp_core"
 	holder.add_child(core)
 	var id := "frame-%d" % i
-	fx.add_ship(id, holder, {"faction": "corsair", "cls": cls, "shielded": false, "cut_on_arrival": false})
+	fx.add_ship(id, holder, {"faction": "hullbreakers", "cls": cls, "shielded": false, "cut_on_arrival": false})
 	fx.set_engine(id, 1.6)
 	return fx.ship(id)
 

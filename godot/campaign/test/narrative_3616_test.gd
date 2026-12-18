@@ -25,7 +25,7 @@ func campaign():
 	c.rng.rnd_seed(3616)
 	return c
 
-func start(fac := "voidsworn", saved := ""):
+func start(fac := "sunward", saved := ""):
 	var c = campaign()
 	story.C = c
 	story.career.persist = false
@@ -91,7 +91,7 @@ func checkpoints() -> void:
 		var id = c.cur_event["id"]
 		startup_order(c.save_text(), id, false)
 		startup_order(c.save_text(), id, true)
-		c = start("voidsworn", c.save_text())
+		c = start("sunward", c.save_text())
 		check(c.modal_d != null and c.modal_d.kind == "event" and c.cur_event.id == id, "restore unanswered beat " + str(beat))
 		check(not c.page.acts.any(func(a): return a[0] == "enterNode"), "no jump before answer")
 		c.act("enterNode", c.availableNodes()[0])
@@ -105,14 +105,14 @@ func checkpoints() -> void:
 			var i := int(c.cur_event.o.map(func(o): return o.k).find("ring"))
 			c.act("eventChoice", str(i))
 			check(c.modal_d.kind == "relic_pick", "second beat opens salvage picker")
-			c = start("voidsworn", c.save_text())
+			c = start("sunward", c.save_text())
 			check(c.cur_event.id == id and c.RUN.relics.size() == 2, "picker quit leaves choice unanswered")
 			c.act("eventChoice", str(i))
 			c.act("eventChoice", str(i) + ":1")
 			check(c.RUN.relics.size() == 1 and c.RUN.flags.has("vs_rang"), "one salvage paid")
 		check(c.SAVED_RUN.flags.has(id) and not c.SAVED_RUN.has("pendingArc"), "answer and clear share checkpoint")
 		var relics = c.RUN.relics.duplicate()
-		c = start("voidsworn", c.save_text())
+		c = start("sunward", c.save_text())
 		check(c.modal_d == null and c.page.kind == "map" and c.RUN.relics == relics, "answered beat stays answered")
 		check(c.page.acts.any(func(a): return a[0] == "enterNode"), "map enabled after answer")
 		if beat == 1:
@@ -125,11 +125,11 @@ func checkpoints() -> void:
 	check(sim.modal_d == null and not sim.SAVED_RUN.has("pendingArc"), "sim has no pending story")
 
 func hire_and_trade() -> void:
-	var c = start("ithar")
+	var c = start("glasswrights")
 	var offer := event(c, "merc")
 	c.RUN.credits = 80
 	c.RUN.cpCap = c.fleetCP() + 2
-	var tpl = c.equivHull("harrow", "ithar")
+	var tpl = c.equivHull("harrow", "glasswrights")
 	check(tpl == "i_wisp" and c.HULLS[tpl].cp == 2, "released Glasswright sliver")
 	for text in [offer.t, offer.b, offer.o[0].s, str(ui._event_outcome_chips(offer.o[0]))]:
 		check("sliver" in text and "lancet" not in text, "sliver offered in " + text)
@@ -147,7 +147,7 @@ func hire_and_trade() -> void:
 	check(c.RUN.inventory.is_empty() and c.refitTradePreview().chip == "No cost", "empty trade is free")
 
 func receipts() -> void:
-	for fac in ["voidsworn", "chorus"]:
+	for fac in ["sunward", "chorus"]:
 		var c = start(fac)
 		c.RUN.heat = ["h_repair"]
 		c.RUN.map.cond = "scarce"
@@ -174,7 +174,7 @@ func receipts() -> void:
 			check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "one HP floor " + field)
 			check("up to" in str(ui._event_outcome_chips({"r": r})), "damage preview " + field)
 		c.hunterMigrate()
-		c.RUN.hunterAssign[0] = "deathless"
+		c.RUN.hunterAssign[0] = "eclipse"
 		check(c.hunterStrike() == "The hunt takes its toll. " + fleet_loss, "zero toll receipt")
 		check(c.RUN.fleet.all(func(ship): return ship.hp == 1), "tithe respects floor")
 		c.RUN.fleet[0].hp = 2
@@ -202,7 +202,7 @@ func receipts() -> void:
 func projections() -> void:
 	var c = start()
 	c.hunterMigrate()
-	c.RUN.hunterAssign[0] = "deathless"
+	c.RUN.hunterAssign[0] = "eclipse"
 	c.hunterActive()
 	var before := JSON.stringify(c.RUN)
 	var seed = c.rng.rng_s
@@ -229,7 +229,7 @@ func chorus() -> void:
 	c.RUN.admiral = "voice"
 	c.RUN.map.cond = "scarce"
 	c.hunterMigrate()
-	c.RUN.hunterAssign[0] = "corsair"
+	c.RUN.hunterAssign[0] = "hullbreakers"
 	c.hunterActive()
 	var cards := Tips.cards_for(true)
 	check(cards.map(func(t): return t[0]) == Tips.CARDS.map(func(t): return t[0]), "same tip IDs")
@@ -250,7 +250,7 @@ func chorus() -> void:
 		for i in 8:
 			var line := voice.adm_text(moment)
 			check(not line.is_empty() and "Memory" not in line, "silenced in " + moment)
-	check("Memory" not in voice.sit_text("by_enemy", "ithar"), "silenced in matchup")
+	check("Memory" not in voice.sit_text("by_enemy", "glasswrights"), "silenced in matchup")
 	voice.info.enemy_fac = "chorus"
 	var enemy := ""
 	for i in 8: enemy += voice._boss_text("boss_hail")
@@ -258,7 +258,7 @@ func chorus() -> void:
 
 func endings() -> void:
 	var c = start()
-	for fac in ["voidsworn", "corsair"]:
+	for fac in ["sunward", "hullbreakers"]:
 		for sector in [1, 2, 3]:
 			var run := {"fac": fac, "sector": sector}
 			var line := str(c.runEnding(run, false))
@@ -270,25 +270,25 @@ func endings() -> void:
 	c.RUN.sector = 3
 	c.RUN.flags = {"mercy": 2}
 	c.hunterMigrate()
-	c.RUN.hunterAssign[2] = "deathless"
+	c.RUN.hunterAssign[2] = "eclipse"
 	var hunter = c.hunterActive()
 	c.B = {"hunter": hunter, "units": [], "cfg": {"kind": "hunter"}}
 	var voice := Voice.new()
 	voice.setup_from_rules(c, {})
-	check(voice._hunter_text("open") == voice.rival.D.deathless.final_by.mercy, "first hail reads actual mercy")
+	check(voice._hunter_text("open") == voice.rival.D.eclipse.final_by.mercy, "first hail reads actual mercy")
 	hunter.revived = true
 	hunter.scars = 1
 	c.B = null
 	c.saveRun()
 	var saved: String = c.save_text()
 	Voice._run_memory.clear()
-	c = start("voidsworn", saved)
+	c = start("sunward", saved)
 	hunter = c.hunterActive()
 	check(c.hunterBossOnly(hunter), "revived Eclipse returns at the boss")
 	c.B = {"hunter": hunter, "units": [], "cfg": {"kind": "boss"}}
 	voice = Voice.new()
 	voice.setup_from_rules(c, {})
-	check(voice._hunter_text("open") in voice.rival.D.deathless.final, "restart keeps ordinary final pool")
+	check(voice._hunter_text("open") in voice.rival.D.eclipse.final, "restart keeps ordinary final pool")
 
 func _init() -> void:
 	checkpoints()

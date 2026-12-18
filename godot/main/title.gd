@@ -5,6 +5,7 @@ const Brand := preload("res://ui/battle/brand.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: a save written before Wave 3.2 names factions by their old ids
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (fonts, buttons, rows, sound)
 const T3 := preload("res://ui/theme/t3_kit.gd")   # issue 3892: the Tier 3 kit's frame and settings controls (ST-4)
 const SKY_READ := preload("res://render/sky_read.gd")
@@ -352,7 +353,7 @@ func _playable_preview_run(run: Dictionary, fac_names: Dictionary) -> bool:
 	var map_d = run.get("map")
 	if not (map_d is Dictionary):
 		return false
-	var map_fac = (map_d as Dictionary).get("fac")
+	var map_fac := FactionIds.canon((map_d as Dictionary).get("fac"))   # the title reads the save before any migration
 	if not fac_names.is_empty() and not fac_names.has(map_fac):
 		return false
 	return true
@@ -366,7 +367,7 @@ func _run_preview(run: Dictionary, tables_path: String) -> String:
 	if not _playable_preview_run(run, fac_names):
 		return ""
 	var parts: PackedStringArray = []
-	var fac = run.get("fac")
+	var fac := FactionIds.canon(run.get("fac"))
 	if fac_names.has(fac):
 		parts.append(str(fac_names[fac]))
 	var sector = run.get("sector")

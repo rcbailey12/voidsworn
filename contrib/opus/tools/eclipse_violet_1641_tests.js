@@ -28,7 +28,8 @@ check('ECL_VIOLET is faction_looks deathless.weapon in sRGB (' + want + ')', () 
 check('eclCol: Eclipse ships get violet', () => T.eclCol({ fac: 'deathless' }) === want);
 check('eclCol: other factions keep green', () => ['voidsworn', 'corsair', 'ithar', 'chorus', 'hegemony'].every(f => T.eclCol({ fac: f }) === '#7dff9b'));
 check('Godot twin uses the same violet', () => new RegExp('const ECL_VIOLET := "' + want + '"').test(GD));
-check('Godot eclCol matches the browser rule', () => /func eclCol\(u\) -> String: return ECL_VIOLET if u != null and String\(u\.get\("fac", ""\)\) == "deathless" else "#7dff9b"/.test(GD));
+// R590: the Godot rule names Eclipse by its game id (eclipse); the frozen browser copy keeps the old id (deathless).
+check('Godot eclCol matches the browser rule', () => /func eclCol\(u\) -> String: return ECL_VIOLET if u != null and String\(u\.get\("fac", ""\)\) == "eclipse" else "#7dff9b"/.test(GD));
 for (const w of CALLOUTS) {
   check('browser: "' + w.trim() + '" uses eclCol, never a fixed green', () => {
     const lines = JS.split('\n').filter(l => l.includes("'" + w + "'"));

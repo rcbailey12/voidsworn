@@ -27,7 +27,7 @@ func _hull(world: Node3D, fx, id: String, at: Vector3) -> void:
 	box.subdivide_width = 23; box.subdivide_height = 3; box.subdivide_depth = 5
 	mi.mesh = box
 	r.add_child(mi)
-	fx.add_ship(id, r, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0, "meshes": [mi]})
+	fx.add_ship(id, r, {"faction": "sunward", "cls": "Battleship", "size": 1.0, "meshes": [mi]})
 
 func _wave(world: Node3D, fx, tag: String) -> Dictionary:
 	var ids: Array = []

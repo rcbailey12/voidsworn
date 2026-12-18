@@ -50,7 +50,7 @@ func _ship(world: Node3D, fx, id: String, cls: String, size: float, r: Node3D = 
 	bm.subdivide_depth = 3
 	mi.mesh = bm
 	r.add_child(mi)
-	fx.add_ship(id, r, {"faction": "voidsworn", "cls": cls, "size": size, "meshes": [mi], "flagship": flagship})
+	fx.add_ship(id, r, {"faction": "sunward", "cls": cls, "size": size, "meshes": [mi], "flagship": flagship})
 
 
 # Plays a death with the beat on or off; returns [planned core, first slow frame, last slow frame].

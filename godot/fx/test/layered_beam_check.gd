@@ -103,7 +103,7 @@ func _beam(weapon: String, faction: String, kind: int, expected_lenses: int, cal
 			var faction_col: Color = fx.faction_info(faction).weapon
 			_check(Vector3(p[12], p[13], p[14]).normalized().is_equal_approx(Vector3(faction_col.r, faction_col.g, faction_col.b).normalized()),
 				label + " uses the firing faction palette")
-	var glass := faction == "ithar"
+	var glass := faction == "glasswrights"
 	var rings := _rows("rng", 18, SH.RING_HARMONIC if glass else 3)
 	var harmonic := SH.RING.get_slice("if (rk == 6)", 1).get_slice("}", 0)
 	var scales_floor := (harmonic.contains("size / max(max(a3.x, a3.y), 1e-4)")
@@ -174,7 +174,7 @@ func _add_ship(id: String, at: Vector3, faction: String, shielded: bool) -> void
 func _shield_flares(weapon: String, faction: String) -> void:
 	_setup(false)
 	var thorn := weapon == "tendril"
-	var attacker := "chorus" if thorn else "voidsworn"
+	var attacker := "chorus" if thorn else "sunward"
 	_add_ship("A", SOURCE, attacker, false)
 	_add_ship("T", TARGET, faction, true)
 	var result := fx.volley("A", "bio" if thorn else "lance", "T", {"weapon_id": weapon, "shots": [true],
@@ -186,7 +186,7 @@ func _shield_flares(weapon: String, faction: String) -> void:
 		return
 	var p: Vector3 = result.points[0]
 	var muzzle: Vector3 = result.muzzles[0].p
-	var contact: Color = Color.WHITE if faction == "hegemony" else SH.shield_contact_color(faction, FLOOK.shield(faction))
+	var contact: Color = Color.WHITE if faction == "meridian" else SH.shield_contact_color(faction, FLOOK.shield(faction))
 	var expected := Vector3(contact.r, contact.g, contact.b)
 	var power: Color = FLOOK.weapon(attacker)
 	var firing := Vector3(power.r, power.g, power.b).normalized()
@@ -218,11 +218,11 @@ func _shield_flares(weapon: String, faction: String) -> void:
 	await _release()
 
 
-func _null_contact(absorbed: bool, faction := "hegemony", v2 := false) -> void:
+func _null_contact(absorbed: bool, faction := "meridian", v2 := false) -> void:
 	var old_v2 := OS.get_environment("VS_WOUNDS_V2")
 	OS.set_environment("VS_WOUNDS_V2", "1" if v2 else "0")
 	_setup(false)
-	_add_ship("A", SOURCE, "deathless", false)
+	_add_ship("A", SOURCE, "eclipse", false)
 	_add_ship("T", TARGET, faction, absorbed)
 	var target = fx.ship("T")
 	fx.dstate["hit_logging"] = true
@@ -274,20 +274,20 @@ func _run() -> void:
 	_check(ring_vertex.contains("px_world(36.0") and SH.COMMON.contains("return px * fx_px"),
 		"the harmonic ring floor follows fx_px and turns off with the other floors")
 	for calm in [false, true]:
-		await _beam("lance", "voidsworn", SH.RIB_LANCE, 3, calm)
-		await _beam("lance", "corsair", SH.RIB_LANCE, 3, calm)
-		await _beam("nlance", "deathless", SH.RIB_NULL_LANCE, 5, calm)
-		await _beam("ion", "hegemony", SH.RIB_ION, 3, calm)
-		await _beam("pulsar", "ithar", SH.RIB_PULSAR, 0, calm)
-		await _beam("turret", "ithar", SH.RIB_NEEDLE, 0, calm)
-	for faction in ["hegemony", "corsair"]:
+		await _beam("lance", "sunward", SH.RIB_LANCE, 3, calm)
+		await _beam("lance", "hullbreakers", SH.RIB_LANCE, 3, calm)
+		await _beam("nlance", "eclipse", SH.RIB_NULL_LANCE, 5, calm)
+		await _beam("ion", "meridian", SH.RIB_ION, 3, calm)
+		await _beam("pulsar", "glasswrights", SH.RIB_PULSAR, 0, calm)
+		await _beam("turret", "glasswrights", SH.RIB_NEEDLE, 0, calm)
+	for faction in ["meridian", "hullbreakers"]:
 		await _shield_flares("lance", faction)
 		await _shield_flares("tendril", faction)
 	await _null_contact(false)
 	await _null_contact(true)
 	await _null_contact(false, "chorus")
-	await _null_contact(false, "hegemony", true)
-	await _null_contact(true, "hegemony", true)
+	await _null_contact(false, "meridian", true)
+	await _null_contact(true, "meridian", true)
 	if failures == 0:
 		print("PASS: layered beam routing, charge, timing, harmonics, lenses, Glasswright emitted dispersion and null contact")
 	quit(1 if failures else 0)

@@ -72,7 +72,7 @@ func _ship(battle: Node3D, effects: FX) -> SHIP:
 	var core := Marker3D.new()
 	core.name = "hp_core"
 	ship_root.add_child(core)
-	effects.add_ship("target", ship_root, {"faction": "corsair", "cls": "Cruiser", "shielded": true})
+	effects.add_ship("target", ship_root, {"faction": "hullbreakers", "cls": "Cruiser", "shielded": true})
 	return effects.ship("target")
 
 
@@ -156,7 +156,7 @@ func _start_dense_cut(effects: FX, ship: SHIP, cut: DEATH.CutWork) -> void:
 	plane.subdivide_width = 24
 	plane.subdivide_depth = 24
 	var arrays := plane.get_mesh_arrays()
-	cut.inputs = {"seeds": PackedVector3Array([Vector3.ZERO]), "faction": "corsair", "sites": false, "surfs": [
+	cut.inputs = {"seeds": PackedVector3Array([Vector3.ZERO]), "faction": "hullbreakers", "sites": false, "surfs": [
 		{"arrays": arrays, "xf": Transform3D.IDENTITY, "mat": StandardMaterial3D.new()},
 		{"arrays": arrays, "xf": Transform3D(Basis.IDENTITY, Vector3.UP), "mat": StandardMaterial3D.new()}]}
 	cut.task = effects.submit_death_cut(DEATH._run_cut.bind(cut, effects.cut_abort, false))

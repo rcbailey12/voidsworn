@@ -34,12 +34,12 @@ func _init() -> void:
 		return api.R.B
 	# one admiral per faction, with three branch rows and a capstone that all carry a TREE_FX effect
 	var cases := {
-		"voidsworn": ["malek", ["malek:A:0:0", "malek:B:0:0", "malek:C:0:0", "malek:cap:1"]],
-		"hegemony": ["kassar", ["kassar:A:0:0", "kassar:B:0:0", "kassar:C:0:0", "kassar:cap:0"]],
-		"corsair": ["grax", ["grax:A:0:0", "grax:B:0:0", "grax:C:0:0", "grax:cap:0"]],
+		"sunward": ["malek", ["malek:A:0:0", "malek:B:0:0", "malek:C:0:0", "malek:cap:1"]],
+		"meridian": ["kassar", ["kassar:A:0:0", "kassar:B:0:0", "kassar:C:0:0", "kassar:cap:0"]],
+		"hullbreakers": ["grax", ["grax:A:0:0", "grax:B:0:0", "grax:C:0:0", "grax:cap:0"]],
 		"chorus": ["razormaw", ["razormaw:A:0:0", "razormaw:B:0:1", "razormaw:C:0:0", "razormaw:cap:0"]],
-		"ithar": ["vaelen", ["vaelen:A:0:0", "vaelen:B:0:0", "vaelen:C:0:0", "vaelen:cap:1"]],
-		"deathless": ["nekhet", ["nekhet:A:0:0", "nekhet:B:0:1", "nekhet:C:0:0", "nekhet:cap:0"]]
+		"glasswrights": ["vaelen", ["vaelen:A:0:0", "vaelen:B:0:0", "vaelen:C:0:0", "vaelen:cap:1"]],
+		"eclipse": ["nekhet", ["nekhet:A:0:0", "nekhet:B:0:1", "nekhet:C:0:0", "nekhet:cap:0"]]
 	}
 	for fac in cases.keys():
 		var id: String = cases[fac][0]
@@ -61,7 +61,7 @@ func _init() -> void:
 		check(c.SAVED_RUN != null and c.SAVED_RUN["lineage"]["id"] == id, fac + ": the real load path did not restore the saved run")
 		c.ACT_continueRun()                # the title screen's Continue button: the real way a saved run starts again
 		check(c.RUN != null and c.RUN["lineage"]["id"] == id, fac + ": Continue did not restore the saved run")
-		var cfg := {"kind": "battle", "fac": "hegemony", "col": 1, "seed": 7, "obj": "rout", "shape": "open", "map": "belt", "enemies": [{"tpl": "h_picket"}]}
+		var cfg := {"kind": "battle", "fac": "meridian", "col": 1, "seed": 7, "obj": "rout", "shape": "open", "map": "belt", "enemies": [{"tpl": "h_picket"}]}
 		c.start_battle(cfg)
 		check(c.B != null, fac + ": start_battle did not build a battle")
 		var got := {}

@@ -157,7 +157,7 @@ static func shared_traits(r: RefCounted, guns: Array) -> Dictionary:
 # 2nd hex up to the gun's best range; past best range that cost stays at its cap and the gun's own falloff comes on top.
 # Worked examples on the Sunward lance at its best range and one hex past it, computed by the rules' own nearRangeCost
 # and the falloff term of _hitChance_raw (over x fall).
-const NEAR_EXAMPLE := ["voidsworn", "lance"]
+const NEAR_EXAMPLE := ["sunward", "lance"]
 
 
 static func near_range_example(r: RefCounted, past := 0) -> Dictionary:

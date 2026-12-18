@@ -35,8 +35,8 @@ static func nova(fx, ship, target: Vector3, pace: float, style: String) -> float
 	if ship.root.has_method("visual_position"):
 		legacy_from = ship.root.visual_position() + Vector3.UP * 2.0
 	if not NOVA_STYLES.has(style):
-		var shell := Color(1.0, 0.8, 0.5) if ship.faction == "voidsworn" else LOOK.weapon(ship.faction)
-		var blast := Color(1.0, 0.7, 0.4) if ship.faction == "voidsworn" else shell
+		var shell := Color(1.0, 0.8, 0.5) if ship.faction == "sunward" else LOOK.weapon(ship.faction)
+		var blast := Color(1.0, 0.7, 0.4) if ship.faction == "sunward" else shell
 		ship.legacy_pulse(fx)
 		fx.spr(legacy_from, fire, flight, shell, 4.0, 6.6, 6.6, SH.SPR_NOVA_LEGACY, (target - legacy_from) / flight)
 		fx.later(impact, func nova_legacy_land() -> void:
@@ -50,7 +50,7 @@ static func nova(fx, ship, target: Vector3, pace: float, style: String) -> float
 	var axis := _axis(dv, ship.dir_world(Vector3.RIGHT))
 	var crown := style == "crown_lance"
 	var ember := LOOK.weapon(ship.faction)
-	var pale: Color = ship.fac["accent"] if ship.faction == "voidsworn" else ember.lerp(Color.WHITE, 0.32)
+	var pale: Color = ship.fac["accent"] if ship.faction == "sunward" else ember.lerp(Color.WHITE, 0.32)
 	var trim := pale if crown else ember
 	var k: float = ship.scale_k()
 	var size := 4.0 * k
@@ -98,7 +98,7 @@ static func nova(fx, ship, target: Vector3, pace: float, style: String) -> float
 		mat.set_shader_parameter("soft_flash", 1.0)
 		mat.set_shader_parameter("calm_intensity", 0.4)
 		fx.light(target, impact, 0.39, 6.0, trim, 0, 32.0, false, true)
-		fx.ring(target, Vector3.UP, impact, 0.65, trim, 1.9, 5.0, 37.0, 1 if ship.faction == "voidsworn" else _shape(ship), 0.0, 0.0, 94.0)
+		fx.ring(target, Vector3.UP, impact, 0.65, trim, 1.9, 5.0, 37.0, 1 if ship.faction == "sunward" else _shape(ship), 0.0, 0.0, 94.0)
 		fx.dst(target, impact, 0.48, 6.0, 40.0, 0, 0.62)
 		if crown:
 			fx.ring(target + Vector3.UP * 0.6, Vector3.UP, impact + 0.15, 0.69, pale, 1.65, 5.5, 43.0, _shape(ship), 0.0, 0.0, 90.0)
@@ -277,7 +277,7 @@ static func bay(fx, ship, mouth: Vector3, normal: Vector3, toward: Vector3, t: f
 			var lip: Vector3 = seat.get("p", mouth) + lip_n * k * 0.14 + side * rail * 0.65 * k
 			fx.stk(lip, t + 0.18, 0.39, c, 1.3, k * 4.9, k * 0.42, 0, out * 5.0, 0.0, 0.0, 3.0, 18.0)
 			var vel: Vector3 = out * 3.1 + side * rail
-			if ship.faction == "ithar":
+			if ship.faction == "glasswrights":
 				fx.spr(lip, t + 0.18, 0.65, ship.fac.damage_glow, 0.43, k * 0.45, k * 0.25, 16, vel, 1.8)
 			else:
 				fx.spr(lip, t + 0.18, 0.65, c, 0.43, k * 0.6, k * 3.2, 20 if ship.faction == "chorus" else 27, vel, 1.8)

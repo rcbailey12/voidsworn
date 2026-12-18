@@ -74,7 +74,7 @@ func _run() -> void:
 	for i in 20:
 		var mi := _mesh(null)
 		scene.add_child(mi)
-		mi.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "voidsworn", true))
+		mi.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "sunward", true))
 		hulls.append(mi)
 	var plain := _mesh(StandardMaterial3D.new())
 	scene.add_child(plain)
@@ -94,7 +94,7 @@ func _run() -> void:
 	scene.add_child(late)
 	await _frames(3)
 	check(not _rim(late), "a plain mesh got the rim layer before its hull material was set")
-	late.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "deathless", true))
+	late.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "eclipse", true))
 	WATCH.touch(late)
 	WATCH.touch(late)   # twice in a frame queues it once
 	before = w.flushes
@@ -108,14 +108,14 @@ func _run() -> void:
 	LOOK.v2_force = 0
 	var pale := _mesh(null)
 	scene.add_child(pale)
-	pale.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "ithar", true))
+	pale.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "glasswrights", true))
 	await _frames(2)
 	check(not _rim(pale), "a legacy Glasswright hull joined a rim light layer (READ ithar rim_light is 0)")
 	check(_fogless(pale), "a Glasswright hull lost the nebula fog guard")
 	LOOK.v2_force = 1
 	var pearl := _mesh(null)
 	scene.add_child(pearl)
-	pearl.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "ithar", true))
+	pearl.set_surface_override_material(0, LOOK.hull(StandardMaterial3D.new(), "glasswrights", true))
 	await _frames(2)
 	LOOK.v2_force = -1
 	check(not _rim(pearl), "a V2 Glasswright hull joined a rim light layer")

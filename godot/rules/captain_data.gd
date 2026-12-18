@@ -2,13 +2,14 @@ extends RefCounted
 ## CaptainData is plain save data. Perks, offer and pending are the existing progression state.
 
 const Portraits = preload("res://portraits/portraits.gd")
+const FactionIds = preload("res://rules/faction_ids.gd")
 const CALLSIGNS := {
-	"voidsworn": ["Cinder", "Vigil", "Vesper", "Flint", "Lantern", "Kiln", "Tinder", "Kindle"],
-	"corsair": ["Scrap", "Maw", "Knuckle", "Rust", "Crowbar", "Sparks", "Rivet", "Jackal"],
-	"ithar": ["Facet", "Glint", "Prism", "Mirage", "Halation", "Shard", "Afterlight", "Veil"],
-	"deathless": ["Echo", "Latch", "Null", "Relay", "Cipher", "Wake", "Archive", "Trace"],
+	"sunward": ["Cinder", "Vigil", "Vesper", "Flint", "Lantern", "Kiln", "Tinder", "Kindle"],
+	"hullbreakers": ["Scrap", "Maw", "Knuckle", "Rust", "Crowbar", "Sparks", "Rivet", "Jackal"],
+	"glasswrights": ["Facet", "Glint", "Prism", "Mirage", "Halation", "Shard", "Afterlight", "Veil"],
+	"eclipse": ["Echo", "Latch", "Null", "Relay", "Cipher", "Wake", "Archive", "Trace"],
 	"chorus": ["Spore", "Thorn", "Hush", "Drift", "Bloom", "Pollen", "Tendril", "Hollow"],
-	"hegemony": ["Vector", "Ledger", "Needle", "Marker", "Grid", "Relay", "Abacus", "Compass"],
+	"meridian": ["Vector", "Ledger", "Needle", "Marker", "Grid", "Relay", "Abacus", "Compass"],
 }
 
 
@@ -41,7 +42,7 @@ static func perk_pool(known: Array, owned: Array, ship: Dictionary, _can_brace: 
 
 
 static func make(id: String, fac: String, full_name: String, xp = 0, rank = 0, perks: Array = []) -> Dictionary:
-	var pool: Array = CALLSIGNS.get(fac, CALLSIGNS["voidsworn"])
+	var pool: Array = CALLSIGNS.get(fac, CALLSIGNS["sunward"])
 	# Identity draws use the captain's key, not the run's rules random stream.
 	return {"captain_id": id, "portrait_id": "", "full_name": full_name,
 		"callsign": pool[posmod(identity_hash(id + "|" + full_name), pool.size())], "rank": rank, "xp": xp,
@@ -52,7 +53,7 @@ static func migrate(data, id: String, fac: String, perks: Dictionary) -> Diction
 	var c: Dictionary = data if data is Dictionary else {}
 	var name = c.get("full_name", c.get("name", "Captain"))
 	if not (name is String) or name.strip_edges().is_empty(): name = "Captain"
-	var faction := str(c.get("fac", fac))
+	var faction := FactionIds.canon(c.get("fac", fac))   # R590: a captain read before its save migrated may hold an old id
 	if not CALLSIGNS.has(faction): faction = fac
 	if not (c.get("captain_id") is String) or c["captain_id"].is_empty(): c["captain_id"] = id
 	var defaults := make(c["captain_id"], faction, name)

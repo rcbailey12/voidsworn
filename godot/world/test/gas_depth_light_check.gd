@@ -163,7 +163,7 @@ func _sample_g(img: Image, box: Vector4, p: Vector2) -> float:
 
 
 func _check_faction_neutral() -> void:
-	var a := _build_fixture("max", "voidsworn", false)
+	var a := _build_fixture("max", "sunward", false)
 	var b := _build_fixture("max", "chorus", false)
 	var pa: Dictionary = a.living._gas_patches[0]
 	var pb: Dictionary = b.living._gas_patches[0]
@@ -177,7 +177,7 @@ func _check_faction_neutral() -> void:
 
 
 func _check_combat_lights() -> void:
-	var f := _build_fixture("max", "corsair", true)
+	var f := _build_fixture("max", "hullbreakers", true)
 	var living = f.living
 	var fx = f.fx
 	var hw: Callable = f.hw
@@ -269,10 +269,10 @@ func _check_combat_lights() -> void:
 func _run() -> void:
 	OS.set_environment("VS_NEBULA_ROUTE", "fog")
 	for quality in ["max", "high", "low"]:
-		var f := _build_fixture(quality, "corsair", false)
+		var f := _build_fixture(quality, "hullbreakers", false)
 		_check_layers(f.living, quality)
 		f.host.free()
-	var calm := _build_fixture("max", "corsair", false, false)
+	var calm := _build_fixture("max", "hullbreakers", false, false)
 	_check(calm.living._corona_mmi == null and calm.living.storm_mats.is_empty(),
 		"nebula-only world builds no storm corona or flash materials")
 	calm.host.free()

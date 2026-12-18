@@ -73,7 +73,7 @@ func _run() -> void:
 	print("[inside] renderer=%s adapter=%s" % [RenderingServer.get_current_rendering_method(), RenderingServer.get_video_adapter_name()])
 	var box := _env("PROBE_BOX", "") == "1"
 	var warmed := false
-	for spec in _env("PROBE_SHIPS", "hegemony:Super-dreadnought,voidsworn:Frigate,corsair:Battle-barge").split(","):
+	for spec in _env("PROBE_SHIPS", "meridian:Super-dreadnought,sunward:Frigate,hullbreakers:Battle-barge").split(","):
 		var fac: String = spec.split(":")[0]
 		var cls: String = spec.split(":")[1]
 		var tag := ("%s_%s" % [fac, cls]).to_lower().replace("-", "")

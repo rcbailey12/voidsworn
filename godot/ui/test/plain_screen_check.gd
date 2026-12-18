@@ -188,7 +188,7 @@ func _screens() -> void:
 	c.META["mastery"]["vex"] = 195
 	c.META["renown"] = 38
 	c.rng.rnd_seed(805)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	var flagship: Dictionary = c.flagshipOf()
 	flagship["name"] = "Relentless Ember"
 	flagship["cap"]["full_name"] = "Garrick Vashti"

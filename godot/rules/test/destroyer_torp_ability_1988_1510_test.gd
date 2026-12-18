@@ -76,12 +76,12 @@ func _collect_wgas_tints(node: Node, out: Array) -> void:
 
 func _check_tables_and_abilities(R) -> void:
 	var expected_hulls := {
-		"h_interdictor": "hegemony",
-		"h_interdictor_e": "hegemony",
+		"h_interdictor": "meridian",
+		"h_interdictor_e": "meridian",
 		"b_spitter": "chorus",
 		"b_spitter_s": "chorus",
-		"d_jackal": "deathless",
-		"d_jackal_h": "deathless",
+		"d_jackal": "eclipse",
+		"d_jackal_h": "eclipse",
 	}
 	for hid in expected_hulls:
 		var h: Dictionary = R.HULLS.get(hid, {})
@@ -103,9 +103,9 @@ func _check_tables_and_abilities(R) -> void:
 				"%s uses 1.5 evasion in battle and campaign" % weapon)
 
 	var expected_names := {
-		"hegemony": "Module torpedo",
+		"meridian": "Module torpedo",
 		"chorus": "Seed-pod torpedo",
-		"deathless": "Shade torpedo",
+		"eclipse": "Shade torpedo",
 	}
 	for fac in expected_names:
 		var wname := str(R.FAC_WNAMES.get(fac, {}).get("torp", ""))
@@ -115,7 +115,7 @@ func _check_tables_and_abilities(R) -> void:
 
 	var raw_doc: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
 	var tbl: Dictionary = raw_doc["tables"]
-	for fac in ["hegemony", "chorus", "deathless"]:
+	for fac in ["meridian", "chorus", "eclipse"]:
 		var pool: Array = tbl["FAC_WPOOL"].get(fac, [])
 		_check(pool.has("torp"), "FAC_WPOOL.%s includes torp" % fac)
 
@@ -153,9 +153,9 @@ func _check_tables_and_abilities(R) -> void:
 
 func _check_sim_torp_firing(R) -> void:
 	var cases := [
-		["hegemony", "h_interdictor", "Module torpedo"],
+		["meridian", "h_interdictor", "Module torpedo"],
 		["chorus", "b_spitter", "Seed-pod torpedo"],
-		["deathless", "d_jackal", "Shade torpedo"],
+		["eclipse", "d_jackal", "Shade torpedo"],
 	]
 	for row in cases:
 		var fac: String = row[0]
@@ -165,7 +165,7 @@ func _check_sim_torp_firing(R) -> void:
 			{"uid": "p1", "tpl": tpl, "name": "Test Destroyer", "mk": 1, "mods": [],
 				"hp": R.HULLS[tpl]["hp"], "cap": {"name": "Lead", "full_name": "Lead", "rank": 0, "xp": 0, "perks": []}}
 		], "relics": [], "boons": [], "heat": [], "flags": {}}
-		R.startBattle({"seed": 1988, "fac": "voidsworn", "kind": "battle", "col": 1, "obj": "rout",
+		R.startBattle({"seed": 1988, "fac": "sunward", "kind": "battle", "col": 1, "obj": "rout",
 			"map": "belt", "shape": "open", "enemies": [{"tpl": "penitent"}]})
 		var shooter = null
 		var target = null
@@ -208,9 +208,9 @@ func _check_fx_and_audio() -> void:
 	# 1. Audio cue resolution (no new audio files)
 	var sfx = SfxScript.new()
 	root.add_child(sfx)
-	var want_cues := {"hegemony": "torp", "chorus": "torp_sac", "deathless": "torp"}
+	var want_cues := {"meridian": "torp", "chorus": "torp_sac", "eclipse": "torp"}
 	for fac in want_cues:
-		var resolved: String = {"corsair": "torp_rocket", "chorus": "torp_sac", "ithar": "torp_star", "voidsworn": "torp_heavy"}.get(fac, "torp")
+		var resolved: String = {"hullbreakers": "torp_rocket", "chorus": "torp_sac", "glasswrights": "torp_star", "sunward": "torp_heavy"}.get(fac, "torp")
 		_check(resolved == want_cues[fac] and sfx.cues.has(resolved),
 			"%s torpedo audio cue resolves to existing cue '%s'" % [fac, resolved])
 		_check(WEAP.look_of("torp", "torp", fac) == "torp", "%s torp look_of == 'torp'" % fac)
@@ -229,7 +229,7 @@ func _check_fx_and_audio() -> void:
 		var mode_env: String = mode_row[1]
 		OS.set_environment("VS_LAYER_SPLIT", mode_env)
 		LAYERS.reset()
-		for fac in ["hegemony", "chorus", "deathless"]:
+		for fac in ["meridian", "chorus", "eclipse"]:
 			var fx := RecordFX.new()
 			root.add_child(fx)
 			fx.manual = true
@@ -245,20 +245,20 @@ func _check_fx_and_audio() -> void:
 				var p: Dictionary = proj_list[0]
 				var body: Node3D = p["mesh"]
 				# Kit body fallback check until #1943 GLBs land
-				var expected_glb := WEAP.MUNITIONS_DIR + "%s_torp.glb" % fac
+				var expected_glb := WEAP.munition_path(fac, "torp")
 				var has_glb := ResourceLoader.exists(expected_glb) or FileAccess.file_exists(expected_glb)
 				_check((body.find_child("kit_body", true, false) != null) == has_glb,
 					"[%s] %s torpedo body matches kit/fallback availability (has_glb=%s)" % [mode_tag, fac, str(has_glb)])
 				var motor := body.get_meta("motor") as ShaderMaterial
 				var core_t: Vector3 = motor.get_shader_parameter("core_tint")
 				var eng_t: Vector3 = motor.get_shader_parameter("tint")
-				if fac == "deathless":
+				if fac == "eclipse":
 					_check(eng_t.z > eng_t.x and eng_t.x > eng_t.y and core_t.z > core_t.x and core_t.x > core_t.y,
 						"[%s] Eclipse torpedo drive glow is strictly violet-white (eng=%s, core=%s)" % [mode_tag, str(eng_t), str(core_t)])
 				elif fac == "chorus":
 					_check(eng_t.y > eng_t.x and eng_t.x > eng_t.z and core_t.y > core_t.x and core_t.x > core_t.z,
 						"[%s] Chorus torpedo drive glow is bile/olive (eng=%s, core=%s)" % [mode_tag, str(eng_t), str(core_t)])
-				elif fac == "hegemony":
+				elif fac == "meridian":
 					_check(eng_t.z > eng_t.y and eng_t.y > eng_t.x and core_t.z > core_t.y and core_t.y > core_t.x,
 						"[%s] Directorate torpedo drive glow is cool blue-white (eng=%s, core=%s)" % [mode_tag, str(eng_t), str(core_t)])
 
@@ -281,26 +281,26 @@ func _check_fx_and_audio() -> void:
 					var tr_mat := (p["trail"]["mi"] as MeshInstance3D).material_override as ShaderMaterial
 					var ts := float(tr_mat.get_shader_parameter("trail_style"))
 					var tr_eng: Vector4 = tr_mat.get_shader_parameter("eng")
-					if fac == "deathless":
+					if fac == "eclipse":
 						_check(is_equal_approx(ts, 0.0) and tr_eng.z > tr_eng.x and tr_eng.x > tr_eng.y,
 							"[%s] Eclipse torpedo trail uses style 0 violet strip with zero orange style-3 sparkle" % mode_tag)
 					elif fac == "chorus":
 						_check(is_equal_approx(ts, 2.0) and tr_eng.y > tr_eng.x and tr_eng.x > tr_eng.z,
 							"[%s] Chorus torpedo trail uses organic style 2 bile/olive strip" % mode_tag)
-					elif fac == "hegemony":
+					elif fac == "meridian":
 						_check(is_equal_approx(ts, 0.0) and tr_eng.z > tr_eng.y and tr_eng.y > tr_eng.x,
 							"[%s] Directorate torpedo trail uses style 0 cool blue-white strip" % mode_tag)
 				if fac == "chorus":
 					var bio_puffs := fx.sprites.filter(func(r): return int(r["kind"]) == 20)
 					_check(saw_hatch_bio and bio_puffs.size() >= 3,
 						"[%s] Chorus torpedo emits organic spore puffs at hatch, ignition, and flight (count=%d)" % [mode_tag, bio_puffs.size()])
-				elif fac == "deathless":
+				elif fac == "eclipse":
 					var bad_violet := wgas_samples.filter(func(s):
 						var t: Vector3 = s["tint"]
 						return not (t.z >= t.x and t.x >= t.y))
 					_check(not wgas_samples.is_empty() and bad_violet.is_empty(),
 						"[%s] Eclipse torpedo hatch/ignition/flight wgas stays strictly violet (samples=%d, bad=%d)" % [mode_tag, wgas_samples.size(), bad_violet.size()])
-				elif fac == "hegemony":
+				elif fac == "meridian":
 					var bad_blue := wgas_samples.filter(func(s):
 						var t: Vector3 = s["tint"]
 						return not (t.z >= t.y and t.y >= t.x))
@@ -324,15 +324,15 @@ func _check_fx_and_audio() -> void:
 				_check(fx_pd.spark_factions.is_empty(), "[%s] Chorus torpedo shoot-down emits 0 metal sparks" % mode_tag)
 				var bio_pd := fx_pd.sprites.filter(func(r): return int(r["kind"]) == 20)
 				_check(bio_pd.size() >= 3, "[%s] Chorus torpedo shoot-down emits organic spore puffs" % mode_tag)
-			elif fac == "deathless":
-				_check(not fx_pd.spark_factions.is_empty() and fx_pd.spark_factions.all(func(f): return f == "deathless"),
+			elif fac == "eclipse":
+				_check(not fx_pd.spark_factions.is_empty() and fx_pd.spark_factions.all(func(f): return f == "eclipse"),
 					"[%s] Eclipse torpedo shoot-down sparks stay strictly deathless violet (got %s)" % [mode_tag, str(fx_pd.spark_factions)])
 			fx_pd.release()
 			fx_pd.free()
 
 		# Low-quality parity check (Codex Run 3): all 3 faction torpedoes still emit their faction ignition puff
 		# in BOTH stock (off) and layered modes with 0 wpn_trail_exhaust_plume and 0 metal sparks.
-		for fac in ["hegemony", "chorus", "deathless"]:
+		for fac in ["meridian", "chorus", "eclipse"]:
 			var fx_low := RecordFX.new()
 			root.add_child(fx_low)
 			fx_low.manual = true
@@ -367,14 +367,14 @@ func _check_fx_and_audio() -> void:
 				var bio_after_ig: int = fx_low.sprites.filter(func(r): return int(r["kind"]) == 20).size()
 				_check(bio_before_ig >= 1 and bio_after_ig > bio_before_ig,
 					"[%s][low] Chorus torpedo emits hatch and ignition spore puffs (before=%d, after=%d)" % [mode_tag, bio_before_ig, bio_after_ig])
-			elif fac == "deathless":
+			elif fac == "eclipse":
 				var bad_lv := low_wgas.filter(func(s):
 					var t: Vector3 = s["tint"]
 					return not (t.z >= t.x and t.x >= t.y))
 				_check(saw_low_ig_cool and not low_wgas.is_empty() and bad_lv.is_empty(),
 					"[%s][low] Eclipse torpedo emits violet ignition puff with zero non-violet tints (cool=%s, samples=%d, bad=%d)" % [
 						mode_tag, str(saw_low_ig_cool), low_wgas.size(), bad_lv.size()])
-			elif fac == "hegemony":
+			elif fac == "meridian":
 				var bad_lb := low_wgas.filter(func(s):
 					var t: Vector3 = s["tint"]
 					return not (t.z >= t.y and t.y >= t.x))
@@ -391,7 +391,7 @@ func _check_fx_and_audio() -> void:
 		fx_vs.setup({"quality": "high", "reduce_flashing": false, "shake": 0.0, "seed": 1990})
 		fx_vs.now = 2.0
 		WEAP.volley_points(fx_vs, Vector3.ZERO, "torp", Vector3(64.0, 0.0, 0.0),
-			{"weapon_id": "torp", "faction": "voidsworn", "shots": [true], "pd": 0})
+			{"weapon_id": "torp", "faction": "sunward", "shots": [true], "pd": 0})
 		var pvs: Dictionary = fx_vs.dstate["proj"][0]
 		while fx_vs.now < float(pvs["t0"]) + 0.45:
 			fx_vs.step(1.0 / 60.0)

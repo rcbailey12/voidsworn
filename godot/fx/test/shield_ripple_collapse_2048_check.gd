@@ -111,7 +111,7 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"camera": cam, "quality": "high", "shake": 0.0})
-	var shielded_factions := ["voidsworn", "hegemony", "corsair", "ithar"]
+	var shielded_factions := ["sunward", "meridian", "hullbreakers", "glasswrights"]
 	for i in shielded_factions.size():
 		var fac: String = shielded_factions[i]
 		var s = _box_ship(world, fx, "sh_" + fac, fac, Vector3((i - 1.5) * 30.0, 0.0, 0.0))

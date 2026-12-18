@@ -40,7 +40,7 @@ func _run() -> void:
 	if not err.is_empty(): printerr(err); quit(1); return
 	C.fixed_clock = true
 	C.seed_rng(4000)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["credits"] = 650
 	C.RUN["cpCap"] = 40
 	C.RUN["inventory"] = ["chaser", "prow"]

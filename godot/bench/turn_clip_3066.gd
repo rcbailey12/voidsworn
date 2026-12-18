@@ -178,7 +178,7 @@ func _setup_view() -> void:
 		wld.name = "World"
 		world.add_child(wld)
 		wld.build({"map": {}, "terrain": {}, "units": [{"q": -3, "r": -2}, {"q": 3, "r": 2}], "round": 1},
-			{"biome": {"rock": "stone", "planet": 4}, "fac": "corsair", "hex_world": board.hex_world, "camera": cam,
+			{"biome": {"rock": "stone", "planet": 4}, "fac": "hullbreakers", "hex_world": board.hex_world, "camera": cam,
 			"environment": env, "quality": "max", "seed": 7, "key_light": key, "sky_stage": 1})
 		var t0 := Time.get_ticks_msec()
 		await process_frame
@@ -226,7 +226,7 @@ func _path(name: String) -> Array:
 func _fly(route: String, r_cam: float, seconds: float, out: String) -> Dictionary:
 	var path := _path(route)
 	var ship: Dictionary = SHIPS[ROUTES[route]["ship"]]
-	var u := {"id": "v3066", "fac": "voidsworn", "cls": ship.cls, "tpl": ship.tpl, "code": ship.code, "facing": 0,
+	var u := {"id": "v3066", "fac": "sunward", "cls": ship.cls, "tpl": ship.tpl, "code": ship.code, "facing": 0,
 		"size": ship.size, "q": 0, "r": 0, "side": "player", "hp": 100, "maxHp": 100, "squadron": false}
 	seed(2070)
 	var sv = SV.new()

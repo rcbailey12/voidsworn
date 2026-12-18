@@ -62,7 +62,7 @@ func _load_to_cover(b: Node, k: int) -> bool:
 
 
 func _args_for(k: int) -> Dictionary:
-	return {"seed": "1001", "fac": "corsair", "map": "storm", "no-tips": true, "sliced-load": true,
+	return {"seed": "1001", "fac": "hullbreakers", "map": "storm", "no-tips": true, "sliced-load": true,
 		"quality": "high", "nebula_wake": "true", "taa": false}
 
 
@@ -380,7 +380,7 @@ func _model_reuse(b: Node) -> void:
 	await process_frame
 	_check(retired.get_ref() == null, "title textures leave with the showcase before the next fleet loads")
 	await _title_hull_lifetime(path)
-	var unit := {"id": "old", "code": key, "fac": "voidsworn", "cls": "Frigate", "facing": 0}
+	var unit := {"id": "old", "code": key, "fac": "sunward", "cls": "Frigate", "facing": 0}
 	b._preload[path] = ResourceLoader.load(path)
 	var paint: Dictionary = b._stage_model_paint(path)
 	var first := SV.new()
@@ -423,7 +423,7 @@ func _title_hull_lifetime(path: String) -> void:
 		var sc = preload("res://scenes/battle/battle.tscn").instantiate()
 		sc.showcase = true
 		sc.title_backdrop = true
-		sc.args = {"sliced-load": true, "quality": "high", "fac": "ithar", "seed": visit[0], "map": visit[1]}
+		sc.args = {"sliced-load": true, "quality": "high", "fac": "glasswrights", "seed": visit[0], "map": visit[1]}
 		root.add_child(sc)
 		var deadline := Time.get_ticks_msec() + 30000
 		while not sc.showcase_ready and Time.get_ticks_msec() < deadline:
@@ -475,7 +475,7 @@ func _rock_buffers() -> void:
 
 func _clean_cut_stock(fx) -> void:
 	var ship := FxShip.new()
-	var key := ["asset", "ship", "voidsworn"]
+	var key := ["asset", "ship", "sunward"]
 	var job := {"built": true, "stage_stock_key": key, "meshes": [ArrayMesh.new()]}
 	ship.set_meta("cut_job", job)
 	ship.damage_revision = 1

@@ -6,7 +6,7 @@ const Rocks := preload("res://world/world_rocks.gd")
 const Podium := preload("res://ui/campaign/flagship_podium.gd")
 const Stamp := preload("res://tools/picture_provenance.gd")
 const FLAGS := ["LUT", "DOF", "SSR", "LENSING", "SHOCKWAVE", "DECALS"]
-const REFLECTIVE := {"ithar": "i_blade", "deathless": "d_harvester", "chorus": "b_spitter"}
+const REFLECTIVE := {"glasswrights": "i_blade", "eclipse": "d_harvester", "chorus": "b_spitter"}
 const SEED := 4207
 const STEP := 1.0 / 60.0
 const CELL := Vector2i(640, 360)
@@ -306,7 +306,7 @@ func _timings() -> bool:
 		_flags(effect.get(mode, []))
 		Look.tune = tune_was.duplicate(true)
 		if mode == "ssr_all":
-			Look.tune["ssr_hulls"] = ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]
+			Look.tune["ssr_hulls"] = ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]
 		elif mode == "ssr_64":
 			Look.tune["ssr_steps"] = 64
 		elif mode == "pearl_free":

@@ -122,7 +122,7 @@ func _spend_slots(fx: FX, at: float, full: bool) -> bool:
 func _check_torpedo(weapon: String, full: bool) -> void:
 	var fx := _effects()
 	var result := fx.volley_at(Vector3(-34, 0, 0), "torp", Vector3.ZERO,
-		{"faction": "corsair", "weapon_id": weapon, "shots": [true]})
+		{"faction": "hullbreakers", "weapon_id": weapon, "shots": [true]})
 	var impacts: Array = result["impacts"]
 	if impacts.size() != 1:
 		_result(false, weapon + ": exactly one torpedo impact was scheduled")
@@ -172,7 +172,7 @@ func _check_shield_break(full: bool) -> void:
 	var mesh := MeshInstance3D.new()
 	mesh.mesh = BoxMesh.new()
 	hull.add_child(mesh)
-	fx.add_ship("shielded", hull, {"cls": "Cruiser", "faction": "voidsworn", "shielded": true, "meshes": [mesh]})
+	fx.add_ship("shielded", hull, {"cls": "Cruiser", "faction": "sunward", "shielded": true, "meshes": [mesh]})
 	var ship = fx.ship("shielded")
 	var at := 1.0
 	fx.now = at

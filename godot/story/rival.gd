@@ -16,6 +16,7 @@ extends RefCounted
 # lance, evaded to evasive); with no `beat`, it is read from adapt and seen.
 
 const Tokens := preload("res://story/tokens.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: saved memory ids and salts use the old faction ids (stems)
 
 var D: Dictionary = {}
 
@@ -64,7 +65,7 @@ func _pick(pool, hunter, key: String, seed: int, spoken = null) -> String:
 	var base := _h(str(hunter.get("name", "")) + "|" + key + "|" + str(seed))
 	if not (spoken is Dictionary):
 		return str(pool[base % n])
-	var pid := "nem:%s:%s" % [str(hunter.get("fac", "")), key]   # R589: saved anti-repeat memory id, kept like portrait ids
+	var pid := "nem:%s:%s" % [FactionIds.stem(hunter.get("fac", "")), key]   # R589, R590: saved anti-repeat memory id, kept like portrait ids (stem)
 	var used: Array = spoken.get(pid, [])
 	if used.size() >= n:
 		used = []
@@ -195,7 +196,7 @@ func opening(hunter, sector: int, seed := 0, ctx: Dictionary = {}, spoken = null
 			return fill(str(F["memory"][mk]), hunter, ctx)
 		return fill(_pick(F.get(o), hunter, o, seed, spoken), hunter, ctx)
 	var pfac := str(ctx.get("player_fac", ""))
-	if pfac != "" and F.get("vs_faction", {}).has(pfac) and _h(str(hunter.get("name", "")) + "|vs|" + pfac + "|" + str(seed)) % 5 < 2:
+	if pfac != "" and F.get("vs_faction", {}).has(pfac) and _h(str(hunter.get("name", "")) + "|vs|" + FactionIds.stem(pfac) + "|" + str(seed)) % 5 < 2:   # R590: stem salt
 		var vl := str(F["vs_faction"][pfac])
 		if vl != "":
 			return fill(vl, hunter, ctx)

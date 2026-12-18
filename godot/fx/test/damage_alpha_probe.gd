@@ -66,14 +66,14 @@ void fragment() {
 	cam.current = true
 	var sv := SV.new()
 	world.add_child(sv)
-	sv.setup({"id": "I", "fac": "ithar", "cls": "Cruiser", "facing": 0}, Vector3.ZERO)
+	sv.setup({"id": "I", "fac": "glasswrights", "cls": "Cruiser", "facing": 0}, Vector3.ZERO)
 	if PG.stop_if_any():
 		return
 	var fx = FX.new()
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 569})
-	fx.add_ship("I", sv, {"faction": "ithar", "cls": "Cruiser", "size": 1.3, "meshes": sv.meshes, "shielded": false})
+	fx.add_ship("I", sv, {"faction": "glasswrights", "cls": "Cruiser", "size": 1.3, "meshes": sv.meshes, "shielded": false})
 	var s = fx.ship("I")
 	fx._later.clear()
 	# Damage anchors on the real hull, as damage_surface_probe does.

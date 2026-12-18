@@ -31,7 +31,7 @@ func _add_hull(fx: FX, id: String, z: float) -> MeshInstance3D:
 	box.material = StandardMaterial3D.new()
 	mi.mesh = box
 	ship.add_child(mi)
-	fx.add_ship(id, ship, {"faction": "voidsworn", "cls": "Cruiser", "meshes": [mi]})
+	fx.add_ship(id, ship, {"faction": "sunward", "cls": "Cruiser", "meshes": [mi]})
 	return mi
 
 

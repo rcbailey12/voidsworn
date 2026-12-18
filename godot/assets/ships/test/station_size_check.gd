@@ -213,7 +213,7 @@ func _outpost_checks(rel: Array) -> void:
 		out = _outside(tri, rel, HS) + _outside(one, [Vector2.ZERO], HS)
 		ok = ok and tri.find_child("station_T2_debris", true, false) == null
 	# Ryan, Nov 24 (issue 1791): the outpost stands above the grid on the board, no hex line through it
-	var units := [{"id": "p1", "side": "player", "fac": "ithar", "q": 0, "r": 5}]
+	var units := [{"id": "p1", "side": "player", "fac": "glasswrights", "q": 0, "r": 5}]
 	var bt := _board({"0,0": "station", "1,0": "station", "0,1": "station"}, [], units, {"station": {"q": 0, "r": 0}, "stationR": 1}, 6, 2)
 	var bh := _board({}, [{"kind": "station", "cells": [[0, 0]]}], units, {}, 6, 2)
 	var lows: Array = []
@@ -251,8 +251,8 @@ func _hulk_checks() -> void:
 	var local := 0
 	var n := 1000
 	for v in n:
-		var code := PROPS.pick_hulk(v * 104729 + 17, ["chorus", "ithar"])
-		if PROPS.hulk_faction(code) in ["chorus", "ithar"]:
+		var code := PROPS.pick_hulk(v * 104729 + 17, ["chorus", "glasswrights"])
+		if PROPS.hulk_faction(code) in ["chorus", "glasswrights"]:
 			local += 1
 	# 70 percent local plus their share (4 of 8 hulls) of the 30 percent ambient draw: about 85 percent
 	_report(local > n * 0.75 and local < n * 0.95, "a Chorus and Glasswright battle draws their hulks %d of %d times" % [local, n])
@@ -263,15 +263,15 @@ func _hulk_checks() -> void:
 	metal.metallic = 0.8
 	metal.roughness = 0.4
 	var dull := true
-	for fac in ["hegemony", "voidsworn", "corsair"]:
+	for fac in ["meridian", "sunward", "hullbreakers"]:
 		var d := PROPS.derelict(metal, fac)
 		dull = dull and d.metallic <= 0.4 + 1e-5 and d.metallic_specular <= PROPS.DEAD_SPECULAR + 1e-5
 		dull = dull and PROPS.effective_luma(Color.WHITE, d.albedo_color) <= PROPS.effective_luma(Color.WHITE, metal.albedo_color * PROPS.DEAD_METAL_DIM) + 1e-5
 	var gl := StandardMaterial3D.new()
 	gl.albedo_color = Color(0.5, 0.8, 0.9)
 	gl.roughness = 0.1
-	var dg := PROPS.derelict(gl, "ithar")
-	var de := PROPS.derelict(metal, "deathless")
+	var dg := PROPS.derelict(gl, "glasswrights")
+	var de := PROPS.derelict(metal, "eclipse")
 	var dc := PROPS.derelict(metal, "chorus")
 	_report(dull and is_equal_approx(dg.roughness, 0.1) and dg.metallic_specular < gl.metallic_specular
 		and is_equal_approx(de.metallic, metal.metallic) and is_equal_approx(dc.metallic_specular, metal.metallic_specular),
@@ -280,11 +280,11 @@ func _hulk_checks() -> void:
 	var own_ok := true
 	for fac in PROPS.HULKS:
 		for v in 50:
-			own_ok = own_ok and PROPS.hulk_faction(PROPS.pick_hulk(v * 7919, ["corsair"], fac)) == fac
+			own_ok = own_ok and PROPS.hulk_faction(PROPS.pick_hulk(v * 7919, ["hullbreakers"], fac)) == fac
 	var bumpy := StandardMaterial3D.new()
 	bumpy.normal_enabled = true
 	bumpy.normal_texture = NoiseTexture2D.new()
-	var db := PROPS.derelict(bumpy, "corsair")
+	var db := PROPS.derelict(bumpy, "hullbreakers")
 	_report(own_ok and db.detail_enabled and db.detail_normal == bumpy.normal_texture,
 		"a dying ship leaves its own faction's hulk; a burnt hulk's scorch keeps the hull's own normal map")
 	var glass := StandardMaterial3D.new()
@@ -292,7 +292,7 @@ func _hulk_checks() -> void:
 	glass.roughness = 0.1
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass.emission_enabled = true
-	var g := PROPS.derelict(glass, "ithar")
+	var g := PROPS.derelict(glass, "glasswrights")
 	_report(is_equal_approx(g.albedo_color.a, 0.6) and g.albedo_color.b > g.albedo_color.r and is_equal_approx(g.roughness, 0.1)
 		and g.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and not g.emission_enabled,
 		"a dead Glasswright keeps its glass hue, clarity and gloss, lights out")
@@ -300,14 +300,14 @@ func _hulk_checks() -> void:
 	chitin.albedo_color = Color(0.6, 0.3, 0.35)
 	chitin.roughness = 0.5
 	var c := PROPS.derelict(chitin, "chorus")
-	var soot := PROPS.derelict(chitin, "hegemony")
+	var soot := PROPS.derelict(chitin, "meridian")
 	_report(c.albedo_color.r > c.albedo_color.g and not c.albedo_color.is_equal_approx(soot.albedo_color),
 		"a dead Chorus keeps its own chitin colour, not the metal soot")
 	var grey := StandardMaterial3D.new()
 	grey.albedo_color = Color(0.7, 0.7, 0.7)
-	var navy := PROPS.derelict(grey, "hegemony")
-	var crusade := PROPS.derelict(grey, "voidsworn")
-	var hull_breaker := PROPS.derelict(grey, "corsair")
+	var navy := PROPS.derelict(grey, "meridian")
+	var crusade := PROPS.derelict(grey, "sunward")
+	var hull_breaker := PROPS.derelict(grey, "hullbreakers")
 	print("  grey paint burnt: hegemony %.3f, voidsworn %.3f, corsair %.3f linear" % [PROPS.linear_luma(navy.albedo_color), PROPS.linear_luma(crusade.albedo_color), PROPS.linear_luma(hull_breaker.albedo_color)])
 	_report(PROPS.linear_luma(hull_breaker.albedo_color) <= PROPS.linear_luma(crusade.albedo_color) + 1e-4
 		and PROPS.linear_luma(crusade.albedo_color) < PROPS.linear_luma(navy.albedo_color),
@@ -329,7 +329,7 @@ func _hulk_checks() -> void:
 	var ecl_src := StandardMaterial3D.new()
 	ecl_src.albedo_texture = ImageTexture.create_from_image(warm)
 	ecl_src.roughness = 0.7
-	var ecl := PROPS.derelict(ecl_src, "deathless")
+	var ecl := PROPS.derelict(ecl_src, "eclipse")
 	var ee := PROPS.texture_mean(ecl_src) * ecl.albedo_color
 	var ey := PROPS.effective_luma(PROPS.texture_mean(ecl_src), ecl.albedo_color)
 	_report(ee.b > ee.r and ee.r > ee.g and ey <= PROPS.HULK_BAND.y + 1e-3 and ey >= PROPS.HULK_BAND.x - 1e-3
@@ -340,7 +340,7 @@ func _hulk_checks() -> void:
 	img.fill(Color(0.95, 0.97, 1.0))
 	var pale := StandardMaterial3D.new()
 	pale.albedo_texture = ImageTexture.create_from_image(img)
-	var pg := PROPS.derelict(pale, "ithar")
+	var pg := PROPS.derelict(pale, "glasswrights")
 	var eff := PROPS.texture_mean(pale) * pg.albedo_color
 	var ye := PROPS.effective_luma(PROPS.texture_mean(pale), pg.albedo_color)
 	# the mean comes from a small mip, not the whole map (Artoo on PR 1772): a 1024 map of two-tone squares, mipmapped
@@ -362,18 +362,18 @@ func _hulk_checks() -> void:
 	# most; Chorus chitin, Glasswright glass and Eclipse obsidian carry none (the band ceiling is reported, not held)
 	var plain := StandardMaterial3D.new()
 	var burnt := {}
-	for fac in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
+	for fac in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
 		var dm := PROPS.derelict(plain, fac)
 		var bt := dm.detail_albedo as NoiseTexture2D
 		burnt[fac] = bt.color_ramp.offsets[1] if dm.detail_enabled and bt != null else 0.0
-	_report(burnt["corsair"] > burnt["voidsworn"] and burnt["voidsworn"] > burnt["hegemony"] and burnt["hegemony"] > 0.0
-		and burnt["chorus"] == 0.0 and burnt["ithar"] == 0.0 and burnt["deathless"] == 0.0,
+	_report(burnt["hullbreakers"] > burnt["sunward"] and burnt["sunward"] > burnt["meridian"] and burnt["meridian"] > 0.0
+		and burnt["chorus"] == 0.0 and burnt["glasswrights"] == 0.0 and burnt["eclipse"] == 0.0,
 		"burn patches by wreck_soot: %s; hulk band ceiling %.3f (Chorus %.3f), a look guide" % [str(burnt), PROPS.HULK_BAND.y, PROPS.CHORUS_HULK_BAND.y])
 	# issue 3062 runs 4 and 5 (Neon r3/r6b blockers, R425): scorch stays readable above pure black (SCORCH_FLOOR, or
 	# HULK_BAND.x * SCORCH_MAX_MUL when R425 pins a floor-albedo hull at 0.005), never collapses to white, and keeps the
 	# faction's scorch hue (warm soot on corsair/voidsworn, cool soot on hegemony)
 	var scorch_bad := []
-	for fac in ["voidsworn", "hegemony", "corsair"]:
+	for fac in ["sunward", "meridian", "hullbreakers"]:
 		for paint in [Color(0.05, 0.05, 0.06), Color(0.36, 0.12, 0.10), Color(0.22, 0.21, 0.2), Color(0.5, 0.55, 0.6), Color.WHITE]:
 			var src := StandardMaterial3D.new()
 			src.albedo_color = paint
@@ -391,7 +391,7 @@ func _hulk_checks() -> void:
 				scorch_bad.append("%s %s: burnt %.5f < %.5f" % [fac, paint, y, min_y])
 			if mul_y > PROPS.SCORCH_MAX_MUL + 1e-3 or dark.r >= 0.99 or dark.g >= 0.99 or dark.b >= 0.99:
 				scorch_bad.append("%s %s: washed/white %s (mul %.3f)" % [fac, paint, dark, mul_y])
-			var hue_ok := (dark.b > dark.g and dark.g > dark.r) if fac == "hegemony" else (dark.r > dark.g and dark.g > dark.b)
+			var hue_ok := (dark.b > dark.g and dark.g > dark.r) if fac == "meridian" else (dark.r > dark.g and dark.g > dark.b)
 			if not hue_ok:
 				scorch_bad.append("%s %s: lost hue %s" % [fac, paint, dark])
 		var floor_img := Image.create(8, 8, false, Image.FORMAT_RGBA8)
@@ -417,32 +417,32 @@ func _hulk_checks() -> void:
 	_report(scorch_bad.is_empty(), "burnt hulks (including 0.005 floor-albedo) keep darkened, hue-shifted scorch above pure black%s" % [
 		"" if scorch_bad.is_empty() else ": " + ", ".join(scorch_bad)])
 	# one burnt material per source material and faction, shared by every hulk of that hull (LOAD probe, Board Nov 22)
-	var sh1 := PROPS.derelict_shared(plain, "corsair")
-	_report(sh1 == PROPS.derelict_shared(plain, "corsair") and sh1 != PROPS.derelict_shared(plain, "voidsworn"),
+	var sh1 := PROPS.derelict_shared(plain, "hullbreakers")
+	_report(sh1 == PROPS.derelict_shared(plain, "hullbreakers") and sh1 != PROPS.derelict_shared(plain, "sunward"),
 		"hulks of one hull share their burnt materials, per faction")
 	# the cache owns no burnt copy (Antigravity audit, Artoo on PR 1772): once the hulks wearing it are gone, so is the copy,
 	# with no later cache miss needed (a battle exit to the map makes none)
 	var src2 := StandardMaterial3D.new()
-	var worn := PROPS.derelict_shared(src2, "corsair")
+	var worn := PROPS.derelict_shared(src2, "hullbreakers")
 	var held := weakref(worn)
 	worn = null
 	_report(held.get_ref() == null, "a burnt copy is freed with the last hulk wearing it, not held by the cache")
 	var wet := StandardMaterial3D.new()
 	wet.roughness = 0.2
-	_report(PROPS.derelict(wet, "chorus").roughness >= 0.85 - 1e-4 and PROPS.derelict(wet, "ithar").roughness <= 0.2 + 1e-4,
+	_report(PROPS.derelict(wet, "chorus").roughness >= 0.85 - 1e-4 and PROPS.derelict(wet, "glasswrights").roughness <= 0.2 + 1e-4,
 		"a Chorus hulk is dry matte chitin; Glasswright glass keeps its gloss")
 	# R423 (Ryan, Nov 23): Chorus hulks alone sit below the band 3 floor, about 0.025; Eclipse obsidian stays as it was
 	var tan := StandardMaterial3D.new()
 	tan.albedo_color = Color(0.7, 0.55, 0.4)
 	var cy := PROPS.linear_luma(PROPS.derelict(tan, "chorus").albedo_color)
-	var my := PROPS.linear_luma(PROPS.derelict(tan, "hegemony").albedo_color)
+	var my := PROPS.linear_luma(PROPS.derelict(tan, "meridian").albedo_color)
 	_warn_over(cy, PROPS.CHORUS_HULK_BAND.y, "a Chorus hulk")
 	_report(cy >= PROPS.CHORUS_HULK_BAND.x - 1e-3 and cy < my,
 		"Chorus hulks sit at %.3f linear, below the metal hulks' %.3f (R423)" % [cy, my])
 	# R425 (Ryan, Nov 23): a wreck is never lighter than its dimmed live paint, for any faction (the 0.04 floor had lifted the
 	# Hullbreaker hull from 0.027 live to 0.040 dead, and left the dark Chorus body undimmed)
 	var lifted := []
-	for fac in ["voidsworn", "hegemony", "corsair", "chorus", "ithar"]:
+	for fac in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights"]:
 		for col in [Color(0.21, 0.17, 0.15), Color(0.18, 0.15, 0.11), Color(0.05, 0.05, 0.06)]:
 			var dk := StandardMaterial3D.new()
 			dk.albedo_color = col
@@ -460,7 +460,7 @@ func _hulk_checks() -> void:
 		var tm := StandardMaterial3D.new()
 		tm.albedo_texture = ImageTexture.create_from_image(img2)
 		tm.albedo_color = Color(0.6, 0.6, 0.6)
-		for fac in ["hegemony", "corsair", "chorus", "ithar"]:
+		for fac in ["meridian", "hullbreakers", "chorus", "glasswrights"]:
 			var dm2 := PROPS.derelict(tm, fac)
 			var mean2 := PROPS.texture_mean(tm)
 			var live2 := PROPS.effective_luma(mean2, tm.albedo_color)
@@ -498,7 +498,7 @@ func _stations(board: Node3D) -> Array:
 
 
 func _board_checks() -> void:
-	var units := [{"id": "p1", "side": "player", "fac": "ithar", "q": 0, "r": 5}, {"id": "e1", "side": "enemy", "fac": "chorus", "q": 0, "r": -5}]
+	var units := [{"id": "p1", "side": "player", "fac": "glasswrights", "q": 0, "r": 5}, {"id": "e1", "side": "enemy", "fac": "chorus", "q": 0, "r": -5}]
 	# a teaching cluster: three station hexes, rules radius 1 (rules.gd edgeFeature for a defend battle)
 	var tri := {"0,0": "station", "1,0": "station", "0,1": "station"}
 	var ok1 := true
@@ -553,7 +553,7 @@ func _board_checks() -> void:
 			var bs: Basis = (n as Node3D).global_transform.basis
 			if bs.determinant() <= 0.0:
 				mirrored += 1
-	var local := int(got.get("chorus", 0)) + int(got.get("ithar", 0))
+	var local := int(got.get("chorus", 0)) + int(got.get("glasswrights", 0))
 	print("  hulks by faction: %s" % str(got))
 	_report(local >= 3 and mirrored == 0, "a Chorus and Glasswright battle's six hulk hexes draw mostly their hulls (%d), none mirrored" % local)
 	# a reinforcement that arrived after the board was built (not in its view) dies and lays its hulk: the faction the
@@ -564,7 +564,7 @@ func _board_checks() -> void:
 			before[n.get_instance_id()] = true
 	var late_ok := true
 	var cells := [[3, -3], [-3, 3], [2, 2], [-2, -2]]
-	var facs := ["deathless", "corsair", "hegemony", "voidsworn"]
+	var facs := ["eclipse", "hullbreakers", "meridian", "sunward"]
 	for i in cells.size():
 		b2.add_wreck("late_%d" % i, int(cells[i][0]), int(cells[i][1]), true, facs[i])
 	var laid: Array = []
@@ -588,13 +588,13 @@ func _old_path_checks() -> void:
 		facs[PROPS.hulk_faction(PROPS.pick_hulk(v * 7919))] = true
 	var glass := StandardMaterial3D.new()
 	glass.albedo_color = Color(0.5, 0.8, 0.9)
-	var g := PROPS.derelict(glass, "ithar")
+	var g := PROPS.derelict(glass, "glasswrights")
 	OS.set_environment("VS_1767_OLD", "")
 	_report(small != null and not small.has_meta("station_T2") and small.get_child_count() == 1
 		and small.get_child(0).scale.is_equal_approx(Vector3.ONE * 34.0), "VS_1767_OLD: a small cluster gets O1_37 at its size again")
 	_report(big != null and big.has_meta("station_T2") and big.find_child("station_kind_light", true, false) == null,
 		"VS_1767_OLD: the big cluster keeps T2 with no kind lamp")
-	_report(facs.size() == 4 and not facs.has("chorus") and not facs.has("ithar"), "VS_1767_OLD: the old four factions' hulks only")
+	_report(facs.size() == 4 and not facs.has("chorus") and not facs.has("glasswrights"), "VS_1767_OLD: the old four factions' hulks only")
 	_report(g.albedo_color.is_equal_approx(Color(0.32, 0.29, 0.27)), "VS_1767_OLD: the old soot on every hulk")
 	var after := PROPS.station(34.0, 2.0 * HS, "", true, [Vector2.ZERO], HS, 0.0)
 	_report(after != null and after.has_meta("station_T2"), "switch off again: T2 is back")

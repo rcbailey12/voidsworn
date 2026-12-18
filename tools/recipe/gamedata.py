@@ -6,6 +6,20 @@ import struct
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TABLES = os.path.join(HERE, '..', '..', 'godot', 'rules', 'data', 'tables.json')
+# R590: the rules tables name factions by game id (sunward, meridian, ...); the asset pipeline (kits, build sheets,
+# manifest, look tables) keeps the old stems (voidsworn, hegemony, ...). ship_attr(..., 'fac') maps back through this file.
+FACTION_IDS = os.path.join(HERE, '..', '..', 'godot', 'rules', 'data', 'faction_ids.json')
+_TO_STEM = None
+
+
+def faction_stem(fac):
+    """Return the asset stem for a game faction id; a stem or unknown id passes through."""
+    global _TO_STEM
+    if _TO_STEM is None:
+        with open(FACTION_IDS, encoding='utf-8') as source:
+            legacy_to_new = json.load(source).get('legacy_to_new', {})
+        _TO_STEM = {new: old for old, new in legacy_to_new.items()}
+    return _TO_STEM.get(fac, fac) if isinstance(fac, str) else fac
 
 # The intercept transport and relay beacon use objective meshes, without roster weapon slots
 # (issue 1413, godot/render/hull_table.gd AI_HULLS obj|transport and obj|beacon).
@@ -46,7 +60,12 @@ def weapons(ship_id, tables_json=None):
 
 
 def ship_attr(ship_id, key, tables_json=None, default=None):
-    """Return an attribute from the hull, following its base for missing keys."""
+    """Return an attribute from the hull, following its base for missing keys. 'fac' comes back as the asset stem."""
+    value = _ship_attr(ship_id, key, tables_json, default)
+    return faction_stem(value) if key == 'fac' else value
+
+
+def _ship_attr(ship_id, key, tables_json, default):
     if ship_id in OBJECTIVES:
         return OBJECTIVES[ship_id].get(key, default)
     hulls = _table('HULLS', tables_json)

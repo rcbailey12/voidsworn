@@ -12,7 +12,7 @@ var B: Dictionary
 var P: Array
 var E: Array
 
-func fresh(fleet: Array, fac: String, enemies: Array, pfac: String = "voidsworn") -> void:
+func fresh(fleet: Array, fac: String, enemies: Array, pfac: String = "sunward") -> void:
 	api.new_battle_scenario({"seed": 7, "admiral": "vex", "fac_player": pfac, "fleet": fleet, "fac": fac, "enemies": enemies,
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1})
 	B = R.B; B["terrain"] = {}; B["log"] = []
@@ -59,25 +59,25 @@ func _init() -> void:
 	quit(1 if bad > 0 else 0)
 
 func c_hunter() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var t = E[0]; t["hunterFlag"] = true
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var t = E[0]; t["hunterFlag"] = true
 	board(P[0], t)
 	return [R.jt(t.get("dead")) and t["side"] == "enemy" and not R.jt(t.get("captured")) and t.get("killCause") == "dark", "dead " + str(t.get("dead")) + ", side " + str(t["side"]) + ", captured " + str(t.get("captured"))]
 func c_hunt() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var t = E[0]; t["flagship"] = true
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var t = E[0]; t["flagship"] = true
 	B["obj"] = {"type": "hunt"}
 	board(P[0], t)
 	return [str(B.get("over")) == "win" and R.jt(B.get("routed")) and R.jt(t.get("dead")) and t["side"] == "enemy", "over " + str(B.get("over")) + ", dead " + str(t.get("dead")) + ", side " + str(t["side"])]
 func c_convoy() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket", "h_picket"]); var t = E[0]; t["transport"] = true; E[1]["transport"] = true
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket", "h_picket"]); var t = E[0]; t["transport"] = true; E[1]["transport"] = true
 	B["obj"] = {"type": "intercept", "need": 2, "total": 2}
 	board(P[0], t)
 	return [R.jt(t.get("dead")) and not R.jt(t.get("fled")) and t["side"] == "enemy" and int(B["obj"].get("kill", -1)) == 1 and not R.jt(B.get("over")), "dead " + str(t.get("dead")) + ", side " + str(t["side"]) + ", kill " + str(B["obj"].get("kill")) + ", over " + str(B.get("over"))]
 func c_plain() -> Array:
-	fresh(["penitent"], "hegemony", ["h_picket", "h_picket"]); var t = E[0]
+	fresh(["penitent"], "meridian", ["h_picket", "h_picket"]); var t = E[0]
 	board(P[0], t)
 	return [t["side"] == "player" and R.jt(t.get("captured")) and not R.jt(t.get("dead")), "side " + str(t["side"]) + ", captured " + str(t.get("captured"))]
 func c_carrier() -> Array:
-	fresh(["penitent"], "corsair", ["c_hulk", "c_hulk"]); var c = E[0]
+	fresh(["penitent"], "hullbreakers", ["c_hulk", "c_hulk"]); var c = E[0]
 	var hexes = R.launchHexes(c)
 	var w = R.makeWing(c, hexes[0], R.wingKind(c))
 	board(P[0], c)
@@ -86,24 +86,24 @@ func c_carrier() -> Array:
 func _legion(side: String) -> void:
 	B["legion"][side]["max"] = 1; B["legion"][side]["used"] = 0
 func c_rise_player() -> Array:
-	fresh(["d_jackal"], "hegemony", ["h_picket"], "deathless"); var u = P[0]; u["pflag"] = false; _legion("player")
+	fresh(["d_jackal"], "meridian", ["h_picket"], "eclipse"); var u = P[0]; u["pflag"] = false; _legion("player")
 	u["hp"] = 0; R.killUnit(u, E[0])
 	var open: bool = not R.jt(B.get("over")) and u.get("riseAt") != null
 	B["round"] = int(u["riseAt"]); R.legionTurn("player")
 	return [open and not R.jt(u.get("dead")) and not R.jt(B.get("over")), "open " + str(open) + ", over " + str(B.get("over")) + ", dead " + str(u.get("dead"))]
 func c_rise_enemy() -> Array:
-	fresh(["penitent"], "deathless", ["d_jackal"]); var t = E[0]; _legion("enemy")
+	fresh(["penitent"], "eclipse", ["d_jackal"]); var t = E[0]; _legion("enemy")
 	t["hp"] = 0; R.killUnit(t, P[0])
 	return [not R.jt(B.get("over")) and t.get("riseAt") != null, "over " + str(B.get("over")) + ", riseAt " + str(t.get("riseAt"))]
 func c_rise_stuck() -> Array:
-	fresh(["penitent"], "deathless", ["d_jackal"]); var t = E[0]; _legion("enemy")
+	fresh(["penitent"], "eclipse", ["d_jackal"]); var t = E[0]; _legion("enemy")
 	t["hp"] = 0; R.killUnit(t, P[0])
 	for h in R.boardHexes(): B["terrain"][R.hkey(h.q, h.r)] = "rock"   # nowhere to reassemble
 	R._tc = {}
 	B["round"] = int(t["riseAt"]); R.legionTurn("enemy")
 	return [str(B.get("over")) == "win" and R.jt(t.get("dead")), "over " + str(B.get("over")) + ", dead " + str(t.get("dead"))]
 func c_rise_break() -> Array:
-	fresh(["d_jackal", "d_jackal"], "hegemony", ["h_picket"], "deathless"); var a = P[0]; var b = P[1]; b["pflag"] = false; _legion("player")
+	fresh(["d_jackal", "d_jackal"], "meridian", ["h_picket"], "eclipse"); var a = P[0]; var b = P[1]; b["pflag"] = false; _legion("player")
 	B["obj"] = {"type": "break", "need": 2}
 	a["exited"] = true; a["dead"] = true; a["fled"] = true
 	b["hp"] = 0; R.killUnit(b, E[0])
@@ -112,11 +112,11 @@ func c_rise_break() -> Array:
 func _cp0() -> void:
 	B["cp0"] = {"player": R.sideCP("player"), "enemy": R.sideCP("enemy")}
 func c_rise_rout() -> Array:
-	fresh(["penitent"], "deathless", ["d_jackal"]); var t = E[0]; _legion("enemy"); _cp0()
+	fresh(["penitent"], "eclipse", ["d_jackal"]); var t = E[0]; _legion("enemy"); _cp0()
 	t["hp"] = 0; R.killUnit(t, P[0])
 	return [not R.jt(B.get("over")) and t.get("riseAt") != null, "over " + str(B.get("over")) + ", cp0 " + str(B["cp0"])]
 func c_rise_rout_small() -> Array:
-	fresh(["penitent"], "deathless", ["d_scythe", "d_jackal", "d_jackal"]); _legion("enemy"); _cp0()
+	fresh(["penitent"], "eclipse", ["d_scythe", "d_jackal", "d_jackal"]); _legion("enemy"); _cp0()
 	E[1]["reanimated"] = true; E[2]["reanimated"] = true   # these two stay down
 	E[1]["hp"] = 0; R.killUnit(E[1], P[0]); E[2]["hp"] = 0; R.killUnit(E[2], P[0])
 	var t = E[0]; t["hp"] = 0; R.killUnit(t, P[0])

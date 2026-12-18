@@ -94,7 +94,7 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"quality": "low", "shake": 0.0})
 	# Eclipse normally has no shield. Exercise the shielded/captured case on the same raised geometry.
-	fx.add_ship("E14", lifted, {"faction": "hegemony", "cls": "Destroyer", "meshes": lifted.meshes})
+	fx.add_ship("E14", lifted, {"faction": "meridian", "cls": "Destroyer", "meshes": lifted.meshes})
 	var s = fx.ship("E14")
 	check(s.to_world(s.hull.core).is_equal_approx(lifted.global_position + Vector3.UP * lifted.hull_lift), "core and weapon aim follow the lifted mesh")
 	check(is_equal_approx(s.hull.shield_centre().y, lifted.hull_lift), "shield centre follows")

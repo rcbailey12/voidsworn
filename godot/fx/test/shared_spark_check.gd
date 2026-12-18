@@ -6,6 +6,7 @@ const WEAP := preload("res://fx/fx_weapons.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")   # issue 2436: the impact layer throws hull sparks into its own pool
 const PILOT := preload("res://fx/layers/pilot.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: faction_looks.json keeps the old stems
 
 var failures := 0
 var checks := 0
@@ -59,23 +60,23 @@ func _run() -> void:
 	var rows: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://fx/faction_looks.json"))
 	var p := Vector3(1.0, 2.0, 3.0)
 	var v := Vector3(9.0, 0.0, -6.0)
-	for faction in ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]:
-		var look: Dictionary = rows[faction]
+	for faction in ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]:
+		var look: Dictionary = rows[FactionIds.stem(faction)]
 		for role in FX.SparkRole.values():
 			var before: int = streaks.emitted
 			fx.spark(p, 1.5, 0.7, faction, 2.7, 0.05, 0.06, v, 1.2, 3.0, 6.0, role)
 			if faction == "chorus":
 				_check(streaks.emitted == before, "Chorus throws no spark in any role")
 				continue
-			if faction == "ithar" and role == FX.SparkRole.DEATH:
+			if faction == "glasswrights" and role == FX.SparkRole.DEATH:
 				_check(streaks.emitted == before, "Glasswright death light does not emit a free spark")
 				continue
 			var raw: Array = look["damage_glow"]
-			if faction == "ithar" or (role == FX.SparkRole.DEATH and faction != "deathless"):
+			if faction == "glasswrights" or (role == FX.SparkRole.DEATH and faction != "eclipse"):
 				raw = look["death"]["spark"]
-			elif faction == "deathless" and role == FX.SparkRole.ENGINE:
+			elif faction == "eclipse" and role == FX.SparkRole.ENGINE:
 				raw = look["accent"]
-			elif faction != "deathless":
+			elif faction != "eclipse":
 				match role:
 					FX.SparkRole.SHIELD: raw = look["shield"]
 					FX.SparkRole.WEAPON: raw = look["weapon"]
@@ -87,7 +88,7 @@ func _run() -> void:
 			if a.size() != POOLS.STRIDE:
 				continue
 			_check(Vector3(a[12], a[13], a[14]).is_equal_approx(Vector3(raw[0], raw[1], raw[2])), label + " keeps its JSON tint")
-			_check(a[19] == FX.SPARK_KIND and a[1] == float(faction == "ithar"), label + " uses the shared spark and correct mask")
+			_check(a[19] == FX.SPARK_KIND and a[1] == float(faction == "glasswrights"), label + " uses the shared spark and correct mask")
 			_check(Vector3(a[4], a[5], a[6]).is_equal_approx(p) and Vector3(a[8], a[9], a[10]).is_equal_approx(v)
 				and is_equal_approx(a[18], 1.2), label + " packs the requested origin, velocity and drag")
 			_check(is_equal_approx(a[7], 1.5) and is_equal_approx(a[11], 0.7) and is_equal_approx(a[17], 0.12),
@@ -122,7 +123,7 @@ func _check_glass_shard_light(fx: FX, pool: POOLS.Pool) -> void:
 	var live := MeshInstance3D.new()
 	live.mesh = mesh
 	root_node.add_child(live)
-	fx.add_ship("shard_light", root_node, {"faction": "ithar", "cls": "Cruiser", "meshes": [live], "cut_on_arrival": false})
+	fx.add_ship("shard_light", root_node, {"faction": "glasswrights", "cls": "Cruiser", "meshes": [live], "cut_on_arrival": false})
 	var ship := fx.ship("shard_light")
 	var before: int = pool.emitted
 	PILOT.prepare_scrap(fx, ship, PILOT.GLASS, Time.get_ticks_usec() + 5000000)
@@ -202,7 +203,7 @@ func _check_compatibility(fx, pool: POOLS.Pool, p: Vector3, v: Vector3) -> void:
 	_check(pool.pending[start + 19] == 0.0 and is_equal_approx(pool.pending[start + 16], 4.8),
 		"legacy Nova and warp flight kind keeps its world length and mask")
 	start = pool.pending.size()
-	fx._thrust_spark(p, 0.5, "corsair", 0.28, v)
+	fx._thrust_spark(p, 0.5, "hullbreakers", 0.28, v)
 	_check(is_equal_approx(pool.pending[start + 17], 0.28), "ShipView grit width is already in world units")
 
 
@@ -244,7 +245,7 @@ func _check_chorus_wound(fx, pool: POOLS.Pool) -> void:
 func _shell_burst(fx, pool: POOLS.Pool, p: Vector3, scale: float) -> Vector3:
 	fx.rng.seed = 2018
 	var before: int = pool.emitted
-	WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "corsair", 8, 32.0, 0.45, "shell")
+	WEAP._throw_sparks(fx, p, Vector3.UP, Vector3.RIGHT, 2.0, scale, "hullbreakers", 8, 32.0, 0.45, "shell")
 	var m := _last_droplets(fx)
 	_check(pool.emitted == before and m != null, "metal shell burst draws droplets, not pooled streaks")
 	if m == null: return Vector3.ZERO

@@ -12,7 +12,7 @@ func _init() -> void:
 		fail(error)
 		return
 	api.new_battle_scenario({
-		"seed": 7, "sector": 1, "kind": "boss", "fac": "hegemony",
+		"seed": 7, "sector": 1, "kind": "boss", "fac": "meridian",
 		"admiral": "vex", "fleet": ["penitent"],
 		"enemies": ["h_boss", "h_dominion", "h_dominion", "h_dominion", "h_dominion"],
 		"obj": "rout", "shape": "open", "map": "station", "dep": "line",

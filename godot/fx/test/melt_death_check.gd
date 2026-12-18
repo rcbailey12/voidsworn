@@ -45,7 +45,7 @@ func check(ok: bool, why: String) -> void:
 
 
 func _run() -> void:
-	for c in [["hegemony", "Cruiser"], ["deathless", "Cruiser"], ["hegemony", "Frigate"], ["corsair", "Frigate"], ["voidsworn", "Cruiser"]]:
+	for c in [["meridian", "Cruiser"], ["eclipse", "Cruiser"], ["meridian", "Frigate"], ["hullbreakers", "Frigate"], ["sunward", "Cruiser"]]:
 		var tag := "%s %s" % c
 		var m := await _kill(c[0], c[1], "melt")
 		var b := await _kill(c[0], c[1], "blast")
@@ -55,7 +55,7 @@ func _run() -> void:
 		check(m["overlay"] == "melt" and m["overlay_all"], "%s: every mesh glows with the melt overlay, no tear (%s)" % [tag, m["overlay"]])
 		check(m["spot_err"] < 0.01, "%s: the glow sits on the acid hit (off by %.3f)" % [tag, m["spot_err"]])
 		check(m["radius_L"] > 0.0 and m["radius_L"] <= 0.3, "%s: only the hit area glows (radius %.2f of the length)" % [tag, m["radius_L"]])
-		if c[0] == "deathless":
+		if c[0] == "eclipse":
 			check(m["violet_overlay"] and m["violet_rim"], "%s: acid spots and wreck heat use the Eclipse palette" % tag)
 		check(int(m["haze"]) == 0, "%s: no smoke, haze or vapour (%d pictures; blast drew %d)" % [tag, m["haze"], b["haze"]])
 		check(int(m["flash"]) > 0, "%s: the faction's own cook-off flash still plays as it breaks (%d; blast drew %d)" % [tag, m["flash"], b["flash"]])
@@ -65,17 +65,17 @@ func _run() -> void:
 		check(int(m["green_flash"]) == 0, "%s: the cook-off is in the faction's colours, never the acid green (%d green)" % [tag, m["green_flash"]])
 		check((int(b["haze"]) > 0) == (LOOK.smoke(c[0]) > 0.0), "%s control: a blast death obeys faction smoke (%d)" % [tag, b["haze"]])
 		check(b["style"] != "melt" and b["overlay"] != "melt", "%s control: a blast death keeps its own look" % tag)
-	var navy := await _kill("hegemony", "Cruiser", "melt")
+	var navy := await _kill("meridian", "Cruiser", "melt")
 	check(int(navy["arcs"]) >= 2, "a Navy cruiser killed by acid still throws its blue-white arcs across the break as it parts (%d bolts drawn)" % navy["arcs"])
-	var late := await _kill("hegemony", "Cruiser", "melt", 20.0)
+	var late := await _kill("meridian", "Cruiser", "melt", 20.0)
 	check(late["spot_err"] < 0.01, "an acid burn tick kill 20 s after the volley still glows on the acid hit, not the later hit (off by %.3f)" % late["spot_err"])
-	var capital_acid := await _kill("deathless", "Dreadnought", "melt")
+	var capital_acid := await _kill("eclipse", "Dreadnought", "melt")
 	check(capital_acid["haze"] == 0 and capital_acid["flash"] > 0 and capital_acid["sooty_flash"] == 0,
 		"an acid-killed Eclipse capital keeps its flash but has no split gas or soot")
-	var capital_blast := await _kill("deathless", "Dreadnought", "blast")
+	var capital_blast := await _kill("eclipse", "Dreadnought", "blast")
 	check(capital_blast["split_gas"] == 0 and capital_blast["flash"] > 0,
 		"a blast-killed Eclipse capital gives its brief core flash without gas")
-	var glass := await _kill("ithar", "Dreadnought", "blast")
+	var glass := await _kill("glasswrights", "Dreadnought", "blast")
 	check(glass["haze"] == 0 and glass["split_gas"] == 0 and glass["flash"] > 0,
 		"a Glasswright capital flashes its stored light without smoke")
 	var flesh := await _kill("chorus", "Dreadnought", "melt")
@@ -214,7 +214,7 @@ func _acid_volley() -> int:
 		mi.mesh = box
 		mi.set_surface_override_material(0, StandardMaterial3D.new())
 		holder.add_child(mi)
-		fx.add_ship(id, holder, {"faction": "chorus" if id == "A" else "hegemony", "cls": "Cruiser", "size": 1.0})
+		fx.add_ship(id, holder, {"faction": "chorus" if id == "A" else "meridian", "cls": "Cruiser", "size": 1.0})
 	fx.volley("A", "bio", "T", {"weapon_id": "bioplasma", "shots": [true, true], "hits": [{"shield": 0, "hull": 1}, {"shield": 0, "hull": 1}]})
 	for i in 4 * 60:
 		fx.step(1.0 / 60.0)

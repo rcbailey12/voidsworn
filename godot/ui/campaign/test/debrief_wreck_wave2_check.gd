@@ -126,7 +126,7 @@ func loss_record(i: int, ship: Dictionary) -> Dictionary:
 		"killer_ship_id": "e1", "killer_ship_name": "Cordon", "killer_ship_class": "Destroyer", "weapon_id": "lance",
 		"weapon_name": "Lance", "hazard_name": "", "round": 3 + i, "battle": 3, "sector": 1, "final_damage": 40.0 + i, "assists": []}
 
-func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "vex", mastery := 10.0) -> Array:
+func debrief(losses: int, empty_fleet := false, fac := "sunward", admiral := "vex", mastery := 10.0) -> Array:
 	C.rng.rnd_seed(4015)
 	C.META = C.migrateMeta(C.defaultMeta()); C.META["opts"]["playtestAll"] = false
 	C.META["renown"] = 34; C.META["stats"]["losses"] = 2; C.META["stats"]["wins"] = 1
@@ -158,7 +158,7 @@ func debrief(losses: int, empty_fleet := false, fac := "voidsworn", admiral := "
 # without the kit's ember scan crossing its text.
 func badge_checks() -> void:
 	var first: float = float(C.masteryThresholds("vex")[1])
-	debrief(0, false, "voidsworn", "vex", first - 1.0)
+	debrief(0, false, "sunward", "vex", first - 1.0)
 	await frames()
 	var L = ui.debrief
 	var page: Control = L.sheet_content.get_child(0)
@@ -170,7 +170,7 @@ func badge_checks() -> void:
 	var lines: Array = head[0].get_parent().get_children().filter(func(c): return c is Label and c != head[0])
 	var want := "%s · %s unlocked" % [C.ADMIRALS["vex"].n, C.masteryPerk(1).n]
 	var badge: Array = lines.filter(func(l): return l.text == want)
-	check(badge.size() == 1 and str(badge[0].tooltip_text).contains(str(C.HULLS[C.altFleetPlan("vex", "voidsworn").fleet[0]].n)),
+	check(badge.size() == 1 and str(badge[0].tooltip_text).contains(str(C.HULLS[C.altFleetPlan("vex", "sunward").fleet[0]].n)),
 		"badges: \"%s\" is one line and its hover carries the fleet's hulls" % want)
 	check(lines.all(func(l): return l.autowrap_mode == TextServer.AUTOWRAP_OFF and not str(l.text).contains(". ")),
 		"badges: every NEW THIS RUN line is a single line with no sentences: " + str(lines.map(func(l): return l.text)))
@@ -320,9 +320,9 @@ func db1_trims() -> void:
 	root.size = Vector2i(1920, 1080); ui._rescale()
 
 # ---------------------------------------------------------------- the wreck ledger
-func salvage_run(fac := "voidsworn") -> void:
+func salvage_run(fac := "sunward") -> void:
 	C.rng.rnd_seed(1402)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	var ship = C.newShip("penitent")
 	ship["name"] = "Bright Censure"
 	var spare = C.newShip("penitent")
@@ -337,7 +337,7 @@ func salvage_run(fac := "voidsworn") -> void:
 
 func directorate(cls: String) -> String:
 	for id in C.HULLS:
-		if C.HULLS[id].get("fac") == "hegemony" and str(C.HULLS[id].get("cls")) == cls and C.factionGate("hegemony", id) == null:
+		if C.HULLS[id].get("fac") == "meridian" and str(C.HULLS[id].get("cls")) == cls and C.factionGate("meridian", id) == null:
 			return id
 	return ""
 
@@ -358,8 +358,8 @@ func wreck_checks() -> void:
 		var tag := "Wreck ledger @ %.2f" % scale
 		salvage_run()
 		var tpl := directorate("Destroyer")
-		victory([{"name": "Cordon destroyer", "tpl": tpl, "fac": "hegemony", "cp": C.HULLS[tpl]["cp"], "cause": "blast", "wk": ["lance"], "by": "Bright Censure"},
-			{"name": "Meridian picket", "tpl": directorate("Frigate"), "fac": "hegemony", "cp": 1, "cause": "melt", "by": "Bright Censure"}])
+		victory([{"name": "Cordon destroyer", "tpl": tpl, "fac": "meridian", "cp": C.HULLS[tpl]["cp"], "cause": "blast", "wk": ["lance"], "by": "Bright Censure"},
+			{"name": "Meridian picket", "tpl": directorate("Frigate"), "fac": "meridian", "cp": 1, "cause": "melt", "by": "Bright Censure"}])
 		await frames()
 		var l := ledger()
 		check(l != null, tag + ": the ledger is on the card")
@@ -446,9 +446,9 @@ func wreck_checks() -> void:
 
 func tow_checks() -> void:
 	salvage_run()
-	C.RUN["fac"] = "corsair"
+	C.RUN["fac"] = "hullbreakers"
 	var towable: Array = C.HULLS.keys().filter(func(id):
-		return C.HULLS[id].get("fac") == "corsair" and float(C.HULLS[id]["cp"]) <= 2 and C.factionGate("corsair", id) == null)
+		return C.HULLS[id].get("fac") == "hullbreakers" and float(C.HULLS[id]["cp"]) <= 2 and C.factionGate("hullbreakers", id) == null)
 	check(not towable.is_empty(), "tow: the fixture has a towable Hullbreaker hull")
 	if towable.is_empty(): return
 	var hull: String = towable[0]
@@ -486,8 +486,8 @@ func chorus_checks() -> void:
 	# Issue 4049 Package 2A: a scrap-only win is collected straight into the receipt, so the ledger needs a wreck with a refit
 	salvage_run("chorus")
 	var refit_tpl := directorate("Destroyer")
-	victory([{"name": "Cordon destroyer", "tpl": refit_tpl, "fac": "hegemony", "cp": C.HULLS[refit_tpl]["cp"], "cause": "blast", "wk": ["lance"], "by": "Bright Censure"},
-		{"name": "Meridian picket", "tpl": directorate("Frigate"), "fac": "hegemony", "cp": 1, "cause": "melt", "by": "Bright Censure"}])
+	victory([{"name": "Cordon destroyer", "tpl": refit_tpl, "fac": "meridian", "cp": C.HULLS[refit_tpl]["cp"], "cause": "blast", "wk": ["lance"], "by": "Bright Censure"},
+		{"name": "Meridian picket", "tpl": directorate("Frigate"), "fac": "meridian", "cp": 1, "cause": "melt", "by": "Bright Censure"}])
 	await frames()
 	var l := ledger()
 	check(l != null, "Chorus: a wreck with a refit keeps the salvage ledger")
@@ -501,7 +501,7 @@ func chorus_checks() -> void:
 		and visible_words(top).contains("Biomass") and not visible_words(top).contains("Credits"), "Chorus: biomass %s > %s, not credits" % [C.numstr(bio), C.numstr(bio + gain)])
 	# Issue 4030 R3: Vault spoils folds into VictoryTally alongside Spoils in both credits and biomass purses, while
 	# non-purse extras (Vault refit) remain visible on the card.
-	for fac in ["voidsworn", "chorus"]:
+	for fac in ["sunward", "chorus"]:
 		salvage_run(fac)
 		var unit := "biomass" if fac == "chorus" else "credits"
 		var node = C.RUN["map"]["cols"][0][0]

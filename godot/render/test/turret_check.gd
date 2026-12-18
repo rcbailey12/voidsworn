@@ -112,9 +112,9 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"quality": "low", "shake": 0.0})
 	var a_node := _load("T560_fx", Vector3.ZERO)
-	fx.add_ship("A", a_node, {"faction": "corsair", "cls": "Cruiser", "size": 1.0, "code": "T560_fx"})
+	fx.add_ship("A", a_node, {"faction": "hullbreakers", "cls": "Cruiser", "size": 1.0, "code": "T560_fx"})
 	var tgt := _box("TGT", Vector3(RANGE, 0, 0))
-	fx.add_ship("T", tgt, {"faction": "corsair", "cls": "Frigate", "size": 0.6, "shielded": false})
+	fx.add_ship("T", tgt, {"faction": "hullbreakers", "cls": "Frigate", "size": 0.6, "shielded": false})
 	var A = fx.ship("A")
 	check(ROOT.at_game_size(A, 0.0), ROOT.size_note(A, 0.0))
 	var h = A.hull
@@ -282,12 +282,12 @@ func _run() -> void:
 
 	# 6. the rules result: the same volleys on the ship with no turret nodes (the old export's fixed guns)
 	var b_node := _load("T560_fx_fixed", Vector3(0, 0, 400), true)
-	fx.add_ship("B", b_node, {"faction": "corsair", "cls": "Cruiser", "size": 1.0, "code": "T560_fx_fixed"})
+	fx.add_ship("B", b_node, {"faction": "hullbreakers", "cls": "Cruiser", "size": 1.0, "code": "T560_fx_fixed"})
 	var Bs = fx.ship("B")
 	check(ROOT.at_game_size(Bs, 0.0), ROOT.size_note(Bs, 0.0))
 	check(Bs.hull.turrets.is_empty(), "the copy with its turret nodes removed has no turrets (fixed guns, as before)")
 	var tgt2 := _box("TGT2", Vector3(RANGE, 0, 400))
-	fx.add_ship("T2", tgt2, {"faction": "corsair", "cls": "Frigate", "size": 0.6, "shielded": false})
+	fx.add_ship("T2", tgt2, {"faction": "hullbreakers", "cls": "Frigate", "size": 0.6, "shielded": false})
 	var same := true
 	for j in bearings.size():
 		var b: float = bearings[j]

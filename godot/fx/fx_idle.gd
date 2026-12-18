@@ -38,11 +38,11 @@ const SOFT_PERIOD := 1.4         # ... and every gap this many times longer, so 
 const MAX_SPRITES := 8           # most lamps one ship carries (the batch is one draw call)
 
 const STYLE_ID := {
-	"hegemony": 0,
-	"voidsworn": 1,
-	"corsair": 2,
-	"ithar": 3,
-	"deathless": 4,
+	"meridian": 0,
+	"sunward": 1,
+	"hullbreakers": 2,
+	"glasswrights": 3,
+	"eclipse": 4,
 	"chorus": 5,
 }
 
@@ -52,15 +52,15 @@ const STYLE_ID := {
 # order: "seq" spaces the lamps evenly through the period in the listed order (a strobe chase), "pairs" lights the list
 # two by two together, "scatter" hashes each lamp's start and length (an uneven, rough flicker).
 const MOTIONS := {
-	"hegemony": {"name": "nav_strobe", "label": "navigation strobe chase", "lights": ["mast", "port", "stern", "stbd"],
+	"meridian": {"name": "nav_strobe", "label": "navigation strobe chase", "lights": ["mast", "port", "stern", "stbd"],
 		"life": 0.6, "period": 3.2, "size": Vector2(0.018, 0.024), "i": 3.0, "order": "seq"},
-	"voidsworn": {"name": "furnace_beacons", "label": "slow furnace beacons", "lights": ["mast", "port", "stbd"],
+	"sunward": {"name": "furnace_beacons", "label": "slow furnace beacons", "lights": ["mast", "port", "stbd"],
 		"life": 1.8, "period": 4.2, "size": Vector2(0.02, 0.028), "i": 2.6, "order": "seq"},
-	"corsair": {"name": "rough_lamps", "label": "rough sputtering lamps", "lights": ["bow", "port", "stbd"],
+	"hullbreakers": {"name": "rough_lamps", "label": "rough sputtering lamps", "lights": ["bow", "port", "stbd"],
 		"life": 0.8, "period": 3.4, "size": Vector2(0.02, 0.026), "i": 3.0, "order": "scatter"},
-	"ithar": {"name": "prism_chase", "label": "prism glint chase, bow to stern", "lights": ["bow", "mast", "stern"],
+	"glasswrights": {"name": "prism_chase", "label": "prism glint chase, bow to stern", "lights": ["bow", "mast", "stern"],
 		"life": 0.9, "period": 3.0, "size": Vector2(0.016, 0.024), "i": 3.0, "order": "seq"},
-	"deathless": {"name": "null_pulse", "label": "slow violet null pulse", "lights": ["port", "stbd"],
+	"eclipse": {"name": "null_pulse", "label": "slow violet null pulse", "lights": ["port", "stbd"],
 		"life": 2.4, "period": 5.6, "size": Vector2(0.022, 0.03), "i": 2.0, "order": "pairs"},
 	"chorus": {"name": "flank_glow", "label": "breathing flank glow", "lights": ["port_fore", "stbd_fore", "port_aft", "stbd_aft"],
 		"life": 3.0, "period": 5.0, "size": Vector2(0.022, 0.032), "i": 2.0, "order": "pairs"},
@@ -77,19 +77,19 @@ const MOTIONS := {
 # Every number is a tuning value chosen by eye at camera 170 (RULEBOOK 7.7).
 const SWAY := {
 	# Meridian Directorate: disciplined, small and exact; crisp trims on a steady beat
-	"hegemony": {"period": 9.0, "drift": 0.05, "heave": 0.03, "surge": 0.02, "roll": 2.0, "pitch": 0.8, "yaw": 1.2,
+	"meridian": {"period": 9.0, "drift": 0.05, "heave": 0.03, "surge": 0.02, "roll": 2.0, "pitch": 0.8, "yaw": 1.2,
 		"rough": 0.0, "trim": 0.55, "breath": 0.0},
 	# Sunward Crusade: ponderous industrial weight, a long slow wallow, chunky trims
-	"voidsworn": {"period": 13.0, "drift": 0.04, "heave": 0.03, "surge": 0.012, "roll": 2.6, "pitch": 1.3, "yaw": 0.9,
+	"sunward": {"period": 13.0, "drift": 0.04, "heave": 0.03, "surge": 0.012, "roll": 2.6, "pitch": 1.3, "yaw": 0.9,
 		"rough": 0.0, "trim": 0.7, "breath": 0.0},
 	# Ashfall Hullbreakers: rough and restless, a jittery wander and frequent kicks
-	"corsair": {"period": 7.5, "drift": 0.045, "heave": 0.03, "surge": 0.02, "roll": 3.2, "pitch": 1.4, "yaw": 1.8,
+	"hullbreakers": {"period": 7.5, "drift": 0.045, "heave": 0.03, "surge": 0.02, "roll": 3.2, "pitch": 1.4, "yaw": 1.8,
 		"rough": 0.6, "trim": 0.65, "breath": 0.0},
 	# The Glasswrights: graceful, a long elegant figure-of-eight float; light glint trims
-	"ithar": {"period": 11.0, "drift": 0.05, "heave": 0.035, "surge": 0.02, "roll": 3.6, "pitch": 1.0, "yaw": 1.4,
+	"glasswrights": {"period": 11.0, "drift": 0.05, "heave": 0.035, "surge": 0.02, "roll": 3.6, "pitch": 1.0, "yaw": 1.4,
 		"rough": 0.0, "trim": 0.45, "breath": 0.0},
 	# Eclipse: eerie and nearly still, a slow yaw creep and float, hardly a trim
-	"deathless": {"period": 15.0, "drift": 0.025, "heave": 0.03, "surge": 0.01, "roll": 0.8, "pitch": 0.5, "yaw": 1.6,
+	"eclipse": {"period": 15.0, "drift": 0.025, "heave": 0.03, "surge": 0.01, "roll": 0.8, "pitch": 0.5, "yaw": 1.6,
 		"rough": 0.0, "trim": 0.35, "breath": 0.0},
 	# The Chorus: a swimming undulation (roll and pitch out of step) and a slow breath of the whole body
 	"chorus": {"period": 8.5, "drift": 0.04, "heave": 0.035, "surge": 0.02, "roll": 2.8, "pitch": 1.8, "yaw": 1.0,
@@ -123,7 +123,7 @@ static func motion_of(faction: String) -> Dictionary:
 
 
 static func sway_of(faction: String) -> Dictionary:
-	return SWAY.get(faction, SWAY["hegemony"])
+	return SWAY.get(faction, SWAY["meridian"])
 
 
 # The hull's station-keeping pose at time t: {off (Vector3 in the hull pivot's frame: x along the keel, y up, z across
@@ -144,7 +144,7 @@ static func sway(faction: String, t: float, seed_v: float, length: float, level 
 	var roll := sin(t * w * 0.83 + ph * 0.4) + rough * 0.4 * sin(t * w * 2.3 + ph * 3.1)
 	var pitch := sin(t * w * 1.13 + ph * 1.3 + (PI * 0.5 if faction == "chorus" else 0.0))
 	var yaw := sin(t * w * 0.47 + ph * 2.1) + rough * 0.3 * sin(t * w * 1.9 + ph)
-	if faction == "ithar":
+	if faction == "glasswrights":
 		# a figure of eight: the heave runs at twice the drift's pace, locked to it
 		heave = sin(2.0 * (t * w + ph))
 	var lin := length
@@ -177,7 +177,7 @@ static func reach(faction: String, length: float, level: bool, half: Vector3) ->
 		absf(r.x.x) * half.x + absf(r.y.x) * half.y + absf(r.z.x) * half.z,
 		absf(r.x.y) * half.x + absf(r.y.y) * half.y + absf(r.z.y) * half.z,
 		absf(r.x.z) * half.x + absf(r.y.z) * half.y + absf(r.z.z) * half.z) * grow
-	var heave_k := 2.0 if faction == "ithar" else 1.0 + rough * 0.3   # the Glasswright heave is a single full sine
+	var heave_k := 2.0 if faction == "glasswrights" else 1.0 + rough * 0.3   # the Glasswright heave is a single full sine
 	var moved := Vector3(float(m["surge"]) * length, float(m["heave"]) * length * heave_k,
 		float(m["drift"]) * length * (1.0 + rough * 0.35))
 	return (turned - half).max(Vector3.ZERO) + moved
@@ -206,8 +206,8 @@ const LAMP_MATERIALS := ["p3_light", "chorus_light_bile", "p3_frost", "p3_hwin",
 # Eclipse carry no running lamps by their kit rule (eclipse stack.py, R233; Board Dec 7 2026 on run 6): their corona line
 # stays as it is and they show no idle lamps.
 const LAMP_TRIM_MARKS := ["ps_glow", "hull_surface"]
-const LAMP_TRIM_FACTIONS := ["hegemony"]
-const LAMPLESS := ["deathless"]   # factions whose kit carries no running lamps (R233): no idle lamps, by design
+const LAMP_TRIM_FACTIONS := ["meridian"]
+const LAMPLESS := ["eclipse"]   # factions whose kit carries no running lamps (R233): no idle lamps, by design
 const LAMP_CELL := 0.015                                     # lamp vertices this share of the hull length apart are one lamp
 const SPOT_GAP := 0.06                                       # two running-light spots never sit closer than this share of the length
 # where each named light looks for a lamp: the fixture furthest along this direction (hull frame, port is -z)
@@ -342,7 +342,7 @@ static func rows(h, faction: String, fac: Dictionary, seed_v: int, softened: boo
 	var life: float = float(m["life"]) * (SOFT_LIFE if softened else 1.0)
 	var period: float = float(m["period"]) * (SOFT_PERIOD if softened else 1.0)
 	var bright: float = minf(float(m["i"]) * (SOFT_I if softened else 1.0), MAX_I)
-	var col: Color = fac["weapon"] if faction == "hegemony" else fac["damage_glow"]
+	var col: Color = fac["weapon"] if faction == "meridian" else fac["damage_glow"]
 	var style_id: int = int(STYLE_ID.get(faction, 0))
 	var order := String(m.get("order", "seq"))
 	# hash the seed again: ship ids that differ only in their last character hash to neighbouring numbers, which kept a
@@ -369,7 +369,7 @@ static func rows(h, faction: String, fac: Dictionary, seed_v: int, softened: boo
 			_:
 				off = fmod(phase0 + float(j) * period / float(maxi(n, 1)), period)
 		var tint := col
-		if faction == "ithar":
+		if faction == "glasswrights":
 			# a faint rainbow walk along the chase (the Glasswrights' rainbow edge), kept pale
 			tint = col.lerp(Color.from_hsv(fmod(0.52 + 0.13 * float(j), 1.0), 0.45, 1.0), 0.5)
 		var intensity := bright

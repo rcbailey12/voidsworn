@@ -81,7 +81,7 @@ func _run() -> void:
 	# 1. a held cut is retired, not waited for, and reaped once it ends
 	var fx = _fx(_cur)
 	fx.defer_initial_cuts = true
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	var s = fx.ship("a16")
 	var gate := Semaphore.new()
 	var done := [false]
@@ -108,7 +108,7 @@ func _run() -> void:
 	ship = _load_ship(_round(world))
 	fx = _fx(_cur)
 	fx.defer_initial_cuts = true
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	s = fx.ship("a16")
 	fx.release()
 	DEATH.precompute(fx, s, "blast", true)
@@ -119,7 +119,7 @@ func _run() -> void:
 	# 3. quit drains the retired jobs
 	ship = _load_ship(_round(world))
 	fx = _fx(_cur)
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	gate = Semaphore.new()
 	done = [false]
 	tid = fx.submit_death_cut(func() -> void:
@@ -141,7 +141,7 @@ func _run() -> void:
 	ship = _load_ship(_round(world))
 	fx = _fx(_cur)
 	fx.defer_initial_cuts = true
-	fx.add_ship("a16", ship, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22})
+	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	s = fx.ship("a16")
 	DEATH.precompute(fx, s, "blast", true)
 	var real_tid: int = s.get_meta("cut_task", -1)

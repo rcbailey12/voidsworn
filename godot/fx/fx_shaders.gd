@@ -2425,8 +2425,8 @@ static func hit_fragment_code(slots: int) -> String:
 # Break (brk_t, brk_dir): that facing flares, then tears away.
 static func shield_contact_color(faction: String, rim: Color) -> Color:
 	match faction:
-		"hegemony", "voidsworn": return Color.WHITE
-		"deathless": return Color(0.91, 0.82, 1.0)
+		"meridian", "sunward": return Color.WHITE
+		"eclipse": return Color(0.91, 0.82, 1.0)
 	return rim.lerp(Color.WHITE, 0.85)
 
 

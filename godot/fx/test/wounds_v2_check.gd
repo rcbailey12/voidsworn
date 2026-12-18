@@ -86,7 +86,7 @@ func _ship(faction: String, authored: bool, shielded := false, separate_deck := 
 		im.resource_name = "deck_interior"
 		im.albedo_color = Color(0.02, 0.02, 0.02)
 		im.set_meta("fx_authored_interior", true)
-		if faction == "ithar": im.set_meta("interior_role", "wall")  # use the dark baked trim, not the legacy fallback
+		if faction == "glasswrights": im.set_meta("interior_role", "wall")  # use the dark baked trim, not the legacy fallback
 		am.surface_set_material(1, im)
 	mi.mesh = am
 	body.add_child(mi)
@@ -145,7 +145,7 @@ func _lights(s) -> Array:
 
 
 func _half_hull_openings() -> void:
-	for faction in ["voidsworn", "corsair", "deathless", "ithar"]:
+	for faction in ["sunward", "hullbreakers", "eclipse", "glasswrights"]:
 		var s = _ship(faction, true)
 		s.sync(fx, _state(50, 50, 50))
 		flush(s)
@@ -160,7 +160,7 @@ func _half_hull_openings() -> void:
 			var ray := hull_tris.intersect_segment(e.c + e.n * e.R, e.c - e.n * 3.0)
 			if not ray.is_empty() and (e.c - (ray["position"] as Vector3)).dot(e.n) > e.R * 0.3:
 				real_opening = true
-				if faction == "ithar": _glass_mouth_check(s, e, ray["position"])
+				if faction == "glasswrights": _glass_mouth_check(s, e, ray["position"])
 				break
 		check(real_opening, "%s: at 50%% hull the rebuilt skin opens onto its real deck" % faction)
 		fx.remove_ship(s.id)
@@ -246,10 +246,10 @@ func _glass_layer_check() -> void:
 	mi.mesh = mesh
 	body.add_child(mi)
 	var sid := "v2_ithar_layers"
-	fx.add_ship(sid, body, {"faction": "ithar", "cls": "Cruiser", "shielded": false, "cut_on_arrival": false})
+	fx.add_ship(sid, body, {"faction": "glasswrights", "cls": "Cruiser", "shielded": false, "cut_on_arrival": false})
 	var s = fx.ship(sid)
 	s.hull.authored = true
-	var glass := BREACH.place_hole(s.hull, Vector3.ZERO, Vector3.UP, 1.1, 3.0, "ithar")
+	var glass := BREACH.place_hole(s.hull, Vector3.ZERO, Vector3.UP, 1.1, 3.0, "glasswrights")
 	check(glass.has_cut() and not glass.thin_shear, "2175: the layered hull takes a real faceted cut")
 
 	# The standalone call prepares its own copies.
@@ -299,7 +299,7 @@ func _run() -> void:
 
 	# 1. switch off: the old wounds
 	OS.set_environment("VS_WOUNDS_V2", "0")
-	var s0 = _ship("ithar", true)
+	var s0 = _ship("glasswrights", true)
 	s0.sync(fx, _state(100, 10, 100))
 	flush(s0)
 	var any_v2 := false
@@ -320,7 +320,7 @@ func _run() -> void:
 	check(hole_off, "switch off: the hole and mark shaders keep wound_v2 off")
 	check(_lights(s0).is_empty(), "switch off: no V2 inside lights")
 	var hl = s0.hull
-	var pm: Array = BREACH.marks_for(hl, "prism", 2, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 1.0, "voidsworn")
+	var pm: Array = BREACH.marks_for(hl, "prism", 2, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 1.0, "sunward")
 	check(pm.size() == 1 and pm[0].style == BREACH.S_SHELL, "switch off: prism keeps its shell crater")
 	var interior_kept := true
 	for m in s0.meshes:
@@ -343,12 +343,12 @@ func _run() -> void:
 			ring_ok = ring_ok and absf(q.z) <= 1.0 + 1e-3 and absf(q.x) <= 12.0
 	check(ring_ok, "footprint: the shrunk rim sits on the plank (no part off the hull)")
 	check(bool(fp["thin"]), "footprint: a plate under 0.4 R thick is thin")
-	var e_thin = BREACH.place_hole(plank, Vector3(0, 0.15, 0), Vector3.UP, 0.8, 1.0, "deathless")
+	var e_thin = BREACH.place_hole(plank, Vector3(0, 0.15, 0), Vector3.UP, 0.8, 1.0, "eclipse")
 	check(e_thin.has_cut() and e_thin.thin_shear and e_thin.cut < 0.3 and e_thin.v2 == 5, "footprint: the thin plate chips (thin_shear, cut %.2f under its 0.3 thickness)" % e_thin.cut)
-	var e_none = BREACH.place_hole(plank, Vector3(0, 0.15, 3.5), Vector3.UP, 1.0, 1.0, "deathless")
+	var e_none = BREACH.place_hole(plank, Vector3(0, 0.15, 3.5), Vector3.UP, 1.0, 1.0, "eclipse")
 	check(not e_none.has_cut(), "footprint: no plating under it at all gives a small surface mark, never a hole over space")
 	var slab = _hull_of(_box_faces(Vector3(24, 6, 8)), 24.0)
-	var e_ok = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 0.8, 1.0, "voidsworn")
+	var e_ok = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 0.8, 1.0, "sunward")
 	check(e_ok.has_cut() and not e_ok.thin_shear and e_ok.th >= 24.0 * 0.008 - 1e-4 and e_ok.th <= 0.8 * 0.24 + 1e-4, "rims: a thick hull cuts with a real plate thickness (th %.3f)" % e_ok.th)
 
 	# 3. normal gating
@@ -364,8 +364,8 @@ func _run() -> void:
 	check(BREACH._tri_in_overlay(a + Vector3.UP * 0.3, b + Vector3.UP * 0.3, cc + Vector3.UP * 0.3, Q + Vector3.UP * 0.3, E, Vector3.UP * 3.0), "normal gating: the hit face still takes it")
 
 	# 4. mid-battle cutouts on an authored hull, sealed legacy hull
-	for faction in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
-		var s = _ship(faction, true, false, faction == "hegemony")
+	for faction in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
+		var s = _ship(faction, true, false, faction == "meridian")
 		s.sync(fx, _state(100, 100, 100))
 		flush(s)
 		check(_holes(s).is_empty() and _lights(s).is_empty(), "%s: a healthy authored hull has no cutout and no inside light" % faction)
@@ -395,7 +395,7 @@ func _run() -> void:
 				var im: ShaderMaterial = mi1.get_surface_override_material(1)
 				int_ok = im.shader.code == SH.INTERIOR and int(im.get_shader_parameter("wound_v2")) == kind and int(im.get_shader_parameter("fx_mouth_count")) >= 1
 		check(int_ok, "%s: the built interior takes the faction interior shader once open" % faction)
-		if faction == "hegemony":
+		if faction == "meridian":
 			var deck: MeshInstance3D = s.meshes[1]
 			var deck_mat := deck.get_surface_override_material(0) as ShaderMaterial
 			check(is_equal_approx(deck.lod_bias, 0.75) and deck_mat != null and deck_mat.shader.code == SH.INTERIOR,
@@ -435,7 +435,7 @@ func _run() -> void:
 	# Fable review M2: the battle cap on breach lights, across every ship
 	var many: Array = []
 	for j in 6:
-		var sm = _ship(["voidsworn", "corsair", "deathless"][j % 3], true)
+		var sm = _ship(["sunward", "hullbreakers", "eclipse"][j % 3], true)
 		sm.sync(fx, _state(30, 30, 30))
 		flush(sm)
 		many.append(sm)
@@ -445,7 +445,7 @@ func _run() -> void:
 	check(lit_all >= 1 and lit_all <= BREACH.BATTLE_HOLE_LIGHTS, "M2: six opened ships light %d breach lights in all (cap %d)" % [lit_all, BREACH.BATTLE_HOLE_LIGHTS])
 	for sm in many:
 		fx.remove_ship(sm.id)
-	var sl = _ship("voidsworn", false)
+	var sl = _ship("sunward", false)
 	sl.sync(fx, _state(100, 30, 100))
 	flush(sl)
 	check(_holes(sl).is_empty(), "a legacy hollow hull stays sealed at stage 3")
@@ -470,7 +470,7 @@ func _run() -> void:
 	# the real torn faces
 	check(not dm.shader.code.contains("fx_scorch_col * fx_em") and not dm.shader.code.contains("burnt_hash(floor(fx_hull_p"), "issue 3047: the scorched plating has no flat-emissive hash cells")
 	var want_b := {0: 0.25, 1: 0.25, 2: 0.25, 3: 0.5, 4: 0.75, 5: 1.0}
-	for faction in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
+	for faction in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
 		var eh = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, 2.0, faction)
 		var pt = BREACH.Part.new()
 		var r := RandomNumberGenerator.new()
@@ -484,25 +484,25 @@ func _run() -> void:
 			has_b = has_b or is_equal_approx(pt.col[k].b, float(want_b[eh.v2]))
 		check(not pt.pos.is_empty() and has_b, "%s: the mouth dressing is the faction's own (kind %d)" % [faction, eh.v2])
 		check(below, "%s: the mouth dressing stays below the plating and inside the rim" % faction)
-	for faction in ["hegemony", "chorus", "ithar", "deathless"]:
+	for faction in ["meridian", "chorus", "glasswrights", "eclipse"]:
 		check(float(FL.of(faction)["wound"]["soot_weight"]) == 0.0, "%s: no soot on wounds" % faction)
-	for faction in ["hegemony", "chorus", "ithar"]:
+	for faction in ["meridian", "chorus", "glasswrights"]:
 		check(float(FL.of(faction)["wound"]["wreck_soot"]) == 0.0, "%s: no soot on wreck interiors" % faction)
 	# R420 (global cohesion law 2) as a guide, R555: the interior wall guide (0.11 linear mean; Glasswrights 0.45) and the
 	# 0.25 soft-glow guide are sheet warnings judged by eye, never a clamp; a brighter pick shows as picked.
-	for faction in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless"]:
-		var lift := RUPTURE.role_rgb(RUPTURE.interior_of(faction), "deck" if faction == "ithar" else "wall")
+	for faction in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
+		var lift := RUPTURE.role_rgb(RUPTURE.interior_of(faction), "deck" if faction == "glasswrights" else "wall")
 		var mean := (float(lift[0]) + float(lift[1]) + float(lift[2])) / 3.0
 		# Ryan Nov 24 (Glasswright interiors pick): Glasswright insides are pale pearl glass, ceiling 0.45; the rest 0.11
-		var ceil_w: float = 0.45 if faction == "ithar" else 0.11
-		var floor_w: float = 0.2 if faction == "ithar" else 0.025
+		var ceil_w: float = 0.45 if faction == "glasswrights" else 0.11
+		var floor_w: float = 0.2 if faction == "glasswrights" else 0.025
 		if not (lift[lift.max_axis_index()] <= ceil_w and mean >= floor_w and mean <= ceil_w - 0.01):
 			print("WARN %s: wound interior lift outside its guide %.2f (mean %.3f); judge it on the look sheet (R555)" % [faction, ceil_w, mean])
 		# Artoo on 8361e0c8: the ceiling is asserted through the real material parameter, 0.45 exactly for the
 		# Glasswrights and 0.11 for the rest; a built-interior table entry (1743) must agree with the wound profile
 		var wmat := HULL.interior_material_v2(StandardMaterial3D.new(), Transform3D.IDENTITY, {}, BREACH.wound_of(faction), 24.0)
 		var wm: float = float(wmat.get_shader_parameter("v2_wall_max"))
-		var want_wm: float = 0.45 if faction == "ithar" else 0.11
+		var want_wm: float = 0.45 if faction == "glasswrights" else 0.11
 		var iv = FL.of(faction).get("interior", {})
 		var table_ok: bool = not (iv is Dictionary and (iv as Dictionary).has("wall_max")) or is_equal_approx(float(iv["wall_max"]), want_wm)
 		check(is_equal_approx(wm, want_wm) and table_ok, "%s: the interior material's wall ceiling is %.2f (want %.2f; interior table agrees %s)" % [faction, wm, want_wm, str(table_ok)])
@@ -512,9 +512,9 @@ func _run() -> void:
 	for c: Array in [ch.scorch_col, ch.rim_metal, FL.of("chorus").interior.roles.organ, FL.of("chorus").interior.cut.light]:
 		mag = mag or (float(c[0]) > 0.2 and float(c[2]) > 0.2 and float(c[1]) < 0.6 * minf(float(c[0]), float(c[2])))
 	check(not mag, "chorus: no magenta in its wound colours")
-	var dl: Dictionary = FL.of("deathless")["wound"]
+	var dl: Dictionary = FL.of("eclipse")["wound"]
 	var green := false
-	for c: Array in [dl.scorch_col, dl.rim_metal, FL.of("deathless").interior.roles.wall, FL.of("deathless").interior.cut.light]:
+	for c: Array in [dl.scorch_col, dl.rim_metal, FL.of("eclipse").interior.roles.wall, FL.of("eclipse").interior.cut.light]:
 		green = green or (float(c[1]) > float(c[0]) and float(c[1]) > float(c[2]))
 	check(not green, "eclipse: no green in its wound colours")
 	# the Chorus V2 branches in MARK, HOLE and INTERIOR use no magenta colour literal (red and blue both over 0.2, green
@@ -533,9 +533,9 @@ func _run() -> void:
 	check(mag_lits.is_empty(), "chorus: no magenta colour in its V2 shader branches %s" % str(mag_lits))
 
 	# 6. the folded 1692 (d) marks
-	var mp: Array = BREACH.marks_for(hl, "prism", 2, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 1.0, "voidsworn")
-	var ms: Array = BREACH.marks_for(hl, "star", 3, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 1.0, "voidsworn")
-	var mn: Array = BREACH.marks_for(hl, "nlance", 3, Vector3(0, 2.5, 0), Vector3.UP, Vector3(0, -1, 0.3), 1.0, "voidsworn")
+	var mp: Array = BREACH.marks_for(hl, "prism", 2, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 1.0, "sunward")
+	var ms: Array = BREACH.marks_for(hl, "star", 3, Vector3(0, 2.5, 0), Vector3.UP, Vector3.DOWN, 1.0, "sunward")
+	var mn: Array = BREACH.marks_for(hl, "nlance", 3, Vector3(0, 2.5, 0), Vector3.UP, Vector3(0, -1, 0.3), 1.0, "sunward")
 	check(mp.size() == 1 and mp[0].style == BREACH.S_PRISM, "prism leaves its crystal star fracture (S_PRISM)")
 	check(ms.size() == 1 and ms[0].style == BREACH.S_STAR, "star leaves its white-gold sear (S_STAR)")
 	var n_ok := mn.size() == 3
@@ -545,7 +545,7 @@ func _run() -> void:
 
 	# 8. live to wreck, through the game's own death (audit on PR 1755: fx_death threads the faction and length)
 	fx.death_story = true
-	for faction in ["chorus", "ithar", "hegemony"]:
+	for faction in ["chorus", "glasswrights", "meridian"]:
 		var sd = _ship(faction, true)
 		sd.sync(fx, _state(20, 15, 20))
 		flush(sd)
@@ -581,7 +581,7 @@ func _run() -> void:
 		check(not plating.is_empty() and plating.all(func(v: int) -> bool: return v == kind), "%s: the wreck plating carries wound kind %d (%s)" % [faction, kind, str(plating.slice(0, 6))])
 	# 8a. Neon's work audit (PR 1902, Fable M2): a death whose piece meshes were built ahead still settles its wreck look in
 	# from the death, not from when the meshes were built
-	var sp = _ship("ithar", true)
+	var sp = _ship("glasswrights", true)
 	sp.sync(fx, _state(20, 15, 20))
 	flush(sp)
 	var DEATH_S = preload("res://fx/fx_death.gd")
@@ -616,7 +616,7 @@ func _run() -> void:
 	# 8b. the cache helper alone
 	var src := StandardMaterial3D.new()
 	src.set_meta("fx_authored_interior", true)
-	for faction in ["ithar", "chorus"]:
+	for faction in ["glasswrights", "chorus"]:
 		var wm = fx.wreck_interior(src, faction, 24.0)
 		check(wm is ShaderMaterial and _any_interior((wm as ShaderMaterial).shader.code) and float((wm as ShaderMaterial).get_shader_parameter("fx_wreck")) == 1.0, "%s: the wreck keeps the faction interior shader" % faction)
 		if faction == "chorus" and wm is ShaderMaterial:
@@ -631,13 +631,13 @@ func _run() -> void:
 	white_panel.emission_enabled = true
 	white_panel.emission = Color.WHITE
 	white_panel.emission_energy_multiplier = 4.0
-	var directorate := fx.wreck_interior(white_panel, "hegemony", 24.0) as ShaderMaterial
+	var directorate := fx.wreck_interior(white_panel, "meridian", 24.0) as ShaderMaterial
 	check(int(directorate.get_shader_parameter("role")) == 2 and float(directorate.get_shader_parameter("base_emission_energy")) > 1.0
 		and directorate.shader.code.contains("bool directorate_wreck = wound_v2 == 1 && fx_wreck > 0.0;")
 		and directorate.shader.code.contains("vec3 bem = vec3(0.0);\n\tif (!directorate_wreck) {"),
 		"2125: the first Directorate wreck frame cuts the full-face white emission even on a bright authored core")
 	OS.set_environment("VS_WOUNDS_V2", "0")
-	var old = fx.wreck_interior(src, "ithar", 24.0)
+	var old = fx.wreck_interior(src, "glasswrights", 24.0)
 	check(old is BaseMaterial3D and (old as BaseMaterial3D).roughness == 1.0, "switch off: the wreck keeps the old sooted copy")
 	OS.unset_environment("VS_WOUNDS_V2")
 	_retired_looks()
@@ -661,9 +661,9 @@ func _review_fixes() -> void:
 	check(SH.MARK.contains("vec2 vc = v2cells(q / R * 3.0 + seed);") and not SH.HOLE.contains("bool popped"),
 		"JOINT_D / 2125: fracture facets stay on sealed skin, not as dark tiles across an opening")
 	# Wave 0 regression set: a shield-only hit leaves no hull mark; a ship removed and added again (revive) starts clean
-	var sq = _ship("hegemony", true, true)
+	var sq = _ship("meridian", true, true)
 	sq.sync(fx, {"hp": 100, "maxHp": 100, "sh": [10, 10, 10, 10], "sec": {}})
-	var sa = _ship("voidsworn", false)
+	var sa = _ship("sunward", false)
 	sa.root.position = sq.root.position + Vector3(0, 0, -30)   # a separate attacker, off the target's side
 	var marks0: int = sq._marks.size()
 	var vs: Dictionary = fx.volley(sa.id, "battery", sq.id, {"weapon_id": "battery", "shots": [true], "hits": [{"shield": 8, "hull": 0, "section": "mid", "crit": false}]})
@@ -686,7 +686,7 @@ func _review_fixes() -> void:
 	var had: int = BREACH.open_mouths(sq).size() + sq._marks.size()
 	var body: Node3D = sq.root
 	fx.remove_ship(rid)
-	fx.add_ship(rid, body, {"faction": "hegemony", "cls": "Cruiser", "size": 0.8, "meshes": sq.meshes, "shielded": false})
+	fx.add_ship(rid, body, {"faction": "meridian", "cls": "Cruiser", "size": 0.8, "meshes": sq.meshes, "shielded": false})
 	var rv = fx.ship(rid)
 	check(had > 0 and rv != null and rv._marks.is_empty() and BREACH.open_mouths(rv).is_empty(), "Wave 0: a revived ship (removed and added again) starts with no marks or open cutouts (had %d)" % had)
 	fx.remove_ship(rid)
@@ -728,7 +728,7 @@ func _review_fixes() -> void:
 	check(crole == [1, true], "B3: a role in the hull contract's interior_roles reaches the material (%s)" % str(crole))
 	cship.free()
 	check(HULL.interior_role(bone) == [1, true] and HULL.interior_role(core) == [2, false] and HULL.interior_role(wall) == [0, false], "B3: bone from the role table, a lit inside as a core, a plain inside as a wall")
-	var im: ShaderMaterial = HULL.interior_material_v2(core, Transform3D.IDENTITY, {"count": 1, "mouths": [Vector4.ZERO], "axes": [Vector4(0, 1, 0, 1)]}, BREACH.wound_of("deathless"), 20.0)
+	var im: ShaderMaterial = HULL.interior_material_v2(core, Transform3D.IDENTITY, {"count": 1, "mouths": [Vector4.ZERO], "axes": [Vector4(0, 1, 0, 1)]}, BREACH.wound_of("eclipse"), 20.0)
 	check(int(im.get_shader_parameter("role")) == 2 and not bool(im.get_shader_parameter("trusted")), "B3: the shader gets the surface role")
 	check(code.contains("vec3 lit = surf * mix(1.0, r.x * ao") and not code.contains("lit = min(lit, vec3(0.11))"), "B3 and H2: the pattern multiplies over the surface; the wall ceiling scales, never clips per channel")
 	check(code.contains("v2_interior_accent / max(am, 1e-3) * bl"), "H3: an older surface's own light is recoloured to the faction accent")
@@ -739,7 +739,7 @@ func _review_fixes() -> void:
 	var hl = _hull_of(_box_faces(Vector3(24, 5, 8)), 24.0)
 	var ents: Array = []
 	for k in 3:
-		var e = BREACH.place_hole(hl, Vector3(-6 + k * 4, 2.5, 0), Vector3.UP, 0.9, float(k), "voidsworn")
+		var e = BREACH.place_hole(hl, Vector3(-6 + k * 4, 2.5, 0), Vector3.UP, 0.9, float(k), "sunward")
 		e.sec = 1
 		e.t0 = [5.0, 1.0, 3.0][k]
 		ents.append(e)
@@ -757,7 +757,7 @@ func _review_fixes() -> void:
 	world.add_child(holder)
 	holder.position = Vector3(0, 0, 300)
 	holder.add_child(ship)
-	fx.add_ship("c19_fixture", holder, {"faction": "corsair", "cls": "Battle-barge", "size": 1.22, "shielded": false})
+	fx.add_ship("c19_fixture", holder, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22, "shielded": false})
 	fx._later.clear()
 	var sf = fx.ship("c19_fixture")
 	check(sf.hull.authored, "H5: the fixture reads as an authored-interior hull")
@@ -771,7 +771,7 @@ func _review_fixes() -> void:
 			if hit.is_empty():
 				continue
 			tried += 1
-			var eh = BREACH.place_hole(sf.hull, hit["p"], hit["n"], L * BREACH.V2_HOLE_L[1], 0.3, "corsair")
+			var eh = BREACH.place_hole(sf.hull, hit["p"], hit["n"], L * BREACH.V2_HOLE_L[1], 0.3, "hullbreakers")
 			var fp: Dictionary = BREACH.validate_footprint(sf.hull, hit["p"], hit["n"], L * BREACH.V2_HOLE_L[1])
 			notes.append("x%.2f %s Dt/R %.2f %s" % [x, str(d), float(fp["Dt"]) / maxf(float(fp["R"]), 1e-4), "open" if eh.has_cut() and not eh.thin_shear else ("thin" if eh.thin_shear else "mark")])
 			if eh.has_cut() and not eh.thin_shear:

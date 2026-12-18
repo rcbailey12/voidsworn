@@ -376,7 +376,7 @@ func _run() -> void:
 	SV.clear_static()
 	var sv = SV.new()
 	root.add_child(sv)
-	sv.setup({"id": "t592", "fac": "corsair", "cls": "Battle-barge", "facing": 0, "code": CODE}, Vector3.ZERO)
+	sv.setup({"id": "t592", "fac": "hullbreakers", "cls": "Battle-barge", "facing": 0, "code": CODE}, Vector3.ZERO)
 	check(bool(sv.a4) and sv.find_child("zz592_new_hull", true, false) != null, "ShipView draws the new hull from the cache")
 	check(sv.find_child("turret_0", true, false) == null, "ShipView draws none of the old hull's turrets")
 	sv.queue_free()

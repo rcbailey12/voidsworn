@@ -21,7 +21,7 @@ const INST := preload("res://fx/fx_instance_shader.gd")
 const WEAP := preload("res://fx/fx_weapons.gd")
 const SPECIAL := preload("res://fx/fx_special.gd")
 const LAYERS := preload("res://fx/fx_layers.gd")
-const FACTIONS := ["voidsworn", "ithar", "corsair", "hegemony", "deathless", "chorus"]
+const FACTIONS := ["sunward", "glasswrights", "hullbreakers", "meridian", "eclipse", "chorus"]
 const DT := 1.0 / 60.0
 var failures := 0
 
@@ -474,7 +474,7 @@ func _rank_and_reset() -> void:
 	fx.director.busy = 1.0
 	fx.director.keep("spark", Vector3(500, 0, 500))
 	if fx.gas_batch != null and fx.gas_batch.ok:
-		fx.gas_batch.emit("voidsworn", Vector3(50, 0, 0), Vector3.UP, fx.now, 4.0, 2.0, 1.0, Vector3.ZERO, 0.8, 0.5, false)
+		fx.gas_batch.emit("sunward", Vector3(50, 0, 0), Vector3.UP, fx.now, 4.0, 2.0, 1.0, Vector3.ZERO, 0.8, 0.5, false)
 	if fb != null:
 		fb.emit(Vector3(50, 0, 0), fx.now, 2.0, 1.0, 0.0, 1.0, 0.0, Vector3.UP, Vector3.ZERO, Color.WHITE, 1.0, 0.0)
 	var enc: Array = fx.encounter_nodes()
@@ -522,11 +522,11 @@ func _blast_shadow_filter() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "max", "shake": 0.0, "camera": cam, "seed": 3063, "director": true})
-	_hull(world, fx, "att", "voidsworn", "Cruiser", Vector3(-35.0, 0.0, 0.0), 22.0)
-	_hull(world, fx, "tgt", "ithar", "Cruiser", Vector3(0.0, 0.0, 0.0), 22.0)
-	_hull(world, fx, "frig", "corsair", "Frigate", Vector3(25.0, 0.0, 0.0), 11.0)
-	_hull(world, fx, "dest", "hegemony", "Destroyer", Vector3(-25.0, 0.0, 20.0), 16.0)
-	_hull(world, fx, "gated", "ithar", "Cruiser", Vector3(15.0, 0.0, -15.0), 22.0)
+	_hull(world, fx, "att", "sunward", "Cruiser", Vector3(-35.0, 0.0, 0.0), 22.0)
+	_hull(world, fx, "tgt", "glasswrights", "Cruiser", Vector3(0.0, 0.0, 0.0), 22.0)
+	_hull(world, fx, "frig", "hullbreakers", "Frigate", Vector3(25.0, 0.0, 0.0), 11.0)
+	_hull(world, fx, "dest", "meridian", "Destroyer", Vector3(-25.0, 0.0, 20.0), 16.0)
+	_hull(world, fx, "gated", "glasswrights", "Cruiser", Vector3(15.0, 0.0, -15.0), 22.0)
 	for i in 10:
 		fx.step(DT)
 		await process_frame

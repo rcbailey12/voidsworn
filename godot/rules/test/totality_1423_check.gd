@@ -4,7 +4,7 @@ const Rules := preload("res://rules/rules.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const CheckGuard := preload("res://tools/ci/check_guard.gd")
 const ID := "d_totality"
-const ECLIPSE := "deathless"
+const ECLIPSE := "eclipse"
 const LOADOUT := [["gauss", "T"], ["gauss", "T"], ["doom", "F"], ["doom", "F"], ["gsentry", "T"]]
 
 var failures: Array[String] = []

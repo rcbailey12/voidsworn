@@ -11,13 +11,13 @@ const HULL := preload("res://fx/fx_hull.gd")
 
 # Six wounds-reference hulls plus a second hull each for Chorus and Glasswrights.
 const HULLS := [
-	["I15_11", "ithar", "Cruiser"],
+	["I15_11", "glasswrights", "Cruiser"],
 	["B21_11", "chorus", "Cruiser"],
-	["V16_37", "voidsworn", "Cruiser"],
-	["H10_23", "hegemony", "Battleship"],
-	["C15s_23", "corsair", "Cruiser"],
-	["D21_23", "deathless", "Cruiser"],
-	["I8_37", "ithar", "Ark"],
+	["V16_37", "sunward", "Cruiser"],
+	["H10_23", "meridian", "Battleship"],
+	["C15s_23", "hullbreakers", "Cruiser"],
+	["D21_23", "eclipse", "Cruiser"],
+	["I8_37", "glasswrights", "Ark"],
 	["B22_11", "chorus", "Carrier"],
 ]
 const HITS := [["torp", 3, "mid"], ["battery", 1, "prow"], ["torp", 3, "eng"]]

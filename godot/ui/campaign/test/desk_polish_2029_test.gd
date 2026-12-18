@@ -171,11 +171,11 @@ func run() -> void:
 	C.rng.rnd_seed(2029); C.META = C.defaultMeta()
 	var adm = null
 	for id in C.ADMIRALS.keys():
-		if C.ADMIRALS[id].get("fac") == "voidsworn" and adm == null: adm = id
-	C.newRun(adm, "voidsworn", {})
+		if C.ADMIRALS[id].get("fac") == "sunward" and adm == null: adm = id
+	C.newRun(adm, "sunward", {})
 	C.RUN["sector"] = 2; C.RUN["map"] = C.genSector(2); C.RUN["pos"] = null; C.RUN["credits"] = 5000
 	if C.RUN.get("aspect") == null: C.RUN["aspect"] = C.ASPECTS.keys()[0]
-	C.RUN["fleet"].append(C.newShip(C.cheapHull("voidsworn")))
+	C.RUN["fleet"].append(C.newShip(C.cheapHull("sunward")))
 	var target := ""
 	for col in C.RUN["map"]["cols"]:
 		for n in col:

@@ -57,7 +57,7 @@ func _run() -> void:
 	C.fixed_clock = true
 	C.persist_on = false
 	C.rng.rnd_seed(SEED)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.battle_mode = "external"
 	C.battle_setup = func(run, cfg):
 		api.new_battle(run, cfg)

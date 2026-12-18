@@ -54,9 +54,9 @@ func _beat_streaks() -> void:
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0, "death_story": "strain"})
 	fx.rng.seed = 2698
-	var sun = _ship(world, fx, "drum", "voidsworn", "Cruiser", 23.0)
-	var ash = _ship(world, fx, "patch", "corsair", "Cruiser", 23.0)
-	var eclipse = _ship(world, fx, "peel", "deathless", "Cruiser", 23.0)
+	var sun = _ship(world, fx, "drum", "sunward", "Cruiser", 23.0)
+	var ash = _ship(world, fx, "patch", "hullbreakers", "Cruiser", 23.0)
+	var eclipse = _ship(world, fx, "peel", "eclipse", "Cruiser", 23.0)
 	var hull_top: Vector3 = sun.hull.c + Vector3.UP * float(sun.hull.H) * 0.5
 	sun.set_meta("death_strain", {"lines": [[sun.hull.c, Vector3.RIGHT]]})
 	var pool = fx.pools["stk"]
@@ -188,7 +188,7 @@ func _run() -> void:
 		and SH.DAMAGE_PLUME.contains("ALPHA = cover * live *"), "the gas fade scales the final opacity")
 
 	# 2. Kill small hulls across factions in normal and reduce-flashing modes.
-	var factions := ["voidsworn", "hegemony", "corsair", "ithar", "deathless"]
+	var factions := ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse"]
 	for calm in [false, true]:
 		for fac in factions:
 			var world := Node3D.new()
@@ -224,17 +224,17 @@ func _run() -> void:
 					"%s records its %s at the actual picture origin" % [fac, kind])
 			_check(baked_vents == 0, "%s (calm=%s): no legacy round white fx_baked_vent spawned" % [fac, str(calm)])
 			_check((gas_cards > 0) == (DEATH.dsmoke(s) > 0.0), "%s uses the shared gas only when its smoke amount permits it" % fac)
-			var vent_style := "glass_edge_light" if fac == "ithar" else "directional_jet"
+			var vent_style := "glass_edge_light" if fac == "glasswrights" else "directional_jet"
 			_check(str(s.get_meta("death_vent_style", "")) == vent_style, "%s (calm=%s): %s played" % [fac, str(calm), vent_style])
 			_check(fx.stray_spawns().is_empty(), "%s (calm=%s): vent rooted on plating with zero stray spawns" % [fac, str(calm)])
 			if calm:
 				_check(fx.flash_log.size() == flashes_before, "%s (calm): zero counted flashes on vent" % fac)
 			else:
 				_check(fx.flash_area_log.size() - req_before == 1, "%s (normal): exactly one vent flash booking before split" % fac)
-			if fac == "deathless":
+			if fac == "eclipse":
 				var dc: Color = LOOK.core(s.faction)
 				_check(dc.b > dc.r and dc.r > dc.g, "Eclipse small death vent uses violet (no orange or green)")
-			if fac == "ithar":
+			if fac == "glasswrights":
 				_check(DEATH.dsmoke(s) <= 0.01, "Glasswright small death vent stays zero-smoke")
 			fx.release()
 			world.queue_free()
@@ -247,7 +247,7 @@ func _run() -> void:
 	world_m.add_child(fx_m)
 	fx_m.manual = true
 	fx_m.setup({"quality": "high", "shake": 0.0})
-	var sm = _ship(world_m, fx_m, "melt_fr", "voidsworn", "Frigate")
+	var sm = _ship(world_m, fx_m, "melt_fr", "sunward", "Frigate")
 	DEATH.precompute(fx_m, sm)
 	await _advance(fx_m, 0.35)
 	fx_m.death("melt_fr", "melt")
@@ -263,22 +263,22 @@ func _run() -> void:
 		for row: Array in [["Frigate", 12.0], ["Destroyer", 16.0], ["Cruiser", 23.0], ["Dreadnought", 34.0]]:
 			await _split_check(fac, row[0], row[1])
 	# A hull with no authored death palette uses the Sunward smoke share.
-	var plain: Dictionary = LOOK.of("voidsworn").duplicate()
+	var plain: Dictionary = LOOK.of("sunward").duplicate()
 	plain.erase("death")
 	LOOK.table()["plain_2698"] = plain
 	await _split_check("plain_2698", "Cruiser", 23.0)
 	LOOK.table().erase("plain_2698")
-	await _split_check("voidsworn", "Destroyer", 16.0, "melt")
-	var heavy := await _split_check("voidsworn", "Cruiser", 23.0)
-	var light := await _split_check("voidsworn", "Cruiser", 23.0, "blast", "flak")
-	var low := await _split_check("voidsworn", "Cruiser", 23.0, "blast", "htorp", "low")
+	await _split_check("sunward", "Destroyer", 16.0, "melt")
+	var heavy := await _split_check("sunward", "Cruiser", 23.0)
+	var light := await _split_check("sunward", "Cruiser", 23.0, "blast", "flak")
+	var low := await _split_check("sunward", "Cruiser", 23.0, "blast", "htorp", "low")
 	_check(heavy.x >= light.x, "heavy heat is at least as strong when the flash budget permits")
 	_check(low.y <= heavy.y * 0.77, "low-quality cards are smaller than the same high-quality kill")
-	await _split_check("voidsworn", "Cruiser", 23.0, "blast", "htorp", "high", true)
-	await _split_check("corsair", "Frigate", 12.0, "blast", "htorp", "high", false, true)
-	await _split_check("corsair", "Frigate", 12.0, "blast", "htorp", "high", false, true, "strain", BEATS.ARCH_ROLL)
-	await _split_check("corsair", "Cruiser", 23.0, "blast", "htorp", "high", false, true)
-	await _split_check("corsair", "Cruiser", 23.0, "blast", "htorp", "high", false, true, "off")
+	await _split_check("sunward", "Cruiser", 23.0, "blast", "htorp", "high", true)
+	await _split_check("hullbreakers", "Frigate", 12.0, "blast", "htorp", "high", false, true)
+	await _split_check("hullbreakers", "Frigate", 12.0, "blast", "htorp", "high", false, true, "strain", BEATS.ARCH_ROLL)
+	await _split_check("hullbreakers", "Cruiser", 23.0, "blast", "htorp", "high", false, true)
+	await _split_check("hullbreakers", "Cruiser", 23.0, "blast", "htorp", "high", false, true, "off")
 	FX.clear_static()
 	print("small_death_vent_2048_check: " + ("PASS" if failures == 0 else "FAIL (%d)" % failures))
 	quit(1 if failures > 0 else 0)

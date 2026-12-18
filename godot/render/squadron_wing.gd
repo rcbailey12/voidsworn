@@ -4,6 +4,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 # Each ribbon samples its own craft's stern in world space, including turns.
 const CRAFT := preload("res://render/squadron_craft.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the ship manifest keys its rows by the old stems
 const SH := preload("res://fx/fx_shaders.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
 const FLOW_TEX_PATH := "res://fx/textures/beam_flow.png"
@@ -33,7 +34,7 @@ var rests: Array = []
 var clock := 0.0
 var phase := 0.0
 var length := 3.84
-var faction := "hegemony"
+var faction := "meridian"
 var active := true
 var patrol_limit := 0.0 # battle wings opt in; strike and intercept effects keep their original weave
 var patrol_target := 0.0
@@ -77,7 +78,7 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 	trail_mat.set_shader_parameter("width_k", 0.048 if fac == "chorus" else 0.026)
 	trail_mat.set_shader_parameter("alpha_k", 0.22 if fac == "chorus" else 0.56)
 	trail_mat.set_shader_parameter("life", trail_life)
-	trail_mat.set_shader_parameter("trail_style", 1.0 if fac == "chorus" else (2.0 if fac == "ithar" else 0.0))
+	trail_mat.set_shader_parameter("trail_style", 1.0 if fac == "chorus" else (2.0 if fac == "glasswrights" else 0.0))
 	if count <= 0:
 		return
 	var t_make := Time.get_ticks_usec()
@@ -156,7 +157,7 @@ static func _model_code(fac: String, kind: String) -> String:
 						var key := "%s|%s" % [row.get("faction", ""), row["wing_role"]]
 						# Ambiguous entries fall back to the procedural craft.
 						_model_codes[key] = "" if _model_codes.has(key) else code
-	return _model_codes.get(fac + "|" + kind, "")
+	return _model_codes.get(FactionIds.stem(fac) + "|" + kind, "")
 
 
 # Ryan (Nov 21 2026, issue 1373): the Hullbreaker fighter, a deep box of plate, read about twice the size of the other factions'

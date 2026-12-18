@@ -25,31 +25,31 @@ const WORLD_PATH := "res://world/world.gd"
 const HEX_S := 10.0
 const HEX_W := 17.320508
 
-const CAPITAL := {"voidsworn": "Dreadnought", "hegemony": "Super-dreadnought", "corsair": "Battle-barge", "chorus": "Bio-titan",
-	"ithar": "Ark", "deathless": "Tomb-ark"}
+const CAPITAL := {"sunward": "Dreadnought", "meridian": "Super-dreadnought", "hullbreakers": "Battle-barge", "chorus": "Bio-titan",
+	"glasswrights": "Ark", "eclipse": "Tomb-ark"}
 # [family, attacker faction, rules kind, weapon id, target faction]
 const FAMILIES := [
-	["macro", "voidsworn", "battery", "hbattery", "hegemony"],
-	["auto", "hegemony", "battery", "autocannon", "corsair"],
-	["las", "voidsworn", "battery", "turret", "deathless"],
-	["plasma", "hegemony", "battery", "hturbo", "voidsworn"],
-	["scatter", "corsair", "battery", "scatter", "ithar"],
-	["prism", "ithar", "battery", "shard", "corsair"],
-	["needle", "ithar", "battery", "turret", "hegemony"],
-	["lance", "voidsworn", "lance", "lance", "chorus"],
-	["ion", "hegemony", "lance", "ion", "ithar"],
-	["pulsar", "ithar", "lance", "pulsar", "voidsworn"],
-	["doom", "deathless", "lance", "doom", "hegemony"],
-	["torp", "voidsworn", "torp", "torp", "deathless"],
-	["rockets", "corsair", "torp", "torp", "voidsworn"],
-	["star", "ithar", "torp", "startorp", "chorus"],
-	["flak", "hegemony", "flak", "flak", "corsair"],
-	["spine", "chorus", "bio", "bioplasma", "ithar"],
-	["tendril", "chorus", "bio", "tendril", "hegemony"],
-	["gauss", "deathless", "gauss", "gauss", "voidsworn"],
-	["craft", "voidsworn", "sq", "guns", "corsair"],
+	["macro", "sunward", "battery", "hbattery", "meridian"],
+	["auto", "meridian", "battery", "autocannon", "hullbreakers"],
+	["las", "sunward", "battery", "turret", "eclipse"],
+	["plasma", "meridian", "battery", "hturbo", "sunward"],
+	["scatter", "hullbreakers", "battery", "scatter", "glasswrights"],
+	["prism", "glasswrights", "battery", "shard", "hullbreakers"],
+	["needle", "glasswrights", "battery", "turret", "meridian"],
+	["lance", "sunward", "lance", "lance", "chorus"],
+	["ion", "meridian", "lance", "ion", "glasswrights"],
+	["pulsar", "glasswrights", "lance", "pulsar", "sunward"],
+	["doom", "eclipse", "lance", "doom", "meridian"],
+	["torp", "sunward", "torp", "torp", "eclipse"],
+	["rockets", "hullbreakers", "torp", "torp", "sunward"],
+	["star", "glasswrights", "torp", "startorp", "chorus"],
+	["flak", "meridian", "flak", "flak", "hullbreakers"],
+	["spine", "chorus", "bio", "bioplasma", "glasswrights"],
+	["tendril", "chorus", "bio", "tendril", "meridian"],
+	["gauss", "eclipse", "gauss", "gauss", "sunward"],
+	["craft", "sunward", "sq", "guns", "hullbreakers"],
 	# a kill: the torpedo lands and the target dies ("big"); the sheet shows the moments round the break-up
-	["kill", "voidsworn", "torp", "torp", "hegemony"],
+	["kill", "sunward", "torp", "torp", "meridian"],
 ]
 const SIZE := {"Frigate": 0.55, "capital": 1.25}
 
@@ -112,7 +112,7 @@ func _run() -> void:
 		var terrain := {"0,-4": "rock", "-5,3": "rock", "4,3": "debris", "-1,5": "rock"}
 		var units := [{"q": -6, "r": -3}, {"q": 6, "r": 3}]
 		wld.build({"map": {}, "terrain": terrain, "units": units, "round": 1},
-			{"biome": {"rock": "stone"}, "fac": "hegemony", "hex_world": _hex, "camera": cam, "environment": env, "quality": "max", "seed": 5})
+			{"biome": {"rock": "stone"}, "fac": "meridian", "hex_world": _hex, "camera": cam, "environment": env, "quality": "max", "seed": 5})
 	fx = FX.new()
 	world.add_child(fx)
 	fx.manual = true

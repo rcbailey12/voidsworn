@@ -17,6 +17,7 @@ extends SceneTree
 # gen/ships first, so it was never drawn. VS_PRUNE_SUPERSEDED_HI=0 keeps them.
 
 const HT := preload("res://render/hull_table.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: the gen cache records the old faction stem
 const GRAPH := preload("res://main/ship_export_graph.gd")
 # bump when the generated files change shape; tools/pc/play_godot.bat rebuilds when gen\v<N>.txt is missing
 const GEN_VERSION := 3
@@ -297,7 +298,7 @@ func _fac_of(code: String) -> String:
 		if HT.AI_HULLS[k] == code:
 			var f: String = k.split("|")[0]
 			return f
-	return "hegemony"
+	return "meridian"
 
 
 func _build_hull(code: String) -> void:
@@ -332,7 +333,7 @@ func _build_hull(code: String) -> void:
 	var mesh := _mesh(d, m)
 	ResourceSaver.save(mesh, out, ResourceSaver.FLAG_COMPRESS)
 	var aabb := mesh.get_aabb()
-	manifest["hulls"][code] = {"v": GEN_VERSION, "res": out, "fac": fac, "finish": HT.finish_key(fin), "tris": idx_tris(d), "aabb": [aabb.position.x, aabb.position.y, aabb.position.z, aabb.size.x, aabb.size.y, aabb.size.z]}
+	manifest["hulls"][code] = {"v": GEN_VERSION, "res": out, "fac": FactionIds.stem(fac), "finish": HT.finish_key(fin), "tris": idx_tris(d), "aabb": [aabb.position.x, aabb.position.y, aabb.position.z, aabb.size.x, aabb.size.y, aabb.size.z]}
 	print("[assets] hull %s (%s) %d tris" % [code, jp.get_base_dir().get_file(), idx_tris(d)])
 
 

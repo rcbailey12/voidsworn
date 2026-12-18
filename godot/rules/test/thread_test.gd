@@ -67,9 +67,9 @@ func halt_check() -> int:
 	api.new_battle_scenario("s1")
 	if api.phase == "halted" or api.halted != "": bad += 1
 	api.R.not_ported = ""
-	var run = {"admiral": "vex", "fac": "voidsworn", "credits": 0, "cpCap": 40, "sector": 1, "relics": [], "inventory": [], "fleet": [api.R.newShip("warden", false)], "boons": [], "patrons": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}, "fallen": []}
+	var run = {"admiral": "vex", "fac": "sunward", "credits": 0, "cpCap": 40, "sector": 1, "relics": [], "inventory": [], "fleet": [api.R.newShip("warden", false)], "boons": [], "patrons": [], "stats": {"battles": 0, "elites": 0, "bosses": 0, "kills": 0}, "fallen": []}
 	run["flagUid"] = run["fleet"][0]["uid"]
-	api.new_battle(run, {"kind": {"bad": 1}, "fac": "hegemony", "col": 3, "seed": 5, "obj": "rout", "shape": "open", "map": "open", "dep": "line"})
+	api.new_battle(run, {"kind": {"bad": 1}, "fac": "meridian", "col": 3, "seed": 5, "obj": "rout", "shape": "open", "map": "open", "dep": "line"})
 	if api.phase != "halted" or api.cfg_errors.size() != 1: bad += 1
 	api.new_battle(run, {"kind": "battle", "seed": 5})
 	if api.phase != "halted" or not api.halted.contains("fac"): bad += 1

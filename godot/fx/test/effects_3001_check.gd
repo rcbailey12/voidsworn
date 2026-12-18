@@ -75,8 +75,8 @@ func _missing_mount() -> void:
 	var world: Node3D = wf[0]
 	var fx = wf[1]
 	_ship(world, fx, "A", Vector3(0, 0, 30), "chorus")
-	_ship(world, fx, "B", Vector3(20, 0, 30), "voidsworn")
-	_ship(world, fx, "T", Vector3(0, 0, -30), "hegemony")
+	_ship(world, fx, "B", Vector3(20, 0, 30), "sunward")
+	_ship(world, fx, "T", Vector3(0, 0, -30), "meridian")
 	await _advance(fx, 0.5)
 	var A = fx.ship("A")
 	# A flank-sac hull with no authored sac mouth: the hull refuses every muzzle (fx_hull.gd guns(), "A missing or jammed
@@ -128,8 +128,8 @@ func _short_look() -> void:
 		var wf := _world()
 		var world: Node3D = wf[0]
 		var fx = wf[1]
-		_ship(world, fx, "A", Vector3(0, 0, 30), "hegemony")
-		_ship(world, fx, "T", Vector3(0, 0, -30), "voidsworn")
+		_ship(world, fx, "A", Vector3(0, 0, 30), "meridian")
+		_ship(world, fx, "T", Vector3(0, 0, -30), "sunward")
 		await _advance(fx, 0.5)
 		var hit := {"unit": "A", "target": "T", "quad": 0, "shield": 0, "hull": 4, "crit": false, "float": false}
 		if kind == "short":

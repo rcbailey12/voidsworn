@@ -5,9 +5,9 @@ const FX := preload("res://fx/fx.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const ROOT := preload("res://tools/ci/world_root.gd")
 const HULLS := [
-	["a16", "res://fx/test/fixtures/C19_51_unbaked.glb.gz", "corsair", "Battle-barge", 1.22],
-	["t560", "res://render/test/fixtures/T560_fx/T560_fx.glb", "corsair", "Cruiser", 1.0],
-	["h7a", "res://../contrib/codex/picket_astra_1122/export/hegemony_H7A.glb", "hegemony", "Frigate", 0.6],
+	["a16", "res://fx/test/fixtures/C19_51_unbaked.glb.gz", "hullbreakers", "Battle-barge", 1.22],
+	["t560", "res://render/test/fixtures/T560_fx/T560_fx.glb", "hullbreakers", "Cruiser", 1.0],
+	["h7a", "res://../contrib/codex/picket_astra_1122/export/hegemony_H7A.glb", "meridian", "Frigate", 0.6],
 ]
 var failures := 0
 
@@ -87,7 +87,7 @@ func _run() -> void:
 	var first := fx.ship("t560")
 	fx.discard_ship_cut(first)
 	fx.ships.erase("t560")
-	fx.add_ship("t560", twin, {"faction": "corsair", "cls": "Cruiser", "size": 1.0, "shielded": false})
+	fx.add_ship("t560", twin, {"faction": "hullbreakers", "cls": "Cruiser", "size": 1.0, "shielded": false})
 	var second := fx.ship("t560")
 	fx.ships["t560"] = first
 	fx.ships["twin"] = second

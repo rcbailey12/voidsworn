@@ -39,7 +39,7 @@ var root: Node3D
 var hull_pivot: Node3D
 var last_displayed_contact_frame := Transform3D(Basis.IDENTITY, Vector3.INF)
 var meshes: Array = []
-var faction = "voidsworn"
+var faction = "sunward"
 var fac: Dictionary
 var weight = 2            # 0 craft, 1 light, 2 medium, 3 heavy, 4 capital
 var squadron = false
@@ -319,7 +319,7 @@ func setup(fx, sid: String, r: Node3D, info: Dictionary) -> void:
 	if fx.stage_hull_stock and r is SHIP_VIEW and not r.hull_res.is_empty():
 		stage_asset_key = SHIP_VIEW.hull_asset_key(r.code, r.hull_res)
 		_surface_stock = fx.stage_surface_stock
-	faction = String(info.get("faction", "voidsworn")).to_lower()
+	faction = String(info.get("faction", "sunward")).to_lower()
 	fac = fx.faction_info(faction)
 	var cls := String(info.get("cls", ""))
 	squadron = bool(info.get("squadron", false)) or cls == "Squadron"
@@ -662,16 +662,16 @@ static func plume_palette(fac_id: String, fac_info: Dictionary) -> Dictionary:
 	var weap: Color = fac_info.get("weapon", eng) if fac_info.get("weapon") is Color else eng
 	var dmg: Color = fac_info.get("damage_glow", eng) if fac_info.get("damage_glow") is Color else eng
 	match fid:
-		"hegemony":
+		"meridian":
 			return {"core": eng.lerp(Color.WHITE, 0.72), "wash": eng.lerp(weap, 0.35), "style": 1}
-		"corsair":
+		"hullbreakers":
 			var cw: Color = (acc as Color).lerp(eng, 0.45) if acc is Color else eng
 			return {"core": eng.lerp(Color(1.0, 0.94, 0.8), 0.55), "wash": cw, "style": 2}
 		"chorus":
 			return {"core": dmg.lerp(Color(0.95, 1.0, 0.76), 0.35), "wash": eng * 0.88, "style": 3}
-		"ithar":
+		"glasswrights":
 			return {"core": eng.lerp(weap, 0.58), "wash": eng, "style": 4}
-		"deathless":
+		"eclipse":
 			# R372: Eclipse accents are strictly violet only (never orange or green).
 			var wcore: Color = fac_info.get("weapon_core", eng) if fac_info.get("weapon_core") is Color else eng
 			var ew: Color = wcore.lerp(eng, 0.35)
@@ -749,7 +749,7 @@ func _build_engines(fx) -> void:
 	var qs := POOLS.streak_shape() if extra == "embers" else []
 	# Issue 1991: the legacy wound switch must not change the drive's faction exhaust either.
 	var corsair := extra == "soot"
-	var sunward: bool = faction == "voidsworn"
+	var sunward: bool = faction == "sunward"
 	var tpal := throat_palette(faction)
 	var default_shape := str(tpal.get("shape", "circle"))
 	eng_soot = corsair
@@ -833,7 +833,7 @@ func _build_engines(fx) -> void:
 			# A looping local batch shares the same spark as burst and hit effects.
 			# R372: Eclipse drive embers stay strictly violet (never gold accent from faction_looks.json).
 			var sparks := sick_sparks if ni == sick_nozzle else drive_sparks
-			var ember_tint: Color = eng if faction == "deathless" else Color.TRANSPARENT
+			var ember_tint: Color = eng if faction == "eclipse" else Color.TRANSPARENT
 			for k in 3:
 				var v2 := rot * Vector3(-6, fx.rng.randf() - 0.5, fx.rng.randf() - 0.5)
 				var shutter := lerpf(0.035, 0.065, fx.rng.randf())
@@ -893,7 +893,7 @@ func _build_trails(fx) -> void:
 		mi.top_level = true
 		mi.hide()
 		var mat := mi.material_override as ShaderMaterial
-		var ember: Color = fac.damage_glow if faction == "deathless" else Color(1.0, 0.5, 0.15)
+		var ember: Color = fac.damage_glow if faction == "eclipse" else Color(1.0, 0.5, 0.15)
 		mat.set_shader_parameter("trail_ember", Vector3(ember.r, ember.g, ember.b))
 		var eng: Color = fac["engine"]
 		mat.set_shader_parameter("eng", Vector3(eng.r, eng.g, eng.b))
@@ -1035,7 +1035,7 @@ func stop_dead_drive(clock) -> void:
 func _write_engine_gate(fx, gate: float) -> void:
 	if _eng_mat == null:
 		return
-	var sunward: bool = faction == "voidsworn"
+	var sunward: bool = faction == "sunward"
 	var throat_gate := gate
 	var rib_gate := gate
 	var throat_burn := 0.0
@@ -1138,7 +1138,7 @@ func _update_trails(fx, _moved: bool) -> bool:
 	var rift_pose: bool = _rift_start >= 0.0 and (_rift_in or fx.now >= _rift_start)
 	var active_burn: bool = not rift_pose and (not dead or flaring) and lvl > 0.12 and not (_moving > 0.0 and engine_level < 0.12)
 	var parked_hold := false
-	if faction == "voidsworn" and not flaring and _moving <= 0.0 and engine_level <= 1.05:
+	if faction == "sunward" and not flaring and _moving <= 0.0 and engine_level <= 1.05:
 		active_burn = false
 	elif not flaring and not _moved and _moving <= 0.0 and engine_level <= 1.05 and lvl <= 0.35:
 		# Issue 3140 / build_d_check: parked non-Sunward hulls seed at most 1 invisible destination anchor sample
@@ -2400,7 +2400,7 @@ func _rcs(fx) -> void:
 		if gd.dot(n) < 0.15:
 			gd = n
 		var axis := dir_world(gd)
-		var use_unified_rcs: bool = faction == "voidsworn" or bool(hull.rcs_mouths_authored)
+		var use_unified_rcs: bool = faction == "sunward" or bool(hull.rcs_mouths_authored)
 		if use_unified_rcs:
 			# Issue 3140: unify weapon/hit recoil RCS with movement turns through ShipView's authored-mouth SH.RCS_JET emitter.
 			if _emit_recoil_rcs(fx, faction, h, gd, wp, axis, 0.85 if braking else 0.55) and wp.is_finite():
@@ -2408,13 +2408,13 @@ func _rcs(fx) -> void:
 			continue
 		fx.record_spawn(self, wp)
 		match faction:
-			"ithar":
+			"glasswrights":
 				# R412: keep the pale-gold correction glints until Ryan picks a new jet colour.
 				fx.spr(wp, fx.now, 0.14, Color(1.0, 0.86, 0.57), 1.5, 0.65 * k, 0.18 * k, 16, axis * k, 0.0, 0.0, 0.0, 13.0)
-			"deathless":
+			"eclipse":
 				fx.ring(wp, axis, fx.now, 0.2, Color(0.59, 0.38, 1.0), 0.75, 0.20 * k, 0.9 * k, 3)
 			_:
-				var soot: bool = faction == "corsair"
+				var soot: bool = faction == "hullbreakers"
 				var gas := Color(0.53, 0.46, 0.40) if soot else Color(0.85, 0.88, 0.95)
 				var core := Color(0.79, 0.69, 0.59) if soot else Color(0.9, 0.95, 1.0)
 				var gv: Vector3 = axis * (5.0 + fx.rng.randf() * 3.0) * k
@@ -2423,7 +2423,7 @@ func _rcs(fx) -> void:
 
 
 func _emit_sunward_recoil_rcs(fx, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> bool:
-	return _emit_recoil_rcs(fx, "voidsworn", hit, local_d, world_p, world_d, strength)
+	return _emit_recoil_rcs(fx, "sunward", hit, local_d, world_p, world_d, strength)
 
 
 func _emit_recoil_rcs(fx, fac_id: String, hit: Dictionary, local_d: Vector3, world_p: Vector3, world_d: Vector3, strength: float) -> bool:
@@ -2846,7 +2846,7 @@ func _emit_acid(fx) -> void:
 
 
 func _emit_acid_mist(fx, p: Vector3, n: Vector3, remaining: float) -> void:
-	var eclipse: bool = faction == "deathless"
+	var eclipse: bool = faction == "eclipse"
 	if _acid_mist == null:
 		var material: ShaderMaterial = fx.mat(SH.SPRITE, 1, "#define SOFT\n" if fx.quality != "low" else "")
 		_acid_mist = POOLS.Pool.new(8 if eclipse else 16, material, _dmg_root, "fx_acid_mist", POOLS.quad_shape())
@@ -2879,16 +2879,16 @@ func _emit_acid_mist(fx, p: Vector3, n: Vector3, remaining: float) -> void:
 # The turn-start acid tick (fx_status_tick.gd, PR 2132) keeps its own approved colour; issue 1693 retints the contact,
 # the mist and the etched mark only.
 func _acid_colour() -> Color:
-	return fac["damage_glow"] if faction == "deathless" else Color(0.5, 0.9, 0.2)
+	return fac["damage_glow"] if faction == "eclipse" else Color(0.5, 0.9, 0.2)
 
 
 func acid_vapour_allowed() -> bool:
-	return faction != "ithar" and faction != "chorus"
+	return faction != "glasswrights" and faction != "chorus"
 
 
 func acid_colour() -> Color:
 	match faction:
-		"deathless": return fac["damage_glow"]
+		"eclipse": return fac["damage_glow"]
 		"chorus": return Color(0.09, 0.105, 0.04)
 		_: return Color(0.09, 0.08, 0.06) # Neutral umber corrosion, not Chorus bile.
 
@@ -3693,7 +3693,7 @@ func _build_section(fx, i: int, up: bool) -> void:
 	for j in (4 if st < 4 else 12):
 		if faction == "chorus":
 			fx.spr(wp, fx.now, 0.8, glow, 0.3, hull.L * 0.006, hull.L * 0.025, 20, wn * hull.L * 0.035)
-		elif faction == "ithar":
+		elif faction == "glasswrights":
 			fx.spr(wp, fx.now, 0.7, glow, 0.5, hull.L * 0.004, hull.L * 0.009, 16, fx.rcone(wn, 0.8) * hull.L * 0.1)
 		else:
 			fx.spark(wp, fx.now, 0.45, faction, 2.0, 0.04, 0.08, fx.rcone(wn, 0.8) * hull.L * 0.18)
@@ -3818,11 +3818,11 @@ func _build_damage_emitter(fx, e: Dictionary) -> bool:
 	elif e.st == 1:
 		form = DAMAGE_PLUME.Form.SCORCH
 		length = hull.L * 0.075
-	elif faction == "deathless" and e.st == 2:
+	elif faction == "eclipse" and e.st == 2:
 		# Keep main's narrow, outward ion vent on shallow Eclipse wounds.
 		length = hull.L * 0.055
 		axis = n
-	if faction == "ithar":
+	if faction == "glasswrights":
 		# Issue 4048: align Glasswrights coolant vapour cleanly along the broken cane.
 		axis = n
 		length *= 0.62 if form == DAMAGE_PLUME.Form.VENT else 0.72
@@ -3838,15 +3838,15 @@ func _plume_glow() -> Color:
 	var glow: Color = fac.damage_glow
 	if faction == "chorus":
 		return chorus_gas(glow)
-	if wounds_v2 and faction in ["hegemony", "deathless"]:
+	if wounds_v2 and faction in ["meridian", "eclipse"]:
 		return RUPTURE.light_colour(fac.get("interior", {}))
 	return glow
 
 
 func _plume_profile() -> DAMAGE_PLUME.Profile:
-	if faction == "hegemony":
+	if faction == "meridian":
 		return DAMAGE_PLUME.Profile.ELECTRIC
-	if wounds_v2 and faction == "deathless":
+	if wounds_v2 and faction == "eclipse":
 		return DAMAGE_PLUME.Profile.VIOLET
 	return DAMAGE_PLUME.Profile.BASE
 
@@ -3957,21 +3957,21 @@ func _cough(fx) -> void:
 	var p := to_world(nz["p"])
 	var d := dir_world(nz.get("d", Vector3(-1, 0, 0))).normalized()
 	var glow: Color = fac["damage_glow"]
-	if faction != "ithar":
+	if faction != "glasswrights":
 		var col := Color(0.06, 0.05, 0.045)
 		var kind := 3
-		if wounds_v2 and faction == "voidsworn":
+		if wounds_v2 and faction == "sunward":
 			col = Color(0.13, 0.115, 0.10)    # issue 1741: forged-iron drive smoke, grey, never the Hullbreaker soot
-		elif faction == "hegemony":
+		elif faction == "meridian":
 			col = Color(0.30, 0.36, 0.44); kind = 7   # issue 1741: the Directorate's cold vapour (no soot, no orange)
-		if faction == "deathless":
+		if faction == "eclipse":
 			col = Color(0.055, 0.025, 0.09); kind = 8
 		elif faction == "chorus":
 			col = chorus_gas(glow) * 0.45; kind = 20
 		for j in 4:
 			fx.spr(p + d * r * 0.5, fx.now + j * 0.06, 0.9 + 0.2 * fx.rng.randf(), col, 0.55, r * 1.1, r * 4.2, kind,
 				fx.rcone(d, 0.35) * r * (5.0 + 3.0 * fx.rng.randf()), 2.0)
-	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "deathless" else Color.TRANSPARENT
+	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "eclipse" else Color.TRANSPARENT
 	for j in (0 if faction == "chorus" else 5):   # issue 1741: a Chorus drive coughs spores, no sparks
 		fx.spark(p + d * r * 0.4, fx.now + fx.rng.randf() * 0.12, 0.18 + 0.12 * fx.rng.randf(), faction, 3.0,
 			0.06, 0.08, fx.rcone(d, 0.6) * r * (8.0 + 6.0 * fx.rng.randf()), 2.0, 0.0, 0.0, fx.SparkRole.ENGINE, eng_spark_tint)
@@ -4216,7 +4216,7 @@ func _stern_sparks(fx) -> void:
 	_wlog(["stern_spark", dead_nozzles.size(), fx.now])
 	if faction == "chorus":
 		return   # a dead Chorus drive only coughs its spores (_cough)
-	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "deathless" else Color.TRANSPARENT
+	var eng_spark_tint: Color = (fac["engine"] as Color) if faction == "eclipse" else Color.TRANSPARENT
 	for ni in dead_nozzles:
 		var nz: Dictionary = hull.nozzles[ni]
 		var p := to_world(nz["p"])
@@ -4343,7 +4343,7 @@ func _wound_step(fx) -> void:
 			continue
 		var p := to_world((hull.turrets[k]["xf"] as Transform3D).origin)
 		var sc := Color(0.75, 0.85, 1.0)
-		if wounds_v2 and faction == "deathless":
+		if wounds_v2 and faction == "eclipse":
 			sc = (fac["damage_glow"] as Color).lerp(Color.WHITE, 0.4)   # issue 1741: Eclipse sparks in its own violet
 		for j in 4:
 			fx.spark(p, fx.now + fx.rng.randf() * 0.05, 0.2 + fx.rng.randf() * 0.15, faction, 4.0, 0.05, 0.08,
@@ -4408,7 +4408,7 @@ func _blowout(fx, i: int) -> void:
 	var glow: Color = fac.damage_glow
 	var col := glow.lerp(Color.WHITE, 0.75)
 	var kind := 7
-	var eclipse_wound := wounds_v2 and faction == "deathless"
+	var eclipse_wound := wounds_v2 and faction == "eclipse"
 	if eclipse_wound:
 		glow = RUPTURE.light_colour(fac.get("interior", {}))
 		col = glow
@@ -4529,11 +4529,11 @@ func tick_flare(fx, kind: String) -> void:
 		return
 	STATUS_TICK.play(fx, self, kind, h)
 	# Living and glass hulls keep the motes from the tick, not metal sparks.
-	if kind == "tidal" and faction not in ["chorus", "ithar"]:
+	if kind == "tidal" and faction not in ["chorus", "glasswrights"]:
 		var wp := to_world(h["p"])
 		var k := scale_k()
 		var T: float = fx.now
-		var tint: Color = fac.damage_glow if faction == "deathless" else Color(0.7, 0.8, 1.0)
+		var tint: Color = fac.damage_glow if faction == "eclipse" else Color(0.7, 0.8, 1.0)
 		for i in 20:
 			fx.spark(wp + fx.rdir() * 3.0 * k, T + fx.rng.randf() * 0.3, 0.5, faction, 4.0, 0.15, 0.1, fx.rdir() * 6.0, 0.5,
 				0.0, 0.0, fx.SparkRole.HULL, tint)

@@ -4,7 +4,7 @@ const SKEEP := preload("res://render/shader_keep.gd")
 # material, so a whole detailed craft is one mesh with five surfaces.
 const LOOK := preload("res://fx/faction_look.gd")
 const SHADER_CACHE := preload("res://render/shader_cache.gd")
-const DEFAULT_KIND := {"voidsworn": "fighter", "hegemony": "fighter", "corsair": "bomber", "chorus": "spore", "ithar": "fighter", "deathless": ""}
+const DEFAULT_KIND := {"sunward": "fighter", "meridian": "fighter", "hullbreakers": "bomber", "chorus": "spore", "glasswrights": "fighter", "eclipse": ""}
 const COCKPIT_GLASS := Color("101c29")
 static var _meshes := {} # not GPU: weak references share geometry without holding GPU resources at exit.
 const SKIN := """
@@ -25,7 +25,7 @@ void fragment() {
 """
 
 static func kind_for(unit: Dictionary) -> String:
-	var faction := str(unit.get("fac", "hegemony"))
+	var faction := str(unit.get("fac", "meridian"))
 	# The spore's sq field says bomber (its combat role), never its model.
 	if faction == "chorus": return "spore"
 	var tpl := str(unit.get("tpl", ""))
@@ -90,11 +90,11 @@ func _blade(at: Vector3, size: Vector3, mat: int) -> void:
 	groups[mat].append_from(st.commit(), 0, Transform3D.IDENTITY)
 
 func build(faction: String, kind: String) -> Node3D:
-	var finish := LOOK.hull_finish(faction if LOOK.has(faction) else "hegemony")
+	var finish := LOOK.hull_finish(faction if LOOK.has(faction) else "meridian")
 	var base := Color.html(finish["base"])
 	var trim := Color.html(finish["trim"])
 	var glow := LOOK.engine(faction)
-	var canopy := base if faction == "ithar" else COCKPIT_GLASS
+	var canopy := base if faction == "glasswrights" else COCKPIT_GLASS
 	var colors := [base, trim, base.darkened(0.6), glow, canopy]
 	for i in colors.size():
 		var st := SurfaceTool.new()
@@ -121,7 +121,7 @@ func build(faction: String, kind: String) -> Node3D:
 			materials.append(m)
 	if faction == "chorus":
 		_bio()
-	elif faction == "ithar":
+	elif faction == "glasswrights":
 		_crystal(kind)
 	else:
 		_metal(faction, kind)
@@ -158,13 +158,13 @@ func _metal(faction: String, kind: String) -> void:
 		if bomber:
 			for j in 3:
 				_tube(Vector3(-0.1, -0.105, side * (0.19 + j * 0.048)), 0.29, 0.019, 1, 0.009)
-	if faction == "voidsworn":
+	if faction == "sunward":
 		# Iron spine, paired frost armour and a small ember reliquary.
 		_blade(Vector3(-0.17, 0.18, 0), Vector3(0.47, 0.19, 0.08), 0)
 		_box(Vector3(0.02, 0.14, 0), Vector3(0.12, 0.02, 0.025), 1)
 		_box(Vector3(0.0, 0.14, 0), Vector3(0.025, 0.022, 0.12), 1)
 		_orb(Vector3(-0.18, 0.235, 0), Vector3(0.045, 0.055, 0.045), 3)
-	elif faction == "corsair":
+	elif faction == "hullbreakers":
 		for j in 5:
 			_box(Vector3(-0.28 + j * 0.105, 0.128, 0.04 if j % 2 else -0.05), Vector3(0.075, 0.023, 0.1), 1, Vector3(0, 0.14 * (j - 2), 0))
 		_box(Vector3(-0.22, 0.16, -0.11), Vector3(0.14, 0.05, 0.065), 2)

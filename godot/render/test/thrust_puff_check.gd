@@ -70,7 +70,7 @@ func _run() -> void:
 		world.add_child(sv)
 		sv.setup({"id": "jet_" + f, "fac": f, "cls": "Cruiser", "code": "H9_23", "facing": 0}, Vector3(x, 0, 0))
 		sv.set_process(false)
-		sv.set_marker(f != "corsair")
+		sv.set_marker(f != "hullbreakers")
 		sv.set_band(3.0)   # a drop-line too, so the shared line shader compiles in a real renderer
 		x += 30.0
 		fx.add_ship("jet_" + f, sv, {"faction": f})

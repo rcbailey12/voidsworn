@@ -18,7 +18,7 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(dir)
 	var C = CampaignScript.new(); C.load_tables(); C.fixed_clock = true; C.persist_on = false
 	C.rng.rnd_seed(1175)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	var ui := CampaignUI.new(); root.add_child(ui); ui.set_process(false); ui.C = C
 	var cols: Array = C.RUN["map"]["cols"]
 	# shot 1: a shipyard in column 4, reached from the column 3 stop the fleet holds

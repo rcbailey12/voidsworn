@@ -1,6 +1,6 @@
 {
   "_about": "Faction story arc, beats 1 and 2, from godot/story/outlines.md (issue 1990). Beat 3 is STORY_BEAT3 in campaign_tables.json; the run ending is RUN_ENDING. Shapes: godot/story/arc.gd.",
-  "fac": "hegemony",
+  "fac": "meridian",
   "arc": "Registry Order 41",
   "charge": "Secure the Hollow Sun perimeter and catalog every surviving Lattice core. Casualties within projection are acceptable.",
   "prior_loss": "Order 41 belonged to another commander last cycle. Meridian already closed their file.",

@@ -58,7 +58,7 @@ func _run() -> void:
 
 	C.fixed_clock = true
 	C.seed_rng(3352)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["credits"] = 212
 	C.RUN["cpCap"] = 40
 	C.RUN["fleet"].clear()

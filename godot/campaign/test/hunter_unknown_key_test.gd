@@ -12,7 +12,7 @@ const BattleAPI = preload("res://rules/battle_api.gd")
 const JSM = BattleAPI.JSM
 const CampaignScript = preload("res://campaign/campaign.gd")
 const View = preload("res://campaign/campaign_view.gd")
-const FAC := "corsair"
+const FAC := "hullbreakers"
 var fails := 0
 
 
@@ -32,7 +32,7 @@ func new_campaign() -> Variant:
 
 func start(C, seed: int) -> void:
 	C.UID = 1; C.rng.rnd_seed(seed); C.META = C.defaultMeta(); C.META["backfilled"] = 1; C.META["wonFix41"] = 1; C.SAVED_RUN = null; C.RUN = null; C.B = null; C.tel_log = []
-	C.picked_admiral = "vex"; C.picked_faction = "voidsworn"; C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}
+	C.picked_admiral = "vex"; C.picked_faction = "sunward"; C.run_opt = {"alt": false, "cmdAlt": false, "heat": []}
 	C.titleScreen(); C.act("newRunScreen"); C.act("startRun"); C.act("pickAspect", C.W["aspOffer"][0]); C.act("closeModal")
 	C.RUN["hunterAssign"] = [FAC, FAC, FAC]; C.RUN["hunters"] = {}; C.RUN["hunter"] = null; C.hunterActive()
 

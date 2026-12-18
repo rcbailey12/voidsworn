@@ -345,7 +345,7 @@ func _child(dir: String) -> void:
 			_fail("could not load rules")
 			return
 		api.new_battle_scenario({"seed": 4207, "sector": 3, "admiral": "vex", "fleet": ["harrow", "warden", "warden"],
-			"enemies": ["c_boss", "c_raider", "c_raider"], "fac": "corsair", "obj": "rout",
+			"enemies": ["c_boss", "c_raider", "c_raider"], "fac": "hullbreakers", "obj": "rout",
 			"shape": "open", "map": "storm", "dep": "line", "kind": "battle"}, 4207)
 		var victims: Array[String] = []
 		for unit: Dictionary in api.view().get("units", []):

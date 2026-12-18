@@ -228,7 +228,7 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(srcs))
 	var installed := {}
 	for c in [A, B]:
-		installed[c] = {"files": {c + ".glb": {}}, "faction": "corsair", "cls": "Frigate"}
+		installed[c] = {"files": {c + ".glb": {}}, "faction": "hullbreakers", "cls": "Frigate"}
 	var sm_path := run.path_join("ship_manifest.json")
 	f = FileAccess.open(sm_path, FileAccess.WRITE)
 	f.store_string(JSON.stringify({"ships": installed}))

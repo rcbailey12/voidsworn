@@ -141,7 +141,7 @@ func _kill(cls: String, sid: String, hit: Vector3, shot: Vector3, plain: bool, c
 	fx.reduce_motion = calm
 	fx.reduce_flashing = calm
 	fx.defer_initial_cuts = true
-	fx.add_ship(sid, holder, {"faction": "deathless", "cls": cls, "size": 1.0})
+	fx.add_ship(sid, holder, {"faction": "eclipse", "cls": cls, "size": 1.0})
 	var s = fx.ship(sid)
 	DEATH.precompute(fx, s, "blast", true)
 	var job: Dictionary = s.get_meta("cut_job", {})
@@ -206,7 +206,7 @@ func _check_exclusions(fx, s, job: Dictionary) -> void:
 	for cause in ["melt", "ram", "board", "ion", "cut", "flay", "tidal", "dark"]:
 		_check(DEATH._pick_breakup(fx, s, cause, job) != "cookoff", "%s keeps its own death" % cause)
 	var faction: String = s.faction
-	for other in ["chorus", "ithar"]:
+	for other in ["chorus", "glasswrights"]:
 		s.faction = other
 		_check(DEATH._pick_breakup(fx, s, "blast", job) != "cookoff", "%s gets no metal cook-off" % other)
 	s.faction = faction

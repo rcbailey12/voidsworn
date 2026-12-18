@@ -2,9 +2,11 @@
 
 **The game.** Embers of the Hollow Sun (repo name voidsworn) is a hex fleet-tactics roguelite. The product is the Godot 4 game in
 `godot/`, played on Ryan's Windows PC only. Godot is the only rules source: the browser rules files at the repo root are retired, frozen history, and CI checks Godot against its own saved results (RULEBOOK 3.1, R405, Nov 22 2026).
-The owner is Ryan. He is not a coder: he judges work by pictures. Faction ids never change; their display names do
-(contrib/opus/compute/rename_map_final.md): `voidsworn` = Sunward Crusade, `corsair` = Ashfall Hullbreakers, `ithar` = the
-Glasswrights, `deathless` = Eclipse, `chorus` = the Chorus, `hegemony` = Meridian Directorate.
+The owner is Ryan. He is not a coder: he judges work by pictures. Faction ids in code, tables and saves, with display names
+(contrib/opus/compute/rename_map_final.md): `sunward` = Sunward Crusade, `hullbreakers` = Ashfall Hullbreakers,
+`glasswrights` = the Glasswrights, `eclipse` = Eclipse, `chorus` = the Chorus, `meridian` = Meridian Directorate.
+Ship codes, asset filenames and `user://voidsworn_*` keep the old stems (`voidsworn`, `corsair`, `ithar`, `deathless`,
+`hegemony`); code bridges through `godot/rules/faction_ids.gd` (R590).
 
 **Ryan's bar** (`docs/RYANS_BAR.md`, R569): the 15 lines, in his own words, every visual, sound and feel job is checked against. Every look or listen review answers the groups that apply.
 

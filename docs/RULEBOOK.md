@@ -890,8 +890,15 @@ as white static behind ships, hexes and arcs; Ryan approved Option A on all four
 
 ## 11. Story, names and the campaign
 
-11.1 **The lore is lore_bible_r9.md (superseding lore_bible_r8.md, issue 3616), display names follow it and rename_map_final.md, and ids never change.** Why: saves, sims and
-parity hashes stay untouched (lore_roles brief). Set: Ryan, Oct 27 (R59). Ids: R59a, R59b, R44b, agents-22, lore-01.
+11.1 **The lore is lore_bible_r9.md (superseding lore_bible_r8.md, issue 3616), and display names follow it and rename_map_final.md.
+Faction ids match the display names: `sunward`, `hullbreakers`, `glasswrights`, `eclipse`, `meridian` and `chorus` in Godot code,
+both rules tables, saves and tests. Ship codes, asset filenames, asset-pipeline data, save paths, format tags and store keys keep
+the old stems (`voidsworn`, `corsair`, `ithar`, `deathless`, `hegemony`), and code reaches them only through
+`godot/rules/faction_ids.gd`.** A string built from a faction that is hashed, used as a seed or salt, saved as a compound id or
+used to name an asset uses `FactionIds.stem()`, so seeds and saved ids do not move; old saves migrate once through
+`godot/campaign/save_rename.gd` with a one-time backup. Why: the rename keeps saves, sims and parity hashes as they were (lore_roles
+brief) while the code speaks the names everyone reads. Set: Ryan, Oct 27 (R59); the ids-never-change clause narrowed by Ryan,
+Dec 17 2026 (R590, Wave 3 A1 and A2). Ids: R59a, R59b, R44b, R590, agents-22, lore-01.
 
 11.2 **Science fiction, not fantasy: nothing that echoes Warhammer 40k in names, motifs or look.** Why: he rejected two lore
 rounds as "high fantasy" (muse lore brief) and asked to rename everything 40k-adjacent, milder words included (R44). Set:

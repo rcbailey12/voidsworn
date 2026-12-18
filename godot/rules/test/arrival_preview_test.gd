@@ -33,14 +33,14 @@ func _case(c: Campaign, force: String) -> void:
 	c.seed_rng(1289)
 	c.META = c.defaultMeta()
 	for id in c.ADMIRALS:
-		if c.ADMIRALS[id]["fac"] == "voidsworn":
-			c.newRun(id, "voidsworn")
+		if c.ADMIRALS[id]["fac"] == "sunward":
+			c.newRun(id, "sunward")
 			break
 	var api := API.new()
 	if api.load_rules() != "":
 		_check(false, "rules did not load")
 		return
-	var cfg := {"kind": "battle", "fac": "hegemony", "seed": 1289, "enemies": [{"tpl": "h_picket"}]}
+	var cfg := {"kind": "battle", "fac": "meridian", "seed": 1289, "enemies": [{"tpl": "h_picket"}]}
 	if force != "":
 		cfg["campaign"] = true
 		cfg["event_force"] = force

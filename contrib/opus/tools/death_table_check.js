@@ -8,9 +8,19 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..', '..', '..');
 const readJson = f => JSON.parse(fs.readFileSync(path.join(ROOT, f), 'utf8'));
 
+// R590: the rules tables and the death table name factions by game id; faction_looks.json keeps the old stems. The looks
+// view here answers to both, through godot/rules/data/faction_ids.json.
+function gameLooks() {
+  const looks = readJson('godot/fx/faction_looks.json');
+  const map = readJson('godot/rules/data/faction_ids.json').legacy_to_new || {};
+  const view = { ...looks };
+  for (const [old, id] of Object.entries(map)) if (looks[old] && !view[id]) view[id] = looks[old];
+  return view;
+}
+
 function loadContext() {
   const t = readJson('godot/rules/data/tables.json').tables;
-  return { W: t.W, FACTIONS: t.FACTIONS, HULLS: t.HULLS, KILL_CAUSES: t.KILL_CAUSES, FAC_WTRAIT: t.FAC_WTRAIT, FAC_WPOOL: t.FAC_WPOOL, looks: readJson('godot/fx/faction_looks.json') };
+  return { W: t.W, FACTIONS: t.FACTIONS, HULLS: t.HULLS, KILL_CAUSES: t.KILL_CAUSES, FAC_WTRAIT: t.FAC_WTRAIT, FAC_WPOOL: t.FAC_WPOOL, looks: gameLooks() };
 }
 const loadTable = () => readJson('godot/fx/data/death_table.json');
 

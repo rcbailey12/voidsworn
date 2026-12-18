@@ -34,7 +34,7 @@ class WarmBoard extends "res://render/board.gd":
 		made.append(code)
 		var mi := MeshInstance3D.new()
 		mi.mesh = BoxMesh.new()
-		mi.set_meta("hulk_faction", "voidsworn")
+		mi.set_meta("hulk_faction", "sunward")
 		return mi
 
 var failures := 0
@@ -263,7 +263,7 @@ func _first_step() -> void:
 func _check_warm_hulk() -> void:
 	var board := WarmBoard.new()
 	root.add_child(board)
-	board.VW = {"units": [{"fac": "voidsworn"}]}
+	board.VW = {"units": [{"fac": "sunward"}]}
 	board.props = Node3D.new()
 	board.add_child(board.props)
 	var cam := Camera3D.new()
@@ -271,7 +271,7 @@ func _check_warm_hulk() -> void:
 	await board.warm_wreck_hulks(cam, func() -> bool: return true)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2319
-	var code := board.A4P.pick_hulk(rng.randi(), ["voidsworn"], "voidsworn")
+	var code := board.A4P.pick_hulk(rng.randi(), ["sunward"], "sunward")
 	if not board._warm_hulks.has(code):
 		_check(false, "load cover parked the Sunward fallback")
 		board.free()
@@ -282,13 +282,13 @@ func _check_warm_hulk() -> void:
 	var c := Vector3(13, 0, -7)
 	var warm_count := board.props.get_child_count()
 	rng.seed = 2319
-	board._hulk(c, rng, "voidsworn")
+	board._hulk(c, rng, "sunward")
 	_check(board.made.size() == warm_count and parked.is_visible_in_tree() and parked.mesh == mesh
 			and board.props.get_child_count() == warm_count,
 		"the fallback uses the same node and mesh the cover warmed")
 	var after_draws := rng.state
 	rng.seed = 2319
-	board._hulk(c, rng, "voidsworn")
+	board._hulk(c, rng, "sunward")
 	var cold := board.props.get_child(warm_count) as Node3D
 	_check(cold != null and parked.transform.is_equal_approx(cold.transform) and rng.state == after_draws,
 		"warming preserves the cold hulk's pose, scale and random sequence")

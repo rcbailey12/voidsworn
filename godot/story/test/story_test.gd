@@ -15,6 +15,7 @@ const Voice = preload("res://story/battle_voice.gd")
 const StoryScript = preload("res://story/story.gd")
 const CampaignScript = preload("res://campaign/campaign.gd")
 const API = preload("res://rules/battle_api.gd")
+const FactionIds = preload("res://rules/faction_ids.gd")   # R590: voices.json keeps the old stems
 
 var fails := 0
 var MOMENTS := ["pick", "sector", "start", "boss", "hunter", "kill_flag", "lost", "flag_hurt", "command", "win", "loss"]
@@ -81,13 +82,13 @@ func t_data() -> void:
 	var fac_ok := true
 	for f in facs:
 		for k in ["boss_hail", "boss_down"]:
-			fac_ok = fac_ok and str(V["factions"].get(f, {}).get(k, "")) != ""
+			fac_ok = fac_ok and str(V["factions"].get(FactionIds.stem(f), {}).get(k, "")) != ""
 	ok(fac_ok, "data: every faction has flagship lines")
 	# issue 1990: three or four hails per sector flagship, each naming that ship as the tables name it
 	var TT: Dictionary = JSON.parse_string(_read("res://rules/data/tables.json"))["tables"]
 	var hail_bad: Array = []
 	for f in facs:
-		var fd: Dictionary = V["factions"].get(f, {})
+		var fd: Dictionary = V["factions"].get(FactionIds.stem(f), {})
 		var ship := str(fd.get("boss_ship", ""))
 		var hull := str(TT["HULLS"].get(str(TT["FACTIONS"][f].get("boss", "")), {}).get("n", ""))
 		var pool: Array = fd.get("boss_hail_pool", [])
@@ -158,10 +159,10 @@ func t_data() -> void:
 
 
 func t_lore_text(situations: Dictionary, rivals: Dictionary, factions: Array) -> void:
-	var eclipse_hulls: Array = situations["events"]["corsair"]["enemy_risen"] + situations["events"]["chorus"]["enemy_risen"]
+	var eclipse_hulls: Array = situations["events"]["hullbreakers"]["enemy_risen"] + situations["events"]["chorus"]["enemy_risen"]
 	for fac in factions:
-		eclipse_hulls.append_array(situations["by_enemy"][fac]["deathless"])
-		eclipse_hulls.append(rivals[fac]["vs_faction"]["deathless"])
+		eclipse_hulls.append_array(situations["by_enemy"][fac]["eclipse"])
+		eclipse_hulls.append(rivals[fac]["vs_faction"]["eclipse"])
 	var silver := RegEx.create_from_string("(?i)\\bsilver\\b")
 	var miscolored := eclipse_hulls.filter(func(line): return silver.search(line) != null)
 	ok(miscolored.is_empty(), "lore: Eclipse hull descriptions avoid silver %s" % str(miscolored))
@@ -177,10 +178,10 @@ func t_lore_text(situations: Dictionary, rivals: Dictionary, factions: Array) ->
 			"lore: %s has no retired terms%s" % [path.get_file(), " (%s)" % match_term.get_string() if match_term else ""])
 	for path in files.slice(-2):
 		var tables: Dictionary = JSON.parse_string(_read(path))["tables"]
-		var hulls: String = tables["FACTIONS"]["ithar"]["blurb"].to_lower()
+		var hulls: String = tables["FACTIONS"]["glasswrights"]["blurb"].to_lower()
 		ok(hulls.contains("pearl") and hulls.contains("glass") and not hulls.contains("faceted crystal"),
 			"lore: %s describes Glasswright hulls as pearl and glass" % path.get_file())
-		var names: Dictionary = tables["HUNTER_FAC"]["hegemony"]
+		var names: Dictionary = tables["HUNTER_FAC"]["meridian"]
 		var retired_name: bool = (names["pre"] + names["post"] + names["fem"]).has("Maren")
 		ok(not retired_name, "lore: %s leaves Maren out of the Directorate Hunter pool" % path.get_file())
 		for part in ["pre", "post"]:
@@ -220,11 +221,11 @@ func t_titles() -> void:
 	]
 	var bad: Array = []
 	for cs in cases:
-		var t: Dictionary = c.title_for(cs[0], "corsair")
+		var t: Dictionary = c.title_for(cs[0], "hullbreakers")
 		if str(t["id"]) != str(cs[1]):
 			bad.append("%s got %s" % [cs[1], t["id"]])
 	ok(bad.is_empty(), "titles: %d hand-made runs earn the expected title %s" % [cases.size(), str(bad)])
-	ok(c.title_for(_L({"kind": {"sq": 40, "battery": 30}}), "corsair")["name"] == "the Pack-Boss", "titles: faction wording (Hullbreaker carriers are the Pack-Boss)")
+	ok(c.title_for(_L({"kind": {"sq": 40, "battery": 30}}), "hullbreakers")["name"] == "the Pack-Boss", "titles: faction wording (Hullbreaker carriers are the Pack-Boss)")
 
 
 # ---------------------------------------------------------------- 3. career
@@ -242,7 +243,7 @@ func _B(kind: String, win: bool, player_dead: int, enemy_dead: int, usage: Dicti
 func t_allies() -> void:
 	var c = Career.new()
 	c.persist = false
-	var run := {"t0": 3730, "admiral": "vex", "fac": "voidsworn", "sector": 1}
+	var run := {"t0": 3730, "admiral": "vex", "fac": "sunward", "sector": 1}
 	var battle := {"units": [
 		{"side": "player", "name": "Survivor"},
 		{"side": "player", "name": "Garrison", "reinf": true},
@@ -261,7 +262,7 @@ func t_career() -> void:
 	c.persist = true
 	if FileAccess.file_exists(c.save_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(c.save_path))
-	var run := {"t0": 1000, "admiral": "grax", "fac": "corsair", "sector": 1, "heat": ["x"], "flagUid": "u1", "fleet": [{"uid": "u1", "name": "Rust Bucket"}]}
+	var run := {"t0": 1000, "admiral": "grax", "fac": "hullbreakers", "sector": 1, "heat": ["x"], "flagUid": "u1", "fleet": [{"uid": "u1", "name": "Rust Bucket"}]}
 	var us := {"kind": {"battery": 10, "torp": 2}, "fire": {"Prow": 12}, "ram": 2, "board": 1, "cap": 1, "ord": {"brace": 1}, "ab": {"surge": 1}, "aim": 0, "cmd": 1}
 	c.record_battle(run, _B("battle", true, 0, 5, us, 3), "win")
 	c.record_battle(run, _B("elite", true, 3, 5, us), "win")
@@ -321,11 +322,11 @@ func t_career() -> void:
 	# arc rewards (cosmetic side)
 	c3.record_arc_end("chorus", "matriarch", "Rear admiral Petra Lindqvist", {"1": "ate"}, false)
 	ok(not c3.P["medals"].has("arc_chorus") and c3.flagship_paint("chorus").is_empty(), "arcs: a lost arc pays nothing but is in the Chronicle")
-	c3.record_arc_end("ithar", "aelith", "Apex Krag Tooth", {"1": "song", "2": "lament", "3": "archive"}, true)
-	ok(c3.P["medals"].has("arc_ithar") and c3.arc_title("ithar") == "Keeper of the Last Lens", "arcs: arc medal and title")
-	ok(str(c3.flagship_paint("ithar").get("id", "")) == "mourning_pearl" and c3.arc_unlocks() == ["i_carrier_a"], "arcs: paint switched on and unlock reported")
-	c3.set_paint("ithar", false)
-	ok(c3.flagship_paint("ithar").is_empty() and c3.P["chronicle"].size() == 2, "arcs: paint switched off; two Chronicle rows")
+	c3.record_arc_end("glasswrights", "aelith", "Apex Krag Tooth", {"1": "song", "2": "lament", "3": "archive"}, true)
+	ok(c3.P["medals"].has("arc_ithar") and c3.arc_title("glasswrights") == "Keeper of the Last Lens", "arcs: arc medal and title")
+	ok(str(c3.flagship_paint("glasswrights").get("id", "")) == "mourning_pearl" and c3.arc_unlocks() == ["i_carrier_a"], "arcs: paint switched on and unlock reported")
+	c3.set_paint("glasswrights", false)
+	ok(c3.flagship_paint("glasswrights").is_empty() and c3.P["chronicle"].size() == 2, "arcs: paint switched off; two Chronicle rows")
 	ok(c3.all_medals().size() == 18, "arcs: 12 medals plus 6 arc medals")
 	for p in [c.save_path, c.save_path + ".bak"]:
 		if FileAccess.file_exists(p):
@@ -338,7 +339,7 @@ func t_voice() -> void:
 	var v = Voice.new()
 	var view := {"units": [{"id": "a", "side": "player", "flagship": true, "hp": 100, "maxHp": 100, "name": "Cold Watch"}, {"id": "b", "side": "player", "hp": 50, "maxHp": 50, "name": "Vigil"},
 		{"id": "x", "side": "enemy", "flagship": true, "hp": 200, "maxHp": 200, "name": "Dominion Prime"}, {"id": "y", "side": "enemy", "hp": 40, "maxHp": 40, "name": "Picket"}]}
-	v.setup(view, {"admiral": "vex", "admiral_name": "Admiral Roderic Vex", "fac": "voidsworn", "kind": "boss", "enemy_fac": "hegemony", "sector": 1, "seed": 3, "hunter": null})
+	v.setup(view, {"admiral": "vex", "admiral_name": "Admiral Roderic Vex", "fac": "sunward", "kind": "boss", "enemy_fac": "meridian", "sector": 1, "seed": 3, "hunter": null})
 	var op: Array = v.opening()
 	ok(op.size() == 2 and str(op[0]["text"]).begins_with("Dominion Prime:") and str(op[1]["text"]).begins_with("Admiral Roderic Vex:"), "voice: boss opening is the enemy hail then your admiral")
 	var lines: Array = []
@@ -363,16 +364,16 @@ func t_voice() -> void:
 	for bi in 4:
 		var bv = Voice.new()
 		bv.bind_memory(mem)
-		bv.setup(view, {"admiral": "vex", "admiral_name": "Admiral Roderic Vex", "fac": "voidsworn", "kind": "battle", "enemy_fac": "", "sector": 1, "seed": 100 + bi, "run_key": "test_bag", "hunter": null})
+		bv.setup(view, {"admiral": "vex", "admiral_name": "Admiral Roderic Vex", "fac": "sunward", "kind": "battle", "enemy_fac": "", "sector": 1, "seed": 100 + bi, "run_key": "test_bag", "hunter": null})
 		bag_seen[bv.adm_text("start")] = true
 	ok(bag_seen.size() == 4, "voice: anti-repeat shuffle bag cycles all 4 start lines before repeating (got %d)" % bag_seen.size())
 	var vn = Voice.new()
-	vn.setup(view, {"admiral": "kassar", "admiral_name": "First Admiral Ilsa Kassar", "fac": "hegemony", "kind": "elite", "enemy_fac": "deathless", "sector": 3, "seed": 1,
-		"hunter": {"name": "Halvane", "title": "High Nadir", "epithet": "of the Late Copy", "fac": "deathless"}})
+	vn.setup(view, {"admiral": "kassar", "admiral_name": "First Admiral Ilsa Kassar", "fac": "meridian", "kind": "elite", "enemy_fac": "eclipse", "sector": 3, "seed": 1,
+		"hunter": {"name": "Halvane", "title": "High Nadir", "epithet": "of the Late Copy", "fac": "eclipse"}})
 	var op2: Array = vn.opening()
 	var RL = JSON.parse_string(_read("res://story/data/rival_lines.json"))
 	var said_final := false
-	for l in RL["deathless"]["final"]:
+	for l in RL["eclipse"]["final"]:
 		said_final = said_final or str(op2[0]["text"]).contains(str(l))
 	ok(op2.size() == 2 and said_final and str(op2[1]["text"]).contains("High Nadir Halvane of the Late Copy"), "voice: Hunter opening in sector III uses his final line and his full name with epithet")
 	ok(vn.closing(false).begins_with("High Nadir Halvane of the Late Copy:"), "voice: Hunter gloats on a loss")
@@ -380,14 +381,14 @@ func t_voice() -> void:
 	var R = load("res://story/rival.gd").new()
 	var seen := {}
 	for i in 60:
-		var hunter := {"name": "Name%d" % i, "title": "Warlord", "fac": "corsair", "persona": ["cunning", "greedy", "proud", "cruel"][i % 4], "beaten": 0, "scars": 0}
+		var hunter := {"name": "Name%d" % i, "title": "Warlord", "fac": "hullbreakers", "persona": ["cunning", "greedy", "proud", "cruel"][i % 4], "beaten": 0, "scars": 0}
 		seen[R.opening(hunter, 1, i)] = true
 	ok(seen.size() >= 6, "rival: first-meeting hails vary across Hunters (%d different lines from 60)" % seen.size())
-	var again := {"name": "Krag Tooth", "title": "Warlord", "fac": "corsair", "beaten": 1, "scars": 2, "adapt": ["armor"]}
+	var again := {"name": "Krag Tooth", "title": "Warlord", "fac": "hullbreakers", "beaten": 1, "scars": 2, "adapt": ["armor"]}
 	var kinds := {}
 	for sd in 40:
 		var l: String = R.opening(again, 2, sd)
-		if l == str(RL["corsair"]["memory"]["ram"]):
+		if l == str(RL["hullbreakers"]["memory"]["ram"]):
 			kinds["memory"] = true
 		elif l.contains("twice"):
 			kinds["scar"] = true
@@ -396,7 +397,7 @@ func t_voice() -> void:
 	ok(kinds.size() == 3, "rival: a later meeting mixes memory (rammed him last time), scar ({scars} filled: twice) and rematch lines %s" % str(kinds.keys()))
 	ok(R.memory_key({"seen": {"torp": 3, "lance": 9}}) == "lance" and R.memory_key({"beat": "board"}) == "board" and R.memory_key({"beat": "broad"}) == "battery" and R.memory_key({"beat": "evaded"}) == "evasive", "rival: memory key from stream B's hunter.beat (broad to battery, evaded to evasive) or from seen counts")
 	var vs = Voice.new()
-	vs.setup(view, {"admiral": "grax", "admiral_name": "First Claw Dorrin Nine-Weld", "kind": "elite", "enemy_fac": "ithar", "sector": 2, "seed": 4, "hunter": {"name": "Korek", "title": "Lens-keeper", "fac": "ithar"}})
+	vs.setup(view, {"admiral": "grax", "admiral_name": "First Claw Dorrin Nine-Weld", "kind": "elite", "enemy_fac": "glasswrights", "sector": 2, "seed": 4, "hunter": {"name": "Korek", "title": "Lens-keeper", "fac": "glasswrights"}})
 	var sl: Array = vs.on_event({"t": "hunter_signature"})
 	sl += vs.on_event({"t": "hunter_signature"})
 	ok(sl.size() == 1 and str(sl[0]["text"]).begins_with("Lens-keeper Korek:"), "voice: his faction signature speaks once")
@@ -441,13 +442,13 @@ func t_voice() -> void:
 
 # Issue 1551: the voice reads the real player flagship (pflag), live roster state, and treats an Intercept exit as no retreat.
 func t_voice_live() -> void:
-	var B := {"cfg": {"fac": "hegemony", "kind": "", "obj": "intercept"}, "seed": 5, "units": [
+	var B := {"cfg": {"fac": "meridian", "kind": "", "obj": "intercept"}, "seed": 5, "units": [
 		{"id": "p1", "side": "player", "pflag": true, "hp": 80, "maxHp": 100, "name": "Cold Watch"},
 		{"id": "p2", "side": "player", "hp": 50, "maxHp": 50, "name": "Vigil"},
 		{"id": "e1", "side": "enemy", "flagship": true, "hp": 200, "maxHp": 200, "name": "Dominion Prime"},
 		{"id": "e2", "side": "enemy", "transport": true, "hp": 40, "maxHp": 40, "name": "Hauler"},
 		{"id": "e3", "side": "enemy", "hp": 0, "maxHp": 100, "dead": true, "name": "Bonewright"}]}
-	var R := {"RUN": {"admiral": "vex", "fac": "voidsworn", "sector": 1, "t0": 7, "flagUid": "s1", "fleet": [{"uid": "s1", "name": "Cold Watch"}]}, "B": B, "ADMIRALS": {}, "FACTIONS": {}}
+	var R := {"RUN": {"admiral": "vex", "fac": "sunward", "sector": 1, "t0": 7, "flagUid": "s1", "fleet": [{"uid": "s1", "name": "Cold Watch"}]}, "B": B, "ADMIRALS": {}, "FACTIONS": {}}
 	var view := {"units": [{"id": "p1", "side": "player", "flagship": false, "hp": 80, "maxHp": 100, "name": "Cold Watch"},
 		{"id": "p2", "side": "player", "hp": 50, "maxHp": 50, "name": "Vigil"}, {"id": "e1", "side": "enemy", "flagship": true, "hp": 200, "maxHp": 200, "name": "Dominion Prime"},
 		{"id": "e2", "side": "enemy", "hp": 40, "maxHp": 40, "name": "Hauler"}, {"id": "e3", "side": "enemy", "hp": 0, "maxHp": 100, "name": "Bonewright"}]}
@@ -456,7 +457,7 @@ func t_voice_live() -> void:
 	ok(v.flag_id == "p1" and str(v.info.get("flagship_name")) == "Cold Watch", "voice live: player flagship read from pflag (%s, %s)" % [v.flag_id, str(v.info.get("flagship_name"))])
 	ok(v._fill("Cover {flagship}!") == "Cover Cold Watch!", "voice live: {flagship} fills with the run flagship name")
 	var v0 = Voice.new()
-	v0.setup({"units": []}, {"admiral": "vex", "fac": "voidsworn", "flagship_name": ""})
+	v0.setup({"units": []}, {"admiral": "vex", "fac": "sunward", "flagship_name": ""})
 	ok(v0._fill("Cover {flagship}!") == "", "voice live: a line with an empty {flagship} slot is skipped")
 	# roster drift: a reinforcement joins, a risen hull comes back at the rules hp, a ram reads the real outcome
 	B["units"].append({"id": "g1", "side": "player", "reinf": true, "hp": 30, "maxHp": 30, "name": "Garrison Picket"})
@@ -488,18 +489,18 @@ func t_voice_live() -> void:
 
 func t_arc() -> void:
 	var T = load("res://story/tokens.gd")
-	var she := {"name": "Petra Lindqvist", "title": "Rear admiral", "fac": "hegemony", "persona": "methodical", "scars": 2}
+	var she := {"name": "Petra Lindqvist", "title": "Rear admiral", "fac": "meridian", "persona": "methodical", "scars": 2}
 	var it := {"name": "Hollow Gut", "title": "Spawn-mother", "fac": "chorus"}
-	var he := {"name": "Grul Hook", "title": "Warlord", "fac": "corsair", "g": "m"}
+	var he := {"name": "Grul Hook", "title": "Warlord", "fac": "hullbreakers", "g": "m"}
 	ok(T.fill("{He} lost {his} fleet; {he} blames {him}self. Scarred {scars}.", {"hunter": she}) == "She lost her fleet; she blames herself. Scarred twice.", "tokens: she/her from the name pool")
 	ok(T.fill("{He} ate {his} fill.", {"hunter": it}) == "It ate its fill.", "tokens: a Chorus rival is it")
 	ok(T.fill("{rival} meets {best_captain} near {first_lost}.", {"hunter": he}) == "Warlord Grul Hook meets your senior captain near a ship of the line.", "tokens: missing run facts fall back to plain words")
 	var a = load("res://story/arc.gd").new()
-	ok(a.load_arc("voidsworn", "res://story/test/fixture_arc.json"), "arc: fixture loads")
+	ok(a.load_arc("sunward", "res://story/test/fixture_arc.json"), "arc: fixture loads")
 	var ctx := {"hunter": she, "flags": {}, "seed": 3, "seen": {"arc_voidsworn_1B": 1}, "first_lost": "", "arcs_finished": 0}
 	var b1: Dictionary = a.render(1, ctx)
 	var RL_arc = JSON.parse_string(_read("res://story/data/rival_lines.json"))
-	var exp_deed: String = T.fill(str(RL_arc["hegemony"]["deed"]["methodical"]), {"hunter": she})
+	var exp_deed: String = T.fill(str(RL_arc["meridian"]["deed"]["methodical"]), {"hunter": she})
 	ok(str(b1["b"]).contains("Rear admiral Petra Lindqvist did this. " + exp_deed) and str(b1["b"]).contains("herself"), "arc: beat 1 fills the deed by faction and personality, with pronouns")
 	ok(b1["o"][0]["fl"].get("fx_keep") == 1 and b1["o"][1]["fl"].get("greed") == 1 and b1["o"][1]["fl"].get("fx_sell") == 1, "arc: an option's story flag rides in fl (the event system stores it)")
 	var seen := {"arc_voidsworn_1A": 2, "arc_voidsworn_1B": 0}
@@ -518,10 +519,10 @@ func t_arc() -> void:
 	ctx["flags"] = {"fx_sell": 1, "greed": 2}
 	ks = a.render(2, ctx)["o"].map(func(o): return o["k"])
 	ok(ks.has("hidden"), "arc: an option shows when its condition holds")
-	ctx["hunter"] = {"name": "Petra Lindqvist", "title": "Rear admiral", "fac": "hegemony"}
+	ctx["hunter"] = {"name": "Petra Lindqvist", "title": "Rear admiral", "fac": "meridian"}
 	var b3: Dictionary = a.render(3, ctx)
 	ok(str(b3["b"]).contains("Even the Registry considers your record excessive"), "arc: beat 3 hail follows the run's lean (ruthless)")
-	ctx["hunter"] = {"name": "Grul Hook", "title": "Warlord", "fac": "corsair", "beaten": 1}
+	ctx["hunter"] = {"name": "Grul Hook", "title": "Warlord", "fac": "hullbreakers", "beaten": 1}
 	ok(str(a.render(3, ctx)["b"]).contains("come add another trophy to my bow"), "arc: beat 3 hail when he remembers you")
 	ok(a.cond("flag:fx_keep|flag:fx_sell", {"flags": {"fx_sell": 1}}) and not a.cond("flag:fx_keep|flag:zz", {"flags": {"fx_sell": 1}}) and a.cond("!flag:zz&flag:fx_sell|flag:q", {"flags": {"fx_sell": 1}}), "arc: conditions with & and |")
 	ok(a.ending(true, ctx) == "WIN. WIN-SELL" and a.ending(false, {"flags": {"fx_keep": 1}}) == "LOSS. LOSS-KEEP", "arc: endings follow the choices")
@@ -539,31 +540,31 @@ func t_ui() -> void:
 	root.add_child(S)
 	await process_frame
 	S.career.P = Career.default_profile()
-	var run := {"t0": 5, "admiral": "aelith", "fac": "ithar", "sector": 3, "flagUid": "u", "fleet": [{"uid": "u", "name": "Glasswing"}]}
+	var run := {"t0": 5, "admiral": "aelith", "fac": "glasswrights", "sector": 3, "flagUid": "u", "fleet": [{"uid": "u", "name": "Glasswing"}]}
 	S.career.record_battle(run, _B("boss", true, 0, 5, {"kind": {"sq": 9, "lance": 2}}), "win")
 	S.career.record_run_end(run, true, "Tamsa of the Clear Aperture")
-	S.career.record_arc_end("ithar", "aelith", "Apex Krag Tooth", {}, true)
+	S.career.record_arc_end("glasswrights", "aelith", "Apex Krag Tooth", {}, true)
 	var campaign = CampaignScript.new()
 	assert(campaign.load_tables() == "")
 	S.attach(campaign, false)
 	S.career.P.totals.runs = 9
-	campaign.newRun("vex", "voidsworn")
+	campaign.newRun("vex", "sunward")
 	campaign.endRun(false, true)
 	var profile = S.career.P
 	ok(profile.history.back().get("abandoned", false) and profile.totals.runs == 9 and profile.admirals.vex.runs == 0
 		and not profile.medals.has("long_service"), "standing down is recorded without a completion or Long Service")
-	var ctx_after_standdown: Dictionary = S.arc_context({"fac": "voidsworn", "admiral": "vex", "fleet": []})
-	ok(S.career.last_run_of("voidsworn").is_empty() and not bool(ctx_after_standdown["prior_loss"]) and not bool(ctx_after_standdown["prior_win"]),
+	var ctx_after_standdown: Dictionary = S.arc_context({"fac": "sunward", "admiral": "vex", "fleet": []})
+	ok(S.career.last_run_of("sunward").is_empty() and not bool(ctx_after_standdown["prior_loss"]) and not bool(ctx_after_standdown["prior_win"]),
 		"standing down with no finished faction run does not set prior_loss")
-	S.career.record_run_end({"t0": 6, "admiral": "vex", "fac": "voidsworn", "sector": 2, "flagUid": "u1", "fleet": [{"uid": "u1", "name": "Ash Lance"}]}, false)
+	S.career.record_run_end({"t0": 6, "admiral": "vex", "fac": "sunward", "sector": 2, "flagUid": "u1", "fleet": [{"uid": "u1", "name": "Ash Lance"}]}, false)
 	ok(profile.totals.runs == 10 and profile.medals.has("long_service"), "a real defeat counts for Long Service")
-	S.career.record_run_end({"t0": 7, "admiral": "vex", "fac": "voidsworn", "sector": 1}, false, "", true)
-	var ctx_after_defeat_standdown: Dictionary = S.arc_context({"fac": "voidsworn", "admiral": "vex", "fleet": []})
+	S.career.record_run_end({"t0": 7, "admiral": "vex", "fac": "sunward", "sector": 1}, false, "", true)
+	var ctx_after_defeat_standdown: Dictionary = S.arc_context({"fac": "sunward", "admiral": "vex", "fleet": []})
 	ok(bool(ctx_after_defeat_standdown["prior_loss"]) and str(ctx_after_defeat_standdown["prior_flagship"]) == "Ash Lance",
 		"standing down after a real defeat preserves that defeat for arc memory")
-	S.career.record_run_end({"t0": 8, "admiral": "vex", "fac": "voidsworn", "sector": 3}, true)
-	S.career.record_run_end({"t0": 9, "admiral": "vex", "fac": "voidsworn", "sector": 1}, false, "", true)
-	var ctx_after_win_standdown: Dictionary = S.arc_context({"fac": "voidsworn", "admiral": "vex", "fleet": []})
+	S.career.record_run_end({"t0": 8, "admiral": "vex", "fac": "sunward", "sector": 3}, true)
+	S.career.record_run_end({"t0": 9, "admiral": "vex", "fac": "sunward", "sector": 1}, false, "", true)
+	var ctx_after_win_standdown: Dictionary = S.arc_context({"fac": "sunward", "admiral": "vex", "fleet": []})
 	ok(bool(ctx_after_win_standdown["prior_win"]) and not bool(ctx_after_win_standdown["prior_loss"]),
 		"standing down after a victory preserves prior_win instead of triggering defeat dialogue")
 	var scr = S.open_career()
@@ -578,7 +579,7 @@ func t_ui() -> void:
 					and labels.any(func(label): return label.text.contains("Fell in sector II")), "Career distinguishes stand-downs from defeats")
 			n0 += scr.body.get_child_count()
 		ok(n0 > 10, "ui: every career tab builds (%d blocks)" % n0)
-	for f in ["voidsworn", "hegemony", "corsair", "chorus", "ithar", "deathless", ""]:
+	for f in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse", ""]:
 		var c = load("res://ui/career/crest.gd").new()
 		c.fac = f
 		c.glyph = "V"

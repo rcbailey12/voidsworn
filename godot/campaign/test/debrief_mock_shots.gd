@@ -79,7 +79,7 @@ func _run() -> void:
 	C.META["opts"]["playtestAll"] = false   # the real game after the playtest phase: renown buys things
 	C.META["renown"] = 34
 	C.META["stats"]["finishedRuns"] = 3; C.META["stats"]["losses"] = 2; C.META["stats"]["best"] = 2
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	var R = C.RUN
 	R["sector"] = 2
 	R["stats"]["battles"] = 6; R["stats"]["elites"] = 1; R["stats"]["bosses"] = 1; R["stats"]["kills"] = 24; R["stats"]["lost"] = 4

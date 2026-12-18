@@ -36,8 +36,8 @@ func _run() -> void:
 
 
 func _reinforcements(c: Campaign) -> void:
-	var starters := {"voidsworn": "warden", "corsair": "c_raider", "ithar": "i_wisp",
-		"deathless": "d_scythe", "chorus": "b_drone", "hegemony": "h_picket"}
+	var starters := {"sunward": "warden", "hullbreakers": "c_raider", "glasswrights": "i_wisp",
+		"eclipse": "d_scythe", "chorus": "b_drone", "meridian": "h_picket"}
 	for fac in starters:
 		_new_run(c, fac)
 		c.RUN["fleet"].resize(1)
@@ -82,13 +82,13 @@ func _mastery(c: Campaign, ui: UI) -> void:
 
 
 func _hunter(c: Campaign, ui: UI) -> void:
-	for fixture in [[1, ["corsair", "hegemony", "corsair"], true, "third-sector return"],
-			[1, ["corsair", "hegemony", "ithar"], false, "no return"],
-			[2, ["hegemony", "corsair", "ithar"], false, "last sector, different hunter"],
-			[1, ["corsair", null, null], true, "legacy assignment carries forward"]]:
-		_new_run(c, "voidsworn")
+	for fixture in [[1, ["hullbreakers", "meridian", "hullbreakers"], true, "third-sector return"],
+			[1, ["hullbreakers", "meridian", "glasswrights"], false, "no return"],
+			[2, ["meridian", "hullbreakers", "glasswrights"], false, "last sector, different hunter"],
+			[1, ["hullbreakers", null, null], true, "legacy assignment carries forward"]]:
+		_new_run(c, "sunward")
 		c.RUN.merge({"sector": fixture[0], "hunterAssign": fixture[1],
-			"hunters": {"corsair": c.newHunter("corsair")}, "hunter": null}, true)
+			"hunters": {"hullbreakers": c.newHunter("hullbreakers")}, "hunter": null}, true)
 		var outgoing: Dictionary = c.hunterActive()
 		outgoing["met"] = fixture[0]
 		outgoing["seen"] = {"ion": 10}
@@ -98,7 +98,7 @@ func _hunter(c: Campaign, ui: UI) -> void:
 		_check(("ADAPTED TO YOU" in text) == fixture[2] and outgoing["adapt"].has("shields"),
 			"Hunter " + fixture[3] + ": banner follows the remaining assignments; adaptation still happens")
 		for child in ui.modal_box.get_children(): child.free()
-	_new_run(c, "voidsworn")
+	_new_run(c, "sunward")
 	var n: Dictionary = c.hunterActive()
 	n["weak"] = ["slow"]; n["revealed"] = []; n["traits"] = ["zeal"]
 	for pair in [["f", "her"], ["n", "it"], ["m", "him"]]:
@@ -108,25 +108,25 @@ func _hunter(c: Campaign, ui: UI) -> void:
 
 
 func _selection(c: Campaign, ui: UI) -> void:
-	var expected := {"voidsworn": ["Side guns", "Brace covers", "10% premium"], "hegemony": ["sync", "back away", "Lose the command ship"],
-		"corsair": ["Boarding crews", "rocket pods", "cannot field lance"], "chorus": ["each round", "ship kills", "no shields"],
-		"ithar": ["Shields refill", "after firing", "cannot Brace"], "deathless": ["reassembles next round", "Fold drives", "no shields"]}
+	var expected := {"sunward": ["Side guns", "Brace covers", "10% premium"], "meridian": ["sync", "back away", "Lose the command ship"],
+		"hullbreakers": ["Boarding crews", "rocket pods", "cannot field lance"], "chorus": ["each round", "ship kills", "no shields"],
+		"glasswrights": ["Shields refill", "after firing", "cannot Brace"], "eclipse": ["reassembles next round", "Fold drives", "no shields"]}
 	for fac in c.RUN_FACTIONS:
-		c.picked_faction = fac; c.picked_admiral = "anuket" if fac == "deathless" else ""
+		c.picked_faction = fac; c.picked_admiral = "anuket" if fac == "eclipse" else ""
 		c.admiralScreen()
 		ui._acts = c.page["acts"]
 		var panel: Control = ui._desk()   # issue 1217: the faction and admiral desk
 		var txt := _text(panel)
 		_check(expected[fac].all(func(s): return s in txt) and "sets your ships and shipyards" not in txt,
 			fac + ": selection shows two live mechanics and their tradeoff")
-		if fac == "deathless":
+		if fac == "eclipse":
 			_check("Every ship deals +30% damage" in txt and "Any ships carrying torpedoes" in txt,
 				"Ostrel's selection text describes fleet damage and conditional reload")
 		panel.free()
 
 
 func _repairs_and_joins(c: Campaign, ui: UI) -> void:
-	_new_run(c, "deathless")
+	_new_run(c, "eclipse")
 	c.RUN["heat"] = ["h_coffers"]
 	c.RUN["credits"] = 1000
 	c.RUN["map"]["cond"] = null
@@ -143,8 +143,8 @@ func _repairs_and_joins(c: Campaign, ui: UI) -> void:
 	c.act("repairAll")
 	_check(c.RUN["credits"] == 993, "the displayed repair bill is the price paid")
 	# Restrict the name pool to exercise the actual shop, event and prize messages without relying on a name draw.
-	var names: Array = c.FNAMES["deathless"]; var more: Array = c.MORE_SHIP_NAMES["deathless"]
-	c.FNAMES["deathless"] = ["The Unbroken"]; c.MORE_SHIP_NAMES["deathless"] = []
+	var names: Array = c.FNAMES["eclipse"]; var more: Array = c.MORE_SHIP_NAMES["eclipse"]
+	c.FNAMES["eclipse"] = ["The Unbroken"]; c.MORE_SHIP_NAMES["eclipse"] = []
 	for s in c.RUN["fleet"]: s["name"] = "Ship " + str(s["uid"])
 	c.act("buyHull", "d_scythe")
 	_check("The Unbroken joins the fleet." in c.toasts, "a purchased ship with The in its name joins with one article")
@@ -152,7 +152,7 @@ func _repairs_and_joins(c: Campaign, ui: UI) -> void:
 	var lines: Array = c.applyOutcome({"shipRaw": "d_scythe"})
 	_check(lines.any(func(l): return l.begins_with("The Unbroken joins the fleet under ")), "an event ship joins with one article")
 	c.RUN["fleet"].pop_back()
-	c.FNAMES["deathless"] = names; c.MORE_SHIP_NAMES["deathless"] = more
+	c.FNAMES["eclipse"] = names; c.MORE_SHIP_NAMES["eclipse"] = more
 	c.RUN["reward"] = {"kind": "elite", "prizes": [{"tpl": "d_scythe", "name": "The Unbroken", "cp": 1, "hpf": 1}], "prizeSel": ["add"], "wrecks": [], "stage": "prize", "modOffer": null}
 	c.W["rw"] = {"k": "mod"}
 	c.ACT_prizeConfirm()
@@ -163,11 +163,11 @@ func _battle_tips(c: Campaign) -> void:
 	c.rng.rnd_seed(1144)
 	c.META = c.defaultMeta()
 	c.META["admirals"]["anuket"] = true
-	c.newRun("anuket", "deathless")
+	c.newRun("anuket", "eclipse")
 	c.RUN["heat"] = ["h_cmd"]
 	c.RUN["fleet"].append(c.newShip("harrow"))
 	var api := API.new(); api.load_rules()
-	api.new_battle(c.RUN, {"kind": "battle", "fac": "hegemony", "seed": 1147, "enemies": [{"tpl": "h_picket"}]})
+	api.new_battle(c.RUN, {"kind": "battle", "fac": "meridian", "seed": 1147, "enemies": [{"tpl": "h_picket"}]})
 	var alive: Array = api.R.alive("player")
 	var harrows: Array = alive.filter(func(u): return str(u.get("tpl", "")) == "harrow")
 	var jackals: Array = alive.filter(func(u): return str(u.get("tpl", "")) == "d_jackal")
@@ -210,8 +210,8 @@ func _battle_tips(c: Campaign) -> void:
 	_check("Glasswright ships alone" in h.ledger.keyword_tip("Fired"), "Fired tooltip names the only movement exception")
 	h.free()
 	var b := Battle.new(); b.TBL = api.R.TB
-	_check("most damaged adjacent ally facing the same way" in b._brace_tip({"fac": "voidsworn"})
-		and "adjacent ally" not in b._brace_tip({"fac": "hegemony"}) and "cannot Brace" in b._brace_tip({"fac": "ithar"}),
+	_check("most damaged adjacent ally facing the same way" in b._brace_tip({"fac": "sunward"})
+		and "adjacent ally" not in b._brace_tip({"fac": "meridian"}) and "cannot Brace" in b._brace_tip({"fac": "glasswrights"}),
 		"Brace text follows hull faction and only promises Sunward cover where it applies")
 	_check(b._class_label("Tomb-ark") == "Archive-ship" and b._class_label("Bio-titan") == "Colossus" and b._class_label("Battle-barge") == "Claimship",
 		"battle display class names use the existing alias table")

@@ -33,7 +33,7 @@ func _count(seed: int, primed := false) -> Array[String]:
 		return []
 	c.fixed_clock = true
 	c.rng.rnd_seed(seed)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	if primed:   # every captain one XP short of rank 2, the first perk rank since issue 4049 Package 2A
 		for s in c.RUN["fleet"]:
 			s["cap"]["rank"] = 1.0; s["cap"]["xp"] = float(c.RANK_XP[2]) - 1.0
@@ -74,7 +74,7 @@ func _check_repairs() -> bool:
 	for kind in ["drydock", "field"]:
 		for choice in ["service", "stipend", "drill"]:
 			c.rng.rnd_seed(1177)
-			c.newRun("vex", "voidsworn")
+			c.newRun("vex", "sunward")
 			var n = c.RUN["map"]["cols"][0][0]
 			n["type"] = kind
 			var id: String = n["id"]
@@ -112,7 +112,7 @@ func _check_repairs() -> bool:
 						failures += 1; printerr("%s drill did not give captain %d exactly %d experience" % [kind, i, c.REPAIR_DRILL_XP])
 	# a fleet at full hull still has a real order: full service is off, the drill is open
 	c.rng.rnd_seed(1178)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	var m = c.RUN["map"]["cols"][0][0]
 	m["type"] = "drydock"
 	c.mapScreen(); c.act("enterNode", m["id"])

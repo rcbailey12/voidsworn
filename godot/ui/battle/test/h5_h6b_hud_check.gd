@@ -57,7 +57,7 @@ func _make_6v6_api() -> API:
 	var err := api.load_rules()
 	check(cerr == "" and err == "", "loaded godot/rules and campaign tables cleanly (%s %s)" % [cerr, err])
 	camp.seed_rng(3350)
-	camp.newRun("vex", "voidsworn")
+	camp.newRun("vex", "sunward")
 	# Grow the starting 3-ship fleet to 6 real hulls through campaign rules.
 	var extra_hulls := [["cathedral", "Resolve of the Reach"], ["penitent", "Ash Vigil"], ["harrow", "Pale Ember"]]
 	for item in extra_hulls:
@@ -85,7 +85,7 @@ func _make_6v6_api() -> API:
 	]
 	api.new_battle(camp.RUN,
 		{"campaign": true, "seed": 3350, "kind": "battle", "obj": "rout", "col": 1, "map": "open", "shape": "open", "arena": "strip",
-			"fac": "corsair", "enemies": enemy_fleet})
+			"fac": "hullbreakers", "enemies": enemy_fleet})
 	return api
 
 

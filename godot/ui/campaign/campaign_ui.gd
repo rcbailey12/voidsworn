@@ -15,6 +15,7 @@ const Map3D = preload("res://ui/campaign/map3d.gd")
 const LoadClock = preload("res://main/load_clock.gd")
 const ChoiceScript = preload("res://ui/campaign/choice_button.gd")
 const Crest = preload("res://ui/campaign/crest.gd")
+const FactionIds = preload("res://rules/faction_ids.gd")   # R590: asset data (scars.json kinds) keeps the old faction ids
 const CaptainFace := preload("res://ui/captain_face.gd")
 const UiScale = preload("res://ui/ui_scale.gd")
 const ModalFocus = preload("res://ui/theme/modal_focus.gd")   # issue 1559
@@ -1595,7 +1596,7 @@ func _face(id) -> Texture2D:
 	# Restoration frames (R78 Q17, issue 43): an Eclipse admiral's portrait shows his mastery level,
 	# so the levelled frame must be part of the cache key or the portrait freezes at its first level.
 	var level := 0; var cap := 0
-	if C.ADMIRALS.has(id) and str(C.ADMIRALS[id].get("fac", "")) == "deathless":
+	if C.ADMIRALS.has(id) and str(C.ADMIRALS[id].get("fac", "")) == "eclipse":
 		level = C.masteryLevel(id); cap = C.capstoneMasteryLevel(id) if C.LINEAGE_TREES.has(id) else 0
 	var key := str(id) + ":" + str(level) + ":" + str(cap)
 	if not _faces.has(key): _faces[key] = load("res://portraits/portraits.gd").face(str(id), level, cap)
@@ -2865,7 +2866,7 @@ func hunter_portrait() -> Texture2D:
 	var sc = Pt._scars().get("kinds", {})
 	var own = []
 	for k in ["eye", "cyber", "carapace", "porcelain", "machine"]:
-		if sc.get(k, []).has(N["fac"]): own.append(k)
+		if sc.get(k, []).has(FactionIds.stem(N["fac"])): own.append(k)
 	var causes = N.get("scarKinds") if N.get("scarKinds") is Array else []
 	if causes.is_empty():
 		for i in range(int(C.z0(N.get("scars")))): causes.append("blast")
@@ -3075,7 +3076,7 @@ func _legacy() -> Control:
 			for f in C.favFirst():
 				v.add_child(Kit.section(str(C.FACTIONS[f]["n"]), k)); var ac = flow()
 				for id in C.ADMIRALS.keys():
-					if C.or_(C.ADMIRALS[id].get("fac"), "voidsworn") != f: continue
+					if C.or_(C.ADMIRALS[id].get("fac"), "sunward") != f: continue
 					var cv2 = card(false, 260); cv2[1].add_child(lbl(C.ADMIRALS[id]["n"], 19, BONE, font_semi)); cv2[1].add_child(lbl(C.ADMIRALS[id]["doc"], 17, BONE2)); cv2[1].add_child(_mastery_bar(id))
 					if C.LINEAGE_TREES.has(id): add(cv2[1], abtn("View lineage tree", "lineage", id))
 					ac.add_child(cv2[0])
@@ -3338,7 +3339,7 @@ func _end_afford(R: Dictionary) -> Array:
 		if not C.jt(u.get("arc")) and not C.variantOwned(id): all.append({"n": u["n"], "cost": u["cost"], "tab": "variants"})
 	for id in C.ADMIRALS:
 		var u = C.ADMIRALS[id]
-		if not C.admiralOwned(id): all.append({"n": u["n"], "cost": u["cost"], "tab": "admiral", "fac": u.get("fac", "voidsworn")})
+		if not C.admiralOwned(id): all.append({"n": u["n"], "cost": u["cost"], "tab": "admiral", "fac": u.get("fac", "sunward")})
 	if C.lineageCanRespec(R["admiral"]): all.append({"n": str(C.ADMIRALS[R["admiral"]]["n"]) + " line reset", "cost": C.lineageRespecCost(R["admiral"]), "tab": "mastery"})
 	all.sort_custom(func(x, y): return float(x["cost"]) < float(y["cost"]))
 	var affordable = all.filter(func(x): return float(x["cost"]) <= balance)
@@ -3395,7 +3396,7 @@ func _end_bench_label(id: String) -> String:
 	var nm = str(C.ADMIRALS[id]["n"])
 	for w in _end_rank_words():
 		if nm.begins_with(w + " "): return nm.substr(w.length() + 1) + ", " + w
-	var ranks = C.CAPTAINS[str(C.or_(C.ADMIRALS[id].get("fac"), "voidsworn"))]["ranks"]
+	var ranks = C.CAPTAINS[str(C.or_(C.ADMIRALS[id].get("fac"), "sunward"))]["ranks"]
 	return nm + ", " + str(ranks[ranks.size() - 1])
 
 var _end_data: Dictionary = {}
@@ -3436,7 +3437,7 @@ func _end_detail_body(d: Dictionary, section: String) -> Control:
 	var R = d["run"]; var victory = d["victory"]; var s = R["stats"]; var cy = R["carry"]
 	var receipt = cy["inheritance"]; var flown = receipt["flown"]
 	var first = not victory and not d["abandoned"] and int(C.META["stats"].get("losses", 0)) == 1
-	var crusade = R["fac"] == "voidsworn"
+	var crusade = R["fac"] == "sunward"
 	var v = vbox(10)
 	if section == "renown":
 		var r1 = _end_row(v, "Doctrine and renown")
@@ -3594,7 +3595,7 @@ func _lineage(id) -> Control:
 	var v = vbox(12); var tree = C.LINEAGE_TREES[id]; var build = C.lineageBuild(id); var nodes = C.lineageNodes(id); var level = C.masteryLevel(id)
 	v.add_child(Kit.section("Lineage", k))
 	v.add_child(_plain(str(C.ADMIRALS[id]["n"]).to_upper(), "Lineage", "title", BONE, Kit.head_font()))
-	var _lin_lead: String = {"voidsworn": "Chalked into Vesper's fleet doctrine.", "hegemony": "Logged into Meridian command doctrine.", "corsair": "Passed down through the Ashfall dens.", "chorus": "The next bio-fleet keeps the taste in its neural sacs.", "ithar": "Recorded in optical glass.", "deathless": "Committed permanently to the Archive."}.get(str(C.ADMIRALS[id].get("fac", "")), "Recorded in fleet doctrine.")
+	var _lin_lead: String = {"sunward": "Chalked into Vesper's fleet doctrine.", "meridian": "Logged into Meridian command doctrine.", "hullbreakers": "Passed down through the Ashfall dens.", "chorus": "The next bio-fleet keeps the taste in its neural sacs.", "glasswrights": "Recorded in optical glass.", "eclipse": "Committed permanently to the Archive."}.get(str(C.ADMIRALS[id].get("fac", "")), "Recorded in fleet doctrine.")
 	v.add_child(_plain("Pick one branch skill at levels 5, 6, and 7. Its partner locks until you reset this line.", "Lineage", "body", BONE2))
 	v.add_child(_mastery_bar(id))
 	v.add_child(_plain(str(maxi(0, mini(3, level - 4) - build["picks"].size())) + " branch picks ready. Capstone at level 8 (230 XP).", "Lineage", "hint", BONE2))
@@ -3721,12 +3722,12 @@ func _modal(md: Dictionary) -> void:
 			var story_v: VBoxContainer = story_w[1]; story_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			if intro:
 				var stakes: String = str({
-					"voidsworn": "Three contested sectors lie between the freezing worlds of the Vesper Reach and the Hollow Sun. Every week the Eclipse drains our stars, another outer colony goes dark.",
-					"hegemony": "Three contested sectors stand between Meridian space and the Hollow Sun. Order 41 is active, and the Directorate expects every remaining Lattice core secured.",
-					"corsair": "Three salvage-choked sectors separate the Ashfall belt from the Hollow Sun. R-5 Rook waits at the rim, and every clan wants first claim on the wrecks.",
+					"sunward": "Three contested sectors lie between the freezing worlds of the Vesper Reach and the Hollow Sun. Every week the Eclipse drains our stars, another outer colony goes dark.",
+					"meridian": "Three contested sectors stand between Meridian space and the Hollow Sun. Order 41 is active, and the Directorate expects every remaining Lattice core secured.",
+					"hullbreakers": "Three salvage-choked sectors separate the Ashfall belt from the Hollow Sun. R-5 Rook waits at the rim, and every clan wants first claim on the wrecks.",
 					"chorus": "Three cold sectors lie between us and Ardent. Five warm cores pulse at the rim. Our bio-fleet moves inward.",
-					"ithar": "Three contested sectors lie between your kiln-flock and Ardent's rim. The last primary lens still hangs above the dead star, waiting to be shut down.",
-					"deathless": "Three contested sectors separate the outer relays from Ardent's dark rim. The stellar frame stands ready to receive the remaining cores.",
+					"glasswrights": "Three contested sectors lie between your kiln-flock and Ardent's rim. The last primary lens still hangs above the dead star, waiting to be shut down.",
+					"eclipse": "Three contested sectors separate the outer relays from Ardent's dark rim. The stellar frame stands ready to receive the remaining cores.",
 				}.get(str(R.get("fac", "")), "Three contested sectors lie between your fleet and the Hollow Sun."))
 				for block in Kit.text_blocks(stakes, Kit.text_cap(screen, "briefing")[0]):
 					var sl := _plain(block, screen, "briefing", BONE, null, "body")
@@ -3834,7 +3835,7 @@ func _modal(md: Dictionary) -> void:
 		"sell":
 			var _s_fac := str(R.get("fac", "")); var _s_nm := str(d["ship"]["name"])
 			h2.call(("Reabsorb " if _s_fac == "chorus" else "Decommission ") + _s_nm + "?")
-			var _s_body: String = ("Its refits return to the hold and you recover " if _s_fac == "chorus" else ("Its mind-core returns to the Archive and its refits return to the hold. You recover " if _s_fac == "deathless" else "Its crew stands down and its refits return to the hold. You recover ")) + C.numstr(d["value"]) + " " + str(d.get("word", "credits")) + "." + ((" A regrown bio-ship has nothing to harvest until it has fought." if _s_fac == "chorus" else " A rebuilt ship has nothing to strip until it has fought.") if d["ship"].get("regrown") else "")
+			var _s_body: String = ("Its refits return to the hold and you recover " if _s_fac == "chorus" else ("Its mind-core returns to the Archive and its refits return to the hold. You recover " if _s_fac == "eclipse" else "Its crew stands down and its refits return to the hold. You recover ")) + C.numstr(d["value"]) + " " + str(d.get("word", "credits")) + "." + ((" A regrown bio-ship has nothing to harvest until it has fought." if _s_fac == "chorus" else " A rebuilt ship has nothing to strip until it has fought.") if d["ship"].get("regrown") else "")
 			p.call(_s_body, BONE2)
 			v.add_child(foot([abtn("Keep it", "closeModal", "", false, false, acts), fin("Reabsorb" if _s_fac == "chorus" else "Decommission", "sellConfirm", d["ship"]["uid"], acts)]))
 		"repair_stop":
@@ -3933,7 +3934,7 @@ func _modal(md: Dictionary) -> void:
 			if victory and not sm.get("lost", []).is_empty():
 				var escape_line: String = {
 					"chorus": "Captain %s survived in a warm, detached spore-node.",
-					"deathless": "Captain %s streamed their backup clear before hull loss."
+					"eclipse": "Captain %s streamed their backup clear before hull loss."
 				}.get(str(R["fac"]), "Captain %s escaped, wounded.")
 				for loss in sm["lost"]:
 					var ship_name: String = C.ship_with_article(str(loss["ship"]))
@@ -4215,12 +4216,12 @@ func _finish_button(host: Control) -> Control:
 
 func _fac_bar_col(fac: String) -> Color:
 	match fac:
-		"voidsworn": return UiF2.EMBER
-		"hegemony": return GS.FAC_HEGEMONY
-		"corsair": return GS.FAC_CORSAIR
+		"sunward": return UiF2.EMBER
+		"meridian": return GS.FAC_HEGEMONY
+		"hullbreakers": return GS.FAC_CORSAIR
 		"chorus": return GS.FAC_CHORUS
-		"ithar": return GS.FAC_ITHAR
-		"deathless": return GS.FAC_DEATHLESS
+		"glasswrights": return GS.FAC_ITHAR
+		"eclipse": return GS.FAC_DEATHLESS
 	return UiF2.STEEL_LIGHT
 
 func _comms_accent(speaker: String, default_fac: String) -> Color:

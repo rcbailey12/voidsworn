@@ -48,7 +48,7 @@ static func needed(table: Dictionary, cfg: Dictionary, part: String, only: Packe
 		return []
 	if part in ["fleet", "props"]:
 		return table.values()
-	var codes := {table.get("voidsworn|Frigate", "voidsworn|Frigate"): true} # the warm-up ship
+	var codes := {table.get("sunward|Frigate", "sunward|Frigate"): true} # the warm-up ship
 	if part == "all":
 		for code in table.values():
 			codes[code] = true
@@ -56,7 +56,7 @@ static func needed(table: Dictionary, cfg: Dictionary, part: String, only: Packe
 		if not only.is_empty() and not only.has(str(row.get("id", ""))):
 			continue
 		var near: Array = row.get("near", [])
-		for spec in [row.get("att", ["voidsworn", "Cruiser"]), row.get("tgt", ["deathless", "Cruiser"]), near if near.size() >= 4 else []]:
+		for spec in [row.get("att", ["sunward", "Cruiser"]), row.get("tgt", ["eclipse", "Cruiser"]), near if near.size() >= 4 else []]:
 			if spec.size() >= 2 and spec[1] != "Squadron": # wings have their own procedural fallback
 				var key := "%s|%s" % [spec[0], spec[1]]
 				codes[table.get(key, key)] = true
@@ -183,11 +183,11 @@ func _initialize() -> void:
 		# classes and installed variants can be selected by the generated roster.
 		codes = []
 		for key in table:
-			if key.get_slice("|", 0) in ["voidsworn", "hegemony", "corsair"]:
+			if key.get_slice("|", 0) in ["sunward", "meridian", "hullbreakers"]:
 				codes.append(table[key])
 		var ships = man.get("ships", {})
 		for code in ships if ships is Dictionary else {}:
-			if code.get_slice("_", 0) in ["voidsworn", "hegemony", "corsair"]:
+			if code.get_slice("_", 0) in ["sunward", "meridian", "hullbreakers"]:
 				codes.append(code)
 		if codes.is_empty():
 			_finish("missing hull table; restore the pinned game files")   # no route faction in the pack roster

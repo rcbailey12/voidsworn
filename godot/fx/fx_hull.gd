@@ -510,7 +510,7 @@ static func damage_material(src: Material, frame: Transform3D, mouths: Dictionar
 			mat.set_shader_parameter(param, value)
 	mat.set_meta("fx_hull_source", src)
 	mat.set_shader_parameter("fx_organic", organic)
-	RUPTURE.bind_interior(mat, RUPTURE.interior_of("chorus" if organic else "voidsworn"))
+	RUPTURE.bind_interior(mat, RUPTURE.interior_of("chorus" if organic else "sunward"))
 	mat.set_shader_parameter("fx_burnt_cell", Vector3.ONE * maxf(L * 0.05, 0.001))
 	if not fixed_wreck:
 		set_damage_pose(mat, frame, mouths)
@@ -520,9 +520,9 @@ static func damage_material(src: Material, frame: Transform3D, mouths: Dictionar
 # The same hull substance drives contact effects and live wear (R402).
 static func target_substance(faction: String) -> String:
 	match faction:
-		"ithar": return "glass"
+		"glasswrights": return "glass"
 		"chorus": return "bio"
-		"deathless": return "obsidian"
+		"eclipse": return "obsidian"
 	return "metal"
 
 

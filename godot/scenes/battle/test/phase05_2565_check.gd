@@ -40,7 +40,7 @@ func _run() -> void:
 		printerr(error)
 		quit(2)
 		return
-	api.new_battle_scenario({"seed": 2565, "fac": "hegemony", "fac_player": "voidsworn", "admiral": "vex",
+	api.new_battle_scenario({"seed": 2565, "fac": "meridian", "fac_player": "sunward", "admiral": "vex",
 		"enemies": ["h_picket"], "fleet": ["ascendant", "harrow"], "kind": "skirmish", "obj": "rout",
 		"shape": "open", "map": "open", "dep": "line", "sector": 1})
 	rules = api.R
@@ -352,7 +352,7 @@ func _campaign_fixture(campaign: Campaign) -> bool:
 	campaign.persist_on = false
 	campaign.fixed_clock = true
 	campaign.seed_rng(2565)
-	campaign.newRun("vex", "voidsworn")
+	campaign.newRun("vex", "sunward")
 	var node_id: String = campaign.availableNodes()[0]
 	# Keep the scene test's ships and board, with a valid pre-fight campaign checkpoint for Continue.
 	rules.RUN.merge(campaign.RUN)

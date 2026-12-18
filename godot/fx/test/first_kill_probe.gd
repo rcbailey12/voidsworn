@@ -38,7 +38,7 @@ func _ship(world: Node3D, id: String, at: Vector3) -> void:
 	doc.append_from_buffer(bytes, FIXTURE.get_base_dir(), state)
 	var holder := ROOT.hold(world, doc.generate_scene(state), HT.drawn_length("", "Frigate"))
 	holder.position = at
-	fx.add_ship(id, holder, {"faction": "voidsworn", "cls": "Frigate", "size": 0.55})
+	fx.add_ship(id, holder, {"faction": "sunward", "cls": "Frigate", "size": 0.55})
 
 
 func _frame() -> float:

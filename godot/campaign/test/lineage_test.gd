@@ -16,7 +16,7 @@ func _init() -> void:
 	c.fixed_clock = true
 	c.META["admirals"]["vaelen"] = true
 	for run in range(5):
-		c.newRun("vaelen", "ithar")
+		c.newRun("vaelen", "glasswrights")
 		c.RUN["stats"]["battles"] = 15
 		c.endRun(false)
 		c.RUN = null
@@ -39,7 +39,7 @@ func _init() -> void:
 	c.META["renown"] = 24
 	check(not c.lineageRespec("vaelen"), "insufficient renown")
 	c.META["renown"] = 25
-	c.newRun("vaelen", "ithar")
+	c.newRun("vaelen", "glasswrights")
 	check(not c.lineageRespec("vaelen"), "no reset in an active run")
 	c.RUN = null
 	check(not c.lineageRespec("vaelen"), "no reset with a saved run")
@@ -58,7 +58,7 @@ func _init() -> void:
 		c.META["mastery"][id] = 230
 		check(c.masteryLevel(id) == 8, "every admiral reaches the tree: " + str(id))
 		check(c.lineageNodes(id).size() > 0, "every admiral has a tree: " + str(id))
-	var fac_first = {"voidsworn": "vex", "hegemony": "kassar", "corsair": "grax", "chorus": "matriarch", "ithar": "aelith", "deathless": "nekhet"}
+	var fac_first = {"sunward": "vex", "meridian": "kassar", "hullbreakers": "grax", "chorus": "matriarch", "glasswrights": "aelith", "eclipse": "nekhet"}
 	for fac in fac_first.keys():
 		var id = fac_first[fac]
 		if not (c.META.get("lineage") is Dictionary): c.META["lineage"] = {}

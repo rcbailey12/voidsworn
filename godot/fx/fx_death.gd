@@ -28,6 +28,7 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const PROXY := preload("res://fx/fx_destruct_proxy.gd")   # issue 3080: the dense hulls' stand-in
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 const CUT_CACHE := preload("res://fx/fx_death_cut_cache.gd")   # issue 3990: pristine cover cuts kept on disk between launches
+const FactionIds := preload("res://rules/faction_ids.gd")   # R590: cut keys hash the faction stem
 
 const HULL_LAYER := 1
 const DEBRIS_LAYER := 2
@@ -469,7 +470,7 @@ static func melting(src) -> bool:
 static func dstyle(src) -> Dictionary:
 	if not (src is Object) or not is_instance_valid(src): return {}
 	if src.has_meta("death_melt") and _boom == 0:
-		if src.faction == "deathless":
+		if src.faction == "eclipse":
 			return _faction_style(src).merged({"style": "melt", "smoke": 0.0}, true)
 		return MELT_STYLE
 	var style := _faction_style(src)
@@ -603,12 +604,12 @@ static func flipbook(fx, p: Vector3, n: Vector3, size: float, kind: String, life
 static func tear_particles(fx, p: Vector3, n: Vector3, L: float, inherited: Vector3, sparks_only := false, src = null) -> void:
 	if fx.quality == "low":
 		return
-	var faction: String = src.faction if src != null else "voidsworn"
+	var faction: String = src.faction if src != null else "sunward"
 	# Issue 3887 (RULEBOOK 6.9a): the tear's sparks are authored thread sprays rooted on the tear and thrown off its normal
 	# (were 16 to 32 analytic spark streaks, or the opt-in code-drawn curved strips). They never touched the shared stream.
 	var tint: Color = fx.spark_colour(faction, fx.SparkRole.DEATH)
 	var tangent := n.cross(Vector3.UP if absf(n.y) < 0.9 else Vector3.RIGHT).normalized()
-	if faction != "ithar" and tint.a > 0.0:
+	if faction != "glasswrights" and tint.a > 0.0:
 		for j in (3 if fx.quality == "max" else 2):
 			var d := n if j == 0 else (n + tangent.rotated(n, PI * float(j)) * 0.3).normalized()
 			BEATS.piece(fx, src, "tear_sparks", str(BEATS.THREAD_KIND.get(faction, "lw_impact_threads_macro")), p, d,
@@ -736,7 +737,7 @@ static func _spawn_pilot_fallback(fx, s, p: Vector3, v: Vector3, size: float, da
 
 
 static func _pilot_surface_death(s) -> bool:
-	return s != null and s.faction in ["voidsworn", "ithar"] and not s.squadron
+	return s != null and s.faction in ["sunward", "glasswrights"] and not s.squadron
 
 
 static func _glass_shard_death(s) -> bool:
@@ -1962,6 +1963,8 @@ static func _cut_mats(inputs: Dictionary) -> Array:
 # The inputs with every material reference taken out: what two battles must share for one cut to serve both.
 static func _cut_key(inputs: Dictionary) -> Dictionary:
 	var key := inputs.duplicate()
+	if key.has("faction"):
+		key["faction"] = FactionIds.stem(key["faction"])   # R590: the stem keeps user://death_cuts keys across the rename
 	var surfs: Array = []
 	for sd: Dictionary in inputs["surfs"]:
 		surfs.append(_key_surf(sd))
@@ -2272,13 +2275,13 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 					parent = parent.get_parent()
 			surfs.append(sd)
 	var inputs := {"seeds": seeds, "surfs": surfs, "cause": layout["cause"], "organic": s.faction == "chorus", "faction": s.faction, "L": s.hull.L,
-		"cap_kind": CAP_GLASS if s.faction == "ithar" else (CAP_FLESH if s.faction == "chorus" else CAP_METAL),
+		"cap_kind": CAP_GLASS if s.faction == "glasswrights" else (CAP_FLESH if s.faction == "chorus" else CAP_METAL),
 		"plan": layout["plan"], "authored": s.hull.authored,
 		"ragged": s.death_big, "warp": layout["warp"],
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
-	inputs["seam_tell"] = (s.faction == "voidsworn" or MERIDIAN.active(s)) and s.death_big   # issue 3139: Meridian too
+	inputs["seam_tell"] = (s.faction == "sunward" or MERIDIAN.active(s)) and s.death_big   # issue 3139: Meridian too
 	var skin_ratio: float = s.hull.wreck_skin_ratio
-	if skin_ratio <= 0.0 and s.faction == "voidsworn" and s.hull.authored:
+	if skin_ratio <= 0.0 and s.faction == "sunward" and s.hull.authored:
 		# Issue 2966 r3: existing baked Sunward hulls with authored interior rooms (such as Bastion V17_37)
 		# still open cleanly even before a rebuild stamps wreck_skin_ratio into their contract.
 		for sd_w: Dictionary in surfs:
@@ -2289,7 +2292,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		inputs["wreck_skin"] = skin_ratio * s.hull.L
 		inputs["cut_texel_maps"] = _cut_texel_maps(surfs)
 	var live_wounds: Array = (s._dmg_job.get("ents", []) as Array).filter(func(e: BREACH.Ent) -> bool: return e.has_cut())
-	if s.faction == "voidsworn" and not live_wounds.is_empty():
+	if s.faction == "sunward" and not live_wounds.is_empty():
 		inputs["open_wounds"] = live_wounds
 	if not label_layout.is_empty():
 		label_layout["faces"] = _label_faces(s, label_layout)
@@ -2598,7 +2601,7 @@ static func _run_cut(work: CutWork, abort: CutAbort, share_lanes: bool) -> void:
 		var sn: PackedVector3Array = job["sn"]
 		var seeds: PackedVector3Array = job["seeds"]
 		var site_plan: Dictionary = job_plan if work.split_route == "cut" else {}
-		var off_break := SUNWARD_SITE_OFF_BREAK if str(job.get("faction", "")) == "voidsworn" else 0.0
+		var off_break := SUNWARD_SITE_OFF_BREAK if str(job.get("faction", "")) == "sunward" else 0.0
 		for i in mini(n_main, pieces.size()):
 			if abort.cancelled():
 				return
@@ -2902,7 +2905,7 @@ static func _wreck_room(fx, sd: Dictionary, pc: Dictionary) -> Material:
 	# Issue 2966 r3: Sunward authored room surfaces that already carry real riveted interior trim maps
 	# (such as V17_37_inside_1..7 on interior_kit 2 bakes) use stock_trim on the wreck so crisp panel relief
 	# renders instead of falling back to flat muddy section_colour. Reuses the already-compiled INTERIOR_WRECK shader.
-	if String(pc.get("faction", "")) == "voidsworn" and not bool(sd.get("room_finish", false)) and mat is ShaderMaterial:
+	if String(pc.get("faction", "")) == "sunward" and not bool(sd.get("room_finish", false)) and mat is ShaderMaterial:
 		var sm := mat as ShaderMaterial
 		var stock_v: Variant = sm.get_shader_parameter("stock_trim")
 		var norm_v: Variant = sm.get_shader_parameter("has_normal")
@@ -3003,7 +3006,7 @@ static func _paint_piece(am: ArrayMesh, pc: Dictionary, weathered: bool, fx, fir
 		# with Wounds V2 on, a wreck piece's plating carries its faction's wound profile, so the scorch keeps the
 		# faction's soot weight and only steel (Sunward, Hullbreakers) keeps a few cooling embers (fx_hull.gd EXTERIOR)
 		if WOUNDS.v2():
-			var wv := BREACH.wound_of(String(pc.get("faction", "voidsworn")))
+			var wv := BREACH.wound_of(String(pc.get("faction", "sunward")))
 			HULL.set_v2(hull_mat, wv if wv is Dictionary else {})
 		# issue 484: blackened, heat-stained plating round the wound (fx_hull.gd DAMAGE_UNIFORMS, fx_scorch)
 		var scorch: Array = pc.get("scorch", [])
@@ -3026,13 +3029,13 @@ static func _paint_piece(am: ArrayMesh, pc: Dictionary, weathered: bool, fx, fir
 
 
 static func _keep_wreck_paint(faction: String) -> bool:
-	return faction in ["voidsworn", "ithar"]
+	return faction in ["sunward", "glasswrights"]
 
 
 # Issue 2966 r8b (Artoo on eea5342f): the painted copy's back-face depth line is Sunward only until a matched Glasswright
 # wreck capture shows it; Glasswright keeps the live shader as it is.
 static func _wreck_depth_copy(faction: String) -> bool:
-	return faction == "voidsworn"
+	return faction == "sunward"
 
 
 const WRECK_PAINT_GRACE := 0.25
@@ -3093,7 +3096,7 @@ static func _prepare_wreck_surface(s, pc: Dictionary, mesh: ArrayMesh, si: int, 
 			mat.set_shader_parameter("fx_hull_frame", Transform3D.IDENTITY)
 		if code.contains("uniform vec3 fx_strain_k"):
 			mat.set_shader_parameter("fx_strain_k", Vector3.ZERO)
-		if s.faction == "ithar" and code.contains("uniform vec2 glass_web_span"):
+		if s.faction == "glasswrights" and code.contains("uniform vec2 glass_web_span"):
 			mat.set_shader_parameter("glass_web_span", Vector2.ZERO)
 		var pose: Transform3D = sd["source_pose"]
 		if code.contains("uniform bool wreck_part_space") and pose != Transform3D.IDENTITY:
@@ -3147,18 +3150,18 @@ static func _slag_material(pc: Dictionary) -> ShaderMaterial:
 	mat.shader = HULL.shared_shader(SLAG if LYS == null else LYS.slag(SLAG), "death piece slag")
 	var kind := int(pc.get("cap_kind", CAP_METAL))
 	mat.set_shader_parameter("cap_kind", kind)
-	var faction := String(pc.get("faction", "ithar" if kind == CAP_GLASS else ("chorus" if kind == CAP_FLESH else "voidsworn")))
+	var faction := String(pc.get("faction", "glasswrights" if kind == CAP_GLASS else ("chorus" if kind == CAP_FLESH else "sunward")))
 	var profile := RUPTURE.interior_of(faction)
 	RUPTURE.bind_interior(mat, profile)
-	if pc.get("faction", "") == "corsair":
+	if pc.get("faction", "") == "hullbreakers":
 		mat.set_shader_parameter("cold_soot", true)
 	if kind == CAP_GLASS:
-		mat.set_shader_parameter("cap_albedo", _cap_albedo("ithar", "glass", Vector3(0.32, 0.32, 0.32)))
+		mat.set_shader_parameter("cap_albedo", _cap_albedo("glasswrights", "glass", Vector3(0.32, 0.32, 0.32)))
 	elif kind == CAP_FLESH:
 		mat.set_shader_parameter("cap_albedo", RUPTURE.role_rgb(profile, "organ"))
 		mat.set_shader_parameter("cap_bone", RUPTURE.role_rgb(profile, "bone"))
 		_bind_chorus_trim(mat, pc)
-	if kind == CAP_METAL and str(pc.get("faction", "")) == "voidsworn":
+	if kind == CAP_METAL and str(pc.get("faction", "")) == "sunward":
 		mat.set_shader_parameter("plate_on", true)
 		mat.set_shader_parameter("plate_albedo", preload("res://fx/atlases/death/sunward_torn_iron_surface.png"))
 		mat.set_shader_parameter("plate_normal", preload("res://fx/atlases/death/sunward_torn_iron_normal.png"))
@@ -3878,7 +3881,7 @@ static func _cut(job: Dictionary, abort: CutAbort = null, share_lanes := false, 
 	var seal_start := Time.get_ticks_usec()
 	if not is_same(progress, null):
 		progress.envelope_usec = seal_start - envelope_start
-	if has_open_bay_skin and str(job.get("faction", "")) == "voidsworn" and not plan.is_empty():
+	if has_open_bay_skin and str(job.get("faction", "")) == "sunward" and not plan.is_empty():
 		# Issue 2966 polish: trim protruding thin slivers, cull floating orphan shards, and fracture/bend exposed
 		# interior decks and bulkheads inward along the break planes and bite crater rim.
 		var frag_skin := PackedVector3Array()
@@ -3985,7 +3988,7 @@ static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: in
 	var pieces: Array = []
 	var job_L: float = float(job.get("L", 1.0))
 	var ws_val: float = float(job.get("wreck_skin", 0.0)) if job.has("wreck_skin") else 0.0
-	if ws_val <= 0.0 and str(job.get("faction", "")) == "voidsworn" and bool(job.get("authored", false)):
+	if ws_val <= 0.0 and str(job.get("faction", "")) == "sunward" and bool(job.get("authored", false)):
 		var jsurfs: Array = job.get("surfs", [])
 		for sd_ws: Dictionary in jsurfs:
 			if bool(sd_ws.get("interior", false)) and not sd_ws.has("joint_face") and not bool(sd_ws.get("room_finish", false)):
@@ -4047,7 +4050,7 @@ static func _split_labels(job: Dictionary, abort: CutAbort = null, helpers := fa
 				pts.append_array(from_pts)
 				dst["pts"] = pts
 				dst["n"] = int(dst["n"]) + int(from["n"])
-	if str(job.get("faction", "")) == "voidsworn":
+	if str(job.get("faction", "")) == "sunward":
 		_sunward_jagged_label_damage(pieces, plan, float(job.get("L", 1.0)), abort)
 		if not is_same(abort, null) and abort.cancelled(): return []
 	var groups: Array = labels["groups"]
@@ -4271,7 +4274,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 	var tri_piece: PackedInt32Array = sd.get("label_pieces", PackedInt32Array())
 	var whole_piece := int(sd.get("whole_piece", -1))
 	var open_wounds: Array = sd.get("open_wounds", [])
-	var is_sunward_liner: bool = bool(sd.get("room_finish", false)) and str(job.get("faction", "")) == "voidsworn" and not sd.has("joint_face")
+	var is_sunward_liner: bool = bool(sd.get("room_finish", false)) and str(job.get("faction", "")) == "sunward" and not sd.has("joint_face")
 	if is_sunward_liner and open_wounds.is_empty() and job.has("open_wounds"):
 		open_wounds = job["open_wounds"]
 	var labelled := not tri_piece.is_empty() or whole_piece >= 0
@@ -4289,7 +4292,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 			var has_ws: bool = job.has("wreck_skin") or (not pieces.is_empty() and (pieces[0] as Dictionary).has("wreck_skin"))
 			# Issue 2966 r3: keep bite and chip cutting active on the untextured inner hull liner (_inside_skin,
 			# room_finish == true) so it tears open with the outer armor instead of sealing the bite as a flat brown slab.
-			var sunward_open_bay: bool = inside and not is_sunward_liner and has_ws and str(job.get("faction", "")) == "voidsworn"
+			var sunward_open_bay: bool = inside and not is_sunward_liner and has_ws and str(job.get("faction", "")) == "sunward"
 			if ((inside or bool(sd.get("skin", false))) and plan.has("mach")) or sunward_open_bay:
 				sp = plan.duplicate()
 				sp.erase("mach")
@@ -4299,7 +4302,7 @@ static func _cut_surface(job: Dictionary, sd: Dictionary, pieces: Array, ns: int
 					sp["bite"] = {}
 					sp["chips"] = {}
 			# Issue 2966 r8: Sunward only until Ryan OKs the pilot (the other factions keep their cut).
-			var whole_f: bool = str(job.get("faction", "")) == "voidsworn"
+			var whole_f: bool = str(job.get("faction", "")) == "sunward"
 			var pre_margin: float = maxf(float(plan["L"]) * SMALL_PART_WELD, 1e-6) * 2.0 if inside and whole_f else 0.0
 			var pre_rf: PackedInt32Array = PROXY.plan_pieces(vl, idx, sp, _piece_at, pre_margin)
 			var defer_skin := helpers and not inside and not labelled and idx.size() / 3 >= CUT_BLOCK_TRIS * 2
@@ -6863,7 +6866,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 		# out past the hull, and a site there floats beside the wreck)
 		var lip: PackedVector3Array = pc.get("lip", PackedVector3Array())
 		var lip_faction := str(pc.get("faction", ""))
-		var outer_lip := lip_faction == "voidsworn" or lip_faction == "ithar"
+		var outer_lip := lip_faction == "sunward" or lip_faction == "glasswrights"
 		for i in range(0, outline.size(), maxi(1, outline.size() / 48)):
 			if lip.size() < 512: lip.append(outline[i] if outer_lip else inset[i])
 		pc["lip"] = lip
@@ -6872,7 +6875,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 		# Issue 2966 r6: Sunward petals are torn plate with the skin's real thickness, not paper (the other factions wait
 		# for Ryan's OK on the Sunward pilot and keep their sheet petals).
 		var thick := 0.0
-		if String(pc.get("faction", "")) == "voidsworn":
+		if String(pc.get("faction", "")) == "sunward":
 			thick = float(pc.get("wreck_skin", depth * 0.3))
 		_cap_petals(cap, outline, centre, inward, radius, quantum, bounds.size.length(), thick)
 	pc["cap_loops"] = int(pc["cap_loops"]) + 1
@@ -7338,8 +7341,8 @@ static func _section_kit(cap: Dictionary, pc: Dictionary, outline: PackedVector3
 	fit.envelope = cap.get("envelope")
 	if not cap.has("shell"): cap["shell"] = _section_shell(pc, abort)
 	fit.shell = cap["shell"]
-	var faction := str(pc.get("faction", "voidsworn"))
-	if faction.is_empty(): faction = "voidsworn"
+	var faction := str(pc.get("faction", "sunward"))
+	if faction.is_empty(): faction = "sunward"
 	var interior_cut: Dictionary = RUPTURE.interior_of(faction).get("cut", {})
 	var bend := float(interior_cut.get("bend", 0.0))
 	if not is_same(abort, null) and abort.cancelled(): return false
@@ -7532,10 +7535,10 @@ static func _section_modules(cap: Dictionary, fit: SectionFit, footprint: Packed
 				front, 0.78, CAP_DECK, skew)
 			_section_members(cap, fit, footprint, Rect2(left, vertical - t * 1.24, w, t * 0.68),
 				front + 0.06, 0.51 + 0.13 * k, CAP_RIB, skew)
-		var portal_w := w * (0.62 if faction == "hegemony" else 0.53)
+		var portal_w := w * (0.62 if faction == "meridian" else 0.53)
 		var portal := Rect2(Vector2(left + (w - portal_w) * 0.45, floor_y + h * 0.28), Vector2(portal_w, h * 0.36))
 		for edge_x: float in [portal.position.x, portal.end.x]:
-			var skew := (edge_x - portal.get_center().x) * 0.74 if faction == "deathless" else bend * t * 1.8
+			var skew := (edge_x - portal.get_center().x) * 0.74 if faction == "eclipse" else bend * t * 1.8
 			# Legs terminate below the header. A stacked pair with the same back
 			# plane stamped two triangles across each upper corner.
 			var leg := Rect2(edge_x - t, portal.position.y, 2.0 * t, portal.size.y - t * 0.54)
@@ -8313,7 +8316,7 @@ static func _rupture_miss(fx) -> void:
 
 static func _small_trail(fx, s, age: float, motion: Transform3D) -> void:
 	if fx.quality == "low" or age >= 0.70 or age < float(s.get_meta("death_trail_next", 0.10)) or melting(s): return
-	if s.faction == "ithar": return
+	if s.faction == "glasswrights": return
 	s.set_meta("death_trail_next", age + 0.10)
 	var site: Array = s.get_meta("death_tear", [])
 	if site.size() != 2: return
@@ -8589,7 +8592,7 @@ static func _split_vent(fx, s, lp: Vector3, ln: Vector3) -> void:
 	var p: Vector3 = pose * (hit["p"] as Vector3)
 	var n: Vector3 = (pose.basis * (hit["n"] as Vector3)).normalized()
 	var inherited: Vector3 = s.get_meta("death_velocity", Vector3.ZERO)
-	s.set_meta("death_vent_style", "glass_edge_light" if s.faction == "ithar" else "directional_jet")
+	s.set_meta("death_vent_style", "glass_edge_light" if s.faction == "glasswrights" else "directional_jet")
 	var ignited: bool = fx.flash_at(p, fx.now, s.hull.L * 0.55, 44.0, 0.10)
 	if ignited:
 		load("res://fx/layers/core.gd").death_body(fx, s, p, n, fx.now, s.death_tier, false, pose, 0.30, 0.20)
@@ -8933,9 +8936,9 @@ static func _tell(fx, s, T: float, tl: DeathTimeline, cause: String, seeds: Pack
 	elif cause == "cut":
 		m.set_shader_parameter("ember", Vector3(1.0, 0.72, 0.45))
 	# Issue 3139: the Meridian tell also traces the exact cut seams (ice blue, white-cyan tip), as Sunward's does.
-	if s.faction == "voidsworn" or MERIDIAN.active(s):
+	if s.faction == "sunward" or MERIDIAN.active(s):
 		s.set_meta("death_exact_tell", true)
-	if s.faction != "ithar":
+	if s.faction != "glasswrights":
 		_set_death_overlays(s, m)
 	if s.get_meta("death_breakup", "") == "cookoff":
 		fx.later(T + COOKOFF_START, _cookoff_begin.bind(fx, s, T, tl, cause))
@@ -9041,7 +9044,7 @@ static func _strain_begin(fx, s, T: float, tl: DeathTimeline, seeds: PackedVecto
 			nn.append(Vector4(1.0, 0.0, 0.0, 1.0))
 	var full: float = maxf(tl.cut - 0.3, 0.5)
 	# The exact-edge tell sits on the saved mesh, so its hull keeps the rigid lean but not the old plane's vertex bulge.
-	var amp := 0.0 if s.faction == "voidsworn" else L * STRAIN_AMP
+	var amp := 0.0 if s.faction == "sunward" else L * STRAIN_AMP
 	var strain := {"at": at, "n": nn, "lines": use.slice(0, 3), "k": Vector3(amp, TAU / maxf(L * STRAIN_RIPPLE, 0.001), 0.0),
 		"t": Vector2(0.10, full), "hair": Vector3(maxf(L * 0.005, 0.005), TAU / maxf(L * 0.03, 0.001), 3.0),
 		"jag": Vector2(L * STRAIN_JAG, L * STRAIN_PLATE),
@@ -9225,7 +9228,7 @@ static func _chain_blast(fx, s, i: int, tl: DeathTimeline, cause: String, T: flo
 		if MERIDIAN.active(s):
 			MERIDIAN.chain_sparks(fx, s, p, n, inherited)   # issue 3139 r4: no white cotton puff
 			fx.rng.randf()   # the puff's draw, so the shared sequence stays as it was
-		elif not _sunward_tear(s) and s.faction != "ithar":
+		elif not _sunward_tear(s) and s.faction != "glasswrights":
 			# Issue 3887 (RULEBOOK 6.9a): the release is an authored thread spray rooted on the crack, or the Chorus ichor
 			# vent (was a pooled glowing puff sprite thrown off the crack)
 			if s.faction == "chorus":
@@ -9320,7 +9323,7 @@ static func _core_gas_veil(fx, s, node_ref: WeakRef, local: Vector3, vel: Vector
 # The same wake pulls both across the gap. Each root and axis stay in its own moving piece's frame.
 static func _queue_split_gas(fx, s, nodes: Array, pieces: Array, plan: Dictionary, seeds: PackedVector3Array,
 		bu: Dictionary, release_at: Dictionary) -> int:
-	var glass_light: bool = s.faction == "ithar" and not melting(s)
+	var glass_light: bool = s.faction == "glasswrights" and not melting(s)
 	if nodes.size() < 2 or (dsmoke(s) <= 0.0 and not glass_light): return 0
 	var queued := 0
 	var metal_cruiser: bool = s.death_tier == "cruiser"
@@ -9454,7 +9457,7 @@ static func _vent_split_face(fx, s, node_ref: WeakRef, p: Vector3, axis: Vector3
 	if not is_instance_valid(node) or node.is_queued_for_deletion() or not node.is_inside_tree(): return
 	var cen: Vector3 = node.get_meta("piece_cen")
 	length *= sqrt(heat)
-	if s.faction == "ithar":
+	if s.faction == "glasswrights":
 		# The opening leaks stored light from the moving pane, without any gas card. A delayed pane leaks less: its light
 		# cools with the wreck, and a cool one never books a bright flash (issue 3887).
 		var frame := node.global_transform * Transform3D(Basis.IDENTITY, -cen)
@@ -9669,7 +9672,7 @@ static func _melt_glow(fx, s, T: float, tl: DeathTimeline) -> void:
 		var v: Vector3 = spots[spots.size() - 1 - i] if i < spots.size() else Vector3.ZERO
 		arr.append(Vector4(v.x, v.y, v.z, rad * (1.0 if i == 0 else 0.8)))
 	var m: ShaderMaterial = fx.mat(SH.MELT_GLOW, 1)
-	if s.faction == "deathless":
+	if s.faction == "eclipse":
 		var col: Color = s.acid_colour()
 		var rgb := Vector3(col.r, col.g, col.b)
 		m.set_shader_parameter("hot", rgb * 0.85)
@@ -10261,7 +10264,7 @@ static func _hide_ship(fx, s) -> void:
 		s.remove_meta("death_tell_mesh")
 	# Eclipse keeps the tear paint on its hidden original hull until ShipView restores the live paint on a rise.
 	# Detach the other tear overlays and all melt overlays before the renderer tears down the hull.
-	if s.has_meta("death_melt_spots") or (s.has_meta("death_grow") and s.faction != "deathless"):
+	if s.has_meta("death_melt_spots") or (s.has_meta("death_grow") and s.faction != "eclipse"):
 		for mesh in s.meshes:
 			if is_instance_valid(mesh):
 				(mesh as MeshInstance3D).material_overlay = null
@@ -10780,7 +10783,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		# and smoke alone.
 		_spawn_ship_debris(fx, s, break_origin, xf.basis.x * 2.0, 1, maxf(h.L * 0.15, 0.3), 0.0, true, xf)
 		# Issue 3887 (RULEBOOK 6.9a): the ember is the authored ember spray drifting off the break (was a pooled fleck sprite)
-		if s.faction != "ithar":
+		if s.faction != "glasswrights":
 			BEATS.piece(fx, s, "lone_ember", BEATS.EMBER_KIND, break_origin, xf.basis.y.normalized(), T, R * 0.6, 5.0, tint,
 				1.2, xf.basis.x * 2.0, 1.0)
 			fx.rng.randf()   # the old sprite's seed
@@ -11258,7 +11261,7 @@ static func _pick_breakup(fx, s, cause: String, job: Dictionary) -> String:
 		for bi in brs.size():
 			if _joint_gap(brs[bi], last[0]) < _joint_gap(brs[nb], last[0]): nb = bi
 		if nb != int(plan["bite_break"]): s.set_meta("death_crack", nb)
-	var can_cookoff: bool = s.faction != "ithar" and cause in ["blast", "big"] and last is Array and last.size() >= 3 \
+	var can_cookoff: bool = s.faction != "glasswrights" and cause in ["blast", "big"] and last is Array and last.size() >= 3 \
 		and last[0] is Vector3 and last[0].is_finite() and last[1] is Vector3 and last[1].is_finite() \
 		and not last[1].is_zero_approx() and fx.now - float(last[2]) < 2.0
 	# breakup_check and the look bench only. A forced cook-off still needs a metal hull and a recent blast hit.

@@ -52,7 +52,7 @@ func _run() -> void:
 	# a ShipView for a code the cache does not know draws the placeholder block (headless has no gen folder)
 	var sv := SV.new()
 	root.add_child(sv)
-	sv.setup({"id": "hull_age_zz", "fac": "hegemony", "cls": "Frigate", "code": "ZZ1410_NOPE", "facing": 0}, Vector3.ZERO)
+	sv.setup({"id": "hull_age_zz", "fac": "meridian", "cls": "Frigate", "code": "ZZ1410_NOPE", "facing": 0}, Vector3.ZERO)
 	var r: Dictionary = HullAge.resolved(sv)
 	check(r.get("code") == "ZZ1410_NOPE" and r.get("source") == "placeholder" and r.get("res") == "",
 		"resolved() on an unknown code reports placeholder: %s" % str(r))
@@ -91,7 +91,7 @@ func _known_code_fixture() -> void:
 		SV.clear_static()
 		var sv := SV.new()
 		root.add_child(sv)
-		sv.setup({"id": "hull_age_" + c[0], "fac": "hegemony", "cls": "Frigate", "code": c[0], "facing": 0}, Vector3.ZERO)
+		sv.setup({"id": "hull_age_" + c[0], "fac": "meridian", "cls": "Frigate", "code": c[0], "facing": 0}, Vector3.ZERO)
 		var r: Dictionary = HullAge.resolved(sv)
 		check(r.get("code") == c[0] and r.get("source") == c[2] and r.get("res") == c[3],
 			"%s drew from %s and resolved() says so: %s" % [c[0], c[2], str(r)])

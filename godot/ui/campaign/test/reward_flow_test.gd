@@ -55,7 +55,7 @@ func reload() -> void:
 
 func fixture() -> void:
 	C.rng.rnd_seed(1905)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	var ship = C.newShip("penitent")
 	ship["name"] = "Quiet Resolve"
 	ship["hp"] = float(ship["hp"]) - 10
@@ -123,7 +123,7 @@ func captain_loss_check() -> void:
 	var node: Dictionary = C.RUN["map"]["cols"][0][0]
 	C.RUN["pos"] = node["id"]
 	C.RUN["curNode"] = node["id"]
-	C.stub_start({"kind": "battle", "node": node["id"], "fac": "hegemony", "seed": 1402})
+	C.stub_start({"kind": "battle", "node": node["id"], "fac": "meridian", "seed": 1402})
 	for unit in C.B["units"].slice(1, 3):
 		unit["dead"] = true
 		unit["hp"] = 0
@@ -175,8 +175,8 @@ func splash_checks() -> void:
 	var attempt := 0
 	while attempt < 40:
 		attempt += 1
-		api.new_battle_scenario({"seed": 20 + attempt, "admiral": "vex", "fac_player": "voidsworn", "fleet": ["harrow"],
-			"fac": "hegemony", "enemies": ["h_picket", "h_picket", "h_picket"], "obj": "rout", "shape": "open",
+		api.new_battle_scenario({"seed": 20 + attempt, "admiral": "vex", "fac_player": "sunward", "fleet": ["harrow"],
+			"fac": "meridian", "enemies": ["h_picket", "h_picket", "h_picket"], "obj": "rout", "shape": "open",
 			"map": "open", "dep": "line", "kind": "battle", "sector": 1, "boons": [{"id": "e_spread", "r": 0}]})
 		var B = R.B
 		B["cp0"] = null   # no rout ending in the middle of the burst
@@ -228,8 +228,8 @@ func legion_splash_rise_ram_check() -> void:
 	var attempt := 0
 	while attempt < 40:
 		attempt += 1
-		api.new_battle_scenario({"seed": 300 + attempt, "admiral": "vex", "fac_player": "voidsworn",
-			"fleet": ["harrow", "harrow"], "fac": "deathless", "enemies": ["d_jackal", "d_jackal"],
+		api.new_battle_scenario({"seed": 300 + attempt, "admiral": "vex", "fac_player": "sunward",
+			"fleet": ["harrow", "harrow"], "fac": "eclipse", "enemies": ["d_jackal", "d_jackal"],
 			"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 			"boons": [{"id": "e_spread", "r": 0}]})
 		var B = R.B
@@ -322,9 +322,9 @@ func wreck_checks() -> void:
 
 func blocked_tow_check() -> void:
 	fixture()
-	C.RUN["fac"] = "corsair"
+	C.RUN["fac"] = "hullbreakers"
 	var towable: Array = C.HULLS.keys().filter(func(id):
-		return C.HULLS[id].get("fac") == "corsair" and float(C.HULLS[id]["cp"]) <= 2 and C.factionGate("corsair", id) == null)
+		return C.HULLS[id].get("fac") == "hullbreakers" and float(C.HULLS[id]["cp"]) <= 2 and C.factionGate("hullbreakers", id) == null)
 	check(not towable.is_empty(), "the fixture has a towable Hullbreaker hull")
 	if towable.is_empty(): return
 	var hull: String = towable[0]

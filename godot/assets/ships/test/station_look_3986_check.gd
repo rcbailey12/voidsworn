@@ -6,8 +6,8 @@ extends SceneTree
 #     V2 on and off, keeps the Directorate's rim, specular, metal, AO and glow (the lamps Neon passed) and its brushed grain;
 #     every combat faction's READ, V2 read and V2 emit numbers are unchanged (the pin below: a ruling that retunes a
 #     faction updates it in the same pull request);
-#   a4_props.gd (blockers 1 and 2): a PR 3684 neutral scene takes "station" and a Run 3 scene keeps "hegemony"; a Run 3
-#     debris field under a neutral T2 keeps "hegemony" (never lifted 2.6 times); a neutral rebuild (debris.py's
+#   a4_props.gd (blockers 1 and 2): a PR 3684 neutral scene takes "station" and a Run 3 scene keeps "meridian"; a Run 3
+#     debris field under a neutral T2 keeps "meridian" (never lifted 2.6 times); a neutral rebuild (debris.py's
 #     T2_debris_neutral_ names or its station_look extra) takes "station"; one painted copy per source and profile;
 #     A4P.station() on stand-in caches; debris.py and production_finish.py name the same families and prefix;
 #   look_bench.gd (blocker 3): cam 26 aims at the lifted outpost's own world box centre on the real board (and at T2's,
@@ -23,18 +23,18 @@ const KIT := "../tools/blender/kits/hegemony_station/"
 
 # main's numbers on Dec 15 2026 (issue 3986 changes none of them)
 const READ_PIN := {
-	"voidsworn": {"lift": 1.45, "rim": 0.12, "rim_tint": 0.3, "emit": 1.0, "metal": 1.0, "spec": 0.5, "ao_light": 0.5},
-	"hegemony": {"lift": 0.4, "rim": 0.08, "rim_tint": 0.2, "emit": 1.0, "metal": 1.0, "spec": 0.5, "ao_light": 0.55},
-	"corsair": {"lift": 1.25, "rim": 0.15, "rim_tint": 0.3, "emit": 1.0, "metal": 1.0, "spec": 0.5, "ao_light": 0.45},
+	"sunward": {"lift": 1.45, "rim": 0.12, "rim_tint": 0.3, "emit": 1.0, "metal": 1.0, "spec": 0.5, "ao_light": 0.5},
+	"meridian": {"lift": 0.4, "rim": 0.08, "rim_tint": 0.2, "emit": 1.0, "metal": 1.0, "spec": 0.5, "ao_light": 0.55},
+	"hullbreakers": {"lift": 1.25, "rim": 0.15, "rim_tint": 0.3, "emit": 1.0, "metal": 1.0, "spec": 0.5, "ao_light": 0.45},
 	"chorus": {"lift": 1.9, "rim": 0.45, "rim_tint": 0.55, "emit": 1.0, "metal": 1.0, "spec": 0.5, "ao_light": 0.35},
-	"ithar": {"lift": 0.4, "rim": 0.1, "rim_tint": 0.25, "emit": 0.15, "metal": 0.4, "spec": 0.3, "rim_light": 0.0, "ao_light": 0.2},
-	"deathless": {"lift": 2.2, "rim": 0.4, "rim_tint": 0.5, "emit": 1.0, "metal": 0.7, "spec": 0.5, "ao_light": 0.4},
+	"glasswrights": {"lift": 0.4, "rim": 0.1, "rim_tint": 0.25, "emit": 0.15, "metal": 0.4, "spec": 0.3, "rim_light": 0.0, "ao_light": 0.2},
+	"eclipse": {"lift": 2.2, "rim": 0.4, "rim_tint": 0.5, "emit": 1.0, "metal": 0.7, "spec": 0.5, "ao_light": 0.4},
 }
 const V2_READ_PIN := {
-	"voidsworn": [1.43, 0.60, 0.66, 0.72], "hegemony": [0.95, 0.62, 0.72, 0.60], "corsair": [1.00, 0.65, 0.74, 0.62],
-	"chorus": [0.92, 0.52, 0.66, 0.68], "ithar": [0.52, 0.0, 0.24, 0.55], "deathless": [1.78, 0.62, 0.65, 0.72],
+	"sunward": [1.43, 0.60, 0.66, 0.72], "meridian": [0.95, 0.62, 0.72, 0.60], "hullbreakers": [1.00, 0.65, 0.74, 0.62],
+	"chorus": [0.92, 0.52, 0.66, 0.68], "glasswrights": [0.52, 0.0, 0.24, 0.55], "eclipse": [1.78, 0.62, 0.65, 0.72],
 }
-const V2_EMIT_PIN := {"voidsworn": 1.6, "hegemony": 1.35, "corsair": 1.3, "chorus": 1.25, "ithar": 1.0, "deathless": 1.45}
+const V2_EMIT_PIN := {"sunward": 1.6, "meridian": 1.35, "hullbreakers": 1.3, "chorus": 1.25, "glasswrights": 1.0, "eclipse": 1.45}
 
 class StubRules extends RefCounted:
 	var v := {}
@@ -95,7 +95,7 @@ func _profile_checks() -> void:
 		LOOK.v2_force = v2
 		var src := _tile("T2_painted_hgrey")
 		var st := LOOK.hull(src, "station", true) as BaseMaterial3D
-		var he := LOOK.hull(src, "hegemony", true) as BaseMaterial3D
+		var he := LOOK.hull(src, "meridian", true) as BaseMaterial3D
 		var want_he := 0.4 * (0.95 if v2 == 1 else 1.0)
 		var g_st := _gain(src, st)
 		var g_he := _gain(src, he)
@@ -136,18 +136,18 @@ func _profile_checks() -> void:
 func _pin_checks() -> void:
 	var bad: Array = []
 	for fac in READ_PIN:
-		var row: Dictionary = LOOK.READ.get(fac, {})
+		var row: Dictionary = LOOK.READ.get(LOOK.FactionIds.stem(fac), {})
 		var pin: Dictionary = READ_PIN[fac]
 		if row.size() != pin.size():
 			bad.append("%s READ has %d fields" % [fac, row.size()])
 		for key in pin:
 			if not row.has(key) or not is_equal_approx(float(row[key]), float(pin[key])):
 				bad.append("%s READ %s" % [fac, key])
-		var vr: Array = (LOOK.V2["read"] as Dictionary).get(fac, [])
+		var vr: Array = (LOOK.V2["read"] as Dictionary).get(LOOK.FactionIds.stem(fac), [])
 		for i in 4:
 			if vr.size() != 4 or not is_equal_approx(float(vr[i]), float(V2_READ_PIN[fac][i])):
 				bad.append("%s V2 read %d" % [fac, i])
-		if not is_equal_approx(float((LOOK.V2["emit"] as Dictionary).get(fac, -1.0)), float(V2_EMIT_PIN[fac])):
+		if not is_equal_approx(float((LOOK.V2["emit"] as Dictionary).get(LOOK.FactionIds.stem(fac), -1.0)), float(V2_EMIT_PIN[fac])):
 			bad.append("%s V2 emit" % fac)
 	_report(bad.is_empty(), "all six combat factions keep their READ, V2 read and V2 emit numbers%s" % ["" if bad.is_empty() else ": " + ", ".join(bad)])
 
@@ -207,13 +207,13 @@ func _detect_checks() -> void:
 	var ad := _painted(a.get_node(PROPS.DEBRIS_NAME), true)
 	_report(a.get_meta("station_look", "") == "station" and ab[0] == "station" and absf(float(ab[1]) - 1.0) < 1e-3,
 		"a PR 3684 neutral T2 takes the station profile (gain %.3f)" % float(ab[1]))
-	_report(a.get_node(PROPS.DEBRIS_NAME).get_meta("station_look", "") == "hegemony" and ad[0] == "hegemony" and absf(float(ad[1]) - damp) < 2e-3,
+	_report(a.get_node(PROPS.DEBRIS_NAME).get_meta("station_look", "") == "meridian" and ad[0] == "meridian" and absf(float(ad[1]) - damp) < 2e-3,
 		"a Run 3 debris field under that neutral T2 keeps the Directorate damper (gain %.3f), never lifted %.1f times" % [float(ad[1]), 1.0 / damp])
 	# every surface of the neutral station (glass and lamps too) takes the one profile
 	var one := true
 	for c in a.find_children("*", "MeshInstance3D", true, false):
 		var mi := c as MeshInstance3D
-		var want := "hegemony" if PROPS.in_debris(mi, a) else "station"
+		var want := "meridian" if PROPS.in_debris(mi, a) else "station"
 		one = one and str((mi.get_surface_override_material(0) as Material).get_meta("look_hull", "")) == want
 	_report(one, "every surface of the neutral station (glass and lamps included) takes its scene's profile, every debris surface its field's")
 	# the neutral rebuild, by name and by its glTF extra alone
@@ -229,14 +229,14 @@ func _detect_checks() -> void:
 	PROPS.paint_station(d)
 	var db := _painted(d)
 	var dd := _painted(d.get_node(PROPS.DEBRIS_NAME), true)
-	_report(d.get_meta("station_look", "") == "hegemony" and db[0] == "hegemony" and dd[0] == "hegemony"
+	_report(d.get_meta("station_look", "") == "meridian" and db[0] == "meridian" and dd[0] == "meridian"
 		and absf(float(db[1]) - damp) < 2e-3 and absf(float(dd[1]) - damp) < 2e-3,
 		"a Run 3 station (five families, a Blender .001 copy) and its debris keep the Directorate damper (gain %.3f)" % float(db[1]))
 	# the debris names never mark a body, and body names never mark a field
 	var only_debris := _scene(["T2_debris_neutral_paint"])
 	var only_body := _scene(["T2_painted_steel_trim"])
-	_report(PROPS.station_look(only_debris) == "hegemony" and PROPS.station_look(only_body, true) == "hegemony"
-		and PROPS.station_look(null) == "hegemony",
+	_report(PROPS.station_look(only_debris) == "meridian" and PROPS.station_look(only_body, true) == "meridian"
+		and PROPS.station_look(null) == "meridian",
 		"a body is judged by its T2_painted_ names only and a field by its own; no scene is legacy")
 	only_debris.free()
 	only_body.free()
@@ -257,7 +257,7 @@ func _detect_checks() -> void:
 	PROPS.paint_station(f)
 	var again: Material = f.get_child(f.get_child_count() - 1).get_surface_override_material(0)
 	_report(on_body != null and on_field != null and on_body != on_field and str(on_body.get_meta("look_hull")) == "station"
-		and str(on_field.get_meta("look_hull")) == "hegemony" and again == on_body,
+		and str(on_field.get_meta("look_hull")) == "meridian" and again == on_body,
 		"a source shared by a neutral body and a legacy field gets one copy per profile, reused by the next station")
 	for n in [a, b, c2, d, e, f]:
 		_free(n)
@@ -335,8 +335,8 @@ func _station_path_checks() -> void:
 	_keep.append(fs)
 	var st := PROPS.station(46.0, 3.0 * HS)
 	var deb := st.get_node_or_null(PROPS.DEBRIS_NAME) if st != null else null
-	_report(st != null and deb != null and st.get_meta("station_look", "") == "station" and deb.get_meta("station_look", "") == "hegemony"
-		and _painted(st)[0] == "station" and _painted(deb, true)[0] == "hegemony",
+	_report(st != null and deb != null and st.get_meta("station_look", "") == "station" and deb.get_meta("station_look", "") == "meridian"
+		and _painted(st)[0] == "station" and _painted(deb, true)[0] == "meridian",
 		"A4P.station(): a neutral T2 cache takes the station profile, the Run 3 debris cache under it keeps the damper")
 	if st != null:
 		_free(st)

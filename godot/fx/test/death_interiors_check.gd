@@ -77,7 +77,7 @@ func _lip_leaves_skin() -> void:
 		ring.append(Vector3(0.0, cos(a) * 1.4, sin(a) * 1.1))
 	var bounds := AABB(Vector3(0, -1.4, -1.1), Vector3(6, 2.8, 2.2))
 	for skin in [0.0, 0.16]:
-		var pc := {"authored": true, "L": 14.5, "cap_loops": 0, "cap_fallbacks": 0, "faction": "voidsworn"}
+		var pc := {"authored": true, "L": 14.5, "cap_loops": 0, "cap_fallbacks": 0, "faction": "sunward"}
 		if skin > 0.0: pc["wreck_skin"] = skin
 		var cap := {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
 		DEATH._cap_outline(cap, ring, bounds, 0.000001, pc)
@@ -139,8 +139,8 @@ func _wreck_r8() -> void:
 		"the torn plate has the finer hammer octave and the grain's own roughness")
 	_check(DEATH.SLAG.contains("METALLIC = 0.6;") and DEATH.SLAG.contains("float scorch = lip"),
 		"torn plates keep a forged metal read with scorch on the petals (run 9; run 8's 0.4 read as rubber)")
-	var slag := DEATH._slag_material({"faction": "voidsworn"})
-	var metal := DEATH._slag_material({"faction": "corsair"})
+	var slag := DEATH._slag_material({"faction": "sunward"})
+	var metal := DEATH._slag_material({"faction": "hullbreakers"})
 	_check(slag.get_shader_parameter("plate_on") == true and metal.get_shader_parameter("plate_on") != true
 		and slag.get_shader_parameter("plate_albedo") == preload("res://fx/atlases/death/sunward_torn_iron_surface.png")
 		and slag.get_shader_parameter("plate_normal") == preload("res://fx/atlases/death/sunward_torn_iron_normal.png"),
@@ -171,7 +171,7 @@ func _open_bay_material() -> void:
 	inst.mesh = mesh
 	HULL._mark_interior(inst, {"interior_kit": 3, "interior_materials": [source.resource_name],
 		"interior_roles": {source.resource_name: "core"}})
-	var wound := BREACH.wound_of("voidsworn")
+	var wound := BREACH.wound_of("sunward")
 	var liner := HULL.interior_material_v2(source, Transform3D.IDENTITY, {}, wound, 14.5)
 	_check(liner.get_shader_parameter("stock_trim") != true, "an untextured liner keeps the fallback finish")
 	var map := ImageTexture.create_from_image(Image.create_empty(8, 8, true, Image.FORMAT_RGB8))
@@ -182,7 +182,7 @@ func _open_bay_material() -> void:
 	source.emission_enabled = true
 	source.emission = Color.WHITE
 	source.emission_texture = map
-	for faction in ["hegemony", "corsair", "ithar", "deathless"]:
+	for faction in ["meridian", "hullbreakers", "glasswrights", "eclipse"]:
 		var profile := BREACH.wound_of(faction)
 		var cut: Dictionary = profile.interior.cut
 		for open_wreck in [0.0, 1.0]:
@@ -232,7 +232,7 @@ func _open_bay_material() -> void:
 	_check(SH.INTERIOR.contains("bool hdr_core = (role == 2 || lens > 0.0)"), "the lens joins the core's HDR band in the room shader")
 	# The same powered-down source and bright map must stay cold on a bulkhead,
 	# even if it shares the lens wall role. Use contract zones after export renames.
-	var meridian := BREACH.wound_of("hegemony")
+	var meridian := BREACH.wound_of("meridian")
 	var power_down := FX.new()
 	var white := Image.create_empty(4, 4, false, Image.FORMAT_RGB8)
 	white.fill(Color.WHITE)
@@ -256,7 +256,7 @@ func _open_bay_material() -> void:
 		and SH.INTERIOR.contains("bem = base_emission.rgb * base_emission_energy * texture(base_em_tex, UV).rgb * fixture_floor;"),
 		"Meridian bulkheads stay cold and only the mapped lens contributes to the soft light")
 	# Ordinary open-bay wall strips (Meridian bridge/corridor, Ashfall wall) never receive HDR lamp_hdr or wreck fixture_floor.
-	var ashfall := BREACH.wound_of("corsair")
+	var ashfall := BREACH.wound_of("hullbreakers")
 	for pair in [["bridge", meridian], ["corridor", meridian], ["wall", ashfall]]:
 		var strip_src := lamp_src.duplicate() as ORMMaterial3D
 		strip_src.resource_name = "panel_strip_" + str(pair[0])
@@ -277,7 +277,7 @@ func _open_bay_material() -> void:
 		"a wall with no emission map never glows on a wreck")
 	# Issue 2966 r6: torn plate wears the hull finish only where the faction names its plate tone (Sunward this run).
 	var slag := ShaderMaterial.new()
-	_check(HULL.bind_plate(slag, "voidsworn") and slag.get_shader_parameter("plate_grain") != null, "Sunward torn plate binds the hull grain")
+	_check(HULL.bind_plate(slag, "sunward") and slag.get_shader_parameter("plate_grain") != null, "Sunward torn plate binds the hull grain")
 	# Issue 2966 r7 (Neon look r6, FIX FIRST 1): relief from the exterior's detail normal map, never a screen-derivative
 	# bump on the grain's height, and no edge albedo lift on lips or breach rims.
 	_check(slag.get_shader_parameter("plate_normal") != null and slag.get_shader_parameter("plate_has_normal") == true,
@@ -303,7 +303,7 @@ func _open_bay_material() -> void:
 	_check(wreck_code.contains("DEPTH = FRAGCOORD.z * (fx_back_face ? " + SH.BACK_FACE_DEPTH), "wreck piece back faces lose the depth tie")
 	_check(not live_code.contains("DEPTH = FRAGCOORD.z"), "a live hull keeps its early depth test")
 	_check(float(SH.BACK_FACE_DEPTH) < 1.0 and float(SH.BACK_FACE_DEPTH) > 0.999, "the back-face push is a hair, not a gap")
-	_check(not HULL.bind_plate(ShaderMaterial.new(), "hegemony"), "a faction without wound.plate keeps its old torn plate")
+	_check(not HULL.bind_plate(ShaderMaterial.new(), "meridian"), "a faction without wound.plate keeps its old torn plate")
 	var hull_mat := ShaderMaterial.new()
 	HULL.set_v2(hull_mat, wound)
 	_check(hull_mat.get_shader_parameter("plate_on") == true, "the Sunward wound profile carries the plate finish to the hull back faces")
@@ -341,7 +341,7 @@ func _authored_bay() -> void:
 	var pc := {"surfs": [{"arrays": skin, "skin": true},
 		{"arrays": rack_arrays, "interior": true, "kit_detail": true, "mat": mat},
 		{"arrays": room_end, "interior": true, "mat": mat}],
-		"authored": true, "faction": "hegemony", "L": 20.0, "cap_kind": DEATH.CAP_METAL}
+		"authored": true, "faction": "meridian", "L": 20.0, "cap_kind": DEATH.CAP_METAL}
 	DEATH._seal_piece(pc)
 	_check(pc.surfs.size() == 3 and pc.surfs[1].kit_detail
 		and pc.surfs[2].arrays[Mesh.ARRAY_INDEX] == PackedInt32Array([0, 1, 2]),
@@ -363,7 +363,7 @@ func _authored_bay() -> void:
 			_check(norms[i].dot(Vector3.LEFT) > 0.90, "the backing normal faces the opening for shadow bias")
 	_check(backing > 0, "the authored bay has a physical backing")
 	var slab := DEATH._slag_material(pc)
-	var room := HULL.interior_material_v2(mat, Transform3D.IDENTITY, {}, BREACH.wound_of("hegemony"), 20.0, 1.0)
+	var room := HULL.interior_material_v2(mat, Transform3D.IDENTITY, {}, BREACH.wound_of("meridian"), 20.0, 1.0)
 	_check(slab.get_shader_parameter("section_normal") == mat.normal_texture
 		and slab.get_shader_parameter("section_orm") == mat.orm_texture
 		and room.get_shader_parameter("base_normal") == mat.normal_texture
@@ -1086,7 +1086,7 @@ func _measure_break(faction: String, debris: ShaderMaterial, fx, trim: ImageText
 	stock.normal_enabled = true
 	var pc := {"surfs": [{"arrays": skin, "skin": true, "mat": stock}], "authored": true, "faction": faction,
 		"ragged": true, "L": 8.0, "section_scale": 3.0, "split_at": Vector3.ZERO, "split_axis": Vector3.RIGHT,
-		"cap_kind": DEATH.CAP_GLASS if faction == "ithar" else DEATH.CAP_METAL}
+		"cap_kind": DEATH.CAP_GLASS if faction == "glasswrights" else DEATH.CAP_METAL}
 	DEATH._seal_piece(pc)
 	_check(pc.has("cap"), faction + ": the production cut emits a cap")
 	if not pc.has("cap"): return
@@ -1121,13 +1121,13 @@ func _measure_break(faction: String, debris: ShaderMaterial, fx, trim: ImageText
 		faction + ": rays see the liner, open deck and frame fronts, collared core and deeper backing")
 	_check(open.variance > 0.000016 and flat.variance < 0.00000001,
 		faction + ": visible material and depth vary when the same geometry in flat paint does not")
-	if faction == "ithar":
+	if faction == "glasswrights":
 		_check(open.front > 0.50 and open.front < 0.90, "glass panes cover most of the mouth without closing it")
 	var solid_wall := _measure(_flat_wall(), plane, finish, false)
 	_check(solid_wall.counts[0] == 0 and solid_wall.counts[4] == 0 and solid_wall.front == 0.0,
 		faction + ": a painted flat cross-section cannot deliver the layer coverage")
 	var tile := _tile_score(finish, false)
-	if faction == "hegemony":
+	if faction == "meridian":
 		var grid := _tile_score(finish, true)
 		_check(grid > 0.002 and tile < grid * 0.20, "the run 3 Meridian tile fails with the same geometry and palette")
 		print("DEATH_INTERIORS run3_grid_edge=%.6f live_edge=%.6f" % [grid, tile])
@@ -1276,7 +1276,7 @@ func _sunward_polish_2966() -> void:
 	in_mat.albedo_color = Color(0.088, 0.078, 0.070).linear_to_srgb()
 	in_mat.set_meta("fx_authored_interior", true)
 	in_mat.set_meta("fx_open_bay_trim", true)
-	var looked_in := RENDER_LOOK.hull(in_mat, "voidsworn", true) as BaseMaterial3D
+	var looked_in := RENDER_LOOK.hull(in_mat, "sunward", true) as BaseMaterial3D
 	_check(looked_in != null
 		and looked_in.albedo_color.srgb_to_linear().is_equal_approx(in_mat.albedo_color.srgb_to_linear())
 		and bool(looked_in.get_meta("look_rim_soft", false))
@@ -1287,7 +1287,7 @@ func _sunward_polish_2966() -> void:
 	ext_mat.resource_name = "V16_37_hull"
 	ext_mat.albedo_color = Color(0.5, 0.5, 0.5).linear_to_srgb()
 	ext_mat.set_meta("extras", {"authored_look": 1, "rim_soft": 1})
-	var looked_ext := RENDER_LOOK.hull(ext_mat, "voidsworn", true) as BaseMaterial3D
+	var looked_ext := RENDER_LOOK.hull(ext_mat, "sunward", true) as BaseMaterial3D
 	_check(looked_ext != null and looked_ext.albedo_color.srgb_to_linear().r > 0.65,
 		"Sunward exterior authored hull keeps its Run 3B V2 read response unchanged")
 	_check(SH.INTERIOR.contains("WRECK_SHADOW_FILL = 0.22")
@@ -1298,7 +1298,7 @@ func _sunward_polish_2966() -> void:
 		and SH.INTERIOR.contains("lamp_hdr > 1.5")
 		and SH.INTERIOR.contains("vec3 in_dn = fwidth(NORMAL);"),
 		"Sunward interior shader applies break-edge charring, forged-iron specular AA, metallic rib contrast, and readable warm cavity fill")
-	var sw_in_tbl: Dictionary = RUPTURE.interior_of("voidsworn")
+	var sw_in_tbl: Dictionary = RUPTURE.interior_of("sunward")
 	var sw_roles: Dictionary = sw_in_tbl.get("roles", {})
 	var sw_mach: Array = sw_roles.get("machinery", [1.0, 1.0, 1.0])
 	var sw_wall: Array = sw_roles.get("wall", [1.0, 1.0, 1.0])
@@ -1306,7 +1306,7 @@ func _sunward_polish_2966() -> void:
 	var sw_mach_mean: float = (float(sw_mach[0]) + float(sw_mach[1]) + float(sw_mach[2])) / 3.0
 	var sw_wall_mean: float = (float(sw_wall[0]) + float(sw_wall[1]) + float(sw_wall[2])) / 3.0
 	var sw_frame_mean: float = (float(sw_frame[0]) + float(sw_frame[1]) + float(sw_frame[2])) / 3.0
-	var sw_wound: Dictionary = BREACH.wound_of("voidsworn")
+	var sw_wound: Dictionary = BREACH.wound_of("sunward")
 	var sw_soot: float = float(sw_wound.get("wreck_soot", 1.0))
 	_check(sw_mach_mean >= 0.025 and sw_mach_mean <= 0.045
 		and sw_frame_mean > sw_wall_mean and sw_soot <= 0.55,
@@ -1368,7 +1368,7 @@ func _sunward_polish_2966() -> void:
 	}
 	var job := {
 		"seeds": PackedVector3Array([Vector3(-3.0, 0.0, 0.0), Vector3(3.0, 0.0, 0.0)]),
-		"plan": plan, "authored": true, "faction": "voidsworn", "L": 12.0, "wreck_skin": 0.16,
+		"plan": plan, "authored": true, "faction": "sunward", "L": 12.0, "wreck_skin": 0.16,
 		"cap_kind": DEATH.CAP_METAL, "organic": false, "ragged": true, "warp": [],
 		"surfs": [
 			{"arrays": hull_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
@@ -1452,7 +1452,7 @@ func _sunward_polish_2966() -> void:
 		],
 		"n": hull_verts + 6,
 		"pts": PackedVector3Array([Vector3.ZERO, Vector3(-2.0, 0.0, 3.0)]),
-		"L": 12.0, "authored": true, "faction": "voidsworn", "frag": false,
+		"L": 12.0, "authored": true, "faction": "sunward", "frag": false,
 	}
 	DEATH._polish_open_bay_piece(direct_pc, plan, null, null)
 	var direct_in_surfs := 0
@@ -1468,7 +1468,7 @@ func _sunward_polish_2966() -> void:
 			hull_verts, (direct_pc["surfs"] as Array).size(), direct_in_surfs, int(direct_pc["n"])])
 	var strip_job := {
 		"seeds": PackedVector3Array([Vector3(-3.0, 0.0, 0.0), Vector3(3.0, 0.0, 0.0)]),
-		"plan": plan, "authored": true, "faction": "voidsworn", "L": 12.0, "wreck_skin": 0.16,
+		"plan": plan, "authored": true, "faction": "sunward", "L": 12.0, "wreck_skin": 0.16,
 		"cap_kind": DEATH.CAP_METAL, "organic": false, "ragged": true, "warp": [],
 		"surfs": [
 			{"arrays": hull_box.get_mesh_arrays(), "xf": Transform3D.IDENTITY, "mat": ext_mat, "interior": false, "skin": true, "fmt": 0},
@@ -1526,7 +1526,7 @@ func _sunward_polish_2966() -> void:
 		],
 		"n": hull_verts + 6,
 		"pts": PackedVector3Array([Vector3.ZERO]),
-		"L": 12.0, "authored": true, "faction": "voidsworn", "frag": false,
+		"L": 12.0, "authored": true, "faction": "sunward", "frag": false,
 	}
 	var seam_slices := DEATH._open_bay_hull_slices(seam_pc, null)
 	var raw_bent_a := DEATH._open_bay_bend_vertex(seam_plan, seam_a, seam_slices["box"], seam_slices, null, 12.0)
@@ -1574,8 +1574,8 @@ func _sunward_polish_2966() -> void:
 	sroot.add_child(smi)
 	root.add_child(sroot)
 	slab.analyse(sroot, [smi], 11)
-	var sw_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, "voidsworn")
-	var hg_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, "hegemony")
+	var sw_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, "sunward")
+	var hg_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, "meridian")
 	_check(sw_hole.has_cut() and sw_hole.tess <= sw_hole.R * 0.15 and sw_hole.th >= 0.12 and sw_hole.w >= sw_hole.R * 0.54,
 		"Sunward breach rim uses fine tessellation (%.3f) and heavy forged plate thickness (%.3f)" % [sw_hole.tess, sw_hole.th])
 	_check(hg_hole.has_cut() and hg_hole.square and is_equal_approx(hg_hole.bend, 0.0) and is_equal_approx(hg_hole.buckle, 0.02),
@@ -2046,7 +2046,7 @@ func _sunward_polish_2966() -> void:
 		int(pc_stats["inc_two"]), int(pc_stats["bad_signed_edge"]),
 		int(pc_stats["bad_winding"]), int(pc_stats["degen"])])
 
-	var crease_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 1.8), Vector3(0.0, 0.8, 0.6).normalized(), 0.55, 7.0, "voidsworn")
+	var crease_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 1.8), Vector3(0.0, 0.8, 0.6).normalized(), 0.55, 7.0, "sunward")
 	var crease_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
 		"mid": 0, "n": 1, "fmt": 0, "mat": ext_mat, "interior": false, "authored": true}],
 		"ents": [crease_hole], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
@@ -2109,7 +2109,7 @@ func _sunward_polish_2966() -> void:
 	if wk_scene != null:
 		HULL.separate_imported_rooms(wk_scene)
 		var wk_holder := ROOT.hold(wk_world, wk_scene, 20.0)
-		wk_fx.add_ship("wk_cross_joint_rim", wk_holder, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
+		wk_fx.add_ship("wk_cross_joint_rim", wk_holder, {"faction": "sunward", "cls": "Cruiser", "size": 1.0, "cut_on_arrival": false})
 		var wk_s = wk_fx.ship("wk_cross_joint_rim")
 		for _wi in 2:
 			wk_fx.step(1.0 / 60.0)
@@ -2119,7 +2119,7 @@ func _sunward_polish_2966() -> void:
 		wk_p.x = DEATH._break_x(wk_j0, wk_p.z)
 		var wk_hit: Dictionary = wk_s.hull.ray(wk_p + Vector3.UP * 30.0, Vector3.DOWN)
 		var wk_orig := BREACH.gather(wk_s)
-		var wk_hole := BREACH.place_hole(wk_s.hull, wk_hit["p"], wk_hit["n"], wk_s.hull.L * 0.09, wk_fx.now + 1.0, "voidsworn")
+		var wk_hole := BREACH.place_hole(wk_s.hull, wk_hit["p"], wk_hit["n"], wk_s.hull.L * 0.09, wk_fx.now + 1.0, "sunward")
 		var wk_out := BREACH.compute({
 			"surfs": wk_orig, "ents": [wk_hole], "q": wk_s.hull.L * 2e-4, "cell": wk_s.hull.L / 16.0,
 			"ovl": wk_s.hull.L * 0.0006, "hull": wk_s.hull, "organic": false, "wound_kind": 0, "flat": false, "mesh_on_worker": false
@@ -2160,7 +2160,7 @@ func _sunward_polish_2966() -> void:
 
 	# Issue 4048 rebuilt the Glasswright mouth on purpose (cleaved facets, crystal splinters, snapped canes with ivory
 	# cross-section rings and came collars): 128 to 572 (all other non-Sunward factions unchanged).
-	var other_expected := {"hegemony": 176, "corsair": 192, "ithar": 572, "deathless": 176, "chorus": 156}
+	var other_expected := {"meridian": 176, "hullbreakers": 192, "glasswrights": 572, "eclipse": 176, "chorus": 156}
 	for fac: String in other_expected:
 		var oh := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, fac)
 		var o_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
@@ -2296,7 +2296,7 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 		_compact_vi_baseline(jf_arr),
 	]
 	var jf_raw_tris: PackedByteArray = _expanded_tri_bytes(jf_arr)
-	var ctrl_factions: Array[String] = ["hegemony", "deathless", "corsair", "ithar", "chorus"]
+	var ctrl_factions: Array[String] = ["meridian", "eclipse", "hullbreakers", "glasswrights", "chorus"]
 	for fac: String in ctrl_factions:
 		var ctrl_job: Dictionary = make_peel_job.call(fac)
 		# Capture exact pre-damage label-split surfaces directly from _label_surface (before any Sunward post-pass).
@@ -2364,8 +2364,8 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 
 	# Sunward peel split: must produce asymmetric jagged dorsal overhangs, undulating rim, blown-out upper deck craters,
 	# snapped upper ribs, and buckled/tilted surviving interior vertices.
-	var sw_pieces := DEATH._split_labels(make_peel_job.call("voidsworn"), null)
-	var sw_pieces_2 := DEATH._split_labels(make_peel_job.call("voidsworn"), null)
+	var sw_pieces := DEATH._split_labels(make_peel_job.call("sunward"), null)
+	var sw_pieces_2 := DEATH._split_labels(make_peel_job.call("sunward"), null)
 	_check(sw_pieces.size() == 2 and sw_pieces_2.size() == 2, "Sunward peel split returns 2 pieces (%d)" % sw_pieces.size())
 	if sw_pieces.size() == 2:
 		var base_pc: Dictionary = sw_pieces[0]
@@ -2503,7 +2503,7 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 	mach_src.set_meta("fx_authored_interior", true)
 	mach_src.set_meta("fx_open_bay_trim", true)
 	mach_src.set_meta("interior_role", "machinery")
-	var sw_wv: Dictionary = BREACH.wound_of("voidsworn")
+	var sw_wv: Dictionary = BREACH.wound_of("sunward")
 	var lamp_v2 := HULL.interior_material_v2(lamp_src, Transform3D.IDENTITY, {"count": -1}, sw_wv, 14.5, 1.0)
 	var mach_v2 := HULL.interior_material_v2(mach_src, Transform3D.IDENTITY, {"count": -1}, sw_wv, 14.5, 1.0)
 	var lf_floor: float = float(lamp_v2.get_shader_parameter("fixture_floor"))
@@ -2632,7 +2632,7 @@ func _sunward_jagged_open_bay_and_vigil_2966_r2() -> void:
 	}
 	var sdf_plane: float = DEATH._sunward_break_blast_sdf(Vector3(0.05, 0.35, 0.4), v2_trans_plan, L_ship, false)
 	var sdf_path: float = DEATH._sunward_break_blast_sdf(Vector3(-2.92, 0.35, 0.1), v2_trans_plan, L_ship, true)
-	var v2_job: Dictionary = make_peel_job.call("voidsworn")
+	var v2_job: Dictionary = make_peel_job.call("sunward")
 	(v2_job["labels"] as Dictionary)["plan"] = v2_trans_plan
 	var v2_pieces: Array = DEATH._split_labels(v2_job, null)
 	_check(is_finite(sdf_plane) and is_finite(sdf_path) and v2_pieces.size() == 2,
@@ -2770,7 +2770,7 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 			},
 		}
 
-	var v17_pcs: Array = DEATH._split_labels(make_v17_job.call("voidsworn"), null)
+	var v17_pcs: Array = DEATH._split_labels(make_v17_job.call("sunward"), null)
 	_check(v17_pcs.size() == 2, "V17-style wreck_skin_ratio==0 split returns 2 pieces (%d)" % v17_pcs.size())
 	if v17_pcs.size() == 2:
 		var base_pc: Dictionary = v17_pcs[0]
@@ -2877,7 +2877,7 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 	kit2_mat.orm_texture = trim_tex
 	kit2_mat.set_meta("fx_authored_interior", true)
 	kit2_mat.set_meta("interior_role", "machinery")
-	var w_pc := {"faction": "voidsworn", "L": L17}
+	var w_pc := {"faction": "sunward", "L": L17}
 	var kit2_wreck: Material = DEATH._wreck_room(fx_r3, {"mat": kit2_mat, "room_finish": false}, w_pc)
 	var liner_wreck: Material = DEATH._wreck_room(fx_r3, {"mat": liner_mat, "room_finish": true}, w_pc)
 	var kit2_sm := kit2_wreck as ShaderMaterial
@@ -2892,7 +2892,7 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 	fx_r3.free()
 
 	# Non-Sunward control with wreck_skin_ratio == 0 must keep solid joint_face intact and wreck_skin == 0.
-	var ctrl_v17: Array = DEATH._split_labels(make_v17_job.call("hegemony"), null)
+	var ctrl_v17: Array = DEATH._split_labels(make_v17_job.call("meridian"), null)
 	var ctrl_jf_center := 0
 	var ctrl_skin := 0.0
 	if ctrl_v17.size() == 2:
@@ -2920,7 +2920,7 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 		"breaks": [{"at": Vector3(0.0, 0.0, 0.0), "n": Vector3.RIGHT, "k": 0.0, "side": Vector3.BACK, "zk": 0.0, "waves": []}],
 	}
 	var v17_cut_job := {
-		"faction": "voidsworn", "L": L17, "authored": true, "organic": false, "ragged": true, "sites": true,
+		"faction": "sunward", "L": L17, "authored": true, "organic": false, "ragged": true, "sites": true,
 		"cap_kind": DEATH.CAP_METAL, "plan": v17_cut_plan, "warp": [],
 		"seeds": PackedVector3Array([Vector3(-3.5, 0.0, 0.0), Vector3(3.5, 0.0, 0.0)]),
 		"surfs": [
@@ -2980,7 +2980,7 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 		],
 	}
 	var v16_job := {
-		"faction": "voidsworn", "L": L16, "wreck_skin": 0.16, "authored": true, "organic": false,
+		"faction": "sunward", "L": L16, "wreck_skin": 0.16, "authored": true, "organic": false,
 		"ragged": true, "sites": true, "cap_kind": DEATH.CAP_METAL, "plan": v16_plan, "warp": [],
 		"open_wounds": [v16_breach],
 		"seeds": PackedVector3Array([Vector3(-5.0, 0.0, 0.0), Vector3(-0.4, 0.0, 0.0), Vector3(4.5, 0.0, 0.0)]),
@@ -3195,11 +3195,11 @@ func _sunward_open_bay_slab_fix_2966_r3() -> void:
 		var bastion_ratio := 0.18 / 21.0
 		var pre_bastion: Node3D = make_pre_ship.call("pre_bastion", bastion_ratio)
 		pre_bastion.position = Vector3(0.0, 0.0, -20.0)
-		fx_pre.add_ship("pre_bastion", pre_bastion, {"faction": "voidsworn", "cls": "Battleship", "size": 1.0})
+		fx_pre.add_ship("pre_bastion", pre_bastion, {"faction": "sunward", "cls": "Battleship", "size": 1.0})
 		var s_bastion = fx_pre.ship("pre_bastion")
 		pre_ctrl_root.position = Vector3(0.0, 0.0, 20.0)
-		fx_pre.add_ship("pre_sw", pre_sw_root, {"faction": "voidsworn", "cls": "Cruiser", "size": 1.0})
-		fx_pre.add_ship("pre_ctrl", pre_ctrl_root, {"faction": "hegemony", "cls": "Cruiser", "size": 1.0})
+		fx_pre.add_ship("pre_sw", pre_sw_root, {"faction": "sunward", "cls": "Cruiser", "size": 1.0})
+		fx_pre.add_ship("pre_ctrl", pre_ctrl_root, {"faction": "meridian", "cls": "Cruiser", "size": 1.0})
 		var s_sw = fx_pre.ship("pre_sw")
 		var s_ctrl = fx_pre.ship("pre_ctrl")
 		var live_w_sw := BREACH.hole(s_sw.hull, Vector3(0.5, s_sw.hull.H * 0.5, 0.0), Vector3.UP, 0.78, 0.0, 0.0, 0.42)

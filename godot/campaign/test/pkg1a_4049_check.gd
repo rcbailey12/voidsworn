@@ -71,8 +71,8 @@ func _cap_units(R, side: String) -> Array:
 
 func _test_bug1_reserve_command() -> void:
 	var api := _fresh_api({
-		"seed": 40491, "admiral": "grax", "fac_player": "corsair",
-		"fleet": ["c_marauder", "c_reaver"], "fac": "hegemony", "enemies": ["h_picket", "h_picket"],
+		"seed": 40491, "admiral": "grax", "fac_player": "hullbreakers",
+		"fleet": ["c_marauder", "c_reaver"], "fac": "meridian", "enemies": ["h_picket", "h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 		"relics": ["spare"],
 	})
@@ -116,7 +116,7 @@ func _test_bug1_reserve_command() -> void:
 func _test_bug2_rapid_regrowth_sections() -> void:
 	var api := _fresh_api({
 		"seed": 40492, "admiral": "matriarch", "fac_player": "chorus",
-		"fleet": ["b_razor"], "fac": "hegemony", "enemies": ["h_picket"],
+		"fleet": ["b_razor"], "fac": "meridian", "enemies": ["h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 	})
 	var R = api.R
@@ -177,8 +177,8 @@ func _test_bug2_rapid_regrowth_sections() -> void:
 
 func _test_bug3_dreadnought_boarding_loop() -> void:
 	var api := _fresh_api({
-		"seed": 40493, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["warden"], "fac": "hegemony", "enemies": ["h_dominion"],
+		"seed": 40493, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["warden"], "fac": "meridian", "enemies": ["h_dominion"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "boss", "sector": 3,
 	})
 	var R = api.R
@@ -209,8 +209,8 @@ func _test_bug3_dreadnought_boarding_loop() -> void:
 	check(not boarded_log, "Bug 3: Dreadnought boss AI does not repeatedly overrun-board player frigate")
 
 	var raids := _fresh_api({
-		"seed": 40493, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["warden"], "fac": "corsair", "enemies": ["c_reaver"],
+		"seed": 40493, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["warden"], "fac": "hullbreakers", "enemies": ["c_reaver"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 	})
 	R = raids.R
@@ -231,7 +231,7 @@ func _test_bug3_dreadnought_boarding_loop() -> void:
 func _test_bug4_carrier_ring2_spawn() -> void:
 	var api := _fresh_api({
 		"seed": 40494, "admiral": "matriarch", "fac_player": "chorus",
-		"fleet": ["b_brood", "b_drone", "b_drone", "b_drone"], "fac": "hegemony", "enemies": ["h_picket"],
+		"fleet": ["b_brood", "b_drone", "b_drone", "b_drone"], "fac": "meridian", "enemies": ["h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 	})
 	var R = api.R
@@ -311,8 +311,8 @@ func _test_bug5_chorus_eat_core_filter() -> void:
 
 func _test_bug6_hold_station_round6_retreat() -> void:
 	var api := _fresh_api({
-		"seed": 40496, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["warden"], "fac": "hegemony", "enemies": ["h_picket", "h_picket", "h_picket", "h_picket"],
+		"seed": 40496, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["warden"], "fac": "meridian", "enemies": ["h_picket", "h_picket", "h_picket", "h_picket"],
 		"obj": "defend", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 	})
 	var R = api.R
@@ -336,7 +336,7 @@ func _test_bug6_hold_station_round6_retreat() -> void:
 func _test_group2_filters_leaks_and_medals() -> void:
 	# 1. Storm Array filtered for zero-shield factions (Chorus & Eclipse)
 	var cs := _fresh_campaign(5000)
-	for zfac in [["matriarch", "chorus"], ["nekhet", "deathless"]]:
+	for zfac in [["matriarch", "chorus"], ["nekhet", "eclipse"]]:
 		var saw_storm := false
 		for s in range(40):
 			cs.rng.rnd_seed(5000 + s)
@@ -357,14 +357,14 @@ func _test_group2_filters_leaks_and_medals() -> void:
 	var saw_sunward_storm := false
 	for s in range(40):
 		cs.rng.rnd_seed(5100 + s)
-		cs.newRun("vex", "voidsworn")
+		cs.newRun("vex", "sunward")
 		cs.RUN["mastery"] = 2
 		if cs._roll_aspect_offer().has("storm"): saw_sunward_storm = true
 	check(saw_sunward_storm, "Group 2: Storm Array remains offered to shielded factions")
 
 	# Experience stops mattering at the last two stops before the final boss.
 	var cx := _fresh_campaign(40497)
-	cx.newRun("vex", "voidsworn")
+	cx.newRun("vex", "sunward")
 	cx.RUN["sector"] = 1
 	cx.RUN["curNode"] = cx.RUN["map"]["cols"][2][0]["id"]
 	check(cx.relicUseful("logbook"), "Group 2: logbook (+XP relic) is useful in Sector 1")
@@ -481,7 +481,7 @@ func _walk(path: String) -> void:
 		if dir not in SKIP_DIRS: _walk(path.path_join(dir))
 
 func _test_option_a_player_name_guard() -> void:
-	for word in ["neme" + "sis", "voidsworn", "ithar", "deathless", "corsair", "hegemony"]:
+	for word in ["neme" + "sis", "voidsworn", "ithar", "deathless", "corsair", "hegemony"]:   # R590: the old ids stay internal stems
 		check(_leak("Defeat the " + word.capitalize(), true) and _leak(word, true), "guard catches word " + word)
 		check(not _leak(word, false) and not _leak("res://art/" + word + "/crest.png", false), "guard permits key and path")
 	_walk("res://")
@@ -495,8 +495,8 @@ func _test_group3_dead_state_and_chorus_roles() -> void:
 	check(not tdoc["tables"].has("COMMANDS") and not (tdoc["required"] as Array).has("COMMANDS"),
 		"Group 3: dead COMMANDS fallback removed from tables.json")
 	var api := _fresh_api({
-		"seed": 40499, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["harrow"], "fac": "hegemony", "enemies": ["h_picket"],
+		"seed": 40499, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["harrow"], "fac": "meridian", "enemies": ["h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 	})
 	var R = api.R
@@ -514,7 +514,7 @@ func _test_group3_dead_state_and_chorus_roles() -> void:
 	var api1 := API.new()
 	api1.load_rules()
 	api1.R.META = c.META
-	api1.new_battle(c.RUN, {"seed": 40501, "fac": "hegemony", "enemies": [{"tpl": "h_picket"}], "obj": "rout", "shape": "open", "map": "open", "kind": "battle"})
+	api1.new_battle(c.RUN, {"seed": 40501, "fac": "meridian", "enemies": [{"tpl": "h_picket"}], "obj": "rout", "shape": "open", "map": "open", "kind": "battle"})
 	var ships1 := _cap_units(api1.R, "player")
 	check(api1.roles_open() and api1.ask().get("id") == ships1[0]["id"],
 		"Group 3: Battle 1 prompts first Chorus ship without a role")
@@ -531,7 +531,7 @@ func _test_group3_dead_state_and_chorus_roles() -> void:
 	var api2 := API.new()
 	api2.load_rules()
 	api2.R.META = c.META
-	api2.new_battle(c.RUN, {"seed": 40502, "fac": "hegemony", "enemies": [{"tpl": "h_picket"}], "obj": "rout", "shape": "open", "map": "open", "kind": "battle"})
+	api2.new_battle(c.RUN, {"seed": 40502, "fac": "meridian", "enemies": [{"tpl": "h_picket"}], "obj": "rout", "shape": "open", "map": "open", "kind": "battle"})
 	var ships2 := _cap_units(api2.R, "player")
 	check(ships2[0].get("treeRole") == "screen" and ships2[1].get("treeRole") == "mend",
 		"Group 3: Battle 2 restores persisted Chorus roles for existing ships")
@@ -544,8 +544,8 @@ func _test_group4_combat_clarity() -> void:
 	# 1. Clear 1-line objective win rules (Intercept, Relay, Breakthrough east edge, Rout CP threshold)
 	var b := Battle.new()
 	var api := _fresh_api({
-		"seed": 40503, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["penitent", "harrow"], "fac": "hegemony", "enemies": ["h_vanguard", "h_picket"],
+		"seed": 40503, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["penitent", "harrow"], "fac": "meridian", "enemies": ["h_vanguard", "h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 	})
 	b.api = api
@@ -572,8 +572,8 @@ func _test_group4_combat_clarity() -> void:
 
 	# 2. Enemy heal/transfer logging (Spare frame link + hull regen + Chorus feed)
 	var api_h := _fresh_api({
-		"seed": 40504, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["harrow"], "fac": "deathless", "enemies": ["d_harvester", "d_scythe"],
+		"seed": 40504, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["harrow"], "fac": "eclipse", "enemies": ["d_harvester", "d_scythe"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 	})
 	var Rh = api_h.R
@@ -599,8 +599,8 @@ func _test_group4_combat_clarity() -> void:
 
 	# 3. Fire for effect target preview (read-only)
 	var api_b := _fresh_api({
-		"seed": 40505, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["penitent"], "fac": "hegemony", "enemies": ["h_picket"],
+		"seed": 40505, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["penitent"], "fac": "meridian", "enemies": ["h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 	})
 	var Rb = api_b.R
@@ -625,8 +625,8 @@ func _test_group4_combat_clarity() -> void:
 
 	# 4. A raid can kill crew and sabotage systems even at 0% capture.
 	var api_bd := _fresh_api({
-		"seed": 40506, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["warden"], "fac": "hegemony", "enemies": ["h_dominion"],
+		"seed": 40506, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["warden"], "fac": "meridian", "enemies": ["h_dominion"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "boss", "sector": 3,
 	})
 	var Rbd = api_bd.R
@@ -673,8 +673,8 @@ func _test_group4_combat_clarity() -> void:
 
 	# 5. Free Reload torpedoes auto-resolve (and manual when Cracked Coolant Manifold is equipped)
 	var api_r := _fresh_api({
-		"seed": 40507, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["harrow"], "fac": "hegemony", "enemies": ["h_picket"],
+		"seed": 40507, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["harrow"], "fac": "meridian", "enemies": ["h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 	})
 	var Rr = api_r.R
@@ -706,8 +706,8 @@ func _test_group4_combat_clarity() -> void:
 
 	# With Cracked Coolant Manifold (3% hull cost), auto-reload MUST stay manual!
 	var api_rc := _fresh_api({
-		"seed": 40508, "admiral": "vex", "fac_player": "voidsworn",
-		"fleet": ["harrow"], "fac": "hegemony", "enemies": ["h_picket"],
+		"seed": 40508, "admiral": "vex", "fac_player": "sunward",
+		"fleet": ["harrow"], "fac": "meridian", "enemies": ["h_picket"],
 		"obj": "rout", "shape": "open", "map": "open", "dep": "line", "kind": "battle", "sector": 1,
 		"relics": ["coolant"],
 	})
@@ -730,7 +730,7 @@ func _test_group4_combat_clarity() -> void:
 func _test_group4_shipyard_and_tooltips() -> void:
 	var c := _fresh_campaign(40509)
 	check(c.RUN == null and c.wingHonors({"tpl": "warden"}) == "", "Wing honors tolerate a hull preview outside a run")
-	c.newRun("ashgrove", "voidsworn")
+	c.newRun("ashgrove", "sunward")
 	c.RUN["credits"] = 1000.0
 	c.RUN["cpCap"] = 20.0
 	c.META["favour"]["iron"] = 6.0

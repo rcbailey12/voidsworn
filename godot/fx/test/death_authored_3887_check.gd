@@ -44,7 +44,7 @@ const HULL := preload("res://fx/fx_hull.gd")
 const ROOT := preload("res://tools/ci/world_root.gd")
 const V2_FIXTURE := "res://fx/test/fixtures/destruct_v2_fixture.glb.gz"   # destruct_v2_selftest.py --godot-fixture
 const A16_FIXTURE := "res://fx/test/fixtures/C19_51_unbaked.glb.gz"      # the C19_51 export (death_seam_check.gd)
-const FACTIONS := ["voidsworn", "hegemony", "corsair", "ithar", "deathless", "chorus"]
+const FACTIONS := ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]
 const LATE_ROLES := ["ember_tick", "after_ember", "tether_cable", "tether_snap", "arc_jump"]
 const EPS := 1e-3
 const DEPTHS := [60.0, 170.0, 240.0]   # near, the battle camera, far (R3)
@@ -237,7 +237,7 @@ func _full_death(fac: String) -> void:
 			if int(by_tick[i].get("count", 1)) > int(by_tick[i - 1].get("count", 1)): down = false
 		var under := seq.all(func(r): return float(r["power"]) <= 1.5 * BEATS.late(float(r["at"]) - split) + EPS)
 		check(down and under, "%s: %s steps down with the wreck's heat (%d)" % [fac, role, seq.size()])
-	if fac == "voidsworn":
+	if fac == "sunward":
 		var ticks: Array = rows.filter(func(r): return r["role"] == "ember_tick")
 		check(ticks.size() >= 3 and ticks.all(func(r): return int(r["count"]) == BEATS.release_count(3, float(r["dt"]))),
 			"voidsworn: the ember ticks release fewer sprays as the iron cools (%d)" % ticks.size())
@@ -279,7 +279,7 @@ func _full_death(fac: String) -> void:
 		str(DEPTHS), str(drawn.map(func(v): return snappedf(float(v), 0.1)))])
 	check(cards.all(func(e): return absf(float(e[4]) - BEATS.late(float(e[0]) - split)) < 0.02),
 		"%s: each secondary card dims with the wreck's heat" % fac)
-	if fac == "corsair":
+	if fac == "hullbreakers":
 		var cook: Array = s.get_meta("death_cookoffs", [])
 		check(cook.size() == 2 and float(cook[1][1]) < float(cook[0][1]) and bool(cook[1][2]),
 			"corsair: the later cook-off is smaller and calm (%s)" % str(cook))
@@ -289,7 +289,7 @@ func _full_death(fac: String) -> void:
 		var cables: Array = rows.filter(func(r): return r["role"] == "tether_cable")
 		check(cables.all(func(r): return r["kind"] == BEATS.LOOM_KIND and float(r["span"]) <= BEATS.cable_cap(s) + EPS),
 			"corsair: every loom is seated inside the 0.55 W cable cap (%d)" % cables.size())
-	if fac == "hegemony":
+	if fac == "meridian":
 		var pops: Array = s.get_meta("death_face_pop_beats", [])
 		var down := true
 		for i in range(1, pops.size()):
@@ -300,12 +300,12 @@ func _full_death(fac: String) -> void:
 		var W: float = s.hull.W
 		check(not bolts.is_empty() and bolts.all(func(b): return b["mode"] != "cross_gap" or float(b["dist"]) <= MERIDIAN.TICK_GAP_MAX_SHARE * W + EPS),
 			"hegemony: late ticks cross only inside the gap cap (%d)" % bolts.size())
-	if fac == "deathless":
+	if fac == "eclipse":
 		var imp: Array = rows.filter(func(r): return r["role"] == "implode")
 		var L: float = s.hull.L
 		check(imp.size() == BEATS.MOTES and imp.all(func(r): return _mote_ok(r, L)),
 			"deathless: the implosion is Pick A's ten motes on the baked glow, a quarter length out (%d)" % imp.size())
-	if fac == "ithar":
+	if fac == "glasswrights":
 		var vents: Array = s.get_meta("death_vent_heat", [])
 		check(vents.all(func(e): return float(e[1]) <= 1.0 + EPS and float(e[2]) <= 2.2 * float(e[1]) + EPS),
 			"ithar: each pane's light vent is no brighter than its heat allows (%d)" % vents.size())
@@ -378,7 +378,7 @@ func _tether() -> void:
 	var wf := _world()
 	var world: Node3D = wf[0]
 	var fx = wf[1]
-	var s = _ship(fx, world, "t_corsair", "corsair")
+	var s = _ship(fx, world, "t_corsair", "hullbreakers")
 	var cap := BEATS.cable_cap(s)
 	# a close gap: two looms on real face sites inside the cap; both ends follow the moving sockets every frame
 	var close := _pieces(world, cap * 0.3)
@@ -426,7 +426,7 @@ func _tether() -> void:
 	fx.rng.state = st1
 	check(BEATS.beats(s).has("tether_snap") and not BEATS.beats(s).has("tether_cap"), "tether: a close snap is the planned one")
 	# ANY cable past the cap snaps the tether on that frame, once and for good (Arm A's second-pair hole; Arm B's re-attach)
-	var s2 = _ship(fx, world, "t_corsair2", "corsair")
+	var s2 = _ship(fx, world, "t_corsair2", "hullbreakers")
 	var cap2 := BEATS.cable_cap(s2)
 	var near := _pieces(world, cap2 * 0.85, 1.4)
 	var a2: Node3D = near[0]
@@ -459,7 +459,7 @@ func _tether() -> void:
 		and (fx.dstate["death_pieces"] as Array).filter(func(r): return r["role"] == "tether_cable").size() == 2,
 		"cap: once snapped the tether never re-attaches, even with the pieces back inside the cap")
 	# a joint too wide at the first strike: no strand across it, only a spit from each lip
-	var s3 = _ship(fx, world, "t_corsair3", "corsair")
+	var s3 = _ship(fx, world, "t_corsair3", "hullbreakers")
 	var wide := _pieces(world, BEATS.cable_cap(s3) * 2.5)
 	fx.dstate["death_pieces"] = []
 	var t3 := _new_tether(fx, wide[0], wide[1])
@@ -471,7 +471,7 @@ func _tether() -> void:
 		and rows3.filter(func(r): return r["role"] == "tether_snap").all(func(r): return _on_site(wide[0], r["p"]) or _on_site(wide[1], r["p"])),
 		"wide: a joint wider than the cap at the first strike draws no strand and spits once from each lip")
 	# issue 3887: the planned snap (CABLE_HOLD past the bite) spends no draws, so moving it left the shared stream as it was
-	var s4 = _ship(fx, world, "t_corsair4", "corsair")
+	var s4 = _ship(fx, world, "t_corsair4", "hullbreakers")
 	var close4 := _pieces(world, BEATS.cable_cap(s4) * 0.3)
 	var t4 := _new_tether(fx, close4[0], close4[1])
 	BEATS._cables(fx, s4, {}, t4, false)
@@ -530,7 +530,7 @@ func _real_tether(path: String, length: float, labelled: bool) -> void:
 			var ex: Dictionary = node.get_meta("extras", {})
 			if ex.has("voidsworn_destruct") and (ex["voidsworn_destruct"] as Dictionary).has("v2"):
 				ex["voidsworn_destruct"]["v2"]["legal"] = [[0, 1]]
-	fx.add_ship("rt", ROOT.hold(world, scene, length), {"faction": "corsair", "cls": "Battle-barge", "size": 1.0})
+	fx.add_ship("rt", ROOT.hold(world, scene, length), {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.0})
 	var s = fx.ship("rt")
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 120000:
@@ -663,11 +663,11 @@ func _arcs() -> void:
 		var used: Array = BEATS.arc_jump(fx, s, close[0], close[1], a, b)
 		var rows: Array = fx.dstate["death_pieces"]
 		check(fx.rng.state == st and fx.rng.seed == sd, "%s arc: draws nothing from the shared stream and keeps its seed" % fac)
-		var want := "meridian_arc" if fac == "hegemony" else str(BEATS.ARC_KIND[fac])
+		var want := "meridian_arc" if fac == "meridian" else str(BEATS.ARC_KIND[fac])
 		check(used[2] == "cross_gap" and used[0] == a and used[1] == b and not rows.is_empty()
 			and rows.all(func(r): return r["kind"] == want and float(r["gap"]) <= cap + EPS and r["ok"] and r["riding"]),
 			"%s arc: a close pair crosses on its real sites with %s, riding its pieces" % [fac, want])
-		if fac != "hegemony":
+		if fac != "meridian":
 			check(rows.all(func(r): return (r["p"] as Vector3).distance_to(a) < EPS or (r["p"] as Vector3).distance_to(b) < EPS)
 				and rows.all(func(r): return float(r["size"]) * BEATS.TREE_SHARE <= cap * 0.5 + EPS),
 				"%s arc: both trees root on a face and reach at most half the capped gap" % fac)
@@ -773,7 +773,7 @@ func _ticks() -> void:
 	var wf := _world()
 	var world: Node3D = wf[0]
 	var fx = wf[1]
-	var s = _ship(fx, world, "m_hegemony", "hegemony")
+	var s = _ship(fx, world, "m_hegemony", "meridian")
 	s.set_meta("death_tick_bolts", [])
 	var W: float = s.hull.W
 	var pcs := _pieces(world, W * 0.3)
@@ -821,7 +821,7 @@ func _delayed_pane() -> void:
 	var world: Node3D = wf[0]
 	var fx = wf[1]
 	var sid := "v_ithar"
-	var s = _ship(fx, world, sid, "ithar")
+	var s = _ship(fx, world, sid, "glasswrights")
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 60000:
 		fx.step(1.0 / 60.0)
@@ -850,7 +850,7 @@ func _pools() -> void:
 	var wf := _world()
 	var world: Node3D = wf[0]
 	var fx = wf[1]
-	var s = _ship(fx, world, "p_voidsworn", "voidsworn")
+	var s = _ship(fx, world, "p_voidsworn", "sunward")
 	s.death_tier = "cruiser"
 	var cool := _core_take(fx, s, 0.3)
 	check(cool != null and is_equal_approx(float((cool.material_override as ShaderMaterial).get_shader_parameter("afterglow")), 0.3),

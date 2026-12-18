@@ -157,7 +157,7 @@ func _test_chorus_prizes_and_legacy_continue() -> void:
 		"name": "Iron Spear",
 		"cp": 1,
 		"hpf": 0.8,
-		"fac": "voidsworn",
+		"fac": "sunward",
 		"wk": ["lance"],
 		"ab": null,
 		"regen": false,
@@ -393,7 +393,7 @@ func _test_chorus_hidden_paths_and_save_repair() -> void:
 	bnode0["type"] = "battle"
 	bnode0["rw"] = {"k": "repair"}
 	c3_base.RUN["curNode"] = bnode0["id"]
-	var cfg0 := {"kind": "battle", "fac": "voidsworn", "col": 0, "node": bnode0["id"], "obj": "rout"}
+	var cfg0 := {"kind": "battle", "fac": "sunward", "col": 0, "node": bnode0["id"], "obj": "rout"}
 	var pl_ship0: Dictionary = c3_base.RUN["fleet"][0]
 	c3_base.B = {
 		"campaign": true,
@@ -417,7 +417,7 @@ func _test_chorus_hidden_paths_and_save_repair() -> void:
 	bnode["type"] = "battle"
 	bnode["rw"] = {"k": "repair"}
 	c3.RUN["curNode"] = bnode["id"]
-	var cfg := {"kind": "battle", "fac": "voidsworn", "col": 0, "node": bnode["id"], "obj": "rout"}
+	var cfg := {"kind": "battle", "fac": "sunward", "col": 0, "node": bnode["id"], "obj": "rout"}
 	var pl_ship: Dictionary = c3.RUN["fleet"][0]
 	c3.B = {
 		"campaign": true,
@@ -428,7 +428,7 @@ func _test_chorus_hidden_paths_and_save_repair() -> void:
 			{"id": "p0", "side": "player", "tpl": pl_ship["tpl"], "name": pl_ship["name"], "ship": pl_ship,
 				"hp": pl_ship["hp"], "maxHp": c3.derive(pl_ship)["maxHp"], "dead": false, "pflag": true, "weapons": []},
 			{"id": "cap0", "side": "player", "captured": true, "tpl": "warden", "name": "Captured Warden", "ship": null,
-				"hp": 40, "maxHp": 80, "dead": false, "fac": "voidsworn", "weapons": []},
+				"hp": 40, "maxHp": 80, "dead": false, "fac": "sunward", "weapons": []},
 		],
 	}
 	var scrap_val: float = c3.prizeScrap("warden")
@@ -489,7 +489,7 @@ func _test_balance_tweaks_and_polish() -> void:
 	c.arc_source = st.arc_beat
 	c.arc_chose_cb = st.arc_chose
 	c.arc_end_cb = st.arc_end
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	var cr0: float = float(c.RUN["credits"])
 	c.introModal()
 	c.act("closeModal")
@@ -528,10 +528,10 @@ func _test_balance_tweaks_and_polish() -> void:
 	check(cb_lines.any(func(l): return str(l).contains("-1")), "Chorus beacon result reports -1 clock")
 
 	# 4c. Hunter epithet bucket lengths + dynamic refs
-	var vs_hunter: Dictionary = c.HUNTER_FAC["voidsworn"]
+	var vs_hunter: Dictionary = c.HUNTER_FAC["sunward"]
 	check(vs_hunter["scars"].size() == 6 and vs_hunter["scarBy"]["fled"].size() == 1 and vs_hunter["scarBy"]["burn"].size() == 3 and vs_hunter["scarBy"]["wound"].size() == 2,
 		"Sunward HUNTER_FAC scarBy matches main bucket lengths (fled=1, burn=3, wound=2)")
-	var vs_cbs: Array = c.TB.STORY_BEAT3["voidsworn"]["callbacks"]
+	var vs_cbs: Array = c.TB.STORY_BEAT3["sunward"]["callbacks"]
 	var sold_cb := vs_cbs.filter(func(x): return x.get("if") == "flag:vs_sold")
 	check(sold_cb.size() == 1 and str(sold_cb[0]["t"]).contains("{rival}"),
 		"Sunward STORY_BEAT3 vs_sold callback includes {rival}")
@@ -554,11 +554,11 @@ func _test_balance_tweaks_and_polish() -> void:
 
 func _test_other_five_factions() -> void:
 	var cases := [
-		["voidsworn", "vex"],
-		["hegemony", "kassar"],
-		["corsair", "grax"],
-		["ithar", "aelith"],
-		["deathless", "nekhet"],
+		["sunward", "vex"],
+		["meridian", "kassar"],
+		["hullbreakers", "grax"],
+		["glasswrights", "aelith"],
+		["eclipse", "nekhet"],
 	]
 	for pair in cases:
 		var fac: String = pair[0]
@@ -579,7 +579,7 @@ func _test_other_five_factions() -> void:
 		check(float(c.RUN["credits"]) == 45.0, "%s convoy escort awards +45 credits" % fac)
 
 		# Prize ransom stays active and pays credits for non-Chorus factions
-		var prize := {"tpl": "warden", "name": "Captured Frigate", "cp": 1, "hpf": 0.5, "fac": "voidsworn", "wk": ["lance"], "ab": null, "regen": false, "sh": 10}
+		var prize := {"tpl": "warden", "name": "Captured Frigate", "cp": 1, "hpf": 0.5, "fac": "sunward", "wk": ["lance"], "ab": null, "regen": false, "sh": 10}
 		c.W["rw"] = {"k": "repair"}
 		c.W["wrecks"] = []
 		c.RUN["reward"] = {"kind": "battle", "stage": "prize", "prizes": [prize], "prizeSel": ["ransom"], "wrecks": [], "relics": [], "rw": {"k": "repair"}}

@@ -35,7 +35,7 @@ func _initialize() -> void:
 	start_run("matriarch", "chorus")
 	for p in C.PATRONS.keys(): C.META["favour"][p] = 12.0
 	check(not C.coreEatDue(), "no offer when every core is Synced")
-	start_run("vex", "voidsworn")
+	start_run("vex", "sunward")
 	check(C.coreEatEligible().is_empty(), "another faction has no eligible cores")
 	check(not C.coreEatDue() and not C.showCoreEatOffer(), "another faction is never offered")
 

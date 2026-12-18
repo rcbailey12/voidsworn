@@ -22,7 +22,7 @@ func _go() -> void:
 	var C = Campaign.new(); C.load_tables(); C.persist_on = false; C.fixed_clock = true
 	C.battle_mode = "external"; C.battle_setup = _setup
 	C.rng.rnd_seed(11); C.META = C.defaultMeta()
-	C.newRun("vex", "voidsworn", {})
+	C.newRun("vex", "sunward", {})
 	var node = null
 	for n in C.RUN["map"]["cols"][0]:
 		if node == null and n["type"] == "battle": node = n

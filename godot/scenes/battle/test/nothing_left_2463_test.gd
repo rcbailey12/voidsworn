@@ -194,8 +194,8 @@ func _turn_oracle_setup(a, key: String) -> Variant:
 	else: lin["picks"] = [key]
 	var A = R.ADMIRALS.get(adm)
 	if A == null: return key + ": no admiral"
-	var scen := {"sector": 1, "fac_player": A.get("fac", "voidsworn"), "obj": "rout", "shape": "open", "map": "open", "dep": "line",
-		"kind": "battle", "rounds": 6, "bot": "full", "seed": 4242, "admiral": adm, "fleet": A.get("start", []).duplicate(), "fac": "deathless",
+	var scen := {"sector": 1, "fac_player": A.get("fac", "sunward"), "obj": "rout", "shape": "open", "map": "open", "dep": "line",
+		"kind": "battle", "rounds": 6, "bot": "full", "seed": 4242, "admiral": adm, "fleet": A.get("start", []).duplicate(), "fac": "eclipse",
 		"enemies": ["d_scythe_s"], "cmdRound": 1, "lineage": lin}
 	a.new_battle_scenario(scen)
 	if R.B == null or a.phase != "player": return key + ": no player phase"

@@ -26,7 +26,7 @@ func _run() -> void:
 	if err != "": _fail(err); return
 	campaign.fixed_clock = true
 	campaign.rng.rnd_seed(1)
-	campaign.newRun("vex", "voidsworn")
+	campaign.newRun("vex", "sunward")
 	# Issue 4049 Package 2A: perks come at ranks 2 and 4, so the captains start one XP short of rank 2 to share one card
 	for s in campaign.RUN["fleet"]:
 		s["cap"]["rank"] = 1.0; s["cap"]["xp"] = float(campaign.RANK_XP[2]) - 1.0
@@ -65,7 +65,7 @@ func _run() -> void:
 	# Issue 4049 Package 2A: one repair stop; the second card is the same stop with the fleet at full hull (the drill is live)
 	for stop in [["drydock", "D1177_drydock", false], ["drydock", "D1177_drydock_full_hull", true]]:
 		campaign.rng.rnd_seed(1177)
-		campaign.newRun("vex", "voidsworn")
+		campaign.newRun("vex", "sunward")
 		var n = campaign.RUN["map"]["cols"][0][0]
 		n["type"] = stop[0]
 		if not stop[2]:

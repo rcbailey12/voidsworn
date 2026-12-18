@@ -39,7 +39,7 @@ func _run() -> void:
 	root.add_child(world)
 	var sv: Node3D = SV.new()
 	world.add_child(sv)
-	var pf := _env("PROBE_FAC", "corsair")
+	var pf := _env("PROBE_FAC", "hullbreakers")
 	var pc := _env("PROBE_CLS", "Battle-barge")
 	sv.setup({"id": "C", "fac": pf, "cls": pc, "facing": 0}, Vector3.ZERO)
 	if PG.stop_if_any():

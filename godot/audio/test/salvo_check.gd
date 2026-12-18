@@ -66,7 +66,7 @@ func _salvo_weight() -> void:
 			tails.append(options.weight)
 	s.cue_started.connect(watch)
 	for i in 5:
-		s.gun("battery", false, "tracer", null, 0.0, "corsair", "scatter")
+		s.gun("battery", false, "tracer", null, 0.0, "hullbreakers", "scatter")
 	await create_timer(0.5).timeout
 	s.cue_started.disconnect(watch)
 	_ok(shots.size() == 5 and shots.all(func(force): return force == WEIGHT.fire("scatter")),
@@ -89,9 +89,9 @@ func _mixed_salvo_weight(order: Array[String]) -> void:
 	s.cue_started.connect(watch)
 	for wid in order:
 		if wid == "scatter":
-			s.gun("battery", false, "tracer", null, 0.0, "corsair", wid)
+			s.gun("battery", false, "tracer", null, 0.0, "hullbreakers", wid)
 		else:
-			s.gun("flak", false, "", null, 0.0, "voidsworn", wid)
+			s.gun("flak", false, "", null, 0.0, "sunward", wid)
 		# Let each shot start in this order, above the cue gaps but inside the shared overlap window.
 		await create_timer(0.08).timeout
 	await create_timer(0.15).timeout
@@ -148,7 +148,7 @@ func _hull_volleys() -> void:
 	var fixtures := 0
 	for id in rules.HULLS:
 		var hull: Dictionary = rules.HULLS[id]
-		var faction := str(hull.get("fac", "voidsworn"))
+		var faction := str(hull.get("fac", "sunward"))
 		var world := Node3D.new()
 		root.add_child(world)
 		var fx := FX.new()

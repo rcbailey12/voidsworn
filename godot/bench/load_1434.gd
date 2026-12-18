@@ -31,8 +31,8 @@ const BAKER = preload("res://world/world_bake.gd")
 const HULL = preload("res://fx/fx_hull.gd")
 const SKEEP = preload("res://render/shader_keep.gd")
 const STAGE_IN = preload("res://render/stage_in.gd")
-const ECLIPSE_2466 := {"seed": 1005, "sector": 1, "fac_player": "ithar", "admiral": "vaelen",
-	"fleet": ["i_song", "i_wisp", "i_blade"], "fac": "deathless", "enemies": ["d_boss", "d_scythe", "d_jackal"],
+const ECLIPSE_2466 := {"seed": 1005, "sector": 1, "fac_player": "glasswrights", "admiral": "vaelen",
+	"fleet": ["i_song", "i_wisp", "i_blade"], "fac": "eclipse", "enemies": ["d_boss", "d_scythe", "d_jackal"],
 	"map": "station", "shape": "open", "dep": "line", "obj": "rout", "kind": "battle"}
 
 
@@ -728,7 +728,7 @@ static func _eval_2466_gate(m: Dictionary) -> Dictionary:
 		reasons.append("missing station_T2")
 	if not bool(m.get("outlier", false)):
 		reasons.append("missing installed I15_11")
-	if str(m.get("enemy_fac", "")) != "deathless":
+	if str(m.get("enemy_fac", "")) != "eclipse":
 		reasons.append("enemy faction not deathless")
 	if int(m.get("warm_rows", 0)) <= 0:
 		reasons.append("no ship_warm rows")

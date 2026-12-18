@@ -40,7 +40,7 @@ func _run() -> void:
 	key.look_at_from_position(Vector3.ZERO, Vector3(-0.45, -0.7, -0.55))
 	var sv: Node3D = SV.new()
 	world.add_child(sv)
-	var pf := OS.get_environment("PROBE_FAC") if OS.get_environment("PROBE_FAC") != "" else "corsair"
+	var pf := OS.get_environment("PROBE_FAC") if OS.get_environment("PROBE_FAC") != "" else "hullbreakers"
 	var pc := OS.get_environment("PROBE_CLS") if OS.get_environment("PROBE_CLS") != "" else "Battle-barge"
 	sv.setup({"id": "C", "fac": pf, "cls": pc, "facing": 0}, Vector3(10, 0, 5))
 	if PG.stop_if_any():

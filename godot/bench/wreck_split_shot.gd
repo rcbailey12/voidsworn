@@ -71,7 +71,7 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"death_story": "strain", "quality": "high", "camera": null, "shake": 0.0})
-	fx.add_ship("p", holder, {"faction": "voidsworn", "cls": "Cruiser", "size": 0.8})
+	fx.add_ship("p", holder, {"faction": "sunward", "cls": "Cruiser", "size": 0.8})
 	var s = fx.ship("p")
 	var L: float = s.hull.L
 	fx.death("p", "big")

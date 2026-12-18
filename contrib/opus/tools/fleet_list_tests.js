@@ -19,6 +19,9 @@ function t(name, fn) {
 t('hull table parse', () => {
   const slots = fleet.readHullTable('const AI_HULLS := {\n\t"ithar|Cruiser": "I15_11", "obj|station": "O1_37",\n}\n');
   assert.deepStrictEqual(slots, { 'ithar|Cruiser': 'I15_11', 'obj|station': 'O1_37' });
+  // R590: the game's table names the faction by game id; the fleet list keeps the stem.
+  const renamed = fleet.readHullTable('const AI_HULLS := {\n\t"glasswrights|Cruiser": "I15_11", "chorus|Frigate": "B1", "obj|station": "O1_37",\n}\n');
+  assert.deepStrictEqual(renamed, { 'ithar|Cruiser': 'I15_11', 'chorus|Frigate': 'B1', 'obj|station': 'O1_37' });
 });
 t('new build is told by its parts maps', () => {
   assert.strictEqual(fleet.isNewBuild({ files: { 'X.glb': {}, 'X_parts_base.jpg': {} } }), true);
@@ -111,6 +114,8 @@ t('different factions merge cleanly and CI distinguishes branch staleness from m
     put(generator, fs.readFileSync(path.join(ROOT, generator)));
     const sparseInputs = 'contrib/opus/tools/sparse_check_inputs.js';
     put(sparseInputs, fs.readFileSync(path.join(ROOT, sparseInputs)));
+    const factionIds = 'godot/rules/data/faction_ids.json';   // R590: the generator reads hull slots back to stems
+    put(factionIds, fs.readFileSync(path.join(ROOT, factionIds)));
     put('concept.txt', 'Fixture concept\n');
     put(hullTable, table('V1'));
     put(manifest, '{"ships":{"V1":{},"V2":{},"A1":{}}}\n');

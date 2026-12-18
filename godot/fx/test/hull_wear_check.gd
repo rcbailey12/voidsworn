@@ -82,8 +82,8 @@ func _run() -> void:
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0})
 	var x := 0.0
-	for faction in ["voidsworn", "ithar", "chorus", "hegemony", "corsair", "deathless"]:
-		var metal: bool = faction in ["voidsworn", "hegemony", "corsair"]
+	for faction in ["sunward", "glasswrights", "chorus", "meridian", "hullbreakers", "eclipse"]:
+		var metal: bool = faction in ["sunward", "meridian", "hullbreakers"]
 		var s = _ship("wear_" + faction, faction, Vector3(x, 0, 0))
 		x += 40.0
 		s.sync(fx, _state(100.0, 100, 100, 100))
@@ -157,7 +157,7 @@ func _run() -> void:
 	# a view rebuilt after Continue: no hull hit known, so the side comes from the ship's id, the same every time
 	var sides: Array = []
 	for n in 2:
-		var r = _ship("rebuilt", "voidsworn", Vector3(0, 0, 60 + 40 * n))
+		var r = _ship("rebuilt", "sunward", Vector3(0, 0, 60 + 40 * n))
 		r.sync(fx, _state(20.0, 60, 15, 30))
 		check(r.list_target != 0.0, "a rebuilt crippled ship still lists (try %d)" % n)
 		sides.append(signf(r.list_target))

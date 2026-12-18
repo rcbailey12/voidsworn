@@ -45,7 +45,7 @@ var _key: DirectionalLight3D
 var _fill: DirectionalLight3D
 var _base_key_energy := 0.0
 var _base_fill_energy := 0.0
-var _bay_fac := "voidsworn"
+var _bay_fac := "sunward"
 var _bay_kit_id := "industrial"
 var _outline: TextureRect
 var _gantry_assets := {} # At most the selected hull and the last offer, held across a swap.
@@ -183,7 +183,7 @@ func _place_nozzle_glows(view: Ship, sunward_bay: bool) -> bool:
 	var nozzles := view.hull.find_children("hp_eng*", "Node3D", true, false)
 	if nozzles.is_empty():
 		return false
-	var sunward: bool = view.fac == "voidsworn"
+	var sunward: bool = view.fac == "sunward"
 	var sunward_tex: Texture2D = Ship.sunward_throat_texture() if sunward else null
 	if sunward:
 		if sunward_tex == null or sunward_tex.get_width() <= 0:
@@ -408,7 +408,7 @@ func show_gantry_ship(C, ship: Dictionary, accent: Color, still: bool, candidate
 	view.fx_engines = true
 	for glow: Sprite3D in view.engines:
 		glow.hide()
-	if fac == "voidsworn":
+	if fac == "sunward":
 		# Issue 3140: banked deep-amber coal-bed inside Sunward bells in the yard (zero white flare, no gray interior).
 		_place_nozzle_glows(view, true)
 	var bounds := _mesh_bounds(view)
@@ -530,10 +530,10 @@ const BAY_KIT_PATHS := {
 # Industrial steel serves Sunward Crusade, Meridian Directorate, and Ashfall Hullbreakers with distinct
 # lighting and palette moods; Chorus, Eclipse, and Glasswrights each load their own zero-G bay GLB.
 const FACTION_BAY_PRESETS := {
-	"voidsworn": {
+	"sunward": {
 		"kit": "industrial",
-		"look_fac": "voidsworn",
-		"variant": "voidsworn",
+		"look_fac": "sunward",
+		"variant": "sunward",
 		"key_color": Color(1.00, 0.92, 0.80),
 		"key_mul": 1.00,
 		"fill_color": Color(0.68, 0.60, 0.56),
@@ -545,10 +545,10 @@ const FACTION_BAY_PRESETS := {
 		"spot_alt_color": Color(1.00, 0.86, 0.62),
 		"spot_energy": 0.68,
 	},
-	"hegemony": {
+	"meridian": {
 		"kit": "industrial",
-		"look_fac": "voidsworn",
-		"variant": "hegemony",
+		"look_fac": "sunward",
+		"variant": "meridian",
 		"key_color": Color(0.88, 0.95, 1.00),
 		"key_mul": 1.02,
 		"fill_color": Color(0.46, 0.68, 0.96),
@@ -564,10 +564,10 @@ const FACTION_BAY_PRESETS := {
 		"beacon_amber": Color(0.38, 0.82, 1.00),
 		"beacon_red": Color(0.32, 0.68, 1.00),
 	},
-	"corsair": {
+	"hullbreakers": {
 		"kit": "industrial",
-		"look_fac": "voidsworn",
-		"variant": "corsair",
+		"look_fac": "sunward",
+		"variant": "hullbreakers",
 		"key_color": Color(1.00, 0.82, 0.64),
 		"key_mul": 0.98,
 		"fill_color": Color(0.72, 0.44, 0.30),
@@ -598,10 +598,10 @@ const FACTION_BAY_PRESETS := {
 		"spot_alt_color": Color(0.88, 0.74, 0.36),
 		"spot_energy": 0.62,
 	},
-	"deathless": {
+	"eclipse": {
 		"kit": "eclipse",
-		"look_fac": "deathless",
-		"variant": "deathless",
+		"look_fac": "eclipse",
+		"variant": "eclipse",
 		"key_color": Color(0.90, 0.86, 1.00),
 		"key_mul": 1.00,
 		"fill_color": Color(0.54, 0.42, 0.90),
@@ -613,10 +613,10 @@ const FACTION_BAY_PRESETS := {
 		"spot_alt_color": Color(0.64, 0.48, 1.00),
 		"spot_energy": 0.66,
 	},
-	"ithar": {
+	"glasswrights": {
 		"kit": "glasswright",
-		"look_fac": "ithar",
-		"variant": "ithar",
+		"look_fac": "glasswrights",
+		"variant": "glasswrights",
 		"key_color": Color(1.00, 0.95, 0.86),
 		"key_mul": 0.96,
 		"fill_color": Color(0.46, 0.82, 0.92),
@@ -643,7 +643,7 @@ static func clear_static() -> void:
 
 
 static func bay_faction_id(fac: String) -> String:
-	return fac if FACTION_BAY_PRESETS.has(fac) else "voidsworn"
+	return fac if FACTION_BAY_PRESETS.has(fac) else "sunward"
 
 
 static func resolve_bay_faction(C, ship_fac: String) -> String:
@@ -747,7 +747,7 @@ static func _apply_industrial_mood(mat: BaseMaterial3D, preset: Dictionary) -> v
 		_tint_linear_albedo(mat, preset["steel_tint"])
 
 
-static func _bay_kit(fac := "voidsworn") -> Dictionary:
+static func _bay_kit(fac := "sunward") -> Dictionary:
 	var resolved := bay_faction_id(fac)
 	var preset := bay_preset_for(resolved)
 	var kit_id := str(preset["kit"])
@@ -771,7 +771,7 @@ static func _bay_kit(fac := "voidsworn") -> Dictionary:
 		push_error("flagship_podium: missing shipyard bay kit at " + path)
 		return kit
 	var look_fac := str(preset["look_fac"])
-	var has_mood := kit_id == "industrial" and variant != "voidsworn"
+	var has_mood := kit_id == "industrial" and variant != "sunward"
 	for node in scene_root.find_children("*", "MeshInstance3D", true, false):
 		var src := node as MeshInstance3D
 		if src == null or src.mesh == null:

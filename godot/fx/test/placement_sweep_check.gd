@@ -588,7 +588,7 @@ func _death(ship: SHIP, hull: PROBE.Surface) -> void:
 			live_frame = ship.xf()
 			# Glass peels plates from hull rays instead of emitting a tell puff. These
 			# real debris bodies get a 0.01 L normal lift and a 0.3-unit scatter at birth.
-			if ship.faction == "ithar":
+			if ship.faction == "glasswrights":
 				for plate: RigidBody3D in fx.dstate.get("debris", []):
 					if float(fx.dstate.get("debris_awake", {}).get(plate, -1.0)) != fx.now:
 						continue

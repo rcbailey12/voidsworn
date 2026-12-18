@@ -93,7 +93,7 @@ func _run() -> void:
 	c.fixed_clock = true
 	c.teaching_tips = false
 	c.rng.rnd_seed(3755)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	c.mapScreen()
 	var ui := CampaignUI.new()
 	root.add_child(ui)
@@ -108,24 +108,24 @@ func _run() -> void:
 		await process_frame
 	_check(not chart.loading, "campaign map loads")
 
-	var run_light: Color = System.look("voidsworn")["light"]
+	var run_light: Color = System.look("sunward")["light"]
 
 	# 2. plain Sunward fleet: every marker ship uses the voidsworn row
 	var plain := _token_codes(chart)
 	var plain_expected: Array = []
 	var fs = c.flagshipOf()
 	if fs != null:
-		plain_expected.append(HT.code_for("voidsworn", str(c.HULLS[fs["tpl"]].get("cls", "Cruiser"))))
+		plain_expected.append(HT.code_for("sunward", str(c.HULLS[fs["tpl"]].get("cls", "Cruiser"))))
 	var esc = c.RUN["fleet"].filter(func(x): return fs == null or x["uid"] != fs["uid"])
 	esc = c.ssort(esc, func(a, b): return float(c.or_(c.HULLS[b["tpl"]].get("cp"), 1)) - float(c.or_(c.HULLS[a["tpl"]].get("cp"), 1)))
 	for i in range(min(2, esc.size())):
-		plain_expected.append(HT.code_for("voidsworn", str(c.HULLS[esc[i]["tpl"]].get("cls", "Frigate"))))
+		plain_expected.append(HT.code_for("sunward", str(c.HULLS[esc[i]["tpl"]].get("cls", "Frigate"))))
 	_check(plain[0].size() > 0 and plain[0] == plain_expected,
 		"plain Sunward fleet marker resolves the Sunward hulls %s (got %s)" % [str(plain_expected), str(plain[0])])
 	_check(plain[1] == run_light, "plain Sunward marker light uses the run faction's colour")
 
 	# 1. a captured Meridian h_dominion joins as the top escort
-	_check(c.factionOfTpl("h_dominion") == "hegemony", "h_dominion belongs to the Meridian Directorate (hegemony)")
+	_check(c.factionOfTpl("h_dominion") == "meridian", "h_dominion belongs to the Meridian Directorate (hegemony)")
 	_check(c.CINDER_PRIZES.has("h_dominion"), "h_dominion is a real Cinder yard prize")
 	var dom: Dictionary = c.newShip("h_dominion")
 	c.RUN["fleet"].append(dom)
@@ -146,8 +146,8 @@ func _run() -> void:
 
 	# 4b. the placeholder guard still fires for a pair with no mapping
 	var pg1 := PG.count
-	var miss = chart._hull("voidsworn", "Battle-barge", 3.0)
-	_check(PG.count == pg1 + 1 and PG.codes.has("voidsworn|Battle-barge"),
+	var miss = chart._hull("sunward", "Battle-barge", 3.0)
+	_check(PG.count == pg1 + 1 and PG.codes.has("sunward|Battle-barge"),
 		"placeholder guard still notes voidsworn|Battle-barge (a hull with no mapping)")
 	if miss != null:
 		miss.free()

@@ -104,7 +104,7 @@ func _seeded_reward(seed: int, campaign_script: GDScript, ui_script: GDScript) -
 	var c = _campaign(campaign_script)
 	if c == null: return {}
 	c.rng.rnd_seed(seed)
-	c.newRun("vex", "voidsworn")
+	c.newRun("vex", "sunward")
 	_set_fleet(c, [["penitent", "Oath"], ["harrow", "Spark"], ["reliquary", "Hearth"]])
 	c.RUN["patrons"] = ["star", "storm", "iron", "ember"]
 	c.RUN["boons"] = [{"id": "a_aim", "r": 0}, {"id": "a_crit", "r": 1}, {"id": "s_ion", "r": 0}]
@@ -169,7 +169,7 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 	if c == null: return
 	var ui = _attach_ui(c)
 	c.rng.rnd_seed(1075)
-	c.newRun("malek", "voidsworn")
+	c.newRun("malek", "sunward")
 	# Include a weapon cap, a stacked effect cap, an aspect wing and a hold-only fit.
 	# No shipped refit grants a squadron to a hull without a hangar: use a local trial
 	# refit to exercise the forward-compatible hold path without changing shipped tables.
@@ -233,9 +233,9 @@ func _show_cases(shots: String, base: String, before_ui: GDScript) -> void:
 	_set_fleet(c, [["warden", "Oath"]])
 	c.RUN["fleet"][0]["mods"] = ["prow"]
 	_ok(not ui._boon_fleet_line("h_wings", 0).contains("in your hold"), "a refit cannot qualify a ship without a free slot")
-	c.RUN["fac"] = "corsair"
+	c.RUN["fac"] = "hullbreakers"
 	_ok(ui._boon_fleet_line("a_lance", 0) == "No current ship with lances.", "a future hull must pass the faction's equipment gate")
-	c.newRun("aelith", "ithar")
+	c.newRun("aelith", "glasswrights")
 	c.RUN["patrons"] = ["iron", "storm"]
 	c.RUN["boons"] = [{"id": "s_cap", "r": 0}]
 	_set_fleet(c, [["i_wisp", "Still Light"], ["i_blade", "Far Focus"]])

@@ -112,7 +112,7 @@ func _run() -> void:
 	C.load_tables()
 	C.fixed_clock = true
 	C.seed_rng(3225)
-	C.newRun("vex", "voidsworn")
+	C.newRun("vex", "sunward")
 	C.RUN["credits"] = 650
 	C.RUN["fleet"].append(C.newShip("ascendant"))
 	C.RUN["cpCap"] = int(C.fleetCP())
