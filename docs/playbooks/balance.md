@@ -61,6 +61,10 @@ and shields. Maren gains protection in formation and deals extra weapon damage e
 wing and weapon damage. Brin gains stronger shields, recharge and weapon damage. Seveth gains hull, a stronger
 brace and 24 counterfire damage.
 
+Issue 3765 updated the base bonuses to +5% damage on rear hits for Red Wake, 1% carapace regrowth per round and
++8% damage to wounded prey for Mending Throng, +8% damage for Nine-Weld (`grax`), 28 counterfire damage, +15% hull
+and +10% ship weapon damage for Seveth (`khepra`), and +25% wing damage and +10% shields for Reyes.
+
 Use matching `PAIRSEED`, difficulty, mode, cell filters, and battles per cell for both arms. Give each arm a distinct
 `SIM_ARM` label and save its output through the `TRIALS_COMPLETE` line. Run
 `node godot/rules/sim/compare_trials.js <control-log> <treatment-log>` to check both trial counts and matching keys
