@@ -128,6 +128,14 @@ func _box_slab() -> HULL:
 	return slab
 
 
+# Issue 4134: the corners the glass collar walks: the outline table's own, less any two closer than the walk keeps apart.
+func _corners(e: BREACH.Ent) -> int:
+	var n := 0
+	for j in e.rim.size():
+		n += 1 if e.rim[j].distance_to(e.rim[(j + 1) % e.rim.size()]) > e.R * 0.05 else 0
+	return n
+
+
 func _check_mouth() -> void:
 	var slab := _box_slab()
 	# 1. Verify S_PATCH skips raised weld plate geometry on glass (wound_kind == 2) while metal keeps it.
@@ -151,7 +159,7 @@ func _check_mouth() -> void:
 	var bad_seeds: Array[int] = []
 	for sd in range(1, 257):
 		var e = BREACH.place_hole(slab, Vector3(0, 3, 0), Vector3.UP, 1.0, float(sd), "glasswrights")
-		if e.facets <= 2:
+		if e.panes.is_empty():
 			bad_seeds.append(sd)
 			continue
 		var pt = BREACH.Part.new()
@@ -201,11 +209,13 @@ func _check_mouth() -> void:
 			any_cane += 1
 		if came_tris > 0:
 			any_came += 1
-		var varied: bool = normals.size() >= e.facets * 6
-		var bands_ok: bool = seam_upper >= e.facets * 2 and seam_lower >= e.facets * 2 \
+		# Issue 4134: the collar walks the outline table's corners (it was two samples to each side of an even polygon)
+		var corners := _corners(e)
+		var varied: bool = normals.size() >= corners * 3
+		var bands_ok: bool = seam_upper >= corners and seam_lower >= corners \
 			and radii[0] / maxf(seam_upper, 1) > radii[1] / maxf(seam_lower, 1) + 0.17
 		var cane_collar_match: bool = (cane_tris == 0 and came_tris == 0) or (cane_tris == came_tris * 2)
-		var ok: bool = varied and shard_tris >= e.facets * 2 * 12 and bands_ok and cane_collar_match and below and clear
+		var ok: bool = varied and shard_tris >= corners * 12 and bands_ok and cane_collar_match and below and clear
 		if ok:
 			seeds_ok += 1
 		else:
@@ -243,7 +253,7 @@ func _check_mouth() -> void:
 	curved_seeds.append(519)
 	for sd in curved_seeds:
 		var ce = BREACH.place_hole(curved, Vector3(0, 0, 0), Vector3.UP, 1.0, float(sd), "glasswrights")
-		if ce.facets <= 2:
+		if ce.panes.is_empty():
 			curved_ok = false
 			continue
 		var cpt := BREACH.Part.new()
@@ -414,7 +424,7 @@ func _check_double_wall() -> void:
 	for sd in seeds:
 		var e = BREACH.place_hole(shell, Vector3.ZERO, Vector3.UP, 0.04, float(sd), "glasswrights")
 		e.set_meta("faction", "glasswrights")
-		if not e.has_cut() or e.thin_shear or e.facets <= 2:
+		if not e.has_cut() or e.thin_shear or e.panes.is_empty():
 			continue
 		holes += 1
 		# the cut reaches through both walls, as on the real hulls

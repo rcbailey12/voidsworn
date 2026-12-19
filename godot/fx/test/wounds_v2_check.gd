@@ -166,6 +166,14 @@ func _half_hull_openings() -> void:
 		fx.remove_ship(s.id)
 
 
+# Issue 4134: the corners the glass collar walks: the outline table's own, less any two closer than the walk keeps apart.
+func _corners(e: BREACH.Ent) -> int:
+	var n := 0
+	for j in e.rim.size():
+		n += 1 if e.rim[j].distance_to(e.rim[(j + 1) % e.rim.size()]) > e.R * 0.05 else 0
+	return n
+
+
 func _glass_mouth_check(s, e: BREACH.Ent, deck_point: Vector3) -> void:
 	var job: Dictionary = s._dmg_job
 	var part = job["out"]["parts"][job["ents"].find(e)]
@@ -190,7 +198,7 @@ func _glass_mouth_check(s, e: BREACH.Ent, deck_point: Vector3) -> void:
 		for direction in [Vector3.ZERO, e.t1, -e.t1, e.t2, -e.t2]:
 			var centre: Vector3 = e.c + direction * e.R * 0.22
 			clear = clear and Geometry3D.segment_intersects_triangle(centre + e.n * e.R, centre - e.n * e.cut, a, b, c) == null
-	check(seams.min() >= e.facets and radii[0] / maxf(seams[0], 1) > radii[1] / maxf(seams[1], 1) + 0.17 and rim,
+	check(seams.min() >= _corners(e) and radii[0] / maxf(seams[0], 1) > radii[1] / maxf(seams[1], 1) + 0.17 and rim,
 		"2125: Glasswright opening has a fractured rim and two lit seam bands stepping inward (%s triangles)" % str(seams))
 	check(clear, "2125: five rays through the Glasswright centre miss all synthetic dressing")
 	var mi: MeshInstance3D = s.meshes[0]
@@ -305,7 +313,7 @@ func _run() -> void:
 	var any_v2 := false
 	for i in 3:
 		for e in s0._ents[i]:
-			any_v2 = any_v2 or e.v2 >= 0 or e.thin_shear or e.facets > 0
+			any_v2 = any_v2 or e.v2 >= 0 or e.thin_shear or not e.panes.is_empty()
 	check(not any_v2, "switch off: no entry carries a V2 field")
 	var off_mats := true
 	for key in s0._damage_surfaces:

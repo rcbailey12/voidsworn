@@ -303,7 +303,13 @@ func _open_bay_material() -> void:
 	_check(wreck_code.contains("DEPTH = FRAGCOORD.z * (fx_back_face ? " + SH.BACK_FACE_DEPTH), "wreck piece back faces lose the depth tie")
 	_check(not live_code.contains("DEPTH = FRAGCOORD.z"), "a live hull keeps its early depth test")
 	_check(float(SH.BACK_FACE_DEPTH) < 1.0 and float(SH.BACK_FACE_DEPTH) > 0.999, "the back-face push is a hair, not a gap")
-	_check(not HULL.bind_plate(ShaderMaterial.new(), "meridian"), "a faction without wound.plate keeps its old torn plate")
+	_check(not HULL.bind_plate(ShaderMaterial.new(), "meridian", {"kind": 1}), "a faction without wound.plate keeps its old torn plate")
+	# Issue 4134: every metal hull wears its own plate tone on torn edges; forged iron never goes on glass, chitin or obsidian.
+	for plated: String in ["sunward", "meridian", "hullbreakers", "chorus", "glasswrights", "eclipse"]:
+		var plate_mat := ShaderMaterial.new()
+		var metal: bool = plated in ["sunward", "meridian", "hullbreakers"]
+		_check(HULL.bind_plate(plate_mat, plated) == metal and plate_mat.get_shader_parameter("plate_on") == metal,
+			"%s torn edges %s" % [plated, "wear their own hull plate" if metal else "never take the forged iron finish"])
 	var hull_mat := ShaderMaterial.new()
 	HULL.set_v2(hull_mat, wound)
 	_check(hull_mat.get_shader_parameter("plate_on") == true, "the Sunward wound profile carries the plate finish to the hull back faces")
@@ -1578,8 +1584,10 @@ func _sunward_polish_2966() -> void:
 	var hg_hole := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, "meridian")
 	_check(sw_hole.has_cut() and sw_hole.tess <= sw_hole.R * 0.15 and sw_hole.th >= 0.12 and sw_hole.w >= sw_hole.R * 0.54,
 		"Sunward breach rim uses fine tessellation (%.3f) and heavy forged plate thickness (%.3f)" % [sw_hole.tess, sw_hole.th])
-	_check(hg_hole.has_cut() and hg_hole.square and is_equal_approx(hg_hole.bend, 0.0) and is_equal_approx(hg_hole.buckle, 0.02),
-		"Meridian modular breach rim parameters remain untouched")
+	# Issue 4134: the Directorate's flat square is gone; its broken bay has an outline table and short peeled lips.
+	_check(hg_hole.has_cut() and hg_hole.panes.size() > BREACH.Ent.PANE and hg_hole.bend > 0.3 and hg_hole.w < hg_hole.R * 0.3
+		and is_equal_approx(hg_hole.buckle, 0.02),
+		"Meridian modular breach is a stepped bay with short peeled lips on flat plating")
 	var peel_near := BREACH.peel_at(sw_hole.c + sw_hole.t1 * (sw_hole.R * 1.05), [sw_hole])
 	var peel_hinge := BREACH.peel_at(sw_hole.c + sw_hole.t1 * (sw_hole.R * 1.48), [sw_hole])
 	_check(peel_near.dot(sw_hole.n) > peel_hinge.dot(sw_hole.n) and peel_near.length() > 0.02,
@@ -2159,8 +2167,10 @@ func _sunward_polish_2966() -> void:
 	wk_world.free()
 
 	# Issue 4048 rebuilt the Glasswright mouth on purpose (cleaved facets, crystal splinters, snapped canes with ivory
-	# cross-section rings and came collars): 128 to 572 (all other non-Sunward factions unchanged).
-	var other_expected := {"meridian": 176, "hullbreakers": 192, "glasswrights": 572, "eclipse": 176, "chorus": 156}
+	# cross-section rings and came collars): 128 to 572. Issue 4134 gave the Directorate, Glasswrights and Eclipse real
+	# outlines (stepped bay, star crack, fissure) and the Chorus and Eclipse real bevels: 176 to 184, 572 to 868, 176 to
+	# 204 and 156 to 312. The Hullbreakers keep their count: only their plate is thicker.
+	var other_expected := {"meridian": 184, "hullbreakers": 192, "glasswrights": 868, "eclipse": 204, "chorus": 312}
 	for fac: String in other_expected:
 		var oh := BREACH.place_hole(slab, Vector3(0.0, 1.5, 0.0), Vector3.UP, 0.55, 7.0, fac)
 		var o_out := BREACH.compute({"surfs": [{"arrays": b_arr, "xf": Transform3D.IDENTITY, "aabb": sb.get_aabb(),
@@ -2168,7 +2178,7 @@ func _sunward_polish_2966() -> void:
 			"ents": [oh], "q": 0.002, "cell": 1.0, "hull": slab, "mesh_on_worker": false})
 		var o_stats := _rim_edge_incidence(o_out, 0.00001)
 		_check(oh.v2 != 0 and int(o_stats["lip_tris"]) == int(other_expected[fac]),
-			"non-Sunward faction %s keeps untouched breach rim geometry (v2=%d lip_tris=%d expected=%d)" % [
+			"non-Sunward faction %s keeps its own ruled breach rim geometry (v2=%d lip_tris=%d expected=%d)" % [
 				fac, oh.v2, int(o_stats["lip_tris"]), int(other_expected[fac])])
 	root.remove_child(sroot)
 	sroot.free()

@@ -92,13 +92,44 @@ static func mark_scale(section_damage: float) -> float:
 const HALO_MAX_L := 0.16   # ... but never wider than this share of the ship's length (a frigate is not one big scorch; r8 0.12 to 0.16 so frigate hits carry at 170 units)
 
 
+# Issue 4134: four rows of an outline table side by side, so near_edge reads them in one go. u and v are the rows' own
+# axes (v folded at 0); a pane's edge is the largest of its three straight lines in u and v, less its side distance.
+class PaneFour:
+	var fx := Vector4.ZERO
+	var fy := Vector4.ZERO
+	var ku := Vector4.ZERO
+	var kv := Vector4.ZERO
+	var a0 := Vector4.ZERO
+	var b0 := Vector4.ZERO
+	var a1 := Vector4.ZERO
+	var b1 := Vector4.ZERO
+	var a2 := Vector4.ZERO
+	var b2 := Vector4.ZERO
+	var side := Vector4(-1e9, -1e9, -1e9, -1e9)   # an empty slot is far from everything
+	# how u and v move along way_out's three short steps, a third of a turn apart
+	var su0 := Vector4.ZERO
+	var sv0 := Vector4.ZERO
+	var su1 := Vector4.ZERO
+	var sv1 := Vector4.ZERO
+	var su2 := Vector4.ZERO
+	var sv2 := Vector4.ZERO
+
+
 class Ent:
+	const PANE := 8   # numbers per outline row: centre x, y, corner radius, sides, turn, side distance, and the way it faces
 	var wound_kind := 0
 	# R416 Wounds V2 (issue 1741): the faction's V2 wound kind (0 Sunward, 1 Directorate, 2 Hullbreakers, 3 Chorus,
 	# 4 Glasswrights, 5 Eclipse); -1 with the switch off, and every V2 branch below is skipped
 	var v2 := -1
 	var thin_shear := false   # V2: a thin plate (ring arc, fin, strut): the outer layer chips off over a frame strip, no cavity
-	var facets := 0           # V2: a straight-edged pane cut with this many sides (Glasswrights); 0 round or square
+	# Issue 4134: the seeded outline table of a straight-edged cut (Directorate, Glasswrights, Eclipse), built once when the
+	# wound is made. Each row is one straight-edged pane; the cut is every pane together. edge() and everything that asks
+	# about the cut read these rows, and _mouth_uniforms hands the same rows to the hull shader, so the mesh cut, the
+	# pixels the shader drops, the rims, the LODs and the proxies all follow one outline. Empty: a round cut (rh).
+	var panes := PackedFloat64Array()
+	var fours: Array[PaneFour] = []   # the same rows packed for near_edge
+	# the corners of that outline in angle order, as (t1, t2), for the code that walks round it
+	var rim := PackedVector2Array()
 	var kind := 1
 	var style := 0
 	var c := Vector3.ZERO
@@ -115,7 +146,6 @@ class Ent:
 	var cut := 0.5         # how far below the skin triangles are removed
 	var through := false
 	var k := 5.0           # petals
-	var square := false
 	var dir := Vector3.RIGHT   # slot direction (tangent)
 	var hl := 0.0          # slot half length
 	var dx := 1.0          # slot direction in (t1, t2)
@@ -164,19 +194,192 @@ class Ent:
 	func tear(a: float) -> float:
 		return 0.5 + 0.5 * sin(k * a + p[3])
 
+	# Issue 4134: set the outline table. rows: [centre x, centre y, radius to the corners, sides, turn of the first corner],
+	# in (t1, t2). Every row must hold the hole's centre, or stand on a row that does, so each ray out of the centre
+	# leaves the cut once; the rim walk and reach_at count on it.
+	func set_panes(rows: Array) -> void:
+		panes.clear()
+		for row: Array in rows:
+			var half := PI / float(row[3])
+			# the way it faces: a square's first side, a point's tip (edge reads those two shapes from it without any trig)
+			var face := float(row[4]) + (half if int(row[3]) == 4 else 0.0)
+			panes.append_array(PackedFloat64Array([row[0], row[1], row[2], row[3], row[4], float(row[2]) * cos(half), cos(face), sin(face)]))
+		rim = _rim_corners()
+		_pack_fours()
+
+	func _pack_fours() -> void:
+		fours.clear()
+		for i in range(0, panes.size(), PANE):
+			var slot := (i / PANE) % 4
+			if slot == 0:
+				fours.append(PaneFour.new())
+			var f := fours[-1]
+			var n := int(panes[i + 3])
+			if n > 6:
+				fours.clear()   # more than three lines a half: near_edge then reads the table itself
+				return
+			f.fx[slot] = panes[i + 6]
+			f.fy[slot] = panes[i + 7]
+			f.ku[slot] = -(panes[i] * panes[i + 6] + panes[i + 1] * panes[i + 7])
+			f.kv[slot] = panes[i] * panes[i + 7] - panes[i + 1] * panes[i + 6]
+			f.side[slot] = panes[i + 5]
+			# the sides from the way it faces round to its back: a square starts on a side, the others on a corner
+			var half := PI / float(n)
+			var first := 0.0 if n == 4 else half
+			var ang := [first, first + half * 2.0, minf(first + half * 4.0, PI)]
+			f.a0[slot] = cos(ang[0])
+			f.b0[slot] = sin(ang[0])
+			f.a1[slot] = cos(ang[1])
+			f.b1[slot] = sin(ang[1])
+			f.a2[slot] = cos(ang[2])
+			f.b2[slot] = sin(ang[2])
+		var d := R * 0.06
+		for f in fours:
+			f.su0 = f.fx * d
+			f.sv0 = f.fy * -d
+			f.su1 = (f.fy * 0.8660254 - f.fx * 0.5) * d
+			f.sv1 = (f.fx * 0.8660254 + f.fy * 0.5) * d
+			f.su2 = (f.fy * -0.8660254 - f.fx * 0.5) * d
+			f.sv2 = (f.fx * -0.8660254 + f.fy * 0.5) * d
+
+	# edge() for work that never decides what is cut: bending plating (peel, buckle and the slope they follow) and choosing
+	# where to split it finer. The same table read four rows at a time in 32 bits, several times cheaper. Every cut test
+	# asks edge().
+	func near_edge(x: float, y: float) -> float:
+		if fours.is_empty():
+			return edge(x, y)
+		var near := 1e9
+		for f: PaneFour in fours:
+			var u := f.fx * x + f.fy * y + f.ku
+			var v := (f.fx * y - f.fy * x + f.kv).abs()
+			var e := (f.a0 * u + f.b0 * v).max(f.a1 * u + f.b1 * v).max(f.a2 * u + f.b2 * v) - f.side
+			near = minf(near, e[e.min_axis_index()])
+		return near
+
+	# The corners of every pane and every crossing of two pane sides that lie on the outline itself, in angle order.
+	func _rim_corners() -> PackedVector2Array:
+		var sides: Array[PackedFloat64Array] = []
+		var pts: Array[Vector2] = []
+		var eps := R * 1e-5
+		for i in range(0, panes.size(), PANE):
+			var seg := TAU / panes[i + 3]
+			var last := Vector2.ZERO
+			for j in int(panes[i + 3]) + 1:
+				var a := panes[i + 4] + seg * float(j)
+				var q := Vector2(panes[i] + cos(a) * panes[i + 2], panes[i + 1] + sin(a) * panes[i + 2])
+				if j > 0:
+					sides.append(PackedFloat64Array([last.x, last.y, q.x, q.y, i]))
+					pts.append(q)
+				last = q
+		for i in sides.size():
+			for j in range(i + 1, sides.size()):
+				var s := sides[i]
+				var o := sides[j]
+				if s[4] == o[4]:
+					continue
+				var hit: Variant = Geometry2D.segment_intersects_segment(Vector2(s[0], s[1]), Vector2(s[2], s[3]),
+					Vector2(o[0], o[1]), Vector2(o[2], o[3]))
+				if hit is Vector2:
+					pts.append(hit)
+		var on: Array[Vector2] = []
+		for q in pts:
+			if edge(q.x, q.y) < -eps:
+				continue
+			var twin := false
+			for o in on:
+				if o.distance_squared_to(q) < eps * eps * 4.0:
+					twin = true
+					break
+			if not twin:
+				on.append(q)
+		on.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.angle() < b.angle())
+		return PackedVector2Array(on)
+
+	# How far out the cut reaches: along angle a, and at most.
+	func reach_at(a: float) -> float:
+		if panes.is_empty():
+			return rh(a)
+		var ux := cos(a)
+		var uy := sin(a)
+		var far := 0.0
+		for i in range(0, panes.size(), PANE):
+			var seg := TAU / panes[i + 3]
+			var t_in := 0.0
+			var t_out := 1e9
+			for j in int(panes[i + 3]):
+				var an := panes[i + 4] + (float(j) + 0.5) * seg
+				var nx := cos(an)
+				var ny := sin(an)
+				var lim := panes[i + 5] + nx * panes[i] + ny * panes[i + 1]
+				var den := nx * ux + ny * uy
+				if den > 1e-9:
+					t_out = minf(t_out, lim / den)
+				elif den < -1e-9:
+					t_in = maxf(t_in, lim / den)
+				elif lim < 0.0:
+					t_out = -1.0
+			if t_in <= t_out:
+				far = maxf(far, t_out)
+		return far
+
+	func reach() -> float:
+		if panes.is_empty():
+			return R * 1.30   # rh's three waves together
+		var far := 0.0
+		for q in rim:
+			far = maxf(far, q.length())
+		return far
+
+	# The way out of the cut at (x, y), as a unit (t1, t2) direction: the outline's slope, read across a short step so it
+	# turns smoothly at a corner and two triangles that share a rim point always agree on it.
+	func way_out(x: float, y: float) -> Vector2:
+		var e0 := 1e9
+		var e1 := 1e9
+		var e2 := 1e9
+		if fours.is_empty():
+			var d := R * 0.06
+			e0 = edge(x + d, y)
+			e1 = edge(x - d * 0.5, y + d * 0.8660254)
+			e2 = edge(x - d * 0.5, y - d * 0.8660254)
+		# near_edge at the three steps, in one pass over the rows
+		for f: PaneFour in fours:
+			var u := f.fx * x + f.fy * y + f.ku
+			var v := f.fx * y - f.fy * x + f.kv
+			var us := u + f.su0
+			var vs := (v + f.sv0).abs()
+			var e := (f.a0 * us + f.b0 * vs).max(f.a1 * us + f.b1 * vs).max(f.a2 * us + f.b2 * vs) - f.side
+			e0 = minf(e0, e[e.min_axis_index()])
+			us = u + f.su1
+			vs = (v + f.sv1).abs()
+			e = (f.a0 * us + f.b0 * vs).max(f.a1 * us + f.b1 * vs).max(f.a2 * us + f.b2 * vs) - f.side
+			e1 = minf(e1, e[e.min_axis_index()])
+			us = u + f.su2
+			vs = (v + f.sv2).abs()
+			e = (f.a0 * us + f.b0 * vs).max(f.a1 * us + f.b1 * vs).max(f.a2 * us + f.b2 * vs) - f.side
+			e2 = minf(e2, e[e.min_axis_index()])
+		var g := Vector2(e0 - (e1 + e2) * 0.5, (e1 - e2) * 0.8660254)
+		return g.normalized() if g.length_squared() > 1e-16 else Vector2(x, y).normalized()
+
 	# signed distance from (x, y) in the tangent plane to this entry's cut outline (negative inside; 1e9: no cut)
 	func edge(x: float, y: float) -> float:
 		if kind == 1:
-			if facets > 2:
-				var seg := TAU / float(facets)
-				var a2 := fposmod(atan2(y, x) - p[5], seg) - seg * 0.5
-				return sqrt(x * x + y * y) * cos(a2) - R * cos(seg * 0.5)
-			if square:
-				var ca := cos(p[5])
-				var sa := sin(p[5])
-				var u := x * ca + y * sa
-				var v := -x * sa + y * ca
-				return maxf(absf(u), absf(v)) - R * (1.0 + 0.05 * sin(u * 9.0 / R + p[0]) + 0.05 * sin(v * 7.0 / R + p[1]))
+			if not panes.is_empty():
+				var near := 1e9
+				for i in range(0, panes.size(), PANE):
+					var px := x - panes[i]
+					var py := y - panes[i + 1]
+					var sides := int(panes[i + 3])
+					var e := 0.0
+					if sides == 4 or sides == 3:
+						var u := px * panes[i + 6] + py * panes[i + 7]
+						var v := absf(py * panes[i + 6] - px * panes[i + 7])
+						e = (maxf(absf(u), v) if sides == 4 else maxf(-u, u * 0.5 + v * 0.8660254037844386)) - panes[i + 5]
+					else:
+						var seg := TAU / panes[i + 3]
+						e = sqrt(px * px + py * py) * cos(fposmod(atan2(py, px) - panes[i + 4], seg) - seg * 0.5) - panes[i + 5]
+					if e < near:
+						near = e
+				return near
 			return sqrt(x * x + y * y) - rh(atan2(y, x))
 		if kind == 2:
 			var al := clampf(x * dx + y * dy, -hl, hl)
@@ -254,7 +457,7 @@ static func hole(hull, c: Vector3, n: Vector3, R: float, bend: float, buckle: fl
 	e.cut = minf(e.D, Dt * 0.8)
 	e.k = 4.0 + floorf(e.p[5] / TAU * 2.0)
 	if style == S_HATCH:
-		e.square = true
+		e.set_panes([[0.0, 0.0, R * sqrt(2.0), 4, e.p[5] + PI * 0.25]])
 		e.k = 1.0
 	var inf := R * 2.4 + e.w
 	e.inf2 = inf * inf
@@ -269,6 +472,126 @@ static func hole(hull, c: Vector3, n: Vector3, R: float, bend: float, buckle: fl
 		# the stage breaches get a soot halo too, so a torn edge never reads as a clean paper cut-out (r6 g15c)
 		e.halo = R * 2.4
 	return e
+
+
+# Issue 4134 (Ryan's pick 4A, uneven broken shapes): the seeded outline of a straight-edged faction's cut, as rows for
+# Ent.set_panes. The same seed always gives the same outline at any size, so a wound rebuilt later keeps its shape.
+# At most 8 rows: six open holes a ship times 8 stays inside the hull shader's 64 mouths.
+const PANE_ROWS_MAX := 8
+
+
+# Directorate: a deck bay torn open. Square panel bays of different sizes along the deck lines (t1 and t2 run level and
+# upright on a ship's side), each broken back by its own amount and knocked off line, so the edge steps in and out and no
+# side is whole; on two corners the plate tore across the panel instead of along its seam.
+static func _bay_rows(E: Ent) -> Array:
+	var r := RandomNumberGenerator.new()
+	r.seed = int(E.seed_v * 7919.0) + 4134
+	var R := E.R
+	var lean := r.randf_range(-0.09, 0.09)
+	var half := R * r.randf_range(0.66, 0.74)
+	var c := Vector2(r.randf_range(-0.10, 0.10), r.randf_range(-0.10, 0.10)) * R
+	var rows: Array = [_square_row(c, half, lean)]
+	var hold := (half - maxf(absf(c.x), absf(c.y))) * 0.97   # this far out every way there is open bay to stand on
+	var skip: int = [1, 3, -1][r.randi_range(0, 2)]
+	for j in 4:
+		if j == skip:
+			continue
+		# long bays along the deck, shorter ones across it
+		var along := j % 2 == 0
+		var h := R * (r.randf_range(0.30, 0.50) if along else r.randf_range(0.22, 0.40))
+		var out := R * (r.randf_range(0.92, 1.30) if along else r.randf_range(0.84, 1.10))
+		var d := Vector2.from_angle(lean + PI * 0.5 * float(j))
+		out = _foothold(h, out, hold * 0.92)
+		rows.append(_square_row(d * (out - h) + d.orthogonal() * _knock(r, h, out, hold * 0.92), h, lean + r.randf_range(-0.08, 0.08)))
+	var q := r.randi_range(0, 3)
+	for j in 2:
+		rows.append(_tip_row(lean + PI * (0.25 + 0.5 * float(q + j * r.randi_range(1, 3))) + r.randf_range(-0.22, 0.22), hold * r.randf_range(1.84, 2.0)))
+	return rows
+
+
+# Glasswrights: a star crack. A five-sided body, one side of it gone where a whole pane fell out, and five to six sharp
+# points of uneven length and spacing running out along the cracks.
+static func _star_rows(E: Ent) -> Array:
+	var r := RandomNumberGenerator.new()
+	r.seed = int(E.seed_v * 7919.0) + 4134
+	var R := E.R
+	var body := R * r.randf_range(0.82, 0.88)
+	var rows: Array = [[0.0, 0.0, body, 5, E.p[5]]]
+	var n := 5 + (1 if r.randf() < 0.45 else 0)
+	var gaps := PackedFloat32Array()
+	var sum := 0.0
+	for j in n:
+		gaps.append(r.randf_range(0.7, 1.7))
+		sum += gaps[j]
+	var a := E.p[6]
+	var wide := 0
+	var wide_a := 0.0
+	var long_tip := r.randi_range(0, n - 1)
+	for j in n:
+		if gaps[j] >= gaps[wide]:
+			wide = j
+			wide_a = a + gaps[j] / sum * PI
+		rows.append(_tip_row(a, body * (r.randf_range(1.50, 1.60) if j == long_tip else r.randf_range(1.14, 1.46))))
+		a += gaps[j] / sum * TAU
+	var h := R * r.randf_range(0.42, 0.52)
+	var d := Vector2.from_angle(wide_a)
+	rows.append(_square_row(d * (R * r.randf_range(0.90, 1.02) - h) + d.orthogonal() * h * r.randf_range(-0.3, 0.3), h, wide_a + r.randf_range(-0.07, 0.07)))
+	return rows
+
+
+# Eclipse: a stepped fissure. Obsidian splits along a line that never runs quite straight: a chipped core, a block knocked
+# off each way along the split, each ending in a sharp point, and one shorter branch off the side.
+static func _fissure_rows(E: Ent) -> Array:
+	var r := RandomNumberGenerator.new()
+	r.seed = int(E.seed_v * 7919.0) + 4134
+	var R := E.R
+	var ax := E.p[5]
+	var core := R * r.randf_range(0.68, 0.75)
+	var rows: Array = [[0.0, 0.0, core, 5, E.p[6]]]
+	var hold := core * cos(PI / 5.0) * 0.93
+	var branch := ax + (1.0 if r.randf() < 0.5 else -1.0) * r.randf_range(1.05, 1.85)
+	for j in 3:
+		var main := j < 2
+		var an: float = [ax, ax + PI + r.randf_range(-0.38, 0.38), branch][j]
+		var h := R * (r.randf_range(0.33, 0.43) if main else r.randf_range(0.25, 0.33))
+		var out := R * (r.randf_range(0.94, 1.14) if main else r.randf_range(0.82, 0.96))
+		var d := Vector2.from_angle(an)
+		out = _foothold(h, out, hold)
+		var off := _knock(r, h, out, hold)
+		rows.append(_square_row(d * (out - h) + d.orthogonal() * off, h, an + r.randf_range(-0.05, 0.05)))
+		# the point at the end of the split: its base stays inside the block, so only the tip shows past the step
+		var tr := h * r.randf_range(0.72, 0.92)
+		var end := out + tr * r.randf_range(0.85, 1.25)
+		var slip := (h - tr * 0.866) * r.randf_range(0.1, 0.5) * (-1.0 if off > 0.0 else 1.0)
+		var tip := d * (end - tr) + d.orthogonal() * (off + slip)
+		rows.append([tip.x, tip.y, tr, 3, an + r.randf_range(-0.06, 0.06)])
+	return rows
+
+
+# How far out a square pane of half width h may stand, and how far it may be knocked sideways along the edge it breaks:
+# its two inner corners stay inside the open part it stands on (hold: that part's own reach), or the step would leave a
+# loose notch of plating behind it.
+static func _foothold(h: float, out: float, hold: float) -> float:
+	return minf(out, sqrt(maxf(hold * hold - h * h, 0.0)) * 0.94 + h * 2.0)
+
+
+static func _knock(r: RandomNumberGenerator, h: float, out: float, hold: float) -> float:
+	var room := h * 0.52
+	var inner := out - h * 2.0
+	if inner > 0.0:
+		room = clampf(sqrt(maxf(hold * hold - inner * inner, 0.0)) - h, 0.0, room)
+	return room * r.randf_range(0.35, 1.0) * (1.0 if r.randf() < 0.5 else -1.0)
+
+
+# A sharp point out to tip along angle a: an even triangle through the hole's centre. Its other two corners lie tip / 2
+# out, so while the open part reaches that far only the point shows.
+static func _tip_row(a: float, tip: float) -> Array:
+	return [cos(a) * tip * 0.5, sin(a) * tip * 0.5, tip * 0.5, 3, a]
+
+
+# A square pane of half width h round c, its sides turned by a.
+static func _square_row(c: Vector2, h: float, a: float) -> Array:
+	return [c.x, c.y, h * sqrt(2.0), 4, a + PI * 0.25]
 
 
 # A lance or laser burn-through: a slot of half-width R along dir (a tangent), half length hl.
@@ -369,7 +692,7 @@ static func peel_at(P: Vector3, ents: Array) -> Vector3:
 		var r := sqrt(lx * lx + ly * ly)
 		if r < 1e-6:
 			continue
-		var e := E.edge(lx, ly)
+		var e := E.edge(lx, ly) if E.fours.is_empty() else E.near_edge(lx, ly)
 		if e >= E.w:
 			continue
 		var a := atan2(ly, lx)
@@ -385,6 +708,10 @@ static func peel_at(P: Vector3, ents: Array) -> Vector3:
 			var lip_roll := maxf(0.0, u - 0.65) * E.th * 0.35
 			out += E.n * (s * sin(ang) * 0.82 + lip_roll) + rad * (s * (1.0 - cos(ang)) * 0.65)
 		else:
+			if not E.panes.is_empty():
+				# Issue 4134: a Directorate panel folds back along its own broken side, not away from the hole's centre
+				var wo := E.way_out(lx, ly)
+				rad = E.t1 * wo.x + E.t2 * wo.y
 			var ang := E.bend * E.petal(a) * (s / E.w)
 			out += E.n * (s * sin(ang)) + rad * (s * (1.0 - cos(ang)))
 	return out
@@ -432,7 +759,7 @@ static func buckle_at(P: Vector3, ents: Array) -> Vector3:
 				var amp := E.depth * (f * f * (0.65 + 0.35 * nzv) + 0.22 * sin(u * 13.0 + nzv * 3.0) * (1.0 - u))
 				out -= E.n * amp
 			K_HOLE:
-				var e := maxf(E.edge(lx, ly), 0.0)
+				var e := maxf(E.edge(lx, ly) if E.fours.is_empty() else E.near_edge(lx, ly), 0.0)
 				var u := e / (E.R * 1.4)
 				if u >= 1.0:
 					continue
@@ -660,6 +987,11 @@ static func _want_split(pa: Vector3, pb: Vector3, ents: Array, tess_min: float, 
 				elif e >= -E.R * 0.22 and e <= E.R * 0.25:
 					tl_sw = maxf(tl, E.R * 0.24)
 				if l2 <= tl_sw * tl_sw:
+					continue
+			elif not E.panes.is_empty():
+				# Issue 4134: fine only along the outline, where a step or a point would blur; plain elsewhere
+				var m := (pa + pb) * 0.5 - E.c
+				if l2 <= E.R * E.R * 0.16 and absf(E.near_edge(m.dot(E.t1), m.dot(E.t2))) > E.R * 0.15:
 					continue
 			return true
 	return false
@@ -1452,6 +1784,59 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 			_sw_tri_exact(pt, lo, p2_in, p2_out, nrm, col_in)
 
 
+# Issue 4134: the broken edge of chitin (Chorus) and obsidian (Eclipse), in place of one flat strip drawn twice. Every
+# point of it is worked out from the rim point alone, so the next edge round the hole meets it with no gap.
+# Chitin is a rounded lip: the shell swells into the opening and turns under. Obsidian is knapped: a short upper chip and
+# a longer lower one, each taking its own bite, in flat faces that catch the light one by one.
+const RIM_CHITIN := [[0.0, 0.0], [0.14, 0.30], [0.50, 0.46], [0.86, 0.28], [1.0, 0.0]]   # [depth, swell], in thicknesses
+
+
+# The points down through the broken edge at one rim point; nrm gets the rounded lip's normals (empty on obsidian).
+static func _rim_row(E: Ent, at: Vector3, nm: Vector3, nrm: PackedVector3Array) -> PackedVector3Array:
+	var d := at - E.c
+	var wo := E.way_out(d.dot(E.t1), d.dot(E.t2))
+	var inw := -(E.t1 * wo.x + E.t2 * wo.y)
+	inw = inw - nm * inw.dot(nm)
+	inw = inw.normalized() if inw.length_squared() > 1e-8 else Vector3.ZERO
+	var out := PackedVector3Array()
+	if E.v2 == 3:
+		var swell := 0.85 + 0.3 * _nz(at * (6.0 / maxf(E.R, 1e-3)))
+		for s: Array in RIM_CHITIN:
+			out.append(at - nm * (E.th * float(s[0])) + inw * (E.th * float(s[1]) * swell))
+			nrm.append((nm * (1.0 - 2.0 * float(s[0])) + inw * (0.35 + 2.0 * float(s[1]))).normalized())
+		return out
+	var bite := absf(_nz(at * (9.0 / maxf(E.R, 1e-3)) + Vector3(E.p[1], E.p[2], E.p[3])))
+	var deep := absf(_nz(at * (7.0 / maxf(E.R, 1e-3)) + Vector3(E.p[4], E.p[0], E.p[6])))
+	out.append(at)
+	out.append(at - nm * (E.th * (0.18 + 0.18 * bite)) + inw * (E.th * (0.16 + 0.22 * bite)))
+	out.append(at - nm * (E.th * (0.60 + 0.18 * deep)) + inw * (E.th * (0.30 + 0.26 * deep)))
+	out.append(at - nm * E.th)
+	return out
+
+
+static func _broken_rim(pt: Part, E: Ent, a: Vector3, b: Vector3, na: Vector3, nb: Vector3) -> void:
+	var sa := PackedVector3Array()
+	var sb := PackedVector3Array()
+	var ra := _rim_row(E, a, na, sa)
+	var rb := _rim_row(E, b, nb, sb)
+	var mid := (a + b) * 0.5
+	var open := E.c + E.n * E.R * 0.4 - mid
+	var tone := 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3))
+	for k in ra.size() - 1:
+		var flat := (rb[k] - ra[k]).cross(ra[k + 1] - ra[k]) + (rb[k + 1] - ra[k + 1]).cross(rb[k + 1] - rb[k])
+		if flat.length_squared() < 1e-18:
+			continue
+		flat = flat.normalized()
+		if flat.dot(open) < 0.0:
+			flat = -flat
+		if sa.is_empty():
+			_quad(pt, ra[k], rb[k], rb[k + 1], ra[k + 1], flat, Color(PART_LIP, clampf(tone + 0.25 * float(k - 1), 0.0, 1.0), 0, 1))
+		else:
+			var col := Color(PART_LIP, tone, 0, 1)
+			_tri(pt, ra[k], rb[k], rb[k + 1], sa[k], sb[k], sb[k + 1], flat, col)
+			_tri(pt, ra[k], rb[k + 1], ra[k + 1], sa[k], sb[k + 1], sa[k + 1], flat, col)
+
+
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
 # arrays or null], parts: [Part per entry], ms}.
 static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HULL.GeometryCancel = null) -> Dictionary:
@@ -1542,8 +1927,7 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 			_quad(pt, a, b, bm, am, (inw + na).normalized(), col)
 			_quad(pt, am, bm, b2, a2, (inw - na).normalized(), col)
 			continue
-		_quad(pt, a, b, b2, a2, inw, col)
-		_quad(pt, a, b, b2, a2, -inw, col)
+		_broken_rim(pt, E, a, b, na, nb)
 	if not sw_edges.is_empty():
 		_emit_sunward_rim(sw_edges, ents, parts)
 	var hull: Variant = job.get("hull")
@@ -2392,10 +2776,9 @@ static func _golden_enters_cut(x0: float, y0: float, dx: float, dy: float, ta: f
 
 
 # Exact 64-bit segment-vs-cut test on a height-clipped segment (h in [h_lo, h_hi]).
-# Clips to the 3D cutr2 sphere (and 2D r_max circle when r_max > 0), checks closest-to-origin and 32 uniform steps,
+# Clips to the 3D cutr2 sphere and the outline's own reach, checks closest-to-origin and 32 uniform steps,
 # then runs golden-section search on any sub-interval whose Lipschitz lower bound can cross edge == 0.0.
-static func _seg_enters_cut_local(x0: float, y0: float, h0: float, x1: float, y1: float, h1: float,
-		E: Ent, r_max: float, lip_base: float) -> bool:
+static func _seg_enters_cut_local(x0: float, y0: float, h0: float, x1: float, y1: float, h1: float, E: Ent) -> bool:
 	var dx := x1 - x0
 	var dy := y1 - y0
 	var dh := h1 - h0
@@ -2416,25 +2799,26 @@ static func _seg_enters_cut_local(x0: float, y0: float, h0: float, x1: float, y1
 	var a2 := dx * dx + dy * dy
 	if a2 <= 1e-24:
 		return E.edge(x0, y0) < 0.0
-	if r_max > 0.0:
-		var b2 := 2.0 * (x0 * dx + y0 * dy)
-		var c2 := x0 * x0 + y0 * y0 - r_max * r_max
-		var disc2 := b2 * b2 - 4.0 * a2 * c2
-		if disc2 < 0.0:
-			return false
-		var sq2 := sqrt(disc2)
-		var inv2 := 0.5 / a2
-		t0 = maxf(t0, (-b2 - sq2) * inv2)
-		t1 = minf(t1, (-b2 + sq2) * inv2)
-		if t0 > t1:
-			return false
+	var r_max := E.reach() * (1.0 if E.panes.is_empty() else 1.0 + 1e-6)
+	var b2 := 2.0 * (x0 * dx + y0 * dy)
+	var c2 := x0 * x0 + y0 * y0 - r_max * r_max
+	var disc2 := b2 * b2 - 4.0 * a2 * c2
+	if disc2 < 0.0:
+		return false
+	var sq2 := sqrt(disc2)
+	var inv2 := 0.5 / a2
+	t0 = maxf(t0, (-b2 - sq2) * inv2)
+	t1 = minf(t1, (-b2 + sq2) * inv2)
+	if t0 > t1:
+		return false
 	var tc := clampf(-(x0 * dx + y0 * dy) / a2, t0, t1)
 	var cx := x0 + dx * tc
 	var cy := y0 + dy * tc
 	if E.edge(cx, cy) < 0.0:
 		return true
-	var lip := lip_base
-	if lip <= 0.0:
+	# Straight panes: edge is a distance to flat sides, so it never changes faster than the step along the segment.
+	var lip := 1.0 + 1e-6
+	if E.panes.is_empty():
 		# Round cut: E.edge(cx, cy) >= 0 implies r(t) >= r(tc) >= 0.70 * R across [t0, t1].
 		# |d(edge)/ds| <= 1 + max|rh'(a)| / r_min = 1 + 1.38 * R / r_min.
 		var r_min := maxf(sqrt(cx * cx + cy * cy), 0.70 * E.R)
@@ -2461,6 +2845,92 @@ static func _seg_enters_cut_local(x0: float, y0: float, h0: float, x1: float, y1
 				return true
 		t_prev = t_curr
 		f_prev = f_curr
+	return false
+
+
+# Is this box in (t1, t2) clear of every row of E's outline table? A quick no before the exact clips: a row lies wholly
+# inside its own corner circle.
+static func _clear_of(E: Ent, x0: float, y0: float, x1: float, y1: float) -> bool:
+	for i in range(0, E.panes.size(), Ent.PANE):
+		var dx := E.panes[i] - clampf(E.panes[i], x0, x1)
+		var dy := E.panes[i + 1] - clampf(E.panes[i + 1], y0, y1)
+		if dx * dx + dy * dy < E.panes[i + 2] * E.panes[i + 2]:
+			return false
+	return true
+
+
+# Does this height-clipped polygon (local x, y, h triples) enter the outline row at i? Clipped strictly against the pane's
+# own sides (no inward inset), so a tiny corner graze (edge < 0.0) is caught. poly is read, never changed.
+static func _tri_enters_pane(poly: Array[float], E: Ent, i: int) -> bool:
+	var px0 := E.panes[i]
+	var py0 := E.panes[i + 1]
+	var sides := int(E.panes[i + 3])
+	var lx := INF
+	var ly := INF
+	var hx := -INF
+	var hy := -INF
+	for k in range(0, poly.size(), 3):
+		lx = minf(lx, poly[k])
+		hx = maxf(hx, poly[k])
+		ly = minf(ly, poly[k + 1])
+		hy = maxf(hy, poly[k + 1])
+	var bx := px0 - clampf(px0, lx, hx)
+	var by := py0 - clampf(py0, ly, hy)
+	if bx * bx + by * by >= E.panes[i + 2] * E.panes[i + 2]:
+		return false
+	var seg := TAU / E.panes[i + 3]
+	var src := poly
+	var dst: Array[float] = []
+	var spare: Array[float] = []
+	for j in sides:
+		var ang := E.panes[i + 4] + (float(j) + 0.5) * seg
+		var nx := cos(ang)
+		var ny := sin(ang)
+		_clip_poly_plane_local(src, nx, ny, 0.0, E.panes[i + 5] + nx * px0 + ny * py0, dst)
+		if dst.is_empty():
+			return false
+		var tmp := spare if j == 0 else src
+		src = dst
+		dst = tmp
+	var n_pts := src.size() / 3
+	var qx := 0.0
+	var qy := 0.0
+	var qh := 0.0
+	for k in n_pts:
+		var px := src[k * 3]
+		var py := src[k * 3 + 1]
+		var ph := src[k * 3 + 2]
+		if _local_in_cut(px, py, ph, E):
+			return true
+		var ni := ((k + 1) % n_pts) * 3
+		if _local_in_cut(0.5 * (px + src[ni]), 0.5 * (py + src[ni + 1]), 0.5 * (ph + src[ni + 2]), E):
+			return true
+		qx += px
+		qy += py
+		qh += ph
+	var inv_n := 1.0 / float(n_pts)
+	qx *= inv_n
+	qy *= inv_n
+	qh *= inv_n
+	if _local_in_cut(qx, qy, qh, E):
+		return true
+	if E.edge(qx, qy) < 0.0:
+		for k in n_pts:
+			var px := src[k * 3]
+			var py := src[k * 3 + 1]
+			var ph := src[k * 3 + 2]
+			var ni := ((k + 1) % n_pts) * 3
+			var ex := src[ni] - px
+			var ey := src[ni + 1] - py
+			var eh := src[ni + 2] - ph
+			var e2 := ex * ex + ey * ey + eh * eh
+			var te := clampf(-(px * ex + py * ey + ph * eh) / e2, 0.0, 1.0) if e2 > 1e-24 else 0.0
+			var mx := px + ex * te
+			var my := py + ey * te
+			var mh := ph + eh * te
+			if mx * mx + my * my + mh * mh < E.cutr2:
+				if _local_in_cut(mx + (qx - mx) * 1e-4, my + (qy - my) * 1e-4, mh + (qh - mh) * 1e-4, E):
+					return true
 	return false
 
 
@@ -2494,6 +2964,8 @@ static func _tri_enters_cut(a: Vector3, b: Vector3, c: Vector3, E: Ent,
 	var by := dbx * float(E.t2.x) + dby * float(E.t2.y) + dbz * float(E.t2.z)
 	var cx := dcx * float(E.t1.x) + dcy * float(E.t1.y) + dcz * float(E.t1.z)
 	var cy := dcx * float(E.t2.x) + dcy * float(E.t2.y) + dcz * float(E.t2.z)
+	if not E.panes.is_empty() and _clear_of(E, minf(ax, minf(bx, cx)), minf(ay, minf(by, cy)), maxf(ax, maxf(bx, cx)), maxf(ay, maxf(by, cy))):
+		return false
 	if _local_in_cut(ax, ay, ah, E) or _local_in_cut(bx, by, bh, E) or _local_in_cut(cx, cy, ch, E):
 		return true
 	if _local_in_cut(0.5 * (ax + bx), 0.5 * (ay + by), 0.5 * (ah + bh), E) \
@@ -2528,82 +3000,12 @@ static func _tri_enters_cut(a: Vector3, b: Vector3, c: Vector3, E: Ent,
 		var tmp_l := clip_a
 		clip_a = clip_b
 		clip_b = tmp_l
-	if E.facets > 2:
-		var seg := TAU / float(E.facets)
-		# Clip strictly against the exact facet boundary (no inward inset) so tiny corner grazes (edge < 0.0) are caught.
-		var r_ap := E.R * cos(seg * 0.5)
-		var src := clip_a
-		var dst := clip_b
-		for j in E.facets:
-			var ang := E.p[5] + (float(j) + 0.5) * seg
-			_clip_poly_plane_local(src, cos(ang), sin(ang), 0.0, r_ap, dst)
-			if dst.is_empty():
-				return false
-			var tmp := src
-			src = dst
-			dst = tmp
-		var n_pts := src.size() / 3
-		var qx := 0.0
-		var qy := 0.0
-		var qh := 0.0
-		for i in n_pts:
-			var px := src[i * 3]
-			var py := src[i * 3 + 1]
-			var ph := src[i * 3 + 2]
-			if _local_in_cut(px, py, ph, E):
+	if not E.panes.is_empty():
+		for i in range(0, E.panes.size(), Ent.PANE):
+			if _tri_enters_pane(clip_a, E, i):
 				return true
-			var ni := ((i + 1) % n_pts) * 3
-			if _local_in_cut(0.5 * (px + src[ni]), 0.5 * (py + src[ni + 1]), 0.5 * (ph + src[ni + 2]), E):
-				return true
-			qx += px
-			qy += py
-			qh += ph
-		var inv_n := 1.0 / float(n_pts)
-		qx *= inv_n
-		qy *= inv_n
-		qh *= inv_n
-		if _local_in_cut(qx, qy, qh, E):
-			return true
-		if E.edge(qx, qy) < 0.0:
-			for i in n_pts:
-				var px := src[i * 3]
-				var py := src[i * 3 + 1]
-				var ph := src[i * 3 + 2]
-				var ni := ((i + 1) % n_pts) * 3
-				var ex := src[ni] - px
-				var ey := src[ni + 1] - py
-				var eh := src[ni + 2] - ph
-				var e2 := ex * ex + ey * ey + eh * eh
-				var te := clampf(-(px * ex + py * ey + ph * eh) / e2, 0.0, 1.0) if e2 > 1e-24 else 0.0
-				var mx := px + ex * te
-				var my := py + ey * te
-				var mh := ph + eh * te
-				if mx * mx + my * my + mh * mh < E.cutr2:
-					if _local_in_cut(mx + (qx - mx) * 1e-4, my + (qy - my) * 1e-4, mh + (qh - mh) * 1e-4, E):
-						return true
 		return false
 	var poly := clip_a
-	var r_max := E.R * 1.30
-	var lip_base := 0.0
-	if E.square:
-		var ca := cos(E.p[5])
-		var sa := sin(E.p[5])
-		var lim := E.R * 1.10
-		_clip_poly_plane_local(clip_a, ca, sa, 0.0, lim, clip_b)
-		if clip_b.is_empty():
-			return false
-		_clip_poly_plane_local(clip_b, -ca, -sa, 0.0, lim, clip_a)
-		if clip_a.is_empty():
-			return false
-		_clip_poly_plane_local(clip_a, -sa, ca, 0.0, lim, clip_b)
-		if clip_b.is_empty():
-			return false
-		_clip_poly_plane_local(clip_b, sa, -ca, 0.0, lim, clip_a)
-		if clip_a.is_empty():
-			return false
-		poly = clip_a
-		r_max = 0.0
-		lip_base = 1.85
 	var m := poly.size() / 3
 	var qx := 0.0
 	var qy := 0.0
@@ -2636,7 +3038,7 @@ static func _tri_enters_cut(a: Vector3, b: Vector3, c: Vector3, E: Ent,
 		var i0 := i * 3
 		var i1 := ((i + 1) % m) * 3
 		if _seg_enters_cut_local(poly[i0], poly[i0 + 1], poly[i0 + 2],
-				poly[i1], poly[i1 + 1], poly[i1 + 2], E, r_max, lip_base):
+				poly[i1], poly[i1 + 1], poly[i1 + 2], E):
 			return true
 	return false
 
@@ -2896,7 +3298,10 @@ static func _tris_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 			# Preserve exact reversed topological winding from outer CW (i0, i1, i2) so inner skin joins
 			# the Sunward bevel rim and adjacent inner-skin faces with consistent opposite half-edge directions.
 			_sw_skin_tri_exact(pt, Dp[i0] - n0 * Eo.th, Dp[i2] - n2 * Eo.th, Dp[i1] - n1 * Eo.th, -n0, -n2, -n1, Color(PART_SKIN, shade, 0, 1))
-		elif Eo.v2 != 4:
+		elif Eo.v2 != 4 and nsum.dot(Eo.n) > -0.75:
+			# Issue 4134: nor does a plate's own inner wall. Built hulls are double walled, and "a plate's thickness in" from a
+			# face that looks into the ship is out: it drew the wall again on top of the plating, as dark ragged patches
+			# round a Directorate bay.
 			_tri(pt, Dp[i0] - n0 * Eo.th, Dp[i1] - n1 * Eo.th, Dp[i2] - n2 * Eo.th, -n0, -n1, -n2, -nsum, Color(PART_SKIN, shade, 0, 1))
 		if maxf(pm[i0], maxf(pm[i1], pm[i2])) > Eo.R * 0.01 and not Eo.through and not authored:
 			_cup_tri(pt, Eo, lents, a, b, c, nsum)
@@ -2988,7 +3393,7 @@ static func _throat(pt: Part, E: Ent, wound_kind := 0) -> void:
 		for j in [i, (i + 1) % count]:
 			var angle := float(j) * TAU / count
 			var radial := E.t1 * cos(angle) + E.t2 * sin(angle)
-			var rr := E.rh(angle)
+			var rr := E.reach_at(angle)
 			if wound_kind == 1: radial = E.t1 * cos(angle) * 1.15 + E.t2 * sin(angle) * 0.8
 			rings.append(E.c + radial * rr * 1.04 - E.n * E.th * 0.2)
 			rings.append(centre + radial * rr * 0.58)
@@ -3541,12 +3946,18 @@ static func _mouth_uniforms(ents: Array, skin: Array = []) -> Dictionary:
 		var E: Ent = e
 		if not E.has_cut():
 			continue
-		var centers: Array = [[E.c, E.R, 4.0 if E.facets > 2 else (1.0 if E.square else (2.0 if E.kind == K_SLOT else 0.0))]]
+		var centers: Array = [[E.c, E.R, 2.0 if E.kind == K_SLOT else 0.0, E.p[5], 0.0]]
+		if not E.panes.is_empty():
+			# Issue 4134: one straight-edged mouth per row of the outline table. The shader drops what any mouth cuts, so
+			# the hole on screen is the same union of panes Ent.edge answers for.
+			centers = []
+			for i in range(0, E.panes.size(), Ent.PANE):
+				centers.append([E.c + E.t1 * E.panes[i] + E.t2 * E.panes[i + 1], E.panes[i + 2], 4.0, E.panes[i + 4], E.panes[i + 3]])
 		if E.kind == K_CLUSTER:
 			centers = []
 			for sub in E.subs:
 				if sub.z < 0.0:
-					centers.append([E.c + E.t1 * sub.x + E.t2 * sub.y, -sub.z, 3.0])
+					centers.append([E.c + E.t1 * sub.x + E.t2 * sub.y, -sub.z, 3.0, E.p[5], 0.0])
 		for spec in centers:
 			if int(out["count"]) >= HULL.MOUTHS:
 				push_error("breach shader mouth capacity exceeded")
@@ -3557,7 +3968,7 @@ static func _mouth_uniforms(ents: Array, skin: Array = []) -> Dictionary:
 			out["axes"].append(Vector4(E.n.x, E.n.y, E.n.z, E.cut))
 			out["tangents"].append(Vector4(tangent.x, tangent.y, tangent.z, E.hl))
 			out["shapes"].append(Vector4(spec[2], E.p[0], E.p[1], E.p[2]))
-			out["tears"].append(Vector4(E.p[5], E.p[3], E.p[4], float(E.facets)))
+			out["tears"].append(Vector4(spec[3], E.p[3], E.p[4], spec[4]))
 			out["count"] = int(out["count"]) + 1
 	if int(out["count"]) == 0:
 		return {"count": 0}
@@ -3855,18 +4266,29 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 	match rim:
 		"ragged":
 			bend = 1.3; buckle = 0.2
-		"modular", "stepped", "facet":
+		"modular":
+			# Issue 4134: the broken panels peel a short way out along their own sides (was a flat, unbent square)
+			bend = 0.62; buckle = 0.02
+		"stepped", "facet":
 			bend = 0.0; buckle = 0.02
 		"chitin":
 			bend = 0.35; buckle = 0.035
 	var e := hole(hull, cc, nn, r, bend, buckle, seed_v, style)
 	e.v2 = kind
 	match rim:
-		"modular", "stepped":
-			e.square = true
+		"modular":
+			e.set_panes(_bay_rows(e))
+			e.k = 5.0
+			e.w = r * 0.24
+		"stepped":
+			e.set_panes(_fissure_rows(e))
 			e.k = 1.0
+			# No skin decal round an obsidian hole: the Eclipse one paints a square chip with a lit seam, a flat box round a
+			# fissure that now has its own chipped bevels. Weapon marks keep theirs.
+			e.ov = 0.0
+			e.halo = 0.0
 		"facet":
-			e.facets = 6 + int(e.p[6] / TAU * 3.0)
+			e.set_panes(_star_rows(e))
 			e.k = 1.0
 			# The first inward hit can be another pearl-shell layer. Use the validated stack depth so the
 			# collar isn't hidden behind that layer. The thin-plate guard below still owns real chips.
@@ -3876,7 +4298,16 @@ static func place_hole(hull, c: Vector3, n: Vector3, R: float, seed_v: float, fa
 		"chitin":
 			e.w = r * 0.22
 	var L: float = hull.L if hull != null else r * 20.0
-	e.th = minf(maxf(Dt * 0.14, L * 0.008), r * 0.24) if Dt < 1e8 else r * 0.24
+	# Issue 4134: scrap plate and chitin show as much real thickness on the broken edge as the Crusade's forged plate does
+	var heavy := rim == "ragged" or rim == "chitin"
+	e.th = minf(maxf(Dt * (0.18 if heavy else 0.14), L * (0.011 if heavy else 0.008)), r * 0.24) if Dt < 1e8 else r * 0.24
+	if not e.panes.is_empty():
+		# the steps and points need finer plating than a round hole (glass hulls are already built fine), and the cut's reach
+		# covers the longest of them
+		e.tess = r * (0.30 if rim == "facet" else 0.22)
+		var cr_p := maxf(r * 1.35, e.reach() + r * 0.04) + e.w
+		e.cutr2 = cr_p * cr_p
+		e.treach = cr_p
 	if faction == "sunward" and absf(bend) > 0.05:
 		# Issue 2966 r12 + polish: refine Sunward plating around breaches so peeled armor rolls smoothly as thick
 		# bent forged plate rather than 1 to 2 coarse angular triangles.
@@ -4131,41 +4562,54 @@ static func _glass_mouth(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Ar
 	var ends: Array = []
 	var depth := minf(E.cut * 0.88, E.R * 0.9)
 	var start := minf(E.th * 0.9, depth * 0.25)
-	var seg := TAU / float(E.facets)
-	var n_s := E.facets * 2
+	# Issue 4134: the walk follows the outline table's own corners, so the collar has every point and every missing pane
+	# the cut has. A long side gets a sample part way along it, on the side itself.
+	var walk := PackedVector2Array()
+	for j in E.rim.size():
+		var c0 := E.rim[j]
+		var c1 := E.rim[(j + 1) % E.rim.size()]
+		if walk.is_empty() or walk[walk.size() - 1].distance_to(c0) > E.R * 0.05:
+			walk.append(c0)
+		if c0.distance_to(c1) > E.R * 0.36:
+			walk.append(c0.lerp(c1, r.randf_range(0.35, 0.65)))
+	var n_s := walk.size()
 	var rows: Array[PackedVector3Array] = []
 	var tops: PackedFloat32Array = PackedFloat32Array()
+	# Each run of two or three samples is one slab of glass that cleaved its own way: one breaks off shallow and leaves a
+	# broad shelf, the next drops deep and steep, so the collar never repeats the outline ring by ring.
+	var ledge := 0.0
+	var shelf := 0.0
+	var foot := 0.0
+	var run := 0
 	for s in n_s:
-		var j := s >> 1
-		var a0 := E.p[5] + seg * j
-		var outline: Vector3
-		var dir: Vector3
-		if s % 2 == 0:
-			dir = E.t1 * cos(a0) + E.t2 * sin(a0)
-			outline = E.c + dir * E.R
-		else:
-			# a point on the straight pane edge itself, so the lip follows the hull's polygon cut exactly
-			var c0 := E.c + (E.t1 * cos(a0) + E.t2 * sin(a0)) * E.R
-			var c1 := E.c + (E.t1 * cos(a0 + seg) + E.t2 * sin(a0 + seg)) * E.R
-			outline = c0.lerp(c1, r.randf_range(0.35, 0.65))
-			dir = (outline - E.c).normalized()
-		var rr := (outline - E.c).length()
+		if run <= 0:
+			run = r.randi_range(2, 3)
+			var shallow := ledge > 0.36
+			ledge = r.randf_range(0.20, 0.34) if shallow else r.randf_range(0.42, 0.58)
+			shelf = r.randf_range(0.08, 0.17) if shallow else r.randf_range(0.0, 0.03)
+			foot = r.randf_range(-0.07, 0.07)
+		run -= 1
+		var dir := (E.t1 * walk[s].x + E.t2 * walk[s].y).normalized()
+		var outline := E.c + E.t1 * walk[s].x + E.t2 * walk[s].y
+		var rr := walk[s].length()
 		var top_s := _skin_top(hull, E, outline)
 		tops.append(top_s)
 		# odd samples jut in or out on their own, so no ring is a clean concentric circle
 		var jag := r.randf_range(-0.07, 0.07) + (0.04 if s % 2 == 1 and r.randf() < 0.5 else 0.0)
-		var cleave := lerpf(start, depth, r.randf_range(0.06, 0.18))
-		var step_depth := lerpf(start, depth, r.randf_range(0.24, 0.40))
+		var cleave := lerpf(start, depth, r.randf_range(0.06, 0.16))
+		var step_depth := lerpf(start, depth, ledge + r.randf_range(-0.03, 0.06))
 		var f1 := r.randf_range(0.84, 0.94) + jag * 0.4
-		var f2 := f1 - r.randf_range(0.05, 0.10)
+		var f2 := f1 - r.randf_range(0.05, 0.10) - shelf
 		var f3 := f2 - r.randf_range(0.06, 0.11)
-		var f4 := r.randf_range(0.47, 0.56) + jag
+		# the last wall stops short of the middle, however near the outline comes, so the room behind stays open
+		var f4 := maxf(minf(r.randf_range(0.47, 0.56) + jag + foot, f3 - 0.05), E.R * 0.34 / rr)
+		var f5 := maxf(f4 - r.randf_range(0.05, 0.1), E.R * 0.29 / rr)
 		var p0 := _sink(hull, E, outline + E.n * (top_s - start), 0.002, top_s)
 		var p1 := _sink(hull, E, E.c + dir * rr * f1 + E.n * (top_s - cleave), 0.002, top_s)
 		var p2 := _sink(hull, E, E.c + dir * rr * f2 + E.n * (top_s - step_depth), 0.002, top_s)
 		var p3 := _sink(hull, E, E.c + dir * rr * f3 + E.n * (top_s - (step_depth + depth * 0.04)), 0.002, top_s)
 		var p4 := _sink(hull, E, E.c + dir * rr * f4 + E.n * (top_s - (depth * r.randf_range(0.86, 1.0))), 0.002, top_s)
-		var p5 := _sink(hull, E, E.c + dir * rr * (f4 - r.randf_range(0.05, 0.1)) + E.n * (top_s - depth), 0.002, top_s)
+		var p5 := _sink(hull, E, E.c + dir * rr * f5 + E.n * (top_s - depth), 0.002, top_s)
 		rows.append(PackedVector3Array([p0, p1, p2, p3, p4, p5]))
 	for s in n_s:
 		var a := rows[s]
@@ -4196,6 +4640,7 @@ static func _glass_mouth(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Ar
 		var a := rows[s]
 		var b := rows[(s + 1) % n_s]
 		var seg_top := minf(tops[s], tops[(s + 1) % n_s])
+		var side_len := (b[0] - a[0]).length()
 		var edge_dir := (b[0] - a[0]).normalized()
 		# A crystal splinter on every pane edge (a second, smaller one on some), leaning inward and down from the lip.
 		for q in (2 if r.randf() < 0.35 else 1):
@@ -4203,18 +4648,19 @@ static func _glass_mouth(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Ar
 			var inner := (a[2] + b[2]) * 0.5
 			var tip := base.lerp(inner, r.randf_range(0.7, 1.15) * (1.0 if q == 0 else 0.6))
 			tip = E.c + (tip - E.c) - E.n * E.R * r.randf_range(0.0, 0.08)
-			var w := E.R * r.randf_range(0.08, 0.15) * (1.0 if q == 0 else 0.7)
+			var w := minf(E.R * r.randf_range(0.08, 0.15), side_len * 0.6) * (1.0 if q == 0 else 0.7)
 			_crystal(hull, pt, E, base, tip, edge_dir.rotated(E.n, r.randf_range(-0.35, 0.35)), w, Color(PART_LIP, r.randf_range(0.75, 1.0), 0.75, 1), seg_top)
 			if q == 0 and r.randf() < 0.3:
 				ends.append([tip, (tip - base).normalized()])
-		# A snapped cane on about half the pane edges: from under the skin out past the cleave line.
-		if s % 2 == 0 and r.randf() < 0.6:
+		# A snapped cane on about a third of the longer pane edges: from under the skin out past the cleave line.
+		if side_len > E.R * 0.16 and r.randf() < 0.34:
 			var mid := (a[0] + b[0]) * 0.5
 			var out := (mid - E.c)
 			out = (out - E.n * out.dot(E.n)).normalized()
 			var w := E.R * r.randf_range(0.06, 0.10)
 			var root := mid + out * E.R * 0.1 - E.n * (w * 0.6)
-			var stub := E.c + out * E.R * r.randf_range(0.68, 0.84) + E.n * (seg_top - (start + w * 0.6 + E.R * r.randf_range(0.0, 0.07)))
+			var lip_r := (mid - E.c - E.n * (mid - E.c).dot(E.n)).length()
+			var stub := E.c + out * maxf(lip_r - E.R * r.randf_range(0.10, 0.26), E.R * 0.5) + E.n * (seg_top - (start + w * 0.6 + E.R * r.randf_range(0.0, 0.07)))
 			var slant := E.n * r.randf_range(0.10, 0.60) + edge_dir * r.randf_range(-0.45, 0.45)
 			_cane(hull, pt, E, root, stub, w, slant, Color(PART_LIP, r.randf_range(0.7, 0.9), GLASS_CANE, 1), seg_top)
 	return ends
@@ -4253,7 +4699,7 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 			var d := (E.t1 if j == 0 else E.t2)
 			_beam(pt, E.c - d * R * 1.2 - n * E.cut * 0.9, E.c + d * R * 1.2 - n * E.cut * 0.9, R * 0.14, E.th * 0.8, n, Color(PART_WALL, 0.6, 0.25, 1))
 		return ends
-	if E.v2 == 4 and E.facets > 2:
+	if E.v2 == 4 and not E.panes.is_empty():
 		return _glass_mouth(hull, pt, E, r)
 	# how open it is behind the rim: a deep gap gets a collar of ribs just inside the lip (R416 5.2, grazing views)
 	var deep := 1e9
@@ -4310,13 +4756,15 @@ static func dress(hull, pt: Part, E: Ent, r: RandomNumberGenerator) -> Array:
 					cp.append(p0.lerp(p1, tt) - n * R * 0.35 * sin(tt * PI))
 				_tube(pt, cp, R * 0.022, R * 0.016, Color(PART_BONE, 0.3, 0.5, 1))
 		5:
-			var d := E.t1
-			var side := E.t2
+			# Issue 4134: the truss lies along the fissure, so its rails run the length of the split and its braces cross it
+			var ax := E.p[5] if not E.panes.is_empty() else 0.0
+			var d := E.t1 * cos(ax) + E.t2 * sin(ax)
+			var side := n.cross(d)
 			for j in 2:
 				var off := (j - 0.5) * R * 0.8
 				_beam(pt, E.c - d * R * 1.2 + side * off - n * lid, E.c + d * R * 1.2 + side * off - n * lid, R * 0.07, R * 0.1, n, Color(PART_WALL, 0.25, 0.25, 1))
 			for j in 4:
-				var x0 := -R * 1.0 + R * 0.5 * j
+				var x0: float = R * [-1.1, -0.64, 0.14, 0.6][j]   # a wider bay in the middle keeps the room behind in sight
 				_beam(pt, E.c + d * x0 - side * R * 0.4 - n * lid, E.c + d * (x0 + R * 0.5) + side * R * 0.4 - n * lid, R * 0.04, R * 0.05, n, Color(PART_WALL, 0.2, 0.25, 1))
 			for j in 2:
 				var off := (j - 0.5) * R * 0.45

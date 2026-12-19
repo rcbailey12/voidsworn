@@ -562,13 +562,16 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
 
 
 # Issue 2966 r6: bind the hull finish (PLATE_FINISH) for a faction. Off, and unchanged, for a faction with no wound.plate.
+# Issue 4134: every faction now has a plate tone, but the finish itself is forged iron (hammer scale, metal 0.6, a scorched
+# lip). Glass, chitin and obsidian never take it: they keep their own wound shading, whatever their row says.
 static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}) -> bool:
 	if wv.is_empty():
 		wv = (load("res://fx/faction_look.gd").of(faction) as Dictionary).get("wound", {})
 	var tone = wv.get("plate")
 	var look := load("res://render/look.gd")
 	var maps: Array = look.detail_maps(faction)
-	if not tone is Array or (tone as Array).size() < 3 or maps.is_empty():
+	var iron := int(wv.get("kind", 0)) <= 2   # the metal wound kinds, as the wound shader's own metalk test
+	if not iron or not tone is Array or (tone as Array).size() < 3 or maps.is_empty():
 		mat.set_shader_parameter("plate_on", false)
 		return false
 	mat.set_shader_parameter("plate_on", true)

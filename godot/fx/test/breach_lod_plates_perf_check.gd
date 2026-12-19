@@ -293,8 +293,7 @@ func _test_six_sided_breach_lod_filter() -> void:
 	# and distant unaffected triangles are preserved.
 	var c := Vector3(0.0, 2.5, 0.0)
 	var E = BREACH.hole(null, c, Vector3.UP, 2.0, 0.0, 0.02, 4.2, BREACH.S_BREACH)
-	E.facets = 6
-	E.p[5] = 0.0
+	E.set_panes([[0.0, 0.0, E.R, 6, 0.0]])   # issue 4134: one six-sided row of the outline table
 	E.cut = 1.0
 	var pt_at := func(u: float, v: float) -> Vector3:
 		return E.c + E.t1 * u + E.t2 * v
