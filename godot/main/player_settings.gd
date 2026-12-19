@@ -4,6 +4,8 @@ extends RefCounted
 const PATH := "user://settings.json"
 const NEBULA_WAKE_DEFAULT := true
 const BATTLE_DECK_COLLAPSED_DEFAULT := false
+const KEY_BINDINGS_KEY := "key_bindings"
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 
 
 # Use the same choices as the title and battle menus. JSON numbers parse as floats.
@@ -14,6 +16,8 @@ const VOLUMES := ["volume", "music_volume", "effects_volume", "tactical_volume"]
 
 
 static func _valid(key: String, value: Variant) -> bool:
+	if key == KEY_BINDINGS_KEY:
+		return value is Dictionary
 	if key in SWITCHES:
 		return value is bool
 	if key in VOLUMES:
@@ -32,10 +36,13 @@ static func read_file(path: String, salvage := false) -> Variant:
 		return null
 	var safe := {}
 	for key in j.data:
-		if not (key in SWITCHES or key in VOLUMES or CHOICES.has(key)):
+		if not (key in SWITCHES or key in VOLUMES or CHOICES.has(key) or key == KEY_BINDINGS_KEY):
 			continue   # Unknown or retired preferences never enter live settings.
 		if _valid(key, j.data[key]):
-			safe[key] = j.data[key]
+			if key == KEY_BINDINGS_KEY:
+				safe[key] = KeyBindings.sanitize_overrides(j.data[key])
+			else:
+				safe[key] = j.data[key]
 		elif not salvage:
 			return null
 	return safe
@@ -49,6 +56,59 @@ static func read_saved() -> Dictionary:
 	# Neither copy is intact. Only override defaults for usable fields in the primary.
 	var partial: Variant = read_file(PATH, true)
 	return partial if partial is Dictionary else {}
+
+
+static func key_bindings_from(settings: Dictionary) -> Dictionary:
+	return KeyBindings.sanitize_overrides(settings.get(KEY_BINDINGS_KEY, {}))
+
+
+static func ensure_key_bindings() -> void:
+	KeyBindings.ensure_defaults()
+
+
+static func apply_key_bindings(settings_or_overrides: Variant = {}) -> Dictionary:
+	var raw: Variant = settings_or_overrides
+	if raw is Dictionary and (raw as Dictionary).has(KEY_BINDINGS_KEY):
+		raw = (raw as Dictionary)[KEY_BINDINGS_KEY]
+	return KeyBindings.apply(raw)
+
+
+static func load_and_apply_key_bindings(path: String = PATH) -> Dictionary:
+	var saved: Variant = read_file(path)
+	if not (saved is Dictionary):
+		saved = read_file(path + ".bak")
+	if not (saved is Dictionary):
+		saved = read_file(path, true)
+	var overrides: Dictionary = saved.get(KEY_BINDINGS_KEY, {}) if saved is Dictionary else {}
+	return KeyBindings.apply(overrides)
+
+
+static func _replace_file(text: String, path: String) -> bool:
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(text)
+	f.flush()
+	var ok := f.get_error() == OK and f.get_length() == text.to_utf8_buffer().size()
+	f.close()
+	if not ok:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	if DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path)) != OK:
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		return false
+	return true
+
+
+static func save_file(path: String, data: Dictionary) -> bool:
+	var text := JSON.stringify(data, "  ")
+	var previous := FileAccess.get_file_as_string(path) if FileAccess.file_exists(path) else ""
+	if previous == text:
+		return true
+	if read_file(path) is Dictionary and not _replace_file(previous, path + ".bak"):
+		return false
+	return _replace_file(text, path)
 
 
 static func nebula_wake(settings: Dictionary, args: Dictionary = {}) -> bool:
