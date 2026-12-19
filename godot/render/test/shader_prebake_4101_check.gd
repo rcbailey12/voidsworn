@@ -135,11 +135,11 @@ func _same_val(got: Variant, want: Variant) -> bool:
 	if want is int:
 		return got is int and int(got) == want
 	if want is Color:
-		return got is Color and (got as Color).is_equal_approx(want)
+		return got is Color and got.is_equal_approx(want)
 	if want is Vector3:
-		return got is Vector3 and (got as Vector3).is_equal_approx(want)
+		return got is Vector3 and got.is_equal_approx(want)
 	if want is Vector4:
-		return got is Vector4 and (got as Vector4).is_equal_approx(want)
+		return got is Vector4 and got.is_equal_approx(want)
 	return got == want
 
 
@@ -167,18 +167,22 @@ func _check_resources() -> void:
 			_check(_same_val(got, defaults[uname]), "%s .tres default '%s' matches (%s vs %s)" % [sname, uname, str(got), str(defaults[uname])])
 
 
+func _norm_lf(s: String) -> String:
+	return s.replace("\r\n", "\n").replace("\r", "\n").strip_edges()
+
+
 func _check_glsl_parity() -> void:
-	var hull_mask := BOARD.HULL_MASK.strip_edges()
-	var ls_glsl := LS.GLSL.strip_edges()
-	_check(BOARD.FILL_SHADER.contains(hull_mask) and BOARD.FILL_SHADER.contains(ls_glsl),
+	var hull_mask := _norm_lf(BOARD.HULL_MASK)
+	var ls_glsl := _norm_lf(LS.GLSL)
+	_check(_norm_lf(BOARD.FILL_SHADER).contains(hull_mask) and _norm_lf(BOARD.FILL_SHADER).contains(ls_glsl),
 		"board_fill.gdshader matches HULL_MASK and LS.GLSL")
-	_check(BOARD.RING_SHADER.contains(hull_mask) and BOARD.RING_SHADER.contains(ls_glsl),
+	_check(_norm_lf(BOARD.RING_SHADER).contains(hull_mask) and _norm_lf(BOARD.RING_SHADER).contains(ls_glsl),
 		"board_ring.gdshader matches HULL_MASK and LS.GLSL")
-	_check(BOARD.OUTLINE_SHADER.contains(hull_mask),
+	_check(_norm_lf(BOARD.OUTLINE_SHADER).contains(hull_mask),
 		"board_outline.gdshader matches HULL_MASK")
 	for pair in [["line_strip", LS.SHADER], ["line_quad", LS.QUAD_SHADER], ["line_mark", LS.MARK_SHADER], ["line_dot", LS.DOT_SHADER]]:
-		_check(str(pair[1]).contains(ls_glsl), "%s.gdshader matches LS.GLSL" % pair[0])
-	_check(WING.TRAIL_MAT.shader.code.strip_edges() == SH.CRAFT_TRAIL.strip_edges(),
+		_check(_norm_lf(str(pair[1])).contains(ls_glsl), "%s.gdshader matches LS.GLSL" % pair[0])
+	_check(_norm_lf(WING.TRAIL_MAT.shader.code) == _norm_lf(SH.CRAFT_TRAIL),
 		"craft_trail.gdshader matches SH.CRAFT_TRAIL")
 
 

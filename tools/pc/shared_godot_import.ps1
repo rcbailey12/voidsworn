@@ -109,6 +109,76 @@ function Get-SharedGodotHash($value) {
   finally { $hasher.Dispose() }
 }
 
+function Get-SharedBytesHash([byte[]]$bytes) {
+  $hasher = [Security.Cryptography.SHA256]::Create()
+  try { return [BitConverter]::ToString($hasher.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
+  finally { $hasher.Dispose() }
+}
+
+function Test-SharedRelativePath($relative) {
+  if (-not ($relative -is [string]) -or -not $relative) { return $false }
+  if ($relative -match '[\x00-\x1f<>:"\\|?*]') { return $false }
+  if ($relative.StartsWith('/') -or $relative.EndsWith('/') -or $relative.Contains('//')) { return $false }
+  foreach ($seg in ($relative -split '/')) {
+    if (-not $seg -or $seg -eq '.' -or $seg -eq '..') { return $false }
+  }
+  return $true
+}
+
+function Resolve-SharedSafePath($base, $relative) {
+  if (-not (Test-SharedRelativePath $relative)) { throw "invalid shared path: $relative" }
+  $baseFull = [IO.Path]::GetFullPath($base).TrimEnd('\', '/')
+  $resolved = Assert-PayloadPath $baseFull $relative
+  $resolvedFull = [IO.Path]::GetFullPath($resolved)
+  $sep = [IO.Path]::DirectorySeparatorChar
+  if (-not $resolvedFull.StartsWith($baseFull + $sep, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "shared path escapes base: $relative"
+  }
+  return $resolvedFull
+}
+
+function Get-SharedFileHashesMap($obj) {
+  if ($null -eq $obj) { return $null }
+  $map = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  if ($obj -is [Collections.IDictionary]) {
+    foreach ($key in $obj.Keys) {
+      if (-not ($key -is [string]) -or -not ($obj[$key] -is [string]) -or $obj[$key] -cnotmatch '\A[0-9a-fA-F]{64}\z') { return $null }
+      if ($map.ContainsKey($key)) { return $null }
+      $map[$key] = $obj[$key].ToLowerInvariant()
+    }
+    return $map
+  }
+  if ($obj -is [PSCustomObject]) {
+    foreach ($prop in $obj.PSObject.Properties) {
+      if ($prop.MemberType -ne 'NoteProperty') { continue }
+      if (-not ($prop.Value -is [string]) -or $prop.Value -cnotmatch '\A[0-9a-fA-F]{64}\z') { return $null }
+      if ($map.ContainsKey($prop.Name)) { return $null }
+      $map[$prop.Name] = $prop.Value.ToLowerInvariant()
+    }
+    return $map
+  }
+  return $null
+}
+
+function Split-SharedImportLinkLine($line) {
+  if (-not ($line -is [string]) -or -not $line) { return $null }
+  $parts = $line -split "`t"
+  if ($parts.Count -eq 1) {
+    $name = $parts[0]
+    $sha = $null
+  } elseif ($parts.Count -eq 2) {
+    $name = $parts[0]
+    $sha = $parts[1]
+    if ($sha -cnotmatch '\A[0-9a-fA-F]{64}\z') { return $null }
+    $sha = $sha.ToLowerInvariant()
+  } else {
+    return $null
+  }
+  if ($name -cnotmatch '\A([^/\\:\t<>|?*"\x00-\x1f]+-[0-9a-f]{32})\.[^/\\:\t<>|?*"\x00-\x1f]+\z' -or
+      $name.EndsWith('.') -or $name.Contains('..')) { return $null }
+  return @{ Name = $name; Stem = $Matches[1]; Sha256 = $sha }
+}
+
 function Get-SharedGodotEngineHash($exe) {
   $hash = (Get-FileHash -LiteralPath $exe).Hash
   if ($exe -match '(?i)_console\.exe$') {
@@ -189,22 +259,23 @@ function Open-PayloadReadLock($pool, $waitSeconds = 60) {
 }
 
 function Clear-SharedImportLinks($project) {
-  $links = Assert-PayloadPath $project '.godot/shared_import_links.txt'
+  $links = Resolve-SharedSafePath $project '.godot/shared_import_links.txt'
   if (-not [IO.File]::Exists($links)) { return }
-  $target = Assert-PayloadPath $project '.godot/imported'
+  $target = Resolve-SharedSafePath $project '.godot/imported'
   $stems = @{}
-  foreach ($name in [IO.File]::ReadAllLines($links)) {
-    if (-not $name) { continue }
-    if ($name -cnotmatch '\A([^/\\:]+-[0-9a-f]{32})\.[^/\\:]+\z') { throw 'invalid private import link receipt' }
-    $stems[$Matches[1]] = $true
+  foreach ($raw in [IO.File]::ReadAllLines($links)) {
+    if (-not $raw) { continue }
+    $entry = Split-SharedImportLinkLine $raw
+    if ($null -eq $entry) { throw 'invalid private import link receipt' }
+    $stems[$entry.Stem] = $true
     if ([IO.Directory]::Exists($target)) {
-      $f = Assert-PayloadPath $target $name
+      $f = Resolve-SharedSafePath $target $entry.Name
       if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) }
     }
   }
   if ([IO.Directory]::Exists($target)) {
     foreach ($stem in $stems.Keys) {
-      $s = Assert-PayloadPath $target "$stem.md5"
+      $s = Resolve-SharedSafePath $target "$stem.md5"
       if ([IO.File]::Exists($s)) { [IO.File]::Delete($s) }
     }
   }
@@ -212,25 +283,39 @@ function Clear-SharedImportLinks($project) {
 }
 
 function Test-SharedImportCheckoutWarm($project) {
-  $cache = Assert-PayloadPath $project '.godot/global_script_class_cache.cfg'
-  $links = Assert-PayloadPath $project '.godot/shared_import_links.txt'
-  $target = Assert-PayloadPath $project '.godot/imported'
+  try {
+    $cache = Resolve-SharedSafePath $project '.godot/global_script_class_cache.cfg'
+    $links = Resolve-SharedSafePath $project '.godot/shared_import_links.txt'
+    $target = Resolve-SharedSafePath $project '.godot/imported'
+  } catch { return $false }
   if (-not [IO.File]::Exists($cache) -or -not [IO.File]::Exists($links) -or -not [IO.Directory]::Exists($target)) {
     return $false
   }
-  $names = @([IO.File]::ReadAllLines($links) | Where-Object { $_ })
-  if (-not $names.Count) { return $false }
+  $lines = @([IO.File]::ReadAllLines($links) | Where-Object { $_ })
+  if (-not $lines.Count) { return $false }
   $stems = @{}
-  foreach ($name in $names) {
-    if ($name -cnotmatch '\A([^/\\:]+-[0-9a-f]{32})\.[^/\\:]+\z') { return $false }
-    $stems[$Matches[1]] = $true
+  $seen = @{}
+  foreach ($raw in $lines) {
+    $entry = Split-SharedImportLinkLine $raw
+    # Require a recorded SHA-256 digest on every tracked link; legacy unhashed receipts fail warm check and re-verify.
+    if ($null -eq $entry -or -not $entry.Sha256) { return $false }
+    if ($seen.ContainsKey($entry.Name)) {
+      if ($seen[$entry.Name] -cne $entry.Sha256) { return $false }
+      continue
+    }
+    $seen[$entry.Name] = $entry.Sha256
+    $stems[$entry.Stem] = $true
     try {
-      if (-not [IO.File]::Exists((Assert-PayloadPath $target $name))) { return $false }
+      $filePath = Resolve-SharedSafePath $target $entry.Name
+      if (-not [IO.File]::Exists($filePath)) { return $false }
+      $actualSha = (Get-FileHash -LiteralPath $filePath -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($actualSha -cne $entry.Sha256) { return $false }
     } catch { return $false }
   }
   foreach ($stem in $stems.Keys) {
     try {
-      if (-not [IO.File]::Exists((Assert-PayloadPath $target "$stem.md5"))) { return $false }
+      $stampPath = Resolve-SharedSafePath $target "$stem.md5"
+      if (-not [IO.File]::Exists($stampPath)) { return $false }
     } catch { return $false }
   }
   return $true
@@ -274,7 +359,11 @@ function Open-SharedImport($root, $project, $exe, $variant, [switch]$ReadOnlySee
         $state.Skips.invalidDonor++; return $false
       }
       if (-not $_.Name.EndsWith("-$compat", [StringComparison]::Ordinal)) { $state.Skips.incompatible++; return $false }
-      if (-not [IO.File]::Exists((Assert-PayloadPath $_.FullName 'ready.json'))) { $state.Skips.notReady++; return $false }
+      try {
+        if (-not [IO.File]::Exists((Resolve-SharedSafePath $_.FullName 'ready.json'))) { $state.Skips.notReady++; return $false }
+      } catch {
+        $state.Skips.invalidDonor++; return $false
+      }
       return $true
     } | Sort-Object @{ Expression = { $_.Name.StartsWith("import-$pin-") }; Descending = $true }, LastWriteTimeUtc -Descending)
     $state.Snapshot = Assert-PayloadPath $pool "import-$pin-$compat"
@@ -289,112 +378,252 @@ function Format-SharedImportEvidence($state, $phase) {
 }
 
 function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
-  # Try the exact pin first, then compatible seeds from other pins. Options and every dependency still have to match.
-  # Corrupt or incomplete donor snapshots are skipped cleanly so callers can fall back to cold --import.
+  # Try the exact pin first, then compatible seeds from other pins. Options, dependencies and SHA-256 digests all
+  # have to match. Corrupt, legacy-unhashed, or malformed donor snapshots are rejected cleanly so callers can fall
+  # back to cold --import without throwing or touching the shared pool.
   $ro = [bool]$ReadOnlySeed -or [bool]$state.ReadOnlySeed
   $candidates = @{}
   foreach ($snapshot in $state.Snapshots) {
-    $manifest = $null
+    $parsedEntries = [Collections.Generic.List[object]]::new()
+    $snapshotValid = $true
     try {
-      $readyPath = Assert-PayloadPath $snapshot.FullName 'ready.json'
+      $readyPath = Resolve-SharedSafePath $snapshot.FullName 'ready.json'
       $manifest = ConvertFrom-Json ([IO.File]::ReadAllText($readyPath))
-      $dataDir = Assert-PayloadPath $snapshot.FullName 'imported'
+      $dataDir = Resolve-SharedSafePath $snapshot.FullName 'imported'
       if (-not [IO.Directory]::Exists($dataDir)) { throw 'missing imported dir' }
-    } catch {
-      $state.Skips.invalidDonor++
-      continue
-    }
-    if ($null -eq $manifest -or $null -eq $manifest.assets) {
-      $state.Skips.invalidDonor++
-      continue
-    }
-    foreach ($entry in @($manifest.assets)) {
-      if ($null -eq $entry -or -not ($entry.path -is [string]) -or $entry.path -cnotmatch '\A[^/].+\.import\z') {
-        $state.Skips.invalidDonor++
-        continue
+      if ($null -eq $manifest -or $null -eq $manifest.PSObject.Properties['assets'] -or $manifest.assets -isnot [Array]) {
+        throw 'missing or invalid assets array'
       }
-      if (-not $candidates.ContainsKey($entry.path)) { $candidates[$entry.path] = [Collections.Generic.List[object]]::new() }
-      $candidates[$entry.path].Add(@{ Snapshot = $snapshot.FullName; Entry = $entry })
-    }
-  }
-  foreach ($relative in $candidates.Keys) {
-    $res = $relative.Substring(0, $relative.Length - 7)
-    $source = Assert-PayloadPath $state.Project $res
-    if (-not [IO.File]::Exists($source)) { $state.Skips.missingSource++; continue }
-    $stem = Get-SlotImportBasename "godot/$res"
-    $stamp = Join-Path $state.Target "$stem.md5"
-    if ([IO.File]::Exists($stamp)) { $state.Skips.privateStamp++; continue } # Private result, validated by Godot.
-    $sidecar = Assert-PayloadPath $state.Project $relative
-    $optionHash = if ([IO.File]::Exists($sidecar)) { (Get-FileHash -LiteralPath $sidecar).Hash }
-    if (-not $optionHash) {
-      $gitApp = Get-SharedGodotGitExe
-      & $gitApp -C $state.Project check-ignore -q -- $relative
-      if ($LASTEXITCODE -ne 0) { $state.Skips.missingOptions++; continue }
-    }
-    $sourceHash = Get-SharedImportSourceHash $state.Project $res $source
-    if (-not $sourceHash) { $state.Skips.unsafeSource++; continue }
-    foreach ($row in $candidates[$relative]) {
-      $entry = $row.Entry
-      if (-not ($entry.source -is [string]) -or $entry.source -cne $sourceHash) { $state.Skips.sourceOrDependency++; continue }
-      if ($optionHash -and ((-not ($entry.options -is [string])) -or $entry.options -cne $optionHash)) { $state.Skips.options++; continue }
-      if (-not $optionHash -and -not $entry.generated) { $state.Skips.notGenerated++; continue }
-      $outputs = @($entry.files | Where-Object { $_ -is [string] })
-      if (-not $outputs.Count -or @($outputs | Where-Object { $_ -cnotmatch ('\A' + [regex]::Escape($stem) + '\.[^/\\:]+\z') -or $_ -eq "$stem.md5" }).Count) {
-        $state.Skips.invalidDonor++
-        continue
-      }
-      if (@($outputs | Where-Object { [IO.File]::Exists((Assert-PayloadPath $state.Target $_)) }).Count) { $state.Skips.privateOutput++; continue }
-      $stampBytes = $null
-      $sidecarBytes = $null
-      $donorInputs = @()
-      try {
+      foreach ($entry in @($manifest.assets)) {
+        if ($null -eq $entry -or -not ($entry.path -is [string]) -or -not $entry.path.EndsWith('.import', [StringComparison]::Ordinal) -or
+            $entry.path.Length -le 7 -or -not (Test-SharedRelativePath $entry.path)) {
+          throw 'invalid manifest asset path'
+        }
+        $res = $entry.path.Substring(0, $entry.path.Length - 7)
+        if (-not (Test-SharedRelativePath $res)) { throw 'invalid manifest resource path' }
+        if (-not ($entry.source -is [string]) -or -not $entry.source) { throw 'missing source hash' }
+        if (-not ($entry.options -is [string]) -or $entry.options -cnotmatch '\A[0-9a-fA-F]{64}\z') { throw 'missing options hash' }
         if (-not ($entry.stamp -is [string]) -or -not $entry.stamp) { throw 'missing stamp' }
         $stampBytes = [Convert]::FromBase64String($entry.stamp)
         if (-not $stampBytes.Length) { throw 'empty stamp' }
-        if (-not $optionHash) {
-          if (-not ($entry.sidecar -is [string]) -or -not $entry.sidecar) { throw 'missing sidecar' }
-          $sidecarBytes = [Convert]::FromBase64String($entry.sidecar)
+        $stampShaProp = $entry.PSObject.Properties['stamp_sha256']
+        if ($null -ne $stampShaProp -and $null -ne $stampShaProp.Value) {
+          if (-not ($stampShaProp.Value -is [string]) -or $stampShaProp.Value -cnotmatch '\A[0-9a-fA-F]{64}\z' -or
+              (Get-SharedBytesHash $stampBytes) -ine $stampShaProp.Value) {
+            throw 'stamp digest mismatch'
+          }
+        }
+        $sidecarBytes = $null
+        $sidecarProp = $entry.PSObject.Properties['sidecar']
+        $hasSidecar = ($null -ne $sidecarProp -and ($sidecarProp.Value -is [string]) -and $sidecarProp.Value.Length -gt 0)
+        if ($hasSidecar) {
+          $sidecarBytes = [Convert]::FromBase64String($sidecarProp.Value)
           if (-not $sidecarBytes.Length) { throw 'empty sidecar' }
+          if ((Get-SharedBytesHash $sidecarBytes) -ine $entry.options) { throw 'sidecar digest mismatch' }
+        } elseif ([bool]$entry.generated) {
+          throw 'missing generated sidecar'
         }
-        $data = Assert-PayloadPath $row.Snapshot 'imported'
+        if ($null -eq $entry.PSObject.Properties['files'] -or $entry.files -isnot [Array]) { throw 'missing files array' }
+        $stem = Get-SlotImportBasename "godot/$res"
+        $outputs = @($entry.files | Where-Object { $_ -is [string] })
+        if (-not $outputs.Count -or $outputs.Count -ne $entry.files.Count -or
+            @($outputs | Select-Object -Unique).Count -ne $outputs.Count -or
+            @($outputs | Where-Object {
+              $_ -cnotmatch ('\A' + [regex]::Escape($stem) + '\.[^/\\:\t<>|?*"\x00-\x1f]+\z') -or
+              $_ -ieq "$stem.md5" -or $_.EndsWith('.') -or $_.Contains('..')
+            }).Count) {
+          throw 'invalid output file list'
+        }
+        $fileHashesProp = $entry.PSObject.Properties['file_hashes']
+        if ($null -eq $fileHashesProp) { throw 'missing file_hashes' }
+        $expectedHashes = Get-SharedFileHashesMap $fileHashesProp.Value
+        if ($null -eq $expectedHashes -or $expectedHashes.Count -ne $outputs.Count) { throw 'incomplete file_hashes' }
         foreach ($name in $outputs) {
-          $inputFile = Assert-PayloadPath $data $name
-          if (-not [IO.File]::Exists($inputFile)) { throw "missing donor file $name" }
-          $donorInputs += @{ Name = $name; Input = $inputFile; Output = (Assert-PayloadPath $state.Target $name); Length = ([IO.FileInfo]::new($inputFile)).Length }
+          if (-not $expectedHashes.ContainsKey($name)) { throw "missing digest for $name" }
         }
+        $parsedEntries.Add(@{
+          Snapshot = $snapshot.FullName
+          DataDir = $dataDir
+          Entry = $entry
+          Res = $res
+          Stem = $stem
+          Outputs = $outputs
+          ExpectedHashes = $expectedHashes
+          StampBytes = $stampBytes
+          SidecarBytes = $sidecarBytes
+        })
+      }
+    } catch {
+      $snapshotValid = $false
+    }
+    if (-not $snapshotValid) {
+      $state.Skips.invalidDonor++
+      continue
+    }
+    foreach ($parsed in $parsedEntries) {
+      $relKey = $parsed.Entry.path
+      if (-not $candidates.ContainsKey($relKey)) { $candidates[$relKey] = [Collections.Generic.List[object]]::new() }
+      $candidates[$relKey].Add($parsed)
+    }
+  }
+
+  $tainted = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  $planned = [ordered]@{}
+  $checkedProject = @{}
+  $pending = [Collections.Generic.Queue[string]]::new()
+  foreach ($k in (@($candidates.Keys) | Sort-Object)) { $pending.Enqueue($k) }
+
+  while ($pending.Count -gt 0) {
+    $relative = $pending.Dequeue()
+    if ($planned.Contains($relative)) { continue }
+    $proj = $checkedProject[$relative]
+    if ($null -eq $proj) {
+      $res = $relative.Substring(0, $relative.Length - 7)
+      $stem = Get-SlotImportBasename "godot/$res"
+      try {
+        $source = Resolve-SharedSafePath $state.Project $res
+        $sidecar = Resolve-SharedSafePath $state.Project $relative
+        $stamp = Resolve-SharedSafePath $state.Target "$stem.md5"
       } catch {
         $state.Skips.invalidDonor++
+        $checkedProject[$relative] = @{ Ok = $false }
         continue
       }
-      $created = @()
-      $linkedOk = $true
-      $linkedBytes = 0L
-      $linksBefore = if ([IO.File]::Exists($state.Links)) { [IO.File]::ReadAllBytes($state.Links) } else { $null }
+      if (-not [IO.File]::Exists($source)) {
+        $state.Skips.missingSource++
+        $checkedProject[$relative] = @{ Ok = $false }
+        continue
+      }
+      if ([IO.File]::Exists($stamp)) {
+        $state.Skips.privateStamp++
+        $checkedProject[$relative] = @{ Ok = $false }
+        continue
+      }
+      $optionHash = if ([IO.File]::Exists($sidecar)) { (Get-FileHash -LiteralPath $sidecar -Algorithm SHA256).Hash }
+      if (-not $optionHash) {
+        $gitApp = Get-SharedGodotGitExe
+        & $gitApp -C $state.Project check-ignore -q -- $relative
+        if ($LASTEXITCODE -ne 0) {
+          $state.Skips.missingOptions++
+          $checkedProject[$relative] = @{ Ok = $false }
+          continue
+        }
+      }
+      $sourceHash = $null
+      try { $sourceHash = Get-SharedImportSourceHash $state.Project $res $source } catch { $sourceHash = $null }
+      if (-not $sourceHash) {
+        $state.Skips.unsafeSource++
+        $checkedProject[$relative] = @{ Ok = $false }
+        continue
+      }
+      $proj = @{
+        Ok = $true
+        Source = $source
+        Sidecar = $sidecar
+        Stamp = $stamp
+        OptionHash = $optionHash
+        SourceHash = $sourceHash
+      }
+      $checkedProject[$relative] = $proj
+    }
+    if (-not $proj.Ok) { continue }
+
+    foreach ($row in $candidates[$relative]) {
+      if ($tainted.Contains($row.Snapshot)) { continue }
+      $entry = $row.Entry
+      if ($entry.source -cne $proj.SourceHash) { $state.Skips.sourceOrDependency++; continue }
+      if ($proj.OptionHash -and ($entry.options -ine $proj.OptionHash)) { $state.Skips.options++; continue }
+      if (-not $proj.OptionHash -and -not [bool]$entry.generated) { $state.Skips.notGenerated++; continue }
+      $hasPrivateOutput = $false
+      foreach ($name in $row.Outputs) {
+        try {
+          if ([IO.File]::Exists((Resolve-SharedSafePath $state.Target $name))) { $hasPrivateOutput = $true; break }
+        } catch { $hasPrivateOutput = $true; break }
+      }
+      if ($hasPrivateOutput) { $state.Skips.privateOutput++; continue }
+
+      $donorInputs = @()
+      $donorValid = $true
       try {
-        foreach ($item in $donorInputs) {
-          # Record first so a stopped seed can be unlinked without touching other files on retry.
-          [IO.File]::AppendAllLines($state.Links, [string[]]@($item.Name))
-          $null = New-Item -ItemType HardLink -Path $item.Output -Target $item.Input -ErrorAction Stop
-          $created += $item.Output
-          $linkedBytes += $item.Length
+        foreach ($name in $row.Outputs) {
+          $inputFile = Resolve-SharedSafePath $row.DataDir $name
+          if (-not [IO.File]::Exists($inputFile)) { throw "missing donor file $name" }
+          $info = [IO.FileInfo]::new($inputFile)
+          if ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "donor file is a link: $name" }
+          $actualSha = (Get-FileHash -LiteralPath $inputFile -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expectedSha = $row.ExpectedHashes[$name]
+          if ($actualSha -cne $expectedSha) { throw "donor digest mismatch for $name" }
+          $donorInputs += @{
+            Name = $name
+            Input = $inputFile
+            Output = (Resolve-SharedSafePath $state.Target $name)
+            Length = $info.Length
+            Sha256 = $expectedSha
+          }
         }
       } catch {
-        $linkedOk = $false
-        foreach ($outPath in $created) {
-          if ([IO.File]::Exists($outPath)) { [IO.File]::Delete($outPath) }
-        }
-        if ($null -ne $linksBefore) { [IO.File]::WriteAllBytes($state.Links, $linksBefore) }
-        elseif ([IO.File]::Exists($state.Links)) { [IO.File]::Delete($state.Links) }
-        $state.Skips.invalidDonor++
+        $donorValid = $false
       }
-      if (-not $linkedOk) { continue }
-      $state.Linked += $linkedBytes
-      if (-not $optionHash) { [IO.File]::WriteAllBytes($sidecar, $sidecarBytes) }
-      [IO.File]::WriteAllBytes($stamp, $stampBytes)
-      if (-not $ro) { [IO.Directory]::SetLastWriteTimeUtc($row.Snapshot, [DateTime]::UtcNow) }
-      $state.Assets++
+      if (-not $donorValid) {
+        $null = $tainted.Add($row.Snapshot)
+        $state.Skips.invalidDonor++
+        $evicted = @($planned.Keys | Where-Object { $planned[$_].Snapshot -ieq $row.Snapshot })
+        foreach ($evKey in $evicted) {
+          $planned.Remove($evKey)
+          $pending.Enqueue($evKey)
+        }
+        continue
+      }
+      $planned[$relative] = @{
+        Snapshot = $row.Snapshot
+        DonorInputs = $donorInputs
+        Stamp = $proj.Stamp
+        StampBytes = $row.StampBytes
+        Sidecar = $proj.Sidecar
+        SidecarBytes = $row.SidecarBytes
+        OptionHash = $proj.OptionHash
+      }
       break
     }
+  }
+
+  foreach ($plan in $planned.Values) {
+    if ($tainted.Contains($plan.Snapshot)) { continue }
+    $created = @()
+    $wroteSidecar = $false
+    $wroteStamp = $false
+    $linkedOk = $true
+    $linkedBytes = 0L
+    $linksBefore = if ([IO.File]::Exists($state.Links)) { [IO.File]::ReadAllBytes($state.Links) } else { $null }
+    try {
+      foreach ($item in $plan.DonorInputs) {
+        # Record filename and verified SHA-256 first so a stopped or corrupt seed can be unlinked cleanly.
+        [IO.File]::AppendAllLines($state.Links, [string[]]@("$($item.Name)`t$($item.Sha256)"))
+        $null = New-Item -ItemType HardLink -Path $item.Output -Target $item.Input -ErrorAction Stop
+        $created += $item.Output
+        $linkedBytes += $item.Length
+      }
+      if (-not $plan.OptionHash) {
+        [IO.File]::WriteAllBytes($plan.Sidecar, $plan.SidecarBytes)
+        $wroteSidecar = $true
+      }
+      [IO.File]::WriteAllBytes($plan.Stamp, $plan.StampBytes)
+      $wroteStamp = $true
+    } catch {
+      $linkedOk = $false
+      if ($wroteStamp -and [IO.File]::Exists($plan.Stamp)) { try { [IO.File]::Delete($plan.Stamp) } catch { } }
+      if ($wroteSidecar -and [IO.File]::Exists($plan.Sidecar)) { try { [IO.File]::Delete($plan.Sidecar) } catch { } }
+      foreach ($outPath in $created) {
+        if ([IO.File]::Exists($outPath)) { try { [IO.File]::Delete($outPath) } catch { } }
+      }
+      if ($null -ne $linksBefore) { [IO.File]::WriteAllBytes($state.Links, $linksBefore) }
+      elseif ([IO.File]::Exists($state.Links)) { [IO.File]::Delete($state.Links) }
+      $state.Skips.invalidDonor++
+    }
+    if (-not $linkedOk) { continue }
+    $state.Linked += $linkedBytes
+    if (-not $ro) { [IO.Directory]::SetLastWriteTimeUtc($plan.Snapshot, [DateTime]::UtcNow) }
+    $state.Assets++
   }
 }
 
@@ -407,8 +636,21 @@ function Invoke-SharedExportImportSeed($root, $project, $exe, $variant = '--head
   if (-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
     return @{ Status = 'skipped'; Assets = 0; Linked = 0L; Lines = @('shared Godot seed: skipped (Godot executable not found)') }
   }
-  if (Test-SharedImportCheckoutWarm $project) {
-    return @{ Status = 'already_warm'; Assets = 0; Linked = 0L; Lines = @('shared Godot seed: checkout already warm; keeping existing verified links') }
+  $linksReceipt = $null
+  try {
+    $linksReceipt = Resolve-SharedSafePath $project '.godot/shared_import_links.txt'
+  } catch {
+    $linksReceipt = $null
+  }
+  if ($linksReceipt -and [IO.File]::Exists($linksReceipt)) {
+    if (Test-SharedImportCheckoutWarm $project) {
+      return @{ Status = 'already_warm'; Assets = 0; Linked = 0L; Lines = @('shared Godot seed: checkout already warm; keeping existing verified links') }
+    }
+    try {
+      Clear-SharedImportLinks $project
+    } catch {
+      return @{ Status = 'fallback'; Assets = 0; Linked = 0L; Lines = @("shared Godot seed: fallback to cold --import ($($_.Exception.Message))") }
+    }
   }
   $state = $null
   try {
@@ -460,18 +702,24 @@ function Save-SharedGodotSeed($state) {
     $sourceHash = Get-SharedImportSourceHash $state.Project $res $source
     if (-not $sourceHash -or [IO.File]::ReadAllText($stamp) -notmatch '(?m)^source_md5="([0-9a-f]{32})"\r?$' -or
         $Matches[1] -ine (Get-FileHash -LiteralPath $source -Algorithm MD5).Hash) { continue }
+    $fileHashes = [ordered]@{}
     foreach ($file in $files[$stem]) {
       # Only output data has a link. Godot can rewrite the .md5, .import and every editor cache in its own project.
-      [IO.File]::AppendAllLines($state.Links, [string[]]@($file.Name))
       Set-PayloadReadOnly $file.FullName
+      $fileSha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+      [IO.File]::AppendAllLines($state.Links, [string[]]@("$($file.Name)`t$fileSha"))
       $null = New-Item -ItemType HardLink -Path (Assert-PayloadPath $out $file.Name) -Target $file.FullName -ErrorAction Stop
+      $fileHashes[$file.Name] = $fileSha
     }
-    @{ path = $relative; source = $sourceHash; options = (Get-FileHash -LiteralPath $sidecar).Hash; generated = -not $tracked.ContainsKey($relative);
-       sidecar = [Convert]::ToBase64String([IO.File]::ReadAllBytes($sidecar)); stamp = [Convert]::ToBase64String([IO.File]::ReadAllBytes($stamp));
-       files = @($files[$stem].ToArray().Name) }
+    $sidecarBytes = [IO.File]::ReadAllBytes($sidecar)
+    $stampBytes = [IO.File]::ReadAllBytes($stamp)
+    @{ path = $relative; source = $sourceHash; options = (Get-FileHash -LiteralPath $sidecar -Algorithm SHA256).Hash; generated = -not $tracked.ContainsKey($relative);
+       sidecar = [Convert]::ToBase64String($sidecarBytes); stamp = [Convert]::ToBase64String($stampBytes);
+       stamp_sha256 = (Get-SharedBytesHash $stampBytes);
+       files = @($files[$stem].ToArray().Name); file_hashes = $fileHashes }
   })
   if (-not $assets.Count) { return }
-  [IO.File]::WriteAllText((Join-Path $stage 'ready.json'), (@{ assets = $assets } | ConvertTo-Json -Depth 4 -Compress))
+  [IO.File]::WriteAllText((Join-Path $stage 'ready.json'), (@{ assets = $assets } | ConvertTo-Json -Depth 6 -Compress))
   [IO.Directory]::Move($stage, $state.Snapshot)
   $state.Published = $assets.Count
 }

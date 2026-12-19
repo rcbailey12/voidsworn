@@ -26,6 +26,10 @@ for (const dir of ['world', 'render', 'ui/campaign']) {
 assert.deepEqual(scan('godot/render/board.gd', 'func _hex_mesh():\n\tvar st := SurfaceTool.new()\n\treturn ArrayMesh.new()'), []);
 assert.deepEqual(scan('godot/render/shaders/board_fill.gdshader', 'shader_type spatial; void fragment() { ALBEDO = vec3(1.0); }'), []);
 assert.deepEqual(scan('godot/render/shaders/board_fill.tres', '[gd_resource type="ShaderMaterial" format=3]\n[resource]\n'), []);
+assert.deepEqual(
+  scan('godot/render/shaders/board_fill.tres', '[gd_resource type="ShaderMaterial" format=3]\n[sub_resource type="SphereMesh" id="2"]\n[resource]\n').map(h => h.shape),
+  ['SphereMesh'],
+);
 assert.equal(scan('godot/render/shaders/new_fx.gdshader', 'shader_type spatial; void fragment() { ALBEDO = vec3(1.0); }').length, 1);
 assert.equal(scan('godot/render/shaders/new_fx.tres', '[gd_resource type="ShaderMaterial" format=3]\n[resource]\n').length, 1);
 assert.deepEqual(scan('godot/ui/campaign/map3d.gd', 'func _torus(): return TorusMesh.new()'), []);

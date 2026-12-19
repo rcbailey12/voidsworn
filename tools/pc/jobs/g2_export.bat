@@ -55,10 +55,12 @@ set "G2_SHARED_HELPER=%~dp0..\shared_godot_import.ps1"
 if not exist "%G2_SHARED_HELPER%" goto skip_shared_seed
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ^
   "$ErrorActionPreference='Stop'; . $env:G2_SHARED_HELPER;" ^
-  "$pcRoot = if ($env:G2_SHARED_ROOT) { $env:G2_SHARED_ROOT } else { Split-Path -Parent $env:ROOT.TrimEnd('\','/') };" ^
+  "$rootDir = if ($env:ROOT) { $env:ROOT.TrimEnd('\','/') } else { '' };" ^
+  "$pcRoot = if ($env:G2_SHARED_ROOT) { $env:G2_SHARED_ROOT } elseif ($rootDir) { [IO.Path]::GetDirectoryName($rootDir) } else { '' };" ^
   "if ($pcRoot -and (Test-Path -LiteralPath $pcRoot -PathType Container)) { $r = Invoke-SharedExportImportSeed $pcRoot $env:PROJ $env:G '--headless --import'; foreach ($l in @($r.Lines)) { Write-Output $l } }" >> "%LOG%" 2>&1
 :skip_shared_seed
 echo importing >> "%LOG%"
+set "TMO_SHARED_IMPORT="
 call "%TMO%" 1800 "%G%" --headless --path "%PROJ%" --import >> "%LOG%" 2>&1
 if not "%ERRORLEVEL%"=="0" goto failed
 set "BUILD_ID="
