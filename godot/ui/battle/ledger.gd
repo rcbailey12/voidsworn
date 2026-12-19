@@ -113,6 +113,7 @@ var foe_r := Rect2()
 var log_r := Rect2()
 var comms_slot := Rect2()
 var blockers: Array[Rect2] = []
+var blockers_rev := 0
 var fleet_fit := {}
 var fleet_page := 0
 var _fleet_id := ""
@@ -455,6 +456,7 @@ func _clear_layout() -> void:
 	marks.clear()
 	hits.clear()
 	blockers.clear()
+	blockers_rev += 1
 	comms_slot = Rect2()
 	sheet_r = Rect2()
 	ship_r = Rect2()

@@ -22,15 +22,17 @@ var _zoom := 1.0
 var _cell_widths := PackedFloat32Array()
 var _medium: Font = GS.sheet_medium()
 var _num: Font = GS.num()
-# Last anchor and hull keep-out actually placed by ship_plate_layer.gd (dirty-skip reference).
+# Last anchor, hull keep-out, and size actually placed by ship_plate_layer.gd (dirty-skip reference).
 var _placed_anchor := Vector2(INF, INF)
 var _placed_avoid := Rect2()
+var _placed_size := Vector2(-1.0, -1.0)
 # Live presentation cache for allocation-free per-frame updates from battle.gd (avoids state == data alias trap).
 var redraw_count := 0
 var _live_init := false
 var _base_ref: Dictionary = {}
 var _base_sections: Array = []
 var _base_sections_sig := 0
+var _base_sections_sig_valid := false
 var _base_gen_lost := false
 var _base_shield_max := -1.0
 var _up := false
@@ -72,34 +74,53 @@ static func _sections_sig(sections: Array) -> int:
 
 func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float) -> void:
 	var zoom := lerpf(0.7, 1.0, clampf((distance - 26.0) / 74.0, 0.0, 1.0)) if show_full else 1.0
-	var sec_v: Variant = data.get("sections")
-	var sec_sig := _sections_sig(sec_v as Array) if sec_v is Array else 0
-	if not _live_init and state == data and _base_sections_sig == sec_sig \
-			and full == show_full and _zoom == zoom and _k == ui_scale:
+	if not _live_init and full == show_full and _zoom == zoom and _k == ui_scale and state == data:
+		if not show_full:
+			return
+		var sec_v: Variant = data.get("sections")
+		var sec_sig := _sections_sig(sec_v as Array) if sec_v is Array else 0
+		if _base_sections_sig_valid and _base_sections_sig == sec_sig:
+			return
+		_base_sections_sig = sec_sig
+		_base_sections_sig_valid = true
+		state = data.duplicate()
+		_apply_layout(show_full, zoom, ui_scale)
 		return
 	_live_init = false
-	_base_sections_sig = sec_sig
+	if show_full:
+		var sec_v2: Variant = data.get("sections")
+		_base_sections_sig = _sections_sig(sec_v2 as Array) if sec_v2 is Array else 0
+		_base_sections_sig_valid = true
+	else:
+		_base_sections_sig_valid = false
 	# Shallow copy keeps typed Array[Dictionary] sections intact while preventing in-place caller mutations from
 	# aliasing state and silently passing state == data on subsequent frames.
 	state = data.duplicate()
 	_apply_layout(show_full, zoom, ui_scale)
 
 
-# Allocation-free hot-path presenter for battle._ship_plates(): compares scalar, reference, and section signature fields
-# directly, mutating the plate's own state dictionary in place only when a displayed value actually changes.
+# Allocation-free hot-path presenter for battle._ship_plates(): compares scalar, reference, and (for full plates
+# only, since compact pip markers never render sections) section signature fields directly, mutating the plate's
+# own state dictionary in place only when a displayed value actually changes.
 func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, spent: bool,
 		shield: float, hull_fraction: float, odds: int, show_full: bool, distance: float, ui_scale: float) -> void:
 	var zoom := lerpf(0.7, 1.0, clampf((distance - 26.0) / 74.0, 0.0, 1.0)) if show_full else 1.0
 	var sections: Array = base["sections"]
-	var sec_sig := _sections_sig(sections)
 	var gen_lost := bool(base["generator_lost"])
 	var shield_max := float(base["shield_max"])
 	if _live_init and is_same(_base_ref, base) and is_same(_base_sections, sections) \
-			and _base_sections_sig == sec_sig \
 			and _base_gen_lost == gen_lost and _base_shield_max == shield_max \
 			and _up == up and _disabled == disabled and _crippled == crippled and _spent == spent \
 			and _shield == shield and _hull_fraction == hull_fraction and _odds == odds \
 			and full == show_full and _zoom == zoom and _k == ui_scale:
+		if not show_full:
+			return
+		var sec_sig := _sections_sig(sections)
+		if _base_sections_sig_valid and _base_sections_sig == sec_sig:
+			return
+		_base_sections_sig = sec_sig
+		_base_sections_sig_valid = true
+		_apply_layout(show_full, zoom, ui_scale)
 		return
 	if not _live_init or not is_same(_base_ref, base):
 		state = {
@@ -124,7 +145,11 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 	state["odds"] = odds
 	_live_init = true
 	_base_sections = sections
-	_base_sections_sig = sec_sig
+	if show_full:
+		_base_sections_sig = _sections_sig(sections)
+		_base_sections_sig_valid = true
+	else:
+		_base_sections_sig_valid = false
 	_base_gen_lost = gen_lost
 	_base_shield_max = shield_max
 	_up = up

@@ -11269,7 +11269,7 @@ func _ship_plates(vs: Vector2, mouse: Vector2, show_up: bool) -> void:
 			full, cam.r, hud.k, priority, hull_box if not behind else Rect2())
 		if sid == bracket_id and not kill_cut and not friend:
 			target_box = _ship_target_box(sv, vs)
-	hud.plates_root.place(blockers, vs, hud.k, target_box, bracket_firing)
+	hud.plates_root.place(blockers, vs, hud.k, target_box, bracket_firing, hud.label_blockers_rev())
 	if not cutting and is_instance_valid(hud) and hud.get("target_card") != null and is_instance_valid(hud.target_card):
 		var pin_id := _hud_pinned_target_id()
 		var pin_sp := _ship_screen_pos(pin_id) if _hud_is_target_pinned() else Vector2.INF

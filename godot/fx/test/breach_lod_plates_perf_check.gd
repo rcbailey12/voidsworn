@@ -41,6 +41,7 @@ func _run() -> void:
 	root.add_child(world)
 	_test_lod_preservation_and_cache()
 	_test_six_sided_breach_lod_filter()
+	_test_round_breach_lobe_lod_filter()
 	_test_3221_lod_and_shader()
 	_test_plate_state_parity()
 	await _test_plate_layer_20_ships()
@@ -330,18 +331,40 @@ func _test_six_sided_breach_lod_filter() -> void:
 			and E.edge(corner_mid_ab.x, corner_mid_ab.y) > 0.0 and corner_cp_edge > 0.0 and E.edge(1.92, 0.0) < 0.0,
 		"six-sided fixture corner-clip triangle has vertices/midpoints/cp outside while edge enters corner")
 
-	# 2. Full-span bridging triangle across breach center with all vertices outside R.
+	# 2. Micro corner-graze triangle (Astra R2 Case A): edge grazes 0-deg corner at (2.0 - 5e-6, 0.0) with
+	#    edge = -0.00000433 (< 0.0, inside the old 1e-5*R inset), while vertices/midpoints/cp stay outside.
+	var pc_micro := n15 * ((2.0 - 5e-6) * n15.x)
+	var ma2 := pc_micro + t15 * (-1.5)
+	var mb2 := pc_micro + t15 * 3.5
+	var mc2 := pc_micro + n15 * 2.5 + t15 * 1.0
+	var micro_corner_base: int = add_tri.call(pt_at.call(ma2.x, ma2.y), pt_at.call(mb2.x, mb2.y), pt_at.call(mc2.x, mc2.y))
+	var micro_edge: float = E.edge(2.0 - 5e-6, 0.0)
+	_ok(micro_edge < 0.0 and micro_edge > -1e-5 * E.R and E.edge(ma2.x, ma2.y) > 0.0 and E.edge(mb2.x, mb2.y) > 0.0,
+		"six-sided fixture micro corner-graze sits in (-1e-5*R, 0) band (edge=%.8f)" % micro_edge)
+
+	# 3. Strictly-outside corner triangle (edge > +1e-4 at closest point near 0-deg corner).
+	var pc_out := n15 * ((2.0 + 2e-4) * n15.x)
+	var oa2 := pc_out + t15 * (-1.5)
+	var ob2 := pc_out + t15 * 3.5
+	var oc2 := pc_out + n15 * 2.5 + t15 * 1.0
+	var near_out_base: int = add_tri.call(pt_at.call(oa2.x, oa2.y), pt_at.call(ob2.x, ob2.y), pt_at.call(oc2.x, oc2.y))
+	_ok(E.edge(2.0 + 2e-4, 0.0) > 1e-4,
+		"six-sided fixture outside-corner control sits strictly outside (edge=%.6f)" % E.edge(2.0 + 2e-4, 0.0))
+
+	# 4. Full-span bridging triangle across breach center with all vertices outside R.
 	var span_base: int = add_tri.call(pt_at.call(-4.0, -2.5), pt_at.call(4.0, -2.5), pt_at.call(0.0, 4.0))
 
-	# 3. Clean triangle sitting outside the 90-deg flat face (v=1.82 > apothem 1.732, yet dist < R=2.0).
+	# 5. Clean triangle sitting outside the 90-deg flat face (v=1.82 > apothem 1.732, yet dist < R=2.0).
 	var outside_rim_base: int = add_tri.call(pt_at.call(-0.6, 1.82), pt_at.call(0.6, 1.82), pt_at.call(0.0, 2.8))
 
-	# 4. Distant unaffected triangle well away from the breach.
+	# 6. Distant unaffected triangle well away from the breach.
 	var far_base: int = add_tri.call(pt_at.call(9.0, -1.0), pt_at.call(11.0, -1.0), pt_at.call(10.0, 1.5))
 
 	var lod_in := PackedInt32Array([
 		shallow_base, shallow_base + 1, shallow_base + 2,
 		corner_base, corner_base + 1, corner_base + 2,
+		micro_corner_base, micro_corner_base + 1, micro_corner_base + 2,
+		near_out_base, near_out_base + 1, near_out_base + 2,
 		span_base, span_base + 1, span_base + 2,
 		outside_rim_base, outside_rim_base + 1, outside_rim_base + 2,
 		far_base, far_base + 1, far_base + 2,
@@ -356,10 +379,81 @@ func _test_six_sided_breach_lod_filter() -> void:
 		return false
 	_ok(not has_tri.call(shallow_base), "six-sided breach strips shallow-intruding coarse LOD triangle")
 	_ok(not has_tri.call(corner_base), "six-sided breach strips corner-clipping coarse LOD triangle")
+	_ok(not has_tri.call(micro_corner_base), "six-sided breach strips micro corner-graze triangle (edge=-0.00000433)")
+	_ok(has_tri.call(near_out_base), "six-sided breach preserves triangle strictly outside corner (edge > +1e-4)")
 	_ok(not has_tri.call(span_base), "six-sided breach strips full-span bridging coarse LOD triangle")
 	_ok(has_tri.call(outside_rim_base), "six-sided breach preserves coarse LOD triangle strictly outside flat rim")
-	_ok(has_tri.call(far_base) and kept.size() == 6,
+	_ok(has_tri.call(far_base) and kept.size() == 9,
 		"six-sided breach preserves unaffected distant triangle and exact kept count (kept_idx=%d)" % kept.size())
+
+
+func _test_round_breach_lobe_lod_filter() -> void:
+	# Focused regression test for round wobbly breach lobe exclusion (Astra R2 Case B):
+	# seed=1, R=1.0 has a jagged rh() lobe enclosing tangent coordinates (1.06, -0.62) with edge=-0.0324.
+	var E: BREACH.Ent = BREACH.hole(null, Vector3.ZERO, Vector3.UP, 1.0, 0.45, 0.1, 1.0, BREACH.S_BREACH)
+	var hit_pt := Vector2(1.06, -0.62)
+	var hit_edge := E.edge(hit_pt.x, hit_pt.y)
+	_ok(hit_edge < -0.03, "round breach fixture (seed=1, R=1) encloses (1.06, -0.62) inside wobbly lobe (edge=%.4f)" % hit_edge)
+	var pt_at := func(u: float, v: float) -> Vector3:
+		return E.c + E.t1 * u + E.t2 * v
+	var verts := PackedVector3Array()
+	var add_tri := func(a: Vector3, b: Vector3, d: Vector3) -> int:
+		var base := verts.size()
+		verts.append(a)
+		verts.append(b)
+		verts.append(d)
+		return base
+
+	# 0. Oblique chord grazing (1.06, -0.62): vertices, midpoints, centroid, and closest-point-to-origin are all
+	#    strictly outside the wobbly rim while edge ab cuts through the lobe around (1.06, -0.62).
+	var ob_dir := Vector2(0.3, 1.0).normalized()
+	var ob_out := Vector2(ob_dir.y, -ob_dir.x)
+	var oa := hit_pt - ob_dir * 3.0
+	var ob := hit_pt + ob_dir * 3.0
+	var oc := hit_pt + ob_out * 3.0
+	var oblique_base: int = add_tri.call(pt_at.call(oa.x, oa.y), pt_at.call(ob.x, ob.y), pt_at.call(oc.x, oc.y))
+	var ob_cp := BREACH._closest_on_tri(E.c, verts[oblique_base], verts[oblique_base + 1], verts[oblique_base + 2])
+	var ob_cp_edge := E.edge((ob_cp - E.c).dot(E.t1), (ob_cp - E.c).dot(E.t2))
+	_ok(E.edge(oa.x, oa.y) > 0.0 and E.edge(ob.x, ob.y) > 0.0 and E.edge(oc.x, oc.y) > 0.0 and ob_cp_edge > 0.0,
+		"round fixture oblique lobe-graze has vertices and closest-to-origin outside rim (cp_edge=%.4f)" % ob_cp_edge)
+
+	# 1. Tangent chord touching (1.06, -0.62) with vertices far outside 1.30*R.
+	var rad := hit_pt.normalized()
+	var tan_v := Vector2(-rad.y, rad.x)
+	var ta := hit_pt - tan_v * 2.5
+	var tb := hit_pt + tan_v * 2.5
+	var tc := hit_pt + rad * 2.5
+	var tangent_base: int = add_tri.call(pt_at.call(ta.x, ta.y), pt_at.call(tb.x, tb.y), pt_at.call(tc.x, tc.y))
+
+	# 2. Control triangle sitting cleanly outside the wobbly rim past the lobe peak.
+	var safe_origin := hit_pt + rad * 0.15
+	var sa := safe_origin - tan_v * 2.5
+	var sb := safe_origin + tan_v * 2.5
+	var sc := safe_origin + rad * 2.5
+	var outside_base: int = add_tri.call(pt_at.call(sa.x, sa.y), pt_at.call(sb.x, sb.y), pt_at.call(sc.x, sc.y))
+
+	# 3. Distant unaffected triangle.
+	var far_base: int = add_tri.call(pt_at.call(6.0, -1.0), pt_at.call(8.0, -1.0), pt_at.call(7.0, 1.5))
+
+	var lod_in := PackedInt32Array([
+		oblique_base, oblique_base + 1, oblique_base + 2,
+		tangent_base, tangent_base + 1, tangent_base + 2,
+		outside_base, outside_base + 1, outside_base + 2,
+		far_base, far_base + 1, far_base + 2,
+	])
+	var out_lods := {}
+	BREACH._filter_surface_lods({0.5: lod_in}, verts, verts.size(), 99, [E], AABB(Vector3(-12, -5, -12), Vector3(24, 10, 24)), out_lods)
+	var kept: PackedInt32Array = out_lods.get(0.5, PackedInt32Array())
+	var has_tri := func(base: int) -> bool:
+		for t in kept.size() / 3:
+			if kept[t * 3] == base and kept[t * 3 + 1] == base + 1 and kept[t * 3 + 2] == base + 2:
+				return true
+		return false
+	_ok(not has_tri.call(oblique_base), "round breach strips oblique coarse triangle grazing (1.06, -0.62) lobe")
+	_ok(not has_tri.call(tangent_base), "round breach strips tangent coarse triangle grazing (1.06, -0.62) lobe")
+	_ok(has_tri.call(outside_base), "round breach preserves coarse triangle completely outside the wobbly rim")
+	_ok(has_tri.call(far_base) and kept.size() == 6,
+		"round breach preserves unaffected distant triangle and exact kept count (kept_idx=%d)" % kept.size())
 
 
 func _test_3221_lod_and_shader() -> void:
@@ -504,6 +598,18 @@ func _test_plate_state_parity() -> void:
 	p1.present(ref_full, true, 50.0, 1.1)
 	_ok(p1.redraw_count == p1_draws + 1,
 		"ship_plate.present() also detects in-place section mutation and redraws")
+
+	# 3d. Compact marker skips section-dict hashing while compact, yet picks up in-place changes upon expanding to full.
+	p2.present_live(base, false, false, false, false, 50.0, 0.8, -1, false, 140.0, 1.0)
+	var compact_draws := p2.redraw_count
+	live_secs[1]["cell"] = "MID OFF COMPACT TEST"
+	live_secs[1]["fraction"] = 0.05
+	p2.present_live(base, false, false, false, false, 50.0, 0.8, -1, false, 140.0, 1.0)
+	_ok(p2.redraw_count == compact_draws,
+		"compact marker skips unnecessary redraw on in-place section edit while hidden")
+	p2.present_live(base, false, false, false, false, 50.0, 0.8, -1, true, 50.0, 1.0)
+	_ok(p2.redraw_count == compact_draws + 1 and p2.full and str(p2.state["sections"][1]["cell"]) == "MID OFF COMPACT TEST",
+		"expanding compact marker to full immediately renders section edits made while compact")
 
 	p1.queue_free()
 	p2.queue_free()
@@ -776,8 +882,9 @@ func _test_plate_layer_20_ships() -> void:
 		ref_plates_20[sid] = rp
 
 	var blockers_initial: Array = hud.label_blockers()
-	layer_live.place(blockers_initial, vs, k, target_box, true)
-	layer_dyn.place(blockers_initial, vs, k, target_box, true)
+	var lb_rev_initial := hud.label_blockers_rev()
+	layer_live.place(blockers_initial, vs, k, target_box, true, lb_rev_initial)
+	layer_dyn.place(blockers_initial, vs, k, target_box, true, lb_rev_initial)
 	var ref_hidden_20 := _ref_place_main(ref_plates_20, blockers_initial, vs, k, target_box)
 
 	var exact_match := layer_live.hidden_count == ref_hidden_20 and layer_live.overlap_count() == 0
@@ -795,6 +902,7 @@ func _test_plate_layer_20_ships() -> void:
 	var stat_layout_before := layer_live.layout_passes
 	var stat_skip_before := layer_live.skipped_passes
 	var stat_redraws_before := _plate_redraw_sum(layer_live)
+	var lb_rev_before := hud.label_blockers_rev()
 	var lb_same_all := true
 	var t_stat0 := Time.get_ticks_usec()
 	for _f in 200:
@@ -805,14 +913,14 @@ func _test_plate_layer_20_ships() -> void:
 			var sid := "s%02d" % i
 			layer_live.set_ship_live(sid, anchors[i], bases[i], i == 0, i % 6 == 0, i % 7 == 0, i % 5 == 0,
 				60.0 + float(i), 0.5 + float(i % 5) * 0.1, odds_list[i], fulls[i], 140.0, k, prios[i], avoids[i])
-		layer_live.place(lb, vs, k, target_box, true)
+		layer_live.place(lb, vs, k, target_box, true, hud.label_blockers_rev())
 	var stat_ms := float(Time.get_ticks_usec() - t_stat0) / 1000.0
 	var stat_per_frame := stat_ms / 200.0
 	var stat_redraw_delta := _plate_redraw_sum(layer_live) - stat_redraws_before
 	_ok(layer_live.layout_passes == stat_layout_before
 			and layer_live.skipped_passes == stat_skip_before + 200
-			and stat_redraw_delta == 0 and lb_same_all,
-		"200 stationary frames (with label_blockers) incur 0 layout rebuilds, 0 plate redraws, and 0 blocker allocs (layout=%d skipped=%d redraws=%d)" % [
+			and stat_redraw_delta == 0 and lb_same_all and hud.label_blockers_rev() == lb_rev_before,
+		"200 stationary frames (with label_blockers) incur 0 layout rebuilds, 0 plate redraws, and 0 blocker rebuilds (layout=%d skipped=%d redraws=%d)" % [
 			layer_live.layout_passes - stat_layout_before, layer_live.skipped_passes - stat_skip_before, stat_redraw_delta])
 
 	# Compare against 200 dynamic frames (moving anchors each frame, also calling label_blockers).
@@ -826,7 +934,7 @@ func _test_plate_layer_20_ships() -> void:
 			var sid := "s%02d" % i
 			layer_dyn.set_ship_live(sid, anchors[i] + shift, bases[i], i == 0, i % 6 == 0, i % 7 == 0, i % 5 == 0,
 				60.0 + float(i), 0.5 + float(i % 5) * 0.1, odds_list[i], fulls[i], 140.0, k, prios[i], avoids[i])
-		layer_dyn.place(lb_d, vs, k, target_box, true)
+		layer_dyn.place(lb_d, vs, k, target_box, true, hud.label_blockers_rev())
 	var dyn_ms := float(Time.get_ticks_usec() - t_dyn0) / 1000.0
 	var dyn_per_frame := dyn_ms / 200.0
 	print("  perf 20-ship plates + label_blockers: stationary=%.3f ms/frame (%.2f ms / 200) vs active=%.3f ms/frame (%.2f ms / 200)" % [
@@ -885,6 +993,19 @@ func _test_plate_layer_20_ships() -> void:
 	layer_live.place(blockers2, Vector2(2560.0, 1440.0), k, target_box2, false)
 	expect += 1
 	_ok(layer_live.layout_passes == expect, "viewport resize invalidates layout")
+	# 8. HUD label_blockers() cache invalidates immediately when a panel opens and closes
+	var rev_closed := hud.label_blockers_rev()
+	var count_closed := hud.label_blockers().size()
+	hud.log_panel.show()
+	var count_open := hud.label_blockers().size()
+	var rev_open := hud.label_blockers_rev()
+	hud.log_panel.hide()
+	var count_reclosed := hud.label_blockers().size()
+	var rev_reclosed := hud.label_blockers_rev()
+	_ok(rev_open != rev_closed and rev_reclosed != rev_open
+			and count_open == count_closed + 1 and count_reclosed == count_closed,
+		"hud.label_blockers() cache invalidates immediately when log_panel opens and closes (closed=%d open=%d reclosed=%d)" % [
+			count_closed, count_open, count_reclosed])
 
 	layer_live.queue_free()
 	layer_dyn.queue_free()

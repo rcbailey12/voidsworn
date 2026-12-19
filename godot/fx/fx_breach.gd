@@ -2164,8 +2164,8 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 				out_lods[dist_key] = lod_idx
 		return
 	var n_cuts := cut_ents.size()
-	var clip_a: Array[Vector3] = []
-	var clip_b: Array[Vector3] = []
+	var clip_a: Array[float] = []
+	var clip_b: Array[float] = []
 	for dist_key: Variant in sd_lods:
 		var raw: Variant = sd_lods[dist_key]
 		if not (raw is PackedInt32Array):
@@ -2223,201 +2223,422 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 			out_lods[dist_key] = filtered
 
 
-static func _pt_in_cut(pt: Vector3, E: Ent) -> bool:
-	var d := pt - E.c
-	if d.length_squared() > E.cutr2:
+static func _local_in_cut(lx: float, ly: float, h: float, E: Ent) -> bool:
+	if lx * lx + ly * ly + h * h > E.cutr2:
 		return false
-	var h := d.dot(E.n)
 	if h < -E.cut or h > E.R * 0.8 + E.depth:
 		return false
-	return E.edge(d.dot(E.t1), d.dot(E.t2)) < 0.0
+	return E.edge(lx, ly) < 0.0
 
 
-# Return the 3D point on triangle abc whose 2D tangent-plane projection (a2, b2, c2) is closest to (0, 0).
-static func _closest_origin_tri_pt(a: Vector3, b: Vector3, c: Vector3, a2: Vector2, b2: Vector2, c2: Vector2) -> Vector3:
-	var ab := b2 - a2
-	var ac := c2 - a2
-	var ap := -a2
-	var d1 := ab.dot(ap)
-	var d2 := ac.dot(ap)
+# Return true if the 3D point on triangle (a, b, c) whose 2D (x, y) projection is closest to (0, 0) lies in E's cut.
+static func _closest_origin_tri_in_cut(ax: float, ay: float, ah: float, bx: float, by: float, bh: float,
+		cx: float, cy: float, ch: float, E: Ent) -> bool:
+	var abx := bx - ax
+	var aby := by - ay
+	var acx := cx - ax
+	var acy := cy - ay
+	var d1 := -abx * ax - aby * ay
+	var d2 := -acx * ax - acy * ay
 	if d1 <= 0.0 and d2 <= 0.0:
-		return a
-	var bp := -b2
-	var d3 := ab.dot(bp)
-	var d4 := ac.dot(bp)
+		return _local_in_cut(ax, ay, ah, E)
+	var d3 := -abx * bx - aby * by
+	var d4 := -acx * bx - acy * by
 	if d3 >= 0.0 and d4 <= d3:
-		return b
+		return _local_in_cut(bx, by, bh, E)
 	var vc := d1 * d4 - d3 * d2
 	if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
 		var denom_ab := d1 - d3
-		return a.lerp(b, d1 / denom_ab if denom_ab > 1e-30 else 0.0)
-	var cp := -c2
-	var d5 := ab.dot(cp)
-	var d6 := ac.dot(cp)
+		var t := d1 / denom_ab if denom_ab > 1e-30 else 0.0
+		return _local_in_cut(ax + abx * t, ay + aby * t, ah + (bh - ah) * t, E)
+	var d5 := -abx * cx - aby * cy
+	var d6 := -acx * cx - acy * cy
 	if d6 >= 0.0 and d5 <= d6:
-		return c
+		return _local_in_cut(cx, cy, ch, E)
 	var vb := d5 * d2 - d1 * d6
 	if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
 		var denom_ac := d2 - d6
-		return a.lerp(c, d2 / denom_ac if denom_ac > 1e-30 else 0.0)
+		var t := d2 / denom_ac if denom_ac > 1e-30 else 0.0
+		return _local_in_cut(ax + acx * t, ay + acy * t, ah + (ch - ah) * t, E)
 	var va := d3 * d6 - d5 * d4
 	if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
 		var w_bc := d4 - d3
 		var denom_bc := w_bc + (d5 - d6)
-		return b.lerp(c, w_bc / denom_bc if denom_bc > 1e-30 else 0.0)
+		var t := w_bc / denom_bc if denom_bc > 1e-30 else 0.0
+		return _local_in_cut(bx + (cx - bx) * t, by + (cy - by) * t, bh + (ch - bh) * t, E)
 	var den := va + vb + vc
 	if den <= 1e-30:
-		return (a + b + c) * (1.0 / 3.0)
+		return _local_in_cut((ax + bx + cx) / 3.0, (ay + by + cy) / 3.0, (ah + bh + ch) / 3.0, E)
 	var inv := 1.0 / den
-	return a + (b - a) * (vb * inv) + (c - a) * (vc * inv)
+	var w1 := vb * inv
+	var w2 := vc * inv
+	return _local_in_cut(ax + abx * w1 + acx * w2, ay + aby * w1 + acy * w2, ah + (bh - ah) * w1 + (ch - ah) * w2, E)
 
 
-static func _clip_poly_plane(src: Array[Vector3], origin: Vector3, normal: Vector3, limit: float, dst: Array[Vector3]) -> void:
+# Return true if the 3D point on triangle (a, b, c) closest to local origin (0, 0, 0) lies in E's cut.
+static func _closest_3d_tri_in_cut(ax: float, ay: float, ah: float, bx: float, by: float, bh: float,
+		cx: float, cy: float, ch: float, E: Ent) -> bool:
+	var abx := bx - ax
+	var aby := by - ay
+	var abh := bh - ah
+	var acx := cx - ax
+	var acy := cy - ay
+	var ach := ch - ah
+	var d1 := -abx * ax - aby * ay - abh * ah
+	var d2 := -acx * ax - acy * ay - ach * ah
+	if d1 <= 0.0 and d2 <= 0.0:
+		return _local_in_cut(ax, ay, ah, E)
+	var d3 := -abx * bx - aby * by - abh * bh
+	var d4 := -acx * bx - acy * by - ach * bh
+	if d3 >= 0.0 and d4 <= d3:
+		return _local_in_cut(bx, by, bh, E)
+	var vc := d1 * d4 - d3 * d2
+	if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+		var denom_ab := d1 - d3
+		var t := d1 / denom_ab if denom_ab > 1e-30 else 0.0
+		return _local_in_cut(ax + abx * t, ay + aby * t, ah + abh * t, E)
+	var d5 := -abx * cx - aby * cy - abh * ch
+	var d6 := -acx * cx - acy * cy - ach * ch
+	if d6 >= 0.0 and d5 <= d6:
+		return _local_in_cut(cx, cy, ch, E)
+	var vb := d5 * d2 - d1 * d6
+	if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+		var denom_ac := d2 - d6
+		var t := d2 / denom_ac if denom_ac > 1e-30 else 0.0
+		return _local_in_cut(ax + acx * t, ay + acy * t, ah + ach * t, E)
+	var va := d3 * d6 - d5 * d4
+	if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+		var w_bc := d4 - d3
+		var denom_bc := w_bc + (d5 - d6)
+		var t := w_bc / denom_bc if denom_bc > 1e-30 else 0.0
+		return _local_in_cut(bx + (cx - bx) * t, by + (cy - by) * t, bh + (ch - bh) * t, E)
+	var den := va + vb + vc
+	if den <= 1e-30:
+		return _local_in_cut((ax + bx + cx) / 3.0, (ay + by + cy) / 3.0, (ah + bh + ch) / 3.0, E)
+	var inv := 1.0 / den
+	var w1 := vb * inv
+	var w2 := vc * inv
+	return _local_in_cut(ax + abx * w1 + acx * w2, ay + aby * w1 + acy * w2, ah + abh * w1 + ach * w2, E)
+
+
+# Sutherland-Hodgman half-space clip in 64-bit local (x, y, h) triples: keeps points with x*nx + y*ny + h*nh <= limit.
+static func _clip_poly_plane_local(src: Array[float], nx: float, ny: float, nh: float, limit: float, dst: Array[float]) -> void:
 	dst.clear()
-	var n := src.size()
-	if n == 0:
+	var sz := src.size()
+	if sz < 3:
 		return
-	var prev := src[n - 1]
-	var prev_d := (prev - origin).dot(normal) - limit
+	var prev_x := src[sz - 3]
+	var prev_y := src[sz - 2]
+	var prev_h := src[sz - 1]
+	var prev_d := prev_x * nx + prev_y * ny + prev_h * nh - limit
 	var prev_in := prev_d <= 0.0
-	for i in n:
-		var curr := src[i]
-		var curr_d := (curr - origin).dot(normal) - limit
+	for i in range(0, sz, 3):
+		var curr_x := src[i]
+		var curr_y := src[i + 1]
+		var curr_h := src[i + 2]
+		var curr_d := curr_x * nx + curr_y * ny + curr_h * nh - limit
 		var curr_in := curr_d <= 0.0
 		if curr_in != prev_in:
 			var denom := prev_d - curr_d
-			var t := clampf(prev_d / denom, 0.0, 1.0) if absf(denom) > 1e-20 else 0.5
-			dst.append(prev.lerp(curr, t))
+			var t := clampf(prev_d / denom, 0.0, 1.0) if absf(denom) > 1e-24 else 0.5
+			dst.append(prev_x + (curr_x - prev_x) * t)
+			dst.append(prev_y + (curr_y - prev_y) * t)
+			dst.append(prev_h + (curr_h - prev_h) * t)
 		if curr_in:
-			dst.append(curr)
-		prev = curr
+			dst.append(curr_x)
+			dst.append(curr_y)
+			dst.append(curr_h)
+		prev_x = curr_x
+		prev_y = curr_y
+		prev_h = curr_h
 		prev_d = curr_d
 		prev_in = curr_in
 
 
-static func _seg_enters_cut(p0: Vector3, p1: Vector3, u0: Vector2, u1: Vector2, E: Ent, r_max: float) -> bool:
-	var du := u1 - u0
-	var aa := du.length_squared()
-	if aa < 1e-20:
-		return false
-	var bb := 2.0 * u0.dot(du)
-	var cc := u0.length_squared() - r_max * r_max
-	var disc := bb * bb - 4.0 * aa * cc
-	if disc < 0.0:
-		return false
-	var sq := sqrt(disc)
-	var inv := 0.5 / aa
-	var raw_t0 := (-bb - sq) * inv
-	var raw_t1 := (-bb + sq) * inv
-	if raw_t1 < 0.0 or raw_t0 > 1.0:
-		return false
-	var tc := clampf(-u0.dot(du) / aa, 0.0, 1.0)
-	if _pt_in_cut(p0.lerp(p1, tc), E):
+# Golden-section search on a narrow sub-interval [ta, tb] to locate any interior lobe dip with edge < 0.0.
+static func _golden_enters_cut(x0: float, y0: float, dx: float, dy: float, ta: float, tb: float, E: Ent) -> bool:
+	const INV_PHI := 0.6180339887498949
+	const INV_PHI2 := 0.3819660112501051
+	var a := ta
+	var b := tb
+	var h := b - a
+	var c := a + INV_PHI2 * h
+	var d := a + INV_PHI * h
+	var fc := E.edge(x0 + dx * c, y0 + dy * c)
+	if fc < 0.0:
 		return true
-	var t0 := maxf(raw_t0, 0.0)
-	var t1 := minf(raw_t1, 1.0)
-	for k in 5:
-		if _pt_in_cut(p0.lerp(p1, lerpf(t0, t1, float(k) * 0.25)), E):
+	var fd := E.edge(x0 + dx * d, y0 + dy * d)
+	if fd < 0.0:
+		return true
+	for _iter in 28:
+		h *= INV_PHI
+		if fc < fd:
+			b = d
+			d = c
+			fd = fc
+			c = a + INV_PHI2 * h
+			fc = E.edge(x0 + dx * c, y0 + dy * c)
+			if fc < 0.0:
+				return true
+		else:
+			a = c
+			c = d
+			fc = fd
+			d = a + INV_PHI * h
+			fd = E.edge(x0 + dx * d, y0 + dy * d)
+			if fd < 0.0:
+				return true
+	return E.edge(x0 + dx * (0.5 * (a + b)), y0 + dy * (0.5 * (a + b))) < 0.0
+
+
+# Exact 64-bit segment-vs-cut test on a height-clipped segment (h in [h_lo, h_hi]).
+# Clips to the 3D cutr2 sphere (and 2D r_max circle when r_max > 0), checks closest-to-origin and 32 uniform steps,
+# then runs golden-section search on any sub-interval whose Lipschitz lower bound can cross edge == 0.0.
+static func _seg_enters_cut_local(x0: float, y0: float, h0: float, x1: float, y1: float, h1: float,
+		E: Ent, r_max: float, lip_base: float) -> bool:
+	var dx := x1 - x0
+	var dy := y1 - y0
+	var dh := h1 - h0
+	var a3 := dx * dx + dy * dy + dh * dh
+	if a3 <= 1e-24:
+		return _local_in_cut(x0, y0, h0, E)
+	var b3 := 2.0 * (x0 * dx + y0 * dy + h0 * dh)
+	var c3 := x0 * x0 + y0 * y0 + h0 * h0 - E.cutr2
+	var disc3 := b3 * b3 - 4.0 * a3 * c3
+	if disc3 < 0.0:
+		return false
+	var sq3 := sqrt(disc3)
+	var inv3 := 0.5 / a3
+	var t0 := maxf(0.0, (-b3 - sq3) * inv3)
+	var t1 := minf(1.0, (-b3 + sq3) * inv3)
+	if t0 > t1:
+		return false
+	var a2 := dx * dx + dy * dy
+	if a2 <= 1e-24:
+		return E.edge(x0, y0) < 0.0
+	if r_max > 0.0:
+		var b2 := 2.0 * (x0 * dx + y0 * dy)
+		var c2 := x0 * x0 + y0 * y0 - r_max * r_max
+		var disc2 := b2 * b2 - 4.0 * a2 * c2
+		if disc2 < 0.0:
+			return false
+		var sq2 := sqrt(disc2)
+		var inv2 := 0.5 / a2
+		t0 = maxf(t0, (-b2 - sq2) * inv2)
+		t1 = minf(t1, (-b2 + sq2) * inv2)
+		if t0 > t1:
+			return false
+	var tc := clampf(-(x0 * dx + y0 * dy) / a2, t0, t1)
+	var cx := x0 + dx * tc
+	var cy := y0 + dy * tc
+	if E.edge(cx, cy) < 0.0:
+		return true
+	var lip := lip_base
+	if lip <= 0.0:
+		# Round cut: E.edge(cx, cy) >= 0 implies r(t) >= r(tc) >= 0.70 * R across [t0, t1].
+		# |d(edge)/ds| <= 1 + max|rh'(a)| / r_min = 1 + 1.38 * R / r_min.
+		var r_min := maxf(sqrt(cx * cx + cy * cy), 0.70 * E.R)
+		lip = 1.0 + (1.38 * E.R) / r_min + 0.02
+	var seg_len := sqrt(a2)
+	var span := (t1 - t0) * seg_len
+	var f_prev := E.edge(x0 + dx * t0, y0 + dy * t0)
+	if f_prev < 0.0:
+		return true
+	if span <= 1e-12 * E.R:
+		return false
+	const STEPS := 32
+	var dt := (t1 - t0) / float(STEPS)
+	var step_len := span / float(STEPS)
+	var lip_step := lip * step_len
+	var t_prev := t0
+	for k in range(1, STEPS + 1):
+		var t_curr := t1 if k == STEPS else t0 + dt * float(k)
+		var f_curr := E.edge(x0 + dx * t_curr, y0 + dy * t_curr)
+		if f_curr < 0.0:
 			return true
+		if f_prev + f_curr < lip_step:
+			if _golden_enters_cut(x0, y0, dx, dy, t_prev, t_curr, E):
+				return true
+		t_prev = t_curr
+		f_prev = f_curr
 	return false
 
 
 # True if any point, edge, or interior part of triangle abc enters the cut volume of E (edge < 0.0).
 static func _tri_enters_cut(a: Vector3, b: Vector3, c: Vector3, E: Ent,
-		clip_a: Array[Vector3], clip_b: Array[Vector3]) -> bool:
-	var h_lo := -E.cut
-	var h_hi := E.R * 0.8 + E.depth
-	var da := a - E.c
-	var db := b - E.c
-	var dc := c - E.c
-	var ha := da.dot(E.n)
-	var hb := db.dot(E.n)
-	var hc := dc.dot(E.n)
-	if maxf(ha, maxf(hb, hc)) < h_lo or minf(ha, minf(hb, hc)) > h_hi:
+		clip_a: Array[float], clip_b: Array[float]) -> bool:
+	if E.R <= 0.0 or E.cutr2 <= 0.0:
 		return false
-	if _pt_in_cut(a, E) or _pt_in_cut(b, E) or _pt_in_cut(c, E):
+	var cr := sqrt(E.cutr2)
+	var h_lo := maxf(-E.cut, -cr)
+	var h_hi := minf(E.R * 0.8 + E.depth, cr)
+	if h_lo > h_hi:
+		return false
+	var dax := float(a.x) - float(E.c.x)
+	var day := float(a.y) - float(E.c.y)
+	var daz := float(a.z) - float(E.c.z)
+	var ah := dax * float(E.n.x) + day * float(E.n.y) + daz * float(E.n.z)
+	var dbx := float(b.x) - float(E.c.x)
+	var dby := float(b.y) - float(E.c.y)
+	var dbz := float(b.z) - float(E.c.z)
+	var bh := dbx * float(E.n.x) + dby * float(E.n.y) + dbz * float(E.n.z)
+	var dcx := float(c.x) - float(E.c.x)
+	var dcy := float(c.y) - float(E.c.y)
+	var dcz := float(c.z) - float(E.c.z)
+	var ch := dcx * float(E.n.x) + dcy * float(E.n.y) + dcz * float(E.n.z)
+	if maxf(ah, maxf(bh, ch)) < h_lo or minf(ah, minf(bh, ch)) > h_hi:
+		return false
+	var ax := dax * float(E.t1.x) + day * float(E.t1.y) + daz * float(E.t1.z)
+	var ay := dax * float(E.t2.x) + day * float(E.t2.y) + daz * float(E.t2.z)
+	var bx := dbx * float(E.t1.x) + dby * float(E.t1.y) + dbz * float(E.t1.z)
+	var by := dbx * float(E.t2.x) + dby * float(E.t2.y) + dbz * float(E.t2.z)
+	var cx := dcx * float(E.t1.x) + dcy * float(E.t1.y) + dcz * float(E.t1.z)
+	var cy := dcx * float(E.t2.x) + dcy * float(E.t2.y) + dcz * float(E.t2.z)
+	if _local_in_cut(ax, ay, ah, E) or _local_in_cut(bx, by, bh, E) or _local_in_cut(cx, cy, ch, E):
 		return true
-	if _pt_in_cut((a + b) * 0.5, E) or _pt_in_cut((b + c) * 0.5, E) or _pt_in_cut((c + a) * 0.5, E):
+	if _local_in_cut(0.5 * (ax + bx), 0.5 * (ay + by), 0.5 * (ah + bh), E) \
+			or _local_in_cut(0.5 * (bx + cx), 0.5 * (by + cy), 0.5 * (bh + ch), E) \
+			or _local_in_cut(0.5 * (cx + ax), 0.5 * (cy + ay), 0.5 * (ch + ah), E):
 		return true
-	if _pt_in_cut(_closest_on_tri(E.c, a, b, c), E):
+	if _closest_3d_tri_in_cut(ax, ay, ah, bx, by, bh, cx, cy, ch, E):
 		return true
-	var a2 := Vector2(da.dot(E.t1), da.dot(E.t2))
-	var b2 := Vector2(db.dot(E.t1), db.dot(E.t2))
-	var c2 := Vector2(dc.dot(E.t1), dc.dot(E.t2))
-	if _pt_in_cut(_closest_origin_tri_pt(a, b, c, a2, b2, c2), E):
+	if _closest_origin_tri_in_cut(ax, ay, ah, bx, by, bh, cx, cy, ch, E):
 		return true
-	if E.facets > 2:
-		clip_a.clear()
-		clip_a.append(a)
-		clip_a.append(b)
-		clip_a.append(c)
-		_clip_poly_plane(clip_a, E.c, E.n, h_hi, clip_b)
+	clip_a.clear()
+	clip_a.append(ax)
+	clip_a.append(ay)
+	clip_a.append(ah)
+	clip_a.append(bx)
+	clip_a.append(by)
+	clip_a.append(bh)
+	clip_a.append(cx)
+	clip_a.append(cy)
+	clip_a.append(ch)
+	if maxf(ah, maxf(bh, ch)) > h_hi:
+		_clip_poly_plane_local(clip_a, 0.0, 0.0, 1.0, h_hi, clip_b)
 		if clip_b.is_empty():
 			return false
-		_clip_poly_plane(clip_b, E.c, -E.n, -h_lo, clip_a)
-		if clip_a.is_empty():
+		var tmp_h := clip_a
+		clip_a = clip_b
+		clip_b = tmp_h
+	if minf(ah, minf(bh, ch)) < h_lo:
+		_clip_poly_plane_local(clip_a, 0.0, 0.0, -1.0, -h_lo, clip_b)
+		if clip_b.is_empty():
 			return false
+		var tmp_l := clip_a
+		clip_a = clip_b
+		clip_b = tmp_l
+	if E.facets > 2:
 		var seg := TAU / float(E.facets)
-		var r_in := E.R * cos(seg * 0.5) - 1e-5 * E.R
+		# Clip strictly against the exact facet boundary (no inward inset) so tiny corner grazes (edge < 0.0) are caught.
+		var r_ap := E.R * cos(seg * 0.5)
 		var src := clip_a
 		var dst := clip_b
 		for j in E.facets:
 			var ang := E.p[5] + (float(j) + 0.5) * seg
-			var fn := E.t1 * cos(ang) + E.t2 * sin(ang)
-			_clip_poly_plane(src, E.c, fn, r_in, dst)
+			_clip_poly_plane_local(src, cos(ang), sin(ang), 0.0, r_ap, dst)
 			if dst.is_empty():
 				return false
 			var tmp := src
 			src = dst
 			dst = tmp
-		var qc := Vector3.ZERO
-		for pt in src:
-			if _pt_in_cut(pt, E):
+		var n_pts := src.size() / 3
+		var qx := 0.0
+		var qy := 0.0
+		var qh := 0.0
+		for i in n_pts:
+			var px := src[i * 3]
+			var py := src[i * 3 + 1]
+			var ph := src[i * 3 + 2]
+			if _local_in_cut(px, py, ph, E):
 				return true
-			qc += pt
-		return _pt_in_cut(qc / float(src.size()), E)
+			var ni := ((i + 1) % n_pts) * 3
+			if _local_in_cut(0.5 * (px + src[ni]), 0.5 * (py + src[ni + 1]), 0.5 * (ph + src[ni + 2]), E):
+				return true
+			qx += px
+			qy += py
+			qh += ph
+		var inv_n := 1.0 / float(n_pts)
+		qx *= inv_n
+		qy *= inv_n
+		qh *= inv_n
+		if _local_in_cut(qx, qy, qh, E):
+			return true
+		if E.edge(qx, qy) < 0.0:
+			for i in n_pts:
+				var px := src[i * 3]
+				var py := src[i * 3 + 1]
+				var ph := src[i * 3 + 2]
+				var ni := ((i + 1) % n_pts) * 3
+				var ex := src[ni] - px
+				var ey := src[ni + 1] - py
+				var eh := src[ni + 2] - ph
+				var e2 := ex * ex + ey * ey + eh * eh
+				var te := clampf(-(px * ex + py * ey + ph * eh) / e2, 0.0, 1.0) if e2 > 1e-24 else 0.0
+				var mx := px + ex * te
+				var my := py + ey * te
+				var mh := ph + eh * te
+				if mx * mx + my * my + mh * mh < E.cutr2:
+					if _local_in_cut(mx + (qx - mx) * 1e-4, my + (qy - my) * 1e-4, mh + (qh - mh) * 1e-4, E):
+						return true
+		return false
+	var poly := clip_a
+	var r_max := E.R * 1.30
+	var lip_base := 0.0
 	if E.square:
-		clip_a.clear()
-		clip_a.append(a)
-		clip_a.append(b)
-		clip_a.append(c)
-		_clip_poly_plane(clip_a, E.c, E.n, h_hi, clip_b)
-		if clip_b.is_empty():
-			return false
-		_clip_poly_plane(clip_b, E.c, -E.n, -h_lo, clip_a)
-		if clip_a.is_empty():
-			return false
 		var ca := cos(E.p[5])
 		var sa := sin(E.p[5])
-		var u_ax := E.t1 * ca + E.t2 * sa
-		var v_ax := -E.t1 * sa + E.t2 * ca
-		var lim := E.R * 1.1
-		_clip_poly_plane(clip_a, E.c, u_ax, lim, clip_b)
+		var lim := E.R * 1.10
+		_clip_poly_plane_local(clip_a, ca, sa, 0.0, lim, clip_b)
 		if clip_b.is_empty():
 			return false
-		_clip_poly_plane(clip_b, E.c, -u_ax, lim, clip_a)
+		_clip_poly_plane_local(clip_b, -ca, -sa, 0.0, lim, clip_a)
 		if clip_a.is_empty():
 			return false
-		_clip_poly_plane(clip_a, E.c, v_ax, lim, clip_b)
+		_clip_poly_plane_local(clip_a, -sa, ca, 0.0, lim, clip_b)
 		if clip_b.is_empty():
 			return false
-		_clip_poly_plane(clip_b, E.c, -v_ax, lim, clip_a)
+		_clip_poly_plane_local(clip_b, sa, -ca, 0.0, lim, clip_a)
 		if clip_a.is_empty():
 			return false
-		var qc := Vector3.ZERO
-		var n_cp := clip_a.size()
-		for i in n_cp:
-			var pt := clip_a[i]
-			if _pt_in_cut(pt, E):
-				return true
-			if _pt_in_cut((pt + clip_a[(i + 1) % n_cp]) * 0.5, E):
-				return true
-			qc += pt
-		return _pt_in_cut(qc / float(n_cp), E)
-	var r_max := E.R * 1.30
-	return _seg_enters_cut(a, b, a2, b2, E, r_max) \
-		or _seg_enters_cut(b, c, b2, c2, E, r_max) \
-		or _seg_enters_cut(c, a, c2, a2, E, r_max)
+		poly = clip_a
+		r_max = 0.0
+		lip_base = 1.85
+	var m := poly.size() / 3
+	var qx := 0.0
+	var qy := 0.0
+	var qh := 0.0
+	for i in m:
+		var px := poly[i * 3]
+		var py := poly[i * 3 + 1]
+		var ph := poly[i * 3 + 2]
+		if _local_in_cut(px, py, ph, E):
+			return true
+		qx += px
+		qy += py
+		qh += ph
+	var inv_m := 1.0 / float(m)
+	if _local_in_cut(qx * inv_m, qy * inv_m, qh * inv_m, E):
+		return true
+	var p0x := poly[0]
+	var p0y := poly[1]
+	var p0h := poly[2]
+	for i in range(1, m - 1):
+		var i1 := i * 3
+		var i2 := (i + 1) * 3
+		if _closest_origin_tri_in_cut(p0x, p0y, p0h, poly[i1], poly[i1 + 1], poly[i1 + 2],
+				poly[i2], poly[i2 + 1], poly[i2 + 2], E):
+			return true
+		if _closest_3d_tri_in_cut(p0x, p0y, p0h, poly[i1], poly[i1 + 1], poly[i1 + 2],
+				poly[i2], poly[i2 + 1], poly[i2 + 2], E):
+			return true
+	for i in m:
+		var i0 := i * 3
+		var i1 := ((i + 1) % m) * 3
+		if _seg_enters_cut_local(poly[i0], poly[i0 + 1], poly[i0 + 2],
+				poly[i1], poly[i1 + 1], poly[i1 + 2], E, r_max, lip_base):
+			return true
+	return false
 
 
 # Issue 3080: the vertex pass over cand[sl.x, sl.y): every vertex near a mark, its level (1 dented, 2 by a cut), how

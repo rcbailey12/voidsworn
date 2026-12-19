@@ -19,6 +19,8 @@ var _last_vs := Vector2(-1.0, -1.0)
 var _last_k := -1.0
 var _last_target_box := Rect2()
 var _last_blockers: Array[Rect2] = []
+var _last_blockers_ref: Variant = null
+var _last_blockers_rev := -1
 var _taken: Array[Rect2] = []
 var _order: Array[String] = []
 var _hulls: Array[Rect2] = []
@@ -48,7 +50,7 @@ func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: f
 		var prev_wanted := p.wanted
 		var prev_full := p.full
 		var prev_priority := p.priority
-		var prev_size := p.size
+		var prev_redraws := p.redraw_count
 		p.wanted = true
 		p.anchor = at
 		# Issue 4054 A8: a compact plate keeps clear of its own hull too (its pips sat on the ship model).
@@ -56,8 +58,11 @@ func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: f
 		p.priority = priority
 		p.present(data, full, distance, k)
 		if not _layout_dirty:
-			if not prev_wanted or p.full != prev_full or p.priority != prev_priority or p.size != prev_size \
-					or _vec_moved(at, p._placed_anchor) or _rect_moved(avoid, p._placed_avoid):
+			var pa := p._placed_anchor
+			if not prev_wanted or p.full != prev_full or p.priority != prev_priority \
+					or (p.redraw_count != prev_redraws and p.size != p._placed_size) \
+					or (at != pa and (absf(at.x - pa.x) >= 0.5 or absf(at.y - pa.y) >= 0.5)) \
+					or (avoid != p._placed_avoid and _rect_moved(avoid, p._placed_avoid)):
 				_layout_dirty = true
 	else:
 		if p.wanted:
@@ -85,7 +90,7 @@ func set_ship_live(id: String, at: Vector2, base: Dictionary, up: bool, disabled
 		var prev_wanted := p.wanted
 		var prev_full := p.full
 		var prev_priority := p.priority
-		var prev_size := p.size
+		var prev_redraws := p.redraw_count
 		p.wanted = true
 		p.anchor = at
 		# Issue 4054 A8: a compact plate keeps clear of its own hull too (its pips sat on the ship model).
@@ -93,8 +98,11 @@ func set_ship_live(id: String, at: Vector2, base: Dictionary, up: bool, disabled
 		p.priority = priority
 		p.present_live(base, up, disabled, crippled, spent, shield, hull_fraction, odds, full, distance, k)
 		if not _layout_dirty:
-			if not prev_wanted or p.full != prev_full or p.priority != prev_priority or p.size != prev_size \
-					or _vec_moved(at, p._placed_anchor) or _rect_moved(avoid, p._placed_avoid):
+			var pa := p._placed_anchor
+			if not prev_wanted or p.full != prev_full or p.priority != prev_priority \
+					or (p.redraw_count != prev_redraws and p.size != p._placed_size) \
+					or (at != pa and (absf(at.x - pa.x) >= 0.5 or absf(at.y - pa.y) >= 0.5)) \
+					or (avoid != p._placed_avoid and _rect_moved(avoid, p._placed_avoid)):
 				_layout_dirty = true
 	else:
 		if p.wanted:
@@ -125,6 +133,8 @@ func reset_encounter() -> void:
 	_last_k = -1.0
 	_last_target_box = Rect2()
 	_last_blockers.clear()
+	_last_blockers_ref = null
+	_last_blockers_rev = -1
 	queue_redraw()
 
 
@@ -201,21 +211,26 @@ func _sort_plates(a: String, b: String) -> bool:
 	return ra > rb if ra != rb else a.naturalnocasecmp_to(b) < 0
 
 
-func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect2(), target_firing := false) -> void:
-	if not _layout_dirty and viewport_size == _last_vs and k == _last_k \
-			and target_box == _last_target_box and _blockers_equal(blockers, _last_blockers):
-		if _target != target_box or _target_firing != target_firing:
-			_target = target_box
-			_target_firing = target_firing
-			queue_redraw()
-		skipped_passes += 1
-		return
+func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect2(),
+		target_firing := false, blockers_rev := -1) -> void:
+	if not _layout_dirty and viewport_size == _last_vs and k == _last_k and target_box == _last_target_box:
+		var blockers_same := (blockers_rev >= 0 and blockers_rev == _last_blockers_rev and is_same(blockers, _last_blockers_ref)) \
+			or _blockers_equal(blockers, _last_blockers)
+		if blockers_same:
+			if _target != target_box or _target_firing != target_firing:
+				_target = target_box
+				_target_firing = target_firing
+				queue_redraw()
+			skipped_passes += 1
+			return
 	layout_passes += 1
 	_layout_dirty = false
 	_last_vs = viewport_size
 	_last_k = k
 	_last_target_box = target_box
 	_copy_blockers(blockers)
+	_last_blockers_rev = blockers_rev
+	_last_blockers_ref = blockers if blockers_rev >= 0 else null
 	var gap := maxf(3.0, 5.0 * k)
 	var area := Rect2(Vector2.ONE * gap, viewport_size - Vector2.ONE * gap * 2.0)
 	_taken.clear()
@@ -236,6 +251,7 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 		var p: Plate = plates[id]
 		p._placed_anchor = p.anchor
 		p._placed_avoid = p.avoid
+		p._placed_size = p.size
 		if p.avoid.has_area():
 			_hulls.append(p.avoid)
 	for id in _order:
