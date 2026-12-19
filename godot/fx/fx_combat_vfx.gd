@@ -15,6 +15,7 @@ extends RefCounted
 const SH := preload("res://fx/fx_shaders.gd")
 const LOOK := preload("res://fx/faction_look.gd")
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
+const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")
 const SHIELDED_FACTIONS := ["sunward", "hullbreakers", "meridian", "glasswrights"]
 
@@ -598,36 +599,111 @@ static func register_surface_follower(fx, mi: MeshInstance3D, target, frame: Dic
 	})
 
 
-static func update_surface_followers(fx) -> void:
-	var followers: Array = fx.dstate.get("shield_surface_followers", [])
-	if followers.is_empty():
+static func _combat_batch(fx, asset_id: String):
+	var batches = fx.get("flip_batches")
+	if batches == null or not SPECS.has(asset_id):
+		return null
+	var key := "combat_vfx|" + asset_id
+	if not batches.has(key):
+		var spec: Dictionary = SPECS[asset_id]
+		var blend_mode := String(spec["blend"])
+		var src := SHADER_EMISSIVE if blend_mode == "add" else SHADER_VOLUMETRIC
+		var m := material(fx, asset_id)
+		var routed := m.has_meta("route")
+		batches[key] = FLIPS.CombatBatch.new(fx, asset_id, 128, src, blend_mode, null if routed else m)
+	var b = batches[key]
+	return b if b.ok else null
+
+
+static func warm_batches(fx, only_factions: Array = [], only_loadout: Array = []) -> void:
+	if fx == null or fx.quality == "low":
 		return
-	var keep: Array = []
+	var director = fx.get("director")
+	if director == null or not director.enabled:
+		return
+	var at := Vector3.ZERO
+	if is_instance_valid(fx.camera) and fx.camera.is_inside_tree():
+		at = fx.camera.global_transform * Vector3(0.0, 0.0, -30.0 * fx.unit)
+	for asset_id in wanted_assets(fx, only_factions, only_loadout):
+		var aid := str(asset_id)
+		if not has_asset(aid):
+			continue
+		var spec: Dictionary = SPECS[aid]
+		if String(spec["blend"]) == "add" and aid in ["shield_impact_ripple", "shield_break_shatter"]:
+			continue
+		var cb = _combat_batch(fx, aid)
+		if cb != null:
+			cb.emit(at, fx.now, 0.5, 0.02 * fx.unit, 0.0, 0.01, Vector3.UP, Vector3.ZERO, Color.WHITE, 0.01, 0.0, 0.0)
+
+
+static func _register_attached_follower(fx, mi: MeshInstance3D, gen: int, anchor: Node3D,
+		local_p: Vector3, local_axis: Vector3, t1: float) -> void:
+	var followers: Array = fx.dstate.get_or_add("combat_attached_followers", [])
+	followers.append({
+		"mi": mi,
+		"gen": gen,
+		"anchor": weakref(anchor),
+		"lp": local_p,
+		"la": local_axis,
+		"t1": t1,
+	})
+
+
+static func update_surface_followers(fx) -> void:
 	var now: float = fx.now
-	for entry in followers:
-		var mi = entry["mi"]
-		if not is_instance_valid(mi) or not (mi as MeshInstance3D).visible:
-			continue
-		if int(mi.get_meta("pic_gen", -1)) != int(entry["gen"]) or now >= float(entry["t1"]):
-			continue
-		var tgt = (entry["target"] as WeakRef).get_ref()
-		if tgt == null or tgt.gone or not is_instance_valid(tgt.root):
-			continue
-		var xf: Transform3D = tgt.xf()
-		var wn: Vector3 = (xf.basis * (entry["ln"] as Vector3)).normalized()
-		var wt1: Vector3 = (xf.basis * (entry["lt1"] as Vector3)).normalized()
-		var wt2: Vector3 = wn.cross(wt1).normalized()
-		wt1 = wt2.cross(wn).normalized()
-		var wp: Vector3 = xf * (entry["lp"] as Vector3) + wn * 0.025
-		(mi as MeshInstance3D).global_transform = Transform3D(Basis(wt1, wt2, wn), wp)
-		mi.set_meta("shield_surface_normal", wn)
-		mi.set_meta("shield_surface_pos", wp)
-		keep.append(entry)
-	fx.dstate["shield_surface_followers"] = keep
+	var followers: Array = fx.dstate.get("shield_surface_followers", [])
+	if not followers.is_empty():
+		var keep: Array = []
+		for entry in followers:
+			var mi = entry["mi"]
+			if not is_instance_valid(mi) or not (mi as MeshInstance3D).visible:
+				continue
+			var cur_gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else -1
+			if cur_gen != int(entry["gen"]) or now >= float(entry["t1"]):
+				continue
+			var tgt = (entry["target"] as WeakRef).get_ref()
+			if tgt == null or tgt.gone or not is_instance_valid(tgt.root):
+				continue
+			var xf: Transform3D = tgt.xf()
+			var wn: Vector3 = (xf.basis * (entry["ln"] as Vector3)).normalized()
+			var wt1: Vector3 = (xf.basis * (entry["lt1"] as Vector3)).normalized()
+			var wt2: Vector3 = wn.cross(wt1).normalized()
+			wt1 = wt2.cross(wn).normalized()
+			var wp: Vector3 = xf * (entry["lp"] as Vector3) + wn * 0.025
+			(mi as MeshInstance3D).global_transform = Transform3D(Basis(wt1, wt2, wn), wp)
+			mi.set_meta("shield_surface_normal", wn)
+			mi.set_meta("shield_surface_pos", wp)
+			keep.append(entry)
+		fx.dstate["shield_surface_followers"] = keep
+	var attached: Array = fx.dstate.get("combat_attached_followers", [])
+	if not attached.is_empty():
+		var keep_a: Array = []
+		var pics = fx.dstate.get("pics")
+		for entry in attached:
+			var mi = entry["mi"]
+			if not is_instance_valid(mi) or not (mi as MeshInstance3D).visible:
+				continue
+			var cur_gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else -1
+			var want_gen := int(entry["gen"])
+			if cur_gen != want_gen or now >= float(entry["t1"]):
+				continue
+			var anc = (entry["anchor"] as WeakRef).get_ref()
+			if anc == null or not is_instance_valid(anc) or not (anc as Node3D).is_inside_tree() or not (anc as Node3D).is_visible_in_tree():
+				if pics != null:
+					pics.give(mi as MeshInstance3D, want_gen, fx)
+				continue
+			var axf: Transform3D = (anc as Node3D).global_transform
+			(mi as MeshInstance3D).global_position = axf * (entry["lp"] as Vector3)
+			var m := (mi as MeshInstance3D).material_override as ShaderMaterial
+			if m != null:
+				m.set_shader_parameter("axis_world", (axf.basis * (entry["la"] as Vector3)).normalized())
+			keep_a.append(entry)
+		fx.dstate["combat_attached_followers"] = keep_a
 
 
 static func release_surface_followers(fx) -> void:
 	fx.dstate.erase("shield_surface_followers")
+	fx.dstate.erase("combat_attached_followers")
 
 
 static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, size: float, life: float,
@@ -645,6 +721,8 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 	var use_surface := surface_conformal and blend_mode == "add"
 	var sframe: Dictionary = shield_surface_frame(surface_target, p, dir_n) if use_surface else {}
 	var attach_ok := not use_surface and is_instance_valid(anchor) and anchor.is_inside_tree()
+	var batch_fg: bool = director != null and not director.idle() and director._volleys.size() >= 4
+	var batched: bool = not use_surface and not attach_ok and director != null and (director.batch_gas(p) or batch_fg)
 	var local_p := Vector3.ZERO
 	var local_axis := dir_n
 	if attach_ok:
@@ -652,53 +730,48 @@ static func draw(fx, asset_id: String, p: Vector3, axis: Vector3, at: float, siz
 		local_p = inv * p
 		local_axis = (inv.basis * dir_n).normalized()
 	fx.later(at, func l_combat_vfx() -> void:
-		var mi: MeshInstance3D
-		var attached := attach_ok and is_instance_valid(anchor) and anchor.is_inside_tree()
+		if batched:
+			var cb = _combat_batch(fx, asset_id)
+			if cb != null:
+				cb.emit(p, at, life, size * fx.unit, px, power, dir_n, velocity, col, opacity, spin,
+					1.0 if fx.reduce_flashing else 0.0)
+				return
+		var attached := attach_ok and is_instance_valid(anchor) and anchor.is_inside_tree() and anchor.is_visible_in_tree()
+		if attach_ok and not attached:
+			return
 		var live_axis := (anchor.global_transform.basis * local_axis).normalized() if attached else dir_n
+		var mi: MeshInstance3D = fx.picture("combat_vfx|" + asset_id, func() -> ShaderMaterial: return material(fx, asset_id), "fx_combat_" + asset_id)
+		var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
 		if attached:
-			mi = MeshInstance3D.new()
-			mi.name = "fx_combat_" + asset_id
-			mi.mesh = fx.pictures().quad
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.material_override = material(fx, asset_id)
-			mi.position = local_p
-			anchor.add_child(mi)
-			fx.later(at + life + 0.02, _retire_attached.bind(weakref(mi)))
+			mi.global_position = anchor.global_transform * local_p
+			_register_attached_follower(fx, mi, gen, anchor, local_p, local_axis, at + life + 0.02)
+		elif use_surface:
+			mi.mesh = surface_patch_mesh(fx)
+			var live_frame := sframe
+			if bool(sframe.get("has_target", false)) and surface_target != null and not surface_target.gone and is_instance_valid(surface_target.root):
+				var xf: Transform3D = surface_target.xf()
+				var wn: Vector3 = (xf.basis * (sframe["ln"] as Vector3)).normalized()
+				var wt1: Vector3 = (xf.basis * (sframe["lt1"] as Vector3)).normalized()
+				var wt2: Vector3 = wn.cross(wt1).normalized()
+				wt1 = wt2.cross(wn).normalized()
+				live_frame = sframe.duplicate()
+				live_frame["normal"] = wn
+				live_frame["basis"] = Basis(wt1, wt2, wn)
+				live_frame["pos"] = xf * (sframe["lp"] as Vector3) + wn * 0.025
+			mi.global_transform = Transform3D(live_frame["basis"], live_frame["pos"])
+			mi.set_meta("shield_surface_aligned", true)
+			mi.set_meta("shield_surface_normal", live_frame["normal"])
+			mi.set_meta("shield_surface_pos", live_frame["pos"])
+			register_surface_follower(fx, mi, surface_target, live_frame, at + life + 0.02)
 		else:
-			mi = fx.picture("combat_vfx|" + asset_id, func() -> ShaderMaterial: return material(fx, asset_id), "fx_combat_" + asset_id)
-			if use_surface:
-				mi.mesh = surface_patch_mesh(fx)
-				var live_frame := sframe
-				if bool(sframe.get("has_target", false)) and surface_target != null and not surface_target.gone and is_instance_valid(surface_target.root):
-					var xf: Transform3D = surface_target.xf()
-					var wn: Vector3 = (xf.basis * (sframe["ln"] as Vector3)).normalized()
-					var wt1: Vector3 = (xf.basis * (sframe["lt1"] as Vector3)).normalized()
-					var wt2: Vector3 = wn.cross(wt1).normalized()
-					wt1 = wt2.cross(wn).normalized()
-					live_frame = sframe.duplicate()
-					live_frame["normal"] = wn
-					live_frame["basis"] = Basis(wt1, wt2, wn)
-					live_frame["pos"] = xf * (sframe["lp"] as Vector3) + wn * 0.025
-				mi.global_transform = Transform3D(live_frame["basis"], live_frame["pos"])
-				mi.set_meta("shield_surface_aligned", true)
-				mi.set_meta("shield_surface_normal", live_frame["normal"])
-				mi.set_meta("shield_surface_pos", live_frame["pos"])
-				register_surface_follower(fx, mi, surface_target, live_frame, at + life + 0.02)
-			else:
-				mi.global_position = p
-			fx.later(at + life + 0.02, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
+			mi.global_position = p
+		fx.later(at + life + 0.02, fx.free_picture.bind(weakref(mi), gen))
 		mi.set_meta("combat_vfx_asset", asset_id)
 		mi.set_meta("combat_vfx_blend", blend_mode)
 		mi.set_meta("fx_picture_kind", "combat_vfx")
 		mi.extra_cull_margin = size * 2.5 + velocity.length() * life
 		var m := mi.material_override as ShaderMaterial
-		# Pooled pictures reset non-texture uniforms in fx_pool.Pictures.give(); set all spec uniforms each draw.
-		m.set_shader_parameter("use_normal_map", 1.0 if bool(spec["has_normal"]) else 0.0)
-		m.set_shader_parameter("directional", float(spec["directional"]))
-		m.set_shader_parameter("anchor_shift", float(spec["anchor_shift"]))
-		m.set_shader_parameter("aspect_x", float(spec["aspect_x"]))
-		m.set_shader_parameter("heat_boost", float(spec["heat_boost"]))
-		m.set_shader_parameter("tint_mix", float(spec["tint_mix"]))
+		# combat_vfx|* is a self-reset pool bank: the 6 static spec uniforms stay bound from material().
 		m.set_shader_parameter("born", at)
 		m.set_shader_parameter("lifetime", life)
 		var eff_size: float = size * fx.unit

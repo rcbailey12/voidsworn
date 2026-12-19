@@ -376,6 +376,7 @@ static func _load_tex(fx, path: String, bucket := ATLAS_STOCK.COMMON_BUCKET) -> 
 static func _bind_atlas(fx, m: ShaderMaterial, kind: String) -> void:
 	if DEATH_VFX.has_asset(kind):
 		DEATH_VFX.bind_asset(fx, m, kind)
+		m.set_meta("core_bound_kind", kind)
 		return
 	var row: Dictionary = CORE_ATLASES.get(kind, CORE_ATLASES["sunward_hit"])
 	var bucket := _kind_bucket(kind)
@@ -390,6 +391,7 @@ static func _bind_atlas(fx, m: ShaderMaterial, kind: String) -> void:
 	m.set_shader_parameter("atlas_rect", row["rect"])
 	m.set_shader_parameter("frame_range", row["frames"])
 	m.set_shader_parameter("atlas_grade", row.get("grade", Vector2.ONE))
+	m.set_meta("core_bound_kind", kind)
 
 
 static func _seed(p: Vector3) -> float:
@@ -582,18 +584,16 @@ static func _material(fx, kind := "sunward_hit") -> ShaderMaterial:
 static func _body(fx, src, p: Vector3, at: float, life: float, world: float, floor_px: float, node_name: String, mode: float, push: Vector3,
 		hot: Color, mid: Color, soot: float, soft: bool, power: float, frame = null, velocity := Vector3.ZERO,
 		anchor: Node3D = null, atlas_kind := "sunward_hit") -> MeshInstance3D:
-	var mi: MeshInstance3D
+	var mi: MeshInstance3D = fx.pictures().take(fx, "core_body", func() -> ShaderMaterial: return _material(fx, atlas_kind), node_name, atlas_kind)
+	var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
 	if is_instance_valid(anchor) and anchor.is_inside_tree():
-		mi = MeshInstance3D.new()
-		mi.name = node_name
-		mi.mesh = fx.pictures().quad
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.material_override = _material(fx, atlas_kind)
-		anchor.add_child(mi)
-		fx.later(at + life + 0.1, DEATH_VFX._retire_anchored.bind(weakref(mi)))
-	else:
-		mi = fx.picture("core_body", func() -> ShaderMaterial: return _material(fx, atlas_kind), node_name)
-		fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
+		var cur_parent := mi.get_parent()
+		if cur_parent != anchor:
+			if cur_parent != null:
+				cur_parent.remove_child(mi)
+			anchor.add_child(mi)
+		fx.track_attached_pic(mi, gen, anchor)
+	fx.later(at + life + 0.1, fx.free_picture.bind(weakref(mi), gen))
 	mi.set_meta("fx_picture_kind", "core")
 	mi.set_meta("core_atlas_kind", atlas_kind)
 	mi.set_meta("gas_root", p)
@@ -602,7 +602,8 @@ static func _body(fx, src, p: Vector3, at: float, life: float, world: float, flo
 	var m := mi.material_override as ShaderMaterial
 	m.set_shader_parameter("afterglow", 1.0)   # pooled: a cooled late body never leaves its dimming on the next take
 	m.set_shader_parameter("floor_after_cap", 0.0)   # pooled: only a wreck secondary's take holds the floor
-	_bind_atlas(fx, m, atlas_kind)
+	if not m.has_meta("core_bound_kind") or str(m.get_meta("core_bound_kind")) != atlas_kind:
+		_bind_atlas(fx, m, atlas_kind)
 	m.set_shader_parameter("born", at)
 	m.set_shader_parameter("lifetime", life)
 	m.set_shader_parameter("heat_hold", minf(HEAT_HOLD, life * 0.34))

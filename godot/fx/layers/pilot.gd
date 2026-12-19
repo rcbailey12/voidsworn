@@ -214,11 +214,13 @@ static func seam_arrays(edges: PackedVector3Array) -> Array:
 static var _events: Dictionary = {}  # not GPU: parsed registry.json (strings and numbers only)
 static var _registry_read := false
 static var _fire_ramps: Dictionary = {}
+static var _scrap_meshes: Dictionary = {}   # path -> {mesh, aabb, surface_count, s0, s1} (cleared in clear_static)
 
 
-# Issue 1204: drop the cached fire ramp textures before quit (render/static_caches.gd lists this script).
+# Issue 1204 / 4109: drop cached fire ramp textures and scrap meshes before quit (render/static_caches.gd lists this script).
 static func clear_static() -> void:
 	_fire_ramps = {}
+	_scrap_meshes.clear()
 
 
 # Linear light. The core keeps headroom for the separate white flash; even at
@@ -987,65 +989,81 @@ static func _chart_tangents(tri: PackedVector3Array, uv: PackedVector2Array, nor
 	return tangents
 
 
-static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: float, pending: Dictionary, deadline: int) -> ArrayMesh:
-	if baked == null or baked.get_surface_count() != 2: return null
+static func _painted_mesh(baked: Mesh, patch: Dictionary, metres_per_card_unit: float, pending: Dictionary, deadline: int,
+		baked_entry: Dictionary = {}, precomputed: Dictionary = {}) -> ArrayMesh:
+	var surf_count := int(baked_entry.get("surface_count", -1)) if not baked_entry.is_empty() else (baked.get_surface_count() if baked != null else 0)
+	if surf_count != 2: return null
 	var mesh: ArrayMesh = pending.get("mesh")
 	if mesh == null:
-		var arrays: Array = pending["arrays"] if pending.has("arrays") else baked.surface_get_arrays(0)
-		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		# The geometry-only GLB separates its two surfaces but has no hull UVs.
-		# Glass uses the live triangle's UVs per hull unit, not a rescale of its
-		# atlas island to fit the shard's bounds. The edge and underside are separate.
-		var chart: PackedVector2Array = patch["uv"]
-		var w: Vector3 = (patch["weights"] as Vector3).clamp(Vector3.ZERO, Vector3.ONE)
-		w /= maxf(w.x + w.y + w.z, 0.001)
-		var bounds := baked.get_aabb()
-		var colors: PackedColorArray = patch["colors"]
-		# Take exclusive ownership before writing to avoid a packed-array copy on resume.
-		var painted_colors: PackedColorArray = pending.get("colors", PackedColorArray())
-		pending.erase("colors")
-		if not colors.is_empty(): painted_colors.resize(points.size())
-		var uv: PackedVector2Array = pending.get("uv", PackedVector2Array())
-		pending.erase("uv")
-		if not chart.is_empty(): uv.resize(points.size())
-		var tri: PackedVector3Array = patch["triangle"]
-		var contact: Vector3 = patch["contact"]
-		var to_hull := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * metres_per_card_unit)
-		for i in range(int(pending.get("next", 0)), points.size()):
-			if (i & 127) == 0 and Time.get_ticks_usec() >= deadline:
-				pending.merge({"next": i, "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
-				return null
-			var u := clampf((points[i].x - bounds.position.x) / maxf(bounds.size.x, 0.001), 0, 1)
-			var v := clampf((points[i].z - bounds.position.z) / maxf(bounds.size.z, 0.001), 0, 1) * (1.0 - u)
-			var bary := w.lerp(Vector3(1.0 - u - v, u, v), 0.55)
-			if metres_per_card_unit > 0.0:
-				bary = _chart_weights(contact + to_hull * points[i], tri)
-			if not chart.is_empty(): uv[i] = chart[0] * bary.x + chart[1] * bary.y + chart[2] * bary.z
-			if not colors.is_empty(): painted_colors[i] = colors[0] * bary.x + colors[1] * bary.y + colors[2] * bary.z
-		if not uv.is_empty():
-			if metres_per_card_unit > 0.0 and arrays[Mesh.ARRAY_NORMAL] != null:
-				# Geometry-only GLBs have no tangents. Keep the hull's normal/finish
-				# maps in the new UV frame, even where the UV edge is clamped.
-				var tangents := _chart_tangents(tri, chart, arrays[Mesh.ARRAY_NORMAL], to_hull.inverse(), pending, deadline)
-				if pending.has("tangents"):
-					pending.merge({"next": points.size(), "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
+		var arrays: Array
+		if not precomputed.is_empty() and not baked_entry.is_empty():
+			arrays = (baked_entry["s0"] as Array).duplicate()
+			var p_uv: PackedVector2Array = precomputed["uv"]
+			var p_colors: PackedColorArray = precomputed["colors"]
+			var p_tangents: PackedFloat32Array = precomputed["tangents"]
+			if not p_uv.is_empty():
+				if not p_tangents.is_empty(): arrays[Mesh.ARRAY_TANGENT] = p_tangents
+				arrays[Mesh.ARRAY_TEX_UV] = p_uv
+			if not p_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = p_colors
+		else:
+			arrays = pending["arrays"] if pending.has("arrays") else ((baked_entry["s0"] as Array).duplicate() if not baked_entry.is_empty() else baked.surface_get_arrays(0))
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			# The geometry-only GLB separates its two surfaces but has no hull UVs.
+			# Glass uses the live triangle's UVs per hull unit, not a rescale of its
+			# atlas island to fit the shard's bounds. The edge and underside are separate.
+			var chart: PackedVector2Array = patch["uv"]
+			var w: Vector3 = (patch["weights"] as Vector3).clamp(Vector3.ZERO, Vector3.ONE)
+			w /= maxf(w.x + w.y + w.z, 0.001)
+			var bounds: AABB = baked_entry["aabb"] if not baked_entry.is_empty() else baked.get_aabb()
+			var colors: PackedColorArray = patch["colors"]
+			# Take exclusive ownership before writing to avoid a packed-array copy on resume.
+			var painted_colors: PackedColorArray = pending.get("colors", PackedColorArray())
+			pending.erase("colors")
+			if not colors.is_empty(): painted_colors.resize(points.size())
+			var uv: PackedVector2Array = pending.get("uv", PackedVector2Array())
+			pending.erase("uv")
+			if not chart.is_empty(): uv.resize(points.size())
+			var tri: PackedVector3Array = patch["triangle"]
+			var contact: Vector3 = patch["contact"]
+			var to_hull := Basis(Vector3.UP, -PI * 0.5).scaled(Vector3.ONE * metres_per_card_unit)
+			for i in range(int(pending.get("next", 0)), points.size()):
+				if (i & 127) == 0 and Time.get_ticks_usec() >= deadline:
+					pending.merge({"next": i, "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
 					return null
-				if not tangents.is_empty(): arrays[Mesh.ARRAY_TANGENT] = tangents
-			arrays[Mesh.ARRAY_TEX_UV] = uv
-		if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
-		pending.clear()
+				var u := clampf((points[i].x - bounds.position.x) / maxf(bounds.size.x, 0.001), 0, 1)
+				var v := clampf((points[i].z - bounds.position.z) / maxf(bounds.size.z, 0.001), 0, 1) * (1.0 - u)
+				var bary := w.lerp(Vector3(1.0 - u - v, u, v), 0.55)
+				if metres_per_card_unit > 0.0:
+					bary = _chart_weights(contact + to_hull * points[i], tri)
+				if not chart.is_empty(): uv[i] = chart[0] * bary.x + chart[1] * bary.y + chart[2] * bary.z
+				if not colors.is_empty(): painted_colors[i] = colors[0] * bary.x + colors[1] * bary.y + colors[2] * bary.z
+			if not uv.is_empty():
+				if metres_per_card_unit > 0.0 and arrays[Mesh.ARRAY_NORMAL] != null:
+					# Geometry-only GLBs have no tangents. Keep the hull's normal/finish
+					# maps in the new UV frame, even where the UV edge is clamped.
+					var tangents := _chart_tangents(tri, chart, arrays[Mesh.ARRAY_NORMAL], to_hull.inverse(), pending, deadline)
+					if pending.has("tangents"):
+						pending.merge({"next": points.size(), "arrays": arrays, "uv": uv, "colors": painted_colors}, true)
+						return null
+					if not tangents.is_empty(): arrays[Mesh.ARRAY_TANGENT] = tangents
+				arrays[Mesh.ARRAY_TEX_UV] = uv
+			if not painted_colors.is_empty(): arrays[Mesh.ARRAY_COLOR] = painted_colors
+			pending.clear()
 		mesh = ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		if Time.get_ticks_usec() >= deadline:
+		if precomputed.is_empty() and deadline >= 0 and Time.get_ticks_usec() >= deadline:
 			pending["mesh"] = mesh
 			return null
 	else:
 		pending.clear()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, baked.surface_get_arrays(1))
+	var s1: Array = baked_entry["s1"] if not baked_entry.is_empty() else baked.surface_get_arrays(1)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, s1)
 	return mesh
 
 
-static func _scrap_data(fx, baked: Mesh, source, spec: Dictionary, card_length: float, prep: Dictionary, deadline: int) -> Dictionary:
+static func _scrap_data(fx, baked_entry: Dictionary, source, spec: Dictionary, card_length: float, prep: Dictionary, deadline: int) -> Dictionary:
+	var baked: Mesh = baked_entry.get("mesh")
+	if baked == null: return {}
 	var l: float = source.hull.L
 	var hint: Vector3 = source.hull.c + Basis(Vector3.UP, -PI * 0.5) * Vector3(spec["site"]) * (l / card_length)
 	var patch: Dictionary = prep["patch"] if prep.has("patch") else FRAGMENTS.paint_patch(source, hint, Vector3.UP)
@@ -1057,7 +1075,7 @@ static func _scrap_data(fx, baked: Mesh, source, spec: Dictionary, card_length: 
 	if patch.is_empty():
 		patch = FRAGMENTS.paint_patch(source, source.hull.c, Vector3.UP)
 	if patch.is_empty(): return {}
-	var bounds: AABB = baked.get_aabb()
+	var bounds: AABB = baked_entry["aabb"]
 	var inverse_depth := 1.0 / maxf(bounds.size.y, 0.001)
 	var depth := Vector4(0.0, -inverse_depth, 0.0, bounds.end.y * inverse_depth)
 	# The forked lattice rib is structure, not a pane. Projecting a window's
@@ -1067,10 +1085,10 @@ static func _scrap_data(fx, baked: Mesh, source, spec: Dictionary, card_length: 
 		return {"mesh": baked, "surface": prep["interior_source"], "skin": inside, "uv": PackedVector2Array(), "interior": inside, "depth": depth}
 	var texel_scale := l * SCRAP_LENGTH * float(spec["scale"]) / card_length if source.faction == "glasswrights" else 0.0
 	var pending: Dictionary = prep.get_or_add("chart", {})
-	var mesh := _painted_mesh(baked, patch, texel_scale, pending, deadline)
+	var mesh := _painted_mesh(baked, patch, texel_scale, pending, deadline, baked_entry)
 	if not pending.is_empty():
 		prep["patch"] = patch
-		prep["baked"] = baked
+		prep["baked"] = baked_entry
 		return {}
 	if mesh == null: return {}
 	# Issue 3064 run 2 (Neon look r1: dull flat-grey backs): the cut and underside wear the same back face as the Jolt
@@ -1333,6 +1351,447 @@ static func _warm_card(fx, parent: Node3D, m: Resource, i: int) -> void:
 	parent.add_child(card)
 
 
+static func _baked_scrap(path: String) -> Dictionary:
+	if _scrap_meshes.has(path):
+		return _scrap_meshes[path]
+	var pack := _packed_piece(path)
+	var part := pack.instantiate() as Node3D if pack != null else null
+	var entry := {}
+	if part != null:
+		var mi := _piece_mesh(part)
+		if mi != null and mi.mesh != null:
+			var mesh := mi.mesh
+			var sc := mesh.get_surface_count()
+			entry = {
+				"mesh": mesh,
+				"aabb": mesh.get_aabb(),
+				"surface_count": sc,
+				"s0": mesh.surface_get_arrays(0) if sc >= 1 else [],
+				"s1": mesh.surface_get_arrays(1) if sc >= 2 else [],
+			}
+		part.free()
+	_scrap_meshes[path] = entry
+	return entry
+
+
+# Pure-CPU off-thread scrap paint work packet (issue 4109). Holds zero Node, Mesh, Material, or RenderingServer references.
+class ScrapWork extends RefCounted:
+	var abort = null
+	var cancelled := false
+	var tm: TriangleMesh = null
+	var hull_c := Vector3.ZERO
+	var hull_L := 0.0
+	var hull_box := AABB()
+	var hull_sp := PackedVector3Array()
+	var hull_sn := PackedVector3Array()
+	var ranges: Array = []
+	var specs: Array = []
+	var card_length := 1.0
+	var is_glass := false
+	var results: Array = []
+	var done := false
+
+	func is_cancelled() -> bool:
+		return cancelled or (abort != null and abort.cancelled())
+
+
+static func _worker_ray(w: ScrapWork, from: Vector3, dir: Vector3) -> Dictionary:
+	if is_same(w.tm, null):
+		return {}
+	var h: Dictionary = w.tm.intersect_ray(from, dir.normalized())
+	if h.is_empty():
+		return {}
+	var n: Vector3 = h["normal"]
+	if n.dot(dir) > 0.0:
+		n = -n
+	return {"p": h["position"], "n": n.normalized()}
+
+
+# Drift guard: pure-CPU worker mirror of fx_hull.gd:contact_surface(); keep fallback surface search in sync.
+static func _worker_contact_surface(w: ScrapWork, point: Vector3, outward: Vector3) -> Dictionary:
+	if is_same(w.tm, null) or not point.is_finite():
+		return {}
+	var normal := outward.normalized() if outward.is_finite() and not outward.is_zero_approx() else Vector3.UP
+	var near := maxf(w.hull_L * 0.025, 0.005)
+	var exact := maxf(w.hull_L * 0.000001, 0.000001)
+	var hit := _worker_ray(w, point + normal * near, -normal)
+	var best: Dictionary = {}
+	var distance := near
+	if not hit.is_empty():
+		var d := point.distance_to(hit["p"])
+		if d <= exact:
+			return {"p": point, "n": hit["n"]}
+		if d <= distance:
+			best = hit
+			distance = d
+	for axis in [Vector3.UP, Vector3.RIGHT, Vector3.BACK]:
+		for side in [-1.0, 1.0]:
+			var dir: Vector3 = axis * side
+			hit = _worker_ray(w, point + dir * near, -dir)
+			if hit.is_empty():
+				continue
+			var d := point.distance_to(hit["p"])
+			if d <= exact:
+				return {"p": point, "n": hit["n"]}
+			if d <= distance:
+				best = hit
+				distance = d
+	if not best.is_empty():
+		return best
+	var diag: float = w.hull_box.size.length() + point.distance_to(w.hull_c) + 0.01
+	hit = _worker_ray(w, point + normal * diag, -normal)
+	if not hit.is_empty():
+		return hit
+	var nearest := INF
+	for i in w.hull_sp.size():
+		if (i & 127) == 0 and w.is_cancelled():
+			return {}
+		var d := point.distance_squared_to(w.hull_sp[i])
+		if d < nearest:
+			nearest = d
+			hit = {"p": w.hull_sp[i], "n": w.hull_sn[i]}
+	return hit
+
+
+# Drift guard: pure-CPU worker mirror of fx_fragments.gd:paint_patch(); keep face/barycentric sampling in sync.
+static func _worker_paint_patch(w: ScrapWork, p: Vector3, out: Vector3) -> Dictionary:
+	if is_same(w.tm, null):
+		return {}
+	var hit: Dictionary = w.tm.intersect_segment(p + out * w.hull_L, p - out * w.hull_L)
+	if hit.is_empty():
+		return {}
+	var face := int(hit["face_index"])
+	var found_row: Dictionary = {}
+	var at := Vector3.ZERO
+	var corners := Vector3i.ZERO
+	for row: Dictionary in w.ranges:
+		var start := int(row["start"])
+		if face >= start and face < start + int(row["count"]):
+			found_row = row
+			at = (row["to_part"] as Transform3D) * (hit["position"] as Vector3)
+			corners = HULL.face_corners(face - start, bool(row["strip"]))
+			break
+	if found_row.is_empty():
+		return {}
+	var a := corners
+	var ids: PackedInt32Array = found_row["ids"]
+	if not ids.is_empty():
+		a = Vector3i(ids[a.x], ids[a.y], ids[a.z])
+	var vertices: PackedVector3Array = found_row["verts"]
+	var uv: PackedVector2Array = found_row["uv"]
+	var colors: PackedColorArray = found_row["colors"]
+	var weights := Geometry3D.get_triangle_barycentric_coords(at, vertices[a.x], vertices[a.y], vertices[a.z])
+	var chart := PackedVector2Array([uv[a.x], uv[a.y], uv[a.z]]) if not uv.is_empty() else PackedVector2Array()
+	var from_part: Transform3D = found_row["from_part"]
+	return {
+		"mat_idx": int(found_row["mat_idx"]),
+		"uv": chart,
+		"weights": weights,
+		"triangle": PackedVector3Array([from_part * vertices[a.x], from_part * vertices[a.y], from_part * vertices[a.z]]),
+		"contact": hit["position"],
+		"colors": PackedColorArray([colors[a.x], colors[a.y], colors[a.z]]) if not colors.is_empty() else PackedColorArray(),
+	}
+
+
+# Drift guard: pure-CPU worker mirror of pilot.gd:_chart_tangents(); keep tangent basis math in sync.
+static func _worker_tangents(tri: PackedVector3Array, uv: PackedVector2Array, normals: PackedVector3Array,
+		to_card: Basis, w: ScrapWork) -> PackedFloat32Array:
+	var u1 := uv[1] - uv[0]
+	var u2 := uv[2] - uv[0]
+	var det := u1.cross(u2)
+	if absf(det) < 1e-12:
+		return PackedFloat32Array()
+	var e1 := to_card * (tri[1] - tri[0])
+	var e2 := to_card * (tri[2] - tri[0])
+	var u := ((e1 * u2.y - e2 * u1.y) / det).normalized()
+	var v := ((e2 * u1.x - e1 * u2.x) / det).normalized()
+	var tangents := PackedFloat32Array()
+	tangents.resize(normals.size() * 4)
+	for i in normals.size():
+		if (i & 127) == 0 and w.is_cancelled():
+			return PackedFloat32Array()
+		var n := normals[i]
+		var t := u.slide(n).normalized()
+		if t.is_zero_approx():
+			t = v.cross(n).normalized()
+		tangents[i * 4] = t.x
+		tangents[i * 4 + 1] = t.y
+		tangents[i * 4 + 2] = t.z
+		tangents[i * 4 + 3] = -1.0 if n.cross(t).dot(v) < 0.0 else 1.0
+	return tangents
+
+
+static func _run_scrap_worker(w: ScrapWork) -> void:
+	var out: Array = []
+	var card_rot := Basis(Vector3.UP, -PI * 0.5)
+	for spec: Dictionary in w.specs:
+		if w.is_cancelled():
+			w.results = []
+			w.done = true
+			return
+		var path := String(spec["path"])
+		if int(spec["surface_count"]) <= 0:
+			out.append({"path": path, "ok": false})
+			continue
+		var hint: Vector3 = w.hull_c + card_rot * (spec["site"] as Vector3) * (w.hull_L / w.card_length)
+		var patch := _worker_paint_patch(w, hint, Vector3.UP)
+		if patch.is_empty():
+			var contact := _worker_contact_surface(w, hint, Vector3.UP)
+			if not contact.is_empty():
+				patch = _worker_paint_patch(w, contact["p"], contact["n"])
+		if patch.is_empty():
+			patch = _worker_paint_patch(w, w.hull_c, Vector3.UP)
+		if patch.is_empty():
+			out.append({"path": path, "ok": false})
+			continue
+		var bounds: AABB = spec["aabb"]
+		var inverse_depth := 1.0 / maxf(bounds.size.y, 0.001)
+		var depth := Vector4(0.0, -inverse_depth, 0.0, bounds.end.y * inverse_depth)
+		if bool(spec["rib"]):
+			out.append({"path": path, "ok": true, "rib": true, "depth": depth})
+			continue
+		if int(spec["surface_count"]) != 2:
+			out.append({"path": path, "ok": false})
+			continue
+		var points: PackedVector3Array = spec["points"]
+		var normals: PackedVector3Array = spec["normals"]
+		var chart: PackedVector2Array = patch["uv"]
+		var weights: Vector3 = (patch["weights"] as Vector3).clamp(Vector3.ZERO, Vector3.ONE)
+		weights /= maxf(weights.x + weights.y + weights.z, 0.001)
+		var colors: PackedColorArray = patch["colors"]
+		var painted_colors := PackedColorArray()
+		if not colors.is_empty():
+			painted_colors.resize(points.size())
+		var uv := PackedVector2Array()
+		if not chart.is_empty():
+			uv.resize(points.size())
+		var tri: PackedVector3Array = patch["triangle"]
+		var contact_p: Vector3 = patch["contact"]
+		var metres_per_card_unit := w.hull_L * SCRAP_LENGTH * float(spec["scale"]) / w.card_length if w.is_glass else 0.0
+		var to_hull := card_rot.scaled(Vector3.ONE * metres_per_card_unit)
+		for i in points.size():
+			if (i & 127) == 0 and w.is_cancelled():
+				w.results = []
+				w.done = true
+				return
+			var u := clampf((points[i].x - bounds.position.x) / maxf(bounds.size.x, 0.001), 0.0, 1.0)
+			var v := clampf((points[i].z - bounds.position.z) / maxf(bounds.size.z, 0.001), 0.0, 1.0) * (1.0 - u)
+			var bary := weights.lerp(Vector3(1.0 - u - v, u, v), 0.55)
+			if metres_per_card_unit > 0.0:
+				bary = _chart_weights(contact_p + to_hull * points[i], tri)
+			if not chart.is_empty():
+				uv[i] = chart[0] * bary.x + chart[1] * bary.y + chart[2] * bary.z
+			if not colors.is_empty():
+				painted_colors[i] = colors[0] * bary.x + colors[1] * bary.y + colors[2] * bary.z
+		var tangents := PackedFloat32Array()
+		if not uv.is_empty() and metres_per_card_unit > 0.0 and not normals.is_empty():
+			tangents = _worker_tangents(tri, chart, normals, to_hull.inverse(), w)
+			if w.is_cancelled():
+				w.results = []
+				w.done = true
+				return
+		out.append({
+			"path": path,
+			"ok": true,
+			"rib": false,
+			"depth": depth,
+			"mat_idx": int(patch["mat_idx"]),
+			"patch_uv": chart,
+			"uv": uv,
+			"colors": painted_colors,
+			"tangents": tangents,
+		})
+	w.results = out
+	w.done = true
+
+
+static func _build_scrap_work(fx, source, key: String, specs: Array, prep: Dictionary) -> ScrapWork:
+	var w := ScrapWork.new()
+	w.abort = fx.cut_abort
+	w.tm = source.hull.tm
+	w.hull_c = source.hull.c
+	w.hull_L = source.hull.L
+	w.hull_box = source.hull.box
+	w.hull_sp = source.hull.sp
+	w.hull_sn = source.hull.sn
+	w.card_length = float(event(key).get("card_length", 1.0))
+	w.is_glass = source.faction == "glasswrights"
+	var mats: Array = []
+	var mat_map := {}
+	for row: Dictionary in source.hull.bvh_ranges:
+		var mi = row["mi"]
+		if not is_instance_valid(mi):
+			continue
+		var live_mat := FRAGMENTS._live_material(row)
+		if live_mat == null:
+			continue
+		var mid := live_mat.get_instance_id()
+		var mat_idx: int
+		if mat_map.has(mid):
+			mat_idx = int(mat_map[mid])
+		else:
+			mat_idx = mats.size()
+			mats.append(live_mat)
+			mat_map[mid] = mat_idx
+		var arrays: Array = source.arrays_of(row["mesh"], int(row["surface"]))
+		var to_part: Transform3D = row["to_part"]
+		w.ranges.append({
+			"start": int(row["start"]),
+			"count": int(row["count"]),
+			"strip": bool(row["strip"]),
+			"to_part": to_part,
+			"from_part": to_part.affine_inverse(),
+			"mat_idx": mat_idx,
+			"verts": arrays[Mesh.ARRAY_VERTEX],
+			"ids": arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array(),
+			"uv": arrays[Mesh.ARRAY_TEX_UV] if arrays[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array(),
+			"colors": arrays[Mesh.ARRAY_COLOR] if arrays[Mesh.ARRAY_COLOR] != null else PackedColorArray(),
+		})
+	var entries := {}
+	for spec: Dictionary in specs:
+		var path := String(spec["path"])
+		var entry := _baked_scrap(path)
+		entries[path] = entry
+		var sc := int(entry.get("surface_count", 0))
+		var s0: Array = entry.get("s0", [])
+		var pts := PackedVector3Array()
+		var nrms := PackedVector3Array()
+		if sc == 2 and not s0.is_empty():
+			if s0[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+				pts = s0[Mesh.ARRAY_VERTEX]
+			if s0[Mesh.ARRAY_NORMAL] is PackedVector3Array:
+				nrms = s0[Mesh.ARRAY_NORMAL]
+		w.specs.append({
+			"path": path,
+			"site": spec["site"],
+			"scale": float(spec["scale"]),
+			"rib": bool(spec["rib"]),
+			"aabb": entry.get("aabb", AABB()),
+			"surface_count": sc,
+			"points": pts,
+			"normals": nrms,
+		})
+	prep["worker_mats"] = mats
+	prep["worker_entries"] = entries
+	prep["worker_cold"] = {}
+	prep["worker_back"] = load("res://fx/layers/debris.gd").backing_material(fx, source, source.faction)
+	prep["worker_inner_density"] = float(FRAGMENTS.inner_finish(source).get("density", 0.0))
+	return w
+
+
+static func _finalize_scrap_results(fx, source, prep: Dictionary, deadline: int) -> bool:
+	var work: ScrapWork = prep.get("worker")
+	if work == null:
+		return true
+	var paints: Dictionary = prep["rows"]
+	var results: Array = work.results
+	var entries: Dictionary = prep.get("worker_entries", {})
+	var mats: Array = prep.get("worker_mats", [])
+	var cold_cache: Dictionary = prep.get("worker_cold", {})
+	var back: ShaderMaterial = prep.get("worker_back")
+	var inner_density := float(prep.get("worker_inner_density", 0.0))
+	var is_glass: bool = str(source.faction) == "glasswrights"
+	var l: float = source.hull.L
+	var start_idx := int(prep.get("worker_idx", 0))
+	for i in range(start_idx, results.size()):
+		if deadline >= 0 and i > start_idx and Time.get_ticks_usec() >= deadline:
+			prep["worker_idx"] = i
+			return false
+		var res: Dictionary = results[i]
+		var path := String(res["path"])
+		var data := {}
+		if bool(res.get("ok", false)):
+			var entry: Dictionary = entries.get(path, {})
+			if bool(res.get("rib", false)):
+				var baked: Mesh = entry.get("mesh")
+				if baked != null:
+					var inside: Material = fx.wreck_interior(prep["interior_source"], source.faction, l)
+					data = {"mesh": baked, "surface": prep["interior_source"], "skin": inside,
+						"uv": PackedVector2Array(), "interior": inside, "depth": res["depth"]}
+			else:
+				var mesh := _painted_mesh(entry.get("mesh"), {}, 0.0, {}, -1, entry, res)
+				var mat_idx := int(res.get("mat_idx", -1))
+				if mesh != null and mat_idx >= 0 and mat_idx < mats.size():
+					var src_mat: Material = mats[mat_idx]
+					var skin: Material
+					if cold_cache.has(mat_idx):
+						skin = cold_cache[mat_idx]
+					else:
+						skin = _cold_shell(src_mat)
+						cold_cache[mat_idx] = skin
+					data = {"mesh": mesh, "surface": src_mat, "skin": skin, "uv": res["patch_uv"],
+						"interior": back, "depth": res["depth"], "inner_density": inner_density, "glass": is_glass}
+		if not data.is_empty() and (prep["first"] as Dictionary).is_empty():
+			prep["first"] = data
+		paints[path] = data
+	for k in ["worker", "worker_tid", "worker_mats", "worker_entries", "worker_cold", "worker_back", "worker_inner_density", "worker_idx", "load_idx"]:
+		prep.erase(k)
+	return true
+
+
+static func cancel_scrap(fx, source) -> void:
+	if source == null or not source.has_meta("pilot_scrap_paint"):
+		return
+	var prep: Dictionary = source.get_meta("pilot_scrap_paint")
+	if prep.has("worker"):
+		var work: ScrapWork = prep["worker"]
+		if work != null:
+			work.cancelled = true
+	if prep.has("worker_tid"):
+		var tid := int(prep["worker_tid"])
+		if fx != null and fx.has_method("retire_scrap_task"):
+			fx.retire_scrap_task(tid, prep.get("worker"))
+		prep.erase("worker_tid")
+	for k in ["worker", "worker_mats", "worker_entries", "worker_cold", "worker_back", "worker_inner_density", "worker_idx", "load_idx"]:
+		prep.erase(k)
+
+
+static func prepare_scrap_async(fx, source, key: String, deadline: int, join_worker := false) -> bool:
+	if fx == null or fx.closed:
+		return prepare_scrap(fx, source, key, deadline)
+	var prep: Dictionary = source.get_meta("pilot_scrap_paint") if source.has_meta("pilot_scrap_paint") else {}
+	var specs := _scrap_specs(key)
+	if prep.is_empty():
+		if not join_worker and Time.get_ticks_usec() >= deadline: return false
+		prep = {"rows": {}, "first": {}, "interior_source": _interior_source(source), "load_idx": 0}
+		source.set_meta("pilot_scrap_paint", prep)
+	var paints: Dictionary = prep["rows"]
+	if paints.size() == specs.size() and not prep.has("worker"):
+		return true
+	if not prep.has("worker"):
+		if not join_worker and Time.get_ticks_usec() >= deadline:
+			return false
+		# Populate static scrap mesh cache incrementally within the shared frame budget (cold first death only).
+		var load_idx := int(prep.get("load_idx", 0))
+		while load_idx < specs.size():
+			if not join_worker and Time.get_ticks_usec() >= deadline:
+				prep["load_idx"] = load_idx
+				return false
+			_baked_scrap(String(specs[load_idx]["path"]))
+			load_idx += 1
+		prep["load_idx"] = load_idx
+		if not join_worker and Time.get_ticks_usec() >= deadline:
+			return false
+		var work := _build_scrap_work(fx, source, key, specs, prep)
+		var tid := WorkerThreadPool.add_task(_run_scrap_worker.bind(work))
+		fx.register_scrap_task(tid, work)
+		prep["worker"] = work
+		prep["worker_tid"] = tid
+		prep["worker_idx"] = 0
+		return false
+	if prep.has("worker_tid"):
+		var tid := int(prep["worker_tid"])
+		if not join_worker and not WorkerThreadPool.is_task_completed(tid):
+			return false
+		fx.finish_scrap_task(tid)
+		prep.erase("worker_tid")
+	if Time.get_ticks_usec() >= deadline:
+		return false
+	if not _finalize_scrap_results(fx, source, prep, deadline):
+		return false
+	return paints.size() == specs.size()
+
+
 static func _scrap_specs(key: String) -> Array:
 	var baked: Array = event(key).get("pieces", [])
 	var specs: Array = []
@@ -1381,15 +1840,10 @@ static func prepare_scrap(fx, source, key: String, deadline: int) -> bool:
 	for i in range(paints.size(), specs.size()):
 		if Time.get_ticks_usec() >= deadline: break
 		var spec: Dictionary = specs[i]
-		var baked: Mesh = prep.get("baked")
-		if baked == null:
-			var pack := _packed_piece(spec["path"])
-			var part := pack.instantiate() as Node3D if pack != null else null
-			if part != null:
-				var mi := _piece_mesh(part)
-				if mi != null: baked = mi.mesh
-				part.free()
-		var data := _scrap_data(fx, baked, source, spec, length, prep, deadline) if baked != null else {}
+		var baked_entry: Dictionary = prep.get("baked", {})
+		if baked_entry.is_empty():
+			baked_entry = _baked_scrap(spec["path"])
+		var data := _scrap_data(fx, baked_entry, source, spec, length, prep, deadline) if not baked_entry.is_empty() else {}
 		if not prep.get("chart", {}).is_empty(): return false
 		prep.erase("patch")
 		prep.erase("baked")
@@ -1409,8 +1863,27 @@ static func _release_part(prep: Dictionary, spec: Dictionary) -> MeshInstance3D:
 	return part
 
 
-static func _consume_scrap(fx, source, specs: Array) -> Dictionary:
-	var prep: Dictionary = source.get_meta("pilot_scrap_paint", {"rows": {}, "first": {}})
+static func _consume_scrap(fx, source, specs: Array, key := "") -> Dictionary:
+	var prep: Dictionary = source.get_meta("pilot_scrap_paint") if source.has_meta("pilot_scrap_paint") else {"rows": {}, "first": {}}
+	if fx != null and fx.closed:
+		if source.has_meta("pilot_scrap_paint"):
+			cancel_scrap(fx, source)
+	elif prep.has("worker_tid"):
+		var tid := int(prep["worker_tid"])
+		if fx != null and fx.has_method("finish_scrap_task"):
+			fx.finish_scrap_task(tid)
+		else:
+			WorkerThreadPool.wait_for_task_completion(tid)
+		prep.erase("worker_tid")
+		_finalize_scrap_results(fx, source, prep, -1)
+	elif prep.has("worker"):
+		_finalize_scrap_results(fx, source, prep, -1)
+	elif prep.has("load_idx") and not key.is_empty() and (prep["rows"] as Dictionary).size() < specs.size():
+		var work := _build_scrap_work(fx, source, key, specs, prep)
+		_run_scrap_worker(work)
+		prep["worker"] = work
+		prep["worker_idx"] = 0
+		_finalize_scrap_results(fx, source, prep, -1)
 	if source.has_meta("pilot_scrap_paint"): source.remove_meta("pilot_scrap_paint")
 	var rows: Dictionary = prep["rows"]
 	var failed := 0
@@ -1428,7 +1901,7 @@ static func _consume_scrap(fx, source, specs: Array) -> Dictionary:
 # An empty cut can release one prepared, painted physical shard immediately.
 # With no prepared mesh, the caller owns the existing physical fallback.
 static func no_cut_scrap(fx, source, key: String, frame: Transform3D, p: Vector3, vel: Vector3, size: float) -> bool:
-	var prep := _consume_scrap(fx, source, _scrap_specs(key))
+	var prep := _consume_scrap(fx, source, _scrap_specs(key), key)
 	if prep["first"].is_empty(): return false
 	var part := _mount_scrap(prep["first"])
 	part.set_meta("pilot_fallback_scrap", key)
@@ -1461,7 +1934,7 @@ static func glass_scrap(fx, source, frame: Transform3D, contact: Vector3, normal
 	var event_row := event(GLASS)
 	var specs := _scrap_specs(GLASS)
 	if specs.is_empty() or L <= 0.0: return false
-	var prep := _consume_scrap(fx, source, specs)
+	var prep := _consume_scrap(fx, source, specs, GLASS)
 	if prep["first"].is_empty(): return false
 	var cast := Fracture.new()
 	cast.name = &"pilot_glasswright_scrap"
@@ -1504,7 +1977,7 @@ static func fracture(fx, source, key: String, ship_frame: Transform3D, inherited
 	var pieces := _scrap_specs(key)
 	if pieces.is_empty() or length_world <= 0.0:
 		return false
-	var prep := _consume_scrap(fx, source, pieces)
+	var prep := _consume_scrap(fx, source, pieces, key)
 	if prep["first"].is_empty(): return false
 	var holder := Node3D.new()
 	holder.name = "pilot_" + key
