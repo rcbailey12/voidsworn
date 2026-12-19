@@ -12,11 +12,13 @@ const BODY_BY_FACTION := {"chorus": "weapon_body_organic_waveh", "ithar": "weapo
 const BODY_FACTION_BY_CUE := {"hit_wet": "chorus", "hit_glass": "ithar", "hit_obsidian": "deathless",
 	"torp_sac": "chorus", "lance_choir": "ithar"}
 const BODY_RATE := 0.50
-const BODY_DELAY := 0.035
+# Issue 3549 (#013): 0 ms delay gives true zero-latency transient fusion matching _start_voice().
+const BODY_DELAY := 0.0
 const BODY_FADE := 0.08
-const FIRE_RMS_DB := [-30.0, -29.0, -28.0, -27.0, -26.0, -22.0]
-const BODY_GAIN := [0.0, 0.0, 0.06, 0.14, 0.26, 0.44]
-const BODY_TIME := [0.0, 0.0, 0.14, 0.22, 0.36, 0.56]
+# Issue 3549 (#013): lifted combat ladder with clean +1.2 dB steps and preserved weight escalation (RYANS_BAR line 13).
+const FIRE_RMS_DB := [-28.5, -27.3, -26.1, -24.9, -23.7, -19.7]
+const BODY_GAIN := [0.08, 0.15, 0.22, 0.30, 0.40, 0.56]
+const BODY_TIME := [0.11, 0.15, 0.20, 0.27, 0.38, 0.56]
 const REFERENCE := {"gun_shell": "battery", "gun_flak": "flak", "gun_sq": "guns", "gun_las": "autocannon",
 	"gun_plasma": "laser", "gun_tracer": "scatter", "gun_spine": "bioplasma", "gun_needle": "shard",
 	"gun_rail": "gauss", "gun_glob": "bioplasma", "lance": "lance", "lance_ion": "ion", "lance_dark": "doom",
@@ -83,10 +85,12 @@ static func body_sets(cue: String, variant: String) -> Array:
 static func profile(cue: String, band: int) -> Dictionary:
 	var target := float(FIRE_RMS_DB[band])
 	var body := float(BODY_GAIN[band])
-	if cue in ["gun_glob", "gun_tracer"] and band == 2:
-		# Some base takes run out of true-peak headroom before reaching this
-		# band. Add weight underneath the transient, not more gain to its peak.
-		body = 0.55
+	if cue in ["gun_glob", "gun_tracer"] and band <= 2:
+		# High-crest base takes run out of true-peak headroom before reaching their band target.
+		# Add graduated weight underneath the transient, not more gain to its peak.
+		body = maxf(body, [0.40, 0.70, 0.85][band])
+	elif cue == "torp_sac" and band >= 4:
+		body = maxf(body, 0.55 if band == 4 else 0.78)
 	match group(cue):
 		"block":
 			target -= 3.0
@@ -94,7 +98,7 @@ static func profile(cue: String, band: int) -> Dictionary:
 		"break":
 			# Even a light shot can collapse a shield. The break needs to read
 			# above the firing ladder regardless of the attack that triggered it.
-			target = -20.0 + float(band) * 0.3
+			target = -18.3 + float(band) * 0.3
 		"follow":
 			target -= 6.0
 			body = 0.0

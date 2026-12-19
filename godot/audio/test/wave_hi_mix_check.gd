@@ -83,6 +83,7 @@ func _run() -> void:
 	_check_wave_i_and_3125(s, index)
 	_check_order_and_ui_takes(s)
 	_check_take_gain_coverage(s)
+	_check_dsp_punch_invariants(s)
 	await _check_engines_and_bodies(s, index)
 	_check_music_2485_and_bus(m, pre_music_db)
 	_check_bus_priority_and_ducking(s, m)
@@ -545,6 +546,206 @@ func _check_take_gain_coverage(s: Sfx) -> void:
 	_check(checked >= 80, "all calibrated weapon/contact/shield routes checked (%d)" % checked)
 
 
+func _bus_max_reverb_wet(bus_name: String) -> float:
+	var bi := AudioServer.get_bus_index(bus_name)
+	var max_wet := 0.0
+	if bi < 0:
+		return max_wet
+	for i in AudioServer.get_bus_effect_count(bi):
+		var fx := AudioServer.get_bus_effect(bi, i)
+		if fx is AudioEffectReverb:
+			max_wet = maxf(max_wet, (fx as AudioEffectReverb).wet)
+	return max_wet
+
+
+func _check_dsp_punch_invariants(s: Sfx) -> void:
+	# Playtest 6 (#013) + Issue 3549 DSP invariants: dry weapons/impacts, fused sub-bass body on all bands,
+	# tactical battle-zoom rolloff, punchy compressor release, and immediate same-volley impact/shield sync.
+	_check(_bus_max_reverb_wet("weapons") <= 0.03 and AudioServer.get_bus_effect_count(AudioServer.get_bus_index("weapons")) == 0,
+		"weapons bus stays dry (max reverb wet %.3f <= 0.03)" % _bus_max_reverb_wet("weapons"))
+	_check(_bus_max_reverb_wet("impacts") <= 0.03 and AudioServer.get_bus_effect_count(AudioServer.get_bus_index("impacts")) == 0,
+		"impacts bus stays dry (max reverb wet %.3f <= 0.03)" % _bus_max_reverb_wet("impacts"))
+
+	_check(is_zero_approx(WeaponMix.BODY_DELAY),
+		"WeaponMix BODY_DELAY is 0.0 s to match _start_voice() immediate execution (got %.4f s)" % WeaponMix.BODY_DELAY)
+	_check(Sfx.IMPACT_VOLLEY_RADIUS <= 12.0,
+		"IMPACT_VOLLEY_RADIUS stays strictly under one hex (%.1f <= 12.0)" % Sfx.IMPACT_VOLLEY_RADIUS)
+	_check(float(WeaponMix.BODY_GAIN[0]) > 0.0 and float(WeaponMix.BODY_GAIN[1]) > float(WeaponMix.BODY_GAIN[0])
+		and float(WeaponMix.BODY_GAIN[2]) > float(WeaponMix.BODY_GAIN[1]),
+		"Bands 0 to 2 carry graduated low-end body weight (%s)" % str(WeaponMix.BODY_GAIN.slice(0, 3)))
+	for b in range(1, WeaponMix.BODY_GAIN.size()):
+		_check(float(WeaponMix.BODY_GAIN[b]) > float(WeaponMix.BODY_GAIN[b - 1]),
+			"BODY_GAIN escalates strictly from band %d to %d" % [b - 1, b])
+		_check(float(WeaponMix.FIRE_RMS_DB[b]) > float(WeaponMix.FIRE_RMS_DB[b - 1]),
+			"FIRE_RMS_DB escalates strictly from band %d to %d" % [b - 1, b])
+	for b in WeaponMix.BODY_TIME.size():
+		_check(float(WeaponMix.BODY_TIME[b]) > WeaponMix.BODY_FADE,
+			"BODY_TIME[%d] (%.2f s) exceeds BODY_FADE (%.2f s)" % [b, float(WeaponMix.BODY_TIME[b]), WeaponMix.BODY_FADE])
+
+	# Battle-zoom 3D distance rolloff stays punchy at r = 220 and DIST_REF = 260, lifts gently when zoomed close,
+	# and attenuates cleanly only at extreme far edges.
+	var prev_cam := s.cam
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.global_position = Vector3.ZERO
+	s.cam = cam
+	var dk_close := s._near_factor(Vector3(100.0, 0.0, 0.0))
+	var dk_220 := s._near_factor(Vector3(220.0, 0.0, 0.0))
+	var dk_260 := s._near_factor(Vector3(260.0, 0.0, 0.0))
+	var dk_far := s._near_factor(Vector3(1500.0, 0.0, 0.0))
+	_check(dk_220 >= 0.75, "battle-zoom dist=220 rolloff stays punchy (dk=%.3f >= 0.75)" % dk_220)
+	_check(is_equal_approx(dk_260, 1.0), "tactical reference dist=260 sits at full level (dk=%.3f)" % dk_260)
+	_check(dk_close > 1.0 and dk_close <= 1.2, "close zoom dist=100 gives gentle lift (dk=%.3f)" % dk_close)
+	_check(is_equal_approx(dk_far, Sfx.DIST_FLOOR) and dk_far < dk_260, "extreme far edge attenuates cleanly (dk=%.3f)" % dk_far)
+	s.cam = prev_cam
+	cam.free()
+
+	# Same-volley impact() and shield() sync: rapid salvo hits play immediately with zero 50-120 ms deferral or
+	# silent drops even across hull scatter under a live battle camera, while staying bounded by per-cue max voices
+	# and smoothly scaling overlap gain.
+	s.stop_all()
+	var sync_cam := Camera3D.new()
+	root.add_child(sync_cam)
+	sync_cam.global_position = Vector3(0.0, 220.0, 0.0)
+	s.cam = sync_cam
+	var noop := func(_at: float, _fn: Callable) -> void: pass
+	var heard_impacts := []
+	var on_cue := func(cname: String, _o: Dictionary) -> void:
+		if cname == "hit" or cname == "shield":
+			heard_impacts.append(cname)
+	s.cue_started.connect(on_cue)
+	var target_pos := Vector3(40.0, 0.0, 0.0)
+	for i in 5:
+		s.impact("shell", "meridian", target_pos + Vector3(float(i) * 2.0, 0.0, 0.0), Weight.Severity.SOLID, noop, "sunward", "autocannon")
+	_check(heard_impacts.count("hit") == 5,
+		"five rapid same-volley impacts start immediately without deferral or silent drops (got %d)" % heard_impacts.count("hit"))
+	_check(s._pend.get("hit", []).is_empty(), "same-volley impacts leave zero deferred pending reservations")
+	_check((s.by_cue.get("hit", []) as Array).size() <= int(s.cues["hit"]["max"]),
+		"same-volley impacts respect per-cue max voice cap")
+	_check(int(s._impact_volleys.get("hit", [{}])[0].get("n", 0)) == 5
+		and Sfx.impact_volley_scale(1) == 1.0 and Sfx.impact_volley_scale(5) < Sfx.impact_volley_scale(2)
+		and Sfx.impact_volley_scale(2) < Sfx.impact_volley_scale(1),
+		"overlapping same-volley impacts track volley count and scale gain cleanly")
+
+	s.stop_all()
+	heard_impacts.clear()
+	for i in 5:
+		s.shield(target_pos + Vector3(float(i) * 2.0, 0.0, 0.0), false, "sunward", Weight.fire("autocannon"))
+	_check(heard_impacts.count("shield") == 5,
+		"five rapid same-volley shield hits start immediately without deferral or silent drops (got %d)" % heard_impacts.count("shield"))
+	_check(s._pend.get("shield", []).is_empty(), "same-volley shield hits leave zero deferred pending reservations")
+	_check((s.by_cue.get("shield", []) as Array).size() <= int(s.cues["shield"]["max"]),
+		"same-volley shield hits respect per-cue max voice cap")
+	_check(int(s._impact_volleys.get("shield", [{}])[0].get("n", 0)) == 5,
+		"overlapping same-volley shield hits track volley count cleanly")
+
+	# Verify live player base gain actually scales down by impact_volley_scale on consecutive hits
+	# and that a distant ship's separate impact volley cannot steal a near ship's full cue.
+	s.stop_all()
+	s.legacy = true
+	var live_bases := []
+	var on_base := func(cname: String, _o: Dictionary) -> void:
+		if cname == "hit":
+			var vs: Array = s.by_cue.get("hit", [])
+			if not vs.is_empty():
+				live_bases.append(float(vs.back()["base"][0]))
+	s.cue_started.connect(on_base)
+	for i in int(s.cues["hit"]["max"]):
+		s.impact("shell", "meridian", target_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+	_check(live_bases.size() == int(s.cues["hit"]["max"])
+		and is_equal_approx(live_bases[1] / live_bases[0], Sfx.impact_volley_scale(2)),
+		"live impact voice base gain scales by impact_volley_scale on consecutive volley hits")
+	var held_near: Array = s.by_cue.get("hit", []).duplicate()
+	s.last.clear()
+	s.impact("shell", "meridian", Vector3(900.0, 0.0, 900.0), Weight.Severity.SOLID, noop, "sunward", "autocannon")
+	_check(s.by_cue.get("hit", []) == held_near,
+		"a distant ship's separate impact volley cannot steal slots from a near ship's full hit cue")
+	s.cue_started.disconnect(on_base)
+
+	# Blocker 1 regressions: killing blows, higher-band hits, spaced hits (>= gap), and adjacent-hex ships
+	# (20 units apart, > 17.33 hex pitch) must play at full 1.0 gain (0.0 dB cut) across all material families.
+	var ship_a_pos := Vector3(10.0, 0.0, 0.0)
+	var adj_pos := Vector3(-10.0, 0.0, 0.0)
+	for fac in ["chorus", "glasswrights", "eclipse", "meridian"]:
+		var kill_cue := s.impact_cue("shell", fac, Weight.Severity.KILL, "sunward")
+		var solid_cue := s.impact_cue("shell", fac, Weight.Severity.SOLID, "sunward")
+		s.stop_all()
+		s.impact("shell", fac, ship_a_pos, Weight.Severity.KILL, noop, "sunward", "autocannon")
+		var kill_ref := float((s.by_cue.get(kill_cue, []) as Array).back()["base"][0])
+		s.stop_all()
+		for i in 7:
+			s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+		s.impact("shell", fac, ship_a_pos, Weight.Severity.KILL, noop, "sunward", "autocannon")
+		var kill_after := float((s.by_cue.get(kill_cue, []) as Array).back()["base"][0])
+		_check(is_equal_approx(kill_after, kill_ref),
+			"%s killing blow ending an 8-hit volley plays at full 1.0 gain (got %.4f vs %.4f)" % [fac, kill_after, kill_ref])
+
+		s.stop_all()
+		s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "lance")
+		var heavy_ref := float((s.by_cue.get(solid_cue, []) as Array).back()["base"][0])
+		s.stop_all()
+		for i in 5:
+			s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "flak")
+		s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "lance")
+		var heavy_after := float((s.by_cue.get(solid_cue, []) as Array).back()["base"][0])
+		_check(is_equal_approx(heavy_after, heavy_ref),
+			"%s higher-band hit after light hits plays at full 1.0 gain (got %.4f vs %.4f)" % [fac, heavy_after, heavy_ref])
+
+		s.stop_all()
+		s.impact("shell", fac, adj_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+		var adj_ref := float((s.by_cue.get(solid_cue, []) as Array).back()["base"][0])
+		s.stop_all()
+		for i in 5:
+			s.impact("shell", fac, ship_a_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+		s.impact("shell", fac, adj_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+		var adj_voice: Dictionary = (s.by_cue.get(solid_cue, []) as Array).back()
+		var adj_after := float(adj_voice["base"][0])
+		_check(adj_voice["pos"] == adj_pos and is_equal_approx(adj_after, adj_ref),
+			"%s adjacent ship at 20 units (next hex) is not thinned by neighbor volley (got %.4f vs %.4f)" % [fac, adj_after, adj_ref])
+
+	# Hits spaced >= cue gap do not accumulate overlap thinning.
+	s.stop_all()
+	s.impact("shell", "meridian", target_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+	var spaced_first := float((s.by_cue.get("hit", []) as Array).back()["base"][0])
+	var hit_entries: Array = s._impact_volleys.get("hit", [])
+	if not hit_entries.is_empty():
+		hit_entries[0]["last_start"] = float(hit_entries[0]["last_start"]) - float(s.cues["hit"]["gap"]) - 0.01
+	s.impact("shell", "meridian", target_pos, Weight.Severity.SOLID, noop, "sunward", "autocannon")
+	var spaced_second := float((s.by_cue.get("hit", []) as Array).back()["base"][0])
+	_check(is_equal_approx(spaced_second, spaced_first),
+		"hits spaced >= cue gap are not thinned (got %.4f vs %.4f)" % [spaced_second, spaced_first])
+
+	s.legacy = false
+
+	# Blocker 3 regression: interleaved multi-target impacts and shields (positions 0, 80, 1, 2, 3)
+	# preserve Target A's same-volley sync without dropping or delaying contacts.
+	s.stop_all()
+	heard_impacts.clear()
+	for x in [0.0, 80.0, 1.0, 2.0, 3.0]:
+		s.impact("shell", "meridian", Vector3(x, 0.0, 0.0), Weight.Severity.SOLID, noop, "sunward", "autocannon")
+	_check(heard_impacts.count("hit") == 5 and s._pend.get("hit", []).is_empty() and s._impact_pend.is_empty(),
+		"interleaved multi-target impacts (0, 80, 1, 2, 3) drop/delay zero contacts (got %d)" % heard_impacts.count("hit"))
+
+	s.stop_all()
+	heard_impacts.clear()
+	for x in [0.0, 80.0, 1.0, 2.0, 3.0]:
+		s.shield(Vector3(x, 0.0, 0.0), false, "sunward", Weight.fire("autocannon"))
+	_check(heard_impacts.count("shield") == 5 and s._pend.get("shield", []).is_empty() and s._impact_pend.is_empty(),
+		"interleaved multi-target shields (0, 80, 1, 2, 3) drop/delay zero contacts (got %d)" % heard_impacts.count("shield"))
+
+	# Direct play("hit") without an impact_volley token still respects the normal cue gap.
+	s.stop_all()
+	heard_impacts.clear()
+	s.play("hit", {"pos": target_pos})
+	s.play("hit", {"pos": target_pos})
+	_check(heard_impacts.count("hit") == 1 and not s._pend.get("hit", []).is_empty(),
+		"direct play('hit') outside a volley still respects cue gap deferral")
+	s.cue_started.disconnect(on_cue)
+	s.cam = prev_cam
+	sync_cam.free()
+	s.stop_all()
+
+
 # Decode through the live looping stream, including the resampler's few frames of latency.
 func _terrain_seam(st: AudioStreamOggVorbis, label: String) -> void:
 	var frames := roundi(st.get_length() * AudioServer.get_mix_rate())
@@ -755,12 +956,15 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	var hpf := AudioServer.get_bus_effect(bidx, 0) as AudioEffectHighPassFilter
 	var comp := AudioServer.get_bus_effect(bidx, 1) as AudioEffectCompressor
 	_check(hpf != null and is_equal_approx(hpf.cutoff_hz, Sfx.BATTLE_HPF_HZ), "battle_sfx HPF cuts at 35 Hz")
-	_check(comp != null and is_equal_approx(comp.threshold, -14.0) and is_equal_approx(comp.ratio, 2.6),
-		"battle_sfx compressor keeps -14 dB / 2.6:1 settings")
+	_check(comp != null and is_equal_approx(comp.threshold, -10.0) and is_equal_approx(comp.ratio, 2.2)
+		and comp.attack_us >= 20000.0 and comp.release_ms <= 120.0,
+		"battle_sfx compressor keeps punchy -10 dB / 2.2:1 / >=20 ms attack / <=120 ms release settings")
+	_check(AudioServer.get_bus_effect_count(AudioServer.get_bus_index("weapons")) == 0, "weapons bus stays dry (no hall reverb)")
+	_check(AudioServer.get_bus_effect_count(AudioServer.get_bus_index("impacts")) == 0, "impacts bus stays dry (no hall reverb)")
 	_check(AudioServer.get_bus_effect_count(AudioServer.get_bus_index("engines")) == 0, "engines bus stays dry (no reverb mud)")
 	_check(AudioServer.get_bus_effect_count(AudioServer.get_bus_index("ambient")) == 0, "ambient bus stays dry")
 
-	# Default player gain staging: weapons and engines sit cleanly above music and ambient.
+	# Default player gain staging: weapons, impacts, and engines sit cleanly above music and ambient.
 	s.set_on(true)
 	s.set_volume(0.8)
 	s.set_effects_volume(1.0)
@@ -770,12 +974,15 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	m.set_master(0.8)
 	s._process(0.016)
 	var net_weapons := _net_bus_db("weapons")
+	var net_impacts := _net_bus_db("impacts")
 	var net_engines := _net_bus_db("engines")
 	var net_ambient := _net_bus_db("ambient")
 	var net_music := _net_bus_db("music")
 	var net_death := _net_bus_db("death")
-	_check(is_equal_approx(net_weapons, net_engines), "engines and weapons share equal bus gain (%.2f vs %.2f dB)" % [net_engines, net_weapons])
+	_check(is_equal_approx(net_weapons, net_impacts) and net_weapons >= net_engines,
+		"weapons and impacts match and sit at or above engines (w=%.2f i=%.2f e=%.2f dB)" % [net_weapons, net_impacts, net_engines])
 	_check(net_weapons - net_music >= 6.0, "weapons bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_weapons, net_music])
+	_check(net_impacts - net_music >= 6.0, "impacts bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_impacts, net_music])
 	_check(net_engines - net_music >= 6.0, "engines bus sits well above music bus at defaults (%.2f vs %.2f dB)" % [net_engines, net_music])
 	_check(net_weapons - net_ambient >= 10.0, "weapons and engines clear ambient bed by >= 10 dB (%.2f vs %.2f dB)" % [net_weapons, net_ambient])
 	_check(net_death >= net_weapons, "death bus sits at or above weapons bus (%.2f vs %.2f dB)" % [net_death, net_weapons])
@@ -783,8 +990,9 @@ func _check_bus_priority_and_ducking(s: Sfx, m: Music) -> void:
 	s.set_volume(0.4)
 	m.set_master(0.4)
 	var delta_db := linear_to_db(pow(0.5, 1.6))
-	for bus in ["weapons", "engines", "death", "music"]:
-		var before := net_music if bus == "music" else net_death if bus == "death" else net_weapons
+	var before_map := {"weapons": net_weapons, "impacts": net_impacts, "engines": net_engines, "death": net_death, "music": net_music}
+	for bus in ["weapons", "impacts", "engines", "death", "music"]:
+		var before: float = before_map[bus]
 		_check(is_equal_approx(_net_bus_db(bus) - before, delta_db), bus + " applies master gain once")
 	s.set_volume(0.8)
 	m.set_master(0.8)
@@ -906,14 +1114,14 @@ func _check_live_mix(s: Sfx, m: Music) -> void:
 	m._process(Music.FADE_IN)
 	_check(map.is_queued_for_deletion() and m._old.is_empty(), "the old map loop retires")
 	var meters := {}
-	for bus in ["engines", "weapons", "death", "ui", "music", "Master"]:
+	for bus in ["engines", "weapons", "impacts", "death", "ui", "music", "Master"]:
 		var meter := AudioEffectCapture.new()
 		meter.buffer_length = 1.0
 		AudioServer.add_bus_effect(AudioServer.get_bus_index(bus), meter)
 		meters[bus] = meter
 	for fac in FACTIONS:
 		s.move_engine(fac, func(): return Vector3.ZERO, fac, 0.75, false)
-	for cue in ["gun_shell", "gun_rail", "gun_las", "shield_break"]:
+	for cue in ["gun_shell", "gun_rail", "gun_las", "hit", "shield", "shield_break"]:
 		s.play(cue, {"pos": Vector3.ZERO})
 	s.play("ui_alert")
 	var heavy: Dictionary = s.cues["boom_l"]
