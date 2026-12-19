@@ -181,36 +181,39 @@ func _run() -> void:
 	ui._jump()
 	await _frames()
 	_ok(ui._overlay == "" and str(c.RUN.get("pos", "")) == picked, "item 25: Jump with the Dossier open shuts it and goes to the pick (pos %s)" % str(c.RUN.get("pos", "")))
-	# Mixed fleet Protocol benefit counts: a ship whose captain already has Last Stand does not gain L_iron again.
+	# Mixed fleet Protocol benefit counts: L_iron stays FLEET-WIDE even with Last Stand captains (upgrading to 20% hull),
+	# while an aim-capped ship does not gain a_aim again.
 	if c.RUN["fleet"].size() < 2:
 		c.RUN["fleet"].append(c.newShip(c.cheapHull("sunward")))
 	var f0: Dictionary = c.RUN["fleet"][0]
 	var f1: Dictionary = c.RUN["fleet"][1]
 	f0["cap"]["perks"] = ["laststand"]
 	f1["cap"]["perks"] = []
+	f0["mods"] = ["auspex", "auspex", "auspex", "auspex", "auspex"]
+	f1["mods"] = []
 	var mixed_n: int = c.RUN["fleet"].size()
-	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}, {"id": "i_plate", "r": 0}], "rerollCost": 40},
+	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}, {"id": "a_aim", "r": 0}], "rerollCost": 40},
 		[["takeBoon", "0", 1], ["takeBoon", "1", 1], ["boonReroll", "", 1]])
 	await _frames()
 	var mixed_cards: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
 	var l_iron_txt := ""
-	var i_plate_txt := ""
+	var a_aim_txt := ""
 	for card in mixed_cards:
 		var card_txt := " ".join(PackedStringArray(card.find_children("*", "Label", true, false).map(func(l): return l.text)))
 		if str(card.get_meta("press_arg", "")) == "0": l_iron_txt = card_txt
-		elif str(card.get_meta("press_arg", "")) == "1": i_plate_txt = card_txt
-	_ok(l_iron_txt.contains("Affects %d of %d ships" % [mixed_n - 1, mixed_n]) and not l_iron_txt.to_upper().contains("FLEET-WIDE (%d)" % mixed_n),
-		"L_iron counts only ships without Last Stand on a mixed fleet (%s)" % l_iron_txt)
-	_ok(i_plate_txt.contains("FLEET-WIDE (%d)" % mixed_n),
-		"uncapped fleet-wide protocol still shows FLEET-WIDE (%d) (%s)" % [mixed_n, i_plate_txt])
+		elif str(card.get_meta("press_arg", "")) == "1": a_aim_txt = card_txt
+	_ok(l_iron_txt.contains("FLEET-WIDE (%d)" % mixed_n),
+		"L_iron stays FLEET-WIDE (%d) when captains already hold Last Stand (%s)" % [mixed_n, l_iron_txt])
+	_ok(a_aim_txt.contains("Affects %d of %d ships" % [mixed_n - 1, mixed_n]) and not a_aim_txt.to_upper().contains("FLEET-WIDE (%d)" % mixed_n),
+		"capped aim protocol counts only uncapped ships on a mixed fleet (%s)" % a_aim_txt)
 	for sh in c.RUN["fleet"]:
-		sh["cap"]["perks"] = ["laststand"]
-	c.show_modal("boon", {"patron": "iron", "offer": [{"id": "L_iron", "r": 3}], "rerollCost": 40},
+		sh["mods"] = ["auspex", "auspex", "auspex", "auspex", "auspex"]
+	c.show_modal("boon", {"patron": "star", "offer": [{"id": "a_aim", "r": 0}], "rerollCost": 40},
 		[["takeBoon", "0", 1], ["boonReroll", "", 1]])
 	await _frames()
 	var full_cards: Array = ui.modal_box.find_children("*", "PanelContainer", true, false).filter(func(node): return node.get_meta("press_act", "") == "takeBoon")
 	var full_txt := " ".join(PackedStringArray(full_cards[0].find_children("*", "Label", true, false).map(func(l): return l.text))) if not full_cards.is_empty() else ""
 	_ok(full_txt.contains("0 ELIGIBLE SHIPS") and full_txt.contains("already at the limit"),
-		"L_iron shows 0 ELIGIBLE SHIPS when every captain already has Last Stand (%s)" % full_txt)
+		"capped aim protocol shows 0 ELIGIBLE SHIPS when every ship is at aim cap (%s)" % full_txt)
 	print("DIALOG_KEYCAPS fails=%d" % fails)
 	quit(1 if fails else 0)

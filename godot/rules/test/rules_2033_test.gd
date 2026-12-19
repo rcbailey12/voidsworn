@@ -95,7 +95,7 @@ func c_broken_between_guns() -> Array:
 			fresh(["penitent"], "meridian", ["h_dominion"]); var u = P[0]; var t = E[0]
 			gun(u, 1); u["aim"] = 200; u["crit"] = 0
 			var second = R.mkWeapon(kind, "F", {})
-			second["shots"] = 1; second["acc"] = 80; second["fall"] = 0; second["crit"] = 0
+			second["shots"] = 1; second["acc"] = 60; second["fall"] = 0; second["crit"] = 0
 			second["fired"] = false; second["cdLeft"] = 0; second["off"] = 0
 			u["weapons"].append(second)
 			t["shp"] = 0; R.syncShields(t); t["ev"] = 0; t["intercepts"] = 0

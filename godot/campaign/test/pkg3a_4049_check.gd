@@ -601,7 +601,7 @@ func _test_elites() -> void:
 	check(is_equal_approx(elite, regular * 1.18 * 1.25), "item 2: map danger includes the elite budget and veteran crews")
 	var boss = _all_nodes(map_run).filter(func(x): return x["type"] == "boss")[0]
 	var rating := float(intel.danger(boss)["ratio"])
-	check(rating > 0 and Rules.pkg3a_boss_mult(2) == [1.30, 1.18], "item 4: sector 2 boss danger uses tuned hull and damage")
+	check(rating > 0 and Rules.pkg3a_boss_mult(2) == [1.0, 1.18], "item 4: sector 2 boss danger uses tuned hull and damage")
 	_test_elite_reserve()
 	_test_hunter_salvage()
 	_test_hunter_routes()
@@ -1049,8 +1049,8 @@ func _test_breakthrough() -> void:
 
 func _test_bosses() -> void:
 	var hull: Array = Rules.PKG3A_BOSS_HULL; var dmg: Array = Rules.PKG3A_BOSS_DMG
-	check(is_equal_approx(hull[1], 1.20) and is_equal_approx(dmg[1], 1.12) and is_equal_approx(hull[2], 1.30) and is_equal_approx(dmg[2], 1.18) and hull[3] == 1.0 and dmg[3] == 1.0,
-		"item 4: the default raises the Sector 1 and 2 bosses and holds Sector 3 (hull %s, damage %s)" % [str(hull.slice(1)), str(dmg.slice(1))])
+	check(is_equal_approx(hull[1], 1.0) and is_equal_approx(dmg[1], 1.12) and is_equal_approx(hull[2], 1.0) and is_equal_approx(dmg[2], 1.18) and is_equal_approx(hull[3], 1.0) and is_equal_approx(dmg[3], 1.05),
+		"item 4: boss hull balanced via BOSS_FAC/BOSS_SCALE and tuned sector damage (hull %s, damage %s)" % [str(hull.slice(1)), str(dmg.slice(1))])
 	for s in [1, 2, 3]:
 		var S := {"sector": s, "kind": "boss", "obj": "rout", "enemies": ["h_boss", "h_picket", "h_picket"]}
 		var on := _battle(S)

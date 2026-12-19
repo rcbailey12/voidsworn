@@ -697,8 +697,8 @@ func _test_group4_combat_clarity() -> void:
 		check(Rr.events.any(func(e): return e.t == "log" and "reloads torpedoes automatically" in e.text)
 			and "reloads torpedoes automatically" not in str(Rr.B.log), "Auto-reload reports on screen only")
 		check(not Rr.autoReloadTorpedoes(pr), "Reload cannot bypass its cooldown")
-		check(not Rr.jt(pr["weapons"][ti].get("fired")) and int(Rr.z0(pr["weapons"][ti].get("cdLeft"))) == 0 and int(pr["abCd"]) > 0,
-			"Group 4: free Reload torpedoes auto-resolves right after firing (cdLeft=0, abCd=%d)" % int(pr["abCd"]))
+		check(Rr.jt(pr["weapons"][ti].get("fired")) and int(Rr.z0(pr["weapons"][ti].get("cdLeft"))) == 0 and int(pr["abCd"]) > 0 and not Rr.canFire(pr, pr["weapons"][ti], er),
+			"Group 4: free Reload torpedoes auto-resolves right after firing without allowing a second shot this turn (cdLeft=0, abCd=%d)" % int(pr["abCd"]))
 		# Also test turn-start auto-reload when tubes are still on cooldown and abCd reaches 0.
 		pr["weapons"][ti]["cdLeft"] = 3
 		pr["abCd"] = 1

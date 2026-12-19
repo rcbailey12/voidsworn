@@ -161,7 +161,7 @@ Events come in order. Every event has a `t` (type) and plain fields; ids are shi
 | `activation` | `unit, side` | This ship (or squadron, in a swarm phase) starts its activation. |
 | `move` | `unit, path, late_fire` | Animate the burn along `path` (steps `{q, r, f, rot?, slip?, rev?, over?}`). With `late_fire`, the ship's shots that follow are fired on the move (start them about two-thirds of the way through the burn). A turn in place is a one-step path with `rot: true`. |
 | `fire` | `unit, weapon, weapon_id, kind, arc, name, target, shots: [bool], pd, quad` | One weapon's volley: one entry per shot (hit or miss). `pd` is rockets shot down by point defence; `quad` is the target facing hit. |
-| `hit` | `unit, target, quad, section, shield, hull, crit, regenLock?` | One landed shot: shield damage absorbed, hull damage taken, which section, whether it was a critical. `unit` can be null for station guns. Optional `regenLock: true` means the hit applied an ion regeneration lock. |
+| `hit` | `unit, target, quad, section, shield, hull, crit, weapon?, fx_look?, absorbed?, regenLock?` | One landed shot: shield damage absorbed, hull damage taken, which section, whether it was a critical, plus additive `weapon`, `fx_look`, and `absorbed` (true when shields/plating absorbed the whole hit). `unit` can be null for station guns. Optional `regenLock: true` means the hit applied an ion regeneration lock. |
 | `regen_unlock` | `unit` | The ship's side started its turn and consumed the ion regeneration lock. |
 | `shield_down` | `unit, quad` | That facing's shield is gone. |
 | `section_down` | `unit, section` | `"prow"` (forward guns silenced), `"mid"` (broadsides and shield generator), `"eng"` (engines crippled). |
@@ -187,6 +187,21 @@ Events come in order. Every event has a `t` (type) and plain fields; ids are shi
 | `hunter_signature` | `kind` | Your Hunter's faction behaviour fired (R42, for his battle voice): `challenge`, `duel`, `line` (at setup), `flee_battle` (he withdraws; his ships then leave as `fled`), `reinforce` (the round 3 reinforcements are his). `B.hunterSigs` keeps them with the round, `B.hunterFound` the weaknesses found in this battle (with a log line each). |
 | `undo` | `unit, q, r, f, active` | Issue 1450: the ship's last move or turn was taken back; it now stands at `q, r` facing `f` (snap it there). `active` false: no ship is mid-activation any more. |
 | `end` | `result` | The battle is over. |
+
+Structured combat events (emitted by `rules.gd` via `emit_structured()` onto both `R.events` and an independent bounded queue `R.structured_events_q` capped at 512 entries):
+
+- Set `api.structured_events = true` to receive structured events inline from `take_events()` in emission order. When `structured_events` is `false` (default), `take_events()` omits them so legacy consumers stay unchanged.
+- Call `api.take_structured_events()` at any time (before or after `take_events()`) to drain `R.structured_events_q` independently without disturbing `take_events()` regardless of `structured_events`. The structured queue is cleared on `new_battle`, `restore_round`, and `undo`.
+
+| `t` | Fields | Meaning |
+|---|---|---|
+| `heal` | `unit, amount, source, hp, maxHp` | Hull repair or regeneration (player or enemy: `hull_regen`, `spore_regen`, `eclipse_regen`, `damcon`, `feed`, `frenzy`, `regrow`, `reclaim`, `feast`, `brood_repair`, `martyr`, `restore`, `warlord_run`, `tide_end`, `m3_repay`, `m3_regrow`). |
+| `shield_regen` | `unit, amount, source, shp, shMax` | Shield recharge (`turn_regen`, `storm_regen`, `ith_charge`, `surge`, `bastion`, `cmd_iron`, `unbreakable`). |
+| `status_apply` | `unit, kind, turns, value` | Status applied (`fire`, `acid`, `shred`, `pyre`). |
+| `aoe_blast` | `kind, origin, faction, targets: [{unit, hull, shield, absorbed}]` | Area or chain effect (`e_spread`, `chain_boom`, `pyre_nova`, `ram_splash`, `ionpulse`, `arcs_warm`, `station_fire`). |
+| `reflect` | `unit, from, kind, hull, hp` | Reflected damage back to attacker (`mirror` or `riposte`). |
+| `self_burn` | `unit, source, hull, hp` | Self-inflicted or lingering hazard hull damage (`coolant` or `burn_stays`). |
+| `death_save` | `unit, kind, hp` | Lethal hit prevented or avoided (`last_stand`, `phylactery`, `reanimate`, `fold_miss`). |
 
 Presentation events (no rules meaning; draw them or not):
 

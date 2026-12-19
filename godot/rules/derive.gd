@@ -63,7 +63,7 @@ static func boon_fx(id: Variant, m: float, on_unknown: Callable = Callable()) ->
 		"h_hatch": return {"hangar": 1.0, "spareWings": 2.0 if m >= 2.0 else (1.0 if m >= 1.5 else 0.0)}
 		"h_wings": return {"sqPct": 0.25 * m}
 		"h_chitin": return {"sqHp": 0.3 * m}
-		"h_board": return {"boardPct": 0.25 * m}
+		"h_board": return {"boardPct": 0.25 * m, "boardSabotage": 1.0}
 		"h_feast": return {"feast": 0.05 * m}
 		"a_lance": return {"lancePct": 0.35 * m}
 		"a_aim": return {"aim": JSM.jsround(5.0 * m)}
@@ -80,7 +80,7 @@ static func boon_fx(id: Variant, m: float, on_unknown: Callable = Callable()) ->
 		"e_kindle": return {"igniteCh": 0.12 * m, "fireDmg": JSM.jsround(4.0 * m)}
 		"e_chain": return {"chainBoom": JSM.jsround(20.0 * m), "chainFire": 1.0 if m >= 2.0 else 0.0}
 		"e_hunt": return {"huntPct": 0.2 * m, "pyre": 1.0}
-		"d_jugg": return {"ramPct": 0.5, "ramGuard": 1.0}
+		"d_jugg": return {"ramPct": 0.5, "ramGuard": 1.0, "armor": 0.1, "juggBrace": 1.0}
 		"d_bastion": return {"bastion": 1.0, "bracePlus": 0.1}
 		"d_ionlance": return {"ionLance": 1.0}
 		"d_burnswarm": return {"sqIgnite": 0.3}
@@ -91,12 +91,12 @@ static func boon_fx(id: Variant, m: float, on_unknown: Callable = Callable()) ->
 		"h_brood": return {"broodTithe": 1.0, "broodRepair": 0.1 * (m - 1.0)}
 		"a_mark": return {"markLance": m}
 		"e_spread": return {"spread": 0.3 * m}
-		"L_iron": return {"lastStand": 1.0}
-		"L_storm": return {"stormRegen": 1.0}
+		"L_iron": return {"lastStand": 1.0, "unbreakable": 1.0}
+		"L_storm": return {"stormRegen": 1.0, "stormWard": 1.0}
 		"L_hunger": return {"hangar": 2.0, "endless": 1.0}
 		"L_star": return {"lanceSure": 1.0}
 		"L_rook": return {"ramPct": 0.5, "ramCap": 0.3, "ramGuard": 1.0}
-		"L_ember": return {"chainBoom": 40.0}
+		"L_ember": return {"chainBoom": 60.0, "chainFire": 1.0, "pyreNova": 1.0}
 	if on_unknown.is_valid():
 		on_unknown.call("boon " + str(id))
 	return {}

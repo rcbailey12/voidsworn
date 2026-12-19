@@ -339,9 +339,13 @@ func _run() -> void:
 	# A two-step turn through a heading with nothing left to do is refused before commit, even when both turns are free.
 	var keep := {"mp": ru["mp"], "turnsLeft": ru["turnsLeft"], "pivotUsed": ru.get("pivotUsed"), "fac": ru["fac"]}
 	var fired_keep: Array = []
+	var cd_keep: Array = []
 	for w in ru["weapons"]:
 		fired_keep.append(w.get("fired"))
+		cd_keep.append(w.get("cdLeft"))
 		w["fired"] = true
+		if w["k"] == "torp":
+			w["cdLeft"] = 2
 	ru["mp"] = 0
 	ru["turnsLeft"] = 2
 	ru["treeFreeTurn"] = 1
@@ -377,6 +381,7 @@ func _run() -> void:
 		ru["riderFace"] = rf_keep
 	for i in ru["weapons"].size():
 		ru["weapons"][i]["fired"] = fired_keep[i]
+		ru["weapons"][i]["cdLeft"] = cd_keep[i]
 	ru["mp"] = keep["mp"]
 	ru["turnsLeft"] = keep["turnsLeft"]
 	ru["pivotUsed"] = keep["pivotUsed"]
