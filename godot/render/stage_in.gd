@@ -45,7 +45,6 @@ var _primed_paint := {}      # shader and vertex layout -> worker completed
 var _pending_paint_queue: Array[Dictionary] = []   # queued cold shader/layout jobs, oldest first
 var _pending_paint_keys := {}   # key -> true, queued or in-flight paint primes
 var _active_paint_tasks := {}   # key -> {"tid": int, "work": Dictionary}, concurrent worker pool tasks
-var _batch_paint_keys := {}     # primary key -> Array[String] of sibling batch keys primed in parallel
 var _prefetched_scenes: Array[String] = []   # ship .scn paths queued via prefetch_ship_scenes
 var parallel_paint_override := -1   # -1 auto (ship_warm_enabled), 0 serial, 1 parallel (tests)
 
@@ -71,10 +70,11 @@ func _reap_completed_paint_tasks() -> void:
 		var entry: Dictionary = _active_paint_tasks[key]
 		var tid := int(entry["tid"])
 		if WorkerThreadPool.is_task_completed(tid):
-			WorkerThreadPool.wait_for_task_completion(tid)
+			var err := WorkerThreadPool.wait_for_task_completion(tid)
 			_active_paint_tasks.erase(key)
 			_pending_paint_keys.erase(key)
-			_primed_paint[key] = true
+			if err == OK:
+				_primed_paint[key] = true
 
 
 func _paint_prime_work(mi: MeshInstance3D, surface: int, mat: Material) -> Dictionary:
@@ -136,38 +136,20 @@ func take_paint_prime() -> Dictionary:
 	if _pending_paint_queue.is_empty():
 		return {}
 	var work: Dictionary = _pending_paint_queue.pop_front()
-	var primary_key := str(work["key"])
-	_pending_paint_keys.erase(primary_key)
-	if parallel_paint_prime_enabled(self) and not _pending_paint_queue.is_empty():
-		var batch: Array[Dictionary] = []
-		var batch_keys: Array[String] = []
-		var limit := paint_prime_concurrency() - 1
-		while batch.size() < limit and not _pending_paint_queue.is_empty():
-			var sub: Dictionary = _pending_paint_queue.pop_front()
-			var sk := str(sub["key"])
-			_pending_paint_keys.erase(sk)
-			batch.append(sub)
-			batch_keys.append(sk)
-		if not batch.is_empty():
-			work["batch"] = batch
-			_batch_paint_keys[primary_key] = batch_keys
+	_pending_paint_keys.erase(str(work["key"]))
 	return work
 
 
 func finish_paint_prime(key: String) -> void:
 	_primed_paint[key] = true
 	_pending_paint_keys.erase(key)
-	if _batch_paint_keys.has(key):
-		for bk in _batch_paint_keys[key]:
-			_primed_paint[String(bk)] = true
-		_batch_paint_keys.erase(key)
 
 
-# Dispatch queued paint-prime jobs across a bounded pool of 4 to 6 concurrent worker tasks.
-# Returns the count of still-pending plus still-active paint-prime jobs.
+# Dispatch queued paint-prime jobs from the main thread across a bounded pool of 4 to 6 concurrent
+# worker tasks. Returns the count of still-pending plus still-active paint-prime jobs.
 func pump_paint_primes(max_concurrent := -1) -> int:
 	_reap_completed_paint_tasks()
-	var cap := paint_prime_concurrency() if max_concurrent <= 0 else clampi(max_concurrent, 1, PAINT_PRIME_MAX)
+	var cap := paint_prime_concurrency() if max_concurrent < 0 else clampi(max_concurrent, 0, PAINT_PRIME_MAX)
 	while _active_paint_tasks.size() < cap and not _pending_paint_queue.is_empty():
 		var work: Dictionary = _pending_paint_queue.pop_front()
 		var key := str(work["key"])
@@ -198,10 +180,8 @@ func drain_paint_primes(timeout_ms := 2000, max_concurrent := -1) -> bool:
 
 # Cancel unstarted paint primes and retire any still-running workers cleanly so teardown never leaks tasks.
 func cancel_paint_primes() -> void:
-	_reap_completed_paint_tasks()
 	_pending_paint_queue.clear()
 	_pending_paint_keys.clear()
-	_batch_paint_keys.clear()
 	if _active_paint_tasks.is_empty():
 		return
 	var retired: Array = []
@@ -211,7 +191,7 @@ func cancel_paint_primes() -> void:
 		if WorkerThreadPool.is_task_completed(tid):
 			WorkerThreadPool.wait_for_task_completion(tid)
 		else:
-			retired.append({"tid": tid})
+			retired.append({"tid": tid, "out": []})
 	_active_paint_tasks.clear()
 	if not retired.is_empty():
 		load("res://render/ship_view.gd").retire_build([], retired)
@@ -234,22 +214,12 @@ static func _bake_one_paint_prime(work: Dictionary) -> void:
 	RenderingServer.free_rid(rid)
 
 
-# Called on a worker after a frame let BaseMaterial3D publish its final shader. No scene nodes
-# or live geometry on this thread. Godot's Forward+ mesh creation waits for its pipelines when
-# called from a worker, so a later proxy draw does not race this compile. When batch items are
-# attached (parallel GPU mode), fans them across concurrent workers and joins before returning.
+# Called on a worker after a frame let BaseMaterial3D publish its final shader. No scene nodes,
+# live geometry, or nested WorkerThreadPool waits on this thread. Godot's Forward+ mesh creation
+# waits for its pipelines when called from a worker, so a later proxy draw does not race this compile.
+# Bounded sibling tasks are dispatched on the main thread via pump_paint_primes().
 static func bake_paint_prime(work: Dictionary) -> void:
-	var batch: Array = work.get("batch", [])
-	if batch.is_empty():
-		_bake_one_paint_prime(work)
-		return
-	var tids: Array[int] = []
-	for sub in batch:
-		if sub is Dictionary:
-			tids.append(WorkerThreadPool.add_task(_bake_one_paint_prime.bind(sub), true, "ship paint prime"))
 	_bake_one_paint_prime(work)
-	for tid in tids:
-		WorkerThreadPool.wait_for_task_completion(tid)
 
 
 # Forward+ prepares surface pipelines even outside a camera's layers. Present a tiny triangle with

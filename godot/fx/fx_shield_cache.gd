@@ -29,20 +29,34 @@ static func prebake_tag(shape: String) -> String:
 	return "%d|%s" % [PREBAKE_VER, shape]
 
 
-static func save_prebaked(path: String, arrays: Array, src_stamp: String, shape: String) -> bool:
-	if path.is_empty() or arrays.size() != Mesh.ARRAY_MAX:
+static func save_prebaked(path: String, mesh_or_arrays: Variant, src_stamp: String, shape: String) -> bool:
+	if path.is_empty():
 		return false
-	var vertices = arrays[Mesh.ARRAY_VERTEX]
-	var normals = arrays[Mesh.ARRAY_NORMAL]
-	var indices = arrays[Mesh.ARRAY_INDEX]
+	var mesh: ArrayMesh = null
+	if mesh_or_arrays is ArrayMesh:
+		mesh = mesh_or_arrays as ArrayMesh
+	elif mesh_or_arrays is Array:
+		var arrays := mesh_or_arrays as Array
+		if arrays.size() != Mesh.ARRAY_MAX:
+			return false
+		var built: Array = []
+		if finish_shield_geometry(arrays, built).is_empty() or built.is_empty():
+			return false
+		mesh = built[0] as ArrayMesh
+	if mesh == null or mesh.get_surface_count() != 1:
+		return false
+	var surf := mesh.surface_get_arrays(0)
+	if surf.size() != Mesh.ARRAY_MAX:
+		return false
+	var vertices = surf[Mesh.ARRAY_VERTEX]
+	var normals = surf[Mesh.ARRAY_NORMAL]
+	var indices = surf[Mesh.ARRAY_INDEX]
 	if not (vertices is PackedVector3Array) or not (normals is PackedVector3Array) or not (indices is PackedInt32Array):
 		return false
 	if vertices.is_empty() or vertices.size() != normals.size() or indices.is_empty() or indices.size() % 3 != 0:
 		return false
 	var dir_abs := ProjectSettings.globalize_path(path.get_base_dir())
 	DirAccess.make_dir_recursive_absolute(dir_abs)
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	mesh.set_meta("shield_bake_ver", PREBAKE_VER)
 	mesh.set_meta("shield_shape_tag", shape)
 	mesh.set_meta("shield_src_stamp", src_stamp)
@@ -53,7 +67,7 @@ static func save_prebaked(path: String, arrays: Array, src_stamp: String, shape:
 		return false
 	var tmp_abs := ProjectSettings.globalize_path(tmp)
 	var dst_abs := ProjectSettings.globalize_path(path)
-	var bak_path := path.get_base_dir().path_join("bak_%d_%d_%s" % [OS.get_process_id(), Time.get_ticks_usec(), path.get_file()])
+	var bak_path := path + ".bak"
 	var bak_abs := ProjectSettings.globalize_path(bak_path)
 	var has_bak := false
 	if FileAccess.file_exists(path):
@@ -95,11 +109,11 @@ static func read_prebaked(path: String, expected_stamp: String, expected_shape: 
 	var mesh := res as ArrayMesh
 	if mesh == null or mesh.get_surface_count() != 1:
 		return []
-	if int(mesh.get_meta("shield_bake_ver", 0)) != PREBAKE_VER:
+	if not mesh.has_meta("shield_bake_ver") or int(mesh.get_meta("shield_bake_ver")) != PREBAKE_VER:
 		return []
-	if str(mesh.get_meta("shield_shape_tag", "")) != expected_shape:
+	if not mesh.has_meta("shield_shape_tag") or str(mesh.get_meta("shield_shape_tag")) != expected_shape:
 		return []
-	if not expected_stamp.is_empty() and str(mesh.get_meta("shield_src_stamp", "")) != expected_stamp:
+	if not expected_stamp.is_empty() and (not mesh.has_meta("shield_src_stamp") or str(mesh.get_meta("shield_src_stamp")) != expected_stamp):
 		return []
 	var raw := mesh.surface_get_arrays(0)
 	if raw.size() != Mesh.ARRAY_MAX:
@@ -271,7 +285,7 @@ static func bake_shield_geometry(box: AABB, faces: PackedVector3Array, abort_che
 	return arrays
 
 
-static func finish_shield_geometry(arrays: Array) -> Array:
+static func finish_shield_geometry(arrays: Array, out_mesh: Array = []) -> Array:
 	if arrays.is_empty():
 		return []
 	var raw := ArrayMesh.new()
@@ -279,7 +293,11 @@ static func finish_shield_geometry(arrays: Array) -> Array:
 	var st := SurfaceTool.new()
 	st.create_from(raw, 0)
 	st.generate_normals()
-	return st.commit().surface_get_arrays(0)
+	var committed := st.commit()
+	if out_mesh != null:
+		out_mesh.clear()
+		out_mesh.append(committed)
+	return committed.surface_get_arrays(0)
 
 
 static func _shield_cases(offsets: PackedInt32Array) -> Array[Array]:

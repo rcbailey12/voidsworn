@@ -141,7 +141,7 @@ static var _reaping := false
 static var _exit_hooked := false
 
 
-# Issue 4108: issue parallel ResourceLoader.load_threaded_request() for distinct ship .scn paths queued for staging,
+# Issue 4108: issue parallel ResourceLoader.load_threaded_request() for distinct ship scene/mesh paths queued for staging,
 # using sub-threads when non-headless so Godot streams uncompressed BC7/BC5 gen/tex/*.res subresources in parallel.
 static func prefetch_ship_scenes(paths: Array) -> Array[String]:
 	var started: Array[String] = []
@@ -156,36 +156,30 @@ static func prefetch_ship_scenes(paths: Array) -> Array[String]:
 			continue
 		if not ResourceLoader.exists(p) and not FileAccess.file_exists(p):
 			continue
-		if ResourceLoader.load_threaded_request(p, "PackedScene", use_sub) == OK:
+		if ResourceLoader.load_threaded_request(p, "", use_sub) == OK:
 			_prefetched_loads[p] = true
 			started.append(p)
 	return started
 
 
-static func prefetch_units(units: Array, use_hi := true) -> Array[String]:
-	var paths: Array[String] = []
-	for u_var in units:
-		if not (u_var is Dictionary):
-			continue
-		var u_dict := u_var as Dictionary
-		var p := hull_path(u_dict, use_hi)
-		if p.is_empty():
-			p = wing_res(u_dict)
-		if not p.is_empty():
-			paths.append(p)
-	return prefetch_ship_scenes(paths)
+static func has_prefetched_scene(path: String) -> bool:
+	return _prefetched_loads.has(path)
 
 
-static func collect_prefetched_scene(path: String) -> PackedScene:
+static func collect_prefetched(path: String) -> Resource:
 	if path.is_empty():
 		return null
 	if _prefetched_loads.has(path):
 		_prefetched_loads.erase(path)
 		if ResourceLoader.load_threaded_get_status(path) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
-			var loaded := ResourceLoader.load_threaded_get(path) as PackedScene
+			var loaded := ResourceLoader.load_threaded_get(path)
 			if loaded != null:
 				return loaded
-	return load(path) as PackedScene
+	return load(path)
+
+
+static func collect_prefetched_scene(path: String) -> PackedScene:
+	return collect_prefetched(path) as PackedScene
 
 
 static func retire_prefetched_scenes(paths: Array = []) -> void:
@@ -206,7 +200,9 @@ static func retire_prefetched_scenes(paths: Array = []) -> void:
 
 
 static func retire_build(paths: Array, insts: Array) -> void:
-	_retired_loads.append_array(paths)
+	for p in paths:
+		if not _retired_loads.has(p):
+			_retired_loads.append(p)
 	_retired_insts.append_array(insts)
 	if _retired_loads.is_empty() and _retired_insts.is_empty():
 		return
@@ -223,7 +219,8 @@ static func retire_build(paths: Array, insts: Array) -> void:
 
 
 static func _free_inst(e: Dictionary) -> void:
-	var n = e["out"][0] if e.has("out") else null   # a retired debris cut holds data, not a node
+	var out_val = e.get("out")
+	var n = (out_val as Array)[0] if (out_val is Array and not (out_val as Array).is_empty()) else null   # a retired debris cut holds data, not a node
 	if n != null and is_instance_valid(n) and (n as Node).get_parent() == null:
 		(n as Node).free()
 

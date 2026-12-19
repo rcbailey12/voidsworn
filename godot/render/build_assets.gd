@@ -405,7 +405,9 @@ func _build_a4_ships() -> void:
 		manifest["ships"] = {}
 	_load_ship_specs()
 	for d in ["ships", "damage", "wreck", "shields"] + (["tex"] if shared_tex else []):
-		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root.path_join(d)))
+		var dir_path := gen_root.path_join(d)
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir_path))
+		recover_backups_in_dir(dir_path)
 	var base := ships_base
 	var da := DirAccess.open(base)
 	if da == null:
@@ -445,8 +447,11 @@ func _build_a4_ships() -> void:
 				me["v"] = 0
 			elif shared_tex:
 				for f in me.get("tex", []):
-					if not FileAccess.file_exists(gen_root.path_join("tex").path_join(str(f))):
+					var tp := gen_root.path_join("tex").path_join(str(f))
+					recover_backup(tp)
+					if not FileAccess.file_exists(tp):
 						me["v"] = 0
+		recover_backup(out)
 		if _cached(manifest["ships"], code, out):
 			_upgrade_ship_v4_in_place(code, out, stamp, spec, manifest["ships"][code])
 			continue
@@ -459,9 +464,15 @@ func _build_a4_ships() -> void:
 		else:
 			if bool(bake_out["look_ok"]):
 				e["look_bake"] = _expected_look_sig(spec)
-			if bool(bake_out["shield_ok"]) and not shield_out.is_empty():
-				e["shield"] = shield_out
-				e["shield_tag"] = SHIELD_CACHE.prebake_tag(CAGE.shape_tag(true))
+			if not shield_out.is_empty():
+				var expected_tag := SHIELD_CACHE.prebake_tag(CAGE.shape_tag(true))
+				if bool(bake_out["shield_ok"]):
+					e["shield"] = shield_out
+					e["shield_tag"] = expected_tag
+				else:
+					push_warning("[assets] shield cage bake skipped for %s (runtime fallback will be used)" % code)
+					e["shield_tag"] = expected_tag
+					e["shield_skipped"] = true
 			for extra in [["_damage", gen_root.path_join("damage/%s_damage.scn")], ["_wreck", gen_root.path_join("wreck/%s_wreck.scn")]]:
 				var sp := base.path_join(code).path_join(code + extra[0] + ".glb")
 				if not FileAccess.file_exists(sp):
@@ -571,7 +582,8 @@ static func _canonical_fit_scale(scene: Node3D, code: String, fac: String, cls: 
 	if FactionIds.canon(fac) == "glasswrights":
 		for child in scene.find_children("*", "Node3D", true, false):
 			var asset := child as Node3D
-			var extra: Dictionary = asset.get_meta("extras", {}) if asset.get_meta("extras", {}) is Dictionary else {}
+			var raw_ex: Variant = asset.get_meta("extras") if asset.has_meta("extras") else {}
+			var extra: Dictionary = raw_ex if raw_ex is Dictionary else {}
 			var fit = extra.get("weapon_fit_bounds", [])
 			if fit is Array and (fit as Array).size() == 6:
 				var low := Vector3(float(fit[0]), float(fit[1]), float(fit[2]))
@@ -684,21 +696,24 @@ func _bake_shield_cage_for_scene(scene: Node3D, code: String, spec: Dictionary, 
 	var faces := HULL.faces_of(scene, meshes, null, frames)
 	if faces.is_empty():
 		return false
-	var baked := SHIELD_CACHE.bake_shield_skin(box_scaled, faces, true)
-	if baked.is_empty():
+	var raw_geo := SHIELD_CACHE.bake_shield_geometry(box_scaled, faces, Callable(), true)
+	if raw_geo.is_empty():
 		return false
-	var verts_scaled: PackedVector3Array = baked[Mesh.ARRAY_VERTEX]
+	var verts_scaled: PackedVector3Array = raw_geo[Mesh.ARRAY_VERTEX]
 	var inv_k := 1.0 / k_canon
 	var verts_local := PackedVector3Array()
 	verts_local.resize(verts_scaled.size())
 	for vi in verts_scaled.size():
 		verts_local[vi] = verts_scaled[vi] * inv_k
-	var local_arrays := []
-	local_arrays.resize(Mesh.ARRAY_MAX)
-	local_arrays[Mesh.ARRAY_VERTEX] = verts_local
-	local_arrays[Mesh.ARRAY_NORMAL] = baked[Mesh.ARRAY_NORMAL]
-	local_arrays[Mesh.ARRAY_INDEX] = baked[Mesh.ARRAY_INDEX]
-	return SHIELD_CACHE.save_prebaked(shield_out, local_arrays, stamp, CAGE.shape_tag(true))
+	var local_raw := []
+	local_raw.resize(Mesh.ARRAY_MAX)
+	local_raw[Mesh.ARRAY_VERTEX] = verts_local
+	local_raw[Mesh.ARRAY_INDEX] = raw_geo[Mesh.ARRAY_INDEX]
+	var built_mesh: Array = []
+	var finished := SHIELD_CACHE.finish_shield_geometry(local_raw, built_mesh)
+	if finished.is_empty() or built_mesh.is_empty():
+		return false
+	return SHIELD_CACHE.save_prebaked(shield_out, built_mesh[0], stamp, CAGE.shape_tag(true))
 
 
 # Issue 4108: fast lossless V4 upgrade when source_stamp matches existing gen/ships/<code>.scn and gen/tex/*.res.
@@ -706,10 +721,12 @@ func _bake_shield_cage_for_scene(scene: Node3D, code: String, spec: Dictionary, 
 # existing .scn without re-importing the GLB, and writes gen/shields/<code>.res if missing or stale.
 func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: Dictionary, me: Dictionary) -> void:
 	var notes := PackedStringArray()
+	recover_backup(out)
 	if shared_tex:
 		var upgraded_tex := 0
 		for f in me.get("tex", []):
 			var tp := gen_root.path_join("tex").path_join(str(f))
+			recover_backup(tp)
 			if is_compressed_res(tp):
 				if upgrade_pool_tex_uncompressed(tp):
 					upgraded_tex += 1
@@ -722,8 +739,11 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 	var need_look := want_look and str(me.get("look_bake", "")) != expected_look
 	var want_shield := bool(spec.get("bake_shield", false))
 	var shield_out := gen_root.path_join("shields/%s.res" % code) if want_shield else ""
+	if not shield_out.is_empty():
+		recover_backup(shield_out)
 	var expected_shield_tag := SHIELD_CACHE.prebake_tag(CAGE.shape_tag(true))
-	var need_shield := want_shield and (str(me.get("shield", "")) != shield_out
+	var shield_skipped := bool(me.get("shield_skipped", false)) and str(me.get("shield_tag", "")) == expected_shield_tag
+	var need_shield := want_shield and not shield_skipped and (str(me.get("shield", "")) != shield_out
 		or str(me.get("shield_tag", "")) != expected_shield_tag
 		or not FileAccess.file_exists(shield_out))
 	var scene: Node3D = null
@@ -763,9 +783,16 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 		if _bake_shield_cage_for_scene(scene, code, spec, stamp, shield_out):
 			me["shield"] = shield_out
 			me["shield_tag"] = expected_shield_tag
+			me.erase("shield_skipped")
 			notes.append("shield")
 		else:
-			import_failures.append(code + ":shield_bake")
+			# Soft failure matching full build: omit shield row and record skip for this tag so upgrade
+			# does not hard-fail v3.txt, block prunes, or loop forever on subsequent runs.
+			push_warning("[assets] V4 shield cage bake skipped for %s (runtime fallback will be used)" % code)
+			me.erase("shield")
+			me["shield_tag"] = expected_shield_tag
+			me["shield_skipped"] = true
+			notes.append("shield:skipped")
 	if scene != null:
 		scene.free()
 	if not notes.is_empty():
@@ -773,10 +800,54 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 		print("[assets] V4 upgrade %s (%s)" % [code, ", ".join(notes)])
 
 
+# Issue 4108: recover a target file if an earlier atomic swap was interrupted between
+# moving target -> target.bak and moving tmp -> target (also handles legacy bak_*_<file>).
+static func recover_backup(target_path: String) -> bool:
+	if target_path.is_empty():
+		return false
+	var bak_path := target_path + ".bak"
+	if FileAccess.file_exists(target_path):
+		if FileAccess.file_exists(bak_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(bak_path))
+		return false
+	var dst_abs := ProjectSettings.globalize_path(target_path)
+	if FileAccess.file_exists(bak_path):
+		var bak_abs := ProjectSettings.globalize_path(bak_path)
+		if DirAccess.rename_absolute(bak_abs, dst_abs) == OK:
+			push_warning("[assets] recovered interrupted backup %s -> %s" % [bak_path, target_path])
+			return true
+		return false
+	var dir_path := target_path.get_base_dir()
+	var base := target_path.get_file()
+	var da := DirAccess.open(dir_path)
+	if da != null:
+		var suffix := "_" + base
+		for f in da.get_files():
+			if f.begins_with("bak_") and f.ends_with(suffix):
+				var legacy_abs := ProjectSettings.globalize_path(dir_path.path_join(f))
+				if DirAccess.rename_absolute(legacy_abs, dst_abs) == OK:
+					push_warning("[assets] recovered interrupted backup %s -> %s" % [dir_path.path_join(f), target_path])
+					return true
+				break
+	return false
+
+
+static func recover_backups_in_dir(dir_path: String) -> int:
+	var da := DirAccess.open(dir_path)
+	if da == null:
+		return 0
+	var restored := 0
+	for f in da.get_files():
+		if f.ends_with(".bak"):
+			if recover_backup(dir_path.path_join(f.trim_suffix(".bak"))):
+				restored += 1
+	return restored
+
+
 static func _replace_file_atomic(tmp_path: String, dst_path: String) -> bool:
 	var tmp_abs := ProjectSettings.globalize_path(tmp_path)
 	var dst_abs := ProjectSettings.globalize_path(dst_path)
-	var bak_path := dst_path.get_base_dir().path_join("bak_%d_%d_%s" % [OS.get_process_id(), Time.get_ticks_usec(), dst_path.get_file()])
+	var bak_path := dst_path + ".bak"
 	var bak_abs := ProjectSettings.globalize_path(bak_path)
 	var has_bak := false
 	if FileAccess.file_exists(dst_path):
@@ -798,6 +869,7 @@ func _upgrade_remaining_pool_tex() -> void:
 	if not shared_tex or out_of_time:
 		return
 	var dir := gen_root.path_join("tex")
+	recover_backups_in_dir(dir)
 	var da := DirAccess.open(dir)
 	if da == null:
 		return
@@ -1136,6 +1208,7 @@ static func is_compressed_res(path: String) -> bool:
 
 
 static func upgrade_pool_tex_uncompressed(tex_path: String) -> bool:
+	recover_backup(tex_path)
 	if not FileAccess.file_exists(tex_path):
 		return false
 	if not is_compressed_res(tex_path):
@@ -1173,6 +1246,7 @@ func _pooled(img: Image, normal: bool) -> Texture2D:
 	var key_file := "%s_%s.res" % [hc.finish().hex_encode().left(20), "n" if normal else "c"]
 	var dir := gen_root.path_join("tex")
 	var tex_path := dir.path_join(key_file)
+	recover_backup(tex_path)
 	if FileAccess.file_exists(tex_path):
 		if is_compressed_res(tex_path):
 			upgrade_pool_tex_uncompressed(tex_path)
@@ -1225,7 +1299,7 @@ static func _replace_pool_file(tmp_path: String, tex_path: String, rename_fn: Ca
 		if FileAccess.file_exists(tmp_path):
 			DirAccess.remove_absolute(tmp_abs)
 		return null
-	var bak_path := tex_path.get_base_dir().path_join("bak_%d_%s" % [OS.get_process_id(), tex_path.get_file()])
+	var bak_path := tex_path + ".bak"
 	var bak_abs := ProjectSettings.globalize_path(bak_path)
 	var has_bak := false
 	if FileAccess.file_exists(tex_path):

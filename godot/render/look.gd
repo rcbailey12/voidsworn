@@ -1053,18 +1053,32 @@ static func _is_sunward_window(m: BaseMaterial3D, faction: String, ex: Dictionar
 # (baseColorFactor = 2x role albedo against a 0.5-mean detail map). Without this guard, LOOK.hull applied both
 # READ.lift (1.45) and V2.read[0] (1.43) = 2.07x and left them on the full exterior rim light, reading pale light-gray.
 static func _is_sunward_open_bay_interior(m: BaseMaterial3D, faction: String) -> bool:
-	return FactionIds.stem(faction) == "voidsworn" and bool(m.get_meta("fx_open_bay_trim", false))
+	return FactionIds.stem(faction) == "voidsworn" and m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
 
 
 # Issue 4108 (Ship Pipeline V4): offline LOOK.hull() bake version and deterministic config hash.
 # Bump LOOK_BAKE_VER whenever the baked material contract changes; tuning changes in READ/V2/FLOOK
-# automatically shift look_config_hash() and invalidate stale bakes.
+# or faction detail PNG edits automatically shift look_config_hash() and invalidate stale bakes.
 const LOOK_BAKE_VER := 1
 static var _config_hash_cache := {}   # not GPU: faction stem -> sha256 prefix string
 
 
 static func is_default_look() -> bool:
 	return ship_look_v2_enabled() and fleet_lighting_enabled() and tune.is_empty() and not MM_TRIAL.enabled()
+
+
+static func _detail_files_sig(stem: String) -> Array:
+	var detail_fac := str((READ.get(stem, {}) as Dictionary).get("detail", stem))
+	if not (detail_fac in DETAIL_FACTIONS):
+		return []
+	var sig: Array = []
+	for suf: String in ["_grain.png", "_n.png"]:
+		var p: String = DETAIL_DIR + detail_fac + suf
+		if FileAccess.file_exists(p):
+			sig.append([p, FileAccess.get_size(p), FileAccess.get_sha256(p)])
+		else:
+			sig.append([p, -1, ""])
+	return sig
 
 
 static func look_config_hash(faction: String) -> String:
@@ -1083,6 +1097,7 @@ static func look_config_hash(faction: String) -> String:
 		"tiles": V2["tiles"],
 		"pearl_glow_cap": V2["pearl_glow_cap"],
 		"chorus_membrane_glow": V2["chorus_membrane_glow"],
+		"detail_files": _detail_files_sig(stem),
 	}
 	var h := JSON.stringify(payload, "", true).sha256_text().left(16)
 	_config_hash_cache[stem] = h
@@ -1090,10 +1105,11 @@ static func look_config_hash(faction: String) -> String:
 
 
 static func material_bake_hash(m: BaseMaterial3D, faction: String) -> String:
-	var extras = m.get_meta("extras", {})
+	var extras: Variant = m.get_meta("extras") if m.has_meta("extras") else {}
 	var ex: Dictionary = extras if extras is Dictionary else {}
+	var trim := m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
 	var key := "%s|%s|%d|%s" % [look_config_hash(faction), m.resource_name,
-		1 if bool(m.get_meta("fx_open_bay_trim", false)) else 0, JSON.stringify(ex, "", true)]
+		1 if trim else 0, JSON.stringify(ex, "", true)]
 	return key.sha256_text().left(16)
 
 
@@ -1121,11 +1137,15 @@ static func capture_raw(m: BaseMaterial3D) -> Dictionary:
 		"be": m.backlight_enabled,
 		"b": m.backlight,
 		"de": m.detail_enabled,
+		"dbm": m.detail_blend_mode,
+		"duv": m.detail_uv_layer,
 	}
 
 
 static func restore_raw(m: BaseMaterial3D) -> bool:
-	var raw = m.get_meta("look_raw", null)
+	if not m.has_meta("look_raw"):
+		return false
+	var raw: Variant = m.get_meta("look_raw")
 	if not (raw is Dictionary):
 		return false
 	var d := raw as Dictionary
@@ -1151,6 +1171,8 @@ static func restore_raw(m: BaseMaterial3D) -> bool:
 	m.backlight_enabled = bool(d.get("be", false))
 	m.backlight = d.get("b", Color.BLACK)
 	m.detail_enabled = bool(d.get("de", false))
+	m.detail_blend_mode = int(d.get("dbm", BaseMaterial3D.BLEND_MODE_MIX)) as BaseMaterial3D.BlendMode
+	m.detail_uv_layer = int(d.get("duv", BaseMaterial3D.DETAIL_UV_1)) as BaseMaterial3D.DetailUV
 	m.detail_albedo = null
 	m.detail_normal = null
 	m.uv2_triplanar = false
@@ -1158,7 +1180,7 @@ static func restore_raw(m: BaseMaterial3D) -> bool:
 	m.uv2_triplanar_sharpness = 1.0
 	m.uv2_scale = Vector3.ONE
 	for meta in ["look_hull", "look_rim_soft", "look_rim_none", "look_detail", "look_ao_floor", "look_ao_floor_id",
-			"look_baked_ver", "look_baked_fac", "look_baked_hash", "look_baked_k"]:
+			"look_baked_ver", "look_baked_fac", "look_baked_hash", "look_baked_cfg", "look_baked_inputs", "look_baked_k"]:
 		if m.has_meta(meta):
 			m.remove_meta(meta)
 	return true
@@ -1168,10 +1190,29 @@ static func is_hull_baked(mat: Material, faction: String) -> bool:
 	var m := mat as BaseMaterial3D
 	if m == null or not is_default_look():
 		return false
+	if not m.has_meta("look_baked_ver") or int(m.get_meta("look_baked_ver")) != LOOK_BAKE_VER:
+		return false
 	var stem := FactionIds.stem(faction)
-	return int(m.get_meta("look_baked_ver", 0)) == LOOK_BAKE_VER \
-		and str(m.get_meta("look_baked_fac", "")) == stem \
-		and str(m.get_meta("look_baked_hash", "")) == material_bake_hash(m, stem)
+	if not m.has_meta("look_baked_fac") or str(m.get_meta("look_baked_fac")) != stem:
+		return false
+	# Fast path: compare cached config hash + raw inputs directly without JSON/SHA-256 on every surface.
+	if m.has_meta("look_baked_cfg") and m.has_meta("look_baked_inputs"):
+		if str(m.get_meta("look_baked_cfg")) != look_config_hash(stem):
+			return false
+		var inputs: Variant = m.get_meta("look_baked_inputs")
+		if not (inputs is Array) or (inputs as Array).size() != 3:
+			return false
+		var arr := inputs as Array
+		if str(arr[0]) != m.resource_name:
+			return false
+		var trim := m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
+		if bool(arr[1]) != trim:
+			return false
+		var raw_ex: Variant = m.get_meta("extras") if m.has_meta("extras") else {}
+		var ex: Dictionary = raw_ex if raw_ex is Dictionary else {}
+		var baked_ex: Variant = arr[2]
+		return baked_ex is Dictionary and ex == (baked_ex as Dictionary)
+	return m.has_meta("look_baked_hash") and str(m.get_meta("look_baked_hash")) == material_bake_hash(m, stem)
 
 
 static func is_detail_fitted(mat: Material, k: float) -> bool:
@@ -1180,7 +1221,7 @@ static func is_detail_fitted(mat: Material, k: float) -> bool:
 		return true
 	if not is_default_look() or not b.has_meta("look_baked_k"):
 		return false
-	return is_equal_approx(float(b.get_meta("look_baked_k", -1.0)), absf(k))
+	return is_equal_approx(float(b.get_meta("look_baked_k")), absf(k))
 
 
 # Offline-baked materials keep meta "look_ao_floor" across serialization, while RenderingServer's
@@ -1217,8 +1258,13 @@ static func bake_hull_material(mat: Material, faction: String, fit_k := -1.0, de
 		m.remove_meta("look_ao_floor_id")
 	v2_force = prev_v2
 	tune = prev_tune
+	var raw_ex: Variant = m.get_meta("extras") if m.has_meta("extras") else {}
+	var ex: Dictionary = (raw_ex as Dictionary).duplicate(true) if raw_ex is Dictionary else {}
+	var trim := m.has_meta("fx_open_bay_trim") and bool(m.get_meta("fx_open_bay_trim"))
 	m.set_meta("look_baked_ver", LOOK_BAKE_VER)
 	m.set_meta("look_baked_fac", stem)
+	m.set_meta("look_baked_cfg", look_config_hash(stem))
+	m.set_meta("look_baked_inputs", [m.resource_name, trim, ex])
 	m.set_meta("look_baked_hash", material_bake_hash(m, stem))
 	return m
 

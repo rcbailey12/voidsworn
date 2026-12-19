@@ -30,14 +30,52 @@ const HT := preload("res://render/hull_table.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const FX := preload("res://fx/fx.gd")
 const FX_SHIP := preload("res://fx/fx_ship.gd")
+const FRAGMENTS := preload("res://fx/fx_fragments.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
 const CAGE := preload("res://fx/fx_shield_cage.gd")
+const BATTLE_SCRIPT := preload("res://scenes/battle/battle.gd")
 
 const SHIP_A := "ZZ4108A"   # Sunward Cruiser (shielded, multi-surface with window + interior room)
 const SHIP_B := "ZZ4108B"   # Chorus Frigate (unshielded, shares albedo with A)
+const SHIP_C := "ZZ4108C"   # Meridian Frigate (interior-only mesh -> soft shield bake skip test)
+const SHIP_D := "ZZ4108D"   # Glasswright Cruiser (textured+normal interior -> inner_finish & rib scrap parity)
 
 var fails := 0
 var scratch := ""
+
+
+class BattlePaintProbe extends BATTLE_SCRIPT:
+	var ship: SHIP_VIEW
+	var prime_calls := 0
+	var max_active := 0
+	var bound_too_soon := false
+	var primed_before_join := false
+	var cancel_on_prime := false
+	var _cancelled_once := false
+
+	func _ready() -> void:
+		set_process(false)
+
+	func _ls_yield(gen: int, force := false) -> bool:
+		if cancel_on_prime and not _cancelled_once and _paint_tid >= 0:
+			_cancelled_once = true
+			stop_build()
+			return false
+		return await super._ls_yield(gen, force)
+
+	func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
+		prime_calls += 1
+		if stage._primed_paint.has(str(work["key"])):
+			primed_before_join = true
+		for node in ship.meshes:
+			var mi := node as MeshInstance3D
+			for surface in mi.mesh.get_surface_count():
+				if mi.mesh.surface_get_format(surface) == work["surface"]["format"] \
+						and mi.get_surface_override_material(surface) == work["mat"]:
+					bound_too_soon = true
+		var ok := await super._prime_ship_paint(gen, work)
+		return ok
 
 
 func _init() -> void:
@@ -236,11 +274,106 @@ func _write_ship_b(ships_dir: String) -> String:
 	return glb
 
 
+func _write_ship_d(ships_dir: String) -> String:
+	var dir := ships_dir.path_join(SHIP_D)
+	DirAccess.make_dir_recursive_absolute(dir)
+	var r := Node3D.new()
+	r.name = SHIP_D
+	var mi := MeshInstance3D.new()
+	mi.name = SHIP_D.to_lower() + "_hull"
+	var am := ArrayMesh.new()
+	var ext_box := BoxMesh.new()
+	ext_box.size = Vector3(2.2, 0.5, 0.8)
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ext_box.get_mesh_arrays())
+	var m_ext := StandardMaterial3D.new()
+	m_ext.resource_name = "gw_ext_hull"
+	m_ext.albedo_color = Color(0.84, 0.82, 0.80, 1.0)
+	m_ext.metallic = 0.55
+	m_ext.roughness = 0.36
+	m_ext.albedo_texture = ImageTexture.create_from_image(_pattern(23))
+	am.surface_set_material(0, m_ext)
+	var room_box := BoxMesh.new()
+	room_box.size = Vector3(0.7, 0.24, 0.34)
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, room_box.get_mesh_arrays())
+	var m_room := StandardMaterial3D.new()
+	m_room.resource_name = "gw_room_liner"
+	m_room.albedo_color = Color(0.76, 0.72, 0.68, 1.0)
+	m_room.metallic = 0.62
+	m_room.roughness = 0.42
+	m_room.albedo_texture = ImageTexture.create_from_image(_pattern(31))
+	m_room.normal_enabled = true
+	m_room.normal_scale = 0.75
+	m_room.normal_texture = ImageTexture.create_from_image(_normal_pattern())
+	m_room.emission_enabled = true
+	m_room.emission = Color(0.55, 0.85, 1.0)
+	m_room.emission_energy_multiplier = 0.48
+	am.surface_set_material(1, m_room)
+	mi.mesh = am
+	r.add_child(mi)
+	mi.owner = r
+	var glb := dir.path_join(SHIP_D + ".glb")
+	var doc := GLTFDocument.new()
+	var st := GLTFState.new()
+	doc.append_from_scene(r, st)
+	_check(doc.write_to_filesystem(st, glb) == OK, "wrote synthetic %s.glb" % SHIP_D)
+	r.free()
+	var patched := _patch_glb_extras(glb, {}, {
+		SHIP_D.to_lower() + "_hull": {
+			"voidsworn_destruct": {
+				"version": 1,
+				"interior_kit": 2,
+				"interior_materials": ["gw_room_liner"],
+				"interior_roles": {"gw_room_liner": "glass"},
+			}
+		}
+	})
+	_check(patched, "patched destruct interior extras onto %s.glb" % SHIP_D)
+	return glb
+
+
+func _write_ship_c_interior_only(ships_dir: String) -> String:
+	var dir := ships_dir.path_join(SHIP_C)
+	DirAccess.make_dir_recursive_absolute(dir)
+	var r := Node3D.new()
+	r.name = SHIP_C
+	var mi := MeshInstance3D.new()
+	mi.name = SHIP_C.to_lower() + "_hull"
+	var am := ArrayMesh.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(1.2, 0.3, 0.4)
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	var m := StandardMaterial3D.new()
+	m.resource_name = "v4_only_room"
+	m.albedo_color = Color(0.5, 0.5, 0.5, 1.0)
+	am.surface_set_material(0, m)
+	mi.mesh = am
+	r.add_child(mi)
+	mi.owner = r
+	var glb := dir.path_join(SHIP_C + ".glb")
+	var doc := GLTFDocument.new()
+	var st := GLTFState.new()
+	doc.append_from_scene(r, st)
+	_check(doc.write_to_filesystem(st, glb) == OK, "wrote synthetic interior-only %s.glb" % SHIP_C)
+	r.free()
+	var patched := _patch_glb_extras(glb, {}, {
+		SHIP_C.to_lower() + "_hull": {
+			"voidsworn_destruct": {
+				"version": 1,
+				"interior_kit": 2,
+				"interior_materials": ["v4_only_room"],
+			}
+		}
+	})
+	_check(patched, "patched interior-only destruct extras onto %s.glb" % SHIP_C)
+	return glb
+
+
 func _write_ships_manifest(ships_dir: String) -> void:
 	var m := {
 		"ships": {
 			SHIP_A: {"faction": "sunward", "cls": "Cruiser", "files": {SHIP_A + ".glb": {}}},
 			SHIP_B: {"faction": "chorus", "cls": "Frigate", "files": {SHIP_B + ".glb": {}}},
+			SHIP_D: {"faction": "glasswrights", "cls": "Cruiser", "files": {SHIP_D + ".glb": {}}},
 		}
 	}
 	var f := FileAccess.open(ships_dir.path_join("manifest.json"), FileAccess.WRITE)
@@ -308,7 +441,11 @@ func _same_mat_props(a: StandardMaterial3D, b: StandardMaterial3D, label: String
 		"%s: normal_enabled & normal_scale match (%.4f vs %.4f)" % [label, a.normal_scale, b.normal_scale])
 	_check(a.clearcoat_enabled == b.clearcoat_enabled and a.backlight_enabled == b.backlight_enabled, "%s: clearcoat/backlight flags match" % label)
 	for meta in ["look_hull", "look_rim_soft", "look_rim_none", "look_detail", "fx_open_bay_trim"]:
-		_check(a.get_meta(meta, null) == b.get_meta(meta, null), "%s: meta %s matches (%s vs %s)" % [label, meta, a.get_meta(meta, null), b.get_meta(meta, null)])
+		var has_a := a.has_meta(meta)
+		var has_b := b.has_meta(meta)
+		var va: Variant = a.get_meta(meta) if has_a else null
+		var vb: Variant = b.get_meta(meta) if has_b else null
+		_check(has_a == has_b and va == vb, "%s: meta %s matches (%s vs %s)" % [label, meta, va, vb])
 	_check(a.has_meta("look_ao_floor") == b.has_meta("look_ao_floor"), "%s: look_ao_floor presence matches" % label)
 
 
@@ -353,11 +490,14 @@ func _test_look_and_ship_view(glb_a: String, scn_a: String) -> void:
 	var ps := ResourceLoader.load(scn_a, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
 	_check(ps != null, "baked scene loads cleanly")
 	var baked_root := ps.instantiate() as Node3D
-	_check(int(baked_root.get_meta("look_baked_ver", 0)) == LOOK.LOOK_BAKE_VER, "baked root carries look_baked_ver")
-	_check(str(baked_root.get_meta("look_baked_fac", "")) == "voidsworn", "baked root carries look_baked_fac=voidsworn")
-	_check(str(baked_root.get_meta("look_baked_hash", "")) == LOOK.look_config_hash("sunward"), "baked root carries matching look_baked_hash")
-	_check(bool(baked_root.get_meta("fx_rooms_separated", false)), "baked root carries fx_rooms_separated=true")
+	_check(baked_root.has_meta("look_baked_ver") and int(baked_root.get_meta("look_baked_ver")) == LOOK.LOOK_BAKE_VER, "baked root carries look_baked_ver")
+	_check(baked_root.has_meta("look_baked_fac") and str(baked_root.get_meta("look_baked_fac")) == "voidsworn", "baked root carries look_baked_fac=voidsworn")
+	_check(baked_root.has_meta("look_baked_hash") and str(baked_root.get_meta("look_baked_hash")) == LOOK.look_config_hash("sunward"), "baked root carries matching look_baked_hash")
+	_check(baked_root.has_meta("fx_rooms_separated") and bool(baked_root.get_meta("fx_rooms_separated")), "baked root carries fx_rooms_separated=true")
 	_check(baked_root.find_child("interior_rooms", true, false) != null, "interior_rooms was separated offline")
+	var detail_sig := LOOK._detail_files_sig("voidsworn")
+	_check(detail_sig.size() == 2 and int((detail_sig[0] as Array)[1]) > 0 and not str((detail_sig[0] as Array)[2]).is_empty(),
+		"look_config_hash includes faction detail PNG digests")
 
 	# Runtime reference from raw GLB
 	var raw_root := _load_raw_glb_scene(glb_a)
@@ -452,15 +592,121 @@ func _test_look_and_ship_view(glb_a: String, scn_a: String) -> void:
 	var mut_ex := baked_ext.duplicate() as StandardMaterial3D
 	for meta in baked_ext.get_meta_list():
 		mut_ex.set_meta(meta, baked_ext.get_meta(meta))
+	_check(mut_ex.has_meta("look_baked_cfg") and mut_ex.has_meta("look_baked_inputs"),
+		"baked material stores look_baked_cfg and look_baked_inputs for zero-JSON is_hull_baked fast path")
 	mut_ex.set_meta("extras", {"authored_look": 1, "rim_soft": 1, "rim": 0.19, "rim_tint": 0.2, "ao_light": 0.88})
-	_check(not LOOK.is_hull_baked(mut_ex, "sunward"), "mutated extras invalidates material_bake_hash")
+	_check(not LOOK.is_hull_baked(mut_ex, "sunward"), "mutated extras invalidates is_hull_baked")
 	var fb_ex := LOOK.hull(mut_ex, "sunward", true) as StandardMaterial3D
 	_check(absf(fb_ex.rim - 0.19 * float((LOOK.V2["read"]["voidsworn"] as Array)[1])) < 0.002,
 		"mutated extras fallback recomputes authored rim accurately")
 
+	# restore_raw restores detail_blend_mode and detail_uv_layer cleanly
+	var raw_test := baked_ext.duplicate() as StandardMaterial3D
+	for meta in baked_ext.get_meta_list():
+		raw_test.set_meta(meta, baked_ext.get_meta(meta))
+	_check(raw_test.detail_blend_mode == BaseMaterial3D.BLEND_MODE_MUL and raw_test.detail_uv_layer == BaseMaterial3D.DETAIL_UV_2,
+		"baked exterior uses BLEND_MODE_MUL and DETAIL_UV_2 before restore_raw")
+	_check(LOOK.restore_raw(raw_test) and raw_test.detail_blend_mode == BaseMaterial3D.BLEND_MODE_MIX
+		and raw_test.detail_uv_layer == BaseMaterial3D.DETAIL_UV_1,
+		"LOOK.restore_raw restores detail_blend_mode and detail_uv_layer")
+
 	sv.queue_free()
 	baked_root.free()
 	raw_root.free()
+
+
+func _test_fragments_and_pilot_parity(ships_dir: String, scn_d_v4: String) -> void:
+	print("--- Section 2b: fx_fragments.inner_finish and pilot.gd rib scrap parity (V3 vs V4) ---")
+	var gen_d_v3 := scratch.path_join("gen_d_v3")
+	DirAccess.make_dir_recursive_absolute(gen_d_v3)
+	_run_builder(ships_dir, gen_d_v3, {"VS_BAKE_LOOK_V4": "0", "VS_BAKE_SHIELDS_V4": "0"})
+	var scn_d_v3 := str(_read_manifest(gen_d_v3)["ships"][SHIP_D]["res"])
+
+	var host := Node3D.new()
+	get_root().add_child(host)
+	var fx := FX.new()
+	host.add_child(fx)
+
+	var sv_v3 := _make_ship_view(SHIP_D, "glasswrights", "Cruiser", scn_d_v3)
+	host.add_child(sv_v3)
+	sv_v3.setup_look(-1)
+	sv_v3.setup_end()
+	var sh_v3: FX_SHIP = FX_SHIP.new()
+	sh_v3.setup(fx, SHIP_D + "_v3", sv_v3, {"faction": "glasswrights", "sh": 20, "maxSh": 20, "hp": 30, "maxHp": 30})
+
+	var sv_v4 := _make_ship_view(SHIP_D, "glasswrights", "Cruiser", scn_d_v4)
+	host.add_child(sv_v4)
+	sv_v4.setup_look(-1)
+	sv_v4.setup_end()
+	var sh_v4: FX_SHIP = FX_SHIP.new()
+	sh_v4.setup(fx, SHIP_D + "_v4", sv_v4, {"faction": "glasswrights", "sh": 20, "maxSh": 20, "hp": 30, "maxHp": 30})
+
+	# Read surface_get_material directly on the separated room mesh to verify V4 really baked the interior.
+	var v3_mesh_mat: BaseMaterial3D = null
+	var v4_mesh_mat: BaseMaterial3D = null
+	for mi: MeshInstance3D in sh_v3.meshes:
+		for si in mi.mesh.get_surface_count():
+			var sm := mi.mesh.surface_get_material(si) as BaseMaterial3D
+			if sm != null and sm.resource_name == "gw_room_liner":
+				v3_mesh_mat = sm
+	for mi: MeshInstance3D in sh_v4.meshes:
+		for si in mi.mesh.get_surface_count():
+			var sm := mi.mesh.surface_get_material(si) as BaseMaterial3D
+			if sm != null and sm.resource_name == "gw_room_liner":
+				v4_mesh_mat = sm
+	_check(v3_mesh_mat != null and v4_mesh_mat != null and v4_mesh_mat.has_meta("look_raw"),
+		"V4 glasswright interior liner carries baked look_raw metadata")
+	_check(not _same_color(v3_mesh_mat.albedo_color, v4_mesh_mat.albedo_color)
+		and not is_equal_approx(v3_mesh_mat.metallic, v4_mesh_mat.metallic)
+		and not is_equal_approx(v3_mesh_mat.normal_scale, v4_mesh_mat.normal_scale),
+		"V4 offline bake visibly transformed interior albedo, metallic, and normal_scale vs raw V3")
+
+	# 1. fx_fragments.inner_finish() parity
+	var inner_v3 := FRAGMENTS.inner_finish(sh_v3)
+	var inner_v4 := FRAGMENTS.inner_finish(sh_v4)
+	_check(not inner_v3.is_empty() and not inner_v4.is_empty(), "inner_finish populated on both V3 and V4 hulls")
+	_check(_same_color(inner_v3["tint"], inner_v4["tint"]),
+		"fx_fragments.inner_finish tint matches V3 vs V4 (%s vs %s)" % [inner_v3["tint"], inner_v4["tint"]])
+	_check((inner_v3["finish"] as Vector2).is_equal_approx(inner_v4["finish"] as Vector2),
+		"fx_fragments.inner_finish roughness/metallic matches V3 vs V4 (%s vs %s)" % [inner_v3["finish"], inner_v4["finish"]])
+	_check(is_equal_approx(float(inner_v3["normal_scale"]), float(inner_v4["normal_scale"])),
+		"fx_fragments.inner_finish normal_scale matches V3 vs V4 (%.4f vs %.4f)" % [float(inner_v3["normal_scale"]), float(inner_v4["normal_scale"])])
+	_check(bool(inner_v3["trusted"]) == bool(inner_v4["trusted"])
+		and is_equal_approx(float(inner_v3["density"]), float(inner_v4["density"])),
+		"fx_fragments.inner_finish trusted and density match V3 vs V4")
+
+	# 2. layers/pilot.gd _interior_source() and rib scrap surface parity (shared baked material untouched!)
+	var baked_albedo_before := v4_mesh_mat.albedo_color
+	var baked_metal_before := v4_mesh_mat.metallic
+	var baked_ns_before := v4_mesh_mat.normal_scale
+	var rib_v3 := PILOT._interior_source(sh_v3) as BaseMaterial3D
+	var rib_v4 := PILOT._interior_source(sh_v4) as BaseMaterial3D
+	_check(rib_v3 != null and rib_v4 != null and rib_v4 != v4_mesh_mat,
+		"pilot._interior_source returns restored private copy for V4 hull")
+	_check(_same_color(v4_mesh_mat.albedo_color, baked_albedo_before)
+		and is_equal_approx(v4_mesh_mat.metallic, baked_metal_before)
+		and is_equal_approx(v4_mesh_mat.normal_scale, baked_ns_before)
+		and v4_mesh_mat.has_meta("look_raw"),
+		"pilot._interior_source leaves shared V4 scene material completely untouched")
+	_check(_same_color(rib_v3.albedo_color, rib_v4.albedo_color)
+		and is_equal_approx(rib_v3.metallic, rib_v4.metallic)
+		and is_equal_approx(rib_v3.roughness, rib_v4.roughness)
+		and rib_v3.normal_enabled == rib_v4.normal_enabled
+		and is_equal_approx(rib_v3.normal_scale, rib_v4.normal_scale)
+		and is_equal_approx(rib_v3.emission_energy_multiplier, rib_v4.emission_energy_multiplier)
+		and rib_v3.detail_enabled == rib_v4.detail_enabled
+		and rib_v3.detail_blend_mode == rib_v4.detail_blend_mode
+		and rib_v3.detail_uv_layer == rib_v4.detail_uv_layer,
+		"pilot._interior_source rib scrap surface matches V3 raw interior across all scalars and detail settings")
+	var wreck_v3 := fx.wreck_interior(rib_v3, "glasswrights", sv_v3.L) as ShaderMaterial
+	var wreck_v4 := fx.wreck_interior(rib_v4, "glasswrights", sv_v4.L) as ShaderMaterial
+	_check(wreck_v3 != null and wreck_v4 != null
+		and _same_color(wreck_v3.get_shader_parameter("base_albedo"), wreck_v4.get_shader_parameter("base_albedo"))
+		and is_equal_approx(float(wreck_v3.get_shader_parameter("base_metal")), float(wreck_v4.get_shader_parameter("base_metal")))
+		and is_equal_approx(float(wreck_v3.get_shader_parameter("base_emission_energy")), float(wreck_v4.get_shader_parameter("base_emission_energy"))),
+		"pilot rib scrap wreck_interior shader parameters match V3 vs V4")
+
+	host.queue_free()
 
 
 func _build_fx_shield_probe(scn_path: String) -> Array:
@@ -631,7 +877,8 @@ func _test_inplace_v4_upgrade(ships_dir: String) -> void:
 		"in-place upgraded scene keeps all %d pool textures as external ExtResources (no inlining)" % (up_a.get("tex", []) as Array).size())
 	var ps_up := ResourceLoader.load(up_scn_path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
 	var r_up := ps_up.instantiate() as Node3D
-	_check(int(r_up.get_meta("look_baked_ver", 0)) == LOOK.LOOK_BAKE_VER and bool(r_up.get_meta("fx_rooms_separated", false)),
+	_check(r_up.has_meta("look_baked_ver") and int(r_up.get_meta("look_baked_ver")) == LOOK.LOOK_BAKE_VER
+		and r_up.has_meta("fx_rooms_separated") and bool(r_up.get_meta("fx_rooms_separated")),
 		"in-place upgraded scene carries look_baked_ver and fx_rooms_separated")
 	r_up.free()
 
@@ -640,14 +887,63 @@ func _test_inplace_v4_upgrade(ships_dir: String) -> void:
 	_check(not ("[assets] A4 ship " in warm_log) and not ("[assets] V4 upgrade " in warm_log),
 		"second V4 run is a 100% warm no-op")
 
+	# Step E: .bak crash recovery (both direct recover_backup() and automatic recovery during builder run)
+	var snap_keys := snapshots.keys()
+	var bak_tex := tex_dir.path_join(str(snap_keys[0]))
+	var bak_tex_bytes := FileAccess.get_file_as_bytes(bak_tex)
+	_check(DirAccess.rename_absolute(bak_tex, bak_tex + ".bak") == OK and not FileAccess.file_exists(bak_tex),
+		"simulated crash gap: moved pool texture to .bak")
+	_check(BUILDER.recover_backup(bak_tex) and FileAccess.file_exists(bak_tex)
+		and not FileAccess.file_exists(bak_tex + ".bak")
+		and FileAccess.get_file_as_bytes(bak_tex) == bak_tex_bytes,
+		"BUILDER.recover_backup restored missing pool texture from .bak byte-for-byte")
+	var bak_tex2 := tex_dir.path_join(str(snap_keys[1]))
+	var bak_tex2_bytes := FileAccess.get_file_as_bytes(bak_tex2)
+	var bak_scn_bytes := FileAccess.get_file_as_bytes(up_scn_path)
+	_check(DirAccess.rename_absolute(bak_tex2, bak_tex2 + ".bak") == OK
+		and DirAccess.rename_absolute(up_scn_path, up_scn_path + ".bak") == OK,
+		"simulated crash gap: moved second pool texture and .scn to .bak")
+	var rec_log := _run_builder(ships_dir, gen_v3)
+	_check(FileAccess.file_exists(bak_tex2) and not FileAccess.file_exists(bak_tex2 + ".bak")
+		and FileAccess.get_file_as_bytes(bak_tex2) == bak_tex2_bytes
+		and FileAccess.file_exists(up_scn_path) and not FileAccess.file_exists(up_scn_path + ".bak")
+		and FileAccess.get_file_as_bytes(up_scn_path) == bak_scn_bytes
+		and not ("[assets] A4 ship " in rec_log),
+		"builder recovered both .res.bak and .scn.bak automatically without GLB re-import")
+
+	# Step F: soft shield bake failure in _upgrade_ship_v4_in_place (no hard failure, no infinite retry loop)
+	var soft_ships := scratch.path_join("ships_soft")
+	var soft_gen := scratch.path_join("gen_soft")
+	DirAccess.make_dir_recursive_absolute(soft_ships)
+	DirAccess.make_dir_recursive_absolute(soft_gen)
+	_write_ship_c_interior_only(soft_ships)
+	var sm_f := FileAccess.open(soft_ships.path_join("manifest.json"), FileAccess.WRITE)
+	sm_f.store_string(JSON.stringify({"ships": {SHIP_C: {"faction": "meridian", "cls": "Frigate", "files": {SHIP_C + ".glb": {}}}}}))
+	sm_f.close()
+	var seed_soft := FileAccess.open(soft_gen.path_join("manifest.json"), FileAccess.WRITE)
+	seed_soft.store_string(JSON.stringify({"version": BUILDER.GEN_VERSION, "complete": true,
+		"hulls": {}, "hi": {}, "rocks": {}, "sky": "", "ships": {}}))
+	seed_soft.close()
+	_run_builder(soft_ships, soft_gen, {"VS_BAKE_LOOK_V4": "0", "VS_BAKE_SHIELDS_V4": "0"})
+	var soft_up_log := _run_builder(soft_ships, soft_gen)
+	var m_soft := _read_manifest(soft_gen)
+	var row_c: Dictionary = m_soft.get("ships", {}).get(SHIP_C, {})
+	_check(bool(m_soft.get("complete", false)) and not row_c.has("shield")
+		and bool(row_c.get("shield_skipped", false)) and not str(row_c.get("look_bake", "")).is_empty()
+		and ("shield:skipped" in soft_up_log),
+		"in-place V4 upgrade treats failed shield bake softly without breaking manifest completion")
+	var soft_warm_log := _run_builder(soft_ships, soft_gen)
+	_check(not ("[assets] V4 upgrade " in soft_warm_log) and not ("[assets] A4 ship " in soft_warm_log),
+		"subsequent V4 run after soft shield skip is a warm no-op (no infinite retry loop)")
+
 
 func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
-	print("--- Section 5: Parallel StageIn paint prime, cancel/drain, and threaded prefetch ---")
+	print("--- Section 5: Main-thread parallel StageIn + battle.gd paint prime, cancel, and prefetch ---")
 	var conc := STAGE_IN.paint_prime_concurrency()
 	_check(conc >= STAGE_IN.PAINT_PRIME_MIN and conc <= STAGE_IN.PAINT_PRIME_MAX,
 		"paint_prime_concurrency is bounded in [4, 6] (got %d)" % conc)
 
-	# 5a. Bounded concurrent WorkerThreadPool queue + full drain
+	# 5a. Bounded concurrent WorkerThreadPool queue + full drain + confirmed join before priming
 	var stage := STAGE_IN.new()
 	var fmts := [
 		Mesh.ARRAY_FORMAT_VERTEX | Mesh.ARRAY_FORMAT_NORMAL,
@@ -671,7 +967,8 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 		mats.append(m)
 		var already := stage.queue_paint_prime(mi, 0, m)
 		_check(not already, "cold paint job %d queued" % idx)
-	_check(stage.paint_prime_pending_count() == 6, "6 distinct cold paint jobs queued")
+	_check(stage.paint_prime_pending_count() == 6 and stage._primed_paint.is_empty(),
+		"6 distinct cold paint jobs queued and zero marked primed before worker join")
 	stage.pump_paint_primes()
 	var active_now := stage.paint_prime_active_count()
 	_check(active_now <= conc, "active paint prime tasks stay within concurrency cap (%d <= %d)" % [active_now, conc])
@@ -682,11 +979,9 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 	for idx in 6:
 		if not stage.paint_surface_ready(test_meshes[idx], 0, mats[idx]):
 			all_primed = false
-	_check(all_primed, "all 6 concurrently primed shader/layout pairs are marked ready")
+	_check(all_primed, "all 6 concurrently primed shader/layout pairs are marked ready after confirmed join")
 
-	# 5b. Parallel batch mode through ShipView.setup_look() -> take_paint_prime() -> bake_paint_prime() -> finish_paint_prime()
-	var stage_b := STAGE_IN.new()
-	stage_b.parallel_paint_override = 1
+	# 5b. Actual battle.gd _setup_ship_paint() -> _prime_ship_paint() main-thread parallel sibling dispatch
 	var sv := SHIP_VIEW.new()
 	sv.fac = "glasswrights"
 	for idx in 6:
@@ -701,36 +996,56 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 		sv.add_child(mi)
 		sv.meshes.append(mi)
 	sv._end_pending = true
-	var done := sv.setup_look(-1, {}, stage_b.paint_surface_ready)
-	_check(not done, "setup_look paused to prime cold unbaked surfaces")
-	var job := stage_b.take_paint_prime()
-	var batch: Array = job.get("batch", [])
-	_check(batch.size() == mini(6, conc) - 1,
-		"parallel take_paint_prime batched %d sibling cold surfaces with primary (total %d, cap %d)" % [batch.size(), batch.size() + 1, mini(6, conc)])
-	STAGE_IN.bake_paint_prime(job)
-	stage_b.finish_paint_prime(str(job["key"]))
-	var rounds := 1
-	while not done and rounds < 8:
-		done = sv.setup_look(-1, {}, stage_b.paint_surface_ready)
-		var next_job := stage_b.take_paint_prime()
-		if not next_job.is_empty():
-			rounds += 1
-			STAGE_IN.bake_paint_prime(next_job)
-			stage_b.finish_paint_prime(str(next_job["key"]))
-	_check(done and rounds <= 2, "all 6 cold surfaces finished in %d parallel rounds (vs 6 serial)" % rounds)
+	var battle := BattlePaintProbe.new()
+	battle.ship = sv
+	battle.stage.parallel_paint_override = 1
+	battle._ls = {"frames": 0, "worst_stretch": 0}
+	battle._ls_t = Time.get_ticks_usec()
+	get_root().add_child(battle)
+	var seen := {}
+	var ok_battle := await battle._setup_ship_paint(sv, battle._build_gen, seen, true)
+	var all_bound := true
+	for mi: MeshInstance3D in sv.meshes:
+		if mi.get_surface_override_material(0) == null:
+			all_bound = false
+	_check(ok_battle and all_bound and not battle.bound_too_soon and not battle.primed_before_join,
+		"actual battle._setup_ship_paint primed and bound all 6 cold surfaces safely after worker join")
+	_check(battle.prime_calls <= 2 and battle._paint_tid < 0 and battle.stage.paint_prime_pending_count() == 0,
+		"battle._prime_ship_paint completed 6 cold surfaces in %d parallel main-thread rounds (vs 6 serial)" % battle.prime_calls)
 
-	# 5c. Mid-flight cancel_paint_primes() + stop() drains cleanly with zero leaks
-	var stage_c := STAGE_IN.new()
+	# 5c. Actual battle.gd mid-flight cancellation (stop_build during _prime_ship_paint)
+	var sv_cancel := SHIP_VIEW.new()
+	sv_cancel.fac = "meridian"
 	for idx in 6:
-		stage_c.queue_paint_prime(test_meshes[idx], 0, mats[idx])
-	stage_c.pump_paint_primes()
-	stage_c.cancel_paint_primes()
-	_check(stage_c.paint_prime_active_count() == 0 and stage_c.paint_prime_pending_count() == 0,
-		"cancel_paint_primes cleared active and queued tasks cleanly")
+		var mi := MeshInstance3D.new()
+		var m := StandardMaterial3D.new()
+		m.emission_enabled = (idx % 2 == 0)
+		m.ao_enabled = (idx >= 1)
+		m.metallic = 0.15 * idx
+		var tri := STAGE_IN._triangle(int(fmts[idx]))
+		tri.surface_set_material(0, m)
+		mi.mesh = tri
+		sv_cancel.add_child(mi)
+		sv_cancel.meshes.append(mi)
+	sv_cancel._end_pending = true
+	var battle_c := BattlePaintProbe.new()
+	battle_c.ship = sv_cancel
+	battle_c.stage.parallel_paint_override = 1
+	battle_c.cancel_on_prime = true
+	battle_c._ls = {"frames": 0, "worst_stretch": 0}
+	battle_c._ls_t = Time.get_ticks_usec()
+	get_root().add_child(battle_c)
+	var ok_cancel := await battle_c._setup_ship_paint(sv_cancel, battle_c._build_gen, {}, true)
+	_check(not ok_cancel and battle_c._paint_tid < 0
+		and battle_c.stage.paint_prime_active_count() == 0
+		and battle_c.stage.paint_prime_pending_count() == 0
+		and battle_c.stage._primed_paint.is_empty(),
+		"battle.stop_build() mid-prime cancelled cleanly with zero keys falsely marked primed")
 	SHIP_VIEW.drain_build()
-	_check(SHIP_VIEW.retired_build_count() == 0, "zero dangling build tasks after cancel + drain")
+	_check(SHIP_VIEW.retired_build_count() == 0, "zero dangling retired tasks after battle mid-prime cancel + drain")
 
-	# 5d. Threaded ship scene prefetch + collection + retirement
+	# 5d. Threaded ship scene prefetch + collection + retirement through StageIn and ShipView
+	var stage_c := STAGE_IN.new()
 	var prefetched: Array[String] = stage_c.prefetch_ship_scenes([scn_a, scn_b, scn_a])
 	_check(prefetched.size() == 2, "prefetch_ship_scenes deduplicated and requested 2 distinct scenes (got %d)" % prefetched.size())
 	var ps_a := SHIP_VIEW.collect_prefetched_scene(scn_a)
@@ -739,9 +1054,12 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, scn_b: String) -> void:
 	SHIP_VIEW.drain_build()
 	_check(SHIP_VIEW.retired_build_count() == 0, "stage.stop() retired remaining prefetched scene cleanly")
 
+	battle.free()
+	battle_c.free()
 	for mi in test_meshes:
 		(mi as Node).free()
 	sv.free()
+	sv_cancel.free()
 
 
 func _run() -> void:
@@ -758,6 +1076,7 @@ func _run() -> void:
 	print("--- Section 1: Full V4 build (build_assets.gd --ships-only) ---")
 	var glb_a := _write_ship_a(ships_dir)
 	_write_ship_b(ships_dir)
+	_write_ship_d(ships_dir)
 	_write_ships_manifest(ships_dir)
 	_run_builder(ships_dir, gen_dir)
 
@@ -765,10 +1084,13 @@ func _run() -> void:
 	_check(int(m.get("version", 0)) == BUILDER.GEN_VERSION, "manifest version stays GEN_VERSION=%d" % BUILDER.GEN_VERSION)
 	var row_a: Dictionary = m.get("ships", {}).get(SHIP_A, {})
 	var row_b: Dictionary = m.get("ships", {}).get(SHIP_B, {})
-	_check(int(row_a.get("v", 0)) == BUILDER.GEN_VERSION and int(row_b.get("v", 0)) == BUILDER.GEN_VERSION,
+	var row_d: Dictionary = m.get("ships", {}).get(SHIP_D, {})
+	_check(int(row_a.get("v", 0)) == BUILDER.GEN_VERSION and int(row_b.get("v", 0)) == BUILDER.GEN_VERSION
+		and int(row_d.get("v", 0)) == BUILDER.GEN_VERSION,
 		"ship rows record GEN_VERSION=%d" % BUILDER.GEN_VERSION)
 	var scn_a := str(row_a.get("res", ""))
 	var scn_b := str(row_b.get("res", ""))
+	var scn_d := str(row_d.get("res", ""))
 	var shield_a := str(row_a.get("shield", ""))
 	_check(not str(row_a.get("look_bake", "")).is_empty(), "%s manifest row carries look_bake signature" % SHIP_A)
 	_check(not str(row_b.get("look_bake", "")).is_empty(), "%s manifest row carries look_bake signature" % SHIP_B)
@@ -802,9 +1124,10 @@ func _run() -> void:
 	_check(saw_bc7 and saw_bc5, "gen/tex/*.res preserves mipmapped BC7 color and BC5 normal formats")
 
 	_test_look_and_ship_view(glb_a, scn_a)
+	_test_fragments_and_pilot_parity(ships_dir, scn_d)
 	_test_prebaked_shields(gen_dir, scn_a, shield_a)
 	_test_inplace_v4_upgrade(ships_dir)
-	_test_parallel_stage_in_and_prefetch(scn_a, scn_b)
+	await _test_parallel_stage_in_and_prefetch(scn_a, scn_b)
 
 	await process_frame
 	SHIP_VIEW.clear_static()
