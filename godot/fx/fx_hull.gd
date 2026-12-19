@@ -567,11 +567,14 @@ static func set_v2(mat: ShaderMaterial, wv: Dictionary) -> void:
 static func bind_plate(mat: ShaderMaterial, faction: String, wv: Dictionary = {}) -> bool:
 	if wv.is_empty():
 		wv = (load("res://fx/faction_look.gd").of(faction) as Dictionary).get("wound", {})
+	var iron := int(wv.get("kind", 0)) <= 2   # the metal wound kinds, as the wound shader's own metalk test
 	var tone = wv.get("plate")
+	if not iron or not tone is Array or (tone as Array).size() < 3:
+		mat.set_shader_parameter("plate_on", false)
+		return false
 	var look := load("res://render/look.gd")
 	var maps: Array = look.detail_maps(faction)
-	var iron := int(wv.get("kind", 0)) <= 2   # the metal wound kinds, as the wound shader's own metalk test
-	if not iron or not tone is Array or (tone as Array).size() < 3 or maps.is_empty():
+	if maps.is_empty():
 		mat.set_shader_parameter("plate_on", false)
 		return false
 	mat.set_shader_parameter("plate_on", true)

@@ -60,6 +60,8 @@ func _run() -> void:
 	slab.authored = true
 	for fac: String in FACTIONS:
 		_open_interior(fac)
+	_rim_winding_and_area()
+	_shader_gates()
 	_plate_rows()
 	root.remove_child(sroot)
 	sroot.free()
@@ -221,7 +223,13 @@ func _predicates(fac: String) -> void:
 			bad["golden"] += int(BREACH._golden_enters_cut(x, y, q, 0.0, 0.0, 1.0, E) != want)
 			bad["near_origin"] += int(BREACH._closest_origin_tri_in_cut(x + q, y, 0.0, x - q * 0.5, y + q * 0.87, 0.0, x - q * 0.5, y - q * 0.87, 0.0, E) != want)
 			bad["near_3d"] += int(BREACH._closest_3d_tri_in_cut(x + q, y, 0.0, x - q * 0.5, y + q * 0.87, 0.0, x - q * 0.5, y - q * 0.87, 0.0, E) != want)
-			bad["shader"] += int(_shader_cuts(mouths, P) != want)
+			# fx_hull.gd:757 insets the discard by -R_pane * 0.035 so hull skin overlaps the rim lip with no hairline
+			# seam; outside the cut must never discard, and past the 0.055 R margin inside must always discard (including
+			# curved-hull heights up to +0.35 R and depths down to -0.85 * E.cut on every sub-pane).
+			if not want or e < -R * 0.055:
+				bad["shader"] += int(_shader_cuts(mouths, P, E.n, E.v2) != want)
+				bad["shader"] += int(_shader_cuts(mouths, P + E.n * (R * 0.35), E.n, E.v2) != want)
+				bad["shader"] += int(_shader_cuts(mouths, P - E.n * (E.cut * 0.85), E.n, E.v2) != want)
 			bad["proxy"] += int(want and (P.distance_squared_to(mark.c) >= mark.cutr2 or d >= mark.treach))
 			if not slit or want:
 				lod_want.append(int(want))
@@ -240,8 +248,9 @@ func _predicates(fac: String) -> void:
 		_check(int(bad[key]) == 0, "%s: %s agrees with the outline on every sampled point (%d wrong)" % [fac, key, int(bad[key])])
 
 
-# fx_hull.gd fx_mouth_edge for the two mouth shapes a breach hole uses, over the uniforms as they are sent.
-func _shader_cuts(m: Dictionary, P: Vector3) -> bool:
+# Mirror of fx_hull.gd:704-757: height slab, reach reject, V2 height and facing gates, and -R * 0.035 discard.
+func _shader_cuts(m: Dictionary, P: Vector3, surf_n := Vector3.ZERO, v2 := 0) -> bool:
+	var bowls: int = int(m.get("bowls", 0))
 	for i in int(m["count"]):
 		var mouth: Vector4 = m["mouths"][i]
 		var axis: Vector4 = m["axes"][i]
@@ -251,19 +260,157 @@ func _shader_cuts(m: Dictionary, P: Vector3) -> bool:
 		var n := Vector3(axis.x, axis.y, axis.z)
 		var t := Vector3(tan.x, tan.y, tan.z)
 		var d := P - Vector3(mouth.x, mouth.y, mouth.z)
+		var R := maxf(mouth.w, 0.0001)
+		var h := d.dot(n)
+		var fx_bowl := i < bowls
+		if h < -axis.w or h > R * (1.6 if fx_bowl else 0.8):
+			continue
 		var x := d.dot(t)
 		var y := d.dot(n.cross(t))
-		var R := mouth.w
-		var a := atan2(y, x)
+		var plane2 := x * x + y * y
+		var reach := (3.4 if fx_bowl else 2.5) * R + (tan.w if s.x == 2.0 else 0.0)
+		if plane2 >= reach * reach:
+			continue
+		if v2 >= 0 and (h > R * (1.6 if fx_bowl else 0.45) or (not fx_bowl and plane2 > (R * 0.6) * (R * 0.6) and surf_n.length_squared() > 1e-8 and absf(surf_n.normalized().dot(n)) < 0.25)):
+			continue
+		var a := atan2(y, x) if plane2 > 1e-10 else 0.0
 		var e := 0.0
 		if s.x > 3.5:
 			var seg := TAU / maxf(tear.w, 3.0)
-			e = Vector2(x, y).length() * cos(fposmod(a - tear.x, seg) - seg * 0.5) - R * cos(seg * 0.5)
+			e = sqrt(plane2) * cos(fposmod(a - tear.x, seg) - seg * 0.5) - R * cos(seg * 0.5)
 		else:
-			e = Vector2(x, y).length() - R * (1.0 + 0.16 * sin(3.0 * a + s.y) + 0.09 * sin(5.0 * a + s.z) + 0.05 * sin(9.0 * a + s.w))
-		if e < 0.0:
+			e = sqrt(plane2) - R * (1.0 + 0.16 * sin(3.0 * a + s.y) + 0.09 * sin(5.0 * a + s.z) + 0.05 * sin(9.0 * a + s.w))
+		if e < -R * 0.035:
 			return true
 	return false
+
+
+# Verify fx_hull.gd:726/757 height and facing gates across all paned and round factions, including Eclipse's smallest
+# branch-tip panes (lifted in _mouth_uniforms so their height window matches the full wound [-E.cut, +0.45 R] with zero
+# shader source changes).
+func _shader_gates() -> void:
+	for fac: String in FACTIONS:
+		var E = _hole(fac, 7.0)
+		var m := BREACH._mouth_uniforms([E])
+		var R: float = E.R
+		var above_cut := 0
+		var below_cut := 0
+		var tip_hi_miss := 0
+		var wall_cut := 0
+		# check every pane centre (or wound centre) for elevated curved-hull cut, above-slab reject and below-cut reject
+		var centers: Array[Vector2] = [Vector2.ZERO]
+		for i in range(0, E.panes.size(), BREACH.Ent.PANE):
+			centers.append(Vector2(E.panes[i], E.panes[i + 1]))
+		for c2 in centers:
+			var P: Vector3 = E.c + E.t1 * c2.x + E.t2 * c2.y
+			tip_hi_miss += int(not _shader_cuts(m, P + E.n * (R * 0.40), E.n, E.v2))
+			above_cut += int(_shader_cuts(m, P + E.n * (R * 0.65), E.n, E.v2))
+			below_cut += int(_shader_cuts(m, P - E.n * (E.cut + R * 0.08), E.n, E.v2))
+		# facing gate: a wall perpendicular to E.n outside 0.6 R of every pane centre is never discarded
+		var far_wall: Vector3 = E.c + E.t1 * (R * 0.72)
+		if E.panes.is_empty() and E.edge(R * 0.72, 0.0) < -R * 0.05:
+			wall_cut += int(_shader_cuts(m, far_wall, E.t1, E.v2))
+		_check(tip_hi_miss == 0 and above_cut == 0 and below_cut == 0 and wall_cut == 0,
+			"%s: shader height and facing gates hold on every pane (tip_hi_miss=%d above=%d below=%d wall=%d)" % [fac, tip_hi_miss, above_cut, below_cut, wall_cut])
+
+
+# Regression check for issue 4134 R2: _broken_rim and all PART_LIP strips keep outward front-facing winding, non-zero
+# area and boundary attachment across Chorus, Eclipse, Hullbreakers, Meridian and Glasswrights (zero lower-bevel flips).
+func _rim_winding_and_area() -> void:
+	# 1. Direct _broken_rim check along outline edges (including concave notches and lower bevel strips).
+	for fac: String in ["chorus", "eclipse"]:
+		var total := 0
+		var degen := 0
+		var bad_nrm := 0
+		var bad_open := 0
+		for sd in 8:
+			var E = _hole(fac, 2.0 + 1.17 * sd)
+			var pts := PackedVector2Array()
+			if E.panes.is_empty():
+				for k in 32:
+					var ang := TAU * float(k) / 32.0
+					var rr: float = E.rh(ang)
+					pts.append(Vector2(cos(ang) * rr, sin(ang) * rr))
+			else:
+				pts = E.rim
+			var pt := BREACH.Part.new()
+			var m := pts.size()
+			for k in m:
+				var p0 := pts[k]
+				var p1 := pts[(k + 1) % m]
+				if p0.distance_squared_to(p1) < 1e-8:
+					continue
+				var a: Vector3 = E.c + E.t1 * p0.x + E.t2 * p0.y
+				var b: Vector3 = E.c + E.t1 * p1.x + E.t2 * p1.y
+				var mid2 := (p0 + p1) * 0.5
+				var e2 := (p1 - p0).normalized()
+				var out2 := Vector2(e2.y, -e2.x)
+				if E.edge(mid2.x + out2.x * 1e-3, mid2.y + out2.y * 1e-3) < E.edge(mid2.x - out2.x * 1e-3, mid2.y - out2.y * 1e-3):
+					out2 = -out2
+				var kc: Vector3 = E.c + E.t1 * (mid2.x + out2.x * 0.05) + E.t2 * (mid2.y + out2.y * 0.05)
+				var start_i := pt.pos.size()
+				BREACH._broken_rim(pt, E, a, b, E.n, E.n, kc)
+				var inw_e: Vector3 = -(E.t1 * out2.x + E.t2 * out2.y)
+				for t in range(start_i, pt.pos.size(), 3):
+					total += 1
+					var v0 := pt.pos[t]
+					var v1 := pt.pos[t + 1]
+					var v2 := pt.pos[t + 2]
+					var cr := (v2 - v0).cross(v1 - v0)
+					if cr.length_squared() <= 1e-12:
+						degen += 1
+						continue
+					var gn := cr.normalized()
+					var nsum := pt.nrm[t] + pt.nrm[t + 1] + pt.nrm[t + 2]
+					if nsum.length_squared() <= 1e-12 or gn.dot(nsum.normalized()) <= 0.0:
+						bad_nrm += 1
+					if gn.dot(inw_e) <= 0.0:
+						bad_open += 1
+		_check(total > 0 and degen == 0 and bad_nrm == 0 and bad_open == 0,
+			"%s: _broken_rim outline strips face into the opening with zero flips or degenerates (tris=%d degen=%d bad_nrm=%d bad_open=%d)" % [fac, total, degen, bad_nrm, bad_open])
+	# 2. Full BREACH.compute() PART_LIP check across all five non-Sunward factions.
+	for fac: String in ["chorus", "eclipse", "hullbreakers", "meridian", "glasswrights"]:
+		var total := 0
+		var degen := 0
+		var bad_nrm := 0
+		var detached := 0
+		for sd in 6:
+			var E = _hole(fac, 2.0 + 1.17 * sd)
+			var out := _cut(E)
+			var part = out["parts"][0]
+			var max_e: float = maxf(E.tess * 1.6, E.w * 1.15) + E.th * 2.0
+			var h_lo: float = -E.th * 1.6 - E.R * 0.08
+			var h_hi: float = E.w * 1.4 + E.R * 0.18
+			var is_glass: bool = E.v2 == 4
+			for t in range(0, part.pos.size(), 3):
+				if not is_equal_approx(part.col[t].r, BREACH.PART_LIP):
+					continue
+				total += 1
+				var a: Vector3 = part.pos[t]
+				var b: Vector3 = part.pos[t + 1]
+				var c: Vector3 = part.pos[t + 2]
+				var cr := (c - a).cross(b - a)
+				if cr.length_squared() <= 1e-12:
+					degen += 1
+					continue
+				var gn := cr.normalized()
+				var nsum: Vector3 = part.nrm[t] + part.nrm[t + 1] + part.nrm[t + 2]
+				if nsum.length_squared() <= 1e-12 or gn.dot(nsum.normalized()) <= 0.0:
+					bad_nrm += 1
+				# Glasswrights crystal shards (col.b 0.75) and snapped canes (GLASS_CANE) jut inward into the mouth;
+				# the broken rim lip itself (col.b 0) stays strictly on the breach boundary.
+				var shard_or_cane: bool = is_glass and part.col[t].b > 0.05
+				var tri_h_lo: float = (-E.recess_depth() - E.R * 0.35) if shard_or_cane else (minf(h_lo, -E.recess_depth() * 0.55) if is_glass else h_lo)
+				var tri_max_e: float = (E.reach() + E.R * 0.25) if shard_or_cane else max_e
+				for v: Vector3 in [a, b, c]:
+					var dv: Vector3 = v - E.c
+					var hv: float = dv.dot(E.n)
+					var ev: float = absf(E.edge(dv.dot(E.t1), dv.dot(E.t2)))
+					if hv < tri_h_lo or hv > h_hi or ev > tri_max_e:
+						detached += 1
+						break
+		_check(total > 0 and degen == 0 and bad_nrm == 0 and detached == 0,
+			"%s: all PART_LIP triangles are non-degenerate, match their normals and stay attached (tris=%d degen=%d bad_nrm=%d detached=%d)" % [fac, total, degen, bad_nrm, detached])
 
 
 func _cut(E) -> Dictionary:

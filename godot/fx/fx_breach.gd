@@ -127,6 +127,8 @@ class Ent:
 	# about the cut read these rows, and _mouth_uniforms hands the same rows to the hull shader, so the mesh cut, the
 	# pixels the shader drops, the rims, the LODs and the proxies all follow one outline. Empty: a round cut (rh).
 	var panes := PackedFloat64Array()
+	var pane_planes := PackedFloat64Array()   # cached [nx, ny, lim] clipping planes per side across all rows
+	var pane_off := PackedInt32Array()        # starting index in pane_planes for each pane row
 	var fours: Array[PaneFour] = []   # the same rows packed for near_edge
 	# the corners of that outline in angle order, as (t1, t2), for the code that walks round it
 	var rim := PackedVector2Array()
@@ -199,11 +201,24 @@ class Ent:
 	# leaves the cut once; the rim walk and reach_at count on it.
 	func set_panes(rows: Array) -> void:
 		panes.clear()
+		pane_planes.clear()
+		pane_off.clear()
 		for row: Array in rows:
-			var half := PI / float(row[3])
-			# the way it faces: a square's first side, a point's tip (edge reads those two shapes from it without any trig)
-			var face := float(row[4]) + (half if int(row[3]) == 4 else 0.0)
-			panes.append_array(PackedFloat64Array([row[0], row[1], row[2], row[3], row[4], float(row[2]) * cos(half), cos(face), sin(face)]))
+			var sides := int(row[3])
+			var half := PI / float(sides)
+			var side_d := float(row[2]) * cos(half)
+			# the way it faces: a square's first side, a point's tip (edge reads 3, 4 and 5 sides without any trig)
+			var face := float(row[4]) + (half if sides == 4 else 0.0)
+			panes.append_array(PackedFloat64Array([row[0], row[1], row[2], row[3], row[4], side_d, cos(face), sin(face)]))
+			pane_off.append(pane_planes.size())
+			var seg := TAU / float(sides)
+			for j in sides:
+				var an := float(row[4]) + (float(j) + 0.5) * seg
+				var nx := cos(an)
+				var ny := sin(an)
+				pane_planes.append(nx)
+				pane_planes.append(ny)
+				pane_planes.append(side_d + nx * float(row[0]) + ny * float(row[1]))
 		rim = _rim_corners()
 		_pack_fours()
 
@@ -302,15 +317,18 @@ class Ent:
 		var ux := cos(a)
 		var uy := sin(a)
 		var far := 0.0
+		var row_i := 0
 		for i in range(0, panes.size(), PANE):
-			var seg := TAU / panes[i + 3]
+			var sides := int(panes[i + 3])
+			var p0 := pane_off[row_i]
+			row_i += 1
 			var t_in := 0.0
 			var t_out := 1e9
-			for j in int(panes[i + 3]):
-				var an := panes[i + 4] + (float(j) + 0.5) * seg
-				var nx := cos(an)
-				var ny := sin(an)
-				var lim := panes[i + 5] + nx * panes[i] + ny * panes[i + 1]
+			for j in sides:
+				var k := p0 + j * 3
+				var nx := pane_planes[k]
+				var ny := pane_planes[k + 1]
+				var lim := pane_planes[k + 2]
 				var den := nx * ux + ny * uy
 				if den > 1e-9:
 					t_out = minf(t_out, lim / den)
@@ -370,10 +388,18 @@ class Ent:
 					var py := y - panes[i + 1]
 					var sides := int(panes[i + 3])
 					var e := 0.0
-					if sides == 4 or sides == 3:
-						var u := px * panes[i + 6] + py * panes[i + 7]
-						var v := absf(py * panes[i + 6] - px * panes[i + 7])
-						e = (maxf(absf(u), v) if sides == 4 else maxf(-u, u * 0.5 + v * 0.8660254037844386)) - panes[i + 5]
+					if sides == 4 or sides == 3 or sides == 5:
+						var fx := panes[i + 6]
+						var fy := panes[i + 7]
+						var u := px * fx + py * fy
+						var v := absf(py * fx - px * fy)
+						if sides == 4:
+							e = maxf(absf(u), v) - panes[i + 5]
+						elif sides == 3:
+							e = maxf(-u, u * 0.5 + v * 0.8660254037844386) - panes[i + 5]
+						else:
+							e = maxf(-u, maxf(u * 0.8090169943749475 + v * 0.5877852522924731,
+								-u * 0.3090169943749474 + v * 0.9510565162951535)) - panes[i + 5]
 					else:
 						var seg := TAU / panes[i + 3]
 						e = sqrt(px * px + py * py) * cos(fposmod(atan2(py, px) - panes[i + 4], seg) - seg * 0.5) - panes[i + 5]
@@ -809,6 +835,141 @@ static func buckle_at(P: Vector3, ents: Array) -> Vector3:
 	return out
 
 
+# Fused peel + buckle evaluation for _verts_chunk: computes (lx, ly, near_edge) once per tap, caches p's way_out
+# direction in way_cache for the eps normal finite-diff taps pa/pb, and flags vertices deep inside a discarded hole.
+# Writes [peel, peel + buckle, deep_hole] into out_res (pre-allocated 3-element Array).
+static func _displace_at(P: Vector3, ents: Array, way_cache: PackedVector3Array, reuse_way: bool, out_res: Array) -> void:
+	var pout := Vector3.ZERO
+	var bout := Vector3.ZERO
+	var deep_hole := false
+	for ei in ents.size():
+		var E: Ent = ents[ei]
+		if not reuse_way:
+			way_cache[ei] = Vector3.ZERO
+		if E.kind == K_SURFACE:
+			continue
+		var d := P - E.c
+		var d2 := d.length_squared()
+		if d2 > E.inf2 and (E.kind != K_HOLE or d2 > E.cutr2):
+			continue
+		var h := d.dot(E.n)
+		if E.kind == K_HOLE:
+			var want_peel := absf(E.bend) >= 0.05 and d2 <= E.cutr2 and h >= -E.R * 0.45 and h <= E.R * 0.8
+			var want_buckle := d2 <= E.inf2 and h >= -E.R * 0.6 - E.depth and h <= E.R * 0.6 + E.depth
+			if not want_peel and not want_buckle:
+				continue
+			var lx := d.dot(E.t1)
+			var ly := d.dot(E.t2)
+			var e := E.edge(lx, ly) if E.fours.is_empty() else E.near_edge(lx, ly)
+			var deep := E.tess > 0.0 and e < -E.tess * 1.5
+			if deep and d2 <= E.cutr2 and h >= -E.cut and h <= E.R * 0.8 + E.depth:
+				deep_hole = true
+			if want_peel and e < E.w:
+				var r := sqrt(lx * lx + ly * ly)
+				if r >= 1e-6:
+					var a := atan2(ly, lx)
+					var s := clampf(E.w - e, 0.0, E.w * 1.25)
+					var rad := (E.t1 * lx + E.t2 * ly) / r
+					if E.v2 == 0:
+						var u0 := clampf(s / maxf(E.w, 1e-4), 0.0, 1.25)
+						var curl := u0 * (0.30 + 0.70 * u0)
+						var twist := 0.88 + 0.24 * _nz(P * (7.0 / maxf(E.R, 1e-3)) + Vector3(E.p[2], E.p[4], E.p[6]))
+						var ang0 := clampf(E.bend * E.petal(a) * curl * twist, -1.35, 1.35)
+						var lip_roll := maxf(0.0, u0 - 0.65) * E.th * 0.35
+						pout += E.n * (s * sin(ang0) * 0.82 + lip_roll) + rad * (s * (1.0 - cos(ang0)) * 0.65)
+					else:
+						if not E.panes.is_empty():
+							if reuse_way:
+								var cached := way_cache[ei]
+								if cached != Vector3.ZERO:
+									rad = cached
+								elif not deep:
+									var wo := E.way_out(lx, ly)
+									rad = E.t1 * wo.x + E.t2 * wo.y
+							elif not deep:
+								var wo := E.way_out(lx, ly)
+								rad = E.t1 * wo.x + E.t2 * wo.y
+								way_cache[ei] = rad
+						var ang := E.bend * E.petal(a) * (s / E.w)
+						pout += E.n * (s * sin(ang)) + rad * (s * (1.0 - cos(ang)))
+			if want_buckle:
+				var eb := maxf(e, 0.0)
+				var ub := eb / (E.R * 1.4)
+				if ub < 1.0:
+					var nzv := _nz(P * (4.0 / E.R) + Vector3(E.p[6], E.p[7], E.p[0]))
+					var amp := E.buckle * E.R * (1.0 - ub) * (1.0 - ub) * (0.6 + 0.4 * nzv) * (0.3 + 0.7 * smoothstep(0.0, E.w, eb))
+					amp += E.buckle * E.R * 0.2 * sin(ub * 11.0 + nzv * 2.5) * (1.0 - ub)
+					bout -= E.n * amp
+			continue
+		if d2 > E.inf2:
+			continue
+		if E.style != S_RAM and (h < -E.R * 0.6 - E.depth or h > E.R * 0.6 + E.depth):
+			continue
+		var lx := d.dot(E.t1)
+		var ly := d.dot(E.t2)
+		var r := sqrt(lx * lx + ly * ly)
+		var nzv := _nz(P * (4.0 / E.R) + Vector3(E.p[6], E.p[7], E.p[0]))
+		match E.kind:
+			K_DENT:
+				if E.style == S_RAM:
+					var u3 := d.length() / E.R
+					if u3 >= 1.0:
+						continue
+					var f3 := 1.0 - u3 * u3
+					var rad_r := d - E.n * h
+					var rl := rad_r.length()
+					if rl > 1e-5:
+						bout += (rad_r / rl) * E.depth * 0.8 * sin(h / E.R * 9.0 + nzv * 2.2) * f3 * minf(rl / (E.R * 0.12), 1.0)
+					bout -= E.n * E.depth * f3 * f3 * (0.9 + 0.3 * nzv)
+					bout += E.t1 * E.depth * 0.9 * f3 * f3 * f3 * (0.5 + 0.5 * sin(E.p[3]))
+					bout -= E.n * E.depth * 0.2 * sin(lx / E.R * 11.0 + nzv * 1.5) * f3
+					continue
+				var u := r / E.R
+				if u >= 1.0:
+					continue
+				var f := 1.0 - u * u
+				var amp := E.depth * (f * f * (0.65 + 0.35 * nzv) + 0.22 * sin(u * 13.0 + nzv * 3.0) * (1.0 - u))
+				bout -= E.n * amp
+			K_SLOT:
+				var raw_e := E.edge(lx, ly)
+				var es := maxf(raw_e, 0.0)
+				var u := es / E.w
+				if u >= 2.5:
+					continue
+				var lip := -E.R * 0.22 if raw_e < 0.0 else E.R * 0.45 * exp(-u * u * 3.0) * (0.75 + 0.25 * nzv)
+				var sag := E.R * 0.12 * smoothstep(0.4, 1.2, u) * (1.0 - smoothstep(1.2, 2.5, u))
+				bout += E.n * (lip - sag)
+			K_CRATER:
+				var u := r / E.R
+				if u >= 1.6:
+					continue
+				var bowl := 0.0
+				if u < 1.0:
+					var f := 1.0 - u * u
+					bowl = E.depth * f * f * (0.8 + 0.2 * nzv)
+					if E.wound_kind == 2:
+						bowl = floorf(bowl / maxf(E.depth, 0.001) * 4.0) * E.depth * 0.25
+				var rim := E.depth * 0.42 * exp(-pow((u - 1.0) / 0.2, 2.0)) * (0.7 + 0.5 * maxf(nzv, 0.0))
+				var splash := E.depth * 0.15 * sin(atan2(ly, lx) * 7.0 + E.p[3]) * exp(-pow((u - 1.15) / 0.3, 2.0))
+				bout -= E.n * (bowl - rim - splash)
+			K_CLUSTER:
+				for s in E.subs:
+					var ex := lx - s.x
+					var ey := ly - s.y
+					var pr := absf(s.z)
+					var u := sqrt(ex * ex + ey * ey) / (pr * 1.6)
+					if u >= 1.0:
+						continue
+					var f := 1.0 - u * u
+					var amp := E.depth * f * f * (pr / maxf(E.depth * 2.0, 1e-4))
+					if E.style == S_ACID:
+						amp -= pr * 0.18 * (0.5 + 0.5 * nzv) * f
+					bout -= E.n * amp
+	out_res[0] = pout
+	out_res[1] = pout + bout
+	out_res[2] = deep_hole
+
+
 # Which entry removes the triangle whose centre is Q (-1: none).
 static func removed_by(Q: Vector3, ents: Array) -> int:
 	for i in ents.size():
@@ -989,9 +1150,17 @@ static func _want_split(pa: Vector3, pb: Vector3, ents: Array, tess_min: float, 
 				if l2 <= tl_sw * tl_sw:
 					continue
 			elif not E.panes.is_empty():
-				# Issue 4134: fine only along the outline, where a step or a point would blur; plain elsewhere
-				var m := (pa + pb) * 0.5 - E.c
-				if l2 <= E.R * E.R * 0.16 and absf(E.near_edge(m.dot(E.t1), m.dot(E.t2))) > E.R * 0.15:
+				# Issue 4134: reject off-plane skins and interior decks before outline checks; fine only along the outline
+				var da: Vector3 = pa - E.c
+				var db: Vector3 = pb - E.c
+				var nda: float = da.dot(E.n)
+				var ndb: float = db.dot(E.n)
+				var cut_lo: float = -maxf(E.cut, E.R * 0.6) - E.R * 0.15
+				var cut_hi: float = E.R * 0.85 + E.depth
+				if maxf(nda, ndb) < cut_lo or minf(nda, ndb) > cut_hi:
+					continue
+				var m: Vector3 = (da + db) * 0.5
+				if l2 <= E.R * E.R * 0.16 and (maxf(nda, ndb) < -E.cut or absf(E.near_edge(m.dot(E.t1), m.dot(E.t2))) > E.R * 0.15):
 					continue
 			return true
 	return false
@@ -1222,7 +1391,10 @@ class Part:
 
 static func _tri(pt: Part, a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3, want: Vector3, col: Color) -> void:
 	# Godot's front faces wind clockwise: the geometric cross product points away from the wanted normal
-	if (b - a).cross(c - a).dot(want) > 0.0:
+	var cr := (b - a).cross(c - a)
+	if cr.length_squared() <= 1e-12:
+		return
+	if cr.dot(want) > 0.0:
 		var t := b
 		b = c
 		c = t
@@ -1791,13 +1963,16 @@ static func _emit_sunward_rim(sw_edges: Array[Dictionary], ents: Array, parts: A
 const RIM_CHITIN := [[0.0, 0.0], [0.14, 0.30], [0.50, 0.46], [0.86, 0.28], [1.0, 0.0]]   # [depth, swell], in thicknesses
 
 
-# The points down through the broken edge at one rim point; nrm gets the rounded lip's normals (empty on obsidian).
-static func _rim_row(E: Ent, at: Vector3, nm: Vector3, nrm: PackedVector3Array) -> PackedVector3Array:
+static func _rim_inw(E: Ent, at: Vector3, nm: Vector3) -> Vector3:
 	var d := at - E.c
 	var wo := E.way_out(d.dot(E.t1), d.dot(E.t2))
 	var inw := -(E.t1 * wo.x + E.t2 * wo.y)
 	inw = inw - nm * inw.dot(nm)
-	inw = inw.normalized() if inw.length_squared() > 1e-8 else Vector3.ZERO
+	return inw.normalized() if inw.length_squared() > 1e-8 else Vector3.ZERO
+
+
+# The points down through the broken edge at one rim point; nrm gets the rounded lip's normals (empty on obsidian).
+static func _rim_row(E: Ent, at: Vector3, nm: Vector3, nrm: PackedVector3Array, inw: Vector3) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	if E.v2 == 3:
 		var swell := 0.85 + 0.3 * _nz(at * (6.0 / maxf(E.R, 1e-3)))
@@ -1814,27 +1989,67 @@ static func _rim_row(E: Ent, at: Vector3, nm: Vector3, nrm: PackedVector3Array) 
 	return out
 
 
-static func _broken_rim(pt: Part, E: Ent, a: Vector3, b: Vector3, na: Vector3, nb: Vector3) -> void:
+static func _broken_rim(pt: Part, E: Ent, a: Vector3, b: Vector3, na: Vector3, nb: Vector3, kc: Vector3) -> void:
 	var sa := PackedVector3Array()
 	var sb := PackedVector3Array()
-	var ra := _rim_row(E, a, na, sa)
-	var rb := _rim_row(E, b, nb, sb)
+	var inw_a := _rim_inw(E, a, na)
+	var inw_b := _rim_inw(E, b, nb)
+	var ra := _rim_row(E, a, na, sa, inw_a)
+	var rb := _rim_row(E, b, nb, sb, inw_b)
 	var mid := (a + b) * 0.5
-	var open := E.c + E.n * E.R * 0.4 - mid
+	var n_mid := na + nb
+	n_mid = n_mid.normalized() if n_mid.length_squared() > 1e-8 else E.n
+	# Local inward opening normal across edge a-b, strictly perpendicular to the skin normal (zero upward bias).
+	var e_tan := (b - a)
+	e_tan = e_tan - n_mid * e_tan.dot(n_mid)
+	var edge_inw := mid - kc
+	edge_inw = edge_inw - n_mid * edge_inw.dot(n_mid)
+	if e_tan.length_squared() > 1e-12:
+		var et := e_tan.normalized()
+		edge_inw = edge_inw - et * edge_inw.dot(et)
+	var inw_mid := edge_inw
+	if inw_mid.length_squared() <= 1e-8:
+		inw_mid = inw_a + inw_b
+		inw_mid = inw_mid - n_mid * inw_mid.dot(n_mid)
+	if inw_mid.length_squared() <= 1e-8:
+		inw_mid = _rim_inw(E, mid, n_mid)
+	if inw_mid.length_squared() <= 1e-8:
+		var to_c := E.c - mid
+		inw_mid = to_c - n_mid * to_c.dot(n_mid)
+	if inw_mid.length_squared() > 1e-8:
+		inw_mid = inw_mid.normalized()
 	var tone := 0.5 + 0.5 * _nz(mid * 9.0 / maxf(E.R, 1e-3))
 	for k in ra.size() - 1:
 		var flat := (rb[k] - ra[k]).cross(ra[k + 1] - ra[k]) + (rb[k + 1] - ra[k + 1]).cross(rb[k + 1] - rb[k])
-		if flat.length_squared() < 1e-18:
+		if flat.length_squared() <= 1e-12:
 			continue
 		flat = flat.normalized()
-		if flat.dot(open) < 0.0:
-			flat = -flat
 		if sa.is_empty():
-			_quad(pt, ra[k], rb[k], rb[k + 1], ra[k + 1], flat, Color(PART_LIP, clampf(tone + 0.25 * float(k - 1), 0.0, 1.0), 0, 1))
+			var col_e := Color(PART_LIP, clampf(tone + 0.25 * float(k - 1), 0.0, 1.0), 0, 1)
+			var c1 := (rb[k] - ra[k]).cross(rb[k + 1] - ra[k])
+			if c1.length_squared() > 1e-12:
+				var n1 := c1.normalized()
+				if inw_mid.length_squared() > 1e-8 and n1.dot(inw_mid) < 0.0:
+					n1 = -n1
+				_tri(pt, ra[k], rb[k], rb[k + 1], n1, n1, n1, n1, col_e)
+			var c2 := (rb[k + 1] - ra[k]).cross(ra[k + 1] - ra[k])
+			if c2.length_squared() > 1e-12:
+				var n2 := c2.normalized()
+				if inw_mid.length_squared() > 1e-8 and n2.dot(inw_mid) < 0.0:
+					n2 = -n2
+				_tri(pt, ra[k], rb[k + 1], ra[k + 1], n2, n2, n2, n2, col_e)
 		else:
+			var want := sa[k] + sb[k] + sa[k + 1] + sb[k + 1]
+			if want.length_squared() > 1e-12:
+				if flat.dot(want) < 0.0:
+					flat = -flat
+			elif inw_mid.length_squared() > 1e-8 and flat.dot(inw_mid) < 0.0:
+				flat = -flat
 			var col := Color(PART_LIP, tone, 0, 1)
-			_tri(pt, ra[k], rb[k], rb[k + 1], sa[k], sb[k], sb[k + 1], flat, col)
-			_tri(pt, ra[k], rb[k + 1], ra[k + 1], sa[k], sb[k + 1], sa[k + 1], flat, col)
+			var w1 := sa[k] + sb[k] + sb[k + 1]
+			var w2 := sa[k] + sb[k + 1] + sa[k + 1]
+			_tri(pt, ra[k], rb[k], rb[k + 1], sa[k], sb[k], sb[k + 1], w1 if w1.length_squared() > 1e-12 else flat, col)
+			_tri(pt, ra[k], rb[k + 1], ra[k + 1], sa[k], sb[k + 1], sa[k + 1], w2 if w2.length_squared() > 1e-12 else flat, col)
 
 
 # job: {surfs: [{arrays, xf, aabb}], ents, q (weld size), cell (grid cell), ovl (overlay lift)}. Returns {surfs: [new
@@ -1927,7 +2142,7 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 			_quad(pt, a, b, bm, am, (inw + na).normalized(), col)
 			_quad(pt, am, bm, b2, a2, (inw - na).normalized(), col)
 			continue
-		_broken_rim(pt, E, a, b, na, nb)
+		_broken_rim(pt, E, a, b, na, nb, ed["kc"] as Vector3)
 	if not sw_edges.is_empty():
 		_emit_sunward_rim(sw_edges, ents, parts)
 	var hull: Variant = job.get("hull")
@@ -2550,6 +2765,7 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 	var n_cuts := cut_ents.size()
 	var clip_a: Array[float] = []
 	var clip_b: Array[float] = []
+	var clip_c: Array[float] = []
 	for dist_key: Variant in sd_lods:
 		var raw: Variant = sd_lods[dist_key]
 		if not (raw is PackedInt32Array):
@@ -2593,7 +2809,7 @@ static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv:
 						or tmax.y < clo.y or tmin.y > chi.y \
 						or tmax.z < clo.z or tmin.z > chi.z:
 					continue
-				if _tri_enters_cut(a, b, c, cut_ents[ci] as Ent, clip_a, clip_b):
+				if _tri_enters_cut(a, b, c, cut_ents[ci] as Ent, clip_a, clip_b, clip_c):
 					bridged = true
 					break
 			if bridged:
@@ -2861,32 +3077,21 @@ static func _clear_of(E: Ent, x0: float, y0: float, x1: float, y1: float) -> boo
 
 # Does this height-clipped polygon (local x, y, h triples) enter the outline row at i? Clipped strictly against the pane's
 # own sides (no inward inset), so a tiny corner graze (edge < 0.0) is caught. poly is read, never changed.
-static func _tri_enters_pane(poly: Array[float], E: Ent, i: int) -> bool:
+static func _tri_enters_pane(poly: Array[float], E: Ent, i: int, lx: float, ly: float, hx: float, hy: float,
+		dst: Array[float], spare: Array[float]) -> bool:
 	var px0 := E.panes[i]
 	var py0 := E.panes[i + 1]
-	var sides := int(E.panes[i + 3])
-	var lx := INF
-	var ly := INF
-	var hx := -INF
-	var hy := -INF
-	for k in range(0, poly.size(), 3):
-		lx = minf(lx, poly[k])
-		hx = maxf(hx, poly[k])
-		ly = minf(ly, poly[k + 1])
-		hy = maxf(hy, poly[k + 1])
 	var bx := px0 - clampf(px0, lx, hx)
 	var by := py0 - clampf(py0, ly, hy)
 	if bx * bx + by * by >= E.panes[i + 2] * E.panes[i + 2]:
 		return false
-	var seg := TAU / E.panes[i + 3]
+	var sides := int(E.panes[i + 3])
+	var p0 := E.pane_off[i / Ent.PANE]
+	var planes := E.pane_planes
 	var src := poly
-	var dst: Array[float] = []
-	var spare: Array[float] = []
 	for j in sides:
-		var ang := E.panes[i + 4] + (float(j) + 0.5) * seg
-		var nx := cos(ang)
-		var ny := sin(ang)
-		_clip_poly_plane_local(src, nx, ny, 0.0, E.panes[i + 5] + nx * px0 + ny * py0, dst)
+		var pj := p0 + j * 3
+		_clip_poly_plane_local(src, planes[pj], planes[pj + 1], 0.0, planes[pj + 2], dst)
 		if dst.is_empty():
 			return false
 		var tmp := spare if j == 0 else src
@@ -2936,7 +3141,7 @@ static func _tri_enters_pane(poly: Array[float], E: Ent, i: int) -> bool:
 
 # True if any point, edge, or interior part of triangle abc enters the cut volume of E (edge < 0.0).
 static func _tri_enters_cut(a: Vector3, b: Vector3, c: Vector3, E: Ent,
-		clip_a: Array[float], clip_b: Array[float]) -> bool:
+		clip_a: Array[float], clip_b: Array[float], clip_c: Array[float] = []) -> bool:
 	if E.R <= 0.0 or E.cutr2 <= 0.0:
 		return false
 	var cr := sqrt(E.cutr2)
@@ -3001,8 +3206,17 @@ static func _tri_enters_cut(a: Vector3, b: Vector3, c: Vector3, E: Ent,
 		clip_a = clip_b
 		clip_b = tmp_l
 	if not E.panes.is_empty():
+		var lx := INF
+		var ly := INF
+		var hx := -INF
+		var hy := -INF
+		for k in range(0, clip_a.size(), 3):
+			lx = minf(lx, clip_a[k])
+			hx = maxf(hx, clip_a[k])
+			ly = minf(ly, clip_a[k + 1])
+			hy = maxf(hy, clip_a[k + 1])
 		for i in range(0, E.panes.size(), Ent.PANE):
-			if _tri_enters_pane(clip_a, E, i):
+			if _tri_enters_pane(clip_a, E, i, lx, ly, hx, hy, clip_b, clip_c):
 				return true
 		return false
 	var poly := clip_a
@@ -3067,6 +3281,9 @@ static func _verts_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 	var changed := false
 	var seen := PackedByteArray()
 	seen.resize(P.size())
+	var way_cache := PackedVector3Array()
+	var disp_out := [Vector3.ZERO, Vector3.ZERO, false]
+	var tap_out := [Vector3.ZERO, Vector3.ZERO, false]
 	for ci in range(sl.x, sl.y):
 		if (ci & 1023) == 0 and _cancelled(cancel):
 			break
@@ -3075,6 +3292,8 @@ static func _verts_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 		if not tf.is_empty() and (tf[t] & PROXY.F_NEAR) == 0:
 			continue
 		var lents: Array = lists[tl[t]]
+		if lents.size() > way_cache.size():
+			way_cache.resize(lents.size())
 		for j in 3:
 			var i := idx[t * 3 + j]
 			if seen[i] == 1:
@@ -3098,25 +3317,30 @@ static func _verts_chunk(cx: Dictionary, sl: Vector2i, out: Dictionary) -> void:
 			if lvl == 0:
 				continue
 			var nr := (nb * N[i]).normalized() if has_n else Vector3.UP
-			var pv := peel_at(p, lents)
-			var dv := pv + buckle_at(p, lents)
+			_displace_at(p, lents, way_cache, false, disp_out)
+			var pv: Vector3 = disp_out[0]
+			var dv: Vector3 = disp_out[1]
+			var deep_hole: bool = disp_out[2]
 			var dp := p
 			var nn := nr
 			var n2 := N[i] if has_n else Vector3.ZERO
 			if dv.length_squared() >= 1e-12:
 				changed = true
 				dp = p + dv
-				var ta := nr.cross(Vector3.UP if absf(nr.y) < 0.9 else Vector3.RIGHT).normalized()
-				var tb := nr.cross(ta)
-				var pa := p + ta * eps
-				pa += peel_at(pa, lents) + buckle_at(pa, lents)
-				var pb := p + tb * eps
-				pb += peel_at(pb, lents) + buckle_at(pb, lents)
-				var cr := (pa - dp).cross(pb - dp)
-				if cr.length_squared() > 1e-20:
-					nn = cr.normalized()
-					if has_n:
-						n2 = (back * nn).normalized()
+				if not deep_hole:
+					var ta := nr.cross(Vector3.UP if absf(nr.y) < 0.9 else Vector3.RIGHT).normalized()
+					var tb := nr.cross(ta)
+					var pa := p + ta * eps
+					_displace_at(pa, lents, way_cache, true, tap_out)
+					pa += tap_out[1] as Vector3
+					var pb := p + tb * eps
+					_displace_at(pb, lents, way_cache, true, tap_out)
+					pb += tap_out[1] as Vector3
+					var cr := (pa - dp).cross(pb - dp)
+					if cr.length_squared() > 1e-20:
+						nn = cr.normalized()
+						if has_n:
+							n2 = (back * nn).normalized()
 			vid.append(i)
 			lv.append(lvl)
 			pmv.append(pv.length())
@@ -3946,18 +4170,22 @@ static func _mouth_uniforms(ents: Array, skin: Array = []) -> Dictionary:
 		var E: Ent = e
 		if not E.has_cut():
 			continue
-		var centers: Array = [[E.c, E.R, 2.0 if E.kind == K_SLOT else 0.0, E.p[5], 0.0]]
+		var centers: Array = [[E.c, E.R, 2.0 if E.kind == K_SLOT else 0.0, E.p[5], 0.0, E.cut]]
 		if not E.panes.is_empty():
 			# Issue 4134: one straight-edged mouth per row of the outline table. The shader drops what any mouth cuts, so
-			# the hole on screen is the same union of panes Ent.edge answers for.
+			# the hole on screen is the same union of panes Ent.edge answers for. Lift smaller panes along E.n and extend
+			# cut depth by the same lift so fx_hull.gd's [-cut, 0.45 * r] height slab matches the full wound [-E.cut, 0.45 * E.R]
+			# without changing any shader source.
 			centers = []
 			for i in range(0, E.panes.size(), Ent.PANE):
-				centers.append([E.c + E.t1 * E.panes[i] + E.t2 * E.panes[i + 1], E.panes[i + 2], 4.0, E.panes[i + 4], E.panes[i + 3]])
+				var rp := E.panes[i + 2]
+				var lift := maxf((E.R - rp) * 0.45, 0.0)
+				centers.append([E.c + E.t1 * E.panes[i] + E.t2 * E.panes[i + 1] + E.n * lift, rp, 4.0, E.panes[i + 4], E.panes[i + 3], E.cut + lift])
 		if E.kind == K_CLUSTER:
 			centers = []
 			for sub in E.subs:
 				if sub.z < 0.0:
-					centers.append([E.c + E.t1 * sub.x + E.t2 * sub.y, -sub.z, 3.0, E.p[5], 0.0])
+					centers.append([E.c + E.t1 * sub.x + E.t2 * sub.y, -sub.z, 3.0, E.p[5], 0.0, E.cut])
 		for spec in centers:
 			if int(out["count"]) >= HULL.MOUTHS:
 				push_error("breach shader mouth capacity exceeded")
@@ -3965,7 +4193,7 @@ static func _mouth_uniforms(ents: Array, skin: Array = []) -> Dictionary:
 			var p: Vector3 = spec[0]
 			var tangent: Vector3 = E.dir if E.kind == K_SLOT else E.t1
 			out["mouths"].append(Vector4(p.x, p.y, p.z, spec[1]))
-			out["axes"].append(Vector4(E.n.x, E.n.y, E.n.z, E.cut))
+			out["axes"].append(Vector4(E.n.x, E.n.y, E.n.z, float(spec[5])))
 			out["tangents"].append(Vector4(tangent.x, tangent.y, tangent.z, E.hl))
 			out["shapes"].append(Vector4(spec[2], E.p[0], E.p[1], E.p[2]))
 			out["tears"].append(Vector4(spec[3], E.p[3], E.p[4], spec[4]))
