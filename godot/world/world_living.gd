@@ -2231,6 +2231,22 @@ func _process(dt: float) -> void:
 # ---------------------------------------------------------------- debris: dense rock and wreck clusters
 
 static var _piece_radii := {}   # not GPU: piece radii (numbers)
+# Issue 4107: sub-2m decorative scraps skip directional shadow cascades while >= 2.0m
+# mid/hero and hulk-flank scrap pieces keep shadows (matching world_rocks.gd's 2.0m threshold).
+const SCRAP_SHADOW_MIN_SIZE := 2.0
+
+static func scrap_world_size(mesh: Mesh, scale_v: Vector3) -> float:
+	if mesh == null:
+		return 0.0
+	var abs_scale := scale_v.abs()
+	var box_s := mesh.get_aabb().size
+	var extent := maxf(box_s.x * abs_scale.x, maxf(box_s.y * abs_scale.y, box_s.z * abs_scale.z))
+	if extent <= 0.0:
+		extent = 2.0 * _piece_radius(mesh) * maxf(abs_scale.x, maxf(abs_scale.y, abs_scale.z))
+	return extent
+
+static func scrap_casts_shadow(mesh: Mesh, scale_v: Vector3) -> bool:
+	return scrap_world_size(mesh, scale_v) >= SCRAP_SHADOW_MIN_SIZE
 
 static func _piece_radius(mesh: Mesh) -> float:
 	var id := mesh.get_instance_id()
@@ -2322,25 +2338,22 @@ func _debris(ps: Array) -> void:
 			var key := ""
 			var piece_mesh: Mesh = null
 			var piece_phase := 0.0
+			var fac := ""
+			var pname := ""
+			var mk := -1
 			if faction_ready:
-				var fac: String = active_factions[(i + hex_idx) % active_factions.size()]
+				fac = active_factions[(i + hex_idx) % active_factions.size()]
 				var fac_entries: Array = by_faction[fac]
 				var entry: Dictionary = fac_entries[rng.randi() % fac_entries.size()]
-				var pname := String(entry["name"])
+				pname = String(entry["name"])
 				key = "%s|%s" % [fac, pname]
 				piece_mesh = _faction_tumble_mesh(fac, pname, entry["mesh"] as Mesh, wreck_base)
 				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(pname)) / float(FACTION_SCRAP_PIECES.size())
-				if not key_meta.has(key):
-					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true}
 			else:
-				var mk := rng.randi() % shard_meshes.size()
+				mk = rng.randi() % shard_meshes.size()
 				key = str(mk)
 				piece_mesh = shard_meshes[mk]
 				piece_phase = 0.0 if orbiting else float(mk) / 6.0
-				if not key_meta.has(key):
-					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk}
-			if not shards.has(key):
-				shards[key] = []
 			var sc := WRECK_BIT_MIN + (WRECK_BIT_MAX - WRECK_BIT_MIN) * pow(rng.randf(), 2.0)
 			var basis: Basis = W._rand_basis(rng)
 			if orbiting: basis = Basis.from_euler(Vector3(rng.randf_range(-0.2, 0.2), atan2(-tangent.z, tangent.x), rng.randf_range(-0.2, 0.2)))
@@ -2349,32 +2362,39 @@ func _debris(ps: Array) -> void:
 			var xf := Transform3D(b, _clump_pose(p, clumps[i % count], radius, false))
 			var spin := wreck_tumble(sc, xf.origin)
 			var axis := (basis.inverse() * Vector3.UP if orbiting else basis.x).normalized() * spin
-			shards[key].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, piece_phase)})
+			var world_size := scrap_world_size(piece_mesh, Vector3.ONE * sc)
+			var cast_shadow := world_size >= SCRAP_SHADOW_MIN_SIZE
+			var bkey := "%s|%d" % [key, 1 if cast_shadow else 0]
+			if not key_meta.has(bkey):
+				if faction_ready:
+					key_meta[bkey] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true, "shadow": cast_shadow}
+				else:
+					key_meta[bkey] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk, "shadow": cast_shadow}
+			if not shards.has(bkey):
+				shards[bkey] = []
+			shards[bkey].append({"xf": xf, "cd": Color(axis.x, axis.y, axis.z, piece_phase), "size": world_size})
 		# step 2: mid-size and hero faction hull/part-kit scraps carrying the patch silhouette at c100 and c170
 		var last_slot := {}
 		for i in rng.randi_range(3, 5) + (1 if rng.randf() < 0.55 else 0):
 			var key := ""
 			var piece_mesh: Mesh = null
 			var piece_phase := 0.0
+			var fac := ""
+			var pname := ""
+			var mk := -1
 			if faction_ready:
-				var fac: String = active_factions[(i + hex_idx) % active_factions.size()]
+				fac = active_factions[(i + hex_idx) % active_factions.size()]
 				var fac_entries: Array = by_faction[fac]
 				var entry: Dictionary = fac_entries[rng.randi() % fac_entries.size()]
-				var pname := String(entry["name"])
+				pname = String(entry["name"])
 				key = "%s|%s" % [fac, pname]
 				piece_mesh = _faction_tumble_mesh(fac, pname, entry["mesh"] as Mesh, wreck_base)
 				piece_phase = 0.0 if orbiting else float(FACTION_SCRAP_PIECES.find(pname)) / float(FACTION_SCRAP_PIECES.size())
-				if not key_meta.has(key):
-					key_meta[key] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true}
 			else:
-				var mk := rng.randi() % shard_meshes.size()
+				mk = rng.randi() % shard_meshes.size()
 				key = str(mk)
 				piece_mesh = shard_meshes[mk]
 				piece_phase = 0.0 if orbiting else float(mk) / 6.0
-				if not key_meta.has(key):
-					key_meta[key] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk}
-			if not shards.has(key):
-				shards[key] = []
 			var sc := rng.randf_range(1.3, 2.6) if i > 0 else rng.randf_range(2.6, 3.8)
 			if i == 0:
 				var size_v: Vector3 = piece_mesh.get_aabb().size
@@ -2389,8 +2409,18 @@ func _debris(ps: Array) -> void:
 			var spin := wreck_tumble(sc, xf.origin)
 			var axis := (base_rot.orthonormalized().inverse() * Vector3.UP if orbiting else base_rot.x).normalized() * spin
 			var cd := Color(axis.x, axis.y, axis.z, piece_phase)
-			last_slot = {"key": key, "index": shards[key].size(), "xf": xf, "scale": sc, "axis": axis, "rate": spin, "orbiting": orbiting, "cd": cd}
-			shards[key].append({"xf": xf, "cd": cd})
+			var world_size := scrap_world_size(piece_mesh, Vector3.ONE * sc)
+			var cast_shadow := world_size >= SCRAP_SHADOW_MIN_SIZE
+			var bkey := "%s|%d" % [key, 1 if cast_shadow else 0]
+			if not key_meta.has(bkey):
+				if faction_ready:
+					key_meta[bkey] = {"mesh": piece_mesh, "faction": fac, "name": pname, "authored": true, "shadow": cast_shadow}
+				else:
+					key_meta[bkey] = {"mesh": piece_mesh, "faction": "", "name": WRECK_NAMES[mk], "authored": false, "mk": mk, "shadow": cast_shadow}
+			if not shards.has(bkey):
+				shards[bkey] = []
+			last_slot = {"key": bkey, "index": shards[bkey].size(), "xf": xf, "scale": sc, "axis": axis, "rate": spin, "orbiting": orbiting, "cd": cd}
+			shards[bkey].append({"xf": xf, "cd": cd, "size": world_size})
 		slots.append(last_slot)
 		for j in (16 if low else 48):
 			var clump: Vector3 = clumps[j % count]
@@ -2404,31 +2434,40 @@ func _debris(ps: Array) -> void:
 	var instances := {}
 	for key in shards:
 		var km: Dictionary = key_meta[key]
+		var cast_shadow: bool = bool(km.get("shadow", false))
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_custom_data = true
 		mm.mesh = km["mesh"] as Mesh
 		var xs: Array = shards[key]
 		mm.instance_count = xs.size()
+		var min_size := INF
+		var max_size := 0.0
 		for i in xs.size():
 			mm.set_instance_transform(i, xs[i].xf)
 			mm.set_instance_custom_data(i, xs[i].cd)
+			var sz := float(xs[i].get("size", 0.0))
+			min_size = minf(min_size, sz)
+			max_size = maxf(max_size, sz)
 		var mmi := MultiMeshInstance3D.new()
 		if bool(km["authored"]):
 			var fac := String(km["faction"])
 			var pname := String(km["name"])
-			mmi.name = "WreckScrap_%s_%s" % [fac, pname]
+			mmi.name = "WreckScrap_%s_%s%s" % [fac, pname, "" if cast_shadow else "_small"]
 			mmi.set_meta("wreck_piece", "%s/%s" % [fac, pname])
 			mmi.set_meta("wreck_faction", fac)
 			mmi.multimesh = mm
 			mmi.material_override = null   # per-surface GPU PBR tumble materials live on mm.mesh
 		else:
 			var mk := int(km["mk"])
-			mmi.name = "WreckKit_%s_0" % WRECK_NAMES[mk]
+			mmi.name = "WreckKit_%s_%d" % [WRECK_NAMES[mk], 1 if cast_shadow else 0]
 			mmi.set_meta("wreck_piece", WRECK_NAMES[mk])
 			mmi.multimesh = mm
 			mmi.material_override = wreck_base
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # issue 4107: tiny tumbling decorative scraps skip 4-cascade shadows
+		# Issue 4107: sub-2m decorative scraps skip 4-cascade shadows; >= 2.0m mid/hero scraps keep full shadows.
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.set_meta("wreck_min_size", min_size if min_size < INF else 0.0)
+		mmi.set_meta("wreck_max_size", max_size)
 		mmi.extra_cull_margin = 8.0     # tumbling piece clearance
 		add_child(mmi)
 		instances[key] = mmi

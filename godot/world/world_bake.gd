@@ -38,23 +38,17 @@ static var _sources := {}
 static var _evict_on_unpin := {}
 static var _keep_after_bake := {}
 
-# Issue 4107 (Wave 5C): persistent mutex-guarded compute RenderingDevice + compiled pipelines
-# shared across bakes within a session, plus disk-cached SPIR-V / reflected binary blobs.
-# Every GPU-holding static is freed cleanly inside clear_static() after worker threads join.
+# Issue 4107 (Wave 5C): thread-safe disk + in-memory byte-only SPIR-V / .rdbin cache.
+# Never store any RenderingDevice or RID in a static var: every local RenderingDevice
+# and its compiled pipelines belong strictly to the worker thread that created them.
 const SPIRV_CACHE_DIR := "user://world_cache/spirv"
 const SPIRV_MAGIC := "VSPV"
 const SPIRV_VERSION := 1
 const SPIRV_HEADER_BYTES := 44
 const SPIRV_CACHE_MAX_FILES := 64
-static var _shared_rd: RenderingDevice = null
-static var _shared_pipelines := {}
-static var _spirv_mem := {}
-static var _shared_rd_mutex := Mutex.new()
+static var _spirv_mem := {}   # not GPU: pure PackedByteArray SPIR-V / .rdbin bytes only, zero RIDs
 static var _spirv_disk_mutex := Mutex.new()
-static var _shared_rd_closing: bool = false
 static var _spirv_dir_override: String = ""
-static var _shared_rd_creates: int = 0
-static var _shared_rd_reuses: int = 0
 
 
 static func cached_texture_count() -> int:
@@ -352,28 +346,9 @@ func _drop_unsaved(key: String) -> void:
 
 static func clear_static() -> void:
 	# Stop even if the service has not attached. Its deferred add will skip the freed node.
-	_shared_rd_mutex.lock()
-	_shared_rd_closing = true
-	_shared_rd_mutex.unlock()
+	# Each worker thread frees its own local RenderingDevice and pipelines on its own OS thread
+	# before wait_to_finish() returns; main never touches any local RenderingDevice or RID.
 	_stop_worker()
-	_shared_rd_mutex.lock()
-	if _shared_rd != null:
-		for compiled in _shared_pipelines.values():
-			var p_rid: RID = compiled.get("pipeline", RID())
-			if p_rid.is_valid():
-				_shared_rd.free_rid(p_rid)
-			var s_rid: RID = compiled.get("shader", RID())
-			if s_rid.is_valid():
-				_shared_rd.free_rid(s_rid)
-		_shared_pipelines.clear()
-		_shared_rd.free()
-		_shared_rd = null
-	else:
-		_shared_pipelines.clear()
-	_shared_rd_creates = 0
-	_shared_rd_reuses = 0
-	_shared_rd_closing = false
-	_shared_rd_mutex.unlock()
 	_spirv_disk_mutex.lock()
 	_spirv_mem.clear()
 	_spirv_disk_mutex.unlock()
@@ -1689,36 +1664,17 @@ func _compute(worker: Worker, code: String, params: Dictionary, size: Vector2i, 
 		if not transfer.is_empty(): return transfer
 	var stages := {"began": Time.get_ticks_msec()}
 	var t := Time.get_ticks_usec()
-	_shared_rd_mutex.lock()
-	if _shared_rd_closing:
-		_shared_rd_mutex.unlock()
-		return {}
-	if _shared_rd != null:
-		worker.rd = _shared_rd
-		_shared_rd_reuses += 1
-	elif not _worker_no_device:
+	if worker.rd == null:
 		_device_mutex.lock()
-		var created := _create_local_device()
-		var retry := created == null and _has_device
-		if created != null:
-			_has_device = true
-			_shared_rd = created
-			_shared_rd_creates += 1
-			worker.rd = _shared_rd
-		elif not retry:
-			_worker_no_device = true
+		if not _worker_no_device:
+			worker.rd = _create_local_device()
+		var retry := worker.rd == null and _has_device
+		if worker.rd != null: _has_device = true
+		elif not retry: _worker_no_device = true
 		_device_mutex.unlock()
 		stages["device"] = (Time.get_ticks_usec() - t) / 1000
-		if retry:
-			_shared_rd_mutex.unlock()
-			return {"retry": true}
-		if worker.rd == null:
-			_shared_rd_mutex.unlock()
-			return {"error": "Local RenderingDevice is unavailable", "failure": "device"}
-	else:
-		_shared_rd_mutex.unlock()
-		return {"error": "Local RenderingDevice is unavailable", "failure": "device"}
-	_shared_rd_mutex.unlock()
+		if retry: return {"retry": true}
+		if worker.rd == null: return {"error": "Local RenderingDevice is unavailable", "failure": "device"}
 	var compiled := _pipeline(worker, source.code, stages)
 	if compiled.has("error"): return {"error": compiled.error, "failure": "shader"}
 	if compiled.is_empty() or _should_stop(): return {}
@@ -1726,17 +1682,10 @@ func _compute(worker: Worker, code: String, params: Dictionary, size: Vector2i, 
 	var formats := [RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT if use_half else RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM]
 	if board: formats.append_array([RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM, RenderingDevice.DATA_FORMAT_R32_SFLOAT])
 	var usage := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_FROM_BIT
-	var outputs: Array[RID] = []
-	var buffer := RID()
-	var uniforms := RID()
-	_shared_rd_mutex.lock()
-	if _shared_rd_closing or worker.rd == null or worker.rd != _shared_rd:
-		_shared_rd_mutex.unlock()
-		return {}
 	for format in formats:
 		if not worker.rd.texture_is_format_supported_for_usage(format, usage):
-			_shared_rd_mutex.unlock()
 			return {"error": "Unsupported world bake texture format: %d" % format, "failure": "shader"}
+	var outputs: Array[RID] = []
 	var bindings: Array[RDUniform] = []
 	for i in formats.size():
 		var format := RDTextureFormat.new()
@@ -1746,69 +1695,49 @@ func _compute(worker: Worker, code: String, params: Dictionary, size: Vector2i, 
 		format.usage_bits = usage
 		var output := worker.rd.texture_create(format, RDTextureView.new())
 		if not output.is_valid():
-			_free_bake_rids_locked(worker, RID(), RID(), outputs)
-			_shared_rd_mutex.unlock()
+			_free_bake_rids(worker, RID(), RID(), outputs)
 			return {"error": "Could not allocate world bake output"}
 		outputs.append(output)
 		bindings.append(_binding(RenderingDevice.UNIFORM_TYPE_IMAGE, [0, 2, 3][i], output))
-	buffer = worker.rd.storage_buffer_create(source.data.size(), source.data)
+	var buffer := worker.rd.storage_buffer_create(source.data.size(), source.data)
 	if not buffer.is_valid():
-		_free_bake_rids_locked(worker, RID(), buffer, outputs)
-		_shared_rd_mutex.unlock()
+		_free_bake_rids(worker, RID(), buffer, outputs)
 		return {"error": "Could not allocate world bake uniforms"}
 	bindings.append(_binding(RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER, 1, buffer))
-	uniforms = worker.rd.uniform_set_create(bindings, compiled.shader, 0)
+	var uniforms := worker.rd.uniform_set_create(bindings, compiled.shader, 0)
 	if not uniforms.is_valid():
-		_free_bake_rids_locked(worker, uniforms, buffer, outputs)
-		_shared_rd_mutex.unlock()
+		_free_bake_rids(worker, uniforms, buffer, outputs)
 		return {"error": "Could not bind world bake pipeline"}
-	_shared_rd_mutex.unlock()
-
 	var completed := _dispatch_strips(worker, compiled.pipeline, uniforms, size, stages)
 	if not completed:
 		_free_bake_rids(worker, uniforms, buffer, outputs)
 		return {}
 
 	t = Time.get_ticks_usec()
-	var raw_maps: Array[PackedByteArray] = []
-	var px_bytes := 8 if use_half else 4
-	_shared_rd_mutex.lock()
-	if not _shared_rd_closing and worker.rd != null and worker.rd == _shared_rd:
-		for i in outputs.size():
-			var bytes := worker.rd.texture_get_data(outputs[i], 0)
-			if bytes.size() != size.x * size.y * px_bytes:
-				break
-			raw_maps.append(bytes)
-		_free_bake_rids_locked(worker, uniforms, buffer, outputs)
-	_shared_rd_mutex.unlock()
 	var maps: Array[Image] = []
-	for i in raw_maps.size():
+	var px_bytes := 8 if use_half else 4
+	for i in outputs.size():
+		var bytes := worker.rd.texture_get_data(outputs[i], 0)
+		if bytes.size() != size.x * size.y * px_bytes: break
 		var img_fmt: Image.Format = Image.FORMAT_RGBAH if use_half else BOARD_FORMATS[i]
-		maps.append(Image.create_from_data(size.x, size.y, false, img_fmt, raw_maps[i]))
+		maps.append(Image.create_from_data(size.x, size.y, false, img_fmt, bytes))
+	_free_bake_rids(worker, uniforms, buffer, outputs)
 	stages["readback"] = (Time.get_ticks_usec() - t) / 1000
 	if maps.size() != formats.size(): return {"error": "Incomplete bake readback"}
 	return {"maps": maps if board else maps.front(), "stages": stages}
 
 
 func _pipeline(worker: Worker, code: String, stages: Dictionary) -> Dictionary:
-	_shared_rd_mutex.lock()
-	if _shared_rd_closing or worker.rd == null or worker.rd != _shared_rd:
-		_shared_rd_mutex.unlock()
-		return {}
-	if _shared_pipelines.has(code):
-		var existing: Dictionary = _shared_pipelines[code]
-		worker.pipelines[code] = existing
-		_shared_rd_mutex.unlock()
-		return existing
+	if worker.pipelines.has(code): return worker.pipelines[code]
 	var device_uuid := worker.rd.get_device_pipeline_cache_uuid()
-	_shared_rd_mutex.unlock()
-
 	var spv_key := spirv_cache_key(code)
 	var bin_key := spirv_cache_key(code + "|" + device_uuid) if device_uuid != "" else ""
+	var bin_mem_key := "bin:" + bin_key
 	_spirv_disk_mutex.lock()
 	var mem_spv: PackedByteArray = _spirv_mem.get(spv_key, PackedByteArray())
+	var mem_bin: PackedByteArray = _spirv_mem.get(bin_mem_key, PackedByteArray()) if bin_key != "" else PackedByteArray()
 	_spirv_disk_mutex.unlock()
-	var cached_bin := load_spirv_cache(bin_key, "", ".rdbin") if bin_key != "" else PackedByteArray()
+	var cached_bin := mem_bin if not mem_bin.is_empty() else (load_spirv_cache(bin_key, "", ".rdbin") if bin_key != "" else PackedByteArray())
 	var cached_spv := mem_spv if not mem_spv.is_empty() else (load_spirv_cache(spv_key) if cached_bin.is_empty() else PackedByteArray())
 
 	var compiled: Dictionary = {}
@@ -1816,16 +1745,6 @@ func _pipeline(worker: Worker, code: String, stages: Dictionary) -> Dictionary:
 	var new_bin := PackedByteArray()
 	var stale_bin := false
 	var stale_spv := false
-
-	_shared_rd_mutex.lock()
-	if _shared_rd_closing or worker.rd == null or worker.rd != _shared_rd:
-		_shared_rd_mutex.unlock()
-		return {}
-	if _shared_pipelines.has(code):
-		var hit: Dictionary = _shared_pipelines[code]
-		worker.pipelines[code] = hit
-		_shared_rd_mutex.unlock()
-		return hit
 
 	# 1. Try pre-reflected binary cache (.rdbin) first: skips both GLSL->SPIR-V and reflection.
 	if not cached_bin.is_empty():
@@ -1846,17 +1765,7 @@ func _pipeline(worker: Worker, code: String, stages: Dictionary) -> Dictionary:
 	# 2. Try cached SPIR-V stage bytecode (.spv): skips GLSL->SPIR-V compilation completely.
 	if compiled.is_empty():
 		if cached_spv.is_empty() and stale_bin:
-			_shared_rd_mutex.unlock()
 			cached_spv = load_spirv_cache(spv_key)
-			_shared_rd_mutex.lock()
-			if _shared_rd_closing or worker.rd == null or worker.rd != _shared_rd:
-				_shared_rd_mutex.unlock()
-				return {}
-			if _shared_pipelines.has(code):
-				var hit2: Dictionary = _shared_pipelines[code]
-				worker.pipelines[code] = hit2
-				_shared_rd_mutex.unlock()
-				return hit2
 		if not cached_spv.is_empty():
 			var t_spv := Time.get_ticks_usec()
 			var spirv_c := RDShaderSPIRV.new()
@@ -1884,32 +1793,33 @@ func _pipeline(worker: Worker, code: String, stages: Dictionary) -> Dictionary:
 		var spirv := worker.rd.shader_compile_spirv_from_source(src)
 		var error := spirv.get_stage_compile_error(RenderingDevice.SHADER_STAGE_COMPUTE)
 		if error != "":
-			_shared_rd_mutex.unlock()
 			return {"error": error}
 		stages["spirv"] = (Time.get_ticks_usec() - t) / 1000
 		new_spv = spirv.get_stage_bytecode(RenderingDevice.SHADER_STAGE_COMPUTE)
 		t = Time.get_ticks_usec()
 		var shader := worker.rd.shader_create_from_spirv(spirv)
 		if not shader.is_valid():
-			_shared_rd_mutex.unlock()
 			return {"error": "Could not create world bake shader"}
 		var pipeline := worker.rd.compute_pipeline_create(shader)
 		if not pipeline.is_valid():
 			worker.rd.free_rid(shader)
-			_shared_rd_mutex.unlock()
 			return {"error": "Could not create world bake pipeline"}
 		if bin_key != "":
 			new_bin = worker.rd.shader_compile_binary_from_spirv(spirv)
 		stages["pipeline"] = (Time.get_ticks_usec() - t) / 1000
 		compiled = {"shader": shader, "pipeline": pipeline}
 
-	_shared_pipelines[code] = compiled
 	worker.pipelines[code] = compiled
-	_shared_rd_mutex.unlock()
 
 	if stale_bin and bin_key != "":
+		_spirv_disk_mutex.lock()
+		_spirv_mem.erase(bin_mem_key)
+		_spirv_disk_mutex.unlock()
 		_invalidate_spirv_cache(bin_key, "", ".rdbin")
 	if stale_spv:
+		_spirv_disk_mutex.lock()
+		_spirv_mem.erase(spv_key)
+		_spirv_disk_mutex.unlock()
 		_invalidate_spirv_cache(spv_key)
 	if not new_spv.is_empty():
 		_spirv_disk_mutex.lock()
@@ -1921,7 +1831,14 @@ func _pipeline(worker: Worker, code: String, stages: Dictionary) -> Dictionary:
 		_spirv_mem[spv_key] = cached_spv
 		_spirv_disk_mutex.unlock()
 	if not new_bin.is_empty() and bin_key != "":
+		_spirv_disk_mutex.lock()
+		_spirv_mem[bin_mem_key] = new_bin
+		_spirv_disk_mutex.unlock()
 		save_spirv_cache(bin_key, new_bin, "", ".rdbin")
+	elif not cached_bin.is_empty() and mem_bin.is_empty() and not stale_bin and bin_key != "":
+		_spirv_disk_mutex.lock()
+		_spirv_mem[bin_mem_key] = cached_bin
+		_spirv_disk_mutex.unlock()
 	return compiled
 
 
@@ -1936,12 +1853,7 @@ static func _binding(type: RenderingDevice.UniformType, at: int, rid: RID) -> RD
 func _dispatch_strips(worker: Worker, pipeline: RID, uniforms: RID, size: Vector2i, stages: Dictionary) -> bool:
 	# A short first strip gauges the card for this shader. Cap subsequent strips
 	# at 256 rows and aim well below the Windows GPU watchdog on slower cards.
-	_shared_rd_mutex.lock()
-	if _shared_rd_closing or worker.rd == null or worker.rd != _shared_rd:
-		_shared_rd_mutex.unlock()
-		return false
 	var limit := mini(256, worker.rd.limit_get(RenderingDevice.LIMIT_MAX_COMPUTE_WORKGROUP_COUNT_Y) * 8)
-	_shared_rd_mutex.unlock()
 	var rows := mini(limit, 256 if size.x <= 256 else 32)
 	var worst := 0
 	var count := 0
@@ -1950,7 +1862,6 @@ func _dispatch_strips(worker: Worker, pipeline: RID, uniforms: RID, size: Vector
 	while y < size.y:
 		if _should_stop(): return false
 		var elapsed := _dispatch_strip(worker, pipeline, uniforms, y, Vector2i(size.x, mini(rows, size.y - y)))
-		if elapsed < 0: return false
 		worst = maxi(worst, elapsed)
 		count += 1
 		y += rows
@@ -1962,10 +1873,6 @@ func _dispatch_strips(worker: Worker, pipeline: RID, uniforms: RID, size: Vector
 
 
 func _dispatch_strip(worker: Worker, pipeline: RID, uniforms: RID, y: int, size: Vector2i) -> int:
-	_shared_rd_mutex.lock()
-	if _shared_rd_closing or worker.rd == null or worker.rd != _shared_rd:
-		_shared_rd_mutex.unlock()
-		return -1
 	var start := Time.get_ticks_usec()
 	var list := worker.rd.compute_list_begin()
 	worker.rd.compute_list_bind_compute_pipeline(list, pipeline)
@@ -1976,12 +1883,10 @@ func _dispatch_strip(worker: Worker, pipeline: RID, uniforms: RID, y: int, size:
 	worker.rd.compute_list_end()
 	worker.rd.submit()
 	worker.rd.sync()
-	var elapsed := maxi(1, Time.get_ticks_usec() - start)
-	_shared_rd_mutex.unlock()
-	return elapsed
+	return maxi(1, Time.get_ticks_usec() - start)
 
 
-func _free_bake_rids_locked(worker: Worker, uniforms: RID, buffer: RID, outputs: Array[RID]) -> void:
+func _free_bake_rids(worker: Worker, uniforms: RID, buffer: RID, outputs: Array[RID]) -> void:
 	if worker.rd == null:
 		return
 	if uniforms.is_valid(): worker.rd.free_rid(uniforms)
@@ -1991,17 +1896,18 @@ func _free_bake_rids_locked(worker: Worker, uniforms: RID, buffer: RID, outputs:
 			worker.rd.free_rid(output)
 
 
-func _free_bake_rids(worker: Worker, uniforms: RID, buffer: RID, outputs: Array[RID]) -> void:
-	_shared_rd_mutex.lock()
-	if not _shared_rd_closing and worker.rd != null and worker.rd == _shared_rd:
-		_free_bake_rids_locked(worker, uniforms, buffer, outputs)
-	_shared_rd_mutex.unlock()
-
-
 func _free_device(worker: Worker) -> void:
-	# The shared compute RenderingDevice and pipelines persist across the session and are freed
-	# strictly inside clear_static() once all worker threads have joined.
+	# Always release local RIDs and RenderingDevice strictly on the worker thread that created them.
+	if worker.rd == null: return
+	for compiled in worker.pipelines.values():
+		var p_rid: RID = compiled.get("pipeline", RID())
+		if p_rid.is_valid():
+			worker.rd.free_rid(p_rid)
+		var s_rid: RID = compiled.get("shader", RID())
+		if s_rid.is_valid():
+			worker.rd.free_rid(s_rid)
 	worker.pipelines.clear()
+	worker.rd.free()
 	worker.rd = null
 
 

@@ -74,6 +74,7 @@ func _frame_parts() -> String:
 
 
 func _process(_dt: float) -> void:
+	_reap_retired_prefetches()
 	var now := Time.get_ticks_usec()
 	if _frame_t > 0:
 		var parts := _frame_parts()
@@ -157,6 +158,7 @@ func quit_clean(code := 0, route := "menu") -> void:
 		_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)
 		_host_reading = false
 	Sfx.drop_pending()
+	_drain_retired_prefetches_blocking(2000)
 	# Issue 3107: a rules step a left battle handed off is joined before the engine exits (it may still be thinking)
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
 		var tq := Time.get_ticks_msec()
@@ -197,6 +199,11 @@ static func disconnect_lambda(sig: String, c: Callable) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		quit_clean(0, "window")
+
+
+func _exit_tree() -> void:
+	_cancel_showcase_staging()
+	_drain_retired_prefetches_blocking(2000)
 
 
 # bot runs: count every engine and script error per run (Godot 4.5+ Logger), since a script error never reaches the run's
@@ -844,7 +851,9 @@ const SHOWCASE_SCRIPTS := [
 const SHOWCASE_SLICE_BUDGET_US := 6000
 var _staging_showcase: Node = null
 var _showcase_prefetches: Array[String] = []
+var _retired_prefetches: Array[String] = []
 var _showcase_kept: Array[Resource] = []
+var _planet_warmup_path: String = ""
 var showcase_stage_slices := 0
 
 
@@ -891,6 +900,48 @@ func _showcase_alive(gen: int, t0_id: int) -> bool:
 	return not quitting and gen == _showcase_gen and title != null and is_instance_valid(title) and title.get_instance_id() == t0_id and _showcase_wanted() and battle == null and campaign == null
 
 
+func _retire_prefetch_path(path: String) -> void:
+	if path.is_empty():
+		return
+	var st := ResourceLoader.load_threaded_get_status(path)
+	if st == ResourceLoader.THREAD_LOAD_LOADED:
+		ResourceLoader.load_threaded_get(path)
+		_retired_prefetches.erase(path)
+	elif st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if not (path in _retired_prefetches):
+			_retired_prefetches.append(path)
+	else:
+		_retired_prefetches.erase(path)
+
+
+func _reap_retired_prefetches() -> void:
+	if _retired_prefetches.is_empty():
+		return
+	var still_loading: Array[String] = []
+	for p in _retired_prefetches:
+		var st := ResourceLoader.load_threaded_get_status(p)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			still_loading.append(p)
+		elif st == ResourceLoader.THREAD_LOAD_LOADED:
+			ResourceLoader.load_threaded_get(p)
+	_retired_prefetches = still_loading
+
+
+func _drain_retired_prefetches_blocking(limit_ms := 2000) -> void:
+	if _retired_prefetches.is_empty():
+		return
+	var deadline := Time.get_ticks_msec() + limit_ms
+	while not _retired_prefetches.is_empty():
+		_reap_retired_prefetches()
+		if _retired_prefetches.is_empty() or Time.get_ticks_msec() >= deadline:
+			break
+		OS.delay_usec(1000)
+
+
+func retired_prefetch_count() -> int:
+	return _retired_prefetches.size()
+
+
 func _cancel_showcase_staging() -> void:
 	_showcase_gen += 1
 	if _staging_showcase != null:
@@ -903,6 +954,32 @@ func _cancel_showcase_staging() -> void:
 				_staging_showcase.free()
 		_staging_showcase = null
 	_drain_showcase_prefetches(false)
+	if _planet_warmup_path != "":
+		var wp := _planet_warmup_path
+		_planet_warmup_path = ""
+		_retire_prefetch_path(wp)
+
+
+func _abort_staged_showcase(sc: Variant, gen: int) -> void:
+	if sc != null and is_instance_valid(sc) and sc is Node:
+		var node := sc as Node
+		if node == showcase or node == _staging_showcase or not node.is_inside_tree():
+			if node.has_method("stop_build"):
+				node.stop_build()
+			if node.is_inside_tree():
+				node.queue_free()
+			else:
+				node.free()
+	if showcase == sc:
+		showcase = null
+	if _staging_showcase == sc:
+		_staging_showcase = null
+	if gen == _showcase_gen:
+		_drain_showcase_prefetches(false)
+
+
+func _new_showcase_api(api_res: Script) -> Object:
+	return api_res.new()
 
 
 func _drain_showcase_prefetches(keep: bool) -> void:
@@ -910,7 +987,10 @@ func _drain_showcase_prefetches(keep: bool) -> void:
 	for p in _showcase_prefetches:
 		var st := ResourceLoader.load_threaded_get_status(p)
 		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			still_loading.append(p)
+			if keep:
+				still_loading.append(p)
+			else:
+				_retire_prefetch_path(p)
 		elif st == ResourceLoader.THREAD_LOAD_LOADED:
 			var res := ResourceLoader.load_threaded_get(p)
 			if keep and res != null:
@@ -923,11 +1003,22 @@ func _drain_showcase_prefetches(keep: bool) -> void:
 func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) -> bool:
 	var pending: Array[String] = []
 	for p in paths:
-		if p.is_empty() or ResourceLoader.has_cached(p) or not ResourceLoader.exists(p):
+		if p.is_empty():
 			continue
+		if p in _retired_prefetches:
+			_retired_prefetches.erase(p)
+			var rst := ResourceLoader.load_threaded_get_status(p)
+			if rst == ResourceLoader.THREAD_LOAD_IN_PROGRESS or rst == ResourceLoader.THREAD_LOAD_LOADED:
+				if not (p in _showcase_prefetches):
+					_showcase_prefetches.append(p)
+				if not (p in pending):
+					pending.append(p)
+				continue
 		if p in _showcase_prefetches:
 			if not (p in pending):
 				pending.append(p)
+			continue
+		if ResourceLoader.has_cached(p) or not ResourceLoader.exists(p):
 			continue
 		if ResourceLoader.load_threaded_request(p) == OK:
 			_showcase_prefetches.append(p)
@@ -964,7 +1055,13 @@ func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) ->
 			break
 		showcase_stage_slices += 1
 		await get_tree().process_frame
-	return _showcase_alive(gen, t0_id)
+	for p in pending:
+		_showcase_prefetches.erase(p)
+		_retire_prefetch_path(p)
+	if not _showcase_alive(gen, t0_id):
+		_drain_showcase_prefetches(false)
+		return false
+	return true
 
 
 static func _showcase_non_kit_paths(view: Dictionary) -> Array[String]:
@@ -1038,10 +1135,7 @@ func _start_showcase() -> void:
 		showcase_stage_slices += 1
 		await get_tree().process_frame
 		if not _showcase_alive(gen, t0_id) or _staging_showcase != sc or not is_instance_valid(sc):
-			if is_instance_valid(sc) and not sc.is_inside_tree():
-				sc.free()
-			if _staging_showcase == sc:
-				_staging_showcase = null
+			_abort_staged_showcase(sc, gen)
 			return
 		# Slice 2: attach Battle so _ready() constructs the empty shell without running rules/scenario in the same frame.
 		_staging_showcase = null
@@ -1051,19 +1145,22 @@ func _start_showcase() -> void:
 		showcase_stage_slices += 1
 		await get_tree().process_frame
 		if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
+			_abort_staged_showcase(sc, gen)
 			return
 		# Slice 3: load rules API & tables on its own frame.
 		var api_res := load("res://rules/battle_api.gd")
 		if api_res == null:
 			sc.start_default()
 		else:
-			var api_inst = api_res.new()
-			var load_err: String = api_inst.load_rules()
+			var api_inst = _new_showcase_api(api_res)
+			var load_err: String = api_inst.load_rules() if api_inst != null else "missing battle_api"
 			if load_err != "":
+				_abort_staged_showcase(sc, gen)
 				return
 			showcase_stage_slices += 1
 			await get_tree().process_frame
 			if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
+				_abort_staged_showcase(sc, gen)
 				return
 			# Slice 4: roll the exact 6-ship showcase scenario on its own frame.
 			var seed_v := int(sc.args.get("seed", randi() % 1000000 + 1))
@@ -1083,14 +1180,17 @@ func _start_showcase() -> void:
 			showcase_stage_slices += 1
 			await get_tree().process_frame
 			if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
+				_abort_staged_showcase(sc, gen)
 				return
 			# Slice 5: threaded-prefetch any non-kit ship/wing assets 1 per frame before starting _begin().
 			if DisplayServer.get_name() != "headless":
 				var ship_paths := _showcase_non_kit_paths(api_inst.view())
 				if not ship_paths.is_empty():
 					if not await _prefetch_showcase_resources(ship_paths, gen, t0_id):
+						_abort_staged_showcase(sc, gen)
 						return
 					if not is_instance_valid(sc) or sc != showcase:
+						_abort_staged_showcase(sc, gen)
 						return
 			# Slice 6: hand off to Battle's own sliced board/world/6-ship staging.
 			sc.begin_with(api_inst)
@@ -1278,11 +1378,33 @@ func _say_title_painted(t: Node) -> void:
 			var pl: Variant = null
 			if ResourceLoader.has_cached(PLANET_SCRIPT):
 				pl = load(PLANET_SCRIPT)
-			elif ResourceLoader.load_threaded_request(PLANET_SCRIPT) == OK:
-				while not quitting and is_instance_valid(t) and t == title and ResourceLoader.load_threaded_get_status(PLANET_SCRIPT) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-					await get_tree().process_frame
-				if ResourceLoader.load_threaded_get_status(PLANET_SCRIPT) == ResourceLoader.THREAD_LOAD_LOADED:
-					pl = ResourceLoader.load_threaded_get(PLANET_SCRIPT)
+			else:
+				var pst := ResourceLoader.load_threaded_get_status(PLANET_SCRIPT)
+				var own_req := false
+				if PLANET_SCRIPT in _retired_prefetches:
+					_retired_prefetches.erase(PLANET_SCRIPT)
+					own_req = pst == ResourceLoader.THREAD_LOAD_IN_PROGRESS or pst == ResourceLoader.THREAD_LOAD_LOADED
+				elif not (PLANET_SCRIPT in _showcase_prefetches):
+					if pst == ResourceLoader.THREAD_LOAD_IN_PROGRESS or pst == ResourceLoader.THREAD_LOAD_LOADED:
+						own_req = true
+					elif ResourceLoader.load_threaded_request(PLANET_SCRIPT) == OK:
+						own_req = true
+				if own_req:
+					_planet_warmup_path = PLANET_SCRIPT
+					while not quitting and is_instance_valid(t) and t == title and _planet_warmup_path == PLANET_SCRIPT and ResourceLoader.load_threaded_get_status(PLANET_SCRIPT) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+						await get_tree().process_frame
+					if _planet_warmup_path == PLANET_SCRIPT:
+						_planet_warmup_path = ""
+						var done_st := ResourceLoader.load_threaded_get_status(PLANET_SCRIPT)
+						if done_st == ResourceLoader.THREAD_LOAD_LOADED:
+							pl = ResourceLoader.load_threaded_get(PLANET_SCRIPT)
+						elif done_st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+							_retire_prefetch_path(PLANET_SCRIPT)
+				elif PLANET_SCRIPT in _showcase_prefetches:
+					while not quitting and is_instance_valid(t) and t == title and PLANET_SCRIPT in _showcase_prefetches:
+						await get_tree().process_frame
+					if ResourceLoader.has_cached(PLANET_SCRIPT):
+						pl = load(PLANET_SCRIPT)
 			if pl != null and not quitting and is_instance_valid(t) and t == title:
 				WORLD_BAKE.service(get_tree()).warm_pipeline(pl.bake_code(), pl.warm_params())
 

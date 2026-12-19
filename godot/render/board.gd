@@ -61,7 +61,7 @@ var _station_warm := STAGE_IN.new()
 var rock_meshes: Array = []
 var wrecks := {}             # issue 1236: unit id -> "q,r" of each wreck the rules laid down during this battle
 var wreck_hulls := {}        # issue 1236: unit id -> true where the board laid the burnt hulk (the death left no pieces)
-var _wreck_bit_batches := {}   # issue 4107: "mesh_id|mat_id|faction" -> {"mmi": MultiMeshInstance3D, "xfs": Array[Transform3D], "dirty": bool}
+var _wreck_bit_batches := {}   # issue 4107: "mesh_id|mat_id|faction|shadow" -> {"mmi": MultiMeshInstance3D, "xfs": Array[Transform3D], "dirty": bool, "shadow": bool}
 var _defer_wreck_bits := false
 var _warm_hulks: Dictionary[String, Node3D] = {}  # one drawn, unplaced fallback per eligible hull code
 var stage_hulk_stock := false
@@ -1274,9 +1274,10 @@ static func _roll_hulk_turn(rng: RandomNumberGenerator) -> Basis:
 	return Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
 
 
-# Issue 2459 (RC6) + 1362 + 4107: loose sub-2m decorative pieces round a hulk hex and on a debris hex draw
-# faction-matched ship-kit scraps via the shared resolver, batched per (mesh, material, faction) into
-# MultiMeshInstance3D with SHADOW_CASTING_SETTING_OFF while preserving exact RNG draws and transforms.
+# Issue 2459 (RC6) + 1362 + 4107: loose pieces round a hulk hex and on a debris hex draw faction-matched
+# ship-kit scraps via the shared resolver, batched per (mesh, material, faction, shadow) into MultiMeshInstance3D.
+# Sub-2m decorative bits skip the directional shadow pass; >= 2.0m scrap pieces keep full shadows while preserving
+# exact RNG draws, transforms, materials, faction metadata, and cleanup.
 func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float, own := "", around_hulk := false) -> void:
 	var raw_facs: Variant = [own] if not own.is_empty() and BV.LIVING.is_valid_scrap_faction(own) else _battle_factions()
 	var facs := BV.LIVING.resolve_debris_factions(raw_facs)
@@ -1309,23 +1310,24 @@ func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: 
 
 
 func _add_wreck_bit_instance(mesh: Mesh, mat: Material, faction: String, xf: Transform3D) -> void:
-	var bkey := "%d|%d|%s" % [mesh.get_instance_id(), mat.get_instance_id() if mat != null else 0, faction]
+	var cast_shadow: bool = BV.LIVING.scrap_casts_shadow(mesh, xf.basis.get_scale())
+	var bkey := "%d|%d|%s|%d" % [mesh.get_instance_id(), mat.get_instance_id() if mat != null else 0, faction, 1 if cast_shadow else 0]
 	var batch: Dictionary = _wreck_bit_batches.get(bkey, {})
 	var mmi: MultiMeshInstance3D = batch.get("mmi") as MultiMeshInstance3D
 	if not is_instance_valid(mmi) or mmi.get_parent() != props:
 		mmi = MultiMeshInstance3D.new()
-		mmi.name = "WreckBits_%s_%d" % [faction if not faction.is_empty() else "kit", _wreck_bit_batches.size()]
+		mmi.name = "WreckBits_%s_%s_%d" % [faction if not faction.is_empty() else "kit", "s1" if cast_shadow else "s0", _wreck_bit_batches.size()]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = mesh
 		mmi.multimesh = mm
 		mmi.material_override = mat
-		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.set_meta("wreck_bit", true)
 		if not faction.is_empty():
 			mmi.set_meta("wreck_faction", faction)
 		props.add_child(mmi)
-		batch = {"mmi": mmi, "xfs": [] as Array[Transform3D], "dirty": true}
+		batch = {"mmi": mmi, "xfs": [] as Array[Transform3D], "dirty": true, "shadow": cast_shadow}
 		_wreck_bit_batches[bkey] = batch
 	(batch["xfs"] as Array[Transform3D]).append(xf)
 	batch["dirty"] = true

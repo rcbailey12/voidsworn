@@ -155,17 +155,19 @@ func _board_wiring() -> void:
 	var got := _count(b3, "hulk_faction")
 	_report(got.size() == 6, "the live _hulk() draws all six factions over %d hulk hexes: %s" % [field.size(), str(got)])
 	var bits: Array = []
-	for n in b3.props.get_children():
-		if not n.has_meta("wreck_bit"):
+	# The headless dummy RenderingServer does not retain MultiMesh instance transforms.
+	# Read submitted transforms from b3._wreck_bit_batches[*]["xfs"] (like world/test_blockers.gd).
+	for batch in b3._wreck_bit_batches.values():
+		var mmi: MultiMeshInstance3D = batch.get("mmi") as MultiMeshInstance3D
+		if not is_instance_valid(mmi) or not mmi.has_meta("wreck_bit"):
 			continue
-		if n is MultiMeshInstance3D and (n as MultiMeshInstance3D).multimesh != null:
-			var mmi := n as MultiMeshInstance3D
-			var mm := mmi.multimesh
-			var fac := String(mmi.get_meta("wreck_faction", ""))
-			for idx in mm.instance_count:
-				var xf := mm.get_instance_transform(idx)
-				bits.append({"pos": xf.origin, "scale": xf.basis.get_scale().x, "faction": fac})
-		elif n is Node3D:
+		var fac := String(mmi.get_meta("wreck_faction", ""))
+		for xf: Transform3D in batch.get("xfs", []):
+			bits.append({"pos": xf.origin, "scale": xf.basis.get_scale().x, "faction": fac})
+	for n in b3.props.get_children():
+		if not n.has_meta("wreck_bit") or n is MultiMeshInstance3D:
+			continue
+		if n is Node3D:
 			bits.append({"pos": (n as Node3D).position, "scale": (n as Node3D).scale.x, "faction": String(n.get_meta("wreck_faction", ""))})
 	var matched := 0
 	for hulk: Node3D in b3.props.get_children():

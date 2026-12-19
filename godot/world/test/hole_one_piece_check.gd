@@ -199,13 +199,17 @@ func _one_source() -> void:
 	board.build(rules)
 	var bit_nodes := _named(board, "wreck_bit")
 	var bits: Array = []
+	# The headless dummy RenderingServer does not retain MultiMesh instance transforms.
+	# Read submitted transforms from board._wreck_bit_batches[*]["xfs"] (like world/test_blockers.gd).
+	for batch in board._wreck_bit_batches.values():
+		var mmi: MultiMeshInstance3D = batch.get("mmi") as MultiMeshInstance3D
+		if not is_instance_valid(mmi) or not mmi.has_meta("wreck_bit") or mmi.multimesh == null:
+			continue
+		var mesh: Mesh = mmi.multimesh.mesh
+		for xf: Transform3D in batch.get("xfs", []):
+			bits.append({"pos": xf.origin, "mesh": mesh})
 	for n in bit_nodes:
-		if n is MultiMeshInstance3D and (n as MultiMeshInstance3D).multimesh != null:
-			var mmi := n as MultiMeshInstance3D
-			var mm := mmi.multimesh
-			for idx in mm.instance_count:
-				bits.append({"pos": mm.get_instance_transform(idx).origin, "mesh": mm.mesh})
-		elif n is MeshInstance3D:
+		if n is MeshInstance3D:
 			bits.append({"pos": (n as Node3D).position, "mesh": (n as MeshInstance3D).mesh})
 	var rocks := 0
 	for mi in board.props.get_children():
