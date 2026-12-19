@@ -426,7 +426,7 @@ func title_checks(snd: FakeSound) -> void:
 	for c in t.settings_panel.find_children("*", "Button", true, false):
 		if c.get_meta("setting_key", "") == "key_bindings": keys_btn = c
 		if c.name == "KeyHint_Esc": esc_back = c
-	check(keys_btn != null and keys_btn.text == "View keys" and keys_btn.get_node_or_null("NextChoice") != null, "Key bindings reads View keys with its chevron")
+	check(keys_btn != null and keys_btn.text == "Configure" and keys_btn.get_node_or_null("NextChoice") != null, "Key bindings reads Configure with its chevron")
 	check(esc_back != null and esc_back.find_child("T3Keycap", true, false) != null, "the footer has the Esc keycap beside Back")
 	if esc_back != null:
 		var s0 := m.saves
@@ -438,8 +438,10 @@ func title_checks(snd: FakeSound) -> void:
 	if keys_btn != null:
 		m.runs.clear()
 		keys_btn.pressed.emit(); await frames()
-		check(t.settings_panel == null and m.runs.size() == 1 and m.runs[0].get("screen") == "help" and m.runs[0].get("help_topic") == "Keys",
-			"View keys closes Settings and asks for How to play on its Keys topic until KEY-1's rebinding screen lands (%s)" % str(m.runs))
+		check(t.key_bindings_drawer != null and is_instance_valid(t.key_bindings_drawer) and m.runs.is_empty(),
+			"Configure opens the Key bindings rebinding drawer instead of How to play (%s)" % str(m.runs))
+		t._close_key_bindings(); await frames()
+		t._close_settings(); await frames()
 	# a click on the dim closes a drawer like Esc
 	t._settings(); await frames()
 	var click := InputEventMouseButton.new(); click.button_index = MOUSE_BUTTON_LEFT; click.pressed = true
