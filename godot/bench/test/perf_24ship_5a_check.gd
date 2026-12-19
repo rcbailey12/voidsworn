@@ -43,6 +43,15 @@ func _init() -> void:
 
 
 func _run() -> void:
+	var screen := Vector2i(2560, 1440)
+	var errors := []
+	check(BENCH.window_mode(screen, screen, errors) == Window.MODE_EXCLUSIVE_FULLSCREEN, "native fullscreen")
+	check(BENCH.window_mode(Vector2i(1920, 1080), screen, errors) == Window.MODE_WINDOWED, "smaller window")
+	check(errors.is_empty(), "supported sizes")
+	for want in [Vector2i(3000, 1080), Vector2i(1920, 1600)]:
+		errors.clear()
+		check(BENCH.window_mode(want, screen, errors) == -1 and errors == [
+			"requested %dx%d exceeds screen 2560x1440" % [want.x, want.y]], "oversize diagnostics")
 	var args := PackedStringArray(["--out", OS.get_temp_dir(), "--commit", "a".repeat(40), "--mode", "stress",
 		"--resolution", "2560x1440", "--max-combat-p99-ms", "25.5"])
 	var opts := RECEIPT.parse(args)
@@ -160,6 +169,9 @@ func _instruments(gfx, opts: Dictionary) -> void:
 	for frame in WORK.WAVES:
 		report.waves[str(frame)] = 6
 	check(RECEIPT.verdict(report) == 0, "complete workload passes")
+	var faulty := report.duplicate(true)
+	BENCH.collect_errors(faulty, {"errors": ["first", "second"]})
+	check(RECEIPT.verdict(faulty) != 0 and faulty.errors == ["first", "second"], "battle errors fail receipt")
 	check(RECEIPT.write_json(dir.path_join("summary.json"), report), "summary written")
 	var summary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("summary.json")))
 	check(summary.exit_code == 0 and summary.phases.combat.wall_ms.n == 240, "summary schema")

@@ -91,10 +91,35 @@ func _run() -> void:
 	quit(code)
 
 
+static func window_mode(want: Vector2i, screen: Vector2i, errors: Array) -> int:
+	if want.x > screen.x or want.y > screen.y:
+		errors.append("requested %dx%d exceeds screen %dx%d" % [want.x, want.y, screen.x, screen.y])
+		return -1
+	return Window.MODE_EXCLUSIVE_FULLSCREEN if want == screen else Window.MODE_WINDOWED
+
+
+static func collect_errors(result: Dictionary, battle) -> void:
+	result.errors.append_array(battle.errors)
+
+
 func _measure() -> void:
 	if b.cam == null or b.gfx == null or b.hud == null or not b.hud.visible:
 		report.errors.append("missing camera, HUD or FX")
 		return
+	var dims: PackedStringArray = report.options.resolution.split("x")
+	var want := Vector2i(int(dims[0]), int(dims[1]))
+	var mode := window_mode(want, DisplayServer.screen_get_size(root.current_screen), report.errors)
+	if mode < 0:
+		return
+	root.mode = mode as Window.Mode
+	if mode == Window.MODE_WINDOWED:
+		root.size = want
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	OS.low_processor_usage_mode = false
+	b.gfx.kill_slowmo = false
+	report.kill_slowmo = b.gfx.kill_slowmo
+	b.opening = false
 	b.cam.r = 170.0
 	b.cam.b = 0.98
 	b.cam.snap()
@@ -154,7 +179,8 @@ func _phase(phase: String) -> void:
 	# A fast GPU can finish the historical 240 draws before the capital hulls part.
 	# Trace that tail separately so the historical percentiles still cover exactly 240.
 	if phase == "combat":
-		limit += 900
+		limit += 12_000
+	var tail_deadline := 0
 	var revisions := {}
 	var last := Time.get_ticks_usec()
 	for i in limit:
@@ -194,8 +220,13 @@ func _phase(phase: String) -> void:
 		if marks_usec < 0 or not b.hud.visible or not FX.HULL.late_watch:
 			report.errors.append("lost HUD processing or late shader watch during " + phase)
 			return
-		if phase == "combat" and i + 1 >= RECEIPT.FRAMES.combat and report.splits.size() == 4:
-			return
+		if phase == "combat" and i + 1 >= RECEIPT.FRAMES.combat:
+			if report.splits.size() == 4:
+				return
+			if not tail:
+				tail_deadline = stamp + 6_000_000
+			elif stamp >= tail_deadline:
+				return
 		if breach and i + 1 >= RECEIPT.FRAMES.breach and pending.is_empty():
 			var rebuilt := []
 			for id in plan.heroes:
@@ -244,6 +275,7 @@ func _teardown() -> void:
 	root.remove_child(b)
 	workers.after_exit_fx = FX.retired_count()
 	workers.after_exit_build = SV.retired_build_count()
+	collect_errors(report, b)
 	b.free()
 	await process_frame
 	await process_frame

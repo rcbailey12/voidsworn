@@ -4,6 +4,7 @@ rem Issue 4143. Run from a clean pinned checkout with installed ships and a warm
 rem perf_24ship_5a.bat NEW_OUT [1920x1080 or 2560x1440] [stress or historical]
 rem Optional positive limits in ms: PERF_MAX_FRAME_MS, PERF_MAX_BREACH_MS, PERF_MAX_COMBAT_P99_MS.
 setlocal EnableExtensions DisableDelayedExpansion
+set "TMO_FATAL_PATTERN=SHADER ERROR"
 if "%~1"=="" goto usage
 if not "%~4"=="" goto usage
 set "O=%~f1"
