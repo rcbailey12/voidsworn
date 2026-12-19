@@ -61,6 +61,8 @@ var _station_warm := STAGE_IN.new()
 var rock_meshes: Array = []
 var wrecks := {}             # issue 1236: unit id -> "q,r" of each wreck the rules laid down during this battle
 var wreck_hulls := {}        # issue 1236: unit id -> true where the board laid the burnt hulk (the death left no pieces)
+var _wreck_bit_batches := {}   # issue 4107: "mesh_id|mat_id|faction|shadow" -> {"mmi": MultiMeshInstance3D, "xfs": Array[Transform3D], "dirty": bool, "shadow": bool}
+var _defer_wreck_bits := false
 var _warm_hulks: Dictionary[String, Node3D] = {}  # one drawn, unplaced fallback per eligible hull code
 var stage_hulk_stock := false
 const STAGE_HULK_LIMIT := 12
@@ -146,6 +148,8 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	VW = api.view()
 	wrecks.clear()
 	wreck_hulls.clear()
+	_wreck_bit_batches.clear()
+	_defer_wreck_bits = false
 	_warm_hulks.clear()
 	built += 1
 	planet_pending = false   # issue 1765: a rebuild never inherits the last build's planet wait
@@ -238,6 +242,7 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 			SV.retire_build(running, [])
 		build_us["terrain_wait"] = (Time.get_ticks_msec() - w0) * 1000
 		t = Time.get_ticks_usec()
+	_defer_wreck_bits = true
 	_terrain(slice and title_backdrop, wreck_cells)
 	for id: String in saved_wrecks:
 		var feet: Array[Vector2i] = saved_wrecks[id]
@@ -247,6 +252,8 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 		for hull in [false, true]:
 			for i in feet.size():
 				_put_wreck(id if i == 0 else id + ":bow", feet[i].x, feet[i].y, hull, fac)
+	_defer_wreck_bits = false
+	_flush_wreck_bits()
 	while not _station_pending.is_empty():
 		var station := _station_pending.front() as Node3D
 		var pieces := station.find_children("*", "MeshInstance3D", true, false)
@@ -336,6 +343,8 @@ func reset_encounter() -> void:
 	_drop_terrain_loads(false)
 	wrecks.clear()
 	wreck_hulls.clear()
+	_wreck_bit_batches.clear()
+	_defer_wreck_bits = false
 	_warm_hulks.clear()
 	planet_pending = false
 
@@ -346,6 +355,8 @@ func _exit_tree() -> void:
 	for station in _station_pending:
 		station.free()
 	_station_pending.clear()
+	_wreck_bit_batches.clear()
+	_defer_wreck_bits = false
 	_drop_terrain_loads(false)
 
 
@@ -1263,9 +1274,10 @@ static func _roll_hulk_turn(rng: RandomNumberGenerator) -> Basis:
 	return Basis.from_euler(Vector3(rng.randf_range(-0.5, 0.5), rng.randf() * TAU, rng.randf_range(-0.6, 0.6)))
 
 
-# Issue 2459 (RC6) + 1362: loose pieces round a hulk hex and on a debris hex draw faction-matched ship-kit scraps
-# via the shared resolver (BV.LIVING.resolve_debris_factions) so populated and empty/unknown rosters use the same
-# authored scraps as world_living.gd and blocker_visuals.gd, with the same random draws as _rocks.
+# Issue 2459 (RC6) + 1362 + 4107: loose pieces round a hulk hex and on a debris hex draw faction-matched
+# ship-kit scraps via the shared resolver, batched per (mesh, material, faction, shadow) into MultiMeshInstance3D.
+# Sub-2m decorative bits skip the directional shadow pass; >= 2.0m scrap pieces keep full shadows while preserving
+# exact RNG draws, transforms, materials, faction metadata, and cleanup.
 func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: float, own := "", around_hulk := false) -> void:
 	var raw_facs: Variant = [own] if not own.is_empty() and BV.LIVING.is_valid_scrap_faction(own) else _battle_factions()
 	var facs := BV.LIVING.resolve_debris_factions(raw_facs)
@@ -1273,24 +1285,68 @@ func _wreck_bits(c: Vector3, rng: RandomNumberGenerator, n: int, s0: float, s1: 
 	var pieces: Array = BV.LIVING.wreck_pieces() if faction_entries.is_empty() else []
 	var phase := 0.0
 	for i in n:
-		var mi := MeshInstance3D.new()
 		var roll := _roll_wreck_bit(rng, i, s0, s1, around_hulk, phase)
 		var pick: int = int(roll["pick"])
 		phase = float(roll["phase"])
+		var mesh: Mesh
+		var mat: Material = null
+		var fac := ""
 		if not faction_entries.is_empty():
 			var entry: Dictionary = faction_entries[pick % faction_entries.size()]
-			mi.mesh = entry["mesh"] as Mesh
-			mi.material_override = null
-			mi.set_meta("wreck_faction", String(entry["faction"]))
+			mesh = entry["mesh"] as Mesh
+			fac = String(entry["faction"])
 		else:
-			mi.mesh = pieces[pick % pieces.size()]
-			mi.material_override = BV.wreck_material()
-		mi.set_meta("wreck_bit", true)
+			mesh = pieces[pick % pieces.size()]
+			mat = BV.wreck_material()
+		if mesh == null:
+			continue
 		var s: float = float(roll["s"])
 		var off: Vector3 = roll["off"]
 		var euler: Vector3 = roll["euler"]
-		mi.transform = Transform3D(Basis.from_euler(euler).scaled(Vector3.ONE * s), c + off)
-		props.add_child(mi)
+		var xf := Transform3D(Basis.from_euler(euler).scaled(Vector3.ONE * s), c + off)
+		_add_wreck_bit_instance(mesh, mat, fac, xf)
+	if not _defer_wreck_bits:
+		_flush_wreck_bits()
+
+
+func _add_wreck_bit_instance(mesh: Mesh, mat: Material, faction: String, xf: Transform3D) -> void:
+	var cast_shadow: bool = BV.LIVING.scrap_casts_shadow(mesh, xf.basis.get_scale())
+	var bkey := "%d|%d|%s|%d" % [mesh.get_instance_id(), mat.get_instance_id() if mat != null else 0, faction, 1 if cast_shadow else 0]
+	var batch: Dictionary = _wreck_bit_batches.get(bkey, {})
+	var mmi: MultiMeshInstance3D = batch.get("mmi") as MultiMeshInstance3D
+	if not is_instance_valid(mmi) or mmi.get_parent() != props:
+		mmi = MultiMeshInstance3D.new()
+		mmi.name = "WreckBits_%s_%s_%d" % [faction if not faction.is_empty() else "kit", "s1" if cast_shadow else "s0", _wreck_bit_batches.size()]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.set_meta("wreck_bit", true)
+		if not faction.is_empty():
+			mmi.set_meta("wreck_faction", faction)
+		props.add_child(mmi)
+		batch = {"mmi": mmi, "xfs": [] as Array[Transform3D], "dirty": true, "shadow": cast_shadow}
+		_wreck_bit_batches[bkey] = batch
+	(batch["xfs"] as Array[Transform3D]).append(xf)
+	batch["dirty"] = true
+
+
+func _flush_wreck_bits() -> void:
+	for bkey in _wreck_bit_batches:
+		var batch: Dictionary = _wreck_bit_batches[bkey]
+		if not bool(batch.get("dirty", false)):
+			continue
+		var mmi: MultiMeshInstance3D = batch.get("mmi") as MultiMeshInstance3D
+		if not is_instance_valid(mmi) or mmi.multimesh == null:
+			continue
+		var xfs: Array[Transform3D] = batch["xfs"]
+		var mm := mmi.multimesh
+		mm.instance_count = xfs.size()
+		for i in xfs.size():
+			mm.set_instance_transform(i, xfs[i])
+		batch["dirty"] = false
 
 
 func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> String:

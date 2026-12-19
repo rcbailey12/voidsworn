@@ -197,7 +197,20 @@ func _one_source() -> void:
 	var board: Node3D = BOARD.new()
 	root.add_child(board)
 	board.build(rules)
-	var bits := _named(board, "wreck_bit")
+	var bit_nodes := _named(board, "wreck_bit")
+	var bits: Array = []
+	# The headless dummy RenderingServer does not retain MultiMesh instance transforms.
+	# Read submitted transforms from board._wreck_bit_batches[*]["xfs"] (like world/test_blockers.gd).
+	for batch in board._wreck_bit_batches.values():
+		var mmi: MultiMeshInstance3D = batch.get("mmi") as MultiMeshInstance3D
+		if not is_instance_valid(mmi) or not mmi.has_meta("wreck_bit") or mmi.multimesh == null:
+			continue
+		var mesh: Mesh = mmi.multimesh.mesh
+		for xf: Transform3D in batch.get("xfs", []):
+			bits.append({"pos": xf.origin, "mesh": mesh})
+	for n in bit_nodes:
+		if n is MeshInstance3D:
+			bits.append({"pos": (n as Node3D).position, "mesh": (n as MeshInstance3D).mesh})
 	var rocks := 0
 	for mi in board.props.get_children():
 		if mi is MeshInstance3D and board.rock_meshes.has((mi as MeshInstance3D).mesh):
@@ -205,9 +218,9 @@ func _one_source() -> void:
 	var kits := {}
 	for hulk: Node3D in _named(board, "hulk_faction"):
 		kits[board.world_hex(hulk.position)] = LIVING.faction_wreck_pieces(hulk.get_meta("hulk_faction"))
-	var off_kit := bits.filter(func(n: MeshInstance3D):
-		var local: Array = kits.get(board.world_hex(n.position), [])
-		return not local.any(func(entry): return entry.mesh == n.mesh))
+	var off_kit := bits.filter(func(b: Dictionary):
+		var local: Array = kits.get(board.world_hex(b["pos"]), [])
+		return not local.any(func(entry): return entry.mesh == b["mesh"]))
 	_report(kits.size() == 2 and bits.size() == 4 and rocks == 0 and off_kit.is_empty(),
 		"two hulk hexes get 4 pieces from their own wreck kits and no rocks (bits %d, rocks %d, off kit %d)" % [bits.size(), rocks, off_kit.size()])
 	board.free()
@@ -255,9 +268,22 @@ func _kill_hulk() -> void:
 	var before: int = board.props.get_child_count()
 	board.add_wreck("kill_1", 1, 0)
 	var added: Array = board.props.get_children().slice(before)
-	var bits := added.filter(func(n): return n.has_meta("wreck_bit") and kit.has((n as MeshInstance3D).mesh))
+	var bit_count := 0
+	var bits_in_kit := true
+	for n in added:
+		if not n.has_meta("wreck_bit"):
+			continue
+		if n is MultiMeshInstance3D and (n as MultiMeshInstance3D).multimesh != null:
+			var mm := (n as MultiMeshInstance3D).multimesh
+			bit_count += mm.instance_count
+			if not kit.has(mm.mesh):
+				bits_in_kit = false
+		elif n is MeshInstance3D:
+			bit_count += 1
+			if not kit.has((n as MeshInstance3D).mesh):
+				bits_in_kit = false
 	var other_meshes := added.filter(func(n): return n is MeshInstance3D and not n.has_meta("wreck_bit"))
-	_report(bits.size() == 2 and other_meshes.is_empty(), "a kill's hulk hex adds 2 wreck bits from wreck_pieces() and no rocks (bits %d, other meshes %d)" % [bits.size(), other_meshes.size()])
+	_report(bit_count == 2 and bits_in_kit and other_meshes.is_empty(), "a kill's hulk hex adds 2 wreck bits from wreck_pieces() and no rocks (bits %d, other meshes %d)" % [bit_count, other_meshes.size()])
 	board.free()
 
 
