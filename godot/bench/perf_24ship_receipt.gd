@@ -1,0 +1,122 @@
+extends RefCounted
+## Keep serialization and sorting outside all measured frames.
+const WORK := preload("res://bench/perf_24ship_workload.gd")
+const SIZES := ["1920x1080", "2560x1440"]
+const FRAMES := {"intact": 120, "breach": 30, "wounded": 120, "combat": 240}
+const GATES := ["max-frame-ms", "max-breach-ms", "max-combat-p99-ms"]
+
+
+static func parse(args: PackedStringArray) -> Dictionary:
+	var opts := {}
+	if args.size() % 2 != 0:
+		return {}
+	for i in range(0, args.size(), 2):
+		var key := args[i].trim_prefix("--")
+		var value := args[i + 1]
+		if not args[i].begins_with("--") or opts.has(key) or value.is_empty() or value.begins_with("--"):
+			return {}
+		if key in GATES:
+			if not value.is_valid_float() or not is_finite(value.to_float()) or value.to_float() <= 0:
+				return {}
+			opts[key] = value.to_float()
+		elif key in ["mode", "resolution", "commit", "out"]:
+			opts[key] = value
+		else:
+			return {}
+	var sha: String = opts.get("commit", "")
+	if sha.length() != 40 or not sha.is_valid_hex_number(false) or not opts.has("out"):
+		return {}
+	if opts.get("resolution") not in SIZES or opts.get("mode") not in ["historical", "stress"]:
+		return {}
+	return opts
+
+
+static func stats(values: Array) -> Dictionary:
+	values.sort()
+	var result := {"n": values.size(), "max": values.back(), "gt16": 0, "gt33": 0}
+	var total := 0.0
+	for v in values:
+		total += v
+		result.gt16 += int(v > 16.67)
+		result.gt33 += int(v > 33.33)
+	result.mean = total / values.size()
+	for p in [50, 95, 99]:
+		result["p%d" % p] = values[roundi((values.size() - 1) * p / 100.0)]
+	return result
+
+
+static func summarize(rows: Array) -> Dictionary:
+	var phases := {}
+	for phase in FRAMES.keys() + ["tail"]:
+		var samples := rows.filter(func(row): return row.phase == phase)
+		if samples.is_empty():
+			continue
+		var result := {"frames": samples.size(), "elapsed_ms": 0.0, "fx_usec": {}}
+		for key in ["wall_ms", "process_ms", "physics_ms", "render_cpu_ms", "gpu_ms", "marks_and_plates_usec"]:
+			result[key] = stats(samples.map(func(row): return row[key]))
+		for row in samples:
+			result.elapsed_ms += row.wall_ms
+			for key in row.fx_usec:
+				result.fx_usec[key] = result.fx_usec.get(key, 0) + row.fx_usec[key]
+		phases[phase] = result
+	return phases
+
+
+static func verdict(report: Dictionary) -> int:
+	var errors: Array = report.errors
+	var opts: Dictionary = report.options
+	var phases: Dictionary = report.phases
+	for phase in FRAMES.keys() + (["tail"] if phases.has("tail") else []):
+		var n: int = phases.get(phase, {}).get("frames", 0)
+		if n < FRAMES.get(phase, 1) or (phase not in ["breach", "tail"] and n != FRAMES[phase]):
+			errors.append("%s sampled %d frames" % [phase, n])
+			continue
+		var data: Dictionary = phases[phase]
+		if data.wall_ms.max > opts.get("max-frame-ms", INF):
+			errors.append("%s exceeded max-frame-ms" % phase)
+		if phase == "combat" and data.wall_ms.p99 > opts.get("max-combat-p99-ms", INF):
+			errors.append("combat exceeded max-combat-p99-ms")
+		if phase == "breach" and data.elapsed_ms > opts.get("max-breach-ms", INF):
+			errors.append("breach exceeded max-breach-ms")
+		if data.gpu_ms.max <= 0 or data.render_cpu_ms.max <= 0:
+			errors.append("%s has no render timing" % phase)
+	if report.units != 24 or report.rebuilt.size() != 6 or not report.breach_settled:
+		errors.append("expected 24 units and six completed rebuilds")
+	if report.deaths.size() != 4 or report.splits.size() != 4 or (opts.mode == "stress" and report.capital_deaths != 4):
+		errors.append("missing verified deaths")
+	for frame in WORK.WAVES:
+		if report.waves.get(str(frame), 0) != 6:
+			errors.append("incomplete volley wave at %d" % frame)
+	if report.late.count != 0 or not report.late.names.is_empty():
+		errors.append("unexpected late shaders")
+	if report.workers.remaining != 0:
+		errors.append("workers outstanding after drain")
+	report.exit_code = 0 if errors.is_empty() else 1
+	return report.exit_code
+
+
+static func write_json(path: String, data: Variant) -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(data))
+	f.flush()
+	return f.get_error() == OK
+
+
+static func write_trace(folder: String, rows: Array) -> bool:
+	if not write_json(folder.path_join("frames.json"), rows) or rows.is_empty():
+		return false
+	var f := FileAccess.open(folder.path_join("frames.csv"), FileAccess.WRITE)
+	if f == null:
+		return false
+	var keys: Array = rows.front().keys()
+	f.store_csv_line(PackedStringArray(keys))
+	for row in rows:
+		var cells := PackedStringArray()
+		for key in keys:
+			var v = row[key]
+			cells.append(JSON.stringify(v) if v is Dictionary or v is Array else str(v))
+		f.store_csv_line(cells)
+	f.flush()
+	return f.get_error() == OK

@@ -1,0 +1,179 @@
+extends SceneTree
+## Exercise the measured code and the actual rules roster, without a GPU or a ship build.
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const BENCH := preload("res://bench/perf_24ship_5a.gd")
+const WORK := preload("res://bench/perf_24ship_workload.gd")
+const RECEIPT := preload("res://bench/perf_24ship_receipt.gd")
+const API := preload("res://rules/battle_api.gd")
+const HT := preload("res://render/hull_table.gd")
+const FX := preload("res://fx/fx.gd")
+const SHIP := preload("res://fx/fx_ship.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+
+var failures := 0
+
+
+# Use the real ship state and replace only the render calls.
+class Dispatch extends RefCounted:
+	var ships: Dictionary
+	var skip := ""
+
+	func ship(id):
+		return ships.get(id)
+
+	func death(id, cause):
+		ships[id].dead = true
+		ships[id].set_meta("death_cause", cause)
+
+	func volley(id, _kind, _target, opts):
+		if id == skip:
+			return {"skipped": 4}
+		return {"fires": opts.shots, "impacts": opts.hits}
+
+
+func check(ok: bool, label: String) -> void:
+	if not ok:
+		printerr("FAIL ", label)
+		failures += 1
+
+
+func _init() -> void:
+	GUARD.arm(self, "perf_24ship_5a_check")
+	process_frame.connect(_run, CONNECT_ONE_SHOT)
+
+
+func _run() -> void:
+	var args := PackedStringArray(["--out", OS.get_temp_dir(), "--commit", "a".repeat(40), "--mode", "stress",
+		"--resolution", "2560x1440", "--max-combat-p99-ms", "25.5"])
+	var opts := RECEIPT.parse(args)
+	check(opts.get("max-combat-p99-ms") == 25.5, "native resolution and p99 limit")
+	args[7] = "1920x1080"
+	args[5] = "historical"
+	check(RECEIPT.parse(args).get("mode") == "historical", "historical mode")
+	for pair in [[7, "1440"], [5, "other"], [3, "HEAD"], [9, "0"], [9, "nan"], [8, "--unknown"]]:
+		var invalid := args.duplicate()
+		invalid[pair[0]] = pair[1]
+		check(RECEIPT.parse(invalid).is_empty(), "reject %s" % [pair])
+	check(RECEIPT.parse(args.slice(0, -1)).is_empty(), "missing value")
+	var gfx := FX.new()
+	_fleet(gfx)
+	_instruments(gfx, opts)
+	gfx.free()
+	print("PERF_24SHIP_5A failures=%d" % failures)
+	quit(1 if failures else 0)
+
+
+func _fleet(gfx) -> void:
+	var api := API.new()
+	check(api.load_rules() == "", "rules load")
+	api.interactive_deployment = true
+	api.new_battle_scenario(WORK.scenario())
+	var units := {}
+	for u in api.view().units:
+		units[u.id] = u
+		var ship := SHIP.new()
+		ship.death_tier = HT.fx_band(u.cls)
+		gfx.ships[u.id] = ship
+	check(units.size() == 24, "seed includes wings")
+	var plan := WORK.select(units, gfx, "stress")
+	var old := WORK.select(units, gfx, "historical")
+	check(plan.victims.map(func(id): return units[id].cls) == ["Dreadnought", "Battleship", "Carrier", "Battle-barge"],
+		"four capital deaths")
+	check(old.victims.map(func(id): return units[id].cls) == ["Cruiser", "Dreadnought", "Cruiser", "Battle-barge"],
+		"historical deaths")
+	check(plan.heroes.size() == 6 and WORK.wound(units[plan.heroes[0]]).sec.mid.hp < units[plan.heroes[0]].sec.mid.hp,
+		"six wounds and unchanged original")
+	var first: String = plan.survivors[0][0]
+	var ship = gfx.ship(first)
+	var hp = units[first].hp
+	units[first].hp = 0
+	check(first not in WORK.select(units, gfx, "stress").survivors[0], "zero HP hull still in FX")
+	units[first].hp = hp
+	ship.dead = true
+	check(not WORK.live(units[first], ship), "dead FX still in rules")
+	ship.dead = false
+	ship.gone = true
+	check(not WORK.live(units[first], ship), "gone FX")
+	ship.gone = false
+	for side in plan.survivors:
+		check(side.size() == 6 and side.all(func(id): return id not in plan.victims), "six surviving firing pairs")
+	var dispatch := Dispatch.new()
+	dispatch.ships = gfx.ships
+	var battle := {"VU": units, "gfx": dispatch}
+	for schedule in [plan, old]:
+		check(WORK.combat(battle, schedule, 5).volleys.size() == 6, "opening wave")
+		check(WORK.combat(battle, schedule, 20).deaths.size() == 4, "four verified deaths")
+		for frame in [35, 65, 95, 125, 155]:
+			var wave := WORK.combat(battle, schedule, frame)
+			check(wave.volleys.size() == 6, "surviving wave %d" % frame)
+		for id in schedule.victims:
+			gfx.ship(id).dead = false
+	dispatch.skip = first
+	check(WORK.combat(battle, plan, 35).volleys.size() == 5, "skipped volley earns no credit")
+	var target: String = plan.survivors[1][1]
+	units[target].hp = 0
+	check(WORK.combat(battle, plan, 35).volleys.size() == 4, "recheck live target at dispatch")
+	gfx.ship(plan.victims[0]).death_tier = "cruiser"
+	check(WORK.select(units, gfx, "stress").is_empty(), "FX tier must agree")
+	ship._dmg_task = 42
+	check(WORK.pending(gfx, [first]) == [first], "real damage_pending sees the task")
+	ship._dmg_task = -1
+	check(WORK.pending(gfx, [first]).is_empty(), "joined task")
+
+
+func _instruments(gfx, opts: Dictionary) -> void:
+	HULL.reset_late()
+	HULL.start_late_watch()
+	HULL.note_late("perf24_test")
+	var late := BENCH.late(gfx)
+	check(late.count == 1 and late.names[0].begins_with("perf24_test"), "late shader names and count")
+	HULL.reset_late()
+	gfx.prof["test"] = 123
+	var row := BENCH.sample(root.get_viewport_rid(), gfx, BENCH.pipelines(), "combat", 5, 12.5, [], {"test": "a,b"}, 125)
+	check(row.fx_usec.test == 123 and gfx.prof.is_empty() and row.pipelines.size() == 5, "FX and pipelines")
+	var dir := OS.get_temp_dir().path_join("perf24_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
+	check(DirAccess.make_dir_absolute(dir) == OK, "scratch directory")
+	check(RECEIPT.write_trace(dir, [row]), "write trace")
+	var csv := FileAccess.open(dir.path_join("frames.csv"), FileAccess.READ)
+	var header := csv.get_csv_line()
+	var data := csv.get_csv_line()
+	var decoded = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("frames.json")))[0]
+	for field in ["phase", "frame", "wall_ms", "process_ms", "physics_ms", "render_cpu_ms", "gpu_ms",
+			"draws", "shadow_draws", "primitives", "shadow_primitives", "vram_bytes", "active_lights", "shadow_lights",
+			"marks_and_plates_usec", "fx_usec", "pipelines", "pipeline_delta", "late_count", "damage_pending", "retired_fx", "events"]:
+		check(field in header and decoded.has(field), "both traces contain " + field)
+	check(header.size() == data.size() and JSON.parse_string(data[header.find("events")]) == decoded.events,
+		"nested cells round trip")
+	csv.close()
+	# Headless has no GPU clock. Give the gate synthetic timings only after checking the real trace.
+	row.gpu_ms = 3.0
+	row.render_cpu_ms = 2.0
+	var rows := []
+	for phase in RECEIPT.FRAMES:
+		for i in RECEIPT.FRAMES[phase]:
+			var sample := row.duplicate()
+			sample.phase = phase
+			rows.append(sample)
+	var report := {"errors": [], "options": opts, "units": 24, "rebuilt": [1, 2, 3, 4, 5, 6],
+		"breach_settled": true, "waves": {}, "deaths": [1, 2, 3, 4], "capital_deaths": 4, "splits": [1, 2, 3, 4],
+		"late": BENCH.late(gfx), "workers": {"remaining": 0}, "phases": RECEIPT.summarize(rows)}
+	for frame in WORK.WAVES:
+		report.waves[str(frame)] = 6
+	check(RECEIPT.verdict(report) == 0, "complete workload passes")
+	check(RECEIPT.write_json(dir.path_join("summary.json"), report), "summary written")
+	var summary = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("summary.json")))
+	check(summary.exit_code == 0 and summary.phases.combat.wall_ms.n == 240, "summary schema")
+	for change in [{"waves": {}}, {"deaths": []}, {"splits": []}, {"capital_deaths": 3}, {"rebuilt": []},
+			{"breach_settled": false}, {"late": late}, {"workers": {"remaining": 1}}]:
+		var broken := report.duplicate(true)
+		broken.merge(change, true)
+		check(RECEIPT.verdict(broken) != 0, "fail missing work or leak %s" % [change])
+	for gate in RECEIPT.GATES:
+		var failed := report.duplicate(true)
+		failed.options[gate] = 1
+		check(RECEIPT.verdict(failed) != 0, "fail " + gate)
+	report.phases.combat.frames -= 1
+	check(RECEIPT.verdict(report) != 0, "short sample")
+	for file in ["frames.json", "frames.csv", "summary.json"]:
+		DirAccess.remove_absolute(dir.path_join(file))
+	DirAccess.remove_absolute(dir)
