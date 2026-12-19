@@ -237,9 +237,43 @@ static func hover_info(id: String, u: Dictionary, d: Dictionary, best: int, no_s
 	}
 
 
+# Issue 4129 (#020): active hull regeneration and Eclipse reassembly status derived purely from read-only rules data.
+static func regen_cue(R, ru, u: Dictionary) -> Dictionary:
+	var hull_regen := 0
+	var reassembly := false
+	if ru is Dictionary and not _jt(ru.get("dead")) and not _jt(ru.get("isSq")) and not _jt(ru.get("pyre")):
+		var base_rate := float(_z0(ru.get("hullRegen")))
+		if base_rate > 0.0:
+			var mul := float(R.treeRoleMul(ru)) if R != null and R.has_method("treeRoleMul") else 1.0
+			hull_regen = int(round(base_rate * mul)) if mul != 1.0 else int(round(base_rate))
+		if R != null and R.has_method("legionCan"):
+			reassembly = bool(R.legionCan(ru))
+		elif str(ru.get("fac", "")) == "eclipse" and not _jt(ru.get("ripped")) \
+				and not _jt(ru.get("reanimated")) and not _jt(ru.get("boss")) \
+				and not _jt(ru.get("pflag")) and not _jt(ru.get("flagship")) and not _jt(ru.get("transport")):
+			var tpl_re := ru.get("t") is Dictionary and _jt((ru["t"] as Dictionary).get("reanimate"))
+			reassembly = tpl_re or _jt(ru.get("reanimate"))
+	if u.get("rising") != null:
+		reassembly = true
+	var tag := ""
+	if hull_regen > 0 and reassembly:
+		tag = "+%d/rd · RISES" % hull_regen
+	elif hull_regen > 0:
+		tag = "+%d/rd" % hull_regen
+	elif reassembly:
+		tag = "RISES"
+	var tips := PackedStringArray()
+	if hull_regen > 0:
+		tips.append("Hull regeneration: restores %d hull at the start of each round." % hull_regen)
+	if reassembly:
+		tips.append("Eclipse reassembly: if destroyed, this hull reassembles from its wreck next round.")
+	return {"hull_regen": hull_regen, "reassembly": reassembly, "tag": tag, "tip": "\n".join(tips)}
+
+
 # the pinned card of one of your own ships: u its VU entry, ru its rules unit, d as drawn, code its ShipView code, parts
 # its plate sections
-static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Dictionary, code: String, parts: Array[Dictionary], tables: Dictionary) -> Dictionary:
+static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Dictionary, code: String, parts: Array[Dictionary], tables: Dictionary, R = null) -> Dictionary:
+	var rc := regen_cue(R, ru, u)
 	return {
 		"id": id,
 		"name": str(u["name"]),
@@ -259,6 +293,10 @@ static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Diction
 		"damage_summary": section_damage_summary(parts),
 		"defenses": target_defenses(ru),
 		"routed": routed_sides(u),
+		"hull_regen": int(rc["hull_regen"]),
+		"reassembly": bool(rc["reassembly"]),
+		"regen_tag": str(rc["tag"]),
+		"regen_tip": str(rc["tip"]),
 		"called": {},
 		"weapon_odds": [],
 		"bearing": 0,
@@ -415,6 +453,7 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 			line += ": %d to shields, %d to hull." % [shields, hull] if shields > 0 else ", all to hull."
 	var parts: Array[Dictionary] = aim["parts"]
 	var fire: Dictionary = aim["fire"]
+	var rc := regen_cue(R, foe, tu)
 	return {"id": tid, "side": "enemy", "cls": class_label(tables, tu["cls"]), "code": aim["code"],
 		"name": str(tu["name"]), "flag": tu["flagship"], "hunter": bool(tu.get("hunter", false)),
 		"hp": float(d["hp"]), "maxHp": float(tu["maxHp"]), "sh": d["sh"], "shMax": float(tu["shMax"]), "shp": float(_z0(tu.get("shp"))),
@@ -426,6 +465,8 @@ static func target_info(R, tables: Dictionary, aim: Dictionary) -> Dictionary:
 		"bearing": set.size(), "hit": best, "hit_lo": lo if lo <= 100 else best, "per_gun": per_gun,
 		"gun_index": best_index, "gun": gun, "kind": kind,
 		"quad": quad, "routed": routed, "struck_routed": quad >= 0 and quad in routed, "called": aim["called"],
+		"hull_regen": int(rc["hull_regen"]), "reassembly": bool(rc["reassembly"]),
+		"regen_tag": str(rc["tag"]), "regen_tip": str(rc["tip"]),
 		"returns": returns_fire(R, foe, ru, shot, tu)}
 
 

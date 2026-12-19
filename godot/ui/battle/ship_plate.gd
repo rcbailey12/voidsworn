@@ -10,6 +10,8 @@ const GAP := 4.0
 const PIP_COUNT := 4
 const MARKER_INK := Color("#161411")
 const PIP_TRACK := Color("#655e54")
+const REGEN_COL := Color("#a8f5b8")
+const REASSEMBLE_COL := Color("#ddc4ff")
 
 var anchor := Vector2.ZERO
 var avoid := Rect2()   # issue 3102: the ship's own hull on screen, kept clear by its plate (compact too since issue 4054 A8)
@@ -35,6 +37,8 @@ var _base_sections_sig := 0
 var _base_sections_sig_valid := false
 var _base_gen_lost := false
 var _base_shield_max := -1.0
+var _base_hull_regen := 0
+var _base_reassembly := false
 var _up := false
 var _disabled := false
 var _crippled := false
@@ -108,8 +112,11 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 	var sections: Array = base["sections"]
 	var gen_lost := bool(base["generator_lost"])
 	var shield_max := float(base["shield_max"])
+	var hull_regen := int(base.get("hull_regen", 0))
+	var reassembly := bool(base.get("reassembly", false))
 	if _live_init and is_same(_base_ref, base) and is_same(_base_sections, sections) \
 			and _base_gen_lost == gen_lost and _base_shield_max == shield_max \
+			and _base_hull_regen == hull_regen and _base_reassembly == reassembly \
 			and _up == up and _disabled == disabled and _crippled == crippled and _spent == spent \
 			and _shield == shield and _hull_fraction == hull_fraction and _odds == odds \
 			and full == show_full and _zoom == zoom and _k == ui_scale:
@@ -131,11 +138,23 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 			"shield_max": shield_max,
 			"generator_lost": gen_lost,
 		}
+		if base.has("hull_regen"):
+			state["hull_regen"] = hull_regen
+		if base.has("reassembly"):
+			state["reassembly"] = reassembly
 		_base_ref = base
 	else:
 		state["sections"] = sections
 		state["shield_max"] = shield_max
 		state["generator_lost"] = gen_lost
+		if base.has("hull_regen"):
+			state["hull_regen"] = hull_regen
+		elif state.has("hull_regen"):
+			state.erase("hull_regen")
+		if base.has("reassembly"):
+			state["reassembly"] = reassembly
+		elif state.has("reassembly"):
+			state.erase("reassembly")
 	state["up"] = up
 	state["disabled"] = disabled
 	state["crippled"] = crippled
@@ -152,6 +171,8 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 		_base_sections_sig_valid = false
 	_base_gen_lost = gen_lost
 	_base_shield_max = shield_max
+	_base_hull_regen = hull_regen
+	_base_reassembly = reassembly
 	_up = up
 	_disabled = disabled
 	_crippled = crippled
@@ -162,12 +183,64 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 	_apply_layout(show_full, zoom, ui_scale)
 
 
+func _has_regen() -> bool:
+	return int(state.get("hull_regen", 0)) > 0 or bool(state.get("reassembly", false))
+
+
+func _regen_tag() -> String:
+	var hr := int(state.get("hull_regen", 0))
+	var re := bool(state.get("reassembly", false))
+	if hr > 0 and re:
+		return "+%d/rd · RISES" % hr
+	if hr > 0:
+		return "+%d/rd" % hr
+	if re:
+		return "RISES"
+	return ""
+
+
+func _regen_color() -> Color:
+	return REASSEMBLE_COL if bool(state.get("reassembly", false)) and int(state.get("hull_regen", 0)) <= 0 else REGEN_COL
+
+
+# Right-aligned header segments as [text, Color] pairs so shield counts stay glacier cyan,
+# hull regeneration reads in hull-repair green, and Eclipse RISES always shows even with shields.
+func _header_segments() -> Array:
+	var segs: Array = []
+	var cap: float = float(state.get("shield_max", 0.0))
+	var hr := int(state.get("hull_regen", 0))
+	var re := bool(state.get("reassembly", false))
+	if cap > 0.0:
+		segs.append(["%d / %d" % [roundi(float(state.get("shield", 0.0))), roundi(cap)], GS.GLACIER])
+		if hr > 0:
+			segs.append([" · ", GS.TEXT2])
+			segs.append(["+%d" % hr, REGEN_COL])
+		if re:
+			segs.append([" · ", GS.TEXT2])
+			segs.append(["RISES", REASSEMBLE_COL])
+	else:
+		if hr > 0:
+			segs.append(["+%d/rd" % hr, REGEN_COL])
+		if re:
+			if hr > 0:
+				segs.append([" · ", GS.TEXT2])
+			segs.append(["RISES", REASSEMBLE_COL])
+	return segs
+
+
+func _segments_width(segs: Array) -> float:
+	var total := 0.0
+	for seg in segs:
+		total += _num.get_string_size(str(seg[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x
+	return total
+
+
 func _apply_layout(show_full: bool, zoom: float, ui_scale: float) -> void:
 	full = show_full
 	_zoom = zoom
 	_k = ui_scale
 	if not full:
-		var flags := int(state["disabled"]) + int(state["crippled"]) + int(state["spent"])
+		var flags := int(state["disabled"]) + int(state["crippled"]) + int(state["spent"]) + int(_has_regen())
 		var has_odds := int(state.get("odds", -1)) >= 0
 		var mh := maxf(_px(19), _row_h(_num, 17) + _px(2)) if has_odds else _px(19)
 		size = Vector2(ceilf(_px(50.0 + 12.0 * flags) + _odds_w()), ceilf(mh))
@@ -180,10 +253,9 @@ func _apply_layout(show_full: bool, zoom: float, ui_scale: float) -> void:
 	var nm := str(state.get("name", ""))
 	if nm != "":
 		var name_need := ceilf(_medium.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(19)).x) + _px(16)
-		var cap: float = float(state.get("shield_max", 0.0))
-		if cap > 0.0:
-			var count := "%d / %d" % [roundi(float(state.get("shield", 0.0))), roundi(cap)]
-			name_need += ceilf(_num.get_string_size(count, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x) + _px(12)
+		var segs := _header_segments()
+		if not segs.is_empty():
+			name_need += ceilf(_segments_width(segs)) + _px(12)
 		w = maxf(w, minf(_px(460), name_need))
 	if not parts.is_empty():
 		for part in parts:
@@ -229,12 +301,17 @@ func _draw() -> void:
 	var y := _px(2)
 	var name_w := w
 	var cap: float = state["shield_max"]
-	if cap > 0.0:
-		var count := "%d / %d" % [roundi(float(state["shield"])), roundi(cap)]
-		var cw := _num.get_string_size(count, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x
-		if cw + _px(50) < w:
-			name_w -= cw + _px(8)
-			_word(count, _num, 17, Vector2(x + w - cw, y), cw + 1, GS.GLACIER)
+	var segs := _header_segments()
+	if not segs.is_empty():
+		var total_w := _segments_width(segs)
+		if total_w + _px(50) < w:
+			name_w -= total_w + _px(8)
+			var sx := x + w - total_w
+			for seg in segs:
+				var txt := str(seg[0])
+				var sw := _num.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x
+				_word(txt, _num, 17, Vector2(sx, y), sw + 1.0, seg[1] as Color)
+				sx += sw
 	var name_color := GS.MAP_EMBER if is_up else (GS.HUNTER if state["hunter"] else GS.TEXT)
 	_word(state["name"], _medium, 19, Vector2(x, y), name_w, name_color)
 	y += _row_h(_medium, 19) + _px(2)
@@ -293,6 +370,11 @@ func _draw_marker() -> void:
 		x += 12.0
 	if state["spent"]:
 		_mark_glyph(x, [Vector2(1, 9), Vector2(4, 12), Vector2(9, 6)], GS.TEXT2, dy)
+		x += 12.0
+	if _has_regen():
+		var rcol := _regen_color()
+		_mark_glyph(x, [Vector2(5, 5), Vector2(5, 13)], rcol, dy)
+		_mark_glyph(x, [Vector2(1, 9), Vector2(9, 9)], rcol, dy)
 		x += 12.0
 	# Issue 3111 run 2 (R560, Ryan: "a way to make that clear in the arcs/UI hit percentages"): while you plan, an enemy your
 	# ready guns can hit carries the best gun's chance on its marker; the hover breaks it down.
