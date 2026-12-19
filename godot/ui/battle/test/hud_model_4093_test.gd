@@ -1,8 +1,8 @@
 # Issue 4093 (Tech Debt Wave 3A): the HUD read model (ui/battle/hud_model.gd) and the planned-shot forecast
 # (rules/battle_api.gd preview_fire_at and forecast_at), run directly on real rules battles with no battle scene.
-#   1. hud_model.gd is pure: only static functions and no state, at most 30 read-only inputs (counted from the argument
-#      lists of the functions battle.gd calls and TARGET_AIM_KEYS), and no call changes an input, the battle or the
-#      random stream.
+#   1. hud_model.gd is pure: only static functions and no state, no Callable argument (nothing calls back into the
+#      battle), at most 30 read-only inputs (counted from the argument lists of the functions battle.gd calls and
+#      TARGET_AIM_KEYS), and no call changes an input, the battle or the random stream (also on live s29, seed 4093).
 #   2. Each block's output: the top bar, the Hunter block, the hover readout, the ship card, the H6-B target card (rows,
 #      totals, the line, blocked and planned cases), gun marks, RETURNS FIRE and the called-shot pick.
 #   3. The forecast: on 12 scenario boards, every player ship's reach states within reach of an enemy (and one in ten
@@ -56,6 +56,7 @@ func _run() -> void:
 		return
 	_purity()
 	_blocks()
+	_hunter_live()
 	_forecast()
 	print("hud model 4093: " + ("PASS" if fails == 0 else "FAIL (%d)" % fails))
 	quit(0 if fails == 0 else 1)
@@ -74,6 +75,13 @@ func _purity() -> void:
 		if str(m["name"]) in BATTLE_CALLS:
 			for a in m["args"]:
 				args[str(a["name"])] = true
+		# issue 4093 review: no callbacks, so calling the model can never run battle code (crest_of once wrote battle._crests)
+		for a in m["args"]:
+			check(int(a["type"]) != TYPE_CALLABLE, "hud_model.gd %s takes no Callable (%s)" % [m["name"], a["name"]])
+		if str(m["name"]) == "hunter_info":
+			var crest_arg: Dictionary = m["args"][2] if m["args"].size() > 2 else {}
+			check(str(crest_arg.get("name", "")) == "crest" and str(crest_arg.get("class_name", "")) == "Texture2D",
+				"hunter_info takes the crest as a plain Texture2D value: " + str(crest_arg))
 	var vars := 0
 	for p in script.get_script_property_list():
 		if int(p["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE:
@@ -139,13 +147,9 @@ func _blocks() -> void:
 	check(info["heat"] == heat and str(info["heat_tip"]).begins_with("Threat %d of 9:" % heat) and str(info["heat_tip"]).contains(str(TBL["HEAT"]["h_flag"]["n"])), "battle_info sums the run's Heat: " + str(info))
 	R.RUN = run0
 
-	# the Hunter block
-	var crests := []
+	# the Hunter block (the crest is a plain value battle.gd loads first)
 	var tex := ImageTexture.new()
-	var crest_of := func(f: String) -> Texture2D:
-		crests.append(f)
-		return tex
-	check(HudModel.hunter_info(R, TBL, crest_of).is_empty() and crests.is_empty(), "no Hunter, no block")
+	check(HudModel.hunter_info(R, TBL, tex).is_empty(), "no Hunter, no block")
 	var keep_foe: Dictionary = foe.duplicate(true)
 	var keep_b := {}
 	for k in ["hunter", "hunterFlee"]:
@@ -156,18 +160,18 @@ func _blocks() -> void:
 	foe["hunterFlag"] = true
 	foe["t"] = {"n": "Iron Maw"}
 	var hstate := _state()
-	var hunter: Dictionary = HudModel.hunter_info(R, TBL, crest_of)
+	var hunter: Dictionary = HudModel.hunter_info(R, TBL, tex)
 	check(_state() == hstate, "hunter_info changes nothing")
 	var FA: Dictionary = TBL["HUNTER_ADAPT_FAC"]["hullbreakers"]
 	var W = API.hunter_entry(TBL["HUNTER_WEAK"], "flank", "hullbreakers")
 	check(hunter["name"] == "Warlord Krask" and hunter["ship"] == "Iron Maw" and hunter["flee"] == "flees below 30% hull with shields down" and hunter["state"] == "", "the Hunter's name, ship and flee line: " + str(hunter))
 	check(hunter["adapted"] == [[str(FA["shields"]), str(TBL["HUNTER_ADAPT"]["shields"]["d"]), str(TBL["HUNTER_ADAPT"]["shields"]["why"])], [str(FA["special"]["n"]), str(FA["special"]["d"]), str(FA["special"].get("why", ""))]], "the adaptations take the faction's names and its special: " + str(hunter["adapted"]))
 	check(hunter["weak"] == [[str(W["n"]), str(W["d"])]], "only revealed real weaknesses show: " + str(hunter["weak"]))
-	check(is_same(hunter["tex"], tex) and crests == ["hullbreakers"], "the crest comes from battle.gd's loader for the Hunter's faction")
+	check(is_same(hunter["tex"], tex), "the crest is the plain value battle.gd hands in, returned as is")
 	foe.erase("t")
 	foe["dead"] = true
 	foe["fled"] = true
-	hunter = HudModel.hunter_info(R, TBL, crest_of)
+	hunter = HudModel.hunter_info(R, TBL, tex)
 	check(hunter["ship"] == HudModel.class_label(TBL, foe["cls"]) and hunter["state"] == "fled", "a flagship with no name reads its class, and a fled one says so")
 	foe.clear()
 	foe.merge(keep_foe)
@@ -298,6 +302,28 @@ func _aim(tid: String, su: Dictionary, tu: Dictionary, ru, foe, guns: Array, sho
 	return {"id": tid, "su": su, "u": tu, "ru": ru, "foe": foe, "d": {"hp": tu["hp"], "sh": tu["sh"]}, "code": "CODE", "guns": guns,
 		"shot": shot, "volley": volley, "armed": -1, "aimed": [], "planned": false, "burn_line": "", "blocked": {},
 		"parts": ShipSections.read(tu), "fire": {}, "burning": false, "called": {}}
+
+
+# issue 4093 review: on a second live rules battle (s29, seed 4093) the Hunter block takes the crest as a plain value and
+# leaves the battle, the run, the random stream and the crest it was handed exactly as they were
+func _hunter_live() -> void:
+	api.new_battle_scenario("s29", 4093)
+	R = api.R
+	TBL = R.TB
+	var flag: Dictionary = R.alive("enemy")[0]
+	var fac := str(flag["fac"])
+	R.B["hunter"] = {"title": "Warlord", "name": "Krask", "fac": fac, "adapt": [], "weak": ["flank"], "revealed": ["flank"]}
+	flag["hunterFlag"] = true
+	var tex := PlaceholderTexture2D.new()
+	tex.size = Vector2(4, 4)
+	var tex_before := var_to_str(tex)
+	var st := _state()
+	var h: Dictionary = HudModel.hunter_info(R, TBL, tex)
+	check(_state() == st, "s29 seed 4093: hunter_info leaves the battle, the run and the random stream untouched")
+	check(is_same(h.get("tex"), tex) and var_to_str(tex) == tex_before, "s29 seed 4093: the crest is the value handed in, returned as is and unchanged")
+	check(str(h.get("name", "")) == "Warlord Krask" and str(h.get("ship", "")) != "", "s29 seed 4093: the Hunter block is filled: " + str(h))
+	var bare: Dictionary = HudModel.hunter_info(R, TBL)
+	check(bare.get("tex") == null and _state() == st, "s29 seed 4093: no crest value, no crest, still no change")
 
 
 # ---------------------------------------------------------------- 3. the planned-shot forecast

@@ -7,7 +7,7 @@
 # answer while a worker owns the rules, and every node. godot/ui/battle/test/hud_model_4093_test.gd runs these functions
 # with no battle scene.
 # The read-only inputs battle.gd supplies (the issue's falsifier: at most 30 inputs, no mutation): 28 values it reads
-#   R tables units enemy_fac crest_of id u su ru foe d code parts guns shot volley armed aimed planned burn_line
+#   R tables units enemy_fac crest id u su ru foe d code parts guns shot volley armed aimed planned burn_line
 #   blocked fire burning called sec reason verb cls
 # plus best and no_shot, which it takes from best_hit and no_shot_tag and hands back to hover_info: 30 names in all.
 # hud_model_4093_test.gd counts them from the argument lists of the functions battle.gd calls and TARGET_AIM_KEYS.
@@ -99,8 +99,9 @@ static func battle_info(R, units: Array, tables: Dictionary, enemy_fac: String) 
 
 
 # the Hunter block: who leads the enemy, aboard what, when he runs, what he adapted to and the weaknesses you found.
-# crest_of(fac) -> Texture2D is battle.gd's crest loader (it caches the textures); {} when this battle has no Hunter.
-static func hunter_info(R, tables: Dictionary, crest_of: Callable) -> Dictionary:
+# crest is the Hunter faction's crest, a plain value battle.gd loads (and caches) before the call, so nothing here calls
+# back into the battle; {} when this battle has no Hunter.
+static func hunter_info(R, tables: Dictionary, crest: Texture2D = null) -> Dictionary:
 	var Bs = R.B
 	var N = Bs.get("hunter") if Bs is Dictionary else null
 	if not N is Dictionary:
@@ -143,7 +144,7 @@ static func hunter_info(R, tables: Dictionary, crest_of: Callable) -> Dictionary
 			if W is Dictionary:
 				wk.append([str(W.get("n", w)), str(W.get("d", ""))])
 	return {"name": ("%s %s" % [str(N.get("title", "")), str(N.get("name", ""))]).strip_edges(), "ship": ship, "flee": flee,
-		"adapted": ad, "weak": wk, "state": state, "tex": crest_of.call(str(N.get("fac", "")))}
+		"adapted": ad, "weak": wk, "state": state, "tex": crest}
 
 
 # the best hit chance among the shown guns in their volley preview; -1 when none of them can fire

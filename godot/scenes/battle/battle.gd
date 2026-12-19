@@ -2797,7 +2797,7 @@ func _api_join() -> bool:
 # _R(). In a debug build it first checks that no worker task of this battle owns the rules right now: the enemy's step or
 # the bot's command (_think_tid), the threat map (_threat_tid), or a step handed off when the battle left (issue 3107).
 # A read then would race the worker's writes, so it is counted and reported as an error. Release builds skip the check.
-# r_audit counts every checked read and every violation for the checks (hud_model_4093_test.gd reads it after a bot battle).
+# r_audit counts every checked read and every violation for the checks (r_guard_4093_check.gd reads it after a bot battle).
 static var r_audit := {"checked": 0, "violations": 0, "first": ""}
 
 
@@ -11438,7 +11438,12 @@ func _battle_info() -> Dictionary:
 func _hunter_info() -> Dictionary:
 	if api == null or not _api_join():
 		return _hunter_last
-	_hunter_last = HudModel.hunter_info(_R(), TBL, _fac_crest)
+	# issue 4093: the Hunter's crest is loaded (and cached in _crests) here, only when this battle has a Hunter, and
+	# handed to the read model as a plain value, so the model never calls back into the battle
+	var r = _R()
+	var N = r.B.get("hunter") if r.B is Dictionary else null
+	var crest: Texture2D = _fac_crest(str(N.get("fac", ""))) if N is Dictionary else null
+	_hunter_last = HudModel.hunter_info(r, TBL, crest)
 	return _hunter_last
 
 
