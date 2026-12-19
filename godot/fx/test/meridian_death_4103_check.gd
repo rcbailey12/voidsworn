@@ -300,9 +300,10 @@ static func _piece_tgs(pc: Dictionary) -> Array:
 	return out
 
 
-static func _raycast_kind(tgs: Array, orig: Vector3, dir: Vector3) -> String:
+static func _raycast_hit(tgs: Array, orig: Vector3, dir: Vector3) -> Dictionary:
 	var best_d := INF
 	var best_k := "miss"
+	var best_p := Vector3.ZERO
 	for tg: Dictionary in tgs:
 		var hit: Dictionary = (tg["tm"] as TriangleMesh).intersect_ray(orig, dir)
 		if hit.is_empty():
@@ -311,7 +312,25 @@ static func _raycast_kind(tgs: Array, orig: Vector3, dir: Vector3) -> String:
 		if d >= 0.0 and d < best_d:
 			best_d = d
 			best_k = String(tg["kind"])
-	return best_k
+			best_p = hit["position"]
+	return {"kind": best_k, "p": best_p}
+
+
+static func _raycast_kind(tgs: Array, orig: Vector3, dir: Vector3) -> String:
+	return String(_raycast_hit(tgs, orig, dir)["kind"])
+
+
+static func _has_hull_at_x(tgs: Array, orig: Vector3, dir: Vector3, target_x: float, tol: float) -> bool:
+	for tg: Dictionary in tgs:
+		if String(tg["kind"]) != "hull":
+			continue
+		var hit: Dictionary = (tg["tm"] as TriangleMesh).intersect_ray(orig, dir)
+		if hit.is_empty():
+			continue
+		var p: Vector3 = hit["position"]
+		if (p - orig).dot(dir) >= 0.0 and absf(p.x - target_x) <= tol:
+			return true
+	return false
 
 
 static func _wait_precompute(fx: FX, s: Variant, cause := "blast") -> Dictionary:
@@ -1035,6 +1054,69 @@ static func _build_destroyer_stepped_scene(tag: String, skin_ratio := 0.01263) -
 	return root_n
 
 
+static func _build_destroyer_reversed_step_scene(tag: String, skin_ratio := 0.01263) -> Node3D:
+	# Reversed stepped destroyer model: wide aft (-7.5..-2.38, y in [-1.22..1.28], |z|<=2.64) meeting
+	# narrow fore (-1.98..+7.5, y in [-1.0..0.72], |z|<=1.54) across seam at x=-2.36 (L=15.0).
+	# Exterior wide-aft step shoulders sit at x=-2.38, |z| in [1.54..2.64], facing +x.
+	var root_n := Node3D.new()
+	root_n.name = tag
+	_add_core_hp(root_n)
+	var h_vs := PackedVector3Array()
+	var h_n := PackedVector3Array()
+	var h_uv := PackedVector2Array()
+	var h_ix := PackedInt32Array()
+	_append_box_grid(h_vs, h_n, h_uv, h_ix, -7.5, -2.38, -1.22, 1.28, -2.64, 2.64, 10, 8, 12, true, true, false)
+	_append_box_grid(h_vs, h_n, h_uv, h_ix, -2.38, -1.98, -1.0, 0.72, -1.54, 1.54, 2, 6, 8, false, false, false)
+	_append_box_grid(h_vs, h_n, h_uv, h_ix, -1.98, 7.5, -1.0, 0.72, -1.54, 1.54, 16, 6, 8, true, true, false)
+	var hull_mi := MeshInstance3D.new()
+	hull_mi.name = "hull"
+	hull_mi.mesh = _make_array_mesh(h_vs, h_n, h_uv, h_ix, _mat(tag + "_hull", Color(0.28, 0.30, 0.35)))
+	root_n.add_child(hull_mi)
+
+	var l_vs := PackedVector3Array()
+	var l_n := PackedVector3Array()
+	var l_uv := PackedVector2Array()
+	var l_ix := PackedInt32Array()
+	_append_box_grid(l_vs, l_n, l_uv, l_ix, -7.25, -2.48, -1.06, 1.12, -2.48, 2.48, 8, 6, 10, true, true, true)
+	_append_box_grid(l_vs, l_n, l_uv, l_ix, -1.90, 7.25, -0.84, 0.56, -1.38, 1.38, 12, 4, 6, true, true, true)
+	var lin_mi := MeshInstance3D.new()
+	lin_mi.name = "inside_skin"
+	lin_mi.mesh = _make_array_mesh(l_vs, l_n, l_uv, l_ix, _mat(tag + "_inside_skin", Color(0.14, 0.16, 0.20)))
+	root_n.add_child(lin_mi)
+
+	var r_vs := PackedVector3Array()
+	var r_n := PackedVector3Array()
+	var r_uv := PackedVector2Array()
+	var r_ix := PackedInt32Array()
+	_append_box_grid(r_vs, r_n, r_uv, r_ix, -6.60, -2.60, -0.68, -0.56, -2.20, 2.20, 8, 1, 8)
+	_append_box_grid(r_vs, r_n, r_uv, r_ix, -6.60, -2.60, 0.28, 0.42, -2.20, 2.20, 8, 1, 8)
+	_append_box_grid(r_vs, r_n, r_uv, r_ix, -3.60, -3.45, -0.82, 0.82, -2.12, 2.12, 1, 4, 6)
+	_append_box_grid(r_vs, r_n, r_uv, r_ix, -1.75, 6.50, -0.58, -0.46, -1.22, 1.22, 14, 1, 6)
+	_append_box_grid(r_vs, r_n, r_uv, r_ix, -1.75, 6.50, 0.10, 0.24, -1.22, 1.22, 14, 1, 6)
+	_append_box_grid(r_vs, r_n, r_uv, r_ix, -1.42, -1.25, -0.68, 0.36, -1.16, 1.16, 1, 4, 4)
+	var rm_mi := MeshInstance3D.new()
+	rm_mi.name = "rooms"
+	rm_mi.mesh = _make_array_mesh(r_vs, r_n, r_uv, r_ix, _mat(tag + "_inside_1", Color(0.32, 0.38, 0.44), true))
+	root_n.add_child(rm_mi)
+
+	var contract := {
+		"version": 1,
+		"interior_kit": 3,
+		"wreck_skin_ratio": skin_ratio,
+		"interior_materials": [tag + "_inside_skin", tag + "_inside_1"],
+		"interior_roles": {tag + "_inside_skin": "wall", tag + "_inside_1": "deck"},
+		"seams": [
+			{"p": [-2.36, 0.0, 0.0], "n": [1.0, 0.0, 0.0],
+				"path": [[-2.36, -2.60], [-2.42, -1.6], [-2.29, -0.6], [-2.36, 0.0], [-2.28, 0.6], [-2.43, 1.6], [-2.36, 2.60]]},
+			{"p": [2.89, 0.0, 0.0], "n": [1.0, 0.0, 0.0],
+				"path": [[2.89, -1.52], [2.95, -1.0], [2.82, -0.4], [2.89, 0.0], [2.80, 0.4], [2.96, 1.0], [2.89, 1.52]]},
+		],
+	}
+	root_n.set_meta("voidsworn_destruct", contract)
+	HULL.separate_imported_rooms(root_n)
+	return root_n
+
+
 func _test_meridian_destroyer_open_bay_tear() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -1173,6 +1255,110 @@ func _test_meridian_destroyer_open_bay_tear() -> void:
 	fx.remove_ship("H8_waist")
 	h_w.free()
 
+	# C2. Multi-seed blast shoulder preservation across skewed stepped-waist kills (wide-fore/narrow-aft).
+	# Verifies exterior step shoulders at x=2.38, |z| in [1.9, 2.4] stay 100% intact hull (never deleted by
+	# _breach_internal_end_caps when the diagonal tear crosses past seam_x), while buried narrow waist caps open >= 20/25.
+	var multi_waist_tested := 0
+	var multi_sh_missing := 0
+	var multi_nb_leaks := 0
+	var multi_aft_min := 25
+	var multi_fore_min := 25
+	for sid_m: String in ["H8_0", "H8_6", "H8_7", "H8_13", "H8_14", "H8_16", "H8_22", "H8_24", "H8_31", "H8_39", "11", "20"]:
+		var h_m := ROOT.hold(world, _build_destroyer_stepped_scene("mer_ms_" + sid_m, 0.01263), -1.0, 1.0)
+		fx.add_ship(sid_m, h_m, {"faction": "meridian", "cls": "Destroyer", "size": 1.0, "cut_on_arrival": false})
+		var job_m := _wait_precompute(fx, fx.ship(sid_m), "blast")
+		var plan_m: Dictionary = job_m.get("plan", {})
+		var brs_m: Array = plan_m.get("breaks", [])
+		var br_m: Dictionary = brs_m[0] if not brs_m.is_empty() else {}
+		if float(br_m.get("seam_x", 0.0)) > 0.0:
+			multi_waist_tested += 1
+			var pcs_m: Array = job_m.get("out", []) if job_m.get("out") is Array else []
+			var all_m: Array = []
+			for pc_m: Dictionary in pcs_m:
+				all_m.append_array(_piece_tgs(pc_m))
+			var bc_m: Vector3 = (plan_m.get("bite", {}) as Dictionary).get("c", Vector3.ZERO)
+			for ry_m: float in [-0.75, 0.0, 0.75]:
+				for rz_m: float in [-2.4, -1.9, 1.9, 2.4]:
+					if not _has_hull_at_x(all_m, Vector3(0.2, ry_m, rz_m), Vector3.RIGHT, 2.38, 0.06):
+						multi_sh_missing += 1
+					if ry_m == 0.0 and rz_m * bc_m.z < 0.0:
+						var nb_hit := _raycast_hit(all_m, Vector3(0.2, ry_m, rz_m), Vector3.RIGHT)
+						if String(nb_hit["kind"]) != "hull" or absf((nb_hit["p"] as Vector3).x - 2.38) > 0.06:
+							multi_nb_leaks += 1
+			var aft_m := _piece_tgs(pcs_m[0])
+			var fore_m := _piece_tgs(pcs_m[1])
+			var am_open := 0
+			var fm_open := 0
+			for iy_m: int in 5:
+				var rym := lerpf(-0.45, 0.25, float(iy_m) / 4.0)
+				for iz_m: int in 5:
+					var rzm := lerpf(-0.90, 0.90, float(iz_m) / 4.0)
+					var ha := _raycast_hit(aft_m, Vector3(4.5, rym, rzm), Vector3.LEFT)
+					var hf := _raycast_hit(fore_m, Vector3(0.2, rym, rzm), Vector3.RIGHT)
+					if String(ha["kind"]) == "room" or (String(ha["kind"]) == "liner" and (ha["p"] as Vector3).x < 1.4):
+						am_open += 1
+					if String(hf["kind"]) == "room" or (String(hf["kind"]) == "liner" and (hf["p"] as Vector3).x > 3.0):
+						fm_open += 1
+			multi_aft_min = mini(multi_aft_min, am_open)
+			multi_fore_min = mini(multi_fore_min, fm_open)
+		fx.remove_ship(sid_m)
+		h_m.free()
+	_check(multi_waist_tested >= 10,
+		"multi-seed stepped blast test exercised >= 10 waist-seam kills (got %d)" % multi_waist_tested)
+	_check(multi_sh_missing == 0 and multi_nb_leaks == 0,
+		"multi-seed blast exterior step shoulders stay 100%% intact hull (missing=%d non_bite_leaks=%d across %d waist kills)" % [
+			multi_sh_missing, multi_nb_leaks, multi_waist_tested])
+	_check(multi_aft_min >= 20 and multi_fore_min >= 20,
+		"multi-seed blast narrow-waist buried end-caps open >= 20/25 (min aft=%d/25 fore=%d/25)" % [multi_aft_min, multi_fore_min])
+
+	# C3. Reversed stepped geometry (wide-aft/narrow-fore) skewed blast kills keep exterior aft shoulders 100% intact
+	# while opening buried narrow-waist internal end-caps >= 20/25.
+	var rev_tested := 0
+	var rev_sh_missing := 0
+	var rev_aft_min := 25
+	var rev_fore_min := 25
+	for sid_r: String in ["REV_10", "REV_23", "REV_26", "REV_28", "REV_29", "REV_31"]:
+		var h_r := ROOT.hold(world, _build_destroyer_reversed_step_scene("mer_rev_" + sid_r, 0.01263), -1.0, 1.0)
+		fx.add_ship(sid_r, h_r, {"faction": "meridian", "cls": "Destroyer", "size": 1.0, "cut_on_arrival": false})
+		var job_r := _wait_precompute(fx, fx.ship(sid_r), "blast")
+		var plan_r: Dictionary = job_r.get("plan", {})
+		var brs_r: Array = plan_r.get("breaks", [])
+		var br_r: Dictionary = brs_r[0] if not brs_r.is_empty() else {}
+		if float(br_r.get("seam_x", 0.0)) < 0.0:
+			rev_tested += 1
+			var pcs_r: Array = job_r.get("out", []) if job_r.get("out") is Array else []
+			var all_r: Array = []
+			for pc_r: Dictionary in pcs_r:
+				all_r.append_array(_piece_tgs(pc_r))
+			for ry_r: float in [-0.75, 0.0, 0.75]:
+				for rz_r: float in [-2.4, -1.9, 1.9, 2.4]:
+					if not _has_hull_at_x(all_r, Vector3(-0.2, ry_r, rz_r), Vector3.LEFT, -2.38, 0.06):
+						rev_sh_missing += 1
+			var aft_r := _piece_tgs(pcs_r[0])
+			var fore_r := _piece_tgs(pcs_r[1])
+			var ar_open := 0
+			var fr_open := 0
+			for iy_r: int in 5:
+				var ryr := lerpf(-0.45, 0.25, float(iy_r) / 4.0)
+				for iz_r: int in 5:
+					var rzr := lerpf(-0.90, 0.90, float(iz_r) / 4.0)
+					var har := _raycast_hit(aft_r, Vector3(-0.2, ryr, rzr), Vector3.LEFT)
+					var hfr := _raycast_hit(fore_r, Vector3(-4.5, ryr, rzr), Vector3.RIGHT)
+					if String(har["kind"]) == "room" or (String(har["kind"]) == "liner" and (har["p"] as Vector3).x < -3.0):
+						ar_open += 1
+					if String(hfr["kind"]) == "room" or (String(hfr["kind"]) == "liner" and (hfr["p"] as Vector3).x > -1.4):
+						fr_open += 1
+			rev_aft_min = mini(rev_aft_min, ar_open)
+			rev_fore_min = mini(rev_fore_min, fr_open)
+		fx.remove_ship(sid_r)
+		h_r.free()
+	_check(rev_tested >= 6,
+		"reversed-step blast test exercised >= 6 step-seam kills (got %d)" % rev_tested)
+	_check(rev_sh_missing == 0,
+		"reversed-step wide-aft exterior shoulders stay 100%% intact hull (missing=%d across %d kills)" % [rev_sh_missing, rev_tested])
+	_check(rev_aft_min >= 20 and rev_fore_min >= 20,
+		"reversed-step narrow-waist buried end-caps open >= 20/25 (min aft=%d/25 fore=%d/25)" % [rev_aft_min, rev_fore_min])
+
 	# D. Real warm lance recut (fx.death("H8_cut_recut", "cut")) after finished bitten arrival precompute.
 	var h_lc := ROOT.hold(world, _build_destroyer_stepped_scene("mer_h8_lc", 0.01263), -1.0, 1.0)
 	h_lc.position = Vector3(0.0, 0.0, 40.0)
@@ -1241,8 +1427,10 @@ func _test_meridian_destroyer_open_bay_tear() -> void:
 	h_cold.free()
 
 	DEATH.cut_serial = prev_serial
-	print("MERIDIAN_4103 destroyer rimX=%.4fL petals=%d thick_tris=%d dorsal_rooms=%d/25 waist_open=%d/%d mats=%d scorch=%d frags=%d/%d lance_recut_frags=%d lance_cold_frags=%d par_diff=%.6f" % [
-		rim_span_l, petal_verts, thick_petal_tris, dorsal_rooms, waist_aft_rm, waist_fore_rm, dd_mats, dd_scorch,
+	print("MERIDIAN_4103 destroyer rimX=%.4fL petals=%d thick_tris=%d dorsal_rooms=%d/25 waist_open=%d/%d multi_sh=%d/%d/%d multi_open=%d/%d rev_sh=%d/%d rev_open=%d/%d mats=%d scorch=%d frags=%d/%d lance_recut_frags=%d lance_cold_frags=%d par_diff=%.6f" % [
+		rim_span_l, petal_verts, thick_petal_tris, dorsal_rooms, waist_aft_rm, waist_fore_rm,
+		multi_sh_missing, multi_nb_leaks, multi_waist_tested, multi_aft_min, multi_fore_min,
+		rev_sh_missing, rev_tested, rev_aft_min, rev_fore_min, dd_mats, dd_scorch,
 		frags_moved, frags_spawned, (wr_lc.get("frags", []) as Array).size(), (wr_cold.get("frags", []) as Array).size(), sum_diff])
 	fx.release()
 	world.queue_free()

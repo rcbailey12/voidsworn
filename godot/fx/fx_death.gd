@@ -6922,7 +6922,9 @@ static func _end_cap_break_slab_tm(pieces: Array, br: Dictionary, bx: float, L: 
 				x_hi = sx_s
 		var cz_s: float = float(br.get("cz", (br["at"] as Vector3).z))
 		var hw_s: float = float(br.get("hw", L * 0.25))
-		for gz_s: float in [cz_s - hw_s, cz_s, cz_s + hw_s]:
+		var side_z_s: float = maxf(absf((br["side"] as Vector3).z), 0.2)
+		var zk_z_s: float = clampf((br["at"] as Vector3).z + float(br.get("zk", 0.0)) / side_z_s, cz_s - hw_s, cz_s + hw_s)
+		for gz_s: float in [cz_s - hw_s, cz_s, zk_z_s, cz_s + hw_s]:
 			var xs_s: float = _end_cap_break_x(br, gz_s, bx)
 			if xs_s < x_lo:
 				x_lo = xs_s
@@ -7101,7 +7103,7 @@ static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope:
 						if v_p.y > rm_yhi: rm_yhi = v_p.y
 						if v_p.z < rm_zlo: rm_zlo = v_p.z
 						if v_p.z > rm_zhi: rm_zhi = v_p.z
-					elif is_sk_p and ((d_p >= L * 0.005 and d_p <= L * 0.09) or (skew_cap_b and d_sp >= L * 0.005 and d_sp <= L * 0.09)):
+					elif is_sk_p and ((d_sp >= L * 0.005 and ((d_p >= L * 0.005 and d_p <= L * 0.09) or d_sp <= L * 0.09)) if skew_cap_b else (d_p >= L * 0.005 and d_p <= L * 0.09)):
 						if v_p.y < pc_sk_ylo: pc_sk_ylo = v_p.y
 						if v_p.y > pc_sk_yhi: pc_sk_yhi = v_p.y
 						if v_p.z < pc_sk_zlo: pc_sk_zlo = v_p.z
@@ -7120,7 +7122,7 @@ static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope:
 					var br_x_o: float = _end_cap_break_x(br, v_o.z, bx)
 					var d_o: float = (v_o.x - br_x_o) * (-inward_sign)
 					var d_so: float = (v_o.x - seam_x_b) * (-inward_sign) if skew_cap_b else d_o
-					if (d_o >= L * 0.005 and d_o <= L * 0.09) or (skew_cap_b and d_so >= L * 0.005 and d_so <= L * 0.09):
+					if (d_so >= L * 0.005 and ((d_o >= L * 0.005 and d_o <= L * 0.09) or d_so <= L * 0.09)) if skew_cap_b else (d_o >= L * 0.005 and d_o <= L * 0.09):
 						if v_o.y < opp_sk_ylo: opp_sk_ylo = v_o.y
 						if v_o.y > opp_sk_yhi: opp_sk_yhi = v_o.y
 						if v_o.z < opp_sk_zlo: opp_sk_zlo = v_o.z
@@ -7161,8 +7163,19 @@ static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope:
 					for iz: int in nz:
 						var gz: float = lerpf(z_lo, z_hi, float(iz) / float(nz - 1))
 						var br_xz: float = _end_cap_break_x(br, gz, bx)
-						var q_pc := Vector3(br_xz + inward_sign * off_pc, gy, gz)
-						var q_opp := Vector3(br_xz - inward_sign * off_opp, gy, gz)
+						var x_pc: float = br_xz + inward_sign * off_pc
+						var x_opp: float = br_xz - inward_sign * off_opp
+						if skew_cap_b:
+							# Straddle both the skewed tear and the authored step seam so a diagonal tear crossing
+							# into a wider block never puts both probes on the wider side and carves exterior shoulders.
+							if inward_sign > 0.0:
+								x_pc = maxf(br_xz, seam_x_b) + off_pc
+								x_opp = minf(br_xz, seam_x_b) - off_opp
+							else:
+								x_pc = minf(br_xz, seam_x_b) - off_pc
+								x_opp = maxf(br_xz, seam_x_b) + off_opp
+						var q_pc := Vector3(x_pc, gy, gz)
+						var q_opp := Vector3(x_opp, gy, gz)
 						var c_pc: float = _end_cap_outer_clearance(ray_tm, q_pc, skin_w, max_need)
 						var c_opp: float = _end_cap_outer_clearance(ray_tm, q_opp, skin_w, max_need) if c_pc >= 0.0 else -1.0
 						var val: float = out_val
