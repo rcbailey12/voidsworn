@@ -1,4 +1,5 @@
-// G3 campaign: writes every data table the campaign uses, from the root game files, to godot/campaign/data/campaign_tables.json.
+// G3 campaign: writes the 16 campaign-only overlay tables (CAMPAIGN_ONLY_KEYS) to godot/campaign/data/campaign_tables.json.
+// Shared and battle tables live exclusively in godot/rules/data/tables.json (issue 4099).
 // Same encoding as G1's godot/rules/test/node/export_data.js: non-integer numbers as "#d:" + IEEE hex, a SHA-256 of the canonical form.
 // Tables that hold code are evaluated here, once per rarity, so Godot gets plain data with nothing copied by hand:
 //   BOON_FX[id][r] = BOONS[id].fx(RARITY[r].m), BOON_D[id][r] = BOONS[id].d(RARITY[r].m)
@@ -6,7 +7,7 @@
 //   node export_campaign.js [out.json]
 'use strict';
 const fs = require('fs'), path = require('path');
-const { formatTables, seal } = require('../../../rules/tools/table_layout');
+const { CAMPAIGN_ONLY_KEYS, findOverlap, formatTables, seal } = require('../../../rules/tools/table_layout');
 const env = require('./env.js');
 env.load('globalThis.__E={cmdDesc,altCommand,RUN_FACTIONS};');
 const out = {}, skipped = [], dropped = [];
@@ -29,19 +30,43 @@ out.BOON_FX = {}; out.BOON_D = {};
 for (const id of Object.keys(BOONS)) { out.BOON_FX[id] = RARITY.map(R => enc(BOONS[id].fx(R.m), 'BOON_FX')); out.BOON_D[id] = RARITY.map(R => BOONS[id].d(R.m)); }
 out.CMD_TEXT = {};
 for (const id of Object.keys(ADMIRALS)) { const cs = [ADMIRALS[id].cmd, __E.altCommand(id)].filter(Boolean); for (const c of cs) { out.CMD_TEXT[c.id] = out.CMD_TEXT[c.id] || {}; for (const f of __E.RUN_FACTIONS) out.CMD_TEXT[c.id][f] = __E.cmdDesc(c, 0, f); } }
-// Fail loudly when a table the campaign reads is missing: the campaign's own REQUIRED_TABLES list plus every TB table its scripts read.
-const G = path.resolve(__dirname, '..', '..', '..'), need = new Set();
+// Issue 4099: write ONLY the 16 campaign-only overlay keys, and verify zero overlap with tables.json.
+const G = path.resolve(__dirname, '..', '..', '..');
+const defaultDest = path.resolve(__dirname, '..', '..', 'data', 'campaign_tables.json');
+const existingCamp = fs.existsSync(defaultDest) ? (JSON.parse(fs.readFileSync(defaultDest, 'utf8')).tables || {}) : {};
+const keepSet = new Set(CAMPAIGN_ONLY_KEYS);
+const overlay = {};
+for (const k of Object.keys(out)) {
+  if (keepSet.has(k)) overlay[k] = out[k];
+}
+for (const k of CAMPAIGN_ONLY_KEYS) {
+  if (!Object.hasOwn(overlay, k) && Object.hasOwn(existingCamp, k)) overlay[k] = existingCamp[k];
+}
+const missingOverlay = CAMPAIGN_ONLY_KEYS.filter(k => !Object.hasOwn(overlay, k));
+if (missingOverlay.length) {
+  console.error('export_campaign: FAIL, missing campaign-only overlay keys: ' + missingOverlay.join(', '));
+  process.exit(1);
+}
+const rulesPath = path.resolve(G, 'rules', 'data', 'tables.json');
+const rulesTables = fs.existsSync(rulesPath) ? (JSON.parse(fs.readFileSync(rulesPath, 'utf8')).tables || {}) : {};
+const overlap = findOverlap(rulesTables, overlay);
+if (overlap.length) {
+  console.error('export_campaign: FAIL, campaign overlay overlaps tables.json: ' + overlap.join(', '));
+  process.exit(1);
+}
+// Fail loudly when a table the campaign reads is missing from the merged (tables.json + campaign overlay) set.
+const need = new Set();
 const gdFiles = ['campaign', 'ui/campaign', 'scenes/campaign'].flatMap(d => { const dir = path.join(G, d); return fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.gd')).map(f => path.join(dir, f)) : []; });
 for (const f of gdFiles) { const s = fs.readFileSync(f, 'utf8'); let m; const re = /\bTB(?:\.|\[")([A-Z_][A-Z0-9_]*)/g; while ((m = re.exec(s))) need.add(m[1]);
   const rq = /const REQUIRED_TABLES = \[([^\]]*)\]/.exec(s); if (rq) for (const q of rq[1].matchAll(/"([A-Z_][A-Z0-9_]*)"/g)) need.add(q[1]); }
 if (!need.size) { console.error('export_campaign: found no campaign scripts under ' + G + ' to check the tables against'); process.exit(2); }
-const missing = [...need].filter(n => out[n] === undefined).sort();
-if (missing.length) { console.error('export_campaign: FAIL, the oracle has no table for: ' + missing.join(', ') + ' (the campaign reads them; nothing written)'); process.exit(1); }
-const tables = JSON.parse(JSON.stringify(out));
+const missing = [...need].filter(n => !Object.hasOwn(rulesTables, n) && !Object.hasOwn(overlay, n)).sort();
+if (missing.length) { console.error('export_campaign: FAIL, neither tables.json nor the campaign overlay has a table for: ' + missing.join(', ') + ' (the campaign reads them; nothing written)'); process.exit(1); }
+const tables = JSON.parse(JSON.stringify(overlay));
 const sum = seal(tables);
-const dest = process.argv[2] || path.resolve(__dirname, '..', '..', 'data', 'campaign_tables.json');
+const dest = process.argv[2] || defaultDest;
 fs.writeFileSync(dest, formatTables({ sha256: sum, source: 'repo root', tables }));
 const fnFields = [...new Set(dropped.map(p => p.replace(/\[\d+\]/g, '[]').replace(/^(\w+)\.\w+\./, '$1.*.')))];
-console.log('exported', Object.keys(out).length, 'tables, sha256', sum.slice(0, 16));
+console.log('exported', Object.keys(tables).length, 'campaign-only tables, sha256', sum.slice(0, 16));
 console.log('  skipped (state or code):', skipped.join(' '));
 console.log('  code fields left out (carried as evaluated tables or as GDScript):', fnFields.join(' '));

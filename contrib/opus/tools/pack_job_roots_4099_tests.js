@@ -58,33 +58,164 @@ function stripCommentsForPcFile(text, ext) {
   }).join('\n');
 }
 
-// Extract --main-pack + --script references from one tools/pc/ file.
-// Handles both whitespace-separated CLI invocations (--main-pack X --script res://...) and
-// PowerShell array literals (@('--main-pack', $pack, '--script', 'res://...')), across single or continued lines.
+// Build balanced (...) and [...] delimiter ranges while respecting quotes, so multi-line
+// argument arrays (PowerShell @(...), JS/Py [...]) are scanned as complete invocations.
+function findBalancedSpans(text, ext) {
+  const spans = [];
+  const stack = [];
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ext === '.ps1') {
+        if (quote === '"' && ch === '`' && i + 1 < text.length) { i++; continue; }
+        if (quote === "'" && ch === "'" && text[i + 1] === "'") { i++; continue; }
+      } else if (ch === '\\' && i + 1 < text.length) {
+        i++; continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === '(' || ch === '[') {
+      stack.push({ ch, start: i });
+    } else if (ch === ')' || ch === ']') {
+      const open = ch === ')' ? '(' : '[';
+      for (let j = stack.length - 1; j >= 0; j--) {
+        if (stack[j].ch === open) {
+          const item = stack[j];
+          stack.length = j;
+          spans.push({ start: item.start, end: i + 1 });
+          break;
+        }
+      }
+    }
+  }
+  return spans;
+}
+
+function lineNumberAt(text, index) {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+// Split a single command line on unquoted separators (; / && / ||) so adjacent unrelated
+// commands on the same line do not cross-contaminate.
+function commandSegmentAt(lineText, localOffset, ext) {
+  const breaks = [0];
+  let quote = null;
+  for (let i = 0; i < lineText.length; i++) {
+    const ch = lineText[i];
+    if (quote) {
+      if (ext === '.ps1') {
+        if (quote === '"' && ch === '`' && i + 1 < lineText.length) { i++; continue; }
+        if (quote === "'" && ch === "'" && lineText[i + 1] === "'") { i++; continue; }
+      } else if (ch === '\\' && i + 1 < lineText.length) {
+        i++; continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === ';') {
+      breaks.push(i + 1);
+    } else if ((ch === '&' && lineText[i + 1] === '&') || (ch === '|' && lineText[i + 1] === '|')) {
+      breaks.push(i + 2);
+      i++;
+    }
+  }
+  breaks.push(lineText.length);
+  for (let k = 0; k < breaks.length - 1; k++) {
+    if (localOffset >= breaks[k] && localOffset < breaks[k + 1]) {
+      return lineText.slice(breaks[k], breaks[k + 1]);
+    }
+  }
+  return lineText;
+}
+
+// Expand from a line containing --main-pack across explicit line continuations (` / ^ / \)
+// and trailing-comma array continuations, both backward and forward.
+function logicalCommandAround(lines, lineIdx) {
+  const contRe = /(?:`|\^|\\|,)\s*$/;
+  let start = lineIdx;
+  while (start > 0 && contRe.test(lines[start - 1])) start--;
+  let end = lineIdx;
+  while (end + 1 < lines.length && contRe.test(lines[end])) end++;
+  return {
+    startLine: start + 1,
+    text: lines.slice(start, end + 1).map(l => l.replace(/(?:`|\^|\\)\s*$/, ' ')).join(' '),
+  };
+}
+
+// Extract --main-pack + --script / -s references from one tools/pc/ file.
+// Scans complete invocations in both directions (whether --script / -s appears before or after
+// --main-pack) across CLI space/equals syntax, line continuations, and multi-line arg arrays.
 function extractPackScriptRefs(text, ext) {
   const clean = stripCommentsForPcFile(text, ext);
   const resRefs = [];
   const externalRefs = [];
   if (!clean.includes('--main-pack')) return { resRefs, externalRefs };
 
-  // Join simple line continuations (` in PS1, ^ in BAT, \ in SH) and scan windows after each --main-pack occurrence.
-  const joined = clean.replace(/(?:`|\^|\\)\n/g, ' ');
-  const lines = joined.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i].includes('--main-pack')) continue;
-    // Allow multi-line argument arrays (up to 4 lines after --main-pack).
-    const chunk = lines.slice(i, Math.min(lines.length, i + 5)).join(' ');
-    const scriptRe = /--script(?:['"]?\s*,\s*|\s+)['"]?([^'"\s,)]+\.gd)['"]?/gi;
-    let m;
-    while ((m = scriptRe.exec(chunk))) {
-      const target = m[1];
+  const spans = findBalancedSpans(clean, ext);
+  const lines = clean.split('\n');
+  const lineStarts = [0];
+  for (let i = 0; i < lines.length - 1; i++) {
+    lineStarts.push(lineStarts[i] + lines[i].length + 1);
+  }
+
+  const packRe = /(?:^|[\s'"(,\[])--main-pack(?=$|[\s'"=,)\]])/g;
+  const scriptRe = /(?:^|[\s'"(,\[])(?:--script|-s)(?:=\s*['"]?|['"]\s*,\s*['"]?|['"]\s+['"]?|\s+['"]?)([^'"\s,)\]]+\.gd)['"]?/gi;
+  const seenRes = new Set();
+  const seenExt = new Set();
+
+  let pm;
+  while ((pm = packRe.exec(clean))) {
+    const packIdx = pm.index + pm[0].indexOf('--main-pack');
+    const packLine = lineNumberAt(clean, packIdx);
+    // Find the smallest enclosing balanced (...) / [...] block, if any.
+    let bestSpan = null;
+    for (const s of spans) {
+      if (s.start <= packIdx && packIdx < s.end) {
+        if (!bestSpan || (s.end - s.start) < (bestSpan.end - bestSpan.start)) bestSpan = s;
+      }
+    }
+    let chunk;
+    let refLine;
+    if (bestSpan) {
+      chunk = clean.slice(bestSpan.start, bestSpan.end);
+      refLine = packLine;
+    } else {
+      const logical = logicalCommandAround(lines, packLine - 1);
+      const localOffset = packIdx - lineStarts[logical.startLine - 1];
+      chunk = commandSegmentAt(logical.text, Math.max(0, localOffset), ext);
+      refLine = packLine;
+    }
+
+    scriptRe.lastIndex = 0;
+    let sm;
+    while ((sm = scriptRe.exec(chunk))) {
+      const target = sm[1];
       if (target.startsWith('res://')) {
-        resRefs.push({ line: i + 1, script: target });
+        const key = `${refLine}:${target}`;
+        if (!seenRes.has(key)) {
+          seenRes.add(key);
+          resRefs.push({ line: refLine, script: target });
+        }
       } else {
         const norm = target.replace(/\\/g, '/');
         const idx = norm.lastIndexOf('godot/');
         if (idx >= 0) {
-          externalRefs.push({ line: i + 1, repoPath: norm.slice(idx) });
+          const repoPath = norm.slice(idx);
+          const key = `${refLine}:${repoPath}`;
+          if (!seenExt.has(key)) {
+            seenExt.add(key);
+            externalRefs.push({ line: refLine, repoPath });
+          }
         }
       }
     }
@@ -175,9 +306,12 @@ function auditPackJobRoots({ pcFiles, runtimeCheckSource, presetsText = '', read
   const presets = 'exclude_filter="tools/ci/*,bench/*"\n';
   const existing = new Set(['res://ui/campaign/shipyard_r6_shots.gd', 'res://tools/ci/check_guard.gd']);
 
-  // 1. Listed PowerShell and batch --main-pack callers pass
+  // 1. Listed PowerShell and batch --main-pack callers pass (and unrelated non-pack --script calls do not false-positive)
   const goodFiles = new Map([
-    ['tools/pc/ok.ps1', "Run @('--main-pack', $pack, '--script', 'res://ui/campaign/shipyard_r6_shots.gd')"],
+    ['tools/pc/ok.ps1', [
+      'godot --headless --script res://tools/ci/load_all.gd',
+      "Run @('--main-pack', $pack, '--script', 'res://ui/campaign/shipyard_r6_shots.gd')",
+    ].join('\n')],
     ['tools/pc/jobs/ok.bat', 'call "%G%" --headless --main-pack "%PACK%" --script "%~dp0..\\..\\..\\godot\\render\\test\\probe.gd"'],
   ]);
   const ok = auditPackJobRoots({
@@ -191,19 +325,32 @@ function auditPackJobRoots({ pcFiles, runtimeCheckSource, presetsText = '', read
   assert.equal(ok.checkedRes.length, 1);
   assert.equal(ok.checkedExternal.length, 1);
 
-  // 2. Negative self-test: unlisted --main-pack --script res://... fails loudly (CLI space form and PS1 array form)
-  for (const [label, line] of [
-    ['CLI space form', 'godot --headless --main-pack Voidsworn.pck --script res://bench/unlisted_probe.gd'],
-    ['PowerShell array form', "Invoke @('--main-pack',$pack,'--script','res://bench/unlisted_probe.gd','--','--flag')"],
+  // 2. Negative self-tests: unlisted --main-pack + --script/-s res://... fails loudly in all flag orders and syntaxes
+  for (const [label, snippet, expectedRe] of [
+    ['CLI space form', 'godot --headless --main-pack Voidsworn.pck --script res://bench/unlisted_probe.gd', /res:\/\/bench\/unlisted_probe\.gd.*missing from PACK_JOB_ROOTS/],
+    ['PowerShell array form', "Invoke @('--main-pack',$pack,'--script','res://bench/unlisted_probe.gd','--','--flag')", /res:\/\/bench\/unlisted_probe\.gd.*missing from PACK_JOB_ROOTS/],
+    ['PS1 array --script on line preceding --main-pack', [
+      'Invoke @(',
+      "  '--script','res://tools/ci/load_all.gd',",
+      "  '--main-pack',$pack",
+      ')',
+    ].join('\n'), /res:\/\/tools\/ci\/load_all\.gd.*missing from PACK_JOB_ROOTS/],
+    ['PS1 comma-continued --script preceding --main-pack', [
+      "$args = '--script','res://tools/ci/load_all.gd',",
+      "  '--main-pack',$pack",
+    ].join('\n'), /res:\/\/tools\/ci\/load_all\.gd.*missing from PACK_JOB_ROOTS/],
+    ['CLI --script= equals syntax', 'godot --headless --main-pack Voidsworn.pck --script=res://tools/ci/load_all.gd', /res:\/\/tools\/ci\/load_all\.gd.*missing from PACK_JOB_ROOTS/],
+    ['CLI --script= before --main-pack=', 'godot --headless --script=res://tools/ci/load_all.gd --main-pack=Voidsworn.pck', /res:\/\/tools\/ci\/load_all\.gd.*missing from PACK_JOB_ROOTS/],
+    ['short -s before --main-pack', 'godot --headless -s res://tools/ci/load_all.gd --main-pack Voidsworn.pck', /res:\/\/tools\/ci\/load_all\.gd.*missing from PACK_JOB_ROOTS/],
   ]) {
     const bad = auditPackJobRoots({
-      pcFiles: new Map([['tools/pc/new_job.ps1', line]]),
+      pcFiles: new Map([['tools/pc/new_job.ps1', snippet]]),
       runtimeCheckSource: runtimeSrc,
       presetsText: presets,
       existsGodotFile: r => existing.has(r),
     });
     assert.equal(bad.failures.length, 1, `${label}: expected 1 failure, got ${JSON.stringify(bad.failures)}`);
-    assert.match(bad.failures[0], /res:\/\/bench\/unlisted_probe\.gd.*missing from PACK_JOB_ROOTS/, label);
+    assert.match(bad.failures[0], expectedRe, label);
   }
 
   // 3. Negative self-test: external --main-pack script preloading an excluded unlisted res:// script fails loudly
@@ -267,7 +414,7 @@ if (live.failures.length) {
   process.exitCode = 1;
 } else {
   console.log(`PASS pack_job_roots_4099: ${live.checkedRes.length} res:// and ${live.checkedExternal.length} external ` +
-    `--main-pack callers across ${pcFiles.size} tools/pc/ files match PACK_JOB_ROOTS (${live.roots.length} roots, 5 negative self-tests passed)`);
+    `--main-pack callers across ${pcFiles.size} tools/pc/ files match PACK_JOB_ROOTS (${live.roots.length} roots, 10 negative self-tests passed)`);
 }
 
 module.exports = { auditPackJobRoots, parsePackJobRoots, extractPackScriptRefs };

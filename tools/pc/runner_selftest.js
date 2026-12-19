@@ -120,24 +120,26 @@ function testTableLayout() {
       assert.equal(raw.replace(/\r\n/g, '\n'), formatTables(doc), p);
       assert.equal(doc.sha256, seal(doc.tables), p);
       write(path.join(repo, p), raw);
-      const [first] = Object.keys(doc.tables.W);
-      const last = Object.keys(doc.tables.W).at(-1);
-      return { p, doc, first, last };
+      const tableKey = doc.tables.W ? 'W' : 'NODE_INFO';
+      const keys = Object.keys(doc.tables[tableKey]);
+      const [first] = keys;
+      const last = keys.at(-1);
+      return { p, doc, tableKey, first, last };
     });
     git('add', '.'); git('commit', '-qm', 'base'); git('switch', '-qc', 'other');
     const edit = key => {
-      for (const { p, doc, first, last } of docs) {
+      for (const { p, doc, tableKey, first, last } of docs) {
         const copy = structuredClone(doc);
-        copy.tables.W[key === 'first' ? first : last].mergeProof = key;
+        copy.tables[tableKey][key === 'first' ? first : last].mergeProof = key;
         write(path.join(repo, p), formatTables(copy));
       }
       git('commit', '-qam', key);
     };
     // A single document seal is shared by all entries. Reseal once after the plain Git merge.
     edit('first'); git('switch', '-q', 'main'); edit('last'); git('merge', '--no-edit', 'other');
-    for (const { p, doc, first, last } of docs) {
-      doc.tables.W[first].mergeProof = 'first';
-      doc.tables.W[last].mergeProof = 'last';
+    for (const { p, doc, tableKey, first, last } of docs) {
+      doc.tables[tableKey][first].mergeProof = 'first';
+      doc.tables[tableKey][last].mergeProof = 'last';
       const merged = JSON.parse(read(path.join(repo, p)));
       assert.deepStrictEqual(merged, doc);
       merged.sha256 = seal(merged.tables);
@@ -145,6 +147,34 @@ function testTableLayout() {
       assert.equal(JSON.parse(read(path.join(repo, p))).sha256, seal(doc.tables));
     }
     pass('plain Git merges different rows in both tables, then the merged contents reseal');
+    // Issue 4099: table_layout.js merge must reject introducing a key shared with the sibling table file.
+    const dupRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'table-dup-4099-'));
+    const dgit = (...args) => spawnSync('git', ['-C', dupRepo, '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', windowsHide: true });
+    try {
+      assert.equal(dgit('init', '-q', '-b', 'main').status, 0);
+      assert.equal(dgit('config', 'user.name', 'Fixture').status, 0);
+      assert.equal(dgit('config', 'user.email', 'fixture@example.invalid').status, 0);
+      const writeSealed = (rel, t) => write(path.join(dupRepo, rel), formatTables({ sha256: seal(t), tables: t }));
+      writeSealed(TABLE_PATHS[0], { W: { a: 1 } });
+      writeSealed(TABLE_PATHS[1], { NODE_INFO: { battle: { n: 'Battle' } } });
+      assert.equal(dgit('add', '.').status, 0);
+      assert.equal(dgit('commit', '-qm', 'base').status, 0);
+      assert.equal(dgit('switch', '-qc', 'other').status, 0);
+      writeSealed(TABLE_PATHS[1], { NODE_INFO: { battle: { n: 'Battle' } }, W: { a: 1 } });
+      assert.equal(dgit('commit', '-qam', 'dup-key').status, 0);
+      assert.equal(dgit('switch', '-q', 'main').status, 0);
+      writeSealed(TABLE_PATHS[1], { NODE_INFO: { battle: { n: 'Fight' } } });
+      assert.equal(dgit('commit', '-qam', 'main-edit').status, 0);
+      assert.notEqual(dgit('merge', '--no-edit', 'other').status, 0);
+      const mergeRun = spawnSync(process.execPath, [path.resolve(here, '../../godot/rules/tools/table_layout.js'), 'merge', 'ours', TABLE_PATHS[1]], {
+        cwd: dupRepo, encoding: 'utf8', windowsHide: true,
+      });
+      assert.notEqual(mergeRun.status, 0, 'table_layout.js merge must fail on overlapping sibling key');
+      assert.match(mergeRun.stderr, /merged tables overlap.*W/);
+      pass('table_layout.js merge rejects overlapping keys against the sibling table file');
+    } finally {
+      fs.rmSync(dupRepo, { recursive: true, force: true });
+    }
     // Artoo on 2387: two different edits to one entry (or edit vs delete) must never be auto-picked.
     const sealed = t => ({ sha256: seal(t), tables: t });
     const start = sealed({ W: { first: 0, same: 0, last: 0 } });
@@ -2574,13 +2604,16 @@ async function testTableConflict() {
   const remote = fixtureSource('table-clash-source');
   const branch = 'codex/issue-687', shared = { 'progress.txt': 'from partial\n',
     'godot/rules/tools/table_layout.js': read(path.resolve(here, '../../godot/rules/tools/table_layout.js')) };
-  const withTables = (tables, parent) => {
-    const raw = formatTables({ sha256: seal(tables), tables });
-    return fixtureCommit({ ...shared, ...Object.fromEntries(TABLE_PATHS.map(p => [p, raw])) }, parent, '', remote);
+  const withTables = (rulesTables, campTables, parent) => {
+    const files = {
+      [TABLE_PATHS[0]]: formatTables({ sha256: seal(rulesTables), tables: rulesTables }),
+      [TABLE_PATHS[1]]: formatTables({ sha256: seal(campTables), tables: campTables }),
+    };
+    return fixtureCommit({ ...shared, ...files }, parent, '', remote);
   };
-  const start = withTables({ W: { first: 0, same: 0, last: 0 } }, base);
-  const main = withTables({ W: { first: 1, same: 1, last: 0 }, NEW: { a: 1 } }, start);
-  const ours = withTables({ W: { first: 0, same: 0, last: 2 }, NEW: { b: 2 } }, start);
+  const start = withTables({ W: { first: 0, same: 0, last: 0 } }, { NODE_INFO: { first: 0, same: 0, last: 0 } }, base);
+  const main = withTables({ W: { first: 1, same: 1, last: 0 }, NEW: { a: 1 } }, { NODE_INFO: { first: 1, same: 1, last: 0 }, NEW_C: { a: 1 } }, start);
+  const ours = withTables({ W: { first: 0, same: 0, last: 2 }, NEW: { b: 2 } }, { NODE_INFO: { first: 0, same: 0, last: 2 }, NEW_C: { b: 2 } }, start);
   write(path.join(remote, 'refs/heads/main'), main + '\n');
   write(path.join(remote, 'refs/heads', branch), ours + '\n');
   fs.unlinkSync(path.join(remote, 'refs/heads', branch + '-partial'));
@@ -2588,11 +2621,11 @@ async function testTableConflict() {
   assert.equal(r.code, 0, r.text + r.result);
   assert.equal(read(path.join(r.repo, 'agent_started.txt')), 'fresh start verified');
   assert.deepStrictEqual(run('git', ['-C', r.repo, 'rev-list', '--parents', '-n', '1', 'HEAD']).text.trim().split(' ').slice(1), [ours, main]);
-  for (const p of TABLE_PATHS) {
+  for (const [p, key, added] of [[TABLE_PATHS[0], 'W', 'NEW'], [TABLE_PATHS[1], 'NODE_INFO', 'NEW_C']]) {
     const raw = read(path.join(r.repo, p));
     const doc = JSON.parse(raw);
-    assert.deepStrictEqual(doc.tables.W, { first: 1, same: 1, last: 2 });
-    assert.deepStrictEqual(doc.tables.NEW, { a: 1, b: 2 });
+    assert.deepStrictEqual(doc.tables[key], { first: 1, same: 1, last: 2 });
+    assert.deepStrictEqual(doc.tables[added], { a: 1, b: 2 });
     assert.equal(doc.sha256, seal(doc.tables));
     assert.equal(raw, formatTables(doc));
   }

@@ -6,6 +6,7 @@ const Title := preload("res://main/title.gd")
 const Loading := preload("res://main/load_screen.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")
 const Campaign := preload("res://campaign/campaign.gd")
+const TablesLoader := preload("res://rules/tables_loader.gd")
 
 class TestMain extends Main:
 	var force_showcase := false
@@ -231,7 +232,7 @@ class PreviewTitle extends Title:
 	func _save_summary() -> Dictionary:
 		var run := {"fac": "meridian", "sector": 3.0, "map": {"fac": "meridian"}, "fleet": [{"uid": "s1"}, {"uid": "s2"}, {"uid": "s3"}]}
 		return {"has_run": true, "brokenRun": false, "playtest": true,
-			"preview": _run_preview(run, Campaign.TABLES_PATH)}
+			"preview": _run_preview(run, TablesLoader.RULES_TABLES_PATH)}
 
 class Chart extends Node:
 	var campaign := Campaign.new()

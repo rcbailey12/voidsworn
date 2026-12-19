@@ -270,7 +270,7 @@ const PC_TOOL_OPUS_ROWS = [
   'repack_relay_mirror_tests', 'prune_relay_branches_tests', 'mirror_cache_1396_tests', 'storage_upkeep_2181_tests',
   'board_events_review_tests', 'pc_jobs_1194_tests', 'gpu_queue_tests', 'setup_disk_tests',
   'overnight_export_tests', 'job_bat_lint_tests', 'report_paths_tests', 'scratch_done_tests', 'salvage_stdin_tests',
-  'janitor_4085_tests', 'userdata_guard_4085_tests', 'sparse_worktree_4085_tests', 'janitor_claude_t3_tests',
+  'janitor_4085_tests', 'sparse_worktree_4085_tests', 'janitor_claude_t3_tests',
   'first10min_3878_wrapper_tests',
 ];
 const PC_TOOL_INPUTS = [
@@ -318,8 +318,9 @@ const opusBlobCache = new Map();
 function readIndexBlobs(root, rels, requiredRel) {
   const missing = rels.filter(rel => !opusBlobCache.has(rel));
   if (!missing.length) return;
-  // Batch every missing tracked blob into one git cat-file --batch call so a sparse blobless checkout
-  // never pays repeated sequential single-blob promisor-remote round trips (issue 4099).
+  // Batch missing tracked blobs into one git cat-file --batch process instead of spawning
+  // one git show per file when contrib/opus/tools is omitted from disk. In CI, checks.yml
+  // materializes these bookkeeping files in the sparse checkout to avoid promisor fetches.
   const raw = execFileSync('git', ['cat-file', '--batch'], {
     cwd: root,
     input: missing.map(rel => ':' + rel + '\n').join(''),
@@ -353,8 +354,8 @@ function loadOpusTool(name) {
     opusToolCache.set(name, mod);
     return mod;
   }
-  // Sparse checkout without contrib/opus/tools on disk: pre-batch the known bookkeeping files and sibling helpers
-  // in one git cat-file --batch call, and cache compiled exports so shared helpers (board_logs) compile once.
+  // Sparse checkout without contrib/opus/tools on disk: read any missing bookkeeping files and sibling helpers
+  // in one git cat-file --batch process, and cache compiled exports so shared helpers (board_logs) compile once.
   if (!opusBlobCache.has(rel)) {
     const batch = [...new Set([...BOOKKEEPING_ROWS, ...BOOKKEEPING_HELPERS, name])]
       .map(n => 'contrib/opus/tools/' + n + '.js')

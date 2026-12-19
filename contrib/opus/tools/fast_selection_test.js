@@ -89,6 +89,7 @@ check('a row the selection never skips is refused', refused(neverSkipped));
 check('an unknown row is refused', refused('no_such_row'));
 check('memory lint cannot be waived because its links can point anywhere', refused('memory_lint_tests'));
 check('doc check cannot be waived because its links can point anywhere', refused('doc_check_tests'));
+check('userdata guard cannot be waived because it scans Godot tests and profiles', refused('userdata_guard_4085_tests'));
 check('a selector row missing from the runner is refused',
   (() => { try { selectionSkips(checks.filter(c => c.name !== 'naming_lint_game'), 'naming_lint_game'); return false; } catch (e) { return true; } })());
 check('a gate row is refused', (() => { try { selectionSkips([{ name: 'naming_lint_game', gate: true }], 'naming_lint_game'); return false; } catch (e) { return true; } })());
@@ -114,6 +115,7 @@ const pcRows = ['opus_job_head_tests', 'runner_cleanup_tests', 'opus_job_slots_t
   'repack_relay_mirror_tests', 'prune_relay_branches_tests', 'mirror_cache_1396_tests', 'storage_upkeep_2181_tests',
   'board_events_review_tests', 'pc_jobs_1194_tests', 'gpu_queue_tests', 'setup_disk_tests',
   'overnight_export_tests', 'job_bat_lint_tests', 'report_paths_tests', 'scratch_done_tests', 'salvage_stdin_tests',
+  'janitor_4085_tests', 'sparse_worktree_4085_tests', 'janitor_claude_t3_tests', 'first10min_3878_wrapper_tests',
   'lane_tools_refresh_selftest', 'exe3055_ships_snapshot_selftest', 'janitor_ephemeral_tests', 'gpu_slots_tests'];
 const ciRows = ['ci_plan_tests', 'ci_false_red_3050_tests', 'godot_shard_tests', 'auto_pr_body_tests', 'run_all_checks_live_tests', 'prepush_check_tests'];
 const exportRows = ['look_warnings_tests', 'open_bore_tests', 'detail_check_tests', 'destruct_v2_tests'];

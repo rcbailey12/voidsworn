@@ -98,12 +98,53 @@ static func battle_info(R, units: Array, tables: Dictionary, enemy_fac: String) 
 	return {"foe_name": str(F.get("n", "")) if F is Dictionary else "", "foe_ships": foes, "heat": heat, "heat_tip": tip}
 
 
+# Issue 364 / 4099: pure, side-effect-free mirror of campaign.gd hunterRead(run) so the battle HUD
+# never surfaces a stale Bs["hunter"] or RUN["hunter"] copy from an earlier sector when a campaign run is active.
+static func _run_hunter(run: Dictionary) -> Variant:
+	if run.get("fleet") == null:
+		return run.get("hunter")
+	var cur = run.get("hunter")
+	var a = run.get("hunterAssign")
+	if not (a is Array) or a.is_empty():
+		return cur
+	var sec_v = run.get("sector")
+	var i := int(sec_v if _jt(sec_v) else 1) - 1
+	var fac = null
+	var j := mini(i, a.size() - 1)
+	while j >= 0:
+		if _jt(a[j]):
+			fac = a[j]
+			break
+		j -= 1
+	if not _jt(fac):
+		return cur
+	var reg = run.get("hunters")
+	if reg is Dictionary and reg.has(fac) and reg[fac] is Dictionary:
+		return reg[fac]
+	return cur if (_jt(cur) and str(cur.get("fac", "")) == str(fac)) else null
+
+
+# The canonical Hunter for this battle: {} / null when this battle has no Hunter; otherwise resolves the active
+# commander from R.RUN (matching campaign.gd hunterRead) and falls back to Bs["hunter"] only in standalone battles.
+static func active_hunter(R) -> Variant:
+	var Bs = R.B
+	var battle_h = Bs.get("hunter") if Bs is Dictionary else null
+	if not (battle_h is Dictionary):
+		return null
+	var run = R.RUN
+	if run is Dictionary:
+		var resolved = _run_hunter(run)
+		if resolved is Dictionary:
+			return resolved
+	return battle_h
+
+
 # the Hunter block: who leads the enemy, aboard what, when he runs, what he adapted to and the weaknesses you found.
 # crest is the Hunter faction's crest, a plain value battle.gd loads (and caches) before the call, so nothing here calls
 # back into the battle; {} when this battle has no Hunter.
 static func hunter_info(R, tables: Dictionary, crest: Texture2D = null) -> Dictionary:
 	var Bs = R.B
-	var N = Bs.get("hunter") if Bs is Dictionary else null
+	var N = active_hunter(R)
 	if not N is Dictionary:
 		return {}
 	var fl = null
@@ -138,12 +179,21 @@ static func hunter_info(R, tables: Dictionary, crest: Texture2D = null) -> Dicti
 			ad.append([an, str(A.get("d", "")), str(A.get("why", ""))])
 	var wk: Array = []
 	var weak: Array = N["weak"] if N.get("weak") is Array else []
+	var seen_w: Array = []
 	for w in (N.get("revealed") if N.get("revealed") is Array else []):
-		if w in weak:
-			var W = API.hunter_entry(tables.get("HUNTER_WEAK", {}), str(w), N.get("fac"))
-			if W is Dictionary:
-				wk.append([str(W.get("n", w)), str(W.get("d", ""))])
-	return {"name": ("%s %s" % [str(N.get("title", "")), str(N.get("name", ""))]).strip_edges(), "ship": ship, "flee": flee,
+		if w in weak and not (w in seen_w):
+			seen_w.append(w)
+	var battle_h = Bs.get("hunter") if Bs is Dictionary else null
+	if battle_h is Dictionary and (is_same(N, battle_h) or (str(N.get("fac", "")) == str(battle_h.get("fac", "")) and str(battle_h.get("name", "")).begins_with(str(N.get("name", ""))))):
+		for w in (Bs.get("hunterFound") if Bs.get("hunterFound") is Array else []):
+			if w in weak and not (w in seen_w):
+				seen_w.append(w)
+	for w in seen_w:
+		var W = API.hunter_entry(tables.get("HUNTER_WEAK", {}), str(w), N.get("fac"))
+		if W is Dictionary:
+			wk.append([str(W.get("n", w)), str(W.get("d", ""))])
+	var full_name := ("%s %s%s" % [str(N.get("title", "")), str(N.get("name", "")), (" " + str(N.get("epithet"))) if _jt(N.get("epithet")) else ""]).strip_edges()
+	return {"name": full_name, "ship": ship, "flee": flee,
 		"adapted": ad, "weak": wk, "state": state, "tex": crest}
 
 

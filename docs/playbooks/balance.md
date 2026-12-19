@@ -175,7 +175,7 @@ Keep the means within 3 points of the reference means of 40.8% on Veteran and 70
 The issue 1379 torpedo merge (Nov 20) raised Veteran full-run win rates by 13 to 15 points for four of the six factions.
 No sim measured it at the time, because the Monte Carlo bot was broken from that merge until PR 1638. Ryan picked option C
 from `/mnt/project-files/sim_recheck_1632/rebalance_options.md` (tables on issues 1298, 1354 and 1484). Option C sets two
-levers, in the canonical Godot table file (`godot/rules/data/tables.json`; `godot/campaign/data/campaign_tables.json` holds only the 16 campaign-only overlay tables since issue 4099):
+levers, in the canonical Godot table file (`godot/rules/data/tables.json`; `godot/campaign/data/campaign_tables.json` holds only the 16 campaign-only overlay tables since issue 4099). Protocol effects come from `godot/rules/derive.gd:boon_fx()`, kept in sync with `BOON_FX` in `godot/campaign/data/campaign_tables.json` by `godot/rules/test/derive_parity_4084_test.gd`:
 
 - **Difficulty, every faction at once.** `RAMP.vet` 1.1 to 1.15 and `RAMP.std` 0.9 to 0.95 (enemy fleet budget per AI level).
   Each 0.1 moved every faction's full-run win rate by about 11 points.
