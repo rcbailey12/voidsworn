@@ -9,6 +9,7 @@ const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const WEIGHT := preload("res://fx/weapon_weight.gd")
 const LOOK := preload("res://fx/faction_look.gd")
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const DIR := "res://fx/atlases/layer_pilots/"
 const SUNWARD := "sunward_death"
 const GLASS := "glasswright_death"
@@ -276,6 +277,17 @@ static func _path(kind: String, channel: String) -> String:
 	return DIR + "%s/%s_%s.png" % [kind, kind, channel]
 
 
+static func _event_bucket(key: String) -> String:
+	match key:
+		SUNWARD:
+			return "sunward"
+		GLASS:
+			return "glasswrights"
+		MERIDIAN:
+			return "meridian"
+	return ATLAS_STOCK.COMMON_BUCKET
+
+
 static func bindings(key: String, layer: String) -> Dictionary:
 	var e := event(key)
 	var maps: Variant = e.get("maps")
@@ -285,12 +297,13 @@ static func bindings(key: String, layer: String) -> Dictionary:
 	var row: Variant = maps.get(layer)
 	if not row is Dictionary or not row.get("kind") is String or not _number(row.get("pixels")):
 		return {}
+	var bucket := _event_bucket(key)
 	var out := {}
 	for uniform in CHANNELS:
 		var path := _path(row["kind"], CHANNELS[uniform])
 		if not ResourceLoader.exists(path, "Texture2D"):
 			return {}
-		var tex := load(path) as Texture2D
+		var tex := ATLAS_STOCK.fetch(path, bucket)
 		if tex == null or tex.get_size() != Vector2.ONE * float(row["pixels"]):
 			return {}
 		out[uniform] = tex
@@ -1172,35 +1185,95 @@ static func card_sig(m: Resource) -> String:
 	return str(m.get_meta(CARD_SIG, "")) if m != null else ""
 
 
-static func prepare_cards(fx) -> Array[Resource]:
+# Issue 4106: pilot card atlas paths (path -> bucket) needed for threaded prefetching.
+static func warm_paths_for(fx = null, only_factions: Array = [], scoped := false) -> Dictionary:
+	if scoped and only_factions.is_empty():
+		return {}
+	var keys: Array = []
+	if not only_factions.is_empty():
+		var seen := {}
+		for raw in only_factions:
+			seen[FactionIds.canon(str(raw))] = true
+		keys.append(HIT)
+		if seen.has("sunward"):
+			keys.append(SUNWARD)
+		if seen.has("glasswrights"):
+			keys.append(GLASS)
+		if seen.has("meridian"):
+			keys.append(MERIDIAN)
+	elif fx != null and "ships" in fx:
+		keys = _card_stock(fx)[0]
+	else:
+		keys = [HIT, SUNWARD, GLASS, MERIDIAN]
+	var out := {}
+	for key in keys:
+		var kstr := str(key)
+		var layers: Variant = event(kstr).get("maps")
+		if not (layers is Dictionary):
+			continue
+		var bucket := _event_bucket(kstr)
+		for layer in layers:
+			var row: Variant = layers[layer]
+			if not (row is Dictionary) or not (row.get("kind") is String):
+				continue
+			for uniform in CHANNELS:
+				var path := _path(str(row["kind"]), CHANNELS[uniform])
+				if ResourceLoader.exists(path, "Texture2D"):
+					out[path] = bucket
+	return out
+
+
+static func prepare_card_tasks(fx) -> Array:
 	var stock := _card_stock(fx)
 	var keys: Array = stock[0]
 	var factions: Array = stock[1]
-	var out: Array[Resource] = []
+	var tasks: Array = []
 	for key in keys:
-		var layers: Variant = event(key).get("maps")
-		if not layers is Dictionary: continue
+		var layers: Variant = event(str(key)).get("maps")
+		if not (layers is Dictionary):
+			continue
 		for layer in layers:
-			var maps := bindings(key, layer)
-			if maps.is_empty(): continue
-			var m := card_material(fx, maps, key == MERIDIAN and layer != "smoke")
-			m.set_shader_parameter("born", fx.now)
-			m.set_shader_parameter("intensity", 0.01)
-			m.set_shader_parameter("extent", 0.5 * fx.unit)
-			m.set_meta(CARD_SIG, event_sig(str(key)))
-			out.append(m)
-	# The kill's hot core takes its faction's fire ramp (set_impact_cells), a small texture made on first use.
+			tasks.append(["layer", str(key), str(layer)])
+	for faction in factions:
+		for ordnance in [false, true]:
+			tasks.append(["ramp", str(faction), ordnance])
+	return tasks
+
+
+static func prepare_card_task(fx, task: Array) -> Resource:
+	var kind := str(task[0])
+	if kind == "layer":
+		var key := str(task[1])
+		var layer := str(task[2])
+		var maps := bindings(key, layer)
+		if maps.is_empty():
+			return null
+		var m := card_material(fx, maps, key == MERIDIAN and layer != "smoke")
+		m.set_shader_parameter("born", fx.now)
+		m.set_shader_parameter("intensity", 0.01)
+		m.set_shader_parameter("extent", 0.5 * fx.unit)
+		m.set_meta(CARD_SIG, event_sig(key))
+		return m
 	var core := bindings(HIT, "core")
-	if not core.is_empty():
-		for faction in factions:
-			for ordnance in [false, true]:
-				var m := card_material(fx, core)
-				m.set_shader_parameter("born", fx.now)
-				m.set_shader_parameter("intensity", 0.01)
-				m.set_shader_parameter("extent", 0.5 * fx.unit)
-				set_impact_cells(m, true, _FactionSrc.new(faction), ordnance)
-				m.set_meta(CARD_SIG, ramp_sig(str(faction)))
-				out.append(m)
+	if core.is_empty():
+		return null
+	var faction := str(task[1])
+	var ordnance := bool(task[2])
+	var rm := card_material(fx, core)
+	rm.set_shader_parameter("born", fx.now)
+	rm.set_shader_parameter("intensity", 0.01)
+	rm.set_shader_parameter("extent", 0.5 * fx.unit)
+	set_impact_cells(rm, true, _FactionSrc.new(faction), ordnance)
+	rm.set_meta(CARD_SIG, ramp_sig(faction))
+	return rm
+
+
+static func prepare_cards(fx) -> Array[Resource]:
+	var out: Array[Resource] = []
+	for task in prepare_card_tasks(fx):
+		var m := prepare_card_task(fx, task)
+		if m != null:
+			out.append(m)
 	return out
 
 

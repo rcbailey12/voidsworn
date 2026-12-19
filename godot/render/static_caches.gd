@@ -24,6 +24,7 @@ const SCRIPTS := [
 	"res://fx/layers/muzzle.gd",   # issue 2436: the muzzle layer's cached fx_weapons script (loaded only when the layer is on)
 	"res://fx/layers/pilot.gd",   # issue 2533: the pilot layer's cached fire ramp textures
 	"res://fx/layers/book.gd",   # issue 3123: weapon layer atlas loads still out (taken back at quit)
+	"res://fx/fx_atlas_stock.gd",   # issue 4106: session-persistent bounded FX atlas stock and pending threaded loads (cleared after book.gd)
 	"res://portraits/portraits.gd",
 	"res://ui/captain_face.gd",
 	"res://world/world.gd",
