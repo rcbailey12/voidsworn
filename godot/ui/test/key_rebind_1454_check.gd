@@ -423,6 +423,12 @@ func _check_battle_rebinding() -> void:
 	await _frames(2)
 	var move_hint: String = str(b._plan_text(ship).get("hint", ""))
 	b._plan_clear()
+	var rot_t0 := Time.get_ticks_msec()
+	while (not b._can_act() or b.sel != ship) and Time.get_ticks_msec() - rot_t0 < 10000:
+		if b.sel != ship and b._can_act():
+			b.select(ship, "roster")
+		await process_frame
+	b.hover = Vector2i(99999, 99999)
 	b._rotate(1)
 	await _frames(2)
 	var turn_hint: String = str(b._plan_text(ship).get("hint", ""))

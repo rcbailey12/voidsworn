@@ -7634,8 +7634,12 @@ func _replay_threat_order(action: Callable, id: String, order_round: int) -> voi
 	action.call()
 
 
+func _hud_key_bindings_open() -> bool:
+	return is_instance_valid(hud) and is_instance_valid(hud.get("key_bindings_drawer"))
+
+
 func _battle_modal_open() -> bool:
-	return is_instance_valid(hud) and (is_instance_valid(hud.menu) or is_instance_valid(hud.ask_panel) or is_instance_valid(hud.get("endcard")) or hud.is_key_bindings_open())
+	return is_instance_valid(hud) and (is_instance_valid(hud.menu) or is_instance_valid(hud.ask_panel) or is_instance_valid(hud.get("endcard")) or _hud_key_bindings_open())
 
 
 func _replay_threat_inputs(g: int) -> void:
@@ -7987,7 +7991,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and (warming or hud.get("load_cover") != null):
 		get_viewport().set_input_as_handled()
 		return
-	if is_instance_valid(hud) and hud.is_key_bindings_open():
+	if _hud_key_bindings_open():
 		return
 	if opening and ((e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventKey and (e as InputEventKey).pressed)):
 		_end_opening()
@@ -9823,7 +9827,7 @@ func _on_action(name: String, arg) -> void:
 			hud.hide_end()
 			_finish(result)
 		"retreat":
-			if can_retreat and _can_act() and hud.menu == null and not hud.is_key_bindings_open():
+			if can_retreat and _can_act() and hud.menu == null and not _hud_key_bindings_open():
 				var cost := "Leave this battle?"
 				if in_campaign:
 					cost = "Return to the previous stop. Each surviving ship loses 10% of its maximum hull."
@@ -11016,7 +11020,7 @@ func _process(dt: float) -> void:
 	game_t += dt
 	if not torp_ft.is_empty():
 		_torp_ft_step(dt)
-	cam.keyboard_enabled = not warming and not ended and (hud == null or (hud.menu == null and hud.get("endcard") == null and not hud.is_key_bindings_open()))
+	cam.keyboard_enabled = not warming and not ended and (hud == null or (hud.menu == null and hud.get("endcard") == null and not _hud_key_bindings_open()))
 	if showcase_ready and not reduce_motion:
 		cam.a += dt * 0.035
 	# issue 1777 (Ship Look V2): the key light's shadow reach follows the zoom, so its cascades spend their texels on the
