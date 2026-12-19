@@ -6,6 +6,7 @@ const UiScale := preload("res://ui/ui_scale.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const FactionIds := preload("res://rules/faction_ids.gd")   # R590: a save written before Wave 3.2 names factions by their old ids
+const TablesLoader := preload("res://rules/tables_loader.gd")
 const Kit := preload("res://ui/theme/orders_kit.gd")   # issue 1217: the shared front-end kit (fonts, buttons, rows, sound)
 const T3 := preload("res://ui/theme/t3_kit.gd")   # issue 3892: the Tier 3 kit's frame and settings controls (ST-4)
 const SKY_READ := preload("res://render/sky_read.gd")
@@ -320,23 +321,25 @@ func _save_summary() -> Dictionary:
 	var has_run: bool = camp._has_run(d.get("run"))
 	var broken: bool = camp.jt(d.get("brokenRun"))
 	return {"has_run": has_run, "brokenRun": broken,
-		"preview": _run_preview(d["run"], camp.TABLES_PATH) if has_run and not broken else "",
+		"preview": _run_preview(d["run"], TablesLoader.RULES_TABLES_PATH) if has_run and not broken else "",
 		"used_backup": recovery.get("used_backup", false), "playtest": on}
 
 
 # Keep only display names across resizes. The slot and its fleet are never cached.
 var _faction_names := {}
 
-func _load_faction_names(tables_path: String) -> Dictionary:
-	if _faction_names.is_empty() and FileAccess.file_exists(tables_path):
-		var data = JSON.parse_string(FileAccess.get_file_as_string(tables_path))
-		if data is Dictionary and data.get("tables") is Dictionary:
-			var tables: Dictionary = data["tables"]
-			var factions = tables.get("FACTIONS")
-			if factions is Dictionary:
-				for id in factions:
-					if factions[id] is Dictionary:
-						_faction_names[id] = str(factions[id].get("n", "Fleet"))
+func _load_faction_names(tables_path: String = TablesLoader.RULES_TABLES_PATH) -> Dictionary:
+	if _faction_names.is_empty():
+		var path := TablesLoader.RULES_TABLES_PATH if tables_path == TablesLoader.CAMPAIGN_TABLES_PATH else tables_path
+		if FileAccess.file_exists(path):
+			var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+			if data is Dictionary and data.get("tables") is Dictionary:
+				var tables: Dictionary = data["tables"]
+				var factions = tables.get("FACTIONS")
+				if factions is Dictionary:
+					for id in factions:
+						if factions[id] is Dictionary:
+							_faction_names[id] = str(factions[id].get("n", "Fleet"))
 	return _faction_names
 
 

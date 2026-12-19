@@ -2,9 +2,30 @@
 // Keep authored key and array order. Only the top level of each table is split into rows.
 const crypto = require('crypto');
 const fs = require('fs');
+const path = require('path');
 const { execFileSync } = require('child_process');
 const { isDeepStrictEqual: equal } = require('util');
 const TABLE_PATHS = ['godot/rules/data/tables.json', 'godot/campaign/data/campaign_tables.json'];
+// Issue 4099 (Tech Debt Wave 3B): campaign_tables.json stores only these 16 campaign-only overlay tables.
+// Every shared and battle table lives exclusively in godot/rules/data/tables.json.
+const CAMPAIGN_ONLY_KEYS = [
+  'ADMIRAL_RANK_WORDS',
+  'BOON_D',
+  'BOON_FX',
+  'CAUSE_WORD',
+  'CMD_TEXT',
+  'HUNTER_BEAT_SEEN',
+  'HUNTER_CARRY',
+  'KIND_WORD',
+  'MAP_NAME',
+  'NODE_INFO',
+  'REWARD_DEF',
+  'RUN_ENDING',
+  'SERVICE_STOPS',
+  'TEL_KEY',
+  'TIPS',
+  'WIN_TITLE',
+];
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const field = (k, v) => `${JSON.stringify(k)}: ${v}`;
 
@@ -87,10 +108,26 @@ if (require.main === module) {
     }
     const stage = (n, p) => JSON.parse(execFileSync('git', ['cat-file', 'blob', `:${n}:${p}`], { encoding: 'utf8' }));
     // Read and validate every stage before touching any file. Git keeps all stages until the runner adds the result.
+    const mergedByPath = new Map();
     const writes = paths.map(p => {
       const [base, ours, theirs] = [1, 2, 3].map(n => stage(n, p));
-      return [p, formatTables(priority === 'ours' ? mergeTables(base, ours, theirs) : mergeTables(base, theirs, ours))];
+      const merged = priority === 'ours' ? mergeTables(base, ours, theirs) : mergeTables(base, theirs, ours);
+      mergedByPath.set(p, merged);
+      return [p, formatTables(merged)];
     });
+    // Issue 4099: refuse any merge that introduces overlapping top-level keys with the sibling table file.
+    const docFor = p => {
+      if (mergedByPath.has(p)) return mergedByPath.get(p);
+      return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null;
+    };
+    const rulesDoc = docFor(TABLE_PATHS[0]);
+    const campDoc = docFor(TABLE_PATHS[1]);
+    if (object(rulesDoc?.tables) && object(campDoc?.tables)) {
+      const overlap = findOverlap(rulesDoc.tables, campDoc.tables);
+      if (overlap.length) {
+        throw new Error(`merged tables overlap between ${TABLE_PATHS[0]} and ${TABLE_PATHS[1]}: ${overlap.join(', ')}`);
+      }
+    }
     for (const [p, body] of writes) fs.writeFileSync(p, body);
   } catch (e) {
     console.error(`Table merge left for the agent: ${e.message}`);
@@ -98,4 +135,24 @@ if (require.main === module) {
   }
 }
 
-module.exports = { TABLE_PATHS, formatTables, seal, mergeTables };
+function findOverlap(rulesTables, campaignTables) {
+  return Object.keys(campaignTables).filter(k => Object.hasOwn(rulesTables, k)).sort();
+}
+
+function loadMergedTables(repoRoot = path.resolve(__dirname, '../../..')) {
+  const rulesDoc = JSON.parse(fs.readFileSync(path.join(repoRoot, TABLE_PATHS[0]), 'utf8'));
+  const campDoc = JSON.parse(fs.readFileSync(path.join(repoRoot, TABLE_PATHS[1]), 'utf8'));
+  if (!object(rulesDoc?.tables) || seal(rulesDoc.tables) !== rulesDoc.sha256) {
+    throw new Error(`${TABLE_PATHS[0]} has an invalid table seal`);
+  }
+  if (!object(campDoc?.tables) || seal(campDoc.tables) !== campDoc.sha256) {
+    throw new Error(`${TABLE_PATHS[1]} has an invalid table seal`);
+  }
+  const overlap = findOverlap(rulesDoc.tables, campDoc.tables);
+  if (overlap.length) {
+    throw new Error(`duplicate table keys between ${TABLE_PATHS[0]} and ${TABLE_PATHS[1]}: ${overlap.join(', ')}`);
+  }
+  return { ...rulesDoc.tables, ...campDoc.tables };
+}
+
+module.exports = { TABLE_PATHS, CAMPAIGN_ONLY_KEYS, formatTables, seal, mergeTables, findOverlap, loadMergedTables };
