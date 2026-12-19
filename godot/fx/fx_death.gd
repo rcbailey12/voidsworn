@@ -1541,9 +1541,10 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
 			if mer_small_bay and i != lance_b:
-				# Issue 4103: small Meridian open-bay escorts (e.g. Frigate H7_23) place transverse seams inside
-				# straight modular collar grooves with minimal path wobble (~0.009 L). Break out of the collar with
-				# a bounded diagonal yaw, V-kink, and 3-octave jagged waves while keeping every piece intact.
+				# Issue 4103: non-flagship Meridian open-bay escorts (Frigate H7_23 and Destroyer H8_23) place
+				# transverse seams inside straight modular collar grooves with minimal path wobble (~0.009 to 0.016 L).
+				# Break out of the collar with a bounded diagonal yaw, V-kink, and 3-octave jagged waves while
+				# keeping every piece intact.
 				var s_yaw: float = clampf(yaw * 0.72, -deg_to_rad(24.0), deg_to_rad(24.0))
 				var s_k: float = clampf(k * 0.55, -0.45, 0.45)
 				var s_amp: float = L * 0.032
@@ -1562,6 +1563,9 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 				breaks[-1]["zk"] = zk
 				breaks[-1]["k"] = s_k
 				breaks[-1]["waves"] = _waves(r, L, s_amp, 3, 0.22)
+				if s.death_tier == "destroyer":
+					breaks[-1]["skew_end_cap"] = true
+					breaks[-1]["seam_x"] = base_at.x
 			elif transverse[i].has("path"):
 				# issue 600 (R226): the tear follows the seam's authored plan path (it kinks round the machines), torn by the
 				# waves; the path is the kink, so no extra V
@@ -1883,14 +1887,14 @@ static func _uses_label_split(s) -> bool:
 	return true
 
 
-# Issue 4103: small Meridian open-bay escorts (e.g. Frigate H7_23) have a wide, shallow slab hull whose
-# transverse seams sit inside straight modular collar grooves with thin built skin (wreck_skin_ratio ~ 0.0063).
-# Giving them a bounded jagged tear, dorsal-flank blast bite with thrown fragments, thicker forged lip, and
-# visible torn petals matches the open-bay breakup read of H8_23, H9_23, and H10_23 without altering larger classes.
+# Issue 4103: non-flagship Meridian open-bay escorts (Frigate H7_23 and Destroyer H8_23) have transverse seams
+# sitting inside straight modular collar grooves. Giving them a bounded jagged tear, dorsal-flank blast bite with
+# thrown fragments, floored forged lip thickness (>= 0.011 L), and visible torn petals matches the open-bay
+# breakup read of H9_23 and H10_23 without altering larger classes, flagships, squadrons, or other factions.
 static func _meridian_small_open_bay(s) -> bool:
 	if is_same(s, null) or is_same(s.hull, null):
 		return false
-	if s.faction != "meridian" or s.death_big or s.death_tier != "small" or not s.hull.authored or s.hull.wreck_skin_ratio <= 0.0:
+	if s.faction != "meridian" or s.death_big or not (s.death_tier in ["small", "destroyer"]) or not s.hull.authored or s.hull.wreck_skin_ratio <= 0.0:
 		return false
 	for seam: Dictionary in s.hull.seams:
 		if seam.has("span"):
@@ -6582,6 +6586,29 @@ static func _sunward_carve_interior_surface(arr: Array, plan: Dictionary, peel_z
 # carve only buried transverse (|nx| > 0.85) skin and room_finish triangles within [-0.015 L, +0.045 L].
 # Genuine exterior step faces outside the opposing piece (e.g. H8_23 BLOCK shoulders, H9_23 canyon aft wall,
 # H10_23 twin-rail gap and wedge rail steps) lie outside the shared cross-section and stay untouched.
+static func _end_cap_break_x(br: Dictionary, z: float, bx: float) -> float:
+	if br.has("path"):
+		return _break_x(br, z)
+	if not bool(br.get("skew_end_cap", false)):
+		return bx
+	var at: Vector3 = br["at"]
+	var n: Vector3 = br["n"]
+	var side: Vector3 = br["side"]
+	var k: float = float(br.get("k", 0.0))
+	var zk: float = float(br.get("zk", 0.0))
+	var dz: float = z - at.z
+	var nx: float = n.x
+	if absf(nx) < 0.2:
+		return bx
+	var d1: float = nx - k * side.x
+	var dx1: float = (-dz * n.z + k * (dz * side.z - zk)) / d1 if absf(d1) > 1e-4 else 0.0
+	if dx1 * side.x + dz * side.z - zk >= 0.0:
+		return at.x + dx1
+	var d2: float = nx + k * side.x
+	var dx2: float = (-dz * n.z - k * (dz * side.z - zk)) / d2 if absf(d2) > 1e-4 else 0.0
+	return at.x + dx2
+
+
 static func _end_cap_outer_clearance(tm: TriangleMesh, q: Vector3, skin_w: float, max_need: float = INF) -> float:
 	var min_clear: float = INF
 	var solid_cap: float = maxf(skin_w * 1.65, 0.02)
@@ -6700,8 +6727,16 @@ static func _end_cap_carve_surface(arr: Array, specs: Array, L: float, normal_mi
 			var br: Dictionary = sp["br"]
 			var in_s: float = float(sp["inward_sign"])
 			var d_bx: float = (cen0.x - float(sp["bx"])) * in_s
-			var d_br: float = (cen0.x - _break_x(br, cen0.z)) * in_s if br.has("path") else d_bx
-			var in_band: bool = (d_bx >= d_lo and d_bx <= d_hi) or (d_br >= d_lo and d_br <= d_hi)
+			var d_br: float = d_bx
+			var in_seam := false
+			if br.has("path"):
+				d_br = (cen0.x - _break_x(br, cen0.z)) * in_s
+			elif bool(br.get("skew_end_cap", false)):
+				d_br = _break_f(br, cen0) * in_s
+				if br.has("seam_x"):
+					var d_seam: float = (cen0.x - float(br["seam_x"])) * in_s
+					in_seam = d_seam >= d_lo and d_seam <= d_hi
+			var in_band: bool = (d_bx >= d_lo and d_bx <= d_hi) or (d_br >= d_lo and d_br <= d_hi) or in_seam
 			if not in_band:
 				continue
 			var t_ylo: float = minf(pa0.y, minf(pb0.y, pc0.y))
@@ -6830,6 +6865,7 @@ static func _end_cap_has_candidate(pc: Dictionary, br: Dictionary, bx: float, in
 	var d_lo: float = -L * 0.015
 	var d_hi: float = L * 0.055
 	var has_path: bool = br.has("path")
+	var skew_cap: bool = not has_path and bool(br.get("skew_end_cap", false))
 	for sd: Dictionary in pc["surfs"]:
 		var is_skin: bool = bool(sd.get("skin", false))
 		var is_liner: bool = bool(sd.get("room_finish", false)) and not sd.has("joint_face")
@@ -6852,8 +6888,12 @@ static func _end_cap_has_candidate(pc: Dictionary, br: Dictionary, bx: float, in
 			var pc_v: Vector3 = vl[ic]
 			var cen: Vector3 = (pa + pb + pc_v) / 3.0
 			var d_bx: float = (cen.x - bx) * inward_sign
-			var d_br: float = (cen.x - _break_x(br, cen.z)) * inward_sign if has_path else d_bx
-			if not ((d_bx >= d_lo and d_bx <= d_hi) or (d_br >= d_lo and d_br <= d_hi)):
+			var d_br: float = (cen.x - _break_x(br, cen.z)) * inward_sign if has_path else (_break_f(br, cen) * inward_sign if skew_cap else d_bx)
+			var in_seam := false
+			if skew_cap and br.has("seam_x"):
+				var d_seam: float = (cen.x - float(br["seam_x"])) * inward_sign
+				in_seam = d_seam >= d_lo and d_seam <= d_hi
+			if not ((d_bx >= d_lo and d_bx <= d_hi) or (d_br >= d_lo and d_br <= d_hi) or in_seam):
 				continue
 			if maxf(pa.y, maxf(pb.y, pc_v.y)) < y_lo or minf(pa.y, minf(pb.y, pc_v.y)) > y_hi:
 				continue
@@ -6873,6 +6913,21 @@ static func _end_cap_break_slab_tm(pieces: Array, br: Dictionary, bx: float, L: 
 		for pt_p: Vector2 in br["path"]:
 			if pt_p.x < x_lo: x_lo = pt_p.x
 			if pt_p.x > x_hi: x_hi = pt_p.x
+	elif bool(br.get("skew_end_cap", false)):
+		if br.has("seam_x"):
+			var sx_s: float = float(br["seam_x"])
+			if sx_s < x_lo:
+				x_lo = sx_s
+			if sx_s > x_hi:
+				x_hi = sx_s
+		var cz_s: float = float(br.get("cz", (br["at"] as Vector3).z))
+		var hw_s: float = float(br.get("hw", L * 0.25))
+		for gz_s: float in [cz_s - hw_s, cz_s, cz_s + hw_s]:
+			var xs_s: float = _end_cap_break_x(br, gz_s, bx)
+			if xs_s < x_lo:
+				x_lo = xs_s
+			if xs_s > x_hi:
+				x_hi = xs_s
 	var pad: float = L * 0.08
 	x_lo -= pad
 	x_hi += pad
@@ -7027,6 +7082,8 @@ static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope:
 			var rm_zlo := INF; var rm_zhi := -INF
 			var pc_sk_ylo := INF; var pc_sk_yhi := -INF
 			var pc_sk_zlo := INF; var pc_sk_zhi := -INF
+			var skew_cap_b: bool = not br.has("path") and bool(br.get("skew_end_cap", false)) and br.has("seam_x")
+			var seam_x_b: float = float(br["seam_x"]) if skew_cap_b else bx
 			for sd_p: Dictionary in pc["surfs"]:
 				var is_sk_p: bool = bool(sd_p.get("skin", false))
 				var is_rm_p: bool = bool(sd_p.get("interior", false)) and not bool(sd_p.get("room_finish", false)) and not sd_p.has("joint_face")
@@ -7036,14 +7093,15 @@ static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope:
 				for v_p: Vector3 in vs_p:
 					if not v_p.is_finite():
 						continue
-					var br_x_p: float = _break_x(br, v_p.z) if br.has("path") else bx
+					var br_x_p: float = _end_cap_break_x(br, v_p.z, bx)
 					var d_p: float = (v_p.x - br_x_p) * inward_sign
-					if is_rm_p and d_p >= -L * 0.02 and d_p <= L * 0.09:
+					var d_sp: float = (v_p.x - seam_x_b) * inward_sign if skew_cap_b else d_p
+					if is_rm_p and ((d_p >= -L * 0.02 and d_p <= L * 0.09) or (skew_cap_b and d_sp >= -L * 0.02 and d_sp <= L * 0.09)):
 						if v_p.y < rm_ylo: rm_ylo = v_p.y
 						if v_p.y > rm_yhi: rm_yhi = v_p.y
 						if v_p.z < rm_zlo: rm_zlo = v_p.z
 						if v_p.z > rm_zhi: rm_zhi = v_p.z
-					elif is_sk_p and d_p >= L * 0.005 and d_p <= L * 0.09:
+					elif is_sk_p and ((d_p >= L * 0.005 and d_p <= L * 0.09) or (skew_cap_b and d_sp >= L * 0.005 and d_sp <= L * 0.09)):
 						if v_p.y < pc_sk_ylo: pc_sk_ylo = v_p.y
 						if v_p.y > pc_sk_yhi: pc_sk_yhi = v_p.y
 						if v_p.z < pc_sk_zlo: pc_sk_zlo = v_p.z
@@ -7059,9 +7117,10 @@ static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope:
 				for v_o: Vector3 in vs_o:
 					if not v_o.is_finite():
 						continue
-					var br_x_o: float = _break_x(br, v_o.z) if br.has("path") else bx
+					var br_x_o: float = _end_cap_break_x(br, v_o.z, bx)
 					var d_o: float = (v_o.x - br_x_o) * (-inward_sign)
-					if d_o >= L * 0.005 and d_o <= L * 0.09:
+					var d_so: float = (v_o.x - seam_x_b) * (-inward_sign) if skew_cap_b else d_o
+					if (d_o >= L * 0.005 and d_o <= L * 0.09) or (skew_cap_b and d_so >= L * 0.005 and d_so <= L * 0.09):
 						if v_o.y < opp_sk_ylo: opp_sk_ylo = v_o.y
 						if v_o.y > opp_sk_yhi: opp_sk_yhi = v_o.y
 						if v_o.z < opp_sk_zlo: opp_sk_zlo = v_o.z
@@ -7101,7 +7160,7 @@ static func _breach_internal_end_caps(pieces: Array, plan: Dictionary, envelope:
 					var gy: float = lerpf(y_lo, y_hi, float(iy) / float(ny - 1))
 					for iz: int in nz:
 						var gz: float = lerpf(z_lo, z_hi, float(iz) / float(nz - 1))
-						var br_xz: float = _break_x(br, gz) if br.has("path") else bx
+						var br_xz: float = _end_cap_break_x(br, gz, bx)
 						var q_pc := Vector3(br_xz + inward_sign * off_pc, gy, gz)
 						var q_opp := Vector3(br_xz - inward_sign * off_opp, gy, gz)
 						var c_pc: float = _end_cap_outer_clearance(ray_tm, q_pc, skin_w, max_need)
