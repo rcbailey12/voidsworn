@@ -6,7 +6,7 @@ const GUARD = preload("res://tools/ci/check_guard.gd")
 # 2. the per-section cap keeps the heavy and the newest marks, not the oldest (F1.3)
 # 3. a bomber run leaves a mark (F1.4)
 # 4. a turret's turning mesh is never gathered into the static damage rebuild (F3.4)
-# 5. only the meshes a damage entry reaches lose their automatic LOD (F1.5)
+# 5. damaged and untouched meshes both keep their automatic LOD (issue 3221)
 # 6. the stage 4 hole is BREACH.STAGE4_HOLE_L of the ship's length (F1.2)
 # 7. a breach anchor under a turret's foot moves off it, so no whole turret stands over a stage 4 hole
 const FX := preload("res://fx/fx.gd")
@@ -176,10 +176,10 @@ func _run() -> void:
 	check(not c._orig.is_empty() and hull_in, "the hull mesh is gathered for damage")
 	check(not gathered, "a turret's turning mesh is never gathered into the static damage")
 
-	# 5. LOD: the hit hull draws full detail, the untouched tail keeps its own LOD
+	# 5. LOD (issue 3221): damaged meshes keep their automatic LOD; SH.MARK uses view-space depth bias instead of lod_bias=128
 	var hm: MeshInstance3D = row2[1]
 	var tail: MeshInstance3D = row2[2]
-	check(hm.lod_bias >= 128.0, "the damaged mesh draws its full detail")
+	check(hm.lod_bias < 2.0, "the damaged mesh keeps its automatic LOD (%.1f)" % hm.lod_bias)
 	check(tail.lod_bias < 2.0, "a mesh no damage reaches keeps its automatic LOD (%.1f)" % tail.lod_bias)
 
 	# 7. a breach under a turret's foot moves to the footprint's edge, onto the plating

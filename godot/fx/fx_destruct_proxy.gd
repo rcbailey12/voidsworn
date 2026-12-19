@@ -14,8 +14,9 @@ extends RefCounted
 const LEAF := 64            # triangles per patch
 const GROUP := 32           # patches per group
 const MIN_TRIS := 20000     # surfaces at least this dense use the stand-in
-const CACHE_MAX := 24       # wound stand-ins kept for the session (one per hull surface), least recently used goes first
-const CUT_MAX := 4          # death-cut stand-ins kept apart from them (a wounded hull's cut rarely repeats; Duet, PR 3093)
+const CACHE_MAX := 64       # wound stand-ins kept for the session (one per hull surface), least recently used goes first
+const CUT_MAX := 8          # death-cut stand-ins kept apart from them (a wounded hull's cut rarely repeats; Duet, PR 3093)
+const LOD_CACHE_MAX := 256  # decoded surface LOD maps kept for the session (weak-ref keyed to source ArrayMesh)
 const SOUP_MAX := 1500000   # lifted overlay vertices kept across every stand-in (about 36 MB), least recently used out
 
 # patch flags
@@ -30,6 +31,8 @@ const O_IN := 2
 static var enabled_override := -1   # probes and checks: 1 on, 0 off, -1 the default (on unless VS_DESTRUCT_PROXY=0)
 static var _cache := {}
 static var _surface_boxes := {}     # immutable mesh ID and surface -> local AABB, no mesh references
+static var _surface_lods := {}      # [mesh ID, surface] -> [{float: PackedInt32Array}, WeakRef(mesh)]
+static var _surface_lod_order: Array = []
 static var _order: Array = []       # _cache keys, least recently used first
 static var _cut_cache := {}
 static var _cut_order: Array = []
@@ -69,6 +72,8 @@ static func clear_static() -> void:
 			_drop(entry)
 	_cache.clear()
 	_surface_boxes.clear()
+	_surface_lods.clear()
+	_surface_lod_order.clear()
 	_order.clear()
 	_cut_cache.clear()
 	_cut_order.clear()
@@ -113,6 +118,101 @@ static func surface_box(sd: Dictionary) -> AABB:
 		_surface_boxes[key] = box
 	_mutex.unlock()
 	return _surface_bounds(xf, box)
+
+
+# Decode and cache each imported surface's LOD index buffers once per source ArrayMesh and surface index.
+# Must be called on the main thread (gather); returns an immutable {edge_length: PackedInt32Array} map.
+static func surface_lods(am: ArrayMesh, si: int) -> Dictionary:
+	if am == null or si < 0 or si >= am.get_surface_count():
+		return {}
+	var rid := am.get_rid()
+	if not rid.is_valid():
+		return {}
+	var key: Array = [am.get_instance_id(), si, am.surface_get_array_len(si), am.surface_get_array_index_len(si)]
+	_mutex.lock()
+	var generation := _gen
+	var got: Variant = _surface_lods.get(key)
+	if got is Array:
+		var got_arr: Array = got
+		var wr: WeakRef = got_arr[1] as WeakRef
+		if not is_same(wr, null) and not is_same(wr.get_ref(), null):
+			if _surface_lod_order.is_empty() or _surface_lod_order[_surface_lod_order.size() - 1] != key:
+				_surface_lod_order.erase(key)
+				_surface_lod_order.append(key)
+			var hit: Dictionary = got_arr[0] as Dictionary
+			_mutex.unlock()
+			return hit
+	_mutex.unlock()
+	var surf: Dictionary = RenderingServer.mesh_get_surface(rid, si)
+	var lods := _decode_surface_lods(surf)
+	_mutex.lock()
+	if generation == _gen:
+		_surface_lods[key] = [lods, weakref(am)]
+		_surface_lod_order.erase(key)
+		_surface_lod_order.append(key)
+		while _surface_lod_order.size() > LOD_CACHE_MAX:
+			var old_key: Variant = _surface_lod_order.pop_front()
+			_surface_lods.erase(old_key)
+	_mutex.unlock()
+	return lods
+
+
+static func _decode_surface_lods(surf: Dictionary) -> Dictionary:
+	var out := {}
+	if surf.is_empty():
+		return out
+	var raw_lods: Variant = surf.get("lods")
+	if raw_lods is Dictionary:
+		for k: Variant in (raw_lods as Dictionary):
+			var edge := float(k)
+			var v: Variant = (raw_lods as Dictionary)[k]
+			if is_finite(edge) and edge > 0.0 and v is PackedInt32Array:
+				var ia: PackedInt32Array = v
+				if ia.size() >= 3 and ia.size() % 3 == 0:
+					out[edge] = ia
+		return out
+	if not (raw_lods is Array):
+		return out
+	var lod_list: Array = raw_lods
+	if lod_list.is_empty():
+		return out
+	var idata: Variant = surf.get("index_data")
+	var icnt: int = int(surf.get("index_count", 0))
+	var vcnt: int = int(surf.get("vertex_count", 0))
+	var use_32 := vcnt > 65536
+	if icnt > 0 and idata is PackedByteArray:
+		var ibytes: int = (idata as PackedByteArray).size()
+		if ibytes == icnt * 4:
+			use_32 = true
+		elif ibytes == icnt * 2:
+			use_32 = false
+	for item: Variant in lod_list:
+		if not (item is Dictionary):
+			continue
+		var entry: Dictionary = item
+		var edge := float(entry.get("edge_length", 0.0))
+		if not is_finite(edge) or edge <= 0.0:
+			continue
+		var raw_idx: Variant = entry.get("index_data")
+		var ia := PackedInt32Array()
+		if raw_idx is PackedInt32Array:
+			ia = raw_idx
+		elif raw_idx is PackedByteArray:
+			var bytes: PackedByteArray = raw_idx
+			if use_32:
+				if bytes.size() < 12 or (bytes.size() & 3) != 0:
+					continue
+				ia = bytes.to_int32_array()
+			else:
+				if bytes.size() < 6 or (bytes.size() & 1) != 0:
+					continue
+				var cnt: int = bytes.size() >> 1
+				ia.resize(cnt)
+				for i in cnt:
+					ia[i] = bytes.decode_u16(i << 1)
+		if ia.size() >= 3 and ia.size() % 3 == 0:
+			out[edge] = ia
+	return out
 
 
 # Float32 centre plus half-diagonal bounds the magnitude of every vertex.
@@ -287,8 +387,9 @@ static func _get_or_build(cache: Dictionary, order: Array, cap: int, key: Array,
 			var got_arr: Array = got
 			var wr: WeakRef = got_arr[1] as WeakRef
 			if not is_same(wr, null) and not is_same(wr.get_ref(), null):
-				order.erase(key)
-				order.append(key)
+				if order.is_empty() or order[order.size() - 1] != key:
+					order.erase(key)
+					order.append(key)
 				var hit: Stand = got_arr[0] as Stand
 				_mutex.unlock()
 				return hit
@@ -384,9 +485,15 @@ static func build(P: PackedVector3Array, idx: PackedInt32Array, N: PackedVector3
 		hi = hi.max(p)
 	var span := (hi - lo).max(Vector3.ONE * 1e-6)
 	st.span = span.length()
-	var inv := xf.affine_inverse()
-	for p: Vector3 in P:
-		st.rmax = maxf(st.rmax, (inv * p).length())
+	var rmax2 := 0.0
+	if xf == Transform3D.IDENTITY:
+		for p: Vector3 in P:
+			rmax2 = maxf(rmax2, p.length_squared())
+	else:
+		var inv := xf.affine_inverse()
+		for p: Vector3 in P:
+			rmax2 = maxf(rmax2, (inv * p).length_squared())
+	st.rmax = sqrt(rmax2)
 	var sc := Vector3(1023.0, 1023.0, 1023.0) / span
 	var codes := PackedInt64Array()
 	codes.resize(nt)
@@ -590,9 +697,11 @@ static func gather(st: Stand, ents: Array, tess_min: float, slack := 0.0, pmarks
 			var fl := 0
 			for ei: int in gents:
 				var rr: PackedFloat32Array = reach[ei]
-				var d := lc.distance_to(cs[ei])
-				if d > rr[0] + lr:
+				var r0: float = rr[0] + lr
+				var d2 := lc.distance_squared_to(cs[ei])
+				if d2 > r0 * r0:
 					continue
+				var d := sqrt(d2)
 				var M: Mark = marks[ei]
 				sub.append(ents[ei])
 				sub_m.append(M)

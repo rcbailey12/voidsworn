@@ -22,6 +22,26 @@ var _zoom := 1.0
 var _cell_widths := PackedFloat32Array()
 var _medium: Font = GS.sheet_medium()
 var _num: Font = GS.num()
+# Last anchor, hull keep-out, and size actually placed by ship_plate_layer.gd (dirty-skip reference).
+var _placed_anchor := Vector2(INF, INF)
+var _placed_avoid := Rect2()
+var _placed_size := Vector2(-1.0, -1.0)
+# Live presentation cache for allocation-free per-frame updates from battle.gd (avoids state == data alias trap).
+var redraw_count := 0
+var _live_init := false
+var _base_ref: Dictionary = {}
+var _base_sections: Array = []
+var _base_sections_sig := 0
+var _base_sections_sig_valid := false
+var _base_gen_lost := false
+var _base_shield_max := -1.0
+var _up := false
+var _disabled := false
+var _crippled := false
+var _spent := false
+var _shield := -1.0
+var _hull_fraction := -1.0
+var _odds := -2
 
 
 func _init() -> void:
@@ -29,11 +49,120 @@ func _init() -> void:
 	visible = false
 
 
+static func _sections_sig(sections: Array) -> int:
+	var h := ((2166136261 ^ sections.size()) * 16777619) & 0xFFFFFFFF
+	for i in sections.size():
+		var part_v: Variant = sections[i]
+		if not (part_v is Dictionary):
+			h = ((h ^ (hash(part_v) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+			continue
+		var part: Dictionary = part_v
+		h = ((h ^ (hash(float(part.get("fraction", 0.0))) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+		var flags := (1 if bool(part.get("lost", false)) else 0) \
+			| (2 if bool(part.get("broken", false)) else 0) \
+			| (4 if bool(part.get("disabled", false)) else 0)
+		h = ((h ^ flags) * 16777619) & 0xFFFFFFFF
+		var cell_v: Variant = part.get("cell", "")
+		var cell_h := ((cell_v as String).hash() if cell_v is String else hash(cell_v)) & 0xFFFFFFFF
+		h = ((h ^ cell_h) * 16777619) & 0xFFFFFFFF
+		h = ((h ^ (hash(float(part.get("hp", -1.0))) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+		h = ((h ^ (hash(float(part.get("max", -1.0))) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+		h = ((h ^ (hash(float(part.get("max_hp", -1.0))) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+		h = ((h ^ (hash(float(part.get("armor", -1.0))) & 0xFFFFFFFF)) * 16777619) & 0xFFFFFFFF
+	return h
+
+
 func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float) -> void:
 	var zoom := lerpf(0.7, 1.0, clampf((distance - 26.0) / 74.0, 0.0, 1.0)) if show_full else 1.0
-	if state == data and full == show_full and _zoom == zoom and _k == ui_scale:
+	if not _live_init and full == show_full and _zoom == zoom and _k == ui_scale and state == data:
+		if not show_full:
+			return
+		var sec_v: Variant = data.get("sections")
+		var sec_sig := _sections_sig(sec_v as Array) if sec_v is Array else 0
+		if _base_sections_sig_valid and _base_sections_sig == sec_sig:
+			return
+		_base_sections_sig = sec_sig
+		_base_sections_sig_valid = true
+		state = data.duplicate()
+		_apply_layout(show_full, zoom, ui_scale)
 		return
-	state = data
+	_live_init = false
+	if show_full:
+		var sec_v2: Variant = data.get("sections")
+		_base_sections_sig = _sections_sig(sec_v2 as Array) if sec_v2 is Array else 0
+		_base_sections_sig_valid = true
+	else:
+		_base_sections_sig_valid = false
+	# Shallow copy keeps typed Array[Dictionary] sections intact while preventing in-place caller mutations from
+	# aliasing state and silently passing state == data on subsequent frames.
+	state = data.duplicate()
+	_apply_layout(show_full, zoom, ui_scale)
+
+
+# Allocation-free hot-path presenter for battle._ship_plates(): compares scalar, reference, and (for full plates
+# only, since compact pip markers never render sections) section signature fields directly, mutating the plate's
+# own state dictionary in place only when a displayed value actually changes.
+func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, spent: bool,
+		shield: float, hull_fraction: float, odds: int, show_full: bool, distance: float, ui_scale: float) -> void:
+	var zoom := lerpf(0.7, 1.0, clampf((distance - 26.0) / 74.0, 0.0, 1.0)) if show_full else 1.0
+	var sections: Array = base["sections"]
+	var gen_lost := bool(base["generator_lost"])
+	var shield_max := float(base["shield_max"])
+	if _live_init and is_same(_base_ref, base) and is_same(_base_sections, sections) \
+			and _base_gen_lost == gen_lost and _base_shield_max == shield_max \
+			and _up == up and _disabled == disabled and _crippled == crippled and _spent == spent \
+			and _shield == shield and _hull_fraction == hull_fraction and _odds == odds \
+			and full == show_full and _zoom == zoom and _k == ui_scale:
+		if not show_full:
+			return
+		var sec_sig := _sections_sig(sections)
+		if _base_sections_sig_valid and _base_sections_sig == sec_sig:
+			return
+		_base_sections_sig = sec_sig
+		_base_sections_sig_valid = true
+		_apply_layout(show_full, zoom, ui_scale)
+		return
+	if not _live_init or not is_same(_base_ref, base):
+		state = {
+			"name": base["name"],
+			"friend": base["friend"],
+			"sections": sections,
+			"hunter": base["hunter"],
+			"shield_max": shield_max,
+			"generator_lost": gen_lost,
+		}
+		_base_ref = base
+	else:
+		state["sections"] = sections
+		state["shield_max"] = shield_max
+		state["generator_lost"] = gen_lost
+	state["up"] = up
+	state["disabled"] = disabled
+	state["crippled"] = crippled
+	state["spent"] = spent
+	state["shield"] = shield
+	state["hull_fraction"] = hull_fraction
+	state["odds"] = odds
+	_live_init = true
+	_base_sections = sections
+	if show_full:
+		_base_sections_sig = _sections_sig(sections)
+		_base_sections_sig_valid = true
+	else:
+		_base_sections_sig_valid = false
+	_base_gen_lost = gen_lost
+	_base_shield_max = shield_max
+	_up = up
+	_disabled = disabled
+	_crippled = crippled
+	_spent = spent
+	_shield = shield
+	_hull_fraction = hull_fraction
+	_odds = odds
+	_apply_layout(show_full, zoom, ui_scale)
+
+
+func _apply_layout(show_full: bool, zoom: float, ui_scale: float) -> void:
 	full = show_full
 	_zoom = zoom
 	_k = ui_scale
@@ -42,6 +171,7 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 		var has_odds := int(state.get("odds", -1)) >= 0
 		var mh := maxf(_px(19), _row_h(_num, 17) + _px(2)) if has_odds else _px(19)
 		size = Vector2(ceilf(_px(50.0 + 12.0 * flags) + _odds_w()), ceilf(mh))
+		redraw_count += 1
 		queue_redraw()
 		return
 	var parts: Array[Dictionary] = state["sections"]
@@ -58,6 +188,7 @@ func present(data: Dictionary, show_full: bool, distance: float, ui_scale: float
 	# Issue 3999 (R177, from Arm B): no loss sentences under the plate. Each cell names its outage ("LANCE +1 OFF",
 	# "ENG HIT"); the sentence with every disabled system is on the pinned card's section tip and the deck's loss tip.
 	size = Vector2(ceilf(w), ceilf(h))
+	redraw_count += 1
 	queue_redraw()
 
 
