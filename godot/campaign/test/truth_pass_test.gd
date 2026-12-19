@@ -26,6 +26,10 @@ func _run() -> void:
 	var ui := UI.new()
 	root.add_child(ui)
 	ui.C = c
+	for fac in ["eclipse", "chorus"]:
+		var description := ui._cmd_text({"id": "iron"}, fac)
+		_check(description.contains("40% less hull damage") and not description.contains("50%"),
+			fac + ": Iron shows the base hull damage reduction")
 	_mastery(c, ui)
 	_hunter(c, ui)
 	_selection(c, ui)
