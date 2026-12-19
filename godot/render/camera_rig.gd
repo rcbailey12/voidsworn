@@ -6,6 +6,8 @@ extends Camera3D
 
 signal pose_applied
 
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
+
 const MIN_ORBIT_PITCH := 0.05
 const MAX_ORBIT_PITCH := 1.36
 const MAX_ZOOM_RADIUS := 900.0
@@ -112,6 +114,7 @@ const FWD_GLOBAL := &"cam_fwd"
 
 
 func _ready() -> void:
+	KeyBindings.ensure_defaults()
 	fov = 45.0
 	near = 0.5
 	_apply()
@@ -527,41 +530,90 @@ func handle_input(e: InputEvent) -> bool:
 	return false
 
 
-# Poll held physical keys, independent of GUI focus and the OS repeat delay.
-# Text fields and modified shortcuts keep their keys. Ordinary buttons may keep focus.
-static func keyboard_pan(viewport: Viewport, arrows := true) -> Vector2:
+# Shared keyboard gate for held camera controls (pan, orbit, zoom): independent of GUI focus and OS repeat delay.
+# Text fields, modal overlays and modified shortcuts keep their keys. Ordinary buttons may keep focus.
+static func _keyboard_input_ready(viewport: Viewport) -> bool:
+	if viewport == null:
+		return false
 	if DisplayServer.get_name() != "headless" and not viewport.get_window().has_focus():
-		return Vector2.ZERO
+		return false
 	# issue 1559 (Artoo on PR 1601): an open modal overlay (the battle menu, Career, a drawer) has the keyboard, so held
-	# WASD and arrows move its focus, never the camera behind it
+	# camera keys move its focus, never the camera behind it
 	if load("res://ui/theme/modal_focus.gd").any_open():
-		return Vector2.ZERO
+		return false
 	var owner := viewport.gui_get_focus_owner()
 	if owner is LineEdit or owner is TextEdit or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_ALT) or Input.is_key_pressed(KEY_META):
+		return false
+	return true
+
+
+# Poll held camera pan actions via InputMap, independent of GUI focus and the OS repeat delay.
+static func keyboard_pan(viewport: Viewport, arrows := true) -> Vector2:
+	if not _keyboard_input_ready(viewport):
 		return Vector2.ZERO
+	KeyBindings.ensure_defaults()
 	var p := Vector2.ZERO
-	if Input.is_physical_key_pressed(KEY_W) or (arrows and Input.is_physical_key_pressed(KEY_UP)):
+	if Input.is_action_pressed(&"vs_cam_up") or (arrows and KeyBindings.is_pan_arrow_free(KEY_UP) and Input.is_physical_key_pressed(KEY_UP)):
 		p.y += 1.0
-	if Input.is_physical_key_pressed(KEY_S) or (arrows and Input.is_physical_key_pressed(KEY_DOWN)):
+	if Input.is_action_pressed(&"vs_cam_down") or (arrows and KeyBindings.is_pan_arrow_free(KEY_DOWN) and Input.is_physical_key_pressed(KEY_DOWN)):
 		p.y -= 1.0
-	if Input.is_physical_key_pressed(KEY_A) or (arrows and Input.is_physical_key_pressed(KEY_LEFT)):
+	if Input.is_action_pressed(&"vs_cam_left") or (arrows and KeyBindings.is_pan_arrow_free(KEY_LEFT) and Input.is_physical_key_pressed(KEY_LEFT)):
 		p.x -= 1.0
-	if Input.is_physical_key_pressed(KEY_D) or (arrows and Input.is_physical_key_pressed(KEY_RIGHT)):
+	if Input.is_action_pressed(&"vs_cam_right") or (arrows and KeyBindings.is_pan_arrow_free(KEY_RIGHT) and Input.is_physical_key_pressed(KEY_RIGHT)):
 		p.x += 1.0
 	return p.limit_length(1.0)
 
 
+static func keyboard_orbit(viewport: Viewport) -> float:
+	if not _keyboard_input_ready(viewport):
+		return 0.0
+	KeyBindings.ensure_defaults()
+	var d := 0.0
+	if Input.is_action_pressed(&"vs_cam_orbit_left"):
+		d -= 1.0
+	if Input.is_action_pressed(&"vs_cam_orbit_right"):
+		d += 1.0
+	return d
+
+
+static func keyboard_zoom(viewport: Viewport) -> float:
+	if not _keyboard_input_ready(viewport):
+		return 0.0
+	KeyBindings.ensure_defaults()
+	var d := 0.0
+	if Input.is_action_pressed(&"vs_cam_zoom_in"):
+		d -= 1.0
+	if Input.is_action_pressed(&"vs_cam_zoom_out"):
+		d += 1.0
+	return d
+
+
 static func is_pan_key(e: InputEventKey) -> bool:
-	var k := e.physical_keycode if e.physical_keycode != 0 else e.keycode
-	return not (e.ctrl_pressed or e.alt_pressed or e.meta_pressed) and k in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]
+	if e == null or e.ctrl_pressed or e.alt_pressed or e.meta_pressed:
+		return false
+	KeyBindings.ensure_defaults()
+	for act in KeyBindings.CAMERA_CONTINUOUS_ACTIONS:
+		if InputMap.has_action(act) and InputMap.event_is_action(e, act, false):
+			return true
+	var k := int(e.physical_keycode) if e.physical_keycode != KEY_NONE else int(e.keycode)
+	return KeyBindings.is_pan_arrow_free(k)
 
 
 func _process(dt: float) -> void:
 	_clock += dt
 	if input_enabled and keyboard_enabled and is_visible_in_tree():
-		var p := keyboard_pan(get_viewport())
+		var vp := get_viewport()
+		var p := keyboard_pan(vp)
 		if p != Vector2.ZERO:
 			pan_by(p.x * dt * 300.0, p.y * dt * 300.0)
+		var orb := keyboard_orbit(vp)
+		if orb != 0.0:
+			orbit(orb * dt * 260.0, 0.0)
+		var zm := keyboard_zoom(vp)
+		if zm != 0.0:
+			_manual_camera()
+			_cancel_cut_return()
+			r = clamp_zoom_radius(r * exp(zm * dt * 1.15))
 	_step_move_follow(dt)
 	r = maxf(r, min_r)
 	if _cut_return_elapsed < CUT_RETURN_S:

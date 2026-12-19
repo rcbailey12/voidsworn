@@ -14,6 +14,8 @@ const Ledger := preload("res://ui/battle/ledger.gd")
 const TargetCard := preload("res://ui/battle/target_card.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const Kit := preload("res://ui/theme/t3_kit.gd")
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
+const KeyBindingsDrawer := preload("res://ui/theme/key_bindings_drawer.gd")
 
 # the orders sheet palette (glass_shell.gd, R176; Glacier R210)
 const S_EMBER := GS.MAP_EMBER
@@ -301,6 +303,11 @@ func _rebuild() -> void:
 	if menu != null and is_instance_valid(menu):
 		var mfo := get_viewport().gui_get_focus_owner()
 		if mfo != null and menu.is_ancestor_of(mfo): keep_row = maxi(0, mfo.get_index() - 1)
+	var had_kb := is_key_bindings_open()
+	var kb_rm := _kb_rm
+	var kb_changed := _kb_on_changed
+	var kb_close := _kb_on_close
+	key_bindings_drawer = null
 	plates_root.get_parent().remove_child(plates_root)
 	floats_root.get_parent().remove_child(floats_root)
 	log_text.get_parent().remove_child(log_text)
@@ -338,6 +345,8 @@ func _rebuild() -> void:
 	if _last.has("show_menu"):
 		var sm: Array = _last["show_menu"]
 		show_menu(sm[0], sm[1], keep_row, str(sm[2]) if sm.size() > 2 else "", str(sm[3]) if sm.size() > 3 else "")
+	if had_kb:
+		open_key_bindings(kb_rm, kb_changed, kb_close)
 	if _last.has("show_ask"):
 		var sa: Array = _last["show_ask"]
 		ask_panel = null   # the old sheet went with the old root
@@ -618,25 +627,44 @@ func keys_text(classic_mode: Variant = null) -> String:
 	# Inherit the current font size so a Controls page restored after resize scales with the menu.
 	var is_classic: bool = bool(classic_mode) if classic_mode != null else _is_classic()
 	var space_action: String = "end turn" if is_classic else "end ship"
+	var k_confirm := KeyBindings.key_label(&"vs_confirm")
+	var k_end := KeyBindings.key_label(&"vs_end_ship")
+	var k_next := KeyBindings.key_label(&"vs_next_ship")
+	var k_undo := KeyBindings.key_label(&"vs_undo")
+	var k_tl := KeyBindings.key_label(&"vs_turn_left")
+	var k_tr := KeyBindings.key_label(&"vs_turn_right")
+	var k_cmd := KeyBindings.key_label(&"vs_command")
+	var k_brace := KeyBindings.key_label(&"vs_brace")
+	var k_ab := KeyBindings.key_label(&"vs_ability")
+	var k_ram := KeyBindings.key_label(&"vs_ram")
+	var k_board := KeyBindings.key_label(&"vs_board")
+	var k_top := KeyBindings.key_label(&"vs_cam_topdown")
+	var k_focus := KeyBindings.key_label(&"vs_cam_focus")
+	var k_reset := KeyBindings.key_label(&"vs_cam_reset")
+	var k_skip := KeyBindings.key_label(&"vs_cam_skip")
+	var k_threat := KeyBindings.key_label(&"vs_threat_map")
+	var k_arcs := KeyBindings.key_label(&"vs_firing_arcs")
+	var k_grid := KeyBindings.key_label(&"vs_tactical_grid")
+	var k_log := KeyBindings.key_label(&"vs_battle_log")
 	return "\n".join([
 		"[b][color=#ff8a3a]Planning[/color][/b]",
 		"Click a blue hex to move the ghost. Click an enemy to aim.",
 		"Click again or choose [b]Fire[/b]. The close button, [b]Esc[/b] or empty space closes the card.",
-		"Click the aimed enemy to reopen its card. Click again or press [b]Enter[/b] to fire.",
-		"[b]Q[/b] / [b]E[/b] turn    [b]1[/b] to [b]6[/b] pick a weapon    [b]C[/b] Command",
-		"[b]B[/b] brace    [b]H[/b] ship ability    [b]X[/b] ram    [b]G[/b] board",
-		"[b]Enter[/b] plays the plan. Clicking the planned hex again also works.",
-		"[b]Backspace[/b] undo a step or the last move or turn before firing.",
-		"[b]Esc[/b] close card, then clear plan    [b]Space[/b] %s    [b]Tab[/b] next ship" % space_action,
+		"Click the aimed enemy to reopen its card. Click again or press [b]%s[/b] to fire." % k_confirm,
+		"[b]%s[/b] / [b]%s[/b] turn    %s pick a weapon    [b]%s[/b] Command" % [k_tl, k_tr, KeyBindings.weapon_keys_bbcode(), k_cmd],
+		"[b]%s[/b] brace    [b]%s[/b] ship ability    [b]%s[/b] ram    [b]%s[/b] board" % [k_brace, k_ab, k_ram, k_board],
+		"[b]%s[/b] plays the plan. Clicking the planned hex again also works." % k_confirm,
+		"[b]%s[/b] undo a step or the last move or turn before firing." % k_undo,
+		"[b]Esc[/b] close card, then clear plan    [b]%s[/b] %s    [b]%s[/b] next ship" % [k_end, space_action, k_next],
 		"",
 		"[b][color=#ff8a3a]Camera[/color][/b]",
-		"[b]WASD[/b] or left-drag pan    Right-drag orbit    Wheel zoom",
-		"[b]T[/b] top-down    [b]F[/b] focus    [b]Home[/b] reset view",
-		"[b]K[/b] skip similar cut-ins or enemy follow for this battle.",
+		"[b]%s[/b] or left-drag pan    Right-drag orbit    Wheel zoom" % KeyBindings.pan_keys_summary(),
+		"[b]%s[/b] top-down    [b]%s[/b] focus    [b]%s[/b] reset view" % [k_top, k_focus, k_reset],
+		"[b]%s[/b] skip similar cut-ins or enemy follow for this battle." % k_skip,
 		"",
 		"[b][color=#ff8a3a]Utility[/color][/b]",
-		"[b]R[/b] threat map    [b]V[/b] firing arcs    [b]Z[/b] tactical grid    [b]L[/b] full log",
-		"[b]Enter[/b] or [b]Space[/b] speed up the enemy turn."
+		"[b]%s[/b] threat map    [b]%s[/b] firing arcs    [b]%s[/b] tactical grid    [b]%s[/b] full log" % [k_threat, k_arcs, k_grid, k_log],
+		"[b]%s[/b] or [b]%s[/b] speed up the enemy turn." % [k_confirm, k_end]
 	])
 
 
@@ -1124,7 +1152,7 @@ func _input(e: InputEvent) -> void:
 	var mb := e as InputEventMouseButton
 	if not mb.pressed or (mb.button_index != MOUSE_BUTTON_WHEEL_UP and mb.button_index != MOUSE_BUTTON_WHEEL_DOWN):
 		return
-	if is_instance_valid(menu) or is_instance_valid(endcard) or log_open:
+	if is_instance_valid(menu) or is_instance_valid(endcard) or is_key_bindings_open() or log_open:
 		return
 	if ledger != null and not ledger.playing \
 		and int(ledger.fleet_fit.get("pages", 1)) > 1 \
@@ -1851,6 +1879,51 @@ func show_end(title: String, body: String, win: bool, external := false, continu
 var menu: PanelContainer
 var menu_block: Control = null   # issue 1559 item 1: the clear sheet under the menu that keeps clicks off the board
 var menu_tag := ""
+var key_bindings_drawer: Control = null
+var _kb_rm := false
+var _kb_on_changed := Callable()
+var _kb_on_close := Callable()
+
+
+func is_key_bindings_open() -> bool:
+	return key_bindings_drawer != null and is_instance_valid(key_bindings_drawer)
+
+
+func open_key_bindings(rm := false, on_changed := Callable(), on_close := Callable()) -> void:
+	if is_key_bindings_open():
+		return
+	hide_menu()
+	if plates_root != null and is_instance_valid(plates_root):
+		plates_root.visible = false
+	_kb_rm = rm
+	_kb_on_changed = on_changed
+	_kb_on_close = on_close
+	key_bindings_drawer = KeyBindingsDrawer.open(root, k, rm, true, _on_kb_changed, _on_kb_closed)
+
+
+func close_key_bindings() -> void:
+	if is_key_bindings_open():
+		key_bindings_drawer.close()
+
+
+func _on_kb_changed(overrides: Dictionary) -> void:
+	if ledger != null and is_instance_valid(ledger):
+		ledger.mark()
+	if target_card != null and is_instance_valid(target_card) and target_card.is_pinned():
+		target_card.set_pinned_ship(target_card.pinned_data, target_card.pinned_anchor, target_card.pinned_ship_rect)
+	if _kb_on_changed.is_valid():
+		_kb_on_changed.call(overrides)
+
+
+func _on_kb_closed() -> void:
+	key_bindings_drawer = null
+	if plates_root != null and is_instance_valid(plates_root) and not is_instance_valid(menu):
+		plates_root.visible = true
+	var cb := _kb_on_close
+	_kb_on_close = Callable()
+	_kb_on_changed = Callable()
+	if cb.is_valid():
+		cb.call()
 
 
 func show_menu(title: String, items: Array, row := -1, body := "", tag := "") -> void:
@@ -2138,7 +2211,7 @@ func _layout() -> void:
 	if not comms.current.is_empty() or not comms.pending.is_empty():
 		ledger.ensure_layout()
 		comms.place(ledger.comms_slot, k, comms_still, ledger.visible and not log_open
-			and not is_instance_valid(menu) and not is_instance_valid(endcard)
+			and not is_instance_valid(menu) and not is_instance_valid(endcard) and not is_key_bindings_open()
 			and not bool(_last.get("loading", false)) and ledger.ask.is_empty())
 	# top right, under the enemy faction card: the terrain key, right aligned at the sheet's right margin
 	ledger.ensure_layout()
@@ -2203,7 +2276,7 @@ static func _refit(c: Control) -> void:
 
 
 func over_ui(p: Vector2) -> bool:
-	if is_instance_valid(menu) or is_instance_valid(endcard):
+	if is_instance_valid(menu) or is_instance_valid(endcard) or is_key_bindings_open():
 		return true
 	if target_card != null and target_card.is_visible_in_tree() and target_card.modulate.a > 0.5 and target_card.is_pinned_point(p):
 		return true

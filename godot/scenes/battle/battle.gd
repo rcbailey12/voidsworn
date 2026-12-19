@@ -50,6 +50,8 @@ const WEAPON_FX := preload("res://fx/fx_weapons.gd")
 const HUD := preload("res://ui/battle/hud.gd")
 const HudModel := preload("res://ui/battle/hud_model.gd")   # issue 4093: the pure read model behind the HUD blocks
 const UiScale := preload("res://ui/ui_scale.gd")
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")   # issue 1454 KEY-1: InputMap keybindings
+const ModalFocus := preload("res://ui/theme/modal_focus.gd")
 const Fx := preload("res://scenes/battle/fx_stub.gd")
 const Sfx := preload("res://audio/sfx.gd")
 const WeaponWeight := preload("res://fx/weapon_weight.gd")
@@ -281,6 +283,11 @@ var made_us := Time.get_ticks_usec()
 
 
 func _ready() -> void:
+	var main_node := get_node_or_null("/root/Main")
+	if main_node != null and "settings" in main_node and main_node.settings is Dictionary and not bool(main_node.get("bot_mode")):
+		KeyBindings.apply(main_node.settings.get("key_bindings", {}))
+	else:
+		KeyBindings.ensure_defaults()
 	# The title backdrop has its own args from Main. A finished quick battle can open the title in the same process.
 	# Reading the process args again there would run its capture a second time on the title viewport.
 	if not showcase:
@@ -942,7 +949,7 @@ func _begin(a) -> void:
 		burns_live = 0
 		move_aim.clear()
 	_rules_halt_shown = false
-	board.set_process_unhandled_input(true)
+	board.set_process_unhandled_input(false)   # issue 1454 KEY-1: battle.gd routes vs_tactical_grid via InputMap (and dev F8)
 	result = {}
 	errors.clear()
 	bot_ab.clear()
@@ -7988,7 +7995,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			# The skip click must not start a camera drag and cancel the smooth return (issue 2194).
 			get_viewport().set_input_as_handled()
 			return
-		if e is InputEventKey and e.keycode == KEY_K:
+		if e is InputEventKey and KeyBindings.event_matches(e as InputEventKey, &"vs_cam_skip"):
 			return
 	if e is InputEventMouseButton:
 		if e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
@@ -8012,12 +8019,22 @@ func _unhandled_input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if e is InputEventKey and (e as InputEventKey).pressed and not (e as InputEventKey).echo:
-		_on_key((e as InputEventKey).keycode)
+		_on_key_event(e as InputEventKey)
 
 
 func _on_key(k: int) -> void:
-	if _rules_halt_shown:
+	var ev := InputEventKey.new()
+	ev.keycode = k as Key
+	ev.pressed = true
+	_on_key_event(ev)
+
+
+func _on_key_event(e: InputEventKey) -> void:
+	if _rules_halt_shown or e == null:
 		return
+	if hud != null and is_instance_valid(hud) and is_instance_valid(hud.get("key_bindings_drawer")):
+		return
+	var k := int(e.keycode) if e.keycode != KEY_NONE else int(e.physical_keycode)
 	if is_instance_valid(hud.get("menu")):
 		# issue 1559 item 1: the menu is modal. Its own buttons take Enter, Space and the arrows; only Esc reaches the
 		# battle (it closes the menu). No order key (B, X, G, C, Q, E, 1 to 6, Backspace) acts behind it.
@@ -8050,10 +8067,18 @@ func _on_key(k: int) -> void:
 		if i >= 0 and i < opts.size():
 			_on_action("ask", str(opts[i].get("id", "")))
 		return
+	if k == KEY_F8 and BL.developer_enabled() and not ModalFocus.any_open():
+		if board != null and board.fills != null and board.fills.visible:
+			BL.next()
+			board.apply_look(true)
+			get_viewport().set_input_as_handled()
+		return
 	if k == KEY_ESCAPE:
 		_cancel_step("esc")
 	else:
-		_on_battle_key(k)
+		var act := KeyBindings.match_pressed(e, KeyBindings.BATTLE_ORDER_ACTIONS)
+		if act != &"":
+			_on_battle_action(act)
 
 
 # Esc handles overlays first. A labelled deck button always acts on the battle directly.
@@ -8081,73 +8106,90 @@ func _cancel_step(why: String) -> void:
 	_refresh_ui()
 
 
-func _on_battle_key(k: int) -> void:
-	if k in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE] and (busy or api.phase == "enemy"):
-		# B2: Enter or Space hurries the rest of the enemy's turn (presentation only)
+func _on_battle_action(action: StringName) -> void:
+	if _rules_halt_shown or ended or hud == null or not is_instance_valid(hud):
+		return
+	if is_instance_valid(hud.get("menu")) or is_instance_valid(hud.get("key_bindings_drawer")) or hud.get("endcard") != null or is_instance_valid(hud.get("ask_panel")):
+		return
+	if action in [&"vs_confirm", &"vs_end_ship"] and (busy or api.phase == "enemy"):
+		# B2: Confirm or End ship hurries the rest of the enemy's turn (presentation only)
 		skip = true
 		speed = minf(speed, float(PACE["skip"]))
 		if gfx != null and gfx.has_method("hurry_death"):
 			gfx.hurry_death()
 		return
-	if k in [KEY_ENTER, KEY_KP_ENTER] and (wing_sel != "" or mode not in ["", "ram"]):
+	if action == &"vs_confirm" and (wing_sel != "" or mode not in ["", "ram"]):
 		return   # a targeting prompt cannot queue the underlying plan
-	if k in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_Q, KEY_E, KEY_BACKSPACE, KEY_B, KEY_X, KEY_G, KEY_H]:
-		# Keep the handover guard at keypress time, so an early Space never becomes an End after the worker.
-		if k == KEY_SPACE and Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
+	if action in [&"vs_end_ship", &"vs_confirm", &"vs_turn_left", &"vs_turn_right", &"vs_undo", &"vs_brace", &"vs_ram", &"vs_board", &"vs_ability"]:
+		# Keep the handover guard at keypress time, so an early End ship never fires right after the worker.
+		if action == &"vs_end_ship" and Time.get_ticks_msec() / 1000.0 - handed_t <= 0.5:
 			return
-		if _queue_threat_input(_on_key.bind(k)):
+		if _queue_threat_input(_on_battle_action.bind(action)):
 			return
-	match k:
-		KEY_K:
+	match action:
+		&"vs_cam_skip":
 			_skip_current_camera_kind()
-		KEY_TAB:
+		&"vs_next_ship":   # default KEY_TAB:
 			_next_ship()
-		KEY_ENTER, KEY_KP_ENTER:
-			# F1: Enter confirms what is planned (the move, the fire, the attack-move, an armed ram); it never ends a ship
+		&"vs_confirm":
+			# F1: Confirm plays what is planned (the move, the fire, the attack-move, an armed ram); it never ends a ship
 			if mode == "ram":
 				_ram_commit()
 			elif plan != null or target != "" or not aims.is_empty():
 				_confirm()
 			elif _can_act():
-				hud.toast("Nothing planned. Click a blue hex to plan a move, or an enemy to target it. Space ends the %s." % ("turn" if _classic() else "ship"))
-		KEY_SPACE:
+				hud.toast("Nothing planned. Click a blue hex to plan a move, or an enemy to target it. %s ends the %s." % [KeyBindings.key_label(&"vs_end_ship"), "turn" if _classic() else "ship"])
+		&"vs_end_ship":
 			_end_ship("space")
-		KEY_T:
+		&"vs_cam_topdown":
 			cam.toggle_top()
-		KEY_HOME:
+		&"vs_cam_reset":
 			cam.reset_view(true)
-		KEY_F:
+		&"vs_cam_focus":
 			if sel != "":
 				cam.focus(_pos(sel))
 				_frame_planning()
-		KEY_R:
+		&"vs_threat_map":
 			threat_on = not threat_on
 			_refresh_ui()
-		KEY_V:
+		&"vs_firing_arcs":
 			arcs_on = not arcs_on
 			_refresh_ui()
-		KEY_L:
+		&"vs_tactical_grid":
+			if board != null and board.fills != null and board.fills.visible and BL.current() == "cine" and not ModalFocus.any_open():
+				board.toggle_tactical_grid()
+		&"vs_battle_log":
 			hud.toggle_log()
 			_frame_planning()
-		KEY_C:
+		&"vs_command":
 			if api.has_method("can_command") and api.phase == "player" and not busy and _api_join() and api.can_command():
 				_on_action("command", null)   # #271 (ui_spec.md follow-up G): Command gets its key
-		KEY_BACKSPACE:
+		&"vs_undo":
 			_undo("backspace")   # issue 1450: take the last move or turn back, until the ship fires
-		KEY_Q:
+		&"vs_turn_left":
 			_rotate(-1)
-		KEY_E:
+		&"vs_turn_right":
 			_rotate(1)
-		KEY_B:
+		&"vs_brace":
 			_order("brace")
-		KEY_H:
+		&"vs_ability":
 			_ability_key()
-		KEY_X:
+		&"vs_ram":
 			_ram_press()
-		KEY_G:
+		&"vs_board":
 			_toggle_board()
-		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
-			_arm(k - KEY_1, true)
+		&"vs_weapon_1":
+			_arm(0, true)
+		&"vs_weapon_2":
+			_arm(1, true)
+		&"vs_weapon_3":
+			_arm(2, true)
+		&"vs_weapon_4":
+			_arm(3, true)
+		&"vs_weapon_5":
+			_arm(4, true)
+		&"vs_weapon_6":
+			_arm(5, true)
 
 
 # Issue 4054 B4: the ship's own ability (Focus fire and the others) answers H, so it never shares F with the camera focus.
@@ -8791,7 +8833,7 @@ func _fire_cta(tid: String) -> Dictionary:
 			var count: int = a["guns"].size()
 			picks.append("%d gun%s at %s" % [count, "" if count == 1 else "s", _name(a["tid"])])
 		detail = ", ".join(picks) + ".\n"
-	return {"verb": verb, "tip": verb + " (Enter)\n" + detail + "Clicking the ship again also plays the whole plan. Fire cannot be undone."}
+	return {"verb": verb, "tip": "%s (%s)\n%sClicking the ship again also plays the whole plan. Fire cannot be undone." % [verb, KeyBindings.key_label(&"vs_confirm"), detail]}
 
 
 # Issue 2033: the priority section of the pick on tid ("" when none is called or tid is not aimed)
@@ -9710,6 +9752,8 @@ func _on_action(name: String, arg) -> void:
 			_open_menu()
 		"keys":
 			_open_controls()
+		"key_bindings":
+			_open_key_bindings()
 		"log_setting":
 			hud.set_log_preferences(not hud.log_enabled, hud.log_collapsed)
 			option_changed.emit("battle_log_enabled", hud.log_enabled)
@@ -9935,9 +9979,13 @@ func _open_menu(row := -1) -> void:
 	items.append(["Reach hatching: %s" % ("on" if danger_on else "off"), "opt", "danger"])
 	items.append(["Firing arcs: %s" % ("on" if arcs_on else "off"), "opt", "arcs"])
 	# issue 271 (E1): the view keys that left the screen are listed here (they still work: T, Z, R, Esc)
-	items.append(["Top-down view: %s (T)" % ("on" if cam != null and "topdown" in cam and bool(cam.topdown) else "off"), "top"])   # issue 4054 B4: its state
+	var top_key := KeyBindings.key_label(&"vs_cam_topdown")
+	var top_row := ["Top-down view: %s (T)" % ("on" if cam != null and "topdown" in cam and bool(cam.topdown) else "off"), "top"]   # issue 4054 B4: its state
+	if top_key != "T":
+		top_row[0] = "Top-down view: %s (%s)" % ["on" if cam != null and "topdown" in cam and bool(cam.topdown) else "off", top_key]
+	items.append(top_row)
 	if board != null and BL.current() == "cine":
-		items.append(["Tactical grid: %s (Z)" % ("on" if BL.tactical else "off"), "grid"])
+		items.append(["Tactical grid: %s (%s)" % ["on" if BL.tactical else "off", KeyBindings.key_label(&"vs_tactical_grid")], "grid"])
 	items.append(["Controls", "keys"])
 	items.append(["", "---"])
 	if external and not in_campaign:
@@ -9957,7 +10005,27 @@ func _open_menu(row := -1) -> void:
 
 
 func _open_controls() -> void:
-	hud.show_menu("Controls", [["Back", "menu"], ["Floating battle log: %s" % ("On" if hud.log_enabled else "Off"), "log_setting"]], -1, hud.keys_text(_classic()))
+	hud.show_menu("Controls", [
+		["Key bindings", "key_bindings"],
+		["Floating battle log: %s" % ("On" if hud.log_enabled else "Off"), "log_setting"],
+		["Back", "menu"],
+	], -1, hud.keys_text(_classic()))
+
+
+func _open_key_bindings() -> void:
+	if hud == null or not is_instance_valid(hud):
+		return
+	hud.open_key_bindings(reduce_motion, _on_battle_key_bindings_changed, _on_battle_key_bindings_closed)
+
+
+func _on_battle_key_bindings_changed(overrides: Dictionary) -> void:
+	option_changed.emit("key_bindings", overrides)
+	_refresh_ui()
+
+
+func _on_battle_key_bindings_closed() -> void:
+	_refresh_ui()
+	_open_controls()
 
 
 const UI_SCALES := [[0.9, "Small"], [1.0, "Normal"], [1.15, "Large"], [1.3, "Larger"]]
@@ -10073,7 +10141,7 @@ func _refresh_ui() -> void:
 	if not mine:
 		_clear_fire_feedback()
 	var turn := "Battle over" if ended or api.phase == "over" else ("Your turn (%d ready)" % pend if mine else "Enemy turn")
-	var end_text := "End ship (Space)"
+	var end_text := "End ship (%s)" % KeyBindings.key_label(&"vs_end_ship")
 	if _classic():
 		end_text = "End turn"
 		turn = "Battle over" if ended or api.phase == "over" else ("Your turn" if mine else "Enemy turn")
@@ -10182,8 +10250,10 @@ func _plan_text(id: String) -> Dictionary:
 		rows.append("%d more gun%s bear%s %s: click a highlighted enemy to aim %s." % [free, "" if free == 1 else "s", "s" if free == 1 else "", "from the ghost" if plan != null else "from here", "it" if free == 1 else "them"])
 	elif aims.is_empty():
 		rows.append("No gun can fire from the marked hex yet. Move or turn to line up a shot.")
-	rows.append("[b]Enter plays the whole plan.[/b] Backspace steps back, Esc closes the card first, then clears the plan.")
-	var go := _plan_verb() + " (Enter)"
+	var k_confirm := KeyBindings.key_label(&"vs_confirm")
+	var k_undo := KeyBindings.key_label(&"vs_undo")
+	rows.append("[b]%s plays the whole plan.[/b] %s steps back, Esc closes the card first, then clears the plan." % [k_confirm, k_undo])
+	var go := "%s (%s)" % [_plan_verb(), k_confirm]
 	return {"hint": "\n".join(rows), "say": " ".join(says) if not says.is_empty() else "Planning.", "go": go}
 
 
@@ -10197,9 +10267,10 @@ func _card_info() -> Dictionary:
 		var pend0 := _player_pending()
 		if pend0 == 0:
 			return {}
-		return {"name": "Pick a ship", "tag": "YOUR TURN", "cls": "", "more": "%d ready" % pend0, "steps": [], "hint": "Click one of your ships (green ring) or press Tab.",
-			"say": "Pick a ship: click one of yours or press Tab.",
-			"buttons": [{"text": "Next ship (Tab)", "act": "next", "on": true, "big": true}]}
+		var k_next := KeyBindings.key_label(&"vs_next_ship")
+		return {"name": "Pick a ship", "tag": "YOUR TURN", "cls": "", "more": "%d ready" % pend0, "steps": [], "hint": "Click one of your ships (green ring) or press %s." % k_next,
+			"say": "Pick a ship: click one of yours or press %s." % k_next,
+			"buttons": [{"text": "Next ship (%s)" % k_next, "act": "next", "on": true, "big": true}]}
 	var u: Dictionary = VU[id]
 	var ui := _ui(id)
 	var ru = api.unit(id)
@@ -10240,10 +10311,17 @@ func _card_info() -> Dictionary:
 		mv_st = "done" if moved else "off"
 		fi_st = "now" if bear > 0 else "off"
 		en_st = "now" if spent else "todo"
+	var k_confirm := KeyBindings.key_label(&"vs_confirm")
+	var k_end := KeyBindings.key_label(&"vs_end_ship")
+	var k_next := KeyBindings.key_label(&"vs_next_ship")
+	var k_undo := KeyBindings.key_label(&"vs_undo")
+	var k_brace := KeyBindings.key_label(&"vs_brace")
+	var k_tl := KeyBindings.key_label(&"vs_turn_left")
+	var k_tr := KeyBindings.key_label(&"vs_turn_right")
 	var steps := [
 		{"n": 1, "label": "Move", "detail": "%d of %d left" % [maxi(mleft, 0), maxi(speed_v, mleft)] if not fired or mleft > 0 else ("moved" if moved else "held"), "st": mv_st},
 		{"n": 2, "label": "Fire", "detail": ("braced" if braced else ("%d of %d guns ready" % [ready, guns] + (", %d can fire now" % bear if ready > 0 else ""))), "st": fi_st},
-		{"n": 3, "label": "End ship", "detail": "Space", "st": en_st}]
+		{"n": 3, "label": "End ship", "detail": k_end, "st": en_st}]
 	var hint := ""
 	var say := ""   # issue 271: the sheet's one short sentence for what to do now (the full hint is on the action's hover)
 	var keys := ""   # issue 1589 (Ryan, Nov 22): the keys of an open plan, always on screen beside what it does
@@ -10260,7 +10338,7 @@ func _card_info() -> Dictionary:
 		hint = "[color=#a7b09d]Nothing left to do this round: handing over to the next ship.[/color]"
 		say = "Nothing left to do: handing over."
 	elif braced:
-		hint = "Braced: hull damage −40% until its next turn. End the ship (Space)."
+		hint = "Braced: hull damage −40% until its next turn. End the ship (%s)." % k_end
 		say = "Braced: hull damage -40% until its next turn."
 	elif mode == "ram" and ui.get("ram") is Dictionary:
 		# issue 1444: the armed ram's forecast; nothing happens until the second press
@@ -10269,7 +10347,7 @@ func _card_info() -> Dictionary:
 		say = "Ram %s: about %d hull to it, %d recoil to you." % [_name(rm["target"]), int(rm["dmg"]), int(rm["recoil"])]
 		if float(rm["recoil"]) >= float(u["hp"]):
 			say += " The recoil will destroy your ship."
-		btns.append({"text": _plan_verb() + " (Enter)", "act": "confirm", "on": true, "primary": true})
+		btns.append({"text": "%s (%s)" % [_plan_verb(), k_confirm], "act": "confirm", "on": true, "primary": true})
 		btns.append({"text": "Cancel ram (Esc)", "act": "cancel", "on": true, "tip": "Stand down the ram."})
 	elif mode == "board" and not (ui.get("board", []) as Array).is_empty():
 		var rows := PackedStringArray()
@@ -10280,10 +10358,10 @@ func _card_info() -> Dictionary:
 		btns.append({"text": "Cancel boarding (Esc)", "act": "cancel", "on": true, "primary": true, "tip": hint})
 	elif target != "" and atk != null:
 		say = "In reach after a " + _burn_summary() + "."
-		hint = say + " Uses %d movement. The ghost marks the stop. [b]Press Enter to burn and fire.[/b] Esc closes the card first, then cancels." % int(atk["st"].cost)
-		btns.append({"text": _plan_verb() + " (Enter)", "act": "confirm", "on": true, "primary": true})
+		hint = say + " Uses %d movement. The ghost marks the stop. [b]Press %s to burn and fire.[/b] Esc closes the card first, then cancels." % [int(atk["st"].cost), k_confirm]
+		btns.append({"text": "%s (%s)" % [_plan_verb(), k_confirm], "act": "confirm", "on": true, "primary": true})
 		btns.append(clear_plan)
-		keys = "Enter goes · Backspace undoes · " + ("Esc closes card" if pinned else "Esc clears")
+		keys = "%s goes · %s undoes · " % [k_confirm, k_undo] + ("Esc closes card" if pinned else "Esc clears")
 	elif plan != null or not aims.is_empty():
 		# issue 1589: the open plan, step by step; the commit plays all of it as one event
 		var pt := _plan_text(id)
@@ -10291,41 +10369,41 @@ func _card_info() -> Dictionary:
 		say = pt["say"]
 		btns.append({"text": pt["go"], "act": "confirm", "on": true, "primary": true})
 		btns.append(clear_plan)
-		keys = "Enter plays · Backspace undoes · " + ("Esc closes card" if pinned else "Esc clears")
+		keys = "%s plays · %s undoes · " % [k_confirm, k_undo] + ("Esc closes card" if pinned else "Esc clears")
 	elif fired and bear > 0:
-		hint = "%d gun%s still ready. Click an enemy on a red hex to target it, or end the ship (Space)." % [bear, "" if bear == 1 else "s"]
+		hint = "%d gun%s still ready. Click an enemy on a red hex to target it, or end the ship (%s)." % [bear, "" if bear == 1 else "s", k_end]
 		say = "%d gun%s still ready: pick another target, or end the ship." % [bear, "" if bear == 1 else "s"]
 	elif fired:
-		hint = "Fired. %s or end the ship (Space)." % ("It can still slip %d hex%s: click a blue hex," % [mleft, "" if mleft == 1 else "es"] if mleft > 0 else "Use its ability, board, ram")
+		hint = "Fired. %s or end the ship (%s)." % ["It can still slip %d hex%s: click a blue hex," % [mleft, "" if mleft == 1 else "es"] if mleft > 0 else "Use its ability, board, ram", k_end]
 		say = ("Fired. It can still slip %d hex%s." % [mleft, "" if mleft == 1 else "es"]) if mleft > 0 else "Fired."
 	elif bear > 0 and mleft > 0:
-		hint = "Click a blue hex to plan a move, or an enemy on a red hex to target it (ships move, then fire)." + (" B braces instead." if can_brace else "")
+		hint = "Click a blue hex to plan a move, or an enemy on a red hex to target it (ships move, then fire)." + (" %s braces instead." % k_brace if can_brace else "")
 		say = "Click a blue hex to move, or an enemy on a red hex to target it."
 	elif bear > 0:
-		hint = "No movement left. Click an enemy on a red hex to target it, " + ("brace (B), " if can_brace else "") + "or end the ship (Space)."
+		hint = "No movement left. Click an enemy on a red hex to target it, " + ("brace (%s), " % k_brace if can_brace else "") + "or end the ship (%s)." % k_end
 		say = "No movement left. Click an enemy on a red hex to target it."
 	elif mleft > 0:
-		hint = "Click a blue hex to plan a move. The red aim hexes update for the marked hex." + (" B braces instead." if can_brace else "")
+		hint = "Click a blue hex to plan a move. The red aim hexes update for the marked hex." + (" %s braces instead." % k_brace if can_brace else "")
 		say = "Click a blue hex to move. No gun bears from here yet."
 	else:
-		hint = "No movement left and no gun bears. Turn with Q/E" + (", brace (B)" if can_brace else "") + " or end the ship (Space)."
+		hint = "No movement left and no gun bears. Turn with %s/%s" % [k_tl, k_tr] + (", brace (%s)" % k_brace if can_brace else "") + " or end the ship (%s)." % k_end
 		say = "No movement left and no gun bears. Turn" + (", brace" if can_brace else "") + " or end the ship."
 	if not braced and can_brace:
-		btns.append({"text": "Brace (B)", "act": "brace", "on": true, "tip": _brace_tip(ru)})
+		btns.append({"text": "Brace (%s)" % k_brace, "act": "brace", "on": true, "tip": _brace_tip(ru)})
 	if u.get("ab") != null and bool(ui.get("ability", {}).get("useful", false)):
 		var A = TBL.get("ABILITIES", {}).get(str(u["ab"]), {})
 		btns.append({"text": str(A.get("n", u["ab"])), "act": "ability", "on": true, "tip": str(A.get("d", ""))})
 	var pend := _player_pending()
 	var more := pend - (0 if u["active"] else 1)
-	btns.append({"text": "Next ship (Tab)", "act": "next", "on": not u["active"] and more > 0, "big": true,
+	btns.append({"text": "Next ship (%s)" % k_next, "act": "next", "on": not u["active"] and more > 0, "big": true,
 		"tip": "Switch to another ready ship. Once a ship has moved or fired it stays up until it ends."})
-	btns.append({"text": "End ship (Space)", "act": "end", "on": true, "big": true, "primary": mode == "" and wing_sel == "" and plan == null and target == "",
+	btns.append({"text": "End ship (%s)" % k_end, "act": "end", "on": true, "big": true, "primary": mode == "" and wing_sel == "" and plan == null and target == "",
 		"tip": "This ship is done for the round%s; the enemy moves one of theirs." % ("" if u["active"] else " (it holds position)")})
 	if not plan_steps.is_empty():
-		btns.append({"text": "Step back (Backspace)", "act": "undo", "on": true,
+		btns.append({"text": "Step back (%s)" % k_undo, "act": "undo", "on": true,
 			"tip": "Take back the last step of the plan: a target, a turn or a move. Nothing has happened yet."})
 	elif bool(u.get("undo", false)):
-		btns.append({"text": "Undo move (Backspace)", "act": "undo", "on": true,
+		btns.append({"text": "Undo move (%s)" % k_undo, "act": "undo", "on": true,
 			"tip": "Take back the last move or turn. Allowed until the ship fires, rams, boards or uses an ability."})
 	# Issue 3999: the consequence cue beside Confirm, only when the plan fires (an aim, or Burn and fire).
 	var cue := ""
@@ -10653,7 +10731,7 @@ func _panel_info(player_only := false) -> Dictionary:
 		var can := _can_act() and _usable(u)
 		var orders: Array = []
 		var ui := _ui(id)
-		orders.append({"text": "Brace (B)", "act": "brace", "on": can and bool(ui.get("orders", {}).get("brace", false)), "active": u["braced"], "tip": _brace_tip(ru)})
+		orders.append({"text": "Brace (%s)" % KeyBindings.key_label(&"vs_brace"), "act": "brace", "on": can and bool(ui.get("orders", {}).get("brace", false)), "active": u["braced"], "tip": _brace_tip(ru)})
 		if u.get("ab") != null and u.get("ab") != "launch":
 			var ab := str(u["ab"])
 			var A = TBL.get("ABILITIES", {}).get(ab, {})
@@ -10662,12 +10740,12 @@ func _panel_info(player_only := false) -> Dictionary:
 		var ram_tip := "Charge the first enemy dead ahead (needs a run-up)."
 		if ui.get("ram") is Dictionary:
 			ram_tip = _strip_bb(_ram_forecast(id, true)) + " Press once to see the run, again to ram."
-		orders.append({"text": "Ram (X)", "act": "ram", "on": can and ui.get("ram") != null, "active": mode == "ram", "tip": ram_tip})
+		orders.append({"text": "Ram (%s)" % KeyBindings.key_label(&"vs_ram"), "act": "ram", "on": can and ui.get("ram") != null, "active": mode == "ram", "tip": ram_tip})
 		var board_targets: Array = ui.get("board", [])
 		var board_tip := "Send boarding crews into an adjacent enemy."
 		for b in board_targets:
 			board_tip += "\n" + _strip_bb(_board_odds_text(id, b))
-		orders.append({"text": "Board (G)", "act": "board", "on": can and not board_targets.is_empty(), "active": mode == "board", "tip": board_tip})
+		orders.append({"text": "Board (%s)" % KeyBindings.key_label(&"vs_board"), "act": "board", "on": can and not board_targets.is_empty(), "active": mode == "board", "tip": board_tip})
 		# issue 1444: every ship the rules give a wing stance (carriers and Aspect of the Brood flagships) gets the buttons
 		if u.get("stance") != null:
 			for stn in ["strike", "screen", "hunt"]:
@@ -10677,8 +10755,8 @@ func _panel_info(player_only := false) -> Dictionary:
 			var rn := str(u["role"]).capitalize()
 			orders.append({"text": "Role: %s" % rn, "act": "role", "on": _can_act() and bool(u.get("canRole")),
 				"tip": "This ship's role: strike +10 aim, screen +10 evasion, mend 10% stronger repair and regrowth. A ship may change its role once per battle."})
-		orders.append({"text": "Turn left (Q)", "act": "rotl", "on": can})
-		orders.append({"text": "Turn right (E)", "act": "rotr", "on": can})
+		orders.append({"text": "Turn left (%s)" % KeyBindings.key_label(&"vs_turn_left"), "act": "rotl", "on": can})
+		orders.append({"text": "Turn right (%s)" % KeyBindings.key_label(&"vs_turn_right"), "act": "rotr", "on": can})
 		info["orders"] = orders
 	return info
 

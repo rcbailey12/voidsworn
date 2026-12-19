@@ -38,6 +38,7 @@ const Sections := preload("res://ui/battle/ship_section_state.gd")
 const Brand := preload("res://ui/battle/brand.gd")
 const Campaign := preload("res://campaign/campaign.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
+const KeyBindings := preload("res://ui/theme/key_bindings.gd")
 
 const EMBER := GS.MAP_EMBER
 const TEXT := GS.TEXT
@@ -1350,7 +1351,8 @@ func _layout_pinned_card() -> void:
 # Issue 4073: match the deck's optical centring and keep Enter clear of the action.
 func _layout_fire(verb_raw: String, tip: String) -> void:
 	var r := fire_rect
-	var key_txt: String = T3.KEYCAP_TEXT.get("Enter", "Enter")
+	var confirm_key := KeyBindings.keycap_for(&"vs_confirm")
+	var key_txt: String = T3.KEYCAP_TEXT.get(confirm_key, confirm_key)
 	var key_tw := _width(key_txt, f_num, 17.0)
 	var cap_w := maxf(px(Ledger.KEYCAP_H), key_tw + px(Ledger.KEYCAP_PAD) * 2.0)
 	var left := r.position.x + px(Ledger.BTN_PAD)
@@ -1374,7 +1376,7 @@ func _layout_fire(verb_raw: String, tip: String) -> void:
 	fire_key_rect = Rect2(roundf(right - cap_w), roundf(cap_mid - face_h * 0.5), roundf(cap_w), cap_h)
 	var k_asc := f_num.get_ascent(_fpx(17))
 	_add_item(roundf(fire_key_rect.get_center().x - key_tw * 0.5), baseline - k_asc, key_txt, f_num, 17.0, TEXT2, "fire_key")
-	hits.append({"r": r, "act": "fire", "arg": null, "tip": tip if tip != "" else verb_raw + " (Enter)"})
+	hits.append({"r": r, "act": "fire", "arg": null, "tip": tip if tip != "" else "%s (%s)" % [verb_raw, confirm_key]})
 
 
 # Issue 4030 R2: a thin rule between the card's blocks (state, guns, outcome), with even room above and below.
