@@ -3072,7 +3072,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 31218,
+  "seed": 31221,
   "admiral": "ashgrove",
   "fleet": [
    "reliquary",
@@ -3253,7 +3253,7 @@
   "kind": "battle",
   "rounds": 5,
   "bot": "full",
-  "seed": 37112,
+  "seed": 37120,
   "admiral": "thale",
   "fleet": [
    "warden",
@@ -3704,7 +3704,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31828,
+  "seed": 31829,
   "admiral": "anuket",
   "fleet": [
    "d_harvester",
@@ -3737,7 +3737,7 @@
   "dep": "line",
   "kind": "battle",
   "bot": "full",
-  "seed": 31814,
+  "seed": 31815,
   "admiral": "anuket",
   "fleet": [
    "d_harvester",
@@ -4480,7 +4480,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 37148,
+  "seed": 37251,
   "admiral": "razormaw",
   "fleet": [
    "b_razor",
@@ -4494,7 +4494,7 @@
    "h_dominion",
    "h_picket"
   ],
-  "cmdRound": 3,
+  "cmdRound": 2,
   "lineage": {
    "id": "razormaw",
    "picks": [
@@ -4877,7 +4877,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31516,
+  "seed": 31623,
   "admiral": "voice",
   "fleet": [
    "b_spitter",
@@ -4889,7 +4889,7 @@
   "enemies": [
    "c_boss"
   ],
-  "cmdRound": 4,
+  "cmdRound": 3,
   "lineage": {
    "id": "voice",
    "picks": [
@@ -5089,7 +5089,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 37135,
+  "seed": 37139,
   "admiral": "grax",
   "fleet": [
    "c_raider",
@@ -5481,7 +5481,7 @@
   "kind": "battle",
   "rounds": 12,
   "bot": "full",
-  "seed": 33015,
+  "seed": 33020,
   "admiral": "sable",
   "fleet": [
    "c_raider",
@@ -5636,7 +5636,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33249,
+  "seed": 33260,
   "admiral": "mott",
   "fleet": [
    "c_hulk",
@@ -5975,7 +5975,7 @@
   "kind": "battle",
   "rounds": 9,
   "bot": "full",
-  "seed": 37204,
+  "seed": 37206,
   "admiral": "vesh",
   "fleet": [
    "c_reaver",
@@ -6128,7 +6128,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37323,
+  "seed": 37501,
   "admiral": "grax",
   "fleet": [
    "c_raider",
@@ -6137,7 +6137,7 @@
   ],
   "fac": "meridian",
   "enemies": [
-   "h_interdictor"
+   "h_dominion"
   ],
   "cmdRound": 99,
   "treeChoices": {},
@@ -6463,7 +6463,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 37205,
+  "seed": 37206,
   "admiral": "kassar",
   "fleet": [
    "h_dominion",
@@ -6781,7 +6781,7 @@
   "kind": "battle",
   "rounds": 8,
   "bot": "full",
-  "seed": 33218,
+  "seed": 33219,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6820,7 +6820,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 15850,
+  "seed": 15851,
   "admiral": "vorn",
   "fleet": [
    "h_dominion",
@@ -6988,7 +6988,7 @@
   "kind": "battle",
   "rounds": 6,
   "bot": "full",
-  "seed": 31518,
+  "seed": 31519,
   "admiral": "reyes",
   "fleet": [
    "h_vanguard",
@@ -7576,7 +7576,7 @@
    "enemy": "x05"
   },
   "note": "Tree fixture: Tamsa The Forge Casts Ahead (aelith:cap:1) strikes again next round",
-  "seed": 1860000000005,
+  "seed": 1860000000006,
   "lineage": {
    "id": "aelith",
    "picks": [],
@@ -7935,7 +7935,7 @@
   ],
   "cmdRound": 3,
   "note": "Tree fixture: Vex Debt Comes Due (vex:A:2:1) delays the volley and pays +20%",
-  "seed": 1860000000018,
+  "seed": 1860000000019,
   "lineage": {
    "id": "vex",
    "picks": [
@@ -8234,7 +8234,7 @@
   ],
   "cmdRound": 2,
   "rounds": 4,
-  "seed": 38202,
+  "seed": 38203,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8302,7 +8302,7 @@
   ],
   "cmdRound": 2,
   "rounds": 4,
-  "seed": 38204,
+  "seed": 38208,
   "lineage": {
    "id": "anuket",
    "picks": [
@@ -8435,7 +8435,7 @@
   ],
   "cmdRound": 3,
   "rounds": 5,
-  "seed": 37412,
+  "seed": 37421,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8531,7 +8531,7 @@
   ],
   "cmdRound": 3,
   "rounds": 5,
-  "seed": 38222,
+  "seed": 38227,
   "lineage": {
    "id": "nekhet",
    "picks": [
@@ -8562,7 +8562,7 @@
   ],
   "cmdRound": 1,
   "rounds": 5,
-  "seed": 37404,
+  "seed": 37410,
   "lineage": {
    "id": "matriarch",
    "picks": [
@@ -8653,7 +8653,9 @@
   ],
   "cmdRound": 1,
   "rounds": 5,
-  "fleet_hull_fraction": [0.3],
+  "fleet_hull_fraction": [
+   0.3
+  ],
   "seed": 38234,
   "lineage": {
    "id": "mending",
@@ -8685,7 +8687,7 @@
   ],
   "cmdRound": 3,
   "rounds": 6,
-  "seed": 38201,
+  "seed": 38202,
   "lineage": {
    "id": "mending",
    "picks": [
@@ -8947,7 +8949,7 @@
   ],
   "rounds": 6,
   "cmdRound": 2,
-  "seed": 53106,
+  "seed": 53154,
   "note": "Issue 529: Matriarch The Brood Does Not Stop (matriarch:cap:1): an extra swarm that destroys its target strikes another enemy at half damage",
   "lineage": {
    "id": "matriarch",

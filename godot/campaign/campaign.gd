@@ -1076,22 +1076,37 @@ func _boon_has_room(derived: Dictionary, fx: Dictionary) -> bool:
 		return true
 	return false
 
-func boonUseful(id, kit: Dictionary) -> bool:
+func boonUseful(id, kit: Dictionary, min_r: int = 0) -> bool:
 	if id in ["i_brace", "i_wall", "d_bastion"] and not kit.has("brace"): return false
 	var n = BOON_NEED.get(id)
-	return not jt(n) or jt(kit.get(n))
-func boonOfferPool(p, kit: Dictionary = fleetKit()) -> Array:
+	if jt(n) and not jt(kit.get(n)): return false
+	if RUN != null and RUN.get("fleet") is Array and not RUN["fleet"].is_empty() and BOON_FX.has(id) and BOONS.has(id):
+		var b = BOONS[id]
+		var eff_r := 3 if jt(b.get("leg")) else (0 if jt(b.get("duo")) else clampi(maxi(int(min_r), 1 if (jt(b.get("p")) and favourTier(b["p"]) >= 3) else 0), 0, 2))
+		var fx_rows = BOON_FX[id]
+		if fx_rows is Array and eff_r < fx_rows.size() and fx_rows[eff_r] is Dictionary and not fx_rows[eff_r].is_empty():
+			var fx: Dictionary = fx_rows[eff_r]
+			var need_str: String = "brace" if id in ["i_brace", "i_wall", "d_bastion"] else (str(n) if jt(n) else "")
+			var any_room := false
+			for sh in RUN["fleet"]:
+				if need_str != "":
+					if _boon_fits_ship(sh, need_str, fx): any_room = true; break
+				else:
+					if _boon_has_room(derive(sh), fx): any_room = true; break
+			if not any_room: return false
+	return true
+func boonOfferPool(p, kit: Dictionary = fleetKit(), min_r: int = 0) -> Array:
 	var pool = []
 	var eaten = RUN.get("eatenCore")
 	for id in BOONS.keys():
 		var b = BOONS[id]; var bp = b.get("p")
-		if jt(bp) and not jt(b.get("leg")) and (bp == p or RUN["patrons"].has(bp)) and not hasBoon(id) and boonUseful(id, kit) and bp != eaten: pool.append(id)
+		if jt(bp) and not jt(b.get("leg")) and (bp == p or RUN["patrons"].has(bp)) and not hasBoon(id) and boonUseful(id, kit, min_r) and bp != eaten: pool.append(id)
 	return pool
 func boonOfferDuos(p, kit: Dictionary = fleetKit()) -> Array:
 	var have = boonPatrons(); var duos = []
 	for id in BOONS.keys():
 		var b = BOONS[id]
-		if not jt(b.get("duo")) or hasBoon(id) or not boonUseful(id, kit) or not b["duo"].has(p) or b["duo"].has(RUN.get("eatenCore")): continue
+		if not jt(b.get("duo")) or hasBoon(id) or not boonUseful(id, kit, 0) or not b["duo"].has(p) or b["duo"].has(RUN.get("eatenCore")): continue
 		var all_ok = true; var some = false
 		for q in b["duo"]:
 			if not (have.has(q) or q == p): all_ok = false
@@ -1102,7 +1117,7 @@ func rollBoonOffer(p, minR) -> Array:
 	ensurePatrons()
 	var s = RUN["sector"] if RUN != null else 1
 	var kit := fleetKit()
-	var pool = boonOfferPool(p, kit); var out = []
+	var pool = boonOfferPool(p, kit, int(z0(minR))); var out = []
 	# First take up to two from the speaker. Keep the 3 to 1 weighting for the remaining ordinary cards.
 	var own = pool.filter(func(id): return BOONS[id].get("p") == p)
 	while out.size() < 2 and not own.is_empty():
@@ -1121,7 +1136,7 @@ func rollBoonOffer(p, minR) -> Array:
 	if L != null: special = {"id": pick(duos), "r": 0} if (not duos.is_empty() and rnd() < 0.45) else {"id": L, "r": 3}
 	elif not duos.is_empty() and (out.size() < 3 or rnd() < 0.45): special = {"id": pick(duos), "r": 0}
 	if special != null:
-		# Duos have a fixed effect. Honour either owner's floor without another random draw.
+		# Duos have a fixed effect; fleet_power_for weights Duos at Common so honouring the rare floor never inflates fleet power.
 		if BOONS[special["id"]].get("duo", []).any(func(core): return favourTier(core) >= 3): special["r"] = 1
 		special["r"] = maxi(int(special["r"]), int(z0(minR)))
 		if out.size() >= 3: out[2] = special
@@ -1131,7 +1146,7 @@ func rollBoonOffer(p, minR) -> Array:
 func boonOfferCan(p, minR) -> Array:
 	ensurePatrons()
 	var kit := fleetKit()
-	var pool := boonOfferPool(p, kit)
+	var pool := boonOfferPool(p, kit, int(z0(minR)))
 	var L = legendaryFor(p, minR, kit)
 	if L != null:
 		# The last slot is always special here. With two speaker cards, a reroll
@@ -1147,7 +1162,7 @@ func legendaryFor(p, minR, kit: Dictionary = fleetKit()) -> Variant:
 func eligibleLegendary(p, kit: Dictionary = fleetKit()) -> Variant:
 	for id in BOONS:
 		var b = BOONS[id]
-		if jt(b.get("leg")) and b.get("p") == p and not hasBoon(id) and boonUseful(id, kit): return id
+		if jt(b.get("leg")) and b.get("p") == p and not hasBoon(id) and boonUseful(id, kit, 3): return id
 	return null
 func coreProtocolCount(p) -> int:
 	var n := 0
@@ -1181,11 +1196,15 @@ func sellValue(s) -> float:
 	if s != null and s.get("regrown"): return 0.0
 	if s != null and s.get("corePaid") != null: return minf(float(s["corePaid"]), prizeScrap(s["tpl"]))
 	return prizeScrap(s["tpl"])
-func ensureFlagship() -> Variant:
+func ensureFlagship(mark_fallback: bool = false) -> Variant:
 	if RUN == null or RUN.get("fleet") == null or RUN["fleet"].size() == 0: return null
 	if flagshipOf() == null:
 		var f = ssort(RUN["fleet"].duplicate(), func(a, b): return or_(float(or_(HULLS[b["tpl"]].get("cp"), 1)) - float(or_(HULLS[a["tpl"]].get("cp"), 1)), float(derive(b)["maxHp"]) - float(derive(a)["maxHp"])))[0]
 		RUN["flagUid"] = f["uid"]
+		if mark_fallback and float(or_(HULLS[f["tpl"]].get("cp"), 1)) <= 2.0:
+			RUN["flagFallback"] = true
+		else:
+			RUN.erase("flagFallback")
 		return f
 	return flagshipOf()
 func runFx() -> Dictionary:
@@ -1322,6 +1341,9 @@ func relicUseful(r) -> bool:
 		# Founder rolls before newRun adds the starting ships.
 		if F.is_empty(): return RUN != null and jt(TB.RAM_FAC.get(RUN.get("fac")))
 		return jt(fleetKit().get("ram"))
+	if r == "armourweave":
+		if F.is_empty(): return RUN != null and not jt(FAC_GATES.get(RUN.get("fac"), {}).get("noBrace"))
+		return jt(fleetKit().get("brace"))
 	return true
 # the Logbook can still teach a captain: one below the top rank
 func _logbook_ranks_open() -> bool:
@@ -1335,20 +1357,37 @@ func canFitModule(sh, m) -> bool:
 	var md = MODULES[m]
 	if jt(md.get("only")) and t.get("ab") != md["only"]: return false
 	var need = MOD_NEED.get(m)
-	if need == "shields": return float(z0(t.get("sh"))) > 0.0
-	if need == "carrier": return t.get("ab") == "launch" and float(z0(t.get("hangar"))) > 0.0
-	if need == "board": return true   # issue 1653: every ship has a crew that can board
-	if need == "brace": return not (FAC_GATES.has(t.get("fac")) and jt(FAC_GATES[t["fac"]].get("noBrace")))   # issue 1653: never on hulls that cannot brace
-	if need == "chaser":   # issue 1653: a non-turret fore or flank weapon to swivel
+	var kind_ok := false
+	if need == "shields": kind_ok = float(z0(t.get("sh"))) > 0.0
+	elif need == "carrier": kind_ok = t.get("ab") == "launch" and float(z0(t.get("hangar"))) > 0.0
+	elif need == "board": kind_ok = true   # issue 1653: every ship has a crew that can board
+	elif need == "brace": kind_ok = not (FAC_GATES.has(t.get("fac")) and jt(FAC_GATES[t["fac"]].get("noBrace")))   # issue 1653: never on hulls that cannot brace
+	elif need == "chaser":   # issue 1653: a fixed fore or flank weapon to swivel
 		for pair in t.get("w", []):
-			if W_.has(pair[0]) and W_[pair[0]].get("k") != "turret" and (pair[1] == "F" or pair[1] == "S" or pair[1] == "P"): return true
-		return false
-	var kind = {"batt": "battery", "lance": "lance", "torp": "torp", "flak": "flak"}.get(need)
-	if kind != null:
-		for pair in t.get("w", []):
-			if W_.has(pair[0]) and W_[pair[0]].get("k") == kind: return true
-		return false
-	return not jt(need)
+			if W_.has(pair[0]) and (pair[1] == "F" or pair[1] == "S" or pair[1] == "P"): kind_ok = true; break
+	else:
+		var kind = {"batt": "battery", "lance": "lance", "torp": "torp", "flak": "flak"}.get(need)
+		if kind != null:
+			for pair in t.get("w", []):
+				if W_.has(pair[0]) and W_[pair[0]].get("k") == kind: kind_ok = true; break
+		else:
+			kind_ok = not jt(need)
+	if not kind_ok: return false
+	# Block duplicate copies of non-stacking or already-capped refits on one ship.
+	var mfx = md.get("fx")
+	if mfx is Dictionary and not mfx.is_empty():
+		var cur_list := []
+		for ex in sh["mods"]:
+			if MODULES.has(ex) and MODULES[ex].get("fx") is Dictionary: cur_list.append(MODULES[ex]["fx"])
+		var cur := sumFx(cur_list)
+		var nxt := sumFx(cur_list + [mfx])
+		var adds := false
+		for k in mfx:
+			if k == "lockerSlow": continue
+			if float(z0(nxt.get(k))) > float(z0(cur.get(k))) + 1e-9:
+				adds = true; break
+		if not adds: return false
+	return true
 # Issue 2029 item 8: why a refit cannot go on a ship, in words ("" when it fits). The item that fills the slot is named, or
 # the class is said to have no slot of the kind the refit needs. Never changes what canFitModule answers.
 func fitBlock(sh, m) -> String:
@@ -1364,6 +1403,9 @@ func fitBlock(sh, m) -> String:
 		if need == "brace": return cls + " cannot brace, so this refit has nothing to do."
 		var what = {"shields": "shield", "carrier": "hangar", "chaser": "fore or flank gun to swivel", "batt": "battery", "lance": "lance", "torp": "torpedo tube", "flak": "flak gun"}.get(need, "slot of that kind")
 		return cls + " has no " + what + " for this refit."
+	if sh.get("mods") is Array and sh["mods"].size() < int(z0(t.get("slots"))):
+		if sh["mods"].has(m): return modName(m) + " is already fitted on this ship."
+		return modName(m) + " is already at its limit on this ship."
 	var held = []
 	for x in sh["mods"]: held.append(modName(x) if MODULES.has(x) else str(x))
 	return ("Slot taken by " if held.size() == 1 else "Slots taken by ") + " and ".join(held) + "."
@@ -1555,7 +1597,7 @@ func fitEncounter(n, sec = null) -> void:
 		n["shape"] = pick(sh if sh.size() > 0 else ["open"])
 func bossEncounter() -> Dictionary:
 	var enc = pick(TB.BOSS_ENC); var sh = []   # R63 boss objective table (battle.js BOSS_ENC): no Decapitation
-	for s in ["ring", "open", "hourglass"]:
+	for s in ["open", "ring", "archipelago", "shoals"]:
 		if ENCOUNTERS[enc]["shapes"].has(s): sh.append(s)
 	return {"enc": enc, "shape": pick(sh if sh.size() > 0 else ["open"])}
 func rollEncounter(kind, col) -> Dictionary:
@@ -2375,6 +2417,7 @@ func act(name: String, arg = "") -> void:
 		"restoreCore": ACT_restoreCore(a)
 		"sellShip": ACT_sellShip(a)
 		"sellConfirm": ACT_sellConfirm(a)
+		"setFlagship": ACT_setFlagship(a)
 		"eventChoice": ACT_eventChoice(a)
 		"eventBack": ACT_eventBack()
 		"battle": ACT_battle(a)
@@ -3137,9 +3180,22 @@ func _ship(uid) -> Variant:
 	return null
 func shipCardActs(acts: Array, s: Dictionary, refit: bool) -> void:
 	if jt(s["cap"].get("pending")): A(acts, "promote", s["uid"])
+	if s["uid"] != RUN.get("flagUid"): A(acts, "setFlagship", s["uid"])
 	if refit:
 		for i in range(int(HULLS[s["tpl"]]["slots"])):
 			if i < s["mods"].size() and jt(s["mods"][i]): A(acts, "unequip", s["uid"] + ":" + str(i))
+func ACT_setFlagship(uid: String) -> void:
+	if RUN == null or not (RUN.get("fleet") is Array): return
+	var s = _ship(uid)
+	if s == null or s["uid"] == RUN.get("flagUid"): return
+	changeFleet(func():
+		RUN["flagUid"] = s["uid"]
+		RUN.erase("flagFallback")
+	)
+	toast(ship_with_article(s["name"], true) + " is now the flagship.")
+	saveRun()
+	if page.get("kind") == "shipyard": shipyardScreen(yard_node)
+	elif page.get("kind") == "fleet": _fleet_back()
 func fleetScreen(back) -> void:
 	var acts = []
 	A(acts, "backShipyard" if back == "shipyard" else "backMap")
@@ -3218,7 +3274,9 @@ func _captain_perk_pool(ship: Dictionary) -> Array:
 	var ab = hull.get("ab")
 	var cooldown: float = TB.ABILITIES.get(ab, {}).get("cd", 0) - z0(d["fx"].get("cdMod"))
 	if ab != "launch" and z0(runFx().get("coolant")) > 0: cooldown -= 1
-	return CaptainData.perk_pool(CaptainData.offer_ids(PERKS), ship.cap.perks, d, _hull_can_brace(hull), cooldown, ab == "launch" and d.hangar > 0)
+	var pool := CaptainData.perk_pool(CaptainData.offer_ids(PERKS), ship.cap.perks, d, _hull_can_brace(hull), cooldown, ab == "launch" and d.hangar > 0)
+	if hasBoon("L_iron"): pool.erase("laststand")
+	return pool
 
 func _roll_captain_perk(ship: Dictionary) -> void:
 	var pool := _captain_perk_pool(ship)
@@ -3367,8 +3425,19 @@ func clsName(c) -> String: return str(TB.get("CLS_NAME", {}).get(str(c), str(c))
 func ACT_buyHull(h: String) -> void:
 	var p := _apply_preview_op("buyHull", h)
 	if p.is_empty(): return
+	var promoted_flag := false
+	var cur_flag = flagshipOf()
+	if cur_flag == null:
+		changeFleet(func(): ensureFlagship())
+		promoted_flag = RUN.get("flagUid") == p["ship"]["uid"]
+	elif jt(RUN.get("flagFallback")) and float(or_(HULLS[h].get("cp"), 1)) > float(or_(HULLS[cur_flag["tpl"]].get("cp"), 1)):
+		changeFleet(func():
+			RUN["flagUid"] = p["ship"]["uid"]
+			RUN.erase("flagFallback")
+		)
+		promoted_flag = true
 	tel("shop", {"k": "hull", "id": h, "cost": p["price"]})
-	toast(ship_with_article(p["ship"]["name"], true) + " joins the fleet.")
+	toast(ship_with_article(p["ship"]["name"], true) + (" joins the fleet and takes the flag." if promoted_flag else " joins the fleet."))
 	shipyardScreen(yard_node)
 func ACT_buyMod(a: String, show_fit := false) -> void:
 	if yard_node == null or not str(a).is_valid_int(): return
@@ -3510,7 +3579,7 @@ func ACT_sellConfirm(uid: String) -> void:
 	if i < 0: return
 	var s = RUN["fleet"][i]
 	RUN["inventory"].append_array(s["mods"]); hullPay(-sellValue(s)); RUN["fleet"].remove_at(i)
-	changeFleet(func(): ensureFlagship())   # issue 1384: selling the flagship hands the Aspect on at once (campaign_run.js sellConfirm)
+	changeFleet(func(): ensureFlagship(true))   # issue 1384: selling the flagship hands the Aspect on at once (campaign_run.js sellConfirm)
 	close_modal(); shipyardScreen(yard_node)
 # At full hull, plating replaces service and the stipend pays without a repair.
 const REPAIR_STOP_RATE := 0.6
@@ -4569,6 +4638,7 @@ func wingPerkGrant(ship, id = null) -> Variant:
 	var v = ship["wingVet"]
 	if v["perks"].size() >= 3: return null
 	var pool = WING_PERKS.keys().filter(func(k): return not v["perks"].has(k))
+	if not jt(id) and hasBoon("L_hunger") and pool.size() > 1: pool.erase("reserve")
 	var got = id if (jt(id) and pool.has(id)) else pick(pool)
 	v["perks"].append(got); return got
 func wingHonors(ship) -> String:
@@ -5128,7 +5198,7 @@ func rewardFlow(summary: Dictionary) -> void:
 	if cfg["kind"] == "elite": RUN["stats"]["elites"] = float(RUN["stats"]["elites"]) + 1
 	if cfg["kind"] == "boss": RUN["stats"]["bosses"] = float(RUN["stats"]["bosses"]) + 1
 	if cfg["kind"] == "boss" and s == 3:
-		ensureFlagship()
+		changeFleet(func(): ensureFlagship(true))
 		var report := {}
 		for key in ["kills", "rounds", "lost", "ship_rollups", "lost_ship_records"]:
 			if summary.has(key): report[key] = summary[key]
@@ -5158,7 +5228,7 @@ func rewardFlow(summary: Dictionary) -> void:
 	if node != null and not jt(cfg.get("queuedFollowup")) and jt(node.get("rw")): rw = node["rw"]
 	elif cfg["kind"] == "battle": rw = {"k": "boon", "p": pick(RUN["patrons"])}
 	else: rw = {"k": "boon", "p": pick(RUN["patrons"]), "min": 1}
-	var fl0 = RUN.get("flagUid"); ensureFlagship()
+	var fl0 = RUN.get("flagUid"); changeFleet(func(): ensureFlagship(true))
 	var flagMoved = flagshipOf() if (jt(fl0) and RUN.get("flagUid") != fl0) else null
 	var extra = ""
 	if rw["k"] == "cred":
@@ -6001,7 +6071,7 @@ func finishBattle(result: String) -> void:
 	B = null
 	fleet_results.emit(not summary["lost"].is_empty(), summary["xp"].any(func(entry): return entry["up"]))
 	if result == "win" and RUN["fleet"].size() == 0:
-		var sh2 = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh2); ensureFlagship()
+		var sh2 = newShip(cheapHull(RUN["fac"])); RUN["fleet"].append(sh2); changeFleet(func(): ensureFlagship(true))
 		var p_line: String = str({"chorus": "Warm spores grew a fresh " + ship_bare(str(sh2["name"])) + ". It leads the bio-fleet.", "eclipse": "An automated reserve berth dispatches " + ship_with_article(str(sh2["name"])) + " to hold the uplink.", "hullbreakers": "A straggling raider from the outer belt joins your pack to carry the flag: " + ship_with_article(str(sh2["name"])) + ".", "glasswrights": "A distant picket answers your distress pulse to carry the standard: " + ship_with_article(str(sh2["name"])) + "."}.get(str(RUN["fac"]), "An allied sector patrol sends " + ship_with_article(str(sh2["name"])) + " to carry the flag."))
 		toast("The last ships traded themselves for the win. " + p_line); tel("reinforced", {"why": "pyrrhic"})
 	if result == "loss" or RUN["fleet"].size() == 0:
@@ -6012,6 +6082,7 @@ func finishBattle(result: String) -> void:
 			show_modal("defeat_report", {"summary": summary, "weaknessConfirmed": msg.filter(func(line): return line.begins_with("Weakness confirmed: "))}, acts)
 		return
 	if result == "retreat":
+		changeFleet(func(): ensureFlagship(true))
 		retreatBack(); mapScreen(); toast("The fleet jumps clear, back to the last stop. The fight is still on the map."); return   # issue 1480 (R381)
 	rewardFlow(summary)
 	if summary.get("scrapped") != null:
