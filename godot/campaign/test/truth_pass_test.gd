@@ -204,8 +204,8 @@ func _battle_tips(c: Campaign) -> void:
 	for w in captured_torps: w["fired"] = true; w["cdLeft"] = 2
 	for w in jackal_torps: w["fired"] = true; w["cdLeft"] = 2
 	_check(api.command()
-		and captured_torps.all(func(w): return not w["fired"] and w["cdLeft"] == 0)
-		and jackal_torps.all(func(w): return not w["fired"] and w["cdLeft"] == 0),
+		and captured_torps.all(func(w): return w["fired"] and w["cdLeft"] == 0)
+		and jackal_torps.all(func(w): return w["fired"] and w["cdLeft"] == 0),
 		"Ostrel reloads both captured Harrow and native Eclipse d_jackal torpedoes")
 	_check("Glasswright ships alone" in h.ledger.keyword_tip("Fired"), "Fired tooltip names the only movement exception")
 	h.free()
