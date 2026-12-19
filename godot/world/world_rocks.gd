@@ -542,19 +542,25 @@ class Batch:
 	var legacy_debris_materials := {}
 	var _marked: Array[Dictionary] = []
 
+	# Issue 4107: sub-2m decorative dust and pebble rocks drop directional shadow casting while
+	# all large asteroid blockers (>= 6.4m), comets (>= 5m), and major rocks (>= 2.0m) keep full shadows.
+	const SMALL_SHADOW_SCALE_MIN := 2.0
+
 	func add(mesh_name: String, mat: Material, shadow: bool, xf: Transform3D, spin_axis: Vector3, rate: float, seed_v: float, scorch := false) -> void:
+		var scale_v := xf.basis.get_scale().abs()
+		var max_scale := maxf(scale_v.x, maxf(scale_v.y, scale_v.z))
 		# Dust-size rocks keep rockgen's light meshes. Large silhouettes use the
 		# scans, at the same radius as the old library, so blocker rules stay put.
-		if mesh_name.begins_with("scan_"):
-			var scale_v := xf.basis.get_scale().abs()
-			if maxf(scale_v.x, maxf(scale_v.y, scale_v.z)) < 1.5:
-				mesh_name = "frag_%02d_lo" % (int(seed_v * 65535.0) % 6)
-				var mat_id := mat.get_instance_id()
-				if not dust_materials.has(mat_id):
-					var dust_mat := mat.duplicate() as ShaderMaterial
-					dust_mat.set_shader_parameter("scanned", false)
-					dust_materials[mat_id] = dust_mat
-				mat = dust_materials[mat_id]
+		if mesh_name.begins_with("scan_") and max_scale < 1.5:
+			mesh_name = "frag_%02d_lo" % (int(seed_v * 65535.0) % 6)
+			var mat_id := mat.get_instance_id()
+			if not dust_materials.has(mat_id):
+				var dust_mat := mat.duplicate() as ShaderMaterial
+				dust_mat.set_shader_parameter("scanned", false)
+				dust_materials[mat_id] = dust_mat
+			mat = dust_materials[mat_id]
+		if shadow and not scorch and max_scale < SMALL_SHADOW_SCALE_MIN:
+			shadow = false
 		var key := "%s|%d|%d%s" % [mesh_name, mat.get_instance_id(), 1 if shadow else 0, "|scorch" if scorch else ""]
 		if not groups.has(key):
 			groups[key] = {"mesh": mesh_name, "mat": mat, "shadow": shadow, "xf": [], "cd": [], "scorch": scorch}

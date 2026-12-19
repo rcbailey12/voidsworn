@@ -2428,6 +2428,7 @@ func _debris(ps: Array) -> void:
 			mmi.set_meta("wreck_piece", WRECK_NAMES[mk])
 			mmi.multimesh = mm
 			mmi.material_override = wreck_base
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF   # issue 4107: tiny tumbling decorative scraps skip 4-cascade shadows
 		mmi.extra_cull_margin = 8.0     # tumbling piece clearance
 		add_child(mmi)
 		instances[key] = mmi

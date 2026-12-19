@@ -65,14 +65,14 @@ func _run() -> void:
 	_blob(folder, "used.json.junk", 1)
 	_blob(folder, "photo.png", 10 * KB)
 	_blob(folder, "notes.tmp", 10 * KB)
-	var size_loaded := FileAccess.get_size(folder.path_join(loaded + ".png"))
+	var size_loaded := FileAccess.get_size(folder.path_join(loaded + BAKE.BOARD_SUFFIX))
 
 	# 11 blobs of 100 KB plus the loaded map, cap 550 KB: the six oldest unheld maps go, k0 to k5.
 	var r: Dictionary = BAKE.prune(folder, 550 * KB + size_loaded, {K("battle"): true}, "")
 	for i in 6: _expect(not FileAccess.file_exists(folder.path_join(K("k%d" % i) + ".png")), "oldest k%d removed" % i)
 	for i in range(6, 10): _expect(FileAccess.file_exists(folder.path_join(K("k%d" % i) + ".png")), "newer k%d kept" % i)
 	_expect(FileAccess.file_exists(folder.path_join(K("battle") + ".png")), "the map the running battle holds is kept though oldest")
-	_expect(FileAccess.file_exists(folder.path_join(loaded + ".png")), "the map a battle just loaded is kept")
+	_expect(FileAccess.file_exists(folder.path_join(loaded + BAKE.BOARD_SUFFIX)), "the map a battle just loaded is kept")
 	_expect(int(r.after) <= 550 * KB + size_loaded and int(r.before) > int(r.after), "folder ends under the cap (%d -> %d bytes)" % [r.before, r.after])
 	_expect(FileAccess.file_exists(folder.path_join(K("old") + ".png.tmp")), "a .tmp younger than a day is kept")
 	for f in ["used.json.junk", "photo.png", "notes.tmp"]:
@@ -106,9 +106,9 @@ func _run() -> void:
 	# A fresh save through the real save path is never removed, even when it alone exceeds the cap.
 	var fresh := Image.create(64, 32, false, Image.FORMAT_RGBA8)
 	BAKE._save(K("fresh"), fresh, {}, {}, folder)
-	_expect(FileAccess.file_exists(folder.path_join(K("fresh") + ".png")), "the save path writes the new map")
+	_expect(FileAccess.file_exists(folder.path_join(K("fresh") + BAKE.BOARD_SUFFIX)), "the save path writes the new map")
 	r = BAKE.prune(folder, 1, {}, K("fresh"))
-	_expect(FileAccess.file_exists(folder.path_join(K("fresh") + ".png")), "the map just saved survives a tiny cap")
+	_expect(FileAccess.file_exists(folder.path_join(K("fresh") + BAKE.BOARD_SUFFIX)), "the map just saved survives a tiny cap")
 	_expect(not FileAccess.file_exists(folder.path_join(K("k9") + ".png")), "everything else unheld goes under a tiny cap")
 
 	# Two days on, the stray .tmp is older than a day and goes.

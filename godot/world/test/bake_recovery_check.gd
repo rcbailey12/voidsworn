@@ -101,7 +101,7 @@ func _run() -> void:
 	while svc.written < 2 and waited < 600:
 		await process_frame
 		waited += 1
-	_check(FileAccess.file_exists(folder.path_join(key + ".png")), "raster was saved to disk")
+	_check(FileAccess.file_exists(folder.path_join(key + BAKE.BOARD_SUFFIX)) and not FileAccess.file_exists(folder.path_join(key + ".png")), "raster was saved to disk as binary .bake")
 	BAKE._cache.erase(key)
 	var from_disk := await svc.bake("cold", code, params, SIZE, 32)
 	_check(from_disk != null and first != null and from_disk != first and from_disk.get_data() == first.get_data(),

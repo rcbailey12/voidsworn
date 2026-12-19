@@ -117,6 +117,8 @@ func quit_clean(code := 0, route := "menu") -> void:
 		loading.append("battle launch prefetch")
 	if showcase != null and is_instance_valid(showcase) and showcase.get("showcase_ready") == false:
 		loading.append("backdrop %s" % str(showcase.get("load_phase")))
+	elif is_instance_valid(_staging_showcase):
+		loading.append("backdrop staging")
 	var svc := WORLD_BAKE._find_service(get_tree())
 	# a world bake still to run belongs to a load; the deferred write ("#save") runs once loads are over, so it is not
 	if svc != null:
@@ -126,6 +128,7 @@ func quit_clean(code := 0, route := "menu") -> void:
 			loading.append("world bake %s" % active.left(12))
 	print("[main] loading at the close: %s" % (", ".join(loading) if not loading.is_empty() else "nothing"))
 	WORLD_BAKE.begin_shutdown(get_tree())
+	_cancel_showcase_staging()
 	for n in [battle, showcase, stage_battle]:
 		if n != null and is_instance_valid(n):
 			if n.has_method("stop_build"):
@@ -784,7 +787,8 @@ func show_title(music_after_draw := false) -> void:
 		_say_title_painted(title)
 	# the decorative battle behind the menu, built once the title has painted, then faded in over the sky picture
 	if _showcase_wanted():
-		get_tree().create_timer(0.5).timeout.connect(_start_showcase)
+		var arm_gen := _showcase_gen
+		get_tree().create_timer(0.5).timeout.connect(_showcase_timer_due.bind(arm_gen))
 	if args.has("career-shot"):
 		_career_shot.call_deferred(str(args["career-shot"]))
 
@@ -828,6 +832,20 @@ func _career_shot(path: String) -> void:
 
 
 var showcase: Node = null
+# Issue 4107 (Wave 5C): frame-sliced title backdrop staging state so instantiate, _ready, rules/scenario prep,
+# and threaded script/ship preloads stay spread across frames and cancel cleanly on early Play/Continue/Quit.
+const SHOWCASE_SCRIPTS := [
+	"res://rules/battle_api.gd",
+	"res://world/world.gd",
+	"res://world/world_planet.gd",
+	"res://render/board.gd",
+	"res://render/ship_view.gd",
+]
+const SHOWCASE_SLICE_BUDGET_US := 6000
+var _staging_showcase: Node = null
+var _showcase_prefetches: Array[String] = []
+var _showcase_kept: Array[Resource] = []
+var showcase_stage_slices := 0
 
 
 # Issue 1217 phase 2: the title's battle cycles the enemy through every faction that has built ships (your side is the
@@ -864,42 +882,225 @@ static func next_showcase_fac() -> String:
 	return str(facs[_showcase_i])
 
 
+func _showcase_timer_due(gen: int) -> void:
+	if gen == _showcase_gen and _showcase_wanted() and title != null and is_instance_valid(title) and showcase == null and _staging_showcase == null:
+		_start_showcase()
+
+
+func _showcase_alive(gen: int, t0_id: int) -> bool:
+	return not quitting and gen == _showcase_gen and title != null and is_instance_valid(title) and title.get_instance_id() == t0_id and _showcase_wanted() and battle == null and campaign == null
+
+
+func _cancel_showcase_staging() -> void:
+	_showcase_gen += 1
+	if _staging_showcase != null:
+		if is_instance_valid(_staging_showcase):
+			if _staging_showcase.has_method("stop_build"):
+				_staging_showcase.stop_build()
+			if _staging_showcase.is_inside_tree():
+				_staging_showcase.queue_free()
+			else:
+				_staging_showcase.free()
+		_staging_showcase = null
+	_drain_showcase_prefetches(false)
+
+
+func _drain_showcase_prefetches(keep: bool) -> void:
+	var still_loading: Array[String] = []
+	for p in _showcase_prefetches:
+		var st := ResourceLoader.load_threaded_get_status(p)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			still_loading.append(p)
+		elif st == ResourceLoader.THREAD_LOAD_LOADED:
+			var res := ResourceLoader.load_threaded_get(p)
+			if keep and res != null:
+				_showcase_kept.append(res)
+	_showcase_prefetches = still_loading
+	if not keep:
+		_showcase_kept.clear()
+
+
+func _prefetch_showcase_resources(paths: Array[String], gen: int, t0_id: int) -> bool:
+	var pending: Array[String] = []
+	for p in paths:
+		if p.is_empty() or ResourceLoader.has_cached(p) or not ResourceLoader.exists(p):
+			continue
+		if p in _showcase_prefetches:
+			if not (p in pending):
+				pending.append(p)
+			continue
+		if ResourceLoader.load_threaded_request(p) == OK:
+			_showcase_prefetches.append(p)
+			pending.append(p)
+	if pending.is_empty():
+		return _showcase_alive(gen, t0_id)
+	var deadline := Time.get_ticks_msec() + prefetch_limit_ms
+	while not pending.is_empty() and Time.get_ticks_msec() < deadline:
+		if not _showcase_alive(gen, t0_id):
+			_drain_showcase_prefetches(false)
+			return false
+		var slice_t0 := Time.get_ticks_usec()
+		var collected := 0
+		var i := 0
+		while i < pending.size():
+			var p: String = pending[i]
+			var st := ResourceLoader.load_threaded_get_status(p)
+			if st == ResourceLoader.THREAD_LOAD_LOADED:
+				var res := ResourceLoader.load_threaded_get(p)
+				if res != null:
+					_showcase_kept.append(res)
+				pending.remove_at(i)
+				_showcase_prefetches.erase(p)
+				collected += 1
+				# Collect at most one heavy resource per frame slice so script/asset finalization never piles up.
+				if collected >= 1 or Time.get_ticks_usec() - slice_t0 >= SHOWCASE_SLICE_BUDGET_US:
+					break
+			elif st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				i += 1
+			else:
+				pending.remove_at(i)
+				_showcase_prefetches.erase(p)
+		if pending.is_empty():
+			break
+		showcase_stage_slices += 1
+		await get_tree().process_frame
+	return _showcase_alive(gen, t0_id)
+
+
+static func _showcase_non_kit_paths(view: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	var sv_script := load("res://render/ship_view.gd")
+	if sv_script == null:
+		return out
+	for u in view.get("units", []):
+		if not (u is Dictionary):
+			continue
+		var p: String = str(sv_script.hull_path(u))
+		if p.is_empty():
+			p = str(sv_script.wing_res(u))
+		# Leave uncached kit .res files to battle.gd _load_title_kit (CACHE_MODE_IGNORE + 1024px mip strip).
+		if p.is_empty() or p in out or sv_script.is_kit_res(p) or ResourceLoader.has_cached(p) or not ResourceLoader.exists(p):
+			continue
+		out.append(p)
+	return out
+
+
 func _start_showcase() -> void:
-	if quitting or title == null or not is_instance_valid(title) or showcase != null or not _showcase_wanted():
+	if quitting or title == null or not is_instance_valid(title) or showcase != null or _staging_showcase != null or not _showcase_wanted():
 		return
+	_showcase_gen += 1
+	var gen := _showcase_gen
+	var t0_id := title.get_instance_id()
+	showcase_stage_slices = 0
 	if _fx_reading or _scene_reading:
-		var t_wait: Node = title
 		if not await battle_parts_ready():
 			return
-		if title != t_wait or showcase != null or title == null or not is_instance_valid(title) or not _showcase_wanted():
+		if not _showcase_alive(gen, t0_id) or showcase != null or _staging_showcase != null:
 			return   # the title was left, a backdrop started, or Low was selected meanwhile
 	# issue 1519: a battle just left is still being freed in slices behind this title: the backdrop's build waits for
 	# that to end, so the two never share a frame and the 3D is back on (off while the old battle is parked)
 	if retire_pending():
-		var t_slices: Node = title
 		while not quitting and retire_pending():
 			await get_tree().process_frame
-		if quitting or title != t_slices or showcase != null or title == null or not is_instance_valid(title) or not _showcase_wanted():
+		if not _showcase_alive(gen, t0_id) or showcase != null or _staging_showcase != null:
 			return
-	showcase = _instantiate_battle(true)
-	if showcase == null:
+	# Issue 4107 (Wave 5C): threaded-prefetch uncached backdrop scripts/scene 1 per frame before instantiation
+	# so script compilation and resource deserialization never block the title menu in a single >1 s freeze.
+	if DisplayServer.get_name() != "headless":
+		var script_paths: Array[String] = []
+		if _battle_scene == null and not _scene_reading:
+			script_paths.append(BATTLE_SCENE)
+		if _fx_script == null and not _fx_reading:
+			script_paths.append(FX_SCRIPT)
+		for p in SHOWCASE_SCRIPTS:
+			script_paths.append(p)
+		if not await _prefetch_showcase_resources(script_paths, gen, t0_id):
+			return
+	var sc := _instantiate_battle(true)
+	if sc == null:
 		return
-	showcase.showcase = true
-	showcase.title_backdrop = true   # issue 1434: capped at High, silent, no combat warm-up
-	showcase.args["quality"] = "high"
-	showcase.args["fac"] = next_showcase_fac()
-	showcase.args["map"] = ["open", "planet", "station", "storm"][randi() % 4]  # open fields: the dense belts hide the ships at this height
-	_apply_comfort(showcase)
-	add_child(showcase)
-	move_child(showcase, 0)
+	sc.showcase = true
+	sc.title_backdrop = true   # issue 1434: capped at High, silent, no combat warm-up
+	sc.args["quality"] = "high"
+	sc.args["fac"] = next_showcase_fac()
+	sc.args["map"] = ["open", "planet", "station", "storm"][randi() % 4]  # open fields: the dense belts hide the ships at this height
+	_apply_comfort(sc)
+	var staged_battle: bool = ("external" in sc) and sc.has_method("begin_with") and sc.has_method("start_default")
+	if not staged_battle:
+		# Lightweight test stub (e.g. retire_scene_check.gd StubShow): attach immediately.
+		showcase = sc
+		add_child(sc)
+		move_child(sc, 0)
+	else:
+		# Slice 1: instantiate off-tree, yield before _ready() builds the battle world/FX/HUD shell.
+		sc.external = true
+		_staging_showcase = sc
+		showcase_stage_slices += 1
+		await get_tree().process_frame
+		if not _showcase_alive(gen, t0_id) or _staging_showcase != sc or not is_instance_valid(sc):
+			if is_instance_valid(sc) and not sc.is_inside_tree():
+				sc.free()
+			if _staging_showcase == sc:
+				_staging_showcase = null
+			return
+		# Slice 2: attach Battle so _ready() constructs the empty shell without running rules/scenario in the same frame.
+		_staging_showcase = null
+		showcase = sc
+		add_child(sc)
+		move_child(sc, 0)
+		showcase_stage_slices += 1
+		await get_tree().process_frame
+		if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
+			return
+		# Slice 3: load rules API & tables on its own frame.
+		var api_res := load("res://rules/battle_api.gd")
+		if api_res == null:
+			sc.start_default()
+		else:
+			var api_inst = api_res.new()
+			var load_err: String = api_inst.load_rules()
+			if load_err != "":
+				return
+			showcase_stage_slices += 1
+			await get_tree().process_frame
+			if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
+				return
+			# Slice 4: roll the exact 6-ship showcase scenario on its own frame.
+			var seed_v := int(sc.args.get("seed", randi() % 1000000 + 1))
+			var cfg := {
+				"seed": seed_v, "sector": 1, "admiral": "vex",
+				"fleet": ["penitent", "harrow", "warden"],
+				"fac": FactionIds.canon(sc.args.get("fac", "meridian")),
+				"obj": "rout", "shape": "open",
+				"map": str(sc.args.get("map", "open")),
+				"dep": "line", "kind": "battle", "undo": true,
+			}
+			if str(settings.get("ai", "standard")) in ["standard", "veteran"]:
+				cfg["ai"] = str(settings["ai"])
+			api_inst.interactive_deployment = false
+			api_inst.new_battle_scenario(cfg, seed_v)
+			sc.battle_cfg = cfg
+			showcase_stage_slices += 1
+			await get_tree().process_frame
+			if not _showcase_alive(gen, t0_id) or not is_instance_valid(sc) or sc != showcase:
+				return
+			# Slice 5: threaded-prefetch any non-kit ship/wing assets 1 per frame before starting _begin().
+			if DisplayServer.get_name() != "headless":
+				var ship_paths := _showcase_non_kit_paths(api_inst.view())
+				if not ship_paths.is_empty():
+					if not await _prefetch_showcase_resources(ship_paths, gen, t0_id):
+						return
+					if not is_instance_valid(sc) or sc != showcase:
+						return
+			# Slice 6: hand off to Battle's own sliced board/world/6-ship staging.
+			sc.begin_with(api_inst)
 	# issue 1434: the backdrop builds a few ships per frame behind the live menu; this wait belongs to this title and this
 	# backdrop only (leaving the menu calls stop_build in _clear, and a later title starts its own)
-	var sc: Node = showcase
-	var t0: Node = title
-	while is_instance_valid(sc) and not sc.showcase_ready:
+	while is_instance_valid(sc) and sc == showcase and not sc.showcase_ready:
 		await get_tree().process_frame
-	if not is_instance_valid(sc) or sc != showcase or t0 != title:
+	if not is_instance_valid(sc) or sc != showcase or title == null or not is_instance_valid(title) or title.get_instance_id() != t0_id or gen != _showcase_gen or quitting:
 		return
+	_showcase_kept.clear()
 	if title != null and is_instance_valid(title) and title.has_method("reveal_showcase"):
 		title.reveal_showcase()
 	if args.has("title-shot"):
@@ -920,9 +1121,9 @@ var _showcase_gen := 0   # bumped by each rebuild request, so only the newest pe
 
 
 func restart_showcase() -> void:
-	if is_instance_valid(showcase) and _showcase_wanted():
+	if (is_instance_valid(showcase) or is_instance_valid(_staging_showcase)) and _showcase_wanted():
 		return   # switching between High and Max never changes the backdrop or rebuilds it
-	_showcase_gen += 1
+	_cancel_showcase_staging()
 	if showcase != null and is_instance_valid(showcase):
 		if showcase.has_method("stop_build"):
 			showcase.stop_build()   # Fable on PR 1445: the backdrop's viewport settings go back before its free
@@ -955,6 +1156,7 @@ func _host_still_reading() -> bool:
 
 func _clear() -> void:
 	_title_wait += 1   # a title still waiting on the host read is not shown over the new screen
+	_cancel_showcase_staging()
 	if title != null and is_instance_valid(title):
 		title.queue_free()
 	title = null
@@ -1067,9 +1269,22 @@ func _say_title_painted(t: Node) -> void:
 		print("[main] title menu painted at %d ms after the engine started (first button: %s)" % [Time.get_ticks_msec(), str(t.get("first_label"))])
 		if DisplayServer.get_name() == "headless" or OS.has_environment("VS_NO_BAKE_WARM"): return
 		await get_tree().create_timer(2.0).timeout
+		# Issue 4107: wait until any in-flight title backdrop staging completes and load world_planet.gd
+		# on a background thread so warm_pipeline never contends with title frames.
+		while not quitting and is_instance_valid(t) and t == title and (_staging_showcase != null or (is_instance_valid(showcase) and showcase.get("showcase_ready") == false)):
+			await get_tree().process_frame
 		if not quitting and is_instance_valid(t) and t == title:
-			var pl = load("res://world/world_planet.gd")
-			WORLD_BAKE.service(get_tree()).warm_pipeline(pl.bake_code(), pl.warm_params())
+			const PLANET_SCRIPT := "res://world/world_planet.gd"
+			var pl: Variant = null
+			if ResourceLoader.has_cached(PLANET_SCRIPT):
+				pl = load(PLANET_SCRIPT)
+			elif ResourceLoader.load_threaded_request(PLANET_SCRIPT) == OK:
+				while not quitting and is_instance_valid(t) and t == title and ResourceLoader.load_threaded_get_status(PLANET_SCRIPT) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+					await get_tree().process_frame
+				if ResourceLoader.load_threaded_get_status(PLANET_SCRIPT) == ResourceLoader.THREAD_LOAD_LOADED:
+					pl = ResourceLoader.load_threaded_get(PLANET_SCRIPT)
+			if pl != null and not quitting and is_instance_valid(t) and t == title:
+				WORLD_BAKE.service(get_tree()).warm_pipeline(pl.bake_code(), pl.warm_params())
 
 
 var _title_wait := 0   # bumped by each show_title that waits on the host read, and by _clear, so only the newest goes on
