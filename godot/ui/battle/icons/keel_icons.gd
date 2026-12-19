@@ -41,17 +41,34 @@ static func clear_static() -> void:
 	_silhouettes.clear()
 
 
+static func _load_authored_glyph(id: String, allow_raw_file := true) -> Texture2D:
+	var authored := DIR + "h5/" + id + ".svg"
+	if allow_raw_file and FileAccess.file_exists(authored):
+		var img := Image.new()
+		if img.load_svg_from_string(FileAccess.get_file_as_string(authored), 2.0) == OK and not img.is_empty():
+			img.generate_mipmaps()
+			return ImageTexture.create_from_image(img)
+	if ResourceLoader.exists(authored, "Texture2D"):
+		var loaded = load(authored)
+		if loaded is Texture2D:
+			return loaded
+	return null
+
+
 static func glyph(id: String) -> Texture2D:
 	if not _glyphs.has(id):
-		var authored := DIR + "h5/" + id + ".svg"
-		if FileAccess.file_exists(authored):
-			var img := Image.new()
-			if img.load_svg_from_string(FileAccess.get_file_as_string(authored), 2.0) == OK:
-				img.generate_mipmaps()
-				_glyphs[id] = ImageTexture.create_from_image(img)
-				return _glyphs[id]
+		var authored := _load_authored_glyph(id)
+		if authored != null:
+			_glyphs[id] = authored
+			return _glyphs[id]
 		var mirror := id in ["turn_left", "back"]
 		var source := {"turn_left": "turn", "turn_right": "turn", "back": "next", "expand": "collapse"}.get(id, id) as String
+		if not PATHS.has(source):
+			push_warning("keel_icons.glyph: unknown glyph id '%s'" % id)
+			var blank := Image.create(1, 1, false, Image.FORMAT_RGBA8)
+			blank.fill(Color(0.0, 0.0, 0.0, 0.0))
+			_glyphs[id] = ImageTexture.create_from_image(blank)
+			return _glyphs[id]
 		var xf := 'translate(32 0) scale(-1 1)' if mirror else ('translate(0 32) scale(1 -1)' if id == "expand" else '')
 		var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 32 32"><g transform="%s" fill="none" stroke="white" stroke-width="2" stroke-linejoin="miter" stroke-linecap="square">%s</g></svg>' % [xf, PATHS[source]]
 		var image := Image.new()
