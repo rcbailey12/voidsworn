@@ -169,6 +169,47 @@ assert.deepEqual(scan(file, cached.replace('set_shader_parameter("iron"', 'set_s
 assert.deepEqual(scan(file, cached.replace('res://fx/fx_hull.gd', 'res://fx/fake.gd')).map(h => h.shape),
   ['inline shader CUT', 'ShaderMaterial']);
 
+// Issue 4106: FxAtlasStock.fetch() counts as a texture load when traced to an authored
+// texture path, while generated masks, non-authored paths, wrong scripts and un-backed shaders fail.
+const stockBaked = declarations + `const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
+const FLIPBOOK := "res://fx/atlases/layer_pilots/sunward/color.png"
+func make(fx):
+\tvar m := fx.mat(CARD)
+\tm.set_shader_parameter("atlas", ATLAS_STOCK.fetch(FLIPBOOK, "sunward"))
+\treturn m
+`;
+assert.deepEqual(scan(file, stockBaked), []);
+assert.deepEqual(
+  scan(file, 'const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")\n' +
+    flipbook.replace('load(p) as Texture2D', 'ATLAS_STOCK.fetch(p, "sunward")')),
+  [],
+);
+assert.deepEqual(
+  scan(file, stockBaked.replace('res://fx/atlases/layer_pilots/sunward/color.png', 'res://fx/textures/beam_flow.png'))
+    .map(h => h.shape),
+  ['inline shader CARD', 'fx.mat (CARD)'],
+);
+assert.deepEqual(
+  scan(file, stockBaked.replace('res://fx/atlases/layer_pilots/sunward/color.png', 'res://fx/data/not_a_texture.json'))
+    .map(h => h.shape),
+  ['inline shader CARD', 'fx.mat (CARD)'],
+);
+assert.deepEqual(
+  scan(file, stockBaked.replace('res://fx/fx_atlas_stock.gd', 'res://fx/fake_stock.gd')).map(h => h.shape),
+  ['inline shader CARD', 'fx.mat (CARD)'],
+);
+assert.deepEqual(
+  scan(file, stockBaked.replace('set_shader_parameter("atlas"', 'set_shader_parameter("unused"')).map(h => h.shape),
+  ['inline shader CARD', 'fx.mat (CARD)'],
+);
+const stockUnbacked = stockBaked + `const RAW := "shader_type spatial; void fragment() { ALBEDO = vec3(1.0); }"
+func raw(fx):
+\tvar n := fx.mat(RAW)
+\tn.set_shader_parameter("atlas", ATLAS_STOCK.fetch(FLIPBOOK, "sunward"))
+\treturn n
+`;
+assert.deepEqual(scan(file, stockUnbacked).map(h => h.shape), ['inline shader RAW', 'fx.mat (RAW)']);
+
 const meshLayer = `const MESH = preload("res://fx/meshes/baked_mesh.tres")
 const FINISH = "shader_type spatial; void fragment() { ALBEDO = vec3(1.0); }"
 func draw(fx):

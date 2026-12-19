@@ -26,6 +26,7 @@ const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")   # issue 3063
 const STAGE_WARM := preload("res://fx/fx_stage_warm.gd")   # issue 3990: what a kept stage's effects have warmed
 const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")   # issue 4106: bounded session-persistent FX atlas stock
 const WARMUP_FRAME_BUDGET_US := 12000   # issue 4106: per-frame time slice (12 ms) for async warmup yielding
+const WARMUP_THREADED_TIMEOUT_MS := 15000   # issue 4106: overall safety timeout before draining stalled threaded loads
 # Issue 3904: the authored looping main-drive burn (R core, G flame body, B outer wash; tools/blender/vfx/drive_plume_3904)
 const DRIVE_PLUME_FIELDS := "res://fx/atlases/engines/lw_drive_plume/lw_drive_plume_fields.png"
 const SHIP_VIEW := preload("res://render/ship_view.gd")
@@ -3290,19 +3291,21 @@ func _roster_scope(only_factions: Array = [], only_loadout: Array = []) -> Dicti
 	var loadout_seen := {}
 	var has_shield := false
 	var has_loadout_meta := false
-	if only_factions.is_empty() and only_loadout.is_empty():
+	var explicit := not only_factions.is_empty() or not only_loadout.is_empty()
+	if not explicit:
 		for s in ships.values():
 			if s == null:
 				continue
 			if s is Object and not is_instance_valid(s):
 				continue
-			var raw_fac := str(s.faction) if "faction" in s else ""
+			var raw_fac: String = str(s.get("faction", "")) if s is Dictionary else (str(s.faction) if "faction" in s else "")
 			if not raw_fac.is_empty():
 				var canon_fac: String = PILOT.FactionIds.canon(raw_fac)
 				fac_set[canon_fac] = true
 				if canon_fac in LW_BOOK.SHIELDED_FACTIONS:
 					has_shield = true
-			if "shielded" in s and bool(s.shielded):
+			var is_shielded: bool = bool(s.get("shielded", false)) if s is Dictionary else ("shielded" in s and bool(s.shielded))
+			if is_shielded:
 				has_shield = true
 			var ww: Variant = s.get_meta("warm_weapons", []) if s is Object else (s.get("warm_weapons", []) if s is Dictionary else [])
 			if ww is Array and not ww.is_empty():
@@ -3335,6 +3338,7 @@ func _roster_scope(only_factions: Array = [], only_loadout: Array = []) -> Dicti
 		"loadout": loadout,
 		"has_shield": has_shield,
 		"has_loadout_meta": has_loadout_meta,
+		"scoped": explicit or not factions.is_empty(),
 	}
 
 
@@ -3370,15 +3374,16 @@ func _battle_atlas_paths(scope: Dictionary, include_common := true) -> Dictionar
 	var out := {}
 	var facs: Array = scope.get("factions", [])
 	var loadout: Array = scope.get("loadout", [])
+	var scoped := bool(scope.get("scoped", not include_common or not facs.is_empty()))
 	var shared_core = load("res://fx/layers/core.gd")
 	var shared_debris = load("res://fx/layers/debris.gd")
 	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
 	if include_common:
 		_merge_atlas_paths(out, PILOT.warm_paths_for(self))
 	else:
-		_merge_atlas_paths(out, PILOT.warm_paths_for(self, facs))
-	_merge_atlas_paths(out, shared_core.warm_paths_for(facs))
-	_merge_atlas_paths(out, shared_debris.warm_paths_for(facs))
+		_merge_atlas_paths(out, PILOT.warm_paths_for(self, facs, scoped))
+	_merge_atlas_paths(out, shared_core.warm_paths_for(facs, scoped))
+	_merge_atlas_paths(out, shared_debris.warm_paths_for(facs, scoped))
 	if quality != "low":
 		if include_common:
 			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self))
@@ -3423,12 +3428,11 @@ func _collect_atlases_sliced(paths: Dictionary) -> bool:
 			queue.append([ps, bs])
 	if queue.is_empty():
 		return true
-	var stalls := 0
+	var deadline_ms := Time.get_ticks_msec() + WARMUP_THREADED_TIMEOUT_MS
 	while not queue.is_empty():
-		var before := queue.size()
-		if ATLAS_STOCK.collect_queue_slice(queue, WARMUP_FRAME_BUDGET_US, stalls >= 2):
+		var timed_out := Time.get_ticks_msec() >= deadline_ms
+		if ATLAS_STOCK.collect_queue_slice(queue, WARMUP_FRAME_BUDGET_US, timed_out):
 			break
-		stalls = stalls + 1 if queue.size() == before else 0
 		await get_tree().process_frame
 		if _parked():
 			ATLAS_STOCK.settle_ready()
@@ -3440,12 +3444,11 @@ func _collect_book_sliced() -> bool:
 	if warmup_batch <= 0:
 		LW_BOOK.warm_collect(self)
 		return true
-	var stalls := 0
+	var deadline_ms := Time.get_ticks_msec() + WARMUP_THREADED_TIMEOUT_MS
 	while not LW_BOOK._pending.is_empty():
-		var before := LW_BOOK._pending.size()
-		if LW_BOOK.warm_collect_slice(self, WARMUP_FRAME_BUDGET_US, stalls >= 2):
+		var timed_out := Time.get_ticks_msec() >= deadline_ms
+		if LW_BOOK.warm_collect_slice(self, WARMUP_FRAME_BUDGET_US, timed_out):
 			break
-		stalls = stalls + 1 if LW_BOOK._pending.size() == before else 0
 		await get_tree().process_frame
 		if _parked():
 			LW_BOOK.warm_settle(self)
@@ -3968,17 +3971,14 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 			if scorch_mod != null and scorch_mod.has_method("warm_mats"):
 				delta_mats.append_array(scorch_mod.warm_mats(self))
 	if not delta_mats.is_empty():
-		var dbox := BoxMesh.new()
-		dbox.size = Vector3.ONE * 2.0
-		var combat_vfx_mod = load("res://fx/fx_combat_vfx.gd")
-		var core_mod = load("res://fx/layers/core.gd")
+		var quad := pictures().quad
 		for di in delta_mats.size():
 			var dm: ShaderMaterial = delta_mats[di] as ShaderMaterial
 			if dm == null or dm.shader == null:
 				continue
 			_shaders["warm:" + str(dm.shader.code.hash())] = dm.shader
 			var dmi := MeshInstance3D.new()
-			dmi.mesh = pictures().quad if (core_mod.is_core_mat(dm) or combat_vfx_mod.is_combat_mat(dm)) else dbox
+			dmi.mesh = quad
 			dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			dmi.material_override = dm
 			dmi.position = Vector3((di % 4 - 1.5) * 2.0, -3.0 - (di / 4) * 2.0, 0.0) * unit

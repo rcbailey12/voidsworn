@@ -224,13 +224,14 @@ static func _needs_chorus(fx, only_factions: Array = []) -> bool:
 			continue
 		if s is Object and not is_instance_valid(s):
 			continue
-		if "faction" in s and FactionIds.canon(str(s.faction)) == "chorus":
+		var raw: String = str(s.get("faction", "")) if s is Dictionary else (str(s.faction) if "faction" in s else "")
+		if not raw.is_empty() and FactionIds.canon(raw) == "chorus":
 			return true
 	return false
 
 
-static func warm_paths_for(factions: Array = []) -> Dictionary:
-	var need := factions.is_empty()
+static func warm_paths_for(factions: Array = [], scoped := false) -> Dictionary:
+	var need := not scoped and factions.is_empty()
 	if not need:
 		for raw in factions:
 			if FactionIds.canon(str(raw)) == "chorus":
@@ -263,7 +264,7 @@ static func warm_mats(fx, only_factions: Array = []) -> Array:
 
 # Issue 4106: kept-stage delta/arrival warmup when Chorus joins a later battle.
 static func warm_factions(fx, factions: Array) -> Array:
-	if not _needs_chorus(fx, factions):
+	if factions.is_empty() or not _needs_chorus(fx, factions):
 		return []
 	var paths := warm_paths_for(["chorus"])
 	for p in paths:

@@ -1186,7 +1186,9 @@ static func card_sig(m: Resource) -> String:
 
 
 # Issue 4106: pilot card atlas paths (path -> bucket) needed for threaded prefetching.
-static func warm_paths_for(fx = null, only_factions: Array = []) -> Dictionary:
+static func warm_paths_for(fx = null, only_factions: Array = [], scoped := false) -> Dictionary:
+	if scoped and only_factions.is_empty():
+		return {}
 	var keys: Array = []
 	if not only_factions.is_empty():
 		var seen := {}

@@ -11,6 +11,9 @@ const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
 const LW_BOOK := preload("res://fx/layers/book.gd")
+const CORE_MOD := preload("res://fx/layers/core.gd")
+const DEBRIS_MOD := preload("res://fx/layers/debris.gd")
+const PILOT_MOD := preload("res://fx/layers/pilot.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 
 var failures := 0
@@ -216,6 +219,31 @@ func _test_faction_and_loadout_scoping(world: Node3D, cam: Camera3D) -> void:
 		and not lw_atlases.has("res://fx/atlases/weapons/lw_impact_gauss_jet/lw_impact_gauss_jet_color.png"),
 		"initial warmup scopes lw_* weapon atlases to active roster factions and skips retired and absent kinds")
 
+	# Issue 4106 R2 (Blocker 3): weapon-only refit delta (0 new factions) must NOT fall back to warming all 6 factions.
+	_check(CORE_MOD.warm_paths_for([], true).is_empty()
+		and DEBRIS_MOD.warm_paths_for([], true).is_empty()
+		and PILOT_MOD.warm_paths_for(fx_sh, [], true).is_empty()
+		and not CORE_MOD.warm_paths_for([], false).is_empty()
+		and not DEBRIS_MOD.warm_paths_for([], false).is_empty(),
+		"scoped empty faction set returns empty paths while unscoped empty keeps gallery fallback")
+	await fx_sh.warmup_delta(cam, {"factions": [], "loadout": [["sunward", "lance", "lance"]]}, 0)
+	var lw_refit: Dictionary = fx_sh.dstate.get("weapon_atlases", {})
+	var facs_after_refit := ATLAS_STOCK.resident_factions()
+	_check(lw_refit.has("res://fx/atlases/weapons/lw_muzzle_core_lance/lw_muzzle_core_lance_color.png")
+		and lw_refit.has("res://fx/atlases/weapons/lw_impact_threads_lance/lw_impact_threads_lance_color.png"),
+		"weapon-only warmup_delta warms requested refit weapon atlases")
+	_check(not ATLAS_STOCK.has_cached("res://fx/atlases/cores/core_eclipse/core_eclipse_color.png")
+		and not ATLAS_STOCK.has_cached("res://fx/atlases/layer_pilots/lw_core_glasswright_death/lw_core_glasswright_death_color.png")
+		and not ATLAS_STOCK.has_cached("res://fx/atlases/cores/core_station/core_station_color.png")
+		and not ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/tissue_tear_color.png")
+		and not ATLAS_STOCK.has_cached("res://fx/atlases/death/chorus/ichor_jet_color.png")
+		and not ATLAS_STOCK.has_cached(DEATH_VFX.tex_path("death_chorus_rupture", "color"))
+		and not ATLAS_STOCK.has_cached(DEATH_VFX.tex_path("death_eclipse_void", "color"))
+		and not ATLAS_STOCK.has_cached(DEATH_VFX.tex_path("death_glasswright_shatter", "color"))
+		and not ATLAS_STOCK.has_cached(DEATH_VFX.tex_path("death_meridian_arc_blast", "color"))
+		and facs_after_refit.size() == 2 and "sunward" in facs_after_refit and "hullbreakers" in facs_after_refit,
+		"weapon-only warmup_delta does not load unrelated faction atlases or touch extra faction buckets")
+
 	# Reinforcement arrival via warmup_delta must seamlessly warm newly arriving factions.
 	await fx_sh.warmup_delta(cam, {"factions": ["chorus", "glasswrights"], "loadout": [["glasswrights", "torp", "startorp"]]}, 0)
 	var dv_after: Dictionary = fx_sh.dstate.get("death_vfx_atlases", {})
@@ -314,6 +342,8 @@ func _test_sliced_async_warmup(world: Node3D, cam: Camera3D) -> void:
 			break
 	_check(tight_q.is_empty() and slices >= 2 and ATLAS_STOCK.cached_count() == 3,
 		"collect_queue_slice splits loads across slices under a tight budget (slices=%d)" % slices)
+	_check(FX.WARMUP_THREADED_TIMEOUT_MS >= 10000,
+		"sliced threaded warmup uses a generous overall safety timeout (%d ms)" % FX.WARMUP_THREADED_TIMEOUT_MS)
 
 
 func _test_lru_eviction_and_budget() -> void:
@@ -373,6 +403,59 @@ func _test_lru_eviction_and_budget() -> void:
 		and not ATLAS_STOCK.has_cached(p_sun) and ATLAS_STOCK.has_cached(common_p),
 		"faction VRAM byte cap evicts older faction buckets while preserving common bucket")
 
+	# Issue 4106 R2 (Blocker 4): stale LRU entries (not in _buckets) must be purged without infinite-looping.
+	STATIC_CACHES.clear_all()
+	ATLAS_STOCK.max_faction_buckets = 3
+	ATLAS_STOCK.set_active_factions([])
+	ATLAS_STOCK.fetch(p_sun, "sunward")
+	ATLAS_STOCK.fetch(p_hul, "hullbreakers")
+	ATLAS_STOCK.fetch(p_mer, "meridian")
+	ATLAS_STOCK._faction_lru.insert(0, "stale_ghost_faction")
+	ATLAS_STOCK._faction_lru.insert(1, "stale_ghost_faction")
+	ATLAS_STOCK._faction_lru.insert(2, ATLAS_STOCK.COMMON_BUCKET)
+	ATLAS_STOCK.set_active_factions([])
+	_check(ATLAS_STOCK.resident_factions() == ["sunward", "hullbreakers", "meridian"]
+		and ATLAS_STOCK.has_cached(p_sun) and ATLAS_STOCK.has_cached(p_hul) and ATLAS_STOCK.has_cached(p_mer),
+		"stale LRU entries are purged cleanly during eviction without infinite-looping or dropping real buckets")
+	ATLAS_STOCK._faction_lru.append("stale_direct_bucket")
+	_check(ATLAS_STOCK._evict_bucket("stale_direct_bucket") == 0
+		and not ("stale_direct_bucket" in ATLAS_STOCK.resident_factions()),
+		"_evict_bucket removes stale LRU entry even when bucket is absent from _buckets")
+
+
+func _test_dictionary_ship_entries(world: Node3D, cam: Camera3D) -> void:
+	# Issue 4106 R2 (Blocker 5): Dictionary ship entries in fx.ships must never dot-access s.faction.
+	var fx_dict = _new_fx(world, cam, 0)
+	fx_dict.ships["dict_chorus"] = {
+		"faction": "chorus",
+		"shielded": false,
+		"warm_weapons": [["chorus", "bio", "bioplasma"]],
+	}
+	fx_dict.ships["dict_sunward"] = {
+		"faction": "voidsworn",
+		"shielded": true,
+	}
+	fx_dict.ships["dict_empty"] = {"no_faction": true}
+	var scope: Dictionary = fx_dict._roster_scope()
+	var core_facs: Array = CORE_MOD._effective_factions(fx_dict)
+	var has_chorus_before: bool = DEBRIS_MOD._needs_chorus(fx_dict)
+	var lw_paths: Array = LW_BOOK.warm_paths(fx_dict)
+	_check(scope.get("factions", []) == ["chorus", "sunward"]
+		and bool(scope.get("has_shield", false))
+		and bool(scope.get("has_loadout_meta", false))
+		and bool(scope.get("scoped", false)),
+		"_roster_scope safely extracts faction, shielded and warm_weapons from Dictionary ship entries")
+	_check(core_facs == ["chorus", "sunward"],
+		"core._effective_factions safely extracts canonical factions from Dictionary ship entries")
+	_check(has_chorus_before and not lw_paths.is_empty(),
+		"debris._needs_chorus and book.warm_paths safely inspect Dictionary ship entries")
+	fx_dict.ships.erase("dict_chorus")
+	_check(not DEBRIS_MOD._needs_chorus(fx_dict),
+		"debris._needs_chorus returns false for Dictionary entries without chorus")
+	fx_dict.ships.clear()
+	fx_dict.release(false)
+	fx_dict.free()
+
 
 func _test_encounter_state_reset_and_shutdown(world: Node3D, cam: Camera3D) -> void:
 	STATIC_CACHES.clear_all()
@@ -415,6 +498,7 @@ func _run() -> void:
 	await _test_faction_and_loadout_scoping(world, cam)
 	await _test_sliced_async_warmup(world, cam)
 	_test_lru_eviction_and_budget()
+	_test_dictionary_ship_entries(world, cam)
 	_test_encounter_state_reset_and_shutdown(world, cam)
 
 	world.free()

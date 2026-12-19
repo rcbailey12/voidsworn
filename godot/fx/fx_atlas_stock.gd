@@ -103,11 +103,12 @@ static func total_vram_bytes() -> int:
 
 
 static func _evict_bucket(bucket: String) -> int:
+	var idx := _faction_lru.find(bucket)
+	while idx >= 0:
+		_faction_lru.remove_at(idx)
+		idx = _faction_lru.find(bucket)
 	if bucket == COMMON_BUCKET or not _buckets.has(bucket):
 		return 0
-	var idx := _faction_lru.find(bucket)
-	if idx >= 0:
-		_faction_lru.remove_at(idx)
 	var paths: Dictionary = _buckets[bucket]
 	_buckets.erase(bucket)
 	var evicted := 0
@@ -294,8 +295,13 @@ static func fetch(path: String, bucket := COMMON_BUCKET) -> Texture2D:
 		for kb in (meta.get("buckets", {}) as Dictionary).keys():
 			buckets_map[kb] = true
 		if bool(meta.get("threaded", false)):
-			tex = ResourceLoader.load_threaded_get(p) as Texture2D
-			_inc_stat("threaded_collects")
+			var st := ResourceLoader.load_threaded_get_status(p)
+			if st == ResourceLoader.THREAD_LOAD_LOADED or st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				tex = ResourceLoader.load_threaded_get(p) as Texture2D
+				_inc_stat("threaded_collects")
+			elif ResourceLoader.exists(p):
+				tex = ResourceLoader.load(p) as Texture2D
+				_inc_stat("loads")
 		elif ResourceLoader.exists(p):
 			tex = ResourceLoader.load(p) as Texture2D
 			_inc_stat("loads")
@@ -319,11 +325,17 @@ static func settle_ready(budget_usec := -1) -> int:
 		var meta: Dictionary = _pending[p]
 		if not bool(meta.get("threaded", false)):
 			continue
-		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		var st := ResourceLoader.load_threaded_get_status(p)
+		if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			continue
-		var tex := ResourceLoader.load_threaded_get(p) as Texture2D
 		_pending.erase(p)
-		_inc_stat("threaded_collects")
+		var tex: Texture2D = null
+		if st == ResourceLoader.THREAD_LOAD_LOADED:
+			tex = ResourceLoader.load_threaded_get(p) as Texture2D
+			_inc_stat("threaded_collects")
+		elif ResourceLoader.exists(p):
+			tex = ResourceLoader.load(p) as Texture2D
+			_inc_stat("loads")
 		if tex != null:
 			_store_tex(p, tex, meta.get("buckets", {}) as Dictionary)
 			settled += 1
@@ -342,8 +354,9 @@ static func collect_paths(paths: Array, bucket := COMMON_BUCKET) -> int:
 
 # Collect a queue of [path, bucket] pairs within budget_usec. Returns true when queue is empty.
 # Prefers already-cached and already-finished threaded loads before waiting on in-progress items,
-# yielding between frames so no single warmup frame stalls during cold loads.
-static func collect_queue_slice(queue: Array, budget_usec: int, force_one := false) -> bool:
+# yielding between frames while threaded requests are still in progress unless allow_blocking is set
+# after a generous overall timeout.
+static func collect_queue_slice(queue: Array, budget_usec: int, allow_blocking := false) -> bool:
 	var t0 := Time.get_ticks_usec()
 	settle_ready(budget_usec)
 	if budget_usec > 0 and Time.get_ticks_usec() - t0 >= budget_usec and not queue.is_empty():
@@ -369,9 +382,9 @@ static func collect_queue_slice(queue: Array, budget_usec: int, force_one := fal
 		if budget_usec > 0 and Time.get_ticks_usec() - t0 >= budget_usec:
 			break
 	if not still_loading.is_empty():
-		# When only in-progress threaded loads remain and caller forces forward progress,
-		# collect one item so a slow load never stalls indefinitely, then yield the rest.
-		if not progressed and force_one:
+		# Keep yielding across frames while threaded requests are still loading; only fall back
+		# to blocking collection after the caller's overall safety timeout expires.
+		if not progressed and allow_blocking:
 			var first: Array = still_loading.pop_front()
 			fetch(str(first[0]), str(first[1]))
 		for rem in still_loading:

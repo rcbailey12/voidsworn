@@ -215,9 +215,11 @@ static func warm_paths(fx = null, only_factions: Array = [], only_loadout: Array
 				if loadout is Array and not loadout.is_empty():
 					scoped = true
 					_add_loadout(factions, looks, loadout)
-				if _add_faction(factions, looks, str(s.faction) if "faction" in s else ""):
+				var raw_fac: String = str(s.get("faction", "")) if s is Dictionary else (str(s.faction) if "faction" in s else "")
+				if _add_faction(factions, looks, raw_fac):
 					has_shield = true
-				if "shielded" in s and bool(s.shielded):
+				var is_shielded: bool = bool(s.get("shielded", false)) if s is Dictionary else ("shielded" in s and bool(s.shielded))
+				if is_shielded:
 					has_shield = true
 		if scoped:
 			for raw_fac in only_factions:
@@ -248,7 +250,7 @@ static var _pending: Array = []   # threaded atlas loads requested, cleared in c
 static func _bucket_for_path(path: String) -> String:
 	if path.contains("_star/") or path.contains("lw_impact_glints/"):
 		return "glasswrights"
-	if path.contains("_gauss/"):
+	if path.contains("lw_muzzle_coil_gauss/") or path.contains("lw_muzzle_flash_gauss/") or path.contains("lw_impact_gauss_jet/"):
 		return "eclipse"
 	if path.contains("_rockets/"):
 		return "hullbreakers"
@@ -282,8 +284,10 @@ static func warm_collect(fx) -> int:
 
 
 # Frame-budgeted collect for sliced battle warmup. Returns true once all pending weapon atlases are collected.
-static func warm_collect_slice(fx, budget_usec: int, force_one := false) -> bool:
-	_take(fx, true, budget_usec, force_one)
+# Keeps yielding across frames while threaded requests are still in progress unless allow_blocking is set
+# after a generous overall timeout.
+static func warm_collect_slice(fx, budget_usec: int, allow_blocking := false) -> bool:
+	_take(fx, true, budget_usec, allow_blocking)
 	return _pending.is_empty()
 
 
@@ -292,7 +296,7 @@ static func warm_settle(fx) -> int:
 	return _take(fx, false)
 
 
-static func _take(fx, wait: bool, budget_usec := -1, force_one := false) -> int:
+static func _take(fx, wait: bool, budget_usec := -1, allow_blocking := false) -> int:
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {}) if fx != null else {}
 	var took := 0
 	var headless := not ATLAS_STOCK._threaded_allowed()
@@ -336,7 +340,7 @@ static func _take(fx, wait: bool, budget_usec := -1, force_one := false) -> int:
 				took += 1
 		if budget_usec > 0 and Time.get_ticks_usec() - t0 >= budget_usec:
 			break
-	if wait and budget_usec > 0 and not deferred.is_empty() and not progressed and force_one:
+	if wait and budget_usec > 0 and not deferred.is_empty() and not progressed and allow_blocking:
 		var first = deferred[0]
 		var fp := str(first)
 		var ftex := ATLAS_STOCK.fetch(fp, _bucket_for_path(fp))

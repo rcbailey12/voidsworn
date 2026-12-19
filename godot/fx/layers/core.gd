@@ -414,7 +414,7 @@ static func _effective_factions(fx, only_factions: Array = []) -> Array:
 				continue
 			if s is Object and not is_instance_valid(s):
 				continue
-			var raw := str(s.faction) if "faction" in s else ""
+			var raw: String = str(s.get("faction", "")) if s is Dictionary else (str(s.faction) if "faction" in s else "")
 			if not raw.is_empty():
 				seen[FactionIds.canon(raw)] = true
 	var out := seen.keys()
@@ -422,9 +422,9 @@ static func _effective_factions(fx, only_factions: Array = []) -> Array:
 	return out
 
 
-static func warm_kinds_for(factions: Array = []) -> Array:
+static func warm_kinds_for(factions: Array = [], scoped := false) -> Array:
 	if factions.is_empty():
-		return CORE_ATLASES.keys()
+		return [] if scoped else CORE_ATLASES.keys()
 	var seen := {}
 	for raw in factions:
 		seen[FactionIds.canon(str(raw))] = true
@@ -438,7 +438,7 @@ static func warm_kinds_for(factions: Array = []) -> Array:
 	return kinds
 
 
-static func _death_vfx_paths(factions: Array = []) -> Dictionary:
+static func _death_vfx_paths(factions: Array = [], scoped := false) -> Dictionary:
 	var out := {}
 	var seen := {}
 	var stations := {}
@@ -448,6 +448,8 @@ static func _death_vfx_paths(factions: Array = []) -> Dictionary:
 			continue
 		seen[f] = true
 		stations[DEATH_VFX.asset_for_faction(f, true)] = true
+	if seen.is_empty() and scoped:
+		return out
 	for asset: String in DEATH_VFX.ASSETS:
 		var row: Dictionary = DEATH_VFX.ASSETS[asset]
 		var afac := FactionIds.canon(str(row.get("faction", "")))
@@ -471,23 +473,31 @@ static func _rupture_paths(assets: Array) -> Array:
 	return out
 
 
-# All atlas paths (path -> bucket) that warm_mats will use for `factions` (empty = gallery / all factions).
-static func warm_paths_for(factions: Array = []) -> Dictionary:
+# All atlas paths (path -> bucket) that warm_mats will use for `factions` (unscoped empty = gallery / all factions;
+# scoped empty = weapon-only delta with 0 new factions, returning {}).
+static func warm_paths_for(factions: Array = [], scoped := false) -> Dictionary:
+	if scoped and factions.is_empty():
+		return {}
 	var out := {}
 	var canon_facs: Array = []
+	var scope_active := scoped
 	if DEATH_VFX.lossless_perf2():
 		for raw in factions:
 			var f := FactionIds.canon(str(raw))
 			if not f.is_empty() and not canon_facs.has(f):
 				canon_facs.append(f)
-	for kind in warm_kinds_for(canon_facs):
+		if scoped and canon_facs.is_empty():
+			return out
+	else:
+		scope_active = false
+	for kind in warm_kinds_for(canon_facs, scope_active):
 		var bucket := _kind_bucket(str(kind))
 		for ch in ["color", "flow", "thickness"]:
 			out[_tex_path(str(kind), ch)] = bucket
-	var dv_paths := _death_vfx_paths(canon_facs)
+	var dv_paths := _death_vfx_paths(canon_facs, scope_active)
 	for p in dv_paths:
 		out[p] = dv_paths[p]
-	if canon_facs.is_empty() or "chorus" in canon_facs:
+	if (not scope_active and canon_facs.is_empty()) or "chorus" in canon_facs:
 		for p in _rupture_paths(["tissue_tear"]):
 			out[p] = "chorus"
 	return out
@@ -519,6 +529,8 @@ static func warm_mats(fx, only_factions: Array = []) -> Array:
 
 # Issue 4106: kept-stage delta/arrival warmup for newly joining factions.
 static func warm_factions(fx, factions: Array) -> Array:
+	if factions.is_empty():
+		return []
 	var facs := _effective_factions(fx, factions)
 	if facs.is_empty():
 		return []
@@ -557,6 +569,11 @@ static func rupture_tear(fx, look: Dictionary, p: Vector3, axis: Vector3, length
 
 static func _material(fx, kind := "sunward_hit") -> ShaderMaterial:
 	var m: ShaderMaterial = fx.mat(CORE_FLIPBOOK, 1, "#define COMPAT\n" if fx.compat else "", "mat core flipbook")
+	if not DEATH_VFX.has_asset(kind):
+		var bucket := _kind_bucket(kind)
+		m.set_shader_parameter("atlas", _load_tex(fx, _tex_path(kind, "color"), bucket))
+		m.set_shader_parameter("motion", _load_tex(fx, _tex_path(kind, "flow"), bucket))
+		m.set_shader_parameter("thickness", _load_tex(fx, _tex_path(kind, "thickness"), bucket))
 	_bind_atlas(fx, m, kind)
 	return m
 
