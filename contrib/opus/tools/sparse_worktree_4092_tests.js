@@ -238,6 +238,59 @@ try {
   assert.notEqual(r.status, 0, 'must refuse -RestoreFullFetch when remote pushurl targets relay');
   assert.match(r.stdout + r.stderr, /relay or PC mirror/);
 
+  // 3b. Child subdirectory AND linked worktree of a NON-BARE repo-mirror.git must be refused on BOTH switches!
+  const nonBareMirror = path.join(tmp, 'non-bare-parent', 'repo-mirror.git');
+  const nbClone = spawnSync('git', ['clone', '-q', '--branch', 'main', '--single-branch', origin, nonBareMirror], { env, encoding: 'utf8', windowsHide: true });
+  assert.equal(nbClone.status, 0, nbClone.stdout + nbClone.stderr);
+  const nonBareChild = path.join(nonBareMirror, 'nested', 'sub');
+  fs.mkdirSync(nonBareChild, { recursive: true });
+  r = ps(['-RepoPath', nonBareChild, '-ExcludeBoardRelay']);
+  assert.notEqual(r.status, 0, 'must refuse -ExcludeBoardRelay from child subdir of non-bare repo-mirror.git');
+  assert.match(r.stdout + r.stderr, /mirror repository/);
+  r = ps(['-RepoPath', nonBareChild, '-RestoreFullFetch']);
+  assert.notEqual(r.status, 0, 'must refuse -RestoreFullFetch from child subdir of non-bare repo-mirror.git');
+  assert.match(r.stdout + r.stderr, /mirror repository/);
+  // Also test invoking with cwd inside the child dir and default -RepoPath!
+  const rCwd = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HELPER, '-ExcludeBoardRelay'], {
+    cwd: nonBareChild, env, encoding: 'utf8', windowsHide: true, timeout: 60000,
+  });
+  assert.notEqual(rCwd.status, 0, 'must refuse -ExcludeBoardRelay when cwd is child subdir of non-bare repo-mirror.git');
+  assert.match(rCwd.stdout + rCwd.stderr, /mirror repository/);
+
+  const nonBareMirrorWt = path.join(tmp, 'clean-looking-wt');
+  git(nonBareMirror, 'worktree', 'add', '-q', '-b', 'wt-branch', nonBareMirrorWt, 'main');
+  r = ps(['-RepoPath', nonBareMirrorWt, '-ExcludeBoardRelay']);
+  assert.notEqual(r.status, 0, 'must refuse -ExcludeBoardRelay from linked worktree of non-bare repo-mirror.git');
+  assert.match(r.stdout + r.stderr, /mirror repository/);
+  r = ps(['-RepoPath', nonBareMirrorWt, '-RestoreFullFetch']);
+  assert.notEqual(r.status, 0, 'must refuse -RestoreFullFetch from linked worktree of non-bare repo-mirror.git');
+  assert.match(r.stdout + r.stderr, /mirror repository/);
+
+  // 3c. Git url.<mirror>.insteadOf AND url.<relay>.pushInsteadOf aliases must be caught via resolved git remote get-url!
+  const insteadOfRepo = path.join(tmp, 'insteadof-mirror');
+  fs.mkdirSync(insteadOfRepo, { recursive: true });
+  git(insteadOfRepo, 'init', '-q', '-b', 'main');
+  git(insteadOfRepo, 'config', '--local', `url.${repoMirror.replace(/\\/g, '/')}/.insteadOf`, 'alias-mirror:');
+  git(insteadOfRepo, 'remote', 'add', 'origin', 'alias-mirror:');
+  r = ps(['-RepoPath', insteadOfRepo, '-ExcludeBoardRelay']);
+  assert.notEqual(r.status, 0, 'must refuse -ExcludeBoardRelay when url.<mirror>.insteadOf resolves to repo-mirror.git');
+  assert.match(r.stdout + r.stderr, /relay or PC mirror/);
+  r = ps(['-RepoPath', insteadOfRepo, '-RestoreFullFetch']);
+  assert.notEqual(r.status, 0, 'must refuse -RestoreFullFetch when url.<mirror>.insteadOf resolves to repo-mirror.git');
+  assert.match(r.stdout + r.stderr, /relay or PC mirror/);
+
+  const pushInsteadOfRepo = path.join(tmp, 'pushinsteadof-relay');
+  fs.mkdirSync(pushInsteadOfRepo, { recursive: true });
+  git(pushInsteadOfRepo, 'init', '-q', '-b', 'main');
+  git(pushInsteadOfRepo, 'remote', 'add', 'origin', origin);
+  git(pushInsteadOfRepo, 'config', '--local', 'url.https://github.com/rcbailey12/voidsworn-relay-2.git.pushInsteadOf', origin);
+  r = ps(['-RepoPath', pushInsteadOfRepo, '-ExcludeBoardRelay']);
+  assert.notEqual(r.status, 0, 'must refuse -ExcludeBoardRelay when pushInsteadOf resolves to voidsworn-relay-2');
+  assert.match(r.stdout + r.stderr, /relay or PC mirror/);
+  r = ps(['-RepoPath', pushInsteadOfRepo, '-RestoreFullFetch']);
+  assert.notEqual(r.status, 0, 'must refuse -RestoreFullFetch when pushInsteadOf resolves to voidsworn-relay-2');
+  assert.match(r.stdout + r.stderr, /relay or PC mirror/);
+
   // 4. STRICT REFUSALS: repos with board/pc-out-* refs, relay proof markers (including common dir of linked worktree), or board/* HEAD.
   // 4a. Local ref refs/heads/board/pc-out-*
   const withLocalBoardRef = path.join(tmp, 'with-local-board-ref');

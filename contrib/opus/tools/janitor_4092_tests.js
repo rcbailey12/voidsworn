@@ -506,7 +506,67 @@ try {
       assert(!fs.existsSync(qBoard.archive), 'valid board path regex must resolve #40921 without $Matches clobber');
     }
 
-    console.log('PASS #4092 positive: >cap rebuildable exclusions, non-ignored (??) .import saved, verified unconfirmed_commits.bundle recovers separate local branch tree, Board path regex preserves $Matches');
+    // 1c. Self-contained bundle hardening: an unconfirmed commit stacked on an ephemeral non-main remote branch
+    //     MUST exclude only main/tags so the bundle still verifies and recovers against a bare main-only clone
+    //     even AFTER that ephemeral non-main remote branch is deleted!
+    runSync('git', ['-C', fx.work, 'checkout', '-qb', 'ephemeral-base', fx.mainSha], fx.gEnv);
+    put(path.join(fx.work, 'ephemeral/base.txt'), 'ephemeral non-main parent commit\n');
+    runSync('git', ['-C', fx.work, 'add', 'ephemeral/base.txt'], fx.gEnv);
+    runSync('git', ['-C', fx.work, 'commit', '-qm', 'ephemeral base branch commit'], fx.gEnv);
+    const ephemeralBaseSha = runSync('git', ['-C', fx.work, 'rev-parse', 'HEAD'], fx.gEnv).trim();
+    runSync('git', ['-C', fx.work, 'push', '-q', fx.origin, 'ephemeral-base:refs/heads/ephemeral-base'], fx.gEnv);
+    runSync('git', ['--git-dir', fx.mirror, 'fetch', '-q', fx.origin, 'refs/heads/ephemeral-base:refs/heads/ephemeral-base'], fx.gEnv);
+    runSync('git', ['-C', fx.work, 'checkout', '-q', 'main'], fx.gEnv);
+
+    let stackedSha = '';
+    const savesBefore1c = new Set(fs.readdirSync(savesRoot));
+    const stackedId = '3'.repeat(32);
+    const qStacked = seedQuarantineArchive(fx, {
+      id: stackedId,
+      checkoutSha: fx.mainSha,
+      issueNum: 40921,
+      ageDate: old60h,
+      setupRepo: qRepo => {
+        runSync('git', ['-C', qRepo, 'checkout', '-q', '--detach', ephemeralBaseSha], fx.gEnv);
+        put(path.join(qRepo, 'ephemeral/stacked.txt'), 'stacked commit above deleted non-main branch\n');
+        runSync('git', ['-C', qRepo, 'add', 'ephemeral/stacked.txt'], fx.gEnv);
+        runSync('git', ['-C', qRepo, 'commit', '-qm', 'unconfirmed stacked commit'], fx.gEnv);
+        stackedSha = runSync('git', ['-C', qRepo, 'rev-parse', 'HEAD'], fx.gEnv).trim();
+      },
+    });
+    const stackedOut = runSync(shell, [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', HEAD, 'slotquarantinetrim', 'slot_gpu_1', stackedId, 'live', nowIso,
+    ], jEnv);
+    assert.match(stackedOut, /removed .*confirmed via closed issue #40921 merged PR #40999/, stackedOut);
+    assert(!fs.existsSync(qStacked.archive), 'stacked unconfirmed quarantine must release cleanly');
+    const newSave1c = fs.readdirSync(savesRoot).find(d => !savesBefore1c.has(d));
+    assert(newSave1c, 'stacked unconfirmed quarantine must write a verified salvage folder');
+    const stackedBundle = path.join(savesRoot, newSave1c, 'quarantine', 'unconfirmed_commits.bundle');
+    assert(fs.existsSync(stackedBundle), 'stacked unconfirmed bundle must exist');
+
+    // Delete ephemeral-base from origin and recover into a clean bare MAIN-ONLY clone (no ephemeralBaseSha!).
+    runSync('git', ['--git-dir', fx.origin, 'branch', '-D', 'ephemeral-base'], fx.gEnv);
+    const mainOnlyBare = path.join(fixture, 'pos-main-only-recover.git');
+    runSync('git', ['clone', '-q', '--no-local', '--bare', '--branch', 'main', '--single-branch', fx.origin, mainOnlyBare], fx.gEnv);
+    assert.notEqual(
+      spawnSync('git', ['--git-dir', mainOnlyBare, 'cat-file', '-e', ephemeralBaseSha], { env: fx.gEnv, windowsHide: true }).status,
+      0,
+      'main-only bare clone must not already contain deleted ephemeral-base commit'
+    );
+    runSync('git', ['-C', mainOnlyBare, 'bundle', 'verify', stackedBundle], fx.gEnv);
+    runSync('git', ['-C', mainOnlyBare, 'bundle', 'unbundle', stackedBundle], fx.gEnv);
+    runSync('git', ['-C', mainOnlyBare, 'update-ref', `refs/recovered/${stackedSha}`, stackedSha], fx.gEnv);
+    runSync('git', ['-C', mainOnlyBare, 'fsck', '--connectivity-only', '--no-reflogs'], fx.gEnv);
+    assert.equal(
+      runSync('git', ['-C', mainOnlyBare, 'show', `${stackedSha}:ephemeral/stacked.txt`], fx.gEnv),
+      'stacked commit above deleted non-main branch\n'
+    );
+    assert.equal(
+      runSync('git', ['-C', mainOnlyBare, 'show', `${stackedSha}:ephemeral/base.txt`], fx.gEnv),
+      'ephemeral non-main parent commit\n'
+    );
+
+    console.log('PASS #4092 positive: >cap rebuildable exclusions, non-ignored (??) .import saved, self-contained bundle recovers both separate branch and commit stacked on deleted non-main branch against main-only clone, Board path regex preserves $Matches');
   }
 
   // =========================================================================
@@ -709,7 +769,44 @@ try {
       { mode: 'live', rx: /kept quarantined slot.*unparseable quarantine job metadata in last_use\.txt/ },
     ]);
     queueNeg('owner-only', { id: '0'.repeat(30) + '12', checkoutSha: fx.unconfirmedPrSha, ownerOnlyIssue: 40921, ageDate: old60h }, [
-      { mode: 'live', rx: /kept quarantined slot.*not confirmed on GitHub/ },
+      { mode: 'live', rx: /kept quarantined slot.*without verifiable leftovers issue attribution/ },
+    ]);
+    // Blocker 2: Published checkout with valid sha256.json and ONLY owner.txt + GitHub failure -> MUST KEEP (never null issue/state receipt)!
+    queueNeg('pub-owner-only-gh-fail', { id: '0'.repeat(30) + '22', checkoutSha: fx.mainSha, ownerOnlyIssue: 40921, ageDate: old60h }, [
+      { mode: 'live', extra: { FAKE_GH_FAIL: '1' }, rx: /kept quarantined slot.*without verifiable leftovers issue attribution/ },
+    ]);
+    // Blocker 1: Missing sha256.json manifest MUST fail closed on BOTH release paths (unconfirmed AND published)!
+    queueNeg('missing-sha256-squash', { id: '0'.repeat(30) + '23', checkoutSha: fx.unconfirmedPrSha, issueNum: 40921, writeSha256: false, ageDate: old60h }, [
+      { mode: 'live', rx: /kept quarantined slot.*sha256\.json is missing/ },
+    ]);
+    queueNeg('missing-sha256-pub', { id: '0'.repeat(30) + '24', checkoutSha: fx.mainSha, issueNum: 40921, writeSha256: false, ageDate: old60h }, [
+      { mode: 'live', rx: /kept quarantined slot.*sha256\.json is missing/ },
+    ]);
+    // Blocker 4: Top-level quarantine-root evidence/log file exceeding cap (80 KiB vs 64 KiB) AND combined root+work > cap -> MUST KEEP in BOTH dry and live!
+    queueNeg('root-evidence-over-cap', {
+      id: '0'.repeat(30) + '25',
+      checkoutSha: fx.unconfirmedPrSha,
+      issueNum: 40921,
+      ageDate: old60h,
+      setupRepo: (_qRepo, archive) => {
+        put(path.join(archive, 'big_root.log'), Buffer.alloc(80 * 1024, 0x39));
+      },
+    }, [
+      { mode: 'dry', rx: /kept quarantined slot.*more than the 65536 bytes the save may take/ },
+      { mode: 'live', rx: /kept quarantined slot.*more than the 65536 bytes the save may take/ },
+    ]);
+    queueNeg('root-plus-new-over-cap', {
+      id: '0'.repeat(30) + '26',
+      checkoutSha: fx.unconfirmedPrSha,
+      issueNum: 40921,
+      ageDate: old60h,
+      setupRepo: (qRepo, archive) => {
+        put(path.join(archive, 'root_half.log'), Buffer.alloc(40 * 1024, 0x38));
+        put(path.join(qRepo, 'notes/new_half.bin'), Buffer.alloc(32 * 1024, 0x37));
+      },
+    }, [
+      { mode: 'dry', rx: /kept quarantined slot.*more than the 65536 bytes the save may take/ },
+      { mode: 'live', rx: /kept quarantined slot.*more than the 65536 bytes the save may take/ },
     ]);
     queueNeg('conflict-leftovers', {
       id: 'f'.repeat(32),

@@ -25,7 +25,8 @@ $ErrorActionPreference = 'Stop'
 $runnerManagedOrder = @('docs/shots', 'docs/ship_pipeline/build_sheets', 'contrib/muse/design', 'hulls_hi', 'rocks_hi')
 $protectedRoots = @('godot', 'tools', 'contrib/opus/tools', '.github', '.claude', '.agents')
 $boardRelayNegRefspec = '^refs/heads/board/*'
-$mirrorDirPattern = '(?i)\A(?:repo-mirror(?:-[a-z0-9_-]+)?\.git|relay[0-9]*-mirror\.git|relay2-proof\.git|main\.git)\z'
+$mirrorDirPattern = '(?i)\A(?:[a-z0-9._-]*mirror[a-z0-9._-]*\.git|repo-mirror(?:-[a-z0-9_-]+)?|relay[0-9]*-mirror|relay2-proof(?:\.git)?|main\.git)\z'
+$mirrorUrlPattern = '(?i)(?:^|[/\\:])(?:voidsworn-relay(?:-2)?(?:\.git)?|[a-z0-9._-]*mirror[a-z0-9._-]*\.git|relay[0-9]*-mirror|repo-mirror(?:-[a-z0-9_-]+)?|relay2-proof(?:\.git)?)(?:[/\\]|\z)'
 
 function Invoke-SparseGit([string]$Dir, [string[]]$GitArgs, [switch]$AllowNonZero) {
   $gitApp = (Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -172,20 +173,38 @@ function Get-FetchRefspecs([string]$Top, [string]$RemoteName) {
   return @($res.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
 }
 
+function Assert-PathNotInsideMirror([string]$TargetPath) {
+  if ([string]::IsNullOrWhiteSpace($TargetPath)) { return }
+  $full = [IO.Path]::GetFullPath($TargetPath).TrimEnd('\', '/')
+  foreach ($seg in ($full -split '[\\/]+')) {
+    if ($seg -match $mirrorDirPattern) {
+      throw "refused: cannot modify fetch refspecs on or inside mirror repository: $full"
+    }
+  }
+}
+
 function Assert-SafeBoardRelayFetchTarget([string]$Dir, [string]$RemoteName, [switch]$ForExclude) {
   if ($RemoteName -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]*\z') {
     throw "invalid remote name: $RemoteName"
   }
   if (-not [IO.Directory]::Exists($Dir)) { throw "repo path does not exist: $Dir" }
   $fullInput = [IO.Path]::GetFullPath($Dir).TrimEnd('\', '/')
-  if ((Split-Path -Leaf $fullInput) -match $mirrorDirPattern) {
-    throw "refused: cannot modify fetch refspecs on mirror repository: $fullInput"
-  }
+  Assert-PathNotInsideMirror $fullInput
   $bareRes = Invoke-SparseGit $Dir @('rev-parse', '--is-bare-repository')
   if (($bareRes.Lines -join '').Trim() -eq 'true') {
     throw "refused: cannot modify fetch refspecs on a bare repository: $fullInput"
   }
   $top = Resolve-RepoTop $Dir
+  Assert-PathNotInsideMirror $top
+  $gitDirRes = Invoke-SparseGit $top @('rev-parse', '--git-dir')
+  $gitDirRaw = ($gitDirRes.Lines | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
+  if (-not $gitDirRaw) { throw 'could not resolve git directory' }
+  $gitDir = if ([IO.Path]::IsPathRooted($gitDirRaw)) {
+    [IO.Path]::GetFullPath($gitDirRaw).TrimEnd('\', '/')
+  } else {
+    [IO.Path]::GetFullPath((Join-Path $top $gitDirRaw)).TrimEnd('\', '/')
+  }
+  Assert-PathNotInsideMirror $gitDir
   $commonRes = Invoke-SparseGit $top @('rev-parse', '--git-common-dir')
   $commonRaw = ($commonRes.Lines | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
   if (-not $commonRaw) { throw 'could not resolve git common directory' }
@@ -195,9 +214,7 @@ function Assert-SafeBoardRelayFetchTarget([string]$Dir, [string]$RemoteName, [sw
     [IO.Path]::GetFullPath((Join-Path $top $commonRaw)).TrimEnd('\', '/')
   }
   $commonLeaf = Split-Path -Leaf $commonDir
-  if ($commonLeaf -match $mirrorDirPattern) {
-    throw "refused: cannot modify fetch refspecs on mirror repository: $commonDir"
-  }
+  Assert-PathNotInsideMirror $commonDir
   $commonCfg = Join-Path $commonDir 'config'
   if ([IO.File]::Exists($commonCfg)) {
     $bareCfg = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--bool', 'core.bare') -AllowNonZero
@@ -205,27 +222,47 @@ function Assert-SafeBoardRelayFetchTarget([string]$Dir, [string]$RemoteName, [sw
       throw "refused: shared repository config has core.bare=true ($commonCfg); refusing to modify bare or mirror fetch refspecs"
     }
   }
-  $allUrls = [Collections.Generic.List[string]]::new()
-  $hasFetchUrl = $false
-  foreach ($key in @("remote.$RemoteName.url", "remote.$RemoteName.pushurl")) {
-    $resLocal = Invoke-SparseGit $top @('config', '--local', '--get-all', $key) -AllowNonZero
-    if ($resLocal.Code -eq 0) {
-      foreach ($u in @($resLocal.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
-        if ($key.EndsWith('.url')) { $hasFetchUrl = $true }
-        $allUrls.Add($u)
+  $remoteNames = [Collections.Generic.List[string]]::new()
+  $remoteNames.Add($RemoteName)
+  $listRemotesRes = Invoke-SparseGit $top @('remote') -AllowNonZero
+  if ($listRemotesRes.Code -eq 0) {
+    foreach ($rn in @($listRemotesRes.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+      if (-not ($remoteNames -contains $rn)) { $remoteNames.Add($rn) }
+    }
+  }
+  $hasTargetFetchUrl = $false
+  $urlEntries = [Collections.Generic.List[object]]::new()
+  foreach ($rn in $remoteNames) {
+    foreach ($key in @("remote.$rn.url", "remote.$rn.pushurl")) {
+      $resLocal = Invoke-SparseGit $top @('config', '--local', '--get-all', $key) -AllowNonZero
+      if ($resLocal.Code -eq 0) {
+        foreach ($u in @($resLocal.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+          if ($rn -ceq $RemoteName -and $key.EndsWith('.url')) { $hasTargetFetchUrl = $true }
+          $urlEntries.Add(@{ Remote = $rn; Url = $u })
+        }
+      }
+      if ([IO.File]::Exists($commonCfg)) {
+        $resCommon = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--get-all', $key) -AllowNonZero
+        if ($resCommon.Code -eq 0) {
+          foreach ($u in @($resCommon.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+            if ($rn -ceq $RemoteName -and $key.EndsWith('.url')) { $hasTargetFetchUrl = $true }
+            $urlEntries.Add(@{ Remote = $rn; Url = $u })
+          }
+        }
       }
     }
-    if ([IO.File]::Exists($commonCfg)) {
-      $resCommon = Invoke-SparseGit $top @('config', '--file', $commonCfg, '--get-all', $key) -AllowNonZero
-      if ($resCommon.Code -eq 0) {
-        foreach ($u in @($resCommon.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
-          if ($key.EndsWith('.url')) { $hasFetchUrl = $true }
-          $allUrls.Add($u)
+    # Query effective resolved fetch and push URLs so url.<base>.insteadOf / pushInsteadOf rewrites are checked too.
+    foreach ($getArgs in @(@('remote', 'get-url', '--all', $rn), @('remote', 'get-url', '--push', '--all', $rn))) {
+      $effRes = Invoke-SparseGit $top $getArgs -AllowNonZero
+      if ($effRes.Code -eq 0) {
+        foreach ($u in @($effRes.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })) {
+          if ($rn -ceq $RemoteName -and $getArgs.Count -eq 4) { $hasTargetFetchUrl = $true }
+          $urlEntries.Add(@{ Remote = $rn; Url = $u })
         }
       }
     }
   }
-  if (-not $hasFetchUrl) {
+  if (-not $hasTargetFetchUrl) {
     throw "refused: remote '$RemoteName' is not configured in $top"
   }
   $mirrorRes = Invoke-SparseGit $top @('config', '--local', '--bool', "remote.$RemoteName.mirror") -AllowNonZero
@@ -255,9 +292,9 @@ function Assert-SafeBoardRelayFetchTarget([string]$Dir, [string]$RemoteName, [sw
       throw "refused: remote '$RemoteName' uses a mirror fetch refspec ($spec)"
     }
   }
-  foreach ($u in ($allUrls | Select-Object -Unique)) {
-    if ($u -match '(?i)(?:^|[/\\:])(?:voidsworn-relay(?:-2)?(?:\.git)?|relay[0-9]*-mirror\.git|repo-mirror(?:-[a-z0-9_-]+)?\.git)(?:[/\\]|\z)') {
-      throw "refused: remote '$RemoteName' targets a relay or PC mirror repository ($u)"
+  foreach ($entry in $urlEntries) {
+    if ($entry.Url -match $mirrorUrlPattern) {
+      throw "refused: remote '$($entry.Remote)' targets a relay or PC mirror repository ($($entry.Url))"
     }
   }
   if ($ForExclude) {
@@ -274,13 +311,6 @@ function Assert-SafeBoardRelayFetchTarget([string]$Dir, [string]$RemoteName, [sw
     if ($foundRefs.Count) {
       $sample = ($foundRefs | Select-Object -First 3) -join ', '
       throw "refused: repository contains board/pc-out-* or relay proof ref(s): $sample"
-    }
-    $gitDirRes = Invoke-SparseGit $top @('rev-parse', '--git-dir')
-    $gitDirRaw = ($gitDirRes.Lines | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
-    $gitDir = if ([IO.Path]::IsPathRooted($gitDirRaw)) {
-      [IO.Path]::GetFullPath($gitDirRaw).TrimEnd('\', '/')
-    } else {
-      [IO.Path]::GetFullPath((Join-Path $top $gitDirRaw)).TrimEnd('\', '/')
     }
     $searchRoots = [Collections.Generic.List[string]]::new()
     foreach ($cand in @($top, $gitDir, $commonDir)) {

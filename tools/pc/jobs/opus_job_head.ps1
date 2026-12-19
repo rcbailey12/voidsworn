@@ -509,7 +509,7 @@ function Write-BoundedSlotPatch($patch, $gitArgs, [long]$budget, $drive, [long]$
     }
   }
 }
-function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switch]$Stage7Rollback, $Overflow) {
+function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switch]$Stage7Rollback, $Overflow, [long]$ReservedBytes = 0) {
   # Issue 1497: a passing job nearly always leaves a few small files of its own in the checkout (build_info.json, Godot
   # .import sidecars of ship files, probe copies), and keeping 20 GB for them filled C: on Nov 21. Save them with the
   # results, read every copy back, then the checkout can go. Throws (and the checkout stays) on anything it cannot save.
@@ -523,7 +523,9 @@ function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switc
       $new += $rel
     } else { throw $w }
   }
-  $cap = if ($Overflow) { $Overflow.Cap } else { Get-LeftoverCap }
+  $totalCap = if ($Overflow) { $Overflow.Cap } else { Get-LeftoverCap }
+  $cap = $totalCap - $ReservedBytes
+  if ($cap -lt 0) { Stop-LeftoverCap ("quarantine evidence files total {0} bytes, more than the {1} bytes the save may take" -f $ReservedBytes, $totalCap) }
   $drive = $null; $floorBytes = 0
   $bytes = [long]0; $rollbackBytes = [long]0; $files = @()
   foreach ($rel in $new) {
@@ -536,7 +538,7 @@ function Save-Leftovers($repo, [string[]]$work, $dest, [ref]$slotPatches, [switc
     else { $bytes += $f.Length }
     $files += $f
   }
-  if ($bytes -gt $cap) { Stop-LeftoverCap ("new files total {0} bytes, more than the {1} bytes the save may take" -f $bytes, $cap) }
+  if ($bytes -gt $cap) { Stop-LeftoverCap ("new files total {0} bytes, more than the {1} bytes the save may take" -f ($bytes + $ReservedBytes), $totalCap) }
   if ($rollbackBytes -or $Overflow) {
     $floor = (Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')).Floor
     $floorBytes = $floor * 1GB
@@ -3492,6 +3494,19 @@ function Confirm-VerifiedDeleteReceipt([string]$slotName, [string]$deletingName)
           throw "delete receipt issue #$receiptIssue is not marked closed"
         }
         Assert-QuarantineIssueClosed ([int]$receiptIssue)
+      } else {
+        $qDir = Join-Path $saveDir.FullName 'quarantine'
+        foreach ($metaFile in @('sha256.json', 'owner.txt', 'last_use.txt', 'write_ledger.json', 'hold.txt')) {
+          if ([IO.File]::Exists((Join-Path $qDir $metaFile))) {
+            throw "delete receipt has null issue despite quarantine metadata file: $metaFile"
+          }
+        }
+        if (@([IO.DirectoryInfo]::new($qDir).EnumerateFiles('hold.txt.*.clearing')).Count) {
+          throw 'delete receipt has null issue despite hold clearing metadata'
+        }
+        foreach ($rl in [IO.File]::ReadAllLines($relHoldPath)) {
+          if ($rl -imatch '\Alast use:') { throw 'delete receipt has null issue despite released_hold last use metadata' }
+        }
       }
       return
     } catch {
@@ -3688,61 +3703,78 @@ function Get-StrictIssueFromAttemptPath([string]$AttemptPath) {
   }
   return $null
 }
+function Test-QuarantineHasJobMetadata($archive) {
+  foreach ($metaFile in @('sha256.json', 'owner.txt', 'last_use.txt', 'write_ledger.json', 'hold.txt')) {
+    if ([IO.File]::Exists((Join-Path $archive $metaFile))) { return $true }
+  }
+  if (@([IO.DirectoryInfo]::new($archive).EnumerateFiles('hold.txt.*.clearing')).Count) { return $true }
+  $relPath = Join-Path $archive 'released_hold.txt'
+  if ([IO.File]::Exists($relPath)) {
+    Assert-NoLinks $relPath
+    foreach ($line in [IO.File]::ReadAllLines($relPath)) {
+      if ($line -imatch '\Alast use:') { return $true }
+    }
+  }
+  return $false
+}
 function Get-QuarantineVerifiedIssue($archive, $repo) {
   # Issue 4092 (Root Cause B): extract the owning issue strictly from the leftovers' own metadata
   # (last_use.txt, released_hold.txt last use line, and write_ledger.json publication.ref).
   # Never use owner.txt to authorize deletion (it names the next job that hit the slot reset).
-  # Verify sha256.json strictly when present and fail closed on any unparseable or conflicting source.
+  # Require sha256.json integrity verification and verifiable leftovers issue attribution whenever
+  # any job metadata (including owner.txt or sha256.json) exists in the quarantine.
   if (-not $archive -or -not [IO.Directory]::Exists($archive)) { return $null }
+  if (-not (Test-QuarantineHasJobMetadata $archive)) { return $null }
   $shaPath = Join-Path $archive 'sha256.json'
-  if ([IO.File]::Exists($shaPath)) {
-    Assert-NoLinks $shaPath
-    try { $shaDoc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($shaPath)) }
-    catch { throw 'quarantine sha256.json is unreadable' }
-    if ($null -eq $shaDoc -or $shaDoc -isnot [pscustomobject]) { throw 'quarantine sha256.json is not a JSON object' }
-    $shaProps = @($shaDoc.PSObject.Properties)
-    if (-not $shaProps.Count) { throw 'quarantine sha256.json is empty' }
-    $verifiedMap = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($prop in $shaProps) {
-      if ([string]::IsNullOrWhiteSpace($prop.Name) -or $prop.Name -match '[\\/]' -or $prop.Name -in @('.', '..')) {
-        throw "invalid sha256.json entry: $($prop.Name)"
-      }
-      $entryPath = Join-Path $archive $prop.Name
-      Assert-NoLinks $entryPath
-      $entryItem = Get-Item -LiteralPath $entryPath -Force -ErrorAction SilentlyContinue
-      if ($null -eq $prop.Value) {
-        # Move-SlotHoldEvidence records $null only for optional metadata files absent at quarantine time.
-        if ($prop.Name -cin @('owner.txt', 'last_use.txt', 'write_ledger.json') -and $null -eq $entryItem) { continue }
-        throw "invalid null sha256.json digest for $($prop.Name)"
-      }
-      if (-not ($prop.Value -is [string])) { throw "invalid sha256.json hash for $($prop.Name)" }
-      $expected = $prop.Value.ToLowerInvariant()
-      if ($expected -cnotmatch '\A[0-9a-f]{64}\z') { throw "invalid sha256.json hash for $($prop.Name)" }
-      if ($entryItem -isnot [IO.FileInfo] -or ($entryItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "quarantine metadata missing for sha256.json entry: $($prop.Name)"
-      }
-      if ((Hash $entryItem.FullName) -cne $expected) { throw "quarantine metadata hash mismatch: $($prop.Name)" }
-      $verifiedMap[$prop.Name] = $expected
+  if (-not [IO.File]::Exists($shaPath)) {
+    throw 'quarantine sha256.json is missing for quarantine metadata'
+  }
+  Assert-NoLinks $shaPath
+  try { $shaDoc = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($shaPath)) }
+  catch { throw 'quarantine sha256.json is unreadable' }
+  if ($null -eq $shaDoc -or $shaDoc -isnot [pscustomobject]) { throw 'quarantine sha256.json is not a JSON object' }
+  $shaProps = @($shaDoc.PSObject.Properties)
+  if (-not $shaProps.Count) { throw 'quarantine sha256.json is empty' }
+  $verifiedMap = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach ($prop in $shaProps) {
+    if ([string]::IsNullOrWhiteSpace($prop.Name) -or $prop.Name -match '[\\/]' -or $prop.Name -in @('.', '..')) {
+      throw "invalid sha256.json entry: $($prop.Name)"
     }
-    if (-not $verifiedMap.Count) { throw 'quarantine sha256.json has no verified digests' }
-    foreach ($reqName in @('hold.txt', 'last_use.txt', 'owner.txt', 'write_ledger.json')) {
-      if ([IO.File]::Exists((Join-Path $archive $reqName)) -and -not $verifiedMap.ContainsKey($reqName)) {
-        throw "quarantine sha256.json is missing entry for $reqName"
-      }
+    $entryPath = Join-Path $archive $prop.Name
+    Assert-NoLinks $entryPath
+    $entryItem = Get-Item -LiteralPath $entryPath -Force -ErrorAction SilentlyContinue
+    if ($null -eq $prop.Value) {
+      # Move-SlotHoldEvidence records $null only for optional metadata files absent at quarantine time.
+      if ($prop.Name -cin @('owner.txt', 'last_use.txt', 'write_ledger.json') -and $null -eq $entryItem) { continue }
+      throw "invalid null sha256.json digest for $($prop.Name)"
     }
-    foreach ($clearing in @([IO.DirectoryInfo]::new($archive).EnumerateFiles('hold.txt.*.clearing'))) {
-      if (-not $verifiedMap.ContainsKey($clearing.Name)) {
-        throw "quarantine sha256.json is missing entry for $($clearing.Name)"
-      }
+    if (-not ($prop.Value -is [string])) { throw "invalid sha256.json hash for $($prop.Name)" }
+    $expected = $prop.Value.ToLowerInvariant()
+    if ($expected -cnotmatch '\A[0-9a-f]{64}\z') { throw "invalid sha256.json hash for $($prop.Name)" }
+    if ($entryItem -isnot [IO.FileInfo] -or ($entryItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+      throw "quarantine metadata missing for sha256.json entry: $($prop.Name)"
     }
-    $relHoldCheck = Join-Path $archive 'released_hold.txt'
-    if ([IO.File]::Exists($relHoldCheck)) {
-      Assert-NoLinks $relHoldCheck
-      if (-not $verifiedMap.ContainsKey('released_hold.txt')) {
-        $holdHashes = @($verifiedMap.Keys | Where-Object { $_ -ceq 'hold.txt' -or $_ -cmatch '\Ahold\.txt\.[^\\/]+\.clearing\z' } | ForEach-Object { $verifiedMap[$_] })
-        if (-not $holdHashes.Count) { throw 'quarantine sha256.json is missing hold digest for released_hold.txt' }
-        if ($holdHashes -cnotcontains (Hash $relHoldCheck)) { throw 'quarantine metadata hash mismatch: released_hold.txt' }
-      }
+    if ((Hash $entryItem.FullName) -cne $expected) { throw "quarantine metadata hash mismatch: $($prop.Name)" }
+    $verifiedMap[$prop.Name] = $expected
+  }
+  if (-not $verifiedMap.Count) { throw 'quarantine sha256.json has no verified digests' }
+  foreach ($reqName in @('hold.txt', 'last_use.txt', 'owner.txt', 'write_ledger.json')) {
+    if ([IO.File]::Exists((Join-Path $archive $reqName)) -and -not $verifiedMap.ContainsKey($reqName)) {
+      throw "quarantine sha256.json is missing entry for $reqName"
+    }
+  }
+  foreach ($clearing in @([IO.DirectoryInfo]::new($archive).EnumerateFiles('hold.txt.*.clearing'))) {
+    if (-not $verifiedMap.ContainsKey($clearing.Name)) {
+      throw "quarantine sha256.json is missing entry for $($clearing.Name)"
+    }
+  }
+  $relHoldCheck = Join-Path $archive 'released_hold.txt'
+  if ([IO.File]::Exists($relHoldCheck)) {
+    Assert-NoLinks $relHoldCheck
+    if (-not $verifiedMap.ContainsKey('released_hold.txt')) {
+      $holdHashes = @($verifiedMap.Keys | Where-Object { $_ -ceq 'hold.txt' -or $_ -cmatch '\Ahold\.txt\.[^\\/]+\.clearing\z' } | ForEach-Object { $verifiedMap[$_] })
+      if (-not $holdHashes.Count) { throw 'quarantine sha256.json is missing hold digest for released_hold.txt' }
+      if ($holdHashes -cnotcontains (Hash $relHoldCheck)) { throw 'quarantine metadata hash mismatch: released_hold.txt' }
     }
   }
   $issues = [Collections.Generic.HashSet[int]]::new()
@@ -3794,7 +3826,9 @@ function Get-QuarantineVerifiedIssue($archive, $repo) {
       }
     }
   }
-  if ($issues.Count -eq 0) { return $null }
+  if ($issues.Count -eq 0) {
+    throw 'quarantine metadata is present without verifiable leftovers issue attribution'
+  }
   if ($issues.Count -gt 1) {
     $ordered = @($issues | Sort-Object | ForEach-Object { "#$_" })
     throw "quarantine metadata names conflicting issues ($($ordered -join ', '))"
@@ -4068,9 +4102,12 @@ function Get-QuarantineWork($repo) {
   }
   foreach ($line in $out) { $line }
 }
-function Assert-QuarantineWorkWithinCap($repo, [string[]]$work, $pub) {
+function Assert-QuarantineWorkWithinCap($repo, [string[]]$work, $pub, [long]$evidenceBytes = 0) {
   $cap = Get-LeftoverCap
-  $bytes = [long]0
+  $bytes = [long]$evidenceBytes
+  if ($bytes -gt $cap) {
+    Stop-LeftoverCap ("quarantine evidence files total {0} bytes, more than the {1} bytes the save may take" -f $bytes, $cap)
+  }
   $staged = @(); $changed = @()
   foreach ($w in $work) {
     if ($w.StartsWith('new: ')) {
@@ -4118,7 +4155,7 @@ function Assert-QuarantineWorkWithinCap($repo, [string[]]$work, $pub) {
       $bytes += (Get-Item -LiteralPath $chgPatch).Length
     }
     if ($needBundle) {
-      $null = Save-QuarantineUnconfirmedBundle $repo $dryScratch $pub.SquashProof.unconfirmed_commits $pub.MirrorPublishedTips ($cap - $bytes)
+      $null = Save-QuarantineUnconfirmedBundle $repo $dryScratch $pub.SquashProof.unconfirmed_commits $pub.MirrorStableTips ($cap - $bytes)
     }
   } finally {
     if ([IO.Directory]::Exists($dryScratch)) {
@@ -4146,15 +4183,19 @@ function Assert-QuarantinePublished($repo, [switch]$ReadOnly, $archive = $null, 
   $words = @(PCGitNetworkOptions) + @('ls-remote','--heads','--tags',$source)
   $refs = @(Run-Git @words)
   $published = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $stablePublished = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
   foreach ($ref in $refs) {
     if ($ref -cmatch '\A([0-9a-f]{40})\trefs/(?:heads/(?!board/pc-out-)|tags/)\S+\z') { $null = $published.Add($Matches[1]) }
+    if ($ref -cmatch '\A([0-9a-f]{40})\trefs/(?:heads/main|tags/\S+)\z') { $null = $stablePublished.Add($Matches[1]) }
   }
   if (-not $published.Count) { throw 'no current GitHub branch tips could be read' }
-  $mirrorPublishedTips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-  $mRefs = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'for-each-ref', '--format=%(objectname)', 'refs/heads', 'refs/tags', 'refs/slot-published')
+  # Bundle exclusions use ONLY main and tags (never ephemeral non-main feature branches) so bundles stay
+  # self-contained against a main-only clone even if a non-main base branch is later deleted on GitHub.
+  $mirrorStableTips = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  $mRefs = Get-PCGitOutput $gitExe @('--git-dir', $mirror, 'for-each-ref', '--format=%(objectname)', 'refs/heads/main', 'refs/remotes/origin/main', 'refs/tags')
   if ($mRefs.Code -eq 0) {
     foreach ($mt in $mRefs.Stdout) {
-      if ($published.Contains($mt)) { $null = $mirrorPublishedTips.Add($mt) }
+      if ($stablePublished.Contains($mt)) { $null = $mirrorStableTips.Add($mt) }
     }
   }
   $unconfirmed = [Collections.Generic.List[string]]::new()
@@ -4169,7 +4210,7 @@ function Assert-QuarantinePublished($repo, [switch]$ReadOnly, $archive = $null, 
     if (-not $found) { $unconfirmed.Add($sha) }
   }
   # Apply structured metadata validation and open/running/unavailable issue safety checks on BOTH release paths
-  # whenever the quarantine carries leftovers job metadata.
+  # whenever the quarantine carries any job metadata (including owner.txt or sha256.json).
   $issueInfo = if ($archive) { Get-QuarantineVerifiedIssue $archive $repo } else { $null }
   if ($null -ne $issueInfo) {
     Assert-QuarantineIssueClosed $issueInfo.Issue
@@ -4180,14 +4221,14 @@ function Assert-QuarantinePublished($repo, [switch]$ReadOnly, $archive = $null, 
       Proof = 'github'
       Issue = $(if ($null -ne $issueInfo) { [int]$issueInfo.Issue } else { $null })
       SquashProof = $null
-      MirrorPublishedTips = @()
+      MirrorStableTips = @()
       RepoRefs = $repoRefs
     }
   }
   # Issue 4092 (Root Cause B): fail-closed closed-issue squash-merge proof fallback strictly for
   # quarantined slot archives strictly older than 48 hours whose verified leftovers metadata names
   # one closed issue with a confirmed merged PR on rcbailey12/voidsworn (and no local stash), with
-  # every unconfirmed commit saved and verified in a git bundle before removal.
+  # every unconfirmed commit saved and verified in a self-contained git bundle before removal.
   if (-not $archive -or $null -eq $at) {
     throw "checkout commit $($unconfirmed[0]) is not confirmed on GitHub"
   }
@@ -4208,7 +4249,7 @@ function Assert-QuarantinePublished($repo, [switch]$ReadOnly, $archive = $null, 
     Proof = 'closed_issue_squash_merge'
     Issue = [int]$issueInfo.Issue
     SquashProof = $squashProof
-    MirrorPublishedTips = @($mirrorPublishedTips)
+    MirrorStableTips = @($mirrorStableTips)
     RepoRefs = $repoRefs
   }
 }
@@ -4290,11 +4331,26 @@ function Clear-QuarantinedSlot($name, $id, $mode, $at) {
       }
     }
     if (-not [IO.File]::Exists((Join-Path $archive 'released_hold.txt'))) { throw 'no released hold receipt' }
+    $evidenceBytes = [long]0
+    foreach ($evFile in $evidence) {
+      if ($evFile.Name -cin @('delete_receipt.json', 'squash_merge_proof.json', 'unconfirmed_commits.bundle')) {
+        throw "unexpected reserved quarantine file: $($evFile.Name)"
+      }
+      if ($evFile -isnot [IO.FileInfo] -or ($evFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "not a plain quarantine evidence file: $($evFile.Name)"
+      }
+      $evidenceBytes += $evFile.Length
+    }
     $pub = Assert-QuarantinePublished $repo -ReadOnly:$dry -archive $archive -at $at -latestUtc $latestUtc
     $head = $pub.Head
     $work = @(Get-QuarantineWork $repo)
     if ($dry) {
-      Assert-QuarantineWorkWithinCap $repo $work $pub
+      Assert-QuarantineWorkWithinCap $repo $work $pub $evidenceBytes
+    } else {
+      $capNow = Get-LeftoverCap
+      if ($evidenceBytes -gt $capNow) {
+        Stop-LeftoverCap ("quarantine evidence files total {0} bytes, more than the {1} bytes the save may take" -f $evidenceBytes, $capNow)
+      }
     }
     $stats = Complete-FreeTally $tally
     $proofDry = if ($pub.Proof -ceq 'closed_issue_squash_merge') {
@@ -4309,16 +4365,35 @@ function Clear-QuarantinedSlot($name, $id, $mode, $at) {
     $tracked = @(Get-QuarantineTrackedStamp $repo $work)
     $dest = Join-Path $vt "board/saved_slot_leftovers/$([guid]::NewGuid().ToString('N'))"
     $patches = @()
-    $note = Save-Leftovers $repo $work $dest ([ref]$patches)
+    $note = Save-Leftovers $repo $work $dest ([ref]$patches) -ReservedBytes $evidenceBytes
     $records = Join-Path $dest 'quarantine'
     $null = [IO.Directory]::CreateDirectory($records)
     $evidenceHashes = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $copiedEvidenceBytes = [long]0
+    $saveCap = Get-LeftoverCap
+    $usedWorkBytes = [long]0
+    foreach ($p in $patches) { $usedWorkBytes += (Get-Item -LiteralPath $p -Force).Length }
+    foreach ($w in $work) {
+      if ($w.StartsWith('new: ')) {
+        $savedNew = Assert-SlotWritePath (Join-Path $dest 'files') $w.Substring(5)
+        $usedWorkBytes += (Get-Item -LiteralPath $savedNew -Force).Length
+      }
+    }
     foreach ($file in $evidence) {
-      if ($file.Name -cin @('delete_receipt.json', 'squash_merge_proof.json', 'unconfirmed_commits.bundle')) {
-        throw "unexpected reserved quarantine file: $($file.Name)"
+      $liveEv = Get-Item -LiteralPath $file.FullName -Force
+      if ($liveEv -isnot [IO.FileInfo] -or ($liveEv.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "not a plain quarantine evidence file: $($file.Name)"
+      }
+      if ($usedWorkBytes + $copiedEvidenceBytes + $liveEv.Length -gt $saveCap) {
+        Stop-LeftoverCap ("quarantine save totals {0} bytes (including root evidence), more than the {1} bytes the save may take" -f ($usedWorkBytes + $copiedEvidenceBytes + $liveEv.Length), $saveCap)
       }
       $copy = Join-Path $records $file.Name
       [IO.File]::Copy($file.FullName, $copy, $false)
+      $copyItem = Get-Item -LiteralPath $copy -Force
+      $copiedEvidenceBytes += $copyItem.Length
+      if ($usedWorkBytes + $copiedEvidenceBytes -gt $saveCap) {
+        Stop-LeftoverCap ("quarantine save totals {0} bytes (including root evidence), more than the {1} bytes the save may take" -f ($usedWorkBytes + $copiedEvidenceBytes), $saveCap)
+      }
       $evHash = Hash $file.FullName
       if ($evHash -cne (Hash $copy)) { throw "quarantine evidence differs: $($file.Name)" }
       $evidenceHashes[$file.Name] = $evHash
@@ -4326,16 +4401,8 @@ function Clear-QuarantinedSlot($name, $id, $mode, $at) {
     $utf8NoBom = New-Object Text.UTF8Encoding($false)
     $bundleInfo = $null
     if ($pub.Proof -ceq 'closed_issue_squash_merge') {
-      $usedBytes = [long]0
-      foreach ($p in $patches) { $usedBytes += (Get-Item -LiteralPath $p -Force).Length }
-      foreach ($w in $work) {
-        if ($w.StartsWith('new: ')) {
-          $savedNew = Assert-SlotWritePath (Join-Path $dest 'files') $w.Substring(5)
-          $usedBytes += (Get-Item -LiteralPath $savedNew -Force).Length
-        }
-      }
-      $bundleBudget = (Get-LeftoverCap) - $usedBytes
-      $bundleInfo = Save-QuarantineUnconfirmedBundle $repo $records $pub.SquashProof.unconfirmed_commits $pub.MirrorPublishedTips $bundleBudget
+      $bundleBudget = $saveCap - ($usedWorkBytes + $copiedEvidenceBytes)
+      $bundleInfo = Save-QuarantineUnconfirmedBundle $repo $records $pub.SquashProof.unconfirmed_commits $pub.MirrorStableTips $bundleBudget
       $proofRecord = [ordered]@{
         schema = 'voidsworn-quarantine-squash-proof-v1'
         issue = $pub.SquashProof.issue
