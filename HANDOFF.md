@@ -1,35 +1,34 @@
 # Voidsworn: start page (the only required startup read)
 
-## 0. Start here (main 3973ae864d, Dec 18 2026 16:59 UTC)
+## 0. Start here (main 4f7ec8a48, Dec 19 2026 03:02 UTC)
 
 **Board (R577, R583, R587): T3 Neon (`gemini-4-neon`, `t3_neon` checkout)**
 Read `docs/RULEBOOK.md` by heading only, and `docs/RYANS_BAR.md` (R569) for look/listen reviews. Clear `#3222` hourly (`stale_work.yml` if >1h old). Facts live in issue bodies, not chat.
 
 **Key board files (`C:\Users\rcbai\Downloads\voidsworn_test\board\`):**
-- `multiseed_post_4076_3e2bf3930` (Playtest 5 120-campaign 6-faction verification on `3e2bf3930`, seeds 2-11, `PERSONA=tactician`, 0 timeouts, 0 errors: Overall 45.8%, Std 52%, Vet 40%; Sunward 50%, Hullbreakers 50%, Glasswrights 40%, Meridian 40%, Eclipse 50%, Chorus 45%)
-- `wave3_rename_blueprint.md` (both Wave 3.1 `#4069` and Wave 3.2 `#4070` landed with zero ship-cache rebuild)
-- `gameplay_audit_4049_decision_deck_2026-12-16.md` and `roadmap_master_2026-12-16.md` (`#4049` closed)
-- **PC Helper:** `mcp:launch:25a94041064607d2ca9d363ce19590e9a7220c1109877b7bc4a229035718c701` (`C:` ~115.4 GiB free; 42 GiB disk / 8 GiB RAM floors; RULEBOOK 3.3 cleanup stands).
+- `order28_54cb278e7` (Stage 1 PC reclamation receipts: +488.67 GiB net recovered; `C:` **584.41 GiB free**; `42.45 GiB` staged in `C:\Users\rcbai\Downloads\voidsworn_test\to_gdrive\` for Ryan's Google Drive upload; 100% ship files and saves intact)
+- `multiseed_post_4076_3e2bf3930` (Playtest 5 120-campaign 6-faction verification: 45.8% overall, 0 timeouts)
+- **PC Helper:** `mcp:launch:25a94041064607d2ca9d363ce19590e9a7220c1109877b7bc4a229035718c701` (`C:` ~584.4 GiB free; `tools_live` at `b7c5bbce3b0e`; 42 GiB disk / 8 GiB RAM floors; RULEBOOK 3.3 stands).
 
-**3-Model Hybrid Policy (Ryan approved Dec 16 and Dec 18)**
-Major gameplay, UX, and balance jobs run blind competing arms (**Opus 5.5** `claudeAgent/claude-opus-5-5` `xhigh` + **Astra 6.3** `codex/gpt-6.3-astra` `xhigh`, plus independent **Neon** `antigravity/gemini-4-neon` `xhigh` for major UI/UX passes) on `work/issue-<N>-*-partial` -> Board hybrid PR (`neon/issue-<N>`) -> fresh cross-model `CODE PASS` + 20/20 CI green -> GPU proof where visual/A/B -> Ryan sign-off on visual/balance/rename gates (R556 boards <= 720 px + 1:1 crops, zero em dashes, zero human-hour estimates).
+**Model Quota & Mandatory 2-Model Cross-Review Policy (Ryan Dec 18 2026)**
+- **Neon (`gemini-4-neon`)** does all heavy implementation/coding work. **Astra 6.3 (`gpt-6.3-astra`)** is reserved strictly for focused, quota-efficient code reviews (use plain QA phrasing to avoid false safety triggers). **Opus 5.5 (`claude-opus-5-5`)** does blind code reviews (resets Dec 19 6 PM CT).
+- **Mandatory 2-model blind cross-review:** every PR must get independent `CODE PASS` from **BOTH** other models plus green `All checks` before merge. Put `<!-- kept on refresh: notes and evidence below -->` on line 1 of PR bodies. Never run `git sparse-checkout` inside `t3_neon`.
 
-**Landed in Phase 3 (Dec 17-18 -> `3973ae864d`, Playtest 5 candidate)**
-- **PR #4067** (`77107ef82`, Refs `#3549`): Wave H/I audio wiring & mix audit + 3 `sfx.gd` fixes + 120-file disk gate (`#3549` open for Ryan live mix listen).
-- **PR #4068** (`47c78b0e8`, `#3765` closed): Remaining 5-admiral balance polish + Mastery I.
-- **PR #4071** (`75e39e6d6`, `#3926` closed): Glasswright 4096 mosaic leading specks fix strictly in `tools/blender/kits/ithar/` + Order 25B RTX 5080 proof + Ryan visual sign-off.
-- **PR #4074** (`b8609db20`, Refs `#3525`): Wired Ryan's ElevenLabs Take A title theme (`title_hollow_sun_3525.ogg`, -21.0 LUFS) + all 6 Faction Desk ElevenLabs previews (`#3525` open for Part 2 Lyria stems).
-- **PR #4072** (`4ab8d160c`, `#4069` closed) + **PR #4080** (`77a6ae859`, `#4070` closed): Wave 3.1 (`nemesis -> hunter`, atomic per-path `SaveRename`, R589) and Wave 3.2 (five internal faction IDs `sunward/hullbreakers/glasswrights/eclipse/meridian` + `FactionIds` bridge + R590, 0 non-rename diffs across all saved results, `GEN_VERSION := 3` warm).
-- **PR #4078** (`1f42172b4`, `#4075` closed): Godot-native `.agents/skills/voidsworn-ui-craft/SKILL.md` synced to `.claude/skills/`.
-- **PR #4079** (`5726a4e1c`, `#4073` closed): 2-way hybrid battle planning fire UX overhaul (Target Card ember Fire button, optional called-shot cue, 2nd-click fire, exact verbs, armed-weapon prompt).
-- **PR #4081** (`3e2bf3930`, `#4076` closed): 2-way hybrid Chorus and Eclipse economy and admiral balance pass + `sim_personas.gd` `hullRegen` fix (all 6 factions verified `40%-50%` across 120 campaigns, 0 timeouts).
-- **PR #4082** (`3973ae864`, `#4077` closed): 3-way hybrid (Opus + Astra + Neon) Pre-Playtest-5 UI craft cleanup pass across all 6 screens (`T3.recess` debrief bench cards, `t3_kit.gd` sizing/tween/value fixes, `Kit.drawer` detents, Reduce Motion/Flashing on Campaign Map, Shipyard keyboard inspection/wrapping, exact salvage & modal verbs, ship-scoped Fire guard, Cancel-with-overlay separation) + `#3878` Seed 578 strict acceptance route and parameterized `first10min_3878.ps1`.
+**Landed in Tech-Debt Modernization Waves 1 to 3 (Dec 18-19 -> `4f7ec8a48`, 9/9 PRs merged)**
+- **Wave 1 (4/4):** PR #4087 (`#4083` CI selection/diagnostics/ANSI/UI-5/disk lint), PR #4088 (`#4085` 2.01 GiB/day janitor leak fix, bounded retention, `sparse_worktree`, `big_files`, `userdata_guard`), PR #4089 (`#4086` Godot 4.7.2 import nondeterminism solved + SHA-256 staged manifest restore), PR #4090 (`#4084` table parity, 75k `derive` sweep, `gdscript_scan`, retired dead synth/UI).
+- **Wave 2 (2/2):** PR #4094 (`#4091` CI timings 1s spread, area dedup, blobless promisor fixes, `saved/check` 2x faster), PR #4095 (`#4092` permanent `saved-leftovers` quarantine fix, negative-refspec helper, `parity_campaign.bat`).
+- **Wave 3 (3/3):** PR #4097 (`#4093` `battle.gd` -744 LOC, pure `hud_model.gd`, `words.gd`, `BattleAPI` forecast, `battle_capture.gd`, `_R()` race fix), PR #4098 (`#4096` battle cold load -25.3% / -5.28s, `#3081` shader unlock recipe proven, `Voidsworn.pck` -66.4 MiB + 1,215-file reachability closure), PR #4100 (`#4099` disjoint 16-table `campaign_tables.json` overlay 34.9 KB, unified `godot/rules/derive.gd` with 0 int-float exceptions, 380/380 battles + 30/30 campaigns + 223/223 Hunter 0 diffs, Wave 1-3 follow-ups).
+- **Backlog Audit (Dec 18):** 28 finished/superseded/closed issues retired (`52 -> 25` live open issues); Playtest 5 Meridian death-cut bug filed as `#4103`.
 
-**Open PRs (1):** **PR #3092** (trim pilot) **HOLD** until after `#3804`/playtest (`#3065` blocked).
+**Open PRs (4, all `mergeable: true` on `4f7ec8a48`):**
+- **PR #4102 (`#3504`, `work/issue-3504-r2`, `5b7ea67a9`):** Wave 4C paired lazy ship snapshot. Opus 5.5 R1 `CODE PASS`; Astra 6.3 R1 `FIX FIRST` (2 items: hash `.glb.import` sidecars at `opus_job_head.ps1:4826,4922`, add `$sourceFile` to pre-existing/exclusive guard at `:4802`). Needs Neon R2 fix + R2 sign-off.
+- **PR #4104 (`#4101` + `#3398` + `#3081`, `neon/issue-4101`, `199c937c3`):** Wave 4A Vulkan `.gdshader`/`.tres` pre-bake (122 `.vulkan.cache` blobs / 11.30 MiB baked), warm `g2_export` imports, `-212 MiB` `gen/hulls/*` trim. All 5 Godot CI shards green. Opus R1 + Astra R1 `FIX FIRST` (3 items: drop stale `render/board.gd` row at `source_text_4084_tests.js:49`, make `playtest_export.bat:68` read-only so donor timestamp is untouched, harden corrupt-seed fallback/validation at `shared_godot_import.ps1:322,362`). Needs Neon R2 fix + R2 sign-off.
+- **PR #4105 (`#1454` KEY-1, `neon/issue-1454`, `623e49127`):** Wave 4B real mouse-and-keyboard key rebinding (33 actions, Tier 3 drawer, colorblind dropped per Ryan). Live CI already green (`15` passed, `0` failed). Needs Opus 5.5 + focused Astra 6.3 blind R1 reviews.
+- **PR #3092 (`#3065` trim pilot):** **HOLD** until after Playtest (`#3065` blocked).
 
-**Active Queue**
-1. **Playtest 5 Desktop `.exe` Export (Order 26, active):** `tools\pc\jobs\playtest_export.bat` on final Playtest 5 `main` pin -> `build\export\Voidsworn.exe`.
-2. **Principal-Engineer Technical Debt Audit (HELD until Order 26 PASSES):** Report-only 3-model blind audit (Neon, Opus 5.5, Astra 6.3) on the exact pinned Playtest 5 `main` SHA.
-3. **Human / External Follow-Ups:** Ryan live playtest & mix listen (`#3549`), `#3525` Part 2 Lyria stems, `#3804` Colab ship publish.
+**Active Queue (Next Actions for New Board Thread)**
+1. **Finish & merge Wave 4 PRs (`#4102`, `#4104`, `#4105`):** Dispatch Neon R2 fixes on `#4102` and `#4104`, dispatch Opus 5.5 + focused Astra 6.3 blind R1 reviews on `#4105`, iterate to dual-model `CODE PASS` + green `All checks`, merge all 3, and close `#3504`, `#4101`, `#3398`, `#1454`.
+2. **PC Helper Order 29 (right after Wave 4 merges):** Refresh `tools_live` to final `main` (closing `#3517` waiter daemon cutover), run safe Stage 2 local `t3_neon` negative-refspec (`^refs/heads/board/*`) + compaction (leaving mirrors/remote untouched), warm `t3_neon`'s local Godot import cache if needed, then run a clean **Playtest desktop export (`Voidsworn.exe`)** (`51/51` shipcheck, `--check-export OK`, `2/2` bot smoke runs, verifying warm import speed + Vulkan `.vulkan.cache` blobs + slimmer PCK) followed by `FIRST10MIN_3878.bat`.
+3. **Next Backlog Priorities (Ryan Dec 18 calls):** Diagnose & fix **`#4103`** (Meridian death splits too clean with solid flat insides vs Sunward); `#1988` (3-faction destroyer torpedo fire proof); `#3525` Part 2 side-by-side **Lyria 4 vs ElevenLabs** music comparison; `#3549` Ryan live mix listen; `#3540` Run 2 6-faction readability; `#3820` post-playtest Eclipse E11/E12 aprons; `#1941` optional Hullbreakers salvage/scrap only; perf/destruction (`#2425`, `#3065`, `#3068`, `#3077`, `#3221`, `#1542` check after `#4101`).
 
-**Guardrails:** Never `taskkill /IM`; isolate scratch `APPDATA`/`LOCALAPPDATA` (Godot 4.7.2 stable); never touch `.import`/live `build\godot\`; single-line `Rules change:` below `<!-- kept on refresh: notes and evidence below -->`; `has_meta(k)` before `get_meta(k)`; `gh api` REST only; commits `Refs #N`.
+**Guardrails:** Never `taskkill /IM`; isolate scratch `APPDATA`/`LOCALAPPDATA` (Godot 4.7.2 stable); never touch `.import`/live `build\godot\`; single-line `Rules change:` below `<!-- kept on refresh: notes and evidence below -->`; `has_meta(k)` before `get_meta(k)`; `gh api` REST only; commits `Refs #N`; zero em/en dashes; zero human-hour estimates.

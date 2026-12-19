@@ -175,14 +175,14 @@ Keep the means within 3 points of the reference means of 40.8% on Veteran and 70
 The issue 1379 torpedo merge (Nov 20) raised Veteran full-run win rates by 13 to 15 points for four of the six factions.
 No sim measured it at the time, because the Monte Carlo bot was broken from that merge until PR 1638. Ryan picked option C
 from `/mnt/project-files/sim_recheck_1632/rebalance_options.md` (tables on issues 1298, 1354 and 1484). Option C sets two
-levers, both in the two Godot table files (`godot/rules/data/tables.json`, `godot/campaign/data/campaign_tables.json`):
+levers, in the canonical Godot table file (`godot/rules/data/tables.json`; `godot/campaign/data/campaign_tables.json` holds only the 16 campaign-only overlay tables since issue 4099). Protocol effects come from `godot/rules/derive.gd:boon_fx()`, kept in sync with `BOON_FX` in `godot/campaign/data/campaign_tables.json` by `godot/rules/test/derive_parity_4084_test.gd`:
 
 - **Difficulty, every faction at once.** `RAMP.vet` 1.1 to 1.15 and `RAMP.std` 0.9 to 0.95 (enemy fleet budget per AI level).
   Each 0.1 moved every faction's full-run win rate by about 11 points.
 - **One faction, player only.** R414 set `SHOP_DISCOUNT` to Hegemony 0.7, Crusade 1.1, Hullbreakers 1.15, Chorus 0.75,
   Glasswrights 1.2, Eclipse 1.4. The shipyard's baked `h.cost` is `h.val` times this multiplier, rounded to the nearest 5.
   Captured hulls sold at the Crusade's shipyard also use its multiplier (issue 1384). Ransom, strip and scrap use the ladder
-  value. Enemy fleets use combat stats. Recalculate each affected hull's `cost` in both tables and reseal them.
+  value. Enemy fleets use combat stats. Recalculate each affected hull's `cost` in `tables.json` and reseal with `reseal_tables.gd`.
 
 The reference means came from 240 seeds per faction and difficulty on `bf9b9652d`. Both measurements below use Godot
 4.7.2 `run` mode, seeds 1 through 240 per cell, on `256071fee` with the Chorus refit fix from issue 1992. The baseline

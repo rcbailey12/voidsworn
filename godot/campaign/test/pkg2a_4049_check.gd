@@ -177,7 +177,7 @@ func _test_captain_perks() -> void:
 		check(c.PERKS.has(id) and c.PERKS[id].get("retired", false) and not offer.has(id), "item 2: %s stays in PERKS for old saves but is never offered" % id)
 	for id in KEPT_PERKS:
 		check(offer.has(id) and not c.PERKS[id].get("retired", false), "item 2: behavior perk %s is still offered" % id)
-	check(rules_tables["PERKS"] == campaign_tables["PERKS"], "item 2: both tables retire the same perks")
+	check(not campaign_tables.has("PERKS") and c.PERKS == rules_tables["PERKS"], "item 2: campaign loads canonical PERKS from tables.json with no duplicate copy")
 	check(CaptainData.VET_RANK == 2 and c.PERK_RANKS == [2, 4], "item 2: perks at ranks 2 and 4, veterans at rank 2")
 	var due := []
 	for r in range(5): due.append(c.perksDueAt(r))
@@ -386,8 +386,8 @@ func _test_repair_stop() -> void:
 	# no story choice heals; the replaced choices pay real run modifiers
 	var sb3_ok := true
 	var shifted := 0
-	for fac in campaign_tables["STORY_BEAT3"]:
-		var row = campaign_tables["STORY_BEAT3"][fac]
+	for fac in rules_tables["STORY_BEAT3"]:
+		var row = rules_tables["STORY_BEAT3"][fac]
 		if not (row is Dictionary): continue
 		for key in ["o", "legacy_o"]:
 			for o in row.get(key, []):
@@ -395,7 +395,7 @@ func _test_repair_stop() -> void:
 				if r is Dictionary and r.has("healAll"): sb3_ok = false
 				if r is Dictionary and (r.has("power") or r.has("dmgPctUp")): shifted += 1
 	check(sb3_ok and shifted >= 10, "item 4: no Sector III story choice heals; %d choices carry a next-battle modifier" % shifted)
-	check(rules_tables["STORY_BEAT3"] == campaign_tables["STORY_BEAT3"], "item 4: both tables carry the same Sector III story choices")
+	check(not campaign_tables.has("STORY_BEAT3") and c.TB["STORY_BEAT3"] == rules_tables["STORY_BEAT3"], "item 4: campaign loads canonical STORY_BEAT3 from tables.json with no duplicate copy")
 	for fac in ["chorus", "eclipse", "meridian", "sunward", "hullbreakers", "glasswrights"]:
 		var path := "res://story/data/arcs/%s.json" % fac
 		check(FileAccess.file_exists(path), "item 4: the %s story arc exists" % fac)
@@ -498,7 +498,7 @@ func _test_mastery_bar() -> void:
 	var first_pick: int = c.MASTERY_PERKS.size()
 	check(float(bar[first_pick]) >= 50.0 and float(bar[first_pick]) <= 65.0 and str(c.masteryPerk(first_pick)["n"]) == "Lineage choice",
 		"item 5: the first lineage pick is level %d at %s XP" % [first_pick, str(bar[first_pick])])
-	check(rules_tables["LINEAGE_XP"] == campaign_tables["LINEAGE_XP"], "item 5: both tables share the one bar")
+	check(not campaign_tables.has("LINEAGE_XP") and c.LINEAGE_XP == rules_tables["LINEAGE_XP"], "item 5: campaign loads canonical LINEAGE_XP from tables.json with no duplicate copy")
 	for k in ["MASTERY_XP", "CAPSTONE_MASTERY_XP"]:
 		check(not rules_tables.has(k) and not campaign_tables.has(k), "item 5: %s is gone from both tables" % k)
 	check(is_equal_approx(c.capstoneMasteryXP(1), float(bar[9])) and is_equal_approx(c.capstoneMasteryXP(3), float(bar[11])), "item 5: the capstone steps are the bar's top three thresholds")
@@ -550,7 +550,7 @@ func _test_legacy() -> void:
 		check(not c.LEGACY.has(id), "item 6: %s is off the Legacy list" % id)
 	check(c.LEGACY.has("chest1") and str(c.LEGACY["chest1"]["n"]) == "War chest" and c.WAR_CHEST == 150, "item 6: one War chest of 150")
 	check(c.LEGACY.has("cmd1") and c.LEGACY.has("cmd2"), "item 6: Command authority I and II stay")
-	check(rules_tables["LEGACY"] == campaign_tables["LEGACY"], "item 6: both tables share the Legacy list")
+	check(not campaign_tables.has("LEGACY") and c.LEGACY == rules_tables["LEGACY"], "item 6: campaign loads canonical LEGACY from tables.json with no duplicate copy")
 	_no_old_names(str(c.LEGACY["chest1"]) + str(c.LEGACY["vets"]) + str(c.MASTERY_PERKS[4]), "the War chest, Veteran officers and Flag captain text")
 	c.newRun("vex", "sunward")
 	var base := float(c.RUN["credits"])
@@ -581,8 +581,8 @@ func _test_legacy() -> void:
 func _run() -> void:
 	var r = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))
 	var t = JSON.parse_string(FileAccess.get_file_as_string("res://campaign/data/campaign_tables.json"))
-	rules_tables = r["tables"] if r is Dictionary else {}
-	campaign_tables = t["tables"] if t is Dictionary else {}
+	rules_tables = Campaign._dec(r["tables"]) if r is Dictionary else {}
+	campaign_tables = Campaign._dec(t["tables"]) if t is Dictionary else {}
 	check(not rules_tables.is_empty() and not campaign_tables.is_empty(), "both table files parse")
 	_test_mk_merge()
 	_test_captain_perks()
