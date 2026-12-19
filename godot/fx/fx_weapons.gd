@@ -380,7 +380,8 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				mp += (m["n"] as Vector3) * 0.04 * ka_geo   # a station ray's hit: flush at the plate without floating off
 			elif m["src"] == "bow":
 				mp += Vector3(0.03 * ka_geo, 0, 0)          # flush at the bow cannon tip, no empty-space gap
-			mounts.append({"p": A.to_world(mp), "n": A.dir_world(m["n"]), "tur": int(m.get("tur", -1)),
+			mounts.append({"p": A.to_world(mp), "n": A.dir_world(m["n"]), "f": A.dir_world(m["f"]) if m.has("f") else A.dir_world(m["n"]),
+				"src": str(m.get("src", "")), "tur": int(m.get("tur", -1)),
 				"r": float(m.get("r", 0.0)), "aim_from": aim_from,
 				"lead": maxf(0.0, float(m.get("arrive", T0)) - T0), "iris": m.get("iris"), "seat": int(m.get("seat", 0)),
 				"mouth_forward": A.dir_world(m["f"]) if m.has("seat") else Vector3.ZERO})
@@ -432,8 +433,9 @@ static func _volley(fx, A, from_c: Vector3, kind: String, Tg, to_c: Vector3, opt
 				pd_left -= 1
 		var m: Dictionary = mounts[i % mounts.size()]
 		var from: Vector3 = m["p"]
+		var aim_hint := {} if hit else _miss_aim_hint(A, m, lk, wid, to_c, opts)
 		var tgt = _target(fx, Tg, to_c, from, hit, hd, quad, kt, pattern[i], rhythm, clusters, false, exact, hero_torp,
-			m.get("aim_from", Vector3.INF))
+			m.get("aim_from", Vector3.INF), aim_hint)
 		tgt["gk"] = gk
 		tgt["tk"] = tk
 		if not hit and bool(opts.get("burst", false)):
@@ -513,65 +515,341 @@ static func _shield_lp(tg: Dictionary) -> Vector3:
 	return Vector3.INF
 
 
+const _BOX_EDGES := [
+	[0, 1], [2, 3], [4, 5], [6, 7],
+	[0, 2], [1, 3], [4, 6], [5, 7],
+	[0, 4], [1, 5], [2, 6], [3, 7],
+]
+const _FIXED_PROW_LOOKS := ["lance", "ion", "nlance", "torp", "rockets", "star"]
+const _BEAM_LOOKS := ["lance", "ion", "pulsar", "nlance", "doom", "needle"]
+const _CRAFT_LOOKS := ["guns", "bombs", "sporeb"]
+const _ORDNANCE_LOOKS := ["torp", "rockets", "star"]
+
+
+# Resolve weapon mount aim direction and firing arc constraint for arc-clamped miss rays (#029, issue 4127).
+static func _miss_aim_hint(A, m: Dictionary, lk: String, wid: String, to_c: Vector3, opts: Dictionary) -> Dictionary:
+	var arc := str(opts.get("arc", ""))
+	var tur := int(m.get("tur", -1))
+	var src := str(m.get("src", ""))
+	var ship_fwd: Vector3 = A.dir_world(Vector3(1, 0, 0)).normalized() if A != null else Vector3.ZERO
+	var raw_f: Vector3 = m["f"] if m.has("f") else m.get("n", Vector3.ZERO)
+	var mount_dir: Vector3 = raw_f.normalized() if not raw_f.is_zero_approx() else Vector3.ZERO
+	if arc not in ["F", "P", "S", "T", "R"]:
+		if tur >= 0:
+			arc = "T"
+		elif src == "bow":
+			arc = "F"
+		elif src == "hp" and A != null and not mount_dir.is_zero_approx():
+			var lf: Vector3 = (A.xf().basis.inverse() * mount_dir).normalized()
+			if lf.x > 0.65:
+				arc = "F"
+			elif lf.x < -0.65:
+				arc = "R"
+			elif lf.z >= 0.0:
+				arc = "P"
+			else:
+				arc = "S"
+		elif lk in _FIXED_PROW_LOOKS or (lk in ["pulsar", "doom"] and tur < 0):
+			arc = "F"
+		elif A != null and wid in ["battery", "hbattery", "hturbo", "scatter"]:
+			var tl: Vector3 = A.xf().affine_inverse() * to_c - A.hull.core
+			if absf(tl.z) > absf(tl.x) * 0.5:
+				arc = "P" if tl.z >= 0.0 else "S"
+			else:
+				arc = "F" if tl.x >= 0.0 else "T"
+		else:
+			arc = "T"
+	var fixed := tur < 0 and arc != "T"
+	var arc_axis := Vector3.ZERO
+	var arc_half := PI
+	if A != null and arc != "T":
+		match arc:
+			"F":
+				arc_axis = ship_fwd
+				arc_half = deg_to_rad(60.5)
+			"R":
+				arc_axis = -ship_fwd
+				arc_half = deg_to_rad(60.5)
+			"P":
+				arc_axis = A.dir_world(Vector3(0, 0, 1)).normalized()
+				arc_half = deg_to_rad(60.5)
+			"S":
+				arc_axis = A.dir_world(Vector3(0, 0, -1)).normalized()
+				arc_half = deg_to_rad(60.5)
+	return {
+		"arc": arc,
+		"fixed": fixed,
+		"lk": lk,
+		"wid": wid,
+		"mount_dir": mount_dir,
+		"arc_axis": arc_axis,
+		"arc_half": arc_half,
+	}
+
+
+static func _miss_cone(aim_hint: Dictionary) -> Dictionary:
+	var arc := str(aim_hint.get("arc", "T"))
+	var lk := str(aim_hint.get("lk", ""))
+	var is_beam := lk in _BEAM_LOOKS
+	var is_ordnance := lk in _ORDNANCE_LOOKS
+	if arc == "F":
+		if is_beam or is_ordnance:
+			return {
+				"max_yaw": deg_to_rad(14.0),
+				"max_pitch": deg_to_rad(16.0),
+				"skim_pitch": deg_to_rad(21.0),
+				"max_angle": deg_to_rad(18.0),
+				"hard_max": deg_to_rad(22.0),
+			}
+		return {
+			"max_yaw": deg_to_rad(16.0),
+			"max_pitch": deg_to_rad(16.0),
+			"skim_pitch": deg_to_rad(21.0),
+			"max_angle": deg_to_rad(18.0),
+			"hard_max": deg_to_rad(22.0),
+		}
+	if arc == "R":
+		return {
+			"max_yaw": deg_to_rad(16.0),
+			"max_pitch": deg_to_rad(16.0),
+			"skim_pitch": deg_to_rad(21.0),
+			"max_angle": deg_to_rad(18.0),
+			"hard_max": deg_to_rad(22.0),
+		}
+	if arc in ["P", "S"]:
+		return {
+			"max_yaw": deg_to_rad(18.0),
+			"max_pitch": deg_to_rad(16.0),
+			"skim_pitch": deg_to_rad(22.0),
+			"max_angle": deg_to_rad(20.0),
+			"hard_max": deg_to_rad(23.0),
+		}
+	if is_beam:
+		return {
+			"max_yaw": deg_to_rad(16.0),
+			"max_pitch": deg_to_rad(16.0),
+			"skim_pitch": deg_to_rad(21.0),
+			"max_angle": deg_to_rad(18.0),
+			"hard_max": deg_to_rad(22.0),
+		}
+	return {
+		"max_yaw": deg_to_rad(20.0),
+		"max_pitch": deg_to_rad(18.0),
+		"skim_pitch": deg_to_rad(22.0),
+		"max_angle": deg_to_rad(22.0),
+		"hard_max": deg_to_rad(24.0),
+	}
+
+
+static func _ray_from_angles(forward: Vector3, side: Vector3, up: Vector3, yaw: float, pitch: float) -> Vector3:
+	var cp := cos(pitch)
+	return (forward * (cp * cos(yaw)) + side * (cp * sin(yaw)) + up * sin(pitch)).normalized()
+
+
+static func _miss_in_arc(dir: Vector3, forward: Vector3, arc_axis: Vector3, arc_half: float) -> bool:
+	if arc_axis.is_zero_approx() or arc_half >= PI - 0.01:
+		return true
+	var nom_ang := acos(clampf(forward.dot(arc_axis), -1.0, 1.0))
+	var cap := maxf(arc_half, nom_ang + deg_to_rad(1.0))
+	return acos(clampf(dir.dot(arc_axis), -1.0, 1.0)) <= cap
+
+
+static func _miss_target(fx, Tg, to_c: Vector3, from: Vector3, aim_hint: Dictionary) -> Dictionary:
+	var frame: Transform3D = Tg.xf()
+	var inv := frame.affine_inverse()
+	var bounds: AABB = Tg.hull.box
+	var local_from := inv * from
+	var mount_dir: Vector3 = aim_hint.get("mount_dir", Vector3.ZERO)
+	var delta := to_c - from
+	var range_to_plane := delta.length()
+
+	# Degenerate point-blank case where the muzzle sits inside the target's bounding box:
+	# exit cleanly past the closest supporting face without reversing into the hull.
+	if bounds.has_point(local_from) or range_to_plane < 1e-4:
+		var edge := local_from.clamp(bounds.position, bounds.end)
+		var away := (local_from - edge).normalized()
+		if away.is_zero_approx():
+			var low := local_from - bounds.position
+			var high := bounds.end - local_from
+			var low_axis := low.min_axis_index()
+			var high_axis := high.min_axis_index()
+			if low[low_axis] <= high[high_axis]:
+				edge[low_axis] = bounds.position[low_axis]
+				away[low_axis] = -1.0
+			else:
+				edge[high_axis] = bounds.end[high_axis]
+				away[high_axis] = 1.0
+		var local_pass := edge + away * maxf(0.6, away.dot(local_from - edge) + 0.5)
+		var pass_point := frame * local_pass
+		var path := (pass_point - from).normalized()
+		if path.is_zero_approx():
+			path = mount_dir.normalized() if not mount_dir.is_zero_approx() else Vector3.RIGHT
+		var exit_pt: Vector3 = pass_point + path * Tg.hull.L * fx.rng.randf_range(0.4, 1.2)
+		return {"p": exit_pt, "n": -path, "dir": path, "shield": false, "miss": true, "pass": pass_point}
+
+	var forward := delta / range_to_plane
+	var side := forward.cross(Vector3.UP)
+	if side.length_squared() < 1e-6:
+		side = forward.cross(Vector3.FORWARD)
+	side = side.normalized()
+	var up := side.cross(forward).normalized()
+
+	var cone := _miss_cone(aim_hint)
+	var max_yaw: float = float(cone["max_yaw"])
+	var max_pitch: float = float(cone["max_pitch"])
+	var skim_pitch: float = float(cone["skim_pitch"])
+	var max_angle: float = float(cone["max_angle"])
+	var hard_max: float = float(cone["hard_max"])
+	var lk := str(aim_hint.get("lk", ""))
+	var arc := str(aim_hint.get("arc", "T"))
+	var arc_axis: Vector3 = aim_hint.get("arc_axis", Vector3.ZERO)
+	var arc_half: float = float(aim_hint.get("arc_half", PI))
+	if arc in ["P", "S"] and not arc_axis.is_zero_approx() and arc_axis.dot(forward) < 0.0:
+		arc_axis = -arc_axis
+
+	# Project the target AABB (clipped to z >= 0.05 ahead of muzzle) into exact angular clearance bounds.
+	var pad := minf(0.32, minf(bounds.size.y, minf(bounds.size.x, bounds.size.z)) * 0.12)
+	var padded := bounds.grow(pad)
+	var corners: Array[Vector3] = []
+	corners.resize(8)
+	for ci in 8:
+		var lp := Vector3(
+			padded.position.x if (ci & 1) == 0 else padded.end.x,
+			padded.position.y if (ci & 2) == 0 else padded.end.y,
+			padded.position.z if (ci & 4) == 0 else padded.end.z
+		)
+		corners[ci] = frame * lp
+
+	var ang_pos_side := 0.0
+	var ang_neg_side := 0.0
+	var ang_over := 0.0
+	var ang_under := 0.0
+	var z_clip := 0.05
+	for edge_pair in _BOX_EDGES:
+		var pa: Vector3 = corners[int(edge_pair[0])]
+		var pb: Vector3 = corners[int(edge_pair[1])]
+		var za := (pa - from).dot(forward)
+		var zb := (pb - from).dot(forward)
+		var pts: Array[Vector3] = []
+		if za >= z_clip:
+			pts.append(pa)
+		if zb >= z_clip:
+			pts.append(pb)
+		if (za < z_clip and zb > z_clip) or (zb < z_clip and za > z_clip):
+			pts.append(pa.lerp(pb, (z_clip - za) / (zb - za)))
+		for pt in pts:
+			var v := pt - from
+			var z := maxf(v.dot(forward), z_clip)
+			var x := v.dot(side)
+			var y := v.dot(up)
+			ang_pos_side = maxf(ang_pos_side, atan2(x, z))
+			ang_neg_side = maxf(ang_neg_side, atan2(-x, z))
+			ang_over = maxf(ang_over, atan2(y, z))
+			ang_under = maxf(ang_under, atan2(-y, z))
+
+	var can_pos_side := ang_pos_side <= max_yaw and _miss_in_arc(_ray_from_angles(forward, side, up, ang_pos_side, 0.0), forward, arc_axis, arc_half)
+	var can_neg_side := ang_neg_side <= max_yaw and _miss_in_arc(_ray_from_angles(forward, side, up, -ang_neg_side, 0.0), forward, arc_axis, arc_half)
+	var can_over := ang_over <= skim_pitch and _miss_in_arc(_ray_from_angles(forward, side, up, 0.0, ang_over), forward, arc_axis, arc_half)
+	# RULEBOOK 7.10: strike craft misses fly beside/over the hull, never under the board.
+	var allow_under := lk not in _CRAFT_LOOKS
+	var can_under := allow_under and ang_under <= skim_pitch and _miss_in_arc(_ray_from_angles(forward, side, up, 0.0, -ang_under), forward, arc_axis, arc_half)
+
+	var ray_dir := forward
+	var chosen_yaw := 0.0
+	var chosen_pitch := 0.0
+	var ray_len: float = range_to_plane + bounds.size.length() * 1.5
+	var prefer_lateral := can_pos_side or can_neg_side
+	# At normal range, ordnance stays flat on the battle plane (RULEBOOK 7.10) while guns/beams mix in occasional vertical skims.
+	var do_vertical_variety: bool = prefer_lateral and (lk not in _ORDNANCE_LOOKS) and (lk not in _CRAFT_LOOKS) \
+		and (can_over and ang_over <= max_pitch * 0.85) and fx.rng.randf() < 0.16
+
+	if prefer_lateral and not do_vertical_variety:
+		var use_pos: bool = can_pos_side if not can_neg_side else (false if not can_pos_side else fx.rng.randf() < 0.5)
+		var sgn := 1.0 if use_pos else -1.0
+		var need := ang_pos_side if use_pos else ang_neg_side
+		var extra: float = fx.rng.randf_range(0.014, 0.055)
+		var yaw_mag := clampf(need + extra, need + 0.004, max_yaw)
+		var test_lat := _ray_from_angles(forward, side, up, sgn * yaw_mag, 0.0)
+		if not _miss_in_arc(test_lat, forward, arc_axis, arc_half):
+			yaw_mag = minf(need, max_yaw)
+		chosen_yaw = sgn * yaw_mag
+		var pitch_hi := minf(ang_over * 0.85, max_pitch * 0.55)
+		var pitch_lo := 0.0 if not allow_under else -minf(ang_under * 0.55, max_pitch * 0.45)
+		if lk in _ORDNANCE_LOOKS:
+			pitch_hi *= 0.35
+			pitch_lo *= 0.35
+		chosen_pitch = fx.rng.randf_range(pitch_lo, pitch_hi)
+		ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, chosen_pitch)
+		if acos(clampf(ray_dir.dot(forward), -1.0, 1.0)) > max_angle or not _miss_in_arc(ray_dir, forward, arc_axis, arc_half):
+			chosen_pitch = 0.0
+			ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, 0.0)
+		var local_d := (inv.basis * ray_dir).normalized()
+		if bounds.intersects_segment(local_from, local_from + local_d * ray_len) != null:
+			chosen_pitch = 0.0
+			ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, 0.0)
+	elif can_over or can_under:
+		# Close range where the target fills the horizontal arc: clean vertical skim over dorsal spine or under keel.
+		var use_over: bool = can_over if not can_under else (false if not can_over else fx.rng.randf() < 0.65)
+		var vsgn := 1.0 if use_over else -1.0
+		var vneed := ang_over if use_over else ang_under
+		var pitch_cap := max_pitch if vneed <= max_pitch else skim_pitch
+		var pitch_mag: float = clampf(vneed + fx.rng.randf_range(0.012, 0.042), vneed + 0.004, pitch_cap)
+		var jitter_lim := minf(deg_to_rad(5.0), max_yaw * 0.35)
+		chosen_yaw = fx.rng.randf_range(-jitter_lim, jitter_lim)
+		chosen_pitch = vsgn * pitch_mag
+		ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, chosen_pitch)
+		if acos(clampf(ray_dir.dot(forward), -1.0, 1.0)) > hard_max or not _miss_in_arc(ray_dir, forward, arc_axis, arc_half):
+			chosen_yaw = 0.0
+			ray_dir = _ray_from_angles(forward, side, up, 0.0, chosen_pitch)
+		var local_d := (inv.basis * ray_dir).normalized()
+		if bounds.intersects_segment(local_from, local_from + local_d * ray_len) != null:
+			chosen_yaw = 0.0
+			ray_dir = _ray_from_angles(forward, side, up, 0.0, chosen_pitch)
+	else:
+		# Extreme nose-to-nose overlap where the target box subtends wider than the cone in every direction:
+		# stay strictly inside the weapon's cone with a dorsal/keel skim rather than ever bending sideways or backward.
+		var use_over: bool = true if not allow_under else (ang_over <= ang_under or fx.rng.randf() < 0.65)
+		var vsgn := 1.0 if use_over else -1.0
+		chosen_pitch = vsgn * minf(skim_pitch, hard_max)
+		var jitter_lim := minf(deg_to_rad(4.0), max_yaw * 0.30)
+		chosen_yaw = fx.rng.randf_range(-jitter_lim, jitter_lim)
+		ray_dir = _ray_from_angles(forward, side, up, chosen_yaw, chosen_pitch)
+		if acos(clampf(ray_dir.dot(forward), -1.0, 1.0)) > hard_max or not _miss_in_arc(ray_dir, forward, arc_axis, arc_half):
+			chosen_yaw = 0.0
+			ray_dir = _ray_from_angles(forward, side, up, 0.0, vsgn * minf(skim_pitch, hard_max))
+
+	# Final hard angular guard: never reverse toward the shooter and never exceed hard_max.
+	var total_ang := acos(clampf(ray_dir.dot(forward), -1.0, 1.0))
+	if total_ang > hard_max:
+		var perp := (ray_dir - forward * ray_dir.dot(forward))
+		if perp.length_squared() > 1e-6:
+			ray_dir = (forward * cos(hard_max) + perp.normalized() * sin(hard_max)).normalized()
+		else:
+			ray_dir = forward
+
+	var forward_cos := maxf(ray_dir.dot(forward), 0.5)
+	var pass_dist := maxf(range_to_plane / forward_cos, 1.0)
+	var pass_point := from + ray_dir * pass_dist
+	# Never push pass_point backward toward the shooter; if still inside the box at extreme point-blank, advance forward.
+	if bounds.has_point(inv * pass_point):
+		var depth_ahead := (inv.basis * ray_dir).abs().dot(bounds.size * 0.5)
+		pass_point = from + ray_dir * maxf(pass_dist + depth_ahead + 0.5, range_to_plane + 0.5)
+	var exit: Vector3 = pass_point + ray_dir * Tg.hull.L * fx.rng.randf_range(0.4, 1.2)
+	return {"p": exit, "n": -ray_dir, "dir": ray_dir, "shield": false, "miss": true, "pass": pass_point}
+
+
 # Where a shot ends: the shield bubble, the hull (section, facing), or past the target for a miss.
 static func _target(fx, Tg, to_c: Vector3, from: Vector3, hit: bool, hd: Dictionary, quad: int, kt: float,
 		variation: Dictionary = {}, rhythm: RandomNumberGenerator = null, clusters: Dictionary = {},
-		force_shield := false, exact := false, hero := false, aim_from := Vector3.INF) -> Dictionary:
+		force_shield := false, exact := false, hero := false, aim_from := Vector3.INF,
+		aim_hint: Dictionary = {}) -> Dictionary:
 	# Issue 3019 run 8: a look bench row can aim each shot at one broadside (hd "quad"); battle hits never carry it.
 	quad = int(hd.get("quad", quad))
 	if Tg == null:
 		var d = (to_c - from).normalized()
-		return {"p": to_c, "n": -d, "shield": false, "miss": not hit}
+		return {"p": to_c, "n": -d, "dir": d, "shield": false, "miss": not hit}
 	if not hit:
-		var forward := (to_c - from).normalized()
-		var side := forward.cross(Vector3.UP).normalized()
-		if side == Vector3.ZERO:
-			side = Vector3.RIGHT
-		var across: Vector3 = side * signf(fx.rng.randf() - 0.5)
-		var frame: Transform3D = Tg.xf()
-		var inv := frame.affine_inverse()
-		var half: Vector3 = Tg.hull.box.size * 0.5
-		var support := (inv.basis * across).abs().dot(half)
-		var offset: Vector3 = across * (support * fx.rng.randf_range(0.85, 1.65) + 0.25)
-		offset.y += fx.rng.randf_range(-0.55, 0.85) * half.y
-		var pass_point := to_c + offset
-		var local_from := inv * from
-		# Test the swept line against the hull bounds instead of the triangles.
-		var through := inv * pass_point
-		var limit: float = Tg.hull.box.size.length()
-		var local_end := through + (through - local_from).normalized() * limit
-		var bounds: AABB = Tg.hull.box
-		if bounds.intersects_segment(local_from, local_end) != null:
-			var range_to_plane := maxf(from.distance_to(to_c), 0.001)
-			var depth := (inv.basis * forward).abs().dot(half)
-			var near_scale := maxf(0.25, 1.0 - depth / range_to_plane)
-			pass_point = to_c + across * (support + 0.5) / near_scale + Vector3.UP * offset.y
-			through = inv * pass_point
-			local_end = through + (through - local_from).normalized() * limit
-			if bounds.intersects_segment(local_from, local_end) != null:
-				# A very close muzzle can sit inside the projected depth. Keep
-				# its entire path outside the nearest supporting face instead.
-				var edge := local_from.clamp(bounds.position, bounds.end)
-				var away := (local_from - edge).normalized()
-				if away.is_zero_approx():
-					# At point blank the start can already be inside the box.
-					# Take the closest escape face and keep the exit beyond it.
-					var low := local_from - bounds.position
-					var high := bounds.end - local_from
-					var low_axis := low.min_axis_index()
-					var high_axis := high.min_axis_index()
-					if low[low_axis] <= high[high_axis]:
-						edge[low_axis] = bounds.position[low_axis]
-						away[low_axis] = -1.0
-					else:
-						edge[high_axis] = bounds.end[high_axis]
-						away[high_axis] = 1.0
-				var clearance := maxf(0.5, away.dot(local_from - edge))
-				through += away * maxf(clearance - away.dot(through - edge), 0.0)
-				pass_point = frame * through
-		var path := (pass_point - from).normalized()
-		var exit: Vector3 = pass_point + path * Tg.hull.L * fx.rng.randf_range(0.4, 1.2)
-		return {"p": exit, "n": -path, "shield": false, "miss": true, "pass": pass_point}
+		return _miss_target(fx, Tg, to_c, from, aim_hint)
 	var on_shield: bool = force_shield or (Tg.shielded and Tg._shield_mat != null
 		and float(hd.get("shield", 0)) > 0.0 and float(hd.get("hull", 0)) <= 0.0
 		and not bool(hd.get("killed", false)) and not armor_glance(hd))
@@ -3780,41 +4058,304 @@ static func armor_glance(hd: Dictionary) -> bool:
 		and float(hd.get("hull", 0.0)) <= 0.0 and not bool(hd.get("killed", false))
 
 
+static func _norm_aoe_kind(raw: String) -> String:
+	match raw.to_lower().strip_edges():
+		"e_spread", "spread", "torp_spread", "torp_splash":
+			return "e_spread"
+		"chain_boom", "chainboom", "chain", "reactor":
+			return "chain_boom"
+		"ram_splash", "ramsplash", "r_shock":
+			return "ram_splash"
+		"ion_pulse", "ionpulse":
+			return "ion_pulse"
+		"arcs_warm", "arcswarm", "corona":
+			return "arcs_warm"
+		"nova":
+			return "nova"
+		"station":
+			return "station"
+		_:
+			return ""
+
+
+static func _standalone_spec(fx, target, hit: Dictionary) -> Dictionary:
+	var ion := bool(hit.get("regenLock", false)) or bool(hit.get("shield_short", false))
+	var wid := str(hit.get("weapon", ""))
+	var explicit_look := str(hit.get("fx_look", hit.get("look", "")))
+	var kind := str(hit.get("kind", ""))
+	var aoe_raw: Variant = hit.get("aoe", "")
+	var aoe_str := str(aoe_raw) if aoe_raw is String else ("aoe" if bool(aoe_raw) else "")
+	var src_fac := str(hit.get("faction", target.faction if target != null else "sunward"))
+	var has_meta := not explicit_look.is_empty() or not wid.is_empty() or not kind.is_empty() or not aoe_str.is_empty()
+
+	var look := "auto"
+	var aoe_norm := _norm_aoe_kind(aoe_str)
+	if aoe_norm.is_empty():
+		aoe_norm = _norm_aoe_kind(kind)
+	if aoe_norm.is_empty():
+		aoe_norm = _norm_aoe_kind(wid)
+
+	if not explicit_look.is_empty():
+		look = explicit_look
+	elif ion:
+		look = "ion"
+	elif not aoe_norm.is_empty():
+		match aoe_norm:
+			"e_spread":
+				look = "star" if src_fac == "glasswrights" else ("rockets" if src_fac == "hullbreakers" else "torp")
+			"chain_boom", "nova":
+				look = "torp"
+			"ram_splash":
+				look = "ram"
+			"ion_pulse":
+				look = "ion"
+			"arcs_warm":
+				look = "doom"
+			"station":
+				look = "lance" if kind == "lance" else "macro"
+	elif not wid.is_empty() and (LOOK_BY_ID.has(wid) or DEFAULT_LOOK.has(kind)):
+		look = look_of(kind, wid, src_fac)
+	elif not kind.is_empty() and DEFAULT_LOOK.has(kind):
+		look = look_of(kind, "", src_fac)
+	elif not aoe_str.is_empty():
+		look = "torp"
+
+	var w := 1
+	if has_meta:
+		if not wid.is_empty() and LOOK_BY_ID.has(wid):
+			w = recipe_class(wid, look, weapon_force(wid))
+		elif look in ["torp", "star", "ram", "lance", "doom", "nlance"]:
+			w = 3
+		elif look in ["rockets", "macro", "plasma", "ion", "pulsar", "gauss", "spine", "tendril"]:
+			w = 2
+		else:
+			w = 1
+
+	var force := WW.fire(wid)
+	if not wid.is_empty() and LOOK_BY_ID.has(wid):
+		force = weapon_force(wid)
+	elif has_meta and wid.is_empty():
+		if look in ["torp", "star", "ram", "doom", "lance", "nlance"]:
+			force = RAM_FORCE
+		elif look in ["rockets", "macro", "plasma", "ion", "pulsar", "gauss", "spine", "tendril"]:
+			force = WW.FALLBACK_FORCE
+
+	var col: Color = target.fac.damage_glow
+	if has_meta:
+		if look in ["plasma", "plasma_cannon"]:
+			col = PLASMA_COL
+		elif hit.has("faction"):
+			var sfac: Dictionary = fx.faction_info(src_fac)
+			col = sfac.get("weapon_core", sfac["weapon"]) if look == "doom" else sfac["weapon"]
+	return {"look": look, "w": w, "force": force, "col": col, "ion": ion, "aoe": aoe_norm}
+
+
 static func standalone_hit(fx, target, hit: Dictionary, from: Vector3, breaking: bool) -> Variant:
-	var hull_damage := float(hit["hull"]) > 0.0 or bool(hit.get("killed", false))
+	var hull_damage := float(hit.get("hull", 0.0)) > 0.0 or bool(hit.get("killed", false))
 	var glance := armor_glance(hit)
-	var shield_contact := not hull_damage and not glance and (float(hit["shield"]) > 0.0 or breaking)
+	var absorbed := bool(hit.get("absorbed", false))
+	var force_fx := bool(hit.get("force_fx", false))
+	var shield_contact: bool = not hull_damage and not glance and (float(hit.get("shield", 0.0)) > 0.0 or breaking
+		or (absorbed and bool(target.shielded) and target._shield_mat != null))
 	# Issue 3001 (GFX-05): the electrical short (rules.gd arcShort, sent as a hull hit with shield_short) is electrical
 	# damage, so it takes the ion look (crawling arcs, electrical burn), never the plain shell bite.
-	var ion := bool(hit.get("regenLock", false)) or bool(hit.get("shield_short", false))
-	if not hull_damage and not shield_contact and not ion and not glance:
+	var spec := _standalone_spec(fx, target, hit)
+	var ion: bool = bool(spec["ion"])
+	if not hull_damage and not shield_contact and not ion and not glance and not absorbed and not force_fx:
 		return null
 	var quad := int(hit.get("quad", 0))
 	var center: Vector3 = target.to_world(target.hull.c)
 	if from == Vector3.INF or from.is_equal_approx(center):
 		from = target.to_world(target.hull.c + target.hull.quad_dir(quad) * target.hull.L * 2.0)
 	var scale := maxf(target.scale_k(), VIS_K_HIT)
-	# Use the light shell recipe, or the ion recipe when it locked shield regen or is an electrical short.
-	var look := "ion" if ion else "auto"
+	var look := str(spec["look"])
+	var w: int = int(spec["w"])
+	var col: Color = spec["col"]
 	var contact := _target(fx, target, center, from, true, hit, quad, scale, {}, null, {}, shield_contact, true)
 	contact["breaking"] = breaking
 	contact["tk"] = TARGET_K[target.hull.fx_band()]
 	if not hull_damage and not shield_contact and not glance:
-		# An ion lock without damage gets a contact flash, not a hull reaction or a scar.
+		# Zero-damage ion lock, unshielded absorbed hit (overfeed/tempHp), or forced visual contact:
+		# show crisp feedback on the hull without adding permanent scars or hull damage.
 		_refresh_surface_contact(target, contact)
 		var response := _impact_response(target)
-		var tint := _impact_color(response, target, target.fac.damage_glow)
-		var px := ladder_px(look, 1, contact)
+		var tint := _impact_color(response, target, col)
+		var px := ladder_px(look, w, contact)
 		var size := scale * sqrt(float(contact.get("gk", 1.0)))
-		_impact_flash(fx, target, contact["p"], contact["n"], fx.now, size, 4.0 * size, 0.16,
+		var p: Vector3 = contact["p"]
+		var n: Vector3 = contact["n"]
+		_impact_flash(fx, target, p, n, fx.now, size, 4.0 * size, 0.16,
 			tint, px * BURST_PX_K, response, 0.3 * size, 4.2, contact)
-		_note(fx, "flash", family_of(look), Vector3.ZERO, contact["n"], 0.16, px)
+		if absorbed or force_fx:
+			var calm := 0.65 if fx.reduce_flashing else 1.0
+			if absorbed:
+				COMBAT_VFX.shield_ripple(fx, p, n, fx.now, size, 10.0 * size, 0.45, tint, look in _ORDNANCE_LOOKS, w <= 1, target)
+			elif family_of(look) in ["lance", "energy"]:
+				COMBAT_VFX.energy_impact(fx, target, p, n, fx.now, size, w, tint, look, true)
+			else:
+				COMBAT_VFX.kinetic_impact(fx, target, p, n, n, fx.now, size, float(w) * 0.55, family_of(look), tint, true)
+			fx.ring(p + n * 0.14 * size, n, fx.now, 0.34, tint, 1.45 * calm, 0.45 * size, 2.4 * size, 2, 0.0, 0.0, 22.0)
+			fx.light(p + n * 0.6 * size, fx.now, 0.24, 1.8 * calm, tint, 1, 10.0 * size)
+		_note(fx, "flash", family_of(look), Vector3.ZERO, n, 0.16, px)
 		return null
 	var dir := (Vector3(contact["p"]) - from).normalized()
 	# Match Sfx.impact's base lookup. The picture recipe is not a weapon ID, and the layer applies the hit tier.
-	note_force(fx, WW.fire(str(hit.get("weapon", ""))))
-	_impact(fx, look, 1, target, contact, fx.now, target.fac.damage_glow, dir, hit, scale, 0.0)
+	note_force(fx, float(spec["force"]))
+	_impact(fx, look, w, target, contact, fx.now, col, dir, hit, scale, 0.0)
 	return contact["lp"] if hull_damage else null
+
+
+static func _resolve_aoe_point(item: Variant) -> Vector3:
+	if item is Vector3:
+		return item
+	if item is Dictionary and item.has("p") and item["p"] is Vector3:
+		return item["p"]
+	if item is Object and is_instance_valid(item) and item.has_method("to_world") and item.get("hull") != null:
+		return item.to_world(item.hull.core)
+	return Vector3.INF
+
+
+# Issue 4127 (#018): reusable RULEBOOK-6.9a-compliant AoE visual primitive for Wave 1.2 battle.gd wiring.
+# Handles e_spread, chain_boom (chainBoom), ram_splash (ramSplash), ion_pulse (ionpulse), arcs_warm (arcsWarm).
+static func aoe_blast(fx, origin_p: Vector3, target_pts: Array, kind: String, faction: String, T: float = -1.0) -> void:
+	if fx == null or not origin_p.is_finite():
+		return
+	var norm := _norm_aoe_kind(kind)
+	if norm.is_empty():
+		norm = "e_spread"
+	var t0: float = fx.now if T < 0.0 else T
+	var fac_id := faction if not faction.is_empty() else "sunward"
+	var fac: Dictionary = fx.faction_info(fac_id)
+	var wcol: Color = fac.get("weapon", Color(1.0, 0.55, 0.2))
+	var dcol: Color = fac.get("damage_glow", wcol)
+	var scol: Color = FLOOK.shield(fac_id)
+	var calm := 0.60 if fx.reduce_flashing else 1.0
+	var book = load("res://fx/layers/book.gd")
+
+	var pts: Array[Vector3] = []
+	var max_reach := 0.0
+	for item in target_pts:
+		var pt := _resolve_aoe_point(item)
+		if pt.is_finite():
+			pts.append(pt)
+			max_reach = maxf(max_reach, origin_p.distance_to(pt))
+	var reach := clampf(max_reach if max_reach > 1.0 else 20.0, 12.0, 72.0)
+
+	match norm:
+		"e_spread":
+			_burst(fx, origin_p, Vector3.UP, t0, 5.2, "flash", 0.24, wcol, 3.2, 24.0)
+			_burst(fx, origin_p, Vector3.UP, t0 + 0.04, 6.4, "cool", 0.62, wcol, 0.68, 0.0, Vector3.UP * 1.4, 0.52)
+			var core_id := "wpn_impact_energy_core" if fac_id == "glasswrights" else "wpn_impact_kinetic_core"
+			COMBAT_VFX.draw(fx, core_id, origin_p, Vector3.UP, t0 + 0.01, 5.6, 0.46, wcol, 1.35 * calm, Vector3.ZERO, 0.94, 18.0)
+			if fac_id == "glasswrights" and book.has("lw_impact_fracture_star"):
+				book.draw(fx, "lw_impact_fracture_star", origin_p, Vector3.UP, t0 + 0.03, 4.2, 0.52, wcol, 1.45 * calm)
+			elif book.has("lw_impact_threads_torp"):
+				book.draw(fx, "lw_impact_threads_torp", origin_p, Vector3.UP, t0 + 0.02, 7.2, 0.50,
+					wcol.lerp(Color(1.0, 0.72, 0.36), 0.45), 1.55 * calm)
+			fx.ring(origin_p, Vector3.UP, t0, 0.46, wcol.lerp(Color.WHITE, 0.28), 1.75 * calm, 2.5, reach * 1.05, 1, 0.0, 0.0, 42.0)
+			fx.dst(origin_p, t0, 0.34, 3.0, reach * 0.95, 0, 0.36 * calm)
+			fx.light(origin_p, t0, 0.28, 3.2 * calm, wcol.lerp(Color.WHITE, 0.35), 0, minf(reach * 1.4, 42.0))
+			fx.shake(t0, 0.16, origin_p)
+			for tp in pts:
+				var delay := clampf(origin_p.distance_to(tp) / 120.0, 0.02, 0.24)
+				var away := (tp - origin_p).normalized()
+				if away.is_zero_approx():
+					away = Vector3.UP
+				COMBAT_VFX.draw(fx, core_id, tp, away, t0 + delay, 3.2, 0.38, wcol, 1.15 * calm, Vector3.ZERO, 0.88, 14.0)
+				_burst(fx, tp, away, t0 + delay, 2.6, "flash", 0.18, wcol, 2.2, 14.0, Vector3.ZERO, 0.9, 1.0, false)
+		"chain_boom", "nova":
+			var hot := dcol.lerp(Color.WHITE, 0.35)
+			_burst(fx, origin_p, Vector3.UP, t0, 6.8, "flash", 0.25, hot, 3.6, 30.0)
+			_burst(fx, origin_p, Vector3.UP, t0 + 0.05, 8.2, "cool", 0.68, dcol, 0.72, 0.0, Vector3.UP * 1.8, 0.58)
+			COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", origin_p, Vector3.UP, t0 + 0.01, 6.8, 0.54, dcol, 1.45 * calm, Vector3.ZERO, 0.95, 20.0)
+			COMBAT_VFX.draw(fx, "heavy_hit_breach_plume", origin_p, Vector3.UP, t0 + 0.06, 6.2, 0.90, dcol, 1.15 * calm, Vector3.UP * 1.2, 0.82, 16.0)
+			fx.ring(origin_p, Vector3.UP, t0, 0.56, hot, 2.0 * calm, 3.2, reach * 1.10, 1, 0.0, 0.0, 56.0)
+			fx.ring(origin_p + Vector3.UP * 0.4, Vector3.UP, t0 + 0.08, 0.52, dcol, 1.25 * calm, 2.0, reach * 0.85, 2, 0.0, 0.0, 36.0)
+			fx.dst(origin_p, t0, 0.42, 4.0, reach * 1.05, 0, 0.48 * calm)
+			fx.light(origin_p, t0, 0.38, 4.4 * calm, hot, 0, minf(reach * 1.5, 48.0))
+			fx.shake(t0, 0.28, origin_p)
+			for tp in pts:
+				var delay := clampf(origin_p.distance_to(tp) / 110.0, 0.03, 0.28)
+				var away := (tp - origin_p).normalized()
+				if away.is_zero_approx():
+					away = Vector3.UP
+				COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", tp, away, t0 + delay, 3.8, 0.44, dcol, 1.25 * calm, Vector3.ZERO, 0.90, 15.0)
+				if book.has("lw_impact_embers"):
+					book.draw(fx, "lw_impact_embers", tp, away, t0 + delay + 0.03, 3.6, 0.65, dcol, 1.2 * calm)
+		"ram_splash":
+			_burst(fx, origin_p, Vector3.UP, t0, 5.0, "flash", 0.22, dcol, 2.8, 22.0)
+			COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", origin_p, Vector3.UP, t0 + 0.01, 5.4, 0.48, dcol, 1.30 * calm, Vector3.ZERO, 0.92, 18.0)
+			fx.ring(origin_p, Vector3.UP, t0, 0.48, dcol.lerp(Color.WHITE, 0.30), 1.85 * calm, 3.0, reach * 1.08, 1, 0.0, 0.0, 48.0)
+			fx.dst(origin_p, t0, 0.38, 3.5, reach * 1.05, 0, 0.52 * calm)
+			fx.light(origin_p, t0, 0.26, 3.0 * calm, dcol, 0, minf(reach * 1.3, 36.0))
+			fx.shake(t0, 0.22, origin_p)
+			for tp in pts:
+				var delay := clampf(origin_p.distance_to(tp) / 130.0, 0.02, 0.22)
+				var away := (tp - origin_p).normalized()
+				if away.is_zero_approx():
+					away = Vector3.UP
+				COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", tp, away, t0 + delay, 3.4, 0.40, dcol, 1.15 * calm, away * 2.0 * fx.unit, 0.88, 14.0)
+				if book.has("lw_impact_threads_macro"):
+					book.draw(fx, "lw_impact_threads_macro", tp, away, t0 + delay + 0.02, 4.4, 0.44, dcol, 1.25 * calm)
+		"ion_pulse":
+			var icol: Color = Color(0.45, 0.80, 1.0) if fac_id == "meridian" else scol.lerp(Color(0.45, 0.82, 1.0), 0.55)
+			COMBAT_VFX.draw(fx, "wpn_impact_energy_core", origin_p, Vector3.UP, t0, 5.6, 0.42, icol, 1.35 * calm, Vector3.ZERO, 0.94, 18.0)
+			fx.ring(origin_p, Vector3.UP, t0, 0.62, icol, 1.95 * calm, 3.0, reach * 1.05, SH.RING_RIFT_SCAN, 0.0, 0.0, 54.0)
+			fx.ring(origin_p + Vector3.UP * 0.5, Vector3.UP, t0 + 0.09, 0.56, icol.lerp(Color.WHITE, 0.45), 1.35 * calm, 2.2, reach * 0.95, 2, 0.0, 0.0, 38.0)
+			fx.dst(origin_p, t0, 0.45, 4.0, reach * 1.0, 1, 0.34 * calm)
+			fx.light(origin_p, t0, 0.42, 3.4 * calm, icol, 1, minf(reach * 1.35, 52.0))
+			for tp in pts:
+				var delay := clampf(origin_p.distance_to(tp) / 140.0, 0.02, 0.24)
+				var away := (tp - origin_p).normalized()
+				if away.is_zero_approx():
+					away = Vector3.UP
+				COMBAT_VFX.draw(fx, "shield_impact_ripple", tp, Vector3.UP, t0 + delay, 4.2, 0.44, icol, 1.35 * calm, Vector3.ZERO, 0.92, 16.0)
+				if book.has("lw_shield_arc_gauss"):
+					book.draw(fx, "lw_shield_arc_gauss", tp, away, t0 + delay + 0.02, 4.6, 0.42, icol, 1.45 * calm)
+				fx.light(tp, t0 + delay, 0.28, 2.2 * calm, icol, 1, 14.0)
+		"arcs_warm":
+			var acol: Color = fac.get("weapon_core", wcol)
+			var acore := acol.lerp(Color.WHITE, 0.52)
+			COMBAT_VFX.draw(fx, "wpn_impact_energy_core", origin_p, Vector3.UP, t0, 4.6, 0.38, acol, 1.40 * calm, Vector3.ZERO, 0.94, 16.0)
+			fx.ring(origin_p, Vector3.UP, t0, 0.42, acol, 1.65 * calm, 2.0, maxf(reach * 0.85, 12.0), 10, 0.0, 0.0, 34.0)
+			fx.light(origin_p, t0, 0.34, 3.0 * calm, acol, 1, 24.0)
+			for idx in pts.size():
+				var tp: Vector3 = pts[idx]
+				var dv := tp - origin_p
+				var span := dv.length()
+				if span > 0.25 and fx.event_paths != null:
+					var rng := RandomNumberGenerator.new()
+					rng.seed = hash([origin_p.snapped(Vector3.ONE * 0.1), tp.snapped(Vector3.ONE * 0.1), idx])
+					var dir_t := dv / span
+					var perp := dir_t.cross(Vector3.UP)
+					if perp.length_squared() < 1e-4:
+						perp = Vector3.RIGHT
+					perp = perp.normalized()
+					var arc_path := PackedVector3Array([origin_p])
+					var arc_widths := PackedFloat32Array([0.24])
+					for step_i in range(1, 7):
+						var u := float(step_i) / 7.0
+						var bow := sin(u * PI)
+						var jog := (1.0 if step_i % 2 == 1 else -1.0) * rng.randf_range(0.55, 1.45) * bow
+						var lift := rng.randf_range(-0.45, 0.85) * bow
+						arc_path.append(origin_p.lerp(tp, u) + perp * jog + Vector3.UP * lift)
+						arc_widths.append(0.38 - u * 0.12)
+					arc_path.append(tp)
+					arc_widths.append(0.22)
+					fx.event_paths.add(fx, "corona_arc", arc_path, arc_widths, acol, acore, 4, 3.6 * calm, t0 + 0.02, t0 + 0.44)
+				var away := dv.normalized() if span > 0.01 else Vector3.UP
+				COMBAT_VFX.draw(fx, "wpn_impact_energy_core", tp, away, t0 + 0.04, 4.2, 0.40, acol, 1.35 * calm, Vector3.ZERO, 0.94, 16.0)
+				if book.has("lw_shield_arc_gauss"):
+					book.draw(fx, "lw_shield_arc_gauss", tp, Vector3.UP, t0 + 0.05, 4.4, 0.42, acore, 1.40 * calm)
+				fx.light(tp, t0 + 0.04, 0.32, 2.6 * calm, acol, 1, 16.0)
+		_:
+			COMBAT_VFX.draw(fx, "wpn_impact_kinetic_core", origin_p, Vector3.UP, t0, 4.8, 0.44, wcol, 1.25 * calm, Vector3.ZERO, 0.90, 16.0)
+			fx.ring(origin_p, Vector3.UP, t0, 0.44, wcol, 1.5 * calm, 2.0, reach, 1, 0.0, 0.0, 36.0)
+			fx.light(origin_p, t0, 0.28, 2.6 * calm, wcol, 0, minf(reach * 1.2, 32.0))
+
+	if fx.dstate.get("hit_logging", false):
+		var log: Array = fx.dstate.get_or_add("hit_log", [])
+		log.append({"what": "aoe_blast", "fam": norm, "faction": fac_id, "origin": origin_p, "targets": pts.size(), "t": t0})
 
 
 static func _impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, col: Color, dir: Vector3, hd: Dictionary, k: float, sustain: float, hero_torp := false, pose := {}) -> void:
