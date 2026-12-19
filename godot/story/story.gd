@@ -42,8 +42,8 @@ func _init() -> void:
 	if sf != null:
 		var sd = JSON.parse_string(sf.get_as_text())
 		SIT = sd if sd is Dictionary else {}
-	# names only, read straight from G3's exported tables so the career screen also works from the title (no campaign)
-	var t := FileAccess.open("res://campaign/data/campaign_tables.json", FileAccess.READ)
+	# names only, read straight from the canonical rules tables so the career screen also works from the title (no campaign)
+	var t := FileAccess.open("res://rules/data/tables.json", FileAccess.READ)
 	if t != null:
 		var j = JSON.parse_string(t.get_as_text())
 		var T: Dictionary = j.get("tables", {}) if j is Dictionary else {}

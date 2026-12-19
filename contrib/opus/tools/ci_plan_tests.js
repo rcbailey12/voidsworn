@@ -802,6 +802,61 @@ function godotWiring() {
   console.log('PASS Godot wiring: real named-check runner selected audio only, and both campaign routes rejected zero-exit SCRIPT ERROR logs');
 }
 
+function sparseNoLazyFetch() {
+  // Issue 4099: prove checks.yml's trusted-main sparse checkout materializes tools/ci, facts.json, and all
+  // bookkeeping modules so loading plan.js / select_checks.js performs zero promisor fetches under GIT_NO_LAZY_FETCH=1.
+  const origin = path.join(tmp, 'blobless-origin');
+  const clone = path.join(tmp, 'blobless-trusted');
+  fs.mkdirSync(origin, { recursive: true });
+  const git = (dir, ...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=CI Fixture',
+    '-c', 'user.email=ci@example.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', stdio: 'pipe' });
+  git(origin, 'init', '-q');
+  git(origin, 'config', 'uploadpack.allowFilter', 'true');
+  for (const file of [...policyFiles, 'contrib/opus/tools/sparse_check_inputs.js']) {
+    const dest = path.join(origin, file);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, fs.readFileSync(path.join(root, file)));
+  }
+  fs.mkdirSync(path.join(origin, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(origin, 'docs/unfetched.txt'), 'stays omitted on blobless sparse checkout\n');
+  git(origin, 'add', '.');
+  git(origin, 'commit', '-qm', 'seed blobless fixture');
+
+  const sparsePatterns = [
+    '/tools/ci/',
+    '/tools/pc/facts.json',
+    '/contrib/opus/tools/memory_lint_tests.js',
+    '/contrib/opus/tools/doc_check_tests.js',
+    '/contrib/opus/tools/seat_facts_tests.js',
+    '/contrib/opus/tools/retired_names_lint.js',
+    '/contrib/opus/tools/board_logs.js',
+    '/contrib/opus/tools/sparse_check_inputs.js',
+  ];
+  const checksYml = prepareTexts().get('checks.yml');
+  for (const pat of sparsePatterns) {
+    assert.ok(checksYml.includes(pat), 'checks.yml trusted-main sparse checkout missing ' + pat);
+  }
+  execFileSync('git', ['clone', '-q', '--filter=blob:none', '--no-checkout', pathToFileURL(origin).href, clone], { stdio: 'pipe' });
+  git(clone, 'sparse-checkout', 'set', '--no-cone', ...sparsePatterns);
+  git(clone, 'checkout', '-q', 'HEAD');
+  assert.ok(!fs.existsSync(path.join(clone, 'docs/unfetched.txt')), 'omitted file stays off disk');
+  // Sever origin so any promisor fetch is impossible even beyond GIT_NO_LAZY_FETCH=1.
+  git(clone, 'remote', 'set-url', 'origin', pathToFileURL(path.join(tmp, 'missing-remote')).href);
+  const res = runPlan(['--auto-pr', 'neon/issue-4099'], {
+    cwd: clone,
+    script: path.join(clone, 'tools/ci/plan.js'),
+    env: { GIT_NO_LAZY_FETCH: '1' },
+  });
+  assert.equal(res.values.open_pr, 'true');
+  const sel = spawnSync(process.execPath, [path.join(clone, 'tools/ci/select_checks.js'), '--self-test'], {
+    cwd: clone, encoding: 'utf8', timeout: 30000, windowsHide: true,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+  });
+  assert.ifError(sel.error);
+  assert.equal(sel.status, 0, sel.stdout + sel.stderr);
+  console.log('PASS sparse blobless trusted-main: zero promisor fetches under GIT_NO_LAZY_FETCH=1');
+}
+
 (async () => {
   try {
     samples();
@@ -812,6 +867,7 @@ function godotWiring() {
     replayA16();
     await realGit();
     godotWiring();
+    sparseNoLazyFetch();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -270,9 +270,12 @@ const PC_TOOL_OPUS_ROWS = [
   'repack_relay_mirror_tests', 'prune_relay_branches_tests', 'mirror_cache_1396_tests', 'storage_upkeep_2181_tests',
   'board_events_review_tests', 'pc_jobs_1194_tests', 'gpu_queue_tests', 'setup_disk_tests',
   'overnight_export_tests', 'job_bat_lint_tests', 'report_paths_tests', 'scratch_done_tests', 'salvage_stdin_tests',
+  'janitor_4085_tests', 'userdata_guard_4085_tests', 'sparse_worktree_4085_tests', 'janitor_claude_t3_tests',
+  'first10min_3878_wrapper_tests',
 ];
 const PC_TOOL_INPUTS = [
-  'tools/pc/', ...opusFiles(PC_TOOL_OPUS_ROWS), ...opusFiles(['test_teardown', 'gpu_test_fixture', 'job_bat_lint']),
+  'tools/pc/', ...opusFiles(PC_TOOL_OPUS_ROWS), ...opusFiles(['test_teardown', 'gpu_test_fixture', 'job_bat_lint', 'sparse_check_inputs']),
+  'contrib/opus/tools/first10min_3878_tests.ps1',
   // opus_job_slots_tests reads the two launchers and runs the file-list helper.
   'contrib/opus/pc/sky/capture_sky_2662.bat', 'contrib/opus/pc/sky/timing_sky_2662.bat',
   'contrib/opus/pc/sky/sky_2662_files.py',
@@ -307,23 +310,67 @@ const BROWSER_INPUTS = [...OLD_GAME_FILES, 'fx3d.js', 'gfx3d.js', 'meshopt3d.js'
 const WORD_LISTS = ['contrib/opus/compute/rename_map_final.md', 'contrib/opus/compute/lore_bible_r9.md'];
 const NAMING_INPUTS = ['godot/', ...OLD_GAME_FILES, ...WORD_LISTS, 'contrib/opus/tools/naming_lint_game.js',
   'contrib/opus/tools/naming_lint_allow.json', 'contrib/opus/tools/checks_baseline.json'];
+const BOOKKEEPING_ROWS = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint'];
+const BOOKKEEPING_HELPERS = ['board_logs', 'sparse_check_inputs'];
+const opusToolCache = new Map();
+const opusBlobCache = new Map();
+
+function readIndexBlobs(root, rels, requiredRel) {
+  const missing = rels.filter(rel => !opusBlobCache.has(rel));
+  if (!missing.length) return;
+  // Batch every missing tracked blob into one git cat-file --batch call so a sparse blobless checkout
+  // never pays repeated sequential single-blob promisor-remote round trips (issue 4099).
+  const raw = execFileSync('git', ['cat-file', '--batch'], {
+    cwd: root,
+    input: missing.map(rel => ':' + rel + '\n').join(''),
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  let offset = 0;
+  for (const rel of missing) {
+    const nl = raw.indexOf(10, offset);
+    if (nl < 0) throw new Error('unexpected EOF reading git cat-file --batch for ' + rel);
+    const header = raw.subarray(offset, nl).toString('utf8');
+    const parts = header.split(' ');
+    if (parts[1] !== 'blob') {
+      offset = nl + 1;
+      if (rel === requiredRel) throw new Error(`missing index blob for ${rel}: ${header}`);
+      continue;
+    }
+    const size = Number(parts[2]);
+    const start = nl + 1;
+    opusBlobCache.set(rel, raw.subarray(start, start + size).toString('utf8'));
+    offset = start + size + 1;   // trailing LF after each blob
+  }
+}
+
 function loadOpusTool(name) {
+  if (opusToolCache.has(name)) return opusToolCache.get(name);
   const rel = 'contrib/opus/tools/' + name + '.js';
   const root = path.resolve(__dirname, '../..');
   const file = path.join(root, rel);
-  if (fs.existsSync(file)) return require(file);
-  // The hosted changes job omits the lint modules and their sibling helpers. Load the
-  // same tracked code from the index without widening the checkout.
+  if (fs.existsSync(file)) {
+    const mod = require(file);
+    opusToolCache.set(name, mod);
+    return mod;
+  }
+  // Sparse checkout without contrib/opus/tools on disk: pre-batch the known bookkeeping files and sibling helpers
+  // in one git cat-file --batch call, and cache compiled exports so shared helpers (board_logs) compile once.
+  if (!opusBlobCache.has(rel)) {
+    const batch = [...new Set([...BOOKKEEPING_ROWS, ...BOOKKEEPING_HELPERS, name])]
+      .map(n => 'contrib/opus/tools/' + n + '.js')
+      .filter(r => !fs.existsSync(path.join(root, r)) && !opusBlobCache.has(r));
+    readIndexBlobs(root, batch.length ? batch : [rel], rel);
+  }
   const Module = require('node:module');
   const tool = new Module(file, module);
   tool.filename = file;
   const requireFromTool = tool.require.bind(tool);
   tool.require = id => /^\.\/[\w-]+(?:\.js)?$/.test(id) ? loadOpusTool(id.slice(2).replace(/\.js$/, '')) : requireFromTool(id);
-  tool._compile(execFileSync('git', ['show', ':' + rel], { cwd: root, encoding: 'utf8' }), file);
+  tool._compile(opusBlobCache.get(rel), file);
+  opusToolCache.set(name, tool.exports);
   return tool.exports;
 }
-const BOOKKEEPING = ['memory_lint_tests', 'doc_check_tests', 'seat_facts_tests', 'retired_names_lint']
-  .map(row => [row, loadOpusTool(row).inputGlobs]);
+const BOOKKEEPING = BOOKKEEPING_ROWS.map(row => [row, loadOpusTool(row).inputGlobs]);
 const opusGroup = (what, rows, inputs) => ({ what, rows, inputs: [...inputs, ...opusFiles(rows)] });
 const ROW_GROUPS = [
   { what: 'PC tool tests', inputs: PC_TOOL_INPUTS,

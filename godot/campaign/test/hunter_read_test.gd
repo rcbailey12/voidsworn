@@ -84,12 +84,15 @@ func _init() -> void:
 	check(loaded is Dictionary and str(loaded.get("fac", "")) == f2, "a save written after the advance loads and still reads the sector 2 commander (" + f2 + ")")
 	check(is_same(C.RUN.get("hunter"), loaded), "the RUN.hunter alias is kept, as the job asks")
 
-	# The readers themselves: the four sites must ask the campaign, not the cached field.
+	# The readers themselves: the sites in story.gd, battle.gd, and hud_model.gd (moved from battle.gd in #4093)
+	# must ask the campaign, not read the cached field directly.
 	var story_src := FileAccess.get_file_as_string("res://story/story.gd")
 	var battle_src := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
+	var hud_model_src := FileAccess.get_file_as_string("res://ui/battle/hud_model.gd")
 	check(not story_src.contains("var hunter = run.get(\"hunter\")"), "story.gd lines 141 and 295 no longer read run.get(\"hunter\")")
 	check(not story_src.contains("\"hunter\": run.get(\"hunter\")"), "story.gd line 261 no longer reads run.get(\"hunter\")")
 	check(not battle_src.contains("_jt(Bs.get(\"hunter\"))") and not battle_src.contains("Bs[\"hunter\"][\"weak\"]"), "battle.gd's Hunter block no longer reads the battle's cached copy")
+	check(not hud_model_src.is_empty() and not hud_model_src.contains("_jt(Bs.get(\"hunter\"))") and not hud_model_src.contains("Bs[\"hunter\"][\"weak\"]"), "hud_model.gd's Hunter block no longer reads the battle's cached copy")
 
 	for l in lines:
 		print(l)

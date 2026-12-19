@@ -433,11 +433,12 @@ test('SQ-1 spore wing is not a bomber reskin', () => {
 
 // ---------- Oct 29 program: modules ----------
 
-// Issue 1505 (R405): the Godot game is the rules source, so the rows below that read game data read the exported Godot tables
-// (godot/campaign/data/campaign_tables.json, the same tables campaign.gd loads), never data.js. The tables write a double as
-// "#d:<16 hex>"; the rows below only compare names, keys, key lists and whole numbers, so they read the values as they stand.
+// Issue 1505 (R405) & issue 4099 (Wave 3B): the Godot game is the rules source, so the rows below that read game data
+// read the canonical merged Godot tables (tables.json + disjoint campaign_tables.json overlay), never data.js.
 function godotTables() {
-  return JSON.parse(require('fs').readFileSync(path.join(repoDir, 'godot/campaign/data/campaign_tables.json'), 'utf8')).tables;
+  const r = JSON.parse(require('fs').readFileSync(path.join(repoDir, 'godot/rules/data/tables.json'), 'utf8')).tables;
+  const c = JSON.parse(require('fs').readFileSync(path.join(repoDir, 'godot/campaign/data/campaign_tables.json'), 'utf8')).tables;
+  return { ...r, ...c };
 }
 // R590 (issue 4070): the Godot tables name factions by game id (sunward, meridian, ...); the frozen JS twin (G, GC) keeps the
 // old ids. A row that reads the Godot tables with an old id maps it here, through godot/rules/data/faction_ids.json.

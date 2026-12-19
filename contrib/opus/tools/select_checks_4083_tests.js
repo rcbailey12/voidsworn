@@ -26,7 +26,7 @@ const dependencies = [
   ['tools/blender/kits/hegemony_station/debris.py', 'assets/ships/test/station_look_3986_check.gd'],
   ['tools/blender/kits/hegemony_station/production_finish.py', 'assets/ships/test/station_look_3986_check.gd'],
   ['godot/campaign/data/campaign_tables.json', 'render/test/plan_ghost_2464_check.gd'],
-  ['godot/campaign/data/campaign_tables.json', 'fx/test/hit_recipe_check.gd'],
+  ['godot/rules/data/tables.json', 'fx/test/hit_recipe_check.gd'],
   ['godot/music/music_player.gd', 'ui/test/front_end_test.gd'],
   ['godot/ui/campaign/flagship_podium.gd', 'render/test/landmark_light_probe.gd'],
 ];

@@ -25,16 +25,22 @@ func _check(ok: bool, message: String) -> void:
 
 
 func _run() -> void:
-	for path in ["res://rules/data/tables.json", "res://campaign/data/campaign_tables.json"]:
-		var j = JSON.parse_string(FileAccess.get_file_as_string(path))
-		var t: Dictionary = j["tables"]
-		_check(t["W"].has("tendril"), "%s keeps the weapon id tendril" % path)
-		_check(t["W"]["tendril"]["n"] == "Caustic filaments", "%s: W.tendril is named Caustic filaments (got '%s')" % [path, t["W"]["tendril"]["n"]])
-		_check(t["FAC_WNAMES"]["chorus"]["tendril"] == "Caustic filaments", "%s: the Chorus name for tendril is Caustic filaments (got '%s')" % [path, t["FAC_WNAMES"]["chorus"]["tendril"]])
+	var rules_path := "res://rules/data/tables.json"
+	var camp_path := "res://campaign/data/campaign_tables.json"
+	var j = JSON.parse_string(FileAccess.get_file_as_string(rules_path))
+	var t: Dictionary = j["tables"]
+	_check(t["W"].has("tendril"), "%s keeps the weapon id tendril" % rules_path)
+	_check(t["W"]["tendril"]["n"] == "Caustic filaments", "%s: W.tendril is named Caustic filaments (got '%s')" % [rules_path, t["W"]["tendril"]["n"]])
+	_check(t["FAC_WNAMES"]["chorus"]["tendril"] == "Caustic filaments", "%s: the Chorus name for tendril is Caustic filaments (got '%s')" % [rules_path, t["FAC_WNAMES"]["chorus"]["tendril"]])
+	var stinger: String = t["HULL_VARIANTS"]["b_spitter_s"]["d"]
+	_check(stinger.contains("Caustic filaments") and not stinger.contains("boarding tendrils"),
+		"%s: the Spitter stinger description names Caustic filaments" % rules_path)
+	var cj = JSON.parse_string(FileAccess.get_file_as_string(camp_path))
+	var ct: Dictionary = cj["tables"]
+	_check(not ct.has("W") and not ct.has("FAC_WNAMES") and not ct.has("HULL_VARIANTS"),
+		"%s keeps no duplicate copy of W, FAC_WNAMES, or HULL_VARIANTS" % camp_path)
+	for path in [rules_path, camp_path]:
 		_check(not FileAccess.get_file_as_string(path).contains("\"Boarding tendrils\""), "%s has no weapon named Boarding tendrils left" % path)
-		var stinger: String = t["HULL_VARIANTS"]["b_spitter_s"]["d"]
-		_check(stinger.contains("Caustic filaments") and not stinger.contains("boarding tendrils"),
-			"%s: the Spitter stinger description names Caustic filaments" % path)
 	# the numbers did not move
 	var w: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://rules/data/tables.json"))["tables"]["W"]["tendril"]
 	_check(w["shots"] == 2 and w["dmg"] == 11 and w["r"] == 1 and w["opt"] == 1 and w["acc"] == 85 and w["crit"] == 12 and w["k"] == "bio",
