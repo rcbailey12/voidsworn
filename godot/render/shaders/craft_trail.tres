@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://render/shaders/craft_trail.gdshader" id="1"]
+
+[resource]
+render_priority = 1
+shader = ExtResource("1")
+shader_parameter/clock_now = 0.0
+shader_parameter/newest_birth = 0.0
+shader_parameter/trail_len = 1.0
+shader_parameter/width_k = 0.026
+shader_parameter/alpha_k = 0.56
+shader_parameter/life = 0.65
+shader_parameter/trail_style = 0.0
+shader_parameter/anchor_ready = 0.0
+shader_parameter/head_world = Vector3(0, 0, 0)

@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://render/shaders/plan_ghost_look.gdshader" id="1"]
+
+[resource]
+render_priority = 127
+shader = ExtResource("1")
+shader_parameter/tint = Vector3(1, 1, 1)
+shader_parameter/body = 0.05
+shader_parameter/rim = 1.0
+shader_parameter/fade = 1.0

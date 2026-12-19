@@ -18,6 +18,8 @@ const fleet = read('tools/pc/look_bench_fleet.ps1');
 const disk = read('tools/pc/shared_godot_disk.ps1');
 const timeoutPs = read('tools/pc/run_timeout.ps1');
 const exeBat = read('tools/pc/jobs/OPUS3055_EXE.bat');
+const playtestBat = read('tools/pc/jobs/playtest_export.bat');
+const g2Bat = read('tools/pc/jobs/g2_export.bat');
 for (const phase of ['before_import', 'after_import']) {
   assert(timeoutPs.includes("Write-JobStepEvidence (Format-SharedImportEvidence $sharedImport '" + phase + "')"));
 }
@@ -46,7 +48,21 @@ const shipsStep = exeBat.indexOf('set "JW_STEP=ships cache before export"');
 assert(setOn > 0 && coldStep > setOn && captureRc > coldStep && setOff > captureRc && shipsStep > setOff,
   'OPUS3055_EXE.bat must set TMO_SHARED_IMPORT=1 for cold import, capture ERRORLEVEL, and clear it before later steps');
 
-console.log('PASS static: 2-arg callers kept, run_timeout passes $gpuRoot, parenthesized Test-Path, OPUS3055_EXE opt-in scoped');
+// playtest_export.bat enables TMO_SHARED_IMPORT only around its cold import step and clears it before g2_export.
+const ptOn = playtestBat.indexOf('set "TMO_SHARED_IMPORT=1"');
+const ptStep = playtestBat.indexOf('set "JW_STEP=cold import before export"');
+const ptRc = playtestBat.indexOf('set "PT_IMP_RC=%ERRORLEVEL%"');
+const ptOff = playtestBat.indexOf('set "TMO_SHARED_IMPORT="');
+const ptExport = playtestBat.indexOf('g2_export.bat" "%OJ_REPO%\\godot"');
+assert(ptOn > 0 && ptStep > ptOn && ptRc > ptStep && ptOff > ptRc && ptExport > ptOff,
+  'playtest_export.bat must set TMO_SHARED_IMPORT=1 for cold import, capture PT_IMP_RC, and clear it before g2_export');
+
+// g2_export.bat invokes read-only shared seed before --import and defaults export to --rendering-driver vulkan.
+assert(g2Bat.includes('Invoke-SharedExportImportSeed'), 'g2_export.bat must invoke Invoke-SharedExportImportSeed before --import');
+assert(g2Bat.includes('--rendering-driver vulkan --path "%PROJ%" --export-release'), 'g2_export.bat must default to Vulkan shader-baker export');
+assert(g2Bat.includes('if "%G2_EXPORT_HEADLESS%"=="1" goto export_headless'), 'g2_export.bat must keep G2_EXPORT_HEADLESS=1 opt-out');
+
+console.log('PASS static: 2-arg callers kept, run_timeout passes $gpuRoot, parenthesized Test-Path, OPUS3055_EXE/playtest_export/g2_export wired');
 
 // 2. Live PowerShell fixture tests (Windows PowerShell 5.1 on Windows, pwsh on Linux CI)
 const windows = process.platform === 'win32';
@@ -177,6 +193,66 @@ try {
     '[IO.File]::WriteAllText((Join-Path $exe.Attempt "checkouts.txt"), ("new " + $exe.Pin.ToUpperInvariant() + "`n"))',
     'Assert-SharedImportScratch $exe.Project $plainTemp $pcRoot',
     '',
+    '# Valid playtest_export cold checkout: refused with 2 args, accepted with 3 args; warm seed reuse, stale/corrupt fallback, zero seed mutation',
+    '$pt = New-ExeAttempt $pcRoot "playtest_export" "out_20261218_120000_1" "new"',
+    'Assert-Throws { Assert-SharedImportScratch $pt.Project $plainTemp } "2-arg call must reject playtest_export"',
+    'Assert-SharedImportScratch $pt.Project $plainTemp $pcRoot',
+    '$ptFile = Join-Path $pt.Project "hit.png"',
+    '[IO.File]::WriteAllText($ptFile, "pixels")',
+    '[IO.File]::WriteAllText("$ptFile.import", "settings")',
+    '$ptPool = Get-SharedImportRoot $pcRoot',
+    '$ptDonor = Join-Path $ptPool ("import-" + $pt.Pin + "-" + $expected)',
+    '$ptDonorData = Join-Path $ptDonor "imported"',
+    '$null = [IO.Directory]::CreateDirectory($ptDonorData)',
+    '$ptStem = Get-SlotImportBasename "godot/hit.png"',
+    '[IO.File]::WriteAllText((Join-Path $ptDonorData "$ptStem.ctex"), "linked-pt")',
+    '$ptReady = Join-Path $ptDonor "ready.json"',
+    '[IO.File]::WriteAllText($ptReady, (@{ assets = @(@{ path = "hit.png.import"; source = (Get-FileHash $ptFile).Hash; options = (Get-FileHash "$ptFile.import").Hash; files = @("$ptStem.ctex"); stamp = "YQ==" }) } | ConvertTo-Json -Depth 5))',
+    '$oldUtc = [DateTime]::SpecifyKind([DateTime]"2026-11-01T00:00:00", [DateTimeKind]::Utc)',
+    '[IO.File]::SetLastWriteTimeUtc((Join-Path $ptDonorData "$ptStem.ctex"), $oldUtc)',
+    '[IO.File]::SetLastWriteTimeUtc($ptReady, $oldUtc)',
+    '[IO.Directory]::SetLastWriteTimeUtc($ptDonorData, $oldUtc)',
+    '[IO.Directory]::SetLastWriteTimeUtc($ptDonor, $oldUtc)',
+    '$donorFilesBefore = (@(Get-ChildItem -LiteralPath $ptPool -Recurse -Force | Sort-Object FullName | ForEach-Object { $_.FullName + "|" + $_.LastWriteTimeUtc.Ticks })) -join "`n"',
+    '$seedRes = Invoke-SharedExportImportSeed $pcRoot $pt.Project $engine $variant',
+    'if ($seedRes.Status -cne "seeded" -or $seedRes.Assets -ne 1 -or $seedRes.Linked -ne 9) { throw ("unexpected playtest warm seed result: " + ($seedRes | ConvertTo-Json -Compress)) }',
+    '$donorFilesAfter = (@(Get-ChildItem -LiteralPath $ptPool -Recurse -Force | Sort-Object FullName | ForEach-Object { $_.FullName + "|" + $_.LastWriteTimeUtc.Ticks })) -join "`n"',
+    'if ($donorFilesBefore -cne $donorFilesAfter) { throw "read-only export seed mutated shared pool:`nBEFORE:`n$donorFilesBefore`nAFTER:`n$donorFilesAfter" }',
+    '# Already warm checkout keeps verified links without touching pool',
+    '[IO.File]::WriteAllText((Join-Path $pt.Project ".godot/global_script_class_cache.cfg"), "list=[]`n")',
+    '$warmAgain = Invoke-SharedExportImportSeed $pcRoot $pt.Project $engine $variant',
+    'if ($warmAgain.Status -cne "already_warm") { throw ("expected already_warm, got " + $warmAgain.Status) }',
+    '# Missing pool falls back without creating slots/shared_godot',
+    '$pcMissing = Join-Path $Fixture "vt-missing"',
+    '$null = [IO.Directory]::CreateDirectory($pcMissing)',
+    '$ptMiss = New-ExeAttempt $pcMissing "playtest_export" "out_20261218_120001_2" "new"',
+    '$missRes = Invoke-SharedExportImportSeed $pcMissing $ptMiss.Project $engine $variant',
+    'if ($missRes.Status -cne "fallback") { throw ("expected missing-pool fallback, got " + $missRes.Status) }',
+    'if ([IO.Directory]::Exists((Join-Path $pcMissing "slots/shared_godot"))) { throw "missing-pool fallback must not create shared_godot dir" }',
+    '# Corrupt donor (bad JSON + missing ctex) falls back cleanly with zero seed writes and zero leftover links',
+    '$pcBad = Join-Path $Fixture "vt-corrupt"',
+    '$null = [IO.Directory]::CreateDirectory($pcBad)',
+    '$ptBad = New-ExeAttempt $pcBad "playtest_export" "out_20261218_120002_3" "new"',
+    '[IO.File]::WriteAllText((Join-Path $ptBad.Project "hit.png"), "pixels")',
+    '[IO.File]::WriteAllText((Join-Path $ptBad.Project "hit.png.import"), "settings")',
+    '$badCompat = Get-SharedGodotHash ((Get-FileHash $engine).Hash + (Get-FileHash $binary).Hash + (Get-FileHash (Join-Path $ptBad.Project "project.godot")).Hash + $variant)',
+    '$badPool = Get-SharedImportRoot $pcBad',
+    '$badJsonDir = Join-Path $badPool ("import-" + $ptBad.Pin + "-" + $badCompat)',
+    '$null = [IO.Directory]::CreateDirectory((Join-Path $badJsonDir "imported"))',
+    '[IO.File]::WriteAllText((Join-Path $badJsonDir "ready.json"), "{broken json")',
+    '$badFileDir = Join-Path $badPool ("import-" + ("c" * 40) + "-" + $badCompat)',
+    '$null = [IO.Directory]::CreateDirectory((Join-Path $badFileDir "imported"))',
+    '[IO.File]::WriteAllText((Join-Path $badFileDir "ready.json"), (@{ assets = @(@{ path = "hit.png.import"; source = (Get-FileHash (Join-Path $ptBad.Project "hit.png")).Hash; options = (Get-FileHash (Join-Path $ptBad.Project "hit.png.import")).Hash; files = @("$ptStem.ctex"); stamp = "YQ==" }) } | ConvertTo-Json -Depth 5))',
+    'foreach ($d in @($badJsonDir, (Join-Path $badJsonDir "imported"), $badFileDir, (Join-Path $badFileDir "imported"))) { [IO.Directory]::SetLastWriteTimeUtc($d, $oldUtc) }',
+    'foreach ($f in @((Join-Path $badJsonDir "ready.json"), (Join-Path $badFileDir "ready.json"))) { [IO.File]::SetLastWriteTimeUtc($f, $oldUtc) }',
+    '$badBefore = (@(Get-ChildItem -LiteralPath $badPool -Recurse -Force | Sort-Object FullName | ForEach-Object { $_.FullName + "|" + $_.LastWriteTimeUtc.Ticks })) -join "`n"',
+    '$badRes = Invoke-SharedExportImportSeed $pcBad $ptBad.Project $engine $variant',
+    'if ($badRes.Status -cne "fallback" -or $badRes.Assets -ne 0) { throw ("expected corrupt fallback, got " + ($badRes | ConvertTo-Json -Compress)) }',
+    '$badAfter = (@(Get-ChildItem -LiteralPath $badPool -Recurse -Force | Sort-Object FullName | ForEach-Object { $_.FullName + "|" + $_.LastWriteTimeUtc.Ticks })) -join "`n"',
+    'if ($badBefore -cne $badAfter) { throw "corrupt fallback mutated shared pool" }',
+    'if ([IO.File]::Exists((Join-Path $ptBad.Project ".godot/imported/$ptStem.ctex"))) { throw "corrupt donor must not leave ctex in checkout" }',
+    'Write-Output "PASS playtest_export read-only seed reuse, warm skip, missing/corrupt fallback, and zero seed mutation"',
+    '',
     '# Refusals: live build, slots, third job type, missing markers, slot markers, bad pin, non-git',
     '$buildProj = Join-Path $pcRoot "build/godot"',
     '$null = [IO.Directory]::CreateDirectory($buildProj)',
@@ -258,7 +334,8 @@ try {
   assert.equal(run.status, 0, `${shell} fixture failed (exit ${run.status}):\n${run.stdout}\n${run.stderr}`);
   assert.match(run.stdout, /PASS_PS_FIXTURE/, run.stdout);
   assert.match(run.stdout, /PASS shared donor diagnostics/, run.stdout);
-  console.log(`PASS: Assert-SharedImportScratch 2-arg and OPUS3055_EXE 3-arg fixtures verified (${shell} ${psVersion})`);
+  assert.match(run.stdout, /PASS playtest_export read-only seed reuse/, run.stdout);
+  console.log(`PASS: Assert-SharedImportScratch 2-arg, OPUS3055_EXE and playtest_export 3-arg fixtures verified (${shell} ${psVersion})`);
 } finally {
   // Remove any junction safely before recursive delete.
   const linkRepo = path.join(tmp, 'vt', 'opus3055exe', 'out_link', 'new');

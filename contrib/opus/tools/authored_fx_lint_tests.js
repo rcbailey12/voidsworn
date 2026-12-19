@@ -24,6 +24,10 @@ for (const dir of ['world', 'render', 'ui/campaign']) {
   assert.deepEqual(scan(`godot/${dir}/new_layer.gd`, plain).map(h => h.shape), ['QuadMesh', 'GPUParticles3D draw_pass_1']);
 }
 assert.deepEqual(scan('godot/render/board.gd', 'func _hex_mesh():\n\tvar st := SurfaceTool.new()\n\treturn ArrayMesh.new()'), []);
+assert.deepEqual(scan('godot/render/shaders/board_fill.gdshader', 'shader_type spatial; void fragment() { ALBEDO = vec3(1.0); }'), []);
+assert.deepEqual(scan('godot/render/shaders/board_fill.tres', '[gd_resource type="ShaderMaterial" format=3]\n[resource]\n'), []);
+assert.equal(scan('godot/render/shaders/new_fx.gdshader', 'shader_type spatial; void fragment() { ALBEDO = vec3(1.0); }').length, 1);
+assert.equal(scan('godot/render/shaders/new_fx.tres', '[gd_resource type="ShaderMaterial" format=3]\n[resource]\n').length, 1);
 assert.deepEqual(scan('godot/ui/campaign/map3d.gd', 'func _torus(): return TorusMesh.new()'), []);
 assert.deepEqual(scan('godot/ui/campaign/map3d.gd', 'func _draw_overlay():\n\tdraw_rect(rect, color)'), []);
 assert.equal(scan('godot/ui/campaign/map3d.gd', 'func wake():\n\tdraw_rect(rect, color)').length, 1);

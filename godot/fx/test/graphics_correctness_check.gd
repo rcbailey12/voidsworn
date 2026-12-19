@@ -247,8 +247,10 @@ func _shader_cache() -> void:
 	var breathing := LINE_STYLE.material(true)
 	_check(steady != breathing and steady.shader == breathing.shader, "line materials share shader code and own their uniforms")
 	_check(steady.get_shader_parameter("breath") != breathing.get_shader_parameter("breath"), "sharing keeps each line's breath setting")
+	var sample_code := "shader_type spatial;\nvoid fragment() { ALBEDO = vec3(1.0); }\n"
+	var cached := LINE_STYLE.SHADER_CACHE.for_code(sample_code)
 	STATIC_CACHES.clear_all()
-	_check(LINE_STYLE.material().shader != steady.shader, "the shutdown registry clears the shader cache")
+	_check(LINE_STYLE.SHADER_CACHE.for_code(sample_code) != cached, "the shutdown registry clears the shader cache")
 
 
 func _run() -> void:

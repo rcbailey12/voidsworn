@@ -82,193 +82,24 @@ void under_hulls(vec2 screen_uv, mat4 inv_projection, mat4 inv_view) {
 }
 """
 
-const FILL_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-""" + HULL_MASK + LS.GLSL + """
-varying vec4 vcol;
-varying vec2 vp;
-varying float style;
-varying float band;
-varying vec2 wpos;
-// Ryan (Nov 20, issue 1359 thread, picked "Only with Z"): the reach hatching covered the whole board and read as random
-// far-off grid lines. hatch_hidden 1 (the normal view) draws none; Z and the other looks keep it board-wide.
-uniform float hatch_hidden = 0.0;
-uniform float cut_overlay_alpha = 1.0;
-void vertex() { vcol = COLOR; vp = VERTEX.xz; style = INSTANCE_CUSTOM.r; band = INSTANCE_CUSTOM.g; wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz; }
-void fragment() {
-	under_hulls(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
-	// soft inner falloff so a lit hex reads as a glow, not a flat plate
-	float r = length(vp) / 10.0;
-	float k = mix(0.75, 1.0, smoothstep(0.2, 0.95, r));
-	vec3 c = vcol.rgb;
-	float a = vcol.a * k;
-	if (style > 0.5) {
-		// F1: a hex the ship can move to. Terrain tints are flat; a reach hex has a lit inner edge and breathes slowly,
-		// so it never reads as terrain (style 2: the hovered or planned hex, brighter and steady)
-		vec2 q = abs(vp);
-		float d = max(q.x, 0.5 * q.x + 0.8660254 * q.y) / 8.53;
-		float hot = style > 1.5 ? 1.0 : 0.0;
-		// Every board look: a narrow lit edge and barely tinted space, no scanning blue plate. Issue 1374: the edge is the
-		// shared line (render/line_style.gd), a core just inside the hex edge and its glow band inward
-		float e = (1.0 - d) * 8.53 - 0.12;
-		float rim = ls_line2(e, ls_px(e), max(fwidth(e), 0.0001), 1.0);   // width from the true gradient (2464)
-		a = mix(0.012, 0.032, hot) + rim * mix(0.24, 0.5, hot);
-		c = mix(LS_MOVE_RIM, LS_MOVE_RIM_HOT, hot);
-	}
-	if (band > 0.5) {
-		// #271 reach hatching, in the threat colour (bone, issue 271 step 2: not red, which is the Hunter alarm, and not
-		// lavender or purple, an AI tell on Ryan's list, R174): how many enemies can bring guns on this hex next turn,
-		// carried by the pattern as well as the colour (ui_spec.md 5.2): sparse lines for 1, closer for 2, crossed for 3+.
-		// Drawn in board space so the lines run on across hexes.
-		// line width: about one pixel at any zoom (screen-space), never thicker than a tenth of the gap between lines
-		// R148 (calmer, as the mockup): about three lines across a hex for 1, four for 2 and 3+, and light
-		float per = band > 1.5 ? 5.7 : 8.5;
-		float d1 = abs(fract((wpos.x + wpos.y) / per) - 0.5) * per;
-		float w1 = fwidth(wpos.x + wpos.y);
-		float hw1 = min(0.55 * w1, 0.1 * per);
-		float l = 1.0 - smoothstep(hw1, hw1 + w1, d1);
-		if (band > 2.5) {
-			float d2 = abs(fract((wpos.x - wpos.y) / per) - 0.5) * per;
-			float w2 = fwidth(wpos.x - wpos.y);
-			float hw2 = min(0.55 * w2, 0.1 * per);
-			l = max(l, 1.0 - smoothstep(hw2, hw2 + w2, d2));
-		}
-		// alphas are blended in linear light, so a small number already reads clearly on the dark board (0.03 shows
-		// about as bright as 0.2 would in screen colour)
-		float h = l * (band > 2.5 ? 0.034 : (band > 1.5 ? 0.028 : 0.022));
-		h *= 1.0 - hatch_hidden;
-		float A = h + a * (1.0 - h);
-		c = (LS_THREAT * h + c * a * (1.0 - h)) / max(A, 0.0001);
-		a = A;
-	}
-	ALBEDO = c;
-	ALPHA = clamp(a, 0.0, 1.0) * cut_overlay_alpha;
-}
-"""
-const RING_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-// F1: the plain grid (style 0) fades with distance from the ship that is up, so the board is quiet away from the action
-// board look trial: mode 0 today, 1 holo (corner ticks and faint edges near the ship that is up and the cursor, nothing
-// far away), 2 ghost (only round the cursor), 3 tactical (the whole grid, even)
-uniform int mode = 0;
-uniform vec3 focus = vec3(0.0);
-uniform vec3 cursor = vec3(100000.0);
-uniform float cut_overlay_alpha = 1.0;
-uniform float near_r = 70.0;
-uniform float far_r = 190.0;
-// the gravity well: xyz its centre, w how deep the holo grid dips toward it (0: flat)
-uniform vec4 well = vec4(0.0);
-""" + HULL_MASK + LS.GLSL + """
-varying vec4 vcol;
-varying float style;
-varying float shape;
-varying vec3 wp;
-varying vec2 vuv;
-varying vec2 vpos;
-void vertex() {
-	vcol = COLOR;
-	style = INSTANCE_CUSTOM.r;
-	shape = INSTANCE_CUSTOM.g;
-	vuv = UV;
-	if (UV.y > 0.5) {
-		vec3 wv = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-		float dist = length((VIEW_MATRIX * vec4(wv, 1.0)).xyz);
-		// Issue 3317 Option B: Vulkan Forward+ PROJECTION_MATRIX[1][1] is negative; abs() keeps the quad inward
-		float px_v = 2.0 * dist / (max(abs(PROJECTION_MATRIX[1][1]), 0.0001) * VIEWPORT_SIZE.y);
-		float room = clamp(max(ls_core_w(px_v), LS_CORE_PX * px_v) * 3.5 + 0.6, 1.4, 5.5);
-		vec2 dir = normalize(VERTEX.xz);
-		VERTEX.xz -= dir * (room * 1.1547 - LS_CORE_W);
-	}
-	vpos = VERTEX.xz;
-	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	if (well.w > 0.0 && style < 0.5) {
-		float dw = distance(wp.xz, well.xz);
-		float f = 1.0 - smoothstep(10.0, 105.0, dw);
-		float dy = -well.w * f * f;
-		VERTEX.y += dy;
-		wp.y += dy;
-	}
-}
-void fragment() {
-	vec2 q = abs(vpos);
-	float d = 8.660254 - max(q.x, 0.5 * q.x + 0.8660254 * q.y);
-	float px = ls_px(d);
-	float k = 1.0;
-	if (style < 0.5) {
-		if (mode == 0) {
-			k = 1.0 - smoothstep(near_r, far_r, distance(wp.xz, focus.xz));
-		} else if (mode == 1) {
-			// Look C lights the action cleanly with a tighter 10.1 pool and crisp continuous edges.
-			float kf = 1.0 - smoothstep(26.0, 86.0, distance(wp.xz, focus.xz));
-			float kc = 1.0 - smoothstep(14.0, 46.0, distance(wp.xz, cursor.xz));
-			float e = min(vuv.x, 1.0 - vuv.x);
-			float tick = 1.0 - smoothstep(0.07, 0.2, e);
-			k = max(kf, 0.95 * kc) * mix(0.72, 1.0, tick);
-		} else if (mode == 2) {
-			k = (1.0 - smoothstep(9.0, 30.0, distance(wp.xz, cursor.xz))) * 0.9;
-		}
-		if (k <= 0.0) { discard; }
-	}
-	under_hulls(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
-	float w = ls_core_w(px);
-	float thin = ls_dim(w);
-	float aa = LS_AA_K * px;
-	float cov = 0.0;
-	if (style < 0.5) {
-		if (mode != 3) {
-			w = ls_grid_w(px);
-			thin = ls_grid_dim(w);
-		}
-		float hw = 0.5 * w;
-		cov = 1.0 - smoothstep(max(hw - 0.5 * aa, 0.0), hw + 0.5 * aa, d);
-	} else {
-		// issue 1454 CB-1: in colorblind mode each overlay role also has its own line shape (ring_state's "shape"), so a
-		// target never depends on red against ember. 1 corner brackets (target), 2 dashes (in reach from the plan),
-		// 3 double line (the hovered hex), 4 heavy dots (danger: your ship in a blast or the ram's victim)
-		float lw = w;
-		if (shape > 0.5 && shape < 1.5) { lw = w * 2.2; }
-		else if (shape > 3.5) { lw = w * 1.8; }
-		cov = smoothstep(0.0, aa, d) * (1.0 - smoothstep(lw, lw + aa, d));
-		if (shape > 0.5) {
-			float t = vuv.x;
-			float fa = max(fwidth(t), 0.0001);
-			if (shape < 1.5) {
-				cov *= 1.0 - smoothstep(0.26 - fa, 0.26 + fa, min(t, 1.0 - t));
-			} else if (shape < 2.5) {
-				float f = fract(t * 4.0 + 0.125);
-				cov *= 1.0 - smoothstep(0.55 - 4.0 * fa, 0.55 + 4.0 * fa, f);
-			} else if (shape < 3.5) {
-				float c2 = smoothstep(w * 2.3, w * 2.3 + aa, d) * (1.0 - smoothstep(w * 3.2, w * 3.2 + aa, d));
-				cov = max(cov, c2);
-			} else {
-				float f = fract(t * 6.0);
-				cov *= 1.0 - smoothstep(0.4 - 6.0 * fa, 0.4 + 6.0 * fa, f);
-			}
-		}
-	}
-	if (cov <= 0.001) { discard; }
-	ALBEDO = vcol.rgb * vcol.a * k * thin * cov * cut_overlay_alpha;
-	ALPHA = 1.0; // Draw after opaque hulls, with depth testing, just like the fill.
-}
-"""
-const OUTLINE_SHADER := """
-shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
-""" + HULL_MASK + """
-uniform float cut_overlay_alpha = 1.0;
-varying vec4 vcol;
-void vertex() { vcol = COLOR; }
-void fragment() {
-	under_hulls(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
-	ALBEDO = vcol.rgb * vcol.a * cut_overlay_alpha;
-	ALPHA = 1.0;
-}
-"""
+# Issue 3081 / 4101: pre-authored .gdshader + .tres ShaderMaterial wrappers so Vulkan export bakes .vulkan.cache blobs.
+const FILL_MAT := preload("res://render/shaders/board_fill.tres")
+const RING_MAT := preload("res://render/shaders/board_ring.tres")
+const OUTLINE_MAT := preload("res://render/shaders/board_outline.tres")
+static var FILL_SHADER: String:
+	get:
+		return FILL_MAT.shader.code
+static var RING_SHADER: String:
+	get:
+		return RING_MAT.shader.code
+static var OUTLINE_SHADER: String:
+	get:
+		return OUTLINE_MAT.shader.code
 # board look trial: the edge round each patch of terrain (nebula, storm, debris, rock, zones, the well's rim and pull);
 # issue 1374: the shared line shader (render/line_style.gd), its slow shimmer on (LS.material(true))
-const EDGE_SHADER := LS.SHADER
+static var EDGE_SHADER: String:
+	get:
+		return LS.SHADER
 
 
 func hex_world(q: float, r: float, y := 0.0) -> Vector3:
@@ -337,12 +168,11 @@ func build(rules, slice := false, saved_wrecks := {}) -> void:
 	for i in cells.size():
 		index[key(cells[i].q, cells[i].r)] = i
 	t = _step("cells", t)
-	fills = _mm(_hex_mesh(HS * 0.985, false), FILL_SHADER)
-	rings = _mm(_hex_mesh(HS, true), RING_SHADER)
+	fills = _mm(_hex_mesh(HS * 0.985, false), FILL_MAT)
+	rings = _mm(_hex_mesh(HS, true), RING_MAT)
 	outline = MeshInstance3D.new()
 	outline.name = "ReachOutline"
-	var om := ShaderMaterial.new()
-	om.shader = SHADER_CACHE.for_code(OUTLINE_SHADER)
+	var om := OUTLINE_MAT.duplicate() as ShaderMaterial
 	om.set_shader_parameter("cut_overlay_alpha", cut_overlay_alpha)
 	outline.material_override = om
 	outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -658,7 +488,7 @@ func bounds() -> Vector2:
 	return m + Vector2(HS, HS)
 
 
-func _mm(mesh: Mesh, code: String) -> MultiMeshInstance3D:
+func _mm(mesh: Mesh, mat_or_code: Variant) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -669,9 +499,12 @@ func _mm(mesh: Mesh, code: String) -> MultiMeshInstance3D:
 		mm.set_instance_transform(i, Transform3D(Basis(), hex_world(cells[i].q, cells[i].r, -0.4)))
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
-	var m := ShaderMaterial.new()
-	m.shader = SHADER_CACHE.for_code(code)
-	mi.material_override = m
+	if mat_or_code is ShaderMaterial:
+		mi.material_override = (mat_or_code as ShaderMaterial).duplicate() as ShaderMaterial
+	else:
+		var m := ShaderMaterial.new()
+		m.shader = SHADER_CACHE.for_code(str(mat_or_code))
+		mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	return mi

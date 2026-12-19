@@ -126,7 +126,7 @@ func _marks() -> void:
 	# Codex sol review: selection and aim rings are roles; the hex rings (targets, move hexes, grid) take the ceiling
 	check(SV.EMBER == LS.col("select") and BATTLE_AIM() == LS.col("aim"), "the selection and aim ring colours are line style roles")
 	check(bsrc.find('LS.col("select_enemy")') >= 0 and bsrc.find("Color(0.79, 0.64, 1.0)") < 0, "an enemy's activation ring is a role")
-	var brd := FileAccess.get_file_as_string("res://render/board.gd")
+	var board_script := preload("res://render/board.gd")
 	# Codex sol round 2: the ceiling is in the shared stroke itself, so the move rim, paths and terrain edges (ls_line), the
 	# hex rings and the grid all keep it
 	check(LS.GLSL.find("float ls_core_w(float fw) { return min(max(LS_CORE_W, LS_CORE_PX * fw), max(LS_CORE_MAX_PX, LS_CORE_PX) * fw); }") >= 0, "the shared stroke width carries the pixel ceiling")
@@ -139,7 +139,7 @@ func _marks() -> void:
 	check(LS.QUAD_SHADER.find("ls_core_w(px)") >= 0 and LS.QUAD_SHADER.find("ls_core_w(fw)") < 0, "the drop-line sizes its core from the true gradient")
 	check(LS.MARK_SHADER.find("float w = min(max(MARK_W, LS_CORE_PX * px), max(LS_CORE_MAX_PX, LS_CORE_PX) * px);") >= 0, "band markers size from the true gradient")
 	_seam()
-	check(brd.find("ls_line2(e, ls_px(e),") >= 0 and brd.find("float w = ls_core_w(px);") >= 0, "the move rim and the hex rings draw through the shared stroke")
+	check(board_script.FILL_SHADER.find("ls_line2(e, ls_px(e),") >= 0 and board_script.RING_SHADER.find("float w = ls_core_w(px);") >= 0, "the move rim and the hex rings draw through the shared stroke")
 
 
 func _ss(a: float, b: float, x: float) -> float:

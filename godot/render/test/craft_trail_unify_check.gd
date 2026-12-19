@@ -50,7 +50,7 @@ func _run() -> void:
 		world.add_child(wing)
 		wing.setup(fac, kind, 3.0, 3, 0.2)
 		wing.set_process(false)
-		_check(wing.trail_mat != null and wing.trail_mat.shader.code == SH.CRAFT_TRAIL,
+		_check(wing.trail_mat != null and wing.trail_mat.shader.code.strip_edges() == SH.CRAFT_TRAIL.strip_edges(),
 			"%s wing uses shared SH.CRAFT_TRAIL natively" % fac)
 		_check(is_equal_approx(float(wing.trail_mat.get_shader_parameter("trail_style")), want_style),
 			"%s wing sets trail_style %.0f" % [fac, want_style])

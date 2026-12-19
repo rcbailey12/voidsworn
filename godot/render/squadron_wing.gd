@@ -52,9 +52,10 @@ const TRAIL_LIFE_CHORUS := 0.2
 var trail_life := TRAIL_LIFE
 var _model_scene: PackedScene
 var _stern := Vector3(-0.47, 0.0, 0.0)
-# Issue 2042 item 4: unified strike craft trail shader. Patrol wings, attack runs, launches and
-# standalone previews all draw through the shared SH.CRAFT_TRAIL kit (no separate flat fallback).
+# Issue 2042 item 4 / 3081 / 4101: unified strike craft trail shader backed by a pre-authored .gdshader + .tres
+# ShaderMaterial wrapper so Vulkan export bakes .vulkan.cache blobs while matching SH.CRAFT_TRAIL.
 const TRAIL := SH.CRAFT_TRAIL
+const TRAIL_MAT := preload("res://render/shaders/craft_trail.tres")
 
 # issue 1434 (Artoo on PR 1445): setup's main-thread time by stage in microseconds (load, instance, finish, copies), copied
 # into ShipView.stage_us for the load bench
@@ -66,8 +67,7 @@ func setup(fac: String, kind: String, size: float, count := 4, seed_value := 0.0
 	faction = fac
 	length = size
 	phase = seed_value
-	trail_mat = ShaderMaterial.new()
-	trail_mat.shader = SHADER_CACHE.for_code(SH.CRAFT_TRAIL)
+	trail_mat = TRAIL_MAT.duplicate() as ShaderMaterial
 	trail_mat.render_priority = 1
 	if ResourceLoader.exists(FLOW_TEX_PATH):
 		trail_mat.set_shader_parameter("kit_flow", ResourceLoader.load(FLOW_TEX_PATH))

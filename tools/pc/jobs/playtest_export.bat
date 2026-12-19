@@ -62,6 +62,15 @@ call "%OJ_REPO%\tools\pc\jobs\g2_playtest_capture.bat" prepare %PT_PIN% %PT_DATE
 set "PT_RC=%ERRORLEVEL%"
 popd
 if not "%PT_RC%"=="0" (call "%JW%" fail "build_info.json stamp, see %O%\prepare.txt" & exit /b 1)
+rem Issue 3398 / 4101: seed the cold checkout from slots\shared_godot (read-only hard links) so per-job private .godot
+rem stays small and warm Playtest exports skip cold re-import; cold misses publish a new verified immutable seed.
+set "PC_GPU_MODE=none"
+set "TMO_SHARED_IMPORT=1"
+set "JW_STEP=cold import before export" & set "JW_EXPECT=%OJ_REPO%\godot\.godot\global_script_class_cache.cfg" & call "%JW%" run 5400 "%JW_GODOT%" --headless --path "%OJ_REPO%\godot" --import > "%O%\cold_import_log.txt" 2>&1
+set "PT_IMP_RC=%ERRORLEVEL%"
+set "TMO_SHARED_IMPORT="
+set "PC_GPU_MODE="
+if not "%PT_IMP_RC%"=="0" (call "%JW%" fail "cold import before export, see %O%\cold_import_log.txt" & exit /b 1)
 set "G2_PROMOTE_ONLY_IDLE=1"
 set "G2_PROMOTE_CHECK="
 set "G2_NO_PROMOTE="

@@ -41,8 +41,9 @@ function Test-SharedExportCheckout($projectFull, $root) {
   }
   $rel = $projectFull.Substring($rootFull.Length + 1).Replace('\', '/')
   $parts = $rel -split '/'
-  # Issue 3398: widen shared imports to one second heavy job type (OPUS3055_EXE cold checkouts) before any third.
-  if ($parts.Count -ne 4 -or $parts[0] -ine 'opus3055exe' -or $parts[1] -cnotmatch '\Aout_[A-Za-z0-9_-]+\z' -or
+  # Issue 3398 / 4101: allow owned OPUS3055_EXE and playtest_export cold checkouts (still refusing overnight/other jobs).
+  if ($parts.Count -ne 4 -or ($parts[0] -ine 'opus3055exe' -and $parts[0] -ine 'playtest_export') -or
+      $parts[1] -cnotmatch '\Aout_[A-Za-z0-9_-]+\z' -or
       $parts[2] -cnotmatch '\A[A-Za-z0-9_-]{1,40}\z' -or $parts[3] -ine 'godot') {
     return $false
   }
@@ -85,7 +86,7 @@ function Assert-SharedImportScratch($project, $scratch, $root = $null) {
   $projectFull = [IO.Path]::GetFullPath($project).TrimEnd('\', '/')
   if (Test-SharedLookBenchScratch $projectFull $scratch) { return }
   if ($root -and (Test-SharedExportCheckout $projectFull $root)) { return }
-  if ($root) { throw 'shared import needs private look bench scratch or an owned OPUS3055_EXE checkout' }
+  if ($root) { throw 'shared import needs private look bench scratch or an owned OPUS3055_EXE or playtest_export checkout' }
   throw 'shared import needs private look bench scratch'
 }
 
@@ -167,9 +168,81 @@ function Find-SharedImportSidecars($project) {
   }
 }
 
-function Open-SharedImport($root, $project, $exe, $variant) {
+function Open-PayloadReadLock($pool, $waitSeconds = 60) {
+  $path = Assert-PayloadPath $pool '.lock'
+  if (-not [IO.File]::Exists($path)) { return $null }
+  $deadline = [DateTime]::UtcNow.AddSeconds($waitSeconds)
+  while ($true) {
+    try { return [IO.File]::Open($path, 'Open', 'Read', 'Read') }
+    catch [IO.FileNotFoundException] { return $null }
+    catch [IO.IOException] {
+      $io = $_.Exception
+      while ($null -ne $io -and -not ($io -is [IO.IOException])) { $io = $io.InnerException }
+      $code = if ($null -ne $io) { $io.HResult -band 0xFFFF } else { 0 }
+      if ($code -ne 32 -and $code -ne 33) { throw }
+      if ([DateTime]::UtcNow -ge $deadline) {
+        throw (New-Object IO.IOException ("timed out after {0} s waiting for read lock on {1}" -f $waitSeconds, $path), $io)
+      }
+      Start-Sleep -Milliseconds 250
+    }
+  }
+}
+
+function Clear-SharedImportLinks($project) {
+  $links = Assert-PayloadPath $project '.godot/shared_import_links.txt'
+  if (-not [IO.File]::Exists($links)) { return }
+  $target = Assert-PayloadPath $project '.godot/imported'
+  $stems = @{}
+  foreach ($name in [IO.File]::ReadAllLines($links)) {
+    if (-not $name) { continue }
+    if ($name -cnotmatch '\A([^/\\:]+-[0-9a-f]{32})\.[^/\\:]+\z') { throw 'invalid private import link receipt' }
+    $stems[$Matches[1]] = $true
+    if ([IO.Directory]::Exists($target)) {
+      $f = Assert-PayloadPath $target $name
+      if ([IO.File]::Exists($f)) { [IO.File]::Delete($f) }
+    }
+  }
+  if ([IO.Directory]::Exists($target)) {
+    foreach ($stem in $stems.Keys) {
+      $s = Assert-PayloadPath $target "$stem.md5"
+      if ([IO.File]::Exists($s)) { [IO.File]::Delete($s) }
+    }
+  }
+  [IO.File]::Delete($links)
+}
+
+function Test-SharedImportCheckoutWarm($project) {
+  $cache = Assert-PayloadPath $project '.godot/global_script_class_cache.cfg'
+  $links = Assert-PayloadPath $project '.godot/shared_import_links.txt'
+  $target = Assert-PayloadPath $project '.godot/imported'
+  if (-not [IO.File]::Exists($cache) -or -not [IO.File]::Exists($links) -or -not [IO.Directory]::Exists($target)) {
+    return $false
+  }
+  $names = @([IO.File]::ReadAllLines($links) | Where-Object { $_ })
+  if (-not $names.Count) { return $false }
+  $stems = @{}
+  foreach ($name in $names) {
+    if ($name -cnotmatch '\A([^/\\:]+-[0-9a-f]{32})\.[^/\\:]+\z') { return $false }
+    $stems[$Matches[1]] = $true
+    try {
+      if (-not [IO.File]::Exists((Assert-PayloadPath $target $name))) { return $false }
+    } catch { return $false }
+  }
+  foreach ($stem in $stems.Keys) {
+    try {
+      if (-not [IO.File]::Exists((Assert-PayloadPath $target "$stem.md5"))) { return $false }
+    } catch { return $false }
+  }
+  return $true
+}
+
+function Open-SharedImport($root, $project, $exe, $variant, [switch]$ReadOnlySeed) {
   $pool = Get-SharedImportRoot $root
-  $null = [IO.Directory]::CreateDirectory($pool)
+  if ($ReadOnlySeed) {
+    if (-not [IO.Directory]::Exists($pool)) { return $null }
+  } else {
+    $null = [IO.Directory]::CreateDirectory($pool)
+  }
   $engineHash = Get-SharedGodotEngineHash $exe
   $projectHash = (Get-FileHash -LiteralPath (Assert-PayloadPath $project 'project.godot') -ErrorAction Stop).Hash
   if ($engineHash -notmatch '\A[0-9a-f]{64}([0-9a-f]{64})?\z' -or $projectHash -notmatch '\A[0-9a-f]{64}\z') {
@@ -179,9 +252,9 @@ function Open-SharedImport($root, $project, $exe, $variant) {
   $gitApp = Get-SharedGodotGitExe
   $pin = & $gitApp -C $project rev-parse HEAD 2>$null | Select-Object -Last 1
   if ($LASTEXITCODE -ne 0 -or $pin -cnotmatch '\A[0-9a-f]{40}\z') { throw 'shared import needs an exact Git pin' }
-  $lock = Open-PayloadLock $pool 7200
+  $lock = if ($ReadOnlySeed) { Open-PayloadReadLock $pool 60 } else { Open-PayloadLock $pool 7200 }
   try {
-    $state = @{ Pool = $pool; Project = $project; Pin = $pin; Compat = $compat; Lock = $lock; Linked = 0L; Assets = 0 }
+    $state = @{ Pool = $pool; Project = $project; Pin = $pin; Compat = $compat; Lock = $lock; Linked = 0L; Assets = 0; ReadOnlySeed = [bool]$ReadOnlySeed }
     $state.Engine = $engineHash.Substring(0, 12)
     if ($engineHash.Length -gt 64) { $state.Engine += '+' + $engineHash.Substring(64, 12) }
     $state.ProjectHash = $projectHash.Substring(0, 12)
@@ -195,16 +268,7 @@ function Open-SharedImport($root, $project, $exe, $variant) {
     $state.Target = $target
     $state.Links = Assert-PayloadPath $project '.godot/shared_import_links.txt'
     # Unlink the last pass's borrowed outputs before checking current inputs. Leave Godot's sidecars private.
-    if ([IO.File]::Exists($state.Links)) {
-      $stems = @{}
-      foreach ($name in [IO.File]::ReadAllLines($state.Links)) {
-        if ($name -cnotmatch '\A([^/\\:]+-[0-9a-f]{32})\.[^/\\:]+\z') { throw 'invalid private import link receipt' }
-        $stems[$Matches[1]] = $true
-        [IO.File]::Delete((Assert-PayloadPath $target $name))
-      }
-      foreach ($stem in $stems.Keys) { [IO.File]::Delete((Assert-PayloadPath $target "$stem.md5")) }
-      [IO.File]::Delete($state.Links)
-    }
+    Clear-SharedImportLinks $project
     $state.Snapshots = @(Get-ChildItem -LiteralPath $pool -Directory -Filter 'import-*' | Where-Object {
       if ($_.Name -cnotmatch '\Aimport-[0-9a-f]{40}-[0-9a-f]{64}\z' -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         $state.Skips.invalidDonor++; return $false
@@ -215,7 +279,7 @@ function Open-SharedImport($root, $project, $exe, $variant) {
     } | Sort-Object @{ Expression = { $_.Name.StartsWith("import-$pin-") }; Descending = $true }, LastWriteTimeUtc -Descending)
     $state.Snapshot = Assert-PayloadPath $pool "import-$pin-$compat"
     return $state
-  } catch { $lock.Dispose(); throw }
+  } catch { if ($lock) { $lock.Dispose() }; throw }
 }
 
 function Format-SharedImportEvidence($state, $phase) {
@@ -224,17 +288,36 @@ function Format-SharedImportEvidence($state, $phase) {
   return "shared Godot $phase engine=$($state.Engine) project.godot=$($state.ProjectHash) variant=$variant compat=$($state.Compat) matchingDonors=$($state.Snapshots.Count) skips=[$counts] $($state.Assets) assets, $($state.Linked) linked bytes, published=$($state.Published)"
 }
 
-function Import-SharedGodotSeed($state) {
+function Import-SharedGodotSeed($state, [switch]$ReadOnlySeed) {
   # Try the exact pin first, then compatible seeds from other pins. Options and every dependency still have to match.
+  # Corrupt or incomplete donor snapshots are skipped cleanly so callers can fall back to cold --import.
+  $ro = [bool]$ReadOnlySeed -or [bool]$state.ReadOnlySeed
   $candidates = @{}
   foreach ($snapshot in $state.Snapshots) {
-    foreach ($entry in (ConvertFrom-Json ([IO.File]::ReadAllText((Assert-PayloadPath $snapshot.FullName 'ready.json')))).assets) {
+    $manifest = $null
+    try {
+      $readyPath = Assert-PayloadPath $snapshot.FullName 'ready.json'
+      $manifest = ConvertFrom-Json ([IO.File]::ReadAllText($readyPath))
+      $dataDir = Assert-PayloadPath $snapshot.FullName 'imported'
+      if (-not [IO.Directory]::Exists($dataDir)) { throw 'missing imported dir' }
+    } catch {
+      $state.Skips.invalidDonor++
+      continue
+    }
+    if ($null -eq $manifest -or $null -eq $manifest.assets) {
+      $state.Skips.invalidDonor++
+      continue
+    }
+    foreach ($entry in @($manifest.assets)) {
+      if ($null -eq $entry -or -not ($entry.path -is [string]) -or $entry.path -cnotmatch '\A[^/].+\.import\z') {
+        $state.Skips.invalidDonor++
+        continue
+      }
       if (-not $candidates.ContainsKey($entry.path)) { $candidates[$entry.path] = [Collections.Generic.List[object]]::new() }
       $candidates[$entry.path].Add(@{ Snapshot = $snapshot.FullName; Entry = $entry })
     }
   }
   foreach ($relative in $candidates.Keys) {
-    if ($relative -cnotmatch '\A[^/].+\.import\z') { throw 'invalid import seed sidecar' }
     $res = $relative.Substring(0, $relative.Length - 7)
     $source = Assert-PayloadPath $state.Project $res
     if (-not [IO.File]::Exists($source)) { $state.Skips.missingSource++; continue }
@@ -252,27 +335,100 @@ function Import-SharedGodotSeed($state) {
     if (-not $sourceHash) { $state.Skips.unsafeSource++; continue }
     foreach ($row in $candidates[$relative]) {
       $entry = $row.Entry
-      if ($entry.source -cne $sourceHash) { $state.Skips.sourceOrDependency++; continue }
-      if ($optionHash -and $entry.options -cne $optionHash) { $state.Skips.options++; continue }
+      if (-not ($entry.source -is [string]) -or $entry.source -cne $sourceHash) { $state.Skips.sourceOrDependency++; continue }
+      if ($optionHash -and ((-not ($entry.options -is [string])) -or $entry.options -cne $optionHash)) { $state.Skips.options++; continue }
       if (-not $optionHash -and -not $entry.generated) { $state.Skips.notGenerated++; continue }
-      $outputs = @($entry.files)
-      if (-not $outputs.Count -or @($outputs | Where-Object { $_ -cnotmatch ('\A' + [regex]::Escape($stem) + '\.[^/\\:]+\z') -or $_ -eq "$stem.md5" }).Count) { throw 'invalid import seed output list' }
-      if (@($outputs | Where-Object { [IO.File]::Exists((Assert-PayloadPath $state.Target $_)) }).Count) { $state.Skips.privateOutput++; continue }
-      $data = Assert-PayloadPath $row.Snapshot 'imported'
-      foreach ($name in $outputs) {
-        $inputFile = Assert-PayloadPath $data $name
-        $outputFile = Assert-PayloadPath $state.Target $name
-        # Record first so a stopped seed can be unlinked without touching other files on retry.
-        [IO.File]::AppendAllLines($state.Links, [string[]]@($name))
-        $null = New-Item -ItemType HardLink -Path $outputFile -Target $inputFile -ErrorAction Stop
-        $state.Linked += ([IO.FileInfo]::new($inputFile)).Length
+      $outputs = @($entry.files | Where-Object { $_ -is [string] })
+      if (-not $outputs.Count -or @($outputs | Where-Object { $_ -cnotmatch ('\A' + [regex]::Escape($stem) + '\.[^/\\:]+\z') -or $_ -eq "$stem.md5" }).Count) {
+        $state.Skips.invalidDonor++
+        continue
       }
-      if (-not $optionHash) { [IO.File]::WriteAllBytes($sidecar, [Convert]::FromBase64String($entry.sidecar)) }
-      [IO.File]::WriteAllBytes($stamp, [Convert]::FromBase64String($entry.stamp))
-      [IO.Directory]::SetLastWriteTimeUtc($row.Snapshot, [DateTime]::UtcNow)
+      if (@($outputs | Where-Object { [IO.File]::Exists((Assert-PayloadPath $state.Target $_)) }).Count) { $state.Skips.privateOutput++; continue }
+      $stampBytes = $null
+      $sidecarBytes = $null
+      $donorInputs = @()
+      try {
+        if (-not ($entry.stamp -is [string]) -or -not $entry.stamp) { throw 'missing stamp' }
+        $stampBytes = [Convert]::FromBase64String($entry.stamp)
+        if (-not $stampBytes.Length) { throw 'empty stamp' }
+        if (-not $optionHash) {
+          if (-not ($entry.sidecar -is [string]) -or -not $entry.sidecar) { throw 'missing sidecar' }
+          $sidecarBytes = [Convert]::FromBase64String($entry.sidecar)
+          if (-not $sidecarBytes.Length) { throw 'empty sidecar' }
+        }
+        $data = Assert-PayloadPath $row.Snapshot 'imported'
+        foreach ($name in $outputs) {
+          $inputFile = Assert-PayloadPath $data $name
+          if (-not [IO.File]::Exists($inputFile)) { throw "missing donor file $name" }
+          $donorInputs += @{ Name = $name; Input = $inputFile; Output = (Assert-PayloadPath $state.Target $name); Length = ([IO.FileInfo]::new($inputFile)).Length }
+        }
+      } catch {
+        $state.Skips.invalidDonor++
+        continue
+      }
+      $created = @()
+      $linkedOk = $true
+      $linkedBytes = 0L
+      $linksBefore = if ([IO.File]::Exists($state.Links)) { [IO.File]::ReadAllBytes($state.Links) } else { $null }
+      try {
+        foreach ($item in $donorInputs) {
+          # Record first so a stopped seed can be unlinked without touching other files on retry.
+          [IO.File]::AppendAllLines($state.Links, [string[]]@($item.Name))
+          $null = New-Item -ItemType HardLink -Path $item.Output -Target $item.Input -ErrorAction Stop
+          $created += $item.Output
+          $linkedBytes += $item.Length
+        }
+      } catch {
+        $linkedOk = $false
+        foreach ($outPath in $created) {
+          if ([IO.File]::Exists($outPath)) { [IO.File]::Delete($outPath) }
+        }
+        if ($null -ne $linksBefore) { [IO.File]::WriteAllBytes($state.Links, $linksBefore) }
+        elseif ([IO.File]::Exists($state.Links)) { [IO.File]::Delete($state.Links) }
+        $state.Skips.invalidDonor++
+      }
+      if (-not $linkedOk) { continue }
+      $state.Linked += $linkedBytes
+      if (-not $optionHash) { [IO.File]::WriteAllBytes($sidecar, $sidecarBytes) }
+      [IO.File]::WriteAllBytes($stamp, $stampBytes)
+      if (-not $ro) { [IO.Directory]::SetLastWriteTimeUtc($row.Snapshot, [DateTime]::UtcNow) }
       $state.Assets++
       break
     }
+  }
+}
+
+function Invoke-SharedExportImportSeed($root, $project, $exe, $variant = '--headless --import') {
+  try {
+    Assert-SharedImportScratch $project $env:TEMP $root
+  } catch {
+    return @{ Status = 'skipped'; Assets = 0; Linked = 0L; Lines = @("shared Godot seed: skipped ($($_.Exception.Message))") }
+  }
+  if (-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    return @{ Status = 'skipped'; Assets = 0; Linked = 0L; Lines = @('shared Godot seed: skipped (Godot executable not found)') }
+  }
+  if (Test-SharedImportCheckoutWarm $project) {
+    return @{ Status = 'already_warm'; Assets = 0; Linked = 0L; Lines = @('shared Godot seed: checkout already warm; keeping existing verified links') }
+  }
+  $state = $null
+  try {
+    $state = Open-SharedImport $root $project $exe $variant -ReadOnlySeed
+    if ($null -eq $state) {
+      return @{ Status = 'fallback'; Assets = 0; Linked = 0L; Lines = @('shared Godot seed: fallback to cold --import (shared pool missing)') }
+    }
+    Import-SharedGodotSeed $state -ReadOnlySeed
+    $evidence = Format-SharedImportEvidence $state 'export_seed'
+    if ($state.Assets -gt 0) {
+      $summary = "shared Godot seed: warm reuse $($state.Pin): $($state.Assets) assets, $($state.Linked) linked bytes (read-only seed)"
+      return @{ Status = 'seeded'; Assets = $state.Assets; Linked = $state.Linked; Evidence = $evidence; Lines = @($evidence, $summary) }
+    }
+    $fallback = "shared Godot seed: fallback to cold --import (0 matching assets; donors=$($state.Snapshots.Count), invalidDonor=$($state.Skips.invalidDonor), incompatible=$($state.Skips.incompatible))"
+    return @{ Status = 'fallback'; Assets = 0; Linked = 0L; Evidence = $evidence; Lines = @($evidence, $fallback) }
+  } catch {
+    try { Clear-SharedImportLinks $project } catch { }
+    return @{ Status = 'fallback'; Assets = 0; Linked = 0L; Lines = @("shared Godot seed: fallback to cold --import ($($_.Exception.Message))") }
+  } finally {
+    if ($state -and $state.Lock) { $state.Lock.Dispose() }
   }
 }
 
