@@ -82,7 +82,7 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	root.content_scale_size = Vector2i.ZERO
 	await process_frame
-	check(Battle.TIPS[1][0] == "target" and str(Battle.TIPS[1][2]).contains("click it again, use Fire or press Enter"),
+	check(Battle.TIPS[1][0] == "target" and str(Battle.TIPS[1][2]).contains("click it again, press Enter or use the Fire button at the bottom right"),
 		"tip: the Firing card says a second click fires (%s)" % str(Battle.TIPS[1][2]))
 	check(TargetCard.click_phrase("Aim") == "Click to aim" and TargetCard.click_phrase("Fire") == "Click again to fire"
 		and TargetCard.click_phrase("Unpin") == "Click to unpin" and TargetCard.click_phrase("") == "",

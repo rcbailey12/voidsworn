@@ -48,6 +48,8 @@ const TEXT3 := GS.TEXT3
 const HUNTER := GS.HUNTER
 const GLACIER := GS.GLACIER
 const DMG := GS.HULL_LOW
+const REGEN_COL := Color("#a8f5b8")
+const REASSEMBLE_COL := Color("#ddc4ff")
 const QUAD_WORDS := ["Prow", "Starboard", "Rear", "Port"]
 
 var k := 1.0
@@ -89,6 +91,7 @@ var trait_icons: Array[Dictionary] = []   # issue 4030 R3: {"r": Rect2, "kind": 
 var fire_rect := Rect2()          # issue 4073: the Fire button, card local (Rect2() when hidden)
 var fire_key_rect := Rect2()      # issue 4073: its Enter keycap
 var call_cue_rect := Rect2()      # issue 4073: the quiet "whole hull" line while no section is called
+var regen_badge := Rect2()        # issue 4129 (#020): terse hull-regen / Eclipse-reassembly badge in header
 # Issue 3999: what _draw_pinned_card paints beyond text, kept for tests: the meters (issue 4030 R3: {"key", "meaning",
 # "pill", "now", "after", "word"}, plus "arrow" with a volley and "curve" for the shield), the warning shapes (centres) and
 # the forecast.
@@ -263,6 +266,7 @@ func unpin() -> void:
 	fire_rect = Rect2()
 	fire_key_rect = Rect2()
 	call_cue_rect = Rect2()
+	regen_badge = Rect2()
 	section_rects.clear()
 	paper_doll_hull_rect = Rect2()
 	leader_from = Vector2.ZERO
@@ -1027,7 +1031,12 @@ func _meter_tip(key: String, now: float, top: float) -> String:
 	if key == "hull":
 		var s := "Hull %s of %s." % [Campaign.hull_text(now), Campaign.hull_text(top)]
 		var def := str(pinned_data.get("defenses", ""))
-		return s + ((" " + def + ".") if def != "" else "")
+		if def != "":
+			s += " " + def + "."
+		var rtip := str(pinned_data.get("regen_tip", ""))
+		if rtip != "":
+			s += "\n" + rtip
+		return s
 	# R177: the side catch that sat in the well moved here.
 	var s := "Shield pool %d of %d." % [int(now), int(top)]
 	if now <= 0.0:
@@ -1086,6 +1095,7 @@ func _layout_pinned_card() -> void:
 	fire_rect = Rect2()
 	fire_key_rect = Rect2()
 	call_cue_rect = Rect2()
+	regen_badge = Rect2()
 	paper_doll_hull_rect = Rect2()
 	_los_bar_rect = Rect2()
 	if pinned_data.is_empty():
@@ -1105,7 +1115,21 @@ func _layout_pinned_card() -> void:
 	var hp := float(pinned_data.get("hp", 0))
 	var mx := maxf(1.0, float(pinned_data.get("maxHp", 1)))
 	var sh_max := float(pinned_data.get("shMax", 0))
-	var name_w := maxf(px(120), close_rect.position.x - pad - px(10))
+	var name_right := close_rect.position.x - px(10)
+	var regen_tag := str(pinned_data.get("regen_tag", ""))
+	if regen_tag != "":
+		var rcol := REASSEMBLE_COL if bool(pinned_data.get("reassembly", false)) and int(pinned_data.get("hull_regen", 0)) <= 0 else REGEN_COL
+		var rb_h := _pill_h()
+		var rb_w := ceilf(_width(regen_tag, f_num, 17.0) + px(PILL_PAD) * 2.0)
+		var rb_x := floorf(close_rect.position.x - px(8) - rb_w)
+		if rb_x - pad - px(10) >= px(120):
+			regen_badge = Rect2(rb_x, roundf(y + (px(36) - rb_h) * 0.5), rb_w, rb_h)
+			_add_item(regen_badge.position.x + px(PILL_PAD), regen_badge.position.y + roundf((rb_h - _text_h(f_num, 17.0)) * 0.5),
+				regen_tag, f_num, 17.0, rcol, "regen_badge")
+			var rtip := str(pinned_data.get("regen_tip", ""))
+			hits.append({"r": regen_badge, "act": "", "arg": null, "tip": rtip if rtip != "" else regen_tag})
+			name_right = regen_badge.position.x - px(10)
+	var name_w := maxf(px(120), name_right - pad)
 	var raw_nm := str(pinned_data.get("name", ""))
 	var nm := raw_nm.to_upper()
 	var name_col := HUNTER if bool(pinned_data.get("hunter", false)) else TEXT
@@ -1461,6 +1485,9 @@ func _draw_pinned_card() -> void:
 		pinned_card.draw_polyline(crit_stem, Color(EMBER, 0.85), maxf(1.0, px(1)), false)
 	if crit_badge.has_area():
 		_draw_plate(crit_badge, EMBER)
+	if regen_badge.has_area():
+		var rcol := REASSEMBLE_COL if bool(pinned_data.get("reassembly", false)) and int(pinned_data.get("hull_regen", 0)) <= 0 else REGEN_COL
+		_draw_plate(regen_badge, Color(rcol, 0.72))
 
 	# Weapon trait icons beside the gun's name (issue 4030 R3: the icon stays, its words are the tip).
 	for ti: Dictionary in trait_icons:
@@ -1687,6 +1714,9 @@ func _header_tip() -> String:
 		s += "\nShield pool %d of %d. Sides catch: %s." % [int(pinned_data.get("shp", 0)), int(pinned_data.get("shMax", 0)), ", ".join(parts)]
 	s += "\nArmour %d%% (cuts hull damage), evasion %d (cuts hit chance): every hit chance and damage figure here counts both." % [
 		int(pinned_data.get("arm", 0)), int(pinned_data.get("ev", 0))]
+	var rtip := str(pinned_data.get("regen_tip", ""))
+	if rtip != "":
+		s += "\n" + rtip
 	if str(pinned_data.get("line", "")) != "":
 		s += "\n" + _strip_bb(str(pinned_data.get("line", "")))
 	return s

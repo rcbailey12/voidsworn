@@ -123,9 +123,10 @@ func _run() -> void:
 
 	b.cine = "key"
 	b.brisk_camera = true
-	_check(_cut_list() == [3, 4, 7, 8, 11, 12, 13], "brisk keeps novas, low-hull capital volleys, flagship shots and big kills")
+	# Issue 4129 (#028): flagship exemption removed from _routine_shot_camera so brisk skips routine flagship shots too.
+	_check(_cut_list() == [3, 4, 11, 12, 13], "brisk keeps novas, low-hull capital volleys and big kills, skipping routine flagship shots too")
 	b.cine = "all"
-	_check(_cut_list() == [3, 4, 7, 8, 9, 10, 11, 12, 13], "brisk filters routine shots even in Every attack and keeps its kill cuts")
+	_check(_cut_list() == [3, 4, 9, 10, 11, 12, 13], "brisk filters routine shots (including flagships) even in Every attack and keeps kill cuts")
 	b.cine = "off"
 	_check(_cut_list().is_empty(), "brisk respects Cut-ins Off")
 	b.cine = "key"
@@ -185,17 +186,28 @@ func _restore_settings(previous_settings) -> void:
 
 func _enemy_volley_batch() -> Dictionary:
 	var api = b.api
-	for i in 12:
+	for i in 40:
 		if api.phase == "player":
 			for u in api.view()["units"]:
-				if u["side"] == "player" and not u["dead"]:
+				if u["side"] == "player" and not u["dead"] and not u["activated"] and not u["squadron"]:
 					api.end_activation(u["id"])
+					break
 			api.take_events()
 		if api.phase != "enemy":
 			break
 		var events: Array = api.step()
 		var view: Dictionary = api.view()
-		if events.any(func(e): return e["t"] == "fire" and not e["shots"].is_empty()):
+		# Issue 4129 (#028): all-miss routine volleys are outcome-gated off camera cuts, so pick a landing routine volley.
+		var has_volley_hit := false
+		var has_special := false
+		for e in events:
+			if e["t"] == "fire":
+				var k := str(e.get("kind", ""))
+				if k in ["lance", "torp"]:
+					has_special = true
+				elif (e.get("shots", []) as Array).has(true):
+					has_volley_hit = true
+		if has_volley_hit and not has_special:
 			return {"events": events, "view": view}
 		b._sync(view)
 	return {}
