@@ -1486,6 +1486,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 					bd = absf(acc - lx)
 					lance_b = i
 	# 2. the breaks: tilted, kinked, torn
+	var mer_small_bay: bool = _meridian_small_open_bay(s)
 	var breaks: Array = []
 	var u := 0.0
 	var seeds := PackedVector3Array()
@@ -1539,7 +1540,29 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			breaks[-1]["cy"] = h.c.y
 			breaks[-1]["cz"] = h.c.z
 			breaks[-1]["hw"] = W * 0.5
-			if transverse[i].has("path"):
+			if mer_small_bay and i != lance_b:
+				# Issue 4103: small Meridian open-bay escorts (e.g. Frigate H7_23) place transverse seams inside
+				# straight modular collar grooves with minimal path wobble (~0.009 L). Break out of the collar with
+				# a bounded diagonal yaw, V-kink, and 3-octave jagged waves while keeping every piece intact.
+				var s_yaw: float = clampf(yaw * 0.72, -deg_to_rad(24.0), deg_to_rad(24.0))
+				var s_k: float = clampf(k * 0.55, -0.45, 0.45)
+				var s_amp: float = L * 0.032
+				var s_reach: float = absf(tan(s_yaw)) * W * 0.5 + absf(s_k) * W * 0.5 + s_amp * 1.85
+				var s_fit: float = minf(1.0, room / maxf(s_reach, 0.0001))
+				s_yaw = atan(tan(s_yaw) * s_fit)
+				s_k *= s_fit
+				s_amp *= maxf(s_fit, 0.65)
+				var sn := Vector3(cos(s_yaw), 0.0, sin(s_yaw)).normalized()
+				var s_side := Vector3(-sn.z, 0.0, sn.x).normalized()
+				var s_off: float = clampf(s_k * (W * 0.25 + zk * zk / W) / maxf(sn.x, 0.2), -room * 0.25, room * 0.25)
+				var base_at: Vector3 = transverse[i]["at"]
+				breaks[-1]["at"] = Vector3(base_at.x - s_off, h.c.y, h.c.z)
+				breaks[-1]["n"] = sn
+				breaks[-1]["side"] = s_side
+				breaks[-1]["zk"] = zk
+				breaks[-1]["k"] = s_k
+				breaks[-1]["waves"] = _waves(r, L, s_amp, 3, 0.22)
+			elif transverse[i].has("path"):
 				# issue 600 (R226): the tear follows the seam's authored plan path (it kinks round the machines), torn by the
 				# waves; the path is the kink, so no extra V
 				var pp: PackedVector2Array = transverse[i]["path"]
@@ -1584,11 +1607,11 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 		bi = 0 if float(sizes[0]) + float(sizes[1]) >= float(sizes[1]) + float(sizes[2]) else 1
 	elif story and not authored.is_empty():
 		bi = mini(primary_b, breaks.size() - 1)   # issue 1236 round 4: the core goes off on the first crack
-	var rx: float = L * (0.09 if capital else 0.12) * (0.6 if lance_on else 1.0)
+	var rx: float = L * (0.09 if capital else (0.105 if mer_small_bay and not lance_on else 0.12)) * (0.6 if lance_on else 1.0)
 	# centred a little into the bigger of the two pieces, so the bite eats mostly into it and the small one stays small
 	var bat: Vector3 = (breaks[bi]["at"] as Vector3) + Vector3.RIGHT * rx * 0.5 * (-1.0 if float(sizes[bi]) > float(sizes[bi + 1]) else 1.0)
 	bat.x += _break_x(breaks[bi], h.c.z + zs * W * 0.4) - float((breaks[bi]["at"] as Vector3).x)   # on the path's hit side
-	var out_dir := Vector3(0.0, 0.3, zs).normalized()
+	var out_dir := Vector3(0.0, 0.58, zs * 0.81).normalized() if (mer_small_bay and not lance_on) else Vector3(0.0, 0.3, zs).normalized()
 	# the bite's centre is a real hull sample: the one furthest out to the hit side near the break (bench round 3: a ray
 	# toward the hull could hit a mast tip with no plating round it, and the core flash then floated off the hull)
 	var bc: Vector3 = bat + Vector3(0.0, H * 0.3, zs * W * 0.4)
@@ -1603,7 +1626,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 	if best == -INF:
 		var hit: Dictionary = h.ray(bat + out_dir * L * 2.0, -out_dir)
 		bc = hit.get("p", bc)
-	var ry: float = maxf(W, H) * (0.48 if capital else 0.55)
+	var ry: float = maxf(W * 0.34, H * 0.48) if (mer_small_bay and not lance_on) else maxf(W, H) * (0.48 if capital else 0.55)
 	var subs := PackedVector3Array()
 	# R367 (issue 1399): Glasswright panes shear off. The layered cut keeps fewer, broader panes than the legacy shatter.
 	var shatter: bool = str(dstyle(s).get("style", "")) == "shatter"
@@ -1621,7 +1644,8 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 	# a torn rim, but one bite: two long waves (round 1's three waves holed a capital's deck like lace)
 	var bite := {"c": bc, "rx": rx, "ry": ry, "waves": _waves(r, L, 0.22, 2), "subs": subs, "first": n_main,
 		"out": out_dir}
-	if not authored.is_empty(): bite["drill"] = ry * 0.8
+	if not authored.is_empty():
+		bite["drill"] = minf(ry * 0.72, H * 0.62) if (mer_small_bay and not lance_on) else ry * 0.8
 	# 4. chips along each break
 	var per := 0 if glass_shards else (4 if shatter else 2)
 	var chip_seeds := PackedVector3Array()
@@ -1640,7 +1664,7 @@ static func fracture_plan(fx, s, r: RandomNumberGenerator) -> Dictionary:
 			if b.has("path"): p.x = _break_x(b, p.z)
 			scorch.append(Vector4(p.x, p.y, p.z, minf(W, L * 0.12) * 0.5))
 	var n_frag: int = nsub + chip_seeds.size()
-	if not s.death_big or s.faction == "chorus":
+	if (not s.death_big and not (mer_small_bay and not lance_on)) or s.faction == "chorus":
 		# issue 1385 (Neon, PR 1383 F2, F3): only a big metal hull throws the bite and the chips (_make_frags and
 		# _throw_frags at its core flash). An authored small hull (its pop) or an authored Chorus hull (its rupture) never
 		# throws them, so carving them left a hole in the wreck: their hull stays on the main pieces instead.
@@ -1849,6 +1873,21 @@ static func _uses_label_split(s) -> bool:
 			if seam.has("span"):
 				return true
 		return false
+	return true
+
+
+# Issue 4103: small Meridian open-bay escorts (e.g. Frigate H7_23) have a wide, shallow slab hull whose
+# transverse seams sit inside straight modular collar grooves with thin built skin (wreck_skin_ratio ~ 0.0063).
+# Giving them a bounded jagged tear, dorsal-flank blast bite with thrown fragments, thicker forged lip, and
+# visible torn petals matches the open-bay breakup read of H8_23, H9_23, and H10_23 without altering larger classes.
+static func _meridian_small_open_bay(s) -> bool:
+	if is_same(s, null) or is_same(s.hull, null):
+		return false
+	if s.faction != "meridian" or s.death_big or s.death_tier != "small" or not s.hull.authored or s.hull.wreck_skin_ratio <= 0.0:
+		return false
+	for seam: Dictionary in s.hull.seams:
+		if seam.has("span"):
+			return false
 	return true
 
 
@@ -2291,6 +2330,7 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 					parent = parent.get_parent()
 			surfs.append(sd)
 	var meridian_open_bay: bool = s.faction == "meridian" and s.hull.wreck_skin_ratio > 0.0 and s.hull.authored
+	var mer_small_bay: bool = _meridian_small_open_bay(s)
 	var inputs := {"seeds": seeds, "surfs": surfs, "cause": layout["cause"], "organic": s.faction == "chorus", "faction": s.faction, "L": s.hull.L,
 		"cap_kind": CAP_GLASS if s.faction == "glasswrights" else (CAP_FLESH if s.faction == "chorus" else CAP_METAL),
 		"plan": layout["plan"], "authored": s.hull.authored,
@@ -2298,6 +2338,9 @@ static func precompute(fx, s, cause := "blast", under_cover := false, shared_cut
 		"sites": s.death_big and s.faction != "chorus", "sp": s.hull.sp, "sn": s.hull.sn}
 	inputs["seam_tell"] = (s.faction == "sunward" or MERIDIAN.active(s)) and s.death_big   # issue 3139: Meridian too
 	var skin_ratio: float = s.hull.wreck_skin_ratio
+	if mer_small_bay:
+		skin_ratio = maxf(skin_ratio, 0.011)
+		inputs["small_open_bay"] = true
 	if skin_ratio <= 0.0 and s.faction == "sunward" and s.hull.authored:
 		# Issue 2966 r3: existing baked Sunward hulls with authored interior rooms (such as Bastion V17_37)
 		# still open cleanly even before a rebuild stamps wreck_skin_ratio into their contract.
@@ -4039,6 +4082,8 @@ static func _blank_pieces(job: Dictionary, plan: Dictionary, ns: int, n_main: in
 		if ws_val > 0.0:
 			pc["wreck_skin"] = ws_val
 			pc["cut_uv_scale"] = job.get("cut_uv_scale", _section_texel_scale(job_L))
+		if bool(job.get("small_open_bay", false)):
+			pc["small_open_bay"] = true
 		pieces.append(pc)
 	return pieces
 
@@ -7648,7 +7693,7 @@ static func _cap_outline(cap: Dictionary, outline: PackedVector3Array, bounds: A
 		var petal_faction := String(pc.get("faction", ""))
 		if petal_faction == "sunward" or petal_faction == "meridian":
 			thick = float(pc.get("wreck_skin", depth * 0.3))
-		_cap_petals(cap, outline, centre, inward, radius, quantum, bounds.size.length(), thick)
+		_cap_petals(cap, outline, centre, inward, radius, quantum, bounds.size.length(), thick, bool(pc.get("small_open_bay", false)))
 	pc["cap_loops"] = int(pc["cap_loops"]) + 1
 
 
@@ -7763,11 +7808,13 @@ static func _rand01(p: Vector3, k: float) -> float:
 
 # Bent plates peeled out from the torn rim: each spans a stretch of the outline, leans out of the face and away from
 # its middle, and ends in a torn tooth. The peeled plates stay dark, leaving the heat on the welded edge.
-static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Vector3, inward: Vector3, radius: float, quantum: float, span_len: float, thick := 0.0) -> void:
+static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Vector3, inward: Vector3, radius: float, quantum: float, span_len: float, thick := 0.0, small_open_bay := false) -> void:
 	var m := outline.size()
 	var step := maxi(1, m / 26)
 	var i := 0
 	var made := 0
+	var reach_span: float = 0.045 if small_open_bay else 0.025
+	var min_reach: float = STAGING_UNITS_PER_PIXEL * (0.45 if small_open_bay else 1.5)
 	while i < m and made < 28:
 		# Issue 2966 r11 (Neon looks r9 and r10: a repeating sawtooth strip on the lower rim): a forged Sunward rim peels
 		# in fewer, uneven plates of one to four steps with bare runs between, not a petal every step or two.
@@ -7784,14 +7831,14 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 			radial = radial.normalized() if radial.length() > 1e-6 else Vector3.ZERO
 			var out := (radial * lerpf(0.4, 0.9, _rand01(mid, 3.0)) - inward * lerpf(0.5, 1.0, _rand01(mid, 4.0))).normalized()
 			# bench round 1: long petals on a capital's big faces read as white lace; keep them short plates
-			var reach := minf(minf(radius * lerpf(0.06, 0.18, _rand01(b, 5.0)), a.distance_to(b) * 1.6 + radius * 0.03), span_len * 0.025)
+			var reach := minf(minf(radius * lerpf(0.06, 0.18, _rand01(b, 5.0)), a.distance_to(b) * 1.6 + radius * 0.03), span_len * reach_span)
 			if thick > 0.0:
 				# Issue 2966 r12: forged plates are uneven in length (a few long, most shorter), so no row of equal
 				# wedges stands along the rim and no big pale fold catches the key.
 				var rr := _rand01(mid, 22.0)
 				reach *= lerpf(0.5, 1.0, rr * rr)
 			# under a pixel and a half at the battle camera nobody sees it: skip the geometry
-			if reach < STAGING_UNITS_PER_PIXEL * 1.5:
+			if reach < min_reach:
 				i += maxi(span, 1)
 				continue
 			var along := b - a
@@ -11305,7 +11352,8 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if s.death_big and not organic:
 			node.set_meta("sec_sites", pc["sec_sites"] if pc.has("sec_sites") else _piece_sites(h, seeds, cen, 5, plan, i,
 				SUNWARD_SITE_OFF_BREAK if _sunward_tear(s) else 0.0))
-		if s.death_big or is_main: wreck["scorch_mats"].append_array(pc.get("hull_mats", []))
+		var mer_small_split: bool = _meridian_small_open_bay(s)
+		if s.death_big or is_main or mer_small_split: wreck["scorch_mats"].append_array(pc.get("hull_mats", []))
 		if not plan.is_empty() and not (plan["breaks"] as Array).is_empty():
 			# issue 484: the seam this piece's torn face belongs to (the bite's break where it has one)
 			var brs: Array = plan["breaks"]
@@ -11342,7 +11390,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			if not wet.is_empty():
 				mat.set_shader_parameter("chorus_rupture", true)
 				RUPTURE.bind_tissue(mat, wet)
-			if fx.quality != "low" and not organic and (s.death_big or is_main): piece_mats.append(mat)
+			if fx.quality != "low" and not organic and (s.death_big or is_main or mer_small_split): piece_mats.append(mat)
 		wreck["mats"].append_array(piece_mats)
 		wreck["nodes"].append(node)
 		var face_view := Vector3(0, 1, 1).normalized()
@@ -11570,6 +11618,18 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var flash_frame := xf
 	if not wreck["nodes"].is_empty():
 		var lip: Node3D = wreck["nodes"][0]
+		if not plan.get("bite", {}).is_empty() and pieces.size() > n_main and meshes.size() >= pieces.size():
+			var bite_lip: Node3D = lip
+			var bc_s: Vector3 = plan["bite"]["c"]
+			var bd_s := INF
+			for nd in wreck["nodes"]:
+				var dd_s: float = (nd.get_meta("piece_cen", Vector3.ZERO) as Vector3).distance_to(bc_s)
+				if dd_s < bd_s:
+					bd_s = dd_s
+					bite_lip = nd
+			_make_frags(fx, s, wreck, job, pieces, n_main, xf, inherited, T, T)
+			var tl_small: DeathTimeline = s.get_meta("death_timeline", null) as DeathTimeline
+			_throw_frags(fx, s, wreck, plan, weakref(bite_lip), tl_small)
 		flash_site = lip.to_global(lip.get_meta("tear_site", Vector3.ZERO))
 		flash_frame = lip.global_transform * Transform3D(Basis.IDENTITY, -Vector3(lip.get_meta("piece_cen")))
 	if not flash_site.is_finite():
@@ -11759,7 +11819,7 @@ static func _throw_frags(fx, s, wreck: Dictionary, plan: Dictionary, lip_ref: We
 	# a cloud of torn plates of several sizes, spreading and thinning between the pieces; born just outside the bite, so
 	# the plates (physics bodies) never start inside a wreck piece's collider and kick it into a spin
 	var p: Vector3 = lip.to_global(lip.get_meta("tear_site")) if _pilot_surface_death(s) else frame * (bc + out_l * float(bite["ry"]) * 1.2)
-	var big := tl.tier == "capital"
+	var big := tl != null and tl.tier == "capital"
 	DEBRIS.death_cloud(fx, load("res://fx/fx_death.gd"), s, p, frame.basis * out_l, inherited, big, frame)
 
 

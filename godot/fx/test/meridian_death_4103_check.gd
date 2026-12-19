@@ -8,6 +8,10 @@ extends SceneTree
 # 3. Meridian cavity_light shadow fill and bounce are active in SH.INTERIOR without re-enabling
 #    suppressed directorate_wreck bulkhead emission.
 # 4. Serial and worker-parallel Meridian open-bay _cut produce bit-for-bit deterministic geometry.
+# 5. Small Meridian open-bay escorts (e.g. Frigate H7_23) escape straight modular collar seams with a
+#    jagged diagonal/kinked 3-octave tear, dorsal-flank blast bite throwing fragments (even on ARCH_ROLL),
+#    floored wreck_skin >= 0.011L, visible thick petals, intact exterior hull away from the cut, clean
+#    lance kills, and bit-for-bit serial == parallel parity without affecting Destroyer/Cruiser/Sunward.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const DEATH := preload("res://fx/fx_death.gd")
 const FX := preload("res://fx/fx.gd")
@@ -645,11 +649,197 @@ func _test_determinism_serial_vs_parallel() -> void:
 	world.queue_free()
 
 
+static func _build_frigate_slab_scene(tag: String, skin_ratio := 0.00631) -> Node3D:
+	# Models Meridian Frigate H7_23: wide shallow slab (L=10.26, W=3.68, H=1.28) with straight 4-point
+	# transverse collar seams (wobble 0.009L), thin wreck_skin_ratio (~0.0063), hollow interior rooms
+	# spanning almost the entire hull, and a thin inner liner.
+	var root_n := Node3D.new()
+	root_n.name = tag
+	_add_core_hp(root_n)
+	var h_vs := PackedVector3Array(); var h_n := PackedVector3Array(); var h_uv := PackedVector2Array(); var h_ix := PackedInt32Array()
+	_append_box_grid(h_vs, h_n, h_uv, h_ix, -5.13, 5.13, -0.59, 0.69, -1.84, 1.84, 20, 6, 12, true, true, false)
+	var hull_mi := MeshInstance3D.new()
+	hull_mi.name = "hull"
+	hull_mi.mesh = _make_array_mesh(h_vs, h_n, h_uv, h_ix, _mat(tag + "_hull", Color(0.28, 0.30, 0.35)))
+	root_n.add_child(hull_mi)
+
+	var l_vs := PackedVector3Array(); var l_n := PackedVector3Array(); var l_uv := PackedVector2Array(); var l_ix := PackedInt32Array()
+	_append_box_grid(l_vs, l_n, l_uv, l_ix, -4.95, 4.95, -0.49, 0.54, -1.74, 1.74, 16, 4, 10, true, true, true)
+	var lin_mi := MeshInstance3D.new()
+	lin_mi.name = "inside_skin"
+	lin_mi.mesh = _make_array_mesh(l_vs, l_n, l_uv, l_ix, _mat(tag + "_inside_skin", Color(0.14, 0.16, 0.20)))
+	root_n.add_child(lin_mi)
+
+	var r_vs := PackedVector3Array(); var r_n := PackedVector3Array(); var r_uv := PackedVector2Array(); var r_ix := PackedInt32Array()
+	_append_box_grid(r_vs, r_n, r_uv, r_ix, -4.40, 4.40, -0.26, -0.16, -1.42, 1.42, 14, 1, 8)
+	_append_box_grid(r_vs, r_n, r_uv, r_ix, -4.20, 4.20, 0.04, 0.14, -1.36, 1.36, 14, 1, 8)
+	_append_box_grid(r_vs, r_n, r_uv, r_ix, -2.10, -1.84, -0.20, 0.10, -0.95, 0.95, 2, 2, 4)
+	var rm_mi := MeshInstance3D.new()
+	rm_mi.name = "rooms"
+	rm_mi.mesh = _make_array_mesh(r_vs, r_n, r_uv, r_ix, _mat(tag + "_inside_1", Color(0.32, 0.38, 0.44), true))
+	root_n.add_child(rm_mi)
+
+	var contract := {
+		"version": 1,
+		"interior_kit": 3,
+		"wreck_skin_ratio": skin_ratio,
+		"interior_materials": [tag + "_inside_skin", tag + "_inside_1"],
+		"interior_roles": {tag + "_inside_skin": "wall", tag + "_inside_1": "deck"},
+		"seams": [
+			{"p": [-2.78, 0.0, 0.0], "n": [1.0, 0.0, 0.0],
+				"path": [[-2.78, -1.77], [-2.82, -0.71], [-2.72, 0.71], [-2.78, 1.77]]},
+			{"p": [2.48, 0.0, 0.0], "n": [1.0, 0.0, 0.0],
+				"path": [[2.48, -1.51], [2.44, -0.61], [2.53, 0.61], [2.48, 1.51]]},
+		],
+	}
+	root_n.set_meta("voidsworn_destruct", contract)
+	HULL.separate_imported_rooms(root_n)
+	return root_n
+
+
+func _test_meridian_small_open_bay_frigate_tear() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"death_story": "strain", "quality": "high", "camera": null, "shake": 0.0})
+	DEATH.session_cut_off = true
+	var prev_serial := DEATH.cut_serial
+
+	# Predicate scope checks: only small Meridian open-bay escorts (not Destroyer, not Sunward, not zero-skin).
+	var h_frig := ROOT.hold(world, _build_frigate_slab_scene("mer_h7", 0.00631), -1.0, 1.0)
+	var h_dd := ROOT.hold(world, _build_frigate_slab_scene("mer_dd", 0.01263), -1.0, 1.0)
+	var h_sun := ROOT.hold(world, _build_frigate_slab_scene("sun_frig", 0.00842), -1.0, 1.0)
+	var h_zero := ROOT.hold(world, _build_frigate_slab_scene("mer_zero", 0.0), -1.0, 1.0)
+	h_dd.position = Vector3(0.0, 0.0, 20.0)
+	h_sun.position = Vector3(0.0, 0.0, 40.0)
+	h_zero.position = Vector3(0.0, 0.0, 60.0)
+	fx.add_ship("T", h_frig, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
+	fx.add_ship("mer_dd", h_dd, {"faction": "meridian", "cls": "Destroyer", "size": 1.0, "cut_on_arrival": false})
+	fx.add_ship("sun_frig", h_sun, {"faction": "sunward", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
+	fx.add_ship("mer_zero", h_zero, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
+
+	var s_frig = fx.ship("T")
+	_check(DEATH._meridian_small_open_bay(s_frig), "Meridian Frigate with wreck_skin activates small open-bay tear")
+	_check(not DEATH._meridian_small_open_bay(fx.ship("mer_dd")), "Meridian Destroyer does not activate small frigate override")
+	_check(not DEATH._meridian_small_open_bay(fx.ship("sun_frig")), "Sunward Frigate does not activate Meridian small override")
+	_check(not DEATH._meridian_small_open_bay(fx.ship("mer_zero")), "Zero-skin Meridian Frigate does not activate small override")
+
+	DEATH.cut_serial = true
+	var job_ser := _wait_precompute(fx, s_frig)
+	var plan_f: Dictionary = job_ser.get("plan", {})
+	var brs_f: Array = plan_f.get("breaks", [])
+	var pcs_f: Array = job_ser.get("out", []) if job_ser.get("out") is Array else []
+	_check(brs_f.size() == 1 and not (brs_f[0] as Dictionary).has("path"),
+		"Meridian Frigate breaks out of straight collar path into skewed jagged break")
+	_check(float(job_ser.get("wreck_skin", 0.0)) >= float(s_frig.hull.L) * 0.0109,
+		"Meridian Frigate floors wreck_skin to >= 0.011L (got %.4fL)" % (float(job_ser.get("wreck_skin", 0.0)) / float(s_frig.hull.L)))
+	_check(not (plan_f.get("bite", {}) as Dictionary).is_empty() and int(plan_f.get("n_frag", 0)) >= 4 and pcs_f.size() >= 6,
+		"Meridian Frigate builds dorsal-flank blast bite and thrown fragments (n_frag=%d pcs=%d)" % [int(plan_f.get("n_frag", 0)), pcs_f.size()])
+
+	# Verify jagged rim spread, thick torn petals, dorsal interior exposure, and intact fore exterior walls.
+	var rim_lo := INF; var rim_hi := -INF
+	var petal_verts := 0
+	for pi: int in mini(2, pcs_f.size()):
+		var pc_i: Dictionary = pcs_f[pi]
+		if pc_i.has("cap"):
+			var cvs: PackedVector3Array = pc_i["cap"][Mesh.ARRAY_VERTEX]
+			var ccs: PackedColorArray = pc_i["cap"][Mesh.ARRAY_COLOR]
+			for ci: int in cvs.size():
+				if ccs[ci].g > 0.9:
+					rim_lo = minf(rim_lo, cvs[ci].x); rim_hi = maxf(rim_hi, cvs[ci].x)
+				elif absf(ccs[ci].g - 0.30) < 0.05:
+					petal_verts += 1
+	var rim_span_l: float = (rim_hi - rim_lo) / maxf(float(s_frig.hull.L), 0.1) if rim_lo < rim_hi else 0.0
+	_check(rim_span_l >= 0.10, "Meridian Frigate forged lip spans wide jagged tear (rimX=%.4fL)" % rim_span_l)
+	_check(petal_verts > 0, "Meridian Frigate generates visible thick torn petals (verts=%d)" % petal_verts)
+
+	# Dorsal camera rays over the bite bay on the bigger piece hit real interior rooms, while intact fore hull stays sealed.
+	var big_pc: Dictionary = pcs_f[1] if int((pcs_f[1] as Dictionary).get("n", 0)) >= int((pcs_f[0] as Dictionary).get("n", 0)) else pcs_f[0]
+	var big_tgs := _piece_tgs(big_pc)
+	var bc_f: Vector3 = plan_f["bite"]["c"]
+	var dorsal_rooms := 0
+	for ix: int in 5:
+		var rx := lerpf(bc_f.x - 0.75, bc_f.x + 0.75, float(ix) / 4.0)
+		for iz: int in 5:
+			var rz := lerpf(bc_f.z * 0.15, bc_f.z * 0.85, float(iz) / 4.0)
+			if _raycast_kind(big_tgs, Vector3(rx, 3.0, rz), Vector3.DOWN) == "room":
+				dorsal_rooms += 1
+	_check(dorsal_rooms >= 3, "Meridian Frigate dorsal bite exposes lit interior rooms from above (hits=%d/25)" % dorsal_rooms)
+
+	var ext_ok := 0; var ext_tot := 0
+	for rx_e: float in [0.8, 2.2, 3.6]:
+		for rz_e: float in [-0.9, 0.0, 0.9]:
+			ext_tot += 2
+			if _raycast_kind(big_tgs, Vector3(rx_e, 3.0, rz_e), Vector3.DOWN) == "hull": ext_ok += 1
+			if _raycast_kind(big_tgs, Vector3(rx_e, -3.0, rz_e), Vector3.UP) == "hull": ext_ok += 1
+	_check(ext_ok == ext_tot, "Meridian Frigate intact fore exterior top/bottom stays 100%% sealed (%d/%d)" % [ext_ok, ext_tot])
+
+	# Verify actual death throws bite/chip fragments even on ARCH_ROLL.
+	s_frig.set_meta("death_arch_force", 2)
+	fx.death("T", "blast")
+	var frags_spawned := 0
+	var frags_moved := 0
+	var f0 := {}
+	for step_i: int in 140:
+		fx.step(1.0 / 60.0)
+		var wrs: Array = fx.dstate.get("wrecks", [])
+		if not wrs.is_empty():
+			var frs: Array = wrs[0].get("frags", [])
+			if frags_spawned == 0 and not frs.is_empty():
+				frags_spawned = frs.size()
+				for nd_f: Node3D in frs: f0[nd_f] = nd_f.global_position
+			elif step_i == 139:
+				for nd_f: Node3D in frs:
+					if is_instance_valid(nd_f) and f0.has(nd_f) and nd_f.global_position.distance_to(f0[nd_f]) > 0.15:
+						frags_moved += 1
+	_check(frags_spawned >= 4 and frags_moved >= 4,
+		"Meridian Frigate ARCH_ROLL death spawns and throws bite/chip fragments (spawned=%d moved=%d)" % [frags_spawned, frags_moved])
+	var sig_ser := _pieces_signature(pcs_f)
+	for sid: String in ["T", "mer_dd", "sun_frig", "mer_zero"]:
+		fx.remove_ship(sid)
+	h_frig.free(); h_dd.free(); h_sun.free(); h_zero.free()
+
+	# Worker-parallel determinism parity on the small Meridian Frigate.
+	var h_par := ROOT.hold(world, _build_frigate_slab_scene("mer_h7", 0.00631), -1.0, 1.0)
+	fx.add_ship("T", h_par, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
+	DEATH.cut_serial = false
+	var job_par := _wait_precompute(fx, fx.ship("T"))
+	var sig_par := _pieces_signature(job_par.get("out", []) if job_par.get("out") is Array else [])
+	var sum_diff: float = ((sig_ser["sum"] as Vector3) - (sig_par["sum"] as Vector3)).length()
+	_check(sig_ser["pieces"] == sig_par["pieces"] and sig_ser["surfs"] == sig_par["surfs"]
+		and sig_ser["verts"] == sig_par["verts"] and sig_ser["tris"] == sig_par["tris"]
+		and sig_ser["cap"] == sig_par["cap"] and sum_diff < 1e-4,
+		"Meridian Frigate serial vs worker-parallel matches deterministically (diff=%.6f)" % sum_diff)
+	fx.remove_ship("T")
+	h_par.free()
+
+	# Clean lance kill stays free of bite/chips.
+	var h_lc := ROOT.hold(world, _build_frigate_slab_scene("mer_h7_lc", 0.00631), -1.0, 1.0)
+	fx.add_ship("T_lc", h_lc, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
+	var s_lc = fx.ship("T_lc")
+	s_lc.set_meta("lance_line", [Vector3(-2.78, 0.0, 0.0), Vector3(0.0, 0.0, 1.0)])
+	DEATH.cut_serial = true
+	var job_lc := _wait_precompute(fx, s_lc)
+	_check((job_lc["plan"]["bite"] as Dictionary).is_empty() and int(job_lc["plan"]["n_frag"]) == 0,
+		"Meridian Frigate lance kill stays clean with zero bite/chips (n_frag=%d)" % int(job_lc["plan"]["n_frag"]))
+	fx.remove_ship("T_lc")
+	h_lc.free()
+
+	DEATH.cut_serial = prev_serial
+	print("MERIDIAN_4103 frigate rimX=%.4fL petals=%d dorsal_rooms=%d/25 ext=%d/%d frags=%d/%d par_diff=%.6f" % [
+		rim_span_l, petal_verts, dorsal_rooms, ext_ok, ext_tot, frags_moved, frags_spawned, sum_diff])
+	fx.release()
+	world.queue_free()
+
+
 func _run() -> void:
 	_test_v2_routing_and_jagged_escort()
 	_test_internal_end_cap_breach_stepped_and_canyon()
 	_test_meridian_cavity_light_shader()
 	_test_determinism_serial_vs_parallel()
+	_test_meridian_small_open_bay_frigate_tear()
 	if failures > 0:
 		print("FAIL meridian_death_4103_check failures=%d" % failures)
 		quit(1)
