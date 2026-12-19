@@ -9230,6 +9230,8 @@ static func _power_down(fx, s) -> void:
 	s.set_meta("death_power", mats)
 	s.set_meta("death_poses", poses)
 	s.set_meta("death_power_queue", queue)
+	s.set_meta("death_power_cache", {})
+	s.set_meta("death_power_seen", {})
 	s._reacting = false
 	# issue 1239 (F2.3): a shield failure still playing (the volley that broke the shield also killed the ship) runs to
 	# its end on the dying hull instead of vanishing on the kill frame; any other shield glow goes now
@@ -9243,6 +9245,8 @@ static func _power_down_step(fx, s, budget: int) -> void:
 	if not s.has_meta("death_power_queue"): return
 	if s.has_meta("death_hidden") or not is_instance_valid(s.root) or fx.ships.get(s.id) != s:
 		s.remove_meta("death_power_queue")
+		if s.has_meta("death_power_cache"): s.remove_meta("death_power_cache")
+		if s.has_meta("death_power_seen"): s.remove_meta("death_power_seen")
 		return
 	if budget >= 0:
 		budget = mini(budget, _power_left(fx))
@@ -9251,7 +9255,8 @@ static func _power_down_step(fx, s, budget: int) -> void:
 			return
 	var t0 := Time.get_ticks_usec()
 	var queue: Array = s.get_meta("death_power_queue")
-	var mats: Array = s.get_meta("death_power", [])
+	var mats: Array = s.get_meta("death_power") if s.has_meta("death_power") else []
+	var seen_mats: Dictionary = s.get_meta("death_power_seen") if s.has_meta("death_power_seen") else {}
 	while not queue.is_empty():
 		var q: Dictionary = queue[0]
 		var mi := q["mi"] as MeshInstance3D
@@ -9264,7 +9269,11 @@ static func _power_down_step(fx, s, budget: int) -> void:
 			var inside: bool = s.hull.authored and HULL.interior_material(mi.mesh.surface_get_material(i))
 			var mat := _power_surface(fx, s, mi, i, q["pose"])
 			prepared.append(mat)
-			if not inside: mats.append(mat)
+			if not inside and mat != null:
+				var mid := mat.get_instance_id()
+				if not seen_mats.has(mid):
+					seen_mats[mid] = true
+					mats.append(mat)
 		if prepared.size() >= mi.mesh.get_surface_count():
 			var t_set := Time.get_ticks_usec()
 			mi.material_override = null
@@ -9272,13 +9281,16 @@ static func _power_down_step(fx, s, budget: int) -> void:
 			fx.pend("power:assign", t_set)
 			queue.pop_front()
 		if budget >= 0 and Time.get_ticks_usec() - t0 > budget: break
-	s.set_meta("death_power_max_usec", maxi(int(s.get_meta("death_power_max_usec", 0)), Time.get_ticks_usec() - t0))
+	var prev_max := int(s.get_meta("death_power_max_usec")) if s.has_meta("death_power_max_usec") else 0
+	s.set_meta("death_power_max_usec", maxi(prev_max, Time.get_ticks_usec() - t0))
 	if budget >= 0:
 		_power_left(fx)
 		fx.dstate["power_spent"] = int(fx.dstate["power_spent"]) + Time.get_ticks_usec() - t0
 	fx.pend("power_down", t0)
 	if queue.is_empty():
 		s.remove_meta("death_power_queue")
+		if s.has_meta("death_power_cache"): s.remove_meta("death_power_cache")
+		if s.has_meta("death_power_seen"): s.remove_meta("death_power_seen")
 		var key := PILOT.death_key(s)
 		if not key.is_empty() and s.death_big and not melting(s):
 			fx.later(fx.now + 0.000001, _prep_pilot_scrap.bind(fx, s, key))
@@ -9287,10 +9299,21 @@ static func _power_down_step(fx, s, budget: int) -> void:
 		fx.later(fx.now + 0.000001, func l_power_down_step() -> void: _power_down_step(fx, s, POWER_BUDGET))
 
 
+# In manual-clock stepping (tests and fixed-step captures), simulated time can outpace real
+# wall time on WorkerThreadPool; join a still-running scrap worker this many simulated seconds
+# before death_split so budgeted finalization completes ahead of breakup. Live combat stays
+# non-blocking until breakup, where _consume_scrap joins any late worker cleanly.
+const SCRAP_JOIN_LEAD := 0.50
+
+
 static func _prep_pilot_scrap(fx, s, key: String) -> void:
-	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s: return
+	if not is_instance_valid(s.root) or s.has_meta("death_hidden") or fx.ships.get(s.id) != s:
+		PILOT.cancel_scrap(fx, s)
+		return
 	var t0 := Time.get_ticks_usec()
-	var done := PILOT.prepare_scrap(fx, s, key, t0 + _power_left(fx))
+	var due: float = float(s.get_meta("death_split", INF))
+	var join_worker: bool = bool(fx.manual) and fx.now >= due - SCRAP_JOIN_LEAD
+	var done := PILOT.prepare_scrap_async(fx, s, key, t0 + _power_left(fx), join_worker)
 	fx.dstate["power_spent"] = int(fx.dstate["power_spent"]) + Time.get_ticks_usec() - t0
 	fx.pend("pilot_scrap_paint", t0)
 	if not done: fx.later(fx.now + 0.000001, _prep_pilot_scrap.bind(fx, s, key))
@@ -9301,6 +9324,12 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	var source: Material = mi.get_active_material(i)
 	if s.hull.authored and HULL.interior_material(mi.mesh.surface_get_material(i)):
 		return fx.dark_interior(source)
+	# Issue 4109 (Wave 6A): reuse power-down materials across surfaces on the same ship sharing (source, pose).
+	var cache: Dictionary = s.get_meta("death_power_cache") if s.has_meta("death_power_cache") else {}
+	var src_id: int = source.get_instance_id() if source != null else 0
+	var cache_key := [src_id, pose]
+	if cache.has(cache_key):
+		return cache[cache_key]
 	# Issue 3009: the first kill's power-down cost 18 ms on the PC (Dec 5 bench) and later kills 2 to 3 ms, and the cloud
 	# fixture does not show it. These sub-sections (inside "power_down") name the part in the PC trace: the template
 	# (built under the load cover by prepare_battle_hulls; "power:template_late" if a kill had to build one) and the copy.
@@ -9310,7 +9339,14 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	t0 = fx.pend("power:template_late" if fx._power_templates.size() != built else "power:template", t0)
 	var mat: ShaderMaterial
 	if source is ShaderMaterial and source.has_meta("fx_hull_source"):
-		mat = source.duplicate()
+		var dkey := [mi.get_instance_id(), i]
+		var dentry: Array = s._damage_surfaces.get(dkey, [])
+		if dentry.size() >= 2 and dentry[1] == source:
+			# Already a private per-ship damage material owned solely by this dying ship: switch shader in place.
+			s._damage_surfaces.erase(dkey)
+			mat = source
+		else:
+			mat = source.duplicate()
 		mat.shader = template.shader
 	else:
 		mat = template.duplicate()
@@ -9321,8 +9357,12 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	var box: AABB = s.hull.box
 	if s.has_meta("glass_tell_origin"):
 		mat.set_shader_parameter("glass_web_span", Vector2(box.position.x, maxf(box.size.x, 0.01)))
-		if ResourceLoader.exists(GLASS_CRACK, "Texture2D"):
-			mat.set_shader_parameter("glass_crack", load(GLASS_CRACK))
+		var gtex: Texture2D = fx.dstate.get("glass_crack_tex") as Texture2D
+		if gtex == null and ResourceLoader.exists(GLASS_CRACK, "Texture2D"):
+			gtex = load(GLASS_CRACK) as Texture2D
+			fx.dstate["glass_crack_tex"] = gtex
+		if gtex != null:
+			mat.set_shader_parameter("glass_crack", gtex)
 		mat.set_shader_parameter("glass_web_gain", 0.55 if fx.reduce_flashing else 1.0)
 		var origin: Vector3 = s.get_meta("glass_tell_origin")
 		var far := (origin - box.position).abs().max((box.end - origin).abs()) * Vector3(1.0, 1.5, 1.4)
@@ -9348,6 +9388,9 @@ static func _power_surface(fx, s, mi: MeshInstance3D, i: int, pose: Transform3D)
 	# issue 1077 (prototype): after the tier's own lights-out bands, never between them and their else (Fable on PR 1171)
 	if s.death_big and s.has_meta("death_strain"):
 		_strain_uniforms(mat, s.get_meta("death_strain"), 0.0)
+	cache[cache_key] = mat
+	if not s.has_meta("death_power_cache"):
+		s.set_meta("death_power_cache", cache)
 	return mat
 
 
@@ -11041,6 +11084,8 @@ static func _hide_ship(fx, s) -> void:
 				(mesh as MeshInstance3D).material_overlay = null
 	s.set_meta("death_hidden", true)
 	s.remove_meta("death_power")
+	if s.has_meta("death_power_cache"): s.remove_meta("death_power_cache")
+	if s.has_meta("death_power_seen"): s.remove_meta("death_power_seen")
 	s.remove_meta("death_poses")
 	s.remove_meta("death_label_frames")
 	s.hide_live_hull()
