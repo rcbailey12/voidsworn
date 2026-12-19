@@ -1319,16 +1319,16 @@ void fragment() {
 		float v = floor(clamp(relief, 0.0, 1.0) * 65535.0 + 0.5);
 		float hi = floor(v / 256.0);
 		COLOR = vec4(hi / 255.0, (v - hi * 256.0) / 255.0, 0.0, 1.0);
-		return;
-	}
-	if (pass_id == 0) {
-		// Recipes already describe sRGB albedo. The sphere's source_color sampler decodes it once.
-		o = vec4(clamp(alb, 0.0, 1.0), ocean);
 	} else {
-		o = vec4(cloud, lights, clamp(relief, 0.0, 1.0), lava);
+		if (pass_id == 0) {
+			// Recipes already describe sRGB albedo. The sphere's source_color sampler decodes it once.
+			o = vec4(clamp(alb, 0.0, 1.0), ocean);
+		} else {
+			o = vec4(cloud, lights, clamp(relief, 0.0, 1.0), lava);
+		}
+		o.rgb += (hh(vec3(px, seed)) - 0.5) / 255.0;
+		COLOR = o;
 	}
-	o.rgb += (hh(vec3(px, seed)) - 0.5) / 255.0;
-	COLOR = o;
 }
 """
 

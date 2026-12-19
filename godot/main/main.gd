@@ -25,6 +25,7 @@ const SETTINGS_PATH := PlayerSettings.PATH
 const WORLD_BAKE := preload("res://world/world_bake.gd")   # issue 1434: bakes handed back, for the close frame log
 const StaticCaches := preload("res://render/static_caches.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")
+const FxAtlasStock := preload("res://fx/fx_atlas_stock.gd")   # issue 1542: title-screen common FX atlas prefetch
 
 signal battle_done(result: Dictionary)
 
@@ -44,6 +45,7 @@ var player_path: Node
 var quitting := false
 var quit_route := ""   # what started the quit ("menu" or "window"), for logs and the quit route check
 var _launch_battle_pending := false
+var _fx_common_prefetched := false
 
 
 # issue 1434 (LOAD13 cold title_load_5s: the window hid 5.2 s after the close): the last frames before a close, each
@@ -75,6 +77,8 @@ func _frame_parts() -> String:
 
 func _process(_dt: float) -> void:
 	_reap_retired_prefetches()
+	if _fx_common_prefetched and not quitting and FxAtlasStock.pending_count() > 0:
+		FxAtlasStock.settle_ready(1000)
 	var now := Time.get_ticks_usec()
 	if _frame_t > 0:
 		var parts := _frame_parts()
@@ -158,6 +162,9 @@ func quit_clean(code := 0, route := "menu") -> void:
 		_host_script = ResourceLoader.load_threaded_get(HOST_SCRIPT)
 		_host_reading = false
 	Sfx.drop_pending()
+	if _fx_common_prefetched:
+		_fx_common_prefetched = false
+		FxAtlasStock.drain_pending()
 	_drain_retired_prefetches_blocking(2000)
 	# Issue 3107: a rules step a left battle handed off is joined before the engine exits (it may still be thinking)
 	if ResourceLoader.has_cached(BATTLE_SCRIPT):
@@ -203,6 +210,9 @@ func _notification(what: int) -> void:
 
 func _exit_tree() -> void:
 	_cancel_showcase_staging()
+	if _fx_common_prefetched:
+		_fx_common_prefetched = false
+		FxAtlasStock.drain_pending()
 	_drain_retired_prefetches_blocking(2000)
 
 
@@ -375,6 +385,9 @@ func _prefetch_battle() -> void:
 		_scene_reading = true   # battle_parts_ready starts the sky read once the scene is read
 	if ResourceLoader.load_threaded_request(FX_SCRIPT) == OK:
 		_fx_reading = true
+	# Issue 1542: prefetch common-bucket FX atlases in background behind the Title screen.
+	if FxAtlasStock.prefetch_common_fx() > 0 or FxAtlasStock.pending_count() > 0:
+		_fx_common_prefetched = true
 
 
 # --check-export (run on the exported build): no test trees in the package, and the real parts of the game are in it
@@ -421,14 +434,15 @@ static func _require_asset(path: String, kind: String, bad: Array) -> void:
 
 static func _check_weapons(dir: String, bad: Array) -> void:
 	# Read the bake lists, since enumerating the package alone misses a whole dropped kind.
+	var retired: Dictionary = load("res://fx/layers/book.gd").RETIRED_KINDS
 	var kinds := {"impact": true, "muzzle": true}
 	for suffix in ["", "_lw_impact", "_lw_muzzle", "_lw_shield", "_lw_trail"]:
 		var book := _catalog(dir.path_join("bake_manifest" + suffix + ".json"), bad)
 		for key in book:
-			if key.begins_with("lw_"):
+			if key.begins_with("lw_") and not retired.has(key):
 				kinds[key] = true
 	for kind in DirAccess.get_directories_at(dir):
-		if kind.begins_with("lw_"):
+		if kind.begins_with("lw_") and not retired.has(kind):
 			kinds[kind] = true
 	for kind in kinds:
 		for channel in ["color", "flow", "thickness"]:

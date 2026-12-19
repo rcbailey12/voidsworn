@@ -1,4 +1,5 @@
 extends Node
+const SKEEP := preload("res://render/shader_keep.gd")
 # A shared queue survives title, map and battle changes. Each worker owns its
 # local RenderingDevice, compilation, GPU waits, readback, mipmaps and disk I/O.
 # Scene nodes and texture uploads stay on the main thread, behind loading.
@@ -1918,8 +1919,7 @@ func _canvas(code: String, params: Dictionary, size: Vector2i, job: Dictionary =
 	var out_fmt: Image.Format = Image.FORMAT_RGBAH if use_hdr else Image.FORMAT_RGBA8
 	code = _bake_target_code(code, use_hdr)
 	var strips := maxi(2, ceili(size.y / 32.0))
-	var sh := Shader.new()
-	sh.code = code
+	var sh: Shader = SKEEP.of(code)
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
 	for k in params:

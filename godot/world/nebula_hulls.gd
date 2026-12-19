@@ -3,6 +3,7 @@ extends Node
 # including ships added after battle warmup. No assets or saved resources are rewritten.
 const RIM := preload("res://render/look_rim.gd")
 const MESH_WATCH := preload("res://render/mesh_watch.gd")
+const SKEEP := preload("res://render/shader_keep.gd")
 
 var _fog_variants: Dictionary[Shader, Shader] = {}
 
@@ -36,8 +37,6 @@ func _material(mat: Material) -> void:
 		var source: Shader = mat.shader
 		if not source.code.contains("fog_disabled") and source.code.contains("shader_type spatial;"):
 			if not _fog_variants.has(source):
-				var variant := source.duplicate() as Shader
-				variant.code = source.code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;")
-				_fog_variants[source] = variant
+				_fog_variants[source] = SKEEP.of(source.code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode fog_disabled;"))
 			mat.shader = _fog_variants[source]
 	if mat.next_pass != null: _material(mat.next_pass)

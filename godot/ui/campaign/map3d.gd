@@ -76,6 +76,7 @@ var intel
 var sys                       # map3d_system.gd
 var props                     # map3d_props.gd (stations, gantries, dock frames, drones, asteroids at full finish)
 var _wreck_assets := {}       # code, manifest section and path -> validated resource or null
+var _prefetched_fleet_scenes: Array[String] = []   # issue 1542: speculative player fleet scene prefetches
 var _lane_samples := {}       # one current world-space curve per destination
 var _text_widths := {}
 var _drones: Array = []       # [node, center, radius, speed, phase, height]
@@ -165,6 +166,7 @@ var _exit_gate_marker_pos := Vector2.ZERO
 var _exit_gate_marker_drawn := false
 
 func _exit_tree() -> void:
+	_retire_fleet_prefetches()
 	_dead_hull_shaders.clear()
 	_wreck_assets.clear()
 	_lane_samples.clear()
@@ -1642,9 +1644,47 @@ func _paint_lanes() -> void:
 		if _flying and k == str(R.get("pos")) + ">" + _flight_id: col = for_screen(Color(GS.MAP_EMBER, 1.0)); w = LANE_NEXT
 		L["mat"].set_shader_parameter("col", col); L["mat"].set_shader_parameter("px", w * kk)
 
+func _prefetch_fleet_scenes(C) -> void:
+	if C == null or not (C.RUN is Dictionary) or not (C.RUN.get("fleet") is Array):
+		return
+	if not ResourceLoader.exists(SHIP_VIEW):
+		return
+	var SV = load(SHIP_VIEW)
+	var paths: Array[String] = []
+	var seen := {}
+	for s in C.RUN["fleet"]:
+		if not (s is Dictionary):
+			continue
+		var tpl := str(s.get("tpl", ""))
+		var hull: Dictionary = C.HULLS.get(tpl, {}) if C.HULLS is Dictionary else {}
+		var cls := str(hull.get("cls", s.get("cls", "Frigate")))
+		var fac := str(C.factionOfTpl(tpl)) if not tpl.is_empty() else str(C.RUN.get("fac", "sunward"))
+		var unit := {"fac": fac, "cls": cls, "tpl": tpl}
+		var p: String = SV.hull_path(unit)
+		if not p.is_empty() and not seen.has(p):
+			seen[p] = true
+			paths.append(p)
+	if paths.is_empty():
+		return
+	var started: Array[String] = SV.prefetch_ship_scenes(paths)
+	for p in started:
+		if not (p in _prefetched_fleet_scenes):
+			_prefetched_fleet_scenes.append(p)
+
+
+func _retire_fleet_prefetches() -> void:
+	if _prefetched_fleet_scenes.is_empty():
+		return
+	var targets := _prefetched_fleet_scenes.duplicate()
+	_prefetched_fleet_scenes.clear()
+	if ResourceLoader.has_cached(SHIP_VIEW):
+		load(SHIP_VIEW).retire_prefetched_scenes(targets)
+
+
 func _arrive(new_sector: bool) -> void:   # the camera starts leaning on where the fleet is and settles back over the chart
 	var C = _C()
 	if C == null or C.RUN == null: return
+	_prefetch_fleet_scenes(C)
 	_arrive_t = 0.0
 	_uz_t = 1.0; _pan_t = Vector3.ZERO
 	if _reduce_motion():

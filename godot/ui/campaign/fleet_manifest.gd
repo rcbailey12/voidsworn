@@ -89,6 +89,7 @@ func picture(ship: Dictionary, rect: Rect2, parent: Control) -> void:
 		words("Model unavailable", rect, 17, GS.TEXT2, null, parent); return
 	var tr = TextureRect.new(); tr.texture = art["texture"]; tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; tr.mouse_filter = MOUSE_FILTER_IGNORE; at(tr, rect, parent)
+	Portrait.bind_target(art, tr)
 
 func build() -> void:
 	head("Fleet", Rect2(72, 38, 400, 78), 52)

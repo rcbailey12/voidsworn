@@ -1422,9 +1422,17 @@ func _wreck_hulk_codes() -> Array:
 func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 	var build_id := built
 	var headless := DisplayServer.get_name() == "headless"
+	var pending_draw: Array = []   # [{"node": Node3D, "stock": Dictionary}]
+	var at := cam.global_transform * Vector3(0, 0, -30)
 	for code: String in _wreck_hulk_codes():
 		if _warm_hulks.has(code):
 			continue
+		if _parked() or build_id != built or not keep_going.call():
+			for entry in pending_draw:
+				var pn: Node3D = entry["node"]
+				if is_instance_valid(pn):
+					pn.hide()
+			return
 		var stock: Dictionary = {}
 		var key := SV.hull_asset_key(code) if stage_hulk_stock else ""
 		if not key.is_empty():
@@ -1445,22 +1453,31 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 			node.hide()
 			props.add_child(node)
 			continue
-		var at := cam.global_transform * Vector3(0, 0, -30)
 		node.transform = Transform3D(Basis.from_scale(_hulk_scale(node)), props.to_local(at))
 		props.add_child(node)
 		BV.fit_hulk(node, at - Vector3.UP * 2.0)
-		for i in 2:
-			if headless:
-				await get_tree().process_frame
-			else:
-				await RenderingServer.frame_post_draw
-			if _parked() or build_id != built or not keep_going.call():
-				if is_instance_valid(node):
-					node.hide()
-				return
-		node.hide()
-		if not stock.is_empty():
-			stock["drawn"] = true
+		pending_draw.append({"node": node, "stock": stock})
+	if pending_draw.is_empty():
+		return
+	# Issue 1542: batch all un-drawn wreck hulks into one shared 2-frame warm draw instead of serial per-hulk fences.
+	for i in 2:
+		if headless:
+			await get_tree().process_frame
+		else:
+			await RenderingServer.frame_post_draw
+		if _parked() or build_id != built or not keep_going.call():
+			for entry in pending_draw:
+				var pn: Node3D = entry["node"]
+				if is_instance_valid(pn):
+					pn.hide()
+			return
+	for entry in pending_draw:
+		var pn: Node3D = entry["node"]
+		if is_instance_valid(pn):
+			pn.hide()
+		var st: Dictionary = entry["stock"]
+		if not st.is_empty():
+			st["drawn"] = true
 
 
 # the faction of unit `id` ("" when the view has no such unit), so a ship that dies leaves its own faction's hulk

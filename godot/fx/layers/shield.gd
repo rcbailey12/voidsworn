@@ -20,6 +20,7 @@ extends RefCounted
 
 const FXW := preload("res://fx/fx_weapons.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const SKEEP := preload("res://render/shader_keep.gd")
 const BOOK := preload("res://fx/layers/book.gd")
 const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 
@@ -89,16 +90,14 @@ static func impact(fx, lk: String, w: int, Tg, tg: Dictionary, T: float, dir: Ve
 # Additive emissive shader for shield flashes, break rings, hex tiles, and shield threads (issue 3323 run 2):
 # avoids blend_mix smoke discs, keeps saturated faction tint without neutral white bleaching, draws at exact extent,
 # and supports conformal shield-surface orientation/curvature (surface_mode > 0.5) with zero extra shaders.
-static func _emissive_shader(fx) -> Shader:
-	if not fx.dstate.has("shield_emissive_shader"):
-		FXW._weapon_shader(fx)
-		var code: String = fx.dstate["weapon_flipbook_code"]
-		code = SH.patch(code, "render_mode unshaded,", "render_mode unshaded, blend_add,")
-		code = SH.patch(code, "uniform float intensity = 1.0;",
-			"uniform float intensity = 1.0;\nuniform float surface_mode = 0.0;\nuniform vec2 dome_curve = vec2(0.0);\nuniform float max_extent = 0.0;")
-		code = SH.patch(code, "float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX)) * 1.45;",
-			"float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));")
-		code = SH.patch(code, "POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);", """if (surface_mode > 0.5) {
+static func emissive_shader_code(weapon_code: String, compat := false) -> String:
+	var code: String = weapon_code
+	code = SH.patch(code, "render_mode unshaded,", "render_mode unshaded, blend_add,")
+	code = SH.patch(code, "uniform float intensity = 1.0;",
+		"uniform float intensity = 1.0;\nuniform float surface_mode = 0.0;\nuniform vec2 dome_curve = vec2(0.0);\nuniform float max_extent = 0.0;")
+	code = SH.patch(code, "float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX)) * 1.45;",
+		"float size = max(extent, px_world(min_pixels, -view_c.z, PROJECTION_MATRIX));")
+	code = SH.patch(code, "POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);", """if (surface_mode > 0.5) {
 		float s_sz = max_extent > 0.001 ? min(size, max_extent) : size;
 		vec2 lxy = vec2(VERTEX.x, VERTEX.y) * s_sz;
 		float sag = min(0.5 * (lxy.x * lxy.x * dome_curve.x + lxy.y * lxy.y * dome_curve.y), s_sz * 0.45);
@@ -109,7 +108,7 @@ static func _emissive_shader(fx) -> Shader:
 	} else {
 		POSITION = PROJECTION_MATRIX * vec4(view_c + vec3(offset, 0.0), 1.0);
 	}""")
-		code = SH.patch(code, "vec2 uv = atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw;", """vec2 base_uv = UV;
+	code = SH.patch(code, "vec2 uv = atlas_rect.xy + vec2(UV.x, mix(UV.y, 1.0 - UV.y, directional)) * atlas_rect.zw;", """vec2 base_uv = UV;
 	float in_uv = 1.0;
 	if (surface_mode > 0.5) {
 		float cs = cos(spin);
@@ -119,16 +118,21 @@ static func _emissive_shader(fx) -> Shader:
 		in_uv = step(0.0, base_uv.x) * step(base_uv.x, 1.0) * step(0.0, base_uv.y) * step(base_uv.y, 1.0);
 	}
 	vec2 uv = atlas_rect.xy + vec2(base_uv.x, mix(base_uv.y, 1.0 - base_uv.y, directional)) * atlas_rect.zw;""")
-		code = SH.patch(code, "vec3 core = mix(weapon_tint, vec3(0.9), age * 0.45);",
-			"vec3 core = mix(weapon_tint, weapon_tint * 0.78 + vec3(0.22), (1.0 - age) * 0.25);")
-		code = SH.patch(code, "ALBEDO = smoke * (1.0 - plasma) * power * fx_gain;", "ALBEDO = vec3(0.0);")
-		code = SH.patch(code, "ALBEDO += core * (0.9 + gas.r * 1.6) * pulse * power * fx_gain;",
-			"ALBEDO += core * (0.45 + gas.r * 1.35) * (1.0 - smoothstep(0.10, 0.95, age)) * power * fx_gain;")
-		code = SH.patch(code, "ALPHA *= mix(fac_smoke, 1.0, keep);",
-			"ALBEDO *= clamp(ALPHA * in_uv, 0.0, 1.0); ALPHA = 1.0;")
-		var sh := Shader.new()
-		sh.code = ("#define COMPAT\n" if fx.compat else "") + code
-		fx.dstate["shield_emissive_shader"] = sh
+	code = SH.patch(code, "vec3 core = mix(weapon_tint, vec3(0.9), age * 0.45);",
+		"vec3 core = mix(weapon_tint, weapon_tint * 0.78 + vec3(0.22), (1.0 - age) * 0.25);")
+	code = SH.patch(code, "ALBEDO = smoke * (1.0 - plasma) * power * fx_gain;", "ALBEDO = vec3(0.0);")
+	code = SH.patch(code, "ALBEDO += core * (0.9 + gas.r * 1.6) * pulse * power * fx_gain;",
+		"ALBEDO += core * (0.45 + gas.r * 1.35) * (1.0 - smoothstep(0.10, 0.95, age)) * power * fx_gain;")
+	code = SH.patch(code, "ALPHA *= mix(fac_smoke, 1.0, keep);",
+		"ALBEDO *= clamp(ALPHA * in_uv, 0.0, 1.0); ALPHA = 1.0;")
+	return ("#define COMPAT\n" if compat else "") + code
+
+
+static func _emissive_shader(fx) -> Shader:
+	if not fx.dstate.has("shield_emissive_shader"):
+		FXW._weapon_shader(fx)
+		var full_code := emissive_shader_code(fx.dstate["weapon_flipbook_code"], fx.compat)
+		fx.dstate["shield_emissive_shader"] = SKEEP.of(full_code)
 	return fx.dstate["shield_emissive_shader"]
 
 

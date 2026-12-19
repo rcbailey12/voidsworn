@@ -325,8 +325,9 @@ static func _resolve_manifest_assets(all_files: Dictionary, reached: Dictionary,
 		for stem in FACTION_STEMS:
 			_record_ref("res://portraits/nemesis/frame_" + stem + ".png", "res://portraits/portraits.gd (hunter frame)", all_files, reached, missing, queue)
 
-	# 4. Weapon atlas bake manifests (main/main.gd:412-425)
+	# 4. Weapon atlas bake manifests (main/main.gd:422-436; skip LW_BOOK.RETIRED_KINDS purged from export_presets.cfg)
 	if reached.has("res://main/main.gd"):
+		var retired: Dictionary = load("res://fx/layers/book.gd").RETIRED_KINDS
 		var weapon_dir := "res://fx/atlases/weapons"
 		var kinds := {"impact": true, "muzzle": true}
 		for suffix in ["", "_lw_impact", "_lw_muzzle", "_lw_shield", "_lw_trail"]:
@@ -335,8 +336,9 @@ static func _resolve_manifest_assets(all_files: Dictionary, reached: Dictionary,
 			var book = _read_json(bpath, manifest_overrides)
 			if book is Dictionary:
 				for key in book:
-					if str(key).begins_with("lw_"):
-						kinds[str(key)] = true
+					var ks := str(key)
+					if ks.begins_with("lw_") and not retired.has(ks):
+						kinds[ks] = true
 		for kind in kinds:
 			for channel in ["color", "flow", "thickness"]:
 				_record_ref(weapon_dir.path_join("%s/%s_%s.png" % [kind, kind, channel]), "res://main/main.gd (_check_weapons " + kind + ")", all_files, reached, missing, queue)
@@ -535,9 +537,16 @@ func _check_export_reachability() -> int:
 			printerr("FAIL: shadowed gen/hulls path not excluded by export_presets.cfg: ", excluded_gen)
 			errors += 1
 	for kept_gen in ["res://gen/manifest.json", "res://gen/ships/V14_23.scn", "res://gen/tex/V14_23_base.res",
-			"res://gen/rocks/RST_01.res", "res://gen/damage/V14_23_damage.scn", "res://gen/wreck/V14_23_wreck.scn"]:
+			"res://gen/rocks/RST_01.res", "res://gen/sky.res", "res://gen/shaders/index.json",
+			"res://gen/damage/V14_23_damage.scn", "res://gen/wreck/V14_23_wreck.scn"]:
 		if GRAPH.excluded(kept_gen, patterns):
 			printerr("FAIL: required gen path excluded by export_presets.cfg: ", kept_gen)
+			errors += 1
+	var retired_kinds: Dictionary = load("res://fx/layers/book.gd").RETIRED_KINDS
+	for rkind in retired_kinds:
+		var rpath := "res://fx/atlases/weapons/%s/%s_color.png" % [str(rkind), str(rkind)]
+		if not GRAPH.excluded(rpath, patterns):
+			printerr("FAIL: retired lw_* atlas not excluded by export_presets.cfg: ", rpath)
 			errors += 1
 
 	# 5. Negative self-tests: excluding reachable runtime, pack-job, or manifest-derived assets must fail loudly.

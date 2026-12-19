@@ -786,6 +786,15 @@ static func texture_mean(m: BaseMaterial3D) -> Color:
 	var t := m.albedo_texture
 	if t == null:
 		return Color.WHITE
+	# Issue 1542: use offline-stamped albedo_mean metadata first to avoid GPU readback stalls (t.get_image()).
+	if m.has_meta("albedo_mean"):
+		var stamped = m.get_meta("albedo_mean")
+		if stamped is Color:
+			return stamped
+	if t.has_meta("albedo_mean"):
+		var stamped_t = t.get_meta("albedo_mean")
+		if stamped_t is Color:
+			return stamped_t
 	var key: String = t.resource_path if t.resource_path != "" else str(t.get_instance_id())
 	if _tex_mean.has(key):
 		return _tex_mean[key]
