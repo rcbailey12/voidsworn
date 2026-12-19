@@ -18,6 +18,7 @@ extends SceneTree
 #    crosswise seam opens its bay the same way, and its lance kill stays a clean cut in two.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const CUT_CACHE := preload("res://fx/fx_death_cut_cache.gd")
 const BREAKUP := preload("res://fx/breakup_profile.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
@@ -724,6 +725,20 @@ static func _build_frigate_slab_scene(tag: String, skin_ratio := 0.00631) -> Nod
 	return root_n
 
 
+func _check_open_bay_cache(job: Dictionary, pieces: Array) -> void:
+	var work := DEATH.CutWork.new()
+	work.inputs = job
+	work.skip_lods()
+	var payload := DEATH._disk_payload(work, pieces)
+	_check(CUT_CACHE.valid_payload(payload), "the open-bay frigate cut passes disk validation")
+	var key := CUT_CACHE.key_for({"escort": "meridian"})
+	var packed := CUT_CACHE.pack(key, payload)
+	var decoded: Array = bytes_to_var(packed) if not packed.is_empty() else []
+	_check(decoded.size() == 3 and decoded[1] == key and CUT_CACHE.valid_payload(decoded[2])
+		and decoded[2]["pieces"].size() == pieces.size() and decoded[2]["pieces"][0].get("small_open_bay") == true,
+		"the packed frigate cut unpacks with its small_open_bay flag")
+
+
 func _test_meridian_small_open_bay_frigate_tear() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -787,6 +802,7 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 	var plan_f: Dictionary = job_ser.get("plan", {})
 	var brs_f: Array = plan_f.get("breaks", [])
 	var pcs_f: Array = job_ser.get("out", []) if job_ser.get("out") is Array else []
+	_check_open_bay_cache(job_ser, pcs_f)
 	_check(brs_f.size() == 1 and not (brs_f[0] as Dictionary).has("path"),
 		"Meridian Frigate breaks out of straight collar path into skewed jagged break")
 	_check(float(job_ser.get("wreck_skin", 0.0)) >= float(s_frig.hull.L) * 0.0109,

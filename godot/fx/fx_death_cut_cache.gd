@@ -458,7 +458,7 @@ const PIECE_REQUIRED := {"surfs": "surfs", "pts": "points", "edge": "points", "n
 const PIECE_OPTIONAL := {"cen": "vec3", "hull": "points", "reach": "number", "reach_usec": "int", "cap": "arrays",
 	"lip": "points", "sec_sites": "points", "section_scale": "number", "boundary_edges": "count", "cap_loops": "count",
 	"cap_fallbacks": "count", "rim_loops": "count", "wreck_skin": "number", "cut_uv_scale": "number",
-	"tell_edges": "points", "tell_arrays": "tell"}
+	"tell_edges": "points", "tell_arrays": "tell", "small_open_bay": "bool"}
 # A surface row as fx_death.gd _cut_surface writes it. source_slot (the live mesh and surface a Sunward or Glasswright
 # wreck repaints from) and source_pose (that part's frame) come as a pair: _prepare_wreck_surface reads the pose
 # unguarded once it sees the slot. The label split's joint faces (joint_face, joint, other_piece) never reach the disk.

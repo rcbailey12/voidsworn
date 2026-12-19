@@ -636,7 +636,7 @@ func reset_encounter() -> void:
 
 
 # dstate entries one battle fills (the rest are the session's warm resources: atlases, shaders, stock, pictures)
-const ENCOUNTER_STATE := ["wrecks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
+const ENCOUNTER_STATE := ["wrecks", "riser_marks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
 	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",

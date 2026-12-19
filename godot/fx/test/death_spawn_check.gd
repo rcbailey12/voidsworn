@@ -108,18 +108,25 @@ func _ship(id: String, fac: String, cls: String) -> Node3D:
 # renamed by Godot (a second "fx_baked_cool" becomes "@MeshInstance3D@N"), so identify pictures by their metadata.
 func _scan() -> void:
 	for node in fx.get_children():
-		if not (node is MeshInstance3D):
+		if not (node is MeshInstance3D) or not node.get_meta("pic_live", true):
 			continue
 		var kind := ""
 		if node.has_meta("fx_picture_kind"):
 			kind = String(node.get_meta("fx_picture_kind"))
 		elif String(node.name).begins_with("fx_baked_"):
 			kind = String(node.name).trim_prefix("fx_baked_")
-		elif node.material_override is ShaderMaterial and (node.material_override as ShaderMaterial).get_shader_parameter("extent") != null:
-			# The code before issue 354 has no picture metadata, and Godot renames a duplicate sibling, so read the
-			# kind from the shader it was built with.
+		elif node.material_override is ShaderMaterial:
+			# Before issue 354 a renamed sibling had only its shader to identify it. Weapon gas shares
+			# those uniforms, but muzzle heat and impact threads are not baked death flashes or vents.
+			var key := str(node.get_meta("pic_key", ""))
+			if key.begins_with("wgas|") or key.begins_with("wgas_add|"): continue
 			var m := node.material_override as ShaderMaterial
-			kind = "vent" if float(m.get_shader_parameter("directional")) > 0.5 else ("flash" if float(m.get_shader_parameter("plasma")) > 0.5 else "cool")
+			if m.get_shader_parameter("extent") == null: continue
+			var directional = m.get_shader_parameter("directional")
+			var plasma = m.get_shader_parameter("plasma")
+			if not (directional is float or directional is int) or not (plasma is float or plasma is int):
+				continue
+			kind = "vent" if float(directional) > 0.5 else ("flash" if float(plasma) > 0.5 else "cool")
 		if kind == "":
 			continue
 		var seen := false
@@ -129,7 +136,8 @@ func _scan() -> void:
 				break
 		if seen:
 			continue
-		pictures.append({"node": node, "kind": kind, "root": _picture_root(node), "frame": node.get_meta("spawn_frame", null)})
+		var frame = node.get_meta("spawn_frame") if node.has_meta("spawn_frame") else null
+		pictures.append({"node": node, "kind": kind, "root": _picture_root(node), "frame": frame})
 
 
 # The root is worked out from the picture as it is drawn, never from the spawn bookkeeping: the vent's visible gas

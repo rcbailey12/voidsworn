@@ -422,6 +422,35 @@ func _generations(world: Node3D) -> void:
 	await process_frame
 
 
+# Wrap the real plate ring between two ticks of the same dissolve, without a park between throws.
+func _recycled_plate(world: Node3D) -> void:
+	var fx = _fx(world)
+	DEATH.spawn_debris(fx, Vector3.ZERO, Vector3.ZERO, 2, 0.5, 0.0, {"gen": 1})
+	DEATH.spawn_debris(fx, Vector3.ZERO, Vector3.ZERO, DEATH.DEBRIS_CAP - 2, 0.5)
+	var plate: RigidBody3D = fx.dstate["debris"][0]
+	var mesh := plate.get_node("mesh") as MeshInstance3D
+	var parked := fx.dstate["debris"][1].get_node("mesh") as MeshInstance3D
+	var w := {"fate": "clear", "gen": 1, "nodes": [], "lights": [], "t0": fx.now - BREAKUP.CLEAR_LIFE_S + 0.25}
+	fx.dstate["wrecks"].append(w)
+	DEATH._age_clear_wrecks(fx)
+	check(mesh.transparency > 0.5 and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		"a dissolving plate has lost its shadow before the ring wraps")
+	DEATH.spawn_debris(fx, Vector3.ZERO, Vector3.ZERO, 1, 0.5, 0.0, {"gen": 2})
+	check(plate.get_meta("debris_piece")["gen"] == 2 and mesh.transparency == 0.0
+		and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "reuse restores opacity and shadows")
+	fx.now += 0.1
+	DEATH._age_clear_wrecks(fx)
+	check(mesh.transparency == 0.0 and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		"the old wreck's next fade leaves the recycled plate alone")
+	fx.now += 0.2
+	DEATH._age_clear_wrecks(fx)
+	check(plate.visible and not parked.get_parent().visible and parked.transparency == 0.0
+		and parked.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		"retirement parks and resets only the old wreck's remaining plate")
+	fx.queue_free()
+	await process_frame
+
+
 # 6. the marker
 func _marks(fx) -> Array:
 	return fx.phys_root.get_children().filter(func(n): return (n as Node).name.begins_with("fx_riser_mark") and not n.is_queued_for_deletion())
@@ -455,8 +484,7 @@ func _riser(world: Node3D) -> void:
 			await _steps(fx, 10)
 			check(_marks(fx).size() == 1, "a second rise is marked again")
 			fx.reset_encounter()
-			await _steps(fx, 2)
-			check(_marks(fx).is_empty() and (fx.dstate.get("riser_marks", {}) as Dictionary).is_empty(), "leaving the battle takes it away")
+			check(_marks(fx).is_empty() and not fx.dstate.has("riser_marks"), "reset drops the marker and ship before another step")
 		fx.queue_free()
 		await process_frame
 	# with no word from the caller the battle's own unit row answers, and a rise the rules call off takes the marker with it
@@ -479,6 +507,12 @@ func _riser(world: Node3D) -> void:
 	host.get("VU")["v"] = {"dead": true, "rising": null}
 	await _steps(fx, 30)
 	check(_marks(fx).is_empty(), "a rise the rules call off takes the marker with it")
+	host.get("VU")["v"]["rising"] = 4
+	DEATH._watch_riser(fx, fx.ship("v"))
+	DEATH._update_riser_marks(fx)
+	check(_marks(fx).size() == 1, "a marker is live when the stage parks")
+	fx.park_encounter()
+	check(_marks(fx).is_empty() and not fx.dstate.has("riser_marks"), "parking drops the marker and ship before another step")
 	host.queue_free()
 	await process_frame
 
@@ -492,6 +526,7 @@ func _run() -> void:
 	await _clear_wreck(world)
 	await _hulk(world)
 	await _generations(world)
+	await _recycled_plate(world)
 	await _riser(world)
 	world.queue_free()
 	await process_frame

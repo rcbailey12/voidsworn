@@ -461,6 +461,8 @@ func _warmed_late_hit() -> void:
 	var held_x: float = (plan["breaks"][held]["at"] as Vector3).x if held >= 0 and not plan.is_empty() else INF
 	check(absf(crack_x - 4.0) < 0.3, "warmed: killed by a hit at +7, the first crack moves to the +4 joint (%.2f)" % crack_x)
 	check(str(s.get_meta("death_breakup", "")) == "two" and glued and n == 3 and absf(held_x + 4.0) < 0.3, "warmed: and a two breakup still happens, held at the -4 joint (%s, glued %s, %d pieces, held at %.2f)" % [str(s.get_meta("death_breakup", "")), glued, n, held_x])
+	# Return the still-attached pictures while their pool can accept children, before the world exits the tree.
+	fx.park_encounter()
 	world.queue_free()
 	await process_frame
 

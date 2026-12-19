@@ -1260,6 +1260,15 @@ func _start_bench_turn(row: Dictionary) -> void:
 		{"mass": mass_k, "thrusters": true, "duration": turn_dur})
 
 
+# Stand in for the battle's wreck event so late stills show the hulk resting inside its hex.
+func _moment_death(row: Dictionary, cause: String) -> void:
+	var target = fx.ship("T")
+	var rises := bool(row.get("rises", false))
+	if target != null and target.death_big and not rises and not bool(row.get("clear", false)):
+		fx.anchor_wreck("T", T.global_position, HEX_S * 0.8)
+	fx.death("T", cause, {"rises": rises})
+
+
 func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: String, keep := true) -> bool:
 	var id := str(row["id"])
 	var strict := bool(row.get("strict", false)) or args.has("strict-moments")
@@ -1496,7 +1505,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			death_hit = [hit.x, hit.y, hit.z]
 			target.set_meta("breakup_force", str(row["breakup_force"]))
 		_log("%s: death call at %.2f (step %d)" % [id, fx.now, steps])   # issue 1236: one line a death row
-		fx.death("T", str(row.get("cause", "blast")))
+		_moment_death(row, str(row.get("cause", "blast")))
 		if row.has("breakup_force"):
 			death_breakup = str(target.get_meta("death_breakup", ""))
 			if death_breakup != str(row["breakup_force"]):
@@ -1763,7 +1772,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			fatal_at = INF
 			if cut != "":
 				_moment_cut("kill")
-			fx.death("T", fatal)
+			_moment_death(row, fatal)
 			if death_audio != null:
 				death_audio.watch("T", T.global_position)
 		if w["anchor"] == "core":

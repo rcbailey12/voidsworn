@@ -863,8 +863,11 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 		b.sleeping = false
 		b.visible = true
 		awake[b] = fx.now
-		(b.get_node("mesh") as MeshInstance3D).transparency = 0.0   # a recycled plate may have been dissolving
-		DEBRIS.dress_plate(fx, b.get_node("mesh") as MeshInstance3D, piece, _debris_rim(piece))
+		# The ring can reuse a dissolving plate without parking it first.
+		var mesh := b.get_node("mesh") as MeshInstance3D
+		mesh.transparency = 0.0
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		DEBRIS.dress_plate(fx, mesh, piece, _debris_rim(piece))
 
 
 # Issue 3064 (Artoo on PR 3083): a battle stage kept between encounters (issue 3055) parks its plates. Each goes back to
@@ -872,6 +875,9 @@ static func _spawn_debris_inner(fx, pos: Vector3, vel: Vector3, count: int, size
 # dropped, so the next battle can never show an old plate or hold an old ship's textures.
 static func park_debris(fx) -> void:
 	var st: Dictionary = fx.dstate
+	for id in st.get("riser_marks", {}).keys():
+		_drop_riser_mark(fx, id)
+	st.erase("riser_marks")
 	for b in st.get("debris", []):
 		if is_instance_valid(b): _park_plate(fx, b)
 	st.erase("body_plate_materials")
@@ -890,6 +896,7 @@ static func _park_plate(fx, rb: RigidBody3D) -> void:
 	if mesh != null:
 		mesh.material_override = fx.dstate.get("debris_mat")
 		mesh.transparency = 0.0
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mesh.remove_meta("debris_finish")
 
 
@@ -12860,12 +12867,18 @@ static func _age_clear_wrecks(fx) -> void:
 			if not w.has("fading"): w["fading"] = _dissolving_parts(fx, w)
 			var shown := 1.0 - smoothstep(BREAKUP.CLEAR_FADE_S, BREAKUP.CLEAR_LIFE_S, age)
 			for mi in w["fading"]:
-				if not is_instance_valid(mi): continue
-				mi.transparency = 1.0 - shown
-				if shown < 0.5: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if is_instance_valid(mi): _fade_part(mi, shown)
+			# A plate can change owners between ticks. Only the hull and chips belong in the cached list.
+			for b in _plates_of(fx, int(w["gen"])):
+				_fade_part(b.get_node("mesh"), shown)
 
 
-# Every hull part of a clear wreck, its chips and its plates, at the moment it starts to dissolve. The fade is the engine's
+static func _fade_part(mi: MeshInstance3D, shown: float) -> void:
+	mi.transparency = 1.0 - shown
+	if shown < 0.5: mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+# Every hull part and chip of a clear wreck at the moment it starts to dissolve. The fade is the engine's
 # own per-part transparency, set on these parts only: live hulls keep their opaque shader and early depth test, and no
 # shader is added. Each main part first lays down its own depth (_depth_prime), so the plating fades as one skin and the
 # decks behind it do not show through.
@@ -12875,8 +12888,6 @@ static func _dissolving_parts(fx, w: Dictionary) -> Array:
 		if is_instance_valid(nd): _collect_skins(nd, out)
 	if fx.quality != "low":
 		for mi: MeshInstance3D in out: _depth_prime(fx, mi)
-	for b in _plates_of(fx, int(w["gen"])):
-		out.append(b.get_node("mesh"))
 	return out
 
 
@@ -12914,12 +12925,30 @@ const RISER_PULSE_S := 2.4
 const RISER_RING := 5.2   # the ring's radius in world units: inside a hex (10 to its corner), outside a frigate's beam
 
 
+# Both encounter exits discard the marks table before reset parks debris. Each entry owns its visual so dropping
+# the table also queues the node for deletion, even on a parked stage that will never step again.
+class RiserMark extends RefCounted:
+	var ship
+	var gen: int
+	var at: Vector3
+	var node: Node3D
+	var next: float
+	var born: float
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_PREDELETE and is_instance_valid(node): node.queue_free()
+
+
 static func _watch_riser(fx, s) -> void:
 	if s.faction != "eclipse" or s.squadron or not is_instance_valid(s.root): return
 	_drop_riser_mark(fx, s.id)
 	var marks: Dictionary = fx.dstate.get_or_add("riser_marks", {})
-	marks[s.id] = {"ship": s, "gen": int(s.get_meta("death_gen", -1)), "at": s.root.global_position, "node": null,
-		"next": fx.now, "born": fx.now}
+	var mark := RiserMark.new()
+	mark.ship = s
+	mark.gen = int(s.get_meta("death_gen", -1))
+	mark.at = s.root.global_position
+	mark.next = fx.now
+	marks[s.id] = mark
 
 
 # 1: it will rise. 0: it will not. -1: the battle has not played this death into its view yet.
@@ -12937,23 +12966,23 @@ static func _riser_answer(fx, s) -> int:
 static func _update_riser_marks(fx) -> void:
 	var marks: Dictionary = fx.dstate.get("riser_marks", {})
 	for id in marks.keys():
-		var mark: Dictionary = marks[id]
-		var s = mark["ship"]
-		if not is_same(fx.ships.get(id), s) or not s.dead or int(s.get_meta("death_gen", -1)) != int(mark["gen"]):
+		var mark: RiserMark = marks[id]
+		var s = mark.ship
+		if not is_same(fx.ships.get(id), s) or not s.dead or int(s.get_meta("death_gen", -1)) != mark.gen:
 			_drop_riser_mark(fx, id)
 			continue
-		if fx.now >= float(mark["next"]):
-			mark["next"] = fx.now + RISER_POLL_S
+		if fx.now >= mark.next:
+			mark.next = fx.now + RISER_POLL_S
 			var answer := _riser_answer(fx, s)
 			if answer == 0:
 				_drop_riser_mark(fx, id)
 				continue
-			if answer == 1 and not is_instance_valid(mark["node"]):
-				mark["node"] = _riser_mark(fx, mark["at"])
-				mark["born"] = fx.now
-		var node = mark["node"]
+			if answer == 1 and not is_instance_valid(mark.node):
+				mark.node = _riser_mark(fx, mark.at)
+				mark.born = fx.now
+		var node := mark.node
 		if not is_instance_valid(node): continue
-		var age: float = fx.now - float(mark["born"])
+		var age: float = fx.now - mark.born
 		var glow := 0.85
 		if not fx.reduce_motion and not fx.reduce_flashing: glow = 0.75 + 0.25 * sin(TAU * age / RISER_PULSE_S)
 		glow *= smoothstep(0.0, 0.5, age)
@@ -12997,9 +13026,6 @@ static func _riser_mark(fx, at: Vector3) -> Node3D:
 
 static func _drop_riser_mark(fx, id: String) -> void:
 	var marks: Dictionary = fx.dstate.get("riser_marks", {})
-	if not marks.has(id): return
-	var node = marks[id]["node"]
-	if is_instance_valid(node): node.queue_free()
 	marks.erase(id)
 
 
