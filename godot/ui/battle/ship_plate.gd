@@ -137,16 +137,24 @@ func present_live(base: Dictionary, up: bool, disabled: bool, crippled: bool, sp
 			"hunter": base["hunter"],
 			"shield_max": shield_max,
 			"generator_lost": gen_lost,
-			"hull_regen": hull_regen,
-			"reassembly": reassembly,
 		}
+		if base.has("hull_regen"):
+			state["hull_regen"] = hull_regen
+		if base.has("reassembly"):
+			state["reassembly"] = reassembly
 		_base_ref = base
 	else:
 		state["sections"] = sections
 		state["shield_max"] = shield_max
 		state["generator_lost"] = gen_lost
-		state["hull_regen"] = hull_regen
-		state["reassembly"] = reassembly
+		if base.has("hull_regen"):
+			state["hull_regen"] = hull_regen
+		elif state.has("hull_regen"):
+			state.erase("hull_regen")
+		if base.has("reassembly"):
+			state["reassembly"] = reassembly
+		elif state.has("reassembly"):
+			state.erase("reassembly")
 	state["up"] = up
 	state["disabled"] = disabled
 	state["crippled"] = crippled
@@ -195,6 +203,38 @@ func _regen_color() -> Color:
 	return REASSEMBLE_COL if bool(state.get("reassembly", false)) and int(state.get("hull_regen", 0)) <= 0 else REGEN_COL
 
 
+# Right-aligned header segments as [text, Color] pairs so shield counts stay glacier cyan,
+# hull regeneration reads in hull-repair green, and Eclipse RISES always shows even with shields.
+func _header_segments() -> Array:
+	var segs: Array = []
+	var cap: float = float(state.get("shield_max", 0.0))
+	var hr := int(state.get("hull_regen", 0))
+	var re := bool(state.get("reassembly", false))
+	if cap > 0.0:
+		segs.append(["%d / %d" % [roundi(float(state.get("shield", 0.0))), roundi(cap)], GS.GLACIER])
+		if hr > 0:
+			segs.append([" · ", GS.TEXT2])
+			segs.append(["+%d" % hr, REGEN_COL])
+		if re:
+			segs.append([" · ", GS.TEXT2])
+			segs.append(["RISES", REASSEMBLE_COL])
+	else:
+		if hr > 0:
+			segs.append(["+%d/rd" % hr, REGEN_COL])
+		if re:
+			if hr > 0:
+				segs.append([" · ", GS.TEXT2])
+			segs.append(["RISES", REASSEMBLE_COL])
+	return segs
+
+
+func _segments_width(segs: Array) -> float:
+	var total := 0.0
+	for seg in segs:
+		total += _num.get_string_size(str(seg[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x
+	return total
+
+
 func _apply_layout(show_full: bool, zoom: float, ui_scale: float) -> void:
 	full = show_full
 	_zoom = zoom
@@ -213,17 +253,9 @@ func _apply_layout(show_full: bool, zoom: float, ui_scale: float) -> void:
 	var nm := str(state.get("name", ""))
 	if nm != "":
 		var name_need := ceilf(_medium.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(19)).x) + _px(16)
-		var cap: float = float(state.get("shield_max", 0.0))
-		var hr := int(state.get("hull_regen", 0))
-		if cap > 0.0:
-			var count := "%d / %d" % [roundi(float(state.get("shield", 0.0))), roundi(cap)]
-			if hr > 0:
-				count += " · +%d" % hr
-			name_need += ceilf(_num.get_string_size(count, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x) + _px(12)
-		else:
-			var rtag := _regen_tag()
-			if rtag != "":
-				name_need += ceilf(_num.get_string_size(rtag, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x) + _px(12)
+		var segs := _header_segments()
+		if not segs.is_empty():
+			name_need += ceilf(_segments_width(segs)) + _px(12)
 		w = maxf(w, minf(_px(460), name_need))
 	if not parts.is_empty():
 		for part in parts:
@@ -269,22 +301,17 @@ func _draw() -> void:
 	var y := _px(2)
 	var name_w := w
 	var cap: float = state["shield_max"]
-	var hr := int(state.get("hull_regen", 0))
-	if cap > 0.0:
-		var count := "%d / %d" % [roundi(float(state["shield"])), roundi(cap)]
-		if hr > 0:
-			count += " · +%d" % hr
-		var cw := _num.get_string_size(count, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x
-		if cw + _px(50) < w:
-			name_w -= cw + _px(8)
-			_word(count, _num, 17, Vector2(x + w - cw, y), cw + 1, GS.GLACIER)
-	else:
-		var rtag := _regen_tag()
-		if rtag != "":
-			var rw := _num.get_string_size(rtag, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x
-			if rw + _px(50) < w:
-				name_w -= rw + _px(8)
-				_word(rtag, _num, 17, Vector2(x + w - rw, y), rw + 1, _regen_color())
+	var segs := _header_segments()
+	if not segs.is_empty():
+		var total_w := _segments_width(segs)
+		if total_w + _px(50) < w:
+			name_w -= total_w + _px(8)
+			var sx := x + w - total_w
+			for seg in segs:
+				var txt := str(seg[0])
+				var sw := _num.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x
+				_word(txt, _num, 17, Vector2(sx, y), sw + 1.0, seg[1] as Color)
+				sx += sw
 	var name_color := GS.MAP_EMBER if is_up else (GS.HUNTER if state["hunter"] else GS.TEXT)
 	_word(state["name"], _medium, 19, Vector2(x, y), name_w, name_color)
 	y += _row_h(_medium, 19) + _px(2)

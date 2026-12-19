@@ -241,7 +241,7 @@ func _set_cut_pose(pose: Dictionary) -> void:
 
 func focus(p: Vector3, rr := -1.0) -> void:
 	_move_subject = null
-	t = Vector3(p.x, 0.0, p.z)
+	t = Vector3(p.x, maxf(p.y, 0.0), p.z)
 	if rr > 0.0:
 		r = rr
 
@@ -250,7 +250,7 @@ func focus(p: Vector3, rr := -1.0) -> void:
 # there with the camera's slow easing for dur seconds; the zoom is kept unless rr is given (then only pulled in, never out)
 func glide(p: Vector3, dur := 1.1, rr := -1.0) -> void:
 	_move_subject = null
-	t = Vector3(clampf(p.x, -bounds.x, bounds.x), 0.0, clampf(p.z, -bounds.y, bounds.y))
+	t = Vector3(clampf(p.x, -bounds.x, bounds.x), maxf(p.y, 0.0), clampf(p.z, -bounds.y, bounds.y))
 	if rr > 0.0 and rr < r:
 		r = rr
 	slow_until = _clock + dur
@@ -281,9 +281,9 @@ func _step_move_follow(dt: float) -> void:
 	if not is_instance_valid(_move_subject):
 		return
 	var p := _move_subject.global_position
-	p = Vector3(clampf(p.x, -bounds.x, bounds.x), 0.0, clampf(p.z, -bounds.y, bounds.y))
+	p = Vector3(clampf(p.x, -bounds.x, bounds.x), maxf(p.y, 0.0), clampf(p.z, -bounds.y, bounds.y))
 	t = t.lerp(p, 1.0 - exp(-dt * 3.0))
-	t.y = 0.0
+	t.y = maxf(t.y, 0.0)
 
 
 # Split the play rectangle around the HUD panels so framing can use every clear part of the screen.
@@ -321,15 +321,16 @@ func sees_clear(p: Vector3, regions: Array[Rect2]) -> bool:
 
 # Find the smallest horizontal board-plane pan at the planned pose and today's zoom. If the two subjects cannot fit
 # together, keep the first (the acting ship) in view and leave the other to the edge guide.
-# Issue 4129 (#022): project all pan adjustments strictly onto y = 0.0 so repeated clearance pans can never ratchet
-# the camera orbit pivot underground.
+# Issue 4129 (#022): project all pan adjustments strictly onto the horizontal plane (dt.y = 0.0) and clamp
+# t.y >= 0.0 so repeated clearance pans preserve positive ship lift and can never ratchet the pivot underground.
 func keep_clear(subject: Vector3, other: Vector3, regions: Array[Rect2]) -> void:
 	if regions.is_empty():
 		return
-	t.y = 0.0
+	var start_y := maxf(t.y, 0.0)
+	t.y = start_y
 	_set_pose(a, b, r, t, Vector3.ZERO)
 	if is_position_behind(subject):
-		t = clamp_pan_target(Vector3(subject.x, 0.0, subject.z))
+		t = clamp_pan_target(Vector3(subject.x, start_y, subject.z))
 		_set_pose(a, b, r, t, Vector3.ZERO)
 	var horiz_up := Vector3(-cos(a), 0.0, sin(a))
 	var step_y_k := 1.0 / clampf(cos(b) + 0.15, 0.5, 1.0)
@@ -356,9 +357,9 @@ func keep_clear(subject: Vector3, other: Vector3, regions: Array[Rect2]) -> void
 			break
 		var dt := global_basis.x * best.x - horiz_up * (best.y * step_y_k)
 		dt.y = 0.0
-		t = Vector3(t.x + dt.x, 0.0, t.z + dt.z)
+		t = Vector3(t.x + dt.x, start_y, t.z + dt.z)
 		_set_pose(a, b, r, t, Vector3.ZERO)
-	t.y = 0.0
+	t.y = start_y
 	_set_pose(_ca, _cb, _cr, _ct, shake)
 
 
@@ -448,7 +449,7 @@ func pan_by(dx: float, dz: float) -> void:
 
 
 func clamp_pan_target(target: Vector3) -> Vector3:
-	return Vector3(clampf(target.x, -bounds.x, bounds.x), 0.0, clampf(target.z, -bounds.y, bounds.y))
+	return Vector3(clampf(target.x, -bounds.x, bounds.x), maxf(target.y, 0.0), clampf(target.z, -bounds.y, bounds.y))
 
 
 func clamp_zoom_radius(radius: float) -> float:

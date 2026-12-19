@@ -66,9 +66,9 @@ func begin_round(round_num: int) -> void:
 
 
 func begin_turn(round_num := -1) -> void:
-	if round_num >= 0:
-		current_round = round_num
-	turn_shot_cuts = 0
+	if round_num >= 0 and round_num != current_round:
+		begin_round(round_num)
+		return
 	activation_shot_cuts = 0
 	current_activation = ""
 	_clear_chain()
@@ -174,7 +174,7 @@ func release_cut(now: float, count_cooldown := true) -> void:
 # or all-miss routine volleys. Allows meaningful hits, kills, or burst splashes that deal damage.
 static func shot_outcome_allows_cut(kind: String, shots: Array, pd_count: int, hits: Array,
 		kills_target := false, burst := false) -> bool:
-	if kind in ["kill", "nova"] or kills_target:
+	if kind in ["kill", "nova"]:
 		return true
 	var landed := 0
 	for s in shots:
@@ -200,6 +200,8 @@ static func shot_outcome_allows_cut(kind: String, shots: Array, pd_count: int, h
 	# All-miss routine volleys (unless a Spread Pattern burst actually damaged something) never cut in.
 	if effective_hits == 0:
 		return burst and (total_dmg > 0.0 or not hits.is_empty())
+	if kills_target:
+		return true
 	# A zero-damage, non-crit, non-lock routine battery volley is not worth hijacking the camera.
 	if kind == "volley" and total_dmg <= 0.0 and not any_crit and not any_lock and not shots.is_empty() and not hits.is_empty():
 		return false
@@ -214,7 +216,7 @@ static func shot_outcome_allows_cut(kind: String, shots: Array, pd_count: int, h
 func request_shot_cut(kind: String, attacker_id: String, target_id: String, now: float,
 		shots: Array, pd_count: int, hits: Array, kills_target := false,
 		burst := false, routine := true) -> String:
-	var priority := Priority.KILL_BOSS if (kind in ["kill", "nova"] or kills_target) else Priority.SHOT_CUT
+	var priority := Priority.KILL_BOSS if kind in ["kill", "nova"] else Priority.SHOT_CUT
 	if not can_acquire(priority, now, true):
 		return "deny"
 	# Active shot-chain continuation for the same firing ship: hold or gently reframe instead of
@@ -228,7 +230,7 @@ func request_shot_cut(kind: String, attacker_id: String, target_id: String, now:
 		return mode
 	if not shot_outcome_allows_cut(kind, shots, pd_count, hits, kills_target, burst):
 		return "deny"
-	if routine and priority == Priority.SHOT_CUT:
+	if routine and priority == Priority.SHOT_CUT and not kills_target:
 		if activation_shot_cuts >= MAX_SHOT_CUTS_PER_ACTIVATION:
 			return "deny"
 		if turn_shot_cuts >= MAX_SHOT_CUTS_PER_TURN:

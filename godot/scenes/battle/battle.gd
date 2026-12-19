@@ -881,8 +881,8 @@ func _begin(a) -> void:
 	_skipped_camera_kinds.clear()
 	_shot_cut_timer = null
 	cam_director.reset()
+	_reset_batch_callouts()
 	_cine_release()
-	_reset_battle_lens()
 	_end_enemy_follow()
 	_click_q = {}
 	_threat_version = -1
@@ -3218,6 +3218,15 @@ const DEATH_GROUP_BOUNDARIES := ["fire", "round", "side", "activation", "move", 
 	"blink", "command", "command_warning", "order", "risen", "fled"]
 var _death_hits := {}        # this batch only: exact hit by int stamp, or last hull hit by String target id
 var _fatal_hit_stamps := {}  # exact killing contacts, not every hit on a ship that eventually dies this batch
+var _batch_dead := {}        # units already destroyed during the current playback batch
+var _batch_status_seen := {} # deduplicates status_apply / burning callouts per (unit, status) within one batch
+var _batch_callout_seen := {} # consolidates legacy + structured revival/death_save/reflect/self_burn floats per batch
+
+
+func _reset_batch_callouts() -> void:
+	_batch_dead.clear()
+	_batch_status_seen.clear()
+	_batch_callout_seen.clear()
 
 
 func _play_batch(bt: Dictionary) -> void:
@@ -3229,6 +3238,7 @@ func _play_batch(bt: Dictionary) -> void:
 	dying.clear()
 	_death_hits.clear()
 	_fatal_hit_stamps.clear()
+	_reset_batch_callouts()
 	_deaths_left = 0
 	var death_group_ends := {}
 	var last_death := -1
@@ -3269,6 +3279,11 @@ func _play_batch(bt: Dictionary) -> void:
 	var i := 0
 	var pre := {}   # F1: event indexes already played (your wings' moves, flown together)
 	var echo_skip := {}   # issue 3775: event indexes of rules summary floats a volley already drew (volley_echoes)
+	# Pre-scan structured events so legacy rules floats emitted before a buffered structured event are suppressed too.
+	for sidx in evs.size():
+		if str((evs[sidx] as Dictionary).get("t", "")) in ["heal", "reflect", "self_burn", "death_save"]:
+			for sk in _structured_echoes(evs, sidx):
+				echo_skip[sk] = true
 	var death_group: Array[Dictionary] = []
 	_live_cpu_end(live_us, "batch.setup")
 	while i < evs.size():
@@ -3291,7 +3306,7 @@ func _play_batch(bt: Dictionary) -> void:
 			var echoes := volley_echoes(evs, i, j)
 			var grp: Array = []
 			for k in range(i + 1, j):
-				if not echoes.has(k):
+				if not echoes.has(k) and not echo_skip.has(k):
 					grp.append(evs[k])
 			for k in echoes:
 				if int(k) >= j:
@@ -3340,9 +3355,6 @@ func _play_batch(bt: Dictionary) -> void:
 		if e["t"] == "hit":
 			for hk in hit_echoes(evs, i):
 				echo_skip[hk] = true
-		elif e["t"] in ["heal", "reflect", "self_burn", "death_save"]:
-			for sk in _structured_echoes(evs, i):
-				echo_skip[sk] = true
 		if _clock_opening: LoadClock.mark("opening_event:" + str(e["t"]))
 		if e["t"] == "death" and death_group.size() > 1:
 			await _play_death_group(death_group, bt["view"])
@@ -3653,7 +3665,12 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			await wait(220.0)
 		"risen":
 			_reassemble(e, batch_view)
-			_float(e["unit"], "Risen", Color("#ddc4ff"), -30)   # only Eclipse ships rise (legionCan); Eclipse violet, never green (issue 1641)
+			var ruid := str(e.get("unit", ""))
+			_batch_dead.erase(ruid)
+			var rkey := "%s|revive" % ruid
+			if not ruid.is_empty() and not _batch_callout_seen.has(rkey):
+				_batch_callout_seen[rkey] = true
+				_float(e["unit"], "Risen", Color("#ddc4ff"), -30)   # only Eclipse ships rise (legionCan); Eclipse violet, never green (issue 1641)
 			await wait(600.0)
 		"stance":
 			_float(e["unit"], "Wings: %s" % str(e["stance"]), Color("#9fd4ff"), -24)
@@ -3686,7 +3703,9 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				hud.set_chip("")
 				hud.set_phase("player", "")
 			elif not bot and not showcase:
-				cam_director.begin_turn(int(V.get("round", -1)))
+				var cur_r := int(V.get("round", -1))
+				if cur_r >= 0:
+					cam_director.begin_round(cur_r)
 				sfx.turn("enemy")
 				_enemy_phase("")
 		"activation":
@@ -3759,6 +3778,13 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"status_apply":
 			var uid := str(e.get("unit", ""))
 			var sk := str(e.get("kind", "")).to_lower().strip_edges()
+			if sk.is_empty() or _is_unit_dead_for_callout(uid, batch_view):
+				return
+			var norm_sk := "fire" if sk in ["fire", "burning"] else sk
+			var skey := "%s|%s" % [uid, norm_sk]
+			if _batch_status_seen.has(skey):
+				return
+			_batch_status_seen[skey] = true
 			if gfx != null and gfx.has_method("ship"):
 				STATUS_FX.status_apply_cue(gfx, gfx.ship(uid), sk)
 			if sk == "acid" and sfx != null and is_instance_valid(views.get(uid)):
@@ -3820,8 +3846,11 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 			if sfx != null and is_instance_valid(views.get(uid)):
 				sfx.impact("shell", str(VU.get(uid, {}).get("fac", "")), _pos(uid), WeaponWeight.Severity.SOLID, _at_fx, "", rkind, false)
 			if not uid.is_empty():
-				var rtxt := ("Reflected! −%d" % int(round(hull_dmg))) if hull_dmg > 0.0 else "Reflected!"
-				_float(uid, rtxt, Color("#ffe0a8"), -24.0)
+				var rkey := "%s|reflect" % uid
+				if not _batch_callout_seen.has(rkey):
+					_batch_callout_seen[rkey] = true
+					var rtxt := ("Reflected! −%d" % int(round(hull_dmg))) if hull_dmg > 0.0 else "Reflected!"
+					_float(uid, rtxt, Color("#ffe0a8"), -24.0)
 			await wait(100.0)
 		"self_burn":
 			var uid := str(e.get("unit", ""))
@@ -3840,8 +3869,11 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				else:
 					sfx.play("boom_s", {"pos": _pos(uid), "gain": 0.45})
 			if not uid.is_empty():
-				var lbl := ("Acid −%d" % int(round(hull_dmg))) if src == "burn_stays" else ("Coolant −%d" % int(round(hull_dmg)))
-				_float(uid, lbl, Color("#c8e04a") if src == "burn_stays" else Color("#ff7a6e"), -28.0)
+				var sbkey := "%s|self_burn" % uid
+				if not _batch_callout_seen.has(sbkey):
+					_batch_callout_seen[sbkey] = true
+					var lbl := ("Acid −%d" % int(round(hull_dmg))) if src == "burn_stays" else ("Coolant −%d" % int(round(hull_dmg)))
+					_float(uid, lbl, Color("#c8e04a") if src == "burn_stays" else Color("#ff7a6e"), -28.0)
 			await wait(100.0)
 		"death_save":
 			var uid := str(e.get("unit", ""))
@@ -3863,19 +3895,23 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 				else:
 					sfx.play("shd_raise", {"pos": _pos(uid), "gain": 0.60})
 			if not uid.is_empty():
-				var ds_text := "Last stand!"
-				var ds_col := Color("#ffd27a")
-				match dkind:
-					"phylactery":
-						ds_text = "Last stand!"
-						ds_col = Color("#8ff0a0")
-					"reanimate":
-						ds_text = "Reassembling!"
-						ds_col = Color("#ddc4ff")
-					"fold_miss":
-						ds_text = "Folded!"
-						ds_col = Color("#c79bff")
-				_float(uid, ds_text, ds_col, -30.0)
+				var dcat := "revive" if dkind == "reanimate" else "death_save"
+				var dkey := "%s|%s" % [uid, dcat]
+				if not _batch_callout_seen.has(dkey):
+					_batch_callout_seen[dkey] = true
+					var ds_text := "Last stand!"
+					var ds_col := Color("#ffd27a")
+					match dkind:
+						"phylactery":
+							ds_text = "Last stand!"
+							ds_col = Color("#8ff0a0")
+						"reanimate":
+							ds_text = "Reassembling!"
+							ds_col = Color("#ddc4ff")
+						"fold_miss":
+							ds_text = "Folded!"
+							ds_col = Color("#c79bff")
+					_float(uid, ds_text, ds_col, -30.0)
 			await wait(140.0)
 		"shield_down":
 			_display_shields_down(str(e["unit"]))
@@ -3892,7 +3928,12 @@ func _play_event(e: Dictionary, batch_view := {}, breaking_hit := false) -> void
 		"system":
 			_log("%s: %s." % [_name(e["unit"]), str(e["text"])], "e" if _side(e["unit"]) == "player" else "p")
 		"burning":
-			_float(e["unit"], "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
+			var buid := str(e.get("unit", ""))
+			if not _is_unit_dead_for_callout(buid, batch_view):
+				var bkey := "%s|fire" % buid
+				if not _batch_status_seen.has(bkey):
+					_batch_status_seen[bkey] = true
+					_float(e["unit"], "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
 		"tick":
 			var d: Dictionary = disp.get(e["unit"], {})
 			if d.has("hp"):
@@ -4957,7 +4998,7 @@ func _routine_shot_camera(kind: String, a_id, t_id) -> bool:
 func _on_manual_camera() -> void:
 	cam_director.notify_manual(game_t)
 	if not _follow_ship.is_empty():
-		_end_enemy_follow()
+		_end_enemy_follow(false)
 	if _routine_shot_cut != "":
 		_cine_release()
 		if _shot_cut_timer != null:
@@ -4976,19 +5017,20 @@ func _follow_enemy_activation(id) -> void:
 	if opening:
 		return
 	if cam_saved.is_empty():
-		cam_saved = {"t": Vector3(cam.t.x, 0.0, cam.t.z)}
+		cam_saved = {"t": Vector3(cam.t.x, maxf(cam.t.y, 0.0), cam.t.z)}
 	hud.fold_log_for_follow(true)
 	var fp := _pos(id)
-	fp.y = 0.0
+	fp.y = maxf(fp.y, 0.0)
 	cam.t = cam.t.lerp(fp, 0.6)
-	cam.t.y = 0.0
+	cam.t.y = maxf(cam.t.y, 0.0)
 	_frame_pair(_follow_ship)
 
 
-func _end_enemy_follow() -> void:
+func _end_enemy_follow(restore := true) -> void:
 	if not cam_saved.is_empty():
-		var saved_t: Vector3 = cam_saved["t"]
-		cam.t = Vector3(saved_t.x, 0.0, saved_t.z)
+		if restore:
+			var saved_t: Vector3 = cam_saved["t"]
+			cam.t = Vector3(saved_t.x, maxf(saved_t.y, 0.0), saved_t.z)
 		cam_saved = {}
 	_follow_ship = ""
 	_routine_follow = false
@@ -5048,7 +5090,7 @@ func _cine_enter(pose: Dictionary, hold := false) -> void:
 		cine_saved = cam.cut_pose()
 		if cine_saved.has("t"):
 			var st: Vector3 = cine_saved["t"]
-			cine_saved["t"] = Vector3(st.x, 0.0, st.z)
+			cine_saved["t"] = Vector3(st.x, maxf(st.y, 0.0), st.z)
 	cam.enter_cut(pose, hold)
 	hud.letterbox(true)
 
@@ -5113,8 +5155,11 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 		if _follow_ship == str(a_id) and not opening and cam_director.can_follow(game_t):
 			_frame_pair(_follow_ship, str(t_id))
 	var ckind := "lance" if str(e["kind"]) == "lance" else "torp" if str(e["kind"]) == "torp" else "volley"
-	var pd_count := maxi(int(e.get("pd", 0)), (e.get("pd_by_shot", {}) as Dictionary).size())
-	var kills_target := dying.has(str(t_id))
+	var pd_dict: Variant = e.get("pd_by_shot")
+	var pd_size := (pd_dict as Dictionary).size() if pd_dict is Dictionary else 0
+	var pd_val := int(e["pd"]) if e.get("pd") != null else 0
+	var pd_count := maxi(pd_val, pd_size)
+	var kills_target := _volley_kills_target(str(t_id), hits, shield_short)
 	var burst := bool(e.get("burst", false))
 	var routine_shot := _routine_shot_camera(ckind, a_id, t_id)
 	var cined := false
@@ -5222,7 +5267,7 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 				# issue 2436 (Codex on PR 2461): the exact killing contact, as the sound resolves it (_sound_hit_tier), so the
 				# weapon layers size a killing blow at the KILL tier (R493); today's effects never read it
 				"fatal": _fatal_hit_stamps.has(h.get("hit_stamp"))})
-		var r: Dictionary = gfx.volley(str(a_id), str(e["kind"]), str(t_id), {"weapon_id": str(e.get("weapon_id", "")), "slot": int(e["weapon"]) if e.get("weapon") != null else -1, "shots": shots, "hits": hl, "quad": int(e["quad"]), "pd": int(e.get("pd", 0)), "pd_by_shot": e.get("pd_by_shot", {}),
+		var r: Dictionary = gfx.volley(str(a_id), str(e["kind"]), str(t_id), {"weapon_id": str(e.get("weapon_id", "")), "slot": int(e["weapon"]) if e.get("weapon") != null else -1, "shots": shots, "hits": hl, "quad": int(e["quad"]), "pd": pd_val, "pd_by_shot": pd_dict if pd_dict is Dictionary else {},
 			"burst": bool(e.get("burst", false)),   # issue 3123: a Spread Pattern burst draws on the target, not past it
 			"break_k": int(land["break_k"]) if not (land["downs"] as Array).is_empty() else -1})
 		_live_cpu_end(live_us, "gfx.volley", a_id)
@@ -5364,7 +5409,12 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	_comms_section_losses(grp)
 	for g in grp:
 		if g["t"] == "burning":
-			_float(g["unit"], "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
+			var buid := str(g.get("unit", ""))
+			if not _is_unit_dead_for_callout(buid):
+				var bkey := "%s|fire" % buid
+				if not _batch_status_seen.has(bkey):
+					_batch_status_seen[bkey] = true
+					_float(g["unit"], "Fire on deck", Color("#f08a4b"), FLOAT_LANE_SHIELD * 2.0)
 		elif g["t"] == "log":
 			hud.add_log(str(g.get("text", "")), str(g.get("kind", "")) if g.get("kind") != null else "")
 		elif g["t"] == "float":
@@ -5377,6 +5427,8 @@ func _play_fire(e: Dictionary, grp: Array) -> void:
 	if cined and not _stale(gen):
 		if chain_next and cam_director.is_chain_active_for(str(a_id)) and not cine_saved.is_empty():
 			await wait(140.0, _routine_shot_cut != "")
+			if _stale(gen):
+				return
 		else:
 			await wait(900.0, _routine_shot_cut != "")
 			if _stale(gen):
@@ -5986,7 +6038,65 @@ func _aoe_origin_world(e: Dictionary) -> Vector3:
 	return Vector3.ZERO
 
 
-# Suppress duplicate bare legacy rules floats immediately emitted for the same unit and structured event.
+func _volley_kills_target(t_id: String, hits: Array, shield_short: Dictionary) -> bool:
+	if hits.is_empty() and shield_short.is_empty():
+		return false
+	var hull_dmg := 0.0
+	var has_stamp := false
+	for h in hits:
+		if not (h is Dictionary):
+			continue
+		if bool(h.get("killed", false)):
+			return true
+		if h.get("hit_stamp") != null:
+			has_stamp = true
+			if _fatal_hit_stamps.has(h["hit_stamp"]):
+				return true
+		hull_dmg += float(h["hull"]) if h.get("hull") != null else 0.0
+	if not shield_short.is_empty():
+		if bool(shield_short.get("killed", false)):
+			return true
+		if shield_short.get("hit_stamp") != null:
+			has_stamp = true
+			if _fatal_hit_stamps.has(shield_short["hit_stamp"]):
+				return true
+		hull_dmg += float(shield_short["hull"]) if shield_short.get("hull") != null else 0.0
+	# Unstamped synthetic events only: check whether this volley's own hull damage drops running HP to <= 0.
+	if not has_stamp and dying.has(t_id) and hull_dmg > 0.0 and disp.has(t_id):
+		return hull_dmg >= float(disp[t_id].get("hp", INF))
+	return false
+
+
+func _is_unit_dead_for_callout(uid: String, _batch_view := {}) -> bool:
+	if uid.is_empty():
+		return true
+	if _batch_dead.has(uid):
+		return true
+	if disp.has(uid) and float(disp[uid].get("hp", 1.0)) <= 0.0:
+		return true
+	var sv = views.get(uid)
+	if is_instance_valid(sv) and bool(sv.dead):
+		return true
+	var vu: Dictionary = VU.get(uid, {})
+	if bool(vu.get("dead", false)):
+		return true
+	return false
+
+
+static func _legacy_float_category(text: String) -> String:
+	match text.strip_edges():
+		"Risen", "Reassembled", "Rebuilding":
+			return "revive"
+		"Last stand", "Unbreakable", "Restarts", "Folded":
+			return "death_save"
+		"Reflected":
+			return "reflect"
+		"Coolant burn":
+			return "self_burn"
+	return ""
+
+
+# Suppress duplicate bare legacy rules floats emitted for the same unit and structured event.
 static func _structured_echoes(evs: Array, i: int) -> Array[int]:
 	var out: Array[int] = []
 	var ev: Dictionary = evs[i]
@@ -6011,14 +6121,24 @@ static func _structured_echoes(evs: Array, i: int) -> Array[int]:
 				var amt := int(round(float(ev["hull"]) if ev.get("hull") != null else 0.0))
 				want_texts.append("Acid −%d" % amt)
 		"death_save":
-			want_texts = ["Last stand", "Unbreakable", "Restarts", "Rebuilding", "Folded"]
+			want_texts = ["Last stand", "Unbreakable", "Restarts", "Rebuilding", "Reassembled", "Folded"]
 	if want_texts.is_empty():
 		return out
-	for k in range(maxi(0, i - 1), mini(evs.size(), i + 4)):
-		if k == i:
-			continue
+	var lo := i - 1
+	while lo >= 0:
+		var g: Dictionary = evs[lo]
+		var gk := str(g.get("t", ""))
+		if gk in ["activation", "round", "side", "end"]:
+			break
+		if gk == "float" and str(g.get("unit", "")) == uid and str(g.get("text", "")) in want_texts:
+			out.append(lo)
+		lo -= 1
+	for k in range(i + 1, mini(evs.size(), i + 4)):
 		var g: Dictionary = evs[k]
-		if str(g.get("t", "")) == "float" and str(g.get("unit", "")) == uid and str(g.get("text", "")) in want_texts:
+		var gk := str(g.get("t", ""))
+		if gk in ["activation", "round", "side", "end"]:
+			break
+		if gk == "float" and str(g.get("unit", "")) == uid and str(g.get("text", "")) in want_texts:
 			out.append(k)
 	return out
 
@@ -6141,12 +6261,12 @@ func _cut_blockers(target_id) -> Array:
 
 
 # Keep the kill hold and slow beat. Avoid a quarter blocked by another ship.
-func _kill_frame(id, by = null, group: Array[Dictionary] = []) -> void:
+func _kill_frame(id, by = null, group: Array[Dictionary] = []) -> bool:
 	var sv = views.get(id)
 	if sv == null:
-		return
+		return false
 	if not cam_director.request_kill_boss(game_t, str(id)):
-		return
+		return false
 	var cap: bool = float(VU.get(id, {}).get("size", 0.6)) > 0.8 or bool(VU.get(id, {}).get("flagship", false))
 	var pose: Dictionary = cam.impact_cut(sv.visual_position(), sv.L, cap, _cut_blockers(id), reduce_motion, sv.cur_yaw)
 	if not group.is_empty():
@@ -6173,6 +6293,7 @@ func _kill_frame(id, by = null, group: Array[Dictionary] = []) -> void:
 	_cine_enter(pose, true)
 	if group.is_empty() and _death_dof and not reduce_motion and float(pose["r"]) < CamRig.DOF_CLOSE_LIMIT:
 		cam.set_close_dof(true, float(sv.L))
+	return true
 
 
 func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
@@ -6386,7 +6507,8 @@ func _open_kill_cut(e: Dictionary, group: Array[Dictionary] = []) -> bool:
 		return false
 	if not _cine_wants("kill", e.get("by"), id):
 		return false
-	_kill_frame(id, e.get("by"), group)
+	if not _kill_frame(id, e.get("by"), group):
+		return false
 	recording_cue.emit("cut_start", "kill: %s" % _name(id))
 	return true
 
@@ -6427,6 +6549,7 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 	_log("%s %s." % [_name(id), "is shot down" if sq else "is destroyed"], "e" if friend else "p")
 	if sv == null:
 		return 0.0
+	_batch_dead[str(id)] = true
 	if disp.has(id):
 		disp[id]["hp"] = 0.0
 	var L: float = sv.L
@@ -8777,8 +8900,10 @@ func _on_battle_action(action: StringName) -> void:
 			cam.reset_view(true)
 		&"vs_cam_focus":
 			if sel != "":
+				_on_manual_camera()
 				cam.focus(_pos(sel))
-				_frame_planning()
+				if not opening and not busy and not ended and not bot and not showcase and api != null and api.phase == "player" and VU.get(sel, {}).get("side", "") == "player":
+					_frame_pair(sel, target)
 		&"vs_threat_map":
 			threat_on = not threat_on
 			_refresh_ui()
@@ -10421,6 +10546,7 @@ func _on_action(name: String, arg) -> void:
 					if _usable(u):
 						up_idx = _fleet_index(str(arg))
 						handed_t = Time.get_ticks_msec() / 1000.0
+				_on_manual_camera()
 				cam.glide(_pos(arg), 0.8)
 				_frame_pair(str(arg), target)
 		"arm":
@@ -12346,6 +12472,12 @@ func _rules_float(unit, text: String, col_s: String, dy: float) -> void:
 	if _is_zero_damage_float(text):
 		return
 	var id := str(unit) if unit != null else ""
+	var cat := _legacy_float_category(text)
+	if cat != "" and id != "":
+		var ckey := "%s|%s" % [id, cat]
+		if _batch_callout_seen.has(ckey):
+			return
+		_batch_callout_seen[ckey] = true
 	if id != "" and views.has(id) and text.ends_with(" destroyed"):
 		_float(id, text, HUD.FOE_RING if _side(id) == "enemy" else Color(col_s), 0.0)
 		floats[-1]["under"] = true
@@ -12560,7 +12692,7 @@ func _ship_card_info(uid: String) -> Dictionary:
 	var d: Dictionary = disp.get(uid, {"hp": u["hp"], "sh": u["sh"], "shp": _z0(u.get("shp"))})
 	var view: ShipView = views.get(uid)
 	var parts: Array[Dictionary] = _plate_state[uid]["sections"] if _plate_state.has(uid) else ShipSections.read(u)
-	return HudModel.ship_card_info(uid, u, ru, d, view.code if is_instance_valid(view) else "", parts, TBL)
+	return HudModel.ship_card_info(uid, u, ru, d, view.code if is_instance_valid(view) else "", parts, TBL, _R())
 
 
 # The enemy aimed at (or under the pointer, or explicitly pinned) and what the bearing guns are expected to take from its
@@ -13028,6 +13160,7 @@ func stage_encounter_nodes() -> Array:
 func reset_encounter() -> bool:
 	_close_round_writer()
 	cam_director.reset()
+	_reset_batch_callouts()
 	for n in stage_encounter_nodes():
 		if is_instance_valid(n):
 			MESH_RETIRE.detach(n)

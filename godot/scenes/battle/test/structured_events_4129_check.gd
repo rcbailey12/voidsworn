@@ -52,7 +52,6 @@ func _run() -> void:
 	root.size = Vector2i(1920, 1080)
 	await _check_structured_playback()
 	await _check_regen_ui()
-	_check_stale_esc_copy()
 	StaticCaches.clear_all()
 	print("structured_events_4129_check: %s (%d failed)" % ["PASS" if fails == 0 else "FAIL", fails])
 	quit(0 if fails == 0 else 1)
@@ -162,6 +161,67 @@ func _check_structured_playback() -> void:
 	var unknown: Dictionary = b.get_meta("unknown_events", {})
 	_check(unknown.is_empty(), "zero unknown_events warnings across all 7 structured event kinds (%s)" % str(unknown))
 
+	# 9. Batch status_apply dedup: 6 acid hits -> 1 "Acid" float and 1 status_apply cue (not 6 stacked).
+	b._reset_batch_callouts()
+	b.disp[e_id]["hp"] = 20.0
+	b.floats.clear()
+	if b.gfx != null:
+		b.gfx.dstate["hit_log"] = []
+	for _ai in 6:
+		await b._play_event({"t": "status_apply", "unit": e_id, "kind": "acid", "turns": 2, "value": 4.0})
+	var acid_floats: int = b.floats.filter(func(f): return str(f["lbl"].text) == "Acid").size()
+	var acid_cues: int = (b.gfx.dstate.get("hit_log", []) as Array).filter(func(r): return str(r.get("what", "")) == "status_apply").size() if b.gfx != null else 1
+	_check(acid_floats == 1 and acid_cues == 1,
+		"status dedup: 6 acid status_apply events emit 1 Acid float and 1 cue (floats=%d cues=%d)" % [acid_floats, acid_cues])
+
+	# 10. burning ("Fire on deck") suppresses redundant status_apply ("fire") in the same batch.
+	b._reset_batch_callouts()
+	b.floats.clear()
+	await b._play_event({"t": "burning", "unit": e_id})
+	await b._play_event({"t": "status_apply", "unit": e_id, "kind": "fire", "turns": 2, "value": 6.0})
+	var fire_floats: Array = b.floats.map(func(f): return str(f["lbl"].text))
+	_check(fire_floats.size() == 1 and fire_floats[0] == "Fire on deck",
+		"status dedup: burning suppresses redundant Fire status_apply float (%s)" % str(fire_floats))
+
+	# 11. status_apply after death emits 0 floats on a dead wreck.
+	b._reset_batch_callouts()
+	b.floats.clear()
+	b.disp[e_id]["hp"] = 0.0
+	b._batch_dead[e_id] = true
+	await b._play_event({"t": "status_apply", "unit": e_id, "kind": "fire", "turns": 2, "value": 6.0})
+	await b._play_event({"t": "status_apply", "unit": e_id, "kind": "acid", "turns": 2, "value": 4.0})
+	_check(b.floats.is_empty(), "dead wreck guard: status_apply after death spawns 0 floats (%d)" % b.floats.size())
+
+	# 12. Eclipse revival (risen + death_save(reanimate) + legacy Reassembled float) produces 1 consolidated float.
+	b._reset_batch_callouts()
+	b.disp[e_id]["hp"] = 18.0
+	b.floats.clear()
+	var revive_batch: Array = [
+		{"t": "risen", "unit": e_id, "q": int(b.VU[e_id]["q"]), "r": int(b.VU[e_id]["r"])},
+		{"t": "death_save", "unit": e_id, "kind": "reanimate", "hp": 18.0},
+		{"t": "float", "unit": e_id, "text": "Reassembled", "color": "#ddc4ff", "dy": -30.0},
+	]
+	await b._play_batch({"events": revive_batch, "view": b.V})
+	var rev_texts: Array = b.floats.map(func(f): return str(f["lbl"].text))
+	_check(rev_texts.size() == 1,
+		"revival consolidation: Eclipse revival emits 1 float instead of 3 (%s)" % str(rev_texts))
+
+	# 13. Legacy Reflected float before buffered reflect structured event consolidates to 1 float.
+	b._reset_batch_callouts()
+	b.disp[e_id]["hp"] = 20.0
+	b.floats.clear()
+	var refl_batch: Array = [
+		{"t": "float", "unit": e_id, "text": "Reflected", "color": "#ffe0a8", "dy": -24.0},
+		{"t": "reflect", "unit": e_id, "from": p_id, "kind": "mirror", "hull": 4.0, "hp": 16.0},
+	]
+	await b._play_batch({"events": refl_batch, "view": b.V})
+	var refl_texts: Array = b.floats.map(func(f): return str(f["lbl"].text))
+	_check(refl_texts.size() == 1 and str(refl_texts[0]).begins_with("Reflected!"),
+		"reflect consolidation: legacy Reflected + structured reflect emits 1 float (%s)" % str(refl_texts))
+
+	# 14. Runtime verification of the 3 P0 stale-Esc copy fixes (no source-text file reads).
+	_check_stale_esc_copy(b, p_id)
+
 	b.queue_free()
 	await process_frame
 
@@ -180,7 +240,37 @@ func _check_regen_ui() -> void:
 	_check(int(cho_c["hull_regen"]) == 5 and not bool(cho_c["reassembly"]) and str(cho_c["tag"]) == "+5/rd",
 		"hud_model.regen_cue: Chorus hull regen cue (%s)" % str(cho_c))
 
-	# ShipPlate compact + full plate with regen/reassembly.
+	# Regression 6a: Eclipse ship with exhausted legion pool (legionCan == false) NEVER shows RISES.
+	var api := preload("res://rules/battle_api.gd").new()
+	api.load_rules()
+	api.new_battle_scenario("s1", 4129)
+	var R = api.R
+	R.B["legion"] = {"player": {"used": 1, "max": 1}, "enemy": {"used": 1, "max": 1}}
+	var exhausted_ecl := {"id": "e_exh", "side": "enemy", "fac": "eclipse", "hullRegen": 3, "reanimate": true,
+		"reanimated": false, "dead": false, "isSq": false, "pyre": false, "t": {"reanimate": true}}
+	var exh_c := HudModel.regen_cue(R, exhausted_ecl, {"id": "e_exh", "rising": null})
+	_check(not bool(exh_c["reassembly"]) and not str(exh_c["tag"]).contains("RISES") and int(exh_c["hull_regen"]) == 3,
+		"hud_model.regen_cue: exhausted Eclipse legionCan()==false omits RISES (%s)" % str(exh_c))
+
+	# Regression 6a (ship_card_info): passing R to ship_card_info honors exhausted legionCan().
+	var p_exh := {"id": "p_exh", "side": "player", "fac": "eclipse", "hullRegen": 2, "reanimate": true,
+		"reanimated": false, "dead": false, "isSq": false, "pyre": false, "armor": 0.1, "ev": 5, "t": {"reanimate": true}}
+	var p_exh_u := {"id": "p_exh", "name": "Obelisk", "cls": "Cruiser", "flagship": false, "maxHp": 40.0,
+		"shMax": 0.0, "shp": 0.0, "rising": null}
+	var p_card := HudModel.ship_card_info("p_exh", p_exh_u, p_exh, {"hp": 40.0, "sh": [0, 0, 0, 0], "shp": 0.0}, "C13", [], R.TB, R)
+	_check(not bool(p_card["reassembly"]) and not str(p_card["regen_tag"]).contains("RISES"),
+		"hud_model.ship_card_info: passes R so exhausted player Eclipse omits RISES (%s)" % str(p_card["regen_tag"]))
+
+	# Regression 6b: Non-Eclipse ship with 35% reanimate flag NEVER advertises Eclipse reassembly / RISES.
+	var non_ecl := {"id": "e_heat", "side": "enemy", "fac": "sunward", "hullRegen": 0, "reanimate": true,
+		"reanimated": false, "dead": false, "isSq": false, "pyre": false}
+	var non_ecl_null := HudModel.regen_cue(null, non_ecl, {"id": "e_heat", "rising": null})
+	var non_ecl_r := HudModel.regen_cue(R, non_ecl, {"id": "e_heat", "rising": null})
+	_check(not bool(non_ecl_null["reassembly"]) and not str(non_ecl_null["tip"]).contains("Eclipse reassembly")
+		and not bool(non_ecl_r["reassembly"]) and not str(non_ecl_r["tip"]).contains("Eclipse reassembly"),
+		"hud_model.regen_cue: non-Eclipse reanimate omits Eclipse reassembly copy (%s / %s)" % [str(non_ecl_null), str(non_ecl_r)])
+
+	# ShipPlate compact + full plate with regen/reassembly, plus shielded plate color & RISES check.
 	var plate := ShipPlate.new()
 	root.add_child(plate)
 	var plate_secs: Array[Dictionary] = [
@@ -195,6 +285,26 @@ func _check_regen_ui() -> void:
 	plate.present_live(base, false, false, false, false, 0.0, 0.85, -1, true, 170.0, 1.0)
 	_check(compact_w >= 62.0 and plate.size.x >= 352.0 and plate.size.x <= 460.0 and plate._regen_tag() == "+4/rd · RISES",
 		"ship_plate: compact glyph and full plate regen tag size cleanly (compact=%.0f, full=%.0f)" % [compact_w, plate.size.x])
+
+	# Regression 6c: Full plate with shields renders hull regen in green (not glacier cyan) AND still shows RISES.
+	var shielded_base := {"name": "Eclipse Cruiser", "friend": false, "sections": plate_secs,
+		"hunter": false, "shield_max": 40.0, "generator_lost": false, "hull_regen": 3, "reassembly": true}
+	plate.present_live(shielded_base, false, false, false, false, 25.0, 0.85, -1, true, 170.0, 1.0)
+	var segs: Array = plate._header_segments()
+	var saw_shield := false
+	var saw_green_regen := false
+	var saw_rises := false
+	for seg in segs:
+		var stxt := str(seg[0])
+		var scol: Color = seg[1]
+		if stxt == "25 / 40" and scol == ShipPlate.GS.GLACIER:
+			saw_shield = true
+		elif stxt == "+3" and scol == ShipPlate.REGEN_COL and scol != ShipPlate.GS.GLACIER:
+			saw_green_regen = true
+		elif stxt == "RISES" and scol == ShipPlate.REASSEMBLE_COL:
+			saw_rises = true
+	_check(saw_shield and saw_green_regen and saw_rises,
+		"ship_plate: shielded full plate renders +3 in hull-regen green and keeps RISES (%s)" % str(segs))
 	plate.queue_free()
 
 	# TargetCard at 1080p and 1440p at 1.0x and 1.3x: zero overlaps, >= 17px text, >= 4.5:1 contrast.
@@ -249,12 +359,18 @@ func _check_regen_ui() -> void:
 	await process_frame
 
 
-func _check_stale_esc_copy() -> void:
-	var src := FileAccess.get_file_as_string("res://scenes/battle/battle.gd")
+func _check_stale_esc_copy(b, p_id: String) -> void:
 	var expected_firing := "Click an enemy on a red hex to aim, then click it again, press Enter or use the Fire button at the bottom right. Keys 1 to 6 arm a single gun, and Esc or a quick right-click clears the plan."
 	_check(str(BattleScript.TIPS[1][2]) == expected_firing, "copy fix 1: TIPS Firing card updated cleanly")
-	_check(not src.contains("Esc closes the card first, then clears the plan")
-		and src.contains("steps back, and Esc or a quick right-click clears it."),
-		"copy fix 2: plan hover copy updated cleanly")
-	_check(not src.contains("and Esc closes the card."),
-		"copy fix 3: _tip_body Firing card updated cleanly (no stale Esc closes the card)")
+	b.sel = p_id
+	b.plan = null
+	b.aims = []
+	var pt: Dictionary = b._plan_text(p_id)
+	var plan_hint := str(pt.get("hint", ""))
+	_check(not plan_hint.contains("Esc closes the card first, then clears the plan")
+		and plan_hint.contains("steps back, and Esc or a quick right-click clears it."),
+		"copy fix 2: live _plan_text() copy updated cleanly (%s)" % plan_hint)
+	var tip_body := str(b._tip_body(BattleScript.TIPS[1]))
+	_check(not tip_body.contains("and Esc closes the card.")
+		and tip_body.contains("and Esc or a quick right-click clears the plan."),
+		"copy fix 3: live _tip_body() Firing card updated cleanly (%s)" % tip_body)

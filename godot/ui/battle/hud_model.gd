@@ -246,15 +246,13 @@ static func regen_cue(R, ru, u: Dictionary) -> Dictionary:
 		if base_rate > 0.0:
 			var mul := float(R.treeRoleMul(ru)) if R != null and R.has_method("treeRoleMul") else 1.0
 			hull_regen = int(round(base_rate * mul)) if mul != 1.0 else int(round(base_rate))
-		if R != null and R.has_method("legionCan") and R.legionCan(ru):
-			reassembly = true
-		elif _jt(ru.get("reanimate")) and not _jt(ru.get("reanimated")):
-			reassembly = true
-		elif R == null and str(ru.get("fac", "")) == "eclipse" and not _jt(ru.get("ripped")) \
-				and ru.get("t") is Dictionary and _jt((ru["t"] as Dictionary).get("reanimate")) \
+		if R != null and R.has_method("legionCan"):
+			reassembly = bool(R.legionCan(ru))
+		elif str(ru.get("fac", "")) == "eclipse" and not _jt(ru.get("ripped")) \
 				and not _jt(ru.get("reanimated")) and not _jt(ru.get("boss")) \
 				and not _jt(ru.get("pflag")) and not _jt(ru.get("flagship")) and not _jt(ru.get("transport")):
-			reassembly = true
+			var tpl_re := ru.get("t") is Dictionary and _jt((ru["t"] as Dictionary).get("reanimate"))
+			reassembly = tpl_re or _jt(ru.get("reanimate"))
 	if u.get("rising") != null:
 		reassembly = true
 	var tag := ""
@@ -274,8 +272,8 @@ static func regen_cue(R, ru, u: Dictionary) -> Dictionary:
 
 # the pinned card of one of your own ships: u its VU entry, ru its rules unit, d as drawn, code its ShipView code, parts
 # its plate sections
-static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Dictionary, code: String, parts: Array[Dictionary], tables: Dictionary) -> Dictionary:
-	var rc := regen_cue(null, ru, u)
+static func ship_card_info(id: String, u: Dictionary, ru: Dictionary, d: Dictionary, code: String, parts: Array[Dictionary], tables: Dictionary, R = null) -> Dictionary:
+	var rc := regen_cue(R, ru, u)
 	return {
 		"id": id,
 		"name": str(u["name"]),

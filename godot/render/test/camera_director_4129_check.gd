@@ -65,22 +65,32 @@ func _check_pivot_lock() -> void:
 	var board_pose := cam.cut_pose()
 
 	# Repeatedly push subjects hidden behind the bottom HUD shelf (the exact Turn 1-4 Playtest 6 trigger).
-	var max_abs_y := 0.0
+	# keep_clear never changes t.y downward or lets it sink below 0.0; focus/glide preserve positive hull lift
+	# while clamping negative y to 0.0.
+	var min_y := 0.0
+	var lift_preserved := true
 	for step in 24:
 		var occluded_pt := cam.project_position(Vector2(500.0 + float(step) * 18.0, 920.0), cam.r)
 		var other_pt := cam.project_position(Vector2(1620.0, 420.0), cam.r)
+		var y_before := maxf(cam.t.y, 0.0)
 		cam.keep_clear(occluded_pt, other_pt, regions)
 		cam.snap()
-		max_abs_y = maxf(max_abs_y, absf(cam.t.y))
+		if not is_equal_approx(cam.t.y, y_before):
+			lift_preserved = false
+		min_y = minf(min_y, cam.t.y)
 		cam.pan_by(18.0 if step % 2 == 0 else -14.0, 12.0)
 		cam.zoom_at(Vector2(960.0, 540.0), 0.92 if step % 2 == 0 else 1.08)
 		cam.focus(Vector3(float(step) * 4.0, 6.5, -float(step) * 2.0))
+		if not is_equal_approx(cam.t.y, 6.5):
+			lift_preserved = false
 		cam.glide(Vector3(-float(step) * 3.0, -9.2, float(step) * 2.5), 0.8)
+		if not is_equal_approx(cam.t.y, 0.0):
+			lift_preserved = false
 		cam.snap()
-		max_abs_y = maxf(max_abs_y, absf(cam.t.y))
+		min_y = minf(min_y, cam.t.y)
 
-	_check(max_abs_y < 1e-5 and is_equal_approx(cam.t.y, 0.0),
-		"pivot lock: t.y remains 0.0 across 24 repeated keep_clear/pan/zoom/focus/glide passes (max |y|=%.6f)" % max_abs_y)
+	_check(min_y >= -1e-5 and lift_preserved,
+		"pivot lock: t.y never sinks below 0.0 across 24 keep_clear/pan/zoom/focus/glide passes and preserves positive lift (min_y=%.6f)" % min_y)
 
 	# Verify keep_clear still actually clears an occluded subject on screen while keeping t.y == 0.0.
 	cam.reset_view()
@@ -91,6 +101,19 @@ func _check_pivot_lock() -> void:
 	cam.snap()
 	_check(cam.sees_clear(shelf_subject, regions) and is_equal_approx(cam.t.y, 0.0),
 		"pivot lock: horizontal keep_clear clears the bottom shelf while keeping t.y == 0.0 (y=%.6f)" % cam.t.y)
+
+	# Positive ship height (hull_lift > 0) stays intact on focus/glide/keep_clear, while negative y clamps to 0.0.
+	cam.focus(Vector3(10.0, 4.25, -6.0))
+	var focus_y := cam.t.y
+	cam.glide(Vector3(14.0, 3.75, -8.0), 0.5)
+	var glide_y := cam.t.y
+	cam.keep_clear(shelf_subject, Vector3.INF, regions)
+	var after_clear_y := cam.t.y
+	cam.focus(Vector3(10.0, -5.0, -6.0))
+	var neg_focus_y := cam.t.y
+	_check(is_equal_approx(focus_y, 4.25) and is_equal_approx(glide_y, 3.75)
+		and is_equal_approx(after_clear_y, 3.75) and is_equal_approx(neg_focus_y, 0.0),
+		"pivot lock: positive hull_lift preserved (focus=%.2f glide=%.2f keep_clear=%.2f) and negative clamped (%.2f)" % [focus_y, glide_y, after_clear_y, neg_focus_y])
 
 	# Focus cut into an elevated target, then return_from_cut restores exact y == 0.0 board pose.
 	cam.enter_cut(cam.impact_cut(Vector3(24.0, 5.5, -12.0), 18.0, false, [], false))
@@ -232,30 +255,132 @@ func _check_battle_integration() -> void:
 	_check(not b._cine_wants("lance", e_id, p_id), "battle integration: K-skip skips flagship lances too")
 	b._skipped_camera_kinds.clear()
 
-	# Manual camera input immediately yields active follow and sets director manual cooldown.
+	# Manual camera input immediately yields active follow WITHOUT snapping cam.t back to cam_saved.
 	b.follow = true
 	b.cam_director.reset()
+	b.cam_saved = {}
+	var far_origin: Vector3 = b._pos(e_id) + Vector3(140.0, 0.0, -90.0)
+	far_origin.y = 0.0
+	b.cam.t = far_origin
+	b.cam.snap()
 	b._follow_enemy_activation(e_id)
-	_check(b._follow_ship == e_id and is_equal_approx(b.cam.t.y, 0.0),
-		"battle integration: enemy follow engages and keeps cam.t.y == 0.0")
-	b.cam.pan_by(24.0, 10.0)
-	_check(b._follow_ship == "" and b.cam_director.manual_active(b.game_t),
-		"battle integration: manual pan yields enemy follow and activates user-respect cooldown")
+	var post_follow_t: Vector3 = b.cam.t
+	_check(b._follow_ship == e_id and b.cam.t.y >= 0.0 and post_follow_t.distance_to(far_origin) > 30.0,
+		"battle integration: enemy follow engages toward enemy and keeps cam.t.y >= 0.0 (moved %.1f, y=%.2f)" % [post_follow_t.distance_to(far_origin), b.cam.t.y])
+	b.cam.orbit(2.0, 0.0)
+	_check(b._follow_ship == "" and b.cam_saved.is_empty() and b.cam_director.manual_active(b.game_t)
+		and b.cam.t.distance_to(post_follow_t) < 2.0 and b.cam.t.distance_to(far_origin) > 30.0,
+		"battle integration: 2px manual orbit releases follow without throwing cam.t back to cam_saved (drift=%.2f)" % b.cam.t.distance_to(post_follow_t))
 	b._follow_enemy_activation(e_id)
 	_check(b._follow_ship == "", "battle integration: enemy follow stays blocked during manual cooldown")
 
-	# Outcome gating inside _play_fire: 100%-PD-intercepted torpedoes and all-miss volleys never enter cine_saved.
+	# Same check for a 2px manual pan during active follow.
+	b.game_t += DIRECTOR.USER_COOLDOWN_S + 1.0
+	b.cam.t = far_origin
+	b.cam.snap()
+	b._follow_enemy_activation(e_id)
+	var pre_pan_t: Vector3 = b.cam.t
+	b.cam.pan_by(2.0, 0.0)
+	_check(b._follow_ship == "" and b.cam_saved.is_empty() and b.cam.t.distance_to(pre_pan_t) < 5.0
+		and b.cam.t.distance_to(far_origin) > 30.0,
+		"battle integration: 2px manual pan releases follow without snapping cam.t back to cam_saved")
+
+	# Explicit player F focus key and roster click focus trigger manual cooldown.
+	b.game_t += DIRECTOR.USER_COOLDOWN_S + 1.0
+	b.sel = p_id
+	_check(not b.cam_director.manual_active(b.game_t), "battle integration: manual cooldown clear before F focus")
+	b._on_battle_action(&"vs_cam_focus")
+	_check(b.cam_director.manual_active(b.game_t), "battle integration: F focus activates 3.0s manual cooldown")
+	b.game_t += DIRECTOR.USER_COOLDOWN_S + 1.0
+	b._on_action("pick", p_id)
+	_check(b.cam_director.manual_active(b.game_t), "battle integration: roster click focus activates 3.0s manual cooldown")
+
+	# Track recording_cue signals for cut_start / cut_end assertions below.
+	var cut_starts := [0]
+	var cut_ends := [0]
+	b.recording_cue.connect(func(kind: String, _detail: String) -> void:
+		if kind == "cut_start":
+			cut_starts[0] += 1
+		elif kind == "cut_end":
+			cut_ends[0] += 1)
+
+	# Outcome gating inside _play_fire: 100%-PD-intercepted torpedoes and all-miss volleys never enter cine_saved,
+	# EVEN WHEN the target dies later in the same batch (dying[p_id] == true) and with null pd_by_shot.
 	b.cam_director.reset()
 	b.game_t = 100.0
 	b.cine = "all"
+	b.dying = {p_id: true}
+	b._fatal_hit_stamps = {999: true}
+	cut_starts[0] = 0
 	await b._play_fire({"t": "fire", "unit": e_id, "target": p_id, "kind": "torp", "weapon_id": "torp",
-		"name": "Torpedo", "shots": [false, false], "pd": 2, "quad": 0}, [])
-	_check(b.cine_saved.is_empty() and b.cam_director.turn_shot_cuts == 0,
-		"battle integration: 100%-PD-intercepted torpedoes do not hijack camera or spend budget")
-	await b._play_fire({"t": "fire", "unit": e_id, "target": p_id, "kind": "battery", "weapon_id": "battery",
-		"name": "Battery", "shots": [false, false, false], "pd": 0, "quad": 0}, [])
-	_check(b.cine_saved.is_empty() and b.cam_director.turn_shot_cuts == 0,
-		"battle integration: all-miss routine volley does not hijack camera or spend budget")
+		"name": "Torpedo", "shots": [false, false], "pd": 2, "pd_by_shot": null, "quad": 0}, [])
+	_check(b.cine_saved.is_empty() and b.cam_director.turn_shot_cuts == 0 and cut_starts[0] == 0,
+		"battle integration: 100%-PD-intercepted torpedoes rejected even when target dies later in batch")
+	await b._play_fire({"t": "fire", "unit": e_id, "target": p_id, "kind": "lance", "weapon_id": "lance",
+		"name": "Lance", "shots": [false], "pd": 0, "quad": 0}, [])
+	_check(b.cine_saved.is_empty() and b.cam_director.turn_shot_cuts == 0 and cut_starts[0] == 0,
+		"battle integration: all-miss routine lance rejected even when target dies later in batch")
+	b.dying.clear()
+	b._fatal_hit_stamps.clear()
+
+	# 3-lance killing salvo from one ship coalesces into 1 smooth cut (not 3 start/end whips).
+	b.cam_director.reset()
+	b.cam_director.begin_round(1)
+	b.game_t = 140.0
+	b.cine = "all"
+	b.brisk_camera = false
+	b.disp[p_id]["hp"] = 30.0
+	cut_starts[0] = 0
+	cut_ends[0] = 0
+	var salvo_events: Array = [
+		{"t": "activation", "side": "enemy", "unit": e_id},
+		{"t": "fire", "unit": e_id, "target": p_id, "kind": "lance", "weapon_id": "lance", "name": "Lance 1", "shots": [true], "pd": 0, "quad": 0},
+		{"t": "hit", "unit": e_id, "target": p_id, "shield": 0.0, "hull": 10.0, "crit": false, "quad": 0, "hit_stamp": 501},
+		{"t": "fire", "unit": e_id, "target": p_id, "kind": "lance", "weapon_id": "lance", "name": "Lance 2", "shots": [true], "pd": 0, "quad": 0},
+		{"t": "hit", "unit": e_id, "target": p_id, "shield": 0.0, "hull": 10.0, "crit": false, "quad": 0, "hit_stamp": 502},
+		{"t": "fire", "unit": e_id, "target": p_id, "kind": "lance", "weapon_id": "lance", "name": "Lance 3", "shots": [true], "pd": 0, "quad": 0},
+		{"t": "hit", "unit": e_id, "target": p_id, "shield": 0.0, "hull": 10.0, "crit": false, "quad": 0, "hit_stamp": 503},
+	]
+	b.dying = {p_id: true}
+	b._fatal_hit_stamps = {503: true}
+	await b._play_batch({"events": salvo_events, "view": b.V})
+	_check(cut_starts[0] == 1 and cut_ends[0] == 1,
+		"battle integration: 3-lance killing salvo coalesces into 1 cut (starts=%d ends=%d)" % [cut_starts[0], cut_ends[0]])
+	b.dying.clear()
+	b._fatal_hit_stamps.clear()
+
+	# Per-round routine cut budget of 2 holds across 6 alternating side:enemy activations in ONE round.
+	b.cam_director.reset()
+	b.V["round"] = 2
+	b.cam_director.begin_round(2)
+	b.cine = "all"
+	b.brisk_camera = false
+	b.disp[p_id]["hp"] = 200.0
+	b.game_t = 200.0
+	cut_starts[0] = 0
+	for act_i in 6:
+		var act_id := "alt_enemy_%d" % act_i
+		await b._play_event({"t": "side", "side": "enemy"})
+		await b._play_event({"t": "activation", "side": "enemy", "unit": act_id})
+		b.game_t += 5.0
+		var mode: String = b.cam_director.request_shot_cut("lance", act_id, p_id, b.game_t, [true], 0, [{"shield": 0.0, "hull": 10.0}], false, false, true)
+		if mode == "enter":
+			cut_starts[0] += 1
+			b.cam_director.release_cut(b.game_t + 0.5)
+	_check(cut_starts[0] <= 2 and b.cam_director.turn_shot_cuts == 2,
+		"battle integration: 6 alternating side:enemy activations in 1 round cap at 2 routine cuts (entered=%d)" % cut_starts[0])
+
+	# Rejected _open_kill_cut returns false and emits zero dangling cut_start cues.
+	b.cam_director.reset()
+	b._cine_release()
+	b.kill_hold_until = -1.0
+	b.cine = "all"
+	b.game_t = 300.0
+	b.cam_director.notify_manual(b.game_t)
+	cut_starts[0] = 0
+	var opened_kill: bool = b._open_kill_cut({"t": "death", "unit": e_id, "by": p_id})
+	_check(not opened_kill and b.cine_saved.is_empty() and b.kill_hold_until < 0.0 and cut_starts[0] == 0,
+		"battle integration: rejected _open_kill_cut returns false with zero dangling cut_start (opened=%s starts=%d)" % [str(opened_kill), cut_starts[0]])
 
 	b.queue_free()
 	await process_frame
