@@ -1793,8 +1793,9 @@ static func _joint_gap(b: Dictionary, p: Vector3) -> float:
 
 # Issue 461 (carried from 484: "the cut is prepared before the killing weapon is known"). A lance kill re-cuts the hull on
 # the death frame along the beam's line (fracture_plan reads "lance_line"). The cut runs on a worker during the tell
-# (1.38 s on a cruiser, 2.0 s on a capital). A late lance cut can fall back to the previous cut only if both have the
-# same damage. Otherwise the normal bounded wait applies. Only big hulls killed by a lance pay for the recut.
+# (1.38 s on a cruiser, 2.0 s on a capital, 0.72 s on a small Meridian open-bay escort). A late lance cut can fall
+# back to the previous cut only if both have the same damage. Otherwise the normal bounded wait applies. Only big
+# hulls and small Meridian open-bay escorts killed by a lance pay for the recut.
 static func _lance_recut(fx, s) -> void:
 	if not is_instance_valid(s.root):
 		return
@@ -1808,9 +1809,15 @@ static func _lance_recut(fx, s) -> void:
 			fx.collect_death_cut(tid)
 			s.remove_meta("cut_task")
 	_remember_lance(fx, s)
+	var small_open_bay := _meridian_small_open_bay(s)
+	if small_open_bay:
+		# Issue 4103: an arrival or damage-refresh cut on a small Meridian open-bay escort carries a dorsal blast bite
+		# and thrown fragments. Do not keep it as cut_prev so a lance kill waits for its clean lance recut instead of
+		# falling back to a blast-bitten wreck.
+		s.remove_meta("cut_prev")
 	if s.has_meta("cut_job"):
 		var old: Dictionary = s.get_meta("cut_job")
-		if old.get("out") != null:
+		if old.get("out") != null and not small_open_bay:
 			s.set_meta("cut_prev", old)
 		s.remove_meta("cut_job")
 	var t0 := Time.get_ticks_usec()
@@ -7814,7 +7821,9 @@ static func _cap_petals(cap: Dictionary, outline: PackedVector3Array, centre: Ve
 	var i := 0
 	var made := 0
 	var reach_span: float = 0.045 if small_open_bay else 0.025
-	var min_reach: float = STAGING_UNITS_PER_PIXEL * (0.45 if small_open_bay else 1.5)
+	# Issue 4103: H7_23 (L=10.26) main-rim petals measure 0.83..2.85 px at cam 170 (5.4..18.6 px at cam 26).
+	# A 0.80 px cutoff keeps all prominent main-rim petals while pruning ~98% of sub-pixel sub-loop shards.
+	var min_reach: float = STAGING_UNITS_PER_PIXEL * (0.80 if small_open_bay else 1.5)
 	while i < m and made < 28:
 		# Issue 2966 r11 (Neon looks r9 and r10: a repeating sawtooth strip on the lower rim): a forged Sunward rim peels
 		# in fewer, uneven plates of one to four steps with bare runs between, not a petal every step or two.
@@ -8958,7 +8967,7 @@ static func _death_inner(fx, s, cause: String) -> float:
 	var inherited := Vector3.ZERO
 	if "_vel" in s.root: inherited = s.root.get("_vel")
 	s.set_meta("death_velocity", inherited)
-	if cause == "cut" and s.death_big and s.faction != "chorus":
+	if cause == "cut" and (s.death_big or _meridian_small_open_bay(s)) and s.faction != "chorus":
 		if not _uses_label_split(s):
 			_lance_recut(fx, s)
 		else:
@@ -11299,11 +11308,14 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			if mp.has("cap_mat"): _style_heat(mp["cap_mat"], style, "heat_")
 			for jm in mp.get("joint_mats", []): _style_heat(jm, style, "heat_")
 			for hm in mp.get("hull_mats", []): (hm as ShaderMaterial).set_shader_parameter("fx_scorch_col", rim)
+	var small_open_bay: bool = _meridian_small_open_bay(s)
 	for i in n_main:
 		var pc: Dictionary = pieces[i]
-		if (pc["surfs"] as Array).is_empty():
+		if (pc["surfs"] as Array).is_empty() or i >= meshes.size():
 			continue
-		var am: ArrayMesh = meshes[i]
+		var am: ArrayMesh = meshes[i] as ArrayMesh
+		if am == null:
+			continue
 		var cen: Vector3 = pc["cen"] if pc.has("cen") else Vector3.ZERO
 		if not pc.has("cen"):
 			for p in (pc["pts"] as PackedVector3Array):
@@ -11352,8 +11364,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 		if s.death_big and not organic:
 			node.set_meta("sec_sites", pc["sec_sites"] if pc.has("sec_sites") else _piece_sites(h, seeds, cen, 5, plan, i,
 				SUNWARD_SITE_OFF_BREAK if _sunward_tear(s) else 0.0))
-		var mer_small_split: bool = _meridian_small_open_bay(s)
-		if s.death_big or is_main or mer_small_split: wreck["scorch_mats"].append_array(pc.get("hull_mats", []))
+		if s.death_big or is_main or small_open_bay: wreck["scorch_mats"].append_array(pc.get("hull_mats", []))
 		if not plan.is_empty() and not (plan["breaks"] as Array).is_empty():
 			# issue 484: the seam this piece's torn face belongs to (the bite's break where it has one)
 			var brs: Array = plan["breaks"]
@@ -11390,7 +11401,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 			if not wet.is_empty():
 				mat.set_shader_parameter("chorus_rupture", true)
 				RUPTURE.bind_tissue(mat, wet)
-			if fx.quality != "low" and not organic and (s.death_big or is_main or mer_small_split): piece_mats.append(mat)
+			if fx.quality != "low" and not organic and (s.death_big or is_main or small_open_bay): piece_mats.append(mat)
 		wreck["mats"].append_array(piece_mats)
 		wreck["nodes"].append(node)
 		var face_view := Vector3(0, 1, 1).normalized()
@@ -11618,7 +11629,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 	var flash_frame := xf
 	if not wreck["nodes"].is_empty():
 		var lip: Node3D = wreck["nodes"][0]
-		if not plan.get("bite", {}).is_empty() and pieces.size() > n_main and meshes.size() >= pieces.size():
+		if small_open_bay and not plan.get("bite", {}).is_empty() and pieces.size() > n_main and meshes.size() >= pieces.size():
 			var bite_lip: Node3D = lip
 			var bc_s: Vector3 = plan["bite"]["c"]
 			var bd_s := INF
@@ -11628,7 +11639,7 @@ static func _break_up_inner(fx, s, cause: String, tint: Color, job: Dictionary) 
 					bd_s = dd_s
 					bite_lip = nd
 			_make_frags(fx, s, wreck, job, pieces, n_main, xf, inherited, T, T)
-			var tl_small: DeathTimeline = s.get_meta("death_timeline", null) as DeathTimeline
+			var tl_small: DeathTimeline = s.get_meta("death_timeline") as DeathTimeline if s.has_meta("death_timeline") else null
 			_throw_frags(fx, s, wreck, plan, weakref(bite_lip), tl_small)
 		flash_site = lip.to_global(lip.get_meta("tear_site", Vector3.ZERO))
 		flash_frame = lip.global_transform * Transform3D(Basis.IDENTITY, -Vector3(lip.get_meta("piece_cen")))

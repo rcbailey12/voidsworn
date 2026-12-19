@@ -741,6 +741,7 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 	# Verify jagged rim spread, thick torn petals, dorsal interior exposure, and intact fore exterior walls.
 	var rim_lo := INF; var rim_hi := -INF
 	var petal_verts := 0
+	var thick_petal_tris := 0
 	for pi: int in mini(2, pcs_f.size()):
 		var pc_i: Dictionary = pcs_f[pi]
 		if pc_i.has("cap"):
@@ -751,9 +752,13 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 					rim_lo = minf(rim_lo, cvs[ci].x); rim_hi = maxf(rim_hi, cvs[ci].x)
 				elif absf(ccs[ci].g - 0.30) < 0.05:
 					petal_verts += 1
+			for ti: int in range(0, cvs.size(), 3):
+				if absf(ccs[ti].g - 0.30) < 0.02 and absf(ccs[ti + 1].g - 0.30) < 0.02 and absf(ccs[ti + 2].g - 0.30) < 0.02:
+					thick_petal_tris += 1
 	var rim_span_l: float = (rim_hi - rim_lo) / maxf(float(s_frig.hull.L), 0.1) if rim_lo < rim_hi else 0.0
 	_check(rim_span_l >= 0.10, "Meridian Frigate forged lip spans wide jagged tear (rimX=%.4fL)" % rim_span_l)
-	_check(petal_verts > 0, "Meridian Frigate generates visible thick torn petals (verts=%d)" % petal_verts)
+	_check(petal_verts > 0 and thick_petal_tris >= 40,
+		"Meridian Frigate generates visible thick torn petals (verts=%d petal_tris=%d)" % [petal_verts, thick_petal_tris])
 
 	# Dorsal camera rays over the bite bay on the bigger piece hit real interior rooms, while intact fore hull stays sealed.
 	var big_pc: Dictionary = pcs_f[1] if int((pcs_f[1] as Dictionary).get("n", 0)) >= int((pcs_f[0] as Dictionary).get("n", 0)) else pcs_f[0]
@@ -815,21 +820,118 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 	fx.remove_ship("T")
 	h_par.free()
 
-	# Clean lance kill stays free of bite/chips.
+	# Real lance kill (fx.death(..., "cut")) after finished arrival precompute recuts cleanly with zero bite/frags.
 	var h_lc := ROOT.hold(world, _build_frigate_slab_scene("mer_h7_lc", 0.00631), -1.0, 1.0)
+	h_lc.position = Vector3(0.0, 0.0, 20.0)
 	fx.add_ship("T_lc", h_lc, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
 	var s_lc = fx.ship("T_lc")
-	s_lc.set_meta("lance_line", [Vector3(-2.78, 0.0, 0.0), Vector3(0.0, 0.0, 1.0)])
-	DEATH.cut_serial = true
-	var job_lc := _wait_precompute(fx, s_lc)
-	_check((job_lc["plan"]["bite"] as Dictionary).is_empty() and int(job_lc["plan"]["n_frag"]) == 0,
-		"Meridian Frigate lance kill stays clean with zero bite/chips (n_frag=%d)" % int(job_lc["plan"]["n_frag"]))
+	DEATH.cut_serial = false
+	var pre_lc := _wait_precompute(fx, s_lc)
+	fx.finish_death_pieces_now(s_lc, pre_lc)
+	_check(not (pre_lc["plan"]["bite"] as Dictionary).is_empty() and int(pre_lc["plan"]["n_frag"]) >= 4,
+		"Meridian Frigate arrival precompute carries dorsal bite before lance recut (n_frag=%d)" % int(pre_lc["plan"]["n_frag"]))
+	fx.death("T_lc", "cut")
+	_check(s_lc.has_meta("lance_line") and not s_lc.has_meta("cut_prev"),
+		"Real fx.death(cut) on Meridian Frigate runs _lance_recut and clears blast cut_prev")
+	var wr_lc: Dictionary = {}
+	for _step_lc: int in 240:
+		if s_lc.has_meta("cut_task"):
+			OS.delay_msec(10)
+		fx.step(1.0 / 60.0)
+		for w_cand: Dictionary in fx.dstate.get("wrecks", []):
+			if String(w_cand.get("id", "")) == "T_lc":
+				wr_lc = w_cand
+				break
+		if not wr_lc.is_empty():
+			break
+	var job_lc: Dictionary = s_lc.get_meta("cut_job", {})
+	var plan_lc: Dictionary = job_lc.get("plan", {})
+	var pcs_lc: Array = job_lc.get("out", []) if job_lc.get("out") is Array else []
+	var brs_lc: Array = plan_lc.get("breaks", [])
+	_check(not wr_lc.is_empty() and (wr_lc.get("nodes", []) as Array).size() == 2 and (wr_lc.get("frags", []) as Array).is_empty(),
+		"Real fx.death(cut) after arrival precompute breaks into 2 clean halves with 0 frags (nodes=%d frags=%d)" % [
+			(wr_lc.get("nodes", []) as Array).size(), (wr_lc.get("frags", []) as Array).size()])
+	_check((plan_lc.get("bite", {}) as Dictionary).is_empty() and int(plan_lc.get("n_frag", -1)) == 0 and pcs_lc.size() == 2,
+		"Real fx.death(cut) recut leaves empty bite and zero fragments (n_frag=%d pcs=%d)" % [int(plan_lc.get("n_frag", -1)), pcs_lc.size()])
+	_check(brs_lc.size() == 1 and (brs_lc[0] as Dictionary).has("path") and absf(float((brs_lc[0] as Dictionary).get("k", 1.0))) < 1e-6,
+		"Real fx.death(cut) follows clean authored lance seam path without blast kink")
 	fx.remove_ship("T_lc")
 	h_lc.free()
 
+	# Cold real lance kill (no prior precompute job) also cuts cleanly with zero bite and zero thrown fragments.
+	var h_cold := ROOT.hold(world, _build_frigate_slab_scene("mer_h7_cold", 0.00631), -1.0, 1.0)
+	h_cold.position = Vector3(0.0, 0.0, 40.0)
+	fx.add_ship("T_lc_cold", h_cold, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
+	var s_cold = fx.ship("T_lc_cold")
+	DEATH.cut_serial = true
+	fx.death("T_lc_cold", "cut")
+	var wr_cold: Dictionary = {}
+	for _step_cold: int in 140:
+		if s_cold.has_meta("cut_task"):
+			OS.delay_msec(10)
+		fx.step(1.0 / 60.0)
+		for w_cand: Dictionary in fx.dstate.get("wrecks", []):
+			if String(w_cand.get("id", "")) == "T_lc_cold":
+				wr_cold = w_cand
+				break
+		if not wr_cold.is_empty():
+			break
+	var job_cold: Dictionary = s_cold.get_meta("cut_job", {})
+	var plan_cold: Dictionary = job_cold.get("plan", {})
+	_check(s_cold.has_meta("lance_line") and (plan_cold.get("bite", {}) as Dictionary).is_empty() and int(plan_cold.get("n_frag", -1)) == 0,
+		"Cold real fx.death(cut) on Meridian Frigate sets lance_line with empty bite and 0 n_frag")
+	_check(not wr_cold.is_empty() and (wr_cold.get("nodes", []) as Array).size() == 2 and (wr_cold.get("frags", []) as Array).is_empty(),
+		"Cold real fx.death(cut) produces 2 clean halves and 0 thrown frags (nodes=%d frags=%d)" % [
+			(wr_cold.get("nodes", []) as Array).size(), (wr_cold.get("frags", []) as Array).size()])
+	fx.remove_ship("T_lc_cold")
+	h_cold.free()
+
+	# Defensive guard 1: missing death_timeline metadata never logs a Godot get_meta ERROR and still throws frags cleanly.
+	var h_notl := ROOT.hold(world, _build_frigate_slab_scene("mer_h7_notl", 0.00631), -1.0, 1.0)
+	h_notl.position = Vector3(0.0, 0.0, 60.0)
+	fx.add_ship("T_notl", h_notl, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
+	var s_notl = fx.ship("T_notl")
+	var job_notl := _wait_precompute(fx, s_notl)
+	fx.finish_death_pieces_now(s_notl, job_notl)
+	if s_notl.has_meta("death_timeline"):
+		s_notl.remove_meta("death_timeline")
+	DEATH._break_up(fx, s_notl, "blast", Color.WHITE, job_notl)
+	var wr_notl: Dictionary = {}
+	for w_cand: Dictionary in fx.dstate.get("wrecks", []):
+		if String(w_cand.get("id", "")) == "T_notl":
+			wr_notl = w_cand
+			break
+	_check(not wr_notl.is_empty() and (wr_notl.get("nodes", []) as Array).size() == 2 and (wr_notl.get("frags", []) as Array).size() >= 4,
+		"Breakup without death_timeline meta throws small-bay frags cleanly (nodes=%d frags=%d)" % [
+			(wr_notl.get("nodes", []) as Array).size(), (wr_notl.get("frags", []) as Array).size()])
+	fx.remove_ship("T_notl")
+	h_notl.free()
+
+	# Defensive guard 2: undersized meshes array never triggers out-of-bounds indexing in _break_up_inner.
+	var h_short := ROOT.hold(world, _build_frigate_slab_scene("mer_h7_short", 0.00631), -1.0, 1.0)
+	h_short.position = Vector3(0.0, 0.0, 80.0)
+	fx.add_ship("T_short", h_short, {"faction": "meridian", "cls": "Frigate", "size": 1.0, "cut_on_arrival": false})
+	var s_short = fx.ship("T_short")
+	var job_short := _wait_precompute(fx, s_short)
+	fx.finish_death_pieces_now(s_short, job_short)
+	var truncated_job := job_short.duplicate()
+	truncated_job["meshes"] = (job_short["meshes"] as Array).slice(0, 1)
+	DEATH._break_up(fx, s_short, "blast", Color.WHITE, truncated_job)
+	var wr_short: Dictionary = {}
+	for w_cand: Dictionary in fx.dstate.get("wrecks", []):
+		if String(w_cand.get("id", "")) == "T_short":
+			wr_short = w_cand
+			break
+	_check(not wr_short.is_empty() and (wr_short.get("nodes", []) as Array).size() == 1 and (wr_short.get("frags", []) as Array).is_empty(),
+		"Breakup with undersized meshes array skips missing entries safely (nodes=%d frags=%d)" % [
+			(wr_short.get("nodes", []) as Array).size(), (wr_short.get("frags", []) as Array).size()])
+	fx.remove_ship("T_short")
+	h_short.free()
+
 	DEATH.cut_serial = prev_serial
-	print("MERIDIAN_4103 frigate rimX=%.4fL petals=%d dorsal_rooms=%d/25 ext=%d/%d frags=%d/%d par_diff=%.6f" % [
-		rim_span_l, petal_verts, dorsal_rooms, ext_ok, ext_tot, frags_moved, frags_spawned, sum_diff])
+	print("MERIDIAN_4103 frigate rimX=%.4fL petals=%d thick_tris=%d dorsal_rooms=%d/25 ext=%d/%d frags=%d/%d lance_recut_frags=%d lance_cold_frags=%d par_diff=%.6f" % [
+		rim_span_l, petal_verts, thick_petal_tris, dorsal_rooms, ext_ok, ext_tot, frags_moved, frags_spawned,
+		(wr_lc.get("frags", []) as Array).size(), (wr_cold.get("frags", []) as Array).size(), sum_diff])
 	fx.release()
 	world.queue_free()
 
