@@ -759,7 +759,7 @@ static func fitted(m: Material, k: float, stage_paint: Variant = null) -> Materi
 	if is_detail_fitted(b, k):
 		ensure_ao_floor(b)
 		return b
-	var key := "%d|%.3f" % [m.get_instance_id(), absf(k)]
+	var key := "%d|%.3f|%s" % [m.get_instance_id(), absf(k), pilot_arm()]
 	var cache: Dictionary = _fit_cache if stage_paint == null else stage_paint
 	if not cache.has(key):
 		var c := hull_copy(b)   # issue 3020 r4: keeps the AO floor (a bare duplicate() dropped it on every ShipView hull)
@@ -960,10 +960,12 @@ static func battle_grade(env: Environment, region: String) -> void:
 	env.adjustment_enabled = env.adjustment_color_correction != null
 
 
-static func battle_ssr(env: Environment, quality: String, units: Array, cinema := false, close_focus := false) -> void:
+static func battle_ssr(env: Environment, quality: String, units: Array, cinema := false, close_focus := false,
+		display_name: Callable = DisplayServer.get_name,
+		rendering_method: Callable = RenderingServer.get_current_rendering_method) -> void:
 	if env == null:
 		return
-	var use_ssr: bool = post_fx_enabled("SSR") and ssr_candidate(quality, units, cinema, close_focus) \
+	var use_ssr: bool = post_fx_enabled("SSR", display_name, rendering_method) and ssr_candidate(quality, units, cinema, close_focus) \
 		and ProjectSettings.get_setting("rendering/environment/screen_space_reflection/half_size", true)
 	if use_ssr != env.ssr_enabled:
 		env.ssr_enabled = use_ssr
@@ -1190,6 +1192,7 @@ static func capture_raw(m: BaseMaterial3D) -> Dictionary:
 		"tf": m.texture_filter,
 		"df": m.disable_fog,
 		"ac": m.albedo_color,
+		"at": m.albedo_texture,
 		"me": m.metallic,
 		"ms": m.metallic_specular,
 		"al": m.ao_light_affect,
@@ -1224,6 +1227,8 @@ static func restore_raw(m: BaseMaterial3D) -> bool:
 	m.texture_filter = int(d.get("tf", BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS)) as BaseMaterial3D.TextureFilter
 	m.disable_fog = bool(d.get("df", false))
 	m.albedo_color = d.get("ac", Color.WHITE)
+	if d.has("at"):
+		m.albedo_texture = d["at"]
 	m.metallic = float(d.get("me", 0.0))
 	m.metallic_specular = float(d.get("ms", 0.5))
 	m.ao_light_affect = float(d.get("al", 0.0))
@@ -1349,7 +1354,7 @@ static func hull(mat: Material, faction: String, copy := false) -> Material:
 	if is_hull_baked(m, faction):
 		ensure_ao_floor(m)
 		return hull_copy(m) if copy else m
-	if copy:
+	if copy or pilot_arm() in ["B", "C", "D"]:
 		var dup := m.duplicate() as BaseMaterial3D
 		for meta in m.get_meta_list():
 			dup.set_meta(meta, m.get_meta(meta))

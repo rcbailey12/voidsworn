@@ -340,6 +340,7 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		"galaxy_plate": String(opts.get("galaxy_plate", SKY.galaxy_plate_for_seed(bseed))),
 		"star_style": "STB", "reduce_motion": bool(opts.get("reduce_motion", false)),
 		"reduce_flashing": bool(opts.get("reduce_flashing", false)), "force_on_deadstar": true,
+		"space_gain": 0.65, "lobe_gain": 0.5,
 	}
 	_baker = BAKER.service(get_tree())
 	var env: Environment = opts.get("environment", null)
@@ -369,7 +370,13 @@ func build(view: Dictionary, opts: Dictionary) -> void:
 		system(mk != "planet")
 	if _sky_mat != null:
 		if not _sky_preview_cfg.is_empty():
-			_configure_sky(_sky_preview_cfg)
+			var preview_cfg := _sky_preview_cfg.duplicate(true)
+			if not title_backdrop:
+				if not preview_cfg.has("space_gain"):
+					preview_cfg["space_gain"] = 0.65
+				if not preview_cfg.has("lobe_gain"):
+					preview_cfg["lobe_gain"] = 0.5
+			_configure_sky(preview_cfg)
 		elif not _sky_player_cfg.is_empty():
 			_configure_sky(_sky_player_cfg)
 	_landmark_light(map, hw, deadstar, bseed)   # issue 3062: after the sky aimed the key at its Hollow Sun
@@ -921,7 +928,7 @@ func _sync_sky_viewport_scale(override_height := 0.0) -> void:
 
 
 const SKY_BASE_PARAMS := [
-	"neb_tex", "has_neb", "neb_gain", "space_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
+	"neb_tex", "has_neb", "neb_gain", "space_gain", "lobe_gain", "map_sun_dir", "map_saturation", "map_heat", "map_star_void",
 	"mood_tint", "mood_mix", "mood_gain", "mood_dim", "seed", "star_k", "star_floor", "band_n", "band",
 	"lamp", "lamp_col", "sun_dir", "sun_col", "px", "turn", "pano", "has_pano", "sun_k", "dawn", "dawn_dir",
 	"fleet_reflections", "fleet_reflections_v2", "fleet_shade_floor", "reflection_sun_dir",
@@ -1078,8 +1085,8 @@ func _configure_sky(cfg: Dictionary) -> Dictionary:
 	var gas_det := bool(cfg.get("gas_detail", true)) and not low
 	_sky_mat.set_shader_parameter("gas_detail_k", (0.20 if q == "max" else 0.14) if gas_det else 0.0)
 	_sky_mat.set_shader_parameter("gas_detail_octs", 2 if q == "max" else 1)
-	var is_map_sky := float(cfg.get("map_cohesion", 0.0)) > 0.001 or float(cfg.get("map_sun_glow", 0.0)) > 0.001
-	_sky_mat.set_shader_parameter("space_gain", float(cfg.get("space_gain", 1.0 if is_map_sky else 0.65)))
+	_sky_mat.set_shader_parameter("space_gain", float(cfg.get("space_gain", 1.0)))
+	_sky_mat.set_shader_parameter("lobe_gain", float(cfg.get("lobe_gain", 1.0)))
 	_sky_mat.set_shader_parameter("map_cohesion", float(cfg.get("map_cohesion", 0.0)))
 	_sky_mat.set_shader_parameter("map_sun_glow", float(cfg.get("map_sun_glow", 0.0)))
 	_sky_mat.set_shader_parameter("map_gal_soft", float(cfg.get("map_gal_soft", 0.0)))

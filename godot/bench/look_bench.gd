@@ -119,6 +119,9 @@ var key_light: DirectionalLight3D = null
 # "cam_pitch": degrees from straight down, default 56), so a thruster row can look into the bells like Ryan's shot9.
 var _cam_az := 0.0
 var _cam_pitch := 0.98
+var _ssr_close := false
+var _ssil_weight := 0.0
+var _bench_units: Array = []
 # Issue 3020 r2: the battle (battle.gd _process) sets the key's shadow reach each frame from the camera's distance and the
 # farthest board hex; the bench kept a fixed 600, so its cascades were up to twice as coarse as the game's (a likely part of
 # the sawtooth Neon saw on O1_37's grazing ridge in pc-out-3020r1). The bench has no board, so it takes the standard 30 x 22
@@ -419,7 +422,35 @@ func _setup_view() -> void:
 	cam.keyboard_enabled = false
 	cam.current = true
 	LIVING.apply_fog(world, env, cam.r, "max")
+	_ssil_weight = 1.0 if cinema_on else 0.0
 	_make_fx()
+	_sync_cinema_post_fx(0.0)
+
+
+func _set_bench_unit(id: String, fac: String, squadron: bool) -> void:
+	for i in _bench_units.size():
+		if str((_bench_units[i] as Dictionary).get("id", "")) == id:
+			_bench_units[i] = {"id": id, "fac": fac, "squadron": squadron}
+			return
+	_bench_units.append({"id": id, "fac": fac, "squadron": squadron})
+
+
+func _sync_cinema_post_fx(dt := STEP, display_name: Callable = DisplayServer.get_name,
+		rendering_method: Callable = RenderingServer.get_current_rendering_method) -> void:
+	if env == null:
+		return
+	var env_q := str(args.get("env-quality", "max"))
+	var cinema_on := _bench_cinema()
+	if cam != null:
+		cam.cinema_zoom_dof = cinema_on and LOOK.post_fx_enabled("DOF", display_name, rendering_method)
+		_ssr_close = cinema_on and LOOK.cinema_ssr_close(cam.eased_radius(), _ssr_close)
+	else:
+		_ssr_close = false
+	LOOK.battle_ssr(env, env_q, _bench_units, cinema_on, _ssr_close, display_name, rendering_method)
+	if env_q == "max":
+		var hot_fracture: bool = fx != null and fx.has_method("has_hot_fracture") and bool(fx.has_hot_fracture())
+		if cinema_on or hot_fracture or _ssil_weight > 0.0 or LOOK.perf_old("ssil"):
+			_ssil_weight = LOOK.step_battle_ssil(env, "max", cinema_on, hot_fracture, _ssil_weight, dt)
 
 
 # --sound: the battle's sound player and death observer, and the bench picture on screen for --write-movie.
@@ -537,6 +568,7 @@ func _step() -> void:
 		_build_d_stub._process(STEP)
 	if wld != null and is_instance_valid(wld) and wld.has_method("step"):
 		wld.step(STEP)
+	_sync_cinema_post_fx(STEP)
 	steps += 1
 	if headless:
 		await get_tree().process_frame   # no draw signal without a renderer (the cloud smoke run)
@@ -577,6 +609,9 @@ func _clear() -> void:
 			n.queue_free()
 	A = null
 	T = null
+	_bench_units.clear()
+	_ssr_close = false
+	_sync_cinema_post_fx(0.0)
 
 
 # One ship as the battle draws it (G2's ShipView, added to G4's effects as the battle does), or null when it is a block.
@@ -612,6 +647,8 @@ func _ship(id: String, fac: String, cls: String, pos: Vector3, facing: int, code
 		_placeholder("%s %s drew a block (code %s)" % [fac, cls, str(sv.code)])
 		return null
 	_attach_bench_fx(id, sv, fac, cls, flagship, cut_on_arrival)
+	_set_bench_unit(id, fac, cls == "Squadron")
+	_sync_cinema_post_fx(0.0)
 	return sv
 
 
@@ -639,6 +676,7 @@ func _cam(focus: Vector3, r: float, keep_y := false) -> void:
 	cam.r = r
 	cam.t = Vector3(focus.x, focus.y if keep_y else 0.0, focus.z)
 	cam.snap()
+	_sync_cinema_post_fx(0.0)
 
 
 func _grab() -> Image:
@@ -779,12 +817,14 @@ func _build_part(inputs: Array[Dictionary]) -> void:
 		else:
 			sv.fx_engines = true
 			sv.set_fallback_drive(0.0)
+		_set_bench_unit(code, str(item["faction"]), cls == "Squadron")
 		for view in HERO_VIEWS:
 			cam.a = HERO_VIEWS[view]
 			cam.b = 0.98
 			cam.r = HERO_RADIUS
 			cam.t = Vector3.ZERO
 			cam.snap()
+			_sync_cinema_post_fx(0.0)
 			for k in 12:
 				await _step()
 			var img := _grab()
@@ -988,6 +1028,7 @@ func _frame_moment_volley(row: Dictionary, res: Dictionary, anchors: Dictionary,
 		cam.r = r
 		cam.t = muzzle
 		cam.snap()
+		_sync_cinema_post_fx(0.0)
 		return true
 	if shot_focus == "ordnance" or shot_focus == "intercept":
 		var rounds: Array = fx.dstate.get("proj", [])
@@ -1453,6 +1494,7 @@ func _moment(row: Dictionary, r: float, crop: Vector2i, cell: Vector2i, d: Strin
 			cam.r = r
 			cam.t = wc
 			cam.snap()
+			_sync_cinema_post_fx(0.0)
 			_wound["pose"] = [cam.a, cam.b, cam.r, wc.x, wc.y, wc.z]
 			_log("%s wound pose at %d: a %.4f b %.4f r %.1f t (%.2f, %.2f, %.2f)" % [id, int(r), cam.a, cam.b, cam.r, wc.x, wc.y, wc.z])
 			for k in 6:

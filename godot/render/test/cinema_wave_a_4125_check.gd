@@ -17,6 +17,8 @@ const DEATH := preload("res://fx/fx_death.gd")
 const DEBRIS := preload("res://fx/layers/debris.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const PLAYER_SETTINGS := preload("res://main/player_settings.gd")
+const SHIP_VIEW := preload("res://render/ship_view.gd")
+const LOOK_BENCH := preload("res://bench/look_bench.gd")
 const BATTLE_SCENE := preload("res://scenes/battle/battle.tscn")
 
 class _ShaderLog extends Logger:
@@ -62,8 +64,9 @@ func _check_sky_and_radiance() -> void:
 		"galaxy scales to 0.80 only in battle visible pass while campaign map and cubemap stay untouched")
 	_check(SKY.SKY_BODY.contains("if (!AT_CUBEMAP_PASS && space_gain < 0.999) {\n\t\tcol = col * col / (col + 0.004);\n\t}"),
 		"pre-star black toe runs only in battle visible pass before stars and Hollow Sun")
-	_check(SKY.FLEET_REFLECTIONS.contains("float fr_lobe = 0.5 * pow(max(sun_side, 0.0), 24.0);"),
-		"battle reflection sun lobe fr_lobe is halved so metal hulls do not show two suns")
+	_check(SKY.FLEET_REFLECTIONS.contains("uniform float lobe_gain = 1.0;")
+		and SKY.FLEET_REFLECTIONS.contains("float fr_lobe = lobe_gain * pow(max(sun_side, 0.0), 24.0);"),
+		"battle reflection sun lobe fr_lobe is gated by lobe_gain defaulting to 1.0")
 	_compiles("SKY.SKY", SKY.SKY)
 	_compiles("SKY.SKY_PREVIEW", SKY.SKY_PREVIEW)
 	_compiles("SKY.PANORAMA_SKY", SKY.PANORAMA_SKY)
@@ -79,12 +82,34 @@ func _check_sky_and_radiance() -> void:
 	w_max._make_sky(env_max, false)
 	_check(env_max.sky != null and env_max.sky.radiance_size == Sky.RADIANCE_SIZE_256,
 		"standard Max keeps sky radiance at 256")
+	# Unrecognized caller of _configure_sky defaults to 1.0 / 1.0
 	w_max._configure_sky({"stage": 1, "star_style": "STB", "quality": "max"})
-	_check(is_equal_approx(float(w_max._sky_mat.get_shader_parameter("space_gain")), 0.65),
-		"battle _configure_sky sets space_gain to 0.65")
-	w_max._configure_sky({"stage": 1, "star_style": "STB", "quality": "max", "map_cohesion": 0.5})
-	_check(is_equal_approx(float(w_max._sky_mat.get_shader_parameter("space_gain")), 1.0),
-		"campaign map sky keeps space_gain at 1.0")
+	_check(is_equal_approx(float(w_max._sky_mat.get_shader_parameter("space_gain")), 1.0)
+		and is_equal_approx(float(w_max._sky_mat.get_shader_parameter("lobe_gain")), 1.0),
+		"unrecognized _configure_sky caller keeps space_gain 1.0 and lobe_gain 1.0")
+	# Explicit battle sky config sets space_gain 0.65 and lobe_gain 0.5
+	w_max._configure_sky({"stage": 1, "star_style": "STB", "quality": "max", "space_gain": 0.65, "lobe_gain": 0.5})
+	_check(is_equal_approx(float(w_max._sky_mat.get_shader_parameter("space_gain")), 0.65)
+		and is_equal_approx(float(w_max._sky_mat.get_shader_parameter("lobe_gain")), 0.5),
+		"battle _configure_sky sets space_gain to 0.65 and lobe_gain to 0.5")
+	# Shipyard Bay sky (build_bay_sky) keeps space_gain 1.0 and lobe_gain 1.0
+	var env_bay := Environment.new()
+	var w_bay := WORLD.new()
+	parent.add_child(w_bay)
+	w_bay.build_bay_sky(env_bay, {"sector": 1, "map": {"fac": "sunward", "biome": {"rock": "stone", "planet": 4}, "cols": []}},
+		Vector3(0.2, 0.1, -0.9).normalized(), 1080.0)
+	_check(is_equal_approx(float(w_bay._sky_mat.get_shader_parameter("space_gain")), 1.0)
+		and is_equal_approx(float(w_bay._sky_mat.get_shader_parameter("lobe_gain")), 1.0),
+		"Shipyard Bay build_bay_sky keeps space_gain 1.0 and lobe_gain 1.0")
+	# Campaign Map sky (build_campaign_map_sky) keeps space_gain 1.0 and lobe_gain 1.0
+	var env_map := Environment.new()
+	var w_map := WORLD.new()
+	parent.add_child(w_map)
+	w_map.build_campaign_map_sky(env_map, {"sector": 1, "map": {"fac": "sunward", "biome": {"rock": "stone", "planet": 4}, "cols": [], "edges": []}},
+		{"bake": false, "prime_planet": false, "quality": "max"})
+	_check(is_equal_approx(float(w_map._sky_mat.get_shader_parameter("space_gain")), 1.0)
+		and is_equal_approx(float(w_map._sky_mat.get_shader_parameter("lobe_gain")), 1.0),
+		"Campaign Map build_campaign_map_sky keeps space_gain 1.0 and lobe_gain 1.0")
 
 	var env_cin := Environment.new()
 	var w_cin := WORLD.new()
@@ -95,6 +120,17 @@ func _check_sky_and_radiance() -> void:
 	w_cin._make_sky(env_cin, false)
 	_check(env_cin.sky != null and env_cin.sky.radiance_size == Sky.RADIANCE_SIZE_512,
 		"Cinema Max raises sky radiance to 512")
+	# Battle build() wires battle space_gain 0.65 and lobe_gain 0.5 into _sky_player_cfg
+	var env_b := Environment.new()
+	var w_b := WORLD.new()
+	parent.add_child(w_b)
+	w_b.slice_yield = false
+	w_b.build({"map": {}, "terrain": {}, "units": [], "round": 1},
+		{"biome": {"rock": "stone", "planet": 4}, "fac": "sunward", "hex_world": func(q: int, r: int) -> Vector3: return Vector3(q * 17.32, 0.0, r * 15.0),
+		"environment": env_b, "quality": "max", "cinema": true, "seed": 4125})
+	_check(is_equal_approx(float(w_b._sky_mat.get_shader_parameter("space_gain")), 0.65)
+		and is_equal_approx(float(w_b._sky_mat.get_shader_parameter("lobe_gain")), 0.5),
+		"battle World.build() sets space_gain 0.65 and lobe_gain 0.5")
 	parent.free()
 
 
@@ -239,6 +275,36 @@ func _check_post_fx_ssil_and_cinema() -> void:
 		"battle stage_fits checks cinema boolean cleanly while keeping quality == 'max'")
 	b.free()
 
+	# look_bench Cinema SSR + zoom hysteresis (Meridian SSR on at cam 26, holds at 65, off at 68 and 170)
+	var bench := LOOK_BENCH.new()
+	bench.args = {"cinema": true, "env-quality": "max"}
+	bench.env = Environment.new()
+	var bench_cam := RIG.new()
+	root.add_child(bench_cam)
+	bench.cam = bench_cam
+	bench._set_bench_unit("A", "meridian", false)
+	var windowed := func() -> String: return "Windows"
+	var forward_plus := func() -> String: return "forward_plus"
+	bench_cam.r = 170.0
+	bench_cam.snap()
+	bench._sync_cinema_post_fx(0.0, windowed, forward_plus)
+	_check(not bench.env.ssr_enabled and bench_cam.cinema_zoom_dof,
+		"look_bench Cinema disables Meridian SSR at cam 170 and enables zoom DOF")
+	bench_cam.r = 26.0
+	bench_cam.snap()
+	bench._sync_cinema_post_fx(0.0, windowed, forward_plus)
+	_check(bench.env.ssr_enabled, "look_bench Cinema enables Meridian SSR at cam 26")
+	bench_cam.r = 65.0
+	bench_cam.snap()
+	bench._sync_cinema_post_fx(0.0, windowed, forward_plus)
+	_check(bench.env.ssr_enabled, "look_bench Cinema holds Meridian SSR through cam 65 (hysteresis)")
+	bench_cam.r = 68.0
+	bench_cam.snap()
+	bench._sync_cinema_post_fx(0.0, windowed, forward_plus)
+	_check(not bench.env.ssr_enabled, "look_bench Cinema disables Meridian SSR at cam 68")
+	bench_cam.free()
+	bench.free()
+
 
 func _check_temper_band_and_lit_debris() -> void:
 	var dm: ShaderMaterial = HULL.damage_material(null, Transform3D.IDENTITY, {}, 10.0, false, false)
@@ -357,6 +423,54 @@ func _check_pilot_arms_and_v4_parity() -> void:
 	var arm_d := LOOK.hull(baked, "meridian", true) as StandardMaterial3D
 	var d_met := arm_d.albedo_texture.get_image().get_pixel(0, 0).srgb_to_linear()
 	_check(maxf(d_met.r, maxf(d_met.g, d_met.b)) >= 0.14, "Pilot Arm D keeps Arm C metallic F0 lift")
+
+	# Non-mutation check: hull(copy=false) under Arms B/C/D must never mutate shared baked source material
+	var orig_tex := baked.albedo_texture
+	for arm_name in ["B", "C", "D"]:
+		LOOK.pilot_arm_override = arm_name
+		var non_copy := LOOK.hull(baked, "meridian", false) as StandardMaterial3D
+		_check(non_copy != baked and is_equal_approx(baked.metallic, 1.0) and baked.albedo_texture == orig_tex,
+			"LOOK.hull(copy=false) under Arm %s does not mutate shared source material" % arm_name)
+
+	# capture_raw / restore_raw preserves albedo_texture
+	var raw_test := make_raw.call() as StandardMaterial3D
+	var raw_orig_tex := raw_test.albedo_texture
+	raw_test.set_meta("look_raw", LOOK.capture_raw(raw_test))
+	raw_test.albedo_texture = null
+	LOOK.restore_raw(raw_test)
+	_check(raw_test.albedo_texture == raw_orig_tex, "capture_raw/restore_raw saves and restores albedo_texture")
+
+	# ShipView cache isolation across Arms A -> B -> C -> D on one shared V4 Meridian material
+	SHIP_VIEW.clear_look_cache()
+	var sv_results := {}
+	for arm_name in ["A", "B", "C", "D"]:
+		LOOK.pilot_arm_override = arm_name
+		var sv := SHIP_VIEW.new()
+		sv.fac = "meridian"
+		var mi := MeshInstance3D.new()
+		var mesh := BoxMesh.new()
+		mesh.material = baked
+		mi.mesh = mesh
+		sv.meshes = [mi]
+		sv._look()
+		var active := mi.get_active_material(0) as StandardMaterial3D
+		var px := active.albedo_texture.get_image().get_pixel(0, 0).srgb_to_linear()
+		sv_results[arm_name] = {"metal": active.metallic, "peak": maxf(px.r, maxf(px.g, px.b)), "mat": active}
+		mi.free()
+		sv.free()
+	_check(is_equal_approx(float(sv_results["A"]["metal"]), 1.0)
+		and is_equal_approx(float(sv_results["B"]["metal"]), 0.75)
+		and is_equal_approx(float(sv_results["C"]["metal"]), 1.0)
+		and is_equal_approx(float(sv_results["D"]["metal"]), 1.0),
+		"ShipView Arms A->B->C->D keep exact metallic 1.0 / 0.75 / 1.0 / 1.0 (got %.2f / %.2f / %.2f / %.2f)" % [
+			float(sv_results["A"]["metal"]), float(sv_results["B"]["metal"]),
+			float(sv_results["C"]["metal"]), float(sv_results["D"]["metal"])])
+	_check(float(sv_results["A"]["peak"]) < 0.04 and float(sv_results["B"]["peak"]) < 0.04
+		and float(sv_results["C"]["peak"]) >= 0.14 and float(sv_results["D"]["peak"]) >= 0.14,
+		"ShipView Arms A->B->C->D keep dark/lifted albedo separation (peaks %.3f / %.3f / %.3f / %.3f)" % [
+			float(sv_results["A"]["peak"]), float(sv_results["B"]["peak"]),
+			float(sv_results["C"]["peak"]), float(sv_results["D"]["peak"])])
+	SHIP_VIEW.clear_look_cache()
 
 	LOOK.pilot_arm_override = ""
 	if not saved_env.is_empty():
