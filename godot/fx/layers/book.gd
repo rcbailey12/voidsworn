@@ -10,6 +10,7 @@ extends RefCounted
 const FXW := preload("res://fx/fx_weapons.gd")
 const FX_LAYERS := preload("res://fx/fx_layers.gd")
 const SH := preload("res://fx/fx_shaders.gd")
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const DIR := "res://fx/atlases/weapons/"
 const WW := preload("res://fx/weapon_weight.gd")
 const REF := 8.0
@@ -244,20 +245,32 @@ static func warm_paths(fx = null, only_factions: Array = [], only_loadout: Array
 static var _pending: Array = []   # threaded atlas loads requested, cleared in clear_static (static_caches.gd)
 
 
-# Start one threaded request per uncached atlas path. On Godot's headless dummy renderer (issue 3212,
-# non-thread-safe DummyTextureStorage RID_Owner), queue the paths in _pending without spawning worker
-# texture loads and resolve them synchronously on the main thread during warm_collect().
+static func _bucket_for_path(path: String) -> String:
+	if path.contains("_star/") or path.contains("lw_impact_glints/"):
+		return "glasswrights"
+	if path.contains("_gauss/"):
+		return "eclipse"
+	if path.contains("_rockets/"):
+		return "hullbreakers"
+	return ATLAS_STOCK.COMMON_BUCKET
+
+
+# Start one threaded request per uncached atlas path via FxAtlasStock. On Godot's headless dummy renderer
+# (issue 3212, non-thread-safe DummyTextureStorage RID_Owner), FxAtlasStock queues paths without spawning
+# worker texture loads and resolves them synchronously on the main thread during warm_collect().
 static func warm_request(fx, only_factions: Array = [], only_loadout: Array = []) -> int:
-	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
+	var textures: Dictionary = fx.dstate.get("weapon_atlases", {}) if fx != null else {}
 	var asked := 0
-	var headless := DisplayServer.get_name() == "headless"
 	for path in warm_paths(fx, only_factions, only_loadout):
 		if textures.get(path) is Texture2D or path in _pending:
 			continue
-		if headless:
+		var p := str(path)
+		var bucket := _bucket_for_path(p)
+		if ATLAS_STOCK.has_cached(p):
+			ATLAS_STOCK.prefetch_paths([p], bucket)
 			_pending.append(path)
 			asked += 1
-		elif ResourceLoader.load_threaded_request(path) == OK:
+		elif ATLAS_STOCK.is_pending(p) or ATLAS_STOCK.prefetch_paths([p], bucket) > 0:
 			_pending.append(path)
 			asked += 1
 	return asked
@@ -268,32 +281,68 @@ static func warm_collect(fx) -> int:
 	return _take(fx, true)
 
 
+# Frame-budgeted collect for sliced battle warmup. Returns true once all pending weapon atlases are collected.
+static func warm_collect_slice(fx, budget_usec: int, force_one := false) -> bool:
+	_take(fx, true, budget_usec, force_one)
+	return _pending.is_empty()
+
+
 # Not blocking: the finished loads only (an fx leaving mid warm-up).
 static func warm_settle(fx) -> int:
 	return _take(fx, false)
 
 
-static func _take(fx, wait: bool) -> int:
+static func _take(fx, wait: bool, budget_usec := -1, force_one := false) -> int:
 	var textures: Dictionary = fx.dstate.get("weapon_atlases", {}) if fx != null else {}
 	var took := 0
-	var headless := DisplayServer.get_name() == "headless"
+	var headless := not ATLAS_STOCK._threaded_allowed()
+	var t0 := Time.get_ticks_usec()
+	var deferred: Array = []
+	var progressed := false
 	for path in _pending.duplicate():
+		var p := str(path)
+		var bucket := _bucket_for_path(p)
+		if ATLAS_STOCK.has_cached(p):
+			if headless and not wait:
+				continue
+			var ctex := ATLAS_STOCK.fetch(p, bucket)
+			_pending.erase(path)
+			if fx != null and ctex is Texture2D and not (textures.get(path) is Texture2D):
+				textures[path] = ctex
+				took += 1
+			continue
 		if headless:
 			if not wait:
 				continue
 			_pending.erase(path)
 			if fx != null and not (textures.get(path) is Texture2D):
-				var htex = ResourceLoader.load(path)
+				var htex := ATLAS_STOCK.fetch(p, bucket)
+				progressed = true
 				if htex is Texture2D:
 					textures[path] = htex
 					took += 1
-			continue
-		if not wait and ResourceLoader.load_threaded_get_status(path) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			continue
-		var tex = ResourceLoader.load_threaded_get(path)   # the one get for this request, also when it failed
-		_pending.erase(path)
-		if fx != null and tex is Texture2D and not (textures.get(path) is Texture2D):
-			textures[path] = tex
+		else:
+			var in_prog := ATLAS_STOCK.is_pending(p) and ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
+			if not wait and in_prog:
+				continue
+			if wait and budget_usec > 0 and in_prog:
+				deferred.append(path)
+				continue
+			var tex := ATLAS_STOCK.fetch(p, bucket)
+			_pending.erase(path)
+			progressed = true
+			if fx != null and tex is Texture2D and not (textures.get(path) is Texture2D):
+				textures[path] = tex
+				took += 1
+		if budget_usec > 0 and Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+	if wait and budget_usec > 0 and not deferred.is_empty() and not progressed and force_one:
+		var first = deferred[0]
+		var fp := str(first)
+		var ftex := ATLAS_STOCK.fetch(fp, _bucket_for_path(fp))
+		_pending.erase(first)
+		if fx != null and ftex is Texture2D and not (textures.get(first) is Texture2D):
+			textures[first] = ftex
 			took += 1
 	if fx != null:
 		fx.dstate["weapon_atlases"] = textures

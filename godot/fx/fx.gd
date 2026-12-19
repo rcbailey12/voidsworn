@@ -24,6 +24,8 @@ const DAMAGE_PLUME := preload("res://fx/fx_damage_plume.gd")
 const DIRECTOR := preload("res://fx/fx_director.gd")   # issue 3063
 const GAS_BATCH := preload("res://fx/fx_gas_batch.gd")   # issue 3063
 const STAGE_WARM := preload("res://fx/fx_stage_warm.gd")   # issue 3990: what a kept stage's effects have warmed
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")   # issue 4106: bounded session-persistent FX atlas stock
+const WARMUP_FRAME_BUDGET_US := 12000   # issue 4106: per-frame time slice (12 ms) for async warmup yielding
 # Issue 3904: the authored looping main-drive burn (R core, G flame body, B outer wash; tools/blender/vfx/drive_plume_3904)
 const DRIVE_PLUME_FIELDS := "res://fx/atlases/engines/lw_drive_plume/lw_drive_plume_fields.png"
 const SHIP_VIEW := preload("res://render/ship_view.gd")
@@ -408,6 +410,8 @@ func release(wait := true) -> void:
 	attach_report(true)
 	_clear_opening_cuts()
 	LW_BOOK.warm_settle(self)   # issue 3123: take back any finished weapon atlas loads on early release
+	ATLAS_STOCK.settle_ready()   # issue 4106: take back finished threaded atlas loads without blocking
+	ATLAS_STOCK.set_active_factions([])   # issue 4106: allow LRU eviction after battle teardown
 	_end_dim()
 	var tids: Array = []
 	var keep: Array = []
@@ -511,6 +515,8 @@ func park_encounter() -> void:
 			if pose is Array and not used.has(pose[1]):
 				shield_poses.erase(pose)
 	cut_abort.cancel()
+	ATLAS_STOCK.settle_ready()
+	ATLAS_STOCK.set_active_factions([])
 	_drop_encounter(0)
 	SHIP.prune_surface_stock(stage_surface_stock)
 	# Preserve the shaders and unchanged hull paint prepared for first hit and kill. Old fleets age out here, outside load.
@@ -617,7 +623,8 @@ func reset_encounter() -> void:
 const ENCOUNTER_STATE := ["wrecks", "proj", "ptrails", "thorn_proj", "craft_runs", "anchors", "hit_log", "impact_layer_log",
 	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
-	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals"]   # plate materials hold the last battle's hull textures
+	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
+	"death_links", "shield_surface_followers", "lw_attached", "pen_stop_at"]   # plate materials hold the last battle's hull textures
 
 
 # The battle's ships and jobs, as release() drops them, without freeing the pools or shaders. deadline 0: never waits.
@@ -778,6 +785,7 @@ static func clear_static() -> void:
 	_live_ids.clear()
 	HULL.clear_static()   # look bench and standalone FX checks also call this quit path
 	LW_BOOK.clear_static()   # issue 3123: drain any pending weapon atlas requests at quit
+	ATLAS_STOCK.clear_static()   # issue 4106: drain pending threaded atlas loads and release session textures
 
 
 func setup(opts := {}) -> void:
@@ -2465,6 +2473,7 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 	_prep_to("adapters")
 	HULL.pause_late_watch()
 	_warm_hull_adapters()
+	_prefetch_battle_atlases()   # issue 4106: start threaded FX atlas loads in parallel with shield and surface prep
 	_prep_to("shields")
 	var pending: Array[SHIP] = []
 	var deadline := Time.get_ticks_usec() + LOAD_PIECE_BUDGET
@@ -2482,13 +2491,27 @@ func _prepare_battle_hulls(off_cover: bool) -> bool:
 				await get_tree().process_frame
 				if _parked(): return false   # issues 1434 and 1519: a left battle stops here
 				deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
-	# Issue 3009: the baked pilot maps a kill draws (flash, core, vapour), loaded here, not on the first kill
+	# Issue 3009 / 4106: the baked pilot maps a kill draws (flash, core, vapour), prefetched via FxAtlasStock and sliced
+	# across frames when cold so pilot_cards never stalls the loading cover.
 	prep_step = "pilot cards"
 	_prep_to("pilot_cards")
 	var t_p := Time.get_ticks_usec()
 	var pilot_key := PILOT.card_stock_key(self)
 	if pilot_key != _pilot_stock_key or _pilot_stock.is_empty():
-		_pilot_stock = PILOT.prepare_cards(self)
+		if warmup_batch > 0:
+			var built: Array[Resource] = []
+			for task in PILOT.prepare_card_tasks(self):
+				var card := PILOT.prepare_card_task(self, task)
+				if card != null:
+					built.append(card)
+				if Time.get_ticks_usec() >= deadline:
+					_prep_frame()
+					await get_tree().process_frame
+					if _parked(): return false   # issues 1434 and 1519: a left battle stops here
+					deadline = Time.get_ticks_usec() + LOAD_PIECE_BUDGET
+			_pilot_stock = built
+		else:
+			_pilot_stock = PILOT.prepare_cards(self)
 		_pilot_stock_key = pilot_key
 	dstate["pilot_cards"] = _pilot_stock
 	pend("prep:pilot_cards", t_p)
@@ -2834,8 +2857,14 @@ func warm_arrival(s: SHIP) -> void:
 	if not fresh or cam == null:
 		return
 	var lw_asked := 0
+	var arr_fac := str(s.faction)
+	var arr_guns: Array = s.get_meta("warm_weapons", [])
+	var arr_scope := _roster_scope([arr_fac], arr_guns)
+	var arr_paths := _battle_atlas_paths(arr_scope, false)
+	ATLAS_STOCK.touch_factions([arr_fac])
+	ATLAS_STOCK.prefetch_bucketed(arr_paths)
 	if WEAP.lossless_perf3():
-		lw_asked = LW_BOOK.warm_request(self, [str(s.faction)], s.get_meta("warm_weapons", []))
+		lw_asked = LW_BOOK.warm_request(self, [arr_fac], arr_guns)
 	var tmp := Node3D.new()
 	tmp.name = "fx_warm_arrival"
 	add_child(tmp)
@@ -2850,6 +2879,7 @@ func warm_arrival(s: SHIP) -> void:
 		await RenderingServer.frame_post_draw
 		if closed or not is_inside_tree() or not is_instance_valid(tmp):
 			break
+	ATLAS_STOCK.settle_ready(WARMUP_FRAME_BUDGET_US)
 	if lw_asked > 0:
 		LW_BOOK.warm_settle(self)
 	if is_instance_valid(tmp):
@@ -3253,6 +3283,176 @@ func _warm_fragment_finish(at: Vector3, t: float, color: Color) -> void:
 	pool.flush(t)
 
 
+# Issue 4106: active factions, loadouts, and shield flags for battle-scoped atlas prefetching and warmup.
+func _roster_scope(only_factions: Array = [], only_loadout: Array = []) -> Dictionary:
+	var fac_set := {}
+	var loadout: Array = []
+	var loadout_seen := {}
+	var has_shield := false
+	var has_loadout_meta := false
+	if only_factions.is_empty() and only_loadout.is_empty():
+		for s in ships.values():
+			if s == null:
+				continue
+			if s is Object and not is_instance_valid(s):
+				continue
+			var raw_fac := str(s.faction) if "faction" in s else ""
+			if not raw_fac.is_empty():
+				var canon_fac: String = PILOT.FactionIds.canon(raw_fac)
+				fac_set[canon_fac] = true
+				if canon_fac in LW_BOOK.SHIELDED_FACTIONS:
+					has_shield = true
+			if "shielded" in s and bool(s.shielded):
+				has_shield = true
+			var ww: Variant = s.get_meta("warm_weapons", []) if s is Object else (s.get("warm_weapons", []) if s is Dictionary else [])
+			if ww is Array and not ww.is_empty():
+				has_loadout_meta = true
+				for w in ww:
+					if w is Array and (w as Array).size() >= 3:
+						var sig := STAGE_WARM.gun_sig(w)
+						if not loadout_seen.has(sig):
+							loadout_seen[sig] = true
+							loadout.append(w)
+	else:
+		for raw_fac in only_factions:
+			var rf := str(raw_fac)
+			if not rf.is_empty():
+				var canon_fac: String = PILOT.FactionIds.canon(rf)
+				fac_set[canon_fac] = true
+				if canon_fac in LW_BOOK.SHIELDED_FACTIONS:
+					has_shield = true
+		for w in only_loadout:
+			if w is Array and (w as Array).size() >= 3:
+				has_loadout_meta = true
+				var sig := STAGE_WARM.gun_sig(w)
+				if not loadout_seen.has(sig):
+					loadout_seen[sig] = true
+					loadout.append(w)
+	var factions := fac_set.keys()
+	factions.sort()
+	return {
+		"factions": factions,
+		"loadout": loadout,
+		"has_shield": has_shield,
+		"has_loadout_meta": has_loadout_meta,
+	}
+
+
+func _common_fx_atlas_paths() -> Dictionary:
+	var out := {}
+	var common := ATLAS_STOCK.COMMON_BUCKET
+	for band in ["small", "cruiser", "capital"]:
+		for kind in ["flash", "vent", "cool"]:
+			for ch in ["color", "flow", "thickness"]:
+				out[DEATH.ATLAS_DIR + band + "/" + kind + "_" + ch + ".png"] = common
+	var variants := 1 if DEATH.DEATH_VFX.lossless_perf2() else 3
+	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_",
+			"death/small/flash_", "death/cruiser/flash_", "death/capital/flash_"]:
+		for variant in variants:
+			if variant > 0 and not ResourceLoader.exists(("res://fx/atlases/rebake/s%d/" % variant) + rel + "color.png"):
+				continue
+			for ch in ["color", "flow", "thickness"]:
+				out[("res://fx/atlases/rebake/s%d/" % variant) + rel + ch + ".png"] = common
+	for wkind in ["muzzle", "impact", "lw_muzzle_pop"]:
+		for ch in ["color", "flow", "thickness"]:
+			out[WEAP.WATLAS_DIR + wkind + "/" + wkind + "_" + ch + ".png"] = common
+	return out
+
+
+func _merge_atlas_paths(dst: Dictionary, src: Dictionary) -> void:
+	for p in src:
+		var bucket := str(src[p])
+		if not dst.has(p) or bucket == ATLAS_STOCK.COMMON_BUCKET:
+			dst[p] = bucket
+
+
+func _battle_atlas_paths(scope: Dictionary, include_common := true) -> Dictionary:
+	var out := {}
+	var facs: Array = scope.get("factions", [])
+	var loadout: Array = scope.get("loadout", [])
+	var shared_core = load("res://fx/layers/core.gd")
+	var shared_debris = load("res://fx/layers/debris.gd")
+	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
+	if include_common:
+		_merge_atlas_paths(out, PILOT.warm_paths_for(self))
+	else:
+		_merge_atlas_paths(out, PILOT.warm_paths_for(self, facs))
+	_merge_atlas_paths(out, shared_core.warm_paths_for(facs))
+	_merge_atlas_paths(out, shared_debris.warm_paths_for(facs))
+	if quality != "low":
+		if include_common:
+			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self))
+		else:
+			_merge_atlas_paths(out, combat_vfx.warm_paths_for(self, facs, loadout))
+	if include_common:
+		_merge_atlas_paths(out, _common_fx_atlas_paths())
+	return out
+
+
+func _prefetch_battle_atlases(only_factions: Array = [], only_loadout: Array = [], include_common := true) -> Dictionary:
+	var scope := _roster_scope(only_factions, only_loadout)
+	var active_facs: Array = _roster_scope().get("factions", [])
+	for raw in scope.get("factions", []):
+		if not active_facs.has(raw):
+			active_facs.append(raw)
+	ATLAS_STOCK.set_active_factions(active_facs)
+	var paths := _battle_atlas_paths(scope, include_common)
+	ATLAS_STOCK.prefetch_bucketed(paths)
+	if not only_factions.is_empty() or not only_loadout.is_empty():
+		if WEAP.lossless_perf3():
+			LW_BOOK.warm_request(self, only_factions, only_loadout)
+	elif bool(scope.get("has_loadout_meta", false)) and WEAP.lossless_perf3():
+		LW_BOOK.warm_request(self, scope["factions"], scope["loadout"])
+	else:
+		LW_BOOK.warm_request(self)
+	return {"scope": scope, "paths": paths}
+
+
+func _collect_atlases_sliced(paths: Dictionary) -> bool:
+	if warmup_batch <= 0:
+		for p in paths:
+			ATLAS_STOCK.fetch(str(p), str(paths[p]))
+		return true
+	var queue: Array = []
+	for p in paths:
+		var ps := str(p)
+		var bs := str(paths[p])
+		if ATLAS_STOCK.has_cached(ps):
+			ATLAS_STOCK.fetch(ps, bs)
+		else:
+			queue.append([ps, bs])
+	if queue.is_empty():
+		return true
+	var stalls := 0
+	while not queue.is_empty():
+		var before := queue.size()
+		if ATLAS_STOCK.collect_queue_slice(queue, WARMUP_FRAME_BUDGET_US, stalls >= 2):
+			break
+		stalls = stalls + 1 if queue.size() == before else 0
+		await get_tree().process_frame
+		if _parked():
+			ATLAS_STOCK.settle_ready()
+			return false
+	return true
+
+
+func _collect_book_sliced() -> bool:
+	if warmup_batch <= 0:
+		LW_BOOK.warm_collect(self)
+		return true
+	var stalls := 0
+	while not LW_BOOK._pending.is_empty():
+		var before := LW_BOOK._pending.size()
+		if LW_BOOK.warm_collect_slice(self, WARMUP_FRAME_BUDGET_US, stalls >= 2):
+			break
+		stalls = stalls + 1 if LW_BOOK._pending.size() == before else 0
+		await get_tree().process_frame
+		if _parked():
+			LW_BOOK.warm_settle(self)
+			return false
+	return true
+
+
 # Draw the effect materials under the loading cover so their pipelines are ready for battle.
 func warmup(cam: Camera3D, frames := 4) -> void:
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
@@ -3266,7 +3466,8 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	if _parked() or not is_instance_valid(cam) or not cam.is_inside_tree():
 		return
 	_warm_hull_adapters()
-	LW_BOOK.warm_request(self)   # issue 3123: load weapon layer atlases in background during warm-up
+	var pre := _prefetch_battle_atlases()   # issue 3123 / 4106: prefetch faction-scoped FX + weapon atlases in background
+	var warm_facs: Array = (pre["scope"] as Dictionary).get("factions", [])
 	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
 		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
@@ -3346,7 +3547,13 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			mats.append(DEATH.power_material(damage.duplicate(), death_story))
 	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
-		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+		if _parked():
+			_free_warm_parked()
+			return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+	if not await _collect_atlases_sliced(pre["paths"] as Dictionary):
+		_free_warm_parked()
+		return
+	var slice_t0 := Time.get_ticks_usec()
 	if not compat:
 		mats.append(mat(SH.SPRITE, 1, "#define SOFT\n"))
 	var death_cards := {}
@@ -3357,21 +3564,52 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			baked.set_shader_parameter("intensity", 0.01)
 			mats.append(baked)
 			death_cards[baked] = true
-		if warmup_batch > 0:
+		if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
 			await get_tree().process_frame
-			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			if _parked():
+				_free_warm_parked()
+				return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			slice_t0 = Time.get_ticks_usec()
 	mats.append(mat(SH.TEAR, 1))   # issue 462: the dying hull's tear overlay
 	var shared_core = load("res://fx/layers/core.gd")
 	var shared_debris = load("res://fx/layers/debris.gd")
 	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
-	mats.append_array(shared_core.warm_mats(self))
-	mats.append_array(shared_debris.warm_mats(self))
-	LW_BOOK.warm_collect(self)   # issue 3123: every weapon layer atlas is cached before the first shot
+	mats.append_array(shared_core.warm_mats(self, warm_facs))
+	if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
+		await get_tree().process_frame
+		if _parked():
+			_free_warm_parked()
+			return
+		slice_t0 = Time.get_ticks_usec()
+	mats.append_array(shared_debris.warm_mats(self, warm_facs))
+	if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
+		await get_tree().process_frame
+		if _parked():
+			_free_warm_parked()
+			return
+		slice_t0 = Time.get_ticks_usec()
+	if not await _collect_book_sliced():   # issue 3123 / 4106: every weapon layer atlas is cached before the first shot
+		_free_warm_parked()
+		return
+	slice_t0 = Time.get_ticks_usec()
 	WEAP.warm_w2_meshes(self, tmp)   # issue 3130: warm 3D beam tube, muzzle petals, and W2 mesh round GLBs
+	if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
+		await get_tree().process_frame
+		if _parked():
+			_free_warm_parked()
+			return
+		slice_t0 = Time.get_ticks_usec()
 	if quality != "low":
 		mats.append_array(combat_vfx.warm_mats(self))
+		if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
+			await get_tree().process_frame
+			if _parked():
+				_free_warm_parked()
+				return
+			slice_t0 = Time.get_ticks_usec()
 	for lname in FX_LAYERS.LAYERS:
 		if lname in ["core", "debris"]: continue   # issue 2419 r4: the layers' own picture and plate materials, when on
+		if lname == "scorch" and not warm_facs.is_empty() and not ("chorus" in warm_facs): continue
 		var LW = FX_LAYERS.mod(lname)
 		if LW != null and LW.has_method("warm_mats"): mats.append_array(LW.warm_mats(self))
 	# issue 220: the torpedo and rocket bodies (drive glow, star torpedo body, exhaust plume) and the weapon bursts' atlas
@@ -3389,9 +3627,12 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		wgas.set_shader_parameter("born", now)
 		wgas.set_shader_parameter("intensity", 0.01)
 		mats.append(wgas)
-		if warmup_batch > 0:
+		if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
 			await get_tree().process_frame
-			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			if _parked():
+				_free_warm_parked()
+				return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			slice_t0 = Time.get_ticks_usec()
 	# Gameplay uses seed zero for all seven production routes.
 	var variants := 1 if DEATH.DEATH_VFX.lossless_perf2() else 3
 	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_", "death/small/flash_", "death/cruiser/flash_", "death/capital/flash_"]:
@@ -3401,19 +3642,26 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 			hit.set_shader_parameter("intensity", 0.01)
 			mats.append(hit)
 		for variant in variants:
+			if variant > 0 and not ResourceLoader.exists(("res://fx/atlases/rebake/s%d/" % variant) + rel + "color.png"):
+				continue
 			var production := DEATH.route_material(self, SH.DEATH_FLIPBOOK, rel, true, variant)
 			production.set_shader_parameter("born", now)
 			production.set_shader_parameter("intensity", 0.01)
 			mats.append(production)
 			if rel.begins_with("death/"):
 				death_cards[production] = true
-		if warmup_batch > 0:
+		if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
 			await get_tree().process_frame
-			if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			if _parked():
+				_free_warm_parked()
+				return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+			slice_t0 = Time.get_ticks_usec()
 	DEATH.tear_particles(self, at, Vector3.UP, 0.1, Vector3.ZERO)
-	if warmup_batch > 0:   # issue 1434: the sliced load spreads the warm-up's setup
+	if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:   # issue 1434: the sliced load spreads the warm-up's setup
 		await get_tree().process_frame
-		if _parked(): return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
+		if _parked():
+			_free_warm_parked()
+			return   # issues 1434 and 1519: a left battle stops here (parked in the tree, or out of it)
 	for i in mats.size():
 		# Pin generated hull shaders until release, even after the temporary warmup meshes go away.
 		_shaders["warm:" + str(mats[i].shader.code.hash())] = mats[i].shader
@@ -3683,12 +3931,58 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 	var only := {}
 	for faction in plan.get("factions", []):
 		only[str(faction)] = true
-	if not only.is_empty() and DEATH.DEATH_VFX.lossless_perf2():
-		DEATH.DEATH_VFX.warm_factions(self, only.keys())
 	var new_loadout: Array = plan.get("loadout", [])
+	var delta_scope := _roster_scope(only.keys(), new_loadout)
+	var delta_active: Array = _roster_scope().get("factions", [])
+	for f in delta_scope.get("factions", []):
+		if not delta_active.has(f):
+			delta_active.append(f)
+	ATLAS_STOCK.set_active_factions(delta_active)
+	var delta_paths := _battle_atlas_paths(delta_scope, false) if (not only.is_empty() or not new_loadout.is_empty()) else {}
+	if not delta_paths.is_empty():
+		ATLAS_STOCK.prefetch_bucketed(delta_paths)
 	var lw_asked := 0
 	if WEAP.lossless_perf3() and (not only.is_empty() or not new_loadout.is_empty()):
 		lw_asked = LW_BOOK.warm_request(self, only.keys(), new_loadout)
+	if not delta_paths.is_empty():
+		if not await _collect_atlases_sliced(delta_paths):
+			if lw_asked > 0:
+				LW_BOOK.warm_settle(self)
+			_free_warm_parked()
+			if is_instance_valid(tmp):
+				tmp.queue_free()
+			return 0
+	var delta_mats: Array = []
+	if not only.is_empty():
+		var shared_core = load("res://fx/layers/core.gd")
+		var shared_debris = load("res://fx/layers/debris.gd")
+		var combat_vfx = load("res://fx/fx_combat_vfx.gd")
+		if DEATH.DEATH_VFX.lossless_perf2():
+			DEATH.DEATH_VFX.warm_factions(self, only.keys())
+		delta_mats.append_array(shared_core.warm_factions(self, only.keys()))
+		delta_mats.append_array(shared_debris.warm_factions(self, only.keys()))
+		if quality != "low":
+			delta_mats.append_array(combat_vfx.warm_mats(self, only.keys(), new_loadout))
+		if "chorus" in delta_scope.get("factions", []):
+			var scorch_mod = FX_LAYERS.mod("scorch")
+			if scorch_mod != null and scorch_mod.has_method("warm_mats"):
+				delta_mats.append_array(scorch_mod.warm_mats(self))
+	if not delta_mats.is_empty():
+		var dbox := BoxMesh.new()
+		dbox.size = Vector3.ONE * 2.0
+		var combat_vfx_mod = load("res://fx/fx_combat_vfx.gd")
+		var core_mod = load("res://fx/layers/core.gd")
+		for di in delta_mats.size():
+			var dm: ShaderMaterial = delta_mats[di] as ShaderMaterial
+			if dm == null or dm.shader == null:
+				continue
+			_shaders["warm:" + str(dm.shader.code.hash())] = dm.shader
+			var dmi := MeshInstance3D.new()
+			dmi.mesh = pictures().quad if (core_mod.is_core_mat(dm) or combat_vfx_mod.is_combat_mat(dm)) else dbox
+			dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			dmi.material_override = dm
+			dmi.position = Vector3((di % 4 - 1.5) * 2.0, -3.0 - (di / 4) * 2.0, 0.0) * unit
+			tmp.add_child(dmi)
 	var rng_keep: int = rng.state
 	var guns := 0
 	for w in plan.get("loadout", []):
@@ -3751,7 +4045,11 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		kits = WEAP.warm_munitions(self, tmp, only)
 		rng.state = rng_keep
 	if lw_asked > 0:
-		LW_BOOK.warm_collect(self)
+		if not await _collect_book_sliced():
+			_free_warm_parked()
+			if is_instance_valid(tmp):
+				tmp.queue_free()
+			return 0
 	if not only.is_empty():
 		await WEAP.warm_projectile_stock(self, only)
 		if _parked():

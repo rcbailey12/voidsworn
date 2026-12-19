@@ -19,6 +19,8 @@ const HULL := preload("res://fx/fx_hull.gd")
 const POOLS := preload("res://fx/fx_pool.gd")
 const FRAGMENTS := preload("res://fx/fx_fragments.gd")
 const RUPTURE := preload("res://fx/layers/rupture.gd")
+const ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
+const FactionIds := preload("res://rules/faction_ids.gd")
 
 const PLATE_SHADER := """
 shader_type spatial;
@@ -209,9 +211,64 @@ static func clear_static() -> void:
 	_mat = null
 
 
-# issue 2419 r4: fx.warmup draws the plate material under the loading cover (the fragments use the shared pools).
-static func warm_mats(fx) -> Array:
-	return [plate_material(), RUPTURE.chitin_material(fx)] + RUPTURE.warm_mats(fx, ["tissue_tear", "ichor_jet"])
+static func _needs_chorus(fx, only_factions: Array = []) -> bool:
+	if not only_factions.is_empty():
+		for raw in only_factions:
+			if FactionIds.canon(str(raw)) == "chorus":
+				return true
+		return false
+	if fx == null or not ("ships" in fx) or (fx.ships as Dictionary).is_empty():
+		return true
+	for s in (fx.ships as Dictionary).values():
+		if s == null:
+			continue
+		if s is Object and not is_instance_valid(s):
+			continue
+		if "faction" in s and FactionIds.canon(str(s.faction)) == "chorus":
+			return true
+	return false
+
+
+static func warm_paths_for(factions: Array = []) -> Dictionary:
+	var need := factions.is_empty()
+	if not need:
+		for raw in factions:
+			if FactionIds.canon(str(raw)) == "chorus":
+				need = true
+				break
+	if not need:
+		return {}
+	var out := {}
+	for asset in ["tissue_tear", "ichor_jet"]:
+		var slots: Array = RUPTURE.MAPS.get(asset, [])
+		for slot in slots:
+			var path: String = RUPTURE.DIR + asset + "_" + str(RUPTURE.FILES[slot]) + ".png"
+			if ResourceLoader.exists(path, "Texture2D"):
+				out[path] = "chorus"
+	return out
+
+
+# issue 2419 r4 / issue 4106: fx.warmup draws the plate material under the loading cover (and Chorus rupture
+# materials only when Chorus is in the battle or the roster is unscoped).
+static func warm_mats(fx, only_factions: Array = []) -> Array:
+	var out: Array = [plate_material()]
+	if _needs_chorus(fx, only_factions):
+		var paths := warm_paths_for(["chorus"])
+		for p in paths:
+			ATLAS_STOCK.fetch(str(p), "chorus")
+		out.append(RUPTURE.chitin_material(fx))
+		out.append_array(RUPTURE.warm_mats(fx, ["tissue_tear", "ichor_jet"]))
+	return out
+
+
+# Issue 4106: kept-stage delta/arrival warmup when Chorus joins a later battle.
+static func warm_factions(fx, factions: Array) -> Array:
+	if not _needs_chorus(fx, factions):
+		return []
+	var paths := warm_paths_for(["chorus"])
+	for p in paths:
+		ATLAS_STOCK.fetch(str(p), "chorus")
+	return [RUPTURE.chitin_material(fx)] + RUPTURE.warm_mats(fx, ["tissue_tear", "ichor_jet"])
 
 
 static func plate_material() -> ShaderMaterial:

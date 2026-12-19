@@ -1,0 +1,400 @@
+extends RefCounted
+# Issue 4106 (Wave 5B): session-persistent, bounded, faction-scoped FX atlas stock.
+#
+# Keeps shared ("common") FX atlases and the most recent factions' atlases resident across
+# battle teardowns (fx.release() / dstate.clear()), eliminating ~399 MB of synchronous
+# main-thread .ctex reloads and GPU re-uploads between battles while bounding VRAM via
+# per-faction LRU and byte-budget eviction.
+#
+# Supports asynchronous ResourceLoader.load_threaded_request() prefetching on real renderers
+# (falling back cleanly to main-thread loads on Godot's headless dummy renderer per issue 3212,
+# where DummyTextureStorage RID_Owner is not thread-safe).
+#
+# Registered in godot/render/static_caches.gd so shutdown drains every pending threaded load
+# and releases all Texture2D references before RenderingServer teardown (issue 1204).
+
+const FactionIds := preload("res://rules/faction_ids.gd")
+
+const COMMON_BUCKET := "common"
+const MAX_FACTION_BUCKETS := 3
+const MAX_FACTION_VRAM_BYTES := 256 * 1024 * 1024
+
+static var _entries: Dictionary = {}        # normalized res:// path -> Texture2D
+static var _entry_bytes: Dictionary = {}    # normalized res:// path -> estimated VRAM bytes
+static var _buckets: Dictionary = {}        # bucket -> {path: true}
+static var _path_buckets: Dictionary = {}   # path -> {bucket: true}
+static var _faction_lru: Array = []         # oldest -> newest non-common faction buckets
+static var _active_factions: Dictionary = {}  # currently active battle factions protected from eviction
+static var _pending: Dictionary = {}        # normalized path -> {"buckets": Dictionary, "threaded": bool}
+static var _stats: Dictionary = {}          # counters: hits, loads, threaded_requests, threaded_collects, evictions
+static var max_faction_buckets: int = MAX_FACTION_BUCKETS
+static var max_faction_vram_bytes: int = MAX_FACTION_VRAM_BYTES
+
+
+static func normalize_path(path: String) -> String:
+	var s := path.strip_edges().replace("\\", "/")
+	if s.is_empty():
+		return ""
+	if s.begins_with("res://"):
+		return "res://" + s.substr(6).simplify_path().trim_prefix("/")
+	return s.simplify_path()
+
+
+static func normalize_bucket(bucket: String) -> String:
+	var raw := bucket.strip_edges().to_lower()
+	if raw.is_empty() or raw == COMMON_BUCKET:
+		return COMMON_BUCKET
+	return FactionIds.canon(raw)
+
+
+static func _threaded_allowed() -> bool:
+	return DisplayServer.get_name() != "headless" and RenderingServer.get_current_rendering_method() != "dummy"
+
+
+static func _estimate_bytes(tex: Texture2D) -> int:
+	if tex == null:
+		return 0
+	var w := maxi(tex.get_width(), 1)
+	var h := maxi(tex.get_height(), 1)
+	# VRAM BPTC (1 byte/texel) plus mipmap chain (+1/3), matching weapon_atlas_warm_3123_check.gd.
+	return int((w * h * 4) / 3)
+
+
+static func _inc_stat(key: String, delta := 1) -> void:
+	_stats[key] = int(_stats.get(key, 0)) + delta
+
+
+static func _touch_bucket_lru(bucket: String) -> void:
+	if bucket == COMMON_BUCKET or bucket.is_empty():
+		return
+	var idx := _faction_lru.find(bucket)
+	if idx >= 0:
+		_faction_lru.remove_at(idx)
+	_faction_lru.append(bucket)
+
+
+static func _tag_path(path: String, bucket: String) -> void:
+	var b := normalize_bucket(bucket)
+	var bset: Dictionary = _buckets.get(b, {})
+	bset[path] = true
+	_buckets[b] = bset
+	var pset: Dictionary = _path_buckets.get(path, {})
+	pset[b] = true
+	_path_buckets[path] = pset
+	if b != COMMON_BUCKET:
+		_touch_bucket_lru(b)
+
+
+static func faction_vram_bytes() -> int:
+	var total := 0
+	for p in _entries:
+		var pset: Dictionary = _path_buckets.get(p, {})
+		if pset.has(COMMON_BUCKET):
+			continue
+		total += int(_entry_bytes.get(p, 0))
+	return total
+
+
+static func total_vram_bytes() -> int:
+	var total := 0
+	for p in _entries:
+		total += int(_entry_bytes.get(p, 0))
+	return total
+
+
+static func _evict_bucket(bucket: String) -> int:
+	if bucket == COMMON_BUCKET or not _buckets.has(bucket):
+		return 0
+	var idx := _faction_lru.find(bucket)
+	if idx >= 0:
+		_faction_lru.remove_at(idx)
+	var paths: Dictionary = _buckets[bucket]
+	_buckets.erase(bucket)
+	var evicted := 0
+	for p in paths.keys():
+		var pset: Dictionary = _path_buckets.get(p, {})
+		pset.erase(bucket)
+		if pset.is_empty():
+			_path_buckets.erase(p)
+			_entries.erase(p)
+			_entry_bytes.erase(p)
+			evicted += 1
+		else:
+			_path_buckets[p] = pset
+	if evicted > 0:
+		_inc_stat("evictions", evicted)
+	return evicted
+
+
+static func _evict_if_needed(protected: Dictionary = {}) -> int:
+	var total_evicted := 0
+	var cap := maxi(max_faction_buckets, 0)
+	while true:
+		var over_count := _faction_lru.size() > cap
+		var over_bytes := max_faction_vram_bytes > 0 and faction_vram_bytes() > max_faction_vram_bytes and _faction_lru.size() > 1
+		if not over_count and not over_bytes:
+			break
+		var victim := ""
+		for candidate in _faction_lru:
+			var cname := str(candidate)
+			if not protected.has(cname):
+				victim = cname
+				break
+		if victim.is_empty():
+			break
+		total_evicted += _evict_bucket(victim)
+	return total_evicted
+
+
+static func set_active_factions(factions: Array) -> void:
+	_active_factions.clear()
+	for raw_fac in factions:
+		var b := normalize_bucket(str(raw_fac))
+		if b == COMMON_BUCKET:
+			continue
+		_active_factions[b] = true
+		if _buckets.has(b):
+			_touch_bucket_lru(b)
+	_evict_if_needed(_active_factions)
+
+
+static func touch_factions(factions: Array) -> void:
+	var protected := _active_factions.duplicate()
+	for raw_fac in factions:
+		var b := normalize_bucket(str(raw_fac))
+		if b == COMMON_BUCKET:
+			continue
+		protected[b] = true
+		if _buckets.has(b):
+			_touch_bucket_lru(b)
+	_evict_if_needed(protected)
+
+
+static func has_cached(path: String) -> bool:
+	var p := normalize_path(path)
+	return not p.is_empty() and _entries.has(p) and _entries[p] is Texture2D
+
+
+static func is_pending(path: String) -> bool:
+	var p := normalize_path(path)
+	return not p.is_empty() and _pending.has(p)
+
+
+static func pending_count() -> int:
+	return _pending.size()
+
+
+static func cached_count() -> int:
+	return _entries.size()
+
+
+static func resident_factions() -> Array:
+	return _faction_lru.duplicate()
+
+
+static func bucket_paths(bucket: String) -> Array:
+	var b := normalize_bucket(bucket)
+	return (_buckets.get(b, {}) as Dictionary).keys()
+
+
+static func stats() -> Dictionary:
+	return _stats.duplicate()
+
+
+static func reset_stats() -> void:
+	_stats.clear()
+
+
+static func _store_tex(path: String, tex: Texture2D, buckets_map: Dictionary) -> void:
+	if tex == null:
+		return
+	_entries[path] = tex
+	_entry_bytes[path] = _estimate_bytes(tex)
+	var protected := _active_factions.duplicate()
+	for raw_b in buckets_map.keys():
+		var b := normalize_bucket(str(raw_b))
+		_tag_path(path, b)
+		if b != COMMON_BUCKET:
+			protected[b] = true
+	_evict_if_needed(protected)
+
+
+static func prefetch_paths(paths: Array, bucket := COMMON_BUCKET) -> int:
+	var b := normalize_bucket(bucket)
+	var threaded := _threaded_allowed()
+	var asked := 0
+	for raw_path in paths:
+		var p := normalize_path(str(raw_path))
+		if p.is_empty():
+			continue
+		if _entries.has(p) and _entries[p] is Texture2D:
+			_tag_path(p, b)
+			continue
+		if _pending.has(p):
+			var meta: Dictionary = _pending[p]
+			var bmap: Dictionary = meta["buckets"]
+			bmap[b] = true
+			continue
+		if not ResourceLoader.exists(p):
+			continue
+		if threaded:
+			if ResourceLoader.load_threaded_request(p) == OK:
+				_pending[p] = {"buckets": {b: true}, "threaded": true}
+				_inc_stat("threaded_requests")
+				asked += 1
+		else:
+			_pending[p] = {"buckets": {b: true}, "threaded": false}
+			asked += 1
+	return asked
+
+
+static func prefetch_bucketed(path_to_bucket: Dictionary) -> int:
+	var threaded := _threaded_allowed()
+	var asked := 0
+	for raw_path in path_to_bucket:
+		var p := normalize_path(str(raw_path))
+		if p.is_empty():
+			continue
+		var b := normalize_bucket(str(path_to_bucket[raw_path]))
+		if _entries.has(p) and _entries[p] is Texture2D:
+			_tag_path(p, b)
+			continue
+		if _pending.has(p):
+			var meta: Dictionary = _pending[p]
+			var bmap: Dictionary = meta["buckets"]
+			bmap[b] = true
+			continue
+		if not ResourceLoader.exists(p):
+			continue
+		if threaded:
+			if ResourceLoader.load_threaded_request(p) == OK:
+				_pending[p] = {"buckets": {b: true}, "threaded": true}
+				_inc_stat("threaded_requests")
+				asked += 1
+		else:
+			_pending[p] = {"buckets": {b: true}, "threaded": false}
+			asked += 1
+	return asked
+
+
+static func fetch(path: String, bucket := COMMON_BUCKET) -> Texture2D:
+	var p := normalize_path(path)
+	if p.is_empty():
+		return null
+	var b := normalize_bucket(bucket)
+	if _entries.has(p) and _entries[p] is Texture2D:
+		_tag_path(p, b)
+		_inc_stat("hits")
+		return _entries[p] as Texture2D
+	var buckets_map := {b: true}
+	var tex: Texture2D = null
+	if _pending.has(p):
+		var meta: Dictionary = _pending[p]
+		_pending.erase(p)
+		for kb in (meta.get("buckets", {}) as Dictionary).keys():
+			buckets_map[kb] = true
+		if bool(meta.get("threaded", false)):
+			tex = ResourceLoader.load_threaded_get(p) as Texture2D
+			_inc_stat("threaded_collects")
+		elif ResourceLoader.exists(p):
+			tex = ResourceLoader.load(p) as Texture2D
+			_inc_stat("loads")
+	else:
+		if not ResourceLoader.exists(p):
+			return null
+		tex = ResourceLoader.load(p) as Texture2D
+		_inc_stat("loads")
+	if tex != null:
+		_store_tex(p, tex, buckets_map)
+	return tex
+
+
+# Non-blocking settle of finished threaded requests. Safe on battle exit / park.
+static func settle_ready(budget_usec := -1) -> int:
+	if _pending.is_empty():
+		return 0
+	var t0 := Time.get_ticks_usec()
+	var settled := 0
+	for p in _pending.keys():
+		var meta: Dictionary = _pending[p]
+		if not bool(meta.get("threaded", false)):
+			continue
+		if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			continue
+		var tex := ResourceLoader.load_threaded_get(p) as Texture2D
+		_pending.erase(p)
+		_inc_stat("threaded_collects")
+		if tex != null:
+			_store_tex(p, tex, meta.get("buckets", {}) as Dictionary)
+			settled += 1
+		if budget_usec > 0 and Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+	return settled
+
+
+static func collect_paths(paths: Array, bucket := COMMON_BUCKET) -> int:
+	var count := 0
+	for raw_path in paths:
+		if fetch(str(raw_path), bucket) != null:
+			count += 1
+	return count
+
+
+# Collect a queue of [path, bucket] pairs within budget_usec. Returns true when queue is empty.
+# Prefers already-cached and already-finished threaded loads before waiting on in-progress items,
+# yielding between frames so no single warmup frame stalls during cold loads.
+static func collect_queue_slice(queue: Array, budget_usec: int, force_one := false) -> bool:
+	var t0 := Time.get_ticks_usec()
+	settle_ready(budget_usec)
+	if budget_usec > 0 and Time.get_ticks_usec() - t0 >= budget_usec and not queue.is_empty():
+		return false
+	var still_loading: Array = []
+	var progressed := false
+	while not queue.is_empty():
+		var item: Array = queue.pop_front()
+		var p := normalize_path(str(item[0]))
+		var b := normalize_bucket(str(item[1]))
+		if p.is_empty():
+			continue
+		if _entries.has(p) and _entries[p] is Texture2D:
+			_tag_path(p, b)
+			_inc_stat("hits")
+			continue
+		if budget_usec > 0 and _pending.has(p) and bool(_pending[p].get("threaded", false)):
+			if ResourceLoader.load_threaded_get_status(p) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				still_loading.append(item)
+				continue
+		fetch(p, b)
+		progressed = true
+		if budget_usec > 0 and Time.get_ticks_usec() - t0 >= budget_usec:
+			break
+	if not still_loading.is_empty():
+		# When only in-progress threaded loads remain and caller forces forward progress,
+		# collect one item so a slow load never stalls indefinitely, then yield the rest.
+		if not progressed and force_one:
+			var first: Array = still_loading.pop_front()
+			fetch(str(first[0]), str(first[1]))
+		for rem in still_loading:
+			queue.append(rem)
+	return queue.is_empty()
+
+
+# Quit: take back every threaded request still out so nothing stays pinned in ResourceLoader,
+# and release every cached Texture2D before RenderingServer teardown.
+static func clear_static() -> void:
+	for p in _pending.keys():
+		var meta: Dictionary = _pending[p]
+		if bool(meta.get("threaded", false)):
+			var st := ResourceLoader.load_threaded_get_status(str(p))
+			if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
+				ResourceLoader.load_threaded_get(str(p))
+	_pending.clear()
+	_entries.clear()
+	_entry_bytes.clear()
+	_buckets.clear()
+	_path_buckets.clear()
+	_faction_lru.clear()
+	_active_factions.clear()
+	_stats.clear()
+	max_faction_buckets = MAX_FACTION_BUCKETS
+	max_faction_vram_bytes = MAX_FACTION_VRAM_BYTES
