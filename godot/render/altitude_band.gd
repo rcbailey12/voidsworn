@@ -6,6 +6,10 @@ const WING := 10.0
 const CLEAR_MARGIN := 0.08   # air beyond the fitted rotation envelope
 const SIDE_MARGIN := 0.0
 const LIMIT := 10000.0
+# Issue 4137: the lowest band a live hull may hold. Its centre never sinks under the plane, at rest or in flight, so a
+# hull beside a rock or crossing an enemy clears it over the top and never drops toward the backdrop underlay (-9).
+# A keel may still hang below the plane by design.
+const FLOOR_BAND := 0.0
 const BELOW_COST := 1.2   # Prefer passing above the move overlays when the two clearances tie.
 
 const PLANE := ["Dreadnought", "Battleship", "Super-dreadnought", "Battle-barge", "Bio-titan", "Ark", "Tomb-ark",
@@ -40,7 +44,8 @@ static func flat_gap(a: Vector3, ah: Vector3, ay: float, b: Vector3, bh: Vector3
 		maxf(absf(delta.dot(bx)) - bh.x - ah.x * c - ah.z * s, absf(delta.dot(bz)) - bh.z - ah.x * s - ah.z * c))
 
 
-static func _free_ranges(pos: Vector3, yaw: float, half: Vector3, centre_y: float, obstacles: Array, sweep: float) -> Array[Vector2]:
+# The open height lanes at one spot, as offsets from centre_y. floor_y is the lowest offset allowed (issue 4137).
+static func _free_ranges(pos: Vector3, yaw: float, half: Vector3, centre_y: float, obstacles: Array, sweep: float, floor_y: float) -> Array[Vector2]:
 	var blocked: Array[Vector2] = []
 	for box in obstacles:
 		var other: Vector3 = box["pos"]
@@ -52,7 +57,7 @@ static func _free_ranges(pos: Vector3, yaw: float, half: Vector3, centre_y: floa
 		blocked.append(Vector2(yy - pad, yy + pad))
 	blocked.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
 	var free: Array[Vector2] = []
-	var low := -LIMIT
+	var low := floor_y
 	for span in blocked:
 		if span.x > low:
 			free.append(Vector2(low, span.x))
@@ -66,7 +71,8 @@ static func _off_cost(y: float, want: float) -> float:
 
 
 static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, preferred: float, obstacles: Array, _capital: bool) -> float:
-	var free := _free_ranges(pos, yaw, half, lift, obstacles, 0.0)
+	var free := _free_ranges(pos, yaw, half, lift, obstacles, 0.0, FLOOR_BAND)
+	preferred = maxf(preferred, FLOOR_BAND)
 	var best := preferred
 	var cost := INF
 	for lane in free:
@@ -80,13 +86,24 @@ static func resting_band(pos: Vector3, yaw: float, half: Vector3, lift: float, p
 	return best
 
 
+# Issue 4137: the least climb from centre_y that carries a hull's beam clear of what stands at the point p. A route's
+# pass marker for a hull it crosses uses this, so the crossing goes over the top and never asks for a dive.
+static func over_height(p: Vector3, half: Vector3, centre_y: float, obstacles: Array) -> float:
+	var solid := obstacles.filter(func(box: Dictionary) -> bool: return not box.get("ram_target", false))
+	return _free_ranges(p, 0.0, Vector3(half.z, half.y, half.z), centre_y, solid, 0.0, 0.0)[0].x
+
+
 # One altitude solve for the whole set of neighbours. Each time slice has a set
 # of open lanes cut out by the swept boxes. Walk connected lanes, then ease the
 # altitude knots inside the intersections so blending can't reintroduce a clip.
-static func clearance_profile(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, pos_only_at := Callable()) -> Dictionary:
+# Heights are offsets from where the hull is now, so the world floor is an offset too (issue 4137): floor_offset is the
+# hull's way down to band 0 (minus its band), which lets a raised ship descend all the way and no further. Left out, the
+# hull's centre is held to the plane. It never sits above the start, so no ship is pinned out of its own first lane.
+static func clearance_profile(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, pos_only_at := Callable(), floor_offset := INF) -> Dictionary:
 	var none := {"height": PackedFloat32Array(), "lead": 0.0}
+	var floor_y := minf(-centre_y if is_inf(floor_offset) else floor_offset, 0.0)
 	var count := maxi(ceili(duration * 45.0), 3)
-	var slices := _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, 0.0, INF, pos_only_at)
+	var slices := _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, 0.0, floor_y, INF, pos_only_at)
 	var wanted: PackedFloat32Array = slices["wanted"]
 	var lanes: Array = slices["lanes"]
 	# A pass marker is only a side preference for a real crossing. Test the plane first.
@@ -100,7 +117,8 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 				clear = true
 				break
 	if clear:
-		if wanted.count(0.0) == wanted.size():
+		# An empty answer leaves the hull on the route's own heights, so a marker under the floor still needs a flat one.
+		if wanted.count(0.0) == wanted.size() and not slices["dips"]:
 			return none
 		wanted.fill(0.0)
 		return {"height": wanted, "lead": 0.0}
@@ -111,14 +129,14 @@ static func clearance_profile(pose_at: Callable, duration: float, half: Vector3,
 	if bounds.is_empty():
 		lead = 0.8
 		count = maxi(ceili((duration + 2.0 * lead) * 45.0), 3)
-		slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead, INF, pos_only_at)
+		slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead, floor_y, INF, pos_only_at)
 		wanted = slices["wanted"]
 		bounds = _choose_lanes(slices["lanes"], wanted)
 		if bounds.is_empty() and not is_inf(ram_at):
 			# Keep the earlier sweep even when an obstacle borders the impact leg.
 			# Give the hull room to settle onto the original approach before contact.
 			for pin_at: float in [lerpf(ram_at, duration, 0.55), duration]:
-				slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead, pin_at, pos_only_at)
+				slices = _swept_lanes(pose_at, duration, half, centre_y, obstacles, ram_at, count, lead, floor_y, pin_at, pos_only_at)
 				wanted = slices["wanted"]
 				bounds = _choose_lanes(slices["lanes"], wanted)
 				if not bounds.is_empty():
@@ -164,11 +182,12 @@ static func _ease_between_contacts(bounds: Array) -> PackedFloat32Array:
 	return height
 
 
-static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, count: int, lead: float, pin_at := INF, pos_only_at := Callable()) -> Dictionary:
+static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, centre_y: float, obstacles: Array, ram_at: float, count: int, lead: float, floor_y: float, pin_at := INF, pos_only_at := Callable()) -> Dictionary:
 	var full_poses: Array = []
 	full_poses.resize(count + 1)
 	var wanted := PackedFloat32Array()
 	wanted.resize(count + 1)
+	var dips := false   # the route itself asks for a height under the floor
 	var lanes: Array = []
 	lanes.resize(count)
 	var dt := (duration + 2.0 * lead) / count
@@ -219,12 +238,14 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 			fast_shift[i] = maxf(0.0, float(fast[1]))
 			fast_scale[i] = _pose_scale(fast)
 			fast_turn[i] = maxf(0.0, float(fast[3])) if fast.size() > 3 else INF
-			wanted[i] = fp.y
+			wanted[i] = maxf(fp.y, floor_y)
+			dips = dips or fp.y < floor_y
 		else:
 			var pose: Array = pose_at.call(at)
 			full_poses[i] = pose
-			wanted[i] = (pose[0] as Vector3).y
-	var empty_free: Array[Vector2] = [Vector2(-LIMIT, LIMIT)]
+			wanted[i] = maxf((pose[0] as Vector3).y, floor_y)
+			dips = dips or (pose[0] as Vector3).y < floor_y
+	var empty_free: Array[Vector2] = [Vector2(floor_y, LIMIT)]
 	for i in count:
 		var start := clampf(i * dt - lead, 0.0, duration)
 		var approach := start >= ram_at
@@ -266,10 +287,10 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 			if use_fast:
 				if full_poses[i] == null:
 					full_poses[i] = pose_at.call(clampf(i * dt - lead, 0.0, duration))
-					wanted[i] = (full_poses[i][0] as Vector3).y
+					wanted[i] = maxf((full_poses[i][0] as Vector3).y, floor_y)
 				if full_poses[i + 1] == null:
 					full_poses[i + 1] = pose_at.call(clampf((i + 1) * dt - lead, 0.0, duration))
-					wanted[i + 1] = (full_poses[i + 1][0] as Vector3).y
+					wanted[i + 1] = maxf((full_poses[i + 1][0] as Vector3).y, floor_y)
 			var end0: Array = full_poses[i]
 			var end1: Array = full_poses[i + 1]
 			var mid: Array = pose_at.call(clampf((i + 0.5) * dt - lead, 0.0, duration))
@@ -302,7 +323,7 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 				var travel := (local * (e0p - p)).abs().max((local * (e1p - p)).abs())
 				travel.y = 0.0
 				var turn := maxf(absf(angle_difference(yaw, float(end0[1]))), absf(angle_difference(yaw, float(end1[1]))))
-				free = _free_ranges(p, yaw, half * k + travel, centre_y, approach_obstacles if approach else obstacles, turn * rk)
+				free = _free_ranges(p, yaw, half * k + travel, centre_y, approach_obstacles if approach else obstacles, turn * rk, floor_y)
 			else:
 				free = empty_free
 		if approach and (is_inf(pin_at) or start >= pin_at):
@@ -315,7 +336,7 @@ static func _swept_lanes(pose_at: Callable, duration: float, half: Vector3, cent
 					pinned.append(Vector2(low, high))
 			free = pinned
 		lanes[i] = free
-	return {"lanes": lanes, "wanted": wanted}
+	return {"lanes": lanes, "wanted": wanted, "dips": dips}
 
 
 static func _pose_scale(pose: Array) -> float:

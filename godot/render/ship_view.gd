@@ -2454,6 +2454,12 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 			powered.append(0 if bool(st.get("slide", false)) else 1)
 			last_turn = false
 	if pts.size() > 1:
+		# issue 4137: the battle marks a crossed enemy hull with a dive; the route goes over its top instead
+		for k in range(1, pts.size() - 1):
+			if (pts[k] as Vector3).y < 0.0:
+				var over: Vector3 = pts[k]
+				over.y = ALT_BAND.over_height(over, opts.get("clear_half", Vector3.ZERO), band_y + hull_lift, opts.get("obstacles", []))
+				pts[k] = over
 		var last: Vector3 = pts[-1]
 		last.y = gl_end_band - band_y
 		pts[-1] = last
@@ -2752,11 +2758,12 @@ func prepare_glide(steps: Array, unit_s: float, opts: Dictionary) -> void:
 		var ram_at := gl_tm0 + _gl_time_at(float(cum[maxi(0, ns - 17)])) if opts.get("charge", false) else INF
 		var half: Vector3 = opts.get("clear_half", Vector3.ZERO)
 		var centre := band_y + hull_lift
-		var clearance := ALT_BAND.clearance_profile(_gl_clear_pose, gl_T, half, centre, obstacles, ram_at, _gl_clear_pos)
+		var clearance := ALT_BAND.clearance_profile(_gl_clear_pose, gl_T, half, centre, obstacles, ram_at, _gl_clear_pos,
+			ALT_BAND.FLOOR_BAND - band_y)
 		gl_clearance = clearance["height"]
 		gl_clear_lead = float(clearance["lead"])
 		if not gl_clearance.is_empty():
-			gl_end_band = band_y + gl_clearance[-1]
+			gl_end_band = maxf(band_y + gl_clearance[-1], minf(band_y, ALT_BAND.FLOOR_BAND))
 			# Give only the steep parts more time. A shared clock for the hull, rest
 			# pose, jets and preview keeps both axes inside the same swept slice.
 			var dt := (gl_T + 2.0 * gl_clear_lead) * unit_s / (gl_clearance.size() - 1)
@@ -4356,7 +4363,9 @@ func _step_motion(dt: float) -> void:
 			_sway_last = {}
 			_sway_v = Vector3.ZERO
 	# a boarding ship trims its height toward its target's hull before the breach (issue 1581 item 4)
-	elev = lerpf(elev, elev_target, 1.0 - exp(-dt * 2.2))
+	# issue 4137: the trim never takes the hull below band 0, whatever height the target or a ram left it at
+	var trim_floor := minf(ALT_BAND.FLOOR_BAND - band_y, 0.0)
+	elev = maxf(lerpf(elev, maxf(elev_target, trim_floor), 1.0 - exp(-dt * 2.2)), trim_floor)
 	bob.y += elev
 	if not dead:
 		if squad_kind.is_empty():
