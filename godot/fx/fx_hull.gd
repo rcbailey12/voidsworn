@@ -1882,8 +1882,9 @@ func _geometry_input(root: Node3D, meshes: Array, inv: Transform3D, resources: A
 		var turning := not turrets.is_empty() and _turret_above(mi, root) >= 0
 		has_turning_mesh = has_turning_mesh or turning
 		var surfaces: Array = []
-		_plan_geometry_reads(mesh, surfaces, reads, mi.has_meta("room_partition_bounds"))
-		parts.append([i, xf, surfaces, turning])
+		var was_mixed := mi.has_meta("room_partition_bounds")
+		_plan_geometry_reads(mesh, surfaces, reads, was_mixed)
+		parts.append([i, xf, surfaces, turning, [mesh.get_instance_id(), was_mixed]])
 		resources.append(mesh)
 	var mounts_at_rest: Array = []
 	for t in turrets:
@@ -2097,22 +2098,16 @@ static func _queue_samples(bounds: AABB, collider: TriangleMesh, seed_v: int, ou
 		cold_load4(), "hull samples")
 
 
-static func _expand_geometry_part(part: Array, cancel: GeometryCancel) -> Dictionary:
+static func _expand_geometry_surfaces(surfs: Array, cancel: GeometryCancel) -> Dictionary:
 	var has_cancel := not is_same(cancel, null)
 	if has_cancel and cancel.stopped():
 		return {}
-	var mi_index: int = part[0]
-	var xf: Transform3D = part[1]
-	var surfs: Array = part[2]
-	var turning: bool = part[3]
-	var identity := xf.is_equal_approx(Transform3D.IDENTITY)
-	var to_part := Transform3D.IDENTITY if identity else xf.affine_inverse()
-	var part_faces := PackedVector3Array()
-	var part_ranges: Array[Dictionary] = []
+	var local_faces := PackedVector3Array()
+	var local_ranges: Array[Dictionary] = []
 	for surf: Array in surfs:
 		if has_cancel and cancel.stopped():
 			return {}
-		var local_start: int = part_faces.size() / 3
+		var local_start: int = local_faces.size() / 3
 		var v: PackedVector3Array
 		var idx: PackedInt32Array
 		var surf_data: Variant = surf[1]
@@ -2142,26 +2137,46 @@ static func _expand_geometry_part(part: Array, cancel: GeometryCancel) -> Dictio
 		if count == 0 or (not strip and corners % 3 != 0):
 			continue
 		if not indexed and not strip:
-			part_faces.append_array(v)
+			local_faces.append_array(v)
 		else:
-			var offset := part_faces.size()
-			part_faces.resize(offset + count * 3)
+			var offset := local_faces.size()
+			local_faces.resize(offset + count * 3)
 			if strip:
 				for tri in count:
 					var ids := face_corners(tri, true)
-					part_faces[offset] = v[idx[ids.x] if indexed else ids.x]
-					part_faces[offset + 1] = v[idx[ids.y] if indexed else ids.y]
-					part_faces[offset + 2] = v[idx[ids.z] if indexed else ids.z]
+					local_faces[offset] = v[idx[ids.x] if indexed else ids.x]
+					local_faces[offset + 1] = v[idx[ids.y] if indexed else ids.y]
+					local_faces[offset + 2] = v[idx[ids.z] if indexed else ids.z]
 					offset += 3
 			else:
 				for j in corners:
-					part_faces[offset + j] = v[idx[j]]
+					local_faces[offset + j] = v[idx[j]]
 		var surf_idx: int = surf[0]
 		if surf_idx >= 0:
-			part_ranges.append({"mi_index": mi_index, "surface": surf_idx, "local_start": local_start, "count": count, "to_part": to_part, "strip": strip})
-	if not identity:
-		part_faces = xf * part_faces
+			local_ranges.append({"surface": surf_idx, "local_start": local_start, "count": count, "strip": strip})
+	return {"faces": local_faces, "ranges": local_ranges}
+
+
+static func _finish_geometry_part(part: Array, local: Dictionary) -> Dictionary:
+	var mi_index: int = part[0]
+	var xf: Transform3D = part[1]
+	var turning: bool = part[3]
+	var identity := xf.is_equal_approx(Transform3D.IDENTITY)
+	var to_part := Transform3D.IDENTITY if identity else xf.affine_inverse()
+	var local_faces: PackedVector3Array = local["faces"]
+	var part_faces := local_faces if identity else xf * local_faces
+	var part_ranges: Array[Dictionary] = []
+	for r: Dictionary in local["ranges"]:
+		part_ranges.append({"mi_index": mi_index, "surface": r["surface"], "local_start": r["local_start"],
+			"count": r["count"], "to_part": to_part, "strip": r["strip"]})
 	return {"faces": part_faces, "ranges": part_ranges, "turning": turning}
+
+
+static func _expand_geometry_part(part: Array, cancel: GeometryCancel) -> Dictionary:
+	var local := _expand_geometry_surfaces(part[2], cancel)
+	if local.is_empty():
+		return {}
+	return _finish_geometry_part(part, local)
 
 
 static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null, part_batch := Callable()) -> Dictionary:
@@ -2174,16 +2189,66 @@ static func _build_geometry(input: Dictionary, cancel: GeometryCancel = null, pa
 	var part_count := parts.size()
 	var part_results: Array[Dictionary] = []
 	part_results.resize(part_count)
-	var expand := func(p_idx: int) -> void:
-		var part_item: Array = parts[p_idx]
-		part_results[p_idx] = _expand_geometry_part(part_item, cancel)
-	if part_batch.is_valid() and part_count > 1 and WorkerThreadPool.get_caller_task_id() >= 0:
-		part_batch.call(expand, part_count, "hull geometry parts")
-	else:
+	var unique_keys := {}
+	var has_shared_mesh := false
+	if part_count > 1:
 		for p_idx in part_count:
-			if has_cancel and cancel.stopped():
+			var part_item: Array = parts[p_idx]
+			if part_item.size() < 5:
+				has_shared_mesh = false
+				break
+			var mk: Variant = part_item[4]
+			if unique_keys.has(mk):
+				has_shared_mesh = true
+			else:
+				unique_keys[mk] = p_idx
+	if has_shared_mesh:
+		# Squadron formations and repeated mesh instances share the same ArrayMesh:
+		# decode, snap and unindex each unique mesh once, then transform per instance.
+		var rep_indices: Array = unique_keys.values()
+		var unique_locals: Array[Dictionary] = []
+		unique_locals.resize(rep_indices.size())
+		var decode_unique := func(u_idx: int) -> void:
+			var rep_part: Array = parts[int(rep_indices[u_idx])]
+			unique_locals[u_idx] = _expand_geometry_surfaces(rep_part[2], cancel)
+		if part_batch.is_valid() and rep_indices.size() > 1 and WorkerThreadPool.get_caller_task_id() >= 0:
+			part_batch.call(decode_unique, rep_indices.size(), "hull geometry meshes")
+		else:
+			for u_idx in rep_indices.size():
+				if has_cancel and cancel.stopped():
+					return {}
+				decode_unique.call(u_idx)
+		if has_cancel and cancel.stopped():
+			return {}
+		var local_by_key := {}
+		var key_list: Array = unique_keys.keys()
+		for u_idx in key_list.size():
+			if unique_locals[u_idx].is_empty():
 				return {}
-			expand.call(p_idx)
+			local_by_key[key_list[u_idx]] = unique_locals[u_idx]
+		var xform_part := func(p_idx: int) -> void:
+			if has_cancel and cancel.stopped():
+				return
+			var part_item: Array = parts[p_idx]
+			part_results[p_idx] = _finish_geometry_part(part_item, local_by_key[part_item[4]])
+		if part_batch.is_valid() and part_count > 1 and WorkerThreadPool.get_caller_task_id() >= 0:
+			part_batch.call(xform_part, part_count, "hull geometry parts")
+		else:
+			for p_idx in part_count:
+				if has_cancel and cancel.stopped():
+					return {}
+				xform_part.call(p_idx)
+	else:
+		var expand := func(p_idx: int) -> void:
+			var part_item: Array = parts[p_idx]
+			part_results[p_idx] = _expand_geometry_part(part_item, cancel)
+		if part_batch.is_valid() and part_count > 1 and WorkerThreadPool.get_caller_task_id() >= 0:
+			part_batch.call(expand, part_count, "hull geometry parts")
+		else:
+			for p_idx in part_count:
+				if has_cancel and cancel.stopped():
+					return {}
+				expand.call(p_idx)
 	if has_cancel and cancel.stopped():
 		return {}
 	for p_idx in part_count:
