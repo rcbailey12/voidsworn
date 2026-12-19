@@ -113,10 +113,10 @@ func _burn_hotkey() -> void:
 	var tid := await _last_enemy(6)
 	_check(b._firing_set(tid) == [0], "the torpedo alone can fire from the destroyer's hex")
 	_click_unit(tid)
-	var single := "Fire the " + str(b.VU[b.sel].weapons[0].name)
-	_check(b.hud.ledger._action().label == single and b.hud.target_card.pinned_data.fire.verb == single,
-		"with one gun in reach, both actions name the torpedo")
-	b._on_key(KEY_ESCAPE)
+	var single := "Fire " + str(b.VU[b.sel].weapons[0].name)
+	_check(b.hud.ledger._action().label == single and b.hud.target_card.pinned_data.fire.verb == single
+		and not b.hud.target_card.fire_rect.has_area(),
+		"with one gun in reach, the Orders deck names the torpedo with no duplicate card Fire button")
 	b._on_key(KEY_ESCAPE)
 	b._on_key(KEY_2)
 	_click_unit(tid)
@@ -125,9 +125,9 @@ func _burn_hotkey() -> void:
 	if not planned:
 		return
 	var attack: Dictionary = b.atk.duplicate(true)
-	_check(b.hud.target_card.fire_rect.has_area() and b._click_verb(tid) == "Fire"
+	_check(not b.hud.target_card.fire_rect.has_area() and b._click_verb(tid) == "Fire"
 		and b.hud.ledger._action().label == "Burn and fire" and b.hud.target_card.pinned_data.fire.verb == "Burn and fire",
-		"Burn and fire has matching deck and card actions even without a called shot")
+		"Burn and fire uses the single Orders deck Fire action without a duplicate card Fire button")
 	b._on_key(KEY_1)
 	_check(b.atk == attack and b.target == tid and b.aims.is_empty() and b.plan_steps.size() == 1,
 		"a weapon hotkey preserves the Burn and fire stop, target and shot")
@@ -135,8 +135,8 @@ func _burn_hotkey() -> void:
 	b._on_key(KEY_BACKSPACE)
 	_check(b.plan_steps.is_empty() and b.atk == null and b.target == "" and b.aims.is_empty() and b.armed == 1,
 		"one Backspace undoes only the Burn and fire step")
-	_check(not b.hud.target_card.fire_rect.has_area(), "undoing the aim removes the Fire button")
-	b._on_key(KEY_ESCAPE)
+	_check(b._pinned_uid == "" and not b.hud.target_card.fire_rect.has_area(),
+		"undoing the aim unpins the card and leaves no Fire button")
 	_click_unit(tid)
 	b.hold = true
 	_click_unit(tid)
@@ -417,6 +417,13 @@ func _run() -> void:
 			if i in a0:
 				overlap = true
 		_check(not overlap, "the second pick takes only the guns still free")
+		# Issue 4128: closing pinned target A with X records _plan_step(), so Backspace restores A without dropping B.
+		b._on_action("close_target", picks[0])
+		_check(b.aims.size() == 1 and not b._aimed(picks[0]) and b._aimed(picks[1]),
+			"closing pinned target A with X drops only A and keeps B aimed")
+		b._on_key(KEY_BACKSPACE)
+		_check(b.aims.size() == 2 and b._aimed(picks[0]) and b._aimed(picks[1]),
+			"Backspace after closing target A with X restores A without dropping B")
 	_check(_rules() == before, "planning and aiming changed nothing in the rules")
 	var c: Dictionary = b._card_info()
 	var go := ""
@@ -433,15 +440,12 @@ func _run() -> void:
 	b._on_key(KEY_BACKSPACE)
 	_check(b.plan == null and b.aims.is_empty(), "Backspace then takes the planned move back")
 	_check(_rules() == before, "stepping back changed nothing in the rules")
-	# Esc clears the plan. Issue 4054 A1: Esc is layered, so with the aimed ship's card pinned the first press closes
-	# only the card (the plan and its aims stay) and the next press clears the plan.
+	# Issue 4128: first Esc cleanly clears the pinned card, armed target/aims, and whole plan together.
 	_click_hex(int(best.q), int(best.r))
 	_click_unit(picks[0])
-	if b._pinned_uid != "":
-		b._on_key(KEY_ESCAPE)
-		_check(b._pinned_uid == "" and b.plan != null and not b.aims.is_empty(), "the first Esc closes only the pinned card; the plan stays")
 	b._on_key(KEY_ESCAPE)
-	_check(b.plan == null and b.aims.is_empty() and b.plan_steps.is_empty(), "Esc clears the whole plan")
+	_check(b._pinned_uid == "" and b.plan == null and b.target == "" and b.aims.is_empty() and b.plan_steps.is_empty(),
+		"first Esc clears the pinned card, armed aims, and whole plan")
 	# plan again and commit: one batch, the move then the fire
 	# a Burn and fire replaced by a planned move (Codex on PR 1643): its target is no pick, so the next enemy click aims
 	var far := ""
@@ -472,9 +476,7 @@ func _run() -> void:
 			b._on_key(KEY_BACKSPACE)
 		_click_unit(picks[0])
 		_check(b.aims.size() >= 1 and b.batches.is_empty() and _rules() == before, "the next enemy click aims from the ghost; nothing is committed")
-		# issue 4054 A1: a pinned card takes the first Esc, the plan the next
-		if b._pinned_uid != "":
-			b._on_key(KEY_ESCAPE)
+		# Issue 4128: one Esc clears both the pinned card and the open plan.
 		b._on_key(KEY_ESCAPE)
 	_click_hex(int(best.q), int(best.r))
 	for e in picks:

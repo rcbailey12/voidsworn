@@ -288,6 +288,18 @@ func _run() -> void:
 	check(h8_5_icon_only, "H8-5 order row is icon-only with zero text clutter on the buttons")
 	check(h8_5_tips_ok, "H8-5 icon-only order buttons expose full name and hotkey on hover")
 
+	# Issue 4128 (#003): H8-5 merges PROW | MID | ENG directly into the 3-section paper-doll silhouette (zero duplicate section_tile marks).
+	check(not h.ledger.marks.any(func(m): return str(m.get("k", "")) == "section_tile"),
+		"H8-5 merges section readout into paper-doll silhouette with zero duplicate section_tile blocks")
+	var h5_sec_out := 0
+	var h5_sec_n := 0
+	for it in h.ledger.items:
+		if str(it.role) == "section":
+			h5_sec_n += 1
+			if not h.ledger.ship_doll_hull_rect.grow(2.0).encloses(h.ledger.item_rect(it)):
+				h5_sec_out += 1
+	check(h5_sec_n == 3 and h.ledger.ship_doll_hull_rect.has_area() and h5_sec_out == 0,
+		"H8-5 PROW/MID/ENG labels sit cleanly on the merged hull silhouette (%d labels, %d outside)" % [h5_sec_n, h5_sec_out])
 	# Click toggle again to expand back to H8-1.
 	h.ledger._gui_input(_click_event(h.ledger.toggle_r.get_center(), true))
 	h.ledger._gui_input(_click_event(h.ledger.toggle_r.get_center(), false))
@@ -382,8 +394,10 @@ func _run() -> void:
 	# path. The tip still names Esc and empty space.
 	check(not h.target_card.items.any(func(it): return str(it.get("role", "")) == "close_hint" or str(it.get("t", "")).begins_with("Close:")),
 		"Pinned card prints no close how-to footer (the X button shows how to close)")
-	check(h.target_card.hits.any(func(hit): return hit.act == "close" and "Esc" in hit.tip and "empty space" in hit.tip and "ship again" not in hit.tip and "aim stays" in hit.tip),
-		"Pinned card's X button tip names the two other safe ways to close")
+	check(h.target_card.hits.any(func(hit): return hit.act == "close" and "Esc" in hit.tip and "right-click" in hit.tip and "ship again" not in hit.tip),
+		"Pinned card's X button tip names Esc and quick right-click")
+	check(not h.target_card.fire_rect.has_area() and not h.target_card.hits.any(func(hit): return str(hit.act) == "fire"),
+		"Issue 4128 (#007): target card never renders a duplicate floating Fire button")
 	var tc_src := FileAccess.get_file_as_string("res://ui/battle/target_card.gd")
 	check(not tc_src.contains("shield_ring") and not tc_src.contains("draw_circle") and not tc_src.contains("draw_arc"),
 		"H6-B target card draws no circle or ring shield halo around the target")
@@ -801,9 +815,15 @@ func _confirm_during_threat_update(b) -> void:
 	b._threat_pending_version = int(b.api.version)
 	b._threat_out = [{}]
 	b._threat_wait(b._threat_tid)
-	var fire: Rect2 = b.hud.target_card.fire_rect
-	b.hud.target_card._on_pinned_gui_input(_click_event(fire.get_center(), true))
-	b.hud.target_card._on_pinned_gui_input(_click_event(fire.get_center(), false))
+	# Issue 4128 (#007): single primary Fire CTA lives in the bottom-right Orders deck.
+	b.hud.ledger.ensure_layout()
+	var conf_hits: Array = b.hud.ledger.hits.filter(func(hit): return str(hit.act) == "confirm")
+	check(conf_hits.size() == 1 and not b.hud.target_card.fire_rect.has_area(),
+		"Single primary Fire CTA lives in bottom-right Orders deck (never duplicated on target_card)")
+	if not conf_hits.is_empty():
+		var fire: Rect2 = Rect2(conf_hits[0].r)
+		b.hud.ledger._gui_input(_click_event(fire.get_center(), true))
+		b.hud.ledger._gui_input(_click_event(fire.get_center(), false))
 	gate.post()
 	check(b._threat_inputs.size() == 1 and not b.busy and b.batches.is_empty() and b._fire_aim.is_empty(),
 		"Explicit Fire queues behind the threat update without starting playback")
@@ -883,18 +903,17 @@ func _verify_live_battle_close_and_fire() -> void:
 	b.hud.target_card._on_pinned_gui_input(_click_event(x_pt, true))
 	b.hud.target_card._on_pinned_gui_input(_click_event(x_pt, false))
 	await _wait_battle_idle(b, 5000)
-	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty() and b._aimed(foe_id),
-		"Live close 1: clicking visible X button closes card without committing fire")
+	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty() and not b._aimed(foe_id),
+		"Live close 1: clicking visible X button closes card and clears aim cleanly without committing fire")
 
-	# Live close way 2: Esc key.
+	# Live close way 2: Esc key (issue 4128: clears armed target/aims cleanly, no hidden invisible armed fire).
 	_click_battle_hex(b, foe_q, foe_r)
 	await _wait_battle_idle(b, 5000)
-	check(b.hud.is_target_pinned(), "Live battle: re-pinned enemy for Esc test")
+	check(b.hud.is_target_pinned() and b._aimed(foe_id), "Live battle: re-aimed and pinned enemy for Esc test")
 	b._on_key(KEY_ESCAPE)
 	await _wait_battle_idle(b, 5000)
-	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty(),
-		"Live close 2: Esc closes card without committing fire")
-	check(b._aimed(foe_id), "Live close 2 (issue 4054 A1): the first Esc keeps the planned shot")
+	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty() and not b._aimed(foe_id),
+		"Live close 2 (issue 4128): Esc closes card and clears armed aim cleanly without committing fire")
 
 	# Live close way 3: clicking empty space (both on-board empty hex and off-board empty space).
 	_click_battle_hex(b, foe_q, foe_r)
@@ -912,14 +931,16 @@ func _verify_live_battle_close_and_fire() -> void:
 	check(not b.hud.is_target_pinned() and b._pinned_uid == "" and b.batches.is_empty() and b._aimed(foe_id),
 		"Live close 3b: clicking off-board empty space closes card without committing fire")
 
-	# Issue 4073: after closing, show the odds again before committing. Use the card itself to fire.
+	# Issue 4073 & 4128: after empty-space close, reopen shows odds in docked target card; single primary Fire CTA sits in Orders deck.
 	_click_battle_hex(b, foe_q, foe_r)
 	await _wait_battle_idle(b, 5000)
+	b.hud.ledger.ensure_layout()
 	check(b.hud.is_target_pinned() and b._aimed(foe_id) and b.batches.is_empty() and JSON.stringify(b.api.view()) == rules_before,
 		"Live: reopening an aimed card shows the odds again without firing")
-	check(b.hud.target_card.fire_rect.has_area() and b._aim_sec(foe_id) == "" and b._click_verb(foe_id) == "Fire"
-		and b.hud.target_card.items.any(func(it): return it.role == "fire" and "FIRE" in it.t),
-		"Live: the pinned hull shot offers Fire without choosing a section")
+	check(b.hud.target_card.has_fire_plan() and not b.hud.target_card.fire_rect.has_area()
+		and b._aim_sec(foe_id) == "" and b._click_verb(foe_id) == "Fire"
+		and b.hud.ledger.items.any(func(it): return it.role == "action" and "FIRE" in it.t),
+		"Live: the aimed hull shot offers ONE Fire CTA in bottom-right Orders deck without choosing a section")
 	b._on_hover(b._ship_screen_pos(foe_id))
 	check(b.hud.target_card.hover_pill.visible and b.hud.target_card._hover_segments().any(func(s): return s.t == "Click again to fire"),
 		"Live: the hover readout explains the second click over the pinned ship")

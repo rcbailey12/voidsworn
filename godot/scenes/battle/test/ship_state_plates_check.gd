@@ -152,38 +152,44 @@ func _round_three(b) -> void:
 	b._ship_plates(vs, Vector2(-10, -10), true)
 	b._board_marks(true)
 	var layer: PlateLayer = b.hud.plates_root
-	_check_readouts(b, ids, [b.sel], "camera 170, selected only")
+	# Issue 4128 (#003): b.sel is already shown in the bottom-left ship card, so it uses the compact plate.
+	_check_readouts(b, ids, [], "camera 170, selected uses compact plate")
 	var other: Array[String] = ids.filter(func(id: String) -> bool: return id != b.sel)
 	var hovering: ShipView = b.views[other[0]]
 	var pointer: Vector2 = b.cam.unproject_position(hovering.visual_position())
 	b._ship_plates(vs, pointer, true)
-	_check_readouts(b, ids, [b.sel, other[0]], "select and hover promote only those two")
+	_check_readouts(b, ids, [other[0]], "hover promotes only the hovered ship while selected stays compact")
 	b.target = other[1]
 	b._ship_plates(vs, pointer, true)
-	_check_readouts(b, ids, [b.sel, other[0], other[1]], "the active target gets a full plate")
+	_check_readouts(b, ids, [other[0], other[1]], "the active target gets a full plate")
 	b.aims = [{"tid": other[2], "guns": [0]}]
 	b._ship_plates(vs, pointer, true)
-	_check_readouts(b, ids, ids, "the planned aim promotes the last marker")
+	_check_readouts(b, ids, other, "the planned aim promotes the remaining non-selected marker")
 	b.aims.clear()
 	b.target = ""
 	b._ship_plates(vs, Vector2(-10, -10), true)
-	_check_readouts(b, ids, [b.sel], "clearing aim, target and hover restores the same pips")
+	_check_readouts(b, ids, [], "clearing aim, target and hover restores all compact pips")
 	_check(_visible_crossings(b) == 0, "adjacent ships %s no longer have crossing visible marks" % str(pair))
 	var selected: Plate = layer.plates.get(b.sel)
 	if selected != null and selected.visible:
-		_check(selected.full, "the selected plate is full")
+		_check(not selected.full, "the selected ship uses the compact plate while shown in the bottom-left card")
 		_check((b.views[b.sel] as ShipView).ring.visible, "the selected ship keeps its highlight")
-		var normal_width := selected.size.x
-		b.cam.t = (b.views[b.sel] as ShipView).visual_position()
+		b.target = other[0]
+		b._ship_plates(vs, Vector2(-10, -10), true)
+		var full_plate: Plate = layer.plates.get(other[0])
+		var normal_width := full_plate.size.x if full_plate != null else 0.0
+		b.cam.t = (b.views[other[0]] as ShipView).visual_position()
 		b.cam.r = 26.0
 		b.cam.snap()
 		b._ship_plates(vs, Vector2(-10, -10), true)
-		_check(selected.visible and selected.size.x <= normal_width * 0.73, "camera 26 scales the selected plate toward 70 percent")
+		_check(full_plate != null and full_plate.visible and full_plate.full and full_plate.size.x <= normal_width * 0.73,
+			"camera 26 scales a full plate toward 70 percent")
+		b.target = ""
 		b.cam.t = center
 		b.cam.r = 235.0
 		b.cam.snap()
 		b._ship_plates(vs, Vector2(-10, -10), true)
-		_check_readouts(b, ids, [b.sel], "camera 235 keeps the selected full plate and the rest as pips")
+		_check_readouts(b, ids, [], "camera 235 keeps the selected ship and the rest as compact pips")
 	else:
 		_check(false, "round 3 has a visible selected plate")
 	for id in b.views:

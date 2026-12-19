@@ -177,6 +177,14 @@ func _apply_layout(show_full: bool, zoom: float, ui_scale: float) -> void:
 	var parts: Array[Dictionary] = state["sections"]
 	_cell_widths.clear()
 	var w := _px(352)
+	var nm := str(state.get("name", ""))
+	if nm != "":
+		var name_need := ceilf(_medium.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(19)).x) + _px(16)
+		var cap: float = float(state.get("shield_max", 0.0))
+		if cap > 0.0:
+			var count := "%d / %d" % [roundi(float(state.get("shield", 0.0))), roundi(cap)]
+			name_need += ceilf(_num.get_string_size(count, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x) + _px(12)
+		w = maxf(w, minf(_px(460), name_need))
 	if not parts.is_empty():
 		for part in parts:
 			var cell_w := ceilf(_medium.get_string_size(part["cell"], HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(17)).x) + _px(5)

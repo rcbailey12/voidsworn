@@ -429,20 +429,26 @@ func _layered_esc(b, eid: String, deadline: int) -> void:
 	await frames(4)
 	check(b.target == eid and not b.aims.is_empty() and b.hud.is_target_pinned(),
 		"A1: clicking the enemy pins its card and plans the shot (placed=%s aims=%d)" % [str(placed), b.aims.size()])
+	# Issue 4128: Esc cleanly clears both the pinned card AND the armed aim (no hidden invisible armed fire left behind).
 	b._on_key(KEY_ESCAPE)
 	await frames(3)
-	check(not b.hud.is_target_pinned() and b.target == eid and not b.aims.is_empty(), "A1: the first Esc closes only the pinned card")
+	check(not b.hud.is_target_pinned() and b.target == "" and b.aims.is_empty(),
+		"A1 (4128): Esc closes the card and clears the armed shot cleanly")
 	b.hover = Vector2i(int(b.VU[eid]["q"]), int(b.VU[eid]["r"]))
 	b._on_click()
+	while b._threat_busy and Time.get_ticks_msec() < deadline:
+		await process_frame
 	await frames(3)
-	check(b.hud.is_target_pinned(), "A1: clicking the enemy again pins the card again")
+	check(b.hud.is_target_pinned() and b.target == eid and not b.aims.is_empty(),
+		"A1: clicking the enemy again re-aims and pins the card (pin=%s target=%s aims=%d uid=%s mode=%s sel=%s can=%s)" % [
+			str(b.hud.is_target_pinned()), str(b.target), b.aims.size(), str(b._pinned_uid), str(b.mode), str(b.sel), str(b._can_act())])
 	b.hover = Vector2i(99999, 99999)
 	b._on_click()
 	await frames(3)
 	check(not b.hud.is_target_pinned() and b.target == eid and not b.aims.is_empty(), "A1: an empty click closes only the pinned card")
 	b._on_key(KEY_ESCAPE)
 	await frames(3)
-	check(b.target == "" and b.aims.is_empty(), "A1: the second Esc clears the planned shot")
+	check(b.target == "" and b.aims.is_empty(), "A1: Esc clears the remaining planned shot")
 
 
 # ---------------------------------------------------------------- the shipyard and the fleet manifest

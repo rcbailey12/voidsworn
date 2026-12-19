@@ -280,8 +280,8 @@ func _check_card(h) -> void:
 		"card: no mark head row and no armour or evasion chips on the surface")
 	check(tc.items.filter(func(it): return str(it.role) == "weapon").size() == 2 and not tc.items.any(func(it): return str(it.role) == "weapon_idle")
 		and not joined.contains("Spark flak") and not joined.contains("+1"), "card: only the two guns that can fire get rows; no \"+N\" idle line (R3)")
-	check(h.ledger.target_pinned and not h.ledger.weapons_r.has_area() and h.ledger.log_r.size.y <= 31.0 * h.k + 1.0,
-		"card: while pinned the deck's weapon strip steps aside and the Log folds to one line")
+	check(h.ledger.target_pinned and h.ledger.weapons_r.has_area() and h.ledger.log_r.size.y <= 31.0 * h.k + 1.0,
+		"card: while pinned the deck keeps weapons accessible for toggling and folds the Log to one line")
 	var log_hit: Array = h.ledger.hits.filter(func(x): return str(x.act) == "log_collapse")
 	if not log_hit.is_empty():
 		var click := InputEventMouseButton.new()
@@ -330,26 +330,25 @@ func _check_card(h) -> void:
 		var card_r := Rect2(Vector2.ZERO, tc.pinned_card.size)
 		check(_overlaps(all) == 0 and all.all(func(r): return card_r.encloses(r)),
 			"card k=%.1f: zero overlaps between words and the warning shape, all inside the card (%d)" % [kk, _overlaps(all)])
-		var fire: Rect2 = tc.fire_rect
-		var face: Array = tc.items.filter(func(it): return it.role in ["fire", "fire_key"])
-		check(fire.has_area() and card_r.encloses(fire) and face.size() == 2 and face.any(func(it): return it.t == "FIRE 2 GUNS")
-			and face.any(func(it): return it.t == "Enter") and _text_rects(face).all(func(r): return fire.encloses(r))
+		# Issue 4128 (#007): target card never duplicates the Orders deck Fire button; it keeps the optional hull cue,
+		# clickable called sections, and clickable weapon toggle rows.
+		check(not tc.fire_rect.has_area() and not tc.hits.any(func(hit): return hit.act == "fire") and tc.has_fire_plan()
 			and tc.items.any(func(it): return it.role == "call_cue" and "optional" in it.t)
 			and tc.hits.filter(func(hit): return hit.act == "called").size() == 3
-			and not tc.hits.any(func(hit): return hit.act != "fire" and fire.intersects(hit.r)),
-			"card k=%.1f: Fire, Enter and the optional hull cue fit clear of all three section buttons" % kk)
-		var seen := []
-		tc.confirm_requested.connect(func(): seen.append("fire"), CONNECT_ONE_SHOT)
-		h.action.connect(func(act, arg): seen.append([act, arg]), CONNECT_ONE_SHOT)
-		var press := InputEventMouseButton.new()
-		press.button_index = MOUSE_BUTTON_LEFT
-		press.position = fire.get_center()
-		press.pressed = true
-		tc._on_pinned_gui_input(press)
-		press.pressed = false
-		tc._on_pinned_gui_input(press)
-		check(seen.size() == 2 and "fire" in seen and ["confirm", "e0"] in seen,
-			"card k=%.1f: one press routes exactly one confirm for the pinned ship through the HUD" % kk)
+			and tc.hits.filter(func(hit): return hit.act == "toggle_weapon").size() == 2,
+			"card k=%.1f: no duplicate Fire button; optional hull cue, 3 section buttons and 2 weapon toggles fit cleanly" % kk)
+		var toggled := []
+		tc.weapon_toggled.connect(func(wi): toggled.append(wi), CONNECT_ONE_SHOT)
+		var whits: Array = tc.hits.filter(func(hit): return hit.act == "toggle_weapon")
+		if not whits.is_empty():
+			var press := InputEventMouseButton.new()
+			press.button_index = MOUSE_BUTTON_LEFT
+			press.position = Rect2(whits[0].r).get_center()
+			press.pressed = true
+			tc._on_pinned_gui_input(press)
+			press.pressed = false
+			tc._on_pinned_gui_input(press)
+		check(toggled == [0], "card k=%.1f: clicking a bearing weapon row emits weapon_toggled(0)" % kk)
 		var pills: Array = tc.meters.map(func(m): return Rect2(m.pill))
 		var pills_ok: bool = pills.all(func(p): return tc._well_rect.encloses(p)) and _overlaps(pills) == 0
 		var icons: Array = tc.trait_icons.map(func(t): return Rect2(t.r))
@@ -394,9 +393,9 @@ func _check_card(h) -> void:
 	tc.set_pinned_ship(aimed, Vector2(1100, 400), Rect2(1050, 360, 100, 80))
 	await _frames(1)
 	var hp_items: Array = tc.items.filter(func(it): return str(it.role) == "section_hp")
-	check(tc.fire_rect.has_area() and not tc.call_cue_rect.has_area()
+	check(tc.has_fire_plan() and not tc.fire_rect.has_area() and not tc.call_cue_rect.has_area()
 		and tc.hits.any(func(hit): return hit.act == "called" and "Click MID again" in hit.tip),
-		"card: calling MID keeps Fire available and explains how to return to the hull")
+		"card: calling MID keeps the plan active with no duplicate card Fire button and explains how to return to the hull")
 	hp_items.sort_custom(func(a, b): return float(a.x) < float(b.x))
 	check(hp_items.map(func(it): return str(it.t)) == ["35", "30/54", "0"],
 		"card R3: each slice prints its own HP, hp/max on the called section (%s)" % str(hp_items.map(func(it): return str(it.t))))
@@ -472,7 +471,7 @@ func _weapons() -> Array:
 
 func _ship() -> Dictionary:
 	return {"name": "Unyielding Oath", "cls": "Vigil-class cruiser", "side": "player", "flag": true, "hp": 135, "maxHp": 135,
-		"sh": [12, 15, 20, 11], "shMax": 80, "shp": 73, "code": "V15_37", "stats": "Hull 135/135", "captain": "Captain Ilsa Marr",
+		"sh": [12, 15, 20, 11], "shMax": 80, "shp": 73, "code": "V15_37", "sections": _secs(), "stats": "Hull 135/135", "captain": "Captain Ilsa Marr",
 		"move": [1, 4], "arm": 20, "turns": 1, "tag": "ACTING", "danger": 1, "flags": "", "weapons": _weapons(),
 		"orders": [{"text": "Brace (B)", "act": "brace", "on": true, "tip": "Hull damage -40%."},
 			{"text": "Turn left (Q)", "act": "rotl", "on": true}, {"text": "Turn right (E)", "act": "rotr", "on": true}]}
@@ -521,7 +520,9 @@ func _check_deck(h) -> void:
 			var words: Array = items.map(func(it): return str(it.t))
 			check(items.any(func(it): return str(it.role) == "cue" and str(it.t) == full) and h.ledger.marks.any(func(m): return m.k == "warn"),
 				"%s: the cue beside Confirm shows the warning shape and \"%s\"" % [tag, full])
-			check(words.any(func(t): return str(t).begins_with("Move 3 hexes")), "%s: the one-line plan summary survives" % tag)
+			# Issue 4128 (#007): redundant floating _status_strip plan summary is removed when Orders already shows the plan.
+			check(not words.any(func(t): return str(t).begins_with("Move 3 hexes")),
+				"%s: no redundant floating plan-summary strip above the ship card" % tag)
 			check(h.ledger.hits.any(func(x): return x.act == "confirm") and "MOVE AND FIRE" in words and "Enter" in words,
 				"%s: Move and fire keeps its Enter keycap" % tag)
 			if not collapsed:
@@ -529,8 +530,9 @@ func _check_deck(h) -> void:
 			else:
 				var h5_secs: Array = items.filter(func(it): return str(it.role) == "section")
 				h5_secs.sort_custom(func(a, b): return float(a.x) < float(b.x))
-				check(h5_secs.map(func(it): return str(it.t)) == ["PROW", "MID", "ENG"],
-					"%s: compact deck section plates orient bow-left PROW | MID | ENG" % tag)
+				check(h5_secs.map(func(it): return str(it.t)) == ["PROW", "MID", "ENG"]
+					and not h.ledger.marks.any(func(m): return str(m.get("k", "")) == "section_tile"),
+					"%s: compact deck merges PROW | MID | ENG onto the silhouette with zero duplicate tiles" % tag)
 			check(h.ledger.hits.any(func(x): return x.act == "undo") and (not collapsed or ("Bksp" in words and "Undo" in words)),
 				"%s: Undo keeps its Bksp keycap (H8-5: beside the cue)" % tag)
 			var min_fs := items.reduce(func(m, it): return minf(m, float(it.size)), 999.0)
@@ -996,8 +998,9 @@ func _check_live_battle() -> void:
 	await _frames(1)
 	var info: Dictionary = b._target_info(foe_id)
 	var aimed_now: bool = b._aimed(foe_id) or (b.atk != null and b.target == foe_id)
-	check(b._click_verb(foe_id) == ("Fire" if aimed_now else "Unpin") and b.hud.target_card.fire_rect.has_area() == aimed_now,
-		"live: the second click and the Fire button agree on whether a shot is planned")
+	check(b._click_verb(foe_id) == ("Fire" if aimed_now else "Unpin") and b.hud.target_card.has_fire_plan() == aimed_now
+		and not b.hud.target_card.fire_rect.has_area(),
+		"live: the second click and consolidated Fire plan agree, with no duplicate floating card Fire button")
 	var ret: Dictionary = info.get("returns", {})
 	var sst = b._shot_state(foe_id)
 	var me = b.api.R.stateView(b.api.unit(sid), sst) if sst != null else b.api.unit(sid)
