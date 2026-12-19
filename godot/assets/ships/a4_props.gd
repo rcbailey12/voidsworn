@@ -803,7 +803,7 @@ static func into_band(c: Color, mean := Color.WHITE, band := HULK_BAND) -> Color
 # and DEAD.chill() then lays the one cold finish over it (issue 4136, Ryan's pick 2 = A: matte for all six factions, so
 # Glasswright glass and Eclipse obsidian lose the gloss R421 and PR 1772 had kept).
 static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
-	var b: BaseMaterial3D = load("res://render/look.gd").hull_copy(src)   # issue 3020 r4: keeps a hull's AO floor
+	var b: StandardMaterial3D = DEAD.copy_base(src)   # issue 3020 r4: keeps a hull's AO floor; issue 4136: converts ORMMaterial3D
 	b.emission_enabled = false
 	if old_path():
 		b.albedo_color = Color(0.32, 0.29, 0.27)  # the old shared soot (VS_1767_OLD before pictures only)
@@ -849,7 +849,7 @@ static func derelict(src: BaseMaterial3D, fac: String) -> BaseMaterial3D:
 	b.albedo_color = into_band(Color(c.r * burn.r, c.g * burn.g, c.b * burn.b, c.a), mean, use_band)
 	if soot > 0.0:
 		# a dead metal hull loses its polish, so the sky no longer paints a silver gleam on it at the battle camera
-		b.metallic = src.metallic * DEAD_METAL_KEEP
+		b.metallic = b.metallic * DEAD_METAL_KEEP
 		b.detail_enabled = true
 		b.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 		b.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1

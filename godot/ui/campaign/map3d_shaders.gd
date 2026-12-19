@@ -290,6 +290,7 @@ render_mode shadows_disabled;
 """ + NOISE + """
 uniform vec3 tint : source_color = vec3(0.18, 0.17, 0.16);
 uniform float metal = 0.1;
+uniform float rough_floor = 0.34;
 uniform float ember = 0.0;
 uniform vec3 sun_pos = vec3(0.0);
 uniform vec3 rim_col : source_color = vec3(1.0, 0.70, 0.34);
@@ -309,7 +310,7 @@ void fragment() {
 	float n = mfbm(lp * 3.0, 4);
 	float g = mfbm(lp * 9.5 + 2.7, 3);
 	ALBEDO = tint * (0.48 + 0.72 * n) * (0.82 + 0.36 * g);
-	ROUGHNESS = clamp(0.92 - metal * 0.44 + (0.5 - g) * 0.16, 0.34, 0.96);
+	ROUGHNESS = clamp(0.92 - metal * 0.44 + (0.5 - g) * 0.16, rough_floor, 0.96);
 	METALLIC = metal * (0.65 + 0.35 * g);
 	SPECULAR = mix(0.14, 0.36, metal);
 	AO = mix(0.32, 0.78, n);

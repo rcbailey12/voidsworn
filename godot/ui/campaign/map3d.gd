@@ -484,12 +484,13 @@ func _dead_hull_shader(split: bool) -> Shader:
 	return _dead_hull_shaders[split]
 
 # Issue 4136: a wreck scrap in the map's rock shader (map3d_shaders.gd ROCK), made cold with the shader's own settings, so the
-# prebuilt shader bank still serves it. At this little metal ROCK never writes roughness under 0.80 or specular over 0.16,
-# and with no ember and no sun edge it gives no light. Its noise lifts the tint by ROCK_PEAK at most.
+# prebuilt shader bank still serves it. rough_floor holds roughness at or above DEAD.ROUGHNESS (0.86), metal caps specular
+# at 0.16, and with no ember and no sun edge it gives no light. Its noise lifts the tint by ROCK_PEAK at most.
 const COLD_ROCK_METAL := 0.09
 const ROCK_PEAK := 1.42
 func _cold_rock(m: ShaderMaterial, fac: String) -> void:
 	m.set_shader_parameter("metal", minf(float(m.get_shader_parameter("metal")), minf(COLD_ROCK_METAL, DEAD.metallic_cap(fac))))
+	m.set_shader_parameter("rough_floor", DEAD.ROUGHNESS)
 	m.set_shader_parameter("ember", 0.0)
 	m.set_shader_parameter("rim_strength", 0.0)
 	m.set_shader_parameter("tint", DEAD.into_band(m.get_shader_parameter("tint"), Color.WHITE, DEAD.SCRAP_BAND / ROCK_PEAK))
@@ -1592,7 +1593,7 @@ func _surface_mats(nd: Node, own: Dictionary) -> Array:
 	var mi := nd as MeshInstance3D
 	if mi == null or mi.mesh == null: return out
 	for s in mi.mesh.get_surface_count():
-		var mt: Material = mi.get_surface_override_material(s)
+		var mt: Material = mi.get_active_material(s)
 		if mt is StandardMaterial3D and mt.emission_enabled and not DEAD.is_dead_material(mt):
 			if not mt.has_meta(MAP_OWN):
 				if not own.has(mt):

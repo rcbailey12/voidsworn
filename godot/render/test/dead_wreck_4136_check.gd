@@ -159,7 +159,7 @@ func _cold(m: Material, fac: String, band: Vector2) -> String:
 	var b := m as StandardMaterial3D
 	if b.metallic > metal_cap + 1e-5:
 		return "metal %.2f" % b.metallic
-	if b.roughness < 0.80 or b.roughness_texture != null:
+	if b.roughness < DEAD.ROUGHNESS - 1e-5 or b.roughness_texture != null:
 		return "roughness %.2f, map %s" % [b.roughness, b.roughness_texture]
 	if b.metallic_specular > 0.20 + 1e-5:
 		return "specular %.2f" % b.metallic_specular
@@ -178,9 +178,11 @@ func _cold(m: Material, fac: String, band: Vector2) -> String:
 # The map's rock shader is cold through its settings alone, worked out here at the worst its noise can do.
 func _cold_rock(m: ShaderMaterial, fac: String, band: Vector2) -> String:
 	var metal := float(m.get_shader_parameter("metal"))
+	var rf_val: Variant = m.get_shader_parameter("rough_floor")
+	var rfloor := float(rf_val) if rf_val != null else 0.34
 	var peak: float = (0.48 + 0.72) * (0.82 + 0.36)
-	if metal > (0.0 if fac in ["chorus", "glasswrights"] else 0.25) or 0.92 - metal * 0.44 - 0.08 < 0.80 - 1e-4 or lerpf(0.14, 0.36, metal) > 0.20:
-		return "rock metal %.2f" % metal
+	if metal > (0.0 if fac in ["chorus", "glasswrights"] else 0.25) or maxf(0.92 - metal * 0.44 - 0.08, rfloor) < DEAD.ROUGHNESS - 1e-4 or lerpf(0.14, 0.36, metal) > 0.20:
+		return "rock metal %.2f rough_floor %.2f" % [metal, rfloor]
 	if float(m.get_shader_parameter("ember")) != 0.0 or float(m.get_shader_parameter("rim_strength")) != 0.0:
 		return "a lit rock"
 	var y := DEAD.linear_luma(m.get_shader_parameter("tint")) * peak
@@ -218,13 +220,52 @@ func _materials() -> void:
 		var orm := ORMMaterial3D.new()
 		_dress(orm, Color(0.8, 0.7, 0.6))
 		orm.orm_texture = _tex(Color(1.0, 0.2, 0.9))
+		var orm_before := _state(orm)
 		var from_orm := DEAD.cold(orm, fac, band) as StandardMaterial3D
 		if _cold(from_orm, fac, band) != "" or from_orm.ao_texture != orm.orm_texture or from_orm.albedo_texture != orm.albedo_texture \
-				or from_orm.uv1_triplanar or not orm.emission_enabled:
+				or from_orm.uv1_triplanar or _state(orm) != orm_before:
 			bad.append("a packed-map material: " + _cold(from_orm, fac, band))
+		var orm_hulk := A4P.derelict(orm, fac)
+		if not (orm_hulk is StandardMaterial3D) or (orm_hulk is ORMMaterial3D) or _cold(orm_hulk, fac, band) != "" \
+				or _state(orm) != orm_before:
+			bad.append("derelict ORM material: %s (%s)" % [orm_hulk.get_class(), _cold(orm_hulk, fac, band)])
 		if _cold(DEAD.cold(null, fac, band), fac, band) != "":
 			bad.append("a surface with no material")
 		_report(bad.is_empty(), "%s wrecks are matte, unlit and dark, and the live paint is untouched %s" % [fac, "; ".join(bad)])
+	# End-to-end check: a Glasswright hull carrying ORMMaterial3D passed through A4P.hulk() and DEAD.apply() converts to StandardMaterial3D.
+	var gw_orm := ORMMaterial3D.new()
+	_dress(gw_orm, Color(0.85, 0.9, 0.95))
+	gw_orm.orm_texture = _tex(Color(1.0, 0.15, 0.85))
+	var gw_before := _state(gw_orm)
+	var gw_mesh := _hull_mesh(gw_orm, gw_orm)
+	var gw_mi := MeshInstance3D.new()
+	gw_mi.mesh = gw_mesh
+	var gw_root := Node3D.new()
+	gw_root.add_child(gw_mi)
+	gw_mi.owner = gw_root
+	var gw_ps := PackedScene.new()
+	gw_ps.pack(gw_root)
+	gw_root.free()
+	var gw_hulk := A4P.hulk("I11_37", {"scene": gw_ps, "paint": {}})
+	var gw_ok := gw_hulk != null
+	if gw_ok:
+		for n in gw_hulk.find_children("*", "MeshInstance3D", true, false):
+			var mi := n as MeshInstance3D
+			for s in mi.mesh.get_surface_count():
+				var am := mi.get_active_material(s)
+				gw_ok = gw_ok and (am is StandardMaterial3D) and not (am is ORMMaterial3D) and _cold(am, "glasswrights", DEAD.HULK_BAND) == ""
+		gw_hulk.free()
+	var gw_apply := Node3D.new()
+	var gw_apply_mi := MeshInstance3D.new()
+	gw_apply_mi.mesh = gw_mesh
+	gw_apply.add_child(gw_apply_mi)
+	DEAD.apply(gw_apply, "glasswrights", DEAD.HULK_BAND)
+	for s in gw_apply_mi.mesh.get_surface_count():
+		var am := gw_apply_mi.get_active_material(s)
+		gw_ok = gw_ok and (am is StandardMaterial3D) and not (am is ORMMaterial3D) and _cold(am, "glasswrights", DEAD.HULK_BAND) == ""
+	gw_apply.free()
+	_report(gw_ok and _state(gw_orm) == gw_before,
+		"Glasswright ORMMaterial3D converts to cold StandardMaterial3D through A4P.hulk() and DEAD.apply() with source untouched")
 	# hue and pattern stay: blue paint is still blue, its map is still there, and other notes on the material survive
 	var blue := _live(Color(0.2, 0.35, 0.9))
 	var dead := DEAD.cold(blue, "meridian") as StandardMaterial3D
@@ -279,7 +320,7 @@ func _shaders() -> void:
 		_report("dead_wreck_limits" in names and _cold_text(pair[1]) == "", "%s shader builds with the cold rule last %s" % [pair[0], _cold_text(pair[1])])
 
 	# the figures _cold_rock() is worked out from
-	for line in ["ALBEDO = tint * (0.48 + 0.72 * n) * (0.82 + 0.36 * g);", "ROUGHNESS = clamp(0.92 - metal * 0.44 + (0.5 - g) * 0.16, 0.34, 0.96);",
+	for line in ["ALBEDO = tint * (0.48 + 0.72 * n) * (0.82 + 0.36 * g);", "ROUGHNESS = clamp(0.92 - metal * 0.44 + (0.5 - g) * 0.16, rough_floor, 0.96);",
 			"METALLIC = metal * (0.65 + 0.35 * g);", "SPECULAR = mix(0.14, 0.36, metal);"]:
 		_report(MapSH.ROCK.contains(line), "the map's rock shader still reads " + line)
 	_report(not DEAD.is_dead_material(BV.wreck_material()) and BV.wreck_material().shader.code == LIVING.WRECK_SHADER.replace("%NOISE%", BV.WS.NOISE),
@@ -486,6 +527,8 @@ func _map_stop() -> void:
 	var world := Node3D.new()
 	chart.vp.add_child(world)
 	var shared := _live()   # one ship paint worn by two stops and by a battle ship
+	var docked_mesh_mat := _live(Color(0.5, 0.6, 0.8))   # V4-baked docked ship: emissive StandardMaterial3D on mesh only, no override
+	var docked_base := docked_mesh_mat.emission_energy_multiplier
 	var system := System.new()
 	var stops: Array = []
 	for i in 2:
@@ -495,15 +538,19 @@ func _map_stop() -> void:
 		ship.set_surface_override_material(0, shared)
 		ship.set_surface_override_material(1, shared)
 		stop.add_child(ship)
+		var docked := MeshInstance3D.new()
+		docked.mesh = _hull_mesh(docked_mesh_mat, StandardMaterial3D.new())
+		stop.add_child(docked)
 		var rock := _box(system.mat("ROCK", {"rim_strength": 0.6, "ember": 0.5}))
 		stop.add_child(rock)
 		var wreck := _box(DEAD.cold(_live(), "hullbreakers"))
 		stop.add_child(wreck)
 		world.add_child(stop)
-		stops.append({"obj": stop, "ship": ship, "rock": rock.material_override, "wreck": wreck})
+		stops.append({"obj": stop, "ship": ship, "docked": docked, "rock": rock.material_override, "wreck": wreck})
 	var first: Dictionary = stops[0]
 	var base := shared.emission_energy_multiplier
 	var ok := true
+	var docked_ok := true
 	var layers := true
 	for tier in [1, 2, 1, 0, 2, 2, 1]:
 		chart._set_tier(first, tier)
@@ -511,10 +558,16 @@ func _map_stop() -> void:
 		var k: float = Map3D.TIER_LIGHT[tier]
 		ok = ok and worn != shared and worn == first["ship"].get_surface_override_material(1) and is_equal_approx(worn.emission_energy_multiplier, base * k)
 		ok = ok and is_equal_approx(float(first["rock"].get_shader_parameter("rim_strength")), 0.6 * k)
+		var docked_mi := first["docked"] as MeshInstance3D
+		var docked_worn := docked_mi.get_surface_override_material(0) as StandardMaterial3D
+		docked_ok = docked_ok and docked_worn != null and docked_worn != docked_mesh_mat and is_equal_approx(docked_worn.emission_energy_multiplier, docked_base * k)
+		docked_ok = docked_ok and docked_mi.mesh.surface_get_material(0) == docked_mesh_mat and is_equal_approx(docked_mesh_mat.emission_energy_multiplier, docked_base) and not docked_mesh_mat.has_meta(Map3D.MAP_OWN)
 		var want: int = [1, Map3D.LAYER_AHEAD, Map3D.LAYER_BEHIND][tier]
 		for v: VisualInstance3D in first["obj"].find_children("*", "VisualInstance3D", true, false):
 			layers = layers and v.layers == want and v.layers & LOOK.FRONT_LAYER == 0
 	_report(ok, "a stop's ship windows and rock rims dim with its tier, from the full value every time")
+	_report(docked_ok and (stops[1]["docked"] as MeshInstance3D).get_surface_override_material(0) == null,
+		"a V4-baked docked ship with mesh-only emissive material dims with its stop tier and leaves the shared mesh material untouched")
 	_report(layers, "each tier keeps its own map layer, wrecks included, and never the battle's front layer")
 	var other := (stops[1]["ship"] as MeshInstance3D).get_surface_override_material(0)
 	_report(is_equal_approx(shared.emission_energy_multiplier, base) and other == shared and not shared.has_meta(Map3D.MAP_OWN),
@@ -522,7 +575,7 @@ func _map_stop() -> void:
 	# gathering a dimmed stop again starts from the full glow, not the dimmed one
 	chart._set_tier(first, 2)
 	var parts: Dictionary = chart._parts(first["obj"])
-	_report(parts["std"].size() == 1 and is_equal_approx(float(parts["std"][0][1]), base), "gathering a dimmed stop again never dims it twice")
+	_report(parts["std"].size() == 2 and parts["std"].all(func(row): return is_equal_approx(float(row[1]), base)), "gathering a dimmed stop again never dims it twice")
 	var wreck_mat: Material = first["wreck"].material_override
 	var touched: bool = parts["std"].any(func(row): return row[0] == wreck_mat) or parts["gains"].any(func(row): return row[0] == wreck_mat)
 	_report(not touched and _cold(wreck_mat, "hullbreakers", DEAD.HULK_BAND) == "", "a wreck at a stop has no light to dim and stays cold")

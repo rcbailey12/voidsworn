@@ -158,13 +158,21 @@ static func cold(src: Material, faction := "", band := HULK_BAND, dim := 1.0) ->
 	var made: Material
 	if src == null:
 		made = _plate()
-	elif src is ORMMaterial3D:
-		made = _from_orm(src)
 	elif src is BaseMaterial3D:
-		made = load("res://render/look.gd").hull_copy(src)   # issue 3020 r4: keeps a hull's AO floor
+		made = copy_base(src as BaseMaterial3D)
 	else:
 		made = src.duplicate()
 	return chill(made, faction, band, dim)
+
+
+# Copy a BaseMaterial3D for wreck finishing, converting ORMMaterial3D to StandardMaterial3D so chill() can enforce the matte
+# roughness floor without an ORM texture overriding it.
+static func copy_base(src: BaseMaterial3D) -> StandardMaterial3D:
+	if src == null:
+		return null
+	if src is ORMMaterial3D:
+		return _from_orm(src as ORMMaterial3D)
+	return load("res://render/look.gd").hull_copy(src) as StandardMaterial3D   # issue 3020 r4: keeps a hull's AO floor
 
 
 # Put the rule on a material the caller has just made. Never call it on a material a live ship can wear.
@@ -213,7 +221,7 @@ static func _plate() -> StandardMaterial3D:
 # ORMMaterial3D reads roughness and metal from its one map and ignores the numbers, so it cannot hold the rule. The copy
 # is a standard material with the same paint, its AO and metal read from the same map and its roughness map dropped.
 static func _from_orm(src: ORMMaterial3D) -> StandardMaterial3D:
-	var made := _plate()   # every setting below replaces the plate's own
+	var made := StandardMaterial3D.new()
 	var known := {}
 	for p in made.get_property_list():
 		known[p["name"]] = true
@@ -229,6 +237,10 @@ static func _from_orm(src: ORMMaterial3D) -> StandardMaterial3D:
 		made.metallic = 1.0
 		made.metallic_texture = src.orm_texture
 		made.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	if made.has_meta("look_ao_floor"):
+		made.remove_meta("look_ao_floor")
+		made.remove_meta("look_ao_floor_id")
+		load("res://render/look.gd").ao_floor(made)
 	return made
 
 
