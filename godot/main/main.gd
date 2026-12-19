@@ -26,6 +26,7 @@ const WORLD_BAKE := preload("res://world/world_bake.gd")   # issue 1434: bakes h
 const StaticCaches := preload("res://render/static_caches.gd")
 const MESH_RETIRE := preload("res://render/mesh_retire.gd")
 const FxAtlasStock := preload("res://fx/fx_atlas_stock.gd")   # issue 1542: title-screen common FX atlas prefetch
+const PLAYTEST_NOTES_SCRIPT := "res://ui/playtest_notes.gd"   # issue 4121: lazy F9 playtest note box (not preloaded before title paint)
 
 signal battle_done(result: Dictionary)
 
@@ -36,6 +37,7 @@ var battle: Node
 var campaign: Node
 var bot_mode := false
 var player_path: Node
+var playtest_notes: CanvasLayer = null
 
 
 # every quit goes through here: free what statics hold first, then quit (see ShipView.clear_static).
@@ -143,6 +145,11 @@ func quit_clean(code := 0, route := "menu") -> void:
 			n.queue_free()
 	if campaign != null and is_instance_valid(campaign):
 		campaign.queue_free()
+	if playtest_notes != null and is_instance_valid(playtest_notes):
+		if playtest_notes.has_method("cancel_note"):
+			playtest_notes.cancel_note()
+		playtest_notes.queue_free()
+		playtest_notes = null
 	if is_instance_valid(_retired):
 		_retired.queue_free()   # the close may beat the first title draw
 		_retired = null
@@ -209,6 +216,11 @@ func _notification(what: int) -> void:
 
 
 func _exit_tree() -> void:
+	if playtest_notes != null and is_instance_valid(playtest_notes):
+		if playtest_notes.has_method("cancel_note"):
+			playtest_notes.cancel_note()
+		playtest_notes.queue_free()
+		playtest_notes = null
 	_cancel_showcase_staging()
 	if _fx_common_prefetched:
 		_fx_common_prefetched = false
@@ -340,6 +352,7 @@ func _finish_launch(prefetch := false) -> void:
 			_prefetch_launch()
 	if player_path != null:
 		player_path.start.call_deferred(self)
+		_mount_playtest_notes.call_deferred()
 	elif bot_mode:
 		_bot_runs.call_deferred()
 	elif _starts_quick_battle():
@@ -351,6 +364,7 @@ func _finish_launch(prefetch := false) -> void:
 				_battle_load_failed()
 				return
 		quick_battle()
+		_mount_playtest_notes.call_deferred()
 	else:
 		await show_title(title_launch)
 		if title_launch and DisplayServer.window_can_draw():
@@ -358,15 +372,43 @@ func _finish_launch(prefetch := false) -> void:
 			# requests and the battle script graph for the title's host and fonts.
 			await RenderingServer.frame_post_draw
 			await get_tree().process_frame
-			if quitting or not is_instance_valid(title):
+			if quitting:
+				return
+			_mount_playtest_notes.call_deferred()
+			if not is_instance_valid(title):
 				return
 			_prefetch_battle()
+		else:
+			_mount_playtest_notes.call_deferred()
 		if OS.get_environment("VS_LOAD_CLOCK_DRIVE") != "":
 			# issue 3010: the PC timing job presses the title's own buttons (main/load_clock_drive.gd)
 			var drive: Node = load("res://main/load_clock_drive.gd").new()
 			drive.name = "LoadClockDrive"
 			add_child(drive)
 			drive.start.call_deferred(self)
+
+
+func _mount_playtest_notes() -> void:
+	if quitting or bot_mode or args.has("check-export") or not is_inside_tree() or is_queued_for_deletion() or is_instance_valid(playtest_notes):
+		return
+	if not ResourceLoader.exists(PLAYTEST_NOTES_SCRIPT):
+		return
+	var script := load(PLAYTEST_NOTES_SCRIPT) as Script
+	if script == null or not script.can_instantiate():
+		return
+	playtest_notes = script.new() as CanvasLayer
+	if playtest_notes == null:
+		return
+	playtest_notes.name = "PlaytestNotes"
+	if "main" in playtest_notes:
+		playtest_notes.set("main", self)
+	# Mount as the last child of SceneTree.root (after Main) so reverse-DFS _input delivers
+	# F9 and modal keys to PlaytestNotes BEFORE Battle, Title, Campaign or KeyBindingsDrawer.
+	var tree := get_tree()
+	var host: Node = tree.root if tree != null and tree.root != null else self
+	host.add_child(playtest_notes)
+	if host.get_child_count() > 1:
+		host.move_child(playtest_notes, host.get_child_count() - 1)
 
 
 func _prefetch_launch() -> void:

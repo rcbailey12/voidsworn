@@ -11,8 +11,8 @@ static var _glyphs: Dictionary = {}
 ## "cloud direction check" is a cloud or software render, the compatibility renderer, or a scene with a placeholder hull.
 const STAGES := ["sheet built", "paint proof", "installed in game", "cloud direction check", "pre-merge capture"]
 
-static func save_png(image: Image, path: String, stage: String, footer := false) -> Error:
-	return _save(image, path, stage, false, 0.9, footer)
+static func save_png(image: Image, path: String, stage: String, footer := false, fatal := true) -> Error:
+	return _save(image, path, stage, false, 0.9, footer, {}, fatal)
 
 static func save_jpg(image: Image, path: String, quality: float, stage: String) -> Error:
 	return _save(image, path, stage, true, quality)
@@ -185,10 +185,12 @@ static func _strip_lines(text_lines: Array[String], image_width: int) -> Image:
 	return strip
 
 static func _save(image: Image, path: String, stage: String, jpeg: bool, quality: float, footer := false,
-		build_capture := {}) -> Error:
+		build_capture := {}, fatal := true) -> Error:
+	if image == null or image.is_empty():
+		return _failed(path, fatal, ERR_INVALID_PARAMETER)
 	var context := _context()
 	if context.is_empty() or _glyphs.is_empty() or stage not in STAGES:
-		return _failed(path)
+		return _failed(path, fatal, ERR_UNAVAILABLE if context.is_empty() or _glyphs.is_empty() else ERR_INVALID_PARAMETER)
 	var absolute := ProjectSettings.globalize_path(path)
 	var record := context.duplicate()
 	record.erase("_pre_merge")
@@ -199,6 +201,8 @@ static func _save(image: Image, path: String, stage: String, jpeg: bool, quality
 	if not build_capture.is_empty():
 		record["build_capture"] = build_capture
 	var original := image.duplicate() as Image
+	if original == null or original.is_empty():
+		return _failed(path, fatal, ERR_CANT_CREATE)
 	original.convert(Image.FORMAT_RGB8 if jpeg else Image.FORMAT_RGBA8)
 	var strip := _strip(record, original.get_width())
 	if footer:
@@ -206,37 +210,67 @@ static func _save(image: Image, path: String, stage: String, jpeg: bool, quality
 		original.crop(original.get_width(), cell_height + strip.get_height())
 		original.fill_rect(Rect2i(0, cell_height, original.get_width(), strip.get_height()), Color("#10151e"))
 	elif strip.get_height() > original.get_height():
-		push_error("Picture is too small for a readable provenance strip")
-		return _failed(path)
+		if fatal:
+			push_error("Picture is too small for a readable provenance strip")
+		else:
+			push_warning("Picture is too small for a readable provenance strip")
+		return _failed(path, fatal, ERR_INVALID_PARAMETER)
 	var box := Rect2i(0, original.get_height() - strip.get_height(), strip.get_width(), strip.get_height())
 	var covered := original.get_region(box).save_png_to_buffer()
 	record.stamp_template_sha256 = _hash(strip.get_data())
 	strip.convert(original.get_format())
 	original.blit_rect(strip, Rect2i(Vector2i.ZERO, strip.get_size()), box.position)
-	DirAccess.make_dir_recursive_absolute(absolute.get_base_dir())
+	var base_dir := absolute.get_base_dir()
+	if not base_dir.is_empty():
+		var dir_err := DirAccess.make_dir_recursive_absolute(base_dir)
+		if dir_err != OK and not DirAccess.dir_exists_absolute(base_dir):
+			return _failed(path, fatal, dir_err)
+	var image_existed := FileAccess.file_exists(absolute)
 	var result := original.save_jpg(absolute, quality) if jpeg else original.save_png(absolute)
 	if result != OK:
+		if not fatal:
+			if not image_existed:
+				_remove_partial_file(absolute)
+			push_warning("Picture stamp FAILED: " + path)
 		return result
 	var saved := Image.load_from_file(absolute)
+	if saved == null or saved.is_empty():
+		_remove_partial_file(absolute)
+		return _failed(path, fatal, ERR_FILE_CANT_READ)
+	var image_bytes := FileAccess.get_file_as_bytes(absolute)
+	if image_bytes.is_empty():
+		_remove_partial_file(absolute)
+		return _failed(path, fatal, ERR_FILE_CANT_READ)
 	saved.convert(Image.FORMAT_RGB8)
 	record.merge({"stamp_box": [box.position.x, box.position.y, box.end.x, box.end.y],
 		"strip_size": [strip.get_width(), strip.get_height()],
 		"covered_pixels": [Marshalls.raw_to_base64(covered)],
 		"strip_sha256": [_hash(saved.get_region(box).get_data())],
-		"image_sha256": _hash(FileAccess.get_file_as_bytes(absolute))})
-	var manifest := FileAccess.open(absolute + ".provenance.json", FileAccess.WRITE)
+		"image_sha256": _hash(image_bytes)})
+	var sidecar_path := absolute + ".provenance.json"
+	var manifest := FileAccess.open(sidecar_path, FileAccess.WRITE)
 	if manifest == null:
-		return _failed(path)
+		_remove_partial_file(absolute)
+		return _failed(path, fatal, ERR_FILE_CANT_WRITE)
 	manifest.store_string(JSON.stringify(record, "\t") + "\n")
 	var manifest_err := manifest.get_error()
 	manifest.close()
 	if manifest_err != OK:
-		return _failed(path)
+		_remove_partial_file(absolute)
+		_remove_partial_file(sidecar_path)
+		return _failed(path, fatal, manifest_err)
 	return OK
 
-static func _failed(path: String) -> Error:
-	push_error("Picture stamp FAILED: " + path)
-	var tree := Engine.get_main_loop() as SceneTree
-	if tree:
-		tree.quit(1)
-	return ERR_CANT_CREATE
+static func _remove_partial_file(path: String) -> void:
+	if not path.is_empty() and FileAccess.file_exists(path) and not DirAccess.dir_exists_absolute(path):
+		DirAccess.remove_absolute(path)
+
+static func _failed(path: String, fatal := true, err := ERR_CANT_CREATE) -> Error:
+	if fatal:
+		push_error("Picture stamp FAILED: " + path)
+		var tree := Engine.get_main_loop() as SceneTree
+		if tree:
+			tree.quit(1)
+	else:
+		push_warning("Picture stamp FAILED: " + path)
+	return err
