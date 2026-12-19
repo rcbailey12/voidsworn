@@ -24,8 +24,12 @@ const HULL := preload("res://fx/fx_hull.gd")
 const SHIELD_CACHE := preload("res://fx/fx_shield_cache.gd")
 const CAGE := preload("res://fx/fx_shield_cage.gd")
 const FLOOK := preload("res://fx/faction_look.gd")
+const A4P := preload("res://assets/ships/a4_props.gd")
+const SKEEP := preload("res://render/shader_keep.gd")
 # bump when the generated files change shape; tools/pc/play_godot.bat rebuilds when gen\v<N>.txt is missing
 const GEN_VERSION := 3
+const ALBEDO_MEAN_VER := 1
+const SHADER_BANK_VER := 1
 
 var repo := ""
 var hi_dir := ""
@@ -36,6 +40,8 @@ var t_start := 0
 var out_of_time := false
 var manifest := {"hulls": {}, "hi": {}, "rocks": {}, "sky": "", "ships": {}}
 var ships_only := false
+var if_needed := false
+var shaders_only := false
 var gen_root := "res://gen"
 var ships_base := "res://assets/ships"
 var detail_dir := LOOK.DETAIL_DIR
@@ -48,27 +54,39 @@ var bake_shields_v4 := OS.get_environment("VS_BAKE_SHIELDS_V4") != "0"   # issue
 var tex_fresh := {}   # pool files this run wrote: a --force run rewrites each one once, then shares it
 var _ship_specs := {}   # code -> manifest row from ships_base/manifest.json
 var _detail_cache := {}   # detail_fac -> [grain_tex, normal_tex, alpha, grain_file, normal_file]
+var _albedo_mean_cache := {}   # albedo texture path/id -> precomputed Color mean (issue 1542)
 
 
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
+	var repo_explicit := false
+	var ships_explicit := false
 	var i := 0
 	while i < a.size():
 		match a[i]:
-			"--repo": repo = a[i + 1]; i += 1
+			"--repo": repo = a[i + 1]; repo_explicit = true; i += 1
 			"--hi": hi_dir = a[i + 1]; i += 1
 			"--env": env_dir = a[i + 1]; i += 1
 			"--force": force = true
 			"--max-seconds": max_s = float(a[i + 1]); i += 1
 			"--ships-only": ships_only = true
+			"--upgrade-v4": ships_only = true
+			"--if-needed": if_needed = true
+			"--shaders-only": shaders_only = true
 			"--gen": gen_root = a[i + 1]; i += 1
-			"--ships": ships_base = a[i + 1]; i += 1
+			"--ships": ships_base = a[i + 1]; ships_explicit = true; i += 1
 			"--detail": detail_dir = a[i + 1]; i += 1
 		i += 1
+	if if_needed and ships_explicit and not repo_explicit and hi_dir == "" and env_dir == "":
+		ships_only = true
 	if repo == "":
 		repo = ProjectSettings.globalize_path("res://").get_base_dir().get_base_dir()
 	var t0 := Time.get_ticks_msec()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(gen_root))
+	if shaders_only:
+		var summary := _build_shader_bank()
+		quit(0 if bool(summary.get("ok", false)) else 1)
+		return
 	t_start = Time.get_ticks_msec()
 	var old = _read_json(gen_root.path_join("manifest.json"))
 	start_manifest_ok = old is Dictionary
@@ -93,12 +111,15 @@ func _init() -> void:
 				manifest["hi"] = old_hi
 	if ships_only:
 		_build_a4_ships()
+		var sb_res := _build_shader_bank()
+		if not bool(sb_res.get("ok", false)):
+			import_failures.append("shader_bank")
 		# A sliced install uses next_ship as its resume cursor. It cannot certify a full build.
 		if not import_failures.is_empty():
 			manifest["complete"] = false
 		_save_manifest()
 		print("[assets] ships refreshed: %d A4 ships in %s" % [manifest["ships"].size(), gen_root.path_join("manifest.json")])
-		quit(0)
+		quit(0 if bool(sb_res.get("ok", false)) else 1)
 		return
 	# Invalidate any previous completion before saving incremental progress.
 	manifest["complete"] = false
@@ -118,6 +139,9 @@ func _init() -> void:
 	_build_a4_ships()
 	_build_rocks()
 	_build_sky()
+	var sb_res := _build_shader_bank()
+	if not bool(sb_res.get("ok", false)):
+		import_failures.append("shader_bank")
 	# the A3 asteroid field placements (seed 7), used as backdrop dressing round the board (render/backdrop.gd)
 	for p in [env_dir.path_join("asteroids.json"), repo.path_join("contrib/opus/enginetest/assets/env/asteroids.json")]:
 		if p != "" and FileAccess.file_exists(p):
@@ -457,7 +481,7 @@ func _build_a4_ships() -> void:
 		if _cached(manifest["ships"], code, out):
 			_upgrade_ship_v4_in_place(code, out, stamp, spec, manifest["ships"][code])
 			continue
-		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0}
+		var e := {"v": GEN_VERSION, "res": out, "mirror": false, "src": stamp, "tex_pool": 1 if shared_tex else 0, "albedo_mean_v": ALBEDO_MEAN_VER}
 		var used: Variant = {} if shared_tex else null   # the pool files this hull's three scenes name
 		var shield_out := gen_root.path_join("shields/%s.res" % code) if bool(spec.get("bake_shield", false)) else ""
 		var bake_out := {"look_ok": false, "shield_ok": false}
@@ -756,6 +780,7 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 	var want_look := bool(spec.get("bake_look", false))
 	var expected_look := _expected_look_sig(spec, detail_dir) if want_look else ""
 	var need_look := want_look and str(me.get("look_bake", "")) != expected_look
+	var need_albedo_mean := int(me.get("albedo_mean_v", 0)) < ALBEDO_MEAN_VER
 	var want_shield := bool(spec.get("bake_shield", false))
 	var shield_out := gen_root.path_join("shields/%s.res" % code) if want_shield else ""
 	if not shield_out.is_empty():
@@ -766,16 +791,18 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 		or str(me.get("shield_tag", "")) != expected_shield_tag
 		or not FileAccess.file_exists(shield_out))
 	var scene: Node3D = null
-	if need_look or need_shield:
+	if need_look or need_shield or need_albedo_mean:
 		var ps = ResourceLoader.load(out, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE)
 		if ps is PackedScene:
 			scene = (ps as PackedScene).instantiate() as Node3D
 		if scene == null:
 			import_failures.append(code + ":upgrade_load")
 			return
-	if need_look:
+	if need_look or need_albedo_mean:
 		var extra_used: Variant = {} if shared_tex else null
-		if _bake_scene_v4_look(scene, code, spec, extra_used):
+		var look_done := need_look and _bake_scene_v4_look(scene, code, spec, extra_used)
+		if look_done or need_albedo_mean:
+			_stamp_scene_albedo_means(scene)
 			_own(scene, scene)
 			var ps_new := PackedScene.new()
 			ps_new.pack(scene)
@@ -783,17 +810,21 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 			var saved := ResourceSaver.save(ps_new, tmp_scn, ResourceSaver.FLAG_COMPRESS) == OK
 			var replaced := saved and _replace_file_atomic(tmp_scn, out)
 			if replaced:
-				me["look_bake"] = expected_look
-				if extra_used is Dictionary and not (extra_used as Dictionary).is_empty():
-					var tex_set := {}
-					for tf in me.get("tex", []):
-						tex_set[str(tf)] = true
-					for tf in extra_used:
-						tex_set[str(tf)] = true
-					var names: Array = tex_set.keys()
-					names.sort()
-					me["tex"] = names
-				notes.append("look")
+				if look_done:
+					me["look_bake"] = expected_look
+					if extra_used is Dictionary and not (extra_used as Dictionary).is_empty():
+						var tex_set := {}
+						for tf in me.get("tex", []):
+							tex_set[str(tf)] = true
+						for tf in extra_used:
+							tex_set[str(tf)] = true
+						var names: Array = tex_set.keys()
+						names.sort()
+						me["tex"] = names
+					notes.append("look")
+				if need_albedo_mean:
+					me["albedo_mean_v"] = ALBEDO_MEAN_VER
+					notes.append("albedo_mean")
 			else:
 				if FileAccess.file_exists(tmp_scn):
 					DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_scn))
@@ -1127,6 +1158,7 @@ func _glb_to_scene(path: String, out: String, name: String, used: Variant = null
 	var look_ok := false
 	if bool(spec.get("bake_look", false)):
 		look_ok = _bake_scene_v4_look(scene, name, spec, mine)
+	_stamp_scene_albedo_means(scene)
 	_own(scene, scene)
 	var ps := PackedScene.new()
 	ps.pack(scene)
@@ -1213,7 +1245,52 @@ func _compress_material(bm: BaseMaterial3D, compressed: Dictionary, used_tex: Va
 					return false
 				used_tex[done.resource_path.get_file()] = true
 			bm.set(prop, done)
+	_stamp_material_albedo_mean(bm)
 	return true
+
+
+static func stamp_material_albedo_mean(bm: BaseMaterial3D, cache := {}) -> bool:
+	if bm == null or bm.albedo_texture == null:
+		return false
+	var t := bm.albedo_texture
+	var key: String = t.resource_path if not t.resource_path.is_empty() else str(t.get_instance_id())
+	var mean: Color
+	if cache.has(key):
+		mean = cache[key]
+	else:
+		var img := t.get_image()
+		if img == null or img.is_empty():
+			return false
+		mean = A4P.image_mean(img)
+		cache[key] = mean
+	bm.set_meta("albedo_mean", mean)
+	return true
+
+
+func _stamp_material_albedo_mean(bm: BaseMaterial3D) -> bool:
+	return stamp_material_albedo_mean(bm, _albedo_mean_cache)
+
+
+func _stamp_scene_albedo_means(scene: Node3D) -> int:
+	var meshes: Array = []
+	_collect_ship_meshes(scene, meshes)
+	var seen := {}
+	var count := 0
+	for m in meshes:
+		var mi := m as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for si in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(si) as BaseMaterial3D
+			if mat == null:
+				continue
+			var mid := mat.get_instance_id()
+			if seen.has(mid):
+				continue
+			seen[mid] = true
+			if _stamp_material_albedo_mean(mat):
+				count += 1
+	return count
 
 
 # Issue 4108: already GPU-compressed BC7/BC5 pool textures start with "RSRC" (uncompressed) instead
@@ -1411,3 +1488,372 @@ func _build_sky() -> void:
 				manifest["sky_v"] = GEN_VERSION
 				print("[assets] sky from " + p)
 				return
+
+
+# ---------------------------------------------------------------- issue 1542: offline Vulkan shader bank (gen/shaders/)
+
+static func _sb_add(out: Dictionary, code: String, tag: String) -> void:
+	if code.is_empty() or not code.contains("shader_type "):
+		return
+	if not out.has(code):
+		out[code] = tag
+
+
+static func _sb_inject_defines(code: String, defines: String) -> String:
+	if defines.is_empty():
+		return code
+	var rm := code.find("render_mode")
+	var nl := code.find("\n", rm if rm >= 0 else code.find("shader_type"))
+	if nl < 0:
+		return code
+	return code.substr(0, nl + 1) + defines + code.substr(nl + 1)
+
+
+static func collect_production_shaders() -> Dictionary:
+	var out := {}
+	var was_bank := SKEEP._bank_enabled
+	SKEEP.clear_static()
+	SKEEP.set_bank_enabled(false)
+
+	var sh_script = load("res://fx/fx_shaders.gd")
+	var hull_script = load("res://fx/fx_hull.gd")
+	var death_script = load("res://fx/fx_death.gd")
+	var weap_script = load("res://fx/fx_weapons.gd")
+	var fx_script = load("res://fx/fx.gd")
+	var fx_ship_script = load("res://fx/fx_ship.gd")
+	var frags_script = load("res://fx/fx_fragments.gd")
+	var combat_vfx = load("res://fx/fx_combat_vfx.gd")
+	var shield_cage = load("res://fx/fx_shield_cage.gd")
+	var fx_special = load("res://fx/fx_special.gd")
+	var death_beats = load("res://fx/fx_death_beats.gd")
+	var flip_batch = load("res://fx/fx_flipbook_batch.gd")
+	var gas_batch = load("res://fx/fx_gas_batch.gd")
+	var core_layer = load("res://fx/layers/core.gd")
+	var debris_layer = load("res://fx/layers/debris.gd")
+	var pilot_layer = load("res://fx/layers/pilot.gd")
+	var rupture_layer = load("res://fx/layers/rupture.gd")
+	var shield_layer = load("res://fx/layers/shield.gd")
+	var sparks_layer = load("res://fx/layers/sparks.gd")
+	var conduit = load("res://render/fx_conduit.gd")
+
+	# 1. Hull exterior, damage, wreck copy, power-down, and interior shaders (fx_hull.gd + fx_death.gd)
+	var ext_opaque: String = hull_script.EXTERIOR
+	var ext_alpha: String = hull_script.exterior_alpha_code()
+	_sb_add(out, ext_opaque, "fx_hull:exterior")
+	_sb_add(out, ext_alpha, "fx_hull:exterior_alpha")
+	_sb_add(out, hull_script.interior_code(false), "fx_hull:interior_live")
+	_sb_add(out, hull_script.interior_code(true), "fx_hull:interior_wreck")
+	var sample_dm: ShaderMaterial = hull_script.damage_material(null, Transform3D.IDENTITY, {}, 10.0, false, false)
+	for base_pair in [[ext_opaque, "opaque"], [ext_alpha, "alpha"]]:
+		var bcode: String = base_pair[0]
+		var blabel: String = base_pair[1]
+		for fog in [false, true]:
+			for fixed_wreck in [false, true]:
+				var dcode: String = hull_script._damage_code(bcode, fog, fixed_wreck)
+				var dtag := "fx_hull:dmg_%s_%s_%s" % [blabel, "nofog" if fog else "fog", "wreck" if fixed_wreck else "live"]
+				_sb_add(out, dcode, dtag)
+				if not fixed_wreck:
+					var wcopy_sh: Shader = hull_script.wreck_copy_shader(SKEEP.of(dcode))
+					if wcopy_sh != null:
+						_sb_add(out, wcopy_sh.code, dtag + "_wreck_copy")
+					for strain in [false, true]:
+						var pm_src := sample_dm.duplicate() as ShaderMaterial
+						pm_src.shader = SKEEP.of(dcode)
+						var pm: ShaderMaterial = death_script.power_material(pm_src, strain)
+						if pm != null and pm.shader != null:
+							_sb_add(out, pm.shader.code, dtag + ("_power_strain" if strain else "_power"))
+
+	# 2. FX shaders, pools, trails, layers, and flipbooks
+	for pair in [
+		[sh_script.SPRITE, "fx:sprite"],
+		[_sb_inject_defines(sh_script.SPRITE, "#define SOFT\n"), "fx:sprite_soft"],
+		[sh_script.STREAK, "fx:streak"],
+		[sh_script.RING, "fx:ring"],
+		[sh_script.RIBBON, "fx:ribbon"],
+		[sh_script.ECLIPSE_ARC, "fx:eclipse_arc"],
+		[_sb_inject_defines(sh_script.null_lance_code(), "#define NULL_LANCE\n"), "fx:null_lance"],
+		[sh_script.NULL_SLUG, "fx:null_slug"],
+		[sh_script.SHARD, "fx:shard"],
+		[sh_script.hit_fragment_code(frags_script.FINISH_SLOTS), "fx:hit_fragment"],
+		[sh_script.hit_fragment_code(frags_script.COMPAT_FINISH_SLOTS), "fx:hit_fragment_compat"],
+		[sh_script.DISTORT, "fx:distort"],
+		[sh_script.HOLE, "fx:hole"],
+		[sh_script.MARK, "fx:mark"],
+		[sh_script.IDLE_MOTION, "fx:idle_motion"],
+		[sh_script.RCS_JET, "render:rcs_jet"],
+		[sh_script.TRAIL, "fx:trail"],
+		[sh_script.ship_trail_code(fx_ship_script.TRAIL_PTS), "fx:ship_trail"],
+		[weap_script.kit_trail_shader_code(), "fx:kit_trail"],
+		[sh_script.CRAFT_TRAIL, "fx:craft_trail"],
+		[sh_script.ORDNANCE_CORONA, "fx:ordnance_corona"],
+		[sh_script.SHIELD, "fx:shield"],
+		[sh_script.TEAR, "fx:tear"],
+		[sh_script.tear_strain_code(), "fx:tear_strain"],
+		[sh_script.MELT_GLOW, "fx:melt_glow"],
+		[sh_script.W2_BEAM_TUBE, "fx:w2_beam_tube"],
+		[sh_script.W2_MUZZLE_PETALS, "fx:w2_muzzle_petals"],
+		[sh_script.DEATH_PARTICLES, "fx:death_particles"],
+		[shield_cage.SHADER, "fx:shield_cage"],
+		[_sb_inject_defines(shield_cage.SHADER, "#define CAGE_LOW\n"), "fx:shield_cage_low"],
+		[fx_special.GHOST, "fx:special_ghost"],
+		[death_beats.LOOM_SHADER, "fx:death_loom"],
+		[death_script.SLAG, "fx:death_slag"],
+		[weap_script.DRIVE, "fx:weap_drive"],
+		[weap_script.STAR_BODY, "fx:weap_star_body"],
+		[debris_layer.PLATE_SHADER, "fx_layers:debris_plate"],
+		[sparks_layer.SHADER, "fx_layers:sparks"],
+		[conduit.SHADER, "render:fx_conduit"],
+		[rupture_layer.CHITIN, "fx_layers:rupture_chitin"],
+		[_sb_inject_defines(pilot_layer._shader(), "#define ROUTE_BAKED\n"), "fx_layers:pilot"],
+		[_sb_inject_defines(pilot_layer._shader_add(), "#define ROUTE_BAKED\n"), "fx_layers:pilot_add"],
+		[pilot_layer.SEAM_TELL, "fx_layers:pilot_seam_tell"],
+	]:
+		_sb_add(out, str(pair[0]), str(pair[1]))
+
+	var gas_batched: String = gas_batch.batched_code(sh_script.DAMAGE_PLUME, false)
+	for compat_flag in [false, true]:
+		var cdef := "#define COMPAT\n" if compat_flag else ""
+		var csuf := "_compat" if compat_flag else ""
+		_sb_add(out, _sb_inject_defines(sh_script.DAMAGE_PLUME, cdef), "fx:damage_plume" + csuf)
+		if not gas_batched.is_empty():
+			_sb_add(out, _sb_inject_defines(gas_batched, cdef), "fx:damage_plume_batch" + csuf)
+		_sb_add(out, _sb_inject_defines(sh_script.DEATH_FLIPBOOK, cdef), "fx:death_flipbook" + csuf)
+		_sb_add(out, _sb_inject_defines(sh_script.DEATH_FLIPBOOK, cdef + "#define ROUTE_BAKED\n"), "fx:death_flipbook_routed" + csuf)
+		_sb_add(out, _sb_inject_defines(combat_vfx.SHADER_VOLUMETRIC, cdef), "fx:combat_vfx_vol" + csuf)
+		_sb_add(out, _sb_inject_defines(combat_vfx.SHADER_EMISSIVE, cdef), "fx:combat_vfx_add" + csuf)
+		_sb_add(out, _sb_inject_defines(core_layer.CORE_FLIPBOOK, cdef), "fx_layers:core" + csuf)
+
+	for pair in [["wound_lip", false], ["wound_lip", true], ["ichor_jet", false], ["rupture_vein", false]]:
+		var asset: String = pair[0]
+		var gash: bool = pair[1]
+		var rdef := "#define LIP\n" if asset == "wound_lip" else ("#define ICHOR\n" if asset == "ichor_jet" else "")
+		if gash:
+			rdef += "#define GASH\n"
+		var rcode: String = rupture_layer.SURFACE.replace("depth_prepass_alpha, ", "") if gash else rupture_layer.SURFACE
+		_sb_add(out, _sb_inject_defines(rcode, rdef), "fx_layers:rupture_%s%s" % [asset, "_gash" if gash else ""])
+
+	# Execute real runtime FX builders for weapon flipbook, star body, shield emissive, hull impact, and batched flipbook.
+	for compat_flag in [false, true]:
+		var fx_inst = fx_script.new()
+		fx_inst.compat = compat_flag
+		var csuf := "_compat" if compat_flag else ""
+		var wsh: Shader = weap_script._weapon_shader(fx_inst)
+		if wsh != null:
+			_sb_add(out, wsh.code, "fx_weapons:flipbook" + csuf)
+		var wrsh: Shader = weap_script._weapon_shader(fx_inst, true)
+		if wrsh != null:
+			_sb_add(out, wrsh.code, "fx_weapons:flipbook_routed" + csuf)
+		var wbsh: Shader = weap_script._weapon_body_shader(fx_inst)
+		if wbsh != null:
+			_sb_add(out, wbsh.code, "fx_weapons:star_body" + csuf)
+		var sesh: Shader = shield_layer._emissive_shader(fx_inst)
+		if sesh != null:
+			_sb_add(out, sesh.code, "fx_layers:shield_emissive" + csuf)
+		var wcode: String = weap_script._weapon_shader_code(fx_inst)
+		if not wcode.is_empty():
+			var fb_sh: Shader = flip_batch._cached_shader(fx_inst, wcode)
+			if fb_sh != null:
+				_sb_add(out, fb_sh.code, "fx:flipbook_batch" + csuf)
+		var cb_mix_sh: Shader = flip_batch.CombatBatch._cached_shader(fx_inst, combat_vfx.SHADER_VOLUMETRIC, "mix")
+		if cb_mix_sh != null:
+			_sb_add(out, cb_mix_sh.code, "fx:combat_vfx_batch_mix" + csuf)
+		var cb_add_sh: Shader = flip_batch.CombatBatch._cached_shader(fx_inst, combat_vfx.SHADER_EMISSIVE, "add")
+		if cb_add_sh != null:
+			_sb_add(out, cb_add_sh.code, "fx:combat_vfx_batch_add" + csuf)
+		var him: ShaderMaterial = weap_script.hull_impact_material(fx_inst, "death/small/flash_")
+		if him != null and him.shader != null:
+			_sb_add(out, him.shader.code, "fx_weapons:hull_impact" + csuf)
+		fx_inst.free()
+
+	# 3. World shaders (world.gd, world_living.gd, ion_storm.gd, nebula_wake.gd, world_planet.gd, world_sky.gd, world_rocks.gd, world_shaders.gd, world_bake.gd)
+	var world_script = load("res://world/world.gd")
+	var living_script = load("res://world/world_living.gd")
+	var ion_script = load("res://world/ion_storm.gd")
+	var wake_script = load("res://world/nebula_wake.gd")
+	var planet_script = load("res://world/world_planet.gd")
+	var sky_script = load("res://world/world_sky.gd")
+	var rocks_script = load("res://world/world_rocks.gd")
+	var ws_script = load("res://world/world_shaders.gd")
+	var hs_sky = load("res://world/sky/hollow_sun_shader.gd")
+	var bake_script = load("res://world/world_bake.gd")
+
+	for pair in [
+		[world_script.TAIL_SHADER, "world:tail"],
+		[world_script.WISP_SHADER, "world:wisp"],
+		[world_script.UNDERLAY_SHADER, "world:underlay"],
+		[world_script.CLOUD_SHADER.replace("%NOISE%", ws_script.NOISE), "world:cloud"],
+		[world_script.DUST_SHADER, "world:dust"],
+		[hs_sky.shared_disc_shader(ws_script.DISC), "world:hs_disc"],
+		[hs_sky.shared_disc_shader(ws_script.disc_soft()), "world:hs_disc_soft"],
+		[hs_sky.shared_haze_shader(ws_script.DISC_HAZE), "world:hs_haze"],
+		[hs_sky.shared_lens_shader(ws_script.LENS), "world:hs_lens"],
+		[ws_script.DISC, "world_shaders:disc"],
+		[ws_script.disc_soft(), "world_shaders:disc_soft"],
+		[ws_script.DISC_HAZE, "world_shaders:disc_haze"],
+		[ws_script.LENS, "world_shaders:lens"],
+		[ws_script.ROCK, "world_shaders:rock"],
+		[rocks_script.ROCK_SHADER, "world_rocks:rock"],
+		[sky_script.SKY, "world_sky:sky"],
+		[sky_script.SKY_PREVIEW, "world_sky:sky_preview"],
+		[sky_script.PANORAMA_SKY, "world_sky:panorama"],
+		[bake_script._bake_target_code(sky_script.bake_code(), false), "world_sky:bake_sdr"],
+		[bake_script._bake_target_code(sky_script.bake_code(), true), "world_sky:bake_hdr"],
+		[planet_script.SPHERE, "world_planet:sphere"],
+		[planet_script.ATMO, "world_planet:atmo"],
+		[planet_script.RING, "world_planet:ring"],
+		[planet_script.ROCKY_SURFACE, "world_planet:rocky_surface"],
+		[planet_script.ROCKY_CLOUDS, "world_planet:rocky_clouds"],
+		[planet_script.BOARD_SURFACE, "world_planet:board_surface"],
+		[bake_script._bake_target_code(planet_script.bake_code(), false), "world_planet:bake_sdr"],
+		[bake_script._bake_target_code(planet_script.bake_code(), true), "world_planet:bake_hdr"],
+		[wake_script.field_shader(wake_script.HIGH_POINTS), "world:nebula_wake_high"],
+		[wake_script.field_shader(wake_script.LOW_POINTS), "world:nebula_wake_low"],
+		[living_script.WRECK_SHADER.replace("%NOISE%", ws_script.NOISE), "world_living:wreck"],
+		[living_script.BOLT_SHADER, "world_living:bolt"],
+		[living_script.BOLT_FLIP_SHADER, "world_living:bolt_flip"],
+		[living_script.DUST_SHADER, "world_living:dust"],
+		[living_script.WELL_SHADER, "world_living:well"],
+		[living_script.INFALL_SHADER, "world_living:infall"],
+		[ion_script.FILAMENT, "world_ion:filament"],
+		[ion_script.MOTES, "world_ion:motes"],
+		[ion_script.CORONA, "world_ion:corona"],
+	]:
+		_sb_add(out, str(pair[0]), str(pair[1]))
+
+	for storm in [false, true]:
+		var sname := "storm" if storm else "nebula"
+		var fog_c: String = living_script._fog_shader(storm)
+		_sb_add(out, fog_c, "world_living:fog_" + sname)
+		if not storm:
+			for pts in [wake_script.HIGH_POINTS, wake_script.LOW_POINTS]:
+				_sb_add(out, wake_script.into_fog(fog_c, pts), "world_living:fog_%s_wake_%d" % [sname, pts])
+		for high in [false, true]:
+			for cached_noise in [false, true]:
+				var gas_c: String = living_script._gas_card_shader(storm, high, cached_noise)
+				var gtag := "world_living:gas_%s_%s_%s" % [sname, "hi" if high else "lo", "lat" if cached_noise else "raw"]
+				_sb_add(out, gas_c, gtag)
+				if not storm:
+					for pts in [wake_script.HIGH_POINTS, wake_script.LOW_POINTS]:
+						_sb_add(out, wake_script.into_cards(gas_c, pts), gtag + "_wake_%d" % pts)
+
+	# 4. Campaign map 3D shaders (map3d_shaders.gd + map3d_system.gd + map3d.gd)
+	var map_sh = load("res://ui/campaign/map3d_shaders.gd")
+	var map_sys = load("res://ui/campaign/map3d_system.gd")
+	for k in map_sys.CODES:
+		_sb_add(out, str(map_sys.CODES[k]), "map3d:" + str(k))
+	_sb_add(out, map_sh.map_sky(), "map3d:map_sky")
+	_sb_add(out, map_sh.briefing_world(), "map3d:briefing_world")
+	_sb_add(out, map_sh.briefing_clouds(), "map3d:briefing_clouds")
+	_sb_add(out, map_sh.hollow_rock(), "map3d:hollow_rock")
+	for split in [false, true]:
+		var dh: String = map_sh.dead_hull(split)
+		_sb_add(out, dh, "map3d:dead_hull_%s" % ("split" if split else "whole"))
+		_sb_add(out, dh.replace("METALLIC = 0.08;", "METALLIC = min(metal, 0.08);"),
+			"map3d:dead_hull_metal_%s" % ("split" if split else "whole"))
+	var map_planet_code: String = planet_script.SPHERE.replace(
+		"uniform float light = 1.0;", "uniform float light = 1.0;\nuniform float map_floor = 0.0;"
+	).replace("ALBEDO = col * light;", "ALBEDO = (col + ground * map_floor) * light;")
+	_sb_add(out, map_planet_code, "map3d:planet_surface")
+
+	# Pick up any auxiliary shaders touched through SKEEP during builder execution.
+	for kept in SKEEP.kept_codes():
+		_sb_add(out, str(kept), "runtime:kept")
+
+	SKEEP.clear_static()
+	SKEEP.set_bank_enabled(was_bank)
+	hull_script.clear_shader_cache()
+	load("res://fx/fx_atlas_stock.gd").clear_static()
+	return out
+
+
+# Returns 0 when unchanged on disk, 1 when written, -1 on write error.
+static func _write_text_if_changed_status(path: String, text: String) -> int:
+	if FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) == text:
+		return 0
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null or not f.store_string(text):
+		return -1
+	f.flush()
+	return 1 if f.get_error() == OK else -1
+
+
+static func _write_text_if_changed(path: String, text: String) -> bool:
+	return _write_text_if_changed_status(path, text) >= 0
+
+
+static func build_shader_bank(shaders_dir: String) -> Dictionary:
+	var abs_dir := ProjectSettings.globalize_path(shaders_dir)
+	if DirAccess.make_dir_recursive_absolute(abs_dir) != OK:
+		return {"ok": false, "error": "cannot create " + shaders_dir, "count": 0}
+	var collected := collect_production_shaders()
+	var by_id := {}   # s_<sha256_16> -> {sha256, code, source}
+	for code_var in collected:
+		var code := str(code_var)
+		var full_hash := SKEEP.shader_hash(code)
+		var id := "s_" + full_hash.left(16)
+		if by_id.has(id) and str(by_id[id]["sha256"]) != full_hash:
+			return {"ok": false, "error": "sha256_16 collision on " + id, "count": 0}
+		by_id[id] = {"sha256": full_hash, "code": code, "source": str(collected[code_var])}
+	var ids: Array = by_id.keys()
+	ids.sort()
+	var keep_files := {"index.json": true}
+	var index_shaders := {}
+	var written := 0
+	var rewritten := 0
+	for id_var in ids:
+		var id := str(id_var)
+		var entry: Dictionary = by_id[id]
+		var spath := shaders_dir.path_join(id + ".gdshader")
+		var mpath := shaders_dir.path_join(id + ".tres")
+		keep_files[id + ".gdshader"] = true
+		keep_files[id + ".tres"] = true
+		var s_rc := _write_text_if_changed_status(spath, str(entry["code"]))
+		if s_rc < 0:
+			return {"ok": false, "error": "failed writing " + spath, "count": written}
+		rewritten += s_rc
+		var tres := "[gd_resource type=\"ShaderMaterial\" load_steps=2 format=3]\n\n" \
+			+ "[ext_resource type=\"Shader\" path=\"%s\" id=\"1\"]\n\n" % spath \
+			+ "[resource]\nshader = ExtResource(\"1\")\n"
+		var m_rc := _write_text_if_changed_status(mpath, tres)
+		if m_rc < 0:
+			return {"ok": false, "error": "failed writing " + mpath, "count": written}
+		rewritten += m_rc
+		index_shaders[id] = {
+			"sha256": str(entry["sha256"]),
+			"shader": spath,
+			"material": mpath,
+			"source": str(entry["source"]),
+		}
+		written += 1
+	var da := DirAccess.open(shaders_dir)
+	var pruned := 0
+	if da != null:
+		for f in da.get_files():
+			if keep_files.has(f):
+				continue
+			if (f.begins_with("s_") and (f.ends_with(".gdshader") or f.ends_with(".tres"))):
+				if DirAccess.remove_absolute(ProjectSettings.globalize_path(shaders_dir.path_join(f))) == OK:
+					pruned += 1
+	var index_payload := {
+		"version": SHADER_BANK_VER,
+		"count": written,
+		"shaders": index_shaders,
+	}
+	var idx_path := shaders_dir.path_join("index.json")
+	var i_rc := _write_text_if_changed_status(idx_path, JSON.stringify(index_payload, "  ") + "\n")
+	if i_rc < 0:
+		return {"ok": false, "error": "failed writing " + idx_path, "count": written}
+	rewritten += i_rc
+	return {"ok": true, "count": written, "rewritten": rewritten, "pruned": pruned, "index": idx_path}
+
+
+func _build_shader_bank() -> Dictionary:
+	var t0 := Time.get_ticks_msec()
+	var shaders_dir := gen_root.path_join("shaders")
+	var res := build_shader_bank(shaders_dir)
+	if bool(res.get("ok", false)):
+		print("[assets] shader bank: %d shaders in %s (rewritten %d, pruned %d, %.2f s)" % [
+			int(res.get("count", 0)), shaders_dir, int(res.get("rewritten", 0)), int(res.get("pruned", 0)), (Time.get_ticks_msec() - t0) / 1000.0])
+	else:
+		push_warning("[assets] shader bank failed: " + str(res.get("error", "unknown")))
+	return res

@@ -295,9 +295,10 @@ static func debris_scatter(parent: Node3D, p: Vector3, rng: RandomNumberGenerato
 
 static func wreck_material() -> ShaderMaterial:
 	if _wreck_mat == null:
-		# Solid blockers keep a fixed pose, including their shader geometry.
+		# Solid blockers keep a fixed pose via tumble_clock = 0.0 on the shared WRECK_SHADER (no source mutation).
 		_wreck_mat = ShaderMaterial.new()
-		_wreck_mat.shader = preload("res://render/shader_keep.gd").of(LIVING.WRECK_SHADER.replace("%NOISE%", WS.NOISE).replace("TIME *", "0.0 *"))
+		_wreck_mat.shader = preload("res://render/shader_keep.gd").of(LIVING.WRECK_SHADER.replace("%NOISE%", WS.NOISE))
+		_wreck_mat.set_shader_parameter("tumble_clock", 0.0)
 	return _wreck_mat
 
 

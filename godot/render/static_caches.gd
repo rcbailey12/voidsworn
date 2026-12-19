@@ -36,6 +36,8 @@ const SCRIPTS := [
 	"res://world/blocker_visuals.gd",
 	"res://ui/campaign/map3d_props.gd",
 	"res://ui/campaign/flagship_podium.gd",
+	"res://ui/campaign/shipyard_portrait.gd",   # issue 1542: 1-frame ImageTexture portrait snapshot cache
+	"res://ui/campaign/fleet_portrait.gd",      # issue 1542: 1-frame ImageTexture fleet portrait snapshot cache
 	"res://ui/battle/brand.gd",
 	"res://ui/battle/icons/keel_icons.gd",
 	"res://ui/theme/glass_shell.gd",

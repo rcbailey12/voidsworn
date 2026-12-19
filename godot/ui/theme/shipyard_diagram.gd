@@ -130,6 +130,20 @@ func set_highlight_weapon(idx: int) -> void:
 	queue_redraw()
 
 
+func replace_ship_texture(old_tex: Texture2D, new_tex: Texture2D) -> void:
+	if new_tex == null:
+		return
+	var changed := false
+	if old_tex == null or _ship_tex == old_tex:
+		_ship_tex = new_tex
+		changed = true
+	if old_tex != null and _proposed_tex == old_tex:
+		_proposed_tex = new_tex
+		changed = true
+	if changed:
+		queue_redraw()
+
+
 func get_diagram_geometry() -> Dictionary:
 	_rebuild_geometry()
 	return _last_geometry.duplicate(true)

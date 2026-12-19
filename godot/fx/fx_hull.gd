@@ -473,15 +473,13 @@ static func note_late(name: String) -> void:
 
 static func shared_shader(code: String, label := "") -> Shader:
 	var shader: Shader = _shader_refs[code].get_ref() if _shader_refs.has(code) else null
-	if shader == null and SKEEP.has(code):
-		# issue 1434: kept for the session (render/shader_keep.gd), so a later battle or the title does not compile it again
-		shader = SKEEP.get_kept(code)
-		_shader_refs[code] = weakref(shader)
-	if shader == null:
-		shader = Shader.new()
-		shader.code = code
-		_shader_refs[code] = weakref(shader)
-		SKEEP.keep(code, shader)
+	if shader != null:
+		return shader
+	# Capture kept state before SKEEP.of() so note_late() still triggers on first runtime use after start_late_watch().
+	var was_kept := SKEEP.has(code)
+	shader = SKEEP.of(code)
+	_shader_refs[code] = weakref(shader)
+	if not was_kept:
 		note_late(label if label != "" else "hull shader " + str(code.hash()))
 	return shader
 

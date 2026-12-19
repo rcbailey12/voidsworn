@@ -392,15 +392,48 @@ static func collect_queue_slice(queue: Array, budget_usec: int, allow_blocking :
 	return queue.is_empty()
 
 
-# Quit: take back every threaded request still out so nothing stays pinned in ResourceLoader,
-# and release every cached Texture2D before RenderingServer teardown.
-static func clear_static() -> void:
+static func common_fx_paths() -> Array[String]:
+	var out: Array[String] = []
+	var combat_dir := "res://fx/atlases/combat/"
+	for cid in ["heavy_hit_breach_plume", "shield_break_shatter", "shield_impact_ripple",
+			"wpn_impact_energy_core", "wpn_impact_kinetic_core", "wpn_muzzle_flash_heavy", "wpn_trail_exhaust_plume"]:
+		for ch in ["color", "flow", "thickness", "normal"]:
+			out.append(combat_dir + "%s/%s_%s.png" % [cid, cid, ch])
+	var death_dir := "res://fx/atlases/death/"
+	for band in ["small", "cruiser", "capital"]:
+		for kind in ["flash", "vent", "cool"]:
+			for ch in ["color", "flow", "thickness"]:
+				out.append(death_dir + "%s/%s_%s.png" % [band, kind, ch])
+	var rebake_dir := "res://fx/atlases/rebake/s0/"
+	for rel in ["weapons/impact/impact_", "weapons/impact/flash_", "weapons/macro/impact_", "weapons/macro/flash_",
+			"death/small/flash_", "death/cruiser/flash_", "death/capital/flash_"]:
+		for ch in ["color", "flow", "thickness"]:
+			out.append(rebake_dir + "%s%s.png" % [rel, ch])
+	var weapons_dir := "res://fx/atlases/weapons/"
+	for wkind in ["muzzle", "impact", "lw_muzzle_pop"]:
+		for ch in ["color", "flow", "thickness"]:
+			out.append(weapons_dir + "%s/%s_%s.png" % [wkind, wkind, ch])
+	return out
+
+
+static func prefetch_common_fx() -> int:
+	return prefetch_paths(common_fx_paths(), COMMON_BUCKET)
+
+
+static func drain_pending() -> void:
 	for p in _pending.keys():
 		var meta: Dictionary = _pending[p]
 		if bool(meta.get("threaded", false)):
 			var st := ResourceLoader.load_threaded_get_status(str(p))
 			if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS or st == ResourceLoader.THREAD_LOAD_LOADED:
 				ResourceLoader.load_threaded_get(str(p))
+	_pending.clear()
+
+
+# Quit: take back every threaded request still out so nothing stays pinned in ResourceLoader,
+# and release every cached Texture2D before RenderingServer teardown.
+static func clear_static() -> void:
+	drain_pending()
 	_pending.clear()
 	_entries.clear()
 	_entry_bytes.clear()

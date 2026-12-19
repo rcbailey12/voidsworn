@@ -1,4 +1,5 @@
 extends RefCounted
+const SKEEP := preload("res://render/shader_keep.gd")
 # Issue 1079 prototype: ships disturb the calm nebula as they pass. Visual only, nothing here reads or changes a rule.
 # Bounded: a fixed set of short line segments along each ship's recent path goes to the gas shaders as uniforms. There
 # is no fluid simulation. The newest segment of each ship stretches with it every frame and the age runs smoothly along
@@ -425,8 +426,7 @@ func _field() -> bool:
 	_item = rs.canvas_item_create()
 	rs.canvas_item_set_parent(_item, _canvas)
 	rs.canvas_item_add_rect(_item, Rect2(0, 0, FIELD * 2, FIELD), Color.WHITE)
-	var sh := Shader.new()
-	sh.code = field_shader(points)
+	var sh: Shader = SKEEP.of(field_shader(points))
 	_field_mat = ShaderMaterial.new()
 	_field_mat.shader = sh
 	rs.canvas_item_set_material(_item, _field_mat.get_rid())

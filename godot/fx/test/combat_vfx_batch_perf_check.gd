@@ -652,6 +652,117 @@ func _test_glasswright_scrap_split_race_and_unprepared(world: Node3D, cam: Camer
 	STATIC_CACHES.clear_all()
 
 
+func _test_scrap_worker_deadlock_resistance(world: Node3D, cam: Camera3D) -> void:
+	HULL.pause_late_watch()
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": "high", "shake": 0.0, "seed": 4117, "director": false})
+	var holder := Node3D.new()
+	world.add_child(holder)
+
+	var glass_specs := PILOT._scrap_specs(PILOT.GLASS)
+	var sun_specs := PILOT._scrap_specs(PILOT.SUNWARD)
+	for sp in glass_specs:
+		PILOT._baked_scrap(String(sp["path"]))
+	for sp in sun_specs:
+		PILOT._baked_scrap(String(sp["path"]))
+
+	var glass_mat := _make_textured_mat(Color(0.16, 0.54, 0.76))
+	var s_prep = _add_ship(holder, fx, "sat_prep", "glasswrights", "Cruiser", Vector3.ZERO, glass_mat)
+	var s_cons = _add_ship(holder, fx, "sat_cons", "sunward", "Cruiser", Vector3(30.0, 0.0, 0.0))
+
+	# (a) Saturating low-priority WorkerThreadPool slots must NOT block high-priority scrap prepare or consume.
+	var blocker_count := maxi(2, OS.get_processor_count())
+	var lp_gate := Semaphore.new()
+	var lp_tids: Array[int] = []
+	for _i in blocker_count:
+		lp_tids.append(WorkerThreadPool.add_task(func() -> void: lp_gate.wait(), false))
+	OS.delay_msec(10)
+
+	var dis_sat := PILOT.prepare_scrap_async(fx, s_prep, PILOT.GLASS, Time.get_ticks_usec() + 5000000, true)
+	var had_prep_tid := s_prep.has_meta("pilot_scrap_paint") and (s_prep.get_meta("pilot_scrap_paint") as Dictionary).has("worker_tid")
+	var t_prep0 := Time.get_ticks_msec()
+	var done_sat := false
+	for _attempt in 4:
+		done_sat = PILOT.prepare_scrap_async(fx, s_prep, PILOT.GLASS, Time.get_ticks_usec() + 5000000, true)
+		if done_sat:
+			break
+	var prep_ms := Time.get_ticks_msec() - t_prep0
+	var prep_sat_after: Dictionary = s_prep.get_meta("pilot_scrap_paint") if s_prep.has_meta("pilot_scrap_paint") else {}
+	var prep_rows: Dictionary = prep_sat_after.get("rows", {})
+	_check(not dis_sat and had_prep_tid and done_sat
+		and prep_rows.size() == glass_specs.size() and fx._scrap_tasks.is_empty() and prep_ms < 2000,
+		"low-priority saturation (%d blockers) does not block high-priority prepare_scrap_async(..., join_worker=true) (rows=%d/%d, ms=%d)" % [
+			blocker_count, prep_rows.size(), glass_specs.size(), prep_ms])
+
+	var dis_cons := PILOT.prepare_scrap_async(fx, s_cons, PILOT.SUNWARD, Time.get_ticks_usec() + 5000000, false)
+	var had_cons_tid := s_cons.has_meta("pilot_scrap_paint") and (s_cons.get_meta("pilot_scrap_paint") as Dictionary).has("worker_tid")
+	var t_cons0 := Time.get_ticks_msec()
+	var consumed := PILOT._consume_scrap(fx, s_cons, sun_specs, PILOT.SUNWARD)
+	var cons_ms := Time.get_ticks_msec() - t_cons0
+	var cons_rows: Dictionary = consumed.get("rows", {})
+	var cons_first: Dictionary = consumed.get("first", {})
+	_check(not dis_cons and had_cons_tid
+		and cons_rows.size() == sun_specs.size() and not cons_first.is_empty()
+		and fx._scrap_tasks.is_empty() and not s_cons.has_meta("pilot_scrap_paint") and cons_ms < 2000,
+		"low-priority saturation (%d blockers) does not block high-priority _consume_scrap() (rows=%d/%d, ms=%d)" % [
+			blocker_count, cons_rows.size(), sun_specs.size(), cons_ms])
+
+	for _i in lp_tids.size():
+		lp_gate.post()
+	for btid in lp_tids:
+		WorkerThreadPool.wait_for_task_completion(btid)
+
+	# (b) Even an artificially blocked scrap task returns false boundedly from join_scrap_task / prepare_scrap_async
+	# and is cancelled and retired cleanly by _consume_scrap without deadlocking.
+	var s_stuck = _add_ship(holder, fx, "stuck_scrap", "glasswrights", "Cruiser", Vector3(-30.0, 0.0, 0.0), glass_mat)
+	var stuck_gate := Semaphore.new()
+	var stuck_work := PILOT.ScrapWork.new()
+	var stuck_tid := WorkerThreadPool.add_task(func() -> void: stuck_gate.wait(), false)
+	fx.register_scrap_task(stuck_tid, stuck_work)
+	s_stuck.set_meta("pilot_scrap_paint", {
+		"rows": {},
+		"first": {},
+		"worker": stuck_work,
+		"worker_tid": stuck_tid,
+		"worker_idx": 0,
+	})
+
+	var t_bound0 := Time.get_ticks_msec()
+	var joined_stuck := fx.join_scrap_task(stuck_tid, Time.get_ticks_msec() + 50)
+	var bound_ms := Time.get_ticks_msec() - t_bound0
+	_check(not joined_stuck and bound_ms >= 40 and bound_ms < 1000 and fx._scrap_tasks.has(stuck_tid),
+		"join_scrap_task returns false boundedly on blocked scrap task and keeps tid tracked (ms=%d)" % bound_ms)
+
+	var t_async_stuck0 := Time.get_ticks_msec()
+	var async_stuck_done := PILOT.prepare_scrap_async(fx, s_stuck, PILOT.GLASS, Time.get_ticks_usec() + 5000000, true)
+	var async_stuck_ms := Time.get_ticks_msec() - t_async_stuck0
+	_check(not async_stuck_done and async_stuck_ms >= 450 and async_stuck_ms < 2500 and fx._scrap_tasks.has(stuck_tid),
+		"prepare_scrap_async(..., join_worker=true) returns false boundedly when scrap worker is blocked (ms=%d)" % async_stuck_ms)
+
+	var t_ret0 := Time.get_ticks_msec()
+	var stuck_prep := PILOT._consume_scrap(fx, s_stuck, glass_specs, PILOT.GLASS)
+	var ret_ms := Time.get_ticks_msec() - t_ret0
+	_check(ret_ms >= 450 and ret_ms < 2500
+		and stuck_prep.has("rows") and stuck_prep.has("first")
+		and (stuck_prep["rows"] as Dictionary).is_empty() and (stuck_prep["first"] as Dictionary).is_empty()
+		and stuck_work.cancelled and not fx._scrap_tasks.has(stuck_tid)
+		and not s_stuck.has_meta("pilot_scrap_paint") and FX.retired_count() >= 1,
+		"_consume_scrap retires blocked scrap task boundedly without hanging and returns valid fallback dict (ms=%d, retired=%d)" % [
+			ret_ms, FX.retired_count()])
+
+	stuck_gate.post()
+	FX.drain_retired()
+	_check(FX.retired_count() == 0,
+		"releasing blocked scrap semaphore drains retired task cleanly (retired=%d)" % FX.retired_count())
+
+	fx.release(false)
+	holder.free()
+	fx.free()
+	STATIC_CACHES.clear_all()
+
+
 func _test_power_down_caching_parity(world: Node3D, cam: Camera3D) -> void:
 	HULL.pause_late_watch()
 	HULL.reset_late()
@@ -756,6 +867,7 @@ func _run() -> void:
 	await _test_pooled_attached_vfx_and_core(world, cam)
 	await _test_pilot_scrap_cache_and_worker(world, cam)
 	_test_glasswright_scrap_split_race_and_unprepared(world, cam)
+	_test_scrap_worker_deadlock_resistance(world, cam)
 	await _test_power_down_caching_parity(world, cam)
 	_test_encounter_state_leak_closure(world, cam)
 

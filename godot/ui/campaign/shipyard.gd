@@ -656,6 +656,7 @@ func _roster_row(ship: Dictionary) -> Control:
 	if card_art["texture"] != null:
 		tr.texture = card_art["texture"]
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		YardPortrait.bind_target(card_art, tr)
 	else:
 		var code := HT.code_for(C.factionOfTpl(ship["tpl"]), str(hull["cls"]))
 		tr.texture = Kit.silhouette(code)
@@ -1055,6 +1056,8 @@ func _build_diagram_well(parent: VBoxContainer, t: Dictionary, d: Dictionary) ->
 		td_tex = _trimmed(Kit.silhouette(code))
 		flip_sil = true
 	diagram.configure(C, selected, d, k, td_tex, flip_sil, sy_theme.shield_ring_texture())
+	if td["texture"] != null:
+		YardPortrait.bind_target(td, diagram)
 	diagram.weapon_hovered.connect(_on_wedge_hover)
 	hbox.add_child(diagram)
 	if not _damage_cut.is_empty():
@@ -2269,8 +2272,11 @@ func _project(plan: Dictionary, action: String) -> void:
 			var tex: Texture2D = null
 			var flip := false
 			if action == "buyHull":
-				tex = _get_topdown_portrait(after)["texture"]
-				if tex == null:
+				var after_td := _get_topdown_portrait(after)
+				tex = after_td["texture"]
+				if tex != null:
+					YardPortrait.bind_target(after_td, diagram)
+				else:
 					tex = _trimmed(Kit.silhouette(HT.code_for(C.factionOfTpl(after["tpl"]), str(C.HULLS[after["tpl"]]["cls"]))))
 					flip = true
 			diagram.set_proposal(C, C.derive(after), tex, flip, not alone)
