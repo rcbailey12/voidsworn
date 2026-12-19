@@ -45,16 +45,90 @@ var fails := 0
 var scratch := ""
 
 
-class LateSiblingStage extends STAGE_IN:
-	var release_gate: Semaphore = null
+class GateWatchdog extends RefCounted:
+	var timed_out := false
+	var _disarmed := false
+	var _tree: SceneTree = null
+	var _gate: Semaphore = null
+	var _is_released := Callable()
+	var _on_timeout := Callable()
+	var _start_ms := 0
+	var _limit_ms := 0
+	var _posted := false
+
+	func arm(tree: SceneTree, timeout_sec: float, gate: Semaphore, is_released := Callable(), on_timeout := Callable()) -> void:
+		_tree = tree
+		_gate = gate
+		_is_released = is_released
+		_on_timeout = on_timeout
+		_start_ms = Time.get_ticks_msec()
+		_limit_ms = maxi(int(timeout_sec * 1000.0), 1)
+		_tree.process_frame.connect(_tick)
+
+	func release_gate() -> bool:
+		if _posted or _gate == null:
+			return false
+		_posted = true
+		_gate.post()
+		return true
+
+	func _tick() -> void:
+		if _disarmed or Time.get_ticks_msec() - _start_ms < _limit_ms:
+			return
+		timed_out = true
+		var is_rel := _is_released
+		var on_to := _on_timeout
+		disarm()
+		var already_released := is_rel.is_valid() and bool(is_rel.call())
+		if not already_released:
+			release_gate()
+		if on_to.is_valid():
+			on_to.call()
+
+	func disarm() -> void:
+		_disarmed = true
+		if _tree != null and _tree.process_frame.is_connected(_tick):
+			_tree.process_frame.disconnect(_tick)
+		_tree = null
+		_is_released = Callable()
+		_on_timeout = Callable()
+
+
+class PaintProbeStage extends STAGE_IN:
+	var blocked_this_step := false
+	var blocked_mi: MeshInstance3D = null
+	var blocked_surface := -1
+	var blocked_key := ""
+	var blocked_events: Array[Dictionary] = []
+
+	func clear_step_block() -> void:
+		blocked_this_step = false
+		blocked_mi = null
+		blocked_surface = -1
+		blocked_key = ""
+
+	func paint_surface_ready(mi: MeshInstance3D, surface: int, mat: Material, seen_shader_sigs = null) -> bool:
+		var ready := super.paint_surface_ready(mi, surface, mat, seen_shader_sigs)
+		if not ready:
+			blocked_this_step = true
+			blocked_mi = mi
+			blocked_surface = surface
+			var mesh := mi.mesh as ArrayMesh
+			blocked_key = "%s:%d" % [_warm_material_key(mat), mesh.surface_get_format(surface)] if mesh != null else ""
+			blocked_events.append({"mi": mi, "surface": surface, "key": blocked_key})
+		return ready
+
+
+class LateSiblingStage extends PaintProbeStage:
+	var release_watchdog: GateWatchdog = null
 	var release_tid := -1
 	var released := false
 
 	func take_completed_paint_sigs() -> Array[String]:
 		var out := super.take_completed_paint_sigs()
-		if not released and release_gate != null:
+		if not released and release_watchdog != null:
 			released = true
-			release_gate.post()
+			release_watchdog.release_gate()
 			var t0 := Time.get_ticks_msec()
 			while release_tid >= 0 and not WorkerThreadPool.is_task_completed(release_tid) \
 					and Time.get_ticks_msec() - t0 < 2000:
@@ -69,10 +143,14 @@ class BattlePaintProbe extends BATTLE_SCRIPT:
 	var bound_too_soon := false
 	var primed_before_join := false
 	var cancel_on_prime := false
+	var paint_block_yields := 0
 	var post_prime_forced_yields := 0
 	var on_forced_yield := Callable()
 	var _cancelled_once := false
 	var _in_prime := false
+
+	func _init() -> void:
+		stage = PaintProbeStage.new()
 
 	func _ready() -> void:
 		set_process(false)
@@ -82,11 +160,25 @@ class BattlePaintProbe extends BATTLE_SCRIPT:
 			_cancelled_once = true
 			stop_build()
 			return false
-		var waiting_paint := not stage._pending_paint_queue.is_empty() or not stage._active_paint_tasks.is_empty()
-		if force and prime_calls > 0 and not _in_prime and not waiting_paint:
-			post_prime_forced_yields += 1
-		if force and on_forced_yield.is_valid():
-			on_forced_yield.call()
+		var blocked_paint := false
+		var blocked_info := {}
+		if not _in_prime and stage is PaintProbeStage:
+			var ps := stage as PaintProbeStage
+			blocked_paint = ps.blocked_this_step
+			if blocked_paint:
+				blocked_info = {
+					"mi": ps.blocked_mi,
+					"surface": ps.blocked_surface,
+					"key": ps.blocked_key,
+				}
+			ps.clear_step_block()
+		if force and not _in_prime:
+			if blocked_paint:
+				paint_block_yields += 1
+			else:
+				post_prime_forced_yields += 1
+			if on_forced_yield.is_valid():
+				on_forced_yield.call(blocked_paint, blocked_info)
 		return await super._ls_yield(gen, force)
 
 	func _prime_ship_paint(gen: int, work: Dictionary) -> bool:
@@ -1164,7 +1256,9 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 		"actual battle._setup_ship_paint primed and bound all 6 cold surfaces safely after worker join")
 	_check(battle.prime_calls <= 2 and battle._paint_tid < 0 and battle.stage.paint_prime_pending_count() == 0,
 		"battle._prime_ship_paint completed 6 cold surfaces in %d parallel main-thread rounds (vs 6 serial)" % battle.prime_calls)
-	_check(all_sigs_seen and seen.size() >= 4 and battle.post_prime_forced_yields == 0,
+	_check(all_sigs_seen and seen.size() >= 4
+		and battle.paint_block_yields == battle.prime_calls
+		and battle.post_prime_forced_yields == 0,
 		"worker-primed sibling shaders recorded into look_shader_sigs (%d sigs, %d extra forced frames)" % [seen.size(), battle.post_prime_forced_yields])
 
 	# 5b2. Multi-round parallel priming (conc + 2 distinct cold surfaces -> guaranteed 2 rounds on every CPU count)
@@ -1199,6 +1293,7 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 		if ov == null or not seen_multi.has(STAGE_IN._warm_material_key(ov)):
 			all_multi_bound = false
 	_check(ok_multi and all_multi_bound and battle_multi.prime_calls == 2
+		and battle_multi.paint_block_yields == 2
 		and battle_multi.post_prime_forced_yields == 0 and battle_multi.stage.paint_prime_pending_count() == 0,
 		"multi-round parallel paint (%d surfaces, %d rounds) finished with 0 extra forced frames" % [multi_count, battle_multi.prime_calls])
 
@@ -1245,7 +1340,8 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 	var wait_late_t0 := Time.get_ticks_msec()
 	while not WorkerThreadPool.is_task_completed(tid1) and Time.get_ticks_msec() - wait_late_t0 < 2000:
 		OS.delay_usec(100)
-	late_stage.release_gate = gate_late
+	var watchdog_late := GateWatchdog.new()
+	late_stage.release_watchdog = watchdog_late
 	late_stage.release_tid = tid2
 	var battle_late := BattlePaintProbe.new()
 	battle_late.stage = late_stage
@@ -1254,18 +1350,30 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 	battle_late._ls = {"frames": 0, "worst_stretch": 0}
 	battle_late._ls_t = Time.get_ticks_usec()
 	get_root().add_child(battle_late)
+	watchdog_late.arm(self, 2.0, gate_late,
+		func() -> bool: return late_stage.released,
+		func() -> void:
+			late_stage.release_watchdog = null
+			if is_instance_valid(battle_late):
+				battle_late.stop_build())
 	var seen_late := {sig0: true, sig3: true}
 	var ok_late := await battle_late._setup_ship_paint(sv_late, battle_late._build_gen, seen_late, true)
+	watchdog_late.disarm()
 	if not late_stage.released:
-		gate_late.post()
+		watchdog_late.release_gate()
 		late_stage.drain_paint_primes()
+	if watchdog_late.timed_out:
+		SHIP_VIEW.drain_build()
 	var late_all_bound := true
 	for mi: MeshInstance3D in sv_late.meshes:
 		if mi.get_surface_override_material(0) == null:
 			late_all_bound = false
-	_check(ok_late and late_all_bound and late_stage.released
+	_check(not watchdog_late.timed_out and late_stage.released,
+		"slow-sibling pre-setup drain released gate_late within watchdog budget")
+	_check(ok_late and late_all_bound
 		and seen_late.has(sig1) and seen_late.has(sig2)
-		and battle_late.prime_calls == 1 and battle_late.post_prime_forced_yields == 0
+		and battle_late.prime_calls == 1 and battle_late.paint_block_yields == 0
+		and late_stage.blocked_events.is_empty() and battle_late.post_prime_forced_yields == 0
 		and late_stage.paint_prime_pending_count() == 0 and late_stage.take_completed_paint_sigs().is_empty(),
 		"slow siblings finishing before and during round 2 setup_look record sigs with 0 extra forced frames")
 
@@ -1304,12 +1412,23 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 	battle_flight.stage.queue_paint_prime(sv_flight.meshes[1], 0, flight_mats[1])
 	battle_flight.stage.pump_paint_primes(1)
 	var f_tid1 := int(battle_flight.stage._active_paint_tasks[f_key1]["tid"])
-	var flight_state := {"released": false, "unbound_while_in_flight": false}
-	battle_flight.on_forced_yield = func() -> void:
+	var flight_state := {
+		"blocked_surface_reached": false,
+		"released": false,
+		"unbound_while_in_flight": false,
+	}
+	var watchdog_flight := GateWatchdog.new()
+	battle_flight.on_forced_yield = func(blocked_paint: bool, blocked_info: Dictionary) -> void:
+		if not blocked_paint:
+			return
+		if blocked_info.get("mi") != sv_flight.meshes[1] or int(blocked_info.get("surface", -1)) != 0 \
+				or str(blocked_info.get("key", "")) != f_key1:
+			return
+		flight_state["blocked_surface_reached"] = true
 		if not bool(flight_state["released"]):
 			flight_state["released"] = true
 			flight_state["unbound_while_in_flight"] = (sv_flight.meshes[1].get_surface_override_material(0) == null)
-			gate_flight.post()
+			watchdog_flight.release_gate()
 			var t0 := Time.get_ticks_msec()
 			while not WorkerThreadPool.is_task_completed(f_tid1) and Time.get_ticks_msec() - t0 < 2000:
 				OS.delay_usec(100)
@@ -1317,17 +1436,31 @@ func _test_parallel_stage_in_and_prefetch(scn_a: String, _scn_b: String) -> void
 	battle_flight._ls = {"frames": 0, "worst_stretch": 0}
 	battle_flight._ls_t = Time.get_ticks_usec()
 	get_root().add_child(battle_flight)
+	watchdog_flight.arm(self, 2.0, gate_flight,
+		func() -> bool: return bool(flight_state["released"]),
+		func() -> void:
+			if is_instance_valid(battle_flight):
+				battle_flight.stop_build())
 	var seen_flight := {f_sig0: true, f_sig2: true}
 	var ok_flight := await battle_flight._setup_ship_paint(sv_flight, battle_flight._build_gen, seen_flight, true)
+	watchdog_flight.disarm()
 	if not bool(flight_state["released"]):
-		gate_flight.post()
+		watchdog_flight.release_gate()
 		battle_flight.stage.drain_paint_primes()
+	if watchdog_flight.timed_out:
+		SHIP_VIEW.drain_build()
 	var flight_all_bound := true
 	for mi: MeshInstance3D in sv_flight.meshes:
 		if mi.get_surface_override_material(0) == null:
 			flight_all_bound = false
-	_check(ok_flight and flight_all_bound and bool(flight_state["released"])
-		and bool(flight_state["unbound_while_in_flight"]) and seen_flight.has(f_sig1)
+	var flight_stage := battle_flight.stage as PaintProbeStage
+	_check(not watchdog_flight.timed_out and bool(flight_state["blocked_surface_reached"])
+		and bool(flight_state["released"]) and bool(flight_state["unbound_while_in_flight"])
+		and flight_stage != null and not flight_stage.blocked_events.is_empty()
+		and str(flight_stage.blocked_events[0]["key"]) == f_key1,
+		"in-flight sibling reached blocked surface (mi1) while unbound before releasing worker gate")
+	_check(ok_flight and flight_all_bound and seen_flight.has(f_sig1)
+		and battle_flight.prime_calls == 1 and battle_flight.paint_block_yields >= 1
 		and battle_flight.post_prime_forced_yields == 0
 		and battle_flight.stage.paint_prime_pending_count() == 0,
 		"in-flight sibling waits safely until join and binds remaining surfaces with 0 extra forced frames")
