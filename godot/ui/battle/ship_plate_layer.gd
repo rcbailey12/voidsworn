@@ -4,11 +4,26 @@ extends Control
 const GS = preload("res://ui/theme/glass_shell.gd")
 const H5 = preload("res://ui/theme/h5_theme.gd")
 const Plate = preload("res://ui/battle/ship_plate.gd")
+const _DIRS: Array[Vector2] = [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]
+const _OFFSETS: Array[float] = [0.0, -0.5, 0.5]
+const _EMPTY_RECTS: Array[Rect2] = []
 
 var plates := {}
 var hidden_count := 0
 var _target := Rect2()
 var _target_firing := false
+var layout_passes := 0
+var skipped_passes := 0
+var _layout_dirty := true
+var _last_vs := Vector2(-1.0, -1.0)
+var _last_k := -1.0
+var _last_target_box := Rect2()
+var _last_blockers: Array[Rect2] = []
+var _taken: Array[Rect2] = []
+var _order: Array[String] = []
+var _hulls: Array[Rect2] = []
+var _sort_band := 12.0
+var _sort_cb := Callable(self, "_sort_plates")
 
 
 func _init() -> void:
@@ -27,15 +42,67 @@ func set_ship(id: String, at: Vector2, data: Dictionary, full: bool, distance: f
 		p = Plate.new()
 		add_child(p)
 		plates[id] = p
-	p.wanted = not data.is_empty()
-	if p.wanted:
+		_layout_dirty = true
+	var want := not data.is_empty()
+	if want:
+		var prev_wanted := p.wanted
+		var prev_full := p.full
+		var prev_priority := p.priority
+		var prev_size := p.size
+		p.wanted = true
 		p.anchor = at
 		# Issue 4054 A8: a compact plate keeps clear of its own hull too (its pips sat on the ship model).
 		p.avoid = avoid
 		p.priority = priority
 		p.present(data, full, distance, k)
+		if not _layout_dirty:
+			if not prev_wanted or p.full != prev_full or p.priority != prev_priority or p.size != prev_size \
+					or _vec_moved(at, p._placed_anchor) or _rect_moved(avoid, p._placed_avoid):
+				_layout_dirty = true
 	else:
-		p.hide()
+		if p.wanted:
+			p.wanted = false
+			p.hide()
+			_layout_dirty = true
+		elif p.visible:
+			p.hide()
+
+
+# Allocation-free per-frame ship plate update for battle._ship_plates().
+func set_ship_live(id: String, at: Vector2, base: Dictionary, up: bool, disabled: bool, crippled: bool,
+		spent: bool, shield: float, hull_fraction: float, odds: int, full: bool, distance: float,
+		k: float, priority: int, avoid := Rect2()) -> void:
+	var p: Plate = plates.get(id)
+	if p == null:
+		if base.is_empty():
+			return
+		p = Plate.new()
+		add_child(p)
+		plates[id] = p
+		_layout_dirty = true
+	var want := not base.is_empty()
+	if want:
+		var prev_wanted := p.wanted
+		var prev_full := p.full
+		var prev_priority := p.priority
+		var prev_size := p.size
+		p.wanted = true
+		p.anchor = at
+		# Issue 4054 A8: a compact plate keeps clear of its own hull too (its pips sat on the ship model).
+		p.avoid = avoid
+		p.priority = priority
+		p.present_live(base, up, disabled, crippled, spent, shield, hull_fraction, odds, full, distance, k)
+		if not _layout_dirty:
+			if not prev_wanted or p.full != prev_full or p.priority != prev_priority or p.size != prev_size \
+					or _vec_moved(at, p._placed_anchor) or _rect_moved(avoid, p._placed_avoid):
+				_layout_dirty = true
+	else:
+		if p.wanted:
+			p.wanted = false
+			p.hide()
+			_layout_dirty = true
+		elif p.visible:
+			p.hide()
 
 
 func remove_ship(id: String) -> void:
@@ -44,6 +111,7 @@ func remove_ship(id: String) -> void:
 		p.hide()
 		p.queue_free()
 		plates.erase(id)
+		_layout_dirty = true
 
 
 func reset_encounter() -> void:
@@ -51,6 +119,12 @@ func reset_encounter() -> void:
 		remove_ship(id)
 	hidden_count = 0
 	_target = Rect2()
+	_target_firing = false
+	_layout_dirty = true
+	_last_vs = Vector2(-1.0, -1.0)
+	_last_k = -1.0
+	_last_target_box = Rect2()
+	_last_blockers.clear()
 	queue_redraw()
 
 
@@ -84,43 +158,99 @@ func overlap_count() -> int:
 	return count
 
 
+static func _vec_moved(a: Vector2, b: Vector2) -> bool:
+	return absf(a.x - b.x) >= 0.5 or absf(a.y - b.y) >= 0.5
+
+
+static func _rect_moved(a: Rect2, b: Rect2) -> bool:
+	var ha := a.has_area()
+	if ha != b.has_area():
+		return true
+	if not ha:
+		return false
+	return absf(a.position.x - b.position.x) >= 0.5 \
+		or absf(a.position.y - b.position.y) >= 0.5 \
+		or absf(a.size.x - b.size.x) >= 0.5 \
+		or absf(a.size.y - b.size.y) >= 0.5
+
+
+static func _blockers_equal(a: Array, b: Array[Rect2]) -> bool:
+	var n := a.size()
+	if n != b.size():
+		return false
+	for i in n:
+		if (a[i] as Rect2) != b[i]:
+			return false
+	return true
+
+
+func _copy_blockers(blockers: Array) -> void:
+	var n := blockers.size()
+	_last_blockers.resize(n)
+	for i in n:
+		_last_blockers[i] = blockers[i] as Rect2
+
+
+func _sort_plates(a: String, b: String) -> bool:
+	var pa: Plate = plates[a]
+	var pb: Plate = plates[b]
+	if pa.priority != pb.priority:
+		return pa.priority > pb.priority
+	var ra := roundi(pa.anchor.y / _sort_band)
+	var rb := roundi(pb.anchor.y / _sort_band)
+	return ra > rb if ra != rb else a.naturalnocasecmp_to(b) < 0
+
+
 func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect2(), target_firing := false) -> void:
+	if not _layout_dirty and viewport_size == _last_vs and k == _last_k \
+			and target_box == _last_target_box and _blockers_equal(blockers, _last_blockers):
+		if _target != target_box or _target_firing != target_firing:
+			_target = target_box
+			_target_firing = target_firing
+			queue_redraw()
+		skipped_passes += 1
+		return
+	layout_passes += 1
+	_layout_dirty = false
+	_last_vs = viewport_size
+	_last_k = k
+	_last_target_box = target_box
+	_copy_blockers(blockers)
 	var gap := maxf(3.0, 5.0 * k)
 	var area := Rect2(Vector2.ONE * gap, viewport_size - Vector2.ONE * gap * 2.0)
-	var taken := blockers.duplicate()
+	_taken.clear()
+	for b in blockers:
+		_taken.append(b as Rect2)
 	if target_box.has_area():
-		taken.append(target_box)
-	var order: Array[String] = []
+		_taken.append(target_box)
+	_order.clear()
 	for id in plates:
-		if plates[id].wanted:
-			order.append(id)
-	order.sort_custom(func(a: String, b: String) -> bool:
-		var pa: Plate = plates[a]
-		var pb: Plate = plates[b]
-		if pa.priority != pb.priority:
-			return pa.priority > pb.priority
-		var ra := roundi(pa.anchor.y / (12.0 * k))
-		var rb := roundi(pb.anchor.y / (12.0 * k))
-		return ra > rb if ra != rb else a.naturalnocasecmp_to(b) < 0)
+		if (plates[id] as Plate).wanted:
+			_order.append(id)
+	_sort_band = 12.0 * k
+	_order.sort_custom(_sort_cb)
 	hidden_count = 0
 	# Issue 4054 A8: compact pips also keep off every other ship's hull on screen, then fall back to their own hull only.
-	var hulls: Array = []
-	for id in order:
-		if plates[id].avoid.has_area():
-			hulls.append(plates[id].avoid)
-	for id in order:
+	_hulls.clear()
+	for id in _order:
+		var p: Plate = plates[id]
+		p._placed_anchor = p.anchor
+		p._placed_avoid = p.avoid
+		if p.avoid.has_area():
+			_hulls.append(p.avoid)
+	for id in _order:
 		var p: Plate = plates[id]
 		var rect := Rect2()
-		if not p.full and hulls.size() > 1:
-			rect = _nearby(p, area, taken + hulls, gap)
+		if not p.full and _hulls.size() > 1:
+			rect = _nearby(p, area, _taken, _hulls, Rect2(), gap)
 		if not rect.has_area() and p.avoid.has_area():
-			rect = _nearby(p, area, taken + [p.avoid], gap)
+			rect = _nearby(p, area, _taken, _EMPTY_RECTS, p.avoid, gap)
 		if not rect.has_area():
-			rect = _nearby(p, area, taken, gap)   # a hull that fills the screen leaves no room: place it as before
+			rect = _nearby(p, area, _taken, _EMPTY_RECTS, Rect2(), gap)   # a hull that fills the screen leaves no room: place it as before
 		if rect.has_area():
 			p.position = rect.position
 			p.show()
-			taken.append(rect)
+			_taken.append(rect)
 		else:
 			p.hide()
 			hidden_count += 1
@@ -131,21 +261,21 @@ func place(blockers: Array, viewport_size: Vector2, k: float, target_box := Rect
 
 
 # Search from the ship outward, with no reserved slots at the edges.
-func _nearby(p: Plate, area: Rect2, taken: Array, gap: float) -> Rect2:
+func _nearby(p: Plate, area: Rect2, taken: Array[Rect2], extra_hulls: Array[Rect2], extra_single: Rect2, gap: float) -> Rect2:
 	if p.size.x > area.size.x or p.size.y > area.size.y:
 		return Rect2()
 	var best := Rect2()
 	var best_cost := INF
-	for direction: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+	for direction: Vector2 in _DIRS:
 		var axis := 0 if direction.x != 0.0 else 1
 		var across := 1 - axis
 		var sign_dir := direction[axis]
-		for offset: float in [0.0, -0.5, 0.5]:
+		for offset: float in _OFFSETS:
 			var at := p.anchor - p.size * 0.5
 			at[axis] += sign_dir * (p.size[axis] * 0.5 + gap)
 			at[across] += offset * p.size[across]
 			at = at.clamp(area.position, area.end - p.size)
-			var candidate := _slide(Rect2(at, p.size), taken, area, axis, sign_dir, gap)
+			var candidate := _slide(Rect2(at, p.size), taken, extra_hulls, extra_single, area, axis, sign_dir, gap)
 			if not candidate.has_area():
 				continue
 			if direction == Vector2.UP and offset == 0.0 and candidate.position.is_equal_approx(at):
@@ -158,7 +288,10 @@ func _nearby(p: Plate, area: Rect2, taken: Array, gap: float) -> Rect2:
 	return best
 
 
-func _slide(r: Rect2, taken: Array, area: Rect2, axis: int, sign_dir: float, gap: float) -> Rect2:
+func _slide(r: Rect2, taken: Array[Rect2], extra_hulls: Array[Rect2], extra_single: Rect2,
+		area: Rect2, axis: int, sign_dir: float, gap: float) -> Rect2:
+	var has_hulls := not extra_hulls.is_empty()
+	var has_single := extra_single.has_area()
 	while area.encloses(r):
 		var edge := r.position[axis]
 		var padded := r.grow(gap - 0.01)
@@ -168,6 +301,18 @@ func _slide(r: Rect2, taken: Array, area: Rect2, axis: int, sign_dir: float, gap
 					edge = minf(edge, other.position[axis] - r.size[axis] - gap)
 				else:
 					edge = maxf(edge, other.end[axis] + gap)
+		if has_hulls:
+			for other: Rect2 in extra_hulls:
+				if padded.intersects(other):
+					if sign_dir < 0.0:
+						edge = minf(edge, other.position[axis] - r.size[axis] - gap)
+					else:
+						edge = maxf(edge, other.end[axis] + gap)
+		if has_single and padded.intersects(extra_single):
+			if sign_dir < 0.0:
+				edge = minf(edge, extra_single.position[axis] - r.size[axis] - gap)
+			else:
+				edge = maxf(edge, extra_single.end[axis] + gap)
 		if edge == r.position[axis]:
 			return r
 		r.position[axis] = edge

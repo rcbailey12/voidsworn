@@ -1006,6 +1006,13 @@ static func _prepare_surfaces(surfs: Array, ents: Array, cell: float, cache: Dic
 				prepared["aabb"] = aabb
 				_prepare_surface(prepared, cell)
 				cache[k] = prepared
+			else:
+				var existing: Dictionary = cache[k]
+				var st_v: Variant = existing.get("stand")
+				if st_v is PROXY.Stand and not (st_v as PROXY.Stand).live:
+					var st_new: PROXY.Stand = PROXY.stand_for(existing, existing["P"] as PackedVector3Array, existing["idx"] as PackedInt32Array)
+					if not is_same(st_new, null):
+						existing["stand"] = st_new
 			active.append(k)
 			break
 	return active
@@ -1461,12 +1468,16 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 	var active := _prepare_surfaces(surfs, ents, cell, surface_cache, cancel, q + absf(float(job.get("ovl", 0.02))))
 	var out_s: Array = []
 	out_s.resize(surfs.size())
+	var out_lods: Array = []
+	out_lods.resize(surfs.size())
 	var edges := {}
 	var sprof := {}   # issue 3080: where the surface pass went (ms), for the probes
 	for k: int in active:
 		if _cancelled(cancel):
 			return {}
-		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel, sprof, k << 32)
+		var lods_k := {}
+		out_s[k] = _surface(surface_cache[k], ents, parts, edges, q, cell, float(job.get("ovl", 0.02)), q * 8.0, cancel, sprof, k << 32, lods_k)
+		out_lods[k] = lods_k
 	if _cancelled(cancel):
 		return {}
 	var t_surf := Time.get_ticks_msec() - t_ms
@@ -1599,7 +1610,15 @@ static func compute(job: Dictionary, surface_cache: Dictionary = {}, cancel: HUL
 				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT) \
 				| (Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM3_SHIFT)
 			var out_k: Variant = out_s[k]
-			src.append([out_k if not is_same(out_k, null) else sd["arrays"], fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), sd["mat"]])
+			var lods_entry := {}
+			if not is_same(out_k, null):
+				if out_lods[k] is Dictionary:
+					lods_entry = out_lods[k] as Dictionary
+			else:
+				var orig_lods: Variant = sd.get("lods")
+				if orig_lods is Dictionary:
+					lods_entry = orig_lods as Dictionary
+			src.append([out_k if not is_same(out_k, null) else sd["arrays"], fmt & (Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | CUSTOM_FORMATS), sd["mat"], lods_entry])
 		mesh_src[key] = src
 	var inside_a: Variant = _merged(ents, parts, false)
 	var skin_a: Variant = _merged(ents, parts, true)
@@ -1630,7 +1649,8 @@ static func build_meshes(res: Dictionary, cancel: HULL.GeometryCancel = null) ->
 		for e: Array in entries:
 			if _cancelled(cancel):
 				return
-			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, e[0], [], {}, int(e[1]))
+			var lods: Dictionary = e[3] as Dictionary if e.size() > 3 and e[3] is Dictionary else {}
+			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, e[0], [], lods, int(e[1]))
 			am.surface_set_material(am.get_surface_count() - 1, e[2])
 		meshes[key] = am
 	if _cancelled(cancel):
@@ -1801,7 +1821,7 @@ static func _grid_order_subset(P: PackedVector3Array, idx: PackedInt32Array, rca
 
 # Displace the skin near the damage, mark removed triangles zero-area and collect cavities and overlay skins.
 static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionary, q: float, cell: float,
-		ovl: float, tess_min: float, cancel: HULL.GeometryCancel, prof := {}, tbase := 0):
+		ovl: float, tess_min: float, cancel: HULL.GeometryCancel, prof := {}, tbase := 0, out_lods := {}):
 	var t_us := Time.get_ticks_usec()
 	var arr: Array = sd["arrays"]
 	var xf: Transform3D = sd["xf"]
@@ -2094,7 +2114,117 @@ static func _surface(sd: Dictionary, ents: Array, parts: Array, edges: Dictionar
 				T2[i * 4 + 2] = tv.z
 			na[Mesh.ARRAY_TANGENT] = T2
 	na[Mesh.ARRAY_INDEX] = nidx
+	var sd_lods: Variant = sd.get("lods")
+	if sd_lods is Dictionary and not (sd_lods as Dictionary).is_empty():
+		var sd_aabb: AABB = sd["aabb"] as AABB if sd.get("aabb") is AABB else AABB()
+		_filter_surface_lods(sd_lods as Dictionary, P, nv, nidx.size(), ents, sd_aabb, out_lods)
 	return na
+
+
+# Filter imported LOD index buffers on a modified surface so carved holes stay open at every LOD level
+# while preserving original vertex indices (0..orig_nv-1 stay in place across _refine and displacement).
+static func _filter_surface_lods(sd_lods: Dictionary, P: PackedVector3Array, nv: int, lod0_idx_size: int,
+		ents: Array, aabb: AABB, out_lods: Dictionary) -> void:
+	var has_box := aabb.size.x > 0.0 or aabb.size.y > 0.0 or aabb.size.z > 0.0
+	var cut_ents: Array = []
+	var cut_lo := PackedVector3Array()
+	var cut_hi := PackedVector3Array()
+	var cuts_lo := Vector3(INF, INF, INF)
+	var cuts_hi := Vector3(-INF, -INF, -INF)
+	for x in ents:
+		var E: Ent = x
+		if not E.has_cut():
+			continue
+		var cr := sqrt(maxf(E.cutr2, 0.0))
+		if has_box and not aabb.grow(cr).has_point(E.c):
+			continue
+		var ext := Vector3(cr, cr, cr)
+		var lo := E.c - ext
+		var hi := E.c + ext
+		cut_ents.append(E)
+		cut_lo.append(lo)
+		cut_hi.append(hi)
+		cuts_lo = cuts_lo.min(lo)
+		cuts_hi = cuts_hi.max(hi)
+	if cut_ents.is_empty():
+		for dist_key: Variant in sd_lods:
+			var raw: Variant = sd_lods[dist_key]
+			if not (raw is PackedInt32Array):
+				continue
+			var lod_idx: PackedInt32Array = raw
+			var sz := lod_idx.size()
+			if sz < 3 or (sz % 3) != 0 or sz >= lod0_idx_size:
+				continue
+			var valid := true
+			for vi: int in lod_idx:
+				if vi < 0 or vi >= nv:
+					valid = false
+					break
+			if valid:
+				out_lods[dist_key] = lod_idx
+		return
+	var n_cuts := cut_ents.size()
+	for dist_key: Variant in sd_lods:
+		var raw: Variant = sd_lods[dist_key]
+		if not (raw is PackedInt32Array):
+			continue
+		var lod_idx: PackedInt32Array = raw
+		var sz := lod_idx.size()
+		if sz < 3 or (sz % 3) != 0:
+			continue
+		var lnt := sz / 3
+		var filtered := PackedInt32Array()
+		filtered.resize(sz)
+		var w := 0
+		for t in lnt:
+			var t3 := t * 3
+			var i0 := lod_idx[t3]
+			var i1 := lod_idx[t3 + 1]
+			var i2 := lod_idx[t3 + 2]
+			if i0 < 0 or i0 >= nv or i1 < 0 or i1 >= nv or i2 < 0 or i2 >= nv:
+				continue
+			var a := P[i0]
+			var b := P[i1]
+			var c := P[i2]
+			var tmin := a.min(b).min(c)
+			var tmax := a.max(b).max(c)
+			if tmax.x < cuts_lo.x or tmin.x > cuts_hi.x \
+					or tmax.y < cuts_lo.y or tmin.y > cuts_hi.y \
+					or tmax.z < cuts_lo.z or tmin.z > cuts_hi.z:
+				filtered[w] = i0
+				filtered[w + 1] = i1
+				filtered[w + 2] = i2
+				w += 3
+				continue
+			var Q := (a + b + c) * (1.0 / 3.0)
+			if removed_by(Q, cut_ents) >= 0:
+				continue
+			var bridged := false
+			for ci in n_cuts:
+				var clo := cut_lo[ci]
+				var chi := cut_hi[ci]
+				if tmax.x < clo.x or tmin.x > chi.x \
+						or tmax.y < clo.y or tmin.y > chi.y \
+						or tmax.z < clo.z or tmin.z > chi.z:
+					continue
+				var E: Ent = cut_ents[ci]
+				var cp := _closest_on_tri(E.c, a, b, c)
+				var d := cp - E.c
+				if d.length_squared() <= E.cutr2:
+					var h := d.dot(E.n)
+					if h >= -E.cut and h <= E.R * 0.8 + E.depth:
+						if E.edge(d.dot(E.t1), d.dot(E.t2)) < -E.R * 0.25:
+							bridged = true
+							break
+			if bridged:
+				continue
+			filtered[w] = i0
+			filtered[w + 1] = i1
+			filtered[w + 2] = i2
+			w += 3
+		filtered.resize(w)
+		if w >= 3 and w < lod0_idx_size:
+			out_lods[dist_key] = filtered
 
 
 # Issue 3080: the vertex pass over cand[sl.x, sl.y): every vertex near a mark, its level (1 dented, 2 by a cut), how
@@ -2733,6 +2863,7 @@ static func gather(s) -> Array:
 				continue
 			out.append({"mi": mi, "mid": mi.get_instance_id(), "si": si, "arrays": s.arrays_of(am, si), "xf": xf, "aabb": aabb,
 				"fmt": am.surface_get_format(si), "mat": am.surface_get_material(si), "mesh": am,
+				"lods": PROXY.surface_lods(am, si),
 				"ov": mi.get_surface_override_material(si), "global_ov": mi.material_override, "n": am.get_surface_count(),
 				"authored": s.hull.authored, "interior": s.hull.authored and HULL.interior_material(am.surface_get_material(si)) and not am.surface_get_material(si).resource_name.ends_with("_inside_skin")})
 	return out
@@ -2819,19 +2950,12 @@ static func apply(fx, s, job: Dictionary) -> bool:
 	for mi in by_mi:
 		var ks: Array = by_mi[mi]
 		var sd0: Dictionary = orig[ks[0]]
-		# the damage overlay copies the full-detail triangles: an imported hull drawn at a lower automatic LOD would cover
-		# it (r6: ion burns and flak pocks, which leave the mesh itself unchanged, vanished on the 8K hulls), so a mesh
-		# that carries damage draws its full detail (the rebuilt meshes carry no LODs anyway). Issue 1235 (F1.5): only
-		# the meshes a damage entry reaches; every other mesh of the ship keeps its own LOD for the rest of the battle.
+		# Issue 3221 / Wave 6B: keep automatic LOD scaling on damaged meshes; SH.MARK uses a view-space depth bias so
+		# copied full-detail overlays stay cleanly ahead of coarser automatic hull LODs at tactical zoom without clamping
+		# mi.lod_bias to 128.0.
 		if not mi.has_meta("fx_lod0"):
 			mi.set_meta("fx_lod0", mi.lod_bias)
-		# Authored interior-only meshes never carry copied overlays or rebuilt cuts. Keep their imported LOD.
-		var carries_skin := false
-		for k in ks:
-			if not bool(orig[k].get("interior", false)):
-				carries_skin = true
-				break
-		mi.lod_bias = 128.0 if carries_skin and _reaches(sd0["aabb"], job["ents"]) else float(mi.get_meta("fx_lod0"))
+		mi.lod_bias = float(mi.get_meta("fx_lod0"))
 		var am = meshes.get(int(sd0["mid"]))
 		if am == null:
 			if mi.mesh != sd0["mesh"]:
