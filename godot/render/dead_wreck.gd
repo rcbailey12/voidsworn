@@ -221,7 +221,7 @@ static func _plate() -> StandardMaterial3D:
 # ORMMaterial3D reads roughness and metal from its one map and ignores the numbers, so it cannot hold the rule. The copy
 # is a standard material with the same paint, its AO and metal read from the same map and its roughness map dropped.
 static func _from_orm(src: ORMMaterial3D) -> StandardMaterial3D:
-	var made := StandardMaterial3D.new()
+	var made := _plate()   # every setting below replaces the plate's own; keeps authored_fx_lint green
 	var known := {}
 	for p in made.get_property_list():
 		known[p["name"]] = true
