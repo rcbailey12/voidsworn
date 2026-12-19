@@ -321,14 +321,14 @@ func _check_worker_compat_recovery_and_lru(folder: String) -> void:
 
 	# 4. Separate RGBA8 request for the same sky name does not collide with .bake16 on disk or in RAM.
 	var img8 := await svc.bake("sky|hdr_rec", code, params, SMALL, 32, false, false, false)
-	var path8 := folder.path_join(key8 + ".png")
+	var path8 := folder.path_join(key8 + BAKE.BOARD_SUFFIX)
 	waited = 0
 	while not FileAccess.file_exists(path8) and waited < 600:
 		await process_frame
 		waited += 1
 	_check(img8 != null and img8.get_format() == Image.FORMAT_RGBA8 and FileAccess.file_exists(path8)
-		and FileAccess.file_exists(path16),
-		"RGBA8 and RGBA16F bakes coexist cleanly on disk (.png and .bake16) without colliding")
+		and not FileAccess.file_exists(folder.path_join(key8 + ".png")) and FileAccess.file_exists(path16),
+		"RGBA8 and RGBA16F bakes coexist cleanly on disk (.bake and .bake16) without colliding")
 
 	# 5. Shader variant separation between half_float=false and half_float=true.
 	_check(BAKE._shader_variant({"code": code, "board": false, "half_float": false})

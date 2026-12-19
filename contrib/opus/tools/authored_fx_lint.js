@@ -362,6 +362,15 @@ function scanFiles(sources) {
       yield* next(args[0]);
       return;
     }
+    // The bounded FX atlas stock caches Texture2D loads by normalized path. Trace its
+    // first argument as a texture path so authored bakes pass while generated masks fail.
+    const stockFetch = /^(\w+)\.fetch$/.exec(name);
+    if (kind === 'texture' && stockFetch && scriptFile(stockFetch[1], stmt) === FX + 'fx_atlas_stock.gd') {
+      for (const value of trace(args[0], stmt, 'path', env, budget - 1)) {
+        if (isAuthoredTexture(value) || /(?:atlas|flipbook|bake)[^/]*\.tres$/i.test(value)) yield true;
+      }
+      return;
+    }
     if (['load', 'preload', 'Image.load_from_file', 'ResourceLoader.load'].includes(name)) {
       for (const value of trace(args[0], stmt, 'path', env, budget - 1)) {
         if (kind === 'texture' && (isAuthoredTexture(value) || /(?:atlas|flipbook|bake)[^/]*\.tres$/i.test(value))) yield true;

@@ -408,7 +408,7 @@ func _run() -> void:
 	if DisplayServer.get_name() == "headless":
 		var miss: Image = await svc.bake("cache_probe", code_now, bp, csize, 32)
 		_check(miss == null, "a changed recipe loaded the old recipe's map from disk")
-	DirAccess.remove_absolute(cdir.path_join(k_old + ".png"))
+	DirAccess.remove_absolute(cdir.path_join(k_old + BAKER.BOARD_SUFFIX))
 	OS.unset_environment("VS_WORLD_CACHE")
 	# relief: one exact 32-bit float channel (Fable, PR 1776 M4)
 	var packed := Image.create(4, 2, false, Image.FORMAT_RGBA8)
