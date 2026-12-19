@@ -184,13 +184,19 @@ static func has_save(path: String = Campaign.SAVE_PATH) -> bool:
 var _music_page := ""   # the music key last played (music_key); "" after a battle, so the page plays again
 
 
-# Issue 1482: which music a campaign page asks for. "title", "map:<sector>" (the map and the service stop: a run page
-# keeps its sector's map track, and a new sector is a new key even when the page kind stays "map"), or the page kind
-# itself for pages that keep whatever plays (the battle briefing, the end card, setup pages).
-const MAP_MUSIC_PAGES := ["map", "shipyard"]
-static func music_key(kind: String, run) -> String:
+# Issue 1482 / 3525: which music a campaign page asks for. "title", "map:<sector>", "yard:<sector>" (shipyard page or
+# drydock repair_stop modal, falling back to the map bed if no shipyard track is wired), "end" (run-end bed or silent
+# fade-out), or the page kind itself for pages that keep whatever plays (battle briefing, setup pages, fleet screen).
+const MAP_MUSIC_PAGES := ["map"]
+const YARD_MUSIC_PAGES := ["shipyard", "drydock"]
+static func music_key(kind: String, run, modal = null) -> String:
 	if kind == "title":
 		return "title"
+	if kind == "end":
+		return "end"
+	var in_drydock := modal is Dictionary and str((modal as Dictionary).get("kind", "")) == "repair_stop"
+	if kind in YARD_MUSIC_PAGES or in_drydock:
+		return "yard:%d" % int((run as Dictionary).get("sector", 1)) if run is Dictionary else "yard"
 	if kind in MAP_MUSIC_PAGES and run is Dictionary:
 		return "map:%d" % int((run as Dictionary).get("sector", 1))
 	return kind
@@ -198,12 +204,21 @@ static func music_key(kind: String, run) -> String:
 
 func _on_changed() -> void:
 	C.set_teaching_tips(not bot and not Teaching.is_off() and not main.args.has("no-tips"))
-	# the map's music per sector (the music helper's player)
-	var key := music_key(str(C.page.get("kind", "")), C.RUN)
+	# the map, shipyard/drydock, title and run-end music (the music helper's player)
+	var key := music_key(str(C.page.get("kind", "")), C.RUN, C.modal_d)
 	if main.music != null and key != _music_page:
 		_music_page = key
 		if key.begins_with("map:"):
 			main.music.play_map(int(key.substr(4)))
+		elif key.begins_with("yard"):
+			var sector := int(key.substr(5)) if key.begins_with("yard:") else 1
+			if main.music.has_method("play_yard"):
+				main.music.play_yard(sector)
+			else:
+				main.music.play_map(sector)
+		elif key == "end":
+			if main.music.has_method("play_end"):
+				main.music.play_end()
 		elif key == "title":
 			main.music.play_title()
 	# back on the title page (the player left the run, or the run ended and they pressed Title): hand back to main's title

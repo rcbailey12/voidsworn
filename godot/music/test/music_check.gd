@@ -147,6 +147,7 @@ func _run() -> void:
 		var sp: AudioStreamPlayer = m.get("_sting")
 		_ok(sp.stream == m.call("_stream", vb, false), "boss victory plays the champion sting")
 	_check_2485(m)
+	_check_3525()
 	m.call("play_map", 2)
 	_step(m, 4.0)
 	_ok(String(m.call("state")["mode"]) == "map", "back to the map after a sting")
@@ -272,5 +273,174 @@ func _check_2485_missing_files() -> void:
 		f.set("_title_loop", id)
 		f.call("play_title")
 		_check_single(f, "title", "title_war")
+	f.call("release")
+	f.free()
+
+
+# Issue 3525 part 2: YARD state + parked map resume + fallback, flat + array stem_pairs.json non-repeating
+# Loop B selection across 10 battles, END bed 3.0 s fade-in + silent fallback, equal-power single crossfades
+# vs linear paired stems, and boss arrival 0.3 intensity floor.
+func _check_3525() -> void:
+	# 1. Equal-power math identity: sin^2 + cos^2 == 1 across [0, 1]
+	for t in [0.0, 0.25, 0.5, 0.75, 1.0]:
+		var gin := float(Player.equal_power_in(t))
+		var gout := float(Player.equal_power_out(t))
+		_ok(absf(gin * gin + gout * gout - 1.0) < 1e-5, "equal-power curve holds at t=%.2f (in=%.4f out=%.4f)" % [t, gin, gout])
+	_ok(absf(float(Player.equal_power_in(0.5)) - sqrt(0.5)) < 1e-4, "equal-power midpoint is -3.01 dB (sqrt 0.5)")
+
+	var f: Node = Player.new()
+	root.add_child(f)
+
+	# 2. Live equal-power crossfade between unrelated single tracks (title -> map over XFADE = 3.0 s)
+	f.call("play_title")
+	_step(f, 4.0)
+	var title_from := float((f.get("_single") as AudioStreamPlayer).volume_db)
+	f.call("play_map", 1)
+	_step(f, 1.5) # exact midpoint of 3.0 s XFADE
+	var inc: AudioStreamPlayer = f.get("_single")
+	var old_list: Array = f.get("_old")
+	var inc_rel := inc.volume_db - float(f.get("_single_db"))
+	_ok(absf(inc_rel - linear_to_db(sqrt(0.5))) < 0.35, "single crossfade incoming midpoint near -3.01 dB (got %.2f dB)" % inc_rel)
+	_ok(old_list.size() == 1, "outgoing track is fading out at crossfade midpoint")
+	if old_list.size() == 1:
+		var out_p: AudioStreamPlayer = old_list[0]["p"]
+		var out_rel := out_p.volume_db - title_from
+		_ok(absf(out_rel - linear_to_db(sqrt(0.5))) < 0.35, "single crossfade outgoing midpoint near -3.01 dB (got %.2f dB)" % out_rel)
+	_step(f, 2.0)
+	_ok((f.get("_old") as Array).is_empty(), "outgoing track freed after crossfade completes")
+
+	# 3. YARD unconfigured fallback keeps current map bed playing untouched
+	var map_player_before: AudioStreamPlayer = f.get("_single")
+	var map_id_before := String(f.call("state")["single"])
+	f.set("_yard_loop", "")
+	f.call("play_yard", 1)
+	_ok(String(f.call("state")["mode"]) == "map" and f.get("_single") == map_player_before
+		and String(f.call("state")["single"]) == map_id_before and map_player_before.playing,
+		"unconfigured YARD keeps the current map bed playing uninterrupted")
+
+	# 4. YARD configured: 2.0 s equal-power crossfade + parked map playback position resume
+	_step(f, 6.0)
+	var map_pos_before := float(f.call("state")["single_pos"])
+	_ok(map_pos_before >= 5.5, "map playback position advanced before entering YARD (%.2f s)" % map_pos_before)
+	f.set("_yard_loop", "map_s2_2485")
+	f.call("play_yard", 1)
+	var st_yard: Dictionary = f.call("state")
+	_ok(st_yard["mode"] == "yard" and st_yard["single"] == "map_s2_2485", "configured YARD switches to yard track")
+	_ok(absf(float(f.get("_single_fade_dur")) - 2.0) < 1e-4, "YARD crossfade duration is 2.0 s")
+	_ok(st_yard["parked_map_id"] == map_id_before and absf(float(st_yard["parked_map_pos"]) - map_pos_before) < 0.25,
+		"YARD parks the map track id and playback position (%.2f s)" % float(st_yard["parked_map_pos"]))
+	_step(f, 1.0) # midpoint of 2.0 s YARD crossfade
+	var y_mid := (f.get("_single") as AudioStreamPlayer).volume_db - float(f.get("_single_db"))
+	_ok(absf(y_mid - linear_to_db(sqrt(0.5))) < 0.35, "YARD 2.0 s midpoint reaches equal-power -3.01 dB (got %.2f dB)" % y_mid)
+	_step(f, 1.5)
+	f.call("play_map", 1)
+	var st_resume: Dictionary = f.call("state")
+	_ok(st_resume["mode"] == "map" and st_resume["single"] == map_id_before, "leaving YARD returns to the sector map track")
+	_ok(absf(float(st_resume["single_pos"]) - map_pos_before) < 0.25,
+		"returning from YARD resumes map at parked position (expected ~%.2f s, got %.2f s)" % [map_pos_before, float(st_resume["single_pos"])])
+	_ok(st_resume["parked_map_id"] == "", "parked map state clears after resume")
+	_ok(absf(float(f.get("_single_fade_dur")) - 2.0) < 1e-4, "YARD to MAP crossfade uses 2.0 s")
+
+	# YARD configured via pairs["yard"] dictionary object
+	f.set("_yard_loop", "")
+	var pairs: Dictionary = f.get("_stem_pairs")
+	pairs["yard"] = {"calm": "map_s3_2485", "full": "map_s2_2485"}
+	f.call("play_yard", 1)
+	_ok(String(f.call("state")["mode"]) == "yard" and String(f.call("state")["single"]) == "map_s3_2485",
+		"YARD resolves pair dictionary entry from stem_pairs.json")
+	pairs.erase("yard")
+
+	# 5. Flat {calm, full} object and array [{calm, full}, ...] Loop B non-repeating selection across 10 battles
+	pairs["chorus"] = {"calm": "chorus_loop_a_calm", "full": "chorus_loop_a_full"}
+	_ok(f.call("faction_preview_id", "chorus") == "chorus_loop_a_full", "flat {calm, full} dict previews full stem")
+	f.call("play_battle", "sunward", "chorus")
+	_ok(bool(f.get("_stem_pair")) and (f.get("_calm") as AudioStreamPlayer).stream == f.call("_stream", "chorus_loop_a_calm", true)
+		and (f.get("_hot") as AudioStreamPlayer).stream == f.call("_stream", "chorus_loop_a_full", true),
+		"flat {calm, full} dict loads both paired stems in battle")
+
+	pairs["chorus"] = [
+		{"calm": "chorus_loop_a_calm", "full": "chorus_loop_a_full"},
+		{"calm": "directorate_2485_calm", "full": "directorate_2485_full"},
+	]
+	_ok(f.call("faction_preview_id", "chorus") == "chorus_loop_a_full", "array of pair dicts previews first pair full stem")
+	var prev_stream: AudioStream = null
+	var seen_streams := {}
+	var repeats := 0
+	for _i in range(10):
+		f.call("play_battle", "sunward", "chorus")
+		var cur_stream: AudioStream = (f.get("_calm") as AudioStreamPlayer).stream
+		_ok(bool(f.get("_stem_pair")) and cur_stream != null, "array pair battle plays valid stem pair")
+		if prev_stream != null and cur_stream == prev_stream:
+			repeats += 1
+		prev_stream = cur_stream
+		seen_streams[cur_stream] = true
+	_ok(repeats == 0 and seen_streams.size() == 2,
+		"2-pair array never repeats across 10 battles (repeats=%d unique=%d)" % [repeats, seen_streams.size()])
+
+	pairs["voidsworn"] = [
+		{"calm": "sunward_stemloop_calm", "full": "sunward_stemloop_full"},
+		{"calm": "hullbreaker_2485_calm", "full": "hullbreaker_2485_full"},
+		{"calm": "eclipse_2485_calm", "full": "eclipse_2485_full"},
+	]
+	prev_stream = null
+	repeats = 0
+	for _i in range(10):
+		f.call("play_battle", "sunward", "sunward")
+		var cur3: AudioStream = (f.get("_calm") as AudioStreamPlayer).stream
+		if prev_stream != null and cur3 == prev_stream:
+			repeats += 1
+		prev_stream = cur3
+	_ok(repeats == 0, "3-pair array never repeats consecutively across 10 battles (repeats=%d)" % repeats)
+
+	# Paired calm/full stems keep sample-locked linear blend (sum of linear gains == 1.0 at midpoint)
+	f.call("play_battle", "sunward", "chorus")
+	_step(f, 3.0)
+	f.set("intensity", 0.5)
+	f.set("_ival", 0.5)
+	f.call("_process", 0.001)
+	var lin_calm := db_to_linear((f.get("_calm") as AudioStreamPlayer).volume_db - float(f.get("_calm_db")))
+	var lin_hot := db_to_linear((f.get("_hot") as AudioStreamPlayer).volume_db - float(f.get("_hot_db")))
+	_ok(absf(lin_calm + lin_hot - 1.0) < 0.05 and absf(lin_calm - 0.5) < 0.05,
+		"paired calm/full stems keep linear blend at midpoint (calm=%.3f hot=%.3f)" % [lin_calm, lin_hot])
+
+	# 6. Boss arrival intensity floor 0.3
+	f.call("play_battle", "sunward", "chorus", true)
+	var b0: Dictionary = f.call("state")
+	_ok(absf(float(b0["intensity"]) - 0.3) < 1e-4 and absf(float(b0["smoothed"]) - 0.3) < 1e-4 and bool(b0["boss"]),
+		"boss battle opens at intensity floor 0.3 (got %.2f / %.2f)" % [float(b0["intensity"]), float(b0["smoothed"])])
+	f.call("set_intensity", 0.0)
+	_step(f, 4.0)
+	var b1: Dictionary = f.call("state")
+	_ok(float(b1["intensity"]) >= 0.3 - 1e-4 and float(b1["smoothed"]) >= 0.3 - 1e-4,
+		"boss battle holds intensity floor >= 0.3 when lowered (got %.2f / %.2f)" % [float(b1["intensity"]), float(b1["smoothed"])])
+	f.call("feed", {"close": 0, "shots": 0, "hull": 1.0, "mine": 5, "enemy": 5})
+	_ok(float(f.call("state")["intensity"]) >= 0.3 - 1e-4, "boss feed with zero pressure respects 0.3 floor")
+	f.call("play_battle", "sunward", "chorus", false)
+	_ok(absf(float(f.call("state")["intensity"])) < 1e-4, "non-boss battle still opens at 0.0 intensity")
+
+	# 7. END page bed: unconfigured silent fade-out fallback + configured 3.0 s fade-in
+	f.set("_end_loop", "")
+	f.call("play_map", 1)
+	_step(f, 4.0)
+	f.call("play_end")
+	var st_end_silent: Dictionary = f.call("state")
+	_ok(st_end_silent["mode"] == "end" and st_end_silent["single"] == "" and f.get("_single") == null,
+		"unconfigured END enters end mode with no active single player")
+	_ok(absf(float(f.get("_single_fade_dur")) - 3.0) < 1e-4, "END fade duration is 3.0 s")
+	_step(f, 3.5)
+	_ok((f.get("_old") as Array).is_empty() and not (f.get("_calm") as AudioStreamPlayer).playing,
+		"unconfigured END fades previous audio cleanly to silence")
+
+	f.set("_end_loop", "map_s3_2485")
+	f.call("play_end")
+	var st_end_bed: Dictionary = f.call("state")
+	_ok(st_end_bed["mode"] == "end" and st_end_bed["single"] == "map_s3_2485", "configured END plays end bed")
+	_step(f, 1.5) # midpoint of 3.0 s END fade-in
+	var end_mid := (f.get("_single") as AudioStreamPlayer).volume_db - float(f.get("_single_db"))
+	_ok(absf(end_mid - linear_to_db(sqrt(0.5))) < 0.35, "END 3.0 s fade-in midpoint near -3.01 dB (got %.2f dB)" % end_mid)
+	_step(f, 2.0)
+	var end_full := (f.get("_single") as AudioStreamPlayer).volume_db - float(f.get("_single_db"))
+	_ok(absf(end_full) < 0.1, "END bed reaches full target gain after 3.0 s (got %.2f dB)" % end_full)
+
 	f.call("release")
 	f.free()
