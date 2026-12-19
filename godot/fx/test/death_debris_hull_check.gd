@@ -177,6 +177,7 @@ func _death(row: Array, mode: String, quality: String) -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": quality, "camera": cam, "shake": 0.0, "seed": 3064})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	var s = make_ship(fx, world, row)
 	var tag := "%s %s layers=%s %s" % [row[0], row[1], mode if mode != "" else "off", quality]
 	if s == null:
@@ -240,6 +241,7 @@ func _kept_stage() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "shake": 0.0, "seed": 3064})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	var a = make_ship(fx, world, FIXTURES[2])
 	var a_maps := hull_maps(a)
 	fx.death(a.id, "blast")

@@ -96,6 +96,8 @@ func _run() -> void:
 			world.add_child(fx)
 			fx.manual = true
 			fx.setup({"death_story": "off", "quality": "high", "reduce_flashing": calm, "shake": 0.0})
+			# Issue 4135: no battle here to anchor a blocked hex. A cruiser or bigger leaves the wreck that stays, the rest go.
+			fx.dstate["wreck_fate_force"] = "hulk" if spec[3] else "clear"
 			fx.check_radius = true
 			# Issue 504: the beats are staged on bright-flash requests (flash_area_log); the safety checks (zero counted in
 			# calm mode, never more than three counted in a rolling second) stay on flash_log, the counted flashes.
@@ -178,10 +180,11 @@ func _run() -> void:
 					var last_release: float = float(wreck["t0"]) + maxi(wreck["nodes"].size() - 2, 0) * tl.spacing
 					if last_release >= fx.now: await _advance(fx, last_release - fx.now + 1.0 / 15.0)
 				for mat in wreck.mats: warm[mat] = float(mat.get_shader_parameter("heat"))
+			_check(fx.dstate["wrecks"].size() == 1, "one wreck record per kill")
+			var w: Dictionary = fx.dstate["wrecks"][0]
 			await _advance(fx, 3.6)
 			_check(not s.meshes[0].visible, "live hull replaced after split")
-			_check(fx.dstate["wrecks"].size() == 1, "one lingering wreck record per kill")
-			var w: Dictionary = fx.dstate["wrecks"][0]
+			_check(fx.dstate["wrecks"].size() == (1 if s.death_big else 0), "a big wreck lingers, an escort's has cleared its hex")
 			if s.death_big:
 				var capital: bool = s.death_tier == "capital"
 				# R186/R215: the rule is a wreck that is blown apart and not hollow, never a typed piece count. Check the
@@ -267,6 +270,7 @@ func _run() -> void:
 		world.add_child(fx)
 		fx.manual = true
 		fx.setup({"death_story": "off", "quality": quality, "shake": 0.0})
+		fx.dstate["wreck_fate_force"] = "hulk"
 		var s = _ship(world, fx, "Cruiser", 0.8)
 		fx.death("T", "dark")
 		await _advance(fx, 0.8)

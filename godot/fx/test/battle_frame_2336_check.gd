@@ -413,6 +413,7 @@ func _fixture_fx() -> FX:
 	effects.manual = true
 	world.add_child(effects)
 	effects.setup({"quality": "high", "shake": 0.0, "seed": 83})
+	effects.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	return effects
 
 

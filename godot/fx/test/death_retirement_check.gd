@@ -24,6 +24,7 @@ func _run() -> void:
 	fx.manual = true
 	root.add_child(fx)
 	fx.setup({"quality": "high"})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.compat = false  # Build live fire and smoke on the headless renderer too.
 	_check_queue(fx)
 	_check_hulk_and_tell(fx)

@@ -76,6 +76,7 @@ func _run() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "max", "shake": 0.0})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	var a: Dictionary = await _wave(world, fx, "A")
 	var pics = fx.pictures()
 	var made_a: int = pics.made

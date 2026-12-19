@@ -129,6 +129,7 @@ func _run() -> void:
 	root.add_child(fx0)
 	fx0.manual = true
 	fx0.setup({"quality": "high", "shake": 0.0})
+	fx0.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	for i in 40:
 		var a := BEATS.pick_arch(fx0, _Probe.new("frig_%d" % i))
 		seen[a] = int(seen.get(a, 0)) + 1
@@ -207,6 +208,7 @@ func _debris_check() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.spr_kinds = {}
 	for fac: String in ["sunward", "meridian", "hullbreakers", "glasswrights", "eclipse", "chorus"]:
 		var holder := Node3D.new()
@@ -302,6 +304,7 @@ func _kill(fac: String, cls: String, size: float, cause: String, secs: float, sh
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "camera": cam, "shake": 0.0, "reduce_flashing": calm})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.dstate["physics_on"] = true
 	fx.spr_kinds = {}
 	fx.rib_log = []

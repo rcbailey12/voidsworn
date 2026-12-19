@@ -356,6 +356,7 @@ func _run() -> void:
 			world.add_child(fx)
 			fx.manual = true
 			fx.setup({"quality": quality, "shake": 0.0})
+			fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 			fx.add_ship("plane", sv, {"faction": spec[0], "cls": spec[1], "size": spec[2], "meshes": [mesh]})
 			var s = fx.ship("plane")
 			DEATH.precompute(fx, s)

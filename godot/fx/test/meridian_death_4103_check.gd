@@ -13,9 +13,13 @@ extends SceneTree
 #    (even on ARCH_ROLL), floored wreck_skin >= 0.011L, visible thick petals, scorch/heat mats on all main
 #    pieces, breached buried end-caps across skewed destroyer seams, intact exterior hull away from the cut,
 #    clean lance kills, and bit-for-bit serial == parallel parity without affecting Cruiser/Battleship/
-#    Flagship/Squadron/Sunward hulls.
+#    Flagship/Squadron hulls.
+# 6. Issue 4122: the hull decides, not the faction. Every metal, glass and obsidian escort with a built skin and a
+#    crosswise seam opens its bay the same way, and its lance kill stays a clean cut in two.
 const GUARD := preload("res://tools/ci/check_guard.gd")
 const DEATH := preload("res://fx/fx_death.gd")
+const CUT_CACHE := preload("res://fx/fx_death_cut_cache.gd")
+const BREAKUP := preload("res://fx/breakup_profile.gd")
 const FX := preload("res://fx/fx.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const BREACH := preload("res://fx/fx_breach.gd")
@@ -721,6 +725,20 @@ static func _build_frigate_slab_scene(tag: String, skin_ratio := 0.00631) -> Nod
 	return root_n
 
 
+func _check_open_bay_cache(job: Dictionary, pieces: Array) -> void:
+	var work := DEATH.CutWork.new()
+	work.inputs = job
+	work.skip_lods()
+	var payload := DEATH._disk_payload(work, pieces)
+	_check(CUT_CACHE.valid_payload(payload), "the open-bay frigate cut passes disk validation")
+	var key := CUT_CACHE.key_for({"escort": "meridian"})
+	var packed := CUT_CACHE.pack(key, payload)
+	var decoded: Array = bytes_to_var(packed) if not packed.is_empty() else []
+	_check(decoded.size() == 3 and decoded[1] == key and CUT_CACHE.valid_payload(decoded[2])
+		and decoded[2]["pieces"].size() == pieces.size() and decoded[2]["pieces"][0].get("small_open_bay") == true,
+		"the packed frigate cut unpacks with its small_open_bay flag")
+
+
 func _test_meridian_small_open_bay_frigate_tear() -> void:
 	var world := Node3D.new()
 	root.add_child(world)
@@ -732,7 +750,7 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 	var prev_serial := DEATH.cut_serial
 
 	# Predicate scope checks: Meridian Frigate ("small") and Destroyer ("destroyer") open-bay transverse-only
-	# hulls activate; Cruiser, Battleship, Flagship, Squadron, Sunward, zero-skin, and span-seam hulls do not.
+	# hulls activate, and so do other factions' (4135); Cruiser, Battleship, Flagship, Squadron, zero-skin and Meridian span-seam hulls do not.
 	var h_frig := ROOT.hold(world, _build_frigate_slab_scene("mer_h7", 0.00631), -1.0, 1.0)
 	var h_dd := ROOT.hold(world, _build_frigate_slab_scene("mer_dd", 0.01263), -1.0, 1.0)
 	var h_ca := ROOT.hold(world, _build_frigate_slab_scene("mer_ca", 0.01263), -1.0, 1.0)
@@ -766,23 +784,25 @@ func _test_meridian_small_open_bay_frigate_tear() -> void:
 	fx.add_ship("mer_span_dd", h_span_dd, {"faction": "meridian", "cls": "Destroyer", "size": 1.0, "cut_on_arrival": false})
 
 	var s_frig = fx.ship("T")
-	_check(DEATH._meridian_small_open_bay(s_frig), "Meridian Frigate with wreck_skin activates small open-bay tear")
-	_check(DEATH._meridian_small_open_bay(fx.ship("mer_dd")), "Meridian Destroyer with wreck_skin activates open-bay tear")
-	_check(not DEATH._meridian_small_open_bay(fx.ship("mer_ca")), "Meridian Cruiser (death_big) does not activate small override")
-	_check(not DEATH._meridian_small_open_bay(fx.ship("mer_bb")), "Meridian Battleship (death_big) does not activate small override")
-	_check(not DEATH._meridian_small_open_bay(fx.ship("mer_flag_dd")), "Meridian Flagship Destroyer (death_big) does not activate small override")
-	_check(not DEATH._meridian_small_open_bay(fx.ship("mer_flag_ff")), "Meridian Flagship Frigate (death_big) does not activate small override")
-	_check(not DEATH._meridian_small_open_bay(fx.ship("mer_wing")), "Meridian Squadron (wing) does not activate small override")
-	_check(not DEATH._meridian_small_open_bay(fx.ship("sun_dd")), "Sunward Destroyer (V15_37) does not activate Meridian small override")
-	_check(not DEATH._meridian_small_open_bay(fx.ship("sun_frig")), "Sunward Frigate does not activate Meridian small override")
-	_check(not DEATH._meridian_small_open_bay(fx.ship("mer_zero")), "Zero-skin Meridian Frigate does not activate small override")
-	_check(not DEATH._meridian_small_open_bay(fx.ship("mer_span_dd")), "Longitudinal span-seam Meridian Destroyer does not activate small override")
+	_check(DEATH._small_open_bay(s_frig), "Meridian Frigate with wreck_skin activates small open-bay tear")
+	_check(DEATH._small_open_bay(fx.ship("mer_dd")), "Meridian Destroyer with wreck_skin activates open-bay tear")
+	_check(not DEATH._small_open_bay(fx.ship("mer_ca")), "Meridian Cruiser (death_big) does not activate small override")
+	_check(not DEATH._small_open_bay(fx.ship("mer_bb")), "Meridian Battleship (death_big) does not activate small override")
+	_check(not DEATH._small_open_bay(fx.ship("mer_flag_dd")), "Meridian Flagship Destroyer (death_big) does not activate small override")
+	_check(not DEATH._small_open_bay(fx.ship("mer_flag_ff")), "Meridian Flagship Frigate (death_big) does not activate small override")
+	_check(not DEATH._small_open_bay(fx.ship("mer_wing")), "Meridian Squadron (wing) does not activate small override")
+	# Issue 4135 (4122): the geometry decides, not the faction, so a Crusade escort with the same skin and seams opens too.
+	_check(DEATH._small_open_bay(fx.ship("sun_dd")), "Sunward Destroyer (V15_37) with wreck_skin activates open-bay tear")
+	_check(DEATH._small_open_bay(fx.ship("sun_frig")), "Sunward Frigate with wreck_skin activates open-bay tear")
+	_check(not DEATH._small_open_bay(fx.ship("mer_zero")), "Zero-skin Meridian Frigate does not activate small override")
+	_check(not DEATH._small_open_bay(fx.ship("mer_span_dd")), "Longitudinal span-seam Meridian Destroyer does not activate small override")
 
 	DEATH.cut_serial = true
 	var job_ser := _wait_precompute(fx, s_frig)
 	var plan_f: Dictionary = job_ser.get("plan", {})
 	var brs_f: Array = plan_f.get("breaks", [])
 	var pcs_f: Array = job_ser.get("out", []) if job_ser.get("out") is Array else []
+	_check_open_bay_cache(job_ser, pcs_f)
 	_check(brs_f.size() == 1 and not (brs_f[0] as Dictionary).has("path"),
 		"Meridian Frigate breaks out of straight collar path into skewed jagged break")
 	_check(float(job_ser.get("wreck_skin", 0.0)) >= float(s_frig.hull.L) * 0.0109,
@@ -1131,7 +1151,7 @@ func _test_meridian_destroyer_open_bay_tear() -> void:
 	var h_dd := ROOT.hold(world, _build_destroyer_stepped_scene("mer_h8", 0.01263), -1.0, 1.0)
 	fx.add_ship("H8_blast", h_dd, {"faction": "meridian", "cls": "Destroyer", "size": 1.0, "cut_on_arrival": false})
 	var s_dd = fx.ship("H8_blast")
-	_check(s_dd.death_tier == "destroyer" and not s_dd.death_big and DEATH._meridian_small_open_bay(s_dd),
+	_check(s_dd.death_tier == "destroyer" and not s_dd.death_big and DEATH._small_open_bay(s_dd),
 		"Meridian Destroyer enters open-bay tear with death_tier=destroyer and death_big=false")
 
 	DEATH.cut_serial = true
@@ -1444,8 +1464,94 @@ func _test_meridian_destroyer_open_bay_tear() -> void:
 	world.queue_free()
 
 
+# Issue 4135 (4122): the same thin-skinned slab under every other faction's name. The hull's own geometry opens it, a worker
+# cuts it exactly as the main thread does, and a lance still parts it into two clean halves.
+func _test_open_bay_by_geometry() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"death_story": "strain", "quality": "high", "camera": null, "shake": 0.0})
+	DEATH.session_cut_off = true
+	var prev_serial := DEATH.cut_serial
+	var row := 0
+	for spec in [["sunward", "Frigate", true, true], ["hullbreakers", "Destroyer", true, false], ["glasswrights", "Destroyer", true, false],
+			["eclipse", "Frigate", true, false], ["chorus", "Frigate", false, false]]:
+		var tag := "%s %s" % [spec[0], spec[1]]
+		var ids: Array[String] = ["plain", "deck", "par", "lance"]
+		for id in ids:
+			row += 1
+			var scene := _build_frigate_slab_scene("bay_%s_%s" % [spec[0], id], 0.00842)
+			if id == "deck":
+				var c: Dictionary = (scene.get_meta("voidsworn_destruct") as Dictionary).duplicate(true)
+				(c["seams"][0] as Dictionary)["span"] = [-1.5, 1.5]
+				scene.set_meta("voidsworn_destruct", c)
+			var holder := ROOT.hold(world, scene, -1.0, 1.0)
+			# every copy is cut at the same spot, so the two cuts can be compared point for point
+			holder.position = Vector3(0.0, 0.0, 0.0 if id in ["plain", "par"] else float(row) * 20.0)
+			if id != "par":
+				fx.add_ship("B" if id == "plain" else id, holder, {"faction": spec[0], "cls": spec[1], "size": 1.0, "cut_on_arrival": false})
+			holder.name = "hold_" + id
+		_check(DEATH._small_open_bay(fx.ship("B")) == spec[2] and DEATH._small_open_bay(fx.ship("deck")) == spec[3],
+			"%s: opens its bay by geometry (crosswise seams %s, with a lengthwise deck seam %s)" % [tag, spec[2], spec[3]])
+		if not spec[2]:
+			_clear_bays(fx, world, ["B", "deck", "lance"])
+			continue
+		DEATH.cut_serial = true
+		var ser := _wait_precompute(fx, fx.ship("B"))
+		var plan: Dictionary = ser.get("plan", {})
+		var pcs: Array = ser.get("out", []) if ser.get("out") is Array else []
+		var brs: Array = plan.get("breaks", [])
+		_check(brs.size() == 1 and not (brs[0] as Dictionary).has("path") and not (plan.get("bite", {}) as Dictionary).is_empty()
+			and int(plan.get("n_frag", 0)) >= 4 and pcs.size() >= 6,
+			"%s: tears out of its straight collar, with a blast bite and thrown fragments (n_frag=%d pcs=%d)" % [
+				tag, int(plan.get("n_frag", 0)), pcs.size()])
+		_check(float(ser.get("wreck_skin", 0.0)) >= float(fx.ship("B").hull.L) * (BREAKUP.SMALL_SKIN_FLOOR_L - 0.0001),
+			"%s: its torn lip is at least %.3f of its length" % [tag, BREAKUP.SMALL_SKIN_FLOOR_L])
+		var one := _pieces_signature(pcs)
+		fx.remove_ship("B")
+		(world.find_child("hold_plain", false, false) as Node).free()
+		fx.add_ship("B", world.find_child("hold_par", false, false), {"faction": spec[0], "cls": spec[1], "size": 1.0, "cut_on_arrival": false})
+		DEATH.cut_serial = false
+		var par := _wait_precompute(fx, fx.ship("B"))
+		var two := _pieces_signature(par.get("out", []) if par.get("out") is Array else [])
+		var off: float = ((one["sum"] as Vector3) - (two["sum"] as Vector3)).length()
+		_check(one["pieces"] == two["pieces"] and one["verts"] == two["verts"] and one["tris"] == two["tris"] and one["cap"] == two["cap"] and off < 1e-4,
+			"%s: the worker's cut is the serial cut (diff=%.6f)" % [tag, off])
+		var s_l = fx.ship("lance")
+		DEATH.cut_serial = true
+		fx.death("lance", "cut")
+		var wr: Dictionary = {}
+		for step: int in 200:
+			if s_l.has_meta("cut_task"): OS.delay_msec(10)
+			fx.step(1.0 / 60.0)
+			for cand: Dictionary in fx.dstate.get("wrecks", []):
+				if String(cand.get("id", "")) == "lance": wr = cand
+			if not wr.is_empty(): break
+		var plan_l: Dictionary = (s_l.get_meta("cut_job", {}) as Dictionary).get("plan", {})
+		_check(s_l.has_meta("lance_line") and (plan_l.get("bite", {}) as Dictionary).is_empty() and int(plan_l.get("n_frag", -1)) == 0
+			and not wr.is_empty() and (wr["nodes"] as Array).size() == 2 and (wr["frags"] as Array).is_empty(),
+			"%s: a lance kill still leaves two clean halves (n_frag=%d nodes=%d frags=%d)" % [tag, int(plan_l.get("n_frag", -1)),
+				(wr.get("nodes", []) as Array).size(), (wr.get("frags", []) as Array).size()])
+		print("MERIDIAN_4103 open bay by geometry: %s n_frag=%d pcs=%d par_diff=%.6f lance_nodes=%d" % [tag, int(plan.get("n_frag", 0)), pcs.size(), off,
+			(wr.get("nodes", []) as Array).size()])
+		_clear_bays(fx, world, ["B", "deck", "lance"])
+	DEATH.cut_serial = prev_serial
+	fx.release()
+	world.queue_free()
+
+
+func _clear_bays(fx: FX, world: Node3D, ids: Array) -> void:
+	for id: String in ids:
+		fx.clear_wreck(id)
+		fx.remove_ship(id)
+	for holder in world.find_children("hold_*", "", false, false): holder.free()
+
+
 func _run() -> void:
 	_test_v2_routing_and_jagged_escort()
+	_test_open_bay_by_geometry()
 	_test_internal_end_cap_breach_stepped_and_canyon()
 	_test_meridian_cavity_light_shader()
 	_test_determinism_serial_vs_parallel()

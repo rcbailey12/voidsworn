@@ -19,7 +19,7 @@ const CODE := ["res://fx/fx_death.gd", "res://fx/fx_death_cut_cache.gd", "res://
 	"res://fx/fx_wounds_flag.gd", "res://fx/faction_look.gd", "res://fx/fx_damage_plume.gd", "res://fx/weapon_weight.gd",
 	"res://fx/layers/debris.gd", "res://fx/fx_death_beats.gd", "res://fx/fx_destruct_labels.gd", "res://fx/layers/rupture.gd",
 	"res://fx/layers/pilot.gd", "res://fx/layers/meridian.gd", "res://fx/fx_fragments.gd", "res://fx/fx_destruct_proxy.gd",
-	"res://fx/fx_death_vfx.gd", "res://world/hull_debris.gd", "res://rules/faction_ids.gd"]
+	"res://fx/fx_death_vfx.gd", "res://fx/breakup_profile.gd", "res://world/hull_debris.gd", "res://rules/faction_ids.gd"]
 
 # Checks only (as fx_shield_cache.gd off, issue 3197): true makes every cut a miss and reads and writes nothing, so a
 # check sees a cold cut. VS_DEATH_CUT_DISK=0 does the same for a whole run (the PC load clock's before).
@@ -458,7 +458,7 @@ const PIECE_REQUIRED := {"surfs": "surfs", "pts": "points", "edge": "points", "n
 const PIECE_OPTIONAL := {"cen": "vec3", "hull": "points", "reach": "number", "reach_usec": "int", "cap": "arrays",
 	"lip": "points", "sec_sites": "points", "section_scale": "number", "boundary_edges": "count", "cap_loops": "count",
 	"cap_fallbacks": "count", "rim_loops": "count", "wreck_skin": "number", "cut_uv_scale": "number",
-	"tell_edges": "points", "tell_arrays": "tell"}
+	"tell_edges": "points", "tell_arrays": "tell", "small_open_bay": "bool"}
 # A surface row as fx_death.gd _cut_surface writes it. source_slot (the live mesh and surface a Sunward or Glasswright
 # wreck repaints from) and source_pose (that part's frame) come as a pair: _prepare_wreck_surface reads the pose
 # unguarded once it sees the slot. The label split's joint faces (joint_face, joint, other_piece) never reach the disk.

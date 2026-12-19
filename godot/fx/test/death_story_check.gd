@@ -109,6 +109,7 @@ func _bands(cls: String, want: Vector3, story: bool) -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "low", "camera": null, "shake": 0.0, "death_story": "strain" if story else "off"})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	var s = _box_ship(fx, world, "b", cls)
 	var probe_lean := story and cls == "Battle-barge"
 	var hit := Vector3(s.hull.L * 0.27, 0, s.hull.W * 0.45)
@@ -164,6 +165,7 @@ func _split_replay() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"seed": 2388, "quality": "low", "camera": null, "shake": 0.0, "death_story": "off"})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	fx.kill_slowmo = false
 	var first := await _five_section_kill(fx, world, 1.0)
 	fx.step(DEATH.SPLIT_GAS_MAX_LIFE + 0.1)
@@ -272,6 +274,7 @@ func _kill(story: bool, quality: String) -> Dictionary:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": quality, "camera": null, "shake": 0.0, "death_story": "strain" if story else "off"})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 	check(fx.death_story == story, "the switch reads %s" % story)
 	fx.add_ship("a16", ship, {"faction": "hullbreakers", "cls": "Battle-barge", "size": 1.22})
 	var s = fx.ship("a16")

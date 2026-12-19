@@ -35,6 +35,7 @@ func _setup() -> void:
 	world.add_child(fx)
 	fx.manual = true
 	fx.setup({"quality": "high", "death_story": "off", "shake": 0.0})
+	fx.dstate["wreck_fate_force"] = "hulk"   # issue 4135: no battle here to anchor the hex, and this reads the late wreck
 
 
 func _ship(faction: String):

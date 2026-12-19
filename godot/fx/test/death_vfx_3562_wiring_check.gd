@@ -17,6 +17,7 @@ const LOOK := preload("res://render/look.gd")
 const CORE := preload("res://fx/layers/core.gd")
 const MERIDIAN := preload("res://fx/layers/meridian.gd")
 const DEATH_VFX := preload("res://fx/fx_death_vfx.gd")
+const BREAKUP := preload("res://fx/breakup_profile.gd")
 
 const EXPECTED_ASSETS := [
 	"death_sunward_core",
@@ -191,6 +192,12 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 	var chorus_vents := {}
 	var chorus_gas_count := 0
 	var calm_violations := 0
+	# Issue 4135, every faction: the lead core cards, each follow-on seam card, and the Chorus ruptures by torn piece.
+	var lead_cards: Array = []
+	var seam_cards: Array = []
+	var rupture_pieces := {}
+	var rupture_count := 0
+	var cut_events: Array = []
 	var atlas_binding_errors: Array[String] = []
 
 	var steps := int(sim_seconds * 60.0)
@@ -203,6 +210,7 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 		_collect_nodes(fx, all_meshes)
 		var wrecks: Array = fx.dstate.get("wrecks", []) as Array
 		var wreck_nodes: Array = wrecks[0].get("nodes", []) as Array if not wrecks.is_empty() else []
+		if not wrecks.is_empty(): cut_events = wrecks[0].get("cut_events", [])
 
 		for mi in all_meshes:
 			if not mi.visible:
@@ -251,6 +259,18 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 						var calm_i := float(mat.get_shader_parameter("calm_intensity"))
 						if sf < 0.5 or (calm_i > 0.0 and inten > calm_i + 0.05):
 							calm_violations += 1
+
+				var card_role := str(mi.get_meta("death_vfx_role", ""))
+				# The lead blast is the full-size core card; the tell pops and late secondaries share its role at a smaller beat.
+				if card_role == "meridian_split" or (card_role == "death_core" and float(mi.get_meta("death_core_beat", 0.0)) >= 0.99):
+					lead_cards.append(fx.now)
+				elif card_role in ["seam_break_blast", "seam_snap_blast"]:
+					seam_cards.append({"seam": int(mi.get_meta("death_vfx_seam_index", -1)), "role": card_role, "t": fx.now,
+						"asset": vfx_asset, "soft": mat != null and float(mat.get_shader_parameter("soft_flash")) >= 0.99,
+						"on_piece": mi.get_parent() in wreck_nodes})
+				elif card_role == "chorus_rupture":
+					rupture_count += 1
+					rupture_pieces[mi.get_parent().get_instance_id()] = mi.get_parent() in wreck_nodes
 
 				if faction == "chorus" and vfx_asset == "death_chorus_ichor":
 					chorus_vents[int(mi.get_meta("death_vfx_vent_index", -1))] = true
@@ -357,7 +377,64 @@ func _run_faction_death(faction: String, quality := "high", reduce_flashing := f
 		"chorus_gas_count": chorus_gas_count,
 		"calm_violations": calm_violations,
 		"atlas_binding_errors": atlas_binding_errors,
+		"lead_cards": lead_cards,
+		"seam_cards": seam_cards,
+		"rupture_pieces": rupture_pieces,
+		"rupture_count": rupture_count,
+		"cut_events": cut_events,
+		"opened_seams": (plan.get("breaks", []) as Array).size(),
 	}
+
+
+# Issue 4135: one blast for every seam that opened, in the faction's own baked picture. The lead one is the death's counted
+# flash; the rest are soft, ride a torn piece and follow as a quick ripple (Glasswrights: as each pane lets go).
+func _check_seam_blasts(faction: String, tag: String, res: Dictionary) -> void:
+	var opened := int(res["opened_seams"])
+	var lead: Array = res["lead_cards"]
+	var cards: Array = res["seam_cards"]
+	var profile: Dictionary = BREAKUP.of(faction)
+	if bool(profile["organic"]):
+		# Torn faces rupture on their own pieces and nothing chains along the hull.
+		var ruptures := int(res["rupture_count"])
+		var seated: bool = not (res["rupture_pieces"] as Dictionary).values().has(false)
+		_check(opened >= 1 and ruptures >= opened + 1 and (res["rupture_pieces"] as Dictionary).size() == ruptures and seated,
+			"%s %s: every torn piece ruptures on its own face (%d ruptures on %d pieces, %d seams)" % [
+				faction, tag, ruptures, (res["rupture_pieces"] as Dictionary).size(), opened])
+		_check((res["chorus_vents"] as Dictionary).size() == ruptures and cards.is_empty() and lead.is_empty(),
+			"%s %s: one ichor vent per torn face (%d) and no chain blasts (%d)" % [
+				faction, tag, (res["chorus_vents"] as Dictionary).size(), cards.size()])
+		return
+	var lead_at := float(lead[0]) if not lead.is_empty() else INF
+	var follow: Array = []
+	var seams := {}
+	for card: Dictionary in cards:
+		seams[int(card["seam"])] = true
+		if lead.is_empty() and float(card["t"]) < lead_at: lead_at = float(card["t"])
+	for card: Dictionary in cards:
+		if not lead.is_empty() or float(card["t"]) > lead_at + 0.001: follow.append(card)
+	_check(opened >= 2 and follow.size() == opened - 1 and cards.size() + lead.size() == opened and seams.size() == cards.size(),
+		"%s %s: %d blasts for %d opened seams, one each (follow-on %d): %s" % [
+			faction, tag, cards.size() + lead.size(), opened, follow.size(), str(cards)])
+	var own := true
+	var timed := true
+	var gaps: PackedStringArray = []
+	for i in follow.size():
+		var card: Dictionary = follow[i]
+		own = own and str(card["asset"]) == str(profile["asset"]) and bool(card["soft"]) and bool(card["on_piece"])
+		var after := float(card["t"]) - lead_at
+		gaps.append("%.2f s" % after)
+		if str(card["role"]) == "seam_snap_blast": continue
+		if str(profile["stagger"]) == "panes":
+			# on the frame a pane let go, and not with the lead blast
+			var on_pane := false
+			for ev: Dictionary in res["cut_events"]:
+				on_pane = on_pane or absf(float(ev["t"]) - float(card["t"])) < 0.035
+			timed = timed and on_pane
+		else:
+			timed = timed and absf(after - BREAKUP.RIPPLE_S * float(i + 1)) < 0.035
+	_check(own, "%s %s: follow-on seams draw %s, soft, riding a torn piece" % [faction, tag, str(profile["asset"])])
+	_check(timed, "%s %s: follow-on seams go off %s (%s after the lead)" % [faction, tag,
+		"with their panes" if str(profile["stagger"]) == "panes" else "about 0.1 s apart", ", ".join(gaps)])
 
 
 func _verify_flash_budget_saturation() -> void:
@@ -379,7 +456,7 @@ func _verify_flash_budget_saturation() -> void:
 	var s_mer = _make_ship(fx, world, "budget_meridian", "meridian")
 	var tl := DEATH.DeathTimeline.new(true, 2, "cruiser", "blast")
 
-	# 1. Sunward _sunward_extra_seam_blast with all 3 flash slots filled -> soft card + unbooked soft light.
+	# 1. Sunward _extra_seam_blast with all 3 flash slots filled -> soft card + unbooked soft light.
 	var piece_nd := Node3D.new()
 	piece_nd.set_meta("piece_i", 1)
 	piece_nd.set_meta("piece_cen", Vector3(4.0, 0.0, 0.0))
@@ -388,7 +465,7 @@ func _verify_flash_budget_saturation() -> void:
 	fx._flashes = PackedFloat64Array([fx.now - 0.70, fx.now - 0.45, fx.now - 0.20])
 	var ref_before := fx._refused.size()
 	var lev_before := fx._lev.size()
-	DEATH._sunward_extra_seam_blast(fx, s_sun, weakref(piece_nd), Vector3(0.0, 1.5, 0.0),
+	DEATH._extra_seam_blast(fx, s_sun, weakref(piece_nd), Vector3(0.0, 1.5, 0.0),
 		Vector3.RIGHT, Color(1.0, 0.55, 0.15), tl, 1)
 	var break_card: MeshInstance3D = null
 	for ch in piece_nd.get_children():
@@ -400,8 +477,8 @@ func _verify_flash_budget_saturation() -> void:
 		and float(break_mat.get_shader_parameter("intensity")) <= float(break_mat.get_shader_parameter("calm_intensity")) + 0.01
 	var break_light_ok := fx._lev.size() == lev_before + 1 \
 		and bool(fx._lev[lev_before][7]) == false and int(fx._lev[lev_before][5]) == 3
-	_check(fx._refused.size() == ref_before + 1 and break_soft_ok and break_light_ok,
-		"flash budget saturated (3 slots): Sunward break blast falls back to soft card + unbooked shape=3 light")
+	_check(fx._refused.size() == ref_before and break_soft_ok and break_light_ok,
+		"flash budget saturated (3 slots): a follow-on seam blast never asks for a slot, soft card + unbooked shape=3 light")
 
 	# 2. Sunward late _snap with all 3 flash slots filled -> soft seam_snap_blast card.
 	var parent_nd := Node3D.new()
@@ -437,8 +514,8 @@ func _verify_flash_budget_saturation() -> void:
 	var snap_soft_ok := snap_mat != null \
 		and float(snap_mat.get_shader_parameter("soft_flash")) >= 0.99 \
 		and float(snap_mat.get_shader_parameter("intensity")) <= float(snap_mat.get_shader_parameter("calm_intensity")) + 0.01
-	_check(fx._refused.size() == ref_before + 1 and snap_soft_ok,
-		"flash budget saturated (3 slots): Sunward late snap falls back to soft card")
+	_check(fx._refused.size() == ref_before and snap_soft_ok,
+		"flash budget saturated (3 slots): a late snap never asks for a slot, soft card")
 
 	# 3. Meridian tell_beat with all 3 flash slots filled -> soft meridian_pop card + unbooked soft light.
 	var prior_ids := {}
@@ -616,8 +693,9 @@ func _verify_meridian_split_single_booking() -> void:
 
 
 func _verify_flash_window_overlap_accounting() -> void:
-	# Verify Meridian tell_beat/split and Sunward extra seam blast / late snap remember their capped footprint
-	# across their full bright lifetime at 1080p so a later overlapping near-limit flash at t + 0.25s is accounted cleanly.
+	# Verify Meridian tell_beat/split remember their capped footprint across their full bright lifetime at 1080p so a later
+	# overlapping near-limit flash at t + 0.25s is accounted cleanly. The follow-on seam blasts (the break ripple and the
+	# late snap) are soft for every faction since issue 4135: they draw, and they spend no slot and no area.
 	var cases := ["meridian_tell", "meridian_split", "sunward_break", "sunward_snap"]
 	for case_name in cases:
 		var vp := SubViewport.new()
@@ -670,7 +748,7 @@ func _verify_flash_window_overlap_accounting() -> void:
 			piece_nd.set_meta("piece_cen", Vector3.ZERO)
 			fx.phys_root.add_child(piece_nd)
 			piece_nd.global_position = Vector3.ZERO
-			DEATH._sunward_extra_seam_blast(fx, s_sb, weakref(piece_nd), probe_p,
+			DEATH._extra_seam_blast(fx, s_sb, weakref(piece_nd), probe_p,
 				Vector3.RIGHT, Color(1.0, 0.55, 0.15), tl, 1)
 			for ch in piece_nd.get_children():
 				if ch is MeshInstance3D and str(ch.get_meta("death_vfx_role", "")) == "seam_break_blast":
@@ -703,6 +781,16 @@ func _verify_flash_window_overlap_accounting() -> void:
 					card = ch as MeshInstance3D
 
 		var mat := card.material_override as ShaderMaterial if card != null else null
+		if case_name.begins_with("sunward_"):
+			_check(mat != null and float(mat.get_shader_parameter("soft_flash")) >= 0.99 and fx._flashes.is_empty()
+				and fx.flash_cands.is_empty() and fx.flash_area_log.is_empty() and fx._refused.is_empty(),
+				"overlap accounting [%s]: soft card, no slot, no area, no refusal (slots=%d areas=%d)" % [
+					case_name, fx._flashes.size(), fx.flash_cands.size()])
+			fx.release()
+			vp.queue_free()
+			await process_frame
+			await process_frame
+			continue
 		var card_life := float(mat.get_shader_parameter("lifetime")) if mat != null else 0.0
 		var card_cap := float(mat.get_shader_parameter("max_extent")) if mat != null else 0.0
 		var cand_life := float(fx.flash_cands[0][1]) if fx.flash_cands.size() == 1 else -1.0
@@ -799,7 +887,7 @@ func _verify_behind_camera_no_slot_spend() -> void:
 	piece_nd.set_meta("piece_cen", Vector3.ZERO)
 	fx.phys_root.add_child(piece_nd)
 	piece_nd.global_position = behind_p
-	DEATH._sunward_extra_seam_blast(fx, s_sun, weakref(piece_nd), Vector3.ZERO,
+	DEATH._extra_seam_blast(fx, s_sun, weakref(piece_nd), Vector3.ZERO,
 		Vector3.RIGHT, Color(1.0, 0.55, 0.15), tl, 1)
 	var slots_after_all := fx._flashes.size()
 	var cands_after_all := fx.flash_cands.size()
@@ -1172,7 +1260,8 @@ func _run() -> void:
 		"meridian": ["death_meridian_arc_blast"],
 	}
 	for fac in expected_by_faction:
-		var res := await _run_faction_death(fac, "high", false, "three" if fac == "sunward" else "")
+		var res := await _run_faction_death(fac, "high", false, "three")
+		_check_seam_blasts(fac, "high", res)
 		var vfx: Dictionary = res["vfx_assets"]
 		for want_asset in expected_by_faction[fac]:
 			_check(int(vfx.get(want_asset, 0)) >= 1,
@@ -1193,6 +1282,12 @@ func _run() -> void:
 				and int(res["sunward_hazy_secondaries"]) == 0,
 				"voidsworn multi-seam (three): crisp seam-anchored secondaries (%d) with zero off-seam (%d) or hazy puffs (%d)" % [
 					int(res["sunward_secondary_count"]), int(res["sunward_off_seam_count"]), int(res["sunward_hazy_secondaries"])])
+
+	# 1b. A joint that holds through the split still goes off when it lets go, for a faction that never did before 4135.
+	var hull_late := await _run_faction_death("hullbreakers", "high", false, "late", [-4.0, 4.0], 4.5)
+	_check_seam_blasts("hullbreakers", "late snap", hull_late)
+	_check((hull_late["seam_cards"] as Array).size() == 1 and str(hull_late["seam_cards"][0]["role"]) == "seam_snap_blast",
+		"hullbreakers late: the held joint's blast waits for its snap (%s)" % str(hull_late["seam_cards"]))
 
 	# 2. Sunward late breakup: seam 0 opens at split, seam 1 opens at late snap (both get seam-anchored blasts!).
 	var sun_late := await _run_faction_death("sunward", "high", false, "late", [-4.0, 4.0], 4.5)
