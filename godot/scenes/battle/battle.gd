@@ -1285,7 +1285,7 @@ func _start_opening() -> void:
 	opening_framed = _fits_open(pts, regions)
 	opening = true
 	var g := _gen
-	var tm := get_tree().create_timer(OPEN_HOLD)
+	var tm := get_tree().create_timer(OPEN_HOLD, false)
 	while opening and not quitting and is_inside_tree() and tm.time_left > 0.0:
 		await get_tree().process_frame
 		if _stale(g):
@@ -1296,7 +1296,7 @@ func _start_opening() -> void:
 	if opening and rh != null and not quitting and is_inside_tree() and is_instance_valid(cam):
 		relay_glided = true
 		cam.glide(board.hex_world(rh.x, rh.y), RELAY_GLIDE, cam.home_r)
-		tm = get_tree().create_timer(RELAY_GLIDE + RELAY_HOLD)
+		tm = get_tree().create_timer(RELAY_GLIDE + RELAY_HOLD, false)
 		while opening and not quitting and is_inside_tree() and tm.time_left > 0.0:
 			await get_tree().process_frame
 			if _stale(g):
@@ -2529,21 +2529,26 @@ func _runner() -> void:
 		if _show_rules_halt():
 			busy = false
 			return
-		while hold and not _rules_halt_shown and not _stale(g):
+		while (hold or get_tree().paused) and not _rules_halt_shown and not _stale(g) and not quitting:
 			await get_tree().process_frame
-		if _stale(g):
+		if _stale(g) or quitting:
 			return
 		if _rules_halt_shown:
 			busy = false
 			return
 		if batches.is_empty():
 			if api.phase == "enemy" and not ended:
-				while _threat_busy and not _stale(g):
-					_worker_owns_rules()
+				while (_threat_busy or get_tree().paused) and not _stale(g) and not quitting:
+					if _threat_busy:
+						_worker_owns_rules()
 					await get_tree().process_frame
-				if _stale(g):
+				if _stale(g) or quitting:
 					return
 				var b = await _think()
+				if _stale(g) or quitting:
+					return
+				while not _stale(g) and not quitting and get_tree().paused:
+					await get_tree().process_frame
 				if _stale(g) or quitting:
 					return
 				if b != null:
@@ -3112,7 +3117,7 @@ func park_for_recovery() -> void:
 
 
 func wait(ms: float, skippable_cut := false) -> void:
-	var timer := get_tree().create_timer(maxf(ms, 1.0) / 1000.0 * speed)
+	var timer := get_tree().create_timer(maxf(ms, 1.0) / 1000.0 * speed, false)
 	if skippable_cut:
 		_shot_cut_timer = timer
 	await timer.timeout
@@ -3127,13 +3132,22 @@ const FX_WAIT_GRACE_S := 6.0
 func _await_fx(at: float, settled := Callable()) -> bool:
 	var effects = gfx
 	var gen := _gen
-	var deadline := Time.get_ticks_msec() + ceili((maxf(at - float(effects.now), 0.0) + FX_WAIT_GRACE_S) * 1000.0)
+	var limit_ms := ceili((maxf(at - float(effects.now), 0.0) + FX_WAIT_GRACE_S) * 1000.0)
+	var elapsed_ms := 0
+	var prev_ms := Time.get_ticks_msec()
 	while not _stale(gen) and is_instance_valid(effects) and gfx == effects:
+		var now_ms := Time.get_ticks_msec()
+		var tree := get_tree()
+		if tree != null and not tree.paused:
+			elapsed_ms += maxi(0, now_ms - prev_ms)
+		prev_ms = now_ms
 		if float(effects.now) >= at and (not settled.is_valid() or bool(settled.call())):
 			return true
-		if Time.get_ticks_msec() >= deadline:
+		if elapsed_ms >= limit_ms:
 			break
-		await get_tree().process_frame
+		if tree == null:
+			break
+		await tree.process_frame
 	return false
 
 
@@ -5142,7 +5156,7 @@ func _wait_volley(start: float, target: float, elapsed := 0.0) -> bool:
 		if not is_instance_valid(gfx):
 			return false
 		return await _await_fx(start + target)
-	await get_tree().create_timer(target - elapsed).timeout
+	await get_tree().create_timer(target - elapsed, false).timeout
 	return true
 
 
@@ -5383,7 +5397,7 @@ func _at_fx(at: float, f: Callable) -> void:
 	if gfx != null and gfx.has_method("later"):
 		gfx.later(float(gfx.now) + maxf(at, 0.0), guarded)
 	else:
-		get_tree().create_timer(maxf(at, 0.001)).timeout.connect(guarded)
+		get_tree().create_timer(maxf(at, 0.001), false).timeout.connect(guarded)
 
 
 # Issue 1211: one hit lands. Its HP and shield drop, its number rises (one running total per volley for shield, one for
@@ -5527,7 +5541,7 @@ func _schedule_impact(t_id, h: Dictionary, delay: float, L: float, shield_col: C
 	var tfac := str(VU.get(t_id, {}).get("fac", ""))
 	var tier := _sound_hit_tier(h)
 	var gen := _gen   # Duet on PR 3079: a hit timed in a battle that has ended (the kept stage moved on) lands nowhere
-	get_tree().create_timer(maxf(delay, 0.001)).timeout.connect(func() -> void:
+	get_tree().create_timer(maxf(delay, 0.001), false).timeout.connect(func() -> void:
 		if _stale(gen):
 			return
 		if land.is_empty():
@@ -5778,7 +5792,7 @@ func _kill_hold(core_id := "", group_ids: Array[String] = []) -> void:
 				hold = tail + (0.0 if reduce_motion else float(gfx.DEATH_SLOW_S))
 	kill_hold_until = game_t + hold
 	var gen := _gen   # Duet on PR 3079: a hold from a battle the kept stage has left never lets go of the next one's
-	get_tree().create_timer(hold).timeout.connect(func() -> void:
+	get_tree().create_timer(hold, false).timeout.connect(func() -> void:
 		if n == _kill_hold_n and not _stale(gen):
 			_kill_let_go())
 
@@ -5892,18 +5906,23 @@ func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void
 	# Start the tells in event order, not at the same instant. Each retains its own core timing
 	# and goes through the regular flash booking (including the hero reserve and soft fallback).
 	var stagger := minf(DEATH_STAGGER_S, DEATH_STAGGER_SPAN_S / (group.size() - 1))
-	var started_at := Time.get_ticks_usec() / 1000000.0
-	var ready_at := started_at
-	var next_at := started_at
+	var group_t := 0.0
+	var prev_us := Time.get_ticks_usec()
+	var ready_at := 0.0
+	var next_at := 0.0
 	for i in group.size():
 		if i > 0:
 			# A late frame can shorten the next gap, but cannot start two tells on the same frame.
-			var at := maxf(started_at + i * stagger, next_at)
+			var at := maxf(i * stagger, next_at)
 			while true:
 				await get_tree().process_frame
 				if _stale(gen):
 					return
-				if Time.get_ticks_usec() / 1000000.0 >= at:
+				var now_us := Time.get_ticks_usec()
+				if not get_tree().paused:
+					group_t += float(maxi(0, now_us - prev_us)) / 1000000.0
+				prev_us = now_us
+				if not get_tree().paused and group_t >= at:
 					break
 		var e := group[i]
 		var id: String = e["unit"]
@@ -5912,9 +5931,12 @@ func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void
 		_comms_kill(e, batch_view)
 		_deaths_left = maxi(_deaths_left - 1, 0)
 		var slow := id == focus_id and (not cined or hold_n == _kill_hold_n)
-		var launched_at := Time.get_ticks_usec() / 1000000.0
-		next_at = launched_at + minf(DEATH_MIN_STAGGER_S, stagger)
-		ready_at = maxf(ready_at, launched_at + _start_death(e, batch_view, slow))
+		var launch_us := Time.get_ticks_usec()
+		if not get_tree().paused:
+			group_t += float(maxi(0, launch_us - prev_us)) / 1000000.0
+		prev_us = launch_us
+		next_at = group_t + minf(DEATH_MIN_STAGGER_S, stagger)
+		ready_at = maxf(ready_at, group_t + _start_death(e, batch_view, slow))
 		if wrecked.has(id):
 			_lay_wreck(id)
 	if cined and hold_n == _kill_hold_n:
@@ -5922,7 +5944,13 @@ func _play_death_group(group: Array[Dictionary], batch_view: Dictionary) -> void
 			_kill_hold(focus_id, ids)
 		else:
 			_kill_hold()
-	while not _stale(gen) and (Time.get_ticks_usec() / 1000000.0 < ready_at or (cined and _kill_cut_holding())):
+	while not _stale(gen):
+		var now_us := Time.get_ticks_usec()
+		if not get_tree().paused:
+			group_t += float(maxi(0, now_us - prev_us)) / 1000000.0
+		prev_us = now_us
+		if not get_tree().paused and group_t >= ready_at and not (cined and _kill_cut_holding()):
+			break
 		await get_tree().process_frame
 
 
@@ -5958,7 +5986,7 @@ func _play_death(e: Dictionary, batch_view := {}) -> void:
 	if cined:
 		_kill_hold(str(e["unit"]) if gfx != null and gfx.has_method("death") else "")
 	if hold > 0.0:
-		await get_tree().create_timer(hold).timeout
+		await get_tree().create_timer(hold, false).timeout
 	# A single death keeps its original handoff. A group waits only after all its tells start.
 	while not _stale(gen) and cined and _kill_cut_holding():
 		await get_tree().process_frame
@@ -6048,7 +6076,7 @@ func _start_death(e: Dictionary, batch_view: Dictionary, slow: bool) -> float:
 	var dk := _enemy_pace_k() if not friend else 1.0
 	var hold := (0.68 if not sq else 0.25) * maxf(0.4, dk) * speed
 	var gen := _gen
-	get_tree().create_timer(hold).timeout.connect(func() -> void:
+	get_tree().create_timer(hold, false).timeout.connect(func() -> void:
 		if not _stale(gen) and is_instance_valid(sv) and sv.dead and not wrecked.has(id):
 			_park_dead_view(sv))
 	return hold
@@ -6157,9 +6185,16 @@ func _final_explosion_pending() -> bool:
 
 func _end_sound_after_explosion(win: bool, gen: int) -> void:
 	# The fracture worker or FX clock may never report a split. The result sound still gets its turn.
-	var deadline := Time.get_ticks_msec() + FINAL_EXPLOSION_WAIT_MS
-	while not _stale(gen) and Time.get_ticks_msec() < deadline and _final_explosion_pending():
+	var elapsed_ms := 0
+	var prev_ms := Time.get_ticks_msec()
+	while not _stale(gen) and elapsed_ms < FINAL_EXPLOSION_WAIT_MS and _final_explosion_pending():
 		await get_tree().process_frame
+		if _stale(gen):
+			return
+		var now_ms := Time.get_ticks_msec()
+		if not get_tree().paused:
+			elapsed_ms += maxi(0, now_ms - prev_ms)
+		prev_ms = now_ms
 	_play_result_sound(win, gen)
 
 
@@ -6250,7 +6285,7 @@ func _end_flow() -> void:
 	if not withdrawal:
 		_end_sound_after_explosion(win, g)
 	hud.banner(heading, Color("#ff8a3a") if win else Color("#ff8a72"), 1.6)
-	await get_tree().create_timer(1.2).timeout
+	await get_tree().create_timer(1.2, false).timeout
 	if _stale(g):
 		return
 	var tally := end_tally(V)
@@ -9173,7 +9208,7 @@ func _auto_end(id: String) -> void:
 	_refresh_ui()
 	var g := _gen
 	var order_round := int(V.get("round", 0))
-	await get_tree().create_timer(0.8).timeout
+	await get_tree().create_timer(0.8, false).timeout
 	if not _stale(g):
 		_auto_end_finish(id, order_round)
 
@@ -9229,11 +9264,16 @@ func _wings_together(evs: Array, i: int, pre: Dictionary) -> void:
 		ids.append(evs[k]["unit"])
 		_play_move(evs[k]["unit"], evs[k]["path"], false)   # not awaited: the burns overlap
 	wings_together.emit(ids.size())
-	var t0 := Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 12000:
+	var elapsed_ms := 0
+	var prev_ms := Time.get_ticks_msec()
+	while elapsed_ms < 12000:
 		await get_tree().process_frame
 		if _stale(gen):
 			return
+		var now_ms := Time.get_ticks_msec()
+		if not get_tree().paused:
+			elapsed_ms += maxi(0, now_ms - prev_ms)
+		prev_ms = now_ms
 		var any := false
 		for id in ids:
 			var sv = views.get(id)
@@ -9313,7 +9353,7 @@ func _arrive(list: Array) -> void:
 		hud.toast("Enemy reinforcements: %s %s arrived." % [names, "has" if list.size() == 1 else "have"])
 	var keep := {"t": cam.t}
 	cam.glide(c, 1.0)
-	await get_tree().create_timer(1.6).timeout
+	await get_tree().create_timer(1.6, false).timeout
 	if _stale(gen):
 		return
 	if follow or mine.is_empty():
@@ -12260,6 +12300,8 @@ func park_stage() -> void:
 # WorldEnvironment out of the tree, so freeing the stage (the quit, or a stage dropped for other settings) does not free
 # it with the children. Free it here, with its Environment, Sky and their GPU resources.
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_UNPAUSED:
+		last_progress = Time.get_ticks_msec() / 1000.0
 	if what == NOTIFICATION_PREDELETE and _world_environment != null and is_instance_valid(_world_environment) \
 			and _world_environment.get_parent() == null:
 		_world_environment.free()

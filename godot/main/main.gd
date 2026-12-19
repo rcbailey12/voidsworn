@@ -146,6 +146,8 @@ func quit_clean(code := 0, route := "menu") -> void:
 	if campaign != null and is_instance_valid(campaign):
 		campaign.queue_free()
 	if playtest_notes != null and is_instance_valid(playtest_notes):
+		if playtest_notes.has_method("cancel_note"):
+			playtest_notes.cancel_note()
 		playtest_notes.queue_free()
 		playtest_notes = null
 	if is_instance_valid(_retired):
@@ -214,6 +216,11 @@ func _notification(what: int) -> void:
 
 
 func _exit_tree() -> void:
+	if playtest_notes != null and is_instance_valid(playtest_notes):
+		if playtest_notes.has_method("cancel_note"):
+			playtest_notes.cancel_note()
+		playtest_notes.queue_free()
+		playtest_notes = null
 	_cancel_showcase_staging()
 	if _fx_common_prefetched:
 		_fx_common_prefetched = false
@@ -382,7 +389,7 @@ func _finish_launch(prefetch := false) -> void:
 
 
 func _mount_playtest_notes() -> void:
-	if quitting or bot_mode or args.has("check-export") or is_instance_valid(playtest_notes):
+	if quitting or bot_mode or args.has("check-export") or not is_inside_tree() or is_queued_for_deletion() or is_instance_valid(playtest_notes):
 		return
 	if not ResourceLoader.exists(PLAYTEST_NOTES_SCRIPT):
 		return
@@ -395,7 +402,13 @@ func _mount_playtest_notes() -> void:
 	playtest_notes.name = "PlaytestNotes"
 	if "main" in playtest_notes:
 		playtest_notes.set("main", self)
-	add_child(playtest_notes)
+	# Mount as the last child of SceneTree.root (after Main) so reverse-DFS _input delivers
+	# F9 and modal keys to PlaytestNotes BEFORE Battle, Title, Campaign or KeyBindingsDrawer.
+	var tree := get_tree()
+	var host: Node = tree.root if tree != null and tree.root != null else self
+	host.add_child(playtest_notes)
+	if host.get_child_count() > 1:
+		host.move_child(playtest_notes, host.get_child_count() - 1)
 
 
 func _prefetch_launch() -> void:

@@ -8,6 +8,7 @@ const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const GS := preload("res://ui/theme/glass_shell.gd")
 const T3 := preload("res://ui/theme/t3_kit.gd")
 const ModalFocus := preload("res://ui/theme/modal_focus.gd")
+const Provenance := preload("res://tools/picture_provenance.gd")
 
 const TAGS := ["Bug", "Visual", "Audio", "Feel", "UI"]
 const LAYER_INDEX := 120
@@ -29,6 +30,7 @@ var main: Node = null
 var capture_image_override: Callable = Callable()
 
 var _is_open := false
+var _opening := false
 var _prev_paused := false
 var _prev_focus: WeakRef = null
 var _focus_trap: Node = null
@@ -56,6 +58,8 @@ var _title_lbl: Label = null
 var _subtitle_lbl: Label = null
 var _tag_buttons := {}
 var _text_edit: TextEdit = null
+var _error_lbl: Label = null
+var _error_text := ""
 var _cancel_btn: Button = null
 var _save_btn: Button = null
 
@@ -86,8 +90,9 @@ func _exit_tree() -> void:
 	_pending_context.clear()
 	_toast_active = false
 	set_process(false)
-	if _is_open:
+	if _is_open or _opening:
 		_is_open = false
+		_opening = false
 		var tree := get_tree()
 		if tree != null:
 			tree.paused = _prev_paused
@@ -122,6 +127,14 @@ func get_card() -> PanelContainer:
 	return _card
 
 
+func get_error_label() -> Label:
+	return _error_lbl
+
+
+func get_error_text() -> String:
+	return _error_text
+
+
 func is_toast_visible() -> bool:
 	return _toast_active and _toast_panel != null and is_instance_valid(_toast_panel) and _toast_panel.visible
 
@@ -133,6 +146,12 @@ func _input(event: InputEvent) -> void:
 	if not ke.pressed:
 		return
 	var plain_f9 := ke.keycode == KEY_F9 and not ke.ctrl_pressed and not ke.alt_pressed and not ke.shift_pressed and not ke.meta_pressed
+	if _opening:
+		if plain_f9 or ke.keycode == KEY_ESCAPE:
+			var vp_wait := get_viewport()
+			if vp_wait != null:
+				vp_wait.set_input_as_handled()
+		return
 	if not _is_open:
 		if plain_f9 and not ke.echo:
 			var vp := get_viewport()
@@ -197,12 +216,16 @@ func open_note() -> void:
 	if _is_open:
 		_focus_text_edit()
 		return
+	if _opening:
+		return
 	var vp := get_viewport()
 	var tree := get_tree()
 	if vp == null or tree == null:
 		return
-	# Step 1: Capture clean framebuffer BEFORE any popup becomes visible.
-	_pending_image = _capture_pre_popup_image()
+	# Step 1: Hide any visible Saved toast BEFORE capturing the framebuffer so rapid repeat F9
+	# captures never include the toast.
+	var had_toast := is_toast_visible()
+	_hide_toast()
 	var vs := vp.get_visible_rect().size
 	_pending_window_size = Vector2i(int(round(vs.x)), int(round(vs.y)))
 	# Step 2: Snapshot live context immediately at the F9 moment.
@@ -218,8 +241,18 @@ func open_note() -> void:
 	else:
 		_prev_focus = null
 	tree.paused = true
-	_hide_toast()
-	# Step 4: Build or sync modal UI at the current window size and UI scale.
+	# In windowed rendering, wait one drawn frame after hiding an active toast so it clears from the framebuffer.
+	if had_toast and DisplayServer.get_name() != "headless" and DisplayServer.window_can_draw() and RenderingServer.render_loop_enabled and not capture_image_override.is_valid():
+		_opening = true
+		await RenderingServer.frame_post_draw
+		if not _opening:
+			return
+		_opening = false
+		if not is_inside_tree() or is_queued_for_deletion():
+			return
+	# Step 4: Capture clean framebuffer BEFORE the modal popup becomes visible.
+	_pending_image = _capture_pre_popup_image()
+	# Step 5: Build or sync modal UI at the current window size and UI scale.
 	_ensure_modal_ui(false)
 	_selected_tags.clear()
 	for tag in TAGS:
@@ -227,6 +260,7 @@ func open_note() -> void:
 		if btn != null and is_instance_valid(btn):
 			btn.set_pressed_no_signal(false)
 			_style_tag_button(btn, false)
+	_clear_modal_error()
 	if _subtitle_lbl != null and is_instance_valid(_subtitle_lbl):
 		_subtitle_lbl.text = _pending_subtitle
 	if _text_edit != null and is_instance_valid(_text_edit):
@@ -241,6 +275,12 @@ func open_note() -> void:
 
 
 func cancel_note() -> void:
+	if _opening:
+		_opening = false
+		var tree := get_tree()
+		if tree != null:
+			tree.paused = _prev_paused
+		return
 	if not _is_open:
 		return
 	_close_modal(false)
@@ -248,34 +288,69 @@ func cancel_note() -> void:
 
 func save_note() -> Dictionary:
 	if not _is_open:
-		return {}
+		return {"ok": false, "error": "modal is not open", "record": {}}
 	var raw_text := _text_edit.text if (_text_edit != null and is_instance_valid(_text_edit)) else ""
 	var cleaned_text := raw_text.strip_edges()
 	var tags := _active_tags()
 	if cleaned_text.is_empty() and tags.is_empty():
 		cleaned_text = QUICK_BOOKMARK_TEXT
+	_clear_modal_error()
 	var session_info := _ensure_session_dir()
 	var session_dir: String = str(session_info.get("dir", ""))
-	if session_dir.is_empty():
-		push_warning("[playtest_notes] Could not create playtest notes directory; note not written.")
-		_close_modal(false)
-		return {}
-	_note_index += 1
-	var note_id := "note_%03d" % _note_index
+	if not bool(session_info.get("ok", false)) or session_dir.is_empty():
+		var dir_err := str(session_info.get("error", "could not create playtest notes directory"))
+		push_warning("[playtest_notes] %s; note not written." % dir_err)
+		_show_modal_error("Could not save note: %s. Fix and retry or press Esc." % dir_err)
+		return {"ok": false, "error": dir_err, "record": {}}
+	var candidate_index := _note_index + 1
+	var write_res := _write_note_files(session_dir, candidate_index, tags, cleaned_text)
+	if not bool(write_res.get("ok", false)):
+		var write_err := str(write_res.get("error", "write failed"))
+		push_warning("[playtest_notes] Save failed: %s" % write_err)
+		_show_modal_error("Could not save note: %s. Fix and retry or press Esc." % write_err)
+		return {"ok": false, "error": write_err, "record": {}}
+	var record: Dictionary = write_res.get("record", {})
+	_note_index = candidate_index
+	var saved_index := _note_index
+	var saved_session := _session_name
+	_close_modal(true)
+	_show_toast("Saved note #%d" % saved_index, "playtest_notes/%s" % saved_session)
+	note_saved.emit(record)
+	return {"ok": true, "error": "", "record": record}
+
+
+func _write_note_files(session_dir: String, candidate_index: int, tags: Array[String], cleaned_text: String) -> Dictionary:
+	var note_id := "note_%03d" % candidate_index
+	var json_path := session_dir.path_join(note_id + ".json")
+	var md_path := session_dir.path_join("notes.md")
+	if DirAccess.dir_exists_absolute(json_path):
+		return {"ok": false, "error": "cannot write %s.json (path is a directory)" % note_id, "record": {}}
+	if DirAccess.dir_exists_absolute(md_path):
+		return {"ok": false, "error": "cannot write notes.md (path is a directory)", "record": {}}
+	if FileAccess.file_exists(md_path):
+		var probe_md := FileAccess.open(md_path, FileAccess.READ)
+		if probe_md == null:
+			return {"ok": false, "error": "could not read existing notes.md", "record": {}}
+		probe_md.close()
 	var ts_utc := Time.get_datetime_string_from_system(true) + "Z"
 	var ts_local := Time.get_datetime_string_from_system(false)
 	var screenshot_file := ""
+	var png_path := ""
+	var wrote_png := false
 	if _pending_image != null and not _pending_image.is_empty():
 		var png_name := note_id + ".png"
-		var png_path := session_dir.path_join(png_name)
-		var save_err := _pending_image.save_png(png_path)
-		if save_err == OK:
-			screenshot_file = png_name
-		else:
-			push_warning("[playtest_notes] Failed to save screenshot %s (err %d)" % [png_path, save_err])
+		png_path = session_dir.path_join(png_name)
+		if DirAccess.dir_exists_absolute(png_path):
+			return {"ok": false, "error": "cannot write %s (path is a directory)" % png_name, "record": {}}
+		var use_footer := _pending_image.get_height() < 160
+		var save_err := Provenance.save_png(_pending_image, png_path, Provenance.capture_stage(), use_footer)
+		if save_err != OK:
+			return {"ok": false, "error": "could not save screenshot %s (err %d)" % [png_name, save_err], "record": {}}
+		screenshot_file = png_name
+		wrote_png = true
 	var record := {
 		"id": note_id,
-		"index": _note_index,
+		"index": candidate_index,
 		"timestamp_utc": ts_utc,
 		"timestamp_local": ts_local,
 		"tags": tags,
@@ -286,27 +361,51 @@ func save_note() -> Dictionary:
 		"settings": _collect_settings_subset(),
 		"context": _pending_context.duplicate(true),
 	}
-	var json_path := session_dir.path_join(note_id + ".json")
 	var json_text := JSON.stringify(record, "  ") + "\n"
 	if not _write_text_atomic(json_path, json_text):
-		push_warning("[playtest_notes] Failed to write %s" % json_path)
-	var md_path := session_dir.path_join("notes.md")
-	_append_markdown_entry(md_path, record, _pending_subtitle)
+		_cleanup_failed_note_artifacts(png_path if wrote_png else "", "")
+		return {"ok": false, "error": "could not write %s.json" % note_id, "record": {}}
+	var md_res := _append_markdown_entry(md_path, record, _pending_subtitle)
+	if not bool(md_res.get("ok", false)):
+		_cleanup_failed_note_artifacts(png_path if wrote_png else "", json_path)
+		return {"ok": false, "error": str(md_res.get("error", "could not write notes.md")), "record": {}}
 	if not _notes_root.is_empty():
 		var latest_path := _notes_root.path_join("LATEST_SESSION.txt")
-		_write_text_atomic(latest_path, session_dir + "\n")
-	var saved_index := _note_index
-	var saved_session := _session_name
-	_close_modal(true)
-	_show_toast("Saved note #%d" % saved_index, "playtest_notes/%s" % saved_session)
-	note_saved.emit(record)
-	return record
+		if not _write_text_atomic(latest_path, session_dir + "\n"):
+			push_warning("[playtest_notes] Failed to update %s" % latest_path)
+	return {"ok": true, "error": "", "record": record}
+
+
+static func _cleanup_failed_note_artifacts(png_path: String, json_path: String) -> void:
+	if not json_path.is_empty() and FileAccess.file_exists(json_path):
+		DirAccess.remove_absolute(json_path)
+	if not png_path.is_empty():
+		if FileAccess.file_exists(png_path):
+			DirAccess.remove_absolute(png_path)
+		var sidecar := png_path + ".provenance.json"
+		if FileAccess.file_exists(sidecar):
+			DirAccess.remove_absolute(sidecar)
+
+
+func _show_modal_error(msg: String) -> void:
+	_error_text = msg
+	if _error_lbl != null and is_instance_valid(_error_lbl):
+		_error_lbl.text = msg
+		_error_lbl.visible = not msg.is_empty()
+
+
+func _clear_modal_error() -> void:
+	_error_text = ""
+	if _error_lbl != null and is_instance_valid(_error_lbl):
+		_error_lbl.text = ""
+		_error_lbl.visible = false
 
 
 func _close_modal(saved: bool) -> void:
 	_is_open = false
 	_pending_image = null
 	_pending_context.clear()
+	_clear_modal_error()
 	_detach_focus_trap()
 	if _text_edit != null and is_instance_valid(_text_edit) and _text_edit.has_focus():
 		_text_edit.release_focus()
@@ -342,7 +441,7 @@ func _detach_focus_trap() -> void:
 func _capture_pre_popup_image() -> Image:
 	if capture_image_override.is_valid():
 		var injected = capture_image_override.call()
-		if injected is Image and not (injected as Image).is_empty():
+		if injected != null and is_instance_valid(injected) and injected is Image and not (injected as Image).is_empty():
 			return injected as Image
 		return null
 	if DisplayServer.get_name() == "headless":
@@ -378,16 +477,19 @@ func _ensure_modal_ui(preserve_draft: bool) -> void:
 		return
 	var saved_text := ""
 	var saved_tags := {}
+	var saved_error := ""
 	if preserve_draft:
 		if _text_edit != null and is_instance_valid(_text_edit):
 			saved_text = _text_edit.text
 		saved_tags = _selected_tags.duplicate()
+		saved_error = _error_text
 	var was_open := _is_open
 	if _modal_root != null and is_instance_valid(_modal_root):
 		_detach_focus_trap()
 		remove_child(_modal_root)
 		_modal_root.queue_free()
 	_modal_root = null
+	_error_lbl = null
 	_tag_buttons.clear()
 	_built_vs = vs
 	_built_k = k
@@ -405,6 +507,8 @@ func _ensure_modal_ui(preserve_draft: bool) -> void:
 			if btn != null and is_instance_valid(btn):
 				btn.set_pressed_no_signal(active)
 				_style_tag_button(btn, active)
+		if not saved_error.is_empty():
+			_show_modal_error(saved_error)
 		if was_open:
 			_modal_root.visible = true
 			_focus_trap = ModalFocus.attach(_modal_root, _text_edit)
@@ -517,6 +621,18 @@ func _build_modal_ui(vs: Vector2) -> void:
 	_text_edit.add_theme_stylebox_override("focus", UiF2.focus_box(_k))
 	col.add_child(_text_edit)
 
+	_error_lbl = Label.new()
+	_error_lbl.name = "ErrorLabel"
+	_error_lbl.text = ""
+	_error_lbl.visible = false
+	_error_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_error_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_error_lbl.add_theme_font_override("font", GS.sheet_body())
+	_error_lbl.add_theme_font_size_override("font_size", px(17.0))
+	_error_lbl.add_theme_color_override("font_color", T3.colour(&"danger"))
+	_error_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_error_lbl)
+
 	var footer := HBoxContainer.new()
 	footer.name = "Footer"
 	footer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -568,6 +684,16 @@ func _style_tag_button(btn: Button, active: bool) -> void:
 		btn.add_theme_color_override("font_pressed_color", UiF2.EMBER_CORE)
 		btn.add_theme_color_override("font_hover_pressed_color", UiF2.TEXT_BRIGHT)
 	else:
+		var pressed_box := T3.art_box("t3_cmd_pressed", _k)
+		if btn.has_meta("t3_boxes"):
+			var boxes = btn.get_meta("t3_boxes")
+			if boxes is Dictionary:
+				(boxes as Dictionary)["pressed"] = pressed_box
+				(boxes as Dictionary)["hover_pressed"] = pressed_box
+		btn.remove_theme_stylebox_override("pressed")
+		btn.remove_theme_stylebox_override("hover_pressed")
+		btn.remove_theme_color_override("font_hover_color")
+		btn.remove_theme_color_override("font_hover_pressed_color")
 		btn.add_theme_color_override("font_color", T3.colour(&"text_quiet"))
 		btn.add_theme_color_override("font_pressed_color", UiF2.TEXT_BRIGHT)
 
@@ -715,14 +841,15 @@ static func resolve_notes_root() -> String:
 
 func _ensure_session_dir() -> Dictionary:
 	if not _session_dir.is_empty() and DirAccess.dir_exists_absolute(_session_dir):
-		return {"root": _notes_root, "dir": _session_dir, "name": _session_name}
+		return {"ok": true, "root": _notes_root, "dir": _session_dir, "name": _session_name, "error": ""}
+	var env_override := OS.get_environment("PLAYTEST_NOTES_DIR").strip_edges()
 	var primary_root := resolve_notes_root()
 	var fallback_root := _norm_dir(ProjectSettings.globalize_path("user://playtest_notes"))
 	var candidates: Array[String] = [primary_root]
-	if fallback_root != primary_root:
+	if env_override.is_empty() and fallback_root != primary_root:
 		candidates.append(fallback_root)
 	for root_dir in candidates:
-		if root_dir.is_empty():
+		if root_dir.is_empty() or FileAccess.file_exists(root_dir):
 			continue
 		if DirAccess.make_dir_recursive_absolute(root_dir) != OK:
 			continue
@@ -738,51 +865,53 @@ func _ensure_session_dir() -> Dictionary:
 		var chosen_name := base_name
 		var chosen_dir := root_dir.path_join(chosen_name)
 		var suffix := 2
-		while DirAccess.dir_exists_absolute(chosen_dir) and suffix < 1000:
+		while (DirAccess.dir_exists_absolute(chosen_dir) or FileAccess.file_exists(chosen_dir)) and suffix < 1000:
 			chosen_name = "%s_%d" % [base_name, suffix]
 			chosen_dir = root_dir.path_join(chosen_name)
 			suffix += 1
+		var existed_before := DirAccess.dir_exists_absolute(chosen_dir)
 		if DirAccess.make_dir_recursive_absolute(chosen_dir) != OK:
 			continue
-		# Verify writability before locking in this root.
+		# Verify writability before locking in this root; clean up newly created empty folder on failure.
 		var probe := chosen_dir.path_join(".write_probe.tmp")
 		var pf := FileAccess.open(probe, FileAccess.WRITE)
-		if pf == null:
+		var probe_ok := false
+		if pf != null:
+			pf.store_string("ok")
+			pf.flush()
+			probe_ok = pf.get_error() == OK
+			pf.close()
+			DirAccess.remove_absolute(probe)
+		if not probe_ok:
+			if FileAccess.file_exists(probe):
+				DirAccess.remove_absolute(probe)
+			if not existed_before:
+				DirAccess.remove_absolute(chosen_dir)
 			continue
-		pf.close()
-		DirAccess.remove_absolute(probe)
 		_notes_root = root_dir
 		_session_name = chosen_name
 		_session_dir = chosen_dir
-		return {"root": _notes_root, "dir": _session_dir, "name": _session_name}
-	return {"root": "", "dir": "", "name": ""}
+		return {"ok": true, "root": _notes_root, "dir": _session_dir, "name": _session_name, "error": ""}
+	return {"ok": false, "root": "", "dir": "", "name": "", "error": "could not create writable playtest notes folder"}
 
 
 static func _write_text_atomic(path: String, text: String) -> bool:
+	if DirAccess.dir_exists_absolute(path):
+		return false
 	var tmp := path + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_string(text)
 	f.flush()
-	var ok := f.get_error() == OK
+	var ok := f.get_error() == OK and f.get_length() == text.to_utf8_buffer().size()
 	f.close()
 	if not ok:
 		DirAccess.remove_absolute(tmp)
 		return false
 	if DirAccess.rename_absolute(tmp, path) != OK:
-		if FileAccess.file_exists(path):
-			DirAccess.remove_absolute(path)
-		if DirAccess.rename_absolute(tmp, path) != OK:
-			DirAccess.remove_absolute(tmp)
-			var direct := FileAccess.open(path, FileAccess.WRITE)
-			if direct == null:
-				return false
-			direct.store_string(text)
-			direct.flush()
-			var dok := direct.get_error() == OK
-			direct.close()
-			return dok
+		DirAccess.remove_absolute(tmp)
+		return false
 	return true
 
 
@@ -790,10 +919,19 @@ static func _sanitize_markdown(s: String) -> String:
 	return s.replace("\u2014", " - ").replace("\u2013", "-")
 
 
-func _append_markdown_entry(md_path: String, record: Dictionary, subtitle: String) -> void:
+func _append_markdown_entry(md_path: String, record: Dictionary, subtitle: String) -> Dictionary:
+	if DirAccess.dir_exists_absolute(md_path):
+		return {"ok": false, "error": "notes.md path is a directory"}
 	var existing := ""
 	if FileAccess.file_exists(md_path):
-		existing = FileAccess.get_file_as_string(md_path)
+		var rf := FileAccess.open(md_path, FileAccess.READ)
+		if rf == null:
+			return {"ok": false, "error": "could not read existing notes.md"}
+		existing = rf.get_as_text()
+		var read_err := rf.get_error()
+		rf.close()
+		if read_err != OK and read_err != ERR_FILE_EOF:
+			return {"ok": false, "error": "error reading existing notes.md"}
 	else:
 		existing = "# Playtest Notes Session %s\n\nStarted: %s (%s)\n" % [
 			_sanitize_markdown(_session_name),
@@ -821,7 +959,9 @@ func _append_markdown_entry(md_path: String, record: Dictionary, subtitle: Strin
 	lines.append("")
 	lines.append(_sanitize_markdown(str(record.get("text", ""))))
 	lines.append("")
-	_write_text_atomic(md_path, existing + "\n".join(PackedStringArray(lines)))
+	if not _write_text_atomic(md_path, existing + "\n".join(PackedStringArray(lines))):
+		return {"ok": false, "error": "could not write notes.md"}
+	return {"ok": true, "error": ""}
 
 
 # ---------------------------------------------------------------- Live state context collector
@@ -829,14 +969,12 @@ func _append_markdown_entry(md_path: String, record: Dictionary, subtitle: Strin
 static func _prop(obj: Variant, key: String, fallback: Variant = null) -> Variant:
 	if obj == null:
 		return fallback
-	if obj is Dictionary:
+	if typeof(obj) == TYPE_DICTIONARY:
 		var d := obj as Dictionary
 		if d.has(key) and d[key] != null:
 			return d[key]
 		return fallback
-	if obj is Object:
-		if not is_instance_valid(obj):
-			return fallback
+	if is_instance_valid(obj) and obj is Object:
 		if key in obj:
 			var v = obj.get(key)
 			return fallback if v == null else v
@@ -844,7 +982,28 @@ static func _prop(obj: Variant, key: String, fallback: Variant = null) -> Varian
 
 
 static func _valid_obj(v: Variant) -> bool:
-	return v != null and ((v is Object and is_instance_valid(v)) or v is Dictionary)
+	return v != null and (typeof(v) == TYPE_DICTIONARY or (is_instance_valid(v) and v is Object))
+
+
+static func _json_safe_scalar(v: Variant) -> Variant:
+	if v == null:
+		return null
+	if typeof(v) == TYPE_OBJECT:
+		if not is_instance_valid(v):
+			return null
+		var oid: Variant = _prop(v, "id", null)
+		if oid is String or oid is int or oid is float:
+			return oid
+		return str(v)
+	if v is Dictionary:
+		var d := v as Dictionary
+		var nid: Variant = d.get("id", d.get("uid", null))
+		if nid != null:
+			return _json_safe_scalar(nid)
+		return str(d)
+	if v is String or v is int or v is float or v is bool:
+		return v
+	return str(v)
 
 
 func _resolve_main() -> Variant:
@@ -881,7 +1040,7 @@ func collect_context(main_override: Variant = null) -> Dictionary:
 		var hud: Variant = _prop(b, "hud", null)
 		if _valid_obj(hud):
 			var menu_node: Variant = _prop(hud, "menu", null)
-			if menu_node is Control and is_instance_valid(menu_node) and (menu_node as Control).visible:
+			if menu_node != null and is_instance_valid(menu_node) and menu_node is Control and (menu_node as Control).visible:
 				b_screen = "menu"
 				b_ctx["menu_context"] = "battle_pause"
 		return {"screen": b_screen, "context": b_ctx}
@@ -950,9 +1109,14 @@ static func _collect_battle_context(b: Variant) -> Dictionary:
 	else:
 		ctx["seed"] = null
 
-	var map_name := str(cfg.get("map", b_args.get("map", "")))
-	if map_name.is_empty() and v.get("map") is Dictionary:
-		map_name = str((v["map"] as Dictionary).get("name", (v["map"] as Dictionary).get("kind", "")))
+	var map_name := ""
+	if v.get("map") is Dictionary:
+		var vm := v["map"] as Dictionary
+		map_name = str(vm.get("map", vm.get("name", vm.get("kind", ""))))
+	if map_name.is_empty() or map_name == "random":
+		var cfg_map := str(cfg.get("map", b_args.get("map", "")))
+		if not cfg_map.is_empty():
+			map_name = cfg_map
 	ctx["map"] = map_name
 
 	var terrain_val: Variant = v.get("terrain", null)
@@ -1047,7 +1211,7 @@ static func _collect_battle_context(b: Variant) -> Dictionary:
 	ctx["recent_log"] = _collect_battle_log(b)
 	var hud: Variant = _prop(b, "hud", null)
 	var end_block: Variant = _prop(hud, "end_block", null)
-	if (end_block is Control and is_instance_valid(end_block) and (end_block as Control).visible) or v.get("over") != null:
+	if (end_block != null and is_instance_valid(end_block) and end_block is Control and (end_block as Control).visible) or v.get("over") != null:
 		ctx["post_battle"] = true
 	return ctx
 
@@ -1057,7 +1221,7 @@ static func _collect_camera_context(cam: Variant) -> Dictionary:
 	if not _valid_obj(cam):
 		return out
 	var pos: Variant = null
-	if cam is Node3D:
+	if cam != null and is_instance_valid(cam) and cam is Node3D:
 		var n3 := cam as Node3D
 		pos = n3.global_position if n3.is_inside_tree() else n3.position
 	else:
@@ -1103,7 +1267,7 @@ static func _collect_battle_log(b: Variant) -> Array[String]:
 				out.append(line)
 		return out
 	var rtl: Variant = _prop(hud, "log_text", null)
-	if rtl is RichTextLabel and is_instance_valid(rtl):
+	if rtl != null and is_instance_valid(rtl) and rtl is RichTextLabel:
 		var parsed := (rtl as RichTextLabel).get_parsed_text().split("\n", false)
 		var start := maxi(0, parsed.size() - RECENT_LOG_LIMIT)
 		for i in range(start, parsed.size()):
@@ -1111,6 +1275,31 @@ static func _collect_battle_log(b: Variant) -> Array[String]:
 			if not line.is_empty():
 				out.append(line)
 	return out
+
+
+static func _derive_campaign_ship_max_hp(c: Variant, ship: Dictionary) -> Variant:
+	var direct: Variant = ship.get("maxHp", ship.get("max_hp", null))
+	if direct is int or direct is float:
+		return direct
+	if typeof(c) != TYPE_OBJECT or not is_instance_valid(c):
+		return null
+	if not (c as Object).has_method("derive"):
+		return null
+	var tpl := str(ship.get("tpl", ""))
+	var hulls: Variant = _prop(c, "HULLS", null)
+	var tb: Variant = _prop(c, "TB", null)
+	if tpl.is_empty() or not (hulls is Dictionary) or not (hulls as Dictionary).has(tpl):
+		return null
+	if not (tb is Dictionary) or (tb as Dictionary).is_empty():
+		return null
+	if not (ship.get("mods") is Array) or not (ship.get("cap") is Dictionary) or not ((ship["cap"] as Dictionary).get("perks") is Array):
+		return null
+	var derived: Variant = (c as Object).call("derive", ship)
+	if derived is Dictionary:
+		var mh: Variant = (derived as Dictionary).get("maxHp", null)
+		if mh is int or mh is float:
+			return mh
+	return null
 
 
 static func _collect_campaign_context(camp: Variant) -> Dictionary:
@@ -1132,12 +1321,18 @@ static func _collect_campaign_context(camp: Variant) -> Dictionary:
 	elif subscreen == "title":
 		screen = "title"
 
+	# Report only an immutable initial campaign seed (never mutating rng.rng_s as seed).
 	var seed_val: Variant = opts.get("seed", opts.get("player_path_seed", run.get("seed", null)))
-	if seed_val == null:
-		var rng_obj: Variant = _prop(c, "rng", null)
-		var rng_s: Variant = _prop(rng_obj, "rng_s", null)
-		if rng_s is int or rng_s is float:
-			seed_val = int(rng_s)
+	var resolved_seed: Variant = null
+	if seed_val is int or seed_val is float:
+		resolved_seed = int(seed_val)
+	elif seed_val is String and (seed_val as String).is_valid_int():
+		resolved_seed = int(seed_val)
+	var rng_state: Variant = null
+	var rng_obj: Variant = _prop(c, "rng", null)
+	var rng_s: Variant = _prop(rng_obj, "rng_s", null)
+	if rng_s is int or rng_s is float:
+		rng_state = int(rng_s)
 
 	var fleet_summary: Array = []
 	var fleet_raw: Variant = run.get("fleet", [])
@@ -1146,14 +1341,17 @@ static func _collect_campaign_context(camp: Variant) -> Dictionary:
 			if not (item is Dictionary):
 				continue
 			var s := item as Dictionary
-			fleet_summary.append({
+			var entry := {
 				"uid": str(s.get("uid", "")),
 				"name": str(s.get("name", "")),
 				"tpl": str(s.get("tpl", "")),
 				"mk": int(s.get("mk", 1)),
 				"hp": s.get("hp", null),
-				"max_hp": s.get("maxHp", s.get("max_hp", null)),
-			})
+			}
+			var mh: Variant = _derive_campaign_ship_max_hp(c, s)
+			if mh != null:
+				entry["max_hp"] = mh
+			fleet_summary.append(entry)
 
 	var resources := {}
 	if run.has("credits") and run["credits"] != null:
@@ -1166,16 +1364,13 @@ static func _collect_campaign_context(camp: Variant) -> Dictionary:
 	if meta_val is Dictionary and (meta_val as Dictionary).has("renown"):
 		resources["renown"] = (meta_val as Dictionary)["renown"]
 
-	var node_val: Variant = run.get("curNode", run.get("pos", null))
-	if node_val == null:
-		var yn: Variant = _prop(c, "yard_node", null)
-		if yn is Dictionary:
-			node_val = (yn as Dictionary).get("id", null)
-		elif yn != null:
-			node_val = yn
+	var raw_node: Variant = run.get("curNode", run.get("pos", null))
+	if raw_node == null:
+		raw_node = _prop(c, "yard_node", null)
+	var node_val: Variant = _json_safe_scalar(raw_node)
 
 	var ctx := {
-		"seed": int(seed_val) if (seed_val is int or seed_val is float) else null,
+		"seed": resolved_seed,
 		"faction": str(run.get("fac", _prop(c, "picked_faction", ""))),
 		"admiral": str(run.get("admiral", _prop(c, "picked_admiral", ""))),
 		"sector": int(run.get("sector", 0)) if run.get("sector") != null else 0,
@@ -1185,6 +1380,8 @@ static func _collect_campaign_context(camp: Variant) -> Dictionary:
 		"fleet": fleet_summary,
 		"resources": resources,
 	}
+	if rng_state != null:
+		ctx["rng_state"] = rng_state
 	return {"screen": screen, "context": ctx}
 
 
@@ -1193,10 +1390,10 @@ static func _collect_title_context(title_node: Variant) -> Dictionary:
 	var subscreen := "title"
 	var sp: Variant = _prop(title_node, "settings_panel", null)
 	var kb: Variant = _prop(title_node, "key_bindings_drawer", null)
-	if kb is Control and is_instance_valid(kb) and (kb as Control).visible:
+	if kb != null and is_instance_valid(kb) and kb is Control and (kb as Control).visible:
 		screen = "menu"
 		subscreen = "key_bindings"
-	elif sp is Control and is_instance_valid(sp) and (sp as Control).visible:
+	elif sp != null and is_instance_valid(sp) and sp is Control and (sp as Control).visible:
 		screen = "menu"
 		subscreen = "settings"
 	var has_save := false

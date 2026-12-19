@@ -6,7 +6,10 @@ extends SceneTree
 const Guard := preload("res://tools/ci/check_guard.gd")
 const PlaytestNotes := preload("res://ui/playtest_notes.gd")
 const MainScript := preload("res://main/main.gd")
+const BattleScript := preload("res://scenes/battle/battle.gd")
+const Provenance := preload("res://tools/picture_provenance.gd")
 const UiScale := preload("res://ui/ui_scale.gd")
+const UiF2 := preload("res://ui/theme/ui_f2_theme.gd")
 const StaticCaches := preload("res://render/static_caches.gd")
 
 var fails := 0
@@ -26,6 +29,7 @@ class MockHud extends Node:
 	var _log_lines: Array = []
 	var menu: PanelContainer = null
 	var end_block: Control = null
+	var log_text: RichTextLabel = null
 
 
 class MockApi extends RefCounted:
@@ -57,6 +61,15 @@ class MockCampaignData extends RefCounted:
 	var picked_faction := "hullbreakers"
 	var picked_admiral := "kora"
 	var rng = null
+	var yard_node = null
+	var HULLS := {}
+	var TB := {}
+
+	func derive(ship: Dictionary) -> Dictionary:
+		var tpl := str(ship.get("tpl", ""))
+		var base_hp := float((HULLS.get(tpl, {}) as Dictionary).get("hp", 100))
+		var mk := int(ship.get("mk", 1))
+		return {"maxHp": int(round(base_hp * (1.0 + 0.2 * float(mk - 1))))}
 
 
 class MockCampaignHost extends Node:
@@ -93,6 +106,70 @@ class KeyLeakProbe extends Node:
 	func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventKey and (event as InputEventKey).pressed:
 			leaked_keys.append((event as InputEventKey).keycode)
+
+
+class GreedyBattleInputConsumer extends Node:
+	var seen_f9 := 0
+	var seen_esc := 0
+
+	func _input(event: InputEvent) -> void:
+		if event is InputEventKey and (event as InputEventKey).pressed:
+			var ke := event as InputEventKey
+			if ke.keycode == KEY_F9:
+				seen_f9 += 1
+			elif ke.keycode == KEY_ESCAPE:
+				seen_esc += 1
+			var vp := get_viewport()
+			if vp != null:
+				vp.set_input_as_handled()
+
+
+class MockFxClock extends Node:
+	var now := 0.0
+
+
+class MockRulesState extends RefCounted:
+	var not_ported := ""
+
+
+class MockEnemyApi extends RefCounted:
+	var phase := "enemy"
+	var steps := 0
+	var R := MockRulesState.new()
+
+	func step() -> Array:
+		steps += 1
+		phase = "player"
+		return []
+
+	func view() -> Dictionary:
+		return {}
+
+
+class PauseTestBattle extends BattleScript:
+	func _ready() -> void:
+		pass
+
+	func _process(_dt: float) -> void:
+		pass
+
+	func _play_batch(_bt: Dictionary) -> void:
+		pass
+
+	func _sync(_v: Dictionary) -> void:
+		pass
+
+	func _after_batches() -> void:
+		pass
+
+	func _refresh_ui() -> void:
+		pass
+
+	func _frame_planning() -> void:
+		pass
+
+	func _show_rules_halt() -> bool:
+		return false
 
 
 class StubMain extends MainScript:
@@ -182,7 +259,9 @@ func _run() -> void:
 	_check_resolve_notes_root()
 	await _check_main_lazy_mount()
 	await _check_open_cancel_pause_and_isolation()
+	await _check_battle_pause_safety()
 	await _check_save_png_json_markdown_and_second_note()
+	await _check_io_error_recovery()
 	await _check_context_collectors()
 	await _check_responsive_layouts()
 
@@ -242,12 +321,34 @@ func _check_main_lazy_mount() -> void:
 	await _frames(1)
 	check(m_ok.playtest_notes != null and is_instance_valid(m_ok.playtest_notes) and m_ok.playtest_notes.get("main") == m_ok,
 		"Main lazily mounts PlaytestNotes with main reference on normal runs")
+	check(m_ok.playtest_notes != null and m_ok.playtest_notes.get_parent() == root and m_ok.playtest_notes.get_index() == root.get_child_count() - 1,
+		"PlaytestNotes mounts as the last child of SceneTree.root (after Main) for top _input priority")
 	var first_id := m_ok.playtest_notes.get_instance_id() if m_ok.playtest_notes != null else 0
 	m_ok._mount_playtest_notes()
 	check(m_ok.playtest_notes != null and m_ok.playtest_notes.get_instance_id() == first_id,
 		"Main._mount_playtest_notes is idempotent")
+
+	# Opus F3: a node added under Main AFTER mount (like Battle deployment skill pick) that swallows
+	# all keys in _input() must NOT steal F9 or Esc from PlaytestNotes.
+	var greedy := GreedyBattleInputConsumer.new()
+	greedy.name = "GreedyBattleInput"
+	greedy.process_mode = Node.PROCESS_MODE_ALWAYS
+	m_ok.add_child(greedy)
+	await _frames(1)
+	root.push_input(_make_key(KEY_F9, true))
+	await _frames(2)
+	check(m_ok.playtest_notes.is_modal_open() and greedy.seen_f9 == 0,
+		"PlaytestNotes receives F9 BEFORE greedy _input consumers mounted later inside Main")
+	root.push_input(_make_key(KEY_ESCAPE, true))
+	await _frames(2)
+	check(not m_ok.playtest_notes.is_modal_open() and greedy.seen_esc == 0 and not paused,
+		"PlaytestNotes receives Esc BEFORE greedy _input consumers inside Main and restores unpaused state")
+
+	var pn_ref := weakref(m_ok.playtest_notes)
 	m_ok.queue_free()
 	await _frames(2)
+	check(pn_ref.get_ref() == null or not is_instance_valid(pn_ref.get_ref()),
+		"Main._exit_tree cleanly frees root-mounted PlaytestNotes with zero leaked nodes")
 
 
 func _build_mock_battle_main() -> MockMain:
@@ -360,9 +461,20 @@ func _check_open_cancel_pause_and_isolation() -> void:
 	await _frames(1)
 	check(leak_probe.leaked_keys.is_empty(), "hotkeys do not leak to underlying _unhandled_input while modal is open")
 
-	# Draft and tag preservation on repeated F9 press.
+	# Draft and tag preservation on repeated F9 press + Gemini Medium tag untoggle cleanup.
 	te.text = "Keep this draft safe"
 	var bug_btn := notes.get_tag_button("Bug")
+	bug_btn.button_pressed = true
+	await _frames(1)
+	check(bug_btn.has_theme_stylebox_override("pressed") and bug_btn.get_theme_color("font_color") == UiF2.EMBER_CORE,
+		"toggled tag chip applies active ember stylebox and color")
+	bug_btn.button_pressed = false
+	await _frames(1)
+	check(not bug_btn.has_theme_stylebox_override("pressed")
+		and not bug_btn.has_theme_stylebox_override("hover_pressed")
+		and not bug_btn.has_theme_color_override("font_hover_color")
+		and not bug_btn.has_theme_color_override("font_hover_pressed_color"),
+		"untoggled tag chip clears active pressed/hover stylebox and font color overrides cleanly")
 	bug_btn.button_pressed = true
 	bug_btn.grab_focus()
 	await _frames(1)
@@ -398,6 +510,93 @@ func _check_open_cancel_pause_and_isolation() -> void:
 	await _frames(2)
 
 
+func _check_battle_pause_safety() -> void:
+	# Opus F1: F9 pause must freeze mid-action battle.wait(), battle._await_fx() grace clock,
+	# and the enemy turn _runner() loop, then resume cleanly when F9 closes.
+	var b := PauseTestBattle.new()
+	b.name = "PauseTestBattle"
+	b.speed = 1.0
+	var fx_clock := MockFxClock.new()
+	fx_clock.name = "MockFxClock"
+	b.add_child(fx_clock)
+	b.gfx = fx_clock
+	var enemy_api := MockEnemyApi.new()
+	b.api = enemy_api
+	root.add_child(b)
+
+	var notes := PlaytestNotes.new()
+	notes.name = "PlaytestNotesBattlePause"
+	root.add_child(notes)
+	await _frames(2)
+
+	# 1. Open F9 (sets tree.paused = true) and verify battle.wait(80ms) does NOT fire early.
+	paused = false
+	root.push_input(_make_key(KEY_F9, true))
+	await _frames(2)
+	check(notes.is_modal_open() and paused, "F9 pauses SceneTree during active battle")
+
+	var wait_state := {"done": false}
+	var run_wait := func() -> void:
+		await b.wait(80.0)
+		wait_state["done"] = true
+	run_wait.call()
+	var t_wait0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t_wait0 < 200:
+		await process_frame
+	check(not bool(wait_state["done"]), "battle.wait(80ms) stays paused for 200ms while F9 modal is open")
+
+	# 2. Enemy turn loop must NOT launch _think() while paused.
+	b._runner()
+	for _i in 12:
+		await process_frame
+	check(enemy_api.steps == 0, "battle._runner() enemy turn loop holds without stepping AI while F9 modal is open")
+
+	# 3. _await_fx() grace deadline (FX_WAIT_GRACE_S = 6.0s) must NOT expire on wall clock while paused.
+	fx_clock.now = 0.0
+	var fx_state := {"done": false, "ok": false}
+	var run_fx := func() -> void:
+		fx_state["ok"] = await b._await_fx(0.05)
+		fx_state["done"] = true
+	run_fx.call()
+	var t_fx0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t_fx0 < 6250:
+		await process_frame
+	check(not bool(fx_state["done"]), "battle._await_fx() does not time out after 6.25s wall-clock pause (grace 6.0s)")
+
+	# 4. Close F9 (Esc -> paused = false): wait(), _await_fx() and enemy _runner() all resume cleanly.
+	b.last_progress = 1.0
+	root.push_input(_make_key(KEY_ESCAPE, true))
+	await _frames(2)
+	check(not paused and b.last_progress > 1.0, "closing F9 unpauses SceneTree and refreshes battle.last_progress")
+	fx_clock.now = 0.1
+	var t_res := Time.get_ticks_msec()
+	while (not bool(wait_state["done"]) or not bool(fx_state["done"]) or enemy_api.steps < 1 or b.busy) and Time.get_ticks_msec() - t_res < 2000:
+		await process_frame
+	check(bool(wait_state["done"]), "battle.wait() completes cleanly after F9 closes")
+	check(bool(fx_state["done"]) and bool(fx_state["ok"]), "battle._await_fx() resolves true after F9 closes and FX advances")
+	check(enemy_api.steps == 1 and enemy_api.phase == "player" and not b.busy,
+		"battle._runner() resumes enemy turn cleanly after F9 closes (steps=%d phase=%s busy=%s)" % [enemy_api.steps, enemy_api.phase, str(b.busy)])
+
+	# 5. Retiring battle while paused breaks _await_fx() immediately without stalling quit/retire.
+	paused = true
+	fx_clock.now = 0.0
+	var retire_fx := {"done": false, "ok": true}
+	var run_retire_fx := func() -> void:
+		retire_fx["ok"] = await b._await_fx(5.0)
+		retire_fx["done"] = true
+	run_retire_fx.call()
+	await _frames(2)
+	b._retire()
+	await _frames(3)
+	check(bool(retire_fx["done"]) and not bool(retire_fx["ok"]),
+		"battle._await_fx() exits immediately when battle retires while paused")
+	paused = false
+
+	notes.queue_free()
+	b.queue_free()
+	await _frames(2)
+
+
 func _check_save_png_json_markdown_and_second_note() -> void:
 	var mock_main := _build_mock_battle_main()
 	root.add_child(mock_main)
@@ -410,7 +609,7 @@ func _check_save_png_json_markdown_and_second_note() -> void:
 
 	var synthetic_color := Color(0.2, 0.5, 0.8, 1.0)
 	notes.capture_image_override = func() -> Image:
-		var img := Image.create(24, 16, false, Image.FORMAT_RGBA8)
+		var img := Image.create(320, 240, false, Image.FORMAT_RGBA8)
 		img.fill(synthetic_color)
 		return img
 
@@ -445,16 +644,21 @@ func _check_save_png_json_markdown_and_second_note() -> void:
 	var latest_content := FileAccess.get_file_as_string(latest_path).strip_edges()
 	check(latest_content == session_dir, "LATEST_SESSION.txt points to active session folder")
 
-	# Verify PNG on disk
+	# Verify PNG and provenance sidecar on disk
 	var png1_path := session_dir.path_join("note_001.png")
+	var prov1_path := png1_path + ".provenance.json"
 	check(FileAccess.file_exists(png1_path), "note_001.png saved on disk")
+	check(FileAccess.file_exists(prov1_path), "note_001.png.provenance.json stamped by shared Provenance.save_png")
+	var prov1 = JSON.parse_string(FileAccess.get_file_as_string(prov1_path))
+	check(prov1 is Dictionary and int(prov1.get("schema", 0)) == 1 and prov1.get("picture_name") == "note_001.png" and str(prov1.get("stage", "")) in Provenance.STAGES,
+		"note_001.png.provenance.json carries valid provenance schema and stage")
 	var loaded_img := Image.load_from_file(png1_path)
-	check(loaded_img != null and loaded_img.get_width() == 24 and loaded_img.get_height() == 16,
-		"note_001.png loads back with exact 24x16 dimensions")
+	check(loaded_img != null and loaded_img.get_width() == 320 and loaded_img.get_height() == 240,
+		"note_001.png loads back with exact 320x240 dimensions")
 	if loaded_img != null and not loaded_img.is_empty():
-		var px := loaded_img.get_pixel(4, 4)
+		var px := loaded_img.get_pixel(300, 10)
 		check(absf(px.r - synthetic_color.r) < 0.02 and absf(px.g - synthetic_color.g) < 0.02 and absf(px.b - synthetic_color.b) < 0.02,
-			"note_001.png pixel data matches captured Image")
+			"note_001.png pixel data matches captured Image outside bottom-left provenance strip")
 
 	# Verify JSON on disk
 	var json1_path := session_dir.path_join("note_001.json")
@@ -500,14 +704,20 @@ func _check_save_png_json_markdown_and_second_note() -> void:
 		"notes.md contains note_001 header, screenshot link, tags and body")
 	check(not md1.contains("\u2014") and not md1.contains("\u2013"), "notes.md contains zero em dashes or en dashes")
 
-	# Note 2: headless real capture path (no override -> null image -> screenshot "") + empty text/tags -> "Quick bookmark" via Ctrl+KP_Enter.
-	notes.capture_image_override = Callable()
+	# Rapid repeat F9 within 2s while Saved toast is still visible must hide toast BEFORE capture.
+	var repeat_toast_visible := [true]
+	notes.capture_image_override = func() -> Image:
+		repeat_toast_visible[0] = notes.is_toast_visible()
+		return null
+	check(notes.is_toast_visible(), "Saved toast is still visible immediately before rapid repeat F9")
 	root.push_input(_make_key(KEY_F9, true))
 	await _frames(2)
+	check(not bool(repeat_toast_visible[0]), "repeat F9 hides active Saved toast BEFORE capturing screenshot")
 	check(notes.is_modal_open(), "F9 reopens modal for note 2")
 	check(notes.get_text_edit().text == "", "new open clears previous draft text")
 	check(not notes.get_tag_button("Bug").button_pressed and not notes.get_tag_button("Visual").button_pressed,
 		"new open clears previous tag toggles")
+	notes.capture_image_override = Callable()
 	root.push_input(_make_key(KEY_KP_ENTER, true, true))
 	await _frames(2)
 
@@ -534,12 +744,121 @@ func _check_save_png_json_markdown_and_second_note() -> void:
 	await _frames(2)
 
 
+func _check_io_error_recovery() -> void:
+	# Astra B1 + Gemini High: I/O failures must keep modal open, preserve draft/tags/image,
+	# display inline error, never truncate existing notes.md, and allow clean retry after recovery.
+	var io_base := _test_root.path_join("io_err_test")
+	DirAccess.make_dir_recursive_absolute(io_base)
+	var saved_env := OS.get_environment("PLAYTEST_NOTES_DIR")
+
+	# 1. Unwritable notes root (colliding regular file at PLAYTEST_NOTES_DIR).
+	var blocked_root := io_base.path_join("blocked_root_file")
+	var bf := FileAccess.open(blocked_root, FileAccess.WRITE)
+	bf.store_string("not a dir")
+	bf.close()
+	OS.set_environment("PLAYTEST_NOTES_DIR", blocked_root)
+
+	var notes := PlaytestNotes.new()
+	notes.name = "PlaytestNotesIoErr"
+	root.add_child(notes)
+	await _frames(1)
+
+	notes.capture_image_override = func() -> Image:
+		var img := Image.create(320, 240, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0.3, 0.7, 0.4, 1.0))
+		return img
+
+	notes.open_note()
+	await _frames(2)
+	notes.get_text_edit().text = "Preserve draft on I/O failure"
+	notes.get_tag_button("Bug").button_pressed = true
+	var res_dir_fail := notes.save_note()
+	await _frames(1)
+	var err_lbl := notes.get_error_label()
+	check(not bool(res_dir_fail.get("ok", true)) and notes.is_modal_open() and notes.get_note_count() == 0,
+		"unwritable notes root keeps modal open and does not increment note count")
+	check(notes.get_text_edit().text == "Preserve draft on I/O failure" and notes.get_tag_button("Bug").button_pressed,
+		"unwritable notes root keeps draft text and selected tags intact")
+	check(err_lbl != null and err_lbl.visible and notes.get_error_text().contains("Could not save note"),
+		"unwritable notes root displays inline error inside modal card")
+
+	# Clear obstacle by pointing PLAYTEST_NOTES_DIR to a writable folder and retry -> succeeds as note_001!
+	var good_root := io_base.path_join("writable_root")
+	OS.set_environment("PLAYTEST_NOTES_DIR", good_root)
+	var res_dir_ok := notes.save_note()
+	await _frames(2)
+	check(bool(res_dir_ok.get("ok", false)) and not notes.is_modal_open() and notes.get_note_count() == 1,
+		"retry after fixing unwritable root succeeds cleanly as note_001")
+	var sess_dir := notes.get_session_dir()
+	var md_path := sess_dir.path_join("notes.md")
+	var md_before := FileAccess.get_file_as_string(md_path)
+	check(FileAccess.file_exists(sess_dir.path_join("note_001.png")) and FileAccess.file_exists(sess_dir.path_join("note_001.json")),
+		"retry after root failure writes preserved screenshot and note_001.json")
+
+	# 2. Colliding directory at note_002.json -> keeps modal open, rolls back note_002.png, preserves notes.md.
+	var collide_json := sess_dir.path_join("note_002.json")
+	DirAccess.make_dir_recursive_absolute(collide_json)
+	notes.open_note()
+	await _frames(2)
+	notes.get_text_edit().text = "Retry after json collision"
+	notes.get_tag_button("Visual").button_pressed = true
+	var res_json_fail := notes.save_note()
+	await _frames(1)
+	check(not bool(res_json_fail.get("ok", true)) and notes.is_modal_open() and notes.get_note_count() == 1,
+		"JSON write failure keeps modal open and does not advance note index")
+	check(notes.get_text_edit().text == "Retry after json collision" and notes.get_tag_button("Visual").button_pressed,
+		"JSON write failure keeps draft text and tags intact")
+	check(not FileAccess.file_exists(sess_dir.path_join("note_002.png")) and FileAccess.get_file_as_string(md_path) == md_before,
+		"JSON write failure leaves no orphan PNG and preserves existing notes.md byte-for-byte")
+	DirAccess.remove_absolute(collide_json)
+	var res_json_ok := notes.save_note()
+	await _frames(2)
+	check(bool(res_json_ok.get("ok", false)) and not notes.is_modal_open() and notes.get_note_count() == 2,
+		"retry after removing note_002.json obstacle succeeds as note_002")
+	check(FileAccess.file_exists(sess_dir.path_join("note_002.png")) and FileAccess.file_exists(sess_dir.path_join("note_002.json")),
+		"retry after JSON obstacle writes note_002.png and note_002.json cleanly")
+
+	# 3. Colliding directory at notes.md in a fresh session -> fails cleanly, keeps draft, rolls back note_001.json, retry succeeds.
+	var notes_md_test := PlaytestNotes.new()
+	notes_md_test.name = "PlaytestNotesMdErr"
+	root.add_child(notes_md_test)
+	await _frames(1)
+	var md_sess := io_base.path_join("md_collision_sess")
+	DirAccess.make_dir_recursive_absolute(md_sess)
+	notes_md_test._notes_root = io_base
+	notes_md_test._session_name = "md_collision_sess"
+	notes_md_test._session_dir = md_sess
+	var collide_md := md_sess.path_join("notes.md")
+	DirAccess.make_dir_recursive_absolute(collide_md)
+	notes_md_test.open_note()
+	await _frames(2)
+	notes_md_test.get_text_edit().text = "Retry after notes.md obstacle"
+	var res_md_fail := notes_md_test.save_note()
+	await _frames(1)
+	check(not bool(res_md_fail.get("ok", true)) and notes_md_test.is_modal_open() and notes_md_test.get_note_count() == 0,
+		"notes.md write failure keeps modal open and does not increment note count")
+	check(not FileAccess.file_exists(md_sess.path_join("note_001.json")) and notes_md_test.get_error_text().contains("notes.md"),
+		"notes.md failure rolls back partial note_001.json and reports notes.md in inline error")
+	DirAccess.remove_absolute(collide_md)
+	var res_md_ok := notes_md_test.save_note()
+	await _frames(2)
+	check(bool(res_md_ok.get("ok", false)) and not notes_md_test.is_modal_open() and notes_md_test.get_note_count() == 1,
+		"retry after clearing notes.md obstacle succeeds cleanly")
+
+	OS.set_environment("PLAYTEST_NOTES_DIR", saved_env)
+	notes.queue_free()
+	notes_md_test.queue_free()
+	await _frames(2)
+
+
 func _check_context_collectors() -> void:
 	var notes := PlaytestNotes.new()
 	root.add_child(notes)
 
-	# 1. Battle pause menu detection.
+	# 1. Battle pause menu detection + real resolved V["map"]["map"] over cfg["map"]="random".
 	var bm := _build_mock_battle_main()
+	bm.battle.battle_cfg["map"] = "random"
+	bm.battle.V["map"] = {"map": "storm"}
 	var menu_panel := PanelContainer.new()
 	menu_panel.visible = true
 	bm.battle.hud.add_child(menu_panel)
@@ -547,15 +866,20 @@ func _check_context_collectors() -> void:
 	var bp := notes.collect_context(bm)
 	check(bp.get("screen") == "menu" and bp.get("context", {}).get("menu_context") == "battle_pause",
 		"battle pause menu reports screen=menu while keeping battle context")
+	check(bp.get("context", {}).get("map") == "storm",
+		"battle collector resolves actual map from V.map.map instead of cfg.map=random (%s)" % str(bp.get("context", {}).get("map")))
 	check(PlaytestNotes.format_subtitle(str(bp["screen"]), bp["context"]).begins_with("Pause Menu | Battle"),
 		"battle pause subtitle names Pause Menu and Battle")
 	bm.queue_free()
 
-	# 2. Campaign map & Shipyard context.
+	# 2. Campaign map & Shipyard context (immutable seed, rng_state, derived max_hp, omitted max_hp, JSON-safe node).
 	var cm := MockMain.new()
 	var ch := MockCampaignHost.new()
+	ch.opts = {}
 	var cd := MockCampaignData.new()
 	cd.rng = MockRng.new()
+	cd.HULLS = {"raider": {"hp": 100}}
+	cd.TB = {"ok": true}
 	cd.RUN = {
 		"fac": "hullbreakers",
 		"admiral": "kora",
@@ -564,7 +888,8 @@ func _check_context_collectors() -> void:
 		"credits": 240,
 		"cpCap": 14,
 		"fleet": [
-			{"uid": "s1", "name": "Ash Breaker", "tpl": "raider", "mk": 2, "hp": 90, "maxHp": 110},
+			{"uid": "s1", "name": "Ash Breaker", "tpl": "raider", "mk": 2, "hp": 90, "mods": [], "cap": {"perks": []}},
+			{"uid": "s2", "name": "Unknown Hull", "tpl": "missing_hull", "mk": 1, "hp": 50},
 		],
 	}
 	cd.page = {"kind": "map", "data": {}, "acts": []}
@@ -577,10 +902,29 @@ func _check_context_collectors() -> void:
 	var cctx: Dictionary = cs.get("context", {})
 	check(cs.get("screen") == "campaign" and cctx.get("faction") == "hullbreakers" and int(cctx.get("sector", 0)) == 2,
 		"campaign collector reads faction and sector")
+	check(cctx.get("seed") == null and int(cctx.get("rng_state", 0)) == 778899,
+		"campaign collector never reports mutating rng_s as seed and records rng_state separately")
 	check(cctx.get("node") == "n_2_1" and cctx.get("subscreen") == "map" and cctx.get("modal") == "event",
 		"campaign collector reads node, subscreen and modal")
-	check((cctx.get("fleet") as Array).size() == 1 and int(cctx.get("resources", {}).get("credits", 0)) == 240,
-		"campaign collector reads fleet summary and resources")
+	var fleet_list: Array = cctx.get("fleet", [])
+	check(fleet_list.size() == 2 and int((fleet_list[0] as Dictionary).get("max_hp", 0)) == 120 and not (fleet_list[1] as Dictionary).has("max_hp"),
+		"campaign collector derives max_hp via derive(ship) when available and omits max_hp cleanly when unavailable")
+	check(int(cctx.get("resources", {}).get("credits", 0)) == 240,
+		"campaign collector reads fleet resources")
+
+	# Immutable seed present in opts + Object yard_node converted to JSON-safe scalar.
+	ch.opts = {"seed": 4242}
+	cd.RUN.erase("curNode")
+	var obj_node := Node.new()
+	obj_node.name = "YardStopObject"
+	cd.yard_node = obj_node
+	var cs_obj := notes.collect_context(cm)
+	var cctx_obj: Dictionary = cs_obj.get("context", {})
+	var serialized_obj := JSON.stringify(cctx_obj)
+	var reparsed_obj = JSON.parse_string(serialized_obj)
+	check(int(cctx_obj.get("seed", 0)) == 4242 and cctx_obj.get("node") is String and reparsed_obj is Dictionary,
+		"campaign collector preserves immutable opts.seed and serializes Object yard_node cleanly for JSON")
+	obj_node.free()
 
 	cd.page = {"kind": "shipyard", "data": {}, "acts": []}
 	cd.modal_d = null
@@ -606,6 +950,42 @@ func _check_context_collectors() -> void:
 	check(tmenu.get("screen") == "menu" and tmenu.get("context", {}).get("subscreen") == "settings",
 		"title with settings panel reports screen=menu and subscreen=settings")
 	tm.queue_free()
+
+	# 4. Opus F4: freed Object instances in battle/campaign/title member slots must NOT error on is_instance_valid/is checks.
+	var freed_m := MockMain.new()
+	var freed_b := MockBattle.new()
+	var freed_hud := MockHud.new()
+	var dead_menu := PanelContainer.new()
+	var dead_end := Control.new()
+	var dead_rtl := RichTextLabel.new()
+	var dead_cam := Node3D.new()
+	freed_hud.menu = dead_menu
+	freed_hud.end_block = dead_end
+	freed_hud.log_text = dead_rtl
+	freed_b.hud = freed_hud
+	freed_b.cam = dead_cam
+	freed_m.battle = freed_b
+	dead_menu.free()
+	dead_end.free()
+	dead_rtl.free()
+	dead_cam.free()
+	var freed_b_res := notes.collect_context(freed_m)
+	check(freed_b_res.get("screen") == "battle", "freed battle menu/end_block/log_text/cam references collect cleanly without errors")
+	freed_hud.free()
+	freed_b.free()
+	var freed_t := MockTitle.new()
+	var dead_sp := PanelContainer.new()
+	var dead_kb := Control.new()
+	freed_t.settings_panel = dead_sp
+	freed_t.key_bindings_drawer = dead_kb
+	freed_m.battle = null
+	freed_m.title = freed_t
+	dead_sp.free()
+	dead_kb.free()
+	var freed_t_res := notes.collect_context(freed_m)
+	check(freed_t_res.get("screen") == "title", "freed title settings_panel/key_bindings_drawer references collect cleanly without errors")
+	freed_t.free()
+	freed_m.free()
 
 	# 4. Null / partial / missing-fields safety (must never crash or emit errors).
 	var empty_m := Node.new()

@@ -182,6 +182,9 @@ func _check_defaults() -> void:
 		"default vs_confirm accepts KP_ENTER alongside Enter")
 	_check(not KeyBindings.is_bindable_key(KEY_ESCAPE) and not KeyBindings.is_bindable_key(KEY_SHIFT),
 		"Escape and modifier keys are rejected as bindable targets")
+	var f9_res := KeyBindings.set_binding(&"vs_brace", KEY_F9)
+	_check(not KeyBindings.is_bindable_key(KEY_F9) and not bool(f9_res.get("ok", true)) and KeyBindings.current_key(&"vs_brace") == KEY_B,
+		"F9 is reserved for Playtest Notes and rejected by is_bindable_key and set_binding")
 
 	# Blocker 2: rebinding another action with KP_ENTER moves the KP_ENTER alias to that action and drops it from vs_confirm.
 	KeyBindings.set_binding(&"vs_threat_map", KEY_KP_ENTER)
@@ -735,13 +738,15 @@ func _check_persistence_temp_file() -> void:
 	if FileAccess.file_exists(bak_path):
 		DirAccess.remove_absolute(bak_path)
 
-	# 3. Unknown actions, reserved Escape and invalid keycodes are ignored cleanly while valid ones survive.
+	# 3. Unknown actions, reserved Escape/F9 and invalid keycodes are ignored cleanly while valid ones survive.
 	var mixed := {
 		"sound": false,
 		"key_bindings": {
 			"vs_threat_map": "M",
 			"vs_unknown_action": "N",
 			"vs_brace": "Escape",
+			"vs_confirm": "F9",
+			"vs_end_ship": KEY_F9,
 			"vs_ram": 99999999,
 			"vs_board": false,
 			"vs_firing_arcs": "NotARealKeyName",
@@ -756,10 +761,12 @@ func _check_persistence_temp_file() -> void:
 		and applied_mix.size() == 1 and applied_mix.get("vs_threat_map") == "M"
 		and KeyBindings.current_key(&"vs_threat_map") == KEY_M
 		and KeyBindings.current_key(&"vs_brace") == KEY_B
+		and KeyBindings.current_key(&"vs_confirm") == KEY_ENTER
+		and KeyBindings.current_key(&"vs_end_ship") == KEY_SPACE
 		and KeyBindings.current_key(&"vs_ram") == KEY_X
 		and KeyBindings.current_key(&"vs_board") == KEY_G
 		and KeyBindings.current_key(&"vs_firing_arcs") == KEY_V,
-		"load validation keeps valid bindings and ignores unknown actions, Escape and invalid keycodes")
+		"load validation keeps valid bindings and ignores unknown actions, Escape, F9 and invalid keycodes")
 
 	# 3. Wrong-type key_bindings fails strict read, salvages other valid fields, and falls back to defaults.
 	var bad_type := '{"sound": false, "key_bindings": "corrupt_string"}'

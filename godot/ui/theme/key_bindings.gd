@@ -104,6 +104,7 @@ const RESERVED_KEYS := [
 	KEY_NONE,
 	KEY_UNKNOWN,
 	KEY_ESCAPE,
+	KEY_F9,   # reserved for global F9 Playtest Note Box (issue 4121)
 	KEY_SHIFT,
 	KEY_CTRL,
 	KEY_ALT,
@@ -421,9 +422,9 @@ static func ensure_defaults() -> void:
 	for row in _specs_cache:
 		var act: StringName = row[0]
 		var has_ev := InputMap.has_action(act) and not InputMap.action_get_events(act).is_empty()
-		if not has_ev:
-			missing = true
 		var existing := _read_action_key(act) if has_ev else KEY_NONE
+		if not has_ev or not is_bindable_key(existing):
+			missing = true
 		cur[String(act)] = existing if is_bindable_key(existing) else int(row[2])
 	if missing:
 		var used := {}
@@ -431,7 +432,7 @@ static func ensure_defaults() -> void:
 			used[int(cur[k])] = true
 		for row in _specs_cache:
 			var act: StringName = row[0]
-			if not InputMap.has_action(act) or InputMap.action_get_events(act).is_empty():
+			if not InputMap.has_action(act) or InputMap.action_get_events(act).is_empty() or not is_bindable_key(_read_action_key(act)):
 				_set_action_events(act, int(cur[String(act)]), used)
 	_rebuild_cache(cur)
 
@@ -501,6 +502,8 @@ static func set_binding(action: StringName, raw_code: int) -> Dictionary:
 	var code := normalize_key(raw_code)
 	if code == KEY_ESCAPE:
 		return {"ok": false, "reason": "reserved_escape"}
+	if code == KEY_F9:
+		return {"ok": false, "reason": "reserved_playtest_notes"}
 	if not is_bindable_key(code):
 		return {"ok": false, "reason": "invalid_key"}
 	var cur := current_map()
