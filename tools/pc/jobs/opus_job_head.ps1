@@ -2723,16 +2723,16 @@ function Get-SlotUnexplained($repo, $dir, $warm = $null, $details = $null, [swit
       }
     }
     foreach ($rel in $rec.Keys) { $known[$rel] = @{ hash = $rec[$rel]; writer = 'fleet'; rebuildable = $false; rollback_hull = $null } }
-    if (-not $SnapshotHashes) {
-      $old = Get-SlotLastUse $dir
-      if ($old -is [hashtable] -and $old.ContainsKey('attempt') -and
-          ($old['attempt'] -is [string]) -and $old['attempt'] -and [IO.Path]::IsPathRooted($old['attempt']) -and
-          -not (Get-AttemptProblem $old['attempt'])) {
-        $oldSnapHashes = Join-Path $old['attempt'] 'ships_snapshot_hashes.txt'
-        if ((Test-Path -LiteralPath $oldSnapHashes -PathType Leaf)) {
-          Assert-NoLinks $oldSnapHashes
-          $SnapshotHashes = Read-ShipRecord $oldSnapHashes
-        }
+  }
+  if (-not $SnapshotHashes) {
+    $old = Get-SlotLastUse $dir
+    if ($old -is [hashtable] -and $old.ContainsKey('attempt') -and
+        ($old['attempt'] -is [string]) -and $old['attempt'] -and [IO.Path]::IsPathRooted($old['attempt']) -and
+        -not (Get-AttemptProblem $old['attempt'])) {
+      $oldSnapHashes = Join-Path $old['attempt'] 'ships_snapshot_hashes.txt'
+      if ((Test-Path -LiteralPath $oldSnapHashes -PathType Leaf)) {
+        Assert-NoLinks $oldSnapHashes
+        $SnapshotHashes = Read-ShipRecord $oldSnapHashes
       }
     }
   }
@@ -2943,7 +2943,7 @@ function Reset-SlotImportFingerprint($repo, $rel) {
   $next = [IO.File]::GetLastWriteTimeUtc($sidecar).AddSeconds(1)
   [IO.File]::SetLastWriteTimeUtc($sidecar, $(if ($next -gt $now) { $next } else { $now }))
 }
-function Sync-SlotFleet($repo, $dir, $warm, $installed, $writes) {
+function Sync-SlotFleet($repo, $dir, $warm, $installed, $writes, [switch]$UseSnapshot) {
   Write-Output "[$([DateTime]::UtcNow.ToString('o'))] ships copy start gpu=none source=$installed"
   $copied = 0; $kept = 0; $rc = 1
   try {
@@ -2976,18 +2976,58 @@ function Sync-SlotFleet($repo, $dir, $warm, $installed, $writes) {
         if ($sha -ne (Hash $src.FullName)) { throw "installed fleet changed while copying $rel" }
       }
       $seededImport = $false
-      if (-not $tracked.ContainsKey("$rel.import") -and $warm.Imports.ContainsKey("$rel.import") -and
-          -not [IO.File]::Exists("$dst.import")) {
+      if (-not $tracked.ContainsKey("$rel.import") -and $warm.Imports.ContainsKey("$rel.import")) {
         $importSrc = $warm.Imports["$rel.import"]
         $importDst = Assert-PayloadPath $repo "$rel.import"
-        [IO.File]::Copy($importSrc.FullName, $importDst)
-        [IO.File]::SetLastWriteTimeUtc($importDst, $importSrc.LastWriteTimeUtc)
-        $seededImport = $true
+        $needCopyImport = -not [IO.File]::Exists($importDst)
+        if (-not $needCopyImport -and $UseSnapshot) {
+          $existingImport = Get-Item -LiteralPath $importDst -Force
+          if ($existingImport -isnot [IO.FileInfo] -or ($existingImport.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "slot import sidecar is not a plain file: $importDst"
+          }
+          if ($existingImport.Length -ne $importSrc.Length -or (Hash $importDst) -cne (Hash $importSrc.FullName)) {
+            [IO.File]::Delete($importDst)
+            $needCopyImport = $true
+          }
+        }
+        if ($needCopyImport) {
+          [void][IO.Directory]::CreateDirectory((Split-Path -Parent $importDst))
+          [IO.File]::Copy($importSrc.FullName, $importDst)
+          [IO.File]::SetLastWriteTimeUtc($importDst, $importSrc.LastWriteTimeUtc)
+          if ((Hash $importDst) -cne (Hash $importSrc.FullName)) { throw "installed fleet changed while copying $rel.import" }
+          $seededImport = $true
+        }
       }
       if ((-not $unchanged -or $seededImport) -and [IO.File]::Exists("$dst.import")) {
         Reset-SlotImportFingerprint $repo $rel
       }
       $writes.Add(@{ path = $rel; hash = $sha; size = $src.Length })
+    }
+    if ($UseSnapshot) {
+      foreach ($impRel in $warm.Imports.Keys) {
+        if ($tracked.ContainsKey($impRel)) { continue }
+        $owner = $impRel.Substring(0, $impRel.Length - 7)
+        if ($warm.Source.ContainsKey($owner) -and -not $tracked.ContainsKey($owner)) { continue }
+        $importSrc = $warm.Imports[$impRel]
+        $importDst = Assert-PayloadPath $repo $impRel
+        $needCopyImport = -not [IO.File]::Exists($importDst)
+        if (-not $needCopyImport) {
+          $existingImport = Get-Item -LiteralPath $importDst -Force
+          if ($existingImport -isnot [IO.FileInfo] -or ($existingImport.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "slot import sidecar is not a plain file: $importDst"
+          }
+          if ($existingImport.Length -ne $importSrc.Length -or (Hash $importDst) -cne (Hash $importSrc.FullName)) {
+            [IO.File]::Delete($importDst)
+            $needCopyImport = $true
+          }
+        }
+        if ($needCopyImport) {
+          [void][IO.Directory]::CreateDirectory((Split-Path -Parent $importDst))
+          [IO.File]::Copy($importSrc.FullName, $importDst)
+          [IO.File]::SetLastWriteTimeUtc($importDst, $importSrc.LastWriteTimeUtc)
+          if ((Hash $importDst) -cne (Hash $importSrc.FullName)) { throw "installed fleet changed while copying $impRel" }
+        }
+      }
     }
     if ($warm.ManifestHash -and $warm.ManifestHash -ne (Hash (Join-Path $installed 'gen/manifest.json'))) {
       throw 'installed fleet manifest changed during checkout; retry with one published fleet'
@@ -3004,9 +3044,11 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   $last = Join-Path $dir 'last_use.txt'
   $installed = Join-Path $vt 'build/godot'
   $snapshotDir = Join-Path $attempt 'ships_snapshot'
+  $useSnapshot = $false
   if ((Test-Path -LiteralPath (Join-Path $snapshotDir '.opus-ships-snapshot') -PathType Leaf)) {
     Assert-NoLinks $snapshotDir
     $installed = $snapshotDir
+    $useSnapshot = $true
   }
   $warm = Get-WarmFleet $installed
   $exists = Test-Path -LiteralPath $repo
@@ -3107,7 +3149,15 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
   }
   if ($exists -and $warm.ManifestHash) {
     $remove = @(foreach ($rel in $warm.Old) {
-      if (-not $warm.Keep.ContainsKey($rel) -and -not $warm.Sidecars.ContainsKey($rel)) { $rel }
+      if ($warm.Keep.ContainsKey($rel)) { continue }
+      if ($warm.Sidecars.ContainsKey($rel)) {
+        if ($useSnapshot -and $rel -match '\.import\z' -and -not $warm.Imports.ContainsKey($rel)) {
+          $warm.Sidecars.Remove($rel)
+          $rel
+        }
+        continue
+      }
+      $rel
     })
     Clear-SlotShipPaths $repo $remove
   } else { $warm.Keep.Clear(); $warm.Sidecars.Clear() }
@@ -3118,7 +3168,7 @@ function Reset-SlotInner($dir, $attempt, $name, [ref]$jobPin, [scriptblock]$prep
     Run-Git -C $repo clean -q -ffdx -e /godot/.godot/ -e '*.import' -e '!/godot/.stage7-replaced-*/**/*.import' -e '!/godot/gen/**/*.import' -e '!/godot/assets/ships/**/*.import' | Out-Null
   }
   $writes = [Collections.Generic.List[object]]::new()
-  Sync-SlotFleet $repo $dir $warm $installed $writes
+  Sync-SlotFleet $repo $dir $warm $installed $writes -UseSnapshot:$useSnapshot
   if ($env:OJ_LEAN_SLOT -ne '1' -and (Test-Path -LiteralPath (Join-Path $dir 'shared_payloads.txt'))) {
     Materialize-SlotPayloads $dir $repo
   }
@@ -4667,11 +4717,15 @@ function Assert-CheckoutDiskSpace($attempt, $name, [switch]$FloorOnly, [switch]$
     Write-Output "disk check skipped on Linux test host without PC_TEST_SPACE_FREE_MB (checkout $name)"
     return
   }
+  $driveRoot = [IO.Path]::GetPathRoot($attempt)
+  if ($driveRoot -and $driveRoot.StartsWith('\\')) {
+    Write-Output "disk check skipped for UNC path root $driveRoot (checkout $name)"
+    return
+  }
   $disk = Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')
   $gpuFacts = Get-PcGpuFacts
   $headroomGb = if ($FloorOnly) { 0 } else { [int]$gpuFacts.warmSlotGiB }
   $needGb = $disk.Floor + $headroomGb
-  $driveRoot = [IO.Path]::GetPathRoot($attempt)
   $drive = New-Object IO.DriveInfo($driveRoot)
   $freeBytes = Read-PcFreeBytes $drive
   if ($freeBytes -lt ($needGb * 1GB)) {
@@ -4749,7 +4803,7 @@ function Invoke-ShipCheck($godotRoot, $outFile, $needCodes = '', [hashtable]$Sta
     if (-not $matched.ContainsKey($need)) { $bad += "$need is needed by this job but is not a copied ship matching its cache" }
   }
   $sorted = [string[]]($lines | Sort-Object)
-  [IO.File]::WriteAllLines($outFile, $sorted)
+  if ($outFile) { [IO.File]::WriteAllLines($outFile, $sorted) }
   if ($bad.Count) { $bad | ForEach-Object { Write-Output "ship mismatch: $_" }; throw "$($bad.Count) ship problem(s); was a ship published during the copy?" }
   if (-not $matched.Count) { throw "no ship in $manPath has a copied glb that matches its cache" }
   if ($null -ne $Stats) {
@@ -4757,6 +4811,19 @@ function Invoke-ShipCheck($godotRoot, $outFile, $needCodes = '', [hashtable]$Sta
     $Stats['NoGlb'] = $noGlb
     $Stats['Lines'] = $sorted
   }
+}
+
+function Write-ExclusiveLines([string]$path, [string[]]$lines, [Collections.Generic.List[string]]$Created = $null) {
+  $fs = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  if ($null -ne $Created) { $Created.Add($path) }
+  try {
+    $sw = New-Object IO.StreamWriter($fs, (New-Object Text.UTF8Encoding($false)))
+    try {
+      foreach ($line in @($lines)) {
+        $sw.WriteLine([string]$line)
+      }
+    } finally { $sw.Dispose() }
+  } finally { $fs.Dispose() }
 }
 
 function Get-SnapshotShipFiles($srcFull) {
@@ -4777,8 +4844,8 @@ function Get-SnapshotShipFiles($srcFull) {
         $rel = $entry.FullName.Substring($srcFull.Length + 1).Replace('\', '/')
         if ($rel -match '^assets/ships/(?:(?:test|previews|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
         if ($entry -is [IO.DirectoryInfo]) { $pending.Push($entry); continue }
-        if ($rel -match '^assets/ships/.*\.uid$' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
-        $files.Add(@{ Rel = $rel; Item = $entry; IsSidecar = ($rel -cmatch '\.(?:import|uid)\z') })
+        if ($rel -match '\.uid$' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
+        $files.Add(@{ Rel = $rel; Item = $entry })
       }
     }
   }
@@ -4796,25 +4863,37 @@ function New-ShipsSnapshot($attempt, $liveSource, $needCodes = '') {
   if ($manItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "ships manifest is a link: $srcManifest" }
   $snapDir = Join-Path $attemptFull 'ships_snapshot'
   $snapStage = Join-Path $attemptFull 'ships_snapshot.staging'
+  $identStage = Join-Path $attemptFull 'ships_snapshot_identity.staging.txt'
   $hashFile = Join-Path $attemptFull 'ships_snapshot_hashes.txt'
   $identFile = Join-Path $attemptFull 'ships_snapshot_identity.txt'
   $sourceFile = Join-Path $attemptFull 'ships_snapshot_source.txt'
-  foreach ($p in $snapDir, $snapStage, $hashFile, $identFile) {
-    if ((Test-Path -LiteralPath $p)) { throw "ships snapshot already exists: $p" }
+  foreach ($p in $snapDir, $snapStage, $identStage, $hashFile, $identFile, $sourceFile) {
+    Assert-NoLinks $p
+    if ((Test-Path -LiteralPath $p) -or $null -ne (Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue)) {
+      throw "ships snapshot already exists: $p"
+    }
   }
   $manifestBefore = Hash $srcManifest
   $files = Get-SnapshotShipFiles $srcFull
   $totalBytes = [long]0
   foreach ($f in $files) { $totalBytes += [long]$f.Item.Length }
-  $disk = Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')
-  $drive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($attemptFull))
-  $freeBytes = Read-PcFreeBytes $drive
-  if (($freeBytes - $totalBytes) -le ($disk.Floor * 1GB)) {
-    throw ('not enough free disk space for ships snapshot: {0:F2} GiB free, snapshot needs {1:F2} GiB, disk floor is {2} GiB' -f ($freeBytes / 1GB), ($totalBytes / 1GB), $disk.Floor)
+  $driveRoot = [IO.Path]::GetPathRoot($attemptFull)
+  if ($driveRoot -and $driveRoot.StartsWith('\\')) {
+    Write-Output "disk check skipped for UNC path root $driveRoot (ships snapshot)"
+  } else {
+    $disk = Get-PcDiskSettings (Join-Path $vt 'work217/runner_settings.txt')
+    $drive = New-Object IO.DriveInfo($driveRoot)
+    $freeBytes = Read-PcFreeBytes $drive
+    if (($freeBytes - $totalBytes) -le ($disk.Floor * 1GB)) {
+      throw ('not enough free disk space for ships snapshot: {0:F2} GiB free, snapshot needs {1:F2} GiB, disk floor is {2} GiB' -f ($freeBytes / 1GB), ($totalBytes / 1GB), $disk.Floor)
+    }
   }
-  $identStage = Join-Path $attemptFull 'ships_snapshot_identity.staging.txt'
-  $null = [IO.Directory]::CreateDirectory($snapStage)
+  $createdFiles = New-Object 'Collections.Generic.List[string]'
+  $createdStageDir = $false
+  $createdSnapDir = $false
   try {
+    $null = New-Item -Path ([Management.Automation.WildcardPattern]::Escape($attemptFull)) -Name 'ships_snapshot.staging' -ItemType Directory -ErrorAction Stop
+    $createdStageDir = $true
     $hashMap = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     foreach ($f in $files) {
       $dst = Join-Path $snapStage ($f.Rel.Replace('/', $sep))
@@ -4823,35 +4902,36 @@ function New-ShipsSnapshot($attempt, $liveSource, $needCodes = '') {
       [IO.File]::SetLastWriteTimeUtc($dst, $f.Item.LastWriteTimeUtc)
       $dstInfo = Get-Item -LiteralPath $dst -Force
       if ($dstInfo.Length -ne $f.Item.Length) { throw "ships source changed while snapshotting: $($f.Rel)" }
-      if (-not $f.IsSidecar) {
-        $h = Hash $dst
-        $hashMap[$f.Rel] = ('{0} {1} {2}' -f $h, $dstInfo.Length, $f.Rel)
-      }
+      $h = Hash $dst
+      $hashMap[$f.Rel] = ('{0} {1} {2}' -f $h, $dstInfo.Length, $f.Rel)
     }
     if ((Hash $srcManifest) -cne $manifestBefore) {
       throw 'installed fleet manifest changed during ships snapshot (a ship publish ran mid-copy); retry'
     }
     $check = @{}
-    Invoke-ShipCheck $snapStage $identStage $needCodes $check
+    Invoke-ShipCheck $snapStage '' $needCodes $check
     $sortedKeys = [string[]]@($hashMap.Keys)
     [Array]::Sort($sortedKeys, [StringComparer]::Ordinal)
     $hashLines = [string[]]@(foreach ($k in $sortedKeys) { $hashMap[$k] })
-    [IO.File]::WriteAllLines($hashFile, $hashLines)
+    Write-ExclusiveLines $hashFile $hashLines $createdFiles
     $hashListSha = Hash $hashFile
-    [IO.File]::Move($identStage, $identFile)
-    [IO.File]::WriteAllLines($sourceFile, [string[]]@($srcFull))
+    Write-ExclusiveLines $identFile $check['Lines'] $createdFiles
+    Write-ExclusiveLines $sourceFile ([string[]]@($srcFull)) $createdFiles
     $marker = Join-Path $snapStage '.opus-ships-snapshot'
-    [IO.File]::WriteAllLines($marker, [string[]]@(
+    Write-ExclusiveLines $marker ([string[]]@(
       "attempt $attemptFull",
       "source $srcFull",
       "hashes $hashListSha",
       "created $([DateTime]::UtcNow.ToString('o'))"
     ))
     [IO.Directory]::Move($snapStage, $snapDir)
+    $createdStageDir = $false
+    $createdSnapDir = $true
     Write-Output ("ships snapshot frozen: {0} file(s), {1} hull(s), source {2}, hashes in {3}, identity in {4}" -f $hashLines.Count, $check['Matched'], $srcFull, $hashFile, $identFile)
   } catch {
-    if ((Test-Path -LiteralPath $snapStage)) { try { $null = Remove-LinkSafeTree $snapStage } catch { } }
-    foreach ($tmpFile in $identStage, $hashFile, $identFile, $sourceFile) {
+    if ($createdStageDir -and (Test-Path -LiteralPath $snapStage)) { try { $null = Remove-LinkSafeTree $snapStage } catch { } }
+    if ($createdSnapDir -and (Test-Path -LiteralPath $snapDir)) { try { $null = Remove-LinkSafeTree $snapDir } catch { } }
+    foreach ($tmpFile in $createdFiles) {
       if ((Test-Path -LiteralPath $tmpFile -PathType Leaf)) { try { [IO.File]::Delete($tmpFile) } catch { } }
     }
     throw
@@ -4919,7 +4999,7 @@ function Test-ShipsAgainstSnapshot($repo, $hashFile, $snapIdentFile, $sideIdentF
         if ($rel -match '^assets/ships/(?:(?:test|previews|manifest\.bak_[^/]*)(?:/|$)|(?:manifest\.json|README\.md|a4_props\.gd)$)') { continue }
         if ($e.Attributes -band [IO.FileAttributes]::ReparsePoint) { $bad.Add("unexpected link in ship tree: $rel"); continue }
         if ($e -is [IO.DirectoryInfo]) { $pending.Push($e); continue }
-        if ($rel -cmatch '\.(?:import|uid)\z' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
+        if ($rel -match '\.uid\z' -or $rel -match '^assets/ships/manifest\.json\.bak_') { continue }
         if ($tracked.ContainsKey("godot/$rel")) { continue }
         if (-not $want.ContainsKey($rel)) { $bad.Add("unexpected untracked ship file not in snapshot: $rel") }
       }

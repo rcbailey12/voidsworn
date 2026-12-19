@@ -46,7 +46,14 @@ for (const verb of ['disk_guard', 'disk_release', 'checkpin', 'provenance', 'slo
   assert(headPs.includes(`'${verb}'`), `opus_job_head.ps1 ValidateSet preserves/includes '${verb}'`);
 }
 assert(headPs.includes('function Assert-CheckoutDiskSpace'), 'opus_job_head.ps1 checks free disk before second checkout');
+assert(headPs.includes('function Write-ExclusiveLines') && headPs.includes('[IO.FileMode]::CreateNew'),
+  'opus_job_head.ps1 writes snapshot receipt files via exclusive CreateNew helper');
 assert(headPs.includes('function New-ShipsSnapshot'), 'opus_job_head.ps1 creates the job-owned ship snapshot');
+assert(!headPs.includes('IsSidecar'), 'opus_job_head.ps1 hashes frozen .import sidecars instead of skipping them');
+assert((headPs.match(/\$driveRoot\.StartsWith\('\\\\'\)/g) || []).length >= 2,
+  'opus_job_head.ps1 guards UNC path roots before IO.DriveInfo in Assert-CheckoutDiskSpace and New-ShipsSnapshot');
+assert(headPs.includes('foreach ($p in $snapDir, $snapStage, $identStage, $hashFile, $identFile, $sourceFile)'),
+  'New-ShipsSnapshot guards all snapshot and receipt output paths including ships_snapshot_source.txt upfront');
 assert(headPs.includes('function Test-ShipsAgainstSnapshot'), 'opus_job_head.ps1 verifies each side against the snapshot list');
 assert(headPs.includes('function Remove-ShipsSnapshot'), 'opus_job_head.ps1 removes the snapshot safely');
 assert(headPs.includes("Join-Path $attempt 'ships_snapshot'") && headPs.includes('.opus-ships-snapshot'),
@@ -117,6 +124,9 @@ function writeShipSet(rootDir, variant) {
   const mtime1 = variant === 'v1' ? 1700000100 : 1700000900;
   const s1Glb = 's1-constant-glb';
   const s1Mtime = 1700000050;
+  const s1Import = variant === 'v1'
+    ? '[remap]\nimporter="scene"\n\n[params]\ngenerate_lods=true\n'
+    : '[remap]\nimporter="scene"\n\n[params]\ngenerate_lods=false\n';
 
   writeFile(path.join(csDir, 'chorus_CS1BA2.glb'), glb1);
   fs.utimesSync(path.join(csDir, 'chorus_CS1BA2.glb'), mtime1, mtime1);
@@ -124,6 +134,7 @@ function writeShipSet(rootDir, variant) {
 
   writeFile(path.join(s1Dir, 'S1.glb'), s1Glb);
   fs.utimesSync(path.join(s1Dir, 'S1.glb'), s1Mtime, s1Mtime);
+  writeFile(path.join(s1Dir, 'S1.glb.import'), s1Import);
   writeFile(path.join(genShips, 'S1.scn'), 's1-scene');
 
   // Tracked/excluded files that must NOT enter the snapshot
@@ -159,7 +170,7 @@ function writeShipSet(rootDir, variant) {
     };
   }
   writeFile(path.join(rootDir, 'gen', 'manifest.json'), JSON.stringify({ ships }, null, 2) + '\n');
-  return { glb1, scn1, s1Glb };
+  return { glb1, scn1, s1Glb, s1Import };
 }
 
 function copyTree(from, to) {
@@ -248,6 +259,8 @@ try {
   const snapIdent = path.join(attempt, 'ships_snapshot_identity.txt');
   assert(fs.existsSync(path.join(snapDir, '.opus-ships-snapshot')), 'snapshot marker created');
   assert(fs.existsSync(hashFile) && fs.existsSync(snapIdent), 'hash list and identity list created');
+  assert(fs.readFileSync(hashFile, 'utf8').includes('assets/ships/S1/S1.glb.import'),
+    'ships_snapshot_hashes.txt includes frozen .glb.import sidecar');
   assert(!fs.existsSync(path.join(snapDir, 'assets', 'ships', 'manifest.json')), 'tracked assets/ships/manifest.json excluded from snapshot');
   assert(!fs.existsSync(path.join(snapDir, 'assets', 'ships', 'test')), 'assets/ships/test excluded from snapshot');
 
@@ -292,6 +305,8 @@ try {
   assert.equal(fs.readFileSync(headIdent, 'utf8'), fs.readFileSync(controlIdent, 'utf8'), 'head and control ship identities match exactly');
   assert.equal(fs.readFileSync(path.join(controlRepo, 'godot', 'assets', 'ships', 'chorus_CS1BA2', 'chorus_CS1BA2.glb'), 'utf8'), v1.glb1,
     'control got frozen v1 glb, not live published v2');
+  assert.equal(fs.readFileSync(path.join(controlRepo, 'godot', 'assets', 'ships', 'S1', 'S1.glb.import'), 'utf8'), v1.s1Import,
+    'control got frozen v1 S1.glb.import, not live published v2');
   assert(!fs.existsSync(path.join(controlRepo, 'godot', 'assets', 'ships', 'chorus_LATE', 'chorus_LATE.glb')),
     'control did not pick up mid-run published chorus_LATE glb');
 
@@ -367,6 +382,8 @@ try {
     assert.equal(r.status, 0, `slot control shipverify failed after live publish: ${r.out}`);
     assert.equal(fs.readFileSync(path.join(slotRepo, 'godot', 'assets', 'ships', 'chorus_CS1BA2', 'chorus_CS1BA2.glb'), 'utf8'), v1.glb1,
       'warm slot control kept frozen v1 ship after live publish');
+    assert.equal(fs.readFileSync(path.join(slotRepo, 'godot', 'assets', 'ships', 'S1', 'S1.glb.import'), 'utf8'), v1.s1Import,
+      'warm slot control kept frozen v1 S1.glb.import after live publish');
 
     // 2h. Save-SlotBeforeRelay classifies frozen snapshot files against ships_snapshot_hashes.txt even after live publish!
     // Remove write_ledger.json to prove snapshot hashes alone (not only the ledger) prevent v1 files becoming leftovers.
@@ -409,6 +426,145 @@ try {
   ], `relay must skip ships_snapshot and ships_snapshot.staging: ${relayedTree.join(', ')}`);
 
   console.log(`PASS ps1 fixtures: snapshot freeze, mid-run publish isolation (fresh + warm slot), warm-slot low-disk & pre-relay classification, relay skip, identity guard, shipcheck diagnostics, safe dropships (${shell} ${psVersion})`);
+
+  // 2j. Round 2 regression (Astra blocker 1): modifying S1.glb.import (generate_lods=true -> false) in the frozen
+  // snapshot between side 1 and side 2 must be caught by shipverify (both fresh and warm-slot) and fail non-zero.
+  fs.rmSync(liveShips, { recursive: true, force: true });
+  writeShipSet(liveShips, 'v1');
+  const impAttempt = path.join(vt, 'opus3504imp', 'out_20261209_140400_1');
+  fs.mkdirSync(impAttempt, { recursive: true });
+  r = runPs(baseEnv, 'shipsnapshot', impAttempt, liveShips, 'S1 chorus_CS1BA2');
+  assert.equal(r.status, 0, `import regression shipsnapshot failed: ${r.out}`);
+  const impSnapDir = path.join(impAttempt, 'ships_snapshot');
+  const impHashFile = path.join(impAttempt, 'ships_snapshot_hashes.txt');
+  const impSnapIdent = path.join(impAttempt, 'ships_snapshot_identity.txt');
+  assert(fs.readFileSync(impHashFile, 'utf8').includes('assets/ships/S1/S1.glb.import'),
+    'frozen snapshot hash list must record assets/ships/S1/S1.glb.import');
+
+  // Side 1 fresh copy passes shipcheck and shipverify.
+  assert.equal(runPs(baseEnv, 'checkout', impAttempt, 'head', pinHead).status, 0);
+  const impHeadRepo = path.join(impAttempt, 'head');
+  copyTree(path.join(impSnapDir, 'gen'), path.join(impHeadRepo, 'godot', 'gen'));
+  copyTree(path.join(impSnapDir, 'assets', 'ships'), path.join(impHeadRepo, 'godot', 'assets', 'ships'));
+  const impHeadIdent = path.join(impAttempt, 'head_ships_identity.txt');
+  assert.equal(runPs(baseEnv, 'shipcheck', impHeadRepo, impHeadIdent, 'S1 chorus_CS1BA2').status, 0);
+  assert.equal(runPs(baseEnv, 'shipverify', impHeadRepo, impHashFile, impSnapIdent, impHeadIdent).status, 0);
+
+  // Unexpected untracked .import sidecar added to side 1 must also fail shipverify.
+  const extraImp = path.join(impHeadRepo, 'godot', 'assets', 'ships', 'chorus_CS1BA2', 'chorus_CS1BA2.glb.import');
+  writeFile(extraImp, '[params]\ngenerate_lods=false\n');
+  r = runPs(baseEnv, 'shipverify', impHeadRepo, impHashFile, impSnapIdent, impHeadIdent);
+  assert.notEqual(r.status, 0, 'shipverify must reject unexpected untracked .import sidecar not in snapshot');
+  assert.match(r.out, /unexpected untracked ship file not in snapshot: assets\/ships\/chorus_CS1BA2\/chorus_CS1BA2\.glb\.import/i);
+  fs.unlinkSync(extraImp);
+
+  // Modify S1.glb.import in the frozen snapshot between side 1 and side 2 (generate_lods=true -> false).
+  const snapS1Imp = path.join(impSnapDir, 'assets', 'ships', 'S1', 'S1.glb.import');
+  const origS1Imp = fs.readFileSync(snapS1Imp, 'utf8');
+  assert(origS1Imp.includes('generate_lods=true'), 'fixture S1.glb.import starts with generate_lods=true');
+  writeFile(snapS1Imp, origS1Imp.replace('generate_lods=true', 'generate_lods=false'));
+
+  // Side 2 fresh copy receives modified S1.glb.import: shipcheck alone passes, shipverify MUST fail non-zero!
+  assert.equal(runPs(baseEnv, 'checkout', impAttempt, 'control', pinControl).status, 0);
+  const impCtrlRepo = path.join(impAttempt, 'control');
+  copyTree(path.join(impSnapDir, 'gen'), path.join(impCtrlRepo, 'godot', 'gen'));
+  copyTree(path.join(impSnapDir, 'assets', 'ships'), path.join(impCtrlRepo, 'godot', 'assets', 'ships'));
+  const impCtrlIdent = path.join(impAttempt, 'control_ships_identity.txt');
+  assert.equal(runPs(baseEnv, 'shipcheck', impCtrlRepo, impCtrlIdent, 'S1 chorus_CS1BA2').status, 0,
+    'shipcheck passes because S1.glb stamp did not change');
+  r = runPs(baseEnv, 'shipverify', impCtrlRepo, impHashFile, impSnapIdent, impCtrlIdent);
+  assert.notEqual(r.status, 0, 'shipverify must fail non-zero when S1.glb.import changed between side 1 and side 2');
+  assert.match(r.out, /assets\/ships\/S1\/S1\.glb\.import/i, `shipverify must name S1.glb.import: ${r.out}`);
+
+  // Warm-slot parity: stale local S1.glb.import is restored to frozen snapshot bytes, and snapshot tamper fails shipverify!
+  fs.rmSync(liveShips, { recursive: true, force: true });
+  const slotImpV1 = writeShipSet(liveShips, 'v1');
+  const slotImpAttempt = path.join(vt, 'opus3504slotimp', 'out_20261209_140430_1');
+  fs.mkdirSync(slotImpAttempt, { recursive: true });
+  try {
+    assert.equal(runPs(slotEnv, 'shipsnapshot', slotImpAttempt, liveShips, 'S1 chorus_CS1BA2').status, 0);
+    assert.equal(runPs(slotEnv, 'slot', slotImpAttempt, 'head', pinHead).status, 0);
+    const slotImpRepo = fs.readFileSync(path.join(slotImpAttempt, 'slot_repo.txt'), 'utf8').trim();
+    const slotImpHeadId = path.join(slotImpAttempt, 'head_ships_identity.txt');
+    assert.equal(runPs(slotEnv, 'shipcheck', slotImpRepo, slotImpHeadId, 'S1 chorus_CS1BA2').status, 0);
+    assert.equal(runPs(slotEnv, 'shipverify', slotImpRepo, path.join(slotImpAttempt, 'ships_snapshot_hashes.txt'),
+      path.join(slotImpAttempt, 'ships_snapshot_identity.txt'), slotImpHeadId).status, 0);
+
+    // Mutate S1.glb.import inside the frozen snapshot between warm-slot side 1 and side 2.
+    const slotSnapImp = path.join(slotImpAttempt, 'ships_snapshot', 'assets', 'ships', 'S1', 'S1.glb.import');
+    writeFile(slotSnapImp, slotImpV1.s1Import.replace('generate_lods=true', 'generate_lods=false'));
+    assert.equal(runPs(slotEnv, 'slot', slotImpAttempt, 'control', pinControl).status, 0);
+    const slotImpCtrlId = path.join(slotImpAttempt, 'control_ships_identity.txt');
+    assert.equal(runPs(slotEnv, 'shipcheck', slotImpRepo, slotImpCtrlId, 'S1 chorus_CS1BA2').status, 0);
+    r = runPs(slotEnv, 'shipverify', slotImpRepo, path.join(slotImpAttempt, 'ships_snapshot_hashes.txt'),
+      path.join(slotImpAttempt, 'ships_snapshot_identity.txt'), slotImpCtrlId);
+    assert.notEqual(r.status, 0, 'warm-slot shipverify must fail when snapshot S1.glb.import changed between sides');
+    assert.match(r.out, /assets\/ships\/S1\/S1\.glb\.import/i);
+  } finally {
+    if (fs.existsSync(path.join(slotImpAttempt, 'slot.txt'))) runPs(slotEnv, 'slotrelease', slotImpAttempt);
+  }
+
+  // 2k. Round 2 regression (Astra blocker 2): pre-existing ships_snapshot_source.txt and hard link to outside TEMP sentinel.
+  // (a1) Pre-existing ships_snapshot_source.txt causes freeze refusal and survives intact.
+  fs.rmSync(liveShips, { recursive: true, force: true });
+  writeShipSet(liveShips, 'v1');
+  const preSrcAttempt = path.join(vt, 'opus3504presrc', 'out_20261209_140500_1');
+  fs.mkdirSync(preSrcAttempt, { recursive: true });
+  const preSrcPath = path.join(preSrcAttempt, 'ships_snapshot_source.txt');
+  const preSrcSentinel = 'pre-existing-source-must-survive\n';
+  writeFile(preSrcPath, preSrcSentinel);
+  r = runPs(baseEnv, 'shipsnapshot', preSrcAttempt, liveShips, 'S1 chorus_CS1BA2');
+  assert.notEqual(r.status, 0, 'pre-existing ships_snapshot_source.txt must cause freeze refusal');
+  assert.match(r.out, /ships snapshot already exists/i);
+  assert(fs.existsSync(preSrcPath), 'pre-existing ships_snapshot_source.txt must not be deleted');
+  assert.equal(fs.readFileSync(preSrcPath, 'utf8'), preSrcSentinel, 'pre-existing ships_snapshot_source.txt bytes must remain intact');
+  assert(!fs.existsSync(path.join(preSrcAttempt, 'ships_snapshot')), 'refused freeze must not create ships_snapshot');
+  assert(!fs.existsSync(path.join(preSrcAttempt, 'ships_snapshot.staging')), 'refused freeze must not leave ships_snapshot.staging');
+  assert(!fs.existsSync(path.join(preSrcAttempt, 'ships_snapshot_hashes.txt')), 'refused freeze must not leave ships_snapshot_hashes.txt');
+  assert(!fs.existsSync(path.join(preSrcAttempt, 'ships_snapshot_identity.txt')), 'refused freeze must not leave ships_snapshot_identity.txt');
+
+  // (a2) Even with a corrupt live build that would fail freeze, a pre-existing ships_snapshot_source.txt survives intact.
+  writeFile(path.join(liveShips, 'assets', 'ships', 'chorus_CS1BA2', 'chorus_CS1BA2.glb'), 'corrupt-for-failed-freeze');
+  const failPreAttempt = path.join(vt, 'opus3504failpre', 'out_20261209_140510_1');
+  fs.mkdirSync(failPreAttempt, { recursive: true });
+  const failPreSrc = path.join(failPreAttempt, 'ships_snapshot_source.txt');
+  writeFile(failPreSrc, 'survive-failed-freeze\n');
+  r = runPs(baseEnv, 'shipsnapshot', failPreAttempt, liveShips);
+  assert.notEqual(r.status, 0, 'failed freeze with pre-existing ships_snapshot_source.txt must fail');
+  assert(fs.existsSync(failPreSrc), 'failed freeze must never delete pre-existing ships_snapshot_source.txt');
+  assert.equal(fs.readFileSync(failPreSrc, 'utf8'), 'survive-failed-freeze\n', 'pre-existing file content must stay intact');
+
+  // (b) Hard link at ships_snapshot_source.txt (and hashes/identity) pointing to an outside TEMP sentinel is refused
+  // and leaves the outside sentinel completely untouched.
+  fs.rmSync(liveShips, { recursive: true, force: true });
+  writeShipSet(liveShips, 'v1');
+  const outsideSentinel = path.join(tmp, 'outside_sentinel_3504.txt');
+  const outsideSentinelText = 'outside-temp-sentinel-untouched\n';
+  writeFile(outsideSentinel, outsideSentinelText);
+  for (const receiptName of ['ships_snapshot_source.txt', 'ships_snapshot_hashes.txt', 'ships_snapshot_identity.txt']) {
+    const hlAttempt = path.join(vt, 'opus3504hl', `out_20261209_140600_${receiptName.replace(/[^a-z]/g, '')}`);
+    fs.mkdirSync(hlAttempt, { recursive: true });
+    const hlPath = path.join(hlAttempt, receiptName);
+    fs.linkSync(outsideSentinel, hlPath);
+    r = runPs(baseEnv, 'shipsnapshot', hlAttempt, liveShips, 'S1 chorus_CS1BA2');
+    assert.notEqual(r.status, 0, `hard link at ${receiptName} must be refused`);
+    assert.match(r.out, /ships snapshot already exists/i);
+    assert.equal(fs.readFileSync(outsideSentinel, 'utf8'), outsideSentinelText,
+      `outside TEMP sentinel must remain untouched when hard-linked at ${receiptName}`);
+    assert(fs.existsSync(hlPath), `hard link at ${receiptName} must not be deleted by refused freeze`);
+    assert(!fs.existsSync(path.join(hlAttempt, 'ships_snapshot')), `no snapshot dir created when ${receiptName} is hard-linked`);
+  }
+
+  // 2l. Round 2 polish (gemini-code-assist note): UNC path root skips DriveInfo check with a clear message.
+  if (windows) {
+    const uncVt = '\\\\127.0.0.1\\share\\vt';
+    const uncAttempt = `${uncVt}\\opus3504unc\\out_20261209_140700_1`;
+    r = runPs({ ...baseEnv, PC_TEST_HELPER_VT: uncVt }, 'diskcheck', uncAttempt, 'control');
+    assert.equal(r.status, 0, `UNC diskcheck should skip DriveInfo cleanly instead of throwing: ${r.out}`);
+    assert.match(r.out, /disk check skipped for UNC path root \\\\127\.0\.0\.1\\share/i, r.out);
+  }
+
+  console.log(`PASS Round 2 regressions: .glb.import sidecar hashing/verify (fresh + warm slot), pre-existing/hard-linked ships_snapshot_source.txt refusal & sentinel preservation, UNC DriveInfo guard (${shell} ${psVersion})`);
 
   // ---------------------------------------------------------------- 3. Windows end-to-end cmd.exe fixture
   if (windows) {
