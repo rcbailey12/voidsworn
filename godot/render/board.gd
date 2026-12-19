@@ -1353,11 +1353,10 @@ func _hulk(c: Vector3, rng: RandomNumberGenerator, own := "") -> String:
 	# issue 1767 (R419): all six factions' derelicts, mostly the factions in this battle, so a Chorus or Glasswright
 	# graveyard shows their own dead. One draw, as before, so the rest of the board's props do not shift.
 	var code := A4P.pick_hulk(rng.randi(), _battle_factions(), own)
-	var node: Node3D = _warm_hulks.get(code)
+	var node_v: Variant = _warm_hulks.get(code)
 	_warm_hulks.erase(code)
-	var warmed := is_instance_valid(node)
-	if not warmed:
-		node = _make_hulk(code, own)
+	var warmed := is_instance_valid(node_v)
+	var node: Node3D = (node_v as Node3D) if warmed else _make_hulk(code, own)
 	var faction := own if not own.is_empty() else A4P.hulk_faction(code)
 	if node == null:
 		BV.hulk_fallback(props, c, rng, faction)
@@ -1416,22 +1415,33 @@ func _wreck_hulk_codes() -> Array:
 	return codes
 
 
+func _hide_pending_hulks(pending_draw: Array) -> void:
+	for entry in pending_draw:
+		var pn_v: Variant = entry["node"]
+		if not is_instance_valid(pn_v):
+			var stale_code := str(entry.get("code", ""))
+			if not stale_code.is_empty() and _warm_hulks.has(stale_code) and not is_instance_valid(_warm_hulks.get(stale_code)):
+				_warm_hulks.erase(stale_code)
+			continue
+		var pn: Node3D = pn_v as Node3D
+		pn.hide()
+
+
 # Issue 2319: a split with no cut pieces lays this burnt board hulk on the following process frame.
 # Build its real paint (including the source texture readback) and draw its real mesh and material passes under
 # the cover. Keep that hulk parked on the board and reuse it without a load, repaint or reparent on the kill frame.
 func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
+	if not is_instance_valid(cam) or not is_instance_valid(props):
+		return
 	var build_id := built
 	var headless := DisplayServer.get_name() == "headless"
-	var pending_draw: Array = []   # [{"node": Node3D, "stock": Dictionary}]
+	var pending_draw: Array = []   # [{"code": String, "node": Node3D, "stock": Dictionary}]
 	var at := cam.global_transform * Vector3(0, 0, -30)
 	for code: String in _wreck_hulk_codes():
-		if _warm_hulks.has(code):
+		if _warm_hulks.has(code) and is_instance_valid(_warm_hulks.get(code)):
 			continue
-		if _parked() or build_id != built or not keep_going.call():
-			for entry in pending_draw:
-				var pn: Node3D = entry["node"]
-				if is_instance_valid(pn):
-					pn.hide()
+		if _parked() or build_id != built or not is_instance_valid(props) or not keep_going.call():
+			_hide_pending_hulks(pending_draw)
 			return
 		var stock: Dictionary = {}
 		var key := SV.hull_asset_key(code) if stage_hulk_stock else ""
@@ -1456,7 +1466,7 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 		node.transform = Transform3D(Basis.from_scale(_hulk_scale(node)), props.to_local(at))
 		props.add_child(node)
 		BV.fit_hulk(node, at - Vector3.UP * 2.0)
-		pending_draw.append({"node": node, "stock": stock})
+		pending_draw.append({"code": code, "node": node, "stock": stock})
 	if pending_draw.is_empty():
 		return
 	# Issue 1542: batch all un-drawn wreck hulks into one shared 2-frame warm draw instead of serial per-hulk fences.
@@ -1465,16 +1475,18 @@ func warm_wreck_hulks(cam: Camera3D, keep_going: Callable) -> void:
 			await get_tree().process_frame
 		else:
 			await RenderingServer.frame_post_draw
-		if _parked() or build_id != built or not keep_going.call():
-			for entry in pending_draw:
-				var pn: Node3D = entry["node"]
-				if is_instance_valid(pn):
-					pn.hide()
+		if _parked() or build_id != built or not is_instance_valid(props) or not keep_going.call():
+			_hide_pending_hulks(pending_draw)
 			return
 	for entry in pending_draw:
-		var pn: Node3D = entry["node"]
-		if is_instance_valid(pn):
-			pn.hide()
+		var pn_v: Variant = entry["node"]
+		if not is_instance_valid(pn_v):
+			var stale_code := str(entry.get("code", ""))
+			if not stale_code.is_empty() and _warm_hulks.has(stale_code) and not is_instance_valid(_warm_hulks.get(stale_code)):
+				_warm_hulks.erase(stale_code)
+			continue
+		var pn: Node3D = pn_v as Node3D
+		pn.hide()
 		var st: Dictionary = entry["stock"]
 		if not st.is_empty():
 			st["drawn"] = true

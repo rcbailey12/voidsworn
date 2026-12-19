@@ -22,7 +22,11 @@ const BUILD_ASSETS := preload("res://render/build_assets.gd")
 const STATIC_CACHES := preload("res://render/static_caches.gd")
 const HULL := preload("res://fx/fx_hull.gd")
 const FX := preload("res://fx/fx.gd")
+const FX_WEAPONS := preload("res://fx/fx_weapons.gd")
+const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
+const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
 const SHIELD_LAYER := preload("res://fx/layers/shield.gd")
+const TRAIL_LAYER := preload("res://fx/layers/trail.gd")
 const LW_BOOK := preload("res://fx/layers/book.gd")
 const FX_ATLAS_STOCK := preload("res://fx/fx_atlas_stock.gd")
 const BLOCKER := preload("res://world/blocker_visuals.gd")
@@ -95,6 +99,7 @@ func _run() -> void:
 	_test_skeep_bank_lookup_and_fallback()
 	var bank_dir := TEST_ROOT.path_join("bank_full/shaders")
 	_test_build_shader_bank_and_parity(bank_dir)
+	_test_build_assets_cli_if_needed_and_albedo_upgrade()
 	_test_fx_hull_late_watch(bank_dir)
 	_test_blocker_tumble_clock_unmutated(bank_dir)
 	await _test_albedo_mean_and_batched_wreck_warm()
@@ -211,6 +216,8 @@ func _test_build_shader_bank_and_parity(bank_dir: String) -> void:
 	var res2 := BUILD_ASSETS.build_shader_bank(bank_dir)
 	_check(bool(res2.get("ok", false)) and int(res2.get("pruned", 0)) == 2,
 		"second build_shader_bank pruned 2 stale files (got %d)" % int(res2.get("pruned", 0)))
+	_check(int(res2.get("rewritten", -1)) == 0,
+		"second build_shader_bank skipped rewriting unchanged shader bank files (rewritten=%d)" % int(res2.get("rewritten", -1)))
 	_check(not FileAccess.file_exists(stale_sh) and not FileAccess.file_exists(stale_tr), "stale bank files removed")
 
 	# Point SKEEP at the freshly built bank and assert 100% bank hits across all production subsystems.
@@ -225,11 +232,36 @@ func _test_build_shader_bank_and_parity(bank_dir: String) -> void:
 	probes.append(["fx_hull:interior_live", HULL.shared_shader(HULL.interior_code(false))])
 	var dm: ShaderMaterial = HULL.damage_material(null, Transform3D.IDENTITY, {}, 10.0, false, false)
 	probes.append(["fx_hull:damage_live", dm.shader if dm != null else null])
-	# fx/layers/shield.gd (routed through SKEEP.of)
-	var fx_inst = FX.new()
-	fx_inst.compat = false
-	probes.append(["fx_layers:shield_emissive", SHIELD_LAYER._emissive_shader(fx_inst)])
-	fx_inst.free()
+	# fx/layers/shield.gd + fx_weapons.gd + Wave 6A FLIPS & CombatBatch (both standard and compat)
+	for compat_flag in [false, true]:
+		var csuf := "_compat" if compat_flag else ""
+		var fx_inst = FX.new()
+		fx_inst.compat = compat_flag
+		probes.append(["fx_layers:shield_emissive" + csuf, SHIELD_LAYER._emissive_shader(fx_inst)])
+		probes.append(["fx_weapons:flipbook" + csuf, FX_WEAPONS._weapon_shader(fx_inst)])
+		probes.append(["fx_weapons:flipbook_routed" + csuf, FX_WEAPONS._weapon_shader(fx_inst, true)])
+		var wcode: String = FX_WEAPONS._weapon_shader_code(fx_inst)
+		var fb_sh: Shader = FLIPS._cached_shader(fx_inst, wcode)
+		probes.append(["fx:flipbook_batch" + csuf, fb_sh])
+		var cb_mix_sh: Shader = FLIPS.CombatBatch._cached_shader(fx_inst, COMBAT_VFX.SHADER_VOLUMETRIC, "mix")
+		probes.append(["fx:combat_vfx_batch_mix" + csuf, cb_mix_sh])
+		var cb_add_sh: Shader = FLIPS.CombatBatch._cached_shader(fx_inst, COMBAT_VFX.SHADER_EMISSIVE, "add")
+		probes.append(["fx:combat_vfx_batch_add" + csuf, cb_add_sh])
+		for bpair in [
+			["FLIPS" + csuf, fb_sh],
+			["CombatBatch_mix" + csuf, cb_mix_sh],
+			["CombatBatch_add" + csuf, cb_add_sh],
+		]:
+			var blabel := str(bpair[0])
+			var bsh: Shader = bpair[1] as Shader
+			_check(bsh != null, "Wave 6A batched shader compiled non-null for " + blabel)
+			if bsh != null:
+				var bid := SKEEP.shader_id(bsh.code)
+				var bsha := SKEEP.shader_hash(bsh.code)
+				var brow: Dictionary = shaders_dict.get(bid, {}) if shaders_dict.get(bid) is Dictionary else {}
+				_check(str(brow.get("sha256", "")) == bsha,
+					"Wave 6A %s batched shader SHA-256 matches shader bank index (%s)" % [blabel, bid])
+		fx_inst.free()
 	# world/nebula_wake.gd (routed through SKEEP.of)
 	probes.append(["world:nebula_wake_high", SKEEP.of(WAKE.field_shader(WAKE.HIGH_POINTS))])
 	probes.append(["world:nebula_wake_low", SKEEP.of(WAKE.field_shader(WAKE.LOW_POINTS))])
@@ -250,13 +282,183 @@ func _test_build_shader_bank_and_parity(bank_dir: String) -> void:
 	probes.append(["map3d:dead_hull_split", SKEEP.of(MAP_SH.dead_hull(true))])
 	probes.append(["map3d:briefing_world", SKEEP.of(MAP_SH.briefing_world())])
 
+	var unique_probes := {}
 	for p in probes:
 		var label := str(p[0])
 		var sh: Shader = p[1] as Shader
 		_check(sh != null and sh.resource_path.ends_with(".gdshader"),
 			"runtime probe hit pre-baked shader bank for %s (path=%s)" % [label, "" if sh == null else sh.resource_path])
+		if sh != null:
+			unique_probes[sh.resource_path] = true
 	_check(SKEEP.bank_misses == 0, "zero bank misses across all %d runtime probes (misses=%d)" % [probes.size(), SKEEP.bank_misses])
-	_check(SKEEP.bank_hits >= probes.size(), "bank_hits (%d) >= probe count (%d)" % [SKEEP.bank_hits, probes.size()])
+	_check(SKEEP.bank_hits >= unique_probes.size(),
+		"bank_hits (%d) >= unique probe shader count (%d across %d probes)" % [SKEEP.bank_hits, unique_probes.size(), probes.size()])
+
+
+func _run_build_assets_cli(extra_args: Array) -> Dictionary:
+	var out: Array = []
+	var args: Array = ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--script",
+		"res://render/build_assets.gd", "--"]
+	args.append_array(extra_args)
+	var rc := OS.execute(OS.get_executable_path(), args, out, true)
+	var log_txt := "\n".join(out)
+	var has_err := ("SCRIPT ERROR" in log_txt) or ("Parse Error" in log_txt) or ("ERROR:" in log_txt)
+	if rc != 0 or has_err:
+		printerr(log_txt)
+	return {"rc": rc, "log": log_txt, "has_err": has_err}
+
+
+func _write_temp_ship_glb(ships_dir: String, code: String, albedo_col: Color) -> bool:
+	var dir := ships_dir.path_join(code)
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	var r := Node3D.new()
+	r.name = code
+	var mi := MeshInstance3D.new()
+	mi.name = code.to_lower() + "_hull"
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, BoxMesh.new().get_mesh_arrays())
+	var mat := StandardMaterial3D.new()
+	var img := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+	img.fill(albedo_col)
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	am.surface_set_material(0, mat)
+	mi.mesh = am
+	r.add_child(mi)
+	mi.owner = r
+	var doc := GLTFDocument.new()
+	var st := GLTFState.new()
+	doc.append_from_scene(r, st)
+	var ok := doc.write_to_filesystem(st, ProjectSettings.globalize_path(dir.path_join(code + ".glb"))) == OK
+	r.free()
+	return ok
+
+
+func _read_scene_albedo_mean(scn_path: String) -> Variant:
+	var ps := ResourceLoader.load(scn_path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	if ps == null:
+		return null
+	var inst := ps.instantiate()
+	var found: Variant = null
+	for n in inst.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh == null or mi.mesh.get_surface_count() == 0:
+			continue
+		var m := mi.get_active_material(0) as BaseMaterial3D
+		if m != null and m.has_meta("albedo_mean"):
+			found = m.get_meta("albedo_mean")
+			break
+	inst.free()
+	return found
+
+
+func _test_build_assets_cli_if_needed_and_albedo_upgrade() -> void:
+	var cli_root := TEST_ROOT.path_join("cli_if_needed")
+	var ships_dir := cli_root.path_join("ships")
+	var gen_dir := cli_root.path_join("gen")
+	var code := "ZZ1542A"
+	var tint := Color(0.25, 0.70, 0.45, 1.0)
+	_check(_write_temp_ship_glb(ships_dir, code, tint), "wrote temp GLB fixture %s for CLI --if-needed check" % code)
+
+	# 1. Initial --ships-only build generates ship scene, albedo_mean metadata, AND shader bank.
+	var r_init := _run_build_assets_cli(["--ships-only", "--ships", ships_dir, "--gen", gen_dir])
+	_check(int(r_init["rc"]) == 0 and not bool(r_init["has_err"]),
+		"build_assets.gd --ships-only exited 0 with 0 errors (rc=%d)" % int(r_init["rc"]))
+	var shaders_dir := gen_dir.path_join("shaders")
+	var idx_path := shaders_dir.path_join("index.json")
+	var scn_path := gen_dir.path_join("ships/%s.scn" % code)
+	_check(FileAccess.file_exists(scn_path) and FileAccess.file_exists(idx_path),
+		"build_assets.gd --ships-only created ship scene and gen/shaders/index.json")
+
+	# 2. Delete gen/shaders while keeping all ships 100% up-to-date, then run --if-needed.
+	_rm_tree(shaders_dir)
+	_check(not FileAccess.file_exists(idx_path), "removed gen/shaders before --if-needed check")
+	var r_if := _run_build_assets_cli(["--if-needed", "--ships", ships_dir, "--gen", gen_dir])
+	_check(int(r_if["rc"]) == 0 and not bool(r_if["has_err"]),
+		"build_assets.gd --if-needed exited 0 with 0 errors when all ships are up-to-date (rc=%d)" % int(r_if["rc"]))
+	_check(FileAccess.file_exists(idx_path),
+		"build_assets.gd --if-needed created gen/shaders/index.json even when zero ships needed rebuilding")
+	var parsed_if = JSON.parse_string(FileAccess.get_file_as_string(idx_path))
+	var if_shaders: Dictionary = parsed_if.get("shaders", {}) if parsed_if is Dictionary else {}
+	_check(if_shaders.size() >= 120,
+		"build_assets.gd --if-needed populated >= 120 shaders (got %d)" % if_shaders.size())
+	if not if_shaders.is_empty():
+		var sample_id := str(if_shaders.keys()[0])
+		var sample_row: Dictionary = if_shaders[sample_id]
+		_check(FileAccess.file_exists(str(sample_row.get("shader", ""))) and FileAccess.file_exists(str(sample_row.get("material", ""))),
+			"build_assets.gd --if-needed emitted .gdshader and .tres files")
+
+	# Verify idempotency + stale prune on a second --if-needed run.
+	var stale_path := shaders_dir.path_join("s_deadbeefcafebabe.gdshader")
+	var sf := FileAccess.open(stale_path, FileAccess.WRITE)
+	if sf != null:
+		sf.store_string("shader_type spatial;\n")
+		sf.close()
+	var r_if2 := _run_build_assets_cli(["--if-needed", "--ships", ships_dir, "--gen", gen_dir])
+	_check(int(r_if2["rc"]) == 0 and not bool(r_if2["has_err"]),
+		"second build_assets.gd --if-needed exited 0 cleanly")
+	_check(str(r_if2["log"]).contains("rewritten 0, pruned 1"),
+		"second --if-needed skipped unchanged files and pruned stale shader (log: %s)" % str(r_if2["log"]).strip_edges().right(180))
+	_check(not FileAccess.file_exists(stale_path), "stale shader removed by --if-needed")
+
+	# 3. Strip albedo_mean from existing V4 ship scene + manifest and verify --upgrade-v4 restores it AND refreshes shader bank.
+	var ps_strip := ResourceLoader.load(scn_path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	_check(ps_strip != null, "loaded %s.scn to strip albedo_mean for upgrade check" % code)
+	if ps_strip != null:
+		var inst := ps_strip.instantiate()
+		for n in inst.find_children("*", "MeshInstance3D", true, false):
+			var mi := n as MeshInstance3D
+			if mi.mesh == null:
+				continue
+			for si in mi.mesh.get_surface_count():
+				var m := mi.get_active_material(si) as BaseMaterial3D
+				if m != null and m.has_meta("albedo_mean"):
+					m.remove_meta("albedo_mean")
+		var ps_out := PackedScene.new()
+		ps_out.pack(inst)
+		inst.free()
+		_check(ResourceSaver.save(ps_out, scn_path, ResourceSaver.FLAG_COMPRESS) == OK,
+			"saved stripped %s.scn without albedo_mean" % code)
+	_check(_read_scene_albedo_mean(scn_path) == null, "stripped scene is missing albedo_mean before --upgrade-v4")
+	var mf_path := gen_dir.path_join("manifest.json")
+	var mf_raw = JSON.parse_string(FileAccess.get_file_as_string(mf_path))
+	if mf_raw is Dictionary and mf_raw.get("ships") is Dictionary and mf_raw["ships"].has(code):
+		(mf_raw["ships"][code] as Dictionary).erase("albedo_mean_v")
+		var mf_w := FileAccess.open(mf_path, FileAccess.WRITE)
+		if mf_w != null:
+			mf_w.store_string(JSON.stringify(mf_raw, "  "))
+			mf_w.close()
+	_rm_tree(shaders_dir)
+	var r_upg := _run_build_assets_cli(["--upgrade-v4", "--ships", ships_dir, "--gen", gen_dir])
+	_check(int(r_upg["rc"]) == 0 and not bool(r_upg["has_err"]),
+		"build_assets.gd --upgrade-v4 exited 0 with 0 errors (rc=%d)" % int(r_upg["rc"]))
+	var restored_mean: Variant = _read_scene_albedo_mean(scn_path)
+	_check(restored_mean is Color and absf((restored_mean as Color).r - tint.r) < 0.04
+		and absf((restored_mean as Color).g - tint.g) < 0.04 and absf((restored_mean as Color).b - tint.b) < 0.04,
+		"build_assets.gd --upgrade-v4 restored albedo_mean metadata cleanly: " + str(restored_mean))
+	var mf_after = JSON.parse_string(FileAccess.get_file_as_string(mf_path))
+	var upgraded_ver := int(mf_after["ships"][code].get("albedo_mean_v", 0)) if (mf_after is Dictionary and mf_after.get("ships") is Dictionary and mf_after["ships"].has(code)) else 0
+	_check(upgraded_ver == BUILD_ASSETS.ALBEDO_MEAN_VER,
+		"build_assets.gd --upgrade-v4 recorded albedo_mean_v=%d in manifest" % BUILD_ASSETS.ALBEDO_MEAN_VER)
+	_check(FileAccess.file_exists(idx_path),
+		"build_assets.gd --upgrade-v4 also generated gen/shaders/index.json")
+
+	# 4. Verify --shaders-only CLI emits valid .gdshader files with 0 errors and matching SHA-256.
+	var only_gen := cli_root.path_join("gen_shaders_only")
+	var r_only := _run_build_assets_cli(["--shaders-only", "--gen", only_gen])
+	_check(int(r_only["rc"]) == 0 and not bool(r_only["has_err"]),
+		"build_assets.gd --shaders-only exited 0 with 0 errors (rc=%d)" % int(r_only["rc"]))
+	var only_idx_path := only_gen.path_join("shaders/index.json")
+	_check(FileAccess.file_exists(only_idx_path), "build_assets.gd --shaders-only wrote index.json")
+	var only_parsed = JSON.parse_string(FileAccess.get_file_as_string(only_idx_path))
+	var only_shaders: Dictionary = only_parsed.get("shaders", {}) if only_parsed is Dictionary else {}
+	var only_ok := 0
+	for id_var in only_shaders:
+		var row: Dictionary = only_shaders[id_var]
+		var sh := ResourceLoader.load(str(row.get("shader", "")), "Shader", ResourceLoader.CACHE_MODE_IGNORE) as Shader
+		if sh != null and SKEEP.shader_hash(sh.code) == str(row.get("sha256", "")):
+			only_ok += 1
+	_check(only_shaders.size() >= 120 and only_ok == only_shaders.size(),
+		"build_assets.gd --shaders-only verified %d/%d .gdshader files with matching SHA-256" % [only_ok, only_shaders.size()])
 
 
 func _test_fx_hull_late_watch(bank_dir: String) -> void:
@@ -398,6 +600,96 @@ func _test_albedo_mean_and_batched_wreck_warm() -> void:
 		var node: Node3D = board._warm_hulks.get(str(code)) as Node3D
 		_check(node != null and not node.visible, "warmed hulk %s hidden after batch draw" % str(code))
 		_check(bool(stocks[str(code)].get("drawn", false)), "warmed hulk %s stock marked drawn=true" % str(code))
+
+	# 5d. Freeing a staged hulk node mid-warm_wreck_hulks() yield finishes with 0 SCRIPT ERRORs (normal completion path).
+	var board_free_node := BOARD.new()
+	var cam_free_node := Camera3D.new()
+	root.add_child(board_free_node)
+	root.add_child(cam_free_node)
+	if board_free_node.props == null:
+		board_free_node.props = Node3D.new()
+		board_free_node.add_child(board_free_node.props)
+	board_free_node.stage_hulk_stock = true
+	board_free_node.VW = board.VW
+	var stocks_fn := {}
+	for code in codes:
+		var k := SHIP_VIEW.hull_asset_key(str(code))
+		var st := {"scene": tiny_ps, "paint": {}, "drawn": false}
+		board_free_node._hulk_stock[k] = st
+		stocks_fn[str(code)] = st
+	board_free_node.warm_wreck_hulks(cam_free_node, func() -> bool: return true)
+	var victim_code := str(codes[0])
+	var victim_v: Variant = board_free_node._warm_hulks.get(victim_code)
+	_check(is_instance_valid(victim_v), "staged hulk %s exists before mid-yield free" % victim_code)
+	if is_instance_valid(victim_v):
+		(victim_v as Node3D).free()
+	for _f in 3:
+		await process_frame
+	_check(not bool(stocks_fn[victim_code].get("drawn", false)),
+		"freed staged hulk %s was skipped safely and not marked drawn" % victim_code)
+	_check(not board_free_node._warm_hulks.has(victim_code),
+		"freed staged hulk %s removed from _warm_hulks" % victim_code)
+	for i in range(1, codes.size()):
+		var live_code := str(codes[i])
+		var live_v: Variant = board_free_node._warm_hulks.get(live_code)
+		_check(is_instance_valid(live_v) and not (live_v as Node3D).visible and bool(stocks_fn[live_code].get("drawn", false)),
+			"surviving hulk %s finished batch warm cleanly alongside freed sibling" % live_code)
+	board_free_node.free()
+	cam_free_node.free()
+
+	# 5e. Freeing the hulk root (props) mid-warm_wreck_hulks() yield finishes with 0 SCRIPT ERRORs (abort path).
+	var board_free_root := BOARD.new()
+	var cam_free_root := Camera3D.new()
+	root.add_child(board_free_root)
+	root.add_child(cam_free_root)
+	if board_free_root.props == null:
+		board_free_root.props = Node3D.new()
+		board_free_root.add_child(board_free_root.props)
+	board_free_root.stage_hulk_stock = true
+	board_free_root.VW = board.VW
+	for code in codes:
+		var k := SHIP_VIEW.hull_asset_key(str(code))
+		board_free_root._hulk_stock[k] = {"scene": tiny_ps, "paint": {}, "drawn": false}
+	var keep_root := [true]
+	board_free_root.warm_wreck_hulks(cam_free_root, func() -> bool: return bool(keep_root[0]))
+	_check(board_free_root._warm_hulks.size() == codes.size(), "all hulks staged under props before mid-yield root free")
+	board_free_root.props.free()
+	keep_root[0] = false
+	for _f in 3:
+		await process_frame
+	_check(board_free_root._warm_hulks.is_empty(),
+		"freeing props root mid-yield cleaned all stale _warm_hulks entries with 0 SCRIPT ERRORs")
+	board_free_root.free()
+	cam_free_root.free()
+
+	# 5f. Freeing an already-staged hulk before keep_going aborts during staging loop finishes with 0 SCRIPT ERRORs.
+	var board_early := BOARD.new()
+	var cam_early := Camera3D.new()
+	root.add_child(board_early)
+	root.add_child(cam_early)
+	if board_early.props == null:
+		board_early.props = Node3D.new()
+		board_early.add_child(board_early.props)
+	board_early.stage_hulk_stock = true
+	board_early.VW = board.VW
+	for code in codes:
+		var k := SHIP_VIEW.hull_asset_key(str(code))
+		board_early._hulk_stock[k] = {"scene": tiny_ps, "paint": {}, "drawn": false}
+	var stage_calls := [0]
+	await board_early.warm_wreck_hulks(cam_early, func() -> bool:
+		stage_calls[0] = int(stage_calls[0]) + 1
+		if int(stage_calls[0]) == 2:
+			var first_v: Variant = board_early._warm_hulks.get(str(codes[0]))
+			if is_instance_valid(first_v):
+				(first_v as Node3D).free()
+			return false
+		return true
+	)
+	_check(not board_early._warm_hulks.has(str(codes[0])),
+		"staging-loop abort after freeing staged hulk cleaned stale entry with 0 SCRIPT ERRORs")
+	board_early.free()
+	cam_early.free()
+
 	SHIP_VIEW.clear_static()
 	SHIP_VIEW.manifest_path = prev_mf
 	board.free()
@@ -438,6 +730,20 @@ func _test_export_presets_retired_lw_exclusion() -> void:
 	_check(not matches_exclude.call("gen/rocks/rock_a.res"), "gen/rocks/* is NOT excluded")
 	_check(not matches_exclude.call("gen/sky.res"), "gen/sky.res is NOT excluded")
 	_check(not matches_exclude.call("gen/shaders/index.json"), "gen/shaders/* is NOT excluded")
+
+	# Opus R1 regression: trail.gd kind_for() for torp and rockets must resolve via Stage 2 COMBAT_VFX
+	# wpn_trail_exhaust_plume without relying on the excluded retired lw_trail_exhaust_* folders.
+	_check(not matches_exclude.call("fx/atlases/combat/wpn_trail_exhaust_plume/wpn_trail_exhaust_plume_color.png"),
+		"Stage 2 wpn_trail_exhaust_plume atlas is NOT excluded")
+	_check(COMBAT_VFX.has_asset("wpn_trail_exhaust_plume"), "Stage 2 wpn_trail_exhaust_plume asset is present")
+	_check(TRAIL_LAYER.kind_for("torp") == "lw_trail_exhaust_torp",
+		"trail.kind_for('torp') returns baked wake kind via COMBAT_VFX")
+	_check(TRAIL_LAYER.kind_for("rockets") == "lw_trail_exhaust_rockets",
+		"trail.kind_for('rockets') returns baked wake kind via COMBAT_VFX")
+	_check(TRAIL_LAYER.kind_for("star") == "lw_trail_wake_star",
+		"trail.kind_for('star') returns active lw_trail_wake_star")
+	_check(TRAIL_LAYER.kind_for("unknown_weapon") == "",
+		"trail.kind_for() returns empty string for unknown look")
 
 
 func _test_portrait_snapshot_caches() -> void:
@@ -489,6 +795,89 @@ func _test_portrait_snapshot_caches() -> void:
 	tr_fleet.free()
 	diag.free()
 
+	# Test same-frame duplicate portrait snapshot request deduplication (single pending job / viewport) + tries >= 4 retention.
+	var snap_tex := _make_solid_tex(Color(0.3, 0.6, 0.9, 1.0))
+	for pair in [["ShipyardPortrait", YARD_PORTRAIT, true], ["FleetPortrait", FLEET_PORTRAIT, false]]:
+		var mname := str(pair[0])
+		var mod = pair[1]
+		var has_diag := bool(pair[2])
+		mod.clear_static()
+		var vp := SubViewport.new()
+		vp.size = Vector2i(32, 32)
+		root.add_child(vp)
+		var vtex: Texture2D = vp.get_texture()
+		var r1 := TextureRect.new()
+		var r2 := TextureRect.new()
+		var r3 := TextureRect.new()
+		r1.texture = vtex
+		r2.texture = vtex
+		r3.texture = vtex
+		var d_target: Node = DIAGRAM.new() if has_diag else null
+		if d_target != null:
+			d_target._ship_tex = vtex
+		var dup_key := "dedup|%s|V15_37|32x32" % mname
+		var art1 := {"code": "V15_37", "installed": true, "texture": vtex, "viewport": vp, "cached": false}
+		mod._schedule_snapshot(dup_key, vp, art1, r1)
+		_check(mod.pending_count() == 1, "%s created 1 pending job for initial request" % mname)
+		var art2: Dictionary = mod._reuse_cached_or_pending(dup_key, "V15_37", r2)
+		var art3: Dictionary = mod._reuse_cached_or_pending(dup_key, "V15_37")
+		mod.bind_target(art3, r3)
+		if d_target != null:
+			mod.bind_target(art2, d_target)
+		_check(mod.pending_count() == 1, "%s deduplicated same-frame requests to 1 pending job (got %d)" % [mname, mod.pending_count()])
+		_check(not art2.is_empty() and art2.get("texture") == vtex and art2.get("viewport") == vp and not bool(art2.get("cached", true)),
+			"%s second same-frame caller reused existing pending viewport and texture" % mname)
+		_check(not art3.is_empty() and art3.get("texture") == vtex and art3.get("viewport") == vp,
+			"%s third same-frame caller reused existing pending viewport and texture" % mname)
+		var job: Dictionary = mod._find_pending(dup_key)
+		_check(not job.is_empty(), "%s _find_pending located live dedup job" % mname)
+		if not job.is_empty():
+			mod._complete_snapshot_job(job, vtex, snap_tex)
+		_check(mod.get_cached(dup_key) == snap_tex, "%s cached completed snapshot ImageTexture" % mname)
+		_check(bool(art1.get("cached", false)) and art1.get("texture") == snap_tex and art1.get("viewport") == null,
+			"%s updated first caller art dict on completion" % mname)
+		_check(bool(art2.get("cached", false)) and art2.get("texture") == snap_tex and art2.get("viewport") == null,
+			"%s updated deduplicated second caller art dict on completion" % mname)
+		_check(bool(art3.get("cached", false)) and art3.get("texture") == snap_tex and art3.get("viewport") == null,
+			"%s updated deduplicated third caller art dict on completion" % mname)
+		_check(r1.texture == snap_tex and r2.texture == snap_tex and r3.texture == snap_tex,
+			"%s swapped all 3 deduplicated TextureRect targets to ImageTexture" % mname)
+		if d_target != null:
+			_check(d_target._ship_tex == snap_tex, "%s swapped deduplicated ShipyardDiagram target to ImageTexture" % mname)
+			d_target.free()
+		r1.free()
+		r2.free()
+		r3.free()
+		vp.free()
+
+		# Verify tries >= 4 drops the pending job while keeping the SubViewport attached (not queue_free'd).
+		mod.clear_static()
+		var vp_retry := SubViewport.new()
+		vp_retry.size = Vector2i(16, 16)
+		root.add_child(vp_retry)
+		var retry_art := {"code": "V15_37", "installed": true, "texture": vp_retry.get_texture(), "viewport": vp_retry, "cached": false}
+		mod._schedule_snapshot("retry|" + mname, vp_retry, retry_art)
+		if DisplayServer.get_name() == "headless":
+			for _try in 3:
+				mod._on_frame_post_draw()
+			_check(mod.pending_count() == 1, "%s kept pending job through try 3" % mname)
+			mod._on_frame_post_draw()
+			_check(mod.pending_count() == 0, "%s dropped pending job on tries >= 4" % mname)
+			_check(is_instance_valid(vp_retry) and not vp_retry.is_queued_for_deletion(),
+				"%s kept SubViewport attached on tries >= 4 drop so TextureRect never blanks out" % mname)
+		vp_retry.free()
+
+		# Verify queued-for-deletion viewport is never reused by same-frame dedup.
+		mod.clear_static()
+		var vp_dead := SubViewport.new()
+		vp_dead.size = Vector2i(16, 16)
+		root.add_child(vp_dead)
+		var dead_art := {"code": "V15_37", "installed": true, "texture": vp_dead.get_texture(), "viewport": vp_dead, "cached": false}
+		mod._schedule_snapshot("dead|" + mname, vp_dead, dead_art)
+		vp_dead.queue_free()
+		_check(mod._reuse_cached_or_pending("dead|" + mname, "V15_37").is_empty(),
+			"%s refused to deduplicate onto a queued-for-deletion SubViewport" % mname)
+
 	# Verify StaticCaches.clear_all() releases both caches completely.
 	STATIC_CACHES.clear_all()
 	_check(YARD_PORTRAIT.cache_size() == 0 and YARD_PORTRAIT.pending_count() == 0,
@@ -509,8 +898,16 @@ func _test_prefetch_clean_drain() -> void:
 				has_retired = true
 				break
 	_check(not has_retired, "FxAtlasStock.common_fx_paths() contains zero RETIRED_KINDS paths")
+	var existing_common := 0
+	for p in common:
+		if ResourceLoader.exists(p):
+			existing_common += 1
+	_check(existing_common >= 50, "FxAtlasStock.common_fx_paths() resolves >= 50 existing atlases (got %d)" % existing_common)
 	var queued := FX_ATLAS_STOCK.prefetch_common_fx()
-	_check(queued >= 0, "FxAtlasStock.prefetch_common_fx() ran cleanly (queued=%d)" % queued)
+	_check(queued == existing_common and FX_ATLAS_STOCK.pending_count() == queued,
+		"FxAtlasStock.prefetch_common_fx() queued all %d existing common atlases (queued=%d, pending=%d)" % [existing_common, queued, FX_ATLAS_STOCK.pending_count()])
+	_check(FX_ATLAS_STOCK.prefetch_common_fx() == 0,
+		"second FxAtlasStock.prefetch_common_fx() deduplicates already-pending paths")
 	FX_ATLAS_STOCK.drain_pending()
 	_check(FX_ATLAS_STOCK.pending_count() == 0, "FxAtlasStock.drain_pending() leaves 0 pending loads")
 	FX_ATLAS_STOCK.clear_static()

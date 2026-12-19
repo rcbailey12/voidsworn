@@ -40,6 +40,7 @@ var t_start := 0
 var out_of_time := false
 var manifest := {"hulls": {}, "hi": {}, "rocks": {}, "sky": "", "ships": {}}
 var ships_only := false
+var if_needed := false
 var shaders_only := false
 var gen_root := "res://gen"
 var ships_base := "res://assets/ships"
@@ -58,21 +59,26 @@ var _albedo_mean_cache := {}   # albedo texture path/id -> precomputed Color mea
 
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
+	var repo_explicit := false
+	var ships_explicit := false
 	var i := 0
 	while i < a.size():
 		match a[i]:
-			"--repo": repo = a[i + 1]; i += 1
+			"--repo": repo = a[i + 1]; repo_explicit = true; i += 1
 			"--hi": hi_dir = a[i + 1]; i += 1
 			"--env": env_dir = a[i + 1]; i += 1
 			"--force": force = true
 			"--max-seconds": max_s = float(a[i + 1]); i += 1
 			"--ships-only": ships_only = true
 			"--upgrade-v4": ships_only = true
+			"--if-needed": if_needed = true
 			"--shaders-only": shaders_only = true
 			"--gen": gen_root = a[i + 1]; i += 1
-			"--ships": ships_base = a[i + 1]; i += 1
+			"--ships": ships_base = a[i + 1]; ships_explicit = true; i += 1
 			"--detail": detail_dir = a[i + 1]; i += 1
 		i += 1
+	if if_needed and ships_explicit and not repo_explicit and hi_dir == "" and env_dir == "":
+		ships_only = true
 	if repo == "":
 		repo = ProjectSettings.globalize_path("res://").get_base_dir().get_base_dir()
 	var t0 := Time.get_ticks_msec()
@@ -105,12 +111,15 @@ func _init() -> void:
 				manifest["hi"] = old_hi
 	if ships_only:
 		_build_a4_ships()
+		var sb_res := _build_shader_bank()
+		if not bool(sb_res.get("ok", false)):
+			import_failures.append("shader_bank")
 		# A sliced install uses next_ship as its resume cursor. It cannot certify a full build.
 		if not import_failures.is_empty():
 			manifest["complete"] = false
 		_save_manifest()
 		print("[assets] ships refreshed: %d A4 ships in %s" % [manifest["ships"].size(), gen_root.path_join("manifest.json")])
-		quit(0)
+		quit(0 if bool(sb_res.get("ok", false)) else 1)
 		return
 	# Invalidate any previous completion before saving incremental progress.
 	manifest["complete"] = false
@@ -791,8 +800,8 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 			return
 	if need_look or need_albedo_mean:
 		var extra_used: Variant = {} if shared_tex else null
-		var look_ok := (not need_look) or _bake_scene_v4_look(scene, code, spec, extra_used)
-		if look_ok:
+		var look_done := need_look and _bake_scene_v4_look(scene, code, spec, extra_used)
+		if look_done or need_albedo_mean:
 			_stamp_scene_albedo_means(scene)
 			_own(scene, scene)
 			var ps_new := PackedScene.new()
@@ -801,7 +810,7 @@ func _upgrade_ship_v4_in_place(code: String, out: String, stamp: String, spec: D
 			var saved := ResourceSaver.save(ps_new, tmp_scn, ResourceSaver.FLAG_COMPRESS) == OK
 			var replaced := saved and _replace_file_atomic(tmp_scn, out)
 			if replaced:
-				if need_look:
+				if look_done:
 					me["look_bake"] = expected_look
 					if extra_used is Dictionary and not (extra_used as Dictionary).is_empty():
 						var tex_set := {}
@@ -1640,11 +1649,17 @@ static func collect_production_shaders() -> Dictionary:
 		var sesh: Shader = shield_layer._emissive_shader(fx_inst)
 		if sesh != null:
 			_sb_add(out, sesh.code, "fx_layers:shield_emissive" + csuf)
-		var wcode: String = str(fx_inst.dstate.get("weapon_flipbook_code", ""))
+		var wcode: String = weap_script._weapon_shader_code(fx_inst)
 		if not wcode.is_empty():
-			var fb_code: String = flip_batch.batched_code(wcode, false)
-			if not fb_code.is_empty():
-				_sb_add(out, _sb_inject_defines(fb_code, "#define COMPAT\n" if compat_flag else ""), "fx:flipbook_batch" + csuf)
+			var fb_sh: Shader = flip_batch._cached_shader(fx_inst, wcode)
+			if fb_sh != null:
+				_sb_add(out, fb_sh.code, "fx:flipbook_batch" + csuf)
+		var cb_mix_sh: Shader = flip_batch.CombatBatch._cached_shader(fx_inst, combat_vfx.SHADER_VOLUMETRIC, "mix")
+		if cb_mix_sh != null:
+			_sb_add(out, cb_mix_sh.code, "fx:combat_vfx_batch_mix" + csuf)
+		var cb_add_sh: Shader = flip_batch.CombatBatch._cached_shader(fx_inst, combat_vfx.SHADER_EMISSIVE, "add")
+		if cb_add_sh != null:
+			_sb_add(out, cb_add_sh.code, "fx:combat_vfx_batch_add" + csuf)
 		var him: ShaderMaterial = weap_script.hull_impact_material(fx_inst, "death/small/flash_")
 		if him != null and him.shader != null:
 			_sb_add(out, him.shader.code, "fx_weapons:hull_impact" + csuf)
@@ -1751,14 +1766,19 @@ static func collect_production_shaders() -> Dictionary:
 	return out
 
 
-static func _write_text_if_changed(path: String, text: String) -> bool:
+# Returns 0 when unchanged on disk, 1 when written, -1 on write error.
+static func _write_text_if_changed_status(path: String, text: String) -> int:
 	if FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) == text:
-		return true
+		return 0
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null or not f.store_string(text):
-		return false
+		return -1
 	f.flush()
-	return f.get_error() == OK
+	return 1 if f.get_error() == OK else -1
+
+
+static func _write_text_if_changed(path: String, text: String) -> bool:
+	return _write_text_if_changed_status(path, text) >= 0
 
 
 static func build_shader_bank(shaders_dir: String) -> Dictionary:
@@ -1779,6 +1799,7 @@ static func build_shader_bank(shaders_dir: String) -> Dictionary:
 	var keep_files := {"index.json": true}
 	var index_shaders := {}
 	var written := 0
+	var rewritten := 0
 	for id_var in ids:
 		var id := str(id_var)
 		var entry: Dictionary = by_id[id]
@@ -1786,13 +1807,17 @@ static func build_shader_bank(shaders_dir: String) -> Dictionary:
 		var mpath := shaders_dir.path_join(id + ".tres")
 		keep_files[id + ".gdshader"] = true
 		keep_files[id + ".tres"] = true
-		if not _write_text_if_changed(spath, str(entry["code"])):
+		var s_rc := _write_text_if_changed_status(spath, str(entry["code"]))
+		if s_rc < 0:
 			return {"ok": false, "error": "failed writing " + spath, "count": written}
+		rewritten += s_rc
 		var tres := "[gd_resource type=\"ShaderMaterial\" load_steps=2 format=3]\n\n" \
 			+ "[ext_resource type=\"Shader\" path=\"%s\" id=\"1\"]\n\n" % spath \
 			+ "[resource]\nshader = ExtResource(\"1\")\n"
-		if not _write_text_if_changed(mpath, tres):
+		var m_rc := _write_text_if_changed_status(mpath, tres)
+		if m_rc < 0:
 			return {"ok": false, "error": "failed writing " + mpath, "count": written}
+		rewritten += m_rc
 		index_shaders[id] = {
 			"sha256": str(entry["sha256"]),
 			"shader": spath,
@@ -1815,9 +1840,11 @@ static func build_shader_bank(shaders_dir: String) -> Dictionary:
 		"shaders": index_shaders,
 	}
 	var idx_path := shaders_dir.path_join("index.json")
-	if not _write_text_if_changed(idx_path, JSON.stringify(index_payload, "  ") + "\n"):
+	var i_rc := _write_text_if_changed_status(idx_path, JSON.stringify(index_payload, "  ") + "\n")
+	if i_rc < 0:
 		return {"ok": false, "error": "failed writing " + idx_path, "count": written}
-	return {"ok": true, "count": written, "pruned": pruned, "index": idx_path}
+	rewritten += i_rc
+	return {"ok": true, "count": written, "rewritten": rewritten, "pruned": pruned, "index": idx_path}
 
 
 func _build_shader_bank() -> Dictionary:
@@ -1825,8 +1852,8 @@ func _build_shader_bank() -> Dictionary:
 	var shaders_dir := gen_root.path_join("shaders")
 	var res := build_shader_bank(shaders_dir)
 	if bool(res.get("ok", false)):
-		print("[assets] shader bank: %d shaders in %s (pruned %d, %.2f s)" % [
-			int(res.get("count", 0)), shaders_dir, int(res.get("pruned", 0)), (Time.get_ticks_msec() - t0) / 1000.0])
+		print("[assets] shader bank: %d shaders in %s (rewritten %d, pruned %d, %.2f s)" % [
+			int(res.get("count", 0)), shaders_dir, int(res.get("rewritten", 0)), int(res.get("pruned", 0)), (Time.get_ticks_msec() - t0) / 1000.0])
 	else:
 		push_warning("[assets] shader bank failed: " + str(res.get("error", "unknown")))
 	return res

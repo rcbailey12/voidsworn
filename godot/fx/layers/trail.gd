@@ -14,7 +14,13 @@ const ROCKET_STEP_S := 0.23
 
 static func kind_for(look: String) -> String:
 	var kind: String = KINDS.get(look, "")
-	return kind if not kind.is_empty() and BOOK.has(kind) else ""
+	if kind.is_empty():
+		return ""
+	# Issue 1542 / 3563: torp and rockets wakes render via Stage 2 COMBAT_VFX wpn_trail_exhaust_plume
+	# in sample(); their legacy lw_trail_exhaust_* folders are excluded from exported PCKs.
+	if look in ["torp", "rockets"]:
+		return kind if COMBAT_VFX.has_asset("wpn_trail_exhaust_plume") else ""
+	return kind if BOOK.has(kind) else ""
 
 
 static func build_star(fx, node: Node3D) -> void:
