@@ -332,6 +332,7 @@ var defer_shields := false
 var warmup_batch := 0   # issue 1434: warm meshes revealed this many per frame (0: all at once); battle.gd sets 2
 var _piece_builds: Array = []
 var _shield_jobs := {}
+var _scrap_tasks := {}   # issue 4109: WorkerThreadPool tid -> PILOT.ScrapWork for off-thread pilot scrap painting
 const LOAD_PIECE_BUDGET := 16000  # microseconds per frame while the cover is up
 const LOAD_CUT_LIMIT := 8
 const LOAD_WORKER_LIMIT_MS := 25_000
@@ -426,6 +427,17 @@ func release(wait := true) -> void:
 		else:
 			tids.append(job["task"])
 	_shield_jobs.clear()
+	for tid in _scrap_tasks.keys():
+		var work = _scrap_tasks[tid]
+		if work != null and "cancelled" in work:
+			work.cancelled = true
+		if worker_ready_before(tid, deadline):
+			WorkerThreadPool.wait_for_task_completion(tid)
+		else:
+			tids.append(tid)
+			if work != null:
+				keep.append(work)
+	_scrap_tasks.clear()
 	for id in ships:
 		var s = ships[id]
 		_clear_thrust_spark_sink(s.root)
@@ -471,6 +483,7 @@ func release(wait := true) -> void:
 	_lev.clear()
 	_lsrc.clear()
 	_shaders.clear()
+	_reclaim_attached_pics()
 	WEAP.release_projectiles(self)
 	dstate.clear()
 	pools.clear()
@@ -610,8 +623,8 @@ func reset_encounter() -> void:
 	var pics = dstate.get("pics")
 	if pics != null:
 		for c in get_children():
-			if c.has_meta("pic_key") and bool(c.get_meta("pic_live", false)):
-				pics.give(c)
+			if c.has_meta("pic_key") and c.has_meta("pic_live") and bool(c.get_meta("pic_live")):
+				pics.give(c, -1, self)
 		pics.live = 0
 	# the debris plates stay as stock, but none of the last battle's: hidden and parked off the board, the neutral plate
 	# material back, no hold on the last battle's hull pieces or their textures (combat proof on the kept stage: plates
@@ -625,7 +638,50 @@ const ENCOUNTER_STATE := ["wrecks", "proj", "ptrails", "thorn_proj", "craft_runs
 	"impact_layer_ctx", "pd_puff_ends", "rupture_hull_links", "rupture_links", "rupture_pocket_queue", "power_spent",
 	"power_frame", "heat_pools", "lw_force", "debris_awake", "debris_scan", "debris_speed", "pilot_cards", "volley_serial", "destruction_stock",
 	"body_plate_materials", "missing_volley_ships", "miss_log", "w2_rounds", "w2_beams", "w2_petals",
-	"death_links", "shield_surface_followers", "lw_attached", "pen_stop_at"]   # plate materials hold the last battle's hull textures
+	"death_links", "shield_surface_followers", "combat_attached_followers", "core_attached_pics",
+	"lw_attached", "pen_stop_at", "beam_poses", "death_pieces"]   # plate materials hold the last battle's hull textures
+
+
+func register_scrap_task(tid: int, work: RefCounted) -> void:
+	_scrap_tasks[tid] = work
+
+
+func finish_scrap_task(tid: int) -> void:
+	_scrap_tasks.erase(tid)
+	WorkerThreadPool.wait_for_task_completion(tid)
+
+
+func retire_scrap_task(tid: int, work: RefCounted = null) -> void:
+	var kept = _scrap_tasks.get(tid, work)
+	_scrap_tasks.erase(tid)
+	if kept != null and "cancelled" in kept:
+		kept.cancelled = true
+	if WorkerThreadPool.is_task_completed(tid):
+		WorkerThreadPool.wait_for_task_completion(tid)
+	else:
+		_retire([tid], [kept] if kept != null else [])
+
+
+func _reclaim_attached_pics() -> void:
+	var list: Array = dstate.get("core_attached_pics", [])
+	if list.is_empty():
+		return
+	var pics = dstate.get("pics")
+	for entry in list:
+		if not (entry is Dictionary):
+			continue
+		var wr: Variant = entry.get("mi")
+		if not (wr is WeakRef):
+			continue
+		var mi = (wr as WeakRef).get_ref()
+		if is_instance_valid(mi) and mi is MeshInstance3D:
+			if pics != null:
+				pics.give(mi as MeshInstance3D, int(entry.get("gen", -1)), self)
+			elif mi.get_parent() != null and mi.get_parent() != self:
+				mi.get_parent().remove_child(mi)
+				add_child(mi)
+				(mi as MeshInstance3D).visible = false
+	dstate.erase("core_attached_pics")
 
 
 # The battle's ships and jobs, as release() drops them, without freeing the pools or shaders. deadline 0: never waits.
@@ -643,6 +699,18 @@ func _drop_encounter(deadline: int) -> void:
 		else:
 			tids.append(job["task"])
 	_shield_jobs.clear()
+	for tid in _scrap_tasks.keys():
+		var work = _scrap_tasks[tid]
+		if work != null and "cancelled" in work:
+			work.cancelled = true
+		if worker_ready_before(tid, deadline):
+			WorkerThreadPool.wait_for_task_completion(tid)
+		else:
+			tids.append(tid)
+			if work != null:
+				keep.append(work)
+	_scrap_tasks.clear()
+	_reclaim_attached_pics()
 	for id in ships:
 		var sh = ships[id]
 		_clear_thrust_spark_sink(sh.root)
@@ -785,6 +853,7 @@ static func clear_static() -> void:
 		DEATH.CUT_CACHE.flush_writes()
 	_live_ids.clear()
 	HULL.clear_static()   # look bench and standalone FX checks also call this quit path
+	PILOT.clear_static()   # issue 4109: release cached pilot scrap meshes and ramps on standalone quit too
 	LW_BOOK.clear_static()   # issue 3123: drain any pending weapon atlas requests at quit
 	ATLAS_STOCK.clear_static()   # issue 4106: drain pending threaded atlas loads and release session textures
 
@@ -1244,7 +1313,7 @@ func free_picture(ref: WeakRef, gen: int) -> void:
 	var node = ref.get_ref()
 	if not is_instance_valid(node): return
 	if dstate.has("pics") and node.has_meta("pic_key"):
-		(dstate["pics"] as POOLS.Pictures).give(node, gen)
+		(dstate["pics"] as POOLS.Pictures).give(node, gen, self)
 	else:
 		node.queue_free()
 
@@ -3604,6 +3673,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		slice_t0 = Time.get_ticks_usec()
 	if quality != "low":
 		mats.append_array(combat_vfx.warm_mats(self))
+		combat_vfx.warm_batches(self)
 		if warmup_batch > 0 and Time.get_ticks_usec() - slice_t0 >= WARMUP_FRAME_BUDGET_US:
 			await get_tree().process_frame
 			if _parked():
@@ -3618,8 +3688,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 	# issue 220: the torpedo and rocket bodies (drive glow, star torpedo body, exhaust plume) and the weapon bursts' atlas
 	# shader: their first launch or hit compiled them mid-fight (a 53 ms frame with 3 surface pipelines at the gate scene)
 	mats.append_array([mat(WEAP.DRIVE, 1), mat(WEAP.STAR_BODY), mat(SH.ORDNANCE_CORONA, 1, "", "star corona")])
-	var wburst: ShaderMaterial = DEATH.flipbook_material(self, "vent", "small")
-	wburst.shader = WEAP._weapon_shader(self)
+	var wburst: ShaderMaterial = WEAP._weapon_burst_material(self, "vent")
 	wburst.set_shader_parameter("born", now)
 	wburst.set_shader_parameter("intensity", 0.01)
 	mats.append(wburst)
@@ -3812,6 +3881,7 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		if is_instance_valid(tmp):
 			tmp.queue_free()
 		return
+	_prewarm_picture_pools()
 	for i in frames:
 		await RenderingServer.frame_post_draw
 		if _parked():
@@ -3833,6 +3903,26 @@ func warmup(cam: Camera3D, frames := 4) -> void:
 		_late_watch_after_prep = true   # issue 3038: shield skins still installing, start the watch at the end of prep
 	else:
 		HULL.start_late_watch()
+
+
+# Issue 4109 (Wave 6A): pre-populate hot combat picture banks under the load cover so the first volley
+# reuses warm pooled nodes and materials instead of paying MeshInstance3D + ShaderMaterial + add_child spikes.
+func _prewarm_picture_pools() -> void:
+	var pics := pictures()
+	for row in [["flash", 16], ["vent", 8], ["cool", 8]]:
+		var bkind := String(row[0])
+		pics.prewarm(self, "wburst|" + bkind, func() -> ShaderMaterial: return WEAP._weapon_burst_material(self, bkind), int(row[1]))
+	for wkind in ["muzzle", "impact", "lw_muzzle_pop"]:
+		pics.prewarm(self, "wgas|" + wkind, func() -> ShaderMaterial: return WEAP._weapon_gas_material(self, wkind), 6)
+	var shared_core = load("res://fx/layers/core.gd")
+	pics.prewarm(self, "core_body", func() -> ShaderMaterial: return shared_core._material(self, "sunward_hit"), 8, "sunward_hit")
+	pics.prewarm(self, "shared_gas", DAMAGE_PLUME.material.bind(self), 4)
+	if quality != "low":
+		var combat_vfx = load("res://fx/fx_combat_vfx.gd")
+		for aid in combat_vfx.wanted_assets(self):
+			var aid_s := str(aid)
+			if combat_vfx.has_asset(aid_s):
+				pics.prewarm(self, "combat_vfx|" + aid_s, func() -> ShaderMaterial: return combat_vfx.material(self, aid_s), 6)
 
 
 # Issue 3990: what this battle's roster needs warmed that this fx has not drawn (fx_stage_warm.gd plan).
@@ -3966,6 +4056,12 @@ func warmup_delta(cam: Camera3D, plan: Dictionary, frames := 4) -> int:
 		delta_mats.append_array(shared_debris.warm_factions(self, only.keys()))
 		if quality != "low":
 			delta_mats.append_array(combat_vfx.warm_mats(self, only.keys(), new_loadout))
+			combat_vfx.warm_batches(self, only.keys(), new_loadout)
+			var pics := pictures()
+			for aid in combat_vfx.wanted_assets(self, only.keys(), new_loadout):
+				var aid_s := str(aid)
+				if combat_vfx.has_asset(aid_s):
+					pics.prewarm(self, "combat_vfx|" + aid_s, func() -> ShaderMaterial: return combat_vfx.material(self, aid_s), 6)
 		if "chorus" in delta_scope.get("factions", []):
 			var scorch_mod = FX_LAYERS.mod("scorch")
 			if scorch_mod != null and scorch_mod.has_method("warm_mats"):

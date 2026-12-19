@@ -1,0 +1,491 @@
+extends SceneTree
+
+# Issue 4109 (Wave 6A): regression and microbenchmark check for GPU-instanced combat flipbook batching
+# (foreground + background wgas + unattached CombatBatch), zero-shader-swap wburst pooling,
+# POOLS.Pictures prewarming and uniform-churn reduction, pooled attached combat VFX and core bursts,
+# static pilot scrap mesh cache + off-thread WorkerThreadPool scrap painting (completion + mid-flight cancel),
+# power_down material caching parity, and complete ENCOUNTER_STATE leak closure.
+
+const GUARD := preload("res://tools/ci/check_guard.gd")
+const FX := preload("res://fx/fx.gd")
+const HULL := preload("res://fx/fx_hull.gd")
+const WEAP := preload("res://fx/fx_weapons.gd")
+const DEATH := preload("res://fx/fx_death.gd")
+const COMBAT_VFX := preload("res://fx/fx_combat_vfx.gd")
+const FLIPS := preload("res://fx/fx_flipbook_batch.gd")
+const CORE := preload("res://fx/layers/core.gd")
+const PILOT := preload("res://fx/layers/pilot.gd")
+const STATIC_CACHES := preload("res://render/static_caches.gd")
+
+const DT := 1.0 / 60.0
+
+class EngineErrorSink extends Logger:
+	var errors: Array[String] = []
+
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		if error_type == ERROR_TYPE_WARNING:
+			return
+		errors.append("%s:%d %s: %s (%s)" % [file, line, function, rationale, code])
+
+
+var failures := 0
+var checks := 0
+var sink := EngineErrorSink.new()
+
+
+func _init() -> void:
+	GUARD.arm(self, "combat_vfx_batch_perf_check", 180.0)
+	OS.add_logger(sink)
+	_run.call_deferred()
+
+
+func _check(ok: bool, msg: String) -> void:
+	checks += 1
+	print(("PASS " if ok else "FAIL ") + msg)
+	if not ok:
+		failures += 1
+
+
+func _make_textured_mat(color: Color) -> StandardMaterial3D:
+	var img := Image.create_empty(8, 8, false, Image.FORMAT_RGBA8)
+	img.fill(color)
+	var tex := ImageTexture.create_from_image(img)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.albedo_texture = tex
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_texture = tex
+	return mat
+
+
+func _add_ship(world: Node3D, fx: FX, id: String, faction: String, cls: String, pos: Vector3,
+		mat: Material = null, mesh_count := 1):
+	var body := Node3D.new()
+	world.add_child(body)
+	body.position = pos
+	var meshes: Array = []
+	var box := BoxMesh.new()
+	box.size = Vector3(18.0, 3.5, 5.5)
+	box.subdivide_width = 8
+	box.subdivide_height = 2
+	box.subdivide_depth = 3
+	var src_mat := mat if mat != null else _make_textured_mat(Color(0.55, 0.62, 0.70))
+	for i in mesh_count:
+		var mi := MeshInstance3D.new()
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+		am.surface_set_material(0, src_mat)
+		mi.mesh = am
+		if i == mesh_count - 1 and mesh_count >= 3:
+			mi.position = Vector3(2.0, 0.5, 0.0)
+		body.add_child(mi)
+		meshes.append(mi)
+	fx.add_ship(id, body, {
+		"faction": faction,
+		"cls": cls,
+		"size": 1.0,
+		"meshes": meshes,
+		"cut_on_arrival": false,
+		"shielded": false,
+	})
+	return fx.ship(id)
+
+
+func _test_batching_burst_and_prewarm(world: Node3D, cam: Camera3D) -> void:
+	HULL.pause_late_watch()
+	HULL.reset_late()
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": "max", "shake": 0.0, "seed": 4109, "director": true})
+	fx.warmup_batch = 0
+
+	var ships_holder := Node3D.new()
+	world.add_child(ships_holder)
+	_add_ship(ships_holder, fx, "s0", "sunward", "Cruiser", Vector3(-30.0, 0.0, 0.0))
+	_add_ship(ships_holder, fx, "s1", "hullbreakers", "Cruiser", Vector3(30.0, 0.0, 0.0))
+	_add_ship(ships_holder, fx, "s2", "meridian", "Cruiser", Vector3(-80.0, 0.0, 60.0))
+	_add_ship(ships_holder, fx, "s3", "sunward", "Cruiser", Vector3(80.0, 0.0, 60.0))
+	_add_ship(ships_holder, fx, "s4", "hullbreakers", "Cruiser", Vector3(-80.0, 0.0, -60.0))
+	_add_ship(ships_holder, fx, "s5", "meridian", "Cruiser", Vector3(80.0, 0.0, -60.0))
+
+	await fx.warmup(cam, 0)
+	_check(fx.warmed and HULL.late_shader_count() == 0,
+		"warmup completes with prewarmed picture banks and CombatBatch with 0 late shaders (late=%d)" % HULL.late_shader_count())
+
+	var pics := fx.pictures()
+	_check(pics.free_count() >= 40, "prewarm populates hot picture banks (free=%d)" % pics.free_count())
+
+	# Verify CombatBatch shaders compile cleanly from both VOLUMETRIC and EMISSIVE sources.
+	var mix_code := FLIPS.CombatBatch.batched_code(COMBAT_VFX.SHADER_VOLUMETRIC, "mix", false)
+	var add_code := FLIPS.CombatBatch.batched_code(COMBAT_VFX.SHADER_EMISSIVE, "add", false)
+	_check(not mix_code.is_empty() and mix_code.contains("INSTANCE_CUSTOM")
+		and not add_code.is_empty() and add_code.contains("INSTANCE_CUSTOM"),
+		"CombatBatch transforms both SHADER_VOLUMETRIC and SHADER_EMISSIVE cleanly")
+
+	# Register 5 simultaneous volleys so foreground + background multi-volley batching activates.
+	fx.director.note_volley(fx.now, "s0", "s1")
+	fx.director.note_volley(fx.now, "s2", "s3")
+	fx.director.note_volley(fx.now, "s4", "s5")
+	fx.director.note_volley(fx.now, "s1", "s0")
+	fx.director.note_volley(fx.now, "s3", "s2")
+	fx.step(DT)
+
+	# 1. Foreground (key shot at s0) AND background (at s2) wgas both batch into FLIPS (cap 256).
+	var fb_muzzle = WEAP._flip_batch(fx, "muzzle")
+	_check(fb_muzzle != null and fb_muzzle.ok and fb_muzzle.cap == 256,
+		"weapon flipbook batch expands ring capacity to 256 (cap=%d)" % (fb_muzzle.cap if fb_muzzle != null else -1))
+	var em0: int = fb_muzzle.emitted
+	WEAP._weapon_gas(fx, Vector3(-30.0, 0.0, 0.0), Vector3.RIGHT, fx.now, 2.0, "muzzle", 0.3, Color.ORANGE, 1.2)
+	WEAP._weapon_gas(fx, Vector3(-80.0, 0.0, 60.0), Vector3.RIGHT, fx.now, 2.0, "muzzle", 0.3, Color.ORANGE, 1.2)
+	_check(fb_muzzle.emitted == em0 + 2 and fb_muzzle.live(fx.now) >= 2 and fb_muzzle.node.visible,
+		"multi-volley foreground and background wgas both batch through MultiMesh (delta=%d)" % (fb_muzzle.emitted - em0))
+
+	# 2. Unattached non-conformal combat VFX batches into CombatBatch during multi-volley salvos.
+	var cb_key := "combat_vfx|wpn_muzzle_flash_heavy"
+	var cb_before: int = int(fx.flip_batches[cb_key].emitted) if fx.flip_batches.has(cb_key) else 0
+	COMBAT_VFX.heavy_muzzle(fx, Vector3(-30.0, 0.0, 0.0), Vector3.RIGHT, fx.now, Color.ORANGE, 1.0, 3, fx.ship("s0"))
+	COMBAT_VFX.heavy_muzzle(fx, Vector3(-80.0, 0.0, 60.0), Vector3.RIGHT, fx.now, Color.ORANGE, 1.0, 3, fx.ship("s2"))
+	fx.step(DT)
+	var cb_after: int = int(fx.flip_batches[cb_key].emitted) if fx.flip_batches.has(cb_key) else 0
+	_check(cb_after >= cb_before + 2,
+		"multi-volley unattached heavy_muzzle batches into CombatBatch MultiMesh (%d -> %d)" % [cb_before, cb_after])
+
+	# 3. _burst() uses dedicated wburst pool with zero shader swap and exact node naming/uniforms.
+	var want_sh := WEAP._weapon_shader(fx)
+	fx.reduce_flashing = true
+	WEAP._burst(fx, Vector3(-28.0, 0.0, 0.0), Vector3.RIGHT, fx.now, 1.5, "flash", 0.16, Color(1.0, 0.7, 0.3), 4.5, 16.0)
+	WEAP._burst(fx, Vector3(-26.0, 0.0, 0.0), Vector3.RIGHT, fx.now, 1.2, "vent", 0.22, Color(0.9, 0.6, 0.3), 1.0, 0.0)
+	var found_flash: MeshInstance3D = null
+	var found_vent: MeshInstance3D = null
+	for c in fx.get_children():
+		if c is MeshInstance3D and c.visible:
+			if String(c.name).begins_with("fx_weapon_flash"):
+				found_flash = c
+			elif String(c.name).begins_with("fx_weapon_vent"):
+				found_vent = c
+	_check(found_flash != null and found_vent != null,
+		"_burst preserves exact fx_weapon_flash and fx_weapon_vent node names")
+	if found_flash != null and found_vent != null:
+		var fm := found_flash.material_override as ShaderMaterial
+		var vm := found_vent.material_override as ShaderMaterial
+		_check(fm.shader == want_sh and vm.shader == want_sh
+			and str(found_flash.get_meta("pic_key")) == "wburst|flash"
+			and str(found_vent.get_meta("pic_key")) == "wburst|vent"
+			and is_equal_approx(float(fm.get_shader_parameter("soft_flash")), 1.0)
+			and is_equal_approx(float(vm.get_shader_parameter("vent_cone")), 1.0),
+			"_burst uses dedicated wburst pool with pre-bound weapon shader, soft_flash, and vent_cone")
+	fx.reduce_flashing = false
+
+	# 4. Prewarmed picture reuse microbenchmark (steady-state bursts allocate 0 new pictures).
+	# Drain residual warmup timers (t=0.04..0.90) so the bench measures only the 480 bursts.
+	fx.now += 1.0
+	fx.step(DT)
+	var bench_made0 := pics.made
+	var bench_reused0 := pics.reused
+	var bench_waves := 60
+	var t_pool0 := Time.get_ticks_usec()
+	for w in bench_waves:
+		for k in 8:
+			WEAP._burst(fx, Vector3(-20.0 + k, 0.0, 0.0), Vector3.RIGHT, fx.now, 1.0, "flash", 0.05, Color.ORANGE, 2.0, 0.0, Vector3.ZERO, 1.0, 1.0, true, false)
+		fx.step(DT)
+		fx.now += 0.20
+		fx.step(DT)
+	var pool_us := Time.get_ticks_usec() - t_pool0
+	var delta_made := pics.made - bench_made0
+	var delta_reused := pics.reused - bench_reused0
+
+	# Compare against unpooled MeshInstance3D + material allocation baseline for the same count.
+	var unpooled_root := Node3D.new()
+	world.add_child(unpooled_root)
+	var t_unp0 := Time.get_ticks_usec()
+	for w in bench_waves:
+		var tmp_nodes: Array = []
+		for k in 8:
+			var mi := MeshInstance3D.new()
+			mi.mesh = pics.quad
+			mi.material_override = WEAP._weapon_burst_material(fx, "flash")
+			unpooled_root.add_child(mi)
+			tmp_nodes.append(mi)
+		for n in tmp_nodes:
+			(n as Node).free()
+	var unpooled_us := Time.get_ticks_usec() - t_unp0
+	unpooled_root.free()
+
+	_check(delta_made == 0 and delta_reused >= bench_waves * 8,
+		"steady-state 480 bursts hit 100%% prewarmed pool reuse (made=%d, reused=%d, pool=%.2f ms vs unpooled=%.2f ms)" % [
+			delta_made, delta_reused, pool_us / 1000.0, unpooled_us / 1000.0])
+	_check(HULL.late_shader_count() == 0,
+		"all batched and pooled combat VFX paths incur 0 late shaders (late=%d)" % HULL.late_shader_count())
+
+	# Flush expired batches and verify O(1) idle hide.
+	fx.now += 2.0
+	fx.step(DT)
+	_check(not fb_muzzle.node.visible and fb_muzzle.live(fx.now) == 0,
+		"expired FLIPS batch slots park and hide idle MultiMesh node")
+	_check(not fx.flip_batches[cb_key].node.visible and fx.flip_batches[cb_key].live(fx.now) == 0,
+		"expired CombatBatch slots park and hide idle MultiMesh node")
+
+	fx.release(false)
+	ships_holder.free()
+	fx.free()
+
+
+func _test_pooled_attached_vfx_and_core(world: Node3D, cam: Camera3D) -> void:
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": "high", "shake": 0.0, "seed": 4110, "director": false})
+	fx.warmup_batch = 0
+	var holder := Node3D.new()
+	world.add_child(holder)
+	var target = _add_ship(holder, fx, "tgt", "sunward", "Cruiser", Vector3(10.0, 0.0, 0.0))
+	await fx.warmup(cam, 0)
+
+	var pics := fx.pictures()
+	var made0 := pics.made
+	var reused0 := pics.reused
+
+	# 1. Attached combat VFX (kinetic_impact + energy_impact + breach_plume) reuse pooled nodes and follow moving anchor.
+	var hit_p: Vector3 = target.root.global_position + Vector3(-4.0, 1.0, 0.0)
+	var response := WEAP._response_for("sunward")
+	COMBAT_VFX.kinetic_impact(fx, target, hit_p, Vector3.LEFT, Vector3.LEFT, fx.now, 1.0, 1.2, "shell", Color.ORANGE, true)
+	COMBAT_VFX.energy_impact(fx, target, hit_p, Vector3.LEFT, fx.now, 1.0, 2, Color.CYAN, "lance", true)
+	COMBAT_VFX.breach_plume(fx, target, hit_p, Vector3.LEFT, fx.now, 1.0, response, true)
+	var followers: Array = fx.dstate.get("combat_attached_followers", [])
+	_check(followers.size() == 3 and pics.made == made0 and pics.reused >= reused0 + 3,
+		"attached combat VFX reuses prewarmed pooled nodes with 0 allocations (followers=%d, made=%d, reused=%d)" % [
+			followers.size(), pics.made - made0, pics.reused - reused0])
+
+	var kin_mi := followers[0]["mi"] as MeshInstance3D
+	var before_pos := kin_mi.global_position
+	var delta_move := Vector3(5.5, 2.0, -3.0)
+	target.root.position += delta_move
+	fx.step(DT)
+	_check(kin_mi.global_position.distance_to(before_pos + delta_move) < 0.01,
+		"pooled attached combat VFX tracks moving ship anchor accurately (err=%.4f)" % kin_mi.global_position.distance_to(before_pos + delta_move))
+
+	# Advance past all lifetimes and verify clean return + 0 leaked followers.
+	fx.now += 2.0
+	fx.step(DT)
+	var followers_after: Array = fx.dstate.get("combat_attached_followers", [])
+	_check(followers_after.is_empty() and not kin_mi.visible and not bool(kin_mi.get_meta("pic_live")),
+		"retired attached combat VFX returns to pool with 0 leaked followers")
+
+	# 2. Attached CORE.hit_body reuses prewarmed core_body pool, stays under anchor while live, and returns to fx on retire.
+	var made_c := pics.made
+	var reused_c := pics.reused
+	var core_p: Vector3 = target.root.global_position + Vector3(0.0, 1.5, 0.0)
+	CORE.hit_body(fx, target, core_p, Vector3.UP, fx.now, 0.25, 110.0, false, 3.5, Color.ORANGE, false, 0.0,
+		target.xf(), "tight", 0.0, Vector3.ZERO, "sunward", "", 0.0, target._dmg_root)
+	var anchored_body := target._dmg_root.get_node_or_null("fx_staged_body") as MeshInstance3D
+	_check(anchored_body != null and anchored_body.get_parent() == target._dmg_root
+		and str(anchored_body.get_meta("pic_key")) == "core_body"
+		and pics.made == made_c and pics.reused == reused_c + 1,
+		"attached core burst stays child of anchor and reuses prewarmed core_body pool (made=%d, reused=%d)" % [
+			pics.made - made_c, pics.reused - reused_c])
+
+	fx.now += 0.50
+	fx.step(DT)
+	_check(anchored_body != null and is_instance_valid(anchored_body) and anchored_body.get_parent() == fx
+		and not anchored_body.visible and not bool(anchored_body.get_meta("pic_live")),
+		"retired attached core burst reparents cleanly back under fx and returns to pool")
+
+	# 3. Park encounter reclaims still-live attached core bursts before encounter ship nodes are freed.
+	CORE.hit_body(fx, target, core_p, Vector3.UP, fx.now, 0.40, 110.0, false, 3.5, Color.ORANGE, false, 0.0,
+		target.xf(), "tight", 0.0, Vector3.ZERO, "sunward", "", 0.0, target._dmg_root)
+	var live_core := target._dmg_root.get_node_or_null("fx_staged_body") as MeshInstance3D
+	fx.park_encounter()
+	_check(live_core != null and is_instance_valid(live_core) and live_core.get_parent() == fx and not live_core.visible,
+		"park_encounter reclaims live attached core bursts back under fx before ship teardown")
+
+	fx.release(false)
+	holder.free()
+	fx.free()
+
+
+func _test_pilot_scrap_cache_and_worker(world: Node3D, cam: Camera3D) -> void:
+	HULL.pause_late_watch()
+	PILOT.clear_static()
+	_check(PILOT._scrap_meshes.is_empty(), "pilot scrap mesh cache starts empty after clear_static")
+
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": "high", "shake": 0.0, "seed": 4111, "director": false})
+	var holder := Node3D.new()
+	world.add_child(holder)
+
+	# 1. Off-thread async completion parity for Sunward and Glasswright hulls.
+	for row in [["sun_async", "sunward", PILOT.SUNWARD], ["gls_async", "glasswrights", PILOT.GLASS]]:
+		var s = _add_ship(holder, fx, row[0], row[1], "Cruiser", Vector3(0.0, 0.0, 0.0))
+		var key: String = row[2]
+		var specs := PILOT._scrap_specs(key)
+		var done := false
+		var polls := 0
+		var t_start := Time.get_ticks_msec()
+		while not done and Time.get_ticks_msec() - t_start < 15000:
+			done = PILOT.prepare_scrap_async(fx, s, key, Time.get_ticks_usec() + 4000)
+			polls += 1
+			if not done:
+				await process_frame
+		_check(done and fx._scrap_tasks.is_empty(),
+			"%s off-thread scrap worker completes cleanly with 0 pending tasks (polls=%d)" % [row[1], polls])
+		var prep: Dictionary = s.get_meta("pilot_scrap_paint") if s.has_meta("pilot_scrap_paint") else {}
+		var rows: Dictionary = prep.get("rows", {})
+		var first: Dictionary = prep.get("first", {})
+		var first_mesh := first.get("mesh") as ArrayMesh
+		var s0_arr: Array = first_mesh.surface_get_arrays(0) if first_mesh != null and first_mesh.get_surface_count() == 2 else []
+		_check(rows.size() == specs.size() and first_mesh != null and first_mesh.get_surface_count() == 2
+			and not s0_arr.is_empty() and s0_arr[Mesh.ARRAY_TEX_UV] is PackedVector2Array
+			and not (s0_arr[Mesh.ARRAY_TEX_UV] as PackedVector2Array).is_empty(),
+			"%s async scrap produces complete 2-surface painted ArrayMeshes (%d/%d)" % [row[1], rows.size(), specs.size()])
+
+	# Verify static scrap mesh cache populated and reuses exact Mesh instances across ships.
+	var cached_count := PILOT._scrap_meshes.size()
+	var sample_path := String(PILOT._scrap_specs(PILOT.SUNWARD)[0]["path"])
+	var sample_mesh_before = PILOT._scrap_meshes[sample_path]["mesh"]
+	var s_sync = _add_ship(holder, fx, "sun_sync", "sunward", "Cruiser", Vector3(25.0, 0.0, 0.0))
+	var sync_ok := PILOT.prepare_scrap(fx, s_sync, PILOT.SUNWARD, Time.get_ticks_usec() + 5000000)
+	_check(sync_ok and cached_count >= 12 and PILOT._scrap_meshes.size() == cached_count
+		and PILOT._scrap_meshes[sample_path]["mesh"] == sample_mesh_before,
+		"static scrap mesh cache reuses identical Mesh + surface arrays across deaths (cached=%d)" % cached_count)
+
+	# 2. Mid-flight cancellation via cancel_scrap, park_encounter, and release(false).
+	var s_c1 = _add_ship(holder, fx, "cancel_1", "glasswrights", "Cruiser", Vector3(-25.0, 0.0, 0.0))
+	var s_c2 = _add_ship(holder, fx, "cancel_2", "sunward", "Cruiser", Vector3(-50.0, 0.0, 0.0))
+	PILOT.prepare_scrap_async(fx, s_c1, PILOT.GLASS, Time.get_ticks_usec() + 4000)
+	PILOT.prepare_scrap_async(fx, s_c2, PILOT.SUNWARD, Time.get_ticks_usec() + 4000)
+	PILOT.cancel_scrap(fx, s_c1)
+	fx.park_encounter()
+	_check(fx._scrap_tasks.is_empty(), "park_encounter drains or retires all active scrap worker tasks")
+
+	fx.reset_encounter()
+	var s_c3 = _add_ship(holder, fx, "cancel_3", "glasswrights", "Cruiser", Vector3(50.0, 0.0, 0.0))
+	PILOT.prepare_scrap_async(fx, s_c3, PILOT.GLASS, Time.get_ticks_usec() + 4000)
+	fx.release(false)
+	FX.drain_retired()
+	_check(fx._scrap_tasks.is_empty() and FX.retired_count() == 0,
+		"mid-flight scrap release + drain leaves 0 leaked worker tasks")
+
+	holder.free()
+	fx.free()
+	STATIC_CACHES.clear_all()
+	_check(PILOT._scrap_meshes.is_empty(), "StaticCaches.clear_all clears pilot static scrap mesh cache")
+
+
+func _test_power_down_caching_parity(world: Node3D, cam: Camera3D) -> void:
+	HULL.pause_late_watch()
+	HULL.reset_late()
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": "low", "shake": 0.0, "seed": 4112, "director": false})
+	fx.warmup_batch = 0
+
+	var holder := Node3D.new()
+	world.add_child(holder)
+	var shared_mat := _make_textured_mat(Color(0.6, 0.65, 0.72))
+	# 3 meshes: meshes[0] and meshes[1] share (shared_mat, IDENTITY pose); meshes[2] has shifted pose.
+	var s = _add_ship(holder, fx, "pw_ship", "sunward", "Cruiser", Vector3.ZERO, shared_mat, 3)
+	await fx.warmup(cam, 0)
+	_check(HULL.late_shader_count() == 0, "power_down warmup ends with 0 late shaders")
+
+	# Also create a private per-ship damage surface on meshes[2] to verify in-place shader switch without duplicate().
+	var mi0 := s.meshes[0] as MeshInstance3D
+	var mi1 := s.meshes[1] as MeshInstance3D
+	var mi2 := s.meshes[2] as MeshInstance3D
+	var priv_dmg: ShaderMaterial = s.damage_surface(fx, mi2, 0, shared_mat)
+	mi2.set_surface_override_material(0, priv_dmg)
+
+	s.dead = true
+	s.death_tier = "cruiser"
+	s.death_big = true
+	DEATH._power_down(fx, s)
+	DEATH._power_down_step(fx, s, -1)
+
+	var p0 := mi0.get_surface_override_material(0) as ShaderMaterial
+	var p1 := mi1.get_surface_override_material(0) as ShaderMaterial
+	var p2 := mi2.get_surface_override_material(0) as ShaderMaterial
+	var mats: Array = s.get_meta("death_power") if s.has_meta("death_power") else []
+
+	_check(p0 != null and p1 != null and p0 == p1,
+		"power_down reuses exact cached ShaderMaterial across surfaces sharing (source, pose)")
+	_check(p2 != null and p2 == priv_dmg and p2 != p0,
+		"power_down switches private per-ship damage ShaderMaterial in place without duplicate()")
+	_check(mats.size() == 2 and mats.has(p0) and mats.has(p2),
+		"death_power list is deduplicated to unique ShaderMaterials (%d)" % mats.size())
+	_check(not s.has_meta("death_power_queue") and not s.has_meta("death_power_cache") and not s.has_meta("death_power_seen"),
+		"power_down cleans up queue, cache, and seen metas when complete")
+	var steps0: Variant = p0.get_shader_parameter("death_steps")
+	var steps2: Variant = p2.get_shader_parameter("death_steps")
+	_check(steps0 is Vector3 and (steps0 as Vector3).is_equal_approx(Vector3(4.0, 0.06, 0.12))
+		and steps2 is Vector3 and (steps2 as Vector3).is_equal_approx(Vector3(4.0, 0.06, 0.12)),
+		"cached and in-place power_down materials keep exact cruiser lights-out bands")
+	_check(HULL.late_shader_count() == 0,
+		"power_down caching path produces 0 late shaders (late=%d)" % HULL.late_shader_count())
+
+	fx.release(false)
+	holder.free()
+	fx.free()
+
+
+func _test_encounter_state_leak_closure(world: Node3D, cam: Camera3D) -> void:
+	var fx := FX.new()
+	world.add_child(fx)
+	fx.manual = true
+	fx.setup({"camera": cam, "quality": "low", "shake": 0.0, "seed": 4113, "director": false})
+
+	var required_keys := [
+		"beam_poses",
+		"death_pieces",
+		"death_links",
+		"shield_surface_followers",
+		"combat_attached_followers",
+		"core_attached_pics",
+		"lw_attached",
+		"pen_stop_at",
+	]
+	for k in required_keys:
+		_check(FX.ENCOUNTER_STATE.has(k), "ENCOUNTER_STATE lists " + k)
+		fx.dstate[k] = [{"sentinel": k}] if k != "pen_stop_at" else 12.5
+
+	fx.park_encounter()
+	var leaked: Array[String] = []
+	for k in required_keys:
+		if fx.dstate.has(k):
+			var v: Variant = fx.dstate[k]
+			var empty: bool = (v is Array and (v as Array).is_empty()) or (v is Dictionary and (v as Dictionary).is_empty())
+			if not empty:
+				leaked.append(k)
+	_check(leaked.is_empty(),
+		"park_encounter clears all tracked ENCOUNTER_STATE keys with 0 leaks (leaked=%s)" % str(leaked))
+
+	fx.release(false)
+	fx.free()
+
+
+func _run() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	cam.fov = 45.0
+	world.add_child(cam)
+	cam.look_at_from_position(Vector3(0.0, 95.0, 120.0), Vector3.ZERO)
+	cam.current = true
+
+	await _test_batching_burst_and_prewarm(world, cam)
+	await _test_pooled_attached_vfx_and_core(world, cam)
+	await _test_pilot_scrap_cache_and_worker(world, cam)
+	await _test_power_down_caching_parity(world, cam)
+	_test_encounter_state_leak_closure(world, cam)
+
+	world.queue_free()
+	await process_frame
+	STATIC_CACHES.clear_all()
+	_check(sink.errors.is_empty(),
+		"0 engine/script ERROR lines during headless execution (got %d: %s)" % [sink.errors.size(), str(sink.errors.slice(0, 3))])
+	print("COMBAT_VFX_BATCH_PERF %s (%d checks, %d failures)" % ["PASS" if failures == 0 else "FAIL", checks, failures])
+	quit(1 if failures > 0 else 0)

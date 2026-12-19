@@ -1258,6 +1258,36 @@ varying float elapsed;""")
 	return fx.dstate["weapon_body_shader"]
 
 
+static func _weapon_shader_code(fx) -> String:
+	if not fx.dstate.has("weapon_flipbook_code"):
+		_weapon_shader(fx)
+	return String(fx.dstate["weapon_flipbook_code"])
+
+
+static func _weapon_burst_material(fx, kind: String) -> ShaderMaterial:
+	var rel := "death/small/" + kind + "_"
+	var code := _weapon_shader_code(fx)
+	var m: ShaderMaterial
+	if DEATH.route_texture(fx, rel + "color.png") != null:
+		m = DEATH.route_material(fx, code, rel)
+	else:
+		m = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "")
+		var textures: Dictionary = fx.dstate.get("death_atlases", {})
+		for key in ["color", "flow", "thickness"]:
+			var path: String = DEATH.ATLAS_DIR + "small/" + kind + "_" + key + ".png"
+			if not textures.has(path):
+				textures[path] = load(path)
+			m.set_shader_parameter({"color": "atlas", "flow": "motion", "thickness": "thickness"}[key], textures[path])
+		fx.dstate["death_atlases"] = textures
+	DEATH._style_pic(m, null)
+	m.set_shader_parameter("plasma", 1.0 if kind == "flash" else 0.0)
+	m.set_shader_parameter("directional", 1.0 if kind == "vent" else 0.0)
+	m.set_shader_parameter("vent", 1.0 if kind == "vent" else 0.0)
+	m.set_shader_parameter("atlas_rect", Vector4(0.0, 0.0, 1.0, 1.0) if m.has_meta("route")
+		else (Vector4(0.36, 0.40, 0.28, 0.44) if kind == "vent" else Vector4(0.38, 0.38, 0.24, 0.24)))
+	return m
+
+
 static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: String, life: float, col: Color,
 		strength := 3.0, px := 0.0, velocity := Vector3.ZERO, opacity := 1.0, aspect := 1.0, gun := true,
 		book := true, seed_override := -1.0) -> void:
@@ -1278,22 +1308,30 @@ static func _burst(fx, p: Vector3, axis: Vector3, T: float, size: float, kind: S
 		if refused:
 			power = FLASH_LIFT_POWER if fx.flash_lift else SOFT_FLASH_POWER
 			duration = maxf(life, 1.2 if fx.flash_lift else 0.4)
-		var node := DEATH.flipbook(fx, p, axis, size * fx.unit, kind, duration, velocity, power, "small", null, false, false, null, "weapon") as MeshInstance3D
-		node.name = "fx_weapon_" + kind
-		# The vent helper offsets its atlas to put the tip on the sampled surface.
-		var mat: ShaderMaterial = node.material_override
-		mat.shader = _weapon_shader(fx, mat.has_meta("route"))
+		var eff_size: float = size * fx.unit
+		var node: MeshInstance3D = fx.picture("wburst|" + kind, func() -> ShaderMaterial: return _weapon_burst_material(fx, kind), "fx_weapon_" + kind)
+		node.set_meta("fx_picture_kind", kind)
+		node.extra_cull_margin = eff_size * 3.0 + velocity.length() * duration
+		node.global_position = p + (axis * eff_size * 0.42 if kind == "vent" else Vector3.ZERO)
+		node.set_meta("gas_root", node.global_position)
+		# Dedicated wburst pool already binds _weapon_shader(fx), avoiding per-burst shader swaps.
+		var mat := node.material_override as ShaderMaterial
 		mat.set_shader_parameter("born", T)
-		if is_flash:
-			mat.set_shader_parameter("calm_intensity", SOFT_FLASH_POWER)
-			mat.set_shader_parameter("soft_flash", 1.0 if fx.reduce_flashing else 0.0)
+		mat.set_shader_parameter("lifetime", duration)
+		mat.set_shader_parameter("extent", eff_size)
+		mat.set_shader_parameter("intensity", power)
+		mat.set_shader_parameter("tear_normal", axis)
+		mat.set_shader_parameter("velocity", velocity)
+		mat.set_shader_parameter("calm_intensity", SOFT_FLASH_POWER if is_flash else 0.0)
+		mat.set_shader_parameter("soft_flash", (1.0 if fx.reduce_flashing else 0.0) if is_flash else 0.0)
 		mat.set_shader_parameter("weapon_tint", Vector3(col.r, col.g, col.b))
 		mat.set_shader_parameter("opacity", opacity)
 		mat.set_shader_parameter("aspect", aspect)
-		mat.set_shader_parameter("vent", 1.0 if kind == "vent" else 0.0)
 		mat.set_shader_parameter("vent_cone", 0.0 if String(fx.vent_look) == "today" else 1.0)
 		mat.set_shader_parameter("spin", seed * TAU)
 		mat.set_shader_parameter("min_pixels", px)
+		var gen := int(node.get_meta("pic_gen")) if node.has_meta("pic_gen") else 0
+		fx.later(fx.now + duration + 0.1, fx.free_picture.bind(weakref(node), gen))
 	)
 
 
@@ -1305,19 +1343,22 @@ const WATLAS_DIR := "res://fx/atlases/weapons/"
 # cell layout and channel names as the deaths, so the existing flow interpolation and thickness lighting apply unchanged.
 static func _weapon_gas_material(fx, kind: String) -> ShaderMaterial:
 	var rel := "weapons/" + kind + "/" + kind + "_"
+	var code := _weapon_shader_code(fx)
 	if DEATH.route_texture(fx, rel + "color.png") != null:
-		var r: ShaderMaterial = DEATH.route_material(fx, SH.DEATH_FLIPBOOK, rel)
-		r.shader = _weapon_shader(fx, true)
+		var r: ShaderMaterial = DEATH.route_material(fx, code, rel)
+		r.set_shader_parameter("plasma", 1.0)
+		r.set_shader_parameter("hot", 1.0)
 		return r
-	var m: ShaderMaterial = fx.mat(SH.DEATH_FLIPBOOK, 2, "#define COMPAT\n" if fx.compat else "")
+	var m: ShaderMaterial = fx.mat(code, 2, "#define COMPAT\n" if fx.compat else "")
+	var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
 	for key in ["color", "flow", "thickness"]:
 		var path: String = WATLAS_DIR + kind + "/" + kind + "_" + key + ".png"
-		var textures: Dictionary = fx.dstate.get("weapon_atlases", {})
 		if not textures.has(path):
 			textures[path] = load(path)
-		fx.dstate["weapon_atlases"] = textures
 		m.set_shader_parameter({"color": "atlas", "flow": "motion", "thickness": "thickness"}[key], textures[path])
-	m.shader = _weapon_shader(fx)
+	fx.dstate["weapon_atlases"] = textures
+	m.set_shader_parameter("plasma", 1.0)
+	m.set_shader_parameter("hot", 1.0)
 	return m
 
 
@@ -1333,8 +1374,10 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 	var director = fx.get("director")
 	if flash < 0.0 and director != null and not director.keep("flipbook", p):
 		return
-	# Issue 3063: a plain background flipbook draws as one instance of its kind's batch (fx_flipbook_batch.gd).
-	var batched: bool = beam.is_empty() and flash < 0.0 and director != null and director.batch_gas(p)
+	# Issue 3063 / 4109: batch plain background flipbooks, plus foreground flipbooks during multi-volley fleet salvos,
+	# as MultiMesh instances (fx_flipbook_batch.gd) while preserving single-volley test inspection and routed bakes.
+	var batch_fg: bool = director != null and not director.idle() and director._volleys.size() >= 4
+	var batched: bool = beam.is_empty() and flash < 0.0 and director != null and (director.batch_gas(p) or batch_fg)
 	fx.record_spawn(src, p, true)
 	var axial := 0.0 if beam.is_empty() else (p - Vector3(beam["from"])).dot(axis) + size * 0.42 * directional
 	fx.later(T, func l_wgas() -> void:
@@ -1348,14 +1391,8 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		var m := mi.material_override as ShaderMaterial
 		m.set_shader_parameter("born", T)
 		m.set_shader_parameter("lifetime", life)
-		m.set_shader_parameter("extent", size * fx.unit)
-		if m.has_meta("route"):
-			# Issue 353, bench only: today's impact gas fills 52 of its 256 pixel cell, a candidate about four fifths, so
-			# the quad shrinks by the same share and the gas keeps today's size on screen (size is #352's call).
-			m.set_shader_parameter("extent", size * fx.unit * 0.25)
+		m.set_shader_parameter("extent", size * fx.unit * (0.25 if m.has_meta("route") else 1.0))
 		m.set_shader_parameter("intensity", strength)
-		m.set_shader_parameter("plasma", 1.0)
-		m.set_shader_parameter("hot", 1.0)
 		m.set_shader_parameter("directional", directional)
 		m.set_shader_parameter("tear_normal", axis)
 		m.set_shader_parameter("velocity", velocity)
@@ -1369,14 +1406,14 @@ static func _weapon_gas(fx, p: Vector3, axis: Vector3, T: float, size: float, ki
 		# a softened flash piece fades its coverage too, not only its colour (Codex on PR 2461, RULEBOOK 6.2)
 		m.set_shader_parameter("fade_soft_opacity", flash >= 0.0)
 		mi.global_position = p + axis * size * 0.42 * directional
+		var gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
 		if not beam.is_empty():
-			beam["pictures"].append({"mi": mi, "gen": mi.get_meta("pic_gen"), "offset": axial, "tip_lift": tip_lift, "end": T + life})
-		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), int(mi.get_meta("pic_gen"))))
+			beam["pictures"].append({"mi": mi, "gen": gen, "offset": axial, "tip_lift": tip_lift, "end": T + life})
+		fx.later(T + life + 0.1, fx.free_picture.bind(weakref(mi), gen))
 	)
 
 
-# Issue 3063: this kind's background flipbook batch, made the first time it is asked for; null when it cannot batch (a
-# bench-only routed bake, or the shader no longer matches, which fx_instance_shader.gd names in an error).
+# Issue 3063 / 4109: this kind's MultiMesh flipbook batch, made once; null when it cannot batch (routed bake or mismatch).
 static func _flip_batch(fx, kind: String):
 	var batches = fx.get("flip_batches")
 	if batches == null:
@@ -1384,8 +1421,8 @@ static func _flip_batch(fx, kind: String):
 	if not batches.has(kind):
 		var m := _weapon_gas_material(fx, kind)
 		var routed := m.has_meta("route")
-		_weapon_shader(fx)
-		batches[kind] = FLIPS.new(fx, kind, 160, fx.dstate["weapon_flipbook_code"], null if routed else m)
+		var code := _weapon_shader_code(fx)
+		batches[kind] = FLIPS.new(fx, kind, 256, code, null if routed else m)
 	var b = batches[kind]
 	return b if b.ok else null
 

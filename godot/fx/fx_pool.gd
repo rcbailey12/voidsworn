@@ -342,6 +342,10 @@ static func shard_shape(rng: RandomNumberGenerator) -> Array:
 class Pictures:
 	const KEEP := 64        # free pictures kept per key; more than that are freed
 	const NAME := "fx_pooled_picture"
+	const KEEP_METAS := {&"pic_key": true, &"pic_bank": true, &"pic_gen": true, &"pic_live": true}
+	# Banks whose callers always write every dynamic uniform on take(), keeping static atlas/spec uniforms intact.
+	const SELF_RESET_KEYS := {"core_body": true}
+	const SELF_RESET_PREFIXES := ["combat_vfx|", "wgas|", "wburst|"]
 	var quad: QuadMesh
 	var free_by_key := {}   # key -> Array of hidden MeshInstance3D
 	var uniforms := {}      # Shader -> PackedStringArray of its non-texture uniform names
@@ -352,6 +356,41 @@ class Pictures:
 	func _init() -> void:
 		quad = QuadMesh.new()
 		quad.size = Vector2.ONE
+
+	static func _is_self_reset(key: String) -> bool:
+		if SELF_RESET_KEYS.has(key):
+			return true
+		for prefix in SELF_RESET_PREFIXES:
+			if key.begins_with(prefix):
+				return true
+		return false
+
+	# Pre-populate a bank under `parent` during warmup so the first combat volley reuses warm nodes instead of allocating.
+	func prewarm(parent: Node, key: String, make: Callable, count: int, variant := "") -> int:
+		if count <= 0 or not is_instance_valid(parent):
+			return 0
+		var bank := key if variant.is_empty() else key + "|" + variant
+		var free: Array = free_by_key.get(bank, [])
+		var target := mini(count, KEEP)
+		var added := 0
+		while free.size() < target:
+			made += 1
+			var mi := MeshInstance3D.new()
+			mi.name = NAME
+			mi.mesh = quad
+			mi.visible = false
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.material_override = make.call()
+			mi.set_meta("pic_key", key)
+			if bank != key:
+				mi.set_meta("pic_bank", bank)
+			mi.set_meta("pic_gen", 0)
+			mi.set_meta("pic_live", false)
+			parent.add_child(mi)
+			free.append(mi)
+			added += 1
+		free_by_key[bank] = free
+		return added
 
 	# A picture for `key`. `make` builds its material the first time (it is called only when the pool has none free).
 	func take(parent: Node, key: String, make: Callable, node_name: String, variant := "") -> MeshInstance3D:
@@ -365,9 +404,15 @@ class Pictures:
 		live += 1
 		if mi != null:
 			reused += 1
+			if mi.get_parent() != parent and is_instance_valid(parent):
+				var cur := mi.get_parent()
+				if cur != null:
+					cur.remove_child(mi)
+				parent.add_child(mi)
 			mi.name = node_name
 			mi.visible = true
-			mi.set_meta("pic_gen", int(mi.get_meta("pic_gen", 0)) + 1)
+			var next_gen := (int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0) + 1
+			mi.set_meta("pic_gen", next_gen)
 			mi.set_meta("pic_live", true)
 			return mi
 		made += 1
@@ -384,27 +429,41 @@ class Pictures:
 		return mi
 
 	# Back to the pool. `gen` is the use the caller's timer belongs to: a stale timer from an earlier use does nothing.
-	func give(mi: MeshInstance3D, gen := -1) -> void:
-		if not is_instance_valid(mi) or mi.is_queued_for_deletion() or not bool(mi.get_meta("pic_live", false)): return
-		if gen >= 0 and int(mi.get_meta("pic_gen", 0)) != gen: return
+	func give(mi: MeshInstance3D, gen := -1, home_parent: Node = null) -> void:
+		if not is_instance_valid(mi) or mi.is_queued_for_deletion():
+			return
+		if not mi.has_meta("pic_live") or not bool(mi.get_meta("pic_live")):
+			return
+		var cur_gen := int(mi.get_meta("pic_gen")) if mi.has_meta("pic_gen") else 0
+		if gen >= 0 and cur_gen != gen:
+			return
 		live = maxi(live - 1, 0)
-		var key: String = mi.get_meta("pic_bank") if mi.has_meta("pic_bank") else mi.get_meta("pic_key", "")
+		var base_key: String = str(mi.get_meta("pic_key")) if mi.has_meta("pic_key") else ""
+		var key: String = str(mi.get_meta("pic_bank")) if mi.has_meta("pic_bank") else base_key
 		var free: Array = free_by_key.get(key, [])
 		if free.size() >= KEEP:
 			mi.queue_free()
 			return
+		if home_parent != null and is_instance_valid(home_parent) and not home_parent.is_queued_for_deletion():
+			var cur_parent := mi.get_parent()
+			if cur_parent != home_parent:
+				if cur_parent != null:
+					cur_parent.remove_child(mi)
+				home_parent.add_child(mi)
 		mi.visible = false
 		mi.name = NAME
 		if mi.mesh != quad:
 			mi.mesh = quad
 		for m in mi.get_meta_list():
-			if not m in [&"pic_key", &"pic_bank", &"pic_gen"]: mi.remove_meta(m)
+			if not KEEP_METAS.has(m):
+				mi.remove_meta(m)
 		mi.set_meta("pic_live", false)
 		mi.transform = Transform3D.IDENTITY
-		var mat := mi.material_override as ShaderMaterial
-		if mat != null and mat.shader != null:
-			for u in _names(mat.shader):
-				mat.set_shader_parameter(u, null)
+		if not _is_self_reset(base_key):
+			var mat := mi.material_override as ShaderMaterial
+			if mat != null and mat.shader != null:
+				for u in _names(mat.shader):
+					mat.set_shader_parameter(u, null)
 		free.append(mi)
 		free_by_key[key] = free
 
